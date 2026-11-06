@@ -39,6 +39,7 @@ import * as m_sanPerfPoller from '../sanswitch/perfPoller.js';
 import * as m_cvpPoller from '../cvp/poller.js';
 import * as m_cvpFaultScan from '../cvp/faultScan.js'; // v2.640: CVP 장애 전이 판정(중앙 · ingest 디바운스)
 import * as m_pduPoller from '../pdu/poller.js';
+import * as m_hypervPoller from '../hyperv/poller.js'; // v2.915
 import * as m_curUserPoller from '../curuser/poller.js';
 import * as m_hzPoller from '../horizon/sessionPoller.js';
 import * as m_vmSeriesPoller from '../vmseries/poller.js';
@@ -89,6 +90,7 @@ const MODS = Object.freeze({
   '../cvp/poller.js': m_cvpPoller,
   '../cvp/faultScan.js': m_cvpFaultScan,
   '../pdu/poller.js': m_pduPoller,
+  '../hyperv/poller.js': m_hypervPoller, // v2.915
   '../curuser/poller.js': m_curUserPoller,
   '../horizon/sessionPoller.js': m_hzPoller,
   '../vmseries/poller.js': m_vmSeriesPoller,

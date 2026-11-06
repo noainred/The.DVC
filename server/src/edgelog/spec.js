@@ -55,6 +55,7 @@ export const STATUS_SPEC = Object.freeze([
   { key: 'push.sanswitchPerf', label: 'SAN 포트 사용량', group: 'push', mod: '../sanswitch/perfPush.js', fn: 'sanSwitchPerfPushStatus' },
   { key: 'push.cvp', label: 'CVP 네트워크 스위치', group: 'push', mod: '../cvp/push.js', fn: 'cvpPushStatus' },
   { key: 'push.pdu', label: 'PDU', group: 'push', mod: '../pdu/push.js', fn: 'pduPushStatus' },
+  { key: 'push.hyperv', label: 'Hyper-V', group: 'push', mod: '../hyperv/push.js', fn: 'hypervPushStatus' }, // v2.915
   { key: 'push.isidu', label: '아이실론 디렉터리 사용량', group: 'push', mod: '../isidu/push.js', fn: 'isiduPushStatus' }, // v2.736
   { key: 'push.veeam', label: 'Veeam 백업 상태', group: 'push', mod: '../veeam/push.js', fn: 'veeamPushStatus' }, // v2.751
   { key: 'push.partFault', label: '파트 장애', group: 'push', mod: '../partfault/push.js', fn: 'partFaultPushStatus' },
@@ -83,6 +84,7 @@ export const STATUS_SPEC = Object.freeze([
   { key: 'pull.veeam', label: 'Veeam 서버 배정', group: 'pull', mod: '../agent/veeamConfigPull.js', fn: 'veeamConfigPullStatus' }, // v2.751
   { key: 'pull.bareos', label: 'Bareos 법인 Director 배정', group: 'pull', mod: '../agent/bareosConfigPull.js', fn: 'bareosConfigPullStatus' }, // v2.824
   { key: 'pull.pdu', label: 'PDU 설정', group: 'pull', mod: '../agent/pduConfigPull.js', fn: 'pduConfigPullStatus' }, // v2.741(LEFT-02)
+  { key: 'pull.hyperv', label: 'Hyper-V 등록', group: 'pull', mod: '../agent/hypervConfigPull.js', fn: 'hypervConfigPullStatus' }, // v2.915
   { key: 'pull.gpuGuest', label: 'GPU 게스트 설정', group: 'pull', mod: '../agent/gpuGuestConfigPull.js', fn: 'gpuGuestConfigPullStatus' },
   { key: 'pull.svcmon', label: 'svcmon 설정', group: 'pull', mod: '../agent/svcmonConfigPull.js', fn: 'svcmonConfigPullStatus' },
   { key: 'pull.vmClone', label: 'VM 백업 위임', group: 'pull', mod: '../agent/vmCloneWorker.js', fn: 'vmCloneWorkerStatus' }, // v2.793 — 잡 정의·작업 pull + 상태 push
@@ -108,6 +110,7 @@ export const STATUS_SPEC = Object.freeze([
   { key: 'collect.veeam', label: 'Veeam 백업 상태 수집', group: 'collect', mod: '../veeam/poller.js', fn: 'veeamPollerStatus' }, // v2.751 — 중앙·엣지 공용(자기 몫 서버만)
   { key: 'collect.veeamSnap', label: 'Veeam 계정 이벤트 전용 수집', group: 'collect', mod: '../veeam/snapCollector.js', fn: 'veeamSnapCollectorStatus' }, // v2.765 — 직접 수집 vCenter 의 Veeam 계정 이벤트만(로그 폴러가 밀려도 백업 시도는 최신)
   { key: 'collect.pdu', label: 'PDU 수집', group: 'collect', mod: '../pdu/poller.js', fn: 'pduPollerStatus' },
+  { key: 'collect.hyperv', label: 'Hyper-V 수집', group: 'collect', mod: '../hyperv/poller.js', fn: 'hypervPollerStatus' }, // v2.915
   { key: 'collect.curUser', label: '현재 사용자 수집', group: 'collect', mod: '../curuser/poller.js', fn: 'curUserPollerStatus' },
   { key: 'collect.horizon', label: 'Horizon 세션 수집', group: 'collect', mod: '../horizon/sessionPoller.js', fn: 'hzSessionPollerStatus' },
   { key: 'collect.vmseries', label: '스파이크 수집', group: 'collect', mod: '../vmseries/poller.js', fn: 'vmSeriesPollerStatus' },

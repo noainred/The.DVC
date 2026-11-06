@@ -49,6 +49,7 @@ const Upgrade = lazy(() => import('./Upgrade.jsx'));
 const PeerTrustSettings = lazy(() => import('./PeerTrustSettings.jsx')); // 장비 신뢰(SSH 호스트키·TLS 인증서 승인) — 2026-10-09 검토 S-01·S-02
 import About from './About.jsx';
 import HorizonAdmin from './HorizonAdmin.jsx'; // v2.685
+const HyperVAdmin = lazy(() => import('./HyperVAdmin.jsx')); // v2.915 Hyper-V 등록(법인별 클러스터 · 독립 호스트 — SSH 로 읽기만)
 const IsiduSettingsPage = lazy(() => import('./tools/IsiduSettingsPage.jsx')); // v2.740 아이실론 수집 대상 설정(슈퍼 관리자 전용)
 const GuestPartSettings = lazy(() => import('./tools/GuestPartSettings.jsx')); // v2.749 게스트 파티션 사용률 — 조회 주기·임계·무시 규칙·메일
 const VeeamSettings = lazy(() => import('./VeeamSettings.jsx')); // v2.751 Veeam 백업 서버(vCenter 별 · 중앙 또는 그 법인 엣지가 읽음)
@@ -64,6 +65,7 @@ const SUB = [
   { k: 'datacenter-admin', label: 'DataCenter(법인)', C: DatacenterAdmin, group: 'infra' },
   { k: 'vcenter-admin', label: 'vCenter 등록·관리', C: VCenterAdmin, group: 'infra' },
   { k: 'vcenter-test', label: 'vCenter 연결 테스트', C: VCenterConnTest, group: 'infra' },
+  { k: 'hyperv-admin', label: 'Hyper-V 등록·관리', C: HyperVAdmin, group: 'infra' }, // v2.915
   { k: 'nsx-admin', label: 'NSX 관리', C: NsxAdmin, group: 'infra' },
   { k: 'horizon-admin', label: 'Horizon 연결 서버', C: HorizonAdmin, group: 'infra' }, // v2.685: 라이선스 만료 도구 안에만 있던 등록을 설정에도
   { k: 'idrac-admin', label: 'iDRAC 서버 등록', C: IdracAdmin, group: 'infra' },

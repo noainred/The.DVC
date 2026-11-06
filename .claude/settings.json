@@ -1,0 +1,14 @@
+{
+  "permissions": {
+    "allow": [
+      "Read", "Glob", "Grep",
+      "Edit(server/**)", "Edit(web/**)", "Edit(docs/**)", "Edit(scripts/**)", "Edit(package.json)",
+      "Bash(git *)", "Bash(gh *)", "Bash(npm *)", "Bash(npx *)", "Bash(node *)",
+      "Bash(curl *)", "Bash(jq *)", "Bash(python3 *)", "Bash(scripts/release.sh *)",
+      "Bash(ls *)", "Bash(cat *)", "Bash(sed *)", "Bash(grep *)", "Bash(head *)", "Bash(tail *)",
+      "Bash(TZ=Asia/Seoul date *)", "Bash(date *)", "Bash(pgrep *)", "Bash(kill *)", "Bash(cp *)", "Bash(mkdir *)",
+      "mcp__github",
+      "WebFetch(domain:github.com)", "WebFetch(domain:api.github.com)"
+    ]
+  }
+}

@@ -1,9 +1,9 @@
 # 환경변수 레퍼런스 (자동 생성)
 
-`server/src` 가 실제로 읽는 환경변수 **707개**를 코드에서 추출한 목록이다.
+`server/src` 가 실제로 읽는 환경변수 **712개**를 코드에서 추출한 목록이다.
 설치본에서는 `/etc/vmware-portal/portal.env` 에 `KEY=값` 으로 넣고 서비스를 재시작한다.
 
-- 생성: `node scripts/env-doc.mjs` (마지막 갱신 2026-11-04)
+- 생성: `node scripts/env-doc.mjs` (마지막 갱신 2026-12-25)
 - **이 파일을 직접 고치지 말 것** — 코드가 진실의 원천이며 다음 실행에서 덮어써진다.
 - `portal.env.example` 에 예시가 있는 키는 ✅, 없는 키는 빈칸으로 표시한다.
 - 기본값 칸이 비어 있으면 코드에서 한 줄로 추출하지 못한 것이다(해당 파일을 참조).
@@ -54,7 +54,7 @@
 | `WAN_TLS_CA_FILE` | `''` | ✅ | util/resilientFetch.js |
 | `WAN_TLS_INSECURE` | `기본 적용('true' 로 끄기)` | ✅ | util/resilientFetch.js |
 
-## 공통 (217)
+## 공통 (221)
 
 | 키 | 기본값 | 예시 | 정의 위치 |
 |---|---|---|---|
@@ -149,6 +149,10 @@
 | `HOST_CFG_PER_CYCLE` |  |  | config.js |
 | `HOST_CFG_REFRESH_MS` |  |  | config.js |
 | `HOST_CFG_SCAN` | `기본 적용('false' 로 끄기)` |  | config.js |
+| `HYPERV_CONCURRENCY` | `3` |  | hyperv/poller.js |
+| `HYPERV_EXEC_TIMEOUT_MS` |  |  | hyperv/collect.js |
+| `HYPERV_POLL_MS` |  |  | hyperv/poller.js |
+| `HYPERV_SSH_TIMEOUT_MS` |  |  | hyperv/collect.js |
 | `IDRAC_DB_PATH` |  | ✅ | config.js |
 | `IDRAC_ENABLED` | `기본 적용('false' 로 끄기)` | ✅ | config.js |
 | `IDRAC_POLL_CONCURRENCY` |  |  | config.js |
@@ -620,7 +624,7 @@
 | `RELAYTOPO_CONCURRENCY` | `4` | ✅ | relaytopo/ops.js |
 | `RELAYTOPO_SSH_TIMEOUT_MS` | `45000` | ✅ | relaytopo/ops.js |
 
-## 중앙(위임 수집) (57)
+## 중앙(위임 수집) (58)
 
 | 키 | 기본값 | 예시 | 정의 위치 |
 |---|---|---|---|
@@ -641,6 +645,7 @@
 | `CENTRAL_FLEET_MAX_UNVERIFIED_TOTAL` | `5000` |  | central/fleet.js |
 | `CENTRAL_FLEET_TTL_MS` | `30` |  | central/fleet.js |
 | `CENTRAL_FLEET_UNREADABLE_HOLD_MS` | `86400000` |  | central/fleet.js |
+| `CENTRAL_HYPERV_STALE_MS` |  |  | central/hypervEdge.js |
 | `CENTRAL_INVENTORY_PERSIST_MS` |  |  | central/inventory.js |
 | `CENTRAL_PDU_TTL_MS` | `6` |  | central/pduEdge.js |
 | `CENTRAL_RESULT_AGENTS_MAX` | `500` |  | central/assignments.js |
@@ -896,4 +901,4 @@
 
 ---
 
-예시 파일(`packaging/offline/portal.env.example`)에 있는 키: 85 / 707
+예시 파일(`packaging/offline/portal.env.example`)에 있는 키: 85 / 712

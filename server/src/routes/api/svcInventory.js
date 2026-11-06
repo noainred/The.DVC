@@ -271,6 +271,40 @@ async function gatherNowInner(snap, tagCategory) {
     });
   }
 
+  // ── Hyper-V VM 구성원(v2.915) ── 키 `hv:<등록 id>:<VMId>` — VMId 는 호스트 사이를 옮겨도(실시간 이동) 그대로다(등록 id 로 포탈 안에서 유일).
+  //   법인 = 등록의 vcenterId. 폴더·vCenter 태그가 없으므로 자동 분류는 **이름 규칙**뿐이고, 그 밖은 사람이 고정한다(resolve.js 'hyperv-no-name-rule').
+  //   백업 칸은 해당 없음(undefined — Bareos·Veeam 조인이 vCenter VM id 기준이다). 사용률은 지금 읽은 등록(ok·partial)만 '지금 값' 이고
+  //   못 읽어 직전 값을 들고 있는 등록(stale)은 구성원만 유지하고 사용률은 비운다(낡은 값을 현재처럼 평균에 넣지 않는다).
+  //   hypervHold = 지금 전부 읽지 못한 등록 id — 그 등록의 hv: 고정은 유령이 아니라 판정 보류다(build.js 'hyperv-unread').
+  const hypervHold = new Set();
+  try {
+    const { hypervEntries, isLiveState } = await import('../../hyperv/view.js');
+    for (const e of hypervEntries({ now })) {
+      const vc = t(e.reg.vcenterId); const rid = t(e.reg.id);
+      if (!vc || !rid) continue;
+      if (e.state !== 'ok') hypervHold.add(rid);
+      const live = isLiveState(e.state);
+      for (const vm of e.snap?.vms || []) {
+        if (!vm || !t(vm.id)) continue;
+        const cpu = live ? numOrNull(vm.cpuPct) : null;
+        const dem = numOrNull(vm.memDemandMB); const asg = numOrNull(vm.memAssignedMB);
+        const mem = live && dem != null && asg > 0 ? Math.min(100, Math.round((dem / asg) * 1000) / 10) : null;
+        const usage = vm.powered === false ? { state: 'unread' }
+          : !live ? { state: 'stale', cpuPct: null, memPct: null, src: 'hyperv' }
+            : (cpu == null && mem == null) ? { state: 'unread', cpuPct: null, memPct: null, src: null }
+              : { state: 'ok', cpuPct: cpu, memPct: mem, src: 'hyperv' };
+        // 메모리 = 켜진 VM 은 지금 할당분, 꺼진 VM 은 시작 메모리(꺼진 VM 의 할당 0 을 사양으로 쓰지 않는다)
+        const memMB = vm.powered === true && asg > 0 ? asg : numOrNull(vm.memStartupMB);
+        members.push({
+          key: `hv:${rid}:${t(vm.id)}`, keyKind: 'hypervId', aliasKeys: [], kind: 'vm', platform: 'hyperv', corp: vc, name: t(vm.name), folderPath: null,
+          tags: tagCategory ? [] : undefined, host: t(vm.host), powered: vm.powered ?? null, cores: numOrNull(vm.cpuCount),
+          memGB: memMB != null ? Math.round((memMB / 1024) * 10) / 10 : null, storageGB: numOrNull(vm.diskGB), usage, backup: undefined,
+          ip: t((vm.ips || [])[0]), vmId: t(vm.id),
+        });
+      }
+    }
+  } catch (e) { sourceErrors.push(`Hyper-V: ${String(e?.message || e).slice(0, 160)}`); }
+
   // ── 베어메탈 구성원(통합 서버 인벤토리 분류 + 법인 귀속 규칙 — 4차 반증 2) + 사용률(법인별 사용량과 같은 판정) ──
   const fleet = await getFleetInventory(snap).catch((e) => { sourceErrors.push(`분류: ${String(e?.message || e).slice(0, 200)}`); return { bareMetal: [], virtualizationHosts: [] }; });
   const attr = attributeBareMetalFromSnap(fleet.bareMetal || [], snap);
@@ -285,6 +319,8 @@ async function gatherNowInner(snap, tagCategory) {
   const registry = (() => { try { return loadRegistry(); } catch { return []; } })();
   const remoteServers = (() => { try { return allRemoteServers(); } catch { return []; } })();
   const hostByName = new Map((snap?.hosts || []).map((h) => [`${t(h.vcenterId)}|${lc(h.name)}`, h]));
+  // v2.915: Hyper-V 호스트의 지금 사용률(법인별 서버 사용량 라우트와 같은 보탬 — 같은 판정이 되게). 같은 키의 ESXi 호스트는 덮지 않는다.
+  try { const { hypervHostUsageMap } = await import('../../hyperv/view.js'); for (const [k, v] of hypervHostUsageMap()) if (!hostByName.has(k)) hostByName.set(k, v); } catch (e) { sourceErrors.push(`Hyper-V 호스트 사용률: ${String(e?.message || e).slice(0, 160)}`); }
   const vcOwner = new Map(vcenters.filter((v) => v && (v.collectSource === 'site' || v.collectMode === 'site')).map((v) => [t(v.id), t(v.collectedBy || v.agent)]).filter(([id, a]) => id && a));
   const cu = buildCorpUsage({
     vcenters, bareMetal: attr.bareMetal || [], virtHosts: fleet.virtualizationHosts || [], rowsByKey: mergeLatestRows(central), rowsByAgentKey: rowsByAgentKeyOf(edgeRows),
@@ -348,7 +384,7 @@ async function gatherNowInner(snap, tagCategory) {
   const corpHold = new Map();
   for (const v of vcenters) { const id = t(v?.id); if (!id) continue; if (v.status === 'pending') corpHold.set(id, 'corp-pending'); else if (v.status === 'disabled') corpHold.set(id, 'corp-disabled'); }
   const snapInitial = !snap || snap.initial === true;
-  return { members, hostByKey, unreadCorps, bmBlocked, bmBlockedSources, uuidUnreadCorps, corpHold, snapInitial, corpNames, scanEntries, faultsMeta, backupMeta, bareosCorps, sourceErrors, at: now };
+  return { members, hostByKey, unreadCorps, bmBlocked, bmBlockedSources, uuidUnreadCorps, corpHold, hypervHold, snapInitial, corpNames, scanEntries, faultsMeta, backupMeta, bareosCorps, sourceErrors, at: now };
 }
 
 // ───────── 권한 ─────────
@@ -418,7 +454,7 @@ async function inventoryFor(req, snap) {
   const hit = _invMemo.get(key);
   if (hit && now - hit.at < INV_MEMO_MS) { _invStats.hits += 1; return { st, g, inv: hit.inv, allowed, admin }; }
   _invStats.misses += 1;
-  const inv = buildInventory({ members: g.members, map: st.map, pins: st.pins, hostByKey: g.hostByKey, allowed, unreadCorps: g.unreadCorps, bmBlocked: g.bmBlocked, uuidUnreadCorps: g.uuidUnreadCorps, corpHold: g.corpHold, snapInitial: g.snapInitial, corpNames: g.corpNames, scanEntries: g.scanEntries, adminView: admin, knownCorps: known });
+  const inv = buildInventory({ members: g.members, map: st.map, pins: st.pins, hostByKey: g.hostByKey, allowed, unreadCorps: g.unreadCorps, bmBlocked: g.bmBlocked, uuidUnreadCorps: g.uuidUnreadCorps, corpHold: g.corpHold, hypervHold: g.hypervHold, snapInitial: g.snapInitial, corpNames: g.corpNames, scanEntries: g.scanEntries, adminView: admin, knownCorps: known });
   for (const [k, v] of _invMemo) if (now - v.at >= INV_MEMO_MS) _invMemo.delete(k);
   while (_invMemo.size >= INV_MEMO_MAX) _invMemo.delete(_invMemo.keys().next().value);
   _invMemo.set(key, { at: now, inv });
@@ -511,7 +547,7 @@ export function stripTag(name, tag) {
 
 function memberRow(m, r, admin, hide = false) {
   return {
-    key: pubKey(m.key, hide), keyKind: m.keyKind, kind: m.kind, corp: m.corp, name: maskName(m, admin, hide), serviceId: r.serviceId, src: r.src, via: r.src === 'folder' || r.src === 'scan' || r.src === 'tag' || r.src === 'rule' ? r.via : '',
+    key: pubKey(m.key, hide), keyKind: m.keyKind, kind: m.kind, ...(m.platform ? { platform: m.platform } : {}), corp: m.corp, name: maskName(m, admin, hide), serviceId: r.serviceId, src: r.src, via: r.src === 'folder' || r.src === 'scan' || r.src === 'tag' || r.src === 'rule' ? r.via : '',
     reason: r.reason || '', drift: !!r.drift, unchecked: !!r.unchecked, pinMismatch: r.pinMismatch ? true : undefined,
     autoServiceId: r.src === 'pin' ? (r.auto?.serviceId || null) : undefined,
     powered: m.powered, cores: m.cores, memGB: m.memGB, storageGB: m.kind === 'vm' ? m.storageGB : undefined,
@@ -683,7 +719,7 @@ export function registerSvcInventory(api) {
         && (!onlyUn || !inv.resolved.get(m.key)?.serviceId)
         && (!qq || lc(maskName(m, admin, hide)).includes(qq) || (!hide && lc(m.serviceTag).includes(qq)) || lc(m.folderPath).includes(qq) || lc(m.ip).includes(qq)));
       const CAP = 2000;
-      res.json({ ok: true, items: list.slice(0, CAP).map((m) => ({ key: pubKey(m.key, hide), name: maskName(m, admin, hide), kind: m.kind, corp: m.corp, serviceTag: hide ? '' : (m.serviceTag || ''), folderPath: m.folderPath ?? null, source: m.source || '', scanEntry: m.scan?.entryId || '', serviceId: inv.resolved.get(m.key)?.serviceId || null, src: inv.resolved.get(m.key)?.src || 'none' })), omitted: Math.max(0, list.length - CAP) });
+      res.json({ ok: true, items: list.slice(0, CAP).map((m) => ({ key: pubKey(m.key, hide), name: maskName(m, admin, hide), kind: m.kind, ...(m.platform ? { platform: m.platform } : {}), corp: m.corp, serviceTag: hide ? '' : (m.serviceTag || ''), folderPath: m.folderPath ?? null, source: m.source || '', scanEntry: m.scan?.entryId || '', serviceId: inv.resolved.get(m.key)?.serviceId || null, src: inv.resolved.get(m.key)?.src || 'none' })), omitted: Math.max(0, list.length - CAP) });
     } catch (e) { if (!res.headersSent) res.status(500).json({ ok: false, reason: String(e?.message || e).slice(0, 300) }); }
   });
 
@@ -699,7 +735,7 @@ export function registerSvcInventory(api) {
       const SRC = { pin: '고정', folder: 'vCenter 폴더 규칙', scan: '스캔 엔트리', tag: '태그', rule: '이름 규칙', none: '미지정' };
       // 5차 M11·R19: 전역 서비스·등급·담당자 · 드리프트 · 키 종류 · 백업은 화면과 같은 말(영문 코드 금지)
       const BACKUP = { ok: '성공', fail: '실패·지연', none: '잡 없음' };
-      const KEY_KIND = { instanceUuid: 'instanceUuid', moref: 'moref(임시)', serviceTag: '서비스태그', fleetId: 'fleetId(임시)' };
+      const KEY_KIND = { instanceUuid: 'instanceUuid', hypervId: 'Hyper-V VMId', moref: 'moref(임시)', serviceTag: '서비스태그', fleetId: 'fleetId(임시)' };
       const globalById = new Map((inv.global?.globals || []).map((x) => [x.id, x]));
       const lines = [CSV_BOM + csvLine(['법인', '폴더', '서비스', '전역 서비스', '등급', '담당자', '종류', '이름', '키', '키 종류', '소속 근거', '근거 값', '드리프트', '전원', 'CPU%', '메모리%', 'vCPU/코어', '메모리GB', '스토리지GB', '부품 장애', '백업 24h', '호스트', 'IP'])];
       for (const m of g.members) {
