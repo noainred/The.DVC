@@ -32,6 +32,8 @@ import { installScript, programSha, wrapperSha, PROGRAM_PATH, WRAPPER_PATH, SUDO
 import { installSettingsView, installSettingsError, installDir, saveInstallDir } from '../../focusmon/audit/settings.js'; // v3.17.0 설치 디렉터리
 import { INSTALL_CODES, INSTALL_STEPS } from '../../focusmon/audit/install.js';
 import { UNINSTALL_CODES } from '../../focusmon/audit/uninstall.js'; // v3.58.0 ⑨ 제거
+import { UNPREP_CODES, UNPREP_KEEPS } from '../../focusmon/audit/unprep.js'; // v3.58.0 ⑨ 되돌리기
+import { ACCT_MARK } from '../../focusmon/audit/prep.js';
 import { CRED_STATES, PREP_FEATURE, credSnapshot } from '../../focusmon/audit/installCred.js';
 import { PREP_CODES, PREP_STEPS, PREP_FAILS, AUDIT_SKIPS, PREP_TIMEOUT_MS } from '../../focusmon/audit/prep.js'; // v3.18.0 접속 자동 준비
 import * as fstore from '../../focusmon/store.js';
@@ -276,12 +278,13 @@ api.get('/tools/focus-mon/prep', adminOnly, fullScopeOnly, (req, res) => {
       cred: A.credOfTarget(t, { corpVcs, feature: PREP_FEATURE, snap }), credInstall: A.credOfTarget(t, { corpVcs, snap }),
       hostShared: other.length > 0, hostSharedWith: other,
       lastPrep: lp ? (demo ? { ...lp, by: '' } : lp) : null, job: A.jobOf(t.id),
+      lastUnprep: (() => { const u = A.readinessOf(t.id)?.lastUnprep || null; return u ? (demo ? { ...u, by: '' } : u) : null; })(),   // v3.58.0 ⑨ 되돌리기
     };
   });
   const st = installSettingsView();
   res.json({ ok: true, now: Date.now(), mock: isMockMode(), rows,
     limits: { concurrency: A.LIMITS.installConcurrency, timeoutSec: PREP_TIMEOUT_MS / 1000 },
-    codes: PREP_CODES, fails: PREP_FAILS, steps: PREP_STEPS, skips: AUDIT_SKIPS, credStates: CRED_STATES,
+    codes: PREP_CODES, fails: PREP_FAILS, steps: PREP_STEPS, skips: AUDIT_SKIPS, credStates: CRED_STATES, unprepCodes: UNPREP_CODES, unprepKeeps: UNPREP_KEEPS, accountMark: ACCT_MARK,
     auditDir: st.dir, auditDirError: st.error || null });
 });
 
@@ -289,6 +292,35 @@ api.get('/tools/focus-mon/prep', adminOnly, fullScopeOnly, (req, res) => {
  * v3.18.0 접속 자동 준비 — 본문 {ids:[...], accounts:{<서버 id>: <공통 계정 id>}, withAudit, from, age, otp}. 서버마다 시작 · 거절 까닭을 돌려준다.
  * 문은 설치와 같다(installGate — 관리자 · 소유자 등급 · 전체 쓰기 범위 · 데모 차단 · OTP 마지막). 대상은 등록부에서만 · 주소 · 계정 · 키를 본문으로 받지 않는다.
  */
+/**
+ * v3.58.0 묶음 C ⑨ 접속 준비 되돌리기 — 본문 {ids:[...], accounts:{<서버 id>: <공통 계정 id>}, removeAccount?:boolean, otp}. 준비와 같은 문 · 같은 계정 판정.
+ * 키는 이 노드 키 줄만 거두고, 계정 지우기를 골랐으면 노드가 그 서버에서 조건(포탈 표지 · 남은 키 · 프로세스 · 디스크 점검 sudoers · 홈)을 다시 본다.
+ */
+api.post('/tools/focus-mon/prep/undo', ...installGate, (req, res) => {
+  if (registryUnreadable(res)) return;
+  const b = req.body && typeof req.body === 'object' ? req.body : {};
+  const removeAccount = b.removeAccount === true;
+  const ids = (Array.isArray(b.ids) ? b.ids : []).map((x) => String(x)).filter((x) => /^fm-[a-z0-9-]{4,40}$/.test(x)).slice(0, 100);
+  if (!ids.length) return res.status(400).json({ ok: false, code: 'no-ids', reason: '고른 서버가 없습니다.' });
+  const picks = b.accounts && typeof b.accounts === 'object' && !Array.isArray(b.accounts) ? b.accounts : {};
+  const vis = new Map(visibleTargets(req).map((t) => [t.id, t]));
+  const everyone = allTargets();
+  const cr = corpResolver();
+  const machine = machineFor(everyone, cr);
+  let assign = {}; try { assign = getDatacenterAssign(); } catch { assign = {}; }
+  const results = []; const wake = new Set(); const started = [];
+  for (const id of [...new Set(ids)]) {
+    const t = vis.get(id);
+    if (!t) { results.push({ id, ok: false, code: 'not-found', reason: '없는 대상입니다.' }); continue; }
+    const pick = Object.hasOwn(picks, id) && typeof picks[id] === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(picks[id]) ? picks[id] : null;
+    const r = A.requestUnprep(t, { by: req.user?.username || '', pick, corpVcs: t.agent ? [] : corpVcsOf(t, cr, assign), keys: focusKeys, peers: everyone, machine, removeAccount });
+    results.push({ id, name: t.name, ...r });
+    if (r.ok) { started.push(t.name); if (r.via === 'edge' && t.agent) wake.add(t.agent); }
+  }
+  for (const a of wake) wakeEdge(a).catch(() => {});
+  if (started.length) logAudit({ user: req.user?.username, action: 'focus-mon.prep.undo', target: started.slice(0, 20).join(', '), detail: `${started.length}대${started.length > 20 ? ' (앞 20대만 적음)' : ''} · 키 거두기 · 계정 지우기 ${removeAccount ? '고름(포탈이 만든 계정 · 쓰이지 않을 때만)' : '안 함'}`, ip: req.ip });
+  res.json({ ok: true, results, started: started.length });
+});
 api.post('/tools/focus-mon/prep', ...installGate, (req, res) => {
   if (registryUnreadable(res)) return;
   const b = req.body && typeof req.body === 'object' ? req.body : {};

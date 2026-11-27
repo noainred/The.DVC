@@ -1,0 +1,211 @@
+/**
+ * focusmon/audit/unprep.js — 접속 준비 **되돌리기**(v3.58.0 묶음 C ⑨ — 사용자 "모두 넣어서 구현해줘" · 11-20 남은 일 '만든 계정 지우기 / 키 거두기' · '기존 화면 틀로 바로 구현').
+ * 중앙과 엣지가 같은 파일을 쓴다 — 그 서버를 맡은 노드가 접속 준비와 같은 계정(‘접속 준비’ 를 직접 켠 키)으로 한다.
+ *
+ * 한 서버 되돌리기(서버당 시한 `UNPREP_TIMEOUT_MS`):
+ *  ① 준비 계정 ② 접속 ③ 권한 확인(비밀번호 없는 sudo · root 가 아니면 끝 — 아무것도 올리지 않는다)
+ *  ④ 되돌리기 파일(`unprepScript` — **이 노드의 공개키 블롭** · '계정도 지우기' 선택은 파일 안에 고정 · 명령 값은 수집 계정 이름 하나)을 root 로 한 번:
+ *     · 키 거두기: 그 계정의 authorized_keys 에서 **이 노드 키(블롭이 같은 줄)만** 뺀다 — **그 계정의 권한으로**(runuser · 심링크 거부 · 같은 폴더의 임시 파일로 바꿔 넣기).
+ *       다른 키 줄 · 주석은 그대로 둔다.
+ *     · 계정 지우기(골랐을 때만): **포탈이 만든 표지(GECOS 'dvc-focusmon' — v3.58.0 부터 준비가 남긴다)** · 남은 키 없음 · 그 계정의 프로세스 없음 ·
+ *       디스크 점검 sudoers 에 그 계정이 없음 · 홈에 skel · .ssh · 기록 파일 말고 다른 것 없음 — 모두 맞을 때만 `userdel -r`. 하나라도 아니면 계정은 두고 까닭을 알린다.
+ *  ⑤ 출력은 `##DQ` 표지 줄만(정해 둔 까닭 이름 · 수) — 원격 글은 결과 · 감사 · 화면에 싣지 않는다.
+ *  · root 계정 · 준비 계정 자신에는 하지 않는다. 인증 거부는 자동으로 다시 시도하지 않는다(같은 키 연속 거부 기억은 설치 · 준비와 같이 쓴다).
+ */
+import crypto from 'node:crypto';
+import { withSsh, isSshAuthError, isSshHostKeyError } from '../../proxy/sshExec.js';
+import { READY_TIMEOUT_MS } from '../collector.js';
+import { ACCT_RE, selfTimeoutLines } from './bundle.js';
+import { installCredFor, PREP_FEATURE } from './installCred.js';
+import { PRIV_COMMAND, within, keyStopped, noteAuth } from './install.js';
+import { PUBKEY_RE, ACCT_MARK, PREP_PRIV_MS, PREP_UPLOAD_MS, PREP_CLEANUP_MS, PREP_MARGIN_MS } from './prep.js';
+import { SUDOERS_PATH } from './bundle.js';
+import { isDemoTarget } from '../mock.js';
+
+/** 시한 산수(시험 고정). */
+export const UNPREP_REMOTE_LIMIT_S = 40;
+export const UNPREP_EXEC_MS = 60_000;
+export const UNPREP_TIMEOUT_MS = 140_000;
+export const UNPREP_FILE_RE = /^\.dvc-fm-unprep\.[0-9a-f]{16}\.sh$/;
+/** 되돌리기 파일이 멈춘 까닭. */
+export const UNPREP_FAILS = Object.freeze(['args', 'not-root', 'acct-root', 'no-runuser', 'acct-home', 'key-symlink', 'key-write']);
+/** 계정을 두는 까닭(지우기를 골랐을 때 · 웹 `UNPREP_KEEP_TEXT`). */
+export const UNPREP_KEEPS = Object.freeze(['unmarked', 'other-keys', 'busy', 'audit-sudoers', 'home-files', 'userdel']);
+/** 결과 까닭(웹 `UNPREP_CODE_TEXT` 와 1:1). */
+export const UNPREP_CODES = Object.freeze(['ok', 'partial', 'cred', 'bad-acct', 'acct-root', 'acct-prep', 'no-key', 'key-stopped', 'auth', 'hostkey', 'unreachable', 'timeout',
+  'sudo-password', 'sudo-tty', 'upload', 'script', 'script-other', 'not-mine', 'lost', 'busy', 'queue-full']);
+
+/**
+ * 되돌리기 파일(대상 서버에서 root 로 한 번 · 인자 = 수집 계정 하나). 공개키 블롭 · 계정 지우기 선택은 파일 안에 고정한다.
+ * @param {{blob:string}} key  이 노드의 집중 모니터링 공개키(검사를 지난 블롭)
+ * @param {{removeAccount?:boolean}} o
+ */
+export function unprepScript(key, { removeAccount = false } = {}) {
+  if (!key || typeof key.blob !== 'string' || !/^[A-Za-z0-9+/=]{40,}$/.test(key.blob)) throw new Error('공개키 블롭이 규칙에 맞지 않습니다');
+  const fail = (code, rc) => `{ echo '##DQ fail ${code}'; exit ${rc}; }`;
+  return `#!/bin/sh
+# 서버 집중 모니터링 — 접속 준비 되돌리기 파일 · 포탈이 대상 서버에서 root 로 한 번 돌린다(v3.58.0)
+# 하는 일: 수집 계정의 authorized_keys 에서 이 노드의 키 줄만 뺀다(그 계정 권한으로)${removeAccount ? " → 포탈이 만든 계정(표지 '" + ACCT_MARK + "')이고 쓰이지 않으면 지운다" : ''}
+PATH=/usr/sbin:/usr/bin:/sbin:/bin; export PATH
+${selfTimeoutLines(UNPREP_REMOTE_LIMIT_S, 'unprep')}
+umask 077
+if [ "$#" -ne 1 ]; then ${fail('args', 64)}; fi
+A="$1"
+case "$A" in [A-Za-z_]*) ;; *) ${fail('args', 64)} ;; esac
+case "$A" in *[!A-Za-z0-9._-]*) ${fail('args', 64)} ;; esac
+[ "\${#A}" -le 32 ] || ${fail('args', 64)}
+if [ "$(id -u)" != 0 ]; then ${fail('not-root', 77)}; fi
+if [ "$A" = root ]; then ${fail('acct-root', 65)}; fi
+BLOB='${key.blob}'
+DEL=${removeAccount ? 1 : 0}
+trap 'exit 143' TERM INT HUP
+if ! E=$(getent passwd "$A"); then echo '##DQ noacct'; echo '##DQ ok'; exit 0; fi
+U=$(printf '%s' "$E" | cut -d: -f3); G=$(printf '%s' "$E" | cut -d: -f5); D=$(printf '%s' "$E" | cut -d: -f6)
+[ "$U" = 0 ] && ${fail('acct-root', 65)}
+case "$D" in /*) ;; *) ${fail('acct-home', 66)} ;; esac
+case "$D" in *[!A-Za-z0-9._/-]*) ${fail('acct-home', 66)} ;; esac
+RU=$(command -v runuser 2>/dev/null || true)
+[ -n "$RU" ] || ${fail('no-runuser', 69)}
+echo '##DQ step key'
+if [ -d "$D" ] && [ ! -L "$D" ]; then
+  # 그 계정 권한으로: 이 노드 키 블롭이 든 줄만 빼고 같은 폴더의 임시 파일에 쓴 뒤 바꿔 넣는다(심링크 거부 · 권한 600 유지) · 남은 키 줄 수를 알린다
+  W='cd "$1" || exit 81; F=.ssh/authorized_keys; if [ -L .ssh ] || [ -L "$F" ]; then exit 82; fi; [ -f "$F" ] || { echo "##DQ keys 0"; echo "##DQ absent"; exit 0; }; n=$(grep -cF -- "$2" "$F" || true); if [ "\${n:-0}" -gt 0 ]; then T=.ssh/.dvc-unprep.$$; umask 077; grep -vF -- "$2" "$F" > "$T"; if [ -L "$T" ]; then exit 82; fi; chmod 600 "$T" && mv -f "$T" "$F" || { rm -f "$T"; exit 84; }; echo "##DQ removed $n"; else echo "##DQ absent"; fi; echo "##DQ keys $(grep -cvE "^[[:space:]]*(#|$)" "$F" || true)"'
+  "$RU" -u "$A" -- /bin/sh -c "$W" dvcunprep "$D" "$BLOB"
+  R=$?
+  case "$R" in 0) ;; 81) ${fail('acct-home', 66)} ;; 82) ${fail('key-symlink', 73)} ;; *) ${fail('key-write', 74)} ;; esac
+else
+  echo '##DQ keys 0'; echo '##DQ absent'
+fi
+if [ "$DEL" = 1 ]; then
+  echo '##DQ step acct'
+  K=0
+  if [ "$G" != '${ACCT_MARK}' ]; then echo '##DQ keep unmarked'; K=1; fi
+  if [ "$K" = 0 ] && [ -f "$D/.ssh/authorized_keys" ] && [ -n "$(grep -vE '^[[:space:]]*(#|$)' "$D/.ssh/authorized_keys" 2>/dev/null | head -n 1)" ]; then echo '##DQ keep other-keys'; K=1; fi
+  if [ "$K" = 0 ] && command -v pgrep >/dev/null 2>&1 && pgrep -u "$A" >/dev/null 2>&1; then echo '##DQ keep busy'; K=1; fi
+  if [ "$K" = 0 ] && [ -f ${SUDOERS_PATH} ] && grep -qE "^$A[[:space:]]" ${SUDOERS_PATH} 2>/dev/null; then echo '##DQ keep audit-sudoers'; K=1; fi
+  if [ "$K" = 0 ] && [ -d "$D" ] && [ ! -L "$D" ]; then
+    # 홈에 skel 에서 온 것 · .ssh · 기록 파일 말고 다른 것이 있으면 두는 쪽(그 계정을 누가 썼다) — 이름은 글자 그대로 견준다(set -f · 공백 이름은 다른 것으로 본다)
+    set -f
+    SK=$(ls -A /etc/skel 2>/dev/null | tr '\\n' ' ')
+    for f in $(ls -A "$D" 2>/dev/null); do
+      case " $SK .ssh .bash_history .lesshst .viminfo " in *" $f "*) ;; *) echo '##DQ keep home-files'; K=1; break ;; esac
+    done
+    set +f
+  fi
+  if [ "$K" = 0 ]; then
+    if userdel -r "$A" >/dev/null 2>&1; then echo '##DQ deleted'; elif getent passwd "$A" >/dev/null 2>&1; then echo '##DQ keep userdel'; else echo '##DQ deleted'; fi
+  fi
+fi
+echo '##DQ ok'
+`;
+}
+
+export function unprepCommand({ sudo, file, acct }) {
+  if (!UNPREP_FILE_RE.test(file) || !ACCT_RE.test(acct)) throw new Error('되돌리기 명령 값이 규칙에 맞지 않습니다');
+  return `${sudo ? 'sudo -n ' : ''}/bin/sh "$HOME/${file}" ${acct}; echo "##DQ rc $?"; rm -f "$HOME/${file}"`;
+}
+export function unprepCleanupCommand(file) {
+  if (!UNPREP_FILE_RE.test(file)) throw new Error('되돌리기 파일 이름이 규칙에 맞지 않습니다');
+  return `rm -f "$HOME/${file}"`;
+}
+
+/** 되돌리기 파일 출력 → 표지만(순수 — 시험 고정). */
+export function parseUnprepOut(text) {
+  const out = { steps: [], fail: null, ok: false, rc: null, noacct: false, removed: 0, absent: false, keys: null, deleted: false, keep: null };
+  for (const raw of String(text || '').split('\n').slice(0, 200)) {
+    const l = raw.trim();
+    if (!l.startsWith('##DQ ')) continue;
+    const [, k, v] = l.split(' ');
+    if (k === 'step' && ['key', 'acct'].includes(v) && !out.steps.includes(v)) out.steps.push(v);
+    else if (k === 'fail' && out.fail == null) out.fail = UNPREP_FAILS.includes(v) ? v : 'other';
+    else if (k === 'ok' && v === undefined) out.ok = true;
+    else if (k === 'rc' && /^\d{1,3}$/.test(v || '')) out.rc = Number(v);
+    else if (k === 'noacct' && v === undefined) out.noacct = true;
+    else if (k === 'removed' && /^\d{1,4}$/.test(v || '')) out.removed = Number(v);
+    else if (k === 'absent' && v === undefined) out.absent = true;
+    else if (k === 'keys' && /^\d{1,5}$/.test(v || '')) out.keys = Number(v);
+    else if (k === 'deleted' && v === undefined) out.deleted = true;
+    else if (k === 'keep' && out.keep == null) out.keep = UNPREP_KEEPS.includes(v) ? v : 'userdel';
+  }
+  return out;
+}
+
+/**
+ * 한 서버 되돌리기.
+ * @param {{id, name, host, port, username, demo?}} t
+ * @param {{keys, connect?, expect:{removeAccount?, pick, edge, edgeVcs?, edgeLocal?, corpVcs?}, credOf?, onPhase?, timeoutMs?, now?}} o
+ * @returns {Promise<object>} { mode:'unprep', ok, kind, error, unprep:{code, fail, step, rc, acct, key, src, priv, cred, noacct, removed, absent, keys, deleted, keep, asked}, ready:[], ms }
+ */
+export async function unprepOnce(t, { keys, connect = withSsh, expect = {}, credOf = installCredFor, onPhase = () => {}, timeoutMs = UNPREP_TIMEOUT_MS, now = () => Date.now() } = {}) {
+  const t0 = now();
+  const asked = expect?.removeAccount === true;
+  const res = (code, extra = {}) => ({ mode: 'unprep', ok: code === 'ok' || code === 'partial', kind: code === 'ok' || code === 'partial' ? 'done' : 'not-ready', error: '', ready: [], ms: now() - t0,
+    unprep: { code, fail: null, step: 0, rc: null, acct: '', key: '', src: null, priv: null, cred: null, noacct: false, removed: 0, absent: false, keys: null, deleted: false, keep: null, asked, ...extra } });
+  const acct = String(t?.username || '');
+  if (!ACCT_RE.test(acct)) return res('bad-acct');
+  if (acct === 'root') return res('acct-root');
+  if (t.demo || isDemoTarget(t.id)) {
+    try { onPhase('되돌리기'); } catch { /* */ }
+    return res('ok', { step: 4, acct: 'dvcadmin', key: 'demo-common', src: 'corp', priv: 'sudo', removed: 1, keys: 0, deleted: asked });
+  }
+  const info = keys?.keyInfo?.() || null;
+  const m = PUBKEY_RE.exec(String(info?.publicKey || '').trim());
+  if (!info?.usable || !m) return res('no-key');
+  const credVcs = expect?.edge ? (typeof expect.edgeVcs === 'function' ? expect.edgeVcs() : []) : (Array.isArray(expect?.corpVcs) ? expect.corpVcs : []);
+  const local = expect?.edge && typeof expect.edgeLocal === 'function' ? expect.edgeLocal() : null;
+  const cred = credOf(t, { edge: !!expect?.edge, corpVcs: credVcs, pick: expect?.pick || null, withAuth: true, feature: PREP_FEATURE, local });
+  if (!cred || cred.state !== 'ok' || !cred.auth) return res('cred', { cred: cred?.state || 'error', acct: cred?.acct || '', key: cred?.key || '', src: cred?.src || null });
+  const who = { acct: cred.acct, key: cred.key, src: cred.src };
+  if (String(cred.auth.username || '') === acct) return res('acct-prep', { step: 1, ...who });
+  const fp = cred.auth.fingerprint || '';
+  if (keyStopped(fp, now())) return res('key-stopped', { step: 1, ...who });
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), timeoutMs); timer.unref?.();
+  const file = `.dvc-fm-unprep.${crypto.randomBytes(8).toString('hex')}.sh`;
+  let step = 1; let priv = null; let parsed = null; let execTimedOut = false;
+  try {
+    const text = unprepScript({ blob: m[2] }, { removeAccount: asked });
+    onPhase('접속');
+    await connect({ host: t.host, port: t.port, username: cred.auth.username, privateKey: cred.auth.privateKey, passphrase: cred.auth.passphrase || undefined, readyTimeout: READY_TIMEOUT_MS, signal: ctl.signal }, async (api) => {
+      step = 2; onPhase('권한 확인');
+      const pr = await api.exec(PRIV_COMMAND, PREP_PRIV_MS);
+      const mm = /##DI priv (root|sudo|tty|no)\b/.exec(String(pr.stdout || ''));
+      priv = mm ? mm[1] : 'no';
+      if (priv === 'no' || priv === 'tty') return {};
+      step = 3; onPhase('되돌리기 파일 올림');
+      try { await within(api.writeFile(file, text, 0o600), PREP_UPLOAD_MS, '파일 올림'); } catch (e) {
+        parsed = { upload: String(e?.message || e).slice(0, 80) };
+        await api.exec(unprepCleanupCommand(file), PREP_CLEANUP_MS).catch(() => null);
+        return {};
+      }
+      onPhase('키 거두기');
+      let r;
+      try { r = await api.exec(unprepCommand({ sudo: priv === 'sudo', file, acct }), UNPREP_EXEC_MS); } catch (e) {
+        execTimedOut = /타임아웃/.test(String(e?.message || ''));
+        await api.exec(unprepCleanupCommand(file), PREP_CLEANUP_MS).catch(() => null);
+        throw e;
+      }
+      parsed = parseUnprepOut(r.stdout);
+      return {};
+    }, { signal: ctl.signal });
+    noteAuth(fp, true, now());
+  } catch (e) {
+    if (isSshHostKeyError(e)) return res('hostkey', { step, ...who });
+    if (isSshAuthError(e)) { noteAuth(fp, false, now()); return res('auth', { step: 1, ...who }); }
+    if (ctl.signal.aborted || execTimedOut) return res('timeout', { step, priv, ...who });
+    return res('unreachable', { step, priv, ...who });
+  } finally { clearTimeout(timer); }
+  if (priv === 'no' || priv === 'tty') return res(priv === 'tty' ? 'sudo-tty' : 'sudo-password', { step: 2, priv, ...who });
+  if (parsed?.upload) return res('upload', { step: 3, priv, ...who });
+  const marks = { noacct: !!parsed?.noacct, removed: parsed?.removed || 0, absent: !!parsed?.absent, keys: parsed?.keys ?? null, deleted: !!parsed?.deleted, keep: parsed?.keep || null };
+  const st = parsed?.steps?.includes('acct') ? 4 : parsed?.steps?.includes('key') ? 3 : 3;
+  if (!parsed?.ok && !parsed?.fail && (parsed?.rc === 124 || parsed?.rc === 137)) return res('timeout', { step: st, rc: parsed.rc, priv, ...who, ...marks });
+  if (!parsed?.ok) return res(parsed?.fail ? 'script' : 'script-other', { step: st, fail: parsed?.fail || null, rc: parsed?.rc ?? null, priv, ...who, ...marks });
+  // 계정 지우기를 골랐는데 두었으면 partial(키는 거뒀다 · 계정은 까닭과 함께 남김)
+  return res(asked && !marks.deleted && !marks.noacct ? 'partial' : 'ok', { step: 4, rc: parsed.rc, priv, ...who, ...marks });
+}
+
+export function unprepExec(credOpts = {}) {
+  return (target, o) => unprepOnce(target, { ...o, expect: { ...(o.expect || {}), ...credOpts } });
+}
+export const UNPREP_BUDGET = Object.freeze({ total: READY_TIMEOUT_MS + PREP_PRIV_MS + PREP_UPLOAD_MS + UNPREP_EXEC_MS + PREP_CLEANUP_MS + PREP_MARGIN_MS });

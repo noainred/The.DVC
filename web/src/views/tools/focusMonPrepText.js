@@ -181,3 +181,30 @@ export const PREP_STEP_LABELS = Object.freeze(['준비 계정', '접속', '권�
 export function keyLinePreview(from) {
   return `${from ? 'restrict,from="<대상 서버가 본 그 노드의 주소>"' : 'restrict'} <그 노드의 집중 모니터링 공개키> dvc-focusmon@<노드>`;
 }
+
+/* ── 되돌리기(v3.58.0 묶음 C ⑨ — '만든 계정 지우기 / 키 거두기' · 사용자 "모두 넣어서 구현해줘") ───────────────────────────── */
+/** 결과 까닭(서버 unprep.UNPREP_CODES 와 1:1 — 시험 대조). */
+export const UNPREP_CODE_TEXT = Object.freeze({
+  ok: '되돌림', partial: '키는 거둠 — 계정은 둠', cred: '준비 계정이 정해지지 않음', 'bad-acct': '수집 계정 이름이 규칙에 맞지 않음', 'acct-root': '수집 계정이 root',
+  'acct-prep': '수집 계정이 준비 계정 자신', 'no-key': '이 노드 키를 모름', 'key-stopped': '같은 키가 연달아 거부돼 잠시 쓰지 않음', auth: '준비 계정의 키 로그인 거부', hostkey: '호스트키 승인 필요',
+  unreachable: '접속하지 못함', timeout: '시한 안에 끝나지 않음', 'sudo-password': 'sudo 가 비밀번호를 물음', 'sudo-tty': 'sudo 가 터미널(tty)을 요구함', upload: '되돌리기 파일을 올리지 못함(SFTP)',
+  script: '되돌리기 파일이 멈춤', 'script-other': '되돌리기 파일이 끝까지 돌지 못함', 'not-mine': '엣지가 맡은 서버 목록에 없어 거절함', lost: '결과를 받지 못함',
+  busy: '엣지에서 같은 서버의 작업이 아직 끝나지 않음', 'queue-full': '엣지 대기열이 가득 참',
+});
+/** 계정을 둔 까닭(서버 UNPREP_KEEPS 와 1:1). */
+export const UNPREP_KEEP_TEXT = Object.freeze({
+  unmarked: '포탈이 만든 표지가 없는 계정(사람이 만들었거나 v3.58.0 전에 만듦)', 'other-keys': '다른 키가 남아 있음', busy: '그 계정의 프로세스가 돌고 있음',
+  'audit-sudoers': '디스크 점검 sudoers 에 그 계정이 있음 — 디스크 점검을 먼저 제거하세요', 'home-files': '홈에 다른 파일이 있음', userdel: '계정을 지우지 못함',
+});
+export function unprepResultText(u) {
+  if (!u) return null;
+  const parts = [u.noacct ? '그 계정이 서버에 없음' : u.removed ? `키 줄 ${u.removed}개 거둠` : u.absent ? '이 노드 키가 원래 없음' : '',
+    u.keys != null && !u.noacct ? `남은 키 ${u.keys}줄` : '', u.asked ? (u.deleted ? '계정 지움' : u.keep ? `계정 둠 — ${UNPREP_KEEP_TEXT[u.keep] || u.keep}` : '') : ''].filter(Boolean).join(' · ');
+  return { tone: u.code === 'ok' ? 'ok' : u.code === 'partial' || u.code === 'lost' ? 'warn' : 'bad', label: UNPREP_CODE_TEXT[u.code] || u.code, sub: parts };
+}
+/** 되돌리기 할 수 있나(순수) — 준비 계정이 정해짐 · 진행 중 작업 없음 · root 아님. */
+export function unprepRowState(r) {
+  const c = r?.cred || {};
+  const credOk = c.state === 'ok' || c.state === 'ambig';
+  return { can: credOk && !r?.job && r?.username !== 'root', needPick: c.state === 'ambig' };
+}

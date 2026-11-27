@@ -132,7 +132,7 @@ test('② 준비 파일을 실제로 돌린다 — sshd 정책 · 계정 · 키 
   let sb = sandbox();
   let r = runPrep(sb, 'dvcmon');
   assert.equal(r.rc, 0, r.out); assert.equal(r.p.ok, true); assert.equal(r.p.created, true); assert.equal(r.p.added, true);
-  assert.match(r.log, /sshd -T -C user=dvcmon,host=10\.48\.0\.5,addr=10\.48\.0\.5,laddr=10\.1\.0\.1,lport=22/, '이 접속의 주소 · 포트로 판정(반증 D1)'); assert.match(r.log, /useradd -m -s \/bin\/(bash|sh) dvcmon/);
+  assert.match(r.log, /sshd -T -C user=dvcmon,host=10\.48\.0\.5,addr=10\.48\.0\.5,laddr=10\.1\.0\.1,lport=22/, '이 접속의 주소 · 포트로 판정(반증 D1)'); assert.match(r.log, /useradd -m -c dvc-focusmon -s \/bin\/(bash|sh) dvcmon/, 'v3.58.0 ⑨ — 포탈이 만든 계정 표지(GECOS)');
   assert.match(r.log, /usermod -p \* dvcmon/); assert.match(r.log, /chage -M 99999 -E -1 -I -1 dvcmon/); assert.match(r.log, /runuser -u dvcmon/);
   const ak = path.join(sb.homes, 'dvcmon', '.ssh', 'authorized_keys');
   assert.equal(fs.readFileSync(ak, 'utf8'), `restrict ${PUB}\n`);
