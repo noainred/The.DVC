@@ -28,6 +28,10 @@ describe('디스크 점검 — 글 · 표시 규칙', () => {
     expect(rowStatus(row({ job: { state: 'running', mode: 'uninstall', phase: '제거', startedAt: 1 } }), 65_001)).toMatchObject({ label: '제거 중', sub: '지금 단계: 제거 · 1분 5초째' });
     expect(rowStatus(row({ job: { state: 'queued', mode: 'unprep', position: 3 } }))).toMatchObject({ label: '되돌리기 차례를 기다림', sub: '중앙 줄 3번째' });
     expect(rowStatus(row({ job: { state: 'queued', mode: 'prep', node: 'PL', delivered: true } }))).toMatchObject({ label: '접속 준비 차례를 기다림', sub: '엣지 PL 에 보냄' });
+    // 반증 3차 uninstall3-7: 설치도 같은 글(예전엔 설치만 경과 · 중앙 줄 순서가 빠졌다)
+    expect(rowStatus(row({ job: { state: 'running', mode: 'install', phase: '파일 설치', startedAt: 1 } }), 65_001)).toMatchObject({ label: '설치 중', sub: '지금 단계: 파일 설치 · 1분 5초째' });
+    expect(rowStatus(row({ job: { state: 'queued', mode: 'install', position: 3 } }))).toMatchObject({ label: '설치 차례를 기다림', sub: '중앙 줄 3번째' });
+    expect(rowStatus(row({ job: { state: 'queued', mode: 'install', node: 'PL', delivered: false } }))).toMatchObject({ label: '설치 차례를 기다림', sub: '엣지 PL 가 받아 가기를 기다림' });
     expect(rowStatus(row({ lastError: { at: 5, kind: 'auth-stopped', error: 'x' }, ready: { state: 'ready', at: 1 } })).label).toMatch(/키 로그인 거부로 멈춤/);
     expect(rowStatus(row({ lastError: { at: 1, kind: 'lost' }, ready: { state: 'nosudo', at: 5, reason: 'r' } })).label).toBe(READY_TEXT.nosudo.label); // 더 새 준비 확인이 이긴다
     expect(rowStatus(row({ ready: { state: 'ready' }, last: done({ media: 0, io: 0, realloc: 0 }) })).label).toBe('점검함');

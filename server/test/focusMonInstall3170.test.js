@@ -440,7 +440,11 @@ test('⑩-5 D1 · D2 · 통과 권한 · D6 — 설치 파일 반증 반영', ()
   const a = B.installScript({ dir: '/usr/local/libexec/dvc', oldDirs: [''] });
   assert.equal(a.includes('old_rm /usr/local/libexec/dvc/rhel_disk_audit.py'), false, '새 프로그램 경로는 지우지 않는다');
   assert.ok(a.includes(`old_rm /usr/local/sbin/dvc-disk-audit ${B.wrapperSha('')}`), '옛 실행 파일은 정리');
-  assert.equal(a.includes('rmdir'), false, '기본 경로(옛 위치 \'\')의 폴더는 지우지 않는다');
+  // 묶음 C 반증 3차 uninstall3-6: 옛 위치가 기본 경로('')면 포탈 폴더도 제거와 같은 규칙(da_rmdir_own — **비었을 때만** rmdir). 여기처럼 새 프로그램이 그 폴더에 있으면
+  //   notempty 로 남는다(방금 놓은 파일 · 폴더를 지우지 않는다 — 사본으로 실제로 돌리는 시험은 focusMonUninstall3590 ②-3). 예전 단언('rmdir 없음')은 빈 폴더를 영구히 남기는 동작을 고정했다.
+  assert.ok(a.includes('\nda_rmdir_own /usr/local/libexec/dvc >/dev/null || true\n'), '기본 경로(옛 위치 \'\')의 폴더는 비었을 때만 지운다');
+  assert.ok(a.indexOf('da_rmdir_own /usr/local/libexec/dvc >') > a.indexOf('install -o root -g root -m 0644 "$T/rhel_disk_audit.py"'), '새 파일을 놓은 뒤에 정리한다(그래서 겹치면 notempty)');
+  assert.equal(/\nrmdir /.test(a), false, '맨 rmdir 은 없다');
   const b = B.installScript({ dir: '', oldDirs: ['/usr/local/libexec/dvc'] });
   assert.equal(b.includes('old_rm /usr/local/libexec/dvc/rhel_disk_audit.py'), false, '반대 방향도 새 프로그램 경로는 두기');
   assert.ok(b.includes(`old_rm /usr/local/libexec/dvc/dvc-disk-audit ${B.wrapperSha('/usr/local/libexec/dvc')}`));
