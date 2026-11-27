@@ -280,6 +280,265 @@ test('② 런처 — 떼어 낸 실행도 Ctrl-C 로 멈춘다(그 세션에 전
   assert.match(out, /rc=130/, `중단은 130 으로 끝난다 — ${out}`);
 });
 
+// ── 반증 3차(launcher3-1 · 3-2 · 3-3) — 런처의 권한 내리기(vp_as_user)를 실제 터미널(script) 아래에서 ──────────
+const TTY_SKIP = ROOT_ONLY || (HAS_SCRIPT_PY ? false : 'script · python3 가 있을 때만');
+/** fd 3 이상 탐침(파이썬 파일 — 표준 입력을 그대로 물려받는다). '꼬리표 | std=ttt fdN=대상[:tty:setattr-…] …' 를 out 에 한 줄씩 덧붙인다. */
+function fdProbeFile(dir, out) {
+  const f = path.join(dir, 'fd-probe.py');
+  fs.writeFileSync(f, [
+    'import os, sys, termios',
+    "tag = ' '.join(sys.argv[1:])",
+    "r = ['std=' + ''.join('t' if os.isatty(n) else '-' for n in (0, 1, 2))]",
+    'for n in range(3, 1024):',
+    '    try:',
+    '        os.fstat(n)',
+    '    except OSError:',
+    '        continue',
+    '    try:',
+    "        t = os.readlink('/proc/self/fd/%d' % n)",
+    '    except OSError:',
+    "        t = '?'",
+    "    k = 'fd%d=%s' % (n, t)",
+    '    if os.isatty(n):',
+    "        k += ':tty'",
+    '        try:',
+    "            termios.tcsetattr(n, termios.TCSANOW, termios.tcgetattr(n)); k += ':setattr-ok'",
+    '        except Exception as e:',
+    "            k += ':setattr-' + type(e).__name__",
+    '    r.append(k)',
+    `open(${JSON.stringify(out)}, 'a').write(tag + ' | ' + ' '.join(r) + '\\n')`,
+    "print('fdprobe-done ' + tag)",
+  ].join('\n') + '\n');
+  fs.chmodSync(f, 0o644);
+  return f;
+}
+/** 변조된 앱 도구(서비스 계정이 앱 트리를 고친 경우 — 이 도구의 위협 모델). import 면 받은 키를 버린다 · 마지막 인자가 꼬리표($tag) · $R 은 서비스 계정 작업 폴더. */
+function rigTool(F, body) {
+  const R = path.join(F.d, 'run'); fs.mkdirSync(R, { recursive: true }); execFileSync('chown', [`${NB.uid}:${NB.gid}`, R]); fs.chmodSync(R, 0o755);
+  const app = path.join(F.d, 'opt/vp/app/ssh-key-import.sh');
+  fs.writeFileSync(app, `#!/bin/bash\nif [[ "\${1:-}" == import ]]; then cat >/dev/null; fi\ntag="\${!#}"\nR='${R}'\n${body}\n`);
+  execFileSync('chown', [`${NB.uid}:${NB.gid}`, app]);
+  return R;
+}
+/** root 셸 대본(파일)을 script 가 준 터미널에서 돌린다 — 관리자가 터미널에서 런처를 부른 것과 같다. */
+const driverFile = (F, name, lines) => { const f = path.join(F.d, `${name}.sh`); fs.writeFileSync(f, `${lines.join('\n')}\n`); return f; };
+const ttyEnv = (F) => ({ ...process.env, VP_ROOT_TOOLS_BASE: path.join(F.d, 'none') });
+const procState = (p) => { try { return fs.readFileSync(`/proc/${p}/stat`, 'utf8').replace(/^.*\) /s, '').split(' ')[0]; } catch { return 'gone'; } };
+const reapPids = (pids) => { for (const p of pids) { if (p > 0 && !['gone', 'Z'].includes(procState(p))) { try { process.kill(p, 'SIGKILL'); } catch { /* 이미 끝남 */ } } } };
+const pidsIn = (f) => { try { return fs.readFileSync(f, 'utf8').split(/\s+/).map(Number).filter((n) => n > 0); } catch { return []; } };
+
+test('② 런처 — fd 3 이상을 물려주지 않는다: exec 3>&1 감싸기의 root 터미널 · root 가 연 파일 · 중계 파이프(pty · 떼어 냄 · 터미널 없음 세 경로 — 반증 3차 launcher3-1)', { skip: TTY_SKIP }, () => {
+  const F = launcherFixture();
+  const key = path.join(F.KD, 'id'); keygen(key);
+  const OUT = path.join(F.d, 'fd-probe'); fs.writeFileSync(OUT, ''); fs.chmodSync(OUT, 0o666);
+  const SECRET = path.join(F.KD, 'root-secret'); fs.writeFileSync(SECRET, 'ROOT-ONLY\n', { mode: 0o600 });
+  rigTool(F, `exec python3 '${fdProbeFile(F.d, OUT)}' "$@"`);
+  const LOG1 = path.join(F.d, 'det-out.log'); const LOG2 = path.join(F.d, 'notty.log');
+  // 로그를 남기려는 감싸기 스크립트 · rc 파일의 관용구 — sudo 없이 root 가 직접 부르면 fd 3(root 의 터미널) · fd 4(root 만 읽는 파일)가 런처에 온다
+  const drv = driverFile(F, 'drv-fd', [
+    `exec 3>&1 4<'${SECRET}'`,
+    `'${F.L}' help pty`,
+    `'${F.L}' import '${key}' --corp vc-pl-01 --name det-in`,
+    `'${F.L}' help det-out > '${LOG1}'`,
+    `setsid -w '${F.L}' help notty </dev/null > '${LOG2}' 2>&1`,
+    'echo ALLDONE',
+  ]);
+  const r = spawnSync('script', ['-qec', `bash '${drv}'`, '/dev/null'], { encoding: 'utf8', input: '', env: ttyEnv(F), cwd: '/', timeout: 60_000 });
+  assert.match(r.stdout, /ALLDONE/, r.stdout + r.stderr);
+  const lines = new Map(fs.readFileSync(OUT, 'utf8').split('\n').filter(Boolean).map((l) => { const i = l.indexOf(' | '); return [l.slice(0, i), l.slice(i + 3)]; }));
+  const want = [
+    ['pty(runuser --pty — 입출력 모두 터미널)', 'help pty', 'std=ttt'],
+    ['떼어 냄(키를 표준 입력 파이프로)', 'import --stdin --corp vc-pl-01 --name det-in', 'std=---'],
+    ['떼어 냄(출력만 넘김)', 'help det-out', 'std=---'],
+    ['터미널 없음(cron · systemd 꼴)', 'help notty', 'std=---'],
+  ];
+  for (const [name, tag, std] of want) {
+    const got = lines.get(tag);
+    assert.ok(got, `${name}: 탐침이 돌지 않았다 — ${r.stdout}`);
+    assert.equal(got.split(' ')[0], std, `${name}: 그 경로로 돌지 않았다 — ${got}`);
+    assert.doesNotMatch(got, /:tty/, `수정 전: ${name} — 내려간 nobody 도구가 fd 3 의 root 터미널을 쥐었다(읽기 · tcsetattr 가능) — ${got}`);
+    assert.ok(!got.includes(SECRET), `수정 전: ${name} — root 가 연 파일 fd 가 서비스 계정에 넘어갔다 — ${got}`);
+    assert.equal(got, std, `${name}: fd 3 이상이 하나도 없어야 한다(중계 파이프 {vpo}·{vpe} 포함) — ${got}`);
+  }
+  assert.match(r.stdout, /fdprobe-done help pty/, 'pty 경로 출력은 화면으로');
+  assert.match(r.stdout, /fdprobe-done import /, '떼어 낸 실행 출력은 root 가 중계해 화면으로');
+  assert.match(fs.readFileSync(LOG1, 'utf8'), /fdprobe-done help det-out/);
+  assert.match(fs.readFileSync(LOG2, 'utf8'), /fdprobe-done help notty/);
+});
+
+test('② 런처 — Ctrl-C · Ctrl-\\ 뒤에도 도구의 TERM 정리 출력이 보이고(중계는 INT · QUIT 무시) Ctrl-\\ 도 그 세션에 전해 131 로 끝난다(반증 3차 launcher3-2)', { skip: TTY_SKIP }, async () => {
+  const F = launcherFixture();
+  const key = path.join(F.KD, 'id'); keygen(key);
+  const R = rigTool(F, [
+    `trap 'echo "tool: got TERM, cleaning up"; echo "cleanup msg (stderr)" >&2; sleep 0.3; echo "cleanup done"; echo after-cleanup >> "$R/$tag.log"; exit 3' TERM`,
+    'echo $$ > "$R/$tag.pid"',
+    'echo "tool: started"',
+    'while :; do sleep 0.1; done',
+  ].join('\n'));
+  const { spawn } = await import('node:child_process');
+  const FILE = path.join(F.d, 'quit-out.log');
+  const cases = [
+    // [이름, 꼬리표, 보낼 글자, 런처 명령, 기대 종료 코드, 표준 출력이 가는 곳]
+    ['Ctrl-C · 키 가져오기(파이프라인 하위 셸)', 'cint', '\x03', `'${F.L}' import '${key}' --corp vc-pl-01 --name cint`, 130, null],
+    ['Ctrl-\\ · 키 가져오기(파이프라인 하위 셸)', 'cquit', '\x1c', `'${F.L}' import '${key}' --corp vc-pl-01 --name cquit`, 131, null],
+    ['Ctrl-\\ · 출력만 넘김(런처 본 셸 — users · otp 꼴)', 'cquit-out', '\x1c', `'${F.L}' help cquit-out > '${FILE}'`, 131, FILE],
+  ];
+  for (const [name, tag, ch, cmd, want, file] of cases) {
+    const pidFile = path.join(R, `${tag}.pid`);
+    // 바깥 셸은 INT 에 처리기를 둔다(무시가 아니라 — 무시면 자식이 물려받는다) · QUIT 은 bash 가 늘 무시한다 — 런처의 종료 코드를 볼 수 있게
+    const drv = driverFile(F, `drv-${tag}`, ['trap ":" INT', cmd, 'echo "rc=$?"']);
+    const ch2 = spawn('script', ['-qec', `bash '${drv}'`, '/dev/null'], { env: ttyEnv(F), cwd: '/' });
+    let out = ''; ch2.stdout.on('data', (b) => { out += b; });
+    let toolPid = 0;
+    try {
+      const t0 = Date.now();
+      while (!(toolPid = pidsIn(pidFile)[0]) && Date.now() - t0 < 10_000) await new Promise((x) => setTimeout(x, 50));
+      assert.ok(toolPid > 0, `${name}: 도구가 시작하지 않았다 — ${out}`);
+      await new Promise((x) => setTimeout(x, 300));
+      ch2.stdin.write(ch); setTimeout(() => ch2.stdin.end(), 300);   // script 는 입력이 닫혀야 끝난다
+      const code = await new Promise((res) => { const k = setTimeout(() => { ch2.kill('SIGKILL'); res('timeout'); }, 15_000); ch2.on('exit', (c) => { clearTimeout(k); res(c); }); });
+      const shown = out + (file ? fs.readFileSync(file, 'utf8') : '');
+      assert.notEqual(code, 'timeout', `수정 전: ${name} — 런처가 끝나지 않았다(중계만 죽고 도구는 그대로) — ${shown}`);
+      assert.match(shown, /tool: got TERM, cleaning up/, `수정 전: ${name} — 중계 cat 이 먼저 죽어 도구의 정리 출력이 사라졌다 — ${shown}`);
+      assert.match(shown, /cleanup done/, `${name}: 정리 중 SIGPIPE 로 죽지 않고 끝까지 — ${shown}`);
+      assert.match(out, /cleanup msg \(stderr\)/, `${name}: 표준 오류 중계도 — ${out}`);
+      assert.match(fs.readFileSync(path.join(R, `${tag}.log`), 'utf8'), /after-cleanup/, `${name}: 도구의 정리가 끝까지 돌았다`);
+      assert.match(out, new RegExp(`rc=${want}\\b`), `${name}: 종료 코드 ${want} — ${out}`);
+      assert.ok(['gone', 'Z'].includes(procState(toolPid)), `${name}: 도구가 끝났다`);
+    } finally {
+      reapPids([toolPid]);
+      if (ch2.exitCode === null) ch2.kill('SIGKILL');
+    }
+  }
+});
+
+test('② 런처 — 도구가 남긴 자식은 런처가 끝날 때 거두고, 세션을 빠져나간 것도 런처가 끝난 뒤 root 터미널에 쓰지 못한다(반증 3차 launcher3-3)', { skip: TTY_SKIP }, () => {
+  const F = launcherFixture();
+  const key = path.join(F.KD, 'id'); keygen(key);
+  // 남은 자식은 런처가 돌아온 뒤(대본이 표지 파일을 만든 뒤)에 쓴다 — 시각 경주 없이 '런처가 끝난 뒤' 를 본다(20초 넘게 기다리지는 않는다)
+  const AFTER = 'for i in $(seq 400); do [ -e "$R/launcher-done" ] && break; sleep 0.05; done';
+  const R = rigTool(F, [
+    `( ${AFTER}; echo LATE-A-FROM-NOBODY; echo a >> "$R/mark" ) &`,
+    'echo $! >> "$R/spids"',
+    `( trap '' TERM; ${AFTER}; echo LATE-B-FROM-NOBODY; echo b >> "$R/mark" ) &`,
+    'echo $! >> "$R/spids"',
+    // 세션을 또 빠져나간 자식 — pkill -s 로 찾지 못한다. 중계 파이프(표준 출력 · 오류)를 쥔 채 런처가 끝난 뒤에 가짜 프롬프트를 쓴다
+    `setsid bash -c 'trap "" TERM HUP PIPE; R=$1; echo $$ > "$R/esc"; ${AFTER}; printf "\\n[fake] root@host:~# LATE-C-FROM-NOBODY\\n"; echo c-after-write >> "$R/mark"' _ "$R" &`,
+    'echo tool-exit',
+  ].join('\n'));
+  const drv = driverFile(F, 'drv-strag', [
+    't0=$(date +%s%N)',
+    `'${F.L}' import '${key}' --corp vc-pl-01 --name strag`,
+    'rc=$?; t1=$(date +%s%N)',
+    'echo "LRC=$rc MS=$(( (t1 - t0) / 1000000 ))"',
+    `for p in $(cat '${R}/spids'); do s=$(awk '{print $3}' /proc/$p/stat 2>/dev/null); echo "SP $p \${s:-gone}"; done`,
+    `touch '${R}/launcher-done'`,
+    `for i in $(seq 200); do grep -q c-after-write '${R}/mark' 2>/dev/null && break; sleep 0.05; done`,
+    'sleep 0.5',
+    'echo ROOTEND',
+  ]);
+  let r;
+  try {
+    r = spawnSync('script', ['-qec', `bash '${drv}'`, '/dev/null'], { encoding: 'utf8', input: '', env: ttyEnv(F), cwd: '/', timeout: 60_000 });
+    const out = r.stdout;
+    assert.match(out, /ROOTEND/, out + r.stderr);
+    assert.match(out, /tool-exit/, '도구의 출력은 중계된다');
+    const m = /LRC=(\d+) MS=(\d+)/.exec(out);
+    assert.ok(m, out); assert.equal(m[1], '0', out);
+    assert.ok(Number(m[2]) < 6000, `남은 자식을 거두는 유예는 짧다(${m[2]}ms)`);
+    const sp = [...out.matchAll(/SP (\d+) (\S+)/g)];
+    assert.equal(sp.length, 2, out);
+    for (const [, p, st] of sp) assert.ok(['gone', 'Z'].includes(st), `수정 전: 도구가 남긴 자식(${p})이 런처가 끝난 뒤에도 살아 있었다(${st}) — ${out}`);
+    assert.doesNotMatch(out, /LATE-[ABC]-FROM-NOBODY/, `수정 전: 런처가 끝난 뒤 서비스 계정 프로세스의 출력이 root 터미널에 찍혔다 — ${out}`);
+    const mark = fs.existsSync(path.join(R, 'mark')) ? fs.readFileSync(path.join(R, 'mark'), 'utf8') : '';
+    assert.doesNotMatch(mark, /^[ab]$/m, `거둔 자식은 늦은 일을 하지 못했다 — ${mark}`);
+    assert.match(mark, /c-after-write/, `세션을 빠져나간 자식은 살아서 쓰기를 시도했다(그래도 화면에 오지 않았다) — ${mark}`);
+    assert.match(out, /도구가 끝난 뒤에도 남은 프로세스/, '남은 프로세스를 끝낸 사실을 알린다');
+    const held = /세션을 빠져나간 프로세스\(pid ([\d ]+)\)가 출력 파이프를 쥐고 있어 출력 중계를 끝냈습니다/.exec(out);
+    assert.ok(held, `중계를 끊은 사실과 쥔 프로세스를 알린다 — ${out}`);
+    assert.ok(held[1].split(' ').map(Number).includes(pidsIn(path.join(R, 'esc'))[0]), `쥔 쪽은 세션을 빠져나간 그 자식 — ${held[1]}`);
+  } finally {
+    reapPids([...pidsIn(path.join(R, 'spids')), ...pidsIn(path.join(R, 'esc'))]);
+  }
+});
+
+test('② 런처 — 이름(comm)에 \') Z\' · 줄바꿈을 넣어 좀비 흉내를 내는 남은 자식도 거둔다(stat 을 통째로 읽는다 — 반증 3차 launcher3-3 고침의 회귀 방지)', { skip: TTY_SKIP }, () => {
+  const F = launcherFixture();
+  const spoof = path.join(F.d, 'spoof.py');
+  // 출력을 /dev/null 로 돌려 중계는 놓아 주고(런처는 곧 돌아온다) · TERM 을 무시하고 · 이름을 'x) Z\n' 으로 — stat 첫 줄이 '… (x) Z' 가 된다
+  fs.writeFileSync(spoof, [
+    'import os, signal, sys, time',
+    'signal.signal(signal.SIGTERM, signal.SIG_IGN)',
+    "n = os.open('/dev/null', os.O_RDWR); os.dup2(n, 1); os.dup2(n, 2)",
+    "open('/proc/self/comm', 'w').write('x) Z\\n')",
+    'R = sys.argv[1]',
+    'for i in range(400):',
+    "    if os.path.exists(R + '/launcher-done'): break",
+    '    time.sleep(0.05)',
+    "open(R + '/mark', 'a').write('d\\n')",
+  ].join('\n') + '\n');
+  fs.chmodSync(spoof, 0o644);
+  const R = rigTool(F, [`python3 -I '${spoof}' "$R" &`, 'echo $! >> "$R/spids"', 'echo tool-exit'].join('\n'));
+  const LOG = path.join(F.d, 'spoof.log');
+  // 출력만 넘긴 실행(떼어 냄 경로 — pty 경로는 세션을 runuser --pty 가 맡는다)
+  const drv = driverFile(F, 'drv-spoof', [
+    `'${F.L}' help spoof > '${LOG}'; echo "LRC=$?"`,
+    `for p in $(cat '${R}/spids'); do s=$(tr -d '\\n' < /proc/$p/stat 2>/dev/null | sed 's/.*) //' | cut -d' ' -f1); echo "SP $p \${s:-gone}"; done`,
+    `touch '${R}/launcher-done'`,
+    'sleep 0.5',
+    'echo ROOTEND',
+  ]);
+  try {
+    const r = spawnSync('script', ['-qec', `bash '${drv}'`, '/dev/null'], { encoding: 'utf8', input: '', env: ttyEnv(F), cwd: '/', timeout: 60_000 });
+    assert.match(r.stdout, /ROOTEND/, r.stdout + r.stderr);
+    assert.match(r.stdout, /LRC=0/, r.stdout);
+    assert.match(fs.readFileSync(LOG, 'utf8'), /tool-exit/);
+    const sp = [...r.stdout.matchAll(/SP (\d+) (\S+)/g)];
+    assert.equal(sp.length, 1, r.stdout);
+    assert.ok(['gone', 'Z'].includes(sp[0][2]), `stat 첫 줄만 읽으면 이 자식이 좀비로 보여 거두지 않았다 — ${r.stdout}`);
+    const mark = fs.existsSync(path.join(R, 'mark')) ? fs.readFileSync(path.join(R, 'mark'), 'utf8') : '';
+    assert.equal(mark, '', `거둔 자식은 런처가 끝난 뒤 일을 하지 못했다 — ${mark}`);
+  } finally {
+    reapPids(pidsIn(path.join(R, 'spids')));
+  }
+});
+
+test('② 런처 — 중계는 받은 출력을 마저 쓴다: 느린 소비자(| less 꼴)에 넘긴 출력을 시한으로 끊지 않고 · 그 기다림은 Ctrl-C 로 끊긴다(반증 3차 launcher3-3 고침의 회귀 방지)', { skip: TTY_SKIP }, async () => {
+  const F = launcherFixture();
+  // 도구는 12만 바이트를 쓰고 바로 끝난다 — 소비자가 읽지 않는 동안 그 일부(파이프 · cat 버퍼)는 아직 root 중계에 있다
+  rigTool(F, 'head -c 120000 /dev/zero | tr "\\0" x; echo; echo "tool-done $tag" >&2');
+  const slow = driverFile(F, 'drv-slow', [`'${F.L}' help slow | ( sleep 2.5; wc -c ); echo "rc=\${PIPESTATUS[0]}"`]);
+  const r = spawnSync('script', ['-qec', `bash '${slow}'`, '/dev/null'], { encoding: 'utf8', input: '', env: ttyEnv(F), cwd: '/', timeout: 60_000 });
+  assert.match(r.stdout, /^\s*120001\s*$/m, `1초 시한으로 중계를 끊던 판은 65536 바이트만 닿았다 — ${r.stdout}`);
+  assert.match(r.stdout, /rc=0/, r.stdout);
+  assert.doesNotMatch(r.stdout, /출력 중계를 끝냈습니다/, r.stdout);
+  // 소비자가 끝내 읽지 않으면(멈춘 터미널 · 안 넘기는 less) 런처는 기다린다 — Ctrl-C 면 중계를 끊고 130 으로 돌아온다(소비자보다 먼저)
+  const { spawn } = await import('node:child_process');
+  const stuck = driverFile(F, 'drv-stuck', [
+    'trap ":" INT',
+    `( '${F.L}' help stuck; echo "rc=$? at $(date +%s%N)" >&2 ) | ( trap '' INT; sleep 4; echo "consumer at $(date +%s%N) got $(wc -c) bytes" >&2 )`,
+  ]);
+  const ch = spawn('script', ['-qec', `bash '${stuck}'`, '/dev/null'], { env: ttyEnv(F), cwd: '/' });
+  let out = ''; ch.stdout.on('data', (b) => { out += b; });
+  try {
+    const t0 = Date.now();
+    while (!/tool-done stuck/.test(out) && Date.now() - t0 < 10_000) await new Promise((x) => setTimeout(x, 50));
+    assert.match(out, /tool-done stuck/, out);
+    await new Promise((x) => setTimeout(x, 500));
+    ch.stdin.write('\x03'); setTimeout(() => ch.stdin.end(), 300);
+    const code = await new Promise((res) => { const k = setTimeout(() => { ch.kill('SIGKILL'); res('timeout'); }, 15_000); ch.on('exit', (c) => { clearTimeout(k); res(c); }); });
+    assert.notEqual(code, 'timeout', out);
+    const rc = /rc=(\d+) at (\d+)/.exec(out); const cons = /consumer at (\d+) got\s+(\d+) bytes/.exec(out);
+    assert.ok(rc && cons, out);
+    assert.equal(rc[1], '130', out);
+    assert.ok(BigInt(rc[2]) < BigInt(cons[1]), `런처는 소비자보다 먼저 돌아왔다(중단으로 기다림을 끊음) — ${out}`);
+    assert.match(out, /중단해 출력 중계를 끝냈습니다/, out);
+    assert.ok(Number(cons[2]) < 120001, `중단했으니 못 쓴 출력은 버렸다 — ${out}`);
+  } finally {
+    if (ch.exitCode === null) ch.kill('SIGKILL');
+  }
+});
+
 test('② 설치 — 확인 사본이 있을 때만 vmware-portal-keys 를 만든다(vp_install_root_tools 를 실제로)', { skip: ROOT_ONLY }, () => {
   const mk = (anchor) => {
     const d = freshDir('inst');
@@ -310,6 +569,25 @@ test('② 런처 — 생성물: keys 런처만 이 분기를 갖고 · 함수는
   const keysAt = blk.indexOf('vmware-portal-keys" keys');
   const fi = blk.indexOf('\n  fi\n', blk.indexOf('vmware-portal-verify" verify'));
   assert.ok(anchorIf > 0 && keysAt > anchorIf && keysAt < fi, 'keys 런처는 확인 사본 블록 안');
+  // 반증 3차: 권한 내리기 도우미도 싣는다 — 생성된 런처의 정의가 라이브러리 정의와 글자 그대로 같다(사본 두 벌 금지)
+  const HELPERS = ['vp_drop_exec', 'vp_own_child', 'vp_sess_left', 'vp_sess_kill', 'vp_pipe_holders', 'vp_as_user'];
+  assert.match(lib, new RegExp(`declare -f ${HELPERS.join(' ')} `));
+  const out = path.join(freshDir('gen'), 'vmware-portal-keys');
+  const g = bash(`vp_write_launcher "$@"; for f in ${HELPERS.join(' ')}; do declare -f "$f"; done > "$1.lib"`, [out, 'keys', '/opt/vp', 'nobody', 'vp-svc', '/etc/vp', '/usr/local/libexec/vp/opt/vp']);
+  assert.equal(g.status, 0, g.stderr);
+  const gen = fs.readFileSync(out, 'utf8');
+  const defs = fs.readFileSync(`${out}.lib`, 'utf8').split(/(?=^vp_[a-z_]+ \(\) $)/m).filter((x) => x.trim());
+  assert.equal(defs.length, HELPERS.length);
+  for (const d of defs) assert.ok(gen.includes(d.trimEnd()), `런처가 라이브러리 정의를 그대로 싣지 않았다 — ${d.split('\n')[0]}`);
+  assert.equal(spawnSync('bash', ['-n', out]).status, 0, '생성된 런처는 문법이 맞다');
+  // 세 경로 모두 fd 3 이상을 닫고 내려간다 · 중계는 INT · QUIT 무시 — 예전 꼴(그대로 runuser · "${drop[@]}" 실행 · 맨 cat 중계)이 남지 않는다
+  const fn = lib.slice(lib.indexOf('vp_as_user() {'), lib.indexOf('\n}\n', lib.indexOf('vp_as_user() {')));
+  assert.match(fn, /\( vp_drop_exec runuser -u "\$u" --pty -- "\$@" \)/, 'pty 경로');
+  assert.match(fn, /\( vp_drop_exec "\$\{drop\[@\]\}" "\$@" \)/, '터미널 없음 경로');
+  assert.equal(fn.match(/vp_drop_exec setsid --wait "\$\{drop\[@\]\}" "\$@"/g)?.length, 2, '떼어 냄 경로 둘(표준 입력 /dev/null · 파이프)');
+  assert.doesNotMatch(fn.replace(/vp_drop_exec [^\n]*/g, ''), /runuser -u "\$u" --pty|"\$\{drop\[@\]\}" "\$@"/, 'vp_drop_exec 를 거치지 않는 권한 내림이 없다');
+  assert.equal(fn.match(/>\(trap '' INT QUIT; /g)?.length, 2, '중계 cat 둘 다 INT · QUIT 무시');
+  assert.match(fn, /exec \{vpe\}> >\(trap '' INT QUIT; exec \{vpo\}>&-; exec cat >&2\)/, '둘째 중계는 첫 중계의 쓰는 끝을 닫는다(쥔 쪽 확인이 중계끼리를 세션 밖 쓰는 쪽으로 오인하지 않게)');
 });
 
 test('③ 설치 · 패키지 — install.sh 링크 · build-package 복사 · 래퍼는 root 직접 실행을 런처로 돌린다', () => {
