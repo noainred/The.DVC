@@ -12,7 +12,14 @@ export function aclInfo(groupAcl, group) {
   if (!a || !a.restricted) return { restricted: false, canWrite: true, writers: [] };
   return { restricted: true, canWrite: a.canWrite === true, writers: Array.isArray(a.writers) ? a.writers.filter((x) => typeof x === 'string') : [] };
 }
-export const canWriteTarget = (groupAcl, t) => aclInfo(groupAcl, t?.group || '').canWrite;
+/**
+ * 이 서버를 바꿀 수 있나 — 서버가 내려 준 '못 바꾸는 서버' 목록(`aclBlocked` — 같은 기계의 별칭 · 제한 그룹까지 서버가 판정)이 있으면 그것으로,
+ * 없으면(옛 응답) 그룹 이름으로(반증 acl-5 — 화면 잠금과 서버 판정이 갈렸다).
+ */
+export function canWriteTarget(groupAcl, t, blocked = null) {
+  if (blocked && typeof blocked.has === 'function') return !blocked.has(t?.id);
+  return aclInfo(groupAcl, t?.group || '').canWrite;
+}
 
 /** 그룹 표지 — 제한 없음이면 null. */
 export function aclBadge(info) {
@@ -24,10 +31,19 @@ export function aclBadge(info) {
 }
 
 /** 고른 서버 가운데 이 계정이 바꿀 수 없는 것(이름) — 고른 서버로 하는 단추의 잠금 · 까닭. */
-export function blockedNames(groupAcl, ids = [], byId = new Map()) {
+export function blockedNames(groupAcl, ids = [], byId = new Map(), blocked = null) {
   const out = [];
-  for (const id of ids) { const t = byId.get(id); if (t && !canWriteTarget(groupAcl, t)) out.push(t.name || id); }
+  for (const id of ids) { const t = byId.get(id); if (t && !canWriteTarget(groupAcl, t, blocked)) out.push(t.name || id); }
   return out;
+}
+/** 수집 하나 전체(연장 · 끝)를 할 수 있나 — 그 수집의 서버 모두. */
+export const sessionWritable = (s, blocked) => !(blocked && typeof blocked.has === 'function') || !(Array.isArray(s?.targets) ? s.targets : []).some((id) => blocked.has(id));
+/** 묶음으로 보낸 요청의 실패 사유(403 사유 · 그 밖은 요청 실패) — '다시 누르세요' 로 뭉개지 않는다(반증 acl-6). */
+export function settledText(rs = [], verbOk, verbBad) {
+  const bad = rs.filter((x) => x.status === 'rejected');
+  if (!bad.length) return { tone: 'ok', text: verbOk };
+  const why = [...new Set(bad.map((x) => x.reason?.body?.reason || x.reason?.message || '요청 실패'))].slice(0, 2).join(' / ');
+  return { tone: 'bad', text: `${verbBad} ${bad.length}건 — ${why}` };
 }
 export function blockedText(names = []) {
   if (!names.length) return '';

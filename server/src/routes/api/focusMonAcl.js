@@ -18,9 +18,17 @@ export function aclGate(req) {
   return (q = {}) => groupWriteIssue({ username, ownerTier, acl, ...q });
 }
 
+/** 이 계정이 바꿀 수 없는 서버 id(화면 잠금 — 같은 기계 판정까지 서버가 한다). 소유자 등급이면 빈 목록. */
+export function aclBlockedIds(req) {
+  if (isOwnerTierReq(req)) return [];
+  const gate = aclGate(req);
+  return registry.aclTargetsOf(registry.listTargets()).filter((t) => gate({ targets: [t] })).map((t) => t.id);
+}
+
 /** 대상들을 바꾸는 서버 조작을 막았으면 403 을 보내고 true. targets 는 등록부(보이는) 대상 — group 칸을 본다. */
 export function aclDenied(req, res, targets) {
-  const d = aclGate(req)({ targets: (Array.isArray(targets) ? targets : []).filter(Boolean) });
+  // 반증 acl-2: 같은 기계의 다른 항목(별칭)이 든 제한 그룹도 함께 본다 — 등록부가 별칭 그룹을 붙인다
+  const d = aclGate(req)({ targets: registry.aclTargetsOf((Array.isArray(targets) ? targets : []).filter(Boolean)) });
   if (!d) return false;
   res.status(d.status || 403).json(d);
   return true;

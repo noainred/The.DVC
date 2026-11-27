@@ -1,6 +1,6 @@
 // v3.59.0 묶음 C ⑨ 그룹별 쓰기 권한 — 화면 판정 · 문구(focusMonAclText.js). 판정은 서버가 내려 준 groupAcl 값만 읽는다.
 import { describe, it, expect } from 'vitest';
-import { aclInfo, aclBadge, canWriteTarget, blockedNames, blockedText, aclSavedText, ACL_NO_WRITE } from './focusMonAclText.js';
+import { aclInfo, aclBadge, canWriteTarget, blockedNames, blockedText, aclSavedText, sessionWritable, settledText, ACL_NO_WRITE } from './focusMonAclText.js';
 
 const G = { DB: { restricted: true, canWrite: false, writers: ['b', 'c'] }, WAS: { restricted: true, canWrite: true, writers: ['a'] } };
 
@@ -27,6 +27,19 @@ describe('focusMonAclText', () => {
     expect(blockedText(['a', 'b', 'c', 'd'])).toBe('쓰기 제한 그룹의 서버 4대(a, b, c 등)는 바꿀 수 없습니다 — 고르기에서 빼세요.');
     expect(aclSavedText('DB', [])).toBe('그룹 DB 의 쓰기 제한을 풀었습니다.');
     expect(aclSavedText('DB', ['b'])).toContain('b 계정(과 설정 소유자)만');
+  });
+  it('서버가 내려 준 잠금 목록(같은 기계의 별칭까지)이 그룹 이름보다 먼저 — 반증 acl-5 · acl-6', () => {
+    const blocked = new Set(['x2']);
+    expect(canWriteTarget(G, { id: 'x1', group: 'DB' }, blocked)).toBe(true);   // 목록이 있으면 목록만 본다
+    expect(canWriteTarget(G, { id: 'x2', group: '' }, blocked)).toBe(false);  // 그룹 없는 별칭도 잠김
+    expect(canWriteTarget(G, { id: 'x1', group: 'DB' }, null)).toBe(false);   // 옛 응답(목록 없음)은 그룹으로
+    expect(blockedNames(G, ['x1', 'x2'], new Map([['x1', { id: 'x1', name: 'a' }], ['x2', { id: 'x2', name: 'b' }]]), blocked)).toEqual(['b']);
+    expect(sessionWritable({ targets: ['x1', 'x2'] }, blocked)).toBe(false);
+    expect(sessionWritable({ targets: ['x1'] }, blocked)).toBe(true);
+    expect(sessionWritable({ targets: ['x2'] }, null)).toBe(true);
+    const st = settledText([{ status: 'fulfilled' }, { status: 'rejected', reason: { body: { reason: '쓰기 제한 그룹' } } }], '끝냄', '못 끝낸 것');
+    expect(st).toEqual({ tone: 'bad', text: '못 끝낸 것 1건 — 쓰기 제한 그룹' });
+    expect(settledText([{ status: 'fulfilled' }], '끝냄', 'x')).toEqual({ tone: 'ok', text: '끝냄' });
   });
   it('문구에 백틱이 없다(BoldText 규약)', async () => {
     const M = await import('./focusMonAclText.js');

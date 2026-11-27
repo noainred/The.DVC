@@ -23,7 +23,7 @@ import { ipBlockReason } from '../util/ssrfBlock.js';
 import { parseCsvRows, unguardCell } from '../util/csv.js';
 import { normProcEvery } from './script.js';
 import { resolvePickedDc, matchDatacenterId } from '../collector/datacenterMatch.js'; // v3.11.0 법인(DataCenter) 고르기 규칙 하나(순수)
-import { normAcl, WRITERS_MAX, USERNAME_RE } from './groupAcl.js'; // v3.59.0 그룹별 쓰기 권한(판정 코어 하나)
+import { normAcl, WRITERS_MAX, USERNAME_RE, aliasGroupsOf, machineKey } from './groupAcl.js'; // v3.59.0 그룹별 쓰기 권한(판정 코어 하나)
 
 const FILE = () => path.join(config.configDir, 'focusmon-targets.json');
 export const MAX_TARGETS = 500;
@@ -224,6 +224,11 @@ export function deleteGroup(name, { gate = null } = {}) {
  * (라우트가 고르는 규칙을 두 벌 두지 않게 — 노드 옮기기 · CSV 의 대상 고르기는 여기에만 있다). 막으면 그 사유를 그대로 돌려준다(아무것도 쓰지 않음).
  */
 const gated = (gate, q) => (typeof gate === 'function' ? gate(q) || null : null);
+/** 묶음 C 반증 acl-2: 판정에 넘기는 항목 — 같은 기계의 다른 항목 그룹(별칭)을 함께. */
+const withAliases = (t, all) => ({ id: t.id, group: t.group || '', groups: aliasGroupsOf(t, all) });
+/** 같은 기계 단위 판정용 — 등록부의 그 항목(또는 보이는 대상)에 별칭 그룹을 붙인다(라우트의 서버 조작 판정). */
+export function aclTargetsOf(list = []) { const all = load().targets; return (Array.isArray(list) ? list : []).filter(Boolean).map((t) => withAliases(t, all)); }
+const machineMoved = (a, b) => machineKey(a) !== machineKey(b);
 /** v3.59.0 그룹별 쓰기 권한(사본) — { 그룹 이름: [계정] }. 판정은 groupAcl.js. */
 export function groupAcl() { return Object.assign(Object.create(null), load().acl || {}); }
 /** 그룹의 쓰는 계정 목록 바꾸기([] = 제한 없음). 계정 존재 · 역할 확인은 라우트가(계정 저장소). */
@@ -248,7 +253,7 @@ export function setTargetsGroup(ids = [], group = '', { gate = null } = {}) {
   const name = g ? (cur.groups || []).find((x) => x === g) : '';
   if (g && !name) return { ok: false, code: 'not-found', reason: '없는 그룹입니다 — 먼저 만드세요.' };
   const want = new Set((Array.isArray(ids) ? ids : []).map(String).slice(0, MAX_TARGETS));
-  const deny = gated(gate, { targets: cur.targets.filter((t) => want.has(t.id) && t.group !== name), moveTo: name }); if (deny) return deny;
+  const deny = gated(gate, { targets: cur.targets.filter((t) => want.has(t.id) && t.group !== name).map((t) => withAliases(t, cur.targets)), moveTo: name }); if (deny) return deny;
   let moved = 0; let same = 0;
   const targets = cur.targets.map((t) => { if (!want.has(t.id)) return t; if (t.group === name) { same += 1; return t; } moved += 1; return { ...t, group: name }; });
   const missing = want.size - moved - same;
@@ -265,7 +270,8 @@ export function addTarget(body, { agents = [], by = '', corps = [], gate = null 
   if (cur.targets.some((t) => sameEndpoint(t, c.value))) return { ok: false, code: 'duplicate', reason: '같은 노드 · 주소 · 포트 · 계정의 대상이 이미 있습니다.' };
   const gr = groupRefusal(cur, [c.value.group]); if (gr) return gr;
   const t = { id: `fm-${crypto.randomBytes(5).toString('hex')}`, ...c.value, group: canonGroup(cur, c.value.group), createdAt: Date.now(), createdBy: s(by, 64) };
-  const deny = t.group ? gated(gate, { targets: [], moveTo: t.group }) : null; if (deny) return deny;
+  // 반증 acl-2: 그룹 없이 넣어도 같은 기계가 제한 그룹에 있으면 그 제한을 받는다(별칭 등록으로 피하지 못한다)
+  const deny = gated(gate, { targets: [{ id: '', group: t.group || '', groups: aliasGroupsOf(t, cur.targets) }], moveTo: t.group || undefined }); if (deny) return deny;
   persist({ ...cur, targets: [...cur.targets, t] });
   return { ok: true, target: { ...t } };
 }
@@ -304,7 +310,9 @@ export function updateTarget(id, body, { agents = [], corps = [], gate = null } 
   const next = { ...before, ...c.value, group: canonGroup(cur, c.value.group) };
   const changes = targetChanges(before, next);
   if (!changes.length && next.enabled === before.enabled) return { ok: true, target: { ...before }, moved: false, changes: [] };
-  const deny = gated(gate, { targets: [before], moveTo: next.group !== before.group ? next.group : undefined }); if (deny) return deny;
+  // 반증 acl-1: 제한 그룹 항목의 기계(주소 · 담당 노드)를 바꾸는 것은 제한을 그 기계에서 떼는 것 — 소유자만(shrink) · 새 기계의 별칭 그룹도 본다
+  const deny = gated(gate, { targets: [withAliases(before, cur.targets), { id: next.id, group: next.group || '', groups: aliasGroupsOf(next, cur.targets) }],
+    moveTo: next.group !== before.group ? next.group : undefined, shrink: machineMoved(before, next) }); if (deny) return deny;
   const targets = cur.targets.slice(); targets[i] = next;
   persist({ ...cur, targets });
   return { ok: true, target: { ...next }, before: { ...before }, moved: !sameEndpoint(before, next), changes };
@@ -315,7 +323,7 @@ export function removeTarget(id, { gate = null } = {}) {
   const cur = load();
   const t0 = cur.targets.find((t) => t.id === String(id));
   if (!t0) return { ok: false, code: 'not-found', reason: '없는 대상입니다.' };
-  const deny = gated(gate, { targets: [t0] }); if (deny) return deny;
+  const deny = gated(gate, { targets: [withAliases(t0, cur.targets)], shrink: true }); if (deny) return deny;   // 반증 acl-1: 지우기 = 제한 그룹에서 빼기
   persist({ ...cur, targets: cur.targets.filter((t) => t.id !== String(id)) });
   return { ok: true };
 }
@@ -389,6 +397,7 @@ export function planCsv(text, { agents = [], corps = [] } = {}) {
   const byKey = new Map();
   for (const t of cur.targets) { const k = keyOf(t.host, t.port); byKey.set(k, [...(byKey.get(k) || []), t]); }
   const seen = new Set();
+  const fileGroups = new Map();
   const rows = [];
   body.forEach(({ r, line }) => {
     const cell = (k) => (col[k] == null ? '' : unguardCell(String(r[col[k]] ?? '')).trim());
@@ -402,7 +411,10 @@ export function planCsv(text, { agents = [], corps = [] } = {}) {
     const c = checkTargetInput(input, { agents, corps });
     const shown = { name: input.name.slice(0, 64), host: input.host.slice(0, 64), port: String(input.port).slice(0, 8), username: input.username.slice(0, 32), agent: String(input.agent).slice(0, 128), group: String(input.group).slice(0, 64), corp: corpCell.slice(0, 64) };
     if (!c.ok) { rows.push({ line, action: 'error', code: c.code, field: c.field || null, reason: c.reason, input: shown }); return; }
-    const v = { ...c.value, group: canonGroup(cur, c.value.group) };
+    // 묶음 C 반증 acl-3(v2.982 부터의 결함): 한 파일 안의 새 그룹 이름도 처음 나온 표기로 맞춘다 — 'Web' · 'WEB' 가 두 그룹(하나는 목록 밖)이 되지 않게
+    const g0 = canonGroup(cur, c.value.group); const gk = g0.toLowerCase();
+    const gname = g0 && !(cur.groups || []).some((x) => x.toLowerCase() === gk) ? (fileGroups.has(gk) ? fileGroups.get(gk) : (fileGroups.set(gk, g0), g0)) : g0;
+    const v = { ...c.value, group: gname };
     const k = keyOf(v.host, v.port);
     if (seen.has(k)) { rows.push({ line, action: 'error', code: 'dup-in-file', reason: '같은 파일에 같은 IP · 포트가 앞에 있습니다.', input: shown }); return; }
     seen.add(k);
@@ -449,8 +461,11 @@ export function applyCsv(text, { agents = [], by = '', mode = 'valid', update = 
     const byId = new Map(cur.targets.map((t) => [t.id, t]));
     const denies = [];
     for (const r of plan.rows) {
-      const d = r.action === 'add' ? (r.value.group ? gate({ targets: [], moveTo: r.value.group }) : null)
-        : r.action === 'update' && update && byId.has(r.id) ? gate({ targets: [byId.get(r.id)], moveTo: (r.value.group || '') !== (byId.get(r.id).group || '') ? (r.value.group || '') : undefined }) : null;
+      const add = r.action === 'add' ? { id: '', ...r.value } : null;
+      const b0 = r.action === 'update' && update && byId.has(r.id) ? byId.get(r.id) : null;
+      const n0 = b0 ? { ...b0, name: r.value.name, username: r.value.username, agent: r.value.agent, group: r.value.group || '', corp: r.value.corp || '' } : null;
+      const d = add ? gate({ targets: [{ id: '', group: add.group || '', groups: aliasGroupsOf(add, cur.targets) }], moveTo: add.group || undefined })
+        : b0 ? gate({ targets: [withAliases(b0, cur.targets), { id: n0.id, group: n0.group, groups: aliasGroupsOf(n0, cur.targets) }], moveTo: n0.group !== (b0.group || '') ? n0.group : undefined, shrink: machineMoved(b0, n0) }) : null;
       if (d) denies.push({ ...d, line: r.line });
     }
     if (denies.length) {
@@ -521,7 +536,11 @@ export function moveTargets({ from = '', to = '', ids = null } = {}, { agents = 
     if (targets.some((x, j) => j !== i && sameEndpoint(x, next))) { skipped += 1; continue; }
     targets[i] = next; moved.push(t.id);
   }
-  if (moved.length) { const deny = gated(gate, { targets: cur.targets.filter((t) => moved.includes(t.id)) }); if (deny) return deny; }
+  if (moved.length) {
+    // 반증 acl-1: 담당 노드를 바꾸면 기계가 바뀐다(shrink) · 새 노드 쪽 별칭도 본다
+    const deny = gated(gate, { targets: [...cur.targets.filter((t) => moved.includes(t.id)).map((t) => withAliases(t, cur.targets)), ...targets.filter((t) => moved.includes(t.id)).map((t) => ({ id: t.id, group: t.group || '', groups: aliasGroupsOf(t, cur.targets) }))], shrink: true });
+    if (deny) return deny;
+  }
   if (moved.length) persist({ ...cur, targets });
   return { ok: true, moved, skipped };
 }

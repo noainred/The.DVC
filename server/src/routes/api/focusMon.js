@@ -52,7 +52,7 @@ import { registerFocusMonAudit } from './focusMonAudit.js'; // v3.11.0 디스크
 import { corpResolver } from '../../focusmon/audit/corp.js';
 import { forgetTarget as auditForgetTarget, forgetReadiness as auditForgetReadiness } from '../../focusmon/audit/service.js';
 import { textFields } from '../../util/coercionTrap.js';
-import { aclGate, aclDenied, isOwnerTierReq } from './focusMonAcl.js'; // v3.59.0 묶음 C ⑨ 그룹별 쓰기 권한
+import { aclGate, aclDenied, isOwnerTierReq, aclBlockedIds } from './focusMonAcl.js'; // v3.59.0 묶음 C ⑨ 그룹별 쓰기 권한
 import { aclView, WRITERS_MAX } from '../../focusmon/groupAcl.js';
 import { listUsers, usersReadError } from '../../auth/auth.js';
 import { isAdminTier } from '../../auth/roles.js';   // 163회차: 본문 값이 객체 · 배열이면 String()/Number()/.trim() 이 던져 500 이었다 — 400
@@ -138,12 +138,12 @@ function groupsView(req, targets) {
 
 /** v3.59.0 그룹별 쓰기 권한 보기(메인 GET) — 데모 계정은 등록부 그룹을 보지 않으므로 빈 값. 고르기 목록(관리자 계정)은 고칠 수 있는 사람에게만. */
 function aclPayload(req) {
-  if (isDemoGuest(req.user)) return { groupAcl: {}, aclEdit: false, aclCandidates: [] };
+  if (isDemoGuest(req.user)) return { groupAcl: {}, aclEdit: false, aclCandidates: [], aclBlocked: [] };
   const owner = isOwnerTierReq(req);
   const groupAcl = aclView(registry.groupAcl(), registry.listGroups().map((g) => g.name), { username: req.user?.username || '', ownerTier: owner });
   let aclCandidates = [];
   if (owner && !usersReadError()) { try { aclCandidates = listUsers().filter((u) => !u.demo && isAdminTier(u.role)).map((u) => u.username).sort((a, b) => a.localeCompare(b)).slice(0, 200); } catch { aclCandidates = []; } }
-  return { groupAcl, aclEdit: owner, aclCandidates, aclWritersMax: WRITERS_MAX };
+  return { groupAcl, aclEdit: owner, aclCandidates, aclWritersMax: WRITERS_MAX, aclBlocked: aclBlockedIds(req) };
 }
 /** 쿼리 targets(쉼표) → 보이는 대상 id(최대 40 · 중복 제거). 없는 id 는 조용히 빼지 않고 missing 으로 센다. */
 function pickIds(req, max = 40) {
@@ -555,6 +555,7 @@ api.delete('/tools/focus-mon/sessions/:id/targets/:tid', adminOnly, fullRwOnly, 
 });
 
 api.post('/tools/focus-mon/sessions/:id/extend', adminOnly, fullRwOnly, demoBlockWrite, (req, res) => {
+  if (registryUnreadable(res)) return;   // 반증 acl-4: 연장은 멈추는 쪽 조작이 아니다 — 등록부를 못 읽으면(그룹을 모르면) 다른 쓰기처럼 503
   if (sessionAclDenied(req, res)) return;   // v3.59.0 그룹별 쓰기 권한
   const r = store.extendSession(req.params.id);
   if (!r.ok) return res.status(r.code === 'not-found' ? 404 : 409).json(r);

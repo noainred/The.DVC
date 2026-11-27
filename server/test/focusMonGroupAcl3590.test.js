@@ -100,11 +100,11 @@ test('② 등록부 — 저장 · 이름 바꾸기를 따라감 · 지우면 사
   assert.equal(seen.at(-1).moveTo, undefined, '그룹을 안 바꾸면 옮기기가 아니다');
   assert.equal(registry.updateTarget(d1.id, { group: '' }, { agents: [], gate: deny }).status, 403);
   assert.equal(seen.at(-1).moveTo, '');
-  assert.equal(registry.removeTarget(d1.id, { gate: deny }).status, 403);
+  assert.equal(registry.removeTarget(d1.id, { gate: deny }).status, 403); assert.equal(seen.at(-1).shrink, true, '지우기 = 제한 그룹에서 빼기');
   assert.equal(registry.setTargetsGroup([d1.id, w1.id], 'WAS', { gate: deny }).status, 403);
   assert.deepEqual(seen.at(-1).targets.map((t) => t.id), [d1.id], '이미 그 그룹인 서버는 묻지 않는다');
   assert.equal(registry.moveTargets({ from: 'edge-a', to: '' }, { agents: ['edge-a'], gate: deny }).status, 403);
-  assert.deepEqual(seen.at(-1).targets.map((t) => t.id), [e1.id], '노드 옮기기는 그 노드의 서버만');
+  assert.deepEqual([...new Set(seen.at(-1).targets.map((t) => t.id))], [e1.id], '노드 옮기기는 그 노드의 서버만'); assert.equal(seen.at(-1).shrink, true, '담당 노드를 바꾸면 기계가 바뀐다');
   assert.equal(registry.addTarget({ name: 'n', host: '10.80.0.9', port: 22, username: 'dvcmon', agent: '', group: 'db2' }, { agents: [], gate: deny }).status, 403);
   assert.equal(seen.at(-1).moveTo, 'DB2', '그룹 이름은 있는 표기로 맞춘 뒤 묻는다(대소문자로 피하지 못한다)');
   const csv = 'name,host,port,username,agent,group\nweb,10.80.0.2,22,dvcmon,,DB2\n';
@@ -183,6 +183,41 @@ test('③ 라우터 — 권한 바꾸기 · 목록 밖 계정 403 · 쓰는 계�
   const clr = await call('PUT', '/api/tools/focus-mon/groups/DBN/writers', { who: 'owner', body: { writers: [] } });
   assert.equal(clr.status, 200); assert.deepEqual({ ...registry.groupAcl() }, {}, '빈 목록 = 제한 없음');
   assert.equal((await call('PUT', `/api/tools/focus-mon/targets/${d2.id}`, { who: 'a', body: { name: 'db-02a' } })).status, 200, '제한이 풀리면 예전처럼');
+});
+
+test('④ 같은 기계 단위(반증 acl-1 · acl-2 · acl-3 · acl-4 재현) — 지우고 다시 넣기 · 별칭 등록 · 기계 바꾸기 · CSV 표기 · 손상 중 연장', async () => {
+  reset();
+  registry.createGroup('DB');
+  const d1 = add('db-31', '10.84.0.1', 'DB');
+  const alias0 = registry.addTarget({ name: 'db-31-ops', host: '10.84.0.1', port: 2222, username: 'dvcmon', agent: '', group: '' }, { agents: [] }).target;   // 제한 전부터 있던 별칭(같은 기계 · 다른 포트)
+  registry.setGroupWriters('DB', ['b']);
+  // 쓰는 계정 — 지우기 · IP 바꾸기 · 노드 옮기기는 제한을 푸는 쓰기라 소유자만 · 이름 바꾸기는 된다
+  const del = await call('DELETE', `/api/tools/focus-mon/targets/${d1.id}`, { who: 'b' });
+  assert.equal(del.status, 403); assert.equal(del.body.code, 'group-acl-owner', '수정 전: 지우고 그룹 없이 다시 넣어 제한을 풀었다');
+  assert.equal((await call('PUT', `/api/tools/focus-mon/targets/${d1.id}`, { who: 'b', body: { host: '10.84.0.9' } })).body.code, 'group-acl-owner', 'IP 바꾸기');
+  assert.equal((await call('PUT', `/api/tools/focus-mon/targets/${d1.id}`, { who: 'b', body: { name: 'db-31b' } })).status, 200, '이름은 기계가 아니다');
+  // 목록 밖 계정 — 같은 기계를 다른 계정 이름으로 새로 등록해 피하지 못한다
+  const al = await call('POST', '/api/tools/focus-mon/targets', { who: 'a', body: { name: 'sneaky', host: '10.84.0.1', port: 22, username: 'other', agent: '', group: '' } });
+  assert.equal(al.status, 403, al.text); assert.equal(al.body.code, 'group-acl', '수정 전: 같은 IP 를 계정만 바꿔 등록하고 수집 · 점검을 돌렸다');
+  // 제한 전부터 있던 별칭 — 서버 조작도 그 제한을 받는다 · 화면 잠금 목록에도
+  const st = await call('POST', '/api/tools/focus-mon/sessions', { who: 'a', body: { targets: [alias0.id], interval: 2, mode: 'watch' } });
+  assert.equal(st.status, 403, st.text);
+  const g = (await call('GET', '/api/tools/focus-mon', { who: 'a' })).body;
+  assert.deepEqual(g.aclBlocked.sort(), [d1.id, alias0.id].sort(), '같은 기계의 별칭도 잠근다');
+  assert.deepEqual((await call('GET', '/api/tools/focus-mon', { who: 'owner' })).body.aclBlocked, []);
+  // 다른 노드의 같은 사설 IP 는 다른 기계(법인끼리 겹친다) — 막지 않는다
+  assert.equal(registry.addTarget({ name: 'other-corp', host: '10.84.0.1', port: 22, username: 'dvcmon', agent: 'edge-x', group: '' }, { agents: ['edge-x'], gate: (q) => GA.groupWriteIssue({ username: 'a', acl: registry.groupAcl(), ...q }) }).ok, true);
+  // CSV — 한 파일 안의 새 그룹 표기는 처음 것으로(v2.982 부터의 결함)
+  const plan = registry.planCsv('name,host,port,username,agent,group\nw1,10.84.1.1,22,dvcmon,,Web\nw2,10.84.1.2,22,dvcmon,,WEB\n', { agents: [] });
+  assert.deepEqual(plan.rows.map((r) => r.value.group), ['Web', 'Web']); assert.deepEqual(plan.newGroups, ['Web']);
+  // 등록부 손상 중 연장 — 멈추는 쪽 조작이 아니다(503)
+  const s2 = svc.startCollection({ targets: [d1.id], interval: 2, mode: 'watch', by: 'b' });
+  const good = fs.readFileSync(FILE, 'utf8');
+  fs.writeFileSync(FILE, '{ 깨진'); registry._resetForTest();
+  assert.equal((await call('POST', `/api/tools/focus-mon/sessions/${s2.session.id}/extend`, { who: 'a' })).status, 503);
+  for (const f of fs.readdirSync(DIR)) if (f.startsWith('focusmon-targets.json.corrupt')) fs.rmSync(path.join(DIR, f));
+  fs.writeFileSync(FILE, good); registry._resetForTest();
+  svc.stopCollection(s2.session.id, 'stopped');
 });
 
 test('③ 라우터 — 직접 적은 사건 지우기도 그 사건이 적힌 서버를 쓸 수 있어야 한다', async () => {
