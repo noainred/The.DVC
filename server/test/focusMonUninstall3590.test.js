@@ -125,6 +125,11 @@ test('②-2 디렉터리 — 설치가 만든 폴더(표지)만 지운다 · 미
   }
   assert.equal(spawnSync('sh', ['-c', `${B.DA_RMDIR_FUNC}\nda_rmdir ${d}/new`], { encoding: 'utf8' }).stdout.trim(), `##DU rmdir ${d}/new`);
   assert.equal(fs.existsSync(`${d}/new`), false); assert.ok(fs.existsSync(`${d}/pre`) && fs.existsSync(`${d}/full/other`) && fs.existsSync(`${d}/real/${B.DIR_MARK}`));
+  // 옛 위치 정리(설치 디렉터리를 바꿔 다시 설치)도 같은 함수 — 미리 있던 옛 지정 폴더를 지우지 않는다(변이 2회차가 찾은 빈 시험)
+  const re = B.installScript({ dir: '/opt/dvcnew/da', oldDirs: ['/opt/dvcold/da'] });
+  assert.ok(re.includes('da_rmdir /opt/dvcold/da >/dev/null') && re.includes('da_rmdir() {'), '옛 위치도 표지가 있을 때만');
+  assert.doesNotMatch(re, /\nrmdir \/opt\/dvcold\/da/);
+  assert.equal(B.installScript({ dir: '/opt/dvcnew/da', oldDirs: [''] }).includes('da_rmdir() {'), false, '옛 위치가 기본 경로면 함수도 싣지 않는다');
   // 제거 파일 · 옛 위치 정리 모두 같은 함수(예전엔 늘 rmdir)
   assert.match(B.uninstallScript({ dir: '/opt/dvc/da' }), /\nda_rmdir \/opt\/dvc\/da\n/);
   assert.doesNotMatch(B.uninstallScript({ dir: '/opt/dvc/da' }), /rmdir \/opt\/dvc\/da 2>/);
