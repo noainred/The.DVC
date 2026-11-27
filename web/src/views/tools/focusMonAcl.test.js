@@ -1,6 +1,6 @@
 // v3.59.0 묶음 C ⑨ 그룹별 쓰기 권한 — 화면 판정 · 문구(focusMonAclText.js). 판정은 서버가 내려 준 groupAcl 값만 읽는다.
 import { describe, it, expect } from 'vitest';
-import { aclInfo, aclBadge, canWriteTarget, blockedNames, blockedText, aclSavedText, sessionWritable, settledText, ACL_NO_WRITE, ACL_NOTE } from './focusMonAclText.js';
+import { aclInfo, aclBadge, canWriteTarget, blockedNames, blockedText, aclSavedText, sessionWritable, settledText, groupEditIssue, groupAliasText, ACL_NO_WRITE, ACL_NOTE, ACL_GROUP_OWNER_ONLY } from './focusMonAclText.js';
 
 const G = { DB: { restricted: true, canWrite: false, writers: ['b', 'c'] }, WAS: { restricted: true, canWrite: true, writers: ['a'] } };
 
@@ -48,9 +48,31 @@ describe('focusMonAclText', () => {
       expect(t).not.toMatch(/호스트 이름|같은 VM|같은 서버로 보이는/);   // 권한은 추정 근거(호스트 이름 · VM)를 쓰지 않는다
     }
     expect(ACL_NOTE).toContain('다른 IP 로 등록한 것(둘째 NIC 등)은 따로 보므로');
+    // 반증 4차 acl4-2(사실 정정): 소유자가 넣을 수 있는 것은 이미 있는 등록뿐 — 목록 밖 계정의 새 등록(다른 IP)은 막지 못한다고 말한다
+    expect(ACL_NOTE).toContain('이미 있는 그런 등록은 이 그룹에도 넣으세요');
+    expect(ACL_NOTE).toContain('다른 IP 로 새로 등록하는 것은 막지 못합니다');
     // 서버 403 의 사유에 까닭이 된 등록 이름이 들어 있다 — 묶음 요청의 실패 문구가 그대로 보인다
     const body = { code: 'group-acl', via: [{ id: 'fm-1', name: 'db-31', group: 'DB' }], reason: '쓰기 제한 그룹(‘DB’)의 서버(같은 IP · 같은 담당 노드의 다른 등록 포함)는 그 그룹에 지정된 계정만 바꿀 수 있습니다 — 같은 IP · 담당 노드의 다른 등록 ‘db-31’ 때문입니다.' };
     expect(settledText([{ status: 'rejected', reason: { body } }], '끝냄', '못 끝낸 것').text).toContain('‘db-31’ 때문');
+  });
+  it('반증 4차 acl4-1 — 그룹 카드의 이름 바꾸기 · 지우기: 그룹 서버 가운데 잠긴 것(별칭)이 있으면 둘 다 막는다', () => {
+    const ts = [
+      { id: 's', name: 'db-31', group: 'DB' }, { id: 'o1', name: 'db-31-ops', group: 'OPS' }, { id: 'o2', name: 'ops-2', group: 'OPS' },
+      { id: 'dm', name: 'demo-1', group: 'OPS', demo: true }, { id: 'h1', name: 'h-1', group: 'H' }, { id: 'w1', name: 'was-1', group: 'WAS' },
+      { id: 'n1', name: 'n-1', group: '' },
+    ];
+    const blocked = new Set(['s', 'o1', 'dm', 'n1']);
+    expect(groupEditIssue(G, 'H', ts, blocked)).toEqual({ rename: '', remove: '' });                   // 잠긴 서버 없음 · 제한 없음
+    const ops = groupEditIssue(G, 'OPS', ts, blocked);
+    expect(ops.rename).toBe(groupAliasText(['db-31-ops'])); expect(ops.remove).toBe(ops.rename);      // 데모 서버는 세지 않는다(서버가 넣지 않는다)
+    expect(groupEditIssue(G, 'DB', ts, blocked)).toEqual({ rename: ACL_NO_WRITE, remove: ACL_GROUP_OWNER_ONLY });
+    expect(groupEditIssue(G, 'WAS', ts, blocked)).toEqual({ rename: '', remove: ACL_GROUP_OWNER_ONLY }); // 쓰는 계정 — 이름은 바꾸고 지우기는 소유자만
+    expect(groupEditIssue(G, 'WAS', ts, new Set(['w1']))).toEqual({ rename: groupAliasText(['was-1']), remove: ACL_GROUP_OWNER_ONLY });
+    expect(groupEditIssue({ WAS: { restricted: true, canWrite: true, writers: [] } }, 'WAS', ts, new Set(), true)).toEqual({ rename: '', remove: '' });   // 소유자 등급
+    expect(groupEditIssue(G, 'OPS', ts, null)).toEqual({ rename: '', remove: '' });                     // 옛 응답(잠금 목록 없음)은 그룹 이름으로만
+    expect(groupEditIssue(G, 'OPS', null, blocked)).toEqual({ rename: '', remove: '' });
+    expect(groupAliasText([])).toBe('');
+    expect(groupAliasText(['a', 'b', 'c', 'd'])).toBe('이 그룹 서버 4대(a, b, c 등)와 같은 IP · 같은 담당 노드의 다른 등록이 내가 못 쓰는 쓰기 제한 그룹에 있어 이 그룹의 이름을 바꾸거나 지울 수 없습니다(설정 소유자에게 요청하세요).');
   });
   it('문구에 백틱이 없다(BoldText 규약)', async () => {
     const M = await import('./focusMonAclText.js');

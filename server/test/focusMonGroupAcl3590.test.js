@@ -5,6 +5,7 @@
  *  ② 등록부: 권한 저장 · 이름 바꾸기를 따라감 · 지우면 사라짐(같은 이름 새 그룹이 물려받지 않음) · 쓰기 함수는 **실제로 바뀌는 대상**에 묻고 막히면 아무것도 쓰지 않음
  *  ③ 실제 라우터: 권한 바꾸기는 설정 소유자만 · 없는 · 관리자 아닌 계정 400 · 목록 밖 계정의 서버 조작 403(대상 · 그룹 · 수집 · 시험 · 사건 · CSV · 노드 옮기기 · 점검 실행) ·
  *     쓰는 계정은 되고 · 제한을 푸는 쓰기(밖으로 옮기기 · 그룹 지우기)는 소유자만 · 응답 groupAcl · 감사
+ *  ⑥ 반증 4차 acl4-1: 화면(웹 focusMonAclText.groupEditIssue)의 그룹 카드 잠금을 같은 입력의 서버 응답(이름 바꾸기 · 지우기)과 대조 · 단추 연결(소스)
  */
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -505,4 +506,57 @@ test('⑤ 반증 3차 acl3-3 — CSV 가 줄마다 문을 불러도 주소 표�
   assert.ok(runs.a499.ms < floor * 10, `499줄 ${runs.a499.ms.toFixed(1)}ms · 100줄 ${runs.a100.ms.toFixed(1)}ms`);
   for (const k of ['a499', 'u499']) assert.ok(runs[k].ms < 1500, `${k} ${runs[k].ms.toFixed(1)}ms — 이벤트 루프를 오래 붙잡지 않는다`);
   reset();
+});
+
+/* ── 반증 4차(acl4-1) — 화면 잠금(그룹 카드의 이름 바꾸기 · 지우기)과 서버 판정을 같은 입력으로 대조 ─────────────────────────────────── */
+const W = await import('../../web/src/views/tools/focusMonAclText.js');   // 이름 공간으로(옛 판본에 없는 이름이어도 이 파일 전체가 깨지지 않게)
+const { stripComments } = await import('./_stripComments.js');
+
+test('⑥ 반증 4차 acl4-1 — 그룹 카드의 이름 바꾸기 · 지우기 잠금이 서버 renameGroup · deleteGroup 응답과 같다(계정 3 · 그룹 8)', async () => {
+  seed3();   // DB(db-31 · 제한 b) · OPS(db-31-ops — db-31 의 별칭) · H(빈 그룹)
+  for (const g of ['W', 'AX', 'AY', 'V', 'EZ']) registry.createGroup(g);
+  add('w-01', '10.84.5.5', 'W');                                                                                                        // 별칭 없는 서버
+  registry.addTarget({ name: 'ax-01', host: '10.84.0.1', port: 2022, username: 'dvcmon', agent: '', group: 'AX' }, { agents: [] });   // a 가 쓰는 제한 그룹 · db-31 의 별칭
+  add('ay-01', '10.84.6.6', 'AY');                                                                                                      // a · b 가 쓰는 제한 그룹
+  registry.addTarget({ name: 'v-01', host: '10.84.6.6', port: 2222, username: 'dvcmon', agent: '', group: 'V' }, { agents: [] });      // 쓸 수 있는 제한 그룹 서버의 별칭
+  registry.setGroupWriters('AX', ['a']); registry.setGroupWriters('AY', ['a', 'b']); registry.setGroupWriters('EZ', ['b']);   // EZ — 서버 없는 제한 그룹(그룹 이름만으로 막힘)
+  const snap = fs.readFileSync(FILE, 'utf8');
+  const restore = () => { fs.writeFileSync(FILE, snap); registry._resetForTest(); };
+  const seen = {};
+  for (const who of ['a', 'b', 'owner']) {
+    const main = (await call('GET', '/api/tools/focus-mon', { who })).body;
+    assert.ok(Array.isArray(main.aclBlocked), '응답에 잠금 목록');
+    const blocked = new Set(main.aclBlocked);
+    for (const g of main.groups.list.filter((x) => x.own)) {
+      assert.equal(typeof W.groupEditIssue, 'function', '수정 전: 화면은 그룹 이름만 보고 단추를 열었다(groupEditIssue 없음)');
+      const ui = W.groupEditIssue(main.groupAcl, g.name, main.targets, blocked, !!main.aclEdit);
+      const rn = await call('PUT', `/api/tools/focus-mon/groups/${encodeURIComponent(g.name)}`, { who, body: { name: `${g.name}-z` } }); restore();
+      const dg = await call('DELETE', `/api/tools/focus-mon/groups/${encodeURIComponent(g.name)}`, { who }); restore();
+      assert.equal(rn.status === 200, !ui.rename, `${who} · ${g.name} 이름 바꾸기 — 화면 '${ui.rename}' · 서버 ${rn.status} ${rn.text.slice(0, 240)}`);
+      assert.equal(dg.status === 200, !ui.remove, `${who} · ${g.name} 지우기 — 화면 '${ui.remove}' · 서버 ${dg.status} ${dg.text.slice(0, 240)}`);
+      for (const r of [rn, dg]) if (r.status !== 200) { assert.equal(r.status, 403, r.text); assert.match(r.body.code, /^group-acl/); }
+      seen[`${who}:${g.name}`] = `${ui.rename ? 'R' : '-'}${ui.remove ? 'D' : '-'}`;
+    }
+  }
+  // 빈 대조가 아니다 — 막힘 · 열림이 모두 나온다. 별칭 잠금: a 의 OPS · AX(쓰는 그룹이라도 서버가 DB 의 별칭) · b 의 DB · OPS(ax-01 이 b 가 못 쓰는 AX)
+  const all = (v) => Object.fromEntries(['DB', 'OPS', 'H', 'W', 'AX', 'AY', 'V', 'EZ'].map((g, i) => [g, v[i]]));
+  const want = { a: all(['RD', 'RD', '--', '--', 'RD', '-D', '--', 'RD']), b: all(['RD', 'RD', '--', '--', 'RD', '-D', '--', '-D']), owner: all(['--', '--', '--', '--', '--', '--', '--', '--']) };
+  assert.deepEqual(seen, Object.fromEntries(Object.entries(want).flatMap(([who, m]) => Object.entries(m).map(([g, v]) => [`${who}:${g}`, v]))));
+  // 별칭 때문이면 그 서버 이름을 까닭에 · 데모 서버는 세지 않는다 · 잠금 목록이 없는 옛 응답은 그룹 이름으로만
+  const main = (await call('GET', '/api/tools/focus-mon', { who: 'a' })).body;
+  const ops = W.groupEditIssue(main.groupAcl, 'OPS', main.targets, new Set(main.aclBlocked), false);
+  assert.equal(ops.rename, ops.remove); assert.match(ops.rename, /이 그룹 서버 1대\(db-31-ops\)와 같은 IP · 같은 담당 노드의 다른 등록/);
+  assert.deepEqual(W.groupEditIssue(main.groupAcl, 'OPS', [...main.targets, { id: 'demo-x', name: 'demo-x', group: 'OPS', demo: true }], new Set([...main.aclBlocked, 'demo-x']), false), ops);
+  assert.deepEqual(W.groupEditIssue(main.groupAcl, 'OPS', main.targets, null, false), { rename: '', remove: '' });
+  reset();
+});
+
+test('⑥ 반증 4차 acl4-1 — 그룹 카드 단추가 groupEditIssue 로 잠긴다(소스 · 그룹 이름만 보던 옛 잠금이 없다)', () => {
+  const src = stripComments(fs.readFileSync(new URL('../../web/src/views/tools/FocusMonTool.jsx', import.meta.url), 'utf8'));
+  assert.match(src, /const ge = groupEditIssue\(gacl, g\.name, main\.targets, blockedSet, !!main\.aclEdit\)/);
+  assert.match(src, /disabled=\{!!busy \|\| !!ge\.rename\} title=\{ge\.rename \|\| undefined\} onClick=\{\(\) => setRename\(\{ from: g\.name/, '이름 바꾸기 단추');
+  assert.match(src, /disabled=\{!!busy \|\| !!ge\.remove\} title=\{ge\.remove \|\| undefined\} onClick=\{\(\) => deleteGroup\(g\)\}>지우기</, '지우기 단추');
+  assert.match(src, /!rename\.to\.trim\(\) \|\| !!ge\.rename\}/, '열린 이름 바꾸기의 저장도');
+  assert.doesNotMatch(src, /disabled=\{!!busy \|\| !aclInfo\(gacl, g\.name\)\.canWrite\}/, '수정 전: 그룹 이름만 보고 잠갔다');
+  assert.doesNotMatch(src, /aclInfo\(gacl, g\.name\)\.restricted && !main\.aclEdit\)/, '수정 전: 지우기도 그룹 이름만');
 });

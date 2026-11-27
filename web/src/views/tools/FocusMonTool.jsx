@@ -36,7 +36,7 @@ import { usePoll } from './focusMonPoll.js';
 import { LoadTab } from './FocusMonLoad.jsx';
 import { AuditTab } from './FocusMonAudit.jsx'; // v3.11.0 디스크 점검(배드 섹터 점검 프로그램)
 import { PrepPanel } from './FocusMonPrep.jsx'; // v3.18.0 접속 자동 준비(수집 계정 · 공개키)
-import { aclInfo, aclBadge, canWriteTarget, blockedNames, blockedText, aclSavedText, sessionWritable, settledText, ACL_NO_WRITE, ACL_NOTE } from './focusMonAclText.js'; // v3.59.0 그룹별 쓰기 권한
+import { aclInfo, aclBadge, canWriteTarget, blockedNames, blockedText, aclSavedText, sessionWritable, settledText, groupEditIssue, ACL_NO_WRITE, ACL_NOTE } from './focusMonAclText.js'; // v3.59.0 그룹별 쓰기 권한
 import './focusMon.css';
 
 const BASE = ['tools', 'focus-mon'];
@@ -1406,16 +1406,16 @@ function Targets({ main, reload, picked, setPicked, onWatch, msg, setMsg }) {
           <div className="fm-card">
             <div className="fm-row fm-between"><h3 className="fm-h3">그룹 — {ownGroups.length} / {main.groups?.max ?? DASH}</h3><span className="fm-dim">서버마다 그룹 하나</span></div>
             {ownGroups.length ? (
-              <div className="fm-glist">{ownGroups.map((g) => (
+              <div className="fm-glist">{ownGroups.map((g) => { const ge = groupEditIssue(gacl, g.name, main.targets, blockedSet, !!main.aclEdit); return (   // 반증 4차 acl4-1: 그룹 서버의 별칭 잠금까지(서버 renameGroup · deleteGroup 과 같은 판정)
                 <div key={g.name} className="fm-gitem">
                   {rename?.from === g.name ? (
                     <span className="fm-row"><input className="fm-input fm-sel-sm" aria-label="새 그룹 이름" value={rename.to} onChange={(e) => setRename({ ...rename, to: e.target.value.slice(0, 32) })} onKeyDown={(e) => { if (e.key === 'Escape') setRename(null); else if (e.key === 'Enter' && rename.to.trim()) renameGroup(); }} />
-                      <button type="button" className="fm-btn sm pri" disabled={!!busy || !rename.to.trim()} onClick={renameGroup}>저장</button><button type="button" className="fm-btn sm" onClick={() => setRename(null)}>취소</button></span>
+                      <button type="button" className="fm-btn sm pri" disabled={!!busy || !rename.to.trim() || !!ge.rename} title={ge.rename || undefined} onClick={renameGroup}>저장</button><button type="button" className="fm-btn sm" onClick={() => setRename(null)}>취소</button></span>
                   ) : (
                     <>
                       <span className="fm-ell" title={g.name} style={{ fontWeight: 600 }}>{g.name}</span><span className="fm-dim fm-num">{g.n}대</span>
                       {(() => { const b = aclBadge(aclInfo(gacl, g.name)); return b ? <span className={`fm-badge ${b.tone}`} title={b.title}>{b.text}</span> : null; })()}
-                      <span className="fm-row fm-acts"><button type="button" className="fm-btn sm" disabled={!!busy || !aclInfo(gacl, g.name).canWrite} title={aclInfo(gacl, g.name).canWrite ? undefined : ACL_NO_WRITE} onClick={() => setRename({ from: g.name, to: g.name })}>이름 바꾸기</button><button type="button" className="fm-btn sm danger" disabled={!!busy || (aclInfo(gacl, g.name).restricted && !main.aclEdit)} title={aclInfo(gacl, g.name).restricted && !main.aclEdit ? '쓰기 제한 그룹은 설정 소유자만 지울 수 있습니다(지우면 제한이 풀린다).' : undefined} onClick={() => deleteGroup(g)}>지우기</button>
+                      <span className="fm-row fm-acts"><button type="button" className="fm-btn sm" disabled={!!busy || !!ge.rename} title={ge.rename || undefined} onClick={() => setRename({ from: g.name, to: g.name })}>이름 바꾸기</button><button type="button" className="fm-btn sm danger" disabled={!!busy || !!ge.remove} title={ge.remove || undefined} onClick={() => deleteGroup(g)}>지우기</button>
                         {main.aclEdit ? <button type="button" className={`fm-btn sm ${aclEd?.group === g.name ? 'pri' : ''}`} disabled={!!busy} aria-expanded={aclEd?.group === g.name} onClick={() => setAclEd(aclEd?.group === g.name ? null : { group: g.name, writers: new Set(aclInfo(gacl, g.name).writers) })}>쓰기 권한</button> : null}</span>
                       {aclEd?.group === g.name ? (
                         <div className="fm-acled">
@@ -1431,7 +1431,7 @@ function Targets({ main, reload, picked, setPicked, onWatch, msg, setMsg }) {
                     </>
                   )}
                 </div>
-              ))}</div>
+              ); })}</div>
             ) : <span className="fm-dim">아직 그룹이 없습니다 — 만들거나 아래 자동 묶기 제안을 쓰세요.</span>}
             <div className="fm-row"><input className="fm-input" aria-label="새 그룹 이름" placeholder="새 그룹 이름(예 WAS · DB · 백업)" value={newGroup} onChange={(e) => setNewGroup(e.target.value.slice(0, 32))} onKeyDown={(e) => { if (e.key === 'Enter' && newGroup.trim()) createGroup(); }} />
               <button type="button" className="fm-btn" disabled={!!busy || !newGroup.trim()} onClick={createGroup}>새 그룹</button></div>
