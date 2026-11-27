@@ -30,8 +30,8 @@ import { createAuditRunner } from '../focusmon/audit/runner.js';
 import { installExec, NODE_INSTALL_CONCURRENCY } from '../focusmon/audit/install.js'; // v3.17.0 자동 설치(이 엣지의 SSH 공용 접속 키로)
 import { installCredFor, credView, credSnapshot, PREP_FEATURE } from '../focusmon/audit/installCred.js';
 import { prepExec } from '../focusmon/audit/prep.js'; // v3.18.0 접속 자동 준비(수집 계정 · 공개키 — 이 엣지의 SSH 공용 접속 root 키로)
-import { uninstallExec } from '../focusmon/audit/uninstall.js'; // v3.58.0 ⑨ 디스크 점검 제거
-import { unprepExec } from '../focusmon/audit/unprep.js'; // v3.58.0 ⑨ 접속 준비 되돌리기
+import { uninstallExec } from '../focusmon/audit/uninstall.js'; // v3.59.0 ⑨ 디스크 점검 제거
+import { unprepExec } from '../focusmon/audit/unprep.js'; // v3.59.0 ⑨ 접속 준비 되돌리기
 import { localHostIndex } from '../focusmon/audit/sameMachine.js'; // v3.54.0 ④ 엣지가 아는 서버(그 엣지 vCenter 의 VM IP · SSH 공용 접속 서버)
 import { store } from '../store.js';
 const TEST_RESULTS_PER_SYNC = 50; // 중앙이 동기화당 받는 시험 결과 상한(central/focusMonEdge.js arr(b.tests, 50))과 같게 — 넘는 것은 다음 동기화에(반증 3)
@@ -168,11 +168,11 @@ const installRunner = createAuditRunner({
   onResult: (job, result) => { queueAuditResult(job.runId, result); schedule(0); },
 });
 /** v3.18.0 접속 준비 줄(설치 줄과 따로 — 같은 동시 상한). 준비 뒤 연결 시험은 이 엣지의 집중 모니터링 키로 · 고르면 디스크 점검 설치까지. */
-const uninstallRunner = createAuditRunner({   // v3.58.0 ⑨ — 설치와 같은 계정 · 같은 판정(엣지가 아는 서버에만)
+const uninstallRunner = createAuditRunner({   // v3.59.0 ⑨ — 설치와 같은 계정 · 같은 판정(엣지가 아는 서버에만)
   keys: focusKeys, concurrency: NODE_INSTALL_CONCURRENCY, exec: uninstallExec({ edge: true, edgeVcs, edgeLocal }), kind: 'uninstall',
   onResult: (job, result) => { queueAuditResult(job.runId, result); schedule(0); },
 });
-const unprepRunner = createAuditRunner({   // v3.58.0 ⑨ — 준비와 같은 계정 · 같은 판정(엣지가 아는 서버에만)
+const unprepRunner = createAuditRunner({   // v3.59.0 ⑨ — 준비와 같은 계정 · 같은 판정(엣지가 아는 서버에만)
   keys: focusKeys, concurrency: NODE_INSTALL_CONCURRENCY, exec: unprepExec({ edge: true, edgeVcs, edgeLocal }), kind: 'unprep',
   onResult: (job, result) => { queueAuditResult(job.runId, result); schedule(0); },
 });

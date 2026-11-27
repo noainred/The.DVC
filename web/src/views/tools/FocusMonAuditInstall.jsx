@@ -76,7 +76,7 @@ export function InstallPanel({ d, rows, now, setMsg, reload }) {
   const [confirm, setConfirm] = useState(false);
   const [otp, setOtp] = useState('');
   const [busy, setBusy] = useState(false);
-  const [unPick, setUnPick] = useState(null);   // v3.58.0 ⑨ 제거 확인 창(서버 하나)
+  const [unPick, setUnPick] = useState(null);   // v3.59.0 ⑨ 제거 확인 창(서버 하나)
   const [unOtp, setUnOtp] = useState('');
   const credOf = (r) => ins?.cred?.[r.id] || { state: 'error' };
   const info = useMemo(() => new Map(rows.map((r) => [r.id, installRowState(r, credOf(r), dir)])), [rows, ins, dir]); // eslint-disable-line react-hooks/exhaustive-deps

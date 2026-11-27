@@ -133,7 +133,7 @@ cp "$REPO_ROOT/ssh-key-import.sh" "$APP/ssh-key-import.sh" && chmod 0755 "$APP/s
 # 릴리스 서명 확인 래퍼(v2.730 검토 S-10): 설치본이 다음 패키지를 확인하는 신뢰 기준이 된다(install.sh 가 vmware-portal-verify 를 건다).
 #   ⚠ 서명 **개인키**·서명 스크립트(scripts/)는 패키지에 넣지 않는다 — 공개키 목록(server/src/upgrade/release-signing-keys.json)만 들어간다.
 cp "$SCRIPT_DIR/release-verify.sh" "$APP/release-verify.sh" && chmod 0755 "$APP/release-verify.sh"
-# 서버 집중 모니터링 실서버 확인 도구(v3.58.0 묶음 C ①②③ — 읽기 전용 · 대상 RHEL 서버에 올려 돌린다 · 설치본은 이 파일을 실행하지 않는다)
+# 서버 집중 모니터링 실서버 확인 도구(v3.59.0 묶음 C ①②③ — 읽기 전용 · 대상 RHEL 서버에 올려 돌린다 · 설치본은 이 파일을 실행하지 않는다)
 mkdir -p "$APP/tools" && cp "$REPO_ROOT/packaging/tools/focusmon-rhel-check.sh" "$APP/tools/focusmon-rhel-check.sh" && chmod 0755 "$APP/tools/focusmon-rhel-check.sh"
 cp -r "$REPO_ROOT/web/dist" "$APP/web/dist"
 # 서비스 바로가기 허브(별도 페이지·별도 프로세스, Python 표준 라이브러리 전용).

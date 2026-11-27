@@ -182,7 +182,7 @@ export function keyLinePreview(from) {
   return `${from ? 'restrict,from="<대상 서버가 본 그 노드의 주소>"' : 'restrict'} <그 노드의 집중 모니터링 공개키> dvc-focusmon@<노드>`;
 }
 
-/* ── 되돌리기(v3.58.0 묶음 C ⑨ — '만든 계정 지우기 / 키 거두기' · 사용자 "모두 넣어서 구현해줘") ───────────────────────────── */
+/* ── 되돌리기(v3.59.0 묶음 C ⑨ — '만든 계정 지우기 / 키 거두기' · 사용자 "모두 넣어서 구현해줘") ───────────────────────────── */
 /** 결과 까닭(서버 unprep.UNPREP_CODES 와 1:1 — 시험 대조). */
 export const UNPREP_CODE_TEXT = Object.freeze({
   ok: '되돌림', partial: '키는 거둠 — 계정은 둠', cred: '준비 계정이 정해지지 않음', 'bad-acct': '수집 계정 이름이 규칙에 맞지 않음', 'acct-root': '수집 계정이 root',
@@ -193,7 +193,7 @@ export const UNPREP_CODE_TEXT = Object.freeze({
 });
 /** 계정을 둔 까닭(서버 UNPREP_KEEPS 와 1:1). */
 export const UNPREP_KEEP_TEXT = Object.freeze({
-  unmarked: '포탈이 만든 표지가 없는 계정(사람이 만들었거나 v3.58.0 전에 만듦)', 'other-keys': '다른 키가 남아 있음', busy: '그 계정의 프로세스가 돌고 있음',
+  unmarked: '포탈이 만든 표지가 없는 계정(사람이 만들었거나 v3.59.0 전에 만듦)', 'other-keys': '다른 키가 남아 있음', busy: '그 계정의 프로세스가 돌고 있음',
   'audit-sudoers': '디스크 점검 sudoers 에 그 계정이 있음 — 디스크 점검을 먼저 제거하세요', 'home-files': '홈에 다른 파일이 있음', userdel: '계정을 지우지 못함',
 });
 export function unprepResultText(u) {

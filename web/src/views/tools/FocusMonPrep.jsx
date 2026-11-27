@@ -33,7 +33,7 @@ export function PrepPanel({ setMsg, onDone }) {
   const [age, setAge] = useState('never');
   const [otp, setOtp] = useState('');
   const [busy, setBusy] = useState(false);
-  const [undo, setUndo] = useState(null);         // v3.58.0 ⑨ 되돌리기 확인 창(서버 하나)
+  const [undo, setUndo] = useState(null);         // v3.59.0 ⑨ 되돌리기 확인 창(서버 하나)
   const [undoAcct, setUndoAcct] = useState(false);
   const [undoOtp, setUndoOtp] = useState('');
   // 작업 수가 줄면(끝난 작업이 있으면) 다시 읽고, 대상 표(키 로그인 칸)도 새로 읽는다
@@ -107,7 +107,7 @@ export function PrepPanel({ setMsg, onDone }) {
             <thead><tr><th data-nosort /><th>서버 · 수집 계정</th><th>법인 · 담당 노드</th><th>키 로그인(지금)</th><th>준비에 쓸 계정(root)</th><th>자동 준비</th><th>디스크 점검 함께</th><th data-nosort /></tr></thead>
             <tbody>{rows.map((r) => {
               const s = info.get(r.id); const c = r.cred || { state: 'error' }; const ct = prepCredText(c); const lt = loginText(r.login);
-              // 더 최근 결과(준비 · 되돌리기) — v3.58.0 ⑨
+              // 더 최근 결과(준비 · 되돌리기) — v3.59.0 ⑨
               const undoNewer = r.lastUnprep && (!r.lastPrep || (r.lastUnprep.at || 0) > (r.lastPrep.at || 0));
               const lr = undoNewer ? (() => { const t = unprepResultText(r.lastUnprep); return { ...t, label: `되돌리기 — ${t.label}`, sub: t.sub }; })() : prepResultText(r.lastPrep); const lrAt = undoNewer ? r.lastUnprep.at : r.lastPrep?.at; const un = unprepRowState(r);
               return (
@@ -150,7 +150,7 @@ export function PrepPanel({ setMsg, onDone }) {
           <dl className="fm-kv">
             <dt>거두는 것</dt><dd>수집 계정 <span className="fm-mono">{uRow.username}</span> 의 authorized_keys 에서 <b>이 노드 키 줄만</b>(지문 <span className="fm-mono">{uRow.keyFp || '모름'}</span>) — 다른 키 · 주석은 그대로입니다. 그 계정 권한으로 고칩니다.</dd>
             <dt>계정 지우기</dt><dd><label className="fm-row"><input type="checkbox" checked={undoAcct} onChange={(e) => setUndoAcct(e.target.checked)} /><span>포탈이 만든 계정이면 지우기(userdel -r)</span></label>
-              <span className="fm-dim">서버에서 다시 봅니다 — 포탈 표지(‘{d.accountMark || 'dvc-focusmon'}’ · v3.58.0 부터 만든 계정) · 남은 키 없음 · 그 계정의 프로세스 없음 · 디스크 점검 sudoers 에 없음 · 홈에 다른 파일 없음. 하나라도 아니면 계정은 두고 까닭을 알립니다.</span></dd>
+              <span className="fm-dim">서버에서 다시 봅니다 — 포탈 표지(‘{d.accountMark || 'dvc-focusmon'}’ · v3.59.0 부터 만든 계정) · 남은 키 없음 · 그 계정의 프로세스 없음 · 디스크 점검 sudoers 에 없음 · 홈에 다른 파일 없음. 하나라도 아니면 계정은 두고 까닭을 알립니다.</span></dd>
             <dt>되돌리기에 쓸 계정</dt><dd>{uRow.cred?.state === 'ambig' ? (
               <Select sort={false} className="fm-input fm-sel-sm" aria-label={`${uRow.name} 되돌리기 계정 고르기`} value={picks[uRow.id] || ''} onChange={(e) => setPicks({ ...picks, [uRow.id]: e.target.value })}>
                 <option value="">계정 고르기</option>

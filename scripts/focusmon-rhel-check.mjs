@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * scripts/focusmon-rhel-check.mjs — 서버 집중 모니터링 **실서버 확인 도구**(읽기 전용 셸 파일)를 만든다(v3.58.0 묶음 C ①②③).
+ * scripts/focusmon-rhel-check.mjs — 서버 집중 모니터링 **실서버 확인 도구**(읽기 전용 셸 파일)를 만든다(v3.59.0 묶음 C ①②③).
  *
  * 왜: 접속 준비(v3.18.0) · 디스크 점검 자동 설치(v3.17.0) · 수집 스크립트(v2.976~)가 기대는 동작 — `sshd -T -C` 의 laddr · lport 꼴(OpenSSH 7.4),
  *   `sudo -n -l -U <계정> <명령>` 의 종료값(sudo 1.8.23), `script -qc`(util-linux 2.23), `timeout -k`(coreutils 8.22), requiretty · includedir · SFTP ·

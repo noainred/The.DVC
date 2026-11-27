@@ -31,8 +31,8 @@ import { splitRun, parseReport, parseDisks, evidenceKey, ERROR_KINDS, SHAPE_TEXT
 import { installScript, programSha, wrapperSha, PROGRAM_PATH, WRAPPER_PATH, SUDOERS_PATH, pathsFor, DIR_ISSUE_TEXT, DIR_DENY, DIR_MAX, DIR_DEPTH_MIN, DIR_DEPTH_MAX, runCommandFor, sudoersLine } from '../../focusmon/audit/bundle.js';
 import { installSettingsView, installSettingsError, installDir, saveInstallDir } from '../../focusmon/audit/settings.js'; // v3.17.0 설치 디렉터리
 import { INSTALL_CODES, INSTALL_STEPS } from '../../focusmon/audit/install.js';
-import { UNINSTALL_CODES } from '../../focusmon/audit/uninstall.js'; // v3.58.0 ⑨ 제거
-import { UNPREP_CODES, UNPREP_KEEPS } from '../../focusmon/audit/unprep.js'; // v3.58.0 ⑨ 되돌리기
+import { UNINSTALL_CODES } from '../../focusmon/audit/uninstall.js'; // v3.59.0 ⑨ 제거
+import { UNPREP_CODES, UNPREP_KEEPS } from '../../focusmon/audit/unprep.js'; // v3.59.0 ⑨ 되돌리기
 import { ACCT_MARK } from '../../focusmon/audit/prep.js';
 import { CRED_STATES, PREP_FEATURE, credSnapshot } from '../../focusmon/audit/installCred.js';
 import { PREP_CODES, PREP_STEPS, PREP_FAILS, AUDIT_SKIPS, PREP_TIMEOUT_MS } from '../../focusmon/audit/prep.js'; // v3.18.0 접속 자동 준비
@@ -89,7 +89,7 @@ function installView(targets, cr, demo = false) {
     settings: st, defaultPaths: { program: PROGRAM_PATH, wrapper: WRAPPER_PATH }, sudoers: SUDOERS_PATH,
     paths: P ? { program: P.program, wrapper: P.wrapper, run: runCommandFor(P), sudoersLine: sudoersLine('<수집 계정>', P) } : null,
     rules: { max: DIR_MAX, depthMin: DIR_DEPTH_MIN, depthMax: DIR_DEPTH_MAX, deny: DIR_DENY, text: DIR_ISSUE_TEXT },
-    codes: INSTALL_CODES, steps: INSTALL_STEPS, credStates: CRED_STATES, cred, uninstallCodes: UNINSTALL_CODES, // v3.58.0 ⑨
+    codes: INSTALL_CODES, steps: INSTALL_STEPS, credStates: CRED_STATES, cred, uninstallCodes: UNINSTALL_CODES, // v3.59.0 ⑨
   };
 }
 
@@ -113,7 +113,7 @@ function rowsOf(targets, latest, cr, demo = false) {
       corp: cr.of(t), smodel: ready?.dmi?.product || null, svendor: ready?.dmi?.vendor || null,
       ready: ready ? { state: ready.state || null, reason: ready.reason || '', at: ready.at || null, py: ready.py || null, node: ready.node ?? null, lastExecAt: ready.lastExecAt || null, dir: typeof ready.dir === 'string' ? ready.dir : null } : null,
       lastInstall: ready?.lastInstall ? (demo ? { ...ready.lastInstall, by: '' } : ready.lastInstall) : null,
-      lastUninstall: ready?.lastUninstall ? (demo ? { ...ready.lastUninstall, by: '' } : ready.lastUninstall) : null,   // v3.58.0 ⑨ 제거(데모 계정에는 실행자 이름 없음)
+      lastUninstall: ready?.lastUninstall ? (demo ? { ...ready.lastUninstall, by: '' } : ready.lastUninstall) : null,   // v3.59.0 ⑨ 제거(데모 계정에는 실행자 이름 없음)
       lastError: ready?.lastError || null, job: A.jobOf(t.id), last: lastView(sameEndpoint(latest.get(t.id), t)),
     };
   });
@@ -198,7 +198,7 @@ api.post('/tools/focus-mon/audit/install', ...installGate, (req, res) => {
 });
 
 /**
- * v3.58.0 묶음 C ⑨ 자동 제거 — 본문 {ids:[...], accounts:{<서버 id>: <공통 계정 id>}, otp}. 설치와 같은 문(설정 소유자 등급 + OTP · 데모 차단)과 같은 계정 판정.
+ * v3.59.0 묶음 C ⑨ 자동 제거 — 본문 {ids:[...], accounts:{<서버 id>: <공통 계정 id>}, otp}. 설치와 같은 문(설정 소유자 등급 + OTP · 데모 차단)과 같은 계정 판정.
  * 대상은 등록부에서만 · 범위 밖 · 없는 대상은 404 · 지우는 것은 포탈 판본과 같은 파일 · 포탈이 쓴 꼴의 sudoers 뿐(손댄 것은 두고 알린다 — 노드가 판단).
  */
 api.post('/tools/focus-mon/audit/uninstall', ...installGate, (req, res) => {
@@ -279,7 +279,7 @@ api.get('/tools/focus-mon/prep', adminOnly, fullScopeOnly, (req, res) => {
       cred: A.credOfTarget(t, { corpVcs, feature: PREP_FEATURE, snap }), credInstall: A.credOfTarget(t, { corpVcs, snap }),
       hostShared: other.length > 0, hostSharedWith: other,
       lastPrep: lp ? (demo ? { ...lp, by: '' } : lp) : null, job: A.jobOf(t.id),
-      lastUnprep: (() => { const u = A.readinessOf(t.id)?.lastUnprep || null; return u ? (demo ? { ...u, by: '' } : u) : null; })(),   // v3.58.0 ⑨ 되돌리기
+      lastUnprep: (() => { const u = A.readinessOf(t.id)?.lastUnprep || null; return u ? (demo ? { ...u, by: '' } : u) : null; })(),   // v3.59.0 ⑨ 되돌리기
     };
   });
   const st = installSettingsView();
@@ -294,7 +294,7 @@ api.get('/tools/focus-mon/prep', adminOnly, fullScopeOnly, (req, res) => {
  * 문은 설치와 같다(installGate — 관리자 · 소유자 등급 · 전체 쓰기 범위 · 데모 차단 · OTP 마지막). 대상은 등록부에서만 · 주소 · 계정 · 키를 본문으로 받지 않는다.
  */
 /**
- * v3.58.0 묶음 C ⑨ 접속 준비 되돌리기 — 본문 {ids:[...], accounts:{<서버 id>: <공통 계정 id>}, removeAccount?:boolean, otp}. 준비와 같은 문 · 같은 계정 판정.
+ * v3.59.0 묶음 C ⑨ 접속 준비 되돌리기 — 본문 {ids:[...], accounts:{<서버 id>: <공통 계정 id>}, removeAccount?:boolean, otp}. 준비와 같은 문 · 같은 계정 판정.
  * 키는 이 노드 키 줄만 거두고, 계정 지우기를 골랐으면 노드가 그 서버에서 조건(포탈 표지 · 남은 키 · 프로세스 · 디스크 점검 sudoers · 홈)을 다시 본다.
  */
 api.post('/tools/focus-mon/prep/undo', ...installGate, (req, res) => {

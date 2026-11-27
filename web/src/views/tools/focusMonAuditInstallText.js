@@ -158,7 +158,7 @@ export function skipReason(r, cred, dir, pick) {
   return null;
 }
 
-/* ── 제거(v3.58.0 묶음 C ⑨ — 사용자 "모두 넣어서 구현해줘" · '기존 화면 틀로 바로 구현') ─────────────────────────────── */
+/* ── 제거(v3.59.0 묶음 C ⑨ — 사용자 "모두 넣어서 구현해줘" · '기존 화면 틀로 바로 구현') ─────────────────────────────── */
 /** 제거 결과 까닭(서버 uninstall.UNINSTALL_CODES 와 1:1 — 시험 대조). */
 export const UNINSTALL_CODE_TEXT = Object.freeze({
   ok: '지움 — 설치 안 됨 확인',

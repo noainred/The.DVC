@@ -1,5 +1,5 @@
 /**
- * focusMonRhelCheck3580.test.js — 실서버 확인 도구(묶음 C ①②③ · 사용자 "모두 넣어서 구현해줘" · 고른 것 '확인 도구까지 만들기').
+ * focusMonRhelCheck3590.test.js — 실서버 확인 도구(묶음 C ①②③ · 사용자 "모두 넣어서 구현해줘" · 고른 것 '확인 도구까지 만들기').
  *  ① 생성물(packaging/tools/focusmon-rhel-check.sh)은 생성기 결과와 같다 · 수집 원문은 포탈이 보내는 스크립트 그대로
  *  ② 읽기 전용: 결과 파일 하나 말고는 쓰지 않는다(쓰기 · 계정 · 권한 명령 없음 · sudo 는 -n · root 로는 정해 둔 읽기 명령만)
  *  ③ 이 컨테이너에서 실제로 돈다(sh · bash · dash) · 결과 파일을 덮어쓰지 않는다 · 인자 검사
@@ -19,7 +19,7 @@ const GEN = path.join(ROOT, 'scripts', 'focusmon-rhel-check.mjs');
 const CONV = path.join(ROOT, 'scripts', 'focusmon-fixture.mjs');
 const OUT = path.join(ROOT, 'packaging', 'tools', 'focusmon-rhel-check.sh');
 const FIX = path.join(HERE, 'fixtures', 'focusmon');
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'fmck3580-'));
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'fmck3590-'));
 
 const G = await import(GEN);
 const C = await import(CONV);

@@ -337,7 +337,7 @@ ${oldClean}echo "##DI ok"
 echo "설치했습니다 — 수집 계정 $ACCT · 디렉터리 ${P.dir || '기본 경로'} · 포탈 › 서버 집중 모니터링 › 디스크 점검에서 '준비 상태 다시 확인' 을 누르세요."
 `;
 }
-/* ── 제거(v3.58.0 묶음 C ⑨ — 사용자 "모두 넣어서 구현해줘" · 11-20 남은 일 '디스크 점검 제거 단추') ─────────────────────── */
+/* ── 제거(v3.59.0 묶음 C ⑨ — 사용자 "모두 넣어서 구현해줘" · 11-20 남은 일 '디스크 점검 제거 단추') ─────────────────────── */
 /** 제거 파일의 원격 시한(초) — 설치와 같은 산수(원격 시한 + KILL 유예 < 그 exec 시한 — 시험 고정). */
 export const UNINSTALL_REMOTE_LIMIT_S = 40;
 /** 제거 파일이 멈춘 까닭(웹 `UNINSTALL_FAIL_TEXT` 와 같다). */
@@ -387,7 +387,7 @@ export function uninstallScript({ dir = '' } = {}) {
   const pSha = programSha(); const wSha = wrapperSha(P.dir);
   if (!pSha || !wSha) throw new Error('점검 프로그램 파일을 읽지 못했습니다');
   return `#!/bin/sh
-# 서버 집중 모니터링 — 디스크 점검(배드 섹터 점검 프로그램) 제거 파일 · 포탈이 대상 서버에서 root 로 한 번 돌린다(v3.58.0)
+# 서버 집중 모니터링 — 디스크 점검(배드 섹터 점검 프로그램) 제거 파일 · 포탈이 대상 서버에서 root 로 한 번 돌린다(v3.59.0)
 # 지우는 것: ${SUDOERS_PATH}(포탈이 쓴 꼴일 때만) · ${P.wrapper} · ${P.program}(포탈 판본과 같을 때만) · 비게 된 디렉터리
 set -u
 umask 022

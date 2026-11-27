@@ -26,8 +26,8 @@ import { parseReady, readyState, splitRun, parseReport, parseDisks, summarize, e
 import { programSha, wrapperSha, AUDIT_DEADLINE_MS, pathsFor, dirIssue, dirsToCheck, INSTALL_FAILS } from './bundle.js';
 import { installDir } from './settings.js'; // v3.17.0 설치 디렉터리
 import { installExec, NODE_INSTALL_CONCURRENCY, INSTALL_CODES, INSTALL_TIMEOUT_MS } from './install.js'; // v3.17.0 자동 설치
-import { uninstallExec, UNINSTALL_CODES, UNINSTALL_KEEPS, UNINSTALL_ROLES } from './uninstall.js'; // v3.58.0 묶음 C ⑨ 제거
-import { unprepExec, UNPREP_CODES, UNPREP_FAILS, UNPREP_KEEPS } from './unprep.js'; // v3.58.0 묶음 C ⑨ 접속 준비 되돌리기
+import { uninstallExec, UNINSTALL_CODES, UNINSTALL_KEEPS, UNINSTALL_ROLES } from './uninstall.js'; // v3.59.0 묶음 C ⑨ 제거
+import { unprepExec, UNPREP_CODES, UNPREP_FAILS, UNPREP_KEEPS } from './unprep.js'; // v3.59.0 묶음 C ⑨ 접속 준비 되돌리기
 import { installCredFor, credView, CRED_STATES, PREP_FEATURE, INSTALL_FEATURE } from './installCred.js';
 import { prepExec, PREP_CODES, PREP_FAILS, AUDIT_SKIPS, PREP_TIMEOUT_MS } from './prep.js'; // v3.18.0 접속 자동 준비
 import { putTestResult } from '../store.js'; // v3.18.0 — 준비 뒤 연결 시험 결과를 '키 로그인' 칸에(엣지 시험 결과와 같은 정제)
@@ -202,7 +202,7 @@ export async function ingestResult(job, r, { node = '', now = Date.now() } = {})
   //   옛 작업 · 옛 엣지(디렉터리 칸 없음)는 기본 경로.
   // v3.18.0: 접속 준비 + 디스크 점검 함께(job.audit)도 설치와 같이 그 디렉터리 하나 · 함께가 아니면 준비 줄을 받지 않는다(후보 없음)
   const instLike = job.mode === 'install' || (job.mode === 'prep' && job.audit === true && !!r.install);
-  const unLike = job.mode === 'uninstall';   // v3.58.0 ⑨ 제거 — 그 디렉터리 하나의 준비 줄(지웠으면 'notinstalled')
+  const unLike = job.mode === 'uninstall';   // v3.59.0 ⑨ 제거 — 그 디렉터리 하나의 준비 줄(지웠으면 'notinstalled')
   const cands = instLike || unLike ? [job.dir ?? ''] : job.mode === 'prep' || job.mode === 'unprep' ? [] : (Array.isArray(job.cands) ? job.cands : ['']);
   const rdir = r.dir === undefined || r.dir === null ? (cands.includes('') ? '' : null) : (typeof r.dir === 'string' && !dirIssue(r.dir) && cands.includes(r.dir) ? r.dir : null);
   let rsState = null;
@@ -236,7 +236,7 @@ export async function ingestResult(job, r, { node = '', now = Date.now() } = {})
     if (rec.lastInstall.ok && (!readyLines.length || rdir === null)) rec.dir = job.dir ?? ''; // 설치는 됐는데 준비 줄이 없다(수집 계정 로그인 거부 등) — 설치한 곳은 안다
   }
   else if (job.mode === 'unprep') {
-    // v3.58.0 ⑨ 접속 준비 되돌리기 — 노드가 정제해 올린 까닭 이름 · 수 · 참거짓만(원격 글 없음). 키를 거뒀으면 키 로그인 칸은 다음 시험이 채운다.
+    // v3.59.0 ⑨ 접속 준비 되돌리기 — 노드가 정제해 올린 까닭 이름 · 수 · 참거짓만(원격 글 없음). 키를 거뒀으면 키 로그인 칸은 다음 시험이 채운다.
     const q = r.unprep && typeof r.unprep === 'object' ? r.unprep : {};
     const code = UNPREP_CODES.includes(q.code) ? q.code : 'unreachable';
     rec.lastUnprep = { at: now, by: job.by || '', ok: code === 'ok' || code === 'partial', code, fail: UNPREP_FAILS.includes(q.fail) ? q.fail : (q.fail ? 'other' : null), step: Number.isInteger(q.step) ? q.step : 0,
@@ -244,7 +244,7 @@ export async function ingestResult(job, r, { node = '', now = Date.now() } = {})
       noacct: q.noacct === true, removed: Number.isInteger(q.removed) ? q.removed : null, absent: q.absent === true, keys: Number.isInteger(q.keys) ? q.keys : null, deleted: q.deleted === true, keep: UNPREP_KEEPS.includes(q.keep) ? q.keep : null };
   }
   else if (unLike) {
-    // v3.58.0 ⑨: 노드가 말한 'ok' 를 믿지 않는다 — 중앙이 준비 줄을 다시 판정해 '설치 안 됨' 일 때만 ok · 준비 줄이 없으면 '지웠지만 확인 못 함'(check) ·
+    // v3.59.0 ⑨: 노드가 말한 'ok' 를 믿지 않는다 — 중앙이 준비 줄을 다시 판정해 '설치 안 됨' 일 때만 ok · 준비 줄이 없으면 '지웠지만 확인 못 함'(check) ·
     //   판정이 '설치 안 됨' 이 아니면(남긴 파일이 있다) partial. 지운 것 · 남긴 것은 역할 이름 · 정해 둔 까닭만(원격 글 없음).
     const u = r.uninstall && typeof r.uninstall === 'object' ? r.uninstall : {};
     let code = UNINSTALL_CODES.includes(u.code) ? u.code : 'unreachable';
@@ -336,7 +336,7 @@ function localPrep() {
   }
   return localPrepper;
 }
-/** 중앙 제거기(v3.58.0 ⑨) — 설치기와 같은 모양 · 줄은 따로. */
+/** 중앙 제거기(v3.59.0 ⑨) — 설치기와 같은 모양 · 줄은 따로. */
 function localUninstall() {
   if (!localUninstaller) {
     localUninstaller = createAuditRunner({
@@ -351,7 +351,7 @@ function localUninstall() {
   }
   return localUninstaller;
 }
-/** 중앙 되돌리기기(v3.58.0 ⑨) — 준비기와 같은 모양 · 줄은 따로. */
+/** 중앙 되돌리기기(v3.59.0 ⑨) — 준비기와 같은 모양 · 줄은 따로. */
 function localUnprep() {
   if (!localUnprepper) {
     localUnprepper = createAuditRunner({
@@ -516,7 +516,7 @@ export function requestInstall(t, { by = '', pick = null, corpVcs = [], now = Da
 }
 
 /**
- * v3.58.0 묶음 C ⑨ 디스크 점검 **제거** 요청(서버 하나 — 사용자 "모두 넣어서 구현해줘" · 11-20 남은 일 '제거 단추').
+ * v3.59.0 묶음 C ⑨ 디스크 점검 **제거** 요청(서버 하나 — 사용자 "모두 넣어서 구현해줘" · 11-20 남은 일 '제거 단추').
  *  · 디렉터리는 준비 상태가 아는 설치 위치(rec.dir) — 모르면 설정의 설치 디렉터리(설정을 못 읽으면 거절).
  *  · 같은 서버로 보이는 항목이 다른 수집 계정으로 등록돼 있으면 거절(sudoers 파일 하나 — 지우면 그쪽 점검도 멈춘다 · 설치와 같은 판정).
  *  · 계정은 설치와 같다(‘설치’ 를 직접 켠 키 — credOfTarget) · 한 서버에 작업 하나 · 같은 서버의 설치 · 준비 · 제거와 겹치지 않는다.
@@ -552,7 +552,7 @@ export function requestUninstall(t, { by = '', pick = null, corpVcs = [], now = 
 }
 
 /**
- * v3.58.0 묶음 C ⑨ 접속 준비 **되돌리기** 요청(서버 하나 — 키 거두기 · 고르면 포탈이 만든 계정 지우기).
+ * v3.59.0 묶음 C ⑨ 접속 준비 **되돌리기** 요청(서버 하나 — 키 거두기 · 고르면 포탈이 만든 계정 지우기).
  *  · 계정은 접속 준비와 같다(‘접속 준비’ 를 직접 켠 키) · root · 준비 계정 자신에는 하지 않는다 · 한 서버에 작업 하나 · 같은 서버의 설치 · 준비 · 제거와 겹치지 않는다.
  *  · 계정 지우기는 노드가 서버에서 다시 판단한다(포탈 표지 · 남은 키 · 프로세스 · 디스크 점검 sudoers · 홈) — 여기서는 고른 사실만 싣는다.
  */
@@ -658,7 +658,7 @@ export function sweep(now = Date.now()) {
   st.jobs = st.jobs.filter((j) => {
     if (!jobExpired(j, now)) return true;
     const rec = st.ready[j.tid] || {};
-    if (j.mode === 'install' || j.mode === 'prep' || j.mode === 'uninstall' || j.mode === 'unprep') markLost(rec, j, now, j.node && !j.deliveredAt ? 'undelivered' : 'no-result'); // v3.54.0 ⑥ · v3.58.0 제거
+    if (j.mode === 'install' || j.mode === 'prep' || j.mode === 'uninstall' || j.mode === 'unprep') markLost(rec, j, now, j.node && !j.deliveredAt ? 'undelivered' : 'no-result'); // v3.54.0 ⑥ · v3.59.0 제거
     else rec.lastError = { at: now, kind: 'lost', error: j.node && !j.deliveredAt ? `엣지 ${j.node} 가 ${DELIVER_TTL_MS / 60_000}분 안에 작업을 받아 가지 않았습니다.` : '시한 안에 결과를 받지 못했습니다(늦게 오면 그때 반영합니다).' };
     st.ready[j.tid] = rec; changed = true;
     // v3.18.0 반증 D5: 늦게 온 결과를 그 작업이 정한 값으로 해석하게 — 설치 디렉터리 · 후보 · 준비 선택(예전에는 빠져 설치 결과 · 위치를 버리고 선택 값을 다르게 적었다 — v3.17.0 설치에도 있던 빈틈)
@@ -743,7 +743,7 @@ function handleEdgeAuditOnce(agent, mine, a, now) {
   const canInstall = Array.isArray(b.caps) && b.caps.slice(0, 10).includes('install'); // 반증 S1 — 이번 본문의 표시만 믿는다
   const canPrep = Array.isArray(b.caps) && b.caps.slice(0, 10).includes('prep'); // v3.18.0 — 3.17.x 엣지는 'prep' 을 모른다(점검 실행으로 읽는다)
   const canUninstall = Array.isArray(b.caps) && b.caps.slice(0, 10).includes('uninstall');
-  const canUnprep = Array.isArray(b.caps) && b.caps.slice(0, 10).includes('unprep'); // v3.58.0 — 옛 엣지에는 배달하지 않는다 // v3.58.0 — 옛 엣지는 'uninstall' 을 모른다(점검 실행으로 읽는다 — 배달하지 않는다)
+  const canUnprep = Array.isArray(b.caps) && b.caps.slice(0, 10).includes('unprep'); // v3.59.0 — 옛 엣지에는 배달하지 않는다 // v3.59.0 — 옛 엣지는 'uninstall' 을 모른다(점검 실행으로 읽는다 — 배달하지 않는다)
   const prepFresh = (() => { const e = edgeCred.get(key); return !!e && !!e.prepRows && now - e.at <= EDGE_CRED_TTL_MS; })();
   const deliverMax = Math.min(20, Math.max(0, EDGE_INFLIGHT_MAX - (Array.isArray(b.active) ? Math.min(b.active.length, ACTIVE_MAX) : 0)));
   for (const j of deliverMax > 0 ? st.jobs : []) {
@@ -811,10 +811,10 @@ export function cleanEdgeResult(x) {
   const login = lg ? { ok: lg.ok === true, kind: LOGIN_KINDS.includes(lg.kind) ? lg.kind : 'unreachable', error: typeof lg.error === 'string' ? cleanLine(lg.error, 240) : '', hello: cleanHello(lg.hello), ms: Number.isFinite(lg.ms) && lg.ms >= 0 ? Math.min(lg.ms, 600_000) : null } : null;
   const auditSkip = isPrep && AUDIT_SKIPS.includes(x.auditSkip) ? x.auditSkip : null;
   const prepInstall = isPrep && x.install && typeof x.install === 'object' && !Array.isArray(x.install) ? cleanInstall(x.install) : null;
-  // v3.58.0 ⑨ 제거 결과(아는 까닭 · 정수 · 이름 · 역할 표시 · 정해 둔 남긴 까닭만 — 원격 글 없음)
+  // v3.59.0 ⑨ 제거 결과(아는 까닭 · 정수 · 이름 · 역할 표시 · 정해 둔 남긴 까닭만 — 원격 글 없음)
   const uu = x.mode === 'uninstall' && x.uninstall && typeof x.uninstall === 'object' && !Array.isArray(x.uninstall) ? x.uninstall : null;
   const flags = (v) => Object.fromEntries(UNINSTALL_ROLES.filter((k) => v && typeof v === 'object' && v[k] === true).map((k) => [k, true]));
-  // v3.58.0 ⑨ 되돌리기 결과
+  // v3.59.0 ⑨ 되돌리기 결과
   const qq = x.mode === 'unprep' && x.unprep && typeof x.unprep === 'object' && !Array.isArray(x.unprep) ? x.unprep : null;
   const unprep = qq ? {
     code: UNPREP_CODES.includes(qq.code) && qq.code !== 'lost' ? qq.code : 'unreachable', fail: UNPREP_FAILS.includes(qq.fail) ? qq.fail : (qq.fail == null ? null : 'other'),

@@ -1,5 +1,5 @@
 /**
- * focusMonUninstall3580.test.js — 디스크 점검 **자동 제거**(v3.58.0 묶음 C ⑨ · 사용자 "모두 넣어서 구현해줘" · 11-20 남은 일 '디스크 점검 제거 단추' · '기존 화면 틀로 바로 구현').
+ * focusMonUninstall3590.test.js — 디스크 점검 **자동 제거**(v3.59.0 묶음 C ⑨ · 사용자 "모두 넣어서 구현해줘" · 11-20 남은 일 '디스크 점검 제거 단추' · '기존 화면 틀로 바로 구현').
  *  ① 제거 파일 — 문법(sh · dash · bash) · 인자 없음 · root 아님 · 스스로 시한 · 디렉터리는 검사를 지난 것만 · 판본 sha 고정
  *  ② 지우는 함수를 **실제로 돌려서**(임시 파일 — 실제 /etc 를 건드리지 않는다) — 포탈 판본 · 포탈이 쓴 꼴만 지우고 손댄 것 · 심링크 · 다른 종류는 둔다 ·
  *     설치 파일이 쓰는 sudoers 꼴을 그대로 알아본다(설치 파일의 printf 줄을 돌려 만든 파일)
@@ -17,14 +17,14 @@ import { spawnSync } from 'node:child_process';
 const TMP = [];
 const tmpDir = (p) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), p)); TMP.push(d); return d; };
 after(() => { for (const d of TMP) { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* */ } } });
-const DIR = tmpDir('fmun3580-');
+const DIR = tmpDir('fmun3590-');
 process.env.CONFIG_DIR = DIR;
 process.env.DATA_SOURCE = 'mock';
 process.env.AUTH_ENABLED = 'true';
 process.env.SETTINGS_OWNERS = 'own';
-process.env.CENTRAL_TOKEN = 'ctok-un-3580';
+process.env.CENTRAL_TOKEN = 'ctok-un-3590';
 process.env.FOCUSMON_SSH_KEY = '';
-process.env.AUTH_SECRET = 'test-secret-un-3580-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx';
+process.env.AUTH_SECRET = 'test-secret-un-3590-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx';
 delete process.env.CENTRAL_URL;
 
 const B = await import('../src/focusmon/audit/bundle.js');
