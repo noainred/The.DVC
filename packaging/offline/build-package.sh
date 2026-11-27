@@ -128,6 +128,8 @@ cp "$REPO_ROOT/package.json" "$APP/"
 cp "$REPO_ROOT/otp-enroll.sh" "$APP/otp-enroll.sh" && chmod 0755 "$APP/otp-enroll.sh"
 # 계정 관리 콘솔 메뉴 래퍼(v2.723): install.sh 가 이 파일이 있을 때만 /usr/local/bin/vmware-portal-users 를 건다.
 cp "$REPO_ROOT/user-admin.sh" "$APP/user-admin.sh" && chmod 0755 "$APP/user-admin.sh"
+# 받는 곳 키 가져오기 래퍼(v3.59.0 묶음 C ⑨): install.sh 가 이 파일이 있을 때만 /usr/local/bin/vmware-portal-keys 를 건다(root 소유 사본 경유).
+cp "$REPO_ROOT/ssh-key-import.sh" "$APP/ssh-key-import.sh" && chmod 0755 "$APP/ssh-key-import.sh"
 # 릴리스 서명 확인 래퍼(v2.730 검토 S-10): 설치본이 다음 패키지를 확인하는 신뢰 기준이 된다(install.sh 가 vmware-portal-verify 를 건다).
 #   ⚠ 서명 **개인키**·서명 스크립트(scripts/)는 패키지에 넣지 않는다 — 공개키 목록(server/src/upgrade/release-signing-keys.json)만 들어간다.
 cp "$SCRIPT_DIR/release-verify.sh" "$APP/release-verify.sh" && chmod 0755 "$APP/release-verify.sh"

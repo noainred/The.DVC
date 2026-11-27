@@ -283,11 +283,14 @@ vp_as_user() {
   fi
 }
 
-# vp_write_launcher <파일> <종류 otp|users|verify> <prefix> <서비스 계정> <서비스 이름> <config_dir> <도구 폴더>
+# vp_write_launcher <파일> <종류 otp|users|verify|keys> <prefix> <서비스 계정> <서비스 이름> <config_dir> <도구 폴더>
 #   root 소유 래퍼를 만든다. 값은 printf %q 로 넣고, 판정 함수는 이 파일의 정의를 그대로 싣는다(declare -f — 사본을 두 벌 두지 않는다).
+#   keys(v3.59.0 묶음 C ⑨ — 받는 곳 키 가져오기): 'import <키 파일>' 이면 root 가 그 파일을 **한 번만** 연다(vp_root_read — root 소유 확인 사본 node) —
+#     길 전체가 root 만 바꿀 수 있고(vp_path_controllers) · 파일이 root 소유 · 0600 계열 · 첫 줄이 개인키 머리일 때만. 내용은 표준 입력으로
+#     서비스 계정 권한의 도구(ssh-key-import.sh import --stdin)에 넘긴다 — 앱 트리를 root 로 돌리지 않고, 키가 아닌 root 파일을 서비스 계정에 넘기지 않는다.
 vp_write_launcher() {
   local out="$1" kind="$2" prefix="$3" user="$4" svc="$5" cdir="$6" tools="$7" tool=""
-  case "$kind" in otp) tool=otp-enroll.sh ;; users) tool=user-admin.sh ;; verify) tool="" ;; *) return 1 ;; esac
+  case "$kind" in otp) tool=otp-enroll.sh ;; users) tool=user-admin.sh ;; verify) tool="" ;; keys) tool=ssh-key-import.sh ;; *) return 1 ;; esac
   {
     echo '#!/bin/bash'
     echo "# vmware-portal root 래퍼($kind) — install.sh 가 만든 root 소유 사본(v2.741 감사 INJPKG-01). 손으로 고치지 마세요."
@@ -295,7 +298,7 @@ vp_write_launcher() {
     echo '# 앱 트리(<prefix>/app)·런타임은 서비스 계정이 쓸 수 있다 — root 로 그 파일을 읽거나 실행하지 않는다.'
     echo 'set -uo pipefail'
     printf 'PREFIX=%q\nSERVICE_USER=%q\nSERVICE_NAME=%q\nCONFIG_DIR=%q\nTOOLS=%q\nTOOL=%q\nKIND=%q\n' "$prefix" "$user" "$svc" "$cdir" "$tools" "$tool" "$kind"
-    declare -f vp_as_user vp_root_read vp_safe_read vp_root_read_text vp_root_env_policy vp_path_root_only vp_tree_root_only vp_anchor_ok
+    declare -f vp_as_user vp_root_read vp_safe_read vp_root_read_text vp_root_env_policy vp_path_root_only vp_tree_root_only vp_anchor_ok vp_path_controllers vp_path_controllers_text
     cat <<'BODY'
 if [[ "$KIND" == verify ]]; then
   # 서명 확인 — root 소유 사본(node·server/src·공개키 목록)만 신뢰 기준으로 쓴다.
@@ -317,6 +320,41 @@ if [[ "$(id -u "$SERVICE_USER")" -eq 0 ]]; then   # 서비스가 root 로 도는
 fi
 [[ -f "$APP_TOOL" ]] || { echo "✖ 도구를 찾을 수 없습니다: $APP_TOOL" >&2; exit 1; }
 cd / 2>/dev/null || true   # root 의 작업 폴더(/root 등)는 서비스 계정이 들어갈 수 없다
+if [[ "$KIND" == keys && "${1:-}" == import ]]; then
+  # 'import' 의 키 파일(옵션이 아닌 인자 하나)을 root 가 읽어 표준 입력으로 넘긴다 — 나머지 인자는 그대로(--stdin 을 붙여).
+  F=""; NPOS=0; REST=(); SKIP=0
+  for a in "${@:2}"; do
+    if (( SKIP )); then REST+=("$a"); SKIP=0; continue; fi
+    case "$a" in
+      --corp|--server|--name) REST+=("$a"); SKIP=1 ;;
+      -*) REST+=("$a") ;;
+      *) F="$a"; NPOS=$((NPOS + 1)) ;;
+    esac
+  done
+  if (( NPOS > 1 )); then echo "✖ 키 파일은 하나만 줍니다." >&2; exit 2; fi
+  if (( NPOS == 1 )); then
+    if ! vp_anchor_ok "$TOOLS"; then echo "✖ root 소유 확인 도구($TOOLS/verify)가 없어 키 파일을 안전하게 열 수 없습니다 — install.sh 로 다시 설치하세요." >&2; exit 2; fi
+    [[ "$F" == /* ]] || { echo "✖ 키 파일은 절대 경로로 주세요(예: /root/.ssh/id_ed25519)." >&2; exit 2; }
+    if ! C="$(vp_path_controllers "$F")"; then echo "✖ $(vp_path_controllers_text "$C") — 키 파일을 읽지 않습니다." >&2; exit 2; fi
+    if [[ -n "$C" ]]; then
+      echo "✖ 키 파일까지의 길을 root 말고도 바꿀 수 있는 계정이 있습니다(uid:gid $C) — 그 사이에 다른 파일로 바꿔치기할 수 있어 읽지 않습니다." >&2
+      echo "  root 전용 폴더로 옮긴 뒤 다시 하세요: install -m 600 -o root -g root <원본> /root/<이름>" >&2
+      exit 2
+    fi
+    if OUT="$(VP_ROOT_READ_MAX_BYTES=65536 vp_root_read "$F" "$TOOLS/verify/node")"; then :; else
+      rc=$?; echo "✖ $(VP_ROOT_READ_MAX_BYTES=65536 vp_root_read_text "$F" "$rc" "$OUT")" >&2; exit 2
+    fi
+    HEAD="${OUT%%$'\n'*}"; BODY="${OUT#*$'\n'}"; OUT=""
+    U="${HEAD%% *}"; M="${HEAD##* }"
+    if [[ "$U" != 0 ]]; then BODY=""; echo "✖ 키 파일이 root 소유가 아닙니다(uid $U) — install -m 600 -o root 로 옮긴 뒤 다시 하세요." >&2; exit 2; fi
+    if [[ ! "$M" =~ ^[0-7]+$ ]] || (( 8#$M & 8#077 )); then BODY=""; echo "✖ 다른 계정이 읽을 수 있는 키 파일입니다(권한 $M) — chmod 600 뒤 다시 하세요(받는 곳도 이런 키를 승인하지 않습니다)." >&2; exit 2; fi
+    FIRST="${BODY%%$'\n'*}"; FIRST="${FIRST%$'\r'}"
+    if [[ ! "$FIRST" =~ ^-----BEGIN\ [A-Z0-9\ ]*PRIVATE\ KEY-----$ ]]; then BODY=""; echo "✖ 개인키 파일이 아닙니다(첫 줄이 '-----BEGIN … PRIVATE KEY-----' 가 아님) — 서비스 계정에 넘기지 않습니다." >&2; exit 2; fi
+    printf '%s\n' "$BODY" | vp_as_user "$SERVICE_USER" env CONFIG_DIR="$CONFIG_DIR" SERVICE_NAME="$SERVICE_NAME" VP_LAUNCHER=1 VP_LAUNCHER_CMD="sudo $0" /bin/bash "$APP_TOOL" import --stdin "${REST[@]}"
+    rc=$?; BODY=""
+    exit $rc
+  fi
+fi
 vp_as_user "$SERVICE_USER" env CONFIG_DIR="$CONFIG_DIR" SERVICE_NAME="$SERVICE_NAME" VP_LAUNCHER=1 VP_LAUNCHER_CMD="sudo $0" /bin/bash "$APP_TOOL" "$@"
 rc=$?
 if [[ "$KIND" == users && $rc -eq 10 ]]; then
@@ -406,6 +444,8 @@ vp_install_root_tools() {
   vp_write_launcher "$tmp/vmware-portal-users" users "$prefix" "$user" "$svc" "$cdir" "$tools" || return 2
   if [[ $anchor_rc -eq 0 ]]; then
     vp_write_launcher "$tmp/vmware-portal-verify" verify "$prefix" "$user" "$svc" "$cdir" "$tools" || return 2
+    # v3.59.0 묶음 C ⑨: 키 가져오기는 root 소유 확인 사본(node)으로 키 파일을 연다 — 사본이 없으면 걸지 않는다
+    vp_write_launcher "$tmp/vmware-portal-keys" keys "$prefix" "$user" "$svc" "$cdir" "$tools" || return 2
   fi
   # 호스트 키 파일의 root 소유 사본(회수 보존) — 실패하면 지난 도구 폴더(지난 사본)를 그대로 둔다(바꾸면 사본이 사라진다).
   vp_stage_trust_copy "$cdir" "$tools" "$tmp" "$sdir/runtime/node/bin/node" || { rm -rf -- "$tmp"; return 2; }
