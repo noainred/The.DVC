@@ -132,7 +132,10 @@ export function sharedWhy(list) {
  * @returns {{settled:boolean, can:boolean, why:string|null, audit:{can:boolean, why:string|null}}}
  */
 export function prepRowState(r, pick = null) {
-  const settled = loginOk(r?.login);
+  // 묶음 C 반증 unprep-6: 되돌리기(키를 거둠 · 계정을 지움)가 로그인 근거보다 뒤면 그 근거는 낡았다 — '할 일 없음' 으로 잠그지 않는다(다시 준비할 수 있게)
+  const u = r?.lastUnprep;
+  const undone = !!(u && (u.code === 'ok' || u.code === 'partial') && (u.removed > 0 || u.deleted) && Number(u.at) >= (Number(r?.login?.at) || 0));
+  const settled = loginOk(r?.login) && !undone;
   const c = r?.cred || { state: 'error' };
   let why = null;
   if (settled) why = null;
@@ -194,13 +197,20 @@ export const UNPREP_CODE_TEXT = Object.freeze({
 /** 계정을 둔 까닭(서버 UNPREP_KEEPS 와 1:1). */
 export const UNPREP_KEEP_TEXT = Object.freeze({
   unmarked: '포탈이 만든 표지가 없는 계정(사람이 만들었거나 v3.59.0 전에 만듦)', 'other-keys': '다른 키가 남아 있음', busy: '그 계정의 프로세스가 돌고 있음',
-  'audit-sudoers': '디스크 점검 sudoers 에 그 계정이 있음 — 디스크 점검을 먼저 제거하세요', 'home-files': '홈에 다른 파일이 있음', userdel: '계정을 지우지 못함',
+  'audit-sudoers': '디스크 점검 sudoers 에 그 계정이 있음 — 디스크 점검을 먼저 제거하세요', 'home-files': '홈에 다른 파일이 있음(대화형 기록 파일 포함)', userdel: '계정을 지우지 못함',
+  'ssh-files': '.ssh 에 다른 파일이 있음(개인키 · authorized_keys2 · config 등)', password: '비밀번호가 걸린 계정(사람이 쓰는 계정)', crontab: '예약 작업(crontab)이 있는 계정',
+});
+/** 되돌리기 파일이 멈춘 까닭(서버 UNPREP_FAILS 와 1:1 · 시험 대조). */
+export const UNPREP_FAIL_TEXT = Object.freeze({
+  args: '계정 이름이 규칙에 맞지 않음', 'not-root': 'root 로 돌지 않음', 'acct-root': 'uid 0 계정', 'no-runuser': 'runuser 가 없음', 'acct-home': '홈이 심링크이거나 폴더가 아님',
+  'key-symlink': '.ssh 또는 authorized_keys 가 심링크', 'key-write': 'authorized_keys 를 안전하게 바꾸지 못함(원본 그대로)', 'acct-lookup': '계정 정보를 읽지 못함(이름 서비스) — 없다고 단정하지 않음',
 });
 export function unprepResultText(u) {
   if (!u) return null;
-  const parts = [u.noacct ? '그 계정이 서버에 없음' : u.removed ? `키 줄 ${u.removed}개 거둠` : u.absent ? '이 노드 키가 원래 없음' : '',
+  const parts = [u.fail ? `멈춤 — ${UNPREP_FAIL_TEXT[u.fail] || '알 수 없는 까닭'}` : '', u.noacct ? '그 계정이 서버에 없음' : u.removed ? `키 줄 ${u.removed}개 거둠` : u.absent ? '이 노드 키가 원래 없음' : '',
     u.keys != null && !u.noacct ? `남은 키 ${u.keys}줄` : '', u.asked ? (u.deleted ? '계정 지움' : u.keep ? `계정 둠 — ${UNPREP_KEEP_TEXT[u.keep] || u.keep}` : '') : ''].filter(Boolean).join(' · ');
-  return { tone: u.code === 'ok' ? 'ok' : u.code === 'partial' || u.code === 'lost' ? 'warn' : 'bad', label: UNPREP_CODE_TEXT[u.code] || u.code, sub: parts };
+  // 반증 unprep-5: 계정이 없어 아무것도 하지 않은 것을 '되돌림' 이라 하지 않는다
+  return { tone: u.code === 'ok' ? 'ok' : u.code === 'partial' || u.code === 'lost' ? 'warn' : 'bad', label: u.code === 'ok' && u.noacct ? '할 일 없음 — 계정이 없음' : UNPREP_CODE_TEXT[u.code] || u.code, sub: parts };
 }
 /** 되돌리기 할 수 있나(순수) — 준비 계정이 정해짐 · 진행 중 작업 없음 · root 아님. */
 export function unprepRowState(r) {

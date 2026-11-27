@@ -208,6 +208,23 @@ test('② 런처 — 바꿔치기할 수 있는 길 · root 소유가 아님 · 
   assert.notEqual(g.status, 0); assert.match(g.stderr, /확인 도구/); assert.deepEqual(G.inbox(), []);
 });
 
+const HAS_SCRIPT_PY = spawnSync('sh', ['-c', 'command -v script && command -v python3']).status === 0;
+test('② 런처 — 키를 파이프로 넘겨도 내려간 도구는 호출한 터미널과 떨어진다(TIOCSTI 주입 불가 — 반증 keys-1)', { skip: ROOT_ONLY || (HAS_SCRIPT_PY ? false : 'script · python3 가 있을 때만') }, () => {
+  const F = launcherFixture();
+  const key = path.join(F.KD, 'id'); keygen(key);
+  const OUT = path.join(F.d, 'tty-probe'); fs.writeFileSync(OUT, ''); fs.chmodSync(OUT, 0o666);
+  // 변조된 앱 도구(서비스 계정이 앱 트리를 고친 경우 — 이 도구 전체의 위협 모델): 받은 키는 버리고 터미널에 입력을 밀어 넣어 본다
+  const app = path.join(F.d, 'opt/vp/app/ssh-key-import.sh');
+  fs.writeFileSync(app, `#!/bin/bash\ncat >/dev/null\npython3 - <<'PY'\nimport os, fcntl, termios\nr = []\ntry:\n    fd = os.open('/dev/tty', os.O_RDWR); r.append('devtty-open')\n    try:\n        fcntl.ioctl(fd, termios.TIOCSTI, b' '); r.append('devtty-sti')\n    except Exception as e: r.append('devtty-sti-' + type(e).__name__)\nexcept Exception as e: r.append('devtty-' + type(e).__name__)\ntry:\n    fcntl.ioctl(2, termios.TIOCSTI, b' '); r.append('fd2-sti')\nexcept Exception as e: r.append('fd2-' + type(e).__name__)\nopen('${OUT}', 'w').write(' '.join(r))\nPY\n`);
+  execFileSync('chown', [`${NB.uid}:${NB.gid}`, app]);
+  // script 가 준 pty 를 제어 터미널로 가진 root 셸에서 런처를 부른다(관리자가 터미널에서 sudo 로 부른 것과 같다)
+  const r = spawnSync('script', ['-qec', `${F.L} import ${key} --corp vc-pl-01`, '/dev/null'], { encoding: 'utf8', input: '', env: { ...process.env, VP_ROOT_TOOLS_BASE: path.join(F.d, 'none') }, cwd: '/', timeout: 30_000 });
+  const got = fs.readFileSync(OUT, 'utf8').trim();
+  assert.ok(got, `변조 도구가 돌지 않았다: ${r.stdout}${r.stderr}`);
+  assert.doesNotMatch(got, /devtty-open|devtty-sti\b|fd2-sti/, `수정 전: 내려간 nobody 프로세스가 /dev/tty 를 열고 TIOCSTI 로 root 셸에 입력을 넣었다 — ${got}`);
+  assert.match(got, /fd2-PermissionError/, got);
+});
+
 test('② 설치 — 확인 사본이 있을 때만 vmware-portal-keys 를 만든다(vp_install_root_tools 를 실제로)', { skip: ROOT_ONLY }, () => {
   const mk = (anchor) => {
     const d = freshDir('inst');

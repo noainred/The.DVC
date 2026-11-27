@@ -269,14 +269,22 @@ vp_root_env_policy() {
 
 # vp_as_user <계정> 명령… — 권한을 그 계정으로 내린 뒤 실행한다(runuser → setpriv). 터미널이면 새 pty 를 만든다
 #   (낮은 권한 프로세스가 root 의 터미널에 입력을 밀어 넣지 못하게 — runuser --pty). 내릴 수 없으면 실행하지 않는다.
+#   v3.59.0 묶음 C 반증 keys-1(재현): pty 를 쓰지 못하는 경로(표준 입력이 파이프 — keys 런처가 키를 넘길 때 · `echo | sudo …` · setpriv)는
+#   내려간 프로세스가 호출한 터미널을 **제어 터미널로 그대로** 가져 /dev/tty · fd 2 에 TIOCSTI 로 root 셸의 다음 명령을 밀어 넣을 수 있었다.
+#   그런 경로에서 제어 터미널이 있으면 새 세션(setsid --wait — 제어 터미널 없음)으로 돌린다 · 뗄 수 없으면 실행하지 않는다.
 vp_as_user() {
   local u="$1"; shift
+  local det=()
+  if ! { [[ -t 0 && -t 1 ]] && command -v runuser >/dev/null 2>&1 && runuser --help 2>&1 | grep -q -- '--pty'; } && ( : </dev/tty ) 2>/dev/null; then
+    if command -v setsid >/dev/null 2>&1 && setsid --help 2>&1 | grep -q -- '--wait'; then det=(setsid --wait)
+    else echo "✖ setsid --wait 가 없어 내려간 프로세스를 이 터미널과 뗄 수 없습니다 — 터미널 입력 주입을 막을 수 없어 실행하지 않습니다." >&2; return 126; fi
+  fi
   if command -v runuser >/dev/null 2>&1; then
     local pty=()
     if [[ -t 0 && -t 1 ]] && runuser --help 2>&1 | grep -q -- '--pty'; then pty=(--pty); fi
-    runuser -u "$u" "${pty[@]}" -- "$@"
+    "${det[@]}" runuser -u "$u" "${pty[@]}" -- "$@"
   elif command -v setpriv >/dev/null 2>&1; then
-    setpriv --reuid="$(id -u "$u")" --regid="$(id -g "$u")" --init-groups -- "$@"
+    "${det[@]}" setpriv --reuid="$(id -u "$u")" --regid="$(id -g "$u")" --init-groups -- "$@"
   else
     echo "✖ runuser·setpriv 가 없어 '$u' 계정으로 권한을 내릴 수 없습니다 — root 로 앱 트리를 실행하지 않습니다." >&2
     return 126

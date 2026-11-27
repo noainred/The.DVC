@@ -17,7 +17,8 @@ import { DASH, prepCredText, loginText, prepRowState, prepResultText, keyLinePre
 
 const errText = (e) => e?.body?.reason || e?.body?.detail || e?.message || '요청 실패';
 const corpLabel = (r) => (r.demo ? '데모' : r.corp?.name || '법인 없음');
-const jobText = (j) => (j.state === 'running' ? `준비 중${j.phase ? ` — ${j.phase}` : ''}` : j.node ? (j.delivered ? `엣지 ${j.node} 에 보냄` : `엣지 ${j.node} 가 받아 가기를 기다림`) : '차례를 기다림');
+// 묶음 C 반증 unprep-7: 되돌리기 작업은 '되돌리는 중'(예전엔 '준비 중' 으로 보였다)
+const jobText = (j) => (j.state === 'running' ? `${j.mode === 'unprep' ? '되돌리는 중' : '준비 중'}${j.phase ? ` — ${j.phase}` : ''}` : j.node ? (j.delivered ? `엣지 ${j.node} 에 보냄` : `엣지 ${j.node} 가 받아 가기를 기다림`) : '차례를 기다림');
 
 export function PrepPanel({ setMsg, onDone }) {
   const q = usePoll('/tools/focus-mon/prep', null, 0);
@@ -148,9 +149,9 @@ export function PrepPanel({ setMsg, onDone }) {
         <div className="fm-pad fm-col fm-confirm">
           <div className="fm-row"><h3 className="fm-h3">되돌리기 확인 — {uRow.name}</h3><span className="fm-badge warn">되돌리기 1대</span></div>
           <dl className="fm-kv">
-            <dt>거두는 것</dt><dd>수집 계정 <span className="fm-mono">{uRow.username}</span> 의 authorized_keys 에서 <b>이 노드 키 줄만</b>(지문 <span className="fm-mono">{uRow.keyFp || '모름'}</span>) — 다른 키 · 주석은 그대로입니다. 그 계정 권한으로 고칩니다.</dd>
+            <dt>거두는 것</dt><dd>수집 계정 <span className="fm-mono">{uRow.username}</span> 의 authorized_keys 에서 <b>이 노드 키 줄만</b>(지문 <span className="fm-mono">{uRow.keyFp || '모름'}</span>) — 다른 키 · 주석은 그대로입니다(바꾼 파일의 줄 수가 맞지 않으면 원본을 그대로 둡니다). 그 계정 권한으로 고칩니다.</dd>
             <dt>계정 지우기</dt><dd><label className="fm-row"><input type="checkbox" checked={undoAcct} onChange={(e) => setUndoAcct(e.target.checked)} /><span>포탈이 만든 계정이면 지우기(userdel -r)</span></label>
-              <span className="fm-dim">서버에서 다시 봅니다 — 포탈 표지(‘{d.accountMark || 'dvc-focusmon'}’ · v3.59.0 부터 만든 계정) · 남은 키 없음 · 그 계정의 프로세스 없음 · 디스크 점검 sudoers 에 없음 · 홈에 다른 파일 없음. 하나라도 아니면 계정은 두고 까닭을 알립니다.</span></dd>
+              <span className="fm-dim">서버에서 다시 봅니다 — 포탈 표지(‘{d.accountMark || 'dvc-focusmon'}’ · v3.59.0 부터 만든 계정) · 남은 키 없음 · 비밀번호 · 예약 작업(crontab) 없음 · 그 계정의 프로세스 없음 · 디스크 점검 sudoers 에 없음 · 홈에 skel 말고 파일 없음(기록 파일 포함) · .ssh 에 authorized_keys 말고 없음. 하나라도 아니면 계정은 두고 까닭을 알립니다.</span></dd>
             <dt>되돌리기에 쓸 계정</dt><dd>{uRow.cred?.state === 'ambig' ? (
               <Select sort={false} className="fm-input fm-sel-sm" aria-label={`${uRow.name} 되돌리기 계정 고르기`} value={picks[uRow.id] || ''} onChange={(e) => setPicks({ ...picks, [uRow.id]: e.target.value })}>
                 <option value="">계정 고르기</option>

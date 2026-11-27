@@ -28,9 +28,9 @@ export const UNPREP_EXEC_MS = 60_000;
 export const UNPREP_TIMEOUT_MS = 140_000;
 export const UNPREP_FILE_RE = /^\.dvc-fm-unprep\.[0-9a-f]{16}\.sh$/;
 /** 되돌리기 파일이 멈춘 까닭. */
-export const UNPREP_FAILS = Object.freeze(['args', 'not-root', 'acct-root', 'no-runuser', 'acct-home', 'key-symlink', 'key-write']);
+export const UNPREP_FAILS = Object.freeze(['args', 'not-root', 'acct-root', 'no-runuser', 'acct-home', 'key-symlink', 'key-write', 'acct-lookup']);
 /** 계정을 두는 까닭(지우기를 골랐을 때 · 웹 `UNPREP_KEEP_TEXT`). */
-export const UNPREP_KEEPS = Object.freeze(['unmarked', 'other-keys', 'busy', 'audit-sudoers', 'home-files', 'userdel']);
+export const UNPREP_KEEPS = Object.freeze(['unmarked', 'other-keys', 'busy', 'audit-sudoers', 'home-files', 'userdel', 'ssh-files', 'password', 'crontab']);
 /** 결과 까닭(웹 `UNPREP_CODE_TEXT` 와 1:1). */
 export const UNPREP_CODES = Object.freeze(['ok', 'partial', 'cred', 'bad-acct', 'acct-root', 'acct-prep', 'no-key', 'key-stopped', 'auth', 'hostkey', 'unreachable', 'timeout',
   'sudo-password', 'sudo-tty', 'upload', 'script', 'script-other', 'not-mine', 'lost', 'busy', 'queue-full']);
@@ -47,6 +47,8 @@ export function unprepScript(key, { removeAccount = false } = {}) {
 # 서버 집중 모니터링 — 접속 준비 되돌리기 파일 · 포탈이 대상 서버에서 root 로 한 번 돌린다(v3.59.0)
 # 하는 일: 수집 계정의 authorized_keys 에서 이 노드의 키 줄만 뺀다(그 계정 권한으로)${removeAccount ? " → 포탈이 만든 계정(표지 '" + ACCT_MARK + "')이고 쓰이지 않으면 지운다" : ''}
 PATH=/usr/sbin:/usr/bin:/sbin:/bin; export PATH
+# 묶음 C 반증 unprep-1(재현): 로케일을 물려받으면(UTF-8) grep 이 비 UTF-8 주석 줄을 이진으로 보고 출력에서 빼 다른 사람 키가 사라졌다 — C 로 고정 · grep 은 -a(텍스트)
+LC_ALL=C; export LC_ALL
 ${selfTimeoutLines(UNPREP_REMOTE_LIMIT_S, 'unprep')}
 umask 077
 if [ "$#" -ne 1 ]; then ${fail('args', 64)}; fi
@@ -59,7 +61,10 @@ if [ "$A" = root ]; then ${fail('acct-root', 65)}; fi
 BLOB='${key.blob}'
 DEL=${removeAccount ? 1 : 0}
 trap 'exit 143' TERM INT HUP
-if ! E=$(getent passwd "$A"); then echo '##DQ noacct'; echo '##DQ ok'; exit 0; fi
+E=$(getent passwd "$A"); R=$?
+# getent 2 = 그런 계정 없음(할 일 없음) · 그 밖의 실패(이름 서비스 장애 등)는 모름 — 없다고 단정하지 않는다(반증 unprep-5)
+if [ "$R" = 2 ]; then echo '##DQ noacct'; echo '##DQ ok'; exit 0; fi
+[ "$R" = 0 ] && [ -n "$E" ] || ${fail('acct-lookup', 68)}
 U=$(printf '%s' "$E" | cut -d: -f3); G=$(printf '%s' "$E" | cut -d: -f5); D=$(printf '%s' "$E" | cut -d: -f6)
 [ "$U" = 0 ] && ${fail('acct-root', 65)}
 case "$D" in /*) ;; *) ${fail('acct-home', 66)} ;; esac
@@ -67,9 +72,13 @@ case "$D" in *[!A-Za-z0-9._/-]*) ${fail('acct-home', 66)} ;; esac
 RU=$(command -v runuser 2>/dev/null || true)
 [ -n "$RU" ] || ${fail('no-runuser', 69)}
 echo '##DQ step key'
-if [ -d "$D" ] && [ ! -L "$D" ]; then
+# 홈이 심링크 · 폴더가 아님 — 키 파일을 보지 않고 '없음' 이라 하지 않는다(반증 unprep-4 — 접속 준비와 같이 멈춘다) · 홈이 아예 없으면 키도 없다
+if [ -L "$D" ] || { [ -e "$D" ] && [ ! -d "$D" ]; }; then ${fail('acct-home', 66)}; fi
+if [ -d "$D" ]; then
   # 그 계정 권한으로: 이 노드 키 블롭이 든 줄만 빼고 같은 폴더의 임시 파일에 쓴 뒤 바꿔 넣는다(심링크 거부 · 권한 600 유지) · 남은 키 줄 수를 알린다
-  W='cd "$1" || exit 81; F=.ssh/authorized_keys; if [ -L .ssh ] || [ -L "$F" ]; then exit 82; fi; [ -f "$F" ] || { echo "##DQ keys 0"; echo "##DQ absent"; exit 0; }; n=$(grep -cF -- "$2" "$F" || true); if [ "\${n:-0}" -gt 0 ]; then T=.ssh/.dvc-unprep.$$; umask 077; grep -vF -- "$2" "$F" > "$T"; if [ -L "$T" ]; then exit 82; fi; chmod 600 "$T" && mv -f "$T" "$F" || { rm -f "$T"; exit 84; }; echo "##DQ removed $n"; else echo "##DQ absent"; fi; echo "##DQ keys $(grep -cvE "^[[:space:]]*(#|$)" "$F" || true)"'
+  # 반증 unprep-1 · unprep-2(재현): grep 의 실패(디스크 가득 · 쿼터 — 쓰다 만 파일)와 이진 판정(NUL · 비 UTF-8)으로 빈 파일 · 잘린 파일을 바꿔 넣었다 —
+  #   grep 종료값(2 = 오류)과 줄 수(원래 − 뺀 줄 = 새 파일)를 맞춘 뒤에만 바꿔 넣는다 · 아니면 원본 그대로 key-write.
+  W='cd "$1" || exit 81; F=.ssh/authorized_keys; if [ -L .ssh ] || [ -L "$F" ]; then exit 82; fi; [ -f "$F" ] || { echo "##DQ keys 0"; echo "##DQ absent"; exit 0; }; n=$(grep -acF -- "$2" "$F"); [ "$?" -le 1 ] || exit 84; if [ "\${n:-0}" -gt 0 ]; then a=$(grep -ac "" "$F") || exit 84; T=.ssh/.dvc-unprep.$$; umask 077; rm -f "$T"; grep -avF -- "$2" "$F" > "$T"; g=$?; if [ -L "$T" ]; then exit 82; fi; b=$(grep -ac "" "$T"); if [ "$g" -gt 1 ] || [ "\${b:-x}" != "$((a - n))" ]; then rm -f "$T"; exit 84; fi; chmod 600 "$T" && mv -f "$T" "$F" || { rm -f "$T"; exit 84; }; echo "##DQ removed $n"; else echo "##DQ absent"; fi; echo "##DQ keys $(grep -acvE "^[[:space:]]*(#|$)" "$F")"'
   "$RU" -u "$A" -- /bin/sh -c "$W" dvcunprep "$D" "$BLOB"
   R=$?
   case "$R" in 0) ;; 81) ${fail('acct-home', 66)} ;; 82) ${fail('key-symlink', 73)} ;; *) ${fail('key-write', 74)} ;; esac
@@ -80,16 +89,25 @@ if [ "$DEL" = 1 ]; then
   echo '##DQ step acct'
   K=0
   if [ "$G" != '${ACCT_MARK}' ]; then echo '##DQ keep unmarked'; K=1; fi
-  if [ "$K" = 0 ] && [ -f "$D/.ssh/authorized_keys" ] && [ -n "$(grep -vE '^[[:space:]]*(#|$)' "$D/.ssh/authorized_keys" 2>/dev/null | head -n 1)" ]; then echo '##DQ keep other-keys'; K=1; fi
+  if [ "$K" = 0 ] && [ -f "$D/.ssh/authorized_keys" ] && [ -n "$(grep -avE '^[[:space:]]*(#|$)' "$D/.ssh/authorized_keys" 2>/dev/null | head -n 1)" ]; then echo '##DQ keep other-keys'; K=1; fi
+  # 반증 unprep-3(재현): 비밀번호를 건 계정 · 예약 작업이 있는 계정은 사람이 쓰는 계정이다 — 접속 준비는 비밀번호 없이(!! · !) 만든다
+  if [ "$K" = 0 ]; then SP=$(getent shadow "$A" 2>/dev/null | cut -d: -f2); case "$SP" in '!!'|'!'|'*'|'!*') ;; *) echo '##DQ keep password'; K=1 ;; esac; fi
+  if [ "$K" = 0 ] && { [ -e "/var/spool/cron/$A" ] || [ -e "/var/spool/cron/crontabs/$A" ]; }; then echo '##DQ keep crontab'; K=1; fi
   if [ "$K" = 0 ] && command -v pgrep >/dev/null 2>&1 && pgrep -u "$A" >/dev/null 2>&1; then echo '##DQ keep busy'; K=1; fi
   if [ "$K" = 0 ] && [ -f ${SUDOERS_PATH} ] && grep -qE "^$A[[:space:]]" ${SUDOERS_PATH} 2>/dev/null; then echo '##DQ keep audit-sudoers'; K=1; fi
   if [ "$K" = 0 ] && [ -d "$D" ] && [ ! -L "$D" ]; then
-    # 홈에 skel 에서 온 것 · .ssh · 기록 파일 말고 다른 것이 있으면 두는 쪽(그 계정을 누가 썼다) — 이름은 글자 그대로 견준다(set -f · 공백 이름은 다른 것으로 본다)
+    # 홈에 skel 에서 온 것 · .ssh 말고 다른 것이 있으면 두는 쪽(그 계정을 누가 썼다) — 이름은 글자 그대로 견준다(set -f · 공백 이름은 다른 것으로 본다).
+    #   반증 unprep-3(재현): 기록 파일(.bash_history · .viminfo · .lesshst)은 대화형으로 쓴 흔적이라 이제 두는 쪽 · .ssh 안에는 authorized_keys 하나만(개인키 · authorized_keys2 · config 가 있으면 둔다)
     set -f
     SK=$(ls -A /etc/skel 2>/dev/null | tr '\\n' ' ')
     for f in $(ls -A "$D" 2>/dev/null); do
-      case " $SK .ssh .bash_history .lesshst .viminfo " in *" $f "*) ;; *) echo '##DQ keep home-files'; K=1; break ;; esac
+      case " $SK .ssh " in *" $f "*) ;; *) echo '##DQ keep home-files'; K=1; break ;; esac
     done
+    if [ "$K" = 0 ] && [ -d "$D/.ssh" ]; then
+      for f in $(ls -A "$D/.ssh" 2>/dev/null); do
+        case "$f" in authorized_keys) ;; *) echo '##DQ keep ssh-files'; K=1; break ;; esac
+      done
+    fi
     set +f
   fi
   if [ "$K" = 0 ]; then

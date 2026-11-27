@@ -26,29 +26,36 @@ const I = await import('../src/focusmon/audit/install.js');
 const BLOB = `AAAAC3NzaC1lZDI1NTE5AAAAI${'k'.repeat(43)}`;
 const OTHER = `AAAAC3NzaC1lZDI1NTE5AAAAI${'z'.repeat(43)}`;
 
-function sandbox({ gecos = PR.ACCT_MARK, keys = null, procs = false, sudoers = '', extraHome = [], acct = 'dvcmon', uid = 1500 } = {}) {
+function sandbox({ gecos = PR.ACCT_MARK, keys = null, procs = false, sudoers = '', extraHome = [], acct = 'dvcmon', uid = 1500, pass = '!!', cron = false, getentRc = null, sshFiles = [], homeLink = false, grepFail = null } = {}) {
   const root = fs.mkdtempSync(path.join(DIR, 'sb-'));
   const bin = path.join(root, 'bin'); const homes = path.join(root, 'home'); fs.mkdirSync(bin); fs.mkdirSync(homes);
-  const home = path.join(homes, acct); fs.mkdirSync(path.join(home, '.ssh'), { recursive: true });
+  let home = path.join(homes, acct); fs.mkdirSync(path.join(home, '.ssh'), { recursive: true });
+  for (const f of sshFiles) fs.writeFileSync(path.join(home, '.ssh', f), 'x');
+  const cronDir = path.join(root, 'cron'); fs.mkdirSync(cronDir); if (cron) fs.writeFileSync(path.join(cronDir, acct), '* * * * * true\n');
   if (keys != null) fs.writeFileSync(path.join(home, '.ssh', 'authorized_keys'), keys);
   for (const f of extraHome) fs.writeFileSync(path.join(home, f), 'x');
+  if (homeLink) { const real = home; home = path.join(homes, `${acct}-link`); fs.symlinkSync(real, home); }
   const pw = path.join(root, 'passwd'); fs.writeFileSync(pw, `${acct}:x:${uid}:1500:${gecos}:${home}:/bin/bash\n`);
+  const sh = path.join(root, 'shadow'); fs.writeFileSync(sh, `${acct}:${pass}:19000:0:99999:7:::\n`);
   const log = path.join(root, 'log'); fs.writeFileSync(log, '');
   const w = (n, body) => { fs.writeFileSync(path.join(bin, n), `#!/bin/sh\n${body}\n`); fs.chmodSync(path.join(bin, n), 0o755); };
-  w('getent', `grep "^$2:" '${pw}' || exit 2`);
+  w('getent', getentRc != null ? `exit ${getentRc}` : `if [ "$1" = shadow ]; then grep "^$2:" '${sh}' || exit 2; else grep "^$2:" '${pw}' || exit 2; fi`);
+  // 가짜 grep — 키 줄 빼기(-avF)만 흉내(쓰다 만 출력 · 오류 종료값)로 바꾸고 나머지는 진짜 grep
+  if (grepFail) w('grep', `case "$1" in -avF) ${grepFail === 'error' ? 'printf "%s\\n" "keep-only-first"; exit 2' : 'exit 0'} ;; esac; exec /usr/bin/grep "$@"`);
   w('runuser', `echo "runuser $1 $2" >> '${log}'; shift 3; exec "$@"`);
   w('id', 'echo 0');
   w('pgrep', procs ? 'echo 4242; exit 0' : 'exit 1');
   w('userdel', `echo "userdel $*" >> '${log}'; for a; do n="$a"; done; grep -v "^$n:" '${pw}' > '${pw}.n'; mv '${pw}.n' '${pw}'; rm -rf '${home}'`);
   const sud = path.join(root, 'sudoers'); fs.writeFileSync(sud, sudoers);
-  return { root, bin, home, pw, log, sud };
+  return { root, bin, home, pw, log, sud, cronDir };
 }
-function runUnprep(sb, acct, { removeAccount = false, args } = {}) {
+function runUnprep(sb, acct, { removeAccount = false, args, env = {} } = {}) {
   const s = UP.unprepScript({ blob: BLOB }, { removeAccount })
     .replace('PATH=/usr/sbin:/usr/bin:/sbin:/bin; export PATH', `PATH=${sb.bin}:/usr/bin:/bin; export PATH`)
-    .split(B.SUDOERS_PATH).join(sb.sud);   // 실제 /etc/sudoers.d 대신 시험 파일
+    .split(B.SUDOERS_PATH).join(sb.sud)   // 실제 /etc/sudoers.d 대신 시험 파일
+    .split('/var/spool/cron').join(sb.cronDir);
   const f = path.join(sb.root, 'unprep.sh'); fs.writeFileSync(f, s);
-  const r = spawnSync('sh', [f, ...(args || [acct])], { encoding: 'utf8' });
+  const r = spawnSync('sh', [f, ...(args || [acct])], { encoding: 'utf8', env: { ...process.env, ...env } });
   const ak = path.join(sb.home, '.ssh', 'authorized_keys');
   return { rc: r.status, out: r.stdout, p: UP.parseUnprepOut(r.stdout), log: fs.readFileSync(sb.log, 'utf8'), keys: fs.existsSync(ak) ? fs.readFileSync(ak, 'utf8') : null, acctGone: !fs.readFileSync(sb.pw, 'utf8').includes(`${acct}:`) };
 }
@@ -77,8 +84,11 @@ test('① 되돌리기 파일을 실제로 — 이 노드 키 줄만 뺀다 · �
   assert.equal(runUnprep(sb, 'dvcmon', { removeAccount: true }).p.keep, 'home-files');
   sb = sandbox({ keys: `restrict ssh-ed25519 ${BLOB} x\n`, extraHome: ['*'] });
   assert.equal(runUnprep(sb, 'dvcmon', { removeAccount: true }).p.keep, 'home-files', "이름이 '*' 인 파일도 글자 그대로 본다(set -f)");
-  // 모두 맞으면 지운다(skel · .ssh · 기록 파일만)
+  // 대화형으로 쓴 흔적(기록 파일)이 있으면 둔다(반증 unprep-3)
   sb = sandbox({ keys: `restrict ssh-ed25519 ${BLOB} x\n`, extraHome: ['.bash_history'] });
+  assert.equal(runUnprep(sb, 'dvcmon', { removeAccount: true }).p.keep, 'home-files');
+  // 모두 맞으면 지운다(skel · .ssh/authorized_keys 만)
+  sb = sandbox({ keys: `restrict ssh-ed25519 ${BLOB} x\n` });
   r = runUnprep(sb, 'dvcmon', { removeAccount: true });
   assert.equal(r.p.deleted, true, r.out); assert.equal(r.acctGone, true); assert.match(r.log, /userdel -r dvcmon/);
   // 계정이 없으면 noacct · ok
@@ -96,6 +106,43 @@ test('① 되돌리기 파일을 실제로 — 이 노드 키 줄만 뺀다 · �
   for (const sh of ['dash', 'bash']) { const f = path.join(DIR, `u-${sh}.sh`); fs.writeFileSync(f, UP.unprepScript({ blob: BLOB }, { removeAccount: true })); if (spawnSync('sh', ['-c', `command -v ${sh}`]).status === 0) assert.equal(spawnSync(sh, ['-n', f]).status, 0, sh); }
   assert.ok(UP.unprepScript({ blob: BLOB }).includes(B.selfTimeoutLines(UP.UNPREP_REMOTE_LIMIT_S, 'unprep')));
   assert.throws(() => UP.unprepScript({ blob: "x' ; rm -rf /" }), /규칙/);
+});
+
+test('①-2 반증 unprep-1~5 — 로케일 · NUL · grep 쓰기 실패 · .ssh 의 다른 파일 · 비밀번호 · crontab · 홈 심링크 · getent 장애', () => {
+  const OTHER_LINE_CP949 = Buffer.concat([Buffer.from(`ssh-ed25519 ${OTHER} `), Buffer.from([0xc8, 0xab, 0xb1, 0xe6, 0xb5, 0xbf]), Buffer.from('@pc\n')]);
+  const mine = Buffer.from(`restrict ssh-ed25519 ${BLOB} dvc-focusmon\n`);
+  // ① 비 UTF-8 주석 줄 — UTF-8 로케일을 물려받아도 그 줄은 남는다 · 계정은 둔다(다른 키)
+  let sb = sandbox({ keys: Buffer.concat([OTHER_LINE_CP949, mine]) });
+  let r = runUnprep(sb, 'dvcmon', { removeAccount: true, env: { LC_ALL: 'C.UTF-8', LANG: 'C.UTF-8' } });
+  assert.equal(r.p.removed, 1, r.out); assert.equal(r.p.keys, 1, '수정 전: 다른 사람 키 줄이 이진으로 빠져 keys 0 · 계정까지 지웠다');
+  assert.deepEqual(fs.readFileSync(path.join(sb.home, '.ssh', 'authorized_keys')), OTHER_LINE_CP949); assert.equal(r.p.keep, 'other-keys');
+  // NUL 바이트가 든 줄 — C 로케일에서도 출력 전체가 숨겨졌다
+  const nul = Buffer.from(`ssh-ed25519 ${OTHER} a\nssh-rsa AAAA\0bad x\n`);
+  sb = sandbox({ keys: Buffer.concat([nul, mine]) });
+  r = runUnprep(sb, 'dvcmon');
+  assert.equal(r.p.ok, true, r.out); assert.deepEqual(fs.readFileSync(path.join(sb.home, '.ssh', 'authorized_keys')), nul);
+  // ② grep 쓰기 실패(오류 종료값) · 출력이 줄 수보다 적음 — 바꿔 넣지 않는다
+  for (const mode of ['error', 'short']) {
+    sb = sandbox({ keys: Buffer.concat([Buffer.from(`ssh-ed25519 ${OTHER} a\n`), mine]), grepFail: mode });
+    r = runUnprep(sb, 'dvcmon');
+    assert.equal(r.p.fail, 'key-write', `${mode}: ${r.out}`);
+    assert.equal(fs.readFileSync(path.join(sb.home, '.ssh', 'authorized_keys'), 'utf8'), `ssh-ed25519 ${OTHER} a\n${mine}`, `${mode}: 원본 그대로`);
+  }
+  // ③ .ssh 의 다른 파일 · 비밀번호 · crontab — 계정을 둔다
+  for (const [o, keep] of [[{ sshFiles: ['id_ed25519'] }, 'ssh-files'], [{ sshFiles: ['authorized_keys2'] }, 'ssh-files'], [{ pass: '$6$salt$hash' }, 'password'], [{ pass: '' }, 'password'], [{ cron: true }, 'crontab']]) {
+    sb = sandbox({ keys: mine, ...o });
+    r = runUnprep(sb, 'dvcmon', { removeAccount: true });
+    assert.equal(r.p.keep, keep, JSON.stringify(o)); assert.equal(r.acctGone, false);
+  }
+  assert.equal(runUnprep(sandbox({ keys: mine, pass: '!' }), 'dvcmon', { removeAccount: true }).p.deleted, true, '잠긴 비밀번호(!)는 준비가 만든 그대로');
+  // ④ 홈이 심링크 — 보지 않고 '없음' 이라 하지 않는다 · 홈이 아예 없으면 키도 없다
+  sb = sandbox({ keys: mine, homeLink: true });
+  r = runUnprep(sb, 'dvcmon'); assert.equal(r.p.fail, 'acct-home', r.out);
+  sb = sandbox({ keys: mine }); fs.rmSync(sb.home, { recursive: true });
+  r = runUnprep(sb, 'dvcmon'); assert.equal(r.p.ok, true); assert.equal(r.p.absent, true);
+  // ⑤ getent — 2(없음)만 '계정 없음' · 그 밖은 모름(멈춤)
+  assert.equal(runUnprep(sandbox({ getentRc: 2 }), 'dvcmon').p.noacct, true);
+  for (const rc of [1, 3, 127]) assert.equal(runUnprep(sandbox({ getentRc: rc }), 'dvcmon').p.fail, 'acct-lookup', String(rc));
 });
 
 test('② 실행 — sudo 비밀번호면 올리지 않는다 · 명령 값 · partial · 준비 계정 자신 · 시한 산수', async () => {
@@ -184,6 +231,13 @@ test('⑤ 라우트 문 · 감사 · 데모 · 웹 글 1:1', async () => {
   } finally { svc.stopFocusMon(); srv.close(); }
   assert.deepEqual(Object.keys(W.UNPREP_CODE_TEXT).sort(), [...UP.UNPREP_CODES].sort());
   assert.deepEqual(Object.keys(W.UNPREP_KEEP_TEXT).sort(), [...UP.UNPREP_KEEPS].sort());
+  assert.deepEqual(Object.keys(W.UNPREP_FAIL_TEXT).sort(), [...UP.UNPREP_FAILS].sort(), '멈춘 까닭 글도 1:1(반증 unprep-7 — 예전엔 화면에 없었다)');
+  assert.match(W.unprepResultText({ code: 'script', fail: 'key-write' }).sub, /안전하게 바꾸지 못함/);
+  assert.equal(W.unprepResultText({ code: 'ok', noacct: true }).label, '할 일 없음 — 계정이 없음');
+  const login = { kind: 'ok', at: 1000 };
+  assert.equal(W.prepRowState({ login, cred: { state: 'ok' } }).settled, true);
+  assert.equal(W.prepRowState({ login, cred: { state: 'ok' }, lastUnprep: { code: 'ok', removed: 1, at: 2000 } }).settled, false, '되돌린 뒤에는 다시 준비할 수 있다(반증 unprep-6)');
+  assert.equal(W.prepRowState({ login: { kind: 'ok', at: 3000 }, cred: { state: 'ok' }, lastUnprep: { code: 'ok', removed: 1, at: 2000 } }).settled, true, '그 뒤에 다시 로그인했으면 준비됨');
   const t = W.unprepResultText({ code: 'partial', removed: 1, keys: 0, asked: true, keep: 'audit-sudoers' });
   assert.equal(t.tone, 'warn'); assert.match(t.sub, /키 줄 1개 거둠 · 남은 키 0줄 · 계정 둠 — 디스크 점검 sudoers/);
   assert.equal(W.unprepRowState({ username: 'root', cred: { state: 'ok' } }).can, false);
