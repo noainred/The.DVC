@@ -43,6 +43,7 @@ import { requireSettingsOwner } from '../admin/shared.js';
 import { reauth } from './reauth.js';
 import { getDatacenterAssign } from '../../datacenter/store.js';
 import crypto from 'node:crypto';
+import { aclGate } from './focusMonAcl.js'; // v3.59.0 묶음 C ⑨ 그룹별 쓰기 권한
 
 const gunzipAsync = promisify(zlib.gunzip);
 const adminOnly = requireRole('admin');
@@ -429,9 +430,12 @@ api.post('/tools/focus-mon/audit/run', adminOnly, fullRwOnly, demoBlockWrite, (r
   if (!ids.length) return res.status(400).json({ ok: false, code: 'no-ids', reason: '고른 서버가 없습니다.' });
   const vis = new Map(visibleTargets(req).map((t) => [t.id, t]));
   const results = []; const wake = new Set(); const started = [];
+  const gate = aclGate(req);   // v3.59.0 그룹별 쓰기 권한 — 막힌 서버는 그 서버의 결과로(다른 서버는 그대로)
   for (const id of [...new Set(ids)]) {
     const t = vis.get(id);
     if (!t) { results.push({ id, ok: false, code: 'not-found', reason: '없는 대상입니다.' }); continue; }
+    const deny = gate({ targets: [t] });
+    if (deny) { results.push({ id, name: t.name, ok: false, code: deny.code, reason: deny.reason }); continue; }
     const r = A.requestAudit(t, { mode, by: req.user?.username || '', keys: focusKeys });
     results.push({ id, name: t.name, ...r });
     if (r.ok) { started.push(t.name); if (r.via === 'edge' && t.agent) wake.add(t.agent); }

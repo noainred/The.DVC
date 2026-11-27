@@ -23,6 +23,7 @@ import { ipBlockReason } from '../util/ssrfBlock.js';
 import { parseCsvRows, unguardCell } from '../util/csv.js';
 import { normProcEvery } from './script.js';
 import { resolvePickedDc, matchDatacenterId } from '../collector/datacenterMatch.js'; // v3.11.0 법인(DataCenter) 고르기 규칙 하나(순수)
+import { normAcl, WRITERS_MAX, USERNAME_RE } from './groupAcl.js'; // v3.59.0 그룹별 쓰기 권한(판정 코어 하나)
 
 const FILE = () => path.join(config.configDir, 'focusmon-targets.json');
 export const MAX_TARGETS = 500;
@@ -79,7 +80,8 @@ function normSettings(x = {}) {
 const parseDb = (text) => {
   const j = JSON.parse(text);
   const list = filterObjectElements(Array.isArray(j?.targets) ? j.targets : []).list.map(normTarget).filter(Boolean);
-  return { targets: list, settings: normSettings(j?.settings), groups: withUsedGroups(Array.isArray(j?.groups) ? j.groups : [], list) };
+  const groups = withUsedGroups(Array.isArray(j?.groups) ? j.groups : [], list);
+  return { targets: list, settings: normSettings(j?.settings), groups, acl: normAcl(j?.acl, groups) };   // v3.59.0 묶음 C ⑨ 그룹별 쓰기 권한
 };
 function load() {
   if (cache && !loadErr.readPending()) return cache;
@@ -87,7 +89,7 @@ function load() {
   //   이 빈 값을 캐시로 믿지 않고(30초마다 다시 읽음 — 읽히면 저절로 풀린다) · 쓰기는 아래 writeRefusal 이 예전처럼 거절한다.
   const r = loadErr.read(FILE(), parseDb);
   cache = r.kind === 'ok' ? r.value : null;
-  if (!cache) { loadErr.checkCorruptOnly(FILE()); cache = { targets: [], settings: normSettings(), groups: [] }; }
+  if (!cache) { loadErr.checkCorruptOnly(FILE()); cache = { targets: [], settings: normSettings(), groups: [], acl: Object.create(null) }; }
   return cache;
 }
 
@@ -102,6 +104,7 @@ function withUsedGroups(list, targets) {
 function persist(next) {
   loadErr.assertWritable('집중 모니터링 등록부(focusmon-targets.json)'); // 결정(78 남긴 것 ①): 마지막 방어선 — 읽기 오류 중에 원본을 덮지 않는다(던진다)
   next = { ...next, groups: withUsedGroups(next.groups || [], next.targets || []) };
+  next.acl = normAcl(next.acl, next.groups);   // 없어진 그룹의 권한은 함께 사라진다(이름이 같은 새 그룹이 옛 제한을 물려받지 않게)
   fs.mkdirSync(path.dirname(FILE()), { recursive: true });
   atomicWriteFileSync(FILE(), JSON.stringify(next, null, 2), { mode: 0o600 });
   cache = next;
@@ -186,7 +189,7 @@ export function createGroup(name) {
   return { ok: true, group: g };
 }
 /** 이름 바꾸기 — 그 그룹의 서버도 함께. 다른 그룹과 같은 이름이면 거절(합치기는 '옮기기' 로). */
-export function renameGroup(from, to) {
+export function renameGroup(from, to, { gate = null } = {}) {
   const w = writeRefusal(); if (w) return w;
   const cur = load();
   const old = (cur.groups || []).find((x) => x === s(from, 64));
@@ -194,31 +197,58 @@ export function renameGroup(from, to) {
   const g = s(to, 64);
   if (!GROUP_RE.test(g)) return { ok: false, code: 'bad-group', reason: '그룹 이름은 글자 · 숫자 · 공백 · . _ - 로 1~32자입니다.' };
   if (g === old) return { ok: true, group: g, moved: 0 };
+  { const deny = gated(gate, { targets: [{ id: '', group: old }] }); if (deny) return deny; }
   if ((cur.groups || []).some((x) => x !== old && x.toLowerCase() === g.toLowerCase())) return { ok: false, code: 'duplicate', reason: '같은 이름의 그룹이 이미 있습니다 — 서버를 그 그룹으로 옮기려면 ‘옮기기’ 를 쓰세요.' };
   let moved = 0;
   const targets = cur.targets.map((t) => { if (t.group !== old) return t; moved += 1; return { ...t, group: g }; });
-  persist({ ...cur, targets, groups: (cur.groups || []).map((x) => (x === old ? g : x)) });
+  // v3.59.0 그룹별 쓰기 권한은 이름을 따라간다(같은 쓰기 — 이름만 바꿔 제한을 푸는 길이 없게)
+  const acl = Object.assign(Object.create(null), cur.acl || {}); if (Object.hasOwn(acl, old)) { acl[g] = acl[old]; delete acl[old]; }
+  persist({ ...cur, targets, groups: (cur.groups || []).map((x) => (x === old ? g : x)), acl });
   return { ok: true, group: g, moved };
 }
 /** 지우기 — 그 그룹의 서버는 '그룹 없음' 으로(서버 · 기록은 그대로). */
-export function deleteGroup(name) {
+export function deleteGroup(name, { gate = null } = {}) {
   const w = writeRefusal(); if (w) return w;
   const cur = load();
   const old = (cur.groups || []).find((x) => x === s(name, 64));
   if (!old) return { ok: false, code: 'not-found', reason: '없는 그룹입니다.' };
+  { const deny = gated(gate, { targets: [{ id: '', group: old }], removeGroup: old }); if (deny) return deny; }
   let freed = 0;
   const targets = cur.targets.map((t) => { if (t.group !== old) return t; freed += 1; return { ...t, group: '' }; });
   persist({ ...cur, targets, groups: (cur.groups || []).filter((x) => x !== old) });
   return { ok: true, freed };
 }
 /** 서버 옮기기 — ids(등록부에 있는 것만)를 group 으로('' = 그룹 없음). 그룹은 있어야 한다(새 그룹은 먼저 만든다). 접속처는 바뀌지 않는다. */
-export function setTargetsGroup(ids = [], group = '') {
+/**
+ * v3.59.0 그룹별 쓰기 권한 — 쓰기 함수들은 `gate({ targets, moveTo })` 를 받아 **실제로 바뀌는 대상을 정한 뒤 · 쓰기 전에** 묻는다
+ * (라우트가 고르는 규칙을 두 벌 두지 않게 — 노드 옮기기 · CSV 의 대상 고르기는 여기에만 있다). 막으면 그 사유를 그대로 돌려준다(아무것도 쓰지 않음).
+ */
+const gated = (gate, q) => (typeof gate === 'function' ? gate(q) || null : null);
+/** v3.59.0 그룹별 쓰기 권한(사본) — { 그룹 이름: [계정] }. 판정은 groupAcl.js. */
+export function groupAcl() { return Object.assign(Object.create(null), load().acl || {}); }
+/** 그룹의 쓰는 계정 목록 바꾸기([] = 제한 없음). 계정 존재 · 역할 확인은 라우트가(계정 저장소). */
+export function setGroupWriters(name, writers = []) {
+  const w = writeRefusal(); if (w) return w;
+  const cur = load();
+  const g = (cur.groups || []).find((x) => x === s(name, 64));
+  if (!g) return { ok: false, code: 'not-found', reason: '없는 그룹입니다.' };
+  const list = Array.isArray(writers) ? writers.map((x) => (typeof x === 'string' ? x : '')) : null;
+  if (!list || list.length > WRITERS_MAX) return { ok: false, code: 'bad-writers', reason: `쓸 수 있는 계정은 ${WRITERS_MAX}개까지입니다.` };
+  const bad = list.filter((x) => !USERNAME_RE.test(x));
+  if (bad.length) return { ok: false, code: 'bad-writers', reason: '계정 이름 형식이 아닙니다.' };
+  const before = (cur.acl && Object.hasOwn(cur.acl, g)) ? cur.acl[g] : [];
+  const acl = Object.assign(Object.create(null), cur.acl || {}); acl[g] = [...new Set(list)];
+  persist({ ...cur, acl });
+  return { ok: true, group: g, writers: cache.acl[g] || [], before };
+}
+export function setTargetsGroup(ids = [], group = '', { gate = null } = {}) {
   const w = writeRefusal(); if (w) return w;
   const cur = load();
   const g = s(group, 64);
   const name = g ? (cur.groups || []).find((x) => x === g) : '';
   if (g && !name) return { ok: false, code: 'not-found', reason: '없는 그룹입니다 — 먼저 만드세요.' };
   const want = new Set((Array.isArray(ids) ? ids : []).map(String).slice(0, MAX_TARGETS));
+  const deny = gated(gate, { targets: cur.targets.filter((t) => want.has(t.id) && t.group !== name), moveTo: name }); if (deny) return deny;
   let moved = 0; let same = 0;
   const targets = cur.targets.map((t) => { if (!want.has(t.id)) return t; if (t.group === name) { same += 1; return t; } moved += 1; return { ...t, group: name }; });
   const missing = want.size - moved - same;
@@ -226,7 +256,7 @@ export function setTargetsGroup(ids = [], group = '') {
   return { ok: true, moved, same, missing, group: name };
 }
 
-export function addTarget(body, { agents = [], by = '', corps = [] } = {}) {
+export function addTarget(body, { agents = [], by = '', corps = [], gate = null } = {}) {
   const w = writeRefusal(); if (w) return w;
   const c = checkTargetInput(body, { agents, corps });
   if (!c.ok) return c;
@@ -235,6 +265,7 @@ export function addTarget(body, { agents = [], by = '', corps = [] } = {}) {
   if (cur.targets.some((t) => sameEndpoint(t, c.value))) return { ok: false, code: 'duplicate', reason: '같은 노드 · 주소 · 포트 · 계정의 대상이 이미 있습니다.' };
   const gr = groupRefusal(cur, [c.value.group]); if (gr) return gr;
   const t = { id: `fm-${crypto.randomBytes(5).toString('hex')}`, ...c.value, group: canonGroup(cur, c.value.group), createdAt: Date.now(), createdBy: s(by, 64) };
+  const deny = t.group ? gated(gate, { targets: [], moveTo: t.group }) : null; if (deny) return deny;
   persist({ ...cur, targets: [...cur.targets, t] });
   return { ok: true, target: { ...t } };
 }
@@ -260,7 +291,7 @@ export function targetChanges(before = {}, after = {}) {
  * moved = 접속처(주소 · 포트 · 계정 · 담당 노드)가 바뀜 → 라우트가 예전 접속처의 상태 · 시험 결과를 지우고 다시 맞춘다(service.targetEndpointChanged).
  * 인증 정지는 지우지 않는다 — 정지 기록이 접속처 + 키 지문 해시라 접속처가 바뀌면 저절로 맞지 않는다(v2.978 ④ 와 같은 규칙).
  */
-export function updateTarget(id, body, { agents = [], corps = [] } = {}) {
+export function updateTarget(id, body, { agents = [], corps = [], gate = null } = {}) {
   const w = writeRefusal(); if (w) return w;
   const cur = load();
   const i = cur.targets.findIndex((t) => t.id === String(id));
@@ -273,15 +304,18 @@ export function updateTarget(id, body, { agents = [], corps = [] } = {}) {
   const next = { ...before, ...c.value, group: canonGroup(cur, c.value.group) };
   const changes = targetChanges(before, next);
   if (!changes.length && next.enabled === before.enabled) return { ok: true, target: { ...before }, moved: false, changes: [] };
+  const deny = gated(gate, { targets: [before], moveTo: next.group !== before.group ? next.group : undefined }); if (deny) return deny;
   const targets = cur.targets.slice(); targets[i] = next;
   persist({ ...cur, targets });
   return { ok: true, target: { ...next }, before: { ...before }, moved: !sameEndpoint(before, next), changes };
 }
 
-export function removeTarget(id) {
+export function removeTarget(id, { gate = null } = {}) {
   const w = writeRefusal(); if (w) return w;
   const cur = load();
-  if (!cur.targets.some((t) => t.id === String(id))) return { ok: false, code: 'not-found', reason: '없는 대상입니다.' };
+  const t0 = cur.targets.find((t) => t.id === String(id));
+  if (!t0) return { ok: false, code: 'not-found', reason: '없는 대상입니다.' };
+  const deny = gated(gate, { targets: [t0] }); if (deny) return deny;
   persist({ ...cur, targets: cur.targets.filter((t) => t.id !== String(id)) });
   return { ok: true };
 }
@@ -399,7 +433,7 @@ export function planCsv(text, { agents = [], corps = [] } = {}) {
  * @param {{mode?:'valid'|'all', update?:boolean}} o  update=false 면 갱신 줄은 건너뛴다(추가만).
  * @returns {{ok:true, added:number, updated:number, skipped:number, errors:number, ids:string[], moved:string[]} | {ok:false,...}}
  */
-export function applyCsv(text, { agents = [], by = '', mode = 'valid', update = true, corps = [] } = {}) {
+export function applyCsv(text, { agents = [], by = '', mode = 'valid', update = true, corps = [], gate = null } = {}) {
   const w = writeRefusal(); if (w) return w;
   const plan = planCsv(text, { agents, corps });
   if (!plan.ok) return plan;
@@ -410,6 +444,22 @@ export function applyCsv(text, { agents = [], by = '', mode = 'valid', update = 
   if (plan.overCap) return { ok: false, code: 'too-many', reason: `등록은 ${MAX_TARGETS}대까지입니다(지금 ${plan.registered}대 + 새로 ${plan.counts.add}대).`, counts: plan.counts };
   if (plan.groupsOver) return { ok: false, code: 'too-many-groups', reason: `그룹은 ${MAX_GROUPS}개까지입니다(새 그룹 ${plan.newGroups.length}개).`, counts: plan.counts };
   const cur = load();
+  // v3.59.0 그룹별 쓰기 권한 — 넣거나 바꿀 줄 하나라도 막히면 아무것도 넣지 않는다(어느 그룹 때문인지 함께)
+  if (typeof gate === 'function') {
+    const byId = new Map(cur.targets.map((t) => [t.id, t]));
+    const denies = [];
+    for (const r of plan.rows) {
+      const d = r.action === 'add' ? (r.value.group ? gate({ targets: [], moveTo: r.value.group }) : null)
+        : r.action === 'update' && update && byId.has(r.id) ? gate({ targets: [byId.get(r.id)], moveTo: (r.value.group || '') !== (byId.get(r.id).group || '') ? (r.value.group || '') : undefined }) : null;
+      if (d) denies.push({ ...d, line: r.line });
+    }
+    if (denies.length) {
+      const owner = denies.some((d) => d.code === 'group-acl-owner');
+      const groups = [...new Set(denies.flatMap((d) => d.groups || []))].slice(0, 10);
+      return { ok: false, code: owner ? 'group-acl-owner' : 'group-acl', status: 403, groups, lines: denies.slice(0, 50).map((d) => d.line), counts: plan.counts,
+        reason: `쓰기 제한 그룹(${groups.map((g) => `‘${g}’`).join(', ')})에 닿는 줄이 ${denies.length}개 있어 아무것도 넣지 않았습니다 — ${denies[0].reason}` };
+    }
+  }
   const targets = cur.targets.slice();
   const ids = []; const moved = []; let added = 0; let updated = 0;
   for (const r of plan.rows) {
@@ -452,7 +502,7 @@ export function csvTemplateRows() {
  * 노드 일괄 이동 — from 노드(빈 문자열 = 중앙)의 대상 전부(또는 ids 중 from 에 속한 것)를 to 노드로. 접속처(노드)가 바뀌므로 키도 바뀐다.
  * 같은 접속처의 대상이 to 에 이미 있으면 그 대상은 건너뛴다(겹침 금지).
  */
-export function moveTargets({ from = '', to = '', ids = null } = {}, { agents = [] } = {}) {
+export function moveTargets({ from = '', to = '', ids = null } = {}, { agents = [], gate = null } = {}) {
   const w = writeRefusal(); if (w) return w;
   const canon = (a) => (a ? agents.find((x) => String(x).toLowerCase() === String(a).toLowerCase()) : '');
   const f = String(from || '').slice(0, 128); const tt = String(to || '');
@@ -471,6 +521,7 @@ export function moveTargets({ from = '', to = '', ids = null } = {}, { agents = 
     if (targets.some((x, j) => j !== i && sameEndpoint(x, next))) { skipped += 1; continue; }
     targets[i] = next; moved.push(t.id);
   }
+  if (moved.length) { const deny = gated(gate, { targets: cur.targets.filter((t) => moved.includes(t.id)) }); if (deny) return deny; }
   if (moved.length) persist({ ...cur, targets });
   return { ok: true, moved, skipped };
 }
