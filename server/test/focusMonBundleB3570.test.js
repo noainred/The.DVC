@@ -46,7 +46,8 @@ test('E1 — 상태 사건은 대상 · 종류마다 10분 창에 상한까지 +
   assert.equal(out.a1, out.burst + 1, '200번 번갈아도 창 상한 + 안내 한 줄만(대기열을 채우지 않는다)'); assert.equal(out.notice, 1, '줄여 적는다는 한 줄');
   assert.equal(out.b1, 1, '다른 대상은 따로');
   assert.equal(out.held, 100 - out.burst, '넘은 것은 센다');
-  assert.deepEqual(out.a2, [`키 로그인 거부 — 수집을 멈췄습니다(앞 10분 동안 ${100 - out.burst}번 더 — 줄여 적음)`], '창이 지나면 다시 적고 앞 창에서 줄인 수를 붙인다');
+  // 반증 AE-5: 앞 창에서 줄인 수는 **그 창 끝 시각**의 한 줄(새 사건 글에 붙이지 않는다) · 그다음 새 창의 첫 사건
+  assert.deepEqual(out.a2, [`키 로그인 거부 — 그 10분 동안 ${100 - out.burst}번 더 바뀜(줄여 적음)`, '키 로그인 거부 — 수집을 멈췄습니다'], '창이 지나면 줄인 수 한 줄 + 새 사건');
 });
 
 test('E1-3 — 호스트키가 상한까지 흔들린 뒤 바뀐 키 로그인 거부는 적는다(종류마다 센다 — 반증 E1 재현)', () => {
@@ -288,6 +289,23 @@ test('K5 — 기계를 바꾼 직후 판정 보류의 까닭은 \'새 서버 값
   assert.match(out[1], /판정 보류 · 값을 못 읽음\(수집 끊김 · 엣지 응답 없음\)$/);
 });
 
+test('K6 — \'아직 없음\' 은 경계 뒤 판정 점이 하나도 없고 경계 뒤 지금 값도 없을 때만(변이 2회차 생존 AE1 두 건)', () => {
+  const out = sub(`const alerts = await import(${J('focusmon/alerts.js')});
+    const now = Date.now(); const texts = [];
+    alerts.writeRule('create', { name: '앱', metric: 'app', app: 'nginx.service', threshold: 1, durMin: 5, severity: 'crit', scope: { kind: 'record' } }, { by: 'a' });
+    const q = (_t, _k, text) => { texts.push(text); return 'x'; };
+    // ① 경계 뒤 표본은 왔다(서비스 지도 없음 — 값은 모름) · 지금 값 기억은 없음 → 점이 있으니 '아직 없음' 이 아니다
+    const id1 = 'fm-k6k6k6k601';
+    await alerts.alertCycle({ store: { memBlocks: () => [], memProcs: () => new Map([[1, [{ t: now - 10_000, apps: {} }]]]), resetAtOf: () => now - 30_000, queueEvent: q }, targets: [{ id: id1, name: 'h1' }], recordIds: new Set([id1]), now });
+    alerts.writeRule('create', { name: 'CPU', metric: 'cpu', threshold: 90, durMin: 5, severity: 'crit', scope: { kind: 'record' } }, { by: 'a' });
+    // ② 판정 창 안의 점은 없지만 경계 뒤 지금 값이 있다(창보다 조금 앞에 왔다 끊김) → '아직 없음' 이 아니다
+    const id2 = 'fm-k6k6k6k602'; const reset = now - 5 * 60_000 - 100_000;
+    await alerts.alertCycle({ store: { memBlocks: () => [], memProcs: () => new Map(), resetAtOf: () => reset, latestOf: () => ({ ts: reset + 5_000, sample: {} }), latestProcsOf: () => ({ ts: reset + 5_000, list: [] }), queueEvent: q }, targets: [{ id: id2, name: 'h2' }], recordIds: new Set([id2]), now });
+    console.log(JSON.stringify(texts.filter((x) => /판정 보류/.test(x))));`);
+  assert.ok(out.length >= 2, JSON.stringify(out));
+  for (const x of out) assert.match(x, /값을 못 읽음\(수집 끊김 · 엣지 응답 없음\)$/, x);
+});
+
 test('F — 실패한 발송의 되돌리기는 그 사이 지운 짝(주소를 고침)을 되살리지 않는다(반증 alerts F1 · service F3)', async () => {
   const out = sub(`const alerts = await import(${J('focusmon/alerts.js')});
     const now = Date.now(); const id = 'fm-ffffffff01';
@@ -479,8 +497,117 @@ test('S3 — 가득 찰 때까지 추정은 기계 경계 뒤 점만(예전 · �
   assert.equal(out.after, 'short', '수정 전: 경계 앞 19시간의 예전 서버 값으로 가득 참 날짜를 냈다'); assert.ok(out.afterSpan < 1.1);
 });
 
+test('S6 — 재시작해도 기계 경계는 DB 의 접속처 바뀜 사건으로 되살아난다(24시간 안) · 묶음 기억이 지워져도 남는다(반증 SD-3 재검증)', () => {
+  const out = sub(`const store = await import(${J('focusmon/store.js')}); const db = await import(${J('focusmon/db.js')}); const svc = await import(${J('focusmon/service.js')});
+    const now = Date.now(); const id = 'fm-s6s6s6s6s6';
+    const t = { id, name: 's', host: '10.6.6.1', port: 22, username: 'u', agent: '' };
+    svc.targetsEndpointChanged([[t, { ...t, host: '10.6.6.2' }]], now - 3600_000);
+    const at = store.resetAtOf(id);
+    await db.writeBlocks(store.drainWrites(1000));
+    store.closeMinutes(now, new Set());   // 쉬는 대상의 묶음 기억을 지운다
+    const afterIdle = store.resetAtOf(id);
+    store._resetForTest();                 // 재시작
+    const gone = store.resetAtOf(id);
+    const n = await svc.restoreResets(now);
+    store.noteResetAt('fm-old0000001', now - 25 * 3600_000, now);
+    console.log(JSON.stringify({ at: at === now - 3600_000, afterIdle: afterIdle === at, gone, n, back: store.resetAtOf(id) === at, old: store.resetAtOf('fm-old0000001') }));
+    svc.stopFocusMon?.();`, { DATA_SOURCE: 'live' });
+  assert.deepEqual(out, { at: true, afterIdle: true, gone: 0, n: 1, back: true, old: 0 });
+});
+
+test('S7 — 겹치지 않는 묶음 합치기 빠른 길은 일반 길과 같은 결과(무작위 400쌍) · 큰 서버 20대 합쳐 쓰기의 한 번 멈춤 상한(반증 SD-1)', async () => {
+  const C = await import('../src/focusmon/codec.js');
+  let seed = 7; const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+  const mk = (t0, n, keys, drop) => { const b = C.newBlock(100); for (let i = 0; i < n; i++) { const row = []; for (const k of keys) if (!(drop && (i + k.length) % 3 === 0)) row.push([k, Math.round(rnd() * 1000) / 10]); C.appendToBlock(b, t0 + i * 2000, row, { net: {}, dsk: {}, fs: { [`/${i % 2}`]: 1 } }); } return b; };
+  let bad = 0;
+  for (let r = 0; r < 200; r++) {
+    const a = mk(6_000_000, 1 + (r % 15), ['c.pct', 'm.pct', `x${r % 5}`], r % 2); const b = mk(6_040_000, 1 + (r % 9), ['c.pct', 'n.eth0.rx', `y${r % 7}`], r % 3 === 0);
+    for (const [p, q] of [[a, b], [b, a]]) {
+      const f = C.decodeBlock(C.encodeBlock(C.mergeBlocks(p, q))); const g = C.decodeBlock(C.encodeBlock(C.mergeBlocksSlow(p, q)));
+      if (JSON.stringify([f.ts, [...f.cols], f.meta]) !== JSON.stringify([g.ts, [...g.cols], g.meta])) bad += 1;
+    }
+  }
+  assert.equal(bad, 0);
+  // 한 번 멈춤: 열 4000개 서버 20대의 재시작 합쳐 쓰기 — 가장 긴 동기 구간(양보 사이)이 대상 하나 몫을 넘지 않는다(측정 — 이 개발 환경 기준 넉넉한 상한)
+  const out = sub(`const store = await import(${J('focusmon/store.js')}); const db = await import(${J('focusmon/db.js')});
+    const M0 = Math.floor(Date.now() / 60_000) * 60_000 - 5 * 60_000; const keys = Array.from({ length: 4000 }, (_, i) => 'd.sd' + i + '.wAwait');
+    const sample = (v) => { const s = { cpu: { pct: v } }; return s; };
+    const { newBlock, appendToBlock, encodeBlock } = await import(${J('focusmon/codec.js')});
+    const big = (t0, n) => { const b = newBlock(M0 / 60_000); for (let i = 0; i < n; i++) appendToBlock(b, t0 + i * 2000, keys.map((k, j) => [k, (i + j) % 97]), null); return b; };
+    const rows = []; for (let t = 0; t < 20; t++) { const b = big(M0, 15); rows.push({ kind: 'm', target: 'fm-big' + String(t).padStart(8, '0'), minute: b.minute, n: 15, data: encodeBlock(b) }); }
+    await db.writeBlocks(rows);
+    const mrows = []; for (let t = 0; t < 20; t++) { const b = big(M0 + 30_000, 15); mrows.push({ kind: 'm', target: 'fm-big' + String(t).padStart(8, '0'), minute: b.minute, n: 15, data: encodeBlock(b), merge: true }); }
+    let maxGap = 0; let last = performance.now(); let stop = false;
+    const tick = () => { const n = performance.now(); maxGap = Math.max(maxGap, n - last); last = n; if (!stop) setImmediate(tick); };
+    setImmediate(tick);
+    const t0 = performance.now(); const w = await db.writeBlocks(mrows); const total = performance.now() - t0; stop = true;
+    const nOf = (await db.readMetric('fm-big00000000', M0 / 60_000, M0 / 60_000))[0].n;
+    console.log(JSON.stringify({ ok: w.ok, merged: w.merged.length, n: nOf, total: Math.round(total), maxGap: Math.round(maxGap) }));`, { DATA_SOURCE: 'live' });
+  assert.equal(out.ok, true); assert.equal(out.merged, 20); assert.equal(out.n, 30);
+  assert.ok(out.maxGap < out.total / 3 || out.total < 150, `양보 없이 한 번에 막지 않는다 — 가장 긴 멈춤 ${out.maxGap}ms / 전체 ${out.total}ms`);
+});
+
+test('A1~5 — 알림 관점 반증 반영: 보류 까닭(새 값 왔다 끊김) · 새 서버 첫 키 거부 사건 · OOM 표 경계 · 조절 상태 · 줄인 수는 창 끝 시각에', () => {
+  const out = sub(`const store = await import(${J('focusmon/store.js')}); const svc = await import(${J('focusmon/service.js')}); const alerts = await import(${J('focusmon/alerts.js')}); const tune = await import(${J('focusmon/tune.js')});
+    const now = Date.now(); const id = 'fm-a1a1a1a1a1';
+    const t = { id, name: 'a', host: '10.5.0.1', port: 22, username: 'u', agent: '' };
+    // AE-4: 조절 상태(주기)는 기계가 바뀌면 지운다
+    tune.tuneTick({ targets: [t], loadOf: () => ({ serverPct: 50, groups: { proc: { pct: 40 } } }), settings: { autoTune: true, procEvery: 5, loadWarnPct: 1 }, now: now - 120_000 });
+    const tuned = tune.tuneStateOf(id) != null;
+    store.setStatus(id, { state: 'ok' }, now - 5000);
+    svc.targetsEndpointChanged([[t, { ...t, host: '10.5.0.2' }]], now);
+    const afterTune = tune.tuneStateOf(id);
+    // AE-2: 새 서버의 첫 안정 상태가 키 거부면 앞 상태 없이도 적는다
+    store.setStatus(id, { state: 'connecting' }, now + 1000); store.setStatus(id, { state: 'auth' }, now + 2000);
+    const ev = store.drainWrites(1000).filter((r) => r.kind === 'e').map((r) => r.ekind);
+    // AE-1: 경계 뒤 값이 왔다가 끊기면 '아직 없음' 이 아니다
+    store.ingestSample(id, now + 3000, { cpu: { pct: 10 } }, null, now + 3000);
+    alerts.writeRule('create', { name: 'CPU', metric: 'cpu', threshold: 90, durMin: 1, severity: 'crit', scope: { kind: 'record' } }, { by: 'a' });
+    const texts = [];
+    const fake = { ...store, queueEvent: (_t, _k, text) => { texts.push(text); return 'x'; } };
+    await alerts.alertCycle({ store: fake, targets: [t], recordIds: new Set([id]), now: now + 200_000 });
+    // AE-5: 끝난 창의 줄인 수는 1분 틱이 그 창 끝 시각에 적는다
+    const id2 = 'fm-a5a5a5a5a5'; store.setStatus(id2, { state: 'ok' }, now);
+    for (let i = 0; i < 20; i++) store.setStatus(id2, { state: i % 2 ? 'ok' : 'auth' }, now + 1000 + i * 1000);
+    store.drainWrites(1000);
+    const n0 = store.flushHeldStatusEvents(now + 60_000);
+    const n1 = store.flushHeldStatusEvents(now + 1000 + store.STATUS_EVENT_WINDOW_MS + 1);
+    const sum = store.drainWrites(1000).filter((r) => r.kind === 'e');
+    const n2 = store.flushHeldStatusEvents(now + 2 * store.STATUS_EVENT_WINDOW_MS);
+    svc.stopFocusMon?.();
+    console.log(JSON.stringify({ tuned, afterTune, ev, hold: texts.find((x) => /판정 보류/.test(x)) || null, n0, n1, n2, sumAt: sum[0] ? sum[0].at - now : null, sumText: sum[0]?.text || null }));`);
+  assert.equal(out.tuned, true); assert.equal(out.afterTune, null, '수정 전: 예전 서버의 조절 상태(주기 · 잠금)를 이었다');
+  assert.ok(out.ev.includes('auth'), `수정 전: 새 서버의 키 거부가 사건에 없었다 — ${out.ev}`);
+  assert.match(out.hold, /값을 못 읽음\(수집 끊김/, `수정 전: 새 값이 왔다 끊겨도 '아직 없음' 이라고 했다 — ${out.hold}`);
+  assert.equal(out.n0, 0, '창이 끝나기 전에는 적지 않는다'); assert.equal(out.n1, 1); assert.equal(out.n2, 0, '한 번만');
+  assert.equal(out.sumAt, 1000 + 10 * 60_000, '그 창 끝 시각'); assert.match(out.sumText, /그 10분 동안 \d+번 더 바뀜/);
+});
+
+test('A3 — 알림 탭 OOM · 커널 오류 표는 기계 경계 뒤 사건만 센다(예전 서버의 OOM 을 새 서버 줄에 넣지 않는다 — 반증 AE-3)', () => {
+  const out = sub(`
+    const express = (await import(${EXPRESS})).default;
+    const { api } = await import(${J('routes/api.js')});
+    const store = await import(${J('focusmon/store.js')}); const db = await import(${J('focusmon/db.js')}); const svc = await import(${J('focusmon/service.js')}); const registry = await import(${J('focusmon/registry.js')});
+    const t = registry.addTarget({ name: 'oom-1', host: '10.5.5.1', port: 22, username: 'u', agent: '' }, { agents: [] }).target;
+    const now = Date.now();
+    store.queueEvent(t.id, 'oom', 'OOM — java 종료', now - 600_000); store.queueEvent(t.id, 'kerr', '커널 오류 5줄', now - 590_000);
+    svc.targetsEndpointChanged([[t, { ...t, host: '10.5.5.2' }]], now - 300_000);
+    store.queueEvent(t.id, 'oom', 'OOM — nginx 종료', now - 60_000);
+    await db.writeBlocks(store.drainWrites(1000));
+    const app = express(); app.use(express.json());
+    app.use((req, _r, next) => { req.user = { username: 'a', role: 'admin', scope: null }; next(); });
+    app.use('/api', api);
+    const srv = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
+    const r = await fetch('http://127.0.0.1:' + srv.address().port + '/api/tools/focus-mon/alerts').then((x) => x.json());
+    const row = (r.kmsg || []).find((x) => x.id === t.id);
+    console.log(JSON.stringify({ oom: row?.oom ?? null, kerr: row?.kerr ?? null, last: row?.lastOom?.text ?? null })); svc.stopFocusMon(); srv.close(); process.exit(0);`,
+  { DATA_SOURCE: 'live', AUTH_SECRET: 'fmb3570-secret-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx' });
+  assert.deepEqual(out, { oom: 1, kerr: 0, last: 'OOM — nginx 종료' }, '수정 전: 예전 서버의 java OOM · 커널 오류 5줄이 새 서버 줄에 들어갔다');
+});
+
 test('S4 — 합쳐 쓴 분은 메모리 묶음 · 조회 기억도 합친 값(반증 SD-4) · 합치기는 트랜잭션 밖에서(SD-1)', () => {
   const out = sub(`const store = await import(${J('focusmon/store.js')}); const db = await import(${J('focusmon/db.js')}); const rec = await import(${J('focusmon/recorder.js')}); const Q = await import(${J('focusmon/query.js')});
+    rec._setFreeSpaceForTest(() => ({ free: 1e12, total: 2e12 }));   // 정정(변이 2회차): 이 줄 없이는 컨테이너 디스크 여유 5% 경계로 기록기가 멈춰 '기록기 틱도 맞춘다' 를 보지 못했다
     const M0 = Math.floor(Date.now() / 60_000) * 60_000 - 3 * 60_000; const id = 'fm-s4s4s4s4s4';
     for (let i = 0; i < 10; i++) store.ingestSample(id, M0 + i * 2000, { cpu: { pct: 10 } }, null, M0 + i * 2000);
     store.closeAll(); await db.writeBlocks(store.drainWrites(1000));
@@ -496,10 +623,42 @@ test('S4 — 합쳐 쓴 분은 메모리 묶음 · 조회 기억도 합친 값(�
     for (let i = 0; i < 3; i++) store.ingestSample(id, M0 + 50_000 + i * 1000 + 500, { cpu: { pct: 40 } }, null, M0 + 80_000);
     store.flushReopened(id); await rec.recordTick(Date.now());
     const memTick = store.memBlocks(id).find((b) => b.minute === M0 / 60_000).ts.length;
-    console.log(JSON.stringify({ merged: w.merged.length, pre: rows.filter((r) => r._data).length, memBefore, memAfter, memTick }));`, { DATA_SOURCE: 'live' });
+    console.log(JSON.stringify({ merged: w.merged.length, pre: rows.filter((r) => r._data).length, memBefore, memAfter, memTick, writes: rec.recorderStatus().writes }));`, { DATA_SOURCE: 'live' });
+  assert.equal(out.writes, 1, '기록기가 실제로 썼다');
   assert.equal(out.merged, 1); assert.ok(out.pre >= 2, '원본 · 요약을 트랜잭션 밖에서 미리 합쳤다');
   assert.equal(out.memBefore, 5); assert.equal(out.memAfter, 15, '수정 전: 메모리(최근 31분 화면)는 재시작 뒤 5표본뿐');
   assert.equal(out.memTick, 18, '기록기 틱도 맞춘다');
+});
+
+test('M5 — 기록기 틱(recordTick)이 합쳐 쓴 분을 메모리 묶음에 맞춘다(손으로 맞추지 않아도 — 변이 2회차 생존 SD4)', () => {
+  const out = sub(`const store = await import(${J('focusmon/store.js')}); const db = await import(${J('focusmon/db.js')}); const rec = await import(${J('focusmon/recorder.js')});
+    rec._setFreeSpaceForTest(() => ({ free: 1e12, total: 2e12 }));   // 실행 환경의 디스크 여유(5% 경계)에 흔들리지 않게 — 기록기가 '여유 부족' 으로 멈추면 맞춤을 보지 못한다
+    const M0 = Math.floor(Date.now() / 60_000) * 60_000 - 3 * 60_000; const id = 'fm-m5m5m5m5m5';
+    for (let i = 0; i < 10; i++) store.ingestSample(id, M0 + i * 2000, { cpu: { pct: 10 } }, null, M0 + i * 2000);
+    store.closeAll(); await db.writeBlocks(store.drainWrites(1000));
+    store._resetForTest();
+    for (let i = 0; i < 5; i++) store.ingestSample(id, M0 + 40_000 + i * 2000, { cpu: { pct: 30 } }, null, M0 + 70_000);
+    store.closeMinutes(M0 + 60_000 + store.GRACE_MS + 1, new Set([id]));
+    const before = store.memBlocks(id).find((b) => b.minute === M0 / 60_000).ts.length;
+    await rec.recordTick(Date.now());
+    const after = store.memBlocks(id).find((b) => b.minute === M0 / 60_000).ts.length;
+    console.log(JSON.stringify({ before, after, pending: store.pendingWrites(), writes: rec.recorderStatus().writes }));`, { DATA_SOURCE: 'live' });
+  assert.equal(out.before, 5); assert.equal(out.pending, 0); assert.equal(out.writes, 1, '기록기가 실제로 썼다(멈춤이 아니다)');
+  assert.equal(out.after, 15, '기록기가 합친 묶음을 메모리에 맞추지 않으면 최근 31분 화면이 재시작 뒤 받은 5표본뿐');
+});
+
+test('M4 — 합쳐 쓸 묶음이 많아도(재시작 뒤 대상 2000개) 미리 합치기가 이벤트 루프에 양보한다(반증 SD-1 · 변이 2회차 생존 — 양보 없음)', () => {
+  const out = sub(`const store = await import(${J('focusmon/store.js')}); const db = await import(${J('focusmon/db.js')});
+    const M0 = Math.floor(Date.now() / 60_000) * 60_000 - 5 * 60_000;
+    const fill = (pct, off) => { for (let k = 0; k < 2000; k++) { const id = 'fm-m4m' + String(k).padStart(7, '0'); for (let i = 0; i < 6; i++) { const ts = M0 + off + i * 4000; store.ingestSample(id, ts, { cpu: { pct }, mem: { pct }, load: { l1: 1 } }, null, ts); } } store.closeAll(); };
+    fill(10, 0); await db.writeBlocks(store.drainWrites(100000));
+    store._resetForTest(); fill(30, 30_000);
+    const rows = store.drainWrites(100000);
+    let spins = 0, done = false; const spin = () => { spins += 1; if (!done) setImmediate(spin); }; setImmediate(spin);
+    const w = await db.writeBlocks(rows); done = true;
+    console.log(JSON.stringify({ merge: rows.filter((r) => r.merge).length, merged: w.merged?.length ?? null, spins }));`, { DATA_SOURCE: 'live' });
+  assert.equal(out.merge, 4000); assert.equal(out.merged, 2000);
+  assert.ok(out.spins >= 3, `합치기 동안 다른 일이 돌 틈이 없었다(spins=${out.spins}) — 대상 2000개 재시작이면 수백 ms 를 한 번에 막는다`);
 });
 
 test('S5 — 옛 엣지 울타리는 시간이 지나도 풀리지 않고 동기화 두 번에 풀린다(회선이 끊긴 사이 주소를 고친 경우 — 반증 SD-5)', () => {
@@ -511,6 +670,40 @@ test('S5 — 옛 엣지 울타리는 시간이 지나도 풀리지 않고 동기
     store.edgeFenceSynced([id]); const c = store.edgeFenced(id, t0 + 32 * 60_000);
     console.log(JSON.stringify({ a, b, c }));`);
   assert.deepEqual(out, { a: true, b: true, c: false }, '수정 전: 2분 뒤 저절로 풀려 다시 붙은 엣지의 밀린 예전 서버 표본을 받았다');
+});
+
+test('S8 — 기계 경계는 뒤로 가지 않고(늦게 읽은 옛 사건) · 기동(startFocusMon)이 DB 의 최근 사건으로 되살린다(변이 2회차 생존 SD3 두 건)', () => {
+  const out = sub(`const store = await import(${J('focusmon/store.js')}); const db = await import(${J('focusmon/db.js')}); const svc = await import(${J('focusmon/service.js')});
+    const now = Date.now(); const id = 'fm-s8s8s8s8s8';
+    const a = store.noteResetAt(id, now - 60_000, now);
+    const b = store.noteResetAt(id, now - 120_000, now);   // 더 옛 경계 — 되돌리지 않는다
+    const keep = store.resetAtOf(id) === now - 60_000;
+    const t = { id, name: 's', host: '10.8.8.1', port: 22, username: 'u', agent: '' };
+    svc.targetsEndpointChanged([[t, { ...t, host: '10.8.8.2' }]], now - 1800_000);
+    await db.writeBlocks(store.drainWrites(1000));
+    store._resetForTest();
+    const gone = store.resetAtOf(id);
+    svc.startFocusMon();
+    let back = 0; for (let i = 0; i < 100 && !back; i++) { await new Promise((r) => setTimeout(r, 30)); back = store.resetAtOf(id); }
+    svc.stopFocusMon();
+    console.log(JSON.stringify({ a, b, keep, gone, back: back === now - 1800_000 }));
+    process.exit(0);`, { DATA_SOURCE: 'live' });
+  assert.deepEqual(out, { a: true, b: false, keep: true, gone: 0, back: true }, '경계를 옛 값으로 되돌리면 예전 서버 표본이 다시 지금 값이 된다 · 기동이 되살리지 않으면 재시작 뒤 경계가 없다');
+});
+
+test('S9 — 1분 틱(minuteTick)이 끝난 창의 줄인 상태 사건 수를 적는다(다음 사건을 기다리지 않는다 — 변이 2회차 생존 AE5)', () => {
+  const out = sub(`const store = await import(${J('focusmon/store.js')}); const svc = await import(${J('focusmon/service.js')});
+    const now = Date.now(); const id = 'fm-s9s9s9s9s9';
+    store.setStatus(id, { state: 'ok' }, now);
+    for (let i = 0; i < 20; i++) store.setStatus(id, { state: i % 2 ? 'ok' : 'auth' }, now + 1000 + i * 1000);
+    store.drainWrites(1000);
+    const r = await svc.minuteTick(now + 1000 + store.STATUS_EVENT_WINDOW_MS + 1);
+    const ev = store.drainWrites(1000).filter((x) => x.kind === 'e' && x.target === id).map((x) => x.text);
+    svc.stopFocusMon?.();
+    console.log(JSON.stringify({ skipped: r?.skipped ?? null, ev }));
+    process.exit(0);`, { DATA_SOURCE: 'live', CENTRAL_URL: '' });
+  assert.equal(out.skipped, null);
+  assert.ok(out.ev.some((x) => /그 10분 동안 \d+번 더 바뀜/.test(x)), JSON.stringify(out.ev));
 });
 
 test('C — 잘린 서비스 목록 때문의 보류는 세 번째 칸 cut · 판정은 그대로 보류 · 사건 문구가 목록 잘림을 말한다', async () => {
