@@ -269,26 +269,48 @@ vp_root_env_policy() {
 
 # vp_as_user <계정> 명령… — 권한을 그 계정으로 내린 뒤 실행한다(runuser → setpriv). 터미널이면 새 pty 를 만든다
 #   (낮은 권한 프로세스가 root 의 터미널에 입력을 밀어 넣지 못하게 — runuser --pty). 내릴 수 없으면 실행하지 않는다.
-#   v3.59.0 묶음 C 반증 keys-1(재현): pty 를 쓰지 못하는 경로(표준 입력이 파이프 — keys 런처가 키를 넘길 때 · `echo | sudo …` · setpriv)는
-#   내려간 프로세스가 호출한 터미널을 **제어 터미널로 그대로** 가져 /dev/tty · fd 2 에 TIOCSTI 로 root 셸의 다음 명령을 밀어 넣을 수 있었다.
-#   그런 경로에서 제어 터미널이 있으면 새 세션(setsid --wait — 제어 터미널 없음)으로 돌린다 · 뗄 수 없으면 실행하지 않는다.
+#   v3.59.0 묶음 C 반증 keys-1 · launcher2-1 · launcher2-2(재현) — pty 를 쓰지 못하는 경로(표준 입력이 파이프 — keys 런처가 키를 넘길 때 ·
+#   출력을 넘김 · runuser --pty 없음 · setpriv)에서 터미널이 있으면, 내려간 프로세스에 **터미널을 하나도 주지 않는다**:
+#     · 새 세션(setsid — 제어 터미널 없음: /dev/tty · TIOCSTI 불가)
+#     · 표준 입력은 터미널이면 /dev/null(대화형 입력은 pty 경로만) · 파이프면 그대로
+#     · 표준 출력 · 오류는 root 가 파이프로 중계(터미널 fd 를 쥐지 못한다 — 남겨 둔 자식이 root 의 다음 입력을 읽거나 터미널 설정을 바꾸지 못한다)
+#     · Ctrl-C · 끊김 · 종료 신호는 그 세션의 프로세스 그룹에 전달(새 세션은 터미널 신호를 받지 못한다 — 예전 판은 Ctrl-C 가 듣지 않았다)
+#   setsid --wait 가 없으면 그 경로는 실행하지 않는다. 터미널이 전혀 없으면(cron · systemd) 그대로.
 vp_as_user() {
   local u="$1"; shift
-  local det=()
-  if ! { [[ -t 0 && -t 1 ]] && command -v runuser >/dev/null 2>&1 && runuser --help 2>&1 | grep -q -- '--pty'; } && ( : </dev/tty ) 2>/dev/null; then
-    if command -v setsid >/dev/null 2>&1 && setsid --help 2>&1 | grep -q -- '--wait'; then det=(setsid --wait)
-    else echo "✖ setsid --wait 가 없어 내려간 프로세스를 이 터미널과 뗄 수 없습니다 — 터미널 입력 주입을 막을 수 없어 실행하지 않습니다." >&2; return 126; fi
-  fi
+  local -a drop=()
   if command -v runuser >/dev/null 2>&1; then
-    local pty=()
-    if [[ -t 0 && -t 1 ]] && runuser --help 2>&1 | grep -q -- '--pty'; then pty=(--pty); fi
-    "${det[@]}" runuser -u "$u" "${pty[@]}" -- "$@"
+    if [[ -t 0 && -t 1 ]] && runuser --help 2>&1 | grep -q -- '--pty'; then runuser -u "$u" --pty -- "$@"; return; fi
+    drop=(runuser -u "$u" --)
   elif command -v setpriv >/dev/null 2>&1; then
-    "${det[@]}" setpriv --reuid="$(id -u "$u")" --regid="$(id -g "$u")" --init-groups -- "$@"
+    drop=(setpriv --reuid="$(id -u "$u")" --regid="$(id -g "$u")" --init-groups --)
   else
     echo "✖ runuser·setpriv 가 없어 '$u' 계정으로 권한을 내릴 수 없습니다 — root 로 앱 트리를 실행하지 않습니다." >&2
     return 126
   fi
+  if ! { [[ -t 0 || -t 1 || -t 2 ]] || ( : </dev/tty ) 2>/dev/null; }; then "${drop[@]}" "$@"; return; fi
+  if ! { command -v setsid >/dev/null 2>&1 && setsid --help 2>&1 | grep -q -- '--wait'; }; then
+    echo "✖ 터미널에서 가짜 터미널(pty) 없이 내려가 실행하려면 setsid --wait 가 필요합니다 — 없어서 실행하지 않습니다(터미널 입력 주입 · 가로채기를 막을 수 없다). 출력 · 입력을 넘기지 말고 터미널에서 그대로 실행하세요." >&2
+    return 126
+  fi
+  local vpo vpe po pe pid rc=0 i
+  exec {vpo}> >(cat) ; po=$!
+  exec {vpe}> >(cat >&2) ; pe=$!
+  if [[ -t 0 ]]; then setsid --wait "${drop[@]}" "$@" </dev/null >&"$vpo" 2>&"$vpe" &
+  else setsid --wait "${drop[@]}" "$@" <&0 >&"$vpo" 2>&"$vpe" &
+  fi
+  pid=$!
+  exec {vpo}>&- {vpe}>&-
+  # 뒤에 띄운 명령은 SIGINT · SIGQUIT 을 무시로 물려받는다(작업 제어 없는 bash) — Ctrl-C 는 그 세션에 SIGTERM 으로 전하고 130 으로 끝낸다
+  local vpint=0
+  trap 'vpint=1; kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null' INT
+  trap 'kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null' TERM
+  trap 'kill -HUP -- "-$pid" 2>/dev/null || kill -HUP "$pid" 2>/dev/null' HUP
+  while :; do wait "$pid"; rc=$?; kill -0 "$pid" 2>/dev/null || break; done
+  trap - INT TERM HUP
+  (( vpint )) && rc=130
+  for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do { kill -0 "$po" 2>/dev/null || kill -0 "$pe" 2>/dev/null; } || break; sleep 0.05; done   # 중계가 마저 쓰도록(남은 자식이 파이프를 쥐면 1초 뒤 놓는다)
+  return "$rc"
 }
 
 # vp_write_launcher <파일> <종류 otp|users|verify|keys> <prefix> <서비스 계정> <서비스 이름> <config_dir> <도구 폴더>

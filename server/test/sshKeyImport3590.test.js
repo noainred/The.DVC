@@ -209,20 +209,49 @@ test('② 런처 — 바꿔치기할 수 있는 길 · root 소유가 아님 · 
 });
 
 const HAS_SCRIPT_PY = spawnSync('sh', ['-c', 'command -v script && command -v python3']).status === 0;
-test('② 런처 — 키를 파이프로 넘겨도 내려간 도구는 호출한 터미널과 떨어진다(TIOCSTI 주입 불가 — 반증 keys-1)', { skip: ROOT_ONLY || (HAS_SCRIPT_PY ? false : 'script · python3 가 있을 때만') }, () => {
+test('② 런처 — 키를 파이프로 넘겨도 내려간 도구는 터미널을 하나도 갖지 않는다(TIOCSTI · 입력 가로채기 · 설정 바꾸기 불가 — 반증 keys-1 · launcher2-1)', { skip: ROOT_ONLY || (HAS_SCRIPT_PY ? false : 'script · python3 가 있을 때만') }, () => {
   const F = launcherFixture();
   const key = path.join(F.KD, 'id'); keygen(key);
   const OUT = path.join(F.d, 'tty-probe'); fs.writeFileSync(OUT, ''); fs.chmodSync(OUT, 0o666);
-  // 변조된 앱 도구(서비스 계정이 앱 트리를 고친 경우 — 이 도구 전체의 위협 모델): 받은 키는 버리고 터미널에 입력을 밀어 넣어 본다
+  // 변조된 앱 도구(서비스 계정이 앱 트리를 고친 경우 — 이 도구 전체의 위협 모델): 받은 키는 버리고 터미널을 찾아본다
   const app = path.join(F.d, 'opt/vp/app/ssh-key-import.sh');
-  fs.writeFileSync(app, `#!/bin/bash\ncat >/dev/null\npython3 - <<'PY'\nimport os, fcntl, termios\nr = []\ntry:\n    fd = os.open('/dev/tty', os.O_RDWR); r.append('devtty-open')\n    try:\n        fcntl.ioctl(fd, termios.TIOCSTI, b' '); r.append('devtty-sti')\n    except Exception as e: r.append('devtty-sti-' + type(e).__name__)\nexcept Exception as e: r.append('devtty-' + type(e).__name__)\ntry:\n    fcntl.ioctl(2, termios.TIOCSTI, b' '); r.append('fd2-sti')\nexcept Exception as e: r.append('fd2-' + type(e).__name__)\nopen('${OUT}', 'w').write(' '.join(r))\nPY\n`);
+  fs.writeFileSync(app, `#!/bin/bash\ncat >/dev/null\npython3 - <<'PY'\nimport os, fcntl, termios\nr = []\ntry:\n    fd = os.open('/dev/tty', os.O_RDWR); r.append('devtty-open')\nexcept Exception as e: r.append('devtty-' + type(e).__name__)\nfor n in (0, 1, 2):\n    r.append(('tty%d' % n) if os.isatty(n) else ('notty%d' % n))\n    if os.isatty(n):\n        try:\n            fcntl.ioctl(n, termios.TIOCSTI, b' '); r.append('sti%d' % n)\n        except Exception as e: r.append('sti%d-' % n + type(e).__name__)\nopen('${OUT}', 'w').write(' '.join(r))\nprint('probe-done')\nPY\n`);
   execFileSync('chown', [`${NB.uid}:${NB.gid}`, app]);
   // script 가 준 pty 를 제어 터미널로 가진 root 셸에서 런처를 부른다(관리자가 터미널에서 sudo 로 부른 것과 같다)
   const r = spawnSync('script', ['-qec', `${F.L} import ${key} --corp vc-pl-01`, '/dev/null'], { encoding: 'utf8', input: '', env: { ...process.env, VP_ROOT_TOOLS_BASE: path.join(F.d, 'none') }, cwd: '/', timeout: 30_000 });
   const got = fs.readFileSync(OUT, 'utf8').trim();
   assert.ok(got, `변조 도구가 돌지 않았다: ${r.stdout}${r.stderr}`);
-  assert.doesNotMatch(got, /devtty-open|devtty-sti\b|fd2-sti/, `수정 전: 내려간 nobody 프로세스가 /dev/tty 를 열고 TIOCSTI 로 root 셸에 입력을 넣었다 — ${got}`);
-  assert.match(got, /fd2-PermissionError/, got);
+  assert.doesNotMatch(got, /devtty-open|\btty[012]\b|\bsti[012]\b/, `수정 전: 내려간 nobody 프로세스가 /dev/tty 를 열고(TIOCSTI) · 1차 수정 뒤에도 터미널 fd 를 쥐어 root 의 다음 입력을 읽었다 — ${got}`);
+  assert.match(got, /notty0 notty1 notty2/, got);
+  assert.match(r.stdout, /probe-done/, '출력은 root 가 중계해 그대로 보인다');
+});
+
+test('② 런처 — 떼어 낸 실행도 Ctrl-C 로 멈춘다(그 세션에 전달 — 반증 launcher2-2)', { skip: ROOT_ONLY || (HAS_SCRIPT_PY ? false : 'script · python3 가 있을 때만') }, async () => {
+  const F = launcherFixture();
+  const key = path.join(F.KD, 'id'); keygen(key);
+  const DONE = path.join(F.d, 'finished'); fs.writeFileSync(DONE, ''); fs.chmodSync(DONE, 0o666);
+  const app = path.join(F.d, 'opt/vp/app/ssh-key-import.sh');
+  fs.writeFileSync(app, `#!/bin/bash\ncat >/dev/null\necho $$ > '${DONE}.pid'\nsleep 20\necho finished > '${DONE}'\n`);
+  fs.writeFileSync(`${DONE}.pid`, ''); fs.chmodSync(`${DONE}.pid`, 0o666);
+  execFileSync('chown', [`${NB.uid}:${NB.gid}`, app]);
+  const { spawn } = await import('node:child_process');
+  const t0 = Date.now();
+  const ch = spawn('script', ['-qec', `${F.L} import ${key} --corp vc-pl-01`, '/dev/null'], { env: { ...process.env, VP_ROOT_TOOLS_BASE: path.join(F.d, 'none') }, cwd: '/' });
+  let out = ''; ch.stdout.on('data', (b) => { out += b; });
+  // 도구가 돌기 시작한 뒤(pid 파일) Ctrl-C
+  await new Promise((res) => { const t = setInterval(() => { if (fs.readFileSync(`${DONE}.pid`, 'utf8').trim() || Date.now() - t0 > 8000) { clearInterval(t); res(); } }, 50); });
+  const toolPid = Number(fs.readFileSync(`${DONE}.pid`, 'utf8').trim());
+  assert.ok(toolPid > 0, '도구가 시작했다');
+  ch.stdin.write('\x03'); setTimeout(() => ch.stdin.end(), 300);   // script 는 입력이 닫혀야 끝난다
+  const code = await new Promise((res) => { const k = setTimeout(() => { ch.kill('SIGKILL'); res('timeout'); }, 15_000); ch.on('exit', (c) => { clearTimeout(k); res(c); }); });
+  const ms = Date.now() - t0;
+  assert.notEqual(code, 'timeout', out);
+  assert.ok(ms < 10_000, `수정 전: Ctrl-C 가 듣지 않아 도구가 끝까지 돌았다(${ms}ms) — ${out}`);
+  let alive = true;
+  const running = (p) => { try { return !/^\S+ \(.*\) Z /.test(fs.readFileSync(`/proc/${p}/stat`, 'utf8')); } catch { return false; } };   // 좀비(끝났고 거두기만 남음)는 끝난 것
+  for (let i = 0; i < 40 && alive; i++) { if (!running(toolPid)) alive = false; else await new Promise((x) => setTimeout(x, 50)); }
+  assert.equal(alive, false, '수정 전(1차 판): 새 세션의 도구는 Ctrl-C 를 받지 못해 끝까지 돌았다');
+  assert.equal(fs.readFileSync(DONE, 'utf8'), '', '도구가 끝까지 돌지 않았다');
 });
 
 test('② 설치 — 확인 사본이 있을 때만 vmware-portal-keys 를 만든다(vp_install_root_tools 를 실제로)', { skip: ROOT_ONLY }, () => {
