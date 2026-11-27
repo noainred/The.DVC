@@ -209,13 +209,21 @@ test('② 런처 — 바꿔치기할 수 있는 길 · root 소유가 아님 · 
 });
 
 const HAS_SCRIPT_PY = spawnSync('sh', ['-c', 'command -v script && command -v python3']).status === 0;
+/** 내려간 도구가 터미널을 찾아보는 탐침(파이썬 파일 — 표준 입력을 그대로 물려받는다). 결과는 out 에 한 줄. */
+function probeFile(dir, out) {
+  const f = path.join(dir, 'tty-probe.py');
+  fs.writeFileSync(f, `import os, fcntl, termios\nr = []\ntry:\n    fd = os.open('/dev/tty', os.O_RDWR); r.append('devtty-open')\nexcept Exception as e: r.append('devtty-' + type(e).__name__)\nfor n in (0, 1, 2):\n    r.append(('tty%d' % n) if os.isatty(n) else ('notty%d' % n))\n    if os.isatty(n):\n        try:\n            fcntl.ioctl(n, termios.TIOCSTI, b' '); r.append('sti%d' % n)\n        except Exception as e: r.append('sti%d-' % n + type(e).__name__)\nopen('${out}', 'w').write(' '.join(r))\nprint('probe-done')\n`);
+  fs.chmodSync(f, 0o644);
+  return f;
+}
 test('② 런처 — 키를 파이프로 넘겨도 내려간 도구는 터미널을 하나도 갖지 않는다(TIOCSTI · 입력 가로채기 · 설정 바꾸기 불가 — 반증 keys-1 · launcher2-1)', { skip: ROOT_ONLY || (HAS_SCRIPT_PY ? false : 'script · python3 가 있을 때만') }, () => {
   const F = launcherFixture();
   const key = path.join(F.KD, 'id'); keygen(key);
   const OUT = path.join(F.d, 'tty-probe'); fs.writeFileSync(OUT, ''); fs.chmodSync(OUT, 0o666);
   // 변조된 앱 도구(서비스 계정이 앱 트리를 고친 경우 — 이 도구 전체의 위협 모델): 받은 키는 버리고 터미널을 찾아본다
   const app = path.join(F.d, 'opt/vp/app/ssh-key-import.sh');
-  fs.writeFileSync(app, `#!/bin/bash\ncat >/dev/null\npython3 - <<'PY'\nimport os, fcntl, termios\nr = []\ntry:\n    fd = os.open('/dev/tty', os.O_RDWR); r.append('devtty-open')\nexcept Exception as e: r.append('devtty-' + type(e).__name__)\nfor n in (0, 1, 2):\n    r.append(('tty%d' % n) if os.isatty(n) else ('notty%d' % n))\n    if os.isatty(n):\n        try:\n            fcntl.ioctl(n, termios.TIOCSTI, b' '); r.append('sti%d' % n)\n        except Exception as e: r.append('sti%d-' % n + type(e).__name__)\nopen('${OUT}', 'w').write(' '.join(r))\nprint('probe-done')\nPY\n`);
+  // 탐침은 파일로 둔다 — 'python3 - <<PY' 면 파이썬의 표준 입력이 heredoc 이라 fd 0 검사가 늘 '터미널 아님' 이었다(변이 3회차에서 봄)
+  fs.writeFileSync(app, `#!/bin/bash\ncat >/dev/null\nexec python3 '${probeFile(F.d, OUT)}'\n`);
   execFileSync('chown', [`${NB.uid}:${NB.gid}`, app]);
   // script 가 준 pty 를 제어 터미널로 가진 root 셸에서 런처를 부른다(관리자가 터미널에서 sudo 로 부른 것과 같다)
   const r = spawnSync('script', ['-qec', `${F.L} import ${key} --corp vc-pl-01`, '/dev/null'], { encoding: 'utf8', input: '', env: { ...process.env, VP_ROOT_TOOLS_BASE: path.join(F.d, 'none') }, cwd: '/', timeout: 30_000 });
@@ -224,6 +232,22 @@ test('② 런처 — 키를 파이프로 넘겨도 내려간 도구는 터미널
   assert.doesNotMatch(got, /devtty-open|\btty[012]\b|\bsti[012]\b/, `수정 전: 내려간 nobody 프로세스가 /dev/tty 를 열고(TIOCSTI) · 1차 수정 뒤에도 터미널 fd 를 쥐어 root 의 다음 입력을 읽었다 — ${got}`);
   assert.match(got, /notty0 notty1 notty2/, got);
   assert.match(r.stdout, /probe-done/, '출력은 root 가 중계해 그대로 보인다');
+});
+
+test('② 런처 — 출력만 넘긴 실행(표준 입력은 터미널)도 내려간 도구에 터미널 입력을 주지 않는다(변이 3회차 — 표준 입력 /dev/null)', { skip: ROOT_ONLY || (HAS_SCRIPT_PY ? false : 'script · python3 가 있을 때만') }, () => {
+  const F = launcherFixture();
+  const OUT = path.join(F.d, 'tty-probe2'); fs.writeFileSync(OUT, ''); fs.chmodSync(OUT, 0o666);
+  const LOG = path.join(F.d, 'relay.log');
+  const app = path.join(F.d, 'opt/vp/app/ssh-key-import.sh');
+  fs.writeFileSync(app, `#!/bin/bash\nexec python3 '${probeFile(F.d, OUT)}'\n`);
+  execFileSync('chown', [`${NB.uid}:${NB.gid}`, app]);
+  // 터미널에서 'sudo vmware-portal-keys help > 파일' 처럼 — 표준 입력만 터미널이라 runuser --pty 경로가 아니다
+  const r = spawnSync('script', ['-qec', `${F.L} help > ${LOG}`, '/dev/null'], { encoding: 'utf8', input: '', env: { ...process.env, VP_ROOT_TOOLS_BASE: path.join(F.d, 'none') }, cwd: '/', timeout: 30_000 });
+  const got = fs.readFileSync(OUT, 'utf8').trim();
+  assert.ok(got, `탐침이 돌지 않았다: ${r.stdout}${r.stderr}`);
+  assert.doesNotMatch(got, /devtty-open|\btty[012]\b|\bsti[012]\b/, `내려간 도구가 root 의 터미널을 표준 입력으로 받았다 — ${got}`);
+  assert.match(got, /notty0 notty1 notty2/, got);
+  assert.match(fs.readFileSync(LOG, 'utf8'), /probe-done/, '출력은 root 가 중계해 파일로 간다');
 });
 
 test('② 런처 — 떼어 낸 실행도 Ctrl-C 로 멈춘다(그 세션에 전달 — 반증 launcher2-2)', { skip: ROOT_ONLY || (HAS_SCRIPT_PY ? false : 'script · python3 가 있을 때만') }, async () => {

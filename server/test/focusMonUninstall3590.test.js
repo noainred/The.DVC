@@ -260,6 +260,34 @@ test('④ 중앙 — 접수 · 엣지 배달은 caps uninstall 에만 · 결과 
     A.handleEdgeAudit('edge-pl', mine, { caps: ['uninstall'], results: [{ runId: rq.runId, result: { mode: 'uninstall', ok: true, kind: 'done', dir: P.dir, ready: notInst, uninstall: { code: 'ok' } } }] }, Date.now() + 50_200);
     await new Promise((x) => setTimeout(x, 50)); }
   SET.saveInstallDir('/opt/dvc/disk-audit', { by: 'own' });
+  // 변이 3회차(마지막 설치 위치): 설치 뒤 두 파일만 손으로 지워져 설치 위치를 잊었어도(sudoers 줄은 남음 — 그 위치의 래퍼를 가리킨다)
+  //   제거는 (제거보다 새) 마지막 설치의 디렉터리를 겨눈다 — 설정을 바꿨으면 설정 쪽에서는 남은 규칙을 '손댐' 으로 본다
+  { const t0 = Date.now() + 60_000;
+    const ri = A.requestInstall(te, { by: 'own', now: t0 });
+    assert.equal(ri.ok, true, JSON.stringify(ri));
+    A.handleEdgeAudit('edge-pl', mine, { caps: ['install', 'uninstall'], cred: { [te.id]: { state: 'ok', acct: 'pl-ops' } } }, t0 + 100);
+    A.handleEdgeAudit('edge-pl', mine, { caps: ['install', 'uninstall'], results: [{ runId: ri.runId, result: { mode: 'install', ok: true, kind: 'done', dir: P.dir, ready: stillInst, install: { code: 'ok', step: 7, acct: 'pl-ops' } } }] }, t0 + 200);
+    await new Promise((x) => setTimeout(x, 50));
+    assert.equal(A.readinessOf(te.id).lastInstall.ok, true); assert.equal(A.readinessOf(te.id).dir, P.dir);
+    const sudoOnly = notInst.map((l) => (l.startsWith('##DR sudo') ? '##DR sudo ok' : l));
+    const rc = A.requestAudit(te, { mode: 'check', by: 'own', now: t0 + 200_000 });
+    assert.equal(rc.ok, true, JSON.stringify(rc));
+    A.handleEdgeAudit('edge-pl', mine, { caps: ['install', 'uninstall'], cred: { [te.id]: { state: 'ok', acct: 'pl-ops' } } }, t0 + 200_100);
+    A.handleEdgeAudit('edge-pl', mine, { caps: ['install', 'uninstall'], results: [{ runId: rc.runId, result: { mode: 'check', ok: true, kind: 'done', dir: P.dir, ready: sudoOnly } }] }, t0 + 200_200);
+    await new Promise((x) => setTimeout(x, 50));
+    assert.equal(A.readinessOf(te.id).dir, null, '두 파일이 없으면 설치 위치를 잊는다(전제)');
+    SET.saveInstallDir('/opt/dvc/other', { by: 'own' });
+    const rq = A.requestUninstall(te, { by: 'own', now: t0 + 300_000 });
+    assert.equal(rq.dir, '/opt/dvc/disk-audit', '설치 위치를 잊었으면 마지막 설치의 디렉터리(설정 아님)');
+    A.handleEdgeAudit('edge-pl', mine, { caps: ['uninstall'], cred: { [te.id]: { state: 'ok', acct: 'pl-ops' } } }, t0 + 300_100);
+    A.handleEdgeAudit('edge-pl', mine, { caps: ['uninstall'], results: [{ runId: rq.runId, result: { mode: 'uninstall', ok: true, kind: 'done', dir: P.dir, ready: notInst, uninstall: { code: 'ok' } } }] }, t0 + 300_200);
+    await new Promise((x) => setTimeout(x, 50));
+    const rq2 = A.requestUninstall(te, { by: 'own', now: t0 + 400_000 });
+    assert.equal(rq2.dir, '/opt/dvc/other', '제거가 마지막 설치보다 새로우면 설정의 디렉터리');
+    A.handleEdgeAudit('edge-pl', mine, { caps: ['uninstall'], cred: { [te.id]: { state: 'ok', acct: 'pl-ops' } } }, t0 + 400_100);
+    A.handleEdgeAudit('edge-pl', mine, { caps: ['uninstall'], results: [{ runId: rq2.runId, result: { mode: 'uninstall', ok: true, kind: 'done', dir: '/opt/dvc/other', ready: [], uninstall: { code: 'ok' } } }] }, t0 + 400_200);
+    await new Promise((x) => setTimeout(x, 50));
+    SET.saveInstallDir('/opt/dvc/disk-audit', { by: 'own' }); }
   // 디렉터리를 둔 까닭은 정제를 지나 기록까지
   assert.equal(A.cleanEdgeResult({ mode: 'uninstall', ok: true, kind: 'done', uninstall: { code: 'ok', keepdir: 'nomark' } }).uninstall.keepdir, 'nomark');
   assert.equal(A.cleanEdgeResult({ mode: 'uninstall', ok: true, kind: 'done', uninstall: { code: 'ok', keepdir: 'evil' } }).uninstall.keepdir, null);

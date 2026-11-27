@@ -291,3 +291,28 @@ test('③ 라우터 — 수집 끝 · 연장은 그 수집의 서버 모두를 �
   fs.writeFileSync(FILE, good); registry._resetForTest();
   assert.deepEqual({ ...registry.groupAcl() }, { DB: ['b'] });
 });
+
+test('④ 변이 3회차 — 표시 이름 근거는 별칭이 아니다 · 제한 그룹이 없으면 색인을 만들지 않는다 · 문 하나에 색인 한 번', () => {
+  reset();
+  registry.createGroup('PG');
+  const pg = add('pgsql-main', '10.85.0.1', 'PG');
+  store.putTestResult(pg.id, { ok: true, kind: 'ok', hello: { hostname: 'pg-77.corp.local' } });
+  const look = add('pg-77', '10.85.0.2', '');   // 표시 이름만 그 서버의 호스트 이름과 같다(연결 시험 없음) — 같은 서버 코어의 'name' 근거
+  // 제한 그룹이 없으면 문은 색인을 만들지 않는다(폴링마다 등록부 · 인벤토리 색인 — 반증 acl2-5)
+  const b0 = ACL._aclStats.builds;
+  const gate0 = ACL.aclGate({ user: users.a });
+  for (let i = 0; i < 20; i++) assert.equal(gate0({ targets: [pg, look] }), null);
+  assert.deepEqual(ACL.aclBlockedIds({ user: users.a }), []);
+  assert.equal(ACL._aclStats.builds, b0, '제한 그룹이 없으면 색인을 만들지 않는다');
+  registry.setGroupWriters('PG', ['b']);
+  // 'name' 근거(표시 이름 ↔ 호스트 이름)는 약해서 별칭으로 쓰지 않는다 — 이름이 비슷한 다른 서버를 잠그지 않는다
+  const gate = ACL.aclGate({ user: users.a });
+  assert.equal(gate({ targets: [look] }), null, "표시 이름이 같을 뿐인 다른 IP 서버는 막지 않는다('name' 근거)");
+  assert.equal(gate({ targets: [pg] })?.code, 'group-acl');
+  // 문 하나는 색인을 한 번만 만든다(화면 잠금 목록 — 대상마다 색인을 만들면 O(대상²))
+  for (let i = 0; i < 30; i++) add(`fill-${i}`, `10.85.1.${i + 1}`, '');
+  const b1 = ACL._aclStats.builds;
+  const blocked = ACL.aclBlockedIds({ user: users.a });
+  assert.ok(blocked.includes(pg.id) && !blocked.includes(look.id), JSON.stringify(blocked));
+  assert.equal(ACL._aclStats.builds - b1, 1, '대상 30여 개의 잠금 목록도 색인 한 번');
+});

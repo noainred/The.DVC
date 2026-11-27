@@ -45,7 +45,8 @@ function sandbox({ gecos = PR.ACCT_MARK, keys = null, procs = false, sudoers = '
   w('sshd', sshdCfg === false ? 'exit 255' : `cat <<'CF'\n${sshdCfg || 'authorizedkeysfile .ssh/authorized_keys\nauthorizedkeyscommand none\nauthorizedprincipalscommand none\ntrustedusercakeys none'}\nCF`);
   w('atq', atq ? `printf '%s\\n' '${atq}'` : 'exit 0');
   const etc = path.join(root, 'etc'); fs.mkdirSync(path.join(etc, 'cron.d'), { recursive: true }); fs.writeFileSync(path.join(etc, 'crontab'), sysCron);
-  if (homeUnreadable) w('ls', `for a; do case "$a" in -*) ;; */home/*) exit 2 ;; esac; done; exec /bin/ls "$@"`);
+  // homeUnreadable 'top' — 홈 맨 위 목록만 못 읽음(.ssh 는 읽힘 — 변이 3회차: 맨 위 검사를 빼도 .ssh 검사가 같은 까닭을 내 살아남았다)
+  if (homeUnreadable) w('ls', `for a; do case "$a" in -*) ;; ${homeUnreadable === 'top' ? '*/home/*/.ssh) ;; ' : ''}*/home/*) exit 2 ;; esac; done; exec /bin/ls "$@"`);
   // root 쪽(바깥)만 키 파일을 못 읽는 경우 흉내 — 바깥 검사 grep(-avE)은 아무것도 못 찾고, 안쪽(그 계정 · -acvE)은 그대로
   if (outerBlind) w('grep', `case "$1" in -avE) exit 1 ;; esac; exec /usr/bin/grep "$@"`);
   // userdel 이 홈을 못 지우고 실패(계정 줄은 지움)
@@ -160,6 +161,7 @@ test('①-2 반증 unprep-1~5 — 로케일 · NUL · grep 쓰기 실패 · .ssh
   assert.equal(keepOf({ sshdCfg: 'authorizedkeysfile .ssh/authorized_keys\nauthorizedkeyscommand none\ntrustedusercakeys /etc/ssh/ca.pub' }), 'other-auth');
   assert.equal(keepOf({ sshdCfg: false }), 'sshd-unknown', '설정을 읽지 못하면 둔다');
   assert.equal(keepOf({ homeUnreadable: true }), 'home-unreadable', 'root 가 홈을 못 읽으면 둔다(예전엔 없음으로 열렸다)');
+  assert.equal(keepOf({ homeUnreadable: 'top' }), 'home-unreadable', '홈 맨 위 목록만 못 읽어도 둔다(.ssh 만 보고 지우지 않는다)');
   assert.equal(keepOf({ extraHome: ['.bashrc .profile'] }), 'home-files', '이름에 공백 — 낱말로 나눠 skel 로 보지 않는다');
   assert.equal(keepOf({ sysCron: '* * * * * dvcmon /opt/job.sh\n' }), 'crontab', '/etc/crontab 의 사용자 칸');
   assert.equal(keepOf({ sysCron: '# * * * * * dvcmon x\n* * * * * root x\n' }), null, '주석 · 다른 계정은 아님');

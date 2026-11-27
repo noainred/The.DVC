@@ -37,8 +37,11 @@ export function machineFor(everyone, cr = corpResolver()) {
 const TMP = '\u0000acl';   // 후보(아직 등록부에 없는 '후' 모습) 표지 — 등록부 id 글자에는 나오지 않는다
 const baseId = (id) => String(id ?? '').split(TMP)[0];
 const nodeOf = (t) => String(t?.agent || '').toLowerCase();
+/** 색인을 만든 횟수(시험용 — 제한 그룹이 없으면 만들지 않는다 · 문 하나에 한 번: 반증 acl2-5 의 O(대상²) 회귀를 시험이 본다). */
+export const _aclStats = { builds: 0 };
 /** 목록의 같은 서버 색인 → '이 항목과 같은 서버로 보이는 다른 항목들의 그룹'(자기 자신의 전/후 모습 제외 · 주소 근거는 같은 노드만). */
 function aliasOf(list) {
+  _aclStats.builds += 1;
   const idx = machineFor(list);
   const byId = new Map(list.map((t) => [t.id, t]));
   return (t) => {
