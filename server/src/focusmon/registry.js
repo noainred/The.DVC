@@ -201,7 +201,9 @@ export function renameGroup(from, to, { gate = null } = {}) {
   const g = s(to, 64);
   if (!GROUP_RE.test(g)) return { ok: false, code: 'bad-group', reason: '그룹 이름은 글자 · 숫자 · 공백 · . _ - 로 1~32자입니다.' };
   if (g === old) return { ok: true, group: g, moved: 0 };
-  { const deny = gated(gate, { changes: [{ before: { id: '', host: '', group: old }, after: { id: '', host: '', group: old } }] }); if (deny) return deny; }
+  // 반증 3차 acl3-6(재현 — 수정 전부터): 가짜 항목(그룹 이름 하나)만 넘기면 그 그룹에 든 서버(제한 그룹 서버의 별칭)를 보지 않아 목록 밖 계정이
+  //   이름 바꾸기로 별칭의 그룹 칸을 바꿨다 — 그 그룹 서버마다 전 → 후를 함께 한 번의 문에 넘긴다(제한은 이름을 따라간다 — rename 으로 알린다).
+  { const deny = gated(gate, { changes: [{ before: { id: '', host: '', group: old }, after: { id: '', host: '', group: old } }, ...cur.targets.filter((t) => t.group === old).map((t) => ({ before: t, after: { ...t, group: g } }))], rename: { from: old, to: g } }); if (deny) return deny; }
   if ((cur.groups || []).some((x) => x !== old && x.toLowerCase() === g.toLowerCase())) return { ok: false, code: 'duplicate', reason: '같은 이름의 그룹이 이미 있습니다 — 서버를 그 그룹으로 옮기려면 ‘옮기기’ 를 쓰세요.' };
   let moved = 0;
   const targets = cur.targets.map((t) => { if (t.group !== old) return t; moved += 1; return { ...t, group: g }; });
@@ -216,7 +218,8 @@ export function deleteGroup(name, { gate = null } = {}) {
   const cur = load();
   const old = (cur.groups || []).find((x) => x === s(name, 64));
   if (!old) return { ok: false, code: 'not-found', reason: '없는 그룹입니다.' };
-  { const deny = gated(gate, { changes: [{ before: { id: '', host: '', group: old }, after: { id: '', host: '', group: old } }], removeGroup: old }); if (deny) return deny; }
+  // 반증 3차 acl3-6: 지우기도 그 그룹 서버마다 전 → 후(그룹 없음)를 함께 — 별칭의 그룹 칸을 그룹 지우기로 바꾸지 못하게(제한 그룹 자체는 removeGroup 이 소유자만)
+  { const deny = gated(gate, { changes: [{ before: { id: '', host: '', group: old }, after: { id: '', host: '', group: old } }, ...cur.targets.filter((t) => t.group === old).map((t) => ({ before: t, after: { ...t, group: '' } }))], removeGroup: old }); if (deny) return deny; }
   let freed = 0;
   const targets = cur.targets.map((t) => { if (t.group !== old) return t; freed += 1; return { ...t, group: '' }; });
   persist({ ...cur, targets, groups: (cur.groups || []).filter((x) => x !== old) });
@@ -224,7 +227,7 @@ export function deleteGroup(name, { gate = null } = {}) {
 }
 /** 서버 옮기기 — ids(등록부에 있는 것만)를 group 으로('' = 그룹 없음). 그룹은 있어야 한다(새 그룹은 먼저 만든다). 접속처는 바뀌지 않는다. */
 /**
- * v3.59.0 그룹별 쓰기 권한 — 쓰기 함수들은 `gate({ targets, moveTo })` 를 받아 **실제로 바뀌는 대상을 정한 뒤 · 쓰기 전에** 묻는다
+ * v3.59.0 그룹별 쓰기 권한 — 쓰기 함수들은 `gate({ changes:[{before, after}], removeGroup?, rename? })` 를 받아 **실제로 바뀌는 대상을 정한 뒤 · 쓰기 전에** 묻는다
  * (라우트가 고르는 규칙을 두 벌 두지 않게 — 노드 옮기기 · CSV 의 대상 고르기는 여기에만 있다). 막으면 그 사유를 그대로 돌려준다(아무것도 쓰지 않음).
  */
 const gated = (gate, q) => (typeof gate === 'function' ? gate(q) || null : null);
@@ -455,7 +458,8 @@ export function applyCsv(text, { agents = [], by = '', mode = 'valid', update = 
   if (plan.overCap) return { ok: false, code: 'too-many', reason: `등록은 ${MAX_TARGETS}대까지입니다(지금 ${plan.registered}대 + 새로 ${plan.counts.add}대).`, counts: plan.counts };
   if (plan.groupsOver) return { ok: false, code: 'too-many-groups', reason: `그룹은 ${MAX_GROUPS}개까지입니다(새 그룹 ${plan.newGroups.length}개).`, counts: plan.counts };
   const cur = load();
-  // v3.59.0 그룹별 쓰기 권한 — 넣거나 바꿀 줄 하나라도 막히면 아무것도 넣지 않는다(어느 그룹 때문인지 함께)
+  // v3.59.0 그룹별 쓰기 권한 — 넣거나 바꿀 줄 하나라도 막히면 아무것도 넣지 않는다(어느 그룹 때문인지 함께).
+  //   반증 3차 acl3-3: 줄마다 같은 문을 부른다 — 문의 주소 표는 처음 물을 때 한 번만 만든다(줄 수와 무관 · 줄마다 O(1) 찾기 — 줄 번호 대응은 그대로).
   if (typeof gate === 'function') {
     const byId = new Map(cur.targets.map((t) => [t.id, t]));
     const denies = [];
@@ -469,7 +473,8 @@ export function applyCsv(text, { agents = [], by = '', mode = 'valid', update = 
     if (denies.length) {
       const owner = denies.some((d) => d.code === 'group-acl-owner');
       const groups = [...new Set(denies.flatMap((d) => d.groups || []))].slice(0, 10);
-      return { ok: false, code: owner ? 'group-acl-owner' : 'group-acl', status: 403, groups, lines: denies.slice(0, 50).map((d) => d.line), counts: plan.counts,
+      const via = [...new Map(denies.flatMap((d) => (Array.isArray(d.via) ? d.via : [])).map((v) => [v.id, v])).values()].slice(0, 5);   // 반증 3차: 까닭이 된 별칭 등록
+      return { ok: false, code: owner ? 'group-acl-owner' : 'group-acl', status: 403, groups, via, lines: denies.slice(0, 50).map((d) => d.line), counts: plan.counts,
         reason: `쓰기 제한 그룹(${groups.map((g) => `‘${g}’`).join(', ')})에 닿는 줄이 ${denies.length}개 있어 아무것도 넣지 않았습니다 — ${denies[0].reason}` };
     }
   }

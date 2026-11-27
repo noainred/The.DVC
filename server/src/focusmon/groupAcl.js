@@ -10,11 +10,19 @@
  *    제한 그룹 **안으로** 옮기는 것은 그 그룹을 쓸 수 있을 때만.
  *  · 조회 · 전 대상 설정(수집 설정 · 키 · 알림 규칙 · 엣지 깨우기 · 그룹 만들기)은 서버 조작이 아니라 이 권한 밖이다(문서에 밝힌다).
  *  · **v3.59.0 반증 acl-1 · acl-2(재현) — 다시 설계: 제한은 등록 항목이 아니라 같은 기계(주소 + 담당 노드 — `machineKey`)에 걸린다.**
- *    같은 기계를 가리키는 다른 항목(계정 · 포트만 다른 별칭)도 그 제한 그룹의 제한을 함께 받는다(`groups` — 등록부가 채운다) ·
- *    제한 그룹 항목을 **줄이는** 쓰기(지우기 · 주소나 담당 노드 바꾸기 · 노드 옮기기 · 밖으로 옮기기 — `shrink` · `moveTo`)는 소유자 등급만
+ *    같은 기계를 가리키는 다른 항목(계정 · 포트만 다른 별칭)도 그 제한 그룹의 제한을 함께 받는다 ·
+ *    제한 그룹 항목을 **줄이는** 쓰기(지우기 · 주소나 담당 노드 바꾸기 · 노드 옮기기 · 밖으로 옮기기 — `shrink` · `dest`)는 소유자 등급만
  *    (예전에는 쓰는 계정이 '지우고 그룹 없이 다시 넣기' 로, 목록 밖 계정이 '다른 계정 이름으로 같은 IP 등록' 으로 제한을 피했다).
- *  · **반증 2차 다시 설계**: 같은 서버 판정은 집중 모니터링의 같은 서버 코어 하나(`audit/sameMachine.machineIndex` — 주소(같은 노드) · 인벤토리 같은 VM · 호스트 이름)를
- *    라우트 쪽 `routes/api/focusMonAcl.js aclGate` 가 요청마다 한 번 만들어 쓴다 — 이 파일은 판정만(색인 없음 · 순수).
+ *  · **반증 3차 다시 설계(acl3-1 · 3-2 · 3-4 · 3-5) — 같은 서버(별칭) 판정은 결정적 근거 하나: 등록부의 주소 + 담당 노드(`machineKey`).**
+ *    2차는 집중 모니터링의 같은 서버 코어(`audit/sameMachine.machineIndex` — 같은 VM · 연결 시험 호스트 이름)를 권한에도 썼는데, 추정 근거라
+ *     ① 누구나 넣고 고치는 표시 이름 항목으로 이름 묶음 상한(NAME_BUCKET_MAX)을 넘겨 호스트 이름 별칭을 끌 수 있었고(acl3-1 · 같은 요청의 '후' 모습도 묶음을 채움 — 3-2),
+ *     ② 호스트 이름은 메모리(수집 hello · 연결 시험)에만 있어 포탈 재시작(자동 업그레이드마다) 뒤 판정이 바뀌었고(3-5),
+ *     ③ 짧은 이름 · 법인 모름 · VM 이 법인을 못 가름으로 다른 서버를 같은 서버로 보고 정상 쓰기를 막았다(3-4).
+ *    **권한 판정은 같은 입력(등록부)에 늘 같은 답이어야 한다** — 그래서 등록부에 저장된 값(정규 IPv4 주소 + 담당 노드)만 쓴다.
+ *    추정 근거(같은 VM · 호스트 이름)는 디스크 점검 자동 설치 · 준비(`routes/api/focusMonAcl.js machineFor` — '넓게 잡는 쪽이 안전')에만 남는다.
+ *    ⚠ 타협: 같은 서버를 **다른 IP**(둘째 NIC · 별칭 IP)로 등록한 것은 별칭으로 잡지 않는다(결정적 근거가 없다 — 소유자가 그 등록도 제한 그룹에 넣는다 ·
+ *    소유자가 별칭을 명시하는 기능은 다음 일).
+ *  · 색인(`aliasIndex` — machineKey → 그 기계의 그룹 있는 등록)은 라우트 쪽 문(`routes/api/focusMonAcl.js aclGate`)이 문 하나에 한 번 만든다 — 이 파일은 판정만(순수).
  *  · 등록부를 못 읽으면 그룹을 모른다 — 쓰기 라우트는 그 전에 503 이다. 예외: 수집 빼기 · 끝내기(30회차 B '멈추는 쪽 조작')는 예전처럼 연다(그룹을 볼 수 없다 — 문서에 타협으로).
  */
 export const WRITERS_MAX = 50;
@@ -40,34 +48,62 @@ export const machineKey = (t) => `${String(t?.host || '')}|${String(t?.agent || 
 export const restricted = (acl, group) => !!(group && acl && Object.hasOwn(acl, group) && Array.isArray(acl[group]) && acl[group].length);
 /** 이 계정이 이 그룹의 서버를 바꿀 수 있는가(소유자 등급은 호출부가 먼저 본다). */
 export const canWriteGroup = (acl, group, username) => !restricted(acl, group) || acl[group].includes(String(username || ''));
-/** 별칭으로 쓰는 같은 서버 근거 — 주소는 같은 담당 노드일 때만(법인끼리 사설 IP 가 겹친다) · 인벤토리 같은 VM · 연결 시험 호스트 이름. 표시 이름 근거(name)는 약해서 쓰지 않는다. */
-export const ACL_BASIS = Object.freeze(['addr', 'vm', 'hostname']);
+/** 막은 응답에 싣는 까닭 등록(별칭) 수 상한. */
+export const VIA_MAX = 5;
 
 /**
- * 쓰기 판정 — 막으면 { code, status:403, reason, groups } · 아니면 null. 순수.
+ * 같은 기계 색인 — machineKey → 그 기계의 **그룹 있는** 등록 [{ id, name, group }](그룹 없는 등록은 별칭 그룹을 만들지 않으니 넣지 않는다 · 주소 없는 항목도). O(N). 순수.
+ * 반증 3차 acl3-2: 이 요청이 만들 '후' 모습(후보)은 넣지 않는다 — 지금 등록부(+ 데모)만이 기준이다(같은 요청의 다른 변경이 판정을 바꾸지 못하게).
+ * @param {object[]} targets  등록부 대상 전부(+ 데모 — 범위와 무관)
+ * @returns {Map<string, Array<{id:string, name:string, group:string}>>}
+ */
+export function aliasIndex(targets = []) {
+  const m = new Map();
+  for (const t of Array.isArray(targets) ? targets : []) {
+    if (!t || typeof t.id !== 'string' || !t.id || !t.host || !t.group) continue;
+    const k = machineKey(t); let a = m.get(k); if (!a) { a = []; m.set(k, a); }
+    a.push({ id: t.id, name: s(t.name) || t.id, group: s(t.group) });
+  }
+  return m;
+}
+
+/**
+ * 쓰기 판정 — 막으면 { code, status:403, reason, groups(, via) } · 아니면 null. 순수.
  * v3.59.0 반증 2차(acl2-1 · 2 · 7) 다시 설계 — **변경 목록** 모델: 항목마다 { group(지금 그룹 — 새 항목은 ''), dest(바뀌는 그룹 — 그대로면 undefined),
- *   shrink(지금 기계에서 그 항목이 빠지는가 — 지우기 · 주소/노드 바꾸기), groups(같은 서버로 보이는 다른 항목들의 그룹 — 전 · 후 기계 모두) }.
- *  · 덮는 제한 그룹(group · dest · groups) 가운데 하나라도 못 쓰면 'group-acl'
+ *   shrink(지금 기계에서 그 항목이 빠지는가 — 지우기 · 주소/노드 바꾸기), aliasRefs(같은 기계의 다른 그룹 있는 등록 [{id, name, group}] — 전 · 후 기계 모두),
+ *   groups(별칭 그룹 — aliasRefs 의 그룹 · 옛 호출부 호환) }.
+ *  · 덮는 제한 그룹(group · dest · 별칭 그룹) 가운데 하나라도 못 쓰면 'group-acl' — 반증 3차: 별칭 때문에 막혔으면 그 등록을 via(최대 VIA_MAX)와 사유 한 줄에 싣는다
+ *    (예전 응답은 그룹 이름만 알려 어느 서버 때문인지 몰랐다 — acl3-4). 항목 자기 그룹(group · dest)과 같은 그룹의 별칭은 까닭이 아니라 싣지 않는다.
  *  · 지금 그룹이 제한 그룹이고 그 항목이 빠지면(shrink 또는 다른 그룹으로) 소유자만 'group-acl-owner' — '안으로 옮기며 IP 고치기' 는 빼는 쓰기가 아니다(지금 그룹 기준)
- * @param {{username:string, ownerTier:boolean, acl:object, entries:Array<{group?:string, dest?:string, shrink?:boolean, groups?:string[]}>, removeGroup?:string}} o
+ * @param {{username:string, ownerTier:boolean, acl:object, entries:Array<{group?:string, dest?:string, shrink?:boolean, groups?:string[], aliasRefs?:Array<{id:string,name?:string,group:string}>}>, removeGroup?:string}} o
  */
 export function groupWriteIssue({ username = '', ownerTier = false, acl = {}, entries = [], removeGroup = undefined } = {}) {
   if (ownerTier) return null;
   if (removeGroup !== undefined && restricted(acl, removeGroup)) {
     return { ok: false, code: 'group-acl-owner', status: 403, groups: [removeGroup], reason: `‘${removeGroup}’ 은 쓰기 제한 그룹이라 설정 소유자만 지울 수 있습니다(지우면 그 서버들의 제한이 풀린다).` };
   }
-  const denied = new Set(); const outOf = new Set();
+  const denied = new Set(); const outOf = new Set(); const via = new Map();
   for (const e of Array.isArray(entries) ? entries : []) {
     const g = s(e?.group); const d = e?.dest === undefined ? undefined : s(e.dest);
-    const covered = [...new Set([g, d, ...(Array.isArray(e?.groups) ? e.groups.map((x) => s(x)) : [])])].filter(Boolean);
+    const refs = (Array.isArray(e?.aliasRefs) ? e.aliasRefs : []).filter((r) => r && typeof r === 'object');
+    const covered = [...new Set([g, d, ...(Array.isArray(e?.groups) ? e.groups.map((x) => s(x)) : []), ...refs.map((r) => s(r.group))])].filter(Boolean);
     let ok = true;
     for (const c of covered) if (!canWriteGroup(acl, c, username)) { denied.add(c); ok = false; }
-    if (!ok) continue;
+    if (!ok) {
+      for (const r of refs) {
+        const rg = s(r.group); const id = s(r.id);
+        if (via.size >= VIA_MAX || !id || via.has(id) || !rg || rg === g || rg === d || canWriteGroup(acl, rg, username)) continue;
+        via.set(id, { id, name: s(r.name) || id, group: rg });
+      }
+      continue;
+    }
     if (restricted(acl, g) && (e?.shrink === true || (d !== undefined && d !== g))) outOf.add(g);
   }
   if (denied.size) {
     const list = [...denied].slice(0, 10);
-    return { ok: false, code: 'group-acl', status: 403, groups: list, reason: `쓰기 제한 그룹(${list.map((x) => `‘${x}’`).join(', ')})의 서버(같은 서버로 보이는 다른 등록 포함)는 그 그룹에 지정된 계정만 바꿀 수 있습니다.` };
+    const v = [...via.values()];
+    const why = v.length ? ` — 같은 IP · 담당 노드의 다른 등록 ${v.slice(0, 3).map((x) => `‘${x.name}’`).join(', ')}${v.length > 3 ? ` 외 ${v.length - 3}개` : ''} 때문입니다.` : '';
+    return { ok: false, code: 'group-acl', status: 403, groups: list, via: v, reason: `쓰기 제한 그룹(${list.map((x) => `‘${x}’`).join(', ')})의 서버(같은 IP · 같은 담당 노드의 다른 등록 포함)는 그 그룹에 지정된 계정만 바꿀 수 있습니다${why || '.'}` };
   }
   if (outOf.size) {
     const list = [...outOf].slice(0, 10);
@@ -77,17 +113,24 @@ export function groupWriteIssue({ username = '', ownerTier = false, acl = {}, en
 }
 
 /**
- * 변경(전 → 후) 하나를 판정 항목으로 — 별칭 그룹은 호출부가 준 함수(같은 서버 색인)로. 순수.
+ * 변경(전 → 후) 하나를 판정 항목으로 — 별칭은 같은 기계 색인(`aliasIndex`)에서 전 · 후 기계 모두로 찾고, 자기 자신(전 · 후의 id)은 뺀다. 순수.
  * @param {{before?:object|null, after?:object|null}} c  before 없음 = 새 항목 · after 없음 = 지우기 · 둘이 같은 객체 = 서버 조작(바꾸지 않음)
- * @param {(t:object)=>string[]} aliasGroups
+ * @param {Map<string, Array<{id:string, name:string, group:string}>>|null} index
  */
-export function entryOf(c, aliasGroups = () => []) {
+export function entryOf(c, index = null) {
   const b = c?.before || null; const a = c?.after || null;
-  const groups = new Set();
-  for (const x of [b, a]) if (x) for (const g of aliasGroups(x) || []) groups.add(g);
+  const self = new Set([b?.id, a?.id].filter((x) => typeof x === 'string' && x));
+  const refs = new Map();
+  if (index && typeof index.get === 'function') {
+    for (const x of [b, a]) {
+      if (!x || !x.host) continue;
+      for (const r of index.get(machineKey(x)) || []) if (r && !self.has(r.id) && !refs.has(r.id)) refs.set(r.id, r);
+    }
+  }
+  const aliasRefs = [...refs.values()];
   const bg = b ? (b.group || '') : '';
   const ag = a ? (a.group || '') : '';
-  return { group: bg, dest: a && (!b || ag !== bg) ? ag : undefined, shrink: !!b && (!a || machineKey(a) !== machineKey(b)), groups: [...groups] };
+  return { group: bg, dest: a && (!b || ag !== bg) ? ag : undefined, shrink: !!b && (!a || machineKey(a) !== machineKey(b)), groups: [...new Set(aliasRefs.map((r) => r.group))], aliasRefs };
 }
 
 /** 화면용 그룹 권한 보기 — 각 그룹의 제한 여부 · 이 계정이 쓸 수 있는가 · (보여 줄 때만) 쓰는 계정 이름. 순수. */

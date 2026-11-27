@@ -4,12 +4,16 @@
  *    같은 서버(별칭) · 빼는 쓰기 판정은 이 문이 한다.
  *  · 등록부를 바꾸지 않는 서버 조작(수집 시작 · 더하기 · 빼기 · 끝 · 연장 · 연결 시험 · 다시 연결 · 일괄 시험 · 사건 적기/지우기 · 디스크 점검 실행)은 `aclDenied` 로 먼저 본다.
  *  · 설정 소유자 등급(`settingsOwnerGradeDenial` — 소유자 ∧ 전체 범위)은 늘 통과한다(목록을 고치는 쪽 · 모두 잠기는 사고의 복구 길).
- *  · 반증 2차 다시 설계(acl2-1 · 2 · 4 · 5): 같은 서버는 집중 모니터링의 같은 서버 코어 하나(`audit/sameMachine.machineIndex` — 디스크 점검 자동 설치 · 준비와 같은 색인 ·
- *    `machineFor`)로 · 주소 근거는 같은 노드일 때만 · 색인은 문 하나에 한 번(화면 잠금 목록도 O(대상 + VM)) · 제한 그룹이 없으면 묻지 않는다 · 데모(mock) 대상도 같은 목록.
+ *  · 반증 3차 다시 설계(acl3-1 · 3-2 · 3-3 · 3-4 · 3-5): 같은 서버(별칭)는 **등록부의 주소 + 담당 노드(`groupAcl.machineKey`) 하나**로 본다 — 결정적 근거.
+ *    2차가 쓰던 같은 서버 코어(`machineFor` — 같은 VM · 호스트 이름)는 추정이라 표시 이름 항목 · 같은 요청의 후보로 판정이 바뀌고(3-1 · 3-2) ·
+ *    재시작에 사라지고(3-5) · 다른 서버를 같은 서버로 보는 오탐(3-4)이 났다. machineFor 는 디스크 점검 자동 설치 · 준비(focusMonAudit.js)만 쓴다.
+ *  · 주소 표(`aliasIndex`)는 **문 하나에 한 번**(처음 물을 때 · 제한 그룹이 있을 때만) — 화면 잠금 목록 · CSV 줄마다 묻기 · 점검 실행 대상마다 묻기가 모두 O(대상)
+ *    (반증 3차 acl3-3: 2차는 후보가 있으면 묻을 때마다 VM 전부로 색인을 다시 만들어 CSV 499줄에 이벤트 루프가 3~4초 멈췄다). 데모(mock) 대상도 같은 목록.
+ *    문은 요청 하나 안에서 쓰기 **전에** 묻는 데 쓴다(쓴 뒤 같은 문을 다시 쓰면 주소 표가 쓰기 전 등록부다).
  */
 import * as registry from '../../focusmon/registry.js';
 import * as fstore from '../../focusmon/store.js';
-import { groupWriteIssue, entryOf, ACL_BASIS } from '../../focusmon/groupAcl.js';
+import { groupWriteIssue, entryOf, aliasIndex } from '../../focusmon/groupAcl.js';
 import { machineIndex } from '../../focusmon/audit/sameMachine.js';
 import { corpResolver } from '../../focusmon/audit/corp.js';
 import { allTargets } from '../../focusmon/service.js';
@@ -20,7 +24,8 @@ export const isOwnerTierReq = (req) => !settingsOwnerGradeDenial(req);
 
 /**
  * v3.54.0 ⑤: 같은 서버 색인(요청마다 한 번) — 등록부 전부 · 중앙 스냅샷 VM(그 VM 의 IP 목록) · 그 서버가 알려 준 호스트 이름(수집 hello · 연결 시험 hello).
- *   스냅샷을 못 읽으면 인벤토리 근거 없이(주소 · 호스트 이름만) — 좁아질 뿐 넓어지지 않는다. 디스크 점검 자동 설치 · 준비(focusMonAudit.js)와 그룹 쓰기 권한이 같이 쓴다.
+ *   스냅샷을 못 읽으면 인벤토리 근거 없이(주소 · 호스트 이름만) — 좁아질 뿐 넓어지지 않는다. 디스크 점검 자동 설치 · 준비(focusMonAudit.js)가 쓴다('넓게 잡는 쪽이 안전' —
+ *   같다고 보면 자동 설치를 하지 않을 뿐). 반증 3차(acl3-1 · 3-4 · 3-5)부터 그룹 쓰기 권한은 이 색인을 쓰지 않는다 — 추정 근거라 권한 판정(결정적이어야 한다)에 맞지 않다(aclGate).
  */
 export function machineFor(everyone, cr = corpResolver()) {
   let vms = []; let vcs = [];
@@ -34,49 +39,30 @@ export function machineFor(everyone, cr = corpResolver()) {
   return machineIndex(everyone, { vms, helloOf, vmNodeOf, groupOf });
 }
 
-const TMP = '\u0000acl';   // 후보(아직 등록부에 없는 '후' 모습) 표지 — 등록부 id 글자에는 나오지 않는다
-const baseId = (id) => String(id ?? '').split(TMP)[0];
-const nodeOf = (t) => String(t?.agent || '').toLowerCase();
-/** 색인을 만든 횟수(시험용 — 제한 그룹이 없으면 만들지 않는다 · 문 하나에 한 번: 반증 acl2-5 의 O(대상²) 회귀를 시험이 본다). */
+/** 주소 표를 만든 횟수(시험용 — 제한 그룹이 없으면 만들지 않는다 · 문 하나에 한 번: 반증 acl2-5 의 O(대상²) · acl3-3 의 CSV 줄마다 다시 만들기를 시험이 본다). */
 export const _aclStats = { builds: 0 };
-/** 목록의 같은 서버 색인 → '이 항목과 같은 서버로 보이는 다른 항목들의 그룹'(자기 자신의 전/후 모습 제외 · 주소 근거는 같은 노드만). */
-function aliasOf(list) {
-  _aclStats.builds += 1;
-  const idx = machineFor(list);
-  const byId = new Map(list.map((t) => [t.id, t]));
-  return (t) => {
-    const out = new Set();
-    for (const p of idx.peersOf(t.id)) {
-      if (!ACL_BASIS.includes(p.basis) || baseId(p.id) === baseId(t.id)) continue;
-      const x = byId.get(p.id);
-      if (!x || !x.group) continue;
-      if (p.basis === 'addr' && nodeOf(x) !== nodeOf(t)) continue;   // 법인끼리 사설 IP 가 겹친다 — 주소만으로는 같은 노드일 때만
-      out.add(x.group);
-    }
-    return [...out];
-  };
-}
 
-/** 이 요청의 판정 함수 — q = { changes:[{before, after}] | targets:[대상], removeGroup? } → 막는 사유 | null. */
+/**
+ * 이 요청의 판정 함수 — q = { changes:[{before, after}] | targets:[대상], removeGroup?, rename? } → 막는 사유 | null.
+ *  · rename = { from, to }(그룹 이름 바꾸기 — 등록부가 그 그룹 서버마다 전 → 후를 함께 넘긴다 · 반증 3차 acl3-6): 제한이 이름을 따라가므로(registry.renameGroup 이
+ *    acl[새] = acl[옛]) 후의 새 이름을 옛 이름으로 본다 — 제한 그룹 밖으로 옮기기가 아니다. 그 서버들의 별칭 그룹은 그대로 본다.
+ */
 export function aclGate(req) {
   const username = String(req?.user?.username || '');
   if (isOwnerTierReq(req)) return () => null;
   const acl = registry.groupAcl();
-  if (!Object.keys(acl).length) return () => null;   // 제한 그룹이 없으면 묻지 않는다(반증 acl2-5 — 폴링마다 색인을 만들지 않게)
-  let baseAlias = null;
+  if (!Object.keys(acl).length) return () => null;   // 제한 그룹이 없으면 묻지 않는다(반증 acl2-5 — 폴링마다 주소 표를 만들지 않게)
+  let index = null;
+  const indexOf = () => { if (!index) { _aclStats.builds += 1; index = aliasIndex(allTargets()); } return index; };
   return (q = {}) => {
     const changes = Array.isArray(q.changes) ? q.changes : (Array.isArray(q.targets) ? q.targets : []).filter(Boolean).map((t) => ({ before: t, after: t }));
-    const cands = [];
-    const prepared = changes.map((c, i) => {
-      const b = c?.before || null; const a = c?.after || null;
-      const a2 = a && a !== b ? { ...a, id: `${a.id || 'new'}${TMP}${i}` } : a;   // 바뀐 '후' 모습은 다른 id 로 색인에 넣는다
-      if (a2 && a2 !== b) cands.push(a2);
-      return { before: b, after: a2 };
+    const rn = q.rename && typeof q.rename === 'object' && typeof q.rename.from === 'string' && typeof q.rename.to === 'string' ? q.rename : null;
+    const ix = changes.length ? indexOf() : null;
+    const entries = changes.map((c) => {
+      const b = c?.before || null; let a = c?.after || null;
+      if (rn && a && a.group === rn.to) a = { ...a, group: rn.from };
+      return entryOf({ before: b, after: a }, ix);
     });
-    let alias;
-    if (cands.length) alias = aliasOf([...allTargets(), ...cands]);
-    else { if (!baseAlias) baseAlias = aliasOf(allTargets()); alias = baseAlias; }
-    const entries = prepared.map((c) => entryOf(c, alias));
     return groupWriteIssue({ username, ownerTier: false, acl, entries, removeGroup: q.removeGroup });
   };
 }

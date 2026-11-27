@@ -1,6 +1,6 @@
 // v3.59.0 묶음 C ⑨ 그룹별 쓰기 권한 — 화면 판정 · 문구(focusMonAclText.js). 판정은 서버가 내려 준 groupAcl 값만 읽는다.
 import { describe, it, expect } from 'vitest';
-import { aclInfo, aclBadge, canWriteTarget, blockedNames, blockedText, aclSavedText, sessionWritable, settledText, ACL_NO_WRITE } from './focusMonAclText.js';
+import { aclInfo, aclBadge, canWriteTarget, blockedNames, blockedText, aclSavedText, sessionWritable, settledText, ACL_NO_WRITE, ACL_NOTE } from './focusMonAclText.js';
 
 const G = { DB: { restricted: true, canWrite: false, writers: ['b', 'c'] }, WAS: { restricted: true, canWrite: true, writers: ['a'] } };
 
@@ -40,6 +40,17 @@ describe('focusMonAclText', () => {
     const st = settledText([{ status: 'fulfilled' }, { status: 'rejected', reason: { body: { reason: '쓰기 제한 그룹' } } }], '끝냄', '못 끝낸 것');
     expect(st).toEqual({ tone: 'bad', text: '못 끝낸 것 1건 — 쓰기 제한 그룹' });
     expect(settledText([{ status: 'fulfilled' }], '끝냄', 'x')).toEqual({ tone: 'ok', text: '끝냄' });
+  });
+  it('반증 3차 — 같은 서버 판정을 그대로 말한다(같은 IP · 같은 담당 노드의 다른 등록만 · 둘째 IP 는 따로) · 403 까닭 등록 이름이 보인다', () => {
+    for (const t of [ACL_NO_WRITE, ACL_NOTE]) {
+      expect(t).toContain('같은 IP · 같은 담당 노드의 다른 등록');
+      expect(t).toContain('포트 · 계정만 다른 것');
+      expect(t).not.toMatch(/호스트 이름|같은 VM|같은 서버로 보이는/);   // 권한은 추정 근거(호스트 이름 · VM)를 쓰지 않는다
+    }
+    expect(ACL_NOTE).toContain('다른 IP 로 등록한 것(둘째 NIC 등)은 따로 보므로');
+    // 서버 403 의 사유에 까닭이 된 등록 이름이 들어 있다 — 묶음 요청의 실패 문구가 그대로 보인다
+    const body = { code: 'group-acl', via: [{ id: 'fm-1', name: 'db-31', group: 'DB' }], reason: '쓰기 제한 그룹(‘DB’)의 서버(같은 IP · 같은 담당 노드의 다른 등록 포함)는 그 그룹에 지정된 계정만 바꿀 수 있습니다 — 같은 IP · 담당 노드의 다른 등록 ‘db-31’ 때문입니다.' };
+    expect(settledText([{ status: 'rejected', reason: { body } }], '끝냄', '못 끝낸 것').text).toContain('‘db-31’ 때문');
   });
   it('문구에 백틱이 없다(BoldText 규약)', async () => {
     const M = await import('./focusMonAclText.js');
