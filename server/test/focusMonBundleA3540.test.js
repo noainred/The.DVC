@@ -118,7 +118,7 @@ test('④ 엣지 워커 — root 작업은 맡은 서버 목록과 같은 접속
   assert.equal(Wk.KNOWN_MAX, A.KNOWN_MAX, '엣지 · 중앙 목록 상한이 같다');
   const src = fs.readFileSync(new URL('../src/agent/focusMonWorker.js', import.meta.url), 'utf8');
   // v3.58.0 ⑨: 제거(uninstall)도 root 작업 — 같은 확인을 거친다
-  assert.match(src, /if \(\(j\.mode === 'install' \|\| j\.mode === 'prep' \|\| j\.mode === 'uninstall'\) && !jobTargetKnown\(tgt\)\) \{\n\s+queueAuditResult\(j\.runId,/, '맡지 않은 대상의 root 작업은 돌리지 않고 결과로 알린다');
+  assert.match(src, /if \(\(j\.mode === 'install' \|\| j\.mode === 'prep' \|\| j\.mode === 'uninstall' \|\| j\.mode === 'unprep'\) && !jobTargetKnown\(tgt\)\) \{\n\s+queueAuditResult\(j\.runId,/, '맡지 않은 대상의 root 작업은 돌리지 않고 결과로 알린다');
   assert.match(src, /\{ code: 'not-mine', step: 0 \}/);
   assert.match(src, /username: typeof t\.username === 'string' \? t\.username : null/, '목록의 계정 칸(옛 중앙은 null)');
   // credReport 는 엣지가 아는 서버 색인을 한 번 만들어 넘긴다

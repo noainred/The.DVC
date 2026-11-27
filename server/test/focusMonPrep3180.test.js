@@ -505,7 +505,8 @@ test('⑥ 라우트 — 문(어느 문이 막았는지) · 503 · 데모 · 감�
 test('⑦ 엣지 워커(caps · 준비 계정 보고 · 준비 줄) · SSH 공용 접속 기능 · 웹 글 1:1', async () => {
   const Wk = await import('../src/agent/focusMonWorker.js');
   const src = fs.readFileSync(new URL('../src/agent/focusMonWorker.js', import.meta.url), 'utf8');
-  assert.deepEqual([...Wk.EDGE_AUDIT_CAPS], ['install', 'prep', 'uninstall']); // v3.58.0 ⑨ 제거 assert.match(src, /caps: \[\.\.\.EDGE_AUDIT_CAPS\]/);
+  assert.deepEqual([...Wk.EDGE_AUDIT_CAPS], ['install', 'prep', 'uninstall', 'unprep']); // v3.58.0 ⑨ 제거 · 되돌리기
+  assert.match(src, /caps: \[\.\.\.EDGE_AUDIT_CAPS\]/);
   assert.match(src, /exec: prepExec\(\{ edge: true, edgeVcs, edgeLocal \}\)/, '엣지 준비는 엣지 스냅샷 법인으로(v3.54.0 엣지가 아는 서버)');
   assert.match(src, /: j\.mode === 'prep'\n\s+\? prepRunner\.submit\(/, '준비 작업은 준비 줄로(점검 실행 줄이 아니다)');
   assert.match(src, /from: ex\.from === true, age: ex\.age === 'default' \? 'default' : 'never', audit: ex\.audit === true/, '중앙이 보낸 준비 값은 참거짓 · 정해 둔 값만');

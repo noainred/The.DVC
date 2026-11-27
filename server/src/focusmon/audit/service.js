@@ -820,7 +820,8 @@ export function cleanEdgeResult(x) {
     code: UNPREP_CODES.includes(qq.code) && qq.code !== 'lost' ? qq.code : 'unreachable', fail: UNPREP_FAILS.includes(qq.fail) ? qq.fail : (qq.fail == null ? null : 'other'),
     step: ii(qq.step, 0, 4) ?? 0, rc: ii(qq.rc, 0, 255), acct: nm(qq.acct), key: nm(qq.key), src: ['server', 'corp'].includes(qq.src) ? qq.src : null,
     cred: CRED_STATES.includes(qq.cred) ? qq.cred : null, priv: ['root', 'sudo', 'tty', 'no'].includes(qq.priv) ? qq.priv : null,
-    noacct: qq.noacct === true, removed: ii(qq.removed, 0, 9999),   // 범위 밖은 모름(null — 0 이 아니다) absent: qq.absent === true, keys: ii(qq.keys, 0, 99999), deleted: qq.deleted === true, keep: UNPREP_KEEPS.includes(qq.keep) ? qq.keep : null,
+    // removed · keys 범위 밖은 모름(null — 0 이 아니다)
+    noacct: qq.noacct === true, removed: ii(qq.removed, 0, 9999), absent: qq.absent === true, keys: ii(qq.keys, 0, 99999), deleted: qq.deleted === true, keep: UNPREP_KEEPS.includes(qq.keep) ? qq.keep : null,
   } : null;
   const uninstall = uu ? {
     code: UNINSTALL_CODES.includes(uu.code) && uu.code !== 'lost' ? uu.code : 'unreachable', fail: ['args', 'not-root'].includes(uu.fail) ? uu.fail : (uu.fail == null ? null : 'other'),
