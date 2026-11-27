@@ -26,13 +26,13 @@ const I = await import('../src/focusmon/audit/install.js');
 const BLOB = `AAAAC3NzaC1lZDI1NTE5AAAAI${'k'.repeat(43)}`;
 const OTHER = `AAAAC3NzaC1lZDI1NTE5AAAAI${'z'.repeat(43)}`;
 
-function sandbox({ gecos = PR.ACCT_MARK, keys = null, procs = false, sudoers = '', extraHome = [], acct = 'dvcmon' } = {}) {
+function sandbox({ gecos = PR.ACCT_MARK, keys = null, procs = false, sudoers = '', extraHome = [], acct = 'dvcmon', uid = 1500 } = {}) {
   const root = fs.mkdtempSync(path.join(DIR, 'sb-'));
   const bin = path.join(root, 'bin'); const homes = path.join(root, 'home'); fs.mkdirSync(bin); fs.mkdirSync(homes);
   const home = path.join(homes, acct); fs.mkdirSync(path.join(home, '.ssh'), { recursive: true });
   if (keys != null) fs.writeFileSync(path.join(home, '.ssh', 'authorized_keys'), keys);
   for (const f of extraHome) fs.writeFileSync(path.join(home, f), 'x');
-  const pw = path.join(root, 'passwd'); fs.writeFileSync(pw, `${acct}:x:1500:1500:${gecos}:${home}:/bin/bash\n`);
+  const pw = path.join(root, 'passwd'); fs.writeFileSync(pw, `${acct}:x:${uid}:1500:${gecos}:${home}:/bin/bash\n`);
   const log = path.join(root, 'log'); fs.writeFileSync(log, '');
   const w = (n, body) => { fs.writeFileSync(path.join(bin, n), `#!/bin/sh\n${body}\n`); fs.chmodSync(path.join(bin, n), 0o755); };
   w('getent', `grep "^$2:" '${pw}' || exit 2`);
@@ -91,6 +91,8 @@ test('① 되돌리기 파일을 실제로 — 이 노드 키 줄만 뺀다 · �
   // 인자 · root
   assert.equal(runUnprep(sandbox(), 'x', { args: ['a;b'] }).p.fail, 'args');
   assert.equal(runUnprep(sandbox(), 'root').p.fail, 'acct-root');
+  // 이름이 root 가 아닌 uid 0 계정(toor 꼴) — 이름 검사만으로는 못 막는다(변이 검증이 찾은 빈 시험)
+  { const t0 = runUnprep(sandbox({ acct: 'toor', uid: 0, keys: `restrict ssh-ed25519 ${BLOB} x\n` }), 'toor', { removeAccount: true }); assert.equal(t0.p.fail, 'acct-root', t0.out); assert.doesNotMatch(t0.log, /userdel|runuser/); }
   for (const sh of ['dash', 'bash']) { const f = path.join(DIR, `u-${sh}.sh`); fs.writeFileSync(f, UP.unprepScript({ blob: BLOB }, { removeAccount: true })); if (spawnSync('sh', ['-c', `command -v ${sh}`]).status === 0) assert.equal(spawnSync(sh, ['-n', f]).status, 0, sh); }
   assert.ok(UP.unprepScript({ blob: BLOB }).includes(B.selfTimeoutLines(UP.UNPREP_REMOTE_LIMIT_S, 'unprep')));
   assert.throws(() => UP.unprepScript({ blob: "x' ; rm -rf /" }), /규칙/);

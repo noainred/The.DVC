@@ -185,6 +185,18 @@ test('③ 라우터 — 권한 바꾸기 · 목록 밖 계정 403 · 쓰는 계�
   assert.equal((await call('PUT', `/api/tools/focus-mon/targets/${d2.id}`, { who: 'a', body: { name: 'db-02a' } })).status, 200, '제한이 풀리면 예전처럼');
 });
 
+test('③ 라우터 — 직접 적은 사건 지우기도 그 사건이 적힌 서버를 쓸 수 있어야 한다', async () => {
+  reset();
+  registry.createGroup('DB');
+  const d1 = add('db-21', '10.83.0.1', 'DB');
+  registry.setGroupWriters('DB', ['b']);
+  const ev = await call('POST', '/api/tools/focus-mon/events', { who: 'b', body: { target: d1.id, scope: 'server', text: '배포 v1' } });
+  assert.equal(ev.status, 200, ev.text);
+  const del = await call('DELETE', `/api/tools/focus-mon/events/${ev.body.id}`, { who: 'a' });
+  assert.equal(del.status, 403, del.text); assert.equal(del.body.code, 'group-acl');
+  assert.equal((await call('DELETE', `/api/tools/focus-mon/events/${ev.body.id}`, { who: 'b' })).status, 200);
+});
+
 test('③ 라우터 — 수집 끝 · 연장은 그 수집의 서버 모두를 쓸 수 있어야 한다 · 등록부 손상 중의 멈추는 쪽 조작은 예전처럼', async () => {
   reset();
   registry.createGroup('DB');
@@ -197,6 +209,11 @@ test('③ 라우터 — 수집 끝 · 연장은 그 수집의 서버 모두를 �
   assert.equal((await call('DELETE', `/api/tools/focus-mon/sessions/${sid}/targets/${d1.id}`, { who: 'a' })).status, 403);
   assert.equal((await call('DELETE', `/api/tools/focus-mon/sessions/${sid}`, { who: 'a' })).status, 403);
   assert.ok(store.getSession(sid), '수집은 그대로');
+  // 진행 중인 수집에 서버 더하기 — 제한 그룹 서버가 하나라도 있으면 막는다
+  { const n2 = add('n-12', '10.82.0.3', ''); const d3 = add('db-13', '10.82.0.4', 'DB');
+    const r2 = await call('POST', `/api/tools/focus-mon/sessions/${sid}/targets`, { who: 'a', body: { targets: [n2.id, d3.id] } });
+    assert.equal(r2.status, 403, r2.text); assert.equal(r2.body.code, 'group-acl');
+    assert.equal(store.getSession(sid).targets.includes(n2.id), false, '하나라도 막히면 아무것도 더하지 않는다'); }
   const rm = await call('DELETE', `/api/tools/focus-mon/sessions/${sid}/targets/${n1.id}`, { who: 'a' });
   assert.equal(rm.status, 200, '제한 없는 서버는 빼기 가능');
   // 등록부를 못 읽는 동안은 그룹을 모른다 — 멈추는 쪽 조작(30회차 B)은 예전처럼 연다(문서의 타협) · 다른 쓰기는 503

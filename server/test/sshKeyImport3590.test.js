@@ -79,6 +79,8 @@ test('① CLI — 받는 곳에 0600 으로 놓고 포탈의 받는 곳 판독�
   assert.equal(unk.status, 3); assert.match(unk.stderr, /등록된 vCenter id 가 아닙니다/);
   const notKey = cli(cfg2, ['import', '--stdin', '--corp', 'vc-pl-01'], { input: 'root:$6$abc:19000:0:99999:7:::\n' });
   assert.equal(notKey.status, 4);
+  const big = cli(cfg2, ['import', '--stdin', '--corp', 'vc-pl-01'], { input: `-----BEGIN OPENSSH PRIVATE KEY-----\n${'A'.repeat(70 * 1024)}\n` });
+  assert.equal(big.status, 4, '표준 입력도 상한(64KB) — 넘으면 읽기를 멈춘다'); assert.match(big.stderr, /너무 깁니다/);
   assert.equal(fs.existsSync(path.join(cfg2, 'ssh-keys-inbox')), false, '키 판정이 쓰기(폴더 만들기)보다 먼저');
   // --stdin(런처가 넘기는 꼴)도 같은 결과
   const viaStdin = cli(cfg2, ['import', '--stdin', '--corp', 'vc-pl-01', '--name', 's1'], { input: fs.readFileSync(key, 'utf8') });
@@ -204,6 +206,26 @@ test('② 런처 — 바꿔치기할 수 있는 길 · root 소유가 아님 · 
   const k2 = path.join(G.KD, 'id'); keygen(k2);
   const g = G.run(['import', k2, '--corp', 'vc-pl-01']);
   assert.notEqual(g.status, 0); assert.match(g.stderr, /확인 도구/); assert.deepEqual(G.inbox(), []);
+});
+
+test('② 설치 — 확인 사본이 있을 때만 vmware-portal-keys 를 만든다(vp_install_root_tools 를 실제로)', { skip: ROOT_ONLY }, () => {
+  const mk = (anchor) => {
+    const d = freshDir('inst');
+    const sdir = path.join(d, 'pkg'); fs.mkdirSync(path.join(sdir, 'runtime/node/bin'), { recursive: true });
+    fs.writeFileSync(path.join(sdir, 'runtime/node/bin/node'), `#!/bin/sh\nexec '${process.execPath}' "$@"\n`); fs.chmodSync(path.join(sdir, 'runtime/node/bin/node'), 0o755);
+    fs.mkdirSync(path.join(sdir, 'app/server/src/upgrade'), { recursive: true });
+    if (anchor) fs.writeFileSync(path.join(sdir, 'app/server/src/upgrade/verifyCli.js'), '');
+    fs.writeFileSync(path.join(sdir, 'app/server/package.json'), '{}');
+    const prefix = path.join(d, 'opt/vp'); fs.mkdirSync(prefix, { recursive: true });
+    const env = { ...process.env, VP_ROOT_TOOLS_BASE: path.join(d, 'tb') };
+    const r = bash('vp_install_root_tools "$@"', [prefix, sdir, 'nobody', 'vp-keys-svc', path.join(d, 'cfg')], env);
+    const tools = path.join(d, 'tb', prefix);
+    return { rc: r.status, err: r.stderr, has: (n) => fs.existsSync(path.join(tools, n)), owner: (n) => fs.statSync(path.join(tools, n)).uid };
+  };
+  const a = mk(true);
+  assert.equal(a.rc, 0, a.err); assert.ok(a.has('vmware-portal-keys')); assert.equal(a.owner('vmware-portal-keys'), 0, 'root 소유 사본');
+  const b = mk(false);
+  assert.equal(b.has('vmware-portal-keys'), false, '확인 사본(root 소유 node)이 없으면 키 파일을 열 길이 없어 걸지 않는다'); assert.ok(b.has('vmware-portal-users'));
 });
 
 test('② 런처 — 생성물: keys 런처만 이 분기를 갖고 · 함수는 라이브러리 정의 그대로(declare -f)', () => {
