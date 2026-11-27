@@ -30,7 +30,7 @@ export const UNPREP_FILE_RE = /^\.dvc-fm-unprep\.[0-9a-f]{16}\.sh$/;
 /** 되돌리기 파일이 멈춘 까닭. */
 export const UNPREP_FAILS = Object.freeze(['args', 'not-root', 'acct-root', 'no-runuser', 'acct-home', 'key-symlink', 'key-write', 'acct-lookup']);
 /** 계정을 두는 까닭(지우기를 골랐을 때 · 웹 `UNPREP_KEEP_TEXT`). */
-export const UNPREP_KEEPS = Object.freeze(['unmarked', 'other-keys', 'busy', 'audit-sudoers', 'home-files', 'userdel', 'ssh-files', 'password', 'crontab']);
+export const UNPREP_KEEPS = Object.freeze(['unmarked', 'other-keys', 'busy', 'audit-sudoers', 'home-files', 'userdel', 'ssh-files', 'password', 'crontab', 'other-auth', 'sshd-unknown', 'home-unreadable']);
 /** 결과 까닭(웹 `UNPREP_CODE_TEXT` 와 1:1). */
 export const UNPREP_CODES = Object.freeze(['ok', 'partial', 'cred', 'bad-acct', 'acct-root', 'acct-prep', 'no-key', 'key-stopped', 'auth', 'hostkey', 'unreachable', 'timeout',
   'sudo-password', 'sudo-tty', 'upload', 'script', 'script-other', 'not-mine', 'lost', 'busy', 'queue-full']);
@@ -62,7 +62,8 @@ BLOB='${key.blob}'
 DEL=${removeAccount ? 1 : 0}
 trap 'exit 143' TERM INT HUP
 E=$(getent passwd "$A"); R=$?
-# getent 2 = 그런 계정 없음(할 일 없음) · 그 밖의 실패(이름 서비스 장애 등)는 모름 — 없다고 단정하지 않는다(반증 unprep-5)
+# getent 2 = 그 이름을 찾지 못함 — 계정이 없거나 이름 서비스가 내려가 다음 소스(files)에서도 못 찾은 경우가 같은 값이다(반증 2차 unprep2-1 — 가를 수 없다).
+#   그래서 이때는 아무것도 하지 않고 '찾지 못함' 으로만 알린다(화면은 성공이라 하지 않는다). 그 밖의 종료값(없는 명령 · 데이터베이스 모름)은 멈춤(acct-lookup).
 if [ "$R" = 2 ]; then echo '##DQ noacct'; echo '##DQ ok'; exit 0; fi
 [ "$R" = 0 ] && [ -n "$E" ] || ${fail('acct-lookup', 68)}
 U=$(printf '%s' "$E" | cut -d: -f3); G=$(printf '%s' "$E" | cut -d: -f5); D=$(printf '%s' "$E" | cut -d: -f6)
@@ -79,8 +80,11 @@ if [ -d "$D" ]; then
   # 반증 unprep-1 · unprep-2(재현): grep 의 실패(디스크 가득 · 쿼터 — 쓰다 만 파일)와 이진 판정(NUL · 비 UTF-8)으로 빈 파일 · 잘린 파일을 바꿔 넣었다 —
   #   grep 종료값(2 = 오류)과 줄 수(원래 − 뺀 줄 = 새 파일)를 맞춘 뒤에만 바꿔 넣는다 · 아니면 원본 그대로 key-write.
   W='cd "$1" || exit 81; F=.ssh/authorized_keys; if [ -L .ssh ] || [ -L "$F" ]; then exit 82; fi; [ -f "$F" ] || { echo "##DQ keys 0"; echo "##DQ absent"; exit 0; }; n=$(grep -acF -- "$2" "$F"); [ "$?" -le 1 ] || exit 84; if [ "\${n:-0}" -gt 0 ]; then a=$(grep -ac "" "$F") || exit 84; T=.ssh/.dvc-unprep.$$; umask 077; rm -f "$T"; grep -avF -- "$2" "$F" > "$T"; g=$?; if [ -L "$T" ]; then exit 82; fi; b=$(grep -ac "" "$T"); if [ "$g" -gt 1 ] || [ "\${b:-x}" != "$((a - n))" ]; then rm -f "$T"; exit 84; fi; chmod 600 "$T" && mv -f "$T" "$F" || { rm -f "$T"; exit 84; }; echo "##DQ removed $n"; else echo "##DQ absent"; fi; echo "##DQ keys $(grep -acvE "^[[:space:]]*(#|$)" "$F")"'
-  "$RU" -u "$A" -- /bin/sh -c "$W" dvcunprep "$D" "$BLOB"
+  # 반증 2차 unprep2-4: 안쪽(그 계정 권한)이 센 남은 키 수를 바깥(root) 판정에도 쓴다 — root 가 홈을 못 읽는 경우(NFS root_squash 등)에도 '남은 키 없음' 으로 열리지 않게
+  O=$("$RU" -u "$A" -- /bin/sh -c "$W" dvcunprep "$D" "$BLOB")
   R=$?
+  printf '%s\\n' "$O"
+  KN=$(printf '%s\\n' "$O" | sed -n 's/^##DQ keys \\([0-9][0-9]*\\)$/\\1/p' | tail -n 1)
   case "$R" in 0) ;; 81) ${fail('acct-home', 66)} ;; 82) ${fail('key-symlink', 73)} ;; *) ${fail('key-write', 74)} ;; esac
 else
   echo '##DQ keys 0'; echo '##DQ absent'
@@ -89,29 +93,64 @@ if [ "$DEL" = 1 ]; then
   echo '##DQ step acct'
   K=0
   if [ "$G" != '${ACCT_MARK}' ]; then echo '##DQ keep unmarked'; K=1; fi
+  if [ "$K" = 0 ] && [ "\${KN:-0}" -gt 0 ]; then echo '##DQ keep other-keys'; K=1; fi
   if [ "$K" = 0 ] && [ -f "$D/.ssh/authorized_keys" ] && [ -n "$(grep -avE '^[[:space:]]*(#|$)' "$D/.ssh/authorized_keys" 2>/dev/null | head -n 1)" ]; then echo '##DQ keep other-keys'; K=1; fi
+  # 반증 2차 unprep2-3(재현): 그 계정의 키가 홈 밖(중앙 AuthorizedKeysFile · AuthorizedKeysCommand · 인증서 CA)에 있을 수 있다 — sshd 가 그 계정에 쓰는 설정을 읽어 본다.
+  #   다른 명령 · CA 가 있거나 · 홈 밖 키 파일에 줄이 있거나 · 설정을 읽지 못하면 둔다(접속 준비는 목록에 .ssh/authorized_keys 가 '있기만' 하면 넣었다)
+  if [ "$K" = 0 ]; then
+    SD=$(command -v sshd 2>/dev/null || echo /usr/sbin/sshd)
+    CF=$("$SD" -T -C "user=$A,host=localhost,addr=127.0.0.1" 2>/dev/null) || CF=''
+    if [ -z "$CF" ]; then echo '##DQ keep sshd-unknown'; K=1; fi
+  fi
+  if [ "$K" = 0 ]; then
+    OA=$(printf '%s\\n' "$CF" | awk '($1 == "authorizedkeyscommand" || $1 == "authorizedprincipalscommand" || $1 == "trustedusercakeys") && $2 != "none" { print $1; exit }')
+    if [ -n "$OA" ]; then echo '##DQ keep other-auth'; K=1; fi
+  fi
+  if [ "$K" = 0 ]; then
+    set -f
+    for p in $(printf '%s\\n' "$CF" | awk '$1 == "authorizedkeysfile" { $1 = ""; print; exit }'); do
+      [ "$p" = none ] && continue
+      q=$(printf '%s' "$p" | sed -e 's/%%/\\x01/g' -e "s|%u|$A|g" -e "s|%h|$D|g" | tr '\\001' '%')
+      case "$q" in /*) ;; *) q="$D/$q" ;; esac
+      [ "$q" = "$D/.ssh/authorized_keys" ] && continue
+      if [ -L "$q" ] || { [ -e "$q" ] && [ ! -r "$q" ]; }; then echo '##DQ keep other-keys'; K=1; break; fi
+      if [ -f "$q" ] && [ -n "$(grep -avE '^[[:space:]]*(#|$)' "$q" 2>/dev/null | head -n 1)" ]; then echo '##DQ keep other-keys'; K=1; break; fi
+    done
+    set +f
+  fi
   # 반증 unprep-3(재현): 비밀번호를 건 계정 · 예약 작업이 있는 계정은 사람이 쓰는 계정이다 — 접속 준비는 비밀번호 없이(!! · !) 만든다
   if [ "$K" = 0 ]; then SP=$(getent shadow "$A" 2>/dev/null | cut -d: -f2); case "$SP" in '!!'|'!'|'*'|'!*') ;; *) echo '##DQ keep password'; K=1 ;; esac; fi
   if [ "$K" = 0 ] && { [ -e "/var/spool/cron/$A" ] || [ -e "/var/spool/cron/crontabs/$A" ]; }; then echo '##DQ keep crontab'; K=1; fi
+  # 반증 2차 unprep2-6: 시스템 crontab 의 사용자 칸 · at 대기열도 예약 작업이다
+  if [ "$K" = 0 ]; then
+    for cf in /etc/crontab /etc/cron.d/*; do
+      [ -f "$cf" ] || continue   # 빈 cron.d 의 글롭 글자 · 없는 파일(awk 마다 다르게 멈춘다 — 파일마다 따로)
+      if awk -v a="$A" '!/^[[:space:]]*#/ && NF >= 7 && $6 == a { f = 1 } END { exit !f }' "$cf" 2>/dev/null; then echo '##DQ keep crontab'; K=1; break; fi
+    done
+  fi
+  if [ "$K" = 0 ] && command -v atq >/dev/null 2>&1 && atq 2>/dev/null | awk -v a="$A" '$NF == a { f = 1 } END { exit !f }'; then echo '##DQ keep crontab'; K=1; fi
   if [ "$K" = 0 ] && command -v pgrep >/dev/null 2>&1 && pgrep -u "$A" >/dev/null 2>&1; then echo '##DQ keep busy'; K=1; fi
   if [ "$K" = 0 ] && [ -f ${SUDOERS_PATH} ] && grep -qE "^$A[[:space:]]" ${SUDOERS_PATH} 2>/dev/null; then echo '##DQ keep audit-sudoers'; K=1; fi
   if [ "$K" = 0 ] && [ -d "$D" ] && [ ! -L "$D" ]; then
-    # 홈에 skel 에서 온 것 · .ssh 말고 다른 것이 있으면 두는 쪽(그 계정을 누가 썼다) — 이름은 글자 그대로 견준다(set -f · 공백 이름은 다른 것으로 본다).
-    #   반증 unprep-3(재현): 기록 파일(.bash_history · .viminfo · .lesshst)은 대화형으로 쓴 흔적이라 이제 두는 쪽 · .ssh 안에는 authorized_keys 하나만(개인키 · authorized_keys2 · config 가 있으면 둔다)
-    set -f
-    SK=$(ls -A /etc/skel 2>/dev/null | tr '\\n' ' ')
-    for f in $(ls -A "$D" 2>/dev/null); do
-      case " $SK .ssh " in *" $f "*) ;; *) echo '##DQ keep home-files'; K=1; break ;; esac
-    done
-    if [ "$K" = 0 ] && [ -d "$D/.ssh" ]; then
-      for f in $(ls -A "$D/.ssh" 2>/dev/null); do
-        case "$f" in authorized_keys) ;; *) echo '##DQ keep ssh-files'; K=1; break ;; esac
-      done
+    # 홈에 skel 에서 온 것 · .ssh 말고 다른 것이 있으면 두는 쪽(그 계정을 누가 썼다).
+    #   반증 unprep-3(재현): 기록 파일(.bash_history · .viminfo · .lesshst)은 대화형으로 쓴 흔적이라 두는 쪽 · .ssh 안에는 authorized_keys 하나만.
+    #   반증 2차 unprep2-5 · 2-4: 이름은 한 줄에 하나(ls -b — 줄바꿈 · 제어 글자는 escape) · 글자 그대로 줄 대조(단어 나누기 없음) · 목록을 읽지 못하면 둔다(home-unreadable)
+    AL=$(mktemp 2>/dev/null) || AL=''
+    if [ -z "$AL" ]; then echo '##DQ keep home-unreadable'; K=1; fi
+    if [ "$K" = 0 ]; then
+      { ls -A -b /etc/skel 2>/dev/null; echo .ssh; } > "$AL"
+      if ! HL=$(ls -A -b "$D" 2>/dev/null); then echo '##DQ keep home-unreadable'; K=1
+      elif [ -n "$(printf '%s\\n' "$HL" | grep -vxF -f "$AL" | grep -v '^$' | head -n 1)" ]; then echo '##DQ keep home-files'; K=1; fi
+      if [ "$K" = 0 ] && [ -d "$D/.ssh" ]; then
+        if ! HL=$(ls -A -b "$D/.ssh" 2>/dev/null); then echo '##DQ keep home-unreadable'; K=1
+        elif [ -n "$(printf '%s\\n' "$HL" | grep -vxF authorized_keys | grep -v '^$' | head -n 1)" ]; then echo '##DQ keep ssh-files'; K=1; fi
+      fi
+      rm -f "$AL"
     fi
-    set +f
   fi
   if [ "$K" = 0 ]; then
-    if userdel -r "$A" >/dev/null 2>&1; then echo '##DQ deleted'; elif getent passwd "$A" >/dev/null 2>&1; then echo '##DQ keep userdel'; else echo '##DQ deleted'; fi
+    # 반증 2차 unprep2-4: userdel 이 실패했어도 계정 줄은 지워졌을 수 있다(홈 지우기만 실패) — 그때는 지움 + 홈이 남았을 수 있음
+    if userdel -r "$A" >/dev/null 2>&1; then echo '##DQ deleted'; elif getent passwd "$A" >/dev/null 2>&1; then echo '##DQ keep userdel'; else echo '##DQ deleted'; echo '##DQ homeleft'; fi
   fi
 fi
 echo '##DQ ok'
@@ -129,7 +168,7 @@ export function unprepCleanupCommand(file) {
 
 /** 되돌리기 파일 출력 → 표지만(순수 — 시험 고정). */
 export function parseUnprepOut(text) {
-  const out = { steps: [], fail: null, ok: false, rc: null, noacct: false, removed: 0, absent: false, keys: null, deleted: false, keep: null };
+  const out = { steps: [], fail: null, ok: false, rc: null, noacct: false, removed: 0, absent: false, keys: null, deleted: false, keep: null, homeLeft: false };
   for (const raw of String(text || '').split('\n').slice(0, 200)) {
     const l = raw.trim();
     if (!l.startsWith('##DQ ')) continue;
@@ -143,6 +182,7 @@ export function parseUnprepOut(text) {
     else if (k === 'absent' && v === undefined) out.absent = true;
     else if (k === 'keys' && /^\d{1,5}$/.test(v || '')) out.keys = Number(v);
     else if (k === 'deleted' && v === undefined) out.deleted = true;
+    else if (k === 'homeleft' && v === undefined) out.homeLeft = true;
     else if (k === 'keep' && out.keep == null) out.keep = UNPREP_KEEPS.includes(v) ? v : 'userdel';
   }
   return out;
@@ -215,7 +255,7 @@ export async function unprepOnce(t, { keys, connect = withSsh, expect = {}, cred
   } finally { clearTimeout(timer); }
   if (priv === 'no' || priv === 'tty') return res(priv === 'tty' ? 'sudo-tty' : 'sudo-password', { step: 2, priv, ...who });
   if (parsed?.upload) return res('upload', { step: 3, priv, ...who });
-  const marks = { noacct: !!parsed?.noacct, removed: parsed?.removed || 0, absent: !!parsed?.absent, keys: parsed?.keys ?? null, deleted: !!parsed?.deleted, keep: parsed?.keep || null };
+  const marks = { noacct: !!parsed?.noacct, removed: parsed?.removed || 0, absent: !!parsed?.absent, keys: parsed?.keys ?? null, deleted: !!parsed?.deleted, homeLeft: !!parsed?.homeLeft, keep: parsed?.keep || null };
   const st = parsed?.steps?.includes('acct') ? 4 : parsed?.steps?.includes('key') ? 3 : 3;
   if (!parsed?.ok && !parsed?.fail && (parsed?.rc === 124 || parsed?.rc === 137)) return res('timeout', { step: st, rc: parsed.rc, priv, ...who, ...marks });
   if (!parsed?.ok) return res(parsed?.fail ? 'script' : 'script-other', { step: st, fail: parsed?.fail || null, rc: parsed?.rc ?? null, priv, ...who, ...marks });

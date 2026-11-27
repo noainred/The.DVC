@@ -132,9 +132,10 @@ export function sharedWhy(list) {
  * @returns {{settled:boolean, can:boolean, why:string|null, audit:{can:boolean, why:string|null}}}
  */
 export function prepRowState(r, pick = null) {
-  // 묶음 C 반증 unprep-6: 되돌리기(키를 거둠 · 계정을 지움)가 로그인 근거보다 뒤면 그 근거는 낡았다 — '할 일 없음' 으로 잠그지 않는다(다시 준비할 수 있게)
+  // 묶음 C 반증 unprep-6 · 2차 unprep2-2: 되돌리기(키를 거둠 · 계정을 지움)가 성공했으면 **그 뒤 새 준비가 있기 전까지** 다시 준비할 수 있다 —
+  //   로그인 근거 시각과 견주면 엣지 상태 시각이 동기화마다 앞으로 옮겨져(10분 넘으면 지금 − 10분) 되돌린 뒤 다시 잠겼다.
   const u = r?.lastUnprep;
-  const undone = !!(u && (u.code === 'ok' || u.code === 'partial') && (u.removed > 0 || u.deleted) && Number(u.at) >= (Number(r?.login?.at) || 0));
+  const undone = !!(u && (u.code === 'ok' || u.code === 'partial') && (u.removed > 0 || u.deleted) && !(r?.lastPrep && Number(r.lastPrep.at) > Number(u.at)));
   const settled = loginOk(r?.login) && !undone;
   const c = r?.cred || { state: 'error' };
   let why = null;
@@ -198,11 +199,12 @@ export const UNPREP_CODE_TEXT = Object.freeze({
 export const UNPREP_KEEP_TEXT = Object.freeze({
   unmarked: '포탈이 만든 표지가 없는 계정(사람이 만들었거나 v3.59.0 전에 만듦)', 'other-keys': '다른 키가 남아 있음', busy: '그 계정의 프로세스가 돌고 있음',
   'audit-sudoers': '디스크 점검 sudoers 에 그 계정이 있음 — 디스크 점검을 먼저 제거하세요', 'home-files': '홈에 다른 파일이 있음(대화형 기록 파일 포함)', userdel: '계정을 지우지 못함',
-  'ssh-files': '.ssh 에 다른 파일이 있음(개인키 · authorized_keys2 · config 등)', password: '비밀번호가 걸린 계정(사람이 쓰는 계정)', crontab: '예약 작업(crontab)이 있는 계정',
+  'ssh-files': '.ssh 에 다른 파일이 있음(개인키 · authorized_keys2 · config 등)', password: '비밀번호가 걸린 계정(사람이 쓰는 계정)', crontab: '예약 작업(crontab · /etc/cron.d · at)이 있는 계정',
+  'other-auth': '홈 밖의 키 · 인증서 경로(AuthorizedKeysCommand · 인증서 CA)를 sshd 가 쓰는 계정', 'sshd-unknown': 'sshd 설정을 읽지 못해 다른 키가 있는지 모름', 'home-unreadable': '홈을 읽지 못해 남은 것이 있는지 모름(NFS 등)',
 });
 /** 되돌리기 파일이 멈춘 까닭(서버 UNPREP_FAILS 와 1:1 · 시험 대조). */
 export const UNPREP_FAIL_TEXT = Object.freeze({
-  args: '계정 이름이 규칙에 맞지 않음', 'not-root': 'root 로 돌지 않음', 'acct-root': 'uid 0 계정', 'no-runuser': 'runuser 가 없음', 'acct-home': '홈이 심링크이거나 폴더가 아님',
+  args: '계정 이름이 규칙에 맞지 않음', 'not-root': 'root 로 돌지 않음', 'acct-root': 'uid 0 계정', 'no-runuser': 'runuser 가 없음', 'acct-home': '홈 디렉터리가 없거나 이상함(심링크 · 폴더 아님 · 규칙 밖 글자 · 들어갈 수 없음)',
   'key-symlink': '.ssh 또는 authorized_keys 가 심링크', 'key-write': 'authorized_keys 를 안전하게 바꾸지 못함(원본 그대로)', 'acct-lookup': '계정 정보를 읽지 못함(이름 서비스) — 없다고 단정하지 않음',
 });
 export function unprepResultText(u) {
@@ -210,7 +212,9 @@ export function unprepResultText(u) {
   const parts = [u.fail ? `멈춤 — ${UNPREP_FAIL_TEXT[u.fail] || '알 수 없는 까닭'}` : '', u.noacct ? '그 계정이 서버에 없음' : u.removed ? `키 줄 ${u.removed}개 거둠` : u.absent ? '이 노드 키가 원래 없음' : '',
     u.keys != null && !u.noacct ? `남은 키 ${u.keys}줄` : '', u.asked ? (u.deleted ? '계정 지움' : u.keep ? `계정 둠 — ${UNPREP_KEEP_TEXT[u.keep] || u.keep}` : '') : ''].filter(Boolean).join(' · ');
   // 반증 unprep-5: 계정이 없어 아무것도 하지 않은 것을 '되돌림' 이라 하지 않는다
-  return { tone: u.code === 'ok' ? 'ok' : u.code === 'partial' || u.code === 'lost' ? 'warn' : 'bad', label: u.code === 'ok' && u.noacct ? '할 일 없음 — 계정이 없음' : UNPREP_CODE_TEXT[u.code] || u.code, sub: parts };
+  // 반증 2차 unprep2-1: 계정을 찾지 못한 것은 '없음' 과 '이름 서비스 장애' 를 가를 수 없다 — 성공이라 하지 않는다(키가 남았을 수 있다)
+  if (u.code === 'ok' && u.noacct) return { tone: 'warn', label: '계정을 찾지 못함 — 키를 거두지 못했을 수 있음', sub: '계정이 없거나 이름 서비스(LDAP · SSSD)가 응답하지 않습니다 — 서버에서 확인하세요.' };
+  return { tone: u.code === 'ok' ? 'ok' : u.code === 'partial' || u.code === 'lost' ? 'warn' : 'bad', label: UNPREP_CODE_TEXT[u.code] || u.code, sub: [parts, u.homeLeft ? '홈 폴더는 남았을 수 있음(userdel 이 다 지우지 못함)' : ''].filter(Boolean).join(' · ') };
 }
 /** 되돌리기 할 수 있나(순수) — 준비 계정이 정해짐 · 진행 중 작업 없음 · root 아님. */
 export function unprepRowState(r) {

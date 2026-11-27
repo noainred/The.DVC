@@ -241,7 +241,7 @@ export async function ingestResult(job, r, { node = '', now = Date.now() } = {})
     const code = UNPREP_CODES.includes(q.code) ? q.code : 'unreachable';
     rec.lastUnprep = { at: now, by: job.by || '', ok: code === 'ok' || code === 'partial', code, fail: UNPREP_FAILS.includes(q.fail) ? q.fail : (q.fail ? 'other' : null), step: Number.isInteger(q.step) ? q.step : 0,
       rc: Number.isInteger(q.rc) ? q.rc : null, acct: q.acct || '', key: q.key || '', src: q.src || null, cred: q.cred || null, priv: q.priv || null, asked: job.removeAccount === true,
-      noacct: q.noacct === true, removed: Number.isInteger(q.removed) ? q.removed : null, absent: q.absent === true, keys: Number.isInteger(q.keys) ? q.keys : null, deleted: q.deleted === true, keep: UNPREP_KEEPS.includes(q.keep) ? q.keep : null };
+      noacct: q.noacct === true, removed: Number.isInteger(q.removed) ? q.removed : null, absent: q.absent === true, keys: Number.isInteger(q.keys) ? q.keys : null, deleted: q.deleted === true, homeLeft: q.homeLeft === true, keep: UNPREP_KEEPS.includes(q.keep) ? q.keep : null };
   }
   else if (unLike) {
     // v3.59.0 ⑨: 노드가 말한 'ok' 를 믿지 않는다 — 중앙이 준비 줄을 다시 판정해 '설치 안 됨' 일 때만 ok · 준비 줄이 없으면 '지웠지만 확인 못 함'(check) ·
@@ -831,7 +831,7 @@ export function cleanEdgeResult(x) {
     step: ii(qq.step, 0, 4) ?? 0, rc: ii(qq.rc, 0, 255), acct: nm(qq.acct), key: nm(qq.key), src: ['server', 'corp'].includes(qq.src) ? qq.src : null,
     cred: CRED_STATES.includes(qq.cred) ? qq.cred : null, priv: ['root', 'sudo', 'tty', 'no'].includes(qq.priv) ? qq.priv : null,
     // removed · keys 범위 밖은 모름(null — 0 이 아니다)
-    noacct: qq.noacct === true, removed: ii(qq.removed, 0, 9999), absent: qq.absent === true, keys: ii(qq.keys, 0, 99999), deleted: qq.deleted === true, keep: UNPREP_KEEPS.includes(qq.keep) ? qq.keep : null,
+    noacct: qq.noacct === true, removed: ii(qq.removed, 0, 9999), absent: qq.absent === true, keys: ii(qq.keys, 0, 99999), deleted: qq.deleted === true, homeLeft: qq.homeLeft === true, keep: UNPREP_KEEPS.includes(qq.keep) ? qq.keep : null,
   } : null;
   const uninstall = uu ? {
     code: UNINSTALL_CODES.includes(uu.code) && uu.code !== 'lost' ? uu.code : 'unreachable', fail: ['args', 'not-root'].includes(uu.fail) ? uu.fail : (uu.fail == null ? null : 'other'),

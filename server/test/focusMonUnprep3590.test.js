@@ -26,7 +26,7 @@ const I = await import('../src/focusmon/audit/install.js');
 const BLOB = `AAAAC3NzaC1lZDI1NTE5AAAAI${'k'.repeat(43)}`;
 const OTHER = `AAAAC3NzaC1lZDI1NTE5AAAAI${'z'.repeat(43)}`;
 
-function sandbox({ gecos = PR.ACCT_MARK, keys = null, procs = false, sudoers = '', extraHome = [], acct = 'dvcmon', uid = 1500, pass = '!!', cron = false, getentRc = null, sshFiles = [], homeLink = false, grepFail = null } = {}) {
+function sandbox({ gecos = PR.ACCT_MARK, keys = null, procs = false, sudoers = '', extraHome = [], acct = 'dvcmon', uid = 1500, pass = '!!', cron = false, getentRc = null, sshFiles = [], homeLink = false, grepFail = null, sshdCfg = null, sysCron = '', atq = '', homeUnreadable = false } = {}) {
   const root = fs.mkdtempSync(path.join(DIR, 'sb-'));
   const bin = path.join(root, 'bin'); const homes = path.join(root, 'home'); fs.mkdirSync(bin); fs.mkdirSync(homes);
   let home = path.join(homes, acct); fs.mkdirSync(path.join(home, '.ssh'), { recursive: true });
@@ -41,19 +41,25 @@ function sandbox({ gecos = PR.ACCT_MARK, keys = null, procs = false, sudoers = '
   const w = (n, body) => { fs.writeFileSync(path.join(bin, n), `#!/bin/sh\n${body}\n`); fs.chmodSync(path.join(bin, n), 0o755); };
   w('getent', getentRc != null ? `exit ${getentRc}` : `if [ "$1" = shadow ]; then grep "^$2:" '${sh}' || exit 2; else grep "^$2:" '${pw}' || exit 2; fi`);
   // 가짜 grep — 키 줄 빼기(-avF)만 흉내(쓰다 만 출력 · 오류 종료값)로 바꾸고 나머지는 진짜 grep
+  // 가짜 sshd -T(그 계정에 쓰는 설정) · atq — 기본은 홈의 authorized_keys 하나 · 다른 소스 없음
+  w('sshd', sshdCfg === false ? 'exit 255' : `cat <<'CF'\n${sshdCfg || 'authorizedkeysfile .ssh/authorized_keys\nauthorizedkeyscommand none\nauthorizedprincipalscommand none\ntrustedusercakeys none'}\nCF`);
+  w('atq', atq ? `printf '%s\\n' '${atq}'` : 'exit 0');
+  const etc = path.join(root, 'etc'); fs.mkdirSync(path.join(etc, 'cron.d'), { recursive: true }); fs.writeFileSync(path.join(etc, 'crontab'), sysCron);
+  if (homeUnreadable) w('ls', `for a; do case "$a" in -*) ;; */home/*) exit 2 ;; esac; done; exec /bin/ls "$@"`);
   if (grepFail) w('grep', `case "$1" in -avF) ${grepFail === 'error' ? 'printf "%s\\n" "keep-only-first"; exit 2' : 'exit 0'} ;; esac; exec /usr/bin/grep "$@"`);
   w('runuser', `echo "runuser $1 $2" >> '${log}'; shift 3; exec "$@"`);
   w('id', 'echo 0');
   w('pgrep', procs ? 'echo 4242; exit 0' : 'exit 1');
   w('userdel', `echo "userdel $*" >> '${log}'; for a; do n="$a"; done; grep -v "^$n:" '${pw}' > '${pw}.n'; mv '${pw}.n' '${pw}'; rm -rf '${home}'`);
   const sud = path.join(root, 'sudoers'); fs.writeFileSync(sud, sudoers);
-  return { root, bin, home, pw, log, sud, cronDir };
+  return { root, bin, home, pw, log, sud, cronDir, etc };
 }
 function runUnprep(sb, acct, { removeAccount = false, args, env = {} } = {}) {
   const s = UP.unprepScript({ blob: BLOB }, { removeAccount })
     .replace('PATH=/usr/sbin:/usr/bin:/sbin:/bin; export PATH', `PATH=${sb.bin}:/usr/bin:/bin; export PATH`)
     .split(B.SUDOERS_PATH).join(sb.sud)   // 실제 /etc/sudoers.d 대신 시험 파일
-    .split('/var/spool/cron').join(sb.cronDir);
+    .split('/var/spool/cron').join(sb.cronDir)
+    .split('/etc/crontab').join(`${sb.etc}/crontab`).split('/etc/cron.d/').join(`${sb.etc}/cron.d/`);
   const f = path.join(sb.root, 'unprep.sh'); fs.writeFileSync(f, s);
   const r = spawnSync('sh', [f, ...(args || [acct])], { encoding: 'utf8', env: { ...process.env, ...env } });
   const ak = path.join(sb.home, '.ssh', 'authorized_keys');
@@ -140,6 +146,20 @@ test('①-2 반증 unprep-1~5 — 로케일 · NUL · grep 쓰기 실패 · .ssh
   r = runUnprep(sb, 'dvcmon'); assert.equal(r.p.fail, 'acct-home', r.out);
   sb = sandbox({ keys: mine }); fs.rmSync(sb.home, { recursive: true });
   r = runUnprep(sb, 'dvcmon'); assert.equal(r.p.ok, true); assert.equal(r.p.absent, true);
+  // 반증 2차 unprep2-3 · 2-4 · 2-5 · 2-6: 홈 밖 키 소스 · 읽지 못한 홈 · 공백 이름 · 시스템 crontab · at
+  const keepOf = (o) => runUnprep(sandbox({ keys: mine, ...o }), 'dvcmon', { removeAccount: true }).p.keep;
+  assert.equal(keepOf({ sshdCfg: 'authorizedkeysfile .ssh/authorized_keys /etc/ssh/keys/%u\nauthorizedkeyscommand none\ntrustedusercakeys none' }), null, '홈 밖 파일이 없으면 그대로(지움)');
+  { const sb2 = sandbox({ keys: mine, sshdCfg: `authorizedkeysfile .ssh/authorized_keys ${DIR}/central-%u\nauthorizedkeyscommand none\ntrustedusercakeys none` });
+    fs.writeFileSync(path.join(DIR, 'central-dvcmon'), `ssh-ed25519 ${OTHER} ops\n`);
+    const r2 = runUnprep(sb2, 'dvcmon', { removeAccount: true }); assert.equal(r2.p.keep, 'other-keys', '중앙 AuthorizedKeysFile 에 줄이 있으면 둔다'); fs.rmSync(path.join(DIR, 'central-dvcmon')); }
+  assert.equal(keepOf({ sshdCfg: 'authorizedkeysfile .ssh/authorized_keys\nauthorizedkeyscommand /usr/bin/sss_ssh_authorizedkeys\ntrustedusercakeys none' }), 'other-auth');
+  assert.equal(keepOf({ sshdCfg: 'authorizedkeysfile .ssh/authorized_keys\nauthorizedkeyscommand none\ntrustedusercakeys /etc/ssh/ca.pub' }), 'other-auth');
+  assert.equal(keepOf({ sshdCfg: false }), 'sshd-unknown', '설정을 읽지 못하면 둔다');
+  assert.equal(keepOf({ homeUnreadable: true }), 'home-unreadable', 'root 가 홈을 못 읽으면 둔다(예전엔 없음으로 열렸다)');
+  assert.equal(keepOf({ extraHome: ['.bashrc .profile'] }), 'home-files', '이름에 공백 — 낱말로 나눠 skel 로 보지 않는다');
+  assert.equal(keepOf({ sysCron: '* * * * * dvcmon /opt/job.sh\n' }), 'crontab', '/etc/crontab 의 사용자 칸');
+  assert.equal(keepOf({ sysCron: '# * * * * * dvcmon x\n* * * * * root x\n' }), null, '주석 · 다른 계정은 아님');
+  assert.equal(keepOf({ atq: '5\tThu Nov 27 10:00:00 2026 a dvcmon' }), 'crontab', 'at 대기열');
   // ⑤ getent — 2(없음)만 '계정 없음' · 그 밖은 모름(멈춤)
   assert.equal(runUnprep(sandbox({ getentRc: 2 }), 'dvcmon').p.noacct, true);
   for (const rc of [1, 3, 127]) assert.equal(runUnprep(sandbox({ getentRc: rc }), 'dvcmon').p.fail, 'acct-lookup', String(rc));
@@ -233,11 +253,13 @@ test('⑤ 라우트 문 · 감사 · 데모 · 웹 글 1:1', async () => {
   assert.deepEqual(Object.keys(W.UNPREP_KEEP_TEXT).sort(), [...UP.UNPREP_KEEPS].sort());
   assert.deepEqual(Object.keys(W.UNPREP_FAIL_TEXT).sort(), [...UP.UNPREP_FAILS].sort(), '멈춘 까닭 글도 1:1(반증 unprep-7 — 예전엔 화면에 없었다)');
   assert.match(W.unprepResultText({ code: 'script', fail: 'key-write' }).sub, /안전하게 바꾸지 못함/);
-  assert.equal(W.unprepResultText({ code: 'ok', noacct: true }).label, '할 일 없음 — 계정이 없음');
+  assert.deepEqual([W.unprepResultText({ code: 'ok', noacct: true }).tone, W.unprepResultText({ code: 'ok', noacct: true }).label], ['warn', '계정을 찾지 못함 — 키를 거두지 못했을 수 있음'], '반증 2차 unprep2-1: 없음과 장애를 가를 수 없다 — 성공이라 하지 않는다');
+  assert.match(W.unprepResultText({ code: 'ok', deleted: true, asked: true, homeLeft: true }).sub, /홈 폴더는 남았을 수 있음/);
   const login = { kind: 'ok', at: 1000 };
   assert.equal(W.prepRowState({ login, cred: { state: 'ok' } }).settled, true);
   assert.equal(W.prepRowState({ login, cred: { state: 'ok' }, lastUnprep: { code: 'ok', removed: 1, at: 2000 } }).settled, false, '되돌린 뒤에는 다시 준비할 수 있다(반증 unprep-6)');
-  assert.equal(W.prepRowState({ login: { kind: 'ok', at: 3000 }, cred: { state: 'ok' }, lastUnprep: { code: 'ok', removed: 1, at: 2000 } }).settled, true, '그 뒤에 다시 로그인했으면 준비됨');
+  assert.equal(W.prepRowState({ login: { kind: 'ok', at: 3000 }, cred: { state: 'ok' }, lastUnprep: { code: 'ok', removed: 1, at: 2000 } }).settled, false, '반증 2차 unprep2-2: 로그인 시각이 밀려도(엣지 상태 시각) 새 준비 전까지는 다시 준비할 수 있다');
+  assert.equal(W.prepRowState({ login: { kind: 'ok', at: 3000 }, cred: { state: 'ok' }, lastUnprep: { code: 'ok', removed: 1, at: 2000 }, lastPrep: { at: 2500, code: 'ok' } }).settled, true, '그 뒤에 다시 준비했으면 준비됨');
   const t = W.unprepResultText({ code: 'partial', removed: 1, keys: 0, asked: true, keep: 'audit-sudoers' });
   assert.equal(t.tone, 'warn'); assert.match(t.sub, /키 줄 1개 거둠 · 남은 키 0줄 · 계정 둠 — 디스크 점검 sudoers/);
   assert.equal(W.unprepRowState({ username: 'root', cred: { state: 'ok' } }).can, false);
