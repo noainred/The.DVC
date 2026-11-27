@@ -14,6 +14,7 @@ import { requireRole, requirePerm } from '../../auth/auth.js';
 import { scopedVcenterIds } from '../../auth/scope.js';
 import { fullScopeOnlyWith, fullReadWriteScopeOnlyWith } from '../admin/shared.js';
 import { isAdminReq } from '../../auth/addressMask.js';
+import { demoMailTextView } from '../../auth/demoGuest.js';   // 보안 잔여 11-27 L7 반증 4회차 후속 — 데모 판본의 메일 서버 응답 원문(auth/demoGuest.js demoMailTextView — 판정 하나)
 import { logAudit } from '../../audit.js';
 import { store } from '../../store.js';
 import { acquireExport } from '../../util/exportBusy.js';
@@ -103,7 +104,7 @@ export function registerPeriodicReport(api) {
     if (allowedOf(req) && !doc.items.length) return res.status(404).json({ ok: false, reason: '회차를 찾지 못했습니다' });
     const admin = isAdminReq(req);
     const deliveries = allowedOf(req) ? [] : ((await pdb.deliveriesOfRun(id)) || []).map((d) => (admin ? d : { ...d, reason: scrubMail(d.reason), target: d.channel === 'mail' && d.target !== 'overall' ? '(법인판)' : d.target }));
-    res.json({ ok: true, run: doc, deliveries });
+    res.json({ ok: true, run: doc, deliveries: demoMailTextView(req.user, deliveries) });   // 4회차 후속(재현): 전달 실패 사유 = 메일 서버 응답 원문 — 데모 판본은 고정 문구로
   });
 
   /** 자급형 HTML 보고서(내려받기 — 브라우저에서 인쇄 › PDF). 범위 계정은 자기 법인판. */

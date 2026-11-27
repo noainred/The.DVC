@@ -9,7 +9,7 @@
  */
 import { scopedVcenterIds, inUserScope } from '../../auth/scope.js';
 import { requireRole, requirePerm } from '../../auth/auth.js';
-import { isAdminDetailUser, isDemoGuest, demoMailText } from '../../auth/demoGuest.js';   // 보안 잔여 11-27 L7 반증 3 · 4회차 — 데모 판본의 메일 서버 응답 원문
+import { isAdminDetailUser, demoMailText, demoMailTextView } from '../../auth/demoGuest.js';   // 보안 잔여 11-27 L7 반증 3 · 4회차 — 데모 판본의 메일 서버 응답 원문
 import { logAudit } from '../../audit.js';
 import { store } from '../../store.js';
 import { fullScopeOnlyWith } from '../admin/shared.js';
@@ -116,7 +116,7 @@ export function registerToolsGuestPart(api) {
     const detail = isAdminDetailUser(req.user);
     let server = { enabled: false, configured: false, defaultTo: 0, kindEnabled: true };
     try { const c = loadMailCfg(); server = { enabled: !!c.enabled, configured: !!String(c.smtp?.host || '').trim(), defaultTo: (c.defaultTo || []).length, kindEnabled: (c.kinds || {}).guestpart?.enabled !== false, ...(detail ? { from: c.smtp?.from || '' } : {}) }; } catch { /* 메일 설정 없음 */ }
-    res.json({ ok: true, status: isDemoGuest(req.user) ? demoMailStatusView(mailStatus()) : mailStatus(), server });
+    res.json({ ok: true, status: demoMailTextView(req.user, mailStatus()), server });   // 4회차 후속: 판정은 demoMailTextView 하나(다른 메일 상태 라우트와 같은 호출)
   });
 
   api.post('/tools/guest-partition/mail/preview', adminOnly, fullScopeOnly, textFields('target'), async (req, res) => {

@@ -51,7 +51,7 @@ import { numOrNull } from '../../util/numOrNull.js';
 import { summarizeRegistryError } from '../../util/registryCore.js';
 import { normLevel } from '../../bareos/names.js';
 import { authStopView } from '../../util/authGuard.js';
-import { isDemoGuest, isAdminDetailUser, demoAccountView } from '../../auth/demoGuest.js';
+import { isDemoGuest, isAdminDetailUser, demoAccountView, demoMailTextView } from '../../auth/demoGuest.js';
 import { bareosSetupOtpRequired } from '../../security/securitySettings.js';
 import {
   planDirector, setupDirector, planFdIni, setupFdIni, readFdThumbprint, preflight, planFdPlugin, setupFdPlugin, VMWARE_POOL_FULL, VMWARE_SCHEDULE, newConsolePassword,
@@ -1754,10 +1754,14 @@ api.post('/tools/bareos-backup/rehearsal/run', adminOnly, fullScopeOnly, fullWri
   } catch (e) { sendErr(res, e); }
 });
 
-/** 일일 요약 메일 — 설정 · 마지막 발송 · 지금 보내 보기(전 법인 요약이라 전체 범위 관리자). */
+/**
+ * 일일 요약 메일 — 설정 · 마지막 발송 · 지금 보내 보기(전 법인 요약이라 전체 범위 관리자).
+ * 보안 잔여 11-27 L7(반증 4회차 후속 — 재현): 마지막 발송 사유(status.reason)는 메일 서버 응답 원문이다('SMTP 접속 실패(host:port)…') — adminOnly 라
+ *   operator 판본이 없어 데모 계정이 관리자 판본을 받았다. 데모 판본은 그 글자를 고정 문구로(auth/demoGuest.js demoMailTextView — 판정 하나).
+ */
 api.get('/tools/bareos-backup/digest', adminOnly, fullScopeOnly, (req, res) => {
   const c = loadDigest();   // v2.901(점검 S3): 저장한 관리자 계정명은 관리자 판본에만
-  res.json({ ok: true, config: isAdminDetailUser(req.user) ? c : { ...c, savedBy: '' }, loadError: !!digestLoadError(), status: digestStatus() });
+  res.json({ ok: true, config: isAdminDetailUser(req.user) ? c : { ...c, savedBy: '' }, loadError: !!digestLoadError(), status: demoMailTextView(req.user, digestStatus()) });
 });
 api.put('/tools/bareos-backup/digest', adminOnly, fullScopeOnly, fullWriteOnly, (req, res) => {
   try {

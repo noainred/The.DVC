@@ -189,6 +189,9 @@ export function demoAccountView(user, value, keys = ACCOUNT_KEYS) {
  *   SMTP 서버 주소(util/smtp.js 'SMTP 접속 실패(host:port)') · 배너 · 받는 사람이 실리고, 그 원본 설정(/api/admin/mail)은 데모에게 READ_DENY 다.
  *   주소 꼴만 지우는 정규식 가림(edgelog/redact.js)은 IP · 호스트 이름 · 배너를 놓쳤다. 데모 판본은 그 칸의 글자를 고정 문구로 바꾸고
  *   구조(상태 · 개수 · 시각 · code)는 남긴다. 판정은 isDemoGuest 하나. 일반 객체 · 배열만 따라 내려가고 원본은 바꾸지 않는다(캐시 · 메모리 상태 공유).
+ *   반증 4회차 후속(전수): 칸 값이 **글자 배열**이면 각 글자를 바꾼다 — 알림 채널 결과(alerts.js 'email:err SMTP 접속 실패(host:port)…' · 'webhook:err …')가
+ *   그 꼴이다(최근 알림 · 인시던트의 channels). 배열 안 객체는 같은 규칙으로 내려간다. 칸 이름(keys)은 그 응답에서 자유 글자임을 확인한 라우트가 넘긴다 —
+ *   'detail' 처럼 다른 응답에서는 알림 내용인 칸을 기본값에 기대지 말 것(최근 알림은 keys ['channels'] 만).
  */
 export const DEMO_MAIL_TEXT = '(데모 계정에는 메일 서버 응답 원문을 보이지 않습니다)';
 export const MAIL_TEXT_KEYS = Object.freeze(['reason', 'note', 'message', 'error', 'lastError', 'lastReason', 'detail']);
@@ -200,7 +203,12 @@ export function demoMailText(value, keys = MAIL_TEXT_KEYS) {
     if (Array.isArray(v)) return v.map((x) => walk(x, d + 1));
     if (!plain(v)) return v;
     const out = {};
-    for (const [k, x] of Object.entries(v)) out[k] = ks.has(k) && typeof x === 'string' && x ? DEMO_MAIL_TEXT : walk(x, d + 1);
+    for (const [k, x] of Object.entries(v)) {
+      if (!ks.has(k)) out[k] = walk(x, d + 1);
+      else if (typeof x === 'string') out[k] = x ? DEMO_MAIL_TEXT : x;
+      else if (Array.isArray(x)) out[k] = x.map((y) => (typeof y === 'string' ? (y ? DEMO_MAIL_TEXT : y) : walk(y, d + 2)));
+      else out[k] = walk(x, d + 1);
+    }
     return out;
   };
   return walk(value, 0);

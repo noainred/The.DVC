@@ -8,7 +8,7 @@ import { serversForVcenter, registryLoadError, listServers } from '../../veeam/r
 import { getRecord, usableResult } from '../../veeam/store.js';
 import { matchToVcenter, withoutStaleRunning, buildVmDetail, TASK_MSG } from '../../veeam/parse.js';
 import { pollMs } from '../../veeam/poller.js';
-import { isAdminDetailUser, isDemoGuest } from '../../auth/demoGuest.js';
+import { isAdminDetailUser, isDemoGuest, demoMailTextView } from '../../auth/demoGuest.js';   // demoMailTextView: 보안 잔여 11-27 L7 반증 4회차 후속 — 데모 판본의 메일 서버 응답 원문(auth/demoGuest.js demoMailTextView — 판정 하나)
 import { listRegistry as listVcenters } from '../../vcenter/registry.js';
 import { isMockMode } from '../../mock/demo/flags.js';
 import { demoVeeamMatch, demoVeeamDetail } from '../../mock/demo/veeam.js';
@@ -1362,7 +1362,7 @@ export function registerBackupStatus(api) {
     try { const m = loadMailSettings(); mail = { enabled: !!m?.enabled, kindEnabled: m?.kinds?.[STALE_MAIL_KIND]?.enabled !== false }; } catch { mail = null; }
     // v2.901(점검 S3 — 사용자 결정 '관리자 판본에만'): 저장한 관리자 계정명(savedBy)은 관리자 판본에만 — 형제 Bareos 사전 점검 cfgOut 과 같은 가림.
     const settings = loadAlert();
-    return res.json({ ok: true, canEdit: alertEditor(req), settings: isAdminDetailUser(req.user) ? settings : maskSavedBy(settings), unreadable: !!alertLoadError() || undefined, status: alertStatus(), mail });
+    return res.json({ ok: true, canEdit: alertEditor(req), settings: isAdminDetailUser(req.user) ? settings : maskSavedBy(settings), unreadable: !!alertLoadError() || undefined, status: demoMailTextView(req.user, alertStatus()), mail });   // 4회차 후속(재현): 발송 사유 = 메일 서버 응답 원문
   });
   api.put('/tools/backup-summary/alert', toolsPerm, requireRole('admin'), alertFullScope, (req, res) => {
     if (!alertEditor(req)) return res.status(403).json({ ok: false, reason: '전 법인 자료를 메일로 보내는 설정이라 전체 범위 관리자만 바꿀 수 있습니다.' });

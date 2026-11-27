@@ -149,7 +149,8 @@ function harnessScript(phase) {
     // 데모 베어메탈 스토리지 서버(mock- id — 등록 API 는 id 를 만든다) — 등록부 모듈이 읽기 전에 파일로 둔다
     fs.writeFileSync(process.env.CONFIG_DIR + '/bm-storage.json', JSON.stringify({ servers: [{ id: 'mock-bm-t1', name: 'mockbm-01', host: '192.0.2.66', port: 22, username: 'root', password: 'mock', os: 'linux', mounts: ['/data'], enabled: true }], settings: {} }));
     // 반증 3회차 후속: 데모 스토리지 장비(mock- id — saveDevice 는 id 를 만든다) — 노드 클라이언트 등 데모 전용 단건(demoGuard)을 데모가 열 수 있게
-    fs.writeFileSync(process.env.CONFIG_DIR + '/storage-devices.json', JSON.stringify({ version: 1, devices: [{ id: 'mock-st-t1', type: 'unity480', name: 'mockst-01', host: '192.0.2.67', username: 'admin', password: 'mock', agent: '', datacenterId: '', collectMethod: 'api', enabled: true, note: '데모(mock) 장비' }] }));
+    fs.writeFileSync(process.env.CONFIG_DIR + '/storage-devices.json', JSON.stringify({ version: 1, devices: [{ id: 'mock-st-t1', type: 'unity480', name: 'mockst-01', host: '192.0.2.67', username: 'admin', password: 'mock', agent: '', datacenterId: '', collectMethod: 'api', enabled: true, note: '데모(mock) 장비' }${phase === 'full' ? `,
+      { id: 'mock-ps-t1', type: 'isilon', name: 'mockps-01', host: '192.0.2.69', username: 'admin', password: 'mock', agent: '', datacenterId: '', collectMethod: 'api', enabled: true, note: '데모(mock) PowerScale — 점검 보고서 지금 보내기가 실제 발송을 시도하게(반증 4회차 후속)' }` : ''}] }));
     const express = (await import('express')).default;
     const auth = await import(${J('auth/auth.js')});
     const { store } = await import(${J('store.js')});
@@ -213,7 +214,8 @@ function harnessScript(phase) {
     await tryi('bareos', async () => (await import(${J('bareos/settings.js')})).addDirector({ name: 'bd-realq', host: '10.66.16.16', consoleName: 'bdconsoleuserQ', password: 'pw-BD-qq' }));
     await tryi('ping', async () => (await import(${J('ping/store.js')})).addTarget({ name: 'pg-realq', host: '10.66.18.18' }));
     // 반증 3회차 must 2: SMTP 보내는 주소(smtp.from)도 시드 — 예전에는 받는 사람만 시드해 /tools/guest-partition/mail 의 from 을 놓쳤다.
-    await tryi('mail', async () => (await import(${J('mail/settings.js')})).save({ defaultTo: ['qmail1@corpq.example'], smtp: { host: '10.66.50.50', port: 25, from: 'qmail3@corpq.example' } }));
+    // 반증 4회차 후속: 메일을 **켠다**(예전에는 꺼 둬 실패 기록이 하나도 없었다 — 실패 사유의 SMTP 서버 주소를 시험이 보지 못했다). 접속 실패가 빨리 끝나게 시한 1초(최소값).
+    await tryi('mail', async () => (await import(${J('mail/settings.js')})).save({ enabled: true, defaultTo: ['qmail1@corpq.example'], smtp: { host: '10.66.50.50', port: 25, from: 'qmail3@corpq.example', timeoutMs: 1000 } }));
     await tryi('bmHist', async () => {
       const BR = await import(${J('bmstor/registry.js')});
       const human = BR.listBmServers().find((x) => x.name === 'bm-realq');
@@ -350,6 +352,40 @@ function harnessScript(phase) {
       out.views = {};
       for (const p of [...IDRAC_VIEWS, ...BACKUP_VIEWS, ...CAP_VIEWS]) out.views[p] = { demo: await pick('demo', p), fadm: await pick('fadm', p) };
     } else {
+      // 반증 4회차 후속(메일 전수): 메일 서버 응답 원문(실패 사유 — SMTP 서버 주소 10.66.50.50 이 실린다)이 남는 기록을 **실제 발송 경로로** 만든다 —
+      //   각 기능의 '시험 발송' · '지금 보내기' 를 사람 관리자(fadm)가 한 번씩(접속 실패는 smtp.timeoutMs 1초 안에 끝난다). 그러면 ③-a(adminOnly — operator 403)와
+      //   ③-r4(데모 응답 어디에도 SMTP 서버 주소 없음)가 그 기록이 실리는 GET 을 스윕에서 자동으로 본다. 발송 POST 가 기록을 남기지 않는 기능
+      //   (Bareos 일일 요약 · 백업 안 된 VM 메일 — 기록은 틱만 하고 mock 에서는 틱이 돌지 않는다)은 **실제 발송이 돌려준 실패 문구**로 상태 파일을 둔다.
+      //   시드가 실제로 들어갔는지는 아래 시험 '③-r4 시드' 가 본다(시드 실패를 통과로 오인하지 않게).
+      const postJ = async (who, p, b) => {
+        const ac = new AbortController(); const t = setTimeout(() => ac.abort(), 30000);
+        try { const r = await fetch(base + p, { method: 'POST', headers: { authorization: 'Bearer ' + TOK[who], 'content-type': 'application/json' }, body: JSON.stringify(b || {}), signal: ac.signal }); return { st: r.status, txt: await r.text() }; }
+        catch (e) { return { st: -1, txt: String(e.message) }; } finally { clearTimeout(t); }
+      };
+      out.mailSeeds = {};
+      const ms = async (k, p, b) => { const t0 = Date.now(); const r = await postJ('fadm', p, b); out.mailSeeds[k] = { st: r.st, ms: Date.now() - t0, txt: String(r.txt).slice(0, 800) }; return r; };
+      const mt = await ms('adminMailTest', '/api/admin/mail/test', { to: ['qmail5@corpq.example'], trace: false });
+      let SMTPERR = ''; try { SMTPERR = String(JSON.parse(mt.txt).reason || ''); } catch { SMTPERR = ''; }
+      out.smtpErr = SMTPERR;
+      await ms('guestPartTest', '/api/tools/guest-partition/mail/test', { to: ['qmail5@corpq.example'] });
+      await ms('psInspect', '/api/tools/ps-inspect/report/send-now', {});
+      await ms('sanReport', '/api/tools/san-storage/report/send-now', {});
+      await ms('storageUsage', '/api/tools/storage-usage/mail/send-now', {});
+      await ms('ipamReport', '/api/admin/ipam/report/send-now', { target: 'overall' });
+      //   정기 점검 보고 — 전체판(overall) 실패 전달을 하나 두고 '다시 보내기'(받는 사람 = 통합 관리자 — 실제 발송 시도가 그 행의 사유를 SMTP 실패로 바꾼다)
+      await (await import(${J('periodic/db.js')})).addDelivery({ runId: seedIds.prRun, kind: 'daily', channel: 'mail', target: 'overall', state: 'failed', reason: '시드(다시 보내기 전)', recipients: 1 });
+      await ms('periodicDeliver', '/api/tools/periodic-report/runs/' + encodeURIComponent(seedIds.prRun || 'x') + '/deliver', { channel: 'mail' });
+      //   알림 엔진 — 메일 채널로 실제 발송 1건(alerts.notify) · 그 채널 결과를 최근 알림 기록에(noteEventSent — 엔진 밖 발송이 쓰는 공개 기록 함수)
+      { const AL = await import(${J('alerts.js')}); const al = { key: 'q-mail-seed', severity: 'warning', title: 'mail-seed', detail: 'seed', vcenterId: vcs[0] || '' };
+        const ar = await AL.notify(al, { channels: { email: { enabled: true } }, suppressWindowMin: 0 }); AL.noteEventSent(al, ar); out.mailSeeds.alertNotify = { st: 0, ms: 0, txt: JSON.stringify(ar).slice(0, 800) }; }
+      //   상태 파일(틱만 기록 — mock 에서는 틱이 바로 돌아간다) — 위 실제 발송의 실패 문구 그대로. 모듈이 읽어 둔 값이 있으면 버린다.
+      fs.writeFileSync(process.env.CONFIG_DIR + '/bareos-digest-state.json', JSON.stringify({ day: '2026-01-01', at: Date.now() - 60_000, ok: false, reason: SMTPERR, tries: 1, nextTry: null }));
+      (await import(${J('bareos/digest.js')}))._resetDigestForTest();
+      fs.writeFileSync(process.env.CONFIG_DIR + '/backup-stale-alert-state.json', JSON.stringify({ day: '2026-01-01', at: Date.now() - 60_000, ok: false, n: 2, total: 9, reason: SMTPERR, tries: 1, nextTry: null }));
+      (await import(${J('veeam/staleAlert.js')}))._resetForTest();
+      out.mailViews = ['/api/tools/guest-partition/mail', '/api/tools/bareos-backup/digest', '/api/tools/ps-inspect', '/api/tools/san-storage/report',
+        '/api/tools/periodic-report/runs/' + encodeURIComponent(seedIds.prRun || 'x'), '/api/tools/backup-summary/alert', '/api/tools/report/alerts', '/api/insights/incidents',
+        '/api/admin/mail'];
       // ③-d 캐시 순서(관리자 → 데모 → 관리자 · 데모 → 관리자)
       out.cache = [];
       for (const [p, order] of [['/api/admin/idrac/trend/table?hours=24', ['fadm', 'demo', 'fadm']], ['/api/admin/idrac/trend/table?hours=25', ['demo', 'fadm']],
@@ -365,7 +401,7 @@ function harnessScript(phase) {
         '/api/provision/saved', '/api/provision/saved/' + encodeURIComponent(seedIds.xProv || 'x'), '/api/tools/bareos-backup', '/api/tools/bareos-backup/restore-folders',
         '/api/tools/bareos-backup/live', '/api/admin/ipam/vc-ranges/suggest?kind=idrac&vcenterId=' + encodeURIComponent(vcs[0] || '') + '&datacenterId=dc-realq',
         '/api/admin/ipam/vc-ranges/suggest?kind=vm&vcenterId=' + encodeURIComponent(vcs[0] || ''), '/api/tools/guest-partition/mail',
-        ...CAP_VIEWS, '/api/capacity/host?k=edge-realq', '/api/capacity/history?k=edge-realq&metric=' + encodeURIComponent(CAPM[0]) + '&window=day'])
+        ...CAP_VIEWS, '/api/capacity/host?k=edge-realq', '/api/capacity/history?k=edge-realq&metric=' + encodeURIComponent(CAPM[0]) + '&window=day', ...out.mailViews.filter((p) => p !== '/api/tools/guest-partition/mail')])
         out.views[p] = { demo: await pick('demo', p), fadm: await pick('fadm', p), oper: await pick('oper', p) };
       // M-1 절대형 · 겹친 슬래시(원시 소켓 — fetch 는 대상을 정규화한다)
       out.raw = {};
@@ -1184,4 +1220,118 @@ test('③-r3f 순수 판정 — capacityHostShownTo(데모 = local · mock- 만,
   const central = { enabled: false, centralUrl: '', agent: '', intervalMs: 60000, unsupportedUntil: null, last: null };
   assert.equal(capacityPushView(demo, central), central, '중앙(push 꺼짐)은 관리자와 같은 모양');
   assert.equal(capacityPushView(demo, null), null);
+});
+
+/* ───────── 반증 4회차 후속 — 메일 서버 응답 원문(sendPortalMail 을 부르는 기능 전수) ───────── */
+
+// 메일 상태 · 기록을 싣는 GET(하네스 out.mailViews) — 데모 도달 여부 · operator 판본. 표는 fix4.md 와 같다.
+//   demo: 'mask' = 데모 판본이 고정 문구로 바꾼다(실패 기록이 있다) · 403 = READ_DENY(설정 탭) · oper: operator 응답 상태(403 = adminOnly — operator 판본 없음).
+//   스토리지 사용량 메일(READ_DENY)은 표에 없다 — '지금 보내기' 가 이력 있는 장비가 없어 발송 전에 건너뛰어(no-devices) 실패 기록을 만들 수 없다(아래 시드 시험이 그 사유를 본다).
+const MAIL_VIEW_TABLE = {
+  '/api/tools/guest-partition/mail': { demo: 'mask', oper: 403 },
+  '/api/tools/bareos-backup/digest': { demo: 'mask', oper: 403 },
+  '/api/tools/ps-inspect': { demo: 'mask', oper: 200 },
+  '/api/tools/san-storage/report': { demo: 'mask', oper: 200 },
+  '/api/tools/periodic-report/runs/:id': { demo: 'mask', oper: 200 },
+  '/api/tools/backup-summary/alert': { demo: 'mask', oper: 200 },
+  '/api/tools/report/alerts': { demo: 'mask', oper: 200 },
+  '/api/insights/incidents': { demo: 'mask', oper: 200 },
+  '/api/admin/mail': { demo: 403, oper: 403 },
+};
+const SMTP_HOST = '10.66.50.50';
+const mailViewKey = (p) => (p.startsWith('/api/tools/periodic-report/runs/') ? '/api/tools/periodic-report/runs/:id' : p);
+
+test('③-r4 시드 — 메일 실패 기록이 실제 발송 경로로 들어갔다(접속 실패 사유에 SMTP 서버 주소) · 관리자 판본은 그 기록을 그대로 싣는다', () => {
+  const h = harness('full');
+  assert.ok(h.smtpErr.startsWith(`SMTP 접속 실패(${SMTP_HOST}:25)`), `메일 시험 발송이 SMTP 접속 실패로 끝나지 않았다: ${h.smtpErr} · ${h.mailSeeds?.adminMailTest?.txt}`);
+  for (const [k, s] of Object.entries(h.mailSeeds)) assert.ok(s.ms < 20_000, `${k} 발송 시도가 ${s.ms}ms — 시한(smtp.timeoutMs 1초)이 걸리지 않았다`);
+  // 실제 발송을 시도한 기능 — 응답(또는 채널 결과)에 접속 실패 사유가 있어야 한다(건너뜀 · 받는 사람 없음이면 시드가 아니다)
+  for (const k of ['adminMailTest', 'guestPartTest', 'psInspect', 'sanReport', 'periodicDeliver', 'alertNotify']) {
+    assert.ok(h.mailSeeds[k] && h.mailSeeds[k].txt.includes(SMTP_HOST), `${k} 가 실패 기록을 남기지 않았다: ${JSON.stringify(h.mailSeeds[k])}`);
+  }
+  // 발송 전에 정책으로 건너뛰는 기능 — 부른 것은 맞고(라우트가 살아 있다) 건너뛴 사유가 아는 코드다. 기록은 READ_DENY 화면에만 실린다(fix4.md 표).
+  //   스토리지 사용량 메일: 이력이 있는 장비가 없다(no-devices) · IP 관리 정기 보고: 실제 법인이 없으면 보내지 않는다(demo-only — mock 설치본의 의도된 동작).
+  assert.ok(/"code":"no-devices"/.test(h.mailSeeds.storageUsage.txt), `storageUsage ${h.mailSeeds.storageUsage.txt.slice(0, 200)}`);
+  assert.ok(/"code":"demo-only"/.test(h.mailSeeds.ipamReport.txt), `ipamReport ${h.mailSeeds.ipamReport.txt.slice(0, 200)}`);
+  assert.deepEqual(Object.keys(MAIL_VIEW_TABLE).sort(), h.mailViews.map(mailViewKey).sort(), '표와 하네스 조회 목록이 다르다');
+  for (const p of h.mailViews) {
+    const v = h.views[p];
+    assert.equal(v.fadm.st, 200, `${p} 관리자 ${v.fadm.st} ${v.fadm.txt.slice(0, 200)}`);
+    assert.ok(v.fadm.txt.includes(SMTP_HOST), `${p} 관리자 판본에 실패 기록(SMTP 서버 주소)이 없다 — 시드가 이 기록에 닿지 않았다`);
+  }
+});
+
+test('③-r4 불변식 — 데모 응답 어디에도 SMTP 서버 주소가 없다(GET 스윕 · 읽기성 POST · 조회 표 · 원시 요청 — operator 가 받는 경로 포함)', () => {
+  const h = harness('full');
+  const bad = [];
+  for (const s of h.sweep) if (s.demo.includes(SMTP_HOST)) bad.push(`${s.route} (${s.url.slice(0, 120)})`);
+  for (const [p, v] of Object.entries(h.views)) if (v.demo && String(v.demo.txt).includes(SMTP_HOST)) bad.push(`view ${p}`);
+  for (const [t, r] of Object.entries(h.raw || {})) if (String(r.txt).includes(SMTP_HOST)) bad.push(`raw ${t}`);
+  assert.deepEqual([...new Set(bad)], []);
+});
+
+test('③-r4 판본 — 데모는 고정 문구(구조 · 상태는 그대로) · 관리자 · operator 판본에는 데모 문구가 없다(판본이 섞이지 않는다) · READ_DENY 는 403', async () => {
+  const { DEMO_MAIL_TEXT } = await import(path.join(SRC, 'auth/demoGuest.js'));
+  const h = harness('full');
+  for (const p of h.mailViews) {
+    const v = h.views[p]; const want = MAIL_VIEW_TABLE[mailViewKey(p)];
+    assert.equal(v.oper.st, want.oper, `${p} operator ${v.oper.st}`);
+    for (const who of ['fadm', 'oper']) assert.equal(v[who].txt.includes(DEMO_MAIL_TEXT), false, `${p} ${who} 판본에 데모 문구`);
+    if (want.demo === 403) { assert.equal(v.demo.st, 403, `${p} 데모 ${v.demo.st}`); assert.equal(body(v.demo).demoGuest, true); continue; }
+    assert.equal(v.demo.st, 200, `${p} 데모 ${v.demo.st} ${v.demo.txt.slice(0, 200)}`);
+    assert.ok(v.demo.txt.includes(DEMO_MAIL_TEXT), `${p} 데모 판본에 고정 문구가 없다(가림이 걸리지 않았거나 기록을 통째로 뺐다)`);
+  }
+  // 구조 유지 — 게스트 파티션 기록의 상태 · 개수는 관리자와 같다
+  const g = h.views['/api/tools/guest-partition/mail'];
+  const dh = body(g.demo).status.history; const fh = body(g.fadm).status.history;
+  assert.equal(dh.length, fh.length); assert.deepEqual(dh.map((x) => x.state), fh.map((x) => x.state));
+  assert.ok(fh.some((x) => x.state === 'failed'), '실패 기록이 있어야 한다');
+  const bd = body(h.views['/api/tools/bareos-backup/digest'].demo).status;
+  assert.equal(bd.ok, false); assert.equal(bd.tries, 1); assert.equal(bd.reason, DEMO_MAIL_TEXT);
+});
+
+test('③-r4 demoMailText 글자 배열 — 칸 이름이 keys 에 있고 값이 글자 배열이면 각 글자를(알림 채널 결과) · 그 밖의 배열 · 칸은 그대로 · 원본 무변경', async () => {
+  const { demoMailText, demoMailTextView, DEMO_MAIL_TEXT } = await import(path.join(SRC, 'auth/demoGuest.js'));
+  const st = { recent: [{ title: 't', detail: 'CPU 95%', channels: ['slack:200', `email:err SMTP 접속 실패(${SMTP_HOST}:25): connect ECONNREFUSED`, '', 7] }], tags: ['a', 'b'] };
+  const v = demoMailText(st, ['channels']);
+  assert.deepEqual(v.recent[0].channels, [DEMO_MAIL_TEXT, DEMO_MAIL_TEXT, '', 7]);
+  assert.equal(v.recent[0].detail, 'CPU 95%', 'keys 에 없는 칸(알림 내용)은 그대로');
+  assert.deepEqual(v.tags, ['a', 'b']);
+  assert.ok(st.recent[0].channels[1].includes(SMTP_HOST), '원본을 바꿨다');
+  assert.equal(demoMailTextView({ role: 'operator' }, st, ['channels']), st);
+  // 기본 칸(reason …)의 배열 값 — 글자 배열이면 같은 규칙, 객체 배열은 내려간다
+  assert.deepEqual(demoMailText({ reason: ['x', { reason: 'y' }] }), { reason: [DEMO_MAIL_TEXT, { reason: DEMO_MAIL_TEXT }] });
+});
+
+test('③-r4 소스 — 메일 상태 · 기록을 싣는 데모 도달 GET 은 응답 직전에 demoMailTextView(req.user, …) 를 거친다(판정 사본 없음)', () => {
+  const want = {
+    'routes/api/toolsGuestPart.js': /status:\s*demoMailTextView\(req\.user,\s*mailStatus\(\)\)/,
+    'routes/api/bareosBackup.js': /status:\s*demoMailTextView\(req\.user,\s*digestStatus\(\)\)/,
+    'routes/api/psInspect.js': /schedule:\s*demoMailTextView\(req\.user,\s*scheduleView\(inspectScheduleStatus\(\),\s*admin\)\)/,
+    'routes/api/veeam.js': /status:\s*demoMailTextView\(req\.user,\s*alertStatus\(\)\)/,
+    'routes/api/reports.js': /recent:\s*demoMailTextView\(req\.user,\s*slice\(st\.recent\),\s*\['channels'\]\)/,
+    'routes/insights.js': /res\.json\(demoMailTextView\(req\.user,\s*getIncidents\(\{[\s\S]{0,300}?\}\),\s*\['channels'\]\)\)/,
+  };
+  for (const [f, re] of Object.entries(want)) assert.ok(re.test(read(f)), `${f}: ${re}`);
+  const san = read('routes/api/sanStorage.js');
+  assert.ok(/demoMailTextView\(req\.user,\s*reportStatusView\(storagePerfReportStatus\(\),\s*isAdminReq\(req\)\)/.test(san), 'san-storage/report');
+  assert.ok(/demoMailTextView\(req\.user,\s*notifyStatusView\(storagePerfNotifyStatus\(\),\s*admin\),\s*\['result',\s*'error'\]\)/.test(san), 'san-storage/notify(알림 채널 결과 — 시드 없음 · 소스로 고정)');
+  assert.ok(/deliveries:\s*demoMailTextView\(req\.user,\s*deliveries\)/.test(read('routes/api/periodicReport.js')), 'periodic-report/runs/:id 전달 기록');
+  // 판정 사본 금지 — 이 라우트들이 데모 판정을 글자로 다시 만들지 않는다
+  for (const f of [...Object.keys(want), 'routes/api/sanStorage.js', 'routes/api/periodicReport.js']) assert.equal(/DEMO_MAIL_TEXT|demoGuest\s*===?\s*true/.test(read(f)), false, `${f}: 데모 문구 · 판정을 직접 쓴다`);
+  // 게스트 파티션은 3회차의 삼항(isDemoGuest ? … : …) 대신 같은 호출 하나
+  assert.equal(/isDemoGuest\(req\.user\)\s*\?\s*demoMailStatusView/.test(read('routes/api/toolsGuestPart.js')), false);
+});
+
+test('④-e 반증 4회차 should(S-1) — /api/capacity/summary 의 push 는 capacityPushView 를 거친다(라우트 배선 — 순수 함수 시험만으로는 변이 X2 가 살아남았다)', () => {
+  const src = read('routes/capacity.js');
+  const i = src.indexOf("capacityRouter.get('/summary'");
+  assert.ok(i >= 0, '/summary 라우트를 찾지 못했다');
+  const j = src.indexOf('capacityRouter.', i + 10);
+  const handler = src.slice(i, j > i ? j : undefined);
+  assert.ok(/push:\s*capacityPushView\(\s*req\.user\s*,\s*capacityPushStatus\(\)\s*\)/.test(handler), '/summary 의 push 가 capacityPushView(req.user, capacityPushStatus()) 가 아니다');
+  // 파일 어디서도 push 상태를 가림 없이 싣지 않는다 — capacityPushStatus() 호출은 모두 capacityPushView 의 인자
+  const calls = (src.match(/capacityPushStatus\(\)/g) || []).length;
+  const wrapped = (src.match(/capacityPushView\(\s*req\.user\s*,\s*capacityPushStatus\(\)\s*\)/g) || []).length;
+  assert.ok(calls >= 1 && calls === wrapped, `capacityPushStatus() ${calls}회 중 가림을 거친 것 ${wrapped}회`);
 });

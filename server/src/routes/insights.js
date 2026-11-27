@@ -38,7 +38,7 @@ import { buildGraph } from '../insights/graph.js';
 import { getIncidents } from '../insights/incidents.js';
 import { chatOps } from '../llm/chatops.js';
 import { isAdminReq, addressMatcher, maskedIdToken, maskedAddressName } from '../auth/addressMask.js';
-import { isDemoGuest } from '../auth/demoGuest.js';
+import { isDemoGuest, demoMailTextView } from '../auth/demoGuest.js';   // demoMailTextView: 보안 잔여 11-27 L7 반증 4회차 후속 — 데모 판본의 메일 서버 응답 원문(auth/demoGuest.js demoMailTextView — 판정 하나)
 import { acquireExport } from '../util/exportBusy.js';
 import { fileStamp, localStamp } from '../util/dayKey.js';
 import { getInventory } from '../idrac/invCache.js';
@@ -652,10 +652,11 @@ insightsRouter.get('/graph', async (req, res) => {
 
 // --- 인시던트 타임라인 ---
 // scope 필수: 알람 상세·vCenter 수집 실패에 타 사이트 엔티티명이 들어간다(incidents.js 주석).
-insightsRouter.get('/incidents', (req, res) => res.json(getIncidents({
+// 보안 잔여 11-27 L7 반증 4회차 후속(재현): 사건의 채널 결과(channels — 알림 엔진의 'email:err SMTP 접속 실패(host:port)…')는 데모 판본에서 고정 문구로(내용 detail 은 그대로).
+insightsRouter.get('/incidents', (req, res) => res.json(demoMailTextView(req.user, getIncidents({
   limit: pageArgs(req.query, { def: 200, max: 1000 }).limit,   // v2.595(감사 DEPS2595-02): 음수·거대값 하한·상한
   allowed: scopedVcenterIds(req.user, store.get()),
-})));
+}), ['channels'])));
 
 // --- ChatOps(자연어 운영 질의) ---
 insightsRouter.post('/chatops', async (req, res) => {
