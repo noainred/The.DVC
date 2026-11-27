@@ -1,6 +1,7 @@
 // v3.18.0 접속 자동 준비 — 행 판정 · 결과 문구(순수). 서버 까닭 이름과의 1:1 은 server/test/focusMonPrep3180.test.js ⑦ 이 본다.
+import fs from 'node:fs';
 import { describe, it, expect } from 'vitest';
-import { prepRowState, prepResultText, loginText, loginOk, prepCredText, keyLinePreview } from './focusMonPrepText.js';
+import { prepRowState, prepResultText, loginText, loginOk, prepCredText, keyLinePreview, prepRestored, PREP_CODE_TEXT, UNPREP_KEEP_TEXT, UNPREP_KEEP_RESULT_ONLY, unprepKeepConditions } from './focusMonPrepText.js';
 
 const row = (o = {}) => ({ id: 'fm-1', name: 'a', username: 'dvcmon', login: { kind: null }, cred: { state: 'ok', key: 'k1', acct: 'root' }, credInstall: { state: 'ok', key: 'k1' }, hostShared: false, job: null, ...o });
 
@@ -59,5 +60,65 @@ describe('결과 · 로그인 문구', () => {
     expect(loginOk({ kind: 'os-unverified' })).toBe(true); expect(loginOk({ kind: 'auth' })).toBe(false);
     expect(prepCredText({ state: 'nope' }).label).toBe('모름 — 해석 오류');
     expect(keyLinePreview(true)).toContain('restrict,from='); expect(keyLinePreview(false).startsWith('restrict <')).toBe(true);
+  });
+});
+
+describe('되돌리기 뒤 다시 준비(반증 3차 unprep3-4)', () => {
+  // 원래 준비의 연결 시험 'ok'(at 1000)가 메모리에 남아 있고, 되돌리기(at 2000)가 키를 거둔 뒤
+  const undone = { code: 'ok', removed: 1, at: 2000 };
+  const base = (o = {}) => row({ login: { kind: 'ok', at: 1000 }, lastUnprep: undone, ...o });
+  it('되돌린 직후 — 다시 준비할 수 있다', () => {
+    const s = prepRowState(base()); expect(s.settled).toBe(false); expect(s.can).toBe(true);
+  });
+  it('되돌림 → 실패한 준비(코드마다) → 여전히 다시 준비할 수 있다(수정 전: 낡은 연결됨으로 잠김)', () => {
+    const failed = Object.keys(PREP_CODE_TEXT).filter((c) => c !== 'ok' && c !== 'login');
+    for (const k of ['unreachable', 'sudo-password', 'lost', 'busy', 'queue-full', 'not-mine']) expect(failed).toContain(k);
+    for (const code of failed) {
+      // 서버 lastPrep 모양(ingestResult · markLost) — 실패면 넣은 것이 없다
+      const s = prepRowState(base({ lastPrep: { at: 3000, code, created: false, exists: false, added: false, have: false, differs: false } }));
+      expect({ code, settled: s.settled, can: s.can }).toEqual({ code, settled: false, can: true });
+    }
+    // 시한 · 멈춤은 키를 넣었어도 끝까지 확인하지 않았다 — 다시 준비할 수 있게 둔다(다시 준비는 같은 키를 다시 넣지 않는다)
+    for (const code of ['timeout', 'script', 'script-other']) expect(prepRowState(base({ lastPrep: { at: 3000, code, added: true } })).can).toBe(true);
+    // 수집 상태가 '연결됨' 이어도(열린 세션) 같다
+    expect(prepRowState(base({ login: { kind: 'ok', at: 2500 }, lastPrep: { at: 3000, code: 'lost' } })).can).toBe(true);
+  });
+  it('되돌림 → 성공한 준비(키를 넣었거나 확인) → undone 꺼짐 · 키 로그인 근거대로', () => {
+    for (const lp of [{ code: 'ok', added: true }, { code: 'ok', have: true }, { code: 'ok', differs: true }]) {
+      const s = prepRowState(base({ lastPrep: { at: 3000, ...lp } }));
+      expect(s.settled).toBe(true); expect(s.can).toBe(false);
+    }
+    // 넣었지만 키 로그인 실패(login) — 되돌림 표지는 꺼지고 키 로그인 칸(실패)이 판정한다
+    expect(prepRestored({ at: 3000, code: 'login', added: true }, undone)).toBe(true);
+    expect(prepRowState(base({ login: { kind: 'auth', at: 3000 }, lastPrep: { at: 3000, code: 'login', added: true } })).can).toBe(true);
+    expect(prepRowState(base({ lastPrep: { at: 3000, code: 'login', added: true } })).settled).toBe(true);
+    // 되돌림보다 앞선 준비 · 넣은 표지가 없는 'ok' 는 세지 않는다
+    expect(prepRestored({ at: 1500, code: 'ok', added: true }, undone)).toBe(false);
+    expect(prepRestored({ at: 3000, code: 'ok' }, undone)).toBe(false);
+    expect(prepRestored({ at: 3000, code: 'login', differs: true }, undone)).toBe(false);
+    expect(prepRestored(null, undone)).toBe(false);
+  });
+});
+
+describe('되돌리기 확인 창의 계정 두는 경우(반증 3차 unprep3-8 · 3-7)', () => {
+  const read = (rel) => fs.readFileSync(new URL(rel, import.meta.url), 'utf8');
+  it('목록은 UNPREP_KEEP_TEXT 에서 — 서버 UNPREP_KEEPS 와 1:1(결과만인 userdel 제외)', () => {
+    const src = read('../../../../server/src/focusmon/audit/unprep.js');
+    const m = /export const UNPREP_KEEPS = Object\.freeze\(\[([^\]]*)\]\)/.exec(src);
+    expect(m).toBeTruthy();
+    const server = [...m[1].matchAll(/'([a-z-]+)'/g)].map((x) => x[1]);
+    expect(Object.keys(UNPREP_KEEP_TEXT).sort()).toEqual([...server].sort());
+    const keys = unprepKeepConditions().map((x) => x.key);
+    expect([...keys, ...UNPREP_KEEP_RESULT_ONLY].sort()).toEqual([...server].sort());
+    expect(keys).not.toContain('userdel');
+    for (const k of ['sshd-match', 'sshd-unknown', 'other-auth', 'home-unreadable', 'crontab', 'busy']) expect(keys).toContain(k);
+    expect(unprepKeepConditions().every((x) => x.text === UNPREP_KEEP_TEXT[x.key])).toBe(true);
+  });
+  it('확인 창이 목록을 손으로 적지 않는다 · 수집 중이면 할 일을 알린다', () => {
+    const jsx = read('./FocusMonPrep.jsx');
+    expect(jsx).toMatch(/unprepKeepConditions\(\)\.map\(/);
+    expect(jsx).not.toMatch(/예약 작업\(crontab\) 없음 · 그 계정의 프로세스 없음/);
+    expect(jsx).toMatch(/수집 중이면 그 서버의 수집을 끝낸 뒤 다시 되돌리세요/);
+    expect(UNPREP_KEEP_TEXT.busy).toMatch(/수집 중이면 그 서버의 수집을 끝낸 뒤 다시 되돌리세요/);
   });
 });

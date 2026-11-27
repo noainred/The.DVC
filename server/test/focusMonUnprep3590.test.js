@@ -4,6 +4,8 @@
  *     심링크 거부 · 계정 지우기는 포탈 표지 · 남은 키 없음 · 프로세스 없음 · 디스크 점검 sudoers 에 없음 · 홈에 다른 것 없음일 때만
  *  ② 실행 — sudo 비밀번호면 올리지 않는다 · 명령 값은 계정 이름 하나 · 계정 지우기를 골랐는데 두었으면 partial · 준비 계정 자신 · root 거절 · 시한 산수
  *  ③ 접속 준비가 만든 계정에 표지를 남긴다(GECOS) — 되돌리기가 그 표지로 가른다
+ *  ⑥ 반증 3차(unprep3-1 · 3-2 · 3-3 · 3-5): 이 접속의 주소 · 포트로 sshd -T · 설정 본문의 Match 블록 키 소스(Include 포함) · %U · 시한에 끊겨도 한 일이 남음
+ *  ⑦ 반증 3차 unprep3-1 · 3-2 를 **실제 sshd**(-f 로 감싼 하네스 · 이 컨테이너에 /usr/sbin/sshd 가 있을 때만)로 — Match LocalPort · LocalAddress · Address · Host
  */
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -26,8 +28,19 @@ const I = await import('../src/focusmon/audit/install.js');
 const BLOB = `AAAAC3NzaC1lZDI1NTE5AAAAI${'k'.repeat(43)}`;
 const OTHER = `AAAAC3NzaC1lZDI1NTE5AAAAI${'z'.repeat(43)}`;
 
-function sandbox({ gecos = PR.ACCT_MARK, keys = null, procs = false, sudoers = '', extraHome = [], acct = 'dvcmon', uid = 1500, pass = '!!', cron = false, getentRc = null, sshFiles = [], homeLink = false, grepFail = null, sshdCfg = null, sysCron = '', atq = '', homeUnreadable = false, outerBlind = false, userdelHome = false } = {}) {
+const CONN = Object.freeze({ caddr: '10.0.0.5', laddr: '10.1.0.9', lport: 22 });
+const REAL_SSHD = '/usr/sbin/sshd';
+// 반증 3차: 설정 본문(cfgTree — 샌드박스 ssh 폴더 안의 상대 경로 → 내용 · {link} 심링크 · {dir} 폴더) · 실제 sshd 감싸기(realSshd) · 안쪽 뒤에 멈추는 runuser(ruHang) · 안쪽을 돌리지 못한 runuser(ruFail)
+function sandbox({ gecos = PR.ACCT_MARK, keys = null, procs = false, sudoers = '', extraHome = [], acct = 'dvcmon', uid = 1500, pass = '!!', cron = false, getentRc = null, sshFiles = [], homeLink = false, grepFail = null, sshdCfg = null, sysCron = '', atq = '', homeUnreadable = false, outerBlind = false, userdelHome = false,
+  cfgTree = null, realSshd = false, ruHang = false, ruFail = false } = {}) {
   const root = fs.mkdtempSync(path.join(DIR, 'sb-'));
+  const ssh = path.join(root, 'ssh'); fs.mkdirSync(ssh);
+  for (const [rel, v] of Object.entries(cfgTree || { sshd_config: 'PubkeyAuthentication yes\n' })) {
+    const f = path.join(ssh, rel); fs.mkdirSync(path.dirname(f), { recursive: true });
+    if (v && typeof v === 'object' && v.link) fs.symlinkSync(v.link, f);
+    else if (v && typeof v === 'object' && v.dir) fs.mkdirSync(f);
+    else fs.writeFileSync(f, String(v).split('@SSH@').join(ssh));
+  }
   const bin = path.join(root, 'bin'); const homes = path.join(root, 'home'); fs.mkdirSync(bin); fs.mkdirSync(homes);
   let home = path.join(homes, acct); fs.mkdirSync(path.join(home, '.ssh'), { recursive: true });
   for (const f of sshFiles) fs.writeFileSync(path.join(home, '.ssh', f), 'x');
@@ -42,7 +55,8 @@ function sandbox({ gecos = PR.ACCT_MARK, keys = null, procs = false, sudoers = '
   w('getent', getentRc != null ? `exit ${getentRc}` : `if [ "$1" = shadow ]; then grep "^$2:" '${sh}' || exit 2; else grep "^$2:" '${pw}' || exit 2; fi`);
   // 가짜 grep — 키 줄 빼기(-avF)만 흉내(쓰다 만 출력 · 오류 종료값)로 바꾸고 나머지는 진짜 grep
   // 가짜 sshd -T(그 계정에 쓰는 설정) · atq — 기본은 홈의 authorized_keys 하나 · 다른 소스 없음
-  w('sshd', sshdCfg === false ? 'exit 255' : `cat <<'CF'\n${sshdCfg || 'authorizedkeysfile .ssh/authorized_keys\nauthorizedkeyscommand none\nauthorizedprincipalscommand none\ntrustedusercakeys none'}\nCF`);
+  w('sshd', realSshd ? `echo "sshd $*" >> '${log}'; exec ${REAL_SSHD} -f '${path.join(ssh, 'sshd_config')}' "$@"`
+    : `echo "sshd $*" >> '${log}'\n${sshdCfg === false ? 'exit 255' : `cat <<'CF'\n${sshdCfg || 'authorizedkeysfile .ssh/authorized_keys\nauthorizedkeyscommand none\nauthorizedprincipalscommand none\ntrustedusercakeys none'}\nCF`}`);
   w('atq', atq ? `printf '%s\\n' '${atq}'` : 'exit 0');
   const etc = path.join(root, 'etc'); fs.mkdirSync(path.join(etc, 'cron.d'), { recursive: true }); fs.writeFileSync(path.join(etc, 'crontab'), sysCron);
   // homeUnreadable 'top' — 홈 맨 위 목록만 못 읽음(.ssh 는 읽힘 — 변이 3회차: 맨 위 검사를 빼도 .ssh 검사가 같은 까닭을 내 살아남았다)
@@ -52,21 +66,23 @@ function sandbox({ gecos = PR.ACCT_MARK, keys = null, procs = false, sudoers = '
   // userdel 이 홈을 못 지우고 실패(계정 줄은 지움)
   if (userdelHome) w('userdel', `for a; do n="$a"; done; grep -v "^$n:" '${pw}' > '${pw}.n'; mv '${pw}.n' '${pw}'; exit 12`);
   if (grepFail) w('grep', `case "$1" in -avF) ${grepFail === 'error' ? 'printf "%s\\n" "keep-only-first"; exit 2' : 'exit 0'} ;; esac; exec /usr/bin/grep "$@"`);
-  w('runuser', `echo "runuser $1 $2" >> '${log}'; shift 3; exec "$@"`);
+  w('runuser', ruFail ? `echo "runuser $1 $2" >> '${log}'; exit 1` : ruHang ? `echo "runuser $1 $2" >> '${log}'; shift 3; "$@"; r=$?; sleep 30; exit $r` : `echo "runuser $1 $2" >> '${log}'; shift 3; exec "$@"`);
   w('id', 'echo 0');
   w('pgrep', procs ? 'echo 4242; exit 0' : 'exit 1');
   if (!userdelHome) w('userdel', `echo "userdel $*" >> '${log}'; for a; do n="$a"; done; grep -v "^$n:" '${pw}' > '${pw}.n'; mv '${pw}.n' '${pw}'; rm -rf '${home}'`);
   const sud = path.join(root, 'sudoers'); fs.writeFileSync(sud, sudoers);
-  return { root, bin, home, pw, log, sud, cronDir, etc };
+  return { root, bin, home, pw, log, sud, cronDir, etc, ssh };
 }
-function runUnprep(sb, acct, { removeAccount = false, args, env = {} } = {}) {
-  const s = UP.unprepScript({ blob: BLOB }, { removeAccount })
+function runUnprep(sb, acct, { removeAccount = false, args, env = {}, conn = CONN, wrap = null } = {}) {
+  const s = UP.unprepScript({ blob: BLOB }, { removeAccount, conn })
+    .split(`SSHC='${UP.SSHD_CONFIG_PATH}'`).join(`SSHC='${path.join(sb.ssh, 'sshd_config')}'`)   // 실제 /etc/ssh 대신 샌드박스 설정 본문
+    .split(`SSHE='${UP.SSHD_DIR}'`).join(`SSHE='${sb.ssh}'`)
     .replace('PATH=/usr/sbin:/usr/bin:/sbin:/bin; export PATH', `PATH=${sb.bin}:/usr/bin:/bin; export PATH`)
     .split(B.SUDOERS_PATH).join(sb.sud)   // 실제 /etc/sudoers.d 대신 시험 파일
     .split('/var/spool/cron').join(sb.cronDir)
     .split('/etc/crontab').join(`${sb.etc}/crontab`).split('/etc/cron.d/').join(`${sb.etc}/cron.d/`);
   const f = path.join(sb.root, 'unprep.sh'); fs.writeFileSync(f, s);
-  const r = spawnSync('sh', [f, ...(args || [acct])], { encoding: 'utf8', env: { ...process.env, ...env } });
+  const r = spawnSync(wrap ? wrap[0] : 'sh', [...(wrap ? wrap.slice(1) : []), ...(wrap ? ['sh'] : []), f, ...(args || [acct])], { encoding: 'utf8', env: { ...process.env, ...env } });
   const ak = path.join(sb.home, '.ssh', 'authorized_keys');
   return { rc: r.status, out: r.stdout, p: UP.parseUnprepOut(r.stdout), log: fs.readFileSync(sb.log, 'utf8'), keys: fs.existsSync(ak) ? fs.readFileSync(ak, 'utf8') : null, acctGone: !fs.readFileSync(sb.pw, 'utf8').includes(`${acct}:`) };
 }
@@ -183,16 +199,16 @@ test('② 실행 — sudo 비밀번호면 올리지 않는다 · 명령 값 · p
   const T = { id: 'fm-aaaaaaaa09', name: 'kr-db-09', host: '10.1.0.9', port: 22, username: 'dvcmon' };
   const KEYS = { keyInfo: () => ({ usable: true, fingerprint: 'SHA256:fk', publicKey: `ssh-ed25519 ${BLOB} dvc-focusmon` }) };
   const credOk = () => ({ state: 'ok', src: 'corp', acct: 'root', key: 'kr-root', auth: { username: 'root', privateKey: 'ROOT-PEM', fingerprint: 'SHA256:rootfp' } });
-  const fake = ({ priv = 'root', out = '##DQ step key\n##DQ removed 1\n##DQ keys 0\n##DQ ok\n##DQ rc 0' } = {}) => {
+  const fake = ({ priv = 'root', out = '##DQ step key\n##DQ removed 1\n##DQ keys 0\n##DQ ok\n##DQ rc 0', conn = '##DP conn 10.0.0.5 50122 10.1.0.9 22' } = {}) => {
     const log = { execs: [], writes: [] };
-    return { log, connect: async (_o, fn) => fn({ exec: async (cmd) => { log.execs.push(cmd); return cmd === I.PRIV_COMMAND ? { stdout: `##DI priv ${priv}\n` } : { stdout: out }; }, writeFile: async (p, c, m) => { log.writes.push({ p, c, m }); } }) };
+    return { log, connect: async (_o, fn) => fn({ exec: async (cmd) => { log.execs.push(cmd); return cmd === PR.PREP_PRIV_COMMAND ? { stdout: `##DI priv ${priv}\n${conn}\n` } : { stdout: out }; }, writeFile: async (p, c, m) => { log.writes.push({ p, c, m }); } }) };
   };
   let f = fake({ priv: 'no' });
   assert.equal((await UP.unprepOnce(T, { keys: KEYS, connect: f.connect, credOf: credOk })).unprep.code, 'sudo-password'); assert.equal(f.log.writes.length, 0);
   f = fake();
   let r = await UP.unprepOnce(T, { keys: KEYS, connect: f.connect, credOf: credOk, expect: { removeAccount: false } });
   assert.equal(r.unprep.code, 'ok'); assert.equal(r.unprep.removed, 1);
-  assert.match(f.log.writes[0].p, UP.UNPREP_FILE_RE); assert.equal(f.log.writes[0].c, UP.unprepScript({ blob: BLOB }, { removeAccount: false }), '올린 파일에 이 노드 블롭 · 선택이 고정');
+  assert.match(f.log.writes[0].p, UP.UNPREP_FILE_RE); assert.equal(f.log.writes[0].c, UP.unprepScript({ blob: BLOB }, { removeAccount: false, conn: CONN }), '올린 파일에 이 노드 블롭 · 선택 · 이 접속의 주소 · 포트가 고정');
   assert.match(f.log.execs.find((x) => x.includes('.dvc-fm-unprep.')), /^\/bin\/sh "\$HOME\/\.dvc-fm-unprep\.[0-9a-f]{16}\.sh" dvcmon; echo "##DQ rc \$\?"; rm -f /, 'root 접속이면 sudo 없이 · 값은 계정 이름 하나');
   f = fake({ out: '##DQ step key\n##DQ removed 1\n##DQ keys 0\n##DQ step acct\n##DQ keep unmarked\n##DQ ok\n##DQ rc 0' });
   r = await UP.unprepOnce(T, { keys: KEYS, connect: f.connect, credOf: credOk, expect: { removeAccount: true } });
@@ -272,10 +288,150 @@ test('⑤ 라우트 문 · 감사 · 데모 · 웹 글 1:1', async () => {
   assert.equal(W.prepRowState({ login, cred: { state: 'ok' } }).settled, true);
   assert.equal(W.prepRowState({ login, cred: { state: 'ok' }, lastUnprep: { code: 'ok', removed: 1, at: 2000 } }).settled, false, '되돌린 뒤에는 다시 준비할 수 있다(반증 unprep-6)');
   assert.equal(W.prepRowState({ login: { kind: 'ok', at: 3000 }, cred: { state: 'ok' }, lastUnprep: { code: 'ok', removed: 1, at: 2000 } }).settled, false, '반증 2차 unprep2-2: 로그인 시각이 밀려도(엣지 상태 시각) 새 준비 전까지는 다시 준비할 수 있다');
-  assert.equal(W.prepRowState({ login: { kind: 'ok', at: 3000 }, cred: { state: 'ok' }, lastUnprep: { code: 'ok', removed: 1, at: 2000 }, lastPrep: { at: 2500, code: 'ok' } }).settled, true, '그 뒤에 다시 준비했으면 준비됨');
+  assert.equal(W.prepRowState({ login: { kind: 'ok', at: 3000 }, cred: { state: 'ok' }, lastUnprep: { code: 'ok', removed: 1, at: 2000 }, lastPrep: { at: 2500, code: 'ok', added: true } }).settled, true, '그 뒤에 다시 준비했으면(키를 넣고 확인) 준비됨');
+  // 반증 3차 unprep3-4: 실패한 준비는 '새 준비' 가 아니다 — 낡은 '연결됨' 으로 다시 잠그지 않는다(웹 시험이 코드마다 본다)
+  for (const code of ['unreachable', 'sudo-password', 'lost', 'busy', 'queue-full', 'not-mine']) {
+    assert.equal(W.prepRowState({ login, cred: { state: 'ok' }, lastUnprep: { code: 'ok', removed: 1, at: 2000 }, lastPrep: { at: 3000, code } }).can, true, code);
+  }
+  // 반증 3차 unprep3-8: 확인 창 목록(조건) + 결과만인 까닭 = 서버 UNPREP_KEEPS(1:1)
+  assert.deepEqual([...W.unprepKeepConditions().map((x) => x.key), ...W.UNPREP_KEEP_RESULT_ONLY].sort(), [...UP.UNPREP_KEEPS].sort());
+  assert.ok(UP.UNPREP_KEEPS.includes('sshd-match'));
+  assert.match(W.UNPREP_KEEP_TEXT.busy, /수집을 끝낸 뒤 다시 되돌리세요/, '반증 3차 unprep3-7: 수집 중이면 할 일');
   const t = W.unprepResultText({ code: 'partial', removed: 1, keys: 0, asked: true, keep: 'audit-sudoers' });
   assert.equal(t.tone, 'warn'); assert.match(t.sub, /키 줄 1개 거둠 · 남은 키 0줄 · 계정 둠 — 디스크 점검 sudoers/);
   assert.equal(W.unprepRowState({ username: 'root', cred: { state: 'ok' } }).can, false);
   assert.equal(W.unprepRowState({ username: 'u', cred: { state: 'ok' }, job: { mode: 'run' } }).can, false);
   assert.equal(W.unprepRowState({ username: 'u', cred: { state: 'ambig' } }).needPick, true);
+});
+
+const MINE = `restrict ssh-ed25519 ${BLOB} dvc-focusmon\n`;
+test('⑥-1 반증 3차 unprep3-1 — 이 접속의 주소 · 포트로 sshd -T · 접속 값을 모르면 키만 거두고 계정은 둔다', () => {
+  const mine = MINE;
+  // 3-1: 명세는 접속 준비(prep.js)와 같은 꼴 — user · host · addr · laddr · lport(수정 전: host=localhost,addr=127.0.0.1 — Match LocalPort 가 있으면 sshd -T 가 늘 실패)
+  let sb = sandbox({ keys: mine });
+  let r = runUnprep(sb, 'dvcmon', { removeAccount: true });
+  assert.equal(r.p.deleted, true, r.out);
+  assert.match(r.log, /^sshd -T -C user=dvcmon,host=10\.0\.0\.5,addr=10\.0\.0\.5,laddr=10\.1\.0\.9,lport=22$/m, r.log);
+  // 접속 값을 모르면 키는 거두고 계정은 둔다(sshd 에 묻지 않는다)
+  sb = sandbox({ keys: mine });
+  r = runUnprep(sb, 'dvcmon', { removeAccount: true, conn: null });
+  assert.equal(r.p.removed, 1, r.out); assert.equal(r.p.keep, 'sshd-unknown'); assert.equal(r.acctGone, false); assert.doesNotMatch(r.log, /^sshd /m);
+  assert.equal(runUnprep(sandbox({ keys: mine }), 'dvcmon', { conn: null }).p.removed, 1, '계정 지우기를 고르지 않으면 접속 값과 무관');
+});
+
+test('⑥-2 반증 3차 unprep3-2 — 설정 본문(Include 포함)의 Match 블록 안 키 소스는 계정을 둔다 · 못 읽음 · 모름은 sshd-unknown', () => {
+  const mine = MINE;
+  // 3-2: 설정 본문에서 Match 줄 뒤의 키 소스 → 둔다(sshd-match) · none · 다른 지시어 · 주석은 아님
+  const keepCfg = (tree, o = {}) => { const x = runUnprep(sandbox({ keys: mine, cfgTree: tree, ...o }), 'dvcmon', { removeAccount: true }); return x.p.keep ?? (x.p.deleted ? 'deleted' : `?${x.out}`); };
+  assert.equal(keepCfg({ sshd_config: 'Match Address 10.0.0.0/8\n  AuthorizedKeysFile .ssh/authorized_keys /etc/ssh/keys/%u\n' }), 'sshd-match', 'Match Address 안의 홈 밖 키 파일');
+  assert.equal(keepCfg({ sshd_config: 'Match Host *.corp\n\tAuthorizedKeysCommand /usr/bin/fetch-keys %u\n' }), 'sshd-match', 'Match Host 안의 키 명령');
+  assert.equal(keepCfg({ sshd_config: 'match user ops\n  trustedusercakeys /etc/ssh/ca.pub\n' }), 'sshd-match', '대소문자 무시');
+  assert.equal(keepCfg({ sshd_config: 'Match Group admins\n  AuthorizedPrincipalsFile /etc/ssh/principals/%u\n' }), 'sshd-match');
+  assert.equal(keepCfg({ sshd_config: 'Match User x\n  AuthorizedPrincipalsCommand=/usr/bin/p %u\n' }), 'sshd-match', '키워드=값 꼴');
+  assert.equal(keepCfg({ sshd_config: 'Match User x\n  AuthorizedKeysCommand none\n  TrustedUserCAKeys NONE\n  ForceCommand internal-sftp\n' }), 'deleted', '값 none(대소문자 무시) · 키 소스가 아닌 지시어는 아님');
+  assert.equal(keepCfg({ sshd_config: 'AuthorizedKeysFile .ssh/authorized_keys\nMatch User x\n  X11Forwarding no\n' }), 'deleted', 'Match 앞(전역)의 키 소스는 sshd -T 가 본다');
+  assert.equal(keepCfg({ sshd_config: '#Match User anoncvs\n#  AuthorizedKeysFile /etc/x/%u\n' }), 'deleted', '주석');
+  // Include — 상대 경로는 /etc/ssh 기준 · Match 안의 Include 는 그 파일 전체가 Match 안 · 여러 단 · 글롭
+  assert.equal(keepCfg({ sshd_config: 'Match User ops\n  Include extra.conf\n', 'extra.conf': 'AuthorizedKeysFile /etc/ssh/k/%u\n' }), 'sshd-match', 'Match 안의 Include');
+  assert.equal(keepCfg({ sshd_config: 'Include sshd_config.d/*.conf\n', 'sshd_config.d/50-site.conf': 'Match Address 10.0.0.0/8\n  AuthorizedKeysFile /etc/ssh/k/%u\n' }), 'sshd-match', 'Include 한 파일 안의 Match');
+  assert.equal(keepCfg({ sshd_config: 'Include d/*.conf\n', 'd/10.conf': 'Include deep/x.conf\n', 'deep/x.conf': 'Match User a\n  AuthorizedKeysFile /k/%u\n' }), 'sshd-match', '두 단 Include');
+  assert.equal(keepCfg({ sshd_config: 'Match User a\n  Include l1.conf\n', 'l1.conf': 'Include l2.conf\n', 'l2.conf': 'AuthorizedKeysFile /k/%u\n' }), 'sshd-match', 'Match 안의 두 단 Include — 둘째 파일도 Match 안');
+  assert.equal(keepCfg({ sshd_config: 'Include @SSH@/abs.conf\n', 'abs.conf': 'Match User a\n  AuthorizedKeysCommand /x\n' }), 'sshd-match', '절대 경로 Include');
+  assert.equal(keepCfg({ sshd_config: 'Include g.conf\nMatch User a\n  X11Forwarding no\n', 'g.conf': 'AuthorizedKeysFile .ssh/authorized_keys\n' }), 'deleted', 'Match 앞의 Include 는 전역');
+  assert.equal(keepCfg({ sshd_config: 'Include m.conf\nAuthorizedKeysFile .ssh/authorized_keys\n', 'm.conf': 'Match User a\n  X11Forwarding no\n' }), 'deleted', 'Include 한 파일의 Match 는 부모로 번지지 않는다(실제 sshd 9.6 과 같다)');
+  assert.equal(keepCfg({ sshd_config: 'Include nothing.d/*.conf /etc/ssh/none-such.conf\n' }), 'deleted', '맞는 파일이 없는 Include 는 sshd 도 건너뛴다');
+  // 못 읽음 · 모름 → sshd-unknown
+  assert.equal(keepCfg({ 'other.conf': 'x\n' }), 'sshd-unknown', 'sshd_config 가 없음');
+  assert.equal(keepCfg({ sshd_config: 'Include dangling.conf\n', 'dangling.conf': { link: '/nonexistent/dvc-x.conf' } }), 'sshd-unknown', '끊긴 심링크 Include');
+  assert.equal(keepCfg({ sshd_config: 'Include adir\n', adir: { dir: true } }), 'sshd-unknown', '폴더를 Include');
+  assert.equal(keepCfg({ sshd_config: 'Include "/etc/ssh/my conf.d/*.conf"\n' }), 'sshd-unknown', '따옴표 · 공백이 든 Include 인자는 나눠 읽지 않는다');
+  assert.equal(keepCfg({ sshd_config: 'Include sshd_config\n' }), 'sshd-unknown', '스스로를 Include — 깊이 상한');
+  assert.equal(keepCfg({ sshd_config: 'Include a.conf a.conf\n', 'a.conf': 'Include a.conf a.conf\n' }), 'sshd-unknown', '갈래가 늘어남 — 파일 수 상한');
+});
+
+test('⑥-3 반증 3차 unprep3-3 — AuthorizedKeysFile 의 %U(숫자 uid)를 푼다 · 모르는 토큰은 모름', () => {
+  const mine = MINE;
+  // 3-3: %U(숫자 uid) · 모르는 토큰 · %% 글자
+  fs.writeFileSync(path.join(DIR, 'centralU-1500'), `ssh-ed25519 ${OTHER} ops\n`);
+  fs.writeFileSync(path.join(DIR, 'pct%u'), `ssh-ed25519 ${OTHER} ops\n`);
+  const akf = (v) => runUnprep(sandbox({ keys: mine, sshdCfg: `authorizedkeysfile .ssh/authorized_keys ${v}\nauthorizedkeyscommand none\ntrustedusercakeys none` }), 'dvcmon', { removeAccount: true }).p.keep;
+  assert.equal(akf(`${DIR}/centralU-%U`), 'other-keys', '%U 를 풀어 중앙 파일의 키를 본다(수정 전: 글자 그대로 — 없는 파일로 보고 지웠다)');
+  assert.equal(akf(`${DIR}/central-%Z`), 'sshd-unknown', '풀고도 % 가 남으면 모름');
+  assert.equal(akf(`${DIR}/pct%%u`), 'other-keys', '%% 는 글자 % 하나');
+  assert.equal(akf(`${DIR}/centralU-%U-none`), null, '풀었는데 파일이 없으면 그대로');
+  assert.equal(runUnprep(sandbox({ keys: mine, sshdCfg: 'authorizedkeysfile .ssh/authorized_keys NONE\nauthorizedkeyscommand none\ntrustedusercakeys none' }), 'dvcmon', { removeAccount: true }).p.deleted, true, '값 NONE 은 건너뜀');
+  fs.rmSync(path.join(DIR, 'centralU-1500')); fs.rmSync(path.join(DIR, 'pct%u'));
+});
+
+test('⑥-4 반증 3차 unprep3-5 — 안쪽 줄은 받는 대로 흘린다(시한에 끊겨도 한 일이 남음) · 종료값은 바깥이 받는다', { skip: spawnSync('sh', ['-c', 'command -v timeout']).status === 0 ? false : 'timeout 명령이 없음(건너뜀)' }, () => {
+  const mine = MINE; let sb; let r;
+  // 3-5: 안쪽 줄은 받는 대로 흘린다 — runuser 가 안쪽을 마친 뒤 멈춰 시한에 끊겨도 'removed' · 'keys' 가 남는다
+  sb = sandbox({ keys: `ssh-ed25519 ${OTHER} ops\n${mine}`, ruHang: true });
+  const t0 = Date.now();
+  r = runUnprep(sb, 'dvcmon', { wrap: ['timeout', '-k', '1', '2'] });
+  assert.ok(Date.now() - t0 < 15_000);
+  assert.equal(r.rc, 124, r.out); assert.equal(r.p.ok, false);
+  assert.equal(r.p.removed, 1, `시한에 끊겨도 거둔 수가 남는다(수정 전: '##DQ step key' 만) — ${JSON.stringify(r.out)}`); assert.equal(r.p.keys, 1);
+  assert.equal(r.keys, `ssh-ed25519 ${OTHER} ops\n`, '키는 실제로 거둬졌다');
+  // 종료값은 바깥(root)이 받는다 — 판정용 줄은 출력에 흘리지 않는다 · runuser 가 안쪽을 돌리지 못하면 key-write
+  r = runUnprep(sandbox({ keys: mine }), 'dvcmon'); assert.doesNotMatch(r.out, /##DQ irc/); assert.equal(r.p.ok, true);
+  r = runUnprep(sandbox({ keys: mine, ruFail: true }), 'dvcmon'); assert.equal(r.p.fail, 'key-write', r.out);
+});
+
+test('⑥-5 반증 3차 unprep3-1 — 실행: 접속 준비와 같은 권한 확인으로 이 접속의 주소 · 포트를 받아 파일에 고정 · 모르면 키 거두기만', async () => {
+  I._resetInstallForTest();
+  const T = { id: 'fm-aaaaaaaa11', name: 'kr-db-11', host: '10.1.0.9', port: 22, username: 'dvcmon' };
+  const KEYS = { keyInfo: () => ({ usable: true, fingerprint: 'SHA256:fk', publicKey: `ssh-ed25519 ${BLOB} dvc-focusmon` }) };
+  const credOk = () => ({ state: 'ok', src: 'corp', acct: 'root', key: 'kr-root', auth: { username: 'root', privateKey: 'ROOT-PEM', fingerprint: 'SHA256:rootfp2' } });
+  const mk = (connLine) => { const log = { execs: [], writes: [] }; return { log, connect: async (_o, fn) => fn({ exec: async (cmd) => { log.execs.push(cmd); return cmd === PR.PREP_PRIV_COMMAND ? { stdout: `##DI priv sudo\n${connLine}` } : { stdout: '##DQ step key\n##DQ removed 1\n##DQ keys 0\n##DQ step acct\n##DQ keep sshd-unknown\n##DQ ok\n##DQ rc 0' }; }, writeFile: async (p, c) => { log.writes.push({ p, c }); } }) }; };
+  let f = mk('##DP conn 192.0.2.7 41000 198.51.100.3 2222\n');
+  let r = await UP.unprepOnce(T, { keys: KEYS, connect: f.connect, credOf: credOk, expect: { removeAccount: true } });
+  assert.equal(f.log.execs[0], PR.PREP_PRIV_COMMAND, '권한 확인은 접속 준비와 같은 명령(SSH_CONNECTION 포함)');
+  assert.equal(f.log.writes[0].c, UP.unprepScript({ blob: BLOB }, { removeAccount: true, conn: { caddr: '192.0.2.7', laddr: '198.51.100.3', lport: 2222 } }));
+  assert.match(f.log.writes[0].c, /^CADDR='192\.0\.2\.7'$/m); assert.match(f.log.writes[0].c, /^LPORT='2222'$/m);
+  assert.match(f.log.execs.find((x) => x.includes('.dvc-fm-unprep.')), /^sudo -n \/bin\/sh "\$HOME\/\.dvc-fm-unprep\.[0-9a-f]{16}\.sh" dvcmon;/, '명령 값은 여전히 계정 이름 하나');
+  assert.equal(r.unprep.code, 'partial');
+  // 접속 값이 없거나 규칙 밖 — 멈추지 않고(conn-unknown 이 아니다) 빈 값으로 올린다(파일이 계정을 둔다)
+  for (const bad of ['', '##DP conn 1.2.3.4;id 1 5.6.7.8 22\n', '##DP conn 1.2.3.4 1 5.6.7.8 99999\n']) {
+    f = mk(bad);
+    r = await UP.unprepOnce(T, { keys: KEYS, connect: f.connect, credOf: credOk, expect: { removeAccount: true } });
+    assert.equal(f.log.writes.length, 1, JSON.stringify(bad)); assert.equal(f.log.writes[0].c, UP.unprepScript({ blob: BLOB }, { removeAccount: true, conn: null }));
+    assert.match(f.log.writes[0].c, /^CADDR=''$/m);
+  }
+  assert.throws(() => UP.unprepScript({ blob: BLOB }, { conn: { caddr: "1.2.3.4'", laddr: '1.1.1.1', lport: 22 } }), /규칙/);
+  assert.throws(() => UP.unprepScript({ blob: BLOB }, { conn: { caddr: '1.2.3.4', laddr: '1.1.1.1', lport: 0 } }), /규칙/);
+  assert.throws(() => UP.unprepScript({ blob: BLOB }, { conn: { caddr: '1.2.3.4\n##DP conn 1.1.1.1 1 2.2.2.2 22', laddr: '2.2.2.2', lport: 22 } }), /규칙/);
+});
+
+// 반증 3차 unprep3-1 · 3-2: 실제 sshd(-f 로 감싼 하네스 — 실제 /etc/ssh 를 읽지도 바꾸지도 않는다). 없으면 건너뛴다(건너뜀 표시).
+const HAVE_SSHD = fs.existsSync(REAL_SSHD) && spawnSync('sh', ['-c', 'command -v ssh-keygen']).status === 0;
+const realHarness = () => {
+  const hk = path.join(DIR, 'hostkey-ed25519');
+  if (!fs.existsSync(hk)) assert.equal(spawnSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', hk]).status, 0);
+  return { hk, real: (cfg) => runUnprep(sandbox({ keys: MINE, realSshd: true, cfgTree: { sshd_config: `HostKey ${hk}\n${cfg}` } }), 'dvcmon', { removeAccount: true }) };
+};
+const SKIP_REAL = HAVE_SSHD ? false : `${REAL_SSHD} · ssh-keygen 이 없음(건너뜀)`;
+test('⑦-1 반증 3차 unprep3-1 — 실제 sshd 로: Match LocalPort · LocalAddress 가 있어도 sshd -T 로 판정한다', { skip: SKIP_REAL }, () => {
+  const { hk, real } = realHarness();
+  // 실제 sshd 가 이 명세로 설정을 낸다(rc 0)는 것부터 — 아래 판정이 sshd-unknown 으로 빠지지 않게
+  assert.equal(spawnSync(REAL_SSHD, ['-f', '/dev/null', '-o', `HostKey=${hk}`, '-T', '-C', 'user=dvcmon,host=10.0.0.5,addr=10.0.0.5,laddr=10.1.0.9,lport=22']).status, 0);
+  let r = real('Match LocalPort 2222\n  ForceCommand internal-sftp\n');
+  assert.equal(r.p.deleted, true, `Match LocalPort(수정 전: lport 가 명세에 없어 sshd -T 가 255 → sshd-unknown) — ${r.out}`);
+  r = real('Match LocalAddress 10.9.9.9\n  ForceCommand internal-sftp\n');
+  assert.equal(r.p.deleted, true, `Match LocalAddress(OpenSSH 8.0 은 laddr 없으면 실패 · 이 9.6 은 조용히 불일치) — ${r.out}`);
+  // 이 접속에 맞는 Match LocalPort 22 블록(키 소스가 아닌 지시어) — sshd -T 가 이 접속 값으로 그 블록을 적용해도 판정이 끝까지 간다
+  r = real('Match LocalPort 22\n  PasswordAuthentication no\n');
+  assert.equal(r.p.deleted, true, r.out);
+});
+test('⑦-2 반증 3차 unprep3-2 · 3-3 — 실제 sshd 로: Match Address · Host 안 중앙 키 파일은 둔다 · 전역 %U 중앙 파일', { skip: SKIP_REAL }, () => {
+  const { real } = realHarness(); let r;
+  const kd = fs.mkdtempSync(path.join(DIR, 'rk-')); fs.writeFileSync(path.join(kd, 'dvcmon'), `ssh-ed25519 ${OTHER} ops\n`); fs.writeFileSync(path.join(kd, '1500'), `ssh-ed25519 ${OTHER} ops\n`);
+  r = real(`Match Address 10.0.0.0/8\n  AuthorizedKeysFile .ssh/authorized_keys ${kd}/%u\n`);
+  assert.equal(r.p.keep, 'sshd-match', `Match Address 안의 중앙 키 파일(수정 전: 127.0.0.1 로 봐서 지웠다) — ${r.out}`); assert.equal(r.acctGone, false); assert.equal(r.p.removed, 1, '키는 거둔다');
+  r = real(`Match Host *.corp\n  AuthorizedKeysFile .ssh/authorized_keys ${kd}/%u\n`);
+  assert.equal(r.p.keep, 'sshd-match', r.out);
+  r = real(`AuthorizedKeysFile .ssh/authorized_keys ${kd}/%U\n`);
+  assert.equal(r.p.keep, 'other-keys', `전역 %U 중앙 파일(실제 sshd -T 는 %U 를 글자 그대로 낸다) — ${r.out}`);
+  r = real(`AuthorizedKeysFile .ssh/authorized_keys ${kd}/none-%u\n`);
+  assert.equal(r.p.deleted, true, `대조: 중앙 파일이 없으면 지운다 — ${r.out}`);
 });

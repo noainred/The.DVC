@@ -128,14 +128,28 @@ export function sharedWhy(list) {
 }
 
 /**
+ * 반증 3차 unprep3-4: 되돌린(u) 뒤의 준비(p)가 키를 다시 넣었거나 확인했나 — 서버 audit/service.js ingestResult 의 lastPrep 칸으로 본다.
+ *   'ok'(넣음 · 이미 있음 · 다른 옵션으로 있음 + 연결 시험 통과) · 'login'(넣음 · 이미 있음 — 연결 시험만 실패)만. 그 밖의 까닭(시한 · 멈춤 포함 — 끝까지 확인하지 않음)은
+ *   세지 않는다 — 다시 준비할 수 있게 두는 쪽(다시 준비는 같은 키를 다시 넣지 않는다 · 'have').
+ */
+export function prepRestored(p, u) {
+  if (!p || !u || !(Number(p.at) > Number(u.at))) return false;
+  if (p.code === 'ok') return p.added === true || p.have === true || p.differs === true;
+  if (p.code === 'login') return p.added === true || p.have === true;
+  return false;
+}
+
+/**
  * 한 행의 자동 준비 판정.
  * @returns {{settled:boolean, can:boolean, why:string|null, audit:{can:boolean, why:string|null}}}
  */
 export function prepRowState(r, pick = null) {
   // 묶음 C 반증 unprep-6 · 2차 unprep2-2: 되돌리기(키를 거둠 · 계정을 지움)가 성공했으면 **그 뒤 새 준비가 있기 전까지** 다시 준비할 수 있다 —
   //   로그인 근거 시각과 견주면 엣지 상태 시각이 동기화마다 앞으로 옮겨져(10분 넘으면 지금 − 10분) 되돌린 뒤 다시 잠겼다.
+  // 반증 3차 unprep3-4(재현): '새 준비' 는 **키를 다시 넣었거나 확인한 준비**만 센다(prepRestored) — 실패한 준비(접속 못 함 · sudo 비밀번호 · lost · busy 등)도
+  //   lastPrep 에 남아 그 뒤 낡은 '연결됨'(열린 수집 세션 · 원래 준비의 연결 시험)으로 다시 잠겼다.
   const u = r?.lastUnprep;
-  const undone = !!(u && (u.code === 'ok' || u.code === 'partial') && (u.removed > 0 || u.deleted) && !(r?.lastPrep && Number(r.lastPrep.at) > Number(u.at)));
+  const undone = !!(u && (u.code === 'ok' || u.code === 'partial') && (u.removed > 0 || u.deleted) && !prepRestored(r?.lastPrep, u));
   const settled = loginOk(r?.login) && !undone;
   const c = r?.cred || { state: 'error' };
   let why = null;
@@ -197,11 +211,22 @@ export const UNPREP_CODE_TEXT = Object.freeze({
 });
 /** 계정을 둔 까닭(서버 UNPREP_KEEPS 와 1:1). */
 export const UNPREP_KEEP_TEXT = Object.freeze({
-  unmarked: '포탈이 만든 표지가 없는 계정(사람이 만들었거나 v3.59.0 전에 만듦)', 'other-keys': '다른 키가 남아 있음', busy: '그 계정의 프로세스가 돌고 있음',
+  unmarked: '포탈이 만든 표지가 없는 계정(사람이 만들었거나 v3.59.0 전에 만듦)', 'other-keys': '다른 키가 남아 있음(홈 · 홈 밖 키 파일)',
+  // 반증 3차 unprep3-7: 수집 중이면 수집기가 그 계정으로 세션을 열어 두어 늘 여기서 둔다 — 할 일을 함께 알린다
+  busy: '그 계정의 프로세스가 돌고 있음 — 수집 중이면 그 서버의 수집을 끝낸 뒤 다시 되돌리세요',
   'audit-sudoers': '디스크 점검 sudoers 에 그 계정이 있음 — 디스크 점검을 먼저 제거하세요', 'home-files': '홈에 다른 파일이 있음(대화형 기록 파일 포함)', userdel: '계정을 지우지 못함',
   'ssh-files': '.ssh 에 다른 파일이 있음(개인키 · authorized_keys2 · config 등)', password: '비밀번호가 걸린 계정(사람이 쓰는 계정)', crontab: '예약 작업(crontab · /etc/cron.d · at)이 있는 계정',
-  'other-auth': '홈 밖의 키 · 인증서 경로(AuthorizedKeysCommand · 인증서 CA)를 sshd 가 쓰는 계정', 'sshd-unknown': 'sshd 설정을 읽지 못해 다른 키가 있는지 모름', 'home-unreadable': '홈을 읽지 못해 남은 것이 있는지 모름(NFS 등)',
+  'other-auth': '홈 밖의 키 · 인증서 경로(AuthorizedKeysCommand · 인증서 CA)를 sshd 가 쓰는 계정', 'home-unreadable': '홈을 읽지 못해 남은 것이 있는지 모름(NFS 등)',
+  'sshd-unknown': 'sshd 설정을 읽지 못해(설정 · Include 파일 · 이 접속의 주소 · 포트 · 모르는 % 토큰) 다른 키가 있는지 모름',
+  // 반증 3차 unprep3-2: 다른 출발지(사람 · 배스천)에만 맞는 Match 블록의 키 소스는 이 노드의 접속으로 본 sshd 설정에 보이지 않는다
+  'sshd-match': 'sshd 설정의 Match 블록 안에 키 소스(AuthorizedKeysFile · AuthorizedKeysCommand · 인증서 CA 등)가 있음 — 다른 접속 경로로 그 계정에 키가 있을 수 있음',
 });
+/** 지우기를 해 본 뒤의 결과(확인 창의 '두는 경우' 목록에 넣지 않는다 — 조건이 아니다). */
+export const UNPREP_KEEP_RESULT_ONLY = Object.freeze(['userdel']);
+/** 반증 3차 unprep3-8: 되돌리기 확인 창의 '계정을 두는 경우' 목록 — UNPREP_KEEP_TEXT 에서 만든다(손으로 적은 목록이 서버 UNPREP_KEEPS 와 어긋났다 · 시험 대조). */
+export function unprepKeepConditions() {
+  return Object.entries(UNPREP_KEEP_TEXT).filter(([k]) => !UNPREP_KEEP_RESULT_ONLY.includes(k)).map(([key, text]) => ({ key, text }));
+}
 /** 되돌리기 파일이 멈춘 까닭(서버 UNPREP_FAILS 와 1:1 · 시험 대조). */
 export const UNPREP_FAIL_TEXT = Object.freeze({
   args: '계정 이름이 규칙에 맞지 않음', 'not-root': 'root 로 돌지 않음', 'acct-root': 'uid 0 계정', 'no-runuser': 'runuser 가 없음', 'acct-home': '홈 디렉터리가 없거나 이상함(심링크 · 폴더 아님 · 규칙 밖 글자 · 들어갈 수 없음)',
