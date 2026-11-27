@@ -221,7 +221,7 @@ export const INSTALL_STEPS = Object.freeze(['dir', 'files', 'sudoers', 'old']);
 export const REMOTE_KILL_S = 5;
 export const INSTALL_REMOTE_LIMIT_S = 80;
 /** 스스로 시한을 거는 파일 이름(포탈이 올린 난수 이름 — 절대 경로일 때만). */
-export const SELF_TIMEOUT_NAMES = Object.freeze({ install: '.dvc-da-install.*.sh', prep: '.dvc-fm-prep.*.sh' });
+export const SELF_TIMEOUT_NAMES = Object.freeze({ install: '.dvc-da-install.*.sh', prep: '.dvc-fm-prep.*.sh', uninstall: '.dvc-da-uninstall.*.sh', unprep: '.dvc-fm-unprep.*.sh' });
 /**
  * 스스로 시한(셸 조각 — 파일 머리 PATH 다음에). 값은 이 파일의 상수뿐.
  * 반증 F1(sudo-timeout · 재현): 처음 판은 `[ -f "$0" ]` 만 봐, `sh -s` · `curl … | sudo sh` 처럼 표준 입력으로 돌리면 $0 이 'sh' 가 되고
@@ -337,5 +337,76 @@ ${oldClean}echo "##DI ok"
 echo "설치했습니다 — 수집 계정 $ACCT · 디렉터리 ${P.dir || '기본 경로'} · 포탈 › 서버 집중 모니터링 › 디스크 점검에서 '준비 상태 다시 확인' 을 누르세요."
 `;
 }
+/* ── 제거(v3.58.0 묶음 C ⑨ — 사용자 "모두 넣어서 구현해줘" · 11-20 남은 일 '디스크 점검 제거 단추') ─────────────────────── */
+/** 제거 파일의 원격 시한(초) — 설치와 같은 산수(원격 시한 + KILL 유예 < 그 exec 시한 — 시험 고정). */
+export const UNINSTALL_REMOTE_LIMIT_S = 40;
+/** 제거 파일이 멈춘 까닭(웹 `UNINSTALL_FAIL_TEXT` 와 같다). */
+export const UNINSTALL_FAILS = Object.freeze(['args', 'not-root']);
+/**
+ * 지우는 함수(셸 조각 — 시험이 이 조각만 떼어 임시 파일에 돌린다):
+ *  · `da_rm <파일> <sha256>` — **포탈 판본과 같은** 일반 파일만 지운다(심링크 · 다른 종류 · 내용이 바뀐 파일은 두고 알린다 — 관리자가 손댄 것을 지우지 않는다).
+ *  · `da_sudoers <파일> <실행 파일 경로>` — 포탈이 쓴 꼴의 줄(주석 · `Defaults!<실행 파일> !requiretty` · `<계정> ALL=(root) NOPASSWD: <실행 파일> ""`)만 있고
+ *    규칙 줄이 하나 이상일 때만 지운다. 다른 줄이 하나라도 있으면 두고 알린다(사람이 더한 규칙을 지우지 않는다).
+ *  출력 표지: `##DU rm|keep|absent <경로> [까닭]`.
+ */
+export const UNINSTALL_FUNCS = `da_rm() {
+  if [ -L "$1" ]; then echo "##DU keep $1 link"; return 0; fi
+  if [ ! -e "$1" ]; then echo "##DU absent $1"; return 0; fi
+  if [ ! -f "$1" ]; then echo "##DU keep $1 notfile"; return 0; fi
+  h=$(sha256sum "$1" 2>/dev/null | cut -c1-64)
+  if [ "$h" != "$2" ]; then echo "##DU keep $1 changed"; return 0; fi
+  if rm -f "$1"; then echo "##DU rm $1"; else echo "##DU keep $1 rmfail"; fi
+}
+da_sudoers() {
+  if [ -L "$1" ]; then echo "##DU keep $1 link"; return 0; fi
+  if [ ! -e "$1" ]; then echo "##DU absent $1"; return 0; fi
+  if [ ! -f "$1" ]; then echo "##DU keep $1 notfile"; return 0; fi
+  rule=0
+  while IFS= read -r l || [ -n "$l" ]; do
+    case "$l" in
+      ''|'#'*) ;;
+      "Defaults!$2 !requiretty") ;;
+      *' ALL=(root) NOPASSWD: '*)
+        a=\${l%% *}
+        case "$a" in ''|-*|*[!A-Za-z0-9._-]*) echo "##DU keep $1 changed"; return 0 ;; esac
+        if [ "$l" != "$a ALL=(root) NOPASSWD: $2 \\"\\"" ]; then echo "##DU keep $1 changed"; return 0; fi
+        rule=1 ;;
+      *) echo "##DU keep $1 changed"; return 0 ;;
+    esac
+  done < "$1"
+  if [ "$rule" != 1 ]; then echo "##DU keep $1 changed"; return 0; fi
+  if rm -f "$1"; then echo "##DU rm $1"; else echo "##DU keep $1 rmfail"; fi
+}`;
+/**
+ * 제거 파일(포탈이 대상 서버에서 root 로 한 번 · 인자 없음). 디렉터리는 파일 안에 고정(검사를 지난 것만).
+ * 순서: sudoers(규칙이 먼저 사라지게) → 실행 파일 → 프로그램 → 지정 디렉터리 · 기본 프로그램 폴더(비었을 때만 rmdir). 판본이 다른 파일 · 손댄 sudoers 는 두고 알린다.
+ */
+export function uninstallScript({ dir = '' } = {}) {
+  const P = pathsFor(dir);
+  if (!P) throw new Error('설치 디렉터리가 규칙에 맞지 않습니다');
+  const pSha = programSha(); const wSha = wrapperSha(P.dir);
+  if (!pSha || !wSha) throw new Error('점검 프로그램 파일을 읽지 못했습니다');
+  return `#!/bin/sh
+# 서버 집중 모니터링 — 디스크 점검(배드 섹터 점검 프로그램) 제거 파일 · 포탈이 대상 서버에서 root 로 한 번 돌린다(v3.58.0)
+# 지우는 것: ${SUDOERS_PATH}(포탈이 쓴 꼴일 때만) · ${P.wrapper} · ${P.program}(포탈 판본과 같을 때만) · 비게 된 디렉터리
+set -u
+umask 022
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+${selfTimeoutLines(UNINSTALL_REMOTE_LIMIT_S, 'uninstall')}
+if [ "$#" -ne 0 ]; then echo '##DU fail args'; exit 64; fi
+if [ "$(id -u)" -ne 0 ]; then echo '##DU fail not-root'; exit 77; fi
+trap 'exit 143' TERM INT HUP
+${UNINSTALL_FUNCS}
+echo '##DU step sudoers'
+da_sudoers ${SUDOERS_PATH} ${P.wrapper}
+echo '##DU step files'
+da_rm ${P.wrapper} ${wSha}
+da_rm ${P.program} ${pSha}
+${P.dir ? `rmdir ${P.dir} 2>/dev/null && echo "##DU rmdir ${P.dir}"` : 'rmdir /usr/local/libexec/dvc 2>/dev/null && echo "##DU rmdir /usr/local/libexec/dvc"'}
+echo '##DU ok'
+`;
+}
+
 /** 사람에게 보일 글을 셸의 작은따옴표 글로(작은따옴표는 '\'' 로) — 안에 디렉터리 경로(검사를 지난 글자)가 들어간다. */
 function shq(t) { return `'${String(t).replace(/'/g, "'\\''")}'`; }

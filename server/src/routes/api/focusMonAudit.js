@@ -31,6 +31,7 @@ import { splitRun, parseReport, parseDisks, evidenceKey, ERROR_KINDS, SHAPE_TEXT
 import { installScript, programSha, wrapperSha, PROGRAM_PATH, WRAPPER_PATH, SUDOERS_PATH, pathsFor, DIR_ISSUE_TEXT, DIR_DENY, DIR_MAX, DIR_DEPTH_MIN, DIR_DEPTH_MAX, runCommandFor, sudoersLine } from '../../focusmon/audit/bundle.js';
 import { installSettingsView, installSettingsError, installDir, saveInstallDir } from '../../focusmon/audit/settings.js'; // v3.17.0 설치 디렉터리
 import { INSTALL_CODES, INSTALL_STEPS } from '../../focusmon/audit/install.js';
+import { UNINSTALL_CODES } from '../../focusmon/audit/uninstall.js'; // v3.58.0 ⑨ 제거
 import { CRED_STATES, PREP_FEATURE, credSnapshot } from '../../focusmon/audit/installCred.js';
 import { PREP_CODES, PREP_STEPS, PREP_FAILS, AUDIT_SKIPS, PREP_TIMEOUT_MS } from '../../focusmon/audit/prep.js'; // v3.18.0 접속 자동 준비
 import * as fstore from '../../focusmon/store.js';
@@ -85,7 +86,7 @@ function installView(targets, cr, demo = false) {
     settings: st, defaultPaths: { program: PROGRAM_PATH, wrapper: WRAPPER_PATH }, sudoers: SUDOERS_PATH,
     paths: P ? { program: P.program, wrapper: P.wrapper, run: runCommandFor(P), sudoersLine: sudoersLine('<수집 계정>', P) } : null,
     rules: { max: DIR_MAX, depthMin: DIR_DEPTH_MIN, depthMax: DIR_DEPTH_MAX, deny: DIR_DENY, text: DIR_ISSUE_TEXT },
-    codes: INSTALL_CODES, steps: INSTALL_STEPS, credStates: CRED_STATES, cred,
+    codes: INSTALL_CODES, steps: INSTALL_STEPS, credStates: CRED_STATES, cred, uninstallCodes: UNINSTALL_CODES, // v3.58.0 ⑨
   };
 }
 
@@ -109,6 +110,7 @@ function rowsOf(targets, latest, cr, demo = false) {
       corp: cr.of(t), smodel: ready?.dmi?.product || null, svendor: ready?.dmi?.vendor || null,
       ready: ready ? { state: ready.state || null, reason: ready.reason || '', at: ready.at || null, py: ready.py || null, node: ready.node ?? null, lastExecAt: ready.lastExecAt || null, dir: typeof ready.dir === 'string' ? ready.dir : null } : null,
       lastInstall: ready?.lastInstall ? (demo ? { ...ready.lastInstall, by: '' } : ready.lastInstall) : null,
+      lastUninstall: ready?.lastUninstall ? (demo ? { ...ready.lastUninstall, by: '' } : ready.lastUninstall) : null,   // v3.58.0 ⑨ 제거(데모 계정에는 실행자 이름 없음)
       lastError: ready?.lastError || null, job: A.jobOf(t.id), last: lastView(sameEndpoint(latest.get(t.id), t)),
     };
   });
@@ -190,6 +192,35 @@ api.post('/tools/focus-mon/audit/install', ...installGate, (req, res) => {
   const dir = installDir();
   if (started.length) logAudit({ user: req.user?.username, action: 'focus-mon.audit.install', target: started.slice(0, 20).join(', '), detail: `${started.length}대${started.length > 20 ? ' (앞 20대만 적음)' : ''} · 디렉터리 ${dir || '(기본 경로)'}`, ip: req.ip });
   res.json({ ok: true, results, started: started.length, dir });
+});
+
+/**
+ * v3.58.0 묶음 C ⑨ 자동 제거 — 본문 {ids:[...], accounts:{<서버 id>: <공통 계정 id>}, otp}. 설치와 같은 문(설정 소유자 등급 + OTP · 데모 차단)과 같은 계정 판정.
+ * 대상은 등록부에서만 · 범위 밖 · 없는 대상은 404 · 지우는 것은 포탈 판본과 같은 파일 · 포탈이 쓴 꼴의 sudoers 뿐(손댄 것은 두고 알린다 — 노드가 판단).
+ */
+api.post('/tools/focus-mon/audit/uninstall', ...installGate, (req, res) => {
+  if (registryUnreadable(res)) return;
+  const b = req.body && typeof req.body === 'object' ? req.body : {};
+  const ids = (Array.isArray(b.ids) ? b.ids : []).map((x) => String(x)).filter((x) => /^fm-[a-z0-9-]{4,40}$/.test(x)).slice(0, 100);
+  if (!ids.length) return res.status(400).json({ ok: false, code: 'no-ids', reason: '고른 서버가 없습니다.' });
+  const picks = b.accounts && typeof b.accounts === 'object' && !Array.isArray(b.accounts) ? b.accounts : {};
+  const vis = new Map(visibleTargets(req).map((t) => [t.id, t]));
+  const cr = corpResolver();
+  let assign = {}; try { assign = getDatacenterAssign(); } catch { assign = {}; }
+  const results = []; const wake = new Set(); const started = [];
+  const everyone = allTargets();
+  const machine = machineFor(everyone, cr);
+  for (const id of [...new Set(ids)]) {
+    const t = vis.get(id);
+    if (!t) { results.push({ id, ok: false, code: 'not-found', reason: '없는 대상입니다.' }); continue; }
+    const pick = Object.hasOwn(picks, id) && typeof picks[id] === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(picks[id]) ? picks[id] : null;
+    const r = A.requestUninstall(t, { by: req.user?.username || '', pick, corpVcs: t.agent ? [] : corpVcsOf(t, cr, assign), keys: focusKeys, peers: everyone, machine });
+    results.push({ id, name: t.name, ...r });
+    if (r.ok) { started.push(`${t.name}(${r.dir || '기본 경로'})`); if (r.via === 'edge' && t.agent) wake.add(t.agent); }
+  }
+  for (const a of wake) wakeEdge(a).catch(() => {});
+  if (started.length) logAudit({ user: req.user?.username, action: 'focus-mon.audit.uninstall', target: started.slice(0, 20).join(', '), detail: `${started.length}대${started.length > 20 ? ' (앞 20대만 적음)' : ''}`, ip: req.ip });
+  res.json({ ok: true, results, started: started.length });
 });
 
 /**

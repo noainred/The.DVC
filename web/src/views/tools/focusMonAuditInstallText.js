@@ -157,3 +157,68 @@ export function skipReason(r, cred, dir, pick) {
   if (!s.can) return credText(cred).label.replace(/^(못 함|모름) — /, '');
   return null;
 }
+
+/* ── 제거(v3.58.0 묶음 C ⑨ — 사용자 "모두 넣어서 구현해줘" · '기존 화면 틀로 바로 구현') ─────────────────────────────── */
+/** 제거 결과 까닭(서버 uninstall.UNINSTALL_CODES 와 1:1 — 시험 대조). */
+export const UNINSTALL_CODE_TEXT = Object.freeze({
+  ok: '지움 — 설치 안 됨 확인',
+  partial: '일부만 지움 — 손댄 것은 둠',
+  check: '지움 — 확인은 못 함',
+  cred: '설치 계정이 정해지지 않음',
+  'bad-dir': '설치 디렉터리가 규칙에 맞지 않음',
+  version: '포탈 판이 다름(중앙 · 엣지의 프로그램 판본이 다름)',
+  'key-stopped': '같은 키가 연달아 거부돼 잠시 쓰지 않음',
+  auth: '설치 계정의 키 로그인 거부',
+  hostkey: '호스트키 승인 필요',
+  unreachable: '접속하지 못함',
+  timeout: '시한 안에 끝나지 않음',
+  'sudo-password': 'sudo 가 비밀번호를 물음',
+  'sudo-tty': 'sudo 가 터미널(tty)을 요구함',
+  upload: '제거 파일을 올리지 못함(SFTP)',
+  script: '제거 파일이 멈춤',
+  'script-other': '제거 파일이 끝까지 돌지 못함',
+  'not-mine': '엣지가 맡은 서버 목록에 없어 거절함',
+  lost: '결과를 받지 못함',
+  busy: '엣지에서 같은 서버의 작업이 아직 끝나지 않음',
+  'queue-full': '엣지 대기열이 가득 참',
+});
+/** 제거에서 고칠 곳(설치와 다른 것만 — 나머지는 INSTALL_FIX_TEXT). */
+export const UNINSTALL_FIX_TEXT = Object.freeze({
+  partial: '남긴 것은 관리자가 확인한 뒤 손으로 지우세요 — 포탈은 손댄 파일 · 사람이 더한 sudoers 줄을 지우지 않습니다.',
+  check: '수집 계정의 키 로그인을 확인한 뒤 ‘준비 상태 다시 확인’ 을 누르세요.',
+  'sudo-password': '설치 계정에 비밀번호 없는 sudo(NOPASSWD)를 주거나 그 서버에서 root 로 손으로 지우세요(설치 파일 머리의 rm 한 줄).',
+  'sudo-tty': 'sudoers 의 Defaults requiretty 를 그 계정에 풀거나 손으로 지우세요.',
+  upload: '그 서버의 SSH 에 SFTP 가 꺼져 있을 수 있습니다 — 손으로 지우세요.',
+  timeout: '제거 파일이 그 서버에서 늦게 끝났을 수 있습니다 — ‘준비 상태 다시 확인’ 으로 실제 상태를 본 뒤 다시 누르세요.',
+  'host-shared': '같은 주소에 다른 수집 계정 항목이 있어 sudoers 하나를 함께 씁니다 — 손으로 지우세요.',
+  lost: '‘준비 상태 다시 확인’ 으로 실제 상태를 본 뒤 필요하면 다시 누르세요.',
+});
+/** 지운 것 · 남긴 것의 이름(서버 UNINSTALL_ROLES). */
+export const UNINSTALL_ROLE_TEXT = Object.freeze({ sudoers: 'sudoers 한 줄', wrapper: '실행 파일', program: '점검 프로그램' });
+/** 남긴 까닭(서버 UNINSTALL_KEEPS). */
+export const UNINSTALL_KEEP_TEXT = Object.freeze({ changed: '포탈이 놓은 것과 달라(손댐) 둠', link: '심링크라 둠', notfile: '일반 파일이 아니라 둠', rmfail: '지우지 못함' });
+export function uninstallResultText(lu) {
+  if (!lu) return null;
+  const base = UNINSTALL_CODE_TEXT[lu.code] || lu.code;
+  const roles = (o) => Object.keys(o || {}).filter((k) => UNINSTALL_ROLE_TEXT[k]).map((k) => UNINSTALL_ROLE_TEXT[k]);
+  const kept = Object.entries(lu.kept || {}).filter(([k]) => UNINSTALL_ROLE_TEXT[k]).map(([k, v]) => `${UNINSTALL_ROLE_TEXT[k]}: ${UNINSTALL_KEEP_TEXT[v] || v}`);
+  const extra = [lu.code === 'lost' ? (INSTALL_LOST_TEXT[lu.why] || INSTALL_LOST_TEXT['no-result']) : '',
+    roles(lu.removed).length ? `지움: ${roles(lu.removed).join(' · ')}` : '', roles(lu.absent).length ? `원래 없음: ${roles(lu.absent).join(' · ')}` : '', kept.join(' · ')].filter(Boolean).join(' · ');
+  return { tone: lu.code === 'ok' ? 'ok' : ['partial', 'check', 'lost'].includes(lu.code) ? 'warn' : 'bad', label: base, sub: [extra, UNINSTALL_FIX_TEXT[lu.code] || INSTALL_FIX_TEXT[lu.code] || ''].filter(Boolean).join(' · ') };
+}
+/** 더 최근 결과(설치 · 제거 중) — 표의 '마지막 설치 · 제거' 칸. */
+export function lastActionOf(r) {
+  const a = r?.lastInstall || null; const b = r?.lastUninstall || null;
+  if (!a && !b) return null;
+  if (!b || (a && (a.at || 0) > (b.at || 0))) return { kind: 'install', at: a.at, acct: a.acct || '', text: installResultText(a) };
+  return { kind: 'uninstall', at: b.at, acct: b.acct || '', text: uninstallResultText(b) };
+}
+/**
+ * 서버 한 줄의 제거 판단(순수) — 설치된 것으로 보일 때(준비 상태가 '설치 안 됨' 이 아님 또는 설치된 곳을 앎) · 계정이 정해짐 · 진행 중 작업 없음.
+ *  준비 상태를 모르면(한 번도 확인 안 함) 제거를 막지 않는다 — 노드가 파일을 보고 판단한다(없으면 '원래 없음').
+ */
+export function uninstallRowState(r, cred) {
+  const credOk = cred?.state === 'ok' || cred?.state === 'ambig';
+  const gone = r?.ready?.state === 'notinstalled';
+  return { can: credOk && !r?.job && !gone, gone, needPick: cred?.state === 'ambig' };
+}
