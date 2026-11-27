@@ -143,7 +143,7 @@ function aclPayload(req) {
   const groupAcl = aclView(registry.groupAcl(), registry.listGroups().map((g) => g.name), { username: req.user?.username || '', ownerTier: owner });
   let aclCandidates = [];
   if (owner && !usersReadError()) { try { aclCandidates = listUsers().filter((u) => !u.demo && isAdminTier(u.role)).map((u) => u.username).sort((a, b) => a.localeCompare(b)).slice(0, 200); } catch { aclCandidates = []; } }
-  return { groupAcl, aclEdit: owner, aclCandidates, aclWritersMax: WRITERS_MAX, aclBlocked: aclBlockedIds(req) };
+  return { groupAcl, aclEdit: owner, aclCandidates, aclWritersMax: WRITERS_MAX, aclBlocked: aclBlockedIds(req, visibleTargets(req)) };   // 반증 acl2-4: 보이는 대상(데모 포함) 그대로
 }
 /** 쿼리 targets(쉼표) → 보이는 대상 id(최대 40 · 중복 제거). 없는 id 는 조용히 빼지 않고 missing 으로 센다. */
 function pickIds(req, max = 40) {

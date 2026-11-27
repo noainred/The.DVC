@@ -33,6 +33,7 @@ const { api } = await import('../src/routes/api.js');
 const svc = await import('../src/focusmon/service.js');
 const registry = await import('../src/focusmon/registry.js');
 const store = await import('../src/focusmon/store.js');
+const ACL = await import('../src/routes/api/focusMonAcl.js');
 const { auditEntriesWithAction } = await import('../src/audit.js');
 
 const users = {
@@ -61,17 +62,25 @@ test('① 순수 — 저장 목록 정리 · 막는 판정 · 화면 보기', ()
   const acl = GA.normAcl({ DB: ['b', 'b', 'bad name', 'c'], Gone: ['b'], WAS: [], X: 'b', __proto__: ['b'] }, ['DB', 'WAS', 'X']);
   assert.deepEqual({ ...acl }, { DB: ['b', 'c'] }, '없는 그룹 · 빈 목록 · 배열 아닌 값 · 이름 규칙 밖은 버린다');
   assert.equal(GA.normAcl({ DB: Array.from({ length: 80 }, (_, i) => `u${i}`) }, ['DB']).DB.length, GA.WRITERS_MAX);
-  const q = (o) => GA.groupWriteIssue({ acl, username: 'a', ...o });
-  assert.equal(q({ targets: [{ group: 'WAS' }, { group: '' }] }), null, '제한 없는 그룹 · 그룹 없음은 예전 그대로');
-  assert.equal(q({ targets: [{ group: 'DB' }] }).code, 'group-acl');
-  assert.equal(q({ targets: [{ group: 'DB' }], ownerTier: true }), null, '설정 소유자 등급은 통과');
-  assert.equal(q({ targets: [{ group: 'DB' }], username: 'b' }), null, '쓰는 계정');
-  assert.equal(q({ targets: [{ group: 'DB' }], username: 'b', moveTo: '' }).code, 'group-acl-owner', '제한 그룹 밖으로 옮기기는 쓰는 계정도 못 한다');
-  assert.equal(q({ targets: [{ group: 'DB' }], username: 'b', moveTo: 'DB' }), null, '같은 그룹이면 옮김 아님');
-  assert.equal(q({ targets: [{ group: 'WAS' }], moveTo: 'DB' }).code, 'group-acl', '목록 밖 계정은 제한 그룹 안으로도 못 넣는다');
-  assert.equal(q({ targets: [{ group: 'WAS' }], username: 'b', moveTo: 'DB' }), null, '쓰는 계정은 넣을 수 있다(제한이 넓어지지 않는다)');
-  assert.equal(q({ targets: [], removeGroup: 'DB', username: 'b' }).code, 'group-acl-owner', '제한 그룹 지우기는 소유자만');
-  assert.equal(q({ targets: [], removeGroup: 'WAS' }), null);
+  // 변경(전 → 후) 하나를 판정 항목으로 — 별칭 그룹은 호출부의 같은 서버 색인이 준다
+  const T = (group, host = '10.0.0.1', agent = '') => ({ id: 't', host, agent, group });
+  const q = (changes, o = {}) => GA.groupWriteIssue({ acl, username: 'a', entries: changes.map((c) => GA.entryOf(c, o.alias || (() => []))), ...o });
+  const op = (t) => ({ before: t, after: t });
+  assert.equal(q([op(T('WAS')), op(T(''))]), null, '제한 없는 그룹 · 그룹 없음은 예전 그대로');
+  assert.equal(q([op(T('DB'))]).code, 'group-acl');
+  assert.equal(q([op(T('DB'))], { ownerTier: true }), null, '설정 소유자 등급은 통과');
+  assert.equal(q([op(T('DB'))], { username: 'b' }), null, '쓰는 계정');
+  assert.equal(q([{ before: T('DB'), after: T('') }], { username: 'b' }).code, 'group-acl-owner', '제한 그룹 밖으로 옮기기는 쓰는 계정도 못 한다');
+  assert.equal(q([{ before: T('DB'), after: null }], { username: 'b' }).code, 'group-acl-owner', '지우기 = 빼기');
+  assert.equal(q([{ before: T('DB'), after: T('DB', '10.0.0.9') }], { username: 'b' }).code, 'group-acl-owner', 'IP 바꾸기 = 그 기계에서 빼기');
+  assert.equal(q([{ before: T('DB'), after: { ...T('DB'), name: 'x' } }], { username: 'b' }), null, '이름 · 계정만 바꾸기는 빼기가 아니다');
+  assert.equal(q([{ before: T('WAS'), after: T('DB') }]).code, 'group-acl', '목록 밖 계정은 제한 그룹 안으로도 못 넣는다');
+  assert.equal(q([{ before: T('WAS'), after: T('DB') }], { username: 'b' }), null, '쓰는 계정은 넣을 수 있다(제한이 넓어지지 않는다)');
+  assert.equal(q([{ before: T(''), after: T('DB', '10.0.0.9') }], { username: 'b' }), null, '반증 acl2-7: 안으로 옮기며 IP 고치기는 빼는 쓰기가 아니다(지금 그룹 기준)');
+  assert.equal(q([{ before: null, after: T('') }], { alias: () => ['DB'] }).code, 'group-acl', '같은 서버가 제한 그룹에 있으면 그룹 없이 새로 넣기도 막는다');
+  assert.equal(q([op(T(''))], { alias: () => ['DB'], username: 'b' }), null);
+  assert.equal(GA.groupWriteIssue({ acl, username: 'b', entries: [], removeGroup: 'DB' }).code, 'group-acl-owner', '제한 그룹 지우기는 소유자만');
+  assert.equal(GA.groupWriteIssue({ acl, username: 'a', entries: [], removeGroup: 'WAS' }), null);
   assert.deepEqual(GA.aclView(acl, ['DB', 'WAS'], { username: 'a' }), { DB: { restricted: true, canWrite: false, writers: ['b', 'c'] } });
   assert.equal(GA.aclView(acl, ['DB'], { username: 'a', ownerTier: true }).DB.canWrite, true);
   // 계정 이름 규칙은 권한 매트릭스와 같은 꼴
@@ -96,17 +105,18 @@ test('② 등록부 — 저장 · 이름 바꾸기를 따라감 · 지우면 사
   const seen = [];
   const deny = (q) => { seen.push(q); return { ok: false, code: 'group-acl', status: 403, reason: 'no' }; };
   const before = fs.readFileSync(FILE, 'utf8');
+  const last = () => seen.at(-1).changes;
   assert.equal(registry.updateTarget(d1.id, { name: 'db-x' }, { agents: [], gate: deny }).status, 403);
-  assert.equal(seen.at(-1).moveTo, undefined, '그룹을 안 바꾸면 옮기기가 아니다');
+  assert.deepEqual(last().map((c) => [c.before.id, c.after.name]), [[d1.id, 'db-x']], '바뀌는 것(전 → 후)을 그대로 넘긴다');
   assert.equal(registry.updateTarget(d1.id, { group: '' }, { agents: [], gate: deny }).status, 403);
-  assert.equal(seen.at(-1).moveTo, '');
-  assert.equal(registry.removeTarget(d1.id, { gate: deny }).status, 403); assert.equal(seen.at(-1).shrink, true, '지우기 = 제한 그룹에서 빼기');
+  assert.equal(last()[0].after.group, '');
+  assert.equal(registry.removeTarget(d1.id, { gate: deny }).status, 403); assert.equal(last()[0].after, null, '지우기 = 후가 없음');
   assert.equal(registry.setTargetsGroup([d1.id, w1.id], 'WAS', { gate: deny }).status, 403);
-  assert.deepEqual(seen.at(-1).targets.map((t) => t.id), [d1.id], '이미 그 그룹인 서버는 묻지 않는다');
+  assert.deepEqual(last().map((c) => c.before.id), [d1.id], '이미 그 그룹인 서버는 묻지 않는다');
   assert.equal(registry.moveTargets({ from: 'edge-a', to: '' }, { agents: ['edge-a'], gate: deny }).status, 403);
-  assert.deepEqual([...new Set(seen.at(-1).targets.map((t) => t.id))], [e1.id], '노드 옮기기는 그 노드의 서버만'); assert.equal(seen.at(-1).shrink, true, '담당 노드를 바꾸면 기계가 바뀐다');
+  assert.deepEqual(last().map((c) => [c.before.id, c.before.agent, c.after.agent]), [[e1.id, 'edge-a', '']], '노드 옮기기는 그 노드의 서버만 · 후의 노드');
   assert.equal(registry.addTarget({ name: 'n', host: '10.80.0.9', port: 22, username: 'dvcmon', agent: '', group: 'db2' }, { agents: [], gate: deny }).status, 403);
-  assert.equal(seen.at(-1).moveTo, 'DB2', '그룹 이름은 있는 표기로 맞춘 뒤 묻는다(대소문자로 피하지 못한다)');
+  assert.equal(last()[0].before, null); assert.equal(last()[0].after.group, 'DB2', '그룹 이름은 있는 표기로 맞춘 뒤 묻는다(대소문자로 피하지 못한다)');
   const csv = 'name,host,port,username,agent,group\nweb,10.80.0.2,22,dvcmon,,DB2\n';
   const cr = registry.applyCsv(csv, { agents: [], mode: 'valid', update: true, gate: deny });
   assert.equal(cr.status, 403); assert.deepEqual(cr.lines, [2]);
@@ -139,6 +149,9 @@ test('③ 라우터 — 권한 바꾸기 · 목록 밖 계정 403 · 쓰는 계�
   const go = (await call('GET', '/api/tools/focus-mon', { who: 'owner' })).body;
   assert.equal(go.aclEdit, true); assert.equal(go.groupAcl.DB.canWrite, true);
   assert.ok(['a', 'b', 'c'].every((u) => go.aclCandidates.includes(u)) && !go.aclCandidates.includes('o') && !go.aclCandidates.includes('v') && !go.aclCandidates.includes('thedvcdemp'), JSON.stringify(go.aclCandidates));
+  // 반증 acl2-4(재현): 데모(mock) 대상도 같은 목록 — 같은 이름 그룹의 데모 서버를 서버는 막는데 화면은 잠그지 않았다
+  const demoDb = ga.targets.filter((t) => t.demo && t.group === 'DB').map((t) => t.id);
+  for (const id of demoDb) assert.ok(ga.aclBlocked.includes(id), `데모 DB 서버 ${id} 도 잠금 목록에`);
   const gd = (await call('GET', '/api/tools/focus-mon', { who: 'demo' })).body;
   assert.deepEqual(gd.groupAcl, {}); assert.equal(gd.aclEdit, false);
   // 목록 밖 계정 — 서버 조작마다 403(무엇도 바뀌지 않는다)
@@ -203,13 +216,30 @@ test('④ 같은 기계 단위(반증 acl-1 · acl-2 · acl-3 · acl-4 재현) �
   const st = await call('POST', '/api/tools/focus-mon/sessions', { who: 'a', body: { targets: [alias0.id], interval: 2, mode: 'watch' } });
   assert.equal(st.status, 403, st.text);
   const g = (await call('GET', '/api/tools/focus-mon', { who: 'a' })).body;
-  assert.deepEqual(g.aclBlocked.sort(), [d1.id, alias0.id].sort(), '같은 기계의 별칭도 잠근다');
+  const real = new Set(g.targets.filter((t) => !t.demo).map((t) => t.id));
+  assert.deepEqual(g.aclBlocked.filter((id) => real.has(id)).sort(), [d1.id, alias0.id].sort(), '같은 기계의 별칭도 잠근다(데모 DB 서버는 따로 — ③)');
   assert.deepEqual((await call('GET', '/api/tools/focus-mon', { who: 'owner' })).body.aclBlocked, []);
   // 다른 노드의 같은 사설 IP 는 다른 기계(법인끼리 겹친다) — 막지 않는다
-  assert.equal(registry.addTarget({ name: 'other-corp', host: '10.84.0.1', port: 22, username: 'dvcmon', agent: 'edge-x', group: '' }, { agents: ['edge-x'], gate: (q) => GA.groupWriteIssue({ username: 'a', acl: registry.groupAcl(), ...q }) }).ok, true);
+  assert.equal(registry.addTarget({ name: 'other-corp', host: '10.84.0.1', port: 22, username: 'dvcmon', agent: 'edge-x', group: '' }, { agents: ['edge-x'], gate: ACL.aclGate({ user: users.a }) }).ok, true);
+  // 반증 acl2-2(재현): 같은 서버의 다른 IP(둘째 NIC) — 같은 서버 코어(연결 시험이 알려 준 호스트 이름 · 인벤토리 같은 VM)로 별칭을 잡는다
+  store.putTestResult(d1.id, { ok: true, kind: 'ok', hello: { hostname: 'db31.corp.local' } });
+  const nic2 = registry.addTarget({ name: 'db31-nic2', host: '10.84.9.9', port: 22, username: 'dvcmon', agent: '', group: '' }, { agents: [] }).target;   // 소유자가 넣었다고 치고(문 없이)
+  store.putTestResult(nic2.id, { ok: true, kind: 'ok', hello: { hostname: 'db31.corp.local' } });
+  const st2 = await call('POST', '/api/tools/focus-mon/sessions', { who: 'a', body: { targets: [nic2.id], interval: 2, mode: 'watch' } });
+  assert.equal(st2.status, 403, `수정 전: 둘째 IP 로 등록한 같은 서버는 제한을 피했다 — ${st2.text}`);
+  // 반증 acl2-1(재현): 디스크 점검 실행도 같은 별칭 판정
+  const ar = await call('POST', '/api/tools/focus-mon/audit/run', { who: 'a', body: { ids: [alias0.id, nic2.id], mode: 'check' } });
+  assert.equal(ar.status, 200); assert.ok(ar.body.results.every((x) => x.code === 'group-acl'), JSON.stringify(ar.body.results));
+  // 반증 acl2-3(재현): 옛 CSV 가 남긴 대소문자 다른 그룹 칸은 읽을 때 목록 표기로
+  const j = JSON.parse(fs.readFileSync(FILE, 'utf8'));
+  j.groups = [...j.groups, 'Web']; j.targets.push({ id: 'fm-aaaa000001', name: 'web-01', host: '10.84.2.1', port: 22, username: 'dvcmon', agent: '', group: 'Web' }, { id: 'fm-aaaa000002', name: 'web-02', host: '10.84.2.2', port: 22, username: 'dvcmon', agent: '', group: 'WEB' });
+  fs.writeFileSync(FILE, JSON.stringify(j)); registry._resetForTest();
+  assert.equal(registry.getTarget('fm-aaaa000002').group, 'Web');
+  registry.setGroupWriters('Web', ['b']);
+  assert.equal((await call('DELETE', '/api/tools/focus-mon/targets/fm-aaaa000002', { who: 'a' })).status, 403, '수정 전: WEB 칸 서버는 Web 의 제한을 피했다');
   // CSV — 한 파일 안의 새 그룹 표기는 처음 것으로(v2.982 부터의 결함)
-  const plan = registry.planCsv('name,host,port,username,agent,group\nw1,10.84.1.1,22,dvcmon,,Web\nw2,10.84.1.2,22,dvcmon,,WEB\n', { agents: [] });
-  assert.deepEqual(plan.rows.map((r) => r.value.group), ['Web', 'Web']); assert.deepEqual(plan.newGroups, ['Web']);
+  const plan = registry.planCsv('name,host,port,username,agent,group\nw1,10.84.1.1,22,dvcmon,,Api\nw2,10.84.1.2,22,dvcmon,,API\n', { agents: [] });
+  assert.deepEqual(plan.rows.map((r) => r.value.group), ['Api', 'Api']); assert.deepEqual(plan.newGroups, ['Api']);
   // 등록부 손상 중 연장 — 멈추는 쪽 조작이 아니다(503)
   const s2 = svc.startCollection({ targets: [d1.id], interval: 2, mode: 'watch', by: 'b' });
   const good = fs.readFileSync(FILE, 'utf8');

@@ -37,13 +37,11 @@ import { ACCT_MARK } from '../../focusmon/audit/prep.js';
 import { CRED_STATES, PREP_FEATURE, credSnapshot } from '../../focusmon/audit/installCred.js';
 import { PREP_CODES, PREP_STEPS, PREP_FAILS, AUDIT_SKIPS, PREP_TIMEOUT_MS } from '../../focusmon/audit/prep.js'; // v3.18.0 접속 자동 준비
 import * as fstore from '../../focusmon/store.js';
-import { store } from '../../store.js';
-import { machineIndex } from '../../focusmon/audit/sameMachine.js'; // v3.54.0 ⑤ 같은 서버(주소 · 인벤토리 같은 VM · 호스트 이름)
 import { requireSettingsOwner } from '../admin/shared.js';
 import { reauth } from './reauth.js';
 import { getDatacenterAssign } from '../../datacenter/store.js';
 import crypto from 'node:crypto';
-import { aclGate } from './focusMonAcl.js'; // v3.59.0 묶음 C ⑨ 그룹별 쓰기 권한
+import { aclGate, machineFor } from './focusMonAcl.js'; // v3.59.0 묶음 C ⑨ 그룹별 쓰기 권한 · 같은 서버 색인(한 벌)
 
 const gunzipAsync = promisify(zlib.gunzip);
 const adminOnly = requireRole('admin');
@@ -226,21 +224,7 @@ api.post('/tools/focus-mon/audit/uninstall', ...installGate, (req, res) => {
   res.json({ ok: true, results, started: started.length });
 });
 
-/**
- * v3.54.0 ⑤: 같은 서버 색인(요청마다 한 번) — 등록부 전부 · 중앙 스냅샷 VM(그 VM 의 IP 목록) · 그 서버가 알려 준 호스트 이름(수집 hello · 연결 시험 hello).
- *   스냅샷을 못 읽으면 인벤토리 근거 없이(주소 · 호스트 이름만) — 좁아질 뿐 넓어지지 않는다.
- */
-function machineFor(everyone, cr = corpResolver()) {
-  let vms = []; let vcs = [];
-  try { const s = store.get(); vms = s?.vms || []; vcs = Array.isArray(s?.vcenters) ? s.vcenters : []; } catch { vms = []; vcs = []; }
-  const helloOf = (id) => fstore.helloOf(id) || fstore.testOf(id)?.result?.hello || null;
-  // 반증 F1(same-machine): VM 은 그 VM 을 수집한 노드(사이트 vCenter 의 collectedBy 엣지 · 중앙 직접 '')의 대상하고만 — 스냅샷에 없는 vCenter 의 VM 은 근거로 쓰지 않는다
-  const vcNode = new Map(vcs.filter((v) => v && v.id != null).map((v) => [String(v.id), String(v.collectedBy || '').toLowerCase()]));
-  const vmNodeOf = (vm) => (vcNode.has(String(vm?.vcenterId)) ? vcNode.get(String(vm.vcenterId)) : null);
-  // 반증 F2(same-machine): 중앙 직접 대상('' 노드)은 여러 법인이다 — 이름 근거는 법인으로 더 나눈다(법인을 모르면 null — 어느 법인과도 견준다: 넓게 잡는 쪽)
-  const groupOf = (t) => (t.agent ? null : (cr.of(t)?.id || null));
-  return machineIndex(everyone, { vms, helloOf, vmNodeOf, groupOf });
-}
+// v3.54.0 ⑤ 같은 서버 색인 machineFor 는 focusMonAcl.js 로 옮겼다(v3.59.0 — 그룹 쓰기 권한과 같은 코어 하나)
 
 /* ── v3.18.0 접속 자동 준비(수집 계정 · 공개키) — 대상 · 키 탭 ─────────────────────────────── */
 /** 그 서버의 키 로그인(지금) — 수집 상태가 있으면 그것, 없으면 마지막 연결 시험(엣지 서버도 시험 결과로 안다). */

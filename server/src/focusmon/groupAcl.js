@@ -13,6 +13,8 @@
  *    같은 기계를 가리키는 다른 항목(계정 · 포트만 다른 별칭)도 그 제한 그룹의 제한을 함께 받는다(`groups` — 등록부가 채운다) ·
  *    제한 그룹 항목을 **줄이는** 쓰기(지우기 · 주소나 담당 노드 바꾸기 · 노드 옮기기 · 밖으로 옮기기 — `shrink` · `moveTo`)는 소유자 등급만
  *    (예전에는 쓰는 계정이 '지우고 그룹 없이 다시 넣기' 로, 목록 밖 계정이 '다른 계정 이름으로 같은 IP 등록' 으로 제한을 피했다).
+ *  · **반증 2차 다시 설계**: 같은 서버 판정은 집중 모니터링의 같은 서버 코어 하나(`audit/sameMachine.machineIndex` — 주소(같은 노드) · 인벤토리 같은 VM · 호스트 이름)를
+ *    라우트 쪽 `routes/api/focusMonAcl.js aclGate` 가 요청마다 한 번 만들어 쓴다 — 이 파일은 판정만(색인 없음 · 순수).
  *  · 등록부를 못 읽으면 그룹을 모른다 — 쓰기 라우트는 그 전에 503 이다. 예외: 수집 빼기 · 끝내기(30회차 B '멈추는 쪽 조작')는 예전처럼 연다(그룹을 볼 수 없다 — 문서에 타협으로).
  */
 export const WRITERS_MAX = 50;
@@ -33,48 +35,59 @@ export function normAcl(raw, groups = []) {
   return out;
 }
 
-/** 같은 기계 열쇠 — 주소 + 담당 노드(대소문자 무시). 법인끼리 사설 IP 가 겹치므로 노드가 다르면 다른 기계로 본다(문서의 한계). */
+/** 기계가 바뀌었나 — 주소 또는 담당 노드(대소문자 무시). 쓰기의 '빼는 쓰기' 판정에 쓴다. */
 export const machineKey = (t) => `${String(t?.host || '')}|${String(t?.agent || '').toLowerCase()}`;
-/** 그 기계를 가리키는 다른 항목들의 그룹(자기 제외) — 등록부 전체에서. 순수. */
-export function aliasGroupsOf(t, all = []) {
-  const k = machineKey(t); const out = new Set();
-  for (const x of Array.isArray(all) ? all : []) if (x && x.id !== t?.id && x.group && machineKey(x) === k) out.add(x.group);
-  return [...out];
-}
 export const restricted = (acl, group) => !!(group && acl && Object.hasOwn(acl, group) && Array.isArray(acl[group]) && acl[group].length);
 /** 이 계정이 이 그룹의 서버를 바꿀 수 있는가(소유자 등급은 호출부가 먼저 본다). */
 export const canWriteGroup = (acl, group, username) => !restricted(acl, group) || acl[group].includes(String(username || ''));
+/** 별칭으로 쓰는 같은 서버 근거 — 주소는 같은 담당 노드일 때만(법인끼리 사설 IP 가 겹친다) · 인벤토리 같은 VM · 연결 시험 호스트 이름. 표시 이름 근거(name)는 약해서 쓰지 않는다. */
+export const ACL_BASIS = Object.freeze(['addr', 'vm', 'hostname']);
 
 /**
  * 쓰기 판정 — 막으면 { code, status:403, reason, groups } · 아니면 null. 순수.
- * @param {{username:string, ownerTier:boolean, acl:object, targets:{id:string,group?:string,groups?:string[]}[], moveTo?:string|undefined, removeGroup?:string, shrink?:boolean}} o
- *   targets[].groups = 같은 기계의 다른 항목 그룹(별칭) · moveTo 를 주면(''도 — 그룹 없음으로) 소속 바꾸기 · removeGroup 은 그 그룹 지우기 ·
- *   shrink 는 그 항목을 제한 그룹에서 빼는 것과 같은 쓰기(지우기 · 기계 바꾸기).
+ * v3.59.0 반증 2차(acl2-1 · 2 · 7) 다시 설계 — **변경 목록** 모델: 항목마다 { group(지금 그룹 — 새 항목은 ''), dest(바뀌는 그룹 — 그대로면 undefined),
+ *   shrink(지금 기계에서 그 항목이 빠지는가 — 지우기 · 주소/노드 바꾸기), groups(같은 서버로 보이는 다른 항목들의 그룹 — 전 · 후 기계 모두) }.
+ *  · 덮는 제한 그룹(group · dest · groups) 가운데 하나라도 못 쓰면 'group-acl'
+ *  · 지금 그룹이 제한 그룹이고 그 항목이 빠지면(shrink 또는 다른 그룹으로) 소유자만 'group-acl-owner' — '안으로 옮기며 IP 고치기' 는 빼는 쓰기가 아니다(지금 그룹 기준)
+ * @param {{username:string, ownerTier:boolean, acl:object, entries:Array<{group?:string, dest?:string, shrink?:boolean, groups?:string[]}>, removeGroup?:string}} o
  */
-export function groupWriteIssue({ username = '', ownerTier = false, acl = {}, targets = [], moveTo = undefined, removeGroup = undefined, shrink = false } = {}) {
+export function groupWriteIssue({ username = '', ownerTier = false, acl = {}, entries = [], removeGroup = undefined } = {}) {
   if (ownerTier) return null;
   if (removeGroup !== undefined && restricted(acl, removeGroup)) {
     return { ok: false, code: 'group-acl-owner', status: 403, groups: [removeGroup], reason: `‘${removeGroup}’ 은 쓰기 제한 그룹이라 설정 소유자만 지울 수 있습니다(지우면 그 서버들의 제한이 풀린다).` };
   }
   const denied = new Set(); const outOf = new Set();
-  for (const t of Array.isArray(targets) ? targets : []) {
-    const g = s(t?.group);
-    const covered = [...new Set([g, ...(Array.isArray(t?.groups) ? t.groups.map((x) => s(x)) : [])])].filter(Boolean);
+  for (const e of Array.isArray(entries) ? entries : []) {
+    const g = s(e?.group); const d = e?.dest === undefined ? undefined : s(e.dest);
+    const covered = [...new Set([g, d, ...(Array.isArray(e?.groups) ? e.groups.map((x) => s(x)) : [])])].filter(Boolean);
     let ok = true;
     for (const c of covered) if (!canWriteGroup(acl, c, username)) { denied.add(c); ok = false; }
     if (!ok) continue;
-    if (restricted(acl, g) && (shrink || (moveTo !== undefined && g !== moveTo))) outOf.add(g);
+    if (restricted(acl, g) && (e?.shrink === true || (d !== undefined && d !== g))) outOf.add(g);
   }
-  if (moveTo !== undefined && moveTo && !canWriteGroup(acl, moveTo, username)) denied.add(moveTo);
   if (denied.size) {
     const list = [...denied].slice(0, 10);
-    return { ok: false, code: 'group-acl', status: 403, groups: list, reason: `쓰기 제한 그룹(${list.map((g) => `‘${g}’`).join(', ')})의 서버는 그 그룹에 지정된 계정만 바꿀 수 있습니다.` };
+    return { ok: false, code: 'group-acl', status: 403, groups: list, reason: `쓰기 제한 그룹(${list.map((x) => `‘${x}’`).join(', ')})의 서버(같은 서버로 보이는 다른 등록 포함)는 그 그룹에 지정된 계정만 바꿀 수 있습니다.` };
   }
   if (outOf.size) {
     const list = [...outOf].slice(0, 10);
-    return { ok: false, code: 'group-acl-owner', status: 403, groups: list, reason: `쓰기 제한 그룹(${list.map((g) => `‘${g}’`).join(', ')})의 서버를 빼는 쓰기(다른 그룹으로 옮기기 · 지우기 · IP 나 담당 노드 바꾸기)는 설정 소유자만 할 수 있습니다(제한이 풀린다).` };
+    return { ok: false, code: 'group-acl-owner', status: 403, groups: list, reason: `쓰기 제한 그룹(${list.map((x) => `‘${x}’`).join(', ')})의 서버를 빼는 쓰기(다른 그룹으로 옮기기 · 지우기 · IP 나 담당 노드 바꾸기)는 설정 소유자만 할 수 있습니다(제한이 풀린다).` };
   }
   return null;
+}
+
+/**
+ * 변경(전 → 후) 하나를 판정 항목으로 — 별칭 그룹은 호출부가 준 함수(같은 서버 색인)로. 순수.
+ * @param {{before?:object|null, after?:object|null}} c  before 없음 = 새 항목 · after 없음 = 지우기 · 둘이 같은 객체 = 서버 조작(바꾸지 않음)
+ * @param {(t:object)=>string[]} aliasGroups
+ */
+export function entryOf(c, aliasGroups = () => []) {
+  const b = c?.before || null; const a = c?.after || null;
+  const groups = new Set();
+  for (const x of [b, a]) if (x) for (const g of aliasGroups(x) || []) groups.add(g);
+  const bg = b ? (b.group || '') : '';
+  const ag = a ? (a.group || '') : '';
+  return { group: bg, dest: a && (!b || ag !== bg) ? ag : undefined, shrink: !!b && (!a || machineKey(a) !== machineKey(b)), groups: [...groups] };
 }
 
 /** 화면용 그룹 권한 보기 — 각 그룹의 제한 여부 · 이 계정이 쓸 수 있는가 · (보여 줄 때만) 쓰는 계정 이름. 순수. */
