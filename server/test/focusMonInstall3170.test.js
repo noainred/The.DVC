@@ -458,7 +458,7 @@ test('⑩-5 D1 · D2 · 통과 권한 · D6 — 설치 파일 반증 반영', ()
   }
   // D6: 이미 있는 디렉터리는 install -d 로 소유자 · 권한을 바꾸지 않는다(없을 때만 만든다)
   assert.match(B.installScript({ dir: '' }), /\[ -d \/usr\/local\/libexec\/dvc \] \|\| install -d -o root -g root -m 0755 \/usr\/local\/libexec\/dvc/);
-  assert.match(B.installScript({ dir: '/opt/dvc/disk-audit' }), /\[ -d \/opt\/dvc\/disk-audit \] \|\| install -d -o root -g root -m 0755 \/opt\/dvc\/disk-audit/);
+  assert.match(B.installScript({ dir: '/opt/dvc/disk-audit' }), /if \[ ! -d \/opt\/dvc\/disk-audit \]; then install -d -o root -g root -m 0755 \/opt\/dvc\/disk-audit/, 'v3.59.0: 없을 때만 만들고 그때만 표지(묶음 C 반증 uninstall-2)');
 });
 
 test('⑩-6 S2 — 엣지 설치는 중앙이 보낸 corpVcs 가 아니라 엣지 스냅샷의 vCenter 로 계정을 고른다', async () => {

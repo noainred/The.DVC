@@ -26,7 +26,7 @@ import { parseReady, readyState, splitRun, parseReport, parseDisks, summarize, e
 import { programSha, wrapperSha, AUDIT_DEADLINE_MS, pathsFor, dirIssue, dirsToCheck, INSTALL_FAILS } from './bundle.js';
 import { installDir } from './settings.js'; // v3.17.0 설치 디렉터리
 import { installExec, NODE_INSTALL_CONCURRENCY, INSTALL_CODES, INSTALL_TIMEOUT_MS } from './install.js'; // v3.17.0 자동 설치
-import { uninstallExec, UNINSTALL_CODES, UNINSTALL_KEEPS, UNINSTALL_ROLES } from './uninstall.js'; // v3.59.0 묶음 C ⑨ 제거
+import { uninstallExec, UNINSTALL_CODES, UNINSTALL_KEEPS, UNINSTALL_ROLES, UNINSTALL_KEEPDIR } from './uninstall.js'; // v3.59.0 묶음 C ⑨ 제거
 import { unprepExec, UNPREP_CODES, UNPREP_FAILS, UNPREP_KEEPS } from './unprep.js'; // v3.59.0 묶음 C ⑨ 접속 준비 되돌리기
 import { installCredFor, credView, CRED_STATES, PREP_FEATURE, INSTALL_FEATURE } from './installCred.js';
 import { prepExec, PREP_CODES, PREP_FAILS, AUDIT_SKIPS, PREP_TIMEOUT_MS } from './prep.js'; // v3.18.0 접속 자동 준비
@@ -248,11 +248,21 @@ export async function ingestResult(job, r, { node = '', now = Date.now() } = {})
     //   판정이 '설치 안 됨' 이 아니면(남긴 파일이 있다) partial. 지운 것 · 남긴 것은 역할 이름 · 정해 둔 까닭만(원격 글 없음).
     const u = r.uninstall && typeof r.uninstall === 'object' ? r.uninstall : {};
     let code = UNINSTALL_CODES.includes(u.code) ? u.code : 'unreachable';
-    if (code === 'ok' || code === 'partial') code = rsState === null ? 'check' : rsState === 'notinstalled' ? code : 'partial';
+    // 묶음 C 반증 uninstall-3 · 4(재현): 다시 판정은 readyState 의 상태 순서(nopy · pyold · bad-output 이 파일 판정보다 앞)에 기대지 않고 **그 디렉터리의 두 파일**을 본다 —
+    //   준비 줄이 끝까지 왔고 두 파일 모두 없음 = 지움(파이썬이 없어도) · 하나라도 있음 = 남음(partial) · 줄이 없거나 잘림 = 모름. 노드의 'partial'(손댄 것을 둠)은 모름이어도 그대로.
+    let gone = null;
+    if (readyLines.length && rdir !== null) {
+      const P = pathsFor(rdir); const rd = parseReady(readyLines);
+      const pf = rd.files[P.program]; const wf = rd.files[P.wrapper];
+      if (rd.begun && rd.ended && pf && wf) gone = !pf.present && !wf.present;
+    }
+    if (code === 'ok') code = gone === null ? 'check' : gone ? 'ok' : 'partial';
+    if (gone === true) { rec.state = 'notinstalled'; rec.reason = null; rec.dir = null; }
     const roles = (v) => Object.fromEntries(UNINSTALL_ROLES.filter((k) => v && v[k] === true).map((k) => [k, true]));
     rec.lastUninstall = { at: now, by: job.by || '', ok: ['ok', 'partial', 'check'].includes(code), code, fail: u.fail || null, step: Number.isInteger(u.step) ? u.step : 0, rc: Number.isInteger(u.rc) ? u.rc : null,
       acct: u.acct || '', key: u.key || '', src: u.src || null, cred: u.cred || null, priv: u.priv || null, dir: job.dir ?? '', ready: rsState,
-      removed: roles(u.removed), absent: roles(u.absent), kept: Object.fromEntries(UNINSTALL_ROLES.filter((k) => UNINSTALL_KEEPS.includes(u.kept?.[k])).map((k) => [k, u.kept[k]])), rmdir: u.rmdir === true };
+      removed: roles(u.removed), absent: roles(u.absent), kept: Object.fromEntries(UNINSTALL_ROLES.filter((k) => UNINSTALL_KEEPS.includes(u.kept?.[k])).map((k) => [k, u.kept[k]])), rmdir: u.rmdir === true,
+      keepdir: UNINSTALL_KEEPDIR.includes(u.keepdir) ? u.keepdir : null };
   }
   else if (job.mode !== 'prep' && job.mode !== 'unprep') rec.lastError = r.ok && (r.kind === 'done' || r.kind === 'not-ready') ? null : { at: now, kind: KINDS.includes(r.kind) ? r.kind : 'unreachable', error: cleanLine(r.error || '', 240) };
   if (readyLines.length && rdir === null && !instLike && !unLike && job.mode !== 'prep' && job.mode !== 'unprep') rec.lastError = { at: now, kind: 'bad-output', error: '결과가 말한 설치 위치가 작업의 후보가 아닙니다 — 반영하지 않았습니다.' };
@@ -650,7 +660,7 @@ function markLost(rec, j, now, why) {
   const base = { at: now, by: j.by || '', ok: false, code: 'lost', why: LOST_WHY.includes(why) ? why : 'no-result', node: String(j.node || '').slice(0, 128), fail: null, step: 0, rc: null, acct: '', key: '', src: null, cred: null, priv: null };
   if (j.mode === 'prep') rec.lastPrep = { ...base, created: false, exists: false, added: false, have: false, differs: false, partial: false, warn: [], from: false, fromAsked: !!j.from, age: j.age === 'default' ? 'default' : 'never', login: null, audit: j.audit ? 'unknown' : 'off' };
   else if (j.mode === 'unprep') rec.lastUnprep = { ...base, asked: j.removeAccount === true, noacct: false, removed: 0, absent: false, keys: null, deleted: false, keep: null };
-  else if (j.mode === 'uninstall') rec.lastUninstall = { ...base, dir: j.dir ?? '', ready: null, removed: {}, absent: {}, kept: {}, rmdir: false };
+  else if (j.mode === 'uninstall') rec.lastUninstall = { ...base, dir: j.dir ?? '', ready: null, removed: {}, absent: {}, kept: {}, rmdir: false, keepdir: null };
   else rec.lastInstall = { ...base, ready: null, dir: j.dir ?? '', nopy: false, oldRm: 0, oldKeep: 0 };
 }
 export function sweep(now = Date.now()) {
@@ -827,7 +837,7 @@ export function cleanEdgeResult(x) {
     code: UNINSTALL_CODES.includes(uu.code) && uu.code !== 'lost' ? uu.code : 'unreachable', fail: ['args', 'not-root'].includes(uu.fail) ? uu.fail : (uu.fail == null ? null : 'other'),
     step: ii(uu.step, 0, 4) ?? 0, rc: ii(uu.rc, 0, 255), acct: nm(uu.acct), key: nm(uu.key), src: ['server', 'corp'].includes(uu.src) ? uu.src : null,
     cred: CRED_STATES.includes(uu.cred) ? uu.cred : null, priv: ['root', 'sudo', 'tty', 'no'].includes(uu.priv) ? uu.priv : null,
-    removed: flags(uu.removed), absent: flags(uu.absent), kept: Object.fromEntries(UNINSTALL_ROLES.filter((k) => uu.kept && UNINSTALL_KEEPS.includes(uu.kept[k])).map((k) => [k, uu.kept[k]])), rmdir: uu.rmdir === true,
+    removed: flags(uu.removed), absent: flags(uu.absent), kept: Object.fromEntries(UNINSTALL_ROLES.filter((k) => uu.kept && UNINSTALL_KEEPS.includes(uu.kept[k])).map((k) => [k, uu.kept[k]])), rmdir: uu.rmdir === true, keepdir: UNINSTALL_KEEPDIR.includes(uu.keepdir) ? uu.keepdir : null,
   } : null;
   return {
     mode: x.mode === 'check' ? 'check' : x.mode === 'install' ? 'install' : isPrep ? 'prep' : x.mode === 'uninstall' ? 'uninstall' : x.mode === 'unprep' ? 'unprep' : 'run', ok: x.ok === true, ran: x.ran === true, kind, error: typeof x.error === 'string' ? cleanLine(x.error, 240) : '',

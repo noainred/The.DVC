@@ -197,13 +197,16 @@ export const UNINSTALL_FIX_TEXT = Object.freeze({
 export const UNINSTALL_ROLE_TEXT = Object.freeze({ sudoers: 'sudoers 한 줄', wrapper: '실행 파일', program: '점검 프로그램' });
 /** 남긴 까닭(서버 UNINSTALL_KEEPS). */
 export const UNINSTALL_KEEP_TEXT = Object.freeze({ changed: '포탈이 놓은 것과 달라(손댐) 둠', link: '심링크라 둠', notfile: '일반 파일이 아니라 둠', rmfail: '지우지 못함' });
+/** 지정 디렉터리를 둔 까닭(서버 UNINSTALL_KEEPDIR — 시험 대조). */
+export const UNINSTALL_KEEPDIR_TEXT = Object.freeze({ nomark: '설치가 만든 폴더가 아니라(미리 있던 폴더 · v3.59.0 전 설치) 둠', notempty: '다른 파일이 있어 둠', link: '심링크라 둠' });
 export function uninstallResultText(lu) {
   if (!lu) return null;
   const base = UNINSTALL_CODE_TEXT[lu.code] || lu.code;
   const roles = (o) => Object.keys(o || {}).filter((k) => UNINSTALL_ROLE_TEXT[k]).map((k) => UNINSTALL_ROLE_TEXT[k]);
   const kept = Object.entries(lu.kept || {}).filter(([k]) => UNINSTALL_ROLE_TEXT[k]).map(([k, v]) => `${UNINSTALL_ROLE_TEXT[k]}: ${UNINSTALL_KEEP_TEXT[v] || v}`);
   const extra = [lu.code === 'lost' ? (INSTALL_LOST_TEXT[lu.why] || INSTALL_LOST_TEXT['no-result']) : '',
-    roles(lu.removed).length ? `지움: ${roles(lu.removed).join(' · ')}` : '', roles(lu.absent).length ? `원래 없음: ${roles(lu.absent).join(' · ')}` : '', kept.join(' · ')].filter(Boolean).join(' · ');
+    roles(lu.removed).length ? `지움: ${roles(lu.removed).join(' · ')}` : '', roles(lu.absent).length ? `원래 없음: ${roles(lu.absent).join(' · ')}` : '', kept.join(' · '),
+    lu.keepdir ? `디렉터리: ${UNINSTALL_KEEPDIR_TEXT[lu.keepdir] || '둠'}` : lu.rmdir ? '디렉터리도 지움' : ''].filter(Boolean).join(' · ');
   return { tone: lu.code === 'ok' ? 'ok' : ['partial', 'check', 'lost'].includes(lu.code) ? 'warn' : 'bad', label: base, sub: [extra, UNINSTALL_FIX_TEXT[lu.code] || INSTALL_FIX_TEXT[lu.code] || ''].filter(Boolean).join(' · ') };
 }
 /** 더 최근 결과(설치 · 제거 중) — 표의 '마지막 설치 · 제거' 칸. */
@@ -219,6 +222,8 @@ export function lastActionOf(r) {
  */
 export function uninstallRowState(r, cred) {
   const credOk = cred?.state === 'ok' || cred?.state === 'ambig';
+  // 묶음 C 반증 uninstall-6(재현): '설치 안 됨' 판정은 두 파일 가운데 **하나만** 없어도 나온다 — 남은 실행 파일 · sudoers 규칙을 지울 길이 막혔다.
+  //   그래서 잠그지 않는다(노드가 파일 · 규칙을 보고 '원래 없음' 을 알린다) · gone 은 안내 글에만 쓴다.
   const gone = r?.ready?.state === 'notinstalled';
-  return { can: credOk && !r?.job && !gone, gone, needPick: cred?.state === 'ambig' };
+  return { can: credOk && !r?.job, gone, needPick: cred?.state === 'ambig' };
 }

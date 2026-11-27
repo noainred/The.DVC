@@ -52,7 +52,7 @@ test('① 제거 파일 — 문법 · 인자 없음 · root 아님 · 스스로 
     if (process.getuid && process.getuid() !== 0) assert.match(spawnSync('sh', [f], { encoding: 'utf8' }).stdout, /##DU fail not-root/);
   }
   assert.throws(() => B.uninstallScript({ dir: '/tmp/x' }), /규칙/);
-  assert.match(B.uninstallScript({ dir: '/opt/dvc/da' }), /rmdir \/opt\/dvc\/da 2>\/dev\/null/, '지정 디렉터리는 비었을 때만 rmdir');
+  assert.match(B.uninstallScript({ dir: '/opt/dvc/da' }), /\nda_rmdir \/opt\/dvc\/da\n/, '지정 디렉터리는 설치가 만들었고(표지) 비었을 때만 rmdir');
   assert.equal(B.SELF_TIMEOUT_NAMES.uninstall, '.dvc-da-uninstall.*.sh');
 });
 
@@ -81,6 +81,13 @@ test('② 지우는 함수를 실제로 돌려서 — 포탈 판본 · 포탈 �
     assert.equal(run(`da_sudoers ${d}/s-link ${W0}`), `##DU keep ${d}/s-link link`);
     assert.equal(run(`da_sudoers ${d}/s-none ${W0}`), `##DU absent ${d}/s-none`);
     assert.ok(fs.existsSync(`${d}/s-portal`) && fs.existsSync(`${d}/s-extra`));
+    // 반증 uninstall-1(재현): '#' 뒤에 공백이 없는 줄은 sudoers 지시어 · 규칙이다(#include · #includedir · #<uid>) — 주석으로 건너뛰면 사람이 넣은 규칙째 지웠다
+    for (const [n, extra] of [['uid', '#1001 ALL=(ALL) NOPASSWD: ALL'], ['inc', '#include /etc/sudoers.d/extra'], ['incd', '#includedir /etc/sudoers.d/more'], ['at', '@include /x']]) {
+      fs.copyFileSync(`${d}/s-portal`, `${d}/s-${n}`); fs.appendFileSync(`${d}/s-${n}`, `${extra}\n`);
+      assert.equal(run(`da_sudoers ${d}/s-${n} ${W0}`), `##DU keep ${d}/s-${n} changed`, `${sh} ${extra}`);
+    }
+    fs.copyFileSync(`${d}/s-portal`, `${d}/s-cmt`); fs.appendFileSync(`${d}/s-cmt`, '# 사람이 적은 메모\n#\n');
+    assert.equal(run(`da_sudoers ${d}/s-cmt ${W0}`), `##DU rm ${d}/s-cmt`, `${sh} '# ' 로 시작하는 진짜 주석은 주석`);
     assert.equal(run(`da_sudoers ${d}/s-portal ${W0}`), `##DU rm ${d}/s-portal`, `${sh} 설치 파일이 쓴 꼴은 지운다`);
     assert.ok(!fs.existsSync(`${d}/s-portal`));
     // 파일
@@ -95,6 +102,35 @@ test('② 지우는 함수를 실제로 돌려서 — 포탈 판본 · 포탈 �
     assert.equal(run(`da_rm ${d}/f-same ${sha}`), `##DU rm ${d}/f-same`);
     assert.ok(!fs.existsSync(`${d}/f-same`) && fs.existsSync(`${d}/f-diff`) && fs.lstatSync(`${d}/f-link`).isSymbolicLink());
   }
+});
+
+test('②-2 디렉터리 — 설치가 만든 폴더(표지)만 지운다 · 미리 있던 폴더 · 다른 파일이 든 폴더 · 링크는 둔다(반증 uninstall-2 재현)', () => {
+  const d = tmpDir('fmun-dir-');
+  // 설치 파일의 디렉터리 만들기 줄을 그대로 돌린다(이미 있던 폴더에는 표지를 남기지 않는다)
+  const ins = B.installScript({ dir: '/opt/dvcmk/da' });   // 디렉터리 규칙을 지나는 경로로 만들고 줄 안의 경로만 시험 폴더로 바꾼다
+  const line = ins.split('\n').find((l) => l.startsWith('if [ ! -d /opt/dvcmk/da ]; then install -d'));
+  assert.ok(line, '설치 파일의 디렉터리 만들기 줄');
+  const mk = (dir) => spawnSync('sh', ['-c', `fail() { exit 9; }\n${line.split('/opt/dvcmk/da').join(dir).replace(/-o root -g root /, '')}`], { encoding: 'utf8' });
+  fs.mkdirSync(`${d}/pre`);
+  assert.equal(mk(`${d}/new`).status, 0); assert.equal(mk(`${d}/pre`).status, 0);
+  assert.ok(fs.existsSync(`${d}/new/${B.DIR_MARK}`), '새로 만든 폴더에는 표지'); assert.equal(fs.existsSync(`${d}/pre/${B.DIR_MARK}`), false, '미리 있던 폴더에는 표지 없음');
+  fs.mkdirSync(`${d}/full`); fs.writeFileSync(`${d}/full/${B.DIR_MARK}`, 'x'); fs.writeFileSync(`${d}/full/other`, 'y');
+  fs.mkdirSync(`${d}/real`); fs.writeFileSync(`${d}/real/${B.DIR_MARK}`, 'x'); fs.symlinkSync(`${d}/real`, `${d}/lnk`);
+  for (const sh of shells) {
+    const run = (dir) => spawnSync(sh, ['-c', `${B.DA_RMDIR_FUNC}\nda_rmdir ${dir}`], { encoding: 'utf8' }).stdout.trim();
+    assert.equal(run(`${d}/pre`), `##DU keepdir ${d}/pre nomark`, `${sh} 미리 있던 폴더`);
+    assert.equal(run(`${d}/full`), `##DU keepdir ${d}/full notempty`);
+    assert.equal(run(`${d}/lnk`), `##DU keepdir ${d}/lnk link`);
+    assert.equal(run(`${d}/none`), '', '없는 폴더는 말없이');
+  }
+  assert.equal(spawnSync('sh', ['-c', `${B.DA_RMDIR_FUNC}\nda_rmdir ${d}/new`], { encoding: 'utf8' }).stdout.trim(), `##DU rmdir ${d}/new`);
+  assert.equal(fs.existsSync(`${d}/new`), false); assert.ok(fs.existsSync(`${d}/pre`) && fs.existsSync(`${d}/full/other`) && fs.existsSync(`${d}/real/${B.DIR_MARK}`));
+  // 제거 파일 · 옛 위치 정리 모두 같은 함수(예전엔 늘 rmdir)
+  assert.match(B.uninstallScript({ dir: '/opt/dvc/da' }), /\nda_rmdir \/opt\/dvc\/da\n/);
+  assert.doesNotMatch(B.uninstallScript({ dir: '/opt/dvc/da' }), /rmdir \/opt\/dvc\/da 2>/);
+  const P = U.parseUninstallOut(`##DU keepdir /opt/dvc/da nomark\n##DU keepdir /etc evil\n`, '/opt/dvc/da');
+  assert.equal(P.keepdir, 'nomark', '그 작업의 디렉터리 줄만');
+  assert.equal(U.parseUninstallOut('##DU keepdir /etc nomark\n', '/opt/dvc/da').keepdir, null);
 });
 
 test('③ 실행 — sudo 비밀번호 · tty 면 올리지 않는다 · 인자 없는 명령 · 표지 → 역할 · 시한 산수 · 실패하면 올린 파일만 지운다', async () => {
@@ -182,6 +218,26 @@ test('④ 중앙 — 접수 · 엣지 배달은 caps uninstall 에만 · 결과 
   await new Promise((x) => setTimeout(x, 50));
   rec = A.readinessOf(te.id);
   assert.equal(rec.lastUninstall.code, 'ok'); assert.equal(rec.state, 'notinstalled'); assert.equal(rec.dir, null, '설치 안 됨이면 설치된 곳을 지운다');
+  // 반증 uninstall-3(재현): 파이썬이 없거나 낮아도 두 파일이 없으면 지운 것(예전엔 readyState 가 nopy 를 먼저 말해 늘 partial · 설치 위치가 남았다)
+  const again = async (ready, uninstall, at) => {
+    const rr = A.requestUninstall(te, { by: 'own', now: at });
+    A.handleEdgeAudit('edge-pl', mine, { caps: ['uninstall'], cred: { [te.id]: { state: 'ok', acct: 'pl-ops' } } }, at + 100);
+    A.handleEdgeAudit('edge-pl', mine, { caps: ['uninstall'], results: [{ runId: rr.runId, result: { mode: 'uninstall', ok: true, kind: 'done', dir: P.dir, ready, uninstall } }] }, at + 200);
+    await new Promise((x) => setTimeout(x, 50));
+    return A.readinessOf(te.id);
+  };
+  for (const [i, py] of [['##DR py -'], ['##DR py 3.4.10']].entries()) {
+    rec = await again(notInst.map((l) => (l.startsWith('##DR py') ? py[0] : l)), { code: 'ok', removed: { wrapper: true, program: true } }, Date.now() + 10_000 + i * 2000);
+    assert.equal(rec.lastUninstall.code, 'ok', py[0]); assert.equal(rec.state, 'notinstalled'); assert.equal(rec.dir, null);
+  }
+  rec = await again(notInst.filter((l) => l !== '##DR end'), { code: 'ok' }, Date.now() + 20_000);
+  assert.equal(rec.lastUninstall.code, 'check', '출력이 잘렸으면 모름(partial 이라 단정하지 않는다)');
+  // 반증 uninstall-4(재현): 노드의 partial(손댄 sudoers 를 둠)은 준비 줄이 없어도 그대로
+  rec = await again([], { code: 'partial', kept: { sudoers: 'changed' } }, Date.now() + 30_000);
+  assert.equal(rec.lastUninstall.code, 'partial'); assert.deepEqual(rec.lastUninstall.kept, { sudoers: 'changed' });
+  // 디렉터리를 둔 까닭은 정제를 지나 기록까지
+  assert.equal(A.cleanEdgeResult({ mode: 'uninstall', ok: true, kind: 'done', uninstall: { code: 'ok', keepdir: 'nomark' } }).uninstall.keepdir, 'nomark');
+  assert.equal(A.cleanEdgeResult({ mode: 'uninstall', ok: true, kind: 'done', uninstall: { code: 'ok', keepdir: 'evil' } }).uninstall.keepdir, null);
   // 같은 서버로 보이는 다른 계정 항목이 있으면 거절(sudoers 하나)
   const peer = { ...te, id: 'fm-eeeeeeee03', username: 'other' };
   assert.equal(A.requestUninstall(te, { by: 'own', peers: [te, peer], now: Date.now() + 7000 }).code, 'host-shared');
@@ -220,11 +276,14 @@ test('⑤ 라우트 문(관리자 · 설정 소유자 등급 · 데모 차단) �
   assert.deepEqual(Object.keys(W.UNINSTALL_CODE_TEXT).sort(), [...U.UNINSTALL_CODES].sort());
   assert.deepEqual(Object.keys(W.UNINSTALL_ROLE_TEXT).sort(), [...U.UNINSTALL_ROLES].sort());
   assert.deepEqual(Object.keys(W.UNINSTALL_KEEP_TEXT).sort(), [...U.UNINSTALL_KEEPS].sort());
+  assert.deepEqual(Object.keys(W.UNINSTALL_KEEPDIR_TEXT).sort(), [...U.UNINSTALL_KEEPDIR].sort());
+  assert.match(W.uninstallResultText({ code: 'ok', keepdir: 'nomark' }).sub, /설치가 만든 폴더가 아니라/);
+  assert.equal(W.uninstallRowState({ ready: { state: 'notinstalled' } }, { state: 'ok' }).can, true, '반증 uninstall-6: 설치 안 됨으로 보여도 남은 실행 파일 · 규칙을 지울 길은 연다');
   const t = W.uninstallResultText({ code: 'partial', removed: { wrapper: true }, kept: { sudoers: 'changed' } });
   assert.equal(t.tone, 'warn'); assert.match(t.sub, /지움: 실행 파일/); assert.match(t.sub, /sudoers 한 줄: 포탈이 놓은 것과 달라/);
   assert.equal(W.lastActionOf({ lastInstall: { at: 1, code: 'ok' }, lastUninstall: { at: 2, code: 'ok' } }).kind, 'uninstall');
   assert.equal(W.lastActionOf({ lastInstall: { at: 3, code: 'ok' }, lastUninstall: { at: 2, code: 'ok' } }).kind, 'install');
-  assert.equal(W.uninstallRowState({ ready: { state: 'notinstalled' } }, { state: 'ok' }).can, false, '설치 안 됨으로 확인된 서버');
+  assert.equal(W.uninstallRowState({ ready: { state: 'notinstalled' } }, { state: 'ok' }).gone, true, '설치 안 됨으로 보이는 서버(안내 글)');
   assert.equal(W.uninstallRowState({ ready: null }, { state: 'ok' }).can, true, '모르면 막지 않는다(노드가 파일을 보고 판단)');
   assert.equal(W.uninstallRowState({ ready: { state: 'ready' }, job: { mode: 'run' } }, { state: 'ok' }).can, false);
 });

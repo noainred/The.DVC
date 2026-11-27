@@ -63,7 +63,9 @@ export const smodelText = (r, labels) => r?.smodel || labels?.noModel || '모델
 /** 서버 한 줄의 상태 — 작업 > 연결 오류 > 준비 상태 > 최근 결과. { tone, label, sub } */
 export function rowStatus(r, now = Date.now()) {
   if (r?.job) {
-    if (r.job.mode === 'install') return { tone: 'live', label: r.job.state === 'running' ? '설치 중' : '설치 차례를 기다림', sub: r.job.state === 'running' ? (r.job.phase ? `지금 단계: ${r.job.phase}` : '') : r.job.node ? (r.job.delivered ? `엣지 ${r.job.node} 에 보냄` : `엣지 ${r.job.node} 가 받아 가기를 기다림`) : '' };
+    // 묶음 C 반증 uninstall-5: 설치 · 제거 · 접속 준비 · 되돌리기는 저마다의 글(예전엔 제거 · 준비가 '실행 중' · '차례를 기다림' 으로 점검 실행과 구별되지 않았다)
+    const JOB_NAME = { install: '설치', uninstall: '제거', prep: '접속 준비', unprep: '되돌리기' };
+    if (JOB_NAME[r.job.mode]) return { tone: 'live', label: r.job.state === 'running' ? `${JOB_NAME[r.job.mode]} 중` : `${JOB_NAME[r.job.mode]} 차례를 기다림`, sub: r.job.state === 'running' ? (r.job.phase ? `지금 단계: ${r.job.phase}` : '') : r.job.node ? (r.job.delivered ? `엣지 ${r.job.node} 에 보냄` : `엣지 ${r.job.node} 가 받아 가기를 기다림`) : '' };
     if (r.job.state === 'running') return { tone: 'live', label: `실행 중${r.job.mode === 'check' ? ' — 준비 확인' : ''}`, sub: r.job.phase ? `지금 단계: ${r.job.phase}${r.job.startedAt ? ` · ${durText(now - r.job.startedAt)}째` : ''}` : '' };
     return { tone: 'live', label: r.job.mode === 'check' ? '준비 확인 대기' : '차례를 기다림', sub: r.job.node ? (r.job.delivered ? `엣지 ${r.job.node} 에 보냄` : `엣지 ${r.job.node} 가 받아 가기를 기다림`) : r.job.position ? `중앙 줄 ${r.job.position}번째` : '' };
   }

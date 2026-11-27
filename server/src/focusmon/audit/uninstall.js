@@ -29,6 +29,8 @@ export const UNINSTALL_CODES = Object.freeze(['ok', 'partial', 'check', 'cred', 
 /** 남긴 까닭(표지 그대로 — 웹 `UNINSTALL_KEEP_TEXT`). */
 export const UNINSTALL_KEEPS = Object.freeze(['changed', 'link', 'notfile', 'rmfail']);
 export const UNINSTALL_ROLES = Object.freeze(['sudoers', 'wrapper', 'program']);
+/** 지정 디렉터리를 둔 까닭(묶음 C 반증 uninstall-2 — 설치가 만들지 않은 폴더 · 다른 것이 든 폴더 · 링크). */
+export const UNINSTALL_KEEPDIR = Object.freeze(['nomark', 'notempty', 'link']);
 export const UNINSTALL_FILE_RE = /^\.dvc-da-uninstall\.[0-9a-f]{16}\.sh$/;
 /** 제거 실행 — 값은 이 노드의 난수 파일 이름(UNINSTALL_FILE_RE)뿐(인자 없음). 같은 명령 끝에서 올린 파일을 지운다. */
 export function uninstallCommand({ sudo, file }) {
@@ -47,7 +49,7 @@ export function uninstallCleanupCommand(file) {
 export function parseUninstallOut(text, dir = '') {
   const P = pathsFor(dir) || pathsFor('');
   const roleOf = (p) => (p === SUDOERS_PATH ? 'sudoers' : p === P.wrapper ? 'wrapper' : p === P.program ? 'program' : null);
-  const out = { steps: [], fail: null, ok: false, rc: null, removed: {}, kept: {}, absent: {}, rmdir: false };
+  const out = { steps: [], fail: null, ok: false, rc: null, removed: {}, kept: {}, absent: {}, rmdir: false, keepdir: null };
   for (const raw of String(text || '').split('\n').slice(0, 200)) {
     const l = raw.trim();
     if (!l.startsWith('##DU ')) continue;
@@ -60,6 +62,7 @@ export function parseUninstallOut(text, dir = '') {
     else if (k === 'absent' && roleOf(a)) out.absent[roleOf(a)] = true;
     else if (k === 'keep' && roleOf(a)) out.kept[roleOf(a)] = UNINSTALL_KEEPS.includes(b) ? b : 'changed';
     else if (k === 'rmdir') out.rmdir = true;
+    else if (k === 'keepdir' && P.dir && a === P.dir && out.keepdir == null) out.keepdir = UNINSTALL_KEEPDIR.includes(b) ? b : 'nomark';
   }
   return out;
 }
@@ -75,7 +78,7 @@ export async function uninstallOnce(t, { keys, connect = withSsh, expect = {}, c
   const t0 = now();
   const dir = typeof expect?.dir === 'string' ? expect.dir : '';
   const res = (code, extra = {}) => ({ mode: 'uninstall', ok: code === 'ok' || code === 'partial' || code === 'check', kind: code === 'ok' || code === 'partial' || code === 'check' ? 'done' : 'not-ready', error: '', ready: [], dir, ms: now() - t0,
-    uninstall: { code, fail: null, step: 0, rc: null, acct: '', key: '', src: null, priv: null, cred: null, removed: {}, kept: {}, absent: {}, rmdir: false, ...extra } });
+    uninstall: { code, fail: null, step: 0, rc: null, acct: '', key: '', src: null, priv: null, cred: null, removed: {}, kept: {}, absent: {}, rmdir: false, keepdir: null, ...extra } });
   if (dirIssue(dir)) return res('bad-dir');
   if (/^[0-9a-f]{64}$/.test(expect?.program || '') && expect.program !== programSha()) return res('version');
   if (t.demo || isDemoTarget(t.id)) {
@@ -128,7 +131,7 @@ export async function uninstallOnce(t, { keys, connect = withSsh, expect = {}, c
   } finally { clearTimeout(timer); }
   if (priv === 'no' || priv === 'tty') return res(priv === 'tty' ? 'sudo-tty' : 'sudo-password', { step: 2, priv, ...who });
   if (parsed?.upload) return res('upload', { step: 3, priv, ...who });
-  const marks = { removed: parsed?.removed || {}, kept: parsed?.kept || {}, absent: parsed?.absent || {}, rmdir: !!parsed?.rmdir };
+  const marks = { removed: parsed?.removed || {}, kept: parsed?.kept || {}, absent: parsed?.absent || {}, rmdir: !!parsed?.rmdir, keepdir: parsed?.keepdir || null };
   if (!parsed?.ok && !parsed?.fail && (parsed?.rc === 124 || parsed?.rc === 137)) return res('timeout', { step: stepOf(parsed), rc: parsed.rc, priv, ...who, ...marks });
   if (!parsed?.ok) return res(parsed?.fail ? 'script' : 'script-other', { step: parsed ? stepOf(parsed) : 3, fail: parsed?.fail || null, rc: parsed?.rc ?? null, priv, ...who, ...marks });
   const partial = Object.keys(marks.kept).length > 0;

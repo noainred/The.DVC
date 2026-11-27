@@ -268,9 +268,11 @@ done`
   case "$m" in *[1357]) ;; *) echo '##DI fail dir-traverse'; echo "$d 를 다른 계정이 지나갈 수 없습니다(권한 $m) — 수집 계정이 설치한 파일을 확인하지 못하므로 설치하지 않습니다."; exit 73 ;; esac
 done`;
   // v3.17.0 반증 D6: 이미 있는 디렉터리는 소유자 · 권한을 바꾸지 않는다(검사만 — 없을 때만 root 0755 로 만든다)
+  // v3.59.0 묶음 C 반증 uninstall-2(재현): 지정 디렉터리를 **설치가 만들었을 때만** 표지(DIR_MARK)를 남긴다 — 제거 · 옛 위치 정리는 표지가 있을 때만 rmdir
+  //   (미리 있던 /usr/local/sbin 같은 공용 폴더를 지웠다). 표지를 못 쓰면 설치는 계속하고 그 폴더는 남는 쪽이다.
   const makeDir = P.dir === ''
     ? '[ -d /usr/local/libexec/dvc ] || install -d -o root -g root -m 0755 /usr/local/libexec/dvc'
-    : `[ -d ${P.dir} ] || install -d -o root -g root -m 0755 ${P.dir} || ${fail('install', '디렉터리를 만들지 못했습니다.', 73)}
+    : `if [ ! -d ${P.dir} ]; then install -d -o root -g root -m 0755 ${P.dir} || ${fail('install', '디렉터리를 만들지 못했습니다.', 73)}; printf '%s\\n' '# 서버 집중 모니터링 디스크 점검 설치가 만든 디렉터리 — 제거할 때 비어 있으면 지운다' > ${P.dir}/${DIR_MARK} 2>/dev/null && chmod 0644 ${P.dir}/${DIR_MARK} 2>/dev/null; fi
 o=$(stat -c '%u' ${P.dir}); m=$(stat -c '%a' ${P.dir})
 if [ "$o" != 0 ] || [ -L ${P.dir} ]; then ${fail('dir-owner', `${P.dir} 가 root 소유 디렉터리가 아닙니다 — 설치하지 않습니다.`, 73)}; fi
 case "$m" in *[2367]?|*[2367]) ${fail('dir-writable', `${P.dir} 를 그룹 · 다른 계정이 쓸 수 있습니다 — 설치하지 않습니다.`, 73)} ;; esac
@@ -278,8 +280,9 @@ FT=$(stat -f -c '%T' ${P.dir} 2>/dev/null || echo '?')
 case "$FT" in ${NETFS.map((x) => `${x}|${x}/*`).join('|')}) ${fail('dir-netfs', `${P.dir} 가 네트워크 · 사용자 공간 파일시스템($FT)입니다 — 설치하지 않습니다.`, 73)} ;; esac
 if command -v findmnt >/dev/null 2>&1; then OPTS=$(findmnt -n -o OPTIONS --target ${P.dir} 2>/dev/null || true); case ",$OPTS," in *,noexec,*) ${fail('dir-noexec', `${P.dir} 가 실행 금지(noexec)로 마운트돼 있습니다 — 설치하지 않습니다.`, 73)} ;; esac; fi`;
   // 옛 위치 정리 — 포탈 판본(그 위치의 실행 파일 판본)과 같을 때만 지운다 · 심링크 · 일반 파일이 아니면 두고 알린다
+  const oldDirRm = olds.some((o) => o.dir && o.dir !== P.dir);   // 지정 디렉터리 정리가 있을 때만 그 함수를 싣는다
   const oldClean = olds.length ? `echo '##DI step old'
-old_rm() {
+${oldDirRm ? `${DA_RMDIR_FUNC}\n` : ''}old_rm() {
   if [ -L "$1" ]; then echo "##DI old-keep $1"; echo "$1 는 심링크라 두었습니다."; return 0; fi
   [ -f "$1" ] || return 0
   h=$(sha256sum "$1" 2>/dev/null | cut -c1-64)
@@ -289,7 +292,7 @@ ${olds.map((o) => [
     // v3.17.0 반증 D1: 방금 놓은 파일과 같은 경로는 건드리지 않는다(기본 경로 ↔ /usr/local/libexec/dvc 처럼 프로그램 경로가 겹친다)
     o.program !== P.program && o.program !== P.wrapper ? `old_rm ${o.program} ${pSha}` : '',
     o.wrapper !== P.wrapper && o.wrapper !== P.program ? `old_rm ${o.wrapper} ${wrapperSha(o.dir)}` : '',
-    o.dir && o.dir !== P.dir ? `rmdir ${o.dir} 2>/dev/null || true` : '',
+    o.dir && o.dir !== P.dir ? `da_rmdir ${o.dir} >/dev/null` : '',
   ].filter(Boolean).join('\n')).filter(Boolean).join('\n')}
 ` : '';
   return `#!/bin/sh
@@ -349,6 +352,16 @@ export const UNINSTALL_FAILS = Object.freeze(['args', 'not-root']);
  *    규칙 줄이 하나 이상일 때만 지운다. 다른 줄이 하나라도 있으면 두고 알린다(사람이 더한 규칙을 지우지 않는다).
  *  출력 표지: `##DU rm|keep|absent <경로> [까닭]`.
  */
+/** 설치가 만든 지정 디렉터리 표지(그 디렉터리 안 · root 0644). 표지가 있고 그 밖에 아무것도 없을 때만 rmdir. */
+export const DIR_MARK = '.dvc-made';
+/** v3.59.0 묶음 C 반증 uninstall-2: 지정 디렉터리 지우기 — 링크 · 디렉터리 아님 · 표지 없음(미리 있던 폴더 · v3.59.0 전 설치) · 다른 것이 있음은 둔다. */
+export const DA_RMDIR_FUNC = `da_rmdir() {
+  [ -d "$1" ] || return 0
+  if [ -L "$1" ]; then echo "##DU keepdir $1 link"; return 0; fi
+  if [ ! -f "$1/${DIR_MARK}" ] || [ -L "$1/${DIR_MARK}" ]; then echo "##DU keepdir $1 nomark"; return 0; fi
+  if [ -n "$(ls -A "$1" 2>/dev/null | grep -vxF '${DIR_MARK}')" ]; then echo "##DU keepdir $1 notempty"; return 0; fi
+  rm -f "$1/${DIR_MARK}" && rmdir "$1" 2>/dev/null && echo "##DU rmdir $1"
+}`;
 export const UNINSTALL_FUNCS = `da_rm() {
   if [ -L "$1" ]; then echo "##DU keep $1 link"; return 0; fi
   if [ ! -e "$1" ]; then echo "##DU absent $1"; return 0; fi
@@ -364,7 +377,7 @@ da_sudoers() {
   rule=0
   while IFS= read -r l || [ -n "$l" ]; do
     case "$l" in
-      ''|'#'*) ;;
+      ''|'#'|'# '*) ;;
       "Defaults!$2 !requiretty") ;;
       *' ALL=(root) NOPASSWD: '*)
         a=\${l%% *}
@@ -398,12 +411,13 @@ if [ "$#" -ne 0 ]; then echo '##DU fail args'; exit 64; fi
 if [ "$(id -u)" -ne 0 ]; then echo '##DU fail not-root'; exit 77; fi
 trap 'exit 143' TERM INT HUP
 ${UNINSTALL_FUNCS}
+${DA_RMDIR_FUNC}
 echo '##DU step sudoers'
 da_sudoers ${SUDOERS_PATH} ${P.wrapper}
 echo '##DU step files'
 da_rm ${P.wrapper} ${wSha}
 da_rm ${P.program} ${pSha}
-${P.dir ? `rmdir ${P.dir} 2>/dev/null && echo "##DU rmdir ${P.dir}"` : 'rmdir /usr/local/libexec/dvc 2>/dev/null && echo "##DU rmdir /usr/local/libexec/dvc"'}
+${P.dir ? `da_rmdir ${P.dir}` : 'rmdir /usr/local/libexec/dvc 2>/dev/null && echo "##DU rmdir /usr/local/libexec/dvc"'}
 echo '##DU ok'
 `;
 }

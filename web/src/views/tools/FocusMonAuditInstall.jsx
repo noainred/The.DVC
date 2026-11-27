@@ -161,7 +161,7 @@ export function InstallPanel({ d, rows, now, setMsg, reload }) {
                 <td data-sort={la?.at || ''} title={li?.sub || ''}>{li ? <span className="fm-st"><span className={`fm-badge ${li.tone}`}>{la.kind === 'uninstall' ? '제거 — ' : ''}{li.label}</span><small>{whenText(la.at, now)}{la.acct ? ` · ${la.acct}` : ''}</small></span> : <span className="fm-dim">{DASH}</span>}</td>
                 <td data-nosort className="fm-r"><span className="fm-row" style={{ gap: 4, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
                   <button type="button" className={`fm-btn sm ${s.can ? 'pri' : ''}`} disabled={!s.can || busy} onClick={() => { setPicked([r.id]); setConfirm(true); setUnPick(null); }}>{s.settled ? '준비됨' : s.at === null ? '설치' : '다시 설치'}</button>
-                  <button type="button" className="fm-btn sm" disabled={!un.can || busy} title={un.gone ? '설치 안 됨으로 확인된 서버입니다' : ''} onClick={() => { setUnPick(r.id); setConfirm(false); }}>제거</button>
+                  <button type="button" className="fm-btn sm" disabled={!un.can || busy} title={un.gone ? '설치 안 됨으로 보입니다(두 파일 가운데 하나라도 없으면 그렇게 판정) — 남은 실행 파일 · sudoers 규칙이 있으면 지웁니다' : ''} onClick={() => { setUnPick(r.id); setConfirm(false); }}>제거</button>
                 </span></td>
               </tr>
             );
