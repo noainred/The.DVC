@@ -26,7 +26,7 @@ const I = await import('../src/focusmon/audit/install.js');
 const BLOB = `AAAAC3NzaC1lZDI1NTE5AAAAI${'k'.repeat(43)}`;
 const OTHER = `AAAAC3NzaC1lZDI1NTE5AAAAI${'z'.repeat(43)}`;
 
-function sandbox({ gecos = PR.ACCT_MARK, keys = null, procs = false, sudoers = '', extraHome = [], acct = 'dvcmon', uid = 1500, pass = '!!', cron = false, getentRc = null, sshFiles = [], homeLink = false, grepFail = null, sshdCfg = null, sysCron = '', atq = '', homeUnreadable = false } = {}) {
+function sandbox({ gecos = PR.ACCT_MARK, keys = null, procs = false, sudoers = '', extraHome = [], acct = 'dvcmon', uid = 1500, pass = '!!', cron = false, getentRc = null, sshFiles = [], homeLink = false, grepFail = null, sshdCfg = null, sysCron = '', atq = '', homeUnreadable = false, outerBlind = false, userdelHome = false } = {}) {
   const root = fs.mkdtempSync(path.join(DIR, 'sb-'));
   const bin = path.join(root, 'bin'); const homes = path.join(root, 'home'); fs.mkdirSync(bin); fs.mkdirSync(homes);
   let home = path.join(homes, acct); fs.mkdirSync(path.join(home, '.ssh'), { recursive: true });
@@ -46,11 +46,15 @@ function sandbox({ gecos = PR.ACCT_MARK, keys = null, procs = false, sudoers = '
   w('atq', atq ? `printf '%s\\n' '${atq}'` : 'exit 0');
   const etc = path.join(root, 'etc'); fs.mkdirSync(path.join(etc, 'cron.d'), { recursive: true }); fs.writeFileSync(path.join(etc, 'crontab'), sysCron);
   if (homeUnreadable) w('ls', `for a; do case "$a" in -*) ;; */home/*) exit 2 ;; esac; done; exec /bin/ls "$@"`);
+  // root 쪽(바깥)만 키 파일을 못 읽는 경우 흉내 — 바깥 검사 grep(-avE)은 아무것도 못 찾고, 안쪽(그 계정 · -acvE)은 그대로
+  if (outerBlind) w('grep', `case "$1" in -avE) exit 1 ;; esac; exec /usr/bin/grep "$@"`);
+  // userdel 이 홈을 못 지우고 실패(계정 줄은 지움)
+  if (userdelHome) w('userdel', `for a; do n="$a"; done; grep -v "^$n:" '${pw}' > '${pw}.n'; mv '${pw}.n' '${pw}'; exit 12`);
   if (grepFail) w('grep', `case "$1" in -avF) ${grepFail === 'error' ? 'printf "%s\\n" "keep-only-first"; exit 2' : 'exit 0'} ;; esac; exec /usr/bin/grep "$@"`);
   w('runuser', `echo "runuser $1 $2" >> '${log}'; shift 3; exec "$@"`);
   w('id', 'echo 0');
   w('pgrep', procs ? 'echo 4242; exit 0' : 'exit 1');
-  w('userdel', `echo "userdel $*" >> '${log}'; for a; do n="$a"; done; grep -v "^$n:" '${pw}' > '${pw}.n'; mv '${pw}.n' '${pw}'; rm -rf '${home}'`);
+  if (!userdelHome) w('userdel', `echo "userdel $*" >> '${log}'; for a; do n="$a"; done; grep -v "^$n:" '${pw}' > '${pw}.n'; mv '${pw}.n' '${pw}'; rm -rf '${home}'`);
   const sud = path.join(root, 'sudoers'); fs.writeFileSync(sud, sudoers);
   return { root, bin, home, pw, log, sud, cronDir, etc };
 }
@@ -160,6 +164,13 @@ test('①-2 반증 unprep-1~5 — 로케일 · NUL · grep 쓰기 실패 · .ssh
   assert.equal(keepOf({ sysCron: '* * * * * dvcmon /opt/job.sh\n' }), 'crontab', '/etc/crontab 의 사용자 칸');
   assert.equal(keepOf({ sysCron: '# * * * * * dvcmon x\n* * * * * root x\n' }), null, '주석 · 다른 계정은 아님');
   assert.equal(keepOf({ atq: '5\tThu Nov 27 10:00:00 2026 a dvcmon' }), 'crontab', 'at 대기열');
+  { const sb3 = sandbox({ keys: Buffer.concat([Buffer.from(`ssh-ed25519 ${OTHER} ops\n`), mine]), outerBlind: true });
+    assert.equal(runUnprep(sb3, 'dvcmon', { removeAccount: true }).p.keep, 'other-keys', 'root 가 못 읽어도 그 계정 권한으로 센 남은 키로 둔다(반증 2차 unprep2-4)'); }
+  { const r4 = runUnprep(sandbox({ keys: mine, userdelHome: true }), 'dvcmon', { removeAccount: true });
+    assert.equal(r4.p.deleted, true); assert.equal(r4.p.homeLeft, true, 'userdel 실패 · 계정은 지워짐 — 홈이 남았을 수 있음'); }
+  for (const f of fs.existsSync('/etc/skel') ? fs.readdirSync('/etc/skel').slice(0, 2) : []) {
+    assert.equal(runUnprep(sandbox({ keys: mine, extraHome: [f] }), 'dvcmon', { removeAccount: true }).p.deleted, true, `skel 파일(${f})만 있으면 지운다`);
+  }
   // ⑤ getent — 2(없음)만 '계정 없음' · 그 밖은 모름(멈춤)
   assert.equal(runUnprep(sandbox({ getentRc: 2 }), 'dvcmon').p.noacct, true);
   for (const rc of [1, 3, 127]) assert.equal(runUnprep(sandbox({ getentRc: rc }), 'dvcmon').p.fail, 'acct-lookup', String(rc));

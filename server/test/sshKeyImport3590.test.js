@@ -236,7 +236,8 @@ test('② 런처 — 떼어 낸 실행도 Ctrl-C 로 멈춘다(그 세션에 전
   execFileSync('chown', [`${NB.uid}:${NB.gid}`, app]);
   const { spawn } = await import('node:child_process');
   const t0 = Date.now();
-  const ch = spawn('script', ['-qec', `${F.L} import ${key} --corp vc-pl-01`, '/dev/null'], { env: { ...process.env, VP_ROOT_TOOLS_BASE: path.join(F.d, 'none') }, cwd: '/' });
+  // 바깥 셸은 INT 에 처리기를 둔다(무시가 아니라 — 무시면 자식이 물려받는다) — 런처의 종료 코드를 볼 수 있게
+  const ch = spawn('script', ['-qec', `bash -c 'trap ":" INT; ${F.L} import ${key} --corp vc-pl-01; echo "rc=$?"'`, '/dev/null'], { env: { ...process.env, VP_ROOT_TOOLS_BASE: path.join(F.d, 'none') }, cwd: '/' });
   let out = ''; ch.stdout.on('data', (b) => { out += b; });
   // 도구가 돌기 시작한 뒤(pid 파일) Ctrl-C
   await new Promise((res) => { const t = setInterval(() => { if (fs.readFileSync(`${DONE}.pid`, 'utf8').trim() || Date.now() - t0 > 8000) { clearInterval(t); res(); } }, 50); });
@@ -252,6 +253,7 @@ test('② 런처 — 떼어 낸 실행도 Ctrl-C 로 멈춘다(그 세션에 전
   for (let i = 0; i < 40 && alive; i++) { if (!running(toolPid)) alive = false; else await new Promise((x) => setTimeout(x, 50)); }
   assert.equal(alive, false, '수정 전(1차 판): 새 세션의 도구는 Ctrl-C 를 받지 못해 끝까지 돌았다');
   assert.equal(fs.readFileSync(DONE, 'utf8'), '', '도구가 끝까지 돌지 않았다');
+  assert.match(out, /rc=130/, `중단은 130 으로 끝난다 — ${out}`);
 });
 
 test('② 설치 — 확인 사본이 있을 때만 vmware-portal-keys 를 만든다(vp_install_root_tools 를 실제로)', { skip: ROOT_ONLY }, () => {
