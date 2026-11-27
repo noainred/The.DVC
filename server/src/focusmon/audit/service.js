@@ -211,7 +211,9 @@ export async function ingestResult(job, r, { node = '', now = Date.now() } = {})
     const rd = parseReady(readyLines);
     const rs = readyState(rd, { programPath: P.program, wrapperPath: P.wrapper, programSha: programSha(), wrapperSha: wrapperSha(rdir), dirs: dirsToCheck(P) });
     rsState = rs.state;
-    Object.assign(rec, { at: now, state: rs.state, reason: rs.reason, dmi: rd.dmi, py: rd.pyVer ? rd.pyVer.join('.') : null, node, dir: rs.state === 'notinstalled' ? null : rdir });
+    // 묶음 C 반증 2차 uninstall2-1: '설치 안 됨' 은 두 파일 가운데 하나만 없어도 나온다 — 남은 파일이 있으면 설치 위치를 잊지 않는다(제거가 다른 디렉터리를 겨누지 않게)
+    const left = !!(rd.files[P.program]?.present || rd.files[P.wrapper]?.present);
+    Object.assign(rec, { at: now, state: rs.state, reason: rs.reason, dmi: rd.dmi, py: rd.pyVer ? rd.pyVer.join('.') : null, node, dir: rs.state === 'notinstalled' && !left ? null : rdir });
   }
   if (job.mode === 'prep') {
     // v3.18.0 접속 자동 준비 — 노드가 정제해 올린 까닭 이름 · 단계만(원격 글 없음). 연결 시험 결과는 '키 로그인' 칸(store.putTestResult)으로.
@@ -538,7 +540,9 @@ export function requestUninstall(t, { by = '', pick = null, corpVcs = [], now = 
   sweep(now);
   if (st.jobs.some((x) => x.tid === t.id)) return { ok: false, code: 'busy', reason: '이 서버는 이미 점검 · 확인 · 설치 · 제거 작업이 진행 중이거나 차례를 기다리고 있습니다.' };
   const rec = st.ready[t.id] || {};
-  const dir = typeof rec.dir === 'string' && !dirIssue(rec.dir) ? rec.dir : installDir();
+  // 설치 위치 → (제거보다 새) 마지막 설치의 디렉터리 → 설정 순(반증 2차 uninstall2-1 — 설정을 바꾼 서버에서 남은 포탈 규칙 · 실행 파일을 엉뚱한 곳에서 찾았다)
+  const li = rec.lastInstall && rec.lastInstall.ok && !(rec.lastUninstall && (rec.lastUninstall.at || 0) > (rec.lastInstall.at || 0)) && typeof rec.lastInstall.dir === 'string' && !dirIssue(rec.lastInstall.dir) ? rec.lastInstall.dir : null;
+  const dir = typeof rec.dir === 'string' && !dirIssue(rec.dir) ? rec.dir : li ?? installDir();
   if (dir === null) return { ok: false, code: 'settings-unreadable', reason: '설치 디렉터리 설정을 읽지 못했고 이 서버의 설치 위치도 모릅니다 — 제거하지 않습니다.' };
   const same = sameMachinePeers(t, peers, machine);
   const other = same.filter((p) => String(p.username || '') !== String(t.username || ''));

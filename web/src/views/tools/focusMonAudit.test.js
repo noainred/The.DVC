@@ -24,6 +24,10 @@ describe('디스크 점검 — 글 · 표시 규칙', () => {
   it('상태 — 작업 > 연결 오류 > 준비 상태 > 최근 결과', () => {
     expect(rowStatus(row({ job: { state: 'running', mode: 'run', phase: '판정', startedAt: 1 } }), 65_001)).toMatchObject({ tone: 'live', sub: '지금 단계: 판정 · 1분 5초째' });
     expect(rowStatus(row({ job: { state: 'queued', node: 'PL', delivered: false } })).sub).toMatch(/받아 가기를 기다림/);
+    // 묶음 C 반증 uninstall-5 · 2차 uninstall2-4: 작업 이름(제거 · 접속 준비 · 되돌리기)을 붙이되 단계 · 경과 · 중앙 줄 순서는 그대로
+    expect(rowStatus(row({ job: { state: 'running', mode: 'uninstall', phase: '제거', startedAt: 1 } }), 65_001)).toMatchObject({ label: '제거 중', sub: '지금 단계: 제거 · 1분 5초째' });
+    expect(rowStatus(row({ job: { state: 'queued', mode: 'unprep', position: 3 } }))).toMatchObject({ label: '되돌리기 차례를 기다림', sub: '중앙 줄 3번째' });
+    expect(rowStatus(row({ job: { state: 'queued', mode: 'prep', node: 'PL', delivered: true } }))).toMatchObject({ label: '접속 준비 차례를 기다림', sub: '엣지 PL 에 보냄' });
     expect(rowStatus(row({ lastError: { at: 5, kind: 'auth-stopped', error: 'x' }, ready: { state: 'ready', at: 1 } })).label).toMatch(/키 로그인 거부로 멈춤/);
     expect(rowStatus(row({ lastError: { at: 1, kind: 'lost' }, ready: { state: 'nosudo', at: 5, reason: 'r' } })).label).toBe(READY_TEXT.nosudo.label); // 더 새 준비 확인이 이긴다
     expect(rowStatus(row({ ready: { state: 'ready' }, last: done({ media: 0, io: 0, realloc: 0 }) })).label).toBe('점검함');

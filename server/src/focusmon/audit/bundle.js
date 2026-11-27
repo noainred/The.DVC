@@ -292,7 +292,7 @@ ${olds.map((o) => [
     // v3.17.0 반증 D1: 방금 놓은 파일과 같은 경로는 건드리지 않는다(기본 경로 ↔ /usr/local/libexec/dvc 처럼 프로그램 경로가 겹친다)
     o.program !== P.program && o.program !== P.wrapper ? `old_rm ${o.program} ${pSha}` : '',
     o.wrapper !== P.wrapper && o.wrapper !== P.program ? `old_rm ${o.wrapper} ${wrapperSha(o.dir)}` : '',
-    o.dir && o.dir !== P.dir ? `da_rmdir ${o.dir} >/dev/null` : '',
+    o.dir && o.dir !== P.dir ? `da_rmdir ${o.dir} >/dev/null || true` : '',   // 반증 2차 uninstall2-2: set -eu 설치 파일 — 정리 실패로 설치를 끊지 않는다
   ].filter(Boolean).join('\n')).filter(Boolean).join('\n')}
 ` : '';
   return `#!/bin/sh
@@ -354,6 +354,8 @@ export const UNINSTALL_FAILS = Object.freeze(['args', 'not-root']);
  */
 /** 설치가 만든 지정 디렉터리 표지(그 디렉터리 안 · root 0644). 표지가 있고 그 밖에 아무것도 없을 때만 rmdir. */
 export const DIR_MARK = '.dvc-made';
+/** 기본 경로의 프로그램 폴더 — 포탈 이름이라 표지 없이도 비었으면 지운다(지정 디렉터리로 같은 곳을 골라도 같게). */
+export const OWN_DIR = '/usr/local/libexec/dvc';
 /** v3.59.0 묶음 C 반증 uninstall-2: 지정 디렉터리 지우기 — 링크 · 디렉터리 아님 · 표지 없음(미리 있던 폴더 · v3.59.0 전 설치) · 다른 것이 있음은 둔다. */
 export const DA_RMDIR_FUNC = `da_rmdir() {
   [ -d "$1" ] || return 0
@@ -361,6 +363,13 @@ export const DA_RMDIR_FUNC = `da_rmdir() {
   if [ ! -f "$1/${DIR_MARK}" ] || [ -L "$1/${DIR_MARK}" ]; then echo "##DU keepdir $1 nomark"; return 0; fi
   if [ -n "$(ls -A "$1" 2>/dev/null | grep -vxF '${DIR_MARK}')" ]; then echo "##DU keepdir $1 notempty"; return 0; fi
   rm -f "$1/${DIR_MARK}" && rmdir "$1" 2>/dev/null && echo "##DU rmdir $1"
+}
+# 포탈 이름의 폴더(기본 경로 — 지정 디렉터리로 같은 곳을 골라도): 표지가 있으면 함께 지우고 비었으면 rmdir · 아니면 까닭(반증 2차 uninstall2-3)
+da_rmdir_own() {
+  [ -d "$1" ] || return 0
+  if [ -L "$1" ]; then echo "##DU keepdir $1 link"; return 0; fi
+  if [ -f "$1/${DIR_MARK}" ] && [ ! -L "$1/${DIR_MARK}" ] && [ -z "$(ls -A "$1" 2>/dev/null | grep -vxF '${DIR_MARK}')" ]; then rm -f "$1/${DIR_MARK}"; fi
+  if rmdir "$1" 2>/dev/null; then echo "##DU rmdir $1"; else echo "##DU keepdir $1 notempty"; fi
 }`;
 export const UNINSTALL_FUNCS = `da_rm() {
   if [ -L "$1" ]; then echo "##DU keep $1 link"; return 0; fi
@@ -417,7 +426,7 @@ da_sudoers ${SUDOERS_PATH} ${P.wrapper}
 echo '##DU step files'
 da_rm ${P.wrapper} ${wSha}
 da_rm ${P.program} ${pSha}
-${P.dir ? `da_rmdir ${P.dir}` : 'rmdir /usr/local/libexec/dvc 2>/dev/null && echo "##DU rmdir /usr/local/libexec/dvc"'}
+${P.dir && P.dir !== OWN_DIR ? `da_rmdir ${P.dir}` : `da_rmdir_own ${OWN_DIR}`}
 echo '##DU ok'
 `;
 }

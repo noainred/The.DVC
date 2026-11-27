@@ -127,9 +127,18 @@ test('②-2 디렉터리 — 설치가 만든 폴더(표지)만 지운다 · 미
   assert.equal(fs.existsSync(`${d}/new`), false); assert.ok(fs.existsSync(`${d}/pre`) && fs.existsSync(`${d}/full/other`) && fs.existsSync(`${d}/real/${B.DIR_MARK}`));
   // 옛 위치 정리(설치 디렉터리를 바꿔 다시 설치)도 같은 함수 — 미리 있던 옛 지정 폴더를 지우지 않는다(변이 2회차가 찾은 빈 시험)
   const re = B.installScript({ dir: '/opt/dvcnew/da', oldDirs: ['/opt/dvcold/da'] });
-  assert.ok(re.includes('da_rmdir /opt/dvcold/da >/dev/null') && re.includes('da_rmdir() {'), '옛 위치도 표지가 있을 때만');
+  assert.ok(re.includes('da_rmdir /opt/dvcold/da >/dev/null || true') && re.includes('da_rmdir() {'), '옛 위치도 표지가 있을 때만 · 실패해도 설치를 끊지 않는다(set -eu — 반증 2차 uninstall2-2)');
   assert.doesNotMatch(re, /\nrmdir \/opt\/dvcold\/da/);
   assert.equal(B.installScript({ dir: '/opt/dvcnew/da', oldDirs: [''] }).includes('da_rmdir() {'), false, '옛 위치가 기본 경로면 함수도 싣지 않는다');
+  // 반증 2차 uninstall2-3: 포탈 이름의 폴더(기본 경로)는 표지가 있어도 함께 지우고 비었으면 rmdir · 아니면 까닭
+  fs.mkdirSync(`${d}/own1`); fs.writeFileSync(`${d}/own1/${B.DIR_MARK}`, 'x');
+  fs.mkdirSync(`${d}/own2`); fs.writeFileSync(`${d}/own2/keep`, 'y');
+  const own = (dir) => spawnSync('sh', ['-c', `${B.DA_RMDIR_FUNC}\nda_rmdir_own ${dir}`], { encoding: 'utf8' }).stdout.trim();
+  assert.equal(own(`${d}/own1`), `##DU rmdir ${d}/own1`, '수정 전: 지정 설치가 남긴 표지 때문에 기본 경로 rmdir 이 말없이 실패했다');
+  assert.equal(own(`${d}/own2`), `##DU keepdir ${d}/own2 notempty`);
+  assert.match(B.uninstallScript({ dir: '' }), /\nda_rmdir_own \/usr\/local\/libexec\/dvc\n/);
+  assert.match(B.uninstallScript({ dir: '/usr/local/libexec/dvc' }), /\nda_rmdir_own \/usr\/local\/libexec\/dvc\n/, '지정 디렉터리로 같은 곳을 골라도 포탈 폴더');
+  assert.equal(U.parseUninstallOut('##DU keepdir /usr/local/libexec/dvc notempty\n', '').keepdir, 'notempty', '기본 경로의 까닭도 싣는다');
   // 제거 파일 · 옛 위치 정리 모두 같은 함수(예전엔 늘 rmdir)
   assert.match(B.uninstallScript({ dir: '/opt/dvc/da' }), /\nda_rmdir \/opt\/dvc\/da\n/);
   assert.doesNotMatch(B.uninstallScript({ dir: '/opt/dvc/da' }), /rmdir \/opt\/dvc\/da 2>/);
@@ -240,6 +249,17 @@ test('④ 중앙 — 접수 · 엣지 배달은 caps uninstall 에만 · 결과 
   // 반증 uninstall-4(재현): 노드의 partial(손댄 sudoers 를 둠)은 준비 줄이 없어도 그대로
   rec = await again([], { code: 'partial', kept: { sudoers: 'changed' } }, Date.now() + 30_000);
   assert.equal(rec.lastUninstall.code, 'partial'); assert.deepEqual(rec.lastUninstall.kept, { sudoers: 'changed' });
+  // 반증 2차 uninstall2-1(재현): 두 파일 가운데 하나만 남아 '설치 안 됨' 으로 보여도 설치 위치를 잊지 않는다 · 제거는 설정이 아니라 그 위치를 겨눈다
+  SET.saveInstallDir('/opt/dvc/other', { by: 'own' });   // 설정을 바꿨다
+  const half = ['##DR 1', '##DR py 3.6.8', `##DR file ${P.program} - -`, `##DR file ${P.wrapper} ${B.wrapperSha(P.dir)} 0:0:755`, ...B.dirsToCheck(P).all.map((x) => `##DR dir ${x} 0:0:755`), '##DR sudo ok', '##DR end'];
+  rec = await again(half, { code: 'partial', kept: { wrapper: 'changed' } }, Date.now() + 40_000);
+  assert.equal(rec.state, 'notinstalled'); assert.equal(rec.dir, '/opt/dvc/disk-audit', '남은 파일이 있으면 설치 위치를 둔다');
+  { const rq = A.requestUninstall(te, { by: 'own', now: Date.now() + 50_000 });
+    assert.equal(rq.dir, '/opt/dvc/disk-audit', '수정 전: 설정의 다른 디렉터리를 겨눠 남은 규칙 · 실행 파일을 지우지 못하고 \'손댐\' 이라 알렸다');
+    A.handleEdgeAudit('edge-pl', mine, { caps: ['uninstall'], cred: { [te.id]: { state: 'ok', acct: 'pl-ops' } } }, Date.now() + 50_100);   // 그 작업을 끝내 둔다(뒤 단언이 busy 를 보지 않게)
+    A.handleEdgeAudit('edge-pl', mine, { caps: ['uninstall'], results: [{ runId: rq.runId, result: { mode: 'uninstall', ok: true, kind: 'done', dir: P.dir, ready: notInst, uninstall: { code: 'ok' } } }] }, Date.now() + 50_200);
+    await new Promise((x) => setTimeout(x, 50)); }
+  SET.saveInstallDir('/opt/dvc/disk-audit', { by: 'own' });
   // 디렉터리를 둔 까닭은 정제를 지나 기록까지
   assert.equal(A.cleanEdgeResult({ mode: 'uninstall', ok: true, kind: 'done', uninstall: { code: 'ok', keepdir: 'nomark' } }).uninstall.keepdir, 'nomark');
   assert.equal(A.cleanEdgeResult({ mode: 'uninstall', ok: true, kind: 'done', uninstall: { code: 'ok', keepdir: 'evil' } }).uninstall.keepdir, null);

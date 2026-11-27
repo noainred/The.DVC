@@ -62,7 +62,7 @@ export function parseUninstallOut(text, dir = '') {
     else if (k === 'absent' && roleOf(a)) out.absent[roleOf(a)] = true;
     else if (k === 'keep' && roleOf(a)) out.kept[roleOf(a)] = UNINSTALL_KEEPS.includes(b) ? b : 'changed';
     else if (k === 'rmdir') out.rmdir = true;
-    else if (k === 'keepdir' && P.dir && a === P.dir && out.keepdir == null) out.keepdir = UNINSTALL_KEEPDIR.includes(b) ? b : 'nomark';
+    else if (k === 'keepdir' && a === (P.dir || '/usr/local/libexec/dvc') && out.keepdir == null) out.keepdir = UNINSTALL_KEEPDIR.includes(b) ? b : 'nomark';
   }
   return out;
 }
