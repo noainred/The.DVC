@@ -168,10 +168,9 @@ test('⑥ 수집기 — 판 8.0.2 이상이면 이 요청만 SOAP 8.0.2.0 · 미
   assert.equal(r.os.asked, true);
   const os = c.calls.find((x) => x.paths.includes('config.vAppConfig.product'));
   assert.deepEqual(os.paths, ['guest.guestDetailedData', 'config.vAppConfig.product']);
-  assert.equal(os.opts.soapVersion, '8.0.2.0');
-  assert.ok(os.opts.timeoutMs >= 1000 && os.opts.timeoutMs <= 20_000, '11회차: os 요청 시한은 남은 예산으로 묶는다');
+  assert.deepEqual(os.opts, { soapVersion: '8.0.2.0' });
   for (const x of c.calls.filter((y) => y !== os)) assert.equal(x.opts, null, 'cfg · dev 요청은 판을 바꾸지 않는다(인자 4개)');
-  assert.equal(c.calls.indexOf(os), 1, 'cfg 다음 · dev 앞');
+  assert.equal(c.calls.indexOf(os), c.calls.length - 1, '12회차: cfg → dev → os(마지막)');
   assert.equal(cacheGet('vcA', 'vm-1').os.detailed.distroName, 'Rocky Linux');
   assert.equal(statusOf('vcA').osAsked, true);
   assert.equal(statusOf('vcA').osApiVersion, '8.0.3.0');
@@ -187,7 +186,7 @@ test('⑥ 수집기 — 판 8.0.2 이상이면 이 요청만 SOAP 8.0.2.0 · 미
   assert.equal(r3.os.asked, false);
   const os3 = old.calls.find((x) => x.paths.includes('config.vAppConfig.product'));
   assert.deepEqual(os3.paths, ['config.vAppConfig.product']);
-  assert.equal(os3.opts.soapVersion, undefined, '판 미달이면 SOAP 판을 바꾸지 않는다');
+  assert.equal(os3.opts, null, '판 미달이면 SOAP 판을 바꾸지 않는다(인자 4개)');
   assert.equal(cacheGet('vcB', 'vm-1').os.asked, false);
   // 판을 못 읽은 클라이언트(sc 없음)도 묻지 않는다
   _resetVmCfgCache();
@@ -765,7 +764,7 @@ test('R6 partial 은 원문이 있을 때만 — 엣지가 원문 없이 보내�
 });
 
 
-test('R6 예산 공정성 — dev 에 읽을 VM 이 있으면 os 는 남은 예산의 절반까지만 · dev 건너뜀 사유', async () => {
+test('R6 · R12 예산 공정성 — dev 는 os 앞(12회차 재설계) · dev 건너뜀 사유', async () => {
   _resetVmCfgCache(); _resetVmCfgRetry();
   const slow = (ms) => {
     const calls = [];
@@ -782,8 +781,8 @@ test('R6 예산 공정성 — dev 에 읽을 VM 이 있으면 os 는 남은 예�
   const refs = Array.from({ length: 1000 }, (_, i) => `vm-${i}`);
   const c = slow(60);
   const r = await refreshVmCfg(c, 'vcF', refs, { now: NOW, budgetMs: 400, settings: { ...SET, vmCfgPerCycle: 250, vmOsPerCycle: 1000, vmDevPerCycle: 75 } });
-  assert.ok(r.dev && r.dev.fetched > 0, `os 가 예산을 다 쓰지 않아 dev 도 읽는다: ${JSON.stringify(r)}`);
-  assert.ok(r.os.cut > 0, 'os 는 남은 몫까지만 읽고 다음 주기로');
+  assert.ok(r.dev && r.dev.fetched > 0, `dev 도 읽는다(12회차: dev 가 os 앞): ${JSON.stringify(r)}`);
+  assert.ok(r.os && r.os.fetched > 0);
   _resetVmCfgCache(); _resetVmCfgRetry();
   await refreshVmCfg(fakeClient(), 'vcG', ['vm-1'], { now: NOW, budgetMs: 0, settings: SET });
   assert.equal(statusOf('vcG').devSkipReason, 'budget', '읽을 VM 이 있는데 예산이 없으면 사유를 남긴다');
@@ -944,27 +943,6 @@ test('R11 edgeAt — 첫 수신은 엣지가 보낸 edgeAt 을 받지 않는다 
   assert.match(rc, /sanitizeVmGos\(o\.gos\)/, '수신 경로는 이어받지 않는다');
 });
 
-test('R11 os 요청이 예산을 넘겨 매달리지 않는다 — 시한은 남은 예산 · 예산으로 끊긴 것은 VM 탓이 아니다(쉬지 않음) · dev 는 돈다', async () => {
-  _resetVmCfgCache(); _resetVmCfgRetry();
-  const seen = [];
-  const c = {
-    sc: { apiVersion: '8.0.3.0' },
-    async retrieveManyObjectProps(type, refs, paths, chunk, opts) {
-      const isOs = paths.includes('config.vAppConfig.product');
-      seen.push({ isOs, dev: paths.includes('config.hardware.device'), t: opts?.timeoutMs ?? null });
-      if (isOs) { await new Promise((r) => setTimeout(r, opts?.timeoutMs ?? 30_000)); const e = new Error('request timed out'); e.name = 'TimeoutError'; throw e; }
-      return refs.map((ref) => ({ type, ref, props: paths.includes('config.hardware.device') ? { 'config.hardware.device': '' } : {} }));
-    },
-  };
-  const t0 = Date.now();
-  const r = await refreshVmCfg(c, 'vcT', ['vm-1', 'vm-2'], { now: NOW, budgetMs: 2_000, settings: SET });
-  assert.ok(Date.now() - t0 < 5_000, `예산(2초) 근처에서 끝난다: ${Date.now() - t0}ms`);
-  assert.equal(r.os.budgetCut, true);
-  assert.ok(r.dev && r.dev.fetched > 0, `dev 가 굶지 않는다: ${JSON.stringify(r)}`);
-  assert.equal(statusOf('vcT').osSkipReason, 'budget');
-  assert.equal(statusOf('vcT').osError ?? null, null, '예산 끊김은 오류가 아니다');
-  assert.equal(vmCfgRetryOf('vcT', 'vm-1', 'os'), null, '우리 예산 탓 — VM 을 쉬게 하지 않는다');
-});
 
 test('R11 쉬는 상태를 정상 톤으로 덮지 않는다 · 끄면 쉼도 초기화 · 열 이름', async () => {
   const t1 = statusText({ osAt: 5, osAsked: true, osBackoffVms: 250, osBackoffNextAt: 9 }, { collectSource: 'direct' }, {});
@@ -981,14 +959,65 @@ test('R11 쉬는 상태를 정상 톤으로 덮지 않는다 · 끄면 쉼도 �
   assert.match(jsx, /VM · 템플릿<\/th>/);
 });
 
-test('R11 실제 SOAP 클라이언트가 조회별 시한(timeoutMs)을 지킨다 — 느린 vCenter', async () => {
-  const srv = http.createServer(() => { /* 답하지 않는다 */ });
-  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
-  try {
-    const c = new VimSoapClient({ host: `http://127.0.0.1:${srv.address().port}` });
-    c.sc = { propertyCollector: 'propertyCollector' };
-    const t0 = Date.now();
-    await assert.rejects(c.retrieveManyObjectProps('VirtualMachine', ['vm-1'], ['name'], 250, { timeoutMs: 300 }));
-    assert.ok(Date.now() - t0 < 5_000, `조회별 시한 300ms 를 지킨다(기본 30초가 아니라): ${Date.now() - t0}ms`);
-  } finally { srv.closeAllConnections?.(); await new Promise((r) => srv.close(r)); }
+/* ---------------------------- 점검 12회차 — os 예산 재설계(cfg → dev → os · 같은 시한 규칙) ---------------------------- */
+
+test('R12 dev 는 os 앞에서 돈다 — os 가 예산을 다 써도 dev 를 굶기지 않는다', async () => {
+  _resetVmCfgCache(); _resetVmCfgRetry();
+  const order = [];
+  const c = {
+    sc: { apiVersion: '8.0.3.0' },
+    async retrieveManyObjectProps(type, refs, paths) {
+      const kind = paths.includes('config.vAppConfig.product') ? 'os' : paths.includes('config.hardware.device') ? 'dev' : 'cfg';
+      order.push(kind);
+      await new Promise((r) => setTimeout(r, kind === 'os' ? 300 : 5));
+      return refs.map((ref) => ({ type, ref, props: kind === 'os' ? { 'guest.guestDetailedData': ROCKY } : {} }));
+    },
+  };
+  const refs = Array.from({ length: 1000 }, (_, i) => `vm-${i}`);
+  const r = await refreshVmCfg(c, 'vcD', refs, { now: NOW, budgetMs: 400, settings: { ...SET, vmCfgPerCycle: 250, vmDevPerCycle: 75, vmOsPerCycle: 1000 } });
+  assert.ok(order.indexOf('dev') < order.indexOf('os'), `순서 ${order.join(',')}`);
+  assert.ok(r.dev.fetched > 0);
+  assert.ok(r.os.fetched > 0 && r.os.cut > 0, '남은 예산만큼 읽고 다음 주기로');
+});
+
+test('R12 매달리는 os 조각은 쉬고 나머지는 진전한다 · 느리지만 정상인 조각은 끝까지 읽힌다(수집이 멈추지 않는다)', async () => {
+  _resetVmCfgCache(); _resetVmCfgRetry();
+  const refs = Array.from({ length: 400 }, (_, i) => `vm-${i}`);
+  const hang = {
+    sc: { apiVersion: '8.0.3.0' },
+    async retrieveManyObjectProps(type, slice, paths) {
+      if (paths.includes('config.vAppConfig.product') && slice.includes('vm-0')) { const e = new Error('request timed out'); e.name = 'TimeoutError'; throw e; }
+      return slice.map((ref) => ({ type, ref, props: { 'guest.guestDetailedData': ROCKY } }));
+    },
+  };
+  const S = { ...SET, vmCfgScan: false, vmOsPerCycle: 1000 };
+  let readAll = false;
+  for (let k = 0; k < 6 && !readAll; k++) {
+    await refreshVmCfg(hang, 'vcH', refs, { now: NOW + k * 600_000, settings: S });
+    readAll = refs.slice(250).every((r) => cacheGet('vcH', r)?.os);
+  }
+  assert.ok(readAll, '매달리는 첫 조각 뒤의 VM 도 읽힌다');
+  assert.ok(vmCfgRetryOf('vcH', 'vm-0', 'os'), '매달리는 조각의 VM 은 쉰다');
+  assert.equal(statusOf('vcH').osBackoffVms > 0, true);
+  // 느리지만 정상: 조각 하나가 예산보다 오래 걸려도(요청 시한 안) 끝까지 읽는다
+  _resetVmCfgCache(); _resetVmCfgRetry();
+  const slow = { sc: { apiVersion: '8.0.3.0' }, async retrieveManyObjectProps(type, slice) { await new Promise((r) => setTimeout(r, 250)); return slice.map((ref) => ({ type, ref, props: { 'guest.guestDetailedData': ROCKY } })); } };
+  const r = await refreshVmCfg(slow, 'vcS', refs.slice(0, 10), { now: NOW, budgetMs: 100, settings: S });
+  assert.equal(r.os.fetched, 10, '시작한 조각은 예산을 넘겨도 끝까지(cfg · dev 와 같은 규칙)');
+});
+
+test('R12 쉼 수는 지금 쉬는 VM 만 · 끝난 쉼의 지난 시각은 싣지 않는다', async () => {
+  _resetVmCfgCache(); _resetVmCfgRetry();
+  const once = { n: 0, sc: { apiVersion: '8.0.3.0' }, async retrieveManyObjectProps(type, slice, paths) {
+    if (paths.includes('config.vAppConfig.product') && once.n++ === 0) { const e = new Error('request timed out'); e.name = 'TimeoutError'; throw e; }
+    return slice.map((ref) => ({ type, ref, props: {} }));
+  } };
+  const S = { ...SET, vmCfgScan: false };
+  await refreshVmCfg(once, 'vcR', ['vm-1'], { now: NOW, settings: S });
+  await refreshVmCfg(once, 'vcR', ['vm-1'], { now: NOW + 1000, settings: S });
+  assert.equal(statusOf('vcR').osBackoffVms, 1);
+  await refreshVmCfg(once, 'vcR', ['vm-1'], { now: NOW + 365 * 86_400_000, settings: S });
+  assert.equal(statusOf('vcR').osBackoffVms, 0, '쉼이 끝났으면 세지 않는다');
+  const p = buildOsProbe([], [{ id: 'v' }], [{ vcenterId: 'v', osAt: 1, osBackoffVms: 1, osBackoffNextAt: 5 }], { now: 10 });
+  assert.equal(p.vcenters[0].status.osBackoffNextAt, null, '지난 시각은 다음 시도로 싣지 않는다');
 });

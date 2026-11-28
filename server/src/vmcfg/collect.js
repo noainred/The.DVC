@@ -31,16 +31,14 @@ export function isPathFault(err) {
   return /Invalid(?:Property|Argument|Request)/.test(String(err?.message ?? err ?? '').slice(0, 300));
 }
 
-async function fetchKind(c, vcId, refs, { kind, paths, chunk, parse, now, budgetEnd, track = {}, retrieveOpts = undefined, boundToBudget = false }) {
+async function fetchKind(c, vcId, refs, { kind, paths, chunk, parse, now, budgetEnd, track = {}, retrieveOpts = undefined }) {
   let fetched = 0;
   for (let i = 0; i < refs.length; i += chunk) {
     if (Date.now() >= budgetEnd) return { fetched, cut: refs.length - i };
     const slice = refs.slice(i, i + chunk);
     track.slice = slice; // v2.721(S1-03): 실패하면 이 조각만 쉰다
     // v3.54: retrieveOpts(예: 이 요청만의 SOAP API 판) — 없으면 예전 호출 그대로(인자 4개).
-    // 점검 11회차: boundToBudget 이면 이 요청의 시한을 남은 예산으로 줄인다(최소 1초) — 요청 하나가 기본 시한(30초)까지 매달려 다음 종류(dev)의 예산을 먹었다.
-    const opts = boundToBudget ? { ...(retrieveOpts || {}), timeoutMs: Math.max(1_000, budgetEnd - Date.now()) } : retrieveOpts;
-    const objs = opts ? await c.retrieveManyObjectProps('VirtualMachine', slice, paths, chunk, opts) : await c.retrieveManyObjectProps('VirtualMachine', slice, paths, chunk);
+    const objs = retrieveOpts ? await c.retrieveManyObjectProps('VirtualMachine', slice, paths, chunk, retrieveOpts) : await c.retrieveManyObjectProps('VirtualMachine', slice, paths, chunk);
     const seen = new Set();
     for (const o of objs) {
       seen.add(o.ref);
@@ -95,62 +93,6 @@ export async function refreshVmCfg(c, vcId, vmRefs, { now = Date.now(), budgetMs
       }
     }
   }
-  // v3.54(실제 OS 1단계): 실제 설치 OS(VMware Tools 보고 guestDetailedData) · 어플라이언스 제품 정보(vAppConfig.product).
-  //   OS 는 거의 바뀌지 않아 갱신 주기가 길다(기본 6시간). cfg 다음 · dev 앞 — 장치 목록(VM 당 수 KB)이 예산을 먼저 먹지 않게.
-  //   guestDetailedData 는 API 8.0.2.0 속성이라 **이 요청만** SOAPAction 을 그 판으로 보낸다(포탈 기본 8.0.0.1). 판이 8.0.2 미만이거나
-  //   못 읽은 vCenter 에는 묻지 않는다(asked:false — 화면이 'Tools 가 보고하지 않음' 과 '묻지 않음' 을 가른다).
-  //   settings.vmOsScan 이 없는 설정 객체(옛 호출·테스트)는 끈 것으로 본다 — 운영 설정(config.js)은 기본 켜짐.
-  if (osOn && !(st.osBackoffUntil > now)) {
-    const asked = detailedApiOk(c?.sc?.apiVersion);
-    const periodMs = settings.vmOsRefreshMs || 21_600_000;
-    const max = settings.vmOsPerCycle || 1_000;
-    // 점검 3회차: vCenter 판이 바뀌어 '묻는가(asked)' 가 달라진 VM 은 갱신 주기를 기다리지 않고 먼저 다시 읽는다 — 예전에는 8.0.2 로 올려도
-    //   최대 6시간 동안 '판 미달 · 묻지 않음' 이 남았다. 판 · asked 는 대상이 0 이어도 상태에 바로 싣는다.
-    const stale = [];
-    const rest = [];
-    for (const r of vmRefs) {
-      if (_retry.os.resting(vcId, r, now)) continue;
-      const e = cacheGet(vcId, r)?.os;
-      (e && e.asked !== asked ? stale : rest).push(r);
-    }
-    const dueAll = [...stale.slice(0, max), ...pickDue(vcId, rest, 'os', { now, periodMs, max: Math.max(0, max - stale.length) })];
-    const apiVersion = typeof c?.sc?.apiVersion === 'string' ? c.sc.apiVersion.slice(0, 32) : null;
-    // 점검 4회차: '예산 소진으로 건너뜀' 은 **읽을 VM 이 있는데** 예산이 없을 때만 — 예전에는 대상이 0 이어도 건너뜀(주황)을 남겼다.
-    const skip = dueAll.length > 0 && Date.now() >= budgetEnd;
-    // 점검 6회차: 장치 목록(dev)에 읽을 VM 이 있으면 os 는 남은 예산의 절반까지만 — 재시작 직후 os 가 예산을 다 써 dev 가 여러 주기 통째로 빠졌다.
-    const devWaiting = cfgOn && !(st.devBackoffUntil > now)
-      && pickDue(vcId, vmRefs.filter((r) => !_retry.dev.resting(vcId, r, now)), 'dev', { now, periodMs: settings.vmDevRefreshMs, max: 1 }).length > 0;
-    const osEnd = devWaiting ? Math.min(budgetEnd, Date.now() + Math.max(0, budgetEnd - Date.now()) / 2) : budgetEnd;
-    // 9회차: 읽을 VM 이 0 이면 지난 주기의 '남은 대수(osCut)' 도 지운다(잘린 VM 이 사라진 뒤 '일부만 읽음' 이 6시간 남았다).
-    setStatus(vcId, skip ? { osAsked: asked, osApiVersion: apiVersion, osSkippedAt: now, osSkipReason: 'budget' }
-      : { osAsked: asked, osApiVersion: apiVersion, osSkipReason: null, ...(dueAll.length === 0 ? { osCut: 0 } : {}) });
-    const due = skip ? [] : dueAll;
-    if (due.length) {
-      const track = {};
-      try {
-        const r = await fetchKind(c, vcId, due, {
-          kind: 'os', paths: gosPaths(asked), chunk: CHUNK, now, budgetEnd: osEnd, track,
-          retrieveOpts: asked ? { soapVersion: GOS_SOAP_VERSION } : undefined, boundToBudget: true,
-          parse: (props, at) => parseVmGosProps(props, at, { asked }),
-        });
-        out.os = { due: due.length, asked, ...r };
-        setStatus(vcId, { osAt: now, osError: null, osFetched: r.fetched, osCut: r.cut, osAsked: asked, osApiVersion: typeof c?.sc?.apiVersion === 'string' ? c.sc.apiVersion.slice(0, 32) : null, osBackoffVms: _retry.os.summary(vcId).backoffTargets, osBackoffNextAt: _retry.os.summary(vcId).nextRetryAt });
-      } catch (err) {
-        const msg = String(err?.message || err).slice(0, 300);
-        // 점검 11회차: 시한이 **우리 예산** 때문에 줄어 끊겼으면 VM 탓이 아니다 — 쉬게 하지 않고 '예산 소진' 으로(다음 주기에 이어서).
-        if (isRequestTimeout(err, c?.signal) && Date.now() >= osEnd - 250) {
-          setStatus(vcId, { osSkippedAt: now, osSkipReason: 'budget' });
-          out.os = { due: due.length, budgetCut: true };
-        } else {
-          if (isRequestTimeout(err, c?.signal) && track.slice) _retry.os.note(vcId, track.slice, { now, periodMs });
-          const rs = _retry.os.summary(vcId);
-          setStatus(vcId, { osError: msg, osErrorAt: now, osAsked: asked, osBackoffUntil: isPathFault(err) ? now + periodMs : 0, osBackoffVms: rs.backoffTargets, osBackoffNextAt: rs.nextRetryAt });
-          console.warn(`[vmcfg] ${vcId} 실제 OS(Tools 보고) 갱신 실패: ${msg}`);
-          out.os = { error: msg };
-        }
-      }
-    }
-  }
   if (cfgOn && !(st.devBackoffUntil > now)) {
     const dueAll = pickDue(vcId, vmRefs.filter((r) => !_retry.dev.resting(vcId, r, now)), 'dev', { now, periodMs: settings.vmDevRefreshMs, max: settings.vmDevPerCycle });
     // 점검 6회차: 읽을 VM 이 있는데 예산이 없어 건너뛰면 사유를 남긴다(os 와 같은 규칙 — 조용히 빠지지 않게).
@@ -172,6 +114,61 @@ export async function refreshVmCfg(c, vcId, vmRefs, { now = Date.now(), budgetMs
         setStatus(vcId, { devError: msg, devErrorAt: now, devBackoffUntil: isPathFault(err) ? now + settings.vmDevRefreshMs : 0, devBackoffVms: _retry.dev.summary(vcId).backoffTargets });
         console.warn(`[vmcfg] ${vcId} VM 장치 목록 갱신 실패: ${msg}`);
         out.dev = { error: msg };
+      }
+    }
+  }
+  // v3.54(실제 OS 1단계): 실제 설치 OS(VMware Tools 보고 guestDetailedData) · 어플라이언스 제품 정보(vAppConfig.product).
+  //   OS 는 거의 바뀌지 않아 갱신 주기가 길다(기본 6시간). guestDetailedData 는 API 8.0.2.0 속성이라 **이 요청만** SOAPAction 을 그 판으로 보낸다
+  //   (포탈 기본 8.0.0.1). 판이 8.0.2 미만이거나 못 읽은 vCenter 에는 묻지 않는다(asked:false). settings.vmOsScan 이 없는 설정 객체는 끈 것으로 본다.
+  //   ⚠ 점검 12회차 재설계: **cfg → dev → os 순서**(os 가 마지막). 6회차의 '절반 예산' · 11회차의 '요청 시한을 남은 예산으로' 는 os 가 dev 를 굶기지 않게 하려던
+  //   덧대기였는데, 11회차 판은 기본 설정(예산 20초 < 요청 시한 30초)에서 os 시한 초과를 모두 '예산 끊김' 으로 분류해 매달리는 조각이 쉬지도 끝나지도 않았다
+  //   (수집 영구 정지 — 재현). 이제 os 는 dev 뒤에서 남은 예산을 쓰고, 시한 · 실패 · 쉼은 cfg · dev 와 **같은 규칙**(요청 시한 · 시한 실패 조각은 쉼)이다.
+  if (osOn && !(st.osBackoffUntil > now)) {
+    const asked = detailedApiOk(c?.sc?.apiVersion);
+    const periodMs = settings.vmOsRefreshMs || 21_600_000;
+    const max = settings.vmOsPerCycle || 1_000;
+    // 3회차: vCenter 판이 바뀌어 '묻는가(asked)' 가 달라진 VM 은 갱신 주기를 기다리지 않고 먼저 다시 읽는다. 판 · asked 는 대상이 0 이어도 상태에 바로.
+    const stale = [];
+    const rest = [];
+    let resting = 0;
+    let nextAt = null;
+    for (const r of vmRefs) {
+      if (_retry.os.resting(vcId, r, now)) {
+        // 12회차: 지금 쉬는 VM 만 센다(쉼이 끝난 기록은 세지 않는다 — tracker summary 는 끝난 것도 셌다).
+        resting += 1;
+        const ra = vmCfgRetryOf(vcId, r, 'os')?.retryAt;
+        if (Number.isFinite(ra) && ra > now && (nextAt == null || ra < nextAt)) nextAt = ra;
+        continue;
+      }
+      const e = cacheGet(vcId, r)?.os;
+      (e && e.asked !== asked ? stale : rest).push(r);
+    }
+    const dueAll = [...stale.slice(0, max), ...pickDue(vcId, rest, 'os', { now, periodMs, max: Math.max(0, max - stale.length) })];
+    const apiVersion = typeof c?.sc?.apiVersion === 'string' ? c.sc.apiVersion.slice(0, 32) : null;
+    // 4회차: '예산 소진으로 건너뜀' 은 읽을 VM 이 있는데 예산이 없을 때만. 9회차: 읽을 VM 이 0 이면 지난 주기의 '남은 대수(osCut)' 도 지운다.
+    const skip = dueAll.length > 0 && Date.now() >= budgetEnd;
+    setStatus(vcId, {
+      osAsked: asked, osApiVersion: apiVersion, osBackoffVms: resting, osBackoffNextAt: nextAt,
+      ...(skip ? { osSkippedAt: now, osSkipReason: 'budget' } : { osSkipReason: null }),
+      ...(dueAll.length === 0 ? { osCut: 0 } : {}),
+    });
+    const due = skip ? [] : dueAll;
+    if (due.length) {
+      const track = {};
+      try {
+        const r = await fetchKind(c, vcId, due, {
+          kind: 'os', paths: gosPaths(asked), chunk: CHUNK, now, budgetEnd, track,
+          retrieveOpts: asked ? { soapVersion: GOS_SOAP_VERSION } : undefined,
+          parse: (props, at) => parseVmGosProps(props, at, { asked }),
+        });
+        out.os = { due: due.length, asked, ...r };
+        setStatus(vcId, { osAt: now, osError: null, osErrorAt: null, osFetched: r.fetched, osCut: r.cut });
+      } catch (err) {
+        const msg = String(err?.message || err).slice(0, 300);
+        if (isRequestTimeout(err, c?.signal) && track.slice) _retry.os.note(vcId, track.slice, { now, periodMs });
+        setStatus(vcId, { osError: msg, osErrorAt: now, osBackoffUntil: isPathFault(err) ? now + periodMs : 0 });
+        console.warn(`[vmcfg] ${vcId} 실제 OS(Tools 보고) 갱신 실패: ${msg}`);
+        out.os = { error: msg };
       }
     }
   }

@@ -202,7 +202,7 @@ export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now
       osBackoffUntil: Number.isFinite(s.osBackoffUntil) && s.osBackoffUntil > now ? s.osBackoffUntil : null,
       // 11회차: 요청 시한으로 쉬는 VM 수 · 가장 이른 다음 시도(조용히 쉬지 않는다).
       osBackoffVms: Number.isFinite(s.osBackoffVms) && s.osBackoffVms > 0 ? s.osBackoffVms : 0,
-      osBackoffNextAt: Number.isFinite(s.osBackoffNextAt) ? s.osBackoffNextAt : null,
+      osBackoffNextAt: Number.isFinite(s.osBackoffNextAt) && s.osBackoffNextAt > now ? s.osBackoffNextAt : null,
     } : null;
   }
 

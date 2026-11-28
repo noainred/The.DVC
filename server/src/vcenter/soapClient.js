@@ -309,11 +309,10 @@ export class VimSoapClient {
    * 도중에 실패하면 CancelRetrievePropertiesEx 로 서버 쪽 결과 세트를 버린다(best effort). Ex 가 없는 서버(MethodNotFound)는
    * 이 클라이언트 동안 예전 방식으로 되돌린다. VC_PROPS_PAGING=false 면 예전 방식만 쓴다.
    */
-  async #retrieveSpec(specSetXml, { asyncParse = false, soapVersion = null, timeoutMs = null } = {}) {
+  async #retrieveSpec(specSetXml, { asyncParse = false, soapVersion = null } = {}) {
     const pc = this.sc.propertyCollector;
     const parse = (xml) => (asyncParse ? parseObjectContentAsync(xml) : parseObjectContent(xml));
-    // v3.54: 첫 요청 · 이어 받기 · 취소 · 예전 방식 모두 같은 판으로. 점검 11회차: timeoutMs — 이 조회만의 건별 시한(#call 이 기본 시한과 작은 쪽을 쓴다).
-    const sv = { ...(soapVersion ? { soapVersion } : {}), ...(Number(timeoutMs) > 0 ? { timeoutMs: Number(timeoutMs) } : {}) };
+    const sv = soapVersion ? { soapVersion } : {};   // v3.54: 첫 요청 · 이어 받기 · 취소 · 예전 방식 모두 같은 판으로
     const legacy = async () => parse(await this.#call(`<RetrieveProperties xmlns="urn:vim25"><_this type="PropertyCollector">${pc}</_this>${specSetXml}</RetrieveProperties>`, sv));
     if (!config.vcPropsPaging || this.noRetrieveEx) return legacy();
     let first;
@@ -367,13 +366,13 @@ export class VimSoapClient {
   }
 
   /** RetrieveProperties for an explicit list of objects of one type (chunked). opts.soapVersion(v3.54) — 이 요청만의 API 판. */
-  async retrieveManyObjectProps(type, refs, paths, chunk = 250, { soapVersion = null, timeoutMs = null } = {}) {
+  async retrieveManyObjectProps(type, refs, paths, chunk = 250, { soapVersion = null } = {}) {
     const out = [];
     for (let i = 0; i < refs.length; i += chunk) {
       const slice = refs.slice(i, i + chunk);
       const objectSets = slice.map((r) => `<objectSet><obj type="${type}">${r}</obj></objectSet>`).join('');
       const specSet = `<specSet><propSet><type>${type}</type>${paths.map((p) => `<pathSet>${p}</pathSet>`).join('')}</propSet>${objectSets}</specSet>`;
-      pushAll(out, await this.#retrieveSpec(specSet, { ...(soapVersion ? { soapVersion } : {}), ...(Number(timeoutMs) > 0 ? { timeoutMs } : {}) }));
+      pushAll(out, await this.#retrieveSpec(specSet, soapVersion ? { soapVersion } : {}));
     }
     return out;
   }
