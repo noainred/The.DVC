@@ -601,7 +601,7 @@
 - **SOAP 판**: 포탈의 SOAPAction 은 `urn:vim25/8.0.0.1` 이다. 이 속성만 `retrieveManyObjectProps(…, { soapVersion: '8.0.2.0' })` 로 보낸다(첫 요청 · 이어 받기 · 취소 · 예전 방식 모두 같은 판).
   **전역 판을 올리지 말 것**(다른 응답의 직렬화가 바뀔 수 있다). 판 문자열은 `SOAP_VERSION_RE` 꼴만 헤더에 싣는다. vCenter `about.apiVersion` 이 8.0.2 미만이거나 못 읽으면 **묻지 않는다**
   (`asked:false` — 화면이 'Tools 가 보고하지 않음' 과 '묻지 않음' 을 가른다). 없는 속성은 요청 전체를 InvalidProperty 로 만든다.
-- **수집**: vmcfg 의 셋째 종류 `os`(`vmcfg/collect.js` — cfg 다음 · dev 앞 · 6시간 · 주기당 1,000 · 실패는 그 종류만 쉼). 설정 객체에 `vmOsScan` 이 없으면 끈 것으로 본다(옛 호출 · 시험 보존).
+- **수집**: vmcfg 의 셋째 종류 `os`(`vmcfg/collect.js` — **cfg → dev → os(마지막 · 12회차)** · 6시간 · 주기당 1,000 · 실패는 그 종류만 쉼). 설정 객체에 `vmOsScan` 이 없으면 끈 것으로 본다(옛 호출 · 시험 보존).
   스냅샷 `vm.gos`(없으면 미수집). 정상(ok) 보고는 원문을 싣지 않고, **형식 밖 조각 · 같은 키 중복이 있거나(partial) 아는 키를 하나도 못 읽은(malformed) 보고만** `raw`(512자) — 실측으로 형식을 고치기 위해서다(규칙은 `normalizeGos` 하나 · 6회차 정정).
 - **엣지 수신**: `routes/central.js sanitizeInventoryList` 가 `sanitizeVmGos` 로 다시 좁힌다(아는 키만 · 글자만 · 상한 · 시각은 수신 시각 이하). 수집기가 `vm.gos` 에 필드를 더하면 여기에도.
 - **점검**: `GET /api/admin/os-scan/probe`(관리자 · 조회 범위 먼저 · 요청 필터 뒤) — 집계는 `inventory/osProbe.js buildOsProbe`(O(N) 1회 · 목록마다 상한 + 생략 수). **VM 이름을 싣지 않는다**
@@ -615,7 +615,7 @@
   글자 칸은 전부 `cleanText`(짝 잃은 서로게이트 → U+FFFD · 자른 자리 반쪽 제거). 수집 경로는 세 값(`direct` · `rest` · `site` + 엣지 `collectMethod:'rest'`) — 이 포탈 상태는 `direct` 에만.
   보고 나이는 구간으로 따로 센다(`detailedAge` — 읽은 시각 기준 · 문턱을 지어내지 않는다). `VM_OS_SCAN=false` 면 캐시의 os 를 버린다(`cache.dropKind`). 모르는 키 버림 수 `extraDropped`. schema 5.
   6회차: partial 은 원문이 있을 때만(엣지가 원문 없이 보내면 ok) · 같은 아는 키 중복은 처음 값 + partial · **옛 엣지(3.54 ~ 3.58, parse 칸 없음)의 raw 는 같은 파서로 다시 판정**(빈 값 보고가 '형식 못 읽음' 으로 바뀌지 않게 — 옛 엣지 partial 은 되살릴 수 없다) ·
-  장치 목록(dev)에 읽을 VM 이 있으면 os 는 남은 예산의 절반까지만 · dev 도 예산으로 건너뛰면 `devSkipReason`.
+  ~~장치 목록(dev)에 읽을 VM 이 있으면 os 는 남은 예산의 절반까지만~~(12회차에 걷어냄 — 순서로 해결) · dev 도 예산으로 건너뛰면 `devSkipReason`.
   7회차: 중복 키는 **값이 있는 첫 값**(값이 모두 비면 empty) · **malformed 도 원문이 있을 때만**(partial 과 대칭) · 옛 엣지 원문 재판정은 '형식 밖 조각 없이 아는 키만' 이면 512자 잘림과 무관하게 empty(`oldEdgeOutcome`) ·
   버전 열 정렬 키 `versionSortKey`(8.10 > 8.4) · **데모 vm.gos 도 `normalizeGos` · `parseVmGosProps` 를 지난다**(정제 고정점 시험 · 판정 갈래 표본 — 원문은 그림용 가정).
   8회차(7회차 수정의 결함 2건): 정렬 키는 **늘 글자**('v' 접두 — STable 이 마디 1~2개 키를 수로 읽어 섞인 열이 틀렸다 · 시험은 실제 `sortKeyOf + compareKeys` 로) ·

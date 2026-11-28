@@ -289,6 +289,7 @@ export function sanitizeVmGos(g, now = Date.now(), { carryEdgeAt = false } = {})
     }
     extra = n ? e : null;
   }
+  extraDropped = Math.min(extraDropped, 10_000);   // 13회차: 더한 뒤에도 같은 상한(재정제 고정점)
   const vapp = isObj(g.vapp) ? {
     name: cap(g.vapp.name, 128), vendor: cap(g.vapp.vendor, 128), version: cap(g.vapp.version, 64), fullVersion: cap(g.vapp.fullVersion, 128),
   } : null;

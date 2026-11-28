@@ -18,6 +18,18 @@ export function vmCfgRetryOf(vcId, ref, kind = 'cfg') { return _retry[kind]?.get
 export function vmCfgRetrySummary(vcId) { return { cfg: _retry.cfg.summary(vcId), dev: _retry.dev.summary(vcId), os: _retry.os.summary(vcId) }; }
 /** vCenter 삭제·접속처 변경 때 함께 버린다(hostcfg/cache.js CACHE_DROPPERS 가 부른다 — v2.727 감사 F-04 에 연결, 그 전에는 호출부 0). */
 export function dropVcRetry(vcId) { _retry.cfg.drop(vcId); _retry.dev.drop(vcId); _retry.os.drop(vcId); }
+/** 지금 쉬는 os VM 수 · 가장 이른 다음 시도(쉼이 끝난 기록은 세지 않는다 — 12 · 13회차). 수집 전 · 실패 직후 같은 함수. */
+function osRestingOf(vcId, vmRefs, now) {
+  let resting = 0;
+  let nextAt = null;
+  for (const r of vmRefs) {
+    if (!_retry.os.resting(vcId, r, now)) continue;
+    resting += 1;
+    const ra = _retry.os.get(vcId, r)?.retryAt;
+    if (Number.isFinite(ra) && ra > now && (nextAt == null || ra < nextAt)) nextAt = ra;
+  }
+  return { resting, nextAt };
+}
 export function _resetVmCfgRetry() { _retry.cfg.reset(); _retry.dev.reset(); _retry.os.reset(); }
 
 /**
@@ -130,19 +142,12 @@ export async function refreshVmCfg(c, vcId, vmRefs, { now = Date.now(), budgetMs
     // 3회차: vCenter 판이 바뀌어 '묻는가(asked)' 가 달라진 VM 은 갱신 주기를 기다리지 않고 먼저 다시 읽는다. 판 · asked 는 대상이 0 이어도 상태에 바로.
     const stale = [];
     const rest = [];
-    let resting = 0;
-    let nextAt = null;
     for (const r of vmRefs) {
-      if (_retry.os.resting(vcId, r, now)) {
-        // 12회차: 지금 쉬는 VM 만 센다(쉼이 끝난 기록은 세지 않는다 — tracker summary 는 끝난 것도 셌다).
-        resting += 1;
-        const ra = vmCfgRetryOf(vcId, r, 'os')?.retryAt;
-        if (Number.isFinite(ra) && ra > now && (nextAt == null || ra < nextAt)) nextAt = ra;
-        continue;
-      }
+      if (_retry.os.resting(vcId, r, now)) continue;
       const e = cacheGet(vcId, r)?.os;
       (e && e.asked !== asked ? stale : rest).push(r);
     }
+    const { resting, nextAt } = osRestingOf(vcId, vmRefs, now);
     const dueAll = [...stale.slice(0, max), ...pickDue(vcId, rest, 'os', { now, periodMs, max: Math.max(0, max - stale.length) })];
     const apiVersion = typeof c?.sc?.apiVersion === 'string' ? c.sc.apiVersion.slice(0, 32) : null;
     // 4회차: '예산 소진으로 건너뜀' 은 읽을 VM 이 있는데 예산이 없을 때만. 9회차: 읽을 VM 이 0 이면 지난 주기의 '남은 대수(osCut)' 도 지운다.
@@ -166,7 +171,9 @@ export async function refreshVmCfg(c, vcId, vmRefs, { now = Date.now(), budgetMs
       } catch (err) {
         const msg = String(err?.message || err).slice(0, 300);
         if (isRequestTimeout(err, c?.signal) && track.slice) _retry.os.note(vcId, track.slice, { now, periodMs });
-        setStatus(vcId, { osError: msg, osErrorAt: now, osBackoffUntil: isPathFault(err) ? now + periodMs : 0 });
+        // 13회차: 쉬게 한 뒤 쉬는 수를 바로 다시 센다(cfg · dev 와 같게 — 예전에는 한 주기 늦게 '쉬는 VM 0대' 였다).
+        const rs = osRestingOf(vcId, vmRefs, now);
+        setStatus(vcId, { osError: msg, osErrorAt: now, osBackoffUntil: isPathFault(err) ? now + periodMs : 0, osBackoffVms: rs.resting, osBackoffNextAt: rs.nextAt });
         console.warn(`[vmcfg] ${vcId} 실제 OS(Tools 보고) 갱신 실패: ${msg}`);
         out.os = { error: msg };
       }

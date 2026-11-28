@@ -1021,3 +1021,37 @@ test('R12 쉼 수는 지금 쉬는 VM 만 · 끝난 쉼의 지난 시각은 싣�
   const p = buildOsProbe([], [{ id: 'v' }], [{ vcenterId: 'v', osAt: 1, osBackoffVms: 1, osBackoffNextAt: 5 }], { now: 10 });
   assert.equal(p.vcenters[0].status.osBackoffNextAt, null, '지난 시각은 다음 시도로 싣지 않는다');
 });
+
+/* ---------------------------- 점검 13회차(반증 재현) 회귀 ---------------------------- */
+
+test('R13 시한 실패 직후 쉬는 VM 수 · 다음 시도를 바로 싣는다(cfg · dev 와 같게)', async () => {
+  _resetVmCfgCache(); _resetVmCfgRetry();
+  const refs = Array.from({ length: 10 }, (_, i) => `vm-${i}`);
+  const c = { sc: { apiVersion: '8.0.3.0' }, async retrieveManyObjectProps(type, slice, paths, chunk, opts) {
+    if (opts?.soapVersion) { const e = new Error('request timed out'); e.name = 'TimeoutError'; throw e; }
+    return slice.map((ref) => ({ type, ref, props: {} }));
+  } };
+  await refreshVmCfg(c, 'vcB', refs, { now: NOW, settings: { ...SET, vmCfgScan: false } });
+  const st = statusOf('vcB');
+  assert.equal(st.osBackoffVms, 10, '첫 주기 실패 직후 바로');
+  assert.ok(Number.isFinite(st.osBackoffNextAt) && st.osBackoffNextAt > NOW);
+  const t = statusText(buildOsProbe([], [{ id: 'vcB' }], [{ vcenterId: 'vcB', ...st }], { now: NOW }).vcenters[0].status, { collectSource: 'direct' }, {});
+  assert.match(t.text, /^오류 .*10대 시한 초과로 쉼/, '오류 글에도 쉬는 수가 보인다');
+});
+
+test('R13 extraDropped 상한은 더한 뒤에도 — 재정제 고정점', () => {
+  for (const d of [9_995, 10_000, 10_012]) {
+    const x = { asked: true, parse: 'ok', detailed: { prettyName: 'X' }, extraDropped: d, extra: Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`k${i}`, 'v'])) };
+    const a = sanitizeVmGos(x, 1);
+    assert.ok(a.extraDropped <= 10_000, String(d));
+    assert.deepEqual(sanitizeVmGos(JSON.parse(JSON.stringify(a)), 1, { carryEdgeAt: true }), a, `고정점 ${d}`);
+  }
+});
+
+test('R13 화면 — 403 은 권한 안내(ErrorBox) · 규칙 문서 순서', () => {
+  const jsx = fs.readFileSync(new URL('../../web/src/views/tools/RealOsProbe.jsx', import.meta.url), 'utf8');
+  assert.match(jsx, /err && err\.status === 403 && <ErrorBox error=\{err\} \/>/);
+  assert.match(jsx, /setErr\(e \|\| new Error/);
+  const doc = fs.readFileSync(new URL('../../docs/rules/vcenter.md', import.meta.url), 'utf8');
+  assert.equal(/cfg 다음 · dev 앞 · 6시간/.test(doc), false);
+});

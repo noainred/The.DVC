@@ -6,6 +6,7 @@ import { fetchJson } from '../../api.js';
 import { STable } from '../../components/STable.jsx';
 import { saveText } from '../../util/saveBlob.js';
 import { Card } from './shared.jsx';
+import { ErrorBox } from '../../components/ui.jsx';
 import { REASON_TEXT, n, pct, at, statusText, periodText, topText, managedText, archText, versionSortKey, probeFileName } from './realOsProbeText.js';
 
 const SAMPLE_VIEW = 50;   // 표본 표가 처음에 그리는 행 수 — 넘으면 제목이 밝히고 '모두 보기' 로 펼친다
@@ -22,7 +23,7 @@ export function RealOsProbe({ scope }) {
     const qs = scope ? `?${new URLSearchParams({ vcenterId: scope })}` : '';
     return fetchJson(`/admin/os-scan/probe${qs}`)
       .then((r) => { if (g !== gen.current) return; setData(r); setErr(null); })
-      .catch((e) => { if (g !== gen.current) return; setErr(e?.message || String(e)); })
+      .catch((e) => { if (g !== gen.current) return; setErr(e || new Error('알 수 없는 오류')); })   // 13회차: 오류 객체째 — 403 을 권한 안내로
       .finally(() => { if (g === gen.current) setBusy(false); });
   };
   // 점검 1회차: 범위가 바뀌면 이전 범위의 오류 배너도 지운다(새 범위를 읽는 동안 남아 '읽는 중' 을 가렸다).
@@ -48,7 +49,9 @@ export function RealOsProbe({ scope }) {
       </p>
       {data?.collect?.osEnabled === false && <div className="banner warn" style={{ marginBottom: 8 }}>이 포탈의 실제 OS 수집이 꺼져 있습니다(VM_OS_SCAN=false). 이 포탈이 직접 수집하는 vCenter은 새 값이 들어오지 않습니다.</div>}
       {data?.demo && <div className="banner" style={{ marginBottom: 8 }}>데모 데이터입니다 — 종류 · 버전 · 개수는 실제 현장 값이 아닙니다.</div>}
-      {err && <div className="banner warn" style={{ marginBottom: 8 }}>점검 결과를 읽지 못했습니다: {err}{data ? ' — 아래는 직전에 받은 결과입니다.' : ''}</div>}
+      {/* 13회차(web.md 규칙): 권한 거부(403)는 오류 배너가 아니라 ErrorBox 의 권한 안내로 */}
+      {err && err.status === 403 && <ErrorBox error={err} />}
+      {err && err.status !== 403 && <div className="banner warn" style={{ marginBottom: 8 }}>점검 결과를 읽지 못했습니다: {err.message || String(err)}{data ? ' — 아래는 직전에 받은 결과입니다.' : ''}</div>}
       {!data ? (!err && <div className="muted" style={{ fontSize: 12 }}>읽는 중…</div>) : (
         <>
           <div className="kpis" style={{ marginBottom: 10 }}>
