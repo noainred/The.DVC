@@ -10,7 +10,7 @@ import {
   parseGuestDetailedData, parseVappProduct, detailedApiOk, gosPaths, parseVmGosProps, toolsVersionParts, toolsAtLeast,
   sanitizeVmGos, DETAIL_KEYS, GOS_SOAP_VERSION, normalizeGos, PARSE_OUTCOMES, cleanText, osUnreadableRetryMs,
 } from '../src/inventory/guestDetail.js';
-import { buildOsProbe, noDetailReason, NO_DETAIL_REASONS } from '../src/inventory/osProbe.js';
+import { buildOsProbe, noDetailReason, NO_DETAIL_REASONS, reportedOsName } from '../src/inventory/osProbe.js';
 import { refreshVmCfg, _resetVmCfgRetry, isPathFault, vmCfgRetryOf, OS_UNREADABLE_RETRY_MS } from '../src/vmcfg/collect.js';
 import { _resetVmCfgCache, get as cacheGet, statusOf, vmCfgStatus, setStatus } from '../src/vmcfg/cache.js';
 import { sanitizeInventoryList } from '../src/routes/central.js';
@@ -1175,4 +1175,22 @@ test('R15 어플라이언스 OS 칸 — 보고 없는 VM 수를 밝힌다(부분
   assert.match(applianceOsText(r), / · 보고 없음 2대$/);
   assert.equal(applianceOsText({ os: [], osMissing: 4 }), '보고 없음 4대');
   assert.equal(applianceOsText({ os: [{ value: 'X', count: 1 }], osMissing: 0 }), 'X 1');
+});
+
+/* ------------------------------ 점검 16회차 ------------------------------ */
+
+test('R16 어플라이언스 보고 없음은 보고(detailed)가 없는 VM 만 — prettyName 없는 보고는 다른 칸으로 이름', () => {
+  const vapp = { name: 'VCSA', vendor: 'VMware Inc.', version: '8.0' };
+  const g1 = parseVmGosProps({ 'guest.guestDetailedData': "distroName='VMware Photon OS' distroVersion='4.0' familyName='Linux'", 'config.vAppConfig.product': '' }, 1, { asked: true });
+  const g2 = normalizeGos({ at: 1, asked: true, parse: 'ok', detailed: { familyName: 'Linux' } });
+  const vms = [
+    { id: 'a', vcenterId: 'vc1', gos: { ...g1, vapp } }, { id: 'b', vcenterId: 'vc1', gos: { ...g2, vapp } },
+    { id: 'c', vcenterId: 'vc1', gos: { ...rocky, vapp } }, { id: 'd', vcenterId: 'vc1', gos: normalizeGos({ at: 1, asked: true, vapp }) },
+  ];
+  const p = buildOsProbe(vms, [{ id: 'vc1' }], [], { now: 2 });
+  const r = p.appliances[0];
+  assert.equal(r.osMissing, 1, '보고가 없는 d 하나만');
+  assert.equal(r.count - r.osMissing, p.total.detailed, '보고 있음 수가 total.detailed 와 맞는다');
+  assert.deepEqual(r.os.map((x) => x.value).sort(), ['Linux', 'Rocky Linux 9.4 (Blue Onyx)', 'VMware Photon OS 4.0']);
+  assert.equal(reportedOsName({}), '(이름 없는 보고)');
 });

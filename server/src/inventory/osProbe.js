@@ -23,6 +23,13 @@ const TOP_MAX = 5;
 /** 보고가 없는 VM 의 사유 — 앞의 것부터 처음 맞는 하나. 화면 문구는 웹 realOsProbeText.js 가 같은 키로 소유한다. */
 export const NO_DETAIL_REASONS = Object.freeze(['notRead', 'notAsked', 'legacyEdge', 'unreadable', 'emptyValues', 'unparsed', 'template', 'toolsOld', 'toolsNotRunning', 'poweredOff', 'toolsUnknown', 'other']);
 
+/** 보고에 붙일 OS 이름 — prettyName, 없으면 보고된 distroName + distroVersion, 그것도 없으면 familyName. 모두 없으면 '(이름 없는 보고)'(지어내지 않는다 · 16회차). */
+export function reportedOsName(d) {
+  if (d?.prettyName) return d.prettyName;
+  const dv = [d?.distroName, d?.distroVersion].filter(Boolean).join(' ');
+  return dv || d?.familyName || '(이름 없는 보고)';
+}
+
 export function noDetailReason(vm) {
   const g = vm?.gos;
   if (!g || typeof g !== 'object') return 'notRead';
@@ -133,7 +140,8 @@ export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now
         const e = vapps.get(key) || { key, name: v.name || null, vendor: v.vendor || null, version: v.version || null, full: new Map(), count: 0, os: new Map(), osMissing: 0 };
         e.count += 1;
         if (v.fullVersion) bump(e.full, v.fullVersion, 1);
-        if (g.detailed?.prettyName) bump(e.os, g.detailed.prettyName, 1); else e.osMissing += 1;   // 15회차: 빠진 VM 도 센다
+        // 16회차: '보고 없음' 은 보고(detailed)가 없는 VM 만 — prettyName 칸만 빠진 보고는 보고된 다른 칸으로 이름을 붙인다(total.detailed · samples 와 같은 기준).
+        if (g.detailed && typeof g.detailed === 'object') bump(e.os, reportedOsName(g.detailed), 1); else e.osMissing += 1;
         vapps.set(key, e);
       }
       if (Number.isSafeInteger(g.extraDropped) && g.extraDropped > 0) total.extraDropped += g.extraDropped;
