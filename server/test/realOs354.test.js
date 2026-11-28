@@ -1194,3 +1194,10 @@ test('R16 어플라이언스 보고 없음은 보고(detailed)가 없는 VM 만 
   assert.deepEqual(r.os.map((x) => x.value).sort(), ['Linux', 'Rocky Linux 9.4 (Blue Onyx)', 'VMware Photon OS 4.0']);
   assert.equal(reportedOsName({}), '(이름 없는 보고)');
 });
+
+test('R17 보고 이름 — 판 숫자만으로 이름을 만들지 않는다(이름은 distroName, 없으면 familyName)', () => {
+  assert.equal(reportedOsName({ familyName: 'Linux', distroVersion: '9.4' }), 'Linux 9.4');
+  assert.equal(reportedOsName({ distroVersion: '9.4' }), '(이름 없는 보고)');
+  assert.equal(reportedOsName({ distroName: 'Rocky Linux', familyName: 'Linux', distroVersion: '9.4' }), 'Rocky Linux 9.4');
+  assert.equal(reportedOsName({ prettyName: 'P', distroName: 'D' }), 'P');
+});

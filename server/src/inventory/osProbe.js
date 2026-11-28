@@ -23,11 +23,14 @@ const TOP_MAX = 5;
 /** 보고가 없는 VM 의 사유 — 앞의 것부터 처음 맞는 하나. 화면 문구는 웹 realOsProbeText.js 가 같은 키로 소유한다. */
 export const NO_DETAIL_REASONS = Object.freeze(['notRead', 'notAsked', 'legacyEdge', 'unreadable', 'emptyValues', 'unparsed', 'template', 'toolsOld', 'toolsNotRunning', 'poweredOff', 'toolsUnknown', 'other']);
 
-/** 보고에 붙일 OS 이름 — prettyName, 없으면 보고된 distroName + distroVersion, 그것도 없으면 familyName. 모두 없으면 '(이름 없는 보고)'(지어내지 않는다 · 16회차). */
+/**
+ * 보고에 붙일 OS 이름 — prettyName, 없으면 '이름 + distroVersion'(이름은 distroName, 없으면 familyName). 이름이 하나도 없으면 '(이름 없는 보고)'(지어내지 않는다 · 16회차).
+ * 17회차(재현): 판 숫자만으로 이름을 만들지 않는다 — distroName 없이 distroVersion 만 오면 familyName 을 버리고 '9.4' 가 종류처럼 실렸다.
+ */
 export function reportedOsName(d) {
   if (d?.prettyName) return d.prettyName;
-  const dv = [d?.distroName, d?.distroVersion].filter(Boolean).join(' ');
-  return dv || d?.familyName || '(이름 없는 보고)';
+  const name = d?.distroName || d?.familyName;
+  return name ? [name, d?.distroVersion].filter(Boolean).join(' ') : '(이름 없는 보고)';
 }
 
 export function noDetailReason(vm) {
