@@ -102,7 +102,9 @@ export async function runCfgBackupOnce({ manual = false, only = null, trigger = 
   _busy = true;
   const t0 = Date.now();
   try {
-    const servers = targetServers(only);
+    // 저장 설정은 꺼져 있는데 데모 CVP 때문에 도는 주기는 **데모 CVP 만**(사람이 등록한 CVP 에 로그인하지 않게 — poller.js v2.719 R1-06 과 같은 규칙)
+    const demoScope = isMockMode() && !settings.enabled && !manual;
+    const servers = targetServers(only).filter((s) => !demoScope || isDemoId(s.id));
     const byCvp = new Map();
     for (const o of only || []) { if (!byCvp.has(String(o.cvpId))) byCvp.set(String(o.cvpId), new Set()); if (o.key) byCvp.get(String(o.cvpId)).add(String(o.key)); }
     const k = nodeKey();
