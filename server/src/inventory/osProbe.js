@@ -53,6 +53,13 @@ function restingNow(s, now) {
   return { osBackoffVms: nextAt != null && Number.isFinite(s.osBackoffVms) && s.osBackoffVms > 0 ? s.osBackoffVms : 0, osBackoffNextAt: nextAt };
 }
 
+/** 수집기 자리표시('unknown' · 빈 값)는 못 읽음(null). */
+function knownText(v) {
+  if (typeof v !== 'string') return null;
+  const t = v.trim();
+  return t && t.toLowerCase() !== 'unknown' ? t.slice(0, 64) : null;
+}
+
 export function noDetailReason(vm) {
   const g = vm?.gos;
   if (!g || typeof g !== 'object') return 'notRead';
@@ -114,8 +121,9 @@ export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now
     if (!vc || typeof vc.id !== 'string') continue;
     const r = vcRow(vc.id);
     r.name = typeof vc.name === 'string' ? vc.name : null;
-    r.version = typeof vc.version === 'string' ? vc.version : null;
-    r.build = typeof vc.build === 'string' ? vc.build : null;
+    // 22회차(재현): 수집기가 판을 못 읽으면 'unknown' 자리표시를 넣는다(restClient · soapClient) — 판처럼 싣지 않고 null(못 읽음).
+    r.version = knownText(vc.version);
+    r.build = knownText(vc.build);
     // 수집 경로(점검 1 · 5회차): 'site'(엣지 수집) · 'rest'(이 포탈이 REST 폴백으로 받음 — Tools 보고 · vmcfg 를 읽지 않는다) · 'direct'(이 포탈이 SOAP 로 수집).
     //   엣지가 REST 로 받았으면 collectMethod 'rest'(store.js 가 보존한다).
     r.collectSource = vc.collectSource === 'site' ? 'site' : vc.collectSource === 'rest' ? 'rest' : 'direct';

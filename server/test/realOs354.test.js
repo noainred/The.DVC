@@ -1368,3 +1368,15 @@ test('R21 상단 시스템 VM 카드 분모도 REST 폴백 제외', () => {
   const t = { vms: 6, templates: 0, restVms: 2, managed: 1, cfgRead: 4 };
   assert.equal(managedText(t.managed, t.cfgRead, readableOf(t)), '1', '읽을 수 있는 VM 을 다 읽었으면 숫자만');
 });
+
+/* ------------------------------ 점검 22회차 ------------------------------ */
+
+test('R22 판을 못 읽은 vCenter(수집기 자리표시 unknown)는 판 null — 화면 —', () => {
+  const p = buildOsProbe([], [{ id: 'vcR', collectSource: 'rest', version: 'unknown', build: '' }, { id: 'vcS', version: ' 8.0.3 ', build: '24322831' }], [], { now: 1 });
+  const R = p.vcenters.find((r) => r.id === 'vcR');
+  const S = p.vcenters.find((r) => r.id === 'vcS');
+  assert.deepEqual([R.version, R.build], [null, null]);
+  assert.deepEqual([S.version, S.build], ['8.0.3', '24322831']);
+  const src = fs.readFileSync(new URL('../../web/src/views/tools/RealOsProbe.jsx', import.meta.url), 'utf8');
+  assert.match(src, /data-sort=\{versionSortKey\(r\.version\) \|\| '—'\}>\{r\.version \|\| '—'\}/);
+});

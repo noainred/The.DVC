@@ -81,7 +81,7 @@ export function RealOsProbe({ scope }) {
                   return (
                     <tr key={r.id}>
                       <td><b>{r.name || r.id}</b></td>
-                      <td className="muted">{r.version || '—'}</td>
+                      <td className="muted" data-sort={versionSortKey(r.version) || '—'}>{r.version || '—'}</td>
                       <td className="right tabular" data-sort={total}>{n(total)}</td>
                       <td className="right tabular" data-sort={r.poweredOn}>{n(r.poweredOn)}</td>
                       <td className="right tabular" data-sort={r.toolsRunning ?? '—'}>{toolsCell(r.toolsRunning, r.toolsUnread)}</td>
