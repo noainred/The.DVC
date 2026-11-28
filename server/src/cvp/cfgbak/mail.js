@@ -111,4 +111,5 @@ export function startCfgMail() {
   if (_timer || config.agent?.centralUrl) return;
   _timer = startAdaptiveTimer(() => 2 * 60_000, () => tick(), { firstDelayMs: 120_000, name: 'CVP 설정 백업 메일' });
 }
-export function cfgMailStatus() { return _last; }
+/** 마지막 요약 메일 결과(화면용 — 중앙 전용 · edgelog 대상 아님이라 *Status 이름을 쓰지 않는다). */
+export function cfgMailLast() { return _last; }

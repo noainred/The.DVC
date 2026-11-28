@@ -15,6 +15,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { promisify } from 'node:util';
 import { config } from '../../config.js';
+import { envNonNegative } from '../../util/envNumber.js';
 import { atomicWriteFileSync } from '../../util/atomicWrite.js';
 import { registerStateFile } from '../../util/stateFiles.js';
 import { startAdaptiveTimer } from '../../util/adaptiveTimer.js';
@@ -46,7 +47,7 @@ const STATE_FILE = () => path.join(config.configDir, STATE_NAME);
 const warnLog = createChangeLogger({ windowMs: 30 * 60_000, maxKeys: 256 });
 export const TICK_MS = 2 * 60_000;
 /** 장비 사이 쉼(CVP 를 한꺼번에 두드리지 않게). */
-export const DEVICE_GAP_MS = Math.max(0, Number(process.env.CVP_CFG_GAP_MS) || 300);
+export const DEVICE_GAP_MS = envNonNegative(process.env.CVP_CFG_GAP_MS, 300, { max: 60_000 });   // 0 = 쉬지 않음(시험)
 /** CVP 당 시한 = 기본 + 장비당(상한 60분). */
 export const CVP_BASE_MS = 60_000;
 export const PER_DEVICE_MS = 20_000;
@@ -356,9 +357,12 @@ export function startCfgBackupWorker() {
   if (_timer) return;
   _timer = startAdaptiveTimer(() => TICK_MS, () => tick(), { firstDelayMs: 90_000, name: 'CVP 설정 백업', subscribe: onCfgSettingsChange });
 }
+/** 상태(서비스 점검 · edgelog — 하루 한 번이라 주기는 24시간: 정체 경계 = 주기 × 2). */
 export function cfgWorkerStatus() {
   const s = loadCfgSettings();
-  return { enabled: s.enabled, ...(demoActive() ? { demo: true } : {}), runAt: s.runAt, busy: _busy, last: _last, lastRunDay: loadState().lastRunDay || null, push: config.agent.centralUrl ? _lastPush : undefined };
+  const st = loadState();
+  return { enabled: s.enabled || demoActive(), ...(demoActive() ? { demo: true } : {}), runAt: s.runAt, intervalMs: 86_400_000, running: _busy, busy: _busy,
+    lastRun: _last?.at ?? st.lastRunAt ?? null, last: _last, lastRunDay: st.lastRunDay || null, ...(config.agent.centralUrl ? { push: _lastPush } : {}) };
 }
 export function isCfgBusy() { return _busy; }
 /** 엣지 push 상태(edgelog 등재 — 마지막 시도 · 성공 · 보낸 판 수 · 구버전 중앙 보류). */

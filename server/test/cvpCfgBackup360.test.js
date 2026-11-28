@@ -209,6 +209,14 @@ test('④ 중앙 수신 정제 — 위임 밖 거절 · 놓친 비밀을 중앙�
   const r2 = await E.importEdgeCfg('edge-a', { versions: [body.versions[0]] }, owned);
   assert.deepEqual(r2.ids, [5]);
   assert.equal((await S.history('edge-a', 'cvpE', 'E1')).total, 1);
+  // 더 새 판(8)을 받은 뒤 옛 판(5)과 새 판(8)이 함께 다시 와도 — 옛 판을 최신으로 다시 넣지 않는다(src_id 로 거른다 · 순서가 뒤집히지 않는다)
+  const v8 = { ...body.versions[0], srcId: 8, bodyGz: gz(leaky.replace('e1', 'e1b')) };
+  assert.deepEqual((await E.importEdgeCfg('edge-a', { versions: [v8] }, owned)).ids, [8]);
+  const r3 = await E.importEdgeCfg('edge-a', { versions: [body.versions[0], v8] }, owned);
+  assert.deepEqual(r3.ids, [5, 8]);
+  const h3 = await S.history('edge-a', 'cvpE', 'E1');
+  assert.equal(h3.total, 2, '다시 온 옛 판을 새 판으로 넣지 않는다');
+  assert.equal(h3.rows[0].srcId, 8, '최신 판은 그대로 8');
 });
 
 test('⑤ 엣지 → 실제 centralRouter 왕복 · 받은 판만 보냄 표시 · 구버전 중앙 보류', async () => {
@@ -335,7 +343,7 @@ test('⑦ 라우트 — 관리자 판본 · 범위 · 낱말 빼기 게이트 ·
     // 미리보기 — 가린 글만 돌려주고 저장하지 않는다
     const pv = await (await post('/tools/cvp/cfgbak/mask-preview', { text: 'hostname a\nsnmp-server community PREVSECRET ro' })).json();
     assert.ok(pv.ok && pv.lines.join('\n').includes('(가림)') && !JSON.stringify(pv).includes('PREVSECRET'));
-    const auditFile = path.join(tmp, 'audit.log');
+    const auditFile = path.join(tmp, 'audit.ndjson');
     assert.ok(!fs.existsSync(auditFile) || !fs.readFileSync(auditFile, 'utf8').includes('PREVSECRET'), '미리보기 글은 감사에도 싣지 않는다');
     // 낱말 더하기(관리자) · 빼기(소유자 등급 + OTP — OTP 없는 계정은 소유자가 아니면 403)
     const put = await (await post('/tools/cvp/cfgbak/settings', { extraWords: ['mysecretword'], enabled: true }, 'PUT')).json();
@@ -354,4 +362,23 @@ test('⑦ 라우트 — 관리자 판본 · 범위 · 낱말 빼기 게이트 ·
     assert.equal((await get('/tools/cvp/cfgbak/device?cvpId=nope&key=x')).status, 404);
     assert.equal((await get('/tools/cvp/cfgbak/version?id=999999')).status, 404);
   } finally { srv.close(); }
+});
+
+test('⑧ 복원 — 가림 낱말은 줄이지 않는다(낱말 빼기는 소유자 등급 + OTP · 복원은 OTP 를 묻지 않는다)', async () => {
+  const R = await import('../src/cvp/cfgbak/restoreRule.js');
+  const bak = JSON.stringify({ version: 1, enabled: false, extraWords: ['alpha-word'] });
+  const cur = JSON.stringify({ version: 1, enabled: true, extraWords: ['alpha-word', 'beta-word'] });
+  const r = R.reconcileCfgSettingsText(bak, cur);
+  assert.deepEqual(r.keptWords, ['beta-word']);
+  const j = JSON.parse(r.text);
+  assert.deepEqual(j.extraWords, ['alpha-word', 'beta-word']);
+  assert.equal(j.enabled, false, '나머지 칸은 백업 판본');
+  assert.equal(R.reconcileCfgSettingsText(bak, null).text, bak, '지금 파일이 없으면(재해 복구) 백업 그대로');
+  assert.equal(R.reconcileCfgSettingsText('{broken', cur).text, '{broken');
+  const SR = await import('../src/backup/stagedRestore.js');
+  fs.writeFileSync(path.join(tmp, 'cvp-cfgbak.json'), cur);
+  const out = SR.reconcileForApply('cvp-cfgbak.json', bak, tmp);
+  assert.deepEqual(JSON.parse(out.content).extraWords, ['alpha-word', 'beta-word']);
+  assert.match(out.warning.reason, /가림을 줄이지 않습니다/);
+  assert.ok(SR.RESTORE_KEEP_CURRENT.has('cvp-cfgbak-key.json') && SR.RESTORE_KEEP_CURRENT.has('cvp-cfgbak-state.json'));
 });

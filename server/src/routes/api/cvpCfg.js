@@ -37,7 +37,7 @@ import { diffLines, remaskForCompare, maskConfig, searchLines, SEARCH_MIN, SEARC
 import { loadCfgSettings, saveCfgSettings, removeCfgWords, cfgSettingsLoadError, LIMITS as CFG_LIMITS } from '../../cvp/cfgbak/settings.js';
 import { cfgKeyStatus } from '../../cvp/cfgbak/key.js';
 import { runCfgBackupOnce, queueCfgRequest, hasCfgRequest, cfgWorkerStatus, isCfgBusy, seedDemoCfg } from '../../cvp/cfgbak/worker.js';
-import { cfgMailStatus, sendCfgDigestNow } from '../../cvp/cfgbak/mail.js';
+import { cfgMailLast, sendCfgDigestNow } from '../../cvp/cfgbak/mail.js';
 import { CFG_CANDIDATES } from '../../cvp/cfgbak/fetch.js';
 
 const toolsPerm = requirePerm('tools');
@@ -145,7 +145,7 @@ api.get('/tools/cvp/cfgbak', ...view, async (req, res) => {
   let le = null; try { le = cfgSettingsLoadError(); } catch { le = { reason: '판정 실패' }; }
   res.json({
     ...v, settings: loadCfgSettings(), limits: CFG_LIMITS, defaultWords: DEFAULT_WORDS, candidates: CFG_CANDIDATES.map((c) => ({ id: c.id, label: c.label })),
-    worker: cfgWorkerStatus(), key: cfgKeyStatus(), mail: cfgMailStatus(), db: await store.cfgDbStats(), ...(le ? { settingsUnreadable: true } : {}),
+    worker: cfgWorkerStatus(), key: cfgKeyStatus(), mail: cfgMailLast(), db: await store.cfgDbStats(), ...(le ? { settingsUnreadable: true } : {}),
   });
 });
 
@@ -348,7 +348,7 @@ api.get('/tools/cvp/cfgbak/search.csv', ...view, async (req, res) => {
 
 api.get('/tools/cvp/cfgbak/settings', ...view, (_req, res) => {
   let le = null; try { le = cfgSettingsLoadError(); } catch { le = { reason: '판정 실패' }; }
-  res.json({ settings: loadCfgSettings(), limits: CFG_LIMITS, defaultWords: DEFAULT_WORDS, key: cfgKeyStatus(), mail: cfgMailStatus(), ...(le ? { settingsUnreadable: true } : {}) });
+  res.json({ settings: loadCfgSettings(), limits: CFG_LIMITS, defaultWords: DEFAULT_WORDS, key: cfgKeyStatus(), mail: cfgMailLast(), ...(le ? { settingsUnreadable: true } : {}) });
 });
 api.put('/tools/cvp/cfgbak/settings', ...write, (req, res) => {
   let le = null; try { le = cfgSettingsLoadError(); } catch { le = { reason: '판정 실패' }; }

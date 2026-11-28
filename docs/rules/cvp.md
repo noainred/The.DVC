@@ -324,3 +324,23 @@
     법인을 모르는 vCenter 의 호스트도 센다(반증 F8) · 짧은 이름은 `portmap.shortOf`(IP 이름은 통째로 — 반증 F9: 첫 옥텟으로 잘라 다른 IP 끼리 거짓 안내) ·
     응답 `lldpNameAmbiguous`(화면 안내)는 **그 계정이 볼 수 있는 호스트와 겹칠 때만**(반증 F10 — 범위 밖 같은 이름 호스트의 존재가 1비트 샜다; 근거 제외는 범위와 무관하게 한다).
 
+- **설정 백업 · 변경 비교(v3.60 — 설계 `docs/design/cvp-config-backup/README.md` · 사용자 2026-11-29 "구현해줘": 범위 전부 · 지문 키 '중앙이 내려 줌' · '하루 한 번 메일 요약' · 검증 '표준 + 위험 부분 반증' · 회귀 `server/test/cvpCfgBackup360.test.js` · 웹 `cvpCfgText.test.js`)**
+  - 모듈 `server/src/cvp/cfgbak/{core,store,settings,key,fetch,worker,mail}.js` · 중앙 수신 `central/cvpCfgEdge.js` + `POST /api/central/cvp-cfg` · 배포 `GET /api/central/cvp-config` 의 `cfgBackup` 칸 · 라우트 `routes/api/cvpCfg.js` · 웹 `CvpCfgBackup.jsx` · `CvpCfgSettings.jsx` · `cvpCfgText.js`.
+  - **원문은 어디에도 남기지 않는다**: 받은 글은 worker 안에서 곧바로 `core.maskConfig` 로 가리고 놓는다 — 디스크 · 로그 · 상태 · 응답 · 메일 · 감사 · 오류 문구(fetch 실패 본문 앞부분 포함)에 원문이 가지 않는다. 진단은 상태 코드 · 응답 모양(맨 위 칸 이름 · 길이)만.
+  - **가림 판정은 `core.maskLine` 하나**(엣지 · 중앙 · 미리보기 공용). 기본 낱말(끌 수 없음) + 관리자가 더한 낱말(정규식 아님 — 낱말) · 'snmp-server host' 커뮤니티(이름 없는 자리) · 'snmp-server user' auth/priv · '이름=값'(TerminAttr -cvauth=) · PEM 본문.
+    **멱등이어야 한다** — 중앙이 엣지 판을 한 번 더 돌린다(규칙이 옛것인 엣지 대비). 가린 줄은 자르지 않는다(표지가 잘리면 다시 돌릴 때 글이 바뀐다) · 잘린 줄 꼬리표('…')는 떼고 본다. 모르는 형식은 가리는 쪽.
+    중앙이 새로 가린 줄은 지문이 없다(비교할 수 없음) · 판에 `central_masked` 로 남기고 콘솔에 적는다.
+  - **지문**: HMAC(키 = 중앙 하나 · `cvp-cfgbak-key.json` 봉인 · SECRET_FILES + 파일 한정 필드 `key`) — **파일이 없을 때만 만든다**(손상 · 읽기 오류 · 복호 실패는 만들지 않는다 — 만들면 재시작마다 세대가 바뀌어 비밀 줄 비교가 끊긴다. 손상 파일은 옮기지 않는다).
+    엣지는 cvp-config pull 로 받아 **메모리에만**(세대 대조 — 맞지 않으면 버림). 키는 **설정 백업이 켜져 있고 위임 CVP 가 있는 엣지에만** 싣는다. 대가(사용자 선택): 중앙이 키와 지문을 함께 가진다.
+    **세대가 다르거나 지문이 없으면 '비교할 수 없음'(unk) — '바뀜'(~)으로 세지 않는다.** 글이 같고 세대만 바뀐 판은 `rekey`(변경 흐름 · 메일에서 뺀다).
+  - **비교**(`core.diffLines`): 공통 앞뒤를 떼고 Myers(남은 크기 `DIFF_MID_MAX` · 편집 거리 `DIFF_D_MAX` 상한 — 넘으면 구획별 집합 비교 `approx`). 규칙이 바뀐 뒤에는 앞 판을 지금 규칙으로 다시 가려 비교(`remaskForCompare` — 새로 가린 줄은 변경 아님).
+    머리 주석('! Command:' · '! device:' · '! Time:' …)은 앞 20줄에서만 뺀다.
+  - **저장**(`cvp-cfgbak.db`): 바뀐 판만 · 같으면 확인 시각만 · 최신 판은 `cfg_state.latest_id`(GROUP BY MAX 금지) · dev_key '' = CVP 단위 줄(읽은 경로 · 경로 없음 사유) · 보존 정리는 기준 · 최신 판을 남긴다 · 엣지는 중앙이 받은 판을 장비마다 3개만.
+  - **엣지 계약**: 엣지 push 는 `saved.cfg.ids`(받은 엣지 판 번호 — **항상 배열**)가 있어야 '보냄' · 없으면 구버전 중앙 → 6시간 보류. 중앙은 src_id 로 같은 판을 두 번 만들지 않는다. 위임 밖 CVP · 모르는 오류 종류 · 지문 모양 · 미래 시각은 정제.
+    0건이어도 한 시간에 한 번 상태를 보낸다(edgelog `push.cvpCfg` · `collect.cvpCfg`). '지금 받기' 는 중앙 직접 = 바로, 위임 = 요청 큐(pull 의 `cfgBackup.now` — 30분 시한).
+  - **수집**: 하루 한 번(`runAt` · 받는 노드 현지 시각 — 오늘 받은 적 없고 시각이 지났으면) · CVP 동시 2 · 장비 하나씩(쉼) · CVP 당 시한(`cvpBudgetMs` · 세션을 실제로 끊는다) · 인증 정지는 CVP 수집과 같은 기록(정지 중이면 시도 안 함 · 401/403 이면 정지).
+    **경로 후보 3개 모두 실장비 미확인**(`fetch.CFG_CANDIDATES` — ② configstatus.v1 만 모델 문서로 확인) — 배포 뒤 '조회 경로를 찾지 못했습니다' 가 나올 수 있다. ② 의 uri 는 같은 CVP 상대 경로만 한 번 따라간다.
+  - **화면 · 권한**: 관리자 판본(`isAdminDetailUser`) + 전체 범위 + tools · 쓰기 = 조회 ∧ 쓰기 전체 · **낱말 빼기 = 소유자 등급 + 본인 OTP**(저장 PUT 은 더하기만 — 빠진 낱말은 `removedIgnored` 로 밝힌다) · 미리보기는 읽기성 POST(저장 · 감사에 싣지 않음) ·
+    내려받기 · 찾기 CSV · 기준 지정 · 지금 받기 · 설정은 감사. 찾기는 heavyGate(글자 그대로 3~120자 · 정규식 아님). 받지 못한 장비는 '같음' 도 '없음' 도 아니다('알 수 없음').
+  - **메일**(`cvp-config` 종류 · 중앙만 · 기본 꺼짐): 설정 줄은 싣지 않는다(수 · 바뀐 구획 · 받지 못한 장비) · 바뀐 것이 없으면 보내지 않는다 · 데모 판 제외.
+  - 데모: `mock/demo/cvpCfg.js` 합성 글을 같은 가림 · 저장 경로로(지난 30일 변경 7종 · 기준 없는 장비 · 받지 못한 장비).
