@@ -1220,20 +1220,20 @@ Prometheus/OTel 익스포터(선택 토큰).
 | GET | `/tools/curuser/settings` | 권한 `tools` | [server/src/routes/api/curUser.js:149](../server/src/routes/api/curUser.js#L149) |
 | PUT | `/tools/curuser/settings` | 역할 `admin` | [server/src/routes/api/curUser.js:191](../server/src/routes/api/curUser.js#L191) |
 | GET | `/tools/cvp` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvp.js:331](../server/src/routes/api/cvp.js#L331) |
-| GET | `/tools/cvp/cfgbak` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` · `adminDetail` | [server/src/routes/api/cvpCfg.js:141](../server/src/routes/api/cvpCfg.js#L141) |
-| POST | `/tools/cvp/cfgbak/base` | 역할 `admin` · 권한 `tools` · `fullWrite` · `adminDetail` | [server/src/routes/api/cvpCfg.js:216](../server/src/routes/api/cvpCfg.js#L216) |
-| POST | `/tools/cvp/cfgbak/collect` | 역할 `admin` · 권한 `tools` · `fullWrite` · `adminDetail` | [server/src/routes/api/cvpCfg.js:231](../server/src/routes/api/cvpCfg.js#L231) |
-| GET | `/tools/cvp/cfgbak/device` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` · `adminDetail` | [server/src/routes/api/cvpCfg.js:152](../server/src/routes/api/cvpCfg.js#L152) |
-| GET | `/tools/cvp/cfgbak/feed` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` · `adminDetail` | [server/src/routes/api/cvpCfg.js:253](../server/src/routes/api/cvpCfg.js#L253) |
-| POST | `/tools/cvp/cfgbak/mail-test` | 역할 `admin` · 권한 `tools` · `fullWrite` · `adminDetail` | [server/src/routes/api/cvpCfg.js:380](../server/src/routes/api/cvpCfg.js#L380) |
-| POST | `/tools/cvp/cfgbak/mask-preview` | 역할 `admin` · 권한 `tools` · `fullScopeReadPost` · `adminDetail` | [server/src/routes/api/cvpCfg.js:369](../server/src/routes/api/cvpCfg.js#L369) |
-| GET | `/tools/cvp/cfgbak/search` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` · `adminDetail` | [server/src/routes/api/cvpCfg.js:327](../server/src/routes/api/cvpCfg.js#L327) |
-| GET | `/tools/cvp/cfgbak/search.csv` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` · `adminDetail` | [server/src/routes/api/cvpCfg.js:332](../server/src/routes/api/cvpCfg.js#L332) |
-| GET | `/tools/cvp/cfgbak/settings` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` · `adminDetail` | [server/src/routes/api/cvpCfg.js:349](../server/src/routes/api/cvpCfg.js#L349) |
-| PUT | `/tools/cvp/cfgbak/settings` | 역할 `admin` · 권한 `tools` · `fullWrite` · `adminDetail` | [server/src/routes/api/cvpCfg.js:353](../server/src/routes/api/cvpCfg.js#L353) |
-| GET | `/tools/cvp/cfgbak/version` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` · `adminDetail` | [server/src/routes/api/cvpCfg.js:195](../server/src/routes/api/cvpCfg.js#L195) |
-| GET | `/tools/cvp/cfgbak/version/download` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` · `adminDetail` | [server/src/routes/api/cvpCfg.js:203](../server/src/routes/api/cvpCfg.js#L203) |
-| POST | `/tools/cvp/cfgbak/words/remove` | 역할 `admin` · 권한 `tools` · `fullWrite` · `adminDetail` · `requireSettingsOwner` · `ownOtpGate` | [server/src/routes/api/cvpCfg.js:362](../server/src/routes/api/cvpCfg.js#L362) |
+| GET | `/tools/cvp/cfgbak` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` · `adminDetail` | [server/src/routes/api/cvpCfg.js:142](../server/src/routes/api/cvpCfg.js#L142) |
+| POST | `/tools/cvp/cfgbak/base` | 역할 `admin` · 권한 `tools` · `fullWrite` · `adminDetail` | [server/src/routes/api/cvpCfg.js:217](../server/src/routes/api/cvpCfg.js#L217) |
+| POST | `/tools/cvp/cfgbak/collect` | 역할 `admin` · 권한 `tools` · `fullWrite` · `adminDetail` | [server/src/routes/api/cvpCfg.js:232](../server/src/routes/api/cvpCfg.js#L232) |
+| GET | `/tools/cvp/cfgbak/device` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` · `adminDetail` | [server/src/routes/api/cvpCfg.js:153](../server/src/routes/api/cvpCfg.js#L153) |
+| GET | `/tools/cvp/cfgbak/feed` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` · `adminDetail` | [server/src/routes/api/cvpCfg.js:254](../server/src/routes/api/cvpCfg.js#L254) |
+| POST | `/tools/cvp/cfgbak/mail-test` | 역할 `admin` · 권한 `tools` · `fullWrite` · `adminDetail` | [server/src/routes/api/cvpCfg.js:381](../server/src/routes/api/cvpCfg.js#L381) |
+| POST | `/tools/cvp/cfgbak/mask-preview` | 역할 `admin` · 권한 `tools` · `fullScopeReadPost` · `adminDetail` | [server/src/routes/api/cvpCfg.js:370](../server/src/routes/api/cvpCfg.js#L370) |
+| GET | `/tools/cvp/cfgbak/search` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` · `adminDetail` | [server/src/routes/api/cvpCfg.js:328](../server/src/routes/api/cvpCfg.js#L328) |
+| GET | `/tools/cvp/cfgbak/search.csv` | 역할 `admin` · 권한 `tools`, `data.csv` · `fullScopeOnly` · `adminDetail` | [server/src/routes/api/cvpCfg.js:333](../server/src/routes/api/cvpCfg.js#L333) |
+| GET | `/tools/cvp/cfgbak/settings` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` · `adminDetail` | [server/src/routes/api/cvpCfg.js:350](../server/src/routes/api/cvpCfg.js#L350) |
+| PUT | `/tools/cvp/cfgbak/settings` | 역할 `admin` · 권한 `tools` · `fullWrite` · `adminDetail` | [server/src/routes/api/cvpCfg.js:354](../server/src/routes/api/cvpCfg.js#L354) |
+| GET | `/tools/cvp/cfgbak/version` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` · `adminDetail` | [server/src/routes/api/cvpCfg.js:196](../server/src/routes/api/cvpCfg.js#L196) |
+| GET | `/tools/cvp/cfgbak/version/download` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` · `adminDetail` | [server/src/routes/api/cvpCfg.js:204](../server/src/routes/api/cvpCfg.js#L204) |
+| POST | `/tools/cvp/cfgbak/words/remove` | 역할 `admin` · 권한 `tools` · `fullWrite` · `adminDetail` · `requireSettingsOwner` · `ownOtpGate` | [server/src/routes/api/cvpCfg.js:363](../server/src/routes/api/cvpCfg.js#L363) |
 | POST | `/tools/cvp/collect` | 역할 `admin/operator` · 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvp.js:914](../server/src/routes/api/cvp.js#L914) |
 | GET | `/tools/cvp/compare` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvpNet.js:440](../server/src/routes/api/cvpNet.js#L440) |
 | GET | `/tools/cvp/compliance` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvpNet.js:342](../server/src/routes/api/cvpNet.js#L342) |

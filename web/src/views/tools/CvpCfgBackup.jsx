@@ -92,17 +92,19 @@ function DevicesView({ data, onChanged }) {
         {devices.length === 0 ? (
           <div style={NOTE}>아직 받은 설정이 없습니다. 설정 백업을 켜면 정한 시각에 받고, ‘지금 받기’ 로 바로 받을 수도 있습니다(CVP 수집이 장비 목록을 먼저 만들어야 합니다).</div>
         ) : (
-          <STable className="v3-table" minWidth={640} limit={500}>
-            <thead><tr><th>장비</th><th>법인</th><th>마지막 백업</th><th>마지막 변경</th><th>기준 대비</th></tr></thead>
+          <STable className="v3-table" minWidth={460} limit={500}>
+            <thead><tr><th>장비 · 법인</th><th>마지막 백업</th><th>마지막 변경</th><th>기준 대비</th></tr></thead>
             <tbody>
               {shown.map((d) => {
                 const c = stateCell(d);
                 const on = pick && pick.cvpId === d.cvpId && pick.key === d.key;
                 return (
                   <tr key={`${d.cvpId}|${d.key}`} style={on ? { background: 'var(--row-sel, rgba(59,130,246,0.14))' } : undefined}>
-                    <td data-sort={d.hostname}><button type="button" style={LINKBTN} onClick={() => setSel({ cvpId: d.cvpId, key: d.key })}>{d.hostname}</button>{d.demo ? <span style={{ ...NOTE, marginLeft: 6 }}>데모</span> : null}</td>
-                    <td>{d.corpName || '—'}</td>
-                    <td data-sort={d.lastOkAt ?? ''} style={MONO}>{d.state === 'fail' ? `— (${timeText(d.lastOkAt)})` : timeText(d.checkedAt ?? d.lastOkAt)}</td>
+                    <td data-sort={d.hostname}>
+                      <button type="button" style={LINKBTN} onClick={() => setSel({ cvpId: d.cvpId, key: d.key })}>{d.hostname}</button>
+                      <div style={{ fontSize: 11.5, color: 'var(--text-dim)' }}>{d.corpName || '법인 미지정'}{d.demo ? ' · 데모' : ''}</div>
+                    </td>
+                    <td data-sort={d.lastOkAt ?? ''} style={MONO} title={d.state === 'fail' ? '받지 못함 — 마지막으로 받은 때' : '마지막으로 받은(같음을 확인한) 때'}>{timeText(d.state === 'fail' ? d.lastOkAt : (d.checkedAt ?? d.lastOkAt))}</td>
                     <td data-sort={d.changedAt ?? ''} style={MONO}>{d.first ? '첫 판' : timeText(d.changedAt)}</td>
                     <td data-sort={d.state}><span title={c.title}><Pill color={c.tone}>{c.label}</Pill></span></td>
                   </tr>

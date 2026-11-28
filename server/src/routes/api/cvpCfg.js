@@ -41,6 +41,7 @@ import { cfgMailLast, sendCfgDigestNow } from '../../cvp/cfgbak/mail.js';
 import { CFG_CANDIDATES } from '../../cvp/cfgbak/fetch.js';
 
 const toolsPerm = requirePerm('tools');
+const csvPerm = requirePerm('data.csv');   // CSV 내보내기는 data.csv 권한(cvp.js 와 같은 게이트)
 const adminRole = requireRole('admin');
 const SCOPE_REASON = 'CVP 설정 백업은 전체 범위(vCenter 제한 없는) 계정만 볼 수 있습니다.';
 const fullScopeOnly = fullScopeOnlyWith(SCOPE_REASON);
@@ -329,7 +330,7 @@ api.get('/tools/cvp/cfgbak/search', ...view, async (req, res) => {
   if (q == null) return undefined;
   return heavyJson(req, res, heavyKey('cfgsearch', true, q.toLowerCase()), (hx) => searchCompute({ q, hx }));
 });
-api.get('/tools/cvp/cfgbak/search.csv', ...view, async (req, res) => {
+api.get('/tools/cvp/cfgbak/search.csv', ...view, csvPerm, async (req, res) => {
   const q = searchQuery(req, res);
   if (q == null) return undefined;
   const out = await searchCompute({ q });

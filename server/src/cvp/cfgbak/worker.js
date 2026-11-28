@@ -193,9 +193,12 @@ async function runOne(srv, { settings, key, keys, manual, now }) {
 async function runDemo(full, devs, { settings, key, now, out }) {
   const specs = new Map(demoSwitchSpecs(full).map((s) => [String(s.key), s]));
   const idx = Number(String(full.id).replace(/\D+/g, '')) || 1;
+  const last = Math.max(0, ...[...specs.values()].map((x) => x.i));
   for (const d of devs) {
     const sw = specs.get(String(d.key));
     if (!sw) continue;
+    // 데모의 '받지 못한 장비'(CVP 마다 마지막 한 대)는 주기 실행에서도 받지 못한 채로 둔다(시드와 같은 규칙 — 화면이 그 상태를 보여 줄 수 있게)
+    if (sw.i === last) { out.failed += 1; await store.noteState('', full.id, d.key, { hostname: d.hostname, lastTryAt: Date.now(), errKind: 'timeout', err: '시간 초과 — CVP 응답이 3번 이어서 늦었습니다(데모)' }); continue; }
     const m = maskConfig(demoConfigText(sw, idx, 0), { words: settings.extraWords, key: key?.key || null });
     if (!m.ok) continue;
     const s = await store.addVersion({ agent: '', cvpId: full.id, key: d.key, hostname: d.hostname, masked: m, at: Math.min(now, Date.now()), demo: true });
