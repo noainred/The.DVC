@@ -423,6 +423,8 @@ function mkVmGos(vm, powered, toolsVersion) {
     : i % 97 === 6 ? "prettyName='Rocky Linux 9.4 (Blue Onyx)' distroName='Rocky Linux' distroVersion='9.4' familyName='Linux' kernelVersion==bad"
       : i % 97 === 7 ? 'OS=Rocky;Version=9.4' : null;
   if (odd) return normalizeGos({ ...parseVmGosProps({ 'guest.guestDetailedData': odd }, at, { asked: true }), vapp });
+  // 14회차: vCenter 가 읽기를 거부한(missingSet) 표본 — 수집기와 같은 파서 경로(권한 없는 계정 가정 · 그림용).
+  if (i % 97 === 8) return parseVmGosProps({}, at, { asked: true, missing: [{ path: 'guest.guestDetailedData', fault: 'NoPermission' }, { path: 'config.vAppConfig.product', fault: 'NoPermission' }] });
   const g = String(vm.guestOS || '');
   let k;
   if (appliance) k = 'photon4';
