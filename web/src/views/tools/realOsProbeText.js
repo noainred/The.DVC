@@ -15,7 +15,7 @@ export const REASON_TEXT = Object.freeze({
   toolsOld: 'Tools 11.2 미만',
   toolsNotRunning: '켜짐 · Tools 미실행',
   poweredOff: '꺼짐 · 보고 기록 없음',
-  toolsUnknown: 'Tools 판 미상',
+  toolsUnknown: 'Tools 판 미상 · Tools 못 읽음',
   other: 'Tools 정상인데 보고 없음',
 });
 

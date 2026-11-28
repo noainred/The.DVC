@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import {
   parseGuestDetailedData, parseVappProduct, detailedApiOk, gosPaths, parseVmGosProps, toolsVersionParts, toolsAtLeast,
-  sanitizeVmGos, DETAIL_KEYS, GOS_SOAP_VERSION, normalizeGos, PARSE_OUTCOMES, cleanText, osUnreadableRetryMs,
+  sanitizeVmGos, DETAIL_KEYS, GOS_SOAP_VERSION, normalizeGos, PARSE_OUTCOMES, cleanText, osUnreadableRetryMs, cleanRaw,
 } from '../src/inventory/guestDetail.js';
 import { buildOsProbe, noDetailReason, NO_DETAIL_REASONS, reportedOsName } from '../src/inventory/osProbe.js';
 import { refreshVmCfg, _resetVmCfgRetry, isPathFault, vmCfgRetryOf, OS_UNREADABLE_RETRY_MS, OS_STATUS_RESET } from '../src/vmcfg/collect.js';
@@ -1328,4 +1328,43 @@ test('R20 REST 폴백 행은 보고 칸에 넣지 않는다 — 사유 restFallb
   assert.equal(p.total.detailed, 2);
   assert.equal(pct(p.total.detailed, readableOf(p.total)), '100%', '함대 보고율 분모 = REST 폴백 제외');
   assert.ok(REASON_TEXT.restFallback);
+});
+
+/* ------------------------------ 점검 21회차 ------------------------------ */
+
+test('R21 원문 앞 공백이 길어도 수집기 · 엣지 정제 · 재정제가 같은 판정(고정점)', () => {
+  const cases = [];
+  for (const n of [0, 10, 511, 512, 513, 600, 70_000]) for (const tail of ["junk distroName='Rocky'", 'garbage', "prettyName='R'", '﻿prettyName=\'R\'']) cases.push(' '.repeat(n) + tail);
+  cases.push(' '.repeat(600) + "prettyName='R'", '\t\n'.repeat(400) + 'x');
+  for (const s of cases) {
+    const g = parseVmGosProps({ 'guest.guestDetailedData': s }, 1, { asked: true });
+    const c1 = sanitizeVmGos(JSON.parse(JSON.stringify(g)), 10);
+    const c2 = sanitizeVmGos(c1, 10, { carryEdgeAt: true });
+    const label = JSON.stringify(s.slice(0, 20)) + ` len ${s.length}`;
+    assert.equal(c1.parse, g.parse, label);
+    assert.equal(c1.raw, g.raw, label);
+    assert.deepEqual(c2, c1, label);
+    if (g.raw) assert.ok(!/^[ \t\n\r]/.test(g.raw), `원문은 파서가 읽는 글자로 시작: ${label}`);
+  }
+  assert.equal(cleanRaw('   ', 512), null);
+  assert.equal(cleanRaw('﻿a', 512), '﻿a', 'BOM 은 남긴다');
+  assert.equal(cleanRaw(cleanRaw(' '.repeat(600) + 'x'.repeat(600), 512), 512), cleanRaw(' '.repeat(600) + 'x'.repeat(600), 512));
+});
+
+test('R21 Tools 를 못 읽은 VM 은 미실행이 아니다 — 사유 toolsUnknown', () => {
+  const vm = { id: 's3', vcenterId: 'vcS', powerState: 'POWERED_ON', gos: { asked: true, parse: null, detailed: null } };
+  assert.equal(noDetailReason(vm), 'toolsUnknown');
+  assert.equal(noDetailReason({ ...vm, toolsStatus: 'NOT_RUNNING', toolsVersion: '' }), 'toolsNotRunning', 'SOAP 가 읽은 미실행은 그대로');
+  const p = buildOsProbe([vm], [{ id: 'vcS', collectSource: 'direct' }], [], { now: 1 });
+  assert.equal(p.noDetail.toolsNotRunning, 0);
+  assert.equal(p.noDetail.toolsUnknown, 1);
+  assert.match(REASON_TEXT.toolsUnknown, /못 읽음/);
+});
+
+test('R21 상단 시스템 VM 카드 분모도 REST 폴백 제외', () => {
+  const src = fs.readFileSync(new URL('../../web/src/views/tools/RealOsProbe.jsx', import.meta.url), 'utf8');
+  assert.match(src, /managedText\(t\.managed, t\.cfgRead, readableOf\(t\)\)/);
+  assert.doesNotMatch(src, /managedText\([^)]*, all\)/);
+  const t = { vms: 6, templates: 0, restVms: 2, managed: 1, cfgRead: 4 };
+  assert.equal(managedText(t.managed, t.cfgRead, readableOf(t)), '1', '읽을 수 있는 VM 을 다 읽었으면 숫자만');
 });

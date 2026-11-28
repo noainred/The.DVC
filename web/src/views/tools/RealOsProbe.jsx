@@ -58,7 +58,7 @@ export function RealOsProbe({ scope }) {
             <Card label="VM · 템플릿" value={n(all)} meta={`켜짐 ${n(t.poweredOn)}`} />
             <Card label="Tools 보고 있음" value={n(t.detailed)} meta={`${pct(t.detailed, readableOf(t))} · 꺼진 VM ${n(t.detailedOff)}${t.restVms > 0 ? ` · REST 폴백 ${n(t.restVms)}대 제외` : ''}`} />
             <Card label="Tools 11.2 이상" value={n(t.tools112)} meta={`판을 아는 VM ${n(t.toolsKnown)}${t.toolsUnread > 0 ? ` · Tools 못 읽음 ${n(t.toolsUnread)}대` : ''}`} />
-            <Card label="어플라이언스 제품 정보" value={n(t.vapp)} meta={`시스템 VM ${managedText(t.managed, t.cfgRead, all)}${t.vappUnreadable > 0 ? ` · 제품 정보 읽기 거부 ${n(t.vappUnreadable)}대` : ''}`} />
+            <Card label="어플라이언스 제품 정보" value={n(t.vapp)} meta={`시스템 VM ${managedText(t.managed, t.cfgRead, readableOf(t))}${t.vappUnreadable > 0 ? ` · 제품 정보 읽기 거부 ${n(t.vappUnreadable)}대` : ''}`} />
           </div>
           {reasons.length > 0 && (
             <div className="flex gap wrap" style={{ marginBottom: 10, fontSize: 12, alignItems: 'center' }}>

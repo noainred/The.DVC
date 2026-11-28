@@ -60,12 +60,19 @@ export function cleanText(s, n) {
 }
 const cap = cleanText;
 /**
- * 진단용 원문 위생 — cleanText 와 같은 서로게이트 정리 · 상한 자르기, **앞뒤를 다듬지 않는다**(20회차 재현: trim 이 BOM · NBSP 를 지워
- * 형식을 깨뜨린 원인이 저장 원문에서 사라졌고, 그 원문을 다시 읽으면 'ok' 였다). 공백만이면 null(보고 없음 — 예전과 같다).
+ * 진단용 원문 위생 — cleanText 와 같은 서로게이트 정리 · 상한 자르기, **trim 으로 다듬지 않는다**(20회차 재현: trim 이 BOM · NBSP 를 지워
+ * 형식을 깨뜨린 원인이 저장 원문에서 사라졌고, 그 원문을 다시 읽으면 'ok' 였다).
+ * 21회차(재현): 앞쪽은 **파서가 공백으로 보는 글자(isSpace)만** 건너뛴 자리부터 남긴다 — 자르기 전 전체만 보고 앞 512자가 공백인 원문을 남기면
+ *   수집기는 그 원문으로 partial · malformed 를, 중앙 정제는 같은 값을 '원문 없음'(ok · null)으로 읽어 두 경로가 갈렸다. 이제 결과는 늘 파서가 읽는 글자로 시작하고
+ *   상한 안이라 다시 넣어도 같다(고정점). 파서가 읽는 글자가 없으면 null(보고 없음).
  */
 export function cleanRaw(s, n) {
-  if (typeof s !== 'string' || !s.trim()) return null;
-  let t = s.isWellFormed() ? s : s.toWellFormed();
+  if (typeof s !== 'string') return null;
+  let i = 0;
+  while (i < s.length && isSpace(s[i])) i += 1;
+  if (i >= s.length) return null;
+  let t = s.slice(i);
+  t = t.isWellFormed() ? t : t.toWellFormed();
   if (t.length > n) {
     t = t.slice(0, n);
     const last = t.charCodeAt(t.length - 1);

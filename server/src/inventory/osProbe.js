@@ -65,6 +65,8 @@ export function noDetailReason(vm) {
   if (vm.template) return 'template';
   const t = toolsAtLeast(vm.toolsVersion, 11, 2);
   if (t === false) return 'toolsOld';
+  // 21회차(재현): Tools 를 못 읽은 VM 은 '미실행' 이 아니다(toolsUnread 로 따로 센 VM 이 미실행에도 세어졌다) — 판 미상으로.
+  if (!toolsRead(vm)) return 'toolsUnknown';
   const on = vm.powerState === 'POWERED_ON';
   if (on && vm.toolsStatus !== 'RUNNING') return 'toolsNotRunning';
   if (!on) return 'poweredOff';
