@@ -980,3 +980,15 @@ test('R11 쉬는 상태를 정상 톤으로 덮지 않는다 · 끄면 쉼도 �
   const jsx = fs.readFileSync(new URL('../../web/src/views/tools/RealOsProbe.jsx', import.meta.url), 'utf8');
   assert.match(jsx, /VM · 템플릿<\/th>/);
 });
+
+test('R11 실제 SOAP 클라이언트가 조회별 시한(timeoutMs)을 지킨다 — 느린 vCenter', async () => {
+  const srv = http.createServer(() => { /* 답하지 않는다 */ });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  try {
+    const c = new VimSoapClient({ host: `http://127.0.0.1:${srv.address().port}` });
+    c.sc = { propertyCollector: 'propertyCollector' };
+    const t0 = Date.now();
+    await assert.rejects(c.retrieveManyObjectProps('VirtualMachine', ['vm-1'], ['name'], 250, { timeoutMs: 300 }));
+    assert.ok(Date.now() - t0 < 5_000, `조회별 시한 300ms 를 지킨다(기본 30초가 아니라): ${Date.now() - t0}ms`);
+  } finally { srv.closeAllConnections?.(); await new Promise((r) => srv.close(r)); }
+});
