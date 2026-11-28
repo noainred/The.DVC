@@ -11,7 +11,7 @@ import {
   sanitizeVmGos, DETAIL_KEYS, GOS_SOAP_VERSION, normalizeGos, PARSE_OUTCOMES, cleanText,
 } from '../src/inventory/guestDetail.js';
 import { buildOsProbe, noDetailReason, NO_DETAIL_REASONS } from '../src/inventory/osProbe.js';
-import { refreshVmCfg, _resetVmCfgRetry, isPathFault } from '../src/vmcfg/collect.js';
+import { refreshVmCfg, _resetVmCfgRetry, isPathFault, vmCfgRetryOf } from '../src/vmcfg/collect.js';
 import { _resetVmCfgCache, get as cacheGet, statusOf, vmCfgStatus, setStatus } from '../src/vmcfg/cache.js';
 import { sanitizeInventoryList } from '../src/routes/central.js';
 import { scopedOsProbe } from '../src/routes/admin/opsSettings.js';
@@ -168,7 +168,8 @@ test('⑥ 수집기 — 판 8.0.2 이상이면 이 요청만 SOAP 8.0.2.0 · 미
   assert.equal(r.os.asked, true);
   const os = c.calls.find((x) => x.paths.includes('config.vAppConfig.product'));
   assert.deepEqual(os.paths, ['guest.guestDetailedData', 'config.vAppConfig.product']);
-  assert.deepEqual(os.opts, { soapVersion: '8.0.2.0' });
+  assert.equal(os.opts.soapVersion, '8.0.2.0');
+  assert.ok(os.opts.timeoutMs >= 1000 && os.opts.timeoutMs <= 20_000, '11회차: os 요청 시한은 남은 예산으로 묶는다');
   for (const x of c.calls.filter((y) => y !== os)) assert.equal(x.opts, null, 'cfg · dev 요청은 판을 바꾸지 않는다(인자 4개)');
   assert.equal(c.calls.indexOf(os), 1, 'cfg 다음 · dev 앞');
   assert.equal(cacheGet('vcA', 'vm-1').os.detailed.distroName, 'Rocky Linux');
@@ -186,7 +187,7 @@ test('⑥ 수집기 — 판 8.0.2 이상이면 이 요청만 SOAP 8.0.2.0 · 미
   assert.equal(r3.os.asked, false);
   const os3 = old.calls.find((x) => x.paths.includes('config.vAppConfig.product'));
   assert.deepEqual(os3.paths, ['config.vAppConfig.product']);
-  assert.equal(os3.opts, null);
+  assert.equal(os3.opts.soapVersion, undefined, '판 미달이면 SOAP 판을 바꾸지 않는다');
   assert.equal(cacheGet('vcB', 'vm-1').os.asked, false);
   // 판을 못 읽은 클라이언트(sc 없음)도 묻지 않는다
   _resetVmCfgCache();
@@ -889,18 +890,19 @@ test('R10 재정제는 고정점 — 엣지 원본 시각(edgeAt)이 다시 읽�
   const now = 1_800_000_000_000;
   const first = sanitizeVmGos({ at: now + 3_600_000, asked: true, detailed: { prettyName: 'R' } }, now);
   assert.equal(first.edgeAt, now + 3_600_000);
-  const again = sanitizeVmGos(JSON.parse(JSON.stringify(first)), now);
-  assert.deepEqual(again, first, 'sanitize ∘ sanitize = sanitize');
+  const again = sanitizeVmGos(JSON.parse(JSON.stringify(first)), now, { carryEdgeAt: true });
+  assert.deepEqual(again, first, '재정제(이어받기)는 고정점');
   const { parseInventoryFile } = await import('../src/central/inventory.js');
   const text = JSON.stringify({ inventory: { vc1: { at: now, data: { vms: [{ id: 'vc1:vm-1', gos: first }] } } } });
   const once = parseInventoryFile(text).vc1.data.vms[0].gos;
   assert.deepEqual(once, first, '기동 · 재읽기 왕복');
   assert.deepEqual(parseInventoryFile(JSON.stringify({ inventory: { vc1: { at: now, data: { vms: [{ id: 'x', gos: once }] } } } })).vc1.data.vms[0].gos, first);
   // 지어낸 edgeAt 은 받지 않는다: at 보다 앞 · 10년 넘는 미래 · 글자
-  assert.equal(Object.hasOwn(sanitizeVmGos({ at: now - 10, asked: true, edgeAt: now - 20 }, now), 'edgeAt'), false);
-  assert.equal(Object.hasOwn(sanitizeVmGos({ at: now - 10, asked: true, edgeAt: now + 20 * 365 * 86_400_000 }, now), 'edgeAt'), false);
-  assert.equal(Object.hasOwn(sanitizeVmGos({ at: now - 10, asked: true, edgeAt: 'x' }, now), 'edgeAt'), false);
-  assert.equal(sanitizeVmGos({ at: now - 10, asked: true, edgeAt: String(now + 5) }, now).edgeAt, now + 5, '숫자 글자는 수로');
+  const C = { carryEdgeAt: true };
+  assert.equal(Object.hasOwn(sanitizeVmGos({ at: now - 10, asked: true, edgeAt: now - 20 }, now, C), 'edgeAt'), false);
+  assert.equal(Object.hasOwn(sanitizeVmGos({ at: now - 10, asked: true, edgeAt: now + 20 * 365 * 86_400_000 }, now, C), 'edgeAt'), false);
+  assert.equal(Object.hasOwn(sanitizeVmGos({ at: now - 10, asked: true, edgeAt: 'x' }, now, C), 'edgeAt'), false);
+  assert.equal(sanitizeVmGos({ at: now - 10, asked: true, edgeAt: String(now + 5) }, now, C).edgeAt, now + 5, '숫자 글자는 수로');
 });
 
 test('R10 옛 엣지(3.54 ~ 3.58 — parse 칸 없음) 원문은 추측하지 않고 판정 보류(legacy) · 원문 유지 · 따로 센다', () => {
@@ -922,4 +924,59 @@ test('R10 옛 엣지(3.54 ~ 3.58 — parse 칸 없음) 원문은 추측하지 �
   const p = buildOsProbe([vm('a', 'v', { gos: lg })], [{ id: 'v' }], [], { now: 9 });
   assert.equal(p.noDetail.legacyEdge, 1); assert.equal(p.total.legacyVms, 1); assert.equal(p.total.unparsedVms, 0); assert.deepEqual(p.unparsed, []);
   assert.ok(REASON_TEXT.legacyEdge);
+});
+
+/* ---------------------------- 점검 11회차(반증 재현) 회귀 ---------------------------- */
+
+test('R11 edgeAt — 첫 수신은 엣지가 보낸 edgeAt 을 받지 않는다 · 첫 판정과 재정제가 같은 상한(고정점)', async () => {
+  const now = 1_800_000_000_000;
+  const forged = sanitizeVmGos({ asked: true, at: now - 60_000, edgeAt: now + 5 * 365 * 86_400_000, parse: 'ok', detailed: { prettyName: 'X' } }, now);
+  assert.equal(Object.hasOwn(forged, 'edgeAt'), false, '잘리지 않은 보고에 엣지가 지어낸 원본 시각을 붙이지 않는다');
+  for (const atv of [now + 20 * 365 * 86_400_000, 1e300, '9999999999999999', now + 3_600_000]) {
+    const first = sanitizeVmGos({ asked: true, at: atv, detailed: { prettyName: 'X' } }, now);
+    const again = sanitizeVmGos(JSON.parse(JSON.stringify(first)), now, { carryEdgeAt: true });
+    assert.deepEqual(again, first, `고정점 at=${atv}`);
+  }
+  assert.equal(Object.hasOwn(sanitizeVmGos({ asked: true, at: 1e300 }, now), 'edgeAt'), false, '비현실적인 값은 남기지 않는다');
+  const src = fs.readFileSync(new URL('../src/central/inventory.js', import.meta.url), 'utf8');
+  assert.match(src, /sanitizeVmGos\(v\.gos, at, \{ carryEdgeAt: true \}\)/, '이어받기는 재정제 경로에서만');
+  const rc = fs.readFileSync(new URL('../src/routes/central.js', import.meta.url), 'utf8');
+  assert.match(rc, /sanitizeVmGos\(o\.gos\)/, '수신 경로는 이어받지 않는다');
+});
+
+test('R11 os 요청이 예산을 넘겨 매달리지 않는다 — 시한은 남은 예산 · 예산으로 끊긴 것은 VM 탓이 아니다(쉬지 않음) · dev 는 돈다', async () => {
+  _resetVmCfgCache(); _resetVmCfgRetry();
+  const seen = [];
+  const c = {
+    sc: { apiVersion: '8.0.3.0' },
+    async retrieveManyObjectProps(type, refs, paths, chunk, opts) {
+      const isOs = paths.includes('config.vAppConfig.product');
+      seen.push({ isOs, dev: paths.includes('config.hardware.device'), t: opts?.timeoutMs ?? null });
+      if (isOs) { await new Promise((r) => setTimeout(r, opts?.timeoutMs ?? 30_000)); const e = new Error('request timed out'); e.name = 'TimeoutError'; throw e; }
+      return refs.map((ref) => ({ type, ref, props: paths.includes('config.hardware.device') ? { 'config.hardware.device': '' } : {} }));
+    },
+  };
+  const t0 = Date.now();
+  const r = await refreshVmCfg(c, 'vcT', ['vm-1', 'vm-2'], { now: NOW, budgetMs: 2_000, settings: SET });
+  assert.ok(Date.now() - t0 < 5_000, `예산(2초) 근처에서 끝난다: ${Date.now() - t0}ms`);
+  assert.equal(r.os.budgetCut, true);
+  assert.ok(r.dev && r.dev.fetched > 0, `dev 가 굶지 않는다: ${JSON.stringify(r)}`);
+  assert.equal(statusOf('vcT').osSkipReason, 'budget');
+  assert.equal(statusOf('vcT').osError ?? null, null, '예산 끊김은 오류가 아니다');
+  assert.equal(vmCfgRetryOf('vcT', 'vm-1', 'os'), null, '우리 예산 탓 — VM 을 쉬게 하지 않는다');
+});
+
+test('R11 쉬는 상태를 정상 톤으로 덮지 않는다 · 끄면 쉼도 초기화 · 열 이름', async () => {
+  const t1 = statusText({ osAt: 5, osAsked: true, osBackoffVms: 250, osBackoffNextAt: 9 }, { collectSource: 'direct' }, {});
+  assert.equal(t1.tone, 'amber'); assert.match(t1.text, /250대 시한 초과로 쉼/);
+  const t2 = statusText({ osError: 'InvalidProperty', osErrorAt: 5, osBackoffUntil: 99 }, { collectSource: 'direct' }, {});
+  assert.match(t2.text, /경로 오류로 쉼 — 다음 시도/);
+  const p = buildOsProbe([], [{ id: 'v' }], [{ vcenterId: 'v', osAt: 1, osBackoffVms: 3, osBackoffNextAt: 7 }], { now: 2 });
+  assert.equal(p.vcenters[0].status.osBackoffVms, 3); assert.equal(p.vcenters[0].status.osBackoffNextAt, 7);
+  _resetVmCfgCache(); _resetVmCfgRetry();
+  setStatus('vcQ', { osAt: 1, osBackoffUntil: NOW + 99_999, osError: 'InvalidProperty' });
+  await refreshVmCfg(fakeClient(), 'vcQ', ['vm-1'], { now: NOW, settings: { ...SET, vmOsScan: false } });
+  assert.equal(statusOf('vcQ').osBackoffUntil, 0, '끄면 경로 오류 쉼도 지운다 — 다시 켜면 바로 묻는다');
+  const jsx = fs.readFileSync(new URL('../../web/src/views/tools/RealOsProbe.jsx', import.meta.url), 'utf8');
+  assert.match(jsx, /VM · 템플릿<\/th>/);
 });

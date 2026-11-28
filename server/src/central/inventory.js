@@ -41,7 +41,7 @@ export const parseInventoryFile = (text) => {
     const vms = e && typeof e === 'object' && e.data && Array.isArray(e.data.vms) ? e.data.vms : null;
     if (!vms) continue;
     const at = typeof e.at === 'number' && Number.isFinite(e.at) ? e.at : Date.now();
-    for (const v of vms) if (v && typeof v === 'object' && Object.hasOwn(v, 'gos') && v.gos != null) v.gos = sanitizeVmGos(v.gos, at);
+    for (const v of vms) if (v && typeof v === 'object' && Object.hasOwn(v, 'gos') && v.gos != null) v.gos = sanitizeVmGos(v.gos, at, { carryEdgeAt: true });
   }
   return out;
 };

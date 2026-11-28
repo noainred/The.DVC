@@ -31,14 +31,16 @@ export function isPathFault(err) {
   return /Invalid(?:Property|Argument|Request)/.test(String(err?.message ?? err ?? '').slice(0, 300));
 }
 
-async function fetchKind(c, vcId, refs, { kind, paths, chunk, parse, now, budgetEnd, track = {}, retrieveOpts = undefined }) {
+async function fetchKind(c, vcId, refs, { kind, paths, chunk, parse, now, budgetEnd, track = {}, retrieveOpts = undefined, boundToBudget = false }) {
   let fetched = 0;
   for (let i = 0; i < refs.length; i += chunk) {
     if (Date.now() >= budgetEnd) return { fetched, cut: refs.length - i };
     const slice = refs.slice(i, i + chunk);
     track.slice = slice; // v2.721(S1-03): 실패하면 이 조각만 쉰다
     // v3.54: retrieveOpts(예: 이 요청만의 SOAP API 판) — 없으면 예전 호출 그대로(인자 4개).
-    const objs = retrieveOpts ? await c.retrieveManyObjectProps('VirtualMachine', slice, paths, chunk, retrieveOpts) : await c.retrieveManyObjectProps('VirtualMachine', slice, paths, chunk);
+    // 점검 11회차: boundToBudget 이면 이 요청의 시한을 남은 예산으로 줄인다(최소 1초) — 요청 하나가 기본 시한(30초)까지 매달려 다음 종류(dev)의 예산을 먹었다.
+    const opts = boundToBudget ? { ...(retrieveOpts || {}), timeoutMs: Math.max(1_000, budgetEnd - Date.now()) } : retrieveOpts;
+    const objs = opts ? await c.retrieveManyObjectProps('VirtualMachine', slice, paths, chunk, opts) : await c.retrieveManyObjectProps('VirtualMachine', slice, paths, chunk);
     const seen = new Set();
     for (const o of objs) {
       seen.add(o.ref);
@@ -62,7 +64,12 @@ export async function refreshVmCfg(c, vcId, vmRefs, { now = Date.now(), budgetMs
   const osOn = !!settings.vmOsScan;
   // 점검 5회차: 실제 OS 수집을 끄면 캐시의 os 값을 버린다 — 예전에는 끈 뒤에도 몇 주 지난 값이 VM 에 '지금 보고' 처럼 실렸다.
   // 9회차: 상태의 os 칸도 지운다 — 끈 뒤에도 '… · Tools 보고 요청'(정상 톤)이 남았다.
-  if (!osOn) { dropKind(vcId, 'os'); if (statusOf(vcId)?.osAt != null) setStatus(vcId, { osAt: null, osCut: 0, osSkipReason: null, osError: null }); }
+  //   11회차: 경로 오류 쉼(osBackoffUntil)도 지운다 — 다시 켜면 바로 묻는다(끄기 = os 상태 초기화). 쉬던 VM 기록도 버린다.
+  if (!osOn) {
+    dropKind(vcId, 'os'); _retry.os.drop(vcId);
+    const so = statusOf(vcId);
+    if (so && (so.osAt != null || so.osBackoffUntil || so.osError)) setStatus(vcId, { osAt: null, osCut: 0, osSkipReason: null, osError: null, osErrorAt: null, osBackoffUntil: 0, osBackoffVms: 0, osBackoffNextAt: null });
+  }
   if (!cfgOn && !osOn) return { skipped: 'off' };
   const live = new Set(vmRefs);
   prune(vcId, live);
@@ -123,17 +130,24 @@ export async function refreshVmCfg(c, vcId, vmRefs, { now = Date.now(), budgetMs
       try {
         const r = await fetchKind(c, vcId, due, {
           kind: 'os', paths: gosPaths(asked), chunk: CHUNK, now, budgetEnd: osEnd, track,
-          retrieveOpts: asked ? { soapVersion: GOS_SOAP_VERSION } : undefined,
+          retrieveOpts: asked ? { soapVersion: GOS_SOAP_VERSION } : undefined, boundToBudget: true,
           parse: (props, at) => parseVmGosProps(props, at, { asked }),
         });
         out.os = { due: due.length, asked, ...r };
-        setStatus(vcId, { osAt: now, osError: null, osFetched: r.fetched, osCut: r.cut, osAsked: asked, osApiVersion: typeof c?.sc?.apiVersion === 'string' ? c.sc.apiVersion.slice(0, 32) : null, osBackoffVms: _retry.os.summary(vcId).backoffTargets });
+        setStatus(vcId, { osAt: now, osError: null, osFetched: r.fetched, osCut: r.cut, osAsked: asked, osApiVersion: typeof c?.sc?.apiVersion === 'string' ? c.sc.apiVersion.slice(0, 32) : null, osBackoffVms: _retry.os.summary(vcId).backoffTargets, osBackoffNextAt: _retry.os.summary(vcId).nextRetryAt });
       } catch (err) {
         const msg = String(err?.message || err).slice(0, 300);
-        if (isRequestTimeout(err, c?.signal) && track.slice) _retry.os.note(vcId, track.slice, { now, periodMs });
-        setStatus(vcId, { osError: msg, osErrorAt: now, osAsked: asked, osBackoffUntil: isPathFault(err) ? now + periodMs : 0, osBackoffVms: _retry.os.summary(vcId).backoffTargets });
-        console.warn(`[vmcfg] ${vcId} 실제 OS(Tools 보고) 갱신 실패: ${msg}`);
-        out.os = { error: msg };
+        // 점검 11회차: 시한이 **우리 예산** 때문에 줄어 끊겼으면 VM 탓이 아니다 — 쉬게 하지 않고 '예산 소진' 으로(다음 주기에 이어서).
+        if (isRequestTimeout(err, c?.signal) && Date.now() >= osEnd - 250) {
+          setStatus(vcId, { osSkippedAt: now, osSkipReason: 'budget' });
+          out.os = { due: due.length, budgetCut: true };
+        } else {
+          if (isRequestTimeout(err, c?.signal) && track.slice) _retry.os.note(vcId, track.slice, { now, periodMs });
+          const rs = _retry.os.summary(vcId);
+          setStatus(vcId, { osError: msg, osErrorAt: now, osAsked: asked, osBackoffUntil: isPathFault(err) ? now + periodMs : 0, osBackoffVms: rs.backoffTargets, osBackoffNextAt: rs.nextRetryAt });
+          console.warn(`[vmcfg] ${vcId} 실제 OS(Tools 보고) 갱신 실패: ${msg}`);
+          out.os = { error: msg };
+        }
       }
     }
   }

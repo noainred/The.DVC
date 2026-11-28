@@ -200,6 +200,9 @@ export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now
       osFetched: Number.isFinite(s.osFetched) ? s.osFetched : null, osCut: Number.isFinite(s.osCut) ? s.osCut : null,
       osSkippedAt: Number.isFinite(s.osSkippedAt) ? s.osSkippedAt : null, osSkipReason: typeof s.osSkipReason === 'string' ? s.osSkipReason : null,
       osBackoffUntil: Number.isFinite(s.osBackoffUntil) && s.osBackoffUntil > now ? s.osBackoffUntil : null,
+      // 11회차: 요청 시한으로 쉬는 VM 수 · 가장 이른 다음 시도(조용히 쉬지 않는다).
+      osBackoffVms: Number.isFinite(s.osBackoffVms) && s.osBackoffVms > 0 ? s.osBackoffVms : 0,
+      osBackoffNextAt: Number.isFinite(s.osBackoffNextAt) ? s.osBackoffNextAt : null,
     } : null;
   }
 

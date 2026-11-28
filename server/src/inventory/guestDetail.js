@@ -242,12 +242,12 @@ export function toolsAtLeast(v, major, minor = 0) {
  */
 
 const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
-/** 이어받을 edgeAt — 양의 정수 · 결과 at 보다 뒤 · now + 10년 이하. 아니면 null. */
-function carriedEdgeAt(v, at, now) {
+/** edgeAt 판정 하나 — 안전 정수 · 결과 at 보다 뒤 · now + 10년 이하. 아니면 null(첫 수신 · 재정제 같은 규칙 — 고정점). */
+function futureEdgeAt(v, at, now) {
   const e = numOf(v);
   if (e == null || !(e > 0)) return null;
   const t = Math.trunc(e);
-  return at != null && t > at && t <= now + 10 * 365 * 86_400_000 ? t : null;
+  return Number.isSafeInteger(t) && at != null && t > at && t <= now + 10 * 365 * 86_400_000 ? t : null;
 }
 /** 수 · 숫자 글자 → 유한한 수, 그 밖은 null(못 읽음 — 0 이 아니다). */
 const numOf = (v) => {
@@ -260,7 +260,7 @@ const numOf = (v) => {
  * 엣지가 보낸 vm.gos → 같은 모양으로 다시 좁힌다(아는 키만 · 글자만 · 상한). 엣지 시각은 수신 시각(now)보다 뒤일 수 없다.
  * 객체가 아니면 null(모름).
  */
-export function sanitizeVmGos(g, now = Date.now()) {
+export function sanitizeVmGos(g, now = Date.now(), { carryEdgeAt = false } = {}) {
   if (!isObj(g)) return null;
   // 9회차: 수집기 출력은 늘 asked(불리언)를 싣는다 — 그것이 없는 객체({junk:1} · {})는 모양이 틀린 값이라 '묻지 않음' 으로 지어내지 않고 null(모름 · 중앙 coerced).
   if (typeof g.asked !== 'boolean') return null;
@@ -297,10 +297,12 @@ export function sanitizeVmGos(g, now = Date.now()) {
     at,
     // 10회차(재현): 이미 정제한 값을 다시 정제할 때(중앙 기동 · 재읽기 — central/inventory.js parseInventoryFile) 저장돼 있던 원본 시각을 이어받는다 —
     //   예전에는 잘린 at 만 보고 다시 계산해 edgeAt 이 지워졌다(고정점이 아니었다). 이어받는 값은 결과 at 보다 뒤 · 수신 시각 + 10년 이하만.
-    edgeAt: atN != null && atN > now ? Math.trunc(atN) : carriedEdgeAt(g.edgeAt, atN != null && atN > 0 ? Math.min(atN, now) : null, now),
+    // 11회차: edgeAt 판정은 futureEdgeAt 하나(첫 수신의 잘림 · 재정제의 이어받기 같은 상한). 이어받기는 재정제(carryEdgeAt)에서만 —
+    //   첫 수신에서 엣지가 보낸 edgeAt 을 받으면 잘리지 않은 보고에 엣지가 지어낸 '원본 시각' 이 남았다.
+    edgeAt: atN != null && atN > now ? futureEdgeAt(atN, at, now) : (carryEdgeAt ? futureEdgeAt(g.edgeAt, at, now) : null),
     asked: g.asked === true,
-    // 점검 6회차(호환): 이미 릴리스된 엣지(3.54 ~ 3.58)는 parse 칸 없이 '아는 키를 못 읽은 원문' 을 raw 로 보낸다(값만 빈 보고 포함).
-    //   parse 가 없고 detailed 도 없으면 원문을 같은 파서로 다시 판정한다(원문은 512자 상한 — 비용이 작다). 옛 엣지의 partial 은 원문이 오지 않아 되살릴 수 없다(ok 로 남는다).
+    // 호환: 이미 릴리스된 엣지(3.54 ~ 3.58)는 parse 칸 없이 '아는 키를 못 읽은 원문' 을 raw 로 보낸다. parse 도 detailed 도 없으면 다시 판정하지 않고
+    //   'legacy'(판정 보류 · 원문 유지 · 따로 센다)로 둔다(점검 10회차 결정). 옛 엣지의 partial 은 원문이 오지 않아 되살릴 수 없다(ok 로 남는다).
     parse: typeof g.parse === 'string' ? g.parse : (!detailed && typeof g.raw === 'string' && g.asked === true ? 'legacy' : null),
     detailed, extra, extraDropped,
     raw: typeof g.raw === 'string' ? g.raw : null,

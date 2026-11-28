@@ -625,7 +625,11 @@
   덧댈 때마다 다음 회차에 새 경계 사례가 나왔다(따옴표 안 · 키 이름 가운데 · 온전한 끝 토큰 · 옛 중앙의 끝 공백 다듬기 — 4회 연속). 이제 parse 칸 없는 옛 엣지 원문은
   **`parse: 'legacy'`(판정 보류 · 원문 유지)** 로 따로 센다(사유 `legacyEdge` · `total.legacyVms` · 원문 목록 unparsed 에는 넣지 않음). 엣지가 업그레이드되면 새 모양으로 다시 올라오는 일시 상태다.
   교훈: **호환 경로에서 원래 값을 추측하지 말 것** — 모르면 '모름' 으로 따로 센다.
-  10회차: 재정제는 고정점 — 저장돼 있던 `edgeAt` 을 이어받는다(결과 at 보다 뒤 · 10년 이하).
+  10회차 · 11회차: edgeAt 판정은 `futureEdgeAt` 하나(안전 정수 · 결과 at 보다 뒤 · 10년 이하 — 첫 수신의 잘림과 재정제가 같은 상한 = 고정점) · **이어받기는 재정제(`carryEdgeAt`, parseInventoryFile)에서만** —
+  수신 경로는 엣지가 보낸 edgeAt 을 받지 않는다(잘리지 않은 보고에 지어낸 원본 시각이 붙었다).
+  11회차: os 요청 시한은 **남은 예산**(`boundToBudget` → `retrieveManyObjectProps({ timeoutMs })` → `#call` 의 작은 쪽) — 요청 하나가 기본 시한 30초까지 매달려 dev 를 굶겼다.
+  예산 때문에 끊긴 것은 VM 탓이 아니다(쉬게 하지 않고 osSkipReason 'budget'). 시한 초과로 쉬는 VM 수 · 다음 시도(osBackoffVms · osBackoffNextAt)와 경로 오류 쉼은 화면이 정상 톤으로 덮지 않는다 ·
+  수집을 끄면 경로 오류 쉼 · 쉬는 VM 기록도 초기화.
   9회차: 수집기 출력은 늘 asked(불리언) — 없으면 `sanitizeVmGos` 가 null(모양 없는 객체를 '묻지 않음' 으로 지어내지 않는다) · at · extraDropped 의 숫자 글자는 수로 · 읽을 VM 이 0 이면 `osCut` 0 ·
   수집을 끄면 상태의 os 칸도 지움 · 상태 글은 **수집 경로를 먼저**(site · rest 행은 이 포탈 상태를 읽지 않음) · 빈 값 표기는 정렬 맨 뒤 · **옛 중앙 저장본(central-inventory.json)의 vm.gos 도 기동 · 재읽기 때 재정규화**(`parseInventoryFile`).
   **형식을 못 읽은 보고(raw · extra)는 사유 'unparsed' 로 따로** — 'Tools 정상인데 보고 없음'(other)과 섞으면 파서 결함이 Tools 미보고로 읽힌다(반증 지적).

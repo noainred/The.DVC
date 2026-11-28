@@ -68,7 +68,7 @@ export function RealOsProbe({ scope }) {
           <div style={{ overflowX: 'auto', marginBottom: 12 }}>
             <STable className="v3-table" minWidth={1100}>
               <thead><tr>
-                <th>vCenter</th><th>판</th><th className="right">VM</th><th className="right">켜짐</th><th className="right">Tools 실행</th>
+                <th>vCenter</th><th>판</th><th className="right" title="VM + 템플릿 — 보고율의 분모">VM · 템플릿</th><th className="right">켜짐</th><th className="right">Tools 실행</th>
                 <th className="right">Tools 11.2+</th><th className="right">보고 있음</th><th className="right">보고율</th><th className="right">제품 정보</th><th className="right">시스템 VM</th><th>수집 상태</th>
               </tr></thead>
               <tbody>

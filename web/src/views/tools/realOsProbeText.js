@@ -65,7 +65,8 @@ export function statusText(st, row = null, ctx = null) {
   if (st?.osError) {
     const when = st.osErrorAt != null ? ` ${at(st.osErrorAt)}` : '';
     const last = st.osAt != null && (st.osErrorAt == null || st.osAt < st.osErrorAt) ? ` · 마지막 성공 ${at(st.osAt)}` : (st.osAt == null ? ' · 성공 기록 없음' : '');
-    return { text: `오류${when} — ${String(st.osError).slice(0, 80)}${last}`, tone: 'amber' };
+    const rest = st.osBackoffUntil != null ? ` · 경로 오류로 쉼 — 다음 시도 ${at(st.osBackoffUntil)}` : '';   // 11회차
+    return { text: `오류${when} — ${String(st.osError).slice(0, 80)}${last}${rest}`, tone: 'amber' };
   }
   // 3회차: 예산 때문에 일부만 읽었거나 이번 주기를 건너뛴 것을 정상 톤으로 덮지 않는다.
   if (st?.osSkipReason === 'budget' && !(st.osAt != null && st.osSkippedAt != null && st.osAt > st.osSkippedAt)) {
@@ -75,7 +76,9 @@ export function statusText(st, row = null, ctx = null) {
     return { text: `${at(st.osAt)} · 일부만 읽음(${n(st.osCut)}대 남음 · 다음 주기에 이어서)`, tone: 'amber' };
   }
   // 4회차: 묻지 않은 이유가 '판 미달' 인지 '판 미상' 인지 가른다(서버 detailedApiOk 는 판을 못 읽어도 묻지 않는다).
-  if (st && st.osAt != null) return { text: `${at(st.osAt)} · ${st.osAsked ? 'Tools 보고 요청' : notAskedText(st.apiVersion)}`, tone: 'ok' };
+  // 11회차: 요청 시한으로 쉬는 VM 이 있으면 정상 톤으로 덮지 않는다.
+  const resting = st && st.osBackoffVms > 0 ? ` · ${n(st.osBackoffVms)}대 시한 초과로 쉼${st.osBackoffNextAt != null ? `(다음 시도 ${at(st.osBackoffNextAt)})` : ''}` : '';
+  if (st && st.osAt != null) return { text: `${at(st.osAt)} · ${st.osAsked ? 'Tools 보고 요청' : notAskedText(st.apiVersion)}${resting}`, tone: resting ? 'amber' : 'ok' };
   if (ctx?.demo) return { text: '데모 데이터(수집 상태 없음)', tone: 'muted' };
   return { text: '이 포탈 수집 기록 없음(수집 전 · 접속 실패 등)', tone: 'muted' };
 }
