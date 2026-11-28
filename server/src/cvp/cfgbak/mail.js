@@ -37,7 +37,13 @@ export function buildCfgDigest({ changes, states, servers, datacenters, now = Da
     for (const kd of c.kinds || []) cur.kinds.add(kd);
     byDev.set(k, cur);
   }
-  const failed = states.filter((s) => own(s) && s.key && s.errKind && !(s.latest?.demo) && (s.lastOkAt == null || now - s.lastOkAt > DAY));
+  // 받지 못함: 실패 기록이 있고 하루 넘게 성공이 없는 장비 + 실패 기록 없이 이틀 넘게 성공이 없는 장비(반증 C8 — 엣지 무소식)
+  const isFailed = (s) => {
+    if (!own(s) || !s.key || s.latest?.demo) return false;
+    if (s.errKind && (s.lastOkAt == null || now - s.lastOkAt > DAY)) return true;
+    return s.latestId != null && s.lastOkAt != null && now - s.lastOkAt > 50 * 3600_000;
+  };
+  const failed = states.filter(isFailed);
   if (!byDev.size && !failed.length) return null;
   const corps = new Map();
   const corpRow = (cvpId) => { const c = corpOf(cvpId); const k = c.corpId || ''; if (!corps.has(k)) corps.set(k, { name: c.corpName || '법인 미지정', changed: [], failed: [] }); return corps.get(k); };

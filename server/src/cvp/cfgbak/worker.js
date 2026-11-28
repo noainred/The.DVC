@@ -46,6 +46,8 @@ const STATE_NAME = registerStateFile('cvp-cfgbak-state.json');
 const STATE_FILE = () => path.join(config.configDir, STATE_NAME);
 const warnLog = createChangeLogger({ windowMs: 30 * 60_000, maxKeys: 256 });
 export const TICK_MS = 2 * 60_000;
+/** 엣지가 지문 키를 기다리는 최대 시간(분 — 받을 시각 뒤). */
+export const KEY_WAIT_MIN = 6 * 60;
 /** 장비 사이 쉼(CVP 를 한꺼번에 두드리지 않게). */
 export const DEVICE_GAP_MS = envNonNegative(process.env.CVP_CFG_GAP_MS, 300, { max: 60_000 });   // 0 = 쉬지 않음(시험)
 /** CVP 당 시한 = 기본 + 장비당(상한 60분). */
@@ -117,7 +119,7 @@ export async function runCfgBackupOnce({ manual = false, only = null, trigger = 
     _last = { at: Date.now(), trigger, durationMs: Date.now() - t0, keyGen: k?.gen || null, ...sum };
     if (!only) saveCfgState({ lastRunDay: localDayOf(now), lastRunAt: Date.now() });
     if (!only || !only.length) console.log(`[cvp-cfgbak] 설정 백업: CVP ${sum.cvps} · 읽음 ${sum.read} · 바뀜 ${sum.changed} · 실패 ${sum.failed}${k ? '' : ' · 지문 키 없음(비밀 줄 비교 불가)'}`);
-    try { await store.pruneVersions({ retentionDays: settings.retentionDays, maxVersions: settings.maxVersions }); } catch (e) { console.warn(`[cvp-cfgbak] 보존 정리 실패: ${e.message}`); }
+    try { await store.pruneVersions({ retentionDays: settings.retentionDays, maxVersions: settings.maxVersions, keepUnpushed: !!config.agent.centralUrl }); } catch (e) { console.warn(`[cvp-cfgbak] 보존 정리 실패: ${e.message}`); }
     if (config.agent.centralUrl) pushCfgNow().catch((e) => console.warn(`[cvp-cfgbak] 수집 뒤 push 실패: ${e.message}`));
     return { ok: true, ..._last };
   } finally { _busy = false; }
@@ -139,19 +141,23 @@ async function runOne(srv, { settings, key, keys, manual, now }) {
   if (!manual) {
     const stop = cvpAuthGuard.authStopFor(credOf(full));
     if (stop) {
-      await store.noteState('', full.id, '', { lastTryAt: at, errKind: 'auth-stopped', err: `인증 실패로 멈춤 — ${authStopView(stop)?.reason || '자격증명을 확인하세요'}` });
+      const why = `인증 실패로 멈춤 — ${authStopView(stop)?.reason || '자격증명을 확인하세요'}`;
+      await store.noteState('', full.id, '', { lastTryAt: at, errKind: 'auth-stopped', err: why });
+      await markDevices(full.id, devs, 'auth-stopped', why);   // 반증 C8: 장비 줄에도 — CVP 단위로만 적으면 장비가 '같음' 으로 보였다
       out.skipped = devs.length;
       return out;
     }
   }
   let anyOk = false; let usedPath = _prefer.get(full.id) || null;
   const statusAll = {};
+  const done = new Set();   // 이번에 시도를 마친 장비(시한 · 연결 실패로 끊기면 나머지는 '받지 못함' 으로 적는다 — 반증 C8)
   try {
     await withDeadline(cvpBudgetMs(devs.length), async (signal) => {
       const sess = await openSession(full, { signal });
       try {
         for (const d of devs) {
           if (signal.aborted) break;
+          done.add(String(d.key));
           let r;
           try { r = await fetchRunningConfig(sess, d, _prefer.get(full.id) || null); }
           catch (e) { if (signal.aborted) throw e; r = { ok: false, kind: 'conn', statuses: {} }; }
@@ -178,6 +184,9 @@ async function runOne(srv, { settings, key, keys, manual, now }) {
     const kind = auth ? 'auth' : /시한/.test(String(e?.message)) ? 'timeout' : 'conn';
     if (warnLog(`${full.id}|${kind}`, e?.message)) console.warn(`[cvp-cfgbak] ${full.name || full.id}: ${FAIL_TEXT[kind]} — ${String(e?.message || e).slice(0, 200)}`);
     await store.noteState('', full.id, '', { lastTryAt: Date.now(), ...(anyOk ? { lastOkAt: Date.now(), path: usedPath } : {}), errKind: kind, err: `${FAIL_TEXT[kind]} — ${String(e?.message || e).slice(0, 300)}` });
+    const left = devs.filter((d) => !done.has(String(d.key)));
+    await markDevices(full.id, left, kind, `${FAIL_TEXT[kind]}(CVP 단위) — ${String(e?.message || e).slice(0, 200)}`);
+    out.failed += left.length;
     return out;
   }
   // CVP 단위 줄: 읽은 경로 · 모두 실패면 후보별 상태(값 없음)
@@ -188,6 +197,11 @@ async function runOne(srv, { settings, key, keys, manual, now }) {
     if (warnLog(`${full.id}|none`, kind)) console.warn(`[cvp-cfgbak] ${full.name || full.id}: 장비 설정을 하나도 받지 못했습니다 — ${statusSummary(statusAll) || kind}`);
   }
   return out;
+}
+
+/** 장비 줄에 실패를 적는다(시도하지 못한 장비 — CVP 단위 실패). */
+async function markDevices(cvpId, devs, kind, err) {
+  for (const d of devs) await store.noteState('', cvpId, d.key, { hostname: d.hostname, lastTryAt: Date.now(), errKind: kind, err });
 }
 
 async function runDemo(full, devs, { settings, key, now, out }) {
@@ -250,14 +264,15 @@ export async function seedDemoCfg({ now = Date.now() } = {}) {
 const _requests = new Map(); // agent → [{cvpId, key, at}]
 export const REQUEST_TTL_MS = 30 * 60_000;
 /** 중앙: 엣지 위임 CVP 의 '지금 받기' 를 담아 둔다(cvp-config pull 이 가져간다). */
+const agentQ = (a) => String(a || '').trim().toLowerCase();   // 반증 C10: 엣지 이름은 대소문자를 가리지 않는다(소유 판정 agentKeyEq 와 같게)
 export function queueCfgRequest(agent, cvpId, key = '') {
-  const a = String(agent || '');
+  const a = agentQ(agent);
   const list = (_requests.get(a) || []).filter((r) => Date.now() - r.at < REQUEST_TTL_MS && !(r.cvpId === cvpId && r.key === key));
   list.push({ cvpId: String(cvpId), key: String(key || ''), at: Date.now() });
   _requests.set(a, list.slice(-50));
 }
 export function takeCfgRequests(agent) {
-  const a = String(agent || '');
+  const a = agentQ(agent);
   const list = (_requests.get(a) || []).filter((r) => Date.now() - r.at < REQUEST_TTL_MS);
   _requests.delete(a);
   return list.map((r) => ({ cvpId: r.cvpId, ...(r.key ? { key: r.key } : {}) }));
@@ -285,6 +300,8 @@ export const PUSH_MAX_ROUNDS = 20;
 export const UNSUPPORTED_HOLD_MS = 6 * 3600_000;
 let _pushing = null;
 let _unsupportedAt = 0;
+let _refusedUntil = 0;   // 반증 C6: 중앙이 보낸 판을 하나도 받지 않았으면 한 시간 쉰다(같은 본문을 2분마다 다시 보내지 않게)
+export const REFUSED_HOLD_MS = 60 * 60_000;
 let _lastPush = null;
 /** 중앙 답 → 받은 판(엣지 판 번호) 목록 · 구버전 중앙 판정(순수). */
 export function cfgAckOf(reply) {
@@ -307,7 +324,8 @@ async function pushInner() {
     for (;;) {
       rounds += 1;
       const states = rounds === 1 ? ((await store.localStates()).rows || []).slice(0, 20_000) : [];
-      const up = await store.unpushed({});
+      const mine = serversForThisNode().map((x) => String(x.id));
+      const up = await store.unpushed({ cvpIds: mine });
       if (up.unavailable) throw new Error('로컬 설정 백업 DB 를 열지 못했습니다');
       const body = { agent: config.agent.name, keyGen: k?.gen || null, states, versions: up.rows };
       const json = Buffer.from(JSON.stringify(body));
@@ -331,6 +349,7 @@ async function pushInner() {
       const sentIds = new Set(up.rows.map((r) => r.srcId));
       const refused = [...sentIds].filter((id) => !ack.ids.includes(id)).length;
       if (refused && warnLog('refused', String(refused))) console.warn(`[cvp-cfgbak] 중앙이 판 ${refused}개를 받지 않았습니다(위임 · 모양 확인 — 다음 push 에 다시 보냅니다)`);
+      if (up.rows.length && refused === up.rows.length) _refusedUntil = Date.now() + REFUSED_HOLD_MS; else if (ack.ids.length) _refusedUntil = 0;
       if (!up.rows.length || !up.left || refused === up.rows.length || rounds >= PUSH_MAX_ROUNDS) break;
     }
     await store.pruneEdgePushed(3).catch(() => {});
@@ -350,11 +369,13 @@ async function tick() {
   if (isMockMode()) await seedDemoCfg().catch((e) => console.warn(`[cvp-cfgbak] 데모 시드 실패: ${e.message}`));
   const st = loadState();
   if ((settings.enabled || demoActive()) && cfgDue({ now: Date.now(), runAt: settings.runAt, lastRunDay: st.lastRunDay })) {
+    // 반증 C12: 엣지가 아직 지문 키를 못 받았으면(기동 직후 pull 실패) 받을 때를 늦춘다 — 키 없이 받으면 그날 비밀 줄 비교가 끊긴다. 6시간 지나도 없으면 키 없이 받는다.
+    if (config.agent.centralUrl && !nodeKey() && localMinuteOf(Date.now()) - minuteOfHm(settings.runAt) < KEY_WAIT_MIN) return;
     await runCfgBackupOnce({ trigger: 'timer' });
   } else if (config.agent.centralUrl) {
     // 받을 때가 아니어도 못 보낸 판 · 상태는 보낸다(중앙 재시작 · 일시 실패 뒤)
-    const up = await store.unpushed({ maxRows: 1 }).catch(() => ({ rows: [] }));
-    const due = (up.rows || []).length > 0 || !_lastPush || Date.now() - _lastPush.at > 60 * 60_000;
+    const up = await store.unpushed({ maxRows: 1, cvpIds: serversForThisNode().map((x) => String(x.id)) }).catch(() => ({ rows: [] }));
+    const due = ((up.rows || []).length > 0 && Date.now() >= _refusedUntil) || !_lastPush || Date.now() - _lastPush.at > 60 * 60_000;
     if (due) await pushCfgNow();
   }
 }
@@ -371,5 +392,5 @@ export function cfgWorkerStatus() {
 }
 export function isCfgBusy() { return _busy; }
 /** 엣지 push 상태(edgelog 등재 — 마지막 시도 · 성공 · 보낸 판 수 · 구버전 중앙 보류). */
-export function cfgPushStatus() { return { ...(_lastPush || {}), ...(_unsupportedAt ? { heldSince: _unsupportedAt } : {}) }; }
-export function _resetCfgWorkerForTest() { _busy = false; _last = null; _state = null; _prefer.clear(); _requests.clear(); _demoSeeded = false; _unsupportedAt = 0; _lastPush = null; _pushing = null; }
+export function cfgPushStatus() { return { ...(_lastPush || {}), ...(_unsupportedAt ? { heldSince: _unsupportedAt } : {}), ...(_refusedUntil > Date.now() ? { refusedHoldUntil: _refusedUntil } : {}) }; }
+export function _resetCfgWorkerForTest() { _busy = false; _last = null; _state = null; _prefer.clear(); _requests.clear(); _demoSeeded = false; _unsupportedAt = 0; _refusedUntil = 0; _lastPush = null; _pushing = null; }

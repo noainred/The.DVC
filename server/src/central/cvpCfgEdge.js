@@ -9,6 +9,8 @@
  *  - 응답의 saved.cfg.ids = 받은(또는 이미 있던) 엣지 판 번호 — 엣지는 이것만 '보냄' 으로 친다(구버전 중앙은 이 칸이 없다).
  */
 import zlib from 'node:zlib';
+import { promisify } from 'node:util';
+import { createYielder } from '../util/timeSlice.js';
 import { numOrNull } from '../util/numOrNull.js';
 import { capStr } from '../util/capStr.js';
 import { maskConfig, CONFIG_MAX_CHARS, LINES_MAX, WORD_RE, normalizeWords } from '../cvp/cfgbak/core.js';
@@ -19,6 +21,12 @@ import * as store from '../cvp/cfgbak/store.js';
 export const STATES_MAX = 20_000;
 export const VERSIONS_MAX = 500;
 const BODY_B64_MAX = 12 * 1024 * 1024;
+const gunzipAsync = promisify(zlib.gunzip);
+/** 판 하나를 풀 때의 상한(바이트) — 글자 상한의 2배(한글 등 여러 바이트 글자). 반증 C7: 예전 3배(12MB)는 폭탄 판 하나에 6.6ms 를 썼다. */
+export const UNZIP_MAX_BYTES = CONFIG_MAX_CHARS * 2;
+/** 요청 하나에서 푸는 바이트 합 상한 — 넘으면 나머지 판은 받지 않고 다음 push 로 미룬다(엣지는 받은 판만 '보냄' 으로 친다). */
+export const REQUEST_UNZIP_BUDGET = 96 * 1024 * 1024;
+const SHA_RE = /^[0-9a-f]{64}$/;
 const CLOCK_TOLERANCE_MS = 5_000;
 const ERR_KINDS = new Set(['no-path', 'denied', 'conn', 'unread', 'too-large', 'server', 'auth', 'auth-stopped', 'timeout', 'empty', 'too-many-lines', 'no-devices', 'no-mac']);
 const GEN_RE = /^[0-9a-f]{12}$/;
@@ -39,12 +47,13 @@ export function cleanCfgState(x, owned, now = Date.now()) {
   return {
     cvpId, key, hostname: sOrNull(x.hostname, 200), lastTryAt: tOrNull(x.lastTryAt, now), lastOkAt: tOrNull(x.lastOkAt, now), checkedAt: tOrNull(x.checkedAt, now),
     errKind, err: errKind ? sOrNull(x.err, 600) : null, path: typeof x.path === 'string' && CANDIDATE_IDS.includes(x.path) ? x.path : null,
+    latestSha: typeof x.latestSha === 'string' && SHA_RE.test(x.latestSha) ? x.latestSha : null,
     failCount: Math.max(0, Math.min(100_000, Math.floor(numOrNull(x.failCount) ?? 0))),
   };
 }
 
-/** 판 하나 정제(순수 — 본문을 풀고 다시 가린다). 실패하면 { drop: 사유 }. */
-export function cleanCfgVersion(x, owned, { words = [], now = Date.now() } = {}) {
+/** 판 하나 정제(본문을 풀고 다시 가린다 — 풀기는 비동기 · 상한). 실패하면 { drop: 사유 }. budget = { left } 바이트(요청 단위). */
+export async function cleanCfgVersion(x, owned, { words = [], now = Date.now(), budget = null } = {}) {
   if (!isObj(x)) return { drop: 'shape' };
   const cvpId = typeof x.cvpId === 'string' ? x.cvpId : '';
   if (!cvpId || !owned.has(cvpId)) return { drop: 'notOwned' };
@@ -52,9 +61,18 @@ export function cleanCfgVersion(x, owned, { words = [], now = Date.now() } = {})
   const srcId = Number.isInteger(x.srcId) && x.srcId > 0 ? x.srcId : null;
   if (!key || BAD_KEY.has(key) || srcId == null) return { drop: 'shape' };
   if (typeof x.bodyGz !== 'string' || !x.bodyGz || x.bodyGz.length > BODY_B64_MAX) return { drop: 'body' };
+  if (budget && budget.left <= 0) return { drop: 'budget' };
   let text;
-  try { text = zlib.gunzipSync(Buffer.from(x.bodyGz, 'base64'), { maxOutputLength: CONFIG_MAX_CHARS * 3 }).toString('utf8'); }
-  catch { return { drop: 'body' }; }
+  try {
+    const buf = await gunzipAsync(Buffer.from(x.bodyGz, 'base64'), { maxOutputLength: Math.min(UNZIP_MAX_BYTES, budget ? Math.max(1, budget.left) : UNZIP_MAX_BYTES) });
+    if (budget) budget.left -= buf.length;
+    text = buf.toString('utf8');
+  } catch (e) {
+    // 예산 때문에 상한이 줄어 넘친 것이면 '예산' — 이 요청에서는 더 풀지 않는다(엣지는 받지 않은 판을 다음 push 에 다시 보낸다)
+    if (budget && e?.code === 'ERR_BUFFER_TOO_LARGE' && budget.left < UNZIP_MAX_BYTES) { budget.left = 0; return { drop: 'budget' }; }
+    if (budget) budget.left -= 1024;
+    return { drop: 'body' };
+  }
   if (text.length > CONFIG_MAX_CHARS) return { drop: 'body' };
   // 지문: 줄 번호(정수 문자열) → 24자 16진 또는 null
   const fps = {};
@@ -84,7 +102,7 @@ export function cleanCfgVersion(x, owned, { words = [], now = Date.now() } = {})
  * 본문 정제 + 적재. owned = 이 엣지에 위임된 CVP id 집합.
  * @returns {Promise<{ ok:boolean, ids:number[], states:number, dropped:object, unavailable?:boolean, centralMasked:number }>}
  */
-export async function importEdgeCfg(agent, body, owned, { now = Date.now() } = {}) {
+export async function importEdgeCfg(agent, body, owned, { now = Date.now(), unzipBudget = REQUEST_UNZIP_BUDGET } = {}) {
   const dropped = {};
   const bump = (k, n = 1) => { dropped[k] = (dropped[k] || 0) + n; };
   const statesIn = Array.isArray(body?.states) ? body.states : [];
@@ -105,8 +123,11 @@ export async function importEdgeCfg(agent, body, owned, { now = Date.now() } = {
   const ids = []; let unavailable = false; let centralMasked = 0;
   // 판은 엣지 번호 순(장비마다 직전 판과 비교하므로 순서가 뜻을 갖는다)
   const sorted = versIn.slice(0, VERSIONS_MAX).filter(isObj).sort((a, b) => (Number(a.srcId) || 0) - (Number(b.srcId) || 0));
+  const budget = { left: unzipBudget };
+  const y = createYielder(15);   // 반증 C7: 판 사이에서 시간 기준 양보(풀기 · 가림 · 비교가 요청 하나 동안 수 초 막았다) — 비동기 풀기가 이미 한 턴씩 내주므로 겹치는 방어다
   for (const x of sorted) {
-    const v = cleanCfgVersion(x, owned, { words, now });
+    await y();
+    const v = await cleanCfgVersion(x, owned, { words, now, budget });
     if (v.drop) { bump(v.drop); continue; }
     const r = await store.addVersion({ agent, cvpId: v.cvpId, key: v.key, hostname: hostOf.get(`${v.cvpId}\u0000${v.key}`) || null, masked: v.masked, at: v.seenAt, srcId: v.srcId, centralMasked: v.centralMasked });
     if (r.unavailable) { unavailable = true; break; }

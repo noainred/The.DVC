@@ -22,16 +22,17 @@ export const LINES_MAX = 80_000;
 /** 가린 뒤 한 줄 상한(가린 뒤에 자른다 — 비밀이 잘린 꼬리에 남지 않게). */
 export const LINE_MAX = 2048;
 /** 기본 가림 낱말 — 끌 수 없다. 낱말 자체이거나 '-낱말' 로 끝나는 낱말(ssh-key · authentication-key · message-digest-key …). */
-export const DEFAULT_WORDS = Object.freeze(['secret', 'password', 'passwd', 'key', 'community', 'token', 'key-string', 'passphrase', 'psk', 'pre-shared-key', 'shared-secret']);
+// 반증 참고(v3.60): 'community' 는 기본 낱말에서 뺐다 — 'set community 65000:100' · 'send-community extended' 같은 라우팅 정책 줄까지 가렸다.
+//   SNMP 커뮤니티는 줄 모양으로 따로 가린다('snmp-server community' · 'snmp-server host' 의 자리).
+export const DEFAULT_WORDS = Object.freeze(['secret', 'password', 'passwd', 'key', 'token', 'key-string', 'passphrase', 'psk', 'pre-shared-key', 'shared-secret']);
 /** 관리자가 더하는 낱말의 모양(정규식이 아니다 — 낱말). */
 export const WORD_RE = /^[a-z][a-z0-9-]{2,39}$/;
 export const EXTRA_WORDS_MAX = 40;
 /** '이름=값' 낱말에서 이름에 이것이 들어 있으면 값을 가린다(TerminAttr -cvauth= · -ingestauth= 등). */
-const EQ_NAME_RE = /(auth|token|key|password|passwd|secret|community|psk)/;
+const EQ_NAME_RE = /(auth|token|key|pass|secret|community|psk|cred)/;
 /** 값 앞에 오는 형식 낱말(암호 종류 · 키 번호) — 뒤에 낱말이 하나 이상 남을 때만 건너뛴다. */
 const TYPE_TOKEN_RE = /^(?:\d{1,5}|sha512|sha384|sha256|sha1|sha|md5|aes|aes128|aes192|aes256|aes-128|aes-256|des|3des|clear|cleartext|encrypted|hashed|plain|plaintext|8a|ascii|hex|hmac-md5|hmac-sha1|hmac-sha-256|hmac-sha-512|type)$/i;
-const SNMP_ALG_RE = /^(?:md5|sha|sha224|sha256|sha384|sha512|aes|aes128|aes192|aes256|des|3des)$/i;
-/** 머리 주석(읽을 때마다 바뀐다) — 앞 20줄 안의 이 모양만 뺀다. */
+/** 머리 주석(읽을 때마다 바뀐다) — 맨 앞의 주석 덩어리('!' · 빈 줄) 안의 이 모양만 뺀다(반증 C9: '앞 20줄' 은 멱등이 아니었다). */
 const HEADER_RE = /^! (?:Command:|Time:|device:|Startup-config last modified|Running-config last modified)/;
 const BEGIN_RE = /-----BEGIN [A-Z0-9 ]{1,60}-----/;
 const END_RE = /-----END [A-Z0-9 ]{1,60}-----/;
@@ -70,6 +71,18 @@ const isKeyword = (tok, words) => {
   for (const w of words) if (t === w || (t.length > w.length + 1 && t.endsWith(w) && t[t.length - w.length - 1] === '-')) return true;
   return false;
 };
+/** URL 안 사용자 정보(scheme://user:pass@host) — '://' 뒤 첫 '/' 앞에 '@' 가 있으면 그 앞을 가린다(반증 C1 · C3). 반환 { tok, value|null }. */
+function maskUrlUserinfo(tok) {
+  const p = tok.indexOf('://');
+  if (p < 1) return { tok, value: null };
+  const rest = tok.slice(p + 3);
+  const slash = rest.indexOf('/');
+  const at = rest.lastIndexOf('@', slash < 0 ? rest.length : slash);
+  if (at <= 0) return { tok, value: null };
+  const info = rest.slice(0, at);
+  if (info === MASK) return { tok, value: null };
+  return { tok: `${tok.slice(0, p + 3)}${MASK}${rest.slice(at)}`, value: info };
+}
 
 /**
  * 한 줄 가림(순수). 반환 { text, values } — values 는 새로 가린 원래 값(이미 '(가림)' 인 자리는 넣지 않는다), alreadyMasked 는 원래부터 '(가림)' 이 있었는가.
@@ -93,44 +106,55 @@ export function maskLine(line, words = DEFAULT_WORDS) {
   // SNMP 알림 대상: snmp-server host <주소> [vrf X] [traps|informs] [version 1|2c] <커뮤니티> [udp-port N] — 커뮤니티 낱말은 이름이 없다(위치로 찾는다).
   //   version 3 은 뒤가 사용자 이름이라 가리지 않는다.
   const snmpCommIdx = toks[0] === 'snmp-server' && toks[1] === 'host' ? snmpHostCommunityIdx(toks) : -1;
+  const hasIpsec = toks.includes('ipsec');
+  const take = (v) => { if (v !== MASK) values.push(v); };
   for (let k = 0; k < toks.length; k += 1) {
-    const tok = toks[k];
-    if (k === snmpCommIdx) {
-      if (tok !== MASK) values.push(tok);
-      out.push(MASK);
-      continue;
-    }
-    // '이름=값'
+    let tok = toks[k];
+    if (k === snmpCommIdx) { take(tok); out.push(MASK); continue; }
+    // URL 사용자 정보(-cvproxy=http://u:p@h · copy ftp://u:p@h)
+    const u = maskUrlUserinfo(tok);
+    if (u.value != null) { values.push(u.value); tok = u.tok; }
+    // '이름=값' — 이름에 비밀 낱말이 있거나, 값 안에 'auth=' 처럼 비밀 낱말이 있으면 값을 가린다(-cvopt=cv2.auth=key,X — 반증 C1)
     const eq = tok.indexOf('=');
     if (eq > 0 && eq < 64 && eq < tok.length - 1) {
       const name = tok.slice(0, eq).toLowerCase().replace(/^-{1,2}/, '');
-      if (EQ_NAME_RE.test(name) || words.some((w) => name.includes(w))) {
-        const v = tok.slice(eq + 1);
-        if (v !== MASK) values.push(v);
+      const v = tok.slice(eq + 1);
+      const vl = v.toLowerCase();
+      if (EQ_NAME_RE.test(name) || words.some((w) => name.includes(w)) || (v !== MASK && (/(auth|token|key|pass|secret|psk|cred)[^=]{0,20}=/.test(vl.slice(0, 200)) || /^(key|token|secret),/.test(vl)))) {
+        take(v);
         out.push(`${tok.slice(0, eq)}=${MASK}`);
         continue;
       }
     }
-    // SNMP v3 사용자: auth <알고리즘> <값> · priv <알고리즘> <값>
-    if (snmpUser && (tok === 'auth' || tok === 'priv') && k + 2 < toks.length && SNMP_ALG_RE.test(toks[k + 1])) {
-      out.push(tok, toks[k + 1]);
-      const v = toks[k + 2];
-      if (v !== MASK) values.push(v);
-      out.push(MASK);
-      k += 2;
-      continue;
-    }
-    if (isKeyword(tok, words) && k + 1 < toks.length) {
-      const lower = tok.toLowerCase();
-      if (lower === 'community' || lower.endsWith('-community')) {
-        // 커뮤니티는 다음 낱말 하나만(뒤의 ro · rw · view · ACL 은 남긴다)
-        out.push(tok);
-        const v = toks[k + 1];
-        if (v !== MASK) values.push(v);
-        out.push(MASK);
-        k += 1;
-        continue;
+    const tl = tok.toLowerCase();
+    // 플래그 + 값(-cvauth key,X · --password X · -u user:pass — 반증 C1 · C3)
+    if (tl.startsWith('-') && !tl.includes('=') && k + 1 < toks.length) {
+      const fname = tl.replace(/^-{1,2}/, '');
+      if (fname.length >= 3 && fname.length <= 40 && (EQ_NAME_RE.test(fname) || words.includes(fname))) { out.push(tok); take(toks[k + 1]); out.push(MASK); k += 1; continue; }
+      if ((fname === 'u' || fname === 'user') && toks[k + 1].includes(':')) {
+        const n = toks[k + 1]; const c = n.indexOf(':');
+        out.push(tok); take(n.slice(c + 1)); out.push(`${n.slice(0, c)}:${MASK}`); k += 1; continue;
       }
+    }
+    // SNMP v3 사용자: auth <알고리즘> <값> · priv <알고리즘> <값> — 알고리즘 이름을 가리지 않는다(모르는 이름이어도 값은 가린다 — 반증 C2)
+    if (snmpUser && (tl === 'auth' || tl === 'priv') && k + 1 < toks.length) {
+      if (k + 2 < toks.length && toks[k + 1] !== MASK) { out.push(tok, toks[k + 1]); take(toks[k + 2]); out.push(MASK); k += 2; continue; }
+      out.push(tok); take(toks[k + 1]); out.push(MASK); k += 1; continue;
+    }
+    // SNMP 커뮤니티(snmp-server community <값> [view …] [ro|rw] [ACL]) — 값 하나만
+    if (toks[0] === 'snmp-server' && k === 1 && tl === 'community' && k + 1 < toks.length) { out.push(tok); take(toks[k + 1]); out.push(MASK); k += 1; continue; }
+    // 인증 글자(vrrp … authentication text <값> · ip ospf authentication … — 반증 C2)
+    if (tl === 'text' && k > 0 && toks[k - 1].toLowerCase() === 'authentication' && k + 1 < toks.length) {
+      out.push(tok); const rest = toks.slice(k + 1); if (!(rest.length === 1 && rest[0] === MASK)) values.push(rest.join(' ')); out.push(MASK); break;
+    }
+    // IPsec 키(… authentication|encryption ipsec spi <번호> <알고리즘> [형식] <키> — 반증 C2): spi 번호 · 알고리즘 뒤를 전부 가린다
+    if (hasIpsec && tl === 'spi' && k + 3 < toks.length) {
+      out.push(tok, toks[k + 1], toks[k + 2]); const rest = toks.slice(k + 3); if (!(rest.length === 1 && rest[0] === MASK)) values.push(rest.join(' ')); out.push(MASK); break;
+    }
+    // 머리글 모양(X-Api-Key: … · Authorization: …)
+    const colon = tl.endsWith(':') && tl.length > 1;
+    const kw = colon ? tl.slice(0, -1) : tl;
+    if ((isKeyword(kw, words) || (colon && kw === 'authorization')) && k + 1 < toks.length) {
       out.push(tok);
       let j = k + 1;
       while (j < toks.length - 1 && TYPE_TOKEN_RE.test(toks[j])) { out.push(toks[j]); j += 1; }
@@ -185,12 +209,13 @@ export function maskConfig(text, { words = [], key = null, keepFps = null } = {}
   if (raw.length > LINES_MAX) return { ok: false, reason: 'too-many-lines' };
   const lines = [];
   const fps = {};
-  let secretLines = 0; let newlyMasked = 0; let inPem = false;
+  let secretLines = 0; let newlyMasked = 0; let inPem = false; let lead = true;
   for (let n = 0; n < raw.length; n += 1) {
     let ln = raw[n];
     if (ln.endsWith('\r')) ln = ln.slice(0, -1);
     ln = ln.trimEnd();
-    if (n < 20 && HEADER_RE.test(ln)) continue;
+    if (lead && ln !== '' && !ln.startsWith('!')) lead = false;
+    if (lead && HEADER_RE.test(ln)) continue;
     const idx = lines.length;
     if (inPem) {
       if (END_RE.test(ln)) { inPem = false; lines.push(capLine(ln)); continue; }
@@ -304,23 +329,20 @@ function myers(a, b, a0, a1, b0, b1) {
   return null;
 }
 
-/** 구획별 집합 비교(상한을 넘은 큰 차이 — 순서는 보지 않는다). */
+/** 구획별 집합 비교(상한을 넘은 큰 차이 — 순서는 보지 않는다). 같은 줄은 B 의 실제 자리와 짝짓는다(비밀 줄 지문 비교가 되게 — 반증 C11). */
 function setDiff(a, b, a0, a1, b0, b1) {
-  const count = new Map();
-  for (let i = b0; i < b1; i += 1) count.set(b[i], (count.get(b[i]) || 0) + 1);
+  const where = new Map();   // 글자 → B 자리들(앞에서부터)
+  for (let j = b0; j < b1; j += 1) { const q = where.get(b[j]); if (q) q.push(j); else where.set(b[j], [j]); }
+  const used = new Uint8Array(b1 - b0);
+  const at = new Map();      // 글자 → 다음에 쓸 자리 번호
   const ops = [];
-  const usedB = new Map();
   for (let i = a0; i < a1; i += 1) {
-    const c = count.get(a[i]) || 0;
-    if (c > 0) { count.set(a[i], c - 1); usedB.set(a[i], (usedB.get(a[i]) || 0) + 1); ops.push(['=', i, -2]); }
+    const q = where.get(a[i]);
+    const n = at.get(a[i]) || 0;
+    if (q && n < q.length) { at.set(a[i], n + 1); used[q[n] - b0] = 1; ops.push(['=', i, q[n]]); }
     else ops.push(['-', i, -1]);
   }
-  const left = new Map(usedB);
-  for (let j = b0; j < b1; j += 1) {
-    const u = left.get(b[j]) || 0;
-    if (u > 0) { left.set(b[j], u - 1); continue; }
-    ops.push(['+', -1, j]);
-  }
+  for (let j = b0; j < b1; j += 1) if (!used[j - b0]) ops.push(['+', -1, j]);
   return ops;
 }
 
@@ -355,7 +377,6 @@ export function diffLines(A, B, { context = 2, hunkLinesMax = 400 } = {}) {
     const [op, ia, ib] = ops[k];
     if (op === '+') { marks[k] = '+'; add += 1; continue; }
     if (op === '-') { marks[k] = '-'; del += 1; continue; }
-    if (ib < 0) continue; // 집합 비교의 같음(자리 없음)
     const isSecA = Object.prototype.hasOwnProperty.call(fa, String(ia)); const isSecB = Object.prototype.hasOwnProperty.call(fb, String(ib));
     if (!isSecA && !isSecB) continue;
     const x = fa[String(ia)] ?? null; const y = fb[String(ib)] ?? null;

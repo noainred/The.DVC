@@ -382,3 +382,156 @@ test('⑧ 복원 — 가림 낱말은 줄이지 않는다(낱말 빼기는 소�
   assert.match(out.warning.reason, /가림을 줄이지 않습니다/);
   assert.ok(SR.RESTORE_KEEP_CURRENT.has('cvp-cfgbak-key.json') && SR.RESTORE_KEEP_CURRENT.has('cvp-cfgbak-state.json'));
 });
+
+/* ── 반증 1인(확정 12건) 회귀 ─────────────────────────────────────────────── */
+
+test('반증 C1 · C2 · C3 — TerminAttr 다른 인자 · URL 계정 · 플래그 값 · VRRP · IPsec · SNMP 알고리즘 · 머리글 — 남지 않고 멱등', () => {
+  const W = C.normalizeWords([]);
+  const cases = [
+    ['exec /usr/bin/TerminAttr -cvauth=key,AAA1 -cvopt=cv2.auth=key,CVOPTSECRET -cvproxy=http://pxuser:PROXYPASS@10.0.0.9:3128 -cvvrf=MGMT', ['AAA1', 'CVOPTSECRET', 'PROXYPASS', 'pxuser'], '-cvvrf=MGMT'],
+    ['exec /usr/bin/TerminAttr -cvauth key,TAKEY2 -taillogs', ['TAKEY2'], '-taillogs'],
+    ['vrrp 1 peer authentication text VRRPTXT', ['VRRPTXT'], 'authentication text'],
+    ['ospfv3 authentication ipsec spi 256 sha1 0 ABCDEF0123', ['ABCDEF0123'], 'spi 256 sha1'],
+    ['snmp-server user u g v3 auth sha512 AUTHX priv aes192c PRIVPASS', ['AUTHX', 'PRIVPASS'], 'priv aes192c'],
+    ['snmp-server user u g v3 auth sha-256 AX2 priv aes-256 PY2', ['AX2', 'PY2'], 'auth sha-256'],
+    ['alias foo bash curl -u admin:CURLPASS https://svc:URLPASS@host/x', ['CURLPASS', 'URLPASS'], 'admin:'],
+    ['curl -H X-Api-Key: APIKEYVAL', ['APIKEYVAL'], 'X-Api-Key:'],
+    ['curl -H Authorization: Bearer TOKVAL', ['TOKVAL', 'Bearer'], 'Authorization:'],
+    ['PASS=XPASSV', ['XPASSV'], 'PASS='],
+  ];
+  for (const [line, secrets, keep] of cases) {
+    const m = C.maskLine(line, W);
+    for (const x of secrets) assert.ok(!m.text.includes(x), `${line} → ${m.text}`);
+    assert.ok(m.text.includes(keep), `남길 것 ${keep}: ${m.text}`);
+    const again = C.maskLine(m.text, W);
+    assert.equal(again.text, m.text, `멱등: ${m.text}`);
+    assert.equal(again.values.length, 0);
+  }
+  // 과다 가림을 줄였다 — 라우팅 정책의 community · 인증 방식만 적힌 줄 · aaa 는 그대로
+  for (const ok of ['set community 65000:100', '   neighbor X send-community extended', 'ip ospf authentication message-digest', 'aaa authorization exec default local', '-cvcompression=gzip -taillogs']) {
+    assert.equal(C.maskLine(ok, W).text, ok);
+  }
+  assert.equal(C.maskLine('snmp-server community PUBLIC9 ro', W).text, 'snmp-server community (가림) ro');
+});
+
+test('반증 C9 — 머리 주석은 맨 앞 주석 덩어리에서만 뺀다(중앙에서 다시 돌려도 줄 · 지문이 같다)', () => {
+  const lines = ['! Command: show running-config', '! device: a (x, EOS-1)', '!', 'hostname a', 'banner motd', ...Array.from({ length: 18 }, (_, i) => `line ${i}`), '! Time: inside banner', 'EOF', 'username admin secret sha512 HASH1'];
+  const m = C.maskConfig(lines.join('\n'), { key: KEY });
+  assert.ok(m.lines.includes('! Time: inside banner'), '배너 안의 같은 모양 줄은 남긴다');
+  const again = C.maskConfig(m.lines.join('\n'), { keepFps: m.fps });
+  assert.deepEqual(again.lines, m.lines);
+  assert.deepEqual(again.fps, m.fps);
+});
+
+test('반증 C11 — 큰 차이(집합 비교)에서도 비밀 값 바뀜을 센다', () => {
+  const half = (p) => Array.from({ length: 6_500 }, (_, i) => `${p}${i}`);
+  // 비밀 줄이 공통 앞 · 뒤가 아닌 가운데에 있다(집합 비교가 짝짓는 줄)
+  const A = C.maskConfig([...half('a'), 'snmp-server community OLDC ro', ...half('b')].join('\n'), { key: KEY });
+  const B = C.maskConfig([...half('c'), 'snmp-server community NEWC ro', ...half('d')].join('\n'), { key: KEY });
+  const d = C.diffLines(A, B, { hunkLinesMax: 10 });
+  assert.equal(d.approx, true);
+  assert.equal(d.sec, 1);
+});
+
+test('반증 C5 · C12 · E3 — 재설치 뒤 같은 번호 · 키 없는 같은 글 · 엣지 미전송 판 보존', async () => {
+  const S = await import('../src/cvp/cfgbak/store.js');
+  const E = await import('../src/central/cvpCfgEdge.js');
+  const gz = (t) => zlib.gzipSync(Buffer.from(t)).toString('base64');
+  const owned = new Set(['cvpR']);
+  const v = (srcId, text) => ({ srcId, cvpId: 'cvpR', key: 'R1', seenAt: Date.now(), bodyGz: gz(text), fps: {}, keyGen: '', words: [] });
+  await E.importEdgeCfg('edge-r', { versions: [v(1, 'hostname r1\nmtu 1')] }, owned);
+  // 재설치 — 같은 번호 1 · 다른 글
+  const r = await E.importEdgeCfg('edge-r', { versions: [v(1, 'hostname r1\nmtu 2')] }, owned);
+  assert.deepEqual(r.ids, [1]);
+  const h = await S.history('edge-r', 'cvpR', 'R1');
+  assert.equal(h.total, 2, '새 판으로 받는다');
+  const latest = await S.getVersion(h.rows[0].id);
+  assert.ok(latest.lines.includes('mtu 2'));
+  // 확인 시각은 엣지 최신 판과 같은 글일 때만
+  const before = latest.checkedAt;
+  await E.importEdgeCfg('edge-r', { states: [{ cvpId: 'cvpR', key: 'R1', checkedAt: Date.now(), latestSha: 'f'.repeat(64) }] }, owned);
+  assert.equal((await S.getVersion(latest.id)).checkedAt, before, '다른 판의 확인 시각으로 올리지 않는다');
+  // 키 없는 같은 글 — 새 판이 아니다
+  const k1 = C.maskConfig('hostname kk\nsnmp-server community KC ro', { key: KEY });
+  const k0 = C.maskConfig('hostname kk\nsnmp-server community KC ro', { key: null });
+  const a1 = await S.addVersion({ agent: '', cvpId: 'cK', key: 'K1', masked: k1, at: Date.now() });
+  const a2 = await S.addVersion({ agent: '', cvpId: 'cK', key: 'K1', masked: k0, at: Date.now() });
+  assert.equal(a2.same, true);
+  assert.equal(a2.id, a1.id);
+  // 엣지 미전송 판은 보존 · 상한 정리에서 지우지 않는다
+  for (let i = 0; i < 4; i += 1) await S.addVersion({ agent: '', cvpId: 'cU', key: 'U1', masked: C.maskConfig(`hostname u\nmtu ${i}`), at: Date.now() - (500 - i) * 86_400_000 });
+  await S.pruneVersions({ retentionDays: 30, maxVersions: 1, keepUnpushed: true });
+  assert.equal((await S.history('', 'cU', 'U1')).total, 4);
+  // 위임에서 빠진 CVP 의 판 · 상태는 명시해서 지운다 · 보낼 판은 이 엣지 몫만
+  assert.equal((await S.unpushed({ cvpIds: ['nope'] })).rows.length, 0);
+  assert.ok((await S.unpushed({ cvpIds: ['cU'] })).rows.length >= 1);
+  await S.dropCvpRows(['cU']);
+  assert.equal((await S.history('', 'cU', 'U1')).total, 0);
+});
+
+test('반증 C7 — 중앙 수신은 요청 하나의 풀기 예산을 지키고 판 사이에서 양보한다', async () => {
+  const E = await import('../src/central/cvpCfgEdge.js');
+  // 예산: 300KB 판 다섯 개를 예산 700KB 로 — 앞 둘만 받고 나머지는 'budget'(엣지는 받은 판만 보냄으로 친다 — 다음 push 에 다시)
+  const big = zlib.gzipSync(Buffer.from(`hostname big\n${'interface Ethernet1\n   description x\n'.repeat(9_000)}`)).toString('base64');
+  const five = Array.from({ length: 5 }, (_, i) => ({ srcId: 200 + i, cvpId: 'cvpB', key: `G${i}`, bodyGz: big }));
+  const rb = await E.importEdgeCfg('edge-b', { versions: five }, new Set(['cvpB']), { unzipBudget: 700 * 1024 });
+  assert.equal(rb.ids.length, 2);
+  assert.equal(rb.dropped.budget, 3, '예산을 넘는 판부터는 이 요청에서 풀지 않는다');
+  assert.equal(rb.dropped.body || 0, 0, '예산 때문에 잘린 판을 고장 난 판으로 세지 않는다');
+  const bomb = zlib.gzipSync(Buffer.alloc(E.UNZIP_MAX_BYTES + 1024, 0x61)).toString('base64');
+  const vers = Array.from({ length: 40 }, (_, i) => ({ srcId: 100 + i, cvpId: 'cvpB', key: `B${i}`, bodyGz: bomb }));
+  let ticks = 0; const t = setInterval(() => { ticks += 1; }, 5);
+  const r = await E.importEdgeCfg('edge-b', { versions: vers }, new Set(['cvpB']));
+  clearInterval(t);
+  assert.equal(r.ids.length, 0);
+  assert.equal((r.dropped.body || 0) + (r.dropped.budget || 0), 40);
+  assert.ok(ticks >= 2, `양보 없이 막았다(타이머 ${ticks}회)`);
+});
+
+test('반증 C8 · C10 — 인증 정지로 건너뛴 장비는 받지 못함 · 오래된 장비 · 대기열 대소문자', async () => {
+  const W = await import('../src/cvp/cfgbak/worker.js');
+  const S = await import('../src/cvp/cfgbak/store.js');
+  const reg = await import('../src/cvp/registry.js');
+  const cdb = await import('../src/cvp/db.js');
+  const P = await import('../src/cvp/poller.js');
+  const settings = await import('../src/cvp/cfgbak/settings.js');
+  const { config } = await import('../src/config.js');
+  config.agent.centralUrl = '';
+  const srv = reg.saveServer({ name: 'CVP-AS', host: 'https://10.99.0.77', authMode: 'token', token: 'tok-as', agent: '' });
+  await cdb.saveDevices({ agent: '', cvpId: srv.id, devices: [{ key: 'AS1', ts: Date.now(), hostname: 'as-1', ports: [] }] });
+  settings.saveCfgSettings({ enabled: true });
+  P.cvpAuthGuard.markAuthStopped(srv.id, P.credOf(reg.getServerWithSecret(srv.id)), 'HTTP 401');
+  W._resetCfgWorkerForTest();
+  await W.runCfgBackupOnce({ only: [{ cvpId: srv.id }] });
+  const row = (await S.listStates({ cvpId: srv.id })).rows.find((x) => x.key === 'AS1');
+  assert.equal(row?.errKind, 'auth-stopped', '장비 줄에도 적는다(CVP 단위만 적으면 장비가 같음으로 보였다)');
+  P.cvpAuthGuard.clearAuthStop(srv.id);
+  const R = await import('../src/routes/api/cvpCfg.js');
+  const now = Date.now();
+  assert.equal(R.stateKind({ latestId: 1, baseId: 1, lastOkAt: now - 60 * 3600_000, lastTryAt: now - 60 * 3600_000 }, { now, enabled: true }), 'fail', '이틀 넘게 성공이 없으면 같음이 아니다');
+  assert.equal(R.stateKind({ latestId: 1, baseId: 1, lastOkAt: now - 60 * 3600_000 }, { now, enabled: false }), 'base', '꺼 두면 오래되는 것이 정상');
+  W.queueCfgRequest('Edge-Seoul', 'c1', 'k1');
+  assert.deepEqual(W.takeCfgRequests('edge-seoul'), [{ cvpId: 'c1', key: 'k1' }]);
+});
+
+test('반증 C4 — 낱말을 더하면 예전 판 · 비교 · 내려받기 · 변경 흐름도 지금 규칙으로 가린다', async () => {
+  const express = (await import('express')).default;
+  const { api } = await import('../src/routes/api.js');
+  const S = await import('../src/cvp/cfgbak/store.js');
+  const reg = await import('../src/cvp/registry.js');
+  const settings = await import('../src/cvp/cfgbak/settings.js');
+  const srv = reg.saveServer({ name: 'CVP-RM', host: 'https://10.99.0.78', authMode: 'token', token: 't', agent: '' });
+  const t0 = Date.now() - 3600_000;
+  await S.addVersion({ agent: '', cvpId: srv.id, key: 'RM1', hostname: 'rm-1', masked: C.maskConfig('hostname rm\nfoo zzword OLDVAL'), at: t0 });
+  const v2 = await S.addVersion({ agent: '', cvpId: srv.id, key: 'RM1', hostname: 'rm-1', masked: C.maskConfig('hostname rm\nfoo zzword NEWVAL'), at: t0 + 1000 });
+  settings.saveCfgSettings({ extraWords: ['zzword'] });
+  const app = express(); app.use(express.json()); app.use((req, _r, n) => { req.user = { username: 'adm', role: 'admin', scope: null }; n(); }); app.use('/api', api);
+  const s = await new Promise((r) => { const x = app.listen(0, '127.0.0.1', () => r(x)); });
+  const base = `http://127.0.0.1:${s.address().port}/api`;
+  try {
+    for (const p of [`/tools/cvp/cfgbak/version?id=${v2.id}`, `/tools/cvp/cfgbak/version/download?id=${v2.id}`, `/tools/cvp/cfgbak/device?cvpId=${encodeURIComponent(srv.id)}&key=RM1&mode=prev`, '/tools/cvp/cfgbak/feed?days=1']) {
+      const txt = await (await fetch(base + p)).text();
+      assert.ok(!txt.includes('OLDVAL') && !txt.includes('NEWVAL'), `${p} 에 값이 보인다`);
+    }
+  } finally { s.close(); }
+});

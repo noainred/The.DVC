@@ -113,12 +113,18 @@ export async function addVersion(v) {
   const sha = versionShaOf(m.lines, m.fps, m.keyGen);
   const at = Number(v.at) || Date.now();
   if (v.srcId != null) {
-    const dup = conn.prepare('SELECT id FROM cfg_ver WHERE agent=? AND cvp_id=? AND dev_key=? AND src_id=?').get(agent, cvpId, key, Number(v.srcId));
-    if (dup) return { ok: true, dup: true, id: Number(dup.id) };
+    const dup = conn.prepare('SELECT id, sha FROM cfg_ver WHERE agent=? AND cvp_id=? AND dev_key=? AND src_id=?').get(agent, cvpId, key, Number(v.srcId));
+    if (dup && dup.sha === sha) return { ok: true, dup: true, id: Number(dup.id) };
+    // 반증 C5: 같은 번호인데 글이 다르다 = 엣지 DB 를 새로 만들었다(재설치 — 번호가 1부터 다시 나간다). 옛 판의 번호를 떼고 새 판으로 받는다
+    //   (예전에는 '이미 받음' 으로 답해 엣지가 새 판을 버렸고 중앙에는 옛 판이 '지금 확인함' 으로 남았다).
+    if (dup) conn.prepare('UPDATE cfg_ver SET src_id=NULL WHERE id=?').run(dup.id);
   }
   const st = conn.prepare('SELECT latest_id FROM cfg_state WHERE agent=? AND cvp_id=? AND dev_key=?').get(agent, cvpId, key);
   const prevRow = st?.latest_id != null ? conn.prepare('SELECT * FROM cfg_ver WHERE id=?').get(Number(st.latest_id)) : null;
-  if (prevRow && prevRow.sha === sha) {
+  const textSha = textShaOf(m.lines);
+  // 반증 C12: 지문 키 없이 받은 판(엣지가 키를 아직 못 받음)은 글이 같으면 새 판이 아니다 — 비밀 줄 비교만 못 할 뿐 새 정보가 없다
+  const keylessSame = prevRow && !m.keyGen && prevRow.text_sha === textSha;
+  if (prevRow && (prevRow.sha === sha || keylessSame)) {
     tx(conn, () => {
       conn.prepare('UPDATE cfg_ver SET checked_at=MAX(checked_at, ?) WHERE id=?').run(at, prevRow.id);
       upsertStateRow(conn, agent, cvpId, key, { hostname: v.hostname, lastOkAt: at, lastTryAt: at, errKind: null, err: null, failCount: 0 });
@@ -127,7 +133,6 @@ export async function addVersion(v) {
   }
   // 직전 판과 비교(규칙이 바뀌었으면 직전 판을 지금 규칙으로 다시 가린 뒤 — 새로 가려진 줄을 변경으로 세지 않게)
   let d = null; let rekey = false;
-  const textSha = textShaOf(m.lines);
   if (prevRow) {
     let prev = fullOf(prevRow);
     if (prev.maskRev !== m.maskRev) prev = remaskForCompare(prev, m.words);
@@ -264,14 +269,15 @@ export async function setBase(agent, cvpId, key, versionId, { by = '', note = ''
  * 보존 정리 — 기간보다 오래된 판 · 장비당 상한을 넘는 판. 기준 판 · 최신 판은 남긴다. 청크 삭제.
  * @returns {Promise<{deleted:number}|{unavailable:true}>}
  */
-export async function pruneVersions({ retentionDays, maxVersions, now = Date.now() } = {}) {
+export async function pruneVersions({ retentionDays, maxVersions, now = Date.now(), keepUnpushed = false } = {}) {
   const db = await open();
   if (!db) return { unavailable: true };
   const { conn } = db;
   const cutoff = now - Math.max(1, Number(retentionDays) || 400) * 86_400_000;
-  const keep = 'id NOT IN (SELECT latest_id FROM cfg_state WHERE latest_id IS NOT NULL) AND id NOT IN (SELECT base_id FROM cfg_state WHERE base_id IS NOT NULL)';
+  // 반증 E3: 엣지는 아직 중앙에 보내지 않은 로컬 판을 지우지 않는다(보존 · 상한 정리가 보내기 전에 지웠다)
+  const keep = `id NOT IN (SELECT latest_id FROM cfg_state WHERE latest_id IS NOT NULL) AND id NOT IN (SELECT base_id FROM cfg_state WHERE base_id IS NOT NULL)${keepUnpushed ? " AND NOT (agent='' AND pushed=0)" : ''}`;
   let deleted = 0;
-  const old = conn.prepare(`DELETE FROM cfg_ver WHERE rowid IN (SELECT rowid FROM cfg_ver WHERE seen_at<? AND pushed>=0 AND ${keep} LIMIT ?)`);
+  const old = conn.prepare(`DELETE FROM cfg_ver WHERE rowid IN (SELECT rowid FROM cfg_ver WHERE seen_at<? AND ${keep} LIMIT ?)`);
   deleted += (await chunkedDelete(old, [cutoff], { chunk: 2000 })).deleted;
   // 장비당 상한 — 상한을 넘는 장비만 골라 오래된 것부터
   const max = Math.max(1, Number(maxVersions) || 60);
@@ -290,10 +296,14 @@ export async function pruneVersions({ retentionDays, maxVersions, now = Date.now
 /* ── 엣지 → 중앙 전송 ─────────────────────────────────────────────────────── */
 
 /** 아직 중앙이 받지 않은 로컬 판(엣지) — 오래된 것부터 · 바이트 상한. */
-export async function unpushed({ maxBytes = 600 * 1024, maxRows = 200 } = {}) {
+export async function unpushed({ maxBytes = 600 * 1024, maxRows = 200, cvpIds = null } = {}) {
   const db = await open();
   if (!db) return { rows: [], unavailable: true };
-  const rows = db.conn.prepare('SELECT * FROM cfg_ver WHERE agent=\'\' AND pushed=0 ORDER BY id ASC LIMIT ?').all(maxRows);
+  // 반증 C6: 이 엣지 몫(등록부)인 CVP 의 판만 보낸다 — 위임에서 빠진 CVP 의 판을 중앙이 거절하는데도 2분마다 전량 다시 보냈다
+  const ids = Array.isArray(cvpIds) ? cvpIds.map(String) : null;
+  if (ids && !ids.length) return { rows: [], left: 0 };
+  const where = ids ? ` AND cvp_id IN (${ids.map(() => '?').join(',')})` : '';
+  const rows = db.conn.prepare(`SELECT * FROM cfg_ver WHERE agent='' AND pushed=0${where} ORDER BY id ASC LIMIT ?`).all(...(ids || []), maxRows);
   const out = []; let bytes = 0;
   for (const r of rows) {
     const b64 = Buffer.from(r.body).toString('base64');
@@ -301,7 +311,7 @@ export async function unpushed({ maxBytes = 600 * 1024, maxRows = 200 } = {}) {
     bytes += b64.length;
     out.push({ srcId: Number(r.id), cvpId: r.cvp_id, key: r.dev_key, seenAt: Number(r.seen_at), checkedAt: Number(r.checked_at), bodyGz: b64, fps: jparse(r.fps, {}) || {}, keyGen: r.key_gen || '', maskRev: r.mask_rev || '', words: jparse(r.mask_words, []) || [] });
   }
-  const left = db.conn.prepare('SELECT COUNT(*) AS n FROM cfg_ver WHERE agent=\'\' AND pushed=0').get();
+  const left = db.conn.prepare(`SELECT COUNT(*) AS n FROM cfg_ver WHERE agent='' AND pushed=0${where}`).get(...(ids || []));
   return { rows: out, left: Math.max(0, Number(left?.n || 0) - out.length) };
 }
 export async function markPushed(ids) {
@@ -314,9 +324,23 @@ export async function markPushed(ids) {
 export async function localStates() {
   const db = await open();
   if (!db) return { rows: [], unavailable: true };
-  const rows = db.conn.prepare('SELECT s.*, l.checked_at AS l_checked FROM cfg_state s LEFT JOIN cfg_ver l ON l.id=s.latest_id WHERE s.agent=\'\'').all();
+  const rows = db.conn.prepare('SELECT s.*, l.checked_at AS l_checked, l.sha AS l_sha FROM cfg_state s LEFT JOIN cfg_ver l ON l.id=s.latest_id WHERE s.agent=\'\'').all();
   return { rows: rows.map((r) => ({ cvpId: r.cvp_id, key: r.dev_key, hostname: r.hostname || '', lastTryAt: r.last_try_at == null ? null : Number(r.last_try_at), lastOkAt: r.last_ok_at == null ? null : Number(r.last_ok_at),
-    checkedAt: r.l_checked == null ? null : Number(r.l_checked), errKind: r.err_kind || null, err: r.err || null, path: r.path || null, failCount: Number(r.fail_count || 0) })) };
+    checkedAt: r.l_checked == null ? null : Number(r.l_checked), latestSha: r.l_sha || null, errKind: r.err_kind || null, err: r.err || null, path: r.path || null, failCount: Number(r.fail_count || 0) })) };
+}
+/** 엣지: 위임에서 빠진 CVP 의 로컬 판 · 상태를 지운다(반증 C6 — 남겨 두면 보낼 수 없는 판이 쌓인다). 명시한 CVP 만. */
+export async function dropCvpRows(cvpIds) {
+  const ids = (Array.isArray(cvpIds) ? cvpIds : []).map(String).filter(Boolean);
+  if (!ids.length) return { removed: 0 };
+  const db = await open();
+  if (!db) return { unavailable: true };
+  const ph = ids.map(() => '?').join(',');
+  let removed = 0;
+  tx(db.conn, () => {
+    removed += Number(db.conn.prepare(`DELETE FROM cfg_ver WHERE agent='' AND cvp_id IN (${ph})`).run(...ids).changes || 0);
+    db.conn.prepare(`DELETE FROM cfg_state WHERE agent='' AND cvp_id IN (${ph})`).run(...ids);
+  });
+  return { removed };
 }
 /** 엣지: 중앙이 받은 판은 장비마다 최근 keep 개만 남긴다(중앙이 보관소다). */
 export async function pruneEdgePushed(keep = 3) {
@@ -341,8 +365,9 @@ export async function importStates(agent, cvpId, rows) {
   tx(conn, () => {
     for (const s of rows) {
       upsertStateRow(conn, String(agent), String(cvpId), String(s.key ?? ''), { hostname: s.hostname || null, lastTryAt: s.lastTryAt, lastOkAt: s.lastOkAt, errKind: s.errKind, err: s.err, path: s.path, failCount: s.failCount });
-      if (s.checkedAt != null && s.key) {
-        conn.prepare('UPDATE cfg_ver SET checked_at=MAX(checked_at, ?) WHERE id=(SELECT latest_id FROM cfg_state WHERE agent=? AND cvp_id=? AND dev_key=?)').run(Number(s.checkedAt), String(agent), String(cvpId), String(s.key));
+      // 반증 C5: 확인 시각은 **중앙 최신 판이 엣지 최신 판과 같은 글일 때만** 올린다(다른 판을 '지금 확인함' 으로 보이지 않게)
+      if (s.checkedAt != null && s.key && s.latestSha) {
+        conn.prepare('UPDATE cfg_ver SET checked_at=MAX(checked_at, ?) WHERE id=(SELECT latest_id FROM cfg_state WHERE agent=? AND cvp_id=? AND dev_key=?) AND sha=?').run(Number(s.checkedAt), String(agent), String(cvpId), String(s.key), String(s.latestSha));
       }
       n += 1;
     }

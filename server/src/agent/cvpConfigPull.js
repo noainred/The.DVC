@@ -68,6 +68,9 @@ async function _pull() {
       if (removed.length) {
         try { await pruneDevices(LOCAL_AGENT, {}, { cvpIds: serversForThisNode().map((s) => s.id) }); }
         catch (e) { console.warn(`[cvp-config] 빠진 CVP 의 로컬 행 정리 실패: ${e.message}`); }
+        // v3.60(반증 C6): 설정 백업 로컬 판 · 상태도 — 남기면 중앙이 받지 않는 판이 쌓인다(빠진 CVP 만 · 명시 목록)
+        try { await (await import('../cvp/cfgbak/store.js')).dropCvpRows(removed); }
+        catch (e) { console.warn(`[cvp-config] 빠진 CVP 의 설정 백업 행 정리 실패: ${e.message}`); }
       }
       _lastSig = sig; applied = true;
       console.log(`[cvp-config] 중앙 배포 CVP 적용: agent=${config.agent.name} ${r.count}대${removed.length ? ` · 빠짐 ${removed.length}` : ''}`);

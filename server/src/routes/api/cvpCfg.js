@@ -33,7 +33,7 @@ import { numOrNull } from '../../util/numOrNull.js';
 import { createYielder } from '../../util/timeSlice.js';
 import { isMockMode } from '../../mock/demo/flags.js';
 import * as store from '../../cvp/cfgbak/store.js';
-import { diffLines, remaskForCompare, maskConfig, searchLines, SEARCH_MIN, SEARCH_MAX, SECTION_KINDS, DEFAULT_WORDS, cleanExtraWords } from '../../cvp/cfgbak/core.js';
+import { diffLines, remaskForCompare, maskConfig, maskLine, normalizeWords, maskRevOf, searchLines, SEARCH_MIN, SEARCH_MAX, SECTION_KINDS, DEFAULT_WORDS, cleanExtraWords } from '../../cvp/cfgbak/core.js';
 import { loadCfgSettings, saveCfgSettings, removeCfgWords, cfgSettingsLoadError, LIMITS as CFG_LIMITS } from '../../cvp/cfgbak/settings.js';
 import { cfgKeyStatus } from '../../cvp/cfgbak/key.js';
 import { runCfgBackupOnce, queueCfgRequest, hasCfgRequest, cfgWorkerStatus, isCfgBusy, seedDemoCfg } from '../../cvp/cfgbak/worker.js';
@@ -60,15 +60,25 @@ const DAY = 86_400_000;
 const qs = (v, n = 200) => (typeof v === 'string' ? v.slice(0, n) : '');
 const dcList = () => { try { return listDatacenters().map((d) => ({ id: String(d.id), name: String(d.name || d.id) })); } catch { return []; } };
 
-/** 기준 대비 비교 기억 — (기준 판, 최신 판) 은 바뀌지 않는다. */
+/**
+ * 반증 C4: 읽을 때 **지금 가림 규칙으로 다시 가린다** — 낱말을 더한 뒤에도 예전 판 · 변경 흐름 · 내려받기에 그 낱말 뒤의 값이 보였다
+ *   (저장된 판에는 그대로 있으므로 읽을 때 가릴 수 있다). 다시 가린 줄은 지문이 없다(비교할 수 없음).
+ */
+const curWords = () => normalizeWords(loadCfgSettings().extraWords);
+const remaskNow = (v, w = curWords()) => (v && !v.unavailable ? remaskForCompare(v, w) : v);
+const maskText = (t, w) => maskLine(String(t ?? ''), w).text;
+/** 받은 지 오래된 장비(받지 못함으로 본다) — 하루 한 번이므로 이틀 넘게 성공이 없으면. 설정이 켜져 있을 때만(꺼 두면 오래되는 것이 정상). */
+export const STALE_MS = 50 * 3600_000;
+
+/** 기준 대비 비교 기억 — (기준 판, 최신 판, 지금 가림 규칙) 은 바뀌지 않는다. */
 const _cmp = new Map();
 const CMP_MAX = 5000;
-async function compareIds(baseId, latestId) {
-  const k = `${baseId}:${latestId}`;
+async function compareIds(baseId, latestId, w = curWords()) {
+  const k = `${baseId}:${latestId}:${maskRevOf(w)}`;
   if (_cmp.has(k)) return _cmp.get(k);
-  const [a0, b] = await Promise.all([store.getVersion(baseId), store.getVersion(latestId)]);
-  if (!a0 || !b || a0.unavailable || b.unavailable) return null;
-  const a = a0.maskRev !== b.maskRev ? remaskForCompare(a0, b.words) : a0;
+  const [a0, b0] = await Promise.all([store.getVersion(baseId), store.getVersion(latestId)]);
+  if (!a0 || !b0 || a0.unavailable || b0.unavailable) return null;
+  const a = remaskForCompare(a0, w); const b = remaskForCompare(b0, w);
   const d = diffLines(a, b, { hunkLinesMax: 0 });
   const v = { add: d.add, del: d.del, sec: d.sec, unk: d.unk };
   if (_cmp.size >= CMP_MAX) _cmp.clear();
@@ -77,10 +87,11 @@ async function compareIds(baseId, latestId) {
 }
 
 /** 장비 상태 한 줄 → 화면 모양(+ 기준 대비). */
-function stateKind(s) {
+export function stateKind(s, { now = Date.now(), enabled = true } = {}) {
   const failing = !!s.errKind && (s.lastOkAt == null || (s.lastTryAt ?? 0) > s.lastOkAt);
   if (!s.latestId) return failing ? 'fail' : 'none';
   if (failing) return 'fail';
+  if (enabled && s.lastOkAt != null && now - s.lastOkAt > STALE_MS) return 'fail';   // 반증 C8: 실패 기록 없이 멈춘 경우(엣지 무소식 · 워커 정지)도 '같음' 이 아니다
   if (!s.baseId) return 'nobase';
   return 'base';
 }
@@ -94,6 +105,8 @@ async function devicesView({ cvpId = null, now = Date.now() } = {}) {
   const nameOf = new Map(servers.map((s) => [String(s.id), s.name || s.id]));
   const rows = st.rows.filter(own);
   const y = createYielder(15);
+  const cfgOn = loadCfgSettings().enabled || cfgWorkerStatus().demo === true;
+  const w = curWords();
   const devices = []; const cvpRows = [];
   for (const s of rows) {
     const c = corpOf(s.cvpId);
@@ -102,15 +115,17 @@ async function devicesView({ cvpId = null, now = Date.now() } = {}) {
       cvpRows.push({ ...base, path: s.path, pathLabel: (CFG_CANDIDATES.find((x) => x.id === s.path) || {}).label || null, lastTryAt: s.lastTryAt, lastOkAt: s.lastOkAt, errKind: s.errKind, err: s.err, pending: hasCfgRequest(s.cvpId) });
       continue;
     }
-    const kind = stateKind(s);
+    const kind = stateKind(s, { now, enabled: cfgOn });
+    const stale = kind === 'fail' && !(s.errKind && (s.lastOkAt == null || (s.lastTryAt ?? 0) > s.lastOkAt));
     let vs = null;
     if (kind === 'base') {
       if (s.baseId === s.latestId || (s.baseSha && s.baseSha === s.latestSha)) vs = { add: 0, del: 0, sec: 0, unk: 0 };
-      else vs = await compareIds(s.baseId, s.latestId);
+      else vs = await compareIds(s.baseId, s.latestId, w);
     }
     const changedRecent = !!(s.latest && !s.latest.first && !s.latest.rekey && (s.latest.add + s.latest.del + s.latest.sec) > 0 && now - s.latest.seenAt < DAY);
     devices.push({
-      ...base, key: s.key, hostname: s.hostname || s.key, lastTryAt: s.lastTryAt, lastOkAt: s.lastOkAt, errKind: s.errKind, err: s.err, failCount: s.failCount,
+      ...base, key: s.key, hostname: s.hostname || s.key, lastTryAt: s.lastTryAt, lastOkAt: s.lastOkAt, failCount: s.failCount,
+      errKind: stale ? 'stale' : s.errKind, err: stale ? '받은 지 오래됐습니다 — 이틀 넘게 성공한 받기가 없습니다(수집 · 엣지 보고를 확인하세요)' : s.err,
       latestId: s.latestId, changedAt: s.latest ? s.latest.seenAt : null, checkedAt: s.latest ? s.latest.checkedAt : null, first: !!s.latest?.first,
       demo: !!s.latest?.demo, centralMasked: s.latest?.centralMasked || 0,
       baseId: s.baseId, baseAt: s.baseAt, baseBy: s.baseBy, baseNote: s.baseNote, baseSeenAt: s.baseSeenAt,
@@ -172,8 +187,8 @@ api.get('/tools/cvp/cfgbak/device', ...view, async (req, res) => {
   }
   let diff = null;
   if (A && B && !A.unavailable && !B.unavailable) {
-    const a = A.maskRev !== B.maskRev ? remaskForCompare(A, B.words) : A;
-    diff = diffLines(a, B, { hunkLinesMax: 600 });
+    const w = curWords();
+    diff = diffLines(remaskNow(A, w), remaskNow(B, w), { hunkLinesMax: 600 });
   }
   const strip = (v) => (v && !v.unavailable ? { id: v.id, seenAt: v.seenAt, checkedAt: v.checkedAt, lines: v.lines.length, keyGen: v.keyGen, maskRev: v.maskRev, first: v.first, rekey: v.rekey, centralMasked: v.centralMasked } : null);
   res.json({
@@ -198,7 +213,8 @@ api.get('/tools/cvp/cfgbak/version', ...view, async (req, res) => {
   const r = id != null ? await ownedVersion(id) : null;
   if (r?.unavailable) return res.status(503).json(DB_DOWN);
   if (!r) return res.status(404).json({ ok: false, reason: '없는 판입니다.' });
-  res.json({ id: r.v.id, hostname: r.s.hostname || r.v.key, cvpId: r.v.cvpId, key: r.v.key, seenAt: r.v.seenAt, checkedAt: r.v.checkedAt, lines: r.v.lines, secretLines: Object.keys(r.v.fps || {}).length, centralMasked: r.v.centralMasked });
+  const v = remaskNow(r.v);
+  res.json({ id: r.v.id, hostname: r.s.hostname || r.v.key, cvpId: r.v.cvpId, key: r.v.key, seenAt: r.v.seenAt, checkedAt: r.v.checkedAt, lines: v.lines, secretLines: Object.keys(v.fps || {}).length, centralMasked: r.v.centralMasked });
 });
 
 api.get('/tools/cvp/cfgbak/version/download', ...view, async (req, res) => {
@@ -211,7 +227,7 @@ api.get('/tools/cvp/cfgbak/version/download', ...view, async (req, res) => {
   res.setHeader('Content-Type', 'text/plain; charset=utf-8');
   res.setHeader('Content-Disposition', `attachment; filename="cvp-config-${name}-${fileStamp(r.v.seenAt)}-masked.txt"`);
   res.setHeader('Cache-Control', 'no-store');
-  res.send(`! 포탈 CVP 설정 백업 — 비밀 값은 '(가림)' 으로 지웠습니다(이 글로 장비를 복구할 수 없습니다)\n! 장비 ${r.s.hostname || r.v.key} · 판 ${r.v.id} · 처음 본 시각 ${localStamp(r.v.seenAt)}\n${r.v.lines.join('\n')}\n`);
+  res.send(`! 포탈 CVP 설정 백업 — 비밀 값은 '(가림)' 으로 지웠습니다(이 글로 장비를 복구할 수 없습니다)\n! 장비 ${r.s.hostname || r.v.key} · 판 ${r.v.id} · 처음 본 시각 ${localStamp(r.v.seenAt)}\n${remaskNow(r.v).lines.join('\n')}\n`);
 });
 
 api.post('/tools/cvp/cfgbak/base', ...write, async (req, res) => {
@@ -272,6 +288,8 @@ api.get('/tools/cvp/cfgbak/feed', ...view, async (req, res) => {
     bars.push({ day: dk.slice(5), n: set.size });
   }
   const inPeriod = rows.filter((r) => now - r.seenAt < days * DAY && (kind === 'all' || (r.kinds || []).includes(kind)));
+  const w = curWords();
+  for (const r of inPeriod) r.delta = (r.delta || []).map((l) => ({ ...l, t: maskText(l.t, w), ...(l.h ? { h: maskText(l.h, w) } : {}) }));   // 구획 머리도(한 줄 구획은 머리가 그 줄이다)
   const groups = new Map();
   for (const r of inPeriod) {
     const gk = `${dayOf(r.seenAt)}\u0000${r.sig || `#${r.id}`}`;
@@ -294,6 +312,7 @@ api.get('/tools/cvp/cfgbak/feed', ...view, async (req, res) => {
 });
 
 async function searchCompute({ q, hx }) {
+  const w = curWords();
   const servers = listServers();
   const own = rowOwnerOf(servers);
   const v = await devicesView({});
@@ -306,7 +325,7 @@ async function searchCompute({ q, hx }) {
     const d = byKey.get(`${st.cvpId}\u0000${st.key}`);
     if (d?.state === 'fail') return true;   // 받지 못한 장비는 '알 수 없음'
     seen.add(`${st.cvpId}\u0000${st.key}`);
-    const found = searchLines(ver.lines, q, 20);
+    const found = searchLines(ver.lines, q, 20).map((l) => maskText(l, w));
     const row = { cvpId: st.cvpId, key: st.key, hostname: d?.hostname || st.hostname || st.key, corpName: d?.corpName || '', cvpName: d?.cvpName || st.cvpId, at: ver.seenAt, checkedAt: ver.checkedAt };
     if (found.length) has.push({ ...row, lines: found });
     else no.push(row);
