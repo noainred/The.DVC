@@ -5,15 +5,17 @@
 // 원칙: VM 이름은 싣지 않는다(내려받아 밖으로 보내는 파일이다 — 종류 · 버전 · 개수만). 못 읽은 값은 0 이 아니라 따로 센다(사유별).
 //   O(N) 한 번 순회 · 목록마다 상한 + 잘라낸 개수(조용히 자르지 않는다).
 import { toolsAtLeast } from './guestDetail.js';
+import { toolsRead } from './vmToolsDist.js';   // 19회차: Tools 를 읽었는가 — 판정 하나(REST 폴백은 Tools 를 읽지 않는다)
 
 // 2: 점검 1회차 — samples 의 distroAddlVersion · cpeString · buildNumber 가 값별 개수 목록으로 · architecture 가 묶음 키 · vCenter 행 collectSource.
 // 3: 점검 2회차 — 값별 개수 목록마다 <칸>Omitted · appliances[].fullVersions(값별 개수) · total.cfgRead · unparsedVms · 엣지 수집 행 status 없음.
 // 4: 점검 4회차 — 사유 emptyValues · total.extraDropped · status.osErrorAt.
 // 5: 점검 5회차 구조 재설계 — 사유는 vm.gos.parse 로 · unparsed[].parse · total.partialVms · detailedAge · collectSource 'rest' · collectMethod.
 // 6: 점검 10회차 — 사유 legacyEdge · total.legacyVms(옛 엣지 원문은 판정 보류).
+// 9: 점검 19회차 — toolsUnread(행 · total — 못 읽은 Tools 는 0 이 아니다 · 전부 못 읽은 행은 Tools 칸 null) · status.osLeft(상한 전 남은 수) · 쉼 수는 조회 시각 기준.
 // 8: 점검 15회차 — appliances[].osMissing(Tools 보고 OS 가 없는 VM 수 — 부분 합을 전체 분포처럼 보이지 않게) · collect.unreadableRetryMs(응답 — 라우트).
 // 7: 점검 14회차 — 사유 unreadable(vCenter 가 missingSet 으로 읽기 거부) · total.vappUnreadable(제품 정보 읽기 거부 — 어플라이언스 아님과 다르다).
-export const PROBE_SCHEMA = 8;
+export const PROBE_SCHEMA = 9;
 const SAMPLE_MAX = 300;
 const RAW_MAX = 50;
 const VAPP_MAX = 100;
@@ -31,6 +33,23 @@ export function reportedOsName(d) {
   if (d?.prettyName) return d.prettyName;
   const name = d?.distroName || d?.familyName;
   return name ? [name, d?.distroVersion].filter(Boolean).join(' ') : '(이름 없는 보고)';
+}
+
+/** 상태의 쉼 기록 → 지금(now) 쉬는 VM 수 · 가장 이른 다음 시도. 끝나는 시각별 기록이 없으면(옛 상태) 예전 값을 다음 시도 시각으로만 거른다. */
+function restingNow(s, now) {
+  if (Array.isArray(s.osBackoffEnds)) {
+    let vms = 0;
+    let nextAt = null;
+    for (const e of s.osBackoffEnds.slice(0, 256)) {
+      const [at, c] = Array.isArray(e) ? e : [];
+      if (!(Number.isFinite(at) && at > now && Number.isSafeInteger(c) && c > 0)) continue;
+      vms += c;
+      if (nextAt == null || at < nextAt) nextAt = at;
+    }
+    return { osBackoffVms: vms, osBackoffNextAt: nextAt };
+  }
+  const nextAt = Number.isFinite(s.osBackoffNextAt) && s.osBackoffNextAt > now ? s.osBackoffNextAt : null;
+  return { osBackoffVms: nextAt != null && Number.isFinite(s.osBackoffVms) && s.osBackoffVms > 0 ? s.osBackoffVms : 0, osBackoffNextAt: nextAt };
 }
 
 export function noDetailReason(vm) {
@@ -79,7 +98,7 @@ export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now
     if (!r) {
       r = {
         id, name: null, version: null, build: null, collectSource: null, collectMethod: null,
-        vms: 0, templates: 0, poweredOn: 0, toolsRunning: 0, toolsKnown: 0, tools112: 0,
+        vms: 0, templates: 0, poweredOn: 0, toolsRunning: 0, toolsKnown: 0, tools112: 0, toolsUnread: 0,
         read: 0, asked: 0, detailed: 0, detailedOff: 0, vapp: 0, managed: 0, cfgRead: 0,
         noDetail: Object.fromEntries(NO_DETAIL_REASONS.map((k) => [k, 0])),
         status: null,
@@ -106,7 +125,7 @@ export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now
   const managed = new Map();
   // cfgRead(점검 2회차): 시스템 VM(managedBy)은 vm.cfg 를 읽은 VM 에서만 셀 수 있다 — 못 읽은 VM 을 0 으로 섞지 않게 분모를 함께 싣는다.
   // unparsedVms: 형식을 못 읽은 원문(raw)이 있는 VM 수(가짓수 상한과 무관한 전체 — 화면이 목록 합으로 세지 않게).
-  const total = { vms: 0, templates: 0, poweredOn: 0, toolsRunning: 0, toolsKnown: 0, tools112: 0, read: 0, asked: 0, detailed: 0, detailedOff: 0, vapp: 0, managed: 0, cfgRead: 0, unparsedVms: 0, partialVms: 0, legacyVms: 0, vappUnreadable: 0, extraDropped: 0 };
+  const total = { vms: 0, templates: 0, poweredOn: 0, toolsRunning: 0, toolsKnown: 0, tools112: 0, toolsUnread: 0, read: 0, asked: 0, detailed: 0, detailedOff: 0, vapp: 0, managed: 0, cfgRead: 0, unparsedVms: 0, partialVms: 0, legacyVms: 0, vappUnreadable: 0, extraDropped: 0 };
   // 점검 5회차: 보고를 **읽은 시각** 기준 나이(루트 규칙 '오래됨은 따로 센다' — 판정 문턱을 지어내지 않고 구간만 센다). 보고 있음(detailed)만.
   const detailedAge = { d1: 0, d7: 0, older: 0, unknown: 0 };
   const noDetail = Object.fromEntries(NO_DETAIL_REASONS.map((k) => [k, 0]));
@@ -118,6 +137,7 @@ export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now
     const on = vm.powerState === 'POWERED_ON';
     if (vm.template) add('templates'); else add('vms');
     if (on) add('poweredOn');
+    if (!toolsRead(vm)) add('toolsUnread');   // 19회차: 못 읽은 Tools 는 0 이 아니다 — 따로 센다
     if (vm.toolsStatus === 'RUNNING') add('toolsRunning');
     const t = toolsAtLeast(vm.toolsVersion, 11, 2);
     if (t != null) add('toolsKnown');
@@ -204,6 +224,11 @@ export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now
     }
   }
 
+  // 19회차: Tools 를 하나도 읽지 못한 행(REST 폴백 등) · 함대는 Tools 칸을 null(못 읽음 — 화면 '—')로. 일부만 못 읽었으면 수는 두고 toolsUnread 로 밝힌다.
+  for (const o of [...rowBy.values(), total]) {
+    if (o.toolsUnread > 0 && o.toolsUnread >= o.vms + o.templates) { o.toolsRunning = null; o.toolsKnown = null; o.tools112 = null; }
+  }
+
   for (const r of rowBy.values()) {
     // 점검 2회차: 엣지 수집(site) vCenter 에는 이 포탈의 상태를 붙이지 않는다 — 직접 수집하다 엣지로 바꾸면 낡은 오류 · 시각이 '지금 상태' 처럼 보였다.
     // 이 포탈의 vmcfg 상태는 이 포탈이 SOAP 로 수집하는 vCenter('direct')에만 붙인다 — 엣지 · REST 폴백 행에 붙이면 낡은 성공 기록이 '지금 상태' 처럼 보였다(2 · 5회차).
@@ -216,8 +241,10 @@ export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now
       osSkippedAt: Number.isFinite(s.osSkippedAt) ? s.osSkippedAt : null, osSkipReason: typeof s.osSkipReason === 'string' ? s.osSkipReason : null,
       osBackoffUntil: Number.isFinite(s.osBackoffUntil) && s.osBackoffUntil > now ? s.osBackoffUntil : null,
       // 11회차: 요청 시한으로 쉬는 VM 수 · 가장 이른 다음 시도(조용히 쉬지 않는다).
-      osBackoffVms: Number.isFinite(s.osBackoffVms) && s.osBackoffVms > 0 ? s.osBackoffVms : 0,
-      osBackoffNextAt: Number.isFinite(s.osBackoffNextAt) && s.osBackoffNextAt > now ? s.osBackoffNextAt : null,
+      // 19회차: 끝나는 시각별 대수(osBackoffEnds)가 있으면 **조회 시각 기준**으로 다시 센다 — 상태가 갱신되지 않는 동안 끝난 쉼이 '쉼' 으로 남았다.
+      ...restingNow(s, now),
+      // 19회차: 상한으로 자르기 전 읽을 대상 중 남은 수(못 읽으면 null).
+      osLeft: Number.isFinite(s.osLeft) && s.osLeft >= 0 ? s.osLeft : null,
     } : null;
   }
 

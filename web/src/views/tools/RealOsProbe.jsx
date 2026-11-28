@@ -7,7 +7,7 @@ import { STable } from '../../components/STable.jsx';
 import { saveText } from '../../util/saveBlob.js';
 import { Card } from './shared.jsx';
 import { ErrorBox } from '../../components/ui.jsx';
-import { reasonText, applianceOsText, n, pct, at, statusText, periodText, topText, managedText, archText, versionSortKey, probeFileName } from './realOsProbeText.js';
+import { reasonText, applianceOsText, collectPhrase, OS_OFF_BANNER, toolsCell, n, pct, at, statusText, topText, managedText, archText, versionSortKey, probeFileName } from './realOsProbeText.js';
 
 const SAMPLE_VIEW = 50;   // 표본 표가 처음에 그리는 행 수 — 넘으면 제목이 밝히고 '모두 보기' 로 펼친다
 
@@ -23,7 +23,8 @@ export function RealOsProbe({ scope }) {
     const qs = scope ? `?${new URLSearchParams({ vcenterId: scope })}` : '';
     return fetchJson(`/admin/os-scan/probe${qs}`)
       .then((r) => { if (g !== gen.current) return; setData(r); setErr(null); })
-      .catch((e) => { if (g !== gen.current) return; setErr(e || new Error('알 수 없는 오류')); })   // 13회차: 오류 객체째 — 403 을 권한 안내로
+      // 19회차: 권한이 없어졌으면(403) 직전 결과를 남기지 않는다 — 권한 안내 아래에 지금 값처럼 보이는 결과 · 내려받기가 남았다.
+      .catch((e) => { if (g !== gen.current) return; if (e?.status === 403) setData(null); setErr(e || new Error('알 수 없는 오류')); })   // 13회차: 오류 객체째 — 403 을 권한 안내로
       .finally(() => { if (g === gen.current) setBusy(false); });
   };
   // 점검 1회차: 범위가 바뀌면 이전 범위의 오류 배너도 지운다(새 범위를 읽는 동안 남아 '읽는 중' 을 가렸다).
@@ -33,7 +34,6 @@ export function RealOsProbe({ scope }) {
   const t = data?.total || {};   // 7회차 반박분(방어): total 이 빠진 응답이어도 렌더가 던지지 않게 — 칸은 '—' 로
   const all = Number.isFinite(t.vms) && Number.isFinite(t.templates) ? t.vms + t.templates : null;
   const reasons = data ? Object.entries(data.noDetail || {}).filter(([, c]) => c > 0) : [];
-  const period = periodText(data?.collect?.refreshMs);
   const save = () => { if (data) saveText(JSON.stringify(data, null, 2), probeFileName(), { type: 'application/json;charset=utf-8' }); };
 
   return (
@@ -44,10 +44,10 @@ export function RealOsProbe({ scope }) {
         <button className="login-btn" style={{ flex: 'none', padding: '7px 14px' }} disabled={!data} onClick={save}>JSON 내려받기</button>
       </div>
       <p className="muted" style={{ fontSize: 12, margin: '0 0 10px', lineHeight: 1.6, whiteSpace: 'normal' }}>
-        게스트 계정 없이 VMware Tools 가 스스로 보고한 실제 설치 OS(vCenter 8.0.2 이상 · Tools 11.2 이상)를 {period ? `${period} 주기로` : '주기적으로'} 모읍니다(엣지가 수집하는 법인은 그 엣지의 설정을 따릅니다).
+        게스트 계정 없이 VMware Tools 가 스스로 보고한 실제 설치 OS(vCenter 8.0.2 이상 · Tools 11.2 이상)를 {collectPhrase(data?.collect)}
         이 카드는 그 값이 vCenter 별로 얼마나 채워지는지와 실제로 어떤 글자로 오는지를 보여 줍니다. 내려받은 파일에는 VM 이름이 없습니다 — vCenter 이름 · 판, 수집 상태와 오류 문구, OS 종류 · 버전 · 개수, 형식을 못 읽거나 일부만 읽은 보고 원문, 문서에 없는 키의 이름 · 개수와 예시 값, 확장 관리 키, 어플라이언스 제품 · 제조사 · 판이 들어 있습니다(게스트가 보고한 글자는 그대로 실립니다).
       </p>
-      {data?.collect?.osEnabled === false && <div className="banner warn" style={{ marginBottom: 8 }}>이 포탈의 실제 OS 수집이 꺼져 있습니다(VM_OS_SCAN=false). 이 포탈이 직접 수집하는 vCenter은 새 값이 들어오지 않습니다.</div>}
+      {data?.collect?.osEnabled === false && <div className="banner warn" style={{ marginBottom: 8 }}>{OS_OFF_BANNER}</div>}
       {data?.demo && <div className="banner" style={{ marginBottom: 8 }}>데모 데이터입니다 — 종류 · 버전 · 개수는 실제 현장 값이 아닙니다.</div>}
       {/* 13회차(web.md 규칙): 권한 거부(403)는 오류 배너가 아니라 ErrorBox 의 권한 안내로 */}
       {err && err.status === 403 && <ErrorBox error={err} />}
@@ -57,7 +57,7 @@ export function RealOsProbe({ scope }) {
           <div className="kpis" style={{ marginBottom: 10 }}>
             <Card label="VM · 템플릿" value={n(all)} meta={`켜짐 ${n(t.poweredOn)}`} />
             <Card label="Tools 보고 있음" value={n(t.detailed)} meta={`${pct(t.detailed, all)} · 꺼진 VM ${n(t.detailedOff)}`} />
-            <Card label="Tools 11.2 이상" value={n(t.tools112)} meta={`판을 아는 VM ${n(t.toolsKnown)}`} />
+            <Card label="Tools 11.2 이상" value={n(t.tools112)} meta={`판을 아는 VM ${n(t.toolsKnown)}${t.toolsUnread > 0 ? ` · Tools 못 읽음 ${n(t.toolsUnread)}대` : ''}`} />
             <Card label="어플라이언스 제품 정보" value={n(t.vapp)} meta={`시스템 VM ${managedText(t.managed, t.cfgRead, all)}${t.vappUnreadable > 0 ? ` · 제품 정보 읽기 거부 ${n(t.vappUnreadable)}대` : ''}`} />
           </div>
           {reasons.length > 0 && (
@@ -84,8 +84,8 @@ export function RealOsProbe({ scope }) {
                       <td className="muted">{r.version || '—'}</td>
                       <td className="right tabular" data-sort={total}>{n(total)}</td>
                       <td className="right tabular" data-sort={r.poweredOn}>{n(r.poweredOn)}</td>
-                      <td className="right tabular" data-sort={r.toolsRunning}>{n(r.toolsRunning)}</td>
-                      <td className="right tabular" data-sort={r.tools112}>{n(r.tools112)}</td>
+                      <td className="right tabular" data-sort={r.toolsRunning ?? '—'}>{toolsCell(r.toolsRunning, r.toolsUnread)}</td>
+                      <td className="right tabular" data-sort={r.tools112 ?? '—'}>{toolsCell(r.tools112, r.toolsUnread)}</td>
                       <td className="right tabular" data-sort={r.detailed}><b>{n(r.detailed)}</b></td>
                       <td className="right tabular" data-sort={total ? r.detailed / total : ''}>{pct(r.detailed, total)}</td>
                       <td className="right tabular" data-sort={r.vapp}>{n(r.vapp)}</td>

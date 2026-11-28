@@ -17,7 +17,7 @@ import { sanitizeInventoryList } from '../src/routes/central.js';
 import { scopedOsProbe } from '../src/routes/admin/opsSettings.js';
 import { VimSoapClient } from '../src/vcenter/soapClient.js';
 import { parseObjectContent } from '../src/vcenter/soapParse.js';
-import { REASON_TEXT, reasonText, applianceOsText, pct, n as numText, statusText, periodText, topText, managedText, archText, notAskedText, versionSortKey } from '../../web/src/views/tools/realOsProbeText.js';
+import { REASON_TEXT, reasonText, applianceOsText, collectPhrase, OS_OFF_BANNER, toolsCell, pct, n as numText, statusText, periodText, topText, managedText, archText, notAskedText, versionSortKey } from '../../web/src/views/tools/realOsProbeText.js';
 
 const ROCKY = "architecture='X86' bitness='64' distroName='Rocky Linux' distroVersion='9.4' familyName='Linux' kernelVersion='5.14.0-427.13.1.el9_4.x86_64' prettyName='Rocky Linux 9.4 (Blue Onyx)'";
 
@@ -408,7 +408,7 @@ test('R1 샘플 — 아키텍처는 다른 줄 · addl · cpe · build 는 첫 �
     vm('vm-1', 'vc1', { gos: mk('X86', 'jammy', 'cpe:1') }), vm('vm-2', 'vc1', { gos: mk('Arm', 'jammy-arm', 'cpe:2') }),
     vm('vm-3', 'vc1', { gos: mk('Arm', 'jammy-arm', 'cpe:3') }), vm('vm-4', 'vc1', { gos: mk('X86', 'jammy', 'cpe:1') }),
   ], [{ id: 'vc1' }], [], { now: 1 });
-  assert.equal(p.schema, 8);
+  assert.equal(p.schema, 9);
   const x86 = p.samples.find((s) => s.architecture === 'X86');
   const arm = p.samples.find((s) => s.architecture === 'Arm');
   assert.equal(x86.count, 2); assert.equal(arm.count, 2);
@@ -1200,4 +1200,81 @@ test('R17 보고 이름 — 판 숫자만으로 이름을 만들지 않는다(�
   assert.equal(reportedOsName({ distroVersion: '9.4' }), '(이름 없는 보고)');
   assert.equal(reportedOsName({ distroName: 'Rocky Linux', familyName: 'Linux', distroVersion: '9.4' }), 'Rocky Linux 9.4');
   assert.equal(reportedOsName({ prettyName: 'P', distroName: 'D' }), 'P');
+});
+
+/* ------------------------------ 점검 19회차 ------------------------------ */
+
+test('R19 남은 수는 상한(perCycle)으로 자르기 전 대상 기준 — 상한을 다 읽어도 남으면 일부만 읽음', async () => {
+  _resetVmCfgCache(); _resetVmCfgRetry();
+  const refs = Array.from({ length: 30 }, (_, i) => `vm-${i}`);
+  const c = fakeClient();
+  await refreshVmCfg(c, 'vcL', refs, { now: NOW, settings: { ...SET, vmCfgScan: false, vmOsPerCycle: 10 } });
+  const st = statusOf('vcL');
+  assert.equal(st.osFetched, 10);
+  assert.equal(st.osCut, 0, '이번 몫은 다 읽었다');
+  assert.equal(st.osLeft, 20, '상한 밖 20대가 남았다');
+  const p = buildOsProbe(refs.map((id) => ({ id, vcenterId: 'vcL', gos: cacheGet('vcL', id)?.os || null })), [{ id: 'vcL', collectSource: 'direct' }], [{ vcenterId: 'vcL', ...st }], { now: NOW });
+  assert.equal(p.vcenters[0].status.osLeft, p.noDetail.notRead, '상태 글의 남은 수 = 아직 읽지 않음 사유 수');
+  assert.match(statusText(p.vcenters[0].status, { collectSource: 'direct' }, {}).text, /일부만 읽음\(20대 남음/);
+  // 다 읽으면 0.
+  await refreshVmCfg(c, 'vcL', refs, { now: NOW + 1, settings: { ...SET, vmCfgScan: false, vmOsPerCycle: 100 } });
+  assert.equal(statusOf('vcL').osLeft, 0);
+});
+
+test('R19 쉬는 VM 수는 조회 시각 기준 — 상태가 갱신되지 않아도 끝난 쉼은 세지 않는다', () => {
+  const ends = [[NOW + 600_000, 250], [NOW + 1_200_000, 50]];
+  const mk = (now) => buildOsProbe([], [{ id: 'v', collectSource: 'direct' }], [{ vcenterId: 'v', osAt: NOW, osBackoffVms: 300, osBackoffNextAt: NOW + 600_000, osBackoffEnds: ends }], { now }).vcenters[0].status;
+  assert.deepEqual([mk(NOW).osBackoffVms, mk(NOW).osBackoffNextAt], [300, NOW + 600_000]);
+  assert.deepEqual([mk(NOW + 700_000).osBackoffVms, mk(NOW + 700_000).osBackoffNextAt], [50, NOW + 1_200_000]);
+  assert.deepEqual([mk(NOW + 3 * 3_600_000).osBackoffVms, mk(NOW + 3 * 3_600_000).osBackoffNextAt], [0, null]);
+  // 옛 상태(끝 시각 기록 없음): 다음 시도가 지났으면 0.
+  const old = buildOsProbe([], [{ id: 'v', collectSource: 'direct' }], [{ vcenterId: 'v', osAt: NOW, osBackoffVms: 9, osBackoffNextAt: NOW + 1 }], { now: NOW + 2 }).vcenters[0].status;
+  assert.equal(old.osBackoffVms, 0);
+});
+
+test('R19 경로 오류 쉼 동안에도 끝난 시한 쉼은 화면에서 빠진다(실제 수집기 경로)', async () => {
+  _resetVmCfgCache(); _resetVmCfgRetry();
+  const refs = Array.from({ length: 5 }, (_, i) => `vm-${i}`);
+  let mode = 'timeout';
+  const c = { sc: { apiVersion: '8.0.3.0' }, async retrieveManyObjectProps(type, slice, paths, chunk, opts) {
+    if (opts?.soapVersion) { const e = new Error(mode === 'timeout' ? 'request timed out' : 'SOAP 500: InvalidProperty'); if (mode === 'timeout') e.name = 'TimeoutError'; else e.fault = 'InvalidProperty'; throw e; }
+    return slice.map((ref) => ({ type, ref, props: {} }));
+  } };
+  const S = { ...SET, vmCfgScan: false };
+  await refreshVmCfg(c, 'vcP', refs, { now: NOW, settings: S });
+  const ends = statusOf('vcP').osBackoffEnds;
+  assert.equal(ends.reduce((s, e) => s + e[1], 0), 5);
+  const later = Math.max(...ends.map((e) => e[0])) + 1;
+  const st = buildOsProbe([], [{ id: 'vcP', collectSource: 'direct' }], [{ vcenterId: 'vcP', ...statusOf('vcP') }], { now: later }).vcenters[0].status;
+  assert.equal(st.osBackoffVms, 0);
+  assert.doesNotMatch(statusText(st, { collectSource: 'direct' }, {}).text, /시한 초과로 쉼/);
+});
+
+test('R19 수집 꺼짐 문구 — 주기를 말하지 않고 · 이미 읽은 값이 지워짐을 밝힌다', () => {
+  assert.doesNotMatch(collectPhrase({ osEnabled: false, refreshMs: 21_600_000 }), /6시간/);
+  assert.match(collectPhrase({ osEnabled: true, refreshMs: 21_600_000 }), /^6시간 주기로 모읍니다/);
+  assert.match(collectPhrase({}), /^주기적으로/);
+  assert.match(OS_OFF_BANNER, /이미 읽은 값도 .*지워/);
+  const src = fs.readFileSync(new URL('../../web/src/views/tools/RealOsProbe.jsx', import.meta.url), 'utf8');
+  assert.match(src, /collectPhrase\(data\?\.collect\)/);
+  assert.match(src, /\{OS_OFF_BANNER\}/);
+  assert.match(src, /e\?\.status === 403\) setData\(null\)/, '19회차: 403 이면 직전 결과를 비운다');
+});
+
+test('R19 Tools 를 못 읽은 VM(REST 폴백)은 0 이 아니다 — 전부 못 읽은 행은 —, 일부면 못 읽음 수', () => {
+  const rest = { powerState: 'POWERED_ON' };
+  const soap = { powerState: 'POWERED_ON', toolsStatus: 'RUNNING', toolsVersion: 12352 };
+  const p = buildOsProbe([
+    { id: 'r1', vcenterId: 'vcR', ...rest }, { id: 'r2', vcenterId: 'vcR', ...rest },
+    { id: 's1', vcenterId: 'vcS', ...soap }, { id: 's2', vcenterId: 'vcS', ...rest },
+  ], [{ id: 'vcR', collectSource: 'rest' }, { id: 'vcS', collectSource: 'direct' }], [], { now: 1 });
+  const R = p.vcenters.find((r) => r.id === 'vcR');
+  const S = p.vcenters.find((r) => r.id === 'vcS');
+  assert.deepEqual([R.toolsRunning, R.toolsKnown, R.tools112, R.toolsUnread], [null, null, null, 2]);
+  assert.deepEqual([S.toolsRunning, S.tools112, S.toolsUnread], [1, 1, 1]);
+  assert.equal(p.total.toolsUnread, 3);
+  assert.equal(p.total.toolsRunning, 1, '함대는 일부만 못 읽음 — 수는 두고 못 읽음 수를 따로');
+  assert.equal(toolsCell(R.toolsRunning, R.toolsUnread), '—');
+  assert.equal(toolsCell(S.toolsRunning, S.toolsUnread), '1 (못 읽음 1)');
+  assert.equal(toolsCell(0, 0), '0');
 });

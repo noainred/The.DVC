@@ -37,6 +37,25 @@ export function applianceOsText(r) {
   return top === '—' ? miss : `${top} · ${miss}`;
 }
 
+/**
+ * 카드 설명의 수집 주기 구절 — 꺼졌으면 주기를 말하지 않는다(19회차: 꺼진 포탈에 '6시간 주기로 모읍니다' 가 함께 나왔다).
+ * @returns 문장 조각(…를 ‘이 조각’ 모읍니다 앞)
+ */
+export function collectPhrase(collect) {
+  if (collect?.osEnabled === false) return '이 포탈은 지금 모으지 않습니다(엣지가 수집하는 법인은 그 엣지의 설정을 따릅니다).';
+  const p = periodText(collect?.refreshMs);
+  return `${p ? `${p} 주기로` : '주기적으로'} 모읍니다(엣지가 수집하는 법인은 그 엣지의 설정을 따릅니다).`;
+}
+
+/** 수집 꺼짐 배너 — 끄면 이미 읽은 값도 다음 수집 주기에 지운다(vmcfg/collect.js dropKind — 19회차: 남는다는 투로 읽혔다). */
+export const OS_OFF_BANNER = '이 포탈의 실제 OS 수집이 꺼져 있습니다(VM_OS_SCAN=false). 이 포탈이 직접 수집하는 vCenter 는 새 값이 들어오지 않고, 이미 읽은 값도 다음 수집 주기에 지워져 ‘아직 읽지 않음’ 으로 셉니다.';
+
+/** Tools 칸 — 못 읽었으면 '—', 일부만 못 읽었으면 '(못 읽음 N)' 을 덧붙인다(19회차: REST 폴백 행이 0 으로 보였다). */
+export function toolsCell(v, unread) {
+  if (v == null) return '—';
+  return typeof unread === 'number' && unread > 0 ? `${n(v)} (못 읽음 ${n(unread)})` : n(v);
+}
+
 /** 수 → '1,234' · 못 읽음(null · NaN)은 '—'. */
 export function n(v) {
   return typeof v === 'number' && Number.isFinite(v) ? v.toLocaleString('ko-KR') : '—';
@@ -92,8 +111,10 @@ export function statusText(st, row = null, ctx = null) {
   if (st?.osSkipReason === 'budget' && !(st.osAt != null && st.osSkippedAt != null && st.osAt > st.osSkippedAt)) {
     return { text: `이번 주기 건너뜀(수집 시간 예산 소진${st.osAt != null ? ` · 마지막 수집 ${at(st.osAt)}` : ''})${restingText(st)}`, tone: 'amber' };   // 14회차: 쉬는 VM 도
   }
-  if (st && st.osAt != null && typeof st.osCut === 'number' && st.osCut > 0) {
-    return { text: `${at(st.osAt)} · 일부만 읽음(${n(st.osCut)}대 남음 · 다음 주기에 이어서)${restingText(st)}`, tone: 'amber' };
+  // 19회차: 남은 수는 상한(perCycle)으로 자르기 전 대상 기준(osLeft) — 없으면(옛 응답) 이번 주기 몫 안의 수(osCut).
+  const left = typeof st?.osLeft === 'number' ? st.osLeft : st?.osCut;
+  if (st && st.osAt != null && typeof left === 'number' && left > 0) {
+    return { text: `${at(st.osAt)} · 일부만 읽음(${n(left)}대 남음 · 다음 주기에 이어서)${restingText(st)}`, tone: 'amber' };
   }
   // 4회차: 묻지 않은 이유가 '판 미달' 인지 '판 미상' 인지 가른다(서버 detailedApiOk 는 판을 못 읽어도 묻지 않는다).
   // 11회차: 요청 시한으로 쉬는 VM 이 있으면 정상 톤으로 덮지 않는다.

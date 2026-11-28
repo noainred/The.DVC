@@ -20,16 +20,26 @@ export function vmCfgRetrySummary(vcId) { return { cfg: _retry.cfg.summary(vcId)
 export function dropVcRetry(vcId) { _retry.cfg.drop(vcId); _retry.dev.drop(vcId); _retry.os.drop(vcId); }
 /** 지금 쉬는 os VM 수 · 가장 이른 다음 시도(쉼이 끝난 기록은 세지 않는다 — 12 · 13회차). 수집 전 · 실패 직후 같은 함수. */
 export { OS_UNREADABLE_RETRY_MS };   // 14회차 상한(판정은 guestDetail.js osUnreadableRetryMs 하나)
+const OS_BACKOFF_ENDS_MAX = 64;
 function osRestingOf(vcId, vmRefs, now) {
   let resting = 0;
   let nextAt = null;
+  const byEnd = new Map();
   for (const r of vmRefs) {
     if (!_retry.os.resting(vcId, r, now)) continue;
     resting += 1;
     const ra = _retry.os.get(vcId, r)?.retryAt;
     if (Number.isFinite(ra) && ra > now && (nextAt == null || ra < nextAt)) nextAt = ra;
+    if (Number.isFinite(ra)) byEnd.set(ra, (byEnd.get(ra) || 0) + 1);
   }
-  return { resting, nextAt };
+  // 19회차: 쉼이 끝나는 시각별 대수 — 상태가 갱신되지 않는 동안(경로 오류 쉼 등)에도 점검이 조회 시각 기준으로 '지금 쉬는 수' 를 다시 셀 수 있게.
+  //   같은 조각은 같은 시각이라 가짓수는 작다. 상한을 넘으면 넘친 대수는 마지막(가장 늦은) 칸에 합친다(대수는 맞고 끝나는 시각만 늦게 — 덜 말하지 않는다).
+  const ends = [...byEnd.entries()].sort((a, b) => a[0] - b[0]);
+  if (ends.length > OS_BACKOFF_ENDS_MAX) {
+    const over = ends.splice(OS_BACKOFF_ENDS_MAX - 1);
+    ends.push([over[over.length - 1][0], over.reduce((s, x) => s + x[1], 0)]);
+  }
+  return { resting, nextAt, ends };
 }
 export function _resetVmCfgRetry() { _retry.cfg.reset(); _retry.dev.reset(); _retry.os.reset(); }
 
@@ -79,7 +89,7 @@ export async function refreshVmCfg(c, vcId, vmRefs, { now = Date.now(), budgetMs
   if (!osOn) {
     dropKind(vcId, 'os'); _retry.os.drop(vcId);
     const so = statusOf(vcId);
-    if (so && (so.osAt != null || so.osBackoffUntil || so.osError)) setStatus(vcId, { osAt: null, osCut: 0, osSkipReason: null, osError: null, osErrorAt: null, osBackoffUntil: 0, osBackoffVms: 0, osBackoffNextAt: null });
+    if (so && (so.osAt != null || so.osBackoffUntil || so.osError)) setStatus(vcId, { osAt: null, osCut: 0, osSkipReason: null, osError: null, osErrorAt: null, osBackoffUntil: 0, osBackoffVms: 0, osBackoffNextAt: null, osBackoffEnds: [], osLeft: null });
   }
   if (!cfgOn && !osOn) return { skipped: 'off' };
   const live = new Set(vmRefs);
@@ -151,16 +161,20 @@ export async function refreshVmCfg(c, vcId, vmRefs, { now = Date.now(), budgetMs
       else if (e && (e.parse === 'unreadable' || e.vappUnreadable === true)) unread.push(r);
       else rest.push(r);
     }
-    const { resting, nextAt } = osRestingOf(vcId, vmRefs, now);
-    const head = [...stale.slice(0, max), ...pickDue(vcId, rest, 'os', { now, periodMs, max: Math.max(0, max - stale.length) })];
-    const dueAll = [...head, ...pickDue(vcId, unread, 'os', { now, periodMs: osUnreadableRetryMs(periodMs), max: Math.max(0, max - head.length) })];
+    const { resting, nextAt, ends } = osRestingOf(vcId, vmRefs, now);
+    // 19회차: 상한(perCycle)으로 자르기 전의 읽을 대상 전부(pending)를 센다 — '일부만 읽음(N대 남음)' 이 이번 주기 몫 안에서 못 읽은 수만 말해 실제보다 작았다.
+    const restDue = pickDue(vcId, rest, 'os', { now, periodMs, max: rest.length });
+    const unreadDue = pickDue(vcId, unread, 'os', { now, periodMs: osUnreadableRetryMs(periodMs), max: unread.length });
+    const pending = stale.length + restDue.length + unreadDue.length;
+    const head = [...stale.slice(0, max), ...restDue.slice(0, Math.max(0, max - stale.length))];
+    const dueAll = [...head, ...unreadDue.slice(0, Math.max(0, max - head.length))];
     const apiVersion = typeof c?.sc?.apiVersion === 'string' ? c.sc.apiVersion.slice(0, 32) : null;
     // 4회차: '예산 소진으로 건너뜀' 은 읽을 VM 이 있는데 예산이 없을 때만. 9회차: 읽을 VM 이 0 이면 지난 주기의 '남은 대수(osCut)' 도 지운다.
     const skip = dueAll.length > 0 && Date.now() >= budgetEnd;
     setStatus(vcId, {
-      osAsked: asked, osApiVersion: apiVersion, osBackoffVms: resting, osBackoffNextAt: nextAt,
-      ...(skip ? { osSkippedAt: now, osSkipReason: 'budget' } : { osSkipReason: null }),
-      ...(dueAll.length === 0 ? { osCut: 0 } : {}),
+      osAsked: asked, osApiVersion: apiVersion, osBackoffVms: resting, osBackoffNextAt: nextAt, osBackoffEnds: ends,
+      ...(skip ? { osSkippedAt: now, osSkipReason: 'budget', osLeft: pending } : { osSkipReason: null }),
+      ...(dueAll.length === 0 ? { osCut: 0, osLeft: 0 } : {}),
     });
     const due = skip ? [] : dueAll;
     if (due.length) {
@@ -172,13 +186,13 @@ export async function refreshVmCfg(c, vcId, vmRefs, { now = Date.now(), budgetMs
           parse: (props, at, missing) => parseVmGosProps(props, at, { asked, missing }),
         });
         out.os = { due: due.length, asked, ...r };
-        setStatus(vcId, { osAt: now, osError: null, osErrorAt: null, osFetched: r.fetched, osCut: r.cut });
+        setStatus(vcId, { osAt: now, osError: null, osErrorAt: null, osFetched: r.fetched, osCut: r.cut, osLeft: Math.max(0, pending - r.fetched) });
       } catch (err) {
         const msg = String(err?.message || err).slice(0, 300);
         if (isRequestTimeout(err, c?.signal) && track.slice) _retry.os.note(vcId, track.slice, { now, periodMs });
         // 13회차: 쉬게 한 뒤 쉬는 수를 바로 다시 센다(cfg · dev 와 같게 — 예전에는 한 주기 늦게 '쉬는 VM 0대' 였다).
         const rs = osRestingOf(vcId, vmRefs, now);
-        setStatus(vcId, { osError: msg, osErrorAt: now, osBackoffUntil: isPathFault(err) ? now + periodMs : 0, osBackoffVms: rs.resting, osBackoffNextAt: rs.nextAt });
+        setStatus(vcId, { osError: msg, osErrorAt: now, osBackoffUntil: isPathFault(err) ? now + periodMs : 0, osBackoffVms: rs.resting, osBackoffNextAt: rs.nextAt, osBackoffEnds: rs.ends, osLeft: null });
         console.warn(`[vmcfg] ${vcId} 실제 OS(Tools 보고) 갱신 실패: ${msg}`);
         out.os = { error: msg };
       }

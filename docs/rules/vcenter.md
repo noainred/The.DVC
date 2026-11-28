@@ -642,6 +642,10 @@
   어플라이언스 행은 Tools 보고 OS 가 없는 VM 수(`osMissing`)를 함께 싣는다(부분 합을 전체 분포처럼 보이지 않게 · 판 8).
   16회차(15회차 수정의 결함 — 재현): `osMissing` 은 **보고(detailed)가 없는 VM 만** — prettyName 칸만 빠진 보고는 `reportedOsName`('이름 + distroVersion' — 이름은 distroName, 없으면 familyName · 이름이 없으면 '(이름 없는 보고)')으로 센다(total.detailed 와 같은 기준).
   17회차: 판 숫자만으로 이름을 만들지 않는다(distroVersion 단독 → familyName 을 버리고 '9.4' 가 종류처럼 실렸다 — 재현).
+  19회차(다른 각도 — 5건 재현): ① '일부만 읽음(N대 남음)' 은 상한(perCycle)으로 자르기 전 대상 기준 `osLeft`(몫을 다 읽어도 남으면 일부만 읽음 · 아직 읽지 않음 사유 수와 맞는다)
+  ② 쉬는 VM 수는 끝나는 시각별 대수 `osBackoffEnds` 로 **조회 시각 기준** 다시 센다(경로 오류 쉼처럼 상태가 갱신되지 않는 동안 끝난 쉼이 남았다) ③ 수집을 끄면 설명이 주기를 말하지 않고
+  배너가 '이미 읽은 값도 지워짐' 을 밝힌다(`collectPhrase` · `OS_OFF_BANNER`) ④ 403 이면 직전 결과를 비운다 ⑤ Tools 를 못 읽은 VM(REST 폴백 — `vmToolsDist.js toolsRead` 하나)은 `toolsUnread` 로 따로 ·
+  전부 못 읽은 행은 Tools 칸 null('—'), 일부면 '(못 읽음 N)'(판 9).
   모르는 키도 중복을 센다(받은 키의 둘째 값 → dups · partial · 원문, 버린 키는 한 번만 셈). 상태 글의 쉬는 VM 수는 오류 · 예산 건너뜀 · 일부만 읽음 · 정상 분기 전부에.
   **어플라이언스 = OVF 제품 정보(vapp)가 있는 VM 만** — 확장이 관리하는 VM(managedBy: 복제본 · vCLS)은 '확장 관리' 로 따로 센다. 묶음 키는 `JSON.stringify([…])`(값 안 구분자로 합쳐지지 않게).
 - 남긴 것(다음 단계): 판정 코어(종류 · 버전 · Windows 빌드 → 릴리스) · Summary OS 합계 전환 · VM 성격(일반 / 어플라이언스 / 시스템 VM)과 수동 지정 · EOL · SQLite 저장 · 게스트 조회 스캐너를 '보고 없는 VM 만' 으로.
