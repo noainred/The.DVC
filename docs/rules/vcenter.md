@@ -635,6 +635,10 @@
   9회차: 수집기 출력은 늘 asked(불리언) — 없으면 `sanitizeVmGos` 가 null(모양 없는 객체를 '묻지 않음' 으로 지어내지 않는다) · at · extraDropped 의 숫자 글자는 수로 · 읽을 VM 이 0 이면 `osCut` 0 ·
   수집을 끄면 상태의 os 칸도 지움 · 상태 글은 **수집 경로를 먼저**(site · rest 행은 이 포탈 상태를 읽지 않음) · 빈 값 표기는 정렬 맨 뒤 · **옛 중앙 저장본(central-inventory.json)의 vm.gos 도 기동 · 재읽기 때 재정규화**(`parseInventoryFile`).
   **형식을 못 읽은 보고(raw · extra)는 사유 'unparsed' 로 따로** — 'Tools 정상인데 보고 없음'(other)과 섞으면 파서 결함이 Tools 미보고로 읽힌다(반증 지적).
+  14회차: vCenter 가 응답의 `missingSet` 으로 알린 읽기 거부(권한 등)는 '보고 없음' 이 아니다 — 공용 `parseObjectContent` 는 **있을 때만** `missing` 칸을 덧붙이고(모양 유지 · 상한 16),
+  os 만 읽어 `parse: 'unreadable'`(사유 unreadable · 원문 없음) · `vappUnreadable`(제품 정보 거부 — 어플라이언스 아님과 다르다)로 따로 센다. 거부 VM 은 `OS_UNREADABLE_RETRY_MS`(30분) 뒤
+  **정상 VM 뒤에서** 다시 묻는다(거부가 계속돼도 정상 VM 을 굶기지 않게). 실제 vCenter 가 이 속성에 missingSet 을 돌려주는지는 **실측 전**(합성 응답으로 재현).
+  모르는 키도 중복을 센다(받은 키의 둘째 값 → dups · partial · 원문, 버린 키는 한 번만 셈). 상태 글의 쉬는 VM 수는 오류 · 예산 건너뜀 · 일부만 읽음 · 정상 분기 전부에.
   **어플라이언스 = OVF 제품 정보(vapp)가 있는 VM 만** — 확장이 관리하는 VM(managedBy: 복제본 · vCLS)은 '확장 관리' 로 따로 센다. 묶음 키는 `JSON.stringify([…])`(값 안 구분자로 합쳐지지 않게).
 - 남긴 것(다음 단계): 판정 코어(종류 · 버전 · Windows 빌드 → 릴리스) · Summary OS 합계 전환 · VM 성격(일반 / 어플라이언스 / 시스템 VM)과 수동 지정 · EOL · SQLite 저장 · 게스트 조회 스캐너를 '보고 없는 VM 만' 으로.
   Windows 의 실제 보고 글자 · 값 안 이스케이프 규칙은 **실측 전**이다(데모 생성기의 Windows 값은 가정).

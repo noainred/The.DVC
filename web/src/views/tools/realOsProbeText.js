@@ -7,6 +7,7 @@ export const REASON_TEXT = Object.freeze({
   notRead: '아직 읽지 않음(수집 전 · 꺼짐 · 엣지 미업그레이드 등)',
   notAsked: '묻지 않음(vCenter API 8.0.2 미만 또는 판 미상)',
   legacyEdge: '옛 엣지 보고 — 판정 보류(엣지 업그레이드 뒤 다시 읽음)',
+  unreadable: 'vCenter 가 읽기를 거부(권한 등 — 30분 뒤 다시 물음)',
   emptyValues: '보고는 왔으나 값이 모두 빔',
   unparsed: '보고는 왔으나 형식을 못 읽음',
   template: '템플릿',
@@ -70,10 +71,10 @@ export function statusText(st, row = null, ctx = null) {
   }
   // 3회차: 예산 때문에 일부만 읽었거나 이번 주기를 건너뛴 것을 정상 톤으로 덮지 않는다.
   if (st?.osSkipReason === 'budget' && !(st.osAt != null && st.osSkippedAt != null && st.osAt > st.osSkippedAt)) {
-    return { text: `이번 주기 건너뜀(수집 시간 예산 소진${st.osAt != null ? ` · 마지막 수집 ${at(st.osAt)}` : ''})`, tone: 'amber' };
+    return { text: `이번 주기 건너뜀(수집 시간 예산 소진${st.osAt != null ? ` · 마지막 수집 ${at(st.osAt)}` : ''})${restingText(st)}`, tone: 'amber' };   // 14회차: 쉬는 VM 도
   }
   if (st && st.osAt != null && typeof st.osCut === 'number' && st.osCut > 0) {
-    return { text: `${at(st.osAt)} · 일부만 읽음(${n(st.osCut)}대 남음 · 다음 주기에 이어서)`, tone: 'amber' };
+    return { text: `${at(st.osAt)} · 일부만 읽음(${n(st.osCut)}대 남음 · 다음 주기에 이어서)${restingText(st)}`, tone: 'amber' };
   }
   // 4회차: 묻지 않은 이유가 '판 미달' 인지 '판 미상' 인지 가른다(서버 detailedApiOk 는 판을 못 읽어도 묻지 않는다).
   // 11회차: 요청 시한으로 쉬는 VM 이 있으면 정상 톤으로 덮지 않는다.

@@ -19,6 +19,8 @@ export function vmCfgRetrySummary(vcId) { return { cfg: _retry.cfg.summary(vcId)
 /** vCenter 삭제·접속처 변경 때 함께 버린다(hostcfg/cache.js CACHE_DROPPERS 가 부른다 — v2.727 감사 F-04 에 연결, 그 전에는 호출부 0). */
 export function dropVcRetry(vcId) { _retry.cfg.drop(vcId); _retry.dev.drop(vcId); _retry.os.drop(vcId); }
 /** 지금 쉬는 os VM 수 · 가장 이른 다음 시도(쉼이 끝난 기록은 세지 않는다 — 12 · 13회차). 수집 전 · 실패 직후 같은 함수. */
+/** 읽기 거부(missingSet) VM 을 다시 묻는 간격 — 권한을 고친 뒤 6시간을 기다리지 않게(14회차). */
+export const OS_UNREADABLE_RETRY_MS = 30 * 60_000;
 function osRestingOf(vcId, vmRefs, now) {
   let resting = 0;
   let nextAt = null;
@@ -54,7 +56,7 @@ async function fetchKind(c, vcId, refs, { kind, paths, chunk, parse, now, budget
     const seen = new Set();
     for (const o of objs) {
       seen.add(o.ref);
-      put(vcId, o.ref, kind, parse(o.props, now));
+      put(vcId, o.ref, kind, parse(o.props, now, o.missing));   // 14회차: missingSet(있을 때만) — os 만 읽는다
       _retry[kind]?.clear(vcId, o.ref);
       fetched += 1;
     }
@@ -142,13 +144,17 @@ export async function refreshVmCfg(c, vcId, vmRefs, { now = Date.now(), budgetMs
     // 3회차: vCenter 판이 바뀌어 '묻는가(asked)' 가 달라진 VM 은 갱신 주기를 기다리지 않고 먼저 다시 읽는다. 판 · asked 는 대상이 0 이어도 상태에 바로.
     const stale = [];
     const rest = [];
+    const unread = [];   // 14회차: vCenter 가 읽기를 거부한 VM — 갱신 주기(6시간)를 기다리지 않고 짧게 다시 묻는다(정상 VM 뒤 — 거부가 계속돼도 정상 VM 을 굶기지 않게)
     for (const r of vmRefs) {
       if (_retry.os.resting(vcId, r, now)) continue;
       const e = cacheGet(vcId, r)?.os;
-      (e && e.asked !== asked ? stale : rest).push(r);
+      if (e && e.asked !== asked) stale.push(r);
+      else if (e && (e.parse === 'unreadable' || e.vappUnreadable === true)) unread.push(r);
+      else rest.push(r);
     }
     const { resting, nextAt } = osRestingOf(vcId, vmRefs, now);
-    const dueAll = [...stale.slice(0, max), ...pickDue(vcId, rest, 'os', { now, periodMs, max: Math.max(0, max - stale.length) })];
+    const head = [...stale.slice(0, max), ...pickDue(vcId, rest, 'os', { now, periodMs, max: Math.max(0, max - stale.length) })];
+    const dueAll = [...head, ...pickDue(vcId, unread, 'os', { now, periodMs: Math.min(periodMs, OS_UNREADABLE_RETRY_MS), max: Math.max(0, max - head.length) })];
     const apiVersion = typeof c?.sc?.apiVersion === 'string' ? c.sc.apiVersion.slice(0, 32) : null;
     // 4회차: '예산 소진으로 건너뜀' 은 읽을 VM 이 있는데 예산이 없을 때만. 9회차: 읽을 VM 이 0 이면 지난 주기의 '남은 대수(osCut)' 도 지운다.
     const skip = dueAll.length > 0 && Date.now() >= budgetEnd;
@@ -164,7 +170,7 @@ export async function refreshVmCfg(c, vcId, vmRefs, { now = Date.now(), budgetMs
         const r = await fetchKind(c, vcId, due, {
           kind: 'os', paths: gosPaths(asked), chunk: CHUNK, now, budgetEnd, track,
           retrieveOpts: asked ? { soapVersion: GOS_SOAP_VERSION } : undefined,
-          parse: (props, at) => parseVmGosProps(props, at, { asked }),
+          parse: (props, at, missing) => parseVmGosProps(props, at, { asked, missing }),
         });
         out.os = { due: due.length, asked, ...r };
         setStatus(vcId, { osAt: now, osError: null, osErrorAt: null, osFetched: r.fetched, osCut: r.cut });

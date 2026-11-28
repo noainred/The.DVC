@@ -11,11 +11,12 @@ import {
   sanitizeVmGos, DETAIL_KEYS, GOS_SOAP_VERSION, normalizeGos, PARSE_OUTCOMES, cleanText,
 } from '../src/inventory/guestDetail.js';
 import { buildOsProbe, noDetailReason, NO_DETAIL_REASONS } from '../src/inventory/osProbe.js';
-import { refreshVmCfg, _resetVmCfgRetry, isPathFault, vmCfgRetryOf } from '../src/vmcfg/collect.js';
+import { refreshVmCfg, _resetVmCfgRetry, isPathFault, vmCfgRetryOf, OS_UNREADABLE_RETRY_MS } from '../src/vmcfg/collect.js';
 import { _resetVmCfgCache, get as cacheGet, statusOf, vmCfgStatus, setStatus } from '../src/vmcfg/cache.js';
 import { sanitizeInventoryList } from '../src/routes/central.js';
 import { scopedOsProbe } from '../src/routes/admin/opsSettings.js';
 import { VimSoapClient } from '../src/vcenter/soapClient.js';
+import { parseObjectContent } from '../src/vcenter/soapParse.js';
 import { REASON_TEXT, pct, n as numText, statusText, periodText, topText, managedText, archText, notAskedText, versionSortKey } from '../../web/src/views/tools/realOsProbeText.js';
 
 const ROCKY = "architecture='X86' bitness='64' distroName='Rocky Linux' distroVersion='9.4' familyName='Linux' kernelVersion='5.14.0-427.13.1.el9_4.x86_64' prettyName='Rocky Linux 9.4 (Blue Onyx)'";
@@ -269,7 +270,7 @@ test('⑧ 점검 집계 — 법인별 개수 · 종류 · 사유 · 어플라이
   const p = buildOsProbe(vms, [{ id: 'vc1', name: 'OC1', version: '8.0.3' }, { id: 'vc2', name: 'OC2' }], [{ vcenterId: 'vc1', osAt: 5, osAsked: true, osApiVersion: '8.0.3.0' }], { now: 10 });
   assert.equal(p.total.vms, 11); assert.equal(p.total.templates, 1);
   assert.equal(p.total.detailed, 3); assert.equal(p.total.detailedOff, 1);
-  assert.deepEqual(p.noDetail, { notRead: 1, notAsked: 1, legacyEdge: 0, emptyValues: 0, unparsed: 1, template: 1, toolsOld: 1, toolsNotRunning: 1, poweredOff: 1, toolsUnknown: 1, other: 1 },
+  assert.deepEqual(p.noDetail, { notRead: 1, notAsked: 1, legacyEdge: 0, unreadable: 0, emptyValues: 0, unparsed: 1, template: 1, toolsOld: 1, toolsNotRunning: 1, poweredOff: 1, toolsUnknown: 1, other: 1 },
     '형식을 못 읽은 보고(raw · extra)는 Tools 미보고(other)와 섞지 않는다');
   const oc1 = p.vcenters.find((r) => r.id === 'vc1');
   assert.equal(oc1.name, 'OC1'); assert.equal(oc1.detailed, 2); assert.equal(oc1.status.apiVersion, '8.0.3.0');
@@ -407,7 +408,7 @@ test('R1 샘플 — 아키텍처는 다른 줄 · addl · cpe · build 는 첫 �
     vm('vm-1', 'vc1', { gos: mk('X86', 'jammy', 'cpe:1') }), vm('vm-2', 'vc1', { gos: mk('Arm', 'jammy-arm', 'cpe:2') }),
     vm('vm-3', 'vc1', { gos: mk('Arm', 'jammy-arm', 'cpe:3') }), vm('vm-4', 'vc1', { gos: mk('X86', 'jammy', 'cpe:1') }),
   ], [{ id: 'vc1' }], [], { now: 1 });
-  assert.equal(p.schema, 6);
+  assert.equal(p.schema, 7);
   const x86 = p.samples.find((s) => s.architecture === 'X86');
   const arm = p.samples.find((s) => s.architecture === 'Arm');
   assert.equal(x86.count, 2); assert.equal(arm.count, 2);
@@ -687,9 +688,10 @@ test('R5 정규화 하나 — 어떤 조합이 와도 묶음 규칙이 선다(�
       const msg = JSON.stringify(input);
       if (!g.asked) { assert.equal(g.parse, null, msg); assert.equal(g.detailed, null, msg); assert.equal(g.raw, null, msg); assert.equal(g.extra, null, msg); assert.equal(Object.hasOwn(g, 'extraDropped'), false, msg); }
       if (g.detailed) assert.ok(g.parse === 'ok' || g.parse === 'partial', msg);
-      else assert.ok(g.parse === null || g.parse === 'empty' || g.parse === 'malformed' || g.parse === 'legacy', msg);
+      else assert.ok(g.parse === null || g.parse === 'empty' || g.parse === 'malformed' || g.parse === 'legacy' || g.parse === 'unreadable', msg);
+      if (g.parse === 'unreadable') assert.equal(g.raw, null, msg);   // 14회차: 읽기 거부에는 원문이 없다
       if (g.raw) assert.ok(g.parse === 'partial' || g.parse === 'malformed' || g.parse === 'legacy', msg);
-      if (g.parse === 'ok' || g.parse === 'empty') assert.equal(g.raw, null, msg);
+      if (g.parse === 'ok' || g.parse === 'empty' || g.parse === 'unreadable') assert.equal(g.raw, null, msg);
       if (g.parse === 'partial' || g.parse === 'malformed' || g.parse === 'legacy') assert.ok(g.raw, `원문 없는 ${g.parse}: ${msg}`);
       assert.ok(g.parse === null || PARSE_OUTCOMES.includes(g.parse), msg);
     }
@@ -1054,4 +1056,81 @@ test('R13 화면 — 403 은 권한 안내(ErrorBox) · 규칙 문서 순서', (
   assert.match(jsx, /setErr\(e \|\| new Error/);
   const doc = fs.readFileSync(new URL('../../docs/rules/vcenter.md', import.meta.url), 'utf8');
   assert.equal(/cfg 다음 · dev 앞 · 6시간/.test(doc), false);
+});
+
+/* ------------------------------ 점검 14회차 ------------------------------ */
+
+test('R14 모르는 키 중복 — 받은 키의 둘째 값은 중복(partial · 원문)으로 · 버린 키는 한 번만 센다 · 빈 첫 값은 뒤 값으로', () => {
+  const a = parseGuestDetailedData("prettyName='R' foo='a' foo='b'");
+  assert.deepEqual(a.extra, { foo: 'a' });
+  assert.equal(a.dups, 1);
+  const long = 'k'.repeat(40);
+  const b = parseGuestDetailedData(`prettyName='R' ${long}='1' ${long}='2' ${long}='3'`);
+  assert.equal(b.extraDropped, 1, '같은 키를 버린 수는 한 번');
+  assert.equal(b.dups, 2);
+  const c = parseGuestDetailedData("prettyName='R' foo='' foo='b'");
+  assert.deepEqual(c.extra, { foo: 'b' });
+  const g = parseVmGosProps({ 'guest.guestDetailedData': "prettyName='R' foo='a' foo='b'" }, 5, { asked: true });
+  assert.equal(g.parse, 'partial', '둘째 값이 흔적 없이 사라지지 않는다');
+  assert.ok(g.raw);
+});
+
+test('R14 missingSet — 공용 파서는 있을 때만 missing 칸 · os 는 읽기 거부(unreadable)로 따로 센다', () => {
+  const xml = '<returnval><obj type="VirtualMachine">vm-1</obj><propSet><name>config.vAppConfig.product</name><val xsi:type="ArrayOfVAppProductInfo"/></propSet>'
+    + '<missingSet><path>guest.guestDetailedData</path><fault><fault xsi:type="NoPermission"><privilegeId>System.Read</privilegeId></fault><localizedMessage></localizedMessage></fault></missingSet></returnval>'
+    + '<returnval><obj type="VirtualMachine">vm-2</obj><propSet><name>name</name><val>x</val></propSet></returnval>';
+  const objs = parseObjectContent(xml);
+  assert.deepEqual(objs[0].missing, [{ path: 'guest.guestDetailedData', fault: 'NoPermission' }]);
+  assert.equal(Object.hasOwn(objs[1], 'missing'), false, '없으면 모양 그대로');
+  const g = parseVmGosProps(objs[0].props, 7, { asked: true, missing: objs[0].missing });
+  assert.equal(g.parse, 'unreadable');
+  assert.equal(g.raw, null);
+  assert.equal(noDetailReason({ gos: g, powerState: 'POWERED_ON', toolsStatus: 'RUNNING', toolsVersion: 12352 }), 'unreadable', '보고 없음(other)과 섞지 않는다');
+  assert.ok(NO_DETAIL_REASONS.includes('unreadable') && REASON_TEXT.unreadable);
+  // 묻지 않은 판에서는 거부가 아니다 · 값이 왔으면 거부가 아니다.
+  assert.equal(parseVmGosProps({}, 7, { asked: false, missing: objs[0].missing }).parse, null);
+  assert.equal(parseVmGosProps({ 'guest.guestDetailedData': ROCKY }, 7, { asked: true, missing: objs[0].missing }).parse, 'ok');
+  // 제품 정보 거부는 어플라이언스 아님과 다르다.
+  const v = parseVmGosProps({}, 7, { asked: false, missing: [{ path: 'config.vAppConfig.product', fault: 'NoPermission' }] });
+  assert.equal(v.vappUnreadable, true);
+  assert.equal(Object.hasOwn(parseVmGosProps({}, 7, { asked: false }), 'vappUnreadable'), false);
+  const p = buildOsProbe([{ id: 'vm-1', vcenterId: 'vc1', gos: v }], [{ id: 'vc1' }], [], { now: 8 });
+  assert.equal(p.total.vappUnreadable, 1);
+  // 엣지 정제: 고정점 · 불리언 true 만.
+  assert.deepEqual(sanitizeVmGos(g, 10), g);
+  assert.deepEqual(sanitizeVmGos(v, 10), v);
+  assert.equal(Object.hasOwn(sanitizeVmGos({ ...v, vappUnreadable: 'true' }, 10), 'vappUnreadable'), false);
+  assert.equal(sanitizeVmGos({ asked: true, parse: 'unreadable', raw: 'zz' }, 10).parse, 'malformed', '원문이 있으면 거부가 아니다');
+});
+
+test('R14 읽기 거부 VM 은 30분 뒤 다시 묻고 · 정상 VM 을 굶기지 않는다', async () => {
+  _resetVmCfgCache(); _resetVmCfgRetry();
+  let deny = true;
+  const c = { sc: { apiVersion: '8.0.3.0' }, calls: [], async retrieveManyObjectProps(type, slice, paths, chunk, opts) {
+    if (opts?.soapVersion) c.calls.push([...slice]);
+    return slice.map((ref) => (opts?.soapVersion && deny && ref.startsWith('d')
+      ? { type, ref, props: {}, missing: [{ path: 'guest.guestDetailedData', fault: 'NoPermission' }] }
+      : { type, ref, props: opts?.soapVersion ? { 'guest.guestDetailedData': ROCKY } : {} }));
+  } };
+  const S = { ...SET, vmCfgScan: false, vmOsPerCycle: 2 };
+  await refreshVmCfg(c, 'vcU', ['d1', 'd2'], { now: NOW, settings: S });
+  assert.equal(cacheGet('vcU', 'd1').os.parse, 'unreadable');
+  c.calls.length = 0;
+  await refreshVmCfg(c, 'vcU', ['d1', 'd2'], { now: NOW + 10 * 60_000, settings: S });
+  assert.equal(c.calls.length, 0, '30분 전에는 다시 묻지 않는다');
+  // 새 정상 VM 둘(처음 읽음)이 함께 오면 정상 VM 이 먼저(상한 2).
+  await refreshVmCfg(c, 'vcU', ['d1', 'd2', 'n1', 'n2'], { now: NOW + OS_UNREADABLE_RETRY_MS, settings: S });
+  assert.deepEqual(c.calls.flat(), ['n1', 'n2'], '거부 VM 이 정상 VM 을 굶기지 않는다');
+  c.calls.length = 0; deny = false;
+  await refreshVmCfg(c, 'vcU', ['d1', 'd2', 'n1', 'n2'], { now: NOW + OS_UNREADABLE_RETRY_MS + 1, settings: S });
+  assert.deepEqual(c.calls.flat(), ['d1', 'd2'], '6시간을 기다리지 않고 다시 묻는다');
+  assert.equal(cacheGet('vcU', 'd1').os.parse, 'ok', '권한을 고치면 바로 읽힌다');
+});
+
+test('R14 상태 글 — 예산 건너뜀 · 일부만 읽음에도 쉬는 VM 수', () => {
+  const rest = { osBackoffVms: 3, osBackoffNextAt: NOW + 60_000 };
+  const skip = statusText({ osSkipReason: 'budget', osSkippedAt: NOW, ...rest }, { collectSource: 'direct' }, {});
+  assert.match(skip.text, /건너뜀.*3대 시한 초과로 쉼/);
+  const cut = statusText({ osAt: NOW, osCut: 5, ...rest }, { collectSource: 'direct' }, {});
+  assert.match(cut.text, /일부만 읽음.*3대 시한 초과로 쉼/);
 });

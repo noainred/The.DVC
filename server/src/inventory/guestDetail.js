@@ -79,8 +79,9 @@ export function parseGuestDetailedData(raw) {
   let knownKeys = 0;      // 아는 키를 형식대로 읽은 수(값이 비어도)
   let extraDropped = 0;   // 모르는 키 상한 · 이름 형식으로 버린 수
   let skipped = 0;        // 형식 밖 조각 수
-  let dups = 0;           // 같은 아는 키가 다시 나온 수(점검 6 · 7회차 — 값이 있는 첫 값으로 정하고 흔적은 partial · raw 로 남긴다)
+  let dups = 0;           // 같은 키(아는 키 · 모르는 키 — 14회차)가 다시 나온 수(점검 6 · 7회차 — 값이 있는 첫 값으로 정하고 흔적은 partial · raw 로 남긴다)
   const seenKnown = new Set();
+  const seenExtra = new Map();   // 모르는 키 → 'kept' | 'dropped' | 'empty'(14회차)
   let truncated = raw.length > RAW_IN_MAX;
   const n = s.length;
   let i = 0;
@@ -119,15 +120,19 @@ export function parseGuestDetailedData(raw) {
       seenKnown.add(key);
       knownKeys += 1;
       if (val != null) { fields[key] = val; ok = true; }
-    } else if (val != null && !Object.hasOwn(extra, key)) {
-      if (EXTRA_KEY_RE.test(key) && nExtra < EXTRA_MAX) { extra[key] = cap(val, 128); nExtra += 1; } else extraDropped += 1;
+    } else {
+      // 14회차: 모르는 키도 중복을 센다 — 예전에는 받은 키의 둘째 값이 흔적 없이 사라졌고(partial 이 아니라 ok), 버린 키는 나올 때마다 버린 수를 부풀렸다.
+      const st = seenExtra.get(key);
+      if (st !== undefined) { dups += 1; if (st !== 'empty' || val == null) continue; }
+      if (val == null) { seenExtra.set(key, 'empty'); continue; }
+      if (EXTRA_KEY_RE.test(key) && nExtra < EXTRA_MAX) { extra[key] = cap(val, 128); nExtra += 1; seenExtra.set(key, 'kept'); } else { extraDropped += 1; seenExtra.set(key, 'dropped'); }
     }
   }
   return { fields, extra, ok, knownKeys, extraDropped, skipped, dups, truncated };
 }
 
 /** 보고를 읽은 결과의 종류(모듈 머리말 parse 참고). */
-export const PARSE_OUTCOMES = Object.freeze(['ok', 'partial', 'empty', 'malformed', 'legacy']);   // legacy: 옛 엣지 원문 — 판정 보류(수집기는 만들지 않는다)
+export const PARSE_OUTCOMES = Object.freeze(['ok', 'partial', 'empty', 'malformed', 'legacy', 'unreadable']);   // unreadable: vCenter 가 missingSet 으로 읽기를 거부(14회차)   // legacy: 옛 엣지 원문 — 판정 보류(수집기는 만들지 않는다)
 const PARSE_SET = new Set(PARSE_OUTCOMES);
 /** parseGuestDetailedData 결과 → parse 값. null 이면 보고 없음. */
 export function outcomeOf(p) {
@@ -171,12 +176,16 @@ export function detailedApiOk(apiVersion) {
 export function gosPaths(asked) { return asked ? [DETAIL_PATH, VAPP_PATH] : [VAPP_PATH]; }
 
 /** RetrieveProperties 결과(props) → vm.gos(normalizeGos 를 지난다). */
-export function parseVmGosProps(props = {}, at = Date.now(), { asked = false } = {}) {
+export function parseVmGosProps(props = {}, at = Date.now(), { asked = false, missing = null } = {}) {
   const p = props || {};
   const rawDetail = typeof p[DETAIL_PATH] === 'string' ? p[DETAIL_PATH] : null;
   const parsed = asked ? parseGuestDetailedData(rawDetail) : null;
+  // 14회차: vCenter 가 응답의 missingSet 으로 '이 속성을 읽지 못함'(권한 등)이라 알린 것은 '보고 없음' 이 아니다 — 따로 센다(못 읽은 값은 0 이 아니다).
+  const miss = new Set(Array.isArray(missing) ? missing.map((m) => m?.path) : []);
+  const unreadable = !!asked && rawDetail == null && miss.has(DETAIL_PATH);
   return normalizeGos({
-    at, asked: !!asked, parse: outcomeOf(parsed),
+    at, asked: !!asked, parse: unreadable ? 'unreadable' : outcomeOf(parsed),
+    vappUnreadable: typeof p[VAPP_PATH] !== 'string' && miss.has(VAPP_PATH),
     detailed: parsed?.ok ? parsed.fields : null,
     extra: parsed && Object.keys(parsed.extra).length ? parsed.extra : null,
     extraDropped: parsed?.extraDropped || 0,
@@ -190,7 +199,7 @@ export function parseVmGosProps(props = {}, at = Date.now(), { asked = false } =
  *   묻지 않았으면 parse · detailed · extra · raw · extraDropped 없음 · detailed 가 있으면 parse 는 ok 또는 partial ·
  *   detailed 가 없으면 ok · partial 일 수 없다(raw 가 있으면 malformed, 없으면 보고 없음) · raw 는 partial · malformed 일 때만.
  */
-export function normalizeGos({ at = null, edgeAt = null, asked = false, parse = null, detailed = null, extra = null, extraDropped = 0, raw = null, vapp = null } = {}) {
+export function normalizeGos({ at = null, edgeAt = null, asked = false, parse = null, detailed = null, extra = null, extraDropped = 0, raw = null, vapp = null, vappUnreadable = false } = {}) {
   const a = asked === true;
   const d = a && detailed && typeof detailed === 'object' && Object.keys(detailed).length ? detailed : null;
   const r0 = a ? cap(raw, RAW_KEEP_MAX) : null;
@@ -199,6 +208,7 @@ export function normalizeGos({ at = null, edgeAt = null, asked = false, parse = 
   // 7회차: malformed 도 원문이 있을 때만(엣지가 원문 없이 malformed 라 하면 보고 없음) — partial 과 같은 규칙. 화면 '형식 못 읽음 N건' 과 원문 목록이 어긋나지 않게.
   if (d) { p = p === 'partial' && r0 ? 'partial' : 'ok'; } else if (p === 'ok' || p === 'partial' || p === 'malformed') p = r0 ? 'malformed' : null;
   else if (p === 'legacy') p = r0 ? 'legacy' : null;   // 10회차: 옛 엣지 원문은 판정 보류(원문이 있을 때만)
+  else if (p === 'unreadable') p = r0 ? 'malformed' : 'unreadable';   // 14회차: 읽기 거부에는 원문이 없다(원문이 있으면 거부가 아니다)
   if (a && !d && p == null && r0) p = 'malformed';
   const e = a && extra && typeof extra === 'object' && Object.keys(extra).length ? extra : null;
   const drop = a && Number.isSafeInteger(extraDropped) && extraDropped > 0 ? extraDropped : 0;
@@ -212,6 +222,7 @@ export function normalizeGos({ at = null, edgeAt = null, asked = false, parse = 
     ...(drop ? { extraDropped: drop } : {}),
     raw: p === 'partial' || p === 'malformed' || p === 'legacy' ? r0 : null,
     vapp: vapp && (vapp.name || vapp.vendor) ? vapp : null,
+    ...(vappUnreadable === true && !(vapp && (vapp.name || vapp.vendor)) ? { vappUnreadable: true } : {}),   // 14회차: 제품 정보 읽기 거부(없음과 다르다)
   };
 }
 
@@ -308,5 +319,6 @@ export function sanitizeVmGos(g, now = Date.now(), { carryEdgeAt = false } = {})
     detailed, extra, extraDropped,
     raw: typeof g.raw === 'string' ? g.raw : null,
     vapp,
+    vappUnreadable: g.vappUnreadable === true,   // 14회차: 불리언 true 만
   });
 }
