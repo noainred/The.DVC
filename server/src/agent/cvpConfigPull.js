@@ -88,8 +88,25 @@ async function _pull() {
     // v2.935(C-③): EndpointLocation '지금 조회' — 이 엣지 몫 CVP 만(등록부 대조) · MAC 12자만 · 64개 · 한 번에 하나씩(pull 을 기다리게 하지 않는다).
     const epReqs = Array.isArray(body?.epNow) ? body.epNow.filter((x) => x && typeof x.cvpId === 'string' && Array.isArray(x.macs)).slice(0, 10) : [];
     if (epReqs.length) runEndpointRequests(epReqs);
+    // v3.60 CVP 설정 백업 — 설정(중앙 값) · 비밀 줄 지문 키(메모리에만) · '지금 받기' 요청. 구버전 중앙은 이 칸이 없다(그대로 둔다).
+    const cfg = body?.cfgBackup && typeof body.cfgBackup === 'object' && !Array.isArray(body.cfgBackup) ? body.cfgBackup : null;
+    let cfgApplied = false; let cfgRequested = 0;
+    if (cfg) {
+      try {
+        const S = await import('../cvp/cfgbak/settings.js');
+        const K = await import('../cvp/cfgbak/key.js');
+        if (cfg.settings && !cfg.settingsUnreadable) cfgApplied = S.applyCentralCfgSettings(cfg.settings);
+        if (cfg.fp) K.setEdgeKey(cfg.fp);
+        const reqs = Array.isArray(cfg.now) ? cfg.now : [];
+        if (reqs.length) {
+          cfgRequested = reqs.length;
+          const W = await import('../cvp/cfgbak/worker.js');
+          W.runCfgRequests(reqs).catch((e) => console.warn(`[cvp-config] 설정 백업 지금 받기 실패: ${e.message}`));
+        }
+      } catch (e) { if (_log('cfgbak', e.message)) console.warn(`[cvp-config] 설정 백업 몫 적용 실패: ${e.message}`); }
+    }
     _last = { at: Date.now(), ok: true, applied, count: servers.length, removed: removed.length, settingsApplied, ...(settingsUnreadable ? { settingsUnreadable: true } : {}), collectRequested: wants.length,
-      ...(epReqs.length ? { epRequested: epReqs.length } : {}) };
+      ...(epReqs.length ? { epRequested: epReqs.length } : {}), ...(cfgApplied ? { cfgSettingsApplied: true } : {}), ...(cfgRequested ? { cfgRequested } : {}) };
     return { ok: true, applied, unchanged: !applied, count: servers.length, removed: removed.length, settingsApplied, collectRequested: wants.length };
   } catch (e) {
     _last = { at: Date.now(), ok: false, error: e.message };

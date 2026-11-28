@@ -54,6 +54,7 @@ export const STATUS_SPEC = Object.freeze([
   { key: 'push.sanswitch', label: 'SAN 스위치', group: 'push', mod: '../sanswitch/push.js', fn: 'sanSwitchPushStatus' },
   { key: 'push.sanswitchPerf', label: 'SAN 포트 사용량', group: 'push', mod: '../sanswitch/perfPush.js', fn: 'sanSwitchPerfPushStatus' },
   { key: 'push.cvp', label: 'CVP 네트워크 스위치', group: 'push', mod: '../cvp/push.js', fn: 'cvpPushStatus' },
+  { key: 'push.cvpCfg', label: 'CVP 설정 백업', group: 'push', mod: '../cvp/cfgbak/worker.js', fn: 'cfgPushStatus' }, // v3.60 — 바뀐 판 · 장비 상태(0건이어도 한 시간에 한 번)
   { key: 'push.pdu', label: 'PDU', group: 'push', mod: '../pdu/push.js', fn: 'pduPushStatus' },
   { key: 'push.isidu', label: '아이실론 디렉터리 사용량', group: 'push', mod: '../isidu/push.js', fn: 'isiduPushStatus' }, // v2.736
   { key: 'push.veeam', label: 'Veeam 백업 상태', group: 'push', mod: '../veeam/push.js', fn: 'veeamPushStatus' }, // v2.751
@@ -111,6 +112,7 @@ export const STATUS_SPEC = Object.freeze([
   { key: 'collect.sanswitch', label: 'SAN 스위치 수집', group: 'collect', mod: '../sanswitch/poller.js', fn: 'sanSwitchPollerStatus' },
   { key: 'collect.sanswitchPerf', label: 'SAN 포트 사용량 수집', group: 'collect', mod: '../sanswitch/perfPoller.js', fn: 'sanSwitchPerfStatus' },
   { key: 'collect.cvp', label: 'CVP 수집', group: 'collect', mod: '../cvp/poller.js', fn: 'cvpPollerStatus' },
+  { key: 'collect.cvpCfg', label: 'CVP 설정 백업 수집', group: 'collect', mod: '../cvp/cfgbak/worker.js', fn: 'cfgWorkerStatus' }, // v3.60 — 하루 한 번(현지 시각) · 중앙 · 엣지 공용(자기 몫 CVP 만)
   { key: 'collect.focusMon', label: '서버 집중 모니터링 SSH 수집(서버별 상태)', group: 'collect', mod: '../focusmon/service.js', fn: 'serviceStatus' }, // v2.976 — 중앙 · 엣지 공용(자기 몫 서버만)
   { key: 'collect.isidu', label: '아이실론 디렉터리 사용량 조사', group: 'collect', mod: '../isidu/poller.js', fn: 'isiduPollerStatus' }, // v2.736 — 중앙·엣지 공용(자기 몫 대상만)
   { key: 'collect.ping', label: 'Ping 연속 측정', group: 'collect', mod: '../ping/monitor.js', fn: 'pingMonitorStatus' }, // v2.964 — 대상마다 쉬지 않는 루프 · 요약 주기 · 마지막 저장(중앙·엣지 공용)
