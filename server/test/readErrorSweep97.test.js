@@ -421,6 +421,7 @@ const ALLOW = {
   'vmclone/corpMounts.js': ['split', '103회차 — 공용 판정 · 읽기 단계 분리'],
   'backup/settings.js': ['split', '103회차 — 공용 판정 · 읽기 단계 분리(정리는 상한 보관 개수)'],
   'cvp/settings.js': ['split', '103회차 — 공용 판정 · 읽기 단계 분리'],
+  'cvp/cfgbak/settings.js': ['split', 'v3.60 — cvp/settings.js 와 같은 모양(공용 판정 makeJsonFileReader · 읽기 단계 분리)'],
   'vmseries/settings.js': ['split', '103회차 — 공용 판정 · 읽기 단계 분리(정리는 상한 보존일)'],
   'ipam/scanStore.js': ['split', '103회차 — 설정만 공용 판정 · 결과 · 이력(readJson)은 남김(기동 1회 읽기 + 디바운스 저장이라 보류 장치 필요)'],
   'svcmon/templates.js': ['split', '103회차 — 공용 판정 · 읽기 단계 분리'],

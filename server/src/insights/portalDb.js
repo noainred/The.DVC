@@ -115,6 +115,7 @@ const PURPOSES = {
   'bm-usage.db': '베어메탈 사용률(CPU·메모리·디스크·네트워크·HBA) 원시 90일 + 일 롤업(v2.550)',
   'link-check.db': '통신 점검 이력(중앙↔엣지·vCenter 링크 표본·이벤트·일 롤업, v2.552)',
   'cvp.db': 'Arista CloudVision(CVP) 네트워크 스위치 — 장비·포트 최신값·포트 사용량 이력(v2.608)',
+  'cvp-cfgbak.db': 'CVP 설정 백업 — 비밀 줄을 가린 장비 설정 판(바뀐 판만) · 장비 상태 · 기준 판(v3.60)',
   'log-analysis-stats.json': '로그 분석 누적 통계(로그 줄 종류별 개수 — 최근 7일, 시간 단위)',
   'portal-db-size-history.json': '포탈 DB 크기 표본(이 화면의 증가량·용량 예측용 — 10분 표본 + 일 표본 400일, v2.674)',
   'bmstor-history.db': '베어메탈 스토리지 디스크 사용량 12시간 이력 — 서버·그룹·합계(v2.635)',
@@ -162,6 +163,8 @@ const PURPOSES = {
   'veeam-em-auth-stops.json': 'Veeam Enterprise Manager 인증 실패 정지 기록(상태 — 자격증명이 바뀌면 자동 재개, v2.788)',
   'veeam-license-alert-state.json': 'Veeam 라이선스·지원 만료 알림 단계(상태 — 재시작 뒤 같은 알림을 다시 보내지 않게, v2.788)',
   'cvp-settings.json': 'CVP 수집 설정(켜짐·주기·보존일·동시성·장비 시한, v2.608)',
+  'cvp-cfgbak.json': 'CVP 설정 백업 설정(켜짐 · 받는 시각 · 보존 · 더한 가림 낱말 · 메일 요약, v3.60)',
+  'cvp-cfgbak-key.json': 'CVP 설정 백업 비밀 줄 지문(HMAC) 키 — 봉인 · 엣지에 내려보냄(v3.60)',
   'bareos-edge-directors.json': '엣지가 받은 Bareos 법인 Director 대행 사본(상태 — 원본은 중앙 bareos.json · 콘솔 비밀번호 봉인, v2.824)',
   'bareos.json': 'Bareos 연동 설정(Director 주소·콘솔 계정 — 비밀번호 봉인 · 기본 JobDefs·FileSet · vCenter 별 사이트 FD·SD 매핑, v2.820)',
   'bareos-jobs.json': 'Bareos VM 백업 대상 원장(vCenter·VM·Director 잡 이름·최근 실행·복원 이력 — 자격증명 없음, v2.820)',
@@ -201,6 +204,7 @@ const PURPOSES = {
   'active-sessions.json': "'단일 세션 강제(ID 공유 금지)' 용 계정별 마지막 로그인 세션 ID(손상이면 재로그인)",
   'sanswitch-perf-push.json': '엣지 SAN 포트 사용량 push 커서(마지막으로 보낸 rowid)',
   'cvp-push.json': '엣지 CVP 포트 사용량 push 커서(마지막으로 보낸 rowid, v2.608)',
+  'cvp-cfgbak-state.json': 'CVP 설정 백업 실행 기록(오늘 받았는가 · 메일 보낸 날, v3.60)',
 };
 /** v2.613 PERSIST2613-02: 카탈로그 대조 테스트용 — MIGRATABLE·RUNTIME_STATE_NAMES 가 전부 설명을 갖는지 본다. */
 export { PURPOSES };

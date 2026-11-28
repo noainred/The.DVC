@@ -81,6 +81,7 @@ export const RUNTIME_STATE_NAMES = new Set([
   //   만드는 헬퍼(createDebouncedWriter · cvp/push.js saveCursor)가 이제 util/stateFiles.js 에 **스스로 등록**하지만, 확정된 이름은
   //   여기에도 적는다(이중 안전망 — 헬퍼 모듈이 아직 로드되지 않은 시점의 판정까지 같게).
   'central-agent-cvp.json', 'cvp-push.json',
+  'cvp-cfgbak-state.json', // v3.60 CVP 설정 백업 실행 기록(worker.js 도 스스로 등록한다)
   'ipam-vcrange-migration.json', // v2.691: vCenter 별 스캔 대역 → 에이전트 1회 이전 기록(ipam/vcRangeMigrate.js 도 스스로 등록한다)
   'veeam-portal-vms.json', // v2.819: 포탈로 백업한 VM 목록(veeam/run/portalVms.js — 실행 결과마다 쓴다 · 스스로도 등록한다)
   'upgrade-signature-override.json', // v2.810: 업그레이드 서명 확인 시한부 끄기 — 엣지 push·백업 복원으로 다른 포탈에 퍼지거나 되살아나지 않게(signatureOverride.js 도 스스로 등록)

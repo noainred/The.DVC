@@ -49,6 +49,7 @@ import { registerSanFlow } from './api/sanFlow.js';       // v2.935(C-②) Broca
 import { registerCvp } from './api/cvp.js';               // Arista CloudVision(CVP) 네트워크 스위치(v2.608)
 import { registerCvpNet } from './api/cvpNet.js';         // v3.38 CVP 네트워크 기능(링크 품질 · 회수 · 예측 · 토폴로지 · 위치 찾기 · 전후 비교 · GBIC 추세)
 import { registerCvpBulk } from './api/cvpBulk.js';       // CVP 서버 CSV·자유텍스트 대량 등록(v2.641)
+import { registerCvpCfg } from './api/cvpCfg.js';         // v3.60 CVP 설정 백업(관리자 전용 — 가린 판 · 비교 · 변경 흐름 · 찾기)
 import { registerPartFaults } from './api/partFaults.js'; // 파트 장애(물리 부품 장애 기록·알림, v2.547)
 import { registerDiskBad } from './api/diskBad.js'; // 디스크 배드 섹터 분석(v3.8.0)
 import { registerEdgeLog } from './api/edgeLog.js'; // 엣지 로그·진행상태(중앙이 당긴다 + 폴백, v2.549)
@@ -194,6 +195,7 @@ registerSanFlow(api);   // v2.935 — /tools/san-flow*(전체 범위 관리자 �
 registerCvp(api);
 registerCvpNet(api);
 registerCvpBulk(api);
+registerCvpCfg(api);
 registerPartFaults(api);
 registerDiskBad(api);
 registerEdgeLog(api);
