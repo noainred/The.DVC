@@ -6,7 +6,7 @@ import { config } from '../config.js';
 import { VM_CFG_PATHS, VM_DEV_PATHS, parseVmCfgProps, parseVmDeviceHygiene } from './parse.js';
 import { pickDue, put, prune, setStatus, statusOf, get as cacheGet, dropKind } from './cache.js';
 import { createRetryTracker, isRequestTimeout } from '../dscfg/collect.js'; // v2.721(감사 S1-03) — 대상별 재시도 백오프(한 벌)
-import { GOS_SOAP_VERSION, detailedApiOk, gosPaths, parseVmGosProps } from '../inventory/guestDetail.js'; // v3.54(실제 OS 1단계)
+import { GOS_SOAP_VERSION, detailedApiOk, gosPaths, parseVmGosProps, OS_UNREADABLE_RETRY_MS, osUnreadableRetryMs } from '../inventory/guestDetail.js'; // v3.54(실제 OS 1단계)
 
 const CHUNK = 250;
 const DEV_CHUNK = 75;
@@ -19,8 +19,7 @@ export function vmCfgRetrySummary(vcId) { return { cfg: _retry.cfg.summary(vcId)
 /** vCenter 삭제·접속처 변경 때 함께 버린다(hostcfg/cache.js CACHE_DROPPERS 가 부른다 — v2.727 감사 F-04 에 연결, 그 전에는 호출부 0). */
 export function dropVcRetry(vcId) { _retry.cfg.drop(vcId); _retry.dev.drop(vcId); _retry.os.drop(vcId); }
 /** 지금 쉬는 os VM 수 · 가장 이른 다음 시도(쉼이 끝난 기록은 세지 않는다 — 12 · 13회차). 수집 전 · 실패 직후 같은 함수. */
-/** 읽기 거부(missingSet) VM 을 다시 묻는 간격 — 권한을 고친 뒤 6시간을 기다리지 않게(14회차). */
-export const OS_UNREADABLE_RETRY_MS = 30 * 60_000;
+export { OS_UNREADABLE_RETRY_MS };   // 14회차 상한(판정은 guestDetail.js osUnreadableRetryMs 하나)
 function osRestingOf(vcId, vmRefs, now) {
   let resting = 0;
   let nextAt = null;
@@ -154,7 +153,7 @@ export async function refreshVmCfg(c, vcId, vmRefs, { now = Date.now(), budgetMs
     }
     const { resting, nextAt } = osRestingOf(vcId, vmRefs, now);
     const head = [...stale.slice(0, max), ...pickDue(vcId, rest, 'os', { now, periodMs, max: Math.max(0, max - stale.length) })];
-    const dueAll = [...head, ...pickDue(vcId, unread, 'os', { now, periodMs: Math.min(periodMs, OS_UNREADABLE_RETRY_MS), max: Math.max(0, max - head.length) })];
+    const dueAll = [...head, ...pickDue(vcId, unread, 'os', { now, periodMs: osUnreadableRetryMs(periodMs), max: Math.max(0, max - head.length) })];
     const apiVersion = typeof c?.sc?.apiVersion === 'string' ? c.sc.apiVersion.slice(0, 32) : null;
     // 4회차: '예산 소진으로 건너뜀' 은 읽을 VM 이 있는데 예산이 없을 때만. 9회차: 읽을 VM 이 0 이면 지난 주기의 '남은 대수(osCut)' 도 지운다.
     const skip = dueAll.length > 0 && Date.now() >= budgetEnd;

@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import {
   parseGuestDetailedData, parseVappProduct, detailedApiOk, gosPaths, parseVmGosProps, toolsVersionParts, toolsAtLeast,
-  sanitizeVmGos, DETAIL_KEYS, GOS_SOAP_VERSION, normalizeGos, PARSE_OUTCOMES, cleanText,
+  sanitizeVmGos, DETAIL_KEYS, GOS_SOAP_VERSION, normalizeGos, PARSE_OUTCOMES, cleanText, osUnreadableRetryMs,
 } from '../src/inventory/guestDetail.js';
 import { buildOsProbe, noDetailReason, NO_DETAIL_REASONS } from '../src/inventory/osProbe.js';
 import { refreshVmCfg, _resetVmCfgRetry, isPathFault, vmCfgRetryOf, OS_UNREADABLE_RETRY_MS } from '../src/vmcfg/collect.js';
@@ -17,7 +17,7 @@ import { sanitizeInventoryList } from '../src/routes/central.js';
 import { scopedOsProbe } from '../src/routes/admin/opsSettings.js';
 import { VimSoapClient } from '../src/vcenter/soapClient.js';
 import { parseObjectContent } from '../src/vcenter/soapParse.js';
-import { REASON_TEXT, pct, n as numText, statusText, periodText, topText, managedText, archText, notAskedText, versionSortKey } from '../../web/src/views/tools/realOsProbeText.js';
+import { REASON_TEXT, reasonText, applianceOsText, pct, n as numText, statusText, periodText, topText, managedText, archText, notAskedText, versionSortKey } from '../../web/src/views/tools/realOsProbeText.js';
 
 const ROCKY = "architecture='X86' bitness='64' distroName='Rocky Linux' distroVersion='9.4' familyName='Linux' kernelVersion='5.14.0-427.13.1.el9_4.x86_64' prettyName='Rocky Linux 9.4 (Blue Onyx)'";
 
@@ -408,7 +408,7 @@ test('R1 샘플 — 아키텍처는 다른 줄 · addl · cpe · build 는 첫 �
     vm('vm-1', 'vc1', { gos: mk('X86', 'jammy', 'cpe:1') }), vm('vm-2', 'vc1', { gos: mk('Arm', 'jammy-arm', 'cpe:2') }),
     vm('vm-3', 'vc1', { gos: mk('Arm', 'jammy-arm', 'cpe:3') }), vm('vm-4', 'vc1', { gos: mk('X86', 'jammy', 'cpe:1') }),
   ], [{ id: 'vc1' }], [], { now: 1 });
-  assert.equal(p.schema, 7);
+  assert.equal(p.schema, 8);
   const x86 = p.samples.find((s) => s.architecture === 'X86');
   const arm = p.samples.find((s) => s.architecture === 'Arm');
   assert.equal(x86.count, 2); assert.equal(arm.count, 2);
@@ -451,13 +451,13 @@ test('R1 점검 라우트 본문 — 상태는 vCenter 마다(64개 상한 없�
   assert.ok(p.vcenters.filter((r) => r.collectSource === 'direct').every((r) => r.status && r.status.osAt === 5), '65번째 이후도 상태가 있다(직접 수집)');
   assert.ok(p.vcenters.filter((r) => r.collectSource === 'site').every((r) => r.status === null), '엣지 수집 행에는 이 포탈 상태를 붙이지 않는다(2회차)');
   assert.ok(p.vcenters.some((r) => r.id === 'vc68' && r.status), '65번째 이후 직접 수집 vCenter');
-  assert.deepEqual(p.collect, { cfgEnabled: true, osEnabled: true, refreshMs: 3_600_000, perCycle: 500 });
+  assert.deepEqual(p.collect, { cfgEnabled: true, osEnabled: true, refreshMs: 3_600_000, perCycle: 500, unreadableRetryMs: 1_800_000 });
   assert.equal(p.demo, undefined);
   assert.equal(p.vcenters.find((r) => r.id === 'vc1').collectSource, 'site');
   assert.equal(p.vcenters.find((r) => r.id === 'vc0').collectSource, 'direct');
   assert.equal(scopedOsProbe({ role: 'admin' }, { vcenters: [], vms: [] }, { now: 1, demo: true }).demo, true);
   assert.deepEqual(scopedOsProbe({ role: 'admin' }, { vcenters: [], vms: [] }, { now: 1, demo: false, settings: { vmCfgScan: false, vmOsScan: false } }).collect,
-    { cfgEnabled: false, osEnabled: false, refreshMs: null, perCycle: null }, '꺼짐 · 주기 미상은 그대로 말한다(숫자를 지어내지 않는다)');
+    { cfgEnabled: false, osEnabled: false, refreshMs: null, perCycle: null, unreadableRetryMs: null }, '꺼짐 · 주기 미상은 그대로 말한다(숫자를 지어내지 않는다)');
   _resetVmCfgCache();
 });
 
@@ -1133,4 +1133,46 @@ test('R14 상태 글 — 예산 건너뜀 · 일부만 읽음에도 쉬는 VM �
   assert.match(skip.text, /건너뜀.*3대 시한 초과로 쉼/);
   const cut = statusText({ osAt: NOW, osCut: 5, ...rest }, { collectSource: 'direct' }, {});
   assert.match(cut.text, /일부만 읽음.*3대 시한 초과로 쉼/);
+});
+
+/* ------------------------------ 점검 15회차 ------------------------------ */
+
+test('R15 읽기 거부 재요청 간격 — 수집기 · 응답 · 화면이 같은 함수(화면에 숫자를 박지 않는다)', async () => {
+  assert.equal(osUnreadableRetryMs(600_000), 600_000);
+  assert.equal(osUnreadableRetryMs(21_600_000), OS_UNREADABLE_RETRY_MS);
+  assert.equal(osUnreadableRetryMs(undefined), null);
+  assert.equal(/\d/.test(REASON_TEXT.unreadable), false, '사유 글자에 숫자 없음');
+  // 주기 10분이면 10분 뒤 다시 묻는다(수집기).
+  _resetVmCfgCache(); _resetVmCfgRetry();
+  const asks = [];
+  const c = { sc: { apiVersion: '8.0.3.0' }, async retrieveManyObjectProps(type, slice, paths, chunk, opts) {
+    if (opts?.soapVersion) asks.push(...slice);
+    return slice.map((ref) => ({ type, ref, props: {}, ...(opts?.soapVersion ? { missing: [{ path: 'guest.guestDetailedData', fault: 'NoPermission' }] } : {}) }));
+  } };
+  const S = { ...SET, vmCfgScan: false, vmOsRefreshMs: 600_000 };
+  await refreshVmCfg(c, 'vcR', ['d1'], { now: NOW, settings: S });
+  asks.length = 0;
+  await refreshVmCfg(c, 'vcR', ['d1'], { now: NOW + 600_000, settings: S });
+  assert.deepEqual(asks, ['d1']);
+  // 응답 · 화면.
+  const p = scopedOsProbe({ role: 'admin' }, { vms: [], vcenters: [] }, { statuses: [], now: NOW, settings: S });
+  assert.equal(p.collect.unreadableRetryMs, 600_000);
+  assert.match(reasonText('unreadable', p.collect), /10분이 지나면/);
+  assert.equal(reasonText('unreadable', {}), REASON_TEXT.unreadable, '간격을 모르면 숫자 없이');
+  assert.equal(reasonText('template', p.collect), REASON_TEXT.template);
+});
+
+test('R15 어플라이언스 OS 칸 — 보고 없는 VM 수를 밝힌다(부분 합)', () => {
+  const vapp = { name: 'NSX Manager', vendor: 'VMware Inc.', version: '4.1' };
+  const p = buildOsProbe([
+    { id: 'a', vcenterId: 'vc1', gos: { ...rocky, vapp } },
+    { id: 'b', vcenterId: 'vc1', gos: normalizeGos({ at: 1, asked: true, vapp }) },
+    { id: 'c', vcenterId: 'vc1', gos: normalizeGos({ at: 1, asked: false, vapp }) },
+  ], [{ id: 'vc1' }], [], { now: 2 });
+  const r = p.appliances[0];
+  assert.equal(r.count, 3);
+  assert.equal(r.osMissing, 2);
+  assert.match(applianceOsText(r), / · 보고 없음 2대$/);
+  assert.equal(applianceOsText({ os: [], osMissing: 4 }), '보고 없음 4대');
+  assert.equal(applianceOsText({ os: [{ value: 'X', count: 1 }], osMissing: 0 }), 'X 1');
 });

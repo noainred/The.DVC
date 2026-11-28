@@ -7,7 +7,7 @@ export const REASON_TEXT = Object.freeze({
   notRead: '아직 읽지 않음(수집 전 · 꺼짐 · 엣지 미업그레이드 등)',
   notAsked: '묻지 않음(vCenter API 8.0.2 미만 또는 판 미상)',
   legacyEdge: '옛 엣지 보고 — 판정 보류(엣지 업그레이드 뒤 다시 읽음)',
-  unreadable: 'vCenter 가 읽기를 거부(권한 등 — 30분 뒤 다시 물음)',
+  unreadable: 'vCenter 가 읽기를 거부(권한 등 — 갱신 주기보다 짧게 다시 물음)',
   emptyValues: '보고는 왔으나 값이 모두 빔',
   unparsed: '보고는 왔으나 형식을 못 읽음',
   template: '템플릿',
@@ -17,6 +17,25 @@ export const REASON_TEXT = Object.freeze({
   toolsUnknown: 'Tools 판 미상',
   other: 'Tools 정상인데 보고 없음',
 });
+
+/**
+ * 사유 글 — 키의 글자(REASON_TEXT)에, 읽기 거부는 이 포탈의 실제 재요청 간격(응답 collect.unreadableRetryMs)을 붙인다(15회차 — 숫자를 박지 않는다).
+ * 간격을 못 읽으면 숫자 없이. 엣지가 수집하는 법인은 그 엣지 설정을 따른다.
+ */
+export function reasonText(key, collect = null) {
+  const base = REASON_TEXT[key] || key;
+  if (key !== 'unreadable') return base;
+  const p = periodText(collect?.unreadableRetryMs);
+  return p ? `vCenter 가 읽기를 거부(권한 등 — 이 포탈 수집은 ${p}이 지나면 정상 VM 다음 차례로 다시 물음 · 엣지 수집은 그 엣지 설정)` : base;
+}
+
+/** 어플라이언스 행의 Tools 보고 OS 칸 — 종류 상위 + 보고 없는 VM 수(15회차: 부분 합을 전체 분포처럼 보이지 않게). */
+export function applianceOsText(r) {
+  const top = topText(r?.os, 3, r?.osOmitted);
+  const miss = typeof r?.osMissing === 'number' && r.osMissing > 0 ? `보고 없음 ${n(r.osMissing)}대` : '';
+  if (!miss) return top;
+  return top === '—' ? miss : `${top} · ${miss}`;
+}
 
 /** 수 → '1,234' · 못 읽음(null · NaN)은 '—'. */
 export function n(v) {

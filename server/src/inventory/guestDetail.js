@@ -144,6 +144,13 @@ export function outcomeOf(p) {
   return 'malformed';
 }
 
+/** 읽기 거부(missingSet) VM 을 다시 묻는 간격 상한 — 권한을 고친 뒤 갱신 주기(기본 6시간)를 기다리지 않게(14회차). */
+export const OS_UNREADABLE_RETRY_MS = 30 * 60_000;
+/** 실제 재요청 간격 — 갱신 주기와 상한 중 짧은 쪽. 수집기와 점검 응답(화면 글)이 같은 함수를 쓴다(15회차 — 화면에 숫자를 박지 않는다). 주기를 못 읽으면 null. */
+export function osUnreadableRetryMs(refreshMs) {
+  return typeof refreshMs === 'number' && Number.isFinite(refreshMs) && refreshMs > 0 ? Math.min(refreshMs, OS_UNREADABLE_RETRY_MS) : null;
+}
+
 /** 'config.vAppConfig.product' 원문 XML(ArrayOfVAppProductInfo) → 첫 제품(이름이나 제조사가 있는 것). 없으면 null. */
 export function parseVappProduct(xml) {
   if (typeof xml !== 'string' || !xml) return null;

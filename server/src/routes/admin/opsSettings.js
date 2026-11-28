@@ -6,6 +6,7 @@ import { loadSecretsPolicy, saveSecretsPolicy, migrateSecretFiles, SECRET_FILES 
 import { saveOsScanSettings, runOsScanNow, osScanStatus, osScanWriteRefusal } from '../../inventory/osScanner.js';
 import { getOsResults, osSummary } from '../../inventory/osStore.js';
 import { buildOsProbe } from '../../inventory/osProbe.js';   // v3.54(실제 OS 1단계 실측)
+import { osUnreadableRetryMs } from '../../inventory/guestDetail.js';
 import { statusOf as vmCfgStatusOf } from '../../vmcfg/cache.js';
 import { isMockMode } from '../../mock/demo/flags.js';
 import { listAudit, logAudit } from '../../audit.js';
@@ -53,7 +54,7 @@ export function scopedOsProbe(user, snap, { vcenterId = '', statuses = null, now
   const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
   return {
     ...buildOsProbe(vms, vcenters, st, { now }),
-    collect: { cfgEnabled: !!settings.vmCfgScan, osEnabled: !!settings.vmOsScan, refreshMs: num(settings.vmOsRefreshMs), perCycle: num(settings.vmOsPerCycle) },
+    collect: { cfgEnabled: !!settings.vmCfgScan, osEnabled: !!settings.vmOsScan, refreshMs: num(settings.vmOsRefreshMs), perCycle: num(settings.vmOsPerCycle), unreadableRetryMs: osUnreadableRetryMs(settings.vmOsRefreshMs) },
     ...(demo ? { demo: true } : {}),
     ...(allowed ? { scoped: true } : {}),
   };

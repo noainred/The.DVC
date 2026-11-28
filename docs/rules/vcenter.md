@@ -638,6 +638,8 @@
   14회차: vCenter 가 응답의 `missingSet` 으로 알린 읽기 거부(권한 등)는 '보고 없음' 이 아니다 — 공용 `parseObjectContent` 는 **있을 때만** `missing` 칸을 덧붙이고(모양 유지 · 상한 16),
   os 만 읽어 `parse: 'unreadable'`(사유 unreadable · 원문 없음) · `vappUnreadable`(제품 정보 거부 — 어플라이언스 아님과 다르다)로 따로 센다. 거부 VM 은 `OS_UNREADABLE_RETRY_MS`(30분) 뒤
   **정상 VM 뒤에서** 다시 묻는다(거부가 계속돼도 정상 VM 을 굶기지 않게). 실제 vCenter 가 이 속성에 missingSet 을 돌려주는지는 **실측 전**(합성 응답으로 재현).
+  15회차: 재요청 간격은 `guestDetail.js osUnreadableRetryMs`(min(갱신 주기, 30분)) 하나 — 수집기 · 점검 응답 `collect.unreadableRetryMs` · 화면 글이 같은 값(사유 글자에 숫자를 박지 않는다).
+  어플라이언스 행은 Tools 보고 OS 가 없는 VM 수(`osMissing`)를 함께 싣는다(부분 합을 전체 분포처럼 보이지 않게 · 판 8).
   모르는 키도 중복을 센다(받은 키의 둘째 값 → dups · partial · 원문, 버린 키는 한 번만 셈). 상태 글의 쉬는 VM 수는 오류 · 예산 건너뜀 · 일부만 읽음 · 정상 분기 전부에.
   **어플라이언스 = OVF 제품 정보(vapp)가 있는 VM 만** — 확장이 관리하는 VM(managedBy: 복제본 · vCLS)은 '확장 관리' 로 따로 센다. 묶음 키는 `JSON.stringify([…])`(값 안 구분자로 합쳐지지 않게).
 - 남긴 것(다음 단계): 판정 코어(종류 · 버전 · Windows 빌드 → 릴리스) · Summary OS 합계 전환 · VM 성격(일반 / 어플라이언스 / 시스템 VM)과 수동 지정 · EOL · SQLite 저장 · 게스트 조회 스캐너를 '보고 없는 VM 만' 으로.

@@ -7,7 +7,7 @@ import { STable } from '../../components/STable.jsx';
 import { saveText } from '../../util/saveBlob.js';
 import { Card } from './shared.jsx';
 import { ErrorBox } from '../../components/ui.jsx';
-import { REASON_TEXT, n, pct, at, statusText, periodText, topText, managedText, archText, versionSortKey, probeFileName } from './realOsProbeText.js';
+import { reasonText, applianceOsText, n, pct, at, statusText, periodText, topText, managedText, archText, versionSortKey, probeFileName } from './realOsProbeText.js';
 
 const SAMPLE_VIEW = 50;   // 표본 표가 처음에 그리는 행 수 — 넘으면 제목이 밝히고 '모두 보기' 로 펼친다
 
@@ -63,7 +63,7 @@ export function RealOsProbe({ scope }) {
           {reasons.length > 0 && (
             <div className="flex gap wrap" style={{ marginBottom: 10, fontSize: 12, alignItems: 'center' }}>
               <span className="muted">보고 없음 사유</span>
-              {reasons.map(([k, c]) => <span key={k} className="badge gray" title={k}>{REASON_TEXT[k] || k} {n(c)}</span>)}
+              {reasons.map(([k, c]) => <span key={k} className="badge gray" title={k}>{reasonText(k, data.collect)} {n(c)}</span>)}
             </div>
           )}
 
@@ -146,7 +146,7 @@ export function RealOsProbe({ scope }) {
                         <td>{r.vendor || '—'}</td>
                         <td className="tabular" data-sort={versionSortKey(r.version)}>{r.version || '—'}</td>
                         <td className="right tabular" data-sort={r.count}>{n(r.count)}</td>
-                        <td className="muted" style={{ whiteSpace: 'normal', fontSize: 12 }}>{topText(r.os, 3, r.osOmitted)}</td>
+                        <td className="muted" style={{ whiteSpace: 'normal', fontSize: 12 }}>{applianceOsText(r)}</td>
                       </tr>
                     ))}
                   </tbody>

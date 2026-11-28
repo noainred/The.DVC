@@ -11,8 +11,9 @@ import { toolsAtLeast } from './guestDetail.js';
 // 4: 점검 4회차 — 사유 emptyValues · total.extraDropped · status.osErrorAt.
 // 5: 점검 5회차 구조 재설계 — 사유는 vm.gos.parse 로 · unparsed[].parse · total.partialVms · detailedAge · collectSource 'rest' · collectMethod.
 // 6: 점검 10회차 — 사유 legacyEdge · total.legacyVms(옛 엣지 원문은 판정 보류).
+// 8: 점검 15회차 — appliances[].osMissing(Tools 보고 OS 가 없는 VM 수 — 부분 합을 전체 분포처럼 보이지 않게) · collect.unreadableRetryMs(응답 — 라우트).
 // 7: 점검 14회차 — 사유 unreadable(vCenter 가 missingSet 으로 읽기 거부) · total.vappUnreadable(제품 정보 읽기 거부 — 어플라이언스 아님과 다르다).
-export const PROBE_SCHEMA = 7;
+export const PROBE_SCHEMA = 8;
 const SAMPLE_MAX = 300;
 const RAW_MAX = 50;
 const VAPP_MAX = 100;
@@ -129,10 +130,10 @@ export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now
         const v = g.vapp;
         const key = JSON.stringify([v.name || '', v.vendor || '', v.version || '']);
         // 점검 2회차: fullVersion 은 묶음 키가 아니라 갈릴 수 있다 — 첫 VM 값으로 덮지 않고 값별 개수로.
-        const e = vapps.get(key) || { key, name: v.name || null, vendor: v.vendor || null, version: v.version || null, full: new Map(), count: 0, os: new Map() };
+        const e = vapps.get(key) || { key, name: v.name || null, vendor: v.vendor || null, version: v.version || null, full: new Map(), count: 0, os: new Map(), osMissing: 0 };
         e.count += 1;
         if (v.fullVersion) bump(e.full, v.fullVersion, 1);
-        if (g.detailed?.prettyName) bump(e.os, g.detailed.prettyName, 1);
+        if (g.detailed?.prettyName) bump(e.os, g.detailed.prettyName, 1); else e.osMissing += 1;   // 15회차: 빠진 VM 도 센다
         vapps.set(key, e);
       }
       if (Number.isSafeInteger(g.extraDropped) && g.extraDropped > 0) total.extraDropped += g.extraDropped;
@@ -219,7 +220,7 @@ export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now
     putTop(o, 'kernels', e.kernels); putTop(o, 'configOs', e.configOs); putTop(o, 'toolsGuestId', e.toolsGuestId);
     return o;
   });
-  const vappList = topList(vapps, VAPP_MAX, (e) => putTop(putTop({ name: e.name, vendor: e.vendor, version: e.version, count: e.count }, 'fullVersions', e.full), 'os', e.os));
+  const vappList = topList(vapps, VAPP_MAX, (e) => putTop(putTop({ name: e.name, vendor: e.vendor, version: e.version, count: e.count, osMissing: e.osMissing }, 'fullVersions', e.full), 'os', e.os));
   const rawList = topList(raws, RAW_MAX, (e) => ({ raw: e.raw, parse: e.parse, count: e.count }));
   const extraList = topList(extras, 50, (e) => ({ key: e.key, count: e.count, example: e.example }));
   const managedList = topList(managed, MANAGED_MAX, (e) => ({ extensionKey: e.extensionKey, type: e.type, count: e.count }));
