@@ -12,10 +12,11 @@ import { toolsRead } from './vmToolsDist.js';   // 19회차: Tools 를 읽었는
 // 4: 점검 4회차 — 사유 emptyValues · total.extraDropped · status.osErrorAt.
 // 5: 점검 5회차 구조 재설계 — 사유는 vm.gos.parse 로 · unparsed[].parse · total.partialVms · detailedAge · collectSource 'rest' · collectMethod.
 // 6: 점검 10회차 — 사유 legacyEdge · total.legacyVms(옛 엣지 원문은 판정 보류).
+// 10: 점검 20회차 — 사유 restFallback · restVms(행 · total — REST 폴백 VM 은 보고 칸에 넣지 않음 · 전부 REST 인 행은 보고 칸 null).
 // 9: 점검 19회차 — toolsUnread(행 · total — 못 읽은 Tools 는 0 이 아니다 · 전부 못 읽은 행은 Tools 칸 null) · status.osLeft(상한 전 남은 수) · 쉼 수는 조회 시각 기준.
 // 8: 점검 15회차 — appliances[].osMissing(Tools 보고 OS 가 없는 VM 수 — 부분 합을 전체 분포처럼 보이지 않게) · collect.unreadableRetryMs(응답 — 라우트).
 // 7: 점검 14회차 — 사유 unreadable(vCenter 가 missingSet 으로 읽기 거부) · total.vappUnreadable(제품 정보 읽기 거부 — 어플라이언스 아님과 다르다).
-export const PROBE_SCHEMA = 9;
+export const PROBE_SCHEMA = 10;
 const SAMPLE_MAX = 300;
 const RAW_MAX = 50;
 const VAPP_MAX = 100;
@@ -23,7 +24,7 @@ const MANAGED_MAX = 50;
 const TOP_MAX = 5;
 
 /** 보고가 없는 VM 의 사유 — 앞의 것부터 처음 맞는 하나. 화면 문구는 웹 realOsProbeText.js 가 같은 키로 소유한다. */
-export const NO_DETAIL_REASONS = Object.freeze(['notRead', 'notAsked', 'legacyEdge', 'unreadable', 'emptyValues', 'unparsed', 'template', 'toolsOld', 'toolsNotRunning', 'poweredOff', 'toolsUnknown', 'other']);
+export const NO_DETAIL_REASONS = Object.freeze(['restFallback', 'notRead', 'notAsked', 'legacyEdge', 'unreadable', 'emptyValues', 'unparsed', 'template', 'toolsOld', 'toolsNotRunning', 'poweredOff', 'toolsUnknown', 'other']);
 
 /**
  * 보고에 붙일 OS 이름 — prettyName, 없으면 '이름 + distroVersion'(이름은 distroName, 없으면 familyName). 이름이 하나도 없으면 '(이름 없는 보고)'(지어내지 않는다 · 16회차).
@@ -98,7 +99,7 @@ export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now
     if (!r) {
       r = {
         id, name: null, version: null, build: null, collectSource: null, collectMethod: null,
-        vms: 0, templates: 0, poweredOn: 0, toolsRunning: 0, toolsKnown: 0, tools112: 0, toolsUnread: 0,
+        vms: 0, templates: 0, poweredOn: 0, toolsRunning: 0, toolsKnown: 0, tools112: 0, toolsUnread: 0, restVms: 0,
         read: 0, asked: 0, detailed: 0, detailedOff: 0, vapp: 0, managed: 0, cfgRead: 0,
         noDetail: Object.fromEntries(NO_DETAIL_REASONS.map((k) => [k, 0])),
         status: null,
@@ -125,7 +126,7 @@ export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now
   const managed = new Map();
   // cfgRead(점검 2회차): 시스템 VM(managedBy)은 vm.cfg 를 읽은 VM 에서만 셀 수 있다 — 못 읽은 VM 을 0 으로 섞지 않게 분모를 함께 싣는다.
   // unparsedVms: 형식을 못 읽은 원문(raw)이 있는 VM 수(가짓수 상한과 무관한 전체 — 화면이 목록 합으로 세지 않게).
-  const total = { vms: 0, templates: 0, poweredOn: 0, toolsRunning: 0, toolsKnown: 0, tools112: 0, toolsUnread: 0, read: 0, asked: 0, detailed: 0, detailedOff: 0, vapp: 0, managed: 0, cfgRead: 0, unparsedVms: 0, partialVms: 0, legacyVms: 0, vappUnreadable: 0, extraDropped: 0 };
+  const total = { vms: 0, templates: 0, poweredOn: 0, toolsRunning: 0, toolsKnown: 0, tools112: 0, toolsUnread: 0, restVms: 0, read: 0, asked: 0, detailed: 0, detailedOff: 0, vapp: 0, managed: 0, cfgRead: 0, unparsedVms: 0, partialVms: 0, legacyVms: 0, vappUnreadable: 0, extraDropped: 0 };
   // 점검 5회차: 보고를 **읽은 시각** 기준 나이(루트 규칙 '오래됨은 따로 센다' — 판정 문턱을 지어내지 않고 구간만 센다). 보고 있음(detailed)만.
   const detailedAge = { d1: 0, d7: 0, older: 0, unknown: 0 };
   const noDetail = Object.fromEntries(NO_DETAIL_REASONS.map((k) => [k, 0]));
@@ -142,6 +143,13 @@ export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now
     const t = toolsAtLeast(vm.toolsVersion, 11, 2);
     if (t != null) add('toolsKnown');
     if (t === true) add('tools112');
+    // 20회차: REST 폴백 행(엣지 REST 포함)은 Tools 보고 · 제품 정보 · 구성을 읽지 않는다 — 그 VM 은 보고 칸에 넣지 않고 따로 센다(0 이 아니다).
+    const restRow = r.collectSource === 'rest' || r.collectMethod === 'rest';
+    if (restRow) {
+      add('restVms');
+      r.noDetail.restFallback += 1; noDetail.restFallback += 1;
+      continue;
+    }
     const g = vm.gos && typeof vm.gos === 'object' ? vm.gos : null;
     const cfgOk = vm.cfg != null && typeof vm.cfg === 'object' && !Array.isArray(vm.cfg);
     if (cfgOk) add('cfgRead');
@@ -227,6 +235,8 @@ export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now
   // 19회차: Tools 를 하나도 읽지 못한 행(REST 폴백 등) · 함대는 Tools 칸을 null(못 읽음 — 화면 '—')로. 일부만 못 읽었으면 수는 두고 toolsUnread 로 밝힌다.
   for (const o of [...rowBy.values(), total]) {
     if (o.toolsUnread > 0 && o.toolsUnread >= o.vms + o.templates) { o.toolsRunning = null; o.toolsKnown = null; o.tools112 = null; }
+    // 20회차: 전부 REST 폴백인 행 · 함대는 보고 칸을 null(못 읽음 — 화면 '—')로. 보고율 분모는 화면이 (VM · 템플릿 − restVms)로 낸다.
+    if (o.restVms > 0 && o.restVms >= o.vms + o.templates) { o.read = null; o.asked = null; o.detailed = null; o.detailedOff = null; o.vapp = null; o.managed = null; o.cfgRead = null; }
   }
 
   for (const r of rowBy.values()) {

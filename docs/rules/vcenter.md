@@ -646,6 +646,9 @@
   ② 쉬는 VM 수는 끝나는 시각별 대수 `osBackoffEnds` 로 **조회 시각 기준** 다시 센다(경로 오류 쉼처럼 상태가 갱신되지 않는 동안 끝난 쉼이 남았다) ③ 수집을 끄면 설명이 주기를 말하지 않고
   배너가 '이미 읽은 값도 지워짐' 을 밝힌다(`collectPhrase` · `OS_OFF_BANNER`) ④ 403 이면 직전 결과를 비운다 ⑤ Tools 를 못 읽은 VM(REST 폴백 — `vmToolsDist.js toolsRead` 하나)은 `toolsUnread` 로 따로 ·
   전부 못 읽은 행은 Tools 칸 null('—'), 일부면 '(못 읽음 N)'(판 9).
+  20회차(3건 재현): ① 수집 끄기는 os 상태 칸 **전부**를 지운다(`OS_STATUS_RESET` 하나 — 시험이 수집기가 쓰는 os 칸과 대조. 예전 조건은 성공 없이 '예산 건너뜀' 만 있던 vCenter 의 건너뜀 · 남은 수를 JSON 에 남겼다)
+  ② 진단 원문은 **다듬지 않는다**(`cleanRaw` — trim 이 BOM · NBSP 를 지워 원인이 사라졌고 다시 읽으면 'ok' 였다. 다시 읽은 판정 = 저장 판정) ③ REST 폴백 행(엣지 REST 포함)의 VM 은 보고 칸에 넣지 않는다 —
+  사유 `restFallback` · `restVms`, 전부 REST 인 행은 보고 · 제품 정보 · 시스템 VM 칸 null, 보고율 분모는 `readableOf`(REST 제외)(판 10).
   모르는 키도 중복을 센다(받은 키의 둘째 값 → dups · partial · 원문, 버린 키는 한 번만 셈). 상태 글의 쉬는 VM 수는 오류 · 예산 건너뜀 · 일부만 읽음 · 정상 분기 전부에.
   **어플라이언스 = OVF 제품 정보(vapp)가 있는 VM 만** — 확장이 관리하는 VM(managedBy: 복제본 · vCLS)은 '확장 관리' 로 따로 센다. 묶음 키는 `JSON.stringify([…])`(값 안 구분자로 합쳐지지 않게).
 - 남긴 것(다음 단계): 판정 코어(종류 · 버전 · Windows 빌드 → 릴리스) · Summary OS 합계 전환 · VM 성격(일반 / 어플라이언스 / 시스템 VM)과 수동 지정 · EOL · SQLite 저장 · 게스트 조회 스캐너를 '보고 없는 VM 만' 으로.

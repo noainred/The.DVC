@@ -59,6 +59,20 @@ export function cleanText(s, n) {
   return t || null;
 }
 const cap = cleanText;
+/**
+ * 진단용 원문 위생 — cleanText 와 같은 서로게이트 정리 · 상한 자르기, **앞뒤를 다듬지 않는다**(20회차 재현: trim 이 BOM · NBSP 를 지워
+ * 형식을 깨뜨린 원인이 저장 원문에서 사라졌고, 그 원문을 다시 읽으면 'ok' 였다). 공백만이면 null(보고 없음 — 예전과 같다).
+ */
+export function cleanRaw(s, n) {
+  if (typeof s !== 'string' || !s.trim()) return null;
+  let t = s.isWellFormed() ? s : s.toWellFormed();
+  if (t.length > n) {
+    t = t.slice(0, n);
+    const last = t.charCodeAt(t.length - 1);
+    if (last >= 0xd800 && last <= 0xdbff) t = t.slice(0, -1);
+  }
+  return t;
+}
 const isKeyChar = (code) => (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95;
 const isSpace = (ch) => ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r';
 
@@ -209,7 +223,7 @@ export function parseVmGosProps(props = {}, at = Date.now(), { asked = false, mi
 export function normalizeGos({ at = null, edgeAt = null, asked = false, parse = null, detailed = null, extra = null, extraDropped = 0, raw = null, vapp = null, vappUnreadable = false } = {}) {
   const a = asked === true;
   const d = a && detailed && typeof detailed === 'object' && Object.keys(detailed).length ? detailed : null;
-  const r0 = a ? cap(raw, RAW_KEEP_MAX) : null;
+  const r0 = a ? cleanRaw(raw, RAW_KEEP_MAX) : null;   // 20회차: 원문은 다듬지 않는다(BOM · NBSP 가 원인이었는데 지워졌다)
   let p = a && PARSE_SET.has(parse) ? parse : null;
   // partial 은 근거 원문(raw)이 있을 때만 — 엣지가 원문 없이 partial 이라 하면 ok 로 낮춘다(점검 6회차: 화면에 '일부만 읽음' 이 세어지는데 원문 목록은 비었다).
   // 7회차: malformed 도 원문이 있을 때만(엣지가 원문 없이 malformed 라 하면 보고 없음) — partial 과 같은 규칙. 화면 '형식 못 읽음 N건' 과 원문 목록이 어긋나지 않게.

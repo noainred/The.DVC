@@ -4,6 +4,7 @@
 import { EMPTY_TOKENS } from '../../components/sortableText.js';
 
 export const REASON_TEXT = Object.freeze({
+  restFallback: 'REST 폴백 수집 — Tools 보고를 읽지 않음',
   notRead: '아직 읽지 않음(수집 전 · 꺼짐 · 엣지 미업그레이드 등)',
   notAsked: '묻지 않음(vCenter API 8.0.2 미만 또는 판 미상)',
   legacyEdge: '옛 엣지 보고 — 판정 보류(엣지 업그레이드 뒤 다시 읽음)',
@@ -54,6 +55,13 @@ export const OS_OFF_BANNER = '이 포탈의 실제 OS 수집이 꺼져 있습니
 export function toolsCell(v, unread) {
   if (v == null) return '—';
   return typeof unread === 'number' && unread > 0 ? `${n(v)} (못 읽음 ${n(unread)})` : n(v);
+}
+
+/** 보고율 분모 — VM · 템플릿 가운데 Tools 보고를 읽는 수집 경로의 VM(REST 폴백 제외 · 20회차). 못 읽으면 null. */
+export function readableOf(o) {
+  if (!o || typeof o.vms !== 'number') return null;
+  const all = o.vms + (o.templates || 0);
+  return all - (typeof o.restVms === 'number' ? o.restVms : 0);
 }
 
 /** 수 → '1,234' · 못 읽음(null · NaN)은 '—'. */

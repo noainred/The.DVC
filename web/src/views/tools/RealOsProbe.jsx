@@ -7,7 +7,7 @@ import { STable } from '../../components/STable.jsx';
 import { saveText } from '../../util/saveBlob.js';
 import { Card } from './shared.jsx';
 import { ErrorBox } from '../../components/ui.jsx';
-import { reasonText, applianceOsText, collectPhrase, OS_OFF_BANNER, toolsCell, n, pct, at, statusText, topText, managedText, archText, versionSortKey, probeFileName } from './realOsProbeText.js';
+import { reasonText, applianceOsText, readableOf, collectPhrase, OS_OFF_BANNER, toolsCell, n, pct, at, statusText, topText, managedText, archText, versionSortKey, probeFileName } from './realOsProbeText.js';
 
 const SAMPLE_VIEW = 50;   // 표본 표가 처음에 그리는 행 수 — 넘으면 제목이 밝히고 '모두 보기' 로 펼친다
 
@@ -56,7 +56,7 @@ export function RealOsProbe({ scope }) {
         <>
           <div className="kpis" style={{ marginBottom: 10 }}>
             <Card label="VM · 템플릿" value={n(all)} meta={`켜짐 ${n(t.poweredOn)}`} />
-            <Card label="Tools 보고 있음" value={n(t.detailed)} meta={`${pct(t.detailed, all)} · 꺼진 VM ${n(t.detailedOff)}`} />
+            <Card label="Tools 보고 있음" value={n(t.detailed)} meta={`${pct(t.detailed, readableOf(t))} · 꺼진 VM ${n(t.detailedOff)}${t.restVms > 0 ? ` · REST 폴백 ${n(t.restVms)}대 제외` : ''}`} />
             <Card label="Tools 11.2 이상" value={n(t.tools112)} meta={`판을 아는 VM ${n(t.toolsKnown)}${t.toolsUnread > 0 ? ` · Tools 못 읽음 ${n(t.toolsUnread)}대` : ''}`} />
             <Card label="어플라이언스 제품 정보" value={n(t.vapp)} meta={`시스템 VM ${managedText(t.managed, t.cfgRead, all)}${t.vappUnreadable > 0 ? ` · 제품 정보 읽기 거부 ${n(t.vappUnreadable)}대` : ''}`} />
           </div>
@@ -86,10 +86,10 @@ export function RealOsProbe({ scope }) {
                       <td className="right tabular" data-sort={r.poweredOn}>{n(r.poweredOn)}</td>
                       <td className="right tabular" data-sort={r.toolsRunning ?? '—'}>{toolsCell(r.toolsRunning, r.toolsUnread)}</td>
                       <td className="right tabular" data-sort={r.tools112 ?? '—'}>{toolsCell(r.tools112, r.toolsUnread)}</td>
-                      <td className="right tabular" data-sort={r.detailed}><b>{n(r.detailed)}</b></td>
-                      <td className="right tabular" data-sort={total ? r.detailed / total : ''}>{pct(r.detailed, total)}</td>
-                      <td className="right tabular" data-sort={r.vapp}>{n(r.vapp)}</td>
-                      <td className="right tabular" data-sort={r.cfgRead ? r.managed : ''}>{managedText(r.managed, r.cfgRead, total)}</td>
+                      <td className="right tabular" data-sort={r.detailed ?? '—'}><b>{n(r.detailed)}</b></td>
+                      <td className="right tabular" data-sort={r.detailed != null && readableOf(r) ? r.detailed / readableOf(r) : '—'}>{pct(r.detailed, readableOf(r))}</td>
+                      <td className="right tabular" data-sort={r.vapp ?? '—'}>{n(r.vapp)}</td>
+                      <td className="right tabular" data-sort={r.cfgRead ? r.managed : '—'}>{managedText(r.managed, r.cfgRead, readableOf(r))}</td>
                       <td style={{ whiteSpace: 'normal', minWidth: 180, fontSize: 12, color: s.tone === 'amber' ? 'var(--amber)' : undefined }} className={s.tone === 'muted' ? 'muted' : ''}>{s.text}</td>
                     </tr>
                   );

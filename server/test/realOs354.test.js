@@ -11,13 +11,13 @@ import {
   sanitizeVmGos, DETAIL_KEYS, GOS_SOAP_VERSION, normalizeGos, PARSE_OUTCOMES, cleanText, osUnreadableRetryMs,
 } from '../src/inventory/guestDetail.js';
 import { buildOsProbe, noDetailReason, NO_DETAIL_REASONS, reportedOsName } from '../src/inventory/osProbe.js';
-import { refreshVmCfg, _resetVmCfgRetry, isPathFault, vmCfgRetryOf, OS_UNREADABLE_RETRY_MS } from '../src/vmcfg/collect.js';
+import { refreshVmCfg, _resetVmCfgRetry, isPathFault, vmCfgRetryOf, OS_UNREADABLE_RETRY_MS, OS_STATUS_RESET } from '../src/vmcfg/collect.js';
 import { _resetVmCfgCache, get as cacheGet, statusOf, vmCfgStatus, setStatus } from '../src/vmcfg/cache.js';
 import { sanitizeInventoryList } from '../src/routes/central.js';
 import { scopedOsProbe } from '../src/routes/admin/opsSettings.js';
 import { VimSoapClient } from '../src/vcenter/soapClient.js';
 import { parseObjectContent } from '../src/vcenter/soapParse.js';
-import { REASON_TEXT, reasonText, applianceOsText, collectPhrase, OS_OFF_BANNER, toolsCell, pct, n as numText, statusText, periodText, topText, managedText, archText, notAskedText, versionSortKey } from '../../web/src/views/tools/realOsProbeText.js';
+import { REASON_TEXT, reasonText, applianceOsText, readableOf, collectPhrase, OS_OFF_BANNER, toolsCell, pct, n as numText, statusText, periodText, topText, managedText, archText, notAskedText, versionSortKey } from '../../web/src/views/tools/realOsProbeText.js';
 
 const ROCKY = "architecture='X86' bitness='64' distroName='Rocky Linux' distroVersion='9.4' familyName='Linux' kernelVersion='5.14.0-427.13.1.el9_4.x86_64' prettyName='Rocky Linux 9.4 (Blue Onyx)'";
 
@@ -270,7 +270,7 @@ test('⑧ 점검 집계 — 법인별 개수 · 종류 · 사유 · 어플라이
   const p = buildOsProbe(vms, [{ id: 'vc1', name: 'OC1', version: '8.0.3' }, { id: 'vc2', name: 'OC2' }], [{ vcenterId: 'vc1', osAt: 5, osAsked: true, osApiVersion: '8.0.3.0' }], { now: 10 });
   assert.equal(p.total.vms, 11); assert.equal(p.total.templates, 1);
   assert.equal(p.total.detailed, 3); assert.equal(p.total.detailedOff, 1);
-  assert.deepEqual(p.noDetail, { notRead: 1, notAsked: 1, legacyEdge: 0, unreadable: 0, emptyValues: 0, unparsed: 1, template: 1, toolsOld: 1, toolsNotRunning: 1, poweredOff: 1, toolsUnknown: 1, other: 1 },
+  assert.deepEqual(p.noDetail, { restFallback: 0, notRead: 1, notAsked: 1, legacyEdge: 0, unreadable: 0, emptyValues: 0, unparsed: 1, template: 1, toolsOld: 1, toolsNotRunning: 1, poweredOff: 1, toolsUnknown: 1, other: 1 },
     '형식을 못 읽은 보고(raw · extra)는 Tools 미보고(other)와 섞지 않는다');
   const oc1 = p.vcenters.find((r) => r.id === 'vc1');
   assert.equal(oc1.name, 'OC1'); assert.equal(oc1.detailed, 2); assert.equal(oc1.status.apiVersion, '8.0.3.0');
@@ -408,7 +408,7 @@ test('R1 샘플 — 아키텍처는 다른 줄 · addl · cpe · build 는 첫 �
     vm('vm-1', 'vc1', { gos: mk('X86', 'jammy', 'cpe:1') }), vm('vm-2', 'vc1', { gos: mk('Arm', 'jammy-arm', 'cpe:2') }),
     vm('vm-3', 'vc1', { gos: mk('Arm', 'jammy-arm', 'cpe:3') }), vm('vm-4', 'vc1', { gos: mk('X86', 'jammy', 'cpe:1') }),
   ], [{ id: 'vc1' }], [], { now: 1 });
-  assert.equal(p.schema, 9);
+  assert.equal(p.schema, 10);
   const x86 = p.samples.find((s) => s.architecture === 'X86');
   const arm = p.samples.find((s) => s.architecture === 'Arm');
   assert.equal(x86.count, 2); assert.equal(arm.count, 2);
@@ -1277,4 +1277,55 @@ test('R19 Tools 를 못 읽은 VM(REST 폴백)은 0 이 아니다 — 전부 못
   assert.equal(toolsCell(R.toolsRunning, R.toolsUnread), '—');
   assert.equal(toolsCell(S.toolsRunning, S.toolsUnread), '1 (못 읽음 1)');
   assert.equal(toolsCell(0, 0), '0');
+});
+
+/* ------------------------------ 점검 20회차 ------------------------------ */
+
+test('R20 수집 끄기는 os 상태 칸 전부를 지운다 — 성공 없이 예산 건너뜀만 있던 vCenter 도', async () => {
+  _resetVmCfgCache(); _resetVmCfgRetry();
+  const c = fakeClient();
+  await refreshVmCfg(c, 'vcO', ['vm-1', 'vm-2', 'vm-3'], { now: NOW, budgetMs: -1, settings: { ...SET, vmCfgScan: false } });
+  const before = statusOf('vcO');
+  assert.equal(before.osSkipReason, 'budget');
+  assert.equal(before.osLeft, 3);
+  await refreshVmCfg(c, 'vcO', ['vm-1', 'vm-2', 'vm-3'], { now: NOW + 1, settings: { ...SET, vmCfgScan: false, vmOsScan: false } });
+  const after = statusOf('vcO');
+  for (const [k, v] of Object.entries(OS_STATUS_RESET)) assert.deepEqual(after[k], v, k);
+  // 수집기가 쓰는 os 상태 칸이 모두 초기화 목록에 있다(새 칸을 더하고 목록을 잊지 않게).
+  const src = fs.readFileSync(new URL('../src/vmcfg/collect.js', import.meta.url), 'utf8');
+  const used = new Set([...src.matchAll(/\b(os[A-Z][A-Za-z]+):/g)].map((m) => m[1]));
+  for (const k of used) assert.ok(Object.hasOwn(OS_STATUS_RESET, k), `초기화 목록에 없는 os 상태 칸: ${k}`);
+});
+
+test('R20 진단 원문은 다듬지 않는다 — 다시 읽으면 같은 판정(BOM · NBSP)', () => {
+  for (const lead of ['﻿', ' ']) {
+    const s = `${lead}prettyName='Rocky Linux 9.4' distroName='Rocky'`;
+    const g = parseVmGosProps({ 'guest.guestDetailedData': s }, 1, { asked: true });
+    assert.equal(g.parse, 'partial');
+    assert.equal(g.raw, s, '원문 그대로');
+    assert.equal(parseVmGosProps({ 'guest.guestDetailedData': g.raw }, 1, { asked: true }).parse, g.parse, '다시 읽어도 같은 판정');
+    assert.deepEqual(sanitizeVmGos(g, 10), g, '엣지 정제 고정점');
+  }
+  assert.equal(normalizeGos({ asked: true, raw: '   ' }).raw, null, '공백만이면 보고 없음(예전과 같다)');
+});
+
+test('R20 REST 폴백 행은 보고 칸에 넣지 않는다 — 사유 restFallback · 보고율 분모에서 뺀다', () => {
+  const soapVm = (id) => ({ id, vcenterId: 'vcS', powerState: 'POWERED_ON', toolsStatus: 'RUNNING', toolsVersion: 12352, gos: rocky });
+  const p = buildOsProbe([
+    { id: 'r1', vcenterId: 'vcR', powerState: 'POWERED_ON' }, { id: 'r2', vcenterId: 'vcR', powerState: 'POWERED_ON', gos: rocky },
+    soapVm('s1'), soapVm('s2'),
+    { id: 'e1', vcenterId: 'vcE', powerState: 'POWERED_ON' },
+  ], [{ id: 'vcR', collectSource: 'rest' }, { id: 'vcS', collectSource: 'direct' }, { id: 'vcE', collectSource: 'site', collectMethod: 'rest' }], [], { now: 2 });
+  const R = p.vcenters.find((r) => r.id === 'vcR');
+  const E = p.vcenters.find((r) => r.id === 'vcE');
+  for (const row of [R, E]) {
+    assert.deepEqual([row.detailed, row.vapp, row.read, row.cfgRead], [null, null, null, null]);
+    assert.equal(row.restVms, row.vms);
+    assert.equal(pct(row.detailed, readableOf(row)), '—');
+  }
+  assert.equal(R.noDetail.restFallback, 2, 'REST 행에 낡은 gos 가 있어도 보고로 세지 않는다');
+  assert.equal(p.total.restVms, 3);
+  assert.equal(p.total.detailed, 2);
+  assert.equal(pct(p.total.detailed, readableOf(p.total)), '100%', '함대 보고율 분모 = REST 폴백 제외');
+  assert.ok(REASON_TEXT.restFallback);
 });

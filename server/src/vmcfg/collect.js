@@ -21,6 +21,12 @@ export function dropVcRetry(vcId) { _retry.cfg.drop(vcId); _retry.dev.drop(vcId)
 /** 지금 쉬는 os VM 수 · 가장 이른 다음 시도(쉼이 끝난 기록은 세지 않는다 — 12 · 13회차). 수집 전 · 실패 직후 같은 함수. */
 export { OS_UNREADABLE_RETRY_MS };   // 14회차 상한(판정은 guestDetail.js osUnreadableRetryMs 하나)
 const OS_BACKOFF_ENDS_MAX = 64;
+/** os 상태 칸 전부 — 끄기 초기화가 이 목록 하나를 쓴다(새 칸을 더하면 여기에도 — 시험이 setStatus 의 os 칸과 대조). */
+export const OS_STATUS_RESET = Object.freeze({
+  osAt: null, osError: null, osErrorAt: null, osAsked: null, osApiVersion: null, osFetched: null, osCut: 0, osLeft: null,
+  osSkippedAt: null, osSkipReason: null, osBackoffUntil: 0, osBackoffVms: 0, osBackoffNextAt: null, osBackoffEnds: [],
+});
+const OS_STATUS_KEYS = new Set(Object.keys(OS_STATUS_RESET));
 function osRestingOf(vcId, vmRefs, now) {
   let resting = 0;
   let nextAt = null;
@@ -89,7 +95,8 @@ export async function refreshVmCfg(c, vcId, vmRefs, { now = Date.now(), budgetMs
   if (!osOn) {
     dropKind(vcId, 'os'); _retry.os.drop(vcId);
     const so = statusOf(vcId);
-    if (so && (so.osAt != null || so.osBackoffUntil || so.osError)) setStatus(vcId, { osAt: null, osCut: 0, osSkipReason: null, osError: null, osErrorAt: null, osBackoffUntil: 0, osBackoffVms: 0, osBackoffNextAt: null, osBackoffEnds: [], osLeft: null });
+    // 20회차(재현): os 칸이 하나라도 남았으면 **전부** 지운다 — 예전 조건(osAt · 쉼 · 오류)은 성공 없이 '예산 건너뜀' 만 있던 vCenter 의 건너뜀 · 남은 수 · 판을 남겼다.
+    if (so && Object.entries(so).some(([k, v]) => OS_STATUS_KEYS.has(k) && v != null && v !== 0 && v !== false && !(Array.isArray(v) && !v.length))) setStatus(vcId, OS_STATUS_RESET);
   }
   if (!cfgOn && !osOn) return { skipped: 'off' };
   const live = new Set(vmRefs);
