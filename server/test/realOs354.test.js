@@ -270,7 +270,7 @@ test('⑧ 점검 집계 — 법인별 개수 · 종류 · 사유 · 어플라이
   const p = buildOsProbe(vms, [{ id: 'vc1', name: 'OC1', version: '8.0.3' }, { id: 'vc2', name: 'OC2' }], [{ vcenterId: 'vc1', osAt: 5, osAsked: true, osApiVersion: '8.0.3.0' }], { now: 10 });
   assert.equal(p.total.vms, 11); assert.equal(p.total.templates, 1);
   assert.equal(p.total.detailed, 3); assert.equal(p.total.detailedOff, 1);
-  assert.deepEqual(p.noDetail, { restFallback: 0, notRead: 1, notAsked: 1, legacyEdge: 0, unreadable: 0, emptyValues: 0, unparsed: 1, template: 1, toolsOld: 1, toolsNotRunning: 1, poweredOff: 1, toolsUnknown: 1, other: 1 },
+  assert.deepEqual(p.noDetail, { mockFill: 0, restFallback: 0, notRead: 1, notAsked: 1, legacyEdge: 0, unreadable: 0, emptyValues: 0, unparsed: 1, template: 1, toolsOld: 1, toolsNotRunning: 1, poweredOff: 1, toolsUnknown: 1, other: 1 },
     '형식을 못 읽은 보고(raw · extra)는 Tools 미보고(other)와 섞지 않는다');
   const oc1 = p.vcenters.find((r) => r.id === 'vc1');
   assert.equal(oc1.name, 'OC1'); assert.equal(oc1.detailed, 2); assert.equal(oc1.status.apiVersion, '8.0.3.0');
@@ -408,7 +408,7 @@ test('R1 샘플 — 아키텍처는 다른 줄 · addl · cpe · build 는 첫 �
     vm('vm-1', 'vc1', { gos: mk('X86', 'jammy', 'cpe:1') }), vm('vm-2', 'vc1', { gos: mk('Arm', 'jammy-arm', 'cpe:2') }),
     vm('vm-3', 'vc1', { gos: mk('Arm', 'jammy-arm', 'cpe:3') }), vm('vm-4', 'vc1', { gos: mk('X86', 'jammy', 'cpe:1') }),
   ], [{ id: 'vc1' }], [], { now: 1 });
-  assert.equal(p.schema, 14);
+  assert.equal(p.schema, 15);
   const x86 = p.samples.find((s) => s.architecture === 'X86');
   const arm = p.samples.find((s) => s.architecture === 'Arm');
   assert.equal(x86.count, 2); assert.equal(arm.count, 2);
@@ -1552,4 +1552,35 @@ test('R31 점검 중 · 정상 캐시 · VM 0 은 인벤토리 있음(호스트�
   assert.equal(z.vms, 0);
   assert.equal(n.noInventory, true, '호스트도 VM 도 없으면 인벤토리 없음');
   assert.equal(p.total.vcNoInventory, 1);
+});
+
+/* ------------------------------ 점검 32회차 ------------------------------ */
+
+test('R32 auto 폴백 데모 데이터(vc.mock)는 실측에서 뺀다 — 사유 mockFill · 보고 칸 · 표본 · 분모', async () => {
+  const { generateSnapshot } = await import('../src/mock/generator.js');
+  const snap = generateSnapshot();
+  const mockId = snap.vcenters[0].id;
+  snap.vcenters[0] = { ...snap.vcenters[0], mock: true };
+  const before = scopedOsProbe({ role: 'admin' }, generateSnapshot(), { statuses: [], now: NOW, settings: SET, demo: false });
+  const p = scopedOsProbe({ role: 'admin' }, snap, { statuses: [], now: NOW, settings: SET, demo: false });
+  const row = p.vcenters.find((r) => r.id === mockId);
+  assert.equal(row.mock, true);
+  assert.equal(row.detailed, null, '전부 데모인 행은 보고 칸 —');
+  assert.equal(row.noDetail.mockFill, row.mockVms);
+  assert.ok(p.total.mockVms > 0);
+  assert.ok(p.total.detailed < before.total.detailed, '함대 보고 수에서 빠진다');
+  const sampleSum = p.samples.reduce((s, x) => s + x.count, 0) + (p.samplesOmitted ? 0 : 0);
+  assert.ok(sampleSum <= p.total.detailed);
+  assert.equal(readableOf(p.total), p.total.vms + p.total.templates - p.total.restVms - p.total.mockVms);
+  assert.match(statusText(row.status, row, {}).text, /^auto 폴백 — .*실측 아님/);
+  assert.ok(REASON_TEXT.mockFill);
+});
+
+test('R32 인증 정지 vCenter 는 이어 읽기를 약속하지 않는다 · 꺼짐 배너는 점검 · 정지 예외를 밝힌다', () => {
+  const vcs = [{ id: 'a', status: 'unreachable', stale: true, authStopped: { reason: 'auth', at: 1 }, collectSource: 'direct' }];
+  const p = buildOsProbe([{ id: 'v', vcenterId: 'a', gos: rocky, toolsStatus: 'RUNNING', toolsVersion: 12352 }], vcs, [{ vcenterId: 'a', osAt: NOW, osAsked: true, osLeft: 5, osBackoffVms: 2, osBackoffNextAt: NOW + 60_000, osBackoffEnds: [[NOW + 60_000, 2]] }], { now: NOW });
+  const t = statusText(p.vcenters[0].status, p.vcenters[0], {});
+  assert.match(t.text, /^인증 실패로 수집 정지/);
+  assert.doesNotMatch(t.text, /다음 주기|다음 시도/);
+  assert.match(OS_OFF_BANNER, /점검 중 · 인증 정지 vCenter 는 수집 주기가 돌지 않아 마지막 값이 남습니다/);
 });

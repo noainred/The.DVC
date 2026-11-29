@@ -4,6 +4,7 @@
 import { EMPTY_TOKENS } from '../../components/sortableText.js';
 
 export const REASON_TEXT = Object.freeze({
+  mockFill: 'auto 폴백 — 접속 실패 vCenter 를 데모 데이터로 채움(실측 아님)',
   restFallback: 'REST 폴백 수집 — Tools 보고를 읽지 않음',
   notRead: '아직 읽지 않음(수집 전 · 꺼짐 · 엣지 미업그레이드 등)',
   notAsked: '묻지 않음(vCenter API 8.0.2 미만 또는 판 미상)',
@@ -59,7 +60,7 @@ export function collectPhrase(collect, demo = false) {
 /** 수집 꺼짐 배너를 보일 것인가 — 데모는 수집 설정과 무관하게 값을 만들므로 보이지 않는다(24회차 · demo.md). */
 export function showOsOffBanner(data) { return !!data && !data.demo && data.collect?.osEnabled === false; }
 
-export const OS_OFF_BANNER = '이 포탈의 실제 OS 수집이 꺼져 있습니다(VM_OS_SCAN=false). 이 포탈이 직접 수집하는 vCenter 는 새 값이 들어오지 않고, 이미 읽은 값도 다음 수집 주기에 지워져 ‘아직 읽지 않음’ 으로 셉니다.';
+export const OS_OFF_BANNER = '이 포탈의 실제 OS 수집이 꺼져 있습니다(VM_OS_SCAN=false). 이 포탈이 직접 수집하는 vCenter 는 새 값이 들어오지 않고, 이미 읽은 값도 다음 수집 주기에 지워져 ‘아직 읽지 않음’ 으로 셉니다(점검 중 · 인증 정지 vCenter 는 수집 주기가 돌지 않아 마지막 값이 남습니다).';
 
 /** Tools 칸 — 못 읽었으면 '—', 일부만 못 읽었으면 '(못 읽음 N)' 을 덧붙인다(19회차: REST 폴백 행이 0 으로 보였다). */
 export function toolsCell(v, unread) {
@@ -71,7 +72,7 @@ export function toolsCell(v, unread) {
 export function readableOf(o) {
   if (!o || typeof o.vms !== 'number') return null;
   const all = o.vms + (o.templates || 0);
-  return all - (typeof o.restVms === 'number' ? o.restVms : 0);
+  return all - (typeof o.restVms === 'number' ? o.restVms : 0) - (typeof o.mockVms === 'number' ? o.mockVms : 0);   // 32회차: auto 폴백 데모 VM 도 뺀다
 }
 
 /** 수 → '1,234' · 못 읽음(null · NaN)은 '—'. */
@@ -113,6 +114,9 @@ export function statusText(st, row = null, ctx = null) {
   if (row?.noInventory) return { text: NO_INV_TEXT[row.vcStatus] || '인벤토리 없음', tone: row.vcStatus === 'disabled' ? 'muted' : 'amber' };
   // 31회차(재현): 점검 중 vCenter 는 수집이 멈춘다(store.js — 직접 · 위임 모두) — 오래됨 여부와 상관없이 그 사실을 먼저 말하고,
   //   '다음 주기에 이어서' · '다음 시도 …' 같은 이어 읽기 약속은 하지 않는다(정상 수집 뒤 점검으로 바꾼 행이 정상 톤 '… · Tools 보고 요청' 이었다).
+  // 32회차(재현): auto 폴백 데모 데이터 · 인증 정지도 수집이 멈춘 상태다 — 이어 읽기를 약속하지 않는다(점검 중과 같은 규칙).
+  if (row?.mock) return { text: 'auto 폴백 — 접속 실패로 데모 데이터로 채움(실측 아님)', tone: 'amber' };
+  if (row?.authStopped) return { text: `인증 실패로 수집 정지 — 자격증명을 고치거나 ‘지금 수집’ 전까지 재개되지 않음${row.stale ? ' · 마지막 정상 수집 값' : ''}${st?.osAt != null ? ` · 마지막 실제 OS 수집 ${at(st.osAt)}` : ''}`, tone: 'amber' };
   if (row?.vcStatus === 'maintenance') {
     const site = row.collectSource === 'site' ? '(엣지 보고)' : '';
     return { text: `점검 중${site} — 수집 멈춤${row.stale ? ' · 마지막 정상 수집 값' : ''}${st?.osAt != null ? ` · 마지막 실제 OS 수집 ${at(st.osAt)}` : ''}`, tone: 'amber' };

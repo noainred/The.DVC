@@ -12,6 +12,7 @@ import { toolsRead, toolsRunningOf } from './vmToolsDist.js';   // 19회차: Too
 // 4: 점검 4회차 — 사유 emptyValues · total.extraDropped · status.osErrorAt.
 // 5: 점검 5회차 구조 재설계 — 사유는 vm.gos.parse 로 · unparsed[].parse · total.partialVms · detailedAge · collectSource 'rest' · collectMethod.
 // 6: 점검 10회차 — 사유 legacyEdge · total.legacyVms(옛 엣지 원문은 판정 보류).
+// 15: 점검 32회차 — 사유 mockFill · mockVms(auto 폴백 데모 데이터는 실측에서 뺀다) · 행 mock · authStopped.
 // 14: 점검 31회차 — noInventory 는 호스트 수도 본다(hostCounts) · 점검 중 행 상태 글은 수집 멈춤.
 // 13: 점검 30회차 — 행 edgeStale · receivedAt(오래됨 원인) · noInventory 는 이월 값 기준.
 // 12: 점검 29회차 — 행 vcStatus · stale · noInventory(인벤토리 없는 행은 수 칸 null) · total.vcNoInventory · 미래 시각은 detailedAge.unknown.
@@ -20,7 +21,7 @@ import { toolsRead, toolsRunningOf } from './vmToolsDist.js';   // 19회차: Too
 // 9: 점검 19회차 — toolsUnread(행 · total — 못 읽은 Tools 는 0 이 아니다 · 전부 못 읽은 행은 Tools 칸 null) · status.osLeft(상한 전 남은 수) · 쉼 수는 조회 시각 기준.
 // 8: 점검 15회차 — appliances[].osMissing(Tools 보고 OS 가 없는 VM 수 — 부분 합을 전체 분포처럼 보이지 않게) · collect.unreadableRetryMs(응답 — 라우트).
 // 7: 점검 14회차 — 사유 unreadable(vCenter 가 missingSet 으로 읽기 거부) · total.vappUnreadable(제품 정보 읽기 거부 — 어플라이언스 아님과 다르다).
-export const PROBE_SCHEMA = 14;
+export const PROBE_SCHEMA = 15;
 const SAMPLE_MAX = 300;
 const RAW_MAX = 50;
 const VAPP_MAX = 100;
@@ -28,7 +29,7 @@ const MANAGED_MAX = 50;
 const TOP_MAX = 5;
 
 /** 보고가 없는 VM 의 사유 — 앞의 것부터 처음 맞는 하나. 화면 문구는 웹 realOsProbeText.js 가 같은 키로 소유한다. */
-export const NO_DETAIL_REASONS = Object.freeze(['restFallback', 'notRead', 'notAsked', 'legacyEdge', 'unreadable', 'emptyValues', 'unparsed', 'template', 'toolsOld', 'toolsNotRunning', 'poweredOff', 'toolsUnknown', 'other']);
+export const NO_DETAIL_REASONS = Object.freeze(['mockFill', 'restFallback', 'notRead', 'notAsked', 'legacyEdge', 'unreadable', 'emptyValues', 'unparsed', 'template', 'toolsOld', 'toolsNotRunning', 'poweredOff', 'toolsUnknown', 'other']);
 
 /**
  * 보고에 붙일 OS 이름 — prettyName, 없으면 '이름 + distroVersion'(이름은 distroName, 없으면 familyName). 이름이 하나도 없으면 '(이름 없는 보고)'(지어내지 않는다 · 16회차).
@@ -115,7 +116,7 @@ export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now
     if (!r) {
       r = {
         id, name: null, version: null, build: null, collectSource: null, collectMethod: null,
-        vms: 0, templates: 0, poweredOn: 0, toolsRunning: 0, toolsKnown: 0, tools112: 0, toolsUnread: 0, restVms: 0,
+        vms: 0, templates: 0, poweredOn: 0, toolsRunning: 0, toolsKnown: 0, tools112: 0, toolsUnread: 0, restVms: 0, mockVms: 0,
         read: 0, asked: 0, detailed: 0, detailedOff: 0, vapp: 0, managed: 0, cfgRead: 0,
         noDetail: Object.fromEntries(NO_DETAIL_REASONS.map((k) => [k, 0])),
         status: null,
@@ -140,6 +141,10 @@ export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now
     r.stale = vc.stale === true;
     // 30회차(재현): 오래됨의 원인을 가를 칸 — 위임(site) 행은 push 지연만으로도 stale 이다(store.js 위임 분기 pushStale). edgeStale 은 엣지가 자기 lastGood 을 이월한 것.
     r.edgeStale = vc.edgeStale === true;
+    // 32회차(재현): 수집 상태를 정하는 칸 둘 더 — DATA_SOURCE=auto 가 접속 실패 vCenter 를 데모 데이터로 채운 행(store.js pushSite mock:true)과
+    //   인증 실패로 주기 수집이 정지된 행(authStopped — 사용자가 자격증명을 고치거나 '지금 수집' 전까지 재개되지 않는다).
+    r.mock = vc.mock === true;
+    r.authStopped = !!(vc.authStopped && typeof vc.authStopped === 'object');
     r.receivedAt = Number.isFinite(vc.receivedAt) && vc.receivedAt > 0 ? vc.receivedAt : null;
   }
   const samples = new Map();
@@ -149,7 +154,7 @@ export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now
   const managed = new Map();
   // cfgRead(점검 2회차): 시스템 VM(managedBy)은 vm.cfg 를 읽은 VM 에서만 셀 수 있다 — 못 읽은 VM 을 0 으로 섞지 않게 분모를 함께 싣는다.
   // unparsedVms: 형식을 못 읽은 원문(raw)이 있는 VM 수(가짓수 상한과 무관한 전체 — 화면이 목록 합으로 세지 않게).
-  const total = { vms: 0, templates: 0, poweredOn: 0, toolsRunning: 0, toolsKnown: 0, tools112: 0, toolsUnread: 0, restVms: 0, read: 0, asked: 0, detailed: 0, detailedOff: 0, vapp: 0, managed: 0, cfgRead: 0, unparsedVms: 0, partialVms: 0, legacyVms: 0, vappUnreadable: 0, extraDropped: 0 };
+  const total = { vms: 0, templates: 0, poweredOn: 0, toolsRunning: 0, toolsKnown: 0, tools112: 0, toolsUnread: 0, restVms: 0, mockVms: 0, read: 0, asked: 0, detailed: 0, detailedOff: 0, vapp: 0, managed: 0, cfgRead: 0, unparsedVms: 0, partialVms: 0, legacyVms: 0, vappUnreadable: 0, extraDropped: 0 };
   // 점검 5회차: 보고를 **읽은 시각** 기준 나이(루트 규칙 '오래됨은 따로 센다' — 판정 문턱을 지어내지 않고 구간만 센다). 보고 있음(detailed)만.
   const detailedAge = { d1: 0, d7: 0, older: 0, unknown: 0 };
   const noDetail = Object.fromEntries(NO_DETAIL_REASONS.map((k) => [k, 0]));
@@ -167,6 +172,12 @@ export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now
     if (t != null) add('toolsKnown');
     if (t === true) add('tools112');
     // 20회차: REST 폴백 행(엣지 REST 포함)은 Tools 보고 · 제품 정보 · 구성을 읽지 않는다 — 그 VM 은 보고 칸에 넣지 않고 따로 센다(0 이 아니다).
+    // 32회차: auto 폴백 데모 데이터는 실측이 아니다 — 보고 칸 · 표본 · 원문 · 어플라이언스 · 함대 합에 넣지 않고 따로 센다(REST 폴백과 같은 자리).
+    if (r.mock) {
+      add('mockVms');
+      r.noDetail.mockFill += 1; noDetail.mockFill += 1;
+      continue;
+    }
     const restRow = r.collectSource === 'rest' || r.collectMethod === 'rest';
     if (restRow) {
       add('restVms');
@@ -267,13 +278,13 @@ export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now
     r.noInventory = !!r.vcStatus && !carried && r.vms + r.templates === 0 && hostsHere === 0;
     if (!r.noInventory) continue;
     total.vcNoInventory += 1;
-    for (const k of ['vms', 'templates', 'poweredOn', 'toolsRunning', 'toolsKnown', 'tools112', 'toolsUnread', 'restVms', 'read', 'asked', 'detailed', 'detailedOff', 'vapp', 'managed', 'cfgRead']) r[k] = null;
+    for (const k of ['vms', 'templates', 'poweredOn', 'toolsRunning', 'toolsKnown', 'tools112', 'toolsUnread', 'restVms', 'mockVms', 'read', 'asked', 'detailed', 'detailedOff', 'vapp', 'managed', 'cfgRead']) r[k] = null;
   }
   for (const o of [...rowBy.values(), total]) {
     if (o.noInventory) continue;
     if (o.toolsUnread > 0 && o.toolsUnread >= o.vms + o.templates) { o.toolsRunning = null; o.toolsKnown = null; o.tools112 = null; }
     // 20회차: 전부 REST 폴백인 행 · 함대는 보고 칸을 null(못 읽음 — 화면 '—')로. 보고율 분모는 화면이 (VM · 템플릿 − restVms)로 낸다.
-    if (o.restVms > 0 && o.restVms >= o.vms + o.templates) { o.read = null; o.asked = null; o.detailed = null; o.detailedOff = null; o.vapp = null; o.managed = null; o.cfgRead = null; }
+    if ((o.restVms || 0) + (o.mockVms || 0) > 0 && (o.restVms || 0) + (o.mockVms || 0) >= o.vms + o.templates) { o.read = null; o.asked = null; o.detailed = null; o.detailedOff = null; o.vapp = null; o.managed = null; o.cfgRead = null; }
     // 25회차(재현): 보고(gos)를 하나도 받지 못한 행 · 함대(옛 엣지 · 수집 꺼짐 · 재기동 뒤 첫 주기 전)는 보고 · 제품 정보 칸이 0 이 아니라 못 읽음(null — 화면 '—').
     //   read 는 '받은 VM 수' 라 0 이 사실이다(그대로). 사유는 noDetail.notRead 가 센다.
     else if (o.read === 0 && o.vms + o.templates - (o.restVms || 0) > 0) { o.asked = null; o.detailed = null; o.detailedOff = null; o.vapp = null; }
