@@ -12,13 +12,13 @@
 
 | 사실 | 위치 |
 |---|---|
-| Summary ‘OS별 합계’ 는 `osFamily()` 로 분류 — Windows · RHEL · Ubuntu · CentOS · SUSE · Debian 6종 + Other. Rocky · Alma 분기가 없다 | `server/src/routes/api/shared.js:93` · `routes/api/inventory.js:219` |
-| 분류 입력 `vm.guestOS` 는 `summary.config.guestFullName` — **사람이 VM 에 설정한 게스트 OS 유형**이고 게스트 안에서 확인한 값이 아니다 | `server/src/vcenter/soapClient.js:2253` · `inventory/osKind.js` 머리말 |
+| Summary ‘OS별 합계’ 는 `osFamily()` 로 분류 — Windows · RHEL · Ubuntu · CentOS · SUSE · Debian 6종 + Other. Rocky · Alma 분기가 없다 | `server/src/routes/api/shared.js` `osFamily` · `routes/api/inventory.js` OS 합계 |
+| 분류 입력 `vm.guestOS` 는 `summary.config.guestFullName` — **사람이 VM 에 설정한 게스트 OS 유형**이고 게스트 안에서 확인한 값이 아니다(못 읽으면 자리표시 'unknown') | `server/src/vcenter/soapClient.js` `guestOS:` 대입 · `inventory/osKind.js` 머리말 |
 | VM 구성 수집(vmcfg)이 Tools 가 보고한 `guest.guestId` · `guest.guestFullName` 을 이미 읽는다(`cfg.guestIdTools` · `guestNameTools`) — 합계 표는 쓰지 않는다 | `server/src/vmcfg/parse.js:22,75` |
 | ‘실제 OS 스캔’ 이 이미 있다 — 게스트 계정으로 `/etc/os-release` · `Win32_OperatingSystem` 을 읽는다. 기본 **꺼짐** · 12시간 주기 · 회당 200대 · 계정 필요 · JSON 파일 저장 · 중앙 직접 수집 대상만 | `server/src/inventory/{osScanner,osDetect,osStore}.js` |
 | 실제 OS 분류기(`classifyOs`)에는 Rocky · AlmaLinux · Oracle · Amazon · Fedora 가 있다 — `osFamily()` 와 **판정이 두 벌** | `server/src/inventory/osDetect.js:30` |
 | 없는 속성 경로를 요청하면 요청 전체가 InvalidProperty 가 된다 | `server/src/vmcfg/parse.js:19` 주석 |
-| 엣지가 올린 인벤토리 글자 필드는 중앙 화이트리스트(`INV_TEXT_KEYS`)로 정제한다 — 새 필드는 여기에도 넣어야 한다 | `server/src/routes/central.js:659` |
+| 엣지가 올린 VM 원소는 `sanitizeInventoryList` 가 **모르는 필드를 그대로 통과**시키고, `INV_TEXT_KEYS` 등은 모양만 좁힌다(객체 → null). 구조 필드(`vm.gos` 등)는 **전용 정제기**(`sanitizeVmGos`)를 이 함수에 더해 아는 키 · 상한으로 좁힌다 — 새 구조 필드도 같은 방식(27회차 정정: 예전 이 줄은 '화이트리스트로 정제' 라 적었다) | `server/src/routes/central.js` `sanitizeInventoryList` |
 
 ## 3. 외부 사실(2026-11-27 Broadcom API 문서 · William Lam 글로 확인)
 

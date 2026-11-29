@@ -25,6 +25,8 @@ export const REASON_TEXT = Object.freeze({
  */
 export function reasonText(key, collect = null, demo = false) {
   const base = REASON_TEXT[key] || key;
+  // 27회차: 데모는 키보다 먼저 본다 — 데모에는 수집 전 · 꺼짐 · 엣지 미업그레이드가 원인이 아니다(생성기가 일부러 뺀 VM).
+  if (demo && key === 'notRead') return '아직 읽지 않음(데모 데이터에 보고가 없는 VM)';
   if (key !== 'unreadable') return base;
   if (demo) return 'vCenter 가 읽기를 거부(권한 등)';   // 24 · 26회차: 데모에는 수집기가 없다 — 재요청 · 꺼짐을 말하지 않는다
   // 23회차(재현): 이 포탈 수집이 꺼졌으면 '이 포탈이 다시 묻는다' 고 말하지 않는다(꺼짐 배너와 어긋났다).

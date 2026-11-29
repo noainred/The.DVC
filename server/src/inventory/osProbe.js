@@ -232,7 +232,7 @@ export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now
       if (d.distroAddlVersion) bump(e.addl, d.distroAddlVersion, 1);
       if (d.cpeString) bump(e.cpe, d.cpeString, 1);
       if (d.buildNumber) bump(e.build, d.buildNumber, 1);
-      bump(e.configOs, typeof vm.guestOS === 'string' && vm.guestOS ? vm.guestOS : '—', 1);
+      bump(e.configOs, knownText(vm.guestOS) ?? '—', 1);   // 27회차: 수집기 자리표시 'unknown' 도 못 읽음('—' 한 칸)
       if (vm.cfg?.guestIdTools) bump(e.toolsGuestId, vm.cfg.guestIdTools, 1);
       // 어플라이언스 = 제품 정보(OVF)가 있는 VM 만. 확장이 관리하는 VM(managedBy — 복제본 · vCLS 등)은 따로 센다(복제본을 어플라이언스라 부르지 않는다).
       if (g.vapp) e.appliance += 1;

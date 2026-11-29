@@ -1428,3 +1428,22 @@ test('R25 보고를 하나도 받지 못한 행 · 함대는 보고 칸이 못 �
   assert.equal(mixed.total.detailed, 1, '함대는 일부라도 받았으면 수 그대로');
   assert.equal(mixed.vcenters.find((r) => r.id === 'vcE').detailed, null);
 });
+
+/* ------------------------------ 점검 27회차 ------------------------------ */
+
+test('R27 설정 OS 자리표시 unknown 은 못 읽음 — 빈 값과 같은 한 칸', () => {
+  const p = buildOsProbe([
+    { id: 'a', vcenterId: 'vc1', guestOS: 'unknown', gos: rocky }, { id: 'b', vcenterId: 'vc1', guestOS: '', gos: rocky },
+    { id: 'c', vcenterId: 'vc1', guestOS: 'Rocky Linux (64-bit)', gos: rocky },
+  ], [{ id: 'vc1' }], [], { now: 1 });
+  assert.deepEqual(p.samples[0].configOs.map((x) => [x.value, x.count]).sort(), [['Rocky Linux (64-bit)', 1], ['—', 2]]);
+});
+
+test('R27 데모의 사유 글은 수집 꺼짐 · 엣지 미업그레이드를 원인으로 말하지 않는다', () => {
+  for (const k of NO_DETAIL_REASONS) {
+    if (k === 'poweredOff') continue;   // VM 전원 꺼짐(수집 꺼짐이 아니다)
+    const t = reasonText(k, { osEnabled: false }, true);
+    assert.doesNotMatch(t, /꺼짐|미업그레이드|다시 물음/, `${k}: ${t}`);
+  }
+  assert.match(reasonText('notRead', null, false), /꺼짐/, '운영은 그대로');
+});
