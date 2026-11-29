@@ -206,7 +206,17 @@ export function parseObjectContent(xml) {
       // 스칼라 텍스트 값만 엔티티 복원(중첩 XML은 이후 내부 파서가 다루므로 원형 유지).
       props[p[1]] = raw.indexOf('<') === -1 ? xmlUnescape(raw) : raw;
     }
-    out.push({ type: objM[1], ref: objM[2], props });
+    // 실제 OS 점검 14회차: vCenter 가 읽지 못한 속성(권한 · 속성 오류)은 missingSet 으로 알린다 — 예전에는 버려 '값 없음' 과 같아졌다.
+    //   반환 모양은 그대로 두고 **있을 때만** missing 칸을 덧붙인다(상한 16 · 조각 4KB — 다른 소비처는 이 칸을 읽지 않는다).
+    let missing = null;
+    for (const ms of exactTagBodies(block, '<missingSet>', '</missingSet>', 16)) {
+      const m = ms.length > 4096 ? ms.slice(0, 4096) : ms;
+      const pm = /<path>([^<]{1,256})<\/path>/.exec(m);
+      if (!pm) continue;
+      const fm = /<fault\b[^>]{0,256}?\bxsi:type="([A-Za-z0-9_.]{1,64})"/.exec(m);
+      (missing ||= []).push({ path: xmlUnescape(pm[1]), fault: fm ? fm[1] : null });
+    }
+    out.push(missing ? { type: objM[1], ref: objM[2], props, missing } : { type: objM[1], ref: objM[2], props });
   }
   return out;
 }

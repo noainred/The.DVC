@@ -5,8 +5,24 @@
 // 원칙: VM 이름은 싣지 않는다(내려받아 밖으로 보내는 파일이다 — 종류 · 버전 · 개수만). 못 읽은 값은 0 이 아니라 따로 센다(사유별).
 //   O(N) 한 번 순회 · 목록마다 상한 + 잘라낸 개수(조용히 자르지 않는다).
 import { toolsAtLeast } from './guestDetail.js';
+import { toolsRead, toolsRunningOf } from './vmToolsDist.js';   // 19회차: Tools 를 읽었는가 — 판정 하나(REST 폴백은 Tools 를 읽지 않는다)
 
-export const PROBE_SCHEMA = 1;
+// 2: 점검 1회차 — samples 의 distroAddlVersion · cpeString · buildNumber 가 값별 개수 목록으로 · architecture 가 묶음 키 · vCenter 행 collectSource.
+// 3: 점검 2회차 — 값별 개수 목록마다 <칸>Omitted · appliances[].fullVersions(값별 개수) · total.cfgRead · unparsedVms · 엣지 수집 행 status 없음.
+// 4: 점검 4회차 — 사유 emptyValues · total.extraDropped · status.osErrorAt.
+// 5: 점검 5회차 구조 재설계 — 사유는 vm.gos.parse 로 · unparsed[].parse · total.partialVms · detailedAge · collectSource 'rest' · collectMethod.
+// 6: 점검 10회차 — 사유 legacyEdge · total.legacyVms(옛 엣지 원문은 판정 보류).
+// 16: 점검 35회차 — 수집 경로는 등록부 수집 모드도 본다(collectModes) · 인벤토리 없는 행은 status null.
+// 15: 점검 32회차 — 사유 mockFill · mockVms(auto 폴백 데모 데이터는 실측에서 뺀다) · 행 mock · authStopped.
+// 14: 점검 31회차 — noInventory 는 호스트 수도 본다(hostCounts) · 점검 중 행 상태 글은 수집 멈춤.
+// 13: 점검 30회차 — 행 edgeStale · receivedAt(오래됨 원인) · noInventory 는 이월 값 기준.
+// 12: 점검 29회차 — 행 vcStatus · stale · noInventory(인벤토리 없는 행은 수 칸 null) · total.vcNoInventory · 미래 시각은 detailedAge.unknown.
+// 11: 점검 25회차 — 보고를 하나도 받지 못한 행 · 함대는 asked · detailed · detailedOff · vapp 를 null(못 읽음).
+// 10: 점검 20회차 — 사유 restFallback · restVms(행 · total — REST 폴백 VM 은 보고 칸에 넣지 않음 · 전부 REST 인 행은 보고 칸 null).
+// 9: 점검 19회차 — toolsUnread(행 · total — 못 읽은 Tools 는 0 이 아니다 · 전부 못 읽은 행은 Tools 칸 null) · status.osLeft(상한 전 남은 수) · 쉼 수는 조회 시각 기준.
+// 8: 점검 15회차 — appliances[].osMissing(Tools 보고 OS 가 없는 VM 수 — 부분 합을 전체 분포처럼 보이지 않게) · collect.unreadableRetryMs(응답 — 라우트).
+// 7: 점검 14회차 — 사유 unreadable(vCenter 가 missingSet 으로 읽기 거부) · total.vappUnreadable(제품 정보 읽기 거부 — 어플라이언스 아님과 다르다).
+export const PROBE_SCHEMA = 16;
 const SAMPLE_MAX = 300;
 const RAW_MAX = 50;
 const VAPP_MAX = 100;
@@ -14,19 +30,61 @@ const MANAGED_MAX = 50;
 const TOP_MAX = 5;
 
 /** 보고가 없는 VM 의 사유 — 앞의 것부터 처음 맞는 하나. 화면 문구는 웹 realOsProbeText.js 가 같은 키로 소유한다. */
-export const NO_DETAIL_REASONS = Object.freeze(['notRead', 'notAsked', 'unparsed', 'template', 'toolsOld', 'toolsNotRunning', 'poweredOff', 'toolsUnknown', 'other']);
+export const NO_DETAIL_REASONS = Object.freeze(['mockFill', 'restFallback', 'notRead', 'notAsked', 'legacyEdge', 'unreadable', 'emptyValues', 'unparsed', 'template', 'toolsOld', 'toolsNotRunning', 'poweredOff', 'toolsUnknown', 'other']);
+
+/**
+ * 보고에 붙일 OS 이름 — prettyName, 없으면 '이름 + distroVersion'(이름은 distroName, 없으면 familyName). 이름이 하나도 없으면 '(이름 없는 보고)'(지어내지 않는다 · 16회차).
+ * 17회차(재현): 판 숫자만으로 이름을 만들지 않는다 — distroName 없이 distroVersion 만 오면 familyName 을 버리고 '9.4' 가 종류처럼 실렸다.
+ */
+export function reportedOsName(d) {
+  if (d?.prettyName) return d.prettyName;
+  const name = d?.distroName || d?.familyName;
+  return name ? [name, d?.distroVersion].filter(Boolean).join(' ') : '(이름 없는 보고)';
+}
+
+/** 상태의 쉼 기록 → 지금(now) 쉬는 VM 수 · 가장 이른 다음 시도. 끝나는 시각별 기록이 없으면(옛 상태) 예전 값을 다음 시도 시각으로만 거른다. */
+function restingNow(s, now) {
+  if (Array.isArray(s.osBackoffEnds)) {
+    let vms = 0;
+    let nextAt = null;
+    for (const e of s.osBackoffEnds.slice(0, 256)) {
+      const [at, c] = Array.isArray(e) ? e : [];
+      if (!(Number.isFinite(at) && at > now && Number.isSafeInteger(c) && c > 0)) continue;
+      vms += c;
+      if (nextAt == null || at < nextAt) nextAt = at;
+    }
+    return { osBackoffVms: vms, osBackoffNextAt: nextAt };
+  }
+  const nextAt = Number.isFinite(s.osBackoffNextAt) && s.osBackoffNextAt > now ? s.osBackoffNextAt : null;
+  return { osBackoffVms: nextAt != null && Number.isFinite(s.osBackoffVms) && s.osBackoffVms > 0 ? s.osBackoffVms : 0, osBackoffNextAt: nextAt };
+}
+
+/** 수집기 자리표시('unknown' · 빈 값)는 못 읽음(null). */
+function knownText(v) {
+  if (typeof v !== 'string') return null;
+  const t = v.trim();
+  return t && t.toLowerCase() !== 'unknown' ? t.slice(0, 64) : null;
+}
+
+/** 스냅샷 vCenter 상태 가운데 인벤토리가 비어 있을 수 있는 것(store.js — 오래된 값이 남으면 stale:true). */
+const VC_STATUS = new Set(['unreachable', 'disabled', 'pending', 'maintenance']);
 
 export function noDetailReason(vm) {
   const g = vm?.gos;
   if (!g || typeof g !== 'object') return 'notRead';
   if (!g.asked) return 'notAsked';
-  // 보고는 왔는데 아는 키를 못 읽었다(raw) · 모르는 키만 왔다(extra) — 'Tools 미보고' 가 아니라 파서가 틀린 것이다(점검의 목적이 이것을 가르는 것).
-  if ((typeof g.raw === 'string' && g.raw) || (g.extra && typeof g.extra === 'object' && Object.keys(g.extra).length)) return 'unparsed';
+  // 점검 5회차 구조 재설계: 보고를 읽은 결과는 vm.gos.parse 한 값이다(guestDetail.js normalizeGos) — 여기서 raw · extra 로 다시 짐작하지 않는다.
+  if (g.parse === 'legacy') return 'legacyEdge';     // 10회차: 옛 엣지 원문 — 판정 보류(추측하지 않는다)
+  if (g.parse === 'unreadable') return 'unreadable'; // 14회차: vCenter 가 읽기를 거부(권한 등) — 보고 없음과 다르다
+  if (g.parse === 'empty') return 'emptyValues';     // 형식은 맞고 값만 빈 보고
+  if (g.parse === 'malformed') return 'unparsed';    // 보고는 왔는데 아는 키를 못 읽음 — 파서가 틀린 것
   if (vm.template) return 'template';
   const t = toolsAtLeast(vm.toolsVersion, 11, 2);
   if (t === false) return 'toolsOld';
+  // 21회차(재현): Tools 를 못 읽은 VM 은 '미실행' 이 아니다(toolsUnread 로 따로 센 VM 이 미실행에도 세어졌다) — 판 미상으로.
+  if (!toolsRead(vm)) return 'toolsUnknown';
   const on = vm.powerState === 'POWERED_ON';
-  if (on && vm.toolsStatus !== 'RUNNING') return 'toolsNotRunning';
+  if (on && !toolsRunningOf(vm)) return 'toolsNotRunning';
   if (!on) return 'poweredOff';
   if (t == null) return 'toolsUnknown';
   return 'other';
@@ -38,25 +96,29 @@ function topList(map, max, shape) {
   return { items: all.slice(0, max).map(shape), omitted: Math.max(0, all.length - max) };
 }
 function bump(map, key, val) { map.set(key, (map.get(key) || 0) + val); }
-function topCounts(map) {
-  return [...map.entries()].sort((a, b) => b[1] - a[1] || String(a[0]).localeCompare(String(b[0]))).slice(0, TOP_MAX).map(([value, count]) => ({ value, count }));
+// 점검 2회차: 값별 개수 목록도 상위 TOP_MAX 개에서 자른다 — 잘라낸 종류 수를 함께 돌려준다(조용히 자르지 않는다). 받는 쪽이 `<칸>Omitted` 로 싣는다.
+function topCountsOf(map) {
+  const all = [...map.entries()].sort((a, b) => b[1] - a[1] || String(a[0]).localeCompare(String(b[0])));
+  return { items: all.slice(0, TOP_MAX).map(([value, count]) => ({ value, count })), omitted: Math.max(0, all.length - TOP_MAX) };
 }
+/** obj 에 field(목록)와 fieldOmitted(잘라낸 종류 수)를 싣는다. */
+function putTop(obj, field, map) { const t = topCountsOf(map); obj[field] = t.items; obj[`${field}Omitted`] = t.omitted; return obj; }
 
 /**
  * @param {object[]} vms       스냅샷 VM(이미 범위 · 요청 필터 적용)
  * @param {object[]} vcenters  스냅샷 vCenter(같은 범위)
  * @param {object[]} statuses  vmcfg/cache.js vmCfgStatus().vcenters(이 포탈이 직접 수집하는 vCenter 만 있다 — 엣지 수집분은 없다)
  */
-export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now() } = {}) {
+export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now(), hostCounts = null, collectModes = null } = {}) {
   const stBy = new Map((Array.isArray(statuses) ? statuses : []).map((s) => [s?.vcenterId, s]));
   const rowBy = new Map();
   const vcRow = (id) => {
     let r = rowBy.get(id);
     if (!r) {
       r = {
-        id, name: null, version: null, build: null,
-        vms: 0, templates: 0, poweredOn: 0, toolsRunning: 0, toolsKnown: 0, tools112: 0,
-        read: 0, asked: 0, detailed: 0, detailedOff: 0, vapp: 0, managed: 0,
+        id, name: null, version: null, build: null, collectSource: null, collectMethod: null,
+        vms: 0, templates: 0, poweredOn: 0, toolsRunning: 0, toolsKnown: 0, tools112: 0, toolsUnread: 0, restVms: 0, mockVms: 0,
+        read: 0, asked: 0, detailed: 0, detailedOff: 0, vapp: 0, managed: 0, cfgRead: 0,
         noDetail: Object.fromEntries(NO_DETAIL_REASONS.map((k) => [k, 0])),
         status: null,
       };
@@ -68,30 +130,70 @@ export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now
     if (!vc || typeof vc.id !== 'string') continue;
     const r = vcRow(vc.id);
     r.name = typeof vc.name === 'string' ? vc.name : null;
-    r.version = typeof vc.version === 'string' ? vc.version : null;
-    r.build = typeof vc.build === 'string' ? vc.build : null;
+    // 22회차(재현): 수집기가 판을 못 읽으면 'unknown' 자리표시를 넣는다(restClient · soapClient) — 판처럼 싣지 않고 null(못 읽음).
+    r.version = knownText(vc.version);
+    r.build = knownText(vc.build);
+    // 수집 경로(점검 1 · 5회차): 'site'(엣지 수집) · 'rest'(이 포탈이 REST 폴백으로 받음 — Tools 보고 · vmcfg 를 읽지 않는다) · 'direct'(이 포탈이 SOAP 로 수집).
+    //   엣지가 REST 로 받았으면 collectMethod 'rest'(store.js 가 보존한다).
+    // 35회차(재현): 점검 중 위임 vCenter 의 스냅샷 항목(store.js 최소 항목)에는 collectSource 가 없다 — 등록부 수집 모드(collectModes)로 가른다(없으면 예전처럼 스냅샷만).
+    //   36회차(재현): 등록부는 **그 최소 항목에만** 쓴다(수집 경로 칸 없음 · 점검 중 · 호스트 0) — 넓게 쓰면 수집 모드를 막 바꾼 동안(스냅샷 재구성 전) 직접 수집 행이 '엣지 수집' 이 되고 상태가 지워졌다.
+    const hostsOf = hostCounts && typeof hostCounts.get === 'function' ? (hostCounts.get(vc.id) || 0) : 0;
+    const regSite = collectModes && typeof collectModes.get === 'function' && collectModes.get(vc.id) === 'site'
+      && vc.collectSource == null && vc.status === 'maintenance' && hostsOf === 0;
+    r.collectSource = vc.collectSource === 'site' || regSite ? 'site' : vc.collectSource === 'rest' ? 'rest' : 'direct';
+    r.collectMethod = vc.collectMethod === 'rest' ? 'rest' : null;
+    // 29회차(재현): 스냅샷의 vCenter 상태 — 인벤토리 없이 남는 행(접속 실패 · 비활성 · 첫 수집 전 · 점검 중)을 'VM 0' 으로 말하지 않게.
+    r.vcStatus = VC_STATUS.has(vc.status) ? vc.status : null;
+    r.stale = vc.stale === true;
+    // 30회차(재현): 오래됨의 원인을 가를 칸 — 위임(site) 행은 push 지연만으로도 stale 이다(store.js 위임 분기 pushStale). edgeStale 은 엣지가 자기 lastGood 을 이월한 것.
+    r.edgeStale = vc.edgeStale === true;
+    // 32회차(재현): 수집 상태를 정하는 칸 둘 더 — DATA_SOURCE=auto 가 접속 실패 vCenter 를 데모 데이터로 채운 행(store.js pushSite mock:true)과
+    //   인증 실패로 주기 수집이 정지된 행(authStopped — 사용자가 자격증명을 고치거나 '지금 수집' 전까지 재개되지 않는다).
+    r.mock = vc.mock === true;
+    r.authStopped = !!(vc.authStopped && typeof vc.authStopped === 'object');
+    r.receivedAt = Number.isFinite(vc.receivedAt) && vc.receivedAt > 0 ? vc.receivedAt : null;
   }
   const samples = new Map();
   const raws = new Map();
   const extras = new Map();
   const vapps = new Map();
   const managed = new Map();
-  const total = { vms: 0, templates: 0, poweredOn: 0, toolsRunning: 0, toolsKnown: 0, tools112: 0, read: 0, asked: 0, detailed: 0, detailedOff: 0, vapp: 0, managed: 0 };
+  // cfgRead(점검 2회차): 시스템 VM(managedBy)은 vm.cfg 를 읽은 VM 에서만 셀 수 있다 — 못 읽은 VM 을 0 으로 섞지 않게 분모를 함께 싣는다.
+  // unparsedVms: 형식을 못 읽은 원문(raw)이 있는 VM 수(가짓수 상한과 무관한 전체 — 화면이 목록 합으로 세지 않게).
+  const total = { vms: 0, templates: 0, poweredOn: 0, toolsRunning: 0, toolsKnown: 0, tools112: 0, toolsUnread: 0, restVms: 0, mockVms: 0, read: 0, asked: 0, detailed: 0, detailedOff: 0, vapp: 0, managed: 0, cfgRead: 0, unparsedVms: 0, partialVms: 0, legacyVms: 0, vappUnreadable: 0, extraDropped: 0 };
+  // 점검 5회차: 보고를 **읽은 시각** 기준 나이(루트 규칙 '오래됨은 따로 센다' — 판정 문턱을 지어내지 않고 구간만 센다). 보고 있음(detailed)만.
+  const detailedAge = { d1: 0, d7: 0, older: 0, unknown: 0 };
   const noDetail = Object.fromEntries(NO_DETAIL_REASONS.map((k) => [k, 0]));
 
   for (const vm of Array.isArray(vms) ? vms : []) {
     if (!vm || typeof vm !== 'object') continue;
     const r = vcRow(String(vm.vcenterId ?? ''));
     const add = (k) => { r[k] += 1; total[k] += 1; };
+    // 32 · 33회차(재현): auto 폴백 데모 VM 은 **무엇보다 먼저** 뺀다 — 32회차 판은 VM 수 · 켜짐 · Tools 수를 센 뒤에 걸러 함대 카드에 데모 값이 더해졌다.
+    if (r.mock) {
+      add('mockVms');
+      r.noDetail.mockFill += 1; noDetail.mockFill += 1;
+      continue;
+    }
     const on = vm.powerState === 'POWERED_ON';
     if (vm.template) add('templates'); else add('vms');
     if (on) add('poweredOn');
-    if (vm.toolsStatus === 'RUNNING') add('toolsRunning');
+    if (!toolsRead(vm)) add('toolsUnread');   // 19회차: 못 읽은 Tools 는 0 이 아니다 — 따로 센다
+    if (toolsRunningOf(vm)) add('toolsRunning');   // 30회차: 판정 하나(데모 OUTDATED = 실행 중 · 구판)
     const t = toolsAtLeast(vm.toolsVersion, 11, 2);
     if (t != null) add('toolsKnown');
     if (t === true) add('tools112');
+    // 20회차: REST 폴백 행(엣지 REST 포함)은 Tools 보고 · 제품 정보 · 구성을 읽지 않는다 — 그 VM 은 보고 칸에 넣지 않고 따로 센다(0 이 아니다).
+    const restRow = r.collectSource === 'rest' || r.collectMethod === 'rest';
+    if (restRow) {
+      add('restVms');
+      r.noDetail.restFallback += 1; noDetail.restFallback += 1;
+      continue;
+    }
     const g = vm.gos && typeof vm.gos === 'object' ? vm.gos : null;
-    const mb = vm.cfg?.managedBy;
+    const cfgOk = vm.cfg != null && typeof vm.cfg === 'object' && !Array.isArray(vm.cfg);
+    if (cfgOk) add('cfgRead');
+    const mb = cfgOk ? vm.cfg.managedBy : null;
     if (mb && (mb.extensionKey || mb.type)) {
       add('managed');
       const key = JSON.stringify([mb.extensionKey || '', mb.type || '']);   // 값에 구분자가 들어가도 다른 항목이 합쳐지지 않게
@@ -105,33 +207,49 @@ export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now
         add('vapp');
         const v = g.vapp;
         const key = JSON.stringify([v.name || '', v.vendor || '', v.version || '']);
-        const e = vapps.get(key) || { key, name: v.name || null, vendor: v.vendor || null, version: v.version || null, fullVersion: v.fullVersion || null, count: 0, os: new Map() };
+        // 점검 2회차: fullVersion 은 묶음 키가 아니라 갈릴 수 있다 — 첫 VM 값으로 덮지 않고 값별 개수로.
+        const e = vapps.get(key) || { key, name: v.name || null, vendor: v.vendor || null, version: v.version || null, full: new Map(), count: 0, os: new Map(), osMissing: 0 };
         e.count += 1;
-        if (g.detailed?.prettyName) bump(e.os, g.detailed.prettyName, 1);
+        if (v.fullVersion) bump(e.full, v.fullVersion, 1);
+        // 16회차: '보고 없음' 은 보고(detailed)가 없는 VM 만 — prettyName 칸만 빠진 보고는 보고된 다른 칸으로 이름을 붙인다(total.detailed · samples 와 같은 기준).
+        if (g.detailed && typeof g.detailed === 'object') bump(e.os, reportedOsName(g.detailed), 1); else e.osMissing += 1;
         vapps.set(key, e);
       }
+      if (Number.isSafeInteger(g.extraDropped) && g.extraDropped > 0) total.extraDropped += g.extraDropped;
       if (g.extra && typeof g.extra === 'object') {
         for (const [k, v] of Object.entries(g.extra)) {
           const e = extras.get(k) || { key: k, count: 0, example: typeof v === 'string' ? v : null };
           e.count += 1; extras.set(k, e);
         }
       }
-      if (typeof g.raw === 'string' && g.raw) {
-        const e = raws.get(g.raw) || { key: g.raw, raw: g.raw, count: 0 };
-        e.count += 1; raws.set(g.raw, e);
+      if (typeof g.raw === 'string' && g.raw && (g.parse === 'malformed' || g.parse === 'partial')) {
+        const key = JSON.stringify([g.parse, g.raw]);
+        const e = raws.get(key) || { key, raw: g.raw, parse: g.parse, count: 0 };
+        e.count += 1; raws.set(key, e);
       }
+      if (g.parse === 'malformed') total.unparsedVms += 1;
+      if (g.parse === 'partial') total.partialVms += 1;
+      if (g.parse === 'legacy') total.legacyVms += 1;
+      if (g.vappUnreadable === true) total.vappUnreadable += 1;
     }
     const d = g?.detailed && typeof g.detailed === 'object' ? g.detailed : null;
     if (d) {
       add('detailed');
+      const age = Number.isFinite(g.at) && g.at > 0 && g.at <= now ? now - g.at : null;   // 29회차: 미래 시각(시계 역행)은 '하루 안' 이 아니라 시각 미상
+      if (age == null) detailedAge.unknown += 1;
+      else if (age < 86_400_000) detailedAge.d1 += 1;
+      else if (age < 7 * 86_400_000) detailedAge.d7 += 1;
+      else detailedAge.older += 1;
       if (!on) add('detailedOff');
-      const key = JSON.stringify([d.familyName, d.distroName, d.distroVersion, d.prettyName, d.bitness].map((x) => x || ''));
+      // 점검 1회차: 아키텍처도 묶음 키에(같은 이름 · 다른 아키텍처를 한 줄로 합치지 않는다). 묶음 안에서 갈릴 수 있는 칸(addl · cpe · build)은
+      //   첫 VM 값 하나로 덮지 않고 값별 개수로 센다(kernels 와 같은 방식).
+      const key = JSON.stringify([d.familyName, d.distroName, d.distroVersion, d.prettyName, d.bitness, d.architecture].map((x) => x || ''));
       let e = samples.get(key);
       if (!e) {
         e = {
           key, familyName: d.familyName || null, distroName: d.distroName || null, distroVersion: d.distroVersion || null,
-          distroAddlVersion: d.distroAddlVersion || null, prettyName: d.prettyName || null, bitness: d.bitness || null,
-          architecture: d.architecture || null, cpeString: d.cpeString || null, buildNumber: d.buildNumber || null,
+          prettyName: d.prettyName || null, bitness: d.bitness || null, architecture: d.architecture || null,
+          addl: new Map(), cpe: new Map(), build: new Map(),
           count: 0, poweredOn: 0, vcenters: new Set(), kernels: new Map(), configOs: new Map(), toolsGuestId: new Map(), appliance: 0, managed: 0,
         };
         samples.set(key, e);
@@ -140,7 +258,10 @@ export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now
       if (on) e.poweredOn += 1;
       e.vcenters.add(String(vm.vcenterId ?? ''));
       if (d.kernelVersion) bump(e.kernels, d.kernelVersion, 1);
-      bump(e.configOs, typeof vm.guestOS === 'string' && vm.guestOS ? vm.guestOS : '—', 1);
+      if (d.distroAddlVersion) bump(e.addl, d.distroAddlVersion, 1);
+      if (d.cpeString) bump(e.cpe, d.cpeString, 1);
+      if (d.buildNumber) bump(e.build, d.buildNumber, 1);
+      bump(e.configOs, knownText(vm.guestOS) ?? '—', 1);   // 27회차: 수집기 자리표시 'unknown' 도 못 읽음('—' 한 칸)
       if (vm.cfg?.guestIdTools) bump(e.toolsGuestId, vm.cfg.guestIdTools, 1);
       // 어플라이언스 = 제품 정보(OVF)가 있는 VM 만. 확장이 관리하는 VM(managedBy — 복제본 · vCLS 등)은 따로 센다(복제본을 어플라이언스라 부르지 않는다).
       if (g.vapp) e.appliance += 1;
@@ -151,30 +272,74 @@ export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now
     }
   }
 
+  // 19회차: Tools 를 하나도 읽지 못한 행(REST 폴백 등) · 함대는 Tools 칸을 null(못 읽음 — 화면 '—')로. 일부만 못 읽었으면 수는 두고 toolsUnread 로 밝힌다.
+  // 29회차: 인벤토리가 없는 vCenter 행(VC_STATUS · 오래된 값 없음 · VM 0)은 수 칸을 null(못 읽음 — 화면 '—') · 함대는 그 수를 vcNoInventory 로 밝힌다(부분 합).
+  total.vcNoInventory = 0;
   for (const r of rowBy.values()) {
-    const s = stBy.get(r.id);
+    // 30회차(재현): '이월된 마지막 정상 값' 이 있는가 — 직접 수집은 stale 이 lastGood 이월(store.js), 위임은 edgeStale 만 이월이다(push 지연 stale 은 이월이 아니다).
+    const carried = r.collectSource === 'site' ? r.edgeStale : r.stale;
+    // 31회차(재현): 인벤토리가 실렸는지는 VM 수만으로 가르지 않는다 — 점검 중 vCenter 가 정상 캐시로 'VM 0대' 를 읽어 둔 경우가 '인벤토리 없음' 으로 바뀌었다.
+    //   스냅샷에 그 vCenter 의 호스트가 있으면 인벤토리는 있다(hostCounts — 라우트가 snap.hosts 로 센다. 주지 않으면 예전처럼 VM 수로만).
+    const hostsHere = hostCounts && typeof hostCounts.get === 'function' ? (hostCounts.get(r.id) || 0) : 0;
+    r.noInventory = !!r.vcStatus && !carried && r.vms + r.templates === 0 && hostsHere === 0;
+    if (!r.noInventory) continue;
+    total.vcNoInventory += 1;
+    for (const k of ['vms', 'templates', 'poweredOn', 'toolsRunning', 'toolsKnown', 'tools112', 'toolsUnread', 'restVms', 'mockVms', 'read', 'asked', 'detailed', 'detailedOff', 'vapp', 'managed', 'cfgRead']) r[k] = null;
+  }
+  // 33회차: 전부 데모인 행은 수 칸 · 판을 모두 null(데모 생성기 값 — 실측 아님 · 화면 '—'). mockVms 만 남는다.
+  for (const r of rowBy.values()) {
+    if (!r.mock) continue;
+    for (const k of ['vms', 'templates', 'poweredOn', 'toolsRunning', 'toolsKnown', 'tools112', 'toolsUnread', 'restVms', 'read', 'asked', 'detailed', 'detailedOff', 'vapp', 'managed', 'cfgRead']) r[k] = null;
+    r.version = null; r.build = null;
+  }
+  for (const o of [...rowBy.values(), total]) {
+    if (o.noInventory || o.mock) continue;
+    if (o.toolsUnread > 0 && o.toolsUnread >= o.vms + o.templates) { o.toolsRunning = null; o.toolsKnown = null; o.tools112 = null; }
+    // 20회차: 전부 REST 폴백인 행 · 함대는 보고 칸을 null(못 읽음 — 화면 '—')로. 보고율 분모는 화면이 (VM · 템플릿 − restVms)로 낸다.
+    if (o.restVms > 0 && o.restVms >= o.vms + o.templates) { o.read = null; o.asked = null; o.detailed = null; o.detailedOff = null; o.vapp = null; o.managed = null; o.cfgRead = null; }
+    // 25회차(재현): 보고(gos)를 하나도 받지 못한 행 · 함대(옛 엣지 · 수집 꺼짐 · 재기동 뒤 첫 주기 전)는 보고 · 제품 정보 칸이 0 이 아니라 못 읽음(null — 화면 '—').
+    //   read 는 '받은 VM 수' 라 0 이 사실이다(그대로). 사유는 noDetail.notRead 가 센다.
+    else if (o.read === 0 && o.vms + o.templates - (o.restVms || 0) > 0) { o.asked = null; o.detailed = null; o.detailedOff = null; o.vapp = null; }
+  }
+
+  for (const r of rowBy.values()) {
+    // 점검 2회차: 엣지 수집(site) vCenter 에는 이 포탈의 상태를 붙이지 않는다 — 직접 수집하다 엣지로 바꾸면 낡은 오류 · 시각이 '지금 상태' 처럼 보였다.
+    // 이 포탈의 vmcfg 상태는 이 포탈이 SOAP 로 수집하는 vCenter('direct')에만 붙인다 — 엣지 · REST 폴백 행에 붙이면 낡은 성공 기록이 '지금 상태' 처럼 보였다(2 · 5회차).
+    // 35회차: 인벤토리가 없는 행에는 이 포탈의 수집 상태를 붙이지 않는다(직접 수집하던 때의 낡은 오류 · 시각이 '지금 상태' 처럼 JSON 에 실렸다).
+    const s = r.collectSource === 'direct' && !r.noInventory ? stBy.get(r.id) : null;
     r.status = s ? {
       osAt: Number.isFinite(s.osAt) ? s.osAt : null, osError: typeof s.osError === 'string' ? s.osError : null,
+      osErrorAt: Number.isFinite(s.osErrorAt) ? s.osErrorAt : null,
       osAsked: typeof s.osAsked === 'boolean' ? s.osAsked : null, apiVersion: typeof s.osApiVersion === 'string' ? s.osApiVersion : null,
       osFetched: Number.isFinite(s.osFetched) ? s.osFetched : null, osCut: Number.isFinite(s.osCut) ? s.osCut : null,
+      osSkippedAt: Number.isFinite(s.osSkippedAt) ? s.osSkippedAt : null, osSkipReason: typeof s.osSkipReason === 'string' ? s.osSkipReason : null,
       osBackoffUntil: Number.isFinite(s.osBackoffUntil) && s.osBackoffUntil > now ? s.osBackoffUntil : null,
+      // 11회차: 요청 시한으로 쉬는 VM 수 · 가장 이른 다음 시도(조용히 쉬지 않는다).
+      // 19회차: 끝나는 시각별 대수(osBackoffEnds)가 있으면 **조회 시각 기준**으로 다시 센다 — 상태가 갱신되지 않는 동안 끝난 쉼이 '쉼' 으로 남았다.
+      ...restingNow(s, now),
+      // 19회차: 상한으로 자르기 전 읽을 대상 중 남은 수(못 읽으면 null).
+      osLeft: Number.isFinite(s.osLeft) && s.osLeft >= 0 ? s.osLeft : null,
     } : null;
   }
 
-  const sampleList = topList(samples, SAMPLE_MAX, (e) => ({
-    familyName: e.familyName, distroName: e.distroName, distroVersion: e.distroVersion, distroAddlVersion: e.distroAddlVersion,
-    prettyName: e.prettyName, bitness: e.bitness, architecture: e.architecture, cpeString: e.cpeString, buildNumber: e.buildNumber,
-    count: e.count, poweredOn: e.poweredOn, vcenters: e.vcenters.size, appliance: e.appliance, managed: e.managed,
-    kernels: topCounts(e.kernels), configOs: topCounts(e.configOs), toolsGuestId: topCounts(e.toolsGuestId),
-  }));
-  const vappList = topList(vapps, VAPP_MAX, (e) => ({ name: e.name, vendor: e.vendor, version: e.version, fullVersion: e.fullVersion, count: e.count, os: topCounts(e.os) }));
-  const rawList = topList(raws, RAW_MAX, (e) => ({ raw: e.raw, count: e.count }));
+  const sampleList = topList(samples, SAMPLE_MAX, (e) => {
+    const o = {
+      familyName: e.familyName, distroName: e.distroName, distroVersion: e.distroVersion,
+      prettyName: e.prettyName, bitness: e.bitness, architecture: e.architecture,
+      count: e.count, poweredOn: e.poweredOn, vcenters: e.vcenters.size, appliance: e.appliance, managed: e.managed,
+    };
+    putTop(o, 'distroAddlVersion', e.addl); putTop(o, 'cpeString', e.cpe); putTop(o, 'buildNumber', e.build);
+    putTop(o, 'kernels', e.kernels); putTop(o, 'configOs', e.configOs); putTop(o, 'toolsGuestId', e.toolsGuestId);
+    return o;
+  });
+  const vappList = topList(vapps, VAPP_MAX, (e) => putTop(putTop({ name: e.name, vendor: e.vendor, version: e.version, count: e.count, osMissing: e.osMissing }, 'fullVersions', e.full), 'os', e.os));
+  const rawList = topList(raws, RAW_MAX, (e) => ({ raw: e.raw, parse: e.parse, count: e.count }));
   const extraList = topList(extras, 50, (e) => ({ key: e.key, count: e.count, example: e.example }));
   const managedList = topList(managed, MANAGED_MAX, (e) => ({ extensionKey: e.extensionKey, type: e.type, count: e.count }));
   return {
     schema: PROBE_SCHEMA,
     generatedAt: now,
-    total, noDetail,
+    total, noDetail, detailedAge,
     vcenters: [...rowBy.values()].sort((a, b) => String(a.name || a.id).localeCompare(String(b.name || b.id))),
     samples: sampleList.items, samplesOmitted: sampleList.omitted,
     unparsed: rawList.items, unparsedOmitted: rawList.omitted,

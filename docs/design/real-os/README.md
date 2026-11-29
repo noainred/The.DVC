@@ -12,13 +12,13 @@
 
 | 사실 | 위치 |
 |---|---|
-| Summary ‘OS별 합계’ 는 `osFamily()` 로 분류 — Windows · RHEL · Ubuntu · CentOS · SUSE · Debian 6종 + Other. Rocky · Alma 분기가 없다 | `server/src/routes/api/shared.js:93` · `routes/api/inventory.js:219` |
-| 분류 입력 `vm.guestOS` 는 `summary.config.guestFullName` — **사람이 VM 에 설정한 게스트 OS 유형**이고 게스트 안에서 확인한 값이 아니다 | `server/src/vcenter/soapClient.js:2253` · `inventory/osKind.js` 머리말 |
+| Summary ‘OS별 합계’ 는 `osFamily()` 로 분류 — Windows · RHEL · Ubuntu · CentOS · SUSE · Debian 6종 + Other. Rocky · Alma 분기가 없다 | `server/src/routes/api/shared.js` `osFamily` · `routes/api/inventory.js` OS 합계 |
+| 분류 입력 `vm.guestOS` 는 `summary.config.guestFullName` — **사람이 VM 에 설정한 게스트 OS 유형**이고 게스트 안에서 확인한 값이 아니다(못 읽으면 자리표시 'unknown') | `server/src/vcenter/soapClient.js` `guestOS:` 대입 · `inventory/osKind.js` 머리말 |
 | VM 구성 수집(vmcfg)이 Tools 가 보고한 `guest.guestId` · `guest.guestFullName` 을 이미 읽는다(`cfg.guestIdTools` · `guestNameTools`) — 합계 표는 쓰지 않는다 | `server/src/vmcfg/parse.js:22,75` |
 | ‘실제 OS 스캔’ 이 이미 있다 — 게스트 계정으로 `/etc/os-release` · `Win32_OperatingSystem` 을 읽는다. 기본 **꺼짐** · 12시간 주기 · 회당 200대 · 계정 필요 · JSON 파일 저장 · 중앙 직접 수집 대상만 | `server/src/inventory/{osScanner,osDetect,osStore}.js` |
 | 실제 OS 분류기(`classifyOs`)에는 Rocky · AlmaLinux · Oracle · Amazon · Fedora 가 있다 — `osFamily()` 와 **판정이 두 벌** | `server/src/inventory/osDetect.js:30` |
 | 없는 속성 경로를 요청하면 요청 전체가 InvalidProperty 가 된다 | `server/src/vmcfg/parse.js:19` 주석 |
-| 엣지가 올린 인벤토리 글자 필드는 중앙 화이트리스트(`INV_TEXT_KEYS`)로 정제한다 — 새 필드는 여기에도 넣어야 한다 | `server/src/routes/central.js:659` |
+| 엣지가 올린 VM 원소는 `sanitizeInventoryList` 가 **모르는 필드를 그대로 통과**시키고, `INV_TEXT_KEYS` 등은 모양만 좁힌다(객체 → null). 구조 필드(`vm.gos` 등)는 **전용 정제기**(`sanitizeVmGos`)를 이 함수에 더해 아는 키 · 상한으로 좁힌다 — 새 구조 필드도 같은 방식(27회차 정정: 예전 이 줄은 '화이트리스트로 정제' 라 적었다) | `server/src/routes/central.js` `sanitizeInventoryList` |
 
 ## 3. 외부 사실(2026-11-27 Broadcom API 문서 · William Lam 글로 확인)
 
@@ -70,12 +70,12 @@
 
 - Tools 가 없거나 11.2 미만이고 게스트 계정도 없는 VM 은 **확인할 방법이 없다** — ‘확인 안 됨’ 으로 남는다(설정값으로 채워 넣지 않는다).
 - Tools 보고값은 게스트가 스스로 말한 값이다(게스트 관리자가 os-release 를 바꾸면 그대로 보고된다) — 자산 대장용으로는 충분하나 보안 증빙은 아니다.
-- 지원 종료(EOL) 표시는 날짜 표를 유지보수해야 해 이번 범위에 넣지 않았다(별도 결정).
+- ~~지원 종료(EOL) 표시는 이번 범위에 넣지 않았다~~ — **정정(2026-11-27 사용자 결정)**: EOL 표시는 이번 범위에 포함한다(2단계 · 날짜 표 유지보수 필요 · §8).
 
 ## 7. 단계(컨펌 뒤)
 
 1. **실측(읽기 전용 점검 스크립트)** — 법인별 vCenter 버전 · `guestDetailedData` 채움 비율 · Windows 샘플 문자열 · 8.0 U2 미만에서의 대체 경로. 결과로 ① 의 실제 적용 범위를 확정.
-2. 판정 코어(`osIdentity.js`) + 테스트(실측 문자열을 고정 입력으로) · `osFamily`/`classifyOs` 합치기.
+2. 판정 코어(`osIdentity.js`) + 테스트(실측 문자열을 고정 입력으로) · `osFamily`/`classifyOs` 합치기 · **EOL 표**(§8 사용자 결정).
 3. 수집(vmcfg 경로 · 버전 게이트) + 엣지 정제 + SQLite 표 + 기존 JSON 이전.
 4. 집계 API(`/summary` OS 합계 · `/tools/guest-os`) + 화면 3장 · Chromium 1440/400.
 5. ② 게스트 조회를 ‘①이 없는 VM 만’ 으로 좁히고 엣지 로컬 실행으로 이전.
@@ -85,4 +85,6 @@
 - 2026-11-27 사용자 결정: 출처 3단으로 진행 · **EOL 표시는 이번 범위에 포함** · 1단계 실측은 A(점검 기능을 먼저 릴리스) · 검증 수준 '표준'.
 - v3.54.0 — 1단계: 수집 계층(`vm.gos` — Tools 보고 · 어플라이언스 제품 정보) + 엣지 정제 + 점검 카드(‘실제 OS 확인’ 도구 맨 위 · JSON 내려받기).
   수집 계층은 일회용이 아니라 2단계 이후가 그대로 쓴다. 규칙은 `docs/rules/vcenter.md` (v3.54.0 추가) 절.
+- v3.61.0 — 1단계 정밀화: 결함 점검 14~39회차(연속 2회 새 결함 0건으로 종료). 못 읽은 값(REST 폴백 · auto 폴백 데모 · 보고 0 · 인벤토리 없는 vCenter)을 0 으로 말하지 않고,
+  수집 상태 칸은 원인을 아는 만큼만 말한다. 점검 JSON 판 16. 상세는 `docs/rules/vcenter.md` (v3.54.0 추가) 절의 14~37회차.
 - 다음: 사용자가 내려받은 점검 JSON 으로 판정 코어(`osIdentity.js`)의 고정 입력을 만든 뒤 2단계(판정 코어 · EOL 표) → 3단계(SQLite · 수동 성격 지정) → 4단계(Summary · Guest OS 화면).
