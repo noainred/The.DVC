@@ -1470,7 +1470,7 @@ test('R29 인벤토리 없는 vCenter(접속 실패 · 비활성 · 첫 수집 �
   const vcs = [
     { id: 'ok', collectSource: 'direct' },
     { id: 'u', status: 'unreachable' }, { id: 'd', status: 'disabled' }, { id: 'p', status: 'pending', collectSource: 'site' }, { id: 'm', status: 'maintenance' },
-    { id: 's', status: 'unreachable', stale: true, collectSource: 'direct' },
+    { id: 's', status: 'unreachable', stale: true, collectSource: 'direct' }, { id: 's0', status: 'maintenance', stale: true },
   ];
   const vms = [{ id: 'v1', vcenterId: 'ok', gos: rocky, toolsStatus: 'RUNNING', toolsVersion: 12352 }, { id: 'v2', vcenterId: 's', gos: rocky, toolsStatus: 'RUNNING', toolsVersion: 12352 }];
   const statuses = ['ok', 'u', 's'].map((id) => ({ vcenterId: id, osAt: NOW, osAsked: true }));
@@ -1485,6 +1485,8 @@ test('R29 인벤토리 없는 vCenter(접속 실패 · 비활성 · 첫 수집 �
   assert.match(statusText(row('u').status, row('u'), {}).text, /접속 실패 — 인벤토리 없음/);
   assert.equal(statusText(row('d').status, row('d'), {}).tone, 'muted');
   assert.equal(row('s').noInventory, false, '오래된 값이 남은 행은 수 그대로');
+  assert.equal(row('s0').noInventory, false, '오래된 값이 VM 0 이어도 인벤토리는 있다(0 이 사실)');
+  assert.equal(row('s0').vms, 0);
   assert.match(statusText(row('s').status, row('s'), {}).text, /^vCenter 접속 실패 — 마지막 정상 수집 값/);
   assert.equal(p.total.vcNoInventory, 4);
   const jsx = fs.readFileSync(new URL('../../web/src/views/tools/RealOsProbe.jsx', import.meta.url), 'utf8');
