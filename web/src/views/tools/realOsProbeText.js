@@ -119,8 +119,9 @@ export function statusText(st, row = null, ctx = null) {
   // 32회차(재현): auto 폴백 데모 데이터 · 인증 정지도 수집이 멈춘 상태다 — 이어 읽기를 약속하지 않는다(점검 중과 같은 규칙).
   if (row?.mock) return { text: 'auto 폴백 — 접속 실패로 데모 데이터로 채움(실측 아님)', tone: 'amber' };
   if (row?.vcStatus === 'maintenance') {
-    // 34회차: 위임 행은 엣지가 보낸 값을 그대로 싣는다(엣지는 중앙 등록부의 점검 표지와 따로 수집할 수 있다) — '수집 멈춤' 을 단정하지 않는다.
-    if (row.collectSource === 'site') return { text: `점검 중(중앙 등록부) — 엣지가 보낸 값${row.stale ? ` · ${staleText(row)}` : ''}`, tone: 'amber' };
+    // 34 · 35회차: 위임 행에 인벤토리와 함께 오는 점검 표지는 **엣지가 보낸 것**이다(중앙 등록부 점검은 store.js 가 최소 항목으로 만든다 — 위 noInventory) — 출처를 지어내지 않고,
+    //   엣지 쪽 REST 폴백이면 그 사실도 함께(보고 칸이 '—' 인 이유).
+    if (row.collectSource === 'site') return { text: `점검 중(엣지 보고) — 엣지가 보낸 값${row.collectMethod === 'rest' ? ' · REST 폴백 — Tools 보고를 읽지 않음' : ''}${row.stale ? ` · ${staleText(row)}` : ''}`, tone: 'amber' };
     return { text: `점검 중 — 수집 멈춤${row.stale ? ' · 마지막 정상 수집 값' : ''}${st?.osAt != null ? ` · 마지막 실제 OS 수집 ${at(st.osAt)}` : ''}`, tone: 'amber' };
   }
   if (ctx?.demo && !st) return { text: '데모 데이터(수집 상태 없음)', tone: 'muted' };

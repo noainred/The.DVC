@@ -12,6 +12,7 @@ import { toolsRead, toolsRunningOf } from './vmToolsDist.js';   // 19회차: Too
 // 4: 점검 4회차 — 사유 emptyValues · total.extraDropped · status.osErrorAt.
 // 5: 점검 5회차 구조 재설계 — 사유는 vm.gos.parse 로 · unparsed[].parse · total.partialVms · detailedAge · collectSource 'rest' · collectMethod.
 // 6: 점검 10회차 — 사유 legacyEdge · total.legacyVms(옛 엣지 원문은 판정 보류).
+// 16: 점검 35회차 — 수집 경로는 등록부 수집 모드도 본다(collectModes) · 인벤토리 없는 행은 status null.
 // 15: 점검 32회차 — 사유 mockFill · mockVms(auto 폴백 데모 데이터는 실측에서 뺀다) · 행 mock · authStopped.
 // 14: 점검 31회차 — noInventory 는 호스트 수도 본다(hostCounts) · 점검 중 행 상태 글은 수집 멈춤.
 // 13: 점검 30회차 — 행 edgeStale · receivedAt(오래됨 원인) · noInventory 는 이월 값 기준.
@@ -21,7 +22,7 @@ import { toolsRead, toolsRunningOf } from './vmToolsDist.js';   // 19회차: Too
 // 9: 점검 19회차 — toolsUnread(행 · total — 못 읽은 Tools 는 0 이 아니다 · 전부 못 읽은 행은 Tools 칸 null) · status.osLeft(상한 전 남은 수) · 쉼 수는 조회 시각 기준.
 // 8: 점검 15회차 — appliances[].osMissing(Tools 보고 OS 가 없는 VM 수 — 부분 합을 전체 분포처럼 보이지 않게) · collect.unreadableRetryMs(응답 — 라우트).
 // 7: 점검 14회차 — 사유 unreadable(vCenter 가 missingSet 으로 읽기 거부) · total.vappUnreadable(제품 정보 읽기 거부 — 어플라이언스 아님과 다르다).
-export const PROBE_SCHEMA = 15;
+export const PROBE_SCHEMA = 16;
 const SAMPLE_MAX = 300;
 const RAW_MAX = 50;
 const VAPP_MAX = 100;
@@ -108,7 +109,7 @@ function putTop(obj, field, map) { const t = topCountsOf(map); obj[field] = t.it
  * @param {object[]} vcenters  스냅샷 vCenter(같은 범위)
  * @param {object[]} statuses  vmcfg/cache.js vmCfgStatus().vcenters(이 포탈이 직접 수집하는 vCenter 만 있다 — 엣지 수집분은 없다)
  */
-export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now(), hostCounts = null } = {}) {
+export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now(), hostCounts = null, collectModes = null } = {}) {
   const stBy = new Map((Array.isArray(statuses) ? statuses : []).map((s) => [s?.vcenterId, s]));
   const rowBy = new Map();
   const vcRow = (id) => {
@@ -134,7 +135,9 @@ export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now
     r.build = knownText(vc.build);
     // 수집 경로(점검 1 · 5회차): 'site'(엣지 수집) · 'rest'(이 포탈이 REST 폴백으로 받음 — Tools 보고 · vmcfg 를 읽지 않는다) · 'direct'(이 포탈이 SOAP 로 수집).
     //   엣지가 REST 로 받았으면 collectMethod 'rest'(store.js 가 보존한다).
-    r.collectSource = vc.collectSource === 'site' ? 'site' : vc.collectSource === 'rest' ? 'rest' : 'direct';
+    // 35회차(재현): 점검 중 위임 vCenter 의 스냅샷 항목(store.js 최소 항목)에는 collectSource 가 없다 — 등록부 수집 모드(collectModes)로 가른다(없으면 예전처럼 스냅샷만).
+    const regSite = collectModes && typeof collectModes.get === 'function' && collectModes.get(vc.id) === 'site';
+    r.collectSource = vc.collectSource === 'site' || (regSite && vc.collectSource !== 'rest') ? 'site' : vc.collectSource === 'rest' ? 'rest' : 'direct';
     r.collectMethod = vc.collectMethod === 'rest' ? 'rest' : null;
     // 29회차(재현): 스냅샷의 vCenter 상태 — 인벤토리 없이 남는 행(접속 실패 · 비활성 · 첫 수집 전 · 점검 중)을 'VM 0' 으로 말하지 않게.
     r.vcStatus = VC_STATUS.has(vc.status) ? vc.status : null;
@@ -299,7 +302,8 @@ export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now
   for (const r of rowBy.values()) {
     // 점검 2회차: 엣지 수집(site) vCenter 에는 이 포탈의 상태를 붙이지 않는다 — 직접 수집하다 엣지로 바꾸면 낡은 오류 · 시각이 '지금 상태' 처럼 보였다.
     // 이 포탈의 vmcfg 상태는 이 포탈이 SOAP 로 수집하는 vCenter('direct')에만 붙인다 — 엣지 · REST 폴백 행에 붙이면 낡은 성공 기록이 '지금 상태' 처럼 보였다(2 · 5회차).
-    const s = r.collectSource === 'direct' ? stBy.get(r.id) : null;
+    // 35회차: 인벤토리가 없는 행에는 이 포탈의 수집 상태를 붙이지 않는다(직접 수집하던 때의 낡은 오류 · 시각이 '지금 상태' 처럼 JSON 에 실렸다).
+    const s = r.collectSource === 'direct' && !r.noInventory ? stBy.get(r.id) : null;
     r.status = s ? {
       osAt: Number.isFinite(s.osAt) ? s.osAt : null, osError: typeof s.osError === 'string' ? s.osError : null,
       osErrorAt: Number.isFinite(s.osErrorAt) ? s.osErrorAt : null,

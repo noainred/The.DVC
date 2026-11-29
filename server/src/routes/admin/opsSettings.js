@@ -7,6 +7,7 @@ import { saveOsScanSettings, runOsScanNow, osScanStatus, osScanWriteRefusal } fr
 import { getOsResults, osSummary } from '../../inventory/osStore.js';
 import { buildOsProbe } from '../../inventory/osProbe.js';   // v3.54(실제 OS 1단계 실측)
 import { osUnreadableRetryMs } from '../../inventory/guestDetail.js';
+import { listRegistry } from '../../vcenter/registry.js';
 import { statusOf as vmCfgStatusOf } from '../../vmcfg/cache.js';
 import { isMockMode } from '../../mock/demo/flags.js';
 import { listAudit, logAudit } from '../../audit.js';
@@ -44,6 +45,11 @@ const csvPerm = requireCsvPerm('data.csv');
 //   점검 1회차: 수집 상태는 vCenter 마다 statusOf 로 — vmCfgStatus() 는 64개로 자르므로 65번째부터 상태가 '없음' 이 됐다(재현).
 //   이 포탈의 수집 설정(collect)과 데모 여부를 함께 싣는다 — 화면이 주기 숫자를 박지 않고, 꺼짐 · 데모를 '수집 전' · '엣지 수집' 으로 단정하지 않게.
 //   collect 는 **이 포탈이 직접 수집하는 vCenter** 의 설정이다(엣지 수집 vCenter 는 그 엣지의 설정을 따른다 — 화면이 그렇게 말한다).
+/** 등록부 vCenter 별 수집 모드(35회차 — 점검 중 위임 vCenter 의 스냅샷 항목에는 수집 경로가 없다). 못 읽으면 null(예전처럼 스냅샷만). */
+function registryModes() {
+  try { return new Map(listRegistry().map((v) => [String(v.id), v.collectMode === 'site' ? 'site' : 'direct'])); } catch { return null; }
+}
+
 /** vcenterId 별 개수(범위 안만). */
 function countBy(list, ok) {
   const m = new Map();
@@ -61,7 +67,7 @@ export function scopedOsProbe(user, snap, { vcenterId = '', statuses = null, now
   const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
   return {
     // 31회차: vCenter 별 호스트 수 — 인벤토리가 실렸는가(VM 0 인 점검 중 vCenter 를 '인벤토리 없음' 으로 말하지 않게).
-    ...buildOsProbe(vms, vcenters, st, { now, hostCounts: countBy(snap?.hosts, okVc) }),
+    ...buildOsProbe(vms, vcenters, st, { now, hostCounts: countBy(snap?.hosts, okVc), collectModes: registryModes() }),
     collect: { cfgEnabled: !!settings.vmCfgScan, osEnabled: !!settings.vmOsScan, refreshMs: num(settings.vmOsRefreshMs), perCycle: num(settings.vmOsPerCycle), unreadableRetryMs: settings.vmOsScan ? osUnreadableRetryMs(settings.vmOsRefreshMs) : null },   // 23회차: 꺼졌으면 다시 묻지 않는다
     ...(demo ? { demo: true } : {}),
     ...(allowed ? { scoped: true } : {}),

@@ -409,7 +409,7 @@ test('R1 샘플 — 아키텍처는 다른 줄 · addl · cpe · build 는 첫 �
     vm('vm-1', 'vc1', { gos: mk('X86', 'jammy', 'cpe:1') }), vm('vm-2', 'vc1', { gos: mk('Arm', 'jammy-arm', 'cpe:2') }),
     vm('vm-3', 'vc1', { gos: mk('Arm', 'jammy-arm', 'cpe:3') }), vm('vm-4', 'vc1', { gos: mk('X86', 'jammy', 'cpe:1') }),
   ], [{ id: 'vc1' }], [], { now: 1 });
-  assert.equal(p.schema, 15);
+  assert.equal(p.schema, 16);
   const x86 = p.samples.find((s) => s.architecture === 'X86');
   const arm = p.samples.find((s) => s.architecture === 'Arm');
   assert.equal(x86.count, 2); assert.equal(arm.count, 2);
@@ -1541,7 +1541,7 @@ test('R31 점검 중 vCenter 는 오래됨과 상관없이 수집 멈춤 — 이
   assert.match(t.text, /^점검 중 — 수집 멈춤 · 마지막 실제 OS 수집 /);
   assert.doesNotMatch(t.text, /다음 주기|다음 시도|Tools 보고 요청/);
   assert.equal(t.tone, 'amber');
-  assert.match(statusText(sm.status, sm, {}).text, /^점검 중\(중앙 등록부\) — 엣지가 보낸 값/, '34회차: 위임 행은 수집 멈춤을 단정하지 않는다');
+  assert.match(statusText(sm.status, sm, {}).text, /^점검 중\(엣지 보고\) — 엣지가 보낸 값/, '34 · 35회차: 위임 행은 수집 멈춤 · 출처를 단정하지 않는다');
 });
 
 test('R31 점검 중 · 정상 캐시 · VM 0 은 인벤토리 있음(호스트가 실림) — 0 이 사실', () => {
@@ -1592,16 +1592,16 @@ test('R32 인증 정지 vCenter 는 이어 읽기를 약속하지 않는다 · �
 
 /* ------------------------------ 점검 33회차 ------------------------------ */
 
-test('R33 · R34 위임 vCenter 는 점검 중이어도 엣지 인벤토리 그대로(직접 수집 낡은 캐시 · 최소 항목 아님) — 실제 store.refresh', () => {
+test('R33 · R35 위임 vCenter 를 점검 중으로 돌려도 직접 수집 낡은 캐시를 싣지 않는다(33회차 이전 최소 항목) — 실제 store.refresh', () => {
   const src = fs.readFileSync(new URL('../src/store.js', import.meta.url), 'utf8');
-  assert.match(src, /if \(vc\.maintenance && vc\.collectMode !== 'site'\) \{/);
-  assert.match(src, /staleSince: edgeSince \?\? undefined, \.\.\.\(vc\.maintenance \? \{ status: 'maintenance', maintenance: true \} : \{\}\) \}\);/);
+  assert.match(src, /const c = vc\.collectMode === 'site' \? null : this\.vcCache\.get\(vc\.id\);/);
+  assert.doesNotMatch(src, /\.\.\.\(vc\.maintenance \? \{ status: 'maintenance'/, '35회차: 위임 항목에 점검 상태를 덧씌우지 않는다');
   const r = spawnSync(process.execPath, ['--experimental-sqlite', new URL('./_fixtures/storeSiteMaint.mjs', import.meta.url).pathname], { encoding: 'utf8', timeout: 60_000 });
   assert.equal(r.status, 0, r.stderr);
   const out = JSON.parse(r.stdout.trim().split('\n').pop());
   assert.deepEqual(out.normal, { hosts: 1, vms: 1, status: 'connected', cs: 'site', by: 'edgeA' });
-  assert.deepEqual(out.maint, { hosts: 1, vms: 1, status: 'maintenance', cs: 'site', by: 'edgeA', old: false }, '엣지 인벤토리 유지 · 낡은 직접 캐시(host-OLD) 없음 · 담당 엣지 그대로');
-  assert.deepEqual(out.maintNoPush, { hosts: 0, status: 'maintenance', cs: null }, '엣지 인벤토리가 없으면 33회차 이전 최소 항목');
+  assert.deepEqual(out.maint, { hosts: 0, vms: 0, status: 'maintenance', cs: null, by: null, old: false }, '35회차: 낡은 직접 캐시(host-OLD) 없음 · 공용 소비처가 읽는 최소 항목(수집 경로 · 담당 엣지 없음)');
+  assert.deepEqual(out.maintNoPush, { hosts: 0, status: 'maintenance', cs: null });
 });
 
 /* ------------------------------ 점검 34회차 ------------------------------ */
@@ -1612,6 +1612,20 @@ test('R34 인증 정지는 인벤토리 유무보다 먼저 · 위임 점검 중
   assert.equal(a.noInventory, true);
   assert.match(statusText(a.status, a, {}).text, /^인증 실패로 수집 정지 — .* · 인벤토리 없음/);
   const sRow = { ...p.vcenters.find((r) => r.id === 's'), vms: 1, noInventory: false };
-  assert.match(statusText(null, sRow, {}).text, /^점검 중\(중앙 등록부\) — 엣지가 보낸 값/);
+  assert.match(statusText(null, sRow, {}).text, /^점검 중\(엣지 보고\) — 엣지가 보낸 값/);
+  assert.match(statusText(null, { ...sRow, collectMethod: 'rest' }, {}).text, /REST 폴백 — Tools 보고를 읽지 않음/, '35회차: 엣지 REST 폴백도 함께');
   assert.doesNotMatch(statusText(null, sRow, {}).text, /수집 멈춤/);
+});
+
+/* ------------------------------ 점검 35회차 ------------------------------ */
+
+test('R35 점검 중 위임 vCenter 최소 항목 — 수집 경로는 등록부로 site · 이 포탈의 낡은 상태를 붙이지 않는다', () => {
+  const p = buildOsProbe([], [{ id: 'w', status: 'maintenance', maintenance: true }], [{ vcenterId: 'w', osAt: NOW - 86_400_000, osError: '옛 오류', osErrorAt: NOW - 86_400_000 }], { now: NOW, collectModes: new Map([['w', 'site']]) });
+  const w = p.vcenters[0];
+  assert.equal(w.collectSource, 'site');
+  assert.equal(w.noInventory, true);
+  assert.equal(w.status, null, '낡은 직접 수집 상태 없음');
+  assert.match(statusText(w.status, w, {}).text, /^점검 중 — 인벤토리 없음/);
+  const q = buildOsProbe([], [{ id: 'w', status: 'maintenance', maintenance: true }], [{ vcenterId: 'w', osAt: 1 }], { now: NOW }).vcenters[0];
+  assert.equal(q.status, null, '등록부를 못 줘도 인벤토리 없는 행에는 상태를 붙이지 않는다');
 });

@@ -428,11 +428,12 @@ class Store {
           continue;
         }
         // 점검중: 수집 중단. 직전 수집 데이터가 있으면 유지(숫자 사라지지 않게)하되 상태는 '점검중'.
-        // 실제 OS 점검 33 · 34회차(재현 — 구조 재설계): 위임(site) vCenter 는 점검 중이어도 이 분기를 타지 않는다 — 이 분기는 중앙 직접 수집 캐시(vcCache)를 싣는데,
-        //   위임 vCenter 의 vcCache 는 갱신되지 않아 직접 수집하던 때의 몇 주 전 값이 stale 표지 없이 실렸다(33회차). 33회차의 최소 항목 대신(엣지 인벤토리 소실 · 담당 엣지 없는
-        //   collectSource:'site' 로 정기 보고 신선도 · 파트 장애 귀속이 틀어졌다 — 34회차) 아래 위임 분기가 엣지 인벤토리를 그대로 싣고 상태만 '점검중' 으로 덧씌운다.
-        if (vc.maintenance && vc.collectMode !== 'site') {
-          const c = this.vcCache.get(vc.id);
+        if (vc.maintenance) {
+          // 실제 OS 점검 33 · 35회차(재현): 위임(site) vCenter 의 vcCache 는 갱신되지 않는다(직접 수집 대상에서 빠진다) — 직접 수집하던 때 남은 몇 주 전 캐시를
+          //   stale 표지 없이 '지금 값' 으로 싣지 않는다. 위임 vCenter 는 캐시가 없는 것과 같은 최소 항목이 된다(이 분기의 예전 모양 — 공용 소비처가 '점검중 = 수집 중단' 으로 읽는 모양).
+          //   ⚠ 33회차에 최소 항목에 collectSource:'site' 를 붙였다가(정기 보고 신선도 · 파트 장애 귀속), 34회차에 엣지 인벤토리를 싣고 status 만 덧씌웠다가(공개 API · 내보내기 ·
+          //   정기 보고가 방금 받은 값을 '수집 중단 · 시각 모름' 으로 말함) 둘 다 되돌렸다(35회차). 공용 스냅샷의 모양을 한 화면 때문에 바꾸지 말 것.
+          const c = vc.collectMode === 'site' ? null : this.vcCache.get(vc.id);
           // v2.771(점검 R6-F3-4): 수집 실패로 lastGood 을 이월하던 vCenter(장애라서 점검중으로 돌리는 흔한 순서)도 그 값을 유지한다.
           //   예전에는 c.ok 일 때만 실어 점검 전환 순간 호스트·VM 이 스냅샷에서 사라졌다(v2.279 가 막은 소실 플랩 — ipam.db 재기록·합계 하락).
           //   lastGood 은 실패 분기와 같은 보존 창(LASTGOOD_HOLD_MS)을 따르고 stale·staleSince 를 함께 싣는다(낡은 값임을 숨기지 않는다).
@@ -477,7 +478,7 @@ class Store {
             //   받은 저품질 스냅샷이면 그 표지(collectSource:'rest')가 사라지므로 **collectMethod** 로 보존한다(화면이 경보 미조회를 말한다).
             const siteMethod = typeof siteVc.collectMethod === 'string' && siteVc.collectMethod ? siteVc.collectMethod
               : (typeof siteVc.collectSource === 'string' && siteVc.collectSource && siteVc.collectSource !== 'site' ? siteVc.collectSource : undefined);
-            merged.vcenters.push({ ...siteVc, location: siteLoc, id: vc.id, collectSource: 'site', ...(siteMethod ? { collectMethod: siteMethod.slice(0, 16) } : {}), collectedBy: inv.agent, receivedAt: inv.at, stale, ...(edgeStale ? { edgeStale: true } : {}), staleSince: edgeSince ?? undefined, ...(vc.maintenance ? { status: 'maintenance', maintenance: true } : {}) });
+            merged.vcenters.push({ ...siteVc, location: siteLoc, id: vc.id, collectSource: 'site', ...(siteMethod ? { collectMethod: siteMethod.slice(0, 16) } : {}), collectedBy: inv.agent, receivedAt: inv.at, stale, ...(edgeStale ? { edgeStale: true } : {}), staleSince: edgeSince ?? undefined });
             // v2.599(CEN-2599-01·02) 2차 방어: 디스크에 이미 저장된 옛 push 에 객체가 아닌 원소나 **다른 vCenter** 의 원소가
             //   있어도 병합하지 않는다 — null 하나가 rollupsOf 에서 throw 해 전 함대 스냅샷이 매 주기 멈췄다.
             const own = (a) => (Array.isArray(a) ? a.filter((x) => x && typeof x === 'object' && !Array.isArray(x) && (x.vcenterId == null || String(x.vcenterId) === vc.id)) : []);
@@ -487,9 +488,7 @@ class Store {
             for (const x of own(s.networks)) merged.networks.push(x);
             for (const x of own(s.alarms)) merged.alarms.push(x);
           } else {
-            // 34회차: 점검 중 위임 vCenter 에 엣지 인벤토리가 없으면 33회차 이전과 같은 최소 항목(수집 경로를 단정하지 않는다 — 담당 엣지 · 수신 기록이 없다).
-            if (vc.maintenance) merged.vcenters.push({ id: vc.id, name: vc.name, location: vc.location, status: 'maintenance', maintenance: true });
-            else merged.vcenters.push({ id: vc.id, name: vc.name, location: vc.location, status: 'pending', collectSource: 'site', note: '사이트 에이전트 수집 대기' });
+            merged.vcenters.push({ id: vc.id, name: vc.name, location: vc.location, status: 'pending', collectSource: 'site', note: '사이트 에이전트 수집 대기' });
           }
           continue;
         }
