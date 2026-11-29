@@ -1507,7 +1507,8 @@ test('R30 오래된 값의 원인은 아는 만큼만 — 위임 push 지연 · 
   const vms = ['push', 'edge', 'mnt', 'unr'].map((id) => ({ id: `${id}-1`, vcenterId: id, gos: rocky, toolsStatus: 'RUNNING', toolsVersion: 12352 }));
   const p = buildOsProbe(vms, vcs, [], { now: NOW });
   const row = (id) => p.vcenters.find((r) => r.id === id);
-  assert.match(staleText(row('push')), /^담당 엣지 수신 지연 — 마지막 수신 /);
+  assert.equal(row('push').receivedAt, NOW - 3_600_000);
+  assert.match(staleText(row('push')), /^담당 엣지 수신 지연 — 마지막 수신 \d\d-\d\d \d\d:\d\d 값$/);
   assert.doesNotMatch(statusText(row('push').status, row('push'), {}).text, /접속 실패/, 'push 지연은 vCenter 접속 실패가 아니다');
   assert.match(staleText(row('edge')), /^엣지가 보낸 마지막 정상 수집 값/);
   assert.match(staleText(row('mnt')), /^점검 중/);
