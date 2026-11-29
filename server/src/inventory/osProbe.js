@@ -12,12 +12,13 @@ import { toolsRead } from './vmToolsDist.js';   // 19회차: Tools 를 읽었는
 // 4: 점검 4회차 — 사유 emptyValues · total.extraDropped · status.osErrorAt.
 // 5: 점검 5회차 구조 재설계 — 사유는 vm.gos.parse 로 · unparsed[].parse · total.partialVms · detailedAge · collectSource 'rest' · collectMethod.
 // 6: 점검 10회차 — 사유 legacyEdge · total.legacyVms(옛 엣지 원문은 판정 보류).
+// 12: 점검 29회차 — 행 vcStatus · stale · noInventory(인벤토리 없는 행은 수 칸 null) · total.vcNoInventory · 미래 시각은 detailedAge.unknown.
 // 11: 점검 25회차 — 보고를 하나도 받지 못한 행 · 함대는 asked · detailed · detailedOff · vapp 를 null(못 읽음).
 // 10: 점검 20회차 — 사유 restFallback · restVms(행 · total — REST 폴백 VM 은 보고 칸에 넣지 않음 · 전부 REST 인 행은 보고 칸 null).
 // 9: 점검 19회차 — toolsUnread(행 · total — 못 읽은 Tools 는 0 이 아니다 · 전부 못 읽은 행은 Tools 칸 null) · status.osLeft(상한 전 남은 수) · 쉼 수는 조회 시각 기준.
 // 8: 점검 15회차 — appliances[].osMissing(Tools 보고 OS 가 없는 VM 수 — 부분 합을 전체 분포처럼 보이지 않게) · collect.unreadableRetryMs(응답 — 라우트).
 // 7: 점검 14회차 — 사유 unreadable(vCenter 가 missingSet 으로 읽기 거부) · total.vappUnreadable(제품 정보 읽기 거부 — 어플라이언스 아님과 다르다).
-export const PROBE_SCHEMA = 11;
+export const PROBE_SCHEMA = 12;
 const SAMPLE_MAX = 300;
 const RAW_MAX = 50;
 const VAPP_MAX = 100;
@@ -60,6 +61,9 @@ function knownText(v) {
   const t = v.trim();
   return t && t.toLowerCase() !== 'unknown' ? t.slice(0, 64) : null;
 }
+
+/** 스냅샷 vCenter 상태 가운데 인벤토리가 비어 있을 수 있는 것(store.js — 오래된 값이 남으면 stale:true). */
+const VC_STATUS = new Set(['unreachable', 'disabled', 'pending', 'maintenance']);
 
 export function noDetailReason(vm) {
   const g = vm?.gos;
@@ -129,6 +133,9 @@ export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now
     //   엣지가 REST 로 받았으면 collectMethod 'rest'(store.js 가 보존한다).
     r.collectSource = vc.collectSource === 'site' ? 'site' : vc.collectSource === 'rest' ? 'rest' : 'direct';
     r.collectMethod = vc.collectMethod === 'rest' ? 'rest' : null;
+    // 29회차(재현): 스냅샷의 vCenter 상태 — 인벤토리 없이 남는 행(접속 실패 · 비활성 · 첫 수집 전 · 점검 중)을 'VM 0' 으로 말하지 않게.
+    r.vcStatus = VC_STATUS.has(vc.status) ? vc.status : null;
+    r.stale = vc.stale === true;
   }
   const samples = new Map();
   const raws = new Map();
@@ -206,7 +213,7 @@ export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now
     const d = g?.detailed && typeof g.detailed === 'object' ? g.detailed : null;
     if (d) {
       add('detailed');
-      const age = Number.isFinite(g.at) && g.at > 0 ? now - g.at : null;
+      const age = Number.isFinite(g.at) && g.at > 0 && g.at <= now ? now - g.at : null;   // 29회차: 미래 시각(시계 역행)은 '하루 안' 이 아니라 시각 미상
       if (age == null) detailedAge.unknown += 1;
       else if (age < 86_400_000) detailedAge.d1 += 1;
       else if (age < 7 * 86_400_000) detailedAge.d7 += 1;
@@ -244,7 +251,16 @@ export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now
   }
 
   // 19회차: Tools 를 하나도 읽지 못한 행(REST 폴백 등) · 함대는 Tools 칸을 null(못 읽음 — 화면 '—')로. 일부만 못 읽었으면 수는 두고 toolsUnread 로 밝힌다.
+  // 29회차: 인벤토리가 없는 vCenter 행(VC_STATUS · 오래된 값 없음 · VM 0)은 수 칸을 null(못 읽음 — 화면 '—') · 함대는 그 수를 vcNoInventory 로 밝힌다(부분 합).
+  total.vcNoInventory = 0;
+  for (const r of rowBy.values()) {
+    r.noInventory = !!r.vcStatus && !r.stale && r.vms + r.templates === 0;
+    if (!r.noInventory) continue;
+    total.vcNoInventory += 1;
+    for (const k of ['vms', 'templates', 'poweredOn', 'toolsRunning', 'toolsKnown', 'tools112', 'toolsUnread', 'restVms', 'read', 'asked', 'detailed', 'detailedOff', 'vapp', 'managed', 'cfgRead']) r[k] = null;
+  }
   for (const o of [...rowBy.values(), total]) {
+    if (o.noInventory) continue;
     if (o.toolsUnread > 0 && o.toolsUnread >= o.vms + o.templates) { o.toolsRunning = null; o.toolsKnown = null; o.tools112 = null; }
     // 20회차: 전부 REST 폴백인 행 · 함대는 보고 칸을 null(못 읽음 — 화면 '—')로. 보고율 분모는 화면이 (VM · 템플릿 − restVms)로 낸다.
     if (o.restVms > 0 && o.restVms >= o.vms + o.templates) { o.read = null; o.asked = null; o.detailed = null; o.detailedOff = null; o.vapp = null; o.managed = null; o.cfgRead = null; }

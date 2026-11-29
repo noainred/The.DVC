@@ -55,7 +55,7 @@ export function RealOsProbe({ scope }) {
       {!data ? (!err && <div className="muted" style={{ fontSize: 12 }}>읽는 중…</div>) : (
         <>
           <div className="kpis" style={{ marginBottom: 10 }}>
-            <Card label="VM · 템플릿" value={n(all)} meta={`켜짐 ${n(t.poweredOn)}`} />
+            <Card label="VM · 템플릿" value={n(all)} meta={`켜짐 ${n(t.poweredOn)}${t.vcNoInventory > 0 ? ` · 인벤토리 없는 vCenter ${n(t.vcNoInventory)}개 제외` : ''}`} />
             <Card label="Tools 보고 있음" value={n(t.detailed)} meta={`${pct(t.detailed, readableOf(t))} · 꺼진 VM ${n(t.detailedOff)}${t.restVms > 0 ? ` · REST 폴백 ${n(t.restVms)}대 제외` : ''}`} />
             <Card label="Tools 11.2 이상" value={n(t.tools112)} meta={`판을 아는 VM ${n(t.toolsKnown)}${t.toolsUnread > 0 ? ` · Tools 못 읽음 ${n(t.toolsUnread)}대` : ''}`} />
             <Card label="어플라이언스 제품 정보" value={n(t.vapp)} meta={`시스템 VM ${managedText(t.managed, t.cfgRead, readableOf(t))}${t.vappUnreadable > 0 ? ` · 제품 정보 읽기 거부 ${n(t.vappUnreadable)}대` : ''}`} />
@@ -76,14 +76,14 @@ export function RealOsProbe({ scope }) {
               </tr></thead>
               <tbody>
                 {(data.vcenters || []).map((r) => {
-                  const total = r.vms + r.templates;
+                  const total = r.vms == null ? null : r.vms + (r.templates || 0);   // 29회차: 인벤토리 없는 행은 null(—)
                   const s = statusText(r.status, r, data);
                   return (
                     <tr key={r.id}>
                       <td><b>{r.name || r.id}</b></td>
                       <td className="muted" data-sort={versionSortKey(r.version) || '—'}>{r.version || '—'}</td>
-                      <td className="right tabular" data-sort={total}>{n(total)}</td>
-                      <td className="right tabular" data-sort={r.poweredOn}>{n(r.poweredOn)}</td>
+                      <td className="right tabular" data-sort={total ?? '—'}>{n(total)}</td>
+                      <td className="right tabular" data-sort={r.poweredOn ?? '—'}>{n(r.poweredOn)}</td>
                       <td className="right tabular" data-sort={r.toolsRunning ?? '—'}>{toolsCell(r.toolsRunning, r.toolsUnread)}</td>
                       <td className="right tabular" data-sort={r.tools112 ?? '—'}>{toolsCell(r.tools112, r.toolsUnread)}</td>
                       <td className="right tabular" data-sort={r.detailed ?? '—'}><b>{n(r.detailed)}</b></td>

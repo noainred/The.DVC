@@ -408,7 +408,7 @@ test('R1 샘플 — 아키텍처는 다른 줄 · addl · cpe · build 는 첫 �
     vm('vm-1', 'vc1', { gos: mk('X86', 'jammy', 'cpe:1') }), vm('vm-2', 'vc1', { gos: mk('Arm', 'jammy-arm', 'cpe:2') }),
     vm('vm-3', 'vc1', { gos: mk('Arm', 'jammy-arm', 'cpe:3') }), vm('vm-4', 'vc1', { gos: mk('X86', 'jammy', 'cpe:1') }),
   ], [{ id: 'vc1' }], [], { now: 1 });
-  assert.equal(p.schema, 11);
+  assert.equal(p.schema, 12);
   const x86 = p.samples.find((s) => s.architecture === 'X86');
   const arm = p.samples.find((s) => s.architecture === 'Arm');
   assert.equal(x86.count, 2); assert.equal(arm.count, 2);
@@ -575,8 +575,9 @@ test('R3 예산 건너뜀 · 일부만 읽음을 정상 톤으로 덮지 않는�
   assert.equal(statusOf('vcB').osSkipReason, null, '다음에 돌면 건너뜀 사유를 지운다');
   const cut = statusText({ osAt: 5, osAsked: true, osCut: 750 }, { collectSource: 'direct' }, { collect: { osEnabled: true } });
   assert.equal(cut.tone, 'amber'); assert.match(cut.text, /일부만 읽음\(750대 남음/);
-  // 건너뛴 뒤 다시 수집했으면(osAt > osSkippedAt) 정상
-  assert.equal(statusText({ osAt: 10, osSkippedAt: 5, osSkipReason: 'budget', osAsked: true }, { collectSource: 'direct' }, {}).tone, 'ok');
+  // 29회차: 건너뛴 뒤 다시 수집하면 수집기가 osSkipReason 을 지운다 — 사유가 남아 있으면(시계 역행으로 osAt > osSkippedAt 이어도) 건너뜀
+  assert.equal(statusText({ osAt: 10, osSkippedAt: null, osSkipReason: null, osAsked: true }, { collectSource: 'direct' }, {}).tone, 'ok');
+  assert.match(statusText({ osAt: 10, osSkippedAt: 5, osSkipReason: 'budget', osAsked: true, osLeft: 3 }, { collectSource: 'direct' }, {}).text, /건너뜀/);
 });
 
 test('R3 화면 — vCenter 를 법인이라 부르지 않는다 · 50행 절단을 밝힌다 · 파일 설명이 사실과 맞다 · 보고율 경계', () => {
@@ -1446,4 +1447,47 @@ test('R27 데모의 사유 글은 수집 꺼짐 · 엣지 미업그레이드를 
     assert.doesNotMatch(t, /꺼짐|미업그레이드|다시 물음/, `${k}: ${t}`);
   }
   assert.match(reasonText('notRead', null, false), /꺼짐/, '운영은 그대로');
+});
+
+/* ------------------------------ 점검 29회차 ------------------------------ */
+
+test('R29 시계가 뒤로 가도 예산 건너뜀을 일부만 읽음으로 가리지 않는다(실제 수집기)', async () => {
+  _resetVmCfgCache(); _resetVmCfgRetry();
+  const c = fakeClient();
+  const S = { ...SET, vmCfgScan: false };
+  await refreshVmCfg(c, 'vcK', ['vm-1', 'vm-2'], { now: NOW, settings: S });
+  await refreshVmCfg(c, 'vcK', ['vm-1', 'vm-2', 'vm-3'], { now: NOW - 300_000, budgetMs: -1, settings: S });
+  const st = buildOsProbe([], [{ id: 'vcK', collectSource: 'direct' }], [{ vcenterId: 'vcK', ...statusOf('vcK') }], { now: NOW }).vcenters[0].status;
+  assert.match(statusText(st, { collectSource: 'direct' }, {}).text, /^이번 주기 건너뜀/);
+});
+
+test('R29 미래 시각 보고는 하루 안이 아니라 시각 미상', () => {
+  const p = buildOsProbe([{ id: 'a', vcenterId: 'v', gos: { ...rocky, at: NOW + 3 * 86_400_000 } }], [{ id: 'v' }], [], { now: NOW });
+  assert.deepEqual(p.detailedAge, { d1: 0, d7: 0, older: 0, unknown: 1 });
+});
+
+test('R29 인벤토리 없는 vCenter(접속 실패 · 비활성 · 첫 수집 전 · 점검 중)는 VM 0 이 아니다 — 수 칸 —, 상태 글이 먼저, 함대는 제외 수를 밝힌다', () => {
+  const vcs = [
+    { id: 'ok', collectSource: 'direct' },
+    { id: 'u', status: 'unreachable' }, { id: 'd', status: 'disabled' }, { id: 'p', status: 'pending', collectSource: 'site' }, { id: 'm', status: 'maintenance' },
+    { id: 's', status: 'unreachable', stale: true, collectSource: 'direct' },
+  ];
+  const vms = [{ id: 'v1', vcenterId: 'ok', gos: rocky, toolsStatus: 'RUNNING', toolsVersion: 12352 }, { id: 'v2', vcenterId: 's', gos: rocky, toolsStatus: 'RUNNING', toolsVersion: 12352 }];
+  const statuses = ['ok', 'u', 's'].map((id) => ({ vcenterId: id, osAt: NOW, osAsked: true }));
+  const p = buildOsProbe(vms, vcs, statuses, { now: NOW });
+  const row = (id) => p.vcenters.find((r) => r.id === id);
+  for (const id of ['u', 'd', 'p', 'm']) {
+    assert.equal(row(id).noInventory, true, id);
+    assert.equal(row(id).vms, null, id);
+    assert.equal(row(id).detailed, null, id);
+    assert.doesNotMatch(statusText(row(id).status, row(id), {}).text, /Tools 보고 요청/, `${id}: 낡은 정상 톤이 아니다`);
+  }
+  assert.match(statusText(row('u').status, row('u'), {}).text, /접속 실패 — 인벤토리 없음/);
+  assert.equal(statusText(row('d').status, row('d'), {}).tone, 'muted');
+  assert.equal(row('s').noInventory, false, '오래된 값이 남은 행은 수 그대로');
+  assert.match(statusText(row('s').status, row('s'), {}).text, /^vCenter 접속 실패 — 마지막 정상 수집 값/);
+  assert.equal(p.total.vcNoInventory, 4);
+  const jsx = fs.readFileSync(new URL('../../web/src/views/tools/RealOsProbe.jsx', import.meta.url), 'utf8');
+  assert.match(jsx, /const total = r\.vms == null \? null :/, '행 합계가 null+null=0 이 되지 않게');
+  assert.equal(p.total.vms, 2);
 });

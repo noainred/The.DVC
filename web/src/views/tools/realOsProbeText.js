@@ -109,6 +109,15 @@ export function statusText(st, row = null, ctx = null) {
   // 9회차 재구성: **수집 경로를 먼저** 정한다 — 이 포탈의 상태(st)는 이 포탈이 SOAP 로 수집하는 행(direct)에만 뜻이 있다(서버도 그 행에만 싣는다).
   //   예전에는 st 를 먼저 읽어, st 가 딸려 온 엣지 · REST 행이 '… · Tools 보고 요청' 으로 보일 수 있었다.
   if (ctx?.demo && !st) return { text: '데모 데이터(수집 상태 없음)', tone: 'muted' };
+  // 29회차(재현): 스냅샷에 인벤토리가 없는 vCenter 는 이 포탈의 낡은 수집 상태보다 먼저 그 사실을 말한다(예전에는 'VM 0' 에 정상 톤 '… · Tools 보고 요청').
+  if (row?.noInventory) return { text: NO_INV_TEXT[row.vcStatus] || '인벤토리 없음', tone: row.vcStatus === 'disabled' ? 'muted' : 'amber' };
+  const r0 = statusTextOf(st, row, ctx);
+  return row?.stale ? { text: `vCenter 접속 실패 — 마지막 정상 수집 값 · ${r0.text}`, tone: 'amber' } : r0;
+}
+
+const NO_INV_TEXT = Object.freeze({ unreachable: 'vCenter 접속 실패 — 인벤토리 없음', disabled: '비활성 — 수집하지 않음', pending: '첫 수집 전 — 인벤토리 없음', maintenance: '점검 중 — 인벤토리 없음' });
+
+function statusTextOf(st, row, ctx) {
   // 5회차: REST 폴백으로 받은 vCenter 는 Tools 보고 · 구성을 읽지 않는다.
   if (row?.collectSource === 'rest') return { text: 'REST 폴백 수집 — Tools 보고를 읽지 않음', tone: 'amber' };
   if (row?.collectSource === 'site' && row?.collectMethod === 'rest') return { text: '엣지 수집(REST 폴백 — Tools 보고를 읽지 않음)', tone: 'amber' };
@@ -126,7 +135,8 @@ export function statusText(st, row = null, ctx = null) {
     return { text: `오류${when} — ${String(st.osError).slice(0, 80)}${last}${rest}${restingText(st)}`, tone: 'amber' };
   }
   // 3회차: 예산 때문에 일부만 읽었거나 이번 주기를 건너뛴 것을 정상 톤으로 덮지 않는다.
-  if (st?.osSkipReason === 'budget' && !(st.osAt != null && st.osSkippedAt != null && st.osAt > st.osSkippedAt)) {
+  // 29회차(재현): 수집기가 건너뛰지 않은 주기마다 osSkipReason 을 지우므로 이 값 하나로 판정한다 — 예전 시각 비교(osAt > osSkippedAt)는 시계가 뒤로 갔을 때만 결과를 바꿔 건너뜀을 '일부만 읽음' 으로 가렸다.
+  if (st?.osSkipReason === 'budget') {
     return { text: `이번 주기 건너뜀(수집 시간 예산 소진${st.osAt != null ? ` · 마지막 수집 ${at(st.osAt)}` : ''})${restingText(st)}`, tone: 'amber' };   // 14회차: 쉬는 VM 도
   }
   // 19회차: 남은 수는 상한(perCycle)으로 자르기 전 대상 기준(osLeft) — 없으면(옛 응답) 이번 주기 몫 안의 수(osCut).
