@@ -661,6 +661,7 @@
   스냅샷에 인벤토리가 없는 vCenter(unreachable · disabled · pending · maintenance 이고 stale 아님 · VM 0)는 행 `noInventory` — 수 칸 null, 상태 글이 낡은 수집 상태보다 먼저, 함대는 `vcNoInventory` 로 제외 수를 밝힌다 · stale 행은 '접속 실패 — 마지막 정상 수집 값'(판 12).
   30회차(29회차 수정의 결함 — 재현 · 구조 재설계): 오래됨의 원인은 행 `edgeStale` · `receivedAt` · `vcStatus` 로 가른다(`staleText` — 위임 push 지연 '담당 엣지 수신 지연' · 엣지 이월 · 점검 중 · 접속 실패 · 모르면 '오래된 값'). 29회차 판은 stale 이면 늘 '접속 실패' 였다.
   `noInventory` 는 **이월 값 기준**(직접 = stale · 위임 = edgeStale — push 지연 stale 은 이월이 아니다) · 데모보다 먼저 · Tools 실행 판정은 `vmToolsDist.js toolsRunningOf` 하나(데모 OUTDATED 호환)(판 13).
+  31회차(재현): 점검 중(maintenance) 행은 오래됨 여부와 상관없이 '점검 중 — 수집 멈춤'(이어 읽기 · 다음 시도를 약속하지 않음) · 인벤토리 유무는 호스트 수도 본다(`hostCounts` — 라우트가 snap.hosts 로 · VM 0 인 점검 중 vCenter 가 '인벤토리 없음' 이었다)(판 14).
   모르는 키도 중복을 센다(받은 키의 둘째 값 → dups · partial · 원문, 버린 키는 한 번만 셈). 상태 글의 쉬는 VM 수는 오류 · 예산 건너뜀 · 일부만 읽음 · 정상 분기 전부에.
   **어플라이언스 = OVF 제품 정보(vapp)가 있는 VM 만** — 확장이 관리하는 VM(managedBy: 복제본 · vCLS)은 '확장 관리' 로 따로 센다. 묶음 키는 `JSON.stringify([…])`(값 안 구분자로 합쳐지지 않게).
 - 남긴 것(다음 단계): 판정 코어(종류 · 버전 · Windows 빌드 → 릴리스) · Summary OS 합계 전환 · VM 성격(일반 / 어플라이언스 / 시스템 VM)과 수동 지정 · EOL · SQLite 저장 · 게스트 조회 스캐너를 '보고 없는 VM 만' 으로.

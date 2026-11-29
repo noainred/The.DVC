@@ -408,7 +408,7 @@ test('R1 샘플 — 아키텍처는 다른 줄 · addl · cpe · build 는 첫 �
     vm('vm-1', 'vc1', { gos: mk('X86', 'jammy', 'cpe:1') }), vm('vm-2', 'vc1', { gos: mk('Arm', 'jammy-arm', 'cpe:2') }),
     vm('vm-3', 'vc1', { gos: mk('Arm', 'jammy-arm', 'cpe:3') }), vm('vm-4', 'vc1', { gos: mk('X86', 'jammy', 'cpe:1') }),
   ], [{ id: 'vc1' }], [], { now: 1 });
-  assert.equal(p.schema, 13);
+  assert.equal(p.schema, 14);
   const x86 = p.samples.find((s) => s.architecture === 'X86');
   const arm = p.samples.find((s) => s.architecture === 'Arm');
   assert.equal(x86.count, 2); assert.equal(arm.count, 2);
@@ -1526,4 +1526,30 @@ test('R30 데모에서도 인벤토리 없는 행은 상태 글이 먼저 · 데
   const p = buildOsProbe([{ id: 'a', vcenterId: 'v', powerState: 'POWERED_ON', toolsStatus: 'OUTDATED', toolsVersion: 11269, toolsVersionStatus: 'guestToolsNeedUpgrade', gos: normalizeGos({ at: 1, asked: true }) }], [{ id: 'v' }], [], { now: 2 });
   assert.equal(p.total.toolsRunning, 1);
   assert.equal(p.noDetail.toolsNotRunning, 0);
+});
+
+/* ------------------------------ 점검 31회차 ------------------------------ */
+
+test('R31 점검 중 vCenter 는 오래됨과 상관없이 수집 멈춤 — 이어 읽기를 약속하지 않는다', () => {
+  const vcs = [{ id: 'm', status: 'maintenance', maintenance: true, collectSource: 'direct' }, { id: 'sm', status: 'maintenance', collectSource: 'site' }];
+  const vms = ['m', 'sm'].map((id) => ({ id: `${id}-1`, vcenterId: id, gos: rocky, toolsStatus: 'RUNNING', toolsVersion: 12352 }));
+  const p = buildOsProbe(vms, vcs, [{ vcenterId: 'm', osAt: NOW, osAsked: true, osLeft: 40 }], { now: NOW });
+  const m = p.vcenters.find((r) => r.id === 'm');
+  const sm = p.vcenters.find((r) => r.id === 'sm');
+  const t = statusText(m.status, m, {});
+  assert.match(t.text, /^점검 중 — 수집 멈춤 · 마지막 실제 OS 수집 /);
+  assert.doesNotMatch(t.text, /다음 주기|다음 시도|Tools 보고 요청/);
+  assert.equal(t.tone, 'amber');
+  assert.match(statusText(sm.status, sm, {}).text, /^점검 중\(엣지 보고\) — 수집 멈춤/);
+});
+
+test('R31 점검 중 · 정상 캐시 · VM 0 은 인벤토리 있음(호스트가 실림) — 0 이 사실', () => {
+  const snap = { vcenters: [{ id: 'z', status: 'maintenance', maintenance: true }, { id: 'n', status: 'maintenance', maintenance: true }], vms: [], hosts: [{ id: 'h1', vcenterId: 'z' }] };
+  const p = scopedOsProbe({ role: 'admin' }, snap, { statuses: [], now: NOW, settings: SET });
+  const z = p.vcenters.find((r) => r.id === 'z');
+  const n = p.vcenters.find((r) => r.id === 'n');
+  assert.equal(z.noInventory, false);
+  assert.equal(z.vms, 0);
+  assert.equal(n.noInventory, true, '호스트도 VM 도 없으면 인벤토리 없음');
+  assert.equal(p.total.vcNoInventory, 1);
 });

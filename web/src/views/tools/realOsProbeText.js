@@ -111,6 +111,12 @@ export function statusText(st, row = null, ctx = null) {
   // 29회차(재현): 스냅샷에 인벤토리가 없는 vCenter 는 이 포탈의 낡은 수집 상태보다 먼저 그 사실을 말한다(예전에는 'VM 0' 에 정상 톤 '… · Tools 보고 요청').
   //   30회차: 데모보다도 먼저(데모의 접속 실패 행이 '데모 데이터' 로만 보였다).
   if (row?.noInventory) return { text: NO_INV_TEXT[row.vcStatus] || '인벤토리 없음', tone: row.vcStatus === 'disabled' ? 'muted' : 'amber' };
+  // 31회차(재현): 점검 중 vCenter 는 수집이 멈춘다(store.js — 직접 · 위임 모두) — 오래됨 여부와 상관없이 그 사실을 먼저 말하고,
+  //   '다음 주기에 이어서' · '다음 시도 …' 같은 이어 읽기 약속은 하지 않는다(정상 수집 뒤 점검으로 바꾼 행이 정상 톤 '… · Tools 보고 요청' 이었다).
+  if (row?.vcStatus === 'maintenance') {
+    const site = row.collectSource === 'site' ? '(엣지 보고)' : '';
+    return { text: `점검 중${site} — 수집 멈춤${row.stale ? ' · 마지막 정상 수집 값' : ''}${st?.osAt != null ? ` · 마지막 실제 OS 수집 ${at(st.osAt)}` : ''}`, tone: 'amber' };
+  }
   if (ctx?.demo && !st) return { text: '데모 데이터(수집 상태 없음)', tone: 'muted' };
   const r0 = statusTextOf(st, row, ctx);
   return row?.stale ? { text: `${staleText(row)} · ${r0.text}`, tone: 'amber' } : r0;

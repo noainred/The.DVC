@@ -44,6 +44,13 @@ const csvPerm = requireCsvPerm('data.csv');
 //   점검 1회차: 수집 상태는 vCenter 마다 statusOf 로 — vmCfgStatus() 는 64개로 자르므로 65번째부터 상태가 '없음' 이 됐다(재현).
 //   이 포탈의 수집 설정(collect)과 데모 여부를 함께 싣는다 — 화면이 주기 숫자를 박지 않고, 꺼짐 · 데모를 '수집 전' · '엣지 수집' 으로 단정하지 않게.
 //   collect 는 **이 포탈이 직접 수집하는 vCenter** 의 설정이다(엣지 수집 vCenter 는 그 엣지의 설정을 따른다 — 화면이 그렇게 말한다).
+/** vcenterId 별 개수(범위 안만). */
+function countBy(list, ok) {
+  const m = new Map();
+  for (const x of Array.isArray(list) ? list : []) { if (x && ok(x.vcenterId)) m.set(String(x.vcenterId), (m.get(String(x.vcenterId)) || 0) + 1); }
+  return m;
+}
+
 export function scopedOsProbe(user, snap, { vcenterId = '', statuses = null, now = Date.now(), settings = config, demo = isMockMode() } = {}) {
   const allowed = scopedVcenterIds(user, snap);
   const okVc = (id) => (!allowed || allowed.has(String(id))) && (!vcenterId || String(id) === vcenterId);
@@ -53,7 +60,8 @@ export function scopedOsProbe(user, snap, { vcenterId = '', statuses = null, now
   const st = src.filter((x) => x && okVc(x.vcenterId));
   const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
   return {
-    ...buildOsProbe(vms, vcenters, st, { now }),
+    // 31회차: vCenter 별 호스트 수 — 인벤토리가 실렸는가(VM 0 인 점검 중 vCenter 를 '인벤토리 없음' 으로 말하지 않게).
+    ...buildOsProbe(vms, vcenters, st, { now, hostCounts: countBy(snap?.hosts, okVc) }),
     collect: { cfgEnabled: !!settings.vmCfgScan, osEnabled: !!settings.vmOsScan, refreshMs: num(settings.vmOsRefreshMs), perCycle: num(settings.vmOsPerCycle), unreadableRetryMs: settings.vmOsScan ? osUnreadableRetryMs(settings.vmOsRefreshMs) : null },   // 23회차: 꺼졌으면 다시 묻지 않는다
     ...(demo ? { demo: true } : {}),
     ...(allowed ? { scoped: true } : {}),
