@@ -493,7 +493,7 @@ test('R2 값별 개수 목록 — 잘라낸 종류 수를 싣는다 · fullVersi
   assert.equal(ap.fullVersions.length, 5); assert.equal(ap.fullVersionsOmitted, 3);
   assert.equal(ap.fullVersions.reduce((a, x) => a + x.count, 0), 6, '상위 5종(8.0.3 Build 24000000 은 2대)');
   assert.equal(ap.osOmitted, 0);
-  assert.equal(topText(rk.kernels, 2, rk.kernelsOmitted), 'k0 1 · k1 1 외 6가지');
+  assert.equal(topText(rk.kernels, 2, rk.kernelsOmitted), 'k0 (1대) · k1 (1대) 외 6가지');
   assert.equal(topText([], 3, 4), '—');
 });
 
@@ -1176,7 +1176,7 @@ test('R15 어플라이언스 OS 칸 — 보고 없는 VM 수를 밝힌다(부분
   assert.equal(r.osMissing, 2);
   assert.match(applianceOsText(r), / · 보고 없음 2대$/);
   assert.equal(applianceOsText({ os: [], osMissing: 4 }), '보고 없음 4대');
-  assert.equal(applianceOsText({ os: [{ value: 'X', count: 1 }], osMissing: 0 }), 'X 1');
+  assert.equal(applianceOsText({ os: [{ value: 'X', count: 1 }], osMissing: 0 }), 'X (1대)');
 });
 
 /* ------------------------------ 점검 16회차 ------------------------------ */
@@ -1655,4 +1655,8 @@ test('R36 등록부 수집 모드는 점검 중 최소 항목에만 — 수집 �
   assert.equal(p.vcenters.find((r) => r.id === 'w').collectSource, 'site');
   const m = buildOsProbe([], [{ id: 'w', status: 'maintenance', maintenance: true }], [], { now: NOW, collectModes: modes, hostCounts: new Map([['w', 2]]) }).vcenters[0];
   assert.equal(m.collectSource, 'direct', '호스트가 실린 점검 중 행(직접 수집 캐시)은 등록부로 덮지 않는다');
+});
+
+test('R37 값 · 개수 표기 — 숫자로 끝나는 값과 개수가 붙어 판처럼 읽히지 않는다', () => {
+  assert.equal(topText([{ value: 'Red Hat Enterprise Linux 9', count: 9 }, { value: '17763.6293', count: 1511 }]), 'Red Hat Enterprise Linux 9 (9대) · 17763.6293 (1,511대)');
 });

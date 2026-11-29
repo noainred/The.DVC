@@ -198,11 +198,12 @@ export function periodText(ms) {
   return min >= 1 ? `${min}분` : null;
 }
 
-/** {value,count}[] → 'A 3 · B 1' (상위 몇 개) — 보여 주지 않은 종류가 있으면 '외 N가지'(서버가 자른 수 omitted 포함 · 조용히 자르지 않는다). */
+/** {value,count}[] → 'A (3대) · B (1대)' (상위 몇 개) — 보여 주지 않은 종류가 있으면 '외 N가지'(서버가 자른 수 omitted 포함 · 조용히 자르지 않는다). */
 export function topText(list, max = 3, omitted = 0) {
   if (!Array.isArray(list) || !list.length) return '—';
   const hidden = Math.max(0, list.length - max) + (Number.isFinite(omitted) && omitted > 0 ? omitted : 0);
-  return list.slice(0, max).map((x) => `${x.value} ${x.count}`).join(' · ') + (hidden ? ` 외 ${hidden}가지` : '');
+  // 37회차(재현): 개수는 값과 떼어 '(N대)' — 숫자로 끝나는 값('Red Hat Enterprise Linux 9 9' · '17763.6293 511')이 판 · 빌드처럼 읽혔다.
+  return list.slice(0, max).map((x) => `${x.value} (${n(x.count)}대)`).join(' · ') + (hidden ? ` 외 ${hidden}가지` : '');
 }
 
 /** 시스템 VM 수 — 구성(vm.cfg)을 읽은 VM 에서만 셀 수 있다(점검 2회차: 못 읽은 VM 을 0 으로 섞지 않는다). 다 읽었으면 숫자만, 일부면 '읽은 N대 중 M', 하나도 못 읽었으면 '—'. */
