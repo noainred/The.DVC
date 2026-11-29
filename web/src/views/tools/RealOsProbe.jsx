@@ -69,7 +69,7 @@ export function RealOsProbe({ scope }) {
 
           <div style={{ fontSize: 12.5, fontWeight: 700, margin: '6px 0' }}>vCenter별 수집 현황</div>
           <div style={{ overflowX: 'auto', marginBottom: 12 }}>
-            <STable className="v3-table" minWidth={1100}>
+            <STable className="v3-table" minWidth={960}>
               <thead><tr>
                 <th>vCenter</th><th>판</th><th className="right" title="VM + 템플릿 — 보고율의 분모">VM · 템플릿</th><th className="right">켜짐</th><th className="right">Tools 실행</th>
                 <th className="right">Tools 11.2+</th><th className="right">보고 있음</th><th className="right">보고율</th><th className="right">제품 정보</th><th className="right">시스템 VM</th><th>수집 상태</th>
@@ -90,7 +90,7 @@ export function RealOsProbe({ scope }) {
                       <td className="right tabular" data-sort={r.detailed != null && readableOf(r) ? r.detailed / readableOf(r) : '—'}>{pct(r.detailed, readableOf(r))}</td>
                       <td className="right tabular" data-sort={r.vapp ?? '—'}>{n(r.vapp)}</td>
                       <td className="right tabular" data-sort={r.cfgRead ? r.managed : '—'}>{managedText(r.managed, r.cfgRead, readableOf(r))}</td>
-                      <td style={{ whiteSpace: 'normal', minWidth: 180, fontSize: 12, color: s.tone === 'amber' ? 'var(--amber)' : undefined }} className={s.tone === 'muted' ? 'muted' : ''}>{s.text}</td>
+                      <td style={{ whiteSpace: 'normal', minWidth: 150, fontSize: 12, color: s.tone === 'amber' ? 'var(--amber)' : undefined }} className={s.tone === 'muted' ? 'muted' : ''}>{s.text}</td>
                     </tr>
                   );
                 })}
