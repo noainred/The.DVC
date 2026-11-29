@@ -26,6 +26,8 @@ export const REASON_TEXT = Object.freeze({
 export function reasonText(key, collect = null) {
   const base = REASON_TEXT[key] || key;
   if (key !== 'unreadable') return base;
+  // 23회차(재현): 이 포탈 수집이 꺼졌으면 '이 포탈이 다시 묻는다' 고 말하지 않는다(꺼짐 배너와 어긋났다).
+  if (collect?.osEnabled === false) return 'vCenter 가 읽기를 거부(권한 등 — 이 포탈 수집은 꺼짐 · 엣지 수집은 그 엣지 설정에 따라 다시 물음)';
   const p = periodText(collect?.unreadableRetryMs);
   return p ? `vCenter 가 읽기를 거부(권한 등 — 이 포탈 수집은 ${p}이 지나면 정상 VM 다음 차례로 다시 물음 · 엣지 수집은 그 엣지 설정)` : base;
 }

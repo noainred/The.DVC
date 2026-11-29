@@ -54,7 +54,7 @@ export function scopedOsProbe(user, snap, { vcenterId = '', statuses = null, now
   const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
   return {
     ...buildOsProbe(vms, vcenters, st, { now }),
-    collect: { cfgEnabled: !!settings.vmCfgScan, osEnabled: !!settings.vmOsScan, refreshMs: num(settings.vmOsRefreshMs), perCycle: num(settings.vmOsPerCycle), unreadableRetryMs: osUnreadableRetryMs(settings.vmOsRefreshMs) },
+    collect: { cfgEnabled: !!settings.vmCfgScan, osEnabled: !!settings.vmOsScan, refreshMs: num(settings.vmOsRefreshMs), perCycle: num(settings.vmOsPerCycle), unreadableRetryMs: settings.vmOsScan ? osUnreadableRetryMs(settings.vmOsRefreshMs) : null },   // 23회차: 꺼졌으면 다시 묻지 않는다
     ...(demo ? { demo: true } : {}),
     ...(allowed ? { scoped: true } : {}),
   };

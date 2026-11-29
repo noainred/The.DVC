@@ -1380,3 +1380,15 @@ test('R22 판을 못 읽은 vCenter(수집기 자리표시 unknown)는 판 null 
   const src = fs.readFileSync(new URL('../../web/src/views/tools/RealOsProbe.jsx', import.meta.url), 'utf8');
   assert.match(src, /data-sort=\{versionSortKey\(r\.version\) \|\| '—'\}>\{r\.version \|\| '—'\}/);
 });
+
+/* ------------------------------ 점검 23회차 ------------------------------ */
+
+test('R23 수집이 꺼졌으면 읽기 거부 사유가 이 포탈의 재요청을 말하지 않는다', () => {
+  const S = { ...SET, vmOsScan: false };
+  const p = scopedOsProbe({ role: 'admin' }, { vms: [], vcenters: [] }, { statuses: [], now: NOW, settings: S });
+  assert.equal(p.collect.unreadableRetryMs, null);
+  const t = reasonText('unreadable', p.collect);
+  assert.doesNotMatch(t, /\d/);
+  assert.match(t, /이 포탈 수집은 꺼짐/);
+  assert.match(reasonText('unreadable', { osEnabled: false, unreadableRetryMs: 1_800_000 }), /꺼짐/, '옛 응답(간격이 실려도) 꺼짐이 먼저');
+});
