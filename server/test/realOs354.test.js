@@ -408,7 +408,7 @@ test('R1 샘플 — 아키텍처는 다른 줄 · addl · cpe · build 는 첫 �
     vm('vm-1', 'vc1', { gos: mk('X86', 'jammy', 'cpe:1') }), vm('vm-2', 'vc1', { gos: mk('Arm', 'jammy-arm', 'cpe:2') }),
     vm('vm-3', 'vc1', { gos: mk('Arm', 'jammy-arm', 'cpe:3') }), vm('vm-4', 'vc1', { gos: mk('X86', 'jammy', 'cpe:1') }),
   ], [{ id: 'vc1' }], [], { now: 1 });
-  assert.equal(p.schema, 10);
+  assert.equal(p.schema, 11);
   const x86 = p.samples.find((s) => s.architecture === 'X86');
   const arm = p.samples.find((s) => s.architecture === 'Arm');
   assert.equal(x86.count, 2); assert.equal(arm.count, 2);
@@ -1407,4 +1407,24 @@ test('R24 데모는 수집 꺼짐을 말하지 않는다(demo.md — 꺼짐을 �
   assert.match(src, /\{showOsOffBanner\(data\) &&/);
   assert.match(src, /collectPhrase\(data\?\.collect, !!data\?\.demo\)/);
   assert.match(src, /reasonText\(k, data\.collect, !!data\.demo\)/);
+});
+
+/* ------------------------------ 점검 25회차 ------------------------------ */
+
+test('R25 보고를 하나도 받지 못한 행 · 함대는 보고 칸이 못 읽음(—) — 0 · 0% 가 아니다', () => {
+  const edge = Array.from({ length: 3 }, (_, i) => ({ id: `e${i}`, vcenterId: 'vcE', powerState: 'POWERED_ON', toolsStatus: 'RUNNING', toolsVersion: 12352, gos: sanitizeVmGos(undefined) }));
+  const direct = [{ id: 'd0', vcenterId: 'vcD', powerState: 'POWERED_ON', toolsStatus: 'RUNNING', toolsVersion: 12352, gos: rocky }, { id: 'd1', vcenterId: 'vcD', powerState: 'POWERED_ON', toolsStatus: 'RUNNING', toolsVersion: 12352 }];
+  const only = buildOsProbe(edge, [{ id: 'vcE', collectSource: 'site' }], [], { now: 1 });
+  for (const o of [only.vcenters[0], only.total]) {
+    assert.equal(o.read, 0);
+    assert.deepEqual([o.detailed, o.detailedOff, o.vapp, o.asked], [null, null, null, null]);
+    assert.equal(pct(o.detailed, readableOf(o)), '—');
+    assert.equal(numText(o.detailed), '—');
+  }
+  assert.equal(only.noDetail.notRead, 3);
+  const mixed = buildOsProbe([...edge, ...direct], [{ id: 'vcE', collectSource: 'site' }, { id: 'vcD', collectSource: 'direct' }], [], { now: 1 });
+  const D = mixed.vcenters.find((r) => r.id === 'vcD');
+  assert.equal(D.detailed, 1, '받은 행은 수 그대로');
+  assert.equal(mixed.total.detailed, 1, '함대는 일부라도 받았으면 수 그대로');
+  assert.equal(mixed.vcenters.find((r) => r.id === 'vcE').detailed, null);
 });

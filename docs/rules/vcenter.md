@@ -654,6 +654,7 @@
   22회차: 수집기의 판 자리표시 'unknown'(REST 폴백 · 판 미상 SOAP)은 행의 판 · 빌드에 싣지 않는다(null — 화면 '—' · 정렬 뒤).
   23회차: 수집이 꺼졌으면 `collect.unreadableRetryMs` 는 null · 읽기 거부 사유 글은 '이 포탈 수집은 꺼짐'(19회차 collectPhrase 와 같은 규칙).
   24회차: 데모는 꺼짐을 말하지 않는다(`showOsOffBanner` · `collectPhrase(…, demo)` · `reasonText(…, demo)` — demo.md '꺼짐을 말하는 화면은 데모를 먼저 본다'. 데모 생성기는 설정과 무관하게 값을 만든다).
+  25회차: 보고(gos)를 하나도 받지 못한 행 · 함대(옛 엣지 · 수집 꺼짐 · 재기동 뒤 첫 주기 전)는 asked · detailed · detailedOff · vapp 를 null(못 읽음 — '0 · 0%' 가 실측처럼 보였다 · 판 11). 일부만 받은 행은 수 그대로(사유 notRead 가 나머지를 센다).
   모르는 키도 중복을 센다(받은 키의 둘째 값 → dups · partial · 원문, 버린 키는 한 번만 셈). 상태 글의 쉬는 VM 수는 오류 · 예산 건너뜀 · 일부만 읽음 · 정상 분기 전부에.
   **어플라이언스 = OVF 제품 정보(vapp)가 있는 VM 만** — 확장이 관리하는 VM(managedBy: 복제본 · vCLS)은 '확장 관리' 로 따로 센다. 묶음 키는 `JSON.stringify([…])`(값 안 구분자로 합쳐지지 않게).
 - 남긴 것(다음 단계): 판정 코어(종류 · 버전 · Windows 빌드 → 릴리스) · Summary OS 합계 전환 · VM 성격(일반 / 어플라이언스 / 시스템 VM)과 수동 지정 · EOL · SQLite 저장 · 게스트 조회 스캐너를 '보고 없는 VM 만' 으로.
