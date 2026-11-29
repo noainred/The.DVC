@@ -1402,10 +1402,10 @@ test('R24 데모는 수집 꺼짐을 말하지 않는다(demo.md — 꺼짐을 �
   assert.equal(showOsOffBanner({ collect: { osEnabled: true } }), false);
   assert.match(collectPhrase(off, true), /데모 데이터는 수집 설정과 무관/);
   assert.doesNotMatch(collectPhrase(off, true), /모으지 않습니다/);
-  assert.equal(reasonText('unreadable', off, true), REASON_TEXT.unreadable);
+  for (const c of [off, { osEnabled: true, unreadableRetryMs: 1_800_000 }, {}]) assert.doesNotMatch(reasonText('unreadable', c, true), /다시 물음|꺼짐/, '26회차: 데모는 재요청 · 꺼짐을 말하지 않는다');
   const src = fs.readFileSync(new URL('../../web/src/views/tools/RealOsProbe.jsx', import.meta.url), 'utf8');
   assert.match(src, /\{showOsOffBanner\(data\) &&/);
-  assert.match(src, /collectPhrase\(data\?\.collect, !!data\?\.demo\)/);
+  assert.match(src, /collectPhrase\(data\?\.collect, !!data\?\.demo\)\}\{' '\}/, '26회차: 다음 문장과 띄어 쓴다(JSX 줄바꿈 공백)');
   assert.match(src, /reasonText\(k, data\.collect, !!data\.demo\)/);
 });
 
