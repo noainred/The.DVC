@@ -17,7 +17,7 @@ import { sanitizeInventoryList } from '../src/routes/central.js';
 import { scopedOsProbe } from '../src/routes/admin/opsSettings.js';
 import { VimSoapClient } from '../src/vcenter/soapClient.js';
 import { parseObjectContent } from '../src/vcenter/soapParse.js';
-import { REASON_TEXT, reasonText, applianceOsText, readableOf, collectPhrase, OS_OFF_BANNER, toolsCell, pct, n as numText, statusText, periodText, topText, managedText, archText, notAskedText, versionSortKey } from '../../web/src/views/tools/realOsProbeText.js';
+import { REASON_TEXT, reasonText, applianceOsText, readableOf, collectPhrase, OS_OFF_BANNER, showOsOffBanner, toolsCell, pct, n as numText, statusText, periodText, topText, managedText, archText, notAskedText, versionSortKey } from '../../web/src/views/tools/realOsProbeText.js';
 
 const ROCKY = "architecture='X86' bitness='64' distroName='Rocky Linux' distroVersion='9.4' familyName='Linux' kernelVersion='5.14.0-427.13.1.el9_4.x86_64' prettyName='Rocky Linux 9.4 (Blue Onyx)'";
 
@@ -1256,7 +1256,7 @@ test('R19 수집 꺼짐 문구 — 주기를 말하지 않고 · 이미 읽은 �
   assert.match(collectPhrase({}), /^주기적으로/);
   assert.match(OS_OFF_BANNER, /이미 읽은 값도 .*지워/);
   const src = fs.readFileSync(new URL('../../web/src/views/tools/RealOsProbe.jsx', import.meta.url), 'utf8');
-  assert.match(src, /collectPhrase\(data\?\.collect\)/);
+  assert.match(src, /collectPhrase\(data\?\.collect, !!data\?\.demo\)/);
   assert.match(src, /\{OS_OFF_BANNER\}/);
   assert.match(src, /e\?\.status === 403\) setData\(null\)/, '19회차: 403 이면 직전 결과를 비운다');
 });
@@ -1391,4 +1391,20 @@ test('R23 수집이 꺼졌으면 읽기 거부 사유가 이 포탈의 재요청
   assert.doesNotMatch(t, /\d/);
   assert.match(t, /이 포탈 수집은 꺼짐/);
   assert.match(reasonText('unreadable', { osEnabled: false, unreadableRetryMs: 1_800_000 }), /꺼짐/, '옛 응답(간격이 실려도) 꺼짐이 먼저');
+});
+
+/* ------------------------------ 점검 24회차 ------------------------------ */
+
+test('R24 데모는 수집 꺼짐을 말하지 않는다(demo.md — 꺼짐을 말하는 화면은 데모를 먼저 본다)', () => {
+  const off = { osEnabled: false, refreshMs: 21_600_000, unreadableRetryMs: null };
+  assert.equal(showOsOffBanner({ demo: true, collect: off }), false);
+  assert.equal(showOsOffBanner({ collect: off }), true);
+  assert.equal(showOsOffBanner({ collect: { osEnabled: true } }), false);
+  assert.match(collectPhrase(off, true), /데모 데이터는 수집 설정과 무관/);
+  assert.doesNotMatch(collectPhrase(off, true), /모으지 않습니다/);
+  assert.equal(reasonText('unreadable', off, true), REASON_TEXT.unreadable);
+  const src = fs.readFileSync(new URL('../../web/src/views/tools/RealOsProbe.jsx', import.meta.url), 'utf8');
+  assert.match(src, /\{showOsOffBanner\(data\) &&/);
+  assert.match(src, /collectPhrase\(data\?\.collect, !!data\?\.demo\)/);
+  assert.match(src, /reasonText\(k, data\.collect, !!data\.demo\)/);
 });

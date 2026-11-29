@@ -23,9 +23,9 @@ export const REASON_TEXT = Object.freeze({
  * 사유 글 — 키의 글자(REASON_TEXT)에, 읽기 거부는 이 포탈의 실제 재요청 간격(응답 collect.unreadableRetryMs)을 붙인다(15회차 — 숫자를 박지 않는다).
  * 간격을 못 읽으면 숫자 없이. 엣지가 수집하는 법인은 그 엣지 설정을 따른다.
  */
-export function reasonText(key, collect = null) {
+export function reasonText(key, collect = null, demo = false) {
   const base = REASON_TEXT[key] || key;
-  if (key !== 'unreadable') return base;
+  if (key !== 'unreadable' || demo) return base;   // 24회차: 데모는 재요청 · 꺼짐을 말하지 않는다
   // 23회차(재현): 이 포탈 수집이 꺼졌으면 '이 포탈이 다시 묻는다' 고 말하지 않는다(꺼짐 배너와 어긋났다).
   if (collect?.osEnabled === false) return 'vCenter 가 읽기를 거부(권한 등 — 이 포탈 수집은 꺼짐 · 엣지 수집은 그 엣지 설정에 따라 다시 물음)';
   const p = periodText(collect?.unreadableRetryMs);
@@ -44,13 +44,18 @@ export function applianceOsText(r) {
  * 카드 설명의 수집 주기 구절 — 꺼졌으면 주기를 말하지 않는다(19회차: 꺼진 포탈에 '6시간 주기로 모읍니다' 가 함께 나왔다).
  * @returns 문장 조각(…를 ‘이 조각’ 모읍니다 앞)
  */
-export function collectPhrase(collect) {
+export function collectPhrase(collect, demo = false) {
+  // 24회차(demo.md 규칙 '꺼짐을 말하는 화면은 데모를 먼저 본다'): 데모 값은 수집 설정과 무관하게 만들어진다.
+  if (demo) return '모읍니다(데모 데이터는 수집 설정과 무관하게 만들어집니다).';
   if (collect?.osEnabled === false) return '이 포탈은 지금 모으지 않습니다(엣지가 수집하는 법인은 그 엣지의 설정을 따릅니다).';
   const p = periodText(collect?.refreshMs);
   return `${p ? `${p} 주기로` : '주기적으로'} 모읍니다(엣지가 수집하는 법인은 그 엣지의 설정을 따릅니다).`;
 }
 
 /** 수집 꺼짐 배너 — 끄면 이미 읽은 값도 다음 수집 주기에 지운다(vmcfg/collect.js dropKind — 19회차: 남는다는 투로 읽혔다). */
+/** 수집 꺼짐 배너를 보일 것인가 — 데모는 수집 설정과 무관하게 값을 만들므로 보이지 않는다(24회차 · demo.md). */
+export function showOsOffBanner(data) { return !!data && !data.demo && data.collect?.osEnabled === false; }
+
 export const OS_OFF_BANNER = '이 포탈의 실제 OS 수집이 꺼져 있습니다(VM_OS_SCAN=false). 이 포탈이 직접 수집하는 vCenter 는 새 값이 들어오지 않고, 이미 읽은 값도 다음 수집 주기에 지워져 ‘아직 읽지 않음’ 으로 셉니다.';
 
 /** Tools 칸 — 못 읽었으면 '—', 일부만 못 읽었으면 '(못 읽음 N)' 을 덧붙인다(19회차: REST 폴백 행이 0 으로 보였다). */
