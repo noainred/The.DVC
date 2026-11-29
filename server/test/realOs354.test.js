@@ -17,7 +17,7 @@ import { sanitizeInventoryList } from '../src/routes/central.js';
 import { scopedOsProbe } from '../src/routes/admin/opsSettings.js';
 import { VimSoapClient } from '../src/vcenter/soapClient.js';
 import { parseObjectContent } from '../src/vcenter/soapParse.js';
-import { REASON_TEXT, reasonText, applianceOsText, readableOf, collectPhrase, OS_OFF_BANNER, showOsOffBanner, toolsCell, pct, n as numText, statusText, periodText, topText, managedText, archText, notAskedText, versionSortKey } from '../../web/src/views/tools/realOsProbeText.js';
+import { REASON_TEXT, reasonText, applianceOsText, readableOf, collectPhrase, OS_OFF_BANNER, showOsOffBanner, staleText, toolsCell, pct, n as numText, statusText, periodText, topText, managedText, archText, notAskedText, versionSortKey } from '../../web/src/views/tools/realOsProbeText.js';
 
 const ROCKY = "architecture='X86' bitness='64' distroName='Rocky Linux' distroVersion='9.4' familyName='Linux' kernelVersion='5.14.0-427.13.1.el9_4.x86_64' prettyName='Rocky Linux 9.4 (Blue Onyx)'";
 
@@ -408,7 +408,7 @@ test('R1 샘플 — 아키텍처는 다른 줄 · addl · cpe · build 는 첫 �
     vm('vm-1', 'vc1', { gos: mk('X86', 'jammy', 'cpe:1') }), vm('vm-2', 'vc1', { gos: mk('Arm', 'jammy-arm', 'cpe:2') }),
     vm('vm-3', 'vc1', { gos: mk('Arm', 'jammy-arm', 'cpe:3') }), vm('vm-4', 'vc1', { gos: mk('X86', 'jammy', 'cpe:1') }),
   ], [{ id: 'vc1' }], [], { now: 1 });
-  assert.equal(p.schema, 12);
+  assert.equal(p.schema, 13);
   const x86 = p.samples.find((s) => s.architecture === 'X86');
   const arm = p.samples.find((s) => s.architecture === 'Arm');
   assert.equal(x86.count, 2); assert.equal(arm.count, 2);
@@ -1492,4 +1492,37 @@ test('R29 인벤토리 없는 vCenter(접속 실패 · 비활성 · 첫 수집 �
   const jsx = fs.readFileSync(new URL('../../web/src/views/tools/RealOsProbe.jsx', import.meta.url), 'utf8');
   assert.match(jsx, /const total = r\.vms == null \? null :/, '행 합계가 null+null=0 이 되지 않게');
   assert.equal(p.total.vms, 2);
+});
+
+/* ------------------------------ 점검 30회차 ------------------------------ */
+
+test('R30 오래된 값의 원인은 아는 만큼만 — 위임 push 지연 · 엣지 이월 · 점검 중 · 접속 실패', () => {
+  const vcs = [
+    { id: 'push', collectSource: 'site', status: 'connected', stale: true, receivedAt: NOW - 3_600_000 },
+    { id: 'edge', collectSource: 'site', status: 'unreachable', stale: true, edgeStale: true },
+    { id: 'mnt', status: 'maintenance', maintenance: true, stale: true },
+    { id: 'unr', status: 'unreachable', stale: true },
+    { id: 'eB', collectSource: 'site', status: 'unreachable', stale: true },   // 엣지가 '접속 실패 · VM 없음' 을 보낸 뒤 push 지연
+  ];
+  const vms = ['push', 'edge', 'mnt', 'unr'].map((id) => ({ id: `${id}-1`, vcenterId: id, gos: rocky, toolsStatus: 'RUNNING', toolsVersion: 12352 }));
+  const p = buildOsProbe(vms, vcs, [], { now: NOW });
+  const row = (id) => p.vcenters.find((r) => r.id === id);
+  assert.match(staleText(row('push')), /^담당 엣지 수신 지연 — 마지막 수신 /);
+  assert.doesNotMatch(statusText(row('push').status, row('push'), {}).text, /접속 실패/, 'push 지연은 vCenter 접속 실패가 아니다');
+  assert.match(staleText(row('edge')), /^엣지가 보낸 마지막 정상 수집 값/);
+  assert.match(staleText(row('mnt')), /^점검 중/);
+  assert.match(staleText(row('unr')), /^vCenter 접속 실패/);
+  assert.equal(staleText({ stale: true }), '오래된 값 — 마지막 정상 수집 값', '모르면 단정하지 않는다');
+  // 이월 값이 없는 위임 push 지연 행(VM 0)은 인벤토리 없음.
+  assert.equal(row('eB').noInventory, true);
+  assert.equal(row('eB').vms, null);
+  assert.match(statusText(row('eB').status, row('eB'), {}).text, /인벤토리 없음/);
+});
+
+test('R30 데모에서도 인벤토리 없는 행은 상태 글이 먼저 · 데모 OUTDATED 는 Tools 실행', () => {
+  const r = buildOsProbe([], [{ id: 'u', status: 'unreachable' }], [], { now: 1 }).vcenters[0];
+  assert.match(statusText(r.status, r, { demo: true }).text, /접속 실패 — 인벤토리 없음/);
+  const p = buildOsProbe([{ id: 'a', vcenterId: 'v', powerState: 'POWERED_ON', toolsStatus: 'OUTDATED', toolsVersion: 11269, toolsVersionStatus: 'guestToolsNeedUpgrade', gos: normalizeGos({ at: 1, asked: true }) }], [{ id: 'v' }], [], { now: 2 });
+  assert.equal(p.total.toolsRunning, 1);
+  assert.equal(p.noDetail.toolsNotRunning, 0);
 });

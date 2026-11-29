@@ -108,11 +108,26 @@ export function at(ms) {
 export function statusText(st, row = null, ctx = null) {
   // 9회차 재구성: **수집 경로를 먼저** 정한다 — 이 포탈의 상태(st)는 이 포탈이 SOAP 로 수집하는 행(direct)에만 뜻이 있다(서버도 그 행에만 싣는다).
   //   예전에는 st 를 먼저 읽어, st 가 딸려 온 엣지 · REST 행이 '… · Tools 보고 요청' 으로 보일 수 있었다.
-  if (ctx?.demo && !st) return { text: '데모 데이터(수집 상태 없음)', tone: 'muted' };
   // 29회차(재현): 스냅샷에 인벤토리가 없는 vCenter 는 이 포탈의 낡은 수집 상태보다 먼저 그 사실을 말한다(예전에는 'VM 0' 에 정상 톤 '… · Tools 보고 요청').
+  //   30회차: 데모보다도 먼저(데모의 접속 실패 행이 '데모 데이터' 로만 보였다).
   if (row?.noInventory) return { text: NO_INV_TEXT[row.vcStatus] || '인벤토리 없음', tone: row.vcStatus === 'disabled' ? 'muted' : 'amber' };
+  if (ctx?.demo && !st) return { text: '데모 데이터(수집 상태 없음)', tone: 'muted' };
   const r0 = statusTextOf(st, row, ctx);
-  return row?.stale ? { text: `vCenter 접속 실패 — 마지막 정상 수집 값 · ${r0.text}`, tone: 'amber' } : r0;
+  return row?.stale ? { text: `${staleText(row)} · ${r0.text}`, tone: 'amber' } : r0;
+}
+
+/**
+ * 오래된 값의 원인 글 — 30회차(재현): 29회차 판은 stale 이면 늘 'vCenter 접속 실패' 라 썼다. 위임 행은 엣지 push 지연만으로도 stale 이고(store.js pushStale),
+ * 점검 중 vCenter 도 lastGood 을 이월한다. 원인을 아는 만큼만 말하고, 모르면 단정하지 않는다.
+ */
+export function staleText(row) {
+  if (row?.collectSource === 'site') {
+    if (row.edgeStale) return '엣지가 보낸 마지막 정상 수집 값(엣지 쪽 수집이 오래됨)';
+    return `담당 엣지 수신 지연 — 마지막 수신${row.receivedAt != null ? ` ${at(row.receivedAt)}` : ''} 값`;
+  }
+  if (row?.vcStatus === 'maintenance') return '점검 중 — 마지막 정상 수집 값';
+  if (row?.vcStatus === 'unreachable') return 'vCenter 접속 실패 — 마지막 정상 수집 값';
+  return '오래된 값 — 마지막 정상 수집 값';
 }
 
 const NO_INV_TEXT = Object.freeze({ unreachable: 'vCenter 접속 실패 — 인벤토리 없음', disabled: '비활성 — 수집하지 않음', pending: '첫 수집 전 — 인벤토리 없음', maintenance: '점검 중 — 인벤토리 없음' });

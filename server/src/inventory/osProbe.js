@@ -5,20 +5,21 @@
 // 원칙: VM 이름은 싣지 않는다(내려받아 밖으로 보내는 파일이다 — 종류 · 버전 · 개수만). 못 읽은 값은 0 이 아니라 따로 센다(사유별).
 //   O(N) 한 번 순회 · 목록마다 상한 + 잘라낸 개수(조용히 자르지 않는다).
 import { toolsAtLeast } from './guestDetail.js';
-import { toolsRead } from './vmToolsDist.js';   // 19회차: Tools 를 읽었는가 — 판정 하나(REST 폴백은 Tools 를 읽지 않는다)
+import { toolsRead, toolsRunningOf } from './vmToolsDist.js';   // 19회차: Tools 를 읽었는가 — 판정 하나(REST 폴백은 Tools 를 읽지 않는다)
 
 // 2: 점검 1회차 — samples 의 distroAddlVersion · cpeString · buildNumber 가 값별 개수 목록으로 · architecture 가 묶음 키 · vCenter 행 collectSource.
 // 3: 점검 2회차 — 값별 개수 목록마다 <칸>Omitted · appliances[].fullVersions(값별 개수) · total.cfgRead · unparsedVms · 엣지 수집 행 status 없음.
 // 4: 점검 4회차 — 사유 emptyValues · total.extraDropped · status.osErrorAt.
 // 5: 점검 5회차 구조 재설계 — 사유는 vm.gos.parse 로 · unparsed[].parse · total.partialVms · detailedAge · collectSource 'rest' · collectMethod.
 // 6: 점검 10회차 — 사유 legacyEdge · total.legacyVms(옛 엣지 원문은 판정 보류).
+// 13: 점검 30회차 — 행 edgeStale · receivedAt(오래됨 원인) · noInventory 는 이월 값 기준.
 // 12: 점검 29회차 — 행 vcStatus · stale · noInventory(인벤토리 없는 행은 수 칸 null) · total.vcNoInventory · 미래 시각은 detailedAge.unknown.
 // 11: 점검 25회차 — 보고를 하나도 받지 못한 행 · 함대는 asked · detailed · detailedOff · vapp 를 null(못 읽음).
 // 10: 점검 20회차 — 사유 restFallback · restVms(행 · total — REST 폴백 VM 은 보고 칸에 넣지 않음 · 전부 REST 인 행은 보고 칸 null).
 // 9: 점검 19회차 — toolsUnread(행 · total — 못 읽은 Tools 는 0 이 아니다 · 전부 못 읽은 행은 Tools 칸 null) · status.osLeft(상한 전 남은 수) · 쉼 수는 조회 시각 기준.
 // 8: 점검 15회차 — appliances[].osMissing(Tools 보고 OS 가 없는 VM 수 — 부분 합을 전체 분포처럼 보이지 않게) · collect.unreadableRetryMs(응답 — 라우트).
 // 7: 점검 14회차 — 사유 unreadable(vCenter 가 missingSet 으로 읽기 거부) · total.vappUnreadable(제품 정보 읽기 거부 — 어플라이언스 아님과 다르다).
-export const PROBE_SCHEMA = 12;
+export const PROBE_SCHEMA = 13;
 const SAMPLE_MAX = 300;
 const RAW_MAX = 50;
 const VAPP_MAX = 100;
@@ -80,7 +81,7 @@ export function noDetailReason(vm) {
   // 21회차(재현): Tools 를 못 읽은 VM 은 '미실행' 이 아니다(toolsUnread 로 따로 센 VM 이 미실행에도 세어졌다) — 판 미상으로.
   if (!toolsRead(vm)) return 'toolsUnknown';
   const on = vm.powerState === 'POWERED_ON';
-  if (on && vm.toolsStatus !== 'RUNNING') return 'toolsNotRunning';
+  if (on && !toolsRunningOf(vm)) return 'toolsNotRunning';
   if (!on) return 'poweredOff';
   if (t == null) return 'toolsUnknown';
   return 'other';
@@ -136,6 +137,9 @@ export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now
     // 29회차(재현): 스냅샷의 vCenter 상태 — 인벤토리 없이 남는 행(접속 실패 · 비활성 · 첫 수집 전 · 점검 중)을 'VM 0' 으로 말하지 않게.
     r.vcStatus = VC_STATUS.has(vc.status) ? vc.status : null;
     r.stale = vc.stale === true;
+    // 30회차(재현): 오래됨의 원인을 가를 칸 — 위임(site) 행은 push 지연만으로도 stale 이다(store.js 위임 분기 pushStale). edgeStale 은 엣지가 자기 lastGood 을 이월한 것.
+    r.edgeStale = vc.edgeStale === true;
+    r.receivedAt = Number.isFinite(vc.receivedAt) && vc.receivedAt > 0 ? vc.receivedAt : null;
   }
   const samples = new Map();
   const raws = new Map();
@@ -157,7 +161,7 @@ export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now
     if (vm.template) add('templates'); else add('vms');
     if (on) add('poweredOn');
     if (!toolsRead(vm)) add('toolsUnread');   // 19회차: 못 읽은 Tools 는 0 이 아니다 — 따로 센다
-    if (vm.toolsStatus === 'RUNNING') add('toolsRunning');
+    if (toolsRunningOf(vm)) add('toolsRunning');   // 30회차: 판정 하나(데모 OUTDATED = 실행 중 · 구판)
     const t = toolsAtLeast(vm.toolsVersion, 11, 2);
     if (t != null) add('toolsKnown');
     if (t === true) add('tools112');
@@ -254,7 +258,9 @@ export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now
   // 29회차: 인벤토리가 없는 vCenter 행(VC_STATUS · 오래된 값 없음 · VM 0)은 수 칸을 null(못 읽음 — 화면 '—') · 함대는 그 수를 vcNoInventory 로 밝힌다(부분 합).
   total.vcNoInventory = 0;
   for (const r of rowBy.values()) {
-    r.noInventory = !!r.vcStatus && !r.stale && r.vms + r.templates === 0;
+    // 30회차(재현): '이월된 마지막 정상 값' 이 있는가 — 직접 수집은 stale 이 lastGood 이월(store.js), 위임은 edgeStale 만 이월이다(push 지연 stale 은 이월이 아니다).
+    const carried = r.collectSource === 'site' ? r.edgeStale : r.stale;
+    r.noInventory = !!r.vcStatus && !carried && r.vms + r.templates === 0;
     if (!r.noInventory) continue;
     total.vcNoInventory += 1;
     for (const k of ['vms', 'templates', 'poweredOn', 'toolsRunning', 'toolsKnown', 'tools112', 'toolsUnread', 'restVms', 'read', 'asked', 'detailed', 'detailedOff', 'vapp', 'managed', 'cfgRead']) r[k] = null;
