@@ -136,8 +136,11 @@ export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now
     // 수집 경로(점검 1 · 5회차): 'site'(엣지 수집) · 'rest'(이 포탈이 REST 폴백으로 받음 — Tools 보고 · vmcfg 를 읽지 않는다) · 'direct'(이 포탈이 SOAP 로 수집).
     //   엣지가 REST 로 받았으면 collectMethod 'rest'(store.js 가 보존한다).
     // 35회차(재현): 점검 중 위임 vCenter 의 스냅샷 항목(store.js 최소 항목)에는 collectSource 가 없다 — 등록부 수집 모드(collectModes)로 가른다(없으면 예전처럼 스냅샷만).
-    const regSite = collectModes && typeof collectModes.get === 'function' && collectModes.get(vc.id) === 'site';
-    r.collectSource = vc.collectSource === 'site' || (regSite && vc.collectSource !== 'rest') ? 'site' : vc.collectSource === 'rest' ? 'rest' : 'direct';
+    //   36회차(재현): 등록부는 **그 최소 항목에만** 쓴다(수집 경로 칸 없음 · 점검 중 · 호스트 0) — 넓게 쓰면 수집 모드를 막 바꾼 동안(스냅샷 재구성 전) 직접 수집 행이 '엣지 수집' 이 되고 상태가 지워졌다.
+    const hostsOf = hostCounts && typeof hostCounts.get === 'function' ? (hostCounts.get(vc.id) || 0) : 0;
+    const regSite = collectModes && typeof collectModes.get === 'function' && collectModes.get(vc.id) === 'site'
+      && vc.collectSource == null && vc.status === 'maintenance' && hostsOf === 0;
+    r.collectSource = vc.collectSource === 'site' || regSite ? 'site' : vc.collectSource === 'rest' ? 'rest' : 'direct';
     r.collectMethod = vc.collectMethod === 'rest' ? 'rest' : null;
     // 29회차(재현): 스냅샷의 vCenter 상태 — 인벤토리 없이 남는 행(접속 실패 · 비활성 · 첫 수집 전 · 점검 중)을 'VM 0' 으로 말하지 않게.
     r.vcStatus = VC_STATUS.has(vc.status) ? vc.status : null;

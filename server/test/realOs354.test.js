@@ -1643,3 +1643,16 @@ test('R35 라우트 본문은 등록부 수집 모드를 넘긴다(점검 중 �
     if (had == null) fs.rmSync(file, { force: true }); else fs.writeFileSync(file, had);
   }
 });
+
+test('R36 등록부 수집 모드는 점검 중 최소 항목에만 — 수집 모드를 막 바꾼 동안의 직접 수집 행은 그대로', () => {
+  const modes = new Map([['d', 'site'], ['w', 'site']]);
+  const p = buildOsProbe([{ id: 'v', vcenterId: 'd', gos: rocky, toolsStatus: 'RUNNING', toolsVersion: 12352 }],
+    [{ id: 'd', status: 'connected' }, { id: 'w', status: 'maintenance', maintenance: true }],
+    [{ vcenterId: 'd', osAt: NOW, osAsked: true }], { now: NOW, collectModes: modes, hostCounts: new Map([['d', 1]]) });
+  const d = p.vcenters.find((r) => r.id === 'd');
+  assert.equal(d.collectSource, 'direct');
+  assert.ok(d.status && d.status.osAt === NOW, '이 포탈의 실제 수집 상태 유지');
+  assert.equal(p.vcenters.find((r) => r.id === 'w').collectSource, 'site');
+  const m = buildOsProbe([], [{ id: 'w', status: 'maintenance', maintenance: true }], [], { now: NOW, collectModes: modes, hostCounts: new Map([['w', 2]]) }).vcenters[0];
+  assert.equal(m.collectSource, 'direct', '호스트가 실린 점검 중 행(직접 수집 캐시)은 등록부로 덮지 않는다');
+});
