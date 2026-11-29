@@ -1566,6 +1566,7 @@ test('R32 auto 폴백 데모 데이터(vc.mock)는 실측에서 뺀다 — 사�
   const row = p.vcenters.find((r) => r.id === mockId);
   assert.equal(row.mock, true);
   assert.equal(row.detailed, null, '전부 데모인 행은 보고 칸 —');
+  assert.equal(row.cfgRead, null, '구성 칸도 —(데모 구성은 실측이 아니다)');
   assert.equal(row.noDetail.mockFill, row.mockVms);
   assert.ok(p.total.mockVms > 0);
   assert.ok(p.total.detailed < before.total.detailed, '함대 보고 수에서 빠진다');
