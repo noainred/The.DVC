@@ -429,7 +429,10 @@ class Store {
         }
         // 점검중: 수집 중단. 직전 수집 데이터가 있으면 유지(숫자 사라지지 않게)하되 상태는 '점검중'.
         if (vc.maintenance) {
-          const c = this.vcCache.get(vc.id);
+          // 실제 OS 점검 33회차(재현): 위임(site) vCenter 는 중앙 직접 수집 캐시가 갱신되지 않는다(수집 대상에서 빠진다) — 직접 수집하던 때 남은 몇 주 전 캐시를
+          //   stale 표지 없이 '지금 값' 으로 싣지 않는다. 위임 vCenter 의 점검 중 항목에는 수집 경로(site)를 남긴다.
+          const siteMode = vc.collectMode === 'site';
+          const c = siteMode ? null : this.vcCache.get(vc.id);
           // v2.771(점검 R6-F3-4): 수집 실패로 lastGood 을 이월하던 vCenter(장애라서 점검중으로 돌리는 흔한 순서)도 그 값을 유지한다.
           //   예전에는 c.ok 일 때만 실어 점검 전환 순간 호스트·VM 이 스냅샷에서 사라졌다(v2.279 가 막은 소실 플랩 — ipam.db 재기록·합계 하락).
           //   lastGood 은 실패 분기와 같은 보존 창(LASTGOOD_HOLD_MS)을 따르고 stale·staleSince 를 함께 싣는다(낡은 값임을 숨기지 않는다).
@@ -444,7 +447,7 @@ class Store {
             pushAll(merged.networks, s.networks);
             pushAll(merged.alarms, s.alarms);
           } else {
-            merged.vcenters.push({ id: vc.id, name: vc.name, location: vc.location, status: 'maintenance', maintenance: true });
+            merged.vcenters.push({ id: vc.id, name: vc.name, location: vc.location, status: 'maintenance', maintenance: true, ...(siteMode ? { collectSource: 'site' } : {}) });
           }
           continue;
         }

@@ -1572,7 +1572,10 @@ test('R32 auto 폴백 데모 데이터(vc.mock)는 실측에서 뺀다 — 사�
   assert.ok(p.total.detailed < before.total.detailed, '함대 보고 수에서 빠진다');
   const sampleSum = p.samples.reduce((s, x) => s + x.count, 0) + (p.samplesOmitted ? 0 : 0);
   assert.ok(sampleSum <= p.total.detailed);
-  assert.equal(readableOf(p.total), p.total.vms + p.total.templates - p.total.restVms - p.total.mockVms);
+  assert.equal(readableOf(p.total), p.total.vms + p.total.templates - p.total.restVms);
+  assert.equal(p.total.vms + p.total.templates + p.total.mockVms, before.total.vms + before.total.templates, '33회차: 데모 VM 은 함대 VM 수에 들어가지 않는다');
+  for (const k of ['poweredOn', 'toolsRunning', 'toolsKnown', 'tools112']) assert.ok(p.total[k] < before.total[k], `33회차: 함대 ${k} 에서 데모가 빠진다`);
+  for (const k of ['vms', 'poweredOn', 'toolsRunning', 'tools112', 'version']) assert.equal(row[k], null, `33회차: 데모 행 ${k} —`);
   assert.match(statusText(row.status, row, {}).text, /^auto 폴백 — .*실측 아님/);
   assert.ok(REASON_TEXT.mockFill);
 });
@@ -1583,5 +1586,15 @@ test('R32 인증 정지 vCenter 는 이어 읽기를 약속하지 않는다 · �
   const t = statusText(p.vcenters[0].status, p.vcenters[0], {});
   assert.match(t.text, /^인증 실패로 수집 정지/);
   assert.doesNotMatch(t.text, /다음 주기|다음 시도/);
-  assert.match(OS_OFF_BANNER, /점검 중 · 인증 정지 vCenter 는 수집 주기가 돌지 않아 마지막 값이 남습니다/);
+  assert.doesNotMatch(OS_OFF_BANNER, /인증 정지/, '33회차: 도달할 수 없는 예외 문구는 뺀다');
+});
+
+/* ------------------------------ 점검 33회차 ------------------------------ */
+
+test('R33 위임 vCenter 를 점검 중으로 돌리면 예전 직접 수집 캐시를 지금 값처럼 싣지 않는다(store)', () => {
+  const src = fs.readFileSync(new URL('../src/store.js', import.meta.url), 'utf8');
+  const i = src.indexOf('if (vc.maintenance) {');
+  const body = src.slice(i, src.indexOf('continue;', i));
+  assert.match(body, /const c = siteMode \? null : this\.vcCache\.get\(vc\.id\)/);
+  assert.match(body, /siteMode \? \{ collectSource: 'site' \}/);
 });

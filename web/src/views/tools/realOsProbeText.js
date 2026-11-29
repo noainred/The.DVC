@@ -60,7 +60,7 @@ export function collectPhrase(collect, demo = false) {
 /** 수집 꺼짐 배너를 보일 것인가 — 데모는 수집 설정과 무관하게 값을 만들므로 보이지 않는다(24회차 · demo.md). */
 export function showOsOffBanner(data) { return !!data && !data.demo && data.collect?.osEnabled === false; }
 
-export const OS_OFF_BANNER = '이 포탈의 실제 OS 수집이 꺼져 있습니다(VM_OS_SCAN=false). 이 포탈이 직접 수집하는 vCenter 는 새 값이 들어오지 않고, 이미 읽은 값도 다음 수집 주기에 지워져 ‘아직 읽지 않음’ 으로 셉니다(점검 중 · 인증 정지 vCenter 는 수집 주기가 돌지 않아 마지막 값이 남습니다).';
+export const OS_OFF_BANNER = '이 포탈의 실제 OS 수집이 꺼져 있습니다(VM_OS_SCAN=false). 이 포탈이 직접 수집하는 vCenter 는 새 값이 들어오지 않고, 이미 읽은 값도 다음 수집 주기에 지워져 ‘아직 읽지 않음’ 으로 셉니다.';   // 33회차: 32회차에 덧붙인 '점검 · 정지 예외' 는 도달할 수 없는 상태였다(VM_OS_SCAN 은 기동 때만 읽고 캐시는 메모리 — 재기동하면 비어 있다)
 
 /** Tools 칸 — 못 읽었으면 '—', 일부만 못 읽었으면 '(못 읽음 N)' 을 덧붙인다(19회차: REST 폴백 행이 0 으로 보였다). */
 export function toolsCell(v, unread) {
@@ -72,7 +72,7 @@ export function toolsCell(v, unread) {
 export function readableOf(o) {
   if (!o || typeof o.vms !== 'number') return null;
   const all = o.vms + (o.templates || 0);
-  return all - (typeof o.restVms === 'number' ? o.restVms : 0) - (typeof o.mockVms === 'number' ? o.mockVms : 0);   // 32회차: auto 폴백 데모 VM 도 뺀다
+  return all - (typeof o.restVms === 'number' ? o.restVms : 0);   // 33회차: 데모 VM 은 vms 에 들어가지 않는다(mockVms 로만)
 }
 
 /** 수 → '1,234' · 못 읽음(null · NaN)은 '—'. */

@@ -163,6 +163,12 @@ export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now
     if (!vm || typeof vm !== 'object') continue;
     const r = vcRow(String(vm.vcenterId ?? ''));
     const add = (k) => { r[k] += 1; total[k] += 1; };
+    // 32 · 33회차(재현): auto 폴백 데모 VM 은 **무엇보다 먼저** 뺀다 — 32회차 판은 VM 수 · 켜짐 · Tools 수를 센 뒤에 걸러 함대 카드에 데모 값이 더해졌다.
+    if (r.mock) {
+      add('mockVms');
+      r.noDetail.mockFill += 1; noDetail.mockFill += 1;
+      continue;
+    }
     const on = vm.powerState === 'POWERED_ON';
     if (vm.template) add('templates'); else add('vms');
     if (on) add('poweredOn');
@@ -172,12 +178,6 @@ export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now
     if (t != null) add('toolsKnown');
     if (t === true) add('tools112');
     // 20회차: REST 폴백 행(엣지 REST 포함)은 Tools 보고 · 제품 정보 · 구성을 읽지 않는다 — 그 VM 은 보고 칸에 넣지 않고 따로 센다(0 이 아니다).
-    // 32회차: auto 폴백 데모 데이터는 실측이 아니다 — 보고 칸 · 표본 · 원문 · 어플라이언스 · 함대 합에 넣지 않고 따로 센다(REST 폴백과 같은 자리).
-    if (r.mock) {
-      add('mockVms');
-      r.noDetail.mockFill += 1; noDetail.mockFill += 1;
-      continue;
-    }
     const restRow = r.collectSource === 'rest' || r.collectMethod === 'rest';
     if (restRow) {
       add('restVms');
@@ -280,11 +280,17 @@ export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now
     total.vcNoInventory += 1;
     for (const k of ['vms', 'templates', 'poweredOn', 'toolsRunning', 'toolsKnown', 'tools112', 'toolsUnread', 'restVms', 'mockVms', 'read', 'asked', 'detailed', 'detailedOff', 'vapp', 'managed', 'cfgRead']) r[k] = null;
   }
+  // 33회차: 전부 데모인 행은 수 칸 · 판을 모두 null(데모 생성기 값 — 실측 아님 · 화면 '—'). mockVms 만 남는다.
+  for (const r of rowBy.values()) {
+    if (!r.mock) continue;
+    for (const k of ['vms', 'templates', 'poweredOn', 'toolsRunning', 'toolsKnown', 'tools112', 'toolsUnread', 'restVms', 'read', 'asked', 'detailed', 'detailedOff', 'vapp', 'managed', 'cfgRead']) r[k] = null;
+    r.version = null; r.build = null;
+  }
   for (const o of [...rowBy.values(), total]) {
-    if (o.noInventory) continue;
+    if (o.noInventory || o.mock) continue;
     if (o.toolsUnread > 0 && o.toolsUnread >= o.vms + o.templates) { o.toolsRunning = null; o.toolsKnown = null; o.tools112 = null; }
     // 20회차: 전부 REST 폴백인 행 · 함대는 보고 칸을 null(못 읽음 — 화면 '—')로. 보고율 분모는 화면이 (VM · 템플릿 − restVms)로 낸다.
-    if ((o.restVms || 0) + (o.mockVms || 0) > 0 && (o.restVms || 0) + (o.mockVms || 0) >= o.vms + o.templates) { o.read = null; o.asked = null; o.detailed = null; o.detailedOff = null; o.vapp = null; o.managed = null; o.cfgRead = null; }
+    if (o.restVms > 0 && o.restVms >= o.vms + o.templates) { o.read = null; o.asked = null; o.detailed = null; o.detailedOff = null; o.vapp = null; o.managed = null; o.cfgRead = null; }
     // 25회차(재현): 보고(gos)를 하나도 받지 못한 행 · 함대(옛 엣지 · 수집 꺼짐 · 재기동 뒤 첫 주기 전)는 보고 · 제품 정보 칸이 0 이 아니라 못 읽음(null — 화면 '—').
     //   read 는 '받은 VM 수' 라 0 이 사실이다(그대로). 사유는 noDetail.notRead 가 센다.
     else if (o.read === 0 && o.vms + o.templates - (o.restVms || 0) > 0) { o.asked = null; o.detailed = null; o.detailedOff = null; o.vapp = null; }
