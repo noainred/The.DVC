@@ -111,15 +111,17 @@ export function statusText(st, row = null, ctx = null) {
   //   예전에는 st 를 먼저 읽어, st 가 딸려 온 엣지 · REST 행이 '… · Tools 보고 요청' 으로 보일 수 있었다.
   // 29회차(재현): 스냅샷에 인벤토리가 없는 vCenter 는 이 포탈의 낡은 수집 상태보다 먼저 그 사실을 말한다(예전에는 'VM 0' 에 정상 톤 '… · Tools 보고 요청').
   //   30회차: 데모보다도 먼저(데모의 접속 실패 행이 '데모 데이터' 로만 보였다).
+  // 34회차(재현): 인증 정지는 인벤토리 유무보다 먼저(인벤토리 없는 인증 정지 행이 '접속 실패 — 인벤토리 없음' 으로 보여 원인 · 재개 조건이 사라졌다).
+  if (row?.authStopped) return { text: `인증 실패로 수집 정지 — 자격증명을 고치거나 ‘지금 수집’ 전까지 재개되지 않음${row.noInventory ? ' · 인벤토리 없음' : row.stale ? ' · 마지막 정상 수집 값' : ''}${st?.osAt != null ? ` · 마지막 실제 OS 수집 ${at(st.osAt)}` : ''}`, tone: 'amber' };
   if (row?.noInventory) return { text: NO_INV_TEXT[row.vcStatus] || '인벤토리 없음', tone: row.vcStatus === 'disabled' ? 'muted' : 'amber' };
   // 31회차(재현): 점검 중 vCenter 는 수집이 멈춘다(store.js — 직접 · 위임 모두) — 오래됨 여부와 상관없이 그 사실을 먼저 말하고,
   //   '다음 주기에 이어서' · '다음 시도 …' 같은 이어 읽기 약속은 하지 않는다(정상 수집 뒤 점검으로 바꾼 행이 정상 톤 '… · Tools 보고 요청' 이었다).
   // 32회차(재현): auto 폴백 데모 데이터 · 인증 정지도 수집이 멈춘 상태다 — 이어 읽기를 약속하지 않는다(점검 중과 같은 규칙).
   if (row?.mock) return { text: 'auto 폴백 — 접속 실패로 데모 데이터로 채움(실측 아님)', tone: 'amber' };
-  if (row?.authStopped) return { text: `인증 실패로 수집 정지 — 자격증명을 고치거나 ‘지금 수집’ 전까지 재개되지 않음${row.stale ? ' · 마지막 정상 수집 값' : ''}${st?.osAt != null ? ` · 마지막 실제 OS 수집 ${at(st.osAt)}` : ''}`, tone: 'amber' };
   if (row?.vcStatus === 'maintenance') {
-    const site = row.collectSource === 'site' ? '(엣지 보고)' : '';
-    return { text: `점검 중${site} — 수집 멈춤${row.stale ? ' · 마지막 정상 수집 값' : ''}${st?.osAt != null ? ` · 마지막 실제 OS 수집 ${at(st.osAt)}` : ''}`, tone: 'amber' };
+    // 34회차: 위임 행은 엣지가 보낸 값을 그대로 싣는다(엣지는 중앙 등록부의 점검 표지와 따로 수집할 수 있다) — '수집 멈춤' 을 단정하지 않는다.
+    if (row.collectSource === 'site') return { text: `점검 중(중앙 등록부) — 엣지가 보낸 값${row.stale ? ` · ${staleText(row)}` : ''}`, tone: 'amber' };
+    return { text: `점검 중 — 수집 멈춤${row.stale ? ' · 마지막 정상 수집 값' : ''}${st?.osAt != null ? ` · 마지막 실제 OS 수집 ${at(st.osAt)}` : ''}`, tone: 'amber' };
   }
   if (ctx?.demo && !st) return { text: '데모 데이터(수집 상태 없음)', tone: 'muted' };
   const r0 = statusTextOf(st, row, ctx);
