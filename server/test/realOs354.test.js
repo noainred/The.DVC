@@ -1629,3 +1629,17 @@ test('R35 점검 중 위임 vCenter 최소 항목 — 수집 경로는 등록부
   const q = buildOsProbe([], [{ id: 'w', status: 'maintenance', maintenance: true }], [{ vcenterId: 'w', osAt: 1 }], { now: NOW }).vcenters[0];
   assert.equal(q.status, null, '등록부를 못 줘도 인벤토리 없는 행에는 상태를 붙이지 않는다');
 });
+
+test('R35 라우트 본문은 등록부 수집 모드를 넘긴다(점검 중 위임 vCenter 최소 항목이 site 로)', async () => {
+  const { config } = await import('../src/config.js');
+  const path = await import('node:path');
+  const file = path.join(config.configDir || process.env.CONFIG_DIR, 'vcenters.json');
+  const had = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
+  fs.writeFileSync(file, JSON.stringify({ vcenters: [{ id: 'w35', name: 'w35', host: 'https://127.0.0.1:1', username: 'u', password: 'p', collectMode: 'site', maintenance: true }] }));
+  try {
+    const p = scopedOsProbe({ role: 'admin' }, { vcenters: [{ id: 'w35', status: 'maintenance', maintenance: true }], vms: [], hosts: [] }, { statuses: [{ vcenterId: 'w35', osAt: 1 }], now: NOW, settings: SET });
+    assert.equal(p.vcenters[0].collectSource, 'site');
+  } finally {
+    if (had == null) fs.rmSync(file, { force: true }); else fs.writeFileSync(file, had);
+  }
+});
