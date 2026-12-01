@@ -272,10 +272,19 @@ test('중앙 정제 — 키 모양(화면에 그대로 나가는 글자) · 상�
   const dropped = {};
   const now = Date.UTC(2026, 5, 1, 12, 0, 0);
   const many = Array.from({ length: 40 }, (_, i) => [`10.1.1.${i}`, 10, 1]);
-  const c = CE.cleanBucket({ res: 3600, ts: now - 3600_000, node: { bytes: -5, tops: { src: [...many, ['bad key!', 1, 1]] } } }, { now, dropped });
-  assert.equal(c.node.bytes, 0);
+  const c = CE.cleanBucket({ res: 3600, ts: now - 3600_000, node: { bytes: 1000, dup: -5, tops: { src: [...many, ['bad key!', 1, 1]] } } }, { now, dropped });
+  assert.equal(c.node.dup, 0, '음수는 0');
   assert.equal(c.node.tops.src.length, A.TOP_NODE.src);
   assert.ok(dropped.topsCapped > 0);
+});
+
+test('중앙 정제(점검 반영) — 상위 합 · dup 이 합계를 넘으면 받지 않는다 · 보존보다 오래된 구간 · 영구 거절 키', async () => {
+  const now = Date.UTC(2026, 5, 1, 12, 0, 0);
+  assert.equal(CE.cleanBucket({ res: 3600, ts: now - 3600_000, node: { bytes: 10, tops: { src: [['10.1.1.1', 5_000_000, 1]] } } }, { now }).drop, 'inconsistent');
+  assert.equal(CE.cleanBucket({ res: 3600, ts: now - 3600_000, node: { bytes: 10, dup: 9e9 } }, { now }).drop, 'inconsistent');
+  assert.equal(CE.cleanBucket({ res: 300, ts: now - 5 * 86_400_000, node: { bytes: 1 } }, { now, keep: { fineMs: 96 * 3600_000, hourMs: 90 * 86_400_000 } }).drop, 'old');
+  const r = await CE.importEdgeFlow('edge-z', { buckets: [{ res: 3600, ts: now - 3600_000 + 7, node: lane(1) }, { res: 3600, ts: now + 7_200_000, node: lane(1) }] }, new Set(), { now });
+  assert.deepEqual(r.dropKeys, [{ res: 3600, ts: now - 3600_000 + 7 }], '경계가 틀린 것은 영구 거절 · 미래는 영구가 아니다');
 });
 
 test('중앙 정제 — 위임 밖 CVP 의 장비 잇기는 지운다 · 모르는 프로토콜 거절', () => {

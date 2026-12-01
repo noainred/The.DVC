@@ -22,17 +22,19 @@ import { config } from '../../config.js';
 import { store as invStore } from '../../store.js';
 import { listServers } from '../../cvp/registry.js';
 import { corpResolver } from '../../cvp/overview.js';
-import { listDatacenters } from '../../datacenter/store.js';
+import { listDatacenters, datacenterOfVcenter } from '../../datacenter/store.js';
 import { heavyJson, heavyKey } from '../../cvp/heavyGate.js';
 import * as cdb from '../../cvp/db.js';
 import { switchIndex, uplinkPortsOf, normPort } from '../../cvp/topology.js';
 import { ipToNum, numToIp } from '../../util/ipv4.js';
 import { capStr } from '../../util/capStr.js';
-import { DIMS, mergeTops, localDayStart } from '../../cvp/flow/agg.js';
+import { DIMS, mergeTops, localDayStart, bucketStart } from '../../cvp/flow/agg.js';
 import { ifNameOf } from '../../cvp/flow/ifname.js';
 import * as fstore from '../../cvp/flow/store.js';
 import { loadFlowSettings, saveFlowSettings, addFlowSources, flowSettingsLoadError, LIMITS as FLOW_LIMITS, SOURCES_MAX, SOURCE_PREFIX_MIN } from '../../cvp/flow/settings.js';
 import { flowReceiverStatus, exporterRows } from '../../cvp/flow/receiver.js';
+import { maskErrText } from './cvp.js';
+import { isMockMode } from '../../mock/demo/flags.js';
 import { flowWorkerStatus } from '../../cvp/flow/worker.js';
 
 const toolsPerm = requirePerm('tools');
@@ -48,7 +50,11 @@ const H = 3600_000; const D = 86_400_000;
 /** 범위 — 화면 칩과 같은 값. */
 export const RANGES = Object.freeze({ '1h': H, '6h': 6 * H, '24h': D, '7d': 7 * D, '30d': 30 * D, '90d': 90 * D, '400d': 400 * D });
 export const TOP_MAX = 100;
+/** 보낸 장비 · 엣지 상태를 '소식 없음' 으로 보는 경계(화면은 이 값을 받아 쓴다 — 숫자를 박지 않는다). */
+export const STALE_MS = 15 * 60_000;
 const isEdge = () => !!config.agent?.centralUrl;
+/** EOS 설정 문구에 넣어도 되는 포트 이름(Ethernet1 · Ethernet49/1 · Ethernet3/1/2 — 글자 · 숫자 · / · . 만). */
+export const SAFE_PORT = /^Ethernet\d{1,3}(?:\/\d{1,3}){0,2}(?:\.\d{1,5})?$/i;
 const dcList = () => { try { return listDatacenters().map((d) => ({ id: String(d.id), name: String(d.name || d.id) })); } catch { return []; } };
 
 /**
@@ -56,14 +62,15 @@ const dcList = () => { try { return listDatacenters().map((d) => ({ id: String(d
  * @returns {{ parts:Array<{res:number, from:number, to:number}>, approx:boolean, clipped?:number }}
  */
 export function planRange(rangeMs, { now = Date.now(), edge = false, edgeHourlyDays = 30, dailyDays = 400 } = {}) {
+  // 시작은 구간 경계에 맞춘다(점검 L10 — '24h' 가 시간 행 23개였다). 끝 구간(진행 중)은 아직 닫히지 않아 행이 없다.
   const to = now; let from = now - rangeMs;
-  if (rangeMs <= 6 * H) return { parts: [{ res: 300, from, to }], approx: false };
-  if (rangeMs <= 7 * D) return { parts: [{ res: 3600, from, to }], approx: false };
+  if (rangeMs <= 6 * H) return { parts: [{ res: 300, from: bucketStart(from, 300), to }], approx: false };
+  if (rangeMs <= 7 * D) return { parts: [{ res: 3600, from: bucketStart(from, 3600), to }], approx: false };
   if (edge) {
     const keep = now - edgeHourlyDays * D;
     const clipped = from < keep ? keep : null;
     if (clipped) from = keep;
-    return { parts: [{ res: 3600, from, to }], approx: false, ...(clipped ? { clipped } : {}) };
+    return { parts: [{ res: 3600, from: bucketStart(from, 3600), to }], approx: false, ...(clipped ? { clipped } : {}) };
   }
   const keepDay = now - dailyDays * D;
   const clipped = from < keepDay ? keepDay : null;
@@ -88,36 +95,71 @@ function nodeLabels(servers) {
   return out;
 }
 
-/** 주소 → 이름(VM · 호스트) — 스냅샷마다 한 번 만든다. */
+/**
+ * 주소 → 이름(VM · 호스트) — 스냅샷마다 한 번 만든다. **법인(DataCenter)마다 따로**(점검 정직 M6 — 법인끼리 같은 사설 주소를 쓰면 다른 법인 VM 이름이 붙었다).
+ * @returns {Map<string, Map<string, {name, kind}|'ambig'>>} corpId → (주소 → 이름 · 같은 법인 안에서 둘 이상이면 'ambig')
+ */
 const _nameIdx = new WeakMap();
 function nameIndex(snap) {
   if (!snap || typeof snap !== 'object') return new Map();
   const hit = _nameIdx.get(snap);
   if (hit) return hit;
-  const m = new Map();
+  const out = new Map();
+  const corpOfVc = new Map();
+  const corp = (vc) => { if (!corpOfVc.has(vc)) { let c = ''; try { c = String(datacenterOfVcenter(vc) || ''); } catch { c = ''; } corpOfVc.set(vc, c); } return corpOfVc.get(vc); };
+  const put = (vc, ip, v) => {
+    const c = corp(vc);
+    if (!out.has(c)) out.set(c, new Map());
+    const m = out.get(c);
+    const cur = m.get(ip);
+    if (cur && cur !== 'ambig' && cur.name !== v.name) m.set(ip, 'ambig'); else if (!cur) m.set(ip, v);
+  };
   for (const v of Array.isArray(snap.vms) ? snap.vms : []) {
     const ips = new Set([...(Array.isArray(v?.ipAddresses) ? v.ipAddresses : []), v?.ipAddress].filter((x) => typeof x === 'string' && x));
-    for (const ip of ips) { const k = ip.toLowerCase(); if (!m.has(k)) m.set(k, { name: String(v.name || ''), kind: 'vm' }); }
+    for (const ip of ips) put(v.vcenterId, ip.toLowerCase(), { name: String(v.name || ''), kind: 'vm' });
   }
   for (const h of Array.isArray(snap.hosts) ? snap.hosts : []) {
     for (const ip of [h?.mgmtIp, ipToNum(h?.name) != null ? h.name : null]) {
       if (typeof ip !== 'string' || !ip) continue;
-      const n = ipToNum(ip); const k = n != null ? numToIp(n) : ip.toLowerCase();
-      if (!m.has(k)) m.set(k, { name: String(h.name || ''), kind: 'host' });
+      const n = ipToNum(ip);
+      put(h.vcenterId, n != null ? numToIp(n) : ip.toLowerCase(), { name: String(h.name || ''), kind: 'host' });
     }
   }
-  _nameIdx.set(snap, m);
+  _nameIdx.set(snap, out);
+  return out;
+}
+/** 엣지(agent) → 법인 id 집합(등록부 CVP 의 datacenterId). '' = 중앙 직접. */
+function agentCorps(servers) {
+  const m = new Map();
+  for (const sv of servers) {
+    const a = String(sv.agent ?? '').trim() ? String(sv.agent) : '';
+    if (!m.has(a)) m.set(a, new Set());
+    if (sv.datacenterId) m.get(a).add(String(sv.datacenterId));
+  }
   return m;
 }
+/** 그 엣지 법인들 안에서 이름 찾기 — 하나면 이름 · 둘 이상(법인끼리 · 법인 안 겹침)이면 모호(이름을 붙이지 않는다). */
+function nameFor(names, corps, ip) {
+  let found = null;
+  for (const c of corps && corps.size ? corps : names.keys()) {
+    const v = names.get(c)?.get(ip);
+    if (!v) continue;
+    if (v === 'ambig' || (found && found.name !== v.name)) return { ambiguous: true };
+    found = v;
+  }
+  return found;
+}
 
-/** 행 하나 풀어 보기(순수에 가깝다 — 이름 · 장비 · 포트 잇기 · 가림). */
-function explain(dim, k, { names, devByExp, portsByDev, admin }) {
+/** 행 하나 풀어 보기(이름 · 장비 · 포트 잇기 · 가림). corps = 이 행을 보낸 엣지의 법인들(모르면 전 법인 — 모호하면 이름을 붙이지 않는다). */
+function explain(dim, k, { names, corps, devByExp, portsByDev, admin }) {
   const end = (ip) => {
-    const nm = names.get(ip) || devByExp.get(ip)?.asEnd || null;
-    return { ip: admin ? ip : (nm ? null : MASKED), name: nm?.name || null, kind: nm?.kind || null };
+    const dev = devByExp.get(ip)?.asEnd || null;
+    const nm = dev || nameFor(names, corps, ip);
+    const named = nm && !nm.ambiguous ? nm : null;
+    return { ip: admin ? ip : (named ? null : MASKED), name: named?.name || null, kind: named?.kind || null, ...(nm?.ambiguous ? { ambiguous: true } : {}) };
   };
   if (dim === 'src' || dim === 'dst') return { end: end(k) };
-  if (dim === 'app') { const [p, s] = k.split('|'); return { proto: p === '' ? null : Number(p), svc: s === '' ? null : Number(s) }; }
+  if (dim === 'app') { const [p, sv] = k.split('|'); return { proto: p === '' ? null : Number(p), svc: sv === '' ? null : Number(sv) }; }
   if (dim === 'iface') {
     const [ex, i] = k.split('|');
     const dev = devByExp.get(ex) || null;
@@ -125,8 +167,36 @@ function explain(dim, k, { names, devByExp, portsByDev, admin }) {
     const nm = ifNameOf(Number(i), ports);
     return { exporter: admin ? ex : (dev?.hostname ? null : MASKED), device: dev?.hostname || null, ifIndex: Number(i), port: nm.name, portBasis: nm.basis };
   }
-  const [ends, p, s] = k.split('|'); const [a, b] = ends.split('>');
-  return { src: end(a), dst: end(b), proto: p === '' ? null : Number(p), svc: s === '' ? null : Number(s) };
+  const [ends, p, sv] = k.split('|'); const [a, b] = ends.split('>');
+  return { src: end(a), dst: end(b), proto: p === '' ? null : Number(p), svc: sv === '' ? null : Number(sv) };
+}
+
+/** 노드 고르기(점검 정직 H1): 'a:<엣지 이름>' = 그 노드('a:' = 중앙 직접) · 없거나 '*' = 전부. 빈 값이 질의에서 빠져 '전부' 가 되던 것을 막는다. */
+export function nodeOf(q) { return typeof q === 'string' && q.startsWith('a:') ? q.slice(2, 130) : null; }
+
+/** 추이 칸(순수) — 기대 구간마다 한 칸(없으면 bytes null — 기록 빠짐) · 일부만 받은 칸 · 진행 중 칸. */
+export function seriesOf(buckets, plan, now) {
+  const dayMode = plan.parts[0].res === 86_400;
+  const step = dayMode ? null : plan.parts[0].res * 1000;
+  const keys = [];
+  if (dayMode) { for (let t = localDayStart(plan.parts[0].from); t < now; t = localDayStart(t + 36 * 3600_000)) keys.push(t); }
+  else for (let t = plan.parts[0].from; t < now; t += step) keys.push(t);
+  const by = new Map(keys.map((t) => [t, { ts: t, bytes: null, partial: false, hours: 0, nodes: new Set() }]));
+  for (const b of buckets) {
+    const k = dayMode ? localDayStart(b.ts) : b.ts;
+    const cur = by.get(k);
+    if (!cur) continue;
+    cur.bytes = (cur.bytes || 0) + b.bytes; cur.partial = cur.partial || b.partial; cur.nodes.add(b.agent);
+    if (b.res === 3600) cur.hours += 1;
+  }
+  return keys.map((t) => {
+    const c = by.get(t);
+    const end = dayMode ? localDayStart(t + 36 * 3600_000) : t + step;
+    const current = end > now;
+    // 하루 칸을 시간 행으로 채운 날(어제 · 오늘): 끝난 날인데 24시간이 다 없으면 일부
+    const hoursShort = dayMode && c.hours > 0 && !current && c.hours < Math.round((end - t) / 3600_000) * Math.max(1, c.nodes.size);
+    return { ts: t, bytes: c.bytes, partial: c.partial || hoursShort, ...(current ? { current: true } : {}) };
+  });
 }
 
 export function registerCvpFlow(api) {
@@ -135,62 +205,75 @@ export function registerCvpFlow(api) {
     const admin = isAdminReq(req);
     const range = Object.hasOwn(RANGES, req.query.range) ? req.query.range : '24h';
     const dim = DIMS.includes(req.query.dim) ? req.query.dim : 'conv';
-    const agentQ = typeof req.query.agent === 'string' ? req.query.agent.slice(0, 128) : null;
+    const agentQ = nodeOf(req.query.node);
     const n = Math.max(10, Math.min(TOP_MAX, Number.parseInt(req.query.n, 10) || 50));
     const s = loadFlowSettings();
     // 범위를 끝 시각 1분 단위로 맞춘다(같은 1분 안 조회는 같은 계산에 합류)
     const now = Math.floor(Date.now() / 60_000) * 60_000;
-    return heavyJson(req, res, heavyKey('flow', admin, range, dim, agentQ ?? '*', n, now), async (hx) => {
+    return heavyJson(req, res, heavyKey('flow', admin, range, dim, agentQ == null ? '*' : `a:${agentQ}`, n, now), async (hx) => {
       const servers = listServers();
       const labels = nodeLabels(servers);
+      const corpsOf = agentCorps(servers);
       const agents = agentQ == null ? null : new Set([agentQ]);
       const plan = planRange(RANGES[range], { now, edge: isEdge(), edgeHourlyDays: s.edgeHourlyDays, dailyDays: s.centralDailyDays });
-      const tops = []; let rowsRead = 0;
+      // 구간 합계 먼저 — 몇 노드가 들어 있는지 보고, 둘 이상이면 노드별 키로 합친다(법인끼리 같은 사설 주소를 한 줄로 합치지 않게 — 점검 정직 M6)
       const buckets = [];
       for (const p of plan.parts) {
         if (p.to <= p.from) continue;
-        const t = await fstore.rangeTop({ res: p.res, dim, from: p.from, to: p.to, agents, n: 2000, stop: hx.check });
-        if (t.unavailable) return { status: 503, body: DB_DOWN };
-        tops.push(t.top); rowsRead += t.rows;
         const b = await fstore.rangeBuckets({ res: p.res, from: p.from, to: p.to, agents });
         if (b.unavailable) return { status: 503, body: DB_DOWN };
         for (const r of b.rows) buckets.push({ ...r, res: p.res });
         hx.check();
       }
-      const m = mergeTops(tops, n);
-      // 합계(노드 줄의 정확한 합) — 순위 몫(share)의 분모
-      const tot = { bytes: 0, pkts: 0, samples: 0, unparsed: 0, unscaled: 0, dup: 0, throttled: 0, overflow: 0, partialBuckets: 0, buckets: buckets.length };
-      const seriesMap = new Map();
-      const seriesRes = plan.parts[0].res === 86_400 ? 86_400 : plan.parts[0].res;
-      for (const b of buckets) {
-        tot.bytes += b.bytes; tot.pkts += b.pkts; tot.samples += b.samples; tot.unparsed += b.unparsed; tot.unscaled += b.unscaled; tot.dup += b.dup; tot.throttled += b.throttled; tot.overflow += b.overflow;
-        if (b.partial) tot.partialBuckets += 1;
-        const key = seriesRes === 86_400 ? localDayStart(b.ts) : b.ts;
-        const cur = seriesMap.get(key) || { ts: key, bytes: 0, partial: false, nodes: 0 };
-        cur.bytes += b.bytes; cur.partial = cur.partial || b.partial || (b.res === 3600 && seriesRes === 86_400); cur.nodes += 1;
-        seriesMap.set(key, cur);
+      const agentSet = new Set(buckets.map((b) => b.agent));
+      const perAgent = agentSet.size > 1;
+      const tops = []; let rowsRead = 0;
+      for (const p of plan.parts) {
+        if (p.to <= p.from) continue;
+        const t = await fstore.rangeTop({ res: p.res, dim, from: p.from, to: p.to, agents, n: 5000, stop: hx.check, perAgent });
+        if (t.unavailable) return { status: 503, body: DB_DOWN };
+        tops.push(t.top); rowsRead += t.rows;
+        hx.check();
       }
-      const series = [...seriesMap.values()].sort((a, b) => a.ts - b.ts);
+      const m = mergeTops(tops, n);
+      // 합계(노드 줄의 합 — 표본으로 추정한 값) — 순위 몫(share)의 분모. 구간이 0 이면 null(못 읽음 · 기록 없음 ≠ 0 — 점검 정직 H3)
+      const has = buckets.length > 0;
+      const sum = (f) => (has ? buckets.reduce((a, b) => a + (b[f] || 0), 0) : null);
+      const tot = {
+        bytes: sum('bytes'), pkts: sum('pkts'), samples: sum('samples'), unparsed: sum('unparsed'), unscaled: sum('unscaled'), dup: sum('dup'), throttled: sum('throttled'), overflow: sum('overflow'),
+        partialBuckets: has ? buckets.filter((b) => b.partial).length : null, buckets: new Set(buckets.map((b) => b.ts)).size, nodes: agentSet.size,
+        // 받은 시간(노드 평균 · 초) — 평균 속도의 분모(범위 전체로 나누면 꺼져 있던 시간까지 나눴다)
+        coverSec: has ? buckets.reduce((a, b) => a + (b.coverMs ?? b.res * 1000), 0) / 1000 / Math.max(1, agentSet.size) : null,
+      };
       // 이름 · 장비 · 포트 잇기
       const names = nameIndex(invStore.get());
       const ex = await fstore.listExporters({ agents });
       const devByExp = new Map();
-      for (const e of ex.rows || []) if (e.cvpId && !devByExp.has(e.exporter)) devByExp.set(e.exporter, { agent: e.agent, cvpId: e.cvpId, key: e.key, hostname: e.hostname, asEnd: e.hostname ? { name: e.hostname, kind: 'switch' } : null });
+      for (const e of ex.rows || []) if (e.cvpId && !devByExp.has(`${e.agent}\u0001${e.exporter}`)) devByExp.set(`${e.agent}\u0001${e.exporter}`, { agent: e.agent, cvpId: e.cvpId, key: e.key, hostname: e.hostname, asEnd: e.hostname ? { name: e.hostname, kind: 'switch' } : null });
+      const split = (k) => (perAgent ? [k.slice(0, k.indexOf('\u0001')), k.slice(k.indexOf('\u0001') + 1)] : [agentQ ?? [...agentSet][0] ?? '', k]);
+      const devView = (agent) => ({ get: (ip) => devByExp.get(`${agent}\u0001${ip}`) });
       const portsByDev = new Map();
       if (dim === 'iface') {
-        const devs = [...new Map(m.top.map((x) => devByExp.get(x[0].split('|')[0])).filter(Boolean).map((d) => [`${d.agent}\u0000${d.cvpId}\u0000${d.key}`, d])).values()];
-        // 엣지 행의 장비는 중앙 cvp DB 에서 엣지 agent 로, 중앙 직접은 '' 로 — 흐름 agent 와 CVP agent 는 같은 이름이다(같은 등록부)
+        const devs = [...new Map(m.top.map((x) => { const [ag, k] = split(x[0]); return devByExp.get(`${ag}\u0001${k.split('|')[0]}`); }).filter(Boolean).map((d) => [`${d.agent}\u0000${d.cvpId}\u0000${d.key}`, d])).values()];
         const pr = devs.length ? await cdb.portRowsOf(devs.map((d) => ({ agent: d.agent, cvpId: d.cvpId, key: d.key })), { limit: 50_000 }) : { rows: [] };
         for (const r of pr.rows || []) { const k = `${r.agent}\u0000${r.cvpId}\u0000${r.key}`; if (!portsByDev.has(k)) portsByDev.set(k, new Set()); portsByDev.get(k).add(r.port); }
       }
-      const rows = m.top.map(([k, bytes, pkts]) => ({ k: admin ? k : null, bytes, pkts, share: tot.bytes > 0 ? bytes / tot.bytes : null, ...explain(dim, k, { names, devByExp, portsByDev, admin }) }));
+      const rows = m.top.map(([key, bytes, pkts]) => {
+        const [ag, k] = split(key);
+        return { k: admin ? k : null, bytes, pkts, share: tot.bytes > 0 ? bytes / tot.bytes : null, ...(perAgent ? { node: labels.get(ag)?.label || ag } : {}),
+          ...explain(dim, k, { names, corps: corpsOf.get(ag), devByExp: devView(ag), portsByDev, admin }) };
+      });
       const topSum = m.top.reduce((a, x) => a + x[1], 0);
-      const earliest = await fstore.earliest(plan.parts[0].res);
+      const earliest = await fstore.earliest(plan.parts[0].res, { agents });
+      const keepMs = plan.parts[0].res === 300 ? s.fineHours * 3600_000 : plan.parts[0].res === 3600 ? (isEdge() ? s.edgeHourlyDays : s.centralHourlyDays) * D : s.centralDailyDays * D;
       return { body: {
-        range, dim, res: plan.parts.map((p) => p.res), from: plan.parts[0].from, to: now, approx: plan.approx, ...(plan.clipped ? { clippedFrom: plan.clipped } : {}),
-        nodes: [...labels.values()], agent: agentQ, rows, rowsRead,
-        total: { ...tot, outsideTop: Math.max(0, tot.bytes - topSum) },
-        series, firstTs: earliest.ts ?? null, enabled: s.enabled, ...(admin ? {} : { addressHidden: true }),
+        range, dim, res: plan.parts.map((p) => p.res), from: plan.parts[0].from, to: now,
+        // 근사(점검 정직 H2): 구간마다 상위 N 만 남기므로 둘 이상의 구간을 합친 순위의 각 줄은 하한이다 · 하루 묶음은 그 위에 시간별 상위 N 의 합
+        approx: tot.buckets > 1, daily: plan.approx, ...(plan.clipped ? { clippedFrom: plan.clipped } : {}),
+        nodes: [...labels.values()], node: agentQ, perAgent, rows, rowsRead,
+        total: { ...tot, outsideTop: has ? Math.max(0, tot.bytes - topSum) : null },
+        series: seriesOf(buckets, plan, now), firstTs: earliest.ts ?? null, keepFrom: now - keepMs, enabled: s.enabled,
+        ...(isMockMode() ? { demo: true } : {}), ...(admin ? {} : { addressHidden: true }),
       } };
     });
   });
@@ -206,7 +289,15 @@ export function registerCvpFlow(api) {
     const [ex, nodes, stats] = await Promise.all([fstore.listExporters(), fstore.listNodeStatus(), fstore.flowDbStats()]);
     if (ex.unavailable) return res.status(503).json(DB_DOWN);
     const local = flowReceiverStatus();
-    const maskRecv = (r) => (r && !admin ? { ...r, rejected: (r.rejected || []).map((x) => ({ ...x, addr: MASKED })) } : r);
+    // 비관리자 판본(점검 보안 F8): 버린 송신원 주소 · 받을 주소 · 소켓 오류 글 · 스레드 오류 글의 주소를 가린다
+    const hosts = servers.map((x) => x.host);
+    const mt = (v) => (admin || v == null ? v : maskErrText(String(v), hosts));
+    const maskSock = (x) => (x ? { ...x, bind: admin ? x.bind : MASKED, err: mt(x.err) } : x);
+    const maskRecv = (r) => (r && !admin ? {
+      ...r, rejected: (r.rejected || []).map((x) => ({ ...x, addr: MASKED })), error: mt(r.error),
+      sockets: r.sockets ? Object.fromEntries(Object.entries(r.sockets).map(([k, x]) => [k, maskSock(x)])) : r.sockets,
+      ...(r.thread ? { thread: { ...r.thread, lastExit: r.thread.lastExit ? { ...r.thread.lastExit, error: mt(r.thread.lastExit.error) } : null } } : {}),
+    } : r);
     const now = Date.now();
     // 이 노드가 직접 받은 장비 줄은 메모리가 최신이다(DB 는 5분마다) — DB 줄 위에 메모리 줄을 덮는다(재기동 직후 메모리가 비어도 DB 줄은 남는다)
     const localRows = exporterRows();
@@ -214,16 +305,19 @@ export function registerCvpFlow(api) {
     for (const r of localRows) merged.set(`\u0000${r.exporter}\u0000${r.proto}`, { ...r, agent: '' });
     const rows = [...merged.values()].map((r) => ({
       ...r, exporter: admin ? r.exporter : (r.hostname ? null : MASKED), nodeLabel: labels.get(r.agent)?.label || r.agent,
-      stale: r.lastAt == null || now - r.lastAt > 15 * 60_000,
+      stale: r.lastAt == null || now - r.lastAt > STALE_MS,
     }));
     const wk = flowWorkerStatus();
     res.json({
       ok: true, node: isEdge() ? 'edge' : 'central', enabled: s.enabled,
-      settings: { sflowPort: s.sflowPort, ipfixPort: s.ipfixPort, bind: s.bind, maxPps: s.maxPps, ipfixDefaultRate: s.ipfixDefaultRate, extraSources: admin ? s.extraSources : s.extraSources.map(() => MASKED),
+      staleMs: STALE_MS, ...(isMockMode() ? { demo: true } : {}),
+      settings: { sflowPort: s.sflowPort, ipfixPort: s.ipfixPort, bind: admin ? s.bind : MASKED, maxPps: s.maxPps, ipfixDefaultRate: s.ipfixDefaultRate, extraSources: admin ? s.extraSources : s.extraSources.map(() => MASKED),
         fineHours: s.fineHours, edgeHourlyDays: s.edgeHourlyDays, centralHourlyDays: s.centralHourlyDays, centralDailyDays: s.centralDailyDays },
       ...(loadError ? { loadError: { reason: capStr(String(loadError.reason || ''), 300), at: loadError.at || null } } : {}),
-      local: maskRecv(local), nodes: (nodes.rows || []).filter((n) => n.agent !== '').map((n) => ({ agent: n.agent, label: labels.get(n.agent)?.label || n.agent, at: n.at, status: maskRecv(n.status) })),
-      exporters: rows, db: stats.unavailable ? null : stats, push: wk.push || null, lastRun: wk.lastRun, ...(admin ? {} : { addressHidden: true }),
+      local: maskRecv(local),
+      // 엣지 수신기 상태 — 받은 때가 오래됐으면(15분) 그 상태를 지금 상태로 보이지 않게 stale(점검 정직 낮음)
+      nodes: (nodes.rows || []).filter((n) => n.agent !== '').map((n) => ({ agent: n.agent, label: labels.get(n.agent)?.label || n.agent, at: n.at, stale: now - n.at > STALE_MS, status: maskRecv(n.status) })),
+      exporters: rows, db: stats.unavailable ? null : stats, push: wk.push ? { ...wk.push, error: mt(wk.push.error) } : null, lastRun: wk.lastRun, ...(admin ? {} : { addressHidden: true }),
     });
   });
 
@@ -232,8 +326,12 @@ export function registerCvpFlow(api) {
     const cvpId = typeof req.query.cvpId === 'string' ? req.query.cvpId.slice(0, 128) : '';
     const key = typeof req.query.key === 'string' ? req.query.key.slice(0, 200) : '';
     const kind = req.query.kind === 'ipfix' ? 'ipfix' : 'sflow';
-    const addrIn = typeof req.query.addr === 'string' ? req.query.addr.trim().slice(0, 64) : '';
-    const addr = addrIn && (ipToNum(addrIn) != null || /^[0-9a-f:]{2,45}$/i.test(addrIn)) ? addrIn : '<수집기 주소>';
+    // 수집기 주소: 정규형 IPv4 · IPv6 글자만(공백 · 줄바꿈 금지 — 점검 보안 F9). 틀리면 400(조용히 빈칸으로 두지 않는다 — 정직 낮음)
+    const addrIn = typeof req.query.addr === 'string' ? req.query.addr.slice(0, 64) : '';
+    const v4 = ipToNum(addrIn);
+    const addrOk = !addrIn || (v4 != null && numToIp(v4) === addrIn) || /^[0-9a-f:]{2,45}$/i.test(addrIn);
+    if (!addrOk) return res.status(400).json({ ok: false, reason: '수집기 주소는 IPv4(예 10.1.2.3) 또는 IPv6 주소만 넣을 수 있습니다(이름 · 공백 안 됨).' });
+    const addr = addrIn || '<수집기 주소>';
     const rate = [1024, 4096, 8192, 16384, 32768, 65536].includes(Number(req.query.rate)) ? Number(req.query.rate) : 16384;
     const srv = listServers().find((x) => String(x.id) === cvpId);
     if (!srv) return res.status(404).json({ ok: false, reason: '없는 CVP 서버입니다.' });
@@ -247,21 +345,25 @@ export function registerCvpFlow(api) {
     const dk = `${agent}\u0000${cvpId}\u0000${key}`;
     const ups = l.read ? (uplinkPortsOf(l.rows.map((r) => ({ ...r, agent, cvpId, key })), idx).get(dk) || new Set()) : null;
     const pr = await cdb.portRowsOf([{ agent, cvpId, key }], { limit: 5000 });
-    const phys = (pr.rows || []).filter((r) => /^ethernet/i.test(r.port));
+    // 설정 문구에 들어가는 값은 화이트리스트로 다시 본다(점검 보안 F3 — 엣지 · CVP 가 보낸 포트 이름 · 장비 이름의 줄바꿈이 EOS 설정 줄로 들어갔다)
+    const portRows = pr.rows || [];
+    const phys = portRows.filter((r) => SAFE_PORT.test(String(r.port || '')));
+    const portsOmitted = portRows.filter((r) => /^ethernet/i.test(String(r.port || '')) && !SAFE_PORT.test(String(r.port))).length;
+    const safeName = String(dev.hostname || key).replace(/[^A-Za-z0-9._:-]/g, '?').slice(0, 64);
     const upList = ups ? phys.filter((r) => ups.has(normPort(r.port))).map((r) => r.port) : [];
     const edgeList = ups ? phys.filter((r) => !ups.has(normPort(r.port)) && r.oper === 'up').map((r) => r.port) : [];
     const s = loadFlowSettings();
     const port = kind === 'ipfix' ? s.ipfixPort : s.sflowPort;
     const L = [];
     if (kind === 'sflow') {
-      L.push(`! 포탈 트래픽 흐름(sFlow) — ${dev.hostname || key}`, "! 넣기 전 'show running-config | section sflow' 로 지금 값을 확인하세요. 관리 포트가 VRF 안이면 'sflow vrf <VRF> destination …' · 'sflow vrf <VRF> source-interface …' 꼴입니다.");
+      L.push(`! 포탈 트래픽 흐름(sFlow) — ${safeName}`, "! 넣기 전 'show running-config | section sflow' 로 지금 값을 확인하세요. 관리 포트가 VRF 안이면 'sflow vrf <VRF> destination …' · 'sflow vrf <VRF> source-interface …' 꼴입니다.");
       L.push(`sflow sample ${rate}`, 'sflow polling-interval 30', `sflow destination ${addr} ${port || 6343}`, 'sflow source-interface Management1', 'sflow run', '!');
       if (upList.length) {
         L.push('! 스위치 사이 포트(LLDP 이웃이 CVP 스위치) — 같은 흐름을 두 번 세지 않게 표본에서 뺍니다');
         for (const p of upList) L.push(`interface ${p}`, '   no sflow enable', '!');
       }
     } else {
-      L.push(`! 포탈 트래픽 흐름(IPFIX — flow tracking sampled) — ${dev.hostname || key}`, '! ⚠ EOS 판본마다 문법이 다릅니다(추정 문구) — Arista 문서와 show running-config 로 확인한 뒤 넣으세요.');
+      L.push(`! 포탈 트래픽 흐름(IPFIX — flow tracking sampled) — ${safeName}`, '! ⚠ EOS 판본마다 문법이 다릅니다(추정 문구) — Arista 문서와 show running-config 로 확인한 뒤 넣으세요.');
       L.push('flow tracking sampled', `   sample ${rate}`, '   tracker PORTAL', '      record export on interval 60000', '      exporter PORTAL',
         `         collector ${addr} port ${port || 4739}`, '         local interface Management1', '         template interval 60000', '   no shutdown', '!');
       if (edgeList.length) {
@@ -271,7 +373,8 @@ export function registerCvpFlow(api) {
     }
     res.json({
       ok: true, kind, hostname: dev.hostname || key, text: L.join('\n'), addrGiven: addr !== '<수집기 주소>', port: port || null, portOff: !port, rate,
-      uplinks: upList, lldpRead: !!l.read, edgePorts: edgeList.length, ...(edgeList.length > 256 ? { edgeTruncated: edgeList.length - 256 } : {}),
+      uplinks: upList, lldpRead: !!l.read, portsRead: portRows.length > 0, edgePorts: Math.min(256, edgeList.length), ...(edgeList.length > 256 ? { edgeTruncated: edgeList.length - 256 } : {}),
+      ...(portsOmitted ? { portsOmitted } : {}),
     });
   });
 
@@ -280,6 +383,8 @@ export function registerCvpFlow(api) {
     let loadError = null;
     try { loadError = flowSettingsLoadError(); } catch (e) { loadError = { reason: e?.message || String(e) }; }
     res.json({ ok: true, settings: loadFlowSettings(), limits: FLOW_LIMITS, sourcesMax: SOURCES_MAX, sourcePrefixMin: SOURCE_PREFIX_MIN, node: isEdge() ? 'edge' : 'central',
+      // 엣지는 중앙 값을 pull 로 받아 덮는다 — 엣지 화면 저장은 다음 pull 에 사라진다(CVP_SETTINGS_LOCAL=1 이면 현장 값 유지)
+      ...(isEdge() ? { edgeLocal: String(process.env.CVP_SETTINGS_LOCAL || '') === '1' } : {}),
       ...(loadError ? { loadError: { reason: capStr(String(loadError.reason || ''), 300) } } : {}) });
   });
   api.put('/tools/cvp/flow/settings', ...write, (req, res) => {
@@ -288,9 +393,17 @@ export function registerCvpFlow(api) {
     // 못 읽은 설정 위에 저장하지 않는다(확정 경로가 따로 있다 — 설정 화면의 로드 오류 안내)
     if (le) return res.status(409).json({ ok: false, reason: `흐름 설정 파일을 읽지 못해 저장하지 않았습니다 — ${capStr(String(le.reason || ''), 200)}` });
     const before = loadFlowSettings();
-    const r = saveFlowSettings(req.body || {});
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const r = saveFlowSettings(body);
+    // 저장이 값을 바꿨으면(범위 · 1024 아래 포트 · 같은 포트 둘 · 형식) 알린다 — '저장했습니다' 로만 덮지 않는다(점검 정직 M8)
+    const adjusted = [];
+    for (const k of [...Object.keys(FLOW_LIMITS), 'ipfixDefaultRate', 'bind']) {
+      if (!Object.hasOwn(body, k) || body[k] === '' || body[k] === undefined) continue;
+      const asked = k === 'bind' ? String(body[k]).trim() : body[k] === null ? null : Number(body[k]);
+      if (asked !== r.settings[k] && !(Number.isNaN(asked) && r.settings[k] == null)) adjusted.push({ field: k, asked: body[k], saved: r.settings[k] });
+    }
     logAudit({ user: req.user?.username, action: 'cvp.flow.settings', target: 'cvp-flow', detail: { before: { ...before, extraSources: before.extraSources.length }, after: { ...r.settings, extraSources: r.settings.extraSources.length }, ...(r.addIgnored.length ? { addIgnored: r.addIgnored.length } : {}) } });
-    res.json({ ok: true, settings: r.settings, ...(r.addIgnored.length ? { addIgnored: r.addIgnored, note: '송신원 더하기는 소유자 등급 + OTP 로 따로 합니다(저장은 좁히기만).' } : {}) });
+    res.json({ ok: true, settings: r.settings, ...(adjusted.length ? { adjusted } : {}), ...(r.addIgnored.length ? { addIgnored: r.addIgnored, note: '송신원 더하기는 소유자 등급 + OTP 로 따로 합니다(저장은 좁히기만).' } : {}) });
   });
   api.post('/tools/cvp/flow/sources', ...write, requireSettingsOwner, ownOtpGate('CVP 트래픽 흐름 허용 송신원 더하기'), (req, res) => {
     let le = null;

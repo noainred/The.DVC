@@ -98,8 +98,8 @@ export function flowAckOf(reply) {
 /** push 에 싣는 수신기 상태(주소 목록은 버린 송신원 16개 — 중앙 화면이 관리자에게만 보인다). */
 function receiverForPush() {
   const s = flowReceiverStatus();
-  return { enabled: s.enabled, startedAt: s.startedAt, sockets: s.sockets, allowDevices: s.allowDevices, extraSources: s.extraSources, maxPps: s.maxPps,
-    throttledTotal: s.throttledTotal, rejectedSources: s.rejectedSources, rejected: s.rejected, lastClose: s.lastClose };
+  return { enabled: s.enabled, hasCvps: s.hasCvps, active: s.active, startedAt: s.startedAt, sockets: s.sockets, allowDevices: s.allowDevices, extraSources: s.extraSources, maxPps: s.maxPps,
+    throttledTotal: s.throttledTotal, budgetThrottled: s.budgetThrottled, rejectedSources: s.rejectedSources, rejected: s.rejected, lastClose: s.lastClose };
 }
 
 /** 중앙 답 → 영구히 받지 않을 구간(경계 안 맞음 · 오래됨 · 모양)(순수). 엣지는 이것도 '보냄' 으로 쳐서 다시 보내지 않는다. */

@@ -63,7 +63,8 @@ async function openInner() {
         agent TEXT NOT NULL, exporter TEXT NOT NULL, proto TEXT NOT NULL,
         cvp_id TEXT, dev_key TEXT, hostname TEXT, first_at INTEGER, last_at INTEGER,
         datagrams INTEGER NOT NULL DEFAULT 0, records INTEGER NOT NULL DEFAULT 0, seq_lost INTEGER NOT NULL DEFAULT 0,
-        rate_last INTEGER, unscaled INTEGER NOT NULL DEFAULT 0, no_template INTEGER NOT NULL DEFAULT 0, bad INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL,
+        rate_last INTEGER, unscaled INTEGER NOT NULL DEFAULT 0, rate_setting INTEGER NOT NULL DEFAULT 0, no_template INTEGER NOT NULL DEFAULT 0, bad INTEGER NOT NULL DEFAULT 0,
+        dropped INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL,
         PRIMARY KEY (agent, exporter, proto));
       CREATE TABLE IF NOT EXISTS flow_dirty (agent TEXT NOT NULL, day INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (agent, day));
       CREATE TABLE IF NOT EXISTS flow_node (agent TEXT NOT NULL PRIMARY KEY, status_json TEXT, at INTEGER NOT NULL);`);
@@ -215,13 +216,14 @@ export async function replaceExporters(agent, rows, { at = Date.now() } = {}) {
   const db = await open();
   if (!db) return { unavailable: true };
   const { conn } = db;
-  const ins = conn.prepare(`INSERT INTO flow_exp (agent,exporter,proto,cvp_id,dev_key,hostname,first_at,last_at,datagrams,records,seq_lost,rate_last,unscaled,no_template,bad,at)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+  const ins = conn.prepare(`INSERT INTO flow_exp (agent,exporter,proto,cvp_id,dev_key,hostname,first_at,last_at,datagrams,records,seq_lost,rate_last,unscaled,rate_setting,no_template,bad,dropped,at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
   tx(conn, () => {
     conn.prepare('DELETE FROM flow_exp WHERE agent=?').run(String(agent));
     for (const r of rows) {
       ins.run(String(agent), String(r.exporter), String(r.proto), r.cvpId ?? null, r.key ?? null, r.hostname ? capStr(r.hostname, 200) : null, r.firstAt ?? null, r.lastAt ?? null,
-        Math.floor(fin(r.datagrams)), Math.floor(fin(r.records)), Math.floor(fin(r.seqLost)), intOrNull(r.rateLast), r.unscaled ? 1 : 0, Math.floor(fin(r.noTemplate)), Math.floor(fin(r.bad)), at);
+        Math.floor(fin(r.datagrams)), Math.floor(fin(r.records)), Math.floor(fin(r.seqLost)), intOrNull(r.rateLast), r.unscaled ? 1 : 0, r.rateFromSetting ? 1 : 0,
+        Math.floor(fin(r.noTemplate)), Math.floor(fin(r.bad)), Math.floor(fin(r.dropped)), at);
     }
   });
   return { ok: true, n: rows.length };
@@ -234,7 +236,7 @@ export async function listExporters({ agents = null } = {}) {
     .map((r) => ({
       agent: r.agent, exporter: r.exporter, proto: r.proto, cvpId: r.cvp_id, key: r.dev_key, hostname: r.hostname, firstAt: r.first_at, lastAt: r.last_at,
       datagrams: Number(r.datagrams), records: Number(r.records), seqLost: Number(r.seq_lost), rateLast: r.rate_last == null ? null : Number(r.rate_last),
-      unscaled: r.unscaled === 1, noTemplate: Number(r.no_template), bad: Number(r.bad), at: Number(r.at),
+      unscaled: r.unscaled === 1, rateFromSetting: r.rate_setting === 1, noTemplate: Number(r.no_template), bad: Number(r.bad), dropped: Number(r.dropped), at: Number(r.at),
     }));
   return { rows };
 }
@@ -317,10 +319,12 @@ export async function rangeExporterTotals({ res, from, to, agents = null } = {})
   return { rows: rows.map((r) => ({ agent: r.agent, exporter: r.exporter, ts: Number(r.ts), bytes: Number(r.bytes), pkts: Number(r.pkts), samples: Number(r.samples), unscaledSamples: Number(r.unscaled_n), rateMin: r.rate_min, rateMax: r.rate_max })) };
 }
 /** 이 범위에 실제 행이 있는 가장 이른 구간(해상도별) — '기록 시작 전' 판정. MIN 단독 문장(규약). */
-export async function earliest(res) {
+export async function earliest(res, { agents = null } = {}) {
   const db = await open();
   if (!db) return { unavailable: true };
-  const r = db.conn.prepare('SELECT MIN(ts) AS t FROM flow_bucket WHERE res=?').get(res);
+  // 노드 하나를 골랐으면 그 노드의 첫 구간(PK 접두 — 단독 MIN)
+  const one = agents && agents.size === 1 ? [...agents][0] : null;
+  const r = one != null ? db.conn.prepare('SELECT MIN(ts) AS t FROM flow_bucket WHERE agent=? AND res=?').get(one, res) : db.conn.prepare('SELECT MIN(ts) AS t FROM flow_bucket WHERE res=?').get(res);
   return { ts: r?.t == null ? null : Number(r.t) };
 }
 

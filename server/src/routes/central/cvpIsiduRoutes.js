@@ -122,7 +122,7 @@ export function registerCvpIsiduRoutes(centralRouter, deps) {
     if (r.unavailable) return persistent503(res).json({ ok: false, dbUnavailable: true, reason: '중앙 흐름 DB 를 쓸 수 없습니다 — 엣지는 다음 주기에 다시 보냅니다', saved: { flow: { keys: r.keys } } });
     const droppedN = Object.values(r.dropped).reduce((a, b) => a + b, 0);
     if (droppedN) console.warn(`[central] cvp-flow: ${String(agent).slice(0, 64)} 원소 ${droppedN}개를 받지 않았습니다(${Object.entries(r.dropped).map(([k, v]) => `${k} ${v}`).join(' · ').slice(0, 300)})`);
-    res.json({ ok: true, saved: { flow: { keys: r.keys, exporters: r.exporters } }, ...(droppedN ? { dropped: r.dropped } : {}) });
+    res.json({ ok: true, saved: { flow: { keys: r.keys, dropKeys: r.dropKeys, exporters: r.exporters } }, ...(droppedN ? { dropped: r.dropped } : {}) });
   });
 
   /**
