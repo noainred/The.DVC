@@ -1,0 +1,287 @@
+/**
+ * cvp/flow/ipfix.js — IPFIX(RFC 7011, 판 10) · NetFlow v9(RFC 3954) 해석(순수에 가깝다 — 상태는 넘겨받은 템플릿 캐시뿐, v3.62 ⑪ 트래픽 흐름).
+ *
+ * Arista 'flow tracking'(sampled · hardware)은 IPFIX 로 내보낸다. 자료 레코드는 **템플릿이 있어야** 읽을 수 있다 —
+ *   템플릿은 내보내는 쪽(exporter IP) · 관찰 도메인(v9 는 source id)마다 따로이고, 주기적으로 다시 온다.
+ *  - 템플릿 캐시(createTemplateCache): 상한(오래된 것부터 버림) · 시한(ttl 지난 템플릿은 안 쓴다 — 재기동한 장비가 번호를 다른 뜻으로 다시 쓸 수 있다).
+ *  - 템플릿 없는 자료 set 은 dropped.noTemplate(set 수 — 레코드 길이를 모르니 레코드 수는 셀 수 없다). 템플릿이 오면 그다음 메시지부터 읽는다.
+ *  - **샘플링 비율**: 레코드 안의 샘플링 IE(34 · 305/306 · 50) → 없으면 옵션 자료로 배운 (exporter, domain) 비율 → 그것도 없으면
+ *    **곱하지 않고 scaled:false · rate:null**(1 을 지어내지 않는다 — 화면이 '표본 비율 모름' 으로 밝힌다).
+ *    305(samplingPacketInterval)만 있으면 그 값을 '1/N' 으로 본다(추정 — 306 이 함께 오면 (interval+space)/interval).
+ *    옵션 자료의 비율은 도메인 하나에 하나로 둔다(샘플러 id 로 가르지 않는다 — Arista 는 트래커마다 도메인을 따로 쓰는 것으로 보인다(추정)).
+ *  - 정수 IE 는 축소 인코딩(길이 1~8) — 8바이트가 2^53 넘으면 null. 가변 길이(65535) IE 는 1바이트 길이, 255 면 다음 2바이트.
+ *    enterprise 비트 IE 는 enterprise 번호(4바이트)를 읽고 값은 건너뛴다.
+ *  - **예외를 밖으로 던지지 않는다**(수신 경로는 외부 입력). 모든 길이를 경계와 대조한다.
+ *  - flows 원소는 sFlow(sflow.js)와 같은 모양.
+ */
+import { ipv4Str, ipv6Str } from './pkt.js';
+
+const TWO32 = 4294967296;
+
+/**
+ * 템플릿 캐시. 키 = `${exporter}|${domain}|${templateId}`.
+ * @returns {{ get, set, remove, removeDomain, setSampling, samplingOf, size }}
+ */
+export function createTemplateCache({ max = 4096, ttlMs = 30 * 60_000 } = {}) {
+  const t = new Map();
+  const samp = new Map();
+  const fresh = (v, now) => v && now - v.at <= ttlMs;
+  const trim = (m) => { while (m.size > max) m.delete(m.keys().next().value); };
+  return {
+    get(exporter, domain, id, now = Date.now()) {
+      const k = `${exporter}|${domain}|${id}`;
+      const v = t.get(k);
+      if (!v) return null;
+      if (!fresh(v, now)) { t.delete(k); return null; }
+      return v;
+    },
+    set(exporter, domain, id, tpl, now = Date.now()) {
+      const k = `${exporter}|${domain}|${id}`;
+      t.delete(k);                     // 다시 넣어 '가장 최근' 으로(상한은 오래된 것부터 버린다)
+      t.set(k, { ...tpl, at: now });
+      trim(t);
+    },
+    remove(exporter, domain, id) { t.delete(`${exporter}|${domain}|${id}`); },
+    /** 도메인의 템플릿 전부(options = true 면 옵션 템플릿만, false 면 일반만) 철회. */
+    removeDomain(exporter, domain, { options = false } = {}) {
+      const pre = `${exporter}|${domain}|`;
+      for (const [k, v] of [...t]) if (k.startsWith(pre) && !!v.options === options) t.delete(k);
+    },
+    setSampling(exporter, domain, rate, now = Date.now()) {
+      const k = `${exporter}|${domain}`;
+      samp.delete(k);
+      samp.set(k, { rate, at: now });
+      trim(samp);
+    },
+    samplingOf(exporter, domain, now = Date.now()) {
+      const v = samp.get(`${exporter}|${domain}`);
+      if (!v) return null;
+      if (!fresh(v, now)) { samp.delete(`${exporter}|${domain}`); return null; }
+      return v.rate;
+    },
+    size() { return t.size; },
+  };
+}
+
+/** 부호 없는 정수(길이 1~8 — 축소 인코딩). 2^53 넘거나 길이가 이상하면 null. 경계는 호출자가 확인했다. */
+function uint(buf, p, len) {
+  if (len >= 1 && len <= 6) return buf.readUIntBE(p, len);
+  if (len === 7 || len === 8) {
+    const hi = buf.readUIntBE(p, len - 4);
+    if (hi > 0x1fffff) return null;
+    return hi * TWO32 + buf.readUInt32BE(p + len - 4);
+  }
+  return null;
+}
+
+function newDropped() { return { noTemplate: 0, truncated: 0, recordsCapped: 0, unknownSet: 0, empty: 0, trailing: 0 }; }
+
+/** 템플릿 레코드 필드 목록 읽기(v10 은 enterprise 비트). 끝을 넘으면 null. */
+function readFields(buf, p, end, n, v10) {
+  const fields = [];
+  for (let i = 0; i < n; i++) {
+    if (p + 4 > end) return null;
+    let id = (buf[p] << 8) | buf[p + 1];
+    const len = (buf[p + 2] << 8) | buf[p + 3];
+    p += 4;
+    let ent = 0;
+    if (v10 && (id & 0x8000)) {
+      if (p + 4 > end) return null;
+      ent = buf.readUInt32BE(p); p += 4;
+      id &= 0x7fff;
+    }
+    fields.push({ id, len, ent });
+  }
+  return { fields, p };
+}
+
+function tplMeta(fields, scope) {
+  let minLen = 0; let hasVar = false;
+  for (const f of fields) { if (f.len === 65535) { hasVar = true; minLen += 1; } else minLen += f.len; }
+  return { fields, scope, minLen, hasVar };
+}
+
+/**
+ * 자료 레코드 하나 읽기. 반환 { vals: Map(id → 값), p } | null(끝을 넘음).
+ * 값: 정수 IE 는 수, 주소 IE 는 글자. enterprise IE 는 건너뛴다.
+ */
+function readRecord(buf, p, end, tpl) {
+  const vals = new Map();
+  for (const f of tpl.fields) {
+    let len = f.len;
+    if (len === 65535) {
+      if (p + 1 > end) return null;
+      len = buf[p]; p += 1;
+      if (len === 255) { if (p + 2 > end) return null; len = (buf[p] << 8) | buf[p + 1]; p += 2; }
+    }
+    if (p + len > end) return null;
+    if (f.ent === 0 && !vals.has(f.id)) {
+      const id = f.id;
+      if (id === 8 || id === 12) { if (len === 4) vals.set(id, ipv4Str(buf, p)); }
+      else if (id === 27 || id === 28) { if (len === 16) vals.set(id, ipv6Str(buf, p)); }
+      else if (len >= 1 && len <= 8) vals.set(id, uint(buf, p, len));
+    }
+    p += len;
+  }
+  return { vals, p };
+}
+
+/** 레코드 안 샘플링 IE → 비율(≥1) | null. */
+function rateOf(vals) {
+  const pos = (x) => (typeof x === 'number' && x >= 1 ? x : null);
+  const i305 = pos(vals.get(305));
+  if (i305 != null) {
+    const s306 = vals.get(306);
+    return typeof s306 === 'number' && s306 >= 0 ? (i305 + s306) / i305 : i305;
+  }
+  return pos(vals.get(34)) ?? pos(vals.get(50));
+}
+
+/**
+ * IPFIX(10) · NetFlow v9 메시지 해석.
+ * @param {Buffer} buf
+ * @param {string} exporter 보낸 쪽 IP(템플릿 캐시 키 — UDP 출발지)
+ * @returns {{ok:true, version:9|10, domain:number, seq:number, exportTime:number, flows:object[], dropped:object} | {ok:false, reason:string}}
+ */
+export function decodeIpfix(buf, exporter, cache, { now = Date.now(), maxRecords = 2048 } = {}) {
+  try {
+    if (!Buffer.isBuffer(buf)) return { ok: false, reason: '버퍼가 아님' };
+    if (!cache) return { ok: false, reason: '템플릿 캐시가 없음' };
+    if (buf.length < 4) return { ok: false, reason: '머리가 짧음' };
+    const version = (buf[0] << 8) | buf[1];
+    let p; let end; let domain; let seq; let exportTime; let sysUptime = null;
+    const dropped = newDropped();
+    if (version === 10) {
+      if (buf.length < 16) return { ok: false, reason: '머리가 짧음' };
+      const len = (buf[2] << 8) | buf[3];
+      if (len < 16 || len > buf.length) return { ok: false, reason: `길이 칸(${len})이 받은 바이트(${buf.length})와 맞지 않습니다` };
+      if (len < buf.length) dropped.trailing = buf.length - len;
+      end = len;
+      exportTime = buf.readUInt32BE(4) * 1000;
+      seq = buf.readUInt32BE(8);
+      domain = buf.readUInt32BE(12);
+      p = 16;
+    } else if (version === 9) {
+      if (buf.length < 20) return { ok: false, reason: '머리가 짧음' };
+      end = buf.length;
+      sysUptime = buf.readUInt32BE(4);
+      exportTime = buf.readUInt32BE(8) * 1000;
+      seq = buf.readUInt32BE(12);
+      domain = buf.readUInt32BE(16);
+      p = 20;
+    } else {
+      return { ok: false, reason: `판 ${version} — IPFIX(10) · NetFlow v9 만 해석합니다` };
+    }
+    const v10 = version === 10;
+    const TPL = v10 ? 2 : 0; const OPT = v10 ? 3 : 1;
+    const flows = [];
+    while (p + 4 <= end) {
+      const setId = (buf[p] << 8) | buf[p + 1];
+      const setLen = (buf[p + 2] << 8) | buf[p + 3];
+      if (setLen < 4) { dropped.truncated += 1; break; }
+      const ss = p + 4; const se = p + setLen;
+      if (se > end) { dropped.truncated += 1; break; }
+      p = se;
+      if (setId === TPL) {
+        let q = ss;
+        while (q + 4 <= se) {
+          const id = (buf[q] << 8) | buf[q + 1];
+          const n = (buf[q + 2] << 8) | buf[q + 3];
+          q += 4;
+          if (n === 0) {
+            if (!v10) break;                               // v9 는 철회가 없다 — 0 바이트는 채움(padding). 철회로 읽으면 도메인 템플릿을 통째로 지운다
+            // 철회(v10) — 같은 번호(2)면 도메인 전부
+            if (id === TPL) cache.removeDomain(exporter, domain, { options: false });
+            else cache.remove(exporter, domain, id);
+            continue;
+          }
+          const r = readFields(buf, q, se, n, v10);
+          if (!r) { dropped.truncated += 1; break; }
+          q = r.p;
+          if (id >= 256) cache.set(exporter, domain, id, { ...tplMeta(r.fields, 0), options: false }, now);
+        }
+      } else if (setId === OPT) {
+        let q = ss;
+        while (q + (v10 ? 4 : 6) <= se) {
+          const id = (buf[q] << 8) | buf[q + 1];
+          if (v10) {
+            const n = (buf[q + 2] << 8) | buf[q + 3];
+            q += 4;
+            if (n === 0) {
+              if (id === OPT) cache.removeDomain(exporter, domain, { options: true });
+              else cache.remove(exporter, domain, id);
+              continue;
+            }
+            if (q + 2 > se) { dropped.truncated += 1; break; }
+            const scope = (buf[q] << 8) | buf[q + 1];
+            q += 2;
+            const r = readFields(buf, q, se, n, true);
+            if (!r) { dropped.truncated += 1; break; }
+            q = r.p;
+            if (id >= 256) cache.set(exporter, domain, id, { ...tplMeta(r.fields, scope), options: true }, now);
+          } else {
+            const scopeLen = (buf[q + 2] << 8) | buf[q + 3];
+            if (q + 6 > se) { dropped.truncated += 1; break; }
+            const optLen = (buf[q + 4] << 8) | buf[q + 5];
+            q += 6;
+            if (scopeLen % 4 || optLen % 4) { dropped.truncated += 1; break; }
+            const r = readFields(buf, q, se, (scopeLen + optLen) / 4, false);
+            if (!r) { dropped.truncated += 1; break; }
+            q = r.p;
+            if (id >= 256 && r.fields.length) cache.set(exporter, domain, id, { ...tplMeta(r.fields, scopeLen / 4), options: true }, now);
+            if (se - q < 4) break;                         // 남은 것은 채움(padding)
+          }
+        }
+      } else if (setId >= 256) {
+        const tpl = cache.get(exporter, domain, setId, now);
+        if (!tpl) { dropped.noTemplate += 1; continue; }
+        if (tpl.minLen <= 0) { dropped.truncated += 1; continue; }
+        let q = ss;
+        while (se - q >= tpl.minLen) {
+          const r = readRecord(buf, q, se, tpl);
+          if (!r) { dropped.truncated += 1; break; }
+          q = r.p;
+          const v = r.vals;
+          if (tpl.options) {
+            const rate = rateOf(v);
+            if (rate != null) cache.setSampling(exporter, domain, rate, now);
+            continue;
+          }
+          if (flows.length >= maxRecords) { dropped.recordsCapped += 1; continue; }
+          const src = v.get(8) ?? v.get(27) ?? null;
+          const dst = v.get(12) ?? v.get(28) ?? null;
+          let bytes = v.has(1) ? v.get(1) : v.has(85) ? v.get(85) : null;
+          let pkts = v.has(2) ? v.get(2) : v.has(86) ? v.get(86) : null;
+          if (src == null && dst == null && bytes == null && pkts == null) { dropped.empty += 1; continue; }
+          const rate = rateOf(v) ?? cache.samplingOf(exporter, domain, now);
+          const scaled = rate != null;
+          if (scaled) { if (bytes != null) bytes *= rate; if (pkts != null) pkts *= rate; }
+          const ipVer = v.has(8) || v.has(12) ? 4 : v.has(27) || v.has(28) ? 6 : null;
+          const vlanRaw = v.get(58) ?? v.get(243) ?? null;
+          const flow = {
+            src, dst, proto: v.get(4) ?? null, sport: v.get(7) ?? null, dport: v.get(11) ?? null,
+            vlan: vlanRaw == null ? null : vlanRaw & 0x0fff, ipVer, bytes, pkts,
+            input: v.get(10) ?? null, output: v.get(14) ?? null, rate: scaled ? rate : null, scaled,
+          };
+          let start = null; let fin = null;
+          if (v10) {
+            start = v.get(152) ?? (v.get(150) != null ? v.get(150) * 1000 : null);
+            fin = v.get(153) ?? (v.get(151) != null ? v.get(151) * 1000 : null);
+          } else if (sysUptime != null) {
+            // v9 FIRST/LAST_SWITCHED = 장비 가동 ms — 보낸 시각에서 거꾸로 센다
+            if (typeof v.get(22) === 'number') start = exportTime - (sysUptime - v.get(22));
+            if (typeof v.get(21) === 'number') fin = exportTime - (sysUptime - v.get(21));
+          }
+          if (start != null) flow.start = start;
+          if (fin != null) flow.end = fin;
+          flows.push(flow);
+        }
+      } else {
+        dropped.unknownSet += 1;
+      }
+    }
+    return { ok: true, version, domain, seq, exportTime, flows, dropped };
+  } catch (e) {
+    return { ok: false, reason: `해석 실패: ${e?.message || e}` };
+  }
+}

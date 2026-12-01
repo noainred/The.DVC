@@ -108,8 +108,15 @@ async function _pull() {
         }
       } catch (e) { if (_log('cfgbak', e.message)) console.warn(`[cvp-config] 설정 백업 몫 적용 실패: ${e.message}`); }
     }
+    // v3.62 ⑪ 트래픽 흐름 — 설정(중앙 값). 구버전 중앙은 이 칸이 없다(그대로 둔다). 못 읽었다고 알리면 현장 값을 지킨다.
+    const flow = body?.flow && typeof body.flow === 'object' && !Array.isArray(body.flow) ? body.flow : null;
+    let flowApplied = false;
+    if (flow?.settings && !flow.settingsUnreadable) {
+      try { flowApplied = (await import('../cvp/flow/settings.js')).applyCentralFlowSettings(flow.settings); }
+      catch (e) { if (_log('flow', e.message)) console.warn(`[cvp-config] 트래픽 흐름 설정 적용 실패: ${e.message}`); }
+    }
     _last = { at: Date.now(), ok: true, applied, count: servers.length, removed: removed.length, settingsApplied, ...(settingsUnreadable ? { settingsUnreadable: true } : {}), collectRequested: wants.length,
-      ...(epReqs.length ? { epRequested: epReqs.length } : {}), ...(cfgApplied ? { cfgSettingsApplied: true } : {}), ...(cfgRequested ? { cfgRequested } : {}) };
+      ...(epReqs.length ? { epRequested: epReqs.length } : {}), ...(cfgApplied ? { cfgSettingsApplied: true } : {}), ...(cfgRequested ? { cfgRequested } : {}), ...(flowApplied ? { flowSettingsApplied: true } : {}) };
     return { ok: true, applied, unchanged: !applied, count: servers.length, removed: removed.length, settingsApplied, collectRequested: wants.length };
   } catch (e) {
     _last = { at: Date.now(), ok: false, error: e.message };

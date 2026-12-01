@@ -40,8 +40,21 @@ export function registerCvpIsiduRoutes(centralRouter, deps) {
       : { settings: loadSettings() };
     // v2.935(C-③): epNow — EndpointLocation '지금 조회' 요청(MAC 목록뿐 · 비밀 없음). 엣지가 현지에서 묻고 cvp-data push(ep)로 올린다.
     const servers = serversForAgent(agent);
-    res.json({ ok: true, agent, servers, ...settingsPart, collectNow: takeCvpRequests(agent), epNow: takeEndpointRequests(agent), ...(await cfgBackupPart(agent, servers)) });
+    res.json({ ok: true, agent, servers, ...settingsPart, collectNow: takeCvpRequests(agent), epNow: takeEndpointRequests(agent), ...(await cfgBackupPart(agent, servers)), ...(await flowPart(servers)) });
   });
+
+  /*
+   * v3.62 ⑪ 트래픽 흐름 — cvp-config pull 에 싣는 몫(설정만 — 비밀 없음). 위임 CVP 가 있는 엣지에만(없으면 엣지 수신기를 켤 이유가 없다).
+   *   설정 파일을 못 읽었으면 설정을 싣지 않는다(엣지는 현장 값 유지 — 넓히는 쪽으로 바꾸지 않는다).
+   */
+  async function flowPart(servers) {
+    if (!servers.length) return {};
+    const S = await import('../../cvp/flow/settings.js');
+    let le = null;
+    try { le = S.flowSettingsLoadError(); } catch (x) { le = { reason: x?.message || String(x) }; }
+    if (le) return { flow: { settingsUnreadable: true } };
+    return { flow: { settings: S.edgeFlowSettingsOf(S.loadFlowSettings()) } };
+  }
 
   /*
    * v3.60 CVP 설정 백업 — cvp-config pull 에 싣는 몫. 위임 CVP 가 있는 엣지에만(없으면 키를 내려보내지 않는다).
@@ -84,6 +97,32 @@ export function registerCvpIsiduRoutes(centralRouter, deps) {
     if (r.unavailable) return persistent503(res).json({ ok: false, dbUnavailable: true, reason: '중앙 설정 백업 DB 를 쓸 수 없습니다 — 엣지는 다음 주기에 다시 보냅니다', saved: { cfg: { ids: r.ids, states: r.states } } });
     const droppedN = Object.values(r.dropped).reduce((a, b) => a + b, 0);
     res.json({ ok: true, saved: { cfg: { ids: r.ids, states: r.states, ...(r.centralMasked ? { centralMasked: r.centralMasked } : {}) } }, ...(droppedN ? { dropped: r.dropped } : {}) });
+  });
+
+  /**
+   * POST /api/central/cvp-flow — 엣지가 보낸 ⑪ 트래픽 흐름 요약(구간 상위 N · 장비 상태 · 수신기 상태) 수신(v3.62). cvp-cfg 와 같은 소유 · 정제 규약.
+   *   saved.flow.keys 는 **항상 배열** — 엣지는 이 칸이 있어야 보낸 것으로 친다(구버전 중앙과 구분). DB 를 못 쓰면 503(엣지는 다시 보낸다).
+   */
+  centralRouter.post('/cvp-flow', requireCentral(), async (req, res) => {
+    const authAgent = req.centralAuth?.mode === 'agent' ? req.centralAuth.agent : strAgent(req.body?.agent);
+    if (!authAgent) return res.status(400).json({ ok: false, reason: 'agent가 필요합니다.' });
+    if (await receiveRegistryUnreadable(res, '../cvp/registry.js', 'CVP')) return;
+    const { serversForAgent } = await import('../../cvp/registry.js');
+    const ownedServers = serversForAgent(authAgent);
+    if (!ownedServers.length) return res.json({ ok: true, noDelegation: true, saved: { flow: { keys: [] } } });
+    const agent = canonicalAgent(authAgent, ownedServers.map((s) => s.agent));
+    const owned = new Set(ownedServers.map((s) => String(s.id)));
+    const { importEdgeFlow } = await import('../../central/cvpFlowEdge.js');
+    let r;
+    try { r = await importEdgeFlow(agent, req.body, owned); }
+    catch (e) {
+      console.warn(`[central] cvp-flow: 적재 실패(${String(agent).slice(0, 64)}): ${e.message}`);
+      return res.status(500).json({ ok: false, reason: `중앙 DB 적재 실패: ${e.message}` });
+    }
+    if (r.unavailable) return persistent503(res).json({ ok: false, dbUnavailable: true, reason: '중앙 흐름 DB 를 쓸 수 없습니다 — 엣지는 다음 주기에 다시 보냅니다', saved: { flow: { keys: r.keys } } });
+    const droppedN = Object.values(r.dropped).reduce((a, b) => a + b, 0);
+    if (droppedN) console.warn(`[central] cvp-flow: ${String(agent).slice(0, 64)} 원소 ${droppedN}개를 받지 않았습니다(${Object.entries(r.dropped).map(([k, v]) => `${k} ${v}`).join(' · ').slice(0, 300)})`);
+    res.json({ ok: true, saved: { flow: { keys: r.keys, exporters: r.exporters } }, ...(droppedN ? { dropped: r.dropped } : {}) });
   });
 
   /**
