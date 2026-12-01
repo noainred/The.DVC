@@ -324,6 +324,50 @@ test('L3 해석 — 직접 연결 경로의 0.0.0.0 다음 홉은 주소가 아�
   assert.deepEqual(v, [{ ip: null, intf: 'Vlan10' }]);
 });
 
+test('경로 — 다음 홉 주소 없이 인터페이스만 있는 경로는 직접 연결이 아니다: LLDP 이웃이 CVP 면 잇고 · 아니면 그 포트에서 끊는다(반증 N1)', () => {
+  const ipsN = [...IPS.filter((x) => x.intf !== 'Vlan30')];   // B 대역 SVI 없음(방화벽 뒤)
+  const fw = new Map([['leaf1', { routes: [{ ...routeTo('10.3.0.0/24', [{ ip: null, intf: 'Ethernet48' }]), type: 'static' }] }]]);
+  const t = PT.tracePath({ a: end('A', '10.1.0.5', 'leaf1', 'Ethernet5'), b: end('B', '10.3.0.6', 'leaf2', 'Ethernet6'), links: LINKS, ips: ipsN, l3: fw });
+  assert.notEqual(t.status, 'ok', '방화벽을 건너뛴 경로를 지어내지 않는다');
+  assert.equal(t.gaps.find((g) => g.kind === 'outside')?.intf, 'Ethernet48');
+  // 인터페이스가 CVP 장비(spine1)로 이어지면 그 장비로 따라간다
+  const viaSpine = new Map([['leaf1', { routes: [{ ...routeTo('10.3.0.0/24', [{ ip: null, intf: 'Ethernet49/1' }]), type: 'static' }] }],
+    ['spine1', { routes: [{ ...routeTo('10.3.0.0/24', [{ ip: null, intf: 'Ethernet2' }]), type: 'static' }] }]]);
+  const t2 = PT.tracePath({ a: end('A', '10.1.0.5', 'leaf1', 'Ethernet5'), b: end('B', '10.3.0.6', 'leaf2', 'Ethernet6'), links: LINKS, ips: IPS, l3: viaSpine });
+  assert.equal(t2.status, 'ok');
+  assert.deepEqual(t2.paths[0].hops.map((h) => h.dev), ['leaf1', 'spine1', 'leaf2']);
+  // 경로 종류가 connected 면 직접 연결
+  const conn = new Map([['leaf1', { routes: [{ ...routeTo('10.3.0.0/24', [{ ip: null, intf: 'Vlan30' }]), type: 'connected' }] }]]);
+  const t3 = PT.tracePath({ a: end('A', '10.1.0.5', 'leaf1', 'Ethernet5'), b: end('B', '10.3.0.6', 'leaf2', 'Ethernet6'), links: LINKS, ips: ipsN, l3: conn });
+  assert.equal(t3.steps.some((x) => x.kind === 'route' && x.type === 'connected'), true);
+  assert.equal(t3.gaps.length, 0);
+});
+
+test('경로 끝 — 같은 스위치의 다른 포트에 붙은 두 NIC 는 모호(반증 N2) · 같은 MAC 두 포트(MLAG)는 모호 아님', () => {
+  const e = (port, mac, src = 'fdb') => ({ agent: '', cvpId: 'c', key: 'k1', hostname: 'leaf1', port, mac, basis: 'lldp', sources: [src] });
+  assert.equal(RT.endOf({ kind: 'ip', ip: '10.1.0.5' }, { edge: [e('Ethernet7', 'm2', 'cvp'), e('Ethernet5', 'm1')] }).ambiguous, 2);
+  assert.equal(RT.endOf({ kind: 'ip', ip: '10.1.0.5' }, { edge: [e('Ethernet7', 'm1', 'cvp'), { ...e('Ethernet7', 'm1'), key: 'k2', hostname: 'leaf2' }] }).ambiguous, undefined);
+});
+
+test('L3 통째 교체 — 엣지에 없는 종류는 중앙에서도 비운다(need 되풀이 없음 — 반증 L1)', async () => {
+  const H = (c) => c.repeat(24);
+  // 중앙에 옛 경로 표(해시 b)가 있다
+  await L3S.saveL3('edgeL', 'cL', [{ key: 'd1', ts: 1, hashes: { ips: H('a'), routes: H('b'), arp: null }, ips: [], routes: [routeTo('10.9.0.0/16', [])] }], { now: 1000 });
+  // 엣지 줄이 새로 생겼고 경로 표는 못 읽는 중 — 통째 교체로 ips 만 싣는다
+  const c = CE.cleanL3Device({ cvpId: 'cL', key: 'd1', ts: 2, full: true, hashes: { ips: H('a'), routes: null, arp: null }, failAt: { routes: 1500 }, ips: [] }, new Set(['cL']), { now: 2000 });
+  assert.equal(c.full, true);
+  const r = await CE.importEdgeL3('edgeL', { devices: [{ cvpId: 'cL', key: 'd1', ts: 2, full: true, hashes: { ips: H('a'), routes: null, arp: null }, failAt: { routes: 1500 }, ips: [] }] }, new Set(['cL']), { now: 2000, deviceKeysOf: async () => new Set(['d1']) });
+  assert.equal(r.acks.length, 1, '받았다 — need 를 되풀이하지 않는다');
+  assert.equal(r.need.length, 0);
+  const x = await L3S.l3Of('edgeL', 'cL', 'd1');
+  assert.equal(x.routes, null, '엣지에 없는 옛 경로 표를 들고 있지 않는다');
+  assert.equal(x.failAt.routes, 1500, '못 읽음 시각은 남긴다');
+  // 엣지 쪽: 처음 전송은 full 표지
+  await L3S.saveL3('', 'cE', [{ key: 'd9', ts: 5, ips: [], routes: null }], { now: 5 });
+  const up = await L3S.pendingL3({ cvpIds: ['cE'], now: 10 });
+  assert.equal(up.rows[0].full, true);
+});
+
 // ── ④ 저장소 ───────────────────────────────────────────────────────────────
 test('L3 저장소 — 못 읽음(null)은 이전 값 유지 · 실패 시각 · 처음은 통째로 · 바뀐 종류만 · 살아 있음 · need 뒤 통째로', async () => {
   const T0 = 1_000_000;
@@ -390,8 +434,12 @@ test('L3 저장소 — 못 읽기만 한 장비도 처음엔 줄을 만든다(be
   up = await L3S.pendingL3({ cvpIds: ['c3'], maxBytes: 200_000, now: 20 });
   assert.equal(up.rows.length, 1);
   assert.equal(up.left, true, '남은 장비가 있다고 알린다');
-  up = await L3S.pendingL3({ cvpIds: ['c3'], maxBytes: 200_000, now: 20, skip: new Set(['c3\u0000b1']) });
-  assert.equal(up.rows[0].key, 'b2', '거절된 장비는 건너뛴다');
+  await L3S.holdL3([{ cvpId: 'c3', key: 'b1' }], 1000);
+  up = await L3S.pendingL3({ cvpIds: ['c3'], maxBytes: 200_000, maxDevices: 1, now: 20 });
+  assert.equal(up.rows[0]?.key, 'b2', '보류 장비는 SQL 에서 걸러 다른 장비를 막지 않는다(반증 S1 — maxDevices 1 에서도)');
+  assert.equal(await L3S.heldL3Count({ now: 20 }), 1);
+  up = await L3S.pendingL3({ cvpIds: ['c3'], maxBytes: 200_000, now: 2000 });
+  assert.ok(up.rows.some((r) => r.key === 'b1'), '보류가 끝나면 다시 보낸다');
 });
 
 // ── ⑤ 중앙 정제 ────────────────────────────────────────────────────────────

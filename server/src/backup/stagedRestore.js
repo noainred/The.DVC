@@ -794,9 +794,13 @@ export function reconcileForApply(name, content, configDir) {
   }
   if (name === 'cvp-flow.json') {   // v3.62 — 허용 송신원 더하기는 소유자 등급 + 본인 OTP(복원은 OTP 를 묻지 않는다)
     const r = reconcileFlowSettingsText(content, readCurrentOrThrow(configDir, name, 'CVP 흐름 설정'));
-    if (!r.droppedSources.length) return { content: r.text };
-    return { content: r.text, info: { cvpFlowSourcesDropped: r.droppedSources },
-      warning: { file: name, reason: `백업 판본의 흐름 허용 송신원 가운데 지금 없는 것(${r.droppedSources.join(', ')})은 되살리지 않았습니다 — 송신원 더하기는 소유자 등급 + 본인 OTP 라 복원으로 넓히지 않습니다(필요하면 CVP 설정 › 흐름 분석에서 OTP 로 더하세요).` } };
+    if (!r.droppedSources.length && !r.heldReceive.length) return { content: r.text };
+    const why = [
+      r.droppedSources.length ? `백업 판본의 흐름 허용 송신원 가운데 지금 없는 것(${r.droppedSources.join(', ')})은 되살리지 않았습니다` : '',
+      r.heldReceive.length ? `수신 칸(${r.heldReceive.join(', ')})은 지금 값으로 두었습니다(켜기는 지금도 켜져 있을 때만)` : '',
+    ].filter(Boolean).join(' · ');
+    return { content: r.text, info: { cvpFlowSourcesDropped: r.droppedSources, cvpFlowReceiveHeld: r.heldReceive },
+      warning: { file: name, reason: `${why} — 송신원 더하기 · 수신 켜기 · 포트 · 받을 주소 바꾸기는 소유자 등급 + 본인 OTP 라 복원으로 넓히지 않습니다(필요하면 CVP 설정 › 흐름 분석에서 OTP 로 바꾸세요).` } };
   }
   if (name === 'bareos-rehearsal.json') {   // 120회차(114 OPEN — 재현)
     const r = reconcileRehearsalText(content, readCurrentOrThrow(configDir, name, 'Bareos 복원 검증 정책'));

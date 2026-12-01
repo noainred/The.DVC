@@ -56,7 +56,8 @@ export function endOf(q, body, { ipMacs = null, macIps = null } = {}) {
     ip = hit || v4[0] || null;
     if (!hit && v4.length > 1) ipAmbiguous = v4.length;
   }
-  const otherMacs = pick ? new Set(edges.filter((e) => e.mac !== pick.mac && dk(e) !== dk(pick)).map((e) => e.mac)) : new Set();
+  // 다른 MAC 이 다른 장비 또는 **같은 장비의 다른 포트**에 남으면 모호(같은 스위치에 붙은 두 NIC — 반증 N2). 같은 MAC 이 여러 포트(MLAG)면 모호가 아니다.
+  const otherMacs = pick ? new Set(edges.filter((e) => e.mac !== pick.mac && (dk(e) !== dk(pick) || e.port !== pick.port)).map((e) => e.mac)) : new Set();
   const ambiguous = Math.max(otherMacs.size ? otherMacs.size + 1 : 0, ipAmbiguous);
   return {
     label: q.kind === 'ip' ? q.ip : q.kind === 'mac' ? q.mac : q.name, ip, mac: pick?.mac || (q.kind === 'mac' ? q.mac : null),

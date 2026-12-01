@@ -145,8 +145,16 @@ export function flowSettingsPayload(f = {}) {
 
 const NUM_KEYS = ['sflowPort', 'ipfixPort', 'maxPps', 'fineHours', 'edgeHourlyDays', 'centralHourlyDays', 'centralDailyDays'];
 /** 저장 전 폼 검사 — 숫자가 아닌 칸(예 '16,384' — 예전에는 null 이 되어 가정 비율이 지워졌다 · 점검 정직 M8). 문제 글 목록. */
+/** 받을 주소 모양(서버 cleanBind 와 같은 규칙 — 0.0.0.0 · :: · IPv4 정규형). 아니면 서버는 저장하지 않는다(반증 W3 — 화면은 OTP 를 묻고 서버는 무시했다). */
+export function bindOk(v) {
+  const s = String(v ?? '').trim();
+  if (s === '0.0.0.0' || s === '::') return true;
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(s);
+  return !!m && m.slice(1).every((x) => Number(x) <= 255 && !(x.length > 1 && x[0] === '0'));
+}
 export function flowFormIssues(f = {}, limits = {}, portMin = null) {
   const out = [];
+  if (String(f.bind ?? '').trim() !== '' && !bindOk(f.bind)) out.push('받을 주소: IPv4(예 10.1.2.3) · 0.0.0.0(모든 IPv4) · ::(IPv6 포함) 만 넣을 수 있습니다');
   const ports = ['sflowPort', 'ipfixPort'].map((k) => String(f[k] ?? '').trim());
   if (ports[0] !== '' && ports[0] !== '0' && ports[0] === ports[1]) out.push('sFlow 와 IPFIX 에 같은 포트를 쓸 수 없습니다');
   for (const k of [...NUM_KEYS, 'ipfixDefaultRate']) {
@@ -167,7 +175,7 @@ export function widensForm(s = {}, f = {}) {
   if (!on) return false;
   if (s.enabled !== true) return true;
   for (const k of ['sflowPort', 'ipfixPort']) { const v = String(f[k] ?? '').trim(); if (v !== '' && Number(v) !== 0 && Number(v) !== s[k]) return true; }
-  return String(f.bind || '').trim() !== '' && String(f.bind).trim() !== s.bind;
+  return String(f.bind || '').trim() !== '' && bindOk(f.bind) && String(f.bind).trim() !== s.bind;
 }
 /** 저장 결과 문구 — 서버가 바꾼 칸을 밝힌다(점검 정직 M8). */
 export function savedText(r, node) {

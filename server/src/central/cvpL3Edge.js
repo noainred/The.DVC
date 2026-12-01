@@ -95,7 +95,7 @@ export function cleanL3Device(x, owned, { now = Date.now(), dropped = {} } = {})
   const t = {};
   if (isObj(x.truncated)) for (const k of [...KINDS, 'vrfs', 'vrfsUnread']) { const n = numOrNull(x.truncated[k]); if (n != null && n > 0) t[k] = Math.min(Math.floor(n), 1e7); }
   return {
-    cvpId: x.cvpId, key: x.key, hashes, hostname: typeof x.hostname === 'string' ? capStr(x.hostname, 200) : undefined,
+    cvpId: x.cvpId, key: x.key, hashes, hostname: typeof x.hostname === 'string' ? capStr(x.hostname, 200) : undefined, ...(x.full === true ? { full: true } : {}),
     ts: ts == null || ts <= 0 ? now : Math.min(ts, now + CLOCK_TOLERANCE_MS),
     ...(at ? { atOf: at } : {}), ...(failAt ? { failOf: failAt } : {}),
     ips: cleanIps(x.ips, dropped), routes: cleanRoutes(x.routes, dropped), arp: cleanArp(x.arp, dropped), ...(Object.keys(t).length ? { truncated: t } : {}),

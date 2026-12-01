@@ -18,6 +18,8 @@ process.env.AUTH_ENABLED = 'true';
 
 const H = 3600_000;
 const NOW = Math.floor(Date.now() / H) * H;   // 실제 시각을 정시로(docs/rules/common.md)
+// 흐름 구간은 라우트가 **실제 지금** 으로 범위를 잡으므로 지금에서 30분 전 5분 경계(6시간 범위 안 — 시각과 무관하게)
+const TS = Math.floor((Date.now() - 30 * 60_000) / 300_000) * 300_000;
 let srv; let base; let who; let cvpId; let edgeCvp;
 const ADMIN = { username: 'noainred', role: 'admin', scope: null };
 const VIEWER = { username: 'v1', role: 'viewer', scope: null };
@@ -39,8 +41,8 @@ before(async () => {
   edgeCvp = reg.saveServer({ name: 'CVP-E', host: 'https://10.99.0.52', authMode: 'token', token: 't', agent: 'edge-a' }).id;
   // 흐름 구간 하나(중앙 직접) — 대화 키에 주소
   const fs2 = await import('../src/cvp/flow/store.js');
-  await fs2.writeBucket({ agent: '', res: 300, ts: NOW - 10 * 60_000, node: { bytes: 5000, pkts: 5, samples: 5, tops: { conv: [['10.1.1.1>10.2.2.2|6|443', 5000, 5]], src: [['10.1.1.1', 5000, 5]] } }, at: NOW });
-  await fs2.writeBucket({ agent: 'edge-a', res: 300, ts: NOW - 10 * 60_000, node: { bytes: 7000, pkts: 7, samples: 7, tops: { conv: [['10.3.3.3>10.4.4.4|6|22', 7000, 7]] } }, at: NOW });
+  await fs2.writeBucket({ agent: '', res: 300, ts: TS, node: { bytes: 5000, pkts: 5, samples: 5, tops: { conv: [['10.1.1.1>10.2.2.2|6|443', 5000, 5]], src: [['10.1.1.1', 5000, 5]] } }, at: NOW });
+  await fs2.writeBucket({ agent: 'edge-a', res: 300, ts: TS, node: { bytes: 7000, pkts: 7, samples: 7, tops: { conv: [['10.3.3.3>10.4.4.4|6|22', 7000, 7]] } }, at: NOW });
   // 경로 표 상태 — 이름 없는 장비(key = 시스템 MAC)
   const l3 = await import('../src/cvp/l3/store.js');
   await l3.saveL3('', cvpId, [{ key: '001c73aabbcc', ts: NOW, ips: [{ intf: 'Vlan10', ip: '10.1.0.1', len: 24 }], routes: null }]);
@@ -80,7 +82,7 @@ test('① 넓히는 저장(켜기)은 소유자 등급 + OTP · 좁히는 저장
 
 test('② 비관리자 판본 — 흐름 순위 키 · 주소를 가리고 · 관리자는 원문', async () => {
   who = OPER;
-  const v = await req('GET', '/tools/cvp/flow?range=1h&dim=conv&node=a:');
+  const v = await req('GET', '/tools/cvp/flow?range=6h&dim=conv&node=a:');
   assert.equal(v.s, 200);
   assert.equal(v.j.addressHidden, true);
   assert.equal(v.j.node, '', "'a:' = 중앙 직접(빈 값이 '전부' 가 되지 않는다 — 정직 H1)");
@@ -88,10 +90,10 @@ test('② 비관리자 판본 — 흐름 순위 키 · 주소를 가리고 · �
   assert.equal(v.j.rows[0].k, null);
   assert.ok(!JSON.stringify(v.j.rows).includes('10.1.1.1'), '이름 없는 주소는 가린다');
   who = ADMIN;
-  const a = await req('GET', '/tools/cvp/flow?range=1h&dim=conv');
+  const a = await req('GET', '/tools/cvp/flow?range=6h&dim=conv');
   assert.equal(a.j.total.bytes, 12000, '전부');
   assert.ok(JSON.stringify(a.j.rows).includes('10.1.1.1'));
-  const none = await req('GET', '/tools/cvp/flow?range=1h&dim=conv&node=a:nobody');
+  const none = await req('GET', '/tools/cvp/flow?range=6h&dim=conv&node=a:nobody');
   assert.equal(none.j.total.bytes, null, '기록 없음은 0 이 아니라 null(정직 H3)');
 });
 

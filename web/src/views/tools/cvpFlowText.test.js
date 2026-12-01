@@ -83,11 +83,15 @@ describe('CVP 흐름 분석 · 경로 추적 문구(v3.62)', () => {
     expect(flowFormIssues({ sflowPort: '7000', ipfixPort: '7000' }, L, 1024)[0]).toMatch(/같은 포트/);
     expect(flowFormIssues({ maxPps: '50' }, L)[0]).toMatch(/100~20000/);
     expect(flowFormIssues({ sflowPort: '0', ipfixPort: '0', maxPps: '' }, L, 1024)).toEqual([]);
+    expect(flowFormIssues({ bind: '10.0.0.1x' }, L)[0]).toMatch(/받을 주소/);
+    expect(flowFormIssues({ bind: '::' }, L)).toEqual([]);
     const s = { enabled: true, sflowPort: 6343, ipfixPort: 4739, bind: '0.0.0.0' };
     expect(widensForm({ ...s, enabled: false }, { enabled: true })).toBe(true);
     expect(widensForm(s, { enabled: true, sflowPort: '6343', ipfixPort: '0', bind: '0.0.0.0' })).toBe(false);
     expect(widensForm(s, { enabled: true, sflowPort: '7000', bind: '0.0.0.0' })).toBe(true);
     expect(widensForm(s, { enabled: false })).toBe(false);
+    expect(widensForm(s, { enabled: true, sflowPort: '6343', bind: '10.0.0.999' })).toBe(false, '틀린 주소는 넓히는 저장이 아니다(서버와 같게)');
+    expect(widensForm(s, { enabled: true, sflowPort: '6343', bind: '10.0.0.9' })).toBe(true);
     expect(savedText({ adjusted: [{ field: 'ipfixPort', asked: 6343, saved: 0 }] }, 'central')).toMatch(/IPFIX 포트 6343 → 0\(끔\)/);
     expect(minutesText(15 * 60_000)).toBe('15분');
   });

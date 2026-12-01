@@ -125,6 +125,37 @@ test('설정 — 엣지에는 모든 노드 + 그 엣지 몫 송신원만 · 중
   assert.deepEqual(out.droppedSources.sort(), ['10.2.0.0/16', '10.9.0.0/16@edge-x']);
 });
 
+test('설정 — 받을 주소는 엣지로 내려보내지 않는다(반증 W2) · 복원은 켜기 · 포트 · 받을 주소를 넓히지 않는다(반증 W1)', async () => {
+  const e = S.edgeFlowSettingsOf(S.normalizeFlowSettings({ enabled: true, bind: '192.0.2.10' }), 'edge-x');
+  assert.equal(Object.hasOwn(e, 'bind'), false);
+  const RR = await import('../src/cvp/flow/restoreRule.js');
+  const cur = JSON.stringify({ enabled: false, sflowPort: 0, ipfixPort: 0, bind: '0.0.0.0', extraSources: [] });
+  const bak = JSON.stringify({ enabled: true, sflowPort: 6343, ipfixPort: 4739, bind: '10.0.0.5', fineHours: 24, extraSources: [] });
+  const out = RR.reconcileFlowSettingsText(bak, cur);
+  const j = JSON.parse(out.text);
+  assert.deepEqual([j.enabled, j.sflowPort, j.ipfixPort, j.bind, j.fineHours], [false, 0, 0, '0.0.0.0', 24], '수신 칸은 지금 값 · 보관은 백업 값');
+  assert.deepEqual(out.heldReceive.sort(), ['IPFIX 포트', 'sFlow 포트', '받을 주소', '수신 켜기'].sort());
+  // 지금도 켜져 있으면 켜짐 유지 · 같은 값이면 그대로
+  const on = RR.reconcileFlowSettingsText(JSON.stringify({ enabled: true, sflowPort: 6343 }), JSON.stringify({ enabled: true, sflowPort: 6343 }));
+  assert.deepEqual(on.heldReceive, []);
+  // 지금 파일을 못 읽으면 꺼짐
+  assert.equal(JSON.parse(RR.reconcileFlowSettingsText(bak, '{손상').text).enabled, false);
+});
+
+test('하루 경계 — 포탈 날짜 코어(고정 오프셋)라 서버 시간대 · 서머타임과 무관(반증 F5 · F5\')', () => {
+  const before = process.env.TZ;
+  try {
+    const days = [];
+    for (const tz of ['UTC', 'Europe/Warsaw', 'Asia/Seoul']) {
+      process.env.TZ = tz;
+      const t = Date.UTC(2026, 2, 29, 12, 0, 0);   // 바르샤바 서머타임 시작 날
+      days.push([A.localDayStart(t), ST.nextDay(A.localDayStart(t)) - A.localDayStart(t)]);
+    }
+    assert.ok(days.every((d) => d[0] === days[0][0]), '서버 시간대가 바뀌어도 같은 하루 시작');
+    assert.ok(days.every((d) => d[1] === 86_400_000), '하루는 늘 24시간');
+  } finally { if (before === undefined) delete process.env.TZ; else process.env.TZ = before; }
+});
+
 test('설정 — 넓히는 저장 판정(켜기 · 켜진 채 포트 열기 · 받을 주소) = 소유자 등급 + OTP · 끄기 · 보관은 아님', () => {
   const off = S.normalizeFlowSettings({ enabled: false });
   const on = S.normalizeFlowSettings({ enabled: true });

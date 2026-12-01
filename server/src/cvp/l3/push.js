@@ -31,9 +31,7 @@ export const REFUSED_HOLD_MS = 60 * 60_000;
 const isEdge = () => !!config.agent?.centralUrl;
 let _timer = null; let _busy = false; let _tick = 0;
 let _pushing = null; let _lastPush = null; let _unsupportedAt = 0;
-const _refusedDev = new Map();   // 'cvpId\0key' → 다시 보낼 시각(중앙이 받지 않은 장비 — 2분마다 경로 표 전체를 다시 보내지 않게)
-const REFUSED_DEV_MAX = 4096;
-const skipSet = (now = Date.now()) => { for (const [k, t] of _refusedDev) if (t <= now) _refusedDev.delete(k); return _refusedDev.size ? new Set(_refusedDev.keys()) : null; };
+let _held = 0;   // 보류 중 장비 수(상태 표시 — 보류 자체는 DB 칸 hold_until)
 
 const HASH = /^[0-9a-f]{24}$/;
 /** 중앙 답 → 받은 (장비, 종류별 해시) · need(순수). */
@@ -61,7 +59,7 @@ async function inner() {
   try {
     for (;;) {
       rounds += 1;
-      const up = await store.pendingL3({ cvpIds: cvpIdsHere(), maxBytes: PUSH_BYTES, maxDevices: PUSH_DEVICES, skip: skipSet() });
+      const up = await store.pendingL3({ cvpIds: cvpIdsHere(), maxBytes: PUSH_BYTES, maxDevices: PUSH_DEVICES });
       if (up.unavailable) throw new Error('로컬 L3 DB 를 열지 못했습니다');
       if (!up.rows.length) break;   // 보낼 것이 없으면 빈 POST 를 하지 않는다
       const stateOf = new Map(up.rows.map((r) => [`${r.cvpId}\u0000${r.key}`, r._state]));
@@ -94,16 +92,18 @@ async function inner() {
       needs += ack.need.length;
       const answered = new Set([...acks, ...ack.need].map((a) => `${a.cvpId}\u0000${a.key}`));
       const refusedRows = up.rows.filter((r) => !answered.has(`${r.cvpId}\u0000${r.key}`));
-      for (const r of refusedRows) if (_refusedDev.size < REFUSED_DEV_MAX) _refusedDev.set(`${r.cvpId}\u0000${r.key}`, Date.now() + REFUSED_HOLD_MS);
+      // 받지 않은 장비는 장비별로 한 시간 쉰다(DB 칸 — SQL 에서 걸러 다른 장비를 막지 않는다 · 반증 S1)
+      if (refusedRows.length) await store.holdL3(refusedRows.map((r) => ({ cvpId: r.cvpId, key: r.key })), Date.now() + REFUSED_HOLD_MS);
       const refused = refusedRows.length;
       if (refused > 0) {
         const why = reply?.dropped ? Object.entries(reply.dropped).map(([k, v]) => `${k} ${v}`).join(' · ').slice(0, 300) : '사유 없음';
         if (warnLog('refused', why)) console.warn(`[cvp-l3] 중앙이 장비 ${refused}대의 경로 표를 받지 않았습니다(${why})`);
       }
-      if (!acks.length && !ack.need.length) break;   // 받지 않은 장비는 장비별로 한 시간 쉰다(_refusedDev) — 다른 장비까지 멈추지 않는다
+      // 한 라운드가 모두 거절이어도 남은 장비가 있으면 다음 라운드(거절한 장비는 보류로 빠진다 — 반증 S1)
       if (!up.left || rounds >= PUSH_MAX_ROUNDS) break;
     }
-    _lastPush = { at: Date.now(), ok: true, sent, beats, needs, rounds, ...(_refusedDev.size ? { refusedDevices: _refusedDev.size } : {}) };
+    _held = (await store.heldL3Count().catch(() => null)) ?? _held;
+    _lastPush = { at: Date.now(), ok: true, sent, beats, needs, rounds, ...(_held ? { refusedDevices: _held } : {}) };
     return { ok: true, sent, beats, needs };
   } catch (e) {
     _lastPush = { at: Date.now(), ok: false, error: String(e?.message || e).slice(0, 300), sent, beats };
@@ -119,7 +119,7 @@ async function tick() {
     _tick += 1;
     if (_tick % 30 === 0) await store.pruneL3().catch(() => {});
     if (isEdge()) {
-      const up = await store.pendingL3({ cvpIds: cvpIdsHere(), maxDevices: 1, skip: skipSet() }).catch(() => ({ rows: [] }));
+      const up = await store.pendingL3({ cvpIds: cvpIdsHere(), maxDevices: 1 }).catch(() => ({ rows: [] }));
       if ((up.rows || []).length) await pushL3Now();
       else if (!_lastPush || Date.now() - _lastPush.at > 60 * 60_000) _lastPush = { ..._lastPush, at: Date.now(), ok: _lastPush?.ok ?? true, idle: true };   // 보낼 것 없음 — 상태만 남긴다
     }
@@ -130,6 +130,6 @@ export function startL3Push() {
   _timer = startAdaptiveTimer(() => TICK_MS, () => tick(), { firstDelayMs: 120_000, name: 'CVP 경로 표(L3)' });
 }
 /** edgelog 등재(push.cvpL3) · 서비스 점검. */
-export function l3PushStatus() { return { ...(_lastPush || {}), ...(_unsupportedAt ? { heldSince: _unsupportedAt } : {}), ...(_refusedDev.size ? { refusedDevices: _refusedDev.size } : {}) }; }
+export function l3PushStatus() { return { ...(_lastPush || {}), ...(_unsupportedAt ? { heldSince: _unsupportedAt } : {}), ...(_held ? { refusedDevices: _held } : {}) }; }
 export function l3WorkerStatus() { return { enabled: true, intervalMs: TICK_MS, running: _busy, busy: _busy, lastRun: _lastPush?.at ?? null, ...(isEdge() ? { push: _lastPush } : {}) }; }
-export function _resetL3PushForTest() { _busy = false; _tick = 0; _pushing = null; _lastPush = null; _unsupportedAt = 0; _refusedDev.clear(); }
+export function _resetL3PushForTest() { _busy = false; _tick = 0; _pushing = null; _lastPush = null; _unsupportedAt = 0; _held = 0; }

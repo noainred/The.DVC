@@ -63,7 +63,7 @@ export default function CvpFlowSettings() {
         <Pill color={s.enabled ? TONE.green : TONE.dim}>{s.enabled ? '수신 켜짐' : '꺼짐'}</Pill>
         <Pill color={TONE.amber}>송신원 더하기는 소유자 등급 + OTP</Pill>
       </div>
-      <div style={NOTE}><BoldText text="켜기 · 포트 · 받을 주소 · 상한 · 보관은 **모든 노드 공용**입니다 — 켜면 **중앙과, CVP 가 위임된 모든 법인 엣지가 함께 UDP 포트를 엽니다**(CVP 가 없는 노드는 열지 않습니다). 각 노드가 받는 송신원은 그 노드 몫 CVP 장비의 관리 IP 와, 아래에서 그 노드(또는 모든 노드)에 더한 송신원뿐이고, 다른 주소에서 온 것은 읽지 않고 셉니다. 스위치 설정(보낼 곳 · 표본 비율)은 네트워크 담당자가 CVP 에서 넣습니다 — 흐름 분석 탭의 ‘설정 문구’ 를 쓰세요." /></div>
+      <div style={NOTE}><BoldText text="켜기 · 포트 · 상한 · 보관은 **모든 노드 공용**입니다(받을 주소는 이 포탈에만 — 엣지는 자기 값을 씁니다) — 켜면 **중앙과, CVP 가 위임된 모든 법인 엣지가 함께 UDP 포트를 엽니다**(CVP 가 없는 노드는 열지 않습니다). 각 노드가 받는 송신원은 그 노드 몫 CVP 장비의 관리 IP 와, 아래에서 그 노드(또는 모든 노드)에 더한 송신원뿐이고, 다른 주소에서 온 것은 읽지 않고 셉니다. 스위치 설정(보낼 곳 · 표본 비율)은 네트워크 담당자가 CVP 에서 넣습니다 — 흐름 분석 탭의 ‘설정 문구’ 를 쓰세요." /></div>
       {data.loadError && <div className="banner" style={{ borderColor: 'var(--amber)' }}>설정 파일을 읽지 못해 수신을 꺼진 것으로 둡니다(저장하지 않습니다) — {data.loadError.reason}</div>}
       {edgeOverwritten && <div className="banner" style={{ borderColor: 'var(--amber)' }}>이 엣지의 흐름 설정은 중앙이 내려보낸 값입니다 — 여기서 저장해도 다음 설정 pull 에 중앙 값으로 바뀌므로 저장을 열지 않습니다. 중앙 포탈에서 바꾸세요.</div>}
       <label style={{ ...ROW, fontSize: 13 }}>
@@ -74,7 +74,7 @@ export default function CvpFlowSettings() {
         {num('ipfixPort', 'IPFIX · NetFlow v9 포트', `0 = 끔 · ${data.portMin ?? ''} 이상`)}
         {num('maxPps', '초당 데이터그램 상한')}
         <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12.5, minWidth: 0 }}>
-          <span>받을 주소</span>
+          <span>받을 주소(이 포탈만)</span>
           <input className="input" value={form.bind} onChange={(e) => set('bind', e.target.value)} aria-label="받을 주소" style={{ maxWidth: 180 }} disabled={locked} />
           <span style={NOTE}>0.0.0.0 = 모든 IPv4 · :: = IPv6 포함</span>
         </label>

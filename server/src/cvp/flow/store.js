@@ -369,10 +369,16 @@ export async function rollDays({ now = Date.now(), graceMs = 2 * 3600_000, maxDa
       node.other[dim] = (node.other[dim] || 0) + m.rest;
     }
     const hours = Math.round((end - day) / 3600_000);
-    // 시간대를 바꾼 서버(반증 F5): 이 날과 겹치는 옛 하루 행(다른 자정 기준)을 지운다 — 남기면 범위 조회가 같은 시간을 두 번 센다
+    // 날짜 경계 오프셋(PORTAL_TZ_OFFSET_MIN)을 바꾼 뒤: 이 날과 **겹치는** 옛 하루 행(다른 자정 기준)을 지우고, 그 행이 덮던 날들을 다시 묶는다(반증 F5 —
+    //   예전에는 고정 24시간 창으로 지우기만 해 남는 시간이 빠졌다). 겹침 = 옛 행 [ts, ts+24h) 와 [day, end) 가 만남(오프셋이 고정이라 하루는 24시간).
     for (const old of conn.prepare("SELECT ts FROM flow_bucket WHERE agent=? AND res=86400 AND exporter='' AND ts>? AND ts<? AND ts<>?").all(d.agent, day - 86_400_000, end, day)) {
-      conn.prepare('DELETE FROM flow_bucket WHERE agent=? AND res=86400 AND ts=?').run(d.agent, old.ts);
-      conn.prepare('DELETE FROM flow_top WHERE agent=? AND res=86400 AND ts=?').run(d.agent, old.ts);
+      const o = Number(old.ts);
+      conn.prepare('DELETE FROM flow_bucket WHERE agent=? AND res=86400 AND ts=?').run(d.agent, o);
+      conn.prepare('DELETE FROM flow_top WHERE agent=? AND res=86400 AND ts=?').run(d.agent, o);
+      for (const t of [o, o + 86_400_000 - 1]) {
+        const k = localDayStart(t);
+        if (k !== day && k < today) conn.prepare('INSERT OR REPLACE INTO flow_dirty (agent, day, at) VALUES (?,?,?)').run(d.agent, k, now);
+      }
     }
     await writeBucket({ agent: d.agent, res: RES.day, ts: day, node, throttled, partial: bs.length < hours || partialHours > 0, coverMs: cover, approx: true, at: now });
     conn.prepare('DELETE FROM flow_dirty WHERE agent=? AND day=?').run(d.agent, day);
@@ -382,7 +388,8 @@ export async function rollDays({ now = Date.now(), graceMs = 2 * 3600_000, maxDa
   return { made };
 }
 /** 다음 현지 자정(서머타임 날도 맞게 — 날짜 더하기). */
-export function nextDay(dayStart) { const d = new Date(dayStart); return new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime(); }
+/** 다음 하루 시작(포탈 날짜 경계 — 고정 오프셋이라 늘 24시간 · agg.localDayStart 와 같은 코어). */
+export function nextDay(dayStart) { return localDayStart(Number(dayStart) + 36 * 3600_000); }
 
 /* ── 보존 정리 ─────────────────────────────────────────────────────────────── */
 

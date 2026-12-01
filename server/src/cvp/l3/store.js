@@ -53,7 +53,7 @@ async function openInner() {
         agent TEXT NOT NULL, cvp_id TEXT NOT NULL, dev_key TEXT NOT NULL, hostname TEXT,
         ips_at INTEGER, routes_at INTEGER, arp_at INTEGER, ips_fail_at INTEGER, routes_fail_at INTEGER, arp_fail_at INTEGER,
         ips_n INTEGER, routes_n INTEGER, arp_n INTEGER, ips_hash TEXT, routes_hash TEXT, arp_hash TEXT,
-        ips_pushed TEXT, routes_pushed TEXT, arp_pushed TEXT, pushed_state TEXT, beat_at INTEGER,
+        ips_pushed TEXT, routes_pushed TEXT, arp_pushed TEXT, pushed_state TEXT, beat_at INTEGER, hold_until INTEGER,
         trunc_json TEXT, body BLOB, seen_at INTEGER NOT NULL,
         PRIMARY KEY (agent, cvp_id, dev_key));
       CREATE INDEX IF NOT EXISTS idx_l3_seen ON l3_dev (seen_at);
@@ -114,6 +114,13 @@ export async function saveL3(agent, cvpId, items = [], { now = Date.now() } = {}
     for (const k of KINDS) {
       col[`${k}_at`] = cur?.[`${k}_at`] ?? null; col[`${k}_fail_at`] = cur?.[`${k}_fail_at`] ?? null;
       col[`${k}_n`] = cur?.[`${k}_n`] ?? null; col[`${k}_hash`] = cur?.[`${k}_hash`] ?? null; col[`${k}_pushed`] = cur?.[`${k}_pushed`] ?? null;
+      if (it.full === true && !Array.isArray(it[k])) {
+        // 통째 교체(엣지의 처음 · need 뒤 전송 — 반증 L1): 실리지 않은 종류는 엣지에도 없는 값이다 — 옛 값을 지우고 엣지 해시(null)와 맞춘다
+        delete body[k];
+        col[`${k}_at`] = null; col[`${k}_n`] = null; col[`${k}_hash`] = null;
+        col[`${k}_fail_at`] = it.failOf ? clamp(it.failOf[k], null) : null;
+        continue;
+      }
       if (Array.isArray(it[k])) {
         // 경로는 접두에서 len · net 을 다시 계산해 둔다(받은 곳이 어디든 최장 일치가 같은 값을 쓰게)
         body[k] = k === 'routes' ? it[k].map(normRoute).filter(Boolean) : it[k];
@@ -125,8 +132,8 @@ export async function saveL3(agent, cvpId, items = [], { now = Date.now() } = {}
       else if (it.failOf && Object.hasOwn(it.failOf, k)) col[`${k}_fail_at`] = clamp(it.failOf[k], null);   // 엣지가 종류 없이 보낸 실패 시각
     }
     const trunc = it.truncated && typeof it.truncated === 'object' ? JSON.stringify(it.truncated) : (cur?.trunc_json ?? null);
-    const ipsChanged = Array.isArray(it.ips);
-    const arpChanged = Array.isArray(it.arp);
+    const ipsChanged = Array.isArray(it.ips) || it.full === true;
+    const arpChanged = Array.isArray(it.arp) || it.full === true;
     tx(conn, () => {
       conn.prepare(`INSERT INTO l3_dev (agent,cvp_id,dev_key,hostname,ips_at,routes_at,arp_at,ips_fail_at,routes_fail_at,arp_fail_at,ips_n,routes_n,arp_n,ips_hash,routes_hash,arp_hash,
           ips_pushed,routes_pushed,arp_pushed,pushed_state,beat_at,trunc_json,body,seen_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
@@ -141,7 +148,7 @@ export async function saveL3(agent, cvpId, items = [], { now = Date.now() } = {}
       if (ipsChanged) {
         conn.prepare('DELETE FROM l3_ip WHERE agent=? AND cvp_id=? AND dev_key=?').run(agent, cvpId, it.key);
         const ins = conn.prepare('INSERT OR IGNORE INTO l3_ip (agent,cvp_id,dev_key,intf,ip,len,net,vrf,virtual) VALUES (?,?,?,?,?,?,?,?,?)');
-        for (const x of it.ips) {
+        for (const x of Array.isArray(it.ips) ? it.ips : []) {
           const nn = ipToNum(String(x.ip)); const len = Number(x.len);
           if (nn == null || !Number.isInteger(len) || len < 0 || len > 32) continue;
           ins.run(agent, cvpId, it.key, String(x.intf), String(x.ip), len, netOf(nn, len), String(x.vrf || 'default'), x.virtual ? 1 : 0);
@@ -150,7 +157,7 @@ export async function saveL3(agent, cvpId, items = [], { now = Date.now() } = {}
       if (arpChanged) {
         conn.prepare('DELETE FROM l3_arp WHERE agent=? AND cvp_id=? AND dev_key=?').run(agent, cvpId, it.key);
         const ins = conn.prepare('INSERT OR IGNORE INTO l3_arp (agent,cvp_id,dev_key,ip,mac,intf,vrf) VALUES (?,?,?,?,?,?,?)');
-        for (const x of it.arp) if (typeof x?.ip === 'string' && typeof x?.mac === 'string') ins.run(agent, cvpId, it.key, x.ip, x.mac, x.intf ?? null, String(x.vrf || 'default'));
+        for (const x of Array.isArray(it.arp) ? it.arp : []) if (typeof x?.ip === 'string' && typeof x?.mac === 'string') ins.run(agent, cvpId, it.key, x.ip, x.mac, x.intf ?? null, String(x.vrf || 'default'));
       }
     });
     if (ipsChanged) _gen += 1;
@@ -231,19 +238,19 @@ export async function l3Meta() {
  * 보낼 것(엣지 · 이 엣지 몫 CVP 만 — SQL 에서 거른다(점검 F13)): ① 바뀐 종류가 있는 장비 = 그 종류만 싣는다 ② 다 보냈는데 beat 가 밀렸거나 시각이 바뀐 장비 = beat.
  * 바이트 예산(maxBytes — JSON 글자 기준)을 넘기 전까지만(점검 엣지 F1 — 8대 고정이 16MB 를 넘어 413 으로 영구히 멈췄다). 첫 장비는 늘 싣는다.
  */
-export async function pendingL3({ cvpIds = [], maxBytes = 6 * 1024 * 1024, maxDevices = 64, now = Date.now(), beatMs = BEAT_MS, skip = null } = {}) {
+export async function pendingL3({ cvpIds = [], maxBytes = 6 * 1024 * 1024, maxDevices = 64, now = Date.now(), beatMs = BEAT_MS } = {}) {
   const db = await open();
   if (!db) return { rows: [], unavailable: true };
   if (!cvpIds.length) return { rows: [], left: false };
   const ph = cvpIds.map(() => '?').join(',');
-  const cand = db.conn.prepare(`SELECT * FROM l3_dev WHERE agent='' AND cvp_id IN (${ph}) AND (
+  // 중앙이 받지 않은 장비의 보류(hold_until)는 SQL 에서 거른다 — 상한(LIMIT) 뒤에 거르면 보류 장비가 앞자리를 차지해 다른 장비를 0대로 봤다(반증 S1)
+  const cand = db.conn.prepare(`SELECT * FROM l3_dev WHERE agent='' AND cvp_id IN (${ph}) AND (hold_until IS NULL OR hold_until<=?) AND (
       COALESCE(ips_hash,'')<>COALESCE(ips_pushed,'') OR COALESCE(routes_hash,'')<>COALESCE(routes_pushed,'') OR COALESCE(arp_hash,'')<>COALESCE(arp_pushed,'')
-      OR beat_at IS NULL OR beat_at<?) ORDER BY seen_at LIMIT ?`).all(...cvpIds, now - beatMs, maxDevices * 4)
-    .filter((r) => !skip || !skip.has(`${r.cvp_id}\u0000${r.dev_key}`));
+      OR beat_at IS NULL OR beat_at<?) ORDER BY seen_at LIMIT ?`).all(...cvpIds, now, now - beatMs, maxDevices * 4);
   // 시각만 바뀐 장비도 beat(그 사이 '못 읽음' 이 생겼으면 바로 알린다)
   const seen = new Set(cand.map((r) => `${r.cvp_id}\u0000${r.dev_key}`));
-  const stateRows = db.conn.prepare(`SELECT * FROM l3_dev WHERE agent='' AND cvp_id IN (${ph}) AND beat_at IS NOT NULL AND beat_at>=? LIMIT ?`).all(...cvpIds, now - beatMs, maxDevices * 4)
-    .filter((r) => !seen.has(`${r.cvp_id}\u0000${r.dev_key}`) && (!skip || !skip.has(`${r.cvp_id}\u0000${r.dev_key}`)) && r.pushed_state != null && stateOf(r) !== r.pushed_state
+  const stateRows = db.conn.prepare(`SELECT * FROM l3_dev WHERE agent='' AND cvp_id IN (${ph}) AND (hold_until IS NULL OR hold_until<=?) AND beat_at IS NOT NULL AND beat_at>=? LIMIT ?`).all(...cvpIds, now, now - beatMs, maxDevices * 4)
+    .filter((r) => !seen.has(`${r.cvp_id}\u0000${r.dev_key}`) && r.pushed_state != null && stateOf(r) !== r.pushed_state
       && KINDS.every((k) => (r[`${k}_hash`] ?? '') === (r[`${k}_pushed`] ?? '')));
   const rows = []; let bytes = 0; let left = false;
   for (const r of [...cand, ...stateRows]) {
@@ -257,7 +264,8 @@ export async function pendingL3({ cvpIds = [], maxBytes = 6 * 1024 * 1024, maxDe
     let item;
     if (changed.length || fresh) {
       const b = bodyOf(r.body);
-      item = { cvpId: r.cvp_id, key: r.dev_key, hostname: r.hostname || null, ts: r.seen_at, hashes, at, failAt, truncated: jparse(r.trunc_json, null) };
+      // fresh = 통째 교체(full) — 중앙은 실리지 않은 종류를 비운다(엣지에 없는 옛 값을 들고 need 를 되풀이하던 것 — 반증 L1)
+      item = { cvpId: r.cvp_id, key: r.dev_key, hostname: r.hostname || null, ts: r.seen_at, hashes, at, failAt, truncated: jparse(r.trunc_json, null), ...(fresh ? { full: true } : {}) };
       for (const k of changed) if (r[`${k}_at`] != null) item[k] = b[k] ?? null;
     } else item = { cvpId: r.cvp_id, key: r.dev_key, beat: true, ts: r.seen_at, hashes, at, failAt };
     const size = JSON.stringify(item).length;
@@ -273,13 +281,26 @@ export async function markL3Pushed(acks = [], { now = Date.now() } = {}) {
   let n = 0;
   tx(db.conn, () => {
     for (const a of acks) {
-      if (a.need) { n += Number(db.conn.prepare("UPDATE l3_dev SET ips_pushed=NULL, routes_pushed=NULL, arp_pushed=NULL, pushed_state=NULL, beat_at=NULL WHERE agent='' AND cvp_id=? AND dev_key=?").run(a.cvpId, a.key).changes || 0); continue; }
+      if (a.need) { n += Number(db.conn.prepare("UPDATE l3_dev SET ips_pushed=NULL, routes_pushed=NULL, arp_pushed=NULL, pushed_state=NULL, beat_at=NULL, hold_until=NULL WHERE agent='' AND cvp_id=? AND dev_key=?").run(a.cvpId, a.key).changes || 0); continue; }
       const sets = []; const args = [];
       for (const k of KINDS) { sets.push(`${k}_pushed=CASE WHEN COALESCE(${k}_hash,'')=? THEN ${k}_hash ELSE ${k}_pushed END`); args.push(a.hashes?.[k] ?? ''); }
-      n += Number(db.conn.prepare(`UPDATE l3_dev SET ${sets.join(',')}, beat_at=?, pushed_state=? WHERE agent='' AND cvp_id=? AND dev_key=?`).run(...args, now, a.state ?? null, a.cvpId, a.key).changes || 0);
+      n += Number(db.conn.prepare(`UPDATE l3_dev SET ${sets.join(',')}, beat_at=?, pushed_state=?, hold_until=NULL WHERE agent='' AND cvp_id=? AND dev_key=?`).run(...args, now, a.state ?? null, a.cvpId, a.key).changes || 0);
     }
   });
   return { n };
+}
+/** 중앙이 받지 않은 장비(위임 밖 · 장비 목록에 없음 · 모양) — until 까지 보내지 않는다(DB 칸 — 재기동에도 남고 SQL 에서 거른다). */
+export async function holdL3(keys = [], until) {
+  const db = await open();
+  if (!db) return { unavailable: true };
+  tx(db.conn, () => { for (const k of keys) db.conn.prepare("UPDATE l3_dev SET hold_until=? WHERE agent='' AND cvp_id=? AND dev_key=?").run(until, k.cvpId, k.key); });
+  return { n: keys.length };
+}
+/** 보류 중인 장비 수(상태 표시). */
+export async function heldL3Count({ now = Date.now() } = {}) {
+  const db = await open();
+  if (!db) return null;
+  return Number(db.conn.prepare("SELECT COUNT(*) AS n FROM l3_dev WHERE agent='' AND hold_until>?").get(now)?.n || 0);
 }
 
 /** 빠진 CVP 의 줄(엣지 pull 이 명시 목록으로) · 오래된 줄. */

@@ -309,9 +309,22 @@ export function tracePath({ a, b, links = [], ips = [], prep = null, l3 = new Ma
     if (!seenStep.has(sk)) { seenStep.add(sk); steps.push({ kind: 'route', dev: cur, hostname: nm(cur), vrf, prefix: r.prefix, type: r.type || null, vias: vias.map((v) => ({ ip: v.ip, intf: v.intf })) }); }
     const ipVias = vias.filter((v) => v.ip && v.ip !== '0.0.0.0');
     if (!ipVias.length) {
-      // 다음 홉 주소가 없는 경로(connected · attached) — B 대역이 이 장비에 붙어 있다고 본다
-      if (/connected|attached|receive|local/i.test(String(r.type || '')) || vias.length) { done({ at: cur }); return; }
-      done({ gap: gap('no-nexthop', nm(cur), `${nm(cur)} 경로 ${r.prefix} 의 다음 홉을 읽지 못했습니다`) }); return;
+      // 직접 연결은 경로 종류(connected · attached · receive · local)일 때만 — 인터페이스만 있는 정적 경로 · 다음 홉 칸을 못 읽은 경로를
+      //   '직접 연결' 로 보면 그 인터페이스 뒤의 CVP 밖 장비(방화벽)를 건너뛰어 지어낸 경로가 됐다(반증 N1)
+      if (/connected|attached|receive|local/i.test(String(r.type || ''))) { done({ at: cur }); return; }
+      const intfVias = vias.filter((v) => v.intf);
+      if (!intfVias.length) { done({ gap: gap('no-nexthop', nm(cur), `${nm(cur)} 경로 ${r.prefix} 의 다음 홉을 읽지 못했습니다`) }); return; }
+      for (const v of intfVias) {
+        // 그 인터페이스의 LLDP 이웃이 CVP 장비면 그 장비로 잇고, 아니면 그 포트에서 끊는다(포트 뒤는 알 수 없다)
+        const nb = (g.get(cur) || []).find((e) => e.outPort && norm(e.outPort) === norm(v.intf));
+        if (nb) explore(nb.to, vrf, [...chain, { dev: cur, nextDev: nb.to, via: 'route', outIntf: v.intf, nh: null }], vis);
+        else {
+          found += 1;
+          if (branches.length < PATHS_MAX) branches.push({ chain: [...chain, { dev: cur, nextDev: null, via: 'route', outIntf: v.intf, nh: null }], end: { gap: gap('outside', nm(cur), `${nm(cur)} 경로 ${r.prefix} 는 다음 홉 주소 없이 ${v.intf} 로 나갑니다 — 그 포트의 LLDP 이웃이 CVP 장비가 아닙니다(방화벽 · 라우터 · 서버이거나 다음 홉 칸을 읽지 못함) — 그 뒤는 알 수 없습니다`, { nh: null, intf: v.intf }) } });
+        }
+        if (found >= BRANCH_COUNT_MAX) return;
+      }
+      return;
     }
     for (const v of ipVias) {
       const vx = /^vxlan/i.test(String(v.intf || ''));

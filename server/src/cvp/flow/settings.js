@@ -160,7 +160,8 @@ export function addFlowSources(list = [], { node = ALL_NODES } = {}) {
 export function edgeFlowSettingsOf(s, agent = null) {
   const me = String(agent ?? '').toLowerCase();
   return {
-    enabled: s.enabled === true, sflowPort: s.sflowPort, ipfixPort: s.ipfixPort, bind: s.bind,
+    // 받을 주소(bind)는 내려보내지 않는다 — 노드마다 다른 값이라 중앙 주소가 엣지에 가면 그 엣지는 포트를 못 연다(반증 W2). 엣지는 자기 값(기본 0.0.0.0)
+    enabled: s.enabled === true, sflowPort: s.sflowPort, ipfixPort: s.ipfixPort,
     extraSources: (s.extraSources || []).filter((e) => e.node === ALL_NODES || (agent != null && e.node !== '' && String(e.node).toLowerCase() === me)).map((e) => ({ ...e })),
     ipfixDefaultRate: s.ipfixDefaultRate, maxPps: s.maxPps, fineHours: s.fineHours, edgeHourlyDays: s.edgeHourlyDays,
   };
