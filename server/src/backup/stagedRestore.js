@@ -37,6 +37,7 @@ import { KEY_FILE_NAME, mergeRedactedKeyStore } from '../bmusage/onboard/keyBund
 import { scheduleSignRequired } from '../rma/signing.js';           // 서명이 필요한(셸을 주기 실행하는) 점검인가
 import { keepOtpReasons } from '../bareos/groupRetention.js';      // 보관 개수 저장이 본인 OTP 를 받는 저장인가(지워질 범위가 넓어지는가)
 import { reconcileCfgSettingsText } from '../cvp/cfgbak/restoreRule.js';   // v3.60 CVP 설정 백업 — 가림 낱말은 줄이지 않는다
+import { reconcileFlowSettingsText } from '../cvp/flow/restoreRule.js';     // v3.62 CVP 흐름 — 허용 송신원은 복원으로 넓히지 않는다
 
 const SERVER_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 /** config.js 의 configDir 과 같은 식(테스트가 대조한다) — config.js 를 import 하지 않으려고 따로 둔다. */
@@ -790,6 +791,12 @@ export function reconcileForApply(name, content, configDir) {
     if (!r.keptWords.length) return { content: r.text };
     return { content: r.text, info: { cvpCfgWordsKept: r.keptWords },
       warning: { file: name, reason: `백업 판본에 없는 가림 낱말(${r.keptWords.join(', ')})은 그대로 두었습니다 — 낱말 빼기는 소유자 등급 + 본인 OTP 라 복원으로 가림을 줄이지 않습니다.` } };
+  }
+  if (name === 'cvp-flow.json') {   // v3.62 — 허용 송신원 더하기는 소유자 등급 + 본인 OTP(복원은 OTP 를 묻지 않는다)
+    const r = reconcileFlowSettingsText(content, readCurrentOrThrow(configDir, name, 'CVP 흐름 설정'));
+    if (!r.droppedSources.length) return { content: r.text };
+    return { content: r.text, info: { cvpFlowSourcesDropped: r.droppedSources },
+      warning: { file: name, reason: `백업 판본의 흐름 허용 송신원 가운데 지금 없는 것(${r.droppedSources.join(', ')})은 되살리지 않았습니다 — 송신원 더하기는 소유자 등급 + 본인 OTP 라 복원으로 넓히지 않습니다(필요하면 CVP 설정 › 흐름 분석에서 OTP 로 더하세요).` } };
   }
   if (name === 'bareos-rehearsal.json') {   // 120회차(114 OPEN — 재현)
     const r = reconcileRehearsalText(content, readCurrentOrThrow(configDir, name, 'Bareos 복원 검증 정책'));

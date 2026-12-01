@@ -20,6 +20,9 @@ import { makeSettingsLoadError } from '../../util/settingsLoadError.js';
 import { numOrNull } from '../../util/numOrNull.js';
 import { clampSetting } from '../../util/clampSetting.js';
 import { ipToNum, numToIp } from '../../util/ipv4.js';
+import { cleanSource, cleanSources, SOURCES_MAX, SOURCE_PREFIX_MIN } from './sources.js';
+
+export { cleanSource, cleanSources, SOURCES_MAX, SOURCE_PREFIX_MIN };
 
 const FILE = () => path.join(config.configDir, 'cvp-flow.json');
 
@@ -33,9 +36,6 @@ export const LIMITS = Object.freeze({
   centralDailyDays: { min: 30, max: 1825, def: 400 },
 });
 export const RATE_MAX = 1_000_000;
-export const SOURCES_MAX = 64;
-/** 더한 송신원 대역의 최소 접두 길이 — /8 보다 넓으면 허용 목록이 뜻을 잃는다(0.0.0.0/0 거절). */
-export const SOURCE_PREFIX_MIN = 8;
 /** 1024 아래 포트는 서비스 계정이 열 수 없다(루트 권한) — 0(끄기)만 예외. */
 export const PORT_MIN = 1024;
 
@@ -45,35 +45,6 @@ export function cleanBind(v) {
   if (s === '0.0.0.0' || s === '::') return s;
   const n = ipToNum(s);
   return n != null && numToIp(n) === s ? s : null;
-}
-
-/** 송신원 항목 하나 — 정규형 IPv4 · IPv4/접두(≥ SOURCE_PREFIX_MIN) · IPv6 주소 하나(소문자). 아니면 null. */
-export function cleanSource(v) {
-  const s = String(v ?? '').trim().toLowerCase().slice(0, 64);
-  if (!s) return null;
-  if (s.includes(':')) {
-    // IPv6 는 주소 하나만(대역 계산을 두지 않는다 — 장비 관리 주소 하나를 더하는 용도). 글자 모양만 본다.
-    return /^[0-9a-f:.]{2,45}$/.test(s) && !s.includes('/') && (s.match(/::/g) || []).length <= 1 ? s : null;
-  }
-  const [base, bits, extra] = s.split('/');
-  if (extra != null) return null;
-  const n = ipToNum(base);
-  if (n == null || numToIp(n) !== base) return null;
-  if (bits == null) return base;
-  if (!/^\d{1,2}$/.test(bits)) return null;
-  const k = Number(bits);
-  if (k < SOURCE_PREFIX_MIN || k > 32) return null;
-  const mask = k === 0 ? 0 : (0xffffffff << (32 - k)) >>> 0;
-  return `${numToIp((n & mask) >>> 0)}/${k}`;
-}
-export function cleanSources(list) {
-  const out = [];
-  for (const x of Array.isArray(list) ? list : []) {
-    const c = cleanSource(x);
-    if (c && !out.includes(c)) out.push(c);
-    if (out.length >= SOURCES_MAX) break;
-  }
-  return out;
 }
 
 const portOf = (v, l) => {

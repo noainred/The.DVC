@@ -32,7 +32,7 @@ import { DIMS, mergeTops, localDayStart } from '../../cvp/flow/agg.js';
 import { ifNameOf } from '../../cvp/flow/ifname.js';
 import * as fstore from '../../cvp/flow/store.js';
 import { loadFlowSettings, saveFlowSettings, addFlowSources, flowSettingsLoadError, LIMITS as FLOW_LIMITS, SOURCES_MAX, SOURCE_PREFIX_MIN } from '../../cvp/flow/settings.js';
-import { flowReceiverStatus } from '../../cvp/flow/receiver.js';
+import { flowReceiverStatus, exporterRows } from '../../cvp/flow/receiver.js';
 import { flowWorkerStatus } from '../../cvp/flow/worker.js';
 
 const toolsPerm = requirePerm('tools');
@@ -209,7 +209,7 @@ export function registerCvpFlow(api) {
     const maskRecv = (r) => (r && !admin ? { ...r, rejected: (r.rejected || []).map((x) => ({ ...x, addr: MASKED })) } : r);
     const now = Date.now();
     // 이 노드가 직접 받은 장비 줄은 메모리가 최신이다(DB 는 5분마다) — DB 줄 위에 메모리 줄을 덮는다(재기동 직후 메모리가 비어도 DB 줄은 남는다)
-    const localRows = (await import('../../cvp/flow/receiver.js')).exporterRows();
+    const localRows = exporterRows();
     const merged = new Map((ex.rows || []).map((r) => [`${r.agent}\u0000${r.exporter}\u0000${r.proto}`, r]));
     for (const r of localRows) merged.set(`\u0000${r.exporter}\u0000${r.proto}`, { ...r, agent: '' });
     const rows = [...merged.values()].map((r) => ({
