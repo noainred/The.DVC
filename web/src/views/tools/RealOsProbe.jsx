@@ -8,7 +8,7 @@ import { saveText } from '../../util/saveBlob.js';
 import { Card } from './shared.jsx';
 import { ErrorBox } from '../../components/ui.jsx';
 import { OtherBreakdown, ClassifyResult } from './RealOsClassify.jsx';   // v3.62 실제 OS 2단계
-import { reasonText, applianceOsText, readableOf, collectPhrase, OS_OFF_BANNER, showOsOffBanner, toolsCell, n, pct, at, statusText, topText, managedText, archText, versionSortKey, probeFileName } from './realOsProbeText.js';
+import { reasonText, applianceOsText, readableOf, collectPhrase, OS_OFF_BANNER, showOsOffBanner, toolsCell, n, pct, at, statusText, topText, managedText, archText, versionSortKey, probeFileName, distroFamilyLines, distroFamilySortKey, archLines } from './realOsProbeText.js';
 
 const SAMPLE_VIEW = 50;   // 표본 표가 처음에 그리는 행 수 — 넘으면 제목이 밝히고 '모두 보기' 로 펼친다
 
@@ -112,24 +112,26 @@ export function RealOsProbe({ scope }) {
             )}
           </div>
           <div style={{ overflowX: 'auto', marginBottom: 12 }}>
-            <STable className="v3-table" minWidth={1140} limit={allSamples ? 0 : SAMPLE_VIEW}>
+            {/* v3.63.1: 1440 폭(표 자리 1126px)에서 마지막 열이 가로 스크롤 뒤로 숨던 표 — 계열을 배포판 칸 둘째 줄로 합치고 칸 최소 폭을 줄였다.
+                1280 이상(사이드바 펼침 · 표 자리 966px)에서 스크롤 없이 다 보인다. 글자 칸은 overflowWrap anywhere 라 긴 낱말이 칸을 넓히지 못한다
+                (칸 최소 폭 합이 곧 표 최소 폭 — Chromium 측정 · 시험 realOsSampleTable). */}
+            <STable className="v3-table" minWidth={940} limit={allSamples ? 0 : SAMPLE_VIEW}>
               <thead><tr>
-                <th>보고된 이름</th><th>계열</th><th>배포판</th><th>버전</th><th>아키텍처</th><th className="right">VM</th><th className="right">켜짐</th><th className="right">vCenter</th>
+                <th>보고된 이름</th><th>배포판 · 계열</th><th>버전</th><th>아키텍처</th><th className="right">VM</th><th className="right">켜짐</th><th className="right">vCenter</th>
                 <th data-nosort>vCenter 설정값(상위)</th><th data-nosort>커널 · 빌드(상위)</th>
               </tr></thead>
               <tbody>
                 {(data.samples || []).map((r, i) => (
                   <tr key={`${r.prettyName}-${r.distroVersion}-${r.architecture}-${r.bitness}-${i}`}>
-                    <td style={{ whiteSpace: 'normal', minWidth: 220 }}><b>{r.prettyName || '—'}</b>{r.appliance ? <span className="badge gray" style={{ marginLeft: 6 }} title="OVF 제품 정보가 있는 VM">어플라이언스 {n(r.appliance)}</span> : null}{r.managed ? <span className="badge gray" style={{ marginLeft: 6 }} title="vSphere 확장이 관리하는 VM(복제본 · vCLS 등)">확장 관리 {n(r.managed)}</span> : null}</td>
-                    <td>{r.familyName || '—'}</td>
-                    <td>{r.distroName || '—'}</td>
-                    <td className="tabular" data-sort={versionSortKey(r.distroVersion)}>{r.distroVersion || '—'}</td>
-                    <td className="muted" style={{ whiteSpace: 'nowrap' }}>{archText(r)}</td>
+                    <td style={{ whiteSpace: 'normal', overflowWrap: 'anywhere', minWidth: 175 }}><b>{r.prettyName || '—'}</b>{r.appliance ? <span className="badge gray" style={{ marginLeft: 6 }} title="OVF 제품 정보가 있는 VM">어플라이언스 {n(r.appliance)}</span> : null}{r.managed ? <span className="badge gray" style={{ marginLeft: 6 }} title="vSphere 확장이 관리하는 VM(복제본 · vCLS 등)">확장 관리 {n(r.managed)}</span> : null}</td>
+                    <td style={{ whiteSpace: 'normal', overflowWrap: 'anywhere', minWidth: 120 }} data-sort={distroFamilySortKey(r)}>{distroFamilyLines(r).map((t, k) => k === 0 ? <div key={k}>{t}</div> : <div key={k} className="muted" style={{ fontSize: 11.5 }}>{t}</div>)}</td>
+                    <td className="tabular" style={{ whiteSpace: 'normal', overflowWrap: 'anywhere', minWidth: 86 }} data-sort={versionSortKey(r.distroVersion)}>{r.distroVersion || '—'}</td>
+                    <td className="muted" data-sort={archText(r)}>{archLines(r).map((t, k) => <div key={k}>{t}</div>)}</td>
                     <td className="right tabular" data-sort={r.count}>{n(r.count)}</td>
                     <td className="right tabular" data-sort={r.poweredOn}>{n(r.poweredOn)}</td>
                     <td className="right tabular" data-sort={r.vcenters}>{n(r.vcenters)}</td>
-                    <td style={{ whiteSpace: 'normal', fontSize: 12, minWidth: 200 }} className="muted">{topText(r.configOs, 3, r.configOsOmitted)}</td>
-                    <td style={{ whiteSpace: 'normal', overflowWrap: 'anywhere', fontSize: 11.5, minWidth: 180, fontFamily: 'monospace' }} className="muted">{topText(r.kernels, 2, r.kernelsOmitted)}{(r.buildNumber || []).length ? <div>빌드 {topText(r.buildNumber, 2, r.buildNumberOmitted)}</div> : null}</td>
+                    <td style={{ whiteSpace: 'normal', overflowWrap: 'anywhere', fontSize: 12, minWidth: 150 }} className="muted">{topText(r.configOs, 3, r.configOsOmitted)}</td>
+                    <td style={{ whiteSpace: 'normal', overflowWrap: 'anywhere', fontSize: 11.5, minWidth: 140, fontFamily: 'monospace' }} className="muted">{topText(r.kernels, 2, r.kernelsOmitted)}{(r.buildNumber || []).length ? <div>빌드 {topText(r.buildNumber, 2, r.buildNumberOmitted)}</div> : null}</td>
                   </tr>
                 ))}
               </tbody>

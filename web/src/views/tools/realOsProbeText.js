@@ -225,10 +225,18 @@ export function versionSortKey(v) {
 }
 
 /** 아키텍처 칸 — 'X86 · 64bit'. 둘 다 없으면 '—'. */
-export function archText(r) {
+function archParts(r) {
   const a = r?.architecture || '';
   const b = r?.bitness ? `${r.bitness}bit` : '';
-  return [a, b].filter(Boolean).join(' · ') || '—';
+  return [a, b].filter(Boolean);
+}
+export function archText(r) {
+  return archParts(r).join(' · ') || '—';
+}
+/** '보고 그대로' 표 아키텍처 칸(v3.63.1) — 아키텍처 · 비트를 두 줄로(좁은 폭에서 'X86 ·' 처럼 구분점이 줄 끝에 남지 않게). 값은 archText 와 같다. */
+export function archLines(r) {
+  const p = archParts(r);
+  return p.length ? p : ['—'];
 }
 
 /** 내려받을 파일 이름 — real-os-probe-YYYYMMDD-HHmm.json */
@@ -338,4 +346,16 @@ export function missRateText(e) {
 /** 기준 표 행의 확인 등급(서버 osLifecycle.js grade) — 원문을 직접 열지 못한 값은 밝힌다. official · 없음은 null(덧붙이지 않음). */
 export function gradeText(grade) {
   return grade === 'indirect' ? '간접 확인' : null;
+}
+
+/** '보고 그대로' 표의 배포판 · 계열 칸(v3.63.1) — 계열은 배포판과 다를 때만 둘째 줄로 싣는다(Windows 는 둘 다 'Windows').
+ *  배포판이 없으면 첫 줄은 '—'(보고되지 않았음을 그대로) · 계열은 둘째 줄. 보고 글자를 바꾸지 않는다. */
+const txt = (v) => (typeof v === 'string' && v.trim() ? v : '');
+export function distroFamilyLines(r) {
+  const d = txt(r?.distroName), f = txt(r?.familyName);
+  return f && f !== d ? [d || '—', f] : [d || '—'];
+}
+/** 정렬 열쇠 — 화면 첫 줄과 같은 값(배포판). 배포판이 없으면 빈 값이라 방향과 무관하게 뒤로 간다(첫 줄이 '—'). */
+export function distroFamilySortKey(r) {
+  return txt(r?.distroName);
 }
