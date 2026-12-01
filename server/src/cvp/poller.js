@@ -267,6 +267,9 @@ async function collectOne(srv, { periodic, settings, forceParts, slackMs = 0 }) 
       const l2Items = r.devices.filter((d) => d.lldp !== undefined || d.fdb !== undefined)
         .map((d) => ({ key: d.key, ts: d.l2At ?? readAt, fdb: d.fdb, lldp: d.lldp, fdbMeta: d.fdbMeta, lldpTruncated: d.lldpTruncated, lldpPartial: d.lldpPartial === true }));
       if (l2Items.length) await db.saveL2(db.LOCAL_AGENT, full.id, l2Items);
+      // v3.62 ⑭: 인터페이스 IP · 경로 표 · ARP — 부품 주기에 시도한 장비만(같은 규약 — 배열 = 바꿈 · null = 실패 시각만).
+      const l3Items = r.devices.filter((d) => d.l3).map((d) => ({ key: d.key, hostname: d.hostname, ts: d.l3At ?? readAt, ...d.l3 }));
+      if (l3Items.length) await (await import('./l3/store.js')).saveL3(db.LOCAL_AGENT, full.id, l3Items);
       // v2.935(C-③): EndpointLocation 결과(이번 주기에 물은 MAC 만 — 오류 · 미지원은 위치를 지우지 않고 메타만).
       if (r.endpoints?.results?.length) await db.saveEndpoints(db.LOCAL_AGENT, full.id, r.endpoints.results);
     } catch (e) { saved = { error: e.message }; console.warn(`[cvp] ${full.name || full.id}: DB 적재 실패 — ${e.message}`); }

@@ -126,6 +126,32 @@ export function registerCvpIsiduRoutes(centralRouter, deps) {
   });
 
   /**
+   * POST /api/central/cvp-l3 — 엣지가 보낸 ⑭ L3 자료(인터페이스 IP · 경로 표 · ARP) 수신(v3.62). 같은 소유 · 정제 규약.
+   *   saved.l3.acks 는 **항상 배열**(엣지는 이 칸이 있어야 보낸 것으로 친다). DB 를 못 쓰면 503.
+   */
+  centralRouter.post('/cvp-l3', requireCentral(), async (req, res) => {
+    const authAgent = req.centralAuth?.mode === 'agent' ? req.centralAuth.agent : strAgent(req.body?.agent);
+    if (!authAgent) return res.status(400).json({ ok: false, reason: 'agent가 필요합니다.' });
+    if (await receiveRegistryUnreadable(res, '../cvp/registry.js', 'CVP')) return;
+    const { serversForAgent } = await import('../../cvp/registry.js');
+    const ownedServers = serversForAgent(authAgent);
+    if (!ownedServers.length) return res.json({ ok: true, noDelegation: true, saved: { l3: { acks: [] } } });
+    const agent = canonicalAgent(authAgent, ownedServers.map((s) => s.agent));
+    const owned = new Set(ownedServers.map((s) => String(s.id)));
+    const { importEdgeL3 } = await import('../../central/cvpL3Edge.js');
+    let r;
+    try { r = await importEdgeL3(agent, req.body, owned); }
+    catch (e) {
+      console.warn(`[central] cvp-l3: 적재 실패(${String(agent).slice(0, 64)}): ${e.message}`);
+      return res.status(500).json({ ok: false, reason: `중앙 DB 적재 실패: ${e.message}` });
+    }
+    if (r.unavailable) return persistent503(res).json({ ok: false, dbUnavailable: true, reason: '중앙 L3 DB 를 쓸 수 없습니다 — 엣지는 다음 주기에 다시 보냅니다', saved: { l3: { acks: r.acks } } });
+    const droppedN = Object.values(r.dropped).reduce((a, b) => a + b, 0);
+    if (r.dropped.notOwned) console.warn(`[central] cvp-l3: ${String(agent).slice(0, 64)} 위임되지 않은 CVP 장비 ${r.dropped.notOwned}대 거절`);
+    res.json({ ok: true, saved: { l3: { acks: r.acks } }, ...(droppedN ? { dropped: r.dropped } : {}) });
+  });
+
+  /**
    * POST /api/central/cvp-data — 엣지가 수집한 CVP 결과(상태·장비 최신·원시 표본) 수신(v2.608).
    * 저장 키는 **인증된 agent**(개별 토큰이면 바인딩 이름, 공유 토큰이면 본문 이름 — 레거시 신뢰 축과 같다).
    * **소유 검사는 토큰 종류와 무관하게** 한다 — 그 이름에 위임된 CVP(serversForAgent)의 id 만 받는다(남의 cvp_id·중앙 직접 등록 CVP 거절).
