@@ -3,6 +3,7 @@
 import { startReq, endReq, reportStall, loadPerfClientConfig, ridOf, pollServerStatus } from './perfClient.js';
 import { useEffect, useRef, useState } from 'react';
 import { saveBlob } from './util/saveBlob.js';
+import { persistent503Body } from './components/serviceDownText.js';
 
 const BASE = '/api';
 export const TOKEN_KEY = 'vmportal.token';
@@ -304,10 +305,13 @@ export async function fetchJson(path, params = {}, signal, opts = {}) {
     }
     if (res.status === 401) { expireSession(sent); throw new Error('세션이 만료되었습니다. 다시 로그인하세요.'); }
     if (!res.ok) {
-      if (attempt < retries && isTransientFront(null, res.status)) { await sleep(300 * 2 ** attempt); continue; }
+      // 503 은 본문을 먼저 본다 — 서버가 '다시 시도해도 같은 상태'(못 읽음 · 가림 재료 포화)라고 밝혔으면 재시도하지 않는다(판정은 serviceDownText 하나 · 랙 10회차 R10U-5)
+      const peeked = res.status === 503;
+      const body503 = peeked ? await res.json().catch(() => null) : null;
+      if (attempt < retries && isTransientFront(null, res.status) && !(peeked && persistent503Body(body503))) { await sleep(300 * 2 ** attempt); continue; }
       // 서버가 준 사유(reason/error)를 우선 노출 — 불투명한 'path -> 404' 대신 원인을 보여준다.
       // 403 은 권한 정보를 함께 보존해 화면이 '접근 제어 안내'로 렌더할 수 있게 한다(HttpError).
-      const data = await res.json().catch(() => null);
+      const data = peeked ? body503 : await res.json().catch(() => null);
       throw httpFail(path, res, data);
     }
     // ⚠ `return await` 가 필요하다(v2.498): `return res.json()` 이면 try/finally 의 finally 가

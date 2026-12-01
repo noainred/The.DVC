@@ -122,11 +122,19 @@ export function roomSummary(view) {
 }
 
 /** 검색어가 장비와 맞는가(이름 · 모델 · 시리얼 · 호스트 이름 — 대소문자 무시 부분 일치). 빈 검색어는 null(강조 없음). */
+// 시리얼 비교 키 — 서버 `rack/layout.js serialKeyOf`(= insights/serialKey.js normKey(foldWidth(dropInvisible(v))))와 같은 눈(서버 시험이 같은 입력으로 대조한다).
+const KEY_INVIS = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu;
+const KEY_WIDE = /[\uff01-\uff5e\u3000]/g;
+export const serialSearchKey = (v) => String(v ?? '').replace(KEY_INVIS, '')
+  .replace(KEY_WIDE, (c) => (c === '\u3000' ? ' ' : String.fromCharCode(c.charCodeAt(0) - 0xfee0))).toLowerCase().replace(/[\s:_.-]/g, '');
 export function matchPlace(p, q) {
   const s = String(q || '').trim().toLowerCase().slice(0, 64);
   if (!s) return null;
   const hay = [p.label, p.model, p.serial, ...(p.extraSerials || []), p.link?.hostname, p.link?.name, p.note].filter(Boolean).join(' ').toLowerCase();
-  return hay.includes(s);
+  if (hay.includes(s)) return true;
+  // 시리얼은 비교 키로도(10회차 R10L-1 — 전각 · 보이지 않는 글자만 다른 옛 쌍둥이('ＦＷ０００１２３' · 'SRV<U+200B>0042')를 검색으로 찾지 못해 '한 곳만 남기세요' 를 따를 수 없었다)
+  const k = serialSearchKey(s);
+  return k.length >= 3 && [p.serial, ...(p.extraSerials || [])].some((x) => x && serialSearchKey(x).includes(k));
 }
 
 /** 미배치 서버 목록 한 번에 그리는 수(‘더 보기’ 로 늘린다). */
@@ -392,28 +400,36 @@ export function seenCapText(m) {
   return { text: `본 적 있는 주소 ${h.toLocaleString()} · 태그 ${t.toLocaleString()}${max != null ? `(종류마다 상한 ${max.toLocaleString()})` : ''}${extra ? ` · ${extra}` : ''}`, warn };
 }
 /**
- * 가림 재료 포화 안내(순수) — 마지막 흡수가 지금 재료를 다 담지 못했으면(조회 계정 503) 그 사실과 재료를 보내는 곳을 알린다. 아니면 null.
+ * 가림 재료 포화 안내(순수) — 마지막 흡수가 지금 재료를 다 담지 못했으면(조회 계정 503) 그 사실과 재료를 보내는 곳 · 할 일을 알린다. 아니면 null.
  * 8회차 S8-2: 관리자 화면이 조회 계정의 503 을 보여 주지 않았고, 원인 수집 서버를 알 길이 없었다(서버 `material.short` · `material.sources`).
  * 주소가 모자라면 조회 계정 전부 · 태그만 모자라면 시리얼을 가리는 계정(범위 계정)만 막힌다.
- * 보내는 곳마다 `values`(보내는 값) · `only`(그곳만 보내는 값 — 끄면 빠지는 값 · 9회차 S9-5). 할 일은 보내는 곳에 맞춘다(9회차 F5: 중앙 등록부뿐 · 목록 없음에도 '그 수집 서버' 를 고치라고 했다).
+ * 보내는 곳은 서버가 준 순서(보내는 값 많은 순 — 실제 기여)로 앞 3곳 · `only`(그곳만 — 끄면 빠지는 값). 할 일은 **담지 못한 수와 견줘** 고른다
+ * (10회차 R10U-1: 9회차는 '그곳만' 순으로 세워 조금 보내는 곳이 원인을 밀어냈고, 꺼도 503 이 풀리지 않는 곳을 가리켰다):
+ *  ① 그곳만 보내는 값 ≥ 담지 못한 수인 곳이 있으면 그곳 하나만 손대도 풀린다(앞 3곳 밖이어도 싣는다) ② 없고 함께 보내는 값이 많은 수집 서버가 있으면 '한 곳만 꺼서는 풀리지 않는다'
+ *  ③ 그 밖 — 수집 서버가 있으면 많이 보내는 곳부터 · 중앙 등록부뿐이면 등록부 정리 · 목록이 없으면 원인 미상(9회차 F5).
  * @returns {{ text: string } | null}
  */
 export function saturationText(m) {
   const n = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
   const sh = n(m?.short?.h) ?? 0; const st = n(m?.short?.t) ?? 0;
   if (!sh && !st) return null;
-  const list = (Array.isArray(m?.sources) ? m.sources : []).filter((x) => x && typeof x.source === 'string' && n(x.values)).slice(0, 3);
+  const short = sh + st;
+  const list = (Array.isArray(m?.sources) ? m.sources : []).filter((x) => x && typeof x.source === 'string' && n(x.values));
   const nameOf = (x) => (x.source === 'central' ? '중앙 등록부' : `수집 서버 ‘${x.source.replace(/^collector:/, '')}’`);
-  const src = list.map((x) => `${nameOf(x)} ${x.values.toLocaleString()}건${n(x.only) != null ? `(그곳만 ${x.only.toLocaleString()})` : ''}`).join(' · ');
-  const collectors = list.filter((x) => x.source !== 'central');
-  const shared = collectors.length > 0 && collectors.every((x) => n(x.only) === 0);
+  const enough = list.filter((x) => n(x.only) != null && x.only >= short).sort((a, b) => b.only - a.only)[0] || null;
+  const shown = list.slice(0, 3); if (enough && !shown.includes(enough)) shown.push(enough);
+  const src = shown.map((x) => `${nameOf(x)} ${x.values.toLocaleString()}건${n(x.only) != null ? `(그곳만 ${x.only.toLocaleString()})` : ''}`).join(' · ');
+  const shared = shown.some((x) => x.source !== 'central' && n(x.only) != null && x.values - x.only > x.only);
   let todo;
-  if (collectors.length) {
-    todo = shared
-      ? ' 같은 값을 여러 수집 서버가 함께 보냅니다 — 하나만 꺼서는 줄지 않습니다. 같은 서버 목록을 올리는 수집 서버를 정리한 뒤, 지금 등록부에 없는 기록을 정리하세요.'
-      : ' 그곳만 보내는 값이 많은 수집 서버부터 고장을 고치거나 끈 뒤, 지금 등록부에 없는 기록을 정리하세요.';
-  } else if (list.length) todo = ' 중앙 등록부에 잘못 들어간 주소 · 태그를 고친 뒤, 지금 등록부에 없는 기록을 정리하세요.';
+  if (enough) {
+    const why = `그곳만 보내는 값 ${enough.only.toLocaleString()}건 ≥ 담지 못한 ${short.toLocaleString()}건`;
+    todo = enough.source === 'central'
+      ? ` 중앙 등록부에 잘못 들어간 주소 · 태그를 고치면 풀립니다(${why}) — 그 뒤 지금 등록부에 없는 기록을 정리하세요.`
+      : ` ${nameOf(enough)} 하나만 고장을 고치거나 꺼도 풀립니다(${why}) — 그 뒤 지금 등록부에 없는 기록을 정리하세요.`;
+  } else if (shared) todo = ' 한 곳만 꺼서는 풀리지 않습니다 — 같은 값을 여러 수집 서버가 함께 보냅니다. 같은 서버 목록을 올리는 수집 서버를 정리한 뒤, 지금 등록부에 없는 기록을 정리하세요.';
+  else if (list.some((x) => x.source !== 'central')) todo = ' 보내는 값이 많은 곳부터 고장을 고치거나 끈 뒤, 지금 등록부에 없는 기록을 정리하세요.';
+  else if (list.length) todo = ' 중앙 등록부에 잘못 들어간 주소 · 태그를 고친 뒤, 지금 등록부에 없는 기록을 정리하세요.';
   else todo = ' 보내는 곳을 알지 못했습니다 — 지금 등록부에 없는 기록을 정리하고, 계속되면 수집 서버들의 상태를 확인하세요.';
   const who = sh ? '조회 계정' : '범위가 정해진 조회 계정';
-  return { text: `${who}의 랙 실장도가 지금 열리지 않습니다(가림 재료 ${(sh + st).toLocaleString()}건을 담지 못함 — 503).${src ? ` 기록에 들지 못한 재료를 보내는 곳: ${src}.` : ''}${todo}` };
+  return { text: `${who}의 랙 실장도가 지금 열리지 않습니다(가림 재료 ${short.toLocaleString()}건을 담지 못함 — 503).${src ? ` 기록에 들지 못한 재료를 보내는 곳: ${src}.` : ''}${todo}` };
 }

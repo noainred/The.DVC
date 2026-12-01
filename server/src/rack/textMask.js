@@ -219,28 +219,21 @@ export async function needleIndexOfAsync(strings, { min = 1, max = 255 } = {}, p
  * 글자 속 목록 항목을 `repl` 로(대소문자 무시). 겹치는 항목은 구간을 합쳐 한 번에 바꾼다(앞 항목이 뒤 항목의 앞부분만 먹어 꼬리가 남지 않게).
  * 점 · 콜론이 든 `NEEDLE_FREE_MIN` 자 이상 항목(FQDN · IP)은 글 속 어디든, 그 밖은 호스트 이름 낱말 통째일 때만(머리말 '경계 규칙').
  */
-/** 주소 찾기의 경계 규칙(머리말) — `replaceNeedles` 와 `hasNeedle` 가 같은 함수를 쓴다. `low` = `lowSameLen(글)`. */
-const needleAccept = (low) => (a, b) => {
+/** 주소 찾기의 경계 규칙(머리말) — `replaceNeedles` 와 범위 관리자 시리얼 칸 검사(`rack/material.js scopedSerialHostHit`)가 같은 함수를 쓴다. `low` = `lowSameLen(글)`. */
+export const needleAccept = (low) => (a, b) => {
   if (b - a >= NEEDLE_FREE_MIN) { for (let i = a; i < b; i += 1) if (low[i] === '.' || low[i] === ':') return true; }
   return !hostJoins(low[a], low[a - 1]) && !hostJoins(low[b - 1], low[b]);
 };
 /** 주소 찾기 집합에 넣는 꼴 — `needleIndexOf` 의 항목과 같다(앞뒤 공백 · 글자마다 소문자). */
 export const needleForm = (v) => lowSameLen(String(v ?? '').trim());
 /**
- * `replaceNeedles(text, needleIndexOf(목록)) !== text` 와 **같은 판정**을 색인 없이 — 글의 부분 문자열(길이 min~max)을 전부 집합에서 찾는다(경계 규칙 같음).
- * `set` 은 `needleForm` 꼴의 항목 집합. 짧은 글에만 쓴다(시리얼 칸 64자 — 부분 문자열 2천여 개).
- * 9회차 P9-1 · S9-1(재현): 범위 관리자의 시리얼 칸 검사가 쓰기마다 범위 서버 전부로 찾기 색인(앞머리 · 길이 종류)을 만들어 6만 대 엣지 홍수에서 쓰기 한 건 CPU 2.5초 ·
- *   동시 쓰기의 조각 빌드가 겹쳐 힙이 동시 수만큼 늘었다(1GB 상한 · 4건 고갈). 글보다 긴 주소는 들 수 없으므로 집합도 그 길이까지만 담는다(`rack/material.js scopedHostSets`).
+ * 글 속에 목록 항목이 **하나라도 맞는가**(경계 규칙 같음) — `replaceNeedles(...) !== text` 로 보면 맞은 구간의 원문이 바꿀 글(`repl`)과 같을 때 '없음' 이 됐다
+ * (10회차 P10-5: 등록 주소가 '(주소 가림)' 글 그대로면 세대 색인 판정과 범위 판정이 갈렸다). 판정에는 이것을 쓴다.
  */
-export function hasNeedle(text, set, { min = 1, max = 255 } = {}) {
-  if (typeof text !== 'string' || !text || !set || !set.size) return false;
+export function needleHit(text, index) {
+  if (typeof text !== 'string' || !text || !index || !index.set.size) return false;
   const low = lowSameLen(text);
-  const accept = needleAccept(low);
-  for (let a = 0; a < low.length; a += 1) {
-    const hi = Math.min(low.length, a + max);
-    for (let b = a + Math.max(1, min); b <= hi; b += 1) if (set.has(low.slice(a, b)) && accept(a, b)) return true;
-  }
-  return false;
+  return matchSpans(low, [index], needleAccept(low)).length > 0;
 }
 export function replaceNeedles(text, index, repl) {
   if (typeof text !== 'string' || !text || !index || !index.set.size) return text;

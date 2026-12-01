@@ -183,7 +183,7 @@ function Detail({ p, rack, onEdit, edit }) {
           </div>
           {p.linkState === 'no-serial' ? <div style={{ fontSize: 12, color: 'var(--text-dim)' }}>서비스 태그가 비어 있어 iDRAC 등록 서버와 잇지 못했습니다 — 고치기에서 서비스 태그를 넣으세요.</div> : null}
           {p.linkState === 'not-found' ? <div style={{ fontSize: 12, color: '#fde68a' }}>이 서비스 태그의 서버를 iDRAC 등록 서버(이 계정이 볼 수 있는 범위)에서 찾지 못했습니다.</div> : null}
-          {p.linkState === 'dup' ? <div style={{ fontSize: 12, color: '#fde68a' }}>같은 서비스 태그가 이 법인 원장의 다른 장비에도 적혀 있어 어느 쪽이 맞는지 알 수 없습니다 — 잇지 않았습니다. 관리자가 한 곳만 남기세요(전각 · 보이지 않는 글자만 다른 옛 값일 수 있습니다).</div> : null}
+          {p.linkState === 'dup' ? <div style={{ fontSize: 12, color: '#fde68a' }}>같은 서비스 태그가 이 법인 원장의 다른 서버에도 적혀 있어 어느 쪽이 맞는지 알 수 없습니다 — 잇지 않았습니다. 관리자가 한 곳만 남기세요(전각 · 보이지 않는 글자만 다른 옛 값일 수 있습니다).</div> : null}
           {l ? (
             <>
               <dl style={dl}>
@@ -203,6 +203,13 @@ function Detail({ p, rack, onEdit, edit }) {
               {l.mgmtHost ? <a href={`https://${l.mgmtHost}`} target="_blank" rel="noopener noreferrer" style={{ fontSize: 12, color: '#93c5fd' }}>iDRAC 웹 콘솔 열기 ↗</a> : null}
             </>
           ) : null}
+        </div>
+      ) : null}
+      {/* 10회차 R10L-1: 겹친 시리얼은 양쪽 장비 모두에(종류 · 주/추가 무관) 상대 위치와 함께 — 관리자 판본에만 실린다(serialDupWith) */}
+      {p.serialDupWith?.length ? (
+        <div data-serial-dup="" style={{ borderTop: '1px solid var(--border-soft)', paddingTop: 10, fontSize: 12, color: '#fde68a', overflowWrap: 'anywhere', minWidth: 0 }}>
+          같은 시리얼이 다른 장비에도 적혀 있습니다 — 한 곳만 남기세요(전각 · 보이지 않는 글자만 다른 옛 값일 수 있습니다 · 검색 칸에 시리얼을 넣으면 같은 전산실의 상대가 함께 걸립니다):
+          <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>{p.serialDupWith.map((w) => <li key={w}>{w}</li>)}</ul>
         </div>
       ) : null}
     </div>

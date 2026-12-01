@@ -15,6 +15,7 @@
 
 import { envPositive } from '../util/envNumber.js';   // 99회차: env 수치는 공용 해석기로(Infinity · 음수 · 숫자 아님 → 기본값)
 import { edgeId, isPlainObj } from '../central/edgeRecord.js';
+import { invTimeMs } from '../util/invTime.js';
 import { numOrNull } from '../util/numOrNull.js';
 import { expandCompact, compactSensor } from '../idrac/sensorDetail.js'; // v2.659 센서 상세
 import { dedupNics } from '../idrac/nicPorts.js'; // v2.728 NIC 포트 중복 제거
@@ -88,25 +89,8 @@ function pickLeaves(src, keys, subArrays, scalarArrays) {
   }
   return o;
 }
-/**
- * v2.732(점검 2회차 B4-04): 인벤토리 수집 시각 → epoch ms(못 읽으면 null). 숫자·숫자 글자는 numOrNull, 그 밖의 글자(ISO)만
- * Date.parse 에 넘긴다(숫자 글자를 Date.parse 에 넘기면 연도로 읽힌다 — v2.562 규약). idrac/gpuCount.js tsMs 와 같은 규칙.
- */
-// 9회차 랙 반증 F7 · S9-2(재현): V8 Date.parse 는 앞뒤 낱말 · 괄호 주석을 건너뛰어 'Jan 2025 (admin pw …, bmc 10.77.66.55)' · 'secret-bmc.corp.example 2025' 도
-//   시각으로 읽었다 — 글자는 **ISO-8601 · RFC 1123(HTTP 날짜) 꼴만** Date.parse 에 넘긴다(우리 엣지는 수를 보낸다 — compactInv · redfish Date.now()).
-const ISO_TIME = /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
-const RFC1123 = /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d{1,2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4} \d{2}:\d{2}:\d{2} (?:GMT|UTC|[+-]\d{4})$/;
-function invTimeMs(v) {
-  if (typeof v === 'boolean') return null;
-  const n = numOrNull(v);
-  if (n != null) return n;
-  if (typeof v === 'string' && v.length <= 64) {
-    const t = v.trim();
-    if (!ISO_TIME.test(t) && !RFC1123.test(t)) return null;
-    const p = Date.parse(t); return Number.isFinite(p) ? p : null;
-  }
-  return null;
-}
+// 인벤토리 수집 시각 → epoch ms 는 `util/invTime.js invTimeMs` 하나(v2.732 B4-04 · 2026-12-01 랙 9 · 10회차 — 엄격한 꼴만 · GPU 집계와 같은 함수).
+
 /**
  * 엣지 콤팩트 인벤토리를 모양대로 좁힌다(모르는 키는 버린다). 객체가 아니면 null.
  * v2.732(B4-04): `collectedAt` 이 받은 시각(now)보다 미래면 now 로 자르고 원본을 `edgeCollectedAt` 에 남긴다 — 센서 `t`·

@@ -17,10 +17,11 @@ import fs from 'node:fs';
 import { analysisServersWithRemote, invForServer } from '../insights/analysisServers.js';
 import { isPlaceholderTag } from '../bmusage/commonTag.js';
 import { hostVariants } from '../auth/addressMask.js';
-import { createYielder } from '../util/timeSlice.js';
+import { createYielder, nextLoopTurn } from '../util/timeSlice.js';
 import { HOST_MAX_LEN } from '../idrac/registry.js';
 import { dropInvisible, foldWidth } from './layout.js';
-import { tagIndexOf, tagIndexOfAsync, needleIndexOf, needleIndexOfAsync, needleForm, hasNeedle, tagKeyLength, TAG_KEY_MAX } from './textMask.js';
+import { tagIndexOf, tagIndexOfAsync, needleIndexOf, needleIndexOfAsync, needleForm, needleAccept, tagKeyLength, TAG_KEY_MAX } from './textMask.js';
+import { lowSameLen } from '../util/ruleName.js';
 import * as R from './db.js';
 
 /**
@@ -102,12 +103,15 @@ export function _resetAbsorbForTest() { _invAt = 0; }
  * @param {object[]} all  `fleetServers()` 결과   @param {{ forceInv?: boolean }} [o]
  */
 export async function absorbFleet(all, { forceInv = false, out = null, pause = null } = {}) {
+  // 읽기 번호는 첫 양보 **전에**(부르는 쪽이 `all` 을 읽은 그 틱) — 양보 사이에 지운 값 · 더 새 흡수를 기록이 가린다(10회차 P10-2 · P10-3 · `rack/db.js maskReadMark`)
+  const read = R.maskReadMark();
   const inv = forceInv || Date.now() - _invAt >= INV_EVERY_MS;
-  if (pause) await pause();   // 등록부 읽기(부르는 쪽 · 동기)와 모으기 사이 — 부르는 쪽이 읽기 **전에** 만든 양보기를 넘기면 그 읽기가 길었을 때 여기서 한 번 양보한다
+  // 등록부 읽기(부르는 쪽 · 동기 — 6만 대 수십~백 ms) 바로 뒤에는 루프 한 바퀴를 넘긴다(10회차 P10-4: setImmediate 한 번은 I/O 처리기에서 같은 바퀴에 이어져 쪼개지 못했다)
+  if (pause) await nextLoopTurn();
   const m = pause ? await fleetMaterialAsync(all, { invTags: inv }, pause) : fleetMaterial(all, { invTags: inv });
   if (pause) await pause();   // 모으기와 기록 대조 사이(대조는 공유 기록을 바꾸므로 한 덩어리로 둔다 — `rack/db.js maskAbsorb`)
   // out.shortBy = 메모리 상한 때문에 담지 못한 지금 값의 수(종류별 — 라우트가 조회 계정에 503). 태그 목록은 인벤토리까지 모았을 때만 '지금 값 전부'(8회차 N8-3).
-  const gen = await R.maskAbsorb(m.hosts, m.tags, { out, complete: { h: true, t: inv } });
+  const gen = await R.maskAbsorb(m.hosts, m.tags, { out, complete: { h: true, t: inv }, read });
   if (inv) _invAt = Date.now();   // 흡수를 마친 뒤에 간격을 시작한다(못 마친 흡수가 간격만 먹지 않게)
   return gen;
 }
@@ -168,64 +172,85 @@ export async function hostIndexOfAsync(hosts, pause) {
 }
 /**
  * 시리얼 칸 입력 검사(범위 관리자) — 쓰는 사람이 볼 수 있는 서버(`servers` — 범위로 자른 등록부)의 등록 주소가 시리얼 글 속에 있는가.
- * 판정은 세대 색인으로 하는 `textMaskOf(...).hasHost` 와 같다(주소 통째 일치 + 글 속 찾기 · 경계 규칙 같음 — 시험이 무작위로 대조한다).
- * 9회차 P9-1 · S9-1(재현): 쓰기마다 범위 서버 전부로 찾기 색인을 만들어 6만 대 엣지 홍수에서 쓰기 한 건 CPU 2.5초, 동시 쓰기의 조각 빌드가 겹쳐 힙이
- *   동시 수만큼 늘었다(1GB 상한 · 동시 4건에서 고갈). 시리얼 칸은 64자 상한이라 **글보다 긴 주소는 들 수 없다** — 글 길이 이하의 변형만 집합에 담고(색인 없음)
- *   글의 부분 문자열을 집합에서 찾는다. 일은 범위 서버 수에 비례하고 후보 글과는 무관하다(걸리는 시간이 다른 법인 등록 여부의 단서가 되지 않게 — 7회차 S7-1).
+ * 판정은 세대 색인으로 하는 `textMaskOf(...).hasHost` 와 같다(주소 통째 일치 + 글 속 찾기 · 경계 규칙 `needleAccept` 같음 — 시험이 무작위로 대조한다).
+ * 9회차 P9-1 · S9-1(재현): 쓰기마다 범위 서버 전부로 찾기 색인을 만들어 6만 대 엣지 홍수에서 쓰기 한 건 CPU 2.5초, 동시 쓰기의 조각 빌드가 겹쳐 힙이 동시 수만큼 늘었다.
+ * 10회차 P10-1(재현): 9회차 판(글 길이 이하 주소만 집합에)도 **짧은 주소 홍수 + 64자 시리얼**이면 쓰기마다 범위 서버 전부의 변형을 집합에 쥐고 양보해
+ *   동시 16건이 1GB 를 넘었다 — 방향을 뒤집는다: **글의 부분 문자열 표**(글 하나 2천여 개 — 글 길이² 에만 비례)를 먼저 만들고, 범위 서버의 주소 변형을 하나씩 그 표에서 찾는다.
+ *   변형은 모아 두지 않는다(쓰기 하나의 메모리 = 글 길이² · 일 = 범위 서버 수). 걸리는 시간은 범위 서버와 글 길이로만 정해진다(다른 법인 등록 여부와 무관 — 7회차 S7-1).
  * @param {string[]} texts  시리얼 칸 값(주 시리얼 · 추가 시리얼)  @param {object[]} servers  범위로 자른 등록부  @param {Function} [pause]  `createYielder`
  */
 export async function scopedSerialHostHit(texts, servers, pause = null, stats = null) {
   const probes = (texts || []).map((x) => foldWidth(dropInvisible(String(x ?? '')))).filter(Boolean);
   if (!probes.length) return false;
   const eq = new Set(probes.map((p) => p.trim().toLowerCase()));
-  let maxLen = 0; for (const p of probes) if (p.length > maxLen) maxLen = p.length;
-  const needles = new Set(); let whole = false;
-  let i = 0;
+  let eqMax = 0; for (const e of eq) if (e.length > eqMax) eqMax = e.length;
+  // 글의 부분 문자열 표: needleForm 꼴(글자마다 소문자 · 길이 같음) → [글 번호, 시작, 끝, …]
+  const lows = probes.map((p) => lowSameLen(p));
+  const accepts = lows.map((l) => needleAccept(l));
+  const subs = new Map(); let maxLen = 0;
+  lows.forEach((low, gi) => {
+    if (low.length > maxLen) maxLen = low.length;
+    for (let a = 0; a < low.length; a += 1) {
+      for (let b = a + HOST_NEEDLE.min; b <= low.length; b += 1) {
+        const k = low.slice(a, b); const g = subs.get(k);
+        if (g) g.push(gi, a, b); else subs.set(k, [gi, a, b]);
+      }
+    }
+  });
+  let looked = 0; let i = 0;
+  const done = (hit) => { if (stats) { stats.looked = looked; stats.maxLen = maxLen; stats.subs = subs.size; } return hit; };
   for (const s of servers || []) {
     const h = hostOfServer(s);
     if (h) {
       for (const v of hostVariants(h)) {
-        if (!whole && eq.has(v.toLowerCase())) whole = true;
-        if (v.trim().length <= maxLen) { const n = needleForm(v); if (n.length >= HOST_NEEDLE.min) needles.add(n); }   // 길이 거르기 먼저 — 글보다 긴 주소는 소문자로 만들지도 않는다(`needleForm` 은 길이를 바꾸지 않는다)
+        if (v.length <= eqMax && eq.has(v.toLowerCase())) return done(true);   // toLowerCase 는 줄지 않는다 — 더 긴 변형은 같을 수 없다
+        const t = v.trim();
+        if (t.length > maxLen || t.length < HOST_NEEDLE.min) continue;   // 글보다 긴 주소는 들 수 없다 — 소문자로 만들지도 않는다
+        looked += 1;
+        const g = subs.get(needleForm(t));
+        if (g) for (let j = 0; j < g.length; j += 3) if (accepts[g[j]](g[j + 1], g[j + 2])) return done(true);
       }
     }
     if ((++i & 1023) === 0 && pause) await pause();
   }
-  if (stats) { stats.needles = needles.size; stats.maxLen = maxLen; }   // 시험용 — 집합이 글 길이 이하의 주소만 담는지
-  return whole || probes.some((p) => hasNeedle(p, needles, { min: HOST_NEEDLE.min, max: maxLen }));
+  return done(false);
 }
 /**
- * 재료를 보내는 쪽(중앙 등록부 · 수집 서버)별로 **기록 파일에 들지 못한 지금 값**(메모리 몫에만 있거나 담지 못한 값)의 수 — 10곳.
+ * 재료를 보내는 쪽(중앙 등록부 · 수집 서버)별로 **기록 파일에 들지 못한 지금 값**(메모리 몫에만 있거나 담지 못한 값)의 수 — 많은 순 10곳.
  * 포화(조회 계정 503) 때 관리자가 원인 수집 서버를 찾게 한다(8회차 S8-2: 원인이 화면에 없고, 안내는 듣지 않는 '기록 정리' 를 가리켰다). **값은 싣지 않는다** — 수만.
- *  · `values` = 그 쪽이 보내는 서로 다른 값의 수(같은 쪽이 같은 값을 두 번 보내도 하나).
- *  · `only` = 그 가운데 **그 쪽만** 보내는 값의 수 — 그 쪽을 끄면 실제로 빠지는 값. 순서는 `only` 많은 순 → `values` 많은 순 → 이름.
- * 9회차 S9-5(재현): 서버별로 더하기만 해, 두 수집 서버가 같은 목록을 올리면(엣지 이전 · 재배정 · 복제) 둘 다 2만으로 맨 앞에 서고 1위를 꺼도 503 이 풀리지 않았다
- *   (하나만 끄면 풀리는 3위는 아래). 합계도 실제 값 수보다 컸다.
+ *  · `values` = 그 쪽이 보내는 서로 다른 값의 수(같은 쪽이 같은 값을 두 번 보내도 하나) — **이 순서로**(실제 기여).
+ *  · `only` = 그 가운데 **그 쪽만** 보내는 값의 수 — 그 쪽을 끄면 실제로 빠지는 값(화면이 담지 못한 수와 견줘 할 일을 고른다).
+ * 9회차 S9-5(재현): 서버별로 더하기만 해, 같은 목록을 올리는 두 수집 서버가 둘 다 맨 앞에 서고 1위를 꺼도 503 이 남았다 — `only` 를 더했다.
+ * 10회차 R10U-1(재현): 9회차는 `only` 순으로 세워 조금 보내는 곳(1~3건)이 실제 원인(함께 올리는 큰 수집 서버)을 화면 앞 3곳에서 밀어냈다 — 순서는 `values`.
+ * 10회차 R10U-2: 값마다 '종류\0값' 키를 새로 만들어 홍수에서 힙 정점이 2.4~6배였다 — 종류별 Map 에 원래 값 글을 키로 · 보내는 쪽은 번호로.
  * @param {object[]} all  `fleetServers()` 결과  @param {{ hosts:Set, tags:Set }} st  `R.maskState()`(hosts · tags = 기록 파일의 값)
  */
 export async function materialSources(all, st, pause) {
-  const srcOf = new Map();   // 'h\0값' · 't\0값' → 보내는 쪽 이름(하나) | Set(둘 이상)
-  const note = (k, src) => {
-    const cur = srcOf.get(k);
-    if (cur === undefined) srcOf.set(k, src);
-    else if (typeof cur === 'string') { if (cur !== src) srcOf.set(k, new Set([cur, src])); } else cur.add(src);
+  const names = []; const idOf = new Map();
+  const srcNo = (name) => { let n = idOf.get(name); if (n === undefined) { n = names.length; names.push(name); idOf.set(name, n); } return n; };
+  const by = { h: new Map(), t: new Map() };   // 값 → 보내는 쪽 번호 · 둘 이상이면 Set
+  const note = (m, v, n) => {
+    const cur = m.get(v);
+    if (cur === undefined) m.set(v, n);
+    else if (typeof cur === 'number') { if (cur !== n) m.set(v, new Set([cur, n])); } else cur.add(n);
   };
   let i = 0;
   for (const s of all || []) {
-    const src = s.remote ? `collector:${s.collectorId || '?'}` : 'central';
+    const n = srcNo(s.remote ? `collector:${s.collectorId || '?'}` : 'central');
     const { hosts, tags } = fleetMaterial([s], { invTags: true });
-    for (const h of hosts) if (!st.hosts.has(h)) note(`h\u0000${h}`, src);
-    for (const t of tags) if (!st.tags.has(t) && tagKeyLength(t) <= TAG_KEY_MAX) note(`t\u0000${t}`, src);   // 키가 64자를 넘는 태그는 재료가 아니다(흡수하지 않는다)
+    for (const h of hosts) if (!st.hosts.has(h)) note(by.h, h, n);
+    for (const t of tags) if (!st.tags.has(t) && tagKeyLength(t) <= TAG_KEY_MAX) note(by.t, t, n);   // 키가 64자를 넘는 태그는 재료가 아니다(흡수하지 않는다)
     if ((++i & 1023) === 0 && pause) await pause();
   }
-  const values = new Map(); const only = new Map();
-  const inc = (m, k) => m.set(k, (m.get(k) || 0) + 1);
-  for (const v of srcOf.values()) {
-    if (typeof v === 'string') { inc(values, v); inc(only, v); } else for (const x of v) inc(values, x);
-    if ((++i & 4095) === 0 && pause) await pause();
+  const values = new Array(names.length).fill(0); const only = new Array(names.length).fill(0);
+  for (const m of [by.h, by.t]) {
+    for (const cur of m.values()) {
+      if (typeof cur === 'number') { values[cur] += 1; only[cur] += 1; } else for (const x of cur) values[x] += 1;
+      if ((++i & 4095) === 0 && pause) await pause();
+    }
   }
-  return [...values.entries()].map(([source, n]) => ({ source, values: n, only: only.get(source) || 0 }))
-    .sort((a, b) => b.only - a.only || b.values - a.values || (a.source < b.source ? -1 : a.source > b.source ? 1 : 0))
+  return names.map((source, k) => ({ source, values: values[k], only: only[k] })).filter((x) => x.values > 0)
+    .sort((a, b) => b.values - a.values || b.only - a.only || (a.source < b.source ? -1 : a.source > b.source ? 1 : 0))
     .slice(0, 10);
 }
 /** 법인 원장 시리얼의 작은 색인(요청 안에서 법인마다 한 번). */

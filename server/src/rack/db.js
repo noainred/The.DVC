@@ -44,7 +44,8 @@ const newId = () => crypto.randomBytes(8).toString('hex');
  * 9회차 R9C-1(재현): 폭만 접어 비교해, 보이지 않는 글자가 든 옛 이름은 바꾸지 않고 저장해도 409 가 났고 그 옆에 눈으로 같은 이름('IW')이 새로 만들어졌다.
  */
 const canonName = (v) => cleanText(String(v ?? ''), LIMITS.name);
-const visName = (v) => foldWidth(dropInvisible(String(v ?? ''))).trim();
+// 10회차 R10L-2: 공백 종류(NBSP · 좁은 공백 · U+2000~200A)와 연속(두 칸)도 화면에서는 한 칸으로 보인다(HTML 이 접는다) — 눈의 글에서는 접는다.
+const visName = (v) => foldWidth(dropInvisible(String(v ?? ''))).replace(/\s+/g, ' ').trim();
 /**
  * 같은 이름이 이미 있는가 — 눈에 같은 이름(전각 · 반각 · 보이지 않는 글자 차이) 또는 다시 저장하면 같아질 이름이면 '있다'.
  * 대소문자는 예전처럼 가른다. `rows` = 같은 범위(법인 · 데이터센터 · 전산실 · 전체)의 { id, name }.
@@ -522,6 +523,15 @@ let _matCapWarned = false;
 let _matOverWarnAt = 0;
 let _matShortWarnAt = 0;
 const _matLastShort = { h: 0, t: 0, at: 0 };   // 마지막 흡수에서 담지 못한 수(종류별 — 그 종류의 지금 값 전부를 본 흡수만) · 관리자 집계가 보인다(8회차 S8-2)
+// 10회차 P10-2 · P10-3: 흡수는 등록부를 읽은 뒤 양보하므로(9회차 S9-3) 읽은 목록이 기록 대조보다 늦게 닿을 수 있다 — 읽을 때 잡은 번호(`maskReadMark`)를 흡수에 넘겨
+//   ① 그 읽기 **뒤에** 지운 값(`maskForget`)은 낡은 목록이 다시 넣지 않고(관리자의 지우기가 소리 없이 되돌려졌다) ② 더 새 읽기가 이미 '지금 값 전부' 로 판정한 종류는
+//   낡은 목록으로 메모리 몫을 비우지 않는다(지금 값을 버리고 '없는 값을 버렸다' 고 경고했다). 번호 없이 부르면(시험 · 옛 호출) 예전 그대로.
+let _matReadNo = 0;
+const _matForgot = new Map();   // '종류\0값' → 지울 때까지 나간 마지막 읽기 번호
+const MASK_FORGOT_KEEP = 20_000;
+const _matLastFull = { h: 0, t: 0 };   // '지금 값 전부' 로 판정한 가장 새 읽기 번호(종류별)
+/** 등록부를 읽는 순간 부른다(흡수 전에 · 같은 틱) — 그 읽기의 번호. */
+export function maskReadMark() { _matReadNo += 1; return _matReadNo; }
 // 기록을 조각으로 읽는 쿼리 — 행 값 비교라야 기본 키(kind, key)를 탄다(7회차 P7-3: `kind > ? OR (kind = ? AND key > ?)` 는 SCAN 이라 조각마다 처음부터 훑어 O(n²) —
 //   기록 20만 × 2 에서 처음 읽기 CPU 1.6~1.8초 → 0.5초). `test/rackMaterialMut1127.test.js` 가 쿼리 계획을 고정한다.
 const MASK_PAGE_SQL = `SELECT kind, key, first_seen FROM rack_mask_seen WHERE (kind, key) > (?, ?) ORDER BY kind, key LIMIT ${MASK_PAGE}`;
@@ -576,8 +586,9 @@ export async function maskState() {
  *   `complete[종류]` = 이 목록이 그 종류의 **지금 값 전부**인가(기본 true). 아니면(인벤토리 태그를 빼고 모은 흡수) 메모리 몫이 넘쳐도 그 종류의 값을 버리지 않는다
  *   — 목록에 없다고 '지금 등록부에 없는 값' 이 아니다(8회차 N8-3: 인벤토리 태그를 버렸다가 다음 흡수가 다시 넣어 세대가 한 번 더 올랐다).
  */
-export async function maskAbsorb(hosts = [], tags = [], { now = Date.now(), out = null, complete = null } = {}) {
+export async function maskAbsorb(hosts = [], tags = [], { now = Date.now(), out = null, complete = null, read = null } = {}) {
   const m = await maskLoad();
+  const fullBy = { h: false, t: false };
   let changed = false;
   const shortBy = { h: 0, t: 0 };
   const lists = { h: hosts, t: tags };
@@ -585,8 +596,14 @@ export async function maskAbsorb(hosts = [], tags = [], { now = Date.now(), out 
     const over = m.over[k];
     const inOver = new Set();   // 이 흡수의 값 중 이미 메모리에만 있던 것 — 지금 값이다(over 를 비울 때 되돌린다)
     const toOver = new Set();   // 이 흡수의 새 값 중 파일에 쓰지 않을 것
+    // 그 종류의 지금 값 전부인가(N8-3) — 더 새 읽기가 이미 그렇게 판정했으면 이 낡은 목록은 전부가 아니다(P10-3)
+    const full = complete?.[k] !== false && (read == null || read >= _matLastFull[k]);
+    if (full && read != null) _matLastFull[k] = read;
+    fullBy[k] = full;
+    const forgot = read != null && _matForgot.size ? _matForgot : null;
     for (const v0 of lists[k] || []) {
       if (typeof v0 !== 'string' || !v0 || m[k].has(v0)) continue;
+      if (forgot && (forgot.get(`${k}\u0000${v0}`) ?? 0) >= read) continue;   // 이 읽기 뒤에 지운 값(P10-2)
       if (over.has(v0)) { inOver.add(v0); continue; }
       // 색인에 들지 않는 태그 — 재료가 아니다(ⓓ). 길이는 색인과 같은 눈(구분자를 뺀 비교 키)으로 잰다(8회차 N8-2: 원문 길이로 자르면 'A-B-C…' 처럼 키가 64자 안인 태그를 버렸다)
       if (k === 't' && tagKeyLength(v0) > TAG_KEY_MAX) continue;
@@ -606,7 +623,6 @@ export async function maskAbsorb(hosts = [], tags = [], { now = Date.now(), out 
     // 메모리 상한 — 지금 등록부에 없는 값부터 버린다(넣기 전에 판정 — 넣는 도중에 비우면 먼저 지나간 지금 값을 잃는다 · 7회차 P7-1 · C4).
     //   버릴 값이 있을 때만 비운다(over 가 이미 지금 값뿐이면 비워도 자리가 나지 않는다 — 8회차 N8-1: 담지 못한 상태에서 요청마다 비우고 다시 채워 세대가 올랐다) ·
     //   목록이 그 종류의 지금 값 전부일 때만(N8-3).
-    const full = complete?.[k] !== false;
     if (full && over.size + toOver.size > MASK_OVER_MAX && over.size > inOver.size) {
       const dropped = over.size - inOver.size;
       over.clear();
@@ -621,7 +637,7 @@ export async function maskAbsorb(hosts = [], tags = [], { now = Date.now(), out 
   }
   const short = shortBy.h + shortBy.t;
   if (out) { out.short = short; out.shortBy = shortBy; }
-  for (const k of MASK_KINDS) if (complete?.[k] !== false) { _matLastShort[k] = shortBy[k]; _matLastShort.at = now; }
+  for (const k of MASK_KINDS) if (fullBy[k]) { _matLastShort[k] = shortBy[k]; _matLastShort.at = now; }
   if (short && Date.now() - _matShortWarnAt >= 10 * 60_000) {
     _matShortWarnAt = Date.now();
     console.warn(`[rack-db] 가림 재료가 기록 상한과 메모리 몫을 모두 넘어 지금 값 ${short}건을 담지 못했습니다 — 조회 계정 요청은 503 으로 답합니다. 랙 실장도 '가림 집계' 화면에 재료를 보내는 곳(수집 서버 · 중앙 등록부)과 그곳만 보내는 값의 수가 나옵니다 — 그곳을 고치거나 끄세요(10분에 한 번 알립니다).`);
@@ -700,6 +716,7 @@ export function _dropMaskMemoryForTest({ flush = true } = {}) {
   else { if (_matFlushTimer) { clearTimeout(_matFlushTimer); clearImmediate(_matFlushTimer); _matFlushTimer = null; } for (const k of MASK_KINDS) _matPend[k].clear(); }
   _mat = null; _matLoadFailAt = 0; _matCapWarned = false; _matFlushFails = 0; _matOverWarnAt = 0; _matShortWarnAt = 0;
   _matLastShort.h = 0; _matLastShort.t = 0; _matLastShort.at = 0;
+  _matForgot.clear(); _matLastFull.h = 0; _matLastFull.t = 0;
 }
 
 /**
@@ -744,6 +761,10 @@ export async function maskForget(items = []) {
   for (const { kind, key } of list) {
     const had = m[kind].delete(key) | m.over[kind].delete(key) | _matPend[kind].delete(key);
     if (had) removed += 1;
+    // 지금까지 나간 읽기(진행 중인 흡수 포함)는 이 값을 다시 넣지 않는다(10회차 P10-2) — 오래된 기록부터 버린다(흡수 창은 초 단위)
+    const fk = `${kind}\u0000${key}`;
+    _matForgot.delete(fk); _matForgot.set(fk, _matReadNo);
+    if (_matForgot.size > MASK_FORGOT_KEEP) _matForgot.delete(_matForgot.keys().next().value);
   }
   if (removed) _matGen += 1;
   return removed;
@@ -789,29 +810,61 @@ export async function placedSerialKeys(corpId) {
   return (await placedSerialIndex(corpId)).keys;
 }
 /**
- * 이 법인 원장에 놓인 시리얼 키(`keys`)와, 그 가운데 **두 장비 이상에 있는 키**(`dups` — 주 시리얼 · 추가 시리얼 어느 쪽이든).
- * 9회차 R9C-3(재현): 새 쓰기는 같은 시리얼을 막지만(`serialClash`) 키가 폭 · 보이지 않는 글자에 무관해지기 **전에** 저장된 쌍둥이('FW000123' · 'ＦＷ０００１２３')는
- *   다시 만든 키가 같아져 모두 같은 서버에 '연결됨' 으로 보였고 어디에도 중복 표시가 없었다 — 라우트가 그 장비들을 '중복' 으로 밝힌다(반증 F7: 어느 쪽이 맞는지 알 수 없다).
- * 색인과 원장 훑기는 같은 결과다(자기 점검 `RACK_SELF_CHECK=1` 이 대조한다).
+ * 이 법인 원장에 놓인 시리얼 키와 겹침(순수 판정은 같은 함수 — 색인 · 원장 훑기 공용 · 자기 점검 `RACK_SELF_CHECK=1` 이 둘을 대조한다):
+ *  · `keys` — 놓인 키 전부(주 시리얼 + 추가 시리얼)
+ *  · `serverDups` — **서버 장비 둘 이상의 주 시리얼** 키(둘 다 같은 등록 서버에 이어진다 — 어느 쪽이 맞는지 알 수 없다 · 반증 F7) → 라우트가 `linkState: 'dup'`(잇지 않는다)
+ *  · `sharedWith` — 장비 id → 키를 함께 가진 다른 장비 id 들(종류 · 주/추가 무관) → 관리자 판본에 상대 위치(`serialDupWith`)
+ * 9회차 R9C-3(재현): 새 쓰기는 같은 시리얼을 막지만(`serialClash`) 키 함수가 폭 · 보이지 않는 글자에 무관해지기 **전에** 저장된 쌍둥이는 다시 만든 키가 같아져 모두 같은 서버에
+ *   '연결됨' 으로 보였다. 10회차 R10L-1(재현): 9회차는 겹친 키를 모두 'dup' 으로 봐 상대가 추가 시리얼 · 서버 아닌 장비면 혼자 이어지던 서버의 연결이 끊겼고,
+ *   표시는 한쪽에만 붙어 상대를 찾을 수 없었다 — 잇지 않는 것은 서버 둘의 주 시리얼이 겹칠 때만, 겹침 표시는 양쪽 모두(관리자에게 상대 위치).
  */
 export async function placedSerialIndex(corpId) {
   const db = await need();
-  const keys = new Set(); const dups = new Set();
-  const seen = new Map();   // 키 → 처음 본 장비 id
-  const add = (k, pid) => { const f = seen.get(k); if (f === undefined) { seen.set(k, pid); keys.add(k); } else if (f !== pid) dups.add(k); };
-  const scan = () => {
-    for (const r of db.prepare(`SELECT p.id AS id, p.serial AS serial, p.extra_serials AS extra_serials FROM rack_place p JOIN rack_rack r ON r.id = p.rack_id
-      JOIN rack_room m ON m.id = r.room_id JOIN rack_site s ON s.id = m.site_id WHERE s.corp_id = ?`).all(String(corpId || ''))) for (const k of keysOf(placeRow({ ...r, serial_key: '' }))) add(k, r.id);
+  const fromRows = (rows) => {   // rows: [{ k, pid, kind, main }]
+    const keys = new Set(); const byKey = new Map(); const mains = new Map();
+    for (const r of rows) {
+      keys.add(r.k);
+      let g = byKey.get(r.k); if (!g) { g = new Set(); byKey.set(r.k, g); } g.add(r.pid);
+      if (r.main && r.kind === 'server') mains.set(r.k, (mains.get(r.k) || 0) + 1);
+    }
+    const serverDups = new Set(); for (const [k, n] of mains) if (n >= 2) serverDups.add(k);
+    const sharedWith = new Map();
+    for (const g of byKey.values()) {
+      if (g.size < 2) continue;
+      for (const a of g) { let w = sharedWith.get(a); if (!w) { w = new Set(); sharedWith.set(a, w); } for (const b of g) if (b !== a) w.add(b); }
+    }
+    return { keys, serverDups, sharedWith };
   };
-  if (!keysUsable(db, false)) { scan(); return { keys, dups }; }   // 색인을 못 쓰면 원장에서 직접
-  for (const r of db.prepare(`SELECT k.key AS k, k.place_id AS pid FROM rack_place_key k JOIN rack_place p ON p.id = k.place_id JOIN rack_rack r ON r.id = p.rack_id
-    JOIN rack_room m ON m.id = r.room_id JOIN rack_site s ON s.id = m.site_id WHERE s.corp_id = ?`).all(String(corpId || ''))) add(r.k, r.pid);
+  const scanRows = () => {
+    const rows = [];
+    for (const r of db.prepare(`SELECT p.id AS id, p.kind AS kind, p.serial AS serial, p.extra_serials AS extra_serials FROM rack_place p JOIN rack_rack r ON r.id = p.rack_id
+      JOIN rack_room m ON m.id = r.room_id JOIN rack_site s ON s.id = m.site_id WHERE s.corp_id = ?`).all(String(corpId || ''))) {
+      const row = placeRow({ ...r, serial_key: '' });
+      for (const k of keysOf(row)) rows.push({ k, pid: r.id, kind: r.kind, main: k === row.serialKey });
+    }
+    return rows;
+  };
+  if (!keysUsable(db, false)) return fromRows(scanRows());   // 색인을 못 쓰면 원장에서 직접
+  const rows = db.prepare(`SELECT k.key AS k, k.place_id AS pid, p.kind AS kind, p.serial AS serial FROM rack_place_key k JOIN rack_place p ON p.id = k.place_id JOIN rack_rack r ON r.id = p.rack_id
+    JOIN rack_room m ON m.id = r.room_id JOIN rack_site s ON s.id = m.site_id WHERE s.corp_id = ?`).all(String(corpId || ''))
+    .map((r) => ({ k: r.k, pid: r.pid, kind: r.kind, main: r.k === serialKeyOf(r.serial ?? '') }));
+  const out = fromRows(rows);
   if (SELF_CHECK()) {
-    const ik = [...keys].sort().join('\u0000'); const id = [...dups].sort().join('\u0000');
-    keys.clear(); dups.clear(); seen.clear(); scan();
-    if ([...keys].sort().join('\u0000') !== ik || [...dups].sort().join('\u0000') !== id) throw new Error('[rack-db] 자기 점검: 시리얼 키 색인이 원장과 다르다(놓인 키 · 중복)');
+    const sig = (o) => JSON.stringify([[...o.keys].sort(), [...o.serverDups].sort(), [...o.sharedWith].map(([a, w]) => [a, [...w].sort()]).sort()]);
+    if (sig(out) !== sig(fromRows(scanRows()))) throw new Error('[rack-db] 자기 점검: 시리얼 키 색인이 원장과 다르다(놓인 키 · 겹침)');
   }
-  return { keys, dups };
+  return out;
+}
+/** 장비 위치 글(관리자 판본 — 겹친 시리얼의 상대): id → '데이터센터 › 전산실 › 랙 · 이름'. 없는 id 는 뺀다. */
+export async function placeWhere(ids) {
+  const list = [...new Set(ids || [])].filter((x) => typeof x === 'string' && x).slice(0, 200);
+  if (!list.length) return new Map();
+  const db = await need();
+  const q = db.prepare(`SELECT p.id AS id, p.label AS label, r.name AS rack, m.name AS room, s.name AS site FROM rack_place p JOIN rack_rack r ON r.id = p.rack_id
+    JOIN rack_room m ON m.id = r.room_id JOIN rack_site s ON s.id = m.site_id WHERE p.id = ?`);
+  const out = new Map();
+  for (const id of list) { const r = q.get(id); if (r) out.set(id, `${r.site} › ${r.room} › ${r.rack} · ${r.label || '이름 없는 장비'}`); }
+  return out;
 }
 
 // ───────────────────────── 쓰기 ─────────────────────────

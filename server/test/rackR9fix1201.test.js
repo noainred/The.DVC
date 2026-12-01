@@ -183,7 +183,7 @@ test('R9C-2: 보이지 않는 글자가 든 옛 시리얼도 등록 서버와 �
 });
 
 // ── R9C-3 ──
-test('R9C-3: 옛 원장에 같은 시리얼(폭 · 보이지 않는 글자만 다름) 장비가 둘 이상이면 모두 "중복" — 잇지 않는다 · 하나를 빼면 다시 잇는다', async () => {
+test('R9C-3 · R10L-1: 옛 원장의 같은 시리얼 — 서버 둘의 주 시리얼이면 둘 다 "중복"(잇지 않는다) · 상대가 추가 시리얼 · 서버 아닌 장비뿐이면 잇되 양쪽 모두에 상대 위치(관리자만)', async () => {
   registry.importServers([{ id: 'fw1', name: 'fw1', host: 'https://bmc-fw1.mgmt.example', username: 'root', password: 'x', serviceTag: 'FW000123', vcenterId: 'vc-a' }], 'merge');
   const half = await place('half', 33, { kind: 'server', serial: 'FW000123' });
   const wide = await place('wide', 34, { kind: 'server', serial: 'TMPWIDE1' });
@@ -191,28 +191,37 @@ test('R9C-3: 옛 원장에 같은 시리얼(폭 · 보이지 않는 글자만 �
   const d = await db();
   d.prepare('UPDATE rack_place SET serial = ? WHERE id = ?').run('ＦＷ０００１２３', wide);   // 키 함수가 폭을 접기 전 판이 저장한 쌍둥이
   await R._resyncForTest();
-  const ix = await R.placedSerialIndex('kr');
-  assert.ok(ix.dups.has('fw000123') && !ix.dups.has('krsrv001'), JSON.stringify([...ix.dups]));
+  let ix = await R.placedSerialIndex('kr');
+  assert.ok(ix.serverDups.has('fw000123') && !ix.serverDups.has('krsrv001'), JSON.stringify([...ix.serverDups]));
+  assert.deepEqual([...ix.sharedWith.get(half)], [wide]);
   for (const user of [ADMIN, OP_A]) {
     const room = await roomOf(user);
     for (const id of [half, wide]) {
       const p = room.places.find((x) => x.id === id);
-      assert.equal(p.linkState, 'dup', `${user.username} ${id}`); assert.equal(p.link, null, '잇지 않는다(어느 쪽이 맞는지 알 수 없다)');
+      assert.equal(p.linkState, 'dup', `${user.username} ${id}`); assert.equal(p.link, null, '잇지 않는다(둘 다 같은 등록 서버 — 어느 쪽이 맞는지 알 수 없다)');
+      if (user === ADMIN) assert.deepEqual(p.serialDupWith, [`S › R › A1 · ${id === half ? 'wide' : 'half'}`], '관리자에게 상대 위치');
+      else assert.equal(p.serialDupWith, undefined, '조회 계정에는 싣지 않는다');
     }
     assert.equal(room.places.find((x) => x.id === solo).linkState, 'linked', '다른 장비는 그대로');
   }
-  // 추가 시리얼과 겹쳐도 중복
+  // 상대가 다른 장비의 **추가 시리얼**(서버 아닌 장비)뿐이면 — 서버는 잇는다(예전처럼) · 겹침은 양쪽 모두에(10회차 R10L-1: 한쪽에만 붙어 상대를 찾을 수 없었고 연결도 끊겼다)
   W.rev = (await roomOf(ADMIN)).rev;
   const ext = await place('ext', 36, { kind: 'storage', serial: 'EXT00001', extraSerials: ['EXTTMP01'] });   // 새 쓰기는 중복을 막으므로 옛 값은 SQL 로
-  d.prepare('UPDATE rack_place SET extra_serials = ? WHERE id = ?').run(JSON.stringify(['KRSRV001']), ext);
+  d.prepare('UPDATE rack_place SET extra_serials = ? WHERE id = ?').run(JSON.stringify(['ＫＲＳＲＶ００１']), ext);
   await R._resyncForTest();
-  assert.equal((await placeOf(ADMIN, solo)).linkState, 'dup', '다른 장비의 추가 시리얼과 같아도 중복');
-  // 하나를 빼면 다시 잇는다
+  ix = await R.placedSerialIndex('kr');
+  assert.ok(!ix.serverDups.has('krsrv001'), '서버의 주 시리얼은 하나뿐');
+  const sp = await placeOf(ADMIN, solo); const ep = await placeOf(ADMIN, ext);
+  assert.equal(sp.linkState, 'linked', '혼자 이어지던 서버의 연결은 끊지 않는다');
+  assert.deepEqual(sp.serialDupWith, ['S › R › A1 · ext']); assert.deepEqual(ep.serialDupWith, ['S › R › A1 · solo'], '상대(서버 아닌 장비)에도 표시');
+  assert.equal((await placeOf(OP_A, ext)).serialDupWith, undefined);
+  // 하나를 빼면 겹침이 사라진다
   W.rev = (await roomOf(ADMIN)).rev;
   W.rev = (await okOp({ op: 'place.remove', id: wide, rev: W.rev })).rev;
   W.rev = (await okOp({ op: 'place.remove', id: ext, rev: W.rev })).rev;
-  assert.equal((await placeOf(ADMIN, half)).linkState, 'linked');
-  assert.equal((await placeOf(ADMIN, solo)).linkState, 'linked');
+  const hp = await placeOf(ADMIN, half);
+  assert.equal(hp.linkState, 'linked'); assert.equal(hp.serialDupWith, undefined);
+  assert.equal((await placeOf(ADMIN, solo)).serialDupWith, undefined);
   W.rev = (await okOp({ op: 'place.remove', id: half, rev: W.rev })).rev;
   W.rev = (await okOp({ op: 'place.remove', id: solo, rev: W.rev })).rev;
 });
@@ -272,10 +281,17 @@ test('P9-1 · S9-1: 범위 관리자 시리얼 칸 검사(집합 판)는 세대 
   const flood = Array.from({ length: 3000 }, (_, i) => ({ id: `f${i}`, host: `flood-${i}-${'x'.repeat(240)}.edge.example` }));
   const st = {};
   assert.equal(await M.scopedSerialHostHit(['SN12345678'], flood, null, st), false);
-  assert.deepEqual(st, { needles: 0, maxLen: 10 });
+  assert.deepEqual(st, { looked: 0, maxLen: 10, subs: (10 - 2) * (10 - 1) / 2 }, '글보다 긴 주소는 소문자로 만들지도 않는다 · 표는 글의 부분 문자열(길이 3 이상)뿐');
   const st2 = {};
   assert.equal(await M.scopedSerialHostHit([`x flood-7-${'x'.repeat(40)}`], [...flood, { id: 'short', host: `flood-7-${'x'.repeat(40)}` }], null, st2), true);
-  assert.equal(st2.needles, 1, '짧은 주소 하나만(원문 · 소문자 변형이 같은 글) — 256자 주소 3,000개는 담지 않는다');
+  assert.equal(st2.looked, 1, '짧은 주소 하나만 찾아봤다 — 256자 주소 3,000개는 건너뛴다');
+  // 10회차 P10-1: 짧은 주소 홍수(6만 개 · 60자) + 64자 시리얼 — 쓰기 하나의 메모리는 범위 크기가 아니라 글 길이에 비례(표 크기는 범위와 무관)
+  const shortFlood = Array.from({ length: 60_000 }, (_, i) => ({ id: `sf${i}`, host: `sf-${String(i).padStart(6, '0')}-${'q'.repeat(48)}.e` }));
+  const st3 = {}; const st4 = {};
+  assert.equal(await M.scopedSerialHostHit(['Z'.repeat(64)], shortFlood, null, st3), false);
+  assert.equal(await M.scopedSerialHostHit(['Z'.repeat(64)], shortFlood.slice(0, 10), null, st4), false);
+  assert.equal(st3.subs, st4.subs, '표 크기는 범위 서버 수와 무관');
+  assert.equal(st3.looked, 60_000);
 });
 
 test('P9-1 · S9-1 라우트: 범위 관리자 — 자기 범위 등록 주소는 400 · 다른 법인 주소는 200(7회차 S7-1 그대로) · 양보하며 판정', async () => {
@@ -303,7 +319,7 @@ test('S9-3 · P9-3: 흡수는 등록부 읽기 · 모으기(1,024대마다) · �
   assert.equal(n, Math.floor(all.length / 1024), '모으기 조각');
   let k = 0;
   await M.absorbFleet(all, { pause: async () => { k += 1; } });
-  assert.equal(k, Math.floor(all.length / 1024) + 2, '읽기 뒤 · 모으기 조각 · 대조 앞');
+  assert.equal(k, Math.floor(all.length / 1024) + 1, '모으기 조각 · 대조 앞(읽기 바로 뒤는 루프 한 바퀴 — 아래 시험)');
   const src = fs.readFileSync(new URL('../src/routes/api/rack.js', import.meta.url), 'utf8');
   const v = src.slice(src.indexOf('async function viewerOf('), src.indexOf('function linkView('));
   assert.ok(v.indexOf('const ap = createYielder(15);') < v.indexOf('const all = fleetServers(req.user);'), '양보기는 등록부 읽기 전에 만든다(읽기가 길면 곧바로 양보)');
@@ -328,11 +344,11 @@ test('S9-5 · S9-6 · T1: 보내는 쪽 집계 — 서로 다른 값 수 · 그�
   ];
   const st = { hosts: new Set(['recorded.mgmt.example']), tags: new Set(['RECORDED1']) };
   const src = await M.materialSources(all, st, null);
-  assert.deepEqual(src, [
+  assert.deepEqual(src, [   // 순서는 보내는 값(실제 기여) → 그곳만 → 이름(10회차 R10U-1)
     { source: 'collector:fc', values: 3, only: 3 },
-    { source: 'central', values: 1, only: 1 },
     { source: 'collector:fa', values: 3, only: 0 },
     { source: 'collector:fb', values: 3, only: 0 },
+    { source: 'central', values: 1, only: 1 },
   ]);
   assert.ok(!JSON.stringify(src).includes('example') && !JSON.stringify(src).includes('INVONLY'), '값은 싣지 않는다');
   // 모두 기록에 든 쪽은 없다 · 이름표는 collectorId 없으면 '?'

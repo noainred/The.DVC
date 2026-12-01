@@ -37,7 +37,7 @@ import { VERSION_KEEP } from '../../rack/versions.js';
 import { acquireExport } from '../../util/exportBusy.js';
 import { createYielder } from '../../util/timeSlice.js';
 import { hostVariants, maskedIdToken, MASK_TOKEN_PREFIX } from '../../auth/addressMask.js';
-import { tagIndexOf, stripTags, needleIndexOfAsync, replaceNeedles, charKind } from '../../rack/textMask.js';
+import { tagIndexOf, stripTags, needleIndexOfAsync, replaceNeedles, needleHit, charKind } from '../../rack/textMask.js';
 import { cleanTag, realTags, usableTag, fleetServers, fleetMaterial, absorbFleet, materialIndex, corpTagIndexOfAsync, scopedSerialHostHit, materialSources } from '../../rack/material.js';
 import { todayStamp } from '../../util/dayKey.js';
 import { isIPv6 } from 'node:net';
@@ -274,10 +274,10 @@ function textMaskOf({ admin, showSerial, ix, corpIdx = null }) {
       if (typeof s !== 'string' || !s) return '';
       if (serialAddressLike(s)) return '';
       if (s.split(/\s+/).some((w) => w && (w.length > 300 || ipWord(w)))) return '';
-      return replaceNeedles(s, hostIdx, HIDDEN_ADDR) === s ? s : '';
+      return needleHit(s, hostIdx) ? '' : s;   // 맞은 구간이 있는가로(10회차 P10-5 — 치환 결과 비교는 원문이 '(주소 가림)' 이면 '없음' 이 됐다)
     },
     /** 글 속에 등록 주소가 있는가(입력 검사용 — 시리얼 칸에 적힌 등록 주소를 저장 때 거절한다). */
-    hasHost: (s0) => { const s = foldWidth(dropInvisible(String(s0 ?? ''))); return !!s && (hostEq(s) || replaceNeedles(s, hostIdx, HIDDEN_ADDR) !== s); },
+    hasHost: (s0) => { const s = foldWidth(dropInvisible(String(s0 ?? ''))); return !!s && (hostEq(s) || needleHit(s, hostIdx)); },
   };
 }
 /**
@@ -400,13 +400,17 @@ async function roomView(req, roomId) {
   const { byKey, list } = corpServers(req, corpId, v.all);
   const data = await R.getRoom(roomId, { maskRow: admin ? null : mask.row });   // 이력 글은 db 층이 그 행의 tags 와 함께 가림 함수에 넘긴다(tags 는 돌려주지 않는다)
   if (!data || data.site.corpId !== corpId) return null;
-  const { keys: placedKeys, dups } = await R.placedSerialIndex(corpId);
+  const { keys: placedKeys, serverDups, sharedWith } = await R.placedSerialIndex(corpId);
+  // 겹친 시리얼의 상대 위치(관리자만 — 위치 글은 관리자가 이미 보는 원장 이름)
+  const dupWhere = admin ? await R.placeWhere(data.places.flatMap((p) => [...(sharedWith.get(p.id) || [])])) : null;
   const places = data.places.map((p) => {
-    // 9회차 R9C-3: 같은 시리얼 키가 이 법인 원장의 두 장비 이상에 있으면 어느 쪽도 잇지 않고 '중복'(dup) — 키 함수가 바뀌기 전에 저장된 쌍둥이가
-    //   모두 같은 서버에 '연결됨' 으로 보였다(반증 F7: 어느 쪽이 맞는지 알 수 없다). 새 쓰기는 `serialClash` 가 막는다.
-    const dup = p.kind === 'server' && !!p.serialKey && dups.has(p.serialKey);
+    // 9회차 R9C-3 · 10회차 R10L-1: 서버 장비 둘 이상의 주 시리얼이 같으면 어느 쪽도 잇지 않고 '중복'(dup — 둘 다 같은 등록 서버에 이어져 어느 쪽이 맞는지 알 수 없다 · 반증 F7).
+    //   상대가 추가 시리얼 · 서버 아닌 장비뿐이면 잇되(예전처럼) 관리자 판본에 겹침과 상대 위치를 싣는다(`serialDupWith` — 겹친 장비 **양쪽** 모두). 새 쓰기는 `serialClash` 가 막는다.
+    const dup = p.kind === 'server' && !!p.serialKey && serverDups.has(p.serialKey);
     const row = p.kind === 'server' && p.serialKey && !dup ? byKey.get(p.serialKey) : null;
-    return { ...projectPlace(p, mask), link: row ? linkView(row, mask) : null, linkState: p.kind !== 'server' ? 'n/a' : !p.serialKey ? 'no-serial' : dup ? 'dup' : row ? 'linked' : 'not-found' };
+    const out = { ...projectPlace(p, mask), link: row ? linkView(row, mask) : null, linkState: p.kind !== 'server' ? 'n/a' : !p.serialKey ? 'no-serial' : dup ? 'dup' : row ? 'linked' : 'not-found' };
+    if (dupWhere && sharedWith.has(p.id)) out.serialDupWith = [...sharedWith.get(p.id)].map((id) => dupWhere.get(id)).filter(Boolean).sort();
+    return out;
   });
   const placesByRack = new Map();
   for (const p of places) { if (!placesByRack.has(p.rackId)) placesByRack.set(p.rackId, []); placesByRack.get(p.rackId).push(p); }
