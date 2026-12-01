@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>폴더 › 서비스 노드 — 등록 뒤 구성원 · 이동 · 해제</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+KR:wght@400;500;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+body{margin:0;background:#0a0e17;color:#e6edf6;font-family:"Inter","Noto Sans KR","Apple SD Gothic Neo",sans-serif;font-size:13px}
+a{color:#93c5fd}a:hover{color:#bfdbfe}
+.tb{display:flex;align-items:center;gap:14px;height:44px;padding:0 16px;background:#0f1626;border-bottom:1px solid #243049}
+.logo{display:inline-flex;align-items:center;gap:8px;font-weight:800;font-size:14px}
+.logo .v{width:26px;height:26px;border-radius:7px;background:#3b82f6;display:inline-flex;align-items:center;justify-content:center;font-size:13px;color:#fff}
+.ver{font-size:11px;font-weight:700;color:#5eead4;border:1px solid #2dd4bf;border-radius:6px;padding:1px 6px}
+.mock{font-size:11px;font-weight:800;color:#fcd34d;background:rgba(245,158,11,.16);border-radius:6px;padding:2px 7px}
+.sb{width:236px;flex:none;background:#0f1626;border-right:1px solid #243049;padding:12px 10px;display:flex;flex-direction:column;gap:2px}
+.sb a{display:flex;align-items:center;gap:8px;padding:9px 12px;border-radius:8px;color:#e6edf6;font-weight:600;text-decoration:none;font-size:13px}
+.sb a.on{background:rgba(34,211,238,.12);color:#22d3ee;box-shadow:inset 3px 0 0 #22d3ee}
+.sb .n{margin-left:auto;font-size:11px;color:#8b9bb4;font-weight:600}
+.input{min-height:34px;border:1px solid #243049;border-radius:8px;background:#0a0e17;color:#e6edf6;font:inherit;font-size:13px;padding:0 10px;box-sizing:border-box}
+.btn{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:0 12px;border-radius:8px;border:1px solid #243049;background:#1a2236;color:#e6edf6;font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap;text-decoration:none}
+.btn.primary{background:#3b82f6;border-color:#3b82f6;color:#fff}
+.btn.sm{min-height:28px;padding:0 9px;font-size:11.5px}
+.card{background:#141b2d;border:1px solid #243049;border-radius:12px}
+.muted{color:#8b9bb4}.faint{color:#5d6b85}
+.mono{font-family:"JetBrains Mono",ui-monospace,monospace;font-variant-numeric:tabular-nums}
+.badge{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 8px;border-radius:999px;font-size:11px;font-weight:600;white-space:nowrap}
+.badge.blue{background:rgba(59,130,246,.15);color:#60a5fa}.badge.gray{background:rgba(139,155,180,.15);color:#8b9bb4}.badge.green{background:rgba(34,197,94,.15);color:#4ade80}.badge.amber{background:rgba(245,158,11,.15);color:#fbbf24}.badge.purple{background:rgba(168,85,247,.15);color:#c084fc}.badge.teal{background:rgba(20,184,166,.16);color:#2dd4bf}.badge.red{background:rgba(239,68,68,.15);color:#f87171}
+.badge.new{background:#22d3ee;color:#04101f;font-weight:800;height:16px;font-size:10px;padding:0 6px}
+.seg{display:flex;gap:4px;flex-wrap:wrap}
+.seg a{padding:7px 12px;border-radius:8px;border:1px solid #243049;background:#1a2236;color:#8b9bb4;font-weight:600;font-size:12.5px;text-decoration:none;white-space:nowrap;display:inline-flex;align-items:center;gap:6px}
+.seg a.on{background:#3b82f6;border-color:#3b82f6;color:#fff}
+.axis{display:inline-flex;border:1px solid #243049;border-radius:8px;overflow:hidden}
+.axis a{padding:7px 12px;color:#8b9bb4;font-weight:600;text-decoration:none;font-size:12px;white-space:nowrap}
+.axis a.on{background:#3b82f6;color:#fff}
+.band{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border-radius:10px;font-size:12.5px;border:1px solid;line-height:1.55}
+.band.ok{background:rgba(34,197,94,.08);border-color:rgba(34,197,94,.4);color:#bbf7d0}
+.lay{display:grid;grid-template-columns:228px minmax(0,1fr);gap:12px;align-items:start}
+.tn{display:flex;align-items:center;gap:6px;padding:5px 8px;margin:1px 4px;border-radius:6px;font-size:12.5px;min-width:0;color:#e6edf6;text-decoration:none}
+.tn.on{background:rgba(59,130,246,.18);outline:1px solid #3b82f6}
+.tn .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tn .cnt{font-size:11px;color:#8b9bb4;background:rgba(139,155,180,.14);padding:0 6px;border-radius:999px;flex:none}
+.tn .tw{width:10px;color:#5d6b85;font-size:10px}
+.ic{width:14px;height:14px;flex:none}
+.chip{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 10px;border-radius:8px;border:1px solid #243049;background:#0f1626;color:#e6edf6;font-size:12px;font-weight:600;white-space:nowrap}
+.chip.on{border-color:#3b82f6;background:rgba(59,130,246,.14);color:#93c5fd}
+.tw2{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:12.5px;min-width:940px}
+th{text-align:left;font-size:11.5px;font-weight:700;color:#8b9bb4;padding:8px 8px;border-bottom:1px solid #243049;background:#0f1626;white-space:nowrap}
+th.s::after{content:" ↕";color:#5d6b85}
+td{padding:7px 8px;border-bottom:1px solid #1f2a40;vertical-align:middle;white-space:nowrap}
+tr.sel td{background:rgba(59,130,246,.08)}
+.cb{width:16px;height:16px;border-radius:4px;border:1px solid #3b82f6;background:#3b82f6;display:inline-flex;align-items:center;justify-content:center;color:#fff;font-size:11px;font-weight:800}
+.cb.off{background:transparent;border-color:#5d6b85}
+.sub{font-size:11px;color:#8b9bb4}
+.abar{position:sticky;bottom:0;display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 14px;background:#0f1626;border-top:1px solid #3b82f6;border-radius:0 0 12px 12px;box-shadow:0 -6px 18px rgba(0,0,0,.35)}
+.pick{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:0 10px;border-radius:8px;border:1px solid #3b82f6;background:#0a0e17;color:#e6edf6;font-size:12.5px;font-weight:600;white-space:nowrap}
+.pick .path{color:#8b9bb4;font-weight:500}
+.attr{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.attr .f{display:flex;flex-direction:column;gap:4px;min-width:0}
+.attr .f label{font-size:11.5px;color:#8b9bb4;font-weight:600}
+.pop{position:absolute;left:14px;bottom:56px;width:380px;background:#141b2d;border:1px solid #3b82f6;border-radius:12px;box-shadow:0 14px 40px rgba(0,0,0,.55);padding:10px;display:flex;flex-direction:column;gap:2px;z-index:2}
+.pop .tn{margin:0}
+</style>
+</helmet>
+
+<div style="min-height:100%;display:flex;flex-direction:column;background:#0a0e17">
+
+  <div class="tb">
+    <span class="logo"><span class="v">V</span>THE DAVINCI</span>
+    <span class="ver">v2.914</span>
+    <span class="mock">MOCK</span>
+    <span style="flex:1"></span>
+    <span class="muted mono" style="font-size:12px">28/28 vCenter <b style="color:#86efac">OK</b> · 12:59:20</span>
+    <span class="muted" style="font-size:12px">jh.park</span>
+  </div>
+
+  <div style="display:flex;flex-wrap:wrap;flex:1;min-width:0">
+  <aside class="sb" aria-label="메뉴">
+    <a href="#">Overview</a><a href="#">Summary</a>
+    <a href="#">서버 <span class="n">6 ▾</span></a><a href="#">스토리지 <span class="n">7 ▾</span></a><a href="#">네트워크 <span class="n">6 ▾</span></a><a href="#">자원관리 <span class="n">3 ▾</span></a><a href="#">자원 최적화 <span class="n">2 ▾</span></a>
+    <a href="#" class="on">특수 기능</a>
+    <a href="#">이슈</a><a href="#">위키</a><a href="#">게시판</a><a href="#">설정 <span class="n">9 ▾</span></a>
+  </aside>
+
+  <main style="flex:999 1 560px;min-width:0;display:flex;flex-direction:column;gap:12px;padding:16px 24px 28px;box-sizing:border-box">
+
+    <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap">
+      <div style="min-width:0">
+        <div class="muted" style="font-size:12px">특수 기능 › 서버 › <b style="color:#e6edf6;font-weight:600">서비스 인벤토리</b></div>
+        <h2 style="margin:4px 0 0;font-size:18px">서비스 인벤토리</h2>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <span class="axis" role="group" aria-label="축"><a href="#">서비스별(전 법인)</a><a href="#" class="on">법인별 인프라</a></span>
+        <button class="btn" type="button">CSV</button>
+        <button class="btn" type="button">새로고침</button>
+      </div>
+    </div>
+
+    <!-- 결과 배너(등록 직후) -->
+    <div class="band ok" role="status"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" style="margin-top:2px"><circle cx="12" cy="12" r="10"/><path d="m8 12 3 3 5-6"/></svg>
+      <span><b>37대를 ‘WEB’ 에 등록했습니다</b>(KR-HQ) — 신규 31 · 다른 서비스에서 이동 2 · 이미 같은 서비스 4 건너뜀 · <b>드리프트 5건은 검토 탭</b>에 올랐습니다. 이름 규칙 저장: 포함 ‘web-’ → WEB(지금 이 규칙에 걸리는 서버 37대 · 겹침 0). 되돌리기: 아래 표에서 골라 ‘고정 해제’.</span>
+    </div>
+
+    <div class="lay">
+      <div class="card" style="min-width:0">
+        <div style="padding:10px 14px;border-bottom:1px solid #243049"><b>법인 › 폴더 › 서비스</b></div>
+        <div style="padding:8px 10px 4px"><input class="input" type="search" placeholder="법인·서비스 찾기" aria-label="트리 찾기" style="width:100%"></div>
+        <nav style="padding:6px 2px;display:flex;flex-direction:column" aria-label="트리">
+          <a class="tn" href="#"><span class="tw"></span><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18"/></svg><span class="nm">전체 법인</span><span class="cnt">486</span></a>
+          <a class="tn" href="#"><span class="tw">▾</span><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 21h18M5 21V5l7-3 7 3v16M9 9h2M13 9h2M9 13h2M13 13h2M9 17h2M13 17h2"/></svg><span class="nm">KR-HQ</span><span class="cnt">168</span></a>
+          <a class="tn" href="#" style="padding-left:16px"><span class="tw">▾</span><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span class="nm">업무시스템</span><span class="cnt">94</span></a>
+          <a class="tn" href="#" style="padding-left:26px"><span class="tw"></span><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="8" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/><rect x="13" y="13" width="8" height="8" rx="1.5"/></svg><span class="nm">ERP</span><span class="badge blue" style="height:16px;font-size:10px">1</span><span class="cnt">25</span></a>
+          <a class="tn on" href="#" style="padding-left:26px"><span class="tw"></span><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="8" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/><rect x="13" y="13" width="8" height="8" rx="1.5"/></svg><span class="nm">WEB</span><span class="badge blue" style="height:16px;font-size:10px">2</span><span class="cnt">69</span></a>
+          <a class="tn" href="#" style="padding-left:16px"><span class="tw">▾</span><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span class="nm">인프라</span><span class="cnt">46</span></a>
+          <a class="tn" href="#" style="padding-left:26px"><span class="tw"></span><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="8" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/><rect x="13" y="13" width="8" height="8" rx="1.5"/></svg><span class="nm">백업</span><span class="cnt">18</span></a>
+          <a class="tn" href="#" style="padding-left:26px"><span class="tw"></span><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="8" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/><rect x="13" y="13" width="8" height="8" rx="1.5"/></svg><span class="nm">DB</span><span class="badge blue" style="height:16px;font-size:10px">1</span><span class="cnt">28</span></a>
+          <a class="tn" href="#" style="padding-left:26px"><span class="tw"></span><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span class="nm">모니터링 <span class="muted">(빈 — 서비스 없음)</span></span><span class="cnt">0</span></a>
+          <a class="tn" href="#" style="padding-left:16px"><span class="tw"></span><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="#fbbf24" stroke-width="2" aria-hidden="true"><path d="M12 3 2 21h20z M12 9v5M12 17h.01"/></svg><span class="nm" style="color:#fbbf24">(미지정)</span><span class="cnt">28</span></a>
+          <a class="tn" href="#"><span class="tw">▸</span><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 21h18M5 21V5l7-3 7 3v16M9 9h2M13 9h2M9 13h2M13 13h2M9 17h2M13 17h2"/></svg><span class="nm">PL-WRO <span class="badge teal" style="height:16px;font-size:10px">엣지</span></span><span class="cnt">74</span></a>
+          <a class="tn" href="#"><span class="tw"></span><span class="faint" style="font-size:12px">… 26개 법인</span></a>
+        </nav>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;padding:8px 10px;border-top:1px solid #243049">
+          <button class="btn sm" type="button">＋ 폴더</button><button class="btn sm" type="button">＋ 서비스</button><button class="btn sm" type="button">이동</button>
+        </div>
+      </div>
+
+      <div class="card" style="min-width:0;display:flex;flex-direction:column;position:relative">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 14px;border-bottom:1px solid #243049">
+          <div style="min-width:0"><span class="muted" style="font-size:12px">KR-HQ › 업무시스템 › </span><b>WEB</b> <span class="badge blue">등급 2</span> <span class="muted" style="font-size:12px">· 구성원 69(VM 32 · 물리 37) · 영향 호스트 6</span></div>
+          <div class="seg" role="group" aria-label="뷰"><a href="#">서비스별</a><a href="#">미지정 28</a><a href="#">매핑 안 된 값 3</a><a href="#">검토 12</a><a href="#">소속 규칙</a><a href="#" class="on">물리 서버 37 <span class="badge new">NEW</span></a></div>
+        </div>
+
+        <!-- 서비스 속성(접힌 한 줄) -->
+        <div style="padding:10px 14px;border-bottom:1px solid #1f2a40">
+          <div class="attr">
+            <div class="f"><label for="a1">등급</label><input id="a1" class="input" value="2" style="min-height:30px"></div>
+            <div class="f"><label for="a2">담당자</label><input id="a2" class="input" value="web-ops@corp.local" style="min-height:30px"></div>
+            <div class="f"><label for="a3">메모</label><input id="a3" class="input" value="대외 웹 · L4 뒤 37대" style="min-height:30px"></div>
+            <div class="f" style="justify-content:flex-end"><button class="btn" type="button" style="min-height:30px;align-self:flex-start;margin-top:18px">저장</button></div>
+          </div>
+        </div>
+
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 14px;border-bottom:1px solid #1f2a40">
+          <input class="input" type="search" placeholder="이 서비스의 물리 서버에서 찾기" aria-label="검색" style="width:300px;max-width:100%">
+          <span class="chip on">물리 서버만 <span class="cb" aria-hidden="true">✓</span></span>
+          <span class="chip">근거: 전체 ▾</span>
+          <span class="muted" style="font-size:12px">37대 · 고정 33 · 스캔 엔트리 4</span>
+          <span style="flex:1"></span>
+          <button class="btn sm" type="button">전체 선택</button>
+        </div>
+
+        <div class="tw2">
+        <table aria-label="WEB 의 물리 서버">
+          <thead><tr>
+            <th style="width:30px"><span class="cb off" aria-label="현재 목록 전부 선택"></span></th>
+            <th class="s">서버</th><th class="s">모델</th><th class="s">서비스태그</th><th class="s">출처</th><th class="s">소속 근거</th><th class="s">전원</th><th class="s">CPU · 메모리</th><th class="s">부품 장애</th>
+          </tr></thead>
+          <tbody>
+            <tr><td><span class="cb off"></span></td><td><b>web-kr-01</b><div class="sub">10.20.1.11</div></td><td>PowerEdge R650</td><td class="mono">7XK2Q93</td><td><span class="badge blue">중앙 iDRAC</span></td><td><span class="badge purple">고정</span> <span class="sub">jh.park · 방금</span></td><td><span class="badge green">켜짐</span></td><td class="mono">18% · 41%</td><td class="muted">0</td></tr>
+            <tr><td><span class="cb off"></span></td><td><b>web-kr-02</b><div class="sub">10.20.1.12</div></td><td>PowerEdge R650</td><td class="mono">7XK2R41</td><td><span class="badge blue">중앙 iDRAC</span></td><td><span class="badge purple">고정</span> <span class="sub">jh.park · 방금</span></td><td><span class="badge green">켜짐</span></td><td class="mono">22% · 39%</td><td class="muted">0</td></tr>
+            <tr><td><span class="cb off"></span></td><td><b>web-kr-04</b><div class="sub">10.20.1.14</div></td><td>PowerEdge R750</td><td class="mono">8ML0Q10</td><td><span class="badge blue">중앙 iDRAC</span></td><td><span class="badge purple">고정</span> <span class="sub">s.kim · 11-20</span></td><td><span class="badge green">켜짐</span></td><td class="mono">31% · 55%</td><td class="muted">0</td></tr>
+            <tr class="sel"><td><span class="cb">✓</span></td><td><b>web-kr-07</b><div class="sub">10.20.1.17 · 자동 판정: 인프라 › 백업(스캔 엔트리 ‘KR-RACK-B’)</div></td><td>HPE DL380 Gen10</td><td class="mono">CZJ91204KX</td><td><span class="badge blue">중앙 iDRAC</span></td><td><span class="badge purple">고정</span> <span class="badge amber">드리프트</span></td><td><span class="badge gray">꺼짐</span></td><td class="muted">—</td><td class="muted">0</td></tr>
+            <tr class="sel"><td><span class="cb">✓</span></td><td><b>web-kr-08</b><div class="sub">10.20.1.18 · 자동 판정: 인프라 › 백업(스캔 엔트리 ‘KR-RACK-B’)</div></td><td>PowerEdge R650</td><td class="mono">7XK2S77</td><td><span class="badge blue">중앙 iDRAC</span></td><td><span class="badge purple">고정</span> <span class="badge amber">드리프트</span></td><td><span class="badge green">켜짐</span></td><td class="mono">9% · 27%</td><td style="color:#f87171;font-weight:700">1</td></tr>
+            <tr><td><span class="cb off"></span></td><td><b>web-kr-09</b><div class="sub">10.20.1.19 · 스캔 엔트리 ‘KR-WEB’</div></td><td>PowerEdge R650</td><td class="mono">7XK2U03</td><td><span class="badge blue">중앙 iDRAC</span></td><td><span class="badge teal">스캔 엔트리</span></td><td><span class="badge green">켜짐</span></td><td class="mono">25% · 44%</td><td class="muted">0</td></tr>
+            <tr><td><span class="cb off"></span></td><td><b>kr-web-lb-01</b><div class="sub">10.20.3.5</div></td><td>PowerEdge R650</td><td class="mono">7XK2T19</td><td><span class="badge gray">OME</span></td><td><span class="badge purple">고정</span> <span class="sub">jh.park · 방금</span></td><td class="muted" title="OME 는 전원 상태를 주지 않음">—</td><td class="muted">—</td><td class="muted">—</td></tr>
+            <tr><td><span class="cb off"></span></td><td><b>web-kr-06</b><div class="sub">10.20.1.16 · ERP 에서 이동</div></td><td>PowerEdge R760</td><td class="mono">9NP3D02</td><td><span class="badge blue">중앙 iDRAC</span></td><td><span class="badge purple">고정</span> <span class="sub">jh.park · 방금</span></td><td><span class="badge green">켜짐</span></td><td class="mono">40% · 61%</td><td class="muted">0</td></tr>
+            <tr><td colspan="9" class="muted" style="text-align:center;padding:10px">… 29대 더</td></tr>
+          </tbody>
+        </table>
+        </div>
+
+        <!-- 이동 대상 선택 팝오버(동작 바 위) -->
+        <div class="pop" role="dialog" aria-label="이동할 폴더(서비스)">
+          <input class="input" type="search" placeholder="폴더·서비스 찾기" aria-label="찾기" style="margin-bottom:6px;min-height:30px">
+          <a class="tn" href="#"><span class="tw">▾</span><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span class="nm">업무시스템</span></a>
+          <a class="tn" href="#" style="padding-left:18px"><span class="tw"></span><span class="nm">ERP</span><span class="cnt">25</span></a>
+          <a class="tn" href="#" style="padding-left:18px;opacity:.5"><span class="tw"></span><span class="nm">WEB <span class="muted">(지금 소속)</span></span><span class="cnt">69</span></a>
+          <a class="tn" href="#"><span class="tw">▾</span><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span class="nm">인프라</span></a>
+          <a class="tn on" href="#" style="padding-left:18px"><span class="tw"></span><span class="nm">백업 <span class="muted">(자동 판정과 같아짐 → 고정 대신 ‘고정 해제’ 권장)</span></span><span class="cnt">18</span></a>
+          <a class="tn" href="#" style="padding-left:18px"><span class="tw"></span><span class="nm">DB</span><span class="cnt">28</span></a>
+          <a class="tn" href="#" style="padding-left:18px"><span class="tw"></span><span class="nm">모니터링 <span class="muted">(서비스 없음)</span></span><span class="badge gray" style="height:16px;font-size:10px">＋ 서비스 만들기</span></a>
+          <div class="faint" style="font-size:11px;padding:6px 8px 2px;border-top:1px solid #243049;margin-top:4px">같은 법인 안에서만 이동할 수 있습니다(법인을 넘는 고정 금지). 폴더에는 서비스가 있어야 등록할 수 있습니다 — 서비스는 사람이 만듭니다.</div>
+        </div>
+
+        <div class="abar" role="region" aria-label="선택한 서버에 할 일">
+          <span style="font-weight:700">선택 <span style="color:#93c5fd">2</span>대</span>
+          <span class="muted" style="font-size:12px">→ 이동</span>
+          <span class="pick" role="button" aria-label="대상 선택"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span class="path">KR-HQ › 인프라 ›</span> 백업 <span class="muted">▴</span></span>
+          <button class="btn primary" type="button">이동 전 확인…</button>
+          <button class="btn" type="button" title="고정을 지우면 자동 판정(스캔 엔트리 ‘KR-RACK-B’ → 백업)으로 돌아갑니다">고정 해제(자동 판정으로)</button>
+          <span style="flex:1"></span>
+          <span class="muted" style="font-size:12px">두 대의 자동 판정이 ‘백업’ 이라 고정 해제만으로 같은 결과가 됩니다(불필요한 고정을 만들지 않음)</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="faint" style="font-size:11.5px">소속 근거 · 전원 · 사용률 · 부품 장애는 서비스별 구성원 표와 같은 값(판정 코어 하나). ‘—’ 는 못 읽은 값이고 0 이 아닙니다.</div>
+  </main>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1240}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

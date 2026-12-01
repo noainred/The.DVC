@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>물리 서버 뷰 — 400px</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+KR:wght@400;500;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+body{margin:0;background:#0a0e17;color:#e6edf6;font-family:"Inter","Noto Sans KR","Apple SD Gothic Neo",sans-serif;font-size:13px}
+a{color:#93c5fd}a:hover{color:#bfdbfe}
+.tb{display:flex;align-items:center;gap:10px;min-height:44px;padding:6px 12px;background:#0f1626;border-bottom:1px solid #243049;flex-wrap:wrap}
+.logo{display:inline-flex;align-items:center;gap:8px;font-weight:800;font-size:13px}
+.logo .v{width:26px;height:26px;border-radius:7px;background:#3b82f6;display:inline-flex;align-items:center;justify-content:center;font-size:13px;color:#fff}
+.ver{font-size:11px;font-weight:700;color:#5eead4;border:1px solid #2dd4bf;border-radius:6px;padding:1px 6px}
+.mock{font-size:11px;font-weight:800;color:#fcd34d;background:rgba(245,158,11,.16);border-radius:6px;padding:2px 7px}
+.input{min-height:36px;border:1px solid #243049;border-radius:8px;background:#0a0e17;color:#e6edf6;font:inherit;font-size:13px;padding:0 10px;box-sizing:border-box}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:36px;padding:0 12px;border-radius:8px;border:1px solid #243049;background:#1a2236;color:#e6edf6;font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap;text-decoration:none}
+.btn.primary{background:#3b82f6;border-color:#3b82f6;color:#fff}
+.card{background:#141b2d;border:1px solid #243049;border-radius:12px}
+.muted{color:#8b9bb4}.faint{color:#5d6b85}
+.mono{font-family:"JetBrains Mono",ui-monospace,monospace;font-variant-numeric:tabular-nums}
+.badge{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 8px;border-radius:999px;font-size:11px;font-weight:600;white-space:nowrap}
+.badge.blue{background:rgba(59,130,246,.15);color:#60a5fa}.badge.gray{background:rgba(139,155,180,.15);color:#8b9bb4}.badge.green{background:rgba(34,197,94,.15);color:#4ade80}.badge.amber{background:rgba(245,158,11,.15);color:#fbbf24}.badge.purple{background:rgba(168,85,247,.15);color:#c084fc}.badge.teal{background:rgba(20,184,166,.16);color:#2dd4bf}
+.badge.new{background:#22d3ee;color:#04101f;font-weight:800;height:16px;font-size:10px;padding:0 6px}
+.seg{display:flex;gap:4px;overflow-x:auto;padding-bottom:2px}
+.seg a{padding:8px 11px;border-radius:8px;border:1px solid #243049;background:#1a2236;color:#8b9bb4;font-weight:600;font-size:12px;text-decoration:none;white-space:nowrap;flex:none;display:inline-flex;align-items:center;gap:6px}
+.seg a.on{background:#3b82f6;border-color:#3b82f6;color:#fff}
+.axis{display:inline-flex;border:1px solid #243049;border-radius:8px;overflow:hidden}
+.axis a{padding:8px 12px;color:#8b9bb4;font-weight:600;text-decoration:none;font-size:12px;white-space:nowrap}
+.axis a.on{background:#3b82f6;color:#fff}
+.chip{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 10px;border-radius:8px;border:1px solid #243049;background:#0f1626;color:#e6edf6;font-size:12px;font-weight:600;white-space:nowrap;flex:none}
+.chip.on{border-color:#3b82f6;background:rgba(59,130,246,.14);color:#93c5fd}
+.cb{width:18px;height:18px;border-radius:4px;border:1px solid #3b82f6;background:#3b82f6;display:inline-flex;align-items:center;justify-content:center;color:#fff;font-size:12px;font-weight:800;flex:none}
+.cb.off{background:transparent;border-color:#5d6b85}
+.sub{font-size:11px;color:#8b9bb4}
+.row{display:grid;grid-template-columns:28px minmax(0,1fr);gap:10px;padding:10px 12px;border-bottom:1px solid #1f2a40;align-items:start}
+.row.sel{background:rgba(59,130,246,.08)}
+.kv{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:5px}
+.abar{position:sticky;bottom:0;display:flex;flex-direction:column;gap:8px;padding:10px 12px;background:#0f1626;border-top:1px solid #3b82f6;box-shadow:0 -6px 18px rgba(0,0,0,.35)}
+.pick{display:flex;align-items:center;gap:6px;min-height:36px;padding:0 10px;border-radius:8px;border:1px solid #3b82f6;background:#0a0e17;color:#e6edf6;font-size:12.5px;font-weight:600;min-width:0}
+.pick .path{color:#8b9bb4;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.hl{background:rgba(245,158,11,.25);border-radius:3px;padding:0 1px}
+.ic{width:14px;height:14px;flex:none}
+</style>
+</helmet>
+
+<div style="min-height:100%;display:flex;flex-direction:column;background:#0a0e17">
+
+  <div class="tb">
+    <button class="btn" type="button" aria-label="메뉴" style="min-height:32px;padding:0 9px">☰</button>
+    <span class="logo"><span class="v">V</span>THE DAVINCI</span>
+    <span class="ver">v2.914</span><span class="mock">MOCK</span>
+    <span style="flex:1"></span>
+    <span class="muted" style="font-size:12px">jh.park</span>
+  </div>
+
+  <main style="display:flex;flex-direction:column;gap:10px;padding:12px 16px 0;min-width:0">
+    <div class="muted" style="font-size:12px">특수 기능 › <b style="color:#e6edf6;font-weight:600">서비스 인벤토리</b></div>
+    <span class="axis" role="group" aria-label="축" style="align-self:flex-start"><a href="#">서비스별(전 법인)</a><a href="#" class="on">법인별 인프라</a></span>
+
+    <!-- 트리는 400px 에서 선택 상자 -->
+    <label style="display:flex;flex-direction:column;gap:4px"><span class="sub">법인 › 폴더 › 서비스</span>
+      <span class="pick" role="button" aria-label="트리에서 고르기"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 21h18M5 21V5l7-3 7 3v16"/></svg><span class="path">KR-HQ</span><span class="muted" style="margin-left:auto">▾</span></span>
+    </label>
+
+    <div class="seg" role="group" aria-label="뷰"><a href="#">서비스별</a><a href="#">미지정 61</a><a href="#">매핑 안 된 값 3</a><a href="#">검토 7</a><a href="#">규칙</a><a href="#" class="on">물리 서버 168 <span class="badge new">NEW</span></a></div>
+
+    <input class="input" type="search" value="web-" aria-label="서버 검색" style="width:100%;border-color:#3b82f6">
+    <div style="display:flex;gap:6px;overflow-x:auto;padding-bottom:2px">
+      <span class="chip">미지정만 <span class="cb off" aria-hidden="true"></span></span>
+      <span class="chip">출처: 전체 ▾</span>
+      <span class="chip">전원: 전체 ▾</span>
+    </div>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+      <span class="muted" style="font-size:12px">‘web-’ 포함 <b style="color:#e6edf6">37대</b> / 168</span>
+      <span style="display:flex;gap:6px"><button class="btn" type="button" style="min-height:30px;font-size:11.5px">전체 선택</button><button class="btn" type="button" style="min-height:30px;font-size:11.5px">해제</button></span>
+    </div>
+
+    <div class="card" style="min-width:0;overflow:hidden">
+      <div class="row sel"><span class="cb" aria-label="web-kr-01 선택">✓</span><div style="min-width:0"><b><span class="hl">web-</span>kr-01</b> <span class="muted mono" style="font-size:11px">7XK2Q93</span><div class="sub">PowerEdge R650 · 10.20.1.11 · 2분 전</div><div class="kv"><span class="badge blue">중앙 iDRAC</span><span class="badge amber">(미지정)</span><span class="badge green">켜짐</span></div></div></div>
+      <div class="row sel"><span class="cb" aria-label="web-kr-02 선택">✓</span><div style="min-width:0"><b><span class="hl">web-</span>kr-02</b> <span class="muted mono" style="font-size:11px">7XK2R41</span><div class="sub">PowerEdge R650 · 10.20.1.12 · 2분 전</div><div class="kv"><span class="badge blue">중앙 iDRAC</span><span class="badge amber">(미지정)</span><span class="badge green">켜짐</span></div></div></div>
+      <div class="row sel"><span class="cb" aria-label="web-kr-04 선택">✓</span><div style="min-width:0"><b><span class="hl">web-</span>kr-04</b> <span class="muted mono" style="font-size:11px">8ML0Q10</span><div class="sub">PowerEdge R750 · 10.20.1.14 · 2분 전</div><div class="kv"><span class="badge blue">중앙 iDRAC</span><span>WEB <span class="badge purple">고정</span></span><span class="badge green">켜짐</span></div></div></div>
+      <div class="row sel"><span class="cb" aria-label="web-kr-06 선택">✓</span><div style="min-width:0"><b><span class="hl">web-</span>kr-06</b> <span class="muted mono" style="font-size:11px">9NP3D02</span><div class="sub">PowerEdge R760 · 10.20.1.16 · 2분 전</div><div class="kv"><span class="badge blue">중앙 iDRAC</span><span>ERP <span class="badge purple">고정</span> <span class="sub">→ WEB 으로 이동</span></span><span class="badge green">켜짐</span></div></div></div>
+      <div class="row sel"><span class="cb" aria-label="web-kr-07 선택">✓</span><div style="min-width:0"><b><span class="hl">web-</span>kr-07</b> <span class="muted mono" style="font-size:11px">CZJ91204KX</span><div class="sub">HPE DL380 Gen10 · 10.20.1.17 · 2분 전</div><div class="kv"><span class="badge blue">중앙 iDRAC</span><span class="badge amber">(미지정)</span><span class="badge gray">꺼짐</span></div></div></div>
+      <div class="row sel"><span class="cb" aria-label="kr-web-lb-01 선택">✓</span><div style="min-width:0"><b>kr-<span class="hl">web-</span>lb-01</b> <span class="muted mono" style="font-size:11px">7XK2T19</span><div class="sub">PowerEdge R650 · 10.20.3.5 · 30분 전</div><div class="kv"><span class="badge gray">OME</span><span class="badge amber">(미지정)</span><span class="muted">전원 —</span></div></div></div>
+      <div class="row sel"><span class="cb" aria-label="web-kr-09 선택">✓</span><div style="min-width:0"><b><span class="hl">web-</span>kr-09</b> <span class="muted mono" style="font-size:11px">7XK2U03</span><div class="sub">PowerEdge R650 · 10.20.1.19 · 2분 전</div><div class="kv"><span class="badge blue">중앙 iDRAC</span><span>WEB <span class="badge teal">스캔 엔트리</span></span><span class="badge green">켜짐</span></div></div></div>
+      <div class="muted" style="text-align:center;padding:10px;font-size:12px">… 30대 더(스크롤)</div>
+    </div>
+    <div class="faint" style="font-size:11px;padding-bottom:10px">고정은 한 번에 500대까지 · 검색은 이름 · 서비스태그 · IP · 모델의 부분 문자열</div>
+  </main>
+
+  <div class="abar" role="region" aria-label="선택한 서버에 할 일">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span style="font-weight:700">선택 <span style="color:#93c5fd">37</span>대 → 폴더(서비스)</span><label style="display:inline-flex;align-items:center;gap:6px;font-size:12px"><span class="cb" aria-hidden="true" style="width:16px;height:16px">✓</span> 규칙으로 저장</label></div>
+    <span class="pick" role="button" aria-label="대상 선택"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span class="path">KR-HQ › 업무시스템 ›</span> <b>WEB</b><span class="muted" style="margin-left:auto">▾</span></span>
+    <div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px"><button class="btn primary" type="button">등록 전 확인…</button><button class="btn" type="button">고정 해제</button></div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":400,"height":1500}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

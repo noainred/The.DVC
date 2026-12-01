@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>등록 전 확인 — 37대를 WEB 에 등록</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+KR:wght@400;500;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+body{margin:0;background:#0a0e17;color:#e6edf6;font-family:"Inter","Noto Sans KR","Apple SD Gothic Neo",sans-serif;font-size:13px}
+a{color:#93c5fd}a:hover{color:#bfdbfe}
+.tb{display:flex;align-items:center;gap:14px;height:44px;padding:0 16px;background:#0f1626;border-bottom:1px solid #243049}
+.logo{display:inline-flex;align-items:center;gap:8px;font-weight:800;font-size:14px}
+.logo .v{width:26px;height:26px;border-radius:7px;background:#3b82f6;display:inline-flex;align-items:center;justify-content:center;font-size:13px;color:#fff}
+.ver{font-size:11px;font-weight:700;color:#5eead4;border:1px solid #2dd4bf;border-radius:6px;padding:1px 6px}
+.mock{font-size:11px;font-weight:800;color:#fcd34d;background:rgba(245,158,11,.16);border-radius:6px;padding:2px 7px}
+.sb{width:236px;flex:none;background:#0f1626;border-right:1px solid #243049;padding:12px 10px;display:flex;flex-direction:column;gap:2px}
+.sb a{display:flex;align-items:center;gap:8px;padding:9px 12px;border-radius:8px;color:#e6edf6;font-weight:600;text-decoration:none;font-size:13px}
+.sb a.on{background:rgba(34,211,238,.12);color:#22d3ee;box-shadow:inset 3px 0 0 #22d3ee}
+.sb .n{margin-left:auto;font-size:11px;color:#8b9bb4;font-weight:600}
+.input{min-height:34px;border:1px solid #243049;border-radius:8px;background:#0a0e17;color:#e6edf6;font:inherit;font-size:13px;padding:0 10px;box-sizing:border-box}
+.btn{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:0 12px;border-radius:8px;border:1px solid #243049;background:#1a2236;color:#e6edf6;font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap;text-decoration:none}
+.btn.primary{background:#3b82f6;border-color:#3b82f6;color:#fff}
+.card{background:#141b2d;border:1px solid #243049;border-radius:12px}
+.muted{color:#8b9bb4}.faint{color:#5d6b85}
+.mono{font-family:"JetBrains Mono",ui-monospace,monospace;font-variant-numeric:tabular-nums}
+.badge{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 8px;border-radius:999px;font-size:11px;font-weight:600;white-space:nowrap}
+.badge.blue{background:rgba(59,130,246,.15);color:#60a5fa}.badge.gray{background:rgba(139,155,180,.15);color:#8b9bb4}.badge.green{background:rgba(34,197,94,.15);color:#4ade80}.badge.amber{background:rgba(245,158,11,.15);color:#fbbf24}.badge.purple{background:rgba(168,85,247,.15);color:#c084fc}.badge.teal{background:rgba(20,184,166,.16);color:#2dd4bf}.badge.red{background:rgba(239,68,68,.15);color:#f87171}
+.lay{display:grid;grid-template-columns:228px minmax(0,1fr);gap:12px;align-items:start}
+.ic{width:14px;height:14px;flex:none}
+table{width:100%;border-collapse:collapse;font-size:12.5px}
+th{text-align:left;font-size:11.5px;font-weight:700;color:#8b9bb4;padding:8px 8px;border-bottom:1px solid #243049;background:#0f1626;white-space:nowrap}
+td{padding:7px 8px;border-bottom:1px solid #1f2a40;vertical-align:middle;white-space:nowrap}
+.cb{width:16px;height:16px;border-radius:4px;border:1px solid #3b82f6;background:#3b82f6;display:inline-flex;align-items:center;justify-content:center;color:#fff;font-size:11px;font-weight:800}
+.cb.off{background:transparent;border-color:#5d6b85}
+.sub{font-size:11px;color:#8b9bb4}
+.dim{position:absolute;inset:0;background:rgba(5,8,15,.68)}
+.modal{position:absolute;left:50%;top:120px;transform:translateX(-50%);width:880px;max-width:calc(100% - 32px);background:#141b2d;border:1px solid #243049;border-radius:14px;box-shadow:0 20px 60px rgba(0,0,0,.6);display:flex;flex-direction:column}
+.mh{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:14px 18px;border-bottom:1px solid #243049}
+.row{display:grid;grid-template-columns:150px minmax(0,1fr) 110px;gap:8px 14px;align-items:center;padding:10px 0;border-bottom:1px solid #1f2a40}
+.row:last-child{border-bottom:0}
+.num{font-size:22px;font-weight:800;text-align:right;font-variant-numeric:tabular-nums}
+.names{display:flex;gap:6px;flex-wrap:wrap}
+.nm{display:inline-flex;align-items:center;height:22px;padding:0 8px;border-radius:6px;background:#0f1626;border:1px solid #243049;font-size:11.5px;font-family:"JetBrains Mono",monospace}
+.opt{display:flex;gap:10px;align-items:flex-start;padding:12px 14px;border-radius:10px;background:rgba(59,130,246,.08);border:1px solid rgba(59,130,246,.35);line-height:1.5}
+.ghost{opacity:.55}
+</style>
+</helmet>
+
+<div style="position:relative;min-height:100%;display:flex;flex-direction:column;background:#0a0e17;overflow:hidden">
+
+  <div class="tb">
+    <span class="logo"><span class="v">V</span>THE DAVINCI</span>
+    <span class="ver">v2.914</span>
+    <span class="mock">MOCK</span>
+    <span style="flex:1"></span>
+    <span class="muted mono" style="font-size:12px">28/28 vCenter <b style="color:#86efac">OK</b> · 12:58:40</span>
+    <span class="muted" style="font-size:12px">jh.park</span>
+  </div>
+
+  <div style="display:flex;flex-wrap:wrap;flex:1;min-width:0">
+  <aside class="sb" aria-label="메뉴">
+    <a href="#">Overview</a><a href="#">Summary</a>
+    <a href="#">서버 <span class="n">6 ▾</span></a><a href="#">스토리지 <span class="n">7 ▾</span></a><a href="#">네트워크 <span class="n">6 ▾</span></a><a href="#">자원관리 <span class="n">3 ▾</span></a><a href="#">자원 최적화 <span class="n">2 ▾</span></a>
+    <a href="#" class="on">특수 기능</a>
+    <a href="#">이슈</a><a href="#">위키</a><a href="#">게시판</a><a href="#">설정 <span class="n">9 ▾</span></a>
+  </aside>
+
+  <main style="flex:999 1 560px;min-width:0;display:flex;flex-direction:column;gap:12px;padding:16px 24px 28px;box-sizing:border-box">
+    <div class="ghost" style="display:flex;flex-direction:column;gap:12px">
+      <div><div class="muted" style="font-size:12px">특수 기능 › 서버 › <b style="color:#e6edf6;font-weight:600">서비스 인벤토리</b></div><h2 style="margin:4px 0 0;font-size:18px">서비스 인벤토리</h2></div>
+      <div class="lay">
+        <div class="card" style="height:720px"><div style="padding:10px 14px;border-bottom:1px solid #243049"><b>법인 › 폴더 › 서비스</b></div><div class="muted" style="padding:12px 14px;font-size:12px">KR-HQ › 업무시스템 › WEB</div></div>
+        <div class="card" style="min-width:0">
+          <div style="padding:10px 14px;border-bottom:1px solid #243049"><b>KR-HQ</b> <span class="muted" style="font-size:12px">· 물리 서버 168대 · ‘web-’ 37대 선택</span></div>
+          <table aria-label="물리 서버(배경)">
+            <thead><tr><th style="width:30px"></th><th>서버</th><th>모델</th><th>서비스태그</th><th>출처</th><th>현재 소속</th><th>전원</th><th>보고</th></tr></thead>
+            <tbody>
+              <tr><td><span class="cb">✓</span></td><td><b>web-kr-01</b></td><td>PowerEdge R650</td><td class="mono">7XK2Q93</td><td><span class="badge blue">중앙 iDRAC</span></td><td><span class="badge amber">(미지정)</span></td><td><span class="badge green">켜짐</span></td><td class="muted">2분 전</td></tr>
+              <tr><td><span class="cb">✓</span></td><td><b>web-kr-02</b></td><td>PowerEdge R650</td><td class="mono">7XK2R41</td><td><span class="badge blue">중앙 iDRAC</span></td><td><span class="badge amber">(미지정)</span></td><td><span class="badge green">켜짐</span></td><td class="muted">2분 전</td></tr>
+              <tr><td><span class="cb">✓</span></td><td><b>web-kr-03</b></td><td>PowerEdge R750</td><td class="mono">8ML0P27</td><td><span class="badge blue">중앙 iDRAC</span></td><td><span class="badge amber">(미지정)</span></td><td><span class="badge green">켜짐</span></td><td class="muted">2분 전</td></tr>
+              <tr><td><span class="cb">✓</span></td><td><b>web-kr-04</b></td><td>PowerEdge R750</td><td class="mono">8ML0Q10</td><td><span class="badge blue">중앙 iDRAC</span></td><td>WEB <span class="badge purple">고정</span></td><td><span class="badge green">켜짐</span></td><td class="muted">2분 전</td></tr>
+              <tr><td><span class="cb">✓</span></td><td><b>web-kr-05</b></td><td>PowerEdge R760</td><td class="mono">9NP3C58</td><td><span class="badge blue">중앙 iDRAC</span></td><td><span class="badge amber">(미지정)</span></td><td><span class="badge green">켜짐</span></td><td class="muted">2분 전</td></tr>
+              <tr><td><span class="cb">✓</span></td><td><b>web-kr-06</b></td><td>PowerEdge R760</td><td class="mono">9NP3D02</td><td><span class="badge blue">중앙 iDRAC</span></td><td>ERP <span class="badge purple">고정</span></td><td><span class="badge green">켜짐</span></td><td class="muted">2분 전</td></tr>
+              <tr><td colspan="8" class="muted" style="text-align:center;padding:10px">… 31대 더</td></tr>
+            </tbody>
+          </table>
+          <div style="height:380px"></div>
+        </div>
+      </div>
+    </div>
+  </main>
+  </div>
+
+  <div class="dim" aria-hidden="true"></div>
+
+  <!-- 등록 전 확인 모달 -->
+  <section class="modal" role="dialog" aria-modal="true" aria-labelledby="mt">
+    <div class="mh">
+      <div style="min-width:0">
+        <h3 id="mt" style="margin:0;font-size:15px">등록 전 확인 — 37대 → <span class="muted" style="font-weight:500">KR-HQ › 업무시스템 ›</span> WEB</h3>
+        <div class="muted" style="font-size:12px;margin-top:3px">서버가 지금 상태로 계산한 결과입니다(저장 전). 등록은 ‘고정’ 으로 저장되고, 아래 수치는 등록 뒤 결과 배너에도 그대로 나옵니다.</div>
+      </div>
+      <button class="btn" type="button" aria-label="닫기" style="min-height:30px;padding:0 10px">✕</button>
+    </div>
+
+    <div style="padding:6px 18px 0">
+      <div class="row">
+        <div><span class="badge green">신규 고정</span></div>
+        <div class="muted" style="font-size:12.5px">지금 (미지정) 이거나 자동 판정만 있는 서버 — WEB 에 고정됩니다</div>
+        <div class="num" style="color:#4ade80">31</div>
+      </div>
+      <div class="row">
+        <div><span class="badge gray">건너뜀</span><div class="sub" style="margin-top:4px">이미 WEB</div></div>
+        <div><div class="muted" style="font-size:12.5px">고정 또는 스캔 엔트리로 이미 WEB 에 소속 — 바꾸지 않습니다(불필요한 고정을 만들지 않음)</div><div class="names" style="margin-top:6px"><span class="nm">web-kr-04</span><span class="nm">web-kr-09</span><span class="nm">web-kr-14</span><span class="nm">web-kr-22</span></div></div>
+        <div class="num" style="color:#8b9bb4">4</div>
+      </div>
+      <div class="row">
+        <div><span class="badge amber">다른 서비스에서 이동</span></div>
+        <div><div class="muted" style="font-size:12.5px">지금 다른 서비스에 <b style="color:#e6edf6">고정</b>되어 있는 서버 — 고정이 WEB 으로 바뀝니다(ERP 에서 빠짐)</div><div class="names" style="margin-top:6px"><span class="nm">web-kr-06 <span class="muted">ERP →</span></span><span class="nm">web-kr-19 <span class="muted">ERP →</span></span></div></div>
+        <div class="num" style="color:#fbbf24">2</div>
+      </div>
+      <div class="row">
+        <div><span class="badge purple">드리프트 생김</span></div>
+        <div><div class="muted" style="font-size:12.5px">자동 판정(스캔 엔트리 ‘KR-RACK-B’ → 인프라 폴더 규칙 등)이 WEB 과 다른 서버 — 고정이 이기고, <b style="color:#e6edf6">검토 탭</b>에 ‘고정 ≠ 자동’ 으로 오릅니다</div><div class="names" style="margin-top:6px"><span class="nm">web-kr-07</span><span class="nm">web-kr-08</span><span class="nm">web-kr-10</span><span class="nm">web-kr-11</span><span class="nm">web-kr-27</span></div></div>
+        <div class="num" style="color:#c084fc">5</div>
+      </div>
+      <div class="row">
+        <div><span class="badge red">등록 안 됨</span></div>
+        <div class="muted" style="font-size:12.5px">법인이 KR-HQ 가 아니거나 법인 귀속이 없는 서버(법인을 넘는 고정 금지). 이번 선택에는 없습니다</div>
+        <div class="num" style="color:#8b9bb4">0</div>
+      </div>
+      <div class="row">
+        <div><span class="badge teal">엣지 보고 오래됨</span></div>
+        <div class="muted" style="font-size:12.5px">등록은 되지만 그 서버의 지표(전원 · 사용률)는 보고가 다시 올 때까지 ‘—’. 이번 선택에는 없습니다</div>
+        <div class="num" style="color:#8b9bb4">0</div>
+      </div>
+    </div>
+
+    <div style="padding:14px 18px 0">
+      <div class="opt">
+        <span class="cb" aria-hidden="true">✓</span>
+        <div style="min-width:0">
+          <div style="font-weight:700">이 검색을 이름 규칙으로 저장 — 포함 ‘web-’ → WEB <span class="muted" style="font-weight:500">(법인 KR-HQ)</span></div>
+          <div class="muted" style="font-size:12px;margin-top:3px">앞으로 KR-HQ 에서 이름에 ‘web-’ 가 들어간 <b style="color:#e6edf6">새 서버는 자동으로 WEB 소속</b>이 됩니다(고정이 아니라 규칙 — ‘소속 규칙’ 탭에서 지울 수 있습니다). 지금 등록한 37대 중 규칙에도 걸리는 서버의 고정은 ‘불필요한 고정’ 으로 검토 탭에 모여 한 번에 지울 수 있습니다. 규칙이 다른 서비스 규칙과 겹치면 그 서버는 검토 탭 ‘이름 규칙이 겹침’ 에 오릅니다.</div>
+          <div class="muted" style="font-size:12px;margin-top:6px">지금 이 규칙에 걸리는 KR-HQ 서버: <b style="color:#e6edf6">37대</b>(선택과 같음) · 다른 서비스 규칙과 겹침 <b style="color:#e6edf6">0</b></div>
+        </div>
+      </div>
+    </div>
+
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:14px 18px 16px">
+      <span class="faint" style="font-size:11.5px">한 번에 500대까지(서버 상한) · 감사 로그에 ‘누가 · 몇 대 · 어느 서비스’ 로 남습니다 · 되돌리기: 검토 탭 ‘자동으로 되돌리기’ 또는 이 뷰 ‘고정 해제’</span>
+      <span style="display:flex;gap:8px">
+        <button class="btn" type="button">취소</button>
+        <button class="btn primary" type="button">37대 등록 + 규칙 저장</button>
+      </span>
+    </div>
+  </section>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1240}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

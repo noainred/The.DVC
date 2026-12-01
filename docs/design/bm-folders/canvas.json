@@ -1,0 +1,23 @@
+{
+  "v": 3,
+  "createdOnFiles": { "v": 1, "at": "2026-12-01T03:55:00Z" },
+  "title": "물리 서버 폴더 등록",
+  "launch": { "view": "canvas" },
+  "pages": [],
+  "boards": {
+    "Main.dc.html":    { "x": 0,    "y": 0,    "w": 1440, "h": 1240, "title": "① 물리 서버 뷰 — 검색 ‘web-’ · 37대 선택", "expand": "fill", "is_interactive": false },
+    "Preview.dc.html": { "x": 1520, "y": 0,    "w": 1440, "h": 1240, "title": "② 등록 전 확인(미리보기) — 신규 · 이동 · 건너뜀 · 드리프트", "expand": "fill", "is_interactive": false },
+    "Folder.dc.html":  { "x": 3040, "y": 0,    "w": 1440, "h": 1240, "title": "③ 폴더 › 서비스 노드 — 등록 뒤 구성원 · 이동 · 해제", "expand": "fill", "is_interactive": false },
+    "Edge.dc.html":    { "x": 0,    "y": 1600, "w": 1440, "h": 1240, "title": "④ 엣지 법인 — 중앙에서 엣지 서버 등록", "expand": "fill", "is_interactive": false },
+    "Narrow.dc.html":  { "x": 1520, "y": 1600, "w": 400,  "h": 1500, "title": "⑤ 400px", "expand": "fill", "is_interactive": false },
+    "AltB.dc.html":    { "x": 2000, "y": 1600, "w": 1440, "h": 1100, "title": "⑥ 대안 B — 독립 도구 ‘물리 서버 폴더’(권장하지 않음)", "expand": "fill", "is_interactive": false }
+  },
+  "order": ["Main.dc.html", "Preview.dc.html", "Folder.dc.html", "Edge.dc.html", "Narrow.dc.html", "AltB.dc.html"],
+  "notes": {
+    "t1": { "x": 0, "y": -300, "text": "시안 A(권장) — 서비스 인벤토리 › 법인별 인프라에 ‘물리 서버’ 뷰: 검색 → 다중 선택 → 폴더(서비스)에 한 번에 등록", "kind": "title1", "maxW": 4480 },
+    "t2": { "x": 0, "y": 1300, "text": "④ 엣지 법인 서버를 중앙에서 등록 · ⑤ 400px · ⑥ 대안 B(독립 도구) 비교용", "kind": "title1", "maxW": 3440 },
+    "s1": { "x": 4560, "y": 0, "w": 440, "fill": "blue", "text": "전제(코드 확인 2026-12-01)\n• 트리(법인 › 폴더 › 서비스)·고정(pins.set, 한 번에 500대)·후보 찾기(이름·서비스태그·IP 부분 문자열, 상한 2,000)·이름 규칙(포함/접두/접미)은 이미 있다(svc-inventory v2.887).\n• 없는 것: 물리 서버 중심 뷰 · 등록 전 미리보기 · ‘검색을 규칙으로 저장’ · 출처(엣지 agent·보고 시각) 열 · 폴더 노드에서 바로 등록.\n• 엣지 서버 등록 = 중앙 저장(고정)만 바뀐다. 엣지와 통신하지 않는다.\n• 법인 귀속 없는 서버는 고정 못 함(통합 서버 인벤토리에서 먼저) — 결정 필요 ①." },
+    "s2": { "x": 4560, "y": 420, "w": 440, "fill": "orange", "text": "모든 법인·서버 이름·서비스태그·수치는 그림용 가상값. 색·글자는 web/src/styles.css :root 토큰." }
+  },
+  "designSystems": []
+}
