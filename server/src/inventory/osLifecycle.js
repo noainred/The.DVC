@@ -210,7 +210,10 @@ export function tableLatestMinor(kind, major, table = LIFECYCLE, now = Date.now(
   const t = Object.hasOwn(table, kind) ? table[kind] : null;
   if (!t || t.policy !== 'latestMinor' || major == null || !t.majors || !Object.hasOwn(t.majors, String(major))) return null;
   const r = t.majors[String(major)];
-  return Number.isSafeInteger(r.latestMinor) ? { latest: r.latestMinor, closed: !!(r.activeEnd && passed(r.activeEnd, now)) } : null;
+  // closed 는 **표를 만든 날** 이미 활성 지원이 끝났을 때만 — 그래야 표의 최신 마이너가 마지막 마이너다(반증 3회차 R3 — 표를 갱신하지 않은 설치본이
+  //   activeEnd 가 지나면 그 사이 나온 마지막 마이너를 모르는 채로 '마지막' 이라 단정했다). now 는 받지만 판정에 쓰지 않는다(표의 지식 시점이 기준).
+  void now;
+  return Number.isSafeInteger(r.latestMinor) ? { latest: r.latestMinor, closed: !!(r.activeEnd && passed(r.activeEnd, Date.parse(`${LIFECYCLE_AS_OF}T23:59:59Z`) + 1000)) } : null;
 }
 
 /** 표 행 하나로 판정(에디션 갈래는 부른 쪽이 고른다). */
@@ -271,6 +274,13 @@ export function lifecycleOf(id, { now = Date.now(), fleetMaxMinor, table = LIFEC
   if (t.policy === 'version') rec = id.version != null && t.versions && Object.hasOwn(t.versions, id.version) ? t.versions[id.version] : null;
   else rec = id.major != null && t.majors && Object.hasOwn(t.majors, String(id.major)) ? t.majors[String(id.major)] : null;
   if (!rec) return none;
+  // LTSC 일 수도 있는 Windows 클라이언트(이름에 'LTSC' 가 없지만 LTSC 와 같은 빌드 · 그 밖 에디션이 아님) — 두 갈래 판정이 갈리면 보류(반증 3회차 R2).
+  if (id.ltscCandidate && editionClass(id.edition) !== 'other' && Object.hasOwn(t.versions || {}, id.ltscCandidate)) {
+    const a = lifecycleOf({ ...id, ltscCandidate: undefined }, { now, fleetMaxMinor, table });
+    const b = lifecycleOf({ ...id, version: id.ltscCandidate, ltsc: true, ltscCandidate: undefined }, { now, fleetMaxMinor, table });
+    if (a.status === b.status) return a;
+    return { ...a, status: 'editionUnknown', note: `LTSC 여부를 알 수 없어 판정을 보류합니다 — 일반 채널 ${a.end || '—'} · ${id.ltscCandidate} ${b.end || '—'} 까지` };
+  }
   if (!(rec.endOther || rec.endIot)) return judgeRec(rec, id, t, now, fleetMaxMinor);
   // 에디션마다 끝이 다른 행(Windows 클라이언트) — 화면이 행에 갈래별 끝을 함께 보이도록 싣는다.
   const editionEnds = { ent: rec.end ?? null, other: rec.endOther ?? null, iot: rec.endIot ?? null };

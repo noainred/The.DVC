@@ -267,7 +267,10 @@ function identifyWindows(d, pretty0) {
   if (build != null) version = isLtsc ? (Object.hasOwn(WIN_LTSC_BUILD, build) ? WIN_LTSC_BUILD[build] : null) : (Object.hasOwn(map, build) ? map[build] : null);
   // 에디션은 이름에 **실제로 있는** 제품 글자 뒤에서 — 빌드로 11 이 된 'Windows 10 Enterprise …' 의 Enterprise 를 버리지 않는다(5축 점검 A-1 · B-2).
   const edition = editionAfter(pretty, 'windows 11') ?? editionAfter(pretty, 'windows 10') ?? null;
-  return { kind, version, major: is11 ? 11 : 10, minor: null, build, point, edition, ltsc: isLtsc };
+  // LTSC 와 같이 쓰는 빌드(1809 = LTSC 2019 · 21H2 = LTSC 2021 …) — open-vm-tools 이름 표에는 'LTSC' 글자가 없어(반증 3회차 R2) 이름에 표식이 없으면
+  //   LTSC 일 수도 있다. 판정은 osLifecycle 이 두 갈래를 비교해 정한다(갈리면 보류 — 서버 17763 과 같은 원칙).
+  const ltscCandidate = !isLtsc && build != null && Object.hasOwn(WIN_LTSC_BUILD, build) ? WIN_LTSC_BUILD[build] : null;
+  return { kind, version, major: is11 ? 11 : 10, minor: null, build, point, edition, ltsc: isLtsc, ...(ltscCandidate ? { ltscCandidate } : {}) };
 }
 
 /** 리눅스 버전 행. nums = 보고된 버전 숫자 [major, minor, patch]. */
@@ -319,7 +322,7 @@ export function identifyOs(detail) {
       kind: w.kind, kindName: w.kind ? OS_KINDS[w.kind].name : (w.kindName || headOf(pretty) || 'Windows'), family: 'windows',
       // 모르는 Windows 는 빌드를 버전 칸에(분류하지 못한 이름이 빌드로 갈리게 — 5축 점검 C-2 · A-4).
       version: w.kind ? w.version : (w.build != null ? String(w.build) : null), major: w.major, minor: w.minor, point: w.point, build: w.build, edition: w.edition,
-      ...(w.ltsc ? { ltsc: true } : {}), elsKernel: false, prerelease, reported,
+      ...(w.ltsc ? { ltsc: true } : {}), ...(w.ltscCandidate ? { ltscCandidate: w.ltscCandidate } : {}), elsKernel: false, prerelease, reported,
     };
   }
   const kind = decideKind(dname, pretty, txt(detail.cpeString));

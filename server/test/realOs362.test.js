@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { identifyOs, configKindOf, configDiffers, numParts, numText, baseName, OS_KINDS } from '../src/inventory/osIdentity.js';
-import { lifecycleOf, LIFECYCLE, LIFE_STATUS, LIFECYCLE_AS_OF } from '../src/inventory/osLifecycle.js';
+import { lifecycleOf, tableLatestMinor, LIFECYCLE, LIFE_STATUS, LIFECYCLE_AS_OF } from '../src/inventory/osLifecycle.js';
 import { buildOsProbe, buildClassify, PROBE_SCHEMA } from '../src/inventory/osProbe.js';
 import { scopedOsProbe } from '../src/routes/admin/opsSettings.js';
 import { lifeBadges, lifeDateText, lifeDateParts, lifeSortKey, sumOrNull, configDiffText, dimValueText, missRateText, gradeText, LIFE_TEXT, LIFE_ORDER, LIFE_TONE, DIM_TEXT } from '../../web/src/views/tools/realOsProbeText.js';
@@ -486,6 +486,39 @@ test('I3 함대 최신 마이너 — 정식판 일반 VM 2대 이상 · 표보�
   // 활성 지원이 끝난 주 버전(Rocky 8 — 2024-05-31)은 표의 8.10 이 마지막 — '8.11' 이 여럿이어도 받지 않는다
   const r8 = buildClassify([E(R('8.10')), E(R('8.10')), E(R('8.11')), E(R('8.11'))], now);
   assert.equal(st(r8, '8.10').supported, 2);
+});
+
+test('I3b 반증 3회차 — 시험판 첫 VM · LTSC 후보 · 표 작성일 기준 closed · 판정 기억 열쇠(R1 · R2 · R3 · R4)', () => {
+  const now = at('2026-12-01');
+  const E = (x, extra = {}) => ({ id: identifyOs(x), on: true, template: false, appliance: false, managed: false, diff: false, old: false, ...extra });
+  const ga = () => E(L('Red Hat Enterprise Linux', '9.4', 'Red Hat Enterprise Linux 9.4 (Plow)'));
+  const beta = E(L('Red Hat Enterprise Linux', '9.4', 'Red Hat Enterprise Linux 9.4 Beta'));
+  // R1: 첫 VM 이 시험판이어도 행의 기한 · 설명은 정식판 기준(순서와 무관)
+  const a = buildClassify([beta, ga(), ga()], now).kinds[0].versions[0];
+  const b = buildClassify([ga(), ga(), beta], now).kinds[0].versions[0];
+  assert.deepEqual({ end: a.end, note: a.note, latest: a.latest }, { end: b.end, note: b.note, latest: b.latest });
+  assert.equal(a.end, '2032-05-31'); assert.equal(a.status.unknown, 1); assert.equal(a.status.notLatestMinor, 2);
+  // R2: 이름에 'LTSC' 가 없는 LTSC 빌드 — Enterprise · 에디션 모름은 보류, Pro 는 일반 채널(Pro 는 LTSC 가 없다)
+  const w = (p, b2) => lifecycleOf(identifyOs(W(p, `${b2}.1`, String(b2))), { now });
+  assert.equal(w('Windows 10 Enterprise, 64-bit (Build 17763.1)', 17763).status, 'editionUnknown');
+  assert.match(w('Windows 10 Enterprise, 64-bit (Build 17763.1)', 17763).note, /LTSC 2019 2029-01-09/);
+  assert.equal(w('Windows 10, 64-bit (Build 19044.1)', 19044).status, 'editionUnknown');
+  assert.equal(w('Windows 10 Pro, 64-bit (Build 17763.1)', 17763).status, 'ended');
+  assert.equal(w('Windows 10 Enterprise LTSC 2019, 64-bit (Build 17763.1)', 17763).status, 'supported');
+  assert.equal(w('Windows 10 Enterprise, 64-bit (Build 18363.1)', 18363).status, 'ended');   // LTSC 와 겹치지 않는 빌드는 그대로
+  assert.equal(identifyOs(W('Windows 10 Enterprise, 64-bit (Build 18363.1)', '18363.1', '18363')).ltscCandidate, undefined);
+  // R3: closed 는 표를 만든 날 기준 — 지금 Rocky 8 은 닫힘, Rocky 9 는 activeEnd(2027-05-31)가 지나도 표가 그 뒤의 마지막 마이너를 모르므로 열림
+  assert.deepEqual(tableLatestMinor('rocky', 8), { latest: 10, closed: true });
+  assert.deepEqual(tableLatestMinor('rocky', 9, undefined, Date.parse('2027-06-02T00:00:00Z')), { latest: 9, closed: false });
+  const r9 = (d) => buildClassify([...Array.from({ length: 3 }, () => E(L('Rocky Linux', '9.9', 'Rocky Linux 9.9'))), E(L('Rocky Linux', '9.10', 'Rocky Linux 9.10')), E(L('Rocky Linux', '9.10', 'Rocky Linux 9.10'))], at(d))
+    .kinds[0].versions.find((v) => v.version === '9.9').status.notLatestMinor;
+  assert.equal(r9('2026-12-01'), 3); assert.equal(r9('2027-06-02'), 3);   // 날짜만 지나 판정이 바뀌지 않는다
+  // R4: 구분 글자(U+0001)를 품은 두 보고가 같은 판정 기억을 쓰지 않는다
+  const x1 = { familyName: 'Linux', distroName: 'Rocky Linux\u0001', distroVersion: '9.4', prettyName: 'x' };
+  const x2 = { familyName: 'Linux', distroName: 'Rocky Linux', distroVersion: '\u00019.4', prettyName: 'x' };
+  const p1 = buildOsProbe([vmOf('a', 'vc1', x1), vmOf('b', 'vc1', x2)], [{ id: 'vc1' }], [], { now: 2 }).classify;
+  const p2 = buildOsProbe([vmOf('b', 'vc1', x2), vmOf('a', 'vc1', x1)], [{ id: 'vc1' }], [], { now: 2 }).classify;
+  assert.deepEqual(p1.summary, p2.summary);
 });
 
 test('I4 보고를 하나도 못 읽었으면 분류 · 분해는 null(0 이 아니다 · C-1 · D-1 · 반증 D7)', () => {

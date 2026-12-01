@@ -97,6 +97,8 @@ suse.com/lifecycle 을 열지 못했다. 릴리스 노트 원본(github.com/SUSE
 
 learn.microsoft.com 을 열지 못했다. 원천은 endoflife.date(원문 https://learn.microsoft.com/windows/release-health/release-information · windows11-release-information)이고,
 웹 검색 요약과도 맞은 값은 '집계 + 검색 요약', 아니면 '집계 1곳'. Enterprise · Education(IoT 는 endIot)과 그 밖 에디션(endOther)의 끝이 다르다('Pro Education' 은 그 밖 — 5축 점검 B-5).
+LTSC 는 보고된 이름에 'LTSC' · 'LTSB' 가 있을 때만 LTSC 행으로 본다 — open-vm-tools 의 이름 표(guest_os.h)에는 그 글자가 없어서, LTSC 와 같은 빌드의
+Enterprise · IoT · 에디션 모름 보고는 일반 채널과 LTSC 판정이 갈리면 '에디션 모름'(판정 보류)이다(반증 3회차 R2 — Windows 판 Tools 의 실제 글자는 확인하지 못했다).
 에디션을 못 읽은 VM 은 두 갈래의 판정이 다르면 '에디션 모름'(판정 보류)이다.
 
 Windows 10 — Enterprise · Education / 그 밖:

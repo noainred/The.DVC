@@ -186,7 +186,8 @@ export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now
   const idMemo = new Map();
   const cfgMemoAll = new Map();
   const identify = (d) => {
-    const key = `${d.familyName ?? ''}\u0001${d.distroName ?? ''}\u0001${d.distroVersion ?? ''}\u0001${d.prettyName ?? ''}\u0001${d.kernelVersion ?? ''}\u0001${d.buildNumber ?? ''}\u0001${d.cpeString ?? ''}`;
+    // 열쇠는 JSON 배열 — 구분 글자를 품은 두 보고가 같은 열쇠가 되지 않게(반증 3회차 R4).
+    const key = JSON.stringify([d.familyName, d.distroName, d.distroVersion, d.prettyName, d.kernelVersion, d.buildNumber, d.cpeString]);
     if (!idMemo.has(key)) idMemo.set(key, identifyOs(d));
     return idMemo.get(key);
   };
@@ -461,7 +462,7 @@ export function buildClassify(entries, now = Date.now()) {
   // 판정 기억 — 같은 판정 입력(종류 · 버전 · 주 · 마이너 · 에디션 갈래 · 연장 커널 · 시험판)은 한 번만(C2-1).
   const lifeMemo = new Map();
   const lifeOf = (id) => {
-    const key = `${id.kind}\u0001${id.version}\u0001${id.major}\u0001${id.minor}\u0001${editionClass(id.edition)}\u0001${id.elsKernel}\u0001${id.prerelease}`;
+    const key = JSON.stringify([id.kind, id.version, id.major, id.minor, editionClass(id.edition), !!id.elsKernel, !!id.prerelease, id.ltscCandidate ?? null]);
     if (!lifeMemo.has(key)) lifeMemo.set(key, lifecycleOf(id, { now, fleetMaxMinor: fleetOf(id) }));
     return lifeMemo.get(key);
   };
@@ -534,7 +535,8 @@ export function buildClassify(entries, now = Date.now()) {
         let ec = 'ent';
         let best = -1;
         for (const c of ['ent', 'iot', 'other', '']) { const n = v.edClass.get(c) || 0; if (n > best) { best = n; ec = c; } }
-        const rep = lifecycleOf({ ...v.sample, edition: ec ? ED_REP[ec] : null, elsKernel: v.general > 0 && v.elsGeneral === v.general }, { now, fleetMaxMinor: fleetOf(v.sample) });
+        //   시험판 표식은 끈다 — 첫 VM 이 베타면 행 전체의 기한 · 설명이 사라졌다(반증 3회차 R1 · 시험판 VM 자신의 상태는 배지 수에 남는다).
+        const rep = lifecycleOf({ ...v.sample, prerelease: false, edition: ec ? ED_REP[ec] : null, elsKernel: v.general > 0 && v.elsGeneral === v.general }, { now, fleetMaxMinor: fleetOf(v.sample) });
         const o = {
           version: v.version, count: v.count, poweredOn: v.poweredOn, appliance: v.appliance, managed: v.managed, configDiff: v.configDiff, configUnread: v.configUnread,
           els: v.els, old: v.old, ageUnknown: v.ageUnknown, status: v.status, end: rep.end, extEnd: rep.extEnd, ext: rep.ext, note: rep.note, latest: rep.latest, latestFrom: rep.latestFrom, grade: rep.grade,
