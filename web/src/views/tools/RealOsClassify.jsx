@@ -81,7 +81,7 @@ export function ClassifyResult({ data }) {
   const rows = [];
   for (const k of c.kinds) for (const v of k.versions || []) rows.push({ k, v });
   const cut = c.kinds.filter((k) => k.versionsOmitted > 0);
-  const held = sumOrNull(s.minorUnknown, s.editionUnknown, s.unknown);
+  const held = sumOrNull(s.minorUnknown, s.editionUnknown, s.prerelease, s.unknown);
   const unListed = (c.unclassified || []).reduce((a, u) => a + (Number.isFinite(u.count) ? u.count : 0), 0);
   const anyIndirect = rows.some(({ v }) => v.grade === 'indirect');
   return (
@@ -99,7 +99,7 @@ export function ClassifyResult({ data }) {
         <Card label="표준 지원 종료 · 유료 연장 별도" value={n(s.standardEnded)} accent={s.standardEnded > 0 ? 'var(--amber)' : undefined} meta="ESM · ESU · LTSS · ELS 등 가입 여부는 알 수 없음" />
         <Card label="최신 마이너 아님" value={n(s.notLatestMinor)} accent={s.notLatestMinor > 0 ? 'var(--amber)' : undefined} meta="최신 마이너로 올려야 업데이트" />
         <Card label="연장 지원 커널" value={n(s.extendedKernel)} meta="끝났거나 뒤처졌지만 TuxCare 등 연장 커널" />
-        <Card label="판정 보류" value={n(held)} meta={`기준 없음 ${n(s.unknown)} · 마이너 모름 ${n(s.minorUnknown)} · 에디션 모름 ${n(s.editionUnknown)}`} />
+        <Card label="판정 보류" value={n(held)} meta={`기준 없음 ${n(s.unknown)} · 마이너 모름 ${n(s.minorUnknown)} · 에디션 모름 ${n(s.editionUnknown)} · 시험판 ${n(s.prerelease)}`} />
         <Card label="지원 중" value={n(s.supported)} meta="일반 VM" />
         <Card label="어플라이언스 — 제조사 관리" value={n(s.appliance)} meta="지원 상태 수에서 따로 셈(분류하지 못한 것 포함)" />
         <Card label="분류하지 못함" value={n(s.unclassified)} meta={`일반 VM — 아래 목록은 어플라이언스 포함 ${n(unListed)}대${c.unclassifiedOmitted ? '(상한 안)' : ''}`} />

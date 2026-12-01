@@ -14,12 +14,13 @@
 //   notLatestMinor  주 버전은 지원 중이지만 최신 마이너가 아니다(Rocky · Alma 는 최신 마이너만 업데이트 — 공식 문구는 출처 문서)
 //   minorUnknown    최신 마이너 정책인 종류인데 보고에 마이너가 없다(판정 보류)
 //   editionUnknown  Windows 클라이언트인데 에디션을 몰라 Enterprise · 그 밖 기한 중 무엇인지 가를 수 없다(판정 보류 — 짧은 기한으로 단정하지 않는다 · 5축 점검 B-2)
+//   prerelease      시험판(베타 · RC · 미리 보기)으로 보고된 VM — 지원 대상이 아니라 판정하지 않는다(판정 보류 · '기준 없음' 과 따로 · 시험 축 2회차 O-2)
 //   standardEnded   표준 지원이 끝났고 유료 연장(ESM · ESU · LTSS · ELS · Extended Support)이 남았다 — 가입 여부는 포탈이 알 수 없다
 //   ended           유료 연장까지 끝났다(또는 연장이 없다)
 //   extendedKernel  끝났거나 최신 마이너가 아닌데 연장 지원 커널(TuxCare ELS 등)을 쓴다 — '지원 종료' 로 단정하지 않는다
 //   unknown         기준 표에 없다(종류 · 버전 · 주 버전)
 
-export const LIFE_STATUS = Object.freeze(['supported', 'notLatestMinor', 'minorUnknown', 'editionUnknown', 'standardEnded', 'ended', 'extendedKernel', 'unknown']);
+export const LIFE_STATUS = Object.freeze(['supported', 'notLatestMinor', 'minorUnknown', 'editionUnknown', 'prerelease', 'standardEnded', 'ended', 'extendedKernel', 'unknown']);
 
 /** 기준 표 작성일 — 화면이 '지원 기준 표 YYYY-MM-DD' 로 밝힌다. */
 export const LIFECYCLE_AS_OF = '2026-12-01';
@@ -33,7 +34,7 @@ const ext = (name, end) => ({ name, end });
  *   policy 'latestMinor' — majors[주]: end(주 버전 지원 끝) · latestMinor(표 작성일 기준 최신 마이너) · eus{마이너: 끝}(RHEL) · ext[](유료 연장 단계)
  *   policy 'major'       — majors[주]: end · ext[] · softEnd/softNote(끝 전에 지원 방식이 바뀌는 날 — Debian 정규 보안 → LTS)
  *   policy 'version'     — versions[버전 행 글자]: end · ext[] · endOther · extOther(Windows 클라이언트 — Enterprise/Education/IoT 가 아닌 에디션) · endIot
- *   state 'ended' | 'active' — 날짜 없이 공식 상태만 확인된 것(Photon). grade 는 그 행의 확인 등급.
+ *   state 'ended' | 'active' — 날짜 없이 상태만 싣는 행(Photon — 공식 · 끝난 지 오래된 옛 Windows · SAC · CentOS 6 · Debian 8/9 · Server 2025 — 간접). grade 는 그 행의 확인 등급.
  */
 export const LIFECYCLE = Object.freeze({
   rocky: {
@@ -308,7 +309,7 @@ export function lifecycleOf(id, { now = Date.now(), fleetMaxMinor, table = LIFEC
   const none = { status: 'unknown', end: null, extEnd: null, ext: [], note: null, latest: null, latestFrom: null, grade: null };
   if (!id || !id.kind) return none;
   // 시험판(베타 · RC · 미리 보기)은 지원 대상이 아니다 — '지원 중' 으로 말하지 않고 판정을 보류한다(5축 점검 B2-N4).
-  if (id.prerelease) return { ...none, note: '시험판(베타 · RC · 미리 보기)으로 보고된 VM — 지원 상태를 판정하지 않습니다' };
+  if (id.prerelease) return { ...none, status: 'prerelease', note: '시험판(베타 · RC · 미리 보기)으로 보고된 VM — 지원 상태를 판정하지 않습니다' };
   const t = Object.hasOwn(table, id.kind) ? table[id.kind] : null;
   if (!t) return none;
   let rec = null;

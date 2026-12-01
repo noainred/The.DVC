@@ -35,7 +35,8 @@
 
 ## `rhel` — Red Hat Enterprise Linux (indirect)
 
-정책 페이지(access.redhat.com/support/policy/updates/errata)를 열지 못했다. Red Hat 소유 코드 데이터(github.com/RedHatInsights/digital-roadmap-backend `src/roadmap/data/systems.py`)와 endoflife.date 가 맞는 값만 넣었다.
+정책 페이지(access.redhat.com/support/policy/updates/errata)를 열지 못했다. 주 버전 끝 · 최신 마이너 · RHEL 7 ELS 는 Red Hat 소유 코드 데이터(github.com/RedHatInsights/digital-roadmap-backend
+`src/roadmap/data/systems.py`)와 endoflife.date 가 맞는 값이고, EUS 날짜는 Insights 데이터 1곳뿐이다(아래).
 - Maintenance Support 끝 7 / 8 / 9 / 10 = 2024-06-30 / 2029-05-31 / 2032-05-31 / 2035-05-31(두 출처 일치 · Rocky · Alma 공식 일정과도 같다).
 - Full Support 끝(표의 activeEnd — 새 마이너 출시가 끝나는 날) 8 / 9 / 10 = 2024-05-31 / 2027-05-31 / 2030-05-31(endoflife.date · Rocky · Alma 활성 지원 끝과 같다).
 - 최신 마이너 8.10 · 9.9 · 10.3 — AlmaLinux 9.9 · 10.3 공식 문서의 'compatible with RHEL 9.9 / 10.3' 과 두 출처 일치.

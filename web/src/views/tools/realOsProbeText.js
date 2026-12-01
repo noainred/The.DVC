@@ -240,7 +240,7 @@ export function probeFileName(now = new Date()) {
 /* ------------------------------ v3.62 실제 OS 2단계 — 분류 결과 · 원인 미상 분해 ------------------------------ */
 
 /** 지원 상태 키(서버 inventory/osLifecycle.js LIFE_STATUS) → 화면 이름 · 배지 색. 심한 것부터. */
-export const LIFE_ORDER = Object.freeze(['ended', 'standardEnded', 'notLatestMinor', 'extendedKernel', 'minorUnknown', 'editionUnknown', 'unknown', 'supported']);
+export const LIFE_ORDER = Object.freeze(['ended', 'standardEnded', 'notLatestMinor', 'extendedKernel', 'minorUnknown', 'editionUnknown', 'prerelease', 'unknown', 'supported']);
 export const LIFE_TEXT = Object.freeze({
   ended: '지원 종료',
   standardEnded: '표준 지원 종료 · 유료 연장 별도',
@@ -248,10 +248,11 @@ export const LIFE_TEXT = Object.freeze({
   extendedKernel: '연장 지원 커널',
   minorUnknown: '마이너 모름',
   editionUnknown: '에디션 모름',
+  prerelease: '시험판',
   unknown: '기준 없음',
   supported: '지원 중',
 });
-export const LIFE_TONE = Object.freeze({ ended: 'red', standardEnded: 'amber', notLatestMinor: 'amber', extendedKernel: 'blue', minorUnknown: 'gray', editionUnknown: 'gray', unknown: 'gray', supported: 'green' });
+export const LIFE_TONE = Object.freeze({ ended: 'red', standardEnded: 'amber', notLatestMinor: 'amber', extendedKernel: 'blue', minorUnknown: 'gray', editionUnknown: 'gray', prerelease: 'gray', unknown: 'gray', supported: 'green' });
 
 /** 상태별 개수({key:n}) → 0 이 아닌 것만 심한 순서로 [{key, text, count, tone}]. */
 export function lifeBadges(status) {

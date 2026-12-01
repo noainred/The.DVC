@@ -299,6 +299,15 @@ function linuxVersion(kind, nums, srcs) {
 }
 
 /**
+ * 판정 기억의 열쇠 — identifyOs 가 읽는 보고 칸 **전부**(osProbe.js 가 같은 보고를 한 번만 판정할 때). 판정이 읽는 칸을 늘리면 이 함수도 함께 늘린다 —
+ * 시험(realOs362 I9)이 이 파일의 `detail.<칸>` · `d.<칸>` 읽기와 이 열쇠를 대조한다(시험 축 2회차 — 열쇠에서 kernelVersion 을 빼도 시험이 통과했다).
+ */
+export function identityInputKey(d) {
+  if (!d || typeof d !== 'object') return 'null';
+  return JSON.stringify([d.familyName, d.distroName, d.distroVersion, d.prettyName, d.kernelVersion, d.buildNumber, d.cpeString]);
+}
+
+/**
  * Tools 보고(detailed) → 판정. 보고가 없으면 null.
  * @returns {{ kind:string|null, kindName:string, family:'linux'|'windows'|null, version:string|null, major:number|null, minor:number|null,
  *            point:string|null, build:number|null, edition:string|null, ltsc?:boolean, elsKernel:boolean, prerelease:boolean, reported:string }}

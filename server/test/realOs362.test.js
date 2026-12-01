@@ -4,8 +4,8 @@ import './_isolateConfig.js';   // 첫 import — 라우트 모듈(opsSettings)�
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { identifyOs, configKindOf, configDiffers, numParts, numText, baseName, OS_KINDS } from '../src/inventory/osIdentity.js';
-import { lifecycleOf, lifeInputKey, tableLatestMinor, LIFECYCLE, LIFE_STATUS, LIFECYCLE_AS_OF } from '../src/inventory/osLifecycle.js';
+import { identifyOs, identityInputKey, configKindOf, configDiffers, numParts, numText, baseName, OS_KINDS } from '../src/inventory/osIdentity.js';
+import { lifecycleOf, lifecycleFacts, lifeInputKey, tableLatestMinor, LIFECYCLE, LIFE_STATUS, LIFECYCLE_AS_OF } from '../src/inventory/osLifecycle.js';
 import { buildOsProbe, buildClassify, PROBE_SCHEMA } from '../src/inventory/osProbe.js';
 import { scopedOsProbe } from '../src/routes/admin/opsSettings.js';
 import { lifeBadges, lifeDateText, lifeDateParts, lifeSortKey, sumOrNull, configDiffText, dimValueText, missRateText, gradeText, LIFE_TEXT, LIFE_ORDER, LIFE_TONE, DIM_TEXT } from '../../web/src/views/tools/realOsProbeText.js';
@@ -500,13 +500,13 @@ test('I3b 반증 3회차 — 시험판 첫 VM · LTSC 후보 · 표 작성일 �
   const b = buildClassify([ga(), ga(), beta], now).kinds[0].versions[0];
   assert.deepEqual({ end: a.end, notes: a.notes, latest: a.latest }, { end: b.end, notes: b.notes, latest: b.latest });
   // 시험판 VM 의 설명은 그 VM 수로 남는다(행이 시험판뿐이어도 '판정하지 않음' 이 보인다 · 반증 7회차 U2)
-  assert.deepEqual(a.notes.find((x) => x.status === 'unknown')?.count, 1);
+  assert.deepEqual(a.notes.find((x) => x.status === 'prerelease')?.count, 1);
   const onlyBeta = buildClassify([beta, beta], now).kinds[0].versions[0];
-  assert.equal(onlyBeta.status.unknown, 2); assert.match(onlyBeta.notes[0].note, /시험판/); assert.equal(onlyBeta.notes[0].count, 2);
+  assert.equal(onlyBeta.status.prerelease, 2); assert.match(onlyBeta.notes[0].note, /시험판/); assert.equal(onlyBeta.notes[0].count, 2);
   // 어플라이언스만 있는 행 — 상태 수가 없으니 설명도 없다(표의 기한 사실만)
   const onlyApp = buildClassify([E(W('Windows 10 Enterprise, 64-bit (Build 17763.1)', '17763.1', '17763'), { appliance: true }), E(W('Windows 10 Enterprise, 64-bit (Build 17763.1)', '17763.1', '17763'), { appliance: true })], now).kinds[0].versions[0];
   assert.deepEqual(onlyApp.notes, []); assert.equal(onlyApp.end, '2021-05-11');
-  assert.equal(a.end, '2032-05-31'); assert.equal(a.status.unknown, 1); assert.equal(a.status.notLatestMinor, 2);
+  assert.equal(a.end, '2032-05-31'); assert.equal(a.status.prerelease, 1); assert.equal(a.status.notLatestMinor, 2);
   // R2: 이름에 'LTSC' 가 없는 LTSC 빌드 — Enterprise · 에디션 모름은 보류, Pro 는 일반 채널(Pro 는 LTSC 가 없다)
   const w = (p, b2) => lifecycleOf(identifyOs(W(p, `${b2}.1`, String(b2))), { now });
   assert.equal(w('Windows 10 Enterprise, 64-bit (Build 17763.1)', 17763).status, 'editionUnknown');
@@ -580,6 +580,62 @@ test('I8 판정 기억 — 열쇠는 판정이 읽는 칸 전부 · 기억 있�
   // T1 재현 — Education 다수 1809 행: 상태는 지원 종료뿐, 설명은 보류가 아니다
   const edu = buildClassify(Array.from({ length: 5 }, () => ({ id: identifyOs(W('Windows 10 Education, 64-bit (Build 17763.1)', '17763.1', '17763')), on: true, template: false, appliance: false, managed: false, diff: false, old: false })), now).kinds[0].versions[0];
   assert.equal(edu.status.ended, 5); assert.ok(!edu.notes.some((x) => /보류/.test(x.note)), JSON.stringify(edu.notes));
+});
+
+test('I9 보고 판정 기억 · 시험 축 2회차 생존 변이 — 열쇠 칸 · CPE · 에디션 · 시험판 낱말 · 상한 섞기 · 상태 행 + 연장 커널 · 분해 모집단 · 표 사실 · 설명 상한', () => {
+  const now = at('2026-12-01');
+  // ① identifyOs 가 읽는 detail.<칸> · d.<칸> 을 전수로 뽑아 열쇠가 모두 담는지(열쇠에서 kernelVersion 을 빼도 시험이 통과했다)
+  const src = fs.readFileSync(new URL('../src/inventory/osIdentity.js', import.meta.url), 'utf8');
+  const fields = new Set([...src.matchAll(/\b(?:detail|d)\.([a-zA-Z]+)/g)].map((m) => m[1]));
+  const keySrc = identityInputKey.toString();
+  for (const f of fields) assert.ok(keySrc.includes(`d.${f}`), `identityInputKey 가 ${f} 를 담지 않음`);
+  // 같은 보고에서 커널만 다른 두 VM(TuxCare)이 같은 기억을 쓰지 않는다
+  const r92 = L('Rocky Linux', '9.2', 'Rocky Linux 9.2');
+  const p2 = buildOsProbe([vmOf('a', 'vc1', r92), vmOf('b', 'vc1', { ...r92, kernelVersion: '5.14.0-284.1101.el9_2.tuxcare.7.els15.x86_64' })], [{ id: 'vc1' }], [], { now }).classify;
+  const v92 = p2.kinds[0].versions[0];
+  assert.equal(v92.els, 1); assert.equal(v92.status.extendedKernel, 1); assert.equal(v92.status.notLatestMinor, 1);
+  // ② CPE — 다른 제품(RHCOS)은 CPE 로 되살아나지 않고, CentOS Stream 은 CPE(centos:centos)보다 이름이 이긴다
+  assert.equal(identifyOs({ ...L('Red Hat Enterprise Linux CoreOS', '4.14', 'Red Hat Enterprise Linux CoreOS 414.92'), cpeString: 'cpe:/o:redhat:enterprise_linux:9::coreos' }).kind, null);
+  assert.equal(identifyOs({ ...L('CentOS Stream', '9', 'CentOS Stream 9'), cpeString: 'cpe:/o:centos:centos:9' }).kind, 'centos-stream');
+  // 이름이 하나는 다른 제품, 하나는 모름이면 다른 제품이 이긴다
+  assert.equal(identifyOs({ familyName: 'Linux', distroName: 'Red Hat Enterprise Linux CoreOS', distroVersion: '4.14', prettyName: 'xyz 4.14', cpeString: 'cpe:/o:redhat:enterprise_linux:9' }).kind, null);
+  // ③ Education 은 Enterprise 기한(긴 쪽) · 모르는 에디션 낱말은 보류 · 낱말 단위('Professional' 은 'pro' 가 아니다)
+  const w11 = (ed) => lifecycleOf(identifyOs(W(`Windows 11 ${ed}, 64-bit (Build 26100.1)`, '26100.1', '26100')), { now }).status;
+  assert.equal(w11('Education'), 'supported');
+  assert.equal(w11('Business'), 'editionUnknown');
+  assert.equal(w11('Professional'), 'editionUnknown');
+  // ④ 시험판 낱말 각각
+  for (const w of ['Beta', 'RC', 'Alpha', 'Preview', 'Insider Preview', 'Development']) assert.equal(identifyOs(L('Rocky Linux', '9.4', `Rocky Linux 9.4 ${w}`)).prerelease, true, w);
+  assert.equal(identifyOs(L('Rocky Linux', '9.4', 'Rocky Linux 9.4 (Blue Onyx)')).prerelease, false);
+  assert.equal(lifecycleOf(identifyOs(L('Rocky Linux', '9.4', 'Rocky Linux 9.4 Beta')), { now }).status, 'prerelease');
+  // ⑤ 상한 고르기는 입력 순서와 무관(섞어서 넣는다)
+  const entries = [];
+  for (let m = 47; m >= 0; m -= 1) for (let i = 0; i < (m < 8 ? 10 : 1); i += 1) entries.push({ id: identifyOs(L('Rocky Linux', `8.${m}`, `Rocky Linux 8.${m}`)), on: true, template: false, appliance: false, managed: false, diff: false, old: false });
+  const vs = buildClassify(entries.reverse().sort((a, b) => (a.id.minor * 7919) % 13 - (b.id.minor * 7919) % 13), now).kinds[0].versions.map((v) => v.version);
+  for (let m = 0; m < 8; m += 1) assert.ok(vs.includes(`8.${m}`), `8.${m} 잘림(섞은 입력)`);
+  for (let m = 40; m < 48; m += 1) assert.ok(!vs.includes(`8.${m}`), `8.${m} 남음(섞은 입력)`);
+  // ⑥ 상태만 있는 행(CentOS 6) + 연장 커널 → 연장 지원 커널
+  assert.equal(lifecycleOf({ ...identifyOs(L('CentOS Linux', '6', 'CentOS release 6.10')), elsKernel: true }, { now }).status, 'extendedKernel');
+  assert.equal(lifecycleOf(identifyOs(L('CentOS Linux', '6', 'CentOS release 6.10')), { now }).status, 'ended');
+  // ⑦ '2016 or later' 설정 + 버전 모르는 서버는 비교 못 함
+  assert.equal(configDiffers(identifyOs(W('Windows Server Datacenter, 64-bit (Build 17763.1)', '17763.1', '17763')), configKindOf('Microsoft Windows Server 2016 or later (64-bit)')), null);
+  // ⑧ 분해 모집단 — 보고 있음 쪽도 Tools 11.2 이상 · 실행 중만
+  const ob = buildOsProbe([
+    vmOf('a', 'vc1', null), vmOf('b', 'vc1', r92, { toolsVersion: '11296' }), vmOf('c', 'vc1', r92, { toolsStatus: 'NOT_RUNNING' }), vmOf('d', 'vc1', r92),
+  ], [{ id: 'vc1' }], [], { now }).otherBreakdown;
+  assert.deepEqual(ob.population, { reported: 1, missing: 1 });
+  // ⑨ 기준 표 사실 — 연장 끝은 마지막 단계 · 상태만 있는 행 · 확인 등급
+  const fu = lifecycleFacts(identifyOs(L('Ubuntu', '20.04', 'Ubuntu 20.04.6 LTS')));
+  assert.equal(fu.extEnd, '2035-05-31'); assert.equal(fu.ext.length, 2); assert.equal(fu.grade, 'official');
+  assert.equal(lifecycleFacts(identifyOs(L('VMware Photon OS', '5.0', 'VMware Photon OS/Linux'))).state, 'active');
+  assert.equal(lifecycleFacts(identifyOs(L('SLES', '15.4', 'SUSE Linux Enterprise Server 15 SP4'))).grade, 'indirect');
+  assert.deepEqual(lifecycleFacts(identifyOs(L('Kylin', '10', 'Kylin 10'))).end, null);
+  // ⑩ 설명 상한 — 넘으면 잘라낸 수를 싣는다
+  const many = buildClassify([
+    { id: identifyOs(W('Windows 10 Enterprise, 64-bit (Build 17763.1)', '17763.1', '17763')), on: true, template: false, appliance: false, managed: false, diff: false, old: false },
+    { id: identifyOs(W('Windows 10 Enterprise, 64-bit (Build 17763.1) Beta', '17763.1', '17763')), on: true, template: false, appliance: false, managed: false, diff: false, old: false },
+  ], now, { noteMax: 1 }).kinds[0].versions[0];
+  assert.equal(many.notes.length, 1); assert.equal(many.notesOmitted, 1);
 });
 
 test('I4 보고를 하나도 못 읽었으면 분류 · 분해는 null(0 이 아니다 · C-1 · D-1 · 반증 D7)', () => {

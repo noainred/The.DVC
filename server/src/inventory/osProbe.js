@@ -6,7 +6,7 @@
 //   O(N) 한 번 순회 · 목록마다 상한 + 잘라낸 개수(조용히 자르지 않는다).
 import { toolsAtLeast, toolsVersionParts } from './guestDetail.js';
 import { toolsRead, toolsRunningOf } from './vmToolsDist.js';   // 19회차: Tools 를 읽었는가 — 판정 하나(REST 폴백은 Tools 를 읽지 않는다)
-import { identifyOs, configKindOf, configDiffers } from './osIdentity.js';   // v3.62(실제 OS 2단계): 판정 코어
+import { identifyOs, identityInputKey, configKindOf, configDiffers } from './osIdentity.js';   // v3.62(실제 OS 2단계): 판정 코어
 import { lifecycleOf, lifecycleFacts, lifeInputKey, tableLatestMinor, LIFECYCLE_AS_OF, LIFE_STATUS } from './osLifecycle.js';
 import { osKind } from './osKind.js';   // 설정된 OS 계열 — 판정 하나(5축 점검 E-5 — 분해 칸이 사본 판정으로 osKind 와 갈렸다)
 
@@ -187,8 +187,8 @@ export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now
   const idMemo = new Map();
   const cfgMemoAll = new Map();
   const identify = (d) => {
-    // 열쇠는 JSON 배열 — 구분 글자를 품은 두 보고가 같은 열쇠가 되지 않게(반증 3회차 R4).
-    const key = JSON.stringify([d.familyName, d.distroName, d.distroVersion, d.prettyName, d.kernelVersion, d.buildNumber, d.cpeString]);
+    // 열쇠는 판정 함수 옆 하나(identityInputKey — JSON 배열 · 판정이 읽는 칸 전부 · 반증 3회차 R4 · 시험 축 2회차).
+    const key = identityInputKey(d);
     if (!idMemo.has(key)) idMemo.set(key, identifyOs(d));
     return idMemo.get(key);
   };
@@ -438,9 +438,9 @@ const FLEET_MIN_VMS = 2;
  * 어플라이언스(제품 정보가 있는 VM)는 지원 상태 경고에서 **따로 센다**(사용자 결정 2026-12-01 — 제조사 제품 업데이트로만 OS 가 올라간다).
  *   분류하지 못한 어플라이언스도 어플라이언스로 센다(반증 D8) — summary: 상태 합(일반 · 분류됨) + appliance(전부) + unclassified(일반) = vms.
  * 설정값과 다름은 설정값을 못 읽었거나 비교할 수 없으면 configUnread 로 따로 센다(같다 · 다르다로 단정하지 않는다).
- * 행의 기한 · 설명은 VM 순서와 무관하게 정한다 — 그 행의 표 항목을 대표 판정(연장 커널 아님 · Enterprise 갈래)으로 읽는다(5축 점검 B-6).
+ * 행의 기한은 기준 표 사실(lifecycleFacts), 설명은 VM 마다 판정한 설명의 (상태, 설명)별 대수다 — 행 대표 판정은 두지 않는다(반증 7회차 구조 재설계).
  */
-export function buildClassify(entries, now = Date.now()) {
+export function buildClassify(entries, now = Date.now(), { noteMax = NOTE_MAX } = {}) {
   // 함대에서 본 가장 높은 마이너(종류 · 주 버전별) — 기준 표가 만들어진 뒤 나온 마이너가 보이면 그것이 최신이다(osLifecycle.js).
   //   시험판 · 템플릿 · 어플라이언스 보고는 빼고, 표의 최신보다 FLEET_AHEAD_MAX 넘게 앞선 값은 받지 않는다(이상값 하나가 같은 주 버전 전체를 흔들지 않게).
   const seen = new Map();   // 종류 · 주 · 마이너 → 보고한 정식판 일반 VM 수
@@ -539,7 +539,7 @@ export function buildClassify(entries, now = Date.now()) {
           els: v.els, old: v.old, ageUnknown: v.ageUnknown, status: v.status,
           end: f.end, extEnd: f.extEnd, ext: f.ext, latest: f.latest, latestFrom: f.latestFrom, grade: f.grade, state: f.state,
           ...(f.editionEnds ? { editionEnds: f.editionEnds } : {}),
-          notes: notes.slice(0, NOTE_MAX), notesOmitted: Math.max(0, notes.length - NOTE_MAX),
+          notes: notes.slice(0, noteMax), notesOmitted: Math.max(0, notes.length - noteMax),
         };
         putTop(o, 'points', v.points); putTop(o, 'editions', v.editions);
         return o;
