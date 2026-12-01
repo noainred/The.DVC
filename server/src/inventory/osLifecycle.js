@@ -257,6 +257,16 @@ function judgeRec(rec, id, t, now, fleetMaxMinor) {
 }
 
 /**
+ * 판정 기억의 열쇠 — lifecycleOf 가 읽는 입력 **전부**(fleetMaxMinor 는 종류 · 주 버전에서 정해지므로 kind · major 로 덮인다).
+ * 판정 입력을 늘리면 이 함수도 함께 늘린다 — 시험(realOs362 I8)이 이 파일의 `id.<칸>` 읽기와 이 열쇠를 대조하고, 기억 없는 직접 판정과 집계를 순서를 섞어 비교한다
+ * (반증 5회차 S1 — 열쇠는 에디션 갈래, 판정은 에디션 글자를 봐서 같은 열쇠에 다른 판정이 나왔다).
+ */
+export function lifeInputKey(id) {
+  if (!id) return 'null';
+  return JSON.stringify([id.kind ?? null, id.version ?? null, id.major ?? null, id.minor ?? null, asciiLower(id.edition).trim(), id.elsKernel === true, id.prerelease === true, id.ltscCandidate ?? null]);
+}
+
+/**
  * 판정(osIdentity.identifyOs 결과) → 지원 상태.
  * @param {object} id
  * @param {{ now?: number, fleetMaxMinor?: number, table?: object }} opts  fleetMaxMinor: 함대에서 본 같은 종류 · 주 버전의 가장 높은 마이너(부른 쪽이 걸러서 준다 —

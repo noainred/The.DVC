@@ -7,7 +7,7 @@
 import { toolsAtLeast, toolsVersionParts } from './guestDetail.js';
 import { toolsRead, toolsRunningOf } from './vmToolsDist.js';   // 19회차: Tools 를 읽었는가 — 판정 하나(REST 폴백은 Tools 를 읽지 않는다)
 import { identifyOs, configKindOf, configDiffers } from './osIdentity.js';   // v3.62(실제 OS 2단계): 판정 코어
-import { lifecycleOf, tableLatestMinor, editionClass, LIFECYCLE_AS_OF, LIFE_STATUS } from './osLifecycle.js';
+import { lifecycleOf, lifeInputKey, tableLatestMinor, editionClass, LIFECYCLE_AS_OF, LIFE_STATUS } from './osLifecycle.js';
 import { osKind } from './osKind.js';   // 설정된 OS 계열 — 판정 하나(5축 점검 E-5 — 분해 칸이 사본 판정으로 osKind 와 갈렸다)
 
 // 2: 점검 1회차 — samples 의 distroAddlVersion · cpeString · buildNumber 가 값별 개수 목록으로 · architecture 가 묶음 키 · vCenter 행 collectSource.
@@ -462,7 +462,7 @@ export function buildClassify(entries, now = Date.now()) {
   // 판정 기억 — 같은 판정 입력(종류 · 버전 · 주 · 마이너 · 에디션 갈래 · 연장 커널 · 시험판)은 한 번만(C2-1).
   const lifeMemo = new Map();
   const lifeOf = (id) => {
-    const key = JSON.stringify([id.kind, id.version, id.major, id.minor, editionClass(id.edition), !!id.elsKernel, !!id.prerelease, id.ltscCandidate ?? null]);
+    const key = lifeInputKey(id);   // 판정 입력 전부 — 열쇠를 여기서 따로 만들지 않는다(반증 5회차 S1)
     if (!lifeMemo.has(key)) lifeMemo.set(key, lifecycleOf(id, { now, fleetMaxMinor: fleetOf(id) }));
     return lifeMemo.get(key);
   };

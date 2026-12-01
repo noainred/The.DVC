@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { identifyOs, configKindOf, configDiffers, numParts, numText, baseName, OS_KINDS } from '../src/inventory/osIdentity.js';
-import { lifecycleOf, tableLatestMinor, LIFECYCLE, LIFE_STATUS, LIFECYCLE_AS_OF } from '../src/inventory/osLifecycle.js';
+import { lifecycleOf, lifeInputKey, tableLatestMinor, LIFECYCLE, LIFE_STATUS, LIFECYCLE_AS_OF } from '../src/inventory/osLifecycle.js';
 import { buildOsProbe, buildClassify, PROBE_SCHEMA } from '../src/inventory/osProbe.js';
 import { scopedOsProbe } from '../src/routes/admin/opsSettings.js';
 import { lifeBadges, lifeDateText, lifeDateParts, lifeSortKey, sumOrNull, configDiffText, dimValueText, missRateText, gradeText, LIFE_TEXT, LIFE_ORDER, LIFE_TONE, DIM_TEXT } from '../../web/src/views/tools/realOsProbeText.js';
@@ -529,6 +529,32 @@ test('I3b 반증 3회차 — 시험판 첫 VM · LTSC 후보 · 표 작성일 �
   const p1 = buildOsProbe([vmOf('a', 'vc1', x1), vmOf('b', 'vc1', x2)], [{ id: 'vc1' }], [], { now: 2 }).classify;
   const p2 = buildOsProbe([vmOf('b', 'vc1', x2), vmOf('a', 'vc1', x1)], [{ id: 'vc1' }], [], { now: 2 }).classify;
   assert.deepEqual(p1.summary, p2.summary);
+});
+
+test('I8 판정 기억 — 열쇠는 판정이 읽는 칸 전부 · 기억 있는 집계 = VM 마다 직접 판정(순서를 섞어도 · 반증 5회차 S1)', () => {
+  // ① 이 파일이 읽는 id.<칸> 을 전수로 뽑아 열쇠 함수가 모두 담는지 본다(판정 입력을 늘리고 열쇠를 잊으면 실패).
+  const src = fs.readFileSync(new URL('../src/inventory/osLifecycle.js', import.meta.url), 'utf8');
+  const fields = new Set([...src.matchAll(/\bid\.([a-zA-Z]+)/g)].map((m) => m[1]));
+  const keySrc = lifeInputKey.toString();
+  for (const f of fields) if (f !== 'ltsc') assert.ok(keySrc.includes(`id.${f}`), `lifeInputKey 가 id.${f} 를 담지 않음`);
+  // ② 같은 빌드에 에디션 · 연장 커널 · 시험판이 섞인 보고 풀 — 결정적 섞기 20번마다 집계와 직접 판정이 같아야 한다.
+  const now = at('2026-12-01');
+  const pool = [
+    ...['Enterprise', 'Education', 'Pro', 'Professional', 'Cloud', 'IoT Enterprise', 'Pro Education', 'Home', ''].flatMap((ed) => [17763, 19044, 26100, 14393, 18363].map((b) => W(`Windows 10${ed ? ` ${ed}` : ''}, 64-bit (Build ${b}.1)`, `${b}.1`, String(b)))),
+    L('Rocky Linux', '9.4', 'Rocky Linux 9.4'), L('Rocky Linux', '9.4', 'Rocky Linux 9.4 Beta'), { ...L('Rocky Linux', '9.4', 'Rocky Linux 9.4'), kernelVersion: 'x.tuxcare.els' },
+    L('Red Hat Enterprise Linux', '9.4', 'Red Hat Enterprise Linux 9.4'), L('CentOS Linux', '7', 'CentOS Linux 7'),
+  ];
+  const direct = {};
+  for (const d of pool) { const id = identifyOs(d); if (!id.kind) continue; const k = `${id.kind} ${id.version}`; const st = lifecycleOf(id, { now }).status; direct[k] ??= {}; direct[k][st] = (direct[k][st] || 0) + 1; }
+  let seed = 7;
+  const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+  for (let r = 0; r < 20; r += 1) {
+    const order = [...pool].sort(() => rnd() - 0.5);
+    const c = buildClassify(order.map((d) => ({ id: identifyOs(d), on: true, template: false, appliance: false, managed: false, diff: false, old: false })), now);
+    const got = {};
+    for (const k of c.kinds) for (const v of k.versions) { const st = Object.fromEntries(Object.entries(v.status).filter(([, n]) => n > 0)); got[`${k.kind} ${v.version}`] = st; }
+    assert.deepEqual(got, direct, `섞기 ${r}`);
+  }
 });
 
 test('I4 보고를 하나도 못 읽었으면 분류 · 분해는 null(0 이 아니다 · C-1 · D-1 · 반증 D7)', () => {
