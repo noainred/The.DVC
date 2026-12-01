@@ -7,6 +7,7 @@ import { STable } from '../../components/STable.jsx';
 import { saveText } from '../../util/saveBlob.js';
 import { Card } from './shared.jsx';
 import { ErrorBox } from '../../components/ui.jsx';
+import { OtherBreakdown, ClassifyResult } from './RealOsClassify.jsx';   // v3.62 실제 OS 2단계
 import { reasonText, applianceOsText, readableOf, collectPhrase, OS_OFF_BANNER, showOsOffBanner, toolsCell, n, pct, at, statusText, topText, managedText, archText, versionSortKey, probeFileName } from './realOsProbeText.js';
 
 const SAMPLE_VIEW = 50;   // 표본 표가 처음에 그리는 행 수 — 넘으면 제목이 밝히고 '모두 보기' 로 펼친다
@@ -39,13 +40,13 @@ export function RealOsProbe({ scope }) {
   return (
     <div className="card" style={{ padding: 14, marginBottom: 14, minWidth: 0 }}>
       <div className="flex gap wrap" style={{ alignItems: 'center', marginBottom: 6 }}>
-        <b style={{ fontSize: 14, marginRight: 'auto' }}>VMware Tools 보고 수집 점검 — 실제 설치 OS 1단계</b>
+        <b style={{ fontSize: 14, marginRight: 'auto' }}>VMware Tools 보고 수집 점검 — 실제 설치 OS</b>
         <button className="logout-btn" style={{ flex: 'none', padding: '7px 14px' }} disabled={busy} onClick={load}>{busy ? '읽는 중…' : '다시 읽기'}</button>
         <button className="login-btn" style={{ flex: 'none', padding: '7px 14px' }} disabled={!data} onClick={save}>JSON 내려받기</button>
       </div>
       <p className="muted" style={{ fontSize: 12, margin: '0 0 10px', lineHeight: 1.6, whiteSpace: 'normal' }}>
         게스트 계정 없이 VMware Tools 가 스스로 보고한 실제 설치 OS(vCenter 8.0.2 이상 · Tools 11.2 이상)를 {collectPhrase(data?.collect, !!data?.demo)}{' '}
-        이 카드는 그 값이 vCenter 별로 얼마나 채워지는지와 실제로 어떤 글자로 오는지를 보여 줍니다. 내려받은 파일에는 VM 이름이 없습니다 — vCenter 이름 · 판, 수집 상태와 오류 문구, OS 종류 · 버전 · 개수, 형식을 못 읽거나 일부만 읽은 보고 원문, 문서에 없는 키의 이름 · 개수와 예시 값, 확장 관리 키, 어플라이언스 제품 · 제조사 · 판이 들어 있습니다(게스트가 보고한 글자는 그대로 실립니다).
+        이 카드는 그 값이 vCenter 별로 얼마나 채워지는지와 실제로 어떤 글자로 오는지를 보여 줍니다. 내려받은 파일에는 VM 이름이 없습니다 — vCenter 이름 · 판, 수집 상태와 오류 문구, OS 종류 · 버전 · 개수, 형식을 못 읽거나 일부만 읽은 보고 원문, 문서에 없는 키의 이름 · 개수와 예시 값, 확장 관리 키, 어플라이언스 제품 · 제조사 · 판, 원인 미상 분해(vCenter · ESXi 판 · Tools 판 · VM 하드웨어 판 · 설정된 OS 계열별 개수), 종류 · 버전 · 지원 상태 분류가 들어 있습니다(게스트가 보고한 글자는 그대로 실립니다).
       </p>
       {showOsOffBanner(data) && <div className="banner warn" style={{ marginBottom: 8 }}>{OS_OFF_BANNER}</div>}
       {data?.demo && <div className="banner" style={{ marginBottom: 8 }}>데모 데이터입니다 — 종류 · 버전 · 개수는 실제 현장 값이 아닙니다.</div>}
@@ -66,6 +67,8 @@ export function RealOsProbe({ scope }) {
               {reasons.map(([k, c]) => <span key={k} className="badge gray" title={k}>{reasonText(k, data.collect, !!data.demo)} {n(c)}</span>)}
             </div>
           )}
+
+          <OtherBreakdown data={data} />
 
           <div style={{ fontSize: 12.5, fontWeight: 700, margin: '6px 0' }}>vCenter별 수집 현황</div>
           <div style={{ overflowX: 'auto', marginBottom: 12 }}>
@@ -98,8 +101,10 @@ export function RealOsProbe({ scope }) {
             </STable>
           </div>
 
+          <ClassifyResult data={data} />
+
           <div style={{ fontSize: 12.5, fontWeight: 700, margin: '6px 0' }}>
-            Tools 가 보고한 OS 종류 · 버전 <span className="muted" style={{ fontWeight: 500 }}>{n((data.samples || []).length)}가지{data.samplesOmitted ? ` · 상한으로 ${n(data.samplesOmitted)}가지 생략(파일에도 없음)` : ''}{!allSamples && (data.samples || []).length > SAMPLE_VIEW ? ` · 위 ${SAMPLE_VIEW}가지만 표시` : ''}</span>
+            Tools 가 보고한 OS 종류 · 버전(보고 그대로) <span className="muted" style={{ fontWeight: 500 }}>{n((data.samples || []).length)}가지{data.samplesOmitted ? ` · 상한으로 ${n(data.samplesOmitted)}가지 생략(파일에도 없음)` : ''}{!allSamples && (data.samples || []).length > SAMPLE_VIEW ? ` · 위 ${SAMPLE_VIEW}가지만 표시` : ''}</span>
             {(data.samples || []).length > SAMPLE_VIEW && (
               <button className="logout-btn" style={{ flex: 'none', padding: '3px 10px', marginLeft: 8, fontSize: 12 }} onClick={() => setAllSamples((v) => !v)}>
                 {allSamples ? `위 ${SAMPLE_VIEW}가지만` : '모두 보기'}

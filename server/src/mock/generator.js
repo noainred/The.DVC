@@ -392,8 +392,21 @@ function mkVmCfg(vm, powered) {
 // v3.54(실제 OS 1단계): VMware Tools 보고 실제 설치 OS(inventory/guestDetail.js parseVmGosProps 와 같은 모양) — 데모 전용 분포.
 //   설정값(guestOS)과 실제 OS 가 다른 경우(CentOS 로 설정한 Rocky · Alma, RHEL 로 설정한 Rocky)와 보고가 없는 경우(Tools 11.2 미만 ·
 //   한 번도 보고하지 않음)가 고루 나오게 idx 로 결정한다. 어플라이언스(vCenter · NSX)는 Photon OS + 제품 정보.
-//   ⚠ Windows 의 실제 보고 글자는 아직 실측 전이다(문서에 예시가 없다 — 1단계 점검이 모은다). 아래 Windows 값은 그림용 가정이다.
+//   v3.62: 글자 모양은 2026-12-01 운영 실측(docs/design/real-os/measured-2026-12-01.md)을 따른다 — Windows 는 'Windows Server 2019, 64-bit (Build …)' ·
+//   Ubuntu 는 배포판 칸에 버전이 섞인 보고 · CentOS 7 의 두 형식 · Photon 의 버전 없는 이름 · TuxCare 연장 커널 · 모르는 배포판(분류하지 못한 이름)까지.
+//   분포(어느 VM 이 무엇인지)는 그림용이다.
 const DEMO_LINUX_OS = {
+  centos7a: { familyName: 'Linux', distroName: 'CentOS Linux', distroVersion: '7', prettyName: 'CentOS Linux 7 (Core)', kernelVersion: '3.10.0-1160.el7.x86_64' },
+  centos7b: { familyName: 'Linux', distroName: 'CentOS', distroVersion: '7.9.2009', prettyName: 'CentOS Linux release 7.9.2009 (Core)', kernelVersion: '3.10.0-1160.102.1.el7.x86_64' },
+  rocky85: { familyName: 'Linux', distroName: 'Rocky Linux', distroVersion: '8.5', prettyName: 'Rocky Linux 8.5 (Green Obsidian)', kernelVersion: '4.18.0-348.el8.0.2.x86_64' },
+  alma92els: { familyName: 'Linux', distroName: 'AlmaLinux', distroVersion: '9.2', prettyName: 'AlmaLinux 9.2 (Turquoise Kodkod)', kernelVersion: '5.14.0-284.1101.el9_2.tuxcare.7.els15.x86_64' },
+  ubu2004: { familyName: 'Linux', distroName: 'Ubuntu 20.04.6 LTS', distroVersion: '20.04', prettyName: 'Ubuntu 20.04.6 LTS', kernelVersion: '5.4.0-177-generic' },
+  sles15sp4: { familyName: 'Linux', distroName: 'SLES', distroVersion: '15.4', prettyName: 'SUSE Linux Enterprise Server 15 SP4', kernelVersion: '5.14.21-150400.24.97-default' },
+  photon3: { familyName: 'Linux', distroName: 'VMware Photon OS', distroVersion: '3.0', prettyName: 'VMware Photon OS/Linux', kernelVersion: '4.19.269-3.ph3' },
+  photon5: { familyName: 'Linux', distroName: 'VMware Photon OS', distroVersion: '5.0', prettyName: 'VMware Photon OS/Linux', kernelVersion: '6.1.124-1.ph5' },
+  kylin10: { familyName: 'Linux', distroName: 'Kylin Linux Advanced Server', distroVersion: 'V10', prettyName: 'Kylin Linux Advanced Server V10 (Lance)', kernelVersion: '4.19.90-52.22.v2207.ky10.x86_64' },
+  win10: { familyName: 'Windows', distroName: 'Windows', distroVersion: '10.0', prettyName: 'Windows 10 Enterprise, 64-bit (Build 18363.657)', kernelVersion: '18363.657', buildNumber: '18363' },
+  win2016: { familyName: 'Windows', distroName: 'Windows', distroVersion: '10.0', prettyName: 'Windows Server 2016, 64-bit (Build 14393.7426)', kernelVersion: '14393.7426', buildNumber: '14393' },
   rocky94: { familyName: 'Linux', distroName: 'Rocky Linux', distroVersion: '9.4', prettyName: 'Rocky Linux 9.4 (Blue Onyx)', kernelVersion: '5.14.0-427.13.1.el9_4.x86_64' },
   rocky810: { familyName: 'Linux', distroName: 'Rocky Linux', distroVersion: '8.10', prettyName: 'Rocky Linux 8.10 (Green Obsidian)', kernelVersion: '4.18.0-553.el8_10.x86_64' },
   alma94: { familyName: 'Linux', distroName: 'AlmaLinux', distroVersion: '9.4', prettyName: 'AlmaLinux 9.4 (Seafoam Ocelot)', kernelVersion: '5.14.0-427.13.1.el9_4.x86_64' },
@@ -404,10 +417,10 @@ const DEMO_LINUX_OS = {
   sles15: { familyName: 'Linux', distroName: 'SLES', distroVersion: '15.5', prettyName: 'SUSE Linux Enterprise Server 15 SP5', kernelVersion: '5.14.21-150500.55.65-default' },
   deb12: { familyName: 'Linux', distroName: 'Debian GNU/Linux', distroVersion: '12', prettyName: 'Debian GNU/Linux 12 (bookworm)', kernelVersion: '6.1.0-25-amd64' },
   photon4: { familyName: 'Linux', distroName: 'VMware Photon OS', distroVersion: '4.0', prettyName: 'VMware Photon OS/Linux', kernelVersion: '5.10.224-1.ph4-esx' },
-  win2022: { familyName: 'Windows', distroName: 'Windows', distroVersion: '10.0', prettyName: 'Microsoft Windows Server 2022 Datacenter', kernelVersion: '20348.2700' },
-  win2019: { familyName: 'Windows', distroName: 'Windows', distroVersion: '10.0', prettyName: 'Microsoft Windows Server 2019 Standard', kernelVersion: '17763.6293' },
+  win2022: { familyName: 'Windows', distroName: 'Windows', distroVersion: '10.0', prettyName: 'Windows Server 2022, 64-bit (Build 20348.3328)', kernelVersion: '20348.3328', buildNumber: '20348' },
+  win2019: { familyName: 'Windows', distroName: 'Windows', distroVersion: '10.0', prettyName: 'Windows Server 2019, 64-bit (Build 17763.1879)', kernelVersion: '17763.1879', buildNumber: '17763' },
 };
-function mkVmGos(vm, powered, toolsVersion) {
+function mkVmGos(vm, powered, toolsVersion, hostVersion = null) {
   const i = vm.idx;
   const at = Date.now() - (i % 360) * 60_000;
   const t = Number(toolsVersion);
@@ -416,7 +429,9 @@ function mkVmGos(vm, powered, toolsVersion) {
   const vapp = appliance ? (i % 106 === 0
     ? { name: 'VMware vCenter Server', vendor: 'VMware Inc.', version: '8.0.3.00300', fullVersion: '8.0.3.00300 Build 24322831' }
     : { name: 'NSX Manager', vendor: 'VMware Inc.', version: '4.1.2.3.0', fullVersion: '4.1.2.3.0.22667789' }) : null;
-  if (!tools112 || i % 13 === 0) return normalizeGos({ at, asked: true, detailed: null, extra: null, raw: null, vapp });
+  // v3.62: 보고가 없는 VM(원인 미상)은 ESXi 7.x 이하 호스트에 몰리게 — 원인 미상 분해 카드가 데모에서도 한 칸에 몰린 모습을 보이게(그림용 가정).
+  const oldHost = typeof hostVersion === 'string' && /^[67]\./.test(hostVersion);
+  if (!tools112 || (oldHost ? i % 4 !== 0 : i % 29 === 0)) return normalizeGos({ at, asked: true, detailed: null, extra: null, raw: null, vapp });
   // 7회차: 판정 갈래(값이 모두 빔 · 일부만 읽음 · 형식 못 읽음)가 데모 화면에도 나오게 — 원문을 수집기와 같은 파서(parseVmGosProps)로 읽는다.
   //   ⚠ 아래 원문은 그림용 가정이다(실측 전 — 실제 Tools 가 이런 글자를 보내는지는 1단계 점검이 모은다).
   const odd = i % 97 === 5 ? "prettyName='' distroName='' familyName=''"
@@ -427,14 +442,15 @@ function mkVmGos(vm, powered, toolsVersion) {
   if (i % 97 === 8) return parseVmGosProps({}, at, { asked: true, missing: [{ path: 'guest.guestDetailedData', fault: 'NoPermission' }, { path: 'config.vAppConfig.product', fault: 'NoPermission' }] });
   const g = String(vm.guestOS || '');
   let k;
-  if (appliance) k = 'photon4';
-  else if (/CentOS/i.test(g)) k = i % 5 < 3 ? (i % 2 ? 'rocky94' : 'rocky810') : i % 5 === 3 ? 'alma94' : 'stream9';
-  else if (/Red Hat/i.test(g)) k = i % 5 === 0 ? 'rocky810' : 'rhel94';
-  else if (/Ubuntu/i.test(g)) k = i % 3 === 0 ? 'ubu2404' : 'ubu2204';
-  else if (/SUSE/i.test(g)) k = 'sles15';
-  else if (/Debian/i.test(g)) k = 'deb12';
-  else if (/2019/.test(g)) k = 'win2019';
-  else k = 'win2022';
+  if (appliance) k = ['photon4', 'photon5', 'photon3', 'alma92els'][i % 4];
+  else if (/CentOS/i.test(g)) k = ['rocky94', 'rocky810', 'centos7a', 'alma94', 'centos7b', 'rocky85', 'stream9'][i % 7];
+  else if (/Red Hat/i.test(g)) k = i % 5 === 0 ? 'rocky810' : i % 5 === 1 ? 'rocky94' : 'rhel94';
+  else if (/Ubuntu/i.test(g)) k = ['ubu2404', 'ubu2204', 'ubu2004'][i % 3];
+  else if (/SUSE/i.test(g)) k = i % 2 ? 'sles15' : 'sles15sp4';
+  else if (/Debian/i.test(g)) k = i % 11 === 0 ? 'kylin10' : 'deb12';
+  else if (/Windows 10/i.test(g)) k = 'win10';
+  else if (/2019/.test(g)) k = i % 7 === 0 ? 'win2016' : 'win2019';
+  else k = i % 9 === 0 ? 'win10' : 'win2022';
   const d = DEMO_LINUX_OS[k];
   return normalizeGos({ at, asked: true, parse: 'ok', detailed: { architecture: 'X86', bitness: '64', ...d }, extra: null, raw: null, vapp });
 }
@@ -855,7 +871,7 @@ export function generateSnapshot() {
         gpu: vm.idx % 17 === 0 ? null : mkVmGpu(hostState, vm.idx, ord), // 템플릿은 GPU 를 받지 않는다
         // v2.697(B10): 구성 속성·장치 위생 — 일부(idx%41)는 아직 수집 전(키 없음)이라 화면의 '수집 중' 을 보인다.
         // v2.906: 로컬 데이터스토어에는 그 호스트(마운트 목록의 한 대)의 VM 디스크만 — 예전에는 모든 호스트 VM 이 로컬 DS 에 놓여 마운트 카드가 '공유 호스트 24대' 였다(화면 판독)
-        ...(vm.idx % 41 === 0 ? {} : { gos: mkVmGos(vm, powered, TOOLS_VERSIONS[vm.idx % TOOLS_VERSIONS.length]) }),   // v3.54 실제 OS(Tools 보고)
+        ...(vm.idx % 41 === 0 ? {} : { gos: mkVmGos(vm, powered, TOOLS_VERSIONS[vm.idx % TOOLS_VERSIONS.length], Number.isFinite(vm.host?.idx) ? ESXI_VERSIONS[(vm.host.idx + site.id.length) % ESXI_VERSIONS.length] : null) }),   // v3.54 실제 OS(Tools 보고) · v3.62 호스트 판
         ...(vm.idx % 41 === 0 ? {} : { cfg: mkVmCfg(vm, powered), dev: mkVmDev(vm, env.datastores.filter((d) => d.storageType !== 'local' || !env.hosts.length || env.hosts[d.idx % env.hosts.length]?.name === vm.host.name).map((d) => d.name), env.networks, SITES.indexOf(site)) }),
         ...((() => { const pc = powered ? mkVmPerfc(vm.idx) : null; return pc ? { perfc: pc } : {}; })()),
       });
