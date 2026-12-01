@@ -263,6 +263,25 @@ test('경로 — 법인(수집 노드)끼리 주소가 겹치면 같은 법인 �
   assert.ok(!r1.steps.some((x) => String(x.dev).startsWith('edgeY')), '다른 법인 경로 표를 근거로 보이지 않는다');
 });
 
+test('주인 고르기 — 이웃이 아닌 다음 홉(루프백)은 같은 법인 장비를 먼저 · 대역(SVI)도 같은 법인 먼저(반증 P4 · 보안 F6)', () => {
+  const K = (ag, d) => `${ag}\u0000c\u0000${d}`;
+  const g = PT.linkGraph([L(K('X', 'leaf1'), 'Ethernet1', K('X', 'spine1'), 'Ethernet1'), L(K('X', 'spine1'), 'Ethernet2', K('X', 'border'), 'Ethernet1'),
+    L(K('Y', 'leaf1'), 'Ethernet1', K('Y', 'spine1'), 'Ethernet1'), L(K('Y', 'spine1'), 'Ethernet2', K('Y', 'border'), 'Ethernet1')]);
+  // X 의 leaf1 에서 루프백 10.255.0.9(이웃 아님) — X border 와 Y border 가 같은 주소
+  const owners = [{ dev: K('A-corp', 'border'), vrf: 'default' }, { dev: K('X', 'border'), vrf: 'default' }, { dev: K('Y', 'border'), vrf: 'default' }];
+  const pk = PT.pickOwner(owners, K('X', 'leaf1'), 'default', { g });
+  assert.equal(pk.pick.dev, K('X', 'border'), '같은 법인 장비(키 순으로 앞선 다른 법인보다 먼저)');
+  assert.equal(pk.cross, false);
+  const other = PT.pickOwner([owners[2]], K('X', 'leaf1'), 'default', { g });
+  assert.equal(other.cross, true, '다른 법인 장비뿐이면 cross 로 밝힌다');
+  // 대역: A 의 대역 SVI 가 두 법인에 있으면 A 쪽 법인 것을 게이트웨이로
+  const ips = [ip(K('A-corp', 'leaf1'), 'Vlan10', '10.1.0.1', 24), ip(K('X', 'leaf1'), 'Vlan10', '10.1.0.1', 24), ip(K('X', 'leaf1'), 'Vlan20', '10.2.0.1', 24)];
+  const t = PT.tracePath({ a: end('A', '10.1.0.5', K('X', 'leaf1'), 'Ethernet5'), b: end('B', '10.2.0.6', K('X', 'leaf1'), 'Ethernet6'),
+    links: [L(K('X', 'leaf1'), 'Ethernet1', K('X', 'spine1'), 'Ethernet1')], ips });
+  assert.equal(t.steps.find((x) => x.kind === 'gateway').dev, K('X', 'leaf1'));
+  assert.equal(t.status, 'ok');
+});
+
 test('주인 고르기 · 가까운 게이트웨이(BFS 한 번) · 대역 색인(긴 접두)', () => {
   const g = PT.linkGraph(LINKS);
   // LLDP 이웃이 같은 VRF 다른 장비보다 앞선다 · 같은 등급 같은 VRF 둘이면 모호

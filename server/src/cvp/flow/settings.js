@@ -32,7 +32,8 @@ export const LIMITS = Object.freeze({
   maxPps: { min: 100, max: 20_000, def: 2_000 },
   fineHours: { min: 6, max: 168, def: 48 },
   edgeHourlyDays: { min: 7, max: 400, def: 30 },
-  centralHourlyDays: { min: 7, max: 400, def: 90 },
+  // 중앙 시간 구간: 7일 이하 조회 · 하루 묶음 만들기 · 늦게 온 엣지 구간 받기에 쓴다(7일 넘는 조회는 하루 묶음) — 기본 30일(엣지 시간 보관과 같게 · 실측 구간당 약 36KB · 법인 28곳 약 0.7GB)
+  centralHourlyDays: { min: 8, max: 400, def: 30 },
   centralDailyDays: { min: 30, max: 1825, def: 400 },
 });
 export const RATE_MAX = 1_000_000;
