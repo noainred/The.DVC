@@ -597,7 +597,10 @@ export async function maskAbsorb(hosts = [], tags = [], { now = Date.now(), out 
     const inOver = new Set();   // 이 흡수의 값 중 이미 메모리에만 있던 것 — 지금 값이다(over 를 비울 때 되돌린다)
     const toOver = new Set();   // 이 흡수의 새 값 중 파일에 쓰지 않을 것
     // 그 종류의 지금 값 전부인가(N8-3) — 더 새 읽기가 이미 그렇게 판정했으면 이 낡은 목록은 전부가 아니다(P10-3)
-    const full = complete?.[k] !== false && (read == null || read >= _matLastFull[k]);
+    // 낡은 목록 = 이 종류를 더 새 읽기가 이미 '지금 값 전부' 로 대조했다 — 그 뒤에 남는 이 목록의 새 값은 지금 값이 아니다(지금 값은 더 새 흡수가 이미 담았다):
+    //   비우지 않고 · 메모리 몫의 빈자리만 채우고 · 담지 못한 수로 세지 않는다(세면 그 요청의 조회 계정 응답이 503 — 10회차 P10-3 반증 시안 (c)).
+    const stale = read != null && read < _matLastFull[k];
+    const full = complete?.[k] !== false && !stale;
     if (full && read != null) _matLastFull[k] = read;
     fullBy[k] = full;
     const forgot = read != null && _matForgot.size ? _matForgot : null;
@@ -633,7 +636,7 @@ export async function maskAbsorb(hosts = [], tags = [], { now = Date.now(), out 
         console.warn(`[rack-db] 가림 재료의 메모리 몫(${MASK_OVER_MAX})이 넘쳐 지금 등록부에 없는 값 ${dropped}건을 버렸습니다 — 그 값이 든 이름은 이제 가리지 않습니다. 재료를 보내는 쪽(엣지 · 등록부)의 고장을 확인하고 가림 집계 화면에서 기록을 정리하세요(10분에 한 번 알립니다).`);
       }
     }
-    for (const v of toOver) { if (over.size < MASK_OVER_MAX) { over.add(v); changed = true; } else shortBy[k] += 1; }
+    for (const v of toOver) { if (over.size < MASK_OVER_MAX) { over.add(v); changed = true; } else if (!stale) shortBy[k] += 1; }
   }
   const short = shortBy.h + shortBy.t;
   if (out) { out.short = short; out.shortBy = shortBy; }

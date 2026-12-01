@@ -93,6 +93,22 @@ test('P10-3: 메모리 몫이 넘친 상태 — 더 새 흡수가 지금 값 전
     assert.equal([...st2.overHosts].filter((h) => h.startsWith('bbb-')).length, 30_000, '지금 값(B)을 버리지 않는다');
     assert.ok(!q.warns.some((w) => /지금 등록부에 없는 값 \d+건을 버렸습니다/.test(w)), q.warns.join('\n'));
     assert.ok(st2.gen >= g1);
+    // I2b 꼴(10회차 반증 정정 ②): 더 새 흡수가 메모리 몫을 **비우지 않고** 끝났어도(넘치지 않음) 낡은 목록은 비우지 않는다 · 낡은 목록의 못 담은 값은 담지 못한 수로 세지 않는다(503 금지)
+    const C = Array.from({ length: 10_000 }, (_, i) => `ccc-${i}.edge.example`);
+    const oldRead2 = R.maskReadMark();   // D 를 읽은 낡은 요청
+    const fresh2 = R.maskReadMark();
+    const outNew = {};
+    await R.maskAbsorb([...B.slice(0, 15_000), ...C.slice(0, 5_000)], [], { read: fresh2, out: outNew });   // 지금 값: B 앞 1.5만 + C 5천
+    q.warns.length = 0;
+    const outOld = {};
+    const D = Array.from({ length: 40_000 }, (_, i) => `ddd-${i}.edge.example`);   // 낡은 요청이 읽은 목록(빈자리 3만보다 많다 — 넘친다)
+    await R.maskAbsorb(D, [], { read: oldRead2, out: outOld });
+    const st3 = await R.maskState();
+    assert.ok(st3.overHosts.has('bbb-0.edge.example') && st3.overHosts.has('ccc-0.edge.example'), '지금 값은 남는다');
+    assert.equal(st3.overHosts.size, 50_000, '낡은 목록은 빈자리만 채웠다');
+    assert.equal(outOld.shortBy.h, 0, '낡은 목록의 못 담은 값은 담지 못한 수가 아니다(그 요청의 조회 계정 응답이 503 이 되지 않게)');
+    assert.equal((await R.maskSeenCounts()).short.h, outNew.shortBy.h, '집계의 담지 못한 수도 새 흡수의 값 그대로');
+    assert.ok(!q.warns.some((w) => /지금 등록부에 없는 값 \d+건을 버렸습니다/.test(w)), q.warns.join('\n'));
     // 번호 없이 부르면(옛 호출 · 시험) 예전처럼 지금 값 전부로 본다
     const out = {};
     await R.maskAbsorb(B, [], { out });
@@ -133,6 +149,11 @@ test('P10-5: 주소 판정은 "맞은 구간이 있는가" — 등록 주소가 
   for (const t of ['A (주소 가림)', '(주소 가림)', 'B 없음']) assert.equal(tm.hasHost(t), await M.scopedSerialHostHit([t], servers), t);
   assert.equal(tm.serial('A (주소 가림)'), '', '출력도 같은 판정');
   assert.equal(T.needleHit('x (주소 가림) y', ix.hostIdx), true);
+  // 합친 구간이 '(주소 가림)' 인 경우(등록 주소 둘이 겹쳐 맞음 — 10회차 반증 보강)도 같다
+  const two = [{ id: 'a', host: '(주소' }, { id: 'b', host: '주소 가림)' }];
+  const ix2 = M.hostIndexOf(M.fleetMaterial(two).hosts);
+  const tm2 = RT._textMaskOfForTest({ admin: false, showSerial: true, ix: ix2 });
+  for (const t of ['A (주소 가림)', '（주소 가림） x']) assert.equal(tm2.hasHost(t), await M.scopedSerialHostHit([t], two), t);
 });
 
 // ── R10U-1 · S9-5 ──
