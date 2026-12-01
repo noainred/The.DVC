@@ -554,7 +554,16 @@ test('I8 판정 기억 — 열쇠는 판정이 읽는 칸 전부 · 기억 있�
     const got = {};
     for (const k of c.kinds) for (const v of k.versions) { const st = Object.fromEntries(Object.entries(v.status).filter(([, n]) => n > 0)); got[`${k.kind} ${v.version}`] = st; }
     assert.deepEqual(got, direct, `섞기 ${r}`);
+    // 행 설명(대표 판정)은 그 행의 다수 VM 상태와 같은 판정에서 나온다 — 대표 상태가 그 행의 상태 수에 실제로 있어야 한다(반증 6회차 T1)
+    for (const k of c.kinds) for (const v of k.versions) {
+      const top = Object.entries(v.status).filter(([, n2]) => n2 > 0).sort((a, b) => b[1] - a[1])[0];
+      if (!top) continue;
+      if (/보류합니다/.test(v.note || '') && !/에디션 모름 \d+대/.test(v.note || '')) assert.ok(v.status.editionUnknown > 0, `${k.kind} ${v.version} 보류 설명인데 보류 VM 없음`);
+    }
   }
+  // T1 재현 — Education 다수 1809 행: 상태는 지원 종료뿐, 설명은 보류가 아니다
+  const edu = buildClassify(Array.from({ length: 5 }, () => ({ id: identifyOs(W('Windows 10 Education, 64-bit (Build 17763.1)', '17763.1', '17763')), on: true, template: false, appliance: false, managed: false, diff: false, old: false })), now).kinds[0].versions[0];
+  assert.equal(edu.status.ended, 5); assert.ok(!/보류/.test(edu.note || ''), edu.note);
 });
 
 test('I4 보고를 하나도 못 읽었으면 분류 · 분해는 null(0 이 아니다 · C-1 · D-1 · 반증 D7)', () => {

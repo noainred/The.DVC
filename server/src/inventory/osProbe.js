@@ -7,7 +7,7 @@
 import { toolsAtLeast, toolsVersionParts } from './guestDetail.js';
 import { toolsRead, toolsRunningOf } from './vmToolsDist.js';   // 19회차: Tools 를 읽었는가 — 판정 하나(REST 폴백은 Tools 를 읽지 않는다)
 import { identifyOs, configKindOf, configDiffers } from './osIdentity.js';   // v3.62(실제 OS 2단계): 판정 코어
-import { lifecycleOf, lifeInputKey, tableLatestMinor, editionClass, LIFECYCLE_AS_OF, LIFE_STATUS } from './osLifecycle.js';
+import { lifecycleOf, lifeInputKey, tableLatestMinor, LIFECYCLE_AS_OF, LIFE_STATUS } from './osLifecycle.js';
 import { osKind } from './osKind.js';   // 설정된 OS 계열 — 판정 하나(5축 점검 E-5 — 분해 칸이 사본 판정으로 osKind 와 갈렸다)
 
 // 2: 점검 1회차 — samples 의 distroAddlVersion · cpeString · buildNumber 가 값별 개수 목록으로 · architecture 가 묶음 키 · vCenter 행 collectSource.
@@ -431,7 +431,6 @@ const zeroStatus = () => Object.fromEntries(LIFE_STATUS.map((k) => [k, 0]));
 const FLEET_AHEAD_MAX = 1;
 /** 함대 마이너를 받아들이려면 그 마이너를 보고한 정식판 일반 VM 이 이만큼 있어야 한다(VM 한 대의 보고가 같은 주 버전 전체를 흔들지 않게 · C2-4). */
 const FLEET_MIN_VMS = 2;
-const ED_REP = Object.freeze({ ent: 'Enterprise', other: 'Pro', iot: 'IoT Enterprise' });
 
 /**
  * v3.62(실제 OS 2단계): 보고 있는 VM 의 판정 → 종류 · 버전 행 · 지원 상태 · 설정값과 다름 · 분류하지 못한 이름.
@@ -493,17 +492,16 @@ export function buildClassify(entries, now = Date.now()) {
     let v = k.versions.get(vkey);
     if (!v) {
       v = {
-        version: id.version, rank: verRank(id), sample: id, count: 0, poweredOn: 0, appliance: 0, managed: 0, configDiff: 0, configUnread: 0, els: 0, elsGeneral: 0, general: 0, old: 0, ageUnknown: 0,
-        status: zeroStatus(), edClass: new Map(), points: new Map(), editions: new Map(),
+        version: id.version, rank: verRank(id), count: 0, poweredOn: 0, appliance: 0, managed: 0, configDiff: 0, configUnread: 0, els: 0, old: 0, ageUnknown: 0,
+        status: zeroStatus(), groups: new Map(), groupsAll: new Map(), points: new Map(), editions: new Map(),
       };
       k.versions.set(vkey, v);
     }
-    if (!appliance) {
-      v.general += 1;
-      if (id.elsKernel) v.elsGeneral += 1;
-      const ec = editionClass(id.edition) ?? '';
-      v.edClass.set(ec, (v.edClass.get(ec) || 0) + 1);
-    }
+    // 행 대표 후보 — 판정 입력(lifeInputKey)이 같은 VM 묶음. 일반 · 정식판 VM 묶음(groups)이 우선, 없으면(전부 어플라이언스 · 시험판) 전체(groupsAll).
+    const gk = lifeInputKey({ ...id, prerelease: false });
+    const ga = v.groupsAll.get(gk) || { n: 0, id };
+    ga.n += 1; v.groupsAll.set(gk, ga);
+    if (!appliance && !id.prerelease) { const g = v.groups.get(gk) || { n: 0, id }; g.n += 1; v.groups.set(gk, g); }
     for (const o of [k, v]) {
       o.count += 1;
       if (on) o.poweredOn += 1;
@@ -530,13 +528,12 @@ export function buildClassify(entries, now = Date.now()) {
       kind: k.kind, name: k.name, family: k.family, count: k.count, poweredOn: k.poweredOn, appliance: k.appliance, managed: k.managed,
       configDiff: k.configDiff, configUnread: k.configUnread, old: k.old, ageUnknown: k.ageUnknown, status: k.status,
       versions: vers.map((v) => {
-        // 행 대표 판정 — 행의 일반 VM 구성으로 정한다(VM 순서와 무관 · B-6): 가장 많은 에디션 갈래(같으면 Enterprise 쪽) ·
-        //   일반 VM 이 모두 연장 커널이면 연장 커널(배지와 설명이 어긋나지 않게 · B2-N1 · N2 · D2-N3).
-        let ec = 'ent';
-        let best = -1;
-        for (const c of ['ent', 'iot', 'other', '']) { const n = v.edClass.get(c) || 0; if (n > best) { best = n; ec = c; } }
-        //   시험판 표식은 끈다 — 첫 VM 이 베타면 행 전체의 기한 · 설명이 사라졌다(반증 3회차 R1 · 시험판 VM 자신의 상태는 배지 수에 남는다).
-        const rep = lifecycleOf({ ...v.sample, prerelease: false, edition: ec ? ED_REP[ec] : null, elsKernel: v.general > 0 && v.elsGeneral === v.general }, { now, fleetMaxMinor: fleetOf(v.sample) });
+        // 행 대표 판정 — **그 행에서 가장 많은 실제 판정 입력**(일반 · 정식판 VM 의 lifeInputKey 묶음 · 같은 수면 열쇠 글자 순)으로 판정한다(VM 순서와 무관 · B-6).
+        //   예전에는 에디션 갈래로 지은 가상의 입력('Enterprise')을 써서, 갈래 판정과 실제 판정이 다르면 설명이 배지와 어긋났다
+        //   (B2-N1 · N2 · D2-N3 · 반증 3회차 R1 · 6회차 T1 — Education 다수 행에 '보류' 설명). 실제 VM 묶음이라 설명은 늘 다수 VM 의 상태와 같다.
+        const pick = (m) => { let best = null; let bk = ''; for (const [key, g] of m) if (!best || g.n > best.n || (g.n === best.n && key < bk)) { best = g; bk = key; } return best; };
+        const g = pick(v.groups.size ? v.groups : v.groupsAll);
+        const rep = lifecycleOf({ ...g.id, prerelease: false }, { now, fleetMaxMinor: fleetOf(g.id) });
         // 행 대표가 보류가 아닌데 행에 보류(에디션 모름)된 VM 이 있으면 그 사실을 설명에 덧붙인다(배지만 있고 설명이 없었다 · 반증 4회차 Q2).
         const heldN = v.status.editionUnknown || 0;
         const note = heldN > 0 && rep.status !== 'editionUnknown'
