@@ -361,7 +361,7 @@ test('R5 vCenter 관리 화면: 등록부 읽기 오류의 쓰기 거절(503)은
   // 전제: 화면 공용 판정은 503 본문의 reason · code · error 가 '못 읽음' 표지(‘Unreadable’ · ‘-unreadable’ 접미 · ‘usage-unknown’)일 때 서버 사유를 그대로 보인다 —
   //   서버 접속 점검 1회차(2026-11-20) W5 부터 118회차 본문(code 'registry-unreadable')도 걸린다(‘업그레이드 중 · 5분 후 재시도’ 로 바꾸지 않는다). 이 화면은 그와 별개로 registryUnreadable 표지로 배너를 띄운다.
   const sd = stripComments(fs.readFileSync(path.join(WEB, 'components', 'serviceDownText.js'), 'utf8'));
-  assert.match(sd, /\[b\.reason, b\.code, b\.error\]\.some\(\(v\) => typeof v === 'string' && \(\/\(\?:Unreadable\|-unreadable\)\$\/\.test\(v\) \|\| v === 'usage-unknown'\)\)/);   // 132~135회차 error 칸 · 서버 접속 점검 1회차 kebab 표지
+  assert.match(sd, /\[b\.reason, b\.code, b\.error\]\.some\(\(v\) => typeof v === 'string' && \(\/\(\?:Unreadable\|-unreadable\)\$\/\.test\(v\) \|\| v === 'usage-unknown' \|\| v === 'maskUnavailable'\)\)/);   // 132~135회차 error 칸 · 서버 접속 점검 1회차 kebab 표지 · 랙 실장도 9회차 F3 가림 재료 503
   assert.equal(/(?:Unreadable|-unreadable)$/.test('registry-unreadable'), true);
   const rt = stripComments(fs.readFileSync(path.join(SRC, 'routes', 'admin', 'vcenters.js'), 'utf8'));
   assert.match(rt, /res\.status\(503\)\.json\(\{ ok: false, code: 'registry-unreadable', registryUnreadable: true, readError: true,/, '화면이 보는 표지(registryUnreadable)');
