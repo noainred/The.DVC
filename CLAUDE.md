@@ -10,7 +10,7 @@ VMware Global Monitoring Portal — 전세계 분산 vCenter 인프라를 통합
 - 빌드 검증: `npm run verify` (= `npm test` 단위테스트 + `npm run build` 웹빌드). 서버 실행은 `node server/src/index.js`
   - 단위 테스트는 `server/test/*.test.js`(node:test). 핵심 로직 변경 시 테스트를 추가/갱신하고 커밋 전 `npm test` 통과 확인.
 - 오프라인 패키지: `packaging/offline/build-package.sh` (Rocky Linux 9)
-- 의존성: CI(`ci.yml`)의 `npm audit` 는 **critical 만 차단**(v2.478)이고 **`--omit=dev` 기준**이다. 잔여 수용 항목 — 웹 high `d3-color`(3d-force-graph·react-simple-maps·recharts 경유. v2.500 에서 색 문자열이 **전부 프론트 상수**임을 재확인했다: `Topology3D` COLOR 맵·`WorldMap` 상수·`sInfo.color` 계열, 서버 응답에 color 필드 없음 → 외부 입력 도달 불가. override 강제는 지도·차트 회귀 위험이 실익보다 크다), 서버 moderate `exceljs→uuid`(exceljs 는 `uuid.v4` 만 사용 — CVE 는 v3/v5/v6 의 `buf` 인자 경계검사). 개발·빌드 전용 잔여는 v2.500 의 비파괴 `npm audit fix` 로 11→6 건이 됐고, 남은 critical 은 **dev 전용 `vitest`**(Vitest UI 서버가 열려 있을 때만 성립 — `@vitest/ui` 미설치·`--ui` 미사용. 수정본은 4.1.11+ 로 2.1.9 에서 두 메이저 점프라 미적용). 새 critical 이 뜨면 PR 이 막히니 `npm audit --omit=dev` 로 먼저 확인.
+- 의존성: CI(`ci.yml`)의 `npm audit` 는 **critical 만 차단**(v2.478)이고 **`--omit=dev` 기준**이다. 잔여 수용 항목(웹 high `d3-color` · 서버 moderate `exceljs→uuid` · dev 전용 `vitest`)과 근거는 `docs/rules/security-api.md` '의존성 잔여 수용'. 새 critical 이 뜨면 PR 이 막히니 `npm audit --omit=dev` 로 먼저 확인.
 - 소스 NUL 바이트 탐지는 `tr -cd '\000' < 파일 | wc -c` 로(`grep -cP '\x00'` 은 0 을 돌려주는 오탐 — v2.478 문서 오판의 원인). `file` 이 JS 를 'data' 로 분류하면 의심할 것. 분석 에이전트는 `model` 을 지정하지 말고 기본 모델로, 결과를 scratchpad 파일에도 쓰게 하면 12분 안에 돌아온다(2026-09-11 2차 감사 실측).
 - **이 파일은 짧게 유지한다**(2026-10-20 사용자 요청 — 이 파일이 6,209줄·902KB(약 44만 토큰)까지 자라 매 턴·매 하위 에이전트에
   실려 컨텍스트가 자주 찼다). 영역별 규칙·버전별 기록은 아래 **영역별 규칙 문서**(`docs/rules/`)와 디렉터리 CLAUDE.md 에 있다.
@@ -73,7 +73,7 @@ VMware Global Monitoring Portal — 전세계 분산 vCenter 인프라를 통합
 |---|---|
 | `docs/rules/perf-db.md` (27항목) | 성능·DB·폴러 규약 — 폴러·DB 모듈·캐시·대량 쓰기·응답 캐시를 새로 만들거나 고칠 때 |
 | `docs/rules/common.md` (14항목) | 공통 코드·테스트·문서 규약(numOrNull·주석 제거·TDZ·생성기·의존 방향·릴리스 워크플로) — 테스트·스윕·문서 생성기·릴리스 워크플로를 만질 때 |
-| `docs/rules/security-api.md` (24항목) | 보안·라우트·외부 API·감사 로그·라이선스 — server/src/routes/ · publicapi · auth · 압축 해제 · CSP |
+| `docs/rules/security-api.md` (25항목) | 보안·라우트·외부 API·감사 로그·라이선스 — server/src/routes/ · publicapi · auth · 압축 해제 · CSP |
 | `docs/rules/web.md` (53항목) | 웹 화면·메뉴·표·문구 규약 — web/src/ 전반(메뉴·사이드바·표·문구·드롭다운·게시판) |
 | `docs/rules/edge.md` (19항목) | 중앙↔엣지 통신·엣지 로그·통신 점검·토큰 점검·지도·전송 속도·스캔 재개·VM 백업 법인 위임 — server/src/{agent,central,collector,linkcheck,edgelog,portalcheck,commmap,dataflow,devflow,xferspeed,vmclone}/ |
 | `docs/rules/storage.md` (39항목) | 스토리지 모니터링·증가량·Unity/PowerMax·전력·시리얼 — server/src/storage/ · web/src/views/tools/Storage* · bmstor |
@@ -184,14 +184,16 @@ pyportal/ 아래 파일을 만질 때 자동 로드된다. 되돌리면 안 되�
 - **PR 완료 보고 블록**(2026-10-29 사용자 지시 '기억해줘'): PR 까지 끝나면 보고 끝에 항상 다음을 표시한다 —
   `요청`(2026-10-30 추가 '기억해줘' — 사용자가 요청한 내용: 원문 인용 + 진행 중 질문에 고른 선택(범위·검증 수준 등)) · `총 수행시간`(위 규칙대로 큰 대기 항목 괄호 분리) · `시작 시각`·`완료 시각`(**KST**, 시작은 `task_start` epoch 를
   `TZ=Asia/Seoul date -d @<epoch> '+%Y-%m-%d %H:%M'` 로 변환) · `버전`(릴리스했으면 `versions.json` latest 확인값, 문서·개발 도구만이면
-  '릴리스 없음 — 다음 기능 릴리스에 포함') · `링크`(PR · 릴리스 실행 · main ZIP · 브랜치 ZIP).
+  '릴리스 없음 — 다음 기능 릴리스에 포함') · `링크`(PR · 릴리스 실행 · 아래 '실행 가능한 포탈 링크').
 - **모든 표는 제목(헤더) 클릭 정렬**(사용자 요구 '기억해줘'): 새 표는 `<table>` 대신 공용 `components/STable.jsx` 를 쓴다(규칙 상세는
   `docs/rules/web.md`·`components/sortableText.js` — `data-sort`·`data-nosort`·`data-pin`, null·'—' 는 항상 뒤로).
 - **화면이 바뀌는 변경은 Chromium 으로 직접 보고 보고할 것**(v2.507 지시): 1440px·400px · 오류 0 · 가로 넘침 · 클릭 · **스크린샷 직접 판독** ·
   A/B 로 내 결함인지 확정 · 끝나면 목 서버 종료 확인. 실행 방법은 `.claude/skills/verify/SKILL.md` '화면 검증'. 생략했으면 생략 사실을 보고에 적는다.
 - **PR 자동 진행**: 작업 완료 시 별도 요청 없이 PR 을 생성/갱신한다.
-- **PR 완료 시 GitHub 다운로드 링크 자동 안내**: 브랜치 ZIP `https://github.com/noainred/The.DVC/archive/refs/heads/<branch>.zip`,
-  머지됐으면 main ZIP `https://github.com/noainred/The.DVC/archive/refs/heads/main.zip`, 그리고 PR 링크.
+- **모든 작업 끝에 실행 가능한 포탈 링크**(2026-12-01 사용자 '기억해줘' — PR·릴리스 여부와 무관): `versions.json` latest 의 설치본
+  `https://github.com/noainred/The.DVC/releases/download/downloads/` + `vmware-portal-offline-<v>-el9-x64.tar.gz`(`-cent9-`) · `vmware-portal-win-<v>-x64.zip` · 업그레이드 `vmware-portal-<v>.tar.gz`,
+  main ZIP `https://github.com/noainred/The.DVC/archive/refs/heads/main.zip` · 브랜치 ZIP(`<branch>.zip`) · PR. 받아지는지 GET 으로 확인(HEAD 는 서명 주소가 401).
+  공개 데모 주소는 없다 — 지어내지 말 것. 소스 실행은 `npm run build && npm start`(목 데이터) → `http://localhost:4000`.
 - **작업 완료 시 자동 업그레이드가 되도록 반드시 릴리스를 게시**(★사용자 강조): 기능 작업은 버전업·커밋·PR 로 끝내지 말고
   GitHub 릴리스까지 게시하고 `versions.json` 의 `latest` 가 새 버전으로 바뀌었는지 확인해 보고한다
   (`https://github.com/noainred/The.DVC/releases/download/downloads/versions.json`). 게시 누락 = 자동 업그레이드 정지다.
