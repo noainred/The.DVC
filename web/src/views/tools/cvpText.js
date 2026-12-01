@@ -289,6 +289,8 @@ export const ITEM_LABEL = {
   lldp: 'LLDP 이웃', fdb: 'MAC 테이블',
   // v3.41 추가 항목(빈 칸 점검 · ⑧ 이중화)
   switchport: 'VLAN(스위치포트)', lagMember: '포트 채널 소속', mlag: 'MLAG 상태',
+  // v3.62 추가 항목(⑭ 경로 추적 — 부품 주기에 기본 수집 뒤 읽는다)
+  ipIntf: '인터페이스 IP', route: '경로 표', fec: '경로 다음 홉(FEC)', arp: 'ARP',
 };
 export const itemLabel = (k) => ITEM_LABEL[k] || String(k);
 

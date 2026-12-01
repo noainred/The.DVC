@@ -7,6 +7,8 @@
  */
 import { canonicalAgent } from '../../util/agentKey.js';
 import { numOrNull } from '../../util/numOrNull.js';
+import { createChangeLogger } from '../../util/logThrottle.js';
+const warnL3 = createChangeLogger({ windowMs: 30 * 60_000, maxKeys: 64 });
 // central.js 의 공용 판정 — 등록 때 인자로 받는다(import 하면 central.js ↔ 이 파일 순환이 생긴다 — archScan IMPORT_CYCLE_MAX)
 let loadWhy, persistent503, receiveRegistryUnreadable, registryUnreadable, requireCentral, settingsUnreadable, strAgent;
 import { edgeDropSummary } from './storageRoutes.js';
@@ -40,8 +42,21 @@ export function registerCvpIsiduRoutes(centralRouter, deps) {
       : { settings: loadSettings() };
     // v2.935(C-③): epNow — EndpointLocation '지금 조회' 요청(MAC 목록뿐 · 비밀 없음). 엣지가 현지에서 묻고 cvp-data push(ep)로 올린다.
     const servers = serversForAgent(agent);
-    res.json({ ok: true, agent, servers, ...settingsPart, collectNow: takeCvpRequests(agent), epNow: takeEndpointRequests(agent), ...(await cfgBackupPart(agent, servers)) });
+    res.json({ ok: true, agent, servers, ...settingsPart, collectNow: takeCvpRequests(agent), epNow: takeEndpointRequests(agent), ...(await cfgBackupPart(agent, servers)), ...(await flowPart(agent, servers)) });
   });
+
+  /*
+   * v3.62 ⑪ 트래픽 흐름 — cvp-config pull 에 싣는 몫(설정만 — 비밀 없음). 위임 CVP 가 있는 엣지에만(없으면 엣지 수신기를 켤 이유가 없다).
+   *   설정 파일을 못 읽었으면 설정을 싣지 않는다(엣지는 현장 값 유지 — 넓히는 쪽으로 바꾸지 않는다).
+   */
+  async function flowPart(agent, servers) {
+    if (!servers.length) return {};
+    const S = await import('../../cvp/flow/settings.js');
+    let le = null;
+    try { le = S.flowSettingsLoadError(); } catch (x) { le = { reason: x?.message || String(x) }; }
+    if (le) return { flow: { settingsUnreadable: true } };
+    return { flow: { settings: S.edgeFlowSettingsOf(S.loadFlowSettings(), agent) } };   // 더한 송신원은 '*' + 이 엣지 몫만(점검 보안 F7)
+  }
 
   /*
    * v3.60 CVP 설정 백업 — cvp-config pull 에 싣는 몫. 위임 CVP 가 있는 엣지에만(없으면 키를 내려보내지 않는다).
@@ -84,6 +99,60 @@ export function registerCvpIsiduRoutes(centralRouter, deps) {
     if (r.unavailable) return persistent503(res).json({ ok: false, dbUnavailable: true, reason: '중앙 설정 백업 DB 를 쓸 수 없습니다 — 엣지는 다음 주기에 다시 보냅니다', saved: { cfg: { ids: r.ids, states: r.states } } });
     const droppedN = Object.values(r.dropped).reduce((a, b) => a + b, 0);
     res.json({ ok: true, saved: { cfg: { ids: r.ids, states: r.states, ...(r.centralMasked ? { centralMasked: r.centralMasked } : {}) } }, ...(droppedN ? { dropped: r.dropped } : {}) });
+  });
+
+  /**
+   * POST /api/central/cvp-flow — 엣지가 보낸 ⑪ 트래픽 흐름 요약(구간 상위 N · 장비 상태 · 수신기 상태) 수신(v3.62). cvp-cfg 와 같은 소유 · 정제 규약.
+   *   saved.flow.keys 는 **항상 배열** — 엣지는 이 칸이 있어야 보낸 것으로 친다(구버전 중앙과 구분). DB 를 못 쓰면 503(엣지는 다시 보낸다).
+   */
+  centralRouter.post('/cvp-flow', requireCentral(), async (req, res) => {
+    const authAgent = req.centralAuth?.mode === 'agent' ? req.centralAuth.agent : strAgent(req.body?.agent);
+    if (!authAgent) return res.status(400).json({ ok: false, reason: 'agent가 필요합니다.' });
+    if (await receiveRegistryUnreadable(res, '../cvp/registry.js', 'CVP')) return;
+    const { serversForAgent } = await import('../../cvp/registry.js');
+    const ownedServers = serversForAgent(authAgent);
+    if (!ownedServers.length) return res.json({ ok: true, noDelegation: true, saved: { flow: { keys: [] } } });
+    const agent = canonicalAgent(authAgent, ownedServers.map((s) => s.agent));
+    const owned = new Set(ownedServers.map((s) => String(s.id)));
+    const { importEdgeFlow } = await import('../../central/cvpFlowEdge.js');
+    let r;
+    try { r = await importEdgeFlow(agent, req.body, owned); }
+    catch (e) {
+      console.warn(`[central] cvp-flow: 적재 실패(${String(agent).slice(0, 64)}): ${e.message}`);
+      return res.status(500).json({ ok: false, reason: `중앙 DB 적재 실패: ${e.message}` });
+    }
+    if (r.unavailable) return persistent503(res).json({ ok: false, dbUnavailable: true, reason: '중앙 흐름 DB 를 쓸 수 없습니다 — 엣지는 다음 주기에 다시 보냅니다', saved: { flow: { keys: r.keys } } });
+    const droppedN = Object.values(r.dropped).reduce((a, b) => a + b, 0);
+    if (droppedN) console.warn(`[central] cvp-flow: ${String(agent).slice(0, 64)} 원소 ${droppedN}개를 받지 않았습니다(${Object.entries(r.dropped).map(([k, v]) => `${k} ${v}`).join(' · ').slice(0, 300)})`);
+    res.json({ ok: true, saved: { flow: { keys: r.keys, dropKeys: r.dropKeys, exporters: r.exporters } }, ...(droppedN ? { dropped: r.dropped } : {}) });
+  });
+
+  /**
+   * POST /api/central/cvp-l3 — 엣지가 보낸 ⑭ L3 자료(인터페이스 IP · 경로 표 · ARP) 수신(v3.62). 같은 소유 · 정제 규약 + **그 엣지가 장비 레코드로 보고한 장비만**.
+   *   saved.l3 = { acks: 항상 배열(엣지는 이 칸이 있어야 보낸 것으로 친다), need: 중앙에 없거나 다른 장비(엣지가 통째로 다시) }. DB 를 못 쓰면 503.
+   */
+  centralRouter.post('/cvp-l3', requireCentral(), async (req, res) => {
+    const authAgent = req.centralAuth?.mode === 'agent' ? req.centralAuth.agent : strAgent(req.body?.agent);
+    if (!authAgent) return res.status(400).json({ ok: false, reason: 'agent가 필요합니다.' });
+    if (await receiveRegistryUnreadable(res, '../cvp/registry.js', 'CVP')) return;
+    const { serversForAgent } = await import('../../cvp/registry.js');
+    const ownedServers = serversForAgent(authAgent);
+    if (!ownedServers.length) return res.json({ ok: true, noDelegation: true, saved: { l3: { acks: [], need: [] } } });
+    const agent = canonicalAgent(authAgent, ownedServers.map((s) => s.agent));
+    const owned = new Set(ownedServers.map((s) => String(s.id)));
+    const { importEdgeL3 } = await import('../../central/cvpL3Edge.js');
+    const cdb = await import('../../cvp/db.js');
+    let r;
+    try { r = await importEdgeL3(agent, req.body, owned, { deviceKeysOf: (cvpId) => cdb.deviceKeySet(agent, cvpId) }); }
+    catch (e) {
+      console.warn(`[central] cvp-l3: 적재 실패(${String(agent).slice(0, 64)}): ${e.message}`);
+      return res.status(500).json({ ok: false, reason: `중앙 DB 적재 실패: ${e.message}` });
+    }
+    if (r.unavailable) return persistent503(res).json({ ok: false, dbUnavailable: true, reason: '중앙 L3 DB 를 쓸 수 없습니다 — 엣지는 다음 주기에 다시 보냅니다', saved: { l3: { acks: r.acks, need: r.need } } });
+    const droppedN = Object.values(r.dropped).reduce((a, b) => a + b, 0);
+    if (r.dropped.notOwned) console.warn(`[central] cvp-l3: ${String(agent).slice(0, 64)} 위임되지 않은 CVP 장비 ${r.dropped.notOwned}대 거절`);
+    if (r.dropped.unknownDevice && warnL3('unknown', `${agent}`)) console.warn(`[central] cvp-l3: ${String(agent).slice(0, 64)} 장비 목록에 없는 장비 ${r.dropped.unknownDevice}대 거절(장비 push 가 먼저 와야 합니다)`);
+    res.json({ ok: true, saved: { l3: { acks: r.acks, need: r.need } }, ...(droppedN ? { dropped: r.dropped } : {}) });
   });
 
   /**

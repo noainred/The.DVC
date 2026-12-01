@@ -1,6 +1,6 @@
 # 환경변수 레퍼런스 (자동 생성)
 
-`server/src` 가 실제로 읽는 환경변수 **769개**를 코드에서 추출한 목록이다.
+`server/src` 가 실제로 읽는 환경변수 **770개**를 코드에서 추출한 목록이다.
 설치본에서는 `/etc/vmware-portal/portal.env` 에 `KEY=값` 으로 넣고 서비스를 재시작한다.
 
 - 생성: `node scripts/env-doc.mjs` (마지막 갱신 2026-12-01)
@@ -136,13 +136,13 @@
 | `CVP_FOLLOW_MAX` | `160` |  | cvp/client.js |
 | `CVP_HTTP_TIMEOUT_MS` | `30000` |  | cvp/client.js |
 | `CVP_L2` | `''` |  | cvp/client.js |
+| `CVP_L3` | `''` |  | cvp/client.js |
 | `CVP_PARTS_EVERY_MS` |  |  | cvp/faults.js |
 | `CVP_PUSH_CHUNK_BYTES` | `716800` |  | cvp/push.js |
 | `CVP_PUSH_GZIP` | `기본 적용('false' 로 끄기)` |  | cvp/push.js |
 | `CVP_PUSH_MAX_ROUNDS` | `10` |  | cvp/push.js |
 | `CVP_PUSH_MS` | `300000` |  | cvp/push.js |
 | `CVP_PUSH_ROWS` | `20000` |  | cvp/push.js |
-| `CVP_SETTINGS_LOCAL` | `''` |  | cvp/cfgbak/settings.js, cvp/settings.js |
 | `CVP_ZERO_PRUNE_HOLD_MS` | `3600000` |  | cvp/poller.js |
 | `DATA_SOURCE` |  | ✅ | config.js |
 | `DATACENTER` | `''` |  | config.js |
@@ -744,7 +744,7 @@
 |---|---|---|---|
 | `HEALTH_PROBE_TIMEOUT_MS` | `5000` |  | health/network.js |
 
-## API 라우트 (41)
+## API 라우트 (42)
 
 | 키 | 기본값 | 예시 | 정의 위치 |
 |---|---|---|---|
@@ -760,6 +760,7 @@
 | `CENTRAL_VERIFY_SELF_REGISTER` | `기본 적용('false' 로 끄기)` | ✅ | routes/central.js |
 | `COMPARE_MATRIX_MAX_CLUSTERS` | `200` |  | routes/api/compareMatrix.js |
 | `COMPARE_MATRIX_MAX_DATASTORES` | `300` |  | routes/api/compareMatrix.js |
+| `CVP_SETTINGS_LOCAL` | `''` |  | cvp/cfgbak/settings.js, cvp/flow/settings.js 외 2 |
 | `ESXI_TEMP_SPARK_MAX` | `200` |  | routes/api/toolsCapacity.js |
 | `GPU_EXPORT_MAX_ROWS` | `300000` |  | routes/api/hardwareGpu.js |
 | `IDRAC_TREND_RETENTION_DAYS` |  |  | routes/admin/idracTrend.js |
@@ -958,4 +959,4 @@
 
 ---
 
-예시 파일(`packaging/offline/portal.env.example`)에 있는 키: 85 / 769
+예시 파일(`packaging/offline/portal.env.example`)에 있는 키: 85 / 770
