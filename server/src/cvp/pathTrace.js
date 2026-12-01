@@ -148,7 +148,8 @@ function nearestOwner(g, fromDev, owners) {
 export function tracePath({ a, b, links = [], ips = [], l3 = new Map(), names = new Map() } = {}) {
   const notes = []; const gaps = []; const steps = [];
   const nm = (d) => names.get(d) || d;
-  if (!a?.edge || !b?.edge) {
+  // B 는 위치를 못 찾아도 주소가 있으면 L3 로 '어디로 나가나' 까지는 따라간다(인터넷 · 다른 망 주소) — A 는 출발점이라 꼭 있어야 한다
+  if (!a?.edge || (!b?.edge && !b?.ip)) {
     const which = !a?.edge && !b?.edge ? 'A · B' : !a?.edge ? 'A' : 'B';
     return { status: 'unknown', mode: null, paths: [], gaps: [{ kind: 'not-located', at: which, reason: `${which} 가 붙은 스위치 포트를 찾지 못했습니다(찾지 못함 ≠ 없음 — MAC 표 · CVP 위치 조회를 못 읽은 장비가 있을 수 있습니다)` }], steps, notes, ecmp: 0 };
   }
@@ -159,7 +160,9 @@ export function tracePath({ a, b, links = [], ips = [], l3 = new Map(), names = 
   // 같은 대역이면(또는 주소를 모르면) L2 — 토폴로지 최단 경로
   const aSub = a.ip ? idx.subnet(a.ip) : []; const bSub = b.ip ? idx.subnet(b.ip) : [];
   const sameNet = a.ip && b.ip && aSub.length && bSub.length && aSub.some((x) => bSub.some((y) => y.net === x.net && y.len === x.len && y.vrf === x.vrf));
+  const bMissing = () => gaps.push({ kind: 'not-located', at: 'B', reason: `B(${b.label || b.ip})가 붙은 스위치 포트를 찾지 못했습니다 — 마지막으로 닿는 장비까지만 그렸습니다(찾지 못함 ≠ 없음)` });
   if (!a.ip || !b.ip || sameNet || (!aSub.length && !bSub.length)) {
+    if (!b.edge) { bMissing(); return finish({ status: 'unknown', mode: 'l2', paths: [], gaps, steps, notes }); }
     if (!a.ip || !b.ip) notes.push('한쪽 주소를 몰라 L2(토폴로지) 경로만 그렸습니다 — 대역이 다르면 실제로는 게이트웨이를 지납니다.');
     else if (!aSub.length && !bSub.length) notes.push('두 주소 모두 덮는 SVI(게이트웨이 대역)를 경로 표 수집에서 찾지 못해 L2(토폴로지) 경로만 그렸습니다.');
     const paths = l2(a.edge.dev, b.edge.dev, 'edge-a', 'edge-b');
@@ -184,7 +187,7 @@ export function tracePath({ a, b, links = [], ips = [], l3 = new Map(), names = 
     visited.add(key);
     // B 의 대역을 이 장비가 직접 가졌으면(connected) 마지막 L2 구간
     const own = bSub.find((x) => x.dev === cur && x.vrf === vrf);
-    if (own) { steps.push({ kind: 'connected', dev: cur, hostname: nm(cur), intf: own.intf, vrf }); tail = l2(cur, b.edge.dev, 'gateway', 'edge-b'); break; }
+    if (own) { steps.push({ kind: 'connected', dev: cur, hostname: nm(cur), intf: own.intf, vrf }); if (b.edge) tail = l2(cur, b.edge.dev, 'gateway', 'edge-b'); else bMissing(); break; }
     const d = l3.get(cur);
     if (!d || !Array.isArray(d.routes)) { gaps.push({ kind: 'routes-unread', at: nm(cur), reason: `${nm(cur)} 의 경로 표를 읽지 못했습니다(추정 경로 · 권한 · 예산) — 여기서 끊습니다` }); break; }
     const r = lpm(d.routes, b.ip, vrf);
@@ -192,7 +195,7 @@ export function tracePath({ a, b, links = [], ips = [], l3 = new Map(), names = 
     const vias = (r.vias || []).filter((v) => v.ip || v.intf);
     steps.push({ kind: 'route', dev: cur, hostname: nm(cur), vrf, prefix: r.prefix, type: r.type || null, vias: vias.map((v) => ({ ip: v.ip, intf: v.intf })) });
     if (!vias.length) {
-      if (/connected|attached|receive/i.test(String(r.type || ''))) { tail = l2(cur, b.edge.dev, 'gateway', 'edge-b'); break; }
+      if (/connected|attached|receive/i.test(String(r.type || ''))) { if (b.edge) tail = l2(cur, b.edge.dev, 'gateway', 'edge-b'); else bMissing(); break; }
       gaps.push({ kind: 'no-nexthop', at: nm(cur), reason: `${nm(cur)} 경로 ${r.prefix} 의 다음 홉을 읽지 못했습니다` }); break;
     }
     ecmp *= Math.min(vias.length, PATHS_MAX);
@@ -231,7 +234,7 @@ export function tracePath({ a, b, links = [], ips = [], l3 = new Map(), names = 
   if (!midOk) tail = null;
   // B 쪽 구간(끊긴 경우) — B 의 게이트웨이에서 B 까지
   let bSide = null;
-  if (!tail) {
+  if (!tail && b.edge) {
     const gwB = nearestOwner(g, b.edge.dev, bSub);
     if (gwB) bSide = l2(gwB.dev, b.edge.dev, 'gateway', 'edge-b')[0] || null;
   }

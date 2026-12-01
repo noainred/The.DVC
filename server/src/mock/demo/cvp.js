@@ -264,6 +264,7 @@ export async function demoCvpCollect(srv, { now = Date.now(), optics = {} } = {}
   const specs = demoSwitchSpecs(srv);
   const devices = specs.map((sw) => demoCvpDevice(sw, now, { optics, P }));
   await demoL2(srv, devices, now);   // v2.924(SAN·CVP 설계 B-②) — LLDP 이웃 · MAC 테이블(데모 호스트 이름 · VM MAC)
+  await demoL3(srv, devices, now);   // v3.62 ⑭ — 인터페이스 IP · 경로 표 · ARP(경로 추적 데모)
   const idx = Number(String(srv?.id || '').replace(/\D+/g, '')) || 1;
   return {
     ok: true, error: null, demo: true, devices,
@@ -271,6 +272,19 @@ export async function demoCvpCollect(srv, { now = Date.now(), optics = {} } = {}
     cvpVersion: CVP_VERSIONS[(idx - 1) % CVP_VERSIONS.length],
     events: demoCvpEvents(srv, specs, now), inventoryComplete: true,
   };
+}
+
+/** v3.62 ⑭ 데모 L3 — 이 CVP 법인의 VM 주소로 SVI 대역을 만든다(mock/demo/cvpL3.js). 스냅샷 · 법인 지정이 없으면 싣지 않는다. */
+async function demoL3(srv, devices, now) {
+  try {
+    const { store } = await import('../../store.js');
+    const { datacenterOfVcenter } = await import('../../datacenter/store.js');
+    const snap = store.get();
+    const vcs = new Set((snap?.vcenters || []).filter((v) => String(datacenterOfVcenter(v.id) || '') === String(srv?.datacenterId || '')).map((v) => v.id));
+    if (!vcs.size) return;
+    const vms = (snap.vms || []).filter((v) => vcs.has(v.vcenterId));
+    (await import('./cvpL3.js')).attachDemoL3(srv, devices, vms, now);
+  } catch { /* 데모 L3 는 덧붙임 — 실패해도 수집은 그대로 */ }
 }
 
 /**

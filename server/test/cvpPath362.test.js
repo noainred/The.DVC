@@ -159,6 +159,21 @@ test('경로 — 경로 표를 못 읽은 게이트웨이에서 끊는다 · 위
   assert.ok(lp.gaps.some((x) => x.kind === 'loop'));
 });
 
+test('경로 — B 위치를 못 찾아도 주소가 있으면 L3 로 나가는 곳(CVP 밖 다음 홉)까지 그린다', () => {
+  const ips = [...IPS, ip('border', 'Loopback1', '10.255.0.9', 32, { vrf: 'T' })];
+  const l3 = new Map([
+    ['leaf1', { routes: [routeTo('0.0.0.0/0', [{ ip: '10.255.0.9', intf: 'Vxlan1' }])] }],
+    ['border', { routes: [routeTo('0.0.0.0/0', [{ ip: '192.0.2.2', intf: 'Ethernet48' }])], arp: [{ ip: '192.0.2.2', mac: '00005e000101' }] }],
+  ]);
+  const t = PT.tracePath({ a: end('A', '10.1.0.5', 'leaf1', 'Ethernet5'), b: { label: '8.8.8.8', ip: '8.8.8.8', edge: null }, links: LINKS, ips, l3 });
+  assert.equal(t.mode, 'l3');
+  assert.deepEqual(t.paths[0].map((h) => h.dev).at(-1), 'border');
+  assert.equal(t.paths[0][0].dev, 'leaf1');
+  assert.equal(t.gaps.find((g) => g.kind === 'outside').mac, '00005e000101');
+  const u = PT.tracePath({ a: end('A', '10.1.0.5', 'leaf1', 'Ethernet5'), b: { label: 'x', ip: null, edge: null }, links: LINKS, ips });
+  assert.equal(u.status, 'unknown', '주소도 위치도 없으면 모름');
+});
+
 test('경로 끝 — 위치 찾기 답에서 CVP 위치 근거 · LLDP 근거를 먼저 · VM 앞 구간', () => {
   const body = { edge: [{ agent: '', cvpId: 'c', key: 'k2', hostname: 'leaf2', port: 'Ethernet9', mac: 'aa', basis: 'nolldp', sources: ['fdb'] },
     { agent: '', cvpId: 'c', key: 'k1', hostname: 'leaf1', port: 'Ethernet5', mac: 'aa', basis: 'lldp', sources: ['cvp'] }],

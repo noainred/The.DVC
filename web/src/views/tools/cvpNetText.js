@@ -200,9 +200,9 @@ export const bytesText = (n) => { const v = numOrNull(n); return v == null ? '�
 
 /* ── 탭 묶음(v3.38 — 시안 §2 '네 묶음') ─────────────────────────────────────────────────────────────────── */
 export const TAB_GROUPS = Object.freeze([
-  { name: '현황', tabs: [['overview', 'Overview'], ['devices', '장비'], ['models', '모델'], ['traffic', '트래픽'], ['power', '전력'], ['events', '이벤트']] },
+  { name: '현황', tabs: [['overview', 'Overview'], ['devices', '장비'], ['models', '모델'], ['traffic', '트래픽'], ['flow', '흐름 분석'], ['power', '전력'], ['events', '이벤트']] },   // v3.62 ⑪ 흐름 분석
   { name: '포트 · 링크', tabs: [['intf', '인터페이스 세부 정보'], ['portmap', '포트 구성도'], ['ports', '포트 사용량'], ['optics', '광신호'], ['linkq', '링크 품질'], ['redundancy', '이중화']] },
-  { name: '연결', tabs: [['topology', '토폴로지'], ['locate', '위치 찾기']] },
+  { name: '연결', tabs: [['topology', '토폴로지'], ['locate', '위치 찾기'], ['path', '경로 추적']] },   // v3.62 ⑭ 경로 추적
   { name: '변경 · 준수', tabs: [['compare', '작업 전후 비교'], ['cfgbak', '설정 백업'], ['compliance', '버전 준수']] },   // v3.60 설정 백업(관리자 전용)
   { name: '', tabs: [['settings', 'CVP 설정']] },
 ]);
