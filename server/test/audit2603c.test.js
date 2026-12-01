@@ -303,6 +303,10 @@ test('추가①: createPruneFlight — 같은 키는 공유, 다른 키는 끝�
 
 // 한 번에 지우는 보존 DELETE 가 허용되는 곳 — 사유와 함께. 새 항목을 여기 넣기 전에 청크(chunkedDelete)를 먼저 볼 것.
 const PRUNE_SINGLE_OK = {
+  // v3.62 ⑪ 흐름 — 작은 상태 표(행 수 = 보낸 장비 · 엣지 · 다시 묶을 날 수)라 한 방 DELETE 로 둔다(구간 표 flow_top · flow_bucket 은 청크)
+  'cvp/flow/store.js:flow_exp': '흐름 보낸 장비 상태 — 노드 × 장비 × 방식(수백 행)',
+  'cvp/flow/store.js:flow_node': '흐름 엣지 수신기 상태 — 엣지 수(수십 행)',
+  'cvp/flow/store.js:flow_dirty': '흐름 하루 묶음 대기 날 — 엣지 × 날(수십 행)',
   'vmseries/db.js:cover_batch': '엣지 청크 재전송 표식 — 10분만 보관(행 수 = 최근 청크 수)',
   // v2.744(감사 DB-04): vmtrack/db.js 의 ds_changes·snaps·ds_series·changes 는 청크 정리로 바꿔 목록에서 뺐다.
   'sanswitch/perfDb.js:port_meta': '장비×포트 메타 — 상한 4,096행',

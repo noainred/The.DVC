@@ -1,9 +1,9 @@
 # 환경변수 레퍼런스 (자동 생성)
 
-`server/src` 가 실제로 읽는 환경변수 **768개**를 코드에서 추출한 목록이다.
+`server/src` 가 실제로 읽는 환경변수 **770개**를 코드에서 추출한 목록이다.
 설치본에서는 `/etc/vmware-portal/portal.env` 에 `KEY=값` 으로 넣고 서비스를 재시작한다.
 
-- 생성: `node scripts/env-doc.mjs` (마지막 갱신 2026-11-27)
+- 생성: `node scripts/env-doc.mjs` (마지막 갱신 2026-12-01)
 - **이 파일을 직접 고치지 말 것** — 코드가 진실의 원천이며 다음 실행에서 덮어써진다.
 - `portal.env.example` 에 예시가 있는 키는 ✅, 없는 키는 빈칸으로 표시한다.
 - 기본값 칸이 비어 있으면 코드에서 한 줄로 추출하지 못한 것이다(해당 파일을 참조).
@@ -55,7 +55,7 @@
 | `WAN_TLS_CA_FILE` | `''` | ✅ | util/resilientFetch.js |
 | `WAN_TLS_INSECURE` | `기본 적용('true' 로 끄기)` | ✅ | util/resilientFetch.js |
 
-## 공통 (244)
+## 공통 (246)
 
 | 키 | 기본값 | 예시 | 정의 위치 |
 |---|---|---|---|
@@ -126,6 +126,7 @@
 | `CURUSER_FIRST_DELAY_MS` | `120000` |  | curuser/poller.js |
 | `CURUSER_VM_SERIES` | `''` |  | curuser/db.js |
 | `CVP_BODY_MAX_BYTES` | `8388608` |  | cvp/client.js |
+| `CVP_CFG_GAP_MS` | `300` |  | cvp/cfgbak/worker.js |
 | `CVP_DEVICE_CONCURRENCY` | `6` |  | cvp/client.js |
 | `CVP_DEVICE_TIMEOUT_MS` | `120000` |  | cvp/collectRequests.js |
 | `CVP_EVENT_RETENTION_DAYS` |  |  | cvp/db.js |
@@ -135,13 +136,14 @@
 | `CVP_FOLLOW_MAX` | `160` |  | cvp/client.js |
 | `CVP_HTTP_TIMEOUT_MS` | `30000` |  | cvp/client.js |
 | `CVP_L2` | `''` |  | cvp/client.js |
+| `CVP_L3` | `''` |  | cvp/client.js |
 | `CVP_PARTS_EVERY_MS` |  |  | cvp/faults.js |
 | `CVP_PUSH_CHUNK_BYTES` | `716800` |  | cvp/push.js |
 | `CVP_PUSH_GZIP` | `기본 적용('false' 로 끄기)` |  | cvp/push.js |
 | `CVP_PUSH_MAX_ROUNDS` | `10` |  | cvp/push.js |
 | `CVP_PUSH_MS` | `300000` |  | cvp/push.js |
 | `CVP_PUSH_ROWS` | `20000` |  | cvp/push.js |
-| `CVP_SETTINGS_LOCAL` | `''` |  | cvp/settings.js |
+| `CVP_SETTINGS_LOCAL` | `''` |  | cvp/cfgbak/settings.js, cvp/flow/settings.js 외 1 |
 | `CVP_ZERO_PRUNE_HOLD_MS` | `3600000` |  | cvp/poller.js |
 | `DATA_SOURCE` |  | ✅ | config.js |
 | `DATACENTER` | `''` |  | config.js |
@@ -957,4 +959,4 @@
 
 ---
 
-예시 파일(`packaging/offline/portal.env.example`)에 있는 키: 85 / 768
+예시 파일(`packaging/offline/portal.env.example`)에 있는 키: 85 / 770
