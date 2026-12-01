@@ -18,7 +18,7 @@ import { openSqlite, createLockRetry } from '../../util/sqliteOpen.js';
 import { chunkedDelete } from '../../util/chunkedPrune.js';
 import { createYielder } from '../../util/timeSlice.js';
 import { capStr } from '../../util/capStr.js';
-import { DIMS, mergeTops, localDayStart } from './agg.js';
+import { DIMS, mergeTops, addTops, topOfMap, localDayStart, TOP_NODE, TOP_EXPORTER } from './agg.js';
 
 export const LOCAL_AGENT = '';
 export const RES = Object.freeze({ fine: 300, hour: 3600, day: 86_400 });
@@ -52,6 +52,7 @@ async function openInner() {
         PRIMARY KEY (agent, res, ts, exporter));
       CREATE INDEX IF NOT EXISTS idx_fb_ts ON flow_bucket (res, ts);
       CREATE INDEX IF NOT EXISTS idx_fb_push ON flow_bucket (pushed, res, ts);
+      CREATE INDEX IF NOT EXISTS idx_fb_q ON flow_bucket (res, exporter, ts);
       CREATE TABLE IF NOT EXISTS flow_top (
         agent TEXT NOT NULL, res INTEGER NOT NULL, ts INTEGER NOT NULL, exporter TEXT NOT NULL, dim TEXT NOT NULL, k TEXT NOT NULL,
         bytes REAL NOT NULL, pkts REAL NOT NULL,
@@ -82,17 +83,62 @@ const fin = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 
 const intOrNull = (v) => (Number.isInteger(v) && v > 0 ? v : null);
 const jparse = (s, d) => { if (s == null) return d; try { return JSON.parse(s); } catch { return d; } };
 
+/** 저장된 같은 구간과 합치기(순수에 가깝다 — 읽기만). 합계는 더하고 상위 목록은 키별 합 후 다시 상위 N · 덮은 시간은 더해 구간 길이로 자른다. */
+function mergeWithStored(conn, agent, b) {
+  const rows = conn.prepare('SELECT * FROM flow_bucket WHERE agent=? AND res=? AND ts=?').all(agent, b.res, b.ts);
+  if (!rows.length) return b;
+  const tops = conn.prepare('SELECT exporter, dim, k, bytes, pkts FROM flow_top WHERE agent=? AND res=? AND ts=?').all(agent, b.res, b.ts);
+  const topsOf = (ex) => { const o = {}; for (const r of tops) if (r.exporter === ex) (o[r.dim] ||= []).push([r.k, Number(r.bytes), Number(r.pkts)]); return o; };
+  const merge = (a, r, caps) => {
+    const out = { ...a };
+    for (const f of ['bytes', 'pkts', 'samples', 'unparsed', 'unscaled', 'unscaledSamples', 'dup', 'overflow']) out[f] = fin(a[f]) + fin(r[f]);
+    const other = { ...(r.other || {}) };
+    for (const [k, v] of Object.entries(a.other || {})) other[k] = (other[k] || 0) + fin(v);
+    out.tops = {};
+    for (const dim of new Set([...Object.keys(a.tops || {}), ...Object.keys(r.tops || {})])) {
+      const m = mergeTops([a.tops?.[dim] || [], r.tops?.[dim] || []], caps[dim] ?? 0);
+      out.tops[dim] = m.top; other[dim] = (other[dim] || 0) + m.rest;
+    }
+    out.other = other;
+    out.rateMin = [a.rateMin, r.rateMin].filter((x) => Number.isInteger(x)).reduce((m, x) => Math.min(m, x), Infinity);
+    out.rateMax = [a.rateMax, r.rateMax].filter((x) => Number.isInteger(x)).reduce((m, x) => Math.max(m, x), -Infinity);
+    if (!Number.isFinite(out.rateMin)) out.rateMin = null;
+    if (!Number.isFinite(out.rateMax)) out.rateMax = null;
+    return out;
+  };
+  const storedLane = (r) => ({ ...laneOf(r, topsOf(r.exporter)) });
+  const node0 = rows.find((r) => r.exporter === '');
+  const node = node0 ? merge(b.node || {}, storedLane(node0), TOP_NODE) : b.node;
+  const exps = new Map((b.exporters || []).map((e) => [e.exporter, e]));
+  for (const r of rows) {
+    if (r.exporter === '') continue;
+    const cur = exps.get(r.exporter);
+    exps.set(r.exporter, cur ? merge(cur, storedLane(r), TOP_EXPORTER) : { exporter: r.exporter, ...storedLane(r) });
+  }
+  const full = b.res * 1000;
+  const coverOld = node0 ? (node0.cover_ms == null ? full : Number(node0.cover_ms)) : 0;
+  const coverNew = b.coverMs == null ? full : b.coverMs;
+  const cover = Math.min(full, coverOld + coverNew);
+  const partial = cover < full - 5_000;
+  return { ...b, node, exporters: [...exps.values()], throttled: fin(b.throttled) + (node0 ? Number(node0.throttled) : 0), partial, coverMs: partial ? cover : null };
+}
+
 /**
  * 구간 하나를 쓴다(같은 agent · res · ts 의 이전 행을 지우고 갈아 끼운다 — 멱등).
  * @param {{ agent?:string, res:number, ts:number, node:object, exporters?:Array, throttled?:number, partial?:boolean, coverMs?:number|null,
  *           approx?:boolean, pushed?:boolean, dirty?:boolean, at?:number }} b  dirty = (중앙) 시간 행이면 그날을 하루 묶음 대상으로  node/exporters 는 agg.result() 모양(tops: {dim: [[k,bytes,pkts]]}).
  */
-export async function writeBucket(b) {
+export async function writeBucket(b0) {
   const db = await open();
   if (!db) return { ok: false, unavailable: true };
   const { conn } = db;
-  const agent = String(b.agent ?? LOCAL_AGENT);
-  const at = b.at ?? Date.now();
+  const agent = String(b0.agent ?? LOCAL_AGENT);
+  // merge(로컬 수신만): 같은 구간이 이미 있으면 합친다 — 수신 스레드가 다시 떠 같은 구간을 또 닫아도 앞부분을 덮지 않는다(점검 반증 F1 · 정확성 M1).
+  //   중앙 수신은 갈아 끼운다(엣지가 같은 구간을 다시 보내면 그 판본이 맞다 — 멱등).
+  const b = b0.merge ? mergeWithStored(conn, agent, b0) : b0;
+  // 판본: 같은 구간을 다시 쓰면 at 이 커진다 — 엣지 push 는 보낸 판본과 같을 때만 '보냄' 으로 친다(markBucketsPushed)
+  const prevAt = conn.prepare("SELECT at FROM flow_bucket WHERE agent=? AND res=? AND ts=? AND exporter=''").get(agent, b.res, b.ts)?.at;
+  const at = Math.max(b.at ?? Date.now(), prevAt != null ? Number(prevAt) + 1 : 0);
   const insB = conn.prepare(`INSERT INTO flow_bucket (agent,res,ts,exporter,bytes,pkts,samples,unparsed,unscaled,unscaled_n,dup,throttled,overflow,other_json,rate_min,rate_max,partial,cover_ms,approx,pushed,at)
     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
   const insT = conn.prepare('INSERT OR REPLACE INTO flow_top (agent,res,ts,exporter,dim,k,bytes,pkts) VALUES (?,?,?,?,?,?,?,?)');
@@ -136,7 +182,7 @@ export async function unpushedBuckets({ maxBuckets = 24 } = {}) {
     const tops = {};
     for (const r of tq.all(h.res, h.ts)) (tops[r.dim] ||= []).push([r.k, Number(r.bytes), Number(r.pkts)]);
     out.push({
-      res: Number(h.res), ts: Number(h.ts), partial: node.partial === 1, coverMs: node.cover_ms == null ? null : Number(node.cover_ms), throttled: Number(node.throttled),
+      res: Number(h.res), ts: Number(h.ts), at: Number(node.at), partial: node.partial === 1, coverMs: node.cover_ms == null ? null : Number(node.cover_ms), throttled: Number(node.throttled),
       node: laneOf(node, tops),
       exporters: bs.filter((r) => r.exporter !== '').map((r) => laneOf(r, null)),
     });
@@ -155,8 +201,10 @@ export async function markBucketsPushed(keys = []) {
   if (!db) return { unavailable: true };
   const { conn } = db;
   const up = conn.prepare("UPDATE flow_bucket SET pushed=1 WHERE agent='' AND res=? AND ts=?");
+  // 판본(at)을 주면 같을 때만 — 보내는 사이 합쳐 다시 쓴 구간은 다음 push 에 다시 간다
+  const upAt = conn.prepare("UPDATE flow_bucket SET pushed=1 WHERE agent='' AND res=? AND ts=? AND (SELECT at FROM flow_bucket n WHERE n.agent='' AND n.res=flow_bucket.res AND n.ts=flow_bucket.ts AND n.exporter='')=?");
   let n = 0;
-  tx(conn, () => { for (const k of keys) { const r = up.run(k.res, k.ts); n += Number(r.changes || 0); } });
+  tx(conn, () => { for (const k of keys) { const r = k.at != null ? upAt.run(k.res, k.ts, k.at) : up.run(k.res, k.ts); n += Number(r.changes || 0); } });
   return { n };
 }
 
@@ -191,6 +239,19 @@ export async function listExporters({ agents = null } = {}) {
   return { rows };
 }
 
+/** (중앙) 위임이 빠진 엣지의 수신기 · 장비 상태 줄 지우기(live = 지금 등록부에 있는 엣지 이름들 — 소문자 비교). 구간 기록은 남긴다. */
+export async function dropStaleNodeStatus(live = new Set()) {
+  const db = await open();
+  if (!db) return { unavailable: true };
+  const lc = new Set([...live].map((x) => String(x).toLowerCase()));
+  let n = 0;
+  for (const t of ['flow_node', 'flow_exp']) {
+    const agents = db.conn.prepare(`SELECT DISTINCT agent FROM ${t} WHERE agent<>''`).all().map((r) => r.agent);
+    for (const a of agents) if (!lc.has(String(a).toLowerCase())) n += Number(db.conn.prepare(`DELETE FROM ${t} WHERE agent=?`).run(a).changes || 0);
+  }
+  return { n };
+}
+
 /** (중앙) 엣지 수신기 상태 한 줄 갈아 끼우기 · 목록. */
 export async function setNodeStatus(agent, status, { at = Date.now() } = {}) {
   const db = await open();
@@ -212,29 +273,28 @@ const SLICE_ROWS = 20_000;
  * 합친 결과는 근사다(구간마다 상위 N 밖 몫이 빠진다 — mergeTops 머리말).
  * @returns {Promise<{ top:Array<[string,number,number]>, rest:number, keys:number, rows:number, unavailable?:boolean }>}
  */
-export async function rangeTop({ res, dim, from, to, agents = null, exporter = '', n = 50, stop = null } = {}) {
+export async function rangeTop({ res, dim, from, to, agents = null, exporter = '', n = 50, stop = null, perAgent = false } = {}) {
   const db = await open();
   if (!db) return { top: [], rest: 0, keys: 0, rows: 0, unavailable: true };
   if (!DIMS.includes(dim)) return { top: [], rest: 0, keys: 0, rows: 0 };
   const q = db.conn.prepare('SELECT agent, k, bytes, pkts FROM flow_top WHERE res=? AND dim=? AND exporter=? AND ts>=? AND ts<?');
   const step = Math.max(res * 1000, sliceSpan(res));
-  const lists = []; let rows = 0;
+  // 누적 맵 하나에 더하고 마지막에 한 번만 고른다(점검 성능 #7 — 조각마다 키 전부를 정렬했다). perAgent: 키 앞에 엣지 이름(법인끼리 같은 사설 주소를 한 줄로 합치지 않게).
+  const m = new Map(); let rows = 0;
   const y = createYielder(15);
   for (let t = from; t < to; t += step) {
     const part = [];
     for (const r of q.all(res, dim, exporter, t, Math.min(to, t + step))) {
       if (agents && !agents.has(r.agent)) continue;
-      part.push([r.k, Number(r.bytes), Number(r.pkts)]);
+      part.push([perAgent ? `${r.agent}\u0001${r.k}` : r.k, Number(r.bytes), Number(r.pkts)]);
     }
     rows += part.length;
-    lists.push(part);
-    // 조각마다 바로 합쳐 메모리를 묶어 둔다(400일 · 법인 28 이면 행이 백만 단위)
-    if (lists.length >= 8) { const m = mergeTops(lists.splice(0), Number.MAX_SAFE_INTEGER); lists.push(m.top); }
+    addTops(m, part);
     await y();
     stop?.();
   }
-  const m = mergeTops(lists, n);
-  return { top: m.top, rest: m.rest, keys: m.keys, rows };
+  const t = topOfMap(m, n);
+  return { top: t.top, rest: t.rest, keys: t.keys, rows };
 }
 /** 조각 하나가 대략 SLICE_ROWS 행이 되게 하는 시간 폭(ms) — 구간 하나에 상위 N 200행 · 노드 28 가정. */
 function sliceSpan(res) { return Math.max(1, Math.floor(SLICE_ROWS / (200 * 28))) * res * 1000; }
@@ -301,6 +361,11 @@ export async function rollDays({ now = Date.now(), graceMs = 2 * 3600_000, maxDa
       node.other[dim] = (node.other[dim] || 0) + m.rest;
     }
     const hours = Math.round((end - day) / 3600_000);
+    // 시간대를 바꾼 서버(반증 F5): 이 날과 겹치는 옛 하루 행(다른 자정 기준)을 지운다 — 남기면 범위 조회가 같은 시간을 두 번 센다
+    for (const old of conn.prepare("SELECT ts FROM flow_bucket WHERE agent=? AND res=86400 AND exporter='' AND ts>? AND ts<? AND ts<>?").all(d.agent, day - 86_400_000, end, day)) {
+      conn.prepare('DELETE FROM flow_bucket WHERE agent=? AND res=86400 AND ts=?').run(d.agent, old.ts);
+      conn.prepare('DELETE FROM flow_top WHERE agent=? AND res=86400 AND ts=?').run(d.agent, old.ts);
+    }
     await writeBucket({ agent: d.agent, res: RES.day, ts: day, node, throttled, partial: bs.length < hours || partialHours > 0, coverMs: cover, approx: true, at: now });
     conn.prepare('DELETE FROM flow_dirty WHERE agent=? AND day=?').run(d.agent, day);
     made += 1;
@@ -327,7 +392,8 @@ export async function pruneFlow({ fineHours, hourlyDays, dailyDays = null, keepU
   for (const [res, c] of cut) {
     // 보내지 않은 구간은 보존의 2배까지 지키고(엣지) 그 뒤에는 지운다 — 디스크를 무한정 쓰지 않게
     const hard = now - (now - c) * 2;
-    const keep = keepUnpushed ? ` AND NOT (agent='' AND ts>=${Math.floor(hard)} AND (SELECT pushed FROM flow_bucket nb WHERE nb.agent='' AND nb.res=${res} AND nb.ts=t.ts AND nb.exporter='')=0)` : '';
+    // 보내지 않은 구간(노드 줄)의 시각 목록을 먼저 한 번 구한다(상관 서브쿼리는 행마다 돌아 0 행을 지우는 데 1초가 걸렸다 — 점검 성능 #6)
+    const keep = keepUnpushed ? ` AND NOT (agent='' AND ts IN (SELECT ts FROM flow_bucket WHERE agent='' AND res=${res} AND exporter='' AND pushed=0 AND ts>=${Math.floor(hard)}))` : '';
     const delT = conn.prepare(`DELETE FROM flow_top WHERE rowid IN (SELECT rowid FROM flow_top t WHERE res=? AND ts<?${keep} LIMIT ?)`);
     deleted += (await chunkedDelete(delT, [res, Math.floor(c)], { chunk: 5000 })).deleted;
     const keepB = keepUnpushed ? ` AND NOT (agent='' AND pushed=0 AND ts>=${Math.floor(hard)})` : '';
@@ -356,7 +422,15 @@ export async function dropAgents(agents = []) {
 }
 
 /** DB 크기 · 행 수(화면 · DB 안내) — COUNT 단독 문장. */
-export async function flowDbStats() {
+let _statsCache = null;
+/** 행 수 · 크기 — 1분 기억(점검 성능 #10: 상태 요청마다 큰 표 COUNT 두 번이 167ms 였다). */
+export async function flowDbStats({ maxAgeMs = 60_000 } = {}) {
+  if (_statsCache && Date.now() - _statsCache.at < maxAgeMs) return _statsCache.v;
+  const v = await flowDbStatsInner();
+  if (!v.unavailable) _statsCache = { at: Date.now(), v };
+  return v;
+}
+async function flowDbStatsInner() {
   const db = await open();
   if (!db) return { unavailable: true };
   const c = (t) => Number(db.conn.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get().n);
@@ -366,4 +440,4 @@ export async function flowDbStats() {
 }
 
 export function flowDbFile() { return FILE(); }
-export function _closeFlowDbForTest() { try { if (_db && _db !== 'unavailable') _db.conn.close(); } catch { /* */ } _db = null; _opening = null; }
+export function _closeFlowDbForTest() { try { if (_db && _db !== 'unavailable') _db.conn.close(); } catch { /* */ } _db = null; _opening = null; _statsCache = null; }

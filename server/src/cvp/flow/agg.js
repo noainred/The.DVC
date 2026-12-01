@@ -31,7 +31,7 @@ export const TOP_EXPORTER = Object.freeze({ conv: 10, iface: 20 });
 export const TOP_FINE_CENTRAL = Object.freeze({ conv: 20, src: 10, dst: 10, app: 10, iface: 20 });
 export const KEY_MAX = 50_000;
 export const EXPORTER_MAX = 512;
-export const EXPORTER_KEY_MAX = 5_000;
+export const EXPORTER_KEY_MAX = 1_000;   // 장비 레인은 상위 10 · 20 만 남긴다 — 키 1000 이면 순위에 충분하다(점검 보안 F5 · 성능 #3: 장비 512 × 5000 키가 수 GB)
 
 /** 서비스 포트(두 포트 중 작은 쪽). 포트를 모르면 null. */
 export function svcPortOf(r) {
@@ -67,15 +67,30 @@ function bump(lane, dim, key, b, p, keyMax) {
   m.set(key, [b, p]);
   return true;
 }
-function topOf(map, n) {
-  const arr = [];
-  for (const [k, v] of map) arr.push([k, v[0], v[1]]);
-  arr.sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
-  const top = arr.slice(0, n);
-  let rest = 0;
-  for (let i = n; i < arr.length; i++) rest += arr[i][1];
-  return { top, rest };
+/** 상위 N 고르기(순수) — 크기 N 최소 힙으로 O(M log N)(점검 성능 #3: 키 5만 전부를 정렬해 구간 닫기가 0.6~3초 멈췄다). 순서: 바이트 큰 것 · 같으면 키 글자순. */
+const worse = (a, b) => a[1] < b[1] || (a[1] === b[1] && a[0] > b[0]);
+export function topEntries(entries, n) {
+  const heap = []; let rest = 0;
+  const up = (i) => { while (i > 0) { const p = (i - 1) >> 1; if (!worse(heap[i], heap[p])) break; [heap[i], heap[p]] = [heap[p], heap[i]]; i = p; } };
+  const down = (i) => {
+    for (;;) {
+      const l = 2 * i + 1; const r = l + 1; let m = i;
+      if (l < heap.length && worse(heap[l], heap[m])) m = l;
+      if (r < heap.length && worse(heap[r], heap[m])) m = r;
+      if (m === i) return;
+      [heap[i], heap[m]] = [heap[m], heap[i]]; i = m;
+    }
+  };
+  for (const e of entries) {
+    if (n <= 0) { rest += e[1]; continue; }
+    if (heap.length < n) { heap.push(e); up(heap.length - 1); continue; }
+    if (worse(heap[0], e)) { rest += heap[0][1]; heap[0] = e; down(0); } else rest += e[1];
+  }
+  heap.sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  return { top: heap, rest };
 }
+function* mapEntries(map) { for (const [k, v] of map) yield [k, v[0], v[1]]; }
+function topOf(map, n) { return topEntries(mapEntries(map), n); }
 
 /**
  * 구간 집계기 하나. add 는 수신 경로(핫 패스)라 할당을 줄였다 — 차원 키 문자열 5개 + Map 갱신.
@@ -156,16 +171,20 @@ export function createFlowAgg({ keyMax = KEY_MAX, exporterMax = EXPORTER_MAX, ex
  */
 export function mergeTops(lists, n) {
   const m = new Map();
-  for (const list of lists) {
-    for (const x of Array.isArray(list) ? list : []) {
-      if (!Array.isArray(x) || typeof x[0] !== 'string') continue;
-      const cur = m.get(x[0]);
-      if (cur) { cur[0] += num(x[1]); cur[1] += num(x[2]); } else m.set(x[0], [num(x[1]), num(x[2])]);
-    }
-  }
+  for (const list of lists) addTops(m, list);
   const t = topOf(m, n);
   return { top: t.top, rest: t.rest, keys: m.size };
 }
+/** 상위 목록을 누적 맵(k → [bytes, pkts])에 더한다(순수 — 조각마다 부르고 마지막에 한 번만 고른다). */
+export function addTops(m, list) {
+  for (const x of Array.isArray(list) ? list : []) {
+    if (!Array.isArray(x) || typeof x[0] !== 'string') continue;
+    const cur = m.get(x[0]);
+    if (cur) { cur[0] += num(x[1]); cur[1] += num(x[2]); } else m.set(x[0], [num(x[1]), num(x[2])]);
+  }
+  return m;
+}
+export function topOfMap(m, n) { const t = topOf(m, n); return { top: t.top, rest: t.rest, keys: m.size }; }
 
 /** 구간 시작(정렬) — res 초 단위 구간의 시작 ms. 하루(86400)는 호출부가 현지 자정을 쓴다(localDayStart). */
 export const bucketStart = (ms, resSec) => Math.floor(ms / (resSec * 1000)) * resSec * 1000;

@@ -21,7 +21,6 @@ after(() => { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { 
 
 const A = await import('../src/cvp/flow/agg.js');
 const S = await import('../src/cvp/flow/settings.js');
-const R = await import('../src/cvp/flow/receiver.js');
 const ST = await import('../src/cvp/flow/store.js');
 const CE = await import('../src/central/cvpFlowEdge.js');
 const W = await import('../src/cvp/flow/worker.js');
@@ -106,60 +105,109 @@ test('설정 — 엣지 적용은 중앙 값 그대로 · 보관 중앙 칸은 �
   assert.equal(e.enabled, true);
 });
 
-// ── ③ 수신기 ───────────────────────────────────────────────────────────────
-test('수신기 — 허용 밖 주소는 해석하지 않고 센다 · 허용되면 집계 · 순번 결손 · 구간 닫기', async () => {
-  R._resetFlowReceiverForTest();
-  const closed = [];
-  R._setFlowReceiverForTest({ onClose: (b) => closed.push(b), settings: S.normalizeFlowSettings({ enabled: true, maxPps: 2000 }) });
-  const t0 = Date.UTC(2026, 0, 1, 10, 1, 0);
+// ── ③ 수신기(작업 스레드 안 상태 기계 — receiverCore) ──────────────────────
+const RC = await import('../src/cvp/flow/receiverCore.js');
+test('수신기 — 허용 밖 주소는 해석하지 않고 센다 · 허용되면 집계 · 순번 결손 · 구간 닫기(덮은 시간만큼 부분)', () => {
+  const closed = []; let now = Date.UTC(2026, 0, 1, 10, 1, 0);
+  const c = RC.createReceiverCore({ onClose: (b) => closed.push(b), clock: () => now });
+  c.configure({ maxPps: 2000 });
+  c.setActive(true, now);
   const dg = tcpDatagram({ seq: 10 });
-  assert.equal(R.handleDatagram('sflow', dg, { address: '10.0.0.1' }, t0).rejected, true);
-  R.setAllowDevices([{ mgmtIp: '10.0.0.1', cvpId: 'c1', key: 'k1', hostname: 'leaf1' }], []);
-  assert.equal(R.handleDatagram('sflow', dg, { address: '::ffff:10.0.0.1' }, t0).ok, true, 'IPv4-mapped 주소도 같은 장비');
-  R.handleDatagram('sflow', tcpDatagram({ seq: 14 }), { address: '10.0.0.1' }, t0 + 10);
-  const st = R.flowReceiverStatus();
-  assert.equal(st.rejectedSources, 1);
-  const rows = R.exporterRows();
+  assert.equal(c.handle('sflow', dg, '10.0.0.1', now).rejected, true);
+  c.setAllow([{ mgmtIp: '10.0.0.1', cvpId: 'c1', key: 'k1', hostname: 'leaf1' }], []);
+  assert.equal(c.handle('sflow', dg, '::ffff:10.0.0.1', now).ok, true, 'IPv4-mapped 주소도 같은 장비');
+  c.handle('sflow', tcpDatagram({ seq: 14 }), '10.0.0.1', now + 10);
+  assert.equal(c.status().rejectedSources, 1);
+  const rows = c.exporterRows();
   assert.equal(rows[0].seqLost, 3, '10 → 14 = 셋 잃음');
   assert.equal(rows[0].hostname, 'leaf1');
-  R._closeNowForTest(t0 + 60_000);
-  await new Promise((r) => setImmediate(r));   // 저장은 다음 틱(수신 경로를 붙잡지 않는다)
-  const fine = closed.find((b) => b.res === 300);
-  assert.ok(fine);
+  now += 60_000; c.closeAll(now);
+  const fine = closed.find((x) => x.res === 300);
   assert.equal(fine.node.bytes, 2 * 1000 * 1024, '표본 바이트 × 비율');
-  assert.equal(fine.partial, true, '구간 일부만 받았다');
+  assert.equal(fine.partial, true);
+  assert.equal(fine.coverMs, 60_000, '받는 중이었던 시간만');
   assert.equal(fine.node.tops.conv[0][0], '10.1.1.1>10.2.2.2|6|443');
 });
 
-test('수신기 — 허용 대조가 상한보다 먼저(목록 밖 홍수가 정상 장비 몫을 먹지 않는다) · 송신원 상한', () => {
-  R._resetFlowReceiverForTest();
-  R._setFlowReceiverForTest({ onClose: () => {}, settings: S.normalizeFlowSettings({ enabled: true, maxPps: 400 }) });
-  R.setAllowDevices([{ mgmtIp: '10.0.0.1', cvpId: 'c1', key: 'k1' }, { mgmtIp: '10.0.0.2', cvpId: 'c1', key: 'k2' }], []);
-  const t = Date.UTC(2026, 0, 1, 10, 1, 0);
+test('수신기 — 받지 않은 구간(포트를 못 연 · 꺼진)은 쓰지 않는다 · 멈춘 시간은 덮은 시간에서 뺀다(점검 반증 F4 · 정확성 M2)', () => {
+  const closed = []; let now = Date.UTC(2026, 0, 1, 10, 0, 0);
+  const c = RC.createReceiverCore({ onClose: (b) => closed.push(b), clock: () => now });
+  c.tick(now);   // 창은 열리지만 받는 중이 아니다
+  now += 301_000; c.tick(now);
+  assert.equal(closed.length, 0, '안 받은 구간은 0 바이트 행으로 쓰지 않는다');
+  c.setActive(true, now);
+  now += 100_000; c.setActive(false, now);   // 100초 받고 멈춤
+  now += 100_000; c.setActive(true, now);    // 다시 50초
+  now += 50_000; c.closeAll(now);
+  const f = closed.find((x) => x.res === 300);
+  assert.equal(f.coverMs, 150_000);
+});
+
+test('수신기 — 허용 대조가 상한보다 먼저 · 송신원 상한 · 처리 시간 예산 · 버린 데이터그램은 순번 결손으로 세지 않는다', () => {
+  let now = Date.UTC(2026, 0, 1, 10, 1, 0);
+  let t = 0; const perf = () => t;
+  const c = RC.createReceiverCore({ clock: () => now, perf });
+  c.configure({ maxPps: 400 });
+  c.setAllow([{ mgmtIp: '10.0.0.1' }, { mgmtIp: '10.0.0.2' }], []);
+  c.setActive(true, now);
   const dg = tcpDatagram();
-  for (let i = 0; i < 5000; i++) R.handleDatagram('sflow', dg, { address: '192.168.9.9' }, t);
-  assert.equal(R.handleDatagram('sflow', dg, { address: '10.0.0.1' }, t).ok, true, '목록 밖 5000개 뒤에도 정상 장비는 받는다');
+  for (let i = 0; i < 5000; i++) c.handle('sflow', dg, '192.168.9.9', now);
+  assert.equal(c.handle('sflow', dg, '10.0.0.1', now).ok, true, '목록 밖 5000개 뒤에도 정상 장비는 받는다');
   let thr = 0;
-  for (let i = 0; i < 300; i++) if (R.handleDatagram('sflow', dg, { address: '10.0.0.1' }, t).throttled) thr++;
+  for (let i = 0; i < 300; i++) if (c.handle('sflow', tcpDatagram({ seq: 8 + i }), '10.0.0.1', now).throttled) thr++;
   assert.ok(thr > 0, '한 장비는 송신원 상한(maxPps/4 · 최소 200)에 걸린다');
-  assert.equal(R.handleDatagram('sflow', dg, { address: '10.0.0.2' }, t).ok, true, '다른 장비 몫은 남아 있다');
+  assert.equal(c.handle('sflow', dg, '10.0.0.2', now).ok, true, '다른 장비 몫은 남아 있다');
+  // 다음 초 — 버린 순번만큼은 잃은 것으로 세지 않는다
+  now += 1000;
+  c.handle('sflow', tcpDatagram({ seq: 308 }), '10.0.0.1', now);
+  const e = c.exporterRows().find((x) => x.exporter === '10.0.0.1');
+  assert.equal(e.seqLost, 0, `버린 ${thr}개는 순번 결손이 아니다`);
+  // 처리 시간 예산 — 해석 한 번이 송신원 예산을 넘기면 그 초의 나머지는 거절
+  now += 1000;
+  const c2 = RC.createReceiverCore({ clock: () => now, perf: () => (t += RC.SOURCE_MS_PER_SEC + 1) });
+  c2.configure({ maxPps: 2000 }); c2.setAllow([{ mgmtIp: '10.0.0.1' }], []); c2.setActive(true, now);
+  assert.equal(c2.handle('sflow', dg, '10.0.0.1', now).ok, true);
+  assert.equal(c2.handle('sflow', dg, '10.0.0.1', now).throttled, true);
+  assert.equal(c2.status().budgetThrottled, 1);
 });
 
-test('수신기 — 순번 결손 판정(첫 판 · 되감김 · 큰 차는 0)', () => {
-  assert.equal(R.seqLost(undefined, 5), 0);
-  assert.equal(R.seqLost(5, 6), 0);
-  assert.equal(R.seqLost(5, 9), 3);
-  assert.equal(R.seqLost(100, 3), 0, '재기동');
-  assert.equal(R.seqLost(1, 5_000_000), 0);
-});
-
-test('수신기 — 허용 판정: 정확한 주소 · 더한 대역 · 대역 밖', () => {
-  const allow = R.makeAllow(['10.0.0.1'], ['10.20.0.0/16', '2001:db8::5']);
+test('수신기 — 순번 결손 판정(첫 판 · 되감김 · 큰 차는 0 · 버린 수를 뺀다) · 허용 판정', () => {
+  assert.equal(RC.seqLost(undefined, 5), 0);
+  assert.equal(RC.seqLost(5, 6), 0);
+  assert.equal(RC.seqLost(5, 9), 3);
+  assert.equal(RC.seqLost(5, 9, 2), 1);
+  assert.equal(RC.seqLost(100, 3), 0, '재기동');
+  assert.equal(RC.seqLost(1, 5_000_000), 0);
+  const allow = RC.makeAllow(['10.0.0.1'], ['10.20.0.0/16', '2001:db8::5']);
   assert.equal(allow('10.0.0.1'), true);
   assert.equal(allow('10.20.9.9'), true);
   assert.equal(allow('10.21.0.1'), false);
   assert.equal(allow('2001:db8::5'), true);
   assert.equal(allow('0.0.0.0'), false);
+});
+
+test('수신기 — 실제 작업 스레드 · 실제 UDP 소켓 왕복(구간이 본체로 온다 · 끄면 스레드가 멈춘다)', async () => {
+  const dgram = await import('node:dgram');
+  const { Worker } = await import('node:worker_threads');
+  const w = new Worker(new URL('../src/cvp/flow/receiverThread.js', import.meta.url));
+  const got = []; let status = null;
+  w.on('message', (m) => { if (m.type === 'bucket') got.push(m.bucket); if (m.type === 'status') status = m; });
+  const port = 20000 + Math.floor(Math.random() * 20000);
+  w.postMessage({ type: 'settings', s: S.normalizeFlowSettings({ enabled: true, sflowPort: port, ipfixPort: 0, bind: '127.0.0.1' }), hasCvps: true });
+  w.postMessage({ type: 'allow', devices: [{ mgmtIp: '127.0.0.1', cvpId: 'c1', key: 'k1', hostname: 'leaf1' }], sources: [] });
+  const until = async (f, ms = 8000) => { const t0 = Date.now(); while (!f()) { if (Date.now() - t0 > ms) throw new Error('시간 초과'); await new Promise((r) => setTimeout(r, 50)); } };
+  const sock = dgram.createSocket('udp4');
+  try {
+    await until(() => status?.sockets?.sflow?.state === 'listening');
+    await new Promise((r) => sock.send(tcpDatagram(), port, '127.0.0.1', r));
+    await new Promise((r) => setTimeout(r, 200));
+    w.postMessage({ type: 'stop' });
+    await until(() => got.length >= 2);
+    assert.equal((status?.exporters || []).length, 1, '스레드가 장비 통계를 보낸다');
+  } finally { sock.close(); await w.terminate(); }
+  const fine = got.find((x) => x.res === 300);
+  assert.equal(fine.node.bytes, 1000 * 1024);
+  assert.equal(fine.partial, true);
 });
 
 // ── ④ 저장소 ───────────────────────────────────────────────────────────────
