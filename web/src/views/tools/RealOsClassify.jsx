@@ -114,23 +114,26 @@ export function ClassifyResult({ data }) {
             const badges = lifeBadges(v.status);
             return (
               <tr key={`${k.kind}-${v.version ?? ''}`}>
-                <td><b>{k.name}</b></td>
+                <td style={{ whiteSpace: 'normal', minWidth: 120 }}><b>{k.name}</b></td>
                 <td className="tabular" data-sort={versionSortKey(v.version ?? '')}>{v.version ?? <span className="muted">버전 모름</span>}</td>
                 <td className="right tabular" data-sort={v.count}>{n(v.count)}</td>
                 <td className="right tabular" data-sort={v.poweredOn}>{n(v.poweredOn)}</td>
                 <td className="right tabular" data-sort={v.appliance}>{v.appliance ? n(v.appliance) : <span className="muted">0</span>}</td>
                 <td style={{ whiteSpace: 'normal', minWidth: 150 }}>
                   {badges.map((b) => <span key={b.key} className={`badge ${b.tone}`} style={{ marginRight: 4, marginBottom: 2, display: 'inline-block' }}>{b.text} {n(b.count)}</span>)}
-                  {!badges.length && <span className="muted">— 전부 어플라이언스</span>}
+                  {!badges.length && <span className="muted" style={{ whiteSpace: 'nowrap' }}>— 전부 어플라이언스</span>}
                 </td>
-                <td style={{ whiteSpace: 'normal', minWidth: 190, fontSize: 12 }} data-sort={lifeSortKey(v)}>
-                  {lifeDateParts(v).map((p, i) => <span key={i} style={{ whiteSpace: 'nowrap' }}>{i > 0 ? ' · ' : ''}{p}</span>)}
+                <td style={{ whiteSpace: 'normal', minWidth: 180, fontSize: 12 }} data-sort={lifeSortKey(v)}>
+                  {lifeDateParts(v).map((p, i) => <React.Fragment key={i}>{i > 0 ? ' · ' : ''}<span style={{ whiteSpace: 'nowrap' }}>{p}</span></React.Fragment>)}
                   {!lifeDateParts(v).length && '—'}
-                  {v.note && <div className="muted" style={{ fontSize: 11.5 }}>{v.note}</div>}
+                  {(v.notes || []).map((x, i) => (
+                    <div key={i} className="muted" style={{ fontSize: 11.5 }}>{(v.notes || []).length > 1 || x.count !== sumOrNull(...Object.values(v.status || {})) ? `${n(x.count)}대 — ` : ''}{x.note}</div>
+                  ))}
+                  {v.notesOmitted > 0 && <div className="muted" style={{ fontSize: 11 }}>설명 {n(v.notesOmitted)}가지 더(상한)</div>}
                   {gradeText(v.grade) && <div className="muted" style={{ fontSize: 11 }}>{gradeText(v.grade)}</div>}
                 </td>
                 <td className="right tabular" data-sort={v.configDiff ?? '—'}>{configDiffText(v)}</td>
-                <td style={{ whiteSpace: 'normal', overflowWrap: 'anywhere', fontSize: 11.5, minWidth: 140 }} className="muted">
+                <td style={{ whiteSpace: 'normal', overflowWrap: 'anywhere', fontSize: 11.5, minWidth: 120 }} className="muted">
                   {topText(v.points, 3, v.pointsOmitted)}
                   {(v.editions || []).length > 0 && <div>에디션 {topText(v.editions, 2, v.editionsOmitted)}</div>}
                   {v.els > 0 && <div>연장 지원 커널 {n(v.els)}대</div>}

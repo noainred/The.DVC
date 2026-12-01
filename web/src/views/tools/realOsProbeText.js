@@ -276,6 +276,10 @@ export function lifeDateParts(v) {
     if (ee.iot) parts.push(`IoT ${ee.iot}`);
   } else if (v.end) {
     parts.push(steps.length ? `표준 ${v.end}` : `${v.end} 까지`);
+  } else if (v.state === 'active') {
+    parts.push('지원 중(끝나는 날은 기준 표에 없음)');   // 날짜 없이 상태만 실린 행(Photon · Server 2025) — 어플라이언스만 있어 설명이 없는 행도 기한 칸에서 밝힌다
+  } else if (v.state === 'ended') {
+    parts.push('지원 종료(끝난 날은 기준 표에 없음)');
   }
   for (const x of steps) parts.push(`${x.name} ${x.end || '끝 미확인'}`);
   if (v.latest) parts.push(`최신 ${v.latest}${v.latestFrom === 'fleet' ? '(이 화면의 보고 기준)' : ''}`);

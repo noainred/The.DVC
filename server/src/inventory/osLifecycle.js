@@ -257,6 +257,37 @@ function judgeRec(rec, id, t, now, fleetMaxMinor) {
 }
 
 /**
+ * 버전 행의 **기준 표 사실** — 표준 끝 · 유료 연장 단계 · 에디션별 끝 · 확인 등급 · 상태만 있는 행 · 최신 마이너(표 · 함대). 상태를 판정하지 않는다.
+ * 행에 상태가 다른 VM 이 섞이므로 '행 대표 판정' 하나로 행을 설명하지 않는다(반증 1~7회차 — 대표를 고치는 방식마다 설명이 배지와 어긋나는 새 경우가 나왔다).
+ * 같은 종류 · 버전 행이면 VM 과 무관하게 같은 값이다(최신 마이너는 같은 주 버전 — fleetMaxMinor 도 같다).
+ */
+export function lifecycleFacts(id, { fleetMaxMinor, table = LIFECYCLE } = {}) {
+  const none = { end: null, ext: [], extEnd: null, editionEnds: null, grade: null, state: null, latest: null, latestFrom: null };
+  if (!id || !id.kind) return none;
+  const t = Object.hasOwn(table, id.kind) ? table[id.kind] : null;
+  if (!t) return none;
+  const rec = t.policy === 'version'
+    ? (id.version != null && t.versions && Object.hasOwn(t.versions, id.version) ? t.versions[id.version] : null)
+    : (id.major != null && t.majors && Object.hasOwn(t.majors, String(id.major)) ? t.majors[String(id.major)] : null);
+  if (!rec) return none;
+  const steps = Array.isArray(rec.ext) ? rec.ext.map((x) => ({ name: x.name, end: x.end ?? null })) : [];
+  let latest = null;
+  let latestFrom = null;
+  if (t.policy === 'latestMinor' && id.major != null) {
+    const tl = Number.isSafeInteger(rec.latestMinor) ? rec.latestMinor : null;
+    const fl = Number.isSafeInteger(fleetMaxMinor) ? fleetMaxMinor : null;
+    const fromFleet = fl != null && (tl == null || fl > tl);
+    const v = fromFleet ? fl : tl;
+    if (v != null) { latest = `${id.major}.${v}`; latestFrom = fromFleet ? 'fleet' : 'table'; }
+  }
+  return {
+    end: rec.end ?? null, ext: steps, extEnd: steps.length ? steps[steps.length - 1].end : null,
+    editionEnds: rec.endOther || rec.endIot ? { ent: rec.end ?? null, other: rec.endOther ?? null, iot: rec.endIot ?? null } : null,
+    grade: rec.grade ?? null, state: rec.state ?? null, latest, latestFrom,
+  };
+}
+
+/**
  * 판정 기억의 열쇠 — lifecycleOf 가 읽는 입력 **전부**(fleetMaxMinor 는 종류 · 주 버전에서 정해지므로 kind · major 로 덮인다).
  * 판정 입력을 늘리면 이 함수도 함께 늘린다 — 시험(realOs362 I8)이 이 파일의 `id.<칸>` 읽기와 이 열쇠를 대조하고, 기억 없는 직접 판정과 집계를 순서를 섞어 비교한다
  * (반증 5회차 S1 — 열쇠는 에디션 갈래, 판정은 에디션 글자를 봐서 같은 열쇠에 다른 판정이 나왔다).

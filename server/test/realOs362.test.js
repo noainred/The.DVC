@@ -445,13 +445,15 @@ test('I2 행의 기한 · 설명은 VM 순서와 무관 — 대표 판정 · 에
   for (const order of [[els, L('AlmaLinux', '9.2', 'AlmaLinux 9.2')], [L('AlmaLinux', '9.2', 'AlmaLinux 9.2'), els]]) {
     const v = buildClassify(order.map(E), now).kinds[0].versions[0];
     assert.equal(v.els, 1); assert.equal(v.status.extendedKernel, 1); assert.equal(v.status.notLatestMinor, 1);
-    assert.equal(v.note, LIFECYCLE.alma.minorNote);
+    // 설명은 VM 마다 판정한 설명을 (상태, 설명)별로 — 연장 커널 1대 · 최신 마이너 아님 1대가 각자의 설명으로
+    assert.deepEqual(v.notes.map((x) => [x.status, x.count]).sort(), [['extendedKernel', 1], ['notLatestMinor', 1]]);
+    assert.equal(v.notes.find((x) => x.status === 'notLatestMinor').note, LIFECYCLE.alma.minorNote);
   }
   const ent = W('Windows 10 IoT Enterprise LTSC 2021, 64-bit (Build 19044.5000)', '19044.5000', '19044');
   const ltsc = W('Windows 10 Enterprise LTSC 2021, 64-bit (Build 19044.5000)', '19044.5000', '19044');
   const a = buildClassify([E(ent), E(ltsc)], now).kinds[0].versions[0];
   const b = buildClassify([E(ltsc), E(ent)], now).kinds[0].versions[0];
-  assert.deepEqual({ end: a.end, note: a.note, ee: a.editionEnds }, { end: b.end, note: b.note, ee: b.editionEnds });
+  assert.deepEqual({ end: a.end, notes: a.notes, ee: a.editionEnds }, { end: b.end, notes: b.notes, ee: b.editionEnds });
   assert.deepEqual(a.editionEnds, { ent: '2027-01-12', other: null, iot: '2032-01-13' });
   // 에디션을 못 읽은 Windows 11 — 두 갈래 판정이 다르면 보류(짧은 기한으로 '지원 종료' 를 단정하지 않는다)
   const noEd = lifecycleOf(identifyOs(W('Windows 11, 64-bit (Build 26100.1)', '26100.1', '26100')), { now });
@@ -496,7 +498,14 @@ test('I3b 반증 3회차 — 시험판 첫 VM · LTSC 후보 · 표 작성일 �
   // R1: 첫 VM 이 시험판이어도 행의 기한 · 설명은 정식판 기준(순서와 무관)
   const a = buildClassify([beta, ga(), ga()], now).kinds[0].versions[0];
   const b = buildClassify([ga(), ga(), beta], now).kinds[0].versions[0];
-  assert.deepEqual({ end: a.end, note: a.note, latest: a.latest }, { end: b.end, note: b.note, latest: b.latest });
+  assert.deepEqual({ end: a.end, notes: a.notes, latest: a.latest }, { end: b.end, notes: b.notes, latest: b.latest });
+  // 시험판 VM 의 설명은 그 VM 수로 남는다(행이 시험판뿐이어도 '판정하지 않음' 이 보인다 · 반증 7회차 U2)
+  assert.deepEqual(a.notes.find((x) => x.status === 'unknown')?.count, 1);
+  const onlyBeta = buildClassify([beta, beta], now).kinds[0].versions[0];
+  assert.equal(onlyBeta.status.unknown, 2); assert.match(onlyBeta.notes[0].note, /시험판/); assert.equal(onlyBeta.notes[0].count, 2);
+  // 어플라이언스만 있는 행 — 상태 수가 없으니 설명도 없다(표의 기한 사실만)
+  const onlyApp = buildClassify([E(W('Windows 10 Enterprise, 64-bit (Build 17763.1)', '17763.1', '17763'), { appliance: true }), E(W('Windows 10 Enterprise, 64-bit (Build 17763.1)', '17763.1', '17763'), { appliance: true })], now).kinds[0].versions[0];
+  assert.deepEqual(onlyApp.notes, []); assert.equal(onlyApp.end, '2021-05-11');
   assert.equal(a.end, '2032-05-31'); assert.equal(a.status.unknown, 1); assert.equal(a.status.notLatestMinor, 2);
   // R2: 이름에 'LTSC' 가 없는 LTSC 빌드 — Enterprise · 에디션 모름은 보류, Pro 는 일반 채널(Pro 는 LTSC 가 없다)
   const w = (p, b2) => lifecycleOf(identifyOs(W(p, `${b2}.1`, String(b2))), { now });
@@ -513,7 +522,13 @@ test('I3b 반증 3회차 — 시험판 첫 VM · LTSC 후보 · 표 작성일 �
   // Q2: Pro 가 다수인 행에도 보류된 VM 이 있으면 설명이 붙는다
   const mix = buildClassify([...Array.from({ length: 3 }, () => E(W('Windows 10 Pro, 64-bit (Build 17763.1)', '17763.1', '17763'))), E(W('Windows 10 Enterprise, 64-bit (Build 17763.1)', '17763.1', '17763')), E(W('Windows 10 Enterprise, 64-bit (Build 17763.1)', '17763.1', '17763'))], now).kinds[0].versions[0];
   assert.equal(mix.status.ended, 3); assert.equal(mix.status.editionUnknown, 2);
-  assert.match(mix.note, /에디션 모름 2대/);
+  assert.deepEqual(mix.notes.map((x) => [x.status, x.count]), [['editionUnknown', 2]]);
+  assert.match(mix.notes[0].note, /LTSC 여부/);
+  // 반증 7회차 U1 — Pro 2 · Home 2 · Enterprise 3: 다수(지원 종료 4)와 보류 3 이 각자의 수로(대표 하나로 행을 설명하지 않는다)
+  const u1 = buildClassify([...['Pro', 'Pro', 'Home', 'Home', 'Enterprise', 'Enterprise', 'Enterprise'].map((ed) => E(W(`Windows 10 ${ed}, 64-bit (Build 17763.1)`, '17763.1', '17763')))], now).kinds[0].versions[0];
+  assert.equal(u1.status.ended, 4); assert.equal(u1.status.editionUnknown, 3);
+  assert.deepEqual(u1.notes.map((x) => [x.status, x.count]), [['editionUnknown', 3]]);
+  assert.equal(u1.end, '2021-05-11'); assert.deepEqual(u1.editionEnds, { ent: '2021-05-11', other: '2020-11-10', iot: null });
   assert.equal(w('Windows 10 Enterprise LTSC 2019, 64-bit (Build 17763.1)', 17763).status, 'supported');
   assert.equal(w('Windows 10 Enterprise, 64-bit (Build 18363.1)', 18363).status, 'ended');   // LTSC 와 겹치지 않는 빌드는 그대로
   assert.equal(identifyOs(W('Windows 10 Enterprise, 64-bit (Build 18363.1)', '18363.1', '18363')).ltscCandidate, undefined);
@@ -558,12 +573,13 @@ test('I8 판정 기억 — 열쇠는 판정이 읽는 칸 전부 · 기억 있�
     for (const k of c.kinds) for (const v of k.versions) {
       const top = Object.entries(v.status).filter(([, n2]) => n2 > 0).sort((a, b) => b[1] - a[1])[0];
       if (!top) continue;
-      if (/보류합니다/.test(v.note || '') && !/에디션 모름 \d+대/.test(v.note || '')) assert.ok(v.status.editionUnknown > 0, `${k.kind} ${v.version} 보류 설명인데 보류 VM 없음`);
+      // 설명마다 그 상태의 VM 이 실제로 그만큼 있다(설명이 배지와 어긋나지 않는다 · 반증 6 · 7회차 T1 · U1 · U2)
+      for (const x of v.notes) assert.ok((v.status[x.status] || 0) >= x.count, `${k.kind} ${v.version} 설명 ${x.status} ${x.count} > 상태 수`);
     }
   }
   // T1 재현 — Education 다수 1809 행: 상태는 지원 종료뿐, 설명은 보류가 아니다
   const edu = buildClassify(Array.from({ length: 5 }, () => ({ id: identifyOs(W('Windows 10 Education, 64-bit (Build 17763.1)', '17763.1', '17763')), on: true, template: false, appliance: false, managed: false, diff: false, old: false })), now).kinds[0].versions[0];
-  assert.equal(edu.status.ended, 5); assert.ok(!/보류/.test(edu.note || ''), edu.note);
+  assert.equal(edu.status.ended, 5); assert.ok(!edu.notes.some((x) => /보류/.test(x.note)), JSON.stringify(edu.notes));
 });
 
 test('I4 보고를 하나도 못 읽었으면 분류 · 분해는 null(0 이 아니다 · C-1 · D-1 · 반증 D7)', () => {
@@ -701,6 +717,8 @@ test('N 화면 문구 — 상태 배지 순서 · 기한 · 설정값 · 분해 
   assert.equal(lifeDateText({ version: 'LTSC 2021', end: '2027-01-12', ext: [{ name: 'ESU(유료)', end: '2030-01-12' }], editionEnds: { ent: '2027-01-12', other: null, iot: '2032-01-13' } }),
     'Enterprise 2027-01-12 · IoT 2032-01-13 · ESU(유료) 2030-01-12');
   assert.deepEqual(lifeDateParts({ end: '2029-05-31', latest: '9.9' }), ['2029-05-31 까지', '최신 9.9']);
+  assert.deepEqual(lifeDateParts({ state: 'active' }), ['지원 중(끝나는 날은 기준 표에 없음)']);
+  assert.deepEqual(lifeDateParts({ state: 'ended' }), ['지원 종료(끝난 날은 기준 표에 없음)']);
   assert.equal(lifeDateText({ end: '2032-05-31', latest: '9.10', latestFrom: 'fleet' }), '2032-05-31 까지 · 최신 9.10(이 화면의 보고 기준)');
   assert.equal(lifeSortKey({ end: '2023-12-31', extEnd: '2026-12-31' }), '2026-12-31');
   assert.equal(lifeSortKey({}), '—');

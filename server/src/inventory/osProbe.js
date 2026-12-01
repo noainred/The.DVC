@@ -7,7 +7,7 @@
 import { toolsAtLeast, toolsVersionParts } from './guestDetail.js';
 import { toolsRead, toolsRunningOf } from './vmToolsDist.js';   // 19회차: Tools 를 읽었는가 — 판정 하나(REST 폴백은 Tools 를 읽지 않는다)
 import { identifyOs, configKindOf, configDiffers } from './osIdentity.js';   // v3.62(실제 OS 2단계): 판정 코어
-import { lifecycleOf, lifeInputKey, tableLatestMinor, LIFECYCLE_AS_OF, LIFE_STATUS } from './osLifecycle.js';
+import { lifecycleOf, lifecycleFacts, lifeInputKey, tableLatestMinor, LIFECYCLE_AS_OF, LIFE_STATUS } from './osLifecycle.js';
 import { osKind } from './osKind.js';   // 설정된 OS 계열 — 판정 하나(5축 점검 E-5 — 분해 칸이 사본 판정으로 osKind 와 갈렸다)
 
 // 2: 점검 1회차 — samples 의 distroAddlVersion · cpeString · buildNumber 가 값별 개수 목록으로 · architecture 가 묶음 키 · vCenter 행 collectSource.
@@ -37,6 +37,7 @@ const KIND_MAX = 40;          // 분류 결과 종류 수 상한
 const KIND_VER_MAX = 40;      // 종류 안 버전 행 상한
 const UNCLASSIFIED_MAX = 50;  // 분류하지 못한 이름 상한
 const DIM_MAX = 30;           // 원인 미상 분해 — 칸마다 값 상한
+const NOTE_MAX = 6;           // 버전 행 설명(상태 · 설명 갈래) 상한
 
 /** 보고가 없는 VM 의 사유 — 앞의 것부터 처음 맞는 하나. 화면 문구는 웹 realOsProbeText.js 가 같은 키로 소유한다. */
 export const NO_DETAIL_REASONS = Object.freeze(['mockFill', 'restFallback', 'notRead', 'notAsked', 'legacyEdge', 'unreadable', 'emptyValues', 'unparsed', 'template', 'toolsOld', 'toolsNotRunning', 'poweredOff', 'toolsUnknown', 'other']);
@@ -492,16 +493,17 @@ export function buildClassify(entries, now = Date.now()) {
     let v = k.versions.get(vkey);
     if (!v) {
       v = {
-        version: id.version, rank: verRank(id), count: 0, poweredOn: 0, appliance: 0, managed: 0, configDiff: 0, configUnread: 0, els: 0, old: 0, ageUnknown: 0,
-        status: zeroStatus(), groups: new Map(), groupsAll: new Map(), points: new Map(), editions: new Map(),
+        version: id.version, rank: verRank(id), sample: id, count: 0, poweredOn: 0, appliance: 0, managed: 0, configDiff: 0, configUnread: 0, els: 0, old: 0, ageUnknown: 0,
+        status: zeroStatus(), notes: new Map(), points: new Map(), editions: new Map(),
       };
       k.versions.set(vkey, v);
     }
-    // 행 대표 후보 — 판정 입력(lifeInputKey)이 같은 VM 묶음. 일반 · 정식판 VM 묶음(groups)이 우선, 없으면(전부 어플라이언스 · 시험판) 전체(groupsAll).
-    const gk = lifeInputKey({ ...id, prerelease: false });
-    const ga = v.groupsAll.get(gk) || { n: 0, id };
-    ga.n += 1; v.groupsAll.set(gk, ga);
-    if (!appliance && !id.prerelease) { const g = v.groups.get(gk) || { n: 0, id }; g.n += 1; v.groups.set(gk, g); }
+    // 설명은 VM 마다 판정한 설명을 (상태, 설명)으로 모은다 — 상태 수에 넣는 일반 VM 만(어플라이언스는 상태 수에 없다).
+    if (!appliance && life.note) {
+      const nk = JSON.stringify([life.status, life.note]);
+      const e = v.notes.get(nk) || { status: life.status, note: life.note, count: 0 };
+      e.count += 1; v.notes.set(nk, e);
+    }
     for (const o of [k, v]) {
       o.count += 1;
       if (on) o.poweredOn += 1;
@@ -528,21 +530,16 @@ export function buildClassify(entries, now = Date.now()) {
       kind: k.kind, name: k.name, family: k.family, count: k.count, poweredOn: k.poweredOn, appliance: k.appliance, managed: k.managed,
       configDiff: k.configDiff, configUnread: k.configUnread, old: k.old, ageUnknown: k.ageUnknown, status: k.status,
       versions: vers.map((v) => {
-        // 행 대표 판정 — **그 행에서 가장 많은 실제 판정 입력**(일반 · 정식판 VM 의 lifeInputKey 묶음 · 같은 수면 열쇠 글자 순)으로 판정한다(VM 순서와 무관 · B-6).
-        //   예전에는 에디션 갈래로 지은 가상의 입력('Enterprise')을 써서, 갈래 판정과 실제 판정이 다르면 설명이 배지와 어긋났다
-        //   (B2-N1 · N2 · D2-N3 · 반증 3회차 R1 · 6회차 T1 — Education 다수 행에 '보류' 설명). 실제 VM 묶음이라 설명은 늘 다수 VM 의 상태와 같다.
-        const pick = (m) => { let best = null; let bk = ''; for (const [key, g] of m) if (!best || g.n > best.n || (g.n === best.n && key < bk)) { best = g; bk = key; } return best; };
-        const g = pick(v.groups.size ? v.groups : v.groupsAll);
-        const rep = lifecycleOf({ ...g.id, prerelease: false }, { now, fleetMaxMinor: fleetOf(g.id) });
-        // 행 대표가 보류가 아닌데 행에 보류(에디션 모름)된 VM 이 있으면 그 사실을 설명에 덧붙인다(배지만 있고 설명이 없었다 · 반증 4회차 Q2).
-        const heldN = v.status.editionUnknown || 0;
-        const note = heldN > 0 && rep.status !== 'editionUnknown'
-          ? [rep.note, `에디션 모름 ${heldN}대 — 에디션 또는 LTSC 여부를 가를 수 없어 판정을 보류했습니다`].filter(Boolean).join(' · ')
-          : rep.note;
+        // 행은 두 가지만 싣는다(반증 1~7회차 구조 재설계 — '행 대표 판정' 하나로 상태가 섞인 행을 설명하면 대표를 고치는 방식마다 설명이 배지와 어긋났다):
+        //   ① 기준 표 사실(lifecycleFacts — 같은 종류 · 버전이면 VM 과 무관) ② VM 마다 판정한 설명을 (상태, 설명)별 대수로(notes — 늘 실제 판정과 같다).
+        const f = lifecycleFacts(v.sample, { fleetMaxMinor: fleetOf(v.sample) });
+        const notes = [...v.notes.values()].sort((a, b) => b.count - a.count || LIFE_STATUS.indexOf(a.status) - LIFE_STATUS.indexOf(b.status) || a.note.localeCompare(b.note));
         const o = {
           version: v.version, count: v.count, poweredOn: v.poweredOn, appliance: v.appliance, managed: v.managed, configDiff: v.configDiff, configUnread: v.configUnread,
-          els: v.els, old: v.old, ageUnknown: v.ageUnknown, status: v.status, end: rep.end, extEnd: rep.extEnd, ext: rep.ext, note, latest: rep.latest, latestFrom: rep.latestFrom, grade: rep.grade,
-          ...(rep.editionEnds ? { editionEnds: rep.editionEnds } : {}),
+          els: v.els, old: v.old, ageUnknown: v.ageUnknown, status: v.status,
+          end: f.end, extEnd: f.extEnd, ext: f.ext, latest: f.latest, latestFrom: f.latestFrom, grade: f.grade, state: f.state,
+          ...(f.editionEnds ? { editionEnds: f.editionEnds } : {}),
+          notes: notes.slice(0, NOTE_MAX), notesOmitted: Math.max(0, notes.length - NOTE_MAX),
         };
         putTop(o, 'points', v.points); putTop(o, 'editions', v.editions);
         return o;
