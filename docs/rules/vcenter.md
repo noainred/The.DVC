@@ -720,6 +720,8 @@
 - **3회차 반증 반영**: 행 대표 판정은 시험판 표식을 끈다(첫 VM 이 베타면 행의 기한이 사라졌다 — R1) · **LTSC 와 같은 빌드의 Windows 10/11**(1809 · 21H2 · 24H2 …)은
   open-vm-tools 이름 표에 'LTSC' 글자가 없어 이름만으로 가를 수 없다 — Enterprise · IoT · 에디션 모름이면 일반 채널과 LTSC 판정이 갈릴 때 보류(ltscCandidate — R2) ·
   closed(활성 지원 끝 → 표의 최신 마이너가 마지막)는 **표를 만든 날** 기준(LIFECYCLE_AS_OF — 날짜만 지나 판정이 바뀌지 않게 · R3) · 판정 기억 열쇠는 JSON 배열(R4).
+  4회차: LTSC 후보는 에디션이 Enterprise · IoT · 모름일 때만(LTSC 에 Education · Pro 판이 없다 — 에이전트 지식 · 원문 미확인) · 보류 설명에 LTSC 쪽 유료 연장 · IoT 끝까지 ·
+  대표가 보류가 아닌 행에 보류된 VM 이 있으면 그 수를 설명에 덧붙인다.
 - 남긴 것(다음 단계): Summary OS 합계 · Guest OS 목록 화면을 판정 코어 기준으로(시안 ①②④ · 4단계) · VM 성격 수동 지정 · SQLite 최신 표(3단계) · 게스트 조회 보완(5단계) ·
   **옛 분류기 두 벌(`routes/api/shared.js osFamily` — 설정값 기준 Summary · `inventory/osDetect.js classifyOs` — 게스트 조회)을 판정 코어로 합치기**(설계 §4 — 4 · 5단계에서 그 화면 · 수집을 바꿀 때. 지금은 세 벌이다 — 5축 점검 E-5).
   회귀 `server/test/realOs362.test.js`.

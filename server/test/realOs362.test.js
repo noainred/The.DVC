@@ -504,6 +504,16 @@ test('I3b 반증 3회차 — 시험판 첫 VM · LTSC 후보 · 표 작성일 �
   assert.match(w('Windows 10 Enterprise, 64-bit (Build 17763.1)', 17763).note, /LTSC 2019 2029-01-09/);
   assert.equal(w('Windows 10, 64-bit (Build 19044.1)', 19044).status, 'editionUnknown');
   assert.equal(w('Windows 10 Pro, 64-bit (Build 17763.1)', 17763).status, 'ended');
+  // 반증 4회차 Q1: Education 은 LTSC 판이 없다 — 보류하지 않고 일반 채널로
+  assert.equal(w('Windows 10 Education, 64-bit (Build 17763.1)', 17763).status, 'ended');
+  assert.equal(w('Windows 10 Education, 64-bit (Build 19044.1)', 19044).status, 'ended');
+  // Q3: 보류 설명에 LTSC 쪽 유료 연장 · IoT 끝까지
+  assert.match(w('Windows 10 Enterprise, 64-bit (Build 14393.1)', 14393).note, /LTSB 2016 2026-10-13 · ESU\(유료\) 2029-10-13/);
+  assert.match(w('Windows 10, 64-bit (Build 19044.1)', 19044).note, /LTSC 2021 2027-01-12 · ESU\(유료\) 2030-01-12 · IoT 2032-01-13/);
+  // Q2: Pro 가 다수인 행에도 보류된 VM 이 있으면 설명이 붙는다
+  const mix = buildClassify([...Array.from({ length: 3 }, () => E(W('Windows 10 Pro, 64-bit (Build 17763.1)', '17763.1', '17763'))), E(W('Windows 10 Enterprise, 64-bit (Build 17763.1)', '17763.1', '17763')), E(W('Windows 10 Enterprise, 64-bit (Build 17763.1)', '17763.1', '17763'))], now).kinds[0].versions[0];
+  assert.equal(mix.status.ended, 3); assert.equal(mix.status.editionUnknown, 2);
+  assert.match(mix.note, /에디션 모름 2대/);
   assert.equal(w('Windows 10 Enterprise LTSC 2019, 64-bit (Build 17763.1)', 17763).status, 'supported');
   assert.equal(w('Windows 10 Enterprise, 64-bit (Build 18363.1)', 18363).status, 'ended');   // LTSC 와 겹치지 않는 빌드는 그대로
   assert.equal(identifyOs(W('Windows 10 Enterprise, 64-bit (Build 18363.1)', '18363.1', '18363')).ltscCandidate, undefined);

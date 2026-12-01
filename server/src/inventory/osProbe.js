@@ -537,9 +537,14 @@ export function buildClassify(entries, now = Date.now()) {
         for (const c of ['ent', 'iot', 'other', '']) { const n = v.edClass.get(c) || 0; if (n > best) { best = n; ec = c; } }
         //   시험판 표식은 끈다 — 첫 VM 이 베타면 행 전체의 기한 · 설명이 사라졌다(반증 3회차 R1 · 시험판 VM 자신의 상태는 배지 수에 남는다).
         const rep = lifecycleOf({ ...v.sample, prerelease: false, edition: ec ? ED_REP[ec] : null, elsKernel: v.general > 0 && v.elsGeneral === v.general }, { now, fleetMaxMinor: fleetOf(v.sample) });
+        // 행 대표가 보류가 아닌데 행에 보류(에디션 모름)된 VM 이 있으면 그 사실을 설명에 덧붙인다(배지만 있고 설명이 없었다 · 반증 4회차 Q2).
+        const heldN = v.status.editionUnknown || 0;
+        const note = heldN > 0 && rep.status !== 'editionUnknown'
+          ? [rep.note, `에디션 모름 ${heldN}대 — 에디션 또는 LTSC 여부를 가를 수 없어 판정을 보류했습니다`].filter(Boolean).join(' · ')
+          : rep.note;
         const o = {
           version: v.version, count: v.count, poweredOn: v.poweredOn, appliance: v.appliance, managed: v.managed, configDiff: v.configDiff, configUnread: v.configUnread,
-          els: v.els, old: v.old, ageUnknown: v.ageUnknown, status: v.status, end: rep.end, extEnd: rep.extEnd, ext: rep.ext, note: rep.note, latest: rep.latest, latestFrom: rep.latestFrom, grade: rep.grade,
+          els: v.els, old: v.old, ageUnknown: v.ageUnknown, status: v.status, end: rep.end, extEnd: rep.extEnd, ext: rep.ext, note, latest: rep.latest, latestFrom: rep.latestFrom, grade: rep.grade,
           ...(rep.editionEnds ? { editionEnds: rep.editionEnds } : {}),
         };
         putTop(o, 'points', v.points); putTop(o, 'editions', v.editions);

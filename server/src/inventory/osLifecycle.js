@@ -275,11 +275,17 @@ export function lifecycleOf(id, { now = Date.now(), fleetMaxMinor, table = LIFEC
   else rec = id.major != null && t.majors && Object.hasOwn(t.majors, String(id.major)) ? t.majors[String(id.major)] : null;
   if (!rec) return none;
   // LTSC 일 수도 있는 Windows 클라이언트(이름에 'LTSC' 가 없지만 LTSC 와 같은 빌드 · 그 밖 에디션이 아님) — 두 갈래 판정이 갈리면 보류(반증 3회차 R2).
-  if (id.ltscCandidate && editionClass(id.edition) !== 'other' && Object.hasOwn(t.versions || {}, id.ltscCandidate)) {
+  //   LTSC 판은 Enterprise · IoT Enterprise 뿐이다 — Education · Pro 등 다른 에디션을 읽었으면 LTSC 가 아니다(반증 4회차 Q1).
+  const edl = asciiLower(id.edition);
+  const ltscPossible = !edl.trim() || edl.includes('enterprise') || edl.includes('iot');
+  if (id.ltscCandidate && ltscPossible && Object.hasOwn(t.versions || {}, id.ltscCandidate)) {
     const a = lifecycleOf({ ...id, ltscCandidate: undefined }, { now, fleetMaxMinor, table });
     const b = lifecycleOf({ ...id, version: id.ltscCandidate, ltsc: true, ltscCandidate: undefined }, { now, fleetMaxMinor, table });
     if (a.status === b.status) return a;
-    return { ...a, status: 'editionUnknown', note: `LTSC 여부를 알 수 없어 판정을 보류합니다 — 일반 채널 ${a.end || '—'} · ${id.ltscCandidate} ${b.end || '—'} 까지` };
+    // LTSC 갈래의 끝은 유료 연장 · IoT 까지 밝힌다(반증 4회차 Q3).
+    const lt = t.versions[id.ltscCandidate];
+    const ltParts = [lt.end ? `${lt.end}` : null, ...(Array.isArray(lt.ext) ? lt.ext.map((x) => `${x.name} ${x.end || '끝 미확인'}`) : []), lt.endIot ? `IoT ${lt.endIot}` : null].filter(Boolean);
+    return { ...a, status: 'editionUnknown', note: `LTSC 여부를 알 수 없어 판정을 보류합니다 — 일반 채널 ${a.end || '—'} 까지 · ${id.ltscCandidate} ${ltParts.join(' · ') || '—'}` };
   }
   if (!(rec.endOther || rec.endIot)) return judgeRec(rec, id, t, now, fleetMaxMinor);
   // 에디션마다 끝이 다른 행(Windows 클라이언트) — 화면이 행에 갈래별 끝을 함께 보이도록 싣는다.
