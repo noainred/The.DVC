@@ -115,6 +115,7 @@ test('설정 — 엣지에는 모든 노드 + 그 엣지 몫 송신원만 · 중
   assert.deepEqual(e.extraSources.map((x) => x.src).sort(), ['10.1.0.0/16', '10.2.0.0/16', '10.5.0.5'], '엣지 이름은 대소문자 무시');
   assert.deepEqual(SRC.sourcesForNode(st.extraSources, '').sort(), ['10.1.0.0/16', '10.4.0.0/16', '10.5.0.5'], '중앙은 * + 중앙 몫');
   assert.deepEqual(SRC.sourcesForNode(st.extraSources, 'edge-y').sort(), ['10.1.0.0/16', '10.3.0.0/16', '10.5.0.5']);
+  assert.deepEqual(SRC.sourcesForNode(st.extraSources, 'EDGE-x').sort(), ['10.1.0.0/16', '10.2.0.0/16', '10.5.0.5'], '수신기의 자기 이름도 대소문자 무시');
   // 복원 — (노드, 송신원) 교집합: 백업에만 있는 항목 · 다른 노드로 옮긴 항목은 되살리지 않는다
   const RR = await import('../src/cvp/flow/restoreRule.js');
   const cur = JSON.stringify({ extraSources: [{ src: '10.1.0.0/16', node: '*' }, { src: '10.2.0.0/16', node: 'edge-x' }] });

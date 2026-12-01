@@ -211,7 +211,7 @@ export function decodeIpfix(buf, exporter, cache, { now = Date.now(), maxRecords
     }
     const v10 = version === 10;
     const TPL = v10 ? 2 : 0; const OPT = v10 ? 3 : 1;
-    const flows = [];
+    const flows = []; let seenRecords = 0;
     while (p + 4 <= end) {
       const setId = (buf[p] << 8) | buf[p + 1];
       const setLen = (buf[p + 2] << 8) | buf[p + 3];
@@ -278,8 +278,11 @@ export function decodeIpfix(buf, exporter, cache, { now = Date.now(), maxRecords
         if (tpl.minLen <= 0) { dropped.truncated += 1; continue; }
         let q = ss;
         while (se - q >= tpl.minLen) {
+          // 상한은 **읽은 레코드**(빈 · 옵션 레코드 포함)로 센다 — 흐름 수로만 세면 빈 1바이트 레코드 수만 개를 끝까지 돌았다(점검 반영 — 변이 검증에서 찾음)
+          if (seenRecords >= maxRecords) { dropped.recordsCapped += 1; break; }
           const r = readRecord(buf, q, se, tpl);
           if (!r) { dropped.truncated += 1; break; }
+          seenRecords += 1;
           q = r.p;
           const v = r.vals;
           if (tpl.options) {
@@ -287,7 +290,6 @@ export function decodeIpfix(buf, exporter, cache, { now = Date.now(), maxRecords
             if (rate != null) cache.setSampling(exporter, domain, rate, now);
             continue;
           }
-          if (flows.length >= maxRecords) { dropped.recordsCapped += 1; break; }   // 보안 F1: 상한에 닿으면 남은 레코드는 읽지 않는다(예전 continue 는 끝까지 돌았다)
           const src = v.get(8) ?? v.get(27) ?? null;
           const dst = v.get(12) ?? v.get(28) ?? null;
           // 85 · 86(octet/packetTotalCount)은 흐름 시작부터의 **누적**이라 레코드마다 더하면 내보낸 횟수만큼 부풀린다(점검 정확성 L7 · 반증 F2) —

@@ -117,7 +117,7 @@
 | `cvp-cfgbak.json` | 설정 | CVP 설정 백업 설정(v3.60). 파일: CONFIG_DIR/cvp-cfgbak.json(비밀 없음). | ✅ | ✅ | ✅ | cvp/cfgbak/settings.js |
 | `cvp-flow.db` | DB | ⑪ 트래픽 흐름 요약 저장소(v3.62). 파일: <dbDir|configDir>/cvp-flow.db — 0600 · WAL(util/sqliteOpen) · dbLocation MIGRATABL |  |  | ✅ | cvp/flow/store.js |
 | `cvp-flow.json` | 설정 | ⑪ 트래픽 흐름(sFlow · IPFIX · NetFlow v9) 설정(v3.62). 파일: CONFIG_DIR/cvp-flow.json(비밀 없음). | ✅ | ✅ | ✅ | cvp/flow/settings.js |
-| `cvp-l3.db` | DB | ⑭ 경로 추적용 L3 자료 저장소(v3.62). 파일: <dbDir|configDir>/cvp-l3.db — 0600 · WAL · dbLocation MIGRATABLE 등재. |  |  | ✅ | cvp/l3/store.js |
+| `cvp-l3.db` | DB | ⑭ 경로 추적용 L3 자료 저장소(v3.62 · 점검 반영 재설계). 파일: <dbDir|configDir>/cvp-l3.db — 0600 · WAL · dbLocation MIGRATABLE 등재 |  |  | ✅ | cvp/l3/store.js |
 | `cvp-servers.json` | 설정 | Arista CloudVision(CVP) 서버 등록부(v2.608). | ✅ | ✅ | ✅ | cvp/registry.js |
 | `cvp-settings.json` | 설정 | CloudVision(CVP) 수집 설정(v2.608). 파일: CONFIG_DIR/cvp-settings.json(비밀 없음). | ✅ | ✅ | ✅ | cvp/settings.js |
 | `cvp.db` | DB | CloudVision(CVP) 수집 전용 DB(v2.608, 사용자 요청 "데이터 용량이 많으니까 별도의 DB 로"). |  |  | ✅ | cvp/db.js |

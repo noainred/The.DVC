@@ -55,7 +55,7 @@
 | `WAN_TLS_CA_FILE` | `''` | ✅ | util/resilientFetch.js |
 | `WAN_TLS_INSECURE` | `기본 적용('true' 로 끄기)` | ✅ | util/resilientFetch.js |
 
-## 공통 (246)
+## 공통 (245)
 
 | 키 | 기본값 | 예시 | 정의 위치 |
 |---|---|---|---|
@@ -143,7 +143,6 @@
 | `CVP_PUSH_MAX_ROUNDS` | `10` |  | cvp/push.js |
 | `CVP_PUSH_MS` | `300000` |  | cvp/push.js |
 | `CVP_PUSH_ROWS` | `20000` |  | cvp/push.js |
-| `CVP_SETTINGS_LOCAL` | `''` |  | cvp/cfgbak/settings.js, cvp/flow/settings.js 외 1 |
 | `CVP_ZERO_PRUNE_HOLD_MS` | `3600000` |  | cvp/poller.js |
 | `DATA_SOURCE` |  | ✅ | config.js |
 | `DATACENTER` | `''` |  | config.js |
@@ -745,7 +744,7 @@
 |---|---|---|---|
 | `HEALTH_PROBE_TIMEOUT_MS` | `5000` |  | health/network.js |
 
-## API 라우트 (41)
+## API 라우트 (42)
 
 | 키 | 기본값 | 예시 | 정의 위치 |
 |---|---|---|---|
@@ -761,6 +760,7 @@
 | `CENTRAL_VERIFY_SELF_REGISTER` | `기본 적용('false' 로 끄기)` | ✅ | routes/central.js |
 | `COMPARE_MATRIX_MAX_CLUSTERS` | `200` |  | routes/api/compareMatrix.js |
 | `COMPARE_MATRIX_MAX_DATASTORES` | `300` |  | routes/api/compareMatrix.js |
+| `CVP_SETTINGS_LOCAL` | `''` |  | cvp/cfgbak/settings.js, cvp/flow/settings.js 외 2 |
 | `ESXI_TEMP_SPARK_MAX` | `200` |  | routes/api/toolsCapacity.js |
 | `GPU_EXPORT_MAX_ROWS` | `300000` |  | routes/api/hardwareGpu.js |
 | `IDRAC_TREND_RETENTION_DAYS` |  |  | routes/admin/idracTrend.js |

@@ -287,6 +287,9 @@ test('주인 고르기 · 가까운 게이트웨이(BFS 한 번) · 대역 색�
   // LLDP 이웃이 같은 VRF 다른 장비보다 앞선다 · 같은 등급 같은 VRF 둘이면 모호
   const o = [{ dev: 'zzz', vrf: 'T' }, { dev: 'spine2', vrf: 'X' }, { dev: 'spine1', vrf: 'T' }];
   assert.equal(PT.pickOwner(o, 'leaf1', 'T', { g }).pick.dev, 'spine1');
+  assert.equal(PT.pickOwner([{ dev: 'aaa', vrf: 'T' }, { dev: 'spine2', vrf: 'T' }], 'leaf1', 'T', { g }).pick.dev, 'spine2', 'LLDP 이웃이 키 순보다 먼저');
+  assert.equal(PT.pickOwner([{ dev: 'spine1', vrf: 'X' }, { dev: 'spine2', vrf: 'T' }], 'leaf1', 'T', { g }).pick.dev, 'spine2', '같은 등급이면 같은 VRF 먼저');
+  assert.equal(PT.pickOwner([{ dev: 'spine1', vrf: 'X' }, { dev: 'spine2', vrf: 'T' }], 'leaf1', 'T', { g, ignoreVrf: true }).pick.dev, 'spine1', 'VXLAN(VRF 무시)은 키 순');
   const two = PT.pickOwner([{ dev: 'spine2', vrf: 'T' }, { dev: 'spine1', vrf: 'T' }], 'leaf1', 'T', { g });
   assert.equal(two.pick.dev, 'spine1', '같은 등급이면 장비 키 순');
   assert.equal(two.ambiguous, 2);

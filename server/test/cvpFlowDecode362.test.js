@@ -376,10 +376,11 @@ test('IPFIX — 필드 256개 넘는 템플릿 · 길이 0 필드는 받지 않�
   assert.equal(z.dropped.badTemplate, 1, '길이 0 필드');
   // 1바이트 레코드 5000개 — 상한 2048 에서 멈춘다(끝까지 돌지 않는다)
   decodeIpfix(ipfix([set(2, tplRec(302, [[4, 1]]))]), 'e', c, { now: 1 });
-  const t0 = performance.now();
   const d = decodeIpfix(ipfix([set(302, Buffer.alloc(5000, 6))]), 'e', c, { now: 2 });
-  assert.ok(performance.now() - t0 < 200);
   assert.equal(d.flows.length, 0, '주소도 양도 없는 레코드는 빈 레코드');
+  // 시간이 아니라 계수로 — 읽은 레코드(빈 레코드 포함)가 상한에서 멈춘다(CPU 에 따라 깨지는 절대 시간 단언 금지 — TESTDOC2613-02)
+  assert.equal(d.dropped.empty, 2048, '빈 레코드도 상한까지만 읽는다');
+  assert.equal(d.dropped.recordsCapped, 1);
 });
 
 test('IPFIX — 송신원마다 템플릿 상한(남의 템플릿을 밀어내지 않는다) · 도메인 철회는 그 몫만', () => {
