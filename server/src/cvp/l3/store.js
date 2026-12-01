@@ -65,6 +65,13 @@ async function openInner() {
 const tx = (conn, fn) => { conn.exec('BEGIN'); try { const r = fn(); conn.exec('COMMIT'); return r; } catch (e) { try { conn.exec('ROLLBACK'); } catch { /* */ } throw e; } };
 const jparse = (s, d) => { if (s == null) return d; try { return JSON.parse(s); } catch { return d; } };
 const bodyOf = (b) => { if (!b) return {}; try { return JSON.parse(zlib.gunzipSync(b).toString('utf8')); } catch { return {}; } };
+/** 경로 한 줄 — 접두 'a.b.c.d/n' 에서 len · net(망 주소 수)을 계산한다. 접두를 못 읽으면 버린다(null). */
+export function normRoute(r) {
+  const m = typeof r?.prefix === 'string' ? /^(\d{1,3}(?:\.\d{1,3}){3})\/(\d{1,2})$/.exec(r.prefix) : null;
+  const n = m ? ipToNum(m[1]) : null; const len = m ? Number(m[2]) : NaN;
+  if (n == null || !(len >= 0 && len <= 32)) return null;
+  return { ...r, len, net: netOf(n, len) };
+}
 export const l3Hash = (body) => crypto.createHash('sha1').update(JSON.stringify(body)).digest('hex').slice(0, 24);
 
 /**
@@ -88,7 +95,8 @@ export async function saveL3(agent, cvpId, items = []) {
     const fail = { ips: cur?.ips_fail_at ?? null, routes: cur?.routes_fail_at ?? null, arp: cur?.arp_fail_at ?? null };
     let changed = false;
     for (const k of KINDS) {
-      if (Array.isArray(it[k])) { body[k] = it[k]; at[k] = ts; fail[k] = null; changed = true; }
+      // 경로는 접두에서 len · net 을 다시 계산해 둔다(받은 곳이 어디든 — 로컬 수집 · 엣지 · 데모 — 최장 일치가 같은 값을 쓰게)
+      if (Array.isArray(it[k])) { body[k] = k === 'routes' ? it[k].map(normRoute).filter(Boolean) : it[k]; at[k] = ts; fail[k] = null; changed = true; }
       else if (it[k] === null) fail[k] = ts;
     }
     const hash = l3Hash({ ips: body.ips ?? null, routes: body.routes ?? null, arp: body.arp ?? null });

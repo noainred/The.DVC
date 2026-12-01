@@ -18,7 +18,11 @@ const nets24 = (vms, max = 30) => {
   }
   return [...s];
 };
-const route = (prefix, type, vias = []) => ({ vrf: 'default', prefix, type, fec: null, vias });
+const route = (prefix, type, vias = []) => {
+  const [b, l] = prefix.split('/'); const len = Number(l);
+  const n = b.split('.').reduce((a, x) => a * 256 + Number(x), 0) >>> 0;
+  return { vrf: 'default', prefix, len, net: len === 0 ? 0 : ((n & ((0xffffffff << (32 - len)) >>> 0)) >>> 0), type, fec: null, vias };
+};
 
 /** devices = demoCvpCollect 의 장비 레코드(같은 CVP) · vms = 그 법인 VM. */
 export function attachDemoL3(srv, devices, vms, now) {

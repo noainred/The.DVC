@@ -16,7 +16,7 @@ import { listServers } from '../../cvp/registry.js';
 import { rowOwnerOf } from '../../cvp/overview.js';
 import { heavyJson, heavyKey } from '../../cvp/heavyGate.js';
 import * as cdb from '../../cvp/db.js';
-import { buildTopology } from '../../cvp/topology.js';
+import { buildTopology, normPort } from '../../cvp/topology.js';
 import { parseQuery } from '../../cvp/locate.js';
 import { tracePath } from '../../cvp/pathTrace.js';
 import * as l3store from '../../cvp/l3/store.js';
@@ -88,6 +88,10 @@ export function registerCvpPath(api) {
       if (lldp.unavailable) return { status: 503, body: DB_DOWN };
       const topo = buildTopology({ devices, lldp: lldp.rows.filter((r) => keys.has(devKey(r.agent, r.cvpId, r.key))), lldpMeta: lldp.meta, ports: [] });
       const names = new Map(devices.map((d) => [devKey(d.agent, d.cvpId, d.key), d.hostname || d.key]));
+      // 토폴로지 링크의 포트는 정규화 이름(et49/1)이다 — 화면에는 그 장비가 LLDP 로 보고한 원래 이름(Ethernet49/1)을 보인다
+      const portName = new Map();
+      for (const r of lldp.rows) { const k = `${devKey(r.agent, r.cvpId, r.key)}\u0000${normPort(r.port)}`; if (!portName.has(k)) portName.set(k, r.port); }
+      const realPort = (dev, p) => (p ? portName.get(`${dev}\u0000${normPort(p)}`) || p : p);
       // 경로 표는 인터페이스 IP 를 가진(= 게이트웨이 · 라우터가 될 수 있는) 장비만 푼다(상한 400대 — 장비당 gzip 한 줄)
       const l3 = new Map();
       const metaByDev = new Map(meta.rows.filter(own).map((m) => [devKey(m.agent, m.cvpId, m.key), m]));
@@ -108,9 +112,9 @@ export function registerCvpPath(api) {
         ok: true, status: t.status, mode: t.mode, ecmp: t.ecmp,
         a: { ...ends[0], edge: ends[0].edge ? { ...ends[0].edge, dev: undefined } : null, mac: admin ? ends[0].mac : (ends[0].mac ? MASK : null), ...(ends[0].arp ? { arp: { hostname: ends[0].arp.hostname, mac: mask(ends[0].arp.mac) } } : {}) },
         b: { ...ends[1], edge: ends[1].edge ? { ...ends[1].edge, dev: undefined } : null, mac: admin ? ends[1].mac : (ends[1].mac ? MASK : null), ...(ends[1].arp ? { arp: { hostname: ends[1].arp.hostname, mac: mask(ends[1].arp.mac) } } : {}) },
-        paths: t.paths.map((p) => p.map((h) => ({ hostname: h.hostname, role: h.role, inPort: h.inPort ?? null, outPort: h.outPort ?? null, via: h.via || null, linkKind: h.linkKind || null,
+        paths: t.paths.map((p) => p.map((h) => ({ hostname: h.hostname, role: h.role, inPort: realPort(h.dev, h.inPort) ?? null, outPort: realPort(h.dev, h.outPort) ?? null, via: h.via || null, linkKind: h.linkKind || null,
           ...(h.ecmpAlt ? { ecmpAlt: h.ecmpAlt.map((e) => ({ ip: mask(e.ip), intf: e.intf })) } : {}) }))),
-        ...(t.bSide ? { bSide: t.bSide.map((h) => ({ hostname: h.hostname, role: h.role, inPort: h.inPort ?? null, outPort: h.outPort ?? null })) } : {}),
+        ...(t.bSide ? { bSide: t.bSide.map((h) => ({ hostname: h.hostname, role: h.role, inPort: realPort(h.dev, h.inPort) ?? null, outPort: realPort(h.dev, h.outPort) ?? null })) } : {}),
         gaps: t.gaps.map((g) => ({ ...g, nh: mask(g.nh ?? null), mac: mask(g.mac ?? null), reason: admin ? g.reason : String(g.reason).replace(/\b\d{1,3}(?:\.\d{1,3}){3}\b/g, MASK) })),
         steps: t.steps.map((s) => ({ ...s, dev: undefined, net: mask(s.net ?? null), prefix: mask(s.prefix ?? null), ...(s.vias ? { vias: s.vias.map((x) => ({ ip: mask(x.ip), intf: x.intf })) } : {}) })),
         notes: t.notes, ages, l3Devices: metaByDev.size, routeTables: [...metaByDev.values()].filter((m) => m.at.routes != null).length,

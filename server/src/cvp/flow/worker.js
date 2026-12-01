@@ -147,8 +147,9 @@ async function tickInner() {
   const now = Date.now();
   _tick += 1;
   if (isMockMode() && !_demoSeeded) {
-    _demoSeeded = true;
-    try { await (await import('../../mock/demo/cvpFlow.js')).seedDemoFlow({ now }); } catch (e) { console.warn(`[cvp-flow] 데모 시드 실패: ${e.message}`); }
+    // 데모 CVP 가 아직 시드되지 않았으면(CVP 화면을 처음 열 때 시드된다) 다음 틱에 다시 본다 — 한 번 보고 접지 않는다
+    try { const r = await (await import('../../mock/demo/cvpFlow.js')).seedDemoFlow({ now }); if (r?.seeded || r?.already) _demoSeeded = true; }
+    catch (e) { _demoSeeded = true; console.warn(`[cvp-flow] 데모 시드 실패: ${e.message}`); }
   }
   if (s.enabled) await refreshAllow().catch((e) => { if (warnLog('allow', e.message)) console.warn(`[cvp-flow] 허용 목록 갱신 실패: ${e.message}`); });
   if (s.enabled && now - _lastStatusAt >= STATUS_EVERY_MS && !isEdge()) {
