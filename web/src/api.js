@@ -242,22 +242,32 @@ const MUT_TIMEOUT_MS = 180_000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /**
  * 503 본문을 재시도 판단용으로 엿본다 — 서버가 '다시 시도해도 같은 상태'(못 읽음 · 가림 재료 포화 — `persistent503Body`)라고 밝혔는가.
- *  · JSON 이 아닌 503(프록시 · 웹 서버의 HTML 안내)은 엿보지 않는다(일시 오류로 다시 시도).
- *  · 짧은 시한(`PEEK_503_MS`) 안에 본문이 오지 않으면 엿보지 못한 것으로(null — 일시 오류) 본다 — 랙 11회차 A11-1(재현): 머리만 오고 본문이 멈춘 503 에서
- *    시도마다 요청 시한까지 기다려 오류가 뜨기까지 약 3배가 걸렸다(10회차 전에는 마지막 시도에서만 기다렸다).
+ *  · JSON 이 아닌 503(프록시 · 웹 서버의 HTML 안내)은 엿보지 않는다(일시 오류로 다시 시도). content-type 이 없으면 엿본다 · 대소문자는 가리지 않는다.
+ *  · 엿보기 시한 = **어차피 기다릴 재시도 간격**(`retryWaitMs` — 300ms · 600ms …) — 엿본 시간은 간격에서 빼므로 재시도까지의 시간은 엿보지 않던 때와 같다.
+ *    랙 11회차 A11-1(재현): 시한 없이 엿봐 머리만 오고 본문이 멈춘 503 에서 시도마다 요청 시한까지 기다렸다 → 2초 시한.
+ *    12회차 LW12-6(재현): 2초 시한을 간격과 따로 둬, 본문이 멈춘 일시 503 에서 시도마다 그만큼 늦었다(폴링이면 그 칸을 붙잡았다) → 간격 안에서.
+ *    시한 안에 본문이 오지 않으면 엿보지 못한 것으로(null — 일시 오류) 다시 요청한다(지속 503 이어도 다음 시도가 더 긴 간격으로 다시 엿본다).
  *  · 마지막 시도에서는 엿보지 않는다(재시도 판단이 없다 — 본문은 예전처럼 요청 시한 안에서 읽는다).
  * fetchJson · pollFetch 공용(11회차 O11-1 — 폴링 화면도 지속 503 을 3번씩 요청했다).
  */
-let PEEK_503_MS = 2_000;
-/** 시험 전용 — 엿보기 시한을 바꾼다(없으면 기본 2초). */
-export function _setPeek503MsForTest(ms = 2_000) { PEEK_503_MS = ms; }
-function peek503(res) {
+export const retryWaitMs = (attempt) => 300 * 2 ** attempt;
+function peek503(res, ms) {
   const ct = res.headers?.get?.('content-type');
   if (ct && !/json/i.test(ct)) return Promise.resolve(null);
   return new Promise((resolve) => {
-    const t = setTimeout(() => resolve(null), PEEK_503_MS);
+    const t = setTimeout(() => resolve(null), ms);
     Promise.resolve().then(() => res.json()).then((v) => { clearTimeout(t); resolve(v); }, () => { clearTimeout(t); resolve(null); });
   });
+}
+/** 다시 시도할 수 있는 시도의 503 — 간격 안에서 엿보고 남은 간격을 쉰다. `{ retry, body }`(retry = 다시 시도한다 · body = 엿본 본문 또는 null). */
+async function on503Retryable(res, attempt) {
+  const wait = retryWaitMs(attempt);
+  const t0 = Date.now();
+  const body = await peek503(res, wait);
+  if (persistent503Body(body)) return { retry: false, body };
+  const left = wait - (Date.now() - t0);
+  if (left > 0) await sleep(left);
+  return { retry: true, body };
 }
 const isTransientFront = (err, status) => {
   if (status) return [408, 425, 429, 500, 502, 503, 504].includes(status);
@@ -319,7 +329,7 @@ export async function fetchJson(path, params = {}, signal, opts = {}) {
     } catch (err) {
       lastErr = err;
       if (signal?.aborted) throw err;                 // 사용자가 취소(언마운트) → 재시도 안 함
-      if (attempt < retries && isTransientFront(err)) { await sleep(300 * 2 ** attempt); continue; }
+      if (attempt < retries && isTransientFront(err)) { await sleep(retryWaitMs(attempt)); continue; }
       throw err;
     }
     if (res.status === 401) { expireSession(sent); throw new Error('세션이 만료되었습니다. 다시 로그인하세요.'); }
@@ -327,8 +337,9 @@ export async function fetchJson(path, params = {}, signal, opts = {}) {
       // 503 은 (다시 시도할 수 있을 때) 본문을 먼저 엿본다 — 서버가 '다시 시도해도 같은 상태'(못 읽음 · 가림 재료 포화)라고 밝혔으면 재시도하지 않는다
       //   (판정은 serviceDownText 하나 · 랙 10회차 R10U-5 · 엿보기 시한은 `peek503` — 11회차 A11-1). 엿본 본문은 한 번만 읽힌다 — 아래에서 다시 읽지 않는다(T11-1).
       const peeked = res.status === 503 && attempt < retries;
-      const body503 = peeked ? await peek503(res) : null;
-      if (attempt < retries && isTransientFront(null, res.status) && !(peeked && persistent503Body(body503))) { await sleep(300 * 2 ** attempt); continue; }
+      let body503 = null;
+      if (peeked) { const r = await on503Retryable(res, attempt); if (r.retry) continue; body503 = r.body; }
+      else if (attempt < retries && isTransientFront(null, res.status)) { await sleep(retryWaitMs(attempt)); continue; }
       // 서버가 준 사유(reason/error)를 우선 노출 — 불투명한 'path -> 404' 대신 원인을 보여준다.
       // 403 은 권한 정보를 함께 보존해 화면이 '접근 제어 안내'로 렌더할 수 있게 한다(HttpError).
       const data = peeked ? body503 : await res.json().catch(() => null);
@@ -548,7 +559,7 @@ async function pollFetch(path, params, signal, etag, opts = {}) {
     } catch (err) {
       lastErr = err;
       if (signal?.aborted) throw err;
-      if (attempt < retries && isTransientFront(err)) { await sleep(300 * 2 ** attempt); continue; }
+      if (attempt < retries && isTransientFront(err)) { await sleep(retryWaitMs(attempt)); continue; }
       throw err;
     }
     if (res.status === 401) { expireSession(sent); throw new Error('세션이 만료되었습니다. 다시 로그인하세요.'); }
@@ -556,8 +567,9 @@ async function pollFetch(path, params, signal, etag, opts = {}) {
     if (!res.ok) {
       // 지속 503 은 다시 요청하지 않는다(fetchJson 과 같은 판정 — 11회차 O11-1)
       const peeked = res.status === 503 && attempt < retries;
-      const body503 = peeked ? await peek503(res) : null;
-      if (attempt < retries && isTransientFront(null, res.status) && !(peeked && persistent503Body(body503))) { await sleep(300 * 2 ** attempt); continue; }
+      let body503 = null;
+      if (peeked) { const r = await on503Retryable(res, attempt); if (r.retry) continue; body503 = r.body; }
+      else if (attempt < retries && isTransientFront(null, res.status)) { await sleep(retryWaitMs(attempt)); continue; }
       // v2.425: 평문 Error 면 err.status 가 없어 usePolling 의 403 중단·AccessDenied 안내가 전부 무력했다(리뷰 #5) → HttpError.
       throw httpFail(path, res, peeked ? body503 : await res.json().catch(() => null));
     }

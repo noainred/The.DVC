@@ -452,8 +452,19 @@ export function saturationText(m) {
   const itemOf = (e) => (perKind
     ? `${nameOf(e)} ${kinds.map((k) => `${SAT_KIND[k]} ${e.x.valuesBy[k].toLocaleString()}건(그곳만 ${e.x.onlyBy[k].toLocaleString()})`).join(', ')}`
     : `${nameOf(e)} ${e.v.toLocaleString()}건${e.o != null ? `(그곳만 ${e.o.toLocaleString()})` : ''}`);
-  const src = shown.map(itemOf).join(' · ');
-  const shared = shown.some((e) => e.x.source !== 'central' && e.o != null && e.v - e.o > e.o);
+  // '한 곳만 꺼서는 풀리지 않는다' 는 증명될 때만 — 종류별 수가 있으면 `enough` 가 없을 때, 옛 응답(합만)이면 모든 곳의 '그곳만' 합이 막힌 종류의 담지 못한 수 합보다 작을 때
+  //   (한 곳을 꺼서 풀리려면 막힌 종류마다 그곳만 ≥ 담지 못한 수라 합도 그 이상이어야 한다). 12회차 LW12-3(재현): 옛 응답에서 합으로 단정해 한 곳으로 풀리는 상태에 '풀리지 않습니다'.
+  const shortSum = sum(shortBy);
+  const notOne = perKind ? !enough : list.length > 0 && list.every((e) => e.o != null && e.o < shortSum);
+  const shared = notOne && shown.some((e) => e.x.source !== 'central' && e.o != null && e.v - e.o > e.o);
+  // 둘 다 막혔는데 주소를 한 곳이 다 풀면 — 그곳을 끄면 시리얼을 보는(전체 범위) 조회 계정은 열린다(12회차 LW12-4 — 재현: '풀리지 않는다' 만 말했다)
+  const hostOne = !enough && perKind && kinds.length === 2 && kinds.includes('h')
+    ? list.filter((e) => e.x.onlyBy.h >= shortBy.h).sort((a, b) => b.x.onlyBy.h - a.x.onlyBy.h || a.i - b.i)[0] || null : null;
+  if (hostOne && !shown.includes(hostOne)) shown.push(hostOne);
+  const srcAll = shown.map(itemOf).join(' · ');
+  const partial = hostOne
+    ? ` 다만 ${hostOne.x.source === 'central' ? '중앙 등록부를 고치면' : `${nameOf(hostOne)} 하나만 고치거나 끄면`} 주소는 풀려(그곳만 주소 ${hostOne.x.onlyBy.h.toLocaleString()}건 ≥ ${shortBy.h.toLocaleString()}건) 전체 범위 조회 계정은 열립니다 — 범위가 정해진 조회 계정은 태그 ${shortBy.t.toLocaleString()}건이 남아 계속 열리지 않습니다.`
+    : '';
   let todo;
   if (enough) {
     const why = `그곳만 보내는 값이 담지 못한 수 이상 — ${kinds.map((k) => `${SAT_KIND[k]} ${enough.x.onlyBy[k].toLocaleString()}건 ≥ ${shortBy[k].toLocaleString()}건`).join(', ')}`;
@@ -461,10 +472,11 @@ export function saturationText(m) {
       ? ` 중앙 등록부에 잘못 들어간 주소 · 태그를 고치면 풀립니다(${why}) — 그 뒤 지금 등록부에 없는 기록을 정리하세요.`
       : ` ${nameOf(enough)} 하나만 고장을 고치거나 꺼도 풀립니다(${why}) — 그 뒤 지금 등록부에 없는 기록을 정리하세요.`;
   } else if (shared) todo = ' 한 곳만 꺼서는 풀리지 않습니다 — 같은 값을 여러 수집 서버가 함께 보냅니다. 같은 서버 목록을 올리는 수집 서버를 정리한 뒤, 지금 등록부에 없는 기록을 정리하세요.';
+  else if (!perKind && !notOne && list.some((e) => e.x.source !== 'central')) todo = ' 종류별 수를 받지 못해 한 곳만 꺼서 풀리는지는 알 수 없습니다 — 보내는 값이 많은 곳부터 고장을 고치거나 끈 뒤, 지금 등록부에 없는 기록을 정리하세요.';
   else if (list.some((e) => e.x.source !== 'central')) todo = ' 보내는 값이 많은 곳부터 고장을 고치거나 끈 뒤, 지금 등록부에 없는 기록을 정리하세요.';
   else if (list.length) todo = ' 중앙 등록부에 잘못 들어간 주소 · 태그를 고친 뒤, 지금 등록부에 없는 기록을 정리하세요.';
   else todo = ' 보내는 곳을 알지 못했습니다 — 지금 등록부에 없는 기록을 정리하고, 계속되면 수집 서버들의 상태를 확인하세요.';
   const who = shortBy.h ? '조회 계정' : '범위가 정해진 조회 계정';
   const shortText = kinds.map((k) => `${SAT_KIND[k]} ${shortBy[k].toLocaleString()}건`).join(' · ');
-  return { text: `${who}의 랙 실장도가 지금 열리지 않습니다(가림 재료 ${shortText}을 담지 못함 — 503).${src ? ` 기록에 들지 못한 재료를 보내는 곳: ${src}.` : ''}${todo}` };
+  return { text: `${who}의 랙 실장도가 지금 열리지 않습니다(가림 재료 ${shortText}을 담지 못함 — 503).${srcAll ? ` 기록에 들지 못한 재료를 보내는 곳: ${srcAll}.` : ''}${todo}${partial}` };
 }

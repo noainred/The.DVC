@@ -221,6 +221,15 @@ function tx(db, fn) {
   }
 }
 
+/**
+ * 원장 쓰기 번호(12회차 X12-2) — 원장(데이터센터 · 전산실 · 랙 종류 · 랙 · 장비 · 되돌리기)을 바꾸는 트랜잭션이 COMMIT 될 때마다 1 올린다(COMMIT 과 같은 동기 덩어리 —
+ * 그 사이에 읽기가 끼지 않는다). 가림 재료 기록 · 키 색인 같은 파생 쓰기는 세지 않는다. 프로세스 메모리 값이라 비교는 한 요청 안에서만 한다
+ * (`routes/api/rack.js stableRead` — 조회 계정의 읽기가 흡수 뒤 원장을 다 읽기 전에 끝난 쓰기를 보면 흡수부터 다시 한다).
+ */
+let _ledgerNo = 0;
+export const ledgerWriteNo = () => _ledgerNo;
+function ledgerTx(db, fn) { const r = tx(db, fn); _ledgerNo += 1; return r; }
+
 const siteRow = (r) => r && ({ id: r.id, corpId: r.corp_id, name: r.name, sort: r.sort });
 const roomRow = (r) => r && ({ id: r.id, siteId: r.site_id, name: r.name, sort: r.sort, rev: r.rev, updatedAt: r.updated_at });
 const typeRow = (r) => r && ({ id: r.id, name: r.name, heightU: r.height_u, widthMm: r.width_mm ?? null, depthMm: r.depth_mm ?? null });
@@ -834,25 +843,29 @@ export async function placedSerialIndex(corpId) {
     return rows;
   };
   if (!keysUsable(db, false)) return fromRows(scanRows());   // 색인을 못 쓰면 원장에서 직접
-  // 색인 길(11회차 S11-4 — 재현: 행마다 종류 · 시리얼을 읽고 키를 다시 만들고 키마다 Set 을 만들어 10회차 전의 1.5~2배였다 · 전산실 조회마다 동기):
-  //   키 · 장비 id 두 칸만 읽고 키마다 첫 장비만 기억한다(10회차 전과 같은 일) — 겹친 키(드물다)의 장비만 따로 읽어 종류 · 주 시리얼을 가린다.
-  //   주 시리얼 판정은 저장된 serial_key 칸이 아니라 `serialKeyOf(serial)`(7회차 C8 — 키 다시 만들기가 실패하면 칸이 옛 키로 남는다).
-  const keys = new Set(); const first = new Map(); const multi = new Map();
-  for (const r of db.prepare(`SELECT k.key AS k, k.place_id AS pid FROM rack_place_key k JOIN rack_place p ON p.id = k.place_id JOIN rack_rack r ON r.id = p.rack_id
-    JOIN rack_room m ON m.id = r.room_id JOIN rack_site s ON s.id = m.site_id WHERE s.corp_id = ?`).all(String(corpId || ''))) {
+  // 색인 길 — 한 번 훑기로 놓인 키 · 겹침을 낸다:
+  //   11회차 S11-4(재현): 행마다 키를 다시 만들고 키마다 Set 을 만들어 10회차 전의 1.5~2배였다 → 키마다 **첫 행만** 기억하고, 겹친 키(둘째 장비가 나온 키)의 행만 모아
+  //   겹침 판정(`fromRows`)에 넘긴다(혼자인 키는 겹침이 없다).
+  //   12회차 P12-2(재현): 11회차 판은 키 · 장비 id 만 읽고 겹친 장비마다 종류 · 시리얼을 점 질의로 다시 읽어, 겹침이 많은 원장(옛 쌍둥이 · SQL 로 고친 원장)에서
+  //   10회차 판의 1.7~3.3배였다(점 질의가 가장 큰 몫) — 종류 · 시리얼도 같은 훑기에서 읽고(SQLite 가 돌려준 행을 그대로 기억 — 새 객체를 만들지 않는다) 점 질의를 없앤다.
+  //   주 시리얼 판정은 저장된 serial_key 칸이 아니라 `serialKeyOf(serial)`(7회차 C8 — 키 다시 만들기가 실패하면 칸이 옛 키로 남는다) · 장비마다 한 번만 만든다.
+  const keys = new Set(); const first = new Map(); const multi = new Map();   // first: 키 → 그 키의 첫 행 · multi: 키 → 그 키의 행들(장비 둘 이상)
+  for (const r of db.prepare(`SELECT k.key AS k, k.place_id AS pid, p.kind AS kind, p.serial AS serial FROM rack_place_key k JOIN rack_place p ON p.id = k.place_id
+    JOIN rack_rack r ON r.id = p.rack_id JOIN rack_room m ON m.id = r.room_id JOIN rack_site s ON s.id = m.site_id WHERE s.corp_id = ?`).all(String(corpId || ''))) {
     keys.add(r.k);
     const f = first.get(r.k);
-    if (f === undefined) first.set(r.k, r.pid);
-    else if (f !== r.pid) { let g = multi.get(r.k); if (!g) { g = new Set([f]); multi.set(r.k, g); } g.add(r.pid); }
+    if (f === undefined) { first.set(r.k, r); continue; }
+    // (키, 장비) 는 표의 기본 키라 한 번만 나온다 — 같은 장비를 다시 찾지 않는다(한 키를 수천 대가 나눠도 선형)
+    let g = multi.get(r.k); if (!g) { g = [f]; multi.set(r.k, g); }
+    g.push(r);
   }
   const rows = [];
   if (multi.size) {
-    const q = db.prepare('SELECT kind, serial FROM rack_place WHERE id = ?');
-    const info = new Map();
+    const mainKey = new Map();   // 장비 id → serialKeyOf(주 시리얼)
     for (const [k, g] of multi) {
-      for (const pid of g) {
-        let x = info.get(pid); if (!x) { const r = q.get(pid) || {}; x = { kind: r.kind, key: serialKeyOf(r.serial ?? '') }; info.set(pid, x); }
-        rows.push({ k, pid, kind: x.kind, main: x.key === k });
+      for (const x of g) {
+        let mk = mainKey.get(x.pid); if (mk === undefined) { mk = serialKeyOf(x.serial ?? ''); mainKey.set(x.pid, mk); }
+        rows.push({ k, pid: x.pid, kind: x.kind, main: mk === k });
       }
     }
   }
@@ -867,16 +880,21 @@ export async function placedSerialIndex(corpId) {
 /**
  * 장비 위치 글(관리자 판본 — 겹친 시리얼의 상대): id → '데이터센터 › 전산실 › 랙 · U시작 · 이름'. 없는 id 는 뺀다.
  * 11회차 S11-5(재현): 예전엔 묶음 전체에 200개 상한이 있어 넘친 장비가 소리 없이 빈 목록을 받았다 — 상한은 부르는 쪽이 **장비마다** 둔다(`routes/api/rack.js SERIAL_DUP_SHOW` · 남은 수를 함께).
- * W11-2: 같은 랙 · 같은 이름의 쌍둥이를 글로 가를 수 있게 U 위치를 넣는다.
+ * W11-2: 같은 랙 · 같은 이름의 쌍둥이를 글로 가를 수 있게 U 위치를 넣는다. 12회차 LW12-2(재현): 앞 · 뒤 반깊이 장비는 같은 U 에 둘이 놓일 수 있어(`facesClash`)
+ *   U 만으로는 가르지 못했다(상대 줄이 자기 자리처럼 읽혔다) — 전체 깊이가 아니면 면을 붙인다(화면 `FACE_LABEL` 과 같은 말: 'U20 앞 반깊이' · 'U20 뒤(후면 전용)').
  */
+export const WHERE_FACE = Object.freeze({ front: '앞 반깊이', rear: '뒤(후면 전용)' });
 export async function placeWhere(ids) {
   const list = [...new Set(ids || [])].filter((x) => typeof x === 'string' && x);
   if (!list.length) return new Map();
   const db = await need();
-  const q = db.prepare(`SELECT p.id AS id, p.label AS label, p.u_start AS u, r.name AS rack, m.name AS room, s.name AS site FROM rack_place p JOIN rack_rack r ON r.id = p.rack_id
+  const q = db.prepare(`SELECT p.id AS id, p.label AS label, p.u_start AS u, p.face AS face, r.name AS rack, m.name AS room, s.name AS site FROM rack_place p JOIN rack_rack r ON r.id = p.rack_id
     JOIN rack_room m ON m.id = r.room_id JOIN rack_site s ON s.id = m.site_id WHERE p.id = ?`);
   const out = new Map();
-  for (const id of list) { const r = q.get(id); if (r) out.set(id, `${r.site} › ${r.room} › ${r.rack} · U${r.u} · ${r.label || '이름 없는 장비'}`); }
+  for (const id of list) {
+    const r = q.get(id);
+    if (r) out.set(id, `${r.site} › ${r.room} › ${r.rack} · U${r.u}${WHERE_FACE[r.face] ? ` ${WHERE_FACE[r.face]}` : ''} · ${r.label || '이름 없는 장비'}`);
+  }
   return out;
 }
 
@@ -884,7 +902,7 @@ export async function placeWhere(ids) {
 
 export async function addSite({ corpId, name, user }) {
   const db = await need();
-  return tx(db, () => {
+  return ledgerTx(db, () => {
     ensureBaseline(db, corpId);
     if (nameTaken(db.prepare('SELECT id, name FROM rack_site WHERE corp_id = ?').all(corpId), name)) fail(409, '같은 이름의 데이터센터가 이 법인에 이미 있습니다.');
     const id = newId();
@@ -897,7 +915,7 @@ export async function addSite({ corpId, name, user }) {
 
 export async function renameSite({ id, name, user }) {
   const db = await need();
-  return tx(db, () => {
+  return ledgerTx(db, () => {
     const s = siteRow(db.prepare('SELECT * FROM rack_site WHERE id = ?').get(id));
     if (!s) fail(404, '데이터센터를 찾지 못했습니다.');
     const verdict = renameVerdict(db.prepare('SELECT id, name FROM rack_site WHERE corp_id = ?').all(s.corpId), s.name, name, id);
@@ -913,7 +931,7 @@ export async function renameSite({ id, name, user }) {
 /** 데이터센터 삭제 — 전산실이 남아 있으면 거절(아래 자료를 조용히 지우지 않는다). */
 export async function removeSite({ id, user }) {
   const db = await need();
-  return tx(db, () => {
+  return ledgerTx(db, () => {
     const s = siteRow(db.prepare('SELECT * FROM rack_site WHERE id = ?').get(id));
     if (!s) fail(404, '데이터센터를 찾지 못했습니다.');
     ensureBaseline(db, s.corpId);
@@ -927,7 +945,7 @@ export async function removeSite({ id, user }) {
 
 export async function addRoom({ siteId, name, user }) {
   const db = await need();
-  return tx(db, () => {
+  return ledgerTx(db, () => {
     const s = siteRow(db.prepare('SELECT * FROM rack_site WHERE id = ?').get(siteId));
     if (!s) fail(404, '데이터센터를 찾지 못했습니다.');
     ensureBaseline(db, s.corpId);
@@ -942,7 +960,7 @@ export async function addRoom({ siteId, name, user }) {
 
 export async function renameRoom({ id, name, user }) {
   const db = await need();
-  return tx(db, () => {
+  return ledgerTx(db, () => {
     const m = roomRow(db.prepare('SELECT * FROM rack_room WHERE id = ?').get(id));
     if (!m) fail(404, '전산실을 찾지 못했습니다.');
     const verdict = renameVerdict(db.prepare('SELECT id, name FROM rack_room WHERE site_id = ?').all(m.siteId), m.name, name, id);
@@ -958,7 +976,7 @@ export async function renameRoom({ id, name, user }) {
 
 export async function removeRoom({ id, user }) {
   const db = await need();
-  return tx(db, () => {
+  return ledgerTx(db, () => {
     const m = roomRow(db.prepare('SELECT * FROM rack_room WHERE id = ?').get(id));
     if (!m) fail(404, '전산실을 찾지 못했습니다.');
     const n = db.prepare('SELECT COUNT(*) AS n FROM rack_rack WHERE room_id = ?').get(id).n;
@@ -975,7 +993,7 @@ export async function removeRoom({ id, user }) {
 
 export async function addType({ name, heightU, widthMm = null, depthMm = null }) {
   const db = await need();
-  return tx(db, () => {
+  return ledgerTx(db, () => {
     if (nameTaken(db.prepare('SELECT id, name FROM rack_type').all(), name)) fail(409, '같은 이름의 랙 종류가 이미 있습니다.');
     const id = newId();
     db.prepare('INSERT INTO rack_type (id,name,height_u,width_mm,depth_mm) VALUES (?,?,?,?,?)').run(id, name, heightU, widthMm, depthMm);
@@ -988,7 +1006,7 @@ let typeGen = 0;   // 랙 종류가 지워지면 '되돌리면 바뀌는 것' �
 export async function removeType({ id }) {
   const db = await need();
   typeGen += 1;
-  return tx(db, () => {
+  return ledgerTx(db, () => {
     const n = db.prepare('SELECT COUNT(*) AS n FROM rack_rack WHERE type_id = ?').get(id).n;
     if (n) fail(409, `이 종류를 쓰는 랙 ${n}개가 있어 지울 수 없습니다.`);
     const r = db.prepare('DELETE FROM rack_type WHERE id = ?').run(id);
@@ -1003,7 +1021,7 @@ export async function removeType({ id }) {
  */
 async function roomWrite(roomId, rev, user, fn) {
   const db = await need();
-  return tx(db, () => {
+  return ledgerTx(db, () => {
     const room = roomRow(db.prepare('SELECT * FROM rack_room WHERE id = ?').get(String(roomId || '')));
     if (!room) fail(404, '전산실을 찾지 못했습니다.');
     if (!Number.isInteger(rev)) fail(400, '판 번호(rev)가 없습니다 — 화면을 새로 고친 뒤 다시 하세요.', { code: 'revRequired' });
@@ -1360,7 +1378,7 @@ function versionDetailRaw(db, corpId, versionId) {
  */
 export async function restoreVersion({ corpId, versionId, expectLatestId, user }) {
   const db = await need();
-  return tx(db, () => {
+  return ledgerTx(db, () => {
     const latest = db.prepare('SELECT id FROM rack_version WHERE corp_id = ? ORDER BY id DESC LIMIT 1').get(corpId);
     if (!latest) fail(404, '이 법인에는 저장된 판이 없습니다.');
     if (!Number.isInteger(expectLatestId) || expectLatestId !== latest.id) {

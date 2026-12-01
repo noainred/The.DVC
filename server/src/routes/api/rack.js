@@ -38,7 +38,7 @@ import { acquireExport } from '../../util/exportBusy.js';
 import { createYielder } from '../../util/timeSlice.js';
 import { hostVariants, maskedIdToken, MASK_TOKEN_PREFIX } from '../../auth/addressMask.js';
 import { tagIndexOf, stripTags, needleIndexOfAsync, replaceNeedles, needleHit, charKind } from '../../rack/textMask.js';
-import { cleanTag, realTags, usableTag, fleetServers, absorbFleet, forgetMaterial, currentMaterialSets, materialIndex, corpTagIndexOfAsync, scopedSerialHostHit, materialSources } from '../../rack/material.js';
+import { cleanTag, realTags, usableTag, fleetServers, fleetAndMaterialServers, absorbFleet, forgetMaterial, currentMaterialSets, materialIndex, corpTagIndexOfAsync, scopedSerialHostHit, materialSources } from '../../rack/material.js';
 import { todayStamp } from '../../util/dayKey.js';
 import { isIPv6 } from 'node:net';
 
@@ -340,6 +340,30 @@ async function viewerOf(req) {
 }
 
 /**
+ * 조회 계정 판본의 읽기를 원장 쓰기와 맞춘다(12회차 X12-2 — 재현 · 그 전부터): 가림 색인은 그 요청의 흡수 차례에서 베끼고 원장은 그 뒤에 읽는다 —
+ *   그 사이에 끝난 관리자 쓰기가 막 등록된 서버의 FQDN 을 이름에 넣으면, 이 요청은 그 서버가 없는 색인으로 새 이름을 실어 그 응답 한 번에 원문이 나갔다
+ *   (쓰기의 흡수가 기록은 맞추지만 이미 베낀 색인은 맞추지 못한다 · 쓰기의 흡수 실패는 쓰기를 막지 않는다).
+ *   흡수 **앞**에서 원장 쓰기 번호(`R.ledgerWriteNo` — 원장 트랜잭션 COMMIT 마다 1)를 보고, 원장을 다 읽은 뒤 번호가 그대로면 읽은 글은 모두 이 요청의 흡수가 시작하기 전에
+ *   쓰인 것이다 — 이 요청의 흡수가 그 뒤의 등록부를 읽었으므로 그때 등록돼 있던 주소는 색인에 있다. 바뀌었으면 흡수부터 다시(많아야 `STABLE_TRIES` 번 — 넘으면 503 · 일시 오류).
+ *   관리자 판본은 가리지 않으므로 한 번만 읽는다. `read(v)` 는 응답 자료만 돌려준다(보내지 않는다 · 다시 불려도 해가 없어야 한다).
+ */
+export const STABLE_TRIES = 3;
+const LEDGER_BUSY_REASON = '랙 원장이 바뀌는 중이라 조회 계정에 보일 판을 맞추지 못했습니다 — 잠시 뒤 다시 시도하세요.';
+let _afterViewerForTest = null;
+/** 시험 전용 — 흡수(가림 색인)와 원장 읽기 사이에 끼울 일(끼어드는 쓰기의 순서를 고정한다). 없으면 null. */
+export function _setAfterViewerForTest(fn = null) { _afterViewerForTest = fn; }
+async function stableRead(req, read) {
+  for (let i = 0; i < STABLE_TRIES; i += 1) {
+    const no = R.ledgerWriteNo();
+    const v = await viewerOf(req);
+    if (_afterViewerForTest) await _afterViewerForTest(i, v);
+    const out = await read(v);
+    if (v.admin || R.ledgerWriteNo() === no) return out;
+  }
+  throw new R.RackError(503, LEDGER_BUSY_REASON, { code: 'ledgerBusy' });
+}
+
+/**
  * 연결된 서버(iDRAC 등록 서버 — 서비스 태그로 이은 것)의 정보.
  *  · 관리자: 등록부 이름 · OS 호스트 이름 · 관리 주소까지.
  *  · 비관리자: **등록부 서버 이름 · OS 호스트 이름 · 관리 주소는 싣지 않는다**(2026-11-27 사용자 결정 — 설계 docs/design/rack-mask-redesign 결정 6).
@@ -391,11 +415,30 @@ async function treeView(req, v) {
 
 /** 겹친 시리얼의 상대 위치를 장비마다 몇 곳까지 싣는가(나머지는 수만 — `serialDupMore`). */
 export const SERIAL_DUP_SHOW = 20;
+// 위치 글 정렬(숫자 자연 순 — U2 가 U10 앞에) · 콜레이터는 하나를 다시 쓴다(12회차 P12-1 · LW12-1 — 재현: 비교마다 `localeCompare` 가 콜레이터를 새로 만들어
+//   큰 겹침 무리에서 전산실 조회가 동기로 0.6~2초 · docs/rules/perf-db.md 의 '정렬 비교기는 Intl.Collator 하나' 규약).
+const DUP_ORDER = new Intl.Collator('ko', { numeric: true });
+const KEY_ORDER = new Intl.Collator();   // `a.localeCompare(b)`(인자 없음)와 같은 순서
+/**
+ * 가장 작은 n 개(코드 단위 글자 순 — `[...items].sort().slice(0, n)` 과 같다) — 전부 정렬하지 않는다(12회차 P12-1: 장비마다 상대 id 를 통째로 정렬해 무리 크기² log 이었다).
+ */
+export function smallestN(items, n) {
+  const top = [];
+  for (const x of items) {
+    if (top.length >= n) { if (!(x < top[n - 1])) continue; top.pop(); }
+    let i = top.length;
+    while (i > 0 && x < top[i - 1]) i -= 1;
+    top.splice(i, 0, x);
+  }
+  return top;
+}
 async function roomView(req, roomId) {
   const acc = accessOf(req);
   const corpId = await R.corpOf('room', roomId).then((x) => x?.corpId || '');
   if (!corpId || !canRead(acc, corpId)) return null;
-  const v = await viewerOf(req);
+  return stableRead(req, (v) => roomViewOf(req, roomId, corpId, acc, v));
+}
+async function roomViewOf(req, roomId, corpId, acc, v) {
   const { admin, showSerial } = v;
   // 1회차 점검 S1: 표시 이름(label)과 그 이름으로 만든 이력 글에도 주소 · 태그 가림.
   // 2026-11-27: 응답은 칸 목록으로(`rack/project.js`) — 메모는 관리자만, 나머지 자유 글(모델 · 랙의 이름 · 줄 · 용도 · 전산실 · 데이터센터 이름)은 전부 가림을 거친다.
@@ -405,8 +448,8 @@ async function roomView(req, roomId) {
   if (!data || data.site.corpId !== corpId) return null;
   const { keys: placedKeys, serverDups, sharedWith } = await R.placedSerialIndex(corpId);
   // 겹친 시리얼의 상대 위치(관리자만 — 위치 글은 관리자가 이미 보는 원장 이름) · 장비마다 앞 SERIAL_DUP_SHOW 곳(id 순)과 남은 수(11회차 S11-5 — 묶음 상한에 걸린 장비가 소리 없이 빈 목록을 받았다)
-  const dupIds = admin ? new Map(data.places.filter((p) => sharedWith.has(p.id)).map((p) => [p.id, [...sharedWith.get(p.id)].sort()])) : null;
-  const dupWhere = dupIds ? await R.placeWhere([...dupIds.values()].flatMap((ids) => ids.slice(0, SERIAL_DUP_SHOW))) : null;
+  const dupIds = admin ? new Map(data.places.filter((p) => sharedWith.has(p.id)).map((p) => [p.id, smallestN(sharedWith.get(p.id), SERIAL_DUP_SHOW)])) : null;
+  const dupWhere = dupIds ? await R.placeWhere([...dupIds.values()].flat()) : null;
   const places = data.places.map((p) => {
     // 9회차 R9C-3 · 10회차 R10L-1: 서버 장비 둘 이상의 주 시리얼이 같으면 어느 쪽도 잇지 않고 '중복'(dup — 둘 다 같은 등록 서버에 이어져 어느 쪽이 맞는지 알 수 없다 · 반증 F7).
     //   상대가 추가 시리얼 · 서버 아닌 장비뿐이면 잇되(예전처럼) 관리자 판본에 겹침과 상대 위치를 싣는다(`serialDupWith` — 겹친 장비 **양쪽** 모두). 새 쓰기는 `serialClash` 가 막는다.
@@ -414,9 +457,9 @@ async function roomView(req, roomId) {
     const row = p.kind === 'server' && p.serialKey && !dup ? byKey.get(p.serialKey) : null;
     const out = { ...projectPlace(p, mask), link: row ? linkView(row, mask) : null, linkState: p.kind !== 'server' ? 'n/a' : !p.serialKey ? 'no-serial' : dup ? 'dup' : row ? 'linked' : 'not-found' };
     if (dupIds?.has(p.id)) {
-      const ids = dupIds.get(p.id);
-      out.serialDupWith = ids.slice(0, SERIAL_DUP_SHOW).map((id) => dupWhere.get(id)).filter(Boolean).sort((a, b) => a.localeCompare(b, 'ko', { numeric: true }));   // U2 가 U10 앞에
-      if (ids.length > SERIAL_DUP_SHOW) out.serialDupMore = ids.length - SERIAL_DUP_SHOW;
+      const total = sharedWith.get(p.id).size;
+      out.serialDupWith = dupIds.get(p.id).map((id) => dupWhere.get(id)).filter(Boolean).sort(DUP_ORDER.compare);   // U2 가 U10 앞에
+      if (total > SERIAL_DUP_SHOW) out.serialDupMore = total - SERIAL_DUP_SHOW;
     }
     return out;
   });
@@ -589,8 +632,9 @@ async function runOp(req, res) {
     //   그 이름이 조회 계정에 원문으로 나갔다(6회차 보안 1 재현). 실패는 쓰기를 막지 않는다(주기 흡수 · 다음 조회가 다시 한다).
     //   등록부 읽기는 쓰기 하나에 한 번(9회차 P9-1 — 시리얼 칸 검사가 동기로 한 번 더 읽었다): 흡수가 차례 안에서 읽은 목록을 쓰고 · 흡수가 실패했을 때만 직접 읽는다.
     const ap = createYielder(15);
-    const head = { all: null, ix: null };
-    const fleetNow = () => (head.all ??= fleetServers(req.user));
+    const head = { all: null, mat: null, ix: null };
+    // 시리얼 칸 검사는 **재료를 모은 서버**(합치기로 빠진 원격 서버까지 — 12회차 X12-1: 출력 쪽 가림과 같은 재료)
+    const matNow = () => (head.mat ??= fleetAndMaterialServers().mat);
     // 전체 범위 관리자의 시리얼 칸 검사는 세대 색인으로 — 그 흡수의 차례 안에서 베낀 값(11회차 S11-2 와 같은 까닭)
     const pl = b.place && typeof b.place === 'object' ? b.place : null;
     const wantIx = (op === 'place.add' || op === 'place.update') && !!pl && (!!pl.serial || (Array.isArray(pl.extraSerials) && pl.extraSerials.length > 0))
@@ -714,7 +758,7 @@ async function runOp(req, res) {
             if (isFullReadWriteScope(req.user, store.get())) {
               let hostIx = null; try { hostIx = await (head.ix ?? materialIndex()); } catch { hostIx = null; }
               hit = !!hostIx && sers.some((x) => textMaskOf({ admin: false, showSerial: true, ix: hostIx }).hasHost(x));
-            } else hit = await scopedSerialHostHit(sers, scopeIdracServers(req, fleetNow()).servers, ap);
+            } else hit = await scopedSerialHostHit(sers, scopeIdracServers(req, matNow()).servers, ap);
             if (hit) {
               return res.status(400).json({ ok: false, reason: '시리얼 칸에 등록된 관리 주소가 있습니다 — 주소는 메모에 적으세요(메모는 관리자에게만 보입니다).' });
             }
@@ -752,12 +796,12 @@ async function maskCensus(req, corpIds) {
   // 집계 앞에서 지금 재료를 기록에 흡수한다(인벤토리 태그까지) — 집계는 **원장을 바꾸지 않지만** 이 흡수로 가림 재료 기록(rack_mask_seen)에는 쓸 수 있다.
   const got = {};
   await absorbFleet(null, { forceInv: true, out: got, index: 'any' });
-  const all = got.all;
+  const mat = got.mat;   // 재료를 모은 서버(합치기로 빠진 원격 서버까지 — 12회차 X12-1)
   const ix = await got.ix;
   const st = await R.maskState();
   const addrMask = textMaskOf({ admin: false, showSerial: true, ix });
   const pause = createYielder();
-  const sources = await materialSources(all, st, pause);   // 포화 원인 — 기록 파일에 들지 못한 지금 값을 보내는 쪽(8회차 S8-2)
+  const sources = await materialSources(mat, st, pause);   // 포화 원인 — 기록 파일에 들지 못한 지금 값을 보내는 쪽(8회차 S8-2)
   const firstLabels = new Set();
   let n = 0;
   for (const h of [...st.hosts, ...st.overHosts]) {
@@ -806,12 +850,13 @@ export function registerRack(api) {
   api.get('/tools/rack', toolsPerm, async (req, res) => {
     try {
       const acc = accessOf(req);
-      const v = await viewerOf(req);
-      const t = await treeView(req, v);
-      // 랙 종류는 전 법인 공용 목록 — 이름은 **전 법인** 원장의 시리얼까지 재료로 가린다(2026-11-27 반증 P1: 원문으로 나갔다 ·
-      //   6회차 보안 5 · 테스트 F1: 보이는 법인의 시리얼만 쓰면 다른 법인 원장에만 있는 시리얼이 범위 계정에게 보였다).
-      const typeMask = await v.forCorps(await R.ledgerCorpIds());
-      const types = (await R.listTypes()).map((x) => projectType(x, typeMask));
+      const { t, types } = await stableRead(req, async (v) => {
+        const t = await treeView(req, v);
+        // 랙 종류는 전 법인 공용 목록 — 이름은 **전 법인** 원장의 시리얼까지 재료로 가린다(2026-11-27 반증 P1: 원문으로 나갔다 ·
+        //   6회차 보안 5 · 테스트 F1: 보이는 법인의 시리얼만 쓰면 다른 법인 원장에만 있는 시리얼이 범위 계정에게 보였다).
+        const typeMask = await v.forCorps(await R.ledgerCorpIds());
+        return { t, types: (await R.listTypes()).map((x) => projectType(x, typeMask)) };
+      });
       res.json({
         ok: true, corps: t.corps, sites: t.sites, rooms: t.rooms, types,
         canEditTypes: isAdminDetailUser(req.user) && isFullReadWriteScope(req.user, store.get()),
@@ -849,10 +894,10 @@ export function registerRack(api) {
     try {
       const got = {};
       await absorbFleet(null, { forceInv: true, out: got });
-      const cur = currentMaterialSets(got.all);
+      const cur = currentMaterialSets(got.mat);   // 지금 값 = 그 흡수가 재료를 모은 서버(합치기로 빠진 원격 서버까지 — 12회차 X12-1)
       const rows = await R.maskSeenRows();
       const stale = rows.filter((r) => !cur[r.kind]?.has(r.key));
-      stale.sort((a, b) => (a.firstSeen || 0) - (b.firstSeen || 0) || a.key.localeCompare(b.key));
+      stale.sort((a, b) => (a.firstSeen || 0) - (b.firstSeen || 0) || KEY_ORDER.compare(a.key, b.key));   // 콜레이터 하나(흡수 한 번에 든 값은 firstSeen 이 같다 — 비교마다 localeCompare 면 수만 건에 초 단위)
       return res.json({ ok: true, counts: await R.maskSeenCounts(), total: rows.length, staleTotal: stale.length, stale: stale.slice(0, MASK_FORGET_MAX), limit: MASK_FORGET_MAX });
     } catch (e) {
       if (e instanceof R.MaskUnavailable) return res.status(503).json({ ok: false, reason: MASK_UNAVAILABLE_REASON, code: 'maskUnavailable' });
@@ -865,11 +910,12 @@ export function registerRack(api) {
       const corpId = cleanText(req.query?.corp, 64);
       const acc = accessOf(req);
       if (!corpId || !canRead(acc, corpId)) return res.status(404).json({ ok: false, reason: '법인을 찾지 못했습니다.' });
-      const viewer = await viewerOf(req);
-      const admin = viewer.admin;
-      const mask = await viewer.forCorp(corpId);
-      const versions = (await R.listVersions(corpId, { maskRow: admin ? null : mask.row }))
-        .map((v) => ({ id: v.id, ts: v.ts, action: v.action, detail: v.detail, counts: v.counts, user: admin ? v.user : '' }));
+      const versions = await stableRead(req, async (viewer) => {
+        const admin = viewer.admin;
+        const mask = await viewer.forCorp(corpId);
+        return (await R.listVersions(corpId, { maskRow: admin ? null : mask.row }))
+          .map((v) => ({ id: v.id, ts: v.ts, action: v.action, detail: v.detail, counts: v.counts, user: admin ? v.user : '' }));
+      });
       return res.json({ ok: true, corpId, versions, latestId: versions[0]?.id ?? null, keep: VERSION_KEEP, canRestore: canWrite(acc, corpId) });
     } catch (e) { return sendErr(res, e); }
   });
@@ -878,8 +924,10 @@ export function registerRack(api) {
       const corpId = cleanText(req.query?.corp, 64);
       const acc = accessOf(req);
       if (!corpId || !canRead(acc, corpId) || !/^\d{1,12}$/.test(String(req.params.vid))) return res.status(404).json({ ok: false, reason: '판을 찾지 못했습니다.' });
-      const mask = await (await viewerOf(req)).forCorp(corpId);
-      const d = await R.versionDetail(corpId, Number(req.params.vid), mask.admin ? {} : { maskRow: mask.row, maskItem: mask.name });
+      const { mask, d } = await stableRead(req, async (v) => {
+        const mask = await v.forCorp(corpId);
+        return { mask, d: await R.versionDetail(corpId, Number(req.params.vid), mask.admin ? {} : { maskRow: mask.row, maskItem: mask.name }) };
+      });
       if (!d) return res.status(404).json({ ok: false, reason: '판을 찾지 못했습니다.' });
       if (mask.admin) return res.json({ ok: true, ...d });
       // 비관리자: 칸 목록으로 — 차이 항목의 위치 글(랙 이름)은 가림을 거치고, 관리자 전용 칸의 이름(메모)은 빼고,
@@ -906,13 +954,16 @@ export function registerRack(api) {
   api.get('/tools/rack/room/:id/xlsx', toolsPerm, csvPerm, async (req, res) => {
     if (!isId(req.params.id)) return res.status(404).json({ ok: false, reason: '전산실을 찾지 못했습니다.' });
     try {
-      const v = await roomView(req, req.params.id);
-      if (!v) return res.status(404).json({ ok: false, reason: '전산실을 찾지 못했습니다.' });
-      // 반증 F6: 무거운 내보내기는 동시 1건(util/exportBusy.js — 루트 CLAUDE.md 성능 규약).
+      // 반증 F6: 무거운 내보내기는 동시 1건(util/exportBusy.js — 루트 CLAUDE.md 성능 규약). 전산실 읽기(가림 · 겹친 시리얼 상대 위치)도 잠금 안에서(12회차 P12-1 보탬 —
+      //   잠금 앞에서 읽어 동시 내보내기가 그 일을 겹쳐 돌렸다).
       const lock = acquireExport('rack-xlsx', req);
       if (!lock.ok) return res.status(lock.status).json(lock.body);
-      let buf;
-      try { buf = await buildRoomXlsx(v); } finally { lock.release(); }
+      let v; let buf;
+      try {
+        v = await roomView(req, req.params.id);
+        if (v) buf = await buildRoomXlsx(v);
+      } finally { lock.release(); }
+      if (!v) return res.status(404).json({ ok: false, reason: '전산실을 찾지 못했습니다.' });
       const fname = `rack-${v.site.name}-${v.room.name}.xlsx`.replace(/[^\w.\-가-힣]/g, '_');
       audit(req, 'rack.export', v.corp.id, `${v.site.name} › ${v.room.name}`);
       res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');

@@ -2,7 +2,7 @@
 //   W11-3 검색의 시리얼 비교 키는 통째로만 · T11-1 503 본문은 한 번만 읽힌다(실제 Response) · T11-2 경계 고정 · A11-1 엿보기 시한 · O11-1 폴링도 같은 판정.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as V from './rackView.js';
-import { fetchJson, _pollFetchForTest, _setPeek503MsForTest } from '../../api.js';
+import { fetchJson, _pollFetchForTest } from '../../api.js';
 import { serviceDownKind } from '../../components/serviceDownText.js';
 import { _resetPerfClient } from '../../perfClient.js';
 
@@ -101,7 +101,7 @@ describe('11회차 T11-1 · A11-1 · O11-1: 503 본문 — 실제 Response(한 �
     globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
     globalThis.sessionStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
   });
-  afterEach(() => { globalThis.fetch = origFetch; _setPeek503MsForTest(); });
+  afterEach(() => { globalThis.fetch = origFetch; });
   const json503 = (body) => new Response(JSON.stringify(body), { status: 503, headers: { 'content-type': 'application/json; charset=utf-8' } });
   it('지속 503(maskUnavailable) → 요청 1번 · 메시지는 서버 사유 · 업그레이드 안내(gateway)로 바꾸지 않는다', async () => {
     let n = 0;
@@ -128,7 +128,6 @@ describe('11회차 T11-1 · A11-1 · O11-1: 503 본문 — 실제 Response(한 �
     expect(serviceDownKind(e.message, e)).toBe('gateway');
   }, 10000);
   it('[A11-1] 머리만 오고 본문이 멈춘 503 — 재시도 판단은 엿보기 시한 안에서(시도마다 요청 시한까지 기다리지 않는다)', async () => {
-    _setPeek503MsForTest(100);
     let n = 0;
     globalThis.fetch = async (url, init) => {
       n += 1;
@@ -140,16 +139,15 @@ describe('11회차 T11-1 · A11-1 · O11-1: 503 본문 — 실제 Response(한 �
     const ms = Date.now() - t0;
     expect(n).toBe(2);
     expect(e.status).toBe(503);
-    // 엿보기 0.1 + 쉼 0.3 + 마지막 시도 요청 시한 1.5 ≈ 1.9초(시한까지 기다리면 1.5 + 0.3 + 1.5 = 3.3초)
-    expect(ms).toBeLessThan(2800);
+    // 엿보기는 재시도 간격 0.3 안에서(12회차 LW12-6) + 마지막 시도 요청 시한 1.5 ≈ 1.8초(시한까지 기다리면 1.5 + 0.3 + 1.5 = 3.3초)
+    expect(ms).toBeLessThan(2600);
   }, 10000);
   it('[A03] 마지막 시도는 엿보지 않는다 — 본문이 엿보기 시한보다 늦게 와도 요청 시한 안이면 서버 사유를 보인다', async () => {
-    _setPeek503MsForTest(50);
     let n = 0;
     globalThis.fetch = async () => {
       n += 1;
       const body = JSON.stringify({ ok: false, reason: `늦게 온 사유-${n}` });
-      const stream = new ReadableStream({ start(c) { setTimeout(() => { c.enqueue(new TextEncoder().encode(body)); c.close(); }, 250); } });
+      const stream = new ReadableStream({ start(c) { setTimeout(() => { c.enqueue(new TextEncoder().encode(body)); c.close(); }, 450); } });
       return new Response(stream, { status: 503, headers: { 'content-type': 'application/json' } });
     };
     const e = await fetchJson('/tools/rack', {}, undefined, { timeoutMs: 3000, retries: 0 }).catch((x) => x);

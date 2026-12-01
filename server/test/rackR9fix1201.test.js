@@ -326,8 +326,9 @@ test('S9-3 · P9-3: 흡수는 등록부 읽기 · 모으기(1,024대마다) · �
   assert.ok(v.includes('await absorbFleet(null, { out })') && v.includes("await absorbFleet(null, { forceInv: !showSerial, out, index: showSerial ? 'h' : 'ht' })"));
   const mat = fs.readFileSync(new URL('../src/rack/material.js', import.meta.url), 'utf8');
   const run = mat.slice(mat.indexOf('async function runAbsorb('), mat.indexOf('export function currentMaterialSets('));
-  assert.ok(run.indexOf('createYielder(15)') > 0 && run.indexOf('createYielder(15)') < run.indexOf('fleetServers()'), '양보기는 등록부 읽기 전에 만든다(읽기가 길면 곧바로 양보)');
-  assert.ok(run.indexOf('fleetServers()') < run.indexOf('await nextLoopTurn()'), '읽기 바로 뒤 루프 한 바퀴');
+  // 12회차 X12-1: 등록부 읽기는 재료 목록과 함께(`fleetAndMaterialServers()` — 합치기로 빠진 원격 서버까지)
+  assert.ok(run.indexOf('createYielder(15)') > 0 && run.indexOf('createYielder(15)') < run.indexOf('fleetAndMaterialServers()'), '양보기는 등록부 읽기 전에 만든다(읽기가 길면 곧바로 양보)');
+  assert.ok(run.indexOf('fleetAndMaterialServers()') < run.indexOf('await nextLoopTurn()'), '읽기 바로 뒤 루프 한 바퀴');
 });
 
 // ── S9-5 · S9-6 · T1 · T4 ──

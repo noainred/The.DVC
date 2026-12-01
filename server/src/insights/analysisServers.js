@@ -102,20 +102,35 @@ export function collectorDcMaps() {
 
 // 원격 서버 + DataCenter 해석: 엣지가 datacenterId를 태깅하지 못한 경우(스캔 시점/버전 차이)에도
 // 그 서버를 보고한 수집기(에이전트)의 소속 DataCenter로 자동 귀속시킨다.
-export function remoteServersResolved() {
+/** 원격 서버 + 법인 해석(물리 키로 합치기 **전** — 합치기는 `remoteServersResolved`). */
+function remoteServersResolvedAll() {
   const { map: m, manual } = collectorDcMaps();
   // v2.972: 사용자가 이 수집 서버를 법인에 매칭했으면 그 수집 서버가 보고한 서버는 모두 그 법인이다(법인 · vCenter · 수집 서버 1:1:1) —
   //   엣지가 자기 목록으로 붙인 법인 id(중앙 목록에 없을 수 있다)보다 먼저. 매칭이 없으면 예전대로 엣지 태그 → 이름 맞춤.
-  const resolved = allRemoteServers().map((s) => ({ ...s, datacenterId: manual.get(String(s.collectorId)) || s.datacenterId || m.get(String(s.collectorId)) || '' }));
+  return allRemoteServers().map((s) => ({ ...s, datacenterId: manual.get(String(s.collectorId)) || s.datacenterId || m.get(String(s.collectorId)) || '' }));
+}
+export function remoteServersResolved() {
   // 같은 엣지를 둘 이상의 수집서버(대소문자만 다른 'nj'·'NJ' 등)가 pull하면 동일 물리 서버가
   // 중복 유입돼 목록·집계가 2배가 된다 → 물리 식별키로 dedup.
-  return dedupRemoteServers(resolved);
+  return dedupRemoteServers(remoteServersResolvedAll());
 }
 
 // 서버 분석 공용(원격 포함) — 중앙 로컬 + 위임 법인의 원격 인벤토리를 병합(id 중복은 중앙 우선).
 // 위임 스캔으로 엣지에만 등록된 서버가 서버 분석에 나타나게 한다. 온도도 엣지 export의
 // 최신 센서(s.sensors)로 포함된다(법인별 온도 탭).
 export function analysisServersWithRemote(req) {
+  return serversWithRemote(req, false).servers;
+}
+/**
+ * `analysisServersWithRemote` 와 같은 목록(`servers`) + 그 목록을 만들며 **빠진 원격 서버**(`dropped` — 물리 키 합치기에서 진 쪽 · 중앙과 id 가 같은 쪽 · 같은 꼴로 해석)를 함께.
+ * 랙 실장도 가림 재료(`rack/material.js`)가 쓴다 — 재료는 등록부에 올라온 관리 주소 **전부**여야 한다(12회차 X12-1 — 재현: 합치기 키가 서비스 태그라
+ *   자리표시 태그('To Be Filled By O.E.M.' · 'None') 서버 여러 대 · 같은 장비를 다른 주소로 올린 엣지의 둘째 이후 관리 FQDN 이 재료에서 빠져 조회 계정에 원문으로 나갔다).
+ * 목록 · 집계(서버 분석 · 연결)는 예전 그대로 `servers` 를 쓴다.
+ */
+export function analysisServersWithRemoteAndDropped(req) {
+  return serversWithRemote(req, true);
+}
+function serversWithRemote(req, wantDropped) {
   const pred = analysisFilter(req);
   const tagMap = hostVcByTag();
   const idx = scanSiteIndex();
@@ -123,8 +138,15 @@ export function analysisServersWithRemote(req) {
   const prep = (s) => withScanDatacenter(withMappedVc(s, tagMap), idx, assign);
   const local = loadIdracRegistry().filter((s) => s.type !== 'ome').map(prep).filter(pred);
   const seen = new Set(local.map((s) => String(s.id)));
-  const remote = remoteServersResolved().map(prep).filter((s) => !seen.has(String(s.id)) && pred(s));
-  return local.concat(remote);
+  const all = remoteServersResolvedAll();
+  const merged = dedupRemoteServers(all);
+  const remote = []; const dropped = [];
+  for (const s0 of merged) { const s = prep(s0); if (!seen.has(String(s.id)) && pred(s)) remote.push(s); else if (wantDropped && pred(s)) dropped.push(s); }
+  if (wantDropped && merged.length !== all.length) {
+    const kept = new Set(merged);
+    for (const s0 of all) if (!kept.has(s0)) { const s = prep(s0); if (pred(s)) dropped.push(s); }
+  }
+  return { servers: local.concat(remote), dropped };
 }
 
 /*

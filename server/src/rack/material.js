@@ -14,7 +14,7 @@
  * ⚠ 이 모듈의 값(기록 · 색인)은 **응답에 싣지 말 것** — 관리 화면(전체 범위 관리자)만 `rack/db.js maskSeenRows` 로 본다.
  */
 import fs from 'node:fs';
-import { analysisServersWithRemote, invForServer } from '../insights/analysisServers.js';
+import { analysisServersWithRemote, analysisServersWithRemoteAndDropped, invForServer } from '../insights/analysisServers.js';
 import { isPlaceholderTag } from '../bmusage/commonTag.js';
 import { hostVariants } from '../auth/addressMask.js';
 import { createYielder, nextLoopTurn } from '../util/timeSlice.js';
@@ -50,8 +50,19 @@ export const cleanTag = (t) => (typeof t === 'string' ? foldWidth(dropInvisible(
 /** 가림 재료로 쓸 태그만(자리표시 제외 · 정리한 값). */
 export const realTags = (arr) => (arr || []).map(cleanTag).filter(usableTag);
 
-/** 등록부(중앙 + 엣지가 올린 서버) 전체 — 범위로 자르지 않는다. 요청 하나 · 주기 한 번에 한 번 읽는다. */
+/** 등록부(중앙 + 엣지가 올린 서버) 전체 — 범위로 자르지 않는다. 요청 하나 · 주기 한 번에 한 번 읽는다. 연결 · 미배치 · 범위 판정용(원격은 물리 키로 합친 목록). */
 export const fleetServers = (user = null) => analysisServersWithRemote({ user, query: {} });
+/**
+ * 등록부 목록(`all` = `fleetServers()` 와 같다)과 **재료를 모을 서버**(`mat` = `all` + 그 목록을 만들며 빠진 원격 서버)를 한 번 읽기로.
+ * 12회차 X12-1(재현 · 높음 — 그 전부터): 원격 목록 합치기(`collector/remoteInventory.js dedupRemoteServers` — 키가 서비스 태그 우선)가 자리표시 태그('To Be Filled By O.E.M.' · 'None')
+ *   서버 여러 대 · 같은 진짜 태그를 다른 주소로 올린 엣지 서버를 한 대로 합쳐, 둘째 이후 서버의 관리 FQDN 이 재료(흡수 · 기록 관리의 '지금 값' · 지우기 차례의 '지금 값' · 가림 집계 출처)에서
+ *   빠졌다 — 그 FQDN 이 든 이름이 조회 계정에 늘 원문으로 나갔고, 기록 관리가 지금 서버의 주소를 '지울 후보' 로 보여 지우게 했다.
+ *   재료는 등록부에 올라온 관리 주소 **전부**다 — 합치기는 목록 · 집계(연결 · 서버 분석)의 일이라 그쪽은 그대로 둔다.
+ */
+export function fleetAndMaterialServers() {
+  const { servers, dropped } = analysisServersWithRemoteAndDropped({ query: {} });
+  return { all: servers, mat: dropped.length ? servers.concat(dropped) : servers };
+}
 
 /**
  * 가림 재료(주소 · 태그) — 등록부 **전체**에서 모은다(범위로 자르지 않는다 — 2회차 점검 1: 원장은 법인 단위로 보이는데 재료를 조회자 범위 안 서버로만 만들면,
@@ -176,11 +187,14 @@ function awaitTurn(job, { cancel = false } = {}) {
  *   배열(시험) = 그 목록을 등록부로 쓴다(함께 타지 않는 차례).
  * @param {{ forceInv?: boolean, out?: object, pause?: Function }} [o]
  *   `out` 에 그 흡수의 결과를 싣는다: `short` · `shortBy`(메모리 상한 때문에 담지 못한 지금 값의 수 — 종류별 · 라우트가 조회 계정에 503) ·
- *   `all`(그 흡수가 읽은 등록부 — 부르는 쪽은 이것을 쓴다: 등록부를 다시 읽지 않고 · 가림 색인과 같은 때의 목록) · `gen`.
+ *   `all`(그 흡수가 읽은 등록부 — 부르는 쪽은 이것을 쓴다: 등록부를 다시 읽지 않고 · 가림 색인과 같은 때의 목록) ·
+ *   `mat`(그 흡수가 재료를 모은 서버 — `all` + 합치기로 빠진 원격 서버 · 12회차 X12-1. 재료 · '지금 값' 판정은 이것으로) · `gen`.
  *   `pause` = 배열 차례의 양보기(시험). 운영 차례는 늘 양보한다(등록부 읽기 바로 뒤 루프 한 바퀴 · 모으기 1,024대마다 · 대조 앞).
  * @returns {Promise<number>} 세대
  */
 export async function absorbFleet(all = null, { forceInv = false, out = null, pause = null, index = null } = {}) {
+  // 'ht'(주소 · 태그를 다 담았을 때만 색인) 는 인벤토리 태그까지 모은 흡수에서만 '태그를 다 담았다' 가 참이다(N8-3) — 부르는 쪽이 빠뜨려도 묶는다(12회차 관찰 — 지금 부르는 곳은 늘 함께 준다)
+  if (index === 'ht') forceInv = true;
   let job;
   const tail = _turns[_turns.length - 1];
   if (all == null && tail && tail.kind === 'absorb' && tail.shared && !tail.started) {
@@ -195,7 +209,7 @@ export async function absorbFleet(all = null, { forceInv = false, out = null, pa
   if (index) job.index.add(index);   // 함께 타는 쪽(아직 시작 전) — 그 차례가 이 꼴의 색인도 베낀다
   const r = await awaitTurn(job);
   if (out) {
-    out.short = r.short; out.shortBy = { ...r.shortBy }; out.all = r.all; out.gen = r.gen;
+    out.short = r.short; out.shortBy = { ...r.shortBy }; out.all = r.all; out.mat = r.mat; out.gen = r.gen;
     out.ix = index && r.ix && (index === 'any' || (r.shortBy.h === 0 && (index === 'h' || r.shortBy.t === 0))) ? r.ix : null;
   }
   return r.gen;
@@ -203,11 +217,12 @@ export async function absorbFleet(all = null, { forceInv = false, out = null, pa
 async function runAbsorb(job, alive) {
   // 양보기는 등록부를 읽기 전에(읽기가 길면 곧바로 양보) — 운영 차례는 늘, 배열 차례는 넘겨받은 것만
   const pause = job.shared ? createYielder(15) : job.pause;
-  const all = job.shared ? fleetServers() : job.all;   // 차례가 온 뒤에 읽는다(이 읽기 앞에 기다리기 시작한 요청에게 '지금')
+  // 차례가 온 뒤에 읽는다(이 읽기 앞에 기다리기 시작한 요청에게 '지금') · 재료는 합치기 전 원격 서버까지(`fleetAndMaterialServers` — 12회차 X12-1)
+  const { all, mat } = job.shared ? fleetAndMaterialServers() : { all: job.all, mat: job.all };
   const inv = job.forceInv || Date.now() - _invAt >= INV_EVERY_MS;
   // 등록부 읽기(동기 — 6만 대 수십~백 ms) 바로 뒤에는 루프 한 바퀴를 넘긴다(10회차 P10-4: setImmediate 한 번은 I/O 처리기에서 같은 바퀴에 이어져 쪼개지 못했다)
   if (pause) await nextLoopTurn();
-  const m = pause ? await fleetMaterialAsync(all, { invTags: inv }, pause) : fleetMaterial(all, { invTags: inv });
+  const m = pause ? await fleetMaterialAsync(mat, { invTags: inv }, pause) : fleetMaterial(mat, { invTags: inv });
   if (pause) await pause();   // 모으기와 기록 대조 사이(대조는 한 덩어리 — `rack/db.js maskAbsorb`)
   // 태그 목록은 인벤토리까지 모았을 때만 '지금 값 전부'(8회차 N8-3)
   const res = { short: 0, shortBy: { h: 0, t: 0 } };
@@ -220,12 +235,12 @@ async function runAbsorb(job, alive) {
     ix = indexOfState(await R.maskState());
     Promise.resolve(ix).catch(() => {});   // 기다리는 쪽이 모두 503 으로 끝나도 처리되지 않은 거절로 남지 않게
   }
-  return { gen, all, short: res.short, shortBy: res.shortBy, ix };
+  return { gen, all, mat, short: res.short, shortBy: res.shortBy, ix };
 }
 
-/** 지금 등록부의 재료 집합(인벤토리 태그까지) — 기록 관리가 '지금 값' 을 가린다. */
-export function currentMaterialSets(all) {
-  const m = fleetMaterial(all, { invTags: true });
+/** 지금 등록부의 재료 집합(인벤토리 태그까지) — 기록 관리가 '지금 값' 을 가린다. `mat` = 재료를 모을 서버(`fleetAndMaterialServers().mat` · 흡수의 `out.mat`). */
+export function currentMaterialSets(mat) {
+  const m = fleetMaterial(mat, { invTags: true });
   return { h: new Set(m.hosts), t: new Set(m.tags) };
 }
 /**
@@ -236,7 +251,7 @@ export function currentMaterialSets(all) {
  */
 export async function forgetMaterial(items = []) {
   const job = newJob('forget', async (alive) => {
-    const cur = currentMaterialSets(fleetServers());
+    const cur = currentMaterialSets(fleetAndMaterialServers().mat);
     const forget = items.filter((x) => !cur[x.kind]?.has(x.key));
     const removed = forget.length ? await R.maskForget(forget, { alive }) : 0;
     return { removed, forget, skippedCurrent: items.length - forget.length };
@@ -355,7 +370,7 @@ export async function scopedSerialHostHit(texts, servers, pause = null, stats = 
  * 9회차 S9-5(재현): 서버별로 더하기만 해, 같은 목록을 올리는 두 수집 서버가 둘 다 맨 앞에 서고 1위를 꺼도 503 이 남았다 — `only` 를 더했다.
  * 10회차 R10U-1(재현): 9회차는 `only` 순으로 세워 조금 보내는 곳(1~3건)이 실제 원인(함께 올리는 큰 수집 서버)을 화면 앞 3곳에서 밀어냈다 — 순서는 `values`.
  * 10회차 R10U-2: 값마다 '종류\0값' 키를 새로 만들어 홍수에서 힙 정점이 2.4~6배였다 — 종류별 Map 에 원래 값 글을 키로 · 보내는 쪽은 번호로.
- * @param {object[]} all  `fleetServers()` 결과  @param {{ hosts:Set, tags:Set }} st  `R.maskState()`(hosts · tags = 기록 파일의 값)
+ * @param {object[]} all  재료를 모을 서버(`fleetAndMaterialServers().mat` · 흡수의 `out.mat`)  @param {{ hosts:Set, tags:Set }} st  `R.maskState()`(hosts · tags = 기록 파일의 값)
  */
 export async function materialSources(all, st, pause) {
   const names = []; const idOf = new Map();

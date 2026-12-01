@@ -170,7 +170,10 @@ test('P9-1 · S9-1 배선: 범위 관리자의 시리얼 칸 검사는 색인을
   const src = fs.readFileSync(new URL('../src/routes/api/rack.js', import.meta.url), 'utf8');
   const run = src.slice(src.indexOf('async function runOp('), src.indexOf('export const CENSUS_SAMPLE_MAX'));
   assert.ok(run.length > 1000 && run.includes("case 'place.add'"), '전제: runOp 본문을 잘랐다');
-  assert.ok(run.includes('hit = await scopedSerialHostHit(sers, scopeIdracServers(req, fleetNow()).servers, ap);'), '범위 판정은 집합 판(scopedSerialHostHit)');
+  // 12회차 X12-1: 범위 판정 재료는 합치기로 빠진 원격 서버까지(`fleetAndMaterialServers().mat` — 흡수가 읽은 것을 나눠 쓰고 흡수가 실패했을 때만 직접 읽는다)
+  assert.ok(run.includes('hit = await scopedSerialHostHit(sers, scopeIdracServers(req, matNow()).servers, ap);'), '범위 판정은 집합 판(scopedSerialHostHit)');
   assert.ok(!/hostIndexOf(Async)?\(/.test(src), '라우트는 쓰기마다 찾기 색인을 만들지 않는다');
-  assert.equal(run.split('fleetServers(req.user)').length - 1, 1, '쓰기 하나에 등록부 읽기 한 번(fleetNow 가 나눠 쓴다)');
+  assert.equal(run.split('fleetAndMaterialServers()').length - 1, 1, '쓰기 하나에 등록부 읽기 한 번(matNow 가 흡수 결과를 나눠 쓴다)');
+  assert.ok(run.includes('head.mat ??= fleetAndMaterialServers().mat'), '흡수가 읽은 재료 목록을 먼저 쓴다');
+  assert.ok(!run.includes('fleetServers(req.user)'), '연결용 목록을 따로 읽지 않는다');
 });
