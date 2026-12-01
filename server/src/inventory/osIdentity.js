@@ -164,7 +164,9 @@ function winEdition(pretty, product) {
 
 function identifyWindows(d, pretty) {
   const { build, patch } = winBuild(d, pretty);
-  const low = (pretty || '').toLowerCase();
+  // 보고된 이름이 없으면 서버 · 클라이언트를 가를 수 없다(14393 · 17763 · 26100 은 둘 다 쓰는 빌드) — 종류를 짐작하지 않는다.
+  if (!pretty) return { kind: null, version: null, major: null, minor: null, build, point: build != null ? (patch != null ? `${build}.${patch}` : String(build)) : null, edition: null };
+  const low = pretty.toLowerCase();
   const isServer = low.includes('server');
   const point = build != null ? (patch != null ? `${build}.${patch}` : String(build)) : null;
   if (isServer) {

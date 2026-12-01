@@ -95,6 +95,9 @@ test('B Windows — 빌드가 이름을 이긴다 · LTSC · Windows 11 · 빌�
   // 표에 없는 빌드 — 종류는 알고 버전은 null(지어내지 않는다)
   const u = identifyOs(W('Windows Server Datacenter, 64-bit (Build 25398.1)', '25398.1', '25398'));
   assert.equal(u.kind, 'windows-server'); assert.equal(u.version, null);
+  // 보고된 이름이 없으면 서버 · 클라이언트를 가를 수 없다(17763 은 Server 2019 와 Windows 10 1809 가 같이 쓴다) — 종류 모름
+  const np = identifyOs({ familyName: 'Windows', distroName: 'Windows', distroVersion: '10.0', kernelVersion: '17763.1879', buildNumber: '17763' });
+  assert.equal(np.kind, null); assert.equal(np.family, 'windows'); assert.equal(np.point, '17763.1879');
   // 빌드도 이름도 Windows 10/11/Server 가 아니면 종류 모름(보고된 이름 그대로)
   const w7 = identifyOs(W('Windows 7 Professional', '7601.1', '7601'));
   assert.equal(w7.kind, null); assert.equal(w7.family, 'windows');

@@ -1,6 +1,6 @@
 # 설계: 실제 설치 OS 인벤토리 — VM 에 설치된 OS 의 종류 · 버전 전수
 
-작성 2026-11-27 · 상태 **1단계(수집 + 수집 점검) v3.54.0 · v3.61.0 구현 — 2단계 이후는 2026-12-01 실측 기준 시안(§9) 컨펌 대기**
+작성 2026-11-27 · 상태 **1단계 v3.54.0 · v3.61.0 · 2단계(판정 코어 · 지원 상태 · 원인 미상 분해) v3.62.0 구현 — 시안(§9) 컨펌 2026-12-01 · 4단계(Summary · Guest OS 화면) 대기**
 시안 캔버스(2판 · 2026-12-01 실측 기준): https://claude.ai/artifact/Kd52KRaQrUhh9zhyQVxbQs — 아트보드 4장, 이 폴더의 `*.dc.html` 이 같은 내용의 레퍼런스.
 (1판 캔버스 https://claude.ai/artifact/YKugB6tw11xShCVV4B9QxA 는 가상값으로 그린 것이다 — 2판이 대체한다. 색 · 글자는 `web/src/styles.css` 토큰.)
 ## 1. 요구(사용자 2026-11-26 ~ 27)
@@ -88,6 +88,10 @@
   수집 상태 칸은 원인을 아는 만큼만 말한다. 점검 JSON 판 16. 상세는 `docs/rules/vcenter.md` (v3.54.0 추가) 절의 14~37회차.
 - 다음: 사용자가 내려받은 점검 JSON 으로 판정 코어(`osIdentity.js`)의 고정 입력을 만든 뒤 2단계(판정 코어 · EOL 표) → 3단계(SQLite · 수동 성격 지정) → 4단계(Summary · Guest OS 화면).
 - 2026-12-01 실측 캡처를 받았다(파일 내보내기는 보안으로 막혀 화면 캡처 15장) → `measured-2026-12-01.md`. 2판 시안을 만들었다(§9).
+- 2026-12-01 사용자 결정(§9 컨펌): ① 어플라이언스는 지원 상태 경고에서 따로 ② 버전 행 단위는 시안 그대로 ③ 원인 미상 분해를 2단계보다 먼저 ④ 검증 '전체'.
+- v3.62.0 — 2단계: 판정 코어(`inventory/osIdentity.js`) · 지원 상태(`inventory/osLifecycle.js` — 기준 표 출처 `lifecycle-sources.md`) · 점검 JSON 판 17(`otherBreakdown` · `classify`) ·
+  점검 화면 카드 두 장(`web/src/views/tools/RealOsClassify.jsx`). 기준 표의 공식 원문 상당수는 이 환경의 네트워크에서 열지 못해 확인 등급(official · indirect)을 달았다.
+  규칙은 `docs/rules/vcenter.md` (v3.62.0 추가) 절. 다음: 운영 점검 화면의 '원인 미상 분해' 와 '분류하지 못한 이름' 캡처 → 4단계(Summary · Guest OS 화면을 판정 코어 기준으로).
 
 ## 9. 2판 시안 — 2026-12-01 실측 기준(컨펌 대기)
 
