@@ -23,7 +23,8 @@ const DOWN_STATUS = [500, 502, 503, 504];
  * 503 본문이 '다시 시도해도 같은 상태'(못 읽음 · 사람이 손대야 풀림)를 밝혔는가 — 화면 안내(`serviceDownKind`)와 요청 재시도(`api.js fetchJson`)가 같은 판정 하나를 쓴다.
  *  · 전체 점검 30회차 A: 등록부 · 설정 손상(`registryUnreadable` 등) · 132~135회차: 표지를 `error` 칸에 싣는 응답 · 점검 1회차(2026-11-20) W5: kebab 표지(`registry-unreadable` · `usage-unknown`)
  *  · 2026-12-01 랙 실장도 9회차 F3: 가림 재료를 못 읽거나 상한을 넘은 503(`maskUnavailable`) — 관리자가 손대기 전까지 계속된다('업그레이드 중 · 5분 후' 가 아니다)
- *  · 10회차 R10U-5: 같은 판정으로 재시도도 하지 않는다(포화 중 조회 계정이 화면을 한 번 열면 목록 요청이 3번 나가 서버의 흡수가 3번 돌았다).
+ *  · 10회차 R10U-5: 같은 판정으로 재시도도 하지 않는다(포화 중 조회 계정이 화면을 한 번 열면 목록 요청이 3번 나가 서버의 흡수가 3번 돌았다) —
+ *    `api.js` 의 fetchJson · pollFetch 둘 다(11회차 O11-1 — 폴링 화면은 그대로 3번 요청했다).
  */
 export function persistent503Body(b) {
   return !!b && typeof b === 'object' && [b.reason, b.code, b.error].some((v) => typeof v === 'string' && (/(?:Unreadable|-unreadable)$/.test(v) || v === 'usage-unknown' || v === 'maskUnavailable'));

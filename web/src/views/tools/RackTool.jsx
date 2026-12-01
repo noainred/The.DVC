@@ -16,7 +16,7 @@ import RackMaskCensus from './RackMaskCensus.jsx';
 import {
   U_PX, KIND_LABEL, FACE_LABEL, colorOf, legendOf, fmtU, placesForFace, placementIssue, dropStartU, boxOf, wattText,
   roomSummary, matchPlace, ACTION_LABEL, partChips, chipColor, statusKeyOf,
-  diffCountText, DIFF_OP_LABEL, DIFF_TYPE_LABEL, fieldsText, matchUnplaced, UNPLACED_PAGE, defaultLabelOf, changedFields, unplacedMode, linkNameText, rackRowRoleText, restoreMissingText, restoreConfirmText,
+  diffCountText, DIFF_OP_LABEL, DIFF_TYPE_LABEL, fieldsText, matchUnplaced, UNPLACED_PAGE, defaultLabelOf, changedFields, unplacedMode, linkNameText, rackRowRoleText, restoreMissingText, restoreConfirmText, serialDupList,
   viewAfterLoadFail, sameSpot, viewAfterMove, spotVisible, lostViewReason, modalWithRoom, conflictHint, nameTarget,
 } from './rackView.js';
 
@@ -159,6 +159,7 @@ function Detail({ p, rack, onEdit, edit }) {
   const dt = { color: 'var(--text-dim)' };
   const dd = { margin: 0, minWidth: 0, overflowWrap: 'anywhere' };
   const st = statusKeyOf(p);
+  const dupList = serialDupList(p);
   return (
     <div style={{ padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 10 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -205,11 +206,12 @@ function Detail({ p, rack, onEdit, edit }) {
           ) : null}
         </div>
       ) : null}
-      {/* 10회차 R10L-1: 겹친 시리얼은 양쪽 장비 모두에(종류 · 주/추가 무관) 상대 위치와 함께 — 관리자 판본에만 실린다(serialDupWith) */}
-      {p.serialDupWith?.length ? (
+      {/* 10회차 R10L-1: 겹친 시리얼은 양쪽 장비 모두에(종류 · 주/추가 무관) 상대 위치와 함께 — 관리자 판본에만 실린다(serialDupWith · 남은 수 serialDupMore — 11회차 S11-5 · W11-2) */}
+      {dupList ? (
         <div data-serial-dup="" style={{ borderTop: '1px solid var(--border-soft)', paddingTop: 10, fontSize: 12, color: '#fde68a', overflowWrap: 'anywhere', minWidth: 0 }}>
           같은 시리얼이 다른 장비에도 적혀 있습니다 — 한 곳만 남기세요(전각 · 보이지 않는 글자만 다른 옛 값일 수 있습니다 · 검색 칸에 시리얼을 넣으면 같은 전산실의 상대가 함께 걸립니다):
-          <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>{p.serialDupWith.map((w) => <li key={w}>{w}</li>)}</ul>
+          {dupList.items.length ? <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>{dupList.items.map((d) => <li key={d.key}>{d.text}</li>)}</ul> : null}
+          {dupList.more ? <div data-serial-dup-more="" style={{ marginTop: 4 }}>{dupList.more}</div> : null}
         </div>
       ) : null}
     </div>

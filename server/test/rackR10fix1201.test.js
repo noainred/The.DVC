@@ -1,6 +1,5 @@
 // 랙 실장도 — 2026-12-01 10회차(9회차 확정분 수정의 반증 — 3축 · 결함마다 2관점) 수정의 회귀.
-//   P10-1 범위 검사는 글의 부분 문자열 표(쓰기 하나의 메모리 = 글 길이²) · P10-2 읽기 뒤에 지운 값을 낡은 흡수가 되살리지 않는다 ·
-//   P10-3 더 새 흡수가 판정한 종류를 낡은 목록이 비우지 않는다 · P10-4 등록부 읽기 뒤 루프 한 바퀴 · P10-5 주소 판정은 '맞은 구간이 있는가' ·
+//   P10-1 범위 검사는 글의 부분 문자열 표(쓰기 하나의 메모리 = 글 길이²) · (P10-2 · P10-3 은 11회차 차례 구조로 — rackR11fix1201) · P10-4 등록부 읽기 뒤 루프 한 바퀴 · P10-5 주소 판정은 '맞은 구간이 있는가' ·
 //   R10L-2 공백 꼴만 다른 이름도 같은 이름 · R10U-1 보내는 쪽은 기여 순 · R10U-4 수집 시각 해석은 하나(엄격 · RFC 3339) · lowSameLen 빠른 길.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -58,73 +57,8 @@ test('R10L-2: 공백 꼴(NBSP · 좁은 공백 · 공백 두 칸)만 다른 이�
 });
 
 // ── P10-2 · P10-3 ──
-test('P10-2: 읽기 뒤에 지운 값은 그 읽기의 (낡은) 흡수가 다시 넣지 않는다 · 지운 뒤의 읽기는 넣는다', async () => {
-  await R.maskAbsorb(['forget-me.mgmt.example'], []);
-  const stale = R.maskReadMark();   // 지우기 전에 등록부를 읽은 요청
-  assert.equal(await R.maskForget([{ kind: 'h', key: 'forget-me.mgmt.example' }]), 1);
-  await R.maskAbsorb(['forget-me.mgmt.example'], [], { read: stale });
-  assert.ok(!(await R.maskState()).hosts.has('forget-me.mgmt.example'), '낡은 흡수가 되살리지 않는다');
-  const fresh = R.maskReadMark();   // 지운 뒤에 읽은 요청 — 그때 등록부에 있으면 지금 값이다
-  await R.maskAbsorb(['forget-me.mgmt.example'], [], { read: fresh });
-  assert.ok((await R.maskState()).hosts.has('forget-me.mgmt.example'));
-  await R.maskForget([{ kind: 'h', key: 'forget-me.mgmt.example' }]);
-});
-
-test('P10-3: 메모리 몫이 넘친 상태 — 더 새 흡수가 지금 값 전부로 판정한 뒤 낡은 목록이 와도 지금 값을 버리지 않는다(경고도 없다)', async () => {
-  const d = await R.openRackDb();
-  d.exec('BEGIN');
-  const ins = d.prepare("INSERT OR IGNORE INTO rack_mask_seen (kind, key, first_seen) VALUES ('h', ?, 0)");
-  for (let i = 0; i < 200_000; i += 1) ins.run(`fill10-${i}.example`);
-  d.exec('COMMIT');
-  restart();
-  const A = Array.from({ length: 30_000 }, (_, i) => `aaa-${i}.edge.example`);
-  const B = Array.from({ length: 30_000 }, (_, i) => `bbb-${i}.edge.example`);
-  await R.maskAbsorb(A, [], { read: R.maskReadMark() });
-  const oldRead = R.maskReadMark();   // A 를 읽은 낡은 요청(양보 중)
-  const q = quiet();
-  try {
-    await R.maskAbsorb(B, [], { read: R.maskReadMark() });   // 더 새 요청 — 지금 값은 B(A 는 등록부에서 빠졌다)
-    const st1 = await R.maskState();
-    assert.ok(st1.overHosts.has('bbb-0.edge.example') && !st1.overHosts.has('aaa-0.edge.example'), '새 흡수는 A 를 버리고 B 를 담았다');
-    const g1 = st1.gen;
-    q.warns.length = 0;
-    await R.maskAbsorb(A, [], { read: oldRead });   // 낡은 목록이 늦게 도착
-    const st2 = await R.maskState();
-    assert.equal([...st2.overHosts].filter((h) => h.startsWith('bbb-')).length, 30_000, '지금 값(B)을 버리지 않는다');
-    assert.ok(!q.warns.some((w) => /지금 등록부에 없는 값 \d+건을 버렸습니다/.test(w)), q.warns.join('\n'));
-    assert.ok(st2.gen >= g1);
-    // I2b 꼴(10회차 반증 정정 ②): 더 새 흡수가 메모리 몫을 **비우지 않고** 끝났어도(넘치지 않음) 낡은 목록은 비우지 않는다 · 낡은 목록의 못 담은 값은 담지 못한 수로 세지 않는다(503 금지)
-    const C = Array.from({ length: 10_000 }, (_, i) => `ccc-${i}.edge.example`);
-    const oldRead2 = R.maskReadMark();   // D 를 읽은 낡은 요청
-    const fresh2 = R.maskReadMark();
-    const outNew = {};
-    await R.maskAbsorb([...B.slice(0, 15_000), ...C.slice(0, 5_000)], [], { read: fresh2, out: outNew });   // 지금 값: B 앞 1.5만 + C 5천
-    q.warns.length = 0;
-    const outOld = {};
-    const D = Array.from({ length: 40_000 }, (_, i) => `ddd-${i}.edge.example`);   // 낡은 요청이 읽은 목록(빈자리 3만보다 많다 — 넘친다)
-    await R.maskAbsorb(D, [], { read: oldRead2, out: outOld });
-    const st3 = await R.maskState();
-    assert.ok(st3.overHosts.has('bbb-0.edge.example') && st3.overHosts.has('ccc-0.edge.example'), '지금 값은 남는다');
-    assert.equal(st3.overHosts.size, 50_000, '낡은 목록은 빈자리만 채웠다');
-    assert.equal(outOld.shortBy.h, 0, '낡은 목록의 못 담은 값은 담지 못한 수가 아니다(그 요청의 조회 계정 응답이 503 이 되지 않게)');
-    assert.equal((await R.maskSeenCounts()).short.h, outNew.shortBy.h, '집계의 담지 못한 수도 새 흡수의 값 그대로');
-    assert.ok(!q.warns.some((w) => /지금 등록부에 없는 값 \d+건을 버렸습니다/.test(w)), q.warns.join('\n'));
-    // 번호 없이 부르면(옛 호출 · 시험) 예전처럼 지금 값 전부로 본다
-    const out = {};
-    await R.maskAbsorb(B, [], { out });
-    assert.equal(out.shortBy.h, 0);
-  } finally { q.restore(); }
-  (await R.openRackDb()).exec("DELETE FROM rack_mask_seen WHERE key LIKE 'fill10-%'");
-  restart();
-});
-
-test('P10-2 · P10-3 배선: 흡수는 첫 양보 전에 읽기 번호를 잡아 넘긴다', () => {
-  const src = fs.readFileSync(new URL('../src/rack/material.js', import.meta.url), 'utf8');
-  const fn = src.slice(src.indexOf('export async function absorbFleet('), src.indexOf('export async function absorbFleet(') + 2000);
-  const iRead = fn.indexOf('const read = R.maskReadMark();'); const iTurn = fn.indexOf('await nextLoopTurn()');
-  assert.ok(iRead > 0 && iTurn > iRead, '번호를 먼저');
-  assert.ok(fn.includes("complete: { h: true, t: inv }, read });"));
-});
+// 10회차의 읽기 번호(낡은 목록 · 지운 값 표)는 11회차에 걷어 냈다 — 흡수 · 지우기를 한 줄 차례로 세워 끼어들기 자체를 없앴다(포화 503 건너뛰기 S11-1 · 돌아온 지금 값 빼기 S11-2 · 표 비용 S11-3).
+//   같은 장면(지운 값 되살아남 · 낡은 목록이 지금 값을 버림)의 회귀는 `rackR11fix1201.test.js` 가 차례 기준으로 본다.
 
 // ── P10-4 ──
 test('P10-4: nextLoopTurn 은 I/O 처리기 안에서도 타이머 차례를 한 번 넘긴다(setImmediate 한 번은 같은 바퀴에 이어진다)', async () => {
@@ -224,8 +158,8 @@ test('R10L-1: 서버의 주 시리얼이 서버 아닌 장비의 주 시리얼 �
   const room = (await call('GET /tools/rack/room/:id', { user: ADMIN, params: { id: W.room } })).body;
   const by = (id) => room.places.find((x) => x.id === id);
   assert.equal(by(srv).linkState, 'linked', '서버의 주 시리얼은 하나뿐 — 잇는다');
-  assert.deepEqual(by(srv).serialDupWith, ['S › R › K1 · srv2', 'S › R › K1 · sto']);
-  assert.deepEqual(by(sto).serialDupWith, ['S › R › K1 · srv', 'S › R › K1 · srv2']);
+  assert.deepEqual(by(srv).serialDupWith, ['S › R › K1 · U2 · sto', 'S › R › K1 · U3 · srv2']);   // 11회차 W11-2: U 위치 포함
+  assert.deepEqual(by(sto).serialDupWith, ['S › R › K1 · U1 · srv', 'S › R › K1 · U3 · srv2']);
   assert.equal(by(s2).linkState, 'not-found', 'srv2 는 자기 주 시리얼(OTHER001)로');
   for (const id of [srv, sto, s2]) { rev = (await okOp({ op: 'place.remove', id, rev })).rev; }
 });

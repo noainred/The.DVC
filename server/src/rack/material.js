@@ -97,23 +97,153 @@ export async function fleetMaterialAsync(all, { invTags = false } = {}, pause = 
 export const INV_EVERY_MS = 60_000;
 let _invAt = 0;
 /** 테스트 전용 — 다음 흡수가 인벤토리 태그까지 모으게 한다. */
-export function _resetAbsorbForTest() { _invAt = 0; }
+export function _resetAbsorbForTest() {
+  _invAt = 0;
+  // 재시작 흉내 — 도는 차례는 죽은 것으로(늦게 끝나도 쓰지 않는다) · 기다리는 차례는 거절
+  if (_turnNow) _turnNow.dead = true;
+  _turnNow = null;
+  for (const j of _turns.splice(0)) j.reject(new R.MaskUnavailable('다시 띄움(시험)'));
+}
 /**
- * 등록부의 지금 재료를 기록에 흡수한다(새 값만 — `rack/db.js maskAbsorb`). 기록을 읽지 못하면 던진다(`R.MaskUnavailable`).
- * @param {object[]} all  `fleetServers()` 결과   @param {{ forceInv?: boolean }} [o]
+ * ── 재료 차례(11회차 구조 재설계 · S11-1 · S11-2 · S11-3) ──
+ * 흡수(등록부 읽기 → 재료 모으기 → 기록 대조)와 기록 지우기를 **한 줄로** 세운다 — 한 차례가 끝나기 전에 다른 흡수 · 지우기가 시작하지 않는다.
+ *  · 9회차(S9-3)에 흡수 사이사이 양보를 넣자 다른 흡수 · 지우기가 그 틈에 끼어(10회차 P10-2 · P10-3) 10회차는 읽기 번호로 뒤에서 맞췄는데,
+ *    그 맞춤이 다시 포화 503 을 건너뛰고(S11-1 — 조회 계정에 담지 못한 주소 원문) · 지운 뒤 돌아온 지금 값을 빼고(S11-2) · 흡수마다 지운 값 표를 찾았다(S11-3).
+ *    맞추지 않고 끼어들기를 없앤다: 등록부는 **차례가 온 뒤에** 읽고(부르는 쪽이 미리 읽어 넘기지 않는다), 대조까지 그 차례 안에서 끝낸다 — 흡수의 대조 순서 = 읽기 순서.
+ *  · 같은 차례를 기다리는 흡수 요청은 **아직 시작하지 않은 다음 흡수 하나**를 함께 탄다(그 흡수의 등록부 읽기는 기다리기 시작한 뒤라 그 요청에 '지금' 이다) —
+ *    동시 요청 N건이 흡수 N번을 겹쳐 돌리던 것(10회차 P10-1 의 동시 쓰기 힙)이 많아야 두 번(도는 것 + 다음 것)으로 준다.
+ *  · 양보(루프 한 바퀴 · 15ms 조각)는 그대로 둔다 — 그 사이에 도는 것은 랙 밖의 일과 읽기뿐이다(기록을 바꾸는 길은 이 줄뿐 — 시험이 소스로 막는다).
+ *  · 시한: 한 차례가 `TURN_RUN_MS` 를 넘으면 놓아 주고(다음 차례가 돈다) 그 차례는 늦게 깨어나도 쓰지 않는다(`alive` — `rack/db.js maskAbsorb` · `maskForget`) ·
+ *    기다리는 쪽은 차례가 `TURN_WAIT_MS` 안에 **시작하지 않으면** 그만 기다린다(`MaskUnavailable` — 조회 계정 503 · 관리자는 경고). 시작한 차례는 그 차례의 시한이 끝을 정한다.
+ *    지우기는 시작 전에 그만 기다리면 줄에서 빼(지우지 않는다 — 감사 없이 늦게 지우지 않게) · 끝나지 않는 차례가 줄을 영원히 붙잡지 않게.
  */
-export async function absorbFleet(all, { forceInv = false, out = null, pause = null } = {}) {
-  // 읽기 번호는 첫 양보 **전에**(부르는 쪽이 `all` 을 읽은 그 틱) — 양보 사이에 지운 값 · 더 새 흡수를 기록이 가린다(10회차 P10-2 · P10-3 · `rack/db.js maskReadMark`)
-  const read = R.maskReadMark();
-  const inv = forceInv || Date.now() - _invAt >= INV_EVERY_MS;
-  // 등록부 읽기(부르는 쪽 · 동기 — 6만 대 수십~백 ms) 바로 뒤에는 루프 한 바퀴를 넘긴다(10회차 P10-4: setImmediate 한 번은 I/O 처리기에서 같은 바퀴에 이어져 쪼개지 못했다)
+export const TURN_RUN_MS = 30_000;
+export const TURN_WAIT_MS = 45_000;
+const _turns = [];       // 기다리는 차례(앞부터)
+let _turnNow = null;     // 도는 차례 { job, dead }
+let _turnRunMs = TURN_RUN_MS;
+let _turnWaitMs = TURN_WAIT_MS;
+/** 테스트 전용 — 시한을 줄인다(없으면 기본값으로). */
+export function _setTurnLimitsForTest({ runMs = TURN_RUN_MS, waitMs = TURN_WAIT_MS } = {}) { _turnRunMs = runMs; _turnWaitMs = waitMs; }
+/** 테스트 전용 — 줄 상태(도는 차례가 있는가 · 기다리는 수). */
+export function _turnStateForTest() { return { running: !!_turnNow, waiting: _turns.length, kinds: _turns.map((j) => j.kind) }; }
+
+function newJob(kind, work, extra = {}) {
+  let resolve; let reject;
+  const p = new Promise((a, b) => { resolve = a; reject = b; });
+  p.catch(() => {});   // 기다리던 쪽이 모두 그만뒀어도 처리되지 않은 거절로 남지 않게
+  return { kind, work, p, resolve, reject, started: false, ...extra };
+}
+function pumpTurns() {
+  if (_turnNow || !_turns.length) return;
+  const job = _turns.shift();
+  job.started = true;
+  const cur = { job, dead: false };
+  _turnNow = cur;
+  const ms = _turnRunMs;
+  const timer = setTimeout(() => {
+    if (_turnNow !== cur) return;
+    cur.dead = true; _turnNow = null;
+    console.warn(`[rack-material] 가림 재료 차례(${job.kind === 'forget' ? '기록 지우기' : '흡수'}) 하나가 ${Math.round(ms / 1000)}초를 넘어 놓아 줍니다 — 그 차례는 늦게 끝나도 기록을 바꾸지 않습니다(다음 차례가 다시 흡수합니다).`);
+    job.reject(new R.MaskUnavailable('가림 재료 차례가 시한을 넘었습니다(잠시 뒤 다시 시도합니다).'));
+    pumpTurns();
+  }, ms);
+  timer.unref?.();
+  (async () => job.work(() => !cur.dead))().then(job.resolve, job.reject).finally(() => {
+    clearTimeout(timer);
+    if (_turnNow === cur) { _turnNow = null; pumpTurns(); }
+  });
+}
+/** 차례를 기다린다 — 시작하지 않은 채 `TURN_WAIT_MS` 가 지나면 그만둔다(`cancel` = 줄에서 뺀다). 시작했으면 그 차례의 결과(시한 포함)를 기다린다. */
+function awaitTurn(job, { cancel = false } = {}) {
+  return new Promise((resolve, reject) => {
+    const t = setTimeout(() => {
+      if (job.started) return;
+      if (cancel) { const i = _turns.indexOf(job); if (i >= 0) _turns.splice(i, 1); }
+      reject(new R.MaskUnavailable('가림 재료 차례를 기다리다 시한을 넘었습니다(잠시 뒤 다시 시도합니다).'));
+    }, _turnWaitMs);
+    t.unref?.();
+    job.p.then((v) => { clearTimeout(t); resolve(v); }, (e) => { clearTimeout(t); reject(e); });
+  });
+}
+
+/**
+ * 등록부의 지금 재료를 기록에 흡수한다(새 값만 — `rack/db.js maskAbsorb`) · 차례 안에서. 기록을 읽지 못하면 · 차례 시한을 넘으면 던진다(`R.MaskUnavailable`).
+ * `index` = 그 흡수가 끝난 **그 차례 안에서** 가림 색인의 값을 베낀다(`out.ix` — 색인 Promise). 차례가 끝난 뒤에 색인을 부르면 다음 차례(기록 지우기 ·
+ *   메모리 몫을 비우는 흡수)가 먼저 돌아, 이 요청이 읽은 등록부의 지금 값이 색인에서 빠질 수 있다(11회차 S11-2 재현 — 차례만 세운 첫 시안에서도 5/5 노출).
+ *   'h' = 주소를 다 담았을 때만 · 'ht' = 주소 · 태그를 다 담았을 때만(담지 못했으면 부르는 쪽이 503 — 색인을 만들지 않는다 · 8회차 N8-1) · 'any' = 늘.
+ * @param {object[]|null} all  `null`(운영) = 차례가 온 뒤에 `fleetServers()` 를 읽는다 — 같은 차례를 기다리는 요청끼리 그 흡수 하나를 함께 탄다.
+ *   배열(시험) = 그 목록을 등록부로 쓴다(함께 타지 않는 차례).
+ * @param {{ forceInv?: boolean, out?: object, pause?: Function }} [o]
+ *   `out` 에 그 흡수의 결과를 싣는다: `short` · `shortBy`(메모리 상한 때문에 담지 못한 지금 값의 수 — 종류별 · 라우트가 조회 계정에 503) ·
+ *   `all`(그 흡수가 읽은 등록부 — 부르는 쪽은 이것을 쓴다: 등록부를 다시 읽지 않고 · 가림 색인과 같은 때의 목록) · `gen`.
+ *   `pause` = 배열 차례의 양보기(시험). 운영 차례는 늘 양보한다(등록부 읽기 바로 뒤 루프 한 바퀴 · 모으기 1,024대마다 · 대조 앞).
+ * @returns {Promise<number>} 세대
+ */
+export async function absorbFleet(all = null, { forceInv = false, out = null, pause = null, index = null } = {}) {
+  let job;
+  const tail = _turns[_turns.length - 1];
+  if (all == null && tail && tail.kind === 'absorb' && tail.shared && !tail.started) {
+    job = tail;
+    if (forceInv) job.forceInv = true;   // 아직 시작하지 않았다 — 인벤토리 태그까지 모으게
+  } else {
+    job = newJob('absorb', (alive) => runAbsorb(job, alive), { shared: all == null, all, forceInv, pause, index: new Set() });
+    if (index) job.index.add(index);
+    _turns.push(job);
+    pumpTurns();
+  }
+  if (index) job.index.add(index);   // 함께 타는 쪽(아직 시작 전) — 그 차례가 이 꼴의 색인도 베낀다
+  const r = await awaitTurn(job);
+  if (out) {
+    out.short = r.short; out.shortBy = { ...r.shortBy }; out.all = r.all; out.gen = r.gen;
+    out.ix = index && r.ix && (index === 'any' || (r.shortBy.h === 0 && (index === 'h' || r.shortBy.t === 0))) ? r.ix : null;
+  }
+  return r.gen;
+}
+async function runAbsorb(job, alive) {
+  // 양보기는 등록부를 읽기 전에(읽기가 길면 곧바로 양보) — 운영 차례는 늘, 배열 차례는 넘겨받은 것만
+  const pause = job.shared ? createYielder(15) : job.pause;
+  const all = job.shared ? fleetServers() : job.all;   // 차례가 온 뒤에 읽는다(이 읽기 앞에 기다리기 시작한 요청에게 '지금')
+  const inv = job.forceInv || Date.now() - _invAt >= INV_EVERY_MS;
+  // 등록부 읽기(동기 — 6만 대 수십~백 ms) 바로 뒤에는 루프 한 바퀴를 넘긴다(10회차 P10-4: setImmediate 한 번은 I/O 처리기에서 같은 바퀴에 이어져 쪼개지 못했다)
   if (pause) await nextLoopTurn();
   const m = pause ? await fleetMaterialAsync(all, { invTags: inv }, pause) : fleetMaterial(all, { invTags: inv });
-  if (pause) await pause();   // 모으기와 기록 대조 사이(대조는 공유 기록을 바꾸므로 한 덩어리로 둔다 — `rack/db.js maskAbsorb`)
-  // out.shortBy = 메모리 상한 때문에 담지 못한 지금 값의 수(종류별 — 라우트가 조회 계정에 503). 태그 목록은 인벤토리까지 모았을 때만 '지금 값 전부'(8회차 N8-3).
-  const gen = await R.maskAbsorb(m.hosts, m.tags, { out, complete: { h: true, t: inv }, read });
+  if (pause) await pause();   // 모으기와 기록 대조 사이(대조는 한 덩어리 — `rack/db.js maskAbsorb`)
+  // 태그 목록은 인벤토리까지 모았을 때만 '지금 값 전부'(8회차 N8-3)
+  const res = { short: 0, shortBy: { h: 0, t: 0 } };
+  const gen = await R.maskAbsorb(m.hosts, m.tags, { out: res, complete: { h: true, t: inv }, alive });
   if (inv) _invAt = Date.now();   // 흡수를 마친 뒤에 간격을 시작한다(못 마친 흡수가 간격만 먹지 않게)
-  return gen;
+  // 색인 값은 이 차례 안에서 베낀다(빌드는 차례 밖에서 — 기다리는 쪽이 받는다). 담지 못했으면 그 꼴을 원한 쪽에는 만들지 않는다(N8-1).
+  const want = job.index;
+  let ix = null;
+  if (want.has('any') || (res.shortBy.h === 0 && (want.has('h') || (want.has('ht') && res.shortBy.t === 0)))) {
+    ix = indexOfState(await R.maskState());
+    Promise.resolve(ix).catch(() => {});   // 기다리는 쪽이 모두 503 으로 끝나도 처리되지 않은 거절로 남지 않게
+  }
+  return { gen, all, short: res.short, shortBy: res.shortBy, ix };
+}
+
+/** 지금 등록부의 재료 집합(인벤토리 태그까지) — 기록 관리가 '지금 값' 을 가린다. */
+export function currentMaterialSets(all) {
+  const m = fleetMaterial(all, { invTags: true });
+  return { h: new Set(m.hosts), t: new Set(m.tags) };
+}
+/**
+ * 기록에서 지운다(전체 범위 관리자 라우트만 — 권한 · 감사는 라우트) · **차례 안에서**: 지금 등록부를 그 차례에서 읽어 지금 값은 건너뛰고 나머지를 지운다.
+ * 진행 중인 흡수가 지운 값을 다시 넣거나(10회차 P10-2) · 지운 뒤 돌아온 지금 값을 흡수가 빼는(11회차 S11-2) 일이 없다 — 앞뒤 흡수와 겹치지 않는다.
+ * 차례가 시작하기 전에 기다리기를 그만두면 줄에서 빠진다(지우지 않는다 — 늦게 · 감사 없이 지우지 않게).
+ * @returns {Promise<{ removed: number, forget: {kind,key}[], skippedCurrent: number }>}
+ */
+export async function forgetMaterial(items = []) {
+  const job = newJob('forget', async (alive) => {
+    const cur = currentMaterialSets(fleetServers());
+    const forget = items.filter((x) => !cur[x.kind]?.has(x.key));
+    const removed = forget.length ? await R.maskForget(forget, { alive }) : 0;
+    return { removed, forget, skippedCurrent: items.length - forget.length };
+  });
+  _turns.push(job);
+  pumpTurns();
+  return awaitTurn(job, { cancel: true });
 }
 
 /**
@@ -122,8 +252,9 @@ export async function absorbFleet(all, { forceInv = false, out = null, pause = n
  */
 let _ix = null;
 let _ixBuild = null;
-export async function materialIndex() {
-  const st = await R.maskState();
+export async function materialIndex() { return indexOfState(await R.maskState()); }
+/** 지금 사본(`R.maskState()` 결과)의 색인 — 값은 **이 자리에서 동기로** 베낀다(재료 차례 안에서 부르면 그 차례가 끝난 때의 기록 그대로 · `absorbFleet` 의 `index`). */
+function indexOfState(st) {
   if (_ix && _ix.gen === st.gen) return _ix;
   if (_ixBuild && _ixBuild.gen === st.gen) return _ixBuild.p;
   const gen = st.gen;
@@ -216,10 +347,11 @@ export async function scopedSerialHostHit(texts, servers, pause = null, stats = 
   return done(false);
 }
 /**
- * 재료를 보내는 쪽(중앙 등록부 · 수집 서버)별로 **기록 파일에 들지 못한 지금 값**(메모리 몫에만 있거나 담지 못한 값)의 수 — 많은 순 10곳.
+ * 재료를 보내는 쪽(중앙 등록부 · 수집 서버)별로 **기록 파일에 들지 못한 지금 값**(메모리 몫에만 있거나 담지 못한 값)의 수 — 종류(주소 · 태그)마다 많은 순 10곳을 합쳐(많아야 20곳) 합 순으로.
  * 포화(조회 계정 503) 때 관리자가 원인 수집 서버를 찾게 한다(8회차 S8-2: 원인이 화면에 없고, 안내는 듣지 않는 '기록 정리' 를 가리켰다). **값은 싣지 않는다** — 수만.
  *  · `values` = 그 쪽이 보내는 서로 다른 값의 수(같은 쪽이 같은 값을 두 번 보내도 하나) — **이 순서로**(실제 기여).
  *  · `only` = 그 가운데 **그 쪽만** 보내는 값의 수 — 그 쪽을 끄면 실제로 빠지는 값(화면이 담지 못한 수와 견줘 할 일을 고른다).
+ *  · `valuesBy` · `onlyBy` = 같은 수의 종류별({h, t}) — 상한 · 담지 못한 수는 종류마다라 화면은 이것으로 견준다(11회차 W11-1).
  * 9회차 S9-5(재현): 서버별로 더하기만 해, 같은 목록을 올리는 두 수집 서버가 둘 다 맨 앞에 서고 1위를 꺼도 503 이 남았다 — `only` 를 더했다.
  * 10회차 R10U-1(재현): 9회차는 `only` 순으로 세워 조금 보내는 곳(1~3건)이 실제 원인(함께 올리는 큰 수집 서버)을 화면 앞 3곳에서 밀어냈다 — 순서는 `values`.
  * 10회차 R10U-2: 값마다 '종류\0값' 키를 새로 만들어 홍수에서 힙 정점이 2.4~6배였다 — 종류별 Map 에 원래 값 글을 키로 · 보내는 쪽은 번호로.
@@ -242,16 +374,24 @@ export async function materialSources(all, st, pause) {
     for (const t of tags) if (!st.tags.has(t) && tagKeyLength(t) <= TAG_KEY_MAX) note(by.t, t, n);   // 키가 64자를 넘는 태그는 재료가 아니다(흡수하지 않는다)
     if ((++i & 1023) === 0 && pause) await pause();
   }
-  const values = new Array(names.length).fill(0); const only = new Array(names.length).fill(0);
-  for (const m of [by.h, by.t]) {
-    for (const cur of m.values()) {
-      if (typeof cur === 'number') { values[cur] += 1; only[cur] += 1; } else for (const x of cur) values[x] += 1;
+  // 종류별로도 센다(11회차 W11-1 — 재현: 화면이 주소 + 태그 합을 종류별 '담지 못한 수' 와 견줘, 주소가 막혔는데 태그만 많이 보내는 정상 수집 서버를 '그곳 하나만 꺼도 풀린다' 고 했다.
+  //   상한 · 담지 못한 수는 종류마다 따로다 — 한 곳을 꺼서 풀리려면 막힌 종류마다 그곳만 보내는 수 ≥ 담지 못한 수).
+  const z = () => new Array(names.length).fill(0);
+  const valuesBy = { h: z(), t: z() }; const onlyBy = { h: z(), t: z() };
+  for (const k of ['h', 't']) {
+    for (const cur of by[k].values()) {
+      if (typeof cur === 'number') { valuesBy[k][cur] += 1; onlyBy[k][cur] += 1; } else for (const x of cur) valuesBy[k][x] += 1;
       if ((++i & 4095) === 0 && pause) await pause();
     }
   }
-  return names.map((source, k) => ({ source, values: values[k], only: only[k] })).filter((x) => x.values > 0)
-    .sort((a, b) => b.values - a.values || b.only - a.only || (a.source < b.source ? -1 : a.source > b.source ? 1 : 0))
-    .slice(0, 10);
+  const rows = names.map((source, n) => ({
+    source, values: valuesBy.h[n] + valuesBy.t[n], only: onlyBy.h[n] + onlyBy.t[n],
+    valuesBy: { h: valuesBy.h[n], t: valuesBy.t[n] }, onlyBy: { h: onlyBy.h[n], t: onlyBy.t[n] },
+  })).filter((x) => x.values > 0);
+  const order = (a, b) => b.values - a.values || b.only - a.only || (a.source < b.source ? -1 : a.source > b.source ? 1 : 0);
+  // 종류마다 앞 10곳(그 종류의 기여 순)을 합친다 — 막힌 종류가 하나뿐이면 다른 종류를 많이 보내는 곳이 그 종류의 원인을 밀어내지 않게(W11-1) · 싣는 순서는 합(기여) 순
+  const topOf = (k) => rows.filter((x) => x.valuesBy[k] > 0).sort((a, b) => b.valuesBy[k] - a.valuesBy[k] || b.onlyBy[k] - a.onlyBy[k] || order(a, b)).slice(0, 10);
+  return [...new Set([...topOf('h'), ...topOf('t')])].sort(order);
 }
 /** 법인 원장 시리얼의 작은 색인(요청 안에서 법인마다 한 번). */
 export const corpTagIndexOf = (serials) => tagIndexOf(realTags(serials));
@@ -282,7 +422,7 @@ export async function materialWatchTick({ fileExists = defaultFileExists } = {})
   const mine = _watchRunning;
   try {
     if (!(await fileExists(R.rackDbFile()))) return { skipped: 'no-ledger' };
-    const gen = await absorbFleet(fleetServers(), { forceInv: true });
+    const gen = await absorbFleet(null, { forceInv: true });   // 차례가 온 뒤에 등록부를 읽는다(기다리는 요청과 함께 탄다)
     _watchLastWarn = '';
     return { gen };
   } catch (e) {

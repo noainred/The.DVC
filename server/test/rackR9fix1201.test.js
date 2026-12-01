@@ -199,7 +199,7 @@ test('R9C-3 · R10L-1: 옛 원장의 같은 시리얼 — 서버 둘의 주 시�
     for (const id of [half, wide]) {
       const p = room.places.find((x) => x.id === id);
       assert.equal(p.linkState, 'dup', `${user.username} ${id}`); assert.equal(p.link, null, '잇지 않는다(둘 다 같은 등록 서버 — 어느 쪽이 맞는지 알 수 없다)');
-      if (user === ADMIN) assert.deepEqual(p.serialDupWith, [`S › R › A1 · ${id === half ? 'wide' : 'half'}`], '관리자에게 상대 위치');
+      if (user === ADMIN) assert.deepEqual(p.serialDupWith, [`S › R › A1 · ${id === half ? 'U34 · wide' : 'U33 · half'}`], '관리자에게 상대 위치(11회차 W11-2: U 위치 포함)');
       else assert.equal(p.serialDupWith, undefined, '조회 계정에는 싣지 않는다');
     }
     assert.equal(room.places.find((x) => x.id === solo).linkState, 'linked', '다른 장비는 그대로');
@@ -213,7 +213,7 @@ test('R9C-3 · R10L-1: 옛 원장의 같은 시리얼 — 서버 둘의 주 시�
   assert.ok(!ix.serverDups.has('krsrv001'), '서버의 주 시리얼은 하나뿐');
   const sp = await placeOf(ADMIN, solo); const ep = await placeOf(ADMIN, ext);
   assert.equal(sp.linkState, 'linked', '혼자 이어지던 서버의 연결은 끊지 않는다');
-  assert.deepEqual(sp.serialDupWith, ['S › R › A1 · ext']); assert.deepEqual(ep.serialDupWith, ['S › R › A1 · solo'], '상대(서버 아닌 장비)에도 표시');
+  assert.deepEqual(sp.serialDupWith, ['S › R › A1 · U36 · ext']); assert.deepEqual(ep.serialDupWith, ['S › R › A1 · U35 · solo'], '상대(서버 아닌 장비)에도 표시');
   assert.equal((await placeOf(OP_A, ext)).serialDupWith, undefined);
   // 하나를 빼면 겹침이 사라진다
   W.rev = (await roomOf(ADMIN)).rev;
@@ -320,10 +320,14 @@ test('S9-3 · P9-3: 흡수는 등록부 읽기 · 모으기(1,024대마다) · �
   let k = 0;
   await M.absorbFleet(all, { pause: async () => { k += 1; } });
   assert.equal(k, Math.floor(all.length / 1024) + 1, '모으기 조각 · 대조 앞(읽기 바로 뒤는 루프 한 바퀴 — 아래 시험)');
+  // 11회차 구조 재설계: 운영 흡수는 재료 차례 안에서 등록부를 읽는다(null) — 양보기는 그 차례가 읽기 전에 만든다
   const src = fs.readFileSync(new URL('../src/routes/api/rack.js', import.meta.url), 'utf8');
   const v = src.slice(src.indexOf('async function viewerOf('), src.indexOf('function linkView('));
-  assert.ok(v.indexOf('const ap = createYielder(15);') < v.indexOf('const all = fleetServers(req.user);'), '양보기는 등록부 읽기 전에 만든다(읽기가 길면 곧바로 양보)');
-  assert.ok(v.includes('await absorbFleet(all, { pause: ap })') && v.includes('await absorbFleet(all, { forceInv: !showSerial, out, pause: ap })'));
+  assert.ok(v.includes('await absorbFleet(null, { out })') && v.includes("await absorbFleet(null, { forceInv: !showSerial, out, index: showSerial ? 'h' : 'ht' })"));
+  const mat = fs.readFileSync(new URL('../src/rack/material.js', import.meta.url), 'utf8');
+  const run = mat.slice(mat.indexOf('async function runAbsorb('), mat.indexOf('export function currentMaterialSets('));
+  assert.ok(run.indexOf('createYielder(15)') > 0 && run.indexOf('createYielder(15)') < run.indexOf('fleetServers()'), '양보기는 등록부 읽기 전에 만든다(읽기가 길면 곧바로 양보)');
+  assert.ok(run.indexOf('fleetServers()') < run.indexOf('await nextLoopTurn()'), '읽기 바로 뒤 루프 한 바퀴');
 });
 
 // ── S9-5 · S9-6 · T1 · T4 ──
@@ -345,15 +349,15 @@ test('S9-5 · S9-6 · T1: 보내는 쪽 집계 — 서로 다른 값 수 · 그�
   const st = { hosts: new Set(['recorded.mgmt.example']), tags: new Set(['RECORDED1']) };
   const src = await M.materialSources(all, st, null);
   assert.deepEqual(src, [   // 순서는 보내는 값(실제 기여) → 그곳만 → 이름(10회차 R10U-1)
-    { source: 'collector:fc', values: 3, only: 3 },
-    { source: 'collector:fa', values: 3, only: 0 },
-    { source: 'collector:fb', values: 3, only: 0 },
-    { source: 'central', values: 1, only: 1 },
+    { source: 'collector:fc', values: 3, only: 3, valuesBy: { h: 2, t: 1 }, onlyBy: { h: 2, t: 1 } },   // 종류별 수(11회차 W11-1)
+    { source: 'collector:fa', values: 3, only: 0, valuesBy: { h: 3, t: 0 }, onlyBy: { h: 0, t: 0 } },
+    { source: 'collector:fb', values: 3, only: 0, valuesBy: { h: 3, t: 0 }, onlyBy: { h: 0, t: 0 } },
+    { source: 'central', values: 1, only: 1, valuesBy: { h: 1, t: 0 }, onlyBy: { h: 1, t: 0 } },
   ]);
   assert.ok(!JSON.stringify(src).includes('example') && !JSON.stringify(src).includes('INVONLY'), '값은 싣지 않는다');
   // 모두 기록에 든 쪽은 없다 · 이름표는 collectorId 없으면 '?'
   const src2 = await M.materialSources([{ id: 'g', host: 'recorded.mgmt.example', remote: true, collectorId: 'good' }, { id: 'z', host: 'n.example', remote: true }], st, null);
-  assert.deepEqual(src2, [{ source: 'collector:?', values: 1, only: 1 }]);
+  assert.deepEqual(src2, [{ source: 'collector:?', values: 1, only: 1, valuesBy: { h: 1, t: 0 }, onlyBy: { h: 1, t: 0 } }]);
 });
 
 test('T4: 그 종류의 지금 값 전부가 아닌 흡수(complete.t=false)는 집계의 태그 부족 수를 덮지 않는다', async () => {

@@ -38,7 +38,7 @@ import { acquireExport } from '../../util/exportBusy.js';
 import { createYielder } from '../../util/timeSlice.js';
 import { hostVariants, maskedIdToken, MASK_TOKEN_PREFIX } from '../../auth/addressMask.js';
 import { tagIndexOf, stripTags, needleIndexOfAsync, replaceNeedles, needleHit, charKind } from '../../rack/textMask.js';
-import { cleanTag, realTags, usableTag, fleetServers, fleetMaterial, absorbFleet, materialIndex, corpTagIndexOfAsync, scopedSerialHostHit, materialSources } from '../../rack/material.js';
+import { cleanTag, realTags, usableTag, fleetServers, absorbFleet, forgetMaterial, currentMaterialSets, materialIndex, corpTagIndexOfAsync, scopedSerialHostHit, materialSources } from '../../rack/material.js';
 import { todayStamp } from '../../util/dayKey.js';
 import { isIPv6 } from 'node:net';
 
@@ -292,27 +292,28 @@ const MASK_SATURATED_REASON = '가림 재료가 상한을 넘어 지금은 조�
 let _absorbWarn = '';
 async function viewerOf(req) {
   const admin = isAdminDetailUser(req.user);
-  // 9회차 S9-3 · P9-3: 등록부 읽기 → 재료 모으기 → 기록 대조가 한 덩어리 동기였다(6만 대 홍수 포화 503 한 건 0.13~0.19초 정지) — 읽기 전에 만든 양보기로 단계 사이를 나눈다.
-  const ap = createYielder(15);
-  const all = fleetServers(req.user);
+  // 흡수는 재료 차례 안에서(11회차 구조 재설계 — `rack/material.js absorbFleet`): 등록부는 차례가 온 뒤에 읽고(같은 차례를 기다리는 요청끼리 함께 탄다) ·
+  //   읽기 → 모으기 → 대조 사이는 양보하되(9회차 S9-3) 다른 흡수 · 기록 지우기는 끼지 않는다. 이 요청은 그 흡수가 읽은 등록부(`out.all`)를 쓴다.
+  const out = { short: 0, shortBy: { h: 0, t: 0 }, all: null };
   if (admin) {
     // 관리자는 가리지 않는다 — 흡수 실패는 경고만(주기 흡수 · 다음 요청이 다시 한다)
-    try { await absorbFleet(all, { pause: ap }); _absorbWarn = ''; } catch (e) {
+    try { await absorbFleet(null, { out }); _absorbWarn = ''; } catch (e) {
       const why = String(e?.message || e).slice(0, 200);
       if (why !== _absorbWarn) { _absorbWarn = why; console.warn('[rack] 가림 재료를 흡수하지 못했습니다(관리자 요청 — 응답은 그대로):', why); }
     }
-    return { admin: true, showSerial: true, all, forCorp: async () => PLAIN_MASK, forCorps: async () => PLAIN_MASK };
+    return { admin: true, showSerial: true, all: out.all ?? fleetServers(req.user), forCorp: async () => PLAIN_MASK, forCorps: async () => PLAIN_MASK };
   }
   const showSerial = serialsVisible(req);
   let ix;
   // 시리얼을 가리는 판본(범위 계정)은 인벤토리에서만 읽힌 태그도 **매번** 흡수한다(2회차 반증 B-1 — 그 태그는 이 판본에서만 가린다. 간격을 두면 새로 읽힌 태그가 그 사이 보인다).
-  const out = { short: 0, shortBy: { h: 0, t: 0 } };
   try {
-    await absorbFleet(all, { forceInv: !showSerial, out, pause: ap });
+    //   가림 색인은 그 흡수의 **차례 안에서** 베낀 값으로(`index` — 차례가 끝난 뒤에 부르면 기록 지우기 차례가 먼저 돌아 이 요청이 읽은 지금 값이 빠졌다 · 11회차 S11-2)
+    await absorbFleet(null, { forceInv: !showSerial, out, index: showSerial ? 'h' : 'ht' });
     // 지금 재료를 다 담지 못했다(기록 상한 + 메모리 몫을 넘은 고장 — `rack/db.js` ⓓ) — 그 값이 든 이름이 원문으로 나가므로 닫힌 쪽으로(7회차 P7-1 · C4 대책의 끝).
     //   **색인을 만들기 전에** 판정한다(8회차 N8-1: 503 을 내기 전에 기록 전체로 색인을 다시 만들어 요청마다 CPU 2.5초+) · 태그는 이 판본이 태그를 가릴 때만 센다(N8-4: 시리얼을 보는 판본까지 503).
     if (out.shortBy.h || (!showSerial && out.shortBy.t)) throw new R.RackError(503, MASK_SATURATED_REASON, { code: 'maskUnavailable' });
-    ix = await materialIndex();
+    if (!out.ix) throw new R.MaskUnavailable('가림 색인을 받지 못했습니다.');   // 위 판정을 지났으면 늘 있다(없으면 닫힌 쪽으로)
+    ix = await out.ix;
   } catch (e) {
     if (e instanceof R.MaskUnavailable) throw new R.RackError(503, MASK_UNAVAILABLE_REASON, { code: 'maskUnavailable' });
     throw e;
@@ -335,7 +336,7 @@ async function viewerOf(req) {
     }
     return cache.get(key);
   };
-  return { admin: false, showSerial, all, ix, forCorp: (corpId) => forCorps([corpId]), forCorps };
+  return { admin: false, showSerial, all: out.all, ix, forCorp: (corpId) => forCorps([corpId]), forCorps };
 }
 
 /**
@@ -388,6 +389,8 @@ async function treeView(req, v) {
   return { corps, sites, rooms, ledgerCorps: [...new Set(tree.sites.map((s) => s.corpId))] };
 }
 
+/** 겹친 시리얼의 상대 위치를 장비마다 몇 곳까지 싣는가(나머지는 수만 — `serialDupMore`). */
+export const SERIAL_DUP_SHOW = 20;
 async function roomView(req, roomId) {
   const acc = accessOf(req);
   const corpId = await R.corpOf('room', roomId).then((x) => x?.corpId || '');
@@ -401,15 +404,20 @@ async function roomView(req, roomId) {
   const data = await R.getRoom(roomId, { maskRow: admin ? null : mask.row });   // 이력 글은 db 층이 그 행의 tags 와 함께 가림 함수에 넘긴다(tags 는 돌려주지 않는다)
   if (!data || data.site.corpId !== corpId) return null;
   const { keys: placedKeys, serverDups, sharedWith } = await R.placedSerialIndex(corpId);
-  // 겹친 시리얼의 상대 위치(관리자만 — 위치 글은 관리자가 이미 보는 원장 이름)
-  const dupWhere = admin ? await R.placeWhere(data.places.flatMap((p) => [...(sharedWith.get(p.id) || [])])) : null;
+  // 겹친 시리얼의 상대 위치(관리자만 — 위치 글은 관리자가 이미 보는 원장 이름) · 장비마다 앞 SERIAL_DUP_SHOW 곳(id 순)과 남은 수(11회차 S11-5 — 묶음 상한에 걸린 장비가 소리 없이 빈 목록을 받았다)
+  const dupIds = admin ? new Map(data.places.filter((p) => sharedWith.has(p.id)).map((p) => [p.id, [...sharedWith.get(p.id)].sort()])) : null;
+  const dupWhere = dupIds ? await R.placeWhere([...dupIds.values()].flatMap((ids) => ids.slice(0, SERIAL_DUP_SHOW))) : null;
   const places = data.places.map((p) => {
     // 9회차 R9C-3 · 10회차 R10L-1: 서버 장비 둘 이상의 주 시리얼이 같으면 어느 쪽도 잇지 않고 '중복'(dup — 둘 다 같은 등록 서버에 이어져 어느 쪽이 맞는지 알 수 없다 · 반증 F7).
     //   상대가 추가 시리얼 · 서버 아닌 장비뿐이면 잇되(예전처럼) 관리자 판본에 겹침과 상대 위치를 싣는다(`serialDupWith` — 겹친 장비 **양쪽** 모두). 새 쓰기는 `serialClash` 가 막는다.
     const dup = p.kind === 'server' && !!p.serialKey && serverDups.has(p.serialKey);
     const row = p.kind === 'server' && p.serialKey && !dup ? byKey.get(p.serialKey) : null;
     const out = { ...projectPlace(p, mask), link: row ? linkView(row, mask) : null, linkState: p.kind !== 'server' ? 'n/a' : !p.serialKey ? 'no-serial' : dup ? 'dup' : row ? 'linked' : 'not-found' };
-    if (dupWhere && sharedWith.has(p.id)) out.serialDupWith = [...sharedWith.get(p.id)].map((id) => dupWhere.get(id)).filter(Boolean).sort();
+    if (dupIds?.has(p.id)) {
+      const ids = dupIds.get(p.id);
+      out.serialDupWith = ids.slice(0, SERIAL_DUP_SHOW).map((id) => dupWhere.get(id)).filter(Boolean).sort((a, b) => a.localeCompare(b, 'ko', { numeric: true }));   // U2 가 U10 앞에
+      if (ids.length > SERIAL_DUP_SHOW) out.serialDupMore = ids.length - SERIAL_DUP_SHOW;
+    }
     return out;
   });
   const placesByRack = new Map();
@@ -570,11 +578,6 @@ async function gate(req, res, kind, id) {
 
 /** 본문 { op, ... } 하나로 받는 쓰기 연산. */
 const MASK_FORGET_MAX = 1000;
-/** 지금 등록부의 재료(정리한 값) — 기록 관리 화면 · 지우기에서 '지금 등록부에 있는가' 를 가른다. */
-function currentMaterialSets(all) {
-  const m = fleetMaterial(all, { invTags: true });
-  return { h: new Set(m.hosts), t: new Set(m.tags) };
-}
 async function runOp(req, res) {
   const b = req.body && typeof req.body === 'object' ? req.body : {};
   const op = cleanText(b.op, 32);
@@ -584,11 +587,15 @@ async function runOp(req, res) {
   try {
     // 쓰기도 재료를 흡수한다 — 미배치 서버를 놓으면 이름이 그 서버의 등록부 이름(관리 주소일 수 있다)으로 채워진다. 그 서버가 기록되기 전에 등록부에서 사라지면
     //   그 이름이 조회 계정에 원문으로 나갔다(6회차 보안 1 재현). 실패는 쓰기를 막지 않는다(주기 흡수 · 다음 조회가 다시 한다).
-    //   등록부 읽기는 쓰기 하나에 한 번(9회차 P9-1 — 시리얼 칸 검사가 동기로 한 번 더 읽었다) · 읽기 전에 만든 양보기로 읽기 · 모으기 · 대조 사이를 나눈다.
+    //   등록부 읽기는 쓰기 하나에 한 번(9회차 P9-1 — 시리얼 칸 검사가 동기로 한 번 더 읽었다): 흡수가 차례 안에서 읽은 목록을 쓰고 · 흡수가 실패했을 때만 직접 읽는다.
     const ap = createYielder(15);
-    let fleet = null;
-    const fleetNow = () => (fleet ??= fleetServers(req.user));
-    if (op !== 'mask.forget') { try { await absorbFleet(fleetNow(), { pause: ap }); } catch { /* 위 주석 */ } }
+    const head = { all: null, ix: null };
+    const fleetNow = () => (head.all ??= fleetServers(req.user));
+    // 전체 범위 관리자의 시리얼 칸 검사는 세대 색인으로 — 그 흡수의 차례 안에서 베낀 값(11회차 S11-2 와 같은 까닭)
+    const pl = b.place && typeof b.place === 'object' ? b.place : null;
+    const wantIx = (op === 'place.add' || op === 'place.update') && !!pl && (!!pl.serial || (Array.isArray(pl.extraSerials) && pl.extraSerials.length > 0))
+      && isFullReadWriteScope(req.user, store.get());
+    if (op !== 'mask.forget') { try { await absorbFleet(null, { out: head, index: wantIx ? 'any' : null }); } catch { /* 위 주석 */ } }
     switch (op) {
       case 'mask.forget': {
         // 가림 재료 기록에서 지운다(6회차 반증 R1 · 보안 3: 잘못 들어간 값 — 등록부 host 칸의 오타 · HPE SKU 를 태그로 적은 것 — 이 이름을 영구히 가렸다).
@@ -600,11 +607,16 @@ async function runOp(req, res) {
         if (!raw.length || raw.length > MASK_FORGET_MAX) return res.status(400).json({ ok: false, reason: `지울 값을 1~${MASK_FORGET_MAX}개 고르세요.` });
         const items = raw.filter((x) => x && (x.kind === 'h' || x.kind === 't') && typeof x.key === 'string' && x.key && x.key.length <= 255);
         if (items.length !== raw.length) return res.status(400).json({ ok: false, reason: '지울 값의 꼴이 올바르지 않습니다.' });
-        const cur = currentMaterialSets(fleetNow());
-        const forget = items.filter((x) => !cur[x.kind].has(x.key));
-        const removed = forget.length ? await R.maskForget(forget) : 0;
-        audit(req, 'rack.mask.forget', 'all', `${removed}건(주소 ${forget.filter((x) => x.kind === 'h').length} · 태그 ${forget.filter((x) => x.kind === 't').length}) · 지금 등록부에 있어 건너뜀 ${items.length - forget.length}`);
-        return res.json({ ok: true, removed, skippedCurrent: items.length - forget.length });
+        //   '지금 값인가' 판정과 지우기는 재료 차례 안에서 함께(11회차 S11-2 — 진행 중인 흡수와 겹치면 지운 값이 되살아나거나 돌아온 지금 값이 빠졌다).
+        let done;
+        try { done = await forgetMaterial(items); } catch (e) {
+          // 기록을 못 읽음 · 차례 시한(시작 전에 그만 기다리면 지우지 않는다) — 서버 오류(500)가 아니라 사유와 함께
+          if (e instanceof R.MaskUnavailable) return res.status(503).json({ ok: false, reason: `${e.message} 기록은 지우지 않았습니다.`, code: 'maskUnavailable' });
+          throw e;
+        }
+        const { removed, forget, skippedCurrent } = done;
+        audit(req, 'rack.mask.forget', 'all', `${removed}건(주소 ${forget.filter((x) => x.kind === 'h').length} · 태그 ${forget.filter((x) => x.kind === 't').length}) · 지금 등록부에 있어 건너뜀 ${skippedCurrent}`);
+        return res.json({ ok: true, removed, skippedCurrent });
       }
       case 'site.add': {
         const corpId = cleanText(b.corpId, 64);
@@ -700,7 +712,7 @@ async function runOp(req, res) {
           if (sers.length) {
             let hit = false;
             if (isFullReadWriteScope(req.user, store.get())) {
-              let hostIx = null; try { hostIx = await materialIndex(); } catch { hostIx = null; }
+              let hostIx = null; try { hostIx = await (head.ix ?? materialIndex()); } catch { hostIx = null; }
               hit = !!hostIx && sers.some((x) => textMaskOf({ admin: false, showSerial: true, ix: hostIx }).hasHost(x));
             } else hit = await scopedSerialHostHit(sers, scopeIdracServers(req, fleetNow()).servers, ap);
             if (hit) {
@@ -738,9 +750,10 @@ const CENSUS_FIELDS = Object.freeze(['label', 'model', 'rackName', 'rackRow', 'r
  */
 async function maskCensus(req, corpIds) {
   // 집계 앞에서 지금 재료를 기록에 흡수한다(인벤토리 태그까지) — 집계는 **원장을 바꾸지 않지만** 이 흡수로 가림 재료 기록(rack_mask_seen)에는 쓸 수 있다.
-  const all = fleetServers(req.user);
-  await absorbFleet(all, { forceInv: true });
-  const ix = await materialIndex();
+  const got = {};
+  await absorbFleet(null, { forceInv: true, out: got, index: 'any' });
+  const all = got.all;
+  const ix = await got.ix;
   const st = await R.maskState();
   const addrMask = textMaskOf({ admin: false, showSerial: true, ix });
   const pause = createYielder();
@@ -834,9 +847,9 @@ export function registerRack(api) {
       return res.status(403).json({ ok: false, error: 'forbidden', reason: '가림 재료 기록은 조회 · 쓰기 모두 전체 범위인 관리자만 볼 수 있습니다.' });
     }
     try {
-      const all = fleetServers(req.user);
-      await absorbFleet(all, { forceInv: true });
-      const cur = currentMaterialSets(all);
+      const got = {};
+      await absorbFleet(null, { forceInv: true, out: got });
+      const cur = currentMaterialSets(got.all);
       const rows = await R.maskSeenRows();
       const stale = rows.filter((r) => !cur[r.kind]?.has(r.key));
       stale.sort((a, b) => (a.firstSeen || 0) - (b.firstSeen || 0) || a.key.localeCompare(b.key));

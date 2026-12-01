@@ -117,11 +117,14 @@ test('N8-1 · N8-5 배선: 503 판정은 색인 빌드보다 먼저 · 범위 �
   const src = fs.readFileSync(new URL('../src/routes/api/rack.js', import.meta.url), 'utf8');
   const v = src.slice(src.indexOf('async function viewerOf('), src.indexOf('function linkView('));
   const iShort = v.indexOf('if (out.shortBy.h || (!showSerial && out.shortBy.t))');
-  const iIx = v.indexOf('ix = await materialIndex();');
-  assert.ok(iShort > 0 && iIx > 0 && iShort < iIx, '담지 못함 판정이 색인 빌드보다 앞에 있어야 한다');
+  const iIx = v.indexOf('ix = await out.ix;');   // 11회차: 색인은 흡수 차례 안에서 베낀 값(out.ix)
+  assert.ok(iShort > 0 && iIx > 0 && iShort < iIx, '담지 못함 판정이 색인을 받기보다 앞에 있어야 한다');
   assert.ok(v.includes('await R.corpSerials(id, { pause })') && v.includes('await corpTagIndexOfAsync(serials, pause)'), '범위 계정 목록도 양보하며 읽는다');
   const mat = fs.readFileSync(new URL('../src/rack/material.js', import.meta.url), 'utf8');
   assert.ok(mat.includes('complete: { h: true, t: inv }'), '인벤토리 태그를 모은 흡수만 태그 목록이 지금 값 전부');
+  // 차례 안의 색인 베끼기도 담지 못했으면 하지 않는다(N8-1 — 503 을 낼 요청이 색인을 만들게 하지 않는다)
+  const run = mat.slice(mat.indexOf('async function runAbsorb('), mat.indexOf('export function currentMaterialSets('));
+  assert.ok(run.indexOf("res.shortBy.h === 0 && (want.has('h')") > 0 && run.indexOf("res.shortBy.h === 0 && (want.has('h')") < run.indexOf('ix = indexOfState(await R.maskState());'));
 });
 
 test('S8-5: 엣지가 보낸 수집 시각이 시각으로 읽히지 않는 글이면 보관하지 않는다(null) · 조회 계정 연결 정보도 null', async () => {

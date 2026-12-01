@@ -272,7 +272,8 @@ test('가림 집계: 조회 · 쓰기 전체 범위 관리자만 · 건수는 (�
   assert.equal(c.material.overflowBy.h + c.material.overflowBy.t, c.material.overflow, '종류별 메모리 몫(9회차 F4)의 합 = overflow');
   // 포화 표시(8회차 S8-2) — 담지 못한 수(종류별)와 보내는 쪽별 수만(재료 값은 싣지 않는다)
   assert.deepEqual(Object.keys(c.material.short).sort(), ['at', 'h', 't']);
-  assert.ok(Array.isArray(c.material.sources) && c.material.sources.every((x) => /^(central|collector:.+)$/.test(x.source) && Number.isInteger(x.values) && Number.isInteger(x.only) && Object.keys(x).sort().join() === 'only,source,values'));
+  assert.ok(Array.isArray(c.material.sources) && c.material.sources.every((x) => /^(central|collector:.+)$/.test(x.source) && Number.isInteger(x.values) && Number.isInteger(x.only) && Object.keys(x).sort().join() === 'only,onlyBy,source,values,valuesBy'
+    && ['h', 't'].every((k) => Number.isInteger(x.valuesBy[k]) && Number.isInteger(x.onlyBy[k])) && x.valuesBy.h + x.valuesBy.t === x.values && x.onlyBy.h + x.onlyBy.t === x.only));
   assert.ok(c.samples.length >= 7 && c.samples.every((s) => ['addr', 'tag', 'firstLabel', 'altIp'].includes(s.hits[0]) && typeof s.where === 'string'));
   assert.deepEqual(c.samples.find((s) => s.text === 'kvm zzhost-a1 spare').hits, ['firstLabel']);
   assert.deepEqual(c.samples.find((s) => s.text === 'pdu ip-10-20-30-4').hits, ['altIp']);

@@ -27,12 +27,13 @@ describe('10회차 R10U-1: 포화 안내 — 보내는 곳은 기여 순 · 할 
     expect(t).toContain('한 곳만 꺼서는 풀리지 않습니다');
   });
   it('그곳만 보내는 값이 담지 못한 수 이상인 곳은 앞 3곳 밖이어도 싣고 그곳을 가리킨다 · 중앙 등록부면 등록부를 고친다', () => {
-    const t = sat({ h: 604, t: 0 }, [{ source: 'central', values: 1200, only: 1200 }, { source: 'collector:mock-Edge-Seoul', values: 4, only: 4 }]);
-    expect(t).toContain('중앙 등록부에 잘못 들어간 주소 · 태그를 고치면 풀립니다(그곳만 보내는 값 1,200건 ≥ 담지 못한 604건)');
+    const H = (v, o) => ({ values: v, only: o, valuesBy: { h: v, t: 0 }, onlyBy: { h: o, t: 0 } });   // 주소만(11회차 W11-1 — 종류별 수)
+    const t = sat({ h: 604, t: 0 }, [{ source: 'central', ...H(1200, 1200) }, { source: 'collector:mock-Edge-Seoul', ...H(4, 4) }]);
+    expect(t).toContain('중앙 등록부에 잘못 들어간 주소 · 태그를 고치면 풀립니다(그곳만 보내는 값이 담지 못한 수 이상 — 주소 1,200건 ≥ 604건)');
     expect(t).not.toContain('수집 서버부터');
-    const u = sat({ h: 50, t: 0 }, [{ source: 'collector:a', values: 900, only: 0 }, { source: 'collector:b', values: 900, only: 0 }, { source: 'collector:c', values: 800, only: 0 }, { source: 'collector:d', values: 70, only: 70 }]);
-    expect(u).toContain('수집 서버 ‘d’ 70건(그곳만 70)');
-    expect(u).toContain('수집 서버 ‘d’ 하나만 고장을 고치거나 꺼도 풀립니다(그곳만 보내는 값 70건 ≥ 담지 못한 50건)');
+    const u = sat({ h: 50, t: 0 }, [{ source: 'collector:a', ...H(900, 0) }, { source: 'collector:b', ...H(900, 0) }, { source: 'collector:c', ...H(800, 0) }, { source: 'collector:d', ...H(70, 70) }]);
+    expect(u).toContain('수집 서버 ‘d’ 주소 70건(그곳만 70)');
+    expect(u).toContain('수집 서버 ‘d’ 하나만 고장을 고치거나 꺼도 풀립니다(그곳만 보내는 값이 담지 못한 수 이상 — 주소 70건 ≥ 50건)');
   });
   it('[X02] only 가 없는 응답(옛 서버)은 "함께 보냄" 으로 보지 않는다 · 많이 보내는 곳부터', () => {
     const t = sat({ h: 5, t: 0 }, [{ source: 'collector:x', values: 9 }, { source: 'collector:y', values: 3 }]);
@@ -70,9 +71,11 @@ describe('10회차 R10L-1: 겹친 시리얼', () => {
   });
   it('상세 패널은 관리자 판본의 serialDupWith 를 상대 위치 목록으로 그린다(서버 칸 밖 — 모든 종류)', () => {
     const d = TOOL.slice(TOOL.indexOf('function Detail('), TOOL.indexOf('function Detail(') + 9000);
-    expect(d).toContain('{p.serialDupWith?.length ? (');
-    expect(d).toContain('{p.serialDupWith.map((w) => <li key={w}>{w}</li>)}');
-    expect(d.indexOf('{p.serialDupWith?.length ? (')).toBeGreaterThan(d.lastIndexOf("{p.kind === 'server' ? ("));
+    // 11회차 W11-2: 목록 열쇠는 자리 번호 + 글(serialDupList) · 남은 수(serialDupMore) 안내
+    expect(d).toContain('const dupList = serialDupList(p);');
+    expect(d).toContain('{dupList.items.map((d) => <li key={d.key}>{d.text}</li>)}');
+    expect(d).toContain('{dupList.more ? <div data-serial-dup-more=""');
+    expect(d.indexOf('{dupList ? (')).toBeGreaterThan(d.lastIndexOf("{p.kind === 'server' ? ("));
   });
 });
 
@@ -84,7 +87,8 @@ describe('10회차 R10U-5: 가림 재료 503 은 다시 요청하지 않는다(�
     globalThis.sessionStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
   });
   afterEach(() => { globalThis.fetch = origFetch; });
-  const resp503 = (body) => ({ ok: false, status: 503, headers: { get: () => null }, json: async () => body });
+  // 11회차 T11-1: 가짜 응답(json() 을 몇 번이든 읽게 해 주는)은 본문을 두 번 읽는 회귀를 감췄다 — 실제 Response 로
+  const resp503 = (body) => new Response(JSON.stringify(body), { status: 503, headers: { 'content-type': 'application/json' } });
   it('maskUnavailable 503 → 요청 1번 · 사유를 그대로 던진다', async () => {
     let n = 0;
     globalThis.fetch = async () => { n += 1; return resp503({ ok: false, code: 'maskUnavailable', reason: '가림 재료가 상한을 넘어 …' }); };

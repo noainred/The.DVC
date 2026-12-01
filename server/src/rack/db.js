@@ -523,15 +523,9 @@ let _matCapWarned = false;
 let _matOverWarnAt = 0;
 let _matShortWarnAt = 0;
 const _matLastShort = { h: 0, t: 0, at: 0 };   // 마지막 흡수에서 담지 못한 수(종류별 — 그 종류의 지금 값 전부를 본 흡수만) · 관리자 집계가 보인다(8회차 S8-2)
-// 10회차 P10-2 · P10-3: 흡수는 등록부를 읽은 뒤 양보하므로(9회차 S9-3) 읽은 목록이 기록 대조보다 늦게 닿을 수 있다 — 읽을 때 잡은 번호(`maskReadMark`)를 흡수에 넘겨
-//   ① 그 읽기 **뒤에** 지운 값(`maskForget`)은 낡은 목록이 다시 넣지 않고(관리자의 지우기가 소리 없이 되돌려졌다) ② 더 새 읽기가 이미 '지금 값 전부' 로 판정한 종류는
-//   낡은 목록으로 메모리 몫을 비우지 않는다(지금 값을 버리고 '없는 값을 버렸다' 고 경고했다). 번호 없이 부르면(시험 · 옛 호출) 예전 그대로.
-let _matReadNo = 0;
-const _matForgot = new Map();   // '종류\0값' → 지울 때까지 나간 마지막 읽기 번호
-const MASK_FORGOT_KEEP = 20_000;
-const _matLastFull = { h: 0, t: 0 };   // '지금 값 전부' 로 판정한 가장 새 읽기 번호(종류별)
-/** 등록부를 읽는 순간 부른다(흡수 전에 · 같은 틱) — 그 읽기의 번호. */
-export function maskReadMark() { _matReadNo += 1; return _matReadNo; }
+// 흡수(`maskAbsorb`) · 지우기(`maskForget`)의 **차례**는 `rack/material.js` 가 한 줄로 세운다(11회차 구조 재설계 — 등록부 읽기 → 모으기 → 대조 사이에 다른 흡수 · 지우기가
+//   끼지 않는다). 10회차의 읽기 번호(낡은 목록 · 지운 값 표)는 그 끼어들기를 뒤에서 맞추려다 포화 503 을 건너뛰고(S11-1) · 돌아온 지금 값을 빼고(S11-2) ·
+//   흡수마다 표를 찾았다(S11-3) — 끼어들기를 없앴으므로 걷어 냈다. 운영 경로는 `material.js` 의 `absorbFleet` · `forgetMaterial` 만 이 둘을 부른다(시험이 소스로 막는다).
 // 기록을 조각으로 읽는 쿼리 — 행 값 비교라야 기본 키(kind, key)를 탄다(7회차 P7-3: `kind > ? OR (kind = ? AND key > ?)` 는 SCAN 이라 조각마다 처음부터 훑어 O(n²) —
 //   기록 20만 × 2 에서 처음 읽기 CPU 1.6~1.8초 → 0.5초). `test/rackMaterialMut1127.test.js` 가 쿼리 계획을 고정한다.
 const MASK_PAGE_SQL = `SELECT kind, key, first_seen FROM rack_mask_seen WHERE (kind, key) > (?, ?) ORDER BY kind, key LIMIT ${MASK_PAGE}`;
@@ -581,13 +575,16 @@ export async function maskState() {
  * 지금 재료를 사본에 더한다(새 값만 · 그 요청부터 가린다) — 파일 쓰기는 응답 뒤로 미룬다. 돌려주는 값 = 세대.
  * @param {string[]} hosts  등록 주소(정리된 글)   @param {string[]} tags  서비스 태그(정리된 글)
  * @param {{ now?: number, out?: { short?: number, shortBy?: { h: number, t: number } },
- *          complete?: { h?: boolean, t?: boolean } }} [o]
+ *          complete?: { h?: boolean, t?: boolean }, alive?: () => boolean }} [o]
  *   `out.short` = 이 흡수의 값 중 메모리 상한 때문에 담지 못한 수(0 이면 이 흡수의 값은 모두 가린다) · `out.shortBy` = 종류별.
  *   `complete[종류]` = 이 목록이 그 종류의 **지금 값 전부**인가(기본 true). 아니면(인벤토리 태그를 빼고 모은 흡수) 메모리 몫이 넘쳐도 그 종류의 값을 버리지 않는다
  *   — 목록에 없다고 '지금 등록부에 없는 값' 이 아니다(8회차 N8-3: 인벤토리 태그를 버렸다가 다음 흡수가 다시 넣어 세대가 한 번 더 올랐다).
+ *   `alive()` = 이 흡수의 차례가 아직 유효한가(`rack/material.js` 차례 시한) — 거짓이면 아무것도 쓰지 않고 던진다(`MaskUnavailable`).
  */
-export async function maskAbsorb(hosts = [], tags = [], { now = Date.now(), out = null, complete = null, read = null } = {}) {
+export async function maskAbsorb(hosts = [], tags = [], { now = Date.now(), out = null, complete = null, alive = null } = {}) {
   const m = await maskLoad();
+  // 시한을 넘겨 놓아 준 차례(`material.js` 의 차례 시한)는 늦게 깨어나도 쓰지 않는다 — 다음 차례가 이미 더 새 등록부로 대조했다
+  if (alive && !alive()) throw new MaskUnavailable('가림 재료 흡수가 시한을 넘겨 결과를 버렸습니다.');
   const fullBy = { h: false, t: false };
   let changed = false;
   const shortBy = { h: 0, t: 0 };
@@ -596,17 +593,10 @@ export async function maskAbsorb(hosts = [], tags = [], { now = Date.now(), out 
     const over = m.over[k];
     const inOver = new Set();   // 이 흡수의 값 중 이미 메모리에만 있던 것 — 지금 값이다(over 를 비울 때 되돌린다)
     const toOver = new Set();   // 이 흡수의 새 값 중 파일에 쓰지 않을 것
-    // 그 종류의 지금 값 전부인가(N8-3) — 더 새 읽기가 이미 그렇게 판정했으면 이 낡은 목록은 전부가 아니다(P10-3)
-    // 낡은 목록 = 이 종류를 더 새 읽기가 이미 '지금 값 전부' 로 대조했다 — 그 뒤에 남는 이 목록의 새 값은 지금 값이 아니다(지금 값은 더 새 흡수가 이미 담았다):
-    //   비우지 않고 · 메모리 몫의 빈자리만 채우고 · 담지 못한 수로 세지 않는다(세면 그 요청의 조회 계정 응답이 503 — 10회차 P10-3 반증 시안 (c)).
-    const stale = read != null && read < _matLastFull[k];
-    const full = complete?.[k] !== false && !stale;
-    if (full && read != null) _matLastFull[k] = read;
+    const full = complete?.[k] !== false;   // 그 종류의 지금 값 전부인가(N8-3)
     fullBy[k] = full;
-    const forgot = read != null && _matForgot.size ? _matForgot : null;
     for (const v0 of lists[k] || []) {
       if (typeof v0 !== 'string' || !v0 || m[k].has(v0)) continue;
-      if (forgot && (forgot.get(`${k}\u0000${v0}`) ?? 0) >= read) continue;   // 이 읽기 뒤에 지운 값(P10-2)
       if (over.has(v0)) { inOver.add(v0); continue; }
       // 색인에 들지 않는 태그 — 재료가 아니다(ⓓ). 길이는 색인과 같은 눈(구분자를 뺀 비교 키)으로 잰다(8회차 N8-2: 원문 길이로 자르면 'A-B-C…' 처럼 키가 64자 안인 태그를 버렸다)
       if (k === 't' && tagKeyLength(v0) > TAG_KEY_MAX) continue;
@@ -636,7 +626,7 @@ export async function maskAbsorb(hosts = [], tags = [], { now = Date.now(), out 
         console.warn(`[rack-db] 가림 재료의 메모리 몫(${MASK_OVER_MAX})이 넘쳐 지금 등록부에 없는 값 ${dropped}건을 버렸습니다 — 그 값이 든 이름은 이제 가리지 않습니다. 재료를 보내는 쪽(엣지 · 등록부)의 고장을 확인하고 가림 집계 화면에서 기록을 정리하세요(10분에 한 번 알립니다).`);
       }
     }
-    for (const v of toOver) { if (over.size < MASK_OVER_MAX) { over.add(v); changed = true; } else if (!stale) shortBy[k] += 1; }
+    for (const v of toOver) { if (over.size < MASK_OVER_MAX) { over.add(v); changed = true; } else shortBy[k] += 1; }
   }
   const short = shortBy.h + shortBy.t;
   if (out) { out.short = short; out.shortBy = shortBy; }
@@ -719,7 +709,6 @@ export function _dropMaskMemoryForTest({ flush = true } = {}) {
   else { if (_matFlushTimer) { clearTimeout(_matFlushTimer); clearImmediate(_matFlushTimer); _matFlushTimer = null; } for (const k of MASK_KINDS) _matPend[k].clear(); }
   _mat = null; _matLoadFailAt = 0; _matCapWarned = false; _matFlushFails = 0; _matOverWarnAt = 0; _matShortWarnAt = 0;
   _matLastShort.h = 0; _matLastShort.t = 0; _matLastShort.at = 0;
-  _matForgot.clear(); _matLastFull.h = 0; _matLastFull.t = 0;
 }
 
 /**
@@ -751,10 +740,11 @@ export async function maskSeenRows() {
   return out;
 }
 
-/** 기록에서 지운다(전체 범위 관리자 · 감사는 라우트가). 사본 · 대기 · 파일에서 함께. 돌려주는 값 = 지운 수. */
-export async function maskForget(items = []) {
+/** 기록에서 지운다(전체 범위 관리자 · 감사는 라우트가). 사본 · 대기 · 파일에서 함께. 돌려주는 값 = 지운 수. 운영 경로는 차례 안에서만(`rack/material.js forgetMaterial`) · `alive` 는 `maskAbsorb` 와 같다. */
+export async function maskForget(items = [], { alive = null } = {}) {
   const db = await need();
   const m = await maskLoad();
+  if (alive && !alive()) throw new MaskUnavailable('가림 재료 기록 지우기가 시한을 넘겨 지우지 않았습니다.');
   const list = (items || []).filter((x) => x && MASK_KINDS.includes(x.kind) && typeof x.key === 'string' && x.key);
   let removed = 0;
   tx(db, () => {
@@ -764,10 +754,6 @@ export async function maskForget(items = []) {
   for (const { kind, key } of list) {
     const had = m[kind].delete(key) | m.over[kind].delete(key) | _matPend[kind].delete(key);
     if (had) removed += 1;
-    // 지금까지 나간 읽기(진행 중인 흡수 포함)는 이 값을 다시 넣지 않는다(10회차 P10-2) — 오래된 기록부터 버린다(흡수 창은 초 단위)
-    const fk = `${kind}\u0000${key}`;
-    _matForgot.delete(fk); _matForgot.set(fk, _matReadNo);
-    if (_matForgot.size > MASK_FORGOT_KEEP) _matForgot.delete(_matForgot.keys().next().value);
   }
   if (removed) _matGen += 1;
   return removed;
@@ -848,25 +834,49 @@ export async function placedSerialIndex(corpId) {
     return rows;
   };
   if (!keysUsable(db, false)) return fromRows(scanRows());   // 색인을 못 쓰면 원장에서 직접
-  const rows = db.prepare(`SELECT k.key AS k, k.place_id AS pid, p.kind AS kind, p.serial AS serial FROM rack_place_key k JOIN rack_place p ON p.id = k.place_id JOIN rack_rack r ON r.id = p.rack_id
-    JOIN rack_room m ON m.id = r.room_id JOIN rack_site s ON s.id = m.site_id WHERE s.corp_id = ?`).all(String(corpId || ''))
-    .map((r) => ({ k: r.k, pid: r.pid, kind: r.kind, main: r.k === serialKeyOf(r.serial ?? '') }));
-  const out = fromRows(rows);
+  // 색인 길(11회차 S11-4 — 재현: 행마다 종류 · 시리얼을 읽고 키를 다시 만들고 키마다 Set 을 만들어 10회차 전의 1.5~2배였다 · 전산실 조회마다 동기):
+  //   키 · 장비 id 두 칸만 읽고 키마다 첫 장비만 기억한다(10회차 전과 같은 일) — 겹친 키(드물다)의 장비만 따로 읽어 종류 · 주 시리얼을 가린다.
+  //   주 시리얼 판정은 저장된 serial_key 칸이 아니라 `serialKeyOf(serial)`(7회차 C8 — 키 다시 만들기가 실패하면 칸이 옛 키로 남는다).
+  const keys = new Set(); const first = new Map(); const multi = new Map();
+  for (const r of db.prepare(`SELECT k.key AS k, k.place_id AS pid FROM rack_place_key k JOIN rack_place p ON p.id = k.place_id JOIN rack_rack r ON r.id = p.rack_id
+    JOIN rack_room m ON m.id = r.room_id JOIN rack_site s ON s.id = m.site_id WHERE s.corp_id = ?`).all(String(corpId || ''))) {
+    keys.add(r.k);
+    const f = first.get(r.k);
+    if (f === undefined) first.set(r.k, r.pid);
+    else if (f !== r.pid) { let g = multi.get(r.k); if (!g) { g = new Set([f]); multi.set(r.k, g); } g.add(r.pid); }
+  }
+  const rows = [];
+  if (multi.size) {
+    const q = db.prepare('SELECT kind, serial FROM rack_place WHERE id = ?');
+    const info = new Map();
+    for (const [k, g] of multi) {
+      for (const pid of g) {
+        let x = info.get(pid); if (!x) { const r = q.get(pid) || {}; x = { kind: r.kind, key: serialKeyOf(r.serial ?? '') }; info.set(pid, x); }
+        rows.push({ k, pid, kind: x.kind, main: x.key === k });
+      }
+    }
+  }
+  const dupPart = fromRows(rows);   // 겹친 키의 장비만 — 겹침 판정은 이것으로 충분하다(혼자인 키는 겹침이 없다)
+  const out = { keys, serverDups: dupPart.serverDups, sharedWith: dupPart.sharedWith };
   if (SELF_CHECK()) {
     const sig = (o) => JSON.stringify([[...o.keys].sort(), [...o.serverDups].sort(), [...o.sharedWith].map(([a, w]) => [a, [...w].sort()]).sort()]);
     if (sig(out) !== sig(fromRows(scanRows()))) throw new Error('[rack-db] 자기 점검: 시리얼 키 색인이 원장과 다르다(놓인 키 · 겹침)');
   }
   return out;
 }
-/** 장비 위치 글(관리자 판본 — 겹친 시리얼의 상대): id → '데이터센터 › 전산실 › 랙 · 이름'. 없는 id 는 뺀다. */
+/**
+ * 장비 위치 글(관리자 판본 — 겹친 시리얼의 상대): id → '데이터센터 › 전산실 › 랙 · U시작 · 이름'. 없는 id 는 뺀다.
+ * 11회차 S11-5(재현): 예전엔 묶음 전체에 200개 상한이 있어 넘친 장비가 소리 없이 빈 목록을 받았다 — 상한은 부르는 쪽이 **장비마다** 둔다(`routes/api/rack.js SERIAL_DUP_SHOW` · 남은 수를 함께).
+ * W11-2: 같은 랙 · 같은 이름의 쌍둥이를 글로 가를 수 있게 U 위치를 넣는다.
+ */
 export async function placeWhere(ids) {
-  const list = [...new Set(ids || [])].filter((x) => typeof x === 'string' && x).slice(0, 200);
+  const list = [...new Set(ids || [])].filter((x) => typeof x === 'string' && x);
   if (!list.length) return new Map();
   const db = await need();
-  const q = db.prepare(`SELECT p.id AS id, p.label AS label, r.name AS rack, m.name AS room, s.name AS site FROM rack_place p JOIN rack_rack r ON r.id = p.rack_id
+  const q = db.prepare(`SELECT p.id AS id, p.label AS label, p.u_start AS u, r.name AS rack, m.name AS room, s.name AS site FROM rack_place p JOIN rack_rack r ON r.id = p.rack_id
     JOIN rack_room m ON m.id = r.room_id JOIN rack_site s ON s.id = m.site_id WHERE p.id = ?`);
   const out = new Map();
-  for (const id of list) { const r = q.get(id); if (r) out.set(id, `${r.site} › ${r.room} › ${r.rack} · ${r.label || '이름 없는 장비'}`); }
+  for (const id of list) { const r = q.get(id); if (r) out.set(id, `${r.site} › ${r.room} › ${r.rack} · U${r.u} · ${r.label || '이름 없는 장비'}`); }
   return out;
 }
 

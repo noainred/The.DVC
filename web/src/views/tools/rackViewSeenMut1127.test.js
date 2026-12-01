@@ -102,7 +102,7 @@ describe('8회차 S8-2: 포화 안내', () => {
     expect(V.saturationText({ short: { h: 0, t: 0 } })).toBe(null);
     expect(V.saturationText({})).toBe(null);
     const a = V.saturationText({ short: { h: 5, t: 0 }, sources: [{ source: 'collector:edge-us', values: 20000 }, { source: 'central', values: 3 }, { source: 'collector:x', values: 2 }, { source: 'collector:y', values: 1 }] });
-    expect(a.text).toMatch(/^조회 계정의 랙 실장도가 지금 열리지 않습니다\(가림 재료 5건을 담지 못함 — 503\)/);
+    expect(a.text).toMatch(/^조회 계정의 랙 실장도가 지금 열리지 않습니다\(가림 재료 주소 5건을 담지 못함 — 503\)/);   // 11회차 W11-1: 종류별 수
     expect(a.text).toContain('수집 서버 ‘edge-us’ 20,000건 · 중앙 등록부 3건 · 수집 서버 ‘x’ 2건');
     expect(a.text).not.toContain('‘y’');
     expect(a.text).not.toContain('`');

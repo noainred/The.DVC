@@ -240,6 +240,25 @@ function expireSession(sent) {
 const GET_TIMEOUT_MS = 20_000;
 const MUT_TIMEOUT_MS = 180_000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/**
+ * 503 본문을 재시도 판단용으로 엿본다 — 서버가 '다시 시도해도 같은 상태'(못 읽음 · 가림 재료 포화 — `persistent503Body`)라고 밝혔는가.
+ *  · JSON 이 아닌 503(프록시 · 웹 서버의 HTML 안내)은 엿보지 않는다(일시 오류로 다시 시도).
+ *  · 짧은 시한(`PEEK_503_MS`) 안에 본문이 오지 않으면 엿보지 못한 것으로(null — 일시 오류) 본다 — 랙 11회차 A11-1(재현): 머리만 오고 본문이 멈춘 503 에서
+ *    시도마다 요청 시한까지 기다려 오류가 뜨기까지 약 3배가 걸렸다(10회차 전에는 마지막 시도에서만 기다렸다).
+ *  · 마지막 시도에서는 엿보지 않는다(재시도 판단이 없다 — 본문은 예전처럼 요청 시한 안에서 읽는다).
+ * fetchJson · pollFetch 공용(11회차 O11-1 — 폴링 화면도 지속 503 을 3번씩 요청했다).
+ */
+let PEEK_503_MS = 2_000;
+/** 시험 전용 — 엿보기 시한을 바꾼다(없으면 기본 2초). */
+export function _setPeek503MsForTest(ms = 2_000) { PEEK_503_MS = ms; }
+function peek503(res) {
+  const ct = res.headers?.get?.('content-type');
+  if (ct && !/json/i.test(ct)) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const t = setTimeout(() => resolve(null), PEEK_503_MS);
+    Promise.resolve().then(() => res.json()).then((v) => { clearTimeout(t); resolve(v); }, () => { clearTimeout(t); resolve(null); });
+  });
+}
 const isTransientFront = (err, status) => {
   if (status) return [408, 425, 429, 500, 502, 503, 504].includes(status);
   const m = `${err?.name || ''} ${err?.message || ''}`;
@@ -305,9 +324,10 @@ export async function fetchJson(path, params = {}, signal, opts = {}) {
     }
     if (res.status === 401) { expireSession(sent); throw new Error('세션이 만료되었습니다. 다시 로그인하세요.'); }
     if (!res.ok) {
-      // 503 은 본문을 먼저 본다 — 서버가 '다시 시도해도 같은 상태'(못 읽음 · 가림 재료 포화)라고 밝혔으면 재시도하지 않는다(판정은 serviceDownText 하나 · 랙 10회차 R10U-5)
-      const peeked = res.status === 503;
-      const body503 = peeked ? await res.json().catch(() => null) : null;
+      // 503 은 (다시 시도할 수 있을 때) 본문을 먼저 엿본다 — 서버가 '다시 시도해도 같은 상태'(못 읽음 · 가림 재료 포화)라고 밝혔으면 재시도하지 않는다
+      //   (판정은 serviceDownText 하나 · 랙 10회차 R10U-5 · 엿보기 시한은 `peek503` — 11회차 A11-1). 엿본 본문은 한 번만 읽힌다 — 아래에서 다시 읽지 않는다(T11-1).
+      const peeked = res.status === 503 && attempt < retries;
+      const body503 = peeked ? await peek503(res) : null;
       if (attempt < retries && isTransientFront(null, res.status) && !(peeked && persistent503Body(body503))) { await sleep(300 * 2 ** attempt); continue; }
       // 서버가 준 사유(reason/error)를 우선 노출 — 불투명한 'path -> 404' 대신 원인을 보여준다.
       // 403 은 권한 정보를 함께 보존해 화면이 '접근 제어 안내'로 렌더할 수 있게 한다(HttpError).
@@ -504,6 +524,7 @@ export async function fetchMe() {
 // 폴링용 조건부 fetch — ETag(If-None-Match) 지원. 서버가 캐시 헤더(ETag)를 주는 무거운
 // 엔드포인트는 변동 없으면 304(본문 없음)를 받아 대역폭/직렬화를 아낀다. ETag 미지원 응답은
 // 기존과 동일하게 전체 본문을 받는다(하위호환). 반환 { notModified, data, etag }.
+export { pollFetch as _pollFetchForTest };
 async function pollFetch(path, params, signal, etag, opts = {}) {
   const qs = new URLSearchParams(
     Object.entries(params).filter(([, v]) => v !== undefined && v !== '' && v !== null)
@@ -533,9 +554,12 @@ async function pollFetch(path, params, signal, etag, opts = {}) {
     if (res.status === 401) { expireSession(sent); throw new Error('세션이 만료되었습니다. 다시 로그인하세요.'); }
     if (res.status === 304) return { notModified: true, etag: res.headers.get('ETag') || etag };
     if (!res.ok) {
-      if (attempt < retries && isTransientFront(null, res.status)) { await sleep(300 * 2 ** attempt); continue; }
+      // 지속 503 은 다시 요청하지 않는다(fetchJson 과 같은 판정 — 11회차 O11-1)
+      const peeked = res.status === 503 && attempt < retries;
+      const body503 = peeked ? await peek503(res) : null;
+      if (attempt < retries && isTransientFront(null, res.status) && !(peeked && persistent503Body(body503))) { await sleep(300 * 2 ** attempt); continue; }
       // v2.425: 평문 Error 면 err.status 가 없어 usePolling 의 403 중단·AccessDenied 안내가 전부 무력했다(리뷰 #5) → HttpError.
-      throw httpFail(path, res, await res.json().catch(() => null));
+      throw httpFail(path, res, peeked ? body503 : await res.json().catch(() => null));
     }
     return { notModified: false, data: await res.json(), etag: res.headers.get('ETag') || null };
   }
