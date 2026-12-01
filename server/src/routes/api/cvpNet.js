@@ -98,6 +98,78 @@ const unknownCvp = (id) => id && !listServers().some((x) => String(x.id) === id)
 /** 위치 찾기가 LLDP · 채널을 읽는 답 장비 수 상한(MAC 하나가 L2 영역의 스위치마다 배워진다 — 넘으면 devicesTruncated). */
 const LOCATE_DEVS_MAX = 1000;
 
+/** 가상화 호스트 짧은 이름 집합(LLDP 이웃이 ESXi 인 포트 판정). */
+const hostNamesOf = (snap) => new Set((snap.hosts || []).map((h) => shortOf(h?.name || '')).filter((n) => n.length >= 3));
+
+/**
+ * ① 위치 찾기 계산(라우트 · ⑭ 경로 추적이 같이 쓴다 — v3.62 에서 라우트 안 함수를 밖으로 옮겼다 · 동작 같음).
+ * @param {{kind:string, mac?:string, ip?:string, name?:string}} q parseQuery 결과  @param {{check:Function, stop?:Function}} hx heavyGate 문맥
+ * @returns {Promise<{status?:number, body:object}>}
+ */
+export async function locateCompute(q, hx) {
+  const qv = q.kind === 'mac' ? q.mac : q.kind === 'ip' ? q.ip : q.name;
+  const b = await baseOf({ withPorts: false });
+  hx.check();
+  if (!b) return { status: 503, body: DB_DOWN };
+  const snap = store.get() || {};
+  const subj = subjectsOf(q, snap);
+  const macs = [...new Set([...(q.kind === 'mac' ? [q.mac] : []), ...subj.subjects.flatMap((x) => x.macs)])].slice(0, 256);
+  const owners = b.servers.map((sv) => ({ agent: String(sv.agent ?? '').trim() ? sv.agent : '', cvpId: sv.id }));
+  const own = (r) => b.keys.has(devKey(r.agent, r.cvpId, r.key));
+  const [fdb, ep, l2] = await Promise.all([
+    macs.length ? cdb.fdbByMacs(macs) : { rows: [] }, macs.length ? cdb.endpointsByMacs(macs, { owners }) : { rows: [] }, cdb.l2Status(owners),
+  ]);
+  hx.check();
+  if (l2.unavailable) return { status: 503, body: DB_DOWN };
+  const fdbAll = (fdb.rows || []).filter(own); const epAll = (ep.rows || []).filter(own);
+  // 답에 나온 장비(FDB · CVP 위치 행이 있는 장비)만: LLDP(업링크 · 호스트 포트) + 채널 소속
+  const ansAll = new Map([...fdbAll, ...epAll].map((r) => [devKey(r.agent, r.cvpId, r.key), { agent: r.agent, cvpId: r.cvpId, key: r.key }]));
+  // v3.42(4회차 A3-F4 · A4-F2 · A5-F1): 답 장비가 상한을 넘으면 **상한 안 장비의 행만 판정해 싣는다**(LLDP · 채널 · MAC 수를 모두 같은 집합으로 읽는다).
+  //   예전에는 상한 밖 장비의 업링크가 근거 'LLDP 못 읽음' 의 '가장자리' 로 나왔고, LLDP 를 읽는 집합과 채널을 읽는 집합이 서로 달랐다. 뺀 장비 수는 devicesOmitted.
+  const ans = new Map([...ansAll].slice(0, LOCATE_DEVS_MAX));
+  const inAns = (r) => ans.has(devKey(r.agent, r.cvpId, r.key));
+  const fdbRows = ansAll.size > ans.size ? fdbAll.filter(inAns) : fdbAll; const epRows = ansAll.size > ans.size ? epAll.filter(inAns) : epAll;
+  const idx = switchIndex(b.devices);
+  const hostNames = hostNamesOf(snap);
+  const ups = new Map(); const hostPorts = new Map();
+  const yv = createYielder(15);
+  for (const [dk, d] of ans) {
+    const l = await cdb.lldpForDevice(d.agent, d.cvpId, d.key);
+    if (l.unavailable) return { status: 503, body: DB_DOWN };
+    if (!l.read) continue;   // LLDP 를 못 읽은 장비 — 업링크를 모른다(placeRows 가 basis 'nolldp' 로 둔다)
+    const rows = l.rows.map((r) => ({ ...r, agent: d.agent, cvpId: d.cvpId, key: d.key }));
+    ups.set(dk, uplinkPortsOf(rows, idx).get(dk) || new Set());
+    const hp = hostPortsOf(rows, hostNames).get(dk);
+    if (hp) hostPorts.set(dk, hp);
+    await yv(); hx.check();
+  }
+  const devs = [...new Map(fdbRows.map((r) => [devKey(r.agent, r.cvpId, r.key), { agent: r.agent, cvpId: r.cvpId, key: r.key }])).values()];
+  const macCount = devs.length ? await cdb.fdbPortTotals(devs, { max: LOCATE_DEVS_MAX }) : new Map();
+  hx.check();
+  // MAC 은 포트 채널 이름으로 배울 수 있다(2회차 A1-F10 · 3회차 A1-F6) — ESXi 물리 포트의 채널은 호스트 포트로, 업링크 물리 포트의 채널은 업링크로.
+  if (ans.size) {
+    const pr = await cdb.portRowsOf(b.devices.filter((d) => ans.has(devKey(d.agent, d.cvpId, d.key))), { limit: 400_000 });
+    hx.check();
+    for (const r of pr.rows || []) {
+      if (!r.lag) continue;
+      const dk = devKey(r.agent, r.cvpId, r.key); const np = normPort(r.port); const po = normPort(r.lag);
+      if (hostPorts.get(dk)?.has(np)) hostPorts.get(dk).add(po);
+      if (ups.get(dk)?.has(np)) ups.get(dk).add(po);
+    }
+  }
+  const placed = placeRows({ fdb: fdbRows, ep: epRows, uplinks: ups, macCount, hostPorts });
+  const corp = new Map(b.devices.map((d) => [devKey(d.agent, d.cvpId, d.key), d.corpName]));
+  const withCorp = (x) => ({ ...x, corpName: corp.get(devKey(x.agent, x.cvpId, x.key)) || '' });
+  const vcName = new Map((snap.vcenters || []).map((v) => [v.id, v.name || v.id]));
+  return { body: {
+    query: { kind: q.kind, value: qv },
+    subjects: subj.subjects.map((x) => ({ ...x, vcenterName: vcName.get(x.vcenterId) || x.vcenterId || '' })), subjectsTruncated: subj.truncated,
+    macs, edge: placed.edge.map(withCorp), transit: placed.transit.map(withCorp), manyMacs: MANY_MACS,
+    l2: { devices: b.devices.length, fdbDevices: l2.fdbDevices ?? 0, fdbFailing: l2.fdbFailing ?? 0, lastAt: l2.lastAt ?? null },
+    ...(fdb.truncated ? { fdbTruncated: true } : {}), ...(ansAll.size > ans.size ? { devicesTruncated: true, devicesOmitted: ansAll.size - ans.size, devicesMax: LOCATE_DEVS_MAX } : {}),
+  } };
+}
+
 export function registerCvpNet(api) {
   // ── ④ ⑩ 링크 품질 ──────────────────────────────────────────────────────────────────────────────────────────
   api.get('/tools/cvp/linkq', toolsPerm, fullScopeOnly, async (req, res) => {
@@ -233,7 +305,6 @@ export function registerCvpNet(api) {
   });
 
   /** 가상화 호스트 짧은 이름(소문자 · IP 이름은 통째로) — 토폴로지 · 위치 찾기가 같은 함수를 쓴다(v3.42 2회차 A3-F2: 사본 두 벌이 IP 이름을 첫 옥텟으로 줄였다). */
-  const hostNamesOf = (snap) => new Set((snap.hosts || []).map((h) => shortOf(h?.name || '')).filter((n) => n.length >= 3));
 
   // ── ⑥ ⑦ 토폴로지 · 양끝 불일치 ──────────────────────────────────────────────────────────────────────────────
   api.get('/tools/cvp/topology', toolsPerm, fullScopeOnly, async (req, res) => {
@@ -274,68 +345,7 @@ export function registerCvpNet(api) {
      *   3회차에 줄 밖으로 빼자 동시 12건이 정지 0.7초를 쌓았다. 그리고 **답에 나온 장비의 LLDP 만** 읽는다 — 예전에는 검색마다 전 장비 LLDP(수만 행)를 읽어
      *   한 건이 60~90ms 를 한 덩어리로 썼다.
      */
-    return heavyJson(req, res, heavyKey('locate', false, q.kind, qv), async (hx) => {
-      const b = await baseOf({ withPorts: false });
-      hx.check();
-      if (!b) return { status: 503, body: DB_DOWN };
-      const snap = store.get() || {};
-      const subj = subjectsOf(q, snap);
-      const macs = [...new Set([...(q.kind === 'mac' ? [q.mac] : []), ...subj.subjects.flatMap((x) => x.macs)])].slice(0, 256);
-      const owners = b.servers.map((sv) => ({ agent: String(sv.agent ?? '').trim() ? sv.agent : '', cvpId: sv.id }));
-      const own = (r) => b.keys.has(devKey(r.agent, r.cvpId, r.key));
-      const [fdb, ep, l2] = await Promise.all([
-        macs.length ? cdb.fdbByMacs(macs) : { rows: [] }, macs.length ? cdb.endpointsByMacs(macs, { owners }) : { rows: [] }, cdb.l2Status(owners),
-      ]);
-      hx.check();
-      if (l2.unavailable) return { status: 503, body: DB_DOWN };
-      const fdbAll = (fdb.rows || []).filter(own); const epAll = (ep.rows || []).filter(own);
-      // 답에 나온 장비(FDB · CVP 위치 행이 있는 장비)만: LLDP(업링크 · 호스트 포트) + 채널 소속
-      const ansAll = new Map([...fdbAll, ...epAll].map((r) => [devKey(r.agent, r.cvpId, r.key), { agent: r.agent, cvpId: r.cvpId, key: r.key }]));
-      // v3.42(4회차 A3-F4 · A4-F2 · A5-F1): 답 장비가 상한을 넘으면 **상한 안 장비의 행만 판정해 싣는다**(LLDP · 채널 · MAC 수를 모두 같은 집합으로 읽는다).
-      //   예전에는 상한 밖 장비의 업링크가 근거 'LLDP 못 읽음' 의 '가장자리' 로 나왔고, LLDP 를 읽는 집합과 채널을 읽는 집합이 서로 달랐다. 뺀 장비 수는 devicesOmitted.
-      const ans = new Map([...ansAll].slice(0, LOCATE_DEVS_MAX));
-      const inAns = (r) => ans.has(devKey(r.agent, r.cvpId, r.key));
-      const fdbRows = ansAll.size > ans.size ? fdbAll.filter(inAns) : fdbAll; const epRows = ansAll.size > ans.size ? epAll.filter(inAns) : epAll;
-      const idx = switchIndex(b.devices);
-      const hostNames = hostNamesOf(snap);
-      const ups = new Map(); const hostPorts = new Map();
-      const yv = createYielder(15);
-      for (const [dk, d] of ans) {
-        const l = await cdb.lldpForDevice(d.agent, d.cvpId, d.key);
-        if (l.unavailable) return { status: 503, body: DB_DOWN };
-        if (!l.read) continue;   // LLDP 를 못 읽은 장비 — 업링크를 모른다(placeRows 가 basis 'nolldp' 로 둔다)
-        const rows = l.rows.map((r) => ({ ...r, agent: d.agent, cvpId: d.cvpId, key: d.key }));
-        ups.set(dk, uplinkPortsOf(rows, idx).get(dk) || new Set());
-        const hp = hostPortsOf(rows, hostNames).get(dk);
-        if (hp) hostPorts.set(dk, hp);
-        await yv(); hx.check();
-      }
-      const devs = [...new Map(fdbRows.map((r) => [devKey(r.agent, r.cvpId, r.key), { agent: r.agent, cvpId: r.cvpId, key: r.key }])).values()];
-      const macCount = devs.length ? await cdb.fdbPortTotals(devs, { max: LOCATE_DEVS_MAX }) : new Map();
-      hx.check();
-      // MAC 은 포트 채널 이름으로 배울 수 있다(2회차 A1-F10 · 3회차 A1-F6) — ESXi 물리 포트의 채널은 호스트 포트로, 업링크 물리 포트의 채널은 업링크로.
-      if (ans.size) {
-        const pr = await cdb.portRowsOf(b.devices.filter((d) => ans.has(devKey(d.agent, d.cvpId, d.key))), { limit: 400_000 });
-        hx.check();
-        for (const r of pr.rows || []) {
-          if (!r.lag) continue;
-          const dk = devKey(r.agent, r.cvpId, r.key); const np = normPort(r.port); const po = normPort(r.lag);
-          if (hostPorts.get(dk)?.has(np)) hostPorts.get(dk).add(po);
-          if (ups.get(dk)?.has(np)) ups.get(dk).add(po);
-        }
-      }
-      const placed = placeRows({ fdb: fdbRows, ep: epRows, uplinks: ups, macCount, hostPorts });
-      const corp = new Map(b.devices.map((d) => [devKey(d.agent, d.cvpId, d.key), d.corpName]));
-      const withCorp = (x) => ({ ...x, corpName: corp.get(devKey(x.agent, x.cvpId, x.key)) || '' });
-      const vcName = new Map((snap.vcenters || []).map((v) => [v.id, v.name || v.id]));
-      return { body: {
-        query: { kind: q.kind, value: qv },
-        subjects: subj.subjects.map((x) => ({ ...x, vcenterName: vcName.get(x.vcenterId) || x.vcenterId || '' })), subjectsTruncated: subj.truncated,
-        macs, edge: placed.edge.map(withCorp), transit: placed.transit.map(withCorp), manyMacs: MANY_MACS,
-        l2: { devices: b.devices.length, fdbDevices: l2.fdbDevices ?? 0, fdbFailing: l2.fdbFailing ?? 0, lastAt: l2.lastAt ?? null },
-        ...(fdb.truncated ? { fdbTruncated: true } : {}), ...(ansAll.size > ans.size ? { devicesTruncated: true, devicesOmitted: ansAll.size - ans.size, devicesMax: LOCATE_DEVS_MAX } : {}),
-      } };
-    }, { lane: 'light' });
+    return heavyJson(req, res, heavyKey('locate', false, q.kind, qv), (hx) => locateCompute(q, hx), { lane: 'light' });
   });
 
   // ── ③ 버전 준수(v3.41) — CVP 가 준 준수 · 버그/CVE · 수명주기를 그대로(포탈이 판정하지 않는다). 새 수집 없음(v2.641 CVP 단위 항목). ──

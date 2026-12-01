@@ -71,6 +71,9 @@ async function _pull() {
         // v3.60(반증 C6): 설정 백업 로컬 판 · 상태도 — 남기면 중앙이 받지 않는 판이 쌓인다(빠진 CVP 만 · 명시 목록)
         try { await (await import('../cvp/cfgbak/store.js')).dropCvpRows(removed); }
         catch (e) { console.warn(`[cvp-config] 빠진 CVP 의 설정 백업 행 정리 실패: ${e.message}`); }
+        // v3.62 ⑭: 경로 표 줄도(남기면 중앙이 받지 않는 장비를 계속 보낸다)
+        try { await (await import('../cvp/l3/store.js')).dropL3Cvps(removed); }
+        catch (e) { console.warn(`[cvp-config] 빠진 CVP 의 경로 표 행 정리 실패: ${e.message}`); }
       }
       _lastSig = sig; applied = true;
       console.log(`[cvp-config] 중앙 배포 CVP 적용: agent=${config.agent.name} ${r.count}대${removed.length ? ` · 빠짐 ${removed.length}` : ''}`);
@@ -108,8 +111,15 @@ async function _pull() {
         }
       } catch (e) { if (_log('cfgbak', e.message)) console.warn(`[cvp-config] 설정 백업 몫 적용 실패: ${e.message}`); }
     }
+    // v3.62 ⑪ 트래픽 흐름 — 설정(중앙 값). 구버전 중앙은 이 칸이 없다(그대로 둔다). 못 읽었다고 알리면 현장 값을 지킨다.
+    const flow = body?.flow && typeof body.flow === 'object' && !Array.isArray(body.flow) ? body.flow : null;
+    let flowApplied = false;
+    if (flow?.settings && !flow.settingsUnreadable) {
+      try { flowApplied = (await import('../cvp/flow/settings.js')).applyCentralFlowSettings(flow.settings); }
+      catch (e) { if (_log('flow', e.message)) console.warn(`[cvp-config] 트래픽 흐름 설정 적용 실패: ${e.message}`); }
+    }
     _last = { at: Date.now(), ok: true, applied, count: servers.length, removed: removed.length, settingsApplied, ...(settingsUnreadable ? { settingsUnreadable: true } : {}), collectRequested: wants.length,
-      ...(epReqs.length ? { epRequested: epReqs.length } : {}), ...(cfgApplied ? { cfgSettingsApplied: true } : {}), ...(cfgRequested ? { cfgRequested } : {}) };
+      ...(epReqs.length ? { epRequested: epReqs.length } : {}), ...(cfgApplied ? { cfgSettingsApplied: true } : {}), ...(cfgRequested ? { cfgRequested } : {}), ...(flowApplied ? { flowSettingsApplied: true } : {}) };
     return { ok: true, applied, unchanged: !applied, count: servers.length, removed: removed.length, settingsApplied, collectRequested: wants.length };
   } catch (e) {
     _last = { at: Date.now(), ok: false, error: e.message };
