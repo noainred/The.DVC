@@ -7,7 +7,7 @@
 import { toolsAtLeast, toolsVersionParts } from './guestDetail.js';
 import { toolsRead, toolsRunningOf } from './vmToolsDist.js';   // 19회차: Tools 를 읽었는가 — 판정 하나(REST 폴백은 Tools 를 읽지 않는다)
 import { identifyOs, configKindOf, configDiffers, OS_KINDS } from './osIdentity.js';   // v3.62(실제 OS 2단계): 판정 코어
-import { lifecycleOf, LIFECYCLE_AS_OF, LIFE_STATUS } from './osLifecycle.js';
+import { lifecycleOf, tableLatestMinor, LIFECYCLE_AS_OF, LIFE_STATUS } from './osLifecycle.js';
 
 // 2: 점검 1회차 — samples 의 distroAddlVersion · cpeString · buildNumber 가 값별 개수 목록으로 · architecture 가 묶음 키 · vCenter 행 collectSource.
 // 3: 점검 2회차 — 값별 개수 목록마다 <칸>Omitted · appliances[].fullVersions(값별 개수) · total.cfgRead · unparsedVms · 엣지 수집 행 status 없음.
@@ -252,6 +252,9 @@ export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now
       if (g.vappUnreadable === true) total.vappUnreadable += 1;
     }
     const d = g?.detailed && typeof g.detailed === 'object' ? g.detailed : null;
+    let why = null;   // 보고 없음 사유 — 한 번만 판정한다(5축 점검 C-4 — 분해가 다시 불렀다)
+    let cfgMemo;
+    const cfgKind = () => (cfgMemo === undefined ? (cfgMemo = configKindOf(vm.guestOS)) : cfgMemo);
     if (d) {
       add('detailed');
       const age = Number.isFinite(g.at) && g.at > 0 && g.at <= now ? now - g.at : null;   // 29회차: 미래 시각(시계 역행)은 '하루 안' 이 아니라 시각 미상
@@ -286,20 +289,21 @@ export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now
       if (g.vapp) e.appliance += 1;
       if (mb && (mb.extensionKey || mb.type)) e.managed += 1;
       const id = identifyOs(d);
-      if (id) idEntries.push({ id, on, appliance: !!g.vapp, managed: !!(mb && (mb.extensionKey || mb.type)), diff: configDiffers(id, configKindOf(vm.guestOS)) });
+      // 반증 D11: 오래된 보고(읽은 지 7일 넘음 · 시각 미상)는 따로 센다 — 판정에는 넣되 행에 그 수를 밝힌다.
+      if (id) idEntries.push({ id, on, template: !!vm.template, appliance: !!g.vapp, managed: !!(mb && (mb.extensionKey || mb.type)), old: age == null || age >= 7 * 86_400_000, diff: configDiffers(id, cfgKind()) });
     } else {
-      const why = noDetailReason(vm);
+      why = noDetailReason(vm);
       r.noDetail[why] += 1; noDetail[why] += 1;
     }
     // v3.62(원인 미상 분해 · 사용자 결정 2026-12-01 '먼저'): 켜져 있고 Tools 11.2 이상이 실행 중인 VM 만 — 그 안에서 보고 있음과 '원인 미상'(other)을
     //   같은 칸으로 나란히 센다. 한 칸(특정 ESXi 판 · Tools 판 · vCenter)에 원인 미상이 몰리고 보고 있음이 없으면 그것이 원인 후보다.
     //   다른 사유(Tools 구판 · 꺼짐 · 템플릿 · 보고 형식 오류)는 원인을 이미 아는 VM 이라 넣지 않는다.
     if (on && !vm.template && t === true && toolsRunningOf(vm) && g?.asked) {
-      const outcome = d ? 'reported' : noDetailReason(vm) === 'other' ? 'missing' : null;
+      const outcome = d ? 'reported' : why === 'other' ? 'missing' : null;
       if (outcome) {
         breakdownPop[outcome] += 1;
         const tp = toolsVersionParts(vm.toolsVersion);
-        const cfgK = configKindOf(vm.guestOS);
+        const cfgK = cfgKind();
         const cfgFam = !cfgK ? null : cfgK.kind.startsWith('windows') ? 'windows' : OS_KINDS[cfgK.kind]?.family === 'linux' || cfgK.kind === 'other-linux' ? 'linux' : 'other';
         const vals = {
           vcenter: String(vm.vcenterId ?? ''),
@@ -385,14 +389,19 @@ export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now
     const all = [...m.values()].sort((a, b) => b.missing - a.missing || b.reported - a.reported || String(a.value ?? '').localeCompare(String(b.value ?? '')));
     return { items: all.slice(0, DIM_MAX), omitted: Math.max(0, all.length - DIM_MAX) };
   };
-  const otherBreakdown = { population: breakdownPop };
-  for (const [k, m] of Object.entries(dims)) { const l = dimList(m); otherBreakdown[k] = l.items; otherBreakdown[`${k}Omitted`] = l.omitted; }
+  // 5축 점검 C-1 · D-1: 보고를 하나도 받지 못했으면(위에서 total.detailed 를 null 로 바꾼 경우 — REST 폴백만 · 보고 미수신) 분해 · 분류는 0 이 아니라 못 읽음(null).
+  const unread = total.detailed == null;
+  let otherBreakdown = null;
+  if (!unread) {
+    otherBreakdown = { population: breakdownPop };
+    for (const [k, m] of Object.entries(dims)) { const l = dimList(m); otherBreakdown[k] = l.items; otherBreakdown[`${k}Omitted`] = l.omitted; }
+  }
   return {
     schema: PROBE_SCHEMA,
     generatedAt: now,
     total, noDetail, detailedAge,
     otherBreakdown,
-    classify: buildClassify(idEntries, now),
+    classify: unread ? null : buildClassify(idEntries, now),
     vcenters: [...rowBy.values()].sort((a, b) => String(a.name || a.id).localeCompare(String(b.name || b.id))),
     samples: sampleList.items, samplesOmitted: sampleList.omitted,
     unparsed: rawList.items, unparsedOmitted: rawList.omitted,
@@ -406,54 +415,67 @@ export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now
 function verRank(id) { return [id.major ?? -1, id.minor ?? -1, id.build ?? -1]; }
 function rankCmp(a, b) { for (let i = 0; i < 3; i += 1) if (a[i] !== b[i]) return b[i] - a[i]; return 0; }
 const zeroStatus = () => Object.fromEntries(LIFE_STATUS.map((k) => [k, 0]));
+/** 함대 마이너를 받아들이는 폭 — 표의 최신보다 이만큼 앞선 마이너까지(그 너머는 시험판 · 잘못된 보고로 본다 · 5축 점검 C-3 · B-4). */
+const FLEET_AHEAD_MAX = 2;
 
 /**
  * v3.62(실제 OS 2단계): 보고 있는 VM 의 판정 → 종류 · 버전 행 · 지원 상태 · 설정값과 다름 · 분류하지 못한 이름.
  * 어플라이언스(제품 정보가 있는 VM)는 지원 상태 경고에서 **따로 센다**(사용자 결정 2026-12-01 — 제조사 제품 업데이트로만 OS 가 올라간다).
+ *   분류하지 못한 어플라이언스도 어플라이언스로 센다(반증 D8) — summary: 상태 합(일반 · 분류됨) + appliance(전부) + unclassified(일반) = vms.
  * 설정값과 다름은 설정값을 못 읽었거나 비교할 수 없으면 configUnread 로 따로 센다(같다 · 다르다로 단정하지 않는다).
+ * 행의 기한 · 설명은 VM 순서와 무관하게 정한다 — 그 행의 표 항목을 대표 판정(연장 커널 아님 · Enterprise 갈래)으로 읽는다(5축 점검 B-6).
  */
 export function buildClassify(entries, now = Date.now()) {
   // 함대에서 본 가장 높은 마이너(종류 · 주 버전별) — 기준 표가 만들어진 뒤 나온 마이너가 보이면 그것이 최신이다(osLifecycle.js).
+  //   시험판 · 템플릿 · 어플라이언스 보고는 빼고, 표의 최신보다 FLEET_AHEAD_MAX 넘게 앞선 값은 받지 않는다(이상값 하나가 같은 주 버전 전체를 흔들지 않게).
   const fleetMax = new Map();
-  for (const { id } of entries) {
-    if (!id.kind || id.major == null || id.minor == null) continue;
+  for (const { id, template, appliance } of entries) {
+    if (!id.kind || id.major == null || id.minor == null || id.prerelease || template || appliance) continue;
+    const tl = tableLatestMinor(id.kind, id.major);
+    if (tl == null || id.minor > tl + FLEET_AHEAD_MAX) continue;
     const k = `${id.kind}\u0000${id.major}`;
     if (!fleetMax.has(k) || fleetMax.get(k) < id.minor) fleetMax.set(k, id.minor);
   }
+  const fleetOf = (id) => (id.major != null ? fleetMax.get(`${id.kind}\u0000${id.major}`) : undefined);
   const kinds = new Map();
   const unclassified = new Map();
-  const summary = { ...zeroStatus(), appliance: 0, unclassified: 0, vms: 0 };
-  for (const { id, on, appliance, managed, diff } of entries) {
+  const summary = { ...zeroStatus(), appliance: 0, unclassified: 0, vms: 0, old: 0 };
+  for (const { id, on, appliance, managed, diff, old } of entries) {
     summary.vms += 1;
+    if (old) summary.old += 1;
+    if (appliance) summary.appliance += 1;
     if (!id.kind) {
-      summary.unclassified += 1;
+      if (!appliance) summary.unclassified += 1;
       const key = JSON.stringify([id.kindName, id.version ?? '']);
-      const u = unclassified.get(key) || { key, name: id.kindName, version: id.version, reported: id.reported, count: 0, poweredOn: 0 };
-      u.count += 1; if (on) u.poweredOn += 1;
+      const u = unclassified.get(key) || { key, name: id.kindName, version: id.version, family: id.family, count: 0, poweredOn: 0, appliance: 0, reported: new Map() };
+      u.count += 1; if (on) u.poweredOn += 1; if (appliance) u.appliance += 1;
+      bump(u.reported, id.reported, 1);
       unclassified.set(key, u);
       continue;
     }
-    const life = lifecycleOf(id, { now, fleetMaxMinor: id.major != null ? fleetMax.get(`${id.kind}\u0000${id.major}`) : undefined });
+    const life = lifecycleOf(id, { now, fleetMaxMinor: fleetOf(id) });
     let k = kinds.get(id.kind);
     if (!k) {
-      k = { kind: id.kind, name: id.kindName, family: id.family, count: 0, poweredOn: 0, appliance: 0, managed: 0, configDiff: 0, configUnread: 0, status: zeroStatus(), versions: new Map() };
+      k = { kind: id.kind, name: id.kindName, family: id.family, count: 0, poweredOn: 0, appliance: 0, managed: 0, configDiff: 0, configUnread: 0, old: 0, status: zeroStatus(), versions: new Map() };
       kinds.set(id.kind, k);
     }
     const vkey = id.version ?? '';
     let v = k.versions.get(vkey);
     if (!v) {
-      v = { version: id.version, rank: verRank(id), count: 0, poweredOn: 0, appliance: 0, managed: 0, configDiff: 0, configUnread: 0, els: 0, status: zeroStatus(), end: life.end, extEnd: life.extEnd, note: life.note, latest: life.latest, grade: life.grade, fromEls: !!id.elsKernel, endMixed: false, points: new Map(), editions: new Map() };
+      // 행 대표 판정 — 연장 커널이 아니고 Enterprise 갈래인 같은 버전(행 안의 VM 순서와 무관).
+      const rep = lifecycleOf({ ...id, elsKernel: false, edition: 'Enterprise' }, { now, fleetMaxMinor: fleetOf(id) });
+      v = {
+        version: id.version, rank: verRank(id), count: 0, poweredOn: 0, appliance: 0, managed: 0, configDiff: 0, configUnread: 0, els: 0, old: 0, status: zeroStatus(),
+        end: rep.end, extEnd: rep.extEnd, ext: rep.ext, note: rep.note, latest: rep.latest, latestFrom: rep.latestFrom, grade: rep.grade, editionEnds: rep.editionEnds ?? null,
+        points: new Map(), editions: new Map(),
+      };
       k.versions.set(vkey, v);
-    } else if (v.fromEls && !id.elsKernel) {
-      // 행의 기한 · 설명은 연장 커널이 아닌 VM 기준으로(연장 커널 VM 은 els 수로 따로 밝힌다) — 첫 VM 이 연장 커널이었으면 바꾼다.
-      Object.assign(v, { end: life.end, extEnd: life.extEnd, note: life.note, latest: life.latest, grade: life.grade, fromEls: false });
-    } else if (!id.elsKernel && life.end !== v.end) {
-      v.endMixed = true;   // 같은 버전 행인데 끝이 다르다(Windows 클라이언트 에디션) — 화면이 '에디션에 따라 다름' 으로 밝힌다
     }
     for (const o of [k, v]) {
       o.count += 1;
       if (on) o.poweredOn += 1;
       if (managed) o.managed += 1;
+      if (old) o.old += 1;
       if (diff === true) o.configDiff += 1; else if (diff == null) o.configUnread += 1;
       if (appliance) o.appliance += 1; else o.status[life.status] += 1;
     }
@@ -461,22 +483,29 @@ export function buildClassify(entries, now = Date.now()) {
     if (id.elsKernel) v.els += 1;
     if (id.point) bump(v.points, id.point, 1);
     if (id.edition) bump(v.editions, id.edition, 1);
-    if (appliance) summary.appliance += 1; else summary[life.status] += 1;
+    if (!appliance) summary[life.status] += 1;
   }
   const kindAll = [...kinds.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
   const kindsOut = kindAll.slice(0, KIND_MAX).map((k) => {
-    const vers = [...k.versions.values()].sort((a, b) => rankCmp(a.rank, b.rank) || b.count - a.count);
+    // 5축 점검 C-5: 상한을 넘으면 **많은 순**으로 고른 뒤 버전 순으로 늘어놓는다(오래된 버전 — 지원 종료 판정에 중요한 쪽 — 부터 잘리지 않게).
+    const all = [...k.versions.values()];
+    const kept = all.length > KIND_VER_MAX ? [...all].sort((a, b) => b.count - a.count || rankCmp(a.rank, b.rank)).slice(0, KIND_VER_MAX) : all;
+    const vers = kept.sort((a, b) => rankCmp(a.rank, b.rank) || b.count - a.count);
     return {
       kind: k.kind, name: k.name, family: k.family, count: k.count, poweredOn: k.poweredOn, appliance: k.appliance, managed: k.managed,
-      configDiff: k.configDiff, configUnread: k.configUnread, status: k.status,
-      versions: vers.slice(0, KIND_VER_MAX).map((v) => {
-        const o = { version: v.version, count: v.count, poweredOn: v.poweredOn, appliance: v.appliance, managed: v.managed, configDiff: v.configDiff, configUnread: v.configUnread, els: v.els, status: v.status, end: v.end, extEnd: v.extEnd, note: v.note, latest: v.latest, grade: v.grade, endMixed: v.endMixed };
+      configDiff: k.configDiff, configUnread: k.configUnread, old: k.old, status: k.status,
+      versions: vers.map((v) => {
+        const o = {
+          version: v.version, count: v.count, poweredOn: v.poweredOn, appliance: v.appliance, managed: v.managed, configDiff: v.configDiff, configUnread: v.configUnread,
+          els: v.els, old: v.old, status: v.status, end: v.end, extEnd: v.extEnd, ext: v.ext, note: v.note, latest: v.latest, latestFrom: v.latestFrom, grade: v.grade,
+          ...(v.editionEnds ? { editionEnds: v.editionEnds } : {}),
+        };
         putTop(o, 'points', v.points); putTop(o, 'editions', v.editions);
         return o;
       }),
-      versionsOmitted: Math.max(0, vers.length - KIND_VER_MAX),
+      versionsOmitted: Math.max(0, all.length - KIND_VER_MAX),
     };
   });
-  const un = topList(unclassified, UNCLASSIFIED_MAX, (u) => ({ name: u.name, version: u.version, reported: u.reported, count: u.count, poweredOn: u.poweredOn }));
+  const un = topList(unclassified, UNCLASSIFIED_MAX, (u) => putTop({ name: u.name, version: u.version, family: u.family, count: u.count, poweredOn: u.poweredOn, appliance: u.appliance }, 'reported', u.reported));
   return { asOf: LIFECYCLE_AS_OF, summary, kinds: kindsOut, kindsOmitted: Math.max(0, kindAll.length - KIND_MAX), unclassified: un.items, unclassifiedOmitted: un.omitted };
 }

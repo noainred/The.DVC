@@ -691,11 +691,22 @@
   'CentOS 4/5/6/7' 은 목록 · '2016 or later' 는 하한 · '(64-bit)' 의 64 는 버전이 아니다. 설정값 못 읽음 · 실제 종류 모름은 null → `configUnread` 로 따로(같다 · 다르다로 단정하지 않는다).
   설정값은 **비교에만** 쓴다 — 종류를 가르는 근거가 아니다(실측: Rocky 923대 중 760대가 RHEL · 기타 Linux 로 설정).
 - **지원 상태** `inventory/osLifecycle.js lifecycleOf` — 상태 키 `LIFE_STATUS`(웹 `LIFE_ORDER` 와 시험 대조). 기준 표 `LIFECYCLE` 은 포탈에 실린다(실행 중 인터넷 조회 없음) ·
-  **공식 출처로 확인한 날짜만** 넣고 출처는 `docs/design/real-os/lifecycle-sources.md`(시험 G 가 종류마다 절이 있는지 본다) · 표에 없는 버전은 '기준 없음'(지원 중으로 채우지 않는다).
+  행마다 확인 등급(official = 공식 원문 · indirect = 원문을 못 열어 제조사 데이터 · 집계 출처) · **출처끼리 어긋나는 값은 넣지 않는다** · 출처는 `docs/design/real-os/lifecycle-sources.md`
+  (값마다 출처 수 — 시험 G 가 종류마다 절과 날짜 글자가 있는지 본다) · 표에 없는 버전은 '기준 없음'(지원 중으로 채우지 않는다) · 끝난 지 오래된 판은 날짜 없이 state 'ended'.
+  (첫 판은 '공식 출처로 확인한 날짜만' 이라 적었으나 실제 표의 다수가 간접 확인이었다 — 5축 점검 B-8 정정.)
   날짜는 그날 UTC 23:59:59 까지. 최신 마이너는 **표와 함대에서 본 가장 높은 마이너 중 큰 값**(표가 낡아도 새 마이너가 보이면 옛 마이너를 '지원 중' 이라 하지 않는다) ·
   마이너가 없는 보고는 'minorUnknown' · 연장 지원 커널(TuxCare `tuxcare` · `.els`)은 끝났거나 최신 마이너가 아니어도 'extendedKernel' · RHEL EUS 는 note 로(가입 여부를 알 수 없다) ·
-  Windows 10/11 은 Enterprise · Education · IoT 와 그 밖 에디션의 끝이 다르다(`endOther`). 릴리스마다 `LIFECYCLE_AS_OF` 와 표를 갱신한다.
-- **어플라이언스는 지원 상태 경고에서 따로 센다**(사용자 결정 1 — 제조사 제품 업데이트로만 OS 가 올라간다). 행 · 요약의 상태 수에는 일반 VM 만, 어플라이언스 수는 따로. 설정값 비교는 어플라이언스도 센다.
+  Windows 10/11 은 Enterprise · Education · IoT 와 그 밖 에디션의 끝이 다르다(`endOther` · `endIot` — 'Pro Education' 은 그 밖) · **에디션을 못 읽으면 짧은 기한으로 단정하지 않고**
+  갈래별 판정이 다를 때 'editionUnknown'(보류) · 에디션은 이름에 실제로 있는 제품 글자 뒤에서 자른다(빌드로 11 이 된 'Windows 10 Enterprise' — 5축 점검 A-1 · B-2).
+  RHEL EUS 는 그 마이너의 EUS 끝이 지났는지에 따라 문구가 다르다(B-1). 함대 최신 마이너는 정식판 · 일반 VM · 표보다 2 이하로 앞선 값만(C-3 · B-4).
+  행의 기한 · 설명은 그 행의 대표 판정(연장 커널 아님 · Enterprise 갈래)으로 — VM 순서와 무관(B-6). 날짜 경계는 다음 날 UTC 0시(B-11). 릴리스마다 `LIFECYCLE_AS_OF` 와 표를 갱신한다.
+- **어플라이언스는 지원 상태 경고에서 따로 센다**(사용자 결정 1 — 제조사 제품 업데이트로만 OS 가 올라간다). 행 · 요약의 상태 수에는 일반 VM 만, 어플라이언스 수는 따로(분류하지 못한 어플라이언스 포함 — 반증 D8).
+  불변식: 상태 합 + appliance + unclassified(일반) = vms. 설정값 비교는 어플라이언스도 센다. 보고를 하나도 받지 못했으면(total.detailed null) classify · otherBreakdown 은 null(0 이 아니다 — C-1).
+  읽은 지 7일 넘은 보고는 판정에 넣되 행 · 요약에 수(old)를 밝힌다(반증 D11). 버전 행 상한은 많은 순으로 골라 버전 순으로(오래된 버전부터 잘리지 않게 — C-5).
+- **판정 코어 보강(5축 점검 · 반증)**: 다른 제품인데 앞머리가 같은 이름(RHEL CoreOS · Fedora CoreOS · AlmaLinux Kitten)은 그 종류가 아니다 · 배포판 칸 'CentOS' 와 이름 'CentOS Stream' 이면 Stream ·
+  옛 Windows(XP ~ 8.1)는 `windows-legacy` · 이름에 연도 없는 서버는 SAC · 모르는 Windows 는 쉼표 앞 이름 + 빌드(한 줄로 뭉치지 않는다) · 모르는 배포판 버전은 글자 그대로('22.03') ·
+  SLES 16 이상은 소수 판 · 'SP4' · '15-SP4' 표기 · 버전 칸이 주 버전뿐이면 이름의 마이너 · 위치 계산은 ASCII 소문자로('İ' 가 두 글자가 되어 위치가 밀렸다 — D10) ·
+  설정값 'Windows Server 2012' = 2012 · 2012 R2, 'CentOS N' = Linux · Stream, 'SUSE openSUSE' · 'Red Hat Fedora' 인식 · 실제 버전을 모르면 '비교 못 함'(같음이 아니다).
 - **원인 미상 분해**(사용자 결정 3 '먼저') `otherBreakdown` — 모집단은 켜짐 · 템플릿 아님 · Tools 11.2 이상 실행 · 물어본 VM 중 보고 있음과 사유 'other' 뿐(원인을 이미 아는 사유는 넣지 않는다).
   칸: vCenter · ESXi 판(**(vCenter, 호스트 이름)으로** — 다른 vCenter 의 같은 이름을 섞지 않고, 같은 이름이 두 판이면 못 읽음) · Tools major.minor · VM 하드웨어 판 · 설정 OS 계열.
   못 읽은 값은 null 한 칸('못 읽음' — 0 이나 다른 값에 섞지 않는다). 칸마다 30개 · 잘라낸 수. 원인을 **단정하지 않는다**(화면 문구) — 몰린 칸을 보여 줄 뿐이다.

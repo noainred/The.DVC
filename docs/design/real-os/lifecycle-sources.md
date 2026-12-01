@@ -8,9 +8,12 @@
 - 조사는 2026-12-01, 이 세션의 클라우드 환경에서 했다. 이 환경은 패키지 저장소 중심의 네트워크라 **다음 공식 사이트는 직접 열지 못했다**:
   `learn.microsoft.com` · `access.redhat.com` · `www.suse.com` · `wiki.debian.org` · `www.debian.org` · `wiki.rockylinux.org` · `docs.rockylinux.org` · `wiki.almalinux.org` · Broadcom.
 - 그래서 ① 공식 사이트의 **게시 원본 저장소**(GitHub · GitLab — 공식 페이지가 그 파일로 만들어진다)를 받아 읽었고 ② 열리는 공식 페이지(`ubuntu.com` · Oracle PDF)는 직접 읽었다.
-  ③ 그래도 원문을 못 연 항목은 제조사 소유 데이터 · 제조사 공식 패키지 · 집계 사이트 [endoflife.date](https://github.com/endoflife-date/endoflife.date)(행마다 제조사 원문 링크가 있다) 중 **두 곳 이상이 맞는 값**만 넣었다.
-- 등급(`grade`): **official** = ①②로 확인 · **indirect** = ③. 점검 화면은 indirect 행에 '간접 확인' 을 밝힌다.
-- 확인하지 못한 값은 **넣지 않았다**. 끝나는 날을 못 찾은 유료 연장은 `end: null`(연장이 있다는 것만 — 판정은 'standardEnded' 에 머물고 화면은 '끝나는 날은 기준 표에 없습니다').
+  ③ 그래도 원문을 못 연 항목은 제조사 소유 데이터 · 제조사 공식 패키지 · 집계 사이트 [endoflife.date](https://github.com/endoflife-date/endoflife.date)(행마다 제조사 원문 링크가 있다)에서 가져왔다.
+  값마다 **출처 수**를 아래에 적었다(①②는 1곳이어도 공식, ③은 '2곳 일치' · '1곳' 으로 구별).
+- 등급(`grade`): **official** = ①② · **indirect** = ③(1곳이든 2곳이든). 점검 화면은 indirect 행에 '간접 확인' 을 밝힌다.
+- **출처끼리 어긋나는 값은 넣지 않았다**(Windows Server 2025 종료일 · RHEL 8~10 ELS 끝 · RHEL 9.6 EUS). 끝나는 날을 못 찾은 유료 연장은 `end: null`(연장이 있다는 것만).
+- **끝난 지 오래된 판**(옛 Windows · Server 2003/2008 · SAC · CentOS 6 · Debian 8/9)은 날짜 없이 `state: 'ended'` 로만 실었다 — 출처가 하나뿐이어도 '이미 끝났다' 는 결론은
+  모든 출처가 같고, 정확한 날짜는 지금 판정을 바꾸지 않는다. Ubuntu 14.04 · RHEL 6 은 유료 연장이 아직 남았을 수 있어 넣지 않았다('기준 없음').
 - 제조사가 **월만** 밝힌 값(Ubuntu · Oracle)은 그달 마지막 날로 적었다 — 하루 단위 경계가 조금 늦을 수 있다.
 
 ## `rocky` — Rocky Linux (official)
@@ -32,24 +35,28 @@
 - Maintenance Support 끝 7 / 8 / 9 / 10 = 2024-06-30 / 2029-05-31 / 2032-05-31 / 2035-05-31(두 출처 일치 · Rocky · Alma 공식 일정과도 같다).
 - 최신 마이너 8.10 · 9.9 · 10.3 — AlmaLinux 9.9 · 10.3 공식 문서의 'compatible with RHEL 9.9 / 10.3' 과 두 출처 일치.
 - ELS: RHEL 7 은 2029-05-31(두 출처 일치). 8 · 9 · 10 의 ELS 끝은 두 출처가 다르다(Insights 2032 · 2035 · 2038 / endoflife 2033 · 2036 · 2039) → `end: null`.
-- EUS: 8.4 · 8.6 · 8.8 · 9.0 · 9.2 · 9.4 는 Insights 데이터 값(2026-12-01 기준 모두 지났다 — note 에 나오지 않는다). 9.6 EUS 는 05-30 · 05-31 로 어긋나 넣지 않았다.
-  그래서 최신 마이너가 아닌 RHEL 은 'EUS(유료) 가입 여부에 따라 지원될 수 있습니다 — 그 기한은 기준 표에 없습니다' 로 말한다.
+- EUS(1곳 — Insights 데이터): 8.4 2023-05-31 · 8.6 2024-05-31 · 8.8 2025-05-31 · 9.0 2024-05-31 · 9.2 2025-05-31 · 9.4 2026-04-30. 9.6 EUS 는 05-30 · 05-31 로 어긋나 넣지 않았다.
+  판정 설명: 그 마이너의 EUS 끝이 표에 있고 지났으면 'EUS 도 그날 끝났습니다', 남았으면 'EUS(유료) 가입 시 그날까지', 표에 없으면 'EUS 기한은 기준 표에 없습니다'(5축 점검 B-1).
 
 ## `oracle` — Oracle Linux (official · 월 단위)
 
 출처: https://www.oracle.com/a/ocom/docs/elsp-lifetime-069338.pdf (Lifetime Support Policy: Coverage for Oracle Open Source Service Offerings, 2026-02-27).
-Premier / Extended: OL7 2024-12 / 2029-07 · OL8 2029-07 / 2032-07 · OL9 2032-06 / 2035-06(그달 마지막 날로 적음). 최신 업데이트 정책은 확인하지 못해 주 버전만 본다(policy 'major').
+Premier / Extended: OL7 2024-12 / 2029-07 · OL8 2029-07 / 2032-07 · OL9 2032-06 / 2035-06 → 표에는 그달 마지막 날로
+OL7 2024-12-31 / 2029-07-31 · OL8 2029-07-31 / 2032-07-31 · OL9 2032-06-30 / 2035-06-30. 최신 업데이트 정책은 확인하지 못해 주 버전만 본다(policy 'major').
 
 ## `centos` · `centos-stream` — CentOS (official)
 
 출처: https://www.centos.org/cl-vs-cs/ · https://www.centos.org/download/ (게시 원본 gitlab.com/CentOS/promo/centos.org, 커밋 9a0cc23 · 2026-10-29).
 CentOS Linux 7 / 8 = 2024-06-30 / 2021-12-31 · Stream 8 / 9 / 10 = 2024-05-31 / 2027-05-31(예정) / 2030-05-31(예정).
+CentOS 6 은 `state: 'ended'`(indirect · endoflife.date 2020-11-30 — 날짜는 싣지 않음).
 
 ## `ubuntu` — Ubuntu (official · 월 단위)
 
 출처: https://ubuntu.com/about/release-cycle (직접 열람). 표준 지원 / ESM(Ubuntu Pro) / Legacy 애드온:
 16.04 2021-04 / 2026-05 / 2031-05 · 18.04 2023-05 / 2028-05 / 2033-05 · 20.04 2025-05 / 2030-05 / 2035-05 · 22.04 2027-05 / 2032-05 / 2037-05 ·
-24.04 2029-05 / 2034-05 / 2039-05 · 26.04 2031-05 / 2036-05 / 2041-05 · 26.10(비 LTS) 2027-07. 그달 마지막 날로 적음.
+24.04 2029-05 / 2034-05 / 2039-05 · 26.04 2031-05 / 2036-05 / 2041-05 · 26.10(비 LTS) 2027-07. 표에는 그달 마지막 날로:
+16.04 2021-04-30 / 2026-05-31 / 2031-05-31 · 18.04 2023-05-31 / 2028-05-31 / 2033-05-31 · 20.04 2025-05-31 / 2030-05-31 / 2035-05-31 · 22.04 2027-05-31 / 2032-05-31 / 2037-05-31 ·
+24.04 2029-05-31 / 2034-05-31 / 2039-05-31 · 26.04 2031-05-31 / 2036-05-31 / 2041-05-31 · 26.10 2027-07-31.
 (endoflife.date 는 22.04 를 2027-06-01 · 2032-04-21 로 일 단위로 적는다 — 공식 페이지의 월 표기를 따랐다.)
 
 ## `debian` — Debian (indirect)
@@ -57,6 +64,7 @@ CentOS Linux 7 / 8 = 2024-06-30 / 2021-12-31 · Stream 8 / 9 / 10 = 2024-05-31 /
 wiki.debian.org 를 열지 못했다. Debian 공식 패키지 `distro-info-data`(debian.csv, 2026.10.12)와 endoflife.date 가 맞는 값.
 정규 보안 지원 끝 / LTS 끝: 10 2022-09-10 / 2024-06-30 · 11 2024-08-14 / 2026-08-31 · 12 2026-07-11 / 2028-06-30 · 13 2028-08-09 / 2030-06-30(예정).
 LTS 는 무료 공동체 지원이라 '지원 중' 으로 두고 정규 지원이 끝난 뒤에는 note 로 밝힌다. 유료 ELTS 는 공식 출처가 아니라 넣지 않았다.
+Debian 8 · 9 는 `state: 'ended'`(indirect · LTS 끝 2020-06-30 · 2022-07-01 — 날짜는 싣지 않음).
 
 ## `sles` — SUSE Linux Enterprise Server (indirect)
 
@@ -72,20 +80,41 @@ suse.com/lifecycle 을 열지 못했다. 릴리스 노트 원본(github.com/SUSE
 ## `windows-server` — Windows Server
 
 - 2012 · 2012 R2(official): 연장 지원 끝 2023-10-10 · ESU 끝 2026-10-13 — https://learn.microsoft.com/windows-server/get-started/extended-security-updates-overview (원본 MicrosoftDocs/windowsserverdocs, 커밋 b640f2c · 2026-11-20).
-- 2016 · 2019 · 2022 · 2025(indirect): endoflife.date(원문 https://learn.microsoft.com/windows/release-health/windows-server-release-info)와 웹 검색 요약이 맞는 값 —
-  연장 지원 끝 2027-01-12(ESU 2030-01-12) · 2029-01-09 · 2031-10-14 · 2034-11-14. 2025 는 검색 요약에 일자가 없어 endoflife.date 값을 썼다.
+- 2016 · 2019 · 2022(indirect · 2곳 일치 — endoflife.date(원문 https://learn.microsoft.com/windows/release-health/windows-server-release-info)와 웹 검색 요약): 연장 지원 끝 2027-01-12 · 2029-01-09 · 2031-10-14.
+  2016 의 ESU 2030-01-12 는 1곳(endoflife.date).
+- 2025(indirect): 종료일이 어긋난다(검색 요약 2034-10 · endoflife.date 2034-11-14) → 날짜 없이 `state: 'active'`.
+- 2003 · 2008 · 2008 R2 · SAC 1709 ~ 20H2: `state: 'ended'`(indirect · endoflife.date). 연간 채널 23H2(AC 23H2)는 2026-05-12(1곳 — endoflife.date).
+  이름에 연도가 없는 서버('Windows Server Datacenter')는 반기 · 연간 채널로 본다(같은 빌드의 LTSC 와 기한이 다르다 — 5축 점검 A-7).
 
-## `windows-10` · `windows-11` — Windows 클라이언트 (indirect)
+## `windows-10` · `windows-11` · `windows-legacy` — Windows 클라이언트 (indirect)
 
-learn.microsoft.com 을 열지 못했다. endoflife.date(원문 https://learn.microsoft.com/windows/release-health/release-information · windows11-release-information)와 웹 검색 요약이 맞는 값.
-Enterprise · Education(IoT 는 endIot) 과 그 밖 에디션(endOther)의 끝이 다르다. Windows 10 22H2 는 2025-10-14 끝 · ESU 2028-10-10. LTSC 2019 2029-01-09 · LTSC 2021 2027-01-12(IoT 2032-01-13).
-Windows 11 Enterprise / 그 밖: 21H2 2024-10-08 / 2023-10-10 · 22H2 2025-10-14 / 2024-10-08 · 23H2 2026-11-10 / 2025-11-11 · 24H2 2027-10-12 / 2026-10-13 ·
-25H2 2028-10-10 / 2027-10-12 · 26H1 2029-03-13 / 2028-03-14 · 26H2 2029-10-09 / 2028-10-10 · LTSC 2024 2029-10-09(IoT 2034-10-10).
+learn.microsoft.com 을 열지 못했다. 원천은 endoflife.date(원문 https://learn.microsoft.com/windows/release-health/release-information · windows11-release-information)이고,
+웹 검색 요약과도 맞은 값은 '2곳', 아니면 '1곳'. Enterprise · Education(IoT 는 endIot)과 그 밖 에디션(endOther)의 끝이 다르다('Pro Education' 은 그 밖 — 5축 점검 B-5).
+에디션을 못 읽은 VM 은 두 갈래의 판정이 다르면 '에디션 모름'(판정 보류)이다.
+
+Windows 10 — Enterprise · Education / 그 밖:
+- 2곳: 1909 2022-05-10 / 2021-05-11 · 21H2 2024-06-11 / 2023-06-13 · 22H2 2025-10-14(ESU 2028-10-10) · LTSC 2019 2029-01-09 · LTSC 2021 2027-01-12.
+- 1곳: 1507 2017-05-09 · 1511 2017-10-10 · 1607 2019-04-09 / 2018-04-10 · 1703 2019-10-08 / 2018-10-09 · 1709 2020-10-13 / 2019-04-09 · 1803 2021-05-11 / 2019-11-12 ·
+  1809 2021-05-11 / 2020-11-10 · 1903 2020-12-08 · 2004 2021-12-14 · 20H2 2023-05-09 / 2022-05-10 · 21H1 2022-12-13 · LTSB 2015 2025-10-14 · LTSB 2016 2026-10-13(ESU 2029-10-13) ·
+  LTSC 2021 의 ESU 2030-01-12 · LTSC 2021 IoT 2032-01-13.
+
+Windows 11 — Enterprise · Education / 그 밖:
+- 2곳: 21H2 2024-10-08 · 22H2 2025-10-14 · 23H2 2026-11-10 · 24H2 2027-10-12(Enterprise 쪽).
+- 1곳: 21H2 / 22H2 / 23H2 / 24H2 의 그 밖 에디션 2023-10-10 · 2024-10-08 · 2025-11-11 · 2026-10-13 · 25H2 2028-10-10 / 2027-10-12(검색 요약 2028-10-11 과 하루 어긋남 — 패치 화요일 10-10 을 따랐다) ·
+  26H1 2029-03-13 / 2028-03-14 · 26H2 2029-10-09 / 2028-10-10 · LTSC 2024 2029-10-09(IoT 2034-10-10).
+
+옛 클라이언트(`windows-legacy` — XP · Vista · 7 · 8 · 8.1): `state: 'ended'`(endoflife.date — 7 SP1 2020-01-14 · 8 2016-01-12 · 8.1 2023-01-10 · Vista 2017-04-11 · XP 2014-04-08 · 날짜는 싣지 않음).
 
 ## Windows 빌드 → 릴리스(`osIdentity.js`)
 
 Microsoft Learn 문제 해결 문서(원본 MicrosoftDocs/SupportArticles-docs)의 업데이트 표로 14393 · 17763 · 18363 · 19045 · 20348 · 22000 · 22621 · 22631 · 26100 을 확인했다(official).
-9200(2012) · 9600(2012 R2) · 19044(21H2) · 26200(25H2) · 26300(26H2) · 28000(26H1)은 endoflife.date 의 판 번호로 확인했다(indirect).
+그 밖(indirect · endoflife.date 의 판 번호 'latest'): 2600(XP) · 3790(Server 2003) · 6000 ~ 6003(Vista · Server 2008) · 7600 · 7601(7 · Server 2008 R2) · 9200(8 · Server 2012) · 9600(8.1 · Server 2012 R2) ·
+10240(1507 · LTSB 2015) · 10586(1511) · 15063(1703) · 16299(1709) · 17134(1803) · 18362(1903) · 19041(2004) · 19042(20H2) · 19043(21H1) · 19044(21H2 · LTSC 2021) · 25398(Server 연간 채널 23H2) ·
+26200(25H2) · 26300(26H2) · 28000(26H1). 같은 빌드를 서버와 클라이언트가 함께 쓰므로 보고된 이름이 없으면 종류를 짐작하지 않는다.
+
+## 넣지 않은 것(기준 없음으로 남는다)
+
+Ubuntu 비 LTS(26.10 제외) · Ubuntu 14.04 · RHEL 6 · SLES 12 SP4 이하 · 15 GA ~ SP2 · SLES 16 · Oracle 10 · Fedora · Amazon Linux · openSUSE Leap — 다음 갱신 때 출처를 찾아 넣는다.
 
 ## 다시 확인할 것(다음 릴리스)
 

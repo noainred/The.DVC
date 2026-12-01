@@ -240,17 +240,18 @@ export function probeFileName(now = new Date()) {
 /* ------------------------------ v3.62 실제 OS 2단계 — 분류 결과 · 원인 미상 분해 ------------------------------ */
 
 /** 지원 상태 키(서버 inventory/osLifecycle.js LIFE_STATUS) → 화면 이름 · 배지 색. 심한 것부터. */
-export const LIFE_ORDER = Object.freeze(['ended', 'standardEnded', 'notLatestMinor', 'extendedKernel', 'minorUnknown', 'unknown', 'supported']);
+export const LIFE_ORDER = Object.freeze(['ended', 'standardEnded', 'notLatestMinor', 'extendedKernel', 'minorUnknown', 'editionUnknown', 'unknown', 'supported']);
 export const LIFE_TEXT = Object.freeze({
   ended: '지원 종료',
   standardEnded: '표준 지원 종료 · 유료 연장 별도',
   notLatestMinor: '최신 마이너 아님',
   extendedKernel: '연장 지원 커널',
   minorUnknown: '마이너 모름',
+  editionUnknown: '에디션 모름',
   unknown: '기준 없음',
   supported: '지원 중',
 });
-export const LIFE_TONE = Object.freeze({ ended: 'red', standardEnded: 'amber', notLatestMinor: 'amber', extendedKernel: 'blue', minorUnknown: 'gray', unknown: 'gray', supported: 'green' });
+export const LIFE_TONE = Object.freeze({ ended: 'red', standardEnded: 'amber', notLatestMinor: 'amber', extendedKernel: 'blue', minorUnknown: 'gray', editionUnknown: 'gray', unknown: 'gray', supported: 'green' });
 
 /** 상태별 개수({key:n}) → 0 이 아닌 것만 심한 순서로 [{key, text, count, tone}]. */
 export function lifeBadges(status) {
@@ -258,14 +259,32 @@ export function lifeBadges(status) {
   return LIFE_ORDER.filter((k) => Number.isFinite(status[k]) && status[k] > 0).map((k) => ({ key: k, text: LIFE_TEXT[k], count: status[k], tone: LIFE_TONE[k] }));
 }
 
-/** 버전 행의 기한 글 — 표준 지원 끝 · 유료 연장 끝 · 최신 마이너. 기준이 없으면 '—'. */
+/**
+ * 버전 행의 기한 글 — 에디션마다 끝이 다르면 갈래별로, 아니면 표준 끝 · 유료 연장 단계(이름 · 끝)마다 · 최신 마이너(함대 보고로 정했으면 밝힌다). 기준이 없으면 '—'.
+ * 5축 점검 D-8: 유료 연장이 어느 단계인지 이름을 함께 싣는다(끝을 모르는 단계는 '끝 미확인').
+ */
 export function lifeDateText(v) {
   if (!v) return '—';
   const parts = [];
-  if (v.end) parts.push(v.extEnd ? `표준 ${v.end}` : `${v.end} 까지`);
-  if (v.extEnd) parts.push(`유료 연장 ${v.extEnd}`);
-  if (v.latest) parts.push(`최신 ${v.latest}`);
+  const ee = v.editionEnds;
+  if (ee && (ee.other || ee.iot)) {
+    if (ee.ent) parts.push(`Enterprise · Education ${ee.ent}`);
+    if (ee.other) parts.push(`그 밖 에디션 ${ee.other}`);
+    if (ee.iot) parts.push(`IoT ${ee.iot}`);
+  } else if (v.end) {
+    const steps = Array.isArray(v.ext) ? v.ext : [];
+    parts.push(steps.length ? `표준 ${v.end}` : `${v.end} 까지`);
+    for (const x of steps) parts.push(`${x.name} ${x.end || '끝 미확인'}`);
+  }
+  if (v.latest) parts.push(`최신 ${v.latest}${v.latestFrom === 'fleet' ? '(이 화면의 보고 기준)' : ''}`);
   return parts.join(' · ') || '—';
+}
+
+/** 기한 칸 정렬 열쇠 — 마지막 지원일(유료 연장 끝 → 표준 끝). 없으면 '—'(맨 뒤). */
+export function lifeSortKey(v) {
+  if (!v) return '—';
+  const ee = v.editionEnds;
+  return v.extEnd || v.end || (ee && (ee.ent || ee.other || ee.iot)) || '—';
 }
 
 /** 설정값과 다름 칸 — 다른 수, 비교하지 못한 VM 이 있으면 그 수를 함께(0 으로 섞지 않는다). */
@@ -275,6 +294,16 @@ export function configDiffText(o) {
   if (d == null) return '—';
   return `${n(d)}${o.configUnread > 0 ? ` · 비교 못 함 ${n(o.configUnread)}` : ''}`;
 }
+
+/** null 이 아닌 수의 합 — 하나라도 못 읽었으면 null(0 으로 채우지 않는다 · 5축 점검 D-9). */
+export function sumOrNull(...xs) {
+  let t = 0;
+  for (const x of xs) { if (!(typeof x === 'number' && Number.isFinite(x))) return null; t += x; }
+  return t;
+}
+
+/** '간접 확인' 의 뜻 — 표 아래 문장으로(마우스를 올려야 보이는 설명에 두지 않는다 · 5축 점검 D-10). */
+export const GRADE_NOTE = '‘간접 확인’ 은 제조사 원문을 직접 열지 못해 제조사 데이터 · 공식 패키지 · 원문 링크가 달린 집계 출처에서 가져온 기한입니다(원문 대조는 다음 릴리스).';
 
 /** 원인 미상 분해 칸 이름. */
 export const DIM_TEXT = Object.freeze({ vcenter: 'vCenter', esxi: 'ESXi 호스트 판', tools: 'Tools 판', hw: 'VM 하드웨어 판', configFamily: '설정된 OS 계열' });

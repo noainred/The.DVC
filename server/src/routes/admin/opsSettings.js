@@ -68,7 +68,7 @@ export function scopedOsProbe(user, snap, { vcenterId = '', statuses = null, now
   return {
     // 31회차: vCenter 별 호스트 수 — 인벤토리가 실렸는가(VM 0 인 점검 중 vCenter 를 '인벤토리 없음' 으로 말하지 않게).
     // v3.62: 호스트(같은 범위)의 ESXi 판 — 원인 미상 분해가 VM 의 호스트 판으로 센다.
-    ...buildOsProbe(vms, vcenters, st, { now, hostCounts: countBy(snap?.hosts, okVc), collectModes: registryModes(), hosts: (snap?.hosts || []).filter((h) => okVc(h.vcenterId)) }),
+    ...buildOsProbe(vms, vcenters, st, { now, hostCounts: countBy(snap?.hosts, okVc), collectModes: registryModes(), hosts: (Array.isArray(snap?.hosts) ? snap.hosts : []).filter((h) => h && typeof h === 'object' && okVc(h.vcenterId)) }),
     collect: { cfgEnabled: !!settings.vmCfgScan, osEnabled: !!settings.vmOsScan, refreshMs: num(settings.vmOsRefreshMs), perCycle: num(settings.vmOsPerCycle), unreadableRetryMs: settings.vmOsScan ? osUnreadableRetryMs(settings.vmOsRefreshMs) : null },   // 23회차: 꺼졌으면 다시 묻지 않는다
     ...(demo ? { demo: true } : {}),
     ...(allowed ? { scoped: true } : {}),
