@@ -98,7 +98,7 @@ describe('2026-11-27 6회차 수정 — 되돌리기 미리 보기 자리 · 랙
   });
   it('랙 머리글: 이름은 줄임표 + title · 사용 U 는 줄어들지 않는다(가린 이름이 넘쳐 사용 U 를 밀어냈다)', () => {
     expect(TOOL).toContain("<strong title={rack.name} style={{ ...mono, fontSize: 14, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', flex: '0 1 auto' }}>{rack.name}</strong>");
-    expect(TOOL).toContain("<span style={{ fontSize: 11, color: 'var(--text-dim)', flexShrink: 0 }}>{rack.totalsStale");
+    expect(TOOL).toContain("<span style={{ fontSize: 11, color: 'var(--text-dim)', flexShrink: 0, marginLeft: 'auto' }}>{rack.totalsStale");   // 9회차 F1: 줄 · 용도가 아래 줄로 가서 사용 U 가 오른쪽 끝
   });
   it('seenKeyOf · forgetItemsOf: 종류와 값을 함께 키로 · 목록에 없는 키는 버린다', () => {
     const stale = [{ kind: 'h', key: 'a.example' }, { kind: 't', key: 'a.example' }, { kind: 't', key: 'TAG1' }];

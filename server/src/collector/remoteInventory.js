@@ -92,11 +92,19 @@ function pickLeaves(src, keys, subArrays, scalarArrays) {
  * v2.732(점검 2회차 B4-04): 인벤토리 수집 시각 → epoch ms(못 읽으면 null). 숫자·숫자 글자는 numOrNull, 그 밖의 글자(ISO)만
  * Date.parse 에 넘긴다(숫자 글자를 Date.parse 에 넘기면 연도로 읽힌다 — v2.562 규약). idrac/gpuCount.js tsMs 와 같은 규칙.
  */
+// 9회차 랙 반증 F7 · S9-2(재현): V8 Date.parse 는 앞뒤 낱말 · 괄호 주석을 건너뛰어 'Jan 2025 (admin pw …, bmc 10.77.66.55)' · 'secret-bmc.corp.example 2025' 도
+//   시각으로 읽었다 — 글자는 **ISO-8601 · RFC 1123(HTTP 날짜) 꼴만** Date.parse 에 넘긴다(우리 엣지는 수를 보낸다 — compactInv · redfish Date.now()).
+const ISO_TIME = /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
+const RFC1123 = /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d{1,2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4} \d{2}:\d{2}:\d{2} (?:GMT|UTC|[+-]\d{4})$/;
 function invTimeMs(v) {
   if (typeof v === 'boolean') return null;
   const n = numOrNull(v);
   if (n != null) return n;
-  if (typeof v === 'string' && v.trim()) { const p = Date.parse(v); return Number.isFinite(p) ? p : null; }
+  if (typeof v === 'string' && v.length <= 64) {
+    const t = v.trim();
+    if (!ISO_TIME.test(t) && !RFC1123.test(t)) return null;
+    const p = Date.parse(t); return Number.isFinite(p) ? p : null;
+  }
   return null;
 }
 /**
@@ -142,9 +150,10 @@ export function sanitizeRemoteInv(inv, { now = null } = {}) {
     if (ms != null && now != null && Number.isFinite(now) && ms > now) {
       out.collectedAt = now; out.edgeCollectedAt = ms;
     } else {
-      // 시각으로 읽히는 값만 받는다(2026-11-28 랙 8회차 S8-5: 엣지가 보낸 글자 'leak 10.77.66.55 …' 가 보관소까지 들어왔다 — '문자열 수치는 수로' 규약).
-      //   못 읽는 값은 null(못 읽은 값 — 0 이 아니다).
-      out.collectedAt = ms != null ? c0 : null;
+      // 시각으로 읽히는 값만 받고 **수(epoch ms)로** 둔다(2026-11-28 랙 8회차 S8-5: 엣지가 보낸 글자 'leak 10.77.66.55 …' 가 보관소까지 들어왔다 — '문자열 수치는 수로' 규약).
+      //   9회차 F7 · F8 · S9-2: 원문 글자를 남겨 Date.parse 가 느슨히 읽은 글이 그대로 보관됐고(서버 상세 응답에 원문), ISO 글자는 랙 연결 정보 · 부품 판정이 Number() 로
+      //   읽어 '못 읽음' 이 됐다 — 한 값을 두 판정이 다르게 다뤘다. 못 읽는 값은 null(못 읽은 값 — 0 이 아니다).
+      out.collectedAt = ms;
       const e = numOrNull(inv.edgeCollectedAt);
       if (e != null && ms != null && e > ms) out.edgeCollectedAt = e; // 이미 잘린 값의 재정리 — 원본 유지
     }

@@ -137,16 +137,17 @@ test('S8-5: 엣지가 보낸 수집 시각이 시각으로 읽히지 않는 글�
       assert.ok(!JSON.stringify(link).includes('10.77.66.55'));
     }
   } finally { RI.clearCollectorServers('edgeC'); }
-  // 시각으로 읽히는 값(수 · ISO)은 그대로
+  // 시각으로 읽히는 값(수 · ISO)은 수(epoch ms)로
   RI.setCollectorServers('edgeC2', 'kr', [{ id: 'ec2', name: 'ec2', serviceTag: 'ECSRV002', vcenterId: 'vc-a', inv: { collectedAt: 1764000000000 } },
     { id: 'ec3', name: 'ec3', serviceTag: 'ECSRV003', vcenterId: 'vc-a', inv: { collectedAt: '2025-11-24T15:00:00Z' } }]);
   try {
     assert.equal(RI.findRemoteServer('ec2')?.inv?.collectedAt, 1764000000000);
-    assert.equal(RI.findRemoteServer('ec3')?.inv?.collectedAt, '2025-11-24T15:00:00Z');
+    assert.equal(RI.findRemoteServer('ec3')?.inv?.collectedAt, Date.parse('2025-11-24T15:00:00Z'), 'ISO 는 수로(9회차 F8 — 글자로 두면 랙 연결 정보가 Number() 로 못 읽었다)');
   } finally { RI.clearCollectorServers('edgeC2'); }
 });
 
-test('S8-4: 범위 관리자 쓰기의 주소 색인은 조각 빌드(양보) — 결과는 동기 판과 같다 · 라우트가 조각 판을 쓴다', async () => {
+test('S8-4 · T2: 세대 색인의 주소 조각 빌드는 양보 두 자리(변형 고리 · 찾기 색인) 모두 — 수를 정확히 · 결과는 동기 판과 같다', async () => {
+  // 9회차 T2: 'n ≥ 5' 는 두 자리 중 한쪽만 있어도 통과했다(변형 고리 양보를 뺀 변이 n=14 · 색인을 동기로 만든 변이 n=5 생존) — 자리마다 센다.
   const hosts = Array.from({ length: 3000 }, (_, i) => `https://bmc-${i}.mgmt.example${i % 7 ? '' : '/ui'}`);
   let n = 0;
   const a = await M.hostIndexOfAsync(hosts, async () => { n += 1; });
@@ -154,8 +155,19 @@ test('S8-4: 범위 관리자 쓰기의 주소 색인은 조각 빌드(양보) �
   assert.deepEqual([...a.addrSet].sort(), [...b.addrSet].sort());
   assert.deepEqual([...a.hostIdx.set].sort(), [...b.hostIdx.set].sort());
   assert.deepEqual(a.hostIdx.lens, b.hostIdx.lens);
-  assert.ok(n >= Math.floor(hosts.length / 512), `양보 ${n}번`);
+  const { hostVariants } = await import(`${S}/auth/addressMask.js`);
+  let nIdx = 0;
+  await T.needleIndexOfAsync(hosts.flatMap((h) => hostVariants(h)), M.HOST_NEEDLE, async () => { nIdx += 1; });
+  const nLoop = Math.floor(hosts.length / 512);
+  assert.ok(nLoop > 0 && nIdx > 0, `두 자리 모두 양보할 만큼의 입력(고리 ${nLoop} · 색인 ${nIdx})`);
+  assert.equal(n, nLoop + nIdx, `양보 ${n}번 = 변형 고리 ${nLoop} + 찾기 색인 ${nIdx}`);
+});
+
+test('P9-1 · S9-1 배선: 범위 관리자의 시리얼 칸 검사는 색인을 만들지 않는다 · 쓰기 하나에 등록부 읽기 한 번', () => {
   const src = fs.readFileSync(new URL('../src/routes/api/rack.js', import.meta.url), 'utf8');
-  assert.ok(src.includes('else hostIx = await hostIndexOfAsync(fleetMaterial(scopeIdracServers(req, fleetServers(req.user)).servers).hosts, createYielder(15));'));
-  assert.ok(!/[^.]hostIndexOf\(/.test(src.replace(/hostIndexOfAsync/g, '')), '라우트는 동기 판을 쓰지 않는다');
+  const run = src.slice(src.indexOf('async function runOp('), src.indexOf('export const CENSUS_SAMPLE_MAX'));
+  assert.ok(run.length > 1000 && run.includes("case 'place.add'"), '전제: runOp 본문을 잘랐다');
+  assert.ok(run.includes('hit = await scopedSerialHostHit(sers, scopeIdracServers(req, fleetNow()).servers, ap);'), '범위 판정은 집합 판(scopedSerialHostHit)');
+  assert.ok(!/hostIndexOf(Async)?\(/.test(src), '라우트는 쓰기마다 찾기 색인을 만들지 않는다');
+  assert.equal(run.split('fleetServers(req.user)').length - 1, 1, '쓰기 하나에 등록부 읽기 한 번(fleetNow 가 나눠 쓴다)');
 });

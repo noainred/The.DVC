@@ -20,7 +20,7 @@ import { hostVariants } from '../auth/addressMask.js';
 import { createYielder } from '../util/timeSlice.js';
 import { HOST_MAX_LEN } from '../idrac/registry.js';
 import { dropInvisible, foldWidth } from './layout.js';
-import { tagIndexOf, tagIndexOfAsync, needleIndexOf, needleIndexOfAsync, tagKeyLength, TAG_KEY_MAX } from './textMask.js';
+import { tagIndexOf, tagIndexOfAsync, needleIndexOf, needleIndexOfAsync, needleForm, hasNeedle, tagKeyLength, TAG_KEY_MAX } from './textMask.js';
 import * as R from './db.js';
 
 /**
@@ -58,20 +58,38 @@ export const fleetServers = (user = null) => analysisServersWithRemote({ user, q
  * `invTags` = 인벤토리에서만 읽힌 태그도 넣는다(2회차 반증 B-1 — 인벤토리 조회는 메모리 캐시 한 번이다 · `invCache.getInventory`).
  * 돌려주는 값은 정리한(`cleanTag`) 글이다.
  */
+/** 서버 하나의 주소 재료(정리한 글 · 없으면 ''). */
+function hostOfServer(s) {
+  if (typeof s.host === 'string' && s.host) return cleanTag(s.host);
+  // host 없이 올라온 원격 서버는 id 가 관리 주소일 수 있다(2회차 점검 6) — 주소처럼 보이는 id(점 · 콜론이 든 것)만 넣는다.
+  //   서비스 태그 같은 id 까지 '주소' 로 넣으면 시리얼을 볼 수 있는 계정에게도 그 태그가 가려진다(3회차 점검 5).
+  if (s.id != null && /[.:]/.test(String(s.id))) return cleanTag(String(s.id));
+  return '';
+}
+/** 서버 하나의 재료를 목록에 더한다(`fleetMaterial` · `fleetMaterialAsync` 공용). */
+function addMaterialOf(s, invTags, hosts, tags) {
+  const h = hostOfServer(s); if (h) hosts.push(h);
+  if (typeof s.serviceTag === 'string' && s.serviceTag) { const t = cleanTag(s.serviceTag); if (t) tags.push(t); }
+  if (invTags) {   // 등록부 칸이 있어도 인벤토리 값이 다를 수 있다(손으로 적은 태그 ≠ 장비가 답한 태그) — 둘 다 재료로
+    let t = ''; try { t = invForServer(s)?.system?.serviceTag; } catch { t = ''; }
+    if (typeof t === 'string' && t && t !== s.serviceTag) { const c = cleanTag(t); if (c) tags.push(c); }
+  }
+}
 export function fleetMaterial(all, { invTags = false } = {}) {
   const hosts = []; const tags = [];
-  for (const s of all || []) {
-    if (typeof s.host === 'string' && s.host) hosts.push(cleanTag(s.host));
-    // host 없이 올라온 원격 서버는 id 가 관리 주소일 수 있다(2회차 점검 6) — 주소처럼 보이는 id(점 · 콜론이 든 것)만 넣는다.
-    //   서비스 태그 같은 id 까지 '주소' 로 넣으면 시리얼을 볼 수 있는 계정에게도 그 태그가 가려진다(3회차 점검 5).
-    else if (s.id != null && /[.:]/.test(String(s.id))) hosts.push(cleanTag(String(s.id)));
-    if (typeof s.serviceTag === 'string' && s.serviceTag) tags.push(cleanTag(s.serviceTag));
-    if (invTags) {   // 등록부 칸이 있어도 인벤토리 값이 다를 수 있다(손으로 적은 태그 ≠ 장비가 답한 태그) — 둘 다 재료로
-      let t = ''; try { t = invForServer(s)?.system?.serviceTag; } catch { t = ''; }
-      if (typeof t === 'string' && t && t !== s.serviceTag) tags.push(cleanTag(t));
-    }
-  }
-  return { hosts: hosts.filter(Boolean), tags: tags.filter(Boolean) };
+  for (const s of all || []) addMaterialOf(s, invTags, hosts, tags);
+  return { hosts, tags };
+}
+/**
+ * `fleetMaterial` 과 같은 결과를 조각으로(1,024대마다 `pause`) — 요청 경로의 흡수가 쓴다.
+ * 9회차 S9-3 · P9-3: 랙 요청 앞의 흡수(등록부 읽기 → 재료 모으기 → 기록 대조)가 한 덩어리 동기라 6만 대 엣지 홍수에서 포화 503 한 건이 이벤트 루프를 0.13~0.19초 막았다 —
+ *   모으기를 조각으로 나누고 단계 사이에 양보해 가장 긴 정지를 단계 하나 크기로 줄인다(합한 일은 같다 — '타협한 것' 은 rack.md 9회차 절).
+ */
+export async function fleetMaterialAsync(all, { invTags = false } = {}, pause = null) {
+  const hosts = []; const tags = [];
+  let i = 0;
+  for (const s of all || []) { addMaterialOf(s, invTags, hosts, tags); if ((++i & 1023) === 0 && pause) await pause(); }
+  return { hosts, tags };
 }
 
 // 인벤토리 태그까지 모으는 간격 — 등록부 칸(주소 · 등록 태그)은 매번 흡수한다(싸다 — 집합 대조뿐). 인벤토리 훑기는 서버마다 캐시를 한 번 보므로 간격을 둔다.
@@ -83,9 +101,11 @@ export function _resetAbsorbForTest() { _invAt = 0; }
  * 등록부의 지금 재료를 기록에 흡수한다(새 값만 — `rack/db.js maskAbsorb`). 기록을 읽지 못하면 던진다(`R.MaskUnavailable`).
  * @param {object[]} all  `fleetServers()` 결과   @param {{ forceInv?: boolean }} [o]
  */
-export async function absorbFleet(all, { forceInv = false, out = null } = {}) {
+export async function absorbFleet(all, { forceInv = false, out = null, pause = null } = {}) {
   const inv = forceInv || Date.now() - _invAt >= INV_EVERY_MS;
-  const m = fleetMaterial(all, { invTags: inv });
+  if (pause) await pause();   // 등록부 읽기(부르는 쪽 · 동기)와 모으기 사이 — 부르는 쪽이 읽기 **전에** 만든 양보기를 넘기면 그 읽기가 길었을 때 여기서 한 번 양보한다
+  const m = pause ? await fleetMaterialAsync(all, { invTags: inv }, pause) : fleetMaterial(all, { invTags: inv });
+  if (pause) await pause();   // 모으기와 기록 대조 사이(대조는 공유 기록을 바꾸므로 한 덩어리로 둔다 — `rack/db.js maskAbsorb`)
   // out.shortBy = 메모리 상한 때문에 담지 못한 지금 값의 수(종류별 — 라우트가 조회 계정에 503). 태그 목록은 인벤토리까지 모았을 때만 '지금 값 전부'(8회차 N8-3).
   const gen = await R.maskAbsorb(m.hosts, m.tags, { out, complete: { h: true, t: inv } });
   if (inv) _invAt = Date.now();   // 흡수를 마친 뒤에 간격을 시작한다(못 마친 흡수가 간격만 먹지 않게)
@@ -113,7 +133,7 @@ export async function materialIndex() {
 }
 // 글 속 주소 찾기 색인의 길이 — 상한은 등록부 host 상한(`idrac/registry.js HOST_MAX_LEN` 2,048)과 같게: 255자 넘는 주소(경로가 붙은 URL)도 글 속에서 찾는다
 //   (7회차 C5: 예전 상한 255 라 그런 주소는 이름 통째가 같을 때만 가렸다. 파일에는 255자까지만 남긴다 — `rack/db.js` ⓓ).
-const HOST_NEEDLE = Object.freeze({ min: 3, max: HOST_MAX_LEN });
+export const HOST_NEEDLE = Object.freeze({ min: 3, max: HOST_MAX_LEN });
 async function buildIndex(gen, hosts, tags) {
   const pause = createYielder(15);
   const { addrSet, hostIdx } = await hostIndexOfAsync(hosts, pause);
@@ -133,8 +153,9 @@ export function hostIndexOf(hosts) {
   return { addrSet, hostIdx: needleIndexOf(variants, HOST_NEEDLE) };
 }
 /**
- * 같은 색인을 조각으로(512개마다 · 색인 꼬리까지 양보) — 세대 색인(`materialIndex`)과 시리얼 칸 입력 검사(범위 관리자 — 쓰기마다 자기 범위 서버로)가 쓴다.
- * 8회차 S8-4: 입력 검사가 동기 판(`hostIndexOf`)으로 쓰기마다 만들어 7,000대 32~65ms · 엣지 홍수(6만 대 · 256자) 1.7~2.6초 동안 이벤트 루프를 막았다.
+ * 같은 색인을 조각으로(512개마다 · 색인 꼬리까지 양보) — 세대 색인(`materialIndex`)이 쓴다.
+ * 8회차 S8-4: 시리얼 칸 입력 검사가 동기 판(`hostIndexOf`)으로 쓰기마다 만들어 7,000대 32~65ms · 엣지 홍수(6만 대 · 256자) 1.7~2.6초 동안 이벤트 루프를 막았다
+ *   (9회차에 그 검사는 색인을 만들지 않게 바꿨다 — 아래 `scopedSerialHostHit`).
  */
 export async function hostIndexOfAsync(hosts, pause) {
   const addrSet = new Set(); const variants = [];
@@ -146,22 +167,66 @@ export async function hostIndexOfAsync(hosts, pause) {
   return { addrSet, hostIdx: await needleIndexOfAsync(variants, HOST_NEEDLE, pause) };
 }
 /**
- * 재료를 보내는 쪽(중앙 등록부 · 수집 서버)별로 **기록 파일에 들지 못한 지금 값**(메모리 몫에만 있거나 담지 못한 값)의 수 — 많은 순 10곳.
+ * 시리얼 칸 입력 검사(범위 관리자) — 쓰는 사람이 볼 수 있는 서버(`servers` — 범위로 자른 등록부)의 등록 주소가 시리얼 글 속에 있는가.
+ * 판정은 세대 색인으로 하는 `textMaskOf(...).hasHost` 와 같다(주소 통째 일치 + 글 속 찾기 · 경계 규칙 같음 — 시험이 무작위로 대조한다).
+ * 9회차 P9-1 · S9-1(재현): 쓰기마다 범위 서버 전부로 찾기 색인을 만들어 6만 대 엣지 홍수에서 쓰기 한 건 CPU 2.5초, 동시 쓰기의 조각 빌드가 겹쳐 힙이
+ *   동시 수만큼 늘었다(1GB 상한 · 동시 4건에서 고갈). 시리얼 칸은 64자 상한이라 **글보다 긴 주소는 들 수 없다** — 글 길이 이하의 변형만 집합에 담고(색인 없음)
+ *   글의 부분 문자열을 집합에서 찾는다. 일은 범위 서버 수에 비례하고 후보 글과는 무관하다(걸리는 시간이 다른 법인 등록 여부의 단서가 되지 않게 — 7회차 S7-1).
+ * @param {string[]} texts  시리얼 칸 값(주 시리얼 · 추가 시리얼)  @param {object[]} servers  범위로 자른 등록부  @param {Function} [pause]  `createYielder`
+ */
+export async function scopedSerialHostHit(texts, servers, pause = null, stats = null) {
+  const probes = (texts || []).map((x) => foldWidth(dropInvisible(String(x ?? '')))).filter(Boolean);
+  if (!probes.length) return false;
+  const eq = new Set(probes.map((p) => p.trim().toLowerCase()));
+  let maxLen = 0; for (const p of probes) if (p.length > maxLen) maxLen = p.length;
+  const needles = new Set(); let whole = false;
+  let i = 0;
+  for (const s of servers || []) {
+    const h = hostOfServer(s);
+    if (h) {
+      for (const v of hostVariants(h)) {
+        if (!whole && eq.has(v.toLowerCase())) whole = true;
+        if (v.trim().length <= maxLen) { const n = needleForm(v); if (n.length >= HOST_NEEDLE.min) needles.add(n); }   // 길이 거르기 먼저 — 글보다 긴 주소는 소문자로 만들지도 않는다(`needleForm` 은 길이를 바꾸지 않는다)
+      }
+    }
+    if ((++i & 1023) === 0 && pause) await pause();
+  }
+  if (stats) { stats.needles = needles.size; stats.maxLen = maxLen; }   // 시험용 — 집합이 글 길이 이하의 주소만 담는지
+  return whole || probes.some((p) => hasNeedle(p, needles, { min: HOST_NEEDLE.min, max: maxLen }));
+}
+/**
+ * 재료를 보내는 쪽(중앙 등록부 · 수집 서버)별로 **기록 파일에 들지 못한 지금 값**(메모리 몫에만 있거나 담지 못한 값)의 수 — 10곳.
  * 포화(조회 계정 503) 때 관리자가 원인 수집 서버를 찾게 한다(8회차 S8-2: 원인이 화면에 없고, 안내는 듣지 않는 '기록 정리' 를 가리켰다). **값은 싣지 않는다** — 수만.
- * @param {object[]} all  `fleetServers()` 결과  @param {{ hosts:Set, tags:Set }} st  `R.maskState()`
+ *  · `values` = 그 쪽이 보내는 서로 다른 값의 수(같은 쪽이 같은 값을 두 번 보내도 하나).
+ *  · `only` = 그 가운데 **그 쪽만** 보내는 값의 수 — 그 쪽을 끄면 실제로 빠지는 값. 순서는 `only` 많은 순 → `values` 많은 순 → 이름.
+ * 9회차 S9-5(재현): 서버별로 더하기만 해, 두 수집 서버가 같은 목록을 올리면(엣지 이전 · 재배정 · 복제) 둘 다 2만으로 맨 앞에 서고 1위를 꺼도 503 이 풀리지 않았다
+ *   (하나만 끄면 풀리는 3위는 아래). 합계도 실제 값 수보다 컸다.
+ * @param {object[]} all  `fleetServers()` 결과  @param {{ hosts:Set, tags:Set }} st  `R.maskState()`(hosts · tags = 기록 파일의 값)
  */
 export async function materialSources(all, st, pause) {
-  const by = new Map();
+  const srcOf = new Map();   // 'h\0값' · 't\0값' → 보내는 쪽 이름(하나) | Set(둘 이상)
+  const note = (k, src) => {
+    const cur = srcOf.get(k);
+    if (cur === undefined) srcOf.set(k, src);
+    else if (typeof cur === 'string') { if (cur !== src) srcOf.set(k, new Set([cur, src])); } else cur.add(src);
+  };
   let i = 0;
   for (const s of all || []) {
+    const src = s.remote ? `collector:${s.collectorId || '?'}` : 'central';
     const { hosts, tags } = fleetMaterial([s], { invTags: true });
-    let n = 0;
-    for (const h of hosts) if (!st.hosts.has(h)) n += 1;
-    for (const t of tags) if (!st.tags.has(t) && tagKeyLength(t) <= TAG_KEY_MAX) n += 1;   // 키가 64자를 넘는 태그는 재료가 아니다(흡수하지 않는다)
-    if (n) { const key = s.remote ? `collector:${s.collectorId || '?'}` : 'central'; by.set(key, (by.get(key) || 0) + n); }
-    if ((++i & 1023) === 0) await pause();
+    for (const h of hosts) if (!st.hosts.has(h)) note(`h\u0000${h}`, src);
+    for (const t of tags) if (!st.tags.has(t) && tagKeyLength(t) <= TAG_KEY_MAX) note(`t\u0000${t}`, src);   // 키가 64자를 넘는 태그는 재료가 아니다(흡수하지 않는다)
+    if ((++i & 1023) === 0 && pause) await pause();
   }
-  return [...by.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10).map(([source, values]) => ({ source, values }));
+  const values = new Map(); const only = new Map();
+  const inc = (m, k) => m.set(k, (m.get(k) || 0) + 1);
+  for (const v of srcOf.values()) {
+    if (typeof v === 'string') { inc(values, v); inc(only, v); } else for (const x of v) inc(values, x);
+    if ((++i & 4095) === 0 && pause) await pause();
+  }
+  return [...values.entries()].map(([source, n]) => ({ source, values: n, only: only.get(source) || 0 }))
+    .sort((a, b) => b.only - a.only || b.values - a.values || (a.source < b.source ? -1 : a.source > b.source ? 1 : 0))
+    .slice(0, 10);
 }
 /** 법인 원장 시리얼의 작은 색인(요청 안에서 법인마다 한 번). */
 export const corpTagIndexOf = (serials) => tagIndexOf(realTags(serials));

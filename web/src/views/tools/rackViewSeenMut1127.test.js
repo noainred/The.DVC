@@ -83,12 +83,17 @@ describe('7회차 화면 수정', () => {
     const TOOL = strip(fs.readFileSync(path.join(here, 'RackTool.jsx'), 'utf8'));
     expect(TOOL).toContain('{restoreConfirmText(corpName, selVid, !!detail.restore)}');
   });
-  it('U1: 랙 머리글의 줄 · 용도 글은 남는 폭만 쓴다(기본 폭 0) — 짧은 랙 이름을 줄임표로 밀어내지 않는다', () => {
+  it('U1 · 9회차 F1: 줄 · 용도는 머리글이 아니라 아래 줄에(줄바꿈) — 짧은 이름을 밀어내지 않고, 가린 이름 · 긴 이름에서도 사라지지 않는다', () => {
     const TOOL = strip(fs.readFileSync(path.join(here, 'RackTool.jsx'), 'utf8'));
     const head = TOOL.slice(TOOL.indexOf('<strong title={rack.name}'), TOOL.indexOf('세로 PDU A'));
-    expect(head).toContain("flex: '0 1 auto'");
-    expect(head).toContain("flex: '1 1 0%', textAlign: 'right', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis'");
-    expect(head).not.toContain("marginLeft: 'auto'");
+    const line1 = head.slice(0, head.indexOf('</div>'));
+    expect(line1).toContain("flex: '0 1 auto'");
+    expect(line1).not.toContain('rackRowRoleText');
+    expect(line1).not.toContain('rack.role');
+    expect(head).toContain("{rackRowRoleText(rack) ? <span data-rack-rowrole=\"\" style={{ flex: '1 1 100%', minWidth: 0, fontSize: 11, overflowWrap: 'anywhere' }}>{rackRowRoleText(rack)}</span> : null}");
+    expect(V.rackRowRoleText({ row: 'B', role: '코어' })).toBe('B 줄 · 코어');
+    expect(V.rackRowRoleText({ row: '', role: '' })).toBe('');
+    expect(V.rackRowRoleText(null)).toBe('');
   });
 });
 
@@ -104,13 +109,13 @@ describe('8회차 S8-2: 포화 안내', () => {
     expect(V.saturationText({ short: { h: 0, t: 7 } }).text).toMatch(/^범위가 정해진 조회 계정의/);
     expect(V.saturationText({ short: { h: '3', t: null } })).toBe(null);
   });
-  it('seenCapText — 메모리 몫이 90% 이상 차도 경고', () => {
-    expect(V.seenCapText({ hosts: 1, tags: 1, max: 200000, overflow: 45000, overMax: 50000 }).warn).toBe(true);
-    expect(V.seenCapText({ hosts: 1, tags: 1, max: 200000, overflow: 44999, overMax: 50000 }).warn).toBe(false);
-    expect(V.seenCapText({ hosts: 1, tags: 1, max: 200000, overflow: 50000 }).warn).toBe(false);
+  it('seenCapText — 메모리 몫이 종류 하나라도 90% 이상 차면 경고(9회차 F4 — 종류별로 견준다)', () => {
+    expect(V.seenCapText({ hosts: 1, tags: 1, max: 200000, overflow: 45000, overflowBy: { h: 45000, t: 0 }, overMax: 50000 }).warn).toBe(true);
+    expect(V.seenCapText({ hosts: 1, tags: 1, max: 200000, overflow: 44999, overflowBy: { h: 44999, t: 0 }, overMax: 50000 }).warn).toBe(false);
+    expect(V.seenCapText({ hosts: 1, tags: 1, max: 200000, overflow: 50000, overflowBy: { h: 50000, t: 0 } }).warn).toBe(false);
   });
   it('배선 — 기록 관리 창이 포화 안내를 alert 로 그린다', () => {
     expect(seen).toContain('const sat = saturationText(material);');
-    expect(seen).toContain("{sat ? <div role=\"alert\" style={{ fontSize: 12, color: 'var(--red)', lineHeight: 1.6 }}>{sat.text}</div> : null}");
+    expect(seen).toContain("{sat ? <div role=\"alert\" style={{ fontSize: 12, color: 'var(--red)', lineHeight: 1.6, overflowWrap: 'anywhere' }}>{sat.text}</div> : null}");
   });
 });

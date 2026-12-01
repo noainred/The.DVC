@@ -133,10 +133,15 @@ function SeenRecords({ material, onChanged }) {
   const forget = async () => {
     if (!items.length) return;
     if (!window.confirm(`고른 ${items.length}건을 가림 재료 기록에서 지울까요? 그 값이 든 이름은 조회 계정에 다시 원문으로 보입니다(감사 로그에 남습니다).`)) return;
-    setBusy(true); setErr(null);
+    // 9회차 F2: 앞 지우기의 결과 문구를 먼저 지운다(실패해도 '1건을 지웠습니다.' 가 오류 상자 아래 남아 두 번째 지우기가 된 것처럼 읽혔다).
+    setBusy(true); setErr(null); setMsg('');
     try {
       const r = await postJson('/tools/rack/op', { op: 'mask.forget', items });
       setMsg(forgetResultText(r));
+      // 보낸 값은 목록에서 먼저 뺀다 — 다시 읽기가 실패해도 지운 행이 골라진 채 남아 같은 값을 또 지우게 되지 않게(9회차 F2)
+      const sent = new Set(items.map(seenKeyOf));
+      setList((l) => (l ? { ...l, stale: (l.stale || []).filter((x) => !sent.has(seenKeyOf(x))), staleTotal: Math.max(0, (l.staleTotal || 0) - sent.size) } : l));
+      setSel(new Set());
       await load({ keepMsg: true }); onChanged?.();
     } catch (e) { setErr(e); setBusy(false); }
   };
@@ -150,7 +155,8 @@ function SeenRecords({ material, onChanged }) {
         {/* 단추 글은 바뀌지 않는다(바쁠 때 글을 바꾸면 폭이 줄었다 — 7회차 화면 U5) · 진행은 아래 상태 줄이 알린다 */}
         <button type="button" aria-busy={busy} style={{ ...btn, opacity: busy ? 0.5 : 1, cursor: busy ? 'not-allowed' : 'pointer' }} disabled={busy} onClick={() => load()}>지금 등록부에 없는 기록 보기</button>
       </div>
-      {sat ? <div role="alert" style={{ fontSize: 12, color: 'var(--red)', lineHeight: 1.6 }}>{sat.text}</div> : null}
+      {/* 끊을 자리 없는 수집 서버 id(16진 48자 · '_' 로만 이은 이름)도 좁은 화면에서 줄을 바꾼다(9회차 F6 — 400px 에서 넘쳐 잘렸다) */}
+      {sat ? <div role="alert" style={{ fontSize: 12, color: 'var(--red)', lineHeight: 1.6, overflowWrap: 'anywhere' }}>{sat.text}</div> : null}
       <div style={{ fontSize: 12, color: 'var(--text-dim)', lineHeight: 1.6 }}>
         한 번 본 관리 주소 · 서비스 태그는 서버가 등록부에서 사라져도 기록에 남아 이름을 계속 가립니다. 잘못 들어간 값만 골라 지우세요.
       </div>

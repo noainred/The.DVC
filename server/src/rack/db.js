@@ -19,7 +19,7 @@ import zlib from 'node:zlib';
 import { config } from '../config.js';
 import { openSqlite, createLockRetry, chmodDbFiles } from '../util/sqliteOpen.js';
 import { createYielder } from '../util/timeSlice.js';
-import { placementIssue, overflowOnResize, serialKeyOf, foldWidth, LIMITS } from './layout.js';
+import { placementIssue, overflowOnResize, serialKeyOf, foldWidth, dropInvisible, cleanText, LIMITS } from './layout.js';
 import { tagKeyLength, TAG_KEY_MAX } from './textMask.js';
 import { buildSnapshot, validateSnapshot, countsOf, diffSnapshots, VERSION_KEEP, capExceeded, restorableSnapshot } from './versions.js';
 
@@ -37,22 +37,33 @@ export class RackError extends Error {
 const fail = (status, reason, extra) => { throw new RackError(status, reason, extra); };
 const newId = () => crypto.randomBytes(8).toString('hex');
 /**
- * 같은 이름이 이미 있는가 — 전각 · 반각을 같은 글로 본다(6회차 정확성 D2: 새 입력은 저장 전에 접히는데 옛 값이 전각이면 'ＤＣ２' 옆에 'DC2' 가 생겼다).
+ * 이름의 두 눈 — 중복 · 이름 바꾸기 판정이 같이 쓴다.
+ *  · `canonName` = 그 이름을 **지금 입력 정리**(`layout.js cleanText`)에 다시 넣으면 나오는 글. 화면은 받은 이름을 고치지 않고 그대로 보내므로,
+ *    옛 판(정리가 지금보다 덜 지우던 3.33~3.41)에 저장된 이름도 '그대로 저장' 이면 이것이 보낸 이름과 같다.
+ *  · `visName` = 눈에 보이는 글(보이지 않는 글자를 **지우고** 전각을 접은 글). 정리는 보이지 않는 글자를 공백으로 바꾸므로 'I<U+200B>W' 의 canon 은 'I W' 지만 화면에는 'IW' 로 보인다.
+ * 9회차 R9C-1(재현): 폭만 접어 비교해, 보이지 않는 글자가 든 옛 이름은 바꾸지 않고 저장해도 409 가 났고 그 옆에 눈으로 같은 이름('IW')이 새로 만들어졌다.
+ */
+const canonName = (v) => cleanText(String(v ?? ''), LIMITS.name);
+const visName = (v) => foldWidth(dropInvisible(String(v ?? ''))).trim();
+/**
+ * 같은 이름이 이미 있는가 — 눈에 같은 이름(전각 · 반각 · 보이지 않는 글자 차이) 또는 다시 저장하면 같아질 이름이면 '있다'.
  * 대소문자는 예전처럼 가른다. `rows` = 같은 범위(법인 · 데이터센터 · 전산실 · 전체)의 { id, name }.
+ * 6회차 정확성 D2: 새 입력은 저장 전에 접히는데 옛 값이 전각이면 'ＤＣ２' 옆에 'DC2' 가 생겼다.
  */
 function nameTaken(rows, name, ignoreId = '') {
-  const want = foldWidth(String(name ?? ''));
-  return (rows || []).some((r) => r && r.id !== ignoreId && foldWidth(String(r.name ?? '')) === want);
+  const vis = visName(name); const canon = canonName(name);
+  return (rows || []).some((r) => r && r.id !== ignoreId && (visName(r.name) === vis || canonName(r.name) === canon));
 }
 /**
  * 이름 바꾸기 판정 — 'same'(그대로 둔다 · 판 · 이력 없음) · 'taken'(409) · 'ok'. 데이터센터 · 전산실 · 랙이 같이 쓴다.
  * 7회차 C1: 이름 중복을 폭에 무관하게 보자, 전각 · 반각 쌍둥이('ＲＭ' · 'RM')가 이미 있는 옛 원장에서 **바꾸지 않은 이름**을 저장하면 409 가 났다.
- * 같은 글이면 그대로 · 폭만 다른 글(입력 정리가 전각을 접은 것)이 쌍둥이와 부딪히면 그대로 둔다(접으면 같은 이름이 둘이 된다) · 그 밖에 부딪히면 409.
+ * 같은 글이면 그대로 · 정리만 다른 글(입력 정리가 접거나 지운 것 — 폭 · 보이지 않는 글자)이 쌍둥이와 부딪히면 그대로 둔다(정리하면 같은 이름이 둘이 된다) ·
+ * 쌍둥이가 없으면 정리한 이름으로 바꾼다('Ｅ' → 'E') · 그 밖에 부딪히면 409. 9회차 R9C-1: 정리 차이를 폭만이 아니라 `canonName` · `visName` 으로.
  */
 function renameVerdict(rows, curName, name, id) {
   if (name === curName) return 'same';
   if (!nameTaken(rows, name, id)) return 'ok';
-  return foldWidth(String(curName ?? '')) === foldWidth(String(name ?? '')) ? 'same' : 'taken';
+  return canonName(curName) === canonName(name) || visName(curName) === visName(name) ? 'same' : 'taken';
 }
 
 export function rackDbError() { return _initError; }
@@ -62,9 +73,15 @@ export const rackDbFile = () => fileOf();
  * 시리얼 가림 재료가 있는 법인 전부 — 원장에 자료가 있는 법인(지운 법인 포함) ∪ 시리얼 기록만 남은 법인(랙 종류 이름을 가리는 데 쓴다).
  * 7회차 C3: 원장(rack_site)만 보면 데이터센터까지 다 지운 법인의 시리얼 기록이 빠져, 그 시리얼이 든 랙 종류 이름이 범위 계정에 원문으로 보였다.
  */
+// 9회차 R9C-5 · P9-2(재현): 두 표를 UNION 하면 시리얼 기록 표(지우지 않는다 — 장비 교체만큼 는다)를 통째로 훑어(SCAN) 목록 요청마다 행 수에 비례해 멈췄다
+//   (60만 행 43ms). 기록 표는 기본 키(corp_id, key)의 앞 칸으로 **법인 수만큼만 건너뛰어** 읽는다(재귀 CTE — 루트 CLAUDE.md '키별 값' 규약).
+export const LEDGER_CORPS_SQL = `WITH RECURSIVE s(c) AS (
+    SELECT (SELECT MIN(corp_id) FROM rack_serial_seen)
+    UNION ALL SELECT (SELECT corp_id FROM rack_serial_seen WHERE corp_id > s.c ORDER BY corp_id LIMIT 1) FROM s WHERE s.c IS NOT NULL)
+  SELECT corp_id AS c FROM rack_site UNION SELECT c FROM s WHERE c IS NOT NULL ORDER BY c`;
 export async function ledgerCorpIds() {
   const db = await need();
-  return db.prepare('SELECT corp_id AS c FROM rack_site UNION SELECT corp_id AS c FROM rack_serial_seen ORDER BY c').all().map((r) => r.c);
+  return db.prepare(LEDGER_CORPS_SQL).all().map((r) => r.c);
 }
 
 export async function openRackDb() {
@@ -607,7 +624,7 @@ export async function maskAbsorb(hosts = [], tags = [], { now = Date.now(), out 
   for (const k of MASK_KINDS) if (complete?.[k] !== false) { _matLastShort[k] = shortBy[k]; _matLastShort.at = now; }
   if (short && Date.now() - _matShortWarnAt >= 10 * 60_000) {
     _matShortWarnAt = Date.now();
-    console.warn(`[rack-db] 가림 재료가 기록 상한과 메모리 몫을 모두 넘어 지금 값 ${short}건을 담지 못했습니다 — 조회 계정 요청은 503 으로 답합니다. 랙 실장도 '가림 집계' 화면에 재료를 많이 보내는 수집 서버가 나옵니다 — 그 수집 서버의 고장을 고치거나 끄세요(10분에 한 번 알립니다).`);
+    console.warn(`[rack-db] 가림 재료가 기록 상한과 메모리 몫을 모두 넘어 지금 값 ${short}건을 담지 못했습니다 — 조회 계정 요청은 503 으로 답합니다. 랙 실장도 '가림 집계' 화면에 재료를 보내는 곳(수집 서버 · 중앙 등록부)과 그곳만 보내는 값의 수가 나옵니다 — 그곳을 고치거나 끄세요(10분에 한 번 알립니다).`);
   }
   if (changed) { _matGen += 1; scheduleMaskFlush(); }
   return _matGen;
@@ -685,10 +702,14 @@ export function _dropMaskMemoryForTest({ flush = true } = {}) {
   _matLastShort.h = 0; _matLastShort.t = 0; _matLastShort.at = 0;
 }
 
-/** 기록 수(메모리 사본 — 파일에 아직 쓰지 못한 값 포함) · 파일에 쓰지 못한 수 · 메모리에만 둔 수. */
+/**
+ * 기록 수(메모리 사본 — 파일에 아직 쓰지 못한 값 포함) · 파일에 쓰지 못한 수 · 메모리에만 둔 수(`overflow` 합 · `overflowBy` 종류별 — 상한 `overMax` 는 **종류마다**).
+ * 9회차 F4: 화면이 합을 종류별 상한과 견줘 주소 25,000 + 태그 20,000(각 50% · 40%)에도 '상한에 가깝다' 고 했다 — 종류별 수를 함께 싣는다.
+ */
 export async function maskSeenCounts() {
   const m = await maskLoad();
-  return { hosts: m.h.size, tags: m.t.size, pending: _matPend.h.size + _matPend.t.size, overflow: m.over.h.size + m.over.t.size, max: MASK_SEEN_MAX, overMax: MASK_OVER_MAX,
+  return { hosts: m.h.size, tags: m.t.size, pending: _matPend.h.size + _matPend.t.size, overflow: m.over.h.size + m.over.t.size,
+    overflowBy: { h: m.over.h.size, t: m.over.t.size }, max: MASK_SEEN_MAX, overMax: MASK_OVER_MAX,
     short: { h: _matLastShort.h, t: _matLastShort.t, at: _matLastShort.at || null } };
 }
 
@@ -765,16 +786,32 @@ export async function corpTexts(corpId, { pause = null } = {}) {
 }
 
 export async function placedSerialKeys(corpId) {
+  return (await placedSerialIndex(corpId)).keys;
+}
+/**
+ * 이 법인 원장에 놓인 시리얼 키(`keys`)와, 그 가운데 **두 장비 이상에 있는 키**(`dups` — 주 시리얼 · 추가 시리얼 어느 쪽이든).
+ * 9회차 R9C-3(재현): 새 쓰기는 같은 시리얼을 막지만(`serialClash`) 키가 폭 · 보이지 않는 글자에 무관해지기 **전에** 저장된 쌍둥이('FW000123' · 'ＦＷ０００１２３')는
+ *   다시 만든 키가 같아져 모두 같은 서버에 '연결됨' 으로 보였고 어디에도 중복 표시가 없었다 — 라우트가 그 장비들을 '중복' 으로 밝힌다(반증 F7: 어느 쪽이 맞는지 알 수 없다).
+ * 색인과 원장 훑기는 같은 결과다(자기 점검 `RACK_SELF_CHECK=1` 이 대조한다).
+ */
+export async function placedSerialIndex(corpId) {
   const db = await need();
-  const out = new Set();
-  if (!keysUsable(db, false)) {   // 색인을 못 쓰면 원장에서 직접
-    for (const r of db.prepare(`SELECT p.serial AS serial, p.extra_serials AS extra_serials FROM rack_place p JOIN rack_rack r ON r.id = p.rack_id
-      JOIN rack_room m ON m.id = r.room_id JOIN rack_site s ON s.id = m.site_id WHERE s.corp_id = ?`).all(String(corpId || ''))) for (const k of keysOf(placeRow({ ...r, serial_key: '' }))) out.add(k);
-    return out;
+  const keys = new Set(); const dups = new Set();
+  const seen = new Map();   // 키 → 처음 본 장비 id
+  const add = (k, pid) => { const f = seen.get(k); if (f === undefined) { seen.set(k, pid); keys.add(k); } else if (f !== pid) dups.add(k); };
+  const scan = () => {
+    for (const r of db.prepare(`SELECT p.id AS id, p.serial AS serial, p.extra_serials AS extra_serials FROM rack_place p JOIN rack_rack r ON r.id = p.rack_id
+      JOIN rack_room m ON m.id = r.room_id JOIN rack_site s ON s.id = m.site_id WHERE s.corp_id = ?`).all(String(corpId || ''))) for (const k of keysOf(placeRow({ ...r, serial_key: '' }))) add(k, r.id);
+  };
+  if (!keysUsable(db, false)) { scan(); return { keys, dups }; }   // 색인을 못 쓰면 원장에서 직접
+  for (const r of db.prepare(`SELECT k.key AS k, k.place_id AS pid FROM rack_place_key k JOIN rack_place p ON p.id = k.place_id JOIN rack_rack r ON r.id = p.rack_id
+    JOIN rack_room m ON m.id = r.room_id JOIN rack_site s ON s.id = m.site_id WHERE s.corp_id = ?`).all(String(corpId || ''))) add(r.k, r.pid);
+  if (SELF_CHECK()) {
+    const ik = [...keys].sort().join('\u0000'); const id = [...dups].sort().join('\u0000');
+    keys.clear(); dups.clear(); seen.clear(); scan();
+    if ([...keys].sort().join('\u0000') !== ik || [...dups].sort().join('\u0000') !== id) throw new Error('[rack-db] 자기 점검: 시리얼 키 색인이 원장과 다르다(놓인 키 · 중복)');
   }
-  for (const r of db.prepare(`SELECT k.key AS k FROM rack_place_key k JOIN rack_place p ON p.id = k.place_id JOIN rack_rack r ON r.id = p.rack_id
-    JOIN rack_room m ON m.id = r.room_id JOIN rack_site s ON s.id = m.site_id WHERE s.corp_id = ?`).all(String(corpId || ''))) out.add(r.k);
-  return out;
+  return { keys, dups };
 }
 
 // ───────────────────────── 쓰기 ─────────────────────────
@@ -985,7 +1022,7 @@ const nameOf = (p) => p.label || '이름 없는 장비';
 //   시리얼을 가리는 판본은 표시 이름 · 이력 · 판 글에서 '그 법인 원장의 시리얼' 을 걷어 낸다. 지금 원장에 있는 시리얼만 재료로 쓰면
 //   ① 원장에서 뺀 장비 ② 글이 쓰인 **뒤에** 시리얼을 넣은 장비(놓을 때는 빈칸)의 옛 글이 가려지지 않는다 — 한 번이라도 원장에 있었던 시리얼의 비교 키를 법인별로 남긴다.
 //   (장비 수만큼만 는다 · 지우지 않는다 · 응답에 싣지 않는다)
-const SEEN_META = 'seenKeys'; const SEEN_VER = 2;   // 2 = 비교 키가 폭에 무관해졌다(다시 채워 접은 키를 더한다 — 옛 키는 남겨 둔다)
+const SEEN_META = 'seenKeys'; const SEEN_VER = 3;   // 2 = 비교 키가 폭에 무관해졌다 · 3 = 보이지 않는 글자도 지운다(9회차 R9C-2) — 다시 채워 새 키를 더한다(옛 키는 남겨 둔다)
 let _seenReady = false;   // 이 핸들에서 시리얼 기록 채우기가 끝났는가(열 때 실패했으면 false — corpSerials 가 다시 시도한다)
 let _seenRetryAt = 0;
 let _seenFails = 0;       // 읽을 때 다시 채우기가 이어서 실패한 횟수(간격을 늘리는 데 쓴다 — 성공 · 다시 열기에 0)
@@ -1017,7 +1054,7 @@ function backfillSeen(db) {
 //   예전 중복 검사는 쓰기마다 법인 장비 전부를 읽고 행마다 추가 시리얼 JSON 을 풀었다(5,000대 법인 약 10ms · 전산실 조회의 placedSerialKeys 도 같은 훑기).
 //   rack_place_key(key, place_id) 에 장비마다 비교 키(주 시리얼 + 추가 시리얼 · serialKeyOf)를 둔다 — 장비 행을 쓰는 곳(놓기 · 고치기 · 빼기 · 되돌리기)이
 //   같은 트랜잭션에서 `setPlaceKeys` 로 맞춘다. 색인이 없던 원장은 열 때 한 번 채운다(rack_meta placeKeys).
-const PLACE_KEYS_META = 'placeKeys'; const PLACE_KEYS_VER = 2;   // 2 = 2026-11-27 비교 키가 폭에 무관해졌다(`layout.js serialKeyOf` — 키 칸 · 색인을 다시 만든다)
+const PLACE_KEYS_META = 'placeKeys'; const PLACE_KEYS_VER = 3;   // 2 = 2026-11-27 비교 키가 폭에 무관해졌다 · 3 = 보이지 않는 글자도 지운다(9회차 R9C-2 — `layout.js serialKeyOf` · 키 칸 · 색인을 다시 만든다)
 /** 시험 · 점검용 — 원장 옆 표들의 판 번호(키 함수가 바뀌면 올린다 — 열 때 다시 채운다). */
 export const RACK_META_VERSIONS = Object.freeze({ seenKeys: SEEN_VER, placeKeys: PLACE_KEYS_VER });
 let _keysReady = false;   // 이 핸들에서 색인이 원장과 맞춰졌는가(열 때 채우기에 실패했으면 false — 1회차 점검 정확성 4)

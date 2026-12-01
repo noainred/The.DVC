@@ -16,7 +16,7 @@ import RackMaskCensus from './RackMaskCensus.jsx';
 import {
   U_PX, KIND_LABEL, FACE_LABEL, colorOf, legendOf, fmtU, placesForFace, placementIssue, dropStartU, boxOf, wattText,
   roomSummary, matchPlace, ACTION_LABEL, partChips, chipColor, statusKeyOf,
-  diffCountText, DIFF_OP_LABEL, DIFF_TYPE_LABEL, fieldsText, matchUnplaced, UNPLACED_PAGE, defaultLabelOf, changedFields, unplacedMode, linkNameText, restoreMissingText, restoreConfirmText,
+  diffCountText, DIFF_OP_LABEL, DIFF_TYPE_LABEL, fieldsText, matchUnplaced, UNPLACED_PAGE, defaultLabelOf, changedFields, unplacedMode, linkNameText, rackRowRoleText, restoreMissingText, restoreConfirmText,
   viewAfterLoadFail, sameSpot, viewAfterMove, spotVisible, lostViewReason, modalWithRoom, conflictHint, nameTarget,
 } from './rackView.js';
 
@@ -77,12 +77,13 @@ function RackColumn({ rack, places, mode, face, q, selId, onPick, edit, drag, on
     <div style={{ width: 236, flex: '0 0 auto', minWidth: 0 }}>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, padding: '0 2px 4px', whiteSpace: 'nowrap', overflow: 'hidden' }}>
         {/* 이름은 줄이고(전체는 title) 사용 U 는 늘 보이게 — 조회 계정의 가린 이름('masked-… (이름 가림)')이 머리글을 넘쳐 사용 U · 용도를 밀어냈다(6회차 화면 D3).
-            줄 · 용도 글은 **남는 폭만** 쓴다(기본 폭 0) — 7회차 화면 U1: 기본 폭이 글 폭이라 긴 용도 글이 짧은 랙 이름('A1')을 'A…' 로 밀어냈다. 긴 이름이면 줄 · 용도는 title 로만 남는다. */}
+            줄 · 용도는 머리글에 두지 않고 아래 줄에 따로(줄바꿈) — 7회차 U1 은 긴 용도가 짧은 이름을 밀어냈고, 그 수정(남는 폭만)은 9회차 F1: 가린 이름 · 긴 이름 랙에서
+            줄 · 용도가 0px 로 사라졌다(조회 계정에게 줄 · 용도는 이 자리에만 나온다). */}
         <strong title={rack.name} style={{ ...mono, fontSize: 14, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', flex: '0 1 auto' }}>{rack.name}</strong>
-        <span style={{ fontSize: 11, color: 'var(--text-dim)', flexShrink: 0 }}>{rack.totalsStale ? `— / ${H}U` : `${t.usedU ?? 0} / ${H}U${t.usePct != null ? ` · ${t.usePct}%` : ''}`}</span>
-        <span title={[rack.row && `${rack.row} 줄`, rack.role].filter(Boolean).join(' · ') || undefined} style={{ fontSize: 11, color: 'var(--text-dim)', flex: '1 1 0%', textAlign: 'right', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{[rack.row && `${rack.row} 줄`, rack.role].filter(Boolean).join(' · ')}</span>
+        <span style={{ fontSize: 11, color: 'var(--text-dim)', flexShrink: 0, marginLeft: 'auto' }}>{rack.totalsStale ? `— / ${H}U` : `${t.usedU ?? 0} / ${H}U${t.usePct != null ? ` · ${t.usePct}%` : ''}`}</span>
       </div>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '2px 8px', fontSize: 10.5, color: 'var(--text-dim)', padding: '0 2px 6px' }}>
+        {rackRowRoleText(rack) ? <span data-rack-rowrole="" style={{ flex: '1 1 100%', minWidth: 0, fontSize: 11, overflowWrap: 'anywhere' }}>{rackRowRoleText(rack)}</span> : null}
         {/* 끌어 놓기를 화면에 먼저 반영한 랙은 합계가 옛 값이다 — 다시 불러올 때까지 숫자 대신 밝힌다(2회차 반증 C6) */}
         <span>{rack.totalsStale ? '합계 다시 불러오는 중…' : `운전 ${wattText(t.opW, t.opRead, t.devices)}`}</span>
         <span>세로 PDU A {rack.pduA} · B {rack.pduB}</span>
@@ -182,6 +183,7 @@ function Detail({ p, rack, onEdit, edit }) {
           </div>
           {p.linkState === 'no-serial' ? <div style={{ fontSize: 12, color: 'var(--text-dim)' }}>서비스 태그가 비어 있어 iDRAC 등록 서버와 잇지 못했습니다 — 고치기에서 서비스 태그를 넣으세요.</div> : null}
           {p.linkState === 'not-found' ? <div style={{ fontSize: 12, color: '#fde68a' }}>이 서비스 태그의 서버를 iDRAC 등록 서버(이 계정이 볼 수 있는 범위)에서 찾지 못했습니다.</div> : null}
+          {p.linkState === 'dup' ? <div style={{ fontSize: 12, color: '#fde68a' }}>같은 서비스 태그가 이 법인 원장의 다른 장비에도 적혀 있어 어느 쪽이 맞는지 알 수 없습니다 — 잇지 않았습니다. 관리자가 한 곳만 남기세요(전각 · 보이지 않는 글자만 다른 옛 값일 수 있습니다).</div> : null}
           {l ? (
             <>
               <dl style={dl}>

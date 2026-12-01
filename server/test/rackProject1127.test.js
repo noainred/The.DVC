@@ -266,11 +266,13 @@ test('가림 집계: 조회 · 쓰기 전체 범위 관리자만 · 건수는 (�
   assert.equal(c.notes, 2, '메모가 있는 장비 수(내용은 싣지 않는다)');
   assert.ok(!JSON.stringify(c).includes('ZZNOTE'), '메모 내용은 집계에 없다');
   // 재료는 개수만 — 표본의 글은 원장의 글(관리자가 이미 보는 값)뿐
-  assert.deepEqual(Object.keys(c.material).sort(), ['firstLabels', 'hosts', 'max', 'overMax', 'overflow', 'pending', 'short', 'sources', 'tags']);
-  for (const [k, v] of Object.entries(c.material)) if (!['short', 'sources'].includes(k)) assert.equal(typeof v, 'number', k);
+  assert.deepEqual(Object.keys(c.material).sort(), ['firstLabels', 'hosts', 'max', 'overMax', 'overflow', 'overflowBy', 'pending', 'short', 'sources', 'tags']);
+  for (const [k, v] of Object.entries(c.material)) if (!['short', 'sources', 'overflowBy'].includes(k)) assert.equal(typeof v, 'number', k);
+  assert.deepEqual(Object.keys(c.material.overflowBy).sort(), ['h', 't']);
+  assert.equal(c.material.overflowBy.h + c.material.overflowBy.t, c.material.overflow, '종류별 메모리 몫(9회차 F4)의 합 = overflow');
   // 포화 표시(8회차 S8-2) — 담지 못한 수(종류별)와 보내는 쪽별 수만(재료 값은 싣지 않는다)
   assert.deepEqual(Object.keys(c.material.short).sort(), ['at', 'h', 't']);
-  assert.ok(Array.isArray(c.material.sources) && c.material.sources.every((x) => /^(central|collector:.+)$/.test(x.source) && Number.isInteger(x.values) && Object.keys(x).length === 2));
+  assert.ok(Array.isArray(c.material.sources) && c.material.sources.every((x) => /^(central|collector:.+)$/.test(x.source) && Number.isInteger(x.values) && Number.isInteger(x.only) && Object.keys(x).sort().join() === 'only,source,values'));
   assert.ok(c.samples.length >= 7 && c.samples.every((s) => ['addr', 'tag', 'firstLabel', 'altIp'].includes(s.hits[0]) && typeof s.where === 'string'));
   assert.deepEqual(c.samples.find((s) => s.text === 'kvm zzhost-a1 spare').hits, ['firstLabel']);
   assert.deepEqual(c.samples.find((s) => s.text === 'pdu ip-10-20-30-4').hits, ['altIp']);

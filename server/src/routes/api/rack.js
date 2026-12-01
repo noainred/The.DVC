@@ -38,7 +38,7 @@ import { acquireExport } from '../../util/exportBusy.js';
 import { createYielder } from '../../util/timeSlice.js';
 import { hostVariants, maskedIdToken, MASK_TOKEN_PREFIX } from '../../auth/addressMask.js';
 import { tagIndexOf, stripTags, needleIndexOfAsync, replaceNeedles, charKind } from '../../rack/textMask.js';
-import { cleanTag, realTags, usableTag, fleetServers, fleetMaterial, absorbFleet, materialIndex, corpTagIndexOfAsync, hostIndexOfAsync, materialSources } from '../../rack/material.js';
+import { cleanTag, realTags, usableTag, fleetServers, fleetMaterial, absorbFleet, materialIndex, corpTagIndexOfAsync, scopedSerialHostHit, materialSources } from '../../rack/material.js';
 import { todayStamp } from '../../util/dayKey.js';
 import { isIPv6 } from 'node:net';
 
@@ -100,6 +100,8 @@ function sendErr(res, e) {
 
 // 자리표시 태그 판정 · 태그 정리 · 재료 모으기는 `rack/material.js` 로 옮겼다(2026-11-27 — 재료 하위 체계: 세대별 색인 · 흡수 · 주기 흡수).
 export { usableTag };
+/** 테스트 전용 — 가림 함수(시리얼 칸 검사의 세대 색인 판정과 범위 판정을 대조한다). */
+export { textMaskOf as _textMaskOfForTest };
 export { _resetAbsorbForTest } from '../../rack/material.js';
 
 export const UNPLACED_MAX = 2000;   // 미배치 서버 목록에 싣는 최대 대수(법인 하나) — 넘으면 unplacedTotal 이 더 크고 화면이 밝힌다
@@ -286,14 +288,16 @@ function textMaskOf({ admin, showSerial, ix, corpIdx = null }) {
  *  · `forCorp(법인)` = 그 법인 원장의 글에 쓰는 가림 · `forCorps(법인들)` = 여러 법인에 걸친 글(랙 종류 이름 — 전 법인 원장의 시리얼).
  */
 const MASK_UNAVAILABLE_REASON = '가림 재료 기록을 읽지 못해 지금은 조회 계정에 원장을 보여 줄 수 없습니다 — 잠시 뒤 다시 시도하세요(계속되면 관리자에게 알리세요).';
-const MASK_SATURATED_REASON = '가림 재료가 상한을 넘어 지금은 조회 계정에 원장을 보여 줄 수 없습니다 — 관리자에게 알리세요(관리자는 랙 실장도의 가림 집계 화면에서 재료를 많이 보내는 수집 서버를 확인해 고치거나 끄고, 지금 등록부에 없는 기록을 정리합니다).';
+const MASK_SATURATED_REASON = '가림 재료가 상한을 넘어 지금은 조회 계정에 원장을 보여 줄 수 없습니다 — 관리자에게 알리세요(관리자는 랙 실장도의 가림 집계 화면에서 재료를 보내는 곳(수집 서버 · 중앙 등록부)을 확인해 고치거나 끄고, 지금 등록부에 없는 기록을 정리합니다).';
 let _absorbWarn = '';
 async function viewerOf(req) {
   const admin = isAdminDetailUser(req.user);
+  // 9회차 S9-3 · P9-3: 등록부 읽기 → 재료 모으기 → 기록 대조가 한 덩어리 동기였다(6만 대 홍수 포화 503 한 건 0.13~0.19초 정지) — 읽기 전에 만든 양보기로 단계 사이를 나눈다.
+  const ap = createYielder(15);
   const all = fleetServers(req.user);
   if (admin) {
     // 관리자는 가리지 않는다 — 흡수 실패는 경고만(주기 흡수 · 다음 요청이 다시 한다)
-    try { await absorbFleet(all); _absorbWarn = ''; } catch (e) {
+    try { await absorbFleet(all, { pause: ap }); _absorbWarn = ''; } catch (e) {
       const why = String(e?.message || e).slice(0, 200);
       if (why !== _absorbWarn) { _absorbWarn = why; console.warn('[rack] 가림 재료를 흡수하지 못했습니다(관리자 요청 — 응답은 그대로):', why); }
     }
@@ -304,7 +308,7 @@ async function viewerOf(req) {
   // 시리얼을 가리는 판본(범위 계정)은 인벤토리에서만 읽힌 태그도 **매번** 흡수한다(2회차 반증 B-1 — 그 태그는 이 판본에서만 가린다. 간격을 두면 새로 읽힌 태그가 그 사이 보인다).
   const out = { short: 0, shortBy: { h: 0, t: 0 } };
   try {
-    await absorbFleet(all, { forceInv: !showSerial, out });
+    await absorbFleet(all, { forceInv: !showSerial, out, pause: ap });
     // 지금 재료를 다 담지 못했다(기록 상한 + 메모리 몫을 넘은 고장 — `rack/db.js` ⓓ) — 그 값이 든 이름이 원문으로 나가므로 닫힌 쪽으로(7회차 P7-1 · C4 대책의 끝).
     //   **색인을 만들기 전에** 판정한다(8회차 N8-1: 503 을 내기 전에 기록 전체로 색인을 다시 만들어 요청마다 CPU 2.5초+) · 태그는 이 판본이 태그를 가릴 때만 센다(N8-4: 시리얼을 보는 판본까지 503).
     if (out.shortBy.h || (!showSerial && out.shortBy.t)) throw new R.RackError(503, MASK_SATURATED_REASON, { code: 'maskUnavailable' });
@@ -396,10 +400,13 @@ async function roomView(req, roomId) {
   const { byKey, list } = corpServers(req, corpId, v.all);
   const data = await R.getRoom(roomId, { maskRow: admin ? null : mask.row });   // 이력 글은 db 층이 그 행의 tags 와 함께 가림 함수에 넘긴다(tags 는 돌려주지 않는다)
   if (!data || data.site.corpId !== corpId) return null;
-  const placedKeys = await R.placedSerialKeys(corpId);
+  const { keys: placedKeys, dups } = await R.placedSerialIndex(corpId);
   const places = data.places.map((p) => {
-    const row = p.kind === 'server' && p.serialKey ? byKey.get(p.serialKey) : null;
-    return { ...projectPlace(p, mask), link: row ? linkView(row, mask) : null, linkState: p.kind !== 'server' ? 'n/a' : !p.serialKey ? 'no-serial' : row ? 'linked' : 'not-found' };
+    // 9회차 R9C-3: 같은 시리얼 키가 이 법인 원장의 두 장비 이상에 있으면 어느 쪽도 잇지 않고 '중복'(dup) — 키 함수가 바뀌기 전에 저장된 쌍둥이가
+    //   모두 같은 서버에 '연결됨' 으로 보였다(반증 F7: 어느 쪽이 맞는지 알 수 없다). 새 쓰기는 `serialClash` 가 막는다.
+    const dup = p.kind === 'server' && !!p.serialKey && dups.has(p.serialKey);
+    const row = p.kind === 'server' && p.serialKey && !dup ? byKey.get(p.serialKey) : null;
+    return { ...projectPlace(p, mask), link: row ? linkView(row, mask) : null, linkState: p.kind !== 'server' ? 'n/a' : !p.serialKey ? 'no-serial' : dup ? 'dup' : row ? 'linked' : 'not-found' };
   });
   const placesByRack = new Map();
   for (const p of places) { if (!placesByRack.has(p.rackId)) placesByRack.set(p.rackId, []); placesByRack.get(p.rackId).push(p); }
@@ -573,7 +580,11 @@ async function runOp(req, res) {
   try {
     // 쓰기도 재료를 흡수한다 — 미배치 서버를 놓으면 이름이 그 서버의 등록부 이름(관리 주소일 수 있다)으로 채워진다. 그 서버가 기록되기 전에 등록부에서 사라지면
     //   그 이름이 조회 계정에 원문으로 나갔다(6회차 보안 1 재현). 실패는 쓰기를 막지 않는다(주기 흡수 · 다음 조회가 다시 한다).
-    if (op !== 'mask.forget') { try { await absorbFleet(fleetServers(req.user)); } catch { /* 위 주석 */ } }
+    //   등록부 읽기는 쓰기 하나에 한 번(9회차 P9-1 — 시리얼 칸 검사가 동기로 한 번 더 읽었다) · 읽기 전에 만든 양보기로 읽기 · 모으기 · 대조 사이를 나눈다.
+    const ap = createYielder(15);
+    let fleet = null;
+    const fleetNow = () => (fleet ??= fleetServers(req.user));
+    if (op !== 'mask.forget') { try { await absorbFleet(fleetNow(), { pause: ap }); } catch { /* 위 주석 */ } }
     switch (op) {
       case 'mask.forget': {
         // 가림 재료 기록에서 지운다(6회차 반증 R1 · 보안 3: 잘못 들어간 값 — 등록부 host 칸의 오타 · HPE SKU 를 태그로 적은 것 — 이 이름을 영구히 가렸다).
@@ -585,7 +596,7 @@ async function runOp(req, res) {
         if (!raw.length || raw.length > MASK_FORGET_MAX) return res.status(400).json({ ok: false, reason: `지울 값을 1~${MASK_FORGET_MAX}개 고르세요.` });
         const items = raw.filter((x) => x && (x.kind === 'h' || x.kind === 't') && typeof x.key === 'string' && x.key && x.key.length <= 255);
         if (items.length !== raw.length) return res.status(400).json({ ok: false, reason: '지울 값의 꼴이 올바르지 않습니다.' });
-        const cur = currentMaterialSets(fleetServers(req.user));
+        const cur = currentMaterialSets(fleetNow());
         const forget = items.filter((x) => !cur[x.kind].has(x.key));
         const removed = forget.length ? await R.maskForget(forget) : 0;
         audit(req, 'rack.mask.forget', 'all', `${removed}건(주소 ${forget.filter((x) => x.kind === 'h').length} · 태그 ${forget.filter((x) => x.kind === 't').length}) · 지금 등록부에 있어 건너뜀 ${items.length - forget.length}`);
@@ -679,12 +690,16 @@ async function runOp(req, res) {
           //   400 · 200(낡은 rev 면 400 · 409 — 저장 · 감사 없이) 차이로 다른 법인 서버가 등록돼 있는지 알아냈다. 조회 ∧ 쓰기 전체 범위 관리자만 함대 색인(기록 포함)으로 본다.
           //   범위 밖 주소가 저장되더라도 출력은 닫혀 있다 — 시리얼을 보는 조회 계정에는 `textMaskOf.serial` 이 함대 색인으로 비우고, 범위 계정에는 시리얼이 나가지 않는다.
           //   재료 기록을 못 읽으면(전체 범위 관리자) 이 검사만 건너뛴다(쓰기를 막지 않는다 — 출력은 조회 계정에 503 으로 닫힌다).
+          //   범위 관리자는 색인을 만들지 않는다(9회차 P9-1 · S9-1 — 쓰기마다 범위 서버 전부로 색인을 만들어 홍수에서 쓰기 한 건 2.5초 · 동시 쓰기로 힙 고갈):
+          //   시리얼 글보다 짧은 범위 주소만 집합에 담아 같은 판정(`rack/material.js scopedSerialHostHit`).
           const sers = [c.value.serial, ...(c.value.extraSerials || [])].filter(Boolean);
           if (sers.length) {
-            let hostIx = null;
-            if (isFullReadWriteScope(req.user, store.get())) { try { hostIx = await materialIndex(); } catch { hostIx = null; } }
-            else hostIx = await hostIndexOfAsync(fleetMaterial(scopeIdracServers(req, fleetServers(req.user)).servers).hosts, createYielder(15));   // 조각 + 양보(8회차 S8-4)
-            if (hostIx && sers.some((x) => textMaskOf({ admin: false, showSerial: true, ix: hostIx }).hasHost(x))) {
+            let hit = false;
+            if (isFullReadWriteScope(req.user, store.get())) {
+              let hostIx = null; try { hostIx = await materialIndex(); } catch { hostIx = null; }
+              hit = !!hostIx && sers.some((x) => textMaskOf({ admin: false, showSerial: true, ix: hostIx }).hasHost(x));
+            } else hit = await scopedSerialHostHit(sers, scopeIdracServers(req, fleetNow()).servers, ap);
+            if (hit) {
               return res.status(400).json({ ok: false, reason: '시리얼 칸에 등록된 관리 주소가 있습니다 — 주소는 메모에 적으세요(메모는 관리자에게만 보입니다).' });
             }
           }
@@ -767,7 +782,7 @@ async function maskCensus(req, corpIds) {
   const sum = blank();
   for (const f of CENSUS_FIELDS) for (const k of Object.keys(sum)) sum[k] += fields[f][k];
   const counts = await R.maskSeenCounts();
-  return { fields, sum, notes, places, racks, samples, sampleOmitted, material: { hosts: counts.hosts, tags: counts.tags, firstLabels: firstLabels.size, pending: counts.pending, overflow: counts.overflow, max: counts.max, overMax: counts.overMax, short: counts.short, sources } };
+  return { fields, sum, notes, places, racks, samples, sampleOmitted, material: { hosts: counts.hosts, tags: counts.tags, firstLabels: firstLabels.size, pending: counts.pending, overflow: counts.overflow, overflowBy: counts.overflowBy, max: counts.max, overMax: counts.overMax, short: counts.short, sources } };
 }
 
 export function registerRack(api) {

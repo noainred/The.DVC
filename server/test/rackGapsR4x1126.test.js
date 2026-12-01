@@ -62,6 +62,9 @@ test('T12 순수: 6자 이상 키도 구분자를 건넌 일치는 양 끝이 �
 
 // ── 라우트: 글 속 IP 판정(hasIpv4 · hasIpv6) · 등록 주소 낱말 · 자리표시 태그 ──
 // [변이, 표시 이름, 응답 어디에도 없어야 하는 글자(소문자) …] — 주소로 가려야 하는 표기
+// 9회차 R9C-6: 비밀 글자(‘0a35’ · ‘0db8’ — 16진 4자)는 가림 토큰(masked- + HMAC 16진 12자 · 프로세스마다 키가 다르다)과 원장 id(16진 16자 난수)에
+//   우연히 들어 있을 수 있다(실행당 약 1% 실패 — 씨앗을 고정해 결정적으로 재현). 난수 16진을 지운 글에서 찾는다.
+const noRandHex = (t) => t.toLowerCase().replace(/masked-[0-9a-f]{12}/g, 'masked-').replace(/(?<![0-9a-f])[0-9a-f]{16}(?![0-9a-f])/g, '<id>');
 const MASK_ROWS = [
   ['M05', 'gw 1.2.3.4 x', '1.2.3.4'],                                           // 가장 짧은 IPv4(7자)
   ['M13', 'gw :fe80::a31 x', 'fe80::a31'],                                      // 앞에 문장 부호 콜론 하나가 붙은 IPv6
@@ -117,7 +120,7 @@ test('M05 · M13 · M14 · M20 · M21: 주소 표기 — 비관리자 판본의 
   for (const user of [OP_ALL, OP_A]) {
     const v = await views(user); const ps = paths(v);
     for (const [id, label, ...secrets] of MASK_ROWS) {
-      for (const sec of secrets) for (const [where, text] of Object.entries(ps)) assert.ok(!text.toLowerCase().includes(sec), `${id} · ${user.username} · ${where}: 표기 ‘${label}’ 의 ‘${sec}’ 가 남았다`);
+      for (const sec of secrets) for (const [where, text] of Object.entries(ps)) assert.ok(!noRandHex(text).includes(sec), `${id} · ${user.username} · ${where}: 표기 ‘${label}’ 의 ‘${sec}’ 가 남았다`);
       assert.notEqual(labelOf(v, label), label, `${id} · ${user.username}: ‘${label}’ 이 그대로 나갔다`);
     }
   }

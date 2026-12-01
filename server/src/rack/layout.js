@@ -110,7 +110,10 @@ const SERIAL_ADDR_ERR = '시리얼 칸에는 주소(IP · URL)를 넣을 수 없
 /** 시리얼 비교 키 — 시리얼 색인(insights/serialLookup.js)과 같은 정규화(대소문자 · 공백 · `:` `-` `_` `.` 무시). */
 // 2026-11-27(6회차 정확성 D2): 전각으로 적힌 옛 시리얼('ＦＷ０００１２３')도 같은 키 — 새 입력은 저장 전에 접히므로(`cleanText`) 키가 폭에 따라 갈리면
 //   같은 시리얼 두 장비가 중복 검사를 통과하고 등록 서버와의 연결이 끊긴다. 키를 바꿨으므로 색인 · 키 칸은 `rack/db.js PLACE_KEYS_VER` 를 올려 다시 만든다.
-export const serialKeyOf = (v) => normKey(foldWidth(typeof v === 'string' ? v : String(v ?? '')));
+// 9회차 R9C-2(재현): 보이지 않는 글자도 지운다 — 3.33~3.41 판은 정리가 C0 만 지워 'LINK<U+200B>0008' 이 그대로 저장됐다. 키에 그 글자가 남아
+//   등록부 쪽 키(`rack/material.js cleanTag` 가 지운 값)와 어긋나 연결이 끊기고 · 미배치로 다시 세고 · 같은 시리얼을 한 자리 더 놓을 수 있었다(C8 과 같은 꼴).
+//   새 입력은 정리가 공백으로 바꾸고 normKey 가 공백을 지우므로 같은 키다. 판 번호(`rack/db.js RACK_META_VERSIONS`)를 올려 키 칸 · 색인 · 시리얼 기록을 다시 만든다.
+export const serialKeyOf = (v) => normKey(foldWidth(dropInvisible(typeof v === 'string' ? v : String(v ?? ''))));
 
 /** 두 면이 같은 U 에서 부딪히는가. full 은 모두와, front 와 rear 는 서로 부딪히지 않는다. */
 export function facesClash(a, b) {

@@ -175,6 +175,9 @@ test('K09 순수: isKeySep 은 normKey 가 지우는 글자와 정확히 같다 
 
 const RUN81 = `x ${'ab:'.repeat(27)}fe80::a63 y`;   // 16진 · 콜론 구간이 81자를 넘는다(상한 80 — 주소로 보지 않는다 · 지금 동작)
 // [변이, 표시 이름, 응답 어디에도 없어야 하는 글자(소문자) …]
+// 9회차 R9C-6: 비밀 글자(‘0a35’ · ‘0db8’ — 16진 4자)는 가림 토큰(masked- + HMAC 16진 12자 · 프로세스마다 키가 다르다)과 원장 id(16진 16자 난수)에
+//   우연히 들어 있을 수 있다(실행당 약 1% 실패 — 씨앗을 고정해 결정적으로 재현). 난수 16진을 지운 글에서 찾는다.
+const noRandHex = (t) => t.toLowerCase().replace(/masked-[0-9a-f]{12}/g, 'masked-').replace(/(?<![0-9a-f])[0-9a-f]{16}(?![0-9a-f])/g, '<id>');
 const MASK_ROWS = [
   ['M21', 'tag aa:bb:cc:dd:ee:f0:11:22:33:44:2001:db8::a62 x', '2001:db8::a62', 'aa:bb:cc'],   // 41자를 넘는 구간(이름표 · MAC 뒤에 붙은 IPv6) — 상한은 80
   ['M21', 'v6 2001:0db8:0000:0000:0000:0000:0000:0a35:8443 x', '0db8', '0a35'],                 // 줄이지 않은 39자 + 포트
@@ -219,7 +222,7 @@ test('M21: 이름표 · MAC · 포트가 콜론으로 붙어 41자를 넘는 구
   for (const user of [OP_ALL, OP_A]) {
     const v = await views(user); const ps = paths(v);
     for (const [id, label, ...secrets] of MASK_ROWS) {
-      for (const sec of secrets) for (const [where, text] of Object.entries(ps)) assert.ok(!text.toLowerCase().includes(sec), `${id} · ${user.username} · ${where}: 표기 ‘${label}’ 의 ‘${sec}’ 가 남았다`);
+      for (const sec of secrets) for (const [where, text] of Object.entries(ps)) assert.ok(!noRandHex(text).includes(sec), `${id} · ${user.username} · ${where}: 표기 ‘${label}’ 의 ‘${sec}’ 가 남았다`);
       assert.notEqual(labelOf(v, label), label, `${id} · ${user.username}`);
     }
   }

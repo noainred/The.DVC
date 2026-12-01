@@ -316,6 +316,8 @@ export function unplacedMode(view) {
  * 연결된 서버의 이름 줄(순수) — 등록부 이름 · OS 호스트 이름은 관리자 응답에만 실린다. 두 칸이 모두 없으면(키 없음) null = 줄을 그리지 않는다.
  * 키는 있는데 값이 비었으면 '—'(관리자에게 '이름이 없다' 를 보인다).
  */
+/** 랙의 줄 · 용도 글(없으면 '') — 랙 머리글 아래 줄에 그린다(9회차 F1). */
+export const rackRowRoleText = (rack) => [rack?.row && `${rack.row} 줄`, rack?.role].filter(Boolean).join(' · ');
 export function linkNameText(l) {
   if (!l || (l.name === undefined && l.hostname === undefined)) return null;
   return l.hostname || l.name || '—';
@@ -371,30 +373,47 @@ export function forgetItemsOf(stale, selected) {
 }
 /**
  * 기록 크기 안내(순수) — 상한에 가까우면 경고. 값을 못 읽었으면 null(‘—’).
+ * 상한은 **종류마다**(파일 `max` · 메모리 몫 `overMax`) — 종류별 수(`overflowBy`)로 견준다(9회차 F4: 주소 + 태그 합을 종류별 상한과 견줘 각 50% · 40% 에도 경고했다).
  * @returns {{ text: string, warn: boolean } | null}
  */
 export function seenCapText(m) {
   const n = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
   const h = n(m?.hosts); const t = n(m?.tags); const max = n(m?.max);
   if (h == null || t == null) return null;
-  const overMax = n(m?.overMax); const over = n(m?.overflow);
-  // 기록 파일이 상한에 가깝거나 메모리 몫이 거의 찼으면 경고(8회차 S8-2 — 메모리 몫이 가득 차도 경고가 없었다)
-  const warn = (max != null && max > 0 && Math.max(h, t) >= max * 0.9) || (overMax != null && overMax > 0 && over != null && over >= overMax * 0.9);
-  const extra = [n(m?.pending) ? `파일에 쓰는 중 ${n(m.pending).toLocaleString()}` : '', n(m?.overflow) ? `메모리에만 ${n(m.overflow).toLocaleString()}` : ''].filter(Boolean).join(' · ');
+  const overMax = n(m?.overMax);
+  const oh = n(m?.overflowBy?.h); const ot = n(m?.overflowBy?.t);
+  // 기록 파일이 상한에 가깝거나 메모리 몫이 거의 찼으면 경고(8회차 S8-2 — 메모리 몫이 가득 차도 경고가 없었다) — 종류별 수가 없으면(못 읽음) 메모리 쪽은 판정하지 않는다
+  const memFull = overMax != null && overMax > 0 && ((oh != null && oh >= overMax * 0.9) || (ot != null && ot >= overMax * 0.9));
+  const warn = (max != null && max > 0 && Math.max(h, t) >= max * 0.9) || memFull;
+  const mem = oh != null || ot != null
+    ? (oh || ot ? `메모리에만 주소 ${(oh ?? 0).toLocaleString()} · 태그 ${(ot ?? 0).toLocaleString()}${overMax != null ? `(종류마다 ${overMax.toLocaleString()})` : ''}` : '')
+    : (n(m?.overflow) ? `메모리에만 ${n(m.overflow).toLocaleString()}` : '');
+  const extra = [n(m?.pending) ? `파일에 쓰는 중 ${n(m.pending).toLocaleString()}` : '', mem].filter(Boolean).join(' · ');
   return { text: `본 적 있는 주소 ${h.toLocaleString()} · 태그 ${t.toLocaleString()}${max != null ? `(종류마다 상한 ${max.toLocaleString()})` : ''}${extra ? ` · ${extra}` : ''}`, warn };
 }
 /**
- * 가림 재료 포화 안내(순수) — 마지막 흡수가 지금 재료를 다 담지 못했으면(조회 계정 503) 그 사실과 재료를 많이 보내는 곳을 알린다. 아니면 null.
+ * 가림 재료 포화 안내(순수) — 마지막 흡수가 지금 재료를 다 담지 못했으면(조회 계정 503) 그 사실과 재료를 보내는 곳을 알린다. 아니면 null.
  * 8회차 S8-2: 관리자 화면이 조회 계정의 503 을 보여 주지 않았고, 원인 수집 서버를 알 길이 없었다(서버 `material.short` · `material.sources`).
  * 주소가 모자라면 조회 계정 전부 · 태그만 모자라면 시리얼을 가리는 계정(범위 계정)만 막힌다.
+ * 보내는 곳마다 `values`(보내는 값) · `only`(그곳만 보내는 값 — 끄면 빠지는 값 · 9회차 S9-5). 할 일은 보내는 곳에 맞춘다(9회차 F5: 중앙 등록부뿐 · 목록 없음에도 '그 수집 서버' 를 고치라고 했다).
  * @returns {{ text: string } | null}
  */
 export function saturationText(m) {
   const n = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
   const sh = n(m?.short?.h) ?? 0; const st = n(m?.short?.t) ?? 0;
   if (!sh && !st) return null;
-  const src = (Array.isArray(m?.sources) ? m.sources : []).filter((x) => x && typeof x.source === 'string' && n(x.values)).slice(0, 3)
-    .map((x) => `${x.source === 'central' ? '중앙 등록부' : `수집 서버 ‘${x.source.replace(/^collector:/, '')}’`} ${x.values.toLocaleString()}건`).join(' · ');
+  const list = (Array.isArray(m?.sources) ? m.sources : []).filter((x) => x && typeof x.source === 'string' && n(x.values)).slice(0, 3);
+  const nameOf = (x) => (x.source === 'central' ? '중앙 등록부' : `수집 서버 ‘${x.source.replace(/^collector:/, '')}’`);
+  const src = list.map((x) => `${nameOf(x)} ${x.values.toLocaleString()}건${n(x.only) != null ? `(그곳만 ${x.only.toLocaleString()})` : ''}`).join(' · ');
+  const collectors = list.filter((x) => x.source !== 'central');
+  const shared = collectors.length > 0 && collectors.every((x) => n(x.only) === 0);
+  let todo;
+  if (collectors.length) {
+    todo = shared
+      ? ' 같은 값을 여러 수집 서버가 함께 보냅니다 — 하나만 꺼서는 줄지 않습니다. 같은 서버 목록을 올리는 수집 서버를 정리한 뒤, 지금 등록부에 없는 기록을 정리하세요.'
+      : ' 그곳만 보내는 값이 많은 수집 서버부터 고장을 고치거나 끈 뒤, 지금 등록부에 없는 기록을 정리하세요.';
+  } else if (list.length) todo = ' 중앙 등록부에 잘못 들어간 주소 · 태그를 고친 뒤, 지금 등록부에 없는 기록을 정리하세요.';
+  else todo = ' 보내는 곳을 알지 못했습니다 — 지금 등록부에 없는 기록을 정리하고, 계속되면 수집 서버들의 상태를 확인하세요.';
   const who = sh ? '조회 계정' : '범위가 정해진 조회 계정';
-  return { text: `${who}의 랙 실장도가 지금 열리지 않습니다(가림 재료 ${(sh + st).toLocaleString()}건을 담지 못함 — 503).${src ? ` 기록에 들지 못한 재료를 보내는 곳: ${src}.` : ''} 그 수집 서버의 고장을 고치거나 끈 뒤, 지금 등록부에 없는 기록을 정리하세요.` };
+  return { text: `${who}의 랙 실장도가 지금 열리지 않습니다(가림 재료 ${(sh + st).toLocaleString()}건을 담지 못함 — 503).${src ? ` 기록에 들지 못한 재료를 보내는 곳: ${src}.` : ''}${todo}` };
 }
