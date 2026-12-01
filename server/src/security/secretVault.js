@@ -66,12 +66,14 @@ export const SECRET_FILES = [
   'storage-devices.json',          // 스토리지 장비(Isilon 등) 접속 비밀번호(v2.302)
   'sanswitch-devices.json',        // SAN 스위치(Brocade FOS) 접속 비밀번호(v2.410)
   'cvp-servers.json',              // Arista CloudVision(CVP) 서비스 계정 토큰·비밀번호(v2.608)
+  'cvp-cfgbak-key.json',           // CVP 설정 백업 비밀 줄 지문 HMAC 키(v3.60 — 파일 한정 필드 key · cvp/cfgbak/key.js 가 open/seal)
   'pdu-devices.json',              // PDU(APC Rack PDU 2G) 접속 비밀번호(v2.424)
   'rma-agents.json',               // 엣지 RMA(원격 명령) 서명 비밀번호(v2.416)
   'credentials.json',              // 통합 계정 관리(RMA SSH 계정: 비밀번호/개인키/패스프레이즈, v2.419)
   'idrac.json',                    // iDRAC/OME 계정
   'idrac-scan-ranges.json',        // 법인별 iDRAC 스캔 계정
   'gpu-guest.json',                // GPU 게스트 OS 공용/VM별 계정
+  'bm-events.json',                // v3.52 물리서버 이벤트 구독 — 받는 주소 비밀 · Context 열쇠(파일 한정 추가 필드 — 디버깅 5회차 보안 #1)
   'gpu-physical.json',             // 물리 GPU 서버 SSH 계정
   'horizon.json',                  // Horizon 접속 계정
   'remote-access.json',            // 원격접속(HAProxy dataplane·SSH 프록시) 계정/키
@@ -109,7 +111,7 @@ export const SECRET_FILES = [
  * 봉인되어 버리는 이름을 **그 파일에서만** 봉인한다. 해당 파일의 load/save 는 이 집합을 openSecretsDeep/sealSecretsDeep 에
  * 넘기고, 모드 전환 마이그레이션도 같은 집합을 쓴다(한쪽만 하면 반쪽 상태 — 위 메모 규약).
  */
-export const FILE_EXTRA_SECRET_FIELDS = Object.freeze({ 'alerts.json': new Set(['url']) });
+export const FILE_EXTRA_SECRET_FIELDS = Object.freeze({ 'alerts.json': new Set(['url']), 'bm-events.json': new Set(['secret', 'ctxKey', 'prevCtxKey']), 'cvp-cfgbak-key.json': new Set(['key']) });
 
 /* ── 정책(모드·레벨·알고리즘) ─────────────────────────────────────────────── */
 

@@ -39,7 +39,51 @@ export function registerCvpIsiduRoutes(centralRouter, deps) {
       ? { settingsUnreadable: { reason: loadWhy(setErr.reason), since: setErr.at || null } }
       : { settings: loadSettings() };
     // v2.935(C-③): epNow — EndpointLocation '지금 조회' 요청(MAC 목록뿐 · 비밀 없음). 엣지가 현지에서 묻고 cvp-data push(ep)로 올린다.
-    res.json({ ok: true, agent, servers: serversForAgent(agent), ...settingsPart, collectNow: takeCvpRequests(agent), epNow: takeEndpointRequests(agent) });
+    const servers = serversForAgent(agent);
+    res.json({ ok: true, agent, servers, ...settingsPart, collectNow: takeCvpRequests(agent), epNow: takeEndpointRequests(agent), ...(await cfgBackupPart(agent, servers)) });
+  });
+
+  /*
+   * v3.60 CVP 설정 백업 — cvp-config pull 에 싣는 몫. 위임 CVP 가 있는 엣지에만(없으면 키를 내려보내지 않는다).
+   *   설정 파일을 못 읽었으면 설정을 싣지 않는다(엣지는 현장 값 유지 — cvp 설정과 같은 규약). 지문 키는 켜져 있을 때만(사용자 결정 '중앙이 내려 줌').
+   */
+  async function cfgBackupPart(agent, servers) {
+    if (!servers.length) return {};
+    const S = await import('../../cvp/cfgbak/settings.js');
+    const W = await import('../../cvp/cfgbak/worker.js');
+    let le = null;
+    try { le = S.cfgSettingsLoadError(); } catch (x) { le = { reason: x?.message || String(x) }; }
+    if (le) return { cfgBackup: { settingsUnreadable: true, now: W.takeCfgRequests(agent) } };
+    const st = S.loadCfgSettings();
+    let fp = null;
+    if (st.enabled) { try { fp = (await import('../../cvp/cfgbak/key.js')).keyForEdge(); } catch { fp = null; } }
+    return { cfgBackup: { settings: S.edgeCfgSettingsOf(st), ...(fp ? { fp } : {}), now: W.takeCfgRequests(agent) } };
+  }
+
+  /**
+   * POST /api/central/cvp-cfg — 엣지가 보낸 CVP 설정 백업(가린 판 · 장비 상태) 수신(v3.60). cvp-data 와 같은 소유 · 정제 규약.
+   *   saved.cfg.ids 는 **항상 배열** — 엣지는 이 칸이 있어야 보낸 것으로 친다(구버전 중앙과 구분). DB 를 못 쓰면 503(엣지는 다시 보낸다).
+   */
+  centralRouter.post('/cvp-cfg', requireCentral(), async (req, res) => {
+    const authAgent = req.centralAuth?.mode === 'agent' ? req.centralAuth.agent : strAgent(req.body?.agent);
+    if (!authAgent) return res.status(400).json({ ok: false, reason: 'agent가 필요합니다.' });
+    if (await receiveRegistryUnreadable(res, '../cvp/registry.js', 'CVP')) return;
+    const { serversForAgent } = await import('../../cvp/registry.js');
+    const ownedServers = serversForAgent(authAgent);
+    if (!ownedServers.length) return res.json({ ok: true, noDelegation: true, saved: { cfg: { ids: [], states: 0 } } });
+    const agent = canonicalAgent(authAgent, ownedServers.map((s) => s.agent));
+    const owned = new Set(ownedServers.map((s) => String(s.id)));
+    const { importEdgeCfg } = await import('../../central/cvpCfgEdge.js');
+    let r;
+    try { r = await importEdgeCfg(agent, req.body, owned); }
+    catch (e) {
+      console.warn(`[central] cvp-cfg: 적재 실패(${String(agent).slice(0, 64)}): ${e.message}`);
+      return res.status(500).json({ ok: false, reason: `중앙 DB 적재 실패: ${e.message}` });
+    }
+    if (r.dropped.notOwned) console.warn(`[central] cvp-cfg: ${String(agent).slice(0, 64)} 위임되지 않은 CVP 원소 ${r.dropped.notOwned}건 거절`);
+    if (r.unavailable) return persistent503(res).json({ ok: false, dbUnavailable: true, reason: '중앙 설정 백업 DB 를 쓸 수 없습니다 — 엣지는 다음 주기에 다시 보냅니다', saved: { cfg: { ids: r.ids, states: r.states } } });
+    const droppedN = Object.values(r.dropped).reduce((a, b) => a + b, 0);
+    res.json({ ok: true, saved: { cfg: { ids: r.ids, states: r.states, ...(r.centralMasked ? { centralMasked: r.centralMasked } : {}) } }, ...(droppedN ? { dropped: r.dropped } : {}) });
   });
 
   /**

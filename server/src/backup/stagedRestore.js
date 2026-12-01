@@ -36,6 +36,7 @@ import { KEY_FILE_NAME, mergeRedactedKeyStore } from '../bmusage/onboard/keyBund
 // 114회차: 판정 코어는 하나 — 두 모듈 다 무의존 leaf 다(signing.js 는 node:crypto 만 · groupRetention.js 는 names.js 만 — config.js 를 싣지 않는다 · 시험이 고정).
 import { scheduleSignRequired } from '../rma/signing.js';           // 서명이 필요한(셸을 주기 실행하는) 점검인가
 import { keepOtpReasons } from '../bareos/groupRetention.js';      // 보관 개수 저장이 본인 OTP 를 받는 저장인가(지워질 범위가 넓어지는가)
+import { reconcileCfgSettingsText } from '../cvp/cfgbak/restoreRule.js';   // v3.60 CVP 설정 백업 — 가림 낱말은 줄이지 않는다
 
 const SERVER_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 /** config.js 의 configDir 과 같은 식(테스트가 대조한다) — config.js 를 import 하지 않으려고 따로 둔다. */
@@ -87,6 +88,8 @@ export const RESTORE_EXCLUDE = new Map([
 const KEEP_LEDGER = '보낸 회차 · 알린 사건 기록 — 되돌리면 이미 보낸 알림을 다시 보낸다';
 const KEEP_RUN = '실행 회차 · 실행 기록 — 되돌리면 이미 돈 작업을 다시 돌리거나 진행 중인 실행의 추적을 잃는다';
 const KEEP_CURSOR = '읽은 위치 · 기준선 — 되돌리면 이미 처리한 구간을 다시 처리한다';
+const KEEP_KEY = 'CVP 설정 백업 비밀 줄 지문 키 — 되돌리면 지문 세대가 바뀌어 비밀 줄 비교가 한 번 끊긴다(지금 파일이 없을 때만 백업에서 — 재해 복구 · v3.60)';
+const KEEP_SWITCH = '본인 OTP 로 켜는 장비 조작 스위치 · 장비에 건 받는 주소 비밀 — 되돌리면 OTP 없이 원격 전원이 다시 켜지거나 장비 구독의 비밀과 어긋난다(v3.56)';
 export const RESTORE_KEEP_CURRENT = new Map([
   // 메일 · 알림 발송 기록
   ...['alerts-state.json', 'backup-stale-alert-state.json', 'bareos-digest-state.json', 'bareos-health-state.json', 'bareos-mail-state.json',
@@ -99,11 +102,17 @@ export const RESTORE_KEEP_CURRENT = new Map([
   ...['bareos-rehearsal-state.json', 'storage-inspect-state.json', 'xfer-speed-schedule-state.json', 'ipscan-agent-state.json', 'periodic-report-state.json',
     'bareos-install-jobs.json', 'provision-runs.json', 'veeam-backup-runs.json', 'storage-inspect-runs.json', 'ipam-scan-runs.json', 'focusmon-audit.json',
     'upgrade-status.json', 'upgrade-kept-bundles.json', 'upgrade-signature-log.json', 'edge-token-apply-log.json',
+    'cvp-cfgbak-state.json',   // v3.60 CVP 설정 백업 — 오늘 받았는가 · 메일 보낸 날
   ].map((n) => [n, KEEP_RUN]),
+  ['cvp-cfgbak-key.json', KEEP_KEY],
   // 수집 커서 · 증분 기준선
   ...['diskbad-cursors.json', 'vcenter-logs-cursor.json', 'cvp-push.json', 'isidu-push.json', 'sanswitch-perf-push.json', 'net-issues-state.json', 'ipam-change-baseline.json',
   ].map((n) => [n, KEEP_CURSOR]),
+  // v3.52 물리서버 원격 전원 · LED 켜기(⑦ ⑥) · 이벤트 구독(⑬)
+  ...['bm-power.json', 'bm-events.json'].map((n) => [n, KEEP_SWITCH]),
 ]);
+/** v3.52 지금 파일이 없어도 백업에서 되살리지 않는 것(KEEP_SWITCH — 재해 복구의 ‘없으면 백업 그대로’ 예외 · 시험이 고정). */
+export const RESTORE_NEVER_FROM_BACKUP = new Set([...RESTORE_KEEP_CURRENT].filter(([, why]) => why === KEEP_SWITCH).map(([n]) => n));
 /** 114회차: 인증 실패 정지 기록(util/authGuard.js createAuthGuard 의 파일 — 도구마다 `<도구>-auth-stops.json`). reconcileAuthStopsText 가 합친다. */
 export const AUTH_STOPS_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,80}-auth-stops\.json$/;
 /**
@@ -651,6 +660,8 @@ function readCurrentOrThrow(configDir, name, what) {
 function keepCurrentReason(configDir, name) {
   const why = RESTORE_KEEP_CURRENT.get(name);
   if (!why) return null;
+  // v3.52 장비 조작 스위치 · 받는 주소 비밀 — 지금 파일이 없어도(새 설치 · 손상 보존) 백업 판본을 쓰지 않는다: OTP 없이 켜짐 · 옛 비밀이 되살아나지 않게(디버깅 1회차 보안 #3)
+  if (RESTORE_NEVER_FROM_BACKUP.has(name)) return why;
   try { fs.lstatSync(path.join(configDir, name)); return why; } catch (e) { return e?.code === 'ENOENT' ? null : why; }
 }
 
@@ -773,6 +784,12 @@ export function reconcileForApply(name, content, configDir) {
     //   같은 방법(지금 파일을 치우고 다시 복원)이 그 경우에도 통하고, 그때 잃는 것(백업 뒤에 등록 · 고친 계정)을 함께 밝힌다.
     if (r.dropped || r.narrowed) out.warning = { file: name, reason: `백업 이후 지운 통합 계정 ${r.dropped}개는 되살리지 않았고, 사용 범위(법인 · 대상)가 지금보다 넓은 계정 ${r.narrowed}개는 좁은 쪽 범위로 두었습니다 — 계정 등록 · 범위 변경은 본인 OTP 라 복원으로 넓히지 않습니다(필요하면 통합 계정 관리에서 다시 등록 · 수정하세요. 실수로 지운 계정을 되살려야 하거나 새 서버로 옮기는 중이라 백업의 계정이 전부 필요하면 설정 디렉터리의 지금 credentials.json 을 치운 뒤 다시 복원하면 백업 그대로 들어갑니다 — 이때 백업 뒤에 등록 · 고친 계정은 백업 판본으로 바뀝니다).` };
     return out;
+  }
+  if (name === 'cvp-cfgbak.json') {   // v3.60 — 가림 낱말 빼기는 소유자 등급 + 본인 OTP(복원은 OTP 를 묻지 않는다)
+    const r = reconcileCfgSettingsText(content, readCurrentOrThrow(configDir, name, 'CVP 설정 백업 설정'));
+    if (!r.keptWords.length) return { content: r.text };
+    return { content: r.text, info: { cvpCfgWordsKept: r.keptWords },
+      warning: { file: name, reason: `백업 판본에 없는 가림 낱말(${r.keptWords.join(', ')})은 그대로 두었습니다 — 낱말 빼기는 소유자 등급 + 본인 OTP 라 복원으로 가림을 줄이지 않습니다.` } };
   }
   if (name === 'bareos-rehearsal.json') {   // 120회차(114 OPEN — 재현)
     const r = reconcileRehearsalText(content, readCurrentOrThrow(configDir, name, 'Bareos 복원 검증 정책'));

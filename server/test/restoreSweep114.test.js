@@ -88,6 +88,7 @@ const MERGE = {
   'host-access.json': '호스트 접근 제어 — 이 호스트의 적용 기록 · 확정 대기는 지금 것(114회차 F6)',
   'rma-schedules.json': '원격 명령 점검 스케줄 — 셸 점검은 지금 같은 내용으로 켜져 있을 때만 켠 채(114회차 · 110 결정 ①)',
   'credentials.json': '통합 계정 — 지운 계정은 되살리지 않고 범위는 좁은 쪽(114회차 · 110 결정 ②)',
+  'cvp-cfgbak.json': 'CVP 설정 백업 — 가림 낱말은 지금 것과 백업 것의 합(낱말 빼기는 소유자 등급 + 본인 OTP · v3.60)',
   'bareos-rehearsal.json': 'Bareos 복원 검증 정책 — 복원으로 켜지 않고 대수를 늘리지 않는다(120회차 — 114 가 남긴 OPEN 을 재현해 닫음)',
   // 마지막 실행 시각으로 다음 실행을 정하는 스토어 — 실행 필드(last* · useCount)는 지금 것(114회차 F4)
   'capture-monitors.json': '연속 캡처 — lastRun 은 지금 것',
@@ -115,7 +116,7 @@ const ASIS = {
     'storage-growth-settings.json', 'storage-inspect.json', 'storage-intervals.json', 'storage-perf-check.json', 'storage-usage-mail.json', 'svcmon-alert.json', 'svcmon-log.json',
     'svcmon-templates.json', 'svcmon.json', 'tag-policy.json', 'tool-categories.json', 'ui.json', 'upgrade.json', 'usage-settings.json', 'user-menus.json', 'vcenter-logs.json',
     'vcenter-order.json', 'veeam-em-map.json', 'vm-clone-corp.json', 'vm-clone-nfsds.json', 'vm-dns-policy.json', 'vm-export-prefs.json', 'vm-hygiene.json', 'vm-snapshot-holds.json', 'vm-list-prefs.json', 'vmperf.json',
-    'vmseries.json', 'wiki-templates.json', 'xfer-speed-settings.json', 'focusmon-sessions.json',
+    'vmseries.json', 'wiki-templates.json', 'xfer-speed-settings.json', 'focusmon-sessions.json', 'svc-status-settings.json',
     'periodic-report.json'],   // v3.32 정기 점검 보고 설정(실행 회차는 periodic-report-state.json — 지금 것 유지)
   '등록부 · 자격증명 — 접속처와 비밀이 같은 판본으로 함께 돌아온다(복원의 목적 · 등록 · 수정이 본인 OTP 가 아니다)': [
     'vcenters.json', 'nsx.json', 'collectors.json', 'agent-deploy-targets.json', 'horizon.json', 'idrac.json', 'gpu-guest.json', 'gpu-physical.json', 'cvp-servers.json', 'pdu-devices.json',
@@ -216,9 +217,12 @@ test('분류표 ↔ 코드 — 제외 · 지금 것 유지 · 합침이 실제 �
     assert.equal(rc.keep, undefined, n);
   }
   // 지금 것 유지: 있으면 쓰지 않고(사유) · 없으면 백업 그대로
+  //   예외(v3.52): 장비 조작 스위치 · 받는 주소 비밀은 지금 파일이 없어도 백업에서 되살리지 않는다(OTP 없이 켜지지 않게)
+  assert.deepEqual([...SR.RESTORE_NEVER_FROM_BACKUP].sort(), ['bm-events.json', 'bm-power.json']);
   for (const [n, why] of SR.RESTORE_KEEP_CURRENT) {
     const d = mk();
-    assert.deepEqual(SR.reconcileForApply(n, '{"bak":1}', d), { content: '{"bak":1}' }, `${n} — 지금 파일이 없으면 백업 그대로(재해 복구)`);
+    if (SR.RESTORE_NEVER_FROM_BACKUP.has(n)) assert.deepEqual(SR.reconcileForApply(n, '{"bak":1}', d), { keep: why }, `${n} — 없어도 백업에서 되살리지 않는다`);
+    else assert.deepEqual(SR.reconcileForApply(n, '{"bak":1}', d), { content: '{"bak":1}' }, `${n} — 지금 파일이 없으면 백업 그대로(재해 복구)`);
     w(d, n, '{"now":1}');
     assert.deepEqual(SR.reconcileForApply(n, '{"bak":1}', d), { keep: why }, n);
   }
@@ -238,7 +242,10 @@ test('분류표 ↔ 코드 — 제외 · 지금 것 유지 · 합침이 실제 �
 test('기동 순서 — 적용 모듈이 새로 싣는 두 판정 모듈도 config 를 싣지 않는 leaf 다', () => {
   const importsOf = (rel) => [...fs.readFileSync(path.join(SRC, rel), 'utf8').matchAll(/^import\s[^;]*?from\s+'([^']+)'|^import\s+'([^']+)'/gm)].map((x) => x[1] || x[2]);
   assert.deepEqual(importsOf('backup/stagedRestore.js').filter((s) => !s.startsWith('node:')),
-    ['../util/atomicWrite.js', '../bmusage/onboard/keyBundle.js', '../rma/signing.js', '../bareos/groupRetention.js']);
+    ['../util/atomicWrite.js', '../bmusage/onboard/keyBundle.js', '../rma/signing.js', '../bareos/groupRetention.js', '../cvp/cfgbak/restoreRule.js']);
+  // v3.60: CVP 설정 백업 가림 낱말 맞춤 — restoreRule → core(순수 · node: 만)
+  assert.deepEqual(importsOf('cvp/cfgbak/restoreRule.js'), ['./core.js']);
+  assert.deepEqual(importsOf('cvp/cfgbak/core.js').filter((s) => !s.startsWith('node:')), []);
   assert.deepEqual(importsOf('rma/signing.js').filter((s) => !s.startsWith('node:')), [], 'rma/signing.js 가 다른 모듈을 싣습니다 — 예약 복원이 config 보다 먼저 돌지 못합니다');
   assert.deepEqual(importsOf('bareos/groupRetention.js'), ['./names.js']);
   assert.deepEqual(importsOf('bareos/names.js'), []);

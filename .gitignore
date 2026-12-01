@@ -104,6 +104,8 @@ server/config/ipam-scan-results.json
 server/config/ipam-scan-runs.json
 server/config/audit.ndjson
 server/config/alerts.json
+server/config/bm-events.json
+server/config/bm-power.json
 server/config/host-temp.db
 server/config/host-temp.ndjson
 server/config/ping-monitor.db
@@ -232,6 +234,11 @@ server/config/veeam-license-alert-state.json
 server/config/cvp-settings.json
 server/config/cvp-auth-stops.json
 server/config/cvp-push.json
+# v3.60 CVP 설정 백업 — 설정 · 지문 키(봉인) · 실행 기록 · 가린 판 DB
+server/config/cvp-cfgbak.json
+server/config/cvp-cfgbak-key.json
+server/config/cvp-cfgbak-state.json
+server/config/cvp-cfgbak.db
 server/config/cvp.db
 server/config/central-agent-cvp.json
 # v2.820 Bareos VM 백업 — 설정(콘솔 비밀번호 봉인)·백업 대상 원장·인증 정지

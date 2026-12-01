@@ -38,11 +38,12 @@ const FILES = ['linkcheck-settings.json', 'rma-schedules.json', 'central-svcmon-
   'bm-perf-compare-sets.json', 'bm-perf-annotations.json', 'bm-perf-slo.json',
   'maintenance-windows.json',   // 8a단계 정비 창 — 손상이면 읽기 503 · 쓰기 거부 · 이 노드 창으로 억제하지 않음 · 배포 인출 503   // v2.929 리눅스 성능 알림 규칙 · 집중 모니터링 — 손상이면 기본값(규칙 전부 꺼짐)으로 돌고 주기 상태에 skipped:'settings-unreadable' · 규칙 화면 · 서비스 점검이 손상을 밝힌다
   'bm-key-decisions.json',  // 다음 점검 ①(2차) 식별 키 겹침 결정 — 손상이면 읽기 503 · 쓰기 거부 · 결정을 하나도 적용하지 않음(별도 키 수집도 멈춘다)
+  'cvp-cfgbak.json',        // v3.60 CVP 설정 백업 — cvp-config pull 로 엣지에 배포(손상이면 설정을 싣지 않는다 · 저장 409)
   ];
 const MODULES = ['linkcheck/settings.js', 'rma/schedules.js', 'central/svcmonAssign.js', 'ipam/scanStore.js', 'bmusage/settings.js',
   'vmseries/settings.js', 'sanswitch/perfSettings.js', 'storage/intervals.js', 'cvp/settings.js', 'partfault/settings.js',
   'pdu/intervals.js', 'curuser/settings.js', 'central/assignments.js', 'central/agentGpuGuestConfig.js', 'isidu/settings.js', 'pdu/thresholds.js', 'vmclone/store.js',
-  'bmusage/tuning/overrides.js', 'bmusage/perfRules.js', 'bmusage/compareSets.js', 'bmusage/annotations.js', 'bmusage/slo.js', 'bmusage/maint/store.js', 'bmusage/keyDecisions.js'];
+  'bmusage/tuning/overrides.js', 'bmusage/perfRules.js', 'bmusage/compareSets.js', 'bmusage/annotations.js', 'bmusage/slo.js', 'bmusage/maint/store.js', 'bmusage/keyDecisions.js', 'cvp/cfgbak/settings.js'];
 for (const f of FILES) fs.writeFileSync(path.join(CFG, `${f}.corrupt.2026-09-27T00-00-00`), 'x');
 
 const express = (await import('express')).default;
@@ -93,7 +94,10 @@ test('① 설정 로드 오류를 만드는 모든 모듈이 label + confirm 을
   // v3.45(53개): 물리서버 점검의 자산 원장(bm-assets.json) · 펌웨어 기준(bm-fw-baseline.json — bmcheck/store.js). 엣지에 배포하는 설정이 아니라 FILES(⑤) 에는 넣지 않는다.
   // v3.50(55개): 물리서버 제조사 케이스 기록(bm-cases.json) · 보안 권고 표(bm-advisories.json — bmcheck/store.js).
   // v3.51(56개): 부품 장애 알림 단계 · 당직 설정(partfault-escalation.json — partfault/escalation.js). 엣지에 배포하는 설정이 아니라 FILES(⑤) 에는 넣지 않는다.
-  assert.equal(calls.length, 56, `등록 수가 바뀌었다 — 테스트의 FILES 목록도 갱신할 것: ${calls.map((c) => c.f).join(', ')}`);
+  // v3.52(58개): 물리서버 원격 전원 · LED 켜기(bm-power.json — idrac/remotePowerSettings.js) · 이벤트 구독(bm-events.json — idrac/eventSub.js). 엣지에 배포하지 않는다(FILES ⑤ 밖).
+  // v3.57(59개): 포탈 서비스 상태 모니터링 설정(svc-status-settings.json — svcstatus/settings.js). 엣지에는 파일을 배포하지 않고(중앙이 계산한 자기 몫만 내린다) FILES(⑤) 에는 넣지 않는다.
+  // v3.60(60개): CVP 설정 백업 설정(cvp-cfgbak.json — cvp/cfgbak/settings.js). 엣지에 배포한다(FILES ⑤ 안).
+  assert.equal(calls.length, 60, `등록 수가 바뀌었다 — 테스트의 FILES 목록도 갱신할 것: ${calls.map((c) => c.f).join(', ')}`);
   for (const c of calls) assert.ok(/label:\s*'[^']+'/.test(c.line) && /confirm:/.test(c.line), `${c.f}: label·confirm 이 없다 — ${c.line}`);
 });
 

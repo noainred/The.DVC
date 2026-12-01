@@ -49,6 +49,7 @@ import { registerSanFlow } from './api/sanFlow.js';       // v2.935(C-②) Broca
 import { registerCvp } from './api/cvp.js';               // Arista CloudVision(CVP) 네트워크 스위치(v2.608)
 import { registerCvpNet } from './api/cvpNet.js';         // v3.38 CVP 네트워크 기능(링크 품질 · 회수 · 예측 · 토폴로지 · 위치 찾기 · 전후 비교 · GBIC 추세)
 import { registerCvpBulk } from './api/cvpBulk.js';       // CVP 서버 CSV·자유텍스트 대량 등록(v2.641)
+import { registerCvpCfg } from './api/cvpCfg.js';         // v3.60 CVP 설정 백업(관리자 전용 — 가린 판 · 비교 · 변경 흐름 · 찾기)
 import { registerPartFaults } from './api/partFaults.js'; // 파트 장애(물리 부품 장애 기록·알림, v2.547)
 import { registerDiskBad } from './api/diskBad.js'; // 디스크 배드 섹터 분석(v3.8.0)
 import { registerEdgeLog } from './api/edgeLog.js'; // 엣지 로그·진행상태(중앙이 당긴다 + 폴백, v2.549)
@@ -81,6 +82,7 @@ import { registerCommMap } from './api/commMap.js'; // 통신 지도(중앙↔�
 import { registerDataFlow } from './api/dataFlow.js'; // 데이터 흐름 지도(포탈 사이 전 경로, v2.587)
 import { registerDeviceFlow } from './api/deviceFlow.js'; // 3단 지도(장비 → 엣지 → 메인, v2.588)
 import { registerPdu } from './api/pdu.js';               // PDU 정보(APC Rack PDU 2G, v2.424)
+import { registerSvcStatus } from './api/svcStatus.js'; // 포탈 서비스 상태 모니터링(등록부 → 주소:포트 TCP 감시 · v3.54)
 import { registerRack } from './api/rack.js';             // 랙 실장도(원장 · 조회 · 관리자 편집 · 엑셀 내보내기, 설계 docs/design/rack-elevation)
 import { registerSerialLookup } from './api/serialLookup.js'; // 시리얼 통합 조회(v2.412)
 import { registerRma } from './api/rma.js';                   // 원격 명령 실행(RMA, v2.416)
@@ -193,6 +195,7 @@ registerSanFlow(api);   // v2.935 — /tools/san-flow*(전체 범위 관리자 �
 registerCvp(api);
 registerCvpNet(api);
 registerCvpBulk(api);
+registerCvpCfg(api);
 registerPartFaults(api);
 registerDiskBad(api);
 registerEdgeLog(api);
@@ -225,6 +228,7 @@ registerCommMap(api);
 registerDataFlow(api);
 registerDeviceFlow(api);
 registerPdu(api);
+registerSvcStatus(api);
 registerRack(api);
 registerSerialLookup(api);
 registerRma(api);

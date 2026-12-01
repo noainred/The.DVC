@@ -2,7 +2,7 @@
 
 > 루트 `CLAUDE.md` 에서 옮긴 기록(2026-10-20, v2.746 시점). 문구는 원문 그대로이고 목록 들여쓰기만 한 단계 줄였다. "되돌리지 말 것" 규칙은 그대로 유효하다 — 이 영역 코드를 고치기 전에 이 파일을 읽을 것. 새 교훈은 테스트 → 이 파일 순으로 남기고 루트 CLAUDE.md 에는 쌓지 않는다.
 
-**언제 읽나**: server/src/{vcenter,vmcfg,vmhygiene,hostcfg,dscfg,clustercfg,corelicense,tags,vmchanges,vmlife,contention,availability,cost,migration,vmseries,vmtrack}/
+**언제 읽나**: server/src/{vcenter,vmcfg,inventory(실제 OS — osIdentity · osLifecycle · osProbe · guestDetail),vmhygiene,hostcfg,dscfg,clustercfg,corelicense,tags,vmchanges,vmlife,contention,availability,cost,migration,vmseries,vmtrack}/
 
 ## 목차
 
@@ -32,6 +32,8 @@
 - 54회차 F4 · F5 — VM 사양 변경 · SOAP 호스트 용량의 못 읽음은 null(0 아님) · 현재 값을 모르면 변경을 막는다 · 용량 판정 서버 ↔ 웹 한 벌
 - (원래 5751행) v2.701 — 클러스터 HA·DRS 점검(A6) + 호스트 네트워크(A10). 클러스터 구성은 클러스터 전용 캐시(`clustercfg/`)이고 vcenter.clusterCfg
 - (v3.35.0 추가) 스냅샷 보류 목록 — 지금 상태는 holdRows 하나 · 풀기는 VM 이 없어도 · 걸기 · 연장은 VM 이 있어야 · 여러 건은 전부 아니면 0
+- (v3.54.0 추가) 실제 설치 OS 1단계 — VMware Tools 보고(guestDetailedData)는 이 요청만 SOAP 8.0.2.0 · 판 미달이면 묻지 않음 · 점검 카드는 VM 이름 없이
+- (v3.62.0 추가) 실제 설치 OS 2단계 — 판정 코어 하나(Windows 는 빌드 · 서버/클라이언트는 이름 · 모르는 OS 는 이름 그대로) · 지원 상태 기준 표는 확인 등급 · 출처 문서와 함께 · 어플라이언스는 경고에서 따로 · 원인 미상 분해
 
 ## 본문
 
@@ -592,3 +594,140 @@
     ⑨ 한 관측 안 중복 VM id 는 첫 것만 · 처음 보는 VM 은 첫 관측이면 기록 시작(src watch), 관측 중이면 목록에 나타남(src appear — Power On 이 아니다).
     ⑩ 화면: 오차는 전환마다 실제 창 폭 · 개체 보기 탭 `key={vm.id}` · 달력은 요청 기준 시각(q.base) · 이전 12개월 창의 기본 선택 날은 범위 끝(포함 안 함) 1ms 앞.
     회귀 `server/test/vmPower3420.test.js` · `web/src/views/vms/powerHistText.test.js`. 남긴 것: 위임 vCenter 의 관측 시각은 데이터 시각이 아니라 관측 시각(엣지 수집 지연만큼 창이 밀림 — 추정 · 재현 안 함).
+
+### (v3.54.0 추가) 실제 설치 OS 1단계 — VMware Tools 보고 수집 · 수집 점검(설계 `docs/design/real-os/README.md`)
+
+- **출처**: `GuestInfo.guestDetailedData`(vSphere API **8.0.2.0** 부터 · Tools 11.2.0 이상 · 게스트 계정 불필요 · 꺼진 VM 도 마지막 값) + `config.vAppConfig.product`(OVF 어플라이언스 제품 정보).
+  파서 · 정제 · 판 판정은 `server/src/inventory/guestDetail.js` 하나. 키=값 목록은 정규식이 아니라 **한 번 훑는 스캐너**(입력 4KB 로 먼저 자른다 — 선형 시험).
+- **SOAP 판**: 포탈의 SOAPAction 은 `urn:vim25/8.0.0.1` 이다. 이 속성만 `retrieveManyObjectProps(…, { soapVersion: '8.0.2.0' })` 로 보낸다(첫 요청 · 이어 받기 · 취소 · 예전 방식 모두 같은 판).
+  **전역 판을 올리지 말 것**(다른 응답의 직렬화가 바뀔 수 있다). 판 문자열은 `SOAP_VERSION_RE` 꼴만 헤더에 싣는다. vCenter `about.apiVersion` 이 8.0.2 미만이거나 못 읽으면 **묻지 않는다**
+  (`asked:false` — 화면이 'Tools 가 보고하지 않음' 과 '묻지 않음' 을 가른다). 없는 속성은 요청 전체를 InvalidProperty 로 만든다.
+- **수집**: vmcfg 의 셋째 종류 `os`(`vmcfg/collect.js` — **cfg → dev → os(마지막 · 12회차)** · 6시간 · 주기당 1,000 · 실패는 그 종류만 쉼). 설정 객체에 `vmOsScan` 이 없으면 끈 것으로 본다(옛 호출 · 시험 보존).
+  스냅샷 `vm.gos`(없으면 미수집). 정상(ok) 보고는 원문을 싣지 않고, **형식 밖 조각 · 같은 키 중복이 있거나(partial) 아는 키를 하나도 못 읽은(malformed) 보고만** `raw`(512자) — 실측으로 형식을 고치기 위해서다(규칙은 `normalizeGos` 하나 · 6회차 정정).
+- **엣지 수신**: `routes/central.js sanitizeInventoryList` 가 `sanitizeVmGos` 로 다시 좁힌다(아는 키만 · 글자만 · 상한 · 시각은 수신 시각 이하). 수집기가 `vm.gos` 에 필드를 더하면 여기에도.
+- **점검**: `GET /api/admin/os-scan/probe`(관리자 · 조회 범위 먼저 · 요청 필터 뒤) — 집계는 `inventory/osProbe.js buildOsProbe`(O(N) 1회 · 목록마다 상한 + 생략 수). **VM 이름을 싣지 않는다**
+  (화면이 응답을 그대로 JSON 파일로 내려받게 한다). 보고 없음 사유 키는 `NO_DETAIL_REASONS` 하나 — 웹 문구 `views/tools/realOsProbeText.js REASON_TEXT` 와 시험이 대조.
+  수집 상태(vmcfg `statusOf`)는 이 포탈이 직접 수집하는 vCenter 만 있다. **상태가 없는 이유를 단정하지 않는다**(점검 1회차 정정 — 첫 판은 상태가 없으면 무조건 '엣지 수집' 이라 말했다):
+  행의 `collectSource`('site' 만 엣지 수집) · 응답의 `collect.osEnabled`(꺼짐) · `demo` 로 가른다(`realOsProbeText.js statusText`). 상태는 vCenter 마다 `statusOf` 로 — `vmCfgStatus()` 는 64개로 자른다.
+  주기 문구는 응답 `collect.refreshMs`(숫자를 박지 않는다). `VM_CFG_SCAN` 과 `VM_OS_SCAN` 은 따로 끈다. 경로 오류 판정은 `vmcfg/collect.js isPathFault` 한 벌(cfg · dev · os — 단어 하나로 넓히지 말 것).
+  **점검 5회차 구조 재설계(부분 수정이 회귀를 만들어 — 4회차 빈 값 판정이 형식 밖 보고를 삼킴)**: 보고를 읽은 결과는 `vm.gos.parse` **한 값**
+  (`ok · partial · empty · malformed`, 없으면 null — `guestDetail.js outcomeOf`)이고, 묶음 규칙(묻지 않았으면 없음 · detailed ⇔ ok/partial · raw 는 partial/malformed 만)은
+  **`normalizeGos` 하나**가 세운다 — 수집기(`parseVmGosProps`)와 엣지 정제(`sanitizeVmGos`)가 둘 다 지난다(무작위 2,000조합 시험). 점검의 사유는 parse 만 본다(raw · extra 로 다시 짐작하지 않는다).
+  글자 칸은 전부 `cleanText`(짝 잃은 서로게이트 → U+FFFD · 자른 자리 반쪽 제거). 수집 경로는 세 값(`direct` · `rest` · `site` + 엣지 `collectMethod:'rest'`) — 이 포탈 상태는 `direct` 에만.
+  보고 나이는 구간으로 따로 센다(`detailedAge` — 읽은 시각 기준 · 문턱을 지어내지 않는다). `VM_OS_SCAN=false` 면 캐시의 os 를 버린다(`cache.dropKind`). 모르는 키 버림 수 `extraDropped`. schema 5.
+  6회차: partial 은 원문이 있을 때만(엣지가 원문 없이 보내면 ok) · 같은 아는 키 중복은 처음 값 + partial · **옛 엣지(3.54 ~ 3.58, parse 칸 없음)의 raw 는 같은 파서로 다시 판정**(빈 값 보고가 '형식 못 읽음' 으로 바뀌지 않게 — 옛 엣지 partial 은 되살릴 수 없다) ·
+  ~~장치 목록(dev)에 읽을 VM 이 있으면 os 는 남은 예산의 절반까지만~~(12회차에 걷어냄 — 순서로 해결) · dev 도 예산으로 건너뛰면 `devSkipReason`.
+  7회차: 중복 키는 **값이 있는 첫 값**(값이 모두 비면 empty) · **malformed 도 원문이 있을 때만**(partial 과 대칭) · 옛 엣지 원문 재판정은 '형식 밖 조각 없이 아는 키만' 이면 512자 잘림과 무관하게 empty(`oldEdgeOutcome`) ·
+  버전 열 정렬 키 `versionSortKey`(8.10 > 8.4) · **데모 vm.gos 도 `normalizeGos` · `parseVmGosProps` 를 지난다**(정제 고정점 시험 · 판정 갈래 표본 — 원문은 그림용 가정).
+  8회차(7회차 수정의 결함 2건): 정렬 키는 **늘 글자**('v' 접두 — STable 이 마디 1~2개 키를 수로 읽어 섞인 열이 틀렸다 · 시험은 실제 `sortKeyOf + compareKeys` 로) ·
+  ~~옛 엣지 원문이 512자에 닿았으면 마지막 공백 뒤 꼬리를 떼고 재판정~~ → **9회차 정정**: 꼬리 떼기는 온전한 마지막 토큰까지 버렸다(재현). 이제 **파서가 알린 끝 조각**(`tailFragment` — 입력 끝까지 이어진 형식 밖 조각)이
+  올바른 토큰의 앞부분일 수 있을 때만(`isTokenPrefix`: key · key= · key=') 잘림 흔적으로 본다. 교훈: **정렬 · 판정 시험은 실제 경로로**(대용 함수 localeCompare 로 고정한 시험이 결함을 놓쳤다) · **추측 덧대기 대신 파서 한 벌의 판정을 재사용**.
+  ⚠⚠ **10회차 결정 — 위 6 ~ 9회차의 '옛 엣지 원문 재판정'(oldEdgeOutcome · 꼬리 떼기 · tailFragment · isTokenPrefix)은 모두 걷어냈다**: 잘린 원문에서 원래 보고를 추측하는 규칙을
+  덧댈 때마다 다음 회차에 새 경계 사례가 나왔다(따옴표 안 · 키 이름 가운데 · 온전한 끝 토큰 · 옛 중앙의 끝 공백 다듬기 — 4회 연속). 이제 parse 칸 없는 옛 엣지 원문은
+  **`parse: 'legacy'`(판정 보류 · 원문 유지)** 로 따로 센다(사유 `legacyEdge` · `total.legacyVms` · 원문 목록 unparsed 에는 넣지 않음). 엣지가 업그레이드되면 새 모양으로 다시 올라오는 일시 상태다.
+  교훈: **호환 경로에서 원래 값을 추측하지 말 것** — 모르면 '모름' 으로 따로 센다.
+  10회차 · 11회차: edgeAt 판정은 `futureEdgeAt` 하나(안전 정수 · 결과 at 보다 뒤 · 10년 이하 — 첫 수신의 잘림과 재정제가 같은 상한 = 고정점) · **이어받기는 재정제(`carryEdgeAt`, parseInventoryFile)에서만** —
+  수신 경로는 엣지가 보낸 edgeAt 을 받지 않는다(잘리지 않은 보고에 지어낸 원본 시각이 붙었다).
+  ~~11회차: os 요청 시한을 남은 예산으로(`boundToBudget`) · 예산 끊김은 VM 탓 아님~~ → **12회차 정정(재현 — 수집 영구 정지)**: 기본 설정에서 예산(20초) < 요청 시한(30초)이라 os 시한 초과가 모두 '예산 끊김' 으로 분류돼
+  매달리는 조각이 쉬지도 끝나지도 않았다(+ 페이지마다 시한이 새로 걸림 · 끊긴 주기 상태 낡음). 6회차 '절반 예산' 과 함께 **걷어내고 순서를 cfg → dev → os(마지막)** 로 —
+  os 는 dev 를 굶길 수 없고, 시한 · 실패 · 쉼은 cfg · dev 와 같은 규칙(요청 시한 · 시한 실패 조각은 S1-03 백오프로 쉼 · 시작한 조각은 끝까지). 교훈: 공정성은 **순서로**, 예산을 요청 단위로 쪼개지 말 것.
+  시한 초과로 **지금** 쉬는 VM 수 · 다음 시도(osBackoffVms · osBackoffNextAt — 수집 때 cache 에서 센다, 끝난 쉼 제외)와 경로 오류 쉼은 화면이 정상 톤으로 덮지 않는다 ·
+  수집을 끄면 경로 오류 쉼 · 쉬는 VM 기록도 초기화.
+  9회차: 수집기 출력은 늘 asked(불리언) — 없으면 `sanitizeVmGos` 가 null(모양 없는 객체를 '묻지 않음' 으로 지어내지 않는다) · at · extraDropped 의 숫자 글자는 수로 · 읽을 VM 이 0 이면 `osCut` 0 ·
+  수집을 끄면 상태의 os 칸도 지움 · 상태 글은 **수집 경로를 먼저**(site · rest 행은 이 포탈 상태를 읽지 않음) · 빈 값 표기는 정렬 맨 뒤 · **옛 중앙 저장본(central-inventory.json)의 vm.gos 도 기동 · 재읽기 때 재정규화**(`parseInventoryFile`).
+  **형식을 못 읽은 보고(raw · extra)는 사유 'unparsed' 로 따로** — 'Tools 정상인데 보고 없음'(other)과 섞으면 파서 결함이 Tools 미보고로 읽힌다(반증 지적).
+  14회차: vCenter 가 응답의 `missingSet` 으로 알린 읽기 거부(권한 등)는 '보고 없음' 이 아니다 — 공용 `parseObjectContent` 는 **있을 때만** `missing` 칸을 덧붙이고(모양 유지 · 상한 16),
+  os 만 읽어 `parse: 'unreadable'`(사유 unreadable · 원문 없음) · `vappUnreadable`(제품 정보 거부 — 어플라이언스 아님과 다르다)로 따로 센다. 거부 VM 은 `OS_UNREADABLE_RETRY_MS`(30분) 뒤
+  **정상 VM 뒤에서** 다시 묻는다(거부가 계속돼도 정상 VM 을 굶기지 않게). 실제 vCenter 가 이 속성에 missingSet 을 돌려주는지는 **실측 전**(합성 응답으로 재현).
+  15회차: 재요청 간격은 `guestDetail.js osUnreadableRetryMs`(min(갱신 주기, 30분)) 하나 — 수집기 · 점검 응답 `collect.unreadableRetryMs` · 화면 글이 같은 값(사유 글자에 숫자를 박지 않는다).
+  어플라이언스 행은 Tools 보고 OS 가 없는 VM 수(`osMissing`)를 함께 싣는다(부분 합을 전체 분포처럼 보이지 않게 · 판 8).
+  16회차(15회차 수정의 결함 — 재현): `osMissing` 은 **보고(detailed)가 없는 VM 만** — prettyName 칸만 빠진 보고는 `reportedOsName`('이름 + distroVersion' — 이름은 distroName, 없으면 familyName · 이름이 없으면 '(이름 없는 보고)')으로 센다(total.detailed 와 같은 기준).
+  17회차: 판 숫자만으로 이름을 만들지 않는다(distroVersion 단독 → familyName 을 버리고 '9.4' 가 종류처럼 실렸다 — 재현).
+  19회차(다른 각도 — 5건 재현): ① '일부만 읽음(N대 남음)' 은 상한(perCycle)으로 자르기 전 대상 기준 `osLeft`(몫을 다 읽어도 남으면 일부만 읽음 · 아직 읽지 않음 사유 수와 맞는다)
+  ② 쉬는 VM 수는 끝나는 시각별 대수 `osBackoffEnds` 로 **조회 시각 기준** 다시 센다(경로 오류 쉼처럼 상태가 갱신되지 않는 동안 끝난 쉼이 남았다) ③ 수집을 끄면 설명이 주기를 말하지 않고
+  배너가 '이미 읽은 값도 지워짐' 을 밝힌다(`collectPhrase` · `OS_OFF_BANNER`) ④ 403 이면 직전 결과를 비운다 ⑤ Tools 를 못 읽은 VM(REST 폴백 — `vmToolsDist.js toolsRead` 하나)은 `toolsUnread` 로 따로 ·
+  전부 못 읽은 행은 Tools 칸 null('—'), 일부면 '(못 읽음 N)'(판 9).
+  20회차(3건 재현): ① 수집 끄기는 os 상태 칸 **전부**를 지운다(`OS_STATUS_RESET` 하나 — 시험이 수집기가 쓰는 os 칸과 대조. 예전 조건은 성공 없이 '예산 건너뜀' 만 있던 vCenter 의 건너뜀 · 남은 수를 JSON 에 남겼다)
+  ② 진단 원문은 **다듬지 않는다**(`cleanRaw` — trim 이 BOM · NBSP 를 지워 원인이 사라졌고 다시 읽으면 'ok' 였다. 다시 읽은 판정 = 저장 판정) ③ REST 폴백 행(엣지 REST 포함)의 VM 은 보고 칸에 넣지 않는다 —
+  사유 `restFallback` · `restVms`, 전부 REST 인 행은 보고 · 제품 정보 · 시스템 VM 칸 null, 보고율 분모는 `readableOf`(REST 제외)(판 10).
+  21회차(20회차 수정의 경계 — 재현): `cleanRaw` 는 앞쪽의 **파서 공백(isSpace)만** 건너뛴 자리부터 남긴다(앞 512자가 공백인 원문을 남기면 수집기와 중앙 정제가 다른 판정 — 수집 · 정제 · 재정제 같은 판정을 시험으로 고정) ·
+  Tools 를 못 읽은 VM 은 사유 toolsUnknown(미실행으로 세지 않는다) · 상단 시스템 VM 카드 분모도 `readableOf`.
+  22회차: 수집기의 판 자리표시 'unknown'(REST 폴백 · 판 미상 SOAP)은 행의 판 · 빌드에 싣지 않는다(null — 화면 '—' · 정렬 뒤).
+  23회차: 수집이 꺼졌으면 `collect.unreadableRetryMs` 는 null · 읽기 거부 사유 글은 '이 포탈 수집은 꺼짐'(19회차 collectPhrase 와 같은 규칙).
+  24회차: 데모는 꺼짐을 말하지 않는다(`showOsOffBanner` · `collectPhrase(…, demo)` · `reasonText(…, demo)` — demo.md '꺼짐을 말하는 화면은 데모를 먼저 본다'. 데모 생성기는 설정과 무관하게 값을 만든다).
+  25회차: 보고(gos)를 하나도 받지 못한 행 · 함대(옛 엣지 · 수집 꺼짐 · 재기동 뒤 첫 주기 전)는 asked · detailed · detailedOff · vapp 를 null(못 읽음 — '0 · 0%' 가 실측처럼 보였다 · 판 11). 일부만 받은 행은 수 그대로(사유 notRead 가 나머지를 센다).
+  26회차: 데모의 읽기 거부 사유는 재요청을 말하지 않는다 · 설명 문단 식 뒤 `{' '}`(JSX 줄바꿈 공백 — '…따릅니다).이 카드는').
+  27회차: 표본의 설정 OS(configOs)도 자리표시 'unknown' 을 못 읽음('—')으로(`knownText` 하나) · 데모 사유 글은 키보다 데모를 먼저(notRead 가 꺼짐 · 미업그레이드를 말했다) · 설계 문서 §2 의 엣지 정제 서술 정정(모르는 필드 통과 · 구조 필드는 전용 정제기).
+  29회차(다른 각도 — 3건 재현): 예산 건너뜀은 `osSkipReason === 'budget'` 하나로(시각 비교는 시계 역행 때만 결과를 바꿔 '일부만 읽음' 으로 가렸다) · 미래 시각 보고는 detailedAge.unknown ·
+  스냅샷에 인벤토리가 없는 vCenter(unreachable · disabled · pending · maintenance 이고 stale 아님 · VM 0)는 행 `noInventory` — 수 칸 null, 상태 글이 낡은 수집 상태보다 먼저, 함대는 `vcNoInventory` 로 제외 수를 밝힌다 · stale 행은 '접속 실패 — 마지막 정상 수집 값'(판 12).
+  30회차(29회차 수정의 결함 — 재현 · 구조 재설계): 오래됨의 원인은 행 `edgeStale` · `receivedAt` · `vcStatus` 로 가른다(`staleText` — 위임 push 지연 '담당 엣지 수신 지연' · 엣지 이월 · 점검 중 · 접속 실패 · 모르면 '오래된 값'). 29회차 판은 stale 이면 늘 '접속 실패' 였다.
+  `noInventory` 는 **이월 값 기준**(직접 = stale · 위임 = edgeStale — push 지연 stale 은 이월이 아니다) · 데모보다 먼저 · Tools 실행 판정은 `vmToolsDist.js toolsRunningOf` 하나(데모 OUTDATED 호환)(판 13).
+  31회차(재현): 점검 중(maintenance) 행은 오래됨 여부와 상관없이 '점검 중 — 수집 멈춤'(이어 읽기 · 다음 시도를 약속하지 않음) · 인벤토리 유무는 호스트 수도 본다(`hostCounts` — 라우트가 snap.hosts 로 · VM 0 인 점검 중 vCenter 가 '인벤토리 없음' 이었다)(판 14).
+  32회차(재현): auto 폴백 데모 데이터(vc.mock — store.js pushSite mock:true)는 실측에서 뺀다(사유 mockFill · mockVms · 분모 readableOf 에서도) · 인증 정지(authStopped) 행은 '인증 실패로 수집 정지'(이어 읽기 약속 없음) · 꺼짐 배너는 점검 · 정지 vCenter 예외를 밝힌다(판 15).
+  33회차(32회차 수정의 결함 — 재현): 데모 VM 은 **무엇보다 먼저** 뺀다(VM 수 · 켜짐 · Tools 수에도 넣지 않음 · 전부 데모인 행은 수 칸 · 판 null) · 꺼짐 배너의 '점검 · 정지 예외' 문구 철회(도달 불가 — 설정은 기동 때만 · 캐시는 메모리) ·
+  ~~store.js 점검 분기는 위임(site) vCenter 에 collectSource:'site' 최소 항목~~ → **34회차 정정(재현 — 그 최소 항목이 엣지 인벤토리를 버리고 담당 엣지 없는 site 항목으로 정기 보고 신선도 · 파트 장애 귀속을 틀었다)**:
+  위임 vCenter 는 점검 중이어도 점검 분기를 타지 않고 **위임 분기**가 엣지 인벤토리 · 수신 시각 · 담당 엣지를 그대로 싣고 상태만 '점검중' 으로 덧씌운다(엣지 인벤토리가 없으면 33회차 이전 최소 항목) — 직접 수집 캐시(vcCache)는 위임 vCenter 에 쓰지 않는다.
+  화면: 인증 정지는 인벤토리 유무보다 먼저 · 위임 점검 중은 '점검 중(중앙 등록부) — 엣지가 보낸 값'(수집 멈춤 단정 안 함). 회귀 `test/_fixtures/storeSiteMaint.mjs`(실제 store.refresh).
+  **35회차 재정정(재현 — 34회차 재설계도 공용 소비처를 틀었다: 점검 항목에 방금 받은 엣지 값을 싣자 공개 API collectedAt · 내보내기 기준 · 정기 보고가 '수집 중단 · 시각 모름' 으로 말했다)**:
+  store.js 는 33회차 이전 모양으로 되돌리고 **한 줄만** 남긴다 — 점검 분기에서 위임 vCenter 는 vcCache 를 쓰지 않는다(최소 항목 · 공용 소비처가 읽는 '점검중 = 수집 중단' 모양 그대로).
+  실제 OS 쪽: 수집 경로는 등록부 수집 모드도 본다(`collectModes` — 최소 항목에는 collectSource 가 없다) · 인벤토리 없는 행에는 이 포탈 상태를 붙이지 않는다 · 위임 행의 점검 표지는 '점검 중(엣지 보고)'(엣지 REST 폴백 함께)(판 16).
+  교훈: **공용 스냅샷(store.js)은 한 화면의 결함 때문에 모양을 바꾸지 않는다** — 소비처 전수가 그 모양을 전제로 판정한다. 화면 쪽에서 사실대로 읽는다.
+  36회차: 등록부 수집 모드는 **점검 중 최소 항목에만**(수집 경로 칸 없음 · status maintenance · 호스트 0) — 넓게 쓰면 수집 모드 변경 직후(스냅샷 재구성 전) 직접 수집 행이 '엣지 수집' 으로 바뀌고 상태가 지워졌다.
+  37회차: 값별 개수 표기는 `값 (N대)`(`topText`) — 숫자로 끝나는 값('Red Hat Enterprise Linux 9 9' · '17763.6293 511')이 판 · 빌드처럼 읽혔다.
+  모르는 키도 중복을 센다(받은 키의 둘째 값 → dups · partial · 원문, 버린 키는 한 번만 셈). 상태 글의 쉬는 VM 수는 오류 · 예산 건너뜀 · 일부만 읽음 · 정상 분기 전부에.
+  **어플라이언스 = OVF 제품 정보(vapp)가 있는 VM 만** — 확장이 관리하는 VM(managedBy: 복제본 · vCLS)은 '확장 관리' 로 따로 센다. 묶음 키는 `JSON.stringify([…])`(값 안 구분자로 합쳐지지 않게).
+- ~~남긴 것(다음 단계): 판정 코어 · … · EOL~~ — **v3.62 에서 판정 코어 · 지원 상태 · 원인 미상 분해를 했다(아래 절)**. 남은 것은 아래 절 끝.
+  ~~Windows 의 실제 보고 글자는 실측 전~~ — 2026-12-01 운영 실측으로 확인했다(`docs/design/real-os/measured-2026-12-01.md` — `distroVersion` 은 전부 '10.0', 빌드는 `buildNumber` · `kernelVersion` · 이름의 'Build').
+  회귀 `server/test/realOs354.test.js`.
+
+### (v3.62.0 추가) 실제 설치 OS 2단계 — 판정 코어 · 지원 상태 · 원인 미상 분해(설계 `docs/design/real-os/README.md` §9 · 사용자 결정 2026-12-01)
+
+- **판정 코어 하나** `inventory/osIdentity.js identifyOs` — Tools 보고 → 종류(`OS_KINDS`) · 버전 행 · 포인트(행을 가르지 않는 세부) · 에디션 · 연장 커널 표식.
+  버전 행 단위(사용자 결정 '그대로'): Rocky · Alma · RHEL · Oracle 마이너 · SLES 'SP' · Ubuntu YY.MM(+LTS) · Windows Server 릴리스 · Windows 10/11 기능 판(LTSC 는 채널 이름) · CentOS · Debian 주 버전 · Photon major.minor.
+  **Windows 는 빌드로 가른다**(빌드가 이름을 이긴다 — 이름은 게스트가 고칠 수 있다 · 빌드 22000 이상은 이름이 'Windows 10' 이어도 11) · 표에 없는 빌드는 버전 null(지어내지 않는다).
+  단 **서버 · 클라이언트는 이름으로** 가른다(14393 · 17763 · 26100 을 둘 다 쓴다) — 보고된 이름이 없으면 종류를 짐작하지 않고, 클라이언트는 'Windows 10/11 · Enterprise · Pro …' 글자가 있을 때만(Azure Stack HCI 를 10 으로 읽었다 — A2-N5).
+  **모르는 배포판은 'Other' 로 뭉치지 않는다** — kind null · 보고된 이름 그대로(`classify.unclassified` — 화면 '분류하지 못한 이름'). 새 배포판은 `NAME_PREFIX` · `CPE_KIND` 에 더하고 시험 MEASURED 에 실측 줄을 넣는다.
+  외부 입력이라 정규식 대신 앞머리 비교 · 한 번 훑는 숫자 스캐너(`numParts`) · 길이 먼저 자르기(시험 M — 입력은 재기 전에 만든다: 만드는 시간이 판정 시간을 가렸다).
+- **설정값과 다름** — `configKindOf(guestFullName)` · `configDiffers`: 종류가 다르거나(일반 리눅스 'Other …Linux' · 'Other' 포함) 설정값이 말한 주 버전 · 릴리스와 다르면 true.
+  'CentOS 4/5/6/7' 은 목록 · '2016 or later' 는 하한 · '(64-bit)' 의 64 는 버전이 아니다. 설정값 못 읽음 · 실제 종류 모름은 null → `configUnread` 로 따로(같다 · 다르다로 단정하지 않는다).
+  설정값은 **비교에만** 쓴다 — 종류를 가르는 근거가 아니다(실측: Rocky 923대 중 760대가 RHEL · 기타 Linux 로 설정).
+- **지원 상태** `inventory/osLifecycle.js lifecycleOf` — 상태 키 `LIFE_STATUS`(웹 `LIFE_ORDER` 와 시험 대조). 기준 표 `LIFECYCLE` 은 포탈에 실린다(실행 중 인터넷 조회 없음) ·
+  행마다 확인 등급(official = 공식 원문 · indirect = 원문을 못 열어 제조사 데이터 · 집계 출처) · **출처끼리 어긋나는 값은 넣지 않는다** · 출처는 `docs/design/real-os/lifecycle-sources.md`
+  (값마다 출처 수 — 시험 G 가 종류마다 절과 날짜 글자가 있는지 본다) · 표에 없는 버전은 '기준 없음'(지원 중으로 채우지 않는다) · 끝난 지 오래된 판은 날짜 없이 state 'ended'.
+  (첫 판은 '공식 출처로 확인한 날짜만' 이라 적었으나 실제 표의 다수가 간접 확인이었다 — 5축 점검 B-8 정정.)
+  날짜는 그날 UTC 23:59:59 까지. 최신 마이너는 **표와 함대에서 본 가장 높은 마이너 중 큰 값**(표가 낡아도 새 마이너가 보이면 옛 마이너를 '지원 중' 이라 하지 않는다) ·
+  마이너가 없는 보고는 'minorUnknown' · 연장 지원 커널(TuxCare `tuxcare` · `.els`)은 끝났거나 최신 마이너가 아니어도 'extendedKernel' · RHEL EUS 는 note 로(가입 여부를 알 수 없다) ·
+  Windows 10/11 은 Enterprise · Education · IoT 와 그 밖 에디션의 끝이 다르다(`endOther` · `endIot` — 'Pro Education' 은 그 밖) · **에디션을 못 읽으면 짧은 기한으로 단정하지 않고**
+  갈래별 판정이 다를 때 'editionUnknown'(보류) · 에디션은 이름에 실제로 있는 제품 글자 뒤에서 자른다(빌드로 11 이 된 'Windows 10 Enterprise' — 5축 점검 A-1 · B-2).
+  RHEL EUS 는 그 마이너의 EUS 끝이 지났는지에 따라 문구가 다르다(B-1). 함대 최신 마이너는 정식판 일반 VM 2대 이상 · 표보다 1 이하로 앞선 값만(아래 2회차 반영 · C-3 · B-4).
+  ~~행의 기한 · 설명은 그 행의 대표 판정으로~~ → 7회차 구조 재설계로 대표 판정을 없앴다(아래). 날짜 경계는 다음 날 UTC 0시(B-11). 릴리스마다 `LIFECYCLE_AS_OF` 와 표를 갱신한다.
+- **어플라이언스는 지원 상태 경고에서 따로 센다**(사용자 결정 1 — 제조사 제품 업데이트로만 OS 가 올라간다). 행 · 요약의 상태 수에는 일반 VM 만, 어플라이언스 수는 따로(분류하지 못한 어플라이언스 포함 — 반증 D8).
+  불변식: 상태 합 + appliance + unclassified(일반) = vms. 설정값 비교는 어플라이언스도 센다. 보고를 하나도 받지 못했으면(total.detailed null) classify · otherBreakdown 은 null(0 이 아니다 — C-1).
+  읽은 지 7일 넘은 보고는 판정에 넣되 행 · 요약에 수(old)를 밝힌다(반증 D11). 버전 행 상한은 많은 순으로 골라 버전 순으로(오래된 버전부터 잘리지 않게 — C-5).
+- **판정 코어 보강(5축 점검 · 반증)**: 다른 제품인데 앞머리가 같은 이름(RHEL CoreOS · Fedora CoreOS · AlmaLinux Kitten)은 그 종류가 아니다 · 배포판 칸 'CentOS' 와 이름 'CentOS Stream' 이면 Stream ·
+  옛 Windows(XP ~ 8.1)는 `windows-legacy` · 이름에 연도 없는 서버는 SAC · 모르는 Windows 는 쉼표 앞 이름 + 빌드(한 줄로 뭉치지 않는다) · 모르는 배포판 버전은 글자 그대로('22.03') ·
+  SLES 16 이상은 소수 판 · 'SP4' · '15-SP4' 표기 · 버전 칸이 주 버전뿐이면 이름의 마이너 · 위치 계산은 ASCII 소문자로('İ' 가 두 글자가 되어 위치가 밀렸다 — D10) ·
+  설정값 'Windows Server 2012' = 2012 · 2012 R2, 'CentOS N' = Linux · Stream, 'SUSE openSUSE' · 'Red Hat Fedora' 인식 · 실제 버전을 모르면 '비교 못 함'(같음이 아니다).
+- **원인 미상 분해**(사용자 결정 3 '먼저') `otherBreakdown` — 모집단은 켜짐 · 템플릿 아님 · Tools 11.2 이상 실행 · 물어본 VM 중 보고 있음과 사유 'other' 뿐(원인을 이미 아는 사유는 넣지 않는다).
+  칸: vCenter · ESXi 판(**(vCenter, 호스트 이름)으로** — 다른 vCenter 의 같은 이름을 섞지 않고, 같은 이름이 두 판이면 못 읽음) · Tools major.minor · VM 하드웨어 판 · 설정 OS 계열.
+  못 읽은 값은 null 한 칸('못 읽음' — 0 이나 다른 값에 섞지 않는다). 칸마다 30개 · 잘라낸 수. 원인을 **단정하지 않는다**(화면 문구) — 몰린 칸을 보여 줄 뿐이다.
+  라우트는 같은 범위의 호스트만 넘긴다(`scopedOsProbe`). 범위 밖 판이 섞이지 않는 실제 보장은 호스트 판 열쇠가 (vCenter, 이름)이라는 데서 온다 — 라우트 거르기는 이중 방어다(시험 L · 5축 점검 E-6 정정).
+  설정 OS 계열 칸은 `inventory/osKind.js osKind` 하나로(사본 판정을 두지 않는다 — E-5).
+- 점검 JSON 판 17. 화면은 `web/src/views/tools/RealOsClassify.jsx`(점검 카드 안 — 새 요청 없음).
+- **2회차 점검 반영**: 같은 보고 · 설정값 · 판정 입력은 한 번만 판정한다(집계 시간이 변경 전의 4.5배가 됐다 — C2-1 · ASCII 소문자 빠른 길) · 함대 최신 마이너는 정식판 일반 VM 2대 이상 · 표보다 1 이하로 앞선 값 ·
+  활성 지원(새 마이너 출시)이 끝난 주 버전은 받지 않음(activeEnd) · 행 대표 판정은 가장 많은 에디션 갈래 · 일반 VM 이 모두 연장 커널이면 연장 커널 · 시험판 VM 은 판정 보류 ·
+  시각 미상 보고는 '7일 넘음' 과 따로(ageUnknown) · 버전 상한 동률은 오래된 버전을 남긴다 · 에디션 낱말은 아는 것만 짧은 기한(모르면 보류) · SAC 전용 빌드는 이름 연도보다 빌드.
+- **3회차 반증 반영**: 행 대표 판정은 시험판 표식을 끈다(첫 VM 이 베타면 행의 기한이 사라졌다 — R1) · **LTSC 와 같은 빌드의 Windows 10/11**(1809 · 21H2 · 24H2 …)은
+  open-vm-tools 이름 표에 'LTSC' 글자가 없어 이름만으로 가를 수 없다 — Enterprise · IoT · 에디션 모름이면 일반 채널과 LTSC 판정이 갈릴 때 보류(ltscCandidate — R2) ·
+  closed(활성 지원 끝 → 표의 최신 마이너가 마지막)는 **표를 만든 날** 기준(LIFECYCLE_AS_OF — 날짜만 지나 판정이 바뀌지 않게 · R3) · 판정 기억 열쇠는 JSON 배열(R4).
+  4회차: LTSC 후보는 에디션이 Enterprise · IoT · 모름일 때만(LTSC 에 Education · Pro 판이 없다 — 에이전트 지식 · 원문 미확인) · 보류 설명에 LTSC 쪽 유료 연장 · IoT 끝까지 ·
+  대표가 보류가 아닌 행에 보류된 VM 이 있으면 그 수를 설명에 덧붙인다.
+  5회차(회귀 — 열쇠와 판정 입력이 어긋남): **판정 기억 열쇠는 `osLifecycle.js lifeInputKey` 하나**(판정이 읽는 `id.<칸>` 전부 — 시험 I8 이 소스의 읽기와 대조) ·
+  기억 있는 집계 = VM 마다 직접 판정(시험 I8 이 순서를 20번 섞어 비교). 집계 쪽에서 열쇠를 따로 만들지 말 것. 보고 판정 기억도 같다 — `osIdentity.js identityInputKey`(시험 I9).
+  시험판 VM 은 '기준 없음' 이 아니라 상태 `prerelease`('시험판' — 판정 보류 카드에 함께)로 센다(시험 축 2회차 O-2).
+  6 · 7회차 → **구조 재설계: '행 대표 판정' 을 없앴다.** 상태가 섞인 행을 대표 하나로 설명하면 대표를 고르는 방식(가상 에디션 · 다수 묶음)마다 설명이 배지와 어긋나는
+  새 경우가 나왔다(B2-N1 · N2 · D2-N3 · R1 · Q2 · T1 · U1 · U2 — 모두 같은 뿌리). 행은 ① 기준 표 사실(`lifecycleFacts` — 표준 끝 · 연장 단계 · 에디션별 끝 · 등급 · 최신 마이너,
+  같은 종류 · 버전이면 VM 과 무관) ② VM 마다 판정한 설명을 (상태, 설명)별 대수로(`notes` — 일반 VM 만 · 상한 6) 싣는다. 시험 I8 이 '설명의 대수 ≤ 그 상태의 VM 수' 를 순서를 섞어 본다.
+- 남긴 것(다음 단계): Summary OS 합계 · Guest OS 목록 화면을 판정 코어 기준으로(시안 ①②④ · 4단계) · VM 성격 수동 지정 · SQLite 최신 표(3단계) · 게스트 조회 보완(5단계) ·
+  **옛 분류기 두 벌(`routes/api/shared.js osFamily` — 설정값 기준 Summary · `inventory/osDetect.js classifyOs` — 게스트 조회)을 판정 코어로 합치기**(설계 §4 — 4 · 5단계에서 그 화면 · 수집을 바꿀 때. 지금은 세 벌이다 — 5축 점검 E-5).
+  회귀 `server/test/realOs362.test.js`.

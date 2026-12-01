@@ -18,6 +18,9 @@ export function toolsRead(v) {
   return v?.toolsStatus != null || v?.toolsVersion != null || v?.toolsVersionStatus != null;
 }
 
+/** Tools 가 실행 중인가 — 'RUNNING', 그리고 목 데이터 호환 'OUTDATED'(실행 중 · 구판 — 생성기가 toolsVersionStatus 와 함께 싣는다). 실제 SOAP 은 RUNNING · NOT_RUNNING 만(30회차). */
+export function toolsRunningOf(v) { return v?.toolsStatus === 'RUNNING' || v?.toolsStatus === 'OUTDATED'; }
+
 export function vmToolsDistribution(vms) {
   const map = new Map();
   for (const v of Array.isArray(vms) ? vms : []) {

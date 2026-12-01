@@ -5,6 +5,11 @@ import { saveSessionSecurity, loadConfiguredSecurity, managedAdminOwners, sessio
 import { loadSecretsPolicy, saveSecretsPolicy, migrateSecretFiles, SECRET_FILES } from '../../security/secretVault.js';
 import { saveOsScanSettings, runOsScanNow, osScanStatus, osScanWriteRefusal } from '../../inventory/osScanner.js';
 import { getOsResults, osSummary } from '../../inventory/osStore.js';
+import { buildOsProbe } from '../../inventory/osProbe.js';   // v3.54(실제 OS 1단계 실측)
+import { osUnreadableRetryMs } from '../../inventory/guestDetail.js';
+import { listRegistry } from '../../vcenter/registry.js';
+import { statusOf as vmCfgStatusOf } from '../../vmcfg/cache.js';
+import { isMockMode } from '../../mock/demo/flags.js';
 import { listAudit, logAudit } from '../../audit.js';
 import { loginHistorySummary, parseLoginRange } from '../../security/loginHistory.js'; // v2.912: 설정 › 로그 › 최근 로그인 · 로그인 횟수
 import { alertStatus, saveAlertConfig, alertConfigWriteRefusal, testAlert, getAnomalySettings, saveAnomalySettings } from '../../alerts.js';
@@ -36,6 +41,39 @@ const csvPerm = requireCsvPerm('data.csv');
  *   범위 계정에는 `url:''` + `hasUrl`·`urlHidden` 만 준다(형제 /tools/report/alerts 는 처음부터 '설정 여부만' 이다). 전체 범위 admin 은
  *   편집 폼에 원문이 필요하므로 그대로다.
  */
+/** v3.54(실제 OS 1단계 실측) — 아래 GET /os-scan/probe 의 본문(범위 · 요청 필터 · 집계). 테스트가 직접 부른다. */
+//   점검 1회차: 수집 상태는 vCenter 마다 statusOf 로 — vmCfgStatus() 는 64개로 자르므로 65번째부터 상태가 '없음' 이 됐다(재현).
+//   이 포탈의 수집 설정(collect)과 데모 여부를 함께 싣는다 — 화면이 주기 숫자를 박지 않고, 꺼짐 · 데모를 '수집 전' · '엣지 수집' 으로 단정하지 않게.
+//   collect 는 **이 포탈이 직접 수집하는 vCenter** 의 설정이다(엣지 수집 vCenter 는 그 엣지의 설정을 따른다 — 화면이 그렇게 말한다).
+/** 등록부 vCenter 별 수집 모드(35회차 — 점검 중 위임 vCenter 의 스냅샷 항목에는 수집 경로가 없다). 못 읽으면 null(예전처럼 스냅샷만). */
+function registryModes() {
+  try { return new Map(listRegistry().map((v) => [String(v.id), v.collectMode === 'site' ? 'site' : 'direct'])); } catch { return null; }
+}
+
+/** vcenterId 별 개수(범위 안만). */
+function countBy(list, ok) {
+  const m = new Map();
+  for (const x of Array.isArray(list) ? list : []) { if (x && ok(x.vcenterId)) m.set(String(x.vcenterId), (m.get(String(x.vcenterId)) || 0) + 1); }
+  return m;
+}
+
+export function scopedOsProbe(user, snap, { vcenterId = '', statuses = null, now = Date.now(), settings = config, demo = isMockMode() } = {}) {
+  const allowed = scopedVcenterIds(user, snap);
+  const okVc = (id) => (!allowed || allowed.has(String(id))) && (!vcenterId || String(id) === vcenterId);
+  const vms = (snap?.vms || []).filter((v) => okVc(v.vcenterId));
+  const vcenters = (snap?.vcenters || []).filter((vc) => okVc(vc.id));
+  const src = Array.isArray(statuses) ? statuses : vcenters.map((vc) => { const s = vmCfgStatusOf(vc.id); return s ? { vcenterId: vc.id, ...s } : null; });
+  const st = src.filter((x) => x && okVc(x.vcenterId));
+  const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+  return {
+    // 31회차: vCenter 별 호스트 수 — 인벤토리가 실렸는가(VM 0 인 점검 중 vCenter 를 '인벤토리 없음' 으로 말하지 않게).
+    // v3.62: 호스트(같은 범위)의 ESXi 판 — 원인 미상 분해가 VM 의 호스트 판으로 센다.
+    ...buildOsProbe(vms, vcenters, st, { now, hostCounts: countBy(snap?.hosts, okVc), collectModes: registryModes(), hosts: (Array.isArray(snap?.hosts) ? snap.hosts : []).filter((h) => h && typeof h === 'object' && okVc(h.vcenterId)) }),
+    collect: { cfgEnabled: !!settings.vmCfgScan, osEnabled: !!settings.vmOsScan, refreshMs: num(settings.vmOsRefreshMs), perCycle: num(settings.vmOsPerCycle), unreadableRetryMs: settings.vmOsScan ? osUnreadableRetryMs(settings.vmOsRefreshMs) : null },   // 23회차: 꺼졌으면 다시 묻지 않는다
+    ...(demo ? { demo: true } : {}),
+    ...(allowed ? { scoped: true } : {}),
+  };
+}
 export function alertVcenterOf(a, allowed) {
   if (!a || typeof a !== 'object') return null;
   if (typeof a.vcenterId === 'string' && a.vcenterId) return a.vcenterId;
@@ -335,6 +373,15 @@ adminRouter.get('/os-scan/results.csv', csvPerm, adminOnly, (req, res) => {
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', `attachment; filename="real-os-${todayStamp()}.csv"`);
   res.send('﻿' + lines.join('\r\n'));
+});
+
+// v3.54(실제 OS 1단계 실측): VMware Tools 보고(vm.gos)가 법인별로 얼마나 채워지는지 · 어떤 글자로 오는지(종류 · 버전 · 개수 — VM 이름 없음).
+//   화면이 이 응답을 그대로 JSON 파일로 내려받게 한다(다음 단계 판정 코어를 실측 문자열에 맞춘다 — docs/design/real-os/README.md §7).
+//   범위: 요청 필터(?vcenterId)보다 **먼저** 조회 범위 교집합 · 수집 상태(vmCfgStatus — 이 포탈이 직접 수집하는 vCenter 만)도 같은 범위로.
+//   마운트 1회 + 버튼(상시 폴링 아님) · O(N) 한 번 순회.
+adminRouter.get('/os-scan/probe', adminOnly, (req, res) => {
+  const vcenterId = typeof req.query.vcenterId === 'string' ? req.query.vcenterId.slice(0, 128) : '';
+  res.json(scopedOsProbe(req.user, store.get(), { vcenterId }));
 });
 
 // --- VM 프로비저닝: 대량 생성 작업 시작 (관리자) ---
