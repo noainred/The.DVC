@@ -18,7 +18,8 @@ import { heavyJson, heavyKey } from '../../cvp/heavyGate.js';
 import * as cdb from '../../cvp/db.js';
 import { buildTopology, normPort } from '../../cvp/topology.js';
 import { parseQuery } from '../../cvp/locate.js';
-import { tracePath } from '../../cvp/pathTrace.js';
+import { tracePath, HOPS_MAX } from '../../cvp/pathTrace.js';
+import { isMockMode } from '../../mock/demo/flags.js';
 import * as l3store from '../../cvp/l3/store.js';
 import { createYielder } from '../../util/timeSlice.js';
 import { locateCompute } from './cvpNet.js';
@@ -92,32 +93,39 @@ export function registerCvpPath(api) {
       const portName = new Map();
       for (const r of lldp.rows) { const k = `${devKey(r.agent, r.cvpId, r.key)}\u0000${normPort(r.port)}`; if (!portName.has(k)) portName.set(k, r.port); }
       const realPort = (dev, p) => (p ? portName.get(`${dev}\u0000${normPort(p)}`) || p : p);
-      // 경로 표는 인터페이스 IP 를 가진(= 게이트웨이 · 라우터가 될 수 있는) 장비만 푼다(상한 400대 — 장비당 gzip 한 줄)
+      // 경로 표는 **경로 위 장비만** 그때그때 싣는다(점검 반영 — 예전에는 IP 를 가진 장비 400대까지만 미리 실어 그 밖 장비를 '못 읽음' 으로 오진했다).
+      //   tracePath 가 읽은 장비인데 아직 안 실은 것을 needs 로 돌려주면 싣고 다시 부른다(최대 홉 상한만큼).
       const l3 = new Map();
       const metaByDev = new Map(meta.rows.filter(own).map((m) => [devKey(m.agent, m.cvpId, m.key), m]));
+      const l3Read = new Set([...metaByDev].filter(([, m]) => m.at.routes != null).map(([d]) => d));
       const y = createYielder(15);
-      for (const d of [...new Set(ipRows.map((r) => r.dev))].slice(0, 400)) {
-        const m = metaByDev.get(d);
-        if (!m || m.at.routes == null) continue;
-        const x = await l3store.l3Of(m.agent, m.cvpId, m.key);
-        if (x && !x.unavailable) l3.set(d, { routes: x.routes, arp: x.arp });
-        await y(); hx.check();
+      let t = null;
+      for (let round = 0; round <= HOPS_MAX; round++) {
+        t = tracePath({ a: ends[0], b: ends[1], links: topo.links, ips: ipRows, l3, l3Read, names, norm: normPort });
+        if (!t.needs.length) break;
+        for (const d of t.needs) {
+          const m = metaByDev.get(d);
+          const x = m ? await l3store.l3Of(m.agent, m.cvpId, m.key) : null;
+          l3.set(d, x && !x.unavailable ? { routes: x.routes, arp: x.arp } : { routes: null, arp: null });
+          await y(); hx.check();
+        }
       }
-      const t = tracePath({ a: ends[0], b: ends[1], links: topo.links, ips: ipRows, l3, names });
       // 자료 시각(경로 위 장비)
-      const onPath = new Set(t.paths.flat().map((h) => h.dev));
+      const onPath = new Set([...t.paths.flatMap((p) => p.hops), ...(t.bSide || [])].map((h) => h.dev));
       const ages = [...onPath].map((d) => ({ dev: d, hostname: names.get(d) || d, lldpAt: lldp.meta.get(d)?.at ?? null, routesAt: metaByDev.get(d)?.at.routes ?? null, routesFailAt: metaByDev.get(d)?.failAt.routes ?? null }));
       const mask = (x) => (admin || x == null ? x : MASK);
+      const maskIps = (v) => (admin || v == null ? v : String(v).replace(/\b\d{1,3}(?:\.\d{1,3}){3}\b/g, MASK));
+      const maskGap = (g) => ({ ...g, at: maskIps(g.at), nh: mask(g.nh ?? null), mac: mask(g.mac ?? null), reason: maskIps(g.reason) });
       const body = {
-        ok: true, status: t.status, mode: t.mode, ecmp: t.ecmp,
+        ok: true, status: t.status, mode: t.mode, ecmp: t.ecmp, ...(isMockMode() ? { demo: true } : {}),
         a: { ...ends[0], edge: ends[0].edge ? { ...ends[0].edge, dev: undefined } : null, mac: admin ? ends[0].mac : (ends[0].mac ? MASK : null), ...(ends[0].arp ? { arp: { hostname: ends[0].arp.hostname, mac: mask(ends[0].arp.mac) } } : {}) },
         b: { ...ends[1], edge: ends[1].edge ? { ...ends[1].edge, dev: undefined } : null, mac: admin ? ends[1].mac : (ends[1].mac ? MASK : null), ...(ends[1].arp ? { arp: { hostname: ends[1].arp.hostname, mac: mask(ends[1].arp.mac) } } : {}) },
-        paths: t.paths.map((p) => p.map((h) => ({ hostname: h.hostname, role: h.role, inPort: realPort(h.dev, h.inPort) ?? null, outPort: realPort(h.dev, h.outPort) ?? null, via: h.via || null, linkKind: h.linkKind || null,
-          ...(h.ecmpAlt ? { ecmpAlt: h.ecmpAlt.map((e) => ({ ip: mask(e.ip), intf: e.intf })) } : {}) }))),
+        paths: t.paths.map((p) => ({ complete: p.complete, gaps: p.gaps.map(maskGap),
+          hops: p.hops.map((h) => ({ hostname: h.hostname, role: h.role, inPort: realPort(h.dev, h.inPort) ?? null, outPort: realPort(h.dev, h.outPort) ?? null, via: h.via || null, linkKind: h.linkKind || null })) })),
         ...(t.bSide ? { bSide: t.bSide.map((h) => ({ hostname: h.hostname, role: h.role, inPort: realPort(h.dev, h.inPort) ?? null, outPort: realPort(h.dev, h.outPort) ?? null })) } : {}),
-        gaps: t.gaps.map((g) => ({ ...g, nh: mask(g.nh ?? null), mac: mask(g.mac ?? null), reason: admin ? g.reason : String(g.reason).replace(/\b\d{1,3}(?:\.\d{1,3}){3}\b/g, MASK) })),
+        gaps: t.gaps.map(maskGap),
         steps: t.steps.map((s) => ({ ...s, dev: undefined, net: mask(s.net ?? null), prefix: mask(s.prefix ?? null), ...(s.vias ? { vias: s.vias.map((x) => ({ ip: mask(x.ip), intf: x.intf })) } : {}) })),
-        notes: t.notes, ages, l3Devices: metaByDev.size, routeTables: [...metaByDev.values()].filter((m) => m.at.routes != null).length,
+        notes: t.notes, ages, l3Devices: metaByDev.size, routeTables: l3Read.size,
         ...(admin ? {} : { addressHidden: true }),
       };
       return { body };

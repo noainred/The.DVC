@@ -4,7 +4,7 @@ import { fetchJson } from '../../api.js';
 import { ErrorBox, Loading } from '../../components/ui.jsx';
 import { STable } from '../../components/STable.jsx';
 import { NOTE, MONO, ROW, GRID1, Pill } from './CvpNetParts.jsx';
-import { PATH_NOTE, PATH_EXAMPLES, TONE, roleText, pathStatusText, GAP_LABEL, stepText, viaText, countText } from './cvpFlowText.js';
+import { PATH_NOTE, PATH_EXAMPLES, TONE, roleText, pathStatusText, GAP_LABEL, stepText, viaText, countText, ecmpText } from './cvpFlowText.js';
 import { timeText } from './cvpCfgText.js';
 import { agoText } from './relTime.js';
 
@@ -54,24 +54,29 @@ export default function CvpPathView() {
           <div style={ROW}>
             <Pill color={st.tone}>{st.label}</Pill>
             <span style={NOTE}>{r.mode === 'l3' ? '대역이 달라 게이트웨이 · 경로 표를 따라갔습니다' : r.mode === 'l2' ? '같은 대역(또는 주소를 몰라) LLDP 토폴로지로만 이었습니다' : ''}</span>
-            {r.ecmp > 1 && <Pill color={TONE.purple}>{`같은 비용 갈래 ${r.ecmp}`}</Pill>}
-            {r.addressHidden && <Pill color={TONE.dim}>주소 가림</Pill>}
+            {ecmpText(r.ecmp) && <Pill color={TONE.purple}>{ecmpText(r.ecmp)}</Pill>}
+            {r.addressHidden && <Pill color={TONE.dim} title="관리자가 아니면 경로 표 접두 · 다음 홉 주소 · MAC 을 가립니다">주소 가림</Pill>}
+            {r.demo && <Pill color={TONE.dim} title="데모(합성) 자료 — 실제 장비가 아닙니다">데모</Pill>}
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 10 }}>
-            <EndCard label="A" e={r.a} />
-            <EndCard label="B" e={r.b} />
+            <EndCard label="A" e={r.a} mode={r.mode} />
+            <EndCard label="B" e={r.b} mode={r.mode} />
           </div>
         </div>
         {(r.paths || []).map((p, i) => (
-          <div key={`p${i}`} className="card" style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <b style={{ fontSize: 13.5 }}>{r.paths.length > 1 ? `갈래 ${i + 1} / ${r.paths.length}` : '경로'} · 스위치 {p.length}대</b>
-            <PathChain hops={p} a={r.a} b={r.b} />
+          <div key={`p${i}`} className="card" style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 8, ...(p.complete ? {} : { borderColor: 'var(--amber)' }) }}>
+            <div style={ROW}>
+              <b style={{ fontSize: 13.5 }}>{r.paths.length > 1 ? `갈래 ${i + 1} / ${r.paths.length}` : '경로'} · 스위치 {p.hops?.length ?? 0}대</b>
+              <Pill color={p.complete ? TONE.green : TONE.amber}>{p.complete ? 'B 까지 이어짐' : '중간에 끊김'}</Pill>
+            </div>
+            <PathChain hops={p.hops || []} a={r.a} b={r.b} complete={p.complete} />
+            {(p.gaps || []).map((g, k) => <div key={`pg${k}`} style={{ fontSize: 12.5, color: 'var(--text-dim)' }}><Pill color={g.kind === 'outside' ? TONE.purple : TONE.amber}>{GAP_LABEL[g.kind] || g.kind}</Pill> <span style={{ overflowWrap: 'anywhere' }}>{g.reason}</span></div>)}
           </div>
         ))}
         {r.bSide && (
           <div className="card" style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
             <b style={{ fontSize: 13.5 }}>B 쪽 구간(끊긴 뒤 B 의 게이트웨이에서 B 까지)</b>
-            <PathChain hops={r.bSide} b={r.b} />
+            <PathChain hops={r.bSide} b={r.b} complete />
           </div>
         )}
         {(r.gaps || []).length > 0 && (
@@ -145,7 +150,7 @@ function cellN(x, k) {
   return `${countText(x.n?.[k])}${t ? ` (+${countText(t)} 잘림)` : ''}`;
 }
 
-function EndCard({ label, e }) {
+function EndCard({ label, e, mode }) {
   if (!e) return null;
   return (
     <div style={{ border: '1px solid var(--border)', borderRadius: 10, padding: 10, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
@@ -153,7 +158,7 @@ function EndCard({ label, e }) {
       {e.edge ? (
         <div style={{ fontSize: 13 }}><span style={MONO}>{e.edge.hostname}</span> <span style={MONO}>{e.edge.port}</span>{e.edge.vlan != null ? <span style={NOTE}> · VLAN {e.edge.vlan}</span> : null}
           {e.candidates > 1 ? <span style={NOTE}> · 후보 {e.candidates}곳 중 하나</span> : null}</div>
-      ) : <div style={{ fontSize: 13, color: TONE.amber }}>붙은 스위치 포트를 찾지 못했습니다{e.ip ? ' — 주소로 나가는 곳까지만 따라갑니다' : ''}</div>}
+      ) : <div style={{ fontSize: 13, color: TONE.amber }}>붙은 스위치 포트를 찾지 못했습니다{label === 'B' && e.ip && mode === 'l3' ? ' — 주소로 경로 표를 따라 나가는 곳까지만 그렸습니다' : ''}</div>}
       {e.arp ? <div style={NOTE}>vCenter 에 없는 주소 — {e.arp.hostname} ARP 표로 MAC 을 찾았습니다</div> : null}
       {(e.front || []).length > 0 && <div style={NOTE}>{e.front.map((f) => `${f.kind === 'vm' ? 'VM' : '호스트'} ${f.name}`).join(' → ')} → 스위치</div>}
     </div>
@@ -161,7 +166,7 @@ function EndCard({ label, e }) {
 }
 
 /** 홉 사슬(줄 바꿈 — 좁은 화면에서도 가로로 넘치지 않는다). */
-function PathChain({ hops, a, b }) {
+function PathChain({ hops, a, b, complete = false }) {
   return (
     <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'stretch', gap: 6, minWidth: 0 }}>
       {a?.front?.length ? <Chip text={a.front.map((f) => f.name).join(' › ')} sub="A" /> : a?.label ? <Chip text={a.label} sub="A" /> : null}
@@ -174,12 +179,11 @@ function PathChain({ hops, a, b }) {
               <b style={{ ...MONO, fontSize: 13, overflowWrap: 'anywhere' }}>{h.hostname}</b>
               <span style={{ fontSize: 11.5, color: rt.tone }}>{rt.label}{viaText(h) ? ` · ${viaText(h)}` : ''}{h.linkKind === 'one' ? ' · 한쪽만 본 링크' : ''}</span>
               <span style={{ ...MONO, fontSize: 11.5, color: 'var(--text-dim)' }}>{[h.inPort ? `들어옴 ${h.inPort}` : null, h.outPort ? `나감 ${h.outPort}` : null].filter(Boolean).join(' · ') || '—'}</span>
-              {h.ecmpAlt?.length ? <span style={{ fontSize: 11.5, color: TONE.purple }}>{`다른 갈래 ${h.ecmpAlt.length}: ${h.ecmpAlt.map((x) => x.ip || x.intf).join(', ')}`}</span> : null}
             </div>
           </React.Fragment>
         );
       })}
-      {b?.edge && hops.length && hops[hops.length - 1].outPort === b.edge.port ? (<><span aria-hidden style={{ alignSelf: 'center', color: 'var(--text-dim)' }}>→</span>{b.front?.length ? <Chip text={[...b.front].reverse().map((f) => f.name).join(' › ')} sub="B" /> : <Chip text={b.label} sub="B" />}</>) : null}
+      {complete && b?.edge && hops.length ? (<><span aria-hidden style={{ alignSelf: 'center', color: 'var(--text-dim)' }}>→</span>{b.front?.length ? <Chip text={[...b.front].reverse().map((f) => f.name).join(' › ')} sub="B" /> : <Chip text={b.label} sub="B" />}</>) : null}
     </div>
   );
 }

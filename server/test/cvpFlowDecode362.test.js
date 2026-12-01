@@ -265,9 +265,13 @@ test('IPFIX — 가변 길이 IE(짧은 · 긴 형식) · enterprise IE 건너�
 
 test('IPFIX — 옵션 템플릿으로 배운 비율이면 scaled:true · 305+306 · 레코드 안 IE 우선', () => {
   const c = createTemplateCache();
-  const opt = optTplRec(400, 1, [[149, 4], [305, 4]]);
+  const opt = optTplRec(400, 1, [[149, 4], [34, 4]]);
   decodeIpfix(ipfix([set(3, opt), set(400, new B().u32(1).u32(100).buf()), set(2, tplRec(256, T256))]), 'e', c, { now: 1 });
   assert.equal(c.samplingOf('e', 1, 2), 100);
+  // v3.62 점검 L6: 305(연속 표본 수)만 오면 비율을 모른다(305 값을 비율로 쓰지 않는다 — RFC 5477)
+  const c305 = createTemplateCache();
+  decodeIpfix(ipfix([set(3, optTplRec(402, 1, [[149, 4], [305, 4]])), set(402, new B().u32(1).u32(1).buf())]), 'e', c305, { now: 1 });
+  assert.equal(c305.samplingOf('e', 1, 2), null);
   const f = decodeIpfix(ipfix([set(256, d256({ bytes: 50, pkts: 2 }))]), 'e', c, { now: 3 }).flows[0];
   assert.equal(f.scaled, true); assert.equal(f.rate, 100); assert.equal(f.bytes, 5000); assert.equal(f.pkts, 200);
   // 다른 도메인은 모른다
@@ -358,4 +362,52 @@ test('퍼지 — 무작위 바이트 2,000개 버퍼: 세 디코더 모두 예�
     for (let k = 0; k < 3; k++) parseFrame(b, Math.floor(rnd() * (len + 2)), Math.floor(rnd() * (len + 2)));
   }
   assert.equal(hitCatch, 0, '경계 검사를 빠뜨려 안쪽 catch 로 떨어진 경우가 없어야 한다');
+});
+
+// ── v3.62 점검 반영(보안 F1 · F2 · 정확성 L7 · 반증 F3) ───────────────────────
+test('IPFIX — 필드 256개 넘는 템플릿 · 길이 0 필드는 받지 않는다 · 레코드 상한에 닿으면 멈춘다', async () => {
+  const { TEMPLATE_FIELDS_MAX } = await import('../src/cvp/flow/ipfix.js');
+  const c = createTemplateCache();
+  const big = Array.from({ length: TEMPLATE_FIELDS_MAX + 1 }, () => [1, 1]);
+  const r = decodeIpfix(ipfix([set(2, tplRec(300, big))]), 'e', c, { now: 1 });
+  assert.equal(r.dropped.badTemplate, 1);
+  assert.equal(c.size(), 0);
+  const z = decodeIpfix(ipfix([set(2, tplRec(301, [[8, 4], [1, 0]]))]), 'e', c, { now: 1 });
+  assert.equal(z.dropped.badTemplate, 1, '길이 0 필드');
+  // 1바이트 레코드 5000개 — 상한 2048 에서 멈춘다(끝까지 돌지 않는다)
+  decodeIpfix(ipfix([set(2, tplRec(302, [[4, 1]]))]), 'e', c, { now: 1 });
+  const t0 = performance.now();
+  const d = decodeIpfix(ipfix([set(302, Buffer.alloc(5000, 6))]), 'e', c, { now: 2 });
+  assert.ok(performance.now() - t0 < 200);
+  assert.equal(d.flows.length, 0, '주소도 양도 없는 레코드는 빈 레코드');
+});
+
+test('IPFIX — 송신원마다 템플릿 상한(남의 템플릿을 밀어내지 않는다) · 도메인 철회는 그 몫만', () => {
+  const c = createTemplateCache({ max: 100, perExporter: 10 });
+  decodeIpfix(ipfix([set(2, tplRec(256, T256))]), 'good', c, { now: 1 });
+  const many = Buffer.concat(Array.from({ length: 50 }, (_, i) => tplRec(300 + i, T256)));
+  decodeIpfix(ipfix([set(2, many)]), 'bad', c, { now: 2 });
+  assert.ok(c.get('good', 1, 256, 3), '다른 송신원의 템플릿은 남는다');
+  assert.ok(c.size() <= 11);
+  decodeIpfix(ipfix([set(2, tplRec(256, T256))], { domain: 2 }), 'good', c, { now: 4 });
+  decodeIpfix(ipfix([set(2, new B().u16(2).u16(0).buf())]), 'good', c, { now: 5 });
+  assert.equal(c.get('good', 1, 256, 6), null);
+  assert.ok(c.get('good', 2, 256, 6), '다른 도메인은 그대로');
+});
+
+test('IPFIX — 누적 카운터(85 · 86)만 있으면 양을 모른다(더하지 않는다)', () => {
+  const c = createTemplateCache();
+  decodeIpfix(ipfix([set(2, tplRec(260, [[8, 4], [12, 4], [85, 4], [86, 4]]))]), 'e', c, { now: 1 });
+  const r = decodeIpfix(ipfix([set(260, new B().ip4('1.1.1.1').ip4('2.2.2.2').u32(3_000_000).u32(3000).buf())]), 'e', c, { now: 2 });
+  assert.equal(r.flows[0].bytes, null);
+  assert.equal(r.dropped.cumulativeOnly, 1);
+});
+
+test('sFlow — 표본 비율 · 프레임 길이 상한을 넘는 표본은 버리고 센다', async () => {
+  const { RATE_MAX } = await import('../src/cvp/flow/sflow.js');
+  const frame = Buffer.concat([eth(0x0800), ipv4(6, '1.1.1.1', '2.2.2.2', tcp(1, 2))]);
+  const r1 = decodeSflow(sflow([flowSample({ rate: RATE_MAX + 1, records: [rawHdr(frame, 1000)] })]));
+  assert.equal(r1.flows.length, 0); assert.equal(r1.dropped.badSample, 1);
+  const r2 = decodeSflow(sflow([flowSample({ rate: 1024, records: [rawHdr(frame, 0xffffffff)] })]));
+  assert.equal(r2.flows.length, 0); assert.equal(r2.dropped.badSample, 1);
 });

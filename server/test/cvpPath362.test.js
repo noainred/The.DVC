@@ -108,9 +108,11 @@ test('경로 — 같은 대역이면 L2 · 스파인 갈래 둘 · 끝 포트', 
   assert.equal(t.mode, 'l2');
   assert.equal(t.status, 'ok');
   assert.equal(t.paths.length, 2);
-  assert.equal(t.paths[0][0].inPort, 'Ethernet5');
-  assert.equal(t.paths[0].at(-1).outPort, 'Ethernet6');
-  assert.equal(t.paths[0].at(-1).role, 'edge-b');
+  assert.equal(t.ecmp.found, 2);
+  assert.equal(t.paths[0].hops[0].inPort, 'Ethernet5');
+  assert.equal(t.paths[0].hops.at(-1).outPort, 'Ethernet6');
+  assert.equal(t.paths[0].hops.at(-1).role, 'edge-b');
+  assert.equal(t.paths[0].complete, true);
 });
 
 test('경로 — 대역이 달라도 가장자리 장비가 B 대역 SVI 를 가지면(anycast) 거기서 connected → B 리프까지', () => {
@@ -118,19 +120,22 @@ test('경로 — 대역이 달라도 가장자리 장비가 B 대역 SVI 를 가
   assert.equal(t.mode, 'l3');
   assert.equal(t.status, 'ok');
   assert.equal(t.steps.find((s) => s.kind === 'connected').hostname, 'leaf1');
-  assert.deepEqual(t.paths[0].map((h) => h.dev), ['leaf1', t.paths[0][1].dev, 'leaf2']);
+  assert.deepEqual(t.paths[0].hops.map((h) => h.dev), ['leaf1', t.paths[0].hops[1].dev, 'leaf2']);
 });
 
 test('경로 — 경로 표의 VXLAN 다음 홉(VTEP 루프백) → 언더레이 최단 경로 · ECMP 갈래 표시', () => {
   const l3 = new Map([['leaf1', { routes: [routeTo('10.3.0.0/24', [{ ip: '10.255.0.2', intf: 'Vxlan1' }, { ip: '10.255.0.3', intf: 'Vxlan1' }])], arp: [] }]]);
   const t = PT.tracePath({ a: end('A', '10.1.0.5', 'leaf1', 'Ethernet5'), b: end('B', '10.3.0.6', 'leaf2', 'Ethernet6'), links: LINKS, ips: IPS, l3 });
-  assert.equal(t.status, 'ok');
-  const p = t.paths[0];
+  // 두 번째 다음 홉(10.255.0.3)은 CVP 장비가 아니다 — 갈래 둘 가운데 하나는 이어지고 하나는 끊긴다(갈래마다 끝 상태)
+  assert.equal(t.status, 'partial');
+  assert.equal(t.ecmp.found, 2);
+  assert.equal(t.paths.length, 2, 'ECMP 갈래를 펼친다(첫 갈래만 그리지 않는다)');
+  const p = t.paths.find((x) => x.complete).hops;
   assert.deepEqual([p[0].dev, p.at(-1).dev], ['leaf1', 'leaf2']);
   assert.equal(p.at(-1).outPort, 'Ethernet6');
-  assert.ok(t.ecmp >= 2);
   assert.ok(t.notes.some((n) => /ECMP/.test(n)));
   assert.equal(p[0].outPort != null, true, '게이트웨이에서 나가는 포트가 이어진다');
+  assert.equal(t.paths.find((x) => !x.complete).gaps[0].kind, 'outside');
 });
 
 test('경로 — CVP 밖 다음 홉에서 끊고(ARP MAC) B 쪽 구간을 따로', () => {
@@ -141,11 +146,15 @@ test('경로 — CVP 밖 다음 홉에서 끊고(ARP MAC) B 쪽 구간을 따로
   assert.equal(g.nh, '10.0.0.254');
   assert.equal(g.mac, '001c73aabbcc');
   assert.ok(t.bSide && t.bSide.at(-1).dev === 'leaf2');
+  assert.equal(t.paths[0].complete, false);
 });
 
 test('경로 — 경로 표를 못 읽은 게이트웨이에서 끊는다 · 위치 못 찾음 · 고리', () => {
   const t = PT.tracePath({ a: end('A', '10.1.0.5', 'leaf1', 'Ethernet5'), b: end('B', '10.3.0.6', 'leaf2', 'Ethernet6'), links: LINKS, ips: IPS, l3: new Map() });
   assert.equal(t.gaps[0].kind, 'routes-unread');
+  // 읽었는데 아직 안 실은 장비 — needs 로 돌려준다(호출부가 싣고 다시 부른다)
+  const pend = PT.tracePath({ a: end('A', '10.1.0.5', 'leaf1', 'Ethernet5'), b: end('B', '10.3.0.6', 'leaf2', 'Ethernet6'), links: LINKS, ips: IPS, l3: new Map(), l3Read: new Set(['leaf1']) });
+  assert.deepEqual(pend.needs, ['leaf1']);
   const u = PT.tracePath({ a: end('A', '10.1.0.5', null), b: end('B', '10.3.0.6', 'leaf2', 'Ethernet6'), links: LINKS, ips: IPS });
   assert.equal(u.status, 'unknown');
   assert.match(u.gaps[0].reason, /찾지 못함 ≠ 없음/);
@@ -167,11 +176,44 @@ test('경로 — B 위치를 못 찾아도 주소가 있으면 L3 로 나가는 
   ]);
   const t = PT.tracePath({ a: end('A', '10.1.0.5', 'leaf1', 'Ethernet5'), b: { label: '8.8.8.8', ip: '8.8.8.8', edge: null }, links: LINKS, ips, l3 });
   assert.equal(t.mode, 'l3');
-  assert.deepEqual(t.paths[0].map((h) => h.dev).at(-1), 'border');
-  assert.equal(t.paths[0][0].dev, 'leaf1');
+  assert.deepEqual(t.paths[0].hops.map((h) => h.dev).at(-1), 'border');
+  assert.equal(t.paths[0].hops[0].dev, 'leaf1');
   assert.equal(t.gaps.find((g) => g.kind === 'outside').mac, '00005e000101');
   const u = PT.tracePath({ a: end('A', '10.1.0.5', 'leaf1', 'Ethernet5'), b: { label: 'x', ip: null, edge: null }, links: LINKS, ips });
   assert.equal(u.status, 'unknown', '주소도 위치도 없으면 모름');
+});
+
+test('경로(점검 반영) — B 대역 게이트웨이에서 B 스위치까지 링크가 없으면 끊김(예전: 이어짐으로 냄 · 게이트웨이를 B 로 표시)', () => {
+  // leaf3 은 링크가 없다 — B 는 leaf3 에 붙었고 B 대역 SVI 는 leaf1 에만
+  const ips = [ip('leaf1', 'Vlan10', '10.1.0.1', 24), ip('leaf1', 'Vlan50', '10.5.0.1', 24)];
+  const t = PT.tracePath({ a: end('A', '10.1.0.5', 'leaf1', 'Ethernet5'), b: end('B', '10.5.0.9', 'leaf3', 'Ethernet7'), links: LINKS, ips, l3: new Map() });
+  assert.notEqual(t.status, 'ok');
+  assert.equal(t.paths[0].complete, false);
+  assert.ok(t.gaps.some((g) => g.kind === 'no-link'));
+  assert.notEqual(t.paths[0].hops.at(-1).outPort, 'Ethernet7', '다른 장비 포트를 끝에 붙이지 않는다');
+});
+
+test('경로(점검 반영) — 홉 상한에 닿으면 끊김 · 경로 표의 나가는 포트와 맞는 링크를 그린다 · SVI 주인이 닿지 않으면 그 사유', () => {
+  // 나가는 포트: leaf1 → spine2 를 Ethernet50/1 로(첫 링크 Ethernet49/1 이 아니라)
+  const ips = [...IPS, ip('spine2', 'Ethernet1', '10.9.9.2', 31), ip('spine2', 'Vlan99', '10.99.0.1', 24)];
+  const l3 = new Map([['leaf1', { routes: [routeTo('10.99.0.0/24', [{ ip: '10.9.9.2', intf: 'Ethernet50/1' }])] }]]);
+  const t = PT.tracePath({ a: end('A', '10.1.0.5', 'leaf1', 'Ethernet5'), b: end('B', '10.99.0.7', 'spine2', 'Ethernet30'), links: LINKS, ips, l3 });
+  assert.equal(t.paths[0].hops[0].outPort, 'Ethernet50/1');
+  assert.equal(t.paths[0].complete, true);
+  // SVI 주인(leaf9)은 있지만 링크로 닿지 않음
+  const u = PT.tracePath({ a: end('A', '10.7.0.5', 'leaf1', 'Ethernet5'), b: end('B', '10.3.0.6', 'leaf2', 'Ethernet6'), links: LINKS, ips: [...IPS, ip('leaf9', 'Vlan70', '10.7.0.1', 24)] });
+  assert.equal(u.gaps[0].kind, 'gateway-unreachable');
+  assert.equal(u.status, 'unknown', '그린 경로가 0개면 일부만 이어짐이 아니다');
+  // 홉 상한: r0 → r1 → … 사슬
+  const chainLinks = []; const chainIps = [ip('r0', 'Vlan1', '10.1.0.1', 24)]; const chainL3 = new Map();
+  for (let i = 0; i < 20; i++) {
+    chainLinks.push(L(`r${i}`, 'Ethernet1', `r${i + 1}`, 'Ethernet2'));
+    chainIps.push(ip(`r${i + 1}`, 'Ethernet2', `10.200.${i}.2`, 30));
+    chainL3.set(`r${i}`, { routes: [routeTo('10.250.0.0/24', [{ ip: `10.200.${i}.2`, intf: 'Ethernet1' }])] });
+  }
+  const h = PT.tracePath({ a: end('A', '10.1.0.5', 'r0', 'Ethernet9'), b: end('B', '10.250.0.5', 'r20', 'Ethernet9'), links: chainLinks, ips: chainIps, l3: chainL3 });
+  assert.ok(h.gaps.some((g) => g.kind === 'hop-limit'));
+  assert.notEqual(h.status, 'ok');
 });
 
 test('경로 끝 — 위치 찾기 답에서 CVP 위치 근거 · LLDP 근거를 먼저 · VM 앞 구간', () => {

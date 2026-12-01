@@ -8,7 +8,7 @@ export const TONE = Object.freeze({ green: 'var(--green)', amber: 'var(--amber)'
 export const FLOW_RANGES = Object.freeze([['1h', '1시간'], ['6h', '6시간'], ['24h', '24시간'], ['7d', '7일'], ['30d', '30일'], ['90d', '90일'], ['400d', '400일']]);
 export const FLOW_DIMS = Object.freeze([['conv', '대화'], ['src', '보내는 쪽'], ['dst', '받는 쪽'], ['app', '응용(포트)'], ['iface', '인터페이스']]);
 export const FLOW_NOTE = '스위치가 보낸 표본(sFlow · IPFIX)으로 **추정**한 양입니다 — 표본 하나 × 표본 비율. 법인 엣지가 받아 5분 · 1시간 상위 대화만 중앙으로 올립니다(원 패킷은 저장하지 않습니다). 같은 흐름을 여러 스위치가 표본하면 두 번 셉니다 — 설정 문구는 스위치 사이 포트를 표본에서 뺍니다.';
-export const PATH_NOTE = 'A 와 B 가 붙은 스위치 포트(위치 찾기)에서 시작해 LLDP 토폴로지와 스위치 경로 표로 지나는 스위치 · 포트를 잇습니다. **같은 비용 갈래(ECMP) · MLAG 는 모두 보입니다** — 실제 패킷은 그중 하나를 지납니다. 경로 표를 못 읽었거나 CVP 밖 장비(방화벽 · 라우터)를 지나면 거기서 끊고 이유를 밝힙니다.';
+export const PATH_NOTE = 'A 와 B 가 붙은 스위치 포트(위치 찾기)에서 시작해 LLDP 토폴로지와 스위치 경로 표로 지나는 스위치 · 포트를 잇습니다. 같은 길이 경로(L2)와 경로 표의 다음 홉 갈래(ECMP)는 **갈래마다 따로 그립니다**(많으면 앞 몇 개만 — 찾은 수를 함께 보입니다). 실제 패킷은 그중 하나를 지납니다. 경로 표를 못 읽었거나 CVP 밖 장비(방화벽 · 라우터)를 지나면 그 갈래는 거기서 끊고 이유를 밝힙니다.';
 export const PATH_EXAMPLES = Object.freeze([['web-01 → db-01', 'web-01', 'db-01'], ['10.20.30.40 → 8.8.8.8', '10.20.30.40', '8.8.8.8']]);
 
 const PROTO = { 1: 'ICMP', 6: 'TCP', 17: 'UDP', 47: 'GRE', 50: 'ESP', 58: 'ICMPv6', 89: 'OSPF', 112: 'VRRP', 132: 'SCTP' };
@@ -122,12 +122,18 @@ export const ROLE = Object.freeze({
   router: ['라우팅', TONE.purple], vtep: ['VXLAN 끝(VTEP)', TONE.purple], underlay: ['언더레이', TONE.dim], transit: ['지남', TONE.dim],
 });
 export function roleText(r) { const x = ROLE[r] || ROLE.transit; return { label: x[0], tone: x[1] }; }
-export const PATH_STATUS = Object.freeze({ ok: ['이어짐', TONE.green], partial: ['일부만 이어짐', TONE.amber], unknown: ['찾지 못함', TONE.red] });
+export const PATH_STATUS = Object.freeze({ ok: ['이어짐', TONE.green], partial: ['일부만 이어짐', TONE.amber], unknown: ['잇지 못함', TONE.red] });
 export function pathStatusText(s) { const x = PATH_STATUS[s] || PATH_STATUS.unknown; return { label: x[0], tone: x[1] }; }
 export const GAP_LABEL = Object.freeze({
   'not-located': '위치를 못 찾음', 'no-link': '링크를 못 이음', 'no-gateway': '게이트웨이를 못 찾음', 'routes-unread': '경로 표를 못 읽음', 'no-route': '경로 없음',
-  'no-nexthop': '다음 홉을 못 읽음', outside: 'CVP 밖 다음 홉', loop: '고리',
+  'no-nexthop': '다음 홉을 못 읽음', outside: 'CVP 밖 다음 홉', loop: '고리', 'gateway-unreachable': '게이트웨이에 닿지 못함', 'hop-limit': '홉 상한', pending: '경로 표 싣는 중',
 });
+/** 갈래 수 글자 — { found, drawn, more } → '갈래 3' · '갈래 64개 넘음(그림 4)'. 하나면 ''. */
+export function ecmpText(e) {
+  const f = numOrNull(e?.found); const d = numOrNull(e?.drawn);
+  if (f == null || f <= 1) return '';
+  return `갈래 ${f}${e?.more ? '개 넘음' : ''}${d != null && d < f ? `(그림 ${d})` : ''}`;
+}
 /** L3 결정 한 줄. */
 export function stepText(s) {
   if (!s) return '';

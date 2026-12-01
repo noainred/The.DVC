@@ -20,38 +20,67 @@ const TWO32 = 4294967296;
 
 /**
  * 템플릿 캐시. 키 = `${exporter}|${domain}|${templateId}`.
- * @returns {{ get, set, remove, removeDomain, setSampling, samplingOf, size }}
+ * v3.62 점검(보안 F1-b · F2) 반영: **송신원마다** 템플릿 수 상한(perExporter)과 전체 필드 수 합 상한(fieldsMax)을 둔다 — 한 송신원이 남의 템플릿을
+ *   밀어내거나 큰 템플릿 수천 개로 힙을 수 GB 잡지 못하게. 넘치면 **그 송신원의** 오래된 것부터 버린다. 도메인 철회는 (송신원, 도메인) 색인으로 그 몫만 지운다
+ *   (예전에는 철회 레코드마다 캐시 전체를 복사해 훑었다 — 데이터그램 하나 8초).
+ * @returns {{ get, set, remove, removeDomain, setSampling, samplingOf, size, fields }}
  */
-export function createTemplateCache({ max = 4096, ttlMs = 30 * 60_000 } = {}) {
+export function createTemplateCache({ max = 4096, perExporter = 256, fieldsMax = 200_000, ttlMs = 30 * 60_000 } = {}) {
   const t = new Map();
+  const byExp = new Map();   // exporter → Set(key)
+  const byDom = new Map();   // `${exporter}|${domain}` → Set(key)
   const samp = new Map();
+  let fields = 0;
   const fresh = (v, now) => v && now - v.at <= ttlMs;
-  const trim = (m) => { while (m.size > max) m.delete(m.keys().next().value); };
+  const idx = (m, k, key, add) => {
+    let set = m.get(k);
+    if (add) { if (!set) { set = new Set(); m.set(k, set); } set.add(key); return; }
+    if (set) { set.delete(key); if (!set.size) m.delete(k); }
+  };
+  const del = (k) => {
+    const v = t.get(k);
+    if (!v) return;
+    t.delete(k); fields -= v.fields.length;
+    idx(byExp, v.exporter, k, false); idx(byDom, `${v.exporter}|${v.domain}`, k, false);
+  };
+  const oldestOf = (set) => { let ok = null; let oa = Infinity; for (const k of set) { const v = t.get(k); if (v && v.at < oa) { oa = v.at; ok = k; } } return ok; };
   return {
     get(exporter, domain, id, now = Date.now()) {
       const k = `${exporter}|${domain}|${id}`;
       const v = t.get(k);
       if (!v) return null;
-      if (!fresh(v, now)) { t.delete(k); return null; }
+      if (!fresh(v, now)) { del(k); return null; }
       return v;
     },
     set(exporter, domain, id, tpl, now = Date.now()) {
       const k = `${exporter}|${domain}|${id}`;
-      t.delete(k);                     // 다시 넣어 '가장 최근' 으로(상한은 오래된 것부터 버린다)
-      t.set(k, { ...tpl, at: now });
-      trim(t);
+      del(k);
+      const mine = byExp.get(exporter);
+      while (mine && mine.size >= perExporter) { const o = oldestOf(mine); if (!o) break; del(o); }
+      while (t.size >= max || (fields + tpl.fields.length > fieldsMax && t.size)) {
+        // 전체 상한 — 가장 많이 가진 송신원의 오래된 것부터(한 송신원이 남을 밀어내지 못하게)
+        let big = null; let bn = -1;
+        for (const [e, set] of byExp) if (set.size > bn) { bn = set.size; big = e; }
+        const o = big ? oldestOf(byExp.get(big)) : null;
+        if (!o) break;
+        del(o);
+      }
+      t.set(k, { ...tpl, at: now, exporter, domain });
+      fields += tpl.fields.length;
+      idx(byExp, exporter, k, true); idx(byDom, `${exporter}|${domain}`, k, true);
     },
-    remove(exporter, domain, id) { t.delete(`${exporter}|${domain}|${id}`); },
-    /** 도메인의 템플릿 전부(options = true 면 옵션 템플릿만, false 면 일반만) 철회. */
+    remove(exporter, domain, id) { del(`${exporter}|${domain}|${id}`); },
+    /** 도메인의 템플릿 전부(options = true 면 옵션 템플릿만, false 면 일반만) 철회 — (송신원, 도메인) 색인만 본다. */
     removeDomain(exporter, domain, { options = false } = {}) {
-      const pre = `${exporter}|${domain}|`;
-      for (const [k, v] of [...t]) if (k.startsWith(pre) && !!v.options === options) t.delete(k);
+      const set = byDom.get(`${exporter}|${domain}`);
+      if (!set) return;
+      for (const k of [...set]) { const v = t.get(k); if (v && !!v.options === options) del(k); }
     },
     setSampling(exporter, domain, rate, now = Date.now()) {
       const k = `${exporter}|${domain}`;
       samp.delete(k);
       samp.set(k, { rate, at: now });
-      trim(samp);
+      while (samp.size > max) samp.delete(samp.keys().next().value);
     },
     samplingOf(exporter, domain, now = Date.now()) {
       const v = samp.get(`${exporter}|${domain}`);
@@ -60,8 +89,12 @@ export function createTemplateCache({ max = 4096, ttlMs = 30 * 60_000 } = {}) {
       return v.rate;
     },
     size() { return t.size; },
+    fields() { return fields; },
   };
 }
+
+/** 템플릿 하나의 필드 수 상한(보안 F1 — 필드 1만 6천 개 템플릿이 레코드마다 전 필드를 돌아 데이터그램 하나 7초를 썼다). */
+export const TEMPLATE_FIELDS_MAX = 256;
 
 /** 부호 없는 정수(길이 1~8 — 축소 인코딩). 2^53 넘거나 길이가 이상하면 null. 경계는 호출자가 확인했다. */
 function uint(buf, p, len) {
@@ -74,10 +107,11 @@ function uint(buf, p, len) {
   return null;
 }
 
-function newDropped() { return { noTemplate: 0, truncated: 0, recordsCapped: 0, unknownSet: 0, empty: 0, trailing: 0 }; }
+function newDropped() { return { noTemplate: 0, truncated: 0, recordsCapped: 0, unknownSet: 0, empty: 0, trailing: 0, badTemplate: 0, cumulativeOnly: 0 }; }
 
 /** 템플릿 레코드 필드 목록 읽기(v10 은 enterprise 비트). 끝을 넘으면 null. */
 function readFields(buf, p, end, n, v10) {
+  if (n > TEMPLATE_FIELDS_MAX) return { bad: true };
   const fields = [];
   for (let i = 0; i < n; i++) {
     if (p + 4 > end) return null;
@@ -90,6 +124,7 @@ function readFields(buf, p, end, n, v10) {
       ent = buf.readUInt32BE(p); p += 4;
       id &= 0x7fff;
     }
+    if (len === 0) return { bad: true };   // 길이 0 필드는 규격에 없다(가변 길이는 65535) — 레코드 하나를 0 바이트로 만들어 무한에 가까운 레코드를 만든다
     fields.push({ id, len, ent });
   }
   return { fields, p };
@@ -126,14 +161,16 @@ function readRecord(buf, p, end, tpl) {
   return { vals, p };
 }
 
-/** 레코드 안 샘플링 IE → 비율(≥1) | null. */
+/**
+ * 레코드 안 샘플링 IE → 비율(≥1) | null.
+ * v3.62 점검(정확성 L6) 반영: RFC 5477 에서 305(samplingPacketInterval)는 '연속으로 뽑는 패킷 수' 다 — 306(samplingPacketSpace)과 함께여야
+ *   비율((305+306)/305)이 된다. 305 만 오면 비율을 모른다(예전에는 305 값을 비율로 써 305=1 이면 보정 안 한 값을 보정한 값처럼 섞었다).
+ */
 function rateOf(vals) {
   const pos = (x) => (typeof x === 'number' && x >= 1 ? x : null);
   const i305 = pos(vals.get(305));
-  if (i305 != null) {
-    const s306 = vals.get(306);
-    return typeof s306 === 'number' && s306 >= 0 ? (i305 + s306) / i305 : i305;
-  }
+  const s306 = vals.get(306);
+  if (i305 != null && typeof s306 === 'number' && s306 >= 0) return (i305 + s306) / i305;
   return pos(vals.get(34)) ?? pos(vals.get(50));
 }
 
@@ -197,6 +234,7 @@ export function decodeIpfix(buf, exporter, cache, { now = Date.now(), maxRecords
           }
           const r = readFields(buf, q, se, n, v10);
           if (!r) { dropped.truncated += 1; break; }
+          if (r.bad) { dropped.badTemplate += 1; break; }   // 이 set 의 나머지 템플릿은 길이를 믿을 수 없다
           q = r.p;
           if (id >= 256) cache.set(exporter, domain, id, { ...tplMeta(r.fields, 0), options: false }, now);
         }
@@ -217,6 +255,7 @@ export function decodeIpfix(buf, exporter, cache, { now = Date.now(), maxRecords
             q += 2;
             const r = readFields(buf, q, se, n, true);
             if (!r) { dropped.truncated += 1; break; }
+            if (r.bad) { dropped.badTemplate += 1; break; }
             q = r.p;
             if (id >= 256) cache.set(exporter, domain, id, { ...tplMeta(r.fields, scope), options: true }, now);
           } else {
@@ -227,6 +266,7 @@ export function decodeIpfix(buf, exporter, cache, { now = Date.now(), maxRecords
             if (scopeLen % 4 || optLen % 4) { dropped.truncated += 1; break; }
             const r = readFields(buf, q, se, (scopeLen + optLen) / 4, false);
             if (!r) { dropped.truncated += 1; break; }
+            if (r.bad) { dropped.badTemplate += 1; break; }
             q = r.p;
             if (id >= 256 && r.fields.length) cache.set(exporter, domain, id, { ...tplMeta(r.fields, scopeLen / 4), options: true }, now);
             if (se - q < 4) break;                         // 남은 것은 채움(padding)
@@ -247,11 +287,14 @@ export function decodeIpfix(buf, exporter, cache, { now = Date.now(), maxRecords
             if (rate != null) cache.setSampling(exporter, domain, rate, now);
             continue;
           }
-          if (flows.length >= maxRecords) { dropped.recordsCapped += 1; continue; }
+          if (flows.length >= maxRecords) { dropped.recordsCapped += 1; break; }   // 보안 F1: 상한에 닿으면 남은 레코드는 읽지 않는다(예전 continue 는 끝까지 돌았다)
           const src = v.get(8) ?? v.get(27) ?? null;
           const dst = v.get(12) ?? v.get(28) ?? null;
-          let bytes = v.has(1) ? v.get(1) : v.has(85) ? v.get(85) : null;
-          let pkts = v.has(2) ? v.get(2) : v.has(86) ? v.get(86) : null;
+          // 85 · 86(octet/packetTotalCount)은 흐름 시작부터의 **누적**이라 레코드마다 더하면 내보낸 횟수만큼 부풀린다(점검 정확성 L7 · 반증 F2) —
+          //   흐름별 직전 값을 두지 않으므로 이번 몫을 모른다: 양은 null(못 읽음)로 두고 센다.
+          let bytes = v.has(1) ? v.get(1) : null;
+          let pkts = v.has(2) ? v.get(2) : null;
+          if (bytes == null && pkts == null && (v.has(85) || v.has(86))) dropped.cumulativeOnly += 1;
           if (src == null && dst == null && bytes == null && pkts == null) { dropped.empty += 1; continue; }
           const rate = rateOf(v) ?? cache.samplingOf(exporter, domain, now);
           const scaled = rate != null;

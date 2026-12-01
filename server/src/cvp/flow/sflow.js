@@ -19,6 +19,9 @@ import { parseFrame, ipv4Str, ipv6Str } from './pkt.js';
 
 const IF_UNKNOWN = 0x3fffffff;
 const TWO32 = 4294967296;
+/** 표본 비율 상한(1/16,777,216) · 프레임 길이 상한(65,535 — 점보 프레임 9216 보다 넉넉히). 넘으면 표본을 버리고 badSample 로 센다. */
+export const RATE_MAX = 16_777_216;
+export const FRAME_MAX = 65_535;
 
 /** 64비트 부호 없는 정수(2^53 넘으면 null — BigInt 를 쓰지 않는다). 경계는 호출자가 확인했다. */
 function u64(buf, p) {
@@ -35,7 +38,7 @@ function ifOf(word) {
   return v;
 }
 
-function newDropped() { return { truncated: 0, samplesCapped: 0, recordsCapped: 0, unknown: 0, noRate: 0 }; }
+function newDropped() { return { truncated: 0, samplesCapped: 0, recordsCapped: 0, unknown: 0, noRate: 0, badSample: 0 }; }
 
 /** flow 레코드 목록 해석(rec ~ end). */
 function flowRecords(buf, p, end, nrec, maxRecords, dropped) {
@@ -146,7 +149,10 @@ export function decodeSflow(buf, { maxSamples = 256, maxRecords = 32 } = {}) {
           nrec = buf.readUInt32BE(ss + 40);
         }
         if (!rate) { dropped.noRate += 1; continue; }
+        // 반증 F3: 표본 비율 · 프레임 길이에 현실 상한 — 넘으면 그 표본을 버리고 센다(1.8e19 바이트 표본 하나가 순위 1위 몫 100% 가 됐다)
+        if (rate > RATE_MAX) { dropped.badSample += 1; continue; }
         const info = flowRecords(buf, ss + hdr, se, nrec, maxRecords, dropped);
+        if (info.frameLen != null && info.frameLen > FRAME_MAX) { dropped.badSample += 1; continue; }
         const f = info.frame;
         const flow = {
           src: f?.src ?? null, dst: f?.dst ?? null, proto: f?.proto ?? null, sport: f?.sport ?? null, dport: f?.dport ?? null,
