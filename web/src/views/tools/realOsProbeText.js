@@ -260,24 +260,30 @@ export function lifeBadges(status) {
 }
 
 /**
- * 버전 행의 기한 글 — 에디션마다 끝이 다르면 갈래별로, 아니면 표준 끝 · 유료 연장 단계(이름 · 끝)마다 · 최신 마이너(함대 보고로 정했으면 밝힌다). 기준이 없으면 '—'.
- * 5축 점검 D-8: 유료 연장이 어느 단계인지 이름을 함께 싣는다(끝을 모르는 단계는 '끝 미확인').
+ * 버전 행의 기한 조각들 — 에디션마다 끝이 다르면 갈래별로, 아니면 표준 끝 · 유료 연장 단계(이름 · 끝)마다 · 최신 마이너(함대 보고로 정했으면 밝힌다).
+ * 5축 점검 D-8 · D2-N2: 유료 연장은 에디션 갈래 행에서도 싣는다. LTSC · LTSB 행은 Education 판이 없어 'Enterprise' 로만 쓴다.
+ * 화면은 조각마다 줄바꿈 없이(날짜가 줄 끝에서 쪼개지지 않게 · D2-N1) 그린다.
  */
-export function lifeDateText(v) {
-  if (!v) return '—';
+export function lifeDateParts(v) {
+  if (!v) return [];
   const parts = [];
   const ee = v.editionEnds;
+  const steps = Array.isArray(v.ext) ? v.ext : [];
   if (ee && (ee.other || ee.iot)) {
-    if (ee.ent) parts.push(`Enterprise · Education ${ee.ent}`);
+    const lts = typeof v.version === 'string' && /^LTS[BC] /.test(v.version);
+    if (ee.ent) parts.push(`${lts ? 'Enterprise' : 'Enterprise · Education'} ${ee.ent}`);
     if (ee.other) parts.push(`그 밖 에디션 ${ee.other}`);
     if (ee.iot) parts.push(`IoT ${ee.iot}`);
   } else if (v.end) {
-    const steps = Array.isArray(v.ext) ? v.ext : [];
     parts.push(steps.length ? `표준 ${v.end}` : `${v.end} 까지`);
-    for (const x of steps) parts.push(`${x.name} ${x.end || '끝 미확인'}`);
   }
+  for (const x of steps) parts.push(`${x.name} ${x.end || '끝 미확인'}`);
   if (v.latest) parts.push(`최신 ${v.latest}${v.latestFrom === 'fleet' ? '(이 화면의 보고 기준)' : ''}`);
-  return parts.join(' · ') || '—';
+  return parts;
+}
+/** 기한 글 한 줄(조각을 ' · ' 로). 기준이 없으면 '—'. */
+export function lifeDateText(v) {
+  return lifeDateParts(v).join(' · ') || '—';
 }
 
 /** 기한 칸 정렬 열쇠 — 마지막 지원일(유료 연장 끝 → 표준 끝). 없으면 '—'(맨 뒤). */
@@ -303,7 +309,7 @@ export function sumOrNull(...xs) {
 }
 
 /** '간접 확인' 의 뜻 — 표 아래 문장으로(마우스를 올려야 보이는 설명에 두지 않는다 · 5축 점검 D-10). */
-export const GRADE_NOTE = '‘간접 확인’ 은 제조사 원문을 직접 열지 못해 제조사 데이터 · 공식 패키지 · 원문 링크가 달린 집계 출처에서 가져온 기한입니다(원문 대조는 다음 릴리스).';
+export const GRADE_NOTE = '‘간접 확인’ 은 제조사 원문을 직접 열지 못해 제조사 데이터 · 공식 패키지 · 원문 링크가 달린 집계 출처에서 가져온 기한입니다.';
 
 /** 원인 미상 분해 칸 이름. */
 export const DIM_TEXT = Object.freeze({ vcenter: 'vCenter', esxi: 'ESXi 호스트 판', tools: 'Tools 판', hw: 'VM 하드웨어 판', configFamily: '설정된 OS 계열' });

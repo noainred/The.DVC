@@ -5,7 +5,8 @@
 //   제조사 공식 패키지 · 집계 사이트(행마다 제조사 원문 링크가 있는 endoflife.date)에서 가져왔다(출처 수는 값마다 출처 문서에). 화면이 'indirect' 를 밝힌다.
 //   출처는 docs/design/real-os/lifecycle-sources.md — **표의 모든 값이 그 문서에 있어야 한다**(5축 점검 B-3).
 //   출처끼리 어긋나는 값은 넣지 않는다 — 표에 없는 버전은 '기준 없음'(unknown)이지 '지원 중' 이 아니다. 끝나는 날을 못 찾은 유료 연장은 end:null(있다는 것만).
-//   끝난 지 오래돼 날짜와 무관하게 상태가 확실한 것(옛 Windows · CentOS 6 등)과 날짜 없이 공식 상태만 확인된 것(Photon)은 state 로만 싣는다.
+//   끝난 지 오래돼 날짜와 무관하게 상태가 확실한 것(옛 Windows · CentOS 6 등)과 날짜 없이 상태만 확인된 것(Photon — 공식 · Server 2025 — 출처끼리 날짜가 어긋남)은
+//   state 로만 싣는다(행에 note 가 있으면 그 문구).
 // 날짜는 'YYYY-MM-DD'(그날까지 지원) — 그날 UTC 23:59:59 를 지나면 끝난 것으로 본다. 제조사가 월만 밝힌 값(Ubuntu · Oracle)은 그달 마지막 날로 적는다(출처 문서에 밝힘).
 //
 // 상태(LIFE_STATUS — 화면 web/src/views/tools/realOsProbeText.js LIFE_TEXT 가 같은 키를 쓴다):
@@ -37,19 +38,19 @@ const ext = (name, end) => ({ name, end });
 export const LIFECYCLE = Object.freeze({
   rocky: {
     policy: 'latestMinor', minorNote: '최신 마이너로 올려야 업데이트를 받습니다',
-    majors: { 8: { end: '2029-05-31', latestMinor: 10, grade: O }, 9: { end: '2032-05-31', latestMinor: 9, grade: O }, 10: { end: '2035-05-31', latestMinor: 3, grade: O } },
+    majors: { 8: { end: '2029-05-31', activeEnd: '2024-05-31', latestMinor: 10, grade: O }, 9: { end: '2032-05-31', activeEnd: '2027-05-31', latestMinor: 9, grade: O }, 10: { end: '2035-05-31', activeEnd: '2030-05-31', latestMinor: 3, grade: O } },
   },
   alma: {
     policy: 'latestMinor', minorNote: '최신 마이너로 올려야 업데이트를 받습니다',
-    majors: { 8: { end: '2029-05-31', latestMinor: 10, grade: O }, 9: { end: '2032-05-31', latestMinor: 9, grade: O }, 10: { end: '2035-05-31', latestMinor: 3, grade: O } },
+    majors: { 8: { end: '2029-05-31', activeEnd: '2024-05-31', latestMinor: 10, grade: O }, 9: { end: '2032-05-31', activeEnd: '2027-05-31', latestMinor: 9, grade: O }, 10: { end: '2035-05-31', activeEnd: '2030-05-31', latestMinor: 3, grade: O } },
   },
   rhel: {
     policy: 'latestMinor', minorNote: '최신 마이너로 올려야 업데이트를 받습니다 — 이 마이너의 EUS(유료) 기한은 기준 표에 없습니다',
     majors: {
       7: { end: '2024-06-30', ext: [ext('ELS(유료)', '2029-05-31')], grade: I },
-      8: { end: '2029-05-31', latestMinor: 10, ext: [ext('ELS(유료)', null)], eus: { 4: '2023-05-31', 6: '2024-05-31', 8: '2025-05-31' }, grade: I },
-      9: { end: '2032-05-31', latestMinor: 9, ext: [ext('ELS(유료)', null)], eus: { 0: '2024-05-31', 2: '2025-05-31', 4: '2026-04-30' }, grade: I },
-      10: { end: '2035-05-31', latestMinor: 3, ext: [ext('ELS(유료)', null)], grade: I },
+      8: { end: '2029-05-31', activeEnd: '2024-05-31', latestMinor: 10, ext: [ext('ELS(유료)', null)], eus: { 4: '2023-05-31', 6: '2024-05-31', 8: '2025-05-31' }, grade: I },
+      9: { end: '2032-05-31', activeEnd: '2027-05-31', latestMinor: 9, ext: [ext('ELS(유료)', null)], eus: { 0: '2024-05-31', 2: '2025-05-31', 4: '2026-04-30' }, grade: I },
+      10: { end: '2035-05-31', activeEnd: '2030-05-31', latestMinor: 3, ext: [ext('ELS(유료)', null)], grade: I },
     },
   },
   oracle: {
@@ -104,6 +105,7 @@ export const LIFECYCLE = Object.freeze({
     policy: 'version',
     versions: {
       2003: { state: 'ended', grade: I },
+      '2003 R2': { state: 'ended', grade: I },
       2008: { state: 'ended', grade: I },
       '2008 R2': { state: 'ended', grade: I },
       2012: { end: '2023-10-10', ext: [ext('ESU(유료)', '2026-10-13')], grade: O },
@@ -111,7 +113,7 @@ export const LIFECYCLE = Object.freeze({
       2016: { end: '2027-01-12', ext: [ext('ESU(유료)', '2030-01-12')], grade: I },
       2019: { end: '2029-01-09', grade: I },
       2022: { end: '2031-10-14', grade: I },
-      2025: { state: 'active', grade: I },   // 종료일이 출처끼리 어긋난다(2034-10 · 2034-11-14) — 날짜를 넣지 않는다
+      2025: { state: 'active', grade: I, note: '지원 중 — 출처끼리 종료일이 어긋나 날짜는 기준 표에 없습니다' },   // 2034-10 · 2034-11-14 — 날짜를 넣지 않는다
       'SAC 1709': { state: 'ended', grade: I },
       'SAC 1803': { state: 'ended', grade: I },
       'SAC 1809': { state: 'ended', grade: I },
@@ -174,6 +176,10 @@ function passed(date, now) {
 const asciiLower = (s) => (typeof s === 'string' ? s.slice(0, 64).replace(/[A-Z]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 32)) : '');
 const ELS_NOTE = '연장 지원 커널(제3자 유료 지원)로 보안 업데이트를 받는 것으로 보입니다';
 
+// 짧은 기한(그 밖 에디션) 쪽으로 볼 에디션 낱말 — 낱말 단위로 맞춘다('s' 가 다른 낱말의 첫 글자에 걸리지 않게).
+const OTHER_EDITION_WORDS = Object.freeze(['pro', 'home', 'core', 'workstation', 'workstations', 'team', 's', 'se', 'n']);
+const OTHER_EDITION_PHRASES = Object.freeze(['single language', 'pro education']);
+
 /**
  * Windows 클라이언트 에디션 → 기한 갈래. 'iot' · 'ent'(Enterprise · Education — 'Pro Education' 은 아니다 · 5축 점검 B-5) · 'other'(그 밖 에디션) ·
  * null(에디션을 못 읽음 — 짧은 기한으로 단정하지 않는다).
@@ -184,7 +190,10 @@ export function editionClass(edition) {
   if (e.includes('iot')) return 'iot';
   if (e.includes('enterprise')) return 'ent';
   if (e.includes('education') && !e.includes('pro education')) return 'ent';
-  return 'other';
+  // 짧은 기한 쪽은 아는 에디션 단어가 있을 때만 — 모르는 글자를 짧은 기한으로 단정하지 않는다(5축 점검 B2-N10).
+  const words = e.split(/\s+/);
+  if (OTHER_EDITION_PHRASES.some((p) => e.includes(p)) || words.some((w) => OTHER_EDITION_WORDS.includes(w))) return 'other';
+  return null;
 }
 /** 에디션 갈래에 맞는 표 행(Windows 클라이언트). */
 function recFor(rec, cls) {
@@ -193,12 +202,15 @@ function recFor(rec, cls) {
   return rec;
 }
 
-/** 표에 실린 최신 마이너(종류 · 주 버전) — 함대 값을 받아들일 상한을 정할 때(osProbe.js buildClassify). 없으면 null. */
-export function tableLatestMinor(kind, major, table = LIFECYCLE) {
+/**
+ * 표에 실린 최신 마이너(종류 · 주 버전) — 함대 값을 받아들일 상한을 정할 때(osProbe.js buildClassify). 없으면 null.
+ * 활성 지원(새 마이너 출시)이 끝난 주 버전은 표의 최신 마이너가 마지막이다 — closed:true(함대가 더 높은 마이너를 말해도 받지 않는다 · 반증 2회차 N2).
+ */
+export function tableLatestMinor(kind, major, table = LIFECYCLE, now = Date.now()) {
   const t = Object.hasOwn(table, kind) ? table[kind] : null;
   if (!t || t.policy !== 'latestMinor' || major == null || !t.majors || !Object.hasOwn(t.majors, String(major))) return null;
-  const v = t.majors[String(major)].latestMinor;
-  return Number.isSafeInteger(v) ? v : null;
+  const r = t.majors[String(major)];
+  return Number.isSafeInteger(r.latestMinor) ? { latest: r.latestMinor, closed: !!(r.activeEnd && passed(r.activeEnd, now)) } : null;
 }
 
 /** 표 행 하나로 판정(에디션 갈래는 부른 쪽이 고른다). */
@@ -211,7 +223,7 @@ function judgeRec(rec, id, t, now, fleetMaxMinor) {
   const els = id.elsKernel === true;
   // 날짜 없이 상태만 확인된 행(Photon · 끝난 지 오래된 옛 OS) — 끝나는 날을 지어내지 않는다.
   if (rec.state === 'ended') return els ? out('extendedKernel', { note: ELS_NOTE }) : out('ended', { note: '지원 종료 — 끝난 날은 기준 표에 없습니다' });
-  if (rec.state === 'active') return out('supported', { note: '공식 상태 지원 중 — 끝나는 날은 기준 표에 없습니다' });
+  if (rec.state === 'active') return out('supported', { note: rec.note || '공식 상태 지원 중 — 끝나는 날은 기준 표에 없습니다' });
   if (!rec.end) return out('unknown');
   // 1) 표준 지원이 끝났다 — 끝나지 않은 유료 연장 단계가 있으면 standardEnded, 아니면 ended. 연장 지원 커널이면 extendedKernel.
   if (passed(rec.end, now)) {
@@ -251,6 +263,8 @@ function judgeRec(rec, id, t, now, fleetMaxMinor) {
 export function lifecycleOf(id, { now = Date.now(), fleetMaxMinor, table = LIFECYCLE } = {}) {
   const none = { status: 'unknown', end: null, extEnd: null, ext: [], note: null, latest: null, latestFrom: null, grade: null };
   if (!id || !id.kind) return none;
+  // 시험판(베타 · RC · 미리 보기)은 지원 대상이 아니다 — '지원 중' 으로 말하지 않고 판정을 보류한다(5축 점검 B2-N4).
+  if (id.prerelease) return { ...none, note: '시험판(베타 · RC · 미리 보기)으로 보고된 VM — 지원 상태를 판정하지 않습니다' };
   const t = Object.hasOwn(table, id.kind) ? table[id.kind] : null;
   if (!t) return none;
   let rec = null;

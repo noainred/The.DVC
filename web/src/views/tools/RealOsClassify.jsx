@@ -6,7 +6,7 @@ import React, { useState } from 'react';
 import { STable } from '../../components/STable.jsx';
 import { Card } from './shared.jsx';
 import {
-  n, versionSortKey, topText, lifeBadges, lifeDateText, lifeSortKey, configDiffText, DIM_TEXT, dimValueText, missRateText, gradeText, sumOrNull, GRADE_NOTE,
+  n, versionSortKey, topText, lifeBadges, lifeDateParts, lifeSortKey, configDiffText, DIM_TEXT, dimValueText, missRateText, gradeText, sumOrNull, GRADE_NOTE,
 } from './realOsProbeText.js';
 
 const DIM_ORDER = ['vcenter', 'esxi', 'tools', 'hw', 'configFamily'];
@@ -15,16 +15,16 @@ const DIM_VIEW = 10;
 /** 분해 칸 하나 — 상한(10행)은 정렬 뒤에 자르고, 숨은 수를 말하고 펼칠 수 있다(5축 점검 D-7). */
 function DimTable({ dim, items, omitted, vcNames }) {
   const [all, setAll] = useState(false);
-  const hidden = (all ? 0 : Math.max(0, items.length - DIM_VIEW)) + omitted;
+  const shownCut = all ? 0 : Math.max(0, items.length - DIM_VIEW);
   return (
     <div style={{ minWidth: 0, border: '1px solid var(--border, #243049)', borderRadius: 10, padding: '8px 10px' }}>
-      <div className="flex gap wrap" style={{ alignItems: 'center', marginBottom: 4 }}>
+      <div className="flex gap wrap" style={{ alignItems: 'center', marginBottom: 4, minHeight: 24 }}>
         <b style={{ fontSize: 12, marginRight: 'auto' }}>{DIM_TEXT[dim]}</b>
         {items.length > DIM_VIEW && (
           <button className="logout-btn" style={{ flex: 'none', padding: '2px 8px', fontSize: 11.5 }} onClick={() => setAll((v) => !v)}>{all ? `위 ${DIM_VIEW}가지만` : '모두 보기'}</button>
         )}
       </div>
-      <STable className="v3-table" limit={all ? 0 : DIM_VIEW} minWidth={300}>
+      <STable className="v3-table" limit={all ? 0 : DIM_VIEW} minWidth={280}>
         <thead><tr><th>값</th><th className="right" title="원인 미상(보고 없음) VM 수">없음</th><th className="right" title="같은 조건에서 보고가 온 VM 수">있음</th><th className="right" title="없음 ÷ (없음 + 있음)">없음 비율</th></tr></thead>
         <tbody>
           {items.map((e, i) => (
@@ -37,7 +37,11 @@ function DimTable({ dim, items, omitted, vcNames }) {
           ))}
         </tbody>
       </STable>
-      {hidden > 0 && <div className="muted" style={{ fontSize: 11.5, marginTop: 4 }}>외 {n(hidden)}가지{omitted > 0 ? `(그중 ${n(omitted)}가지는 상한으로 응답에도 없음)` : ''}</div>}
+      {(shownCut > 0 || omitted > 0) && (
+        <div className="muted" style={{ fontSize: 11.5, marginTop: 4 }}>
+          {[shownCut > 0 ? `외 ${n(shownCut)}가지` : '', omitted > 0 ? `상한으로 응답에 없는 ${n(omitted)}가지` : ''].filter(Boolean).join(' · ')}
+        </div>
+      )}
     </div>
   );
 }
@@ -78,6 +82,8 @@ export function ClassifyResult({ data }) {
   for (const k of c.kinds) for (const v of k.versions || []) rows.push({ k, v });
   const cut = c.kinds.filter((k) => k.versionsOmitted > 0);
   const held = sumOrNull(s.minorUnknown, s.editionUnknown, s.unknown);
+  const unListed = (c.unclassified || []).reduce((a, u) => a + (Number.isFinite(u.count) ? u.count : 0), 0);
+  const anyIndirect = rows.some(({ v }) => v.grade === 'indirect');
   return (
     <div style={{ marginBottom: 12 }}>
       <div style={{ fontSize: 12.5, fontWeight: 700, margin: '6px 0' }}>
@@ -96,7 +102,7 @@ export function ClassifyResult({ data }) {
         <Card label="판정 보류" value={n(held)} meta={`기준 없음 ${n(s.unknown)} · 마이너 모름 ${n(s.minorUnknown)} · 에디션 모름 ${n(s.editionUnknown)}`} />
         <Card label="지원 중" value={n(s.supported)} meta="일반 VM" />
         <Card label="어플라이언스 — 제조사 관리" value={n(s.appliance)} meta="지원 상태 수에서 따로 셈(분류하지 못한 것 포함)" />
-        <Card label="분류하지 못함" value={n(s.unclassified)} meta="일반 VM — 아래 목록" />
+        <Card label="분류하지 못함" value={n(s.unclassified)} meta={`일반 VM — 아래 목록은 어플라이언스 포함 ${n(unListed)}대${c.unclassifiedOmitted ? '(상한 안)' : ''}`} />
       </div>
       <STable className="v3-table" minWidth={1040}>
         <thead><tr>
@@ -117,8 +123,9 @@ export function ClassifyResult({ data }) {
                   {badges.map((b) => <span key={b.key} className={`badge ${b.tone}`} style={{ marginRight: 4, marginBottom: 2, display: 'inline-block' }}>{b.text} {n(b.count)}</span>)}
                   {!badges.length && <span className="muted">— 전부 어플라이언스</span>}
                 </td>
-                <td style={{ whiteSpace: 'normal', minWidth: 150, fontSize: 12 }} data-sort={lifeSortKey(v)}>
-                  {lifeDateText(v)}
+                <td style={{ whiteSpace: 'normal', minWidth: 190, fontSize: 12 }} data-sort={lifeSortKey(v)}>
+                  {lifeDateParts(v).map((p, i) => <span key={i} style={{ whiteSpace: 'nowrap' }}>{i > 0 ? ' · ' : ''}{p}</span>)}
+                  {!lifeDateParts(v).length && '—'}
                   {v.note && <div className="muted" style={{ fontSize: 11.5 }}>{v.note}</div>}
                   {gradeText(v.grade) && <div className="muted" style={{ fontSize: 11 }}>{gradeText(v.grade)}</div>}
                 </td>
@@ -127,15 +134,20 @@ export function ClassifyResult({ data }) {
                   {topText(v.points, 3, v.pointsOmitted)}
                   {(v.editions || []).length > 0 && <div>에디션 {topText(v.editions, 2, v.editionsOmitted)}</div>}
                   {v.els > 0 && <div>연장 지원 커널 {n(v.els)}대</div>}
-                  {v.old > 0 && <div>7일 넘은 보고 {n(v.old)}대</div>}
+                  {v.old > 0 && <div>읽은 지 7일 넘은 보고 {n(v.old)}대</div>}
+                  {v.ageUnknown > 0 && <div>읽은 시각 모름 {n(v.ageUnknown)}대</div>}
                 </td>
               </tr>
             );
           })}
         </tbody>
       </STable>
-      {cut.length > 0 && <div className="muted" style={{ fontSize: 11.5, marginTop: 4 }}>버전 행 상한으로 생략(VM 이 적은 버전): {cut.map((k) => `${k.name} ${n(k.versionsOmitted)}개`).join(' · ')}</div>}
-      <div className="muted" style={{ fontSize: 11.5, marginTop: 4 }}>{GRADE_NOTE}{s.old > 0 ? ` 읽은 지 7일이 넘은 보고 ${n(s.old)}대도 판정에 들어 있습니다(행의 세부에 수).` : ''}</div>
+      {cut.length > 0 && <div className="muted" style={{ fontSize: 11.5, marginTop: 4 }}>버전 행 상한으로 생략(VM 이 적은 버전 · 같으면 새 버전부터): {cut.map((k) => `${k.name} ${n(k.versionsOmitted)}개`).join(' · ')}</div>}
+      {(anyIndirect || s.old > 0 || s.ageUnknown > 0) && (
+        <div className="muted" style={{ fontSize: 11.5, marginTop: 4 }}>
+          {[anyIndirect ? GRADE_NOTE : '', s.old > 0 || s.ageUnknown > 0 ? `읽은 지 7일이 넘은 보고 ${n(s.old)}대 · 읽은 시각을 모르는 보고 ${n(s.ageUnknown)}대도 판정에 들어 있습니다.` : ''].filter(Boolean).join(' ')}
+        </div>
+      )}
       {(c.unclassified || []).length > 0 && (
         <>
           <div style={{ fontSize: 12.5, fontWeight: 700, margin: '10px 0 6px' }}>

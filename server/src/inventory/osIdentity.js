@@ -36,6 +36,7 @@ export const OS_KINDS = Object.freeze({
 //   더 긴(구체적인) 앞머리가 먼저 와야 한다: 'red hat enterprise linux coreos' 가 'red hat enterprise linux' 보다, 'centos stream' 이 'centos' 보다.
 const NAME_PREFIX = Object.freeze([
   ['red hat enterprise linux coreos', null], ['rhcos', null], ['fedora coreos', null], ['almalinux kitten', null],
+  ['opensuse leap micro', null], ['ubuntu core', null],   // 5축 점검 A2-N4 — 앞머리가 같은 다른 제품
   ['rocky', 'rocky'], ['almalinux', 'alma'], ['alma linux', 'alma'],
   ['red hat enterprise linux', 'rhel'], ['rhel', 'rhel'],
   ['centos stream', 'centos-stream'], ['centosstream', 'centos-stream'], ['centos', 'centos'],
@@ -58,7 +59,11 @@ const CPE_KIND = Object.freeze({
 // Windows 빌드 → 릴리스(2026-12-01 실측 — Windows 는 distroVersion 이 모두 '10.0' 이라 빌드로 가른다). 대응표의 출처는 docs/design/real-os/lifecycle-sources.md.
 const WIN_SERVER_BUILD = Object.freeze({ 3790: '2003', 6001: '2008', 6002: '2008', 6003: '2008', 7600: '2008 R2', 7601: '2008 R2', 9200: '2012', 9600: '2012 R2', 14393: '2016', 17763: '2019', 20348: '2022', 26100: '2025' });
 // 이름에 연도가 없는 서버(반기 채널 SAC · 연간 채널) — 같은 빌드를 쓰는 LTSC 와 지원 기한이 다르다(5축 점검 A-7).
+//   17763 은 LTSC 2019 와 SAC 1809 가 함께 쓴다 — 이름에 'version 1809' 표식이 있을 때만 SAC, 없으면 판(버전)을 짐작하지 않는다(A2-N1 — 연도 없는 2019 를 '지원 종료' 로 셌다).
 const WIN_SERVER_SAC_BUILD = Object.freeze({ 16299: 'SAC 1709', 17134: 'SAC 1803', 17763: 'SAC 1809', 18362: 'SAC 1903', 18363: 'SAC 1909', 19041: 'SAC 2004', 19042: 'SAC 20H2', 25398: 'AC 23H2' });
+const WIN_SERVER_SHARED_BUILD = new Set([17763]);
+/** SAC · 연간 채널 → 기준 LTSC 연도(설정값 비교 — vSphere 에 SAC 전용 유형이 없다 · A2-N3). */
+export const WIN_SERVER_SAC_BASE = Object.freeze({ 'SAC 1709': 2016, 'SAC 1803': 2016, 'SAC 1809': 2019, 'SAC 1903': 2019, 'SAC 1909': 2019, 'SAC 2004': 2019, 'SAC 20H2': 2019, 'AC 23H2': 2022 });
 const WIN10_BUILD = Object.freeze({
   10240: '1507', 10586: '1511', 14393: '1607', 15063: '1703', 16299: '1709', 17134: '1803', 17763: '1809', 18362: '1903', 18363: '1909',
   19041: '2004', 19042: '20H2', 19043: '21H1', 19044: '21H2', 19045: '22H2',
@@ -67,7 +72,7 @@ const WIN11_BUILD = Object.freeze({ 22000: '21H2', 22621: '22H2', 22631: '23H2',
 // LTSC · LTSB 채널은 기능 업데이트 판이 아니라 채널 이름으로 지원 기한이 정해진다.
 const WIN_LTSC_BUILD = Object.freeze({ 10240: 'LTSB 2015', 14393: 'LTSB 2016', 17763: 'LTSC 2019', 19044: 'LTSC 2021', 26100: 'LTSC 2024' });
 // 옛 클라이언트(빌드 → 판). 이름이 이 판을 말하면 그것으로(빌드가 없을 때).
-const WIN_LEGACY_BUILD = Object.freeze({ 2600: 'XP', 6000: 'Vista', 6001: 'Vista', 6002: 'Vista', 7600: '7', 7601: '7', 9200: '8', 9600: '8.1' });
+const WIN_LEGACY_BUILD = Object.freeze({ 2600: 'XP', 3790: 'XP', 6000: 'Vista', 6001: 'Vista', 6002: 'Vista', 7600: '7', 7601: '7', 9200: '8', 9600: '8.1' });   // 3790 = XP x64(서버 분기가 먼저라 Server 2003 과 섞이지 않는다)
 const WIN_LEGACY_NAME = Object.freeze([['windows xp', 'XP'], ['windows vista', 'Vista'], ['windows 7', '7'], ['windows 8.1', '8.1'], ['windows 8', '8']]);
 // 시험판 표식 — 함대 최신 마이너 계산에서 뺀다(베타 한 대가 정식판 전체를 '최신 아님' 으로 만들지 않게 · 5축 점검 B-4).
 const PRERELEASE_WORDS = Object.freeze([' beta', ' alpha', ' rc', 'preview', 'insider', 'development']);
@@ -80,7 +85,15 @@ function txt(v) {
 }
 const isDigit = (c) => c >= 48 && c <= 57;
 /** ASCII 만 소문자로 — 길이가 바뀌지 않는다(위치를 계산해 원문을 자르는 곳에서 'İ' 같은 글자가 두 글자로 늘어 위치가 밀리지 않게 · 반증 D10). */
-const lower = (s) => (typeof s === 'string' ? s.replace(/[A-Z]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 32)) : '');
+//   5축 점검 C2-1: 모든 글자가 ASCII 면 toLowerCase(빠름 · 길이 그대로), 아닐 때만 한 글자씩(콜백 replace 가 집계 시간을 크게 늘렸다).
+const NON_ASCII = /[^\x00-\x7F]/;
+const lower = (s) => {
+  if (typeof s !== 'string') return '';
+  if (!NON_ASCII.test(s)) return s.toLowerCase();
+  let out = '';
+  for (let i = 0; i < s.length; i += 1) { const c = s.charCodeAt(i); out += c >= 65 && c <= 90 ? String.fromCharCode(c + 32) : s[i]; }
+  return out;
+};
 
 /** 글자 안의 첫 숫자 덩어리(점으로 이은) → [정수 …](최대 4개). 한 번 훑는다. 없으면 []. */
 export function numParts(s, from = 0) {
@@ -202,7 +215,15 @@ function editionAfter(pretty, token) {
   return rest ? rest.slice(0, 48) : null;
 }
 
-function identifyWindows(d, pretty) {
+/** 상표 기호를 뗀 이름('Windows Server® 2008' · 'Windows Vista (TM)' — 에디션 위치가 어긋나지 않게 · A2-N6). */
+function stripMarks(s) {
+  return s ? s.replace(/®|™|\((?:R|TM)\)/gi, ' ').replace(/ {2,}/g, ' ').trim() : s;
+}
+// 클라이언트로 볼 이름 — 이 글자가 없으면(예 'Azure Stack HCI') 빌드가 10240 이상이어도 Windows 10 · 11 로 보지 않는다(A2-N5).
+const CLIENT_WORDS = Object.freeze(['windows 10', 'windows 11', 'windows enterprise', 'windows pro', 'windows education', 'windows home', 'windows iot']);
+
+function identifyWindows(d, pretty0) {
+  const pretty = stripMarks(pretty0);
   const { build, patch } = winBuild(d, pretty);
   const point = build != null ? (patch != null ? `${build}.${patch}` : String(build)) : null;
   const none = { kind: null, version: null, major: null, minor: null, build, point, edition: null };
@@ -214,7 +235,12 @@ function identifyWindows(d, pretty) {
     const y = numParts(pretty, at + 6)[0];
     const yNear = y >= 2000 && y <= 2099 && low.indexOf(String(y), at) - at <= 8 ? y : null;   // 'Server 2019' 처럼 바로 뒤의 연도만(빌드 번호를 연도로 읽지 않게)
     let release = build != null && Object.hasOwn(WIN_SERVER_BUILD, build) ? WIN_SERVER_BUILD[build] : null;
-    if (yNear == null && build != null && Object.hasOwn(WIN_SERVER_SAC_BUILD, build)) release = WIN_SERVER_SAC_BUILD[build];
+    if (build != null && Object.hasOwn(WIN_SERVER_SAC_BUILD, build)) {
+      const sacMark = low.includes('version ') || low.includes('semi-annual');
+      if (!WIN_SERVER_SHARED_BUILD.has(build)) release = WIN_SERVER_SAC_BUILD[build];   // SAC · 연간 채널 전용 빌드 — 이름의 연도보다 빌드(반증 2회차 N1)
+      else if (sacMark) release = WIN_SERVER_SAC_BUILD[build];                         // LTSC 와 같이 쓰는 빌드는 SAC 표식이 있을 때만
+      else if (yNear == null) release = null;                                          // 연도도 표식도 없으면 판을 짐작하지 않는다(판정 보류)
+    }
     if (!release && yNear != null) release = `${yNear}${low.includes(' r2') ? ' R2' : ''}`;   // 빌드가 없거나 표에 없을 때만 이름의 연도(빌드가 이긴다 — 이름은 게스트가 고칠 수 있다)
     // 에디션: 'server' · 연도 · 'R2' 뒤(빌드로 정한 릴리스와 이름의 연도가 달라도 — 5축 점검 A-6).
     let ed = headOf(pretty.slice(at + 6)) || '';
@@ -230,6 +256,7 @@ function identifyWindows(d, pretty) {
     const tok = WIN_LEGACY_NAME.find(([, v]) => v === legacy)[0];
     return { kind: 'windows-legacy', version: legacy, major: null, minor: null, build, point, edition: editionAfter(pretty, tok) };
   }
+  if (!CLIENT_WORDS.some((w) => low.includes(w))) return { ...none, kindName: headOf(pretty) };
   const isLtsc = low.includes('ltsc') || low.includes('ltsb');
   const is11 = build != null ? build >= 22000 : low.includes('windows 11');
   const is10 = !is11 && (build != null ? build >= 10240 : low.includes('windows 10'));
@@ -314,7 +341,8 @@ export function identifyOs(detail) {
     return {
       kind: null, kindName: baseName(dname) || baseName(pretty) || '(이름 없는 보고)', family: fam === 'linux' ? 'linux' : null,
       // 모르는 배포판의 버전은 보고 글자 그대로('22.03' 을 '22.3' 으로 바꾸지 않는다 — 5축 점검 D-5).
-      version: numText(vtext || '') || numText(pretty || '') || null, major: nums[0] ?? null, minor: nums[1] ?? null, point, build: null, edition: null, elsKernel, prerelease, reported,
+      version: (numParts(vtext || '').length >= nums.length ? numText(vtext || '') : null) || numText(pretty || '') || numText(vtext || '') || null,
+      major: nums[0] ?? null, minor: nums[1] ?? null, point, build: null, edition: null, elsKernel, prerelease, reported,
     };
   }
   const v = linuxVersion(kind, nums, [pretty, vtext, dname]);
@@ -340,7 +368,8 @@ export function configKindOf(guestFullName) {
     if (low.includes('or later')) return { kind: 'windows-server', minRelease: yr };
     if (!yr) return { kind: 'windows-server' };
     if (low.includes(' r2')) return { kind: 'windows-server', releases: [`${yr} R2`] };
-    return { kind: 'windows-server', releases: yr === 2012 || yr === 2008 ? [String(yr), `${yr} R2`] : [String(yr)] };
+    // 'Windows Server 2012' 유형은 2012 R2 도 쓴다(vSphere 에 2012 R2 전용 유형이 없다). 2008 R2 는 전용 유형이 있다(A2-N2).
+    return { kind: 'windows-server', releases: yr === 2012 ? ['2012', '2012 R2'] : [String(yr)] };
   }
   if (low.startsWith('windows 11')) return { kind: 'windows-11' };
   if (low.startsWith('windows 10')) return { kind: 'windows-10' };
@@ -386,10 +415,16 @@ export function configDiffers(id, cfg) {
   const sameKind = cfg.kind === id.kind || (cfg.kind === 'centos' && id.kind === 'centos-stream');
   if (!sameKind) return true;
   if (Array.isArray(cfg.majors) && cfg.majors.length) return id.major == null ? null : !cfg.majors.includes(id.major);
-  if (Array.isArray(cfg.releases) && cfg.releases.length) return id.version == null ? null : !cfg.releases.includes(id.version);
+  // SAC · 연간 채널은 같은 세대의 LTSC 연도로 비교한다(vSphere 에 SAC 전용 유형이 없다 · A2-N3).
+  const sacBase = id.kind === 'windows-server' && id.version && Object.hasOwn(WIN_SERVER_SAC_BASE, id.version) ? WIN_SERVER_SAC_BASE[id.version] : null;
+  if (Array.isArray(cfg.releases) && cfg.releases.length) {
+    if (sacBase != null) return !cfg.releases.includes(String(sacBase));
+    return id.version == null ? null : !cfg.releases.includes(id.version);
+  }
   if (cfg.minRelease) {
-    if (id.major == null) return null;   // SAC · 버전 모름 — 하한과 비교할 수 없다
-    return id.major < cfg.minRelease;
+    const y = sacBase ?? id.major;
+    if (y == null) return null;   // 버전 모름 — 하한과 비교할 수 없다
+    return y < cfg.minRelease;
   }
   return false;
 }

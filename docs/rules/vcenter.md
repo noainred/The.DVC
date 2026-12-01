@@ -2,7 +2,7 @@
 
 > 루트 `CLAUDE.md` 에서 옮긴 기록(2026-10-20, v2.746 시점). 문구는 원문 그대로이고 목록 들여쓰기만 한 단계 줄였다. "되돌리지 말 것" 규칙은 그대로 유효하다 — 이 영역 코드를 고치기 전에 이 파일을 읽을 것. 새 교훈은 테스트 → 이 파일 순으로 남기고 루트 CLAUDE.md 에는 쌓지 않는다.
 
-**언제 읽나**: server/src/{vcenter,vmcfg,vmhygiene,hostcfg,dscfg,clustercfg,corelicense,tags,vmchanges,vmlife,contention,availability,cost,migration,vmseries,vmtrack}/
+**언제 읽나**: server/src/{vcenter,vmcfg,inventory(실제 OS — osIdentity · osLifecycle · osProbe · guestDetail),vmhygiene,hostcfg,dscfg,clustercfg,corelicense,tags,vmchanges,vmlife,contention,availability,cost,migration,vmseries,vmtrack}/
 
 ## 목차
 
@@ -33,7 +33,7 @@
 - (원래 5751행) v2.701 — 클러스터 HA·DRS 점검(A6) + 호스트 네트워크(A10). 클러스터 구성은 클러스터 전용 캐시(`clustercfg/`)이고 vcenter.clusterCfg
 - (v3.35.0 추가) 스냅샷 보류 목록 — 지금 상태는 holdRows 하나 · 풀기는 VM 이 없어도 · 걸기 · 연장은 VM 이 있어야 · 여러 건은 전부 아니면 0
 - (v3.54.0 추가) 실제 설치 OS 1단계 — VMware Tools 보고(guestDetailedData)는 이 요청만 SOAP 8.0.2.0 · 판 미달이면 묻지 않음 · 점검 카드는 VM 이름 없이
-- (v3.62.0 추가) 실제 설치 OS 2단계 — 판정 코어 하나(Windows 는 빌드 · 모르는 배포판은 이름 그대로) · 지원 상태 기준 표는 공식 출처만 · 어플라이언스는 경고에서 따로 · 원인 미상 분해
+- (v3.62.0 추가) 실제 설치 OS 2단계 — 판정 코어 하나(Windows 는 빌드 · 서버/클라이언트는 이름 · 모르는 OS 는 이름 그대로) · 지원 상태 기준 표는 확인 등급 · 출처 문서와 함께 · 어플라이언스는 경고에서 따로 · 원인 미상 분해
 
 ## 본문
 
@@ -685,6 +685,7 @@
 - **판정 코어 하나** `inventory/osIdentity.js identifyOs` — Tools 보고 → 종류(`OS_KINDS`) · 버전 행 · 포인트(행을 가르지 않는 세부) · 에디션 · 연장 커널 표식.
   버전 행 단위(사용자 결정 '그대로'): Rocky · Alma · RHEL · Oracle 마이너 · SLES 'SP' · Ubuntu YY.MM(+LTS) · Windows Server 릴리스 · Windows 10/11 기능 판(LTSC 는 채널 이름) · CentOS · Debian 주 버전 · Photon major.minor.
   **Windows 는 빌드로 가른다**(빌드가 이름을 이긴다 — 이름은 게스트가 고칠 수 있다 · 빌드 22000 이상은 이름이 'Windows 10' 이어도 11) · 표에 없는 빌드는 버전 null(지어내지 않는다).
+  단 **서버 · 클라이언트는 이름으로** 가른다(14393 · 17763 · 26100 을 둘 다 쓴다) — 보고된 이름이 없으면 종류를 짐작하지 않고, 클라이언트는 'Windows 10/11 · Enterprise · Pro …' 글자가 있을 때만(Azure Stack HCI 를 10 으로 읽었다 — A2-N5).
   **모르는 배포판은 'Other' 로 뭉치지 않는다** — kind null · 보고된 이름 그대로(`classify.unclassified` — 화면 '분류하지 못한 이름'). 새 배포판은 `NAME_PREFIX` · `CPE_KIND` 에 더하고 시험 MEASURED 에 실측 줄을 넣는다.
   외부 입력이라 정규식 대신 앞머리 비교 · 한 번 훑는 숫자 스캐너(`numParts`) · 길이 먼저 자르기(시험 M — 입력은 재기 전에 만든다: 만드는 시간이 판정 시간을 가렸다).
 - **설정값과 다름** — `configKindOf(guestFullName)` · `configDiffers`: 종류가 다르거나(일반 리눅스 'Other …Linux' · 'Other' 포함) 설정값이 말한 주 버전 · 릴리스와 다르면 true.
@@ -710,7 +711,12 @@
 - **원인 미상 분해**(사용자 결정 3 '먼저') `otherBreakdown` — 모집단은 켜짐 · 템플릿 아님 · Tools 11.2 이상 실행 · 물어본 VM 중 보고 있음과 사유 'other' 뿐(원인을 이미 아는 사유는 넣지 않는다).
   칸: vCenter · ESXi 판(**(vCenter, 호스트 이름)으로** — 다른 vCenter 의 같은 이름을 섞지 않고, 같은 이름이 두 판이면 못 읽음) · Tools major.minor · VM 하드웨어 판 · 설정 OS 계열.
   못 읽은 값은 null 한 칸('못 읽음' — 0 이나 다른 값에 섞지 않는다). 칸마다 30개 · 잘라낸 수. 원인을 **단정하지 않는다**(화면 문구) — 몰린 칸을 보여 줄 뿐이다.
-  라우트는 같은 범위의 호스트만 넘긴다(`scopedOsProbe` — 범위 밖 vCenter 의 호스트 판을 쓰지 않는다 · 시험 L).
+  라우트는 같은 범위의 호스트만 넘긴다(`scopedOsProbe`). 범위 밖 판이 섞이지 않는 실제 보장은 호스트 판 열쇠가 (vCenter, 이름)이라는 데서 온다 — 라우트 거르기는 이중 방어다(시험 L · 5축 점검 E-6 정정).
+  설정 OS 계열 칸은 `inventory/osKind.js osKind` 하나로(사본 판정을 두지 않는다 — E-5).
 - 점검 JSON 판 17. 화면은 `web/src/views/tools/RealOsClassify.jsx`(점검 카드 안 — 새 요청 없음).
-- 남긴 것(다음 단계): Summary OS 합계 · Guest OS 목록 화면을 판정 코어 기준으로(시안 ①②④ · 4단계) · VM 성격 수동 지정 · SQLite 최신 표(3단계) · 게스트 조회 보완(5단계).
+- **2회차 점검 반영**: 같은 보고 · 설정값 · 판정 입력은 한 번만 판정한다(집계 시간이 변경 전의 4.5배가 됐다 — C2-1 · ASCII 소문자 빠른 길) · 함대 최신 마이너는 정식판 일반 VM 2대 이상 · 표보다 1 이하로 앞선 값 ·
+  활성 지원(새 마이너 출시)이 끝난 주 버전은 받지 않음(activeEnd) · 행 대표 판정은 가장 많은 에디션 갈래 · 일반 VM 이 모두 연장 커널이면 연장 커널 · 시험판 VM 은 판정 보류 ·
+  시각 미상 보고는 '7일 넘음' 과 따로(ageUnknown) · 버전 상한 동률은 오래된 버전을 남긴다 · 에디션 낱말은 아는 것만 짧은 기한(모르면 보류) · SAC 전용 빌드는 이름 연도보다 빌드.
+- 남긴 것(다음 단계): Summary OS 합계 · Guest OS 목록 화면을 판정 코어 기준으로(시안 ①②④ · 4단계) · VM 성격 수동 지정 · SQLite 최신 표(3단계) · 게스트 조회 보완(5단계) ·
+  **옛 분류기 두 벌(`routes/api/shared.js osFamily` — 설정값 기준 Summary · `inventory/osDetect.js classifyOs` — 게스트 조회)을 판정 코어로 합치기**(설계 §4 — 4 · 5단계에서 그 화면 · 수집을 바꿀 때. 지금은 세 벌이다 — 5축 점검 E-5).
   회귀 `server/test/realOs362.test.js`.

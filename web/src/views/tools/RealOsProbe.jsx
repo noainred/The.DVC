@@ -46,7 +46,7 @@ export function RealOsProbe({ scope }) {
       </div>
       <p className="muted" style={{ fontSize: 12, margin: '0 0 10px', lineHeight: 1.6, whiteSpace: 'normal' }}>
         게스트 계정 없이 VMware Tools 가 스스로 보고한 실제 설치 OS(vCenter 8.0.2 이상 · Tools 11.2 이상)를 {collectPhrase(data?.collect, !!data?.demo)}{' '}
-        이 카드는 그 값이 vCenter 별로 얼마나 채워지는지와 실제로 어떤 글자로 오는지를 보여 줍니다. 내려받은 파일에는 VM 이름이 없습니다 — vCenter 이름 · 판, 수집 상태와 오류 문구, OS 종류 · 버전 · 개수, 형식을 못 읽거나 일부만 읽은 보고 원문, 문서에 없는 키의 이름 · 개수와 예시 값, 확장 관리 키, 어플라이언스 제품 · 제조사 · 판, 원인 미상 분해(vCenter · ESXi 판 · Tools 판별 개수), 종류 · 버전 · 지원 상태 분류가 들어 있습니다(게스트가 보고한 글자는 그대로 실립니다).
+        이 카드는 그 값이 vCenter 별로 얼마나 채워지는지와 실제로 어떤 글자로 오는지를 보여 줍니다. 내려받은 파일에는 VM 이름이 없습니다 — vCenter 이름 · 판, 수집 상태와 오류 문구, OS 종류 · 버전 · 개수, 형식을 못 읽거나 일부만 읽은 보고 원문, 문서에 없는 키의 이름 · 개수와 예시 값, 확장 관리 키, 어플라이언스 제품 · 제조사 · 판, 원인 미상 분해(vCenter · ESXi 판 · Tools 판 · VM 하드웨어 판 · 설정된 OS 계열별 개수), 종류 · 버전 · 지원 상태 분류가 들어 있습니다(게스트가 보고한 글자는 그대로 실립니다).
       </p>
       {showOsOffBanner(data) && <div className="banner warn" style={{ marginBottom: 8 }}>{OS_OFF_BANNER}</div>}
       {data?.demo && <div className="banner" style={{ marginBottom: 8 }}>데모 데이터입니다 — 종류 · 버전 · 개수는 실제 현장 값이 아닙니다.</div>}
