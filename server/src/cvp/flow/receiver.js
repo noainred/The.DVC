@@ -10,6 +10,8 @@
  */
 import { Worker } from 'node:worker_threads';
 import { loadFlowSettings, onFlowSettingsChange } from './settings.js';
+import { sourcesForNode } from './sources.js';
+import { config } from '../../config.js';
 import { serversForThisNode } from '../registry.js';
 import { createChangeLogger } from '../../util/logThrottle.js';
 
@@ -96,7 +98,11 @@ export function startFlowReceiver({ onClose } = {}) {
 }
 
 /** 허용 목록(worker 가 60초마다) — devices = [{mgmtIp, cvpId, key, hostname}]. 스레드가 없으면 기억해 두었다가 띄울 때 보낸다. */
-export function setAllowDevices(devices = [], sources = loadFlowSettings().extraSources) {
+/** 이 노드의 이름(송신원 항목의 node) — 엣지 = 엣지 이름 · 중앙 = ''. */
+export const selfNode = () => (config.agent?.centralUrl ? String(config.agent?.name || '') : '');
+/** 이 노드가 받을 더한 송신원(글자) — '*' 항목 + 이 노드 항목. */
+export const mySources = (s = loadFlowSettings()) => sourcesForNode(s.extraSources, selfNode());
+export function setAllowDevices(devices = [], sources = mySources()) {
   _allowMsg = { type: 'allow', devices: devices.map((d) => ({ mgmtIp: d.mgmtIp, cvpId: d.cvpId, key: d.key, hostname: d.hostname || '' })), sources: [...sources] };
   if (_worker) _worker.postMessage(_allowMsg);
 }
@@ -114,7 +120,7 @@ export function flowReceiverStatus() {
   return {
     enabled: s.enabled === true, hasCvps: _hasCvps, active: !!(_worker && st.active), startedAt: _threadSince, sockets,
     thread: { running: !!_worker, restarts: _restarts, lastExit: _lastExit, statusAt: _statusAt },
-    allowDevices: st.allowDevices ?? 0, allowAt: st.allowAt ?? null, extraSources: (s.extraSources || []).length, maxPps: s.maxPps,
+    allowDevices: st.allowDevices ?? 0, allowAt: st.allowAt ?? null, extraSources: mySources(s).length, maxPps: s.maxPps,
     throttledTotal: st.throttledTotal ?? 0, budgetThrottled: st.budgetThrottled ?? 0, exporters: st.exporters ?? 0, rejectedSources: st.rejectedSources ?? 0,
     rejected: Array.isArray(st.rejected) ? st.rejected : [], lastClose: st.lastClose ?? null, templates: st.templates ?? 0, window: st.window ?? null,
     ...(err ? { error: err } : {}),

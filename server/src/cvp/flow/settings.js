@@ -20,7 +20,7 @@ import { makeSettingsLoadError } from '../../util/settingsLoadError.js';
 import { numOrNull } from '../../util/numOrNull.js';
 import { clampSetting } from '../../util/clampSetting.js';
 import { ipToNum, numToIp } from '../../util/ipv4.js';
-import { cleanSource, cleanSources, SOURCES_MAX, SOURCE_PREFIX_MIN } from './sources.js';
+import { cleanSource, cleanSources, cleanNode, sourceKey, ALL_NODES, SOURCES_MAX, SOURCE_PREFIX_MIN } from './sources.js';
 
 export { cleanSource, cleanSources, SOURCES_MAX, SOURCE_PREFIX_MIN };
 
@@ -86,9 +86,10 @@ export function mergeFlowSettings(cur, patch = {}) {
   }
   let addIgnored = [];
   if (Array.isArray(p.extraSources)) {
-    const want = cleanSources(p.extraSources);
-    addIgnored = want.filter((x) => !(cur.extraSources || []).includes(x));
-    next.extraSources = (cur.extraSources || []).filter((x) => want.includes(x));
+    const want = new Set(cleanSources(p.extraSources).map(sourceKey));
+    const have = new Set((cur.extraSources || []).map(sourceKey));
+    addIgnored = cleanSources(p.extraSources).filter((x) => !have.has(sourceKey(x))).map((x) => x.src);
+    next.extraSources = (cur.extraSources || []).filter((x) => want.has(sourceKey(x)));
   }
   return { next: normalizeFlowSettings(next), addIgnored };
 }
@@ -98,7 +99,7 @@ const _reader = makeJsonFileReader(() => FILE(), { parse: (t) => t, preserve: fa
 // 확정은 '꺼짐 · 기본값'(수신 소켓을 열지 않는다 — 넓히는 쪽으로 확정하지 않는다)
 const _loadErr = makeSettingsLoadError(() => FILE(), { label: 'CVP 트래픽 흐름 설정 — 확정 시 꺼짐(수신 포트를 열지 않음)', confirm: () => saveFlowSettings({ enabled: false }) });
 export function flowSettingsLoadError() { loadFlowSettings(); return _loadErr.get(); }
-const copy = (s) => ({ ...s, extraSources: [...s.extraSources] });
+const copy = (s) => ({ ...s, extraSources: s.extraSources.map((e) => ({ ...e })) });
 export function loadFlowSettings() {
   if (_cache) return copy(_cache);
   let raw = {};
@@ -136,25 +137,30 @@ export function saveFlowSettings(patch = {}) {
   return { settings: copy(next), addIgnored };
 }
 
-/** 송신원 더하기(소유자 등급 + OTP 라우트만 부른다). 형식이 틀린 항목은 rejected 로 돌려준다. */
-export function addFlowSources(list = []) {
+/** 송신원 더하기(소유자 등급 + OTP 라우트만 부른다). node = '*' 모든 노드 · '' 중앙 · 엣지 이름. 형식이 틀린 항목은 rejected 로 돌려준다. */
+export function addFlowSources(list = [], { node = ALL_NODES } = {}) {
   const cur = loadFlowSettings();
+  const nd = cleanNode(node);
   const raw = (Array.isArray(list) ? list : []).slice(0, SOURCES_MAX * 2);
+  if (nd == null) return { settings: cur, added: [], rejected: raw.map((x) => String(x ?? '').slice(0, 64)), badNode: true };
   const rejected = raw.filter((x) => cleanSource(x) == null).map((x) => String(x ?? '').slice(0, 64));
-  const add = cleanSources(raw).filter((x) => !cur.extraSources.includes(x));
+  const have = new Set(cur.extraSources.map(sourceKey));
+  const add = cleanSources(raw.map((x) => ({ src: x, node: nd }))).filter((x) => !have.has(sourceKey(x)));
   if (!add.length) return { settings: cur, added: [], rejected };
-  const merged = [...cur.extraSources, ...add];
-  const next = normalizeFlowSettings({ ...cur, extraSources: merged });
-  const added = add.filter((x) => next.extraSources.includes(x));
+  const next = normalizeFlowSettings({ ...cur, extraSources: [...cur.extraSources, ...add] });
+  const got = new Set(next.extraSources.map(sourceKey));
+  const added = add.filter((x) => got.has(sourceKey(x))).map((x) => x.src);
   write(next);
   notify();
   return { settings: copy(next), added, rejected, ...(added.length < add.length ? { capped: add.length - added.length } : {}) };
 }
 
-/** 엣지에 내려보내는 몫(중앙 보관 칸 제외). */
-export function edgeFlowSettingsOf(s) {
+/** 엣지에 내려보내는 몫(중앙 보관 칸 제외). 송신원은 **그 엣지 몫만**('*' + 그 엣지 이름 — 점검 보안 F7). */
+export function edgeFlowSettingsOf(s, agent = null) {
+  const me = String(agent ?? '').toLowerCase();
   return {
-    enabled: s.enabled === true, sflowPort: s.sflowPort, ipfixPort: s.ipfixPort, bind: s.bind, extraSources: [...(s.extraSources || [])],
+    enabled: s.enabled === true, sflowPort: s.sflowPort, ipfixPort: s.ipfixPort, bind: s.bind,
+    extraSources: (s.extraSources || []).filter((e) => e.node === ALL_NODES || (agent != null && e.node !== '' && String(e.node).toLowerCase() === me)).map((e) => ({ ...e })),
     ipfixDefaultRate: s.ipfixDefaultRate, maxPps: s.maxPps, fineHours: s.fineHours, edgeHourlyDays: s.edgeHourlyDays,
   };
 }
@@ -164,7 +170,9 @@ export function applyCentralFlowSettings(remote) {
   if (!remote || typeof remote !== 'object' || Array.isArray(remote)) return false;
   if (String(process.env.CVP_SETTINGS_LOCAL || '') === '1') return false;
   const cur = loadFlowSettings();
-  const next = normalizeFlowSettings({ ...cur, ...edgeFlowSettingsOf(normalizeFlowSettings({ ...cur, ...remote })) });
+  // 중앙이 이미 이 엣지 몫으로 걸러 보냈다 — 다시 거르지 않는다(엣지 이름 표기가 달라도 잃지 않게)
+  const r = normalizeFlowSettings({ ...cur, ...remote });
+  const next = normalizeFlowSettings({ ...cur, ...edgeFlowSettingsOf(r), extraSources: r.extraSources });
   if (JSON.stringify(next) === JSON.stringify(cur)) return false;
   write(next);
   notify();

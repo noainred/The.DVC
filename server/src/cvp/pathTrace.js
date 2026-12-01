@@ -130,39 +130,94 @@ export function lpm(routes, ip, vrf = 'default') {
 /**
  * 주소 주인 색인(순수). ips = 전 장비 인터페이스 IP [{ dev, intf, ip, len, net, vrf, virtual }].
  *  exact(ip) → 그 주소를 가진 [{dev, intf, vrf, virtual}] · subnet(ip) → 그 주소를 덮는 대역(len < 32)의 SVI 들(긴 접두 우선).
+ *  대역은 접두 길이별 (망 주소 → 줄) 표로 둔다 — 조회는 길이 32 → 0 으로 33번 찾기(예전에는 전 대역을 훑었다 — 점검 성능 #4).
+ *  같은 주소 · 대역의 주인 순서는 장비 키 순(DB 행 순서에 결과가 달리지 않게 — 반증 P4).
  */
 export function ipIndex(ips = []) {
-  const ex = new Map(); const nets = [];
+  const ex = new Map(); const byLen = new Map();
   for (const x of Array.isArray(ips) ? ips : []) {
     if (!ex.has(x.ip)) ex.set(x.ip, []);
     ex.get(x.ip).push(x);
-    if (x.len < 32) nets.push(x);
+    if (x.len < 32) {
+      if (!byLen.has(x.len)) byLen.set(x.len, new Map());
+      const m = byLen.get(x.len);
+      if (!m.has(x.net)) m.set(x.net, []);
+      m.get(x.net).push(x);
+    }
   }
+  const cmp = (p, q) => (p.dev < q.dev ? -1 : p.dev > q.dev ? 1 : String(p.intf) < String(q.intf) ? -1 : String(p.intf) > String(q.intf) ? 1 : 0);
+  for (const l of ex.values()) l.sort(cmp);
+  for (const m of byLen.values()) for (const l of m.values()) l.sort(cmp);
+  const lens = [...byLen.keys()].sort((p, q) => q - p);
   return {
     exact: (ip) => ex.get(ip) || [],
     subnet: (ip) => {
       const n = ipToNum(ip);
       if (n == null) return [];
-      const hit = nets.filter((x) => inNet(n, x.net, x.len));
-      const best = hit.reduce((m, x) => Math.max(m, x.len), -1);
-      return hit.filter((x) => x.len === best);
+      for (const len of lens) { const hit = byLen.get(len).get((n & maskOf(len)) >>> 0); if (hit?.length) return hit; }
+      return [];
     },
   };
 }
 
-/** 같은 대역 SVI 주인 가운데 가장 가까운 것(순수) — 가장자리 장비가 주인이면 그것(anycast), 아니면 LLDP 로 닿는 것 중 BFS 거리 최소.
+/** 장비 키(agent\0cvpId\0key)의 범위 — 엣지면 수집 노드(법인 쪽), 중앙 직접이면 CVP. 사설 주소 · VRF 이름('default')은 법인끼리 겹친다(반증 P4 · 보안 F6). */
+export const defaultScopeOf = (dev) => {
+  const parts = String(dev).split('\u0000');
+  if (parts.length < 3) return '';   // 범위 표지가 없는 키(시험 · 단일 노드) — 한 범위
+  return parts[0] ? `a:${parts[0]}` : `c:${parts[1]}`;
+};
+
+/** 경로 계산 준비물(순수) — 요청 안에서 여러 번 tracePath 를 부를 때 한 번만 만든다(점검 성능 #1). */
+export function preparePath({ links = [], ips = [] } = {}) { return { g: linkGraph(links), idx: ipIndex(ips) }; }
+
+/** 같은 범위(법인) 줄을 먼저 — 있으면 그것만, 없으면 전부(다른 범위만 있다는 표시와 함께). */
+function sameScope(list, dev, scopeOf) {
+  if (!dev || !list.length) return { list, cross: false };
+  const sc = scopeOf(dev);
+  const mine = list.filter((x) => scopeOf(x.dev) === sc);
+  return mine.length ? { list: mine, cross: false } : { list, cross: true };
+}
+
+/** 같은 대역 SVI 주인 가운데 가장 가까운 것(순수) — 가장자리 장비가 주인이면 그것(anycast), 아니면 출발 장비에서 **BFS 한 번**으로 처음 닿는 주인
+ *  (예전에는 주인마다 BFS — 주인 1,000대면 1.7초 동기 · 점검 성능 #5). 같은 거리면 장비 키 순.
  * @returns {{ owner:object|null, unreachable:boolean }} 주인은 있는데 하나도 닿지 않으면 unreachable(‘없음’ 과 가른다) */
-function nearestOwner(g, fromDev, owners) {
+export function nearestOwner(g, fromDev, owners) {
   if (!owners.length) return { owner: null, unreachable: false };
   const mine = owners.find((o) => o.dev === fromDev);
   if (mine) return { owner: mine, unreachable: false };
-  let best = null; let bestD = Infinity;
-  for (const o of owners) {
-    const p = shortestPaths(g, fromDev, o.dev, { max: 1 });
-    const d = p.length ? p[0].length : Infinity;
-    if (d < bestD) { bestD = d; best = o; }
+  const byDev = new Map();
+  for (const o of owners) if (!byDev.has(o.dev)) byDev.set(o.dev, o);
+  const dist = new Map([[fromDev, 0]]); let frontier = [fromDev]; let seen = 1;
+  while (frontier.length) {
+    const hits = frontier.filter((d) => byDev.has(d)).sort();
+    if (hits.length) return { owner: byDev.get(hits[0]), unreachable: false };
+    const next = [];
+    for (const u of frontier) {
+      for (const e of g.get(u) || []) {
+        if (dist.has(e.to)) continue;
+        if (++seen > BFS_MAX) break;
+        dist.set(e.to, dist.get(u) + 1); next.push(e.to);
+      }
+    }
+    frontier = next;
   }
-  return best ? { owner: best, unreachable: false } : { owner: null, unreachable: true };
+  return { owner: null, unreachable: true };
+}
+
+/**
+ * 다음 홉 주소의 주인 고르기(순수 — 반증 P4): ① 지금 장비와 LLDP 로 바로 이어진 장비 ② 같은 범위(법인) ③ 그 밖 — 같은 등급 안에서는 같은 VRF 를 먼저(VXLAN 은 VRF 무시),
+ *   그다음 장비 키 순. 같은 등급 · 같은 VRF 에 장비가 둘 이상이면 ambiguous(가상 주소 · 겹침 — notes 로 밝힌다).
+ */
+export function pickOwner(owners, cur, vrf, { g, scopeOf = defaultScopeOf, ignoreVrf = false } = {}) {
+  if (!owners.length) return { pick: null };
+  const adj = new Set((g?.get(cur) || []).map((e) => e.to));
+  const sc = scopeOf(cur);
+  const tier = (o) => (adj.has(o.dev) ? 0 : scopeOf(o.dev) === sc ? 1 : 2);
+  const vr = (o) => (ignoreVrf || (o.vrf || 'default') === vrf ? 0 : 1);
+  const sorted = [...owners].sort((p, q) => tier(p) - tier(q) || vr(p) - vr(q) || (p.dev < q.dev ? -1 : p.dev > q.dev ? 1 : 0));
+  const best = sorted[0];
+  const peers = new Set(sorted.filter((o) => tier(o) === tier(best) && vr(o) === vr(best)).map((o) => o.dev));
+  return { pick: best, ambiguous: peers.size > 1 ? peers.size : 0, cross: tier(best) === 2 };
 }
 
 /**
@@ -171,12 +226,14 @@ function nearestOwner(g, fromDev, owners) {
  *   a:{ label:string, ip?:string|null, edge?:{dev:string, port:string}|null },
  *   b:{ label:string, ip?:string|null, edge?:{dev:string, port:string}|null },
  *   links:Array, ips:Array<{dev,intf,ip,len,net,vrf,virtual}>,
- *   l3:Map<string,{routes:Array|null, arp:Array|null}>, l3Read?:Set<string>|null, names?:Map<string,string>, norm?:(s:string)=>string
+ *   l3:Map<string,{routes:Array|null, arp:Array|null}>, l3Read?:Set<string>|null, names?:{get(d):string}, norm?:(s:string)=>string,
+ *   prep?:{g, idx}(preparePath — 여러 번 부를 때), scopeOf?:(dev)=>string(장비의 범위 — 법인 · 수집 노드)
  * }} x  l3Read = 경로 표를 읽은 장비(l3 에 아직 안 실은 장비는 needs 로 돌려준다 — 호출부가 싣고 다시 부른다)
+ *   a · b 의 ambiguous(수) = 끝을 하나로 못 정함(여러 NIC · 여러 MAC) — 경로는 그리되 'partial' 로 밝힌다.
  * @returns {{ status:'ok'|'partial'|'unknown', mode:'l2'|'l3'|null, paths:Array<{hops:Array<object>, complete:boolean, gaps:Array<object>}>,
  *   gaps:Array<object>, steps:Array<object>, notes:string[], ecmp:{found:number, drawn:number, more:boolean}, needs:string[], bSide?:Array<object> }}
  */
-export function tracePath({ a, b, links = [], ips = [], l3 = new Map(), l3Read = null, names = new Map(), norm = (x) => String(x || '').toLowerCase() } = {}) {
+export function tracePath({ a, b, links = [], ips = [], prep = null, l3 = new Map(), l3Read = null, names = new Map(), norm = (x) => String(x || '').toLowerCase(), scopeOf = defaultScopeOf } = {}) {
   const notes = []; const steps = []; const needs = new Set();
   const nm = (d) => names.get(d) || d;
   const gap = (kind, at, reason, extra = {}) => ({ kind, at, reason, ...extra });
@@ -186,33 +243,44 @@ export function tracePath({ a, b, links = [], ips = [], l3 = new Map(), l3Read =
     const which = !a?.edge && !b?.edge ? 'A · B' : !a?.edge ? 'A' : 'B';
     return unknown([gap('not-located', which, `${which} 가 붙은 스위치 포트를 찾지 못했습니다(찾지 못함 ≠ 없음 — MAC 표 · CVP 위치 조회를 못 읽은 장비가 있을 수 있습니다)`)]);
   }
-  const g = linkGraph(links);
-  const idx = ipIndex(ips);
+  const { g, idx } = prep || preparePath({ links, ips });
   const tag = (path, role0, roleN) => path.map((h, i) => ({ ...h, hostname: nm(h.dev), role: i === 0 ? role0 : i === path.length - 1 ? roleN : 'transit' }));
   const bMissing = () => gap('not-located', 'B', `B(${b.label || b.ip})가 붙은 스위치 포트를 찾지 못했습니다 — 마지막으로 닿는 장비까지만 그렸습니다(찾지 못함 ≠ 없음)`);
-  const aSub = a.ip ? idx.subnet(a.ip) : []; const bSub = b.ip ? idx.subnet(b.ip) : [];
+  // 끝을 하나로 못 정함(여러 NIC · 여러 MAC — 반증 P3) — 그리되 '일부 확인' 으로
+  const endGaps = [];
+  for (const [w, e] of [['A', a], ['B', b]]) {
+    if (e?.ambiguous) endGaps.push(gap('end-ambiguous', w, `${w}(${e.label || e.ip || ''})가 붙은 포트 후보가 ${e.ambiguous}곳입니다(여러 NIC · 여러 MAC) — 그중 하나로 그렸습니다`));
+  }
+  // 대역 주인은 끝 장비와 같은 범위(법인)의 것을 먼저 — 사설 대역이 법인끼리 겹친다(반증 P4 · 보안 F6)
+  const aS = sameScope(a.ip ? idx.subnet(a.ip) : [], a.edge.dev, scopeOf);
+  const bS = sameScope(b.ip ? idx.subnet(b.ip) : [], b.edge?.dev || a.edge.dev, scopeOf);
+  const aSub = aS.list; const bSub = bS.list;
+  if (aS.cross || bS.cross) notes.push('대역(SVI)을 끝 장비와 다른 법인(수집 노드)의 장비에서만 찾았습니다 — 사설 주소가 법인끼리 겹치면 틀릴 수 있습니다.');
   const sameNet = a.ip && b.ip && aSub.length && bSub.length && aSub.some((x) => bSub.some((y) => y.net === x.net && y.len === x.len && y.vrf === x.vrf));
 
-  // ── L2 — 같은 대역(또는 주소를 몰라) 토폴로지 최단 경로 ──
+  // ── L2 — 같은 대역(또는 주소 · 대역을 몰라) 토폴로지 최단 경로 ──
   if (!a.ip || !b.ip || sameNet || (!aSub.length && !bSub.length)) {
-    if (!b.edge) return unknown([bMissing()], 'l2');
-    if (!a.ip || !b.ip) notes.push('한쪽 주소를 몰라 L2(토폴로지) 경로만 그렸습니다 — 대역이 다르면 실제로는 게이트웨이를 지납니다.');
-    else if (!aSub.length && !bSub.length) notes.push('두 주소 모두 덮는 SVI(게이트웨이 대역)를 인터페이스 IP 수집에서 찾지 못해 L2(토폴로지) 경로만 그렸습니다.');
+    if (!b.edge) return unknown([...endGaps, bMissing()], 'l2');
+    // 같은 대역이 확인된 경우만 '이어짐'. 주소 · 대역을 모르면 L2 로 그리되 '일부 확인'(게이트웨이 — CVP 밖 방화벽 등을 건너뛰었을 수 있다 — 반증 P2)
+    const netGaps = [];
+    if (!a.ip || !b.ip) netGaps.push(gap('net-unknown', !a.ip && !b.ip ? 'A · B' : !a.ip ? 'A' : 'B', '주소를 몰라 같은 대역인지 확인하지 못했습니다 — L2(토폴로지) 경로만 그렸고, 대역이 다르면 실제로는 게이트웨이를 지납니다'));
+    else if (!sameNet) netGaps.push(gap('net-unknown', 'A · B', '두 주소를 덮는 SVI(게이트웨이 대역)를 인터페이스 IP 수집에서 찾지 못했습니다 — L2(토폴로지) 경로만 그렸고, 게이트웨이(CVP 밖 방화벽 등)를 지날 수 있습니다'));
     const found = countShortest(g, a.edge.dev, b.edge.dev);
     const hopsList = shortestPaths(g, a.edge.dev, b.edge.dev).map((p) => tag(p, 'edge-a', 'edge-b'));
     if (!hopsList.length) {
-      return unknown([gap('no-link', `${nm(a.edge.dev)} → ${nm(b.edge.dev)}`, 'LLDP 링크로 두 스위치를 잇지 못했습니다(LLDP 를 못 읽은 장비 · CVP 밖 스위치가 사이에 있을 수 있습니다)')], 'l2');
+      return unknown([...endGaps, ...netGaps, gap('no-link', `${nm(a.edge.dev)} → ${nm(b.edge.dev)}`, 'LLDP 링크로 두 스위치를 잇지 못했습니다(LLDP 를 못 읽은 장비 · CVP 밖 스위치가 사이에 있을 수 있습니다)')], 'l2');
     }
     if (found > hopsList.length) notes.push(`같은 길이 경로 ${found >= BRANCH_COUNT_MAX ? `${BRANCH_COUNT_MAX}개 넘게` : `${found}개`} 가운데 ${hopsList.length}개를 그렸습니다.`);
     else if (hopsList.length > 1) notes.push(`같은 길이 경로 ${hopsList.length}개를 모두 그렸습니다 — 실제 패킷은 그중 하나(STP · 해시)를 지납니다.`);
     const paths = hopsList.map((h) => ({ hops: fixEnds(h, a, b, true), complete: true, gaps: [] }));
-    return finish({ status: 'ok', mode: 'l2', paths, gaps: [], steps, notes, ecmp: { found, drawn: paths.length, more: found >= BRANCH_COUNT_MAX }, needs: [] });
+    const topGaps = [...endGaps, ...netGaps];
+    return finish({ status: topGaps.length ? 'partial' : 'ok', mode: 'l2', paths, gaps: topGaps, steps, notes, ecmp: { found, drawn: paths.length, more: found >= BRANCH_COUNT_MAX }, needs: [] });
   }
 
   // ── L3 — A 의 게이트웨이(가장자리 장비에 같은 SVI 가 있으면 그것 — anycast) ──
   const gA = nearestOwner(g, a.edge.dev, aSub);
   if (!gA.owner) {
-    return unknown([gA.unreachable
+    return unknown([...endGaps, gA.unreachable
       ? gap('gateway-unreachable', a.ip, `${a.ip} 대역 SVI 를 가진 장비(${aSub.map((x) => nm(x.dev)).slice(0, 3).join(', ')})는 있지만 A 의 스위치에서 LLDP 링크로 닿지 못했습니다`)
       : gap('no-gateway', a.ip, `${a.ip} 를 덮는 SVI 를 가진 CVP 장비를 찾지 못했습니다(게이트웨이가 CVP 밖이거나 인터페이스 IP 를 못 읽음)`)], 'l3');
   }
@@ -248,8 +316,11 @@ export function tracePath({ a, b, links = [], ips = [], l3 = new Map(), l3Read =
     for (const v of ipVias) {
       const vx = /^vxlan/i.test(String(v.intf || ''));
       const owners = idx.exact(v.ip).filter((o) => o.dev !== cur);
-      // 같은 VRF 의 주인을 먼저(VXLAN 다음 홉 = VTEP 은 언더레이 주소라 VRF 를 보지 않는다)
-      const next = vx ? owners[0] : (owners.find((o) => o.vrf === vrf) || owners[0]);
+      // 주인: LLDP 로 바로 이어진 장비 → 같은 법인 → 그 밖, 같은 등급이면 같은 VRF(VXLAN 다음 홉 = VTEP 은 언더레이 주소라 VRF 를 보지 않는다 — 반증 P4)
+      const pk = pickOwner(owners, cur, vrf, { g, scopeOf, ignoreVrf: vx });
+      const next = pk.pick;
+      if (pk.ambiguous) notes.push(`다음 홉 ${v.ip} 을(를) 가진 장비가 ${pk.ambiguous}대입니다(가상 주소 · 주소 겹침) — ${nm(next.dev)} 로 이었습니다(LLDP 이웃 · 같은 법인 · 같은 VRF 순).`);
+      if (pk.cross) notes.push(`다음 홉 ${v.ip} 의 주인을 다른 법인(수집 노드)의 장비(${nm(next.dev)})에서만 찾았습니다 — 사설 주소가 겹치면 틀릴 수 있습니다.`);
       if (!next) {
         const mac = Array.isArray(d.arp) ? d.arp.find((x) => x.ip === v.ip)?.mac || null : null;
         found += 1;
@@ -290,7 +361,7 @@ export function tracePath({ a, b, links = [], ips = [], l3 = new Map(), l3Read =
     }
     paths.push({ hops: fixEnds(hops, a, b, complete), complete, gaps: pg });
   }
-  const gaps = dedupeGaps(paths.flatMap((p) => p.gaps));
+  const gaps = dedupeGaps([...endGaps, ...paths.flatMap((p) => p.gaps)]);
   // 이어진 갈래가 없으면 B 쪽 구간(B 의 게이트웨이에서 B 까지)
   let bSide = null;
   if (!paths.some((p) => p.complete) && b.edge) {
@@ -300,7 +371,7 @@ export function tracePath({ a, b, links = [], ips = [], l3 = new Map(), l3Read =
   if (found > 1) notes.push(`라우팅 갈래(ECMP)는 경로 표의 다음 홉마다 펼쳤습니다 — ${found >= BRANCH_COUNT_MAX ? `${BRANCH_COUNT_MAX}개 넘게` : `${found}개`} 가운데 ${paths.length}개를 그렸고, 실제 패킷은 해시로 그중 하나를 지납니다.`);
   if (underlayNote) notes.push('VXLAN 구간의 언더레이(스파인 갈래)는 최단 경로 하나만 그렸습니다.');
   const anyHops = paths.some((p) => p.hops.length);
-  const status = !anyHops ? 'unknown' : paths.length && paths.every((p) => p.complete) ? 'ok' : 'partial';
+  const status = !anyHops ? 'unknown' : paths.length && paths.every((p) => p.complete) && !endGaps.length ? 'ok' : 'partial';
   return finish({ status, mode: 'l3', paths, gaps, steps, notes, ...(bSide ? { bSide } : {}), ecmp: { found, drawn: paths.length, more: found >= BRANCH_COUNT_MAX }, needs: [...needs] });
 }
 

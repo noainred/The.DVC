@@ -1061,6 +1061,13 @@ export async function agentsForDevice(cvpId, key) {
   return db.conn.prepare('SELECT agent FROM device_latest WHERE cvp_id=? AND device_key=? ORDER BY ts DESC LIMIT 16').all(cvpId, key).map((r) => r.agent);
 }
 
+/** (agent, cvpId) 장비 키 집합 — 중앙이 엣지가 장비 레코드로 보고한 장비의 부속 자료(L3)만 받을 때(v3.62 점검 반영 — 보안 F6). null = DB 못 엶. */
+export async function deviceKeySet(agent, cvpId) {
+  const db = await open();
+  if (!db) return null;
+  return new Set(db.conn.prepare('SELECT device_key FROM device_latest WHERE agent=? AND cvp_id=? LIMIT 20000').all(agent, cvpId).map((r) => r.device_key));
+}
+
 /** 한 장비의 모든 행(엣지 push 용) — 장비 레코드 모양으로. */
 export async function deviceRecordsFor(agent, cvpId) {
   const db = await open();

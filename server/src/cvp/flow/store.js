@@ -46,6 +46,7 @@ async function openInner() {
         agent TEXT NOT NULL, res INTEGER NOT NULL, ts INTEGER NOT NULL, exporter TEXT NOT NULL,
         bytes REAL NOT NULL DEFAULT 0, pkts REAL NOT NULL DEFAULT 0, samples INTEGER NOT NULL DEFAULT 0,
         unparsed REAL NOT NULL DEFAULT 0, unscaled REAL NOT NULL DEFAULT 0, unscaled_n INTEGER NOT NULL DEFAULT 0, dup REAL NOT NULL DEFAULT 0,
+        assumed REAL NOT NULL DEFAULT 0, dropped INTEGER NOT NULL DEFAULT 0, bad INTEGER NOT NULL DEFAULT 0,
         throttled INTEGER NOT NULL DEFAULT 0, overflow INTEGER NOT NULL DEFAULT 0, other_json TEXT,
         rate_min INTEGER, rate_max INTEGER, partial INTEGER NOT NULL DEFAULT 0, cover_ms INTEGER, approx INTEGER NOT NULL DEFAULT 0,
         pushed INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL,
@@ -92,7 +93,7 @@ function mergeWithStored(conn, agent, b) {
   const topsOf = (ex) => { const o = {}; for (const r of tops) if (r.exporter === ex) (o[r.dim] ||= []).push([r.k, Number(r.bytes), Number(r.pkts)]); return o; };
   const merge = (a, r, caps) => {
     const out = { ...a };
-    for (const f of ['bytes', 'pkts', 'samples', 'unparsed', 'unscaled', 'unscaledSamples', 'dup', 'overflow']) out[f] = fin(a[f]) + fin(r[f]);
+    for (const f of ['bytes', 'pkts', 'samples', 'unparsed', 'unscaled', 'unscaledSamples', 'assumed', 'dropped', 'bad', 'dup', 'overflow']) out[f] = fin(a[f]) + fin(r[f]);
     const other = { ...(r.other || {}) };
     for (const [k, v] of Object.entries(a.other || {})) other[k] = (other[k] || 0) + fin(v);
     out.tops = {};
@@ -140,8 +141,8 @@ export async function writeBucket(b0) {
   // 판본: 같은 구간을 다시 쓰면 at 이 커진다 — 엣지 push 는 보낸 판본과 같을 때만 '보냄' 으로 친다(markBucketsPushed)
   const prevAt = conn.prepare("SELECT at FROM flow_bucket WHERE agent=? AND res=? AND ts=? AND exporter=''").get(agent, b.res, b.ts)?.at;
   const at = Math.max(b.at ?? Date.now(), prevAt != null ? Number(prevAt) + 1 : 0);
-  const insB = conn.prepare(`INSERT INTO flow_bucket (agent,res,ts,exporter,bytes,pkts,samples,unparsed,unscaled,unscaled_n,dup,throttled,overflow,other_json,rate_min,rate_max,partial,cover_ms,approx,pushed,at)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+  const insB = conn.prepare(`INSERT INTO flow_bucket (agent,res,ts,exporter,bytes,pkts,samples,unparsed,unscaled,unscaled_n,dup,assumed,dropped,bad,throttled,overflow,other_json,rate_min,rate_max,partial,cover_ms,approx,pushed,at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
   const insT = conn.prepare('INSERT OR REPLACE INTO flow_top (agent,res,ts,exporter,dim,k,bytes,pkts) VALUES (?,?,?,?,?,?,?,?)');
   let rows = 0;
   tx(conn, () => {
@@ -151,6 +152,7 @@ export async function writeBucket(b0) {
     for (const l of lanes) {
       const ex = String(l.exporter ?? '');
       insB.run(agent, b.res, b.ts, ex, fin(l.bytes), fin(l.pkts), Math.floor(fin(l.samples)), fin(l.unparsed), fin(l.unscaled), Math.floor(fin(l.unscaledSamples)), fin(l.dup),
+        fin(l.assumed), Math.floor(fin(l.dropped)), Math.floor(fin(l.bad)),
         ex === '' ? Math.floor(fin(b.throttled)) : 0, Math.floor(fin(l.overflow)), l.other ? JSON.stringify(l.other) : null, intOrNull(l.rateMin), intOrNull(l.rateMax),
         b.partial ? 1 : 0, b.coverMs == null ? null : Math.floor(fin(b.coverMs)), b.approx ? 1 : 0, b.pushed ? 1 : 0, at);
       rows += 1;
@@ -194,6 +196,7 @@ function laneOf(r, tops) {
   return {
     exporter: r.exporter, bytes: Number(r.bytes), pkts: Number(r.pkts), samples: Number(r.samples), unparsed: Number(r.unparsed), unscaled: Number(r.unscaled),
     unscaledSamples: Number(r.unscaled_n), dup: Number(r.dup), overflow: Number(r.overflow), other: jparse(r.other_json, null),
+    assumed: Number(r.assumed || 0), dropped: Number(r.dropped || 0), bad: Number(r.bad || 0),
     rateMin: r.rate_min == null ? null : Number(r.rate_min), rateMax: r.rate_max == null ? null : Number(r.rate_max), ...(tops ? { tops } : {}),
   };
 }
@@ -349,11 +352,12 @@ export async function rollDays({ now = Date.now(), graceMs = 2 * 3600_000, maxDa
     const ts = conn.prepare("SELECT dim, k, bytes, pkts FROM flow_top WHERE agent=? AND res=3600 AND exporter='' AND ts>=? AND ts<?").all(d.agent, day, end);
     const byDim = {};
     for (const r of ts) (byDim[r.dim] ||= []).push([r.k, Number(r.bytes), Number(r.pkts)]);
-    const node = { exporter: '', bytes: 0, pkts: 0, samples: 0, unparsed: 0, unscaled: 0, unscaledSamples: 0, dup: 0, overflow: 0, other: {}, tops: {} };
+    const node = { exporter: '', bytes: 0, pkts: 0, samples: 0, unparsed: 0, unscaled: 0, unscaledSamples: 0, assumed: 0, dropped: 0, bad: 0, dup: 0, overflow: 0, other: {}, tops: {} };
     let throttled = 0; let cover = 0; let partialHours = 0;
     for (const b of bs) {
       node.bytes += Number(b.bytes); node.pkts += Number(b.pkts); node.samples += Number(b.samples); node.unparsed += Number(b.unparsed); node.unscaled += Number(b.unscaled);
       node.unscaledSamples += Number(b.unscaled_n); node.dup += Number(b.dup); node.overflow += Number(b.overflow); throttled += Number(b.throttled);
+      node.assumed += Number(b.assumed || 0); node.dropped += Number(b.dropped || 0); node.bad += Number(b.bad || 0);
       cover += b.cover_ms == null ? 3600_000 : Number(b.cover_ms);
       if (b.partial === 1) partialHours += 1;
       const o = jparse(b.other_json, {}) || {};

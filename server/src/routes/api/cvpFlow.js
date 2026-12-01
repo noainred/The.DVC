@@ -31,7 +31,8 @@ import { capStr } from '../../util/capStr.js';
 import { DIMS, mergeTops, localDayStart, bucketStart } from '../../cvp/flow/agg.js';
 import { ifNameOf } from '../../cvp/flow/ifname.js';
 import * as fstore from '../../cvp/flow/store.js';
-import { loadFlowSettings, saveFlowSettings, addFlowSources, flowSettingsLoadError, LIMITS as FLOW_LIMITS, SOURCES_MAX, SOURCE_PREFIX_MIN } from '../../cvp/flow/settings.js';
+import { loadFlowSettings, saveFlowSettings, addFlowSources, flowSettingsLoadError, mergeFlowSettings, LIMITS as FLOW_LIMITS, PORT_MIN, SOURCES_MAX, SOURCE_PREFIX_MIN } from '../../cvp/flow/settings.js';
+import { ALL_NODES, cleanNode } from '../../cvp/flow/sources.js';
 import { flowReceiverStatus, exporterRows } from '../../cvp/flow/receiver.js';
 import { maskErrText } from './cvp.js';
 import { isMockMode } from '../../mock/demo/flags.js';
@@ -195,9 +196,31 @@ export function seriesOf(buckets, plan, now) {
     const current = end > now;
     // 하루 칸을 시간 행으로 채운 날(어제 · 오늘): 끝난 날인데 24시간이 다 없으면 일부
     const hoursShort = dayMode && c.hours > 0 && !current && c.hours < Math.round((end - t) / 3600_000) * Math.max(1, c.nodes.size);
-    return { ts: t, bytes: c.bytes, partial: c.partial || hoursShort, ...(current ? { current: true } : {}) };
+    // nodes = 이 칸에 올린 노드 수 — '모든 법인' 에서 전체 노드 수보다 적으면 일부 엣지만 올린 부분 합(화면이 밝힌다 — 점검 정직 M5b)
+    return { ts: t, bytes: c.bytes, partial: c.partial || hoursShort, nodes: c.nodes.size, ...(current ? { current: true } : {}) };
   });
 }
+
+/**
+ * 넓히는 저장인가(순수 — 점검 보안 F11 설계 판단): 수신 켜기 · 켜진 상태에서 포트를 새로 열거나 바꾸기 · 받을 주소 바꾸기 = UDP 포트를 여는 쓰기(중앙과
+ *   위임 CVP 가 있는 모든 엣지가 함께 연다). 송신원 더하기와 같은 등급(소유자 등급 + 본인 OTP)으로 둔다. 끄기 · 포트 끄기 · 보관 · 상한 · 비율은 관리자 쓰기.
+ */
+export function widensFlow(before, body) {
+  const next = mergeFlowSettings(before, body && typeof body === 'object' && !Array.isArray(body) ? body : {}).next;
+  if (!next.enabled) return false;
+  if (!before.enabled) return true;
+  for (const k of ['sflowPort', 'ipfixPort']) if (next[k] !== 0 && next[k] !== before[k]) return true;
+  return next.bind !== before.bind;
+}
+const widenOtp = ownOtpGate('CVP 트래픽 흐름 수신 켜기 · 포트 · 받을 주소 바꾸기');
+function widenGate(req, res, next) {
+  let before;
+  try { before = loadFlowSettings(); } catch { return next(); }   // 못 읽으면 저장 핸들러가 409 로 막는다
+  if (!widensFlow(before, req.body)) return next();
+  return requireSettingsOwner(req, res, () => widenOtp(req, res, next));
+}
+/** 송신원 항목 → 화면 모양(노드 이름표). */
+const sourceView = (e, labels, admin) => ({ src: admin ? e.src : MASKED, node: e.node, nodeLabel: e.node === ALL_NODES ? '모든 노드' : (labels.get(e.node)?.label || (e.node === '' ? '중앙 직접' : e.node)) });
 
 export function registerCvpFlow(api) {
   // ── 범위 상위 N ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -240,7 +263,8 @@ export function registerCvpFlow(api) {
       const has = buckets.length > 0;
       const sum = (f) => (has ? buckets.reduce((a, b) => a + (b[f] || 0), 0) : null);
       const tot = {
-        bytes: sum('bytes'), pkts: sum('pkts'), samples: sum('samples'), unparsed: sum('unparsed'), unscaled: sum('unscaled'), dup: sum('dup'), throttled: sum('throttled'), overflow: sum('overflow'),
+        bytes: sum('bytes'), pkts: sum('pkts'), samples: sum('samples'), unparsed: sum('unparsed'), unscaled: sum('unscaled'), unscaledSamples: sum('unscaledSamples'), dup: sum('dup'), throttled: sum('throttled'), overflow: sum('overflow'),
+        assumed: sum('assumed'), dropped: sum('dropped'), bad: sum('bad'),
         partialBuckets: has ? buckets.filter((b) => b.partial).length : null, buckets: new Set(buckets.map((b) => b.ts)).size, nodes: agentSet.size,
         // 받은 시간(노드 평균 · 초) — 평균 속도의 분모(범위 전체로 나누면 꺼져 있던 시간까지 나눴다)
         coverSec: has ? buckets.reduce((a, b) => a + (b.coverMs ?? b.res * 1000), 0) / 1000 / Math.max(1, agentSet.size) : null,
@@ -311,7 +335,7 @@ export function registerCvpFlow(api) {
     res.json({
       ok: true, node: isEdge() ? 'edge' : 'central', enabled: s.enabled,
       staleMs: STALE_MS, ...(isMockMode() ? { demo: true } : {}),
-      settings: { sflowPort: s.sflowPort, ipfixPort: s.ipfixPort, bind: admin ? s.bind : MASKED, maxPps: s.maxPps, ipfixDefaultRate: s.ipfixDefaultRate, extraSources: admin ? s.extraSources : s.extraSources.map(() => MASKED),
+      settings: { sflowPort: s.sflowPort, ipfixPort: s.ipfixPort, bind: admin ? s.bind : MASKED, maxPps: s.maxPps, ipfixDefaultRate: s.ipfixDefaultRate, extraSources: s.extraSources.map((e) => sourceView(e, labels, admin)),
         fineHours: s.fineHours, edgeHourlyDays: s.edgeHourlyDays, centralHourlyDays: s.centralHourlyDays, centralDailyDays: s.centralDailyDays },
       ...(loadError ? { loadError: { reason: capStr(String(loadError.reason || ''), 300), at: loadError.at || null } } : {}),
       local: maskRecv(local),
@@ -382,12 +406,16 @@ export function registerCvpFlow(api) {
   api.get('/tools/cvp/flow/settings', ...adminView, (_req, res) => {
     let loadError = null;
     try { loadError = flowSettingsLoadError(); } catch (e) { loadError = { reason: e?.message || String(e) }; }
-    res.json({ ok: true, settings: loadFlowSettings(), limits: FLOW_LIMITS, sourcesMax: SOURCES_MAX, sourcePrefixMin: SOURCE_PREFIX_MIN, node: isEdge() ? 'edge' : 'central',
+    const labels = nodeLabels(listServers());
+    const st = loadFlowSettings();
+    res.json({ ok: true, settings: { ...st, extraSources: st.extraSources.map((e) => sourceView(e, labels, true)) }, limits: FLOW_LIMITS, portMin: PORT_MIN,
+      // 송신원을 둘 노드(엣지 = 그 법인 엣지 · '' = 중앙 직접) — 더하기 화면의 고르기
+      nodes: isEdge() ? [] : [...labels.values()].map((x) => ({ node: x.agent, label: x.label })), sourcesMax: SOURCES_MAX, sourcePrefixMin: SOURCE_PREFIX_MIN, node: isEdge() ? 'edge' : 'central',
       // 엣지는 중앙 값을 pull 로 받아 덮는다 — 엣지 화면 저장은 다음 pull 에 사라진다(CVP_SETTINGS_LOCAL=1 이면 현장 값 유지)
       ...(isEdge() ? { edgeLocal: String(process.env.CVP_SETTINGS_LOCAL || '') === '1' } : {}),
       ...(loadError ? { loadError: { reason: capStr(String(loadError.reason || ''), 300) } } : {}) });
   });
-  api.put('/tools/cvp/flow/settings', ...write, (req, res) => {
+  api.put('/tools/cvp/flow/settings', ...write, widenGate, (req, res) => {
     let le = null;
     try { le = flowSettingsLoadError(); } catch (e) { le = { reason: e?.message || String(e) }; }
     // 못 읽은 설정 위에 저장하지 않는다(확정 경로가 따로 있다 — 설정 화면의 로드 오류 안내)
@@ -403,16 +431,22 @@ export function registerCvpFlow(api) {
       if (asked !== r.settings[k] && !(Number.isNaN(asked) && r.settings[k] == null)) adjusted.push({ field: k, asked: body[k], saved: r.settings[k] });
     }
     logAudit({ user: req.user?.username, action: 'cvp.flow.settings', target: 'cvp-flow', detail: { before: { ...before, extraSources: before.extraSources.length }, after: { ...r.settings, extraSources: r.settings.extraSources.length }, ...(r.addIgnored.length ? { addIgnored: r.addIgnored.length } : {}) } });
-    res.json({ ok: true, settings: r.settings, ...(adjusted.length ? { adjusted } : {}), ...(r.addIgnored.length ? { addIgnored: r.addIgnored, note: '송신원 더하기는 소유자 등급 + OTP 로 따로 합니다(저장은 좁히기만).' } : {}) });
+    const labels = nodeLabels(listServers());
+    res.json({ ok: true, settings: { ...r.settings, extraSources: r.settings.extraSources.map((e) => sourceView(e, labels, true)) }, ...(adjusted.length ? { adjusted } : {}), ...(r.addIgnored.length ? { addIgnored: r.addIgnored, note: '송신원 더하기는 소유자 등급 + OTP 로 따로 합니다(저장은 좁히기만).' } : {}) });
   });
   api.post('/tools/cvp/flow/sources', ...write, requireSettingsOwner, ownOtpGate('CVP 트래픽 흐름 허용 송신원 더하기'), (req, res) => {
     let le = null;
     try { le = flowSettingsLoadError(); } catch (e) { le = { reason: e?.message || String(e) }; }
     if (le) return res.status(409).json({ ok: false, reason: '흐름 설정 파일을 읽지 못해 저장하지 않았습니다.' });
     const list = Array.isArray(req.body?.sources) ? req.body.sources : [];
-    const r = addFlowSources(list);
-    logAudit({ user: req.user?.username, action: 'cvp.flow.sources.add', target: 'cvp-flow', detail: { added: r.added, rejected: r.rejected.length, ...(r.capped ? { capped: r.capped } : {}) } });
-    if (!r.added.length) return res.status(400).json({ ok: false, reason: r.rejected.length ? `형식이 틀린 항목이 있습니다(IPv4 · IPv4/${SOURCE_PREFIX_MIN}~32 · IPv6 주소 하나)` : '더할 새 항목이 없습니다.', rejected: r.rejected, settings: r.settings });
-    res.json({ ok: true, added: r.added, rejected: r.rejected, settings: r.settings, ...(r.capped ? { capped: r.capped } : {}) });
+    // 노드: '*' 모든 노드 · '' 중앙 직접 · 엣지 이름(등록부에 있는 엣지만 — 없는 이름에 걸어 두지 않는다)
+    const node = cleanNode(req.body?.node ?? ALL_NODES);
+    const known = new Set(listServers().map((x) => String(x.agent ?? '').trim().toLowerCase()));
+    if (node == null || (node !== ALL_NODES && node !== '' && !known.has(node.toLowerCase()))) return res.status(400).json({ ok: false, reason: '송신원을 둘 노드를 고르세요(모든 노드 · 중앙 직접 · CVP 가 위임된 엣지).' });
+    const r = addFlowSources(list, { node });
+    logAudit({ user: req.user?.username, action: 'cvp.flow.sources.add', target: 'cvp-flow', detail: { added: r.added, node, rejected: r.rejected.length, ...(r.capped ? { capped: r.capped } : {}) } });
+    if (!r.added.length) return res.status(400).json({ ok: false, reason: r.rejected.length ? `형식이 틀린 항목이 있습니다(IPv4 · IPv4/${SOURCE_PREFIX_MIN}~32 · IPv6 주소 하나)` : '더할 새 항목이 없습니다.', rejected: r.rejected });
+    const labels = nodeLabels(listServers());
+    res.json({ ok: true, added: r.added, node, rejected: r.rejected, settings: { ...r.settings, extraSources: r.settings.extraSources.map((e) => sourceView(e, labels, true)) }, ...(r.capped ? { capped: r.capped } : {}) });
   });
 }

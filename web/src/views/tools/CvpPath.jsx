@@ -105,11 +105,11 @@ export default function CvpPathView() {
             <STable className="v3-table" minWidth={560}>
               <thead><tr><th>스위치</th><th>LLDP</th><th>경로 표</th></tr></thead>
               <tbody>
-                {r.ages.map((x) => (
-                  <tr key={x.hostname}>
+                {r.ages.map((x, i) => (
+                  <tr key={`age${i}`}>
                     <td style={MONO}>{x.hostname}</td>
                     <td data-sort={x.lldpAt ?? ''}>{x.lldpAt ? `${timeText(x.lldpAt)}(${agoText(x.lldpAt)})` : '못 읽음'}</td>
-                    <td data-sort={x.routesAt ?? ''}>{x.routesAt ? `${timeText(x.routesAt)}(${agoText(x.routesAt)})` : x.routesFailAt ? <span style={{ color: TONE.amber }}>못 읽음</span> : '—'}</td>
+                    <td data-sort={x.routesAt ?? ''}>{routesAge(x, r.routesStaleMs)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -144,6 +144,17 @@ export default function CvpPathView() {
     </div>
   );
 }
+/** 경로 표 시각 — 오래됨(서버 기준값) · 마지막 읽기 실패(직전 값으로 그림)를 밝힌다. */
+function routesAge(x, staleMs) {
+  if (!x.routesAt) return x.routesFailAt ? <span style={{ color: TONE.amber }}>못 읽음</span> : '—';
+  const old = staleMs && Date.now() - x.routesAt > staleMs;
+  const failed = x.routesFailAt && x.routesFailAt > x.routesAt;
+  return (
+    <span style={{ color: old || failed ? TONE.amber : undefined }}>
+      {`${timeText(x.routesAt)}(${agoText(x.routesAt)})`}{failed ? ' · 마지막 읽기 실패(직전 값)' : old ? ' · 오래된 값' : ''}
+    </span>
+  );
+}
 function cellN(x, k) {
   if (x.at?.[k] == null) return x.failAt?.[k] ? <span style={{ color: TONE.amber }}>못 읽음</span> : '—';
   const t = x.truncated?.[k];
@@ -157,9 +168,10 @@ function EndCard({ label, e, mode }) {
       <div style={ROW}><Pill color={TONE.blue}>{label}</Pill><b style={{ ...MONO, overflowWrap: 'anywhere' }}>{e.label}</b>{e.subject ? <span style={NOTE}>{e.subject.type === 'vm' ? 'VM' : '호스트'} {e.subject.name}</span> : null}</div>
       {e.edge ? (
         <div style={{ fontSize: 13 }}><span style={MONO}>{e.edge.hostname}</span> <span style={MONO}>{e.edge.port}</span>{e.edge.vlan != null ? <span style={NOTE}> · VLAN {e.edge.vlan}</span> : null}
-          {e.candidates > 1 ? <span style={NOTE}> · 후보 {e.candidates}곳 중 하나</span> : null}</div>
+          {e.candidates > 1 && !e.ambiguous ? <span style={NOTE}> · 같은 MAC 이 보인 포트 {e.candidates}곳 중 하나(MLAG 등)</span> : null}</div>
       ) : <div style={{ fontSize: 13, color: TONE.amber }}>붙은 스위치 포트를 찾지 못했습니다{label === 'B' && e.ip && mode === 'l3' ? ' — 주소로 경로 표를 따라 나가는 곳까지만 그렸습니다' : ''}</div>}
-      {e.arp ? <div style={NOTE}>vCenter 에 없는 주소 — {e.arp.hostname} ARP 표로 MAC 을 찾았습니다</div> : null}
+      {e.ambiguous ? <div style={{ fontSize: 12.5, color: TONE.amber }}>포트 후보가 여러 NIC · 여러 주소로 갈립니다({e.ambiguous}곳) — 그중 하나로 그렸습니다(경로는 일부만 확인)</div> : null}
+      {e.arp ? <div style={NOTE}>vCenter 에 없는 주소 — {e.arp.hostname || '스위치'} ARP 표로 MAC 을 찾았습니다{e.arp.macs > 1 ? `(이 주소의 MAC 이 ${e.arp.macs}개 — 법인 간 주소 겹침일 수 있습니다)` : ''}</div> : null}
       {(e.front || []).length > 0 && <div style={NOTE}>{e.front.map((f) => `${f.kind === 'vm' ? 'VM' : '호스트'} ${f.name}`).join(' → ')} → 스위치</div>}
     </div>
   );

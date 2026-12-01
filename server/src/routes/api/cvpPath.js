@@ -18,7 +18,7 @@ import { heavyJson, heavyKey } from '../../cvp/heavyGate.js';
 import * as cdb from '../../cvp/db.js';
 import { buildTopology, normPort } from '../../cvp/topology.js';
 import { parseQuery } from '../../cvp/locate.js';
-import { tracePath, HOPS_MAX } from '../../cvp/pathTrace.js';
+import { tracePath, HOPS_MAX, ipIndex, linkGraph } from '../../cvp/pathTrace.js';
 import { isMockMode } from '../../mock/demo/flags.js';
 import * as l3store from '../../cvp/l3/store.js';
 import { createYielder } from '../../util/timeSlice.js';
@@ -32,22 +32,55 @@ const MASK = '(주소 가림)';
 const devKey = (a, c, k) => `${a}\u0000${c}\u0000${k}`;
 const qstr = (v) => (typeof v === 'string' ? v.slice(0, 128) : '');
 
-/** 위치 찾기 답 → 경로 끝(가장자리 포트 하나 + 앞 구간). 가장자리 답이 여럿이면 CVP 위치 근거 · LLDP 근거 순. */
-export function endOf(q, body) {
-  const edges = Array.isArray(body?.edge) ? body.edge : [];
+/**
+ * 위치 찾기 답 → 경로 끝(가장자리 포트 하나 + 앞 구간). 가장자리 답이 여럿이면 CVP 위치 근거 · LLDP 근거 순.
+ *  ipMacs = ARP 가 이 IP 에 대해 아는 MAC 들 — IP 로 찾았을 때 그 MAC 의 가장자리만 남긴다(여러 NIC VM 이 다른 NIC 포트로 그려지던 것 — 반증 P3).
+ *  macIps = 고른 가장자리 MAC 의 ARP 주소들 — 이름으로 찾은 대상의 IP 가 여럿이면 그 NIC 의 IP 를 고른다.
+ *  ambiguous = 다른 장비에 붙은 다른 MAC 이 남음(그중 하나로 그린다 — 경로는 '일부 확인'). ipChoices = 이름 대상의 IPv4 수.
+ */
+export function endOf(q, body, { ipMacs = null, macIps = null } = {}) {
+  let edges = Array.isArray(body?.edge) ? body.edge : [];
+  if (q.kind === 'ip' && ipMacs?.size) { const f = edges.filter((e) => ipMacs.has(e.mac)); if (f.length) edges = f; }
   const rank = (r) => (r.sources?.includes('cvp') ? 0 : 1) + (r.basis === 'lldp' ? 0 : 1);
-  const pick = [...edges].sort((x, y) => rank(x) - rank(y))[0] || null;
+  const dk = (r) => devKey(r.agent, r.cvpId, r.key);
+  const pick = [...edges].sort((x, y) => rank(x) - rank(y) || (dk(x) < dk(y) ? -1 : dk(x) > dk(y) ? 1 : 0))[0] || null;
   const subj = Array.isArray(body?.subjects) ? body.subjects[0] || null : null;
   const front = [];
   if (subj?.type === 'vm') { front.push({ kind: 'vm', name: subj.name }); if (subj.host) front.push({ kind: 'host', name: subj.host }); }
   else if (subj?.type === 'host') front.push({ kind: 'host', name: subj.name });
-  const ip = q.kind === 'ip' ? q.ip : (subj?.ips || []).find((x) => /^\d+\.\d+\.\d+\.\d+$/.test(x)) || null;
+  const v4 = (subj?.ips || []).filter((x) => /^\d+\.\d+\.\d+\.\d+$/.test(x));
+  let ip = null; let ipAmbiguous = 0;
+  if (q.kind === 'ip') ip = q.ip;
+  else {
+    const hit = macIps?.size ? v4.find((x) => macIps.has(x)) : null;
+    ip = hit || v4[0] || null;
+    if (!hit && v4.length > 1) ipAmbiguous = v4.length;
+  }
+  const otherMacs = pick ? new Set(edges.filter((e) => e.mac !== pick.mac && dk(e) !== dk(pick)).map((e) => e.mac)) : new Set();
+  const ambiguous = Math.max(otherMacs.size ? otherMacs.size + 1 : 0, ipAmbiguous);
   return {
     label: q.kind === 'ip' ? q.ip : q.kind === 'mac' ? q.mac : q.name, ip, mac: pick?.mac || (q.kind === 'mac' ? q.mac : null),
-    edge: pick ? { dev: devKey(pick.agent, pick.cvpId, pick.key), port: pick.port, hostname: pick.hostname, vlan: pick.vlan ?? null, basis: pick.basis, sources: pick.sources } : null,
-    candidates: edges.length, front, subject: subj ? { type: subj.type, name: subj.name } : null,
+    edge: pick ? { dev: dk(pick), port: pick.port, hostname: pick.hostname, vlan: pick.vlan ?? null, basis: pick.basis, sources: pick.sources } : null,
+    candidates: edges.length, front, subject: subj ? { type: subj.type, name: subj.name } : null, ipChoices: v4.length,
+    ...(ambiguous ? { ambiguous } : {}),
   };
 }
+
+/** 인터페이스 IP 색인(장비 키 · 주소 주인 색인) 기억 — L3 DB 세대 · 등록부가 같으면 다시 만들지 않는다(점검 성능 #1 · #4). */
+let _ipCache = null;
+async function ipIndexFor(servers, own) {
+  const sig = JSON.stringify(servers.map((x) => [x.id, x.agent || '', x.collectMode || ''])).slice(0, 100_000);
+  const ips = await l3store.allIps();
+  if (ips.unavailable) return { unavailable: true };
+  if (_ipCache && _ipCache.gen === ips.gen && _ipCache.sig === sig) return _ipCache;
+  const rows = ips.rows.filter(own).map((r) => ({ ...r, dev: devKey(r.agent, r.cvpId, r.key) }));
+  _ipCache = { gen: ips.gen, sig, idx: ipIndex(rows), truncated: !!ips.truncated, n: rows.length };
+  return _ipCache;
+}
+export function _resetPathCacheForTest() { _ipCache = null; }
+
+const MAC_LIKE = /^(?:[0-9a-f]{12}|[0-9a-f]{2}(?:[:-][0-9a-f]{2}){5}|[0-9a-f]{4}(?:\.[0-9a-f]{4}){2})$/i;
+export const ROUTES_STALE_MS = 24 * 3600_000;
 
 export function registerCvpPath(api) {
   api.get('/tools/cvp/path', toolsPerm, fullScopeOnly, async (req, res) => {
@@ -62,21 +95,34 @@ export function registerCvpPath(api) {
     return heavyJson(req, res, heavyKey('path', admin, qa.kind, v(qa), qb.kind, v(qb)), async (hx) => {
       const servers = listServers();
       const own = rowOwnerOf(servers);
-      // L3 자료(전 장비 인터페이스 IP · 장비별 경로 표는 경로 위 장비만 푼다)
-      const [ips, meta] = await Promise.all([l3store.allIps(), l3store.l3Meta()]);
-      if (ips.unavailable || meta.unavailable) return { status: 503, body: { ok: false, reason: '경로 표 DB 를 열지 못했습니다.' } };
-      const ipRows = ips.rows.filter(own).map((r) => ({ ...r, dev: devKey(r.agent, r.cvpId, r.key) }));
-      // 끝 찾기 — 위치 찾기와 같은 계산. IP 가 vCenter 에 없으면 ARP 로 MAC 을 찾아 한 번 더.
+      // L3 자료(인터페이스 IP 색인은 세대로 기억 · 장비별 경로 표는 경로 위 장비만 푼다)
+      const [ipc, meta] = await Promise.all([ipIndexFor(servers, own), l3store.l3Meta()]);
+      if (ipc.unavailable || meta.unavailable) return { status: 503, body: { ok: false, reason: '경로 표 DB 를 열지 못했습니다.' } };
+      // 끝 찾기 — 위치 찾기와 같은 계산. ARP(주소 색인 — 점 조회)로 IP ↔ MAC 을 대조한다: IP 가 vCenter 에 없으면 그 MAC 으로 한 번 더 찾고,
+      //   여러 NIC 대상이면 그 IP 의 NIC 포트를 고른다(반증 P3). ARP 에 같은 IP 의 MAC 이 여럿(법인 간 겹침)이면 밝힌다.
       const ends = [];
       for (const q of [qa, qb]) {
         let r = await locateCompute(q, hx);
         if (r.status) return r;
-        let viaArp = null;
-        if (q.kind === 'ip' && !(r.body.edge || []).length) {
-          const mac = await arpMacOf(q.ip, meta.rows.filter(own), hx);
-          if (mac) { viaArp = mac; const r2 = await locateCompute({ kind: 'mac', mac: mac.mac }, hx); if (!r2.status) r = r2; }
+        let viaArp = null; let ipMacs = null;
+        if (q.kind === 'ip') {
+          const ar = await l3store.arpByIp(q.ip);
+          const rows = (ar.rows || []).filter(own);
+          ipMacs = new Set(rows.map((x) => x.mac));
+          if (!(r.body.edge || []).length && rows.length) {
+            const first = [...rows].sort((x, y) => (x.mac < y.mac ? -1 : x.mac > y.mac ? 1 : 0))[0];
+            const r2 = await locateCompute({ kind: 'mac', mac: first.mac }, hx);
+            if (!r2.status) r = r2;
+            const host = meta.rows.find((m) => m.agent === first.agent && m.cvpId === first.cvpId && m.key === first.key);
+            viaArp = { mac: first.mac, hostname: host?.hostname || '', macs: ipMacs.size };
+          }
         }
-        ends.push({ ...endOf(q, r.body), ...(viaArp ? { arp: { hostname: viaArp.hostname, mac: viaArp.mac } } : {}) });
+        let e = endOf(q, r.body, { ipMacs });
+        if (q.kind !== 'ip' && e.ipChoices > 1 && e.mac) {
+          const ar = await l3store.arpByMac(e.mac);
+          e = endOf(q, r.body, { macIps: new Set((ar.rows || []).filter(own).map((x) => x.ip)) });
+        }
+        ends.push({ ...e, ...(viaArp ? { arp: viaArp } : {}) });
         hx.check();
       }
       // 토폴로지(링크 그래프)
@@ -88,7 +134,9 @@ export function registerCvpPath(api) {
       hx.check();
       if (lldp.unavailable) return { status: 503, body: DB_DOWN };
       const topo = buildTopology({ devices, lldp: lldp.rows.filter((r) => keys.has(devKey(r.agent, r.cvpId, r.key))), lldpMeta: lldp.meta, ports: [] });
-      const names = new Map(devices.map((d) => [devKey(d.agent, d.cvpId, d.key), d.hostname || d.key]));
+      // 장비 이름 — 이름 없는 장비는 key(일련번호 · 없으면 시스템 MAC)인데 비관리자 판본에는 MAC 모양 key 를 싣지 않는다(점검 F8). 내부 키(agent\0cvp\0key)는 어디에도 싣지 않는다.
+      const nameMap = new Map(devices.map((d) => [devKey(d.agent, d.cvpId, d.key), d.hostname || (admin || !MAC_LIKE.test(String(d.key)) ? d.key : '(이름 없는 장비)')]));
+      const names = { get: (d) => nameMap.get(d) || (() => { const k = String(d).split('\u0000')[2] ?? ''; return admin || (k && !MAC_LIKE.test(k)) ? k || '(이름 없는 장비)' : '(이름 없는 장비)'; })() };
       // 토폴로지 링크의 포트는 정규화 이름(et49/1)이다 — 화면에는 그 장비가 LLDP 로 보고한 원래 이름(Ethernet49/1)을 보인다
       const portName = new Map();
       for (const r of lldp.rows) { const k = `${devKey(r.agent, r.cvpId, r.key)}\u0000${normPort(r.port)}`; if (!portName.has(k)) portName.set(k, r.port); }
@@ -100,8 +148,9 @@ export function registerCvpPath(api) {
       const l3Read = new Set([...metaByDev].filter(([, m]) => m.at.routes != null).map(([d]) => d));
       const y = createYielder(15);
       let t = null;
+      const prep = { g: linkGraph(topo.links), idx: ipc.idx };   // 라운드마다 다시 만들지 않는다(점검 성능 #1)
       for (let round = 0; round <= HOPS_MAX; round++) {
-        t = tracePath({ a: ends[0], b: ends[1], links: topo.links, ips: ipRows, l3, l3Read, names, norm: normPort });
+        t = tracePath({ a: ends[0], b: ends[1], prep, l3, l3Read, names, norm: normPort });
         if (!t.needs.length) break;
         for (const d of t.needs) {
           const m = metaByDev.get(d);
@@ -112,44 +161,42 @@ export function registerCvpPath(api) {
       }
       // 자료 시각(경로 위 장비)
       const onPath = new Set([...t.paths.flatMap((p) => p.hops), ...(t.bSide || [])].map((h) => h.dev));
-      const ages = [...onPath].map((d) => ({ dev: d, hostname: names.get(d) || d, lldpAt: lldp.meta.get(d)?.at ?? null, routesAt: metaByDev.get(d)?.at.routes ?? null, routesFailAt: metaByDev.get(d)?.failAt.routes ?? null }));
+      const ages = [...onPath].map((d) => ({ hostname: names.get(d), lldpAt: lldp.meta.get(d)?.at ?? null, routesAt: metaByDev.get(d)?.at.routes ?? null, routesFailAt: metaByDev.get(d)?.failAt.routes ?? null }));
+      const now = Date.now();
+      const notes = [...t.notes];
+      // 자료가 오래됐거나 마지막 읽기가 실패한 장비를 밝힌다(경로 표는 최신 한 벌 — 이력 없음)
+      const stale = ages.filter((x) => x.routesAt != null && now - x.routesAt > ROUTES_STALE_MS);
+      if (stale.length) notes.push(`경로 위 장비 ${stale.length}대(${stale.slice(0, 3).map((x) => x.hostname).join(', ')}${stale.length > 3 ? ' …' : ''})의 경로 표가 ${Math.round(ROUTES_STALE_MS / 3600_000)}시간 넘게 지난 값입니다.`);
+      const failedLast = ages.filter((x) => x.routesFailAt != null && (x.routesAt == null || x.routesFailAt > x.routesAt));
+      if (failedLast.length) notes.push(`경로 위 장비 ${failedLast.length}대(${failedLast.slice(0, 3).map((x) => x.hostname).join(', ')}${failedLast.length > 3 ? ' …' : ''})는 마지막 경로 표 읽기가 실패했습니다 — 직전 값으로 그렸습니다.`);
+      if (ipc.truncated) notes.push('인터페이스 IP 색인이 상한에 닿아 일부 장비의 주소가 빠졌습니다 — 게이트웨이 · 다음 홉을 못 찾을 수 있습니다.');
+      for (const [w, e] of [['A', ends[0]], ['B', ends[1]]]) if (e.arp?.macs > 1) notes.push(`${w} 주소의 MAC 이 수집한 ARP 에 ${e.arp.macs}개 있습니다(법인 간 주소 겹침 · 여러 장비) — 그중 하나로 찾았습니다.`);
       const mask = (x) => (admin || x == null ? x : MASK);
       const maskIps = (v) => (admin || v == null ? v : String(v).replace(/\b\d{1,3}(?:\.\d{1,3}){3}\b/g, MASK));
       const maskGap = (g) => ({ ...g, at: maskIps(g.at), nh: mask(g.nh ?? null), mac: mask(g.mac ?? null), reason: maskIps(g.reason) });
       const body = {
         ok: true, status: t.status, mode: t.mode, ecmp: t.ecmp, ...(isMockMode() ? { demo: true } : {}),
-        a: { ...ends[0], edge: ends[0].edge ? { ...ends[0].edge, dev: undefined } : null, mac: admin ? ends[0].mac : (ends[0].mac ? MASK : null), ...(ends[0].arp ? { arp: { hostname: ends[0].arp.hostname, mac: mask(ends[0].arp.mac) } } : {}) },
-        b: { ...ends[1], edge: ends[1].edge ? { ...ends[1].edge, dev: undefined } : null, mac: admin ? ends[1].mac : (ends[1].mac ? MASK : null), ...(ends[1].arp ? { arp: { hostname: ends[1].arp.hostname, mac: mask(ends[1].arp.mac) } } : {}) },
+        a: { ...ends[0], edge: ends[0].edge ? { ...ends[0].edge, dev: undefined } : null, mac: admin ? ends[0].mac : (ends[0].mac ? MASK : null), ...(ends[0].arp ? { arp: { hostname: ends[0].arp.hostname, mac: mask(ends[0].arp.mac), macs: ends[0].arp.macs } } : {}) },
+        b: { ...ends[1], edge: ends[1].edge ? { ...ends[1].edge, dev: undefined } : null, mac: admin ? ends[1].mac : (ends[1].mac ? MASK : null), ...(ends[1].arp ? { arp: { hostname: ends[1].arp.hostname, mac: mask(ends[1].arp.mac), macs: ends[1].arp.macs } } : {}) },
         paths: t.paths.map((p) => ({ complete: p.complete, gaps: p.gaps.map(maskGap),
           hops: p.hops.map((h) => ({ hostname: h.hostname, role: h.role, inPort: realPort(h.dev, h.inPort) ?? null, outPort: realPort(h.dev, h.outPort) ?? null, via: h.via || null, linkKind: h.linkKind || null })) })),
         ...(t.bSide ? { bSide: t.bSide.map((h) => ({ hostname: h.hostname, role: h.role, inPort: realPort(h.dev, h.inPort) ?? null, outPort: realPort(h.dev, h.outPort) ?? null })) } : {}),
         gaps: t.gaps.map(maskGap),
         steps: t.steps.map((s) => ({ ...s, dev: undefined, net: mask(s.net ?? null), prefix: mask(s.prefix ?? null), ...(s.vias ? { vias: s.vias.map((x) => ({ ip: mask(x.ip), intf: x.intf })) } : {}) })),
-        notes: t.notes, ages, l3Devices: metaByDev.size, routeTables: l3Read.size,
+        notes: notes.map(maskIps), ages, l3Devices: metaByDev.size, routeTables: l3Read.size, routesStaleMs: ROUTES_STALE_MS,
         ...(admin ? {} : { addressHidden: true }),
       };
       return { body };
     });
   });
 
-  api.get('/tools/cvp/path/l3', toolsPerm, fullScopeOnly, async (_req, res) => {
+  api.get('/tools/cvp/path/l3', toolsPerm, fullScopeOnly, async (req, res) => {
     const own = rowOwnerOf(listServers());
+    const admin = isAdminReq(req);
     const m = await l3store.l3Meta();
     if (m.unavailable) return res.status(503).json({ ok: false, reason: '경로 표 DB 를 열지 못했습니다.' });
-    const rows = m.rows.filter(own).map((r) => ({ hostname: r.hostname || r.key, cvpId: r.cvpId, at: r.at, failAt: r.failAt, n: r.n, truncated: r.truncated, seenAt: r.seenAt }));
+    const nameOf = (r) => r.hostname || (admin || !MAC_LIKE.test(String(r.key)) ? r.key : '(이름 없는 장비)');
+    const rows = m.rows.filter(own).map((r) => ({ hostname: nameOf(r), cvpId: r.cvpId, at: r.at, failAt: r.failAt, n: r.n, truncated: r.truncated, seenAt: r.seenAt }));
     res.json({ ok: true, rows, devices: rows.length, routes: rows.filter((r) => r.at.routes != null).length, arp: rows.filter((r) => r.at.arp != null).length, ips: rows.filter((r) => r.at.ips != null).length });
   });
-}
-
-/** 수집한 ARP 표에서 IP → MAC(첫 장비) — 경로 위가 아니라 전 장비를 본다(엣지 게이트웨이가 ARP 를 가진다). */
-async function arpMacOf(ip, metaRows, hx) {
-  const y = createYielder(15);
-  for (const m of metaRows) {
-    if (m.at.arp == null) continue;
-    const x = await l3store.l3Of(m.agent, m.cvpId, m.key);
-    const hit = Array.isArray(x?.arp) ? x.arp.find((a) => a.ip === ip) : null;
-    if (hit) return { mac: hit.mac, hostname: x.hostname || m.key };
-    await y(); hx.check();
-  }
-  return null;
 }

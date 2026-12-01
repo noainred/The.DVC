@@ -57,7 +57,7 @@ const num = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 
 function newLane(dims) {
   const maps = {}; const other = {};
   for (const d of dims) { maps[d] = new Map(); other[d] = 0; }
-  return { bytes: 0, pkts: 0, samples: 0, unparsed: 0, unscaled: 0, unscaledSamples: 0, overflow: 0, rateMin: null, rateMax: null, maps, other };
+  return { bytes: 0, pkts: 0, samples: 0, unparsed: 0, unscaled: 0, unscaledSamples: 0, assumed: 0, overflow: 0, rateMin: null, rateMax: null, maps, other };
 }
 function bump(lane, dim, key, b, p, keyMax) {
   const m = lane.maps[dim];
@@ -99,7 +99,7 @@ export function createFlowAgg({ keyMax = KEY_MAX, exporterMax = EXPORTER_MAX, ex
   const node = newLane(DIMS);
   const convOwner = new Map();   // conv 키 → 처음 본 장비 · 둘 이상이면 '\u0000*'
   const exps = new Map();
-  let exportersCapped = 0; let throttled = 0; let records = 0;
+  let exportersCapped = 0; let throttled = 0; let records = 0; let dropped = 0; let bad = 0;
   const MULTI = '\u0000*';
   return {
     /** 레코드 하나. exporter = 보낸 장비 주소(정규형). */
@@ -126,6 +126,8 @@ export function createFlowAgg({ keyMax = KEY_MAX, exporterMax = EXPORTER_MAX, ex
       }
       if (!scaled) { node.unscaled += b; node.unscaledSamples += 1; return; }
       node.bytes += b; node.pkts += p; node.samples += 1;
+      // 설정의 '표본 비율을 모를 때' 값(가정)으로 보정한 양 — 합계에는 들어가되 따로 센다(점검 정직 M3)
+      if (r?.rateFromSetting === true) node.assumed += b;
       if (!k) { node.unparsed += b; return; }
       if (bump(node, 'conv', k.conv, b, p, keyMax)) {
         const o = convOwner.get(k.conv);
@@ -139,6 +141,10 @@ export function createFlowAgg({ keyMax = KEY_MAX, exporterMax = EXPORTER_MAX, ex
     },
     /** 수신 상한으로 버린 데이터그램 수. */
     addThrottled(n = 1) { throttled += Math.max(0, Math.floor(n) || 0); },
+    /** 데이터그램 안에서 해석기가 버린 표본 · 레코드(비율 없음 · 잘림 · 모르는 형식 · 템플릿 기다림 · 상한 — 점검 정직 M12). */
+    addDropped(n = 1) { dropped += Math.max(0, Math.floor(n) || 0); },
+    /** 통째로 읽지 못한 데이터그램. */
+    addBad(n = 1) { bad += Math.max(0, Math.floor(n) || 0); },
     size() { return { records, exporters: exps.size, convKeys: node.maps.conv.size }; },
     /** 구간을 닫고 상위 N 으로 줄인 결과(집계기는 다시 쓰지 않는다). */
     result({ topNode = TOP_NODE, topExporter = TOP_EXPORTER } = {}) {
@@ -153,7 +159,7 @@ export function createFlowAgg({ keyMax = KEY_MAX, exporterMax = EXPORTER_MAX, ex
         }
         return out;
       };
-      const nodeOut = { ...lane(node, DIMS, topNode), unscaled: node.unscaled, unscaledSamples: node.unscaledSamples, dup };
+      const nodeOut = { ...lane(node, DIMS, topNode), unscaled: node.unscaled, unscaledSamples: node.unscaledSamples, assumed: node.assumed, dropped, bad, dup };
       const exporters = [];
       for (const [exporter, l] of exps) {
         exporters.push({ exporter, ...lane(l, EXPORTER_DIMS, topExporter), unscaledSamples: l.unscaledSamples, rateMin: l.rateMin, rateMax: l.rateMax });

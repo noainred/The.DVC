@@ -138,8 +138,8 @@ export function parseRoutes(text, { vrf = 'default' } = {}) {
     const type = typeof (val.routeType ?? val.type ?? val.protocol) === 'string' ? String(val.routeType ?? val.type ?? val.protocol).slice(0, 32) : null;
     const fecRaw = val.fecId ?? val.fec ?? val.fecid;
     const fec = fecRaw == null ? null : String(isObj(fecRaw) ? (fecRaw.value ?? fecRaw.id ?? '') : fecRaw).slice(0, 40) || null;
+    if (out.length >= ROUTE_MAX) { truncated++; continue; }   // 상한 뒤에는 다음 홉을 풀지 않는다(세기만 — 점검 반영)
     const vias = viasOf(val);
-    if (out.length >= ROUTE_MAX) { truncated++; continue; }
     out.push({ vrf, prefix: `${numToIp(pre.net)}/${pre.len}`, len: pre.len, net: pre.net, type, fec, vias });
   }
   if (!out.length && list.length && !v6Skipped) return { routes: null, unread: true };
@@ -151,10 +151,12 @@ export function viasOf(val) {
   const vias = [];
   walk(val, (p, x) => {
     if (!isObj(x)) return undefined;
-    const ip = ipStr(x.hop ?? x.nexthop ?? x.nextHop ?? x.gateway ?? x.nexthopAddr);
+    const ip0 = ipStr(x.hop ?? x.nexthop ?? x.nextHop ?? x.gateway ?? x.nexthopAddr);
+    const ip = ip0 === '0.0.0.0' ? null : ip0;   // 직접 연결 경로의 0.0.0.0 은 다음 홉 주소가 아니다(점검 반영 — 0.0.0.0 주인 찾기 방지)
+    const hasHopKey = ip0 != null;
     const intfRaw = x.intfId ?? x.intf ?? x.interface ?? x.egressIntf;
     const intf = typeof intfRaw === 'string' && intfRaw.length <= 64 ? intfRaw : (isObj(intfRaw) && typeof intfRaw.value === 'string' ? intfRaw.value : null);
-    if (ip || (intf && INTF.test(intf) && p.some((s) => /via|hop/i.test(String(s))))) {
+    if (ip || (intf && INTF.test(intf) && (hasHopKey || p.some((s) => /via|hop/i.test(String(s)))))) {
       if (vias.length < VIA_MAX) vias.push({ ip: ip || null, intf: intf || null });
       return false;
     }

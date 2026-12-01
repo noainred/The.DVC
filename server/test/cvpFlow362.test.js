@@ -88,21 +88,70 @@ test('설정 — 기본 꺼짐 · 포트 기본값 · 1024 아래 포트는 기�
   assert.equal(S.normalizeFlowSettings({ ipfixDefaultRate: '' }).ipfixDefaultRate, null, '빈 값은 모름(1 을 지어내지 않는다)');
 });
 
-test('설정 — 저장은 송신원을 좁히기만 · 더하기는 형식 검사', () => {
+test('설정 — 저장은 송신원을 좁히기만 · 더하기는 형식 검사 · 항목 = (노드, 송신원)', () => {
   S._resetFlowSettingsForTest();
   const add = S.addFlowSources(['10.20.0.0/16', '0.0.0.0/0', '10.0.0.0/7', '10.30.1.5', '2001:db8::5', '010.1.1.1', 'leaf1']);
   assert.deepEqual(add.added, ['10.20.0.0/16', '10.30.1.5', '2001:db8::5']);
   assert.equal(add.rejected.length, 4);
+  const srcs = (r) => r.settings.extraSources.map((e) => `${e.node}|${e.src}`);
   const r = S.saveFlowSettings({ extraSources: ['10.20.0.0/16', '172.16.0.0/12'], enabled: true });
-  assert.deepEqual(r.settings.extraSources, ['10.20.0.0/16'], '저장은 새 송신원을 더하지 않는다');
+  assert.deepEqual(srcs(r), ['*|10.20.0.0/16'], '저장은 새 송신원을 더하지 않는다');
   assert.deepEqual(r.addIgnored, ['172.16.0.0/12']);
   assert.equal(S.cleanSource('10.20.3.4/16'), '10.20.0.0/16', '대역은 정규화');
+  // 노드별 항목 — 같은 송신원도 노드가 다르면 다른 항목 · 저장으로 다른 노드로 옮길 수 없다(옮기기 = 넓히기)
+  S.addFlowSources(['10.99.0.0/16'], { node: 'edge-x' });
+  const moved = S.saveFlowSettings({ extraSources: [{ src: '10.20.0.0/16', node: '*' }, { src: '10.99.0.0/16', node: 'edge-y' }] });
+  assert.deepEqual(srcs(moved), ['*|10.20.0.0/16'], '다른 노드로 옮기는 패치는 그 항목을 남기지 않는다(좁히기만)');
+  assert.equal(S.addFlowSources(['10.1.0.0/16'], { node: 'bad name!' }).badNode, true);
 });
 
-test('설정 — 엣지 적용은 중앙 값 그대로 · 보관 중앙 칸은 싣지 않음', () => {
-  const e = S.edgeFlowSettingsOf(S.normalizeFlowSettings({ enabled: true, centralDailyDays: 999 }));
+test('설정 — 엣지에는 모든 노드 + 그 엣지 몫 송신원만 · 중앙 직접 몫은 엣지로 가지 않음(점검 보안 F7)', async () => {
+  const SRC = await import('../src/cvp/flow/sources.js');
+  const st = S.normalizeFlowSettings({ enabled: true, centralDailyDays: 999,
+    extraSources: [{ src: '10.1.0.0/16', node: '*' }, { src: '10.2.0.0/16', node: 'Edge-X' }, { src: '10.3.0.0/16', node: 'edge-y' }, { src: '10.4.0.0/16', node: '' }, '10.5.0.5'] });
+  const e = S.edgeFlowSettingsOf(st, 'edge-x');
   assert.equal(e.centralDailyDays, undefined);
   assert.equal(e.enabled, true);
+  assert.deepEqual(e.extraSources.map((x) => x.src).sort(), ['10.1.0.0/16', '10.2.0.0/16', '10.5.0.5'], '엣지 이름은 대소문자 무시');
+  assert.deepEqual(SRC.sourcesForNode(st.extraSources, '').sort(), ['10.1.0.0/16', '10.4.0.0/16', '10.5.0.5'], '중앙은 * + 중앙 몫');
+  assert.deepEqual(SRC.sourcesForNode(st.extraSources, 'edge-y').sort(), ['10.1.0.0/16', '10.3.0.0/16', '10.5.0.5']);
+  // 복원 — (노드, 송신원) 교집합: 백업에만 있는 항목 · 다른 노드로 옮긴 항목은 되살리지 않는다
+  const RR = await import('../src/cvp/flow/restoreRule.js');
+  const cur = JSON.stringify({ extraSources: [{ src: '10.1.0.0/16', node: '*' }, { src: '10.2.0.0/16', node: 'edge-x' }] });
+  const bak = JSON.stringify({ enabled: true, extraSources: [{ src: '10.1.0.0/16', node: '*' }, { src: '10.2.0.0/16', node: '*' }, { src: '10.9.0.0/16', node: 'edge-x' }] });
+  const out = RR.reconcileFlowSettingsText(bak, cur);
+  assert.deepEqual(JSON.parse(out.text).extraSources, [{ src: '10.1.0.0/16', node: '*' }]);
+  assert.deepEqual(out.droppedSources.sort(), ['10.2.0.0/16', '10.9.0.0/16@edge-x']);
+});
+
+test('설정 — 넓히는 저장 판정(켜기 · 켜진 채 포트 열기 · 받을 주소) = 소유자 등급 + OTP · 끄기 · 보관은 아님', () => {
+  const off = S.normalizeFlowSettings({ enabled: false });
+  const on = S.normalizeFlowSettings({ enabled: true });
+  assert.equal(RT.widensFlow(off, { enabled: true }), true);
+  assert.equal(RT.widensFlow(off, { sflowPort: 7000 }), false, '꺼진 채 포트를 바꾸는 것은 열지 않는다');
+  assert.equal(RT.widensFlow(on, { enabled: false }), false);
+  assert.equal(RT.widensFlow(on, { ipfixPort: 0 }), false, '포트 끄기는 좁히기');
+  assert.equal(RT.widensFlow(on, { ipfixPort: 4800 }), true);
+  assert.equal(RT.widensFlow(on, { bind: '10.0.0.5' }), true);
+  assert.equal(RT.widensFlow(on, { fineHours: 24, maxPps: 100 }), false);
+  assert.equal(RT.widensFlow(on, { enabled: true }), false, '이미 켜져 있으면 넓히지 않는다');
+});
+
+test('집계 · 중앙 정제 — 설정 비율(가정)로 보정한 양 · 해석기가 버린 레코드 · 못 읽은 데이터그램을 따로 센다(점검 정직 M3 · M12)', () => {
+  const g = A.createFlowAgg();
+  g.add('10.0.0.1', rec({ bytes: 1000 }));
+  g.add('10.0.0.1', rec({ bytes: 4000, rateFromSetting: true }));
+  g.addDropped(3); g.addBad(2);
+  const r = g.result();
+  assert.equal(r.node.bytes, 5000);
+  assert.equal(r.node.assumed, 4000, '가정 비율로 보정한 양은 합계의 일부로 따로');
+  assert.equal(r.node.dropped, 3);
+  assert.equal(r.node.bad, 2);
+  const now = Date.UTC(2026, 0, 1, 12, 0, 0);
+  const ok = CE.cleanBucket({ res: 300, ts: now - 600_000, node: { bytes: 100, assumed: 40, dropped: 2, bad: 1, tops: {} } }, { now });
+  assert.equal(ok.node.assumed, 40);
+  assert.equal(ok.node.dropped, 2);
+  assert.equal(CE.cleanBucket({ res: 300, ts: now - 600_000, node: { bytes: 100, assumed: 400, tops: {} } }, { now }).drop, 'inconsistent', '가정 보정 양이 합계보다 크면 받지 않는다');
 });
 
 // ── ③ 수신기(작업 스레드 안 상태 기계 — receiverCore) ──────────────────────

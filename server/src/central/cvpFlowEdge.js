@@ -80,6 +80,7 @@ function cleanLane(l, { withTops = false, res = 0, dropped }) {
     exporter: ex, bytes: n0(l.bytes), pkts: n0(l.pkts), samples: Math.floor(n0(l.samples)), unparsed: n0(l.unparsed), unscaled: n0(l.unscaled),
     unscaledSamples: Math.floor(n0(l.unscaledSamples)), dup: n0(l.dup), overflow: Math.floor(n0(l.overflow)), other: cleanOther(l.other),
     rateMin: intOrNull(l.rateMin), rateMax: intOrNull(l.rateMax), ...(withTops ? { tops: cleanTops(l.tops, res, dropped) } : {}),
+    ...(withTops ? { assumed: n0(l.assumed), dropped: Math.floor(n0(l.dropped)), bad: Math.floor(n0(l.bad)) } : {}),
   };
 }
 
@@ -113,6 +114,7 @@ export function cleanBucket(b, { now = Date.now(), dropped = {}, keep = null } =
     if (sum > node.bytes * 1.001 + 1) return { drop: 'inconsistent' };
   }
   if (node.dup > node.bytes * 1.001 + 1) return { drop: 'inconsistent' };
+  if (node.assumed > node.bytes * 1.001 + 1) return { drop: 'inconsistent' };   // 가정 비율로 보정한 양은 합계의 일부다
   const cover = numOrNull(b.coverMs);
   return { res, ts, node, exporters, throttled: Math.floor(n0(b.throttled)), partial: b.partial === true, coverMs: cover == null ? null : Math.max(0, Math.min(cover, res * 1000)) };
 }

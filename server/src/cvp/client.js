@@ -747,14 +747,25 @@ export async function collectCvp(server, { signal, budgetMs = 110_000, partsDue 
         // VRF 목록 — 포인터 키가 VRF 이름(추정). 기본 VRF 를 읽었을 때만 이어서(같은 모양일 것으로 본다).
         if (routes && left() >= MIN_SLICE_MS) {
           const vr = await sess.get(`/api/v1/rest/${encodeURIComponent(serial)}/Smash/routing/vrf/status`);
-          const vrfs = vr.ok ? P.telemetryShape(vr.text).ptrs.map((x) => x.key).filter((k) => k && k !== 'default').slice(0, L3_VRF_MAX) : [];
+          // VRF 이름은 CVP 응답의 포인터 키 — '.' · '..' 은 경로 정규화로 상위 경로가 되므로 거절(점검 F10) · 글자 모양 · 길이 상한
+          const allVrfs = vr.ok ? P.telemetryShape(vr.text).ptrs.map((x) => x.key).filter((k) => typeof k === 'string' && k && k !== 'default' && k !== '.' && k !== '..' && k.length <= 64) : [];
+          const vrfs = allVrfs.slice(0, L3_VRF_MAX);
+          if (allVrfs.length > vrfs.length) trunc.vrfs = allVrfs.length - vrfs.length;
+          let vrfMissed = 0;
           for (const v of vrfs) {
-            if (left() < MIN_SLICE_MS || routes.length >= L3P.ROUTE_MAX) break;
+            if (left() < MIN_SLICE_MS) { vrfMissed++; continue; }
+            if (routes.length >= L3P.ROUTE_MAX) { vrfMissed++; continue; }
             const r = await sess.get(`/api/v1/rest/${encodeURIComponent(serial)}/Smash/routing/vrf/status/${encodeURIComponent(v)}/route`);
-            if (!r.ok) continue;
+            if (!r.ok) { vrfMissed++; continue; }
             const x = L3P.parseRoutes(r.text, { vrf: v });
-            if (x.routes) routes = routes.concat(x.routes.slice(0, L3P.ROUTE_MAX - routes.length));
+            if (x.routes) {
+              const room = L3P.ROUTE_MAX - routes.length;
+              if (x.routes.length > room) trunc.routes = (trunc.routes || 0) + (x.routes.length - room);
+              routes = routes.concat(x.routes.slice(0, room));
+            }
+            if (x.truncated) trunc.routes = (trunc.routes || 0) + x.truncated;   // VRF 쪽 잘림도 센다(조용한 상한 금지 — 성능 #9 부수)
           }
+          if (vrfMissed) trunc.vrfsUnread = vrfMissed;
         }
         if (routes && routes.some((r) => !r.vias.length && r.fec) && left() >= MIN_SLICE_MS) {
           const f = await one('fec', (t) => { const x = L3P.parseFec(t); return { value: x.fec, keys: [] }; });
@@ -852,11 +863,21 @@ export async function collectCvp(server, { signal, budgetMs = 110_000, partsDue 
        *   '빈 응답 N대면 멈춤' 은 넣지 않았다 — 채널 · MLAG 를 안 쓰는 장비가 앞에 몰리면 쓰는 장비를 영영 못 읽는다(BGP 와 같은 이유).
        */
       await readL2Cfg(dev, serial, server.id);
-      // v3.62 ⑭: L3(인터페이스 IP · 경로 표 · ARP) — 부품 주기 · 맨 뒤 · 예산 안에서만. 값: 배열 = 읽음 · null = 시도했지만 못 읽음 · 없음 = 이번에 안 읽음.
-      if (partsDue && L3_COLLECT) await readL3(dev, serial);
       // v2.641: 전부 빈 응답이면 'failed' 가 아니라 'empty'(경로는 열려 있고 값이 없다 — 조치가 다르다: 경로 후보를 봐야 한다).
       dev.telemetry = intf.value || cnt.value || bgp.value ? 'ok' : (intf.empty && bgp.empty) ? 'empty' : 'failed';
     });
+    /*
+     * v3.62 ⑭: L3(인터페이스 IP · 경로 표 · ARP) — 부품 주기 · **전 장비 기본 수집이 끝난 뒤 두 번째 풀**에서 · 예산 안에서만.
+     *   (점검 반영 성능 #9 — 장비 풀 안 맨 뒤에 두면 앞 장비의 L3(요청 4 + VRF 수)가 뒤 장비의 인터페이스 · 카운터 시작 전에 공용 예산을 먹었다 —
+     *   고RTT 직접 수집에서 뒤 장비가 'budget' 이 됐다.) 값: 배열 = 읽음 · null = 시도했지만 못 읽음 · 없음 = 이번에 안 읽음.
+     */
+    if (partsDue && L3_COLLECT && !signal?.aborted) {
+      const l3Devs = devices.filter((d) => ['ok', 'empty', 'failed'].includes(d.telemetry) && (d.serial || d.key));
+      await poolSettled(l3Devs, DEVICE_CONCURRENCY, async (dev) => {
+        if (signal?.aborted || left() < MIN_SLICE_MS) return;
+        await readL3(dev, dev.serial || dev.key);
+      });
+    }
     /*
      * v2.641: 경로 탐색 표본 — 부품 주기(partsDue)에만, 스트리밍 중인 장비 1대에 대해 PROBE_PATHS 를 차례로 GET 한다(예산 안에서).
      *   '어디에 값이 있는가' 를 실장비에서 보여 주는 근거다(추정 경로를 고칠 때 이것을 본다).

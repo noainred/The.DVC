@@ -187,8 +187,9 @@ export function createReceiverCore({ onClose = () => {}, clock = () => Date.now(
         if (proto === 'sflow') {
           const d = decodeSflow(msg);
           const e = expStat(addr, 'sflow', now);
-          if (!d.ok) { e.bad += 1; return { bad: true }; }
+          if (!d.ok) { e.bad += 1; fine.agg.addBad(1); hour.agg.addBad(1); return { bad: true }; }
           e.datagrams += 1; e.records += d.flows.length; e.dropped += sumDropped(d.dropped);
+          if (sumDropped(d.dropped)) { fine.agg.addDropped(sumDropped(d.dropped)); hour.agg.addDropped(sumDropped(d.dropped)); }
           e.agentAddr = d.agent || e.agentAddr;
           const sk = `${addr}|${d.agent}|${d.subAgent}`;
           e.seqLost += seqLost(seq.get(sk), d.seq, thrSince.get(addr) || 0);
@@ -202,8 +203,9 @@ export function createReceiverCore({ onClose = () => {}, clock = () => Date.now(
         }
         const d = decodeIpfix(msg, addr, tpl, { now });
         const e = expStat(addr, d.ok && d.version === 9 ? 'nfv9' : 'ipfix', now);
-        if (!d.ok) { e.bad += 1; return { bad: true }; }
+        if (!d.ok) { e.bad += 1; fine.agg.addBad(1); hour.agg.addBad(1); return { bad: true }; }
         e.datagrams += 1; e.records += d.flows.length; e.noTemplate += d.dropped?.noTemplate || 0;
+        if (sumDropped(d.dropped)) { fine.agg.addDropped(sumDropped(d.dropped)); hour.agg.addDropped(sumDropped(d.dropped)); }
         e.dropped += sumDropped(d.dropped) - (d.dropped?.noTemplate || 0);
         for (const f of d.flows) { if (!f.scaled) e.unscaled += 1; else if (Number.isInteger(f.rate)) e.rateLast = f.rate; }
         addFlows(addr, d.flows, e);

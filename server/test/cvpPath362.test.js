@@ -226,20 +226,150 @@ test('경로 끝 — 위치 찾기 답에서 CVP 위치 근거 · LLDP 근거를
   assert.deepEqual(e.front.map((x) => x.kind), ['vm', 'host']);
 });
 
+test('경로 — 대역을 확인하지 못한 L2 는 이어져도 일부 확인(net-unknown) · 같은 대역 확인은 ok(반증 P2)', () => {
+  const noIp = PT.tracePath({ a: end('A', null, 'leaf1', 'Ethernet5'), b: end('B', '10.1.0.6', 'leaf2', 'Ethernet6'), links: LINKS, ips: IPS });
+  assert.equal(noIp.mode, 'l2');
+  assert.equal(noIp.status, 'partial');
+  assert.equal(noIp.gaps[0].kind, 'net-unknown');
+  const noSvi = PT.tracePath({ a: end('A', '192.168.10.5', 'leaf1', 'Ethernet5'), b: end('B', '172.16.99.6', 'leaf2', 'Ethernet6'), links: LINKS, ips: IPS });
+  assert.equal(noSvi.status, 'partial', 'SVI 가 없으면 게이트웨이(CVP 밖)를 건너뛰었을 수 있다');
+  assert.equal(noSvi.paths[0].complete, true, '그린 경로 자체는 끝까지 이어진다');
+  const same = PT.tracePath({ a: end('A', '10.1.0.5', 'leaf1', 'Ethernet5'), b: end('B', '10.1.0.6', 'leaf2', 'Ethernet6'), links: LINKS, ips: IPS });
+  assert.equal(same.status, 'ok');
+  const amb = PT.tracePath({ a: { ...end('A', '10.1.0.5', 'leaf1', 'Ethernet5'), ambiguous: 2 }, b: end('B', '10.1.0.6', 'leaf2', 'Ethernet6'), links: LINKS, ips: IPS });
+  assert.equal(amb.status, 'partial', '끝을 하나로 못 정하면 일부 확인');
+  assert.equal(amb.gaps[0].kind, 'end-ambiguous');
+});
+
+test('경로 — 법인(수집 노드)끼리 주소가 겹치면 같은 법인 주인을 고른다 · 행 순서와 무관(반증 P4 · 보안 F6)', () => {
+  const K = (ag, d) => `${ag}\u0000c\u0000${d}`;
+  const corp = (ag) => ({
+    links: [L(K(ag, 'leaf1'), 'Ethernet49/1', K(ag, 'spine1'), 'Ethernet1'), L(K(ag, 'leaf2'), 'Ethernet49/1', K(ag, 'spine1'), 'Ethernet2')],
+    ips: [ip(K(ag, 'leaf1'), 'Vlan10', '10.1.0.1', 24), ip(K(ag, 'spine1'), 'Ethernet1', '10.0.0.0', 31, { vrf: 'T' }), ip(K(ag, 'leaf1'), 'Ethernet49/1', '10.0.0.1', 31),
+      ip(K(ag, 'spine1'), 'Ethernet2', '10.0.0.2', 31), ip(K(ag, 'leaf2'), 'Ethernet49/1', '10.0.0.3', 31), ip(K(ag, 'leaf2'), 'Vlan20', '10.2.0.1', 24)],
+  });
+  const X = corp('edgeX'); const Y = corp('edgeY');
+  const l3 = new Map([
+    [K('edgeX', 'leaf1'), { routes: [routeTo('10.2.0.0/24', [{ ip: '10.0.0.0', intf: 'Ethernet49/1' }])] }],
+    [K('edgeX', 'spine1'), { routes: [routeTo('10.2.0.0/24', [{ ip: '10.0.0.3', intf: 'Ethernet2' }])] }],
+    [K('edgeY', 'spine1'), { routes: [] }],
+  ]);
+  const run = (ips) => PT.tracePath({ a: end('A', '10.1.0.5', K('edgeX', 'leaf1'), 'Ethernet5'), b: end('B', '10.2.0.6', K('edgeX', 'leaf2'), 'Ethernet6'),
+    links: [...X.links, ...Y.links], ips, l3 });
+  const r1 = run([...Y.ips, ...X.ips]); const r2 = run([...X.ips, ...Y.ips]);
+  assert.equal(r1.status, 'ok');
+  assert.deepEqual(r1.paths[0].hops.map((h) => h.dev), r2.paths[0].hops.map((h) => h.dev), 'DB 행 순서가 결과를 바꾸지 않는다');
+  assert.ok(r1.paths[0].hops.every((h) => h.dev.startsWith('edgeX')), '다른 법인 장비로 건너가지 않는다');
+  assert.ok(!r1.steps.some((x) => String(x.dev).startsWith('edgeY')), '다른 법인 경로 표를 근거로 보이지 않는다');
+});
+
+test('주인 고르기 · 가까운 게이트웨이(BFS 한 번) · 대역 색인(긴 접두)', () => {
+  const g = PT.linkGraph(LINKS);
+  // LLDP 이웃이 같은 VRF 다른 장비보다 앞선다 · 같은 등급 같은 VRF 둘이면 모호
+  const o = [{ dev: 'zzz', vrf: 'T' }, { dev: 'spine2', vrf: 'X' }, { dev: 'spine1', vrf: 'T' }];
+  assert.equal(PT.pickOwner(o, 'leaf1', 'T', { g }).pick.dev, 'spine1');
+  const two = PT.pickOwner([{ dev: 'spine2', vrf: 'T' }, { dev: 'spine1', vrf: 'T' }], 'leaf1', 'T', { g });
+  assert.equal(two.pick.dev, 'spine1', '같은 등급이면 장비 키 순');
+  assert.equal(two.ambiguous, 2);
+  // 가까운 주인: border 는 leaf2 에 바로 · spine1 은 leaf2 에서 1홉
+  assert.equal(PT.nearestOwner(g, 'leaf2', [{ dev: 'leaf1' }, { dev: 'border' }]).owner.dev, 'border');
+  assert.equal(PT.nearestOwner(g, 'leaf1', [{ dev: 'spine2' }, { dev: 'spine1' }]).owner.dev, 'spine1', '같은 거리면 장비 키 순');
+  assert.deepEqual(PT.nearestOwner(g, 'leaf1', [{ dev: 'island' }]), { owner: null, unreachable: true });
+  const idx = PT.ipIndex([ip('a', 'Vlan1', '10.0.0.1', 8), ip('b', 'Vlan2', '10.1.0.1', 16), ip('c', 'Vlan3', '10.1.2.1', 24)]);
+  assert.deepEqual(idx.subnet('10.1.2.9').map((x) => x.dev), ['c']);
+  assert.deepEqual(idx.subnet('10.1.9.9').map((x) => x.dev), ['b']);
+  assert.deepEqual(idx.subnet('10.9.9.9').map((x) => x.dev), ['a']);
+  assert.deepEqual(idx.subnet('11.0.0.1'), []);
+});
+
+test('경로 끝 — IP 로 찾으면 ARP 가 아는 그 IP 의 NIC 포트 · 이름 대상의 IP 는 고른 NIC 의 것(반증 P3)', () => {
+  const body = { edge: [{ agent: '', cvpId: 'c', key: 'bk', hostname: 'leafBK', port: 'Ethernet7', mac: 'm2', basis: 'lldp', sources: ['cvp'] },
+    { agent: '', cvpId: 'c', key: 'k1', hostname: 'leaf1', port: 'Ethernet5', mac: 'm1', basis: 'lldp', sources: ['fdb'] }],
+  subjects: [{ type: 'vm', name: 'app01', ips: ['10.9.0.5', '10.1.0.5'] }] };
+  const byIp = RT.endOf({ kind: 'ip', ip: '10.1.0.5' }, body, { ipMacs: new Set(['m1']) });
+  assert.equal(byIp.edge.hostname, 'leaf1', 'IP 의 NIC(m1) 포트');
+  assert.equal(byIp.ambiguous, undefined);
+  const noArp = RT.endOf({ kind: 'ip', ip: '10.1.0.5' }, body);
+  assert.equal(noArp.ambiguous, 2, 'ARP 근거가 없고 다른 장비에 다른 MAC 이면 모호');
+  const byName = RT.endOf({ kind: 'name', name: 'app01' }, body, { macIps: new Set(['10.1.0.5']) });
+  assert.equal(byName.ip, '10.1.0.5', '고른 NIC(m2 가 아니라 ARP 가 맞는 주소)');
+  const byName0 = RT.endOf({ kind: 'name', name: 'app01' }, { ...body, edge: [body.edge[0]] });
+  assert.equal(byName0.ambiguous, 2, 'IP 가 둘인데 NIC 를 대조하지 못하면 모호');
+});
+
+test('L3 해석 — 직접 연결 경로의 0.0.0.0 다음 홉은 주소가 아니다(인터페이스만)', () => {
+  const v = L3P.viasOf({ via: { hop: '0.0.0.0', intfId: 'Vlan10' } });
+  assert.deepEqual(v, [{ ip: null, intf: 'Vlan10' }]);
+});
+
 // ── ④ 저장소 ───────────────────────────────────────────────────────────────
-test('L3 저장소 — 못 읽음(null)은 이전 값 유지 · 실패 시각 · 해시가 바뀐 장비만 보낼 것 · 보냄 표시', async () => {
-  await L3S.saveL3('', 'c1', [{ key: 'k1', hostname: 'leaf1', ts: 1000, ips: [{ intf: 'Vlan10', ip: '10.1.0.1', len: 24, vrf: 'T', virtual: true }], routes: [routeTo('10.3.0.0/24', [])], arp: [] }]);
-  await L3S.saveL3('', 'c1', [{ key: 'k1', ts: 2000, routes: null }]);
+test('L3 저장소 — 못 읽음(null)은 이전 값 유지 · 실패 시각 · 처음은 통째로 · 바뀐 종류만 · 살아 있음 · need 뒤 통째로', async () => {
+  const T0 = 1_000_000;
+  await L3S.saveL3('', 'c1', [{ key: 'k1', hostname: 'leaf1', ts: T0, ips: [{ intf: 'Vlan10', ip: '10.1.0.1', len: 24, vrf: 'T', virtual: true }], routes: [routeTo('10.3.0.0/24', [])], arp: [{ ip: '10.1.0.5', mac: 'aabbccddeeff', intf: 'Vlan10', vrf: 'T' }] }], { now: T0 });
+  await L3S.saveL3('', 'c1', [{ key: 'k1', ts: T0 + 1000, routes: null }], { now: T0 + 1000 });
   const x = await L3S.l3Of('', 'c1', 'k1');
   assert.equal(x.routes.length, 1, '못 읽은 주기가 이전 경로 표를 지우지 않는다');
-  assert.equal(x.failAt.routes, 2000);
+  assert.equal(x.failAt.routes, T0 + 1000);
   const ips = await L3S.allIps();
   assert.equal(ips.rows[0].net, ((10 << 24) | (1 << 16)) >>> 0, '대역 주소를 계산해 둔다');
-  const up = await L3S.unpushedL3({ cvpIds: ['c1'] });
+  assert.equal((await L3S.allIps()).rows, ips.rows, '세대가 같으면 기억한 색인을 그대로');
+  assert.equal((await L3S.arpByIp('10.1.0.5')).rows[0].mac, 'aabbccddeeff', 'ARP 주소 색인');
+  // 처음 = 통째로(세 종류 모두) · 실패 시각 동봉
+  let up = await L3S.pendingL3({ cvpIds: ['c1'], now: T0 + 2000 });
   assert.equal(up.rows.length, 1);
-  await L3S.markL3Pushed([{ cvpId: 'c1', key: 'k1', hash: up.rows[0].hash }]);
-  assert.equal((await L3S.unpushedL3({ cvpIds: ['c1'] })).rows.length, 0);
-  assert.equal((await L3S.unpushedL3({ cvpIds: ['other'] })).rows.length, 0, '이 엣지 몫이 아니면 보내지 않는다');
+  assert.ok(Array.isArray(up.rows[0].ips) && Array.isArray(up.rows[0].routes) && Array.isArray(up.rows[0].arp));
+  assert.equal(up.rows[0].failAt.routes, T0 + 1000, '못 읽음 시각도 간다(점검 F3)');
+  assert.equal((await L3S.pendingL3({ cvpIds: ['other'], now: T0 + 2000 })).rows.length, 0, '이 엣지 몫이 아니면 보내지 않는다');
+  const r0 = up.rows[0];
+  await L3S.markL3Pushed([{ cvpId: 'c1', key: 'k1', hashes: r0.hashes, state: r0._state }], { now: T0 + 2000 });
+  assert.equal((await L3S.pendingL3({ cvpIds: ['c1'], now: T0 + 3000 })).rows.length, 0, '보냈으면 없음');
+  // ARP 만 바뀜 → ARP 만 싣는다(경로 표를 다시 보내지 않는다 — 점검 F1 · 성능 #11)
+  await L3S.saveL3('', 'c1', [{ key: 'k1', ts: T0 + 4000, arp: [] }], { now: T0 + 4000 });
+  up = await L3S.pendingL3({ cvpIds: ['c1'], now: T0 + 5000 });
+  assert.equal(up.rows.length, 1);
+  assert.ok(Array.isArray(up.rows[0].arp));
+  assert.equal(up.rows[0].routes, undefined, '바뀌지 않은 경로 표는 싣지 않는다');
+  assert.equal(up.rows[0].ips, undefined);
+  await L3S.markL3Pushed([{ cvpId: 'c1', key: 'k1', hashes: up.rows[0].hashes, state: up.rows[0]._state }], { now: T0 + 5000 });
+  // 시각만 바뀜(못 읽음) → 바로 beat
+  await L3S.saveL3('', 'c1', [{ key: 'k1', ts: T0 + 6000, ips: null }], { now: T0 + 6000 });
+  up = await L3S.pendingL3({ cvpIds: ['c1'], now: T0 + 7000 });
+  assert.equal(up.rows.length, 1);
+  assert.equal(up.rows[0].beat, true, '내용이 그대로면 살아 있음만');
+  assert.equal(up.rows[0].failAt.ips, T0 + 6000);
+  await L3S.markL3Pushed([{ cvpId: 'c1', key: 'k1', hashes: up.rows[0].hashes, state: up.rows[0]._state }], { now: T0 + 7000 });
+  // 6시간 뒤 → beat(중앙 줄이 7일 뒤 지워지지 않게 — 점검 H1 · F2)
+  assert.equal((await L3S.pendingL3({ cvpIds: ['c1'], now: T0 + 8000 })).rows.length, 0);
+  up = await L3S.pendingL3({ cvpIds: ['c1'], now: T0 + 7000 + L3S.BEAT_MS + 1 });
+  assert.equal(up.rows[0]?.beat, true, '6시간마다 살아 있음');
+  // need → 다음에 통째로(beat ↔ need 되풀이 없음)
+  await L3S.markL3Pushed([{ cvpId: 'c1', key: 'k1', need: true }]);
+  up = await L3S.pendingL3({ cvpIds: ['c1'], now: T0 + 9000 });
+  assert.notEqual(up.rows[0].beat, true, 'need 뒤에는 beat 가 아니라 통째로');
+  assert.ok(Array.isArray(up.rows[0].routes) && Array.isArray(up.rows[0].ips));
+});
+
+test('L3 저장소 — 못 읽기만 한 장비도 처음엔 줄을 만든다(beat ↔ need 되풀이 방지) · 바이트 예산 · 건너뛸 장비', async () => {
+  await L3S.saveL3('', 'c2', [{ key: 'f1', ts: 5000, ips: null, routes: null, arp: null }], { now: 5000 });
+  let up = await L3S.pendingL3({ cvpIds: ['c2'], now: 6000 });
+  assert.equal(up.rows.length, 1);
+  assert.notEqual(up.rows[0].beat, true, '중앙이 모르는 장비는 beat 로 보내지 않는다');
+  assert.equal(up.rows[0].failAt.routes, 5000);
+  // 중앙 쪽 적재 → 해시(모두 null)가 같다 → beat 를 받아 준다
+  const CEN = 'edgeX';
+  await L3S.saveL3(CEN, 'c2', [{ key: 'f1', ts: 6000, hashes: up.rows[0].hashes, failOf: up.rows[0].failAt, atOf: up.rows[0].at }], { now: 6000 });
+  assert.deepEqual(await L3S.beatL3(CEN, 'c2', { key: 'f1', hashes: up.rows[0].hashes, at: {}, failAt: { routes: 7000 } }, { now: 7000 }), { ok: true });
+  assert.equal((await L3S.l3Of(CEN, 'c2', 'f1')).failAt.routes, 7000);
+  assert.deepEqual(await L3S.beatL3(CEN, 'c2', { key: 'f1', hashes: { ips: 'a'.repeat(24), routes: null, arp: null } }, { now: 7000 }), { need: true }, '해시가 다르면 need');
+  assert.deepEqual(await L3S.beatL3(CEN, 'c2', { key: 'nope', hashes: {} }), { need: true }, '줄이 없으면 need');
+  // 바이트 예산 — 큰 장비 둘이면 한 묶음에 하나(첫 장비는 늘 싣는다)
+  const big = Array.from({ length: 3000 }, (_, i) => routeTo(`10.${(i >> 8) & 255}.${i & 255}.0/24`, [{ ip: '10.0.0.1', intf: 'Ethernet1' }]));
+  await L3S.saveL3('', 'c3', [{ key: 'b1', ts: 1, routes: big }, { key: 'b2', ts: 2, routes: big }], { now: 10 });
+  up = await L3S.pendingL3({ cvpIds: ['c3'], maxBytes: 200_000, now: 20 });
+  assert.equal(up.rows.length, 1);
+  assert.equal(up.left, true, '남은 장비가 있다고 알린다');
+  up = await L3S.pendingL3({ cvpIds: ['c3'], maxBytes: 200_000, now: 20, skip: new Set(['c3\u0000b1']) });
+  assert.equal(up.rows[0].key, 'b2', '거절된 장비는 건너뛴다');
 });
 
 // ── ⑤ 중앙 정제 ────────────────────────────────────────────────────────────
@@ -257,4 +387,43 @@ test('L3 중앙 정제 — 위임 밖 거절 · 주소 모양 · 대역 계산 �
   assert.equal(c.arp, null, '못 읽음은 그대로 넘긴다(이전 값 유지)');
   assert.ok(c.ts <= 1e12 + 5000, '엣지 시각은 수신 시각으로 자른다');
   assert.equal(dropped.badIp, 2);
+});
+
+test('L3 중앙 적재 — 장비 목록에 없는 장비 거절 · 목록을 못 읽으면 받지 않음 · 엣지 해시로 대조 · beat · need', async () => {
+  const owned = new Set(['c9']);
+  const keys = new Set(['k1']);
+  const H = (ch) => ch.repeat(24);
+  const body = { devices: [
+    { cvpId: 'c9', key: 'k1', ts: 100, hashes: { ips: H('a'), routes: H('b'), arp: null }, ips: [{ intf: 'Vlan10', ip: '10.9.0.1', len: 24 }], routes: [{ prefix: '10.8.0.0/16', vias: [{ ip: '0.0.0.0', intf: 'Ethernet1' }] }] },
+    { cvpId: 'c9', key: 'ghost', ts: 100, hashes: { ips: H('c'), routes: null, arp: null }, ips: [] },
+  ] };
+  let r = await CE.importEdgeL3('edgeY', body, owned, { now: 1000, deviceKeysOf: async () => keys });
+  assert.deepEqual(r.acks.map((a) => a.key), ['k1']);
+  assert.equal(r.dropped.unknownDevice, 1, '장비 레코드로 보고되지 않은 장비는 받지 않는다(점검 F6)');
+  const got = await L3S.l3Of('edgeY', 'c9', 'k1');
+  assert.equal(got.routes[0].vias.length, 1);
+  assert.equal(got.routes[0].vias[0].ip, null, '0.0.0.0 다음 홉은 주소로 쓰지 않는다');
+  r = await CE.importEdgeL3('edgeY', body, owned, { now: 1000, deviceKeysOf: async () => null });
+  assert.equal(r.acks.length, 0);
+  assert.equal(r.dropped.deviceListUnreadable, 2, '장비 목록을 못 읽으면 받지 않는다(빈 목록으로 치지 않는다)');
+  // beat — 엣지 해시와 같으면 받음 · 다르면 need
+  r = await CE.importEdgeL3('edgeY', { devices: [{ cvpId: 'c9', key: 'k1', beat: true, hashes: { ips: H('a'), routes: H('b'), arp: null }, at: { ips: 900 }, failAt: { arp: 950 } }] }, owned, { now: 1000, deviceKeysOf: async () => keys });
+  assert.equal(r.acks.length, 1);
+  assert.equal((await L3S.l3Of('edgeY', 'c9', 'k1')).failAt.arp, 950);
+  r = await CE.importEdgeL3('edgeY', { devices: [{ cvpId: 'c9', key: 'k1', beat: true, hashes: { ips: H('z'), routes: H('b'), arp: null } }] }, owned, { now: 1000, deviceKeysOf: async () => keys });
+  assert.deepEqual(r.need, [{ cvpId: 'c9', key: 'k1' }]);
+  // 일부 종류만 실었는데 중앙의 나머지 종류가 다르다 → need(엣지가 통째로 다시)
+  r = await CE.importEdgeL3('edgeY', { devices: [{ cvpId: 'c9', key: 'k1', ts: 100, hashes: { ips: H('a'), routes: H('d'), arp: H('e') }, arp: [] }] }, owned, { now: 1000, deviceKeysOf: async () => keys });
+  assert.deepEqual(r.need.map((x) => x.key), ['k1'], '싣지 않은 경로 표가 중앙과 다르면 받았다고 하지 않는다');
+});
+
+test('L3 push 답 해석 — 종류별 해시 · need · 구버전 중앙', async () => {
+  const P = await import('../src/cvp/l3/push.js');
+  const H = 'f'.repeat(24);
+  const a = P.l3AckOf({ saved: { l3: { acks: [{ cvpId: 'c', key: 'k', hashes: { ips: H, routes: 'x', arp: null } }, { cvpId: 1 }], need: [{ cvpId: 'c', key: 'n' }, {}] } } });
+  assert.equal(a.kind, 'acked');
+  assert.deepEqual(a.acks, [{ cvpId: 'c', key: 'k', hashes: { ips: H, routes: null, arp: null } }]);
+  assert.deepEqual(a.need, [{ cvpId: 'c', key: 'n', need: true }]);
+  assert.equal(P.l3AckOf({ saved: {} }).kind, 'old-central');
+  assert.equal(P.l3AckOf(null).kind, 'unknown');
 });
