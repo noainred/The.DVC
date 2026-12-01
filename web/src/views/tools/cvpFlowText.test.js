@@ -64,6 +64,7 @@ describe('CVP 흐름 분석 · 경로 추적 문구(v3.62)', () => {
     expect(rangeNote({ approx: true })).toMatch(/하한\(근사\)/);
     expect(rangeNote({ approx: true })).not.toMatch(/30일/);
     expect(rangeNote({ approx: true, daily: true })).toMatch(/하루 묶음/);
+    expect(rangeNote({ approx: true, daily: true, dayOffsetMin: 540 })).toMatch(/UTC\+9 자정 기준/);
     expect(rangeNote({ from: 0, keepFrom: 5_000_000 })).toMatch(/보관 기간/);
     expect(rangeNote({ from: 0, keepFrom: 0, firstTs: 9_000_000 })).toMatch(/첫 기록/);
     expect(rangeNote({})).toBe('');

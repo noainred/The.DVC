@@ -1248,11 +1248,11 @@ Prometheus/OTel 익스포터(선택 토큰).
 | POST | `/tools/cvp/faults/close` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvp.js:840](../server/src/routes/api/cvp.js#L840) |
 | POST | `/tools/cvp/faults/scan` | 역할 `admin/operator` · 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvp.js:828](../server/src/routes/api/cvp.js#L828) |
 | GET | `/tools/cvp/flow` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvpFlow.js:240](../server/src/routes/api/cvpFlow.js#L240) |
-| GET | `/tools/cvp/flow/settings` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvpFlow.js:424](../server/src/routes/api/cvpFlow.js#L424) |
-| PUT | `/tools/cvp/flow/settings` | 역할 `admin` · 권한 `tools` · `fullWrite` · `widenGate` | [server/src/routes/api/cvpFlow.js:438](../server/src/routes/api/cvpFlow.js#L438) |
-| GET | `/tools/cvp/flow/snippet` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvpFlow.js:367](../server/src/routes/api/cvpFlow.js#L367) |
-| POST | `/tools/cvp/flow/sources` | 역할 `admin` · 권한 `tools` · `fullWrite` · `requireSettingsOwner` · `ownOtpGate` | [server/src/routes/api/cvpFlow.js:457](../server/src/routes/api/cvpFlow.js#L457) |
-| GET | `/tools/cvp/flow/status` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvpFlow.js:324](../server/src/routes/api/cvpFlow.js#L324) |
+| GET | `/tools/cvp/flow/settings` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvpFlow.js:427](../server/src/routes/api/cvpFlow.js#L427) |
+| PUT | `/tools/cvp/flow/settings` | 역할 `admin` · 권한 `tools` · `fullWrite` · `widenGate` | [server/src/routes/api/cvpFlow.js:441](../server/src/routes/api/cvpFlow.js#L441) |
+| GET | `/tools/cvp/flow/snippet` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvpFlow.js:370](../server/src/routes/api/cvpFlow.js#L370) |
+| POST | `/tools/cvp/flow/sources` | 역할 `admin` · 권한 `tools` · `fullWrite` · `requireSettingsOwner` · `ownOtpGate` | [server/src/routes/api/cvpFlow.js:460](../server/src/routes/api/cvpFlow.js#L460) |
+| GET | `/tools/cvp/flow/status` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvpFlow.js:327](../server/src/routes/api/cvpFlow.js#L327) |
 | GET | `/tools/cvp/linkq` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvpNet.js:175](../server/src/routes/api/cvpNet.js#L175) |
 | GET | `/tools/cvp/locate` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvpNet.js:338](../server/src/routes/api/cvpNet.js#L338) |
 | GET | `/tools/cvp/optics` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvp.js:636](../server/src/routes/api/cvp.js#L636) |

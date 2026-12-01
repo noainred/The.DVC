@@ -355,6 +355,17 @@ test('경로 — 포트 채널로 나가는 경로는 멤버 포트의 LLDP 링�
   assert.match(t2.gaps.find((g) => g.kind === 'outside').reason, /논리 인터페이스/);
 });
 
+test('경로 — 포트 채널 멤버가 두 이웃(MLAG 스파인 쌍)으로 가면 둘 다 갈래로(반증 N1\'\')', () => {
+  const po = new Map([['leaf1', { routes: [{ ...routeTo('10.3.0.0/24', [{ ip: null, intf: 'Port-Channel10' }]), type: 'static' }] }],
+    ['spine1', { routes: [{ ...routeTo('10.3.0.0/24', [{ ip: null, intf: 'Ethernet2' }]), type: 'static' }] }],
+    ['spine2', { routes: [{ ...routeTo('10.3.0.0/24', [{ ip: null, intf: 'Ethernet2' }]), type: 'static' }] }]]);
+  const lagOf = (dev, port) => (dev === 'leaf1' && /^Ethernet(49|50)\/1$/.test(port) ? 'Port-Channel10' : null);
+  const t = PT.tracePath({ a: end('A', '10.1.0.5', 'leaf1', 'Ethernet5'), b: end('B', '10.3.0.6', 'leaf2', 'Ethernet6'), links: LINKS, ips: IPS, l3: po, lagOf });
+  assert.equal(t.ecmp.found, 2);
+  assert.deepEqual(t.paths.map((p) => p.hops[1].dev).sort(), ['spine1', 'spine2']);
+  assert.equal(t.status, 'ok');
+});
+
 test('경로 끝 — 같은 스위치의 다른 포트에 붙은 두 NIC 는 모호(반증 N2) · 같은 MAC 두 포트(MLAG)는 모호 아님', () => {
   const e = (port, mac, src = 'fdb') => ({ agent: '', cvpId: 'c', key: 'k1', hostname: 'leaf1', port, mac, basis: 'lldp', sources: [src] });
   assert.equal(RT.endOf({ kind: 'ip', ip: '10.1.0.5' }, { edge: [e('Ethernet7', 'm2', 'cvp'), e('Ethernet5', 'm1')] }).ambiguous, 2);

@@ -18,7 +18,8 @@ import { openSqlite, createLockRetry } from '../../util/sqliteOpen.js';
 import { chunkedDelete } from '../../util/chunkedPrune.js';
 import { createYielder } from '../../util/timeSlice.js';
 import { capStr } from '../../util/capStr.js';
-import { DIMS, mergeTops, addTops, topOfMap, localDayStart, TOP_NODE, TOP_EXPORTER } from './agg.js';
+import { DIMS, mergeTops, addTops, topOfMap, localDayStart, setFlowDayOffset, flowDayOffsetMin, TOP_NODE, TOP_EXPORTER } from './agg.js';
+import { DAY_OFFSET_MIN } from '../../util/dayKey.js';
 
 export const LOCAL_AGENT = '';
 export const RES = Object.freeze({ fine: 300, hour: 3600, day: 86_400 });
@@ -59,6 +60,7 @@ async function openInner() {
         bytes REAL NOT NULL, pkts REAL NOT NULL,
         PRIMARY KEY (agent, res, ts, exporter, dim, k));
       CREATE INDEX IF NOT EXISTS idx_ft_q ON flow_top (res, dim, exporter, ts);
+      CREATE TABLE IF NOT EXISTS flow_meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS idx_ft_ts ON flow_top (res, ts);
       CREATE TABLE IF NOT EXISTS flow_exp (
         agent TEXT NOT NULL, exporter TEXT NOT NULL, proto TEXT NOT NULL,
@@ -69,6 +71,12 @@ async function openInner() {
         PRIMARY KEY (agent, exporter, proto));
       CREATE TABLE IF NOT EXISTS flow_dirty (agent TEXT NOT NULL, day INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (agent, day));
       CREATE TABLE IF NOT EXISTS flow_node (agent TEXT NOT NULL PRIMARY KEY, status_json TEXT, at INTEGER NOT NULL);`);
+    // 하루 묶음 날짜 경계는 DB 를 처음 만들 때의 값으로 고정한다(agg.setFlowDayOffset — 반증 F5''')
+    const pinned = conn.prepare("SELECT v FROM flow_meta WHERE k='day_offset_min'").get();
+    if (!pinned) conn.prepare("INSERT INTO flow_meta (k, v) VALUES ('day_offset_min', ?)").run(String(DAY_OFFSET_MIN));
+    const off = pinned ? Number(pinned.v) : DAY_OFFSET_MIN;
+    setFlowDayOffset(off);
+    if (pinned && off !== DAY_OFFSET_MIN) console.warn(`[cvp-flow] 흐름 하루 묶음은 처음 정한 날짜 경계(UTC${off >= 0 ? '+' : '-'}${Math.abs(off) / 60})를 그대로 씁니다 — 날짜 경계 설정(PORTAL_TZ_OFFSET_MIN)이 바뀌어도 흐름 하루 행은 바꾸지 않습니다(바꾸려면 흐름 DB 를 지우세요)`);
     _db = { conn };
     return _db;
   } catch (e) {
@@ -369,7 +377,7 @@ export async function rollDays({ now = Date.now(), graceMs = 2 * 3600_000, maxDa
       node.other[dim] = (node.other[dim] || 0) + m.rest;
     }
     const hours = Math.round((end - day) / 3600_000);
-    // 날짜 경계 오프셋(PORTAL_TZ_OFFSET_MIN)을 바꾼 뒤 이 날과 **겹치는** 옛 하루 행(다른 자정 기준)이 있으면 이 날은 묶지 않는다 — 하루 행은 **지우지 않는다**
+    // 방어(경계는 DB 에 고정이라 정상이면 생기지 않는다): 이 날과 **겹치는** 다른 자정 기준 하루 행이 있으면 이 날은 묶지 않는다 — 하루 행은 **지우지 않는다**
     //   (반증 F5'' — 지우고 이웃 날을 다시 묶던 것이 연쇄로 번져, 시간 행이 이미 지워진 옛날의 하루 행을 0 으로 바꿨다 · 되돌릴 수 없음).
     //   그 날의 시간은 시간 행 보관 동안 시간 행으로 보이고, 조회는 경계를 넘는 옛 하루 행 앞에서 시간 행으로 바꿔 읽는다(routes/api/cvpFlow.js — 중복 없음).
     const overlap = conn.prepare("SELECT COUNT(*) AS n FROM flow_bucket WHERE agent=? AND res=86400 AND exporter='' AND ts>? AND ts<? AND ts<>?").get(d.agent, day - 86_400_000, end, day);
@@ -437,6 +445,8 @@ export async function dropAgents(agents = []) {
 /** DB 크기 · 행 수(화면 · DB 안내) — COUNT 단독 문장. */
 let _statsCache = null;
 /** 행 수 · 크기 — 1분 기억(점검 성능 #10: 상태 요청마다 큰 표 COUNT 두 번이 167ms 였다). */
+/** 흐름 하루 묶음의 날짜 경계(분 — DB 에 고정된 값). DB 를 못 열면 null. 조회는 하루 경계 계산 전에 이것을 먼저 부른다. */
+export async function dayOffsetMin() { const db = await open(); return db ? flowDayOffsetMin() : null; }
 export async function flowDbStats({ maxAgeMs = 60_000 } = {}) {
   if (_statsCache && Date.now() - _statsCache.at < maxAgeMs) return _statsCache.v;
   const v = await flowDbStatsInner();

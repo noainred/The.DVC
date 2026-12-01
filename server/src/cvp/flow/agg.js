@@ -21,7 +21,7 @@
  *   - 같은 대화를 **두 장비 이상**이 보냈으면(여러 스위치가 같은 흐름을 표본) dup 바이트로 센다 — 노드 합계에 중복이 섞였다는 표지(설정 안내: 가장자리 포트만 표본).
  *   - 수신 상한으로 버린 데이터그램 수(throttled)를 함께 싣는다 — 그 구간 값은 실제보다 작다.
  */
-import { dayIndex, dayStartMs } from '../../util/dayKey.js';
+import { dayIndex, dayStartMs, DAY_OFFSET_MIN } from '../../util/dayKey.js';
 export const DIMS = Object.freeze(['conv', 'src', 'dst', 'app', 'iface']);
 export const EXPORTER_DIMS = Object.freeze(['conv', 'iface']);
 /** 노드 레인 상위 N(저장 · 전송 — 중앙 시간 행 수 산수: 법인 28 × 24 × 90일 × 합계 190 ≈ 1,150만 행 상한). */
@@ -201,4 +201,12 @@ export const bucketStart = (ms, resSec) => Math.floor(ms / (resSec * 1000)) * re
  *   서버 시간대를 바꾸면 하루 행 · 조회 경계가 어긋나 같은 시간을 두 번 세거나 빠뜨렸고, 서머타임 23시간 날의 하루 행이 다음 날 묶을 때 지워졌다).
  *   고정 오프셋이라 하루는 늘 24시간이다.
  */
-export function localDayStart(ms) { return dayStartMs(dayIndex(ms)); }
+export function localDayStart(ms) { return dayStartMs(dayIndex(ms, _dayOffsetMin), _dayOffsetMin); }
+/**
+ * 흐름 하루 묶음의 날짜 경계(분) — **흐름 DB 에 처음 정한 값으로 고정**(flow/store.js 가 열 때 flow_meta 에서 읽어 넣는다 · v3.62 반증 F5''').
+ *   환경 변수(PORTAL_TZ_OFFSET_MIN)가 나중에 바뀌어도 흐름 하루 행의 경계는 바뀌지 않는다 — 경계가 바뀌면 옛 하루 행과 새 하루 행이 겹쳐
+ *   같은 시간을 두 번 세거나(F5) 다시 묶다가 지우거나(F5'') 영구히 비는(F5''') 결함이 회차마다 새로 나왔다. 경계를 바꾸려면 흐름 DB 를 지운다(DB 안내).
+ */
+let _dayOffsetMin = DAY_OFFSET_MIN;
+export function setFlowDayOffset(min) { const n = Number(min); if (Number.isFinite(n) && Math.abs(n) <= 14 * 60) _dayOffsetMin = n; }
+export const flowDayOffsetMin = () => _dayOffsetMin;

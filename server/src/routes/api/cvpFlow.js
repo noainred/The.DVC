@@ -251,6 +251,9 @@ export function registerCvpFlow(api) {
       const labels = nodeLabels(servers);
       const corpsOf = agentCorps(servers);
       const agents = agentQ == null ? null : new Set([agentQ]);
+      // 하루 경계는 흐름 DB 에 고정된 값 — 계획 전에 DB 를 연다(경계를 읽는다)
+      const dayOff = await fstore.dayOffsetMin();
+      if (dayOff == null) return { status: 503, body: DB_DOWN };
       let plan = planRange(RANGES[range], { now, edge: isEdge(), edgeHourlyDays: s.edgeHourlyDays, dailyDays: s.centralDailyDays });
       if (plan.parts[0].res === 86_400 && plan.parts[1]) {
         const d0 = await fstore.rangeBuckets({ res: 86_400, from: plan.parts[0].from, to: plan.parts[0].to, agents });
@@ -311,7 +314,7 @@ export function registerCvpFlow(api) {
       return { body: {
         range, dim, res: plan.parts.map((p) => p.res), from: plan.parts[0].from, to: now,
         // 근사(점검 정직 H2): 구간마다 상위 N 만 남기므로 둘 이상의 구간을 합친 순위의 각 줄은 하한이다 · 하루 묶음은 그 위에 시간별 상위 N 의 합
-        approx: tot.buckets > 1, daily: plan.approx, ...(plan.clipped ? { clippedFrom: plan.clipped } : {}),
+        approx: tot.buckets > 1, daily: plan.approx, dayOffsetMin: dayOff, ...(plan.clipped ? { clippedFrom: plan.clipped } : {}),
         nodes: [...labels.values()], node: agentQ, perAgent, rows, rowsRead,
         total: { ...tot, outsideTop: has ? Math.max(0, tot.bytes - topSum) : null },
         series: seriesOf(buckets, plan, now), firstTs: earliest.ts ?? null, keepFrom: now - keepMs, enabled: s.enabled,

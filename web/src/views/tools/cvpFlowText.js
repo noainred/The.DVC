@@ -64,6 +64,8 @@ export function rangeNote(r) {
   const parts = [];
   // 구간이 둘 이상이면 순위 · 양은 '구간마다 남긴 상위 대화의 합' — 하한(점검 정직 H2)
   if (r.approx) parts.push(`순위와 줄마다의 양은 구간마다 남긴 상위 대화의 합이라 하한(근사)입니다${r.daily ? ' — 오래된 날은 하루 묶음(시간별 상위의 합)이라 더 거칩니다' : ''}`);
+  const off = numOrNull(r.dayOffsetMin);
+  if (r.daily && off != null) parts.push(`하루 묶음은 UTC${off >= 0 ? '+' : '−'}${Math.abs(off) % 60 ? (Math.abs(off) / 60).toFixed(1) : Math.abs(off) / 60} 자정 기준입니다`);
   if (r.clippedFrom) parts.push(`이 노드 보관 기간 밖이라 ${new Date(r.clippedFrom).toLocaleDateString('ko-KR')} 부터만 봅니다`);
   const keep = numOrNull(r.keepFrom); const from = numOrNull(r.from); const first = numOrNull(r.firstTs);
   if (keep != null && from != null && from < keep) parts.push(`보관 기간(설정) 밖인 ${new Date(keep).toLocaleString('ko-KR')} 앞은 지워졌습니다`);

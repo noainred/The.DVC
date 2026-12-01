@@ -324,9 +324,13 @@ export function tracePath({ a, b, links = [], ips = [], prep = null, l3 = new Ma
       if (!intfVias.length) { done({ gap: gap('no-nexthop', nm(cur), `${nm(cur)} 경로 ${r.prefix} 의 다음 홉을 읽지 못했습니다`) }); return; }
       for (const v of intfVias) {
         // 그 인터페이스의 LLDP 이웃이 CVP 장비면 그 장비로 잇고, 아니면 그 포트에서 끊는다(포트 뒤는 알 수 없다)
-        const nb = (g.get(cur) || []).find((e) => portMatches(cur, e.outPort, v.intf, norm, lagOf));
-        if (nb) explore(nb.to, vrf, [...chain, { dev: cur, nextDev: nb.to, via: 'route', outIntf: v.intf, nh: null }], vis);
-        else {
+        // 맞는 링크의 이웃 장비를 **모두** 갈래로(포트 채널 멤버가 MLAG 스파인 쌍으로 갈라지면 둘 다 — 반증 N1'')
+        const nbs = [...new Map((g.get(cur) || []).filter((e) => portMatches(cur, e.outPort, v.intf, norm, lagOf)).map((e) => [e.to, e])).values()];
+        for (const nb of nbs) {
+          explore(nb.to, vrf, [...chain, { dev: cur, nextDev: nb.to, via: 'route', outIntf: nb.outPort || v.intf, nh: null }], vis);
+          if (found >= BRANCH_COUNT_MAX) return;
+        }
+        if (!nbs.length) {
           found += 1;
           // 사유는 아는 만큼만: 논리 인터페이스(포트 채널 · VLAN 등)는 LLDP 가 멤버 포트에만 있어 이웃을 못 이었을 수 있다(반증 N1')
           const why = LOGICAL.test(String(v.intf))
