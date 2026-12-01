@@ -7,6 +7,7 @@ import { STable } from '../../components/STable.jsx';
 import { saveText } from '../../util/saveBlob.js';
 import { Card } from './shared.jsx';
 import { ErrorBox } from '../../components/ui.jsx';
+import { OtherBreakdown, ClassifyResult } from './RealOsClassify.jsx';   // v3.62 실제 OS 2단계
 import { reasonText, applianceOsText, readableOf, collectPhrase, OS_OFF_BANNER, showOsOffBanner, toolsCell, n, pct, at, statusText, topText, managedText, archText, versionSortKey, probeFileName } from './realOsProbeText.js';
 
 const SAMPLE_VIEW = 50;   // 표본 표가 처음에 그리는 행 수 — 넘으면 제목이 밝히고 '모두 보기' 로 펼친다
@@ -39,7 +40,7 @@ export function RealOsProbe({ scope }) {
   return (
     <div className="card" style={{ padding: 14, marginBottom: 14, minWidth: 0 }}>
       <div className="flex gap wrap" style={{ alignItems: 'center', marginBottom: 6 }}>
-        <b style={{ fontSize: 14, marginRight: 'auto' }}>VMware Tools 보고 수집 점검 — 실제 설치 OS 1단계</b>
+        <b style={{ fontSize: 14, marginRight: 'auto' }}>VMware Tools 보고 수집 점검 — 실제 설치 OS</b>
         <button className="logout-btn" style={{ flex: 'none', padding: '7px 14px' }} disabled={busy} onClick={load}>{busy ? '읽는 중…' : '다시 읽기'}</button>
         <button className="login-btn" style={{ flex: 'none', padding: '7px 14px' }} disabled={!data} onClick={save}>JSON 내려받기</button>
       </div>
@@ -66,6 +67,8 @@ export function RealOsProbe({ scope }) {
               {reasons.map(([k, c]) => <span key={k} className="badge gray" title={k}>{reasonText(k, data.collect, !!data.demo)} {n(c)}</span>)}
             </div>
           )}
+
+          <OtherBreakdown data={data} />
 
           <div style={{ fontSize: 12.5, fontWeight: 700, margin: '6px 0' }}>vCenter별 수집 현황</div>
           <div style={{ overflowX: 'auto', marginBottom: 12 }}>
@@ -98,8 +101,10 @@ export function RealOsProbe({ scope }) {
             </STable>
           </div>
 
+          <ClassifyResult data={data} />
+
           <div style={{ fontSize: 12.5, fontWeight: 700, margin: '6px 0' }}>
-            Tools 가 보고한 OS 종류 · 버전 <span className="muted" style={{ fontWeight: 500 }}>{n((data.samples || []).length)}가지{data.samplesOmitted ? ` · 상한으로 ${n(data.samplesOmitted)}가지 생략(파일에도 없음)` : ''}{!allSamples && (data.samples || []).length > SAMPLE_VIEW ? ` · 위 ${SAMPLE_VIEW}가지만 표시` : ''}</span>
+            Tools 가 보고한 OS 종류 · 버전(보고 그대로) <span className="muted" style={{ fontWeight: 500 }}>{n((data.samples || []).length)}가지{data.samplesOmitted ? ` · 상한으로 ${n(data.samplesOmitted)}가지 생략(파일에도 없음)` : ''}{!allSamples && (data.samples || []).length > SAMPLE_VIEW ? ` · 위 ${SAMPLE_VIEW}가지만 표시` : ''}</span>
             {(data.samples || []).length > SAMPLE_VIEW && (
               <button className="logout-btn" style={{ flex: 'none', padding: '3px 10px', marginLeft: 8, fontSize: 12 }} onClick={() => setAllSamples((v) => !v)}>
                 {allSamples ? `위 ${SAMPLE_VIEW}가지만` : '모두 보기'}

@@ -1,0 +1,414 @@
+// v3.62 — 실제 설치 OS 2단계: 판정 코어(osIdentity) · 지원 상태(osLifecycle) · 점검 집계(원인 미상 분해 · 분류 결과) · 화면 문구.
+// 고정 입력은 2026-12-01 운영 실측(docs/design/real-os/measured-2026-12-01.md — 화면 캡처에서 옮긴 42가지)이다.
+import './_isolateConfig.js';   // 첫 import — 라우트 모듈(opsSettings)이 설정을 읽는다
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { identifyOs, configKindOf, configDiffers, numParts, numText, baseName, OS_KINDS } from '../src/inventory/osIdentity.js';
+import { lifecycleOf, LIFECYCLE, LIFE_STATUS, LIFECYCLE_AS_OF } from '../src/inventory/osLifecycle.js';
+import { buildOsProbe, buildClassify, PROBE_SCHEMA } from '../src/inventory/osProbe.js';
+import { scopedOsProbe } from '../src/routes/admin/opsSettings.js';
+import { lifeBadges, lifeDateText, configDiffText, dimValueText, missRateText, LIFE_TEXT, LIFE_ORDER, LIFE_TONE, DIM_TEXT } from '../../web/src/views/tools/realOsProbeText.js';
+
+const W = (pretty, kernel, build) => ({ familyName: 'Windows', distroName: 'Windows', distroVersion: '10.0', prettyName: pretty, kernelVersion: kernel, buildNumber: build, architecture: 'X86', bitness: '64' });
+const L = (distroName, distroVersion, prettyName, kernelVersion = null) => ({ familyName: 'Linux', distroName, distroVersion, prettyName, kernelVersion, architecture: 'X86', bitness: '64' });
+
+// 실측 42가지 중 형식이 다른 것 전부(같은 형식의 패치 판만 다른 줄은 대표 하나) — [보고, 기대 종류, 기대 버전 행, 기대 포인트, 설정값, 기대 '설정값과 다름'].
+const MEASURED = [
+  [L('Rocky Linux', '9.4', 'Rocky Linux 9.4 (Blue Onyx)', '5.14.0-427.42.1.el9_4.x86_64'), 'rocky', '9.4', '9.4', 'Red Hat Enterprise Linux 9 (64-bit)', true],
+  [L('Rocky Linux', '9.4', 'Rocky Linux 9.4 (Blue Onyx)'), 'rocky', '9.4', '9.4', 'Rocky Linux (64-bit)', false],
+  [W('Windows Server 2019, 64-bit (Build 17763.1879)', '17763.1879', '17763'), 'windows-server', '2019', '17763.1879', 'Microsoft Windows Server 2019 (64-bit)', false],
+  [L('CentOS Linux', '7', 'CentOS Linux 7 (Core)', '3.10.0-1160.el7.x86_64'), 'centos', '7', '7', 'CentOS 7 (64-bit)', false],
+  [L('CentOS Linux', '7', 'CentOS Linux 7 (Core)'), 'centos', '7', '7', 'CentOS 4/5/6/7 (64-bit)', false],
+  [L('CentOS Linux', '7', 'CentOS Linux 7 (Core)'), 'centos', '7', '7', 'Other (32-bit)', true],
+  [L('Ubuntu', '20.04', 'Ubuntu 20.04.5 LTS', '5.15.92-nn2-server'), 'ubuntu', '20.04 LTS', '20.04.5', 'Ubuntu Linux (64-bit)', false],
+  [W('Windows Server 2022, 64-bit (Build 20348.3328)', '20348.3328', '20348'), 'windows-server', '2022', '20348.3328', 'Microsoft Windows Server 2022 (64-bit)', false],
+  [L('CentOS', '7.9.2009', 'CentOS Linux release 7.9.2009 (Core)', '3.10.0-1160.102.1.el7.x86_64'), 'centos', '7', '7.9.2009', 'CentOS 7 (64-bit)', false],
+  [L('VMware Photon OS', '4.0', 'VMware Photon OS/Linux', '5.10.252-4.ph4'), 'photon', '4.0', '4.0', 'Other 3.x or later Linux (64-bit)', true],
+  [L('VMware Photon OS', '4.0', 'VMware Photon OS/Linux'), 'photon', '4.0', '4.0', 'VMware Photon OS (64-bit)', false],
+  [W('Windows Server 2019, 64-bit (Build 17763.2931)', '17763.2931', '17763'), 'windows-server', '2019', '17763.2931', 'Microsoft Windows Server 2016 or later (64-bit)', false],
+  [W('Windows Server 2019, 64-bit (Build 17763.2931)', '17763.2931', '17763'), 'windows-server', '2019', '17763.2931', 'Microsoft Windows Server 2012 (64-bit)', true],
+  [L('Ubuntu', '22.04', 'Ubuntu 22.04.4 LTS', '5.15.202-nn2-server'), 'ubuntu', '22.04 LTS', '22.04.4', 'Ubuntu Linux (64-bit)', false],
+  [L('Ubuntu', '20.04', 'Ubuntu 20.04.3 LTS', '5.15.0-139-generic'), 'ubuntu', '20.04 LTS', '20.04.3', 'Ubuntu Linux (64-bit)', false],
+  [L('Ubuntu 22.04.4 LTS', '22.04', 'Ubuntu 22.04.4 LTS', '5.15.160-nn3-server'), 'ubuntu', '22.04 LTS', '22.04.4', 'Ubuntu Linux (64-bit)', false],
+  [L('Ubuntu', '20.04', 'Ubuntu 20.04.6 LTS', '5.4.0-177-generic'), 'ubuntu', '20.04 LTS', '20.04.6', 'Ubuntu Linux (64-bit)', false],
+  [L('VMware Photon OS', '5.0', 'VMware Photon OS/Linux', '6.1.124-1.ph5'), 'photon', '5.0', '5.0', 'Other 3.x or later Linux (64-bit)', true],
+  [L('Rocky Linux', '8.5', 'Rocky Linux 8.5 (Green Obsidian)', '4.18.0-348.el8.0.2.x86_64'), 'rocky', '8.5', '8.5', 'Other 4.x or later Linux (64-bit)', true],
+  [L('Rocky Linux', '8.5', 'Rocky Linux 8.5 (Green Obsidian)'), 'rocky', '8.5', '8.5', 'Other 4.x Linux (64-bit)', true],
+  [L('Rocky Linux', '9.6', 'Rocky Linux 9.6 (Blue Onyx)', '5.14.0-570.37.1.el9_6.x86_64'), 'rocky', '9.6', '9.6', 'Red Hat Enterprise Linux 9 (64-bit)', true],
+  [W('Windows 10 Enterprise, 64-bit (Build 18363.657)', '18363.657', '18363'), 'windows-10', '1909', '18363.657', 'Microsoft Windows 10 (64-bit)', false],
+  [L('VMware Photon OS', '3.0', 'VMware Photon OS/Linux', '4.19.269-3.ph3'), 'photon', '3.0', '3.0', 'Other 3.x Linux (64-bit)', true],
+  [L('Red Hat Enterprise Linux', '9.4', 'Red Hat Enterprise Linux 9.4 (Plow)', '5.14.0-427.13.1.el9_4.x86_64'), 'rhel', '9.4', '9.4', 'Red Hat Enterprise Linux 9 (64-bit)', false],
+  [L('AlmaLinux', '9.2', 'AlmaLinux 9.2 (Turquoise Kodkod)', '5.14.0-284.1101.el9_2.tuxcare.7.els15.x86_64'), 'alma', '9.2', '9.2', 'Other 3.x Linux (64-bit)', true],
+  [L('Ubuntu 22.04.3 LTS', '22.04', 'Ubuntu 22.04.3 LTS', '5.15.0-112-generic'), 'ubuntu', '22.04 LTS', '22.04.3', 'CentOS 8 (64-bit)', true],
+  [W('Windows Server 2019, 64-bit (Build 17763.107)', '17763.107', '17763'), 'windows-server', '2019', '17763.107', 'Microsoft Windows Server 2019 (64-bit)', false],
+  [L('CentOS Linux', '8', 'CentOS Linux 8', '4.18.0-240.el8.x86_64'), 'centos', '8', '8', 'CentOS 8 (64-bit)', false],
+  [L('CentOS Linux', '8', 'CentOS Linux 8'), 'centos', '8', '8', 'Red Hat Enterprise Linux 7 (64-bit)', true],
+  [L('SLES', '15.4', 'SUSE Linux Enterprise Server 15 SP4', '5.14.21-150400.24.97-default'), 'sles', '15 SP4', '15.4', 'SUSE Linux Enterprise 15 (64-bit)', false],
+  [W('Windows Server 2019, 64-bit (Build 17763.2145)', '17763.2145', '17763'), 'windows-server', '2019', '17763.2145', 'Microsoft Windows Server 2016 or later (64-bit)', false],
+  [L('SLES', '15.6', 'SUSE Linux Enterprise Server 15 SP6', '6.4.0-150600.23.130-default'), 'sles', '15 SP6', '15.6', 'Other (32-bit)', true],
+  [L('Red Hat Enterprise Linux', '8.4', 'Red Hat Enterprise Linux 8.4 (Ootpa)', '4.18.0-305.el8.x86_64'), 'rhel', '8.4', '8.4', 'Red Hat Enterprise Linux 8 (64-bit)', false],
+  [L('Rocky Linux', '9.7', 'Rocky Linux 9.7 (Blue Onyx)', '5.14.0-611.36.1.el9_7.x86_64'), 'rocky', '9.7', '9.7', 'Red Hat Enterprise Linux 9 (64-bit)', true],
+  [L('Ubuntu', '22.04', 'Ubuntu 22.04.5 LTS', '5.15.0-138-generic'), 'ubuntu', '22.04 LTS', '22.04.5', 'CentOS 8 (64-bit)', true],
+  [L('Rocky Linux', '8.7', 'Rocky Linux 8.7 (Green Obsidian)', '4.18.0-425.19.2.el8_7.x86_64'), 'rocky', '8.7', '8.7', 'CentOS 8 (64-bit)', true],
+  [L('Rocky Linux', '9.8', 'Rocky Linux 9.8 (Blue Onyx)', '5.14.0-687.29.1.el9_8.x86_64'), 'rocky', '9.8', '9.8', 'Red Hat Enterprise Linux 9 (64-bit)', true],
+  [W('Windows Server 2022, 64-bit (Build 20348.2582)', '20348.2582', '20348'), 'windows-server', '2022', '20348.2582', 'Microsoft Windows Server 2022 (64-bit)', false],
+  [L('Rocky Linux', '9.5', 'Rocky Linux 9.5 (Blue Onyx)', '5.14.0-503.40.1.el9_5.x86_64'), 'rocky', '9.5', '9.5', 'Rocky Linux (64-bit)', false],
+  [L('AlmaLinux', '9.4', 'AlmaLinux 9.4 (Seafoam Ocelot)', '5.14.0-427.42.1.el9_4.x86_64'), 'alma', '9.4', '9.4', 'Other (32-bit)', true],
+];
+
+test('A 실측 표본 — 종류 · 버전 행 · 포인트 · 설정값과 다름', () => {
+  for (const [d, kind, version, point, cfg, diff] of MEASURED) {
+    const id = identifyOs(d);
+    const label = `${d.prettyName} / ${cfg}`;
+    assert.equal(id.kind, kind, label);
+    assert.equal(id.kindName, OS_KINDS[kind].name, label);
+    assert.equal(id.version, version, label);
+    assert.equal(id.point, point, label);
+    assert.equal(configDiffers(id, configKindOf(cfg)), diff, label);
+  }
+  // 아키텍처 칸이 빈 보고(실측 '64bit' 줄)도 같은 행이다 — 묶음 키가 아니다.
+  const a = identifyOs({ ...W('Windows Server 2019, 64-bit (Build 17763.2931)', '17763.2931', '17763'), architecture: undefined });
+  assert.equal(a.version, '2019');
+  // TuxCare 연장 커널 표식 · 보통 커널은 아니다
+  assert.equal(identifyOs(MEASURED.find((r) => r[1] === 'alma' && r[2] === '9.2')[0]).elsKernel, true);
+  assert.equal(identifyOs(MEASURED[0][0]).elsKernel, false);
+  // Windows 10 에디션
+  assert.equal(identifyOs(W('Windows 10 Enterprise, 64-bit (Build 18363.657)', '18363.657', '18363')).edition, 'Enterprise');
+});
+
+test('B Windows — 빌드가 이름을 이긴다 · LTSC · Windows 11 · 빌드 없으면 이름의 연도 · 모르는 빌드', () => {
+  // 빌드 20348 인데 이름이 2019 → 2022(게스트가 고친 이름보다 빌드)
+  assert.equal(identifyOs(W('Windows Server 2019 Standard', '20348.100', null)).version, '2022');
+  // 빌드가 없으면 이름의 연도 · R2
+  assert.equal(identifyOs(W('Microsoft Windows Server 2012 R2 Standard', null, null)).version, '2012 R2');
+  assert.equal(identifyOs(W('Microsoft Windows Server 2012 R2 Standard', '9600.21620', null)).version, '2012 R2');
+  // buildNumber 칸만 있고 커널이 다른 빌드면 buildNumber 를 믿는다(패치는 버린다)
+  const b = identifyOs(W('Windows Server 2016', '17763.10', '14393'));
+  assert.equal(b.version, '2016'); assert.equal(b.point, '14393');
+  // LTSC 는 채널 이름
+  const l = identifyOs(W('Windows 10 Enterprise LTSC 2019, 64-bit (Build 17763.5458)', '17763.5458', '17763'));
+  assert.equal(l.kind, 'windows-10'); assert.equal(l.version, 'LTSC 2019'); assert.equal(l.ltsc, true);
+  // 빌드 22000 이상은 이름이 'Windows 10' 이어도 Windows 11
+  const w11 = identifyOs(W('Windows 10 Pro, 64-bit (Build 22631.4317)', '22631.4317', '22631'));
+  assert.equal(w11.kind, 'windows-11'); assert.equal(w11.version, '23H2');
+  // 표에 없는 빌드 — 종류는 알고 버전은 null(지어내지 않는다)
+  const u = identifyOs(W('Windows Server Datacenter, 64-bit (Build 25398.1)', '25398.1', '25398'));
+  assert.equal(u.kind, 'windows-server'); assert.equal(u.version, null);
+  // 빌드도 이름도 Windows 10/11/Server 가 아니면 종류 모름(보고된 이름 그대로)
+  const w7 = identifyOs(W('Windows 7 Professional', '7601.1', '7601'));
+  assert.equal(w7.kind, null); assert.equal(w7.family, 'windows');
+});
+
+test('C 리눅스 — SLES 서비스 팩 · Ubuntu LTS · 이름에서 버전 · CPE · 모르는 배포판', () => {
+  assert.equal(identifyOs(L('SLES', '15', 'SUSE Linux Enterprise Server 15')).version, '15');
+  assert.equal(identifyOs(L('SLES', '15.5', 'SUSE Linux Enterprise Server 15 SP5')).version, '15 SP5');
+  // 버전 칸과 이름이 다르면 이름의 SP 가 이긴다
+  assert.equal(identifyOs(L('SLES', '15.4', 'SUSE Linux Enterprise Server 15 SP6')).version, '15 SP6');
+  assert.equal(identifyOs(L('Ubuntu', '23.10', 'Ubuntu 23.10')).version, '23.10');
+  assert.equal(identifyOs(L('Ubuntu', '24.04', 'Ubuntu 24.04.1 LTS')).version, '24.04 LTS');
+  // 버전 칸이 비면 이름에서
+  const r = identifyOs(L('Rocky Linux', null, 'Rocky Linux 9.6 (Blue Onyx)'));
+  assert.equal(r.version, '9.6');
+  // 이름 칸이 다 비면 CPE
+  const c = identifyOs({ familyName: 'Linux', cpeString: 'cpe:/o:rocky:rocky:9::baseos', distroVersion: '9.6' });
+  assert.equal(c.kind, 'rocky'); assert.equal(c.version, '9.6');
+  assert.equal(identifyOs({ familyName: 'Linux', cpeString: 'cpe:2.3:o:redhat:enterprise_linux:8.10:*:*:*:*:*:*:*', distroVersion: '8.10' }).kind, 'rhel');
+  // 마이너 정책 종류인데 주 버전만 — 행은 주 버전, minor null
+  const m = identifyOs(L('Rocky Linux', '9', 'Rocky Linux 9'));
+  assert.equal(m.version, '9'); assert.equal(m.minor, null);
+  // 모르는 배포판 — 'Other' 로 뭉치지 않는다(보고된 이름 그대로)
+  const k = identifyOs(L('Kylin Linux Advanced Server', 'V10', 'Kylin Linux Advanced Server V10 (Lance)'));
+  assert.equal(k.kind, null); assert.equal(k.kindName, 'Kylin Linux Advanced Server'); assert.equal(k.version, '10');
+  // CentOS Stream 은 CentOS 가 아니다
+  assert.equal(identifyOs(L('CentOS Stream', '9', 'CentOS Stream 9')).kind, 'centos-stream');
+  // 이름이 하나도 없는 보고
+  assert.equal(identifyOs({ familyName: 'Linux' }).kindName, '(이름 없는 보고)');
+  assert.equal(identifyOs(null), null);
+  assert.equal(identifyOs('x'), null);
+  // 글자가 아닌 칸은 무시(엣지가 보낸 값 — 정제 뒤라도 방어)
+  assert.equal(identifyOs({ familyName: 'Linux', distroName: { a: 1 }, distroVersion: 9, prettyName: 'Rocky Linux 9.4' }).version, '9.4');
+});
+
+test('D 숫자 스캐너 · 이름 정리', () => {
+  assert.deepEqual(numParts('Rocky Linux 9.4 (Blue Onyx)'), [9, 4]);
+  assert.deepEqual(numParts('7.9.2009'), [7, 9, 2009]);
+  assert.deepEqual(numParts('v1.2.3.4.5'), [1, 2, 3, 4]);
+  assert.deepEqual(numParts('9.'), [9]);
+  assert.deepEqual(numParts('no digits'), []);
+  assert.equal(numText('Ubuntu 22.04.4 LTS'), '22.04.4');
+  assert.equal(numText(''), null);
+  assert.equal(baseName('Ubuntu 22.04.4 LTS'), 'Ubuntu');
+  assert.equal(baseName('Kylin Linux Advanced Server V10 (Lance)'), 'Kylin Linux Advanced Server V10');
+  assert.equal(baseName('Foo SP2'), 'Foo');
+});
+
+test('E vCenter 설정값 — 종류 · 주 버전 목록 · or later · (64-bit) 는 버전이 아니다 · 못 읽음', () => {
+  assert.deepEqual(configKindOf('CentOS 4/5/6/7 (64-bit)'), { kind: 'centos', majors: [4, 5, 6, 7] });
+  assert.deepEqual(configKindOf('Red Hat Enterprise Linux 9 (64-bit)'), { kind: 'rhel', majors: [9] });
+  assert.deepEqual(configKindOf('Ubuntu Linux (64-bit)'), { kind: 'ubuntu' });
+  assert.deepEqual(configKindOf('SUSE Linux Enterprise 15 (64-bit)'), { kind: 'sles', majors: [15] });
+  assert.deepEqual(configKindOf('Microsoft Windows Server 2016 or later (64-bit)'), { kind: 'windows-server', minRelease: 2016 });
+  assert.deepEqual(configKindOf('Microsoft Windows Server 2008 R2 (64-bit)'), { kind: 'windows-server', release: '2008 R2' });
+  assert.deepEqual(configKindOf('Microsoft Windows 10 (64-bit)'), { kind: 'windows-10' });
+  assert.deepEqual(configKindOf('Microsoft Windows 7 (64-bit)'), { kind: 'windows-other' });
+  assert.deepEqual(configKindOf('Other 4.x or later Linux (64-bit)'), { kind: 'other-linux' });
+  assert.deepEqual(configKindOf('Other (32-bit)'), { kind: 'other' });
+  assert.deepEqual(configKindOf('Debian GNU/Linux 12 (64-bit)'), { kind: 'debian', majors: [12] });
+  assert.equal(configKindOf('unknown'), null);
+  assert.equal(configKindOf(''), null);
+  assert.equal(configKindOf(null), null);
+  // 비교 못 함 — 설정값 못 읽음 · 실제 OS 종류 모름
+  assert.equal(configDiffers(identifyOs(MEASURED[0][0]), null), null);
+  assert.equal(configDiffers(identifyOs(L('Kylin Linux', '10', 'Kylin Linux 10')), configKindOf('Other Linux (64-bit)')), null);
+  // 2016 or later 인데 실제가 2012 R2 면 다르다
+  assert.equal(configDiffers(identifyOs(W('Windows Server 2012 R2', '9600.1', '9600')), configKindOf('Microsoft Windows Server 2016 or later (64-bit)')), true);
+});
+
+// 시험용 기준 표 — 실제 표(LIFECYCLE)와 별개로 판정 규칙만 고정한다.
+const T = {
+  rocky: { policy: 'latestMinor', majors: { 9: { end: '2032-05-31', latestMinor: 6 }, 8: { end: '2029-05-31', latestMinor: 10 } } },
+  rhel: { policy: 'latestMinor', extName: 'ELS', majors: { 9: { end: '2032-05-31', latestMinor: 6, eus: { 4: '2026-04-30', 2: '2025-05-31' } }, 7: { end: '2024-06-30', extEnd: '2028-06-30' } } },
+  centos: { policy: 'major', majors: { 7: { end: '2024-06-30' } } },
+  ubuntu: { policy: 'version', versions: { '20.04 LTS': { end: '2025-05-31', extEnd: '2030-04-30', extName: 'ESM' } } },
+  'windows-10': { policy: 'version', versions: { 1909: { end: '2022-05-10', endOther: '2021-05-11' }, '22H2': { end: '2025-10-14', extEnd: '2028-10-10', extName: 'ESU' } } },
+};
+const at = (d) => Date.parse(`${d}T12:00:00Z`);
+
+test('F 지원 상태 판정 — 경계일 · 유료 연장 · 최신 마이너 · 함대 최신 · 마이너 모름 · 연장 커널 · EUS · 에디션 · 기준 없음', () => {
+  const id = (x) => identifyOs(x);
+  const R = (v) => id(L('Rocky Linux', v, `Rocky Linux ${v}`));
+  // 경계: 그날(UTC 23:59:59)까지는 지원 중
+  assert.equal(lifecycleOf(id(L('CentOS Linux', '7', 'CentOS Linux 7')), { now: Date.parse('2024-06-30T23:59:59Z'), table: T }).status, 'supported');
+  assert.equal(lifecycleOf(id(L('CentOS Linux', '7', 'CentOS Linux 7')), { now: Date.parse('2024-07-01T00:00:00Z'), table: T }).status, 'ended');
+  // 최신 마이너
+  assert.equal(lifecycleOf(R('9.6'), { now: at('2026-12-01'), table: T }).status, 'supported');
+  const old = lifecycleOf(R('9.4'), { now: at('2026-12-01'), table: T });
+  assert.equal(old.status, 'notLatestMinor'); assert.equal(old.latest, '9.6'); assert.equal(old.end, '2032-05-31');
+  // 함대가 표보다 높은 마이너를 보고했으면 그것이 최신(표가 낡아도 9.6 을 '지원 중' 으로 말하지 않는다)
+  assert.equal(lifecycleOf(R('9.6'), { now: at('2026-12-01'), table: T, fleetMaxMinor: 8 }).status, 'notLatestMinor');
+  assert.equal(lifecycleOf(R('9.6'), { now: at('2026-12-01'), table: T, fleetMaxMinor: 8 }).latest, '9.8');
+  // 함대 최대가 표보다 낮아도 표가 이긴다
+  assert.equal(lifecycleOf(R('9.5'), { now: at('2026-12-01'), table: T, fleetMaxMinor: 5 }).status, 'notLatestMinor');
+  // 마이너 모름
+  assert.equal(lifecycleOf(R('9'), { now: at('2026-12-01'), table: T }).status, 'minorUnknown');
+  // 주 버전 기준 없음
+  assert.equal(lifecycleOf(R('10.0'), { now: at('2026-12-01'), table: T }).status, 'unknown');
+  // 연장 지원 커널 — 최신 마이너가 아니어도 · 끝났어도
+  const els = { ...L('Rocky Linux', '9.2', 'Rocky Linux 9.2'), kernelVersion: '5.14.0-284.1101.el9_2.tuxcare.7.els15.x86_64' };
+  assert.equal(lifecycleOf(id(els), { now: at('2026-12-01'), table: T }).status, 'extendedKernel');
+  const c7els = { ...L('CentOS Linux', '7', 'CentOS Linux 7'), kernelVersion: '3.10.0-1160.119.1.el7.tuxcare.els2.x86_64' };
+  assert.equal(lifecycleOf(id(c7els), { now: at('2026-12-01'), table: T }).status, 'extendedKernel');
+  // RHEL EUS — 기한 안이면 note · 지났으면 note 없음
+  const r94 = id(L('Red Hat Enterprise Linux', '9.4', 'Red Hat Enterprise Linux 9.4 (Plow)'));
+  assert.equal(lifecycleOf(r94, { now: at('2026-03-01'), table: T }).note, 'EUS 가입 시 2026-04-30 까지');
+  assert.equal(lifecycleOf(r94, { now: at('2026-12-01'), table: T }).note, null);
+  // RHEL 7 — 표준 끝 · 유료 연장 남음
+  const r7 = lifecycleOf(id(L('Red Hat Enterprise Linux Server', '7.9', 'Red Hat Enterprise Linux Server 7.9 (Maipo)')), { now: at('2026-12-01'), table: T });
+  assert.equal(r7.status, 'standardEnded'); assert.equal(r7.note, 'ELS 가입 시 2028-06-30 까지');
+  assert.equal(lifecycleOf(id(L('Red Hat Enterprise Linux Server', '7.9', 'x')), { now: at('2029-01-01'), table: T }).status, 'ended');
+  // Ubuntu ESM
+  assert.equal(lifecycleOf(id(L('Ubuntu', '20.04', 'Ubuntu 20.04.6 LTS')), { now: at('2026-12-01'), table: T }).status, 'standardEnded');
+  assert.equal(lifecycleOf(id(L('Ubuntu', '20.04', 'Ubuntu 20.04.6 LTS')), { now: at('2025-01-01'), table: T }).status, 'supported');
+  // Windows 10 — Enterprise 와 그 밖 에디션의 끝이 다르다
+  const ent = id(W('Windows 10 Enterprise, 64-bit (Build 18363.657)', '18363.657', '18363'));
+  const pro = id(W('Windows 10 Pro, 64-bit (Build 18363.657)', '18363.657', '18363'));
+  assert.equal(lifecycleOf(ent, { now: at('2021-12-01'), table: T }).status, 'supported');
+  assert.equal(lifecycleOf(pro, { now: at('2021-12-01'), table: T }).status, 'ended');
+  assert.equal(lifecycleOf(pro, { now: at('2021-12-01'), table: T }).end, '2021-05-11');
+  // 종류 모름 · 표 없음
+  assert.equal(lifecycleOf(id(L('Kylin', '10', 'Kylin 10')), { table: T }).status, 'unknown');
+  assert.equal(lifecycleOf(null, { table: T }).status, 'unknown');
+  assert.equal(lifecycleOf(id(L('Debian GNU/Linux', '12', 'Debian 12')), { table: T }).status, 'unknown');
+  // 모든 결과 상태는 LIFE_STATUS 안
+  for (const v of ['9.6', '9.4', '9', '10.0']) assert.ok(LIFE_STATUS.includes(lifecycleOf(R(v), { table: T }).status));
+});
+
+test('G 실제 기준 표 — 형식 · 종류 키 · 날짜 · 출처 문서', () => {
+  assert.match(LIFECYCLE_AS_OF, /^\d{4}-\d{2}-\d{2}$/);
+  const DATE = /^\d{4}-\d{2}-\d{2}$/;
+  const src = fs.readFileSync(new URL('../../docs/design/real-os/lifecycle-sources.md', import.meta.url), 'utf8');
+  for (const [kind, t] of Object.entries(LIFECYCLE)) {
+    assert.ok(Object.hasOwn(OS_KINDS, kind), `모르는 종류 키 ${kind}`);
+    assert.ok(['latestMinor', 'major', 'version'].includes(t.policy), kind);
+    const recs = t.policy === 'version' ? Object.entries(t.versions || {}) : Object.entries(t.majors || {});
+    assert.ok(recs.length > 0, kind);
+    for (const [k, r] of recs) {
+      for (const f of ['end', 'extEnd', 'endOther', 'extEndOther']) if (r[f] != null) { assert.match(r[f], DATE, `${kind} ${k} ${f}`); assert.ok(Number.isFinite(Date.parse(r[f])), `${kind} ${k} ${f}`); }
+      assert.ok(r.end, `${kind} ${k} end 없음`);
+      if (r.extEnd) assert.ok(r.extEnd > r.end, `${kind} ${k} 연장이 표준보다 앞`);
+      for (const e of Object.values(r.eus || {})) assert.match(e, DATE);
+    }
+    // 출처 문서에 그 종류의 절이 있어야 한다(날짜만 있고 근거가 없는 표가 되지 않게)
+    assert.ok(src.includes(`\`${kind}\``), `lifecycle-sources.md 에 ${kind} 절 없음`);
+  }
+  // 버전 행 글자는 판정 코어가 만드는 모양과 같아야 한다(키가 안 맞으면 영원히 '기준 없음')
+  const winSrv = LIFECYCLE['windows-server'];
+  if (winSrv) for (const k of Object.keys(winSrv.versions)) assert.match(k, /^20\d\d( R2)?$/, k);
+  const ubu = LIFECYCLE.ubuntu;
+  if (ubu) for (const k of Object.keys(ubu.versions)) assert.match(k, /^\d{2}\.\d{2}( LTS)?$/, k);
+  const sles = LIFECYCLE.sles;
+  if (sles) for (const k of Object.keys(sles.versions)) assert.match(k, /^\d{2}( SP\d+)?$/, k);
+});
+
+test('H 실제 기준 표로 실측 표본 판정(2026-12-01 기준) — 기준 없음이면 그 사실을 드러낸다', () => {
+  const now = at('2026-12-01');
+  const got = {};
+  for (const [d] of MEASURED) { const id = identifyOs(d); got[`${id.kind} ${id.version}`] = lifecycleOf(id, { now }).status; }
+  // 기준 표가 채워졌다면 실측에서 가장 많은 종류는 '기준 없음' 이면 안 된다
+  for (const k of ['rocky 9.4', 'centos 7', 'windows-server 2019', 'ubuntu 20.04 LTS']) assert.notEqual(got[k], 'unknown', `${k} 기준 없음`);
+  assert.equal(got['centos 7'], 'ended');
+  assert.equal(got['centos 8'], 'ended');
+  assert.equal(got['windows-server 2019'], 'supported');
+  assert.equal(got['rocky 9.4'], 'notLatestMinor');
+  assert.equal(got['alma 9.2'], 'extendedKernel');
+});
+
+const vmOf = (id, vc, d, extra = {}) => ({
+  id, vcenterId: vc, powerState: 'POWERED_ON', template: false, toolsStatus: 'RUNNING', toolsVersion: '12352', host: 'esx1', hwVersion: 'vmx-19',
+  guestOS: 'Red Hat Enterprise Linux 9 (64-bit)', cfg: {},
+  gos: { at: 1, asked: true, parse: d ? 'ok' : null, detailed: d, extra: null, raw: null, vapp: null },
+  ...extra,
+});
+
+test('I 분류 결과 — 어플라이언스는 상태 경고에서 따로 · 설정값 비교 못 함 · 분류하지 못한 이름 · 버전 내림차순 · 함대 최신', () => {
+  const R = (v) => L('Rocky Linux', v, `Rocky Linux ${v}`);
+  const vms = [
+    vmOf('a', 'vc1', R('9.4')), vmOf('b', 'vc1', R('9.4'), { guestOS: 'unknown' }), vmOf('c', 'vc1', R('9.6'), { guestOS: 'Rocky Linux (64-bit)' }),
+    vmOf('d', 'vc1', R('9.4'), { gos: { at: 1, asked: true, parse: 'ok', detailed: R('9.4'), vapp: { name: 'X Appliance', vendor: 'X' } } }),
+    vmOf('e', 'vc1', R('8.5'), { powerState: 'POWERED_OFF' }),
+    vmOf('f', 'vc1', L('Kylin Linux Advanced Server', 'V10', 'Kylin Linux Advanced Server V10 (Lance)')),
+  ];
+  const p = buildOsProbe(vms, [{ id: 'vc1' }], [], { now: at('2026-12-01') });
+  assert.equal(p.schema, PROBE_SCHEMA); assert.equal(PROBE_SCHEMA, 17);
+  const c = p.classify;
+  assert.equal(c.asOf, LIFECYCLE_AS_OF);
+  assert.equal(c.summary.vms, 6);
+  assert.equal(c.summary.appliance, 1);
+  assert.equal(c.summary.unclassified, 1);
+  const rocky = c.kinds.find((k) => k.kind === 'rocky');
+  assert.equal(rocky.count, 5); assert.equal(rocky.appliance, 1); assert.equal(rocky.poweredOn, 4);
+  assert.deepEqual(rocky.versions.map((v) => v.version), ['9.6', '9.4', '8.5']);
+  const v94 = rocky.versions.find((v) => v.version === '9.4');
+  assert.equal(v94.count, 3); assert.equal(v94.appliance, 1);
+  // 설정값: a=RHEL 9 → 다름, b=unknown → 비교 못 함, d=RHEL 9 → 다름(어플라이언스도 설정값 비교는 센다)
+  assert.equal(v94.configDiff, 2); assert.equal(v94.configUnread, 1);
+  // 상태 수는 어플라이언스를 뺀다(9.4 일반 VM 2대)
+  const st94 = Object.values(v94.status).reduce((a, b) => a + b, 0);
+  assert.equal(st94, 2);
+  // 요약 상태 합 + 어플라이언스 + 분류 못 함 = 보고 있는 VM
+  const sum = LIFE_STATUS.reduce((a, k) => a + c.summary[k], 0);
+  assert.equal(sum + c.summary.appliance + c.summary.unclassified, c.summary.vms);
+  assert.deepEqual(c.unclassified.map((u) => [u.name, u.version, u.count]), [['Kylin Linux Advanced Server', '10', 1]]);
+  // 함대 최신: 9.6 이 보였으므로 9.4 의 latest 는 적어도 9.6
+  if (v94.latest) assert.ok(Number(v94.latest.split('.')[1]) >= 6);
+});
+
+test('J 원인 미상 분해 — 모집단 · 칸 · 못 읽음 · 같은 이름 다른 판 · 정렬 · 범위 밖 호스트', () => {
+  const vms = [
+    vmOf('a', 'vc1', null, { host: 'old1' }), vmOf('b', 'vc1', null, { host: 'old1' }), vmOf('c', 'vc1', L('Rocky Linux', '9.4', 'Rocky Linux 9.4'), { host: 'new1' }),
+    vmOf('d', 'vc1', null, { host: 'gone' }),                               // 호스트 목록에 없음 → ESXi 못 읽음
+    vmOf('e', 'vc1', null, { host: 'dup' }),                                // 같은 이름 두 판 → 못 읽음
+    vmOf('f', 'vc1', null, { powerState: 'POWERED_OFF' }),                  // 꺼짐 — 모집단 밖
+    vmOf('g', 'vc1', null, { toolsVersion: '11296' }),                      // Tools 11.2 미만 — 밖
+    vmOf('h', 'vc1', null, { template: true }),                             // 템플릿 — 밖
+    vmOf('i', 'vc1', null, { toolsStatus: 'NOT_RUNNING' }),                 // Tools 미실행 — 밖
+    vmOf('j', 'vc1', null, { gos: { at: 1, asked: true, parse: 'malformed', detailed: null, raw: 'x', vapp: null } }),   // 원인을 아는 사유 — 밖
+    vmOf('k', 'vc1', null, { gos: { at: 1, asked: false, parse: null, detailed: null, raw: null, vapp: null } }),        // 묻지 않음 — 밖
+    vmOf('l', 'vc1', null, { guestOS: 'Microsoft Windows Server 2019 (64-bit)', hwVersion: 'unknown' }),
+  ];
+  const hosts = [
+    { vcenterId: 'vc1', name: 'old1', version: '7.0.3' }, { vcenterId: 'vc1', name: 'new1', version: '8.0.3' },
+    { vcenterId: 'vc1', name: 'dup', version: '7.0.3' }, { vcenterId: 'vc1', name: 'dup', version: '8.0.2' },
+    { vcenterId: 'vc2', name: 'gone', version: '6.7.0' },                    // 다른 vCenter 의 같은 이름 — 섞지 않는다
+    { vcenterId: 'vc1', name: 'esx1', version: 'unknown' },
+  ];
+  const p = buildOsProbe(vms, [{ id: 'vc1', name: 'OC1' }], [], { now: 2, hosts });
+  const ob = p.otherBreakdown;
+  assert.deepEqual(ob.population, { reported: 1, missing: 5 });
+  const esxi = Object.fromEntries(ob.esxi.map((e) => [e.value, [e.missing, e.reported]]));
+  assert.deepEqual(esxi['7.0.3'], [2, 0]);
+  assert.deepEqual(esxi['8.0.3'], [0, 1]);
+  assert.deepEqual(esxi.null, [3, 0]);   // gone · dup · esx1(unknown → 못 읽음) — 값 null 은 한 칸
+  assert.equal(ob.esxi[0].missing >= ob.esxi[ob.esxi.length - 1].missing, true);   // 보고 없음 내림차순
+  assert.deepEqual(ob.vcenter, [{ value: 'vc1', reported: 1, missing: 5 }]);
+  assert.deepEqual(ob.tools, [{ value: '12.2', reported: 1, missing: 5 }]);
+  const hw = Object.fromEntries(ob.hw.map((e) => [e.value, e.missing]));
+  assert.equal(hw['vmx-19'], 4); assert.equal(hw.null, 1);   // 'unknown' 자리표시는 못 읽음
+  const fam = Object.fromEntries(ob.configFamily.map((e) => [e.value, e.missing]));
+  assert.equal(fam.linux, 4); assert.equal(fam.windows, 1);
+  for (const k of ['vcenter', 'esxi', 'tools', 'hw', 'configFamily']) assert.equal(ob[`${k}Omitted`], 0);
+  // 원인 미상 수는 noDetail.other 와 같다(같은 판정)
+  assert.equal(ob.population.missing, p.noDetail.other);
+});
+
+test('K 원인 미상 분해 상한 — 칸마다 30개 · 잘라낸 수', () => {
+  const vms = Array.from({ length: 40 }, (_, i) => vmOf(`v${i}`, 'vc1', null, { host: `h${i}` }));
+  const hosts = vms.map((v, i) => ({ vcenterId: 'vc1', name: `h${i}`, version: `8.0.${i}` }));
+  const p = buildOsProbe(vms, [{ id: 'vc1' }], [], { now: 2, hosts });
+  assert.equal(p.otherBreakdown.esxi.length, 30);
+  assert.equal(p.otherBreakdown.esxiOmitted, 10);
+});
+
+test('L 라우트 — 범위 밖 vCenter 의 호스트 판을 쓰지 않는다(이름이 같아도)', () => {
+  const snap = {
+    vcenters: [{ id: 'vc1', name: 'A' }, { id: 'vc2', name: 'B' }],
+    hosts: [{ vcenterId: 'vc1', name: 'esx', version: '7.0.3' }, { vcenterId: 'vc2', name: 'esx', version: '8.0.3' }],
+    vms: [vmOf('a', 'vc1', null, { host: 'esx' }), vmOf('b', 'vc2', null, { host: 'esx' })],
+  };
+  const user = { username: 's', role: 'operator', scope: { vcenters: ['vc1'] } };
+  const p = scopedOsProbe(user, snap, { now: 2, statuses: [], demo: false });
+  assert.deepEqual(p.otherBreakdown.esxi.map((e) => [e.value, e.missing]), [['7.0.3', 1]]);
+  assert.deepEqual(p.otherBreakdown.vcenter.map((e) => e.value), ['vc1']);
+  const full = scopedOsProbe({ username: 'f', role: 'admin' }, snap, { now: 2, statuses: [], demo: false });
+  assert.deepEqual(full.otherBreakdown.esxi.map((e) => e.value).sort(), ['7.0.3', '8.0.3']);
+});
+
+test('M 선형 — 아주 긴 · 숫자만 · 점만 이어진 입력에서도 판정이 길이에 비례', () => {
+  const big = (n) => ({ familyName: 'Linux', distroName: `Rocky ${'9.'.repeat(n)}`, distroVersion: `${'1.'.repeat(n)}`, prettyName: `${'a '.repeat(n)}`, kernelVersion: `${'x.els'.repeat(n)}`, cpeString: `cpe:/o:${':'.repeat(n)}` });
+  // 입력은 재기 전에 만든다(만드는 시간 자체가 길이에 비례해 판정 시간을 가린다).
+  const time = (n) => { const d = big(n); const c = `CentOS ${'4/'.repeat(n)}`; const t0 = process.hrtime.bigint(); for (let i = 0; i < 200; i += 1) { identifyOs(d); configKindOf(c); } return Number(process.hrtime.bigint() - t0); };
+  time(1000);
+  const a = time(2000); const b = time(64000);
+  assert.ok(b < a * 12, `비선형 의심 ${a} → ${b}`);   // 입력은 32배지만 앞에서 자르므로 거의 같아야 한다
+});
+
+test('N 화면 문구 — 상태 배지 순서 · 기한 · 설정값 · 분해 값', () => {
+  assert.deepEqual(LIFE_ORDER.slice().sort(), LIFE_STATUS.slice().sort());   // 서버 상태 키와 화면 키가 같다
+  for (const k of LIFE_STATUS) { assert.ok(LIFE_TEXT[k], k); assert.ok(LIFE_TONE[k], k); }
+  assert.deepEqual(lifeBadges({ supported: 3, ended: 1, unknown: 0, notLatestMinor: 2 }).map((b) => b.key), ['ended', 'notLatestMinor', 'supported']);
+  assert.deepEqual(lifeBadges(null), []);
+  assert.equal(lifeDateText({ end: '2032-05-31', latest: '9.6' }), '2032-05-31 까지 · 최신 9.6');
+  assert.equal(lifeDateText({ end: '2025-05-31', extEnd: '2030-04-30' }), '표준 2025-05-31 · 유료 연장 2030-04-30');
+  assert.equal(lifeDateText({}), '—');
+  assert.equal(configDiffText({ configDiff: 3, configUnread: 2 }), '3 · 비교 못 함 2');
+  assert.equal(configDiffText({ configDiff: 0, configUnread: 0 }), '0');
+  assert.equal(configDiffText({}), '—');
+  assert.equal(dimValueText('esxi', null), '못 읽음');
+  assert.equal(dimValueText('vcenter', 'vc1', new Map([['vc1', 'OC1']])), 'OC1');
+  assert.equal(dimValueText('configFamily', 'linux'), 'Linux');
+  assert.equal(missRateText({ missing: 1, reported: 3 }), '25%');
+  assert.equal(missRateText({ missing: 0, reported: 0 }), '—');
+  assert.deepEqual(Object.keys(DIM_TEXT).sort(), ['configFamily', 'esxi', 'hw', 'tools', 'vcenter']);
+});
+
+test('O 데모 — 원인 미상은 옛 ESXi 에 몰리고 분류하지 못한 이름이 나온다', async () => {
+  const { generateSnapshot } = await import('../src/mock/generator.js');
+  const snap = generateSnapshot();
+  const p = buildOsProbe(snap.vms, snap.vcenters, [], { hosts: snap.hosts, now: Date.now() });
+  const top = p.otherBreakdown.esxi[0];
+  assert.match(String(top.value), /^[67]\./);
+  assert.ok(p.classify.kinds.length >= 8);
+  assert.ok(p.classify.unclassified.some((u) => u.name === 'Kylin Linux Advanced Server'));
+  assert.ok(p.classify.kinds.some((k) => k.kind === 'windows-10'));
+});
+
+test('P 배선 — 점검 화면이 두 카드를 그린다 · 문구에 백틱 없음', () => {
+  const jsx = fs.readFileSync(new URL('../../web/src/views/tools/RealOsProbe.jsx', import.meta.url), 'utf8');
+  assert.match(jsx, /<OtherBreakdown data=\{data\} \/>/);
+  assert.match(jsx, /<ClassifyResult data=\{data\} \/>/);
+  const cls = fs.readFileSync(new URL('../../web/src/views/tools/RealOsClassify.jsx', import.meta.url), 'utf8');
+  assert.ok(!/>[^<{]*`[^<{]*</.test(cls), '화면 문구에 백틱');
+  assert.match(cls, /<STable/);
+  assert.ok(!/<table[\s>]/.test(cls), 'STable 대신 table');
+});

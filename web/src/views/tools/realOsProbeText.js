@@ -236,3 +236,61 @@ export function probeFileName(now = new Date()) {
   const p = (x) => String(x).padStart(2, '0');
   return `real-os-probe-${now.getFullYear()}${p(now.getMonth() + 1)}${p(now.getDate())}-${p(now.getHours())}${p(now.getMinutes())}.json`;
 }
+
+/* ------------------------------ v3.62 실제 OS 2단계 — 분류 결과 · 원인 미상 분해 ------------------------------ */
+
+/** 지원 상태 키(서버 inventory/osLifecycle.js LIFE_STATUS) → 화면 이름 · 배지 색. 심한 것부터. */
+export const LIFE_ORDER = Object.freeze(['ended', 'standardEnded', 'notLatestMinor', 'extendedKernel', 'minorUnknown', 'unknown', 'supported']);
+export const LIFE_TEXT = Object.freeze({
+  ended: '지원 종료',
+  standardEnded: '표준 지원 종료 · 유료 연장 별도',
+  notLatestMinor: '최신 마이너 아님',
+  extendedKernel: '연장 지원 커널',
+  minorUnknown: '마이너 모름',
+  unknown: '기준 없음',
+  supported: '지원 중',
+});
+export const LIFE_TONE = Object.freeze({ ended: 'red', standardEnded: 'amber', notLatestMinor: 'amber', extendedKernel: 'blue', minorUnknown: 'gray', unknown: 'gray', supported: 'green' });
+
+/** 상태별 개수({key:n}) → 0 이 아닌 것만 심한 순서로 [{key, text, count, tone}]. */
+export function lifeBadges(status) {
+  if (!status || typeof status !== 'object') return [];
+  return LIFE_ORDER.filter((k) => Number.isFinite(status[k]) && status[k] > 0).map((k) => ({ key: k, text: LIFE_TEXT[k], count: status[k], tone: LIFE_TONE[k] }));
+}
+
+/** 버전 행의 기한 글 — 표준 지원 끝 · 유료 연장 끝 · 최신 마이너. 기준이 없으면 '—'. */
+export function lifeDateText(v) {
+  if (!v) return '—';
+  const parts = [];
+  if (v.end) parts.push(v.extEnd ? `표준 ${v.end}` : `${v.end} 까지`);
+  if (v.extEnd) parts.push(`유료 연장 ${v.extEnd}`);
+  if (v.latest) parts.push(`최신 ${v.latest}`);
+  return parts.join(' · ') || '—';
+}
+
+/** 설정값과 다름 칸 — 다른 수, 비교하지 못한 VM 이 있으면 그 수를 함께(0 으로 섞지 않는다). */
+export function configDiffText(o) {
+  if (!o) return '—';
+  const d = Number.isFinite(o.configDiff) ? o.configDiff : null;
+  if (d == null) return '—';
+  return `${n(d)}${o.configUnread > 0 ? ` · 비교 못 함 ${n(o.configUnread)}` : ''}`;
+}
+
+/** 원인 미상 분해 칸 이름. */
+export const DIM_TEXT = Object.freeze({ vcenter: 'vCenter', esxi: 'ESXi 호스트 판', tools: 'Tools 판', hw: 'VM 하드웨어 판', configFamily: '설정된 OS 계열' });
+const CFG_FAMILY_TEXT = Object.freeze({ windows: 'Windows', linux: 'Linux', other: '그 밖' });
+
+/** 분해 값 → 화면 글. 값이 없으면(못 읽음) '못 읽음' — 0 이나 빈칸으로 두지 않는다. vCenter 는 이름으로. */
+export function dimValueText(dim, value, vcNames = null) {
+  if (value == null || value === '') return '못 읽음';
+  if (dim === 'vcenter') return (vcNames && typeof vcNames.get === 'function' && vcNames.get(value)) || value;
+  if (dim === 'configFamily') return CFG_FAMILY_TEXT[value] || value;
+  return String(value);
+}
+
+/** 원인 미상 비율 — 그 칸에서 (원인 미상 / (원인 미상 + 보고 있음)). 분모가 0 이면 '—'. */
+export function missRateText(e) {
+  if (!e) return '—';
+  const total = (e.missing || 0) + (e.reported || 0);
+  return total > 0 ? pct(e.missing || 0, total) : '—';
+}
