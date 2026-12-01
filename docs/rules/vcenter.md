@@ -33,6 +33,7 @@
 - (원래 5751행) v2.701 — 클러스터 HA·DRS 점검(A6) + 호스트 네트워크(A10). 클러스터 구성은 클러스터 전용 캐시(`clustercfg/`)이고 vcenter.clusterCfg
 - (v3.35.0 추가) 스냅샷 보류 목록 — 지금 상태는 holdRows 하나 · 풀기는 VM 이 없어도 · 걸기 · 연장은 VM 이 있어야 · 여러 건은 전부 아니면 0
 - (v3.54.0 추가) 실제 설치 OS 1단계 — VMware Tools 보고(guestDetailedData)는 이 요청만 SOAP 8.0.2.0 · 판 미달이면 묻지 않음 · 점검 카드는 VM 이름 없이
+- (v3.62.0 추가) 실제 설치 OS 2단계 — 판정 코어 하나(Windows 는 빌드 · 모르는 배포판은 이름 그대로) · 지원 상태 기준 표는 공식 출처만 · 어플라이언스는 경고에서 따로 · 원인 미상 분해
 
 ## 본문
 
@@ -675,6 +676,30 @@
   37회차: 값별 개수 표기는 `값 (N대)`(`topText`) — 숫자로 끝나는 값('Red Hat Enterprise Linux 9 9' · '17763.6293 511')이 판 · 빌드처럼 읽혔다.
   모르는 키도 중복을 센다(받은 키의 둘째 값 → dups · partial · 원문, 버린 키는 한 번만 셈). 상태 글의 쉬는 VM 수는 오류 · 예산 건너뜀 · 일부만 읽음 · 정상 분기 전부에.
   **어플라이언스 = OVF 제품 정보(vapp)가 있는 VM 만** — 확장이 관리하는 VM(managedBy: 복제본 · vCLS)은 '확장 관리' 로 따로 센다. 묶음 키는 `JSON.stringify([…])`(값 안 구분자로 합쳐지지 않게).
-- 남긴 것(다음 단계): 판정 코어(종류 · 버전 · Windows 빌드 → 릴리스) · Summary OS 합계 전환 · VM 성격(일반 / 어플라이언스 / 시스템 VM)과 수동 지정 · EOL · SQLite 저장 · 게스트 조회 스캐너를 '보고 없는 VM 만' 으로.
-  Windows 의 실제 보고 글자 · 값 안 이스케이프 규칙은 **실측 전**이다(데모 생성기의 Windows 값은 가정).
+- ~~남긴 것(다음 단계): 판정 코어 · … · EOL~~ — **v3.62 에서 판정 코어 · 지원 상태 · 원인 미상 분해를 했다(아래 절)**. 남은 것은 아래 절 끝.
+  ~~Windows 의 실제 보고 글자는 실측 전~~ — 2026-12-01 운영 실측으로 확인했다(`docs/design/real-os/measured-2026-12-01.md` — `distroVersion` 은 전부 '10.0', 빌드는 `buildNumber` · `kernelVersion` · 이름의 'Build').
   회귀 `server/test/realOs354.test.js`.
+
+### (v3.62.0 추가) 실제 설치 OS 2단계 — 판정 코어 · 지원 상태 · 원인 미상 분해(설계 `docs/design/real-os/README.md` §9 · 사용자 결정 2026-12-01)
+
+- **판정 코어 하나** `inventory/osIdentity.js identifyOs` — Tools 보고 → 종류(`OS_KINDS`) · 버전 행 · 포인트(행을 가르지 않는 세부) · 에디션 · 연장 커널 표식.
+  버전 행 단위(사용자 결정 '그대로'): Rocky · Alma · RHEL · Oracle 마이너 · SLES 'SP' · Ubuntu YY.MM(+LTS) · Windows Server 릴리스 · Windows 10/11 기능 판(LTSC 는 채널 이름) · CentOS · Debian 주 버전 · Photon major.minor.
+  **Windows 는 빌드로 가른다**(빌드가 이름을 이긴다 — 이름은 게스트가 고칠 수 있다 · 빌드 22000 이상은 이름이 'Windows 10' 이어도 11) · 표에 없는 빌드는 버전 null(지어내지 않는다).
+  **모르는 배포판은 'Other' 로 뭉치지 않는다** — kind null · 보고된 이름 그대로(`classify.unclassified` — 화면 '분류하지 못한 이름'). 새 배포판은 `NAME_PREFIX` · `CPE_KIND` 에 더하고 시험 MEASURED 에 실측 줄을 넣는다.
+  외부 입력이라 정규식 대신 앞머리 비교 · 한 번 훑는 숫자 스캐너(`numParts`) · 길이 먼저 자르기(시험 M — 입력은 재기 전에 만든다: 만드는 시간이 판정 시간을 가렸다).
+- **설정값과 다름** — `configKindOf(guestFullName)` · `configDiffers`: 종류가 다르거나(일반 리눅스 'Other …Linux' · 'Other' 포함) 설정값이 말한 주 버전 · 릴리스와 다르면 true.
+  'CentOS 4/5/6/7' 은 목록 · '2016 or later' 는 하한 · '(64-bit)' 의 64 는 버전이 아니다. 설정값 못 읽음 · 실제 종류 모름은 null → `configUnread` 로 따로(같다 · 다르다로 단정하지 않는다).
+  설정값은 **비교에만** 쓴다 — 종류를 가르는 근거가 아니다(실측: Rocky 923대 중 760대가 RHEL · 기타 Linux 로 설정).
+- **지원 상태** `inventory/osLifecycle.js lifecycleOf` — 상태 키 `LIFE_STATUS`(웹 `LIFE_ORDER` 와 시험 대조). 기준 표 `LIFECYCLE` 은 포탈에 실린다(실행 중 인터넷 조회 없음) ·
+  **공식 출처로 확인한 날짜만** 넣고 출처는 `docs/design/real-os/lifecycle-sources.md`(시험 G 가 종류마다 절이 있는지 본다) · 표에 없는 버전은 '기준 없음'(지원 중으로 채우지 않는다).
+  날짜는 그날 UTC 23:59:59 까지. 최신 마이너는 **표와 함대에서 본 가장 높은 마이너 중 큰 값**(표가 낡아도 새 마이너가 보이면 옛 마이너를 '지원 중' 이라 하지 않는다) ·
+  마이너가 없는 보고는 'minorUnknown' · 연장 지원 커널(TuxCare `tuxcare` · `.els`)은 끝났거나 최신 마이너가 아니어도 'extendedKernel' · RHEL EUS 는 note 로(가입 여부를 알 수 없다) ·
+  Windows 10/11 은 Enterprise · Education · IoT 와 그 밖 에디션의 끝이 다르다(`endOther`). 릴리스마다 `LIFECYCLE_AS_OF` 와 표를 갱신한다.
+- **어플라이언스는 지원 상태 경고에서 따로 센다**(사용자 결정 1 — 제조사 제품 업데이트로만 OS 가 올라간다). 행 · 요약의 상태 수에는 일반 VM 만, 어플라이언스 수는 따로. 설정값 비교는 어플라이언스도 센다.
+- **원인 미상 분해**(사용자 결정 3 '먼저') `otherBreakdown` — 모집단은 켜짐 · 템플릿 아님 · Tools 11.2 이상 실행 · 물어본 VM 중 보고 있음과 사유 'other' 뿐(원인을 이미 아는 사유는 넣지 않는다).
+  칸: vCenter · ESXi 판(**(vCenter, 호스트 이름)으로** — 다른 vCenter 의 같은 이름을 섞지 않고, 같은 이름이 두 판이면 못 읽음) · Tools major.minor · VM 하드웨어 판 · 설정 OS 계열.
+  못 읽은 값은 null 한 칸('못 읽음' — 0 이나 다른 값에 섞지 않는다). 칸마다 30개 · 잘라낸 수. 원인을 **단정하지 않는다**(화면 문구) — 몰린 칸을 보여 줄 뿐이다.
+  라우트는 같은 범위의 호스트만 넘긴다(`scopedOsProbe` — 범위 밖 vCenter 의 호스트 판을 쓰지 않는다 · 시험 L).
+- 점검 JSON 판 17. 화면은 `web/src/views/tools/RealOsClassify.jsx`(점검 카드 안 — 새 요청 없음).
+- 남긴 것(다음 단계): Summary OS 합계 · Guest OS 목록 화면을 판정 코어 기준으로(시안 ①②④ · 4단계) · VM 성격 수동 지정 · SQLite 최신 표(3단계) · 게스트 조회 보완(5단계).
+  회귀 `server/test/realOs362.test.js`.

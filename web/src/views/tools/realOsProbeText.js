@@ -294,3 +294,8 @@ export function missRateText(e) {
   const total = (e.missing || 0) + (e.reported || 0);
   return total > 0 ? pct(e.missing || 0, total) : '—';
 }
+
+/** 기준 표 행의 확인 등급(서버 osLifecycle.js grade) — 원문을 직접 열지 못한 값은 밝힌다. official · 없음은 null(덧붙이지 않음). */
+export function gradeText(grade) {
+  return grade === 'indirect' ? '간접 확인' : null;
+}

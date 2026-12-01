@@ -51,13 +51,13 @@ const CPE_KIND = Object.freeze({
   'fedoraproject:fedora': 'fedora', 'canonical:ubuntu': 'ubuntu', 'debian:debian_linux': 'debian', 'vmware:photon_os': 'photon',
 });
 
-// Windows 빌드 → 릴리스(사용자 확인 2026-12-01 실측 — Windows 는 distroVersion 이 모두 '10.0' 이라 빌드로 가른다).
+// Windows 빌드 → 릴리스(2026-12-01 실측 — Windows 는 distroVersion 이 모두 '10.0' 이라 빌드로 가른다). 대응표의 출처는 docs/design/real-os/lifecycle-sources.md.
 const WIN_SERVER_BUILD = Object.freeze({ 6001: '2008', 6002: '2008', 7600: '2008 R2', 7601: '2008 R2', 9200: '2012', 9600: '2012 R2', 14393: '2016', 17763: '2019', 20348: '2022', 26100: '2025' });
 const WIN10_BUILD = Object.freeze({
   10240: '1507', 10586: '1511', 14393: '1607', 15063: '1703', 16299: '1709', 17134: '1803', 17763: '1809', 18362: '1903', 18363: '1909',
   19041: '2004', 19042: '20H2', 19043: '21H1', 19044: '21H2', 19045: '22H2',
 });
-const WIN11_BUILD = Object.freeze({ 22000: '21H2', 22621: '22H2', 22631: '23H2', 26100: '24H2', 26200: '25H2' });
+const WIN11_BUILD = Object.freeze({ 22000: '21H2', 22621: '22H2', 22631: '23H2', 26100: '24H2', 26200: '25H2', 26300: '26H2', 28000: '26H1' });
 // LTSC · LTSB 채널은 기능 업데이트 판이 아니라 채널 이름으로 지원 기한이 정해진다.
 const WIN_LTSC_BUILD = Object.freeze({ 10240: 'LTSB 2015', 14393: 'LTSB 2016', 17763: 'LTSC 2019', 19044: 'LTSC 2021', 26100: 'LTSC 2024' });
 
@@ -268,18 +268,20 @@ export function identifyOs(detail) {
  * 'Other 4.x or later Linux' 같은 일반 리눅스는 kind 'other-linux', 'Other (32-bit)' 는 'other' — 어느 배포판과도 같은 종류가 아니다.
  */
 export function configKindOf(guestFullName) {
-  const s = txt(guestFullName);
-  if (!s || s.toLowerCase() === 'unknown') return null;
+  const s0 = txt(guestFullName);
+  if (!s0 || s0.toLowerCase() === 'unknown') return null;
+  // 'Microsoft ' 접두는 있어도 없어도 같다(vCenter 는 붙이고 · 사람이 적은 값 · 데모는 없다).
+  const s = s0.toLowerCase().startsWith('microsoft ') ? s0.slice(10) : s0;
   const low = s.toLowerCase();
-  if (low.startsWith('microsoft windows server')) {
-    const y = numParts(s, 'microsoft windows server'.length)[0];
+  if (low.startsWith('windows server')) {
+    const y = numParts(s, 'windows server'.length)[0];
     const release = y >= 2000 && y <= 2099 ? `${y}${low.includes(' r2') ? ' R2' : ''}` : null;
     if (low.includes('or later')) return { kind: 'windows-server', minRelease: y || null };
     return { kind: 'windows-server', release };
   }
-  if (low.startsWith('microsoft windows 11')) return { kind: 'windows-11' };
-  if (low.startsWith('microsoft windows 10')) return { kind: 'windows-10' };
-  if (low.startsWith('microsoft windows')) return { kind: 'windows-other' };
+  if (low.startsWith('windows 11')) return { kind: 'windows-11' };
+  if (low.startsWith('windows 10')) return { kind: 'windows-10' };
+  if (low.startsWith('windows')) return { kind: 'windows-other' };
   const withMajors = (kind, from) => {
     // 'CentOS 4/5/6/7' · 'Red Hat Enterprise Linux 9' — 빗금으로 이은 주 버전 목록.
     const majors = [];

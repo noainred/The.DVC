@@ -442,8 +442,13 @@ export function buildClassify(entries, now = Date.now()) {
     const vkey = id.version ?? '';
     let v = k.versions.get(vkey);
     if (!v) {
-      v = { version: id.version, rank: verRank(id), count: 0, poweredOn: 0, appliance: 0, managed: 0, configDiff: 0, configUnread: 0, els: 0, status: zeroStatus(), end: life.end, extEnd: life.extEnd, note: life.note, latest: life.latest, points: new Map(), editions: new Map() };
+      v = { version: id.version, rank: verRank(id), count: 0, poweredOn: 0, appliance: 0, managed: 0, configDiff: 0, configUnread: 0, els: 0, status: zeroStatus(), end: life.end, extEnd: life.extEnd, note: life.note, latest: life.latest, grade: life.grade, fromEls: !!id.elsKernel, endMixed: false, points: new Map(), editions: new Map() };
       k.versions.set(vkey, v);
+    } else if (v.fromEls && !id.elsKernel) {
+      // 행의 기한 · 설명은 연장 커널이 아닌 VM 기준으로(연장 커널 VM 은 els 수로 따로 밝힌다) — 첫 VM 이 연장 커널이었으면 바꾼다.
+      Object.assign(v, { end: life.end, extEnd: life.extEnd, note: life.note, latest: life.latest, grade: life.grade, fromEls: false });
+    } else if (!id.elsKernel && life.end !== v.end) {
+      v.endMixed = true;   // 같은 버전 행인데 끝이 다르다(Windows 클라이언트 에디션) — 화면이 '에디션에 따라 다름' 으로 밝힌다
     }
     for (const o of [k, v]) {
       o.count += 1;
@@ -465,7 +470,7 @@ export function buildClassify(entries, now = Date.now()) {
       kind: k.kind, name: k.name, family: k.family, count: k.count, poweredOn: k.poweredOn, appliance: k.appliance, managed: k.managed,
       configDiff: k.configDiff, configUnread: k.configUnread, status: k.status,
       versions: vers.slice(0, KIND_VER_MAX).map((v) => {
-        const o = { version: v.version, count: v.count, poweredOn: v.poweredOn, appliance: v.appliance, managed: v.managed, configDiff: v.configDiff, configUnread: v.configUnread, els: v.els, status: v.status, end: v.end, extEnd: v.extEnd, note: v.note, latest: v.latest };
+        const o = { version: v.version, count: v.count, poweredOn: v.poweredOn, appliance: v.appliance, managed: v.managed, configDiff: v.configDiff, configUnread: v.configUnread, els: v.els, status: v.status, end: v.end, extEnd: v.extEnd, note: v.note, latest: v.latest, grade: v.grade, endMixed: v.endMixed };
         putTop(o, 'points', v.points); putTop(o, 'editions', v.editions);
         return o;
       }),

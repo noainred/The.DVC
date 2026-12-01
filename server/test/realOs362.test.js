@@ -8,7 +8,7 @@ import { identifyOs, configKindOf, configDiffers, numParts, numText, baseName, O
 import { lifecycleOf, LIFECYCLE, LIFE_STATUS, LIFECYCLE_AS_OF } from '../src/inventory/osLifecycle.js';
 import { buildOsProbe, buildClassify, PROBE_SCHEMA } from '../src/inventory/osProbe.js';
 import { scopedOsProbe } from '../src/routes/admin/opsSettings.js';
-import { lifeBadges, lifeDateText, configDiffText, dimValueText, missRateText, LIFE_TEXT, LIFE_ORDER, LIFE_TONE, DIM_TEXT } from '../../web/src/views/tools/realOsProbeText.js';
+import { lifeBadges, lifeDateText, configDiffText, dimValueText, missRateText, gradeText, LIFE_TEXT, LIFE_ORDER, LIFE_TONE, DIM_TEXT } from '../../web/src/views/tools/realOsProbeText.js';
 
 const W = (pretty, kernel, build) => ({ familyName: 'Windows', distroName: 'Windows', distroVersion: '10.0', prettyName: pretty, kernelVersion: kernel, buildNumber: build, architecture: 'X86', bitness: '64' });
 const L = (distroName, distroVersion, prettyName, kernelVersion = null) => ({ familyName: 'Linux', distroName, distroVersion, prettyName, kernelVersion, architecture: 'X86', bitness: '64' });
@@ -155,6 +155,10 @@ test('E vCenter 설정값 — 종류 · 주 버전 목록 · or later · (64-bit
   assert.deepEqual(configKindOf('Other 4.x or later Linux (64-bit)'), { kind: 'other-linux' });
   assert.deepEqual(configKindOf('Other (32-bit)'), { kind: 'other' });
   assert.deepEqual(configKindOf('Debian GNU/Linux 12 (64-bit)'), { kind: 'debian', majors: [12] });
+  // 'Microsoft ' 접두가 없는 값(사람이 적은 값 · 데모)도 같은 종류
+  assert.deepEqual(configKindOf('Windows Server 2019'), { kind: 'windows-server', release: '2019' });
+  assert.deepEqual(configKindOf('Windows 10 (64-bit)'), { kind: 'windows-10' });
+  assert.equal(configDiffers(identifyOs(MEASURED[2][0]), configKindOf('Windows Server 2019')), false);
   assert.equal(configKindOf('unknown'), null);
   assert.equal(configKindOf(''), null);
   assert.equal(configKindOf(null), null);
@@ -168,10 +172,12 @@ test('E vCenter 설정값 — 종류 · 주 버전 목록 · or later · (64-bit
 // 시험용 기준 표 — 실제 표(LIFECYCLE)와 별개로 판정 규칙만 고정한다.
 const T = {
   rocky: { policy: 'latestMinor', majors: { 9: { end: '2032-05-31', latestMinor: 6 }, 8: { end: '2029-05-31', latestMinor: 10 } } },
-  rhel: { policy: 'latestMinor', extName: 'ELS', majors: { 9: { end: '2032-05-31', latestMinor: 6, eus: { 4: '2026-04-30', 2: '2025-05-31' } }, 7: { end: '2024-06-30', extEnd: '2028-06-30' } } },
+  rhel: { policy: 'latestMinor', majors: { 9: { end: '2032-05-31', latestMinor: 6, eus: { 4: '2026-04-30', 2: '2025-05-31' } }, 7: { end: '2024-06-30', ext: [{ name: 'ELS', end: '2028-06-30' }] }, 8: { end: '2020-01-01', ext: [{ name: 'ELS', end: null }] } } },
   centos: { policy: 'major', majors: { 7: { end: '2024-06-30' } } },
-  ubuntu: { policy: 'version', versions: { '20.04 LTS': { end: '2025-05-31', extEnd: '2030-04-30', extName: 'ESM' } } },
-  'windows-10': { policy: 'version', versions: { 1909: { end: '2022-05-10', endOther: '2021-05-11' }, '22H2': { end: '2025-10-14', extEnd: '2028-10-10', extName: 'ESU' } } },
+  debian: { policy: 'major', majors: { 12: { end: '2028-06-30', softEnd: '2026-07-11', softNote: 'LTS' } } },
+  ubuntu: { policy: 'version', versions: { '20.04 LTS': { end: '2025-05-31', ext: [{ name: 'ESM', end: '2030-04-30' }, { name: 'Legacy', end: '2035-04-30' }] } } },
+  photon: { policy: 'version', versions: { '3.0': { state: 'ended', grade: 'official' }, '5.0': { state: 'active' } } },
+  'windows-10': { policy: 'version', versions: { 1909: { end: '2022-05-10', endOther: '2021-05-11' }, '22H2': { end: '2025-10-14', ext: [{ name: 'ESU', end: '2028-10-10' }] }, 'LTSC 2021': { end: '2027-01-12', endIot: '2032-01-13' } } },
 };
 const at = (d) => Date.parse(`${d}T12:00:00Z`);
 
@@ -205,11 +211,29 @@ test('F 지원 상태 판정 — 경계일 · 유료 연장 · 최신 마이너 
   assert.equal(lifecycleOf(r94, { now: at('2026-12-01'), table: T }).note, null);
   // RHEL 7 — 표준 끝 · 유료 연장 남음
   const r7 = lifecycleOf(id(L('Red Hat Enterprise Linux Server', '7.9', 'Red Hat Enterprise Linux Server 7.9 (Maipo)')), { now: at('2026-12-01'), table: T });
-  assert.equal(r7.status, 'standardEnded'); assert.equal(r7.note, 'ELS 가입 시 2028-06-30 까지');
+  assert.equal(r7.status, 'standardEnded'); assert.equal(r7.note, 'ELS 가입 시 2028-06-30 까지'); assert.equal(r7.extEnd, '2028-06-30');
   assert.equal(lifecycleOf(id(L('Red Hat Enterprise Linux Server', '7.9', 'x')), { now: at('2029-01-01'), table: T }).status, 'ended');
-  // Ubuntu ESM
-  assert.equal(lifecycleOf(id(L('Ubuntu', '20.04', 'Ubuntu 20.04.6 LTS')), { now: at('2026-12-01'), table: T }).status, 'standardEnded');
-  assert.equal(lifecycleOf(id(L('Ubuntu', '20.04', 'Ubuntu 20.04.6 LTS')), { now: at('2025-01-01'), table: T }).status, 'supported');
+  // 끝나는 날을 모르는 유료 연장은 끝나지 않은 것으로(있다는 것만) — 'ended' 로 단정하지 않는다
+  const r8 = lifecycleOf(id(L('Red Hat Enterprise Linux', '8.10', 'x')), { now: at('2026-12-01'), table: T });
+  assert.equal(r8.status, 'standardEnded'); assert.equal(r8.note, 'ELS — 끝나는 날은 기준 표에 없습니다'); assert.equal(r8.extEnd, null);
+  // Ubuntu — 연장 단계가 둘: ESM 이 끝나면 다음 단계(Legacy)
+  const u = (d) => lifecycleOf(id(L('Ubuntu', '20.04', 'Ubuntu 20.04.6 LTS')), { now: at(d), table: T });
+  assert.equal(u('2026-12-01').status, 'standardEnded'); assert.equal(u('2026-12-01').note, 'ESM 가입 시 2030-04-30 까지'); assert.equal(u('2026-12-01').extEnd, '2035-04-30');
+  assert.equal(u('2031-01-01').note, 'Legacy 가입 시 2035-04-30 까지');
+  assert.equal(u('2036-01-01').status, 'ended');
+  assert.equal(u('2025-01-01').status, 'supported');
+  // Debian — 정규 보안 지원이 끝나면 LTS 기간 note(지원 중)
+  const deb = (d) => lifecycleOf(id(L('Debian GNU/Linux', '12', 'Debian GNU/Linux 12 (bookworm)')), { now: at(d), table: T });
+  assert.equal(deb('2026-01-01').note, null); assert.equal(deb('2026-12-01').note, 'LTS'); assert.equal(deb('2026-12-01').status, 'supported');
+  // Photon — 날짜 없이 공식 상태만(끝나는 날을 지어내지 않는다)
+  const ph = (v) => lifecycleOf(id(L('VMware Photon OS', v, 'VMware Photon OS/Linux')), { now: at('2026-12-01'), table: T });
+  assert.equal(ph('3.0').status, 'ended'); assert.equal(ph('3.0').end, null); assert.equal(ph('3.0').grade, 'official');
+  assert.equal(ph('5.0').status, 'supported'); assert.equal(ph('4.0').status, 'unknown');
+  // IoT LTSC 는 끝이 다르다
+  const iot = id(W('Windows 10 IoT Enterprise LTSC 2021, 64-bit (Build 19044.5000)', '19044.5000', '19044'));
+  assert.equal(iot.version, 'LTSC 2021');
+  assert.equal(lifecycleOf(iot, { now: at('2028-01-01'), table: T }).status, 'supported');
+  assert.equal(lifecycleOf(id(W('Windows 10 Enterprise LTSC 2021, 64-bit (Build 19044.5000)', '19044.5000', '19044')), { now: at('2028-01-01'), table: T }).status, 'ended');
   // Windows 10 — Enterprise 와 그 밖 에디션의 끝이 다르다
   const ent = id(W('Windows 10 Enterprise, 64-bit (Build 18363.657)', '18363.657', '18363'));
   const pro = id(W('Windows 10 Pro, 64-bit (Build 18363.657)', '18363.657', '18363'));
@@ -219,7 +243,7 @@ test('F 지원 상태 판정 — 경계일 · 유료 연장 · 최신 마이너 
   // 종류 모름 · 표 없음
   assert.equal(lifecycleOf(id(L('Kylin', '10', 'Kylin 10')), { table: T }).status, 'unknown');
   assert.equal(lifecycleOf(null, { table: T }).status, 'unknown');
-  assert.equal(lifecycleOf(id(L('Debian GNU/Linux', '12', 'Debian 12')), { table: T }).status, 'unknown');
+  assert.equal(lifecycleOf(id(L('Debian GNU/Linux', '11', 'Debian 11')), { table: T }).status, 'unknown');
   // 모든 결과 상태는 LIFE_STATUS 안
   for (const v of ['9.6', '9.4', '9', '10.0']) assert.ok(LIFE_STATUS.includes(lifecycleOf(R(v), { table: T }).status));
 });
@@ -234,10 +258,19 @@ test('G 실제 기준 표 — 형식 · 종류 키 · 날짜 · 출처 문서', 
     const recs = t.policy === 'version' ? Object.entries(t.versions || {}) : Object.entries(t.majors || {});
     assert.ok(recs.length > 0, kind);
     for (const [k, r] of recs) {
-      for (const f of ['end', 'extEnd', 'endOther', 'extEndOther']) if (r[f] != null) { assert.match(r[f], DATE, `${kind} ${k} ${f}`); assert.ok(Number.isFinite(Date.parse(r[f])), `${kind} ${k} ${f}`); }
+      assert.ok(['official', 'indirect'].includes(r.grade), `${kind} ${k} 확인 등급 없음`);
+      if (r.state) { assert.ok(['ended', 'active'].includes(r.state), `${kind} ${k}`); assert.equal(r.end, undefined, `${kind} ${k} 상태 행에 날짜`); continue; }
+      for (const f of ['end', 'endOther', 'endIot', 'softEnd']) if (r[f] != null) { assert.match(r[f], DATE, `${kind} ${k} ${f}`); assert.ok(Number.isFinite(Date.parse(r[f])), `${kind} ${k} ${f}`); }
       assert.ok(r.end, `${kind} ${k} end 없음`);
-      if (r.extEnd) assert.ok(r.extEnd > r.end, `${kind} ${k} 연장이 표준보다 앞`);
+      let prev = r.end;
+      for (const st of r.ext || []) {
+        assert.ok(typeof st.name === 'string' && st.name, `${kind} ${k} 연장 이름`);
+        if (st.end == null) continue;
+        assert.match(st.end, DATE); assert.ok(st.end > prev, `${kind} ${k} 연장 단계가 앞 단계보다 앞`); prev = st.end;
+      }
+      if (r.softEnd) assert.ok(r.softEnd < r.end, `${kind} ${k} softEnd`);
       for (const e of Object.values(r.eus || {})) assert.match(e, DATE);
+      if (t.policy === 'latestMinor') assert.ok(r.latestMinor == null || Number.isSafeInteger(r.latestMinor), `${kind} ${k}`);
     }
     // 출처 문서에 그 종류의 절이 있어야 한다(날짜만 있고 근거가 없는 표가 되지 않게)
     assert.ok(src.includes(`\`${kind}\``), `lifecycle-sources.md 에 ${kind} 절 없음`);
@@ -302,6 +335,28 @@ test('I 분류 결과 — 어플라이언스는 상태 경고에서 따로 · �
   assert.deepEqual(c.unclassified.map((u) => [u.name, u.version, u.count]), [['Kylin Linux Advanced Server', '10', 1]]);
   // 함대 최신: 9.6 이 보였으므로 9.4 의 latest 는 적어도 9.6
   if (v94.latest) assert.ok(Number(v94.latest.split('.')[1]) >= 6);
+});
+
+test('I2 버전 행의 기한 — 연장 커널 VM 이 먼저 와도 일반 VM 기준 · 에디션마다 끝이 다르면 endMixed', () => {
+  const now = at('2026-12-01');
+  const els = { ...L('AlmaLinux', '9.2', 'AlmaLinux 9.2'), kernelVersion: '5.14.0-284.1101.el9_2.tuxcare.7.els15.x86_64' };
+  const c = buildClassify([
+    { id: identifyOs(els), on: true, appliance: false, managed: false, diff: false },
+    { id: identifyOs(L('AlmaLinux', '9.2', 'AlmaLinux 9.2')), on: true, appliance: false, managed: false, diff: false },
+  ], now);
+  const v = c.kinds[0].versions[0];
+  assert.equal(v.els, 1); assert.equal(v.status.extendedKernel, 1); assert.equal(v.status.notLatestMinor, 1);
+  assert.equal(v.note, LIFECYCLE.alma.minorNote);   // 연장 커널 설명이 아니라 일반 VM 설명
+  const w = buildClassify([
+    { id: identifyOs(W('Windows 10 Enterprise, 64-bit (Build 18363.657)', '18363.657', '18363')), on: true, appliance: false, managed: false, diff: false },
+    { id: identifyOs(W('Windows 10 Pro, 64-bit (Build 18363.657)', '18363.657', '18363')), on: true, appliance: false, managed: false, diff: false },
+  ], now).kinds[0].versions[0];
+  assert.equal(w.endMixed, true); assert.equal(w.end, '2022-05-10');
+  const same = buildClassify([
+    { id: identifyOs(W('Windows 10 Enterprise, 64-bit (Build 18363.657)', '18363.657', '18363')), on: true, appliance: false, managed: false, diff: false },
+    { id: identifyOs(W('Windows 10 Education, 64-bit (Build 18363.657)', '18363.657', '18363')), on: true, appliance: false, managed: false, diff: false },
+  ], now).kinds[0].versions[0];
+  assert.equal(same.endMixed, false);
 });
 
 test('J 원인 미상 분해 — 모집단 · 칸 · 못 읽음 · 같은 이름 다른 판 · 정렬 · 범위 밖 호스트', () => {
@@ -390,6 +445,9 @@ test('N 화면 문구 — 상태 배지 순서 · 기한 · 설정값 · 분해 
   assert.equal(missRateText({ missing: 1, reported: 3 }), '25%');
   assert.equal(missRateText({ missing: 0, reported: 0 }), '—');
   assert.deepEqual(Object.keys(DIM_TEXT).sort(), ['configFamily', 'esxi', 'hw', 'tools', 'vcenter']);
+  assert.match(gradeText('indirect'), /간접 확인/);
+  assert.equal(gradeText('official'), null);
+  assert.equal(gradeText(null), null);
 });
 
 test('O 데모 — 원인 미상은 옛 ESXi 에 몰리고 분류하지 못한 이름이 나온다', async () => {
