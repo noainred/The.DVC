@@ -184,3 +184,27 @@ test('R10L-1: 화면 검색 키(web rackView.js serialSearchKey)는 서버 비�
     assert.equal(V.serialSearchKey(s), L.serialKeyOf(s), JSON.stringify(s));
   }
 });
+
+test('R10L-1: 서버의 주 시리얼이 서버 아닌 장비의 주 시리얼 · 다른 서버의 추가 시리얼과만 겹치면 잇는다(잇지 않는 것은 서버 둘의 주 시리얼뿐) · 겹침은 양쪽에', async () => {
+  const registry = await import(`${S}/idrac/registry.js`);
+  registry.importServers([{ id: 'ls1', name: 'ls1', host: 'https://bmc-ls1.mgmt.example', username: 'root', password: 'x', serviceTag: 'LSRV0001', vcenterId: 'vc-a' }], 'merge');
+  const k = await okOp({ op: 'rack.add', roomId: W.room, rev: (await call('GET /tools/rack/room/:id', { user: ADMIN, params: { id: W.room } })).body.rev, rack: { name: 'K1', heightU: 42 } });
+  let rev = k.rev;
+  const add = async (label, u, extra) => { const r = await okOp({ op: 'place.add', rackId: k.id, rev, place: { face: 'full', uStart: u, uSize: 1, label, ...extra } }); rev = r.rev; return r.id; };
+  const srv = await add('srv', 1, { kind: 'server', serial: 'LSRV0001' });
+  const sto = await add('sto', 2, { kind: 'storage', serial: 'TMPSTO01' });
+  const s2 = await add('srv2', 3, { kind: 'server', serial: 'OTHER001', extraSerials: ['TMPEXT01'] });
+  const d = await R.openRackDb();
+  d.prepare('UPDATE rack_place SET serial = ? WHERE id = ?').run('ＬＳＲＶ０００１', sto);                       // 서버 아닌 장비의 **주** 시리얼(변이 T13)
+  d.prepare('UPDATE rack_place SET extra_serials = ? WHERE id = ?').run(JSON.stringify(['LSRV-0001']), s2);   // 다른 **서버**의 추가 시리얼(변이 T14)
+  await R._resyncForTest();
+  const ix = await R.placedSerialIndex('kr');
+  assert.ok(!ix.serverDups.has('lsrv0001'), JSON.stringify([...ix.serverDups]));
+  const room = (await call('GET /tools/rack/room/:id', { user: ADMIN, params: { id: W.room } })).body;
+  const by = (id) => room.places.find((x) => x.id === id);
+  assert.equal(by(srv).linkState, 'linked', '서버의 주 시리얼은 하나뿐 — 잇는다');
+  assert.deepEqual(by(srv).serialDupWith, ['S › R › K1 · srv2', 'S › R › K1 · sto']);
+  assert.deepEqual(by(sto).serialDupWith, ['S › R › K1 · srv', 'S › R › K1 · srv2']);
+  assert.equal(by(s2).linkState, 'not-found', 'srv2 는 자기 주 시리얼(OTHER001)로');
+  for (const id of [srv, sto, s2]) { rev = (await okOp({ op: 'place.remove', id, rev })).rev; }
+});
