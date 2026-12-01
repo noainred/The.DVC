@@ -150,8 +150,12 @@ export function registerCvpPath(api) {
       const y = createYielder(15);
       let t = null;
       const prep = { g: linkGraph(topo.links), idx: ipc.idx };   // 라운드마다 다시 만들지 않는다(점검 성능 #1)
+      // 포트 채널 소속(멤버 포트 → 채널) — 'Port-Channel 로 나가는 경로' 를 멤버 포트의 LLDP 링크로 잇는다(반증 N1'). 못 읽으면 없이(사유 문구가 밝힌다)
+      const lagRows = await cdb.lagMembers();
+      const lagMap = new Map((lagRows.rows || []).filter(own).map((r) => [`${devKey(r.agent, r.cvpId, r.key)}\u0000${normPort(r.port)}`, r.lag]));
+      const lagOf = (dev, port) => lagMap.get(`${dev}\u0000${normPort(port)}`) || null;
       for (let round = 0; round <= HOPS_MAX; round++) {
-        t = tracePath({ a: ends[0], b: ends[1], prep, l3, l3Read, names, norm: normPort });
+        t = tracePath({ a: ends[0], b: ends[1], prep, l3, l3Read, names, norm: normPort, lagOf });
         if (!t.needs.length) break;
         for (const d of t.needs) {
           const m = metaByDev.get(d);

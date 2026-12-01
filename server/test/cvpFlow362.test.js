@@ -133,13 +133,38 @@ test('설정 — 받을 주소는 엣지로 내려보내지 않는다(반증 W2)
   const bak = JSON.stringify({ enabled: true, sflowPort: 6343, ipfixPort: 4739, bind: '10.0.0.5', fineHours: 24, extraSources: [] });
   const out = RR.reconcileFlowSettingsText(bak, cur);
   const j = JSON.parse(out.text);
-  assert.deepEqual([j.enabled, j.sflowPort, j.ipfixPort, j.bind, j.fineHours], [false, 0, 0, '0.0.0.0', 24], '수신 칸은 지금 값 · 보관은 백업 값');
-  assert.deepEqual(out.heldReceive.sort(), ['IPFIX 포트', 'sFlow 포트', '받을 주소', '수신 켜기'].sort());
+  assert.deepEqual([j.enabled, j.sflowPort, j.ipfixPort, j.bind, j.fineHours], [false, 0, 0, '10.0.0.5', 24], '넓히는 칸은 지금 값 · 좁히는 받을 주소(와일드카드 → 특정) · 보관은 백업 값');
+  assert.deepEqual(out.heldReceive.sort(), ['IPFIX 포트', 'sFlow 포트', '수신 켜기'].sort());
+  // 좁히는 값은 백업을 따른다(반증 W1' — 포트 0 = 끔) · 넓히는 받을 주소(특정 → 와일드카드)는 지금 값
+  const nar = RR.reconcileFlowSettingsText(JSON.stringify({ enabled: true, ipfixPort: 0, bind: '0.0.0.0' }), JSON.stringify({ enabled: true, ipfixPort: 4739, bind: '10.1.1.5' }));
+  assert.deepEqual([JSON.parse(nar.text).ipfixPort, JSON.parse(nar.text).bind], [0, '10.1.1.5']);
+  assert.deepEqual(nar.heldReceive, ['받을 주소']);
   // 지금도 켜져 있으면 켜짐 유지 · 같은 값이면 그대로
   const on = RR.reconcileFlowSettingsText(JSON.stringify({ enabled: true, sflowPort: 6343 }), JSON.stringify({ enabled: true, sflowPort: 6343 }));
   assert.deepEqual(on.heldReceive, []);
   // 지금 파일을 못 읽으면 꺼짐
   assert.equal(JSON.parse(RR.reconcileFlowSettingsText(bak, '{손상').text).enabled, false);
+});
+
+test('하루 묶음 — 날짜 오프셋을 바꿔도 하루 행을 지우지 않는다 · 겹치는 날은 묶지 않는다 · 조회는 경계를 넘는 하루 행 앞에서 시간 행으로(반증 F5\'\')', async () => {
+  const D = 86_400_000;
+  const base = A.localDayStart(Date.UTC(2026, 0, 20, 12));
+  // 옛 오프셋 하루 행(9시간 어긋남) 3개를 직접 둔다
+  for (let i = 0; i < 3; i++) await ST.writeBucket({ agent: 'tzA', res: 86_400, ts: base - (5 - i) * D + 9 * 3600_000, node: { bytes: 1000, tops: {} }, at: 1 });
+  // 그 사이 시간 행이 오고 그 날이 dirty → 겹치므로 묶지 않는다 · 옛 행은 그대로
+  const hourTs = base - 4 * D + 3 * 3600_000;
+  await ST.writeBucket({ agent: 'tzA', res: 3600, ts: hourTs, node: { bytes: 50, tops: {} }, dirty: true, at: 2 });
+  const r = await ST.rollDays({ now: base + 2 * D });
+  assert.equal(r.skippedOverlap, 1);
+  const days = await ST.rangeBuckets({ res: 86_400, from: base - 10 * D, to: base + D, agents: new Set(['tzA']) });
+  assert.equal(days.rows.length, 3, '옛 하루 행은 지우지 않는다(연쇄 · 0 으로 바꾸기 없음)');
+  assert.equal(days.rows.reduce((a, x) => a + x.bytes, 0), 3000);
+  // 조회 계획: 하루 부분 끝(b)을 넘는 하루 행이 있으면 그 행부터 시간 행으로
+  const plan = { parts: [{ res: 86_400, from: base - 10 * D, to: base - 3 * D }, { res: 3600, from: base - 3 * D, to: base }], approx: true };
+  const cut = RT.cutAtCrossing(plan, [base - 5 * D + 9 * 3600_000, base - 4 * D + 9 * 3600_000]);
+  assert.equal(cut.parts[0].to, base - 4 * D + 9 * 3600_000);
+  assert.equal(cut.parts[1].from, base - 4 * D + 9 * 3600_000);
+  assert.equal(RT.cutAtCrossing(plan, [base - 6 * D]).parts[0].to, base - 3 * D, '넘지 않으면 그대로');
 });
 
 test('하루 경계 — 포탈 날짜 코어(고정 오프셋)라 서버 시간대 · 서머타임과 무관(반증 F5 · F5\')', () => {

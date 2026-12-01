@@ -29,9 +29,15 @@ export function reconcileFlowSettingsText(backupText, currentText) {
   const heldReceive = [];
   const curOn = curObj?.enabled === true;
   if (b.enabled === true && !curOn) { out.enabled = false; heldReceive.push('수신 켜기'); }
+  // 좁히는 값은 백업을 따른다(포트 0 = 끔 · 와일드카드 → 특정 주소 — 반증 W1'), 넓히거나 옆으로 바꾸는 값만 지금 값으로
+  const WILD = new Set(['0.0.0.0', '::']);
+  const narrows = (k, bv, cv) => (k === 'bind'
+    ? typeof bv === 'string' && (cv === '::' ? !WILD.has(bv) || bv === '0.0.0.0' : cv === '0.0.0.0' && !WILD.has(bv) && !bv.includes(':'))
+    : bv === 0);
   for (const [k, label] of [['sflowPort', 'sFlow 포트'], ['ipfixPort', 'IPFIX 포트'], ['bind', '받을 주소']]) {
     const cv = curObj ? curObj[k] : undefined;
     if (JSON.stringify(b[k]) === JSON.stringify(cv)) continue;
+    if (cv !== undefined && narrows(k, b[k], cv)) continue;
     if (cv === undefined) delete out[k]; else out[k] = cv;
     if (b[k] !== undefined) heldReceive.push(label);
   }

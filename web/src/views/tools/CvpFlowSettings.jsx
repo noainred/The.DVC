@@ -43,6 +43,7 @@ export default function CvpFlowSettings() {
   const edgeOverwritten = data.node === 'edge' && !data.edgeLocal;
   const locked = !!data.loadError || edgeOverwritten;
   const bad = flowFormIssues(form, L, data.portMin);
+  const otpNeed = data.otpRequired !== false;   // 서버가 아니라고 할 때만 묻지 않는다(인증이 꺼진 포탈)
   const widens = widensForm(s, form);
   const save = () => run(async () => requireChanged(await putJson('/tools/cvp/flow/settings', { ...flowSettingsPayload(form), ...(widens ? { otp: saveOtp.trim() } : {}) })), (r) => savedText(r, data.node));
   const dropSource = (x) => run(async () => requireChanged(await putJson('/tools/cvp/flow/settings', { extraSources: (s.extraSources || []).filter((y) => !(y.src === x.src && y.node === x.node)).map((y) => ({ src: y.src, node: y.node })) })), `‘${x.src}’(${x.nodeLabel}) 를 뺐습니다.`);
@@ -93,9 +94,9 @@ export default function CvpFlowSettings() {
       </div>
       {bad.length > 0 && <div style={{ fontSize: 12.5, color: TONE.red }}>{bad.join(' · ')}</div>}
       <div style={ROW}>
-        {widens && <input className="input" value={saveOtp} onChange={(e) => setSaveOtp(e.target.value)} placeholder="본인 OTP 6자리" aria-label="저장 OTP" inputMode="numeric" autoComplete="one-time-code" style={{ width: 150 }} disabled={locked} />}
-        <button type="button" className="btn" onClick={save} disabled={busy || locked || bad.length > 0 || (widens && !saveOtp.trim())}>{busy ? '저장 중…' : '저장'}</button>
-        {widens && <span style={NOTE}>켜기 · 포트 열기 · 받을 주소 바꾸기는 UDP 포트를 여는 쓰기라 소유자 등급 + 본인 OTP 가 필요합니다.</span>}
+        {widens && otpNeed && <input className="input" value={saveOtp} onChange={(e) => setSaveOtp(e.target.value)} placeholder="본인 OTP 6자리" aria-label="저장 OTP" inputMode="numeric" autoComplete="one-time-code" style={{ width: 150 }} disabled={locked} />}
+        <button type="button" className="btn" onClick={save} disabled={busy || locked || bad.length > 0 || (widens && otpNeed && !saveOtp.trim())}>{busy ? '저장 중…' : '저장'}</button>
+        {widens && <span style={NOTE}>{otpNeed ? '켜기 · 포트 열기 · 받을 주소 바꾸기는 UDP 포트를 여는 쓰기라 소유자 등급 + 본인 OTP 가 필요합니다.' : '켜기 · 포트 열기 · 받을 주소 바꾸기는 소유자 등급 쓰기입니다(이 포탈은 인증이 꺼져 있어 OTP 를 묻지 않습니다).'}</span>}
       </div>
       <b style={{ fontSize: 13 }}>더한 송신원({(s.extraSources || []).length}/{data.sourcesMax ?? '—'})</b>
       {(s.extraSources || []).length ? (
@@ -112,8 +113,8 @@ export default function CvpFlowSettings() {
           {(data.nodes || []).map((n) => <option key={`sn|${n.node}`} value={n.node}>{n.label || n.node || '중앙 직접'}</option>)}
         </Select>
         <input className="input" value={form.newSource} onChange={(e) => set('newSource', e.target.value)} placeholder={`IPv4 · IPv4/${data.sourcePrefixMin ?? 8}~32 · IPv6 주소`} aria-label="더할 송신원" style={{ flex: '1 1 200px', minWidth: 0, maxWidth: 260 }} disabled={locked} />
-        <input className="input" value={otp} onChange={(e) => setOtp(e.target.value)} placeholder="본인 OTP 6자리" aria-label="OTP" inputMode="numeric" autoComplete="one-time-code" style={{ width: 150 }} disabled={locked} />
-        <button type="button" className="btn" onClick={addSource} disabled={busy || locked || !String(form.newSource || '').trim() || !otp.trim()}>더하기</button>
+        {otpNeed && <input className="input" value={otp} onChange={(e) => setOtp(e.target.value)} placeholder="본인 OTP 6자리" aria-label="OTP" inputMode="numeric" autoComplete="one-time-code" style={{ width: 150 }} disabled={locked} />}
+        <button type="button" className="btn" onClick={addSource} disabled={busy || locked || !String(form.newSource || '').trim() || (otpNeed && !otp.trim())}>더하기</button>
       </div>
       {msg && (msg.ok ? <div style={{ fontSize: 13, color: TONE.green }}>{msg.text}</div> : <ErrorBox error={msg.err} />)}
     </div>

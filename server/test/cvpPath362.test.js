@@ -343,6 +343,18 @@ test('경로 — 다음 홉 주소 없이 인터페이스만 있는 경로는 �
   assert.equal(t3.gaps.length, 0);
 });
 
+test('경로 — 포트 채널로 나가는 경로는 멤버 포트의 LLDP 링크로 잇는다 · 못 이으면 논리 인터페이스라고 밝힌다(반증 N1\')', () => {
+  const po = new Map([['leaf1', { routes: [{ ...routeTo('10.3.0.0/24', [{ ip: null, intf: 'Port-Channel10' }]), type: 'static' }] }],
+    ['spine1', { routes: [{ ...routeTo('10.3.0.0/24', [{ ip: '10.0.0.9', intf: 'Ethernet2' }]), type: 'bgp' }] }]]);
+  const ipsP = [...IPS, ip('leaf2', 'Ethernet49/1', '10.0.0.9', 31)];
+  const lagOf = (dev, port) => (dev === 'leaf1' && port === 'Ethernet49/1' ? 'Port-Channel10' : null);
+  const t = PT.tracePath({ a: end('A', '10.1.0.5', 'leaf1', 'Ethernet5'), b: end('B', '10.3.0.6', 'leaf2', 'Ethernet6'), links: LINKS, ips: ipsP, l3: po, lagOf });
+  assert.equal(t.paths[0].hops[1].dev, 'spine1', '멤버 포트(Ethernet49/1)의 링크로 spine1 에 잇는다');
+  assert.equal(t.paths[0].hops[0].outPort, 'Ethernet49/1');
+  const t2 = PT.tracePath({ a: end('A', '10.1.0.5', 'leaf1', 'Ethernet5'), b: end('B', '10.3.0.6', 'leaf2', 'Ethernet6'), links: LINKS, ips: ipsP, l3: po });
+  assert.match(t2.gaps.find((g) => g.kind === 'outside').reason, /논리 인터페이스/);
+});
+
 test('경로 끝 — 같은 스위치의 다른 포트에 붙은 두 NIC 는 모호(반증 N2) · 같은 MAC 두 포트(MLAG)는 모호 아님', () => {
   const e = (port, mac, src = 'fdb') => ({ agent: '', cvpId: 'c', key: 'k1', hostname: 'leaf1', port, mac, basis: 'lldp', sources: [src] });
   assert.equal(RT.endOf({ kind: 'ip', ip: '10.1.0.5' }, { edge: [e('Ethernet7', 'm2', 'cvp'), e('Ethernet5', 'm1')] }).ambiguous, 2);

@@ -97,12 +97,20 @@ export function countShortest(g, from, to) {
   return dist.has(to) ? Math.min(BRANCH_COUNT_MAX, cnt.get(to)) : 0;
 }
 
-/** 경로 표의 나가는 인터페이스로 이웃 장비에 바로 닿는 링크(순수) — 없으면 null. */
-export function linkVia(g, from, to, outIntf, norm) {
-  if (!outIntf) return null;
-  const want = norm(outIntf);
-  return (g.get(from) || []).find((e) => e.to === to && e.outPort && norm(e.outPort) === want) || null;
+/** 링크의 나가는 포트가 경로 표의 인터페이스와 같은가(순수) — 포트 채널이면 멤버 포트의 링크도 같다(lagOf(dev, port) → 채널 이름 · 반증 N1'). */
+export function portMatches(dev, outPort, intf, norm, lagOf = null) {
+  if (!outPort || !intf) return false;
+  const want = norm(intf);
+  if (norm(outPort) === want) return true;
+  const lag = lagOf ? lagOf(dev, outPort) : null;
+  return !!lag && norm(lag) === want;
 }
+/** 경로 표의 나가는 인터페이스로 이웃 장비에 바로 닿는 링크(순수) — 없으면 null. */
+export function linkVia(g, from, to, outIntf, norm, lagOf = null) {
+  if (!outIntf) return null;
+  return (g.get(from) || []).find((e) => e.to === to && portMatches(from, e.outPort, outIntf, norm, lagOf)) || null;
+}
+const LOGICAL = /^(port-?channel|po\d|vlan|vxlan|loopback|tunnel)/i;
 
 /** 경로 뒤에 구간을 잇는다 — 이음 장비가 같으면 앞 홉의 나가는 포트를 구간 첫 홉의 것으로 채운다(순수 — 새 배열). */
 export function joinSeg(path, seg) {
@@ -233,7 +241,7 @@ export function pickOwner(owners, cur, vrf, { g, scopeOf = defaultScopeOf, ignor
  * @returns {{ status:'ok'|'partial'|'unknown', mode:'l2'|'l3'|null, paths:Array<{hops:Array<object>, complete:boolean, gaps:Array<object>}>,
  *   gaps:Array<object>, steps:Array<object>, notes:string[], ecmp:{found:number, drawn:number, more:boolean}, needs:string[], bSide?:Array<object> }}
  */
-export function tracePath({ a, b, links = [], ips = [], prep = null, l3 = new Map(), l3Read = null, names = new Map(), norm = (x) => String(x || '').toLowerCase(), scopeOf = defaultScopeOf } = {}) {
+export function tracePath({ a, b, links = [], ips = [], prep = null, l3 = new Map(), l3Read = null, names = new Map(), norm = (x) => String(x || '').toLowerCase(), scopeOf = defaultScopeOf, lagOf = null } = {}) {
   const notes = []; const steps = []; const needs = new Set();
   const nm = (d) => names.get(d) || d;
   const gap = (kind, at, reason, extra = {}) => ({ kind, at, reason, ...extra });
@@ -316,11 +324,15 @@ export function tracePath({ a, b, links = [], ips = [], prep = null, l3 = new Ma
       if (!intfVias.length) { done({ gap: gap('no-nexthop', nm(cur), `${nm(cur)} 경로 ${r.prefix} 의 다음 홉을 읽지 못했습니다`) }); return; }
       for (const v of intfVias) {
         // 그 인터페이스의 LLDP 이웃이 CVP 장비면 그 장비로 잇고, 아니면 그 포트에서 끊는다(포트 뒤는 알 수 없다)
-        const nb = (g.get(cur) || []).find((e) => e.outPort && norm(e.outPort) === norm(v.intf));
+        const nb = (g.get(cur) || []).find((e) => portMatches(cur, e.outPort, v.intf, norm, lagOf));
         if (nb) explore(nb.to, vrf, [...chain, { dev: cur, nextDev: nb.to, via: 'route', outIntf: v.intf, nh: null }], vis);
         else {
           found += 1;
-          if (branches.length < PATHS_MAX) branches.push({ chain: [...chain, { dev: cur, nextDev: null, via: 'route', outIntf: v.intf, nh: null }], end: { gap: gap('outside', nm(cur), `${nm(cur)} 경로 ${r.prefix} 는 다음 홉 주소 없이 ${v.intf} 로 나갑니다 — 그 포트의 LLDP 이웃이 CVP 장비가 아닙니다(방화벽 · 라우터 · 서버이거나 다음 홉 칸을 읽지 못함) — 그 뒤는 알 수 없습니다`, { nh: null, intf: v.intf }) } });
+          // 사유는 아는 만큼만: 논리 인터페이스(포트 채널 · VLAN 등)는 LLDP 가 멤버 포트에만 있어 이웃을 못 이었을 수 있다(반증 N1')
+          const why = LOGICAL.test(String(v.intf))
+            ? `${v.intf} 는 논리 인터페이스라 LLDP 로 이웃을 잇지 못했습니다(포트 채널 소속을 못 읽었거나 CVP 밖 장비 — 다음 홉 칸을 읽지 못했을 수도 있습니다)`
+            : `그 포트의 LLDP 이웃이 CVP 장비가 아닙니다(방화벽 · 라우터 · 서버이거나 다음 홉 칸을 읽지 못함)`;
+          if (branches.length < PATHS_MAX) branches.push({ chain: [...chain, { dev: cur, nextDev: null, via: 'route', outIntf: v.intf, nh: null }], end: { gap: gap('outside', nm(cur), `${nm(cur)} 경로 ${r.prefix} 는 다음 홉 주소 없이 ${v.intf} 로 나갑니다 — ${why} — 그 뒤는 알 수 없습니다`, { nh: null, intf: v.intf }) } });
         }
         if (found >= BRANCH_COUNT_MAX) return;
       }
@@ -356,7 +368,7 @@ export function tracePath({ a, b, links = [], ips = [], prep = null, l3 = new Ma
     let broken = !!headGap;
     for (const c of br.chain) {
       if (broken || !c.nextDev) { if (!c.nextDev && hops.length) hops[hops.length - 1] = { ...hops[hops.length - 1], outPort: c.outIntf || hops[hops.length - 1].outPort || null }; continue; }
-      const direct = c.via !== 'vxlan' ? linkVia(g, c.dev, c.nextDev, c.outIntf, norm) : null;
+      const direct = c.via !== 'vxlan' ? linkVia(g, c.dev, c.nextDev, c.outIntf, norm, lagOf) : null;
       const seg = direct ? [{ dev: c.dev, inPort: null, outPort: direct.outPort }, { dev: c.nextDev, inPort: direct.inPort, outPort: null, linkKind: direct.kind }] : (shortestPaths(g, c.dev, c.nextDev, { max: 1 })[0] || null);
       if (!seg) { pg.push(gap('no-link', `${nm(c.dev)} → ${nm(c.nextDev)}`, `다음 홉 장비(${nm(c.nextDev)})로 가는 LLDP 링크를 찾지 못했습니다`)); broken = true; continue; }
       if (c.via === 'vxlan' && seg.length > 2) underlayNote = true;

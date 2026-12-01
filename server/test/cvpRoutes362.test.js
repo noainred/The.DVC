@@ -71,6 +71,7 @@ test('① 넓히는 저장(켜기)은 소유자 등급 + OTP · 좁히는 저장
   const n = await req('PUT', '/tools/cvp/flow/settings', { fineHours: 24 });
   assert.equal(n.s, 200, '보관 바꾸기는 관리자 쓰기');
   assert.equal(n.j.settings.fineHours, 24);
+  assert.equal((await req('GET', '/tools/cvp/flow/settings')).j.otpRequired, true, '인증이 켜진 포탈 — 화면이 OTP 칸을 연다');
   who = ADMIN;     // 소유자지만 OTP 미등록 → OTP 게이트까지 간다
   const o = await req('PUT', '/tools/cvp/flow/settings', { enabled: true });
   assert.equal(o.s, 403);

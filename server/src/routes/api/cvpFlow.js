@@ -172,6 +172,19 @@ function explain(dim, k, { names, corps, devByExp, portsByDev, admin }) {
   return { src: end(a), dst: end(b), proto: p === '' ? null : Number(p), svc: sv === '' ? null : Number(sv) };
 }
 
+/**
+ * 하루 묶음 부분의 끝을 경계를 넘는 하루 행 앞으로 당긴다(순수 — 반증 F5''). 날짜 오프셋을 바꾼 뒤에는 옛 하루 행(다른 자정)이 하루 · 시간 부분의 경계(b)를 넘을 수 있다 —
+ *   그 행부터는 시간 행으로 읽는다(하루 행과 시간 행이 같은 시간을 두 번 세지 않게). dailyTs = 하루 부분 [from, to) 의 하루 행 시작들.
+ */
+export function cutAtCrossing(plan, dailyTs = []) {
+  const p0 = plan.parts[0]; const p1 = plan.parts[1];
+  if (!p0 || p0.res !== 86_400 || !p1) return plan;
+  const cross = dailyTs.filter((t) => t + 86_400_000 > p0.to);
+  if (!cross.length) return plan;
+  const cut = Math.max(p0.from, Math.min(...cross));
+  return { ...plan, parts: [{ ...p0, to: cut }, { ...p1, from: Math.min(p1.from, cut) }], cut };
+}
+
 /** 노드 고르기(점검 정직 H1): 'a:<엣지 이름>' = 그 노드('a:' = 중앙 직접) · 없거나 '*' = 전부. 빈 값이 질의에서 빠져 '전부' 가 되던 것을 막는다. */
 export function nodeOf(q) { return typeof q === 'string' && q.startsWith('a:') ? q.slice(2, 130) : null; }
 
@@ -238,7 +251,12 @@ export function registerCvpFlow(api) {
       const labels = nodeLabels(servers);
       const corpsOf = agentCorps(servers);
       const agents = agentQ == null ? null : new Set([agentQ]);
-      const plan = planRange(RANGES[range], { now, edge: isEdge(), edgeHourlyDays: s.edgeHourlyDays, dailyDays: s.centralDailyDays });
+      let plan = planRange(RANGES[range], { now, edge: isEdge(), edgeHourlyDays: s.edgeHourlyDays, dailyDays: s.centralDailyDays });
+      if (plan.parts[0].res === 86_400 && plan.parts[1]) {
+        const d0 = await fstore.rangeBuckets({ res: 86_400, from: plan.parts[0].from, to: plan.parts[0].to, agents });
+        if (d0.unavailable) return { status: 503, body: DB_DOWN };
+        plan = cutAtCrossing(plan, d0.rows.map((r) => r.ts));
+      }
       // 구간 합계 먼저 — 몇 노드가 들어 있는지 보고, 둘 이상이면 노드별 키로 합친다(법인끼리 같은 사설 주소를 한 줄로 합치지 않게 — 점검 정직 M6)
       const buckets = [];
       for (const p of plan.parts) {
@@ -410,7 +428,9 @@ export function registerCvpFlow(api) {
     const st = loadFlowSettings();
     res.json({ ok: true, settings: { ...st, extraSources: st.extraSources.map((e) => sourceView(e, labels, true)) }, limits: FLOW_LIMITS, portMin: PORT_MIN,
       // 송신원을 둘 노드(엣지 = 그 법인 엣지 · '' = 중앙 직접) — 더하기 화면의 고르기
-      nodes: isEdge() ? [] : [...labels.values()].map((x) => ({ node: x.agent, label: x.label })), sourcesMax: SOURCES_MAX, sourcePrefixMin: SOURCE_PREFIX_MIN, node: isEdge() ? 'edge' : 'central',
+      nodes: isEdge() ? [] : [...labels.values()].map((x) => ({ node: x.agent, label: x.label })),
+      // 넓히는 저장 · 송신원 더하기에 본인 OTP 가 필요한가(ownOtpGate 와 같은 판정 — 인증이 꺼진 포탈은 묻지 않는다)
+      otpRequired: !!config.auth?.enabled, sourcesMax: SOURCES_MAX, sourcePrefixMin: SOURCE_PREFIX_MIN, node: isEdge() ? 'edge' : 'central',
       // 엣지는 중앙 값을 pull 로 받아 덮는다 — 엣지 화면 저장은 다음 pull 에 사라진다(CVP_SETTINGS_LOCAL=1 이면 현장 값 유지)
       ...(isEdge() ? { edgeLocal: String(process.env.CVP_SETTINGS_LOCAL || '') === '1' } : {}),
       ...(loadError ? { loadError: { reason: capStr(String(loadError.reason || ''), 300) } } : {}) });

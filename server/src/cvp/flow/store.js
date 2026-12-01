@@ -345,7 +345,7 @@ export async function rollDays({ now = Date.now(), graceMs = 2 * 3600_000, maxDa
   const due = conn.prepare('SELECT agent, day FROM flow_dirty ORDER BY day LIMIT ?').all(maxDays * 4)
     .filter((d) => Number(d.day) < today && now >= nextDay(Number(d.day)) + graceMs).slice(0, maxDays);
   const y = createYielder(15);
-  let made = 0;
+  let made = 0; let skipped = 0;
   for (const d of due) {
     const day = Number(d.day); const end = nextDay(day);
     const bs = conn.prepare("SELECT * FROM flow_bucket WHERE agent=? AND res=3600 AND exporter='' AND ts>=? AND ts<?").all(d.agent, day, end);
@@ -369,23 +369,21 @@ export async function rollDays({ now = Date.now(), graceMs = 2 * 3600_000, maxDa
       node.other[dim] = (node.other[dim] || 0) + m.rest;
     }
     const hours = Math.round((end - day) / 3600_000);
-    // 날짜 경계 오프셋(PORTAL_TZ_OFFSET_MIN)을 바꾼 뒤: 이 날과 **겹치는** 옛 하루 행(다른 자정 기준)을 지우고, 그 행이 덮던 날들을 다시 묶는다(반증 F5 —
-    //   예전에는 고정 24시간 창으로 지우기만 해 남는 시간이 빠졌다). 겹침 = 옛 행 [ts, ts+24h) 와 [day, end) 가 만남(오프셋이 고정이라 하루는 24시간).
-    for (const old of conn.prepare("SELECT ts FROM flow_bucket WHERE agent=? AND res=86400 AND exporter='' AND ts>? AND ts<? AND ts<>?").all(d.agent, day - 86_400_000, end, day)) {
-      const o = Number(old.ts);
-      conn.prepare('DELETE FROM flow_bucket WHERE agent=? AND res=86400 AND ts=?').run(d.agent, o);
-      conn.prepare('DELETE FROM flow_top WHERE agent=? AND res=86400 AND ts=?').run(d.agent, o);
-      for (const t of [o, o + 86_400_000 - 1]) {
-        const k = localDayStart(t);
-        if (k !== day && k < today) conn.prepare('INSERT OR REPLACE INTO flow_dirty (agent, day, at) VALUES (?,?,?)').run(d.agent, k, now);
-      }
+    // 날짜 경계 오프셋(PORTAL_TZ_OFFSET_MIN)을 바꾼 뒤 이 날과 **겹치는** 옛 하루 행(다른 자정 기준)이 있으면 이 날은 묶지 않는다 — 하루 행은 **지우지 않는다**
+    //   (반증 F5'' — 지우고 이웃 날을 다시 묶던 것이 연쇄로 번져, 시간 행이 이미 지워진 옛날의 하루 행을 0 으로 바꿨다 · 되돌릴 수 없음).
+    //   그 날의 시간은 시간 행 보관 동안 시간 행으로 보이고, 조회는 경계를 넘는 옛 하루 행 앞에서 시간 행으로 바꿔 읽는다(routes/api/cvpFlow.js — 중복 없음).
+    const overlap = conn.prepare("SELECT COUNT(*) AS n FROM flow_bucket WHERE agent=? AND res=86400 AND exporter='' AND ts>? AND ts<? AND ts<>?").get(d.agent, day - 86_400_000, end, day);
+    if (Number(overlap?.n || 0) > 0) {
+      conn.prepare('DELETE FROM flow_dirty WHERE agent=? AND day=?').run(d.agent, day);
+      skipped += 1;
+      continue;
     }
     await writeBucket({ agent: d.agent, res: RES.day, ts: day, node, throttled, partial: bs.length < hours || partialHours > 0, coverMs: cover, approx: true, at: now });
     conn.prepare('DELETE FROM flow_dirty WHERE agent=? AND day=?').run(d.agent, day);
     made += 1;
     await y();
   }
-  return { made };
+  return { made, ...(skipped ? { skippedOverlap: skipped } : {}) };
 }
 /** 다음 현지 자정(서머타임 날도 맞게 — 날짜 더하기). */
 /** 다음 하루 시작(포탈 날짜 경계 — 고정 오프셋이라 늘 24시간 · agg.localDayStart 와 같은 코어). */
