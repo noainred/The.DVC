@@ -6,7 +6,7 @@ import { fetchJson, _pollFetchForTest, retryWaitMs } from '../../api.js';
 import { persistent503Body } from '../../components/serviceDownText.js';
 import { _resetPerfClient } from '../../perfClient.js';
 
-const sat = (short, sources) => V.saturationText({ short, sources }).text;
+const sat = (short, sources, sourcesFor = short) => V.saturationText({ short, sources, sourcesFor }).text;   // 13회차 W13-4: 새 서버는 출처를 고른 담지 못한 수(sourcesFor)를 함께 준다
 const S = (source, vh, oh, vt = 0, ot = 0) => ({ source, values: vh + vt, only: oh + ot, valuesBy: { h: vh, t: vt }, onlyBy: { h: oh, t: ot } });
 const OLD = (source, values, only) => ({ source, values, only });   // 종류별 수가 없는 옛 응답
 
@@ -81,22 +81,17 @@ describe('12회차 LW12-5~7 · X12-2: 503 엿보기 — 재시도 간격 안에�
       const e = await fn({ timeoutMs: 3000, retries: 0 }).catch((x) => x);
       expect(n).toBe(1); expect(e.message).toBe('늦은 사유-1');
     }, 10000);
-    it(`[LW12-7 c · X14] ${name}: content-type 없음 · 대문자 JSON 의 지속 503 → 1번만 요청`, async () => {
+    it(`[LW12-7 c · X14 → 13회차] ${name}: 지속 503 은 머리(X-Portal-Retry: no)로 — content-type 없음 · 대문자 · 머리 값 대소문자와 무관하게 1번만 요청`, async () => {
       let n = 0;
-      globalThis.fetch = async () => { n += 1; return new Response(enc({ ok: false, code: 'maskUnavailable', reason: '못 읽음' }), { status: 503 }); };
+      globalThis.fetch = async () => { n += 1; return new Response(enc({ ok: false, code: 'maskUnavailable', reason: '못 읽음' }), { status: 503, headers: { 'X-Portal-Retry': 'no' } }); };
       const a = await fn({}).catch((x) => x);
       expect(n).toBe(1); expect(a.message).toBe('못 읽음');
       n = 0;
-      globalThis.fetch = async () => { n += 1; return new Response(enc({ ok: false, code: 'maskUnavailable', reason: '못 읽음' }), { status: 503, headers: { 'Content-Type': 'Application/JSON; Charset=UTF-8' } }); };
+      globalThis.fetch = async () => { n += 1; return new Response(enc({ ok: false, code: 'maskUnavailable', reason: '못 읽음' }), { status: 503, headers: { 'Content-Type': 'Application/JSON; Charset=UTF-8', 'x-portal-retry': ' NO ' } }); };
       await fn({}).catch((x) => x);
       expect(n).toBe(1);
     });
-    it(`[LW12-6 타협] ${name}: 지속 503 본문이 첫 간격(0.3초)보다 늦으면 한 번 더 요청하고 둘째 간격(0.6초) 안에서 알아본다 — 요청 2번`, async () => {
-      let n = 0;
-      globalThis.fetch = async () => { n += 1; return new Response(late({ ok: false, code: 'maskUnavailable', reason: '포화' }, 420), { status: 503, headers: { 'content-type': 'application/json' } }); };
-      const e = await fn({}).catch((x) => x);
-      expect(n).toBe(2); expect(e.message).toBe('포화');
-    }, 10000);
+    // 12회차 [LW12-6 타협](지속 본문이 0.3초보다 늦으면 요청 2번)은 13회차 구조 재설계로 사라졌다 — 늦은 본문도 1번(아래 13회차 시험 rackViewR13fix1201)
   }
   it('[X12-2] 원장이 바뀌는 중(ledgerBusy) 503 은 일시 오류 — 다시 시도한다', async () => {
     expect(persistent503Body({ ok: false, code: 'ledgerBusy', reason: '랙 원장이 바뀌는 중이라' })).toBe(false);

@@ -430,9 +430,13 @@ export function seenCapText(m) {
  *  ① 막힌 종류마다 그곳만 보내는 수 ≥ 담지 못한 수인 곳이 있으면 그곳 하나만 손대도 풀린다(앞 3곳 밖이어도 싣는다) ② 없고 함께 보내는 값이 많은 수집 서버가 있으면 '한 곳만 꺼서는 풀리지 않는다'
  *  ③ 그 밖 — 수집 서버가 있으면 많이 보내는 곳부터 · 중앙 등록부뿐이면 등록부 정리 · 목록이 없으면 원인 미상(9회차 F5).
  * 종류별 수가 없는 응답(옛 서버)에는 '하나만 꺼도 풀린다' 고 단정하지 않는다(합으로는 알 수 없다).
+ * 13회차 W13-4(재현 · 그 전부터): 서버는 종류마다 앞 10곳만 보내 그 밖의 '하나만 꺼도 풀리는 곳' 을 모른 채 '한 곳만 꺼서는 풀리지 않습니다' 라고 단정했다 —
+ *   서버가 그런 곳(막힌 종류를 다 푸는 곳 · 주소만 푸는 곳)을 순위와 무관하게 싣고 판정에 쓴 담지 못한 수를 `sourcesFor` 로 함께 준다. **`sourcesFor` 가 이 응답의
+ *   담지 못한 수와 같을 때만** '못 푼다' 를 단정한다(아니면 '알 수 없습니다'). 옛 응답(합만)은 목록이 꽉 차지 않았을 때(10곳 미만)만.
  * @returns {{ text: string } | null}
  */
 const SAT_KIND = { h: '주소', t: '태그' };
+const LEGACY_SOURCES_MAX = 10;   // 종류별 수가 없던 옛 서버가 싣던 보내는 곳 수의 상한(이만큼이면 잘렸을 수 있다)
 export function saturationText(m) {
   const n = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
   const shortBy = { h: n(m?.short?.h) ?? 0, t: n(m?.short?.t) ?? 0 };
@@ -452,18 +456,21 @@ export function saturationText(m) {
   const itemOf = (e) => (perKind
     ? `${nameOf(e)} ${kinds.map((k) => `${SAT_KIND[k]} ${e.x.valuesBy[k].toLocaleString()}건(그곳만 ${e.x.onlyBy[k].toLocaleString()})`).join(', ')}`
     : `${nameOf(e)} ${e.v.toLocaleString()}건${e.o != null ? `(그곳만 ${e.o.toLocaleString()})` : ''}`);
-  // '한 곳만 꺼서는 풀리지 않는다' 는 증명될 때만 — 종류별 수가 있으면 `enough` 가 없을 때, 옛 응답(합만)이면 모든 곳의 '그곳만' 합이 막힌 종류의 담지 못한 수 합보다 작을 때
+  // '한 곳만 꺼서는 풀리지 않는다' 는 증명될 때만 — 종류별 수가 있으면 서버가 판정에 충분한 목록을 줬고(`sourcesFor` = 이 담지 못한 수 · 13회차 W13-4) `enough` 가 없을 때,
+  //   옛 응답(합만)이면 목록이 꽉 차지 않았고(옛 서버는 많아야 10곳) 모든 곳의 '그곳만' 합이 막힌 종류의 담지 못한 수 합보다 작을 때
   //   (한 곳을 꺼서 풀리려면 막힌 종류마다 그곳만 ≥ 담지 못한 수라 합도 그 이상이어야 한다). 12회차 LW12-3(재현): 옛 응답에서 합으로 단정해 한 곳으로 풀리는 상태에 '풀리지 않습니다'.
   const shortSum = sum(shortBy);
-  const notOne = perKind ? !enough : list.length > 0 && list.every((e) => e.o != null && e.o < shortSum);
+  const decisive = perKind && n(m?.sourcesFor?.h) === shortBy.h && n(m?.sourcesFor?.t) === shortBy.t;
+  const notOne = perKind ? decisive && !enough : list.length > 0 && list.length < LEGACY_SOURCES_MAX && list.every((e) => e.o != null && e.o < shortSum);
   const shared = notOne && shown.some((e) => e.x.source !== 'central' && e.o != null && e.v - e.o > e.o);
   // 둘 다 막혔는데 주소를 한 곳이 다 풀면 — 그곳을 끄면 시리얼을 보는(전체 범위) 조회 계정은 열린다(12회차 LW12-4 — 재현: '풀리지 않는다' 만 말했다)
   const hostOne = !enough && perKind && kinds.length === 2 && kinds.includes('h')
     ? list.filter((e) => e.x.onlyBy.h >= shortBy.h).sort((a, b) => b.x.onlyBy.h - a.x.onlyBy.h || a.i - b.i)[0] || null : null;
   if (hostOne && !shown.includes(hostOne)) shown.push(hostOne);
   const srcAll = shown.map(itemOf).join(' · ');
+  // 그곳을 끄면 그곳만 보내는 태그도 빠진다 — 남는 태그 = 담지 못한 태그 − 그곳만 태그(13회차 W13-1 — 재현: 담지 못한 태그 전부를 남는다고 적었다 · `enough` 가 아니므로 늘 1건 이상)
   const partial = hostOne
-    ? ` 다만 ${hostOne.x.source === 'central' ? '중앙 등록부를 고치면' : `${nameOf(hostOne)} 하나만 고치거나 끄면`} 주소는 풀려(그곳만 주소 ${hostOne.x.onlyBy.h.toLocaleString()}건 ≥ ${shortBy.h.toLocaleString()}건) 전체 범위 조회 계정은 열립니다 — 범위가 정해진 조회 계정은 태그 ${shortBy.t.toLocaleString()}건이 남아 계속 열리지 않습니다.`
+    ? ` 다만 ${hostOne.x.source === 'central' ? '중앙 등록부를 고치면' : `${nameOf(hostOne)} 하나만 고치거나 끄면`} 주소는 풀려(그곳만 주소 ${hostOne.x.onlyBy.h.toLocaleString()}건 ≥ ${shortBy.h.toLocaleString()}건) 전체 범위 조회 계정은 열립니다 — 범위가 정해진 조회 계정은 태그 ${Math.max(1, shortBy.t - hostOne.x.onlyBy.t).toLocaleString()}건이 남아 계속 열리지 않습니다.`
     : '';
   let todo;
   if (enough) {
@@ -473,6 +480,7 @@ export function saturationText(m) {
       : ` ${nameOf(enough)} 하나만 고장을 고치거나 꺼도 풀립니다(${why}) — 그 뒤 지금 등록부에 없는 기록을 정리하세요.`;
   } else if (shared) todo = ' 한 곳만 꺼서는 풀리지 않습니다 — 같은 값을 여러 수집 서버가 함께 보냅니다. 같은 서버 목록을 올리는 수집 서버를 정리한 뒤, 지금 등록부에 없는 기록을 정리하세요.';
   else if (!perKind && !notOne && list.some((e) => e.x.source !== 'central')) todo = ' 종류별 수를 받지 못해 한 곳만 꺼서 풀리는지는 알 수 없습니다 — 보내는 값이 많은 곳부터 고장을 고치거나 끈 뒤, 지금 등록부에 없는 기록을 정리하세요.';
+  else if (perKind && !decisive && list.some((e) => e.x.source !== 'central')) todo = ' 보내는 곳 목록이 판정에 충분한지 알 수 없어 한 곳만 꺼서 풀리는지는 알 수 없습니다 — 보내는 값이 많은 곳부터 고장을 고치거나 끈 뒤, 지금 등록부에 없는 기록을 정리하세요.';
   else if (list.some((e) => e.x.source !== 'central')) todo = ' 보내는 값이 많은 곳부터 고장을 고치거나 끈 뒤, 지금 등록부에 없는 기록을 정리하세요.';
   else if (list.length) todo = ' 중앙 등록부에 잘못 들어간 주소 · 태그를 고친 뒤, 지금 등록부에 없는 기록을 정리하세요.';
   else todo = ' 보내는 곳을 알지 못했습니다 — 지금 등록부에 없는 기록을 정리하고, 계속되면 수집 서버들의 상태를 확인하세요.';

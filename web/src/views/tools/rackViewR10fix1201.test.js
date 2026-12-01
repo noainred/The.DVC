@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import * as V from './rackView.js';
 import { fetchJson } from '../../api.js';
+import { persistent503Body } from '../../components/serviceDownText.js';
 import { _resetPerfClient } from '../../perfClient.js';
 
 const here = path.dirname(new URL(import.meta.url).pathname);
@@ -88,7 +89,8 @@ describe('10회차 R10U-5: 가림 재료 503 은 다시 요청하지 않는다(�
   });
   afterEach(() => { globalThis.fetch = origFetch; });
   // 11회차 T11-1: 가짜 응답(json() 을 몇 번이든 읽게 해 주는)은 본문을 두 번 읽는 회귀를 감췄다 — 실제 Response 로
-  const resp503 = (body) => new Response(JSON.stringify(body), { status: 503, headers: { 'content-type': 'application/json' } });
+  // 서버는 지속 503 에 머리(X-Portal-Retry: no)를 단다(server/src/util/persistent503.js — 13회차 W13-2 구조 재설계) — 시험 응답도 같은 규칙으로
+  const resp503 = (body) => new Response(JSON.stringify(body), { status: 503, headers: { 'content-type': 'application/json', ...(persistent503Body(body) ? { 'X-Portal-Retry': 'no' } : {}) } });
   it('maskUnavailable 503 → 요청 1번 · 사유를 그대로 던진다', async () => {
     let n = 0;
     globalThis.fetch = async () => { n += 1; return resp503({ ok: false, code: 'maskUnavailable', reason: '가림 재료가 상한을 넘어 …' }); };

@@ -72,7 +72,8 @@ export function fleetAndMaterialServers() {
  */
 /** 서버 하나의 주소 재료(정리한 글 · 없으면 ''). */
 function hostOfServer(s) {
-  if (typeof s.host === 'string' && s.host) return cleanTag(s.host);
+  // 정리한 host 가 비면(공백 · 보이지 않는 글자뿐) id 규칙으로 넘어간다(13회차 M13-4 — 고장 · 악성 엣지가 host ' ' 로 올리면 id 의 FQDN 이 재료에서 빠졌다)
+  if (typeof s.host === 'string' && s.host) { const h = cleanTag(s.host); if (h) return h; }
   // host 없이 올라온 원격 서버는 id 가 관리 주소일 수 있다(2회차 점검 6) — 주소처럼 보이는 id(점 · 콜론이 든 것)만 넣는다.
   //   서비스 태그 같은 id 까지 '주소' 로 넣으면 시리얼을 볼 수 있는 계정에게도 그 태그가 가려진다(3회차 점검 5).
   if (s.id != null && /[.:]/.test(String(s.id))) return cleanTag(String(s.id));
@@ -209,7 +210,7 @@ export async function absorbFleet(all = null, { forceInv = false, out = null, pa
   if (index) job.index.add(index);   // 함께 타는 쪽(아직 시작 전) — 그 차례가 이 꼴의 색인도 베낀다
   const r = await awaitTurn(job);
   if (out) {
-    out.short = r.short; out.shortBy = { ...r.shortBy }; out.all = r.all; out.mat = r.mat; out.gen = r.gen;
+    out.short = r.short; out.shortBy = { ...r.shortBy }; out.all = r.all; out.mat = r.mat; out.gen = r.gen; out.ledger = r.ledger;
     out.ix = index && r.ix && (index === 'any' || (r.shortBy.h === 0 && (index === 'h' || r.shortBy.t === 0))) ? r.ix : null;
   }
   return r.gen;
@@ -217,6 +218,9 @@ export async function absorbFleet(all = null, { forceInv = false, out = null, pa
 async function runAbsorb(job, alive) {
   // 양보기는 등록부를 읽기 전에(읽기가 길면 곧바로 양보) — 운영 차례는 늘, 배열 차례는 넘겨받은 것만
   const pause = job.shared ? createYielder(15) : job.pause;
+  // 원장 쓰기 표식은 등록부를 읽기 **바로 앞**에서(13회차 L13-1 — 12회차 판은 차례를 기다리기 전에 잡아 기다린 시간만큼 다시 읽기 창이 넓었다):
+  //   이 표식 뒤의 원장 쓰기가 없으면, 읽은 글은 모두 이 등록부 읽기 앞에 쓰인 것이다(`routes/api/rack.js stableRead`). 함께 탄 요청은 이 차례의 표식을 쓴다.
+  const ledger = R.ledgerMark();
   // 차례가 온 뒤에 읽는다(이 읽기 앞에 기다리기 시작한 요청에게 '지금') · 재료는 합치기 전 원격 서버까지(`fleetAndMaterialServers` — 12회차 X12-1)
   const { all, mat } = job.shared ? fleetAndMaterialServers() : { all: job.all, mat: job.all };
   const inv = job.forceInv || Date.now() - _invAt >= INV_EVERY_MS;
@@ -235,7 +239,7 @@ async function runAbsorb(job, alive) {
     ix = indexOfState(await R.maskState());
     Promise.resolve(ix).catch(() => {});   // 기다리는 쪽이 모두 503 으로 끝나도 처리되지 않은 거절로 남지 않게
   }
-  return { gen, all, mat, short: res.short, shortBy: res.shortBy, ix };
+  return { gen, all, mat, short: res.short, shortBy: res.shortBy, ix, ledger };
 }
 
 /** 지금 등록부의 재료 집합(인벤토리 태그까지) — 기록 관리가 '지금 값' 을 가린다. `mat` = 재료를 모을 서버(`fleetAndMaterialServers().mat` · 흡수의 `out.mat`). */
@@ -370,9 +374,13 @@ export async function scopedSerialHostHit(texts, servers, pause = null, stats = 
  * 9회차 S9-5(재현): 서버별로 더하기만 해, 같은 목록을 올리는 두 수집 서버가 둘 다 맨 앞에 서고 1위를 꺼도 503 이 남았다 — `only` 를 더했다.
  * 10회차 R10U-1(재현): 9회차는 `only` 순으로 세워 조금 보내는 곳(1~3건)이 실제 원인(함께 올리는 큰 수집 서버)을 화면 앞 3곳에서 밀어냈다 — 순서는 `values`.
  * 10회차 R10U-2: 값마다 '종류\0값' 키를 새로 만들어 홍수에서 힙 정점이 2.4~6배였다 — 종류별 Map 에 원래 값 글을 키로 · 보내는 쪽은 번호로.
+ * 13회차 W13-4(재현 · 그 전부터): 앞 10곳 밖에 '그곳 하나만 꺼도 풀리는' 곳이 있으면 화면이 목록만 보고 '한 곳만 꺼서는 풀리지 않습니다' 라고 틀리게 단정했다 —
+ *   `short`(종류별 담지 못한 수)를 받으면 순위와 무관하게 ⓐ 막힌 종류마다 그곳만 ≥ 담지 못한 수인 곳 가운데 그곳만 합이 가장 큰 곳 ⓑ 두 종류가 다 막혔으면 주소만 푸는 곳 가운데
+ *   그곳만 주소가 가장 큰 곳을 더한다(화면이 고르는 곳과 같은 기준). 부르는 쪽은 응답에 `sourcesFor`(이 `short`)를 실어 화면이 '목록이 판정에 충분하다' 를 안다.
  * @param {object[]} all  재료를 모을 서버(`fleetAndMaterialServers().mat` · 흡수의 `out.mat`)  @param {{ hosts:Set, tags:Set }} st  `R.maskState()`(hosts · tags = 기록 파일의 값)
+ * @param {Function|null} pause  @param {{ h:number, t:number }|null} [short]
  */
-export async function materialSources(all, st, pause) {
+export async function materialSources(all, st, pause, short = null) {
   const names = []; const idOf = new Map();
   const srcNo = (name) => { let n = idOf.get(name); if (n === undefined) { n = names.length; names.push(name); idOf.set(name, n); } return n; };
   const by = { h: new Map(), t: new Map() };   // 값 → 보내는 쪽 번호 · 둘 이상이면 Set
@@ -406,7 +414,15 @@ export async function materialSources(all, st, pause) {
   const order = (a, b) => b.values - a.values || b.only - a.only || (a.source < b.source ? -1 : a.source > b.source ? 1 : 0);
   // 종류마다 앞 10곳(그 종류의 기여 순)을 합친다 — 막힌 종류가 하나뿐이면 다른 종류를 많이 보내는 곳이 그 종류의 원인을 밀어내지 않게(W11-1) · 싣는 순서는 합(기여) 순
   const topOf = (k) => rows.filter((x) => x.valuesBy[k] > 0).sort((a, b) => b.valuesBy[k] - a.valuesBy[k] || b.onlyBy[k] - a.onlyBy[k] || order(a, b)).slice(0, 10);
-  return [...new Set([...topOf('h'), ...topOf('t')])].sort(order);
+  const extra = [];
+  const blocked = ['h', 't'].filter((k) => Number(short?.[k]) > 0);
+  if (blocked.length) {
+    const best = (ok, score) => rows.filter(ok).sort((a, b) => score(b) - score(a) || order(a, b))[0];
+    const one = best((x) => blocked.every((k) => x.onlyBy[k] >= short[k]), (x) => blocked.reduce((a, k) => a + x.onlyBy[k], 0));
+    if (one) extra.push(one);
+    else if (blocked.length === 2) { const h = best((x) => x.onlyBy.h >= short.h, (x) => x.onlyBy.h); if (h) extra.push(h); }
+  }
+  return [...new Set([...topOf('h'), ...topOf('t'), ...extra])].sort(order);
 }
 /** 법인 원장 시리얼의 작은 색인(요청 안에서 법인마다 한 번). */
 export const corpTagIndexOf = (serials) => tagIndexOf(realTags(serials));
@@ -416,8 +432,59 @@ export async function corpTagIndexOfAsync(serials, pause) {
   for (const s of serials || []) { const t = cleanTag(s); if (usableTag(t)) usable.push(t); if ((++i & 1023) === 0) await pause(); }
   return tagIndexOfAsync(usable, pause);
 }
+/**
+ * 법인 원장 시리얼 색인 캐시(13회차 L13-1) — 열쇠 = 그 법인의 원장 표(`R.ledgerCorpLabel` — 핸들 · 전 법인 번호 · 그 법인 번호).
+ *   12회차 판은 시리얼을 가리는 조회 계정의 요청마다(다시 읽기마다) 법인 시리얼을 전부 읽어 색인을 새로 만들었다(5만 대 법인 1~2초) — 그만큼 다시 읽기 창이 넓었고
+ *   다른 법인의 쓰기 하나에도 그 일을 되풀이했다(재현: 목록 p50 1.4 → 14초 · 503 3/5).
+ *   ⓐ 표가 같으면 그 사이 그 법인 원장 · 시리얼 기록이 바뀌지 않았다 — 만들 때 표를 **먼저** 읽고 시리얼을 그 뒤에 읽으므로 색인은 그 표 때의 시리얼을 모두 담는다.
+ *   ⓑ 부르는 쪽이 넘기는 표(`label`)는 그 요청 흡수의 원장 표식에서 뽑은 것 — 캐시의 표와 **같을 때만** 꺼낸다(다르면 새로 — 새로 만든 색인의 표가 요청 표보다 새로우면
+ *      그 요청은 `stableRead` 가 어차피 다시 읽는다).
+ *   ⓒ 같은 표로 만드는 중이면 함께 기다린다 · 담은 시리얼 합이 `CORP_IDX_MAX` 를 넘으면 오래 쓰지 않은 법인부터 버린다(5만 개 약 5MB 실측).
+ *   ⓓ 자기 점검(`RACK_SELF_CHECK=1` — 랙 시험 전부)은 캐시에서 꺼낼 때마다 새로 만든 색인과 키 집합을 대조한다(번호를 올리지 않는 원장 쓰기 경로가 생기면 던진다).
+ */
+export const CORP_IDX_MAX = 200_000;
+let _corpIdxMax = CORP_IDX_MAX;
+const _corpIdx = new Map();        // 법인 → { label, idx, n }  (Map 순서 = 최근 사용 순)
+const _corpIdxBuild = new Map();   // 법인 → { label, p }
+let _corpIdxN = 0;
+let _corpIdxBuilds = 0;            // 만든 횟수(시험 · 진단)
+export async function corpSerialIndex(corpId, { label = null, pause = null } = {}) {
+  const c = String(corpId || '');
+  const want = label ?? R.ledgerCorpLabel(c);
+  const hit = _corpIdx.get(c);
+  if (hit && hit.label === want) {
+    _corpIdx.delete(c); _corpIdx.set(c, hit);   // 최근 사용으로
+    if (process.env.RACK_SELF_CHECK === '1') {
+      const fresh = corpTagIndexOf(await R.corpSerials(c));
+      if (R.ledgerCorpLabel(c) === want && (fresh.set.size !== hit.idx.set.size || [...fresh.set].some((k) => !hit.idx.set.has(k)))) {
+        throw new Error('[rack-material] 자기 점검: 법인 시리얼 색인 캐시가 원장과 다르다(원장 쓰기 번호를 올리지 않은 쓰기)');
+      }
+    }
+    return hit.idx;
+  }
+  const b = _corpIdxBuild.get(c);
+  if (b && b.label === want) return b.p;
+  const now = R.ledgerCorpLabel(c);   // 시리얼을 읽기 **앞**의 표(ⓐ)
+  _corpIdxBuilds += 1;
+  const p = (async () => {
+    const serials = await R.corpSerials(c, { pause });
+    const idx = pause ? await corpTagIndexOfAsync(serials, pause) : corpTagIndexOf(serials);
+    const old = _corpIdx.get(c);
+    if (old) { _corpIdxN -= old.n; _corpIdx.delete(c); }
+    _corpIdx.set(c, { label: now, idx, n: serials.length }); _corpIdxN += serials.length;
+    for (const [k, v] of _corpIdx) { if (_corpIdxN <= _corpIdxMax || k === c) break; _corpIdx.delete(k); _corpIdxN -= v.n; }
+    return idx;
+  })();
+  _corpIdxBuild.set(c, { label: now, p });
+  try { return await p; } finally { if (_corpIdxBuild.get(c)?.p === p) _corpIdxBuild.delete(c); }
+}
+/** 시험 전용 — 법인 시리얼 색인 캐시 상태. */
+export function _corpIdxStateForTest() { return { corps: [..._corpIdx.keys()], n: _corpIdxN, building: _corpIdxBuild.size, builds: _corpIdxBuilds }; }
+/** 시험 전용 — 캐시 상한(시리얼 합)을 바꾼다(없으면 기본). */
+export function _setCorpIdxMaxForTest(n = null) { _corpIdxMax = n ?? CORP_IDX_MAX; }
+
 /** 테스트 전용 — 색인 캐시를 버린다. */
-export function _dropIndexForTest() { _ix = null; _ixBuild = null; }
+export function _dropIndexForTest() { _ix = null; _ixBuild = null; _corpIdx.clear(); _corpIdxBuild.clear(); _corpIdxN = 0; }
 
 // ───────────────────────── 주기 흡수 ─────────────────────────
 /**

@@ -294,7 +294,7 @@ test('S11-4: 겹친 시리얼 — 색인 길(키 · 장비 id 만 읽고 겹친 
     }
     await R._resyncForTest();
     const ix = await R.placedSerialIndex('kr');   // RACK_SELF_CHECK=1 — 다르면 던진다
-    assert.ok(ix.keys.size > 0 && ix.sharedWith.size > 0, `회차 ${round}: 겹침이 있는 원장`);
+    assert.ok(ix.keys.size > 0 && ids.some((id) => ix.shared.has(id)), `회차 ${round}: 겹침이 있는 원장`);
   }
   for (const id of ids) db.prepare('UPDATE rack_place SET serial = ?, extra_serials = ? WHERE id = ?').run(`UNIQ${id}`, '[]', id);
   await R._resyncForTest();

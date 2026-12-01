@@ -122,7 +122,8 @@ export function analysisServersWithRemote(req) {
   return serversWithRemote(req, false).servers;
 }
 /**
- * `analysisServersWithRemote` 와 같은 목록(`servers`) + 그 목록을 만들며 **빠진 원격 서버**(`dropped` — 물리 키 합치기에서 진 쪽 · 중앙과 id 가 같은 쪽 · 같은 꼴로 해석)를 함께.
+ * `analysisServersWithRemote` 와 같은 목록(`servers`) + 그 목록을 만들며 **빠진 서버**(`dropped` — 물리 키 합치기에서 진 원격 서버 · 중앙과 id 가 같은 원격 서버 · 같은 꼴로 해석 ·
+ * 중앙 등록부의 OME 연결 — 13회차 M13-3)를 함께.
  * 랙 실장도 가림 재료(`rack/material.js`)가 쓴다 — 재료는 등록부에 올라온 관리 주소 **전부**여야 한다(12회차 X12-1 — 재현: 합치기 키가 서비스 태그라
  *   자리표시 태그('To Be Filled By O.E.M.' · 'None') 서버 여러 대 · 같은 장비를 다른 주소로 올린 엣지의 둘째 이후 관리 FQDN 이 재료에서 빠져 조회 계정에 원문으로 나갔다).
  * 목록 · 집계(서버 분석 · 연결)는 예전 그대로 `servers` 를 쓴다.
@@ -136,7 +137,8 @@ function serversWithRemote(req, wantDropped) {
   const idx = scanSiteIndex();
   const assign = getDatacenterAssign();
   const prep = (s) => withScanDatacenter(withMappedVc(s, tagMap), idx, assign);
-  const local = loadIdracRegistry().filter((s) => s.type !== 'ome').map(prep).filter(pred);
+  const registry = loadIdracRegistry();
+  const local = registry.filter((s) => s.type !== 'ome').map(prep).filter(pred);
   const seen = new Set(local.map((s) => String(s.id)));
   const all = remoteServersResolvedAll();
   const merged = dedupRemoteServers(all);
@@ -146,6 +148,8 @@ function serversWithRemote(req, wantDropped) {
     const kept = new Set(merged);
     for (const s0 of all) if (!kept.has(s0)) { const s = prep(s0); if (pred(s)) dropped.push(s); }
   }
+  // OME 연결(관리 콘솔)은 서버 목록 · 집계에서 빼지만 그 주소는 iDRAC 등록부의 관리 주소다 — 가림 재료에는 넣는다(13회차 M13-3 · 재료 경계 'iDRAC 등록부(중앙 + 원격)' 그대로)
+  if (wantDropped) for (const s of registry) if (s.type === 'ome' && pred(s)) dropped.push(s);
   return { servers: local.concat(remote), dropped };
 }
 

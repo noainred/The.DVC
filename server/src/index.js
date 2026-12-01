@@ -215,6 +215,7 @@ import { resumeInstallJobs, reserveInstallResumeLocks } from './bareos/install/j
 import { startStoragePush } from './storage/push.js';            // 엣지→중앙 스냅샷 push(v2.302)
 import { startStorageConfigPull } from './agent/storageConfigPull.js'; // 중앙→엣지 장비 배포 pull(v2.302)
 import { queryNormalizer } from './util/queryNormalize.js'; // v2.575 BUG-22
+import { persistent503Header } from './util/persistent503.js';
 import { setApp as archSetApp } from './portalcheck/archScan.js'; // v2.614 아키텍처 점검(마운트 게이트·BIG_JSON 을 app 에서 읽는다)
 
 const app = express();
@@ -223,6 +224,9 @@ app.disable('x-powered-by'); // v2.538: 'X-Powered-By: Express' 는 정보 노�
 // `?id[a]=1` 을 객체, `?id=a&id=b` 를 배열로 만들고 라우트는 문자열을 가정하므로 500 이 난다
 // (퍼징 실측 7경로 22건). ⚠ **모든 라우터보다 먼저** 있어야 한다 — 아래로 옮기지 말 것.
 app.use(queryNormalizer());
+// 랙 13회차 W13-2(구조 재설계): '다시 시도해도 같은 503' 을 응답 머리(`X-Portal-Retry: no`)로 — 웹은 본문을 엿보지 않고 머리로 재시도를 정한다.
+//   모든 라우터보다 먼저(뒤로 옮기면 그 앞에 붙은 라우터의 지속 503 이 머리 없이 나가 웹이 세 번 요청한다).
+app.use(persistent503Header());
 
 // 보안 응답 헤더(helmet 무의존 최소 세트) — 클릭재킹·MIME 스니핑·레퍼러 유출·전송보안.
 //

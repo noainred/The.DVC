@@ -3,10 +3,10 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as V from './rackView.js';
 import { fetchJson, _pollFetchForTest } from '../../api.js';
-import { serviceDownKind } from '../../components/serviceDownText.js';
+import { serviceDownKind, persistent503Body } from '../../components/serviceDownText.js';
 import { _resetPerfClient } from '../../perfClient.js';
 
-const sat = (short, sources) => V.saturationText({ short, sources }).text;
+const sat = (short, sources, sourcesFor = short) => V.saturationText({ short, sources, sourcesFor }).text;   // 13회차 W13-4: 새 서버는 출처를 고른 담지 못한 수(sourcesFor)를 함께 준다
 // 종류별 수를 가진 보내는 곳(서버 materialSources 꼴)
 const S = (source, vh, oh, vt = 0, ot = 0) => ({ source, values: vh + vt, only: oh + ot, valuesBy: { h: vh, t: vt }, onlyBy: { h: oh, t: ot } });
 
@@ -102,7 +102,8 @@ describe('11회차 T11-1 · A11-1 · O11-1: 503 본문 — 실제 Response(한 �
     globalThis.sessionStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
   });
   afterEach(() => { globalThis.fetch = origFetch; });
-  const json503 = (body) => new Response(JSON.stringify(body), { status: 503, headers: { 'content-type': 'application/json; charset=utf-8' } });
+  // 서버는 지속 503 에 머리(X-Portal-Retry: no)를 단다(server/src/util/persistent503.js — 13회차 W13-2 구조 재설계) — 시험 응답도 같은 규칙으로
+  const json503 = (body) => new Response(JSON.stringify(body), { status: 503, headers: { 'content-type': 'application/json; charset=utf-8', ...(persistent503Body(body) ? { 'X-Portal-Retry': 'no' } : {}) } });
   it('지속 503(maskUnavailable) → 요청 1번 · 메시지는 서버 사유 · 업그레이드 안내(gateway)로 바꾸지 않는다', async () => {
     let n = 0;
     globalThis.fetch = async () => { n += 1; return json503({ ok: false, code: 'maskUnavailable', reason: '가림 재료가 상한을 넘어 지금은 조회 계정에 원장을 보여 줄 수 없습니다' }); };
@@ -127,7 +128,7 @@ describe('11회차 T11-1 · A11-1 · O11-1: 503 본문 — 실제 Response(한 �
     expect(e.message).toBe('/tools/rack -> 503');
     expect(serviceDownKind(e.message, e)).toBe('gateway');
   }, 10000);
-  it('[A11-1] 머리만 오고 본문이 멈춘 503 — 재시도 판단은 엿보기 시한 안에서(시도마다 요청 시한까지 기다리지 않는다)', async () => {
+  it('[A11-1] 머리만 오고 본문이 멈춘 503 — 재시도 판단은 본문을 기다리지 않는다(시도마다 요청 시한까지 기다리지 않는다)', async () => {
     let n = 0;
     globalThis.fetch = async (url, init) => {
       n += 1;
@@ -139,7 +140,7 @@ describe('11회차 T11-1 · A11-1 · O11-1: 503 본문 — 실제 Response(한 �
     const ms = Date.now() - t0;
     expect(n).toBe(2);
     expect(e.status).toBe(503);
-    // 엿보기는 재시도 간격 0.3 안에서(12회차 LW12-6) + 마지막 시도 요청 시한 1.5 ≈ 1.8초(시한까지 기다리면 1.5 + 0.3 + 1.5 = 3.3초)
+    // 재시도 판단은 머리로(13회차 — 본문을 읽지 않는다) · 간격 0.3 + 마지막 시도 요청 시한 1.5 ≈ 1.8초(시한까지 기다리면 1.5 + 0.3 + 1.5 = 3.3초)
     expect(ms).toBeLessThan(2600);
   }, 10000);
   it('[A03] 마지막 시도는 엿보지 않는다 — 본문이 엿보기 시한보다 늦게 와도 요청 시한 안이면 서버 사유를 보인다', async () => {

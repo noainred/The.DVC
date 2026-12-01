@@ -193,7 +193,7 @@ test('R9C-3 · R10L-1: 옛 원장의 같은 시리얼 — 서버 둘의 주 시�
   await R._resyncForTest();
   let ix = await R.placedSerialIndex('kr');
   assert.ok(ix.serverDups.has('fw000123') && !ix.serverDups.has('krsrv001'), JSON.stringify([...ix.serverDups]));
-  assert.deepEqual([...ix.sharedWith.get(half)], [wide]);
+  assert.deepEqual(ix.shared.partners(half).ids, [wide]);
   for (const user of [ADMIN, OP_A]) {
     const room = await roomOf(user);
     for (const id of [half, wide]) {

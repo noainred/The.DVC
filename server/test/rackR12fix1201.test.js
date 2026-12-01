@@ -90,7 +90,7 @@ test('X12-1: 합치기로 빠진 원격 서버의 관리 FQDN 도 재료 — 자
   assert.ok(!labelsOf((await roomOf(OP, W.room)).body).some((l) => /wb-two|wb-one/.test(l)));
 });
 
-test('X12-1: 가림 집계의 보내는 곳도 합치기로 빠진 서버까지 센다 · 범위 관리자의 시리얼 칸 검사도 같은 재료(400)', async () => {
+test('X12-1: 가림 집계의 보내는 곳도 합치기로 빠진 서버까지 센다', async () => {
   restart();
   // 기록 상한을 넘지 않은 평소 상태 — 보내는 곳 목록은 기록에 들지 못한 값만 세므로, 기록을 비운 직후 집계 앞 흡수가 담는다 → 여기서는 재료 목록이 넓어졌는지를 함수로 본다
   const st = { hosts: new Set(), tags: new Set() };
@@ -99,10 +99,8 @@ test('X12-1: 가림 집계의 보내는 곳도 합치기로 빠진 서버까지 
   assert.equal(e1.valuesBy.h, 3, JSON.stringify(e1));   // wb-one · wb-two · none-one(합친 목록이면 wb 하나 · none 하나 = 2)
   const e4 = src.find((x) => x.source === 'collector:e4');
   assert.ok(e4 && e4.valuesBy.h === 1, JSON.stringify(src));
-  // 범위 관리자(vc-a): 합치기로 빠진 자기 범위 서버의 FQDN 을 시리얼 칸에 적으면 거절(출력 쪽 가림과 같은 재료)
-  const r = await op({ op: 'place.add', rackId: W.rack, rev: W.rev, place: { face: 'full', uStart: 40, uSize: 1, kind: 'server', label: 'x', serial: 'wb-two.mgmt.example' } }, ADMIN_A);
-  assert.equal(r.statusCode, 400, JSON.stringify(r.body));
-  assert.match(r.body.reason, /시리얼 칸에 등록된 관리 주소/);
+  // 13회차 M13-1 · M13-2: 여기 있던 '범위 관리자의 시리얼 칸 검사도 재료 목록(400)' 단언은 헛통과였고(앞 시험이 순서를 뒤집어 wb2 가 합친 목록에 남았다),
+  //   그 배선(재료 목록으로 범위 판정)은 S7-1 오라클을 다시 열어 되돌렸다 — 범위 판정은 볼 수 있는 서버로(rackR13fix1201 'M13-1 재현')
 });
 
 test('X12-1: analysisServersWithRemote 는 그대로(= …AndDropped().servers) · 빠진 쪽 = 합치기에서 진 쪽 + 중앙과 id 가 같은 원격 서버', () => {
@@ -196,10 +194,11 @@ test('X12-2 배선: 조회 경로(목록 · 전산실 · 엑셀 · 판 목록 ·
   const room = src.slice(src.indexOf('async function roomView('), src.indexOf('async function roomViewOf('));
   assert.ok(room.includes('return stableRead(req, (v) => roomViewOf('), room);
   const sr = src.slice(src.indexOf('async function stableRead('), src.indexOf('async function stableRead(') + 600);
-  assert.ok(sr.indexOf('R.ledgerWriteNo()') < sr.indexOf('await viewerOf(req)'), '번호는 흡수 앞에서');
-  assert.ok(sr.includes('if (v.admin || R.ledgerWriteNo() === no) return out;'));
+  // 13회차 L13-1: 표식은 흡수 차례가 등록부를 읽기 바로 앞에서(v.ledger) · 없으면 차례를 기다리기 전(pre) · 읽은 법인만 비교
+  assert.ok(sr.indexOf('R.ledgerMark()') < sr.indexOf('await viewerOf(req)'), '닫힌 쪽 표식은 흡수 앞에서');
+  assert.ok(sr.includes('if (v.admin || !R.ledgerChanged(v.ledger || pre, corpIds)) return out;'));
   const census = src.slice(src.indexOf('async function maskCensus('), src.indexOf('export function registerRack('));
-  assert.ok(census.includes('const sources = await materialSources(mat, st, pause);') && census.includes('const mat = got.mat;'), 'X12-1: 가림 집계 출처도 재료 목록(합치기로 빠진 서버까지)');
+  assert.ok(census.includes('const sources = await materialSources(mat, st, pause, sourcesFor);') && census.includes('const mat = got.mat;'), 'X12-1: 가림 집계 출처도 재료 목록(합치기로 빠진 서버까지)');
   const seenR = reg.slice(reg.indexOf("'/tools/rack/mask-seen'"), reg.indexOf("'/tools/rack/versions'"));
   assert.ok(seenR.includes('currentMaterialSets(got.mat)'), "X12-1: 기록 관리의 '지금 값' 도 재료 목록");
   const x = reg.slice(reg.indexOf("'/tools/rack/room/:id/xlsx'"));
@@ -221,7 +220,7 @@ test('P12-1: smallestN = sort().slice(0, n)(무작위 3,000회) · 상대 정렬
   const src = stripComments(fs.readFileSync(new URL('../src/routes/api/rack.js', import.meta.url), 'utf8'));
   const rv = src.slice(src.indexOf('async function roomViewOf('), src.indexOf('export function sheetNameOf('));
   assert.ok(!rv.includes('localeCompare'), '전산실 조회에 localeCompare 없음');
-  assert.ok(rv.includes('.sort(DUP_ORDER.compare)') && rv.includes('smallestN(sharedWith.get(p.id), SERIAL_DUP_SHOW)'));
+  assert.ok(rv.includes('.sort(DUP_ORDER.compare)') && rv.includes('shared.partners(p.id, SERIAL_DUP_SHOW)'));
   assert.ok(!/\]\.sort\(\)\]/.test(rv) && !rv.includes('get(p.id)].sort()'), '상대 id 전부 정렬 없음');
   const seenRoute = src.slice(src.indexOf("'/tools/rack/mask-seen'"), src.indexOf("'/tools/rack/versions'"));
   assert.ok(!seenRoute.includes('localeCompare') && seenRoute.includes('KEY_ORDER.compare(a.key, b.key)'), '기록 관리 정렬도 콜레이터 하나');
@@ -290,9 +289,9 @@ test('P12-2: 겹친 시리얼 색인 — 한 번 훑기(점 질의 없음) = 원
     setAll(fn);
     await R._resyncForTest();
     const ix = await R.placedSerialIndex('kr');   // RACK_SELF_CHECK=1 — 원장 훑기와 다르면 던진다
-    if (name === 'none') assert.equal([...ix.sharedWith.keys()].filter((id) => ids.includes(id)).length, 0, name);
-    else assert.ok(ids.some((id) => ix.sharedWith.has(id)), name);
-    if (name === 'oneKey') assert.equal(ix.sharedWith.get(ids[0]).size, ids.length - 1, name);
+    if (name === 'none') assert.equal(ids.filter((id) => ix.shared.has(id)).length, 0, name);
+    else assert.ok(ids.some((id) => ix.shared.has(id)), name);
+    if (name === 'oneKey') assert.equal(ix.shared.partners(ids[0]).total, ids.length - 1, name);
   }
   setAll((i) => [`UNIQZ${i}`, []]);
   await R._resyncForTest();
