@@ -4,8 +4,11 @@
 //   이 결과(JSON)로 다음 단계의 판정 코어(종류 · 버전 분류)를 실측 문자열에 맞춰 고정한다(docs/design/real-os/README.md §7 1단계).
 // 원칙: VM 이름은 싣지 않는다(내려받아 밖으로 보내는 파일이다 — 종류 · 버전 · 개수만). 못 읽은 값은 0 이 아니라 따로 센다(사유별).
 //   O(N) 한 번 순회 · 목록마다 상한 + 잘라낸 개수(조용히 자르지 않는다).
-import { toolsAtLeast } from './guestDetail.js';
+import { toolsAtLeast, toolsVersionParts } from './guestDetail.js';
 import { toolsRead, toolsRunningOf } from './vmToolsDist.js';   // 19회차: Tools 를 읽었는가 — 판정 하나(REST 폴백은 Tools 를 읽지 않는다)
+import { identifyOs, identityInputKey, configKindOf, configDiffers } from './osIdentity.js';   // v3.62(실제 OS 2단계): 판정 코어
+import { lifecycleOf, lifecycleFacts, lifeInputKey, tableLatestMinor, LIFECYCLE_AS_OF, LIFE_STATUS } from './osLifecycle.js';
+import { osKind } from './osKind.js';   // 설정된 OS 계열 — 판정 하나(5축 점검 E-5 — 분해 칸이 사본 판정으로 osKind 와 갈렸다)
 
 // 2: 점검 1회차 — samples 의 distroAddlVersion · cpeString · buildNumber 가 값별 개수 목록으로 · architecture 가 묶음 키 · vCenter 행 collectSource.
 // 3: 점검 2회차 — 값별 개수 목록마다 <칸>Omitted · appliances[].fullVersions(값별 개수) · total.cfgRead · unparsedVms · 엣지 수집 행 status 없음.
@@ -22,12 +25,19 @@ import { toolsRead, toolsRunningOf } from './vmToolsDist.js';   // 19회차: Too
 // 9: 점검 19회차 — toolsUnread(행 · total — 못 읽은 Tools 는 0 이 아니다 · 전부 못 읽은 행은 Tools 칸 null) · status.osLeft(상한 전 남은 수) · 쉼 수는 조회 시각 기준.
 // 8: 점검 15회차 — appliances[].osMissing(Tools 보고 OS 가 없는 VM 수 — 부분 합을 전체 분포처럼 보이지 않게) · collect.unreadableRetryMs(응답 — 라우트).
 // 7: 점검 14회차 — 사유 unreadable(vCenter 가 missingSet 으로 읽기 거부) · total.vappUnreadable(제품 정보 읽기 거부 — 어플라이언스 아님과 다르다).
-export const PROBE_SCHEMA = 16;
+// 17: v3.62(실제 OS 2단계) — otherBreakdown(보고 없음 '원인 미상' 을 vCenter · ESXi 판 · Tools 판 · 하드웨어 판 · 설정 OS 계열로 — 같은 칸의 보고 있음과 나란히)
+//     · classify(판정 코어 종류 · 버전 행 · 지원 상태 · 설정값과 다름 · 분류하지 못한 이름).
+export const PROBE_SCHEMA = 17;
 const SAMPLE_MAX = 300;
 const RAW_MAX = 50;
 const VAPP_MAX = 100;
 const MANAGED_MAX = 50;
 const TOP_MAX = 5;
+const KIND_MAX = 40;          // 분류 결과 종류 수 상한
+const KIND_VER_MAX = 40;      // 종류 안 버전 행 상한
+const UNCLASSIFIED_MAX = 50;  // 분류하지 못한 이름 상한
+const DIM_MAX = 30;           // 원인 미상 분해 — 칸마다 값 상한
+const NOTE_MAX = 6;           // 버전 행 설명(상태 · 설명 갈래) 상한
 
 /** 보고가 없는 VM 의 사유 — 앞의 것부터 처음 맞는 하나. 화면 문구는 웹 realOsProbeText.js 가 같은 키로 소유한다. */
 export const NO_DETAIL_REASONS = Object.freeze(['mockFill', 'restFallback', 'notRead', 'notAsked', 'legacyEdge', 'unreadable', 'emptyValues', 'unparsed', 'template', 'toolsOld', 'toolsNotRunning', 'poweredOff', 'toolsUnknown', 'other']);
@@ -109,7 +119,7 @@ function putTop(obj, field, map) { const t = topCountsOf(map); obj[field] = t.it
  * @param {object[]} vcenters  스냅샷 vCenter(같은 범위)
  * @param {object[]} statuses  vmcfg/cache.js vmCfgStatus().vcenters(이 포탈이 직접 수집하는 vCenter 만 있다 — 엣지 수집분은 없다)
  */
-export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now(), hostCounts = null, collectModes = null } = {}) {
+export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now(), hostCounts = null, collectModes = null, hosts = null } = {}) {
   const stBy = new Map((Array.isArray(statuses) ? statuses : []).map((s) => [s?.vcenterId, s]));
   const rowBy = new Map();
   const vcRow = (id) => {
@@ -164,6 +174,26 @@ export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now
   // 점검 5회차: 보고를 **읽은 시각** 기준 나이(루트 규칙 '오래됨은 따로 센다' — 판정 문턱을 지어내지 않고 구간만 센다). 보고 있음(detailed)만.
   const detailedAge = { d1: 0, d7: 0, older: 0, unknown: 0 };
   const noDetail = Object.fromEntries(NO_DETAIL_REASONS.map((k) => [k, 0]));
+  // v3.62: ESXi 판 — (vCenter, 호스트 이름) → 판. 같은 이름이 다른 판으로 두 번 나오면 모른다(null — 어느 쪽인지 단정하지 않는다).
+  const hostVer = new Map();
+  for (const h of Array.isArray(hosts) ? hosts : []) {
+    if (!h || typeof h.name !== 'string' || !h.name) continue;
+    const key = `${String(h.vcenterId ?? '')}\u0000${h.name}`;
+    const v = knownText(h.version);
+    if (hostVer.has(key) && hostVer.get(key) !== v) hostVer.set(key, null); else hostVer.set(key, v);
+  }
+  const idEntries = [];         // 판정 코어 입력(보고 있는 VM) — 함대 최신 마이너를 먼저 알아야 해서 두 번째 단계에서 판정한다
+  // 5축 점검 C2-1: 같은 보고 · 같은 설정값은 한 번만 판정한다(VM 6천 대에 보고 모양은 수백 가지 — 판정을 VM 마다 되풀이해 집계 시간이 4배가 됐다).
+  const idMemo = new Map();
+  const cfgMemoAll = new Map();
+  const identify = (d) => {
+    // 열쇠는 판정 함수 옆 하나(identityInputKey — JSON 배열 · 판정이 읽는 칸 전부 · 반증 3회차 R4 · 시험 축 2회차).
+    const key = identityInputKey(d);
+    if (!idMemo.has(key)) idMemo.set(key, identifyOs(d));
+    return idMemo.get(key);
+  };
+  const dims = { vcenter: new Map(), esxi: new Map(), tools: new Map(), hw: new Map(), configFamily: new Map() };
+  const breakdownPop = { reported: 0, missing: 0 };
 
   for (const vm of Array.isArray(vms) ? vms : []) {
     if (!vm || typeof vm !== 'object') continue;
@@ -233,6 +263,12 @@ export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now
       if (g.vappUnreadable === true) total.vappUnreadable += 1;
     }
     const d = g?.detailed && typeof g.detailed === 'object' ? g.detailed : null;
+    let why = null;   // 보고 없음 사유 — 한 번만 판정한다(5축 점검 C-4 — 분해가 다시 불렀다)
+    const cfgKind = () => {
+      const k = typeof vm.guestOS === 'string' ? vm.guestOS : '';
+      if (!cfgMemoAll.has(k)) cfgMemoAll.set(k, configKindOf(vm.guestOS));
+      return cfgMemoAll.get(k);
+    };
     if (d) {
       add('detailed');
       const age = Number.isFinite(g.at) && g.at > 0 && g.at <= now ? now - g.at : null;   // 29회차: 미래 시각(시계 역행)은 '하루 안' 이 아니라 시각 미상
@@ -266,9 +302,35 @@ export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now
       // 어플라이언스 = 제품 정보(OVF)가 있는 VM 만. 확장이 관리하는 VM(managedBy — 복제본 · vCLS 등)은 따로 센다(복제본을 어플라이언스라 부르지 않는다).
       if (g.vapp) e.appliance += 1;
       if (mb && (mb.extensionKey || mb.type)) e.managed += 1;
+      const id = identify(d);
+      // 반증 D11: 오래된 보고(읽은 지 7일 넘음)와 시각 미상은 따로 센다 — 판정에는 넣되 수를 밝힌다(둘을 섞지 않는다 · C2-2).
+      if (id) idEntries.push({ id, on, template: !!vm.template, appliance: !!g.vapp, managed: !!(mb && (mb.extensionKey || mb.type)), old: age != null && age >= 7 * 86_400_000, ageUnknown: age == null, diff: configDiffers(id, cfgKind()) });
     } else {
-      const why = noDetailReason(vm);
+      why = noDetailReason(vm);
       r.noDetail[why] += 1; noDetail[why] += 1;
+    }
+    // v3.62(원인 미상 분해 · 사용자 결정 2026-12-01 '먼저'): 켜져 있고 Tools 11.2 이상이 실행 중인 VM 만 — 그 안에서 보고 있음과 '원인 미상'(other)을
+    //   같은 칸으로 나란히 센다. 한 칸(특정 ESXi 판 · Tools 판 · vCenter)에 원인 미상이 몰리고 보고 있음이 없으면 그것이 원인 후보다.
+    //   다른 사유(Tools 구판 · 꺼짐 · 템플릿 · 보고 형식 오류)는 원인을 이미 아는 VM 이라 넣지 않는다.
+    if (on && !vm.template && t === true && toolsRunningOf(vm) && g?.asked) {
+      const outcome = d ? 'reported' : why === 'other' ? 'missing' : null;
+      if (outcome) {
+        breakdownPop[outcome] += 1;
+        const tp = toolsVersionParts(vm.toolsVersion);
+        const cfgFam = osKind(vm.guestOS);   // 'windows' | 'linux' | 'other' | null(못 읽음)
+        const vals = {
+          vcenter: String(vm.vcenterId ?? ''),
+          esxi: typeof vm.host === 'string' && vm.host ? (hostVer.get(`${String(vm.vcenterId ?? '')}\u0000${vm.host}`) ?? null) : null,
+          tools: tp ? `${tp.major}.${tp.minor}` : null,
+          hw: knownText(vm.hwVersion),
+          configFamily: cfgFam,
+        };
+        for (const [k, v] of Object.entries(vals)) {
+          const key = v ?? '';
+          const e = dims[k].get(key) || { value: v, reported: 0, missing: 0 };
+          e[outcome] += 1; dims[k].set(key, e);
+        }
+      }
     }
   }
 
@@ -336,10 +398,23 @@ export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now
   const rawList = topList(raws, RAW_MAX, (e) => ({ raw: e.raw, parse: e.parse, count: e.count }));
   const extraList = topList(extras, 50, (e) => ({ key: e.key, count: e.count, example: e.example }));
   const managedList = topList(managed, MANAGED_MAX, (e) => ({ extensionKey: e.extensionKey, type: e.type, count: e.count }));
+  const dimList = (m) => {
+    const all = [...m.values()].sort((a, b) => b.missing - a.missing || b.reported - a.reported || String(a.value ?? '').localeCompare(String(b.value ?? '')));
+    return { items: all.slice(0, DIM_MAX), omitted: Math.max(0, all.length - DIM_MAX) };
+  };
+  // 5축 점검 C-1 · D-1: 보고를 하나도 받지 못했으면(위에서 total.detailed 를 null 로 바꾼 경우 — REST 폴백만 · 보고 미수신) 분해 · 분류는 0 이 아니라 못 읽음(null).
+  const unread = total.detailed == null;
+  let otherBreakdown = null;
+  if (!unread) {
+    otherBreakdown = { population: breakdownPop };
+    for (const [k, m] of Object.entries(dims)) { const l = dimList(m); otherBreakdown[k] = l.items; otherBreakdown[`${k}Omitted`] = l.omitted; }
+  }
   return {
     schema: PROBE_SCHEMA,
     generatedAt: now,
     total, noDetail, detailedAge,
+    otherBreakdown,
+    classify: unread ? null : buildClassify(idEntries, now),
     vcenters: [...rowBy.values()].sort((a, b) => String(a.name || a.id).localeCompare(String(b.name || b.id))),
     samples: sampleList.items, samplesOmitted: sampleList.omitted,
     unparsed: rawList.items, unparsedOmitted: rawList.omitted,
@@ -347,4 +422,131 @@ export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now
     appliances: vappList.items, appliancesOmitted: vappList.omitted,
     managedBy: managedList.items, managedByOmitted: managedList.omitted,
   };
+}
+
+/** 정렬 열쇠 — 주 · 부 버전 · 빌드 내림차순(모르면 뒤로). */
+function verRank(id) { return [id.major ?? -1, id.minor ?? -1, id.build ?? -1]; }
+function rankCmp(a, b) { for (let i = 0; i < 3; i += 1) if (a[i] !== b[i]) return b[i] - a[i]; return 0; }
+const zeroStatus = () => Object.fromEntries(LIFE_STATUS.map((k) => [k, 0]));
+/** 함대 마이너를 받아들이는 폭 — 표의 최신보다 이만큼 앞선 마이너까지(그 너머는 시험판 · 잘못된 보고로 본다 · 5축 점검 C-3 · B-4 · B2-N5). */
+const FLEET_AHEAD_MAX = 1;
+/** 함대 마이너를 받아들이려면 그 마이너를 보고한 정식판 일반 VM 이 이만큼 있어야 한다(VM 한 대의 보고가 같은 주 버전 전체를 흔들지 않게 · C2-4). */
+const FLEET_MIN_VMS = 2;
+
+/**
+ * v3.62(실제 OS 2단계): 보고 있는 VM 의 판정 → 종류 · 버전 행 · 지원 상태 · 설정값과 다름 · 분류하지 못한 이름.
+ * 어플라이언스(제품 정보가 있는 VM)는 지원 상태 경고에서 **따로 센다**(사용자 결정 2026-12-01 — 제조사 제품 업데이트로만 OS 가 올라간다).
+ *   분류하지 못한 어플라이언스도 어플라이언스로 센다(반증 D8) — summary: 상태 합(일반 · 분류됨) + appliance(전부) + unclassified(일반) = vms.
+ * 설정값과 다름은 설정값을 못 읽었거나 비교할 수 없으면 configUnread 로 따로 센다(같다 · 다르다로 단정하지 않는다).
+ * 행의 기한은 기준 표 사실(lifecycleFacts), 설명은 VM 마다 판정한 설명의 (상태, 설명)별 대수다 — 행 대표 판정은 두지 않는다(반증 7회차 구조 재설계).
+ */
+export function buildClassify(entries, now = Date.now(), { noteMax = NOTE_MAX } = {}) {
+  // 함대에서 본 가장 높은 마이너(종류 · 주 버전별) — 기준 표가 만들어진 뒤 나온 마이너가 보이면 그것이 최신이다(osLifecycle.js).
+  //   시험판 · 템플릿 · 어플라이언스 보고는 빼고, 표의 최신보다 FLEET_AHEAD_MAX 넘게 앞선 값은 받지 않는다(이상값 하나가 같은 주 버전 전체를 흔들지 않게).
+  const seen = new Map();   // 종류 · 주 · 마이너 → 보고한 정식판 일반 VM 수
+  for (const { id, template, appliance } of entries) {
+    if (!id.kind || id.major == null || id.minor == null || id.prerelease || template || appliance) continue;
+    const tl = tableLatestMinor(id.kind, id.major, undefined, now);
+    if (tl == null || tl.closed || id.minor <= tl.latest || id.minor > tl.latest + FLEET_AHEAD_MAX) continue;
+    const k = `${id.kind}\u0000${id.major}\u0000${id.minor}`;
+    seen.set(k, (seen.get(k) || 0) + 1);
+  }
+  const fleetMax = new Map();
+  for (const [k, c] of seen) {
+    if (c < FLEET_MIN_VMS) continue;
+    const [kind, major, minor] = k.split('\u0000');
+    const fk = `${kind}\u0000${major}`;
+    if (!fleetMax.has(fk) || fleetMax.get(fk) < Number(minor)) fleetMax.set(fk, Number(minor));
+  }
+  const fleetOf = (id) => (id.major != null ? fleetMax.get(`${id.kind}\u0000${id.major}`) : undefined);
+  // 판정 기억 — 같은 판정 입력(종류 · 버전 · 주 · 마이너 · 에디션 갈래 · 연장 커널 · 시험판)은 한 번만(C2-1).
+  const lifeMemo = new Map();
+  const lifeOf = (id) => {
+    const key = lifeInputKey(id);   // 판정 입력 전부 — 열쇠를 여기서 따로 만들지 않는다(반증 5회차 S1)
+    if (!lifeMemo.has(key)) lifeMemo.set(key, lifecycleOf(id, { now, fleetMaxMinor: fleetOf(id) }));
+    return lifeMemo.get(key);
+  };
+  const kinds = new Map();
+  const unclassified = new Map();
+  const summary = { ...zeroStatus(), appliance: 0, unclassified: 0, vms: 0, old: 0, ageUnknown: 0 };
+  for (const { id, on, appliance, managed, diff, old, ageUnknown } of entries) {
+    summary.vms += 1;
+    if (old) summary.old += 1;
+    if (ageUnknown) summary.ageUnknown += 1;
+    if (appliance) summary.appliance += 1;
+    if (!id.kind) {
+      if (!appliance) summary.unclassified += 1;
+      const key = JSON.stringify([id.kindName, id.version ?? '']);
+      const u = unclassified.get(key) || { key, name: id.kindName, version: id.version, family: id.family, count: 0, poweredOn: 0, appliance: 0, old: 0, ageUnknown: 0, reported: new Map() };
+      u.count += 1; if (on) u.poweredOn += 1; if (appliance) u.appliance += 1; if (old) u.old += 1; if (ageUnknown) u.ageUnknown += 1;
+      bump(u.reported, id.reported, 1);
+      unclassified.set(key, u);
+      continue;
+    }
+    const life = lifeOf(id);
+    let k = kinds.get(id.kind);
+    if (!k) {
+      k = { kind: id.kind, name: id.kindName, family: id.family, count: 0, poweredOn: 0, appliance: 0, managed: 0, configDiff: 0, configUnread: 0, old: 0, ageUnknown: 0, status: zeroStatus(), versions: new Map() };
+      kinds.set(id.kind, k);
+    }
+    const vkey = id.version ?? '';
+    let v = k.versions.get(vkey);
+    if (!v) {
+      v = {
+        version: id.version, rank: verRank(id), sample: id, count: 0, poweredOn: 0, appliance: 0, managed: 0, configDiff: 0, configUnread: 0, els: 0, old: 0, ageUnknown: 0,
+        status: zeroStatus(), notes: new Map(), points: new Map(), editions: new Map(),
+      };
+      k.versions.set(vkey, v);
+    }
+    // 설명은 VM 마다 판정한 설명을 (상태, 설명)으로 모은다 — 상태 수에 넣는 일반 VM 만(어플라이언스는 상태 수에 없다).
+    if (!appliance && life.note) {
+      const nk = JSON.stringify([life.status, life.note]);
+      const e = v.notes.get(nk) || { status: life.status, note: life.note, count: 0 };
+      e.count += 1; v.notes.set(nk, e);
+    }
+    for (const o of [k, v]) {
+      o.count += 1;
+      if (on) o.poweredOn += 1;
+      if (managed) o.managed += 1;
+      if (old) o.old += 1;
+      if (ageUnknown) o.ageUnknown += 1;
+      if (diff === true) o.configDiff += 1; else if (diff == null) o.configUnread += 1;
+      if (appliance) o.appliance += 1; else o.status[life.status] += 1;
+    }
+    if (rankCmp(verRank(id), v.rank) < 0) v.rank = verRank(id);
+    if (id.elsKernel) v.els += 1;
+    if (id.point) bump(v.points, id.point, 1);
+    if (id.edition) bump(v.editions, id.edition, 1);
+    if (!appliance) summary[life.status] += 1;
+  }
+  const kindAll = [...kinds.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  const kindsOut = kindAll.slice(0, KIND_MAX).map((k) => {
+    // 5축 점검 C-5: 상한을 넘으면 **많은 순**으로 고른 뒤 버전 순으로 늘어놓는다(오래된 버전 — 지원 종료 판정에 중요한 쪽 — 부터 잘리지 않게).
+    const all = [...k.versions.values()];
+    //   같은 대수면 오래된 버전을 남긴다(C2-5).
+    const kept = all.length > KIND_VER_MAX ? [...all].sort((a, b) => b.count - a.count || rankCmp(b.rank, a.rank)).slice(0, KIND_VER_MAX) : all;
+    const vers = kept.sort((a, b) => rankCmp(a.rank, b.rank) || b.count - a.count);
+    return {
+      kind: k.kind, name: k.name, family: k.family, count: k.count, poweredOn: k.poweredOn, appliance: k.appliance, managed: k.managed,
+      configDiff: k.configDiff, configUnread: k.configUnread, old: k.old, ageUnknown: k.ageUnknown, status: k.status,
+      versions: vers.map((v) => {
+        // 행은 두 가지만 싣는다(반증 1~7회차 구조 재설계 — '행 대표 판정' 하나로 상태가 섞인 행을 설명하면 대표를 고치는 방식마다 설명이 배지와 어긋났다):
+        //   ① 기준 표 사실(lifecycleFacts — 같은 종류 · 버전이면 VM 과 무관) ② VM 마다 판정한 설명을 (상태, 설명)별 대수로(notes — 늘 실제 판정과 같다).
+        const f = lifecycleFacts(v.sample, { fleetMaxMinor: fleetOf(v.sample) });
+        const notes = [...v.notes.values()].sort((a, b) => b.count - a.count || LIFE_STATUS.indexOf(a.status) - LIFE_STATUS.indexOf(b.status) || a.note.localeCompare(b.note));
+        const o = {
+          version: v.version, count: v.count, poweredOn: v.poweredOn, appliance: v.appliance, managed: v.managed, configDiff: v.configDiff, configUnread: v.configUnread,
+          els: v.els, old: v.old, ageUnknown: v.ageUnknown, status: v.status,
+          end: f.end, extEnd: f.extEnd, ext: f.ext, latest: f.latest, latestFrom: f.latestFrom, grade: f.grade, state: f.state,
+          ...(f.editionEnds ? { editionEnds: f.editionEnds } : {}),
+          notes: notes.slice(0, noteMax), notesOmitted: Math.max(0, notes.length - noteMax),
+        };
+        putTop(o, 'points', v.points); putTop(o, 'editions', v.editions);
+        return o;
+      }),
+      versionsOmitted: Math.max(0, all.length - KIND_VER_MAX),
+    };
+  });
+  const un = topList(unclassified, UNCLASSIFIED_MAX, (u) => putTop({ name: u.name, version: u.version, family: u.family, count: u.count, poweredOn: u.poweredOn, appliance: u.appliance, old: u.old, ageUnknown: u.ageUnknown }, 'reported', u.reported));
+  return { asOf: LIFECYCLE_AS_OF, summary, kinds: kindsOut, kindsOmitted: Math.max(0, kindAll.length - KIND_MAX), unclassified: un.items, unclassifiedOmitted: un.omitted };
 }
