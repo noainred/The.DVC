@@ -56,7 +56,7 @@ export function registerStorageUsage(api) {
       const rep = await loadUsageReport({ gran: 'weekly', count: 'all', admin: isAdminReq(req) });
       if (!rep.ok) {
         res.set('Retry-After', '60');
-        return res.status(503).json({ error: '스토리지 등록부를 읽지 못했습니다 — 손상 보존본(storage-devices.json.corrupt.*)을 확인하세요.', registryUnreadable: true });
+        return res.status(503).json({ error: '스토리지 등록부를 읽지 못했습니다 — 손상 보존본(storage-devices.json.corrupt.*)을 확인하세요.', code: 'registryUnreadable', registryUnreadable: true });   // code — 지속 503 표지(랙 14회차 P14-1)
       }
       const includeResources = String(req.query.resources ?? '1') !== '0';
       const out = await renderUsageWorkbook(rep, { includeResources, stamp: localStamp(Date.now()), signal: ac.signal });

@@ -1520,14 +1520,14 @@ Prometheus/OTel 익스포터(선택 토큰).
 | POST | `/tools/ps-inspect/run` | 역할 `admin` · `fullRwOnly` | [server/src/routes/api/psInspect.js:108](../server/src/routes/api/psInspect.js#L108) |
 | PUT | `/tools/ps-inspect/settings` | 역할 `admin` · `fullRwOnly` | [server/src/routes/api/psInspect.js:117](../server/src/routes/api/psInspect.js#L117) |
 | GET | `/tools/ps-inspect/top-nodes` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/psInspect.js:77](../server/src/routes/api/psInspect.js#L77) |
-| GET | `/tools/rack` | 권한 `tools` | [server/src/routes/api/rack.js:856](../server/src/routes/api/rack.js#L856) |
-| GET | `/tools/rack/mask-census` | 권한 `tools` | [server/src/routes/api/rack.js:875](../server/src/routes/api/rack.js#L875) |
-| GET | `/tools/rack/mask-seen` | 권한 `tools` | [server/src/routes/api/rack.js:896](../server/src/routes/api/rack.js#L896) |
-| POST | `/tools/rack/op` | 역할 `admin` · 권한 `tools` | [server/src/routes/api/rack.js:981](../server/src/routes/api/rack.js#L981) |
-| GET | `/tools/rack/room/:id` | 권한 `tools` | [server/src/routes/api/rack.js:952](../server/src/routes/api/rack.js#L952) |
-| GET | `/tools/rack/room/:id/xlsx` | 권한 `tools`, `data.csv` | [server/src/routes/api/rack.js:960](../server/src/routes/api/rack.js#L960) |
-| GET | `/tools/rack/versions` | 권한 `tools` | [server/src/routes/api/rack.js:914](../server/src/routes/api/rack.js#L914) |
-| GET | `/tools/rack/versions/:vid` | 권한 `tools` | [server/src/routes/api/rack.js:928](../server/src/routes/api/rack.js#L928) |
+| GET | `/tools/rack` | 권한 `tools` | [server/src/routes/api/rack.js:879](../server/src/routes/api/rack.js#L879) |
+| GET | `/tools/rack/mask-census` | 권한 `tools` | [server/src/routes/api/rack.js:898](../server/src/routes/api/rack.js#L898) |
+| GET | `/tools/rack/mask-seen` | 권한 `tools` | [server/src/routes/api/rack.js:919](../server/src/routes/api/rack.js#L919) |
+| POST | `/tools/rack/op` | 역할 `admin` · 권한 `tools` | [server/src/routes/api/rack.js:1004](../server/src/routes/api/rack.js#L1004) |
+| GET | `/tools/rack/room/:id` | 권한 `tools` | [server/src/routes/api/rack.js:975](../server/src/routes/api/rack.js#L975) |
+| GET | `/tools/rack/room/:id/xlsx` | 권한 `tools`, `data.csv` | [server/src/routes/api/rack.js:983](../server/src/routes/api/rack.js#L983) |
+| GET | `/tools/rack/versions` | 권한 `tools` | [server/src/routes/api/rack.js:937](../server/src/routes/api/rack.js#L937) |
+| GET | `/tools/rack/versions/:vid` | 권한 `tools` | [server/src/routes/api/rack.js:951](../server/src/routes/api/rack.js#L951) |
 | GET | `/tools/relaycheck` | 권한 `tools` | [server/src/routes/api/relaycheck.js:20](../server/src/routes/api/relaycheck.js#L20) |
 | POST | `/tools/relaycheck/run` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/relaycheck.js:47](../server/src/routes/api/relaycheck.js#L47) |
 | PUT | `/tools/relaycheck/settings` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/relaycheck.js:40](../server/src/routes/api/relaycheck.js#L40) |

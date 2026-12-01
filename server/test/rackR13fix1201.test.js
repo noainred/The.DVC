@@ -221,14 +221,15 @@ test('L13-1: 만드는 중인 색인은 **같은 표**일 때만 함께 기다�
   assert.ok(/_seenReady = true; _seenFails = 0; bumpLedger\(null\);/.test(src), '읽을 때 시리얼 기록을 다시 채우면 모든 법인 번호를 올린다(쓰기 없이 재료가 는다)');
 });
 
-test('L13-1: 캐시 상한(시리얼 합)을 넘으면 오래 쓰지 않은 법인부터 버린다', async () => {
+test('L13-1: 캐시 상한(고유 키 합)을 넘으면 담지 않는다(14회차 R14L-2 — 혼자 넘는 법인은 담지 않는다 · 같은 요청 법인은 밀어내지 않는다 · 상세는 rackR14fix1201)', async () => {
   restart();
   await okOp({ op: 'place.add', rackId: W.usRack, rev: W.usRev, place: { face: 'full', uStart: 1, uSize: 1, kind: 'other', label: 'u1', serial: 'USSER001' } }).then((p) => { W.usRev = p.rev; });
   M._setCorpIdxMaxForTest(1);
   try {
     await call('GET /tools/rack', { user: OP_A });   // 범위 계정 목록 — 랙 종류 이름을 전 법인 시리얼로(두 법인 색인)
     const s = M._corpIdxStateForTest();
-    assert.equal(s.corps.length, 1, JSON.stringify(s));
+    assert.equal(s.corps.length, 0, JSON.stringify(s));
+    assert.equal(s.n, 0);
   } finally { M._setCorpIdxMaxForTest(null); }
 });
 
@@ -365,8 +366,11 @@ test('W13-4: 하나만 고쳐도 풀리는 곳은 순위와 무관하게 출처�
   assert.ok(both.some((r) => r.source === 'collector:x'), '주소만 푸는 곳(x)도 싣는다');
   const rsrc = stripComments(fs.readFileSync(new URL('../src/routes/api/rack.js', import.meta.url), 'utf8'));
   const cen = rsrc.slice(rsrc.indexOf('async function maskCensus('), rsrc.indexOf('export function registerRack('));
-  assert.ok(cen.indexOf('const counts0 = await R.maskSeenCounts();') < cen.indexOf('materialSources(mat, st, pause, sourcesFor)'), '출처를 고르기 전에 담지 못한 수를 읽는다');
-  assert.ok(cen.includes('const sourcesFor = { h: Number(counts0.short?.h) || 0, t: Number(counts0.short?.t) || 0 };') && cen.includes('short: counts.short, sources, sourcesFor }'), '판정에 쓴 수를 그대로 싣는다');
+  // 14회차 M14-1: 판정에 쓴 담지 못한 수는 출처를 고르는 **같은 흡수**(got)의 값 — 따로 읽은 전역 '마지막 흡수' 값(maskSeenCounts().short)이 아니다
+  assert.ok(cen.includes('const sourcesFor = { h: Number(got.shortBy?.h) || 0, t: Number(got.shortBy?.t) || 0 };'), '같은 흡수의 값');
+  assert.ok(cen.indexOf('const sourcesFor =') < cen.indexOf('materialSources(mat, st, pause, sourcesFor)') && cen.indexOf('await absorbFleet(null, { forceInv: true, out: got') < cen.indexOf('const sourcesFor ='), '흡수 뒤 · 출처 고르기 앞');
+  assert.doesNotMatch(cen.slice(0, cen.indexOf('materialSources(mat, st, pause, sourcesFor)')), /maskSeenCounts\(\)/, '출처를 고르기 전에 전역 마지막 흡수 값을 읽지 않는다');
+  assert.ok(cen.includes('short: counts.short, sources, sourcesFor }'), '판정에 쓴 수를 그대로 싣는다');
   const census = await call('GET /tools/rack/mask-census', { user: ADMIN });
   assert.equal(census.statusCode, 200);
   assert.deepEqual(census.body.material.sourcesFor, { h: Number(census.body.material.short.h) || 0, t: Number(census.body.material.short.t) || 0 });

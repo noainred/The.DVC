@@ -70,10 +70,21 @@ export function fleetAndMaterialServers() {
  * `invTags` = 인벤토리에서만 읽힌 태그도 넣는다(2회차 반증 B-1 — 인벤토리 조회는 메모리 캐시 한 번이다 · `invCache.getInventory`).
  * 돌려주는 값은 정리한(`cleanTag`) 글이다.
  */
+// 주소 몸에 글자 · 숫자가 있는가(14회차 M14-2) — `hostVariants` 의 몸 떼기(스킴 · 경로 · 포트 · 대괄호)와 같은 뜻을 선형으로(엣지 입력 — 앵커 없는 `/\/.*$/` 는 줄바꿈이 끼면 되짚는다)
+function HOST_BODY_HAS_ADDR(h) {
+  let b = h;
+  const sch = /^[a-z][a-z0-9+.-]*:\/\//i.exec(b); if (sch) b = b.slice(sch[0].length);
+  const sl = b.indexOf('/'); if (sl >= 0) b = b.slice(0, sl);
+  b = b.replace(/:\d+$/, '').replace(/^\[|\]$/g, '');
+  return /[\p{L}\p{N}]/u.test(b);
+}
 /** 서버 하나의 주소 재료(정리한 글 · 없으면 ''). */
+export const _hostOfServerForTest = (s) => hostOfServer(s);
 function hostOfServer(s) {
   // 정리한 host 가 비면(공백 · 보이지 않는 글자뿐) id 규칙으로 넘어간다(13회차 M13-4 — 고장 · 악성 엣지가 host ' ' 로 올리면 id 의 FQDN 이 재료에서 빠졌다)
-  if (typeof s.host === 'string' && s.host) { const h = cleanTag(s.host); if (h) return h; }
+  //   스킴 · 경로 · 포트 · 대괄호를 뗀 주소 몸에 글자 · 숫자가 없어도('https://' · '-' · ':443' · '[]') 주소가 아니다 — id 규칙으로(14회차 M14-2: 13회차 수정은
+  //   빈 값만 다뤄 그 값이 그대로 가림 바늘이 되고 id 의 FQDN 이 빠졌다). 몸은 `auth/addressMask.js hostVariants` 와 같은 규칙으로 뗀다.
+  if (typeof s.host === 'string' && s.host) { const h = cleanTag(s.host); if (h && HOST_BODY_HAS_ADDR(h)) return h; }
   // host 없이 올라온 원격 서버는 id 가 관리 주소일 수 있다(2회차 점검 6) — 주소처럼 보이는 id(점 · 콜론이 든 것)만 넣는다.
   //   서비스 태그 같은 id 까지 '주소' 로 넣으면 시리얼을 볼 수 있는 계정에게도 그 태그가 가려진다(3회차 점검 5).
   if (s.id != null && /[.:]/.test(String(s.id))) return cleanTag(String(s.id));
@@ -439,17 +450,47 @@ export async function corpTagIndexOfAsync(serials, pause) {
  *   ⓐ 표가 같으면 그 사이 그 법인 원장 · 시리얼 기록이 바뀌지 않았다 — 만들 때 표를 **먼저** 읽고 시리얼을 그 뒤에 읽으므로 색인은 그 표 때의 시리얼을 모두 담는다.
  *   ⓑ 부르는 쪽이 넘기는 표(`label`)는 그 요청 흡수의 원장 표식에서 뽑은 것 — 캐시의 표와 **같을 때만** 꺼낸다(다르면 새로 — 새로 만든 색인의 표가 요청 표보다 새로우면
  *      그 요청은 `stableRead` 가 어차피 다시 읽는다).
- *   ⓒ 같은 표로 만드는 중이면 함께 기다린다 · 담은 시리얼 합이 `CORP_IDX_MAX` 를 넘으면 오래 쓰지 않은 법인부터 버린다(5만 개 약 5MB 실측).
+ *   ⓒ 같은 표로 만드는 중이면 함께 기다린다.
  *   ⓓ 자기 점검(`RACK_SELF_CHECK=1` — 랙 시험 전부)은 캐시에서 꺼낼 때마다 새로 만든 색인과 키 집합을 대조한다(번호를 올리지 않는 원장 쓰기 경로가 생기면 던진다).
+ *   ⓔ 꺼내기 **앞**에 시리얼 기록 다시 채우기를 시도한다(`R.retrySeenBackfill` — 때가 되었을 때만). 14회차 R14L-1(재현): 그 시도가 `corpSerials` 안에만 있어,
+ *      캐시가 맞는 동안(쓰기가 없는 법인) 열 때 채우기에 실패한 원장이 영영 다시 채워지지 않았다 — 판에만 남은 옛 시리얼이 22분 넘게 조회 계정에 원문으로 나갔다.
+ *      자기 점검이 `corpSerials` 를 불러 다시 채우기를 대신 돌렸으므로 시험은 자기 점검을 끄고 본다.
+ *   ⓕ 상한(`CORP_IDX_MAX` — 색인의 **고유 키** 합 · 약 20MB)을 넘으면 오래 쓰지 않은 법인부터 버리되, 부르는 쪽이 이 요청에서 읽는다고 알린 법인(`keep`)은 버리지 않고
+ *      그래도 넘으면 **새 것을 담지 않는다**. 14회차 R14L-2(재현): 목록 하나가 법인 전부를 차례로 만들며 상한을 넘으면 같은 요청이 먼저 만든 법인부터 버려(순환 접근 > 용량)
+ *      목록마다 거의 모든 법인을 다시 만들었다 — 담는 쪽을 고정하면 목록은 담긴 법인을 계속 꺼내고 나머지만 만든다. 법인 하나가 상한을 혼자 넘으면 담지 않는다.
+ *      (13회차 판은 원문과 기록 키를 두 번 세어 고유 시리얼 약 10만에서 넘었다.)
+ *   ⓖ 늦게 끝난 만들기가 더 새 표의 항목을 덮지 않는다(14회차 R14L-4 — 다음 요청이 같은 색인을 한 번 더 만들었다 · 노출은 없음).
  */
-export const CORP_IDX_MAX = 200_000;
+export const CORP_IDX_MAX = 150_000;   // 고유 키 하나 약 116~146 B(14회차 실측 — 셈한 시리얼 하나 73~116 B × 원문 · 기록 키) → 약 17~22MB
 let _corpIdxMax = CORP_IDX_MAX;
-const _corpIdx = new Map();        // 법인 → { label, idx, n }  (Map 순서 = 최근 사용 순)
+const _corpIdx = new Map();        // 법인 → { label, idx, n }  (Map 순서 = 최근 사용 순 · n = 색인 고유 키 수)
 const _corpIdxBuild = new Map();   // 법인 → { label, p }
 let _corpIdxN = 0;
 let _corpIdxBuilds = 0;            // 만든 횟수(시험 · 진단)
-export async function corpSerialIndex(corpId, { label = null, pause = null } = {}) {
+/** 표 a 가 b 보다 옛것인가 — 표는 '핸들.전 법인 번호.그 법인 번호' 이고 세 수는 시간에 따라 줄지 않으므로 앞에서부터 수로 견준다. */
+function labelOlder(a, b) {
+  const x = String(a).split('.').map(Number); const y = String(b).split('.').map(Number);
+  for (let i = 0; i < Math.max(x.length, y.length); i += 1) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d < 0; }
+  return false;
+}
+function corpIdxStore(c, label, idx, keep) {
+  const old = _corpIdx.get(c);
+  if (old && labelOlder(label, old.label)) return;   // ⓖ 더 새 표가 이미 있다
+  if (old) { _corpIdxN -= old.n; _corpIdx.delete(c); }
+  const n = idx.set.size;
+  if (n > _corpIdxMax) return;   // ⓕ 혼자 상한을 넘는 법인은 담지 않는다
+  _corpIdx.set(c, { label, idx, n }); _corpIdxN += n;
+  if (_corpIdxN <= _corpIdxMax) return;
+  for (const [k, v] of _corpIdx) {   // 오래 쓰지 않은 것부터 — 이 요청이 읽는 법인 · 방금 담은 것은 빼고
+    if (_corpIdxN <= _corpIdxMax) return;
+    if (k === c || keep?.has(k)) continue;
+    _corpIdx.delete(k); _corpIdxN -= v.n;
+  }
+  if (_corpIdxN > _corpIdxMax) { _corpIdx.delete(c); _corpIdxN -= n; }   // 남은 것이 모두 이 요청 몫 — 새 것을 담지 않는다(담긴 쪽을 고정)
+}
+export async function corpSerialIndex(corpId, { label = null, pause = null, keep = null } = {}) {
   const c = String(corpId || '');
+  await R.retrySeenBackfill();   // ⓔ 꺼내기 앞(성공하면 모든 법인 번호가 올라 이 요청은 stableRead 가 다시 읽는다)
   const want = label ?? R.ledgerCorpLabel(c);
   const hit = _corpIdx.get(c);
   if (hit && hit.label === want) {
@@ -469,17 +510,14 @@ export async function corpSerialIndex(corpId, { label = null, pause = null } = {
   const p = (async () => {
     const serials = await R.corpSerials(c, { pause });
     const idx = pause ? await corpTagIndexOfAsync(serials, pause) : corpTagIndexOf(serials);
-    const old = _corpIdx.get(c);
-    if (old) { _corpIdxN -= old.n; _corpIdx.delete(c); }
-    _corpIdx.set(c, { label: now, idx, n: serials.length }); _corpIdxN += serials.length;
-    for (const [k, v] of _corpIdx) { if (_corpIdxN <= _corpIdxMax || k === c) break; _corpIdx.delete(k); _corpIdxN -= v.n; }
+    corpIdxStore(c, now, idx, keep);
     return idx;
   })();
   _corpIdxBuild.set(c, { label: now, p });
   try { return await p; } finally { if (_corpIdxBuild.get(c)?.p === p) _corpIdxBuild.delete(c); }
 }
 /** 시험 전용 — 법인 시리얼 색인 캐시 상태. */
-export function _corpIdxStateForTest() { return { corps: [..._corpIdx.keys()], n: _corpIdxN, building: _corpIdxBuild.size, builds: _corpIdxBuilds }; }
+export function _corpIdxStateForTest() { return { corps: [..._corpIdx.keys()], labels: Object.fromEntries([..._corpIdx].map(([k, v]) => [k, v.label])), n: _corpIdxN, building: _corpIdxBuild.size, builds: _corpIdxBuilds }; }
 /** 시험 전용 — 캐시 상한(시리얼 합)을 바꾼다(없으면 기본). */
 export function _setCorpIdxMaxForTest(n = null) { _corpIdxMax = n ?? CORP_IDX_MAX; }
 

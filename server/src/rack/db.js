@@ -259,11 +259,26 @@ export function ledgerCorpLabel(corpId, mark = null) {
 export const ledgerWriteNo = () => _ledgerTotal;
 /**
  * 원장 쓰기 트랜잭션 — `fn(touch)` 는 바꾼 법인을 `touch(법인)` 으로 알린다(알리지 않으면 모든 법인 — 닫힌 쪽). COMMIT 뒤에만 번호를 올린다(ROLLBACK 이면 그대로).
+ *   바뀐 행이 없으면(같은 이름 · 바꾸지 않은 저장 — `unchanged`) 올리지 않는다(14회차 R14L-3: 올리면 진행 중인 조회 계정 읽기가 다시 읽고 5만 대 법인 시리얼 색인을
+ *   1~2초 들여 다시 만들었다). 판정은 트랜잭션 안 `total_changes()` 의 차 — `unchanged` 표지가 아니다(바꾸지 않은 저장도 기준 판 · 시리얼 기록을 넣을 수 있다).
+ *   같은 값으로 고친 UPDATE 도 바뀐 행으로 센다(올리는 쪽 — 닫힌 쪽).
  */
+const _totalChangesQ = new WeakMap();
+function totalChanges(db) {
+  let q = _totalChangesQ.get(db);
+  if (!q) { q = db.prepare('SELECT total_changes() AS n'); _totalChangesQ.set(db, q); }
+  return Number(q.get().n);
+}
 function ledgerTx(db, fn) {
   const corps = new Set();
-  const r = tx(db, () => fn((c) => { if (c) corps.add(String(c)); }));
-  bumpLedger(corps);
+  let changed = true;
+  const r = tx(db, () => {
+    const before = totalChanges(db);
+    const out = fn((c) => { if (c) corps.add(String(c)); });
+    changed = totalChanges(db) !== before;
+    return out;
+  });
+  if (changed) bumpLedger(corps);
   return r;
 }
 
@@ -487,6 +502,7 @@ export async function corpOf(kind, id) {
 /** 그 법인의 시리얼 가림 재료 — 지금 원장의 시리얼 원문(주 + 추가) + 한 번이라도 원장에 있었던 시리얼의 비교 키. 시리얼을 가리는 판본의 글자 가림(textMask.js)에만 쓴다. 응답에 싣지 말 것. */
 export async function corpSerials(corpId, { pause = null } = {}) {
   const db = await need();
+  retrySeenWith(db);   // 열 때 시리얼 기록을 채우지 못했으면 때가 되었을 때 다시(원장을 읽기 **앞** — 같은 동기 덩어리)
   const out = [];
   const cid = String(corpId || '');
   const take = (r) => {
@@ -506,16 +522,6 @@ export async function corpSerials(corpId, { pause = null } = {}) {
       JOIN rack_room m ON m.id = r.room_id JOIN rack_site t ON t.id = m.site_id WHERE t.corp_id = ? AND (p.serial <> '' OR p.extra_serials <> '[]')`).all(cid)) take(r);
   }
   // + 한 번이라도 이 법인 원장에 있었던 시리얼의 비교 키(뺀 장비 · 나중에 넣은 시리얼의 옛 글까지 가리려고 — rack_serial_seen)
-  if (!_seenReady && Date.now() >= _seenRetryAt) {   // 열 때 채우지 못했으면 여기서 다시
-    // 실패가 이어지면 간격을 두 배씩 늘린다(30초 → 1분 → … 최대 16분): 채우기는 판 전부를 풀어 읽은 **뒤에야** 쓰기에서 실패하므로(디스크 가득 등),
-    //   고정 30초면 그동안 범위 계정 조회 한 건이 30초마다 그 비용을 통째로 치른다(4회차 점검 성능 1 — 장비 5,600대 · 판 420개에서 재시도 1회 0.4~0.5초 실측).
-    // 다시 채우면 법인 시리얼 재료가 쓰기 없이 늘어난다 — 모든 법인 번호를 올린다(법인 시리얼 색인 캐시 · 진행 중인 조회 계정 읽기가 다시 만든다 · 13회차 L13-1)
-    try { tx(db, () => backfillSeen(db)); _seenReady = true; _seenFails = 0; bumpLedger(null); } catch (e) {
-      const wait = KEYS_RETRY_MS * 2 ** Math.min(_seenFails, SEEN_RETRY_MAX_DOUBLINGS); _seenFails += 1;
-      _seenRetryAt = Date.now() + wait;
-      console.warn(`[rack-db] 시리얼 기록(가림 재료)을 채우지 못했습니다 — ${Math.round(wait / 1000)}초 뒤 다시 시도합니다:`, e.message);
-    }
-  }
   if (!pause) {
     for (const r of db.prepare('SELECT key FROM rack_serial_seen WHERE corp_id = ?').all(cid)) out.push(r.key);
     return out;
@@ -888,7 +894,7 @@ export async function placedSerialIndex(corpId, { partners = true } = {}) {
     keys.add(r.k);
     const f = first.get(r.k);
     if (f === undefined) { first.set(r.k, r); continue; }
-    // (키, 장비) 는 표의 기본 키라 한 번만 나온다 — 같은 장비를 다시 찾지 않는다(훑기는 한 키를 수천 대가 나눠도 선형 · 13회차 정정: 상대 판정은 `sharedGroups` — 무리 크기의 합)
+    // (키, 장비) 는 표의 기본 키라 한 번만 나온다 — 같은 장비를 다시 찾지 않는다(훑기는 한 키를 수천 대가 나눠도 선형 · 13회차 정정: 상대 판정은 `sharedGroups` — 무리 하나 꼴은 무리 크기의 합 · 여러 큰 무리 꼴은 아래 ⚠(14회차 R14L-5))
     let g = multi.get(r.k); if (!g) { g = [f]; multi.set(r.k, g); }
     g.push(r);
   }
@@ -933,6 +939,10 @@ export function smallestN(items, n) {
  *   ⓐ 무리 하나 — 그 무리의 가장 작은 n+1 개를 **무리마다 한 번** 골라 자기를 뺀다(자기를 빼면 n 개가 남는다).
  *   ⓑ 무리 여럿(주 시리얼 + 추가 시리얼이 각각 겹침) — 상대 = 무리들의 합집합 − 자기. 가장 작은 n 개는 무리마다 고른 n+1 개의 합에서 고르면 같고
  *      (합집합에서 x 보다 작은 상대가 n−1 개 이하면 x 가 든 무리에서도 x 보다 작은 것은 자기 포함 n 개 이하), 수는 가장 큰 무리 + 다른 무리에만 있는 장비(무리 조합마다 한 번).
+ *   ⚠ 비용(14회차 R14L-5 정정): 무리 하나 꼴(한 키를 수천 대가 나눔)은 무리 크기의 합(선형)이다. 그러나 **장비마다 무리 조합이 다르고 큰 무리가 둘 이상** 걸친 꼴은
+ *      조합마다 다른 무리를 훑어 무리 크기의 곱에 가깝다(무리 50 × 17 꼴 관리자 전산실 조회 833~881ms — 13회차 판 935ms). 13회차 문서의 '무리 크기의 합' 은 무리 하나 꼴에서만 맞았다.
+ *      이런 원장은 SQL 로 고친 것 · 시리얼 겹침 거절(F7) 전 판을 되돌린 것뿐이다(새 쓰기는 `serialClash` 가 막는다). 정확한 수를 지키고 대신 **조각으로 나눠 양보**한다
+ *      (`partnersAsync(id, n, pause)` — 합집합 훑기 4,096개마다 `pause` · 관리자 전산실 조회가 쓴다) — CPU 는 같지만 이벤트 루프를 막지 않는다. `partners` 는 같은 계산의 동기판(시험).
  */
 /** 시험 전용 — 상대 무리 순수 함수(키 → 장비 id Set 의 Map). */
 export const _sharedGroupsForTest = (byKey) => sharedGroups(byKey);
@@ -946,23 +956,35 @@ function sharedGroups(byKey) {
   }
   const topOf = (grp, n) => { if (grp.topN !== n) { grp.top = smallestN(grp.ids, n + 1); grp.topN = n; } return grp.top; };
   const totals = new Map();   // 무리 조합 → 합집합 크기
+  // 계산은 하나(생성기) — 합집합 훑기 4,096개마다 멈춘다. 동기판은 끝까지 돌리고, 비동기판은 멈출 때마다 양보한다.
+  function* unionSize(gs) {
+    const big = gs.reduce((a, b) => (b.ids.length > a.ids.length ? b : a));
+    const extra = new Set(); let k = 0;
+    for (const g of gs) {
+      if (g === big) continue;
+      for (const x of g.ids) { if (!big.set.has(x)) extra.add(x); if ((++k & 4095) === 0) yield; }
+    }
+    return big.ids.length + extra.size;
+  }
+  function* partnersOf(id, n) {
+    const gs = member.get(id);
+    if (!gs) return { ids: [], total: 0 };
+    if (gs.length === 1) return { ids: topOf(gs[0], n).filter((x) => x !== id).slice(0, n), total: gs[0].ids.length - 1 };
+    const pool = new Set(); for (const g of gs) for (const x of topOf(g, n)) if (x !== id) pool.add(x);
+    const sig = gs.map((g) => g.no).sort((a, b) => a - b).join(',');
+    let size = totals.get(sig);
+    if (size === undefined) { size = yield* unionSize(gs); totals.set(sig, size); }
+    return { ids: smallestN(pool, n), total: size - 1 };
+  }
   return {
     has: (id) => member.has(id),
     partners(id, n = Infinity) {
-      const gs = member.get(id);
-      if (!gs) return { ids: [], total: 0 };
-      if (gs.length === 1) return { ids: topOf(gs[0], n).filter((x) => x !== id).slice(0, n), total: gs[0].ids.length - 1 };
-      const pool = new Set(); for (const g of gs) for (const x of topOf(g, n)) if (x !== id) pool.add(x);
-      const sig = gs.map((g) => g.no).sort((a, b) => a - b).join(',');
-      let size = totals.get(sig);
-      if (size === undefined) {
-        const big = gs.reduce((a, b) => (b.ids.length > a.ids.length ? b : a));
-        const extra = new Set();
-        for (const g of gs) if (g !== big) for (const x of g.ids) if (!big.set.has(x)) extra.add(x);
-        size = big.ids.length + extra.size;
-        totals.set(sig, size);
-      }
-      return { ids: smallestN(pool, n), total: size - 1 };
+      const it = partnersOf(id, n);
+      for (;;) { const r = it.next(); if (r.done) return r.value; }
+    },
+    async partnersAsync(id, n = Infinity, pause = null) {
+      const it = partnersOf(id, n);
+      for (;;) { const r = it.next(); if (r.done) return r.value; if (pause) await pause(); }
     },
   };
 }
@@ -1207,6 +1229,29 @@ let _seenReady = false;   // 이 핸들에서 시리얼 기록 채우기가 끝�
 let _seenRetryAt = 0;
 let _seenFails = 0;       // 읽을 때 다시 채우기가 이어서 실패한 횟수(간격을 늘리는 데 쓴다 — 성공 · 다시 열기에 0)
 const SEEN_RETRY_MAX_DOUBLINGS = 5;   // 30초 × 2^5 = 16분
+/**
+ * 열 때 시리얼 기록을 채우지 못했으면(업그레이드로 판이 바뀐 직후의 잠금 · 디스크 가득 · I/O 오류) 간격이 지났을 때 다시 채운다.
+ *   실패가 이어지면 간격을 두 배씩 늘린다(30초 → 1분 → … 최대 16분): 채우기는 판 전부를 풀어 읽은 **뒤에야** 쓰기에서 실패하므로(디스크 가득 등),
+ *   고정 30초면 그동안 범위 계정 조회 한 건이 30초마다 그 비용을 통째로 치른다(4회차 점검 성능 1 — 장비 5,600대 · 판 420개에서 재시도 1회 0.4~0.5초 실측).
+ *   다시 채우면 법인 시리얼 재료가 쓰기 없이 늘어난다 — 모든 법인 번호를 올린다(법인 시리얼 색인 캐시 · 진행 중인 조회 계정 읽기가 다시 만든다 · 13회차 L13-1).
+ *   14회차 R14L-1(재현): 이 시도가 `corpSerials` 안에만 있었는데 13회차의 법인 시리얼 색인 캐시는 표가 같으면 `corpSerials` 를 부르지 않아,
+ *   쓰기가 없는 법인에서 시도가 영영 돌지 않았다(판에만 남은 옛 시리얼이 22분 넘게 조회 계정에 원문) — 캐시도 꺼내기 **앞**에 이것을 부른다(`retrySeenBackfill`).
+ */
+function retrySeenWith(db) {
+  if (_seenReady || Date.now() < _seenRetryAt) return;
+  try { tx(db, () => backfillSeen(db)); _seenReady = true; _seenFails = 0; bumpLedger(null); } catch (e) {
+    const wait = KEYS_RETRY_MS * 2 ** Math.min(_seenFails, SEEN_RETRY_MAX_DOUBLINGS); _seenFails += 1;
+    _seenRetryAt = Date.now() + wait;
+    console.warn(`[rack-db] 시리얼 기록(가림 재료)을 채우지 못했습니다 — ${Math.round(wait / 1000)}초 뒤 다시 시도합니다:`, e.message);
+  }
+}
+/** 시리얼 기록 다시 채우기(때가 되었을 때만 — 위 `retrySeenWith`). 법인 시리얼 색인 캐시가 꺼내기 앞에 부른다(14회차 R14L-1). */
+export async function retrySeenBackfill() {
+  if (_seenReady || Date.now() < _seenRetryAt) return;
+  retrySeenWith(await need());
+}
+/** 시리얼 기록이 이 핸들에서 채워졌는가(진단 · 시험). */
+export const seenReady = () => _seenReady;
 function seeSerials(db, corpId, keys) {
   if (!corpId || !keys || !keys.size) return;
   const ins = db.prepare('INSERT OR IGNORE INTO rack_serial_seen (corp_id, key) VALUES (?, ?)');

@@ -127,8 +127,14 @@ test('X12-2: 원장 쓰기 번호 — 원장 트랜잭션 COMMIT 마다 1 · 흡
   const bad = await op({ op: 'place.add', rackId: W.rack, rev: W.rev - 1, place: { face: 'full', uStart: 41, uSize: 1, kind: 'other', label: 'stale' } });
   assert.equal(bad.statusCode, 409);
   assert.equal(R.ledgerWriteNo(), n0 + 1, '실패한 쓰기(낡은 rev)는 세지 않는다');
-  await okOp({ op: 'room.rename', id: W.room, name: 'R' });
+  // 14회차 R14L-3: 바뀐 행이 없는 쓰기(같은 이름)는 세지 않는다 — 조회 계정의 다시 읽기 · 법인 시리얼 색인 다시 만들기를 일으키지 않게
+  const same = await okOp({ op: 'room.rename', id: W.room, name: 'R' });
+  assert.equal(same.unchanged, true, '전제: 같은 이름');
+  assert.equal(R.ledgerWriteNo(), n0 + 1, '바뀐 것 없는 쓰기는 세지 않는다');
+  await okOp({ op: 'room.rename', id: W.room, name: 'R-cnt' });
   assert.equal(R.ledgerWriteNo(), n0 + 2);
+  await okOp({ op: 'room.rename', id: W.room, name: 'R' });
+  assert.equal(R.ledgerWriteNo(), n0 + 3);
 });
 
 test('X12-2: 조회 계정 — 흡수 뒤 · 원장 읽기 전에 막 등록된 서버의 FQDN 을 이름에 넣은 쓰기가 끝나면 흡수부터 다시 해 가린다(전산실 · 목록 · 판 목록)', async () => {
@@ -220,7 +226,7 @@ test('P12-1: smallestN = sort().slice(0, n)(무작위 3,000회) · 상대 정렬
   const src = stripComments(fs.readFileSync(new URL('../src/routes/api/rack.js', import.meta.url), 'utf8'));
   const rv = src.slice(src.indexOf('async function roomViewOf('), src.indexOf('export function sheetNameOf('));
   assert.ok(!rv.includes('localeCompare'), '전산실 조회에 localeCompare 없음');
-  assert.ok(rv.includes('.sort(DUP_ORDER.compare)') && rv.includes('shared.partners(p.id, SERIAL_DUP_SHOW)'));
+  assert.ok(rv.includes('.sort(DUP_ORDER.compare)') && rv.includes('shared.partnersAsync(p.id, SERIAL_DUP_SHOW, dp)'));
   assert.ok(!/\]\.sort\(\)\]/.test(rv) && !rv.includes('get(p.id)].sort()'), '상대 id 전부 정렬 없음');
   const seenRoute = src.slice(src.indexOf("'/tools/rack/mask-seen'"), src.indexOf("'/tools/rack/versions'"));
   assert.ok(!seenRoute.includes('localeCompare') && seenRoute.includes('KEY_ORDER.compare(a.key, b.key)'), '기록 관리 정렬도 콜레이터 하나');

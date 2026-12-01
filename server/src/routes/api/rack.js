@@ -28,6 +28,7 @@ import { logAudit } from '../../audit.js';
 import { clientIp } from '../../util/rateLimit.js';
 import { invForServer } from '../../insights/analysisServers.js';
 import { scopeIdracServers } from '../admin/idracCore.js';
+import { loadRegistry as loadIdracRegistry } from '../../idrac/registry.js';
 import { hwSummaryOf, mgmtHostOf } from '../../idrac/hwSummary.js';
 import { partHealthRollup } from '../../idrac/invView.js';
 import { cleanText, cleanPlaceInput, cleanRackInput, intIn, rackTotals, serialKeyOf, dropInvisible, foldWidth, serialAddressLike, LIMITS, KIND_LABEL } from '../../rack/layout.js';
@@ -322,6 +323,13 @@ async function viewerOf(req) {
   const mark = out.ledger || null;   // 그 흡수가 등록부를 읽기 바로 앞에 잡은 원장 표식(`stableRead` 가 비교한다 · 13회차 L13-1)
   const cache = new Map();
   const pause = createYielder(15);
+  const keep = new Set();   // 이 요청이 읽은 · 읽는 법인 전부(캐시 상한에서 버리지 않는다 — 14회차 R14L-2)
+  const reqIdx = new Map();  // 법인 → 이 요청의 색인(법인마다 한 번 — 캐시 상한에 걸려 담지 못한 법인도 같은 요청 안에서는 다시 만들지 않는다)
+  const idxOf = (id) => {
+    let p = reqIdx.get(id);
+    if (!p) { p = corpSerialIndex(id, { label: mark ? R.ledgerCorpLabel(id, mark) : null, pause, keep }); reqIdx.set(id, p); }
+    return p;
+  };
   const forCorps = async (corpIds) => {
     // 시리얼을 보는 판본은 태그를 가리지 않는다 — 법인과 무관하게 가림 하나.
     const ids = showSerial ? [] : [...new Set((corpIds || []).map((c) => String(c || '')))].sort();
@@ -330,9 +338,12 @@ async function viewerOf(req) {
       let corpIdx = null;
       // 법인 원장 시리얼 색인은 법인마다 원장 표로 캐시한다(`rack/material.js corpSerialIndex` — 13회차 L13-1: 요청 · 다시 읽기마다 법인 시리얼 전부로 다시 만들었다).
       //   읽기 · 만들기는 전산실마다 · 조각으로(8회차 N8-5). 표는 이 요청 흡수의 표식에서 — 캐시의 표와 같을 때만 꺼낸다.
+      //   이 요청이 읽는 법인(`keep` — 요청 안의 모든 forCorps 호출을 모은다)은 캐시 상한에서 버리지 않는다(14회차 R14L-2 — 목록이 같은 요청에서 만든 법인을 스스로 밀어내
+      //   목록마다 다시 만들었다 · 한 요청이 법인 묶음과 법인 하나를 따로 부르므로 호출마다의 집합이면 다음 호출이 앞 호출의 법인을 밀어낸다).
       if (!showSerial) {
         corpIdx = [];
-        for (const id of ids) corpIdx.push(await corpSerialIndex(id, { label: mark ? R.ledgerCorpLabel(id, mark) : null, pause }));
+        for (const id of ids) keep.add(id);
+        for (const id of ids) corpIdx.push(await idxOf(id));
       }
       cache.set(key, textMaskOf({ admin: false, showSerial, ix, corpIdx }));
     }
@@ -426,13 +437,15 @@ const KEY_ORDER = new Intl.Collator();   // `a.localeCompare(b)`(인자 없음)�
 /** 가장 작은 n 개(`rack/db.js smallestN` — 13회차에 상대 무리와 함께 옮겼다 · 시험이 이 이름으로 부른다). */
 export const smallestN = R.smallestN;
 /** 그 전산실의 법인(조회 범위 밖 · 없으면 '' — 존재를 흘리지 않는다). */
-async function readableRoomCorp(req, roomId) {
+//   있는 전산실 · 없는 전산실이 같은 일을 하게 권한은 늘 먼저 셈하고 늘 견준다(14회차 M14-4 — 법인을 찾았을 때만 셈하던 단락 평가가 범위 밖 · 없음의 시간 차를 넓혔다 · 관찰).
+async function readableRoomCorp(req, roomId, acc = accessOf(req)) {
   const corpId = await R.corpOf('room', roomId).then((x) => x?.corpId || '');
-  return corpId && canRead(accessOf(req), corpId) ? corpId : '';
+  const readable = canRead(acc, corpId);
+  return corpId && readable ? corpId : '';
 }
 async function roomView(req, roomId) {
   const acc = accessOf(req);
-  const corpId = await readableRoomCorp(req, roomId);
+  const corpId = await readableRoomCorp(req, roomId, acc);
   if (!corpId) return null;
   return stableRead(req, (v) => roomViewOf(req, roomId, corpId, acc, v), [corpId]);
 }
@@ -447,8 +460,12 @@ async function roomViewOf(req, roomId, corpId, acc, v) {
   // 상대 무리는 관리자만 만든다(13회차 L13-2 — 조회 계정은 상대 위치를 쓰지 않는데 무리 판정 비용을 치렀다)
   const { keys: placedKeys, serverDups, shared } = await R.placedSerialIndex(corpId, { partners: admin });
   // 겹친 시리얼의 상대 위치(관리자만 — 위치 글은 관리자가 이미 보는 원장 이름) · 장비마다 앞 SERIAL_DUP_SHOW 곳(id 순)과 남은 수(11회차 S11-5 — 묶음 상한에 걸린 장비가 소리 없이 빈 목록을 받았다)
-  //   상대 고르기는 무리마다 한 번(`rack/db.js sharedGroups` — 13회차 L13-2)
-  const dupIds = admin ? new Map(data.places.filter((p) => shared.has(p.id)).map((p) => [p.id, shared.partners(p.id, SERIAL_DUP_SHOW)])) : null;
+  //   상대 고르기는 무리마다 한 번(`rack/db.js sharedGroups` — 13회차 L13-2) · 여러 큰 무리가 겹친 꼴은 합집합 셈이 무리 크기의 곱이라 조각으로 양보한다(14회차 R14L-5)
+  let dupIds = null;
+  if (admin) {
+    dupIds = new Map(); const dp = createYielder(15);
+    for (const p of data.places) if (shared.has(p.id)) { dupIds.set(p.id, await shared.partnersAsync(p.id, SERIAL_DUP_SHOW, dp)); await dp(); }
+  }
   const dupWhere = dupIds ? await R.placeWhere([...dupIds.values()].flatMap((x) => x.ids)) : null;
   const places = data.places.map((p) => {
     // 9회차 R9C-3 · 10회차 R10L-1: 서버 장비 둘 이상의 주 시리얼이 같으면 어느 쪽도 잇지 않고 '중복'(dup — 둘 다 같은 등록 서버에 이어져 어느 쪽이 맞는지 알 수 없다 · 반증 F7).
@@ -761,7 +778,12 @@ async function runOp(req, res) {
             if (isFullReadWriteScope(req.user, store.get())) {
               let hostIx = null; try { hostIx = await (head.ix ?? materialIndex()); } catch { hostIx = null; }
               hit = !!hostIx && sers.some((x) => textMaskOf({ admin: false, showSerial: true, ix: hostIx }).hasHost(x));
-            } else hit = await scopedSerialHostHit(sers, scopeIdracServers(req, fleetNow()).servers, ap);
+            } else {
+              // 14회차 M14-3: 그 관리자가 서버 목록(/idrac)에서 보는 OME 연결 주소도 — 서버 분석 목록(fleetNow)은 OME 를 빼므로 등록부에서 더하고 같은 범위 절단을 건다
+              //   (입력 판정 = 쓰는 사람이 볼 수 있는 서버 · 13회차 M13-3 이 OME 를 출력 재료에 넣어 입력 쪽과 어긋났다).
+              const omes = loadIdracRegistry().filter((s) => s?.type === 'ome');
+              hit = await scopedSerialHostHit(sers, scopeIdracServers(req, omes.length ? fleetNow().concat(omes) : fleetNow()).servers, ap);
+            }
             if (hit) {
               return res.status(400).json({ ok: false, reason: '시리얼 칸에 등록된 관리 주소가 있습니다 — 주소는 메모에 적으세요(메모는 관리자에게만 보입니다).' });
             }
@@ -805,8 +827,9 @@ async function maskCensus(req, corpIds) {
   const addrMask = textMaskOf({ admin: false, showSerial: true, ix });
   const pause = createYielder();
   // 포화 원인 — 기록 파일에 들지 못한 지금 값을 보내는 쪽(8회차 S8-2) · 하나만 고쳐도 풀리는 곳은 순위와 무관하게(13회차 W13-4 — 판정에 쓴 담지 못한 수를 `sourcesFor` 로 함께)
-  const counts0 = await R.maskSeenCounts();
-  const sourcesFor = { h: Number(counts0.short?.h) || 0, t: Number(counts0.short?.t) || 0 };
+  //   담지 못한 수는 출처를 고르는 **같은 흡수**(got — forceInv 라 두 종류 모두 그 흡수의 값)에서 — 14회차 M14-1(재현): 13회차 판은 그 뒤 따로 읽은 전역 '마지막 흡수' 값이라
+  //   경합 때 다른 등록부의 수가 짝지어져 화면이 '한 곳만 꺼서는 풀리지 않습니다' 를 틀리게 단정했다. 응답 short 와 다르면 화면이 스스로 유보한다.
+  const sourcesFor = { h: Number(got.shortBy?.h) || 0, t: Number(got.shortBy?.t) || 0 };
   const sources = await materialSources(mat, st, pause, sourcesFor);
   const firstLabels = new Set();
   let n = 0;

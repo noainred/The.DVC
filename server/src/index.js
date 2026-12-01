@@ -224,9 +224,6 @@ app.disable('x-powered-by'); // v2.538: 'X-Powered-By: Express' 는 정보 노�
 // `?id[a]=1` 을 객체, `?id=a&id=b` 를 배열로 만들고 라우트는 문자열을 가정하므로 500 이 난다
 // (퍼징 실측 7경로 22건). ⚠ **모든 라우터보다 먼저** 있어야 한다 — 아래로 옮기지 말 것.
 app.use(queryNormalizer());
-// 랙 13회차 W13-2(구조 재설계): '다시 시도해도 같은 503' 을 응답 머리(`X-Portal-Retry: no`)로 — 웹은 본문을 엿보지 않고 머리로 재시도를 정한다.
-//   모든 라우터보다 먼저(뒤로 옮기면 그 앞에 붙은 라우터의 지속 503 이 머리 없이 나가 웹이 세 번 요청한다).
-app.use(persistent503Header());
 
 // 보안 응답 헤더(helmet 무의존 최소 세트) — 클릭재킹·MIME 스니핑·레퍼러 유출·전송보안.
 //
@@ -314,6 +311,11 @@ const CORS_ORIGINS = (process.env.CORS_ORIGINS || '').split(',').map((s) => s.tr
 app.use(cors(CORS_ORIGINS.length ? { origin: CORS_ORIGINS } : { origin: false }));
 // 응답 gzip 압축(큰 JSON만, 비동기) + 레이트 리밋(폭주/DoS 방어). 헬스/정적/메트릭은 제외.
 app.use(compression());
+// 랙 13회차 W13-2(구조 재설계): '다시 시도해도 같은 503' 을 응답 머리(`X-Portal-Retry: no`)로 — 웹은 본문을 엿보지 않고 머리로 재시도를 정한다.
+//   ⚠ 자리: **압축(compression) 바로 뒤 · 모든 라우터 앞**. 압축은 res.json 을 통째로 바꿔 res.end 로 직접 보내므로, 이 미들웨어가 압축 **앞**에 있으면
+//   그 래퍼가 한 번도 불리지 않는다(14회차 W14-1 재현: 13회차 판은 실제 서버에서 머리가 한 번도 붙지 않아 지속 503 을 웹이 세 번 요청했다).
+//   라우터보다 뒤로 옮기면 그 앞 라우터의 지속 503 이 머리 없이 나간다. res.json 을 바꾸는 미들웨어를 새로 들이면 이것보다 앞에 둘 것(test/persistent503Header.test.js ④ ⑤).
+app.use(persistent503Header());
 app.use(rateLimit({ skip: (req) => {
   // 48회차 F3(재현): express 라우팅은 대소문자를 가리지 않는다 — '/API/...' 가 제한을 건너뛰고 같은 라우트에 닿았다(v2.506 toolGate 와 같은 갈래).
   const p = String(req.path || '').toLowerCase();

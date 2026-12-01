@@ -120,7 +120,8 @@ test('N8-1 · N8-5 배선: 503 판정은 색인 빌드보다 먼저 · 범위 �
   const iIx = v.indexOf('ix = await out.ix;');   // 11회차: 색인은 흡수 차례 안에서 베낀 값(out.ix)
   assert.ok(iShort > 0 && iIx > 0 && iShort < iIx, '담지 못함 판정이 색인을 받기보다 앞에 있어야 한다');
   // 13회차 L13-1: 법인 시리얼 색인은 법인마다 원장 표로 캐시(`corpSerialIndex`) — 만들 때는 양보하며 읽는다(그 안에서 corpSerials · corpTagIndexOfAsync 에 pause)
-  assert.ok(v.includes('await corpSerialIndex(id, { label: mark ? R.ledgerCorpLabel(id, mark) : null, pause })'), '범위 계정 목록도 양보하며 읽는다(캐시 · 흡수 표식의 표)');
+  // 14회차 R14L-2: 이 요청이 읽는 법인(keep)은 캐시 상한에서 버리지 않는다
+  assert.ok(v.includes('p = corpSerialIndex(id, { label: mark ? R.ledgerCorpLabel(id, mark) : null, pause, keep });') && v.includes('for (const id of ids) keep.add(id);') && v.includes('corpIdx.push(await idxOf(id));'), '범위 계정 목록도 양보하며 읽는다(캐시 · 흡수 표식의 표 · 이 요청 법인 고정 · 요청 안에서 법인마다 한 번)');
   const matSrc = fs.readFileSync(new URL('../src/rack/material.js', import.meta.url), 'utf8');
   const cs = matSrc.slice(matSrc.indexOf('export async function corpSerialIndex('), matSrc.indexOf('export function _corpIdxStateForTest('));
   assert.ok(cs.includes('await R.corpSerials(c, { pause })') && cs.includes('await corpTagIndexOfAsync(serials, pause)'), '캐시를 채울 때 양보하며 읽는다');
@@ -176,7 +177,9 @@ test('P9-1 · S9-1 배선: 범위 관리자의 시리얼 칸 검사는 색인을
   assert.ok(run.length > 1000 && run.includes("case 'place.add'"), '전제: runOp 본문을 잘랐다');
   // 13회차 M13-1(12회차 X12-1 을 되돌림): 범위 판정은 **볼 수 있는 서버**(합친 목록을 범위로) — 재료 목록(빠진 서버의 빌린 귀속)으로 판정하면 S7-1 오라클이 다시 열렸다.
   //   흡수가 읽은 목록(head.all)을 나눠 쓰고 흡수가 실패했을 때만 직접 읽는다.
-  assert.ok(run.includes('hit = await scopedSerialHostHit(sers, scopeIdracServers(req, fleetNow()).servers, ap);'), '범위 판정은 집합 판(scopedSerialHostHit)');
+  // 14회차 M14-3: 그 관리자가 /idrac 에서 보는 OME 연결 주소도 더한다(서버 분석 목록은 OME 를 뺀다)
+  assert.ok(run.includes('hit = await scopedSerialHostHit(sers, scopeIdracServers(req, omes.length ? fleetNow().concat(omes) : fleetNow()).servers, ap);'), '범위 판정은 집합 판(scopedSerialHostHit)');
+  assert.ok(run.includes("const omes = loadIdracRegistry().filter((s) => s?.type === 'ome');"), 'OME 는 등록부에서(같은 범위 절단)');
   assert.ok(!/hostIndexOf(Async)?\(/.test(src), '라우트는 쓰기마다 찾기 색인을 만들지 않는다');
   assert.equal(run.split('fleetServers(req.user)').length - 1, 1, '쓰기 하나에 등록부 읽기 한 번(fleetNow 가 흡수 결과를 나눠 쓴다)');
   assert.ok(run.includes('head.all ??= fleetServers(req.user)'), '흡수가 읽은 목록을 먼저 쓴다');

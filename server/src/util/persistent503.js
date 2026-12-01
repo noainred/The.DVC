@@ -9,7 +9,8 @@
  *  · 판정은 웹 `components/serviceDownText.js persistent503Body` 와 **같은 규칙**(화면 안내와 재시도가 같은 판정) — 두 벌이므로
  *    `test/persistent503Header.test.js` 가 같은 입력으로 대조한다. 규칙을 바꾸면 둘을 함께 바꾼다.
  *  · `res.json`(Express 의 `res.send(객체)` 도 이것을 부른다)을 감싼다 — 상태가 503 이고 본문이 지속 표지일 때만 머리를 단다(그 밖의 응답은 손대지 않는다).
- *    모든 라우터보다 먼저 붙인다(index.js — queryNormalizer 바로 뒤).
+ *    자리는 index.js 의 **압축(compression) 바로 뒤 · 모든 라우터 앞**이다 — 압축은 res.json 을 통째로 바꿔(res.end 로 직접 보냄) 그 앞에 붙은 이 래퍼를 건너뛴다
+ *    (14회차 W14-1 재현: 13회차 판은 queryNormalizer 바로 뒤 — 압축 앞 — 에 있어 실제 서버에서 머리가 한 번도 붙지 않았다. 시험은 압축 없는 앱만 써서 헛통과).
  *  · util/ 규약(arch2579 ②): util/ · node 내장만 import 한다.
  */
 export const PERSISTENT_503_HEADER = 'X-Portal-Retry';

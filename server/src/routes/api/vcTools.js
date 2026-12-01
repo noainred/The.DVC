@@ -286,7 +286,7 @@ api.post('/tools/snapshots/holds/release', requireRole('admin'), requirePerm('to
     if (!seen.has(hk)) { seen.add(hk); keys.push({ vcenterId: k.vcenterId, vmId: k.vmId }); }
   }
   const cur = loadHolds();
-  if (cur.unreadable) return res.status(503).json({ ok: false, reason: '보류 목록 파일을 읽지 못해 저장하지 않습니다 — 파일을 확인한 뒤 다시 시도하세요.' });
+  if (cur.unreadable) return res.status(503).json({ ok: false, code: 'holdsUnreadable', reason: '보류 목록 파일을 읽지 못해 저장하지 않습니다 — 파일을 확인한 뒤 다시 시도하세요.' });   // code — 지속 503 표지(랙 14회차 P14-1)
   const active = new Set(cur.holds.map((h) => holdKey(h.vcenterId, h.vmId)));
   const miss = keys.filter((k) => !inUserScope(req.user, snap, k.vcenterId) || !active.has(holdKey(k.vcenterId, k.vmId))).length;
   if (miss) return res.status(404).json({ ok: false, reason: `찾을 수 없는 보류가 ${miss}건 있어 아무것도 풀지 않았습니다 — 이미 풀렸거나 기한이 지났을 수 있습니다(목록을 다시 받아 주세요).`, missing: miss });

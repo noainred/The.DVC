@@ -144,7 +144,7 @@ function registryUnreadable503(res) {
   let e = null;
   try { e = registryLoadError(); } catch (x) { e = { at: Date.now(), reason: String(x?.message || x) }; }
   if (!e) return false;
-  res.status(503).set('Cache-Control', 'no-store').json({ ok: false, reason: REGISTRY_UNREADABLE_TEXT, registryUnreadable: true, since: e.at || null });
+  res.status(503).set('Cache-Control', 'no-store').json({ ok: false, code: 'registryUnreadable', reason: REGISTRY_UNREADABLE_TEXT, registryUnreadable: true, since: e.at || null });   // code — 지속 503 표지(util/persistent503.js · 웹 재시도 · 안내 — 랙 14회차 P14-1)
   return true;
 }
 const registryBroken = () => { try { return !!registryLoadError(); } catch { return true; } };
