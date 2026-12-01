@@ -91,3 +91,26 @@ describe('7회차 화면 수정', () => {
     expect(head).not.toContain("marginLeft: 'auto'");
   });
 });
+
+describe('8회차 S8-2: 포화 안내', () => {
+  it('saturationText — 담지 못한 값이 없으면 null · 주소가 모자라면 조회 계정 전부 · 태그만이면 범위 계정 · 보내는 곳 많은 순 3곳', () => {
+    expect(V.saturationText({ short: { h: 0, t: 0 } })).toBe(null);
+    expect(V.saturationText({})).toBe(null);
+    const a = V.saturationText({ short: { h: 5, t: 0 }, sources: [{ source: 'collector:edge-us', values: 20000 }, { source: 'central', values: 3 }, { source: 'collector:x', values: 2 }, { source: 'collector:y', values: 1 }] });
+    expect(a.text).toMatch(/^조회 계정의 랙 실장도가 지금 열리지 않습니다\(가림 재료 5건을 담지 못함 — 503\)/);
+    expect(a.text).toContain('수집 서버 ‘edge-us’ 20,000건 · 중앙 등록부 3건 · 수집 서버 ‘x’ 2건');
+    expect(a.text).not.toContain('‘y’');
+    expect(a.text).not.toContain('`');
+    expect(V.saturationText({ short: { h: 0, t: 7 } }).text).toMatch(/^범위가 정해진 조회 계정의/);
+    expect(V.saturationText({ short: { h: '3', t: null } })).toBe(null);
+  });
+  it('seenCapText — 메모리 몫이 90% 이상 차도 경고', () => {
+    expect(V.seenCapText({ hosts: 1, tags: 1, max: 200000, overflow: 45000, overMax: 50000 }).warn).toBe(true);
+    expect(V.seenCapText({ hosts: 1, tags: 1, max: 200000, overflow: 44999, overMax: 50000 }).warn).toBe(false);
+    expect(V.seenCapText({ hosts: 1, tags: 1, max: 200000, overflow: 50000 }).warn).toBe(false);
+  });
+  it('배선 — 기록 관리 창이 포화 안내를 alert 로 그린다', () => {
+    expect(seen).toContain('const sat = saturationText(material);');
+    expect(seen).toContain("{sat ? <div role=\"alert\" style={{ fontSize: 12, color: 'var(--red)', lineHeight: 1.6 }}>{sat.text}</div> : null}");
+  });
+});

@@ -504,6 +504,7 @@ let _matFlushFails = 0;
 let _matCapWarned = false;
 let _matOverWarnAt = 0;
 let _matShortWarnAt = 0;
+const _matLastShort = { h: 0, t: 0, at: 0 };   // 마지막 흡수에서 담지 못한 수(종류별 — 그 종류의 지금 값 전부를 본 흡수만) · 관리자 집계가 보인다(8회차 S8-2)
 // 기록을 조각으로 읽는 쿼리 — 행 값 비교라야 기본 키(kind, key)를 탄다(7회차 P7-3: `kind > ? OR (kind = ? AND key > ?)` 는 SCAN 이라 조각마다 처음부터 훑어 O(n²) —
 //   기록 20만 × 2 에서 처음 읽기 CPU 1.6~1.8초 → 0.5초). `test/rackMaterialMut1127.test.js` 가 쿼리 계획을 고정한다.
 const MASK_PAGE_SQL = `SELECT kind, key, first_seen FROM rack_mask_seen WHERE (kind, key) > (?, ?) ORDER BY kind, key LIMIT ${MASK_PAGE}`;
@@ -603,9 +604,10 @@ export async function maskAbsorb(hosts = [], tags = [], { now = Date.now(), out 
   }
   const short = shortBy.h + shortBy.t;
   if (out) { out.short = short; out.shortBy = shortBy; }
+  for (const k of MASK_KINDS) if (complete?.[k] !== false) { _matLastShort[k] = shortBy[k]; _matLastShort.at = now; }
   if (short && Date.now() - _matShortWarnAt >= 10 * 60_000) {
     _matShortWarnAt = Date.now();
-    console.warn(`[rack-db] 가림 재료가 기록 상한과 메모리 몫을 모두 넘어 지금 값 ${short}건을 담지 못했습니다 — 조회 계정 요청은 503 으로 답합니다(10분에 한 번 알립니다).`);
+    console.warn(`[rack-db] 가림 재료가 기록 상한과 메모리 몫을 모두 넘어 지금 값 ${short}건을 담지 못했습니다 — 조회 계정 요청은 503 으로 답합니다. 랙 실장도 '가림 집계' 화면에 재료를 많이 보내는 수집 서버가 나옵니다 — 그 수집 서버의 고장을 고치거나 끄세요(10분에 한 번 알립니다).`);
   }
   if (changed) { _matGen += 1; scheduleMaskFlush(); }
   return _matGen;
@@ -680,12 +682,14 @@ export function _dropMaskMemoryForTest({ flush = true } = {}) {
   if (flush) _flushMaskForTest();
   else { if (_matFlushTimer) { clearTimeout(_matFlushTimer); clearImmediate(_matFlushTimer); _matFlushTimer = null; } for (const k of MASK_KINDS) _matPend[k].clear(); }
   _mat = null; _matLoadFailAt = 0; _matCapWarned = false; _matFlushFails = 0; _matOverWarnAt = 0; _matShortWarnAt = 0;
+  _matLastShort.h = 0; _matLastShort.t = 0; _matLastShort.at = 0;
 }
 
 /** 기록 수(메모리 사본 — 파일에 아직 쓰지 못한 값 포함) · 파일에 쓰지 못한 수 · 메모리에만 둔 수. */
 export async function maskSeenCounts() {
   const m = await maskLoad();
-  return { hosts: m.h.size, tags: m.t.size, pending: _matPend.h.size + _matPend.t.size, overflow: m.over.h.size + m.over.t.size, max: MASK_SEEN_MAX, overMax: MASK_OVER_MAX };
+  return { hosts: m.h.size, tags: m.t.size, pending: _matPend.h.size + _matPend.t.size, overflow: m.over.h.size + m.over.t.size, max: MASK_SEEN_MAX, overMax: MASK_OVER_MAX,
+    short: { h: _matLastShort.h, t: _matLastShort.t, at: _matLastShort.at || null } };
 }
 
 /** 관리 화면용 — 파일의 기록 행 전부(종류 · 값 · 처음 본 시각). 조각마다 양보. **전체 범위 관리자 라우트만** 부른다. */

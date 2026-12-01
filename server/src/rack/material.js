@@ -20,7 +20,7 @@ import { hostVariants } from '../auth/addressMask.js';
 import { createYielder } from '../util/timeSlice.js';
 import { HOST_MAX_LEN } from '../idrac/registry.js';
 import { dropInvisible, foldWidth } from './layout.js';
-import { tagIndexOf, tagIndexOfAsync, needleIndexOf, needleIndexOfAsync } from './textMask.js';
+import { tagIndexOf, tagIndexOfAsync, needleIndexOf, needleIndexOfAsync, tagKeyLength, TAG_KEY_MAX } from './textMask.js';
 import * as R from './db.js';
 
 /**
@@ -116,14 +116,8 @@ export async function materialIndex() {
 const HOST_NEEDLE = Object.freeze({ min: 3, max: HOST_MAX_LEN });
 async function buildIndex(gen, hosts, tags) {
   const pause = createYielder(15);
-  const addrSet = new Set(); const variants = [];
-  let i = 0;
-  for (const h of hosts) {
-    for (const v of hostVariants(h)) { addrSet.add(v.toLowerCase()); variants.push(v); }
-    if ((++i & 511) === 0) await pause();
-  }
-  const hostIdx = await needleIndexOfAsync(variants, HOST_NEEDLE, pause);
-  const usable = []; i = 0;
+  const { addrSet, hostIdx } = await hostIndexOfAsync(hosts, pause);
+  const usable = []; let i = 0;
   for (const t of tags) { if (usableTag(t)) usable.push(t); if ((++i & 1023) === 0) await pause(); }
   const fleetTagIdx = await tagIndexOfAsync(usable, pause);
   return { gen, addrSet, hostIdx, fleetTagIdx, hosts: hosts.length, tags: tags.length };
@@ -137,6 +131,37 @@ export function hostIndexOf(hosts) {
   const addrSet = new Set(); const variants = [];
   for (const h of hosts || []) for (const v of hostVariants(h)) { addrSet.add(v.toLowerCase()); variants.push(v); }
   return { addrSet, hostIdx: needleIndexOf(variants, HOST_NEEDLE) };
+}
+/**
+ * 같은 색인을 조각으로(512개마다 · 색인 꼬리까지 양보) — 세대 색인(`materialIndex`)과 시리얼 칸 입력 검사(범위 관리자 — 쓰기마다 자기 범위 서버로)가 쓴다.
+ * 8회차 S8-4: 입력 검사가 동기 판(`hostIndexOf`)으로 쓰기마다 만들어 7,000대 32~65ms · 엣지 홍수(6만 대 · 256자) 1.7~2.6초 동안 이벤트 루프를 막았다.
+ */
+export async function hostIndexOfAsync(hosts, pause) {
+  const addrSet = new Set(); const variants = [];
+  let i = 0;
+  for (const h of hosts || []) {
+    for (const v of hostVariants(h)) { addrSet.add(v.toLowerCase()); variants.push(v); }
+    if ((++i & 511) === 0) await pause();
+  }
+  return { addrSet, hostIdx: await needleIndexOfAsync(variants, HOST_NEEDLE, pause) };
+}
+/**
+ * 재료를 보내는 쪽(중앙 등록부 · 수집 서버)별로 **기록 파일에 들지 못한 지금 값**(메모리 몫에만 있거나 담지 못한 값)의 수 — 많은 순 10곳.
+ * 포화(조회 계정 503) 때 관리자가 원인 수집 서버를 찾게 한다(8회차 S8-2: 원인이 화면에 없고, 안내는 듣지 않는 '기록 정리' 를 가리켰다). **값은 싣지 않는다** — 수만.
+ * @param {object[]} all  `fleetServers()` 결과  @param {{ hosts:Set, tags:Set }} st  `R.maskState()`
+ */
+export async function materialSources(all, st, pause) {
+  const by = new Map();
+  let i = 0;
+  for (const s of all || []) {
+    const { hosts, tags } = fleetMaterial([s], { invTags: true });
+    let n = 0;
+    for (const h of hosts) if (!st.hosts.has(h)) n += 1;
+    for (const t of tags) if (!st.tags.has(t) && tagKeyLength(t) <= TAG_KEY_MAX) n += 1;   // 키가 64자를 넘는 태그는 재료가 아니다(흡수하지 않는다)
+    if (n) { const key = s.remote ? `collector:${s.collectorId || '?'}` : 'central'; by.set(key, (by.get(key) || 0) + n); }
+    if ((++i & 1023) === 0) await pause();
+  }
+  return [...by.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10).map(([source, values]) => ({ source, values }));
 }
 /** 법인 원장 시리얼의 작은 색인(요청 안에서 법인마다 한 번). */
 export const corpTagIndexOf = (serials) => tagIndexOf(realTags(serials));

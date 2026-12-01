@@ -7,7 +7,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { fetchJson, postJson } from '../../api.js';
 import { Loading, ErrorBox, Modal } from '../../components/ui.jsx';
 import { STable } from '../../components/STable.jsx';
-import { CENSUS_FIELD_LABEL, censusRows, censusHitsText, SEEN_KIND_LABEL, seenKeyOf, forgetItemsOf, seenCapText, forgetResultText } from './rackView.js';
+import { CENSUS_FIELD_LABEL, censusRows, censusHitsText, SEEN_KIND_LABEL, seenKeyOf, forgetItemsOf, seenCapText, forgetResultText, saturationText } from './rackView.js';
 
 const btn = { height: 32, padding: '0 12px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--panel)', color: 'var(--text)', fontWeight: 600, fontSize: 12, cursor: 'pointer', whiteSpace: 'nowrap' };
 const tile = { flex: '1 1 170px', minWidth: 0, background: 'var(--panel)', border: '1px solid var(--border)', borderRadius: 10, padding: '10px 12px' };
@@ -119,6 +119,7 @@ function SeenRecords({ material, onChanged }) {
   const [msg, setMsg] = useState('');
   const seq = useRef(0);
   const cap = seenCapText(material);
+  const sat = saturationText(material);
   // keepMsg = 지운 뒤 다시 읽을 때 결과 문구를 지우지 않는다(7회차 화면 U2 · 시험 F1: 문구를 쓴 바로 뒤 load 가 같은 틱에 '' 로 덮어 한 번도 보이지 않았다).
   const load = useCallback(async ({ keepMsg = false } = {}) => {
     const my = ++seq.current;
@@ -149,6 +150,7 @@ function SeenRecords({ material, onChanged }) {
         {/* 단추 글은 바뀌지 않는다(바쁠 때 글을 바꾸면 폭이 줄었다 — 7회차 화면 U5) · 진행은 아래 상태 줄이 알린다 */}
         <button type="button" aria-busy={busy} style={{ ...btn, opacity: busy ? 0.5 : 1, cursor: busy ? 'not-allowed' : 'pointer' }} disabled={busy} onClick={() => load()}>지금 등록부에 없는 기록 보기</button>
       </div>
+      {sat ? <div role="alert" style={{ fontSize: 12, color: 'var(--red)', lineHeight: 1.6 }}>{sat.text}</div> : null}
       <div style={{ fontSize: 12, color: 'var(--text-dim)', lineHeight: 1.6 }}>
         한 번 본 관리 주소 · 서비스 태그는 서버가 등록부에서 사라져도 기록에 남아 이름을 계속 가립니다. 잘못 들어간 값만 골라 지우세요.
       </div>

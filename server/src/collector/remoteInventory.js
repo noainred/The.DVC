@@ -142,7 +142,9 @@ export function sanitizeRemoteInv(inv, { now = null } = {}) {
     if (ms != null && now != null && Number.isFinite(now) && ms > now) {
       out.collectedAt = now; out.edgeCollectedAt = ms;
     } else {
-      out.collectedAt = c0;
+      // 시각으로 읽히는 값만 받는다(2026-11-28 랙 8회차 S8-5: 엣지가 보낸 글자 'leak 10.77.66.55 …' 가 보관소까지 들어왔다 — '문자열 수치는 수로' 규약).
+      //   못 읽는 값은 null(못 읽은 값 — 0 이 아니다).
+      out.collectedAt = ms != null ? c0 : null;
       const e = numOrNull(inv.edgeCollectedAt);
       if (e != null && ms != null && e > ms) out.edgeCollectedAt = e; // 이미 잘린 값의 재정리 — 원본 유지
     }

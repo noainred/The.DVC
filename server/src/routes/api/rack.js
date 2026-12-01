@@ -38,7 +38,7 @@ import { acquireExport } from '../../util/exportBusy.js';
 import { createYielder } from '../../util/timeSlice.js';
 import { hostVariants, maskedIdToken, MASK_TOKEN_PREFIX } from '../../auth/addressMask.js';
 import { tagIndexOf, stripTags, needleIndexOfAsync, replaceNeedles, charKind } from '../../rack/textMask.js';
-import { cleanTag, realTags, usableTag, fleetServers, fleetMaterial, absorbFleet, materialIndex, corpTagIndexOfAsync, hostIndexOf } from '../../rack/material.js';
+import { cleanTag, realTags, usableTag, fleetServers, fleetMaterial, absorbFleet, materialIndex, corpTagIndexOfAsync, hostIndexOfAsync, materialSources } from '../../rack/material.js';
 import { todayStamp } from '../../util/dayKey.js';
 import { isIPv6 } from 'node:net';
 
@@ -286,7 +286,7 @@ function textMaskOf({ admin, showSerial, ix, corpIdx = null }) {
  *  · `forCorp(법인)` = 그 법인 원장의 글에 쓰는 가림 · `forCorps(법인들)` = 여러 법인에 걸친 글(랙 종류 이름 — 전 법인 원장의 시리얼).
  */
 const MASK_UNAVAILABLE_REASON = '가림 재료 기록을 읽지 못해 지금은 조회 계정에 원장을 보여 줄 수 없습니다 — 잠시 뒤 다시 시도하세요(계속되면 관리자에게 알리세요).';
-const MASK_SATURATED_REASON = '가림 재료가 기록 상한을 넘어 지금은 조회 계정에 원장을 보여 줄 수 없습니다 — 관리자에게 알리세요(관리자는 가림 집계 화면에서 지금 등록부에 없는 기록을 정리하고, 재료를 보내는 쪽의 고장을 확인합니다).';
+const MASK_SATURATED_REASON = '가림 재료가 상한을 넘어 지금은 조회 계정에 원장을 보여 줄 수 없습니다 — 관리자에게 알리세요(관리자는 랙 실장도의 가림 집계 화면에서 재료를 많이 보내는 수집 서버를 확인해 고치거나 끄고, 지금 등록부에 없는 기록을 정리합니다).';
 let _absorbWarn = '';
 async function viewerOf(req) {
   const admin = isAdminDetailUser(req.user);
@@ -683,7 +683,7 @@ async function runOp(req, res) {
           if (sers.length) {
             let hostIx = null;
             if (isFullReadWriteScope(req.user, store.get())) { try { hostIx = await materialIndex(); } catch { hostIx = null; } }
-            else hostIx = hostIndexOf(fleetMaterial(scopeIdracServers(req, fleetServers(req.user)).servers).hosts);
+            else hostIx = await hostIndexOfAsync(fleetMaterial(scopeIdracServers(req, fleetServers(req.user)).servers).hosts, createYielder(15));   // 조각 + 양보(8회차 S8-4)
             if (hostIx && sers.some((x) => textMaskOf({ admin: false, showSerial: true, ix: hostIx }).hasHost(x))) {
               return res.status(400).json({ ok: false, reason: '시리얼 칸에 등록된 관리 주소가 있습니다 — 주소는 메모에 적으세요(메모는 관리자에게만 보입니다).' });
             }
@@ -719,11 +719,13 @@ const CENSUS_FIELDS = Object.freeze(['label', 'model', 'rackName', 'rackRow', 'r
  */
 async function maskCensus(req, corpIds) {
   // 집계 앞에서 지금 재료를 기록에 흡수한다(인벤토리 태그까지) — 집계는 **원장을 바꾸지 않지만** 이 흡수로 가림 재료 기록(rack_mask_seen)에는 쓸 수 있다.
-  await absorbFleet(fleetServers(req.user), { forceInv: true });
+  const all = fleetServers(req.user);
+  await absorbFleet(all, { forceInv: true });
   const ix = await materialIndex();
   const st = await R.maskState();
   const addrMask = textMaskOf({ admin: false, showSerial: true, ix });
   const pause = createYielder();
+  const sources = await materialSources(all, st, pause);   // 포화 원인 — 기록 파일에 들지 못한 지금 값을 보내는 쪽(8회차 S8-2)
   const firstLabels = new Set();
   let n = 0;
   for (const h of [...st.hosts, ...st.overHosts]) {
@@ -765,7 +767,7 @@ async function maskCensus(req, corpIds) {
   const sum = blank();
   for (const f of CENSUS_FIELDS) for (const k of Object.keys(sum)) sum[k] += fields[f][k];
   const counts = await R.maskSeenCounts();
-  return { fields, sum, notes, places, racks, samples, sampleOmitted, material: { hosts: counts.hosts, tags: counts.tags, firstLabels: firstLabels.size, pending: counts.pending, overflow: counts.overflow, max: counts.max } };
+  return { fields, sum, notes, places, racks, samples, sampleOmitted, material: { hosts: counts.hosts, tags: counts.tags, firstLabels: firstLabels.size, pending: counts.pending, overflow: counts.overflow, max: counts.max, overMax: counts.overMax, short: counts.short, sources } };
 }
 
 export function registerRack(api) {

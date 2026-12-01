@@ -377,7 +377,24 @@ export function seenCapText(m) {
   const n = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
   const h = n(m?.hosts); const t = n(m?.tags); const max = n(m?.max);
   if (h == null || t == null) return null;
-  const warn = max != null && max > 0 && Math.max(h, t) >= max * 0.9;
+  const overMax = n(m?.overMax); const over = n(m?.overflow);
+  // 기록 파일이 상한에 가깝거나 메모리 몫이 거의 찼으면 경고(8회차 S8-2 — 메모리 몫이 가득 차도 경고가 없었다)
+  const warn = (max != null && max > 0 && Math.max(h, t) >= max * 0.9) || (overMax != null && overMax > 0 && over != null && over >= overMax * 0.9);
   const extra = [n(m?.pending) ? `파일에 쓰는 중 ${n(m.pending).toLocaleString()}` : '', n(m?.overflow) ? `메모리에만 ${n(m.overflow).toLocaleString()}` : ''].filter(Boolean).join(' · ');
   return { text: `본 적 있는 주소 ${h.toLocaleString()} · 태그 ${t.toLocaleString()}${max != null ? `(종류마다 상한 ${max.toLocaleString()})` : ''}${extra ? ` · ${extra}` : ''}`, warn };
+}
+/**
+ * 가림 재료 포화 안내(순수) — 마지막 흡수가 지금 재료를 다 담지 못했으면(조회 계정 503) 그 사실과 재료를 많이 보내는 곳을 알린다. 아니면 null.
+ * 8회차 S8-2: 관리자 화면이 조회 계정의 503 을 보여 주지 않았고, 원인 수집 서버를 알 길이 없었다(서버 `material.short` · `material.sources`).
+ * 주소가 모자라면 조회 계정 전부 · 태그만 모자라면 시리얼을 가리는 계정(범위 계정)만 막힌다.
+ * @returns {{ text: string } | null}
+ */
+export function saturationText(m) {
+  const n = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
+  const sh = n(m?.short?.h) ?? 0; const st = n(m?.short?.t) ?? 0;
+  if (!sh && !st) return null;
+  const src = (Array.isArray(m?.sources) ? m.sources : []).filter((x) => x && typeof x.source === 'string' && n(x.values)).slice(0, 3)
+    .map((x) => `${x.source === 'central' ? '중앙 등록부' : `수집 서버 ‘${x.source.replace(/^collector:/, '')}’`} ${x.values.toLocaleString()}건`).join(' · ');
+  const who = sh ? '조회 계정' : '범위가 정해진 조회 계정';
+  return { text: `${who}의 랙 실장도가 지금 열리지 않습니다(가림 재료 ${(sh + st).toLocaleString()}건을 담지 못함 — 503).${src ? ` 기록에 들지 못한 재료를 보내는 곳: ${src}.` : ''} 그 수집 서버의 고장을 고치거나 끈 뒤, 지금 등록부에 없는 기록을 정리하세요.` };
 }

@@ -97,6 +97,15 @@ test('N8-1 · N8-3 · N8-4: 담지 못한 상태 — 세대가 오르지 않는�
     assert.ok((await R.maskState()).overTags.has(keep), '목록에 없다고 지금 등록부에 없는 값이 아니다');
     assert.equal(out2.shortBy.t, 1);
     assert.equal((await R.maskState()).gen, g0, '바뀐 것이 없으면 세대도 그대로');
+    // S8-2: 관리자 집계가 포화(담지 못한 수)와 재료를 많이 보내는 수집 서버를 보여 준다 — 값은 싣지 않는다
+    M._resetAbsorbForTest();
+    const c = await call('GET /tools/rack/mask-census', { user: ADMIN });
+    assert.equal(c.statusCode, 200, JSON.stringify(c.body).slice(0, 200));
+    assert.ok(c.body.material.short.t > 0 && c.body.material.short.h === 0, JSON.stringify(c.body.material.short));
+    const src = Object.fromEntries(c.body.material.sources.map((x) => [x.source, x.values]));
+    assert.ok(src['collector:tg1'] > 0 && src['collector:tg2'] > 0 && src['collector:tg3'] > 0, JSON.stringify(c.body.material.sources));
+    assert.equal(c.body.material.overMax, 50_000);
+    assert.ok(!JSON.stringify(c.body.material).includes('TGAT'), '재료 값은 싣지 않는다');
   } finally { q.restore(); for (const c of ['tg1', 'tg2', 'tg3']) RI.clearCollectorServers(c); }
   // 고장이 끝나면(엣지 목록이 비면) 다시 열린다 — 기록을 정리해 다음 시험에 넘긴다
   assert.equal((await roomOf(OP_A)).statusCode, 200);
@@ -113,4 +122,40 @@ test('N8-1 · N8-5 배선: 503 판정은 색인 빌드보다 먼저 · 범위 �
   assert.ok(v.includes('await R.corpSerials(id, { pause })') && v.includes('await corpTagIndexOfAsync(serials, pause)'), '범위 계정 목록도 양보하며 읽는다');
   const mat = fs.readFileSync(new URL('../src/rack/material.js', import.meta.url), 'utf8');
   assert.ok(mat.includes('complete: { h: true, t: inv }'), '인벤토리 태그를 모은 흡수만 태그 목록이 지금 값 전부');
+});
+
+test('S8-5: 엣지가 보낸 수집 시각이 시각으로 읽히지 않는 글이면 보관하지 않는다(null) · 조회 계정 연결 정보도 null', async () => {
+  RI.setCollectorServers('edgeC', 'kr', [{ id: 'ec1', name: 'ec1', host: 'https://idrac-ec1.edge.example', serviceTag: 'ECSRV001', vcenterId: 'vc-a',
+    inv: { system: { serviceTag: 'ECSRV001', model: 'R650', powerState: 'On' }, collectedAt: 'leak 10.77.66.55 unreg-secret.corp.example' } }]);
+  try {
+    assert.equal(RI.findRemoteServer('ec1')?.inv?.collectedAt, null, '입구에서 버린다');
+    const p = await okOp({ op: 'place.add', rackId: W.rack, rev: W.rev, place: { face: 'full', uStart: 21, uSize: 1, kind: 'server', label: 'ec', serial: 'ECSRV001' } });
+    W.rev = p.rev;
+    for (const user of [OP_ALL, OP_A]) {
+      const link = (await roomOf(user)).body.places.find((x) => x.id === p.id).link;
+      assert.equal(link.collectedAt, null, user.username);
+      assert.ok(!JSON.stringify(link).includes('10.77.66.55'));
+    }
+  } finally { RI.clearCollectorServers('edgeC'); }
+  // 시각으로 읽히는 값(수 · ISO)은 그대로
+  RI.setCollectorServers('edgeC2', 'kr', [{ id: 'ec2', name: 'ec2', serviceTag: 'ECSRV002', vcenterId: 'vc-a', inv: { collectedAt: 1764000000000 } },
+    { id: 'ec3', name: 'ec3', serviceTag: 'ECSRV003', vcenterId: 'vc-a', inv: { collectedAt: '2025-11-24T15:00:00Z' } }]);
+  try {
+    assert.equal(RI.findRemoteServer('ec2')?.inv?.collectedAt, 1764000000000);
+    assert.equal(RI.findRemoteServer('ec3')?.inv?.collectedAt, '2025-11-24T15:00:00Z');
+  } finally { RI.clearCollectorServers('edgeC2'); }
+});
+
+test('S8-4: 범위 관리자 쓰기의 주소 색인은 조각 빌드(양보) — 결과는 동기 판과 같다 · 라우트가 조각 판을 쓴다', async () => {
+  const hosts = Array.from({ length: 3000 }, (_, i) => `https://bmc-${i}.mgmt.example${i % 7 ? '' : '/ui'}`);
+  let n = 0;
+  const a = await M.hostIndexOfAsync(hosts, async () => { n += 1; });
+  const b = M.hostIndexOf(hosts);
+  assert.deepEqual([...a.addrSet].sort(), [...b.addrSet].sort());
+  assert.deepEqual([...a.hostIdx.set].sort(), [...b.hostIdx.set].sort());
+  assert.deepEqual(a.hostIdx.lens, b.hostIdx.lens);
+  assert.ok(n >= Math.floor(hosts.length / 512), `양보 ${n}번`);
+  const src = fs.readFileSync(new URL('../src/routes/api/rack.js', import.meta.url), 'utf8');
+  assert.ok(src.includes('else hostIx = await hostIndexOfAsync(fleetMaterial(scopeIdracServers(req, fleetServers(req.user)).servers).hosts, createYielder(15));'));
+  assert.ok(!/[^.]hostIndexOf\(/.test(src.replace(/hostIndexOfAsync/g, '')), '라우트는 동기 판을 쓰지 않는다');
 });
