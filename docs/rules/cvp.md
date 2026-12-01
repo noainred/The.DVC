@@ -23,7 +23,7 @@
 - (v3.46 · 표지 v3.42) 버그 점검 4회차 — 일부 목록은 저장할 때 '모름' 으로 · 무거운 조회는 heavyGate(합류 · 시작 횟수 · 공평한 차례) · 토폴로지 이름 색인 · 위치 찾기 상한 · 결정 대기 D-1~D-9
 - (v3.52 · 표지 v3.47) 결정 6건 구현(MAC 포트 ID 가림 · GBIC 일 기록 120일 · 포트 처음 본 날 · 양쪽 설명 링크 · 장비 Rx 임계 먼저 · 읽기 순서) + 버그 점검 5회차
 - (v3.53) MLAG 상태로 피어 · 층 확정(D-8) · 호스트 업링크 이름 겹침 시 LLDP 근거 제외
-- (v3.62) ⑪ 트래픽 흐름(sFlow · IPFIX 수신 · 작업 스레드 · 노드별 송신원 · 넓히는 저장 OTP) · ⑭ 경로 추적(L3 새 수집 · 종류별 전송 · 법인 · VRF 주인 고르기)
+- (v3.62 · 실제 릴리스 v3.63.0) ⑪ 트래픽 흐름(sFlow · IPFIX 수신 · 작업 스레드 · 노드별 송신원 · 넓히는 저장 OTP) · ⑭ 경로 추적(L3 새 수집 · 종류별 전송 · 법인 · VRF 주인 고르기)
 
 ## 본문
 
@@ -357,6 +357,7 @@
     C11 집합 비교도 같은 줄을 B 의 실제 자리와 짝지어 비밀 값 바뀜을 센다 · C12 키 없이 받은 같은 글은 새 판이 아니다 · 엣지는 지문 키를 받을 때까지 받을 시각 뒤 6시간 기다린다 ·
     E3 엣지 보존 정리는 미전송 판을 지우지 않는다. 남긴 추정: listStates 2만 행 상한 · 퇴역 장비 cfg_state 정리 없음 · PEM BEGIN/END 줄 자체는 줄 규칙을 거치지 않음.
 - ⚠⚠ **(v3.62) ⑪ 트래픽 흐름 · ⑭ 경로 추적 — 사용자 "11, 14 구현해줘"(시안 없이 · 5축 점검 + 반증 1인 → 점검 반영 ①~④ · 변이 검증)**
+  — **실제 릴리스 v3.63.0**(코드 · 테스트 · 문서의 표지는 v3.62 — 다른 세션이 v3.62.0 을 먼저 내 번호만 올렸다).
   (⑪ `server/src/cvp/flow/`{pkt,sflow,ipfix,agg,settings,sources,restoreRule,receiverCore,receiverThread,receiver,store,worker,ifname}.js · `central/cvpFlowEdge.js` · `routes/api/cvpFlow.js` ·
   ⑭ `server/src/cvp/l3/`{parse,store,push}.js · `cvp/pathTrace.js` · `central/cvpL3Edge.js` · `routes/api/cvpPath.js` · 웹 `CvpFlow.jsx` · `CvpFlowSettings.jsx` · `CvpPath.jsx` · `cvpFlowText.js` ·
   회귀 `cvpFlowDecode362` · `cvpFlow362` · `cvpPath362` · `cvpRoutes362` · 웹 `cvpFlowText.test.js`)
