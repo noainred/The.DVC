@@ -316,7 +316,10 @@ async function demoL2(srv, devices, now) {
   const leaves = devices.filter((d) => d.telemetry === 'ok' && /-leaf-/.test(String(d.hostname || '')));
   if (!leaves.length) return;
   for (const d of leaves) { d.lldp = []; d.fdb = []; d.fdbMeta = { truncated: 0, portsOverCap: [], total: 0 }; d.l2At = now; }
-  demoFabricLinks(devices, leaves, now);   // v3.38 토폴로지 — leaf 업링크 ↔ spine(LLDP 양쪽)
+  // v3.62(⑭ 경로 추적 데모): 경계 장비(border)도 스파인에 잇는다 — 인터넷 쪽 경로가 리프 → 스파인 → 경계 → 방화벽(CVP 밖)으로 이어지게(가상)
+  const borders = devices.filter((d) => d.telemetry === 'ok' && /-border-/.test(String(d.hostname || '')));
+  for (const d of borders) { d.lldp = []; d.l2At = now; }
+  demoFabricLinks(devices, [...leaves, ...borders], now);   // v3.38 토폴로지 — leaf 업링크 ↔ spine(LLDP 양쪽)
   const slots = [];
   for (const d of leaves) for (const p of d.ports || []) if (p.oper === 'up' && !/\/1$/.test(p.name)) slots.push({ d, p });
   if (slots.length < 2) return;
