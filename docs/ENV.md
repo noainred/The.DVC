@@ -216,7 +216,7 @@
 | `PORTALCHECK_CONCURRENCY` | `4` |  | portalcheck/tokenProbe.js |
 | `PORTALCHECK_TIMEOUT_MS` | `8000` |  | portalcheck/tokenProbe.js |
 | `RACK_DB` |  |  | rack/db.js |
-| `RACK_SELF_CHECK` | `기본 아님('1' 일 때만 적용)` |  | rack/db.js |
+| `RACK_SELF_CHECK` | `기본 아님('1' 일 때만 적용)` |  | rack/db.js, rack/material.js |
 | `SERVER_HEADERS_TIMEOUT_MS` | `90000` |  | index.js |
 | `SERVER_KEEPALIVE_MS` | `75000` |  | index.js |
 | `SERVER_REQUEST_TIMEOUT_MS` | `600000` |  | index.js |

@@ -9,12 +9,11 @@ import fs from 'node:fs';
 import { morefOf } from '../vcenter/registry.js';   // v2.447: vcenterId 에 콜론이 있어도 안전한 moref 추출(감사 B1)
 import path from 'node:path';
 import { config, loadVcenterConfig } from '../config.js';
-import { fileMissing } from '../util/fileMissing.js';   // 134회차: '정말 없는가'(ENOENT 만 — existsSync 는 stat 실패도 false)
 import { store } from '../store.js';
 import { VimSoapClient } from '../gpu/guestops.js';
 import { loadGpuGuestSettings, resolveVmCreds } from '../gpu/settings.js';
 import { detectGuestOs } from './osDetect.js';
-import { upsertOs, getScanInfo, osSummary, pruneMissing } from './osStore.js';
+import { upsertOs, getScanInfo, osSummary, pruneMissing, registryVcIds, osStoreStatus } from './osStore.js';   // v3.69: 등록부 id 읽기는 osStore 한 벌(기록기도 쓴다)
 import { atomicWriteFileSync, safeLoadText, corruptBackupPath } from '../util/atomicWrite.js';
 import { makeJsonFileReader } from '../util/jsonFileRead.js';   // 107회차: 읽기 오류 ≠ 손상(공용 읽기 — 30초 간격 재읽기)
 import { vcAuthGuard, isVcAuthError } from '../vcenter/restClient.js';
@@ -269,22 +268,20 @@ async function runOsScanNowInner(scopeVcId, manual) {
   return { ok: true, found: total, summary: osSummary(), ...(anyAuth ? { auth: lastAuth } : {}), ...(notCollected.length ? { notCollected } : {}) };
 }
 
-/**
- * 등록부의 vCenter id(osStore.pruneMissing 의 '알려진 vCenter' — 스냅샷 vCenter 와 합친다).
- * 등록부를 **못 읽었으면 null**(파일이 있는데 파싱 실패 — loadVcenterConfig 는 빈 목록을 돌려준다) — 그때는 vCenter 단위 정리를 하지 않는다
- * (손상 한 번이 전 vCenter 의 OS 기록을 지우지 않게). 파일이 아예 없으면(미구성·데모) 빈 목록이다.
- */
-function registryVcIds() {
-  try {
-    const r = loadVcenterConfig();
-    if (!r.file && !fileMissing(path.join(config.configDir, 'vcenters.json'))) return null;   // 134회차: 확인하지 못한 것(stat 실패 — existsSync 는 false)도 '있는데 못 읽음' 이다(전 vCenter 의 OS 기록을 지우지 않게)
-    return (r.vcenters || []).map((v) => v?.id).filter(Boolean);
-  } catch { return null; }
-}
-
 function rawSettings() { const s = loadOsScanSettings(); return { enabled: s.enabled, intervalMin: s.intervalMin, scope: s.scope, maxVms: s.maxVms, rescanDays: s.rescanDays, concurrency: s.concurrency }; }
 
-export function osScanStatus() { const s = loadOsScanSettings(); return { settings: rawSettings(), lastRun: s.lastRun, lastFound: s.lastFound, lastErr: s.lastErr, lastAuth: s.lastAuth || null, lastSkipped: s.lastSkipped || null, summary: osSummary(), ...(isMockMode() ? { demo: true, enabledEffective: true } : {}) }; }
+export function osScanStatus() {
+  const s = loadOsScanSettings();
+  const summary = osSummary();
+  // v3.69: 결과 저장소 상태 — DB 를 못 써 JSON 으로 도는 동안은 서비스 점검에 '주의' 로(콘솔에만 남던 빈틈 · 실제 OS 3단계 5축 2회차).
+  const st = osStoreStatus();   // ⚠ 이름을 'store' 로 두지 말 것 — 이 파일이 import 한 store(인벤토리)를 가린다(TDZ 스윕 sanPerfPush2566)
+  const storeWarn = st.mode === 'json' || st.lastError || st.importPending;
+  const why = st.mode === 'json' ? `게스트 조회 결과를 DB(os-inventory.db)에 쓰지 못해 JSON 으로 저장 중${st.dbError || st.lastError ? ` — ${st.dbError || st.lastError}` : ''}`
+    : st.importPending ? 'os-inventory.json 을 읽지 못해 들여오기를 미뤘습니다(원본은 그대로)' : `게스트 조회 결과 저장 실패 — ${st.lastError}`;
+  return { settings: rawSettings(), lastRun: s.lastRun, lastFound: s.lastFound, lastErr: s.lastErr, lastAuth: s.lastAuth || null, lastSkipped: s.lastSkipped || null, summary, store: st,
+    ...(storeWarn ? { warn: true, warnText: why.slice(0, 200) } : {}),
+    ...(isMockMode() ? { demo: true, enabledEffective: true } : {}) };
+}
 
 let timer = null;
 let running = false; // 재진입 방지 — 긴 스캔이 다음 tick과 겹쳐 SSH/SOAP 세션 폭증하는 것을 막는다.
