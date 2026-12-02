@@ -583,7 +583,8 @@
   '1280 에서 맞음' 이 Windows 에서는 12px 넘쳤다(실제 OS 카드 1차 수정 · 반증 재현). 측정은 `chromium.launch({ ..., ignoreDefaultArgs: ['--hide-scrollbars'] })`. 그리고 전역 `tbody td` · `thead th` 는 nowrap 이라
   **칸 글자 · 머리글 길이가 곧 표 폭**이다 — 칸 최소 폭만 줄이면 긴 값(네 자리 수 · 공백 없는 이름 · 긴 버전)이 다시 표를 넓힌다. 글자 칸은 `white-space: normal; word-break: keep-all; overflow-wrap: anywhere` + 최소 폭
   (한글 음절 사이에서 끊지 않고, 칸보다 긴 낱말만 끊는다 → 최소 내용 폭 = 최소 폭 합). **정렬 머리글에 줄바꿈 스타일을 걸지 말 것** — STable 이 붙이는 화살표(↕)와 한글 낱말 사이에서 줄이 바뀌어 화살표만 다음 줄로 떨어진다. 긴 정렬 머리글은 `<br />` 로 줄 자리를 정한다.
-  날짜(YYYY-MM-DD)는 하이픈에서 쪼개지므로 날짜만 nowrap(문구 조각 통째 nowrap 은 그 조각이 칸 최소 폭이 된다). 기준 구현 `web/src/views/tools/realOsProbeText.js WRAP_CELL · WRAP_HEAD · dateRuns` · 시험 `realOsTableFit.test.jsx`.
+  날짜(YYYY-MM-DD)는 하이픈에서 쪼개지므로 날짜만 nowrap(문구 조각 통째 nowrap 은 그 조각이 칸 최소 폭이 된다). **판 · 수가 섞인 글은 anywhere 금지** — ‘8.0.3.00300’ 이 ‘8.0.3.0030’ ⏎ ‘0’ 으로 갈려 다른 판으로 읽힌다:
+  `overflow-wrap: break-word`(최소 내용 폭에 안 들어감) + 판은 점 뒤 `<wbr>`. 기준 구현 `web/src/views/tools/realOsProbeText.js WRAP_CELL · WRAP_NUM · WRAP_HEAD · dateRuns` · `realOsCells.jsx VerText · DateText` · 시험 `realOsTableFit.test.jsx`(표를 그려서 검사 — 상수만 보는 시험은 변이를 놓쳤다).
 
 ## 원래 루트 「프론트엔드 회귀 방지」 절
 
