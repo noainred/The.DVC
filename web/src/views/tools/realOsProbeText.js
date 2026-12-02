@@ -375,19 +375,32 @@ export const WRAP_HEAD = Object.freeze({ whiteSpace: 'normal', wordBreak: 'keep-
  *  break-word 는 최소 내용 폭에 들어가지 않으므로 칸의 최소 폭 = max(minWidth, 가장 긴 마디) — 판은 점마다 마디를 끊어(VerText) 마디가 짧다. */
 export const WRAP_NUM = Object.freeze({ whiteSpace: 'normal', wordBreak: 'keep-all', overflowWrap: 'break-word' });
 
-/** 판 · 버전 · 커널 · 빌드처럼 수가 든 글자의 줄바꿈 자리 — 점 · 하이픈 · 밑줄 · 빗금 · 쌍점 · 공백 **뒤**, 그리고 그 마디가 8자에 이르면 8자마다.
- *  이으면 원문. 현실의 마디(날짜 '20261130' · VMware 빌드 '24322831' · '150600' · '00300')는 8자 안이라 숫자 가운데서 끊지 않고,
- *  그보다 긴 마디(현실에 없는 값 — 점 없는 긴 판 '0x1A2B3C4D5E6F7A8B')는 8자마다 끊어 칸 폭을 위로 묶는다
- *  (반증 3회차: break-word 칸을 그런 판이 통째로 넓혔다. 12자로 잡았더니 좁은 판 칸에서 12자 마디가 다시 넘쳤다 — 실측). 글자가 아니거나 비었으면 []. */
+/** 판 · 버전 · 커널 · 빌드처럼 수가 든 글자의 줄바꿈 자리 — 구분 글자(. - _ / :) · 공백 **뒤**, 그리고 마디의 폭이 상한(숫자 8자 폭)에 이르면 거기서.
+ *  이으면 원문. 현실의 마디(날짜 '20261130' · VMware 빌드 '24322831' · '150600' · '00300')는 숫자 8자 안이라 숫자 가운데서 끊지 않고,
+ *  그보다 긴 마디(현실에 없는 값 — 구분 글자 없는 긴 판 '0x1A2B3C4D5E6F7A8B')는 상한마다 끊어 칸 폭을 위로 묶는다.
+ *  폭은 글자 수가 아니라 **글자 폭 단위**로 센다(반증 4 · 5차 실측: 'W' · 한글 8자 마디는 숫자 8자보다 1.6 ~ 2배 넓어 좁은 판 칸을 다시 넓혔다) —
+ *  숫자 · 소문자 1 · 대문자 1.25 · W M w m 1.6 · 한글 · 한자 · 전각 2. 고정폭 칸(mono)은 ASCII 가 모두 1. 글자가 아니거나 비었으면 []. */
 export const BREAK_MAX = 8;
+/** 고정폭 글꼴 칸(커널 · 빌드)의 상한 — 글자 폭이 일정해 12(약 83px)로도 칸(최소 120px) 안에 들고, 커널 낱말('lowlatency' · 'grsecurity' · 'loongarch64')을 가운데서 자르지 않는다(반증 4회차: 8 이면 'lowlaten' ⏎ 'cy'). */
+export const BREAK_MAX_MONO = 12;
 const BREAK_AFTER = new Set(['.', '-', '_', '/', ':']);
-export function breakChunks(v) {
+const WIDE = /[\u1100-\u115F\u2E80-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFF60\uFFE0-\uFFE6]|[\u{1F300}-\u{1FAFF}]/u;
+export function glyphUnits(ch, mono = false) {
+  if (WIDE.test(ch)) return 2;
+  if (mono) return 1;
+  if (/[WMwm]/.test(ch)) return 1.6;
+  if (/[A-Z]/.test(ch)) return 1.25;
+  return 1;
+}
+export function breakChunks(v, max = BREAK_MAX, mono = false) {
   if (typeof v !== 'string' || !v) return [];
   const out = [];
-  let cur = '';
+  let cur = '', w = 0;
   for (const ch of v) {
-    cur += ch;
-    if (BREAK_AFTER.has(ch) || ch === ' ' || [...cur].length >= BREAK_MAX) { out.push(cur); cur = ''; }
+    const u = glyphUnits(ch, mono);
+    if (cur && w + u > max) { out.push(cur); cur = ''; w = 0; }   // 이 글자를 더하면 상한을 넘는다 — 앞에서 끊는다
+    cur += ch; w += u;
+    if (BREAK_AFTER.has(ch) || ch === ' ') { out.push(cur); cur = ''; w = 0; }
   }
   if (cur) out.push(cur);
   return out;
@@ -407,4 +420,9 @@ export function dateRuns(text) {
   }
   if (at < s.length) out.push({ t: s.slice(at), date: false });
   return out;
+}
+
+/** 목록 칸 — 배열이 아니면 빈 목록, 객체가 아닌 행은 거른다(서버는 늘 배열 · 객체 행을 보내지만 화면이 그 가정 하나로 통째 깨지지 않게 · 반증 3 · 4회차). */
+export function objRows(x) {
+  return Array.isArray(x) ? x.filter((r) => r != null && typeof r === 'object' && !Array.isArray(r)) : [];
 }

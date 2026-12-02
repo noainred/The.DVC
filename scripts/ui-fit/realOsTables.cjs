@@ -22,19 +22,22 @@ const PORT = process.argv[2] || '4797';
 const WIDTHS = (process.argv[3] || '1280,1300,1366,1369,1440,1548,1719,1920,400').split(',').map(Number);
 const SHOTS = process.argv[4] || '';
 
-/** 극단값 — 현실에 없는 크기까지 넣어 '표 최소 폭 = 칸 최소 폭 합' 이 버티는지 본다(값의 출처 · 근거는 docs/rules/vcenter.md v3.63.1). */
+/** 극단값 — 출처별로 넣을 수 있는 최댓값. 게스트가 보낸 글자(표본 이름 · 배포판 · 판 · 커널 · 미분류 이름 · 판)와 OVF 제품 정보는 병적인 값까지(공백 · 구분 글자 없는 긴 글),
+ *  vCenter API 판 · 판정 규칙이 만든 분류 판은 현실의 가장 긴 모양까지만(반증 4회차: 'V'×40 같은 도달할 수 없는 vCenter 판으로 재면 예산이 엉뚱한 칸에 묶인다).
+ *  모든 수는 다섯 자리. 값의 근거는 docs/rules/vcenter.md v3.63.1. */
 function extreme(j) {
   j.samples = (j.samples || []).map((r, i) => ({ ...r, count: 99999 - i, poweredOn: 99998 - i, vcenters: 30,
     ...(i === 0 ? { prettyName: 'openSUSE-Tumbleweed-Snapshot-20261130-Build-Very-Long-Token-Without-Spaces', architecture: 'Some Vendor Specific Architecture Name', bitness: 64 } : {}),
     ...(i === 1 ? { distroName: 'SUSELinuxEnterpriseServerForSAPApplicationsWithoutSpaces', familyName: null, distroVersion: '15.6.20261130.1234', architecture: `X86_64_${'x'.repeat(60)}` } : {}),
     ...(i === 2 ? { kernels: [{ value: '6.4.0-150600.23.25-default-very-long-kernel-string-without-breaks', count: 3 }, { value: 'x'.repeat(120), count: 99999 }], kernelsOmitted: 4, buildNumber: [{ value: '9'.repeat(40), count: 99999 }] } : {}),
-    ...(i === 3 ? { distroVersion: '0x1A2B3C4D5E6F7A8B' } : {}), ...(i === 4 ? { distroVersion: '2'.repeat(120) } : {}), ...(i === 5 ? { distroVersion: '24.05.20240603.1234567' } : {}) }));
+    ...(i === 3 ? { distroVersion: '0x1A2B3C4D5E6F7A8B' } : {}), ...(i === 4 ? { distroVersion: '2'.repeat(120) } : {}), ...(i === 5 ? { distroVersion: '24.05.20240603.1234567' } : {}),
+    ...(i === 6 ? { distroVersion: 'W'.repeat(40), kernels: [{ value: '6.8.0-45-lowlatency', count: 12 }, { value: '6.6.47-grsecurity-hardened', count: 3 }] } : {}), ...(i === 7 ? { distroVersion: '가'.repeat(40) } : {}) }));
   j.vcenters = (j.vcenters || []).map((v, i) => ({ ...v, name: i === 0 ? 'vcsa-very-long-fqdn-name-01.corp.subsidiary.example.com' : v.name,
-    version: i === 1 ? '8.0.3.00300' : i === 2 ? '8.0.3.00500.24322831' : i === 3 ? 'V'.repeat(40) : v.version,
+    version: i === 1 ? '8.0.3.00300' : i === 2 ? '8.0.3.00500' : v.version,
     vms: 99000, templates: 999, poweredOn: 99996, toolsRunning: 99996, toolsUnread: 99995, tools112: 99994, detailed: 99993, vapp: 99992, cfgRead: 99000, managed: 99991 }));
   for (const k of j.classify?.kinds || []) {
     if (k.kind === 'ubuntu') k.name = 'Ubuntu Linux Long Kind Name For Testing';
-    for (const v of k.versions || []) Object.assign(v, { count: 99999, poweredOn: 99998, appliance: 99997, configDiff: 99996, configUnread: 99995, version: k.kind === 'rocky' ? '9'.repeat(60) : v.version });
+    for (const v of k.versions || []) Object.assign(v, { count: 99999, poweredOn: 99998, appliance: 99997, configDiff: 99996, configUnread: 99995, version: k.kind === 'windows-server' ? 'LTSC 2021' : v.version });
   }
   if (j.classify?.unclassified) j.classify.unclassified = j.classify.unclassified.map((u) => ({ ...u, count: 99999, poweredOn: 99998, appliance: 99997, version: '7'.repeat(50), name: 'Kylin-Linux-Advanced-Server-Without-Spaces-Long' }));
   if (j.appliances) j.appliances = j.appliances.map((a, i) => ({ ...a, count: 99999, version: i === 0 ? '8.0.3.00300.123456' : 'Z'.repeat(70), name: i === 0 ? 'VeryLongApplianceProductNameWithoutAnySpacesAtAll' : a.name }));
@@ -44,20 +47,40 @@ function extreme(j) {
   return j;
 }
 
+// 빌드가 소스보다 오래되면 옛 화면을 잰다 — 경고하고 멈춘다(반증 4회차 (d))
+{
+  const fs = require('fs'), path = require('path');
+  const root = path.resolve(__dirname, '../..');
+  const dist = path.join(root, 'web/dist/index.html');
+  const newest = (d) => fs.readdirSync(d, { withFileTypes: true }).reduce((m, e) => Math.max(m, e.isDirectory() ? newest(path.join(d, e.name)) : fs.statSync(path.join(d, e.name)).mtimeMs), 0);
+  let built = 0;
+  try { built = fs.statSync(dist).mtimeMs; } catch { /* 없으면 0 */ }
+  if (!(built >= newest(path.join(root, 'web/src')))) { console.error('[ui-fit] web/dist 가 web/src 보다 오래됐습니다 — (cd web && npx vite build) 뒤에 다시 재세요.'); process.exit(2); }
+}
+
 (async () => {
   // ⚠ 스크롤 막대를 보이게 — 기본(--hide-scrollbars)은 Windows 보다 15px 넓게 잰다
   const b = await chromium.launch({ executablePath: '/opt/pw-browsers/chromium', args: ['--no-sandbox'], ignoreDefaultArgs: ['--hide-scrollbars'] });
   let fail = false;
-  for (const mode of ['demo', 'extreme']) for (const w of WIDTHS) for (const collapsed of (w < 1200 ? [false] : [false, true])) {
+  // extreme13: 극단값 + 브라우저 최소 글자 크기 13px(표 글자 11 ~ 12px 가 13px 로 커진다 — 반증 4회차)
+  for (const mode of ['demo', 'extreme', 'extreme13']) for (const w of WIDTHS) for (const collapsed of (w < 1200 ? [false] : [false, true])) {
     const p = await b.newPage({ viewport: { width: w, height: 900 }, deviceScaleFactor: 1 });
     const errs = [];
     p.on('pageerror', (e) => errs.push(e.message));
     p.on('console', (m) => { if (m.type() === 'error') errs.push(m.text()); });
-    if (mode === 'extreme') await p.route('**/api/admin/os-scan/probe*', async (route) => { const r = await route.fetch(); const j = await r.json(); await route.fulfill({ response: r, json: extreme(j) }); });
+    if (mode !== 'demo') await p.route('**/api/admin/os-scan/probe*', async (route) => { const r = await route.fetch(); const j = await r.json(); await route.fulfill({ response: r, json: extreme(j) }); });
     await p.goto(`http://127.0.0.1:${PORT}/#/tools/real-os`);
     await p.waitForSelector('text=보고 그대로', { timeout: 60000 });
     await p.waitForTimeout(800);
-    if (collapsed) { const c = p.locator('text=접기').first(); if (await c.count()) { await c.click(); await p.waitForTimeout(400); } else errs.push('사이드바 접기 단추 없음'); }
+    if (mode === 'extreme13') await p.addStyleTag({ content: '.card td, .card th, .card td * { font-size: max(13px, 1em) !important; }' });
+    if (collapsed) {
+      const cardW = () => p.evaluate(() => ([...document.querySelectorAll('.card')].find((c) => c.textContent.includes('VMware Tools 보고 수집 점검'))?.clientWidth || 0));
+      const seat0 = await cardW();
+      const c = p.getByText('접기', { exact: true }).first();
+      if (await c.count()) { await c.click(); await p.waitForTimeout(400); } else errs.push('사이드바 접기 단추 없음');
+      const seat1 = await cardW();
+      if (!(seat1 > seat0)) errs.push(`사이드바가 접히지 않음(카드 폭 ${seat0} → ${seat1})`);
+    }
     for (let k = 0; k < 8; k++) { const bt = p.locator('button:has-text("모두 보기")').first(); if (!(await bt.count())) break; await bt.click(); await p.waitForTimeout(150); }
     const r = await p.evaluate(() => {
       const card = [...document.querySelectorAll('.card')].find((c) => c.textContent.includes('VMware Tools 보고 수집 점검'));

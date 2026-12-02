@@ -1,11 +1,11 @@
 // realOsCells.jsx — 실제 OS 카드 표 칸 글자 조각(v3.63.1). 줄바꿈 규약은 realOsProbeText.js WRAP_CELL · WRAP_NUM · WRAP_HEAD 주석.
 import React from 'react';
-import { breakChunks, dateRuns } from './realOsProbeText.js';
+import { breakChunks, dateRuns, BREAK_MAX } from './realOsProbeText.js';
 
 /** 판 · 버전 · 커널 · 빌드처럼 수가 든 글 — 줄바꿈 자리(<wbr>)를 breakChunks 가 정한 곳에만 둔다. 칸은 WRAP_NUM(그 밖에서는 끊지 않음).
- *  값이 없으면 null(부르는 쪽이 '—' 등을 고른다). */
-export function BreakText({ text }) {
-  const parts = breakChunks(text);
+ *  max 는 마디 폭 상한 · mono 는 고정폭 글꼴 칸(커널 · 빌드 — BREAK_MAX_MONO 와 함께). 값이 없으면 null(부르는 쪽이 '—' 등을 고른다). */
+export function BreakText({ text, max = BREAK_MAX, mono = false }) {
+  const parts = breakChunks(text, max, mono);
   if (!parts.length) return null;
   return <>{parts.map((p, i) => <React.Fragment key={i}>{i > 0 && <wbr />}{p}</React.Fragment>)}</>;
 }

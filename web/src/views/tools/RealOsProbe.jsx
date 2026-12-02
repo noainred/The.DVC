@@ -8,7 +8,7 @@ import { saveText } from '../../util/saveBlob.js';
 import { Card } from './shared.jsx';
 import { ErrorBox } from '../../components/ui.jsx';
 import { OtherBreakdown, ClassifyResult } from './RealOsClassify.jsx';   // v3.62 실제 OS 2단계
-import { reasonText, applianceOsText, readableOf, collectPhrase, OS_OFF_BANNER, showOsOffBanner, toolsCell, n, pct, at, statusText, topText, managedText, archText, versionSortKey, probeFileName, distroFamilyLines, distroFamilySortKey, archLines, WRAP_CELL, WRAP_HEAD, WRAP_NUM } from './realOsProbeText.js';
+import { reasonText, applianceOsText, readableOf, collectPhrase, OS_OFF_BANNER, showOsOffBanner, toolsCell, n, pct, at, statusText, topText, managedText, archText, versionSortKey, probeFileName, distroFamilyLines, distroFamilySortKey, archLines, WRAP_CELL, WRAP_HEAD, WRAP_NUM, BREAK_MAX_MONO, objRows } from './realOsProbeText.js';
 import { BreakText } from './realOsCells.jsx';
 
 const SAMPLE_VIEW = 50;   // 표본 표가 처음에 그리는 행 수 — 넘으면 제목이 밝히고 '모두 보기' 로 펼친다
@@ -65,6 +65,7 @@ export function ProbeBody({ data, allSamples, onToggleAll }) {
   const t = data?.total || {};   // 7회차 반박분(방어): total 이 빠진 응답이어도 렌더가 던지지 않게 — 칸은 '—' 로
   const all = Number.isFinite(t.vms) && Number.isFinite(t.templates) ? t.vms + t.templates : null;
   const reasons = data ? Object.entries(data.noDetail || {}).filter(([, c]) => c > 0) : [];
+  const samples = objRows(data?.samples);   // 반증 4회차: 배열이 아닌 응답에 머리 문구가 글자 길이로 'N가지' 를 말했다
   return (
     <>
       <div className="kpis" style={{ marginBottom: 10 }}>
@@ -88,14 +89,14 @@ export function ProbeBody({ data, allSamples, onToggleAll }) {
       <ClassifyResult data={data} />
 
       <div style={{ fontSize: 12.5, fontWeight: 700, margin: '6px 0' }}>
-        Tools 가 보고한 OS 종류 · 버전(보고 그대로) <span className="muted" style={{ fontWeight: 500 }}>{n((data.samples || []).length)}가지{data.samplesOmitted ? ` · 상한으로 ${n(data.samplesOmitted)}가지 생략(파일에도 없음)` : ''}{!allSamples && (data.samples || []).length > SAMPLE_VIEW ? ` · 위 ${SAMPLE_VIEW}가지만 표시` : ''}</span>
-        {(data.samples || []).length > SAMPLE_VIEW && (
+        Tools 가 보고한 OS 종류 · 버전(보고 그대로) <span className="muted" style={{ fontWeight: 500 }}>{n(samples.length)}가지{data.samplesOmitted ? ` · 상한으로 ${n(data.samplesOmitted)}가지 생략(파일에도 없음)` : ''}{!allSamples && samples.length > SAMPLE_VIEW ? ` · 위 ${SAMPLE_VIEW}가지만 표시` : ''}</span>
+        {samples.length > SAMPLE_VIEW && (
           <button className="logout-btn" style={{ flex: 'none', padding: '3px 10px', marginLeft: 8, fontSize: 12 }} onClick={onToggleAll}>
             {allSamples ? `위 ${SAMPLE_VIEW}가지만` : '모두 보기'}
           </button>
         )}
       </div>
-      <SampleTable samples={data.samples} all={allSamples} />
+      <SampleTable samples={samples} all={allSamples} />
 
       <ApplianceTable data={data} />
 
@@ -138,7 +139,7 @@ export function VcenterCollectTable({ data }) {
         <th className="right">Tools<br />11.2+</th><th className="right">보고<br />있음</th><th className="right">보고율</th><th className="right">제품<br />정보</th><th className="right">시스템<br />VM</th><th>수집 상태</th>
       </tr></thead>
       <tbody>
-        {(Array.isArray(data?.vcenters) ? data.vcenters : []).filter((r) => r && typeof r === 'object').map((r) => {
+        {objRows(data?.vcenters).map((r) => {
           const total = r.vms == null ? null : r.vms + (r.templates || 0);   // 29회차: 인벤토리 없는 행은 null(—)
           const s = statusText(r.status, r, data);
           return (
@@ -164,7 +165,7 @@ export function VcenterCollectTable({ data }) {
 
 /** Tools 가 보고한 OS 종류 · 버전(보고 그대로) — 게스트가 보낸 글자를 바꾸지 않고 묶은 표본 */
 export function SampleTable({ samples, all }) {
-  const rows = Array.isArray(samples) ? samples : [];
+  const rows = objRows(samples);
   return (
     <STable className="v3-table" minWidth={SAMPLE_TABLE_MIN} limit={all ? 0 : SAMPLE_VIEW} style={{ marginBottom: 12 }}>
       <thead><tr>
@@ -182,7 +183,7 @@ export function SampleTable({ samples, all }) {
             <td className="right tabular" data-sort={r.poweredOn}>{n(r.poweredOn)}</td>
             <td className="right tabular" data-sort={r.vcenters}>{n(r.vcenters)}</td>
             <td style={{ ...WRAP_CELL, fontSize: 12, minWidth: 130 }} className="muted">{topText(r.configOs, 3, r.configOsOmitted)}</td>
-            <td style={{ ...WRAP_NUM, fontSize: 11.5, minWidth: 120, fontFamily: 'monospace' }} className="muted tabular"><BreakText text={topText(r.kernels, 2, r.kernelsOmitted)} />{(r.buildNumber || []).length ? <div>빌드 <BreakText text={topText(r.buildNumber, 2, r.buildNumberOmitted)} /></div> : null}</td>
+            <td style={{ ...WRAP_NUM, fontSize: 11.5, minWidth: 120, fontFamily: 'monospace' }} className="muted tabular"><BreakText text={topText(r.kernels, 2, r.kernelsOmitted)} max={BREAK_MAX_MONO} mono />{(r.buildNumber || []).length ? <div>빌드 <BreakText text={topText(r.buildNumber, 2, r.buildNumberOmitted)} max={BREAK_MAX_MONO} mono /></div> : null}</td>
           </tr>
         ))}
       </tbody>
@@ -192,7 +193,7 @@ export function SampleTable({ samples, all }) {
 
 /** 어플라이언스 제품 정보(OVF 배포) */
 export function ApplianceTable({ data }) {
-  const list = Array.isArray(data?.appliances) ? data.appliances : [];
+  const list = objRows(data?.appliances);
   if (!list.length) return null;
   return (
     <>

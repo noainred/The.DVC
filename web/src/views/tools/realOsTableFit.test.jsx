@@ -6,8 +6,8 @@
 //   정렬 없는 머리글만 WRAP_HEAD · 칸 안 nowrap 은 날짜뿐.
 // 레이아웃은 jsdom/SSR 이 재지 못해 Chromium(스크롤 막대 보임 — Playwright 기본은 막대를 숨긴다)으로 쟀다(측정 스크립트 scripts/ui-fit/realOsTables.cjs).
 //   표 자리: 1280 · 사이드바 펼침 · 막대 보임 951px · 분해 칸은 격자 상수에서(DIM_TRACK_MIN − DIM_CELL_INSET = 318 — 1369 · 1548 접힘 · 1719 등에서 실제로 그 폭).
-//   극단값(모든 수 다섯 자리 · 공백 없는 긴 글 · 구분 글자 없는 긴 판 · 긴 커널)의 최소 내용 폭:
-//   vCenter 937 · 분류 925 · 보고 그대로 914 · 미분류 681 · 어플라이언스 637 · 분해 290.
+//   출처별 극단값(모든 수 다섯 자리 · 게스트 글자는 공백 · 구분 글자 없는 긴 글 · 넓은 글자 · 긴 커널 / vCenter API 판 · 분류 판은 현실의 가장 긴 모양)에
+//   브라우저 최소 글자 13px 를 겹친 최소 내용 폭: vCenter 921 · 분류 927 · 보고 그대로 934 · 미분류 695 · 어플라이언스 622 · 분해 295(글자 13px 없이는 906 · 906 · 914 · 681 · 622 · 290).
 //   표마다 '줄바꿈 칸 최소 폭 합 상한' = 자리 − 10 − (실측 최소 내용 폭 − 그때의 줄바꿈 칸 최소 폭 합) — 모든 행에서 본다. 칸을 더하거나 최소 폭을 키우면 다시 잰다.
 // 이 시험은 카드 본문 전체를 데이터로 그려 구조(래퍼 · 그려진 최소 폭 · 스타일 · 클래스 허용 목록 · 머리글)와 '보고 값이 그려지는가' 를 고정한다
 // (반증 2 · 3회차: 상수만 · 표 하나만 · 첫 행만 · 'nowrap' 글자만 보던 시험이 변이를 놓쳤다).
@@ -17,15 +17,15 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { ProbeBody, VcenterCollectTable, SampleTable, ApplianceTable } from './RealOsProbe.jsx';
 import { ClassifyResult, OtherBreakdown, DIM_TRACK_MIN, DIM_CELL_INSET } from './RealOsClassify.jsx';
 import {
-  distroFamilyLines, distroFamilySortKey, archLines, archText, dateRuns, breakChunks, BREAK_MAX, WRAP_CELL, WRAP_HEAD, WRAP_NUM,
-  lifeBadges, dimValueText, missRateText, n,
+  distroFamilyLines, distroFamilySortKey, archLines, archText, dateRuns, breakChunks, BREAK_MAX, BREAK_MAX_MONO, WRAP_CELL, WRAP_HEAD, WRAP_NUM,
+  lifeBadges, lifeSortKey, dimValueText, missRateText, n, at, reasonText, versionSortKey, objRows, glyphUnits,
 } from './realOsProbeText.js';
 
 const SEAT = 951;
 const DIM_SEAT = DIM_TRACK_MIN - DIM_CELL_INSET;
 const MARGIN = 10;
 // 표별 '줄바꿈 칸 최소 폭 밖' 폭(실측 최소 내용 폭 − 그때의 줄바꿈 칸 최소 폭 합) — 머리글 · 순수 수 칸 · 극단값 마디가 차지한다
-const OTHER = { vc: 937 - 514, cls: 925 - 646, uncl: 681 - 406, smp: 914 - 658, app: 637 - 540, dim: 290 - 80 };
+const OTHER = { vc: 921 - 514, cls: 927 - 646, uncl: 695 - 406, smp: 934 - 658, app: 622 - 540, dim: 295 - 80 };
 
 const st = (o = {}) => ({ supported: 0, notLatestMinor: 0, minorUnknown: 0, editionUnknown: 0, prerelease: 0, standardEnded: 0, ended: 0, extendedKernel: 0, unknown: 0, ...o });
 const sample = (o = {}) => ({ familyName: 'Linux', distroName: 'Debian GNU/Linux', distroVersion: '12.7', prettyName: 'Debian GNU/Linux 12 (bookworm)', bitness: '64', architecture: 'X86',
@@ -35,12 +35,17 @@ const FULL = {
   demo: true,
   total: { vms: 5000, templates: 100, poweredOn: 4000, detailed: 2000, toolsKnown: 5000, tools112: 3000, vapp: 50, managed: 7, cfgRead: 5100 },
   noDetail: { notRead: 15 },
+  generatedAt: Date.UTC(2026, 11, 2, 3, 4),
+  detailedAge: { d1: 1, d7: 2, older: 3, unknown: 0 },
+  extraKeys: [{ key: 'fooKey', count: 3 }],
+  samplesOmitted: 5,
   vcenters: [
     { id: 'vc1', name: 'vcenter-ap-northeast-01', version: '8.0.3.00300', vms: 12001, templates: 302, poweredOn: 11007, toolsRunning: 10011, toolsUnread: 13, tools112: 9013, detailed: 8017, vapp: 1019, managed: 23, cfgRead: 12303, restVms: 0, mock: true },
     { id: 'vc2', name: 'vcsa-very-long-fqdn-name-01.corp.subsidiary.example.com', version: '7.0.3', vms: 200, templates: 0, poweredOn: 150, toolsRunning: 140, tools112: 120, detailed: 199, vapp: 3, managed: 5, cfgRead: 100, restVms: 0 },
   ],
   samples: [sample(), sample({ familyName: null, distroName: 'Windows', prettyName: 'Windows Server 2022', architecture: 'Some Vendor Specific Architecture Name', distroVersion: '10.0', count: 6060 }),
-    sample({ familyName: 'Windows', distroName: 'Windows', count: 5050 }), sample({ distroName: '', familyName: 'Linux', count: 4040 })],
+    sample({ familyName: 'Windows', distroName: 'Windows', count: 5050 }), sample({ distroName: '', familyName: 'Linux', count: 4040 }),
+    sample({ prettyName: 'Ubuntu 24.04 LTS', count: 3030, kernels: [{ value: '6.8.0-45-lowlatency', count: 12 }], buildNumber: [] })],
   appliances: [{ name: 'VeryLongApplianceProductNameWithoutAnySpacesAtAll', vendor: 'VMware, Inc.', version: '8.0.3.00300', count: 2468, os: [{ value: 'VMware Photon OS 4.0', count: 9 }], osMissing: 2 }],
   appliancesOmitted: 3,
   classify: {
@@ -82,6 +87,9 @@ const PURE_NUMBER = /^[\d,%<>—-]{0,7}$/;          // 순수 수 칸 — 다섯
 const TD_KEYS = new Set(['white-space', 'word-break', 'overflow-wrap', 'min-width', 'font-size', 'font-family', 'color']);
 const INNER_KEYS = new Set(['margin-left', 'margin-right', 'margin-bottom', 'display', 'font-size', 'white-space']);
 const CLASSES = new Set(['badge', 'green', 'amber', 'red', 'gray', 'blue', 'purple', 'teal', 'muted', 'right', 'tabular']);
+// 값 허용 목록 — 글자 크기 · 여백 · 글꼴 · 색을 키워 칸을 넓히는 변경을 막는다(반증 4회차 O3 · O4 · O5 · O9)
+const VALUE_OK = { 'font-size': new Set(['12px', '11.5px', '11px']), 'font-family': new Set(['monospace']), color: new Set(['var(--amber)']), display: new Set(['inline-block']) };
+const MARGIN_MAX = 6;
 const HANGUL = /[가-힣]/;
 const estWidth = (line) => [...line].reduce((a, c) => a + (HANGUL.test(c) ? 11.5 : 7), 0);   // 머리글 11px 글꼴의 대략 폭
 
@@ -99,6 +107,8 @@ function audit(t, seat, numHeadMax = 70) {
     for (const c of (attr(attrs, 'class') || '').split(/\s+/).filter(Boolean)) if (!CLASSES.has(c)) bad.push(`클래스 ${c}`);
     const sm = styleMap(attr(attrs, 'style'));
     for (const [k, v] of Object.entries(sm)) {
+      if (VALUE_OK[k] && !VALUE_OK[k].has(v)) bad.push(`${tag} ${k}:${v}`);
+      if (/^margin-/.test(k) && !(parseFloat(v) >= 0 && parseFloat(v) <= MARGIN_MAX)) bad.push(`${tag} ${k}:${v}`);
       if (tag === 'td') { if (!TD_KEYS.has(k)) bad.push(`칸 스타일 ${k}`); if (k === 'white-space' && v !== 'normal') bad.push(`칸 white-space:${v}`); }
       else {
         if (!INNER_KEYS.has(k)) bad.push(`칸 안 스타일 ${k}`);
@@ -115,11 +125,30 @@ function audit(t, seat, numHeadMax = 70) {
       sum += minW(td.style);
       const want = right || tab ? WRAP_NUM : WRAP_CELL;
       const ok = sm['white-space'] === want.whiteSpace && sm['word-break'] === want.wordBreak && sm['overflow-wrap'] === want.overflowWrap;
+      // 정렬 열쇠 — 수 칸은 보이는 수와 같은 값(빈 칸은 빈 열쇠 → 정렬 맨 뒤), 판 칸은 versionSortKey(반증 4회차: 열쇠를 바꿔도 시험이 몰랐다)
+      if (right && td.sort !== undefined) {
+        const nums = (td.text.match(/\d[\d,]*/g) || []).map((x) => Number(x.replace(/,/g, '')));
+        const key = td.sort;
+        if (td.text === '—') { if (!(key === '' || key === '—')) bad.push(`빈 수 칸 열쇠 '${key}'`); }
+        else if (/%$/.test(td.text)) {
+          const k = Number(key) * 100, p = nums[0];
+          const fine = /^</.test(td.text) ? k > 0 && k < 1 : /^>/.test(td.text) ? k > 99 && k < 100 : Math.round(k) === p;
+          if (!fine) bad.push(`비율 칸 '${td.text}' 열쇠 '${key}'`);
+        } else {
+          const want = /^읽은 /.test(td.text) ? nums[nums.length - 1] : nums[0];
+          if (Number(key) !== want) bad.push(`수 칸 '${td.text}' 열쇠 '${key}'(기대 ${want})`);
+        }
+      }
+      if (tab && !right && td.sort !== undefined) {
+        const want = versionSortKey(td.text);
+        if (!(td.sort === want || (td.text === '—' && (td.sort === '' || td.sort === '—')))) bad.push(`판 칸 '${td.text}' 열쇠 '${td.sort}'(기대 '${want}')`);
+      }
       // 순수 수는 한 줄이면 된다 — 글자가 섞일 수 있는 칸(‘23’ 이 ‘읽은 100대 중 5’ 가 되기도 하는 칸)은 WRAP_NUM 이어도 좋다. 다른 스타일 키는 위 허용 목록이 막는다.
       if (right && PURE_NUMBER.test(td.text)) { if (td.style && !ok) bad.push(`순수 수 칸 스타일 '${td.text}' ${td.style}`); continue; }
       if (!ok) bad.push(`${right || tab ? '수가 든' : '글자'} 칸 '${td.text.slice(0, 30)}' ${td.style}`);
       // 수가 든 글은 BreakText 가 정한 자리에서만 끊는다 — 칸 안 글 조각(태그 사이)마다 숫자가 있으면 한 마디여야 한다(구분 글자 뒤 · 8자마다 <wbr>)
-      if (tab && !right) for (const node of td.inner.split(/<[^>]+>/)) { const x = unescape(node); if (/\d/.test(x) && breakChunks(x).length > 1) bad.push(`수가 든 글 '${x}' 에 줄바꿈 자리(BreakText) 없음`); }
+      const mono = sm['font-family'] === 'monospace';
+      if (tab && !right) for (const node of td.inner.split(/<[^>]+>/)) { const x = unescape(node); if (/\d/.test(x) && breakChunks(x, mono ? BREAK_MAX_MONO : BREAK_MAX, mono).length > 1) bad.push(`수가 든 글 '${x}' 에 줄바꿈 자리(BreakText) 없음`); }
     }
     maxSum = Math.max(maxSum, sum);
   }
@@ -130,6 +159,7 @@ function audit(t, seat, numHeadMax = 70) {
     } else {
       if (/white-space:normal/.test(th.style)) bad.push(`정렬 머리글 '${lines.join('/')}' 줄바꿈 스타일(화살표가 혼자 떨어진다)`);
       if (/\bright\b/.test(th.cls)) for (const x of lines) if (!/^\S+( ·)?$/.test(x) || estWidth(x) > numHeadMax) bad.push(`수 칸 머리글 줄 '${x}'`);
+      for (const x of lines) if (estWidth(x) > 70) bad.push(`정렬 머리글 줄 '${x}' 이 길다(nowrap 이라 칸 폭을 정한다)`);
     }
   }
   return { bad, maxSum };
@@ -170,6 +200,14 @@ describe('실제 OS 카드 — 본문 전체를 그려서', () => {
     }
   });
 
+  it('표 밖 — KPI · 사유 · 머리 문구 · 보고 시각 · 문서에 없는 키 · 기준 시각 · 분해 격자 상수', () => {
+    for (const s of ['VM · 템플릿', '5,100', 'Tools 보고 있음', '2,000', 'Tools 11.2 이상', '3,000', `${reasonText('notRead', FULL.collect, true)} 15`,
+      'Tools 가 보고한 OS 종류 · 버전(보고 그대로) 5가지 · 상한으로 5가지 생략(파일에도 없음)', '하루 안 1 · 1~7일 2 · 7일 넘음 3', '문서에 없는 키: fooKey(3)', `기준 시각 ${at(FULL.generatedAt)}`]) expect(text, s).toContain(s);
+    expect(html).toContain(`minmax(min(100%, ${DIM_TRACK_MIN}px), 1fr)`);
+    expect(html).toContain(`padding:8px ${(DIM_CELL_INSET - 2) / 2}px`);
+    expect(html).toContain('border:1px solid');
+  });
+
   it('vCenter별 수집 현황 — 값', () => {
     for (const s of ['vcenter-ap-northeast-01', '8.0.3.00300', '12,303', '11,007', '10,011 (못 읽음 13)', '9,013 (못 읽음 13)', '8,017', '65%', '1,019', '23', 'auto 폴백 — 접속 실패로 데모 데이터로 채움(실측 아님)',
       'vcsa-very-long-fqdn-name-01.corp.subsidiary.example.com', '7.0.3', '읽은 100대 중 5', '데모 데이터(수집 상태 없음)', '>99%']) expect(text, s).toContain(s);
@@ -190,6 +228,7 @@ describe('실제 OS 카드 — 본문 전체를 그려서', () => {
     expect(row0[1].sort).toBe('Debian GNU/Linux');
     expect(row0[3].sort).toBe('X86 · 64bit');
     expect(t.rows.find((r) => r[4].text === '4,040')[1].sort).toBe('');   // 배포판 미보고 — 빈 열쇠(정렬 맨 뒤)
+    expect(html).toContain('6.<wbr/>8.<wbr/>0-<wbr/>45-<wbr/>lowlatency <wbr/>(12대)');   // 고정폭 칸은 12자 마디 — 커널 낱말을 가운데서 자르지 않는다(반증 4회차)
     expect(row0.slice(1).map((c) => c.text)).toEqual(['Debian GNU/LinuxLinux', '12.7', 'X8664bit', '12,345', '11,111', '27', 'Debian 12 (278대)', '6.1.0-25-amd64 (278대)빌드 B-777 (2대)']);
     expect(row0[0].text).toBe('Debian GNU/Linux 12 (bookworm)어플라이언스 3확장 관리 4');
   });
@@ -208,7 +247,10 @@ describe('실제 OS 카드 — 본문 전체를 그려서', () => {
     expect(r0.slice(0, 5).map((c) => c.text)).toEqual(['Ubuntu', '24.04 LTS', '4,101', '4,093', '0']);
     expect(r0[5].text).toBe(lifeBadges(v0.status).map((b) => `${b.text} ${n(b.count)}`).join(''));
     expect(r0[7].text).toBe('1,234 · 비교 못 함 99');
+    expect(r0[6].sort).toBe(lifeSortKey(v0));
     const r1 = cls.rows.find((r) => r[1].text === '20.04 LTS');
+    expect(r1[6].sort).toBe(lifeSortKey(v1));
+    expect(r1[6].inner).toContain('ESM(Ubuntu Pro) <span style="white-space:nowrap">2030-05-31</span>');
     expect(r1.slice(2, 5).map((c) => c.text)).toEqual(['165', '145', '0']);
     const uncl = ts.find((x) => x.head[0] === '보고된 이름' && x.head[1] === '버전 ·빌드');
     expect(uncl.rows[0].map((c) => c.text)).toEqual(['Kylin Linux Advanced Server', '10.1.2', 'Kylin Linux Advanced Server V10 (Lance) (37대)', '3,737', '3,333', '0']);
@@ -235,6 +277,21 @@ describe('실제 OS 카드 — 이상한 모양의 응답에도 그린다', () =
       { vcenters: {}, total: null, noDetail: null },
     ]) expect(() => renderToStaticMarkup(<ProbeBody data={bad} allSamples={false} onToggleAll={() => {}} />)).not.toThrow();
   });
+  it('배열이 아닌 표본은 0가지 · 목록 안 null 행은 거른다', () => {
+    const h = renderToStaticMarkup(<ProbeBody data={{ ...FULL, samples: 'a'.repeat(78) }} allSamples={false} onToggleAll={() => {}} />);
+    expect(strip(h)).toContain('보고 그대로) 0가지');
+    expect(h).not.toContain('모두 보기');
+    const withNulls = { ...FULL, samples: [null, sample(), 7], appliances: [null, FULL.appliances[0]], vcenters: [null, FULL.vcenters[0]],
+      classify: { ...FULL.classify, kinds: [null, { ...FULL.classify.kinds[0], versions: [null, FULL.classify.kinds[0].versions[0]] }], unclassified: [null, FULL.classify.unclassified[0]] },
+      otherBreakdown: { ...FULL.otherBreakdown, esxi: [null, FULL.otherBreakdown.esxi[0]] } };
+    const h2 = renderToStaticMarkup(<ProbeBody data={withNulls} allSamples onToggleAll={() => {}} />);
+    const t2 = tablesOf(h2);
+    expect(t2.find((x) => x.head[0] === '보고된 이름' && x.head[1] === '배포판 ·계열').rows.length).toBe(1);
+    expect(byHead(t2, 'vCenter').rows.length).toBe(1);
+    expect(byHead(t2, '종류').rows.length).toBe(1);
+    expect(objRows([null, 1, 'x', [], {}, { a: 1 }])).toEqual([{}, { a: 1 }]);
+  });
+
   it('표 컴포넌트 단독 — 행 0', () => {
     for (const v of [null, undefined, 'x', 7, {}]) expect(tablesOf(renderToStaticMarkup(<VcenterCollectTable data={{ vcenters: v }} />))[0].rows.length).toBe(0);
     expect(tablesOf(renderToStaticMarkup(<SampleTable samples={null} all />))[0].rows.length).toBe(0);
@@ -286,17 +343,24 @@ describe('칸 글자 함수', () => {
   });
   it('breakChunks — 구분 글자 뒤 · 8자마다 · 이으면 원문 · 현실의 마디는 끊지 않음', () => {
     expect(BREAK_MAX).toBe(8);
+    expect(BREAK_MAX_MONO).toBe(12);
+    for (const w of ['lowlatency', 'grsecurity', 'loongarch64', 'microsoft']) expect(breakChunks(`6.8.0-45-${w}`, BREAK_MAX_MONO, true)).toContain(w);
+    // 폭 단위 — 넓은 글자 마디는 글자 수가 적어도 끊는다(숫자 8자 폭 안)
+    expect(breakChunks('W'.repeat(10))).toEqual(['WWWWW', 'WWWWW']);
+    expect(breakChunks('가'.repeat(10))).toEqual(['가가가가', '가가가가', '가가']);
+    expect(breakChunks('가'.repeat(10), BREAK_MAX_MONO, true)).toEqual(['가가가가가가', '가가가가']);
+    expect(breakChunks('ABCDEFGHIJ')).toEqual(['ABCDEF', 'GHIJ']);
     expect(breakChunks('8.0.3.00300')).toEqual(['8.', '0.', '3.', '00300']);
     expect(breakChunks('24.04 LTS')).toEqual(['24.', '04 ', 'LTS']);
     expect(breakChunks('5.14.0-427.13.1.el9_4.x86_64')).toEqual(['5.', '14.', '0-', '427.', '13.', '1.', 'el9_', '4.', 'x86_', '64']);
-    expect(breakChunks('0x1A2B3C4D5E6F7A8B')).toEqual(['0x1A2B3C', '4D5E6F7A', '8B']);
+    expect(breakChunks('0x1A2B3C4D5E6F7A8B')).toEqual(['0x1A2B3', 'C4D5E6F', '7A8B']);   // 대문자는 1.25 폭
     for (const real of ['20261130', '24322831', '150600', '00300']) expect(breakChunks(real)).toEqual([real]);   // 8자 안 — 숫자 가운데서 끊지 않는다
     expect(breakChunks('')).toEqual([]);
     expect(breakChunks(null)).toEqual([]);
     expect(breakChunks(8)).toEqual([]);
     for (const s of ['15.6.20261130.1234', 'a..b', '.x', 'x.', '😀'.repeat(20), 'x'.repeat(30)]) {
       expect(breakChunks(s).join('')).toBe(s);
-      for (const c of breakChunks(s)) expect([...c].length).toBeLessThanOrEqual(BREAK_MAX);
+      for (const c of breakChunks(s)) expect([...c].reduce((a2, ch) => a2 + glyphUnits(ch), 0)).toBeLessThanOrEqual(BREAK_MAX);
     }
   });
   it('규약 상수 — 바꾸면 예산을 다시 잰다', () => {

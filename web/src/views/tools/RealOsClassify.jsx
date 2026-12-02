@@ -7,7 +7,7 @@ import { STable } from '../../components/STable.jsx';
 import { Card } from './shared.jsx';
 import {
   n, versionSortKey, topText, lifeBadges, lifeDateParts, lifeSortKey, configDiffText, DIM_TEXT, dimValueText, missRateText, gradeText, sumOrNull, GRADE_NOTE,
-  WRAP_CELL, WRAP_HEAD, WRAP_NUM,
+  WRAP_CELL, WRAP_HEAD, WRAP_NUM, objRows,
 } from './realOsProbeText.js';
 import { BreakText, DateText } from './realOsCells.jsx';
 
@@ -59,7 +59,7 @@ export function OtherBreakdown({ data }) {
   const ob = data?.otherBreakdown;
   const pop = ob?.population;
   if (!pop || !(pop.missing > 0)) return null;
-  const vcNames = new Map((Array.isArray(data.vcenters) ? data.vcenters : []).filter((r) => r && typeof r === 'object').map((r) => [r.id, r.name || r.id]));
+  const vcNames = new Map(objRows(data.vcenters).map((r) => [r.id, r.name || r.id]));
   return (
     <div style={{ marginBottom: 12 }}>
       <div style={{ fontSize: 12.5, fontWeight: 700, margin: '6px 0' }}>
@@ -71,7 +71,7 @@ export function OtherBreakdown({ data }) {
       </p>
       <div style={{ display: 'grid', gridTemplateColumns: `repeat(auto-fit, minmax(min(100%, ${DIM_TRACK_MIN}px), 1fr))`, gap: 10, alignItems: 'start' }}>
         {DIM_ORDER.map((dim) => (
-          <DimTable key={dim} dim={dim} items={Array.isArray(ob[dim]) ? ob[dim] : []} omitted={Number.isFinite(ob[`${dim}Omitted`]) ? ob[`${dim}Omitted`] : 0} vcNames={vcNames} />
+          <DimTable key={dim} dim={dim} items={objRows(ob[dim])} omitted={Number.isFinite(ob[`${dim}Omitted`]) ? ob[`${dim}Omitted`] : 0} vcNames={vcNames} />
         ))}
       </div>
     </div>
@@ -87,15 +87,17 @@ export function ClassifyResult({ data }) {
     return <div className="muted" style={{ fontSize: 12, margin: '6px 0 12px' }}>실제 OS 분류 — Tools 보고가 있는 VM 이 없어 분류할 것이 없습니다.</div>;
   }
   const rows = [];
-  for (const k of c.kinds) for (const v of k.versions || []) rows.push({ k, v });
-  const cut = c.kinds.filter((k) => k.versionsOmitted > 0);
+  const kinds = objRows(c.kinds);
+  for (const k of kinds) for (const v of objRows(k.versions)) rows.push({ k, v });
+  const cut = kinds.filter((k) => k.versionsOmitted > 0);
   const held = sumOrNull(s.minorUnknown, s.editionUnknown, s.prerelease, s.unknown);
-  const unListed = (c.unclassified || []).reduce((a, u) => a + (Number.isFinite(u.count) ? u.count : 0), 0);
+  const unclassified = objRows(c.unclassified);
+  const unListed = unclassified.reduce((a, u) => a + (Number.isFinite(u.count) ? u.count : 0), 0);
   const anyIndirect = rows.some(({ v }) => v.grade === 'indirect');
   return (
     <div style={{ marginBottom: 12 }}>
       <div style={{ fontSize: 12.5, fontWeight: 700, margin: '6px 0' }}>
-        실제 OS 분류 — 종류 · 버전 · 지원 상태 <span className="muted" style={{ fontWeight: 500 }}>보고 있는 VM {n(s.vms)}대 · {n(c.kinds.length)}종류{c.kindsOmitted ? ` · 상한으로 ${n(c.kindsOmitted)}종류 생략` : ''} · 지원 기준 표 {c.asOf || '—'}</span>
+        실제 OS 분류 — 종류 · 버전 · 지원 상태 <span className="muted" style={{ fontWeight: 500 }}>보고 있는 VM {n(s.vms)}대 · {n(kinds.length)}종류{c.kindsOmitted ? ` · 상한으로 ${n(c.kindsOmitted)}종류 생략` : ''} · 지원 기준 표 {c.asOf || '—'}</span>
       </div>
       <p className="muted" style={{ fontSize: 12, margin: '0 0 8px', lineHeight: 1.6, whiteSpace: 'normal' }}>
         Tools 보고를 종류 · 버전으로 묶었습니다(같은 OS 가 빌드 · 표기 차이로 갈리지 않게). 지원 상태는 포탈에 함께 실린 기준 표로 판정하고, 기준 표에 없는 버전은 ‘기준 없음’ 으로 판정을 보류합니다.
@@ -135,8 +137,8 @@ export function ClassifyResult({ data }) {
                   {/* v3.63.1: 조각 통째 nowrap 이던 것을 날짜만 nowrap 으로(DateText) — 'Legacy 애드온(유료) 2039-05-31' 한 조각(약 190px)이 칸 최소 폭을 정해 표가 넘쳤다. 아래 설명 줄의 날짜도 같다(반증 2회차: '2027-12-' ⏎ '31'). */}
                   {lifeDateParts(v).map((p, i) => <React.Fragment key={i}>{i > 0 ? ' · ' : ''}<DateText text={p} /></React.Fragment>)}
                   {!lifeDateParts(v).length && '—'}
-                  {(v.notes || []).map((x, i) => (
-                    <div key={i} className="muted" style={{ fontSize: 11.5 }}>{(v.notes || []).length > 1 || x.count !== sumOrNull(...Object.values(v.status || {})) ? `${n(x.count)}대 — ` : ''}<DateText text={x.note} /></div>
+                  {objRows(v.notes).map((x, i) => (
+                    <div key={i} className="muted" style={{ fontSize: 11.5 }}>{objRows(v.notes).length > 1 || x.count !== sumOrNull(...Object.values(v.status || {})) ? `${n(x.count)}대 — ` : ''}<DateText text={x.note} /></div>
                   ))}
                   {v.notesOmitted > 0 && <div className="muted" style={{ fontSize: 11 }}>설명 {n(v.notesOmitted)}가지 더(상한)</div>}
                   {gradeText(v.grade) && <div className="muted" style={{ fontSize: 11 }}>{gradeText(v.grade)}</div>}
@@ -160,15 +162,15 @@ export function ClassifyResult({ data }) {
           {[anyIndirect ? GRADE_NOTE : '', s.old > 0 || s.ageUnknown > 0 ? `읽은 지 7일이 넘은 보고 ${n(s.old)}대 · 읽은 시각을 모르는 보고 ${n(s.ageUnknown)}대도 판정에 들어 있습니다.` : ''].filter(Boolean).join(' ')}
         </div>
       )}
-      {(c.unclassified || []).length > 0 && (
+      {unclassified.length > 0 && (
         <>
           <div style={{ fontSize: 12.5, fontWeight: 700, margin: '10px 0 6px' }}>
-            분류하지 못한 이름 <span className="muted" style={{ fontWeight: 500 }}>{n(c.unclassified.length)}가지{c.unclassifiedOmitted ? ` · 상한으로 ${n(c.unclassifiedOmitted)}가지 생략` : ''} — 판정 규칙이 모르는 OS 입니다. 이 목록을 알려 주시면 규칙에 더합니다.</span>
+            분류하지 못한 이름 <span className="muted" style={{ fontWeight: 500 }}>{n(unclassified.length)}가지{c.unclassifiedOmitted ? ` · 상한으로 ${n(c.unclassifiedOmitted)}가지 생략` : ''} — 판정 규칙이 모르는 OS 입니다. 이 목록을 알려 주시면 규칙에 더합니다.</span>
           </div>
           <STable className="v3-table" minWidth={UNCLASSIFIED_TABLE_MIN}>
             <thead><tr><th>보고된 이름</th><th>버전 ·<br />빌드</th><th data-nosort style={WRAP_HEAD}>보고된 전체 이름(상위)</th><th className="right">VM</th><th className="right">켜짐</th><th className="right">어플라이언스</th></tr></thead>
             <tbody>
-              {c.unclassified.map((u, i) => (
+              {unclassified.map((u, i) => (
                 <tr key={`${u.name}-${u.version ?? ''}-${i}`}>
                   <td style={{ ...WRAP_CELL, minWidth: 150 }}><b>{u.name}</b></td>
                   <td className="tabular" style={{ ...WRAP_NUM, minWidth: 76 }} data-sort={versionSortKey(u.version ?? '')}>{u.version != null && u.version !== '' ? <BreakText text={u.version} /> : '—'}</td>
