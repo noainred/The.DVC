@@ -15,7 +15,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { config } from '../config.js';
 import { atomicWriteFileSync, preserveCorrupt } from '../util/atomicWrite.js';
-import { makeLoadError } from '../util/registryCore.js';
+import { makeLoadError, unreadableNote } from '../util/registryCore.js';
 import { registerStateFile } from '../util/stateFiles.js';
 import { numOrNull } from '../util/numOrNull.js';
 
@@ -104,7 +104,7 @@ function saveRules(list) {
 /** 규칙 쓰기 — op = create | update | delete. 등록부 손상이면 거절(빈 목록으로 덮지 않는다). */
 export function writeRule(op, input, { by = '', now = Date.now() } = {}) {
   const list = loadRules();
-  if (loadErr.get()) return { ok: false, code: 'rules-unreadable', reason: '알림 규칙 파일을 읽지 못했습니다 — 손상 보존본을 확인하세요.' };
+  { const le = loadErr.get(); if (le) return { ok: false, code: 'rules-unreadable', reason: `알림 규칙 파일을 읽지 못했습니다 — ${unreadableNote(le, { file: RULES_FILE })}.` }; }   // 조치는 오류 종류로(랙 17회차 F1)
   if (op === 'delete') {
     const i = list.findIndex((r) => r.id === input?.id);
     if (i < 0) return { ok: false, code: 'not-found', reason: '없는 규칙입니다.' };

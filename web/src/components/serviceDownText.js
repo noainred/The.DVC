@@ -31,6 +31,16 @@ export function persistent503Body(b) {
 }
 
 /**
+ * 503 본문이 '잠깐 겹쳐 맞추지 못했다'(일시 · 다시 보내면 대개 풀린다)를 **사유와 함께** 밝혔는가 — 업그레이드 · 내부 오류가 아니다.
+ *  · 랙 실장도 17회차 K17-1: 원장이 바뀌는 중(`ledgerBusy` — 같은 법인 쓰기가 읽기와 연달아 겹침)을 첫 불러오기 화면이 '업그레이드 중 · 5분 후' 로 보였다
+ *    (13회차에는 조회 계정만 · 16회차 K16-1 로 관리자도 받는다). 재시도는 그대로 한다(`persistent503Body` 가 아니다) — 안내만 서버 사유로.
+ */
+const BUSY_503_CODES = new Set(['ledgerBusy']);
+export function busy503Body(b) {
+  return !!b && typeof b === 'object' && typeof b.code === 'string' && BUSY_503_CODES.has(b.code) && typeof b.reason === 'string' && !!b.reason.trim();
+}
+
+/**
  * @param {string|Error} message  ErrorBox 가 받은 메시지(문자열 계약)
  * @param {object|null} http      httpInfoFor(message) 로 되찾은 원본 HttpError(있으면 상태코드 우선)
  * @returns {'gateway'|'internal'|'network'|'timeout'|null}
@@ -45,6 +55,7 @@ export function serviceDownKind(message, http = null) {
   //   132~135회차 묶음 Chromium 검증: 표지를 `error` 칸에 싣는 응답(사용 기록 집계 등 13곳 — `error: 'settingsUnreadable'`)은 이 판정을 비켜 가 '5분 후 재시도' 로 보였다 — error 칸도 본다.
   //   점검 1회차(2026-11-20) W5: 서버 접속 · 서버 정보 · 명령 실행은 같은 뜻을 kebab 표지로 싣는다(`registry-unreadable` · `state-unreadable` · `usage-unknown`) — 그것도 같다.
   if (status === 503 && persistent503Body(b)) return null;
+  if (status === 503 && busy503Body(b)) return null;   // 17회차 K17-1: 원장이 바뀌는 중 — 서버 사유('잠시 뒤 다시')를 그대로(재시도는 그대로)
   if (DOWN_STATUS.includes(status)) return status === 500 ? 'internal' : 'gateway';
   const m = typeof message === 'string' ? message : String(message?.message || '');
   if (!m) return null;

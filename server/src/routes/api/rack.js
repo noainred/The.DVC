@@ -373,12 +373,22 @@ export const STABLE_TRIES = 3;
 const LEDGER_BUSY_REASON = '랙 원장이 바뀌는 중이라 한 시점의 화면을 맞추지 못했습니다 — 잠시 뒤 다시 시도하세요.';   // 관리자도 받는다(16회차 K16-1)
 let _afterViewerForTest = null;
 let _beforeDupTotalsForTest = null;
+let _dupIdsSpanForTest = null;
+/** 시험 전용 — 관리자 전산실 조회의 상대 id 고르기 구간 앞뒤에 **동기로** 부를 일(`fn('start')` · `fn('end')` — 그 구간 안의 최대 정지를 잰다 · 17회차 T17-1). 없으면 null. */
+export function _setDupIdsSpanForTest(fn = null) { _dupIdsSpanForTest = fn; }
 /** 시험 전용 — 관리자 전산실 조회가 상대 수를 세기(양보) 바로 앞에 끼울 일(그 틈의 원장 쓰기가 응답을 어긋나게 하지 않는지 — 15회차 X15-1). 없으면 null. */
 export function _setBeforeDupTotalsForTest(fn = null) { _beforeDupTotalsForTest = fn; }
 /** 시험 전용 — 흡수(가림 색인)와 원장 읽기 사이에 끼울 일(끼어드는 쓰기의 순서를 고정한다). 없으면 null. */
 export function _setAfterViewerForTest(fn = null) { _afterViewerForTest = fn; }
+/**
+ * 받는 쪽이 이미 끊은 요청인가(17회차 K17-1 — 재현: 화면은 쓰기 뒤 다시 불러오기마다 새 GET 을 보내고 앞 응답은 버리는데, 서버는 그 앞 GET 도 끝까지 다시 읽어
+ *   병적 원장의 이어 끌어 놓기에서 읽기가 2.1~2.4배 · 마지막 화면이 약 4배 늦었다). 끊긴 요청은 다시 읽지 않는다 — 실측: 클라이언트가 끊으면 `res.destroyed` ·
+ *   `req.socket.destroyed` 가 참(keep-alive 의 다음 요청은 거짓). 판정이 틀려도 해는 '다시 읽지 않고 503(일시)' 뿐이다 — 섞인 응답을 보내지 않는다.
+ */
+const requestGone = (req) => req?.res?.destroyed === true || req?.socket?.destroyed === true;
 async function stableRead(req, read, corpIds = null) {
   for (let i = 0; i < STABLE_TRIES; i += 1) {
+    if (i > 0 && requestGone(req)) break;   // 받을 쪽이 없다 — 다시 읽지 않는다(17회차 K17-1)
     const pre = R.ledgerMark();   // 흡수가 표식을 돌려주지 않은 때(없어야 한다)의 닫힌 쪽 — 차례를 기다리기 전
     const v = await viewerOf(req);
     if (_afterViewerForTest) await _afterViewerForTest(i, v);
@@ -479,7 +489,9 @@ async function roomViewOf(req, roomId, corpId, acc, v) {
   if (admin) {
     dupIds = new Map();
     const dp = createYielder(15);
+    if (_dupIdsSpanForTest) _dupIdsSpanForTest('start');
     for (const p of data.places) if (shared.has(p.id)) { dupIds.set(p.id, { ids: shared.idsOf(p.id, SERIAL_DUP_SHOW), total: 0 }); await dp(); }
+    if (_dupIdsSpanForTest) _dupIdsSpanForTest('end');
     dupWhere = await R.placeWhere([...dupIds.values()].flatMap((x) => x.ids));
     if (_beforeDupTotalsForTest) await _beforeDupTotalsForTest();
     for (const [id, d] of dupIds) { d.total = await shared.totalAsync(id, dp); await dp(); }

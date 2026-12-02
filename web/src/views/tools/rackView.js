@@ -4,6 +4,23 @@
  * 놓으면 서버가 다시 검사한다. 두 판정은 rackView.test.js 가 같은 입력으로 대조한다(판정 복제 규약).
  */
 
+import { busy503Body } from '../../components/serviceDownText.js';
+
+/**
+ * 전산실 엑셀 내려받기 — 원장이 바뀌는 중(503 `ledgerBusy` — 일시)이면 조회처럼 두 번 더 보낸다(17회차 K17-1 — 재현: 조회는 웹이 다시 보내는데 엑셀은
+ *   첫 503 이 곧 실패였다 · 16회차 수용 문장 '웹이 다시 보낸다' 가 엑셀에는 거짓이었다). 그 밖의 실패(지속 503 · 내보내기 동시 1건 · 4xx)는 다시 보내지 않는다.
+ * @param {(path:string, name:string) => Promise<any>} download  `api.js downloadFile`
+ * @param {{ waitMs:(attempt:number)=>number, sleep?:(ms:number)=>Promise<void>, tries?:number }} o  waitMs = `api.js retryWaitMs`(조회와 같은 간격)
+ */
+export async function xlsxRetrying(download, path, name, { waitMs, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), tries = 3 }) {
+  for (let i = 0; ; i += 1) {
+    try { return await download(path, name); } catch (e) {
+      if (i + 1 >= tries || !(Number(e?.status) === 503 && busy503Body(e?.body))) throw e;
+      await sleep(waitMs(i));
+    }
+  }
+}
+
 export const U_PX = 16;          // 1U 높이(화면 px)
 export const KIND_LABEL = Object.freeze({ server: '서버', storage: '스토리지', network: '네트워크', san: 'SAN 스위치', other: '기타' });
 export const FACE_LABEL = Object.freeze({ full: '전체 깊이', front: '앞 반깊이', rear: '뒤(후면 전용)' });

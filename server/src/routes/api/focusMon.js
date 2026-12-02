@@ -26,7 +26,7 @@ import { maskedIdToken } from '../../auth/addressMask.js';
 import { knownAgentNames } from '../../central/knownAgents.js';
 import { csvLine, CSV_BOM } from '../../util/csv.js';
 import { acquireExport } from '../../util/exportBusy.js';
-import { summarizeRegistryError } from '../../util/registryCore.js';
+import { summarizeRegistryError, unreadableNote } from '../../util/registryCore.js';
 import * as registry from '../../focusmon/registry.js';
 import * as store from '../../focusmon/store.js';
 import * as db from '../../focusmon/db.js';
@@ -83,7 +83,7 @@ const demoBlockWrite = (req, res, next) => (isDemoGuest(req.user) ? res.status(4
 function registryUnreadable(res) {
   const e = registry.registryLoadError();
   if (!e) return false;
-  res.status(503).json({ ok: false, reason: 'registryUnreadable', detail: `서버 집중 모니터링 등록부(focusmon-targets.json)를 읽지 못했습니다(${summarizeRegistryError(e)?.text || '손상'}) — 손상 보존본을 확인하세요.` });
+  res.status(503).json({ ok: false, reason: 'registryUnreadable', detail: `서버 집중 모니터링 등록부(focusmon-targets.json)를 읽지 못했습니다(${summarizeRegistryError(e)?.text || '손상'}) — ${unreadableNote(e, { file: 'focusmon-targets.json' })}.` });   // 조치는 오류 종류로(랙 17회차 F1)
   return true;
 }
 
@@ -698,7 +698,7 @@ function maskAlertText(text) {
 function alertRulesUnreadable(res) {
   const e = AL.rulesLoadError();
   if (!e) return false;
-  res.status(503).json({ ok: false, reason: 'rulesUnreadable', detail: `알림 규칙 파일(${AL.RULES_FILE})을 읽지 못했습니다 — 손상 보존본을 확인하세요.` });
+  res.status(503).json({ ok: false, reason: 'rulesUnreadable', detail: `알림 규칙 파일(${AL.RULES_FILE})을 읽지 못했습니다 — ${unreadableNote(e, { file: AL.RULES_FILE })}.` });
   return true;
 }
 /** 알림 탭 — 규칙 · 지금 상태 · 지난 24시간 발생 · 해제 · 보류 · OOM · 커널 오류 표 · 자동 조절. 조회와 같은 문(admin + 전체 범위) · 보이는 대상만. */

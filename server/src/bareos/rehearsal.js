@@ -18,7 +18,7 @@ import { config } from '../config.js';
 import { store } from '../store.js';
 import { atomicWriteFileSync, preserveCorrupt, safeLoadText } from '../util/atomicWrite.js';
 import { readJsonFile } from '../util/jsonFileRead.js';   // 97회차 F4: 상태 파일 읽기 오류 ≠ 손상
-import { makeLoadError } from '../util/registryCore.js';
+import { makeLoadError, unreadableNote } from '../util/registryCore.js';
 import { registerStateFile } from '../util/stateFiles.js';
 import { DAY_OFFSET_MIN } from '../util/dayKey.js';
 import { listJobs, addRestore, inBatch, restoreHeld, registryLoadError } from './registry.js';
@@ -106,7 +106,7 @@ export function policyLoadError() { loadPolicy(); return _loadErr.get(); }
 
 /** 저장(전체 범위 관리자 · 본인 OTP — 라우트가 정한다). 못 읽은 정책 위에는 쓰지 않는다. */
 export function savePolicy(body, { by = '', now = Date.now() } = {}) {
-  if (policyLoadError()) throw fail('unreadable', '복원 검증 정책 파일을 읽지 못해 저장하지 않습니다 — 손상본을 확인하세요.');
+  { const le = policyLoadError(); if (le) throw fail('unreadable', `복원 검증 정책 파일을 읽지 못해 저장하지 않습니다 — ${unreadableNote(le, { file: 'bareos-rehearsal.json' })}.`); }   // 조치는 오류 종류로(랙 17회차 F1)
   const next = { ...normPolicy(body), savedBy: String(by || '').slice(0, 64), savedAt: now };
   _loadErr.assertWritable('Bareos 복원 검증 정책(bareos-rehearsal.json)'); // 97회차 F4: 마지막 방어선 — 읽기 오류 중에는 원본을 덮지 않는다(던진다 — status 409)
   atomicWriteFileSync(FILE(), JSON.stringify(next, null, 2), { mode: 0o600 });
@@ -227,7 +227,7 @@ export async function runRehearsal(dirId, { trigger = 'timer', by = 'rehearsal',
   const snap = store.get();
   if (!snap || snap.initial || !(snap.vms || []).length) return { ok: false, started: 0, deferred: true, runId, items: [], reason: '인벤토리 수집 전이라 미뤘습니다(다음 확인에서 다시)' };
   // v2.874(점검 B4-08): 원장을 못 읽으면 대상 · 진행 중 복원을 모른다 — 회차를 차지하지 않고 미룬다('검증할 대상 없음' 으로 확정 기록하지 않는다)
-  if (registryLoadError()) return { ok: false, started: 0, deferred: true, runId, items: [], reason: '백업 대상 원장을 읽지 못해 미뤘습니다(손상본 보존 · 서비스 점검에서 확인)' };
+  { const le = registryLoadError(); if (le) return { ok: false, started: 0, deferred: true, runId, items: [], reason: `백업 대상 원장을 읽지 못해 미뤘습니다(${unreadableNote(le, { short: true })} · 서비스 점검에서 확인)` }; }
   const prevDay = st.weeks[dirId];
   st.weeks[dirId] = day;   // 보내기 전에 회차를 차지하고 **파일에 남긴다**(반증 F2 — 메모리에만 두면 송신 중 재시작에 같은 날 다시 돌았다)
   if (!saveState()) {   // v2.874(B4-09): 남기지 못하면 보내지 않는다(재시작하면 같은 날 다시 돈다) — 메모리 차지도 되돌려 다음 틱에 다시 시도
@@ -370,7 +370,7 @@ export async function runRehearsal(dirId, { trigger = 'timer', by = 'rehearsal',
 /** 화면용 — 정책 · 최근 회차(법인 범위는 부르는 쪽이 거른다). */
 export function rehearsalStatus() {
   const st = state();
-  return { policy: { ...loadPolicy() }, loadError: !!policyLoadError(), runs: st.runs.map((r) => ({ ...r, items: r.items.map((x) => ({ ...x })) })), weeks: { ...st.weeks } };
+  return { policy: { ...loadPolicy() }, loadError: !!policyLoadError(), loadReadError: !!policyLoadError()?.readError, runs: st.runs.map((r) => ({ ...r, items: r.items.map((x) => ({ ...x })) })), weeks: { ...st.weeks } };
 }
 
 /** 틱 — 차례인 Director 를 하나씩(재진입 가드 · 엣지 제외). */

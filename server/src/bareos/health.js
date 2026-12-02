@@ -16,7 +16,7 @@ import path from 'node:path';
 import { config } from '../config.js';
 import { atomicWriteFileSync, preserveCorrupt, safeLoadText } from '../util/atomicWrite.js';
 import { readJsonFile } from '../util/jsonFileRead.js';   // 97회차 F4: 상태 파일 읽기 오류 ≠ 손상
-import { makeLoadError } from '../util/registryCore.js';
+import { makeLoadError, unreadableNote } from '../util/registryCore.js';
 import { registerStateFile } from '../util/stateFiles.js';
 import { localClock, localStamp, dayIndex } from '../util/dayKey.js';
 import { sendPortalMail } from '../mail/service.js';
@@ -99,7 +99,7 @@ export function loadHealthCfg() {
 }
 export function healthLoadError() { loadHealthCfg(); return _loadErr.get(); }
 export function saveHealthCfg(body, { by = '', now = Date.now() } = {}) {
-  if (healthLoadError()) throw fail('unreadable', '사전 점검 설정 파일을 읽지 못해 저장하지 않습니다 — 손상본을 확인하세요.');
+  { const le = healthLoadError(); if (le) throw fail('unreadable', `사전 점검 설정 파일을 읽지 못해 저장하지 않습니다 — ${unreadableNote(le, { file: 'bareos-health.json' })}.`); }   // 조치는 오류 종류로(랙 17회차 F1)
   const next = { ...normHealth(body), savedBy: String(by || '').slice(0, 64), savedAt: now };
   _loadErr.assertWritable('Bareos 사전 점검 설정(bareos-health.json)'); // 97회차 F4: 마지막 방어선 — 읽기 오류 중에는 원본을 덮지 않는다(던진다 — status 409)
   atomicWriteFileSync(FILE(), JSON.stringify(next, null, 2), { mode: 0o600 });

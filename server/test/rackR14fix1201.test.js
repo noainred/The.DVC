@@ -336,7 +336,7 @@ test('P14-1 · T15-1 · T16-1: 지속 503(못 읽음)은 판정 규칙이 알아
 });
 
 // ── 16회차 T16-1: 훑기 자체의 합성 꼴(헛통과 막기 — 15회차 판은 15꼴을 모두 놓쳤다) ──
-test('T16-1: 훑기는 소비처의 code 버림 · 깃발 바꾸기 · 안쪽 code · send · statusCode · Error 글 · 어휘를 잡고, 옮기는 꼴은 통과시킨다', async () => {
+test('T16-1 · F3: 훑기는 소비처의 code 버림 · 깃발 바꾸기 · 503 을 다른 상태로 바꾸기 · 안쪽 code · send · statusCode · Error 글 · 어휘를 잡고, 옮기는 꼴은 통과시킨다', async () => {
   const { unmarkedPersistent503 } = await import('./_scan503.js');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scan503-'));
   try {
@@ -349,6 +349,10 @@ test('T16-1: 훑기는 소비처의 code 버림 · 깃발 바꾸기 · 안쪽 co
       thrown: "x(); if (bad) throw Object.assign(new Error('목록 파일을 읽지 못했습니다'), { status: 503 });",
       vocabCorrupt: "x(); return { ok: false, status: 503, reason: '저장 파일이 손상돼 쓰지 않습니다' };",
       vocabFlag: "x(); return res.status(503).json({ ok: false, reason: '없음', storeUnreadable: !!err });",
+      // 17회차 F3: 503 을 다른 상태로 바꾸는 소비처 — 표지를 옮겨도 머리가 붙지 않는다(옛 판은 codeOf503 만 보고 통과)
+      maps502: "x(); res.status(e.status === 404 ? 404 : 502).json({ error: e.message, ...codeOf503(e) });",
+      maps400: "x(); res.status(r.status === 409 ? 409 : 400).json({ ok: false, reason: r.reason });",
+      maps503Drop: "x(); res.status(r.status === 503 ? 503 : 400).json({ ok: false, reason: r.reason });",
     };
     const GOOD = {
       fwdHelper: "x(); if (!r.ok) return res.status(r.status).json({ ok: false, reason: r.reason, ...codeOf503(r) });",
@@ -359,6 +363,8 @@ test('T16-1: 훑기는 소비처의 code 버림 · 깃발 바꾸기 · 안쪽 co
       markedBody: "x(); return { status: 503, body: { ok: false, code: 'registry-unreadable', reason: '등록부를 읽지 못했습니다' } };",
       thrownMarked: "x(); throw Object.assign(new Error('목록 파일을 읽지 못했습니다'), { status: 503, code: 'holdsUnreadable' });",
       transient: "x(); return res.status(503).json({ ok: false, code: 'ledgerBusy', reason: '바쁩니다 — 잠시 뒤 다시' });",
+      maps503Fwd: "x(); res.status(e.status === 404 ? 404 : e.status === 503 ? 503 : 502).json({ error: e.message, ...codeOf503(e) });",
+      passOr: "x(); res.status(r.status || 400).json({ ok: false, reason: r.reason, ...codeOf503(r) });",
     };
     for (const [k, v] of [...Object.entries(BAD), ...Object.entries(GOOD)]) fs.writeFileSync(path.join(dir, `${k}.js`), `// ${k}\n${v}\n`);
     const hits = unmarkedPersistent503(dir);

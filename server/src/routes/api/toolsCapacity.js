@@ -2017,7 +2017,7 @@ api.get('/tools/orphan-vmdk', requirePerm('tools'), async (req, res) => {
     // v2.742(VC-03 후속): 비활성·점검중·엣지 위임·인증 정지로 로그인하지 않았으면 409 + 사유 필드(skipReason·authStopped).
     //   502 로 바꿔 보내면 웹이 재시도해 같은 막힘을 세 번 보고하고, 무엇이 막았는지도 사라진다(형제 /datastores/:id/browse 와 같은 규칙).
     if (e.status === 409) return res.status(409).json({ ok: false, reason: e.message, ...onDemandErrorFields(e) });
-    res.status(e.status === 404 ? 404 : 502).json({ ok: false, reason: e.message, ...codeOf503(e) });
+    res.status(e.status === 404 ? 404 : e.status === 503 ? 503 : 502).json({ ok: false, reason: e.message, ...codeOf503(e) });   // 503 그대로(랙 17회차 F3)
   }
 });
 }

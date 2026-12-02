@@ -237,7 +237,8 @@ export function manualRemoteWriteRefusal(err, what = '등록부', { node = '' } 
  */
 export function unreadableNote(err, { file = '', short = false } = {}) {
   if (err && typeof err === 'object' && err.readError) {
-    return short ? '읽기 오류 — 원본 그대로 · 파일 권한 · 소유자 · 디스크 확인' : '읽기 오류입니다(원본은 그대로 있습니다). 파일 권한 · 소유자 · 디스크를 확인하세요(30초마다 다시 읽습니다)';
+    // 다시 읽는 간격은 말하지 않는다(17회차 — 로더마다 다르다: 캐시해 두고 다시 읽지 않는 로더도 있다 · 그런 말은 115회차 R8 의 거짓 안내 꼴)
+    return short ? '읽기 오류 — 원본 그대로 · 파일 권한 · 소유자 · 디스크 확인' : '읽기 오류입니다(원본은 그대로 있습니다). 파일 권한 · 소유자 · 디스크를 확인하세요';
   }
   return short ? '손상본 보존' : `손상 보존본(${String(file || '').slice(0, 80)}.corrupt.*)을 확인하세요`;
 }

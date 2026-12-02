@@ -35,7 +35,7 @@ svcmonRouter.get('/assign', canEdit, (req, res) => {
     assignments: listAssignments(),
     // v2.632(감사 EDGE2632-01 후속): 배정 파일을 못 읽었으면 '배정 없음' 이 아니다 — 화면이 경고한다
     //   (손상 중 한 엣지를 저장하면 파일이 그 엣지 하나로 새로 써진다).
-    loadError: (() => { const e = svcmonAssignLoadError(); return e ? { reason: String(e.reason || '사유 미상').slice(0, 200), since: e.at || null } : null; })(),
+    loadError: (() => { const e = svcmonAssignLoadError(); return e ? { reason: String(e.reason || '사유 미상').slice(0, 200), since: e.at || null, ...(e.readError ? { readError: true } : {}) } : null; })(),   // readError: 화면이 보존본 대신 읽기 오류 조치를(랙 17회차 F1)
     defaultExceptTypes: DEFAULT_EXCEPT_TYPES,
     maxTargetsPerAgent: MAX_TARGETS_PER_AGENT,
     // 배정 후보 엣지 = **개별 토큰이 발급된 엣지 + 이미 보고 중인 엣지** 의 합집합.

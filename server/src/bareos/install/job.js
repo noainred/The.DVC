@@ -23,6 +23,7 @@ import { atomicWriteFileSync, preserveCorrupt } from '../../util/atomicWrite.js'
 import { withSsh, isSshAuthError } from '../../proxy/sshExec.js';
 import { remoteTmpDir } from '../../agent/deploy.js';
 import { listJobs, registryLoadError } from '../registry.js';
+import { unreadableNote } from '../../util/registryCore.js';
 import { loadSettings, settingsLoadError, addDirector, updateDirector, directorById, saveSettings, jobDirectorId, deleteDirector, directorBindIssue } from '../settings.js';   // 52회차 D1
 import { setupDirector, setupFdPlugin, newConsolePassword, VMWARE_POOL_FULL, VMWARE_SCHEDULE } from '../autoSetup.js';
 import { onDirector } from '../service.js';
@@ -703,7 +704,7 @@ export function rollbackAllInstall(id, { ack = false, by = '', sshFixed = false 
   requireLatest(j);
   credsOf(j);
   // v2.846 D-7: 원장을 못 읽으면 대상 수를 0 으로 보지 않는다(M4 가 통과하고 포탈 쪽 정리가 빈 원장으로 판정했다) — 503
-  if (registryLoadError()) throw fail('unavailable', '백업 대상 원장을 읽지 못한 상태라 전부 되돌리지 않습니다(대상 수를 0 으로 보지 않습니다 · 손상본 보존 — 서비스 점검에서 확인).');
+  { const le = registryLoadError(); if (le) throw fail('unavailable', `백업 대상 원장을 읽지 못한 상태라 전부 되돌리지 않습니다(대상 수를 0 으로 보지 않습니다 · ${unreadableNote(le, { short: true })} — 서비스 점검에서 확인).`); }
   // M4 · v2.846 D-4(재현): 재설치(기존 Director 를 다시 등록해 쓰는 작업)도 본다 — 예전에는 이 설치로 새로 만든 Director 만 봐서, 다시 등록해 쓰던 대상의 카탈로그 · 설정을 지웠다
   // v2.847 D2-5(2회차 점검 — 재현): v2.823 이전 대상(directorId 칸 없음 — 매핑 · dir_default 로 이 Director)도 센다 — Director 삭제 라우트와 같은 판정(jobDirectorId) 하나
   // 101회차 F1: 설정을 못 읽으면 매핑으로 푸는 옛 대상 · 같은 서버의 다른 등록을 셀 수 없다 — 예전 'st = null' 분기는 loadSettings 가 던지지 않아(빈 설정) 닿지 않았다

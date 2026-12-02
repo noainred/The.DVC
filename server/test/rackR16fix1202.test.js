@@ -226,7 +226,7 @@ test('K16-1: 같은 흡수 차례를 함께 탄 관리자 조회와 쓰기 — �
 });
 
 // ── K16-2 ──
-test('K16-2: 무리 여럿 꼴(장비마다 무리 17개)에서 상대 id 고르기도 양보한다 — 장비 목록 읽기부터 상대 수 셈 앞까지 1ms 타이머가 돈다 · 답은 양보 없는 셈과 같다', async () => {
+test('K16-2 · T17-1: 무리 여럿 꼴(장비마다 무리 17개)에서 상대 id 고르기도 장비마다 양보한다 — 그 구간 안 최대 정지가 구간의 1/3 미만 · 답은 양보 없는 셈과 같다', async () => {
   // SQL 로 고친 원장(R14L-5 와 같은 도달 조건): 장비마다 주 시리얼 + 추가 시리얼 16개 — 키 하나를 약 50대가 나눈다(16회차 반증 G2 꼴)
   await R.openRackDb(); R._closeForTest();
   const { DatabaseSync } = await import('node:sqlite');
@@ -251,13 +251,28 @@ test('K16-2: 무리 여럿 꼴(장비마다 무리 17개)에서 상대 id 고르
   restart(); await R.openRackDb(); await R._resyncForTest();
   bumpSnap();
   await roomOf(ADMIN, room);   // 데우기
-  let ticks = 0; let t = null; let atDup = null;
-  RT._setAfterViewerForTest(async () => { if (!t) t = setInterval(() => { ticks += 1; }, 1); });
-  RT._setBeforeDupTotalsForTest(async () => { if (atDup == null) atDup = ticks; });
-  let got;
-  try { got = await roomOf(ADMIN, room); } finally { clearInterval(t); RT._setAfterViewerForTest(null); RT._setBeforeDupTotalsForTest(null); }
-  assert.equal(got.statusCode, 200, JSON.stringify(got.body));
-  assert.ok(atDup > 0, `상대 id 를 고르는 동안 루프가 돈다(1ms 타이머 ${atDup}번 — 15회차 판은 getRoom · placedSerialIndex · 장비 전부의 idsOf 를 한 덩어리로 0)`);
+  // 17회차 T17-1(재현 — 이 시험의 헛통과): 예전 단언은 '1ms 타이머가 한 번이라도 돈다' 뿐이라 고리 끝에 한 번만 양보하거나(최대 정지가 16회차 전으로)
+  //   중간에 한 번만 양보해도 통과했다. 상대 id 고르기 **구간 안**의 최대 정지(루프 한 바퀴 사이 간격)를 구간 길이와 견준다 — 장비마다 양보하면 정지는 양보 간격(15ms)
+  //   수준이고, 한두 번만 양보하면 구간의 절반 이상이다. 비율 시험 틀(번갈아 · 가장 좋은 값): 세 번 재어 가장 작은 비율.
+  const probe = () => {
+    let on = false; let t0 = 0; let last = 0; let maxGap = 0; let ticks = 0; let w = 0;
+    const tick = () => { if (!on) return; const t = performance.now(); maxGap = Math.max(maxGap, t - last); last = t; ticks += 1; setImmediate(tick); };
+    return {
+      hook: (ph) => { const t = performance.now(); if (ph === 'start') { on = true; t0 = t; last = t; setImmediate(tick); } else { on = false; maxGap = Math.max(maxGap, t - last); w = t - t0; } },
+      get: () => ({ maxGap, w, ticks, ratio: w > 0 ? maxGap / w : 1 }),
+    };
+  };
+  let got; const runs = [];
+  for (let k = 0; k < 3; k += 1) {
+    const pr = probe();
+    RT._setDupIdsSpanForTest(pr.hook);
+    try { got = await roomOf(ADMIN, room); } finally { RT._setDupIdsSpanForTest(null); }
+    assert.equal(got.statusCode, 200, JSON.stringify(got.body));
+    runs.push(pr.get());
+  }
+  const best = runs.reduce((a, b) => (b.ratio < a.ratio ? b : a));
+  assert.ok(best.w >= 40, `전제: 상대 id 고르기 구간이 잴 만큼 길다(${JSON.stringify(runs)})`);
+  assert.ok(best.ratio < 0.34, `상대 id 고르기 구간 안 최대 정지 / 구간 = ${best.ratio.toFixed(2)}(장비마다 양보 — 15회차 판 · 한 번만 양보하는 판은 0.5 이상) ${JSON.stringify(runs)}`);
   // 답은 양보 없는 동기 셈과 같다
   const ix = await R.placedSerialIndex('px', { partners: true });
   let checked = 0;

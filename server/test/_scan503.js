@@ -1,7 +1,8 @@
 // 지속 503 문장 훑기(랙 15회차 T15-1 · 16회차 T16-1) — 주석을 지운 소스에서 셋을 본다.
 //   ① 생산 응답: `status(503)` 뒤 `.json(…)` · `.send(…)` 인자, `statusCode = 503` 뒤 응답 인자
 //   ② 상태 객체: `{ … status: 503 … }`(+ `Object.assign(new Error(글), { status: 503 … })` 의 글)
-//   ③ 소비처: `status(X.status …).json({ … })` — 객체 리터럴로 새 본문을 만들면 X 의 지속 503 표지를 옮기는가(`...codeOf503(X)` · `...X` · `code: X.code` · `error: X.code`)
+//   ③ 소비처: `status(X.status …).json({ … })` — 객체 리터럴로 새 본문을 만들면 X 의 지속 503 표지를 옮기는가(`...codeOf503(X)` · `...X` · `code: X.code` · `error: X.code`) ·
+//      상태 식이 503 을 그대로 낼 수 있는가(17회차 F3 — 503 을 502 로 바꾸는 사상은 표지를 옮겨도 머리가 붙지 않는다)
 //   ①② 는 '못 읽음' 꼴(한국어 '읽지 못' · '읽을 수 없' · '손상' · `…Unreadable:` · `readError: true`)인데 판정 규칙(`util/persistent503.js persistent503Body`)이 알아보는 표지가
 //   **바깥 칸**에 없는 곳을 돌려준다(안쪽 객체의 code 는 응답 판정이 보지 않는다 — 16회차 P2). 표지가 변수(`code: e.code`) · 표지를 옮기는 펼치기면 판정을 미룬다(그 자리는 사람이 본다).
 //   16회차 T16-1(재현): 15회차 판은 ②의 생산자만 보고 그 객체를 응답으로 옮기는 소비처는 보지 않아, 실제 응답에 표지가 없는 경로(보류 걸기 · 서비스 지도 전역 연산 ·
@@ -109,8 +110,16 @@ export function unmarkedPersistent503(srcRoot) {
         }
         if (UNREAD.test(text) && !marked(obj)) out.push(`${rel}:${lineOf(m.index)} obj ${show(text)}`);
       }
-      // ③ 소비처
+      // ③ 소비처 — 17회차 F3(재현): 상태를 **다른 값으로 바꾸는** 소비처(`status(e.status === 404 ? 404 : 502)`)도 codeOf503 만 실으면 통과했다 —
+      //   생산자가 503 + 못 읽음 표지를 던지면 응답은 502 · 머리 없음 · 웹 재시도인데 훑기는 '옮겼다' 로 보았다. 상태 식이 503 을 그대로 낼 수 있어야
+      //   (X.status 그대로 · `X.status || 숫자` · 식 안에 503) 옮김을 따지고, 503 을 낼 수 없는 사상은 그 자체로 잡는다(maps503).
       for (const m of src.matchAll(/status\(\s*([A-Za-z_$][\w$]*)\.status\b/g)) {
+        const open = m.index + m[0].indexOf('(');
+        const close = balancedEnd(src, open, '(', ')');
+        const expr = close > open ? src.slice(open + 1, close).trim() : '';
+        const id = m[1].replace(/\$/g, '\\$');
+        const pass = new RegExp(`^${id}\\.status(?:\\s*(?:\\|\\||\\?\\?)\\s*\\d{3})?$`).test(expr);
+        if (!pass && !/\b503\b/.test(expr)) { out.push(`${rel}:${lineOf(m.index)} maps503 ${show(expr)}`); continue; }
         const arg = respArgAfter(src, m.index + m[0].length);
         if (arg && !forwards(arg, m[1])) out.push(`${rel}:${lineOf(m.index)} consumer ${show(arg)}`);
       }

@@ -12,7 +12,7 @@ import path from 'node:path';
 import { config } from '../config.js';
 import { atomicWriteFileSync, preserveCorrupt, safeLoadText } from '../util/atomicWrite.js';
 import { registerStateFile } from '../util/stateFiles.js';
-import { corruptOnlyReason } from '../util/registryCore.js';
+import { corruptOnlyReason, unreadableNote } from '../util/registryCore.js';
 import { makeJsonFileReader } from '../util/jsonFileRead.js';
 import { DAY_OFFSET_MIN, dayKey } from '../util/dayKey.js';
 import { GRACE_MS } from '../xferspeed/schedule.js';
@@ -81,7 +81,7 @@ export function settingsError() { loadSettings(); return _settingsErr; }
 /** 저장 — 정규화 실패는 { error, field }(라우트 400) · 못 읽은 동안은 { error, code:'settings-unreadable' }(409). */
 export function saveSettings(input, { by = null, now = Date.now() } = {}) {
   const prev = loadSettings();
-  if (prev == null) return { error: '설정 파일을 읽지 못해 저장하지 않았습니다(원본 · 손상 보존본을 확인하세요).', field: 'settings', code: 'settings-unreadable' };
+  if (prev == null) return { error: `설정 파일을 읽지 못해 저장하지 않았습니다 — ${unreadableNote(_settingsErr, { file: 'periodic-report.json' })}.`, field: 'settings', code: 'settings-unreadable' };   // 조치는 오류 종류로(랙 17회차 F1)
   let known = null;
   try { known = new Set((store.get()?.vcenters || []).map((v) => String(v.id))); } catch { known = null; }
   const r = normalizeSettings(input, prev, { now, by, knownItems: ITEM_KEYS, knownVcIds: known });

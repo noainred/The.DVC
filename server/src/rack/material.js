@@ -75,7 +75,7 @@ export function fleetAndMaterialServers() {
 //   15회차 M15-1: 글자 · 숫자가 있어도 자리표시 값('N/A' · 'none' · 'unknown' · '0' · 'TBD' · '443' · 'https://x' · 'null')은 주소가 아니다 — id 규칙에 넘긴다.
 //   16회차 M16-1(재현 — 15회차 수정이 만든 것): 15회차 판은 **서비스 태그** 판정(`isPlaceholderTag` — 영숫자 4자 미만 · 연속 숫자 · 알려진 낱말)을 그대로 써
 //   'bmc' · 'r01' · 'db1' · 'kvm' · 'kr1' 같은 짧은 정상 관리 주소를 재료에서 뺐다(id 에 점 · 콜론이 없으면 아주 빠져 그 주소가 든 이름이 조회 계정에 원문 · 기록 관리가
-//   지울 후보로 권함). 주소의 자리표시는 **좁게**(`addrPlaceholder`): 알려진 자리표시 낱말 · 숫자뿐(포트 · '0') · 한 글자 반복('x' · '-' · 'n/a:443' 의 몸 'n')만.
+//   지울 후보로 권함). 주소의 자리표시는 **좁게**(`addrPlaceholder`): 알려진 자리표시 낱말 · 숫자 · 점뿐(포트 · '0' — 17회차 M17-1: 몸 글자로) · 한 글자 반복('x' · '-' · 'n/a:443' 의 몸 'n')만.
 //   그 밖의 이름(한 글자 반복이 아닌 영숫자 2자 이상)은 주소다(가림 바늘 최소 3자 — `HOST_NEEDLE.min`). 대괄호 없는 IPv6('2345::1')의 마지막 마디를 포트로 떼지 않는다(그 전부터 — 판정만 틀렸다).
 const ADDR_KNOWN = new Set([...KNOWN_COMMON_TAGS, 'null', 'nil', 'none', 'n/a', 'na', 'tbd', 'tba', 'undefined', 'unknown'].map((x) => x.toLowerCase()));
 const ADDR_KNOWN_ALNUM = new Set([...ADDR_KNOWN].map((x) => x.replace(/[^a-z0-9]/g, '')).filter(Boolean));
@@ -85,8 +85,11 @@ function addrPlaceholder(b) {
   const a = low.replace(/[^a-z0-9]/g, '');
   if (!a) return true;
   if (ADDR_KNOWN_ALNUM.has(a)) return true;                   // 'N/A' · 'Not_Specified' · 'n.a.'
-  if (/^[0-9]+$/.test(a)) return true;                        // 숫자뿐 — 포트 · '0' · '-1'(호스트 이름이 아니다 · inet_aton 이 IP 로 읽는 꼴)
-  return /^(.)\1*$/.test(a);                                  // 한 글자 반복 — 'x' · 'xxx' · '000'(길이는 HOST_MAX_LEN 으로 이미 잘렸다)
+  // 숫자뿐 — 포트 · '0' · '-1' · '100234'(inet_aton 이 정수 IP 로 읽는 꼴 — 이름이 아니다 · 자산 번호와 겹친다) · '1.2.3'(펌웨어 판 꼴 — 점 넷 IP 는 위 isIP 와
+  //   라우트의 IPv4 판정이 따로 가린다). **몸 글자로** 본다(17회차 M17-1 — 재현 · 16회차 수정이 만든 것: 영숫자만 남긴 값으로 보아 '10-20-30-40' · '192_168_1_10' 같은
+  //   구분자 숫자 관리 이름까지 자리표시가 됐다 — 재료에서 빠져 조회 계정에 원문 · 기록 관리가 지울 후보로 권함 · 시리얼 칸 검사 통과). '-' · '_' 가 든 숫자 이름은 주소다.
+  if (/^-?[0-9.]+$/.test(low)) return true;
+  return /^(.)\1*$/.test(a);                                // 한 글자 반복 — 'x' · 'xxx' · '000'(길이는 HOST_MAX_LEN 으로 이미 잘렸다)
 }
 function hostBody(h) {
   let b = h;

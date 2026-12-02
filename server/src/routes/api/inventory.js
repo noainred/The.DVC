@@ -602,7 +602,7 @@ api.get('/datastores/:id/browse', invDs, async (req, res) => {
   } catch (e) {
     // v2.742(감사 VC-03): 비활성·점검중·엣지 위임·인증 정지로 로그인하지 않았으면 409 + 사유(502 는 웹이 재시도한다).
     if (e.status === 409) return res.status(409).json({ error: e.message, ...onDemandErrorFields(e) });
-    res.status(e.status === 404 ? 404 : 502).json({ error: e.message, ...codeOf503(e) });
+    res.status(e.status === 404 ? 404 : e.status === 503 ? 503 : 502).json({ error: e.message, ...codeOf503(e) });   // 503(못 읽음 등)은 503 그대로 — 표지(code)가 지속 머리를 단다(랙 17회차 F3 · 지금 생산자는 503 을 던지지 않는다)
   }
 });
 

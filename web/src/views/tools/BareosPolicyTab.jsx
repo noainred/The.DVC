@@ -5,6 +5,7 @@
  *   판정은 서버 하나 — 글자는 bareosPolicyText.js. 못 읽은 값은 '—'(0 이 아니다) · Director 가 싣지 않은 JobDefs 칸은 '기본'.
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { keptNote } from '../loadErrorText.js';
 import { fetchJson, postJson, toolAllowed, adminToolAllowed } from '../../api.js';
 import { Loading, ErrorBox } from '../../components/ui.jsx';
 import { STable } from '../../components/STable.jsx';
@@ -122,7 +123,7 @@ export default function BareosPolicyTab({ bare = false, reloadKey = 0 } = {}) {
     <div data-bareos-policy="" style={WRAP}>
       {head}
       {data.demo && <div className="banner warn">데모 Director 입니다 — 실제 Bareos 에 접속하지 않은 합성 결과입니다.</div>}
-      {data.loadError && <div className="banner bad">정책 수집본 파일을 읽지 못했습니다(손상본 보존) — 다음 수집이 다시 채웁니다.</div>}
+      {data.loadError && <div className="banner bad">정책 수집본 파일을 읽지 못했습니다({keptNote(null, data.loadReadError)}){data.loadReadError ? '' : ' — 다음 수집이 다시 채웁니다'}.</div>}
       {data.registryUnreadable && <div className="banner bad">Bareos 백업 대상 원장을 읽지 못해 VM 적용 정책을 모릅니다(—).</div>}
       {data.marksUnreadable && <div className="banner bad">백업 표시 파일을 읽지 못해 미등록 · 방식 불일치를 판정하지 않았습니다.</div>}
       {msg && <div role="status" className="card" style={{ padding: '8px 12px', fontSize: 12.5, color: TONE[msg.tone] }}>{msg.text}</div>}
