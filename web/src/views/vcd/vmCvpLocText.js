@@ -4,6 +4,7 @@
  */
 import { epCycleText } from '../hostNetText.js';
 import { edgeClockAheadMark } from '../tools/edgeLateText.js';
+import { MAC_HIDDEN_TEXT } from '../../nicMacText.js';   // v3.65
 
 export const VERDICT = Object.freeze({
   match: { label: '일치', tone: 'green', note: 'CVP 가 이 vNIC MAC 을 지금 호스트의 업링크 포트에서 배웠습니다' },
@@ -21,8 +22,9 @@ const colonMac = (m) => (/^[0-9a-f]{12}$/.test(String(m || '')) ? m.replace(/(..
 
 /** 표 행. */
 export function locRows(d) {
-  return (Array.isArray(d?.rows) ? d.rows : []).map((r) => ({
-    key: r.mac, label: r.label || '—', mac: colonMac(r.mac), verdict: r.verdict, v: verdictOf(r.verdict),
+  // v3.65: 비관리자 판본은 서버가 vNIC MAC 을 싣지 않는다(mac:null · 응답 macHidden) — 행 열쇠는 어댑터 이름 + 순번, MAC 칸은 '(가림)'
+  return (Array.isArray(d?.rows) ? d.rows : []).map((r, i) => ({
+    key: r.mac || `${r.label || 'nic'}#${i}`, label: r.label || '—', mac: r.mac ? colonMac(r.mac) : d?.macHidden === true ? MAC_HIDDEN_TEXT : '—', macHidden: !r.mac && d?.macHidden === true, verdict: r.verdict, v: verdictOf(r.verdict),
     where: (r.locations || []).map((l) => `${l.hostname || '?'} ${l.port || ''}`.trim()).join(' · ') || '—',
     vlan: (r.locations || []).map((l) => l.vlan).filter((x) => x != null).join(', ') || '—',
     learned: (r.locations || []).map((l) => hm(l.learnedAt)).filter(Boolean)[0] || '—',

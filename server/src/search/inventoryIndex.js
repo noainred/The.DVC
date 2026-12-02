@@ -16,6 +16,7 @@
  *   _n, _a, _ip[], _addr, _sn[], _m }  — `_` 로 시작하는 칸은 검색 키(소문자 · 정규화)이고 응답에 싣지 않는다.
  */
 import { store } from '../store.js';
+import { hasMac } from '../util/macShape.js';
 import { numOrNull } from '../util/numOrNull.js';
 import { hostLedgerIp, buildIpamRowsShared } from '../ipam/ledger.js';
 import { analysisServersWithRemote, invForServer, hostVcByTag } from '../insights/analysisServers.js';
@@ -87,10 +88,14 @@ export function mkRow(kind, f) {
   row._m = `${row.model} ${row.sub}`.trim().toLowerCase();
   // 반증 M-1: 이름 · 보조 이름 · 모델 칸에 이 행의 주소가 들어 있는가 — 주소를 가리는 판본에서는 그 칸으로 찾지 않는다
   //   (SAN 등록 이름이 비면 스냅샷 이름이 관리 IP 로 떨어진다 — sanswitch/types.js). 판정은 inventoryQuery.matchTier.
-  const addrs = [row._addr, ...row._ip].filter(Boolean);
+  // v3.65: hide = 비관리자에게 주소처럼 가릴 값(시리얼 없는 CVP 장비의 MAC 키) — 응답에 싣지 않고, 주소를 가리는 판본에서는 그 값이 든 칸으로 찾지 않는다.
+  const hidden = uniq((f.hide || []).map((x) => str(x).trim().toLowerCase()).filter(Boolean));
+  if (hidden.length) row._hide = hidden;
+  const addrs = [row._addr, ...row._ip, ...hidden].filter(Boolean);
   row._nAddr = addrs.some((a) => row._n.includes(a));
   row._aAddr = addrs.some((a) => row._a.includes(a));
   row._mAddr = addrs.some((a) => row._m.includes(a));
+  row._snAddr = hidden.length > 0 && row._sn.some((x) => hidden.some((h) => { const hn = normSerial(h); return x.includes(hn) || hn.includes(x); }));   // v3.65 반증 6차 X2: 가린 값이 든 시리얼 — 가리는 판본에서는 그 시리얼로 찾지 않는다
   // v2.928(B3): VM 메모 · 태그 — 응답에는 싣지 않고 찾는 칸으로만 쓴다(메모는 길 수 있다). 태그는 그 도구 권한이 있는 계정만 찾는다(inventoryAccess.tagsSearchable).
   if (f.notes) row._notes = String(f.notes).slice(0, NOTES_MAX).toLowerCase();
   if (Array.isArray(f.tags) && f.tags.length) { row.tags = f.tags.slice(0, TAGS_MAX).map((t) => str(t)); row._tags = row.tags.join('\n').toLowerCase(); }
@@ -319,7 +324,9 @@ async function fromCvp(dcList, ctx) {
     const corpOf = corpResolver(servers, dcList);
     for (const d of rows) {
       if (!own(d)) continue;
+      // v3.65: 시리얼 없는 장비는 키 = 시스템 MAC — 비관리자 판본에서 주소처럼 가린다. MAC 모양 이름도(cvp/keyMask.js — 비관리자는 MAC 모양 글자를 보지 않는다).
       ctx.out.push(mkRow('netswitch', { id: `${d.cvpId}|${d.key}`, name: d.hostname || d.key, addr: d.mgmtIp, serials: [d.serial],
+        hide: [d.key, d.hostname, d.serial].filter((x) => hasMac(x)),   // 반증 6차 X2 — MAC 모양 시리얼도
         model: d.model, sub: d.eosVersion ? `EOS ${d.eosVersion}` : '', corp: corpOf(d.cvpId).corpName || '', agent: d.agent || '' }));
       n++;
       await ctx.tick();

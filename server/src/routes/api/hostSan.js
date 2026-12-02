@@ -12,7 +12,8 @@
 import { requirePerm, toolActorOf } from '../../auth/auth.js';
 import { inUserScope, inUserWriteScope, scopedVcenterIds } from '../../auth/scope.js';
 import { shortOf as cvpShortOf } from '../../cvp/portmap.js';   // v3.53 반증 F9 — IP 이름은 통째로
-import { maskErrText, maskForeignMacs } from './cvp.js';
+import { maskErrText, maskMacText } from './cvp.js';
+import { maskDeviceKeys } from '../../cvp/keyMask.js';   // v3.65 MAC 가림(CVP 화면과 같은 판정)
 import { hostFlowOut, FLOW_SHOWN_STATES, staleMsOf } from '../../sanswitch/flowView.js';
 import { listFlows, SHOW_EVERY_MS as FLOW_SHOW_EVERY_MS } from '../../sanswitch/flowJobs.js';
 import { loadSettings as loadCvpSettings } from '../../cvp/settings.js';
@@ -103,6 +104,9 @@ async function locateNow(servers, macs) {
   }
   return { direct, queued };
 }
+
+/** v3.65: 비관리자 판본은 CVP 화면과 같은 MAC 가림(장비 키 토큰 · 이름 없는 장비 · MAC 모양 글자) — 관리자는 원문. */
+function sendKeyMasked(res, admin, body) { return res.json(admin ? body : maskDeviceKeys(body)); }
 
 /** 범위 계정의 법인 제한 — 전체 범위면 null(제한 없음), 범위 계정이면 그 호스트 vCenter 의 법인 id('' 이면 '법인 미지정' = 아무것도 못 본다). */
 function corpLimitOf(req, snap, host) {
@@ -366,17 +370,18 @@ export function registerHostSan(api) {
     const admin = isAdminReq(req);
     const cvpHosts = admin ? [] : listCvpServers().map((x) => x.host).filter(Boolean);
     const mk = (v) => (admin || v == null ? v : maskErrText(String(v), cvpHosts));
-    // v3.47(5회차 A3-F3): 근거 문구의 MAC 은 **이 호스트 NIC MAC 일 때만** 그대로(같은 화면 NIC 표가 보인다) — 짧은 이름이 겹친 다른 호스트(범위 밖일 수 있다)의
-    //   LLDP 행이 근거로 붙으면 그 호스트 NIC MAC 이 범위 계정에 나갔다. 이름 겹침 자체(귀속이 틀림)는 v2.924 부터의 매칭 문제라 따로 남긴다.
-    const ownMacs = new Set((terms.macs || []).map((x) => String(x).toLowerCase()));
-    const mkS = (x) => maskForeignMacs(mk(x), ownMacs);
+    // v3.47(5회차 A3-F3)은 근거 문구의 MAC 을 **이 호스트 NIC MAC 일 때만** 그대로 두었다(같은 화면 NIC 표가 보였다).
+    // v3.65(사용자 2026-12-02 "그 세 곳도 MAC 가려줘"): 비관리자에게는 NIC 표의 MAC 도 가리므로 근거 · 설명의 MAC 은 **전부** 가린다(maskMacText).
+    const mkS = (x) => (admin ? x : maskMacText(mk(x)));
     const mkEv = (v) => {   // 근거는 문구(LLDP 이웃 이름 · MAC 테이블 요약)이거나 객체 — 글자 칸만 가린다
       if (admin || v == null) return v;
       if (typeof v === 'string') return mkS(v);
       return typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, typeof x === 'string' ? mkS(x) : x])) : v;
     };
-    if (!admin) events = events.map((e) => ({ ...e, title: mk(e.title), desc: mk(e.desc) }));
-    res.set('Cache-Control', 'no-store').json({
+    if (!admin) events = events.map((e) => ({ ...e, title: mkS(e.title), desc: mkS(e.desc) }));
+    // v3.65: 비관리자 — 스위치 장비 키가 MAC(시리얼 없는 장비)이면 CVP 화면과 같은 가림(cvp/keyMask.js — 키 칸 토큰 · 이름 없는 장비 · MAC 모양 글자).
+    //   토큰은 CVP 라우트 공통 처리가 원래 키로 되돌리므로 '장비 상세' 연결은 그대로 열린다.
+    sendKeyMasked(res.set('Cache-Control', 'no-store'), admin, {
       ok: true, host: { id: h.id, name: h.name, vcenterId: h.vcenterId },
       // v3.47(5회차 수정 검토 V4): 포트 설명(desc)에도 남의 MAC 가림(mkS) — 근거(evidence)만 가리면 같은 행 설명에 그 MAC 이 원문으로 남았다
       uplinks: m.uplinks.map((u) => ({ cvpId: u.cvpId, agent: u.agent, key: u.key, hostname: u.hostname, port: u.port, desc: admin ? (u.desc ?? '') : mkS(u.desc ?? ''), nic: u.nic, basis: u.basis, basisLabel: BASIS_LABEL[u.basis] || null,
@@ -388,6 +393,7 @@ export function registerHostSan(api) {
       ep: epInfo, epDisagree: ep.disagree.slice(0, 16),   // v2.935(C-③): EndpointLocation 현황 · LLDP 와 다른 NIC
       ...(ambiguousShown ? { lldpNameAmbiguous: true } : {}),   // v3.53: 같은 짧은 이름의 다른 호스트가 있어 짧은 이름 LLDP 근거를 쓰지 않았다
       l2: l2Info,   // v2.924(B-②): { fdbDevices, lldpDevices, lastAt } — 0 이면 'LLDP·MAC 테이블 수집 전'(엣지 업그레이드 · 30분 주기) · error 면 조회 실패
+      ...(admin ? {} : { macHidden: true }),   // v3.65: 화면이 'MAC 가림' 을 밝힌다
     });
   });
 
@@ -439,6 +445,7 @@ export function registerHostSan(api) {
     const owners = servers.map((sv) => ({ agent: String(sv.agent ?? '').trim() ? sv.agent : '', cvpId: sv.id }));
     const own = rowOwnerOf(servers);
     const mask = reasonFor(req, servers);
+    const admin = isAdminReq(req);   // v3.65: 비관리자는 vNIC MAC 을 싣지 않는다(VM 상세 NIC 표와 같은 가림)
     const host = (snap.hosts || []).find((x) => x.vcenterId === v.vcenterId && x.name === v.host) || null;
     const nics = (Array.isArray(v.dev?.nics) ? v.dev.nics : []).slice(0, 16).map((n) => ({ label: String(n?.label || n?.name || n?.key || '').slice(0, 64), mac: normMac(n?.mac) })).filter((n) => n.mac && n.mac.length === 12);
     const er = await cdb.endpointsByMacs(nics.map((n) => n.mac), { owners });
@@ -482,12 +489,12 @@ export function registerHostSan(api) {
       else verdict = 'mismatch';
       // v2.940(L-10): 엣지 시계가 빨라 물어본 시각이 수신 시각으로 잘렸으면 그 차이를 싣는다(화면 '엣지 시계 +n분').
       const edgeAheadMs = meta?.edgeAt != null && meta.edgeAt > meta.at ? meta.edgeAt - meta.at : null;
-      return { label: n.label, mac: n.mac, verdict, ...(note ? { note } : {}), askedAt: meta?.at ?? null, ...(edgeAheadMs ? { edgeClockAheadMs: edgeAheadMs } : {}), reason: mask(meta?.reason || null),
+      return { label: n.label, mac: admin ? n.mac : null, verdict, ...(note ? { note } : {}), askedAt: meta?.at ?? null, ...(edgeAheadMs ? { edgeClockAheadMs: edgeAheadMs } : {}), reason: admin ? mask(meta?.reason || null) : maskMacText(mask(meta?.reason || null)),
         locations: locs.slice(0, 4).map((r) => ({ cvpId: r.cvpId, hostname: r.hostname || r.key, port: r.port, vlan: r.vlan, learnedAt: r.learnedAt, macType: r.macType })) };
     });
-    res.set('Cache-Control', 'no-store').json({ ok: true, vm: { id: v.id, name: v.name, host: v.host }, hostKnown: !!host, hostPortsKnown: hostUp.length > 0, hostNicsKnown: knownNics.size, hostNicsUp: upNics, rows,
+    sendKeyMasked(res.set('Cache-Control', 'no-store'), admin, { ok: true, vm: { id: v.id, name: v.name, host: v.host }, hostKnown: !!host, hostPortsKnown: hostUp.length > 0, hostNicsKnown: knownNics.size, hostNicsUp: upNics, rows,
       ...(er.unavailable ? { unavailable: true } : {}), servers: servers.length, pending: servers.some((sv) => pendingEndpointRequest(sv.id)), canLocate: canLocate(req),
-      scan: cvpEndpointScanOn(), partsEveryMs: PARTS_EVERY_MS });
+      scan: cvpEndpointScanOn(), partsEveryMs: PARTS_EVERY_MS, ...(admin ? {} : { macHidden: true }) });
   });
 
   api.get('/tools/sanswitch/attribution', toolsPerm, fullScopeOnly, async (req, res) => {

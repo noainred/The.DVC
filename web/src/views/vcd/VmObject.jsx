@@ -27,6 +27,7 @@ import { useDaySeries, Spark } from '../vms/vmSeries.jsx';
 import { signalText, usageTone, TONE_COLOR, TONE_TEXT, barW, pctText } from '../vms/vmHubText.js';
 import '../vms/vmHub.css';
 import { PowerCalendarTab } from '../vms/PowerHistory.jsx'; // v3.39.0 '전원 이력' 탭(시안 docs/design/vm-power-calendar A안)
+import { nicMacCell, MAC_HIDDEN_TITLE } from '../../nicMacText.js';   // v3.65 NIC MAC 가림 표기
 
 const VmMetricButton = React.lazy(() => import('../../components/VmMetrics.jsx').then((m) => ({ default: m.VmMetricButton })));
 const VmPerfView = React.lazy(() => import('../../components/vmperf/VmPerfView.jsx')); // v2.911 성능 — 모니터 탭 첫 섹션(시안 docs/design/vm-perf ②)
@@ -303,7 +304,7 @@ function VmNicCard({ vm, nics }) {
                   <td><b>{n.label}</b></td><td>{n.adapter || '—'}</td>
                   <td className="mono" style={{ overflowWrap: 'anywhere' }}>{n.net || (n.netRef ? <span className="muted">{n.netRef}</span> : '—')}</td>
                   <td>{n.backing}</td><td data-sort={n.vlan == null ? '' : String(n.vlan)}>{n.vlan ?? '—'}</td>
-                  <td className="mono">{n.mac || '—'}</td>
+                  {(() => { const c = nicMacCell(n); return <td className={c.hidden ? 'muted' : 'mono'} title={c.hidden ? MAC_HIDDEN_TITLE : undefined} data-sort={c.hidden ? '' : undefined}>{c.text}</td>; })()}
                   <td>{n.connected == null ? '—' : <span className={`badge ${n.connected ? 'green' : 'amber'}`}>{n.connected ? '연결됨' : '연결 안 됨'}</span>}</td>
                   <td>{n.startConnected == null ? '—' : n.startConnected ? '예' : '아니요'}</td>
                 </tr>
