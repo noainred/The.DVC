@@ -1,4 +1,4 @@
-// v3.72 — 실제 설치 OS 5단계: 게스트 조회를 'Tools 보고로 확인되지 않은 VM 만' 으로 좁힘(osScanner.pickTargets · toolsCoversVm) ·
+// v3.73 — 실제 설치 OS 5단계: 게스트 조회를 'Tools 보고로 확인되지 않은 VM 만' 으로 좁힘(osScanner.pickTargets · toolsCoversVm) ·
 //   게스트 조회 결과를 판정 코어로(osIdentity.detailOfGuest · identifyGuest — 옛 osDetect.classifyOs · osStore.computeMismatch 의 글자 비교를 합침) ·
 //   Summary 합계 · VM 목록의 보완 출처(osActual.pickVmOs guestOf · osStore.guestOsOf) · 범위 계정 즉시 실행 응답의 요약(기존 결함 — audit2599c 가 고정).
 import './_isolateConfig.js';   // 첫 import — 이 시험은 설정 폴더에 DB · JSON 을 쓴다

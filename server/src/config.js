@@ -372,7 +372,7 @@ export const config = {
     pushCurUser: process.env.AGENT_PUSH_CURUSER != null
       ? process.env.AGENT_PUSH_CURUSER !== 'false'
       : (EDGE_ALL && process.env.AGENT_PUSH_INVENTORY !== 'false'),
-    // 실제 OS 게스트 조회(v3.72 · 실제 OS 5단계): site 위임 vCenter 의 게스트는 엣지가 로컬에서 조회하고(WAN 을 VM 수만큼 왕복하지 않게)
+    // 실제 OS 게스트 조회(v3.73 · 실제 OS 5단계): site 위임 vCenter 의 게스트는 엣지가 로컬에서 조회하고(WAN 을 VM 수만큼 왕복하지 않게)
     //   결과만 중앙에 push 한다. 위와 같은 기본 규칙(명시 env 최우선, 미지정이면 EDGE_ALL + 인벤토리 push 켜짐일 때만 on).
     pushOsScan: process.env.AGENT_PUSH_OSSCAN != null
       ? process.env.AGENT_PUSH_OSSCAN !== 'false'

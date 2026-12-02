@@ -76,7 +76,7 @@ import { commitVmSeries, setVmSeriesMeta } from '../vmseries/db.js';   // v2.510
 import { loadVmSeriesSettings, vmSeriesSettingsLoadError } from '../vmseries/settings.js';
 import { commitCurUser } from '../curuser/db.js';                     // v2.520: '현재 사용자' push 수신
 import { load as loadCurUserSettings, curUserSettingsLoadError } from '../curuser/settings.js';
-import { loadOsScanSettings, osScanWriteRefusal } from '../inventory/osScanner.js';   // v3.72 실제 OS 5단계 — 엣지 게스트 조회 설정 배포
+import { loadOsScanSettings, osScanWriteRefusal } from '../inventory/osScanner.js';   // v3.73 실제 OS 5단계 — 엣지 게스트 조회 설정 배포
 import { receiveOsScanFromEdge } from '../central/osScanEdge.js';   // 〃 — 엣지 게스트 조회 결과 수신(정제 · 소유 · 병합)
 import { recordCurUserActivity } from '../curuser/activityLog.js';
 import { load as loadGuestDiskSettings } from '../guestdisk/settings.js';
@@ -1404,7 +1404,7 @@ centralRouter.get('/curuser-config', requireCentral(), (req, res) => {
 });
 
 
-// v3.72(실제 OS 5단계 — 설계 docs/design/real-os/README.md §4 ②): 엣지 게스트 조회 설정 배포. 엣지가 주기적으로 GET.
+// v3.73(실제 OS 5단계 — 설계 docs/design/real-os/README.md §4 ②): 엣지 게스트 조회 설정 배포. 엣지가 주기적으로 GET.
 //   범위(scope)가 특정 vCenter 인데 그것이 이 엣지의 vCenter 가 아니면 이 엣지에는 꺼짐으로 내려준다(다른 법인 id 는 싣지 않는다).
 //   설정 파일을 못 읽는 중이면 503(엣지는 직전 설정 유지 — 기본값(꺼짐)을 내려보내지 않는다).
 centralRouter.get('/os-scan-config', requireCentral(), (req, res) => {
@@ -1416,7 +1416,7 @@ centralRouter.get('/os-scan-config', requireCentral(), (req, res) => {
   res.json({ ok: true, settings: { enabled: !!s.enabled && inScope, intervalMin: s.intervalMin, maxVms: s.maxVms, rescanDays: s.rescanDays, concurrency: s.concurrency, scope: scopeAll || !inScope ? 'all' : String(s.scope) } });
 });
 
-// v3.72(실제 OS 5단계): 엣지가 로컬에서 조회한 게스트 OS 결과 수신(BIG_JSON — index.js). 정제 · 소유 확인 · 병합은 central/osScanEdge.js.
+// v3.73(실제 OS 5단계): 엣지가 로컬에서 조회한 게스트 OS 결과 수신(BIG_JSON — index.js). 정제 · 소유 확인 · 병합은 central/osScanEdge.js.
 //   소유: 등록부에 site 로 등록된 vCenter 이고(direct · 미등록은 거부) 개별 토큰이면 이 엣지가 소유한 것만 · 데모 vCenter 는 거부. 거부한 vCenter 는 응답에.
 centralRouter.post('/os-scan', requireCentral(), (req, res) => {
   const b = req.body && typeof req.body === 'object' ? req.body : {};

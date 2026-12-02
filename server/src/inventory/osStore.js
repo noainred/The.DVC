@@ -16,7 +16,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { config, loadVcenterConfig } from '../config.js';
-import { identifyGuest, guestKindName, configKindOf, configDiffers, confidentId, differentOs } from './osIdentity.js';   // v3.72(실제 OS 5단계): 옛 osDetect.classifyOs(계열 글자 비교)를 판정 코어 한 벌로 합쳤다
+import { identifyGuest, guestKindName, configKindOf, configDiffers, confidentId, differentOs } from './osIdentity.js';   // v3.73(실제 OS 5단계): 옛 osDetect.classifyOs(계열 글자 비교)를 판정 코어 한 벌로 합쳤다
 import { atomicWriteFileSync, corruptBackupPath } from '../util/atomicWrite.js'; // v2.582 ARCH-3: 상태 파일도 원자 쓰기 · 손상본 보존 경로
 import { registerExitFlush } from '../util/exitFlush.js'; // v2.582 ARCH-4: 디바운스 저장은 종료 시 동기 flush 를 등록한다
 import { unreadVcenterReasons } from '../metrics/unreadVcenters.js'; // v2.742(VC-04): '지금 읽히지 않는 vCenter' 판정은 샘플러와 한 벌(잎 모듈)
@@ -39,7 +39,7 @@ let jsonDirty = false;          // JSON 모드에서 바뀐 것이 아직 파일
 let importPending = false;      // 읽기 오류로 들여오기를 미뤘다 — 들여오기 전에는 내보내기로 원본을 덮지 않는다(5축 2회차 N4)
 let foreignSeen = false;        // 우리가 쓰지 않은 JSON(다른 판 · 백업 복원 · 손상)을 처리했다 — DB 로 돈 뒤 다시 내보낸다(N5)
 let lastError = '';             // 상태(osScanStatus)에 싣는 마지막 저장 오류
-let gen = 0;                    // v3.72(5단계): 레코드가 바뀔 때마다 1 — 엣지 push(agent/osScanPush.js)가 '바뀐 것이 있는가' 를 본다
+let gen = 0;                    // v3.73(5단계): 레코드가 바뀔 때마다 1 — 엣지 push(agent/osScanPush.js)가 '바뀐 것이 있는가' 를 본다
 /** DB 로 옮기기 재시도 간격 — 열렸는데 옮기기(들여오기 · 지우기)가 실패하면 30초부터 두 배씩 10분까지(반증 2회차 N4: 간격 없이 읽기마다 JSON 3MB 를 다시 썼다). */
 const SWITCH_BACKOFF_MIN = 30_000;
 const SWITCH_BACKOFF_MAX = 600_000;
@@ -53,7 +53,7 @@ const errText = (e) => String(e?.code || e?.message || e).slice(0, 120);
 
 /** DB 행 → 레코드(예전 JSON 레코드와 같은 모양). */
 /**
- * 읽은 레코드의 계열 · 불일치를 지금 판정 코어로 다시 정한다(v3.72 — 저장된 칸은 옛 판정(classifyOs 'Rocky' · 계열 글자 비교)일 수 있다. Tools 로 확인된 VM 은
+ * 읽은 레코드의 계열 · 불일치를 지금 판정 코어로 다시 정한다(v3.73 — 저장된 칸은 옛 판정(classifyOs 'Rocky' · 계열 글자 비교)일 수 있다. Tools 로 확인된 VM 은
  * 다시 조회하지 않으므로 옛 값이 영영 남지 않게 읽을 때 맞춘다). 못 읽은 레코드(빈 OS)는 그대로.
  */
 function normalized(rec) {
@@ -358,7 +358,7 @@ export function osStoreMode() { return mode; }
 export function _flushOsStore() { flushNow(); if (mode === 'db') exportJson(); }
 
 /**
- * 게스트 조회 결과가 직전에 읽은 OS 와 **다른 OS** 인가(변경 이력 1행) — v3.72(실제 OS 5단계): 판정 코어(osIdentity)로 판정한다(Tools 보고 기록기와 한 벌).
+ * 게스트 조회 결과가 직전에 읽은 OS 와 **다른 OS** 인가(변경 이력 1행) — v3.73(실제 OS 5단계): 판정 코어(osIdentity)로 판정한다(Tools 보고 기록기와 한 벌).
  *   둘 다 확실한 판정이면 differentOs(종류 · 버전 행 · 에디션 — 포인트 판 · 누적 업데이트는 변경이 아니다: Ubuntu 22.04.4 → 22.04.5 · 'Build 17763.1879' → .2931).
  *   한쪽이라도 확실하지 않으면 확실한 근거만 본다: 종류가 둘 다 있고 다르다 · Windows 빌드(패치 아님)가 둘 다 있고 다르다(ver 폴백 'Windows (build 10.0.17763)' 은
  *   서버 · 클라이언트를 가를 이름이 없어 확실하지 않지만, 17763 → 20348 은 기능 업데이트 · 판 올림이다 — 5축 F10 · 반증 A-4 의 기대를 지킨다).
@@ -374,7 +374,7 @@ export function guestOsChanged(a, b) {
 }
 
 /**
- * vCenter 설정값(guestOS — guestFullName)과 게스트에서 읽은 실제 OS 의 불일치 — v3.72(실제 OS 5단계): 판정 코어의 configDiffers 한 벌(Summary '설정값과 다름' 과 같은 판정).
+ * vCenter 설정값(guestOS — guestFullName)과 게스트에서 읽은 실제 OS 의 불일치 — v3.73(실제 OS 5단계): 판정 코어의 configDiffers 한 벌(Summary '설정값과 다름' 과 같은 판정).
  *   예전 판정(계열 글자 · 첫 숫자 비교)은 'Other 4.x or later Linux' 의 4 를 주 버전으로 읽고, Rocky · Alma 를 'Other' 로 뭉쳤다.
  *   설정값을 못 읽었거나 실제 OS 의 종류를 모르거나 버전을 비교할 수 없으면 불일치가 아니다(단정하지 않는다 — configDiffers 가 null).
  */
@@ -392,7 +392,7 @@ export function computeMismatch(esxiGuestOS, detected) {
 }
 
 /**
- * 지금 스냅샷의 VM 칸(이름 · 위치 · 설정값)으로 맞춘 레코드 사본(v3.72 5축 M1): 5단계부터 Tools 로 확인된 VM 은 다시 조회하지 않으므로 저장된 설정값 · 이름이
+ * 지금 스냅샷의 VM 칸(이름 · 위치 · 설정값)으로 맞춘 레코드 사본(v3.73 5축 M1): 5단계부터 Tools 로 확인된 VM 은 다시 조회하지 않으므로 저장된 설정값 · 이름이
  * 예전 그대로 남는다 — 그대로 보이면 vCenter 설정값을 고친 VM 이 '불일치' 를 영원히 말한다. 스냅샷에 그 VM 이 없으면(지워짐 · 이 포탈이 모름) 저장값 그대로.
  */
 function withLiveMeta(r, vmMap) {
@@ -463,13 +463,13 @@ export function getOsResults({ vcenterId = '', mismatch = false, snap = null } =
 
 export function getScannedIds() { ready(); return new Set(map.keys()); }
 
-/** v3.72(5단계): 레코드 세대(바뀔 때마다 1 — 프로세스 안에서만 뜻이 있다). */
+/** v3.73(5단계): 레코드 세대(바뀔 때마다 1 — 프로세스 안에서만 뜻이 있다). */
 export function osStoreGen() { return gen; }
-/** v3.72(5단계): 전 레코드 사본(엣지 push — 중앙이 정제 · 소유 확인 · 칸 묶음별 병합). */
+/** v3.73(5단계): 전 레코드 사본(엣지 push — 중앙이 정제 · 소유 확인 · 칸 묶음별 병합). */
 export function guestRecordsAll() { ready(); return [...map.values()].map((r) => ({ ...r })); }
 
 /**
- * v3.72(실제 OS 5단계): 엣지가 조회한 게스트 결과를 중앙 저장소에 합친다(central/osScanEdge.js 가 정제 · 소유 확인 뒤 부른다).
+ * v3.73(실제 OS 5단계): 엣지가 조회한 게스트 결과를 중앙 저장소에 합친다(central/osScanEdge.js 가 정제 · 소유 확인 뒤 부른다).
  *   VM 이름 · 위치 · 설정값은 **중앙 스냅샷의 VM** 이 정본(엣지 레코드의 칸을 믿지 않는다). OS 칸은 마지막 성공 시각(okAt), 시도 칸은 마지막 시도 시각(at)이
  *   더 새로운 쪽(mergeGuest — 중앙 조회 · 들여오기와 같은 규칙). 새것이 없으면 아무것도 하지 않는다(엣지는 같은 결과를 주기마다 다시 보낸다).
  *   OS 를 새로 읽었고 직전에 읽은 OS 와 다르면 변경 이력 1행(DB 일 때 — upsertOs 와 같다).
@@ -503,7 +503,7 @@ export function ingestEdgeGuest(vm, rec) {
 export function getScanInfo(vmId) { ready(); return map.get(vmId) || null; }
 
 /**
- * 스냅샷 VM 하나의 게스트 조회 결과(OS 를 읽은 적이 있는 것만) — Summary 합계 · VM 목록의 보완 출처(osActual.pickVmOs guestOf · v3.72 실제 OS 5단계).
+ * 스냅샷 VM 하나의 게스트 조회 결과(OS 를 읽은 적이 있는 것만) — Summary 합계 · VM 목록의 보완 출처(osActual.pickVmOs guestOf · v3.73 실제 OS 5단계).
  *   같은 VM 인가를 본다: 결과의 vCenter 가 다르거나, 저장된 열쇠와 지금 열쇠가 둘 다 instanceUuid 인데 다르면(moref 재사용 · 같은 주소로 vCenter 재구축) 붙이지 않는다.
  *   어느 한쪽이 uuid 를 모르면(옛 레코드 · uuid 를 잠시 못 읽음) 막지 않는다 — 열쇠 규칙(osDb.osKeyOf)과 같은 너그러움.
  */

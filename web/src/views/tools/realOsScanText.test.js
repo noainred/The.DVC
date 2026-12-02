@@ -4,15 +4,15 @@ import { osScanEdgeLines, osScanMissingLines } from './realOsScanText.js';
 const H = 3_600_000;
 const NOW = Math.floor(Date.UTC(2026, 11, 2, 12) / H) * H - 30 * 60_000;
 
-describe('osScanEdgeLines(v3.72 실제 OS 5단계 — 엣지 조회 상태)', () => {
+describe('osScanEdgeLines(v3.73 실제 OS 5단계 — 엣지 조회 상태)', () => {
   it('정상 엣지 — 수 · 켜짐 · 판 · 주의 없음', () => {
     const [l] = osScanEdgeLines([{ agent: 'edge-kr', at: NOW - 60_000, records: 120, kept: 3, rejected: [], unknownVm: 0, clamped: 0,
-      status: { enabled: true, intervalMin: 720, lastRun: NOW - H, lastFound: 40, lastToolsCovered: 900, lastErr: '', auth: { vcStopped: 0, vmStopped: 0, vmSkipped: 0 }, version: '3.72.0' } }], NOW);
+      status: { enabled: true, intervalMin: 720, lastRun: NOW - H, lastFound: 40, lastToolsCovered: 900, lastErr: '', auth: { vcStopped: 0, vmStopped: 0, vmSkipped: 0 }, version: '3.73.0' } }], NOW);
     expect(l.agent).toBe('edge-kr');
     expect(l.text).toContain('주기 조회 켜짐(720분)');
     expect(l.text).toContain('탐지 40대');
     expect(l.text).toContain('Tools 로 확인돼 건너뜀 900대');
-    expect(l.text).toContain('엣지 v3.72.0');
+    expect(l.text).toContain('엣지 v3.73.0');
     expect(l.text).toContain('이번 주기 받음 120 · 새로 반영 3');
     expect(l.warn).toEqual([]);
   });

@@ -1,4 +1,4 @@
-// views/tools/realOsScanText.js — 실제 OS 스캔 화면(GuestOsTools.jsx RealOs)의 '엣지 조회' 줄(v3.72 · 실제 OS 5단계 — 엣지가 자기 vCenter 를 로컬에서 조회해 올린 상태).
+// views/tools/realOsScanText.js — 실제 OS 스캔 화면(GuestOsTools.jsx RealOs)의 '엣지 조회' 줄(v3.73 · 실제 OS 5단계 — 엣지가 자기 vCenter 를 로컬에서 조회해 올린 상태).
 // 서버 /admin/os-scan 의 edges(central/osScanEdge.js osScanEdgeList — 범위 계정에는 null). 값이 없으면 단위를 붙이지 않는다('—').
 import { numOrNull } from '../../numOrNull.js';
 

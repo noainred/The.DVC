@@ -17,7 +17,7 @@ import { allocText } from '../summaryAllocText.js';   // v3.28.1: 할당 vCPU �
 import { saveBlob } from '../../util/saveBlob.js';   // v3.17.5: 내려받기는 공용 헬퍼 하나(즉시 revoke · 문서 밖 click 금지)
 import { unreadMarkOf, unreadKind, saveLockedByUnread, shouldReseed } from '../settingsUnread.js';   // 112회차: 못 읽은 동안의 기본값 폼으로 저장하지 않는다
 import { SettingsUnreadBanner } from '../SettingsUnreadBanner.jsx';
-import { osScanEdgeLines, osScanMissingLines } from './realOsScanText.js';   // v3.72 실제 OS 5단계 — 엣지 조회 상태 줄
+import { osScanEdgeLines, osScanMissingLines } from './realOsScanText.js';   // v3.73 실제 OS 5단계 — 엣지 조회 상태 줄
 
 // v3.13.7 설정 칸 한 묶음(이름 · 칸 · 단위) — 줄이 바뀌어도 함께 움직인다
 const FIELD = { alignItems: 'center', gap: 6, whiteSpace: 'nowrap' };
@@ -315,7 +315,7 @@ export function RealOs({ scope }) {
           {st.lastErr ? <span className="muted" style={{ fontSize: 12, color: 'var(--amber)' }}>최근 오류: {st.lastErr.slice(0, 60)}</span> : null}
           {msg && <span className="muted" style={{ fontSize: 13 }}>{msg}</span>}
         </div>
-        {/* v3.72(실제 OS 5단계): 위임(엣지) vCenter 는 그 법인 엣지가 로컬에서 조회해 결과만 올린다 — 엣지별 마지막 수신 상태(범위 계정에는 서버가 싣지 않는다) */}
+        {/* v3.73(실제 OS 5단계): 위임(엣지) vCenter 는 그 법인 엣지가 로컬에서 조회해 결과만 올린다 — 엣지별 마지막 수신 상태(범위 계정에는 서버가 싣지 않는다) */}
         {osScanMissingLines(st.edgesMissing).length > 0 && (
           <div style={{ fontSize: 12, marginTop: 10, whiteSpace: 'normal', lineHeight: 1.55, overflowWrap: 'anywhere', minWidth: 0 }}>
             <div><b>보고 없는 엣지</b></div>

@@ -9,7 +9,7 @@
  *   ② 아니면 저장소의 기준점(os-inventory.db vm_os_latest.conf_detail — 마지막으로 확실히 판정된 보고) — '마지막 확인 시각' 과 함께.
  *   ③ 기준점도 없으면 살아 있는 보고 그대로(확실하지 않음 — uncertain 으로 센다).
  *   ④ 살아 있는 보고가 없으면(재시작 직후 · Tools 가 멈춤 · REST 로 받은 vCenter) 저장소의 기준점 → 없으면 저장소 원문 → 없으면 '확인 안 됨'(사유별).
- *   v3.72(5단계): Tools 의 확실한 판정(①②)이 없으면 **게스트 조회 결과**(osStore — guestOf 주입)가 확실한 판정일 때 그것(src 'guest' · 마지막 성공 시각) —
+ *   v3.73(5단계): Tools 의 확실한 판정(①②)이 없으면 **게스트 조회 결과**(osStore — guestOf 주입)가 확실한 판정일 때 그것(src 'guest' · 마지막 성공 시각) —
  *   ③ 보다 앞. 확실하지 않은 게스트 결과는 Tools 원문(③ · 저장소 원문)도 없을 때만(uncertain).
  *   저장소 행은 스냅샷 VM 마다 osRecorder.osRowKeyOf 규칙으로 붙인다(latestOf 주입) — 표를 그대로 세지 않는다(지워진 VM 의 남은 행이 끼지 않게).
  * 못 읽은 자원(cpuCount · memMB · storageGB)은 0 으로 더하지 않고 따로 센다(vcenter/vmSums.js 와 같은 numOrNull 판정).
@@ -66,7 +66,7 @@ export function pickVmOs(vm, vi, { latestOf = null, guestOf = null, identify = i
   const liveOk = !!(g && (g.parse === 'ok' || g.parse === 'partial') && g.detailed && typeof g.detailed === 'object' && !Array.isArray(g.detailed));
   let rowErr = false;   // 저장소 읽기가 던졌다(잠금 등) — 이 결과는 스냅샷 기억에 넣지 않는다(반증 2회차 — 실패가 스냅샷 동안 굳지 않게)
   let row; const rowOf = () => { if (row === undefined) { try { row = latestOf ? latestOf(vm) : null; } catch { row = null; rowErr = true; } } return row; };
-  // v3.72(실제 OS 5단계 — 설계 §4 ②): 게스트 조회 결과(osStore — os-release · Win32_OperatingSystem)는 Tools 보고로 확인되지 않은 VM 의 보완 출처다.
+  // v3.73(실제 OS 5단계 — 설계 §4 ②): 게스트 조회 결과(osStore — os-release · Win32_OperatingSystem)는 Tools 보고로 확인되지 않은 VM 의 보완 출처다.
   let gd; const guestDetail = () => { if (gd === undefined) { let r = null; try { r = guestOf ? guestOf(vm) : null; } catch { r = null; } gd = r ? { detail: detailOfGuest(r), at: ms(r.okAt) } : null; if (gd && !gd.detail) gd = null; } return gd; };
   let detail = null; let src = null; let at = null; let uncertain = false;
   let rawUnsure = false;
@@ -80,7 +80,7 @@ export function pickVmOs(vm, vi, { latestOf = null, guestOf = null, identify = i
       detail = conf; src = 'stored'; at = ms(r.conf_at); liveUnsure = liveOk;
       // 살아 있는 보고는 없고 저장소의 **더 새로운** 원문이 확실하지 않은 경우도 '최근 보고 형식 불완전 — 마지막 확실한 판정'(5축 M3)
       if (!liveOk) { const raw = detailOfRow(r); const ra = ms(r.observed_at); rawUnsure = !!(raw && ra != null && (at == null || ra > at) && !confidentId(identify(raw))); }
-      // v3.72(반증 D 2회차 B1): 지금 · 그 뒤 보고가 확실하지 않아 옛 기준점을 쓰는 VM 은 게스트 조회 대상이다(osScanner.toolsCoversVm) — 그 결과가 **기준점보다 새롭고 확실하면**
+      // v3.73(반증 D 2회차 B1): 지금 · 그 뒤 보고가 확실하지 않아 옛 기준점을 쓰는 VM 은 게스트 조회 대상이다(osScanner.toolsCoversVm) — 그 결과가 **기준점보다 새롭고 확실하면**
       //   그것을 쓴다(제자리 업그레이드: 기준점 CentOS 7 · 게스트 조회 Rocky 9.4 — 조회는 하고 화면은 옛 기준점을 보이던 어긋남).
       if (liveUnsure || rawUnsure) {
         const gx = guestDetail();

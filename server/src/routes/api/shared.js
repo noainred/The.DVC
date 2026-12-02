@@ -15,11 +15,14 @@ import { scopeSig, SCOPE_SIG_ALL } from '../../util/scopeSig.js';
 // 스냅샷은 poller가 ~30초마다 1회 갱신하므로 그 창 안의 동일 요청은 계산 0회.
 // 주의: 관리자가 즉시 반영을 기대하는 변경(뮤트/오버라이드 등)에 걸리는 엔드포인트에는 쓰지 않는다
 // (순수 스냅샷 파생 분석에만). 콜백은 async가 아니어도 되며 예외는 그대로 전파된다.
-export async function memoJson(req, res, name, compute, { ttlMs = 12_000, extraKey = '' } = {}) {
+export async function memoJson(req, res, name, compute, { ttlMs = 12_000, extraKey = '', genKey = '', dropSuperseded = false } = {}) {
   try {
     const snap = store.get();
-    const key = `${snap.generatedAt}|${req.originalUrl}|${extraKey}`;
-    const payload = await snapMemo(name, key, ttlMs, async () => compute(snap));
+    // genKey(서비스 인벤토리 8차 보강 C7 — 4축 F5): 스냅샷 세대 말고도 '바뀌면 옛 응답이 쓸모없는' 값(저장소 rev 등)을 세대 조각에 붙인다 —
+    //   snapCache 는 새 키를 넣을 때 다른 세대 항목을 버리므로, 같은 스냅샷 세대 안에서 쓰기마다 옛 rev 응답(전형 규모 수 MB)이 32개까지 남지 않는다.
+    const key = `${snap.generatedAt}${genKey ? `.${genKey}` : ''}|${req.originalUrl}|${extraKey}`;
+    // dropSuperseded: 키를 이 자리에서 동기로 만들므로(스냅샷 · genKey 를 지금 읽는다) 세대가 늘 순서대로 시작한다 — 옛 세대 계산의 끝난 값을 남기지 않아도 된다
+    const payload = await snapMemo(name, key, ttlMs, async () => compute(snap), { dropSuperseded });
     // v2.919: 계산 결과가 `__status`(정수, 200 이 아님)를 가지면 그 상태 코드로 본문만 보낸다(sendCached 의 캐시 헤더·304 경로를 타지 않는다) — 단건 404(존재 은닉)·400 을
     //   캐시된 경로에서도 지키기 위해서다. 열쇠에 범위 서명이 들어가므로 범위가 다른 사용자끼리 404 를 공유하지 않는다.
     if (payload && typeof payload === 'object' && Number.isInteger(payload.__status) && payload.__status !== 200) {

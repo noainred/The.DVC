@@ -36,7 +36,7 @@
 - (v3.62.0 추가) 실제 설치 OS 2단계 — 판정 코어 하나(Windows 는 빌드 · 서버/클라이언트는 이름 · 모르는 OS 는 이름 그대로) · 지원 상태 기준 표는 확인 등급 · 출처 문서와 함께 · 어플라이언스는 경고에서 따로 · 원인 미상 분해
 - (v3.69.0 추가) 실제 설치 OS 3단계 — os-inventory.db(Tools 보고 최신값 · OS 변경 이력 · 게스트 조회 결과) · 스냅샷만 읽는 기록기 · JSON 들여오기
 - (v3.71.0 추가) 실제 설치 OS 4단계 — 합계 · VM 목록 판정 한 벌(칩 = 카드) · 함대 최신 마이너는 범위 전체 · 합이 맞게(상한 생략분) · 표 칸은 <td> 를 돌려주는 함수 · 설정값 이름 한 벌
-- (v3.72.0 추가) 실제 설치 OS 5단계 — 게스트 조회는 Tools 로 확인되지 않은 VM 만 · 게스트 결과도 판정 코어(옛 글자 비교의 거짓 불일치) · 읽을 때 맞춤 · 보완 출처 · 엣지 로컬 실행(정제 · 소유 · 병합 · 보고 없는 엣지)
+- (v3.73.0 추가) 실제 설치 OS 5단계 — 게스트 조회는 Tools 로 확인되지 않은 VM 만 · 게스트 결과도 판정 코어(옛 글자 비교의 거짓 불일치) · 읽을 때 맞춤 · 보완 출처 · 엣지 로컬 실행(정제 · 소유 · 병합 · 보고 없는 엣지)
 
 ## 본문
 
@@ -875,14 +875,14 @@
   막대그래프 종류가 15개 이상이고 카드가 약 320px 이하이면 세운 축 글자가 서로 맞닿는다(글자는 읽힌다 — 메인 Chromium 판독 · 글자를 건너뛰어 숨기지 않았다).
   모든 사용자가 Summary 에서 실제 OS 분류 · '확인 안 된 사유' 수를 본다(예전에는 관리자 점검 카드에서만) — 시안 컨펌대로이고 수만이라 가림 대상이 아니다(security-api.md 관리자 판본 대상이 아님).
 
-### (v3.72.0 추가) 실제 설치 OS 5단계 — 게스트 조회는 Tools 로 확인되지 않은 VM 만 · 게스트 결과도 판정 코어 한 벌 · 엣지 로컬 실행(설계 `docs/design/real-os/README.md` §4 ② · §7 5단계)
+### (v3.73.0 추가) 실제 설치 OS 5단계 — 게스트 조회는 Tools 로 확인되지 않은 VM 만 · 게스트 결과도 판정 코어 한 벌 · 엣지 로컬 실행(설계 `docs/design/real-os/README.md` §4 ② · §7 5단계)
 
 - **좁히기**: `inventory/osScanner.js pickTargets` 는 `toolsCoversVm`(= `osActual.pickVmOs` 의 **확실한** Tools 판정 — 살아 있는 보고 또는 저장소 기준점 · REST vCenter 의 보고는 쓰지 않는다)인 VM 을
   게스트 조회 대상에서 빼고 그 수를 센다(`lastToolsCovered` — 상태 · 화면 · 즉시 실행 응답 `toolsCovered` · 데모 경로도 같은 `pickTargets`). 확실하지 않은 Tools 보고 · 게스트 결과만 있는 VM 은 계속 조회한다.
   설정 저장(`mergeSettings` — `saveOsScanSettings` · `applyCentralOsScan` 공용)이 마지막 실행 기록(lastToolsCovered 포함)을 지우지 않는다.
 - **게스트 결과도 판정 코어로**(옛 `osDetect.classifyOs` 글자 포함 검사 삭제): `osIdentity.detailOfGuest`(PRETTY_NAME · VERSION_ID · uname 의 'Linux ' 머리를 뗀 커널 / Windows 캡션 · BuildNumber — 없으면 버전 세 번째 마디) →
   `identifyGuest` · `guestKindName`. `osStore.computeMismatch` = `configDiffers(identifyGuest, configKindOf) === true`(Summary '설정값과 다름' 과 같은 판정) — 옛 글자 비교는 'Ubuntu Linux (64-bit)' 의 **64 를 주 버전으로 읽어**
-  Ubuntu · Rocky · Alma VM 전부를 불일치로 셌다(실측 재현 — 회귀 realOs372 D2). `guestOsChanged`: 둘 다 확실하면 `differentOs`, 아니면 확실한 근거만(종류가 둘 다 있고 다름 · Windows 빌드(패치 아님)가 둘 다 있고 다름 — ver 폴백의 2019 → 2022 를 놓치지 않게).
+  Ubuntu · Rocky · Alma VM 전부를 불일치로 셌다(실측 재현 — 회귀 realOs373 D2). `guestOsChanged`: 둘 다 확실하면 `differentOs`, 아니면 확실한 근거만(종류가 둘 다 있고 다름 · Windows 빌드(패치 아님)가 둘 다 있고 다름 — ver 폴백의 2019 → 2022 를 놓치지 않게).
 - **읽을 때 맞춘다**(`osStore.normalized` — recOfRow · recOfJson · upsertOs · ingestEdgeGuest): 저장된 family(옛 'Rocky') · mismatch(옛 판정)를 지금 판정 코어로. Tools 로 확인된 VM 은 다시 조회하지 않으므로
   옛 값이 저장소에 영영 남는다 — 저장 칸을 믿지 말 것.
 - **보완 출처**(Summary 합계 · VM 목록): `pickVmOs(…, { guestOf })` 순서 = Tools 확실(살아 있는 · 기준점) > **게스트 확실** > Tools 불확실(살아 있는 · 저장 원문) > 게스트 불확실. `osStore.guestOsOf` 는
@@ -921,7 +921,7 @@
   보고 없는 엣지에 꺼 두었거나 점검 중인 위임 vCenter 는 넣지 않는다 · 게스트 출처 문구는 'Tools 로 확인되지 않음'(불완전한 보고 대신 더 새 게스트 결과를 쓴 VM 도 있다) ·
   소유 엣지 안내는 실제 경로(POST /api/admin/central/inventory/owner — 화면 메뉴는 없음)로.
   남긴 것(문서화): DB 를 못 쓰는 JSON 모드에서는 재시작 뒤 VM 열쇠가 비어 `guestOsOf` 의 uuid 대조가 꺼진다(한쪽이 uuid 를 모르면 막지 않는 규칙의 범위).
-- 시험: `realOs372`(D1~D9 — 판정 · 불일치 · 읽을 때 맞춤 · 원문 순서 · 출처 수 · guestOsOf · toolsCoversVm · 데모 스캔 · 분류 못 한 이름의 비교 못 함 셈) · `realOs372edge`(E1~E12 — **실제 centralRouter** 수신 · 설정 배포 · 가짜 중앙으로 pull/push 진입 함수 호출 · 보고 없는 엣지) ·
+- 시험: `realOs373`(D1~D9 — 판정 · 불일치 · 읽을 때 맞춤 · 원문 순서 · 출처 수 · guestOsOf · toolsCoversVm · 데모 스캔 · 분류 못 한 이름의 비교 못 함 셈) · `realOs373edge`(E1~E12 — **실제 centralRouter** 수신 · 설정 배포 · 가짜 중앙으로 pull/push 진입 함수 호출 · 보고 없는 엣지) ·
   변이 1부 14/14 · 엣지 경로 15/15(생존 3종은 시험 보강 뒤 잡힘) · 5축 반영 8/8 · 반증 반영 9/9(생존 1종은 시험 보강 뒤 잡힘) · 반증 2회차 반영 8/8(생존 1종은 시험 보강 뒤 잡힘) · 반증 3회차 반영 3/3.
 - **남긴 것**: 엣지 상태는 메모리라 중앙 재시작 뒤 최대 1시간 '보고 없는 엣지' 로 보인다(문구가 그 가능성을 말한다). 엣지 판이 낮으면 그 법인 VM 은 Tools 보고가 없을 때 '확인 안 됨' 으로 남는다(중앙은 site vCenter 에 로그인하지 않는다 — 바꾸지 않는다).
 

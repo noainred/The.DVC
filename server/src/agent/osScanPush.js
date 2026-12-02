@@ -1,5 +1,5 @@
 /**
- * agent/osScanPush.js — 엣지가 로컬에서 돌린 게스트 조회(실제 OS 스캔) 결과를 중앙으로 push(v3.72 · 실제 OS 5단계 — 설계 docs/design/real-os/README.md §4 ②).
+ * agent/osScanPush.js — 엣지가 로컬에서 돌린 게스트 조회(실제 OS 스캔) 결과를 중앙으로 push(v3.73 · 실제 OS 5단계 — 설계 docs/design/real-os/README.md §4 ②).
  *
  * 엣지의 osScanner 가 자기(site) vCenter 의 VM 을 로컬에서 조회해 엣지 osStore 에 남긴다. 이 워커는 그 레코드를 중앙에 올린다.
  *   중앙은 받은 레코드를 칸 묶음별로 합친다(central/osScanEdge.js — 새것이 없으면 아무것도 안 한다) → 교체가 아니라 병합이라 청크 하나가 실패해도

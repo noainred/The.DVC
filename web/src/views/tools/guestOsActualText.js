@@ -59,7 +59,7 @@ export function observedText(r) {
     if (day) parts.push(`마지막 확인 ${day}`);
     if (r?.newerUnsure) parts.push('그 뒤 보고 형식 불완전');
   }
-  // v3.72(실제 OS 5단계): Tools 보고가 없어 게스트 안에서 직접 읽은 결과(실제 OS 스캔) — 출처와 마지막 성공 시각
+  // v3.73(실제 OS 5단계): Tools 보고가 없어 게스트 안에서 직접 읽은 결과(실제 OS 스캔) — 출처와 마지막 성공 시각
   if (r?.source === 'guest') parts.push(day ? `게스트 조회 ${day}` : '게스트 조회');
   if (r?.uncertain) parts.push(r?.source === 'guest' ? '판정 불완전' : '확실하지 않은 판정(보고 형식 불완전)');
   return parts.join(' · ');

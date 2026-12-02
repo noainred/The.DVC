@@ -16,7 +16,7 @@ export const SOURCE_COLOR = Object.freeze({
 });
 
 /**
- * 확인 출처 막대 조각 — Tools 보고(살아 있는 보고 + 저장된 마지막 확인값) 먼저, 게스트 조회(v3.72), 그다음 '확인 안 됨' 사유를 많은 순으로. 0 인 조각은 뺀다.
+ * 확인 출처 막대 조각 — Tools 보고(살아 있는 보고 + 저장된 마지막 확인값) 먼저, 게스트 조회(v3.73), 그다음 '확인 안 됨' 사유를 많은 순으로. 0 인 조각은 뺀다.
  * @returns {{ key:string, label:string, count:number, color:string }[]}
  */
 export function sourceSegments(d) {
@@ -24,7 +24,7 @@ export function sourceSegments(d) {
   const out = [];
   const tools = num(src.live) + num(src.stored);
   if (tools > 0) out.push({ key: 'tools', label: 'VMware Tools 보고', count: tools, color: SOURCE_COLOR.tools });
-  // v3.72(실제 OS 5단계): Tools 로 확인되지 않은 VM 을 게스트 안에서 직접 읽은 결과(실제 OS 스캔)
+  // v3.73(실제 OS 5단계): Tools 로 확인되지 않은 VM 을 게스트 안에서 직접 읽은 결과(실제 OS 스캔)
   if (num(src.guest) > 0) out.push({ key: 'guest', label: '게스트 조회', count: num(src.guest), color: SOURCE_COLOR.guest });
   const rs = Object.entries(src.reasons && typeof src.reasons === 'object' ? src.reasons : {}).filter(([, c]) => num(c) > 0).sort((a, b) => num(b[1]) - num(a[1]) || a[0].localeCompare(b[0]));
   for (const [k, c] of rs) out.push({ key: k, label: REASON_TEXT[k] || k, count: num(c), color: SOURCE_COLOR[k] || '#94a3b8' });
@@ -104,7 +104,7 @@ export function foldKinds(classify, show = KIND_SHOW) {
   for (const u of un) {
     items.push({ name: u.name, version: u.version ?? null, count: num(u.count), alloc: u.alloc || null, unclassified: true });
     count += num(u.count); alloc = addAllocOut(alloc, u.alloc); appliance += num(u.appliance);
-    if (Number.isFinite(u.configDiff)) { configDiff += u.configDiff; anyDiff = true; }   // v3.72 분류 못 한 이름의 '설정값과 다름'(지금 코어는 모르는 배포판을 단정하지 않아 0 — 서버가 세면 그대로 받는다)
+    if (Number.isFinite(u.configDiff)) { configDiff += u.configDiff; anyDiff = true; }   // v3.73 분류 못 한 이름의 '설정값과 다름'(지금 코어는 모르는 배포판을 단정하지 않아 0 — 서버가 세면 그대로 받는다)
     configUnread += num(u.configUnread);
   }
   let omittedKinds = 0;

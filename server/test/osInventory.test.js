@@ -15,7 +15,7 @@ process.env.CONFIG_DIR = tmpDir('osinv-');
 const { guestKindName } = await import('../src/inventory/osIdentity.js');
 const { computeMismatch } = await import('../src/inventory/osStore.js');
 
-test('계열(판정 코어 guestKindName — v3.72 옛 classifyOs 를 합침): 배포판 종류 이름', () => {
+test('계열(판정 코어 guestKindName — v3.73 옛 classifyOs 를 합침): 배포판 종류 이름', () => {
   const k = (os, osVersion = '', osId = '') => guestKindName({ os, osVersion, osId });
   assert.equal(k('Rocky Linux 9.4', '9.4'), 'Rocky Linux');
   assert.equal(k('CentOS Linux 7 (Core)', '7'), 'CentOS');

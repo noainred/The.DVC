@@ -164,7 +164,7 @@ import { startVmSeriesConfigPull } from './agent/vmSeriesConfigPull.js'; // 〃 
 import { startCurUserPoller } from './curuser/poller.js';           // '현재 사용자'(v2.520) — guestinfo 읽기, 게스트 계정 없음
 import { startHzSessionPoller } from './horizon/sessionPoller.js';  // Horizon 실시간 사용자(v2.525) — 기존 horizon.json 자격증명 재사용, opt-in
 import { startCurUserConfigPull } from './agent/curUserConfigPull.js'; // 〃 중앙→엣지 설정 pull(v2.520)
-import { startOsScanPush } from './agent/osScanPush.js';   // 실제 OS 5단계(v3.72) — 엣지가 로컬에서 조회한 게스트 OS 결과를 중앙으로
+import { startOsScanPush } from './agent/osScanPush.js';   // 실제 OS 5단계(v3.73) — 엣지가 로컬에서 조회한 게스트 OS 결과를 중앙으로
 import { startOsScanConfigPull } from './agent/osScanConfigPull.js';   // 〃 중앙→엣지 게스트 조회 설정 pull
 import { startPartFaultPoller } from './partfault/poller.js';       // 파트 장애(v2.547) — 중앙: 스캔→전이→DB→알림
 import { startPartFaultPush } from './partfault/push.js';           // 〃 엣지: 로컬 판정 후 '장애 + 전체 요약' 을 중앙 push(v2.548 프로토콜 2)
@@ -465,7 +465,7 @@ app.use('/api/central/bareos-op-result', BIG_JSON);   // v2.824 — 법인 Direc
 // '현재 사용자' push(v2.520) — 레코드에 계정명 목록이 붙어 대상이 많은 법인은 1MB 기본을 넘을 수
 // 있다. express.json 의 limit 은 **gzip 해제 후 길이**라 gzip 만으로는 413 이 해결되지 않는다.
 app.use('/api/central/curuser', BIG_JSON);
-// 실제 OS 게스트 조회 결과(v3.72) — 엣지 청크는 300레코드 · 700KB 이하지만 기본 1MB(해제 후 길이)와의 여유가 좁다(413 은 재시도되지 않는다).
+// 실제 OS 게스트 조회 결과(v3.73) — 엣지 청크는 300레코드 · 700KB 이하지만 기본 1MB(해제 후 길이)와의 여유가 좁다(413 은 재시도되지 않는다).
 app.use('/api/central/os-scan', BIG_JSON);
 // 통신 점검 엣지 보고(v2.552) — 링크 최대 500개 × 단계 6개 상세라 1MB 기본을 넘을 수 있다.
 // 413 은 재시도 대상이 아니라 **그 엣지 측정분의 조용한 전량 소실**이 된다(v2.517 규약).
@@ -710,7 +710,7 @@ const stagger = [
   startCurUserPoller,   // '현재 사용자'(v2.520) — 적응형 타이머(기본 10분) + 재진입 가드 + 동시성 제한. opt-in(기본 꺼짐). 게스트 계정 없이 config.extraConfig 만 읽는다
   startHzSessionPoller, // Horizon 실시간 사용자(v2.525) — 적응형 타이머(기본 5분) + 재진입 가드 + 서버당 시한. opt-in(기본 꺼짐). 기존 horizon.json 자격증명을 재사용한다
   startCurUserConfigPull, // 〃 중앙→엣지 설정 pull(v2.520)
-  startOsScanPush,        // 실제 OS 5단계(v3.72) — 엣지 게스트 조회 결과 push(2분 확인 · 바뀐 것이 있거나 한 시간마다)
+  startOsScanPush,        // 실제 OS 5단계(v3.73) — 엣지 게스트 조회 결과 push(2분 확인 · 바뀐 것이 있거나 한 시간마다)
   startOsScanConfigPull,  // 〃 중앙→엣지 게스트 조회 설정 pull(10분)
   // 파트 장애(v2.547) — 엣지는 로컬 스냅샷을 판정해 **장애만** 중앙에 push 하고,
   // 중앙은 직접 수집분 + 엣지 보고를 합쳐 전이(열림/변화/해소)를 계산해 DB 에 남기고 알린다.

@@ -134,7 +134,7 @@ export function ReviewView({ corp, nocorp = false, reloadKey, svcName, writableO
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
       <div className="card" style={{ minWidth: 0 }}>
         <div className="flex wrap gap" style={{ padding: '10px 14px', borderBottom: '1px solid var(--border)', alignItems: 'center' }}>
-          <b>드리프트(고정 ≠ 자동 판정)</b><span className="muted" style={{ fontSize: 12 }}>{q.drift.length}건 · 어느 쪽도 조용히 이기지 않습니다 — 고릅니다</span>
+          <b>드리프트(고정 ≠ 자동 판정)</b><span className="muted" style={{ fontSize: 12 }}>{q.driftN ?? q.drift.length}건{(q.driftN ?? 0) > q.drift.length ? `(앞 ${q.drift.length}건만 — 처리하면 다음 건이 올라옵니다)` : ''} · 어느 쪽도 조용히 이기지 않습니다 — 고릅니다</span>
         </div>
         {!q.drift.length ? <div className="muted" style={{ padding: 14 }}>드리프트가 없습니다.</div> : (
           <STable className="table svcinv-t" minWidth={700}>
@@ -215,10 +215,11 @@ export function ReviewView({ corp, nocorp = false, reloadKey, svcName, writableO
 function MismatchCard({ q, svcName, writableOf, op, busy, corpName }) {
   const rows = q.mismatch || [];
   const members = new Set(rows.map((x) => x.key)).size;
+  const total = q.mismatchN ?? rows.length;   // 8차 보강 C6: 서버는 앞 500건만 싣고 전체 수를 따로 준다
   return (
     <div className="card" style={{ minWidth: 0, borderLeft: '3px solid var(--amber)' }}>
       <div className="flex wrap gap" style={{ padding: '10px 14px', borderBottom: '1px solid var(--border)', alignItems: 'center' }}>
-        <b>고정한 뒤 법인이 바뀐 구성원</b><span className="muted" style={{ fontSize: 12 }}>{members}대 · 다른 법인 고정 {rows.length}건 — 그 고정은 잠든 채 남고(귀속이 돌아오면 다시 쓰입니다) 지금 법인에서는 쓰지 않습니다. 지금 법인은 따로 고정할 수 있습니다(필요 없으면 그 법인이 지웁니다)</span>
+        <b>고정한 뒤 법인이 바뀐 구성원</b><span className="muted" style={{ fontSize: 12 }}>{members}대{total > rows.length ? `(앞 ${rows.length}건 기준)` : ''} · 다른 법인 고정 {total}건 — 그 고정은 잠든 채 남고(귀속이 돌아오면 다시 쓰입니다) 지금 법인에서는 쓰지 않습니다. 지금 법인은 따로 고정할 수 있습니다(필요 없으면 그 법인이 지웁니다)</span>
       </div>
       <STable className="table svcinv-t" minWidth={560} limit={50}>
         <thead><tr><th>구성원 · 지금 법인</th><th>고정이 있는 법인 · 서비스</th><th data-nosort>조치</th></tr></thead>

@@ -18,7 +18,7 @@ import { TierBadge, UsagePair, MemberCount, FaultCell, BackupCell, SrcCell, Memb
 import { UnassignedView, UnmappedView, ReviewView, RulesView } from './svcInventory/Queues.jsx';
 import GlobalAxis from './svcInventory/GlobalAxis.jsx';
 import PinModal from './svcInventory/PinModal.jsx';
-import { folderTreeOf, opErrorText, TIER_TEXT, csvNameOf, FAULT_REASON, filterServices, reviewSummary, writeResultNote, staleAfterWrite, heldCorpsText, uncheckedBannerText, heldText, reloadFailText } from './svcInventoryText.js';
+import { folderTreeOf, opErrorText, TIER_TEXT, csvNameOf, FAULT_REASON, filterServices, reviewSummary, writeResultNote, staleAfterWrite, heldCorpsText, uncheckedBannerText, heldText, reloadFailText, withEmptyStats } from './svcInventoryText.js';
 import { pressable } from '../../components/pressable.js';
 import { numOrNull } from '../../numOrNull.js';
 
@@ -67,7 +67,8 @@ export default function SvcInventory() {
   const [errOpen, setErrOpen] = useState(false);
   const load = useCallback(async (fresh = false) => {
     const my = ++seq.current;
-    try { const r = await fetchJson('/tools/svc-inventory', fresh ? { fresh: '1' } : {}, undefined, fresh ? { retries: 0 } : {}); if (my !== seq.current) return 'stale'; setD(r); setErr(null); setLoadedAt(Date.now()); return 'ok'; }
+    // compact: 빈 집계는 null + emptyStat 한 벌(8차 보강 C10 — 옛 번들은 청하지 않아 꽉 찬 집계를 받는다)
+    try { const r = await fetchJson('/tools/svc-inventory', fresh ? { fresh: '1', compact: '1' } : { compact: '1' }, undefined, fresh ? { retries: 0 } : {}); if (my !== seq.current) return 'stale'; setD(withEmptyStats(r)); setErr(null); setLoadedAt(Date.now()); return 'ok'; }
     catch (e) {
       if (my !== seq.current) return 'stale';
       if (fresh) throw e;

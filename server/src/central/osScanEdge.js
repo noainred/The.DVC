@@ -1,5 +1,5 @@
 /**
- * central/osScanEdge.js — 엣지가 로컬에서 돌린 **게스트 조회(실제 OS 스캔)** 결과를 중앙이 받는 쪽(v3.72 · 실제 OS 5단계 — 설계 docs/design/real-os/README.md §4 ②).
+ * central/osScanEdge.js — 엣지가 로컬에서 돌린 **게스트 조회(실제 OS 스캔)** 결과를 중앙이 받는 쪽(v3.73 · 실제 OS 5단계 — 설계 docs/design/real-os/README.md §4 ②).
  *
  * 왜: 게스트 조회는 VM 마다 게스트 작업(로그인 · 스크립트 실행 · 출력 회수) 여러 번을 왕복한다. 중앙이 위임(site) vCenter 에 직접 붙으면
  *   WAN(800ms+)을 VM 수만큼 왕복한다(루트 CLAUDE.md '백업은 법인 로컬' 과 같은 원칙). 그래서 엣지가 자기 vCenter 를 로컬에서 조회하고 결과만 올린다.

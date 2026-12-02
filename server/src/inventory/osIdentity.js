@@ -422,7 +422,7 @@ export function configKindOf(guestFullName) {
  * 설정값을 못 읽었거나, 실제 OS 의 종류를 모르거나, 설정값이 버전을 말하는데 실제 버전을 모르면 null(같다 · 다르다로 단정하지 않는다 — 셀 때 따로 센다).
  */
 export function configDiffers(id, cfg) {
-  // 판정 코어가 모르는 배포판은 단정하지 않는다(null — '비교 못 함' 으로 센다). v3.72 반증 D 1회차 B6 에서 '이름 있는 Linux + 특정 배포판 설정값 = 다름' 을 넣었다가
+  // 판정 코어가 모르는 배포판은 단정하지 않는다(null — '비교 못 함' 으로 센다). v3.73 반증 D 1회차 B6 에서 '이름 있는 Linux + 특정 배포판 설정값 = 다름' 을 넣었다가
   //   2회차 반증으로 되돌렸다: RHCOS(RHEL 설정) · SLED(SUSE 15 설정) · OEL5 redhat-release · 이름이 'Linux' 뿐인 보고가 거짓 '다름' 이 됐다.
   if (!id || !id.kind || !cfg) return null;
   // 'CentOS N' 유형은 CentOS Linux 와 Stream 을 함께 쓴다(vSphere 에 Stream 전용 유형이 없던 판 — 5축 점검 A-2).

@@ -522,7 +522,7 @@ export function buildClassify(entries, now = Date.now(), { noteMax = NOTE_MAX, f
       const key = JSON.stringify([id.kindName, id.version ?? '']);
       const u = unclassified.get(key) || { key, name: id.kindName, version: id.version, family: id.family, count: 0, poweredOn: 0, appliance: 0, old: 0, ageUnknown: 0, configDiff: 0, configUnread: 0, reported: new Map(), alloc: withAlloc ? zeroAlloc() : null };
       u.count += 1; if (on) u.poweredOn += 1; if (appliance) u.appliance += 1; if (old) u.old += 1; if (ageUnknown) u.ageUnknown += 1;
-      // v3.72: 분류 못 한 이름도 '설정값과 다름 · 비교 못 함' 을 센다(합계 표 · 목록 칩이 같은 수). 판정 코어는 모르는 배포판을 단정하지 않으므로(configDiffers null —
+      // v3.73: 분류 못 한 이름도 '설정값과 다름 · 비교 못 함' 을 센다(합계 표 · 목록 칩이 같은 수). 판정 코어는 모르는 배포판을 단정하지 않으므로(configDiffers null —
       //   반증 D 2회차에 B6 '다름' 을 되돌림) 지금은 비교 못 함으로만 들어간다 — 코어가 판정을 넓히면 이 칸이 그대로 받는다.
       if (diff === true) u.configDiff += 1; else if (diff == null) u.configUnread += 1;
       if (u.alloc) addAlloc(u.alloc, alloc);

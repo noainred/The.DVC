@@ -263,7 +263,7 @@ test('S13 JSON 들여오기 — 처음 열 때 한 번 · 레코드 모양 그�
   fs.writeFileSync(J, JSON.stringify({ 'vc-a:vm-1': a, 'vc-a:vm-2': b, bad: 'not-an-object', 'vc-a:vm-3': [1, 2] }));
   const rows = osStore.getOsResults();
   assert.equal(osStore.osStoreMode(), 'db');
-  // v3.72(5단계): 계열은 읽을 때 판정 코어의 종류 이름으로 맞춘다('Rocky' → 'Rocky Linux' — 옛 classifyOs 를 합쳤다). 나머지 칸은 그대로.
+  // v3.73(5단계): 계열은 읽을 때 판정 코어의 종류 이름으로 맞춘다('Rocky' → 'Rocky Linux' — 옛 classifyOs 를 합쳤다). 나머지 칸은 그대로.
   assert.deepEqual(rows.find((r) => r.vmId === 'vc-a:vm-1'), { ...a, family: 'Rocky Linux' }, '들여온 레코드 모양이 달라졌다(화면 · API 가 읽는 칸)');
   assert.deepEqual(rows.find((r) => r.vmId === 'vc-a:vm-2'), b);
   assert.equal(rows.length, 2);
@@ -609,7 +609,7 @@ test('S25 vCenter 가 0 이어도 돈다 — 상태에 실행 기록 · 등록�
 });
 
 test('S26 게스트 조회 Windows — ver 폴백(패치 번호 붙음)과 PowerShell 판 · 누적 업데이트는 변경이 아니다 · 빌드가 다르면 변경(5축 F10 · 반증 A-4)', () => {
-  // v3.72(5단계): 판정 코어로 판정한다 — 실제 레코드 모양(os 칸이 있다)으로. os 가 빈 칸(옛 레코드 · 실패)은 비교하지 않는다.
+  // v3.73(5단계): 판정 코어로 판정한다 — 실제 레코드 모양(os 칸이 있다)으로. os 가 빈 칸(옛 레코드 · 실패)은 비교하지 않는다.
   const w = (os, osVersion, kernel = '') => ({ os, osId: 'windows', family: 'Windows', osVersion, kernel });
   const ver = (v) => w(`Windows (build ${v})`, v);
   assert.equal(osStore.guestOsChanged(ver('10.0.17763'), ver('10.0.17763.1879')), false);

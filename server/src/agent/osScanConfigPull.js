@@ -1,5 +1,5 @@
 /**
- * agent/osScanConfigPull.js — 중앙 → 엣지 '실제 OS 게스트 조회' 설정 배포(v3.72 · 실제 OS 5단계).
+ * agent/osScanConfigPull.js — 중앙 → 엣지 '실제 OS 게스트 조회' 설정 배포(v3.73 · 실제 OS 5단계).
  *
  * 켜기 · 주기 · 한 번에 조회할 VM 수 · 재조회 일수 · 동시 수는 중앙 포탈(Guest OS › 실제 OS 스캔)에서 관리자가 정한다. 위임 법인은 엣지가 조회하므로
  * 그 설정이 엣지에 내려가야 한다(curUserConfigPull 과 같은 단방향 아웃바운드 GET). 게스트 계정은 이미 GPU 게스트 설정 pull 이 내려준다.

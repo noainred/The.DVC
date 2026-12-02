@@ -1,5 +1,5 @@
 /**
- * test/realOs372edge.test.js — 실제 OS 5단계(v3.72): 엣지 로컬 게스트 조회의 중앙 ↔ 엣지 경로를 **실제로 호출**한다(루트 CLAUDE.md '테스트 — push/pull 진입 함수는 실제로 호출').
+ * test/realOs373edge.test.js — 실제 OS 5단계(v3.73): 엣지 로컬 게스트 조회의 중앙 ↔ 엣지 경로를 **실제로 호출**한다(루트 CLAUDE.md '테스트 — push/pull 진입 함수는 실제로 호출').
  *  ① 중앙 수신(POST /api/central/os-scan — 실제 centralRouter): 정제 · direct/미등록/데모 vCenter 거부 · 스냅샷에 없는 VM · 미래 시각 자름 · 같은 결과 재전송은 'same' · 엣지 상태
  *  ② 중앙 설정 배포(GET /api/central/os-scan-config): 범위(scope)가 다른 엣지의 vCenter 면 꺼짐 · 이 엣지의 것이면 그 범위
  *  ③ 엣지 설정 pull(pullOsScanConfigNow — 가짜 중앙): 보낸 칸만 적용 · 같은 값은 쓰지 않음 · 503 은 직전 유지 · OSSCAN_LOCAL=1 은 받지 않음
@@ -81,8 +81,8 @@ test('E1 정제(순수) — 아는 칸 · 상한 · 수 · 미래 시각 자름 
   assert.equal(edge.sanitizeOsScanRecord({ vmId: 'a', vcenterId: 'b', os: 'x' }, now).rec, null, '시도 시각이 없는 결과를 받았다');
   assert.equal(edge.sanitizeOsScanRecord(['x'], now).rec, null);
   assert.equal(edge.sanitizeOsScanRecord({ vmId: 'a', vcenterId: 'b', at: now - 1 }, now).rec.error, '결과 없음');
-  const st = edge.sanitizeOsScanEdgeStatus({ enabled: true, intervalMin: 60, lastRun: now + H, lastFound: -3, lastErr: 'e'.repeat(900), auth: { vcStopped: 2, vmStopped: 'x' }, version: '3.72.0', secret: 'pw' }, now);
-  assert.deepEqual(st, { enabled: true, intervalMin: 60, lastRun: now, lastFound: null, lastToolsCovered: null, lastErr: 'e'.repeat(300), auth: { vcStopped: 2, vmStopped: 0, vmSkipped: 0 }, version: '3.72.0', fullMs: null });
+  const st = edge.sanitizeOsScanEdgeStatus({ enabled: true, intervalMin: 60, lastRun: now + H, lastFound: -3, lastErr: 'e'.repeat(900), auth: { vcStopped: 2, vmStopped: 'x' }, version: '3.73.0', secret: 'pw' }, now);
+  assert.deepEqual(st, { enabled: true, intervalMin: 60, lastRun: now, lastFound: null, lastToolsCovered: null, lastErr: 'e'.repeat(300), auth: { vcStopped: 2, vmStopped: 0, vmSkipped: 0 }, version: '3.73.0', fullMs: null });
 });
 
 test('E2 중앙 수신(실제 centralRouter) — direct · 미등록 vCenter 거부 · 스냅샷에 없는 VM 은 반영하지 않음 · 같은 결과 재전송은 same · 이름은 스냅샷 값 · 엣지 상태', async () => {

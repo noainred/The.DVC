@@ -28,7 +28,7 @@ const kv = (text, key) => {
 };
 
 /**
- * 탐지 결과의 계열 · 종류 표기 — v3.72(실제 OS 5단계): 옛 classifyOs(이름 글자 포함 검사 — Rocky · RHEL · 'Other')를 판정 코어(osIdentity)로 합쳤다.
+ * 탐지 결과의 계열 · 종류 표기 — v3.73(실제 OS 5단계): 옛 classifyOs(이름 글자 포함 검사 — Rocky · RHEL · 'Other')를 판정 코어(osIdentity)로 합쳤다.
  * family 는 판정 코어의 종류 이름(Summary · VM 목록과 같은 글자 — 'Rocky Linux' · 'Windows Server'), osId 는 os-release ID 가 없을 때 종류 키.
  */
 function kindOf(os, osVersion, osId = '', kernel = '') {

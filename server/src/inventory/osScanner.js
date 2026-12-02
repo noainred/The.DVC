@@ -14,7 +14,7 @@ import { VimSoapClient } from '../gpu/guestops.js';
 import { loadGpuGuestSettings, resolveVmCreds } from '../gpu/settings.js';
 import { detectGuestOs } from './osDetect.js';
 import { upsertOs, getScanInfo, osSummary, pruneMissing, registryVcIds, osStoreStatus } from './osStore.js';   // v3.69: 등록부 id 읽기는 osStore 한 벌(기록기도 쓴다)
-import { pickVmOs } from './osActual.js';        // v3.72(실제 OS 5단계): Tools 보고로 이미 확인된 VM 은 게스트에 로그인하지 않는다(판정 한 벌)
+import { pickVmOs } from './osActual.js';        // v3.73(실제 OS 5단계): Tools 보고로 이미 확인된 VM 은 게스트에 로그인하지 않는다(판정 한 벌)
 import { confidentId } from './osIdentity.js';
 import { restCollected } from './vcSource.js';
 import { osLatestBatch } from './osRecorder.js';   // 〃 — 꺼졌다 켜진 VM 의 저장소 기준점(osRowKeyOf 규칙 · 일괄 읽기)
@@ -78,8 +78,8 @@ export function loadOsScanSettings() {
     lastRun: p.lastRun || null, lastFound: p.lastFound ?? null, lastErr: p.lastErr || '',
     lastAuth: (p.lastAuth && typeof p.lastAuth === 'object' && !Array.isArray(p.lastAuth)) ? p.lastAuth : null,
     lastSkipped: Array.isArray(p.lastSkipped) ? p.lastSkipped : null,   // v2.732(B4-01): 직접 수집 대상이 아니라 스캔하지 않은 vCenter
-    lastToolsCovered: Number.isSafeInteger(p.lastToolsCovered) && p.lastToolsCovered >= 0 ? p.lastToolsCovered : null,   // v3.72: Tools 보고로 확인돼 조회하지 않은 VM 수
-    centralManaged: p.centralManaged === true,   // v3.72: 엣지 — 지금 설정이 중앙 배포값이다(push 를 끄면 거둬들인다 · 반증 D 2회차 B5)
+    lastToolsCovered: Number.isSafeInteger(p.lastToolsCovered) && p.lastToolsCovered >= 0 ? p.lastToolsCovered : null,   // v3.73: Tools 보고로 확인돼 조회하지 않은 VM 수
+    centralManaged: p.centralManaged === true,   // v3.73: 엣지 — 지금 설정이 중앙 배포값이다(push 를 끄면 거둬들인다 · 반증 D 2회차 B5)
   };
   if (!unread) cache = out;
   return out;
@@ -98,7 +98,7 @@ function mergeSettings(cur, body = {}) {
     maxVms: body.maxVms !== undefined ? clamp(body.maxVms, 1, 5000, cur.maxVms) : cur.maxVms,
     rescanDays: body.rescanDays !== undefined ? clamp(body.rescanDays, 0, 3650, cur.rescanDays) : cur.rescanDays,
     concurrency: body.concurrency !== undefined ? clamp(body.concurrency, 1, 16, cur.concurrency) : cur.concurrency,
-    lastRun: cur.lastRun, lastFound: cur.lastFound, lastErr: cur.lastErr, lastAuth: cur.lastAuth, lastSkipped: cur.lastSkipped, lastToolsCovered: cur.lastToolsCovered,   // v3.72: 설정 저장이 마지막 실행의 Tools 확인 수를 지우지 않게
+    lastRun: cur.lastRun, lastFound: cur.lastFound, lastErr: cur.lastErr, lastAuth: cur.lastAuth, lastSkipped: cur.lastSkipped, lastToolsCovered: cur.lastToolsCovered,   // v3.73: 설정 저장이 마지막 실행의 Tools 확인 수를 지우지 않게
     centralManaged: cur.centralManaged === true,
   };
 }
@@ -107,7 +107,7 @@ export function saveOsScanSettings(body = {}) {
   return loadOsScanSettings();
 }
 
-/** 중앙이 엣지에 내려주는 설정 칸(v3.72 실제 OS 5단계 — routes/central.js /os-scan-config · agent/osScanConfigPull.js). */
+/** 중앙이 엣지에 내려주는 설정 칸(v3.73 실제 OS 5단계 — routes/central.js /os-scan-config · agent/osScanConfigPull.js). */
 export const EDGE_SETTING_KEYS = Object.freeze(['enabled', 'intervalMin', 'scope', 'maxVms', 'rescanDays', 'concurrency']);
 /**
  * 엣지: 중앙 설정을 적용한다 — 중앙이 보낸 칸만(현장 설정을 통째로 덮지 않는다 · curuser applyCentral 과 같은 방향). 바뀐 것이 없으면 쓰지 않는다.
@@ -167,7 +167,7 @@ const guestStopDev = (vcId, vmId, creds) => ({ id: `vm|${vcId}|${vmId}`, usernam
  * 매 주기 다시 골라 maxVms 슬롯까지 차지하던 것을 막는다. 제외 개수는 `authStopped` 로 돌려준다(조용히 빼지 않는다).
  */
 /**
- * v3.72(실제 OS 5단계 — 설계 README §4 '② 게스트 조회 = ①이 없는 VM 만'): VMware Tools 가 스스로 보고한 OS 로 **확실히** 확인된 VM 인가.
+ * v3.73(실제 OS 5단계 — 설계 README §4 '② 게스트 조회 = ①이 없는 VM 만'): VMware Tools 가 스스로 보고한 OS 로 **확실히** 확인된 VM 인가.
  *   판정은 Summary 합계 · VM 목록과 같은 함수(osActual.pickVmOs — 살아 있는 보고 또는 저장소 기준점 · confidentId). 확실하지 않은 보고는 조회 대상에 남긴다.
  */
 export function toolsCoversVm(vm, snap, latestOf = null, vcMap = null) {
@@ -186,7 +186,7 @@ function pickTargets(scopeVcId, settings, { manual = false } = {}) {
   const cut = settings.rescanDays > 0 ? Date.now() - settings.rescanDays * 86_400_000 : -1;
   let vms = (snap.vms || []).filter((v) => !v.template && v.powerState === 'POWERED_ON' && v.toolsStatus === 'RUNNING');
   if (scopeVcId) vms = vms.filter((v) => v.vcenterId === scopeVcId);
-  // v3.72: Tools 보고로 이미 확인된 VM 은 빼고 그 수를 센다(조용히 빼지 않는다 — 상태 lastToolsCovered · 화면이 말한다). 게스트 로그인(계정 잠금 위험)을 줄인다.
+  // v3.73: Tools 보고로 이미 확인된 VM 은 빼고 그 수를 센다(조용히 빼지 않는다 — 상태 lastToolsCovered · 화면이 말한다). 게스트 로그인(계정 잠금 위험)을 줄인다.
   let toolsCovered = 0;
   const latestOf = osLatestBatch();   // 꺼졌다 켜진 VM 은 저장소 기준점 — vCenter 마다 한 번에 읽는다(VM 수천 대의 점 조회 대신)
   const vcMap = vcMapOf(snap);
@@ -350,7 +350,7 @@ function rawSettings() { const s = loadOsScanSettings(); return { enabled: s.ena
 
 export function osScanStatus() {
   const s = loadOsScanSettings();
-  const summary = osSummary(null, store.get());   // v3.72(5축 M1): 지금 스냅샷의 설정값으로 불일치를 센다
+  const summary = osSummary(null, store.get());   // v3.73(5축 M1): 지금 스냅샷의 설정값으로 불일치를 센다
   // v3.69: 결과 저장소 상태 — DB 를 못 써 JSON 으로 도는 동안은 서비스 점검에 '주의' 로(콘솔에만 남던 빈틈 · 실제 OS 3단계 5축 2회차).
   const st = osStoreStatus();   // ⚠ 이름을 'store' 로 두지 말 것 — 이 파일이 import 한 store(인벤토리)를 가린다(TDZ 스윕 sanPerfPush2566)
   const storeWarn = st.mode === 'json' || st.lastError || st.importPending;

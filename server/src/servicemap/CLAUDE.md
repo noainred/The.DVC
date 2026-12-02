@@ -58,9 +58,10 @@
   `rule/alias/namerule.update`(대상 서비스만 — 지우고 다시 넣는 사이 소속이 비지 않게) · 전역 `global.update/remove`(화면은 전체 범위 관리자만). 쓰기 결과가 0건이면 화면이 성공 문구 대신 경고(`writeResultNote`).
 - **`members?global=<id>`** 는 corp 없이 범위 안 전 법인. 영향 호스트의 '함께 떠받치는 서비스' 는 **그 전역의 법인 서비스 id 를 모두** 뺀다(`svc` 만 빼면 자기 자신이 뜬다).
 - **라우트(`routes/api/svcInventory.js`)·이 폴더를 고치면 커밋 전에 `node scripts/api-doc.mjs` · `node scripts/arch-doc.mjs`** — 줄 번호가 바뀌어 `apiDoc2563`·`audit2613h` 가 깨진다.
-- **8차 · 보강 A**: 윗 순위 입력(VM 태그 · vCenter 폴더 경로 · 물리서버 폴더 저장소 · 스캔 대역 표)을 못 읽고 아래 순위로 정한 판정은 `unchecked` — 드리프트 · 불필요한 고정이 아니고 그 지우기 · 고정 유지는 409.
-  분류 입력(fleet-tags · fleet-assign)을 못 읽거나 분류가 던지면 `bmBlocked`(fail-closed) · 가린 판본 키는 `keyMask` 하나 · 0건 쓰기는 `{noop}`(세대 유지) ·
-  디스크 쓰기 실패는 재저장 + `storeUnsaved` · 법인 id 는 `unsafeCorpId` 400 · 데모 정리는 계획 먼저(0건이면 쓰지 않음 · 고정을 `by` 로 고르지 말 것 — 사용자 이름이다).
+- **8차 · 보강 A**: 윗 순위 입력(태그 · 폴더 경로 · 물리서버 폴더 · 스캔 대역)을 못 읽고 정한 판정은 `unchecked` — 드리프트 · 불필요 고정이 아니다(지우기 · 고정 유지 409).
+  분류 입력을 못 읽거나 분류가 던지면 `bmBlocked` · 가린 키는 `keyMask` 하나 · 0건 쓰기는 `{noop}` ·
+  쓰기 실패는 재저장 + `storeUnsaved` · `unsafeCorpId` 400 · 데모 정리는 계획 먼저(0건이면 쓰지 않음 · 고정을 `by` 로 고르지 말 것).
 - **8차 · 보강 B**: 백업 칸은 Bareos 코어(`backupOf` → `bareosClass` · `directorInfo`)만 — 따로 판정하지 않는다 · 전역 칸은 연결 법인 전부(`empty`·`stale`·`held`) ·
   모름은 원인별로 센다(`uncheckedBy` · `heldCorps` · `resultsUnknown` — 범위 안만).
-- 회귀: `server/test/svcInventory2887.test.js` · `svcInventoryReview{5,5b,5c,5d,6,6b,7,8,8b,8c}.test.js`(회차별 — 5c 판정 순서 변이) · `bmFolders2987.test.js` · 웹 `svcInventoryText{,8c}.test.js`.
+- **8차 · 보강 C**: core 는 판본 밖 키로 한 번(`buildCore`) · 판정 · 집계는 생성기 하나(새 반복엔 `yield`) · 빈 집계 공유(얼림).
+- 회귀: `server/test/svcInventory2887.test.js` · `svcInventoryReview{5,5b,5c,5d,6,6b,7,8,8b,8c,8d}.test.js`(회차별 — 5c 판정 순서 변이) · `bmFolders2987.test.js` · 웹 `svcInventoryText{,8c}.test.js`.

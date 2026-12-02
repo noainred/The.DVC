@@ -146,7 +146,7 @@ test('B1 VM 목록 — 칩 수가 합계 카드와 같다(같은 판정 · 같�
   const list = buildOsActualVms(snap.vms, snap.vcenters, { now });
   assert.deepEqual([list.counts.ended, list.counts.standardEnded, list.counts.notLatestMinor, list.counts.unconfirmed],
     [sum.support.ended, sum.support.standardEnded, sum.support.notLatestMinor, sum.unconfirmed.vms], '목록 칩 수가 Summary 카드 수와 다르다(판정이 두 벌)');
-  // v3.72: 분류 못 한 이름 · 상한 생략분의 '설정값과 다름' 도 합에(목록 칩은 VM 마다 센다)
+  // v3.73: 분류 못 한 이름 · 상한 생략분의 '설정값과 다름' 도 합에(목록 칩은 VM 마다 센다)
   const diffSum = sum.classify.kinds.reduce((a, k) => a + (k.configDiff || 0), 0) + sum.classify.unclassified.reduce((a, u) => a + (u.configDiff || 0), 0) + (sum.classify.omitted?.configDiff || 0);
   assert.equal(list.counts.configDiff, diffSum);
   const ended = buildOsActualVms(snap.vms, snap.vcenters, { now, chip: 'ended' });

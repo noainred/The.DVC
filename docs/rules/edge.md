@@ -37,7 +37,7 @@
 - (다음 점검 ②③ 추가) 봉투 powerCapVer/powerCaps(서버별 PowerCap) · 엣지 전력 알림 발송 기록(랙 키) — 정제 화이트리스트 · 랙 법인은 중앙이 · 버전 안내는 old-version 만
 - (v2.976) 집중 모니터링 엣지 대행 — 중앙이 깨우고(wake) 엣지가 2초마다 동기화 · 개별 토큰만 · 맡은 대상만 받음 · validUntil 30초 보류 시한
 - (다음 작업 2026-11-19 ⑤) 베어메탈 사용률 봉투 정제 — 대상 · 행은 아는 필드 표(엣지 export 와 같은 표 · export ⟺ 표 시험) · 행 시각은 수신 시각으로(원본 atRaw) · 수신 상한 초과는 kind too-large(공용 사다리)
-- (v3.72.0) 실제 OS 게스트 조회 엣지 로컬 실행 — 설정 pull(범위 밖 엣지는 꺼짐) · 결과 push(세대 · 1시간 · 0건도 상태) · 중앙 정제(미래 시각 · 스냅샷의 그 vCenter VM 만) · 병합(교체 아님) · 보고 없는 엣지 — 상세 vcenter.md
+- (v3.73.0) 실제 OS 게스트 조회 엣지 로컬 실행 — 설정 pull(범위 밖 엣지는 꺼짐) · 결과 push(세대 · 1시간 · 0건도 상태) · 중앙 정제(미래 시각 · 스냅샷의 그 vCenter VM 만) · 병합(교체 아님) · 보고 없는 엣지 — 상세 vcenter.md
 
 ## 본문
 
@@ -1005,7 +1005,7 @@
      바뀌는 것은 예전 bad-body 였던 이 경우의 kind · 사유뿐이다. 이 사다리를 쓰는 화면 문구 맵 다섯(edgeLogText FETCH_KIND_TEXT · EmptyInvModal · focusMonText WAKE_TEXT · isiduText EDGE_CALL_TEXT · tokenCheckText)에 too-large 를 넣었다
      (그 밖 호출부 — bmTop · bmCapacity · bmLogs · bmCompare · bmPerfOps · 스냅샷 대행 — 는 kind · reason 을 그대로 넘긴다 · kind 로 분기하는 서버 코드는 edgeLogPull 의 접두 규칙 · routes/api/{edgeLog,bmFolders,bmCompare,bmTop}.js · central/isiduRemote.js 이고(재확인 정정 — 처음엔 '접두 규칙뿐' 이라 적었다), 어느 곳도 too-large 를 따로 고르지 않아 bad-body 와 같은 갈래로 간다. 웹의 kind 원문 표시 두 곳(bmUsageText 마지막 시도 문구 · BmCollectHealth 마지막 시도 칸)은 공용 낱말 표 `EDGE_PULL_FAIL_LABEL` 로 바꿨다).
   ④ 엣지 스냅샷 응답 정제의 code 표는 `bmusage/snapshot/command.js SNAPSHOT_CODES` 하나(예전 사본에 auth-unresolved 가 없어 엣지의 ‘참조 미해석’ 이 ssh-error 로 바뀌었다).
-- **(v3.72.0) 실제 OS 게스트 조회 — 엣지 로컬 실행**(상세 `docs/rules/vcenter.md` '(v3.72.0 추가) 실제 설치 OS 5단계'): 중앙 `GET /api/central/os-scan-config`(범위가 다른 엣지의 vCenter 면 꺼짐 · 못 읽으면 503) →
+- **(v3.73.0) 실제 OS 게스트 조회 — 엣지 로컬 실행**(상세 `docs/rules/vcenter.md` '(v3.73.0 추가) 실제 설치 OS 5단계'): 중앙 `GET /api/central/os-scan-config`(범위가 다른 엣지의 vCenter 면 꺼짐 · 못 읽으면 503) →
   엣지 `agent/osScanConfigPull.js` → 엣지 osScanner(자기 vCenter) → `agent/osScanPush.js`(gzip · 청크 · 세대가 바뀌었거나 1시간마다 · 0건도 상태 청크) → 중앙 `POST /api/central/os-scan`(BIG_JSON · `central/osScanEdge.js`).
-  새 엣지 레코드 칸은 `slimOsRecord`(엣지) · `sanitizeOsScanRecord`(중앙) **둘 다**에 넣는다. 소유는 **중앙 인벤토리 소유**(listInventory) 하나 — 등록부에는 remoteAgent 칸이 없다(저장 시 버려진다 · v3.72 반증 2회차 A1). 받는 쪽은 교체가 아니라 칸 묶음별 병합이라 청크 실패가 '부분 목록' 을 만들지 않는다 —
-  이 성질을 바꾸려면(교체로) curuser 의 '앞 청크가 반영된 실패면 전체 재전송' 규약을 함께 가져올 것. 회귀 `realOs372edge`(실제 centralRouter · 가짜 중앙).
+  새 엣지 레코드 칸은 `slimOsRecord`(엣지) · `sanitizeOsScanRecord`(중앙) **둘 다**에 넣는다. 소유는 **중앙 인벤토리 소유**(listInventory) 하나 — 등록부에는 remoteAgent 칸이 없다(저장 시 버려진다 · v3.73 반증 2회차 A1). 받는 쪽은 교체가 아니라 칸 묶음별 병합이라 청크 실패가 '부분 목록' 을 만들지 않는다 —
+  이 성질을 바꾸려면(교체로) curuser 의 '앞 청크가 반영된 실패면 전체 재전송' 규약을 함께 가져올 것. 회귀 `realOs373edge`(실제 centralRouter · 가짜 중앙).
