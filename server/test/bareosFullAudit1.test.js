@@ -145,7 +145,8 @@ test('⑩ B-20 — 중앙 단계 4 · 7 · 전부 되돌리기의 포탈 정리�
   assert.match(step(4), /^ {2}if \(n === 4\) \{\n {4}requireSettingsReadable\('[^']+'\);\n {4}const cur = loadSettings\(\);/);
   assert.match(step(7), /^ {2}if \(n === 7\) \{\n {4}requireSettingsReadable\('[^']+'\);\n {4}const cur = loadSettings\(\);/);
   assert.match(src, /if \(registryLoadError\(\)\) throw fail\('unavailable', '백업 대상 원장을 읽지 못해 포탈 쪽 등록 · 매핑을 남겼습니다'\);\n\s*requireSettingsReadable\(/);
-  assert.match(src, /function requireSettingsReadable\(what\) \{\n\s*if \(settingsLoadError\(\)\) throw fail\('unavailable'/);
+  // 랙 18회차 F18-2: 같은 거절을 오류 종류로 가른 문구와 함께(`unreadableNote(le, …)`) — 못 읽으면 던지는 성질은 그대로
+  assert.match(src, /function requireSettingsReadable\(what\) \{\n\s*\{ const le = settingsLoadError\(\); if \(le\) throw fail\('unavailable'/);
 });
 
 test('⑩ B-21 — 실패 기록의 rolledBack 기본값은 모름(null) · 중앙 단계 4 · 5 의 autoSetup 실패만 되돌림으로', () => {

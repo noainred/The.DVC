@@ -17,7 +17,7 @@ import {
   U_PX, KIND_LABEL, FACE_LABEL, colorOf, legendOf, fmtU, placesForFace, placementIssue, dropStartU, boxOf, wattText,
   roomSummary, matchPlace, ACTION_LABEL, partChips, chipColor, statusKeyOf,
   diffCountText, DIFF_OP_LABEL, DIFF_TYPE_LABEL, fieldsText, matchUnplaced, UNPLACED_PAGE, defaultLabelOf, changedFields, unplacedMode, linkNameText, rackRowRoleText, restoreMissingText, restoreConfirmText, serialDupList,
-  viewAfterLoadFail, sameSpot, viewAfterMove, spotVisible, lostViewReason, modalWithRoom, conflictHint, nameTarget, xlsxRetrying,
+  viewAfterLoadFail, sameSpot, viewAfterMove, spotVisible, lostViewReason, modalWithRoom, conflictHint, nameTarget, xlsxRetrying, roomRequests,
 } from './rackView.js';
 
 const card = { background: 'var(--panel)', border: '1px solid var(--border)', borderRadius: 12, minWidth: 0 };
@@ -525,11 +525,11 @@ export default function RackTool() {
   const [note, setNote] = useState(null);     // { tone, text }
   const [dragInfo, setDragInfo] = useState(null);
   const [preview, setPreview] = useState(null);
-  const seq = useRef(0);
-  // 앞 전산실 요청은 끊는다(17회차 K17-1 — 재현: 쓰기 뒤 다시 불러오기마다 새 요청을 보내고 앞 응답은 버리는데, 서버는 그 앞 요청도 끝까지 다시 읽어
-  //   병적 원장의 이어 끌어 놓기에서 마지막 화면이 약 4배 늦었다 · 서버는 끊긴 요청을 다시 읽지 않는다 — 웹만 끊어서는 효과가 없었다).
-  const roomAbort = useRef(null);
-  useEffect(() => () => { roomAbort.current?.abort(); }, []);
+  // 전산실 조회의 순번 · 앞 요청 끊기(17회차 K17-1 — 재현: 쓰기 뒤 다시 불러오기마다 새 요청을 보내고 앞 응답은 버리는데, 서버는 그 앞 요청도 끝까지 다시 읽어
+  //   병적 원장의 이어 끌어 놓기에서 마지막 화면이 약 4배 늦었다 · 서버는 끊긴 요청을 다시 읽지 않는다 — 웹만 끊어서는 효과가 없었다). 판정은 rackView.js roomRequests 하나(18회차 T18-2).
+  const roomReq = useRef(null);
+  if (!roomReq.current) roomReq.current = roomRequests();
+  useEffect(() => () => { roomReq.current?.cancel(); }, []);
   const roomIdRef = useRef('');
   roomIdRef.current = roomId;
   const viewRawRef = useRef(null);
@@ -549,27 +549,26 @@ export default function RackTool() {
   }, []);
 
   const loadRoom = useCallback(async (id) => {
-    const my = ++seq.current;   // 빈 전산실로 바꿀 때도 올린다 — 앞 요청의 늦은 응답이 되살아나지 않게(점검 C1)
-    roomAbort.current?.abort();   // 앞 요청은 어차피 버린다 — 서버가 다시 읽지 않게 끊는다(17회차 K17-1)
-    const ac = typeof AbortController === 'function' ? new AbortController() : null;
-    roomAbort.current = ac;
+    const rq = roomReq.current;
+    const t = rq.begin();   // 앞 요청을 끊고 순번을 올린다 — 빈 전산실로 바꿀 때도(점검 C1 · 17회차 K17-1)
+    const my = t.my;
     if (!id) { setView(null); setViewErr(null); setLoadingRoom(false); return null; }
     setLoadingRoom(true);
     setViewErr(null);   // ‘낡음’(= 편집 잠금)은 화면 자료에 붙어 있어(staleErr) 여기서 지워지지 않는다 — 이 오류는 보여 줄 화면이 없을 때만 쓴다
     try {
-      const v = await fetchJson(`/tools/rack/room/${encodeURIComponent(id)}`, {}, ac?.signal);
-      if (my !== seq.current || id !== roomIdRef.current) return null;   // 늦게 온 이전 응답 · 다른 전산실 응답은 버린다
+      const v = await fetchJson(`/tools/rack/room/${encodeURIComponent(id)}`, {}, t.signal);
+      if (!rq.latest(t) || id !== roomIdRef.current) return null;   // 늦게 온 이전 응답 · 다른 전산실 응답은 버린다
       setView({ ...v, loadSeq: my }); setViewErr(null); lastRoomErr.current = null;
       return v;
     } catch (e) {
-      if (ac?.signal.aborted) return null;   // 끊은 앞 요청(뒤 요청이 화면을 맡는다) — 실패로 그리지 않는다
+      if (rq.aborted(t)) return null;   // 끊은 앞 요청(뒤 요청이 화면을 맡는다) — 실패로 그리지 않는다
       // 2회차 반증 B-3: ‘다시 불러오지 못한 화면’ 표시를 오류 상태 하나(viewErr)에 두면, 다른 전산실을 눌렀다 곧바로 돌아올 때 그 표시만 지워지고 낡은 화면이 잠금 없이 그려졌다.
       //   표시를 **그 전산실의 화면 자료**에 붙인다 — 그 전산실을 다시 불러오는 데 성공해 자료가 통째로 바뀔 때만 사라진다(이 실패보다 나중에 받은 자료는 건드리지 않는다).
       //   1회차 점검 정확성 2: 일시 실패(5xx · 네트워크)에 직전 화면까지 지우지 않는다 — 없어진 전산실(404) · 권한 없음(403)일 때만 비운다.
       setView((v) => viewAfterLoadFail(v, id, my, e));
-      if (my === seq.current && id === roomIdRef.current) { setViewErr(e); lastRoomErr.current = e; }
+      if (rq.latest(t) && id === roomIdRef.current) { setViewErr(e); lastRoomErr.current = e; }
       return null;
-    } finally { if (my === seq.current) setLoadingRoom(false); }
+    } finally { if (rq.latest(t)) setLoadingRoom(false); }
   }, []);
 
   useEffect(() => { loadTree(); }, [loadTree]);

@@ -122,7 +122,7 @@ function prepare(req, snap) {
 
 const notices = (p) => ({
   ...(p.marksKnown ? {} : { marksUnreadable: true }),
-  ...(p.registryKnown ? {} : { registryUnreadable: true }),
+  ...(p.registryKnown ? {} : { registryUnreadable: true, ...(registryLoadError()?.readError ? { registryReadError: true } : {}) }),   // 18회차 F18-2: 읽기 오류 표지 — 화면이 보존본 대신 읽기 오류 조치를
   ...(p.demo ? { demo: true } : {}),
 });
 

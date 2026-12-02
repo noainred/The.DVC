@@ -16,6 +16,7 @@ import crypto from 'node:crypto';
 import { config } from '../config.js';
 import { atomicWriteFileSync, preserveCorrupt } from '../util/atomicWrite.js';
 import { makeLoadError, unreadableNote } from '../util/registryCore.js';
+import { READ_RETRY_MS } from '../util/jsonFileRead.js';
 import { registerStateFile } from '../util/stateFiles.js';
 import { numOrNull } from '../util/numOrNull.js';
 
@@ -82,12 +83,18 @@ let rulesCache = null;
 const loadErr = makeLoadError();
 const rulesPath = () => path.join(config.configDir, RULES_FILE);
 export function rulesLoadError() { loadRules(); return loadErr.get(); }
+let rulesRetryAt = 0;   // 읽기 오류 뒤 다시 읽을 때(18회차 F18-1 — 예전에는 빈 목록을 캐시해 권한을 고쳐도 재시작 전엔 풀리지 않았다)
 export function loadRules() {
   if (rulesCache) return rulesCache;
-  loadErr.clear();
+  if (rulesRetryAt && Date.now() < rulesRetryAt) return [];   // 간격 안에는 디스크를 보지 않는다(죽어 가는 디스크의 EIO 는 읽기마다 수 초)
+  loadErr.clear(); rulesRetryAt = 0;
   let raw = null;
   // 반증 M8: 파일이 없고 손상 보존본만 있으면(손상 뒤 재시작) 그 사유를 오류로 — 빈 목록으로 쓰기를 열면 옛 규칙이 보존본에만 남는다
-  try { raw = fs.readFileSync(rulesPath(), 'utf8'); } catch (e) { if (e?.code !== 'ENOENT') loadErr.set(e); else loadErr.checkCorruptOnly(rulesPath()); rulesCache = []; return rulesCache; }
+  //   18회차 F18-1(재현): 읽기 오류(EACCES · EIO · EISDIR)에 readError 를 세우지 않아 안내가 늘 '손상 보존본(…)을 확인하세요'(없는 파일)였다 — 원본은 그대로 · 간격 뒤 다시 읽는다.
+  try { raw = fs.readFileSync(rulesPath(), 'utf8'); } catch (e) {
+    if (e?.code !== 'ENOENT') { Object.assign(loadErr.set(e), { readError: true }); rulesRetryAt = Date.now() + READ_RETRY_MS; return []; }
+    loadErr.checkCorruptOnly(rulesPath()); rulesCache = []; return rulesCache;
+  }
   try {
     const j = JSON.parse(raw);
     const list = Array.isArray(j?.rules) ? j.rules : [];
@@ -240,7 +247,7 @@ export function forgetTargetAlerts(targetId) {
   if (changed) saveState(s);
   return changed;
 }
-export function _resetForTest() { rulesCache = null; stateCache = null; loadErr.clear(); }
+export function _resetForTest() { rulesCache = null; stateCache = null; rulesRetryAt = 0; loadErr.clear(); }
 
 /* ── 판정 주기(중앙만 — 서비스 1분 틱) ─────────────────────────────────── */
 export const MAX_SEND = 20; // 주기당 보내는 상한(넘친 것은 상태를 앞 상태로 두어 다음 주기에 — 반증 M1)

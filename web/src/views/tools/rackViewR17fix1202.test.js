@@ -79,15 +79,31 @@ describe('17회차 K17-1 ③: 전산실 조회는 앞 요청을 끊는다', () =
     await new Promise((r) => setTimeout(r, retryWaitMs(0) + 50));
     expect(n).toBe(1);
   });
-  it('화면 배선: 새 조회 · 빈 전산실 · 언마운트 때 앞 요청을 끊고, 끊긴 요청은 실패로 그리지 않는다', () => {
+  it('요청표(18회차 T18-2 — 행동): 새 요청이 앞 요청을 끊는다 · 늦은 응답은 latest 가 거짓 · 언마운트는 마지막 요청도 끊는다 · 컨트롤러가 없어도 순번은 돈다', () => {
+    const rq = V.roomRequests();
+    const a = rq.begin(); const b = rq.begin();
+    expect(rq.aborted(a)).toBe(true); expect(a.signal.aborted).toBe(true);
+    expect(rq.aborted(b)).toBe(false); expect(rq.latest(a)).toBe(false); expect(rq.latest(b)).toBe(true);
+    const c = rq.begin();
+    expect(rq.aborted(b)).toBe(true); expect(rq.latest(c)).toBe(true);
+    rq.cancel();
+    expect(rq.aborted(c)).toBe(true);
+    const old = V.roomRequests(() => null);   // AbortController 없는 브라우저 — 끊지 못해도 늦은 응답 버리기는 그대로
+    const x = old.begin(); const y = old.begin();
+    expect(old.aborted(x)).toBe(false); expect(old.latest(x)).toBe(false); expect(old.latest(y)).toBe(true);
+  });
+  it('화면 배선: 조회는 요청표의 begin(빈 전산실보다 먼저) · 그 신호 · catch 첫머리에서 끊긴 요청 무시 · 언마운트 cancel', () => {
     const body = TOOL.slice(TOOL.indexOf('const loadRoom = useCallback'), TOOL.indexOf('useEffect(() => { loadTree(); }'));
-    expect(body.indexOf('roomAbort.current?.abort()')).toBeGreaterThan(-1);
-    expect(body.indexOf('roomAbort.current?.abort()')).toBeLessThan(body.indexOf('if (!id)'));   // 빈 전산실로 바꿀 때도 끊는다
-    expect(body).toContain('fetchJson(`/tools/rack/room/${encodeURIComponent(id)}`, {}, ac?.signal)');
-    const abortedAt = body.indexOf('if (ac?.signal.aborted) return null;');
-    expect(abortedAt).toBeGreaterThan(body.indexOf('} catch (e) {'));   // catch 안 첫머리(17회차 변이 K04 — 줄이 없을 때 -1 이 '앞' 으로 통과하던 헛통과)
-    expect(abortedAt).toBeLessThan(body.indexOf('viewAfterLoadFail'));
-    expect(TOOL).toContain('useEffect(() => () => { roomAbort.current?.abort(); }, []);');
+    const at = body.indexOf('const t = rq.begin();');
+    expect(at).toBeGreaterThan(-1);
+    expect(at).toBeLessThan(body.indexOf('if (!id)'));
+    expect(body).toContain('fetchJson(`/tools/rack/room/${encodeURIComponent(id)}`, {}, t.signal)');
+    const c = body.indexOf('} catch (e) {'); const ab = body.indexOf('if (rq.aborted(t)) return null;');
+    expect(c).toBeGreaterThan(-1); expect(ab).toBeGreaterThan(c);
+    expect(body.slice(c, ab).replace(/\s+/g, '')).toBe('}catch(e){');   // catch 첫 문장(17회차 변이 K04 · 18회차 W3)
+    expect(TOOL).toContain('if (!roomReq.current) roomReq.current = roomRequests();');
+    expect(TOOL).toContain('useEffect(() => () => { roomReq.current?.cancel(); }, []);');
+    expect(TOOL).not.toMatch(/new AbortController\(\)/);   // 끊기는 요청표 하나에서만
   });
 });
 
@@ -113,5 +129,31 @@ describe('17회차 F1: 못 읽은 표지 괄호 말 — 읽기 오류면 보존�
     expect(rd('BareosSettings.jsx')).toContain('{keptNote(s.loadError)}');
     for (const f of ['BareosPolicyTab.jsx', 'BareosPoolsTab.jsx']) expect(rd(f)).toContain("{keptNote(null, data.loadReadError)}){data.loadReadError ? '' : ' — 다음 수집이 다시 채웁니다'}");
     for (const f of ['BareosGroupsTab.jsx', 'BareosLiveTab.jsx', 'BareosBackupTool.jsx', 'BareosHealth.jsx', 'BareosRehearsal.jsx', 'BareosSettings.jsx', 'BareosPolicyTab.jsx', 'BareosPoolsTab.jsx']) expect(rd(f), f).not.toContain('(손상본 보존');
+  });
+});
+
+describe('18회차 U18-1: 내려받기 실패 문구에 마침표가 두 번 찍히지 않는다', async () => {
+  const { downloadFailText } = await import('../downloadFailText.js');
+  it('사유가 마침표로 끝나도 한 번 · 409 · 그 밖 상태 모두', () => {
+    for (const [status, reason] of [[503, BUSY.reason], [404, '전산실을 찾지 못했습니다.'], [409, '다른 내보내기가 진행 중입니다.'], [500, '실패。']]) {
+      const t = downloadFailText({ status, serverReason: reason });
+      expect(t, t).not.toMatch(/[.。]\s*[.。]/);
+      expect(t).toMatch(/\. 파일은 저장하지 않았습니다\.$/);
+    }
+    expect(downloadFailText({ status: 409 })).toContain('다른 내보내기가 진행 중입니다. 끝난 뒤 다시 시도하세요. 파일은');
+  });
+});
+
+describe('18회차 F18-2 · F18-4: 못 읽음 배너 배선 — 서버 표지를 넘긴다(null 을 넘기면 늘 손상 갈래)', () => {
+  const rd = (f) => fs.readFileSync(path.join(here, f), 'utf8');
+  it('설정 › Bareos · 집중 모니터링 설치 · 배정 · Veeam 메일 · Bareos 요약 · 상세 · 정책 그룹 줄', () => {
+    const page = rd('../BareosSettingsPage.jsx');
+    expect(page).toContain('{keptNote(data.settingsLoadError)}');
+    expect(page).toContain('{keptNote(data.registryLoadError)}');
+    expect(rd('FocusMonAuditInstall.jsx')).toMatch(/\{ins\.settings\.errorRead \? '읽기 오류라 보존본은 없습니다/);
+    expect(rd('../svcmon/AssignTab.jsx')).toMatch(/\{data\.loadError\.readError \? '읽기 오류라 원본은 그대로/);
+    expect(rd('BackupSummaryAlert.jsx')).toContain('unreadFixText({ readError: alert.unreadableRead === true }');
+    for (const f of ['BareosSummaryTool.jsx', 'BareosDetailTool.jsx']) expect(rd(f), f).toContain('{data.registryReadError ? keptNote(null, true) :');
+    expect(rd('BareosPolicyTab.jsx')).toContain('{data.groupsReadError ? keptNote(null, true) :');
   });
 });

@@ -559,7 +559,7 @@ function localConsoleCheck(creds) {
 /** 전체 점검 10회차(B-20): Bareos 설정(Director 등록부 · 매핑)을 못 읽은 채 저장하지 않는다 — 손상이면 로더가 빈 설정을 돌려줘
  *  4단계가 재설치에도 Director 를 새로 더하고 그 하나만 든 파일을, 7단계가 매핑 한 줄만 든 파일을 써 다른 법인 등록이 라이브 파일에서 빠지고 로드 오류 표지도 지워졌다. */
 function requireSettingsReadable(what) {
-  if (settingsLoadError()) throw fail('unavailable', `Bareos 설정(Director 등록 · 매핑)을 읽지 못해 ${what} — 손상본(bareos.json.corrupt.*)을 확인하세요(다른 법인 등록을 덮지 않습니다).`);
+  { const le = settingsLoadError(); if (le) throw fail('unavailable', `Bareos 설정(Director 등록 · 매핑)을 읽지 못해 ${what} — ${unreadableNote(le, { file: 'bareos.json' })}(다른 법인 등록을 덮지 않습니다).`); }   // 18회차 F18-2
 }
 async function centralStep(j, creds, n) {
   const b = sshBody(creds);

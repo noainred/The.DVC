@@ -477,6 +477,6 @@ function denyGuestScanOutOfScope(req, res) {
   res.status(code).json({ ok: false, reason: code === 403 ? GUEST_SCAN_READONLY : '작업을 찾을 수 없습니다.' });
   return true;
 }
-adminRouter.delete('/security/guest-scans/:id', adminOnly, (req, res) => { if (denyGuestScanOutOfScope(req, res)) return; try { res.json({ ok: removeGuestScan(req.params.id) }); } catch (e) { res.status(e?.status === 409 ? 409 : 500).json({ ok: false, code: e?.code || null, reason: String(e?.message || e).slice(0, 300) }); } });   // 22회차 D-12
+adminRouter.delete('/security/guest-scans/:id', adminOnly, (req, res) => { if (denyGuestScanOutOfScope(req, res)) return; try { res.json({ ok: removeGuestScan(req.params.id) }); } catch (e) { res.status(e?.status === 409 ? 409 : e?.status === 503 ? 503 : 500).json({ ok: false, code: e?.code || null, reason: String(e?.message || e).slice(0, 300) }); } });   // 22회차 D-12 · 503 은 그대로(랙 18회차 F18-5 — 지금 생산자는 503 을 던지지 않는다)
 adminRouter.post('/security/guest-scans/:id/run', adminOnly, async (req, res) => { if (denyGuestScanOutOfScope(req, res)) return; try { res.json(await runGuestScanNow(req.params.id)); } catch (e) { res.status(500).json({ ok: false, reason: e.message }); } });
 }

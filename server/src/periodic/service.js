@@ -71,7 +71,8 @@ export function loadSettings() {
   }
   try { const s = settingsOf(JSON.parse(rr.value)); _settingsErr = null; return s; }
   catch (e) {
-    if (!_settingsErr) { preserveCorrupt(SETTINGS_FILE(), e?.message); console.warn(`[periodic-report] 설정 파일을 읽지 못했습니다: ${safeLoadText(e) || '사유 미상'}`); }
+    // 18회차 F18-3(재현): 읽기 오류 뒤 같은 프로세스에서 손상 내용을 만나면 남은 읽기 오류 표지 때문에 보존하지 않아, '손상 보존본을 확인하세요' 가 없는 파일을 가리켰다
+    if (!_settingsErr || _settingsErr.readError) { preserveCorrupt(SETTINGS_FILE(), e?.message); console.warn(`[periodic-report] 설정 파일을 읽지 못했습니다: ${safeLoadText(e) || '사유 미상'}`); }
     _settingsErr = { at: Date.now(), reason: safeLoadText(e) || '형식 오류' };
     return null;
   }

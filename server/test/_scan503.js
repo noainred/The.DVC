@@ -60,11 +60,21 @@ function forwards(obj, id) {
   // X 를 통째로 펼치기(`...X` · `...(X)` · `...X.body` · `...X.extra` — 이 저장소의 오류 객체는 extra 에 code 를 싣는다) · 도우미(`...codeOf503(X)`) ·
   //   `code: X.code` · `error: X.code` · 조건부 펼치기 안의 `code: X.code`. `...(X.code ? { [X.code]: true } : {})` 같은 깃발 바꾸기는 옮기지 않는다(16회차 P16-1).
   const whole = new RegExp(`^\\.\\.\\.\\s*(?:\\(\\s*${id}\\s*\\)|${id}(?:\\.(?:body|extra))?|codeOf503\\(\\s*${id}\\s*\\))$`);
-  const field = new RegExp(`^(?:code|error)\\s*:\\s*${id}\\.code$`);
+  const field = new RegExp(`^(?:code|error)\\s*:\\s*${id}\\??\\.code(?:\\s*(?:\\|\\||\\?\\?)\\s*(?:null|undefined|''))?$`);   // 18회차: `e?.code || null` 도 옮김
   const inner = new RegExp(`\\b(?:code|error)\\s*:\\s*${id}\\.code\\b`);
   return segs.some((s) => whole.test(s) || field.test(s) || (s.startsWith('...') && inner.test(s)));
 }
 const RESP = /\.(?:json|send)\(/g;
+/**
+ * 상태 식의 값 — X.status(· X?.status · Number(X.status)) 자리에 503 을 넣고 계산한다(18회차 F18-5). 숫자 · 공백 · 괄호 · 비교 · 삼항 · || · ?? · && · ! 만 남으면 계산하고,
+ *   그 밖의 글자(변수 · 함수 · 문자열)가 남으면 null(판정 못 함). 소스에서 뽑은 글을 계산하므로 남은 글자를 먼저 좁힌다(임의 코드를 돌리지 않는다).
+ */
+export function status503Of(expr, id) {
+  const e = id.replace(/\$/g, '\\$');
+  const sub = String(expr).replace(new RegExp(`Number\\(\\s*(?<![\\w$])${e}\\??\\.status\\s*\\)`, 'g'), '503').replace(new RegExp(`(?<![\\w$])${e}\\??\\.status\\b`, 'g'), '503');
+  if (!/^[\d\s()?:|&!=<>]+$/.test(sub) || !/\d/.test(sub)) return null;
+  try { const v = Function(`"use strict"; return (${sub});`)(); return typeof v === 'number' && Number.isFinite(v) ? v : (v === true || v === false ? null : null); } catch { return null; }
+}
 function respArgAfter(src, from, max = 200, sameStmt = true) {
   RESP.lastIndex = from; const m = RESP.exec(src);
   if (!m || m.index - from > max) return null;
@@ -111,17 +121,23 @@ export function unmarkedPersistent503(srcRoot) {
         if (UNREAD.test(text) && !marked(obj)) out.push(`${rel}:${lineOf(m.index)} obj ${show(text)}`);
       }
       // ③ 소비처 — 17회차 F3(재현): 상태를 **다른 값으로 바꾸는** 소비처(`status(e.status === 404 ? 404 : 502)`)도 codeOf503 만 실으면 통과했다 —
-      //   생산자가 503 + 못 읽음 표지를 던지면 응답은 502 · 머리 없음 · 웹 재시도인데 훑기는 '옮겼다' 로 보았다. 상태 식이 503 을 그대로 낼 수 있어야
-      //   (X.status 그대로 · `X.status || 숫자` · 식 안에 503) 옮김을 따지고, 503 을 낼 수 없는 사상은 그 자체로 잡는다(maps503).
-      for (const m of src.matchAll(/status\(\s*([A-Za-z_$][\w$]*)\.status\b/g)) {
-        const open = m.index + m[0].indexOf('(');
+      //   생산자가 503 + 못 읽음 표지를 던지면 응답은 502 · 머리 없음 · 웹 재시도인데 훑기는 '옮겼다' 로 보았다.
+      //   18회차 F18-5(재현): 17회차 판은 식에 '503' 글자만 있으면 통과(`e.status === 503 ? 502 : e.status`)하고 `e?.status` · `Number(e.status)` 는 보지도 않았다 —
+      //   이제 상태 식을 **값으로** 판정한다(`status503Of` — X.status 자리에 503 을 넣고 숫자 · 비교 · 삼항 · || · ?? 만 계산). 503 이면 옮김을 따지고,
+      //   5xx 의 다른 값이면 maps503(웹이 다시 보내고 '업그레이드 중' 안내), 4xx 면 통과(다시 보내지 않고 사유를 보인다 — 503 표지는 잃지만 화면 해가 없다 · 기록의 수용).
+      //   계산할 수 없는 식(변수 · 함수 호출)과 변수로 받은 상태(`status(st)`)는 판정하지 않는다(사람이 본다 — 기록의 수용).
+      for (const m of src.matchAll(/status\(/g)) {
+        const open = m.index + m[0].length - 1;
         const close = balancedEnd(src, open, '(', ')');
-        const expr = close > open ? src.slice(open + 1, close).trim() : '';
-        const id = m[1].replace(/\$/g, '\\$');
-        const pass = new RegExp(`^${id}\\.status(?:\\s*(?:\\|\\||\\?\\?)\\s*\\d{3})?$`).test(expr);
-        if (!pass && !/\b503\b/.test(expr)) { out.push(`${rel}:${lineOf(m.index)} maps503 ${show(expr)}`); continue; }
-        const arg = respArgAfter(src, m.index + m[0].length);
-        if (arg && !forwards(arg, m[1])) out.push(`${rel}:${lineOf(m.index)} consumer ${show(arg)}`);
+        if (close < 0) continue;
+        const expr = src.slice(open + 1, close).trim();
+        const idm = /^(?:Number\(\s*)?([A-Za-z_$][\w$]*)\??\.status\b/.exec(expr);
+        if (!idm || !/^\s*\.(?:json|send)\(/.test(src.slice(close + 1, close + 40))) continue;
+        const v = status503Of(expr, idm[1]);
+        if (v == null) continue;
+        if (v !== 503) { if (v >= 500) out.push(`${rel}:${lineOf(m.index)} maps503 ${show(expr)}`); continue; }
+        const arg = respArgAfter(src, close);
+        if (arg && !forwards(arg, idm[1])) out.push(`${rel}:${lineOf(m.index)} consumer ${show(arg)}`);
       }
     }
   };
@@ -129,4 +145,4 @@ export function unmarkedPersistent503(srcRoot) {
   return out;
 }
 /** 시험 전용 — 판정 조각(합성 꼴 시험) */
-export const _scan503ForTest = { marked, forwards, topSegments };
+export const _scan503ForTest = { marked, forwards, topSegments, status503Of };

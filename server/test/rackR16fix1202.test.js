@@ -226,7 +226,7 @@ test('K16-1: 같은 흡수 차례를 함께 탄 관리자 조회와 쓰기 — �
 });
 
 // ── K16-2 ──
-test('K16-2 · T17-1: 무리 여럿 꼴(장비마다 무리 17개)에서 상대 id 고르기도 장비마다 양보한다 — 그 구간 안 최대 정지가 구간의 1/3 미만 · 답은 양보 없는 셈과 같다', async () => {
+test('K16-2 · T17-1 · T18-1: 무리 여럿 꼴(장비마다 무리 17개)에서 상대 id 고르기도 장비마다 양보한다 — 그 구간 안 최대 정지 40ms 미만 · 답은 양보 없는 셈과 같다', async () => {
   // SQL 로 고친 원장(R14L-5 와 같은 도달 조건): 장비마다 주 시리얼 + 추가 시리얼 16개 — 키 하나를 약 50대가 나눈다(16회차 반증 G2 꼴)
   await R.openRackDb(); R._closeForTest();
   const { DatabaseSync } = await import('node:sqlite');
@@ -263,16 +263,17 @@ test('K16-2 · T17-1: 무리 여럿 꼴(장비마다 무리 17개)에서 상대 
     };
   };
   let got; const runs = [];
-  for (let k = 0; k < 3; k += 1) {
+  for (let k = 0; k < 5; k += 1) {
     const pr = probe();
     RT._setDupIdsSpanForTest(pr.hook);
     try { got = await roomOf(ADMIN, room); } finally { RT._setDupIdsSpanForTest(null); }
     assert.equal(got.statusCode, 200, JSON.stringify(got.body));
     runs.push(pr.get());
   }
-  const best = runs.reduce((a, b) => (b.ratio < a.ratio ? b : a));
-  assert.ok(best.w >= 40, `전제: 상대 id 고르기 구간이 잴 만큼 길다(${JSON.stringify(runs)})`);
-  assert.ok(best.ratio < 0.34, `상대 id 고르기 구간 안 최대 정지 / 구간 = ${best.ratio.toFixed(2)}(장비마다 양보 — 15회차 판 · 한 번만 양보하는 판은 0.5 이상) ${JSON.stringify(runs)}`);
+  // 18회차 T18-1(재현): 비율(최대 정지 / 구간)은 구간 길이에 따라 허용 정지가 달라 양보 간격을 3배(15 → 45 · 50ms)로 늘린 회귀를 통과시켰고, 전제 w ≥ 40 은
+  //   빠른 기계에서 거짓 실패할 수 있었다 — **절대** 최대 정지로 본다(다섯 번 중 가장 작은 값 · 장비마다 15ms 양보면 약 16ms · 한두 번 양보 · 간격 3배는 45ms 이상).
+  const best = runs.reduce((a, b) => (b.maxGap < a.maxGap ? b : a));
+  assert.ok(best.maxGap < 40, `상대 id 고르기 구간 안 최대 정지 ${best.maxGap.toFixed(1)}ms(장비마다 15ms 양보 — 고리 끝 한 번 · 500번째 한 번 · 간격 45ms 판은 넘는다) ${JSON.stringify(runs)}`);
   // 답은 양보 없는 동기 셈과 같다
   const ix = await R.placedSerialIndex('px', { partners: true });
   let checked = 0;

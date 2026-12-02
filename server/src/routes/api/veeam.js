@@ -1406,7 +1406,7 @@ export function registerBackupStatus(api) {
     try { const m = loadMailSettings(); mail = { enabled: !!m?.enabled, kindEnabled: m?.kinds?.[STALE_MAIL_KIND]?.enabled !== false }; } catch { mail = null; }
     // v2.901(점검 S3 — 사용자 결정 '관리자 판본에만'): 저장한 관리자 계정명(savedBy)은 관리자 판본에만 — 형제 Bareos 사전 점검 cfgOut 과 같은 가림.
     const settings = loadAlert();
-    return res.json({ ok: true, canEdit: alertEditor(req), settings: isAdminDetailUser(req.user) ? settings : maskSavedBy(settings), unreadable: !!alertLoadError() || undefined, status: alertStatus(), mail });
+    return res.json({ ok: true, canEdit: alertEditor(req), settings: isAdminDetailUser(req.user) ? settings : maskSavedBy(settings), unreadable: !!alertLoadError() || undefined, unreadableRead: !!alertLoadError()?.readError || undefined, status: alertStatus(), mail });   // 18회차 F18-2: 읽기 오류 표지 — 화면이 보존본 대신 읽기 오류 조치를
   });
   api.put('/tools/backup-summary/alert', toolsPerm, requireRole('admin'), alertFullScope, (req, res) => {
     if (!alertEditor(req)) return res.status(403).json({ ok: false, reason: '전 법인 자료를 메일로 보내는 설정이라 전체 범위 관리자만 바꿀 수 있습니다.' });

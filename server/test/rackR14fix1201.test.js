@@ -336,7 +336,7 @@ test('P14-1 · T15-1 · T16-1: 지속 503(못 읽음)은 판정 규칙이 알아
 });
 
 // ── 16회차 T16-1: 훑기 자체의 합성 꼴(헛통과 막기 — 15회차 판은 15꼴을 모두 놓쳤다) ──
-test('T16-1 · F3: 훑기는 소비처의 code 버림 · 깃발 바꾸기 · 503 을 다른 상태로 바꾸기 · 안쪽 code · send · statusCode · Error 글 · 어휘를 잡고, 옮기는 꼴은 통과시킨다', async () => {
+test('T16-1 · F3 · F18-5: 훑기는 소비처의 code 버림 · 깃발 바꾸기 · 503 을 다른 상태로 바꾸기 · 안쪽 code · send · statusCode · Error 글 · 어휘를 잡고, 옮기는 꼴은 통과시킨다', async () => {
   const { unmarkedPersistent503 } = await import('./_scan503.js');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scan503-'));
   try {
@@ -351,8 +351,12 @@ test('T16-1 · F3: 훑기는 소비처의 code 버림 · 깃발 바꾸기 · 503
       vocabFlag: "x(); return res.status(503).json({ ok: false, reason: '없음', storeUnreadable: !!err });",
       // 17회차 F3: 503 을 다른 상태로 바꾸는 소비처 — 표지를 옮겨도 머리가 붙지 않는다(옛 판은 codeOf503 만 보고 통과)
       maps502: "x(); res.status(e.status === 404 ? 404 : 502).json({ error: e.message, ...codeOf503(e) });",
-      maps400: "x(); res.status(r.status === 409 ? 409 : 400).json({ ok: false, reason: r.reason });",
       maps503Drop: "x(); res.status(r.status === 503 ? 503 : 400).json({ ok: false, reason: r.reason });",
+      // 18회차 F18-5: 글자가 아니라 값으로 — '503' 글자가 있어도 503 을 502 로 · 선택 연결 · Number() 감싸기
+      bad503to502: "x(); res.status(e.status === 503 ? 502 : e.status).json({ error: e.message, ...codeOf503(e) });",
+      badOptChain502: "x(); res.status(e?.status === 404 ? 404 : 502).json({ error: e.message, ...codeOf503(e) });",
+      badNumberWrap: "x(); res.status(Number(e.status) === 404 ? 404 : 502).json({ error: e.message, ...codeOf503(e) });",
+      badOptDrop: "x(); res.status(e?.status === 503 ? 503 : 500).json({ ok: false, reason: e.message });",
     };
     const GOOD = {
       fwdHelper: "x(); if (!r.ok) return res.status(r.status).json({ ok: false, reason: r.reason, ...codeOf503(r) });",
@@ -365,10 +369,32 @@ test('T16-1 · F3: 훑기는 소비처의 code 버림 · 깃발 바꾸기 · 503
       transient: "x(); return res.status(503).json({ ok: false, code: 'ledgerBusy', reason: '바쁩니다 — 잠시 뒤 다시' });",
       maps503Fwd: "x(); res.status(e.status === 404 ? 404 : e.status === 503 ? 503 : 502).json({ error: e.message, ...codeOf503(e) });",
       passOr: "x(); res.status(r.status || 400).json({ ok: false, reason: r.reason, ...codeOf503(r) });",
+      good404thenPass: "x(); res.status(e.status === 404 ? 404 : e.status || 500).json({ error: e.message, ...codeOf503(e) });",
+      goodRange: "x(); res.status(e.status >= 400 ? e.status : 500).json({ error: e.message, ...codeOf503(e) });",
+      goodTernary: "x(); res.status(e.status ? e.status : 500).json({ error: e.message, ...codeOf503(e) });",
+      goodNullish: "x(); res.status(e.status ?? 500).json({ error: e.message, ...codeOf503(e) });",
+      goodOptCode: "x(); res.status(e?.status === 409 ? 409 : e?.status === 503 ? 503 : 500).json({ ok: false, code: e?.code || null, reason: e.message });",
+      // 4xx 로 바꾸는 사상은 통과(결정 — 웹이 다시 보내지 않고 사유를 보인다 · 503 표지는 잃는다 · rack.md 18회차)
+      maps400: "x(); res.status(r.status === 409 ? 409 : 400).json({ ok: false, reason: r.reason });",
     };
     for (const [k, v] of [...Object.entries(BAD), ...Object.entries(GOOD)]) fs.writeFileSync(path.join(dir, `${k}.js`), `// ${k}\n${v}\n`);
     const hits = unmarkedPersistent503(dir);
     for (const k of Object.keys(BAD)) assert.ok(hits.some((h) => h.startsWith(`${k}.js:`)), `잡아야 한다: ${k} — ${JSON.stringify(hits)}`);
     for (const k of Object.keys(GOOD)) assert.ok(!hits.some((h) => h.startsWith(`${k}.js:`)), `통과해야 한다: ${k} — ${JSON.stringify(hits)}`);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('F18-5: 상태 식 값 계산 — X.status 자리에 503 · 숫자와 연산자만 계산 · 그 밖은 판정 못 함(임의 코드 실행 없음)', async () => {
+  const { _scan503ForTest: T } = await import('./_scan503.js');
+  const f = T.status503Of;
+  assert.equal(f('e.status', 'e'), 503);
+  assert.equal(f('e?.status === 404 ? 404 : 502', 'e'), 502);
+  assert.equal(f('Number(e.status) === 404 ? 404 : 502', 'e'), 502);
+  assert.equal(f('e.status === 503 ? 502 : e.status', 'e'), 502);
+  assert.equal(f('e.status >= 400 ? e.status : 500', 'e'), 503);
+  assert.equal(f('e.status ?? 500', 'e'), 503);
+  assert.equal(f('e.status || st', 'e'), null);                         // 변수 — 판정 못 함
+  assert.equal(f('e.status || process.exit(1)', 'e'), null);            // 글자가 남으면 계산하지 않는다
+  assert.equal(f("e.status || require('x')", 'e'), null);
+  assert.equal(f('$e.status === 404 ? 404 : 500', '$e'), 500);          // $ 이름
 });

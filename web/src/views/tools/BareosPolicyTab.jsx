@@ -155,7 +155,7 @@ export default function BareosPolicyTab({ bare = false, reloadKey = 0 } = {}) {
             </STable>
           </div>
         ) : <div className="muted" style={{ padding: '10px 14px', fontSize: 12.5 }}>범위 안에 Director 가 없습니다 — 설정 › 백업 › Bareos 백업 서버 › Director 와 매핑을 확인하세요.</div>}
-        {data.groupsUnreadable && <div role="alert" style={{ padding: '8px 14px', fontSize: 12, color: TONE.bad, borderTop: '1px solid var(--border-soft)' }}>포탈 백업 그룹 파일을 읽지 못했습니다 — 그룹 예약 수와 그룹으로만 도는 VM 의 정책은 모름으로 둡니다(손상본 bareos-groups.json.corrupt.* 확인).</div>}
+        {data.groupsUnreadable && <div role="alert" style={{ padding: '8px 14px', fontSize: 12, color: TONE.bad, borderTop: '1px solid var(--border-soft)' }}>포탈 백업 그룹 파일을 읽지 못했습니다 — 그룹 예약 수와 그룹으로만 도는 VM 의 정책은 모름으로 둡니다({data.groupsReadError ? keptNote(null, true) : '손상본 bareos-groups.json.corrupt.* 확인'}).</div>}
         {anyDenied && <div style={{ padding: '8px 14px', fontSize: 12, color: TONE.warn, borderTop: '1px solid var(--border-soft)' }}>‘권한 없음’ — 포탈 콘솔 Profile 의 Command ACL 에 show 가 없습니다. 자동 설정을 다시 돌리거나 Profile 에 show 를 더하면 Run 줄 · JobDefs · FileSet 이 보입니다(나머지 값은 그대로 수집됩니다).</div>}
       </Section>
 

@@ -62,10 +62,14 @@ test('준비 — 법인 kr · us · c3', async () => {
 // ── M17-1 ──
 test('M17-1: 주소 판정 표 — 구분자 숫자 이름은 주소 · 숫자와 점뿐인 몸(포트 · 0 · -1 · 정수 IP · 펌웨어 판 꼴)만 자리표시', () => {
   const h = (host) => M._hostOfServerForTest({ id: 'x', host });
-  for (const a of ['10-20-30-40', '192_168_1_10', 'https://10-20-30-40:443', '010-020-030-040', '10_20_30_41', 'https://10-20-30-42/redfish/v1', '1-2', 'bmc', 'r01', '::1', '2345::1'])
+  for (const a of ['10-20-30-40', '192_168_1_10', 'https://10-20-30-40:443', '010-020-030-040', '10_20_30_41', 'https://10-20-30-42/redfish/v1', '10-20-30', '1-2-3', '2023-10-15', 'bmc', 'r01', '::1', '2345::1'])
     assert.equal(h(a), a, `주소: ${a}`);
   // 숫자 · 점뿐(앞 '-' 하나) — 이름이 아니다(정수 IP · 포트 · 판 번호). 점 넷 IPv4 꼴은 라우트의 IPv4 판정이 따로 가린다.
   for (const p of ['443', '0', '-1', '100234', '1.2.3', '10.0.0.1.', 'N/A', '1-1-1-1', ':443']) assert.equal(h(p), '', `자리표시: ${p}`);
+  // 18회차 M18-1(결정): 구분자 숫자는 마디가 셋 이상일 때만 주소 — '1-2' · '12-3' · '10-20' 은 '랙 1-2' 같은 흔한 글을 가리는 바늘이 된다(과잉 가림 · 시리얼 400)
+  for (const p of ['1-2', '12-3', '10-20', '1_2', 'https://10-20:443']) assert.equal(h(p), '', `두 마디 구분자 숫자는 자리표시: ${p}`);
+  // 18회차 M18-2(결정 · 그 전부터): 점 숫자 세 마디('10.20.30' — inet_aton 단축 IPv4)는 펌웨어 판('7.00.00')과 가를 수 없어 자리표시 — 노출을 감수한다(rack.md 18회차 '타협한 것')
+  assert.equal(h('10.20.30'), '');
 });
 
 test('M17-1: 구분자 숫자 관리 이름이 든 이름은 조회 계정에 가린다 · 기록 관리가 지울 후보로 내놓지 않는다 · 시리얼 칸에 넣으면 400', async () => {
@@ -180,4 +184,45 @@ test('K17-1: 받는 쪽이 끊은 관리자 조회는 다시 읽지 않는다(�
     assert.ok(serverSawGone, '전제: 서버가 연결 끊김을 봤다');
     assert.equal(reads, 1, `끊긴 요청을 다시 읽음 ${reads}`);
   } finally { RT._setBeforeDupTotalsForTest(null); await new Promise((r) => srv.close(r)); }
+});
+
+// ── 18회차 T18-3: 끊김 판정 뒤의 계약 — 다시 읽지 않고 503(마지막 읽기 결과 = 섞인 응답을 돌려주지 않는다) ──
+test('T18-3: 받는 쪽이 끊긴 관리자 조회(in-process) — 같은 법인 쓰기가 낀 첫 읽기 뒤 다시 읽지 않고 503 ledgerBusy · 본문에 원장 자료 없음', async () => {
+  const { room, other } = await smallRoom('c3', 'gone2');
+  bumpSnap();
+  const res = { statusCode: 200, headers: {}, body: undefined, destroyed: false, status(c) { this.statusCode = c; return this; }, json(o) { this.body = o; return this; }, setHeader() {}, end(b) { this.raw = b; return this; } };
+  const req = { user: ADMIN, params: { id: room }, query: {}, body: {}, ip: '127.0.0.1', headers: {}, method: 'GET', originalUrl: `/api/tools/rack/room/${room}`, res, socket: { destroyed: false } };
+  let reads = 0;
+  RT._setBeforeDupTotalsForTest(async () => { reads += 1; if (reads === 1) { await renameRoom(other); res.destroyed = true; } });
+  try { for (const h of routes.get('GET /tools/rack/room/:id')) { let n = false; await h(req, res, () => { n = true; }); if (!n) break; } } finally { RT._setBeforeDupTotalsForTest(null); }
+  assert.equal(reads, 1, `끊긴 요청을 다시 읽음 ${reads}`);
+  assert.equal(res.statusCode, 503, JSON.stringify(res.body));
+  assert.equal(res.body?.code, 'ledgerBusy');
+  assert.ok(!Array.isArray(res.body?.places) && !res.body?.room, '마지막 읽기 결과(쓰기 앞뒤가 섞였을 수 있는 응답)를 돌려주지 않는다');
+  // 대조 — 끊기지 않았으면 같은 순서에서 다시 읽어 200
+  reads = 0; res.destroyed = false; res.statusCode = 200; res.body = undefined;
+  RT._setBeforeDupTotalsForTest(async () => { reads += 1; if (reads === 1) await renameRoom(other); });
+  try { for (const h of routes.get('GET /tools/rack/room/:id')) { let n = false; await h(req, res, () => { n = true; }); if (!n) break; } } finally { RT._setBeforeDupTotalsForTest(null); }
+  assert.equal(res.statusCode, 200, JSON.stringify(res.body).slice(0, 200));
+  assert.equal(reads, 2);
+});
+
+// ── 18회차 M18-1(결정): 두 마디 구분자 숫자 host 는 바늘이 아니다 ──
+test('M18-1: 원격 서버 host 가 두 마디 구분자 숫자(1-2 · 12-3)여도 "랙 1-2" 같은 글을 가리지 않고 관리자 시리얼 "1-2" 를 받는다', async () => {
+  RI.setCollectorServers('cm18', 'kr', [
+    { id: 'cm18-a', name: 'cm18-a', host: '1-2', serviceTag: 'TAGM18A01', vcenterId: 'vc-a' },
+    { id: 'cm18-b', name: 'cm18-b', host: 'https://12-3:443', serviceTag: 'TAGM18B01', vcenterId: 'vc-a' },
+  ]);
+  bumpSnap();
+  await addPlace('kr', { label: '랙 1-2 콘솔' });
+  await addPlace('kr', { label: '12-3번 슬롯' });
+  bumpSnap();
+  const r = await roomOf(OP_A, W.kr.room);
+  assert.equal(r.statusCode, 200, JSON.stringify(r.body));
+  const shown = r.body.places.map((p) => p.label);
+  assert.ok(shown.includes('랙 1-2 콘솔') && shown.includes('12-3번 슬롯'), `과잉 가림 없음: ${JSON.stringify(shown)}`);
+  const w = W.kr; w.u += 1;
+  const s = await op({ op: 'place.add', rackId: w.rack, rev: w.rev, place: { face: 'full', uStart: w.u, uSize: 1, kind: 'other', label: 's18', serial: '1-2' } });
+  assert.equal(s.statusCode, 200, `시리얼 1-2: ${JSON.stringify(s.body)}`);
+  w.rev = s.body.rev;
 });

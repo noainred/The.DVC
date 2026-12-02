@@ -21,6 +21,22 @@ export async function xlsxRetrying(download, path, name, { waitMs, sleep = (ms) 
   }
 }
 
+/**
+ * 전산실 조회 요청표 — 순번과 앞 요청 끊기를 한 곳에(18회차 T18-2 — 재현: 화면이 컨트롤러를 ref 에 넣는 줄을 빼 끊기가 통째로 사라져도 소스 글자 시험은 통과했다).
+ *   `begin()` 은 앞 요청을 끊고 새 순번 · 신호를 준다 · `latest(t)` 는 늦은 응답 버리기(점검 C1) · `aborted(t)` 는 끊긴 요청(실패로 그리지 않는다) · `cancel()` 은 언마운트.
+ *   서버는 끊긴 요청을 다시 읽지 않는다(17회차 K17-1 — 웹이 실제로 끊어야 효과가 있다).
+ * @param {() => (AbortController|null)} [make]  컨트롤러 만들기(시험이 바꿀 수 있다 — 구형 브라우저는 null: 끊지 못해도 순번 버리기는 그대로)
+ */
+export function roomRequests(make = () => (typeof AbortController === 'function' ? new AbortController() : null)) {
+  let seq = 0; let ctl = null;
+  return {
+    begin() { ctl?.abort(); ctl = make(); seq += 1; return { my: seq, signal: ctl?.signal }; },
+    latest(t) { return !!t && t.my === seq; },
+    aborted(t) { return !!t?.signal?.aborted; },
+    cancel() { ctl?.abort(); ctl = null; },
+  };
+}
+
 export const U_PX = 16;          // 1U 높이(화면 px)
 export const KIND_LABEL = Object.freeze({ server: '서버', storage: '스토리지', network: '네트워크', san: 'SAN 스위치', other: '기타' });
 export const FACE_LABEL = Object.freeze({ full: '전체 깊이', front: '앞 반깊이', rear: '뒤(후면 전용)' });
