@@ -348,14 +348,41 @@ export function gradeText(grade) {
   return grade === 'indirect' ? '간접 확인' : null;
 }
 
-/** '보고 그대로' 표의 배포판 · 계열 칸(v3.63.1) — 계열은 배포판과 다를 때만 둘째 줄로 싣는다(Windows 는 둘 다 'Windows').
- *  배포판이 없으면 첫 줄은 '—'(보고되지 않았음을 그대로) · 계열은 둘째 줄. 보고 글자를 바꾸지 않는다. */
+/** '보고 그대로' 표의 배포판 · 계열 칸(v3.63.1) — 첫 줄 배포판 · 둘째 줄 계열. 계열이 배포판과 **같을 때만** 한 줄(Windows 는 둘 다 'Windows').
+ *  보고되지 않은 값은 '—' 로 그대로 밝힌다(반증: 계열 미보고와 '배포판과 같음' 이 한 줄로 같아 보였다 — 이 카드는 'Tools 가 무엇을 보내는가' 를 보는 진단 카드).
+ *  보고 글자를 바꾸지 않는다(대소문자만 달라도 둘 다). */
 const txt = (v) => (typeof v === 'string' && v.trim() ? v : '');
 export function distroFamilyLines(r) {
   const d = txt(r?.distroName), f = txt(r?.familyName);
-  return f && f !== d ? [d || '—', f] : [d || '—'];
+  if (d && f === d) return [d];
+  return [d || '—', f || '—'];
 }
 /** 정렬 열쇠 — 화면 첫 줄과 같은 값(배포판). 배포판이 없으면 빈 값이라 방향과 무관하게 뒤로 간다(첫 줄이 '—'). */
 export function distroFamilySortKey(r) {
   return txt(r?.distroName);
+}
+
+/** 표 칸 줄바꿈 규약(v3.63.1 — 실제 OS 카드의 표 셋: 'vCenter별 수집 현황' · 분류 결과 · '보고 그대로').
+ *  전역 css 는 td · th 모두 white-space: nowrap 이라 칸 글자 · 머리글 길이가 그대로 표 폭이 되어, 1280 ~ 1440 폭에서 끝 열이 가로 스크롤 뒤로 숨었다.
+ *  WRAP_CELL — 공백에서 줄을 바꾸고 한글은 낱말 단위로(음절 사이에서 끊지 않음) · 칸보다 긴 낱말만 아무 데서나 끊는다 → 글자 칸의 최소 폭은 minWidth 가 정한다.
+ *  WRAP_HEAD — **정렬하지 않는 머리글(data-nosort)** 만 공백에서 두 줄로. 정렬 머리글은 STable 이 화살표(↕)를 뒤에 붙이는데, 한글 낱말과 화살표 사이에도
+ *    줄이 바뀔 수 있어 화살표가 혼자 다음 줄로 떨어졌다(Chromium 실측) — 정렬 머리글은 줄 자리를 <br /> 로 정해 nowrap 그대로 둔다(화살표가 마지막 줄에 붙는다).
+ *  수 칸(오른쪽 정렬)은 줄을 바꾸지 않는다 — 예산은 다섯 자리 수로 잡는다. 예산 · 시험은 web/src/views/tools/realOsTableFit.test.jsx. */
+export const WRAP_CELL = Object.freeze({ whiteSpace: 'normal', wordBreak: 'keep-all', overflowWrap: 'anywhere' });
+export const WRAP_HEAD = Object.freeze({ whiteSpace: 'normal', wordBreak: 'keep-all' });
+
+/** 기한 글자를 날짜 조각과 나머지로 — 날짜(YYYY-MM-DD)는 줄을 바꾸지 않게 따로 감싼다(하이픈에서 '2034-' · '05-31' 로 쪼개지지 않게).
+ *  [{ t, date }] · 조각을 이으면 원문과 같다. */
+const DATE_RE = /\d{4}-\d{2}-\d{2}/g;
+export function dateRuns(text) {
+  const s = typeof text === 'string' ? text : '';
+  const out = [];
+  let at = 0;
+  for (const m of s.matchAll(DATE_RE)) {
+    if (m.index > at) out.push({ t: s.slice(at, m.index), date: false });
+    out.push({ t: m[0], date: true });
+    at = m.index + m[0].length;
+  }
+  if (at < s.length) out.push({ t: s.slice(at), date: false });
+  return out;
 }

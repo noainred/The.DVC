@@ -8,9 +8,13 @@ import { saveText } from '../../util/saveBlob.js';
 import { Card } from './shared.jsx';
 import { ErrorBox } from '../../components/ui.jsx';
 import { OtherBreakdown, ClassifyResult } from './RealOsClassify.jsx';   // v3.62 실제 OS 2단계
-import { reasonText, applianceOsText, readableOf, collectPhrase, OS_OFF_BANNER, showOsOffBanner, toolsCell, n, pct, at, statusText, topText, managedText, archText, versionSortKey, probeFileName, distroFamilyLines, distroFamilySortKey, archLines } from './realOsProbeText.js';
+import { reasonText, applianceOsText, readableOf, collectPhrase, OS_OFF_BANNER, showOsOffBanner, toolsCell, n, pct, at, statusText, topText, managedText, archText, versionSortKey, probeFileName, distroFamilyLines, distroFamilySortKey, archLines, WRAP_CELL, WRAP_HEAD } from './realOsProbeText.js';
 
 const SAMPLE_VIEW = 50;   // 표본 표가 처음에 그리는 행 수 — 넘으면 제목이 밝히고 '모두 보기' 로 펼친다
+// 표 최소 폭(v3.63.1) — 칸 최소 폭 합 이하로 둔다(좁은 화면에서 표 안 가로 스크롤 · 래퍼 짝은 STable 이 만든다). 예산은 아래 표 주석 · realOsTableFit.test.jsx.
+export const VC_TABLE_MIN = 880;
+export const SAMPLE_TABLE_MIN = 880;
+export const APPLIANCE_TABLE_MIN = 640;
 
 export function RealOsProbe({ scope }) {
   const [data, setData] = useState(null);
@@ -71,35 +75,7 @@ export function RealOsProbe({ scope }) {
           <OtherBreakdown data={data} />
 
           <div style={{ fontSize: 12.5, fontWeight: 700, margin: '6px 0' }}>vCenter별 수집 현황</div>
-          <div style={{ overflowX: 'auto', marginBottom: 12 }}>
-            <STable className="v3-table" minWidth={960}>
-              <thead><tr>
-                <th>vCenter</th><th>판</th><th className="right" title="VM + 템플릿 — 보고율의 분모">VM · 템플릿</th><th className="right">켜짐</th><th className="right">Tools 실행</th>
-                <th className="right">Tools 11.2+</th><th className="right">보고 있음</th><th className="right">보고율</th><th className="right">제품 정보</th><th className="right">시스템 VM</th><th>수집 상태</th>
-              </tr></thead>
-              <tbody>
-                {(data.vcenters || []).map((r) => {
-                  const total = r.vms == null ? null : r.vms + (r.templates || 0);   // 29회차: 인벤토리 없는 행은 null(—)
-                  const s = statusText(r.status, r, data);
-                  return (
-                    <tr key={r.id}>
-                      <td><b>{r.name || r.id}</b></td>
-                      <td className="muted" data-sort={versionSortKey(r.version) || '—'}>{r.version || '—'}</td>
-                      <td className="right tabular" data-sort={total ?? '—'}>{n(total)}</td>
-                      <td className="right tabular" data-sort={r.poweredOn ?? '—'}>{n(r.poweredOn)}</td>
-                      <td className="right tabular" data-sort={r.toolsRunning ?? '—'}>{toolsCell(r.toolsRunning, r.toolsUnread)}</td>
-                      <td className="right tabular" data-sort={r.tools112 ?? '—'}>{toolsCell(r.tools112, r.toolsUnread)}</td>
-                      <td className="right tabular" data-sort={r.detailed ?? '—'}><b>{n(r.detailed)}</b></td>
-                      <td className="right tabular" data-sort={r.detailed != null && readableOf(r) ? r.detailed / readableOf(r) : '—'}>{pct(r.detailed, readableOf(r))}</td>
-                      <td className="right tabular" data-sort={r.vapp ?? '—'}>{n(r.vapp)}</td>
-                      <td className="right tabular" data-sort={r.cfgRead ? r.managed : '—'}>{managedText(r.managed, r.cfgRead, readableOf(r))}</td>
-                      <td style={{ whiteSpace: 'normal', minWidth: 150, fontSize: 12, color: s.tone === 'amber' ? 'var(--amber)' : undefined }} className={s.tone === 'muted' ? 'muted' : ''}>{s.text}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </STable>
-          </div>
+          <VcenterCollectTable data={data} />
 
           <ClassifyResult data={data} />
 
@@ -111,56 +87,9 @@ export function RealOsProbe({ scope }) {
               </button>
             )}
           </div>
-          <div style={{ overflowX: 'auto', marginBottom: 12 }}>
-            {/* v3.63.1: 1440 폭(표 자리 1126px)에서 마지막 열이 가로 스크롤 뒤로 숨던 표 — 계열을 배포판 칸 둘째 줄로 합치고 칸 최소 폭을 줄였다.
-                1280 이상(사이드바 펼침 · 표 자리 966px)에서 스크롤 없이 다 보인다. 글자 칸은 overflowWrap anywhere 라 긴 낱말이 칸을 넓히지 못한다
-                (칸 최소 폭 합이 곧 표 최소 폭 — Chromium 측정 · 시험 realOsSampleTable). */}
-            <STable className="v3-table" minWidth={940} limit={allSamples ? 0 : SAMPLE_VIEW}>
-              <thead><tr>
-                <th>보고된 이름</th><th>배포판 · 계열</th><th>버전</th><th>아키텍처</th><th className="right">VM</th><th className="right">켜짐</th><th className="right">vCenter</th>
-                <th data-nosort>vCenter 설정값(상위)</th><th data-nosort>커널 · 빌드(상위)</th>
-              </tr></thead>
-              <tbody>
-                {(data.samples || []).map((r, i) => (
-                  <tr key={`${r.prettyName}-${r.distroVersion}-${r.architecture}-${r.bitness}-${i}`}>
-                    <td style={{ whiteSpace: 'normal', overflowWrap: 'anywhere', minWidth: 175 }}><b>{r.prettyName || '—'}</b>{r.appliance ? <span className="badge gray" style={{ marginLeft: 6 }} title="OVF 제품 정보가 있는 VM">어플라이언스 {n(r.appliance)}</span> : null}{r.managed ? <span className="badge gray" style={{ marginLeft: 6 }} title="vSphere 확장이 관리하는 VM(복제본 · vCLS 등)">확장 관리 {n(r.managed)}</span> : null}</td>
-                    <td style={{ whiteSpace: 'normal', overflowWrap: 'anywhere', minWidth: 120 }} data-sort={distroFamilySortKey(r)}>{distroFamilyLines(r).map((t, k) => k === 0 ? <div key={k}>{t}</div> : <div key={k} className="muted" style={{ fontSize: 11.5 }}>{t}</div>)}</td>
-                    <td className="tabular" style={{ whiteSpace: 'normal', overflowWrap: 'anywhere', minWidth: 86 }} data-sort={versionSortKey(r.distroVersion)}>{r.distroVersion || '—'}</td>
-                    <td className="muted" data-sort={archText(r)}>{archLines(r).map((t, k) => <div key={k}>{t}</div>)}</td>
-                    <td className="right tabular" data-sort={r.count}>{n(r.count)}</td>
-                    <td className="right tabular" data-sort={r.poweredOn}>{n(r.poweredOn)}</td>
-                    <td className="right tabular" data-sort={r.vcenters}>{n(r.vcenters)}</td>
-                    <td style={{ whiteSpace: 'normal', overflowWrap: 'anywhere', fontSize: 12, minWidth: 150 }} className="muted">{topText(r.configOs, 3, r.configOsOmitted)}</td>
-                    <td style={{ whiteSpace: 'normal', overflowWrap: 'anywhere', fontSize: 11.5, minWidth: 140, fontFamily: 'monospace' }} className="muted">{topText(r.kernels, 2, r.kernelsOmitted)}{(r.buildNumber || []).length ? <div>빌드 {topText(r.buildNumber, 2, r.buildNumberOmitted)}</div> : null}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </STable>
-          </div>
+          <SampleTable samples={data.samples} all={allSamples} />
 
-          {(data.appliances || []).length > 0 && (
-            <>
-              <div style={{ fontSize: 12.5, fontWeight: 700, margin: '6px 0' }}>
-                어플라이언스 제품 정보(OVF 배포) <span className="muted" style={{ fontWeight: 500 }}>{n(data.appliances.length)}가지{data.appliancesOmitted ? ` · 상한으로 ${n(data.appliancesOmitted)}가지 생략(파일에도 없음)` : ''}</span>
-              </div>
-              <div style={{ overflowX: 'auto', marginBottom: 12 }}>
-                <STable className="v3-table" minWidth={760}>
-                  <thead><tr><th>제품</th><th>제조사</th><th>판</th><th className="right">VM</th><th data-nosort>Tools 보고 OS</th></tr></thead>
-                  <tbody>
-                    {data.appliances.map((r, i) => (
-                      <tr key={`${r.name}-${r.version}-${i}`}>
-                        <td><b>{r.name || '—'}</b></td>
-                        <td>{r.vendor || '—'}</td>
-                        <td className="tabular" data-sort={versionSortKey(r.version)}>{r.version || '—'}</td>
-                        <td className="right tabular" data-sort={r.count}>{n(r.count)}</td>
-                        <td className="muted" style={{ whiteSpace: 'normal', fontSize: 12 }}>{applianceOsText(r)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </STable>
-              </div>
-            </>
-          )}
+          <ApplianceTable data={data} />
 
           {data.detailedAge && t.detailed > 0 && (
             <div className="muted" style={{ fontSize: 12, marginBottom: 8, whiteSpace: 'normal' }}>
@@ -187,3 +116,97 @@ export function RealOsProbe({ scope }) {
   );
 }
 
+/* v3.63.1 표 폭 — 이 카드의 표는 1440 폭(표 자리 1111px · 스크롤 막대 15px 포함)에서도 끝 열이 가로 스크롤 뒤로 숨었다('vCenter별 수집 현황' 28px ·
+   '보고 그대로' 166px). 전역 css 가 td · th 를 nowrap 으로 두어 글자 · 머리글 길이가 그대로 표 폭이 됐기 때문이다.
+   규약(realOsProbeText.js WRAP_CELL · WRAP_HEAD): 글자 칸은 줄을 바꾸고 최소 폭을 칸마다 정한다 · 긴 머리글은 두 줄(정렬 머리글은 <br /> 로 줄 자리를 정해 화살표가 마지막 줄에 붙게 · 정렬 없는 머리글은 WRAP_HEAD) ·
+   수 칸만 한 줄(다섯 자리로 예산).
+   표 최소 폭 = 칸 최소 폭 합이라 긴 값이 표를 넓히지 못한다. 예산: 1280 폭 · 사이드바 펼침 · 스크롤 막대 보임(표 자리 951px)에 들어간다
+   (Chromium 실측 — 시험 realOsTableFit.test.jsx 가 칸 규약 · 최소 폭 합을 고정한다). 칸을 더하거나 최소 폭을 키우면 예산을 다시 잰다. */
+
+/** vCenter별 수집 현황 — 보고율의 분모 · 수집 상태 */
+export function VcenterCollectTable({ data }) {
+  return (
+    <STable className="v3-table" minWidth={VC_TABLE_MIN} style={{ marginBottom: 12 }}>
+      <thead><tr>
+        <th>vCenter</th><th>판</th><th className="right" title="VM + 템플릿 — 보고율의 분모">VM ·<br />템플릿</th><th className="right">켜짐</th><th className="right">Tools<br />실행</th>
+        <th className="right">Tools<br />11.2+</th><th className="right">보고<br />있음</th><th className="right">보고율</th><th className="right">제품<br />정보</th><th className="right">시스템<br />VM</th><th>수집 상태</th>
+      </tr></thead>
+      <tbody>
+        {(data?.vcenters || []).map((r) => {
+          const total = r.vms == null ? null : r.vms + (r.templates || 0);   // 29회차: 인벤토리 없는 행은 null(—)
+          const s = statusText(r.status, r, data);
+          return (
+            <tr key={r.id}>
+              <td style={{ ...WRAP_CELL, minWidth: 120 }}><b>{r.name || r.id}</b></td>
+              <td className="muted" style={{ ...WRAP_CELL, minWidth: 64 }} data-sort={versionSortKey(r.version) || '—'}>{r.version || '—'}</td>
+              <td className="right tabular" data-sort={total ?? '—'}>{n(total)}</td>
+              <td className="right tabular" data-sort={r.poweredOn ?? '—'}>{n(r.poweredOn)}</td>
+              <td className="right tabular" style={{ ...WRAP_CELL, minWidth: 70 }} data-sort={r.toolsRunning ?? '—'}>{toolsCell(r.toolsRunning, r.toolsUnread)}</td>
+              <td className="right tabular" style={{ ...WRAP_CELL, minWidth: 70 }} data-sort={r.tools112 ?? '—'}>{toolsCell(r.tools112, r.toolsUnread)}</td>
+              <td className="right tabular" data-sort={r.detailed ?? '—'}><b>{n(r.detailed)}</b></td>
+              <td className="right tabular" data-sort={r.detailed != null && readableOf(r) ? r.detailed / readableOf(r) : '—'}>{pct(r.detailed, readableOf(r))}</td>
+              <td className="right tabular" data-sort={r.vapp ?? '—'}>{n(r.vapp)}</td>
+              <td className="right tabular" style={{ ...WRAP_CELL, minWidth: 110 }} data-sort={r.cfgRead ? r.managed : '—'}>{managedText(r.managed, r.cfgRead, readableOf(r))}</td>
+              <td style={{ ...WRAP_CELL, minWidth: 120, fontSize: 12, color: s.tone === 'amber' ? 'var(--amber)' : undefined }} className={s.tone === 'muted' ? 'muted' : ''}>{s.text}</td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </STable>
+  );
+}
+
+/** Tools 가 보고한 OS 종류 · 버전(보고 그대로) — 게스트가 보낸 글자를 바꾸지 않고 묶은 표본 */
+export function SampleTable({ samples, all }) {
+  const rows = Array.isArray(samples) ? samples : [];
+  return (
+    <STable className="v3-table" minWidth={SAMPLE_TABLE_MIN} limit={all ? 0 : SAMPLE_VIEW} style={{ marginBottom: 12 }}>
+      <thead><tr>
+        <th>보고된 이름</th><th>배포판 ·<br />계열</th><th>버전</th><th>아키텍처</th><th className="right">VM</th><th className="right">켜짐</th><th className="right">vCenter</th>
+        <th data-nosort style={WRAP_HEAD}>vCenter 설정값(상위)</th><th data-nosort style={WRAP_HEAD}>커널 · 빌드(상위)</th>
+      </tr></thead>
+      <tbody>
+        {rows.map((r, i) => (
+          <tr key={`${r.prettyName}-${r.distroVersion}-${r.architecture}-${r.bitness}-${i}`}>
+            <td style={{ ...WRAP_CELL, minWidth: 140 }}><b>{r.prettyName || '—'}</b>{r.appliance ? <span className="badge gray" style={{ marginLeft: 6 }} title="OVF 제품 정보가 있는 VM">어플라이언스 {n(r.appliance)}</span> : null}{r.managed ? <span className="badge gray" style={{ marginLeft: 6 }} title="vSphere 확장이 관리하는 VM(복제본 · vCLS 등)">확장 관리 {n(r.managed)}</span> : null}</td>
+            <td style={{ ...WRAP_CELL, minWidth: 110 }} data-sort={distroFamilySortKey(r)}>{distroFamilyLines(r).map((t, k) => k === 0 ? <div key={k}>{t}</div> : <div key={k} className="muted" style={{ fontSize: 11.5 }}>{t}</div>)}</td>
+            <td className="tabular" style={{ ...WRAP_CELL, minWidth: 86 }} data-sort={versionSortKey(r.distroVersion)}>{r.distroVersion || '—'}</td>
+            <td className="muted" style={{ ...WRAP_CELL, minWidth: 72 }} data-sort={archText(r)}>{archLines(r).map((t, k) => <div key={k}>{t}</div>)}</td>
+            <td className="right tabular" data-sort={r.count}>{n(r.count)}</td>
+            <td className="right tabular" data-sort={r.poweredOn}>{n(r.poweredOn)}</td>
+            <td className="right tabular" data-sort={r.vcenters}>{n(r.vcenters)}</td>
+            <td style={{ ...WRAP_CELL, fontSize: 12, minWidth: 130 }} className="muted">{topText(r.configOs, 3, r.configOsOmitted)}</td>
+            <td style={{ ...WRAP_CELL, fontSize: 11.5, minWidth: 130, fontFamily: 'monospace' }} className="muted">{topText(r.kernels, 2, r.kernelsOmitted)}{(r.buildNumber || []).length ? <div>빌드 {topText(r.buildNumber, 2, r.buildNumberOmitted)}</div> : null}</td>
+          </tr>
+        ))}
+      </tbody>
+    </STable>
+  );
+}
+
+/** 어플라이언스 제품 정보(OVF 배포) */
+export function ApplianceTable({ data }) {
+  const list = Array.isArray(data?.appliances) ? data.appliances : [];
+  if (!list.length) return null;
+  return (
+    <>
+      <div style={{ fontSize: 12.5, fontWeight: 700, margin: '6px 0' }}>
+        어플라이언스 제품 정보(OVF 배포) <span className="muted" style={{ fontWeight: 500 }}>{n(list.length)}가지{data.appliancesOmitted ? ` · 상한으로 ${n(data.appliancesOmitted)}가지 생략(파일에도 없음)` : ''}</span>
+      </div>
+      <STable className="v3-table" minWidth={APPLIANCE_TABLE_MIN} style={{ marginBottom: 12 }}>
+        <thead><tr><th>제품</th><th>제조사</th><th>판</th><th className="right">VM</th><th data-nosort style={WRAP_HEAD}>Tools 보고 OS</th></tr></thead>
+        <tbody>
+          {list.map((r, i) => (
+            <tr key={`${r.name}-${r.version}-${i}`}>
+              <td style={{ ...WRAP_CELL, minWidth: 160 }}><b>{r.name || '—'}</b></td>
+              <td style={{ ...WRAP_CELL, minWidth: 110 }}>{r.vendor || '—'}</td>
+              <td className="tabular" style={{ ...WRAP_CELL, minWidth: 70 }} data-sort={versionSortKey(r.version)}>{r.version || '—'}</td>
+              <td className="right tabular" data-sort={r.count}>{n(r.count)}</td>
+              <td className="muted" style={{ ...WRAP_CELL, fontSize: 12, minWidth: 200 }}>{applianceOsText(r)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </STable>
+    </>
+  );
+}
