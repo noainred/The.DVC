@@ -101,8 +101,11 @@ api.get('/tools/guest-os/actual-vms', requirePerm('tools'), (req, res) => memoJs
   const vcenterId = str(req.query.vcenterId);
   if (vcenterId && allowed && !allowed.has(vcenterId)) return { asOf: null, counts: { all: 0 }, kinds: [], total: 0, items: [], omitted: 0 };
   const vcNames = new Map(vcs.map((v) => [String(v.id), v.name || null]));
-  return buildOsActualVms(vms, vcs, { latestOf: osLatestBatch(), memo: pickMemoFor(snap), vcNames, chip: str(req.query.chip, 32), kind: str(req.query.kind, 120), version: str(req.query.version, 64),
+  const latestOf = osLatestBatch();
+  const out = buildOsActualVms(vms, vcs, { latestOf, memo: pickMemoFor(snap), vcNames, chip: str(req.query.chip, 32), kind: str(req.query.kind, 120), version: str(req.query.version, 64),
     nature: str(req.query.nature, 16), vcenterId, q: str(req.query.q, 100), limit: Number(req.query.limit) || undefined });
+  // 저장소(os-inventory.db)를 지금 못 여는 중 — 기준점에 기대던 VM 이 '확인 안 됨' 으로 옮겨 간다. 조용히 옮기지 않고 응답에 표지(반증 3회차)
+  return latestOf ? out : { ...out, storeUnavailable: true };
 }, { extraKey: scopeKey(req.user, store.get()) }));
 
 // Host HBA adapters and their link speeds (optionally per vCenter).

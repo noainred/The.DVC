@@ -4,7 +4,7 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { sourceSegments, sourceLine, supportCards, foldKinds, addAllocOut, configRefText, kindBadges, versionSub, totalConfigDiff, KIND_SHOW } from './summaryOsActualText.js';
 import { cellText } from '../components/sortableText.js';
-import { axisLabel, axisHeightOf } from './summaryAllocText.js';
+import { axisLabel, axisHeightOf, axisAngleOf } from './summaryAllocText.js';
 import { REASON_TEXT } from './tools/realOsProbeText.js';
 
 const al = (vcpu, ramGB, diskGB, u = 0) => ({ vcpu, ramGB, diskGB, vcpuUnknown: u, ramUnknown: u, diskUnknown: u });
@@ -117,6 +117,9 @@ describe('v3.70 반증 반영(4단계)', () => {
   it('C 저장된 마지막 확실한 판정 — 지금 보고가 있지만 형식이 불완전한 VM 을 따로 말한다', () => {
     const d = { vms: 20, source: { live: 5, stored: 10, storedLiveUnsure: 4, uncertain: 0, reasons: {} }, unconfirmed: { vms: 5 } };
     expect(sourceLine(d)).toBe('게스트 안에서 확인된 VM 15 / 20 · 확인 안 됨 5 · 그중 마지막 확실한 판정 10(지금 보고 없음 6 · 지금 보고 형식 불완전 4 · 확인 시각 기준)');
+    // 반증 3회차: 불확실한 저장 원문(storedSure 밖)은 '확실하지 않은 판정' 에만 — 두 번 세지 않는다
+    const d3 = { vms: 6, source: { live: 1, stored: 5, storedSure: 4, storedLiveUnsure: 1, uncertain: 1, reasons: {} }, unconfirmed: { vms: 0 } };
+    expect(sourceLine(d3)).toBe('게스트 안에서 확인된 VM 6 / 6 · 확인 안 됨 0 · 그중 마지막 확실한 판정 4(지금 보고 없음 3 · 지금 보고 형식 불완전 1 · 확인 시각 기준) · 확실하지 않은 판정 1(보고 형식 불완전 · 마지막 확실한 판정 없음)');
   });
   it('F 축 글자 — 긴 이름은 줄이고 축 높이를 가장 긴 이름에 맞춘다(범례와 겹치지 않게)', () => {
     expect(axisLabel('SUSE Linux Enterprise Server')).toBe('SUSE Linux En…');
@@ -125,6 +128,12 @@ describe('v3.70 반증 반영(4단계)', () => {
     expect(axisHeightOf([{ name: 'Ubuntu' }])).toBe(40);
     expect(axisHeightOf([{ name: 'Red Hat Enterprise Linux' }])).toBeGreaterThanOrEqual(70);
     expect(axisHeightOf([{ name: 'x'.repeat(80) }])).toBeLessThanOrEqual(80);
+    // 반증 3회차: 종류가 많으면(9 이상) 글자를 세운다 — 높이는 글자 폭 전부
+    const many = Array.from({ length: 12 }, (_, i) => ({ name: `Kind ${i} Linux Server` }));
+    expect(axisAngleOf(many)).toBe(-90);
+    expect(axisAngleOf(many.slice(0, 6))).toBe(-45);
+    expect(axisHeightOf(many)).toBeGreaterThan(axisHeightOf(many.slice(0, 6)));
+    expect(axisHeightOf(many)).toBeLessThanOrEqual(100);
   });
   it('A 좁은 화면 — 합계 · 확인 안 됨 · 그 밖 카드에도 자원 줄(미상 표지 포함)', async () => {
     const mod = await import('./SummaryOsActual.jsx');

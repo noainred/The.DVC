@@ -140,9 +140,13 @@ export function allocNullTitle(value, unknown, kind = 'vcpu') {
  */
 export const AXIS_LABEL_MAX = 14;
 export const AXIS_ANGLE = -45;
+/** 종류가 이보다 많으면 글자를 세운다(-90° — 막대 칸이 좁아도 띠 간격 = 글자 높이면 된다 · 반증 3회차: 12종류 이상에서 -45° 글자가 이웃과 닿았다). */
+export const AXIS_VERTICAL_OVER = 8;
+export function axisAngleOf(rows) { return (Array.isArray(rows) ? rows.length : 0) > AXIS_VERTICAL_OVER ? -90 : AXIS_ANGLE; }
 export function axisLabel(name) { const t = String(name ?? ''); return t.length > AXIS_LABEL_MAX ? `${t.slice(0, AXIS_LABEL_MAX - 1)}…` : t; }
 /** 기울인(-45°) 축 글자 높이 — 가장 긴(줄인) 이름에 맞춘다(40 ~ 80px). */
 export function axisHeightOf(rows) {
   const max = (Array.isArray(rows) ? rows : []).reduce((m, r) => Math.max(m, axisLabel(r?.name).length), 0);
+  if (axisAngleOf(rows) === -90) return Math.min(100, Math.max(40, Math.round(12 + max * 6.2)));   // 세운 글자 — 글자 폭 전부가 높이
   return Math.min(80, Math.max(40, Math.round(14 + max * 4.4)));
 }

@@ -34,12 +34,14 @@ export function sourceLine(d) {
   const src = d?.source || {};
   const ok = num(src.live) + num(src.stored);
   const parts = [`게스트 안에서 확인된 VM ${n(ok)} / ${n(num(d?.vms))}`, `확인 안 됨 ${n(num(d?.unconfirmed?.vms))}`];
-  if (num(src.stored) > 0) {
+  // 반증 3회차: 저장소의 확실한 판정(기준점)만 — 불확실한 저장 원문은 아래 '확실하지 않은 판정' 에만 센다(한 VM 을 두 번 세지 않게). 옛 응답(storedSure 없음)은 stored.
+  const sure = Number.isFinite(src.storedSure) ? num(src.storedSure) : num(src.stored);
+  if (sure > 0) {
     // v3.70(반증 C): 저장된 마지막 확실한 판정을 쓴 VM 중에는 **지금 보고가 있지만 형식이 불완전한** VM 도 있다 — '지금 보고 없음' 으로 뭉치지 않는다
-    const lu = Math.min(num(src.storedLiveUnsure), num(src.stored));
+    const lu = Math.min(num(src.storedLiveUnsure), sure);
     parts.push(lu > 0
-      ? `그중 마지막 확실한 판정 ${n(num(src.stored))}(지금 보고 없음 ${n(num(src.stored) - lu)} · 지금 보고 형식 불완전 ${n(lu)} · 확인 시각 기준)`
-      : `그중 마지막 확인값 ${n(num(src.stored))}(지금 보고 없음 · 확인 시각 기준)`);
+      ? `그중 마지막 확실한 판정 ${n(sure)}(지금 보고 없음 ${n(sure - lu)} · 지금 보고 형식 불완전 ${n(lu)} · 확인 시각 기준)`
+      : `그중 마지막 확인값 ${n(sure)}(지금 보고 없음 · 확인 시각 기준)`);
   }
   // 반증 2회차: 위의 '지금 보고 형식 불완전'(기준점을 씀)과 다른 것 — 기준점도 없어 확실하지 않은 보고로 판정한 VM
   if (num(src.uncertain) > 0) parts.push(`확실하지 않은 판정 ${n(num(src.uncertain))}(보고 형식 불완전 · 마지막 확실한 판정 없음)`);

@@ -103,7 +103,7 @@ export function buildOsActual(vms, vcenters = [], { now = Date.now(), latestOf =
   const identify = (d) => { const k = identityInputKey(d); if (!idMemo.has(k)) idMemo.set(k, identifyOs(d)); return idMemo.get(k); };
   const entries = [];
   const total = zero(); let totalVms = 0;
-  const source = { live: 0, stored: 0, storedLiveUnsure: 0, uncertain: 0, reasons: {} };
+  const source = { live: 0, stored: 0, storedSure: 0, storedLiveUnsure: 0, uncertain: 0, reasons: {} };
   const un = { vms: 0, alloc: zero(), config: new Map() };
   let mockSkipped = 0;
   const fleet = [];
@@ -130,7 +130,8 @@ export function buildOsActual(vms, vcenters = [], { now = Date.now(), latestOf =
   }
   for (const vm of Array.isArray(vms) ? vms : []) {
     if (!vm || typeof vm !== 'object') continue;
-    const vi = vcInfo.get(String(vm.vcenterId ?? '')) || {};
+    const vi = vcInfo.get(String(vm.vcenterId ?? ''));
+    if (!vi) continue;   // 넘겨받은 vCenter 목록에 없는 VM 은 세지 않는다(VM 목록과 같은 규칙 · 반증 3회차 — 스냅샷 불변조건에 기대지 않게)
     if (vi.mock) { mockSkipped += 1; continue; }
     const on = vm.powerState === 'POWERED_ON';
     // 함대 집합은 전원 · 종류 · 성격 필터 전(필터가 '최신 마이너 아님' 판정을 바꾸지 않게 — v3.70 반증 B)
@@ -156,6 +157,7 @@ export function buildOsActual(vms, vcenters = [], { now = Date.now(), latestOf =
       continue;
     }
     source[src] += 1; if (uncertain) source.uncertain += 1; if (liveUnsure) source.storedLiveUnsure += 1;
+    if (src === 'stored' && !uncertain) source.storedSure += 1;   // 반증 3회차: 저장소의 **확실한** 판정(기준점)만 — 불확실한 저장 원문은 '확실하지 않은 판정' 에만 센다(두 번 세지 않게)
     // 미래 시각(엣지 · vCenter 시계가 앞섬)은 나이를 모른다(점검 카드 29회차 규칙 'at <= now' 와 같다 — v3.70 반증 B S6)
     const age = at != null && at <= now ? now - at : null;
     entries.push({ id, on, template: !!vm.template, appliance, managed, old: age != null && age >= WEEK_MS, ageUnknown: age == null,
@@ -196,8 +198,8 @@ export function buildOsActualVms(vms, vcenters = [], { now = Date.now(), latestO
   const picked = [];
   for (const vm of Array.isArray(vms) ? vms : []) {
     if (!vm || typeof vm !== 'object') continue;
-    const vi = vcInfo.get(String(vm.vcenterId ?? '')) || {};
-    if (vi.mock) continue;
+    const vi = vcInfo.get(String(vm.vcenterId ?? ''));
+    if (!vi || vi.mock) continue;   // 넘겨받은 vCenter 목록에 없는 VM · 데모 vCenter 는 세지 않는다(합계와 같은 규칙 · 반증 3회차)
     const mk = memoKey(vm, vi);
     const useMemo = memo instanceof Map && typeof latestOf === 'function' && mk != null;   // 5축 2회차 N5 · 반증 2회차 — 합계와 같은 규칙
     let p = useMemo ? memo.get(mk) : null;
