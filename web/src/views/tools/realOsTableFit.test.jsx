@@ -118,7 +118,8 @@ function audit(t, seat, numHeadMax = 70) {
       // 순수 수는 한 줄이면 된다 — 글자가 섞일 수 있는 칸(‘23’ 이 ‘읽은 100대 중 5’ 가 되기도 하는 칸)은 WRAP_NUM 이어도 좋다. 다른 스타일 키는 위 허용 목록이 막는다.
       if (right && PURE_NUMBER.test(td.text)) { if (td.style && !ok) bad.push(`순수 수 칸 스타일 '${td.text}' ${td.style}`); continue; }
       if (!ok) bad.push(`${right || tab ? '수가 든' : '글자'} 칸 '${td.text.slice(0, 30)}' ${td.style}`);
-      if (tab && !right && /\d[.\-_]\d/.test(td.text) && !/<wbr\/>/.test(td.inner)) bad.push(`수가 든 글 '${td.text}' 에 줄바꿈 자리(BreakText) 없음`);
+      // 수가 든 글은 BreakText 가 정한 자리에서만 끊는다 — 칸 안 글 조각(태그 사이)마다 숫자가 있으면 한 마디여야 한다(구분 글자 뒤 · 8자마다 <wbr>)
+      if (tab && !right) for (const node of td.inner.split(/<[^>]+>/)) { const x = unescape(node); if (/\d/.test(x) && breakChunks(x).length > 1) bad.push(`수가 든 글 '${x}' 에 줄바꿈 자리(BreakText) 없음`); }
     }
     maxSum = Math.max(maxSum, sum);
   }
@@ -134,6 +135,16 @@ function audit(t, seat, numHeadMax = 70) {
   return { bad, maxSum };
 }
 const byHead = (ts, first) => ts.find((t) => t.head[0] === first);
+/** 수가 든 글 열(판 · 커널 · 빌드 · 못 읽음 수 · 부분 읽기 · 설정값 다름)은 tabular 칸이어야 WRAP_NUM 규약이 걸린다 — 머리글로 열을 찾아 확인 */
+function numColumnsTabular(t, heads) {
+  const bad = [];
+  for (const h of heads) {
+    const i = t.head.indexOf(h);
+    if (i < 0) { bad.push(`열 '${h}' 없음`); continue; }
+    for (const row of t.rows) if (!/\btabular\b/.test(row[i].cls)) bad.push(`열 '${h}' 칸 '${row[i].text.slice(0, 20)}' 이 tabular 아님`);
+  }
+  return bad;
+}
 
 describe('실제 OS 카드 — 본문 전체를 그려서', () => {
   const html = renderToStaticMarkup(<ProbeBody data={FULL} allSamples onToggleAll={() => {}} />);
@@ -146,6 +157,11 @@ describe('실제 OS 카드 — 본문 전체를 그려서', () => {
     expect(dims.length).toBe(5);
     const plan = [[byHead(ts, 'vCenter'), SEAT, OTHER.vc], [byHead(ts, '종류'), SEAT, OTHER.cls], [ts.find((t) => t.head[0] === '보고된 이름' && t.head[1] === '버전 ·빌드'), SEAT, OTHER.uncl],
       [ts.find((t) => t.head[0] === '보고된 이름' && t.head[1] === '배포판 ·계열'), SEAT, OTHER.smp], [byHead(ts, '제품'), SEAT, OTHER.app], ...dims.map((d) => [d, DIM_SEAT, OTHER.dim, 26])];
+    expect(numColumnsTabular(plan[0][0], ['판', 'Tools실행', 'Tools11.2+', '시스템VM'])).toEqual([]);
+    expect(numColumnsTabular(plan[1][0], ['버전', '설정값과다름'])).toEqual([]);
+    expect(numColumnsTabular(plan[2][0], ['버전 ·빌드'])).toEqual([]);
+    expect(numColumnsTabular(plan[3][0], ['버전', '커널 · 빌드(상위)'])).toEqual([]);
+    expect(numColumnsTabular(plan[4][0], ['판'])).toEqual([]);
     for (const [t, seat, other, numHead] of plan) {
       expect(t, '표를 찾는다').toBeTruthy();
       const { bad, maxSum } = audit(t, seat, numHead);
@@ -158,6 +174,7 @@ describe('실제 OS 카드 — 본문 전체를 그려서', () => {
     for (const s of ['vcenter-ap-northeast-01', '8.0.3.00300', '12,303', '11,007', '10,011 (못 읽음 13)', '9,013 (못 읽음 13)', '8,017', '65%', '1,019', '23', 'auto 폴백 — 접속 실패로 데모 데이터로 채움(실측 아님)',
       'vcsa-very-long-fqdn-name-01.corp.subsidiary.example.com', '7.0.3', '읽은 100대 중 5', '데모 데이터(수집 상태 없음)', '>99%']) expect(text, s).toContain(s);
     expect(html).toContain('8.<wbr/>0.<wbr/>3.<wbr/>00300');
+    expect(html).toContain('6.<wbr/>1.<wbr/>0-<wbr/>25-<wbr/>amd64 <wbr/>(278대)');   // 커널도 정한 자리에서만
     const t = byHead(ts, 'vCenter');
     expect(t.rows[0].map((c) => c.text)).toEqual(['vcenter-ap-northeast-01', '8.0.3.00300', '12,303', '11,007', '10,011 (못 읽음 13)', '9,013 (못 읽음 13)', '8,017', '65%', '1,019', '23', 'auto 폴백 — 접속 실패로 데모 데이터로 채움(실측 아님)']);
     expect(t.rows[1].map((c) => c.text)).toEqual(['vcsa-very-long-fqdn-name-01.corp.subsidiary.example.com', '7.0.3', '200', '150', '140', '120', '199', '>99%', '3', '읽은 100대 중 5', '데모 데이터(수집 상태 없음)']);
