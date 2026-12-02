@@ -164,11 +164,13 @@ test('X15-5: 캐시 상한은 고유 키 + 짧은 키의 원문 꼴 항목을 �
 });
 
 // ── M15-1 ──
-test('M15-1: 자리표시 host(N/A · none · unknown · 0 · TBD · 443 · https://x · null · -1)는 주소가 아니다 — id(FQDN) 규칙 · IP 리터럴과 짧지 않은 이름은 그대로', () => {
-  for (const h of ['N/A', 'none', 'unknown', '0', 'TBD', '443', 'https://x', 'null', 'NULL', '-1', 'n/a:443']) {
+test('M15-1 · M16-1: 자리표시 host(N/A · none · unknown · 0 · TBD · 443 · https://x · null · -1 · x · default)는 주소가 아니다 — id(FQDN) 규칙 · IP 리터럴과 짧은 이름(bmc · r01 · kr1)은 그대로', () => {
+  for (const h of ['N/A', 'none', 'unknown', '0', 'TBD', '443', 'https://x', 'null', 'NULL', '-1', 'n/a:443', 'x', 'xxx', '-', ':443', 'default', 'Not Specified', 'n.a.']) {
     assert.equal(M._hostOfServerForTest({ host: h, id: 'idrac-9.mgmt.corp' }), 'idrac-9.mgmt.corp', JSON.stringify(h));
   }
-  for (const h of ['1.2.3.4', '10.0.0.5:443', '[fe80::1]', 'https://esx1.corp/x', 'bmc7', 'BMC01', 'idrac-01', 'db1.corp']) {
+  // 16회차 M16-1(재현): 15회차 판은 서비스 태그 판정(영숫자 4자 미만 · 연속 숫자)으로 짧은 정상 관리 주소를 재료에서 뺐다 — 3자 이름 · 대괄호 없는 IPv6 를 고정한다
+  for (const h of ['1.2.3.4', '10.0.0.5:443', '[fe80::1]', 'https://esx1.corp/x', 'bmc7', 'BMC01', 'idrac-01', 'db1.corp',
+    'bmc', 'r01', 'db1', 'kr1', 'kvm', 'n07', 'https://bmc:8443', 'https://kvm', 'https://n07:8443/redfish/v1', '2345::1', '[2345::1]:443', 'abc', 'n01']) {
     assert.equal(M._hostOfServerForTest({ host: h, id: 'idrac-9.mgmt.corp' }), M.cleanTag(h), h);
   }
 });
@@ -218,7 +220,7 @@ async function pathological(D, tag) {
   return room;
 }
 
-test('X15-1: 관리자 전산실 응답은 한 시점 — 상대 수를 세는 틈에 이름 바꾸기 · 빼기가 끼어도 상대 위치 글은 같은 응답의 장비 목록과 맞는다', async () => {
+test('X15-1 · K16-1: 관리자 전산실 응답은 한 시점 — 상대 수를 세는 틈에 이름 바꾸기 · 빼기가 끼면 다시 읽어 상대 위치 글이 같은 응답의 장비 목록과 맞는다', async () => {
   const room = await pathological(600, 'f15');
   bumpSnap();
   const before = (await roomOf(ADMIN, room)).body;
@@ -237,7 +239,8 @@ test('X15-1: 관리자 전산실 응답은 한 시점 — 상대 수를 세는 �
   try { got = (await roomOf(ADMIN, room)).body; } finally { RT._setBeforeDupTotalsForTest(null); }
   assert.ok(wrote, '전제: 상대 수 앞에서 원장을 바꿨다');
   const labels = new Set(got.places.map((p) => p.label));
-  assert.ok(labels.has(pA.label) && labels.has(pB.label), '전제: 장비 목록은 쓰기 앞 시점');
+  // 16회차 K16-1: 관리자 판본도 원장 표식으로 판정한다 — 읽는 도중의 커밋이면 통째로 다시 읽어 **쓰기 뒤** 한 시점(15회차 판은 쓰기 앞 목록 + 쓰기 앞 위치 글)
+  assert.ok(labels.has(`${pA.label}-RENAMED`) && !labels.has(pA.label) && !labels.has(pB.label), '장비 목록은 쓰기 뒤 시점(다시 읽음)');
   let listed = 0;
   for (const p of got.places) for (const w of p.serialDupWith || []) {
     listed += 1;

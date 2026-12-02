@@ -177,7 +177,7 @@ test('X12-2: 조회 계정 — 흡수 뒤 · 원장 읽기 전에 막 등록된 
   } finally { RT._setAfterViewerForTest(null); await okOp({ op: 'room.rename', id: W.room, name: 'R' }); }
 });
 
-test('X12-2: 쓰기가 이어지면 STABLE_TRIES 번 뒤 503(ledgerBusy · 일시 오류) · 관리자 판본은 한 번만 읽는다(가리지 않는다)', async () => {
+test('X12-2 · K16-1: 쓰기가 이어지면 STABLE_TRIES 번 뒤 503(ledgerBusy · 일시 오류) · 관리자 판본은 흡수 뒤 · 읽기 앞의 쓰기로는 다시 읽지 않는다(관리자 표식은 읽기 바로 앞 — 가림 색인을 쓰지 않는다)', async () => {
   const tries = [];
   try {
     RT._setAfterViewerForTest(async (i) => { tries.push(i); await addPlace(`busy-${i}`); });
@@ -188,7 +188,7 @@ test('X12-2: 쓰기가 이어지면 STABLE_TRIES 번 뒤 503(ledgerBusy · 일�
     tries.length = 0;
     const a = await roomOf(ADMIN, W.room);
     assert.equal(a.statusCode, 200);
-    assert.deepEqual(tries, [0], '관리자는 한 번');
+    assert.deepEqual(tries, [0], '관리자는 읽기 앞의 쓰기로 다시 읽지 않는다(16회차 판도 — 읽는 도중의 쓰기만 다시 읽는다: rackR16fix1202 K16-1)');
   } finally { RT._setAfterViewerForTest(null); }
 });
 
@@ -199,10 +199,13 @@ test('X12-2 배선: 조회 경로(목록 · 전산실 · 엑셀 · 판 목록 ·
   assert.equal(reg.split('stableRead(req').length - 1, 3, '목록 · 판 목록 · 판 상세');
   const room = src.slice(src.indexOf('async function roomView('), src.indexOf('async function roomViewOf('));
   assert.ok(room.includes('return stableRead(req, (v) => roomViewOf('), room);
-  const sr = src.slice(src.indexOf('async function stableRead('), src.indexOf('async function stableRead(') + 600);
+  const sr = src.slice(src.indexOf('async function stableRead('), src.indexOf('async function stableRead(') + 900);
   // 13회차 L13-1: 표식은 흡수 차례가 등록부를 읽기 바로 앞에서(v.ledger) · 없으면 차례를 기다리기 전(pre) · 읽은 법인만 비교
+  //   16회차 K16-1: 관리자 판본도 비교한다 — 표식은 흡수 뒤 · 읽기 바로 앞(행동은 rackR16fix1202 K16-1 · rackR15fix1202 X15-1)
   assert.ok(sr.indexOf('R.ledgerMark()') < sr.indexOf('await viewerOf(req)'), '닫힌 쪽 표식은 흡수 앞에서');
-  assert.ok(sr.includes('if (v.admin || !R.ledgerChanged(v.ledger || pre, corpIds)) return out;'));
+  const mk = sr.indexOf('const mark = v.admin ? R.ledgerMark() : (v.ledger || pre);');
+  assert.ok(mk > sr.indexOf('await viewerOf(req)') && mk < sr.indexOf('await read(v)'), '관리자 표식은 흡수 뒤 · 읽기 앞');
+  assert.ok(sr.includes('if (!R.ledgerChanged(mark, corpIds)) return out;') && !sr.includes('v.admin ||'), '관리자도 다시 읽기 판정');
   const census = src.slice(src.indexOf('async function maskCensus('), src.indexOf('export function registerRack('));
   assert.ok(census.includes('const sources = await materialSources(mat, st, pause, sourcesFor);') && census.includes('const mat = got.mat;'), 'X12-1: 가림 집계 출처도 재료 목록(합치기로 빠진 서버까지)');
   const seenR = reg.slice(reg.indexOf("'/tools/rack/mask-seen'"), reg.indexOf("'/tools/rack/versions'"));

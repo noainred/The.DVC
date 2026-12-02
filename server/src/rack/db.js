@@ -943,11 +943,16 @@ export function smallestN(items, n) {
  *      조합마다 다른 무리를 훑어 무리 크기의 곱에 가깝다(무리 50 × 17 꼴 관리자 전산실 조회 833~881ms — 13회차 판 935ms). 13회차 문서의 '무리 크기의 합' 은 무리 하나 꼴에서만 맞았다.
  *      이런 원장은 SQL 로 고친 것 · 시리얼 겹침 거절(F7) 전 판을 되돌린 것뿐이다(새 쓰기는 `serialClash` 가 막는다). 정확한 수를 지키고 대신 **조각으로 나눠 양보**한다
  *      (`totalAsync(id, pause)` — 합집합 훑기 4,096개마다 `pause` · 관리자 전산실 조회가 쓴다) — 상대 셈 몫만 이벤트 루프를 막지 않는다(키 색인 훑기 `placedSerialIndex` 는
- *      그 전부터 동기 — 같은 원장에서 0.2~0.3초 · 15회차 X15-7). 상대 id(`idsOf` — 무리마다 고른 n+1 개의 합)는 동기로 싸게 나오므로 부르는 쪽이 양보 **앞**에서 위치 글까지 읽는다
- *      (15회차 X15-1: 14회차 판은 양보 틈에 원장 쓰기가 끼어 한 응답 안에서 장비 목록과 상대 위치 글이 다른 시점이었다). `partners` · `partnersAsync` 는 둘을 묶은 것(시험).
+ *      그 전부터 동기 — 같은 원장에서 0.2~0.3초 · 15회차 X15-7). 상대 id(`idsOf` — 무리마다 고른 n+1 개의 합)도 무리 여럿 꼴에서는 싸지 않다(16회차 K16-2 실측:
+ *      무리 50 × 17 꼴 장비 4천 0.15~0.2초 · 8천 0.3~0.4초 — 15회차 판은 '싸다' 며 양보 없이 묶어 최대 정지가 두 배) — 부르는 쪽이 장비마다 양보한다. 한 응답이 한 시점인 것은
+ *      양보 배치가 아니라 원장 표식이 지킨다(`routes/api/rack.js stableRead` — 16회차 K16-1). `partners` · `partnersAsync` 는 둘을 묶은 것(시험).
+ *   합집합 셈은 무리 **조합마다 한 번**(메모 `totals` — 동기판 · 비동기판 모두). 메모를 잃어도 답은 같고 비용만 무리 크기의 곱으로 커지므로 셈 횟수를 시험이 센다(`_unionRunsForTest` — 16회차 K16-5).
  */
 /** 시험 전용 — 상대 무리 순수 함수(키 → 장비 id Set 의 Map). */
 export const _sharedGroupsForTest = (byKey) => sharedGroups(byKey);
+let _unionRuns = 0;
+/** 시험 전용 — 지금까지 시작한 합집합 셈 수(무리 조합마다 한 번인지 — 16회차 K16-5). */
+export const _unionRunsForTest = () => _unionRuns;
 function sharedGroups(byKey) {
   const member = new Map();   // 장비 id → 그 장비가 든 무리들
   let no = 0;
@@ -962,6 +967,7 @@ function sharedGroups(byKey) {
   // 합집합 셈은 상태(무리 · 위치 커서)를 가진 한 걸음 함수 하나 — 동기판은 한 번에, 비동기판은 4,096개씩 걷고 양보한다(15회차 X15-3: 14회차의 생성기는
   //   뜨거운 고리에서 CPU 를 약 30% 더 썼다 — 평범한 고리 · 일이 한 조각 안이면 비동기판도 양보 없이 바로).
   const unionState = (gs) => {
+    _unionRuns += 1;
     const big = gs.reduce((a, b) => (b.ids.length > a.ids.length ? b : a));
     return { gs: gs.filter((g) => g !== big), big, gi: 0, xi: 0, extra: new Set() };
   };
@@ -1009,7 +1015,7 @@ function sharedGroups(byKey) {
   };
   return {
     has: (id) => member.has(id),
-    /** 상대 중 가장 작은 n 개(id 글자 순) — 동기 · 싸다(무리마다 고른 n+1 개의 합에서). */
+    /** 상대 중 가장 작은 n 개(id 글자 순) — 동기(무리마다 고른 n+1 개의 합에서 · 무리 여럿 꼴은 장비마다 무리 수 × n — 부르는 쪽이 장비마다 양보). */
     idsOf,
     /** 상대 수 — 동기(시험 · 작은 원장). */
     total: totalOf,

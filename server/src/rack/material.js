@@ -16,7 +16,7 @@
 import fs from 'node:fs';
 import { isIP } from 'node:net';
 import { analysisServersWithRemote, analysisServersWithRemoteAndDropped, invForServer } from '../insights/analysisServers.js';
-import { isPlaceholderTag } from '../bmusage/commonTag.js';
+import { isPlaceholderTag, KNOWN_COMMON_TAGS } from '../bmusage/commonTag.js';
 import { hostVariants } from '../auth/addressMask.js';
 import { createYielder, nextLoopTurn } from '../util/timeSlice.js';
 import { HOST_MAX_LEN } from '../idrac/registry.js';
@@ -72,16 +72,35 @@ export function fleetAndMaterialServers() {
  * 돌려주는 값은 정리한(`cleanTag`) 글이다.
  */
 // 주소 몸에 글자 · 숫자가 있는가(14회차 M14-2) — `hostVariants` 의 몸 떼기(스킴 · 경로 · 포트 · 대괄호)와 같은 뜻을 선형으로(엣지 입력 — 앵커 없는 `/\/.*$/` 는 줄바꿈이 끼면 되짚는다)
-//   15회차 M15-1: 글자 · 숫자가 있어도 자리표시 값('N/A' · 'none' · 'unknown' · '0' · 'TBD' · '443' · 'https://x' · 'null')은 주소가 아니다 — 서비스 태그와 같은 판정
-//   (`bmusage/commonTag.js isPlaceholderTag` — 영숫자 4자 미만 · 알려진 자리표시 · 한 글자 반복 · 연속 문자열)으로 id 규칙에 넘긴다. IP 리터럴은 늘 주소('1.2.3.4' 는 연속 숫자로 읽힌다).
-function HOST_BODY_HAS_ADDR(h) {
+//   15회차 M15-1: 글자 · 숫자가 있어도 자리표시 값('N/A' · 'none' · 'unknown' · '0' · 'TBD' · '443' · 'https://x' · 'null')은 주소가 아니다 — id 규칙에 넘긴다.
+//   16회차 M16-1(재현 — 15회차 수정이 만든 것): 15회차 판은 **서비스 태그** 판정(`isPlaceholderTag` — 영숫자 4자 미만 · 연속 숫자 · 알려진 낱말)을 그대로 써
+//   'bmc' · 'r01' · 'db1' · 'kvm' · 'kr1' 같은 짧은 정상 관리 주소를 재료에서 뺐다(id 에 점 · 콜론이 없으면 아주 빠져 그 주소가 든 이름이 조회 계정에 원문 · 기록 관리가
+//   지울 후보로 권함). 주소의 자리표시는 **좁게**(`addrPlaceholder`): 알려진 자리표시 낱말 · 숫자뿐(포트 · '0') · 한 글자 반복('x' · '-' · 'n/a:443' 의 몸 'n')만.
+//   그 밖의 이름(한 글자 반복이 아닌 영숫자 2자 이상)은 주소다(가림 바늘 최소 3자 — `HOST_NEEDLE.min`). 대괄호 없는 IPv6('2345::1')의 마지막 마디를 포트로 떼지 않는다(그 전부터 — 판정만 틀렸다).
+const ADDR_KNOWN = new Set([...KNOWN_COMMON_TAGS, 'null', 'nil', 'none', 'n/a', 'na', 'tbd', 'tba', 'undefined', 'unknown'].map((x) => x.toLowerCase()));
+const ADDR_KNOWN_ALNUM = new Set([...ADDR_KNOWN].map((x) => x.replace(/[^a-z0-9]/g, '')).filter(Boolean));
+function addrPlaceholder(b) {
+  const low = b.toLowerCase();
+  if (ADDR_KNOWN.has(low)) return true;
+  const a = low.replace(/[^a-z0-9]/g, '');
+  if (!a) return true;
+  if (ADDR_KNOWN_ALNUM.has(a)) return true;                   // 'N/A' · 'Not_Specified' · 'n.a.'
+  if (/^[0-9]+$/.test(a)) return true;                        // 숫자뿐 — 포트 · '0' · '-1'(호스트 이름이 아니다 · inet_aton 이 IP 로 읽는 꼴)
+  return /^(.)\1*$/.test(a);                                  // 한 글자 반복 — 'x' · 'xxx' · '000'(길이는 HOST_MAX_LEN 으로 이미 잘렸다)
+}
+function hostBody(h) {
   let b = h;
   const sch = /^[a-z][a-z0-9+.-]*:\/\//i.exec(b); if (sch) b = b.slice(sch[0].length);
   const sl = b.indexOf('/'); if (sl >= 0) b = b.slice(0, sl);
-  b = b.replace(/:\d+$/, '').replace(/^\[|\]$/g, '');
+  if (b.startsWith('[')) { const e = b.indexOf(']'); return e > 0 ? b.slice(1, e) : b.slice(1); }
+  if (isIP(b)) return b;                                       // 대괄호 없는 IPv6 — 마지막 마디는 포트가 아니다
+  return b.replace(/:\d+$/, '');
+}
+function HOST_BODY_HAS_ADDR(h) {
+  const b = hostBody(h);
   if (!/[\p{L}\p{N}]/u.test(b)) return false;
   if (isIP(b) || NON_ASCII.test(b)) return true;   // 비 ASCII 값은 자리표시로 보지 않는다(`usableTag` 와 같은 예외)
-  return b.toLowerCase() !== 'null' && !isPlaceholderTag(b);
+  return !addrPlaceholder(b);
 }
 /** 서버 하나의 주소 재료(정리한 글 · 없으면 ''). */
 export const _hostOfServerForTest = (s) => hostOfServer(s);
@@ -460,17 +479,18 @@ export async function corpTagIndexOfAsync(serials, pause) {
  *   ⓔ 꺼내기 **앞**에 시리얼 기록 다시 채우기를 시도한다(`R.retrySeenBackfill` — 때가 되었을 때만). 14회차 R14L-1(재현): 그 시도가 `corpSerials` 안에만 있어,
  *      캐시가 맞는 동안(쓰기가 없는 법인) 열 때 채우기에 실패한 원장이 영영 다시 채워지지 않았다 — 판에만 남은 옛 시리얼이 22분 넘게 조회 계정에 원문으로 나갔다.
  *      자기 점검이 `corpSerials` 를 불러 다시 채우기를 대신 돌렸으므로 시험은 자기 점검을 끄고 본다.
- *   ⓕ 상한(`CORP_IDX_MAX` — 색인의 **고유 키 + 원문 꼴 항목** 합 · 일반 키 약 8~25MB)을 넘으면 오래 쓰지 않은 법인부터 버리되, 부르는 쪽이 이 요청에서 읽는다고 알린 법인(`keep`)은 버리지 않고
+ *   ⓕ 상한(`CORP_IDX_MAX` — 색인의 **고유 키 + 원문 꼴 항목** 합 · 메모리는 키 길이 · 글자에 따라 약 8~36MB, 한글 64자 키 최악 약 49MB — 아래 실측)을 넘으면 오래 쓰지 않은 법인부터 버리되, 부르는 쪽이 이 요청에서 읽는다고 알린 법인(`keep`)은 버리지 않고
  *      그래도 넘으면 **새 것을 담지 않는다**. 14회차 R14L-2(재현): 목록 하나가 법인 전부를 차례로 만들며 상한을 넘으면 같은 요청이 먼저 만든 법인부터 버려(순환 접근 > 용량)
  *      목록마다 거의 모든 법인을 다시 만들었다 — 담는 쪽을 고정하면 목록은 담긴 법인을 계속 꺼내고 나머지만 만든다. 법인 하나가 상한을 혼자 넘으면 담지 않는다.
  *      (13회차 판은 원문과 기록 키를 두 번 세어 고유 시리얼 약 10만에서 넘었다.)
  *   ⓖ 늦게 끝난 만들기가 더 새 표의 항목을 덮지 않는다(14회차 R14L-4 — 다음 요청이 같은 색인을 한 번 더 만들었다 · 노출은 없음).
  */
-export const CORP_IDX_MAX = 150_000;   // 단위 = 고유 키 + 원문 꼴 항목(`corpIdxUnits`). 15회차 반증 실측(색인만 · 전역 판정 캐시 TAG_OK 제외): 일반 키는 상한에서 약 8~25MB
-                                       //   (구조적 시리얼 8~10MB · 무작위 태그 여러 법인 22~25MB — 앞머리 색인 몫) · 14회차 서술 '17~22MB' 는 틀렸다(X15-5). 원문 꼴을 세기 전에는 짧은 구분자 키면 45~57MB 였다 —
-                                       //   지금은 그 항목도 세어 담는 키가 줄어든다(그 꼴의 MB 는 다시 재지 않았다 — 추정 약 25~30MB). 혼자 넘는 법인은 담지 않아 요청마다 다시 만든다(X15-6 — rack.md)
+export const CORP_IDX_MAX = 150_000;   // 단위 = 고유 키 + 원문 꼴 항목(`corpIdxUnits`). 16회차 반증 실측(색인만 · 전역 판정 캐시 TAG_OK 제외 · 진짜 무작위 키 · 상한에서):
+                                       //   구조적 시리얼 8~10MB · 무작위 7자 약 25MB · 12~20자 27~28MB · 64자(입력 상한) 법인 30곳 약 36MB · 한글 64자(두 바이트 글자) 39~49MB · 짧은 구분자 키 21~26MB.
+                                       //   15회차 서술 '일반 키 8~25MB' 는 7자 키 한 가지로 넓혀 적은 것이었다(K16-8 — 64자는 넘는다). 상한은 키 **수** 단위라 메모리는 키 길이 · 글자에 따른다
+                                       //   (바이트 단위 상한은 하지 않았다 — 운영 규모는 상한의 약 1/75 · rack.md 16회차 '타협한 것'). 혼자 넘는 법인은 담지 않아 요청마다 다시 만든다(X15-6)
 let _corpIdxMax = CORP_IDX_MAX;
-const _corpIdx = new Map();        // 법인 → { label, idx, n }  (Map 순서 = 최근 사용 순 · n = 색인 고유 키 수)
+const _corpIdx = new Map();        // 법인 → { label, idx, n }  (Map 순서 = 최근 사용 순 · n = 그 색인의 단위 `corpIdxUnits`)
 const _corpIdxBuild = new Map();   // 법인 → { label, p }
 let _corpIdxN = 0;
 let _corpIdxBuilds = 0;            // 만든 횟수(시험 · 진단)

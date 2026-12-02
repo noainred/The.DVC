@@ -20,6 +20,16 @@ export function persistent503Body(b) {
   return !!b && typeof b === 'object' && [b.reason, b.code, b.error].some((v) => typeof v === 'string' && (/(?:Unreadable|-unreadable)$/.test(v) || v === 'usage-unknown' || v === 'maskUnavailable'));
 }
 
+/**
+ * 상태 객체(`{ ok:false, status, code, reason }` — 저장소 · 맥락 함수가 돌려준 것)의 **지속 503 표지만** 응답 칸으로 옮긴다(랙 16회차 P16-1 · T16-1).
+ *   소비처가 `res.status(r.status).json({ ok:false, reason: r.reason })` 처럼 새 객체를 만들면 생산자가 실은 code 가 떨어져 머리가 붙지 않았다
+ *   (보류 걸기 · 서비스 지도 전역 연산 · 수집 서버 법인 매칭 · 저장값 쓰기 — 실제 응답 재현). 503 일 때만 옮긴다 — 4xx 의 code 는 화면 동작을 바꿀 수 있어 그대로 둔다.
+ *   `server/test/_scan503.js` 가 `status(X.status …)` 소비처마다 이것(또는 X 펼치기 · `code: X.code`)을 요구한다.
+ */
+export function codeOf503(r) {
+  return r && typeof r === 'object' && Number(r.status) === 503 && typeof r.code === 'string' && r.code ? { code: r.code } : {};
+}
+
 /** Express 미들웨어 — 지속 503 JSON 응답에 `X-Portal-Retry: no` 를 단다. */
 export function persistent503Header() {
   return function persistent503HeaderMw(req, res, next) {

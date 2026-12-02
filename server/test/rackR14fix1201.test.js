@@ -306,26 +306,63 @@ test('M14-4 배선: 전산실 읽기 권한은 법인을 찾았는지와 무관�
   assert.ok(rv.includes('await readableRoomCorp(req, roomId, acc)'), '전산실 조회는 셈한 권한을 넘긴다');
 });
 
-// ── P14-1 · 15회차 T15-1 ──
-test('P14-1 · T15-1: 지속 503(못 읽음)은 판정 규칙이 알아보는 표지를 싣는다 — 문장 단위 훑기(여러 줄 본문 · 객체 칸 상태 · readError · 한국어만) · 예외는 이유와 함께', async () => {
+// ── P14-1 · 15회차 T15-1 · 16회차 T16-1 ──
+test('P14-1 · T15-1 · T16-1: 지속 503(못 읽음)은 판정 규칙이 알아보는 표지를 싣는다 — 생산 응답 · 상태 객체(+ Error 글) · 소비처 · 예외는 문장 지문과 이유로', async () => {
   const { unmarkedPersistent503 } = await import('./_scan503.js');
-  // 예외(사람이 판단한 것) — 일시일 수 있는 DB 읽기 실패 · 다른 규약의 표지(자격증명 저장 방식 — 비밀 정책 잠금)
-  const ALLOW = new Map([
-    ['bmusage/onboard/keyStore.js', 'SECRETS_POLICY_UNAVAILABLE — 비밀 저장 정책 잠금(쓰기 거절 · 별도 규약)'],
-    ['bmusage/onboard/onboardRun.js', 'SECRETS_POLICY_UNAVAILABLE — 위와 같다'],
-    ['routes/api/hardwareGpu.js', 'metrics-db-unavailable — 이력 DB 열기 실패(잠시 뒤 다시 — 일시)'],
-    ['routes/api/xferSpeed.js', '측정 · Ping 기록 DB 읽기 예외(잠금 · 바쁨일 수 있다 — 일시로 둔다)'],
-  ]);
+  // 예외(사람이 판단한 것) — **파일이 아니라 문장 지문**(16회차 T16-1 E1 · E2: 파일 단위 예외는 그 파일 안의 새 지속 503 을 통과시켰다)
+  const ALLOW = [
+    ['bmusage/onboard/keyStore.js', "obj { ok: false, code: 'SECRETS_POLICY_UNAVAILABLE', status: 503", 'SECRETS_POLICY_UNAVAILABLE — 비밀 저장 정책 잠금(쓰기 거절 · 별도 규약)'],
+    ['bmusage/onboard/onboardRun.js', "obj { ok: false, code: 'SECRETS_POLICY_UNAVAILABLE', status: 503", '위와 같다'],
+    ['routes/api/hardwareGpu.js', "json { ok: false, error: 'unavailable', code: 'metrics-db-unavailable'", '이력 DB 열기 실패(잠시 뒤 다시 — 일시)'],
+    ['routes/api/xferSpeed.js', 'json { ok: false, reason: `Ping 기록을 읽지 못했습니다', 'Ping 기록 DB 읽기 예외(잠금 · 바쁨일 수 있다 — 일시)'],
+    ['routes/api/xferSpeed.js', 'json { ok: false, reason: `측정 기록을 읽지 못했습니다', '측정 기록 DB 읽기 예외(위와 같다)'],
+    ['agent/linkCheckWorker.js', 'obj (`중앙이 통신 점검 설정 파일을 읽지 못했습니다', '엣지 워커 안의 오류 객체 — HTTP 응답이 아니다(중앙의 503 사유를 기록에 옮긴다)'],
+    ['agent/svcStatusWorker.js', 'obj (`중앙이 ${b.reason', '위와 같다(서비스 상태 워커)'],
+    ['security/credentialStore.js', 'obj (`통합 계정 파일(credentials.json)을 읽지 못하는 상태', '소비처(routes/api/credentials.js)가 400 으로 보낸다 — 다시 시도 없음 · 사유는 화면까지'],
+  ];
   const hits = unmarkedPersistent503(new URL('../src/', import.meta.url).pathname);
-  const bad = hits.filter((h) => !ALLOW.has(h.split(':')[0]));
-  assert.deepEqual(bad, [], '못 읽음 503 에 표지가 없다 — code 를 싣거나(지속) 이유를 적어 예외에 넣는다(일시)');
-  assert.ok(hits.length >= 4, `전제: 예외 자리를 찾는다(${hits.length}) — 훑기가 문장을 떼지 못하면 0`);
-  // 15회차 P15-1: 웹 GET 의 남은 두 곳(스토리지 사용량 보고표 · 백업 관리 창 — 맥락 함수의 상태 객체)
-  const su = fs.readFileSync(new URL('../src/routes/api/storageUsage.js', import.meta.url), 'utf8');
+  const allowed = (h) => ALLOW.some(([f, has]) => h.startsWith(`${f}:`) && h.includes(has));
+  const bad = hits.filter((h) => !allowed(h));
+  assert.deepEqual(bad, [], '못 읽음 503 에 표지가 없다 — code 를 싣거나(지속) 소비처가 옮기게(`...codeOf503(r)`) 하거나 이유를 적어 예외에 넣는다(일시)');
+  for (const [f, has] of ALLOW) assert.ok(hits.some((h) => h.startsWith(`${f}:`) && h.includes(has)), `예외가 실제 자리를 가리킨다(낡은 예외 없음): ${f} ${has}`);
+  // 15회차 P15-1: 웹 GET 의 남은 두 곳(스토리지 사용량 보고표 · 백업 관리 창 — 맥락 함수의 상태 객체) — 글자 세기는 주석을 지운 원문으로(16회차 T16-1 P1b)
+  const su = stripComments(fs.readFileSync(new URL('../src/routes/api/storageUsage.js', import.meta.url), 'utf8'));
   assert.equal(su.split("code: 'registryUnreadable', registryUnreadable: true").length - 1, 2, '보고표 · 엑셀 둘 다');
   const bm = stripComments(fs.readFileSync(new URL('../src/routes/api/backupManage.js', import.meta.url), 'utf8'));
   assert.ok(bm.includes("status: 503, code: 'registryUnreadable' };"), '맥락 함수가 표지를 싣는다');
   assert.equal(bm.split('if (ctx.error) return res.status(ctx.status).json({ ok: false, reason: ctx.error, ...(ctx.code ? { code: ctx.code } : {}) });').length - 1, 5, '맥락을 쓰는 라우트 다섯이 표지를 넘긴다');
   assert.ok(!/ctx\.error\)\s*return res\.status\(ctx\.status\)\.json\(\{ ok: false, reason: ctx\.error \}\)/.test(bm), '표지를 버리는 응답 없음');
-  for (const c of ['holdsUnreadable', 'registryUnreadable', 'settingsUnreadable', 'datacentersUnreadable']) assert.ok(persistent503Body({ code: c }), c);
+  for (const c of ['holdsUnreadable', 'registryUnreadable', 'settingsUnreadable', 'datacentersUnreadable', 'prefsUnreadable']) assert.ok(persistent503Body({ code: c }), c);
+});
+
+// ── 16회차 T16-1: 훑기 자체의 합성 꼴(헛통과 막기 — 15회차 판은 15꼴을 모두 놓쳤다) ──
+test('T16-1: 훑기는 소비처의 code 버림 · 깃발 바꾸기 · 안쪽 code · send · statusCode · Error 글 · 어휘를 잡고, 옮기는 꼴은 통과시킨다', async () => {
+  const { unmarkedPersistent503 } = await import('./_scan503.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scan503-'));
+  try {
+    const BAD = {
+      consumerDrop: "x(); if (!r.ok) return res.status(r.status).json({ ok: false, reason: r.reason });",
+      consumerFlag: "x(); if (!r.ok) return res.status(r.status || 400).json({ ok: false, reason: r.reason, ...(r.code ? { [r.code]: true } : {}) });",
+      innerCode: "x(); return res.status(503).json({ ok: false, reason: '파일을 읽지 못했습니다', detail: { code: 'registryUnreadable' } });",
+      send: "x(); return res.status(503).send({ ok: false, reason: '설정을 읽지 못했습니다' });",
+      statusCode: "x(); res.statusCode = 503; res.json({ ok: false, reason: '등록부를 읽을 수 없습니다' });",
+      thrown: "x(); if (bad) throw Object.assign(new Error('목록 파일을 읽지 못했습니다'), { status: 503 });",
+      vocabCorrupt: "x(); return { ok: false, status: 503, reason: '저장 파일이 손상돼 쓰지 않습니다' };",
+      vocabFlag: "x(); return res.status(503).json({ ok: false, reason: '없음', storeUnreadable: !!err });",
+    };
+    const GOOD = {
+      fwdHelper: "x(); if (!r.ok) return res.status(r.status).json({ ok: false, reason: r.reason, ...codeOf503(r) });",
+      fwdSpread: "x(); if (!r.ok) return res.status(r.status).json({ ...r });",
+      fwdBody: "x(); if (!r.ok) return res.status(r.status).json(r.body);",
+      fwdCode: "x(); if (!r.ok) return res.status(r.status).json({ ok: false, reason: r.reason, code: r.code });",
+      markedTop: "x(); return res.status(503).json({ ok: false, code: 'registryUnreadable', reason: '등록부를 읽지 못했습니다' });",
+      markedBody: "x(); return { status: 503, body: { ok: false, code: 'registry-unreadable', reason: '등록부를 읽지 못했습니다' } };",
+      thrownMarked: "x(); throw Object.assign(new Error('목록 파일을 읽지 못했습니다'), { status: 503, code: 'holdsUnreadable' });",
+      transient: "x(); return res.status(503).json({ ok: false, code: 'ledgerBusy', reason: '바쁩니다 — 잠시 뒤 다시' });",
+    };
+    for (const [k, v] of [...Object.entries(BAD), ...Object.entries(GOOD)]) fs.writeFileSync(path.join(dir, `${k}.js`), `// ${k}\n${v}\n`);
+    const hits = unmarkedPersistent503(dir);
+    for (const k of Object.keys(BAD)) assert.ok(hits.some((h) => h.startsWith(`${k}.js:`)), `잡아야 한다: ${k} — ${JSON.stringify(hits)}`);
+    for (const k of Object.keys(GOOD)) assert.ok(!hits.some((h) => h.startsWith(`${k}.js:`)), `통과해야 한다: ${k} — ${JSON.stringify(hits)}`);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

@@ -24,6 +24,7 @@ import { getRunSettings, saveRunSettings, settingsLoadError, serverRunSettings }
 import { startRun, listRuns, getRun, activeRunFor, closeRun, serverBusy, runsLoadError } from '../../veeam/run/runs.js';
 import { dispatchOp, authStopOf } from '../../veeam/run/dispatch.js';
 import { pendingView } from '../../veeam/run/edgeOps.js';
+import { codeOf503 } from '../../util/persistent503.js';
 
 const adminOnly = requireRole('admin');
 const toolsPerm = requirePerm('tools');
@@ -203,7 +204,7 @@ api.post('/tools/backup-run/runs/:id/close', toolsPerm, adminOnly, reauth, (req,
   if (!run || !runVisible(run, allowed)) return res.status(404).json({ ok: false, reason: '실행 기록을 찾을 수 없습니다.' });
   if (run.vms.some((v) => !inUserWriteScope(req.user, snap, v.vcenterId))) return res.status(403).json({ ok: false, reason: '조회 전용 범위의 VM 이 들어 있는 실행은 닫을 수 없습니다.' });
   const r = closeRun(run.id, { user: req.user?.username || '' });
-  if (!r.ok) return res.status(r.status).json({ ok: false, reason: r.reason || '닫지 못했습니다.' });
+  if (!r.ok) return res.status(r.status).json({ ok: false, reason: r.reason || '닫지 못했습니다.', ...codeOf503(r) });
   logAudit({ user: req.user?.username, action: 'Veeam 백업 실행 기록 닫기', target: run.id, detail: `VM ${run.vms.length} — 확인 불가 ${r.run.summary?.unknown ?? 0}`, ip: req.ip });
   res.json({ ok: true, run: r.run });
 });

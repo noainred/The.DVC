@@ -263,16 +263,20 @@ test('L13-2: 상대 무리 — 무작위 무리(주 + 추가 시리얼 · 여러
 
 test('L13-2: 한 키를 모두가 나눠도 상대 고르기는 선형(무리마다 한 번 — 비율로 본다) · 조회 계정은 무리를 만들지 않는다', async () => {
   const one = (N) => { const g = new Set(); for (let i = 0; i < N; i += 1) g.add(`id${String(i).padStart(6, '0')}`); return new Map([['k', g]]); };
-  const time = (N) => {
+  // 16회차 K16-7(재현): 예전 판(4배 크기 · 기준 9배 · 벽시계 · 작은 쪽 3회 뒤 큰 쪽 3회)은 다른 시험 · 점검이 함께 돌면 흔들려(15.4배 — 제곱 신호와 같은 값)
+  //   변이 판정에 잡음을 넣었다(무관한 변이를 '잡힘' 으로 · 생존 변이 MA8 을 가렸다). docs/rules/common.md 의 비율 시험 틀로 — **8배 크기**(선형 약 8 · 제곱 약 64) ·
+  //   **기준 24배** · 작은 쪽 · 큰 쪽을 **번갈아 5회** 재 각각 최솟값 · 벽시계 대신 **이 프로세스의 CPU 시간**(`process.cpuUsage` — 바깥 부하에 덜 흔들린다).
+  const cpu = (N) => {
     const byKey = one(N);
-    const t0 = process.hrtime.bigint();
+    const c0 = process.cpuUsage();
     const sh = R._sharedGroupsForTest(byKey);
     for (const id of byKey.get('k')) sh.partners(id, RT.SERIAL_DUP_SHOW);
-    return Number(process.hrtime.bigint() - t0) / 1e6;
+    const d = process.cpuUsage(c0); return (d.user + d.system) / 1000;
   };
-  time(2000);
-  const a = Math.min(time(2000), time(2000), time(2000)); const b = Math.min(time(8000), time(8000), time(8000));
-  assert.ok(b / Math.max(a, 0.5) < 9, `4배 대수에 ${(b / a).toFixed(1)}배(무리² 면 16배) — ${a.toFixed(1)} → ${b.toFixed(1)}ms`);
+  cpu(1000); cpu(8000);   // 데우기
+  let a = Infinity; let b = Infinity;
+  for (let i = 0; i < 5; i += 1) { a = Math.min(a, cpu(1000)); b = Math.min(b, cpu(8000)); }
+  assert.ok(b / Math.max(a, 0.2) < 24, `8배 대수에 ${(b / a).toFixed(1)}배(무리² 면 약 64배) — CPU ${a.toFixed(2)} → ${b.toFixed(2)}ms`);
   const ix = await R.placedSerialIndex('kr', { partners: false });
   assert.equal(ix.shared, null, '조회 계정 판본은 무리를 만들지 않는다');
   const src = stripComments(fs.readFileSync(new URL('../src/routes/api/rack.js', import.meta.url), 'utf8'));

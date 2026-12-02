@@ -29,6 +29,7 @@ import { adminOnly, requireSettingsOwner, fullScopeOnlyWith } from './shared.js'
 import { scopedVcenterIds } from '../../auth/scope.js';
 import { store } from '../../store.js';
 import { requirePerm as requireCsvPerm } from '../../auth/auth.js';
+import { codeOf503 } from '../../util/persistent503.js';
 import { textFields } from '../../util/coercionTrap.js';   // 163회차: 본문 값이 객체 · 배열이면 String()/Number()/.trim() 이 던져 500 이었다 — 400
 // v2.643: CSV·텍스트 가져오기/내보내기는 관리자 이상 + 'data.csv' 권한(super_admin 항상, admin 은 권한 설정에서 끌 수 있다).
 const csvPerm = requireCsvPerm('data.csv');
@@ -587,7 +588,7 @@ adminRouter.get('/llm-config', adminOnly, (_req, res) => res.json({ config: load
 adminRouter.put('/llm-config', adminOnly, fleetOnly, (req, res) => {
   { const no = llmConfigWriteRefusal(); if (no) return res.status(503).json(no); }   // 107회차: 설정 파일 읽기 오류 중에는 저장하지 않는다(사유를 화면까지)
   try { res.json({ ok: true, config: saveLlmConfig(req.body || {}) }); }
-  catch (e) { res.status(e.status || 500).json({ ok: false, reason: e.message }); }
+  catch (e) { res.status(e.status || 500).json({ ok: false, reason: e.message, ...codeOf503(e) }); }
 });
 // v2.682 R3S-04 — 형제 PUT /llm-config 와 같이 fleetOnly: 범위 관리자가 body.url 로 내부 주소에 요청을 일으켜
 // 응답(시한·거부·HTTP 코드)으로 포트를 탐색할 수 있었다.

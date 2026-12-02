@@ -56,6 +56,7 @@ import { ERROR_DAYS, veeamVmRows, bareosRows, stuckRows, emSessionRows, collectR
 import { loadAlert, saveAlert, alertLoadError, alertStatus, sendNow as sendStaleAlertNow, setStaleProvider, MAIL_KIND as STALE_MAIL_KIND } from '../../veeam/staleAlert.js';   // v2.838 백업 안 된 VM 일일 메일
 import { load as loadMailSettings } from '../../mail/settings.js';
 import { dayIndex, dayStartMs } from '../../util/dayKey.js';
+import { codeOf503 } from '../../util/persistent503.js';
 export { VM_LIST_MAX_IDS };
 import { logAudit } from '../../audit.js';
 import { csvLine, CSV_BOM } from '../../util/csv.js';
@@ -390,7 +391,7 @@ export function registerVeeamBadges(api) {
   const prefsWrite = (fn) => (req, res) => {
     if (isDemoGuest(req.user)) return res.status(403).json({ ok: false, reason: '데모 계정은 저장할 수 없습니다.' });
     const r = fn(req);
-    if (!r.ok) return res.status(r.status || 400).json({ ok: false, reason: r.reason, ...(r.code ? { [r.code]: true } : {}) });
+    if (!r.ok) return res.status(r.status || 400).json({ ok: false, reason: r.reason, ...(r.code ? { [r.code]: true } : {}), ...codeOf503(r) });
     logAudit({ user: req.user?.username, action: 'vm-list.prefs', target: String(req.body?.slot ?? req.query?.slot ?? ''), detail: req.method === 'DELETE' ? '지움' : `저장 · ${(req.body?.value?.cols || []).length}개 항목${req.body?.alsoDefault ? ' · 기본값으로도' : ''}`, ip: req.ip });
     res.json({ ok: true, prefs: r.prefs });
   };

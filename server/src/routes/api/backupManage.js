@@ -21,6 +21,7 @@ import { startRun, listRuns, getRun, serverBusy, claimServer, releaseServer } fr
 import { dispatchOp, authStopOf } from '../../veeam/run/dispatch.js';
 import { listPortalVms, getPortalVm, notePortalVm } from '../../veeam/run/portalVms.js';
 import { NEW_NAME_RE } from '../../veeam/run/manage.js';
+import { codeOf503 } from '../../util/persistent503.js';
 import { numOrNull } from '../../util/numOrNull.js';   // 전체 점검 2회차 V-5
 
 const adminOnly = requireRole('admin');
@@ -150,7 +151,7 @@ api.post('/tools/backup-run/vm/:vmId/restore', toolsPerm, adminOnly, reauth, (re
   if (!ctx.dest) return res.status(400).json({ ok: false, reason: '복원할 ESXi 호스트나 Veeam 이 이 vCenter 를 부르는 이름을 모릅니다 — 백업 실행 설정의 vCenter 이름을 확인하세요.' });
   const server = serverOf(ctx, String(b.serverId || ''));
   const issue = busyIssue(server);
-  if (issue) return res.status(issue.status).json({ ok: false, reason: issue.error });
+  if (issue) return res.status(issue.status).json({ ok: false, reason: issue.error, ...codeOf503(issue) });
   // 전체 점검 2회차 V-5: 시각을 모르는 지점(화면 point.at = null)이 Number(null) === 0 으로 1970 이 되던 것 — 못 읽은 값은 null(timeOf 와 같은 하한 2000-01-01)
   const pointAt0 = numOrNull(b.pointAt);
   const pointAt = pointAt0 !== null && pointAt0 > 946_684_800_000 ? pointAt0 : null;
@@ -167,7 +168,7 @@ api.post('/tools/backup-run/vm/:vmId/exclude', toolsPerm, adminOnly, reauth, asy
   if (ctx.error) return res.status(ctx.status).json({ ok: false, reason: ctx.error, ...(ctx.code ? { code: ctx.code } : {}) });
   const server = serverOf(ctx, String(req.body?.serverId || ''));
   const issue = busyIssue(server);
-  if (issue) return res.status(issue.status).json({ ok: false, reason: issue.error });
+  if (issue) return res.status(issue.status).json({ ok: false, reason: issue.error, ...codeOf503(issue) });
   const jobName = ctx.record?.jobName || ctx.jobName;
   const token = claimServer(server.id, 'exclude', req.user?.username);   // 반증 F4 — 확인(busyIssue)과 같은 동기 구간
   if (!token) return res.status(409).json({ ok: false, reason: `Veeam 서버 '${server.name}' 로 진행 중인 요청이 있습니다 — 끝난 뒤 다시 하세요.` });
@@ -187,7 +188,7 @@ api.post('/tools/backup-run/vm/:vmId/delete-backup', toolsPerm, adminOnly, reaut
   if (String(req.body?.confirmName || '') !== String(ctx.vm.name)) return res.status(400).json({ ok: false, reason: `확인을 위해 VM 이름('${ctx.vm.name}')을 그대로 입력하세요.` });
   const server = serverOf(ctx, String(req.body?.serverId || ''));
   const issue = busyIssue(server);
-  if (issue) return res.status(issue.status).json({ ok: false, reason: issue.error });
+  if (issue) return res.status(issue.status).json({ ok: false, reason: issue.error, ...codeOf503(issue) });
   const jobName = ctx.record?.jobName || ctx.jobName;
   const token = claimServer(server.id, 'deleteBackup', req.user?.username);   // 반증 F4
   if (!token) return res.status(409).json({ ok: false, reason: `Veeam 서버 '${server.name}' 로 진행 중인 요청이 있습니다 — 끝난 뒤 다시 하세요.` });

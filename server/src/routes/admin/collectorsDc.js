@@ -32,6 +32,7 @@ import { fetchNo503Retry } from '../../util/postNo503Retry.js'; // v2.744(회귀
 import { withOutboundTag } from '../../util/outboundStats.js'; // v2.611 LEFT2611-08: 같은 주소 엣지를 기록에서 나눈다
 // v2.605(감사 LEFT2605-01 형제): 엣지 응답은 상한까지만 읽는다 — 비밀번호 변경·오류 본문은 작고, export 는 인벤토리 전량이라 큰 상한.
 import { readJsonCapped, EDGE_EXPORT_MAX_BYTES } from '../../util/readCapped.js';
+import { codeOf503 } from '../../util/persistent503.js';
 const EDGE_SMALL_MAX_BYTES = 256 * 1024;
 import { resolveBundleBytes, lastBundleReject } from '../../upgrade/bundleSource.js';
 import { upgradeManager } from '../../upgrade/manager.js';
@@ -261,7 +262,7 @@ adminRouter.put('/collectors/:id/datacenter', adminOnly, fullReadWriteScopeOnlyW
   try { valid = new Set((listDatacenters() || []).map((d) => String(d.id))); } catch { valid = new Set(); }
   if (dc.trim() && !valid.size) return res.status(503).json({ ok: false, code: 'datacentersUnreadable', reason: '법인(DataCenter) 목록이 비어 있거나 읽지 못했습니다 — 설정 › DataCenter(법인)를 먼저 확인하세요.' });
   const r = setCollectorDatacenterId(req.params.id, dc, valid);
-  if (!r.ok) return res.status(r.status || 400).json({ ok: false, reason: r.reason, ...(r.code ? { [r.code]: true } : {}) });
+  if (!r.ok) return res.status(r.status || 400).json({ ok: false, reason: r.reason, ...(r.code ? { [r.code]: true } : {}), ...codeOf503(r) });
   if (r.changed) {
     logAudit({ user: req.user?.username, action: '수집 서버 법인 매칭', target: req.params.id, detail: r.collector?.datacenterId ? `→ ${r.collector.datacenterId}` : '해제(이름 맞춤)', ip: req.ip || '' });
     pullNow().catch(() => {});   // 다음 화면에서 원격 서버 법인이 바로 바뀌게(원격 목록의 datacenterId 해석은 읽을 때 하지만, 상태를 새로 받아 둔다)

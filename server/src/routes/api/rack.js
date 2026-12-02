@@ -363,10 +363,14 @@ async function viewerOf(req) {
  *   (`corpIds` — 전산실 · 판은 그 법인 하나, 목록은 null = 모든 법인 · 랙 종류 — 랙 종류 이름은 전 법인 시리얼로 가린다)의 번호가 그대로면 읽은 글은 모두 그 등록부 읽기 전에
  *   쓰인 것이다 — 그때 등록돼 있던 주소는 색인에 있다. 바뀌었으면 흡수부터 다시(많아야 `STABLE_TRIES` 번 — 넘으면 503 · 일시 오류). 다시 읽어도 법인 시리얼 색인은
  *   바뀌지 않은 법인의 것을 그대로 쓴다(`corpSerialIndex`). 13회차 L13-1(재현): 번호가 원장 전체에 하나라 다른 법인의 사람 속도 쓰기에도 다시 읽었다.
- *   관리자 판본은 가리지 않으므로 한 번만 읽는다. `read(v)` 는 응답 자료만 돌려준다(보내지 않는다 · 다시 불려도 해가 없어야 한다).
+ *   **관리자 판본도 같은 판정**(16회차 K16-1 — 재현 · 그 전부터): 관리자는 가리지 않지만 응답 하나가 여러 번 읽는다(getRoom · placedSerialIndex · placeWhere —
+ *   각각 await). 같은 흡수 차례를 기다린 쓰기 요청은 그 사이(마이크로태스크)에 끼어 커밋한다 — 15회차 X15-1 의 '양보 앞 = 같은 동기 덩어리' 전제는 이 길에서 거짓이었고
+ *   (위치 글 4,000곳이 응답에 없는 랙 · 전산실 이름 · 뺀 장비가 목록에 남고 겹침에서는 빠짐), 관리자 판본은 다시 읽지 않았다. 관리자의 표식은 흡수 뒤 · 읽기 **바로 앞**에서
+ *   잡는다(가림 색인을 쓰지 않으므로 등록부 읽기 시점과 맞출 까닭이 없다 — 흡수를 기다리는 동안의 쓰기로 헛 다시 읽지 않게). 넘으면 조회 계정과 같은 503(일시 · 웹이 다시 보낸다).
+ *   `read(v)` 는 응답 자료만 돌려준다(보내지 않는다 · 다시 불려도 해가 없어야 한다).
  */
 export const STABLE_TRIES = 3;
-const LEDGER_BUSY_REASON = '랙 원장이 바뀌는 중이라 조회 계정에 보일 판을 맞추지 못했습니다 — 잠시 뒤 다시 시도하세요.';
+const LEDGER_BUSY_REASON = '랙 원장이 바뀌는 중이라 한 시점의 화면을 맞추지 못했습니다 — 잠시 뒤 다시 시도하세요.';   // 관리자도 받는다(16회차 K16-1)
 let _afterViewerForTest = null;
 let _beforeDupTotalsForTest = null;
 /** 시험 전용 — 관리자 전산실 조회가 상대 수를 세기(양보) 바로 앞에 끼울 일(그 틈의 원장 쓰기가 응답을 어긋나게 하지 않는지 — 15회차 X15-1). 없으면 null. */
@@ -378,8 +382,9 @@ async function stableRead(req, read, corpIds = null) {
     const pre = R.ledgerMark();   // 흡수가 표식을 돌려주지 않은 때(없어야 한다)의 닫힌 쪽 — 차례를 기다리기 전
     const v = await viewerOf(req);
     if (_afterViewerForTest) await _afterViewerForTest(i, v);
+    const mark = v.admin ? R.ledgerMark() : (v.ledger || pre);
     const out = await read(v);
-    if (v.admin || !R.ledgerChanged(v.ledger || pre, corpIds)) return out;
+    if (!R.ledgerChanged(mark, corpIds)) return out;
   }
   throw new R.RackError(503, LEDGER_BUSY_REASON, { code: 'ledgerBusy' });
 }
@@ -467,15 +472,16 @@ async function roomViewOf(req, roomId, corpId, acc, v) {
   const { keys: placedKeys, serverDups, shared } = await R.placedSerialIndex(corpId, { partners: admin });
   // 겹친 시리얼의 상대 위치(관리자만 — 위치 글은 관리자가 이미 보는 원장 이름) · 장비마다 앞 SERIAL_DUP_SHOW 곳(id 순)과 남은 수(11회차 S11-5 — 묶음 상한에 걸린 장비가 소리 없이 빈 목록을 받았다)
   //   상대 고르기는 무리마다 한 번(`rack/db.js sharedGroups` — 13회차 L13-2) · 여러 큰 무리가 겹친 꼴은 합집합 셈이 무리 크기의 곱이라 조각으로 양보한다(14회차 R14L-5).
-  //   상대 id 와 위치 글은 양보 **앞**에서 — 장비 목록(getRoom)과 같은 시점(15회차 X15-1: 14회차 판은 양보 틈의 원장 쓰기로 한 응답 안에서 목록과 위치 글이 어긋났다 ·
-  //   관리자 판본은 stableRead 가 다시 읽지 않는다). 양보하는 것은 상대 수(그 시점의 키 색인으로 만든 메모리 무리를 센다)뿐이다.
+  //   한 응답이 한 시점인 것은 **원장 표식**이 지킨다(`stableRead` — 관리자 판본도 · 16회차 K16-1): 읽는 도중 그 법인에 커밋된 쓰기가 있으면 통째로 다시 읽는다.
+  //   그래서 상대 id 고르기(무리 여럿 꼴은 장비 4천에 0.2초 — 16회차 K16-2: 15회차 판은 '싸다' 며 getRoom · placedSerialIndex 와 한 동기 덩어리로 묶어 최대 정지가
+  //   두 배가 됐다)도 상대 수와 함께 양보하며 돈다 — 메모리 무리(placedSerialIndex 의 시점)만 읽으므로 양보해도 답이 바뀌지 않는다.
   let dupIds = null; let dupWhere = null;
   if (admin) {
     dupIds = new Map();
-    for (const p of data.places) if (shared.has(p.id)) dupIds.set(p.id, { ids: shared.idsOf(p.id, SERIAL_DUP_SHOW), total: 0 });
+    const dp = createYielder(15);
+    for (const p of data.places) if (shared.has(p.id)) { dupIds.set(p.id, { ids: shared.idsOf(p.id, SERIAL_DUP_SHOW), total: 0 }); await dp(); }
     dupWhere = await R.placeWhere([...dupIds.values()].flatMap((x) => x.ids));
     if (_beforeDupTotalsForTest) await _beforeDupTotalsForTest();
-    const dp = createYielder(15);
     for (const [id, d] of dupIds) { d.total = await shared.totalAsync(id, dp); await dp(); }
   }
   const places = data.places.map((p) => {

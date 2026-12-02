@@ -21,6 +21,7 @@ import { loadVmHygieneSettings } from '../../vmhygiene/settings.js';
 import { loadVcenterConfig } from '../../config.js';
 import { numOrNull } from '../../util/numOrNull.js';
 import { memoJson, scopeKey, vcenterPickOf, vcenterPickKey } from './shared.js';
+import { codeOf503 } from '../../util/persistent503.js';
 
 /**
  * 반증 r3350: 여러 건 풀기 감사 줄의 내용 — 이름을 **이름 경계에서** 자르고 남은 수를 밝힌다. 예전 `.slice(0, 500)` 은 이름 가운데를 표시 없이 잘라
@@ -263,7 +264,7 @@ api.put('/tools/snapshots/holds', requireRole('admin'), requirePerm('tools'), (r
   if ((!vm && !held) || !inUserScope(req.user, snap, vcenterId)) return res.status(404).json({ ok: false, reason: '찾을 수 없습니다.' });
   if (!inUserWriteScope(req.user, snap, vcenterId)) return res.status(403).json({ ok: false, reason: '이 vCenter 는 쓰기 범위 밖입니다.' });
   const r = setHold({ vcenterId, vmId, vmName: vm?.name || held?.vmName || '', days: b.days, reason: typeof b.reason === 'string' ? b.reason : '' }, req.user?.username);
-  if (!r.ok) return res.status(r.status).json({ ok: false, reason: r.reason });
+  if (!r.ok) return res.status(r.status).json({ ok: false, reason: r.reason, ...codeOf503(r) });
   logAudit({ user: req.user?.username, action: 'snapshot.hold', target: `${vcenterId}/${vm?.name || held?.vmName || vmId}`,
     detail: r.hold ? `${b.days}일 보류 — ${r.hold.reason}` : vm ? '보류 풀기' : '보류 풀기(VM 이 인벤토리에 없음)', ip: req.ip });
   res.json({ ok: true, hold: r.hold });
@@ -293,7 +294,7 @@ api.post('/tools/snapshots/holds/release', requireRole('admin'), requirePerm('to
   const ro = keys.filter((k) => !inUserWriteScope(req.user, snap, k.vcenterId)).length;
   if (ro) return res.status(403).json({ ok: false, reason: `쓰기 범위 밖 vCenter 의 보류가 ${ro}건 있어 아무것도 풀지 않았습니다.` });
   const r = releaseHolds(keys);
-  if (!r.ok) return res.status(r.status).json({ ok: false, reason: r.reason });
+  if (!r.ok) return res.status(r.status).json({ ok: false, reason: r.reason, ...codeOf503(r) });
   if (r.released.length) {
     logAudit({ user: req.user?.username, action: 'snapshot.hold', target: `${r.released.length}건`, detail: releaseAuditDetail(r.released), ip: req.ip });
   }

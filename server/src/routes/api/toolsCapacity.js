@@ -38,6 +38,7 @@ import { vmperfHistory, vmperfMeta, vmperfDiskUsage, dropVmperfDb, dbFileName, V
 import { loadVmperfSettings, saveVmperfSettings, vmperfSettingsRefusal, VMPERF_LIMITS } from '../../metrics/vmperfSettings.js';
 import { memoJson, hash, eachLimited, scopeSlice, scopeKey } from './shared.js';
 import { forecastItems } from '../../tools/capacityForecastItems.js';
+import { codeOf503 } from '../../util/persistent503.js';
 import { isSummaryQuery, groupByVc, SUMMARY_TOP_N } from './toolSummary.js'; // v3.21.0 VM 분석 화면 요약 — 같은 라우트 · 같은 게이트 안에서
 import { capacityForecastSummaryByVc } from '../../dscfg/summary.js'; // v3.22.0 Hypervisor 분석 화면 — 용량 예측 요약
 import { dsGrowthFor } from '../../tools/dsGrowth.js'; // v2.672 운영 장애: 용량 예측 증가율 — 롤업 전용·스냅샷 무관 캐시·시간 기준 양보
@@ -2016,7 +2017,7 @@ api.get('/tools/orphan-vmdk', requirePerm('tools'), async (req, res) => {
     // v2.742(VC-03 후속): 비활성·점검중·엣지 위임·인증 정지로 로그인하지 않았으면 409 + 사유 필드(skipReason·authStopped).
     //   502 로 바꿔 보내면 웹이 재시도해 같은 막힘을 세 번 보고하고, 무엇이 막았는지도 사라진다(형제 /datastores/:id/browse 와 같은 규칙).
     if (e.status === 409) return res.status(409).json({ ok: false, reason: e.message, ...onDemandErrorFields(e) });
-    res.status(e.status === 404 ? 404 : 502).json({ ok: false, reason: e.message });
+    res.status(e.status === 404 ? 404 : 502).json({ ok: false, reason: e.message, ...codeOf503(e) });
   }
 });
 }

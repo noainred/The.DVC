@@ -21,6 +21,7 @@ import { vmByVcenter } from '../../inventory/vmByVcenter.js';
 import { loadVmHygieneSettings } from '../../vmhygiene/settings.js';
 import { vmInsightOf } from '../../inventory/vmInsight.js'; // v3.21.0 VM 탭 '분석' 보기
 import { createYielder } from '../../util/timeSlice.js';
+import { codeOf503 } from '../../util/persistent503.js';
 
 /**
  * 인벤토리 조회 권한 게이트(v2.536 — 인증·인가 전수 감사).
@@ -601,7 +602,7 @@ api.get('/datastores/:id/browse', invDs, async (req, res) => {
   } catch (e) {
     // v2.742(감사 VC-03): 비활성·점검중·엣지 위임·인증 정지로 로그인하지 않았으면 409 + 사유(502 는 웹이 재시도한다).
     if (e.status === 409) return res.status(409).json({ error: e.message, ...onDemandErrorFields(e) });
-    res.status(e.status === 404 ? 404 : 502).json({ error: e.message });
+    res.status(e.status === 404 ? 404 : 502).json({ error: e.message, ...codeOf503(e) });
   }
 });
 
