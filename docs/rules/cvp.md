@@ -406,10 +406,17 @@
       ⚠ v3.65 전에 지워진 장비가 **표본 표(port_sample · port_daily)에만** 남았거나 **이벤트 본문(JSON)** 에만 남은 키는 거두지 못했다(남은 위험).
     - **성능**: 바뀐 곳만 복사(3만 행 · 9MB 실측 124ms → 68ms) + 큰 배열은 시간 기준 양보(`maskDeviceKeysAsync` · createYielder 10ms — 최대 정지 약 20ms). 비동기로 보내는 동안 두 번째 `res.json`(예외 경로)은 버린다.
     - **검색어**: 비관리자 장비 목록 · CSV 검색은 MAC 키 · 키에서 온 이름과 맞춰 보지 않는다(`searchKeyOf` · `searchNameOf`) · 통합 검색 스위치 행은 MAC 키를 주소처럼 가린다(`mkRow hide` → `_hide` — 이름 · id 가림 · 그 칸으로 찾지 않음).
-    - **CVP 밖에서 키가 나가는 곳**: 전력 합 `/tools/power-total` 스위치 항목(id `cvpId/key` · 이름) · 통합 검색 — 같은 판정. CSV(`devices.csv`)는 `data.csv` 권한이 관리자 전용이라 비관리자가 받지 못한다(이름 칸 가림은 이중 방어).
+    - **CVP 밖에서 키가 나가는 곳**: 전력 합 `/tools/power-total` 스위치 항목(id `cvpId/key` · 이름) · 통합 검색 · 베어메탈 포트 대조(반증 R3) — 같은 판정. CSV(`devices.csv`)는 `data.csv` 권한이 관리자 전용이라 비관리자가 받지 못한다(이름 칸 가림은 이중 방어).
     - **호스트 업링크 · VM 위치**(`routes/api/hostSan.js`): 근거 · 설명 · 이벤트의 MAC 을 **전부** 가린다(v3.47 의 '이 호스트 NIC MAC 은 남김' 은 NIC 표가 MAC 을 보이던 때의 규칙 — 폐기) · 장비 키 같은 가림 ·
       VM 위치 rows[].mac = null + `macHidden`. 호스트 · VM NIC 표는 `docs/rules/vcenter.md` 'v3.65 NIC MAC 가림'.
-    - 회귀 `test/macMask365.test.js`(순수 · 세대 · 실제 라우터 · 호스트 · VM · CVP 밖 · 덮는 범위 — CVP 라우트가 `/tools/cvp` 밖에 생기면 실패) · 웹 `nicMacText.test.js`.
+    - **반증 1차(확정 4 · 추정 1 — 같은 반증 에이전트)**: R1 [높음] 모든 칸의 토큰을 되돌려 위치 찾기 `q=<토큰>` 이 원래 키(MAC)로 바뀌고 입력 되돌림(`query.value` — 가림 제외 칸)으로
+      원문이 돌아왔다(가림 무력화) → **키 칸(key · deviceKey · device_key · devKey · dev_key)만 되돌린다**(웹이 토큰을 싣는 칸은 key · deviceKey 뿐) ·
+      R2 경로 추적 끝 이름(입력 되돌림)을 공통 가림이 '장비 키인 MAC' 만 '(이름 없는 장비)' 로 바꿔 아무 MAC 과 응답이 달랐다(장비 키 여부 단서) → 비관리자 MAC 입력은 끝 이름도 MAC 가림(`endLabel`) ·
+      R3 CVP 밖 — 베어메탈 성능 상세 스위치 포트 대조(`/tools/bm-usage/perf/:key/ports` · `bmPortsView`)의 deviceKey · port.device 원문 → 같은 가림(색인 실패면 CVP 칸 없이 `keyIndexUnavailable`) ·
+      R4 장비 목록으로 한 번도 받지 못한 MAC 장비 ID 가 이벤트(devices) · 위치 결과(ep_loc.device)에만 나오면 기록 표에 없어 원문 → `noteMacKeys`(저장 때) + 처음 한 번 조각 거두기(v2 — 열기 뒤 setImmediate 2천 행) ·
+      R5(추정) 비동기 가림 사이 라우트 예외가 상태를 500 으로 바꾸면 가림본이 500 으로 나감 → 첫 json 때 상태 코드를 기억. 시험 공백(생존 변이 8건 — SKIP_TOP · 본문 키 · 색인 0개 재확인 · 처음 채우기 · 표 하나 빼기 · 낡은 색인 덮기)은
+      `macMask365` ⑦ ⑧ ⑨ · `macMask365b`(새 프로세스로 옛 DB 처음 열기 — 표마다 다른 MAC)로 잡았다(변이 17/17).
+    - 회귀 `test/macMask365.test.js`(순수 · 세대 · 실제 라우터 · 호스트 · VM · CVP 밖 · 반증 · 덮는 범위 — CVP 라우트가 `/tools/cvp` 밖에 생기면 실패) · `macMask365b`(처음 채우기) · 웹 `nicMacText.test.js`.
     - **남은 곳(이번 범위 밖 — 사용자 결정 범위)**: IP관리(IPMS · 원장 MAC) · IP 스캔 · VM DNS 도구 · 내보내기(호스트 · VM 엑셀) · 서버 분석(iDRAC 인벤토리 NIC) · CVP 설정 백업 메일 요약의 장비 이름(받는 사람은 관리자가 정한다 — 이름 없는 장비는 키) ·
       브라우저에 남은 토큰(토큰은 프로세스마다 달라 재시작 뒤 옛 토큰은 '없는 장비').
   - 변이 검증: 반증 2차 반영 11건 · 3차 반영 6건 모두 잡힘. 34건(점검 반영 ④ 분) 중 33 잡힘 — 남은 1 = 주소 색인 exact 목록 정렬 제거(호출부 pickOwner 가 다시 정렬하는 동치 변이 · 방어로 둔다). 살아남았던 3건(이웃 등급 · VRF 우선 · 송신원 이름 대소문자)은 그 경우를 가르는 시험을 더해 잡았다.
