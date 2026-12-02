@@ -10,7 +10,7 @@
 //   (cd web && npx vite build)
 //   (cd server && mkdir -p tmp && CONFIG_DIR=tmp DATA_SOURCE=mock AUTH_ENABLED=false PORT=4797 node src/index.js &)   # 끝나면 PID 로 종료
 //   node scripts/ui-fit/realOsTables.cjs [포트=4797] [폭 목록=1280,1300,1366,1369,1440,1548,1719,1920,400] [스크린샷 폴더]
-// 결과: 줄마다 '데이터_폭(_col=사이드바 접음)' · 넘친 표 · 칸 밖으로 넘친 글 수 · 표별 최소 내용 폭(여유) · 오류 수. 1280 이상에서 표가 넘치거나
+// 결과: 줄마다 '데이터_폭(_col=사이드바 접음)' · 넘친 표 · 칸 밖으로 넘친 글 수 · 낱말 가운데 줄바꿈 수(예) · 표별 최소 내용 폭(여유) · 오류 수. 1280 이상에서 표가 넘치거나 데모 값의 낱말이 가운데서 갈리거나
 //   어느 폭에서든 페이지가 가로로 넘치면 종료 코드 1. 400 같은 좁은 폭은 표 안 가로 스크롤이 정상이다(표 자리보다 넓어도 실패가 아니다).
 // Playwright 는 전역 설치분(/opt/node22/lib/node_modules/playwright)과 /opt/pw-browsers/chromium 을 쓴다 — .claude/skills/verify/SKILL.md '화면 검증'.
 'use strict';
@@ -55,7 +55,9 @@ function extreme(j) {
   const newest = (d) => fs.readdirSync(d, { withFileTypes: true }).reduce((m, e) => Math.max(m, e.isDirectory() ? newest(path.join(d, e.name)) : fs.statSync(path.join(d, e.name)).mtimeMs), 0);
   let built = 0;
   try { built = fs.statSync(dist).mtimeMs; } catch { /* 없으면 0 */ }
-  if (!(built >= newest(path.join(root, 'web/src')))) { console.error('[ui-fit] web/dist 가 web/src 보다 오래됐습니다 — (cd web && npx vite build) 뒤에 다시 재세요.'); process.exit(2); }
+  const src = Math.max(newest(path.join(root, 'web/src')), ...['web/index.html', 'web/vite.config.js'].map((f) => { try { return fs.statSync(path.join(root, f)).mtimeMs; } catch { return 0; } }),
+    (() => { try { return newest(path.join(root, 'web/public')); } catch { return 0; } })());
+  if (!(built >= src)) { console.error('[ui-fit] web/dist 가 web 소스(src · index.html · vite.config.js · public)보다 오래됐습니다 — (cd web && npx vite build) 뒤에 다시 재세요.'); process.exit(2); }
 }
 
 (async () => {
@@ -89,11 +91,25 @@ function extreme(j) {
         const head = [...t.querySelectorAll('thead th')].map((h) => h.textContent.replace(/[↕↑↓]/g, '').trim())[0];
         let spill = 0;
         for (const td of t.querySelectorAll('tbody td')) if (td.scrollWidth > td.clientWidth + 1) spill++;
+        // 낱말 가운데 줄바꿈 — 글 조각(텍스트 노드)의 낱말(공백 · 구분 글자 . - _ / : , 로 나눈 마디)이 두 줄에 걸치면 센다(반증 2 ~ 5회차의 '8.0.3.0030' ⏎ '0' · 'exampl' ⏎ 'e.com' 부류)
+        const mid = [];
+        const walker = document.createTreeWalker(t.querySelector('tbody') || t, NodeFilter.SHOW_TEXT);
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          const txt = node.nodeValue || '';
+          const re = /\(?[^\s.\-_/:,(]+[.\-_/:,]?/g;   // 구분 글자 뒤와 여는 괄호 앞은 줄바꿈 자리로 친다
+          for (let m = re.exec(txt); m; m = re.exec(txt)) {
+            if (m[0].length < 2) continue;
+            const r = document.createRange();
+            r.setStart(node, m.index); r.setEnd(node, m.index + m[0].length);
+            const tops = new Set([...r.getClientRects()].filter((x) => x.width > 0).map((x) => Math.round(x.top)));
+            if (tops.size > 1) mid.push(m[0]);
+          }
+        }
         const sw0 = t.style.width, mw0 = t.style.minWidth;
         t.style.minWidth = '0px'; t.style.width = '1px';
         const minc = t.offsetWidth;   // 줄을 최대로 바꿨을 때의 폭
         t.style.width = sw0; t.style.minWidth = mw0;
-        return { head, over: t.scrollWidth - wr.clientWidth, seat: wr.clientWidth, minc, spill };
+        return { head, over: t.scrollWidth - wr.clientWidth, seat: wr.clientWidth, minc, spill, mid };
       });
       const txt = document.body.innerText;
       return { tables, docSW: document.documentElement.scrollWidth, docCW: document.documentElement.clientWidth, bad: ['undefined', 'NaN', '[object'].filter((k) => txt.includes(k)) };
@@ -101,8 +117,11 @@ function extreme(j) {
     const tag = `${mode}_${w}${collapsed ? '_col' : ''}`;
     const over = r.tables.filter((t) => t.over > 0);
     const spill = r.tables.reduce((a, t) => a + t.spill, 0);
+    const mids = r.tables.flatMap((t) => t.mid);
+    // 데모(현실 모양의 값)는 1280 이상에서 낱말 가운데 줄바꿈이 없어야 한다 — 극단값은 현실에 없는 긴 낱말이라 세기만 한다
+    if (mode === 'demo' && w >= 1280 && mids.length) fail = true;
     if (r.docSW > r.docCW || errs.length || r.bad.length || (w >= 1280 && over.length)) fail = true;
-    console.log(tag.padEnd(18), '문서', `${r.docSW}/${r.docCW}`, '넘친 표', over.length ? over.map((t) => `${t.head}:+${t.over}`).join(' ') : '없음', '칸 밖 글', spill,
+    console.log(tag.padEnd(18), '문서', `${r.docSW}/${r.docCW}`, '넘친 표', over.length ? over.map((t) => `${t.head}:+${t.over}`).join(' ') : '없음', '칸 밖 글', spill, '낱말 갈림', mids.length ? `${mids.length}(${[...new Set(mids)].slice(0, 4).join(' ')})` : 0,
       '최소 내용 폭(여유)', r.tables.map((t, i) => `${i < 5 ? `분해${i}` : t.head}:${t.minc}(${t.seat - t.minc})`).join(' '), '오류', errs.length, r.bad.join(','));
     if (SHOTS && (w === 1280 || w === 1440 || w === 400) && !collapsed) await p.screenshot({ path: `${SHOTS}/${tag}.png`, fullPage: true });
     await p.close();

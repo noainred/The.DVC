@@ -7,7 +7,7 @@
 // 레이아웃은 jsdom/SSR 이 재지 못해 Chromium(스크롤 막대 보임 — Playwright 기본은 막대를 숨긴다)으로 쟀다(측정 스크립트 scripts/ui-fit/realOsTables.cjs).
 //   표 자리: 1280 · 사이드바 펼침 · 막대 보임 951px · 분해 칸은 격자 상수에서(DIM_TRACK_MIN − DIM_CELL_INSET = 318 — 1369 · 1548 접힘 · 1719 등에서 실제로 그 폭).
 //   출처별 극단값(모든 수 다섯 자리 · 게스트 글자는 공백 · 구분 글자 없는 긴 글 · 넓은 글자 · 긴 커널 / vCenter API 판 · 분류 판은 현실의 가장 긴 모양)에
-//   브라우저 최소 글자 13px 를 겹친 최소 내용 폭: vCenter 921 · 분류 927 · 보고 그대로 934 · 미분류 695 · 어플라이언스 622 · 분해 295(글자 13px 없이는 906 · 906 · 914 · 681 · 622 · 290).
+//   브라우저 최소 글자 13px 를 겹친 최소 내용 폭: vCenter 913 · 분류 927 · 보고 그대로 934 · 미분류 695 · 어플라이언스 622 · 분해 295(글자 13px 없이는 896 · 906 · 914 · 681 · 622 · 290).
 //   표마다 '줄바꿈 칸 최소 폭 합 상한' = 자리 − 10 − (실측 최소 내용 폭 − 그때의 줄바꿈 칸 최소 폭 합) — 모든 행에서 본다. 칸을 더하거나 최소 폭을 키우면 다시 잰다.
 // 이 시험은 카드 본문 전체를 데이터로 그려 구조(래퍼 · 그려진 최소 폭 · 스타일 · 클래스 허용 목록 · 머리글)와 '보고 값이 그려지는가' 를 고정한다
 // (반증 2 · 3회차: 상수만 · 표 하나만 · 첫 행만 · 'nowrap' 글자만 보던 시험이 변이를 놓쳤다).
@@ -25,7 +25,7 @@ const SEAT = 951;
 const DIM_SEAT = DIM_TRACK_MIN - DIM_CELL_INSET;
 const MARGIN = 10;
 // 표별 '줄바꿈 칸 최소 폭 밖' 폭(실측 최소 내용 폭 − 그때의 줄바꿈 칸 최소 폭 합) — 머리글 · 순수 수 칸 · 극단값 마디가 차지한다
-const OTHER = { vc: 921 - 514, cls: 927 - 646, uncl: 695 - 406, smp: 934 - 658, app: 622 - 540, dim: 295 - 80 };
+const OTHER = { vc: 913 - 514, cls: 927 - 646, uncl: 695 - 406, smp: 934 - 658, app: 622 - 540, dim: 295 - 80 };
 
 const st = (o = {}) => ({ supported: 0, notLatestMinor: 0, minorUnknown: 0, editionUnknown: 0, prerelease: 0, standardEnded: 0, ended: 0, extendedKernel: 0, unknown: 0, ...o });
 const sample = (o = {}) => ({ familyName: 'Linux', distroName: 'Debian GNU/Linux', distroVersion: '12.7', prettyName: 'Debian GNU/Linux 12 (bookworm)', bitness: '64', architecture: 'X86',
@@ -33,10 +33,11 @@ const sample = (o = {}) => ({ familyName: 'Linux', distroName: 'Debian GNU/Linux
   kernels: [{ value: '6.1.0-25-amd64', count: 278 }], kernelsOmitted: 0, configOs: [{ value: 'Debian 12', count: 278 }], configOsOmitted: 0, ...o });
 const FULL = {
   demo: true,
-  total: { vms: 5000, templates: 100, poweredOn: 4000, detailed: 2000, toolsKnown: 5000, tools112: 3000, vapp: 50, managed: 7, cfgRead: 5100 },
+  total: { vms: 5000, templates: 100, poweredOn: 4000, detailed: 2000, toolsKnown: 5000, tools112: 3000, vapp: 50, managed: 7, cfgRead: 5100, extraDropped: 11, unparsedVms: 12, partialVms: 13 },
   noDetail: { notRead: 15 },
   generatedAt: Date.UTC(2026, 11, 2, 3, 4),
-  detailedAge: { d1: 1, d7: 2, older: 3, unknown: 0 },
+  detailedAge: { d1: 1, d7: 2, older: 3, unknown: 4 },
+  unparsed: ['raw-a', 'raw-b'], unparsedOmitted: 2,
   extraKeys: [{ key: 'fooKey', count: 3 }],
   samplesOmitted: 5,
   vcenters: [
@@ -58,20 +59,22 @@ const FULL = {
         points: [{ value: '24.04.1', count: 101 }], editions: [{ value: 'Server Edition Z', count: 7 }] },
       { version: '20.04 LTS', count: 165, poweredOn: 145, appliance: 0, configDiff: 0, configUnread: 0, status: st({ standardEnded: 165 }), end: '2025-05-31', ext: [{ name: 'ESM(Ubuntu Pro)', end: '2030-05-31' }],
         grade: 'indirect', notes: [], points: [], editions: [] },
-    ] }, { kind: 'alma', name: 'AlmaLinux', count: 2, versions: [
+      { version: null, count: 9, poweredOn: 8, appliance: 0, configDiff: null, configUnread: 0, status: st({ unknown: 9 }), grade: null, notes: [], points: [], editions: [] },
+    ], versionsOmitted: 4 }, { kind: 'alma', name: 'AlmaLinux', count: 2, versions: [
       { version: '9.2', count: 2, poweredOn: 1, appliance: 2, configDiff: 2, configUnread: 0, status: st(), end: '2032-05-31', latest: 9, grade: 'official', notes: [], points: [], editions: [] },
     ] }],
+    kindsOmitted: 6, unclassifiedOmitted: 7,
     unclassified: [{ name: 'Kylin Linux Advanced Server', version: '10.1.2', count: 3737, poweredOn: 3333, appliance: 0, reported: [{ value: 'Kylin Linux Advanced Server V10 (Lance)', count: 37 }], reportedOmitted: 0 }],
   },
   otherBreakdown: { population: { missing: 1205, reported: 1944 },
-    vcenter: [{ value: 'vc1', missing: 122, reported: 139 }], esxi: [{ value: '7.0.2', missing: 474, reported: 104 }], tools: [{ value: '12.3', missing: 436, reported: 345 }],
+    vcenter: [{ value: 'vc1', missing: 122, reported: 139 }, { value: null, missing: 5, reported: 1 }], vcenterOmitted: 8, esxi: [{ value: '7.0.2', missing: 474, reported: 104 }], tools: [{ value: '12.3', missing: 436, reported: 345 }],
     hw: [{ value: 'vmx-13', missing: 260, reported: 389 }], configFamily: [{ value: 'linux', missing: 842, reported: 1338 }] },
 };
 
 const unescape = (x) => x.replace(/&gt;/g, '>').replace(/&lt;/g, '<').replace(/&quot;/g, '"').replace(/&#x27;/g, "'").replace(/&amp;/g, '&');
 const attr = (a, k) => (a.match(new RegExp(`\\s${k}="([^"]*)"`)) || [])[1];
 const styleMap = (s) => Object.fromEntries((s || '').split(';').filter(Boolean).map((kv) => { const i = kv.indexOf(':'); return [kv.slice(0, i), kv.slice(i + 1)]; }));
-const strip = (h) => unescape(h.replace(/<wbr\/>/g, '').replace(/<[^>]+>/g, ''));
+const strip = (h) => unescape(h.replace(/<wbr\/>/g, '').replace(/<[^>]+>/g, '')).replace(/\u00A0/g, ' ');
 /** 그린 HTML 에서 표를 꺼낸다 — 바깥 래퍼 · 표 속성 · 행 · 머리글 · 본문 */
 function tablesOf(html) {
   return [...html.matchAll(/(<div[^>]*>)?<table([^>]*)>([\s\S]*?)<\/table>/g)].map((m) => {
@@ -137,13 +140,15 @@ function audit(t, seat, numHeadMax = 70) {
           const fine = /^</.test(td.text) ? k > 0 && k < 1 : /^>/.test(td.text) ? k > 99 && k < 100 : Math.round(k) === p;
           if (!fine) bad.push(`비율 칸 '${td.text}' 열쇠 '${key}'`);
         } else {
-          const want = /^읽은 /.test(td.text) ? nums[nums.length - 1] : nums[0];
+          const want = nums[0];   // 첫 줄의 수가 그 칸의 값이다(둘째 줄은 설명 — 못 읽음 · 읽은 N대 중)
           if (Number(key) !== want) bad.push(`수 칸 '${td.text}' 열쇠 '${key}'(기대 ${want})`);
         }
       }
-      if (tab && !right && td.sort !== undefined) {
+      const blankText = ['—', '못 읽음', '버전 모름'].includes(td.text);
+      if (blankText && td.sort !== undefined && !(td.sort === '' || td.sort === '—')) bad.push(`빈 칸 '${td.text}' 열쇠 '${td.sort}' — 정렬 맨 뒤로 가지 않는다`);
+      if (tab && !right && td.sort !== undefined && !blankText) {
         const want = versionSortKey(td.text);
-        if (!(td.sort === want || (td.text === '—' && (td.sort === '' || td.sort === '—')))) bad.push(`판 칸 '${td.text}' 열쇠 '${td.sort}'(기대 '${want}')`);
+        if (td.sort !== want) bad.push(`판 칸 '${td.text}' 열쇠 '${td.sort}'(기대 '${want}')`);
       }
       // 순수 수는 한 줄이면 된다 — 글자가 섞일 수 있는 칸(‘23’ 이 ‘읽은 100대 중 5’ 가 되기도 하는 칸)은 WRAP_NUM 이어도 좋다. 다른 스타일 키는 위 허용 목록이 막는다.
       if (right && PURE_NUMBER.test(td.text)) { if (td.style && !ok) bad.push(`순수 수 칸 스타일 '${td.text}' ${td.style}`); continue; }
@@ -189,6 +194,19 @@ describe('실제 OS 카드 — 본문 전체를 그려서', () => {
     expect(dims.length).toBe(5);
     const plan = [[byHead(ts, 'vCenter'), SEAT, OTHER.vc], [byHead(ts, '종류'), SEAT, OTHER.cls], [ts.find((t) => t.head[0] === '보고된 이름' && t.head[1] === '버전 ·빌드'), SEAT, OTHER.uncl],
       [ts.find((t) => t.head[0] === '보고된 이름' && t.head[1] === '배포판 ·계열'), SEAT, OTHER.smp], [byHead(ts, '제품'), SEAT, OTHER.app], ...dims.map((d) => [d, DIM_SEAT, OTHER.dim, 26])];
+    // 머리글 목록 · 정렬 없는 머리글을 그대로 고정 — 열을 더하면 예산을 다시 재야 한다(반증 5회차: 열 추가 · 정렬 끄기를 놓쳤다)
+    const HEADS = [
+      [plan[0][0], ['vCenter', '판', 'VM ·템플릿', '켜짐', 'Tools실행', 'Tools11.2+', '보고있음', '보고율', '제품정보', '시스템VM', '수집 상태'], []],
+      [plan[1][0], ['종류', '버전', 'VM', '켜짐', '어플라이언스', '지원 상태(일반 VM)', '기한', '설정값과다름', '세부(상위)'], ['지원 상태(일반 VM)', '세부(상위)']],
+      [plan[2][0], ['보고된 이름', '버전 ·빌드', '보고된 전체 이름(상위)', 'VM', '켜짐', '어플라이언스'], ['보고된 전체 이름(상위)']],
+      [plan[3][0], ['보고된 이름', '배포판 ·계열', '버전', '아키텍처', 'VM', '켜짐', 'vCenter', 'vCenter 설정값(상위)', '커널 · 빌드(상위)'], ['vCenter 설정값(상위)', '커널 · 빌드(상위)']],
+      [plan[4][0], ['제품', '제조사', '판', 'VM', 'Tools 보고 OS'], ['Tools 보고 OS']],
+      ...dims.map((d) => [d, ['값', '없음', '있음', '없음비율'], []]),
+    ];
+    for (const [t, heads, nosort] of HEADS) {
+      expect(t.head, heads.join('|')).toEqual(heads);
+      expect(t.ths.filter((h) => /data-nosort/.test(h.attrs)).map((h) => strip(h.inner).trim()), heads[0]).toEqual(nosort);
+    }
     expect(numColumnsTabular(plan[0][0], ['판', 'Tools실행', 'Tools11.2+', '시스템VM'])).toEqual([]);
     expect(numColumnsTabular(plan[1][0], ['버전', '설정값과다름'])).toEqual([]);
     expect(numColumnsTabular(plan[2][0], ['버전 ·빌드'])).toEqual([]);
@@ -207,20 +225,29 @@ describe('실제 OS 카드 — 본문 전체를 그려서', () => {
       expect(html, label).toMatch(new RegExp(`<div class="label">${label}</div><div class="value"[^>]*>${value}</div>`));
     }
     for (const s of [`${reasonText('notRead', FULL.collect, true)} 15`,
-      'Tools 가 보고한 OS 종류 · 버전(보고 그대로) 5가지 · 상한으로 5가지 생략(파일에도 없음)', '하루 안 1 · 1~7일 2 · 7일 넘음 3', '문서에 없는 키: fooKey(3)', `기준 시각 ${at(FULL.generatedAt)}`]) expect(text, s).toContain(s);
+      'Tools 가 보고한 OS 종류 · 버전(보고 그대로) 5가지 · 상한으로 5가지 생략(파일에도 없음)', '하루 안 1 · 1~7일 2 · 7일 넘음 3 · 시각 미상 4', '문서에 없는 키: fooKey(3)', `기준 시각 ${at(FULL.generatedAt)}`, '켜짐 4,000', '판을 아는 VM 5,000', '시스템 VM 7',
+      '상한 · 이름 형식으로 버린 모르는 키 11개(파일에도 없음)', '형식을 읽지 못한 보고 12건 · 일부만 읽은 보고 13건 — 원문 2가지는 내려받은 파일에 있고, 상한으로 2가지는 파일에도 없습니다.',
+      '원인 미상 분해 원인 미상 1,205대 · 같은 조건에서 보고 있음 1,944대', '보고 있는 VM 8,005대 · 2종류 · 상한으로 6종류 생략', 'Ubuntu 4개', '1가지 · 상한으로 7가지 생략']) expect(text, s).toContain(s);
+    for (const [label, value] of [['지원 종료', '0'], ['지원 중', '4,101'], ['판정 보류', '0'], ['분류하지 못함', '3,737']]) expect(html, label).toMatch(new RegExp(`<div class="label">${label}</div><div class="value"[^>]*>${value}</div>`));
+    expect(text).toContain('기준 없음 0 · 마이너 모름 0 · 에디션 모름 0 · 시험판 0');
     expect(html).toContain(`minmax(min(100%, ${DIM_TRACK_MIN}px), 1fr)`);
     expect(html).toContain(`padding:8px ${(DIM_CELL_INSET - 2) / 2}px`);
     expect(html).toContain('border:1px solid');
   });
 
   it('vCenter별 수집 현황 — 값', () => {
-    for (const s of ['vcenter-ap-northeast-01', '8.0.3.00300', '12,303', '11,007', '10,011 (못 읽음 13)', '9,013 (못 읽음 13)', '8,017', '65%', '1,019', '23', 'auto 폴백 — 접속 실패로 데모 데이터로 채움(실측 아님)',
-      'vcsa-very-long-fqdn-name-01.corp.subsidiary.example.com', '7.0.3', '읽은 100대 중 5', '데모 데이터(수집 상태 없음)', '>99%']) expect(text, s).toContain(s);
+    for (const s of ['vcenter-ap-northeast-01', '8.0.3.00300', '12,303', '11,007', '10,011못 읽음 13', '9,013못 읽음 13', '8,017', '65%', '1,019', '23', 'auto 폴백 — 접속 실패로 데모 데이터로 채움(실측 아님)',
+      'vcsa-very-long-fqdn-name-01.corp.subsidiary.example.com', '7.0.3', '5읽은 100대 중', '데모 데이터(수집 상태 없음)', '>99%']) expect(text, s).toContain(s);
     expect(html).toContain('8.<wbr/>0.<wbr/>3.<wbr/>00300');
     expect(html).toContain('6.<wbr/>1.<wbr/>0-<wbr/>25-<wbr/>amd64 <wbr/>(278대)');   // 커널도 정한 자리에서만
     const t = byHead(ts, 'vCenter');
-    expect(t.rows[0].map((c) => c.text)).toEqual(['vcenter-ap-northeast-01', '8.0.3.00300', '12,303', '11,007', '10,011 (못 읽음 13)', '9,013 (못 읽음 13)', '8,017', '65%', '1,019', '23', 'auto 폴백 — 접속 실패로 데모 데이터로 채움(실측 아님)']);
-    expect(t.rows[1].map((c) => c.text)).toEqual(['vcsa-very-long-fqdn-name-01.corp.subsidiary.example.com', '7.0.3', '200', '150', '140', '120', '199', '>99%', '3', '읽은 100대 중 5', '데모 데이터(수집 상태 없음)']);
+    expect(t.rows[0].map((c) => c.text)).toEqual(['vcenter-ap-northeast-01', '8.0.3.00300', '12,303', '11,007', '10,011못 읽음 13', '9,013못 읽음 13', '8,017', '65%', '1,019', '23', 'auto 폴백 — 접속 실패로 데모 데이터로 채움(실측 아님)']);
+    expect(t.rows[1].map((c) => c.text)).toEqual(['vcsa-very-long-fqdn-name-01.corp.subsidiary.example.com', '7.0.3', '200', '150', '140', '120', '199', '>99%', '3', '5읽은 100대 중', '데모 데이터(수집 상태 없음)']);
+    // 수와 설명은 줄을 나눠 정한 모양으로 — 설명 안에서는 줄을 바꾸지 않는다(반증 5회차: '110 (못 읽음' ⏎ '3)' · '읽은 140대 중' ⏎ '5')
+    expect(t.rows[0][4].inner).toBe('10,011<div class="muted" style="font-size:11px">못 읽음 13</div>');
+    expect(t.rows[1][9].inner).toBe('5<div class="muted" style="font-size:11px">읽은 100대 중</div>');
+    // 이름은 구분 글자 뒤에서만 줄바꿈 자리(반증 5회차: FQDN 이 'exampl' ⏎ 'e.com' 으로 갈렸다)
+    expect(t.rows[1][0].inner).toContain('vcsa-<wbr/>very-<wbr/>long-<wbr/>fqdn-<wbr/>name-<wbr/>01.<wbr/>corp.<wbr/>subsidiary.<wbr/>example.<wbr/>com');
   });
 
   it('보고 그대로 — 값 · 계열 줄 · 아키텍처 두 줄 · 정렬 열쇠', () => {

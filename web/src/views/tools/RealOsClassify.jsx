@@ -9,7 +9,7 @@ import {
   n, versionSortKey, topText, lifeBadges, lifeDateParts, lifeSortKey, configDiffText, DIM_TEXT, dimValueText, missRateText, gradeText, sumOrNull, GRADE_NOTE,
   WRAP_CELL, WRAP_HEAD, WRAP_NUM, objRows,
 } from './realOsProbeText.js';
-import { BreakText, DateText } from './realOsCells.jsx';
+import { BreakText, DateText, NameText } from './realOsCells.jsx';
 
 const DIM_ORDER = ['vcenter', 'esxi', 'tools', 'hw', 'configFamily'];
 const DIM_VIEW = 10;
@@ -37,7 +37,7 @@ function DimTable({ dim, items, omitted, vcNames }) {
         <tbody>
           {items.map((e, i) => (
             <tr key={`${dim}-${e.value ?? ''}-${i}`}>
-              <td style={{ ...WRAP_CELL, minWidth: 80 }} className={e.value == null ? 'muted' : ''} data-sort={e.value == null ? '—' : undefined}>{dimValueText(dim, e.value, vcNames)}</td>
+              <td style={{ ...WRAP_CELL, minWidth: 80 }} className={e.value == null ? 'muted' : ''} data-sort={e.value == null ? '—' : undefined}><NameText text={dimValueText(dim, e.value, vcNames)} /></td>
               <td className="right tabular" data-sort={e.missing}><b>{n(e.missing)}</b></td>
               <td className="right tabular" data-sort={e.reported}>{n(e.reported)}</td>
               <td className="right tabular" data-sort={e.missing + e.reported > 0 ? e.missing / (e.missing + e.reported) : '—'}>{missRateText(e)}</td>
