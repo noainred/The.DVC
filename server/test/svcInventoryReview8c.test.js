@@ -306,14 +306,22 @@ test('D9: 수집기 · 엣지 정제 · 판정 — 태그를 읽을 때의 VM �
   assert.equal(Object.hasOwn(sanitizeTagInv({ ...base, tagVms: ['vm-1'] }).value, 'tagVmsTruncated'), false);
 });
 
-test('D9(반증 2회차 2): 태그를 읽은 때의 VM 목록은 상시 폴링 응답(롤업 sites — /vcenters · /overview)에 싣지 않는다', async () => {
+test('D9(반증 2회차 2 → 후속): 태그 인벤토리(tagInv)는 통째로 상시 폴링 응답(롤업 sites — /vcenters · /overview)에 싣지 않는다', async () => {
   const { scopedRollups } = await import('../src/store.js');   // 전체 롤업과 같은 rollupsOf 를 탄다(범위 계정용 공개 진입점)
-  const vc = { id: 'vc-a', name: 'a', location: { region: 'r' }, tagInv: { tagsAt: 1, tags: [], vmTags: {}, tagVms: ['vm-1', 'vm-2'], tagVmsTruncated: true } };
-  const r = scopedRollups({ vcenters: [vc], hosts: [], vms: [], datastores: [], networks: [], alarms: [] }, new Set(['vc-a']));
+  const tagInv = { tagsAt: 1, categories: [{ name: 'Service' }], tags: [{ name: 'ERP', cat: 0 }], vmTags: { 'vm-1': [0] }, tagVms: ['vm-1', 'vm-2'], tagVmsTruncated: true };
+  const vc = { id: 'vc-a', name: 'a', status: 'connected', location: { region: 'r' }, tagInv };
+  const vcNoTag = { id: 'vc-b', name: 'b', status: 'connected', location: { region: 'r' } };
+  const r = scopedRollups({ vcenters: [vc, vcNoTag], hosts: [], vms: [], datastores: [], networks: [], alarms: [] }, new Set(['vc-a', 'vc-b']));
+  for (const site of r.sites) {
+    assert.equal(Object.hasOwn(site, 'tagInv'), false, `${site.id}: sites 에 tagInv 키 자체가 없다`);
+    assert.ok(site.metrics, `${site.id}: metrics 는 그대로 붙는다`);
+  }
   const site = r.sites.find((x) => x.id === 'vc-a');
-  assert.ok(site.tagInv, '나머지 태그 인벤토리는 그대로');
-  assert.equal(site.tagInv.tagVms, undefined); assert.equal(site.tagInv.tagVmsTruncated, undefined);
-  assert.deepEqual(vc.tagInv.tagVms, ['vm-1', 'vm-2'], '판정용 원본(스냅샷 vcenters)은 건드리지 않는다');
+  assert.equal(site.name, 'a'); assert.equal(site.status, 'connected'); assert.deepEqual(site.location, { region: 'r' }, '나머지 vCenter 필드는 그대로');
+  assert.equal(vc.tagInv, tagInv, '판정용 원본(스냅샷 vcenters)은 같은 객체 그대로');
+  assert.deepEqual(vc.tagInv.tagVms, ['vm-1', 'vm-2']); assert.deepEqual(vc.tagInv.vmTags, { 'vm-1': [0] });
+  assert.equal(Object.hasOwn(vc, 'metrics'), false, '원본 vCenter 객체에 metrics 를 붙이지 않는다(사본에만)');
+  // 실제 /vcenters · /overview 핸들러(목 스냅샷 · 전체 · 범위 계정)는 test/rollupSitesTagInv3740.test.js 가 본다.
 });
 
 test('D9: 태그 수집기(refreshTagInv)를 실제로 불러 — 읽은 때의 VM 목록을 남기고, 예산으로 잘려 직전 연결을 지킬 때는 목록도 직전 그대로', async () => {

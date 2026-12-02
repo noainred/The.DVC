@@ -1024,14 +1024,19 @@ function rollupsOf(snap, { scoped = false } = {}) {
   // 한 번만 계산해 Map으로 조회한다.
   const vcRollup = byKey('vcenter');
   const vcMetrics = new Map(vcRollup.map((x) => [x.key, x]));
-  // 서비스 인벤토리 8차 보강(반증 2회차 2): 태그를 읽은 때의 VM 목록(tagInv.tagVms)은 판정용 내부 자료 — 상시 폴링 응답(/vcenters 60초 · /overview 15초)의
-  //   sites 에는 싣지 않는다(목 20 vCenter 기준 원문 +13.6% · gzip +31%). 나머지 tagInv 는 지금까지와 같다.
-  const sites = snap.vcenters.map((vc) => ({ ...vc, ...(vc.tagInv?.tagVms ? { tagInv: withoutTagVms(vc.tagInv) } : {}), metrics: vcMetrics.get(vc.id) }));
+  // 서비스 인벤토리 8차 보강 후속: 태그 인벤토리(tagInv)는 통째로 sites 에 싣지 않는다 — 상시 폴링 응답(/vcenters App 60초 · vCenter 화면 15초 ·
+  //   /overview 15초)이 이 sites 를 그대로 내보낸다. 목 20 vCenter · 5,991 VM 실측 /vcenters 476,434B 중 tagInv 396,888B(83%).
+  //   sites 의 tagInv 를 읽는 곳은 0건(웹 · 공개 API 투사 · /platform/summary · 엣지 · pyportal 전수 확인). 판정은 전부 원본 snap.vcenters[].tagInv 에서
+  //   읽는다(태그 점검 · 서비스 인벤토리 · 검색 색인 · VM 내보내기 · 비용 · Veeam · 현장 점검) — 원본은 건드리지 않는다(v3.70.0 의 tagVms 만 빼기를 넓혔다).
+  const sites = snap.vcenters.map((vc) => {
+    const { tagInv: _drop, ...rest } = vc;
+    rest.metrics = vcMetrics.get(vc.id);
+    return rest;
+  });
 
   return { global, byRegion: byKey('region'), sites };
 }
 
-const withoutTagVms = (ti) => { const { tagVms: _drop, tagVmsTruncated: _t, ...rest } = ti; return rest; };
 const round = (v, d) => Number(v.toFixed(d));
 // v2.595(감사 WT-01): 사용량을 읽을 수 있는 호스트가 하나도 없으면 사용률은 '0%' 가 아니라 모른다(null).
 const pctOrNull = (used, total) => (total > 0 ? Math.round((used / total) * 100) : null);
