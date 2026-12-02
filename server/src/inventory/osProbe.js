@@ -520,8 +520,11 @@ export function buildClassify(entries, now = Date.now(), { noteMax = NOTE_MAX, f
     if (!id.kind) {
       if (!appliance) summary.unclassified += 1;
       const key = JSON.stringify([id.kindName, id.version ?? '']);
-      const u = unclassified.get(key) || { key, name: id.kindName, version: id.version, family: id.family, count: 0, poweredOn: 0, appliance: 0, old: 0, ageUnknown: 0, reported: new Map(), alloc: withAlloc ? zeroAlloc() : null };
+      const u = unclassified.get(key) || { key, name: id.kindName, version: id.version, family: id.family, count: 0, poweredOn: 0, appliance: 0, old: 0, ageUnknown: 0, configDiff: 0, configUnread: 0, reported: new Map(), alloc: withAlloc ? zeroAlloc() : null };
       u.count += 1; if (on) u.poweredOn += 1; if (appliance) u.appliance += 1; if (old) u.old += 1; if (ageUnknown) u.ageUnknown += 1;
+      // v3.73: 분류 못 한 이름도 '설정값과 다름 · 비교 못 함' 을 센다(합계 표 · 목록 칩이 같은 수). 판정 코어는 모르는 배포판을 단정하지 않으므로(configDiffers null —
+      //   반증 D 2회차에 B6 '다름' 을 되돌림) 지금은 비교 못 함으로만 들어간다 — 코어가 판정을 넓히면 이 칸이 그대로 받는다.
+      if (diff === true) u.configDiff += 1; else if (diff == null) u.configUnread += 1;
       if (u.alloc) addAlloc(u.alloc, alloc);
       bump(u.reported, id.reported, 1);
       unclassified.set(key, u);
@@ -595,7 +598,7 @@ export function buildClassify(entries, now = Date.now(), { noteMax = NOTE_MAX, f
     };
   });
   const un = topList(unclassified, UNCLASSIFIED_MAX, (u) => putTop({ name: u.name, version: u.version, family: u.family, count: u.count, poweredOn: u.poweredOn, appliance: u.appliance, old: u.old, ageUnknown: u.ageUnknown,
-    ...(u.alloc ? { alloc: allocOut(u.alloc, u.count) } : {}) }, 'reported', u.reported));
+    ...(u.alloc ? { alloc: allocOut(u.alloc, u.count), configDiff: u.configDiff, configUnread: u.configUnread } : {}) }, 'reported', u.reported));
   // v3.71(반증 A — 4단계): 상한(종류 KIND_MAX · 분류 못 한 이름 UNCLASSIFIED_MAX)으로 목록에서 잘린 것의 **합** — 표의 행 합이 합계와 같게(조용히 빠지지 않게).
   //   버전 행 상한(KIND_VER_MAX)은 종류 행 수 · 자원이 이미 전부라 합에 빠짐이 없다.
   const restKinds = kindAll.slice(KIND_MAX);
@@ -609,7 +612,7 @@ export function buildClassify(entries, now = Date.now(), { noteMax = NOTE_MAX, f
       for (const [x, c] of Object.entries(k.status)) st[x] += c;
       if (al && k.alloc) mergeAlloc(al, k.alloc);
     }
-    for (const u of restUn) { count += u.count; appliance += u.appliance; if (al && u.alloc) mergeAlloc(al, u.alloc); }
+    for (const u of restUn) { count += u.count; appliance += u.appliance; configDiff += u.configDiff; configUnread += u.configUnread; if (al && u.alloc) mergeAlloc(al, u.alloc); }
     omitted = { kinds: restKinds.length, names: restUn.length, count, configDiff, configUnread, appliance, status: st, ...(al ? { alloc: allocOut(al, count) } : {}) };
   }
   return { asOf: LIFECYCLE_AS_OF, summary: sumAll ? { ...summary, alloc: allocOut(sumAll, summary.vms) } : summary, kinds: kindsOut, kindsOmitted: Math.max(0, kindAll.length - KIND_MAX), unclassified: un.items, unclassifiedOmitted: un.omitted,

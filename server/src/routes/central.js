@@ -76,6 +76,8 @@ import { commitVmSeries, setVmSeriesMeta } from '../vmseries/db.js';   // v2.510
 import { loadVmSeriesSettings, vmSeriesSettingsLoadError } from '../vmseries/settings.js';
 import { commitCurUser } from '../curuser/db.js';                     // v2.520: '현재 사용자' push 수신
 import { load as loadCurUserSettings, curUserSettingsLoadError } from '../curuser/settings.js';
+import { loadOsScanSettings, osScanWriteRefusal } from '../inventory/osScanner.js';   // v3.73 실제 OS 5단계 — 엣지 게스트 조회 설정 배포
+import { receiveOsScanFromEdge } from '../central/osScanEdge.js';   // 〃 — 엣지 게스트 조회 결과 수신(정제 · 소유 · 병합)
 import { recordCurUserActivity } from '../curuser/activityLog.js';
 import { load as loadGuestDiskSettings } from '../guestdisk/settings.js';
 import { sanitizeGuestDiskVms, splitVmsByOwner } from '../guestdisk/analyze.js';
@@ -1399,6 +1401,43 @@ centralRouter.get('/curuser-config', requireCentral(), (req, res) => {
     },
     vcenters: [...mine], ...(held ? { vcentersHeld: true } : {}), ...(expired ? { vcentersHeldExpired: true } : {}),
   });
+});
+
+
+// v3.73(실제 OS 5단계 — 설계 docs/design/real-os/README.md §4 ②): 엣지 게스트 조회 설정 배포. 엣지가 주기적으로 GET.
+//   범위(scope)가 특정 vCenter 인데 그것이 이 엣지의 vCenter 가 아니면 이 엣지에는 꺼짐으로 내려준다(다른 법인 id 는 싣지 않는다).
+//   설정 파일을 못 읽는 중이면 503(엣지는 직전 설정 유지 — 기본값(꺼짐)을 내려보내지 않는다).
+centralRouter.get('/os-scan-config', requireCentral(), (req, res) => {
+  if (settingsUnreadable(res, () => { const r = osScanWriteRefusal(); return r ? { at: Date.now(), reason: r.reason } : null; }, '실제 OS 스캔')) return;
+  const agent = String(req.centralAuth.agent || req.query.agent || '').trim().toLowerCase();
+  const s = loadOsScanSettings();
+  const scopeAll = !s.scope || s.scope === 'all';
+  const inScope = scopeAll || edgeVcenterSet(agent).has(String(s.scope));
+  res.json({ ok: true, settings: { enabled: !!s.enabled && inScope, intervalMin: s.intervalMin, maxVms: s.maxVms, rescanDays: s.rescanDays, concurrency: s.concurrency, scope: scopeAll || !inScope ? 'all' : String(s.scope) } });
+});
+
+// v3.73(실제 OS 5단계): 엣지가 로컬에서 조회한 게스트 OS 결과 수신(BIG_JSON — index.js). 정제 · 소유 확인 · 병합은 central/osScanEdge.js.
+//   소유: 등록부에 site 로 등록된 vCenter 이고(direct · 미등록은 거부) 개별 토큰이면 이 엣지가 소유한 것만 · 데모 vCenter 는 거부. 거부한 vCenter 는 응답에.
+centralRouter.post('/os-scan', requireCentral(), (req, res) => {
+  const b = req.body && typeof req.body === 'object' ? req.body : {};
+  const agent = req.centralAuth.agent || strAgent(b.agent);
+  if (!agent) return res.status(400).json({ ok: false, reason: 'agent가 필요합니다.' });
+  if (b.records != null && !Array.isArray(b.records)) return res.status(400).json({ ok: false, reason: 'records 는 배열이어야 합니다.' });
+  // 소유 = 그 vCenter 의 인벤토리를 올리는 엣지(중앙 인벤토리 캐시 — TOFU · 관리자 지정). 다른 엣지가 소유한 vCenter 는 **토큰 종류와 무관하게** 거부한다
+  //   (반증 D 2회차 A1: 등록부에는 remoteAgent 칸이 저장되지 않는다 — 그 칸으로 본 1차 수정은 실제 설치본에서 돌지 않았다. 공유 토큰 엣지가 남의 위임 vCenter 결과를 덮었다).
+  //   사유는 vCenter 마다 응답 · 상태에(site: 등록부 사이트 위임 아님 · owner: 다른 엣지 소유 · mock: 데모).
+  const owners = new Map(listInventory().map((e) => [String(e.vcenterId), String(e.agent || '').trim().toLowerCase()]));
+  const agentLower = String(agent).trim().toLowerCase();
+  const denied = (id) => {
+    if (edgeVcWriteDenied(id, { requireSite: true })) return 'site';
+    const o = owners.get(id);
+    return o && o !== agentLower ? 'owner' : null;
+  };
+  let r;
+  try { r = receiveOsScanFromEdge({ agent, body: b, denied }); }
+  catch (e) { return res.status(500).json({ ok: false, reason: `실제 OS 결과 반영 실패: ${String(e?.message || e).slice(0, 200)}` }); }
+  if (r.kept || r.rejected.length || r.unknownVm || r.overLimit) console.log(`[central] 실제 OS 수신: agent=${capStr(agent, 64)} chunk=${Number(b.chunk) || 0}/${Number(b.chunks) || 1} 받음=${r.records} 반영=${r.kept}${r.rejected.length ? ` 거부=${r.rejected.map((x) => capStr(x, 64)).join(',')}` : ''}${r.unknownVm ? ` 스냅샷에 없는 VM=${r.unknownVm}` : ''}${r.clamped ? ` 시각 자름=${r.clamped}` : ''}${r.overLimit ? ` 상한 초과 버림=${r.overLimit}` : ''}`);
+  res.json(r);
 });
 
 // 실시간 스파이크 수집 설정 배포(v2.510) — 엣지가 주기적으로 GET. 이 엣지가 수집하는(인벤토리 소유)

@@ -1,6 +1,6 @@
 # 환경변수 레퍼런스 (자동 생성)
 
-`server/src` 가 실제로 읽는 환경변수 **770개**를 코드에서 추출한 목록이다.
+`server/src` 가 실제로 읽는 환경변수 **777개**를 코드에서 추출한 목록이다.
 설치본에서는 `/etc/vmware-portal/portal.env` 에 `KEY=값` 으로 넣고 서비스를 재시작한다.
 
 - 생성: `node scripts/env-doc.mjs` (마지막 갱신 2026-12-02)
@@ -55,7 +55,7 @@
 | `WAN_TLS_CA_FILE` | `''` | ✅ | util/resilientFetch.js |
 | `WAN_TLS_INSECURE` | `기본 적용('true' 로 끄기)` | ✅ | util/resilientFetch.js |
 
-## 공통 (245)
+## 공통 (246)
 
 | 키 | 기본값 | 예시 | 정의 위치 |
 |---|---|---|---|
@@ -65,6 +65,7 @@
 | `AGENT_PUSH_CURUSER` | `기본 적용('false' 로 끄기)` |  | config.js |
 | `AGENT_PUSH_GUESTDISK` | `기본 적용('false' 로 끄기)` |  | config.js |
 | `AGENT_PUSH_INVENTORY` | `기본 적용('false' 로 끄기)` |  | config.js |
+| `AGENT_PUSH_OSSCAN` | `기본 적용('false' 로 끄기)` |  | config.js |
 | `AGENT_PUSH_VMSERIES` | `기본 적용('false' 로 끄기)` |  | config.js |
 | `AGENT_SCAN_INTERVAL_MS` | `3600000` | ✅ | config.js |
 | `AUDIT_MAX` | `20000` |  | audit.js |
@@ -479,7 +480,7 @@
 | `UPGRADE_TLS_INSECURE` | `기본 적용('true' 로 끄기)` |  | upgrade/upgradeAgent.js |
 | `UPGRADE_VERSIONS_MAX_BYTES` | `1048576` |  | upgrade/versionsDoc.js |
 
-## 엣지 에이전트 (54)
+## 엣지 에이전트 (60)
 
 | 키 | 기본값 | 예시 | 정의 위치 |
 |---|---|---|---|
@@ -505,10 +506,15 @@
 | `AGENT_IDRAC_SCAN_POLL_MS` | `5000` |  | agent/idracScanWorker.js |
 | `AGENT_LINKCHECK` | `''` |  | agent/linkCheckWorker.js |
 | `AGENT_LOGQ_POLL_MS` | `4000` |  | agent/logQueryWorker.js |
+| `AGENT_OSSCAN_CHUNK_BYTES` | `700000` |  | agent/osScanPush.js |
+| `AGENT_OSSCAN_CONFIG_PULL_MS` | `600000` |  | agent/osScanConfigPull.js |
+| `AGENT_OSSCAN_PUSH_CHECK_MS` | `120000` |  | agent/osScanPush.js |
+| `AGENT_OSSCAN_PUSH_FULL_MS` | `3600000` |  | agent/osScanPush.js |
+| `AGENT_OSSCAN_PUSH_TIMEOUT_MS` | `60000` |  | agent/osScanPush.js |
 | `AGENT_PARTFAULT_CONFIG_PULL_MS` | `600000` |  | agent/partFaultConfigPull.js |
 | `AGENT_PING_POLL_MS` | `4000` |  | agent/pingWorker.js |
 | `AGENT_PUSH_FLEET` | `기본 적용('false' 로 끄기)` |  | agent/fleetPush.js |
-| `AGENT_PUSH_GZIP` | `기본 적용('false' 로 끄기)` |  | agent/curUserPush.js, agent/fleetPush.js 외 4 |
+| `AGENT_PUSH_GZIP` | `기본 적용('false' 로 끄기)` |  | agent/curUserPush.js, agent/fleetPush.js 외 5 |
 | `AGENT_PUSH_TIMEOUT_MS` | `60000` |  | agent/fleetPush.js, agent/inventoryPush.js |
 | `AGENT_SVC_STATUS` | `''` |  | agent/svcStatusWorker.js |
 | `AGENT_VEEAM_RUN_POLL_MS` | `5000` |  | agent/veeamRunWorker.js |
@@ -521,6 +527,7 @@
 | `EDGE_ADVERTISE_URL` | `''` | ✅ | agent/selfRegister.js |
 | `ISIDU_CONFIG_PULL_MS` | `300000` |  | agent/isiduConfigPull.js |
 | `LASTGOOD_HOLD_MS` | `21600000` |  | agent/inventoryPush.js, central/inventory.js 외 2 |
+| `OSSCAN_LOCAL` | `''` |  | agent/osScanConfigPull.js |
 | `SANSW_CONFIG_PULL_MS` | `300000` |  | agent/sanSwitchConfigPull.js |
 | `SVCMON_CONFIG_FAIL_BACKOFF_MS` | `1800000` |  | agent/svcmonConfigPull.js |
 | `SVCMON_CONFIG_PULL` | `기본 적용('false' 로 끄기)` |  | agent/svcmonConfigPull.js |
@@ -959,4 +966,4 @@
 
 ---
 
-예시 파일(`packaging/offline/portal.env.example`)에 있는 키: 85 / 770
+예시 파일(`packaging/offline/portal.env.example`)에 있는 키: 85 / 777

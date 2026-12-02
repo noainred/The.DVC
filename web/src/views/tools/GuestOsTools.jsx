@@ -17,6 +17,7 @@ import { allocText } from '../summaryAllocText.js';   // v3.28.1: 할당 vCPU �
 import { saveBlob } from '../../util/saveBlob.js';   // v3.17.5: 내려받기는 공용 헬퍼 하나(즉시 revoke · 문서 밖 click 금지)
 import { unreadMarkOf, unreadKind, saveLockedByUnread, shouldReseed } from '../settingsUnread.js';   // 112회차: 못 읽은 동안의 기본값 폼으로 저장하지 않는다
 import { SettingsUnreadBanner } from '../SettingsUnreadBanner.jsx';
+import { osScanEdgeLines, osScanMissingLines } from './realOsScanText.js';   // v3.73 실제 OS 5단계 — 엣지 조회 상태 줄
 
 // v3.13.7 설정 칸 한 묶음(이름 · 칸 · 단위) — 줄이 바뀌어도 함께 움직인다
 const FIELD = { alignItems: 'center', gap: 6, whiteSpace: 'nowrap' };
@@ -259,7 +260,7 @@ export function RealOs({ scope }) {
   const unread = unreadMarkOf(st);
   const saveLocked = saveLockedByUnread(unread);   // 112회차: 설정 파일 읽기 오류 동안 저장 잠금(서버도 503)
   const saveSettings = async () => { if (saveLocked) return; setBusy('save'); setMsg(null); try { const r = await putJson('/admin/os-scan/settings', s); setSt((c) => ({ ...c, ...r, loadError: null, dirty: false })); setMsg('저장됨'); } catch (e) { setMsg(e.message); } finally { setBusy(''); } };
-  const runNow = async () => { setBusy('run'); setMsg(null); try { const r = await postJson('/admin/os-scan/run', scope ? { vcenterId: scope } : {}); setMsg(r.ok ? `스캔 완료 — 탐지 ${r.found ?? 0}건` : `오류: ${r.reason || '실패'}`); await loadStatus(); await loadResults(); } catch (e) { setMsg(e.message); } finally { setBusy(''); } };
+  const runNow = async () => { setBusy('run'); setMsg(null); try { const r = await postJson('/admin/os-scan/run', scope ? { vcenterId: scope } : {}); setMsg(r.ok ? `스캔 완료 — 탐지 ${r.found ?? 0}건${Number.isSafeInteger(r.toolsCovered) && r.toolsCovered > 0 ? ` · Tools 보고로 확인돼 건너뜀 ${r.toolsCovered.toLocaleString('en-US')}대` : ''}` : `오류: ${r.reason || '실패'}`); await loadStatus(); await loadResults(); } catch (e) { setMsg(e.message); } finally { setBusy(''); } };
   const exportCsv = async () => {
     const qs = new URLSearchParams({ ...(scope ? { vcenterId: scope } : {}), ...(mm ? { mismatch: '1' } : {}) }).toString();
     // v2.602(감사 WEB2602-01): downloadFile 이 res.ok 를 본다 — 실패(409·403·5xx)의 오류 JSON 을 파일로 저장하지 않고 사유를 화면에 말한다.
@@ -295,7 +296,8 @@ export function RealOs({ scope }) {
 
       <div className="card" style={{ padding: 14, marginBottom: 12 }}>
         <SettingsUnreadBanner le={unread} what="실제 OS 스캔 설정" save="설정 저장" onRecheck={loadStatus} />
-        <p className="muted" style={{ fontSize: 12, marginTop: 0 }}>게스트 OS에서 <code>/etc/os-release</code>·<code>/etc/redhat-release</code>(Linux)·<code>Win32_OperatingSystem</code>(Windows)를 직접 읽어 <b>실제 설치 OS</b>를 확인합니다(ESXi 보고값과 별개). 계정은 <b>설정 › GPU 게스트 수집</b>의 OS별 계정을 사용합니다. 상단 <b>vCenter 선택</b>이 스캔 범위입니다.</p>
+        <p className="muted" style={{ fontSize: 12, marginTop: 0 }}>게스트 OS에서 <code>/etc/os-release</code>·<code>/etc/redhat-release</code>(Linux)·<code>Win32_OperatingSystem</code>(Windows)를 직접 읽어 <b>실제 설치 OS</b>를 확인합니다(ESXi 보고값과 별개). 계정은 <b>설정 › GPU 게스트 수집</b>의 OS별 계정을 사용합니다. 상단 <b>vCenter 선택</b>이 스캔 범위입니다.
+          VMware Tools 가 스스로 보고한 OS 로 이미 확인된 VM 은 게스트에 로그인하지 않습니다(계정 잠금 위험을 줄입니다) — Summary · VM 목록은 Tools 보고를 먼저 쓰고, 이 스캔 결과는 Tools 보고가 없는 VM 의 보완 출처입니다.</p>
         <div className="flex gap wrap" style={{ alignItems: 'center', gap: 14 }}>
           <label className="flex gap" style={{ alignItems: 'center', cursor: 'pointer' }}><input type="checkbox" checked={!!s.enabled} onChange={(e) => setS({ enabled: e.target.checked })} /> <b>주기 스캔</b></label>
           {/* v3.13.7: 이름 · 칸 · 단위를 한 묶음(label)으로 — 400px 에서 줄이 바뀔 때 '분 최대' 처럼 앞 칸의 단위와 다음 칸의 이름이 한 줄에 붙고 칸과 떨어졌다. label 이라 칸의 이름도 된다.
@@ -309,9 +311,29 @@ export function RealOs({ scope }) {
           <button className="login-btn" style={{ flex: 'none', padding: '8px 16px' }} disabled={busy === 'save' || saveLocked} onClick={saveSettings}>설정 저장</button>
           <button className="logout-btn" style={{ padding: '8px 16px', flex: 'none', whiteSpace: 'nowrap' }} disabled={busy === 'run'} onClick={runNow}>{busy === 'run' ? '스캔 중…' : `지금 스캔 (${scope || '전체 vCenter'})`}</button>
           {st.fleetRunHidden ? <span className="muted" style={{ fontSize: 12 }}>마지막 실행 결과(탐지 수·오류·인증 정지)는 전 vCenter 기준이라 범위가 제한된 계정에는 표시하지 않습니다.</span> : null}
+          {Number.isSafeInteger(st.lastToolsCovered) && st.lastToolsCovered > 0 ? <span className="muted" style={{ fontSize: 12 }}>마지막 실행에서 Tools 보고로 확인돼 조회하지 않은 VM {st.lastToolsCovered.toLocaleString('en-US')}대</span> : null}
           {st.lastErr ? <span className="muted" style={{ fontSize: 12, color: 'var(--amber)' }}>최근 오류: {st.lastErr.slice(0, 60)}</span> : null}
           {msg && <span className="muted" style={{ fontSize: 13 }}>{msg}</span>}
         </div>
+        {/* v3.73(실제 OS 5단계): 위임(엣지) vCenter 는 그 법인 엣지가 로컬에서 조회해 결과만 올린다 — 엣지별 마지막 수신 상태(범위 계정에는 서버가 싣지 않는다) */}
+        {osScanMissingLines(st.edgesMissing).length > 0 && (
+          <div style={{ fontSize: 12, marginTop: 10, whiteSpace: 'normal', lineHeight: 1.55, overflowWrap: 'anywhere', minWidth: 0 }}>
+            <div><b>보고 없는 엣지</b></div>
+            {osScanMissingLines(st.edgesMissing).map((t) => <div key={t} style={{ color: 'var(--amber)' }}>{t}</div>)}
+          </div>
+        )}
+        {/* 반증 D A1: 엣지 오류 · vCenter id 에 공백 없는 긴 조각(URL · FQDN)이 오면 400px 에서 페이지가 가로로 넘쳤다 — 아무 곳에서나 줄바꿈 */}
+        {Array.isArray(st.edges) && st.edges.length > 0 && (
+          <div style={{ fontSize: 12, marginTop: 10, whiteSpace: 'normal', lineHeight: 1.55, overflowWrap: 'anywhere', minWidth: 0 }}>
+            <div><b>엣지 조회</b> <span className="muted">— 위임(엣지) vCenter 는 그 법인 엣지가 로컬에서 조회해 결과만 올립니다(이 포탈은 그 게스트에 로그인하지 않습니다). 위 설정이 엣지로 내려갑니다.</span></div>
+            {osScanEdgeLines(st.edges).map((l) => (
+              <div key={l.agent} style={{ marginTop: 4, minWidth: 0 }}>
+                <b>{l.agent}</b> <span className="muted">{l.text}</span>
+                {l.warn.map((w, i) => <div key={i} style={{ color: 'var(--amber)' }}>{w}</div>)}
+              </div>
+            ))}
+          </div>
+        )}
         {guestAuthLines(st.lastAuth).length > 0 && (
           <div style={{ fontSize: 12, marginTop: 10, whiteSpace: 'normal', lineHeight: 1.55 }}>
             {guestAuthLines(st.lastAuth).map((t, i) => <div key={i} className="muted"><BoldText text={t} /></div>)}

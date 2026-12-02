@@ -237,7 +237,7 @@ test('VC-04 ③ 실패 upsert — 직전 탐지 OS·불일치를 지우지 않�
   const fail = osStore.upsertOs(v, null, '게스트 로그인 실패');
   assert.equal(fail.os, RHEL9.os, '실패가 직전에 탐지한 OS 를 지웠다');
   assert.equal(fail.osVersion, '9.2');
-  assert.equal(fail.family, 'RHEL');
+  assert.equal(fail.family, 'Red Hat Enterprise Linux');   // v3.73(실제 OS 5단계): 계열은 판정 코어의 종류 이름(옛 classifyOs 'RHEL')
   assert.equal(fail.mismatch, true, '실패가 불일치 판정을 지웠다');
   assert.equal(fail.error, '게스트 로그인 실패');
   assert.equal(fail.okAt, okAt, '성공 시각은 바꾸지 않는다');
