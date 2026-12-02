@@ -263,7 +263,8 @@ test('S13 JSON 들여오기 — 처음 열 때 한 번 · 레코드 모양 그�
   fs.writeFileSync(J, JSON.stringify({ 'vc-a:vm-1': a, 'vc-a:vm-2': b, bad: 'not-an-object', 'vc-a:vm-3': [1, 2] }));
   const rows = osStore.getOsResults();
   assert.equal(osStore.osStoreMode(), 'db');
-  assert.deepEqual(rows.find((r) => r.vmId === 'vc-a:vm-1'), a, '들여온 레코드 모양이 달라졌다(화면 · API 가 읽는 칸)');
+  // v3.72(5단계): 계열은 읽을 때 판정 코어의 종류 이름으로 맞춘다('Rocky' → 'Rocky Linux' — 옛 classifyOs 를 합쳤다). 나머지 칸은 그대로.
+  assert.deepEqual(rows.find((r) => r.vmId === 'vc-a:vm-1'), { ...a, family: 'Rocky Linux' }, '들여온 레코드 모양이 달라졌다(화면 · API 가 읽는 칸)');
   assert.deepEqual(rows.find((r) => r.vmId === 'vc-a:vm-2'), b);
   assert.equal(rows.length, 2);
   assert.ok(fs.existsSync(J), '원본 JSON 을 지웠다(이전 판으로 되돌리면 그 판이 읽는다)');
@@ -608,11 +609,20 @@ test('S25 vCenter 가 0 이어도 돈다 — 상태에 실행 기록 · 등록�
 });
 
 test('S26 게스트 조회 Windows — ver 폴백(패치 번호 붙음)과 PowerShell 판 · 누적 업데이트는 변경이 아니다 · 빌드가 다르면 변경(5축 F10 · 반증 A-4)', () => {
-  const w = (osVersion) => ({ osId: 'windows', family: 'Windows', osVersion });
-  assert.equal(osStore.guestOsChanged(w('10.0.17763'), w('10.0.17763.1879')), false);
-  assert.equal(osStore.guestOsChanged(w('10.0.17763.1879'), w('10.0.17763.2931')), false);
-  assert.equal(osStore.guestOsChanged(w('10.0.17763'), w('10.0.20348')), true);
-  assert.equal(osStore.guestOsChanged({ osId: 'rhel', family: 'RHEL', osVersion: '9.2' }, { osId: 'rhel', family: 'RHEL', osVersion: '9.4' }), true, 'Linux 는 버전 번호 그대로');
+  // v3.72(5단계): 판정 코어로 판정한다 — 실제 레코드 모양(os 칸이 있다)으로. os 가 빈 칸(옛 레코드 · 실패)은 비교하지 않는다.
+  const w = (os, osVersion, kernel = '') => ({ os, osId: 'windows', family: 'Windows', osVersion, kernel });
+  const ver = (v) => w(`Windows (build ${v})`, v);
+  assert.equal(osStore.guestOsChanged(ver('10.0.17763'), ver('10.0.17763.1879')), false);
+  assert.equal(osStore.guestOsChanged(ver('10.0.17763.1879'), ver('10.0.17763.2931')), false);
+  assert.equal(osStore.guestOsChanged(ver('10.0.17763'), ver('10.0.20348')), true, 'ver 폴백도 빌드가 다르면 변경');
+  const ws19 = w('Microsoft Windows Server 2019 Standard', '10.0.17763', '17763');
+  assert.equal(osStore.guestOsChanged(ws19, ver('10.0.17763.1879')), false, 'PowerShell 판 → ver 폴백(같은 빌드)은 변경이 아니다');
+  assert.equal(osStore.guestOsChanged(ws19, w('Microsoft Windows Server 2022 Standard', '10.0.20348', '20348')), true);
+  const rh = (v) => ({ os: `Red Hat Enterprise Linux ${v} (Plow)`, osId: 'rhel', family: 'RHEL', osVersion: v });
+  assert.equal(osStore.guestOsChanged(rh('9.2'), rh('9.4')), true, 'Linux 마이너 판 올림은 변경');
+  const ub = (p) => ({ os: `Ubuntu ${p} LTS`, osId: 'ubuntu', family: 'Ubuntu', osVersion: '22.04' });
+  assert.equal(osStore.guestOsChanged(ub('22.04.4'), ub('22.04.5')), false, 'Ubuntu 포인트 판은 변경이 아니다');
+  assert.equal(osStore.guestOsChanged({ osId: 'windows', family: 'Windows', osVersion: '10.0.17763' }, { osId: 'windows', family: 'Windows', osVersion: '10.0.20348' }), false, 'os 가 빈 칸이면 비교하지 않는다');
 });
 
 test('S27 JSON 모드에서 정리 · 실패 기록 뒤 DB 가 열리면 지운 것은 지우고 OS 는 성공한 새 값을 지킨다(5축 F4)', () => {

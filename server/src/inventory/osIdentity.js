@@ -178,7 +178,7 @@ export function baseName(name) {
   for (const w0 of s.split(' ')) {
     if (!w0) continue;
     const w = w0.endsWith(',') ? w0.slice(0, -1) : w0;
-    if (!w || isDigit(w.charCodeAt(0)) || /^(lts|sp\d*|release|\(.*)$/i.test(w.slice(0, 16))) break;
+    if (!w || isDigit(w.charCodeAt(0)) || /^(lts|sp\d*|release|\(.*)$/i.test(w.slice(0, 16)) || /^v\d+\.\d/.test(w.slice(0, 16))) break;   // 'v3.19'(Alpine — 소문자 v · 점) 같은 판 표기도 이름이 아니다(반증 D B6 덧붙임 · 'V10'(Kylin 세대 이름)은 남긴다 — 2단계 결정)
     out.push(w);
     if (w0.endsWith(',')) break;
   }
@@ -422,6 +422,8 @@ export function configKindOf(guestFullName) {
  * 설정값을 못 읽었거나, 실제 OS 의 종류를 모르거나, 설정값이 버전을 말하는데 실제 버전을 모르면 null(같다 · 다르다로 단정하지 않는다 — 셀 때 따로 센다).
  */
 export function configDiffers(id, cfg) {
+  // 판정 코어가 모르는 배포판은 단정하지 않는다(null — '비교 못 함' 으로 센다). v3.72 반증 D 1회차 B6 에서 '이름 있는 Linux + 특정 배포판 설정값 = 다름' 을 넣었다가
+  //   2회차 반증으로 되돌렸다: RHCOS(RHEL 설정) · SLED(SUSE 15 설정) · OEL5 redhat-release · 이름이 'Linux' 뿐인 보고가 거짓 '다름' 이 됐다.
   if (!id || !id.kind || !cfg) return null;
   // 'CentOS N' 유형은 CentOS Linux 와 Stream 을 함께 쓴다(vSphere 에 Stream 전용 유형이 없던 판 — 5축 점검 A-2).
   const sameKind = cfg.kind === id.kind || (cfg.kind === 'centos' && id.kind === 'centos-stream');
@@ -494,4 +496,41 @@ export function differentOs(a, b) {
   }
   if (a.version !== b.version) return true;
   return !!(a.edition && b.edition && a.edition !== b.edition);
+}
+
+/* ------------------------------ 게스트 조회 결과 → 판정 입력(실제 OS 5단계 — 옛 osDetect.classifyOs 를 합쳤다) ------------------------------ */
+
+/**
+ * 게스트 조회 결과(osDetect — os-release · redhat-release · lsb · Win32_OperatingSystem)를 Tools 보고와 같은 판정 입력(guestDetailedData 꼴)으로.
+ *   os = PRETTY_NAME · Windows 캡션 · 'Windows (build …)'(ver 폴백) · osVersion = VERSION_ID · Windows 버전('10.0.17763') · kernel = uname -sr · Windows BuildNumber.
+ *   Windows 빌드는 BuildNumber → 없으면 버전의 세 번째 마디('10.0.17763.1879' → 17763). os-release ID('rhel' · 'ol')는 판정 이름 표에 없는 짧은 표기라 넣지 않는다
+ *   (종류는 PRETTY_NAME 으로 — Tools 보고의 prettyName 과 같은 글자).
+ * 결과를 못 읽었으면(os 가 빈 칸) null.
+ * @param {{ os?:string, osId?:string, osVersion?:string, family?:string, kernel?:string }} rec
+ */
+export function detailOfGuest(rec) {
+  if (!rec || typeof rec !== 'object') return null;
+  const os = txt(rec.os);
+  if (!os) return null;
+  const isWin = lower(`${txt(rec.osId) || ''} ${txt(rec.family) || ''}`).includes('windows') || lower(os).includes('windows');
+  if (isWin) {
+    const k = numParts(txt(rec.kernel) || '');
+    const v = numParts(txt(rec.osVersion) || '');
+    const build = k.length === 1 && k[0] >= 1000 ? k[0] : (v.length >= 3 && v[2] >= 1000 ? v[2] : null);
+    return { familyName: 'Windows', prettyName: os, buildNumber: build != null ? String(build) : null };
+  }
+  const kernel = txt(rec.kernel);
+  return { familyName: 'Linux', prettyName: os, distroVersion: txt(rec.osVersion), kernelVersion: kernel && lower(kernel).startsWith('linux ') ? kernel.slice(6).trim() || null : kernel };
+}
+
+/** 게스트 조회 결과의 판정(판정 코어 identifyOs 한 벌). 못 읽었으면 null. */
+export function identifyGuest(rec) {
+  const d = detailOfGuest(rec);
+  return d ? identifyOs(d) : null;
+}
+
+/** 게스트 조회 결과의 종류 이름(Guest OS 실제 OS 스캔 화면 '계열' 칸 · 계열 분포) — 판정 코어의 종류 이름. 못 읽었으면 ''. */
+export function guestKindName(rec) {
+  const id = identifyGuest(rec);
+  return id ? id.kindName : '';
 }

@@ -39,7 +39,7 @@ export const RECENT_MAX = 40;
 
 /** 데이터 종류 — 순서가 화면 순서다. `test` 는 `side:path` 에 대한 정규식이고 **처음 맞는 것** 하나를 쓴다. */
 export const CATS = Object.freeze([
-  { id: 'inv', label: '인벤토리(vCenter)', test: /^central:\/(inventory|fleet|capacity-report|guest-disk|vmseries(-config)?)$|^collector:\/export$/ },
+  { id: 'inv', label: '인벤토리(vCenter)', test: /^central:\/(inventory|fleet|capacity-report|guest-disk|vmseries(-config)?|os-scan(-config)?)$|^collector:\/export$/ },   // v3.72 os-scan(-config) — 엣지 로컬 게스트 조회(실제 OS 5단계)
   // v2.763(V2-3): Veeam 백업 상태는 인벤토리 칸에서 뺐다 — 공유 토큰 엣지의 veeam 403 이 'vCenter 인벤토리' 를 빨갛게 칠했다(인벤토리는 정상).
   { id: 'backup', label: 'Veeam 백업', test: /^central:\/veeam-(data|config)$/ },
   // v2.824: Bareos 법인 Director 대행 — 배정 pull 은 백업 칸 옆이 아니라 운영 작업 칸(작업·회신과 함께 본다)

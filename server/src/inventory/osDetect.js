@@ -6,6 +6,7 @@
  */
 
 import { runGuestScript } from '../gpu/guestops.js';
+import { identifyGuest } from './osIdentity.js';
 
 const LINUX_SCRIPT = [
   'if [ -r /etc/os-release ]; then echo "===OSRELEASE==="; cat /etc/os-release; fi',
@@ -26,24 +27,15 @@ const kv = (text, key) => {
   return m ? m[1].trim() : '';
 };
 
-/** 실제 OS 분류(계열) — Rocky/Alma/Oracle/RHEL/CentOS/Ubuntu/Debian/SUSE/Windows 구분. */
-export function classifyOs(name = '') {
-  const s = String(name).toLowerCase();
-  if (s.includes('windows')) return 'Windows';
-  if (s.includes('rocky')) return 'Rocky';
-  if (s.includes('alma')) return 'AlmaLinux';
-  if (s.includes('oracle')) return 'Oracle';
-  if (s.includes('red hat') || s.includes('rhel') || /\brhel\b/.test(s)) return 'RHEL';
-  if (s.includes('centos')) return 'CentOS';
-  if (s.includes('ubuntu')) return 'Ubuntu';
-  if (s.includes('debian')) return 'Debian';
-  if (s.includes('suse') || s.includes('sles')) return 'SUSE';
-  if (s.includes('amazon')) return 'AmazonLinux';
-  if (s.includes('fedora')) return 'Fedora';
-  return 'Other';
+/**
+ * 탐지 결과의 계열 · 종류 표기 — v3.72(실제 OS 5단계): 옛 classifyOs(이름 글자 포함 검사 — Rocky · RHEL · 'Other')를 판정 코어(osIdentity)로 합쳤다.
+ * family 는 판정 코어의 종류 이름(Summary · VM 목록과 같은 글자 — 'Rocky Linux' · 'Windows Server'), osId 는 os-release ID 가 없을 때 종류 키.
+ */
+function kindOf(os, osVersion, osId = '', kernel = '') {
+  const id = identifyGuest({ os, osVersion, osId, kernel });
+  return { family: id ? id.kindName : '', kind: id?.kind || '' };
 }
 
-const majorOf = (ver = '') => (String(ver).match(/\d+/) || [''])[0];
 
 function parseLinux(stdout) {
   const osr = /===OSRELEASE===([\s\S]*?)(?:===|$)/.exec(stdout)?.[1] || '';
@@ -52,17 +44,18 @@ function parseLinux(stdout) {
   const kernel = (/===KERNEL===([\s\S]*?)$/.exec(stdout)?.[1] || '').trim();
   let os = kv(osr, 'PRETTY_NAME') || rh || kv(lsb, 'DISTRIB_DESCRIPTION') || '';
   let version = kv(osr, 'VERSION_ID') || kv(lsb, 'DISTRIB_RELEASE') || (rh.match(/\d+(\.\d+)?/) || [''])[0];
-  const osId = (kv(osr, 'ID') || classifyOs(os)).toLowerCase();
   if (!os) return null;
-  return { os, osId, osVersion: version, family: classifyOs(os), kernel, raw: (osr || rh || lsb).trim().slice(0, 800) };
+  const k = kindOf(os, version, '', kernel);
+  const osId = (kv(osr, 'ID') || k.kind).toLowerCase();
+  return { os, osId, osVersion: version, family: k.family, kernel, raw: (osr || rh || lsb).trim().slice(0, 800) };
 }
 
 function parseWindows(stdout) {
   const caption = kv(stdout, 'CAPTION');
   const version = kv(stdout, 'VERSION');
-  if (caption) return { os: caption.trim(), osId: 'windows', osVersion: version || '', family: 'Windows', kernel: kv(stdout, 'BUILD'), raw: stdout.trim().slice(0, 400) };
+  if (caption) { const build = kv(stdout, 'BUILD'); return { os: caption.trim(), osId: 'windows', osVersion: version || '', family: kindOf(caption.trim(), version, 'windows', build).family || 'Windows', kernel: build, raw: stdout.trim().slice(0, 400) }; }
   const ver = /Microsoft Windows \[Version ([^\]]+)\]/i.exec(stdout) || /Windows \[?Version ([^\]\r\n]+)/i.exec(stdout);
-  if (ver) return { os: `Windows (build ${ver[1]})`, osId: 'windows', osVersion: ver[1], family: 'Windows', kernel: '', raw: stdout.trim().slice(0, 400) };
+  if (ver) return { os: `Windows (build ${ver[1]})`, osId: 'windows', osVersion: ver[1], family: kindOf(`Windows (build ${ver[1]})`, ver[1], 'windows').family || 'Windows', kernel: '', raw: stdout.trim().slice(0, 400) };
   return null;
 }
 
@@ -75,4 +68,3 @@ export async function detectGuestOs(c, vmMoref, creds, { isWindows = false, dlHo
   return parsed;
 }
 
-export { majorOf };

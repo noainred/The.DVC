@@ -36,6 +36,7 @@
 - (v3.62.0 추가) 실제 설치 OS 2단계 — 판정 코어 하나(Windows 는 빌드 · 서버/클라이언트는 이름 · 모르는 OS 는 이름 그대로) · 지원 상태 기준 표는 확인 등급 · 출처 문서와 함께 · 어플라이언스는 경고에서 따로 · 원인 미상 분해
 - (v3.69.0 추가) 실제 설치 OS 3단계 — os-inventory.db(Tools 보고 최신값 · OS 변경 이력 · 게스트 조회 결과) · 스냅샷만 읽는 기록기 · JSON 들여오기
 - (v3.71.0 추가) 실제 설치 OS 4단계 — 합계 · VM 목록 판정 한 벌(칩 = 카드) · 함대 최신 마이너는 범위 전체 · 합이 맞게(상한 생략분) · 표 칸은 <td> 를 돌려주는 함수 · 설정값 이름 한 벌
+- (v3.72.0 추가) 실제 설치 OS 5단계 — 게스트 조회는 Tools 로 확인되지 않은 VM 만 · 게스트 결과도 판정 코어(옛 글자 비교의 거짓 불일치) · 읽을 때 맞춤 · 보완 출처 · 엣지 로컬 실행(정제 · 소유 · 병합 · 보고 없는 엣지)
 
 ## 본문
 
@@ -873,6 +874,56 @@
 - **남긴 것**: VM 목록은 정렬이 전량 기준이어야 해서 서버 상한(1만)을 화면 상한(300)으로 줄이지 않았다(7천 VM 응답 약 3MB · gzip 약 117KB — 5축 M5 실측). 쓰지 않는 칸(reported · statusNote)만 뺐다.
   막대그래프 종류가 15개 이상이고 카드가 약 320px 이하이면 세운 축 글자가 서로 맞닿는다(글자는 읽힌다 — 메인 Chromium 판독 · 글자를 건너뛰어 숨기지 않았다).
   모든 사용자가 Summary 에서 실제 OS 분류 · '확인 안 된 사유' 수를 본다(예전에는 관리자 점검 카드에서만) — 시안 컨펌대로이고 수만이라 가림 대상이 아니다(security-api.md 관리자 판본 대상이 아님).
+
+### (v3.72.0 추가) 실제 설치 OS 5단계 — 게스트 조회는 Tools 로 확인되지 않은 VM 만 · 게스트 결과도 판정 코어 한 벌 · 엣지 로컬 실행(설계 `docs/design/real-os/README.md` §4 ② · §7 5단계)
+
+- **좁히기**: `inventory/osScanner.js pickTargets` 는 `toolsCoversVm`(= `osActual.pickVmOs` 의 **확실한** Tools 판정 — 살아 있는 보고 또는 저장소 기준점 · REST vCenter 의 보고는 쓰지 않는다)인 VM 을
+  게스트 조회 대상에서 빼고 그 수를 센다(`lastToolsCovered` — 상태 · 화면 · 즉시 실행 응답 `toolsCovered` · 데모 경로도 같은 `pickTargets`). 확실하지 않은 Tools 보고 · 게스트 결과만 있는 VM 은 계속 조회한다.
+  설정 저장(`mergeSettings` — `saveOsScanSettings` · `applyCentralOsScan` 공용)이 마지막 실행 기록(lastToolsCovered 포함)을 지우지 않는다.
+- **게스트 결과도 판정 코어로**(옛 `osDetect.classifyOs` 글자 포함 검사 삭제): `osIdentity.detailOfGuest`(PRETTY_NAME · VERSION_ID · uname 의 'Linux ' 머리를 뗀 커널 / Windows 캡션 · BuildNumber — 없으면 버전 세 번째 마디) →
+  `identifyGuest` · `guestKindName`. `osStore.computeMismatch` = `configDiffers(identifyGuest, configKindOf) === true`(Summary '설정값과 다름' 과 같은 판정) — 옛 글자 비교는 'Ubuntu Linux (64-bit)' 의 **64 를 주 버전으로 읽어**
+  Ubuntu · Rocky · Alma VM 전부를 불일치로 셌다(실측 재현 — 회귀 realOs372 D2). `guestOsChanged`: 둘 다 확실하면 `differentOs`, 아니면 확실한 근거만(종류가 둘 다 있고 다름 · Windows 빌드(패치 아님)가 둘 다 있고 다름 — ver 폴백의 2019 → 2022 를 놓치지 않게).
+- **읽을 때 맞춘다**(`osStore.normalized` — recOfRow · recOfJson · upsertOs · ingestEdgeGuest): 저장된 family(옛 'Rocky') · mismatch(옛 판정)를 지금 판정 코어로. Tools 로 확인된 VM 은 다시 조회하지 않으므로
+  옛 값이 저장소에 영영 남는다 — 저장 칸을 믿지 말 것.
+- **보완 출처**(Summary 합계 · VM 목록): `pickVmOs(…, { guestOf })` 순서 = Tools 확실(살아 있는 · 기준점) > **게스트 확실** > Tools 불확실(살아 있는 · 저장 원문) > 게스트 불확실. `osStore.guestOsOf` 는
+  OS 를 읽은 결과만 · 같은 vCenter · 저장 열쇠와 지금 열쇠가 둘 다 instanceUuid 인데 다르면(moref 재사용 · 재구축) 붙이지 않는다(한쪽이 uuid 를 모르면 막지 않는다 — osKeyOf 와 같은 너그러움).
+  출처 수 `source.guest` · 막대 '게스트 조회' · 목록 '게스트 조회 날짜'(확실하지 않으면 '판정 불완전').
+- **엣지 로컬 실행**(루트 CLAUDE.md '백업은 법인 로컬' 과 같은 원칙 — 게스트 작업 왕복을 WAN 에 태우지 않는다):
+  ① 중앙 `GET /api/central/os-scan-config` — 켜기 · 주기 · 회당 수 · 재조회 · 동시 수. 범위(scope)가 **다른 엣지의 vCenter** 면 그 엣지에는 꺼짐 + scope 'all'(다른 법인 id 를 싣지 않는다). 설정 파일을 못 읽으면 503(기본값(꺼짐)을 내려보내지 않는다).
+  ② 엣지 `agent/osScanConfigPull.js`(10분) — 보낸 칸만 · 같은 값은 쓰지 않음 · 503 은 직전 유지 · `OSSCAN_LOCAL=1` 은 받지 않음.
+  ③ 엣지 osScanner 가 자기 vCenter 를 로컬에서 조회(게스트 계정은 기존 GPU 게스트 설정 pull 사본) → `agent/osScanPush.js` — 2분마다 보고 **레코드 세대(osStoreGen)가 바뀌었거나 1시간이 지났으면 전체** ·
+     gzip · 300개 · 700KB 청크 · 청크 0 에 엣지 상태(수 · 짧은 글자 · 판) · 이름 · 위치 · 설정값 칸은 싣지 않는다 · 413 · 404 · 실패는 `last` 에(무음 실패 금지) · **0건이어도 상태 청크 하나**.
+  ④ 중앙 `POST /api/central/os-scan`(BIG_JSON) → `central/osScanEdge.js`: 정제(아는 칸 · 상한 · 글자 칸에 수 거부 · 시도 시각 없는 결과 버림 · **미래 시각은 수신 시각으로** 자르고 센다) ·
+     소유(등록부 site + **그 vCenter 의 인벤토리를 올리는 엣지**(중앙 인벤토리 소유 — 토큰 종류와 무관) + 데모 vCenter 아님(스냅샷 표지) — 거부 vCenter 는 사유(site · owner · mock)와 함께 응답 · 상태에) · **중앙 스냅샷에 그 vCenter 의 VM 으로 있어야**(다른 vCenter 의 VM id 를 자기 것이라 주장하면 거부 · 센다) ·
+     병합은 `osStore.ingestEdgeGuest`(칸 묶음별 — OS 는 okAt, 시도는 at · 새것이 없으면 'same' · 이름 · 위치 · 설정값은 중앙 스냅샷 값 · OS 변경 이력) · 정리(pruneMissing)는 5분에 한 번(중앙에 직접 조회 vCenter 가 없으면 중앙 스캔 경로의 정리가 돌지 않는다).
+     교체가 아니라 병합이라 청크 하나가 실패해도 '부분 목록' 이 되지 않는다(못 간 레코드는 다음 push).
+  ⑤ 엣지 상태는 중앙 메모리(엣지가 1시간마다 다시 보낸다) — `/admin/os-scan` 의 `edges` · `edgesMissing`(위임 vCenter 의 인벤토리를 올리는 엣지 중 결과를 보낸 적 없는 엣지 · 소유 엣지가 없는 위임 vCenter — 원인은 단정하지 않는다) — **범위 계정에는 null**(엣지 이름 · vCenter id).
+     엣지 로그 표 `push.osScan` · `pull.osScan` · 진입 함수 스윕 IMP-06 등재.
+- **점검 중 찾은 기존 결함**: 범위 계정의 '지금 스캔' 응답 `summary` 가 전 법인 `osSummary()` 였다(스캔 수 · 계열 분포) → 범위로 다시 센다(회귀 audit2599c).
+- **5축 점검(D) 반영**: ① 데이터 흐름 분류에 `central:/os-scan(-config)` 를 넣는다(`dataflow/build.js` — 빠지면 dataFlow2587 · archCheck2614 가 빨갛다 · **새 중앙 경로는 분류 표에도**).
+  ② 좁히기 뒤 Tools 로 확인된 VM 은 다시 조회하지 않으므로 저장된 설정값 · 이름이 낡는다 — 결과 · 요약은 **지금 스냅샷의 VM 칸으로 맞춰** 불일치를 다시 본다(`osStore.withLiveMeta` · `getOsResults({ snap })` · `osSummary(keep, snap)` — 판정은 입력별 기억).
+  ③ 데모 vCenter 거부는 스냅샷의 vCenter(이름 · mock 표지)로 — `isMockVcenter({ id })` 는 이름이 없어 늘 거짓이었다(curuser 수신에도 같은 꼴이 남아 있다 — 기존 결함 · 이 단계 범위 밖).
+  ④ 다른 엣지가 인벤토리를 올리는 vCenter 는 **토큰 종류와 무관하게** 거부(공유 토큰 엣지가 남의 위임 vCenter 결과를 덮었다). ⚠ 반증 2회차 A1 정정: 처음에는 등록부 `remoteAgent` 로 봤는데 **등록부는 그 칸을 저장하지 않는다**(`vcenter/registry.js normalize`) — 시험이 vcenters.json 에 그 칸을 손으로 써서 놓쳤다. 소유는 중앙 인벤토리 캐시(`listInventory` — TOFU · 관리자 지정) 하나로 본다.
+  ⑤ 시계가 앞선 엣지의 같은 결과(자르기 전 원본이 같음)는 다시 쓰지 않는다(원본 열쇠는 중앙 메모리 · 상한 2만). ⑥ 요청 상한(5,000)을 넘은 레코드는 세어 응답 · 상태에(`overLimit`).
+  ⑦ 엣지는 중앙이 반영하지 않은 수(스냅샷에 없는 VM · 시각 자름 · 상한 초과)를 자기 상태(`last.central`)와 콘솔에 남긴다. ⑧ 화면의 '수신 없음' 기준은 엣지가 알려 준 전체 전송 주기 × 3(기본 3시간보다 길 때).
+  ⑨ 좁히기의 REST 판정도 `vcSource.restCollected` 한 벌 · vCenter 는 Map 으로 한 번.
+- **반증(D) 반영**: ① 지금 보고(또는 그 뒤 저장 보고)가 확실하지 않아 옛 기준점을 쓴 VM 은 Tools 로 '덮인' 것이 아니다(`toolsCoversVm` 이 `newerUnsure` 를 본다 — 제자리 업그레이드 뒤 옛 기준점이 게스트 조회를 영구히 막았다).
+  ② 판정 코어가 모르는 배포판은 '설정값과 다름' 을 **단정하지 않는다**(비교 못 함으로 센다). 1회차에 '이름 있는 Linux + 특정 배포판 설정값 = 다름' 을 넣었다가 2회차 반증으로 되돌렸다 —
+  RHCOS(RHEL 설정) · SLED(SUSE 15 설정) · OEL5 redhat-release · 이름이 'Linux' 뿐인 보고가 거짓 '다름' 이 됐다. 분류 못 한 이름에도 '설정값과 다름 · 비교 못 함' 수를 센다(합계 표 = 목록 칩) ·
+  종류 이름에 'v3.19' 같은 판 표기를 섞지 않는다('V10'(Kylin)은 2단계 결정대로 남긴다).
+  ③ 엣지 상태의 수에 상한(넘으면 모름) · 거부 vCenter id 는 64자 · 300자 넘는 VM id 는 잘라 받지 않고 버림 · 엣지 목록 상한은 가장 오래 소식 없는 엣지부터 밀어냄 ·
+  엣지 자기 설정 파일을 못 읽으면 pull 상태가 그 사실을 말함 · 엣지 줄은 아무 곳에서나 줄바꿈(긴 URL 오류가 400px 에서 페이지를 넘겼다).
+  ④ push 를 끄면(`AGENT_PUSH_OSSCAN=false`) 설정 pull 도 꺼진다 — 그때 지금 설정이 **중앙 배포값**(`centralManaged`)이면 기동 때 주기 조회를 끈다(`releaseCentralOsScan` — 2회차 B5:
+  결과를 보고하지 않는 엣지가 마지막 중앙 설정으로 게스트에 계속 로그인했고 중앙은 끌 수 없었다). 그 엣지에서 직접 저장한 값은 로컬 설정이라 건드리지 않는다.
+  ⑤ (2회차) 지금 · 그 뒤 보고가 불확실해 옛 기준점을 쓰는 VM 은 게스트 조회 결과가 **기준점보다 새롭고 확실하면** 그것을 쓴다(조회는 하고 화면은 옛 기준점이던 어긋남 — B1 의 나머지 절반) ·
+  시계가 앞선 엣지의 원본 기억 열쇠는 정제한 수만(원본 글자 → 메모리 누적) · 그 기록이 지금 있을 때만 건너뛴다(정리 뒤 되살림) · 정제에서 버린 수(`invalid`)를 센다.
+  ⑥ (3회차) 스캔 기록 쓰기도 `centralManaged` 를 싣는다(`rawSettings` — 지워지면 push 를 끈 엣지가 거둬들이지 못했다) · 거부 사유 표는 청크를 거듭해도 50개 ·
+  보고 없는 엣지에 꺼 두었거나 점검 중인 위임 vCenter 는 넣지 않는다 · 게스트 출처 문구는 'Tools 로 확인되지 않음'(불완전한 보고 대신 더 새 게스트 결과를 쓴 VM 도 있다) ·
+  소유 엣지 안내는 실제 경로(POST /api/admin/central/inventory/owner — 화면 메뉴는 없음)로.
+  남긴 것(문서화): DB 를 못 쓰는 JSON 모드에서는 재시작 뒤 VM 열쇠가 비어 `guestOsOf` 의 uuid 대조가 꺼진다(한쪽이 uuid 를 모르면 막지 않는 규칙의 범위).
+- 시험: `realOs372`(D1~D9 — 판정 · 불일치 · 읽을 때 맞춤 · 원문 순서 · 출처 수 · guestOsOf · toolsCoversVm · 데모 스캔 · 분류 못 한 이름의 비교 못 함 셈) · `realOs372edge`(E1~E12 — **실제 centralRouter** 수신 · 설정 배포 · 가짜 중앙으로 pull/push 진입 함수 호출 · 보고 없는 엣지) ·
+  변이 1부 14/14 · 엣지 경로 15/15(생존 3종은 시험 보강 뒤 잡힘) · 5축 반영 8/8 · 반증 반영 9/9(생존 1종은 시험 보강 뒤 잡힘) · 반증 2회차 반영 8/8(생존 1종은 시험 보강 뒤 잡힘) · 반증 3회차 반영 3/3.
+- **남긴 것**: 엣지 상태는 메모리라 중앙 재시작 뒤 최대 1시간 '보고 없는 엣지' 로 보인다(문구가 그 가능성을 말한다). 엣지 판이 낮으면 그 법인 VM 은 Tools 보고가 없을 때 '확인 안 됨' 으로 남는다(중앙은 site vCenter 에 로그인하지 않는다 — 바꾸지 않는다).
 
 ### (v3.65.0 추가) 호스트 · VM NIC MAC 비관리자 가림(사용자 2026-12-02 "그 세 곳도 MAC 가려줘" — 범위 'CVP 세 곳 + 호스트 · VM 상세 NIC 표')
 

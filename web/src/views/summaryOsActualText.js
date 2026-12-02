@@ -11,12 +11,12 @@ export const KIND_SHOW = 9;
 
 /** 확인 출처 막대 색(시안 — Tools 보고 · 사유별). 모르는 사유는 회색. */
 export const SOURCE_COLOR = Object.freeze({
-  tools: '#2dd4bf', toolsOld: '#fbbf24', poweredOff: '#c2410c', other: '#f87171', template: '#64748b', toolsNotRunning: '#94a3b8', toolsUnknown: '#94a3b8',
+  tools: '#2dd4bf', guest: '#60a5fa', toolsOld: '#fbbf24', poweredOff: '#c2410c', other: '#f87171', template: '#64748b', toolsNotRunning: '#94a3b8', toolsUnknown: '#94a3b8',
   notRead: '#475569', notAsked: '#475569', unreadable: '#a78bfa', emptyValues: '#94a3b8', unparsed: '#94a3b8', legacyEdge: '#94a3b8', restFallback: '#475569',
 });
 
 /**
- * 확인 출처 막대 조각 — Tools 보고(살아 있는 보고 + 저장된 마지막 확인값) 먼저, 그다음 '확인 안 됨' 사유를 많은 순으로. 0 인 조각은 뺀다.
+ * 확인 출처 막대 조각 — Tools 보고(살아 있는 보고 + 저장된 마지막 확인값) 먼저, 게스트 조회(v3.72), 그다음 '확인 안 됨' 사유를 많은 순으로. 0 인 조각은 뺀다.
  * @returns {{ key:string, label:string, count:number, color:string }[]}
  */
 export function sourceSegments(d) {
@@ -24,15 +24,17 @@ export function sourceSegments(d) {
   const out = [];
   const tools = num(src.live) + num(src.stored);
   if (tools > 0) out.push({ key: 'tools', label: 'VMware Tools 보고', count: tools, color: SOURCE_COLOR.tools });
+  // v3.72(실제 OS 5단계): Tools 로 확인되지 않은 VM 을 게스트 안에서 직접 읽은 결과(실제 OS 스캔)
+  if (num(src.guest) > 0) out.push({ key: 'guest', label: '게스트 조회', count: num(src.guest), color: SOURCE_COLOR.guest });
   const rs = Object.entries(src.reasons && typeof src.reasons === 'object' ? src.reasons : {}).filter(([, c]) => num(c) > 0).sort((a, b) => num(b[1]) - num(a[1]) || a[0].localeCompare(b[0]));
   for (const [k, c] of rs) out.push({ key: k, label: REASON_TEXT[k] || k, count: num(c), color: SOURCE_COLOR[k] || '#94a3b8' });
   return out;
 }
 
-/** 출처 줄 글 — '게스트 안에서 확인된 VM 3,018 / 6,004 · 확인 안 됨 2,986'(저장된 마지막 확인값 · 확실하지 않은 보고는 덧붙인다). */
+/** 출처 줄 글 — '게스트 안에서 확인된 VM 3,018 / 6,004 · 확인 안 됨 2,986'(저장된 마지막 확인값 · 게스트 조회 · 확실하지 않은 보고는 덧붙인다). */
 export function sourceLine(d) {
   const src = d?.source || {};
-  const ok = num(src.live) + num(src.stored);
+  const ok = num(src.live) + num(src.stored) + num(src.guest);
   const parts = [`게스트 안에서 확인된 VM ${n(ok)} / ${n(num(d?.vms))}`, `확인 안 됨 ${n(num(d?.unconfirmed?.vms))}`];
   // 반증 3회차: 저장소의 확실한 판정(기준점)만 — 불확실한 저장 원문은 아래 '확실하지 않은 판정' 에만 센다(한 VM 을 두 번 세지 않게). 옛 응답(storedSure 없음)은 stored.
   const sure = Number.isFinite(src.storedSure) ? num(src.storedSure) : num(src.stored);
@@ -43,6 +45,8 @@ export function sourceLine(d) {
       ? `그중 마지막 확실한 판정 ${n(sure)}(지금 보고 없음 ${n(sure - lu)} · 지금 보고 형식 불완전 ${n(lu)} · 확인 시각 기준)`
       : `그중 마지막 확인값 ${n(sure)}(지금 보고 없음 · 확인 시각 기준)`);
   }
+  // Tools 보고가 없거나 불완전해 게스트 안에서 직접 읽은 결과(반증 D 3회차 C2 — 불완전한 보고 대신 더 새로운 게스트 결과를 쓴 VM 도 있다)
+  if (num(src.guest) > 0) parts.push(`게스트 조회 ${n(num(src.guest))}(Tools 로 확인되지 않음 · 조회 시각 기준)`);
   // 반증 2회차: 위의 '지금 보고 형식 불완전'(기준점을 씀)과 다른 것 — 기준점도 없어 확실하지 않은 보고로 판정한 VM
   if (num(src.uncertain) > 0) parts.push(`확실하지 않은 판정 ${n(num(src.uncertain))}(보고 형식 불완전 · 마지막 확실한 판정 없음)`);
   return parts.join(' · ');
@@ -100,6 +104,8 @@ export function foldKinds(classify, show = KIND_SHOW) {
   for (const u of un) {
     items.push({ name: u.name, version: u.version ?? null, count: num(u.count), alloc: u.alloc || null, unclassified: true });
     count += num(u.count); alloc = addAllocOut(alloc, u.alloc); appliance += num(u.appliance);
+    if (Number.isFinite(u.configDiff)) { configDiff += u.configDiff; anyDiff = true; }   // v3.72 분류 못 한 이름의 '설정값과 다름'(지금 코어는 모르는 배포판을 단정하지 않아 0 — 서버가 세면 그대로 받는다)
+    configUnread += num(u.configUnread);
   }
   let omittedKinds = 0;
   if (om && num(om.count) > 0) {
@@ -118,7 +124,7 @@ export function foldKinds(classify, show = KIND_SHOW) {
 
 /** 합계 행의 '설정값과 다름' — 모든 종류 + 상한 생략분(보이는 칸의 합과 같다). 하나도 셀 수 없으면 null. */
 export function totalConfigDiff(classify) {
-  const xs = [...(Array.isArray(classify?.kinds) ? classify.kinds : []).map((k) => k?.configDiff), classify?.omitted?.configDiff].filter((x) => Number.isFinite(x));
+  const xs = [...(Array.isArray(classify?.kinds) ? classify.kinds : []).map((k) => k?.configDiff), ...(Array.isArray(classify?.unclassified) ? classify.unclassified : []).map((u) => u?.configDiff), classify?.omitted?.configDiff].filter((x) => Number.isFinite(x));
   return xs.length ? xs.reduce((a, b) => a + b, 0) : null;
 }
 

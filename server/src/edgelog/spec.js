@@ -47,6 +47,7 @@ export const STATUS_SPEC = Object.freeze([
   { key: 'push.guestDisk', label: '게스트 디스크', group: 'push', mod: '../agent/guestDiskPush.js', fn: 'guestDiskPushStatus' },
   { key: 'push.vmseries', label: '실시간 스파이크', group: 'push', mod: '../agent/vmSeriesPush.js', fn: 'vmSeriesPushStatus' },
   { key: 'push.curUser', label: '현재 사용자', group: 'push', mod: '../agent/curUserPush.js', fn: 'curUserPushStatus' },
+  { key: 'push.osScan', label: '실제 OS 게스트 조회', group: 'push', mod: '../agent/osScanPush.js', fn: 'osScanPushStatus' }, // v3.72 — 0건이어도 상태를 올린다(바뀐 것이 있거나 한 시간마다)
   { key: 'push.config', label: '설정 사본', group: 'push', mod: '../agent/configPush.js', fn: 'configPushStatus' }, // v2.583 #34
   { key: 'push.gpuGuest', label: 'GPU 게스트', group: 'push', mod: '../agent/gpuGuestPush.js', fn: 'gpuGuestPushStatus' },
   { key: 'push.svcmon', label: '성능 점검(svcmon)', group: 'push', mod: '../agent/svcmonPush.js', fn: 'svcmonPushStatus' },
@@ -92,6 +93,7 @@ export const STATUS_SPEC = Object.freeze([
   { key: 'pull.svcmon', label: 'svcmon 설정', group: 'pull', mod: '../agent/svcmonConfigPull.js', fn: 'svcmonConfigPullStatus' },
   { key: 'pull.vmClone', label: 'VM 백업 위임', group: 'pull', mod: '../agent/vmCloneWorker.js', fn: 'vmCloneWorkerStatus' }, // v2.793 — 잡 정의·작업 pull + 상태 push
   { key: 'pull.curUser', label: '현재 사용자 설정', group: 'pull', mod: '../agent/curUserConfigPull.js', fn: 'curUserConfigPullStatus' },
+  { key: 'pull.osScan', label: '실제 OS 게스트 조회 설정', group: 'pull', mod: '../agent/osScanConfigPull.js', fn: 'osScanConfigPullStatus' }, // v3.72
   { key: 'pull.vmseries', label: '스파이크 설정', group: 'pull', mod: '../agent/vmSeriesConfigPull.js', fn: 'vmSeriesConfigPullStatus' },
   { key: 'pull.users', label: '계정 배포', group: 'pull', mod: '../agent/usersConfigPull.js', fn: 'usersConfigPullStatus' },
   { key: 'pull.partFault', label: '파트 장애 설정', group: 'pull', mod: '../agent/partFaultConfigPull.js', fn: 'partFaultConfigPullStatus' },

@@ -24,6 +24,10 @@ describe('summaryOsActualText', () => {
     expect(s[0].count).toBe(100);
     expect(s[1].label).toBe(REASON_TEXT.toolsOld);
     expect(sourceSegments({ source: { live: 0, stored: 0, reasons: { other: 0 } } })).toEqual([]);
+    // v3.72(5단계): 게스트 조회 출처 — Tools 다음, 사유보다 앞 · 확인된 수에 더한다
+    const g = { vms: 120, source: { live: 80, stored: 10, guest: 15, uncertain: 0, reasons: { toolsNotRunning: 15 } }, unconfirmed: { vms: 15 } };
+    expect(sourceSegments(g).map((x) => [x.key, x.count])).toEqual([['tools', 90], ['guest', 15], ['toolsNotRunning', 15]]);
+    expect(sourceLine(g)).toBe('게스트 안에서 확인된 VM 105 / 120 · 확인 안 됨 15 · 그중 마지막 확인값 10(지금 보고 없음 · 확인 시각 기준) · 게스트 조회 15(Tools 로 확인되지 않음 · 조회 시각 기준)');
   });
   it('출처 줄 — 확인 · 확인 안 됨 · 마지막 확인값 · 형식 불완전', () => {
     expect(sourceLine(DATA)).toBe('게스트 안에서 확인된 VM 100 / 120 · 확인 안 됨 20 · 그중 마지막 확인값 10(지금 보고 없음 · 확인 시각 기준) · 확실하지 않은 판정 2(보고 형식 불완전 · 마지막 확실한 판정 없음)');

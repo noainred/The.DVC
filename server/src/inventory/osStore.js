@@ -16,7 +16,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { config, loadVcenterConfig } from '../config.js';
-import { classifyOs, majorOf } from './osDetect.js';
+import { identifyGuest, guestKindName, configKindOf, configDiffers, confidentId, differentOs } from './osIdentity.js';   // v3.72(실제 OS 5단계): 옛 osDetect.classifyOs(계열 글자 비교)를 판정 코어 한 벌로 합쳤다
 import { atomicWriteFileSync, corruptBackupPath } from '../util/atomicWrite.js'; // v2.582 ARCH-3: 상태 파일도 원자 쓰기 · 손상본 보존 경로
 import { registerExitFlush } from '../util/exitFlush.js'; // v2.582 ARCH-4: 디바운스 저장은 종료 시 동기 flush 를 등록한다
 import { unreadVcenterReasons } from '../metrics/unreadVcenters.js'; // v2.742(VC-04): '지금 읽히지 않는 vCenter' 판정은 샘플러와 한 벌(잎 모듈)
@@ -39,6 +39,7 @@ let jsonDirty = false;          // JSON 모드에서 바뀐 것이 아직 파일
 let importPending = false;      // 읽기 오류로 들여오기를 미뤘다 — 들여오기 전에는 내보내기로 원본을 덮지 않는다(5축 2회차 N4)
 let foreignSeen = false;        // 우리가 쓰지 않은 JSON(다른 판 · 백업 복원 · 손상)을 처리했다 — DB 로 돈 뒤 다시 내보낸다(N5)
 let lastError = '';             // 상태(osScanStatus)에 싣는 마지막 저장 오류
+let gen = 0;                    // v3.72(5단계): 레코드가 바뀔 때마다 1 — 엣지 push(agent/osScanPush.js)가 '바뀐 것이 있는가' 를 본다
 /** DB 로 옮기기 재시도 간격 — 열렸는데 옮기기(들여오기 · 지우기)가 실패하면 30초부터 두 배씩 10분까지(반증 2회차 N4: 간격 없이 읽기마다 JSON 3MB 를 다시 썼다). */
 const SWITCH_BACKOFF_MIN = 30_000;
 const SWITCH_BACKOFF_MAX = 600_000;
@@ -51,27 +52,38 @@ const base = () => path.basename(FILE());
 const errText = (e) => String(e?.code || e?.message || e).slice(0, 120);
 
 /** DB 행 → 레코드(예전 JSON 레코드와 같은 모양). */
+/**
+ * 읽은 레코드의 계열 · 불일치를 지금 판정 코어로 다시 정한다(v3.72 — 저장된 칸은 옛 판정(classifyOs 'Rocky' · 계열 글자 비교)일 수 있다. Tools 로 확인된 VM 은
+ * 다시 조회하지 않으므로 옛 값이 영영 남지 않게 읽을 때 맞춘다). 못 읽은 레코드(빈 OS)는 그대로.
+ */
+function normalized(rec) {
+  if (!rec.os) return rec;
+  rec.family = guestKindName(rec) || rec.family;
+  rec.mismatch = computeMismatch(rec.esxiGuestOS, rec);
+  return rec;
+}
+
 function recOfRow(r) {
-  return {
+  return normalized({
     vmId: r.vm_id, vmName: r.vm_name || '', vcenterId: r.vc || '', host: r.host || '', cluster: r.cluster || '',
     esxiGuestOS: r.esxi_guest_os || '',
     os: r.os || '', osId: r.os_id || '', osVersion: r.os_version || '', family: r.family || '',
     kernel: r.kernel || '', mismatch: r.mismatch === 1, error: r.error || '', at: num(r.at) ?? 0,
     okAt: num(r.ok_at),
     ...(num(r.error_at) != null ? { errorAt: num(r.error_at) } : {}),
-  };
+  });
 }
 
 /** JSON 레코드(파일에서 읽은 것 — 형식을 믿지 않는다) → 정리한 레코드 또는 null. */
 function recOfJson(id, v) {
   if (typeof id !== 'string' || !id || id.length > 300 || !v || typeof v !== 'object' || Array.isArray(v)) return null;
-  return {
+  return normalized({
     vmId: id, vmName: str(v.vmName, 200), vcenterId: str(v.vcenterId, 200), host: str(v.host, 200), cluster: str(v.cluster, 200),
     esxiGuestOS: str(v.esxiGuestOS), os: str(v.os), osId: str(v.osId, 64), osVersion: str(v.osVersion, 64), family: str(v.family, 64),
     kernel: str(v.kernel), mismatch: v.mismatch === true, error: str(v.error, 500), at: num(v.at) ?? 0,
     okAt: num(v.okAt),
     ...(num(v.errorAt) != null ? { errorAt: num(v.errorAt) } : {}),
-  };
+  });
 }
 
 function rowArgs(rec, vkey = null) {
@@ -95,7 +107,7 @@ export function mergeGuest(a, b) {
     mismatch: false, error: tSrc.error, at: Math.max(a.at || 0, b.at || 0), okAt: osSrc.okAt ?? null,
     ...(tSrc.errorAt != null ? { errorAt: tSrc.errorAt } : {}),
   };
-  out.mismatch = out.os ? computeMismatch(out.esxiGuestOS, { os: out.os, osVersion: out.osVersion, family: out.family }) : false;
+  out.mismatch = out.os ? computeMismatch(out.esxiGuestOS, out) : false;
   return out;
 }
 const sameRec = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -333,7 +345,7 @@ registerExitFlush('inventory/osStore', () => {
 });
 
 /** 시험용 — 메모리 사본을 비운다(다음 호출이 DB · JSON 에서 다시 읽는다). 쌓인 변경은 버린다. */
-export function _resetOsStore() { if (wt) { clearTimeout(wt); wt = null; } if (et) { clearTimeout(et); et = null; } map = null; mode = null; keyOf.clear(); dirty.clear(); removed.clear(); pendingChanges.length = 0; jsonDirty = false; switchRetryAt = 0; switchBackoff = SWITCH_BACKOFF_MIN; importPending = false; foreignSeen = false; lastError = ''; warnedPending = false; }
+export function _resetOsStore() { gen = 0; if (wt) { clearTimeout(wt); wt = null; } if (et) { clearTimeout(et); et = null; } map = null; mode = null; keyOf.clear(); dirty.clear(); removed.clear(); pendingChanges.length = 0; jsonDirty = false; switchRetryAt = 0; switchBackoff = SWITCH_BACKOFF_MIN; importPending = false; foreignSeen = false; lastError = ''; warnedPending = false; }
 /** 상태 — 저장 방식 · DB 오류 · 마지막 저장 오류 · 미룬 들여오기(osScanStatus 가 싣는다 — JSON 모드에 갇힌 것이 콘솔에만 보이던 빈틈 · 5축 2회차). */
 export function osStoreStatus() {
   return { mode, dbError: osDbError() || null, lastError: lastError || null, importPending, ...(switchRetryAt ? { retryAt: switchRetryAt } : {}) };
@@ -346,42 +358,54 @@ export function osStoreMode() { return mode; }
 export function _flushOsStore() { flushNow(); if (mode === 'db') exportJson(); }
 
 /**
- * 게스트 조회 두 결과가 다른 OS 인가 — 둘 다 읽은 칸(family · osId · osVersion)만 비교한다(upsertOs 주석).
- * Windows 는 버전 번호의 앞 세 마디(10.0.17763)만 — `ver` 폴백 경로는 패치 번호까지 붙여('10.0.17763.1879' — osDetect.js) 누적 업데이트마다
- * 'OS 변경' 이 쌓였다(5축 F10 · 반증 A-4).
+ * 게스트 조회 결과가 직전에 읽은 OS 와 **다른 OS** 인가(변경 이력 1행) — v3.72(실제 OS 5단계): 판정 코어(osIdentity)로 판정한다(Tools 보고 기록기와 한 벌).
+ *   둘 다 확실한 판정이면 differentOs(종류 · 버전 행 · 에디션 — 포인트 판 · 누적 업데이트는 변경이 아니다: Ubuntu 22.04.4 → 22.04.5 · 'Build 17763.1879' → .2931).
+ *   한쪽이라도 확실하지 않으면 확실한 근거만 본다: 종류가 둘 다 있고 다르다 · Windows 빌드(패치 아님)가 둘 다 있고 다르다(ver 폴백 'Windows (build 10.0.17763)' 은
+ *   서버 · 클라이언트를 가를 이름이 없어 확실하지 않지만, 17763 → 20348 은 기능 업데이트 · 판 올림이다 — 5축 F10 · 반증 A-4 의 기대를 지킨다).
+ *   못 읽은 쪽(빈 OS — 옛 레코드 · 실패)은 비교하지 않는다.
  */
 export function guestOsChanged(a, b) {
-  const win = (r) => /windows/i.test(`${r?.osId || ''} ${r?.family || ''}`);
-  const verOf = (r) => {
-    const v = typeof r?.osVersion === 'string' ? r.osVersion.trim().toLowerCase() : '';
-    return win(r) ? v.split('.').slice(0, 3).join('.') : v;
-  };
-  for (const k of ['family', 'osId', 'osVersion']) {
-    const x = k === 'osVersion' ? verOf(a) : (typeof a?.[k] === 'string' ? a[k].trim().toLowerCase() : '');
-    const y = k === 'osVersion' ? verOf(b) : (typeof b?.[k] === 'string' ? b[k].trim().toLowerCase() : '');
-    if (x && y && x !== y) return true;
-  }
-  return false;
+  const ia = identifyGuest(a);
+  const ib = identifyGuest(b);
+  if (!ia || !ib) return false;
+  if (confidentId(ia) && confidentId(ib)) return differentOs(ia, ib);
+  if (ia.kind && ib.kind && ia.kind !== ib.kind) return true;
+  return ia.family === 'windows' && ib.family === 'windows' && ia.build != null && ib.build != null && ia.build !== ib.build;
 }
 
-/** ESXi 보고 guestOS와 실제 탐지 OS의 불일치 판정(계열 또는 메이저 버전 차이). */
+/**
+ * vCenter 설정값(guestOS — guestFullName)과 게스트에서 읽은 실제 OS 의 불일치 — v3.72(실제 OS 5단계): 판정 코어의 configDiffers 한 벌(Summary '설정값과 다름' 과 같은 판정).
+ *   예전 판정(계열 글자 · 첫 숫자 비교)은 'Other 4.x or later Linux' 의 4 를 주 버전으로 읽고, Rocky · Alma 를 'Other' 로 뭉쳤다.
+ *   설정값을 못 읽었거나 실제 OS 의 종류를 모르거나 버전을 비교할 수 없으면 불일치가 아니다(단정하지 않는다 — configDiffers 가 null).
+ */
+const _mmMemo = new Map();   // 판정 입력(설정값 + 게스트 결과 칸) → 불일치 — 읽을 때 VM 마다 다시 판정해도 같은 입력은 한 번만(상한 5,000 — 넘으면 비운다)
 export function computeMismatch(esxiGuestOS, detected) {
   if (!detected || !detected.os) return false;
-  const ef = classifyOs(esxiGuestOS || '');
-  const df = detected.family || classifyOs(detected.os);
-  if (ef !== 'Other' && df !== 'Other' && ef !== df) return true;
-  // v2.708: Windows 는 '메이저 숫자' 로 비교하지 않는다 — ESXi 는 'Windows Server 2022', 게스트 버전은 '10.0.20348' 이라
-  //   숫자 비교(2022 ≠ 10)가 **모든 Windows VM 을 불일치**로 만들었다(데모 화면에서 1,611대 중 447대 전부). 연도(20xx)끼리 비교하고,
-  //   ESXi 값이 'or later' 면 그 연도보다 **오래된** 게스트만 불일치다. 연도를 하나라도 못 읽으면 단정하지 않는다(false).
-  if (ef === 'Windows' && df === 'Windows') {
-    const ey = /\b(20\d\d)\b/.exec(String(esxiGuestOS || ''))?.[1];
-    const dy = /\b(20\d\d)\b/.exec(String(detected.os || ''))?.[1];
-    if (!ey || !dy) return false;
-    return /or later/i.test(String(esxiGuestOS || '')) ? Number(dy) < Number(ey) : ey !== dy;
+  const k = JSON.stringify([esxiGuestOS || '', detected.os, detected.osId || '', detected.osVersion || '', detected.family || '', detected.kernel || '']);
+  let v = _mmMemo.get(k);
+  if (v === undefined) {
+    if (_mmMemo.size >= 5000) _mmMemo.clear();
+    v = configDiffers(identifyGuest(detected), configKindOf(esxiGuestOS)) === true;
+    _mmMemo.set(k, v);
   }
-  const em = majorOf(esxiGuestOS || ''); const dm = majorOf(detected.osVersion || detected.os || '');
-  if (em && dm && em !== dm) return true;
-  return false;
+  return v;
+}
+
+/**
+ * 지금 스냅샷의 VM 칸(이름 · 위치 · 설정값)으로 맞춘 레코드 사본(v3.72 5축 M1): 5단계부터 Tools 로 확인된 VM 은 다시 조회하지 않으므로 저장된 설정값 · 이름이
+ * 예전 그대로 남는다 — 그대로 보이면 vCenter 설정값을 고친 VM 이 '불일치' 를 영원히 말한다. 스냅샷에 그 VM 이 없으면(지워짐 · 이 포탈이 모름) 저장값 그대로.
+ */
+function withLiveMeta(r, vmMap) {
+  const vm = vmMap ? vmMap.get(r.vmId) : null;
+  if (!vm || String(vm.vcenterId ?? '') !== String(r.vcenterId ?? '')) return r;
+  const g = typeof vm.guestOS === 'string' ? vm.guestOS : r.esxiGuestOS;
+  return { ...r, vmName: vm.name || r.vmName, host: vm.host || r.host, cluster: vm.cluster || r.cluster, esxiGuestOS: g, mismatch: r.os ? computeMismatch(g, r) : false };
+}
+function vmMapOf(snap) {
+  if (!snap || !Array.isArray(snap.vms)) return null;
+  const m = new Map();
+  for (const v of snap.vms) if (v && v.id != null) m.set(v.id, v);
+  return m;
 }
 
 /**
@@ -399,20 +423,20 @@ export function upsertOs(vm, detected, error = '') {
   const prev = map.get(vm.id) || null;
   const keep = !detected && prev && prev.os ? prev : null;   // 실패 + 직전에 읽은 OS 가 있다 → 그 OS 를 남긴다
   const src = detected || keep || null;
-  const mismatch = src ? computeMismatch(vm.guestOS, detected || { os: keep.os, osVersion: keep.osVersion, family: keep.family }) : false;
+  const mismatch = src ? computeMismatch(vm.guestOS, src) : false;
   const okAt = detected ? now : (keep ? (Number.isFinite(keep.okAt) ? keep.okAt : (Number.isFinite(keep.at) && !keep.error ? keep.at : null)) : null);
-  const rec = {
+  const rec = normalized({
     vmId: vm.id, vmName: vm.name, vcenterId: vm.vcenterId, host: vm.host || '', cluster: vm.cluster || '',
     esxiGuestOS: vm.guestOS || '',
     os: src?.os || '', osId: src?.osId || '', osVersion: src?.osVersion || '', family: src?.family || '',
     kernel: src?.kernel || '', mismatch, error: detected ? '' : (error || ''), at: now,
     okAt,
     ...(!detected ? { errorAt: now } : {}),
-  };
+  });
   map.set(vm.id, rec);
   const k = osKeyOf(vm);
   if (k) keyOf.set(vm.id, k);
-  dirty.add(vm.id); removed.delete(vm.id); if (mode === 'json') jsonDirty = true;
+  dirty.add(vm.id); removed.delete(vm.id); gen += 1; if (mode === 'json') jsonDirty = true;
   // 3단계: 조회 성공이 직전에 읽은 OS 와 다르면 변경 이력 1행(DB 일 때만 — JSON 에는 이력 표가 없다).
   //   다름 = 둘 다 읽은 칸(계열 · os-release ID · 버전 번호) 중 하나가 다르다. 표시 이름(os — PRETTY_NAME · Windows 캡션)만 다른 것은 변경이 아니다
   //   (Ubuntu 22.04.4 → 22.04.5 · 표기 차이). 한쪽이 빈 칸(옛 레코드에 없던 칸)은 비교하지 않는다(들여온 옛 기록과 첫 재조회가 거짓 변경이 되지 않게).
@@ -425,9 +449,11 @@ export function upsertOs(vm, detected, error = '') {
   return rec;
 }
 
-export function getOsResults({ vcenterId = '', mismatch = false } = {}) {
+/** @param {{ vcenterId?:string, mismatch?:boolean, snap?:object }} [o] snap — 지금 스냅샷(주면 이름 · 위치 · 설정값 · 불일치를 그것으로 맞춘다 — withLiveMeta). */
+export function getOsResults({ vcenterId = '', mismatch = false, snap = null } = {}) {
   ready();
-  let rows = [...map.values()];
+  const vm = vmMapOf(snap);
+  let rows = vm ? [...map.values()].map((r) => withLiveMeta(r, vm)) : [...map.values()];
   if (vcenterId) rows = rows.filter((r) => r.vcenterId === vcenterId);
   if (mismatch) rows = rows.filter((r) => r.mismatch);
   return rows.sort((a, b) => (a.vcenterId === b.vcenterId
@@ -436,12 +462,69 @@ export function getOsResults({ vcenterId = '', mismatch = false } = {}) {
 }
 
 export function getScannedIds() { ready(); return new Set(map.keys()); }
+
+/** v3.72(5단계): 레코드 세대(바뀔 때마다 1 — 프로세스 안에서만 뜻이 있다). */
+export function osStoreGen() { return gen; }
+/** v3.72(5단계): 전 레코드 사본(엣지 push — 중앙이 정제 · 소유 확인 · 칸 묶음별 병합). */
+export function guestRecordsAll() { ready(); return [...map.values()].map((r) => ({ ...r })); }
+
+/**
+ * v3.72(실제 OS 5단계): 엣지가 조회한 게스트 결과를 중앙 저장소에 합친다(central/osScanEdge.js 가 정제 · 소유 확인 뒤 부른다).
+ *   VM 이름 · 위치 · 설정값은 **중앙 스냅샷의 VM** 이 정본(엣지 레코드의 칸을 믿지 않는다). OS 칸은 마지막 성공 시각(okAt), 시도 칸은 마지막 시도 시각(at)이
+ *   더 새로운 쪽(mergeGuest — 중앙 조회 · 들여오기와 같은 규칙). 새것이 없으면 아무것도 하지 않는다(엣지는 같은 결과를 주기마다 다시 보낸다).
+ *   OS 를 새로 읽었고 직전에 읽은 OS 와 다르면 변경 이력 1행(DB 일 때 — upsertOs 와 같다).
+ * @returns {'new'|'same'}
+ */
+export function ingestEdgeGuest(vm, rec) {
+  ready();
+  const prev = map.get(vm.id) || null;
+  const inc = {
+    vmId: vm.id, vmName: vm.name || '', vcenterId: vm.vcenterId, host: vm.host || '', cluster: vm.cluster || '', esxiGuestOS: vm.guestOS || '',
+    os: rec.os || '', osId: rec.osId || '', osVersion: rec.osVersion || '', family: '', kernel: rec.kernel || '', mismatch: false,
+    error: rec.error || '', at: rec.at || 0, okAt: rec.okAt ?? null, ...(rec.errorAt != null ? { errorAt: rec.errorAt } : {}),
+  };
+  if (prev && (prev.at || 0) >= inc.at && (prev.okAt ?? -1) >= (inc.okAt ?? -1)) return 'same';
+  const next = normalized(prev ? mergeGuest(prev, inc) : inc);
+  // 이름 · 위치 · 설정값은 지금 스냅샷 값(합친 쪽이 옛 시도 칸이어도)
+  Object.assign(next, { vmName: vm.name || '', vcenterId: vm.vcenterId, host: vm.host || '', cluster: vm.cluster || '', esxiGuestOS: vm.guestOS || '' });
+  normalized(next);
+  map.set(vm.id, next);
+  const k = osKeyOf(vm);
+  if (k) keyOf.set(vm.id, k);
+  dirty.add(vm.id); removed.delete(vm.id); gen += 1; if (mode === 'json') jsonDirty = true;
+  if (prev && prev.os && next.os && (next.okAt ?? -1) > (prev.okAt ?? -1) && mode === 'db' && guestOsChanged(prev, next)) {
+    const prevAt = Number.isFinite(prev.okAt) ? prev.okAt : (Number.isFinite(prev.at) ? prev.at : null);
+    pendingChanges.push([t(next.vcenterId, 200) || '', keyOf.get(vm.id) || `vm:${vm.id}`, 'guest', vm.id, t(next.vmName, 200), next.okAt, prevAt,
+      t(prev.os, 200), t(next.os, 200), t(`${prev.family || ''}|${prev.osId || ''}|${prev.osVersion || ''}`, 300), t(`${next.family || ''}|${next.osId || ''}|${next.osVersion || ''}`, 300)]);
+  }
+  persistSoon();
+  return 'new';
+}
 export function getScanInfo(vmId) { ready(); return map.get(vmId) || null; }
 
-/** @param {(r:object)=>boolean} [keep] 행 필터(v2.599 — 범위 계정 요약은 그 범위 행으로만 센다). */
-export function osSummary(keep = null) {
+/**
+ * 스냅샷 VM 하나의 게스트 조회 결과(OS 를 읽은 적이 있는 것만) — Summary 합계 · VM 목록의 보완 출처(osActual.pickVmOs guestOf · v3.72 실제 OS 5단계).
+ *   같은 VM 인가를 본다: 결과의 vCenter 가 다르거나, 저장된 열쇠와 지금 열쇠가 둘 다 instanceUuid 인데 다르면(moref 재사용 · 같은 주소로 vCenter 재구축) 붙이지 않는다.
+ *   어느 한쪽이 uuid 를 모르면(옛 레코드 · uuid 를 잠시 못 읽음) 막지 않는다 — 열쇠 규칙(osDb.osKeyOf)과 같은 너그러움.
+ */
+export function guestOsOf(vm) {
+  if (!vm || vm.id == null) return null;
   ready();
-  const rows = keep ? [...map.values()].filter(keep) : [...map.values()];
+  const r = map.get(vm.id);
+  if (!r || !r.os) return null;
+  if (r.vcenterId && vm.vcenterId != null && String(r.vcenterId) !== String(vm.vcenterId)) return null;
+  const was = keyOf.get(vm.id);
+  const now = osKeyOf(vm);
+  if (was && now && !was.startsWith('vm:') && !now.startsWith('vm:') && was !== now) return null;
+  return r;
+}
+
+/** @param {(r:object)=>boolean} [keep] 행 필터(v2.599 — 범위 계정 요약은 그 범위 행으로만 센다). */
+export function osSummary(keep = null, snap = null) {
+  ready();
+  const vm = vmMapOf(snap);
+  const all = vm ? [...map.values()].map((r) => withLiveMeta(r, vm)) : [...map.values()];
+  const rows = keep ? all.filter(keep) : all;
   const byFamily = {};
   for (const r of rows) { const f = r.family || '미상'; byFamily[f] = (byFamily[f] || 0) + 1; }
   return {
@@ -513,7 +596,7 @@ export function pruneMissing(snap, { registryIds = [] } = {}) {
   const scope = pruneScopeOf(snap, { registryIds });
   if (!scope) return out;   // 스냅샷을 모르면 지우지 않는다
   const present = new Set((snap.vms || []).map((v) => v?.id).filter((x) => x != null));
-  const drop = (id) => { map.delete(id); keyOf.delete(id); dirty.delete(id); removed.add(id); if (mode === 'json') jsonDirty = true; };
+  const drop = (id) => { map.delete(id); keyOf.delete(id); dirty.delete(id); removed.add(id); gen += 1; if (mode === 'json') jsonDirty = true; };
   for (const [id, r] of [...map.entries()]) {
     const vcId = String(r?.vcenterId ?? '');
     if (!scope.known.has(vcId)) {

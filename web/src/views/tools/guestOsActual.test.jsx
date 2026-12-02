@@ -33,6 +33,9 @@ describe('guestOsActualText', () => {
     expect(observedText({ source: 'stored', liveUnsure: false, newerUnsure: true, observedAt: new Date(2026, 10, 28, 12).getTime() })).toBe('마지막 확인 2026-11-28 · 그 뒤 보고 형식 불완전');
     // v3.71(5축 H1): 로컬 날짜 — 이른 아침(로컬 08:00) 관측이 하루 앞(UTC 날짜)으로 보이지 않는다
     expect(observedText({ source: 'stored', observedAt: new Date(2026, 10, 30, 0, 30).getTime() })).toBe('마지막 확인 2026-11-30');
+    // v3.72(5단계): 게스트 조회 출처 — 출처와 마지막 성공 날짜 · 확실하지 않으면 '판정 불완전'(Tools 의 '보고 형식' 이 아니다)
+    expect(observedText({ source: 'guest', observedAt: new Date(2026, 10, 29, 12).getTime() })).toBe('게스트 조회 2026-11-29');
+    expect(observedText({ source: 'guest', observedAt: null, uncertain: true })).toBe('게스트 조회 · 판정 불완전');
   });
 });
 

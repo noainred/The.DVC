@@ -9,11 +9,13 @@
  *   ② 아니면 저장소의 기준점(os-inventory.db vm_os_latest.conf_detail — 마지막으로 확실히 판정된 보고) — '마지막 확인 시각' 과 함께.
  *   ③ 기준점도 없으면 살아 있는 보고 그대로(확실하지 않음 — uncertain 으로 센다).
  *   ④ 살아 있는 보고가 없으면(재시작 직후 · Tools 가 멈춤 · REST 로 받은 vCenter) 저장소의 기준점 → 없으면 저장소 원문 → 없으면 '확인 안 됨'(사유별).
+ *   v3.72(5단계): Tools 의 확실한 판정(①②)이 없으면 **게스트 조회 결과**(osStore — guestOf 주입)가 확실한 판정일 때 그것(src 'guest' · 마지막 성공 시각) —
+ *   ③ 보다 앞. 확실하지 않은 게스트 결과는 Tools 원문(③ · 저장소 원문)도 없을 때만(uncertain).
  *   저장소 행은 스냅샷 VM 마다 osRecorder.osRowKeyOf 규칙으로 붙인다(latestOf 주입) — 표를 그대로 세지 않는다(지워진 VM 의 남은 행이 끼지 않게).
  * 못 읽은 자원(cpuCount · memMB · storageGB)은 0 으로 더하지 않고 따로 센다(vcenter/vmSums.js 와 같은 numOrNull 판정).
  * 데모로 채운 vCenter(vc.mock — DATA_SOURCE=auto 접속 실패)는 빼고 그 수를 밝힌다(점검 카드와 같은 규칙).
  */
-import { identifyOs, identityInputKey, confidentId, configKindOf, configDiffers, configKindName } from './osIdentity.js';
+import { identifyOs, identityInputKey, confidentId, configKindOf, configDiffers, configKindName, detailOfGuest } from './osIdentity.js';
 import { buildClassify, makeLifeOf, noDetailReason, allocOut } from './osProbe.js';
 import { LIFECYCLE_AS_OF } from './osLifecycle.js';
 import { detailOfRow } from './osDb.js';
@@ -57,13 +59,15 @@ const memoKey = (vm, vi) => (vm?.id == null || vm.id === '' ? null : `${vi?.rest
 
 /**
  * VM 하나의 판정 원문 고르기(머리 주석 ①~④) — 합계(buildOsActual)와 VM 목록(buildOsActualVms)이 같은 함수를 쓴다.
- * @returns {{ id:object|null, detail:object|null, src:'live'|'stored'|null, at:number|null, uncertain:boolean, liveUnsure:boolean, newerUnsure:boolean, appliance:boolean, managed:boolean, row:object|null, product:object|null }}
+ * @returns {{ id:object|null, detail:object|null, src:'live'|'stored'|'guest'|null, at:number|null, uncertain:boolean, liveUnsure:boolean, newerUnsure:boolean, appliance:boolean, managed:boolean, row:object|null, product:object|null }}
  */
-export function pickVmOs(vm, vi, { latestOf = null, identify = identifyOs } = {}) {
+export function pickVmOs(vm, vi, { latestOf = null, guestOf = null, identify = identifyOs } = {}) {
   const g = !vi?.rest && vm.gos && typeof vm.gos === 'object' ? vm.gos : null;
   const liveOk = !!(g && (g.parse === 'ok' || g.parse === 'partial') && g.detailed && typeof g.detailed === 'object' && !Array.isArray(g.detailed));
   let rowErr = false;   // 저장소 읽기가 던졌다(잠금 등) — 이 결과는 스냅샷 기억에 넣지 않는다(반증 2회차 — 실패가 스냅샷 동안 굳지 않게)
   let row; const rowOf = () => { if (row === undefined) { try { row = latestOf ? latestOf(vm) : null; } catch { row = null; rowErr = true; } } return row; };
+  // v3.72(실제 OS 5단계 — 설계 §4 ②): 게스트 조회 결과(osStore — os-release · Win32_OperatingSystem)는 Tools 보고로 확인되지 않은 VM 의 보완 출처다.
+  let gd; const guestDetail = () => { if (gd === undefined) { let r = null; try { r = guestOf ? guestOf(vm) : null; } catch { r = null; } gd = r ? { detail: detailOfGuest(r), at: ms(r.okAt) } : null; if (gd && !gd.detail) gd = null; } return gd; };
   let detail = null; let src = null; let at = null; let uncertain = false;
   let rawUnsure = false;
   let liveUnsure = false;   // v3.71(반증 C): 지금 살아 있는 보고가 **있지만** 확실하지 않아 저장소의 마지막 확실한 판정을 썼다('지금 보고 없음' 과 다르다 — vcenter.md 4단계 표지)
@@ -71,13 +75,22 @@ export function pickVmOs(vm, vi, { latestOf = null, identify = identifyOs } = {}
   else {
     const r = rowOf();
     const conf = confOfRow(r);
+    const gq = conf ? null : guestDetail();
     if (conf) {
       detail = conf; src = 'stored'; at = ms(r.conf_at); liveUnsure = liveOk;
       // 살아 있는 보고는 없고 저장소의 **더 새로운** 원문이 확실하지 않은 경우도 '최근 보고 형식 불완전 — 마지막 확실한 판정'(5축 M3)
       if (!liveOk) { const raw = detailOfRow(r); const ra = ms(r.observed_at); rawUnsure = !!(raw && ra != null && (at == null || ra > at) && !confidentId(identify(raw))); }
+      // v3.72(반증 D 2회차 B1): 지금 · 그 뒤 보고가 확실하지 않아 옛 기준점을 쓰는 VM 은 게스트 조회 대상이다(osScanner.toolsCoversVm) — 그 결과가 **기준점보다 새롭고 확실하면**
+      //   그것을 쓴다(제자리 업그레이드: 기준점 CentOS 7 · 게스트 조회 Rocky 9.4 — 조회는 하고 화면은 옛 기준점을 보이던 어긋남).
+      if (liveUnsure || rawUnsure) {
+        const gx = guestDetail();
+        if (gx && gx.at != null && (at == null || gx.at > at) && confidentId(identify(gx.detail))) { detail = gx.detail; src = 'guest'; at = gx.at; liveUnsure = false; rawUnsure = false; }
+      }
     }
+    else if (gq && confidentId(identify(gq.detail))) { detail = gq.detail; src = 'guest'; at = gq.at; }
     else if (liveOk) { detail = g.detailed; src = 'live'; at = ms(g.at); uncertain = true; }
-    else if (r) { const d = detailOfRow(r); if (d) { detail = d; src = 'stored'; at = ms(r.observed_at); uncertain = true; } }
+    else if (r && detailOfRow(r)) { detail = detailOfRow(r); src = 'stored'; at = ms(r.observed_at); uncertain = true; }
+    else if (gq) { detail = gq.detail; src = 'guest'; at = gq.at; uncertain = true; }
   }
   const r = src === 'stored' ? rowOf() : null;
   const product = g?.vapp ? { name: g.vapp.name || null, vendor: g.vapp.vendor || null, version: g.vapp.version || null }
@@ -89,10 +102,10 @@ export function pickVmOs(vm, vi, { latestOf = null, identify = identifyOs } = {}
 /**
  * @param {object[]} vms 범위로 이미 거른 스냅샷 VM(라우트가 scopedVcenterIds 교집합을 먼저 건다)
  * @param {object[]} vcenters 같은 범위의 스냅샷 vCenter
- * @param {{ now?:number, latestOf?:(vm:object)=>object|null, power?:string, kind?:string, nature?:string, fleetVms?:object[] }} [opt]
+ * @param {{ now?:number, latestOf?:(vm:object)=>object|null, guestOf?:(vm:object)=>object|null, power?:string, kind?:string, nature?:string, fleetVms?:object[] }} [opt]
  *   fleetVms · fleetVcenters — 함대 최신 마이너를 볼 VM 과 그 vCenter(사용자 범위 전체 · 요청 필터 전 — VM 목록과 같은 집합). 주지 않으면 vms 전체(전원 · 종류 · 성격 필터 전).
  */
-export function buildOsActual(vms, vcenters = [], { now = Date.now(), latestOf = null, power = 'all', kind = 'all', nature = 'all', fleetVms = null, fleetVcenters = [], memo = null } = {}) {
+export function buildOsActual(vms, vcenters = [], { now = Date.now(), latestOf = null, guestOf = null, power = 'all', kind = 'all', nature = 'all', fleetVms = null, fleetVcenters = [], memo = null } = {}) {
   const f = { power: pick(power, POWER), kind: pick(kind, KIND), nature: pick(nature, NATURE) };
   const vcInfo = new Map();
   for (const vc of Array.isArray(vcenters) ? vcenters : []) {
@@ -103,7 +116,7 @@ export function buildOsActual(vms, vcenters = [], { now = Date.now(), latestOf =
   const identify = (d) => { const k = identityInputKey(d); if (!idMemo.has(k)) idMemo.set(k, identifyOs(d)); return idMemo.get(k); };
   const entries = [];
   const total = zero(); let totalVms = 0;
-  const source = { live: 0, stored: 0, storedSure: 0, storedLiveUnsure: 0, uncertain: 0, reasons: {} };
+  const source = { live: 0, stored: 0, storedSure: 0, storedLiveUnsure: 0, guest: 0, uncertain: 0, reasons: {} };
   const un = { vms: 0, alloc: zero(), config: new Map() };
   let mockSkipped = 0;
   const fleet = [];
@@ -113,7 +126,7 @@ export function buildOsActual(vms, vcenters = [], { now = Date.now(), latestOf =
   const choose = (vm, vi) => {
     const k = memoKey(vm, vi);
     let p = k == null ? null : pickMemo.get(k);
-    if (!p) { p = pickVmOs(vm, vi, { latestOf, identify }); if (k != null && !p.rowErr) pickMemo.set(k, p); }
+    if (!p) { p = pickVmOs(vm, vi, { latestOf, guestOf, identify }); if (k != null && !p.rowErr) pickMemo.set(k, p); }
     return p;
   };
   if (fleetVms) {
@@ -190,7 +203,7 @@ export const VM_CHIPS = Object.freeze(['all', 'ended', 'standardEnded', 'notLate
  *   어플라이언스는 지원 상태 대신 '제조사 관리'(사용자 결정 2026-12-01 ①) · 확인 안 됨은 '판정 안 함' + 사유.
  * @param {{ now?:number, latestOf?:Function, vcNames?:Map<string,string>, chip?:string, kind?:string, version?:string, nature?:string, vcenterId?:string, q?:string, limit?:number }} [o]
  */
-export function buildOsActualVms(vms, vcenters = [], { now = Date.now(), latestOf = null, memo = null, vcNames = new Map(), chip = 'all', kind = '', version = '', nature = 'all', vcenterId = '', q = '', limit = VM_LIST_MAX } = {}) {
+export function buildOsActualVms(vms, vcenters = [], { now = Date.now(), latestOf = null, guestOf = null, memo = null, vcNames = new Map(), chip = 'all', kind = '', version = '', nature = 'all', vcenterId = '', q = '', limit = VM_LIST_MAX } = {}) {
   const vcInfo = new Map();
   for (const vc of Array.isArray(vcenters) ? vcenters : []) if (vc && vc.id != null) vcInfo.set(String(vc.id), { mock: vc.mock === true, rest: restCollected(vc) });
   const idMemo = new Map();
@@ -203,7 +216,7 @@ export function buildOsActualVms(vms, vcenters = [], { now = Date.now(), latestO
     const mk = memoKey(vm, vi);
     const useMemo = memo instanceof Map && typeof latestOf === 'function' && mk != null;   // 5축 2회차 N5 · 반증 2회차 — 합계와 같은 규칙
     let p = useMemo ? memo.get(mk) : null;
-    if (!p) { p = pickVmOs(vm, vi, { latestOf, identify }); if (useMemo && !p.rowErr) memo.set(mk, p); }
+    if (!p) { p = pickVmOs(vm, vi, { latestOf, guestOf, identify }); if (useMemo && !p.rowErr) memo.set(mk, p); }
     picked.push({ vm, vi, p });
   }
   // 지원 상태 — 합계와 같은 판정(함대 최신 마이너는 이 범위의 VM 으로)

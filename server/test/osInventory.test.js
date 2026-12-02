@@ -12,16 +12,18 @@ const rmTmpDirs = () => { for (const d of TMP_DIRS) { try { fs.rmSync(d, { recur
 after(() => { rmTmpDirs(); process.once('exit', () => { try { rmTmpDirs(); } catch { /* 종료 중 */ } }); });
 
 process.env.CONFIG_DIR = tmpDir('osinv-');
-const { classifyOs } = await import('../src/inventory/osDetect.js');
+const { guestKindName } = await import('../src/inventory/osIdentity.js');
 const { computeMismatch } = await import('../src/inventory/osStore.js');
 
-test('classifyOs: 배포판 계열 분류', () => {
-  assert.equal(classifyOs('Rocky Linux 9.4'), 'Rocky');
-  assert.equal(classifyOs('CentOS Linux 7 (Core)'), 'CentOS');
-  assert.equal(classifyOs('Red Hat Enterprise Linux 8.6'), 'RHEL');
-  assert.equal(classifyOs('Ubuntu 22.04.3 LTS'), 'Ubuntu');
-  assert.equal(classifyOs('Microsoft Windows Server 2019'), 'Windows');
-  assert.equal(classifyOs('Oracle Linux Server 8.8'), 'Oracle');
+test('계열(판정 코어 guestKindName — v3.72 옛 classifyOs 를 합침): 배포판 종류 이름', () => {
+  const k = (os, osVersion = '', osId = '') => guestKindName({ os, osVersion, osId });
+  assert.equal(k('Rocky Linux 9.4', '9.4'), 'Rocky Linux');
+  assert.equal(k('CentOS Linux 7 (Core)', '7'), 'CentOS');
+  assert.equal(k('Red Hat Enterprise Linux 8.6', '8.6'), 'Red Hat Enterprise Linux');
+  assert.equal(k('Ubuntu 22.04.3 LTS', '22.04'), 'Ubuntu');
+  assert.equal(k('Microsoft Windows Server 2019', '10.0.17763', 'windows'), 'Windows Server');
+  assert.equal(k('Oracle Linux Server 8.8', '8.8'), 'Oracle Linux');
+  assert.equal(k(''), '', '못 읽은 결과는 빈 칸');
 });
 
 test('computeMismatch: 계열 다르면 불일치(ESXi=CentOS, 실제=Rocky)', () => {

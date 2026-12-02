@@ -91,6 +91,7 @@ export function GuestOsActual({ scope }) {
       {!all && items.length > VIEW_LIMIT && <button type="button" className="tab" style={{ marginTop: 6, fontSize: 12 }} onClick={() => setAll(true)}>모두 보기({items.length.toLocaleString('en-US')})</button>}
       <p className="muted" style={{ fontSize: 12, margin: '8px 0 0', lineHeight: 1.6, whiteSpace: 'normal' }}>
         설정값이 실제 OS 와 다른 종류면 노란색으로 표시합니다. 꺼진 VM 은 꺼지기 전에 Tools 가 남긴 마지막 보고와 그 시각을 보여 줍니다.
+        Tools 보고로 확인되지 않은 VM 은 게스트 조회(실제 OS 스캔) 결과와 그 시각을 보여 줍니다.
         어플라이언스는 vCenter 의 제품 정보로 판정합니다. 확인 안 된 VM 의 설정값은 참고로만 보여 주고 종류로 세지 않습니다.
         지원 상태는 Summary 합계와 같은 판정입니다(칩의 수가 Summary 카드의 수와 같습니다).
       </p>

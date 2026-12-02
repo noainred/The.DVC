@@ -1,10 +1,11 @@
 // 감사·알림·일일리포트·인증서·이상탐지·세션보안·OS스캔·프로비저닝 저장 — admin.js(구 2,410줄) 분할(v2.285.0). 본문은 원본 그대로, 등록 순서는 admin.js 호출 순서가 보존한다.
-import { config } from '../../config.js';
+import { config, loadVcenterConfig } from '../../config.js';
 import { verifyUserOtp, getUser, listUsers } from '../../auth/auth.js';
 import { saveSessionSecurity, loadConfiguredSecurity, managedAdminOwners, sessionSecurityRecovery } from '../../security/securitySettings.js';
 import { loadSecretsPolicy, saveSecretsPolicy, migrateSecretFiles, SECRET_FILES } from '../../security/secretVault.js';
 import { saveOsScanSettings, runOsScanNow, osScanStatus, osScanWriteRefusal } from '../../inventory/osScanner.js';
-import { getOsResults, osSummary } from '../../inventory/osStore.js';
+import { getOsResults, osSummary, registryVcIds } from '../../inventory/osStore.js';
+import { osScanEdgeList, osScanEdgeMissing } from '../../central/osScanEdge.js';   // v3.72 실제 OS 5단계 — 엣지별 게스트 조회 수신 상태
 import { buildOsProbe } from '../../inventory/osProbe.js';   // v3.54(실제 OS 1단계 실측)
 import { osUnreadableRetryMs } from '../../inventory/guestDetail.js';
 import { listRegistry } from '../../vcenter/registry.js';
@@ -325,8 +326,13 @@ adminRouter.put('/security/session', adminOnly, requireSettingsOwner, (req, res)
 function scopedOsScanStatus(req) {
   const st = osScanStatus();
   const allowed = scopedVcenterIds(req.user, store.get());
-  if (!allowed) return st;
-  return { ...st, summary: osSummary((r) => allowed.has(String(r.vcenterId))), lastFound: null, lastErr: null, lastAuth: null, lastSkipped: null, scoped: true, fleetRunHidden: true }; // v2.732: lastSkipped 는 전 vCenter 목록
+  // v3.72(5단계): 엣지가 로컬에서 조회해 올린 상태(엣지 이름 · 거부한 vCenter id 가 들어간다 — 전 법인 기준이라 범위 계정에는 싣지 않는다)
+  if (!allowed) {
+    let missing = null;
+    try { missing = registryVcIds() === null ? null : osScanEdgeMissing(loadVcenterConfig().vcenters || []); } catch { missing = null; }   // 등록부를 못 읽으면 모른다(빈 목록으로 말하지 않는다)
+    return { ...st, edges: osScanEdgeList(), edgesMissing: missing };
+  }
+  return { ...st, summary: osSummary((r) => allowed.has(String(r.vcenterId)), store.get()), lastFound: null, lastErr: null, lastAuth: null, lastSkipped: null, lastToolsCovered: null, edges: null, edgesMissing: null, scoped: true, fleetRunHidden: true }; // v2.732: lastSkipped 는 전 vCenter 목록 · v3.72 lastToolsCovered 도 전 vCenter 수
 }
 adminRouter.get('/os-scan', adminOnly, (req, res) => res.json({ ...scopedOsScanStatus(req), ...unreadMark(osScanWriteRefusal()) }));   // 112회차: 못 읽은 동안 settings 는 기본값 — 화면이 저장을 잠근다
 // v2.606 AUTHZ2606-06: 스캔 설정은 전역이다 — 범위 admin 이 켠 주기 스캔은 전 vCenter 게스트에 로그인한다(v2.599 가 수동
@@ -349,12 +355,15 @@ adminRouter.post('/os-scan/run', adminOnly, textFields('vcenterId'), async (req,
     if (read && !read.has(vcId)) return res.status(404).json({ ok: false, reason: 'vCenter 를 찾을 수 없습니다.' });
     if (!allowed.has(vcId)) return res.status(403).json({ ok: false, error: 'forbidden', reason: '조회 전용 범위 — 이 vCenter 는 실행 권한이 없습니다.' });
   }
-  res.json(await runOsScanNow(vcId));
+  const r = await runOsScanNow(vcId);
+  // v3.72(5단계 점검 중 발견 — 기존 결함): 결과의 summary 는 osSummary() **전 법인** 집계였다(범위 계정에 함대 스캔 수 · 계열 분포가 갔다). 범위 계정에는 그 범위로 다시 센다.
+  const rd = read || allowed;
+  res.json(rd && r && r.summary ? { ...r, summary: osSummary((x) => rd.has(String(x.vcenterId)), store.get()) } : r);
 });
 // v2.599(AUTHZ-2599-05): 범위 제한 admin 에게 범위 밖 vCenter VM 의 실제 OS(이름·호스트·커널)를 주지 않는다 —
 //   요청 필터(?vcenterId)보다 **먼저** 범위 교집합(server/CLAUDE.md 규칙). 뺀 개수는 밝힌다.
 function scopedOsRows(req) {
-  const rows = getOsResults({ vcenterId: req.query.vcenterId || '', mismatch: req.query.mismatch === '1' });
+  const rows = getOsResults({ vcenterId: req.query.vcenterId || '', mismatch: req.query.mismatch === '1', snap: store.get() });   // v3.72(5축 M1): 지금 스냅샷의 이름 · 설정값 · 불일치
   const allowed = scopedVcenterIds(req.user, store.get());
   if (!allowed) return { rows, omitted: 0, scoped: false };
   const kept = rows.filter((r) => allowed.has(String(r.vcenterId)));
