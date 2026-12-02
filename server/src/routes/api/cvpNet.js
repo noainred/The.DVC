@@ -191,7 +191,7 @@ export function maskLocateMacs(body) {
   if (!body || typeof body !== 'object') return body;
   const m = (v) => (v == null || v === '' ? v : MAC_MASK);
   // 시리얼 없는 장비는 장비 키가 시스템 MAC 이고 이름이 없으면 그 키가 이름 칸에도 들어간다(반증 LM1) — 이름은 '(이름 없는 장비)',
-  //   키는 불투명 토큰(장비 상세를 열 수 없으므로 keyMasked — 화면이 열기 단추를 막는다)
+  //   키는 불투명 토큰(keyMasked). v3.65: 토큰은 CVP 라우트 공통 처리(routes/api/cvpKeyMask.js)가 원래 키로 되돌리므로 장비 상세가 열린다(같은 maskedIdToken)
   const dev = (x) => {
     if (!x) return x;
     const out = { ...x, mac: m(x.mac) };

@@ -16,6 +16,7 @@
  *   _n, _a, _ip[], _addr, _sn[], _m }  — `_` 로 시작하는 칸은 검색 키(소문자 · 정규화)이고 응답에 싣지 않는다.
  */
 import { store } from '../store.js';
+import { isMacString, macHex } from '../util/macShape.js';
 import { numOrNull } from '../util/numOrNull.js';
 import { hostLedgerIp, buildIpamRowsShared } from '../ipam/ledger.js';
 import { analysisServersWithRemote, invForServer, hostVcByTag } from '../insights/analysisServers.js';
@@ -87,7 +88,10 @@ export function mkRow(kind, f) {
   row._m = `${row.model} ${row.sub}`.trim().toLowerCase();
   // 반증 M-1: 이름 · 보조 이름 · 모델 칸에 이 행의 주소가 들어 있는가 — 주소를 가리는 판본에서는 그 칸으로 찾지 않는다
   //   (SAN 등록 이름이 비면 스냅샷 이름이 관리 IP 로 떨어진다 — sanswitch/types.js). 판정은 inventoryQuery.matchTier.
-  const addrs = [row._addr, ...row._ip].filter(Boolean);
+  // v3.65: hide = 비관리자에게 주소처럼 가릴 값(시리얼 없는 CVP 장비의 MAC 키) — 응답에 싣지 않고, 주소를 가리는 판본에서는 그 값이 든 칸으로 찾지 않는다.
+  const hidden = uniq((f.hide || []).map((x) => str(x).trim().toLowerCase()).filter(Boolean));
+  if (hidden.length) row._hide = hidden;
+  const addrs = [row._addr, ...row._ip, ...hidden].filter(Boolean);
   row._nAddr = addrs.some((a) => row._n.includes(a));
   row._aAddr = addrs.some((a) => row._a.includes(a));
   row._mAddr = addrs.some((a) => row._m.includes(a));
@@ -319,7 +323,11 @@ async function fromCvp(dcList, ctx) {
     const corpOf = corpResolver(servers, dcList);
     for (const d of rows) {
       if (!own(d)) continue;
+      // v3.65: 시리얼 없는 장비는 키 = 시스템 MAC — 비관리자 판본에서 주소처럼 가린다(이름이 키에서 왔으면 이름도 — cvp/keyMask.js 와 같은 규칙).
+      const macKey = isMacString(d.key);
+      const nameFromKey = macKey && (!d.hostname || macHex(d.hostname) === macHex(d.key));
       ctx.out.push(mkRow('netswitch', { id: `${d.cvpId}|${d.key}`, name: d.hostname || d.key, addr: d.mgmtIp, serials: [d.serial],
+        hide: macKey ? [d.key, ...(nameFromKey && d.hostname ? [d.hostname] : [])] : [],
         model: d.model, sub: d.eosVersion ? `EOS ${d.eosVersion}` : '', corp: corpOf(d.cvpId).corpName || '', agent: d.agent || '' }));
       n++;
       await ctx.tick();

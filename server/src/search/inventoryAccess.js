@@ -73,7 +73,7 @@ const LABEL = Object.fromEntries(KINDS.map((k) => [k.key, k.label]));
 /** 응답 행 — 검색 키(`_*`)를 떼고, 가림 대상이면 주소 · 주소가 든 이름 · id 를 비운다. */
 export function publicRow(row, plan) {
   const hide = !plan.admin && !!KIND_RULES[row.kind]?.addr;
-  const addrs = hide ? [row.addr, ...row.ips].filter(Boolean).map((x) => x.toLowerCase()) : [];
+  const addrs = hide ? [row.addr, ...row.ips, ...(row._hide || [])].filter(Boolean).map((x) => x.toLowerCase()) : [];   // v3.65 _hide: MAC 키(색인 mkRow)
   const leaks = (v) => hide && typeof v === 'string' && v !== '' && addrs.some((a) => v.toLowerCase().includes(a));
   const out = {
     kind: row.kind,

@@ -125,8 +125,9 @@ test('④ 가림 — 함수', async () => {
   assert.equal(C.maskForeignMacs('LLDP 이웃 esx01 · 00:50:56:00:00:01', own), 'LLDP 이웃 esx01 · 00:50:56:00:00:01', '이 호스트 NIC MAC 은 그대로');
   assert.equal(C.maskForeignMacs('LLDP 이웃 esx01 · 00:50:56:00:00:0b', own), 'LLDP 이웃 esx01 · (MAC 가림)');
   assert.equal(C.maskForeignMacs('LLDP 이웃 esx01 · 0:50:56:0:0:1', own), 'LLDP 이웃 esx01 · 0:50:56:0:0:1', '앞자리 0 생략 표기도 같은 MAC');
-  // 호스트 업링크 근거가 이 함수를 지난다(라우트 소스)
-  assert.match(src('../src/routes/api/hostSan.js'), /const mkS = \(x\) => maskForeignMacs\(mk\(x\), ownMacs\);/);
+  // 호스트 업링크 근거 — v3.65(사용자 2026-12-02 "그 세 곳도 MAC 가려줘")부터 비관리자에게는 NIC 표의 MAC 도 가리므로 근거의 MAC 은 **전부** 가린다
+  //   (v3.47 의 '이 호스트 NIC MAC 은 그대로' 는 NIC 표가 MAC 을 보이던 때의 규칙 — maskForeignMacs 함수 자체는 위에서 그대로 시험한다)
+  assert.match(src('../src/routes/api/hostSan.js'), /const mkS = \(x\) => \(admin \? x : maskMacText\(mk\(x\)\)\);/);
   // ReDoS — 길이 10배에 시간이 100배가 되지 않는다
   const tm = (n) => { const s = '0a:'.repeat(n); const t0 = process.hrtime.bigint(); for (let i = 0; i < 50; i++) C.maskMacText(s); return Number(process.hrtime.bigint() - t0); };
   tm(100); assert.ok(tm(1300) < tm(130) * 40);

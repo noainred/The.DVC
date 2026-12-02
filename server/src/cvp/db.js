@@ -19,6 +19,7 @@
  *   ts 단독 인덱스 · COUNT(*) 는 짧게 캐시하고 캐시임을 밝힌다(countsAt).
  */
 import fs from 'node:fs';
+import { isMacString } from '../util/macShape.js';
 import crypto from 'node:crypto';   // v2.924(B-②): L2 내용 해시
 import zlib from 'node:zlib';       // v3.38 작업 전후 비교 스냅샷(장비마다 gzip JSON)
 import { createYielder } from '../util/timeSlice.js';
@@ -428,6 +429,10 @@ export const sampleWorthy = (p) => !!p && p.oper === 'up' && ['inBps', 'outBps',
  *   delPortsOld 는 같은 트랜잭션 안에 남으므로 재전송 이중 계수 방지는 그대로다.
  */
 export const SAVE_TXN_DEVICES = 30;
+// v3.65: MAC 모양 장비 키가 쓰이거나 장비가 지워지면 세대를 올린다 — cvp/keyMask.js 의 가림 색인이 30초 기억을 기다리지 않고 다시 만든다
+//   (새 '키 = MAC' 장비가 생긴 직후 비관리자 응답에 원문이 실리는 틈을 없앤다).
+let _macKeyGen = 0;
+export const macKeyGen = () => _macKeyGen;
 export async function saveDevices({ agent = LOCAL_AGENT, cvpId, devices = [], samples = false, txnDevices = SAVE_TXN_DEVICES }) {
   const db = await open();
   if (!db) return { devices: 0, ports: 0, samples: 0, duplicates: 0, unavailable: true };
@@ -449,6 +454,7 @@ export async function saveDevices({ agent = LOCAL_AGENT, cvpId, devices = [], sa
         const olderRecord = prevTs != null && ts <= prevTs;
         const partsAt = d.parts === undefined ? null : (numOrNull(d.partsAt) ?? ts);
         const extra = d.partsMissingKinds || d.cvpVersion ? { partsMissingKinds: Array.isArray(d.partsMissingKinds) ? d.partsMissingKinds.slice(0, 8) : undefined } : null;
+        if (isMacString(key)) _macKeyGen++;
         st.upDevice.run(agent, cvpId, key, ts, txt(d.hostname), txt(d.model), txt(d.serial), txt(d.mgmtIp, 64), txt(d.eosVersion, 64),
           boolInt(d.streaming), txt(d.telemetry, 32), d.parts === undefined ? null : jsonOrNull(d.parts), partsAt,
           jsonOrNull(d.bgp), Array.isArray(d.ports) ? 1 : 0, jsonOrNull(extra),
@@ -690,7 +696,7 @@ export async function pruneDevices(agent, keepByCvp = {}, { cvpIds = null } = {}
       const keep = new Set(cvpIds.map(String));
       const have = db.conn.prepare('SELECT DISTINCT cvp_id AS c FROM device_latest WHERE agent=?').all(agent).map((r) => r.c);
       for (const c of have) if (!keep.has(c)) {
-        removed += Number(db.conn.prepare('DELETE FROM device_latest WHERE agent=? AND cvp_id=?').run(agent, c).changes);
+        removed += Number(db.conn.prepare('DELETE FROM device_latest WHERE agent=? AND cvp_id=?').run(agent, c).changes); _macKeyGen++;
         db.conn.prepare('DELETE FROM port_latest WHERE agent=? AND cvp_id=?').run(agent, c);
         db.conn.prepare('DELETE FROM port_lastlink WHERE agent=? AND cvp_id=?').run(agent, c);   // v3.38 최신 표(장비 수 × 포트)
         db.conn.prepare('DELETE FROM dev_linkhist WHERE agent=? AND cvp_id=?').run(agent, c);
@@ -703,7 +709,7 @@ export async function pruneDevices(agent, keepByCvp = {}, { cvpIds = null } = {}
       const keep = new Set(keys.map(String));
       const have = db.conn.prepare('SELECT device_key AS k FROM device_latest WHERE agent=? AND cvp_id=?').all(agent, cvpId).map((r) => r.k);
       for (const k of have) if (!keep.has(k)) {
-        removed += Number(db.conn.prepare('DELETE FROM device_latest WHERE agent=? AND cvp_id=? AND device_key=?').run(agent, cvpId, k).changes);
+        removed += Number(db.conn.prepare('DELETE FROM device_latest WHERE agent=? AND cvp_id=? AND device_key=?').run(agent, cvpId, k).changes); _macKeyGen++;
         db.conn.prepare('DELETE FROM port_latest WHERE agent=? AND cvp_id=? AND device_key=?').run(agent, cvpId, k);
         db.conn.prepare('DELETE FROM port_lastlink WHERE agent=? AND cvp_id=? AND device_key=?').run(agent, cvpId, k);   // v3.38
         db.conn.prepare('DELETE FROM dev_linkhist WHERE agent=? AND cvp_id=? AND device_key=?').run(agent, cvpId, k);
@@ -1067,6 +1073,13 @@ export async function lagMembers() {
   if (!db) return { rows: [], unavailable: true };
   return { rows: db.conn.prepare("SELECT agent, cvp_id, device_key, port, lag FROM port_latest WHERE lag IS NOT NULL AND lag<>'' LIMIT 200000").all()
     .map((r) => ({ agent: r.agent, cvpId: r.cvp_id, key: r.device_key, port: r.port, lag: r.lag })) };
+}
+
+/** 장비 키가 MAC 모양일 수 있는 장비(키 · 이름 — 시리얼 없는 장비는 키 = 시스템 MAC). 호출부(cvp/keyMask.js)가 MAC 모양만 고른다(v3.65). */
+export async function deviceKeyNames({ limit = 50_000 } = {}) {
+  const db = await open();
+  if (!db) return { rows: [], unavailable: true };
+  return { rows: db.conn.prepare('SELECT device_key, hostname FROM device_latest LIMIT ?').all(limit).map((r) => ({ key: r.device_key, hostname: r.hostname || '' })) };
 }
 
 /** (agent, cvpId) 장비 키 집합 — 중앙이 엣지가 장비 레코드로 보고한 장비의 부속 자료(L3)만 받을 때(v3.62 점검 반영 — 보안 F6). null = DB 못 엶. */

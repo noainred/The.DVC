@@ -253,6 +253,9 @@ export function registerOverviewCards(api) {
       let out = raw;
       if (!admin) {
         out = maskPowerServers(out, serverHosts);
+        // v3.65: 스위치 항목의 MAC 모양 장비 키(시리얼 없는 장비 — id 'cvpId/key' · 이름) — CVP 화면과 같은 가림(cvp/keyMask.js)
+        try { const km = await import('../../cvp/keyMask.js'); const idx = await km.macKeyIndex(); if (idx.size) out = { ...out, network: km.maskDeviceKeys(out.network, idx) }; }
+        catch { out = { ...out, network: { ...out.network, items: [], itemsHidden: true } }; }   // 색인을 못 만들면 항목을 싣지 않는다(가릴 키를 모른다)
         out.storage = { ...out.storage, issues: out.storage.issues.map(({ detail, ...x }) => ({ ...x, detailHidden: !!detail })) };
         out.addressHidden = true;
         out = { ...out, ...cardErrorsFor(out.errors, false) };   // v2.682 R3S-07: 원천 오류 원문은 admin 에게만

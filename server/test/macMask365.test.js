@@ -1,0 +1,256 @@
+import './_isolateConfig.js';
+/**
+ * test/macMask365.test.js — v3.65 MAC 가림(사용자 2026-12-02 "그 세 곳도 MAC 가려줘" — 범위 'CVP 세 곳 + 호스트 · VM 상세 NIC 표').
+ *  ① 순수 cvp/keyMask.js — MAC 모양 장비 키(시리얼 없는 장비)의 토큰 · '(이름 없는 장비)' · 합성 키 마디 · 글 안 · 객체 키 이름 · 빈 이름 채움 ·
+ *     바뀐 곳만 복사 · 입력 되돌림 제외 · 비동기 판 = 동기 판 · 요청 키(토큰 → 키 · 원문 MAC 키 → 모르는 토큰) · 선형
+ *  ② 색인 세대 — MAC 키 장비가 쓰이면 30초 기억을 기다리지 않고 다시 만든다
+ *  ③ CVP 라우트 공통 처리(실제 라우터) — 목록 · 상세 · 토큰으로 상세 열기 · 원문 MAC 키 = 없는 장비 · 검색어 대조 · CSV · 새 장비 즉시 가림 · 관리자 원문
+ *  ④ 호스트 · VM — /hosts/:id · /hosts · /vms(NIC · 게스트 NIC MAC) · 업링크 · VM 위치 · 판본별 캐시 분리 · 관리자 원문
+ *  ⑤ CVP 밖의 장비 키 — 통합 검색 · 전력 합 · iDRAC 패널
+ *  ⑥ 공통 처리가 덮는 범위 — CVP 라우트는 전부 /tools/cvp 아래 · 미들웨어가 CVP 라우트보다 먼저
+ */
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macmask365-'));
+process.env.CONFIG_DIR = tmp;
+process.env.AUTH_ENABLED = 'true';
+
+const KM = await import('../src/cvp/keyMask.js');
+const NM = await import('../src/inventory/nicMacMask.js');
+const ADMIN = { username: 'noainred', role: 'admin', scope: null };
+const OPER = { username: 'op1', role: 'operator', scope: null };   // 도구 권한이 있는 비관리자
+const H = 3600_000;
+const TS = Math.floor(Date.now() / H) * H;   // 실제 시각을 정시로(docs/rules/common.md)
+const MACKEY = '001c73aabbcc';               // 시리얼 · 이름 없는 장비(키 = 시스템 MAC)
+const MACKEY2 = '00:1c:73:dd:ee:01';         // 이름 = 키(콜론 표기)
+const MAC_FORMS = (hex) => [hex, hex.replace(/(..)(?=.)/g, '$1:'), hex.replace(/(....)(?=.)/g, '$1.'), hex.replace(/(..)(?=.)/g, '$1-')];
+const HEX2 = MACKEY2.replace(/:/g, '');
+const HOST_NIC_MAC = '00:50:56:11:22:33';
+const VM_NIC_MAC = '00:50:56:9a:0b:0c';
+const VM_GUEST_MAC = '00:50:56:9a:0b:0d';
+let srv; let base; let cvpId; let cdb;
+
+const noRawMac = (j, hexes, why) => {
+  const s = JSON.stringify(j).toLowerCase();
+  for (const h of hexes) for (const f of MAC_FORMS(h)) assert.ok(!s.includes(f), `${why}: ${f} 가 남았다`);
+};
+
+before(async () => {
+  const express = (await import('express')).default;
+  const { api } = await import('../src/routes/api.js');
+  const reg = await import('../src/cvp/registry.js');
+  const app = express();
+  app.use(express.json());
+  app.use((req, _res, next) => { req.user = req.get('x-test-user') === 'op' ? OPER : ADMIN; next(); });
+  app.use('/api', api);
+  srv = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
+  base = `http://127.0.0.1:${srv.address().port}/api`;
+  cvpId = reg.saveServer({ name: 'CVP-M', host: 'https://10.99.0.71', authMode: 'token', token: 't', agent: '' }).id;
+  cdb = await import('../src/cvp/db.js');
+  const pt = (name, desc = '') => ({ name, oper: 'up', admin: 'up', speedBps: 25e9, desc });
+  await cdb.saveDevices({ agent: '', cvpId, devices: [
+    { key: MACKEY, ts: TS, hostname: '', model: 'vEOS', ports: [pt('Ethernet1', 'esx01 vmnic0')] },
+    { key: MACKEY2, ts: TS, hostname: MACKEY2, model: 'vEOS', ports: [pt('Ethernet2')] },
+    { key: 'JPE00000001', ts: TS, hostname: 'leaf1', serial: 'JPE00000001', model: 'DCS-7050', ports: [pt('Ethernet3')] },
+    // 이름이 우연히 MAC 모양인 정상 장비(시리얼 키) — 가리지 않는다(v3.64 반증 NL1 과 같은 규칙)
+    { key: 'JPE00000002', ts: TS, hostname: 'cafe12345678', serial: 'JPE00000002', model: 'DCS-7050', ports: [pt('Ethernet4')] },
+  ] });
+  // MAC 테이블 — 이름 없는 장비(키 = MAC)가 호스트 NIC MAC 을 배웠다 → 업링크 근거 문구에 그 MAC 이 실린다
+  await cdb.saveL2('', cvpId, [{ key: MACKEY, ts: TS, fdb: [{ mac: HOST_NIC_MAC.replace(/:/g, ''), vlan: 10, port: 'Ethernet1' }], lldp: [] }]);
+  // 인벤토리 — 호스트 NIC · VM vNIC · 게스트 NIC MAC
+  const { store } = await import('../src/store.js');
+  store.snapshot = {
+    ...(store.get() || {}), source: 'live', generatedAt: new Date(TS).toISOString(),
+    vcenters: [{ id: 'vc-m', name: 'VC-M', status: 'ok' }],
+    hosts: [{ id: 'vc-m:host-1', vcenterId: 'vc-m', name: 'esx01.example.local', connectionState: 'CONNECTED', nics: [{ device: 'vmnic0', mac: HOST_NIC_MAC, link: true, speedMb: 25000 }, { device: 'vmnic1', mac: '', link: false }] }],
+    vms: [{ id: 'vc-m:vm-1', vcenterId: 'vc-m', name: 'web01', host: 'esx01.example.local', powerState: 'POWERED_ON',
+      dev: { at: TS, nics: [{ label: 'Network adapter 1', mac: VM_NIC_MAC, connected: true }] },
+      dns: { servers: ['10.0.0.53'], nics: [{ network: 'VM Network', mac: VM_GUEST_MAC, servers: ['10.0.0.53'] }] } }],
+    datastores: [], networks: [], alarms: [],
+  };
+});
+after(() => { try { srv?.close(); } catch { /* */ } try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* */ } });
+
+const get = async (p, who) => {
+  const r = await fetch(`${base}${p}`, { headers: who === 'op' ? { 'x-test-user': 'op' } : {} });
+  const t = await r.text(); let j = null; try { j = JSON.parse(t); } catch { j = t; }
+  return { s: r.status, j, t };
+};
+
+test('① 순수 — 키 칸 토큰 · 이름 칸 이름 없음 · 합성 키 마디 · 글 안 · 객체 키 · 빈 이름 · 남의 MAC 모양 이름은 그대로', () => {
+  const idx = KM.buildKeyIndex([{ key: MACKEY }, { key: MACKEY2 }, { key: 'JPE1' }]);
+  assert.equal(idx.size, 2, 'MAC 모양 키만 색인');
+  const tok = KM.maskKeyString(MACKEY, 'key', idx);
+  assert.ok(tok.startsWith('masked-'));
+  assert.equal(KM.maskKeyString('00:1C:73:AA:BB:CC', 'deviceKey', idx), tok, '표기 · 대소문자가 달라도 같은 토큰');
+  assert.equal(KM.maskKeyString(MACKEY, 'hostname', idx), KM.NAMELESS);
+  assert.equal(KM.maskKeyString(`e1\u0000${cvpId}\u0000${MACKEY}`, 'id', idx), `e1\u0000${cvpId}\u0000${tok}`, '합성 키 \\0');
+  assert.equal(KM.maskKeyString(`${cvpId}/${MACKEY}`, 'id', idx), `${cvpId}/${tok}`, '합성 키 /');
+  assert.equal(KM.maskKeyString(`${cvpId}|${MACKEY}`, 'id', idx), `${cvpId}|${tok}`, '합성 키 |');
+  assert.equal(KM.maskKeyString('장비 001c.73aa.bbcc 스트리밍 끊김', 'title', idx), `장비 ${KM.NAMELESS} 스트리밍 끊김`, '글 안 · 다른 표기');
+  assert.equal(KM.maskKeyString('cafe12345678', 'hostname', idx), 'cafe12345678', '색인에 없는 MAC 모양은 그대로');
+  assert.equal(KM.maskKeyString('Ethernet1/1', 'port', idx), 'Ethernet1/1');
+  assert.equal(KM.maskKeyString('00:1c:73:aa:bb:cd', 'title', idx), '00:1c:73:aa:bb:cd', '끝 한 자리만 달라도 남의 MAC');
+  const body = { rows: [{ key: MACKEY, hostname: '', port: 'Ethernet1' }, { key: 'JPE1', hostname: 'leaf1' }], byKey: { [MACKEY]: 3 }, query: { value: MACKEY } };
+  const before0 = JSON.stringify(body);
+  const out = KM.maskDeviceKeys(body, idx, { skipTop: new Set(['query']) });
+  assert.equal(JSON.stringify(body), before0, '원본은 바꾸지 않는다');
+  assert.equal(out.rows[0].key, tok);
+  assert.equal(out.rows[0].hostname, KM.NAMELESS, "키가 가려진 객체의 빈 이름 → '(이름 없는 장비)'(화면 '이름 || 키' 가 토큰을 보이지 않게)");
+  assert.equal(out.rows[1], body.rows[1], '안 바뀐 행은 같은 참조(바뀐 곳만 복사)');
+  assert.deepEqual(Object.keys(out.byKey), [tok], '객체 키 이름도');
+  assert.equal(out.query, body.query, '입력 되돌림 칸은 그대로 — 가리면 넣은 MAC 이 장비 키라는 단서가 된다');
+  assert.equal(KM.maskDeviceKeys(body, KM.buildKeyIndex([])), body, 'MAC 키 장비가 없으면 훑지 않는다');
+});
+
+test('① 순수 — 비동기 판은 동기 판과 같은 결과 · 요청 키 · 선형', async () => {
+  const idx = KM.buildKeyIndex([{ key: MACKEY }]);
+  const big = { ok: true, rows: Array.from({ length: 3000 }, (_, i) => ({ key: i % 7 ? `SN${i}` : MACKEY, hostname: i % 7 ? `leaf-${i}` : '', nested: { k: i % 5 ? 'x' : `${cvpId}/${MACKEY}` } })) };
+  assert.deepEqual(await KM.maskDeviceKeysAsync(big, idx), KM.maskDeviceKeys(big, idx));
+  const tok = KM.maskKeyString(MACKEY, 'key', idx);
+  assert.equal(KM.requestKeyValue(tok, idx), MACKEY, '토큰 → 원래 키');
+  assert.equal(KM.requestKeyValue('00:1C:73:AA:BB:CC', idx), KM.UNKNOWN_KEY_TOKEN, 'MAC 키 원문 → 모르는 토큰(없는 장비와 같은 답)');
+  assert.equal(KM.requestKeyValue('aaaaaaaaaaaa', idx), 'aaaaaaaaaaaa', '색인에 없는 MAC 은 그대로(원래도 없는 장비)');
+  assert.equal(KM.requestKeyValue('JPE1', idx), 'JPE1');
+  assert.equal(KM.requestKeyValue('masked-zzzz', idx), 'masked-zzzz', '모르는 토큰은 그대로');
+  // 선형 — 길이 10배에 시간이 40배가 되지 않는다(정규식 규약)
+  const tm = (n) => { const s = '0a:'.repeat(n); const t0 = process.hrtime.bigint(); for (let i = 0; i < 30; i++) KM.maskKeyString(s, 'title', idx); return Number(process.hrtime.bigint() - t0); };
+  tm(100); assert.ok(tm(1300) < tm(130) * 40);
+});
+
+test('② 색인 세대 — MAC 키 장비가 쓰이면 기억(30초)을 기다리지 않고 다시 만든다', async () => {
+  KM._resetKeyMaskForTest();
+  const a = await KM.macKeyIndex();
+  assert.ok(a.byHex.has(MACKEY) && a.byHex.has(HEX2));
+  assert.equal(await KM.macKeyIndex(), a, '같은 세대는 기억');
+  const g0 = cdb.macKeyGen();
+  await cdb.saveDevices({ agent: '', cvpId, devices: [{ key: '001c73000099', ts: TS, hostname: '', ports: [] }] });
+  assert.ok(cdb.macKeyGen() > g0, 'MAC 키 쓰기가 세대를 올린다');
+  assert.equal(KM.keyIndexFresh(a), false);
+  const b = await KM.macKeyIndex();
+  assert.ok(b.byHex.has('001c73000099'), '새 장비가 바로 색인에');
+  await cdb.saveDevices({ agent: '', cvpId, devices: [{ key: 'JPE00000003', ts: TS, hostname: 'leaf3', ports: [] }] });
+  assert.equal(KM.keyIndexFresh(b), true, '시리얼 키 쓰기는 세대를 올리지 않는다(다시 만들 일이 없다)');
+});
+
+test('③ CVP 공통 처리 — 목록 · 상세 · 토큰으로 상세 · 원문 MAC 키 = 없는 장비 · 관리자 원문', async () => {
+  const op = await get('/tools/cvp/devices', 'op');
+  assert.equal(op.s, 200);
+  noRawMac(op.j, [MACKEY, HEX2, '001c73000099'], '비관리자 장비 목록');
+  const items = op.j.items || op.j.devices || op.j.rows;
+  assert.ok(Array.isArray(items), Object.keys(op.j).join(','));
+  const nameless = items.filter((d) => d.hostname === KM.NAMELESS);
+  assert.ok(nameless.length >= 2, '이름 없는 장비 · 이름 = 키 장비');
+  const leaf = items.find((d) => d.hostname === 'cafe12345678');
+  assert.equal(leaf.key, 'JPE00000002', '장비가 정한 MAC 모양 이름은 그대로');
+  const t = nameless.find((d) => d.model === 'vEOS').key;
+  assert.ok(t.startsWith('masked-'));
+  const det = await get(`/tools/cvp/device?cvpId=${encodeURIComponent(cvpId)}&key=${encodeURIComponent(t)}`, 'op');
+  assert.equal(det.s, 200, `토큰으로 장비 상세가 열린다 — ${det.t.slice(0, 200)}`);
+  noRawMac(det.j, [MACKEY, HEX2], '비관리자 장비 상세');
+  // 원문 MAC 키로 묻기 = 없는 MAC 으로 묻기(같은 상태 · 같은 사유 — 장비 여부를 맞춰 보지 못한다)
+  const raw = await get(`/tools/cvp/device?cvpId=${encodeURIComponent(cvpId)}&key=${MACKEY}`, 'op');
+  const none = await get(`/tools/cvp/device?cvpId=${encodeURIComponent(cvpId)}&key=aaaaaaaaaaaa`, 'op');
+  assert.equal(raw.s, none.s);
+  assert.deepEqual(raw.j, none.j);
+  // 관리자는 원문
+  const ad = await get('/tools/cvp/devices');
+  assert.ok(JSON.stringify(ad.j).includes(MACKEY));
+  assert.equal((await get(`/tools/cvp/device?cvpId=${encodeURIComponent(cvpId)}&key=${MACKEY}`)).s, 200);
+});
+
+test('③ 검색어 · CSV · 새 장비 즉시 가림', async () => {
+  // 비관리자 검색은 MAC 모양 키와 맞춰 보지 않는다(키를 가려도 'MAC 일부로 검색 → 걸림' 으로 알아낼 수 있다)
+  const cnt = (j) => (j.items || j.devices || j.rows || []).length;
+  assert.equal(cnt((await get('/tools/cvp/devices?q=73aabb', 'op')).j), 0);
+  assert.equal(cnt((await get('/tools/cvp/devices?q=73aabb')).j), 1, '관리자는 찾는다');
+  assert.equal(cnt((await get('/tools/cvp/devices?q=cafe1234', 'op')).j), 1, '장비가 정한 이름은 찾는다');
+  // CSV 는 'data.csv' 권한(관리자 전용 — auth/permissions.js)이라 비관리자는 받지 못한다. 라우트 안의 비관리자 가림은 권한 표가 바뀔 때의 이중 방어다.
+  const csv = await get('/tools/cvp/devices.csv', 'op');
+  assert.equal(csv.s, 403);
+  assert.deepEqual(csv.j.requiredPerm, ['data.csv']);
+  assert.ok((await get('/tools/cvp/devices.csv')).t.includes(MACKEY2), '관리자 CSV 는 원문');
+  assert.match(fs.readFileSync(new URL('../src/routes/api/cvp.js', import.meta.url), 'utf8'), /admin \? d\.hostname : maskKeyString\(d\.hostname \|\| '', 'hostname', kidx\)/, '이중 방어 — 비관리자 CSV 이름 칸 가림');
+  // 새 MAC 키 장비 — 기억된 색인이 있어도 다음 응답에서 바로 가린다(세대)
+  await get('/tools/cvp/devices', 'op');
+  await cdb.saveDevices({ agent: '', cvpId, devices: [{ key: '001c73000777', ts: TS, hostname: '', ports: [] }] });
+  noRawMac((await get('/tools/cvp/devices', 'op')).j, ['001c73000777'], '새 장비');
+});
+
+test('④ 호스트 · VM NIC MAC — 비관리자 가림 · 관리자 원문 · 판본별 캐시', async () => {
+  const hexes = [HOST_NIC_MAC, VM_NIC_MAC, VM_GUEST_MAC].map((m) => m.replace(/:/g, ''));
+  const h = await get('/hosts/vc-m%3Ahost-1', 'op');
+  assert.equal(h.s, 200);
+  noRawMac(h.j, hexes, '/hosts/:id');
+  assert.equal(h.j.item.nics[0].macHidden, true);
+  assert.equal(h.j.item.nics[1].macHidden, undefined, "값이 없던 NIC 은 '가림' 이 아니다(못 읽음과 섞지 않는다)");
+  assert.equal(h.j.macHidden, true);
+  assert.equal((await get('/hosts/vc-m%3Ahost-1')).j.item.nics[0].mac, HOST_NIC_MAC, '관리자 원문');
+  // 목록 — 같은 URL 을 관리자 · 비관리자가 번갈아(캐시 열쇠에 판본)
+  assert.equal((await get('/hosts')).j.items[0].nics[0].mac, HOST_NIC_MAC);
+  noRawMac((await get('/hosts', 'op')).j, hexes, '/hosts');
+  noRawMac((await get('/vms?limit=10', 'op')).j, hexes, '/vms');
+  const av = (await get('/vms?limit=10')).j.items[0];
+  assert.equal(av.dev.nics[0].mac, VM_NIC_MAC);
+  assert.equal(av.dns.nics[0].mac, VM_GUEST_MAC);
+  noRawMac((await get('/vms?limit=10&paged=1', 'op')).j, hexes, '/vms paged');
+  // 업링크 · VM 위치(CVP 도구 권한 — 운영자는 기본 보유)
+  const up = await get('/hosts/vc-m%3Ahost-1/net-uplinks', 'op');
+  assert.equal(up.s, 200, up.t.slice(0, 200));
+  noRawMac(up.j, [...hexes, MACKEY, HEX2], 'net-uplinks');
+  assert.equal(up.j.macHidden, true);
+  assert.ok(up.j.uplinks.some((u) => String(u.key).startsWith('masked-')), `이름 없는 장비의 업링크가 실렸다(가림 대상이 있다) — ${JSON.stringify(up.j.uplinks.map((u) => [u.key, u.basis]))}`);
+  const adUp = await get('/hosts/vc-m%3Ahost-1/net-uplinks');
+  assert.ok(JSON.stringify(adUp.j).includes(MACKEY), '관리자 원문');
+  const ep = await get('/vms/vc-m%3Avm-1/endpoint-locations', 'op');
+  assert.equal(ep.s, 200, ep.t.slice(0, 200));
+  noRawMac(ep.j, [...hexes, MACKEY, HEX2], 'endpoint-locations');
+  assert.equal(ep.j.rows[0].mac, null);
+  assert.equal((await get('/vms/vc-m%3Avm-1/endpoint-locations')).j.rows[0].mac, VM_NIC_MAC.replace(/:/g, ''), '관리자 원문');
+});
+
+test('⑤ CVP 밖 — 통합 검색 행 · 전력 합 스위치 항목 · iDRAC 패널 · NIC 목록 함수', async () => {
+  const ix = await import('../src/search/inventoryIndex.js');
+  const ac = await import('../src/search/inventoryAccess.js');
+  const q = await import('../src/search/inventoryQuery.js');
+  const r = ix.mkRow('netswitch', { id: `${cvpId}|${MACKEY2}`, name: MACKEY2, hide: [MACKEY2], addr: '10.0.0.1', serials: [] });
+  const pub = ac.publicRow(r, { admin: false });
+  noRawMac(pub, [HEX2], '통합 검색 비관리자 행');
+  assert.equal(ac.publicRow(r, { admin: true }).name, MACKEY2, '관리자는 원문');
+  assert.equal(q.matchTier(r, q.parseQuery('73:dd:ee'), { addrSearchable: false }), null, '비관리자는 MAC 키로 찾지 못한다');
+  // 실제 색인 경로(fromCvp)가 hide 를 싣는다 — 이름 = 키 장비 · 이름 없는 장비
+  const idx = await ix.inventoryIndex({ force: true });
+  const sw = idx.rows.filter((x) => x.kind === 'netswitch' && /^(00:1c:73:dd:ee:01|001c73aabbcc)$/.test(x.name));
+  assert.ok(sw.length >= 2 && sw.every((x) => Array.isArray(x._hide) && x._hide.length), JSON.stringify(sw.map((x) => [x.name, x._hide])));
+  // 전력 합 — 스위치 항목 id 'cvpId/key' · 이름
+  const OC = await import('../src/routes/api/overviewCards.js');
+  const km = KM.buildKeyIndex([{ key: MACKEY }]);
+  const masked = KM.maskDeviceKeys({ items: [{ id: `${cvpId}/${MACKEY}`, name: MACKEY }] }, km);
+  assert.ok(masked.items[0].id.startsWith(`${cvpId}/masked-`) && masked.items[0].name === KM.NAMELESS);
+  assert.ok(String(OC.registerOverviewCards).includes('maskDeviceKeys'), '전력 합 라우트가 같은 가림을 지난다');
+  // iDRAC 패널(호스트 상세) — iDRAC 포트 · NIC 포트 MAC
+  const VMM = await import('../src/routes/api/vmMetrics.js');
+  const hp = VMM.maskHostPower({ server: { host: '10.1.1.9' }, info: { network: [{ name: 'iDRAC', mac: 'd0:94:66:00:00:01', ipv4: '10.1.1.9' }], nics: [{ name: 'NIC.1', ports: [{ id: '1', mac: 'b0:26:28:00:00:02' }] }] } });
+  noRawMac(hp, ['d09466000001', 'b02628000002'], 'iDRAC 패널');
+  assert.equal(hp.macHidden, true);
+  assert.equal(NM.maskNicList([{ mac: '' }, null, { mac: 'x' }])[0].macHidden, undefined);
+  const same = [{ device: 'vmnic0' }];
+  assert.equal(NM.maskNicList(same), same, '가릴 것이 없으면 같은 배열');
+});
+
+test('⑥ 공통 처리가 덮는 범위 — CVP 라우트는 전부 /tools/cvp 아래 · 미들웨어가 등록보다 먼저', () => {
+  const dir = new URL('../src/routes/api/', import.meta.url);
+  const outside = [];
+  for (const f of fs.readdirSync(dir).filter((x) => /^cvp.*\.js$/.test(x) && x !== 'cvpKeyMask.js')) {
+    const s = fs.readFileSync(new URL(f, dir), 'utf8');
+    for (const m of s.matchAll(/api\.(?:get|post|put|patch|delete)\(\s*'([^']+)'/g)) if (!/^\/tools\/cvp(\/|$)/.test(m[1])) outside.push(`${f} ${m[1]}`);
+  }
+  assert.deepEqual(outside, [], 'CVP 라우트를 /tools/cvp 밖에 두면 공통 가림을 비켜 간다');
+  const apiSrc = fs.readFileSync(new URL('../src/routes/api.js', import.meta.url), 'utf8');
+  const mw = apiSrc.indexOf("api.use('/tools/cvp', cvpKeyMaskMiddleware)");
+  assert.ok(mw > 0 && mw < apiSrc.indexOf('registerCvp(api)'), '미들웨어는 CVP 라우트 등록보다 먼저');
+});
