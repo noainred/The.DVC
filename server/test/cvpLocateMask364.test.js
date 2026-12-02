@@ -37,6 +37,9 @@ before(async () => {
   const H = 3600_000; const ts = Math.floor(Date.now() / H) * H;
   await cdb.saveDevices({ agent: '', cvpId, devices: [{ key: '001c73aabbcc', ts, hostname: '', ports: [{ name: 'Ethernet5', oper: 'up', admin: 'up', desc: '' }] }] });
   await cdb.saveL2('', cvpId, [{ key: '001c73aabbcc', ts, fdb: [{ mac: '0050569a0b0c', vlan: 10, port: 'Ethernet5' }], lldp: [] }]);
+  // 이름이 우연히 MAC 모양인 정상 장비(시리얼 키 — 반증 NL1)
+  await cdb.saveDevices({ agent: '', cvpId, devices: [{ key: 'JPE00000009', ts, hostname: 'cafe12345678', ports: [{ name: 'Ethernet7', oper: 'up', admin: 'up', desc: '' }] }] });
+  await cdb.saveL2('', cvpId, [{ key: 'JPE00000009', ts, fdb: [{ mac: '0050569a0b0e', vlan: 10, port: 'Ethernet7' }], lldp: [] }]);
 });
 after(() => { try { srv?.close(); } catch { /* */ } try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* */ } });
 
@@ -113,6 +116,13 @@ test('② 경로 추적 끝 장비 이름도 가린다(반증 LM1 — 홉 이름
   assert.ok(!JSON.stringify({ ...op.j, a: { ...op.j.a, label: null }, b: { ...op.j.b, label: null } }).includes('001c73aabbcc'), '장비 MAC 원문이 경로 답에도 없다');
   const ad = await get('/tools/cvp/path?a=00:50:56:9a:0b:0c&b=00:50:56:9a:0b:0d');
   assert.equal(ad.j.a.edge?.hostname, '001c73aabbcc');
+});
+
+test('② 이름이 MAC 모양인 정상 장비는 위치 찾기 · 경로 추적 끝 · 홉 이름이 모두 같다(반증 NL1)', async () => {
+  const loc = await get('/tools/cvp/locate?q=00:50:56:9a:0b:0e', 'op');
+  assert.equal([...(loc.j.edge || []), ...(loc.j.transit || [])][0]?.hostname, 'cafe12345678');
+  const pth = await get('/tools/cvp/path?a=00:50:56:9a:0b:0e&b=00:50:56:9a:0b:0d', 'op');
+  assert.equal(pth.j.a.edge?.hostname, 'cafe12345678', '경로 추적 끝도 같은 판정(이름 ≠ 키라 가리지 않는다)');
 });
 
 test('② 순수 — 이름 있는 장비 · 시리얼 키는 그대로 · 이름이 MAC 모양인 정상 장비도 그대로(반증 NL1) · 4-4-4 하이픈 키는 가림(반증 NL2)', () => {
