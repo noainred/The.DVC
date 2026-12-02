@@ -22,8 +22,8 @@ import { tracePath, HOPS_MAX, ipIndex, linkGraph } from '../../cvp/pathTrace.js'
 import { isMockMode } from '../../mock/demo/flags.js';
 import * as l3store from '../../cvp/l3/store.js';
 import { createYielder } from '../../util/timeSlice.js';
-import { locateCompute, MAC_MASK, MAC_LIKE as MAC_LIKE_NET, NAMELESS } from './cvpNet.js';
-import { kickDemo } from './cvp.js';
+import { locateCompute, MAC_MASK, NAMELESS, nameFromMacKey } from './cvpNet.js';
+import { kickDemo, isMacString } from './cvp.js';
 
 const toolsPerm = requirePerm('tools');
 const fullScopeOnly = fullScopeOnlyWith('CVP 경로 추적은 전체 범위(vCenter 제한 없는) 계정만 볼 수 있습니다.');
@@ -80,7 +80,7 @@ async function ipIndexFor(servers, own) {
 }
 export function _resetPathCacheForTest() { _ipCache = null; }
 
-const MAC_LIKE = MAC_LIKE_NET;   // 위치 찾기와 같은 판정 하나(v3.64)
+const MAC_LIKE = { test: (v) => isMacString(v) };   // MAC 모양 판정 하나(routes/api/cvp.js isMacString — 위치 찾기 · LLDP 가림과 같은 표기 · v3.64 반증 NL2)
 export const ROUTES_STALE_MS = 24 * 3600_000;
 
 export function registerCvpPath(api) {
@@ -180,11 +180,17 @@ export function registerCvpPath(api) {
       const maskIps = (v) => (admin || v == null ? v : String(v).replace(/\b\d{1,3}(?:\.\d{1,3}){3}\b/g, MASK));
       const maskGap = (g) => ({ ...g, at: maskIps(g.at), nh: mask(g.nh ?? null), mac: mask(g.mac ?? null), reason: maskIps(g.reason) });
       // 끝 장비 이름 — 시리얼 없는 장비는 위치 찾기가 키(시스템 MAC)를 이름으로 준다(반증 LM1 — 홉 이름은 가렸는데 끝 칸만 빠졌다)
-      const endHost = (e) => (e && !admin && MAC_LIKE.test(String(e.hostname || '')) ? { ...e, hostname: NAMELESS } : e);
+      // '이름이 키에서 왔고 키가 시스템 MAC' 일 때만(위치 찾기 · 홉 이름과 같은 판정 — 반증 NL1: 이름이 MAC 모양인 정상 장비를 끝 칸에서만 가렸다)
+      const endHost = (e) => {
+        if (!e) return e;
+        const out = { ...e, dev: undefined };
+        if (!admin && nameFromMacKey(e.hostname, String(e.dev ?? '').split('\u0000')[2] ?? '')) out.hostname = NAMELESS;
+        return out;
+      };
       const body = {
         ok: true, status: t.status, mode: t.mode, ecmp: t.ecmp, ...(isMockMode() ? { demo: true } : {}),
-        a: { ...ends[0], edge: ends[0].edge ? endHost({ ...ends[0].edge, dev: undefined }) : null, mac: admin ? ends[0].mac : (ends[0].mac ? MASK : null), ...(ends[0].arp ? { arp: { hostname: ends[0].arp.hostname, mac: mask(ends[0].arp.mac), macs: ends[0].arp.macs } } : {}) },
-        b: { ...ends[1], edge: ends[1].edge ? endHost({ ...ends[1].edge, dev: undefined }) : null, mac: admin ? ends[1].mac : (ends[1].mac ? MASK : null), ...(ends[1].arp ? { arp: { hostname: ends[1].arp.hostname, mac: mask(ends[1].arp.mac), macs: ends[1].arp.macs } } : {}) },
+        a: { ...ends[0], edge: ends[0].edge ? endHost(ends[0].edge) : null, mac: admin ? ends[0].mac : (ends[0].mac ? MASK : null), ...(ends[0].arp ? { arp: { hostname: ends[0].arp.hostname, mac: mask(ends[0].arp.mac), macs: ends[0].arp.macs } } : {}) },
+        b: { ...ends[1], edge: ends[1].edge ? endHost(ends[1].edge) : null, mac: admin ? ends[1].mac : (ends[1].mac ? MASK : null), ...(ends[1].arp ? { arp: { hostname: ends[1].arp.hostname, mac: mask(ends[1].arp.mac), macs: ends[1].arp.macs } } : {}) },
         paths: t.paths.map((p) => ({ complete: p.complete, gaps: p.gaps.map(maskGap),
           hops: p.hops.map((h) => ({ hostname: h.hostname, role: h.role, inPort: realPort(h.dev, h.inPort) ?? null, outPort: realPort(h.dev, h.outPort) ?? null, via: h.via || null, linkKind: h.linkKind || null })) })),
         ...(t.bSide ? { bSide: t.bSide.map((h) => ({ hostname: h.hostname, role: h.role, inPort: realPort(h.dev, h.inPort) ?? null, outPort: realPort(h.dev, h.outPort) ?? null })) } : {}),

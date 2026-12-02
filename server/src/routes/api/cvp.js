@@ -241,6 +241,12 @@ function looksMac(m) {
   if (/^[\d:]+$/.test(m) && m.includes(':') && m.split(':').some((x) => x.length === 1)) return false;
   return true;
 }
+/** 글자 전체가 MAC 하나인가(maskMacText 와 같은 표기 · 같은 looksMac 판정 — 위치 찾기 · 경로 추적의 '키가 시스템 MAC 인 장비' 판정 하나 · v3.64 반증 NL2). */
+const MAC_EXACT = /^(?:(?:[0-9a-f]{1,2}:){5}[0-9a-f]{1,2}|(?:[0-9a-f]{2}-){5}[0-9a-f]{2}|(?:[0-9a-f]{4}\.){2}[0-9a-f]{4}|(?:[0-9a-f]{4}-){2}[0-9a-f]{4}|[0-9a-f]{12})$/i;
+export function isMacString(v) {
+  const s = typeof v === 'string' ? v.trim() : '';
+  return s.length >= 12 && s.length <= 17 && MAC_EXACT.test(s) && looksMac(s);
+}
 export function maskMacText(v) {
   if (typeof v !== 'string' || !v) return v;
   return v.slice(0, 4000).replace(MAC_TOKEN, (m) => (looksMac(m) ? '(MAC 가림)' : m));

@@ -115,17 +115,25 @@ test('② 경로 추적 끝 장비 이름도 가린다(반증 LM1 — 홉 이름
   assert.equal(ad.j.a.edge?.hostname, '001c73aabbcc');
 });
 
-test('② 순수 — 이름 있는 장비 · 시리얼 키는 그대로', () => {
-  const m = NET.maskLocateMacs({ edge: [{ hostname: 'leaf1', key: 'JPE12345678', mac: 'aabbccddeeff' }], transit: [] });
+test('② 순수 — 이름 있는 장비 · 시리얼 키는 그대로 · 이름이 MAC 모양인 정상 장비도 그대로(반증 NL1) · 4-4-4 하이픈 키는 가림(반증 NL2)', () => {
+  const m = NET.maskLocateMacs({ edge: [{ hostname: 'leaf1', key: 'JPE12345678', mac: 'aabbccddeeff' },
+    { hostname: 'cafe12345678', key: 'JPE00000001', mac: 'aabbccddee01' },
+    { hostname: '001c-73aa-bb04', key: '001c-73aa-bb04', mac: 'aabbccddee02' },
+    { hostname: '00:1C:73:AA:BB:05', key: '00:1C:73:AA:BB:05', mac: 'aabbccddee03' }], transit: [] });
   assert.equal(m.edge[0].hostname, 'leaf1');
   assert.equal(m.edge[0].key, 'JPE12345678');
   assert.equal(m.edge[0].keyMasked, undefined);
+  assert.equal(m.edge[1].hostname, 'cafe12345678', '이름 ≠ 키 — 장비가 정한 이름이라 가리지 않는다(경로 추적 홉 이름과 같다)');
+  assert.equal(m.edge[2].hostname, NET.NAMELESS);
+  assert.equal(m.edge[2].keyMasked, true, '4-4-4 하이픈 키도 MAC(LLDP 가림과 같은 표기)');
+  assert.equal(m.edge[3].hostname, NET.NAMELESS, '대문자 콜론도');
+  assert.equal(NET.nameFromMacKey('', '1588-1234-5678'), false, '십진수 4-4-4(전화 꼴)는 MAC 이 아니다(LLDP 가림과 같은 판정)');
 });
 
 test('③ 경로 추적과 같은 가림 글자 하나', () => {
   const src = fs.readFileSync(new URL('../src/routes/api/cvpPath.js', import.meta.url), 'utf8');
   assert.match(src, /const MASK = MAC_MASK;/, '경로 추적은 위치 찾기의 가림 글자를 그대로 쓴다');
-  assert.match(src, /const MAC_LIKE = MAC_LIKE_NET;/, 'MAC 모양 판정도 하나');
+  assert.match(src, /const MAC_LIKE = \{ test: \(v\) => isMacString\(v\) \};/, 'MAC 모양 판정도 하나(cvp.js isMacString)');
   assert.ok(!src.includes("'(이름 없는 장비)'"), '이름 없는 장비 글자도 하나(NAMELESS)');
-  assert.match(src, /edge: ends\[0\]\.edge \? endHost\(/, '경로 추적 끝 장비 이름도 가린다(반증 LM1)');
+  assert.match(src, /edge: ends\[0\]\.edge \? endHost\(ends\[0\]\.edge\)/, '경로 추적 끝 장비 이름도 가린다(반증 LM1)');
 });
