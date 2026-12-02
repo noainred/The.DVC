@@ -19,7 +19,7 @@ import { dataSourceUnread } from '../../runtime-settings.js';
 import { logAudit } from '../../audit.js';
 import { demoBareMetalSpecs } from './idrac.js';
 import { isMockVcenter } from '../generator.js';
-import { peekMap, peekPins, storeLoadError, storeRev, mutateMap, mutatePins } from '../../servicemap/store.js';
+import { peekMap, peekPins, storeLoadError, storeRev, mutateMap, mutatePins, pinEntries, withoutPin, setPinRec } from '../../servicemap/store.js';
 
 const DAY = 86_400_000;
 
@@ -180,7 +180,7 @@ const DEMO_GLOBAL_IDS = new Set(DEMO_GLOBALS.map((g) => g.id));
  */
 export function touchedDemoCorps(map, pins = {}) {
   const out = new Set();
-  for (const k in pins) { const p = pins[k]; if (isDemoSvcId(p?.serviceId) && p.by !== 'demo') out.add(p.corp); }
+  for (const k in pins) for (const [c, p] of pinEntries(pins[k])) if (isDemoSvcId(p?.serviceId) && p.by !== 'demo') out.add(c);   // 법인별 고정
   for (const [vc, c] of Object.entries(map?.corps || {})) {
     if (out.has(vc)) continue;
     const seedSvc = new Map(DEMO_GLOBALS.map((g) => [svcIdOf(vc, g.id), g]));
@@ -208,55 +208,78 @@ const isDemoSvcId = (id) => typeof id === 'string' && id.startsWith('s_demo_');
 let _purgeRev = '';
 let _lastPurge = null;
 export function svcInvDemoPurgeStatus() { return _lastPurge; }
-export function _resetSvcInvDemoPurgeForTest() { _purgeRev = ''; _lastPurge = null; }
+export function _resetSvcInvDemoPurgeForTest() { _purgeRev = ''; _lastPurge = null; _pinsClean = false; }
+/** 8차 보강 A14: 사람이 고친 데모 전역(이름 · 등급 · 담당자 · 메모가 시드와 다름)은 데모 표지가 있어도 사람 것이다. */
+const DEMO_GLOBAL_SEED = new Map(DEMO_GLOBALS.map((g) => [g.id, g]));
+const globalTouched = (g) => { const s = DEMO_GLOBAL_SEED.get(g?.id); return !s || g.name !== s.name || Number(g.tier) !== s.tier || (g.owner || '') !== s.owner || (g.note || '') !== s.note; };
+
+/**
+ * 8차 보강 A13: 정리 계획(순수) — 지울 것을 먼저 센다. 예전에는 '데모 표지가 있다' 만 보고 쓰기를 커밋해, 사람 손이 닿아 남은 법인 · 연결된 데모 전역이 있으면
+ * 저장소 세대가 바뀔 때마다(사람 쓰기마다) 0건 쓰기 두 번 · 0건 감사 · 디스크 쓰기를 되풀이했다(재현: 쓰기 5회에 '0건' 감사 5줄 · 매번 약 100ms).
+ * @returns {{ corps: Map<string,{gone:boolean}>, globals: Set<string>, pins: Array<[string, string]>, tagCategory: boolean, skippedCorps: number, services: number, total: number }}
+ */
+export function planDemoPurge(map, pins = {}) {
+  const touched = touchedDemoCorps(map, pins);
+  const demoFolders = new Set(FOLDERS);
+  const corps = new Map(); const remaining = []; let services = 0; let skippedCorps = 0;
+  for (const [vc, c] of Object.entries(map?.corps || {})) {
+    const demo = (c?.services || []).filter((x) => isDemoSvcId(x?.id)).length;
+    if (!demo || touched.has(vc)) { if (demo) skippedCorps += 1; remaining.push(c); continue; }
+    services += demo;
+    const keep = (r) => !isDemoSvcId(r?.serviceId);
+    const after = { services: (c.services || []).filter((x) => !isDemoSvcId(x.id)), folderRules: (c.folderRules || []).filter(keep), aliases: (c.aliases || []).filter(keep),
+      nameRules: (c.nameRules || []).filter(keep), bmFolderRules: (c.bmFolderRules || []).filter(keep), tagEnabled: c.tagEnabled === true };
+    const gone = !after.services.length && !after.folderRules.length && !after.aliases.length && !after.nameRules.length && !after.bmFolderRules.length
+      && (c.folders || []).every((f) => demoFolders.has(f));
+    corps.set(vc, { gone });
+    if (!gone) remaining.push(after);
+  }
+  // 사람이 만든(또는 사람 손이 닿은 법인에 남은) 서비스가 연결한 데모 전역 · 사람이 고친 데모 전역은 남긴다
+  const linked = new Set(remaining.flatMap((c) => (c.services || []).map((x) => x.globalId).filter(Boolean)));
+  const globals = new Set((map?.globals || []).filter((g) => DEMO_GLOBAL_IDS.has(g?.id) && !linked.has(g.id) && !globalTouched(g)).map((g) => g.id));
+  const pinKeys = [];
+  for (const k in pins) for (const [c, p] of pinEntries(pins[k])) if ((isDemoSvcId(p?.serviceId) && !touched.has(c)) || corps.get(c)?.gone) pinKeys.push([k, c]);   // (키, 법인) 쌍
+  // 태그 카테고리는 이번에 데모를 실제로 걷을 때만(남은 법인이 태그를 켜 두었으면 그대로) — 다른 이유로 남은 'Owner-Team' 을 나중에 지우지 않는다
+  const tagCategory = map?.settings?.tagCategory === DEMO_TAG_CATEGORY && (services > 0 || globals.size > 0) && !remaining.some((c) => c.tagEnabled === true);
+  const gone = [...corps.values()].filter((x) => x.gone).length;
+  return { corps, globals, pins: pinKeys, tagCategory, skippedCorps, services, total: services + globals.size + gone + pinKeys.length + (tagCategory ? 1 : 0) };
+}
+
+let _pinsClean = false;   // 지도에 데모 서비스가 없는 동안 고정 훑기를 한 번만(데모 서비스 없이는 데모 서비스를 가리키는 새 고정이 생길 수 없다 — pins.set 이 서비스 존재를 본다)
 export function purgeSvcInvDemoIfLive({ mock = isMockMode(), sourceUnread = dataSourceUnread } = {}) {
   if (mock || storeLoadError()) return null;
   try { if (sourceUnread()) return null; } catch { return null; }   // G2: 저장된 데이터 소스를 모르면 지우지 않는다
   const rev = storeRev();
   if (rev === _purgeRev) return null;
-  const map = peekMap(); const pins = peekPins() || {};
-  const hasMap = (map.globals || []).some((g) => DEMO_GLOBAL_IDS.has(g?.id)) || Object.values(map.corps || {}).some((c) => (c?.services || []).some((x) => isDemoSvcId(x?.id)));
-  let hasPins = false;
-  for (const k in pins) { if (isDemoSvcId(pins[k]?.serviceId)) { hasPins = true; break; } }
-  if (!hasMap && !hasPins) { _purgeRev = rev; return null; }
-  const out = { services: 0, globals: 0, corps: 0, pins: 0, tagCategory: false, skippedCorps: 0 };
-  const goneCorps = new Set(); const touched = touchedDemoCorps(map, pins);
-  if (hasMap) {
+  const map = peekMap();
+  const mapDemoSvc = Object.values(map.corps || {}).some((c) => (c?.services || []).some((x) => isDemoSvcId(x?.id)));
+  const mapDemo = mapDemoSvc || (map.globals || []).some((g) => DEMO_GLOBAL_IDS.has(g?.id));
+  if (!mapDemo && _pinsClean) { _purgeRev = rev; return null; }
+  const scanPins = mapDemoSvc || !_pinsClean;   // 데모 서비스가 없고 한 번 깨끗했으면 고정 5만 건을 다시 훑지 않는다(성능 점검 F3 — 쓰기마다 약 23ms)
+  const plan = planDemoPurge(map, scanPins ? (peekPins() || {}) : {});
+  if (!plan.total) { _purgeRev = rev; if (!mapDemoSvc) _pinsClean = true; return null; }   // 지울 것이 없으면 쓰지 않는다(감사도 없다)
+  _pinsClean = false;
+  const out = { services: plan.services, globals: plan.globals.size, corps: [...plan.corps.values()].filter((x) => x.gone).length, pins: plan.pins.length, tagCategory: plan.tagCategory, skippedCorps: plan.skippedCorps };
+  if (plan.services || plan.globals.size || plan.tagCategory) {
     const r = mutateMap((d) => {
-      const demoFolders = new Set(FOLDERS);
-      for (const [vc, c] of Object.entries(d.corps || {})) {
-        const had = (c.services || []).filter((x) => isDemoSvcId(x.id)).length;
-        if (!had) continue;
-        if (touched.has(vc)) { out.skippedCorps += 1; continue; }   // G3: 사람 손이 닿은 법인은 건너뛴다
-        out.services += had;
-        const keep = (r) => !isDemoSvcId(r?.serviceId);
-        c.services = c.services.filter((x) => !isDemoSvcId(x.id));
+      for (const [vc, x] of plan.corps) {
+        const c = d.corps?.[vc]; if (!c) continue;
+        if (x.gone) { delete d.corps[vc]; continue; }
+        const keep = (q) => !isDemoSvcId(q?.serviceId);
+        c.services = (c.services || []).filter((q) => !isDemoSvcId(q.id));
         c.folderRules = (c.folderRules || []).filter(keep); c.aliases = (c.aliases || []).filter(keep);
         c.nameRules = (c.nameRules || []).filter(keep); c.bmFolderRules = (c.bmFolderRules || []).filter(keep);
-        const empty = !c.services.length && !c.folderRules.length && !c.aliases.length && !c.nameRules.length && !c.bmFolderRules.length
-          && (c.folders || []).every((f) => demoFolders.has(f));
-        if (empty) { delete d.corps[vc]; goneCorps.add(vc); out.corps += 1; }
       }
-      // 사람이 만든 서비스가 연결한 데모 전역은 남긴다
-      const linked = new Set(Object.values(d.corps || {}).flatMap((c) => (c.services || []).map((x) => x.globalId).filter(Boolean)));
-      const before = (d.globals || []).length;
-      d.globals = (d.globals || []).filter((g) => !DEMO_GLOBAL_IDS.has(g.id) || linked.has(g.id));
-      out.globals = before - d.globals.length;
-      if (d.settings?.tagCategory === DEMO_TAG_CATEGORY && !Object.values(d.corps || {}).some((c) => c.tagEnabled === true)) {
-        d.settings = { ...d.settings, tagCategory: '' }; out.tagCategory = true;
-      }
+      d.globals = (d.globals || []).filter((g) => !plan.globals.has(g.id));
+      if (plan.tagCategory) d.settings = { ...d.settings, tagCategory: '' };
       return { result: {} };
     });
     if (!r.ok) { _lastPurge = { error: r.error }; return _lastPurge; }
   }
-  const pr = mutatePins((d) => {
-    for (const k of Object.keys(d.pins)) {
-      const p = d.pins[k];
-      if ((isDemoSvcId(p?.serviceId) && !touched.has(p?.corp)) || goneCorps.has(p?.corp)) { delete d.pins[k]; out.pins += 1; }
-    }
-    return {};
-  });
-  if (!pr.ok) { _lastPurge = { ...out, error: pr.error }; return _lastPurge; }
+  if (plan.pins.length) {
+    const pr = mutatePins((d) => { for (const [k, c] of plan.pins) setPinRec(d, k, withoutPin(d.pins[k], c)); return {}; });
+    if (!pr.ok) { _lastPurge = { ...out, error: pr.error }; return _lastPurge; }
+  }
   _purgeRev = storeRev();
   _lastPurge = out;
   const text = `서비스 ${out.services} · 전역 ${out.globals} · 법인 항목 ${out.corps} · 고정 ${out.pins}${out.tagCategory ? ' · 태그 카테고리(데모)' : ''}${out.skippedCorps ? ` · 사람 손이 닿아 건너뛴 법인 ${out.skippedCorps}` : ''}`;

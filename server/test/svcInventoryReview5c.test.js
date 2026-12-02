@@ -201,7 +201,8 @@ test('3차 반증 2: 막힌 베어메탈 출처 문구(수집 서버 이름)는 
     const scopedAdmin = { username: 'adm-a', role: 'admin', scope: { vcenters: ['vc-a'], regions: [], writeVcenters: [] } };
     const sc = await call('GET /tools/svc-inventory/queues', { user: scopedAdmin });
     assert.equal(sc.statusCode, 200, JSON.stringify(sc.body));
-    assert.ok(sc.body.bmBlockedSources.length && sc.body.bmBlockedSources.every((u) => !('reason' in u)), '범위 관리자는 출처 종류만');
+    // 8차 보강 A16: 범위 계정에는 함대 전체의 못 읽은 출처 수 · 종류도 싣지 않는다(물리서버 폴더의 { any } 와 같은 기준) — 보류 여부(bmBlocked)만
+    assert.equal(sc.body.bmBlocked, true); assert.deepEqual(sc.body.bmBlockedSources, [], '범위 관리자는 출처 목록 없이 보류 여부만');
     assert.ok(!JSON.stringify(sc.body).includes('collector-poland-dc2'));
   } finally { store.snapshot = prev; fs.rmSync(path.join(tmp, 'collectors.json'), { force: true }); }
 });
