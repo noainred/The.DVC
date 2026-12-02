@@ -173,7 +173,7 @@ test('① 반증 6차 — UUID 전체 꼴만 뺀다(X1) · 서버 식별자 모�
   const tok = KM.maskKeyString(MACKEY, 'key');
   assert.equal(KM.maskKeyString(`edge-a\u0000${cvpId}\u0000${MACKEY}\u0000Ethernet1`, 'id'), `edge-a\u0000${cvpId}\u0000${tok}\u0000Ethernet1`, '서버 식별자 모양(4마디)');
   for (const bad of [`a\u0000b\u0000c\u0000d\u0000${MACKEY}`, `${MACKEY}\u0000${cvpId}\u0000x`, `x y\u0000${cvpId}\u0000${MACKEY}`, `x\u0000${MACKEY}`])
-    assert.ok(!KM.maskKeyString(bad, 'id').includes('masked-'), `모양이 아니면 토큰 없이 MAC 만 가림: ${JSON.stringify(bad)}`);
+  { const o = KM.maskKeyString(bad, 'id'); assert.ok(!o.includes('masked-') && !o.includes(MACKEY) && o.includes(H), `모양이 아니면 토큰 없이 MAC 만 가림: ${JSON.stringify(bad)} → ${JSON.stringify(o)}`); }
 });
 
 test('③ 반증 6차 X2 — MAC 모양 시리얼로 찾지 못하고 통합 검색에 싣지 않는다', async () => {
@@ -190,6 +190,10 @@ test('③ 반증 6차 X2 — MAC 모양 시리얼로 찾지 못하고 통합 검
   assert.equal(q.matchTier(r, q.parseQuery('sn:73cc0001'), { addrSearchable: false }), null, 'sn: 모드도');
   assert.equal(q.matchTier(r, q.parseQuery('73cc0001'), { addrSearchable: false }), null, '글자 검색도');
   assert.ok(q.matchTier(r, q.parseQuery('sn:73cc0001'), { addrSearchable: true }) != null, '관리자는 찾는다');
+  // 실제 색인 경로(fromCvp)가 MAC 모양 시리얼을 hide 에 싣는다
+  const idx = await ix.inventoryIndex({ force: true, now: Date.now() + 3_600_000 });   // 강제 재생성 스로틀을 넘긴다(다른 시험이 먼저 만든 색인을 쓰지 않게)
+  const row = idx.rows.find((x) => x.kind === 'netswitch' && x.name === 'leaf-sn');
+  assert.ok(row && (row._hide || []).includes('001c73cc0001') && row._snAddr === true, JSON.stringify(row && { hide: row._hide, snAddr: row._snAddr }));
 });
 
 test('⑦ 반증 5차 V1 — 구분자를 붙인 MAC 입력의 되돌림이 장비 키 토큰과 같아지지 않는다 · 요청의 \\0 을 지운다', async () => {
@@ -307,7 +311,7 @@ test('⑤ CVP 밖 — 통합 검색 행 · 전력 합 스위치 항목 · iDRAC 
   assert.equal(ac.publicRow(r, { admin: true }).name, MACKEY2, '관리자는 원문');
   assert.equal(q.matchTier(r, q.parseQuery('73:dd:ee'), { addrSearchable: false }), null, '비관리자는 MAC 키로 찾지 못한다');
   // 실제 색인 경로(fromCvp)가 hide 를 싣는다 — 이름 = 키 장비 · 이름 없는 장비
-  const idx = await ix.inventoryIndex({ force: true });
+  const idx = await ix.inventoryIndex({ force: true, now: Date.now() + 7_200_000 });   // 스로틀을 넘긴다(앞 시험의 색인을 쓰지 않게)
   const sw = idx.rows.filter((x) => x.kind === 'netswitch' && /^(00:1c:73:dd:ee:01|001c73aabbcc|cafe12345678|leaf-001c7300face)$/.test(x.name));
   assert.ok(sw.length >= 4 && sw.every((x) => Array.isArray(x._hide) && x._hide.length), JSON.stringify(sw.map((x) => [x.name, x._hide])));
   // 전력 합 — 스위치 항목 id 'cvpId/key' · 이름
