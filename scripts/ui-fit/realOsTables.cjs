@@ -3,7 +3,7 @@
 //
 // 왜: 표 가로 넘침은 jsdom/SSR 이 재지 못한다(web realOsTableFit.test.jsx 는 구조만 고정). 그리고 Playwright 의 Chromium 은 기본으로
 //   --hide-scrollbars 라 Windows 세로 스크롤 막대(15px)가 빠진 폭으로 잰다 — v3.63.1 1차 수정이 그 함정으로 '1280 맞음' 이라 했다가 반증에서 넘쳤다.
-//   이 스크립트는 막대를 보이게 하고, 데모 데이터와 극단값(모든 수 다섯 자리 · 공백 없는 긴 글 · 구분 글자 없는 긴 판 · 긴 커널 · FQDN)을 응답에 끼워 넣어
+//   이 스크립트는 막대를 보이게 하고, 데모 데이터 · 현실 모양(FQDN 이름 · 못 읽음 · 부분 읽기 · 실제 커널) · 극단값(모든 수 다섯 자리 · 공백 없는 긴 글 · 구분 글자 없는 긴 판 · 긴 커널)을 응답에 끼워 넣어
 //   폭 · 사이드바 상태마다 카드 안 표 10장의 '최소 내용 폭'(줄을 최대로 바꿨을 때의 폭)과 표 자리를 잰다.
 //
 // 쓰는 법(저장소 루트):
@@ -60,17 +60,27 @@ function extreme(j) {
   if (!(built >= src)) { console.error('[ui-fit] web/dist 가 web 소스(src · index.html · vite.config.js · public)보다 오래됐습니다 — (cd web && npx vite build) 뒤에 다시 재세요.'); process.exit(2); }
 }
 
+/** 현실 모양 — 데모에 없는 운영의 모양(FQDN 이름 · Tools 못 읽음 · 구성 부분 읽기 · 실제 커널 이름)을 넣는다. 실패 조건은 데모와 같다(넘침 · 낱말 갈림 — 반증 5 · 6회차). */
+function realistic(j) {
+  const sites = ['kr-seoul', 'pl-warsaw', 'us-east', 'cn-shanghai', 'de-frankfurt'];
+  j.vcenters = (j.vcenters || []).map((v, i) => ({ ...v, name: `vcsa0${i % 9}.${sites[i % sites.length]}.corp.example.com`,
+    ...(i % 3 === 0 ? { toolsUnread: [3, 13, 120][i % 3 === 0 ? (i / 3) % 3 : 0] } : {}), ...(i % 4 === 0 && typeof v.cfgRead === 'number' ? { cfgRead: Math.max(1, v.cfgRead - 37) } : {}) }));
+  const kernels = ['6.8.0-45-lowlatency', '5.14.0-427.13.1.el9_4.x86_64', '5.15.0-1068-azure', '6.6.47-grsecurity-hardened', '5.4.17-2136.330.7.1.el8uek.x86_64', '14.1-RELEASE-p5'];
+  j.samples = (j.samples || []).map((r, i) => ({ ...r, kernels: [{ value: kernels[i % kernels.length], count: 12 + i }, ...(r.kernels || []).slice(0, 1)] }));
+  return j;
+}
+
 (async () => {
   // ⚠ 스크롤 막대를 보이게 — 기본(--hide-scrollbars)은 Windows 보다 15px 넓게 잰다
   const b = await chromium.launch({ executablePath: '/opt/pw-browsers/chromium', args: ['--no-sandbox'], ignoreDefaultArgs: ['--hide-scrollbars'] });
   let fail = false;
   // extreme13: 극단값 + 브라우저 최소 글자 크기 13px(표 글자 11 ~ 12px 가 13px 로 커진다 — 반증 4회차)
-  for (const mode of ['demo', 'extreme', 'extreme13']) for (const w of WIDTHS) for (const collapsed of (w < 1200 ? [false] : [false, true])) {
+  for (const mode of ['demo', 'real', 'extreme', 'extreme13']) for (const w of WIDTHS) for (const collapsed of (w < 1200 ? [false] : [false, true])) {
     const p = await b.newPage({ viewport: { width: w, height: 900 }, deviceScaleFactor: 1 });
     const errs = [];
     p.on('pageerror', (e) => errs.push(e.message));
     p.on('console', (m) => { if (m.type() === 'error') errs.push(m.text()); });
-    if (mode !== 'demo') await p.route('**/api/admin/os-scan/probe*', async (route) => { const r = await route.fetch(); const j = await r.json(); await route.fulfill({ response: r, json: extreme(j) }); });
+    if (mode !== 'demo') await p.route('**/api/admin/os-scan/probe*', async (route) => { const r = await route.fetch(); const j = await r.json(); await route.fulfill({ response: r, json: mode === 'real' ? realistic(j) : extreme(j) }); });
     await p.goto(`http://127.0.0.1:${PORT}/#/tools/real-os`);
     await p.waitForSelector('text=보고 그대로', { timeout: 60000 });
     await p.waitForTimeout(800);
@@ -118,8 +128,8 @@ function extreme(j) {
     const over = r.tables.filter((t) => t.over > 0);
     const spill = r.tables.reduce((a, t) => a + t.spill, 0);
     const mids = r.tables.flatMap((t) => t.mid);
-    // 데모(현실 모양의 값)는 1280 이상에서 낱말 가운데 줄바꿈이 없어야 한다 — 극단값은 현실에 없는 긴 낱말이라 세기만 한다
-    if (mode === 'demo' && w >= 1280 && mids.length) fail = true;
+    // 데모 · 현실 모양 값은 1280 이상에서 낱말 가운데 줄바꿈이 없어야 한다 — 극단값은 현실에 없는 긴 낱말이라 세기만 한다
+    if ((mode === 'demo' || mode === 'real') && w >= 1280 && mids.length) fail = true;
     if (r.docSW > r.docCW || errs.length || r.bad.length || (w >= 1280 && over.length)) fail = true;
     console.log(tag.padEnd(18), '문서', `${r.docSW}/${r.docCW}`, '넘친 표', over.length ? over.map((t) => `${t.head}:+${t.over}`).join(' ') : '없음', '칸 밖 글', spill, '낱말 갈림', mids.length ? `${mids.length}(${[...new Set(mids)].slice(0, 4).join(' ')})` : 0,
       '최소 내용 폭(여유)', r.tables.map((t, i) => `${i < 5 ? `분해${i}` : t.head}:${t.minc}(${t.seat - t.minc})`).join(' '), '오류', errs.length, r.bad.join(','));

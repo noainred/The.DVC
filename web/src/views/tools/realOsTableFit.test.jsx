@@ -7,7 +7,7 @@
 // 레이아웃은 jsdom/SSR 이 재지 못해 Chromium(스크롤 막대 보임 — Playwright 기본은 막대를 숨긴다)으로 쟀다(측정 스크립트 scripts/ui-fit/realOsTables.cjs).
 //   표 자리: 1280 · 사이드바 펼침 · 막대 보임 951px · 분해 칸은 격자 상수에서(DIM_TRACK_MIN − DIM_CELL_INSET = 318 — 1369 · 1548 접힘 · 1719 등에서 실제로 그 폭).
 //   출처별 극단값(모든 수 다섯 자리 · 게스트 글자는 공백 · 구분 글자 없는 긴 글 · 넓은 글자 · 긴 커널 / vCenter API 판 · 분류 판은 현실의 가장 긴 모양)에
-//   브라우저 최소 글자 13px 를 겹친 최소 내용 폭: vCenter 913 · 분류 927 · 보고 그대로 934 · 미분류 695 · 어플라이언스 622 · 분해 295(글자 13px 없이는 896 · 906 · 914 · 681 · 622 · 290).
+//   브라우저 최소 글자 13px 를 겹친 최소 내용 폭: vCenter 924 · 분류 927 · 보고 그대로 934 · 미분류 695 · 어플라이언스 622 · 분해 295(글자 13px 없이는 909 · 906 · 914 · 681 · 622 · 290).
 //   표마다 '줄바꿈 칸 최소 폭 합 상한' = 자리 − 10 − (실측 최소 내용 폭 − 그때의 줄바꿈 칸 최소 폭 합) — 모든 행에서 본다. 칸을 더하거나 최소 폭을 키우면 다시 잰다.
 // 이 시험은 카드 본문 전체를 데이터로 그려 구조(래퍼 · 그려진 최소 폭 · 스타일 · 클래스 허용 목록 · 머리글)와 '보고 값이 그려지는가' 를 고정한다
 // (반증 2 · 3회차: 상수만 · 표 하나만 · 첫 행만 · 'nowrap' 글자만 보던 시험이 변이를 놓쳤다).
@@ -25,7 +25,8 @@ const SEAT = 951;
 const DIM_SEAT = DIM_TRACK_MIN - DIM_CELL_INSET;
 const MARGIN = 10;
 // 표별 '줄바꿈 칸 최소 폭 밖' 폭(실측 최소 내용 폭 − 그때의 줄바꿈 칸 최소 폭 합) — 머리글 · 순수 수 칸 · 극단값 마디가 차지한다
-const OTHER = { vc: 913 - 514, cls: 927 - 646, uncl: 695 - 406, smp: 934 - 658, app: 622 - 540, dim: 295 - 80 };
+const VC_EXTREME13 = 924;   // vCenter 표 — Tools 두 칸 최소 폭 80(못 읽음 세 자리까지 한 줄 · 반증 6회차) 뒤 실측
+const OTHER = { vc: VC_EXTREME13 - 534, cls: 927 - 646, uncl: 695 - 406, smp: 934 - 658, app: 622 - 540, dim: 295 - 80 };
 
 const st = (o = {}) => ({ supported: 0, notLatestMinor: 0, minorUnknown: 0, editionUnknown: 0, prerelease: 0, standardEnded: 0, ended: 0, extendedKernel: 0, unknown: 0, ...o });
 const sample = (o = {}) => ({ familyName: 'Linux', distroName: 'Debian GNU/Linux', distroVersion: '12.7', prettyName: 'Debian GNU/Linux 12 (bookworm)', bitness: '64', architecture: 'X86',
@@ -146,6 +147,8 @@ function audit(t, seat, numHeadMax = 70) {
       }
       const blankText = ['—', '못 읽음', '버전 모름'].includes(td.text);
       if (blankText && td.sort !== undefined && !(td.sort === '' || td.sort === '—')) bad.push(`빈 칸 '${td.text}' 열쇠 '${td.sort}' — 정렬 맨 뒤로 가지 않는다`);
+      // '못 읽음' · '버전 모름' 은 정렬기의 빈 값 목록(sortableText EMPTY_TOKENS)에 없다 — 빈 열쇠를 꼭 달아야 맨 뒤로 간다(반증 6회차: 열쇠를 지워도 시험이 몰랐다)
+      if (['못 읽음', '버전 모름'].includes(td.text) && !(td.sort === '' || td.sort === '—')) bad.push(`빈 칸 '${td.text}' 에 빈 열쇠 없음 — 글자로 정렬된다`);
       if (tab && !right && td.sort !== undefined && !blankText) {
         const want = versionSortKey(td.text);
         if (td.sort !== want) bad.push(`판 칸 '${td.text}' 열쇠 '${td.sort}'(기대 '${want}')`);
@@ -296,6 +299,10 @@ describe('실제 OS 카드 — 본문 전체를 그려서', () => {
       expect(t, d).toBeTruthy();
       expect(t.rows[0].map((c) => c.text)).toEqual([dimValueText(d, e.value, vcNames), n(e.missing), n(e.reported), missRateText(e)]);
     }
+    // 분해 값도 이름처럼 구분 글자 뒤에서만 줄바꿈(NameText — 반증 6회차: 빼도 시험이 몰랐다)
+    const vcDim = ts.filter((x) => x.head[0] === '값').find((x) => x.rows[0][0].text === 'vcenter-ap-northeast-01');
+    expect(vcDim.rows[0][0].inner).toBe('vcenter-<wbr/>ap-<wbr/>northeast-<wbr/>01');
+    expect(vcDim.rows.find((r) => r[0].text === '못 읽음')[0].sort).toBe('—');
     for (const s of ['VeryLongApplianceProductNameWithoutAnySpacesAtAll', 'VMware, Inc.', '2,468', 'VMware Photon OS 4.0 (9대) · 보고 없음 2대', '상한으로 3가지 생략']) expect(text, s).toContain(s);
     expect(byHead(ts, '제품').rows[0].map((c) => c.text)).toEqual(['VeryLongApplianceProductNameWithoutAnySpacesAtAll', 'VMware, Inc.', '8.0.3.00300', '2,468', 'VMware Photon OS 4.0 (9대) · 보고 없음 2대']);
   });

@@ -150,8 +150,8 @@ export function VcenterCollectTable({ data }) {
               <td className="muted tabular" style={{ ...WRAP_NUM, minWidth: 64 }} data-sort={versionSortKey(r.version) || '—'}>{r.version ? <BreakText text={r.version} /> : '—'}</td>
               <td className="right tabular" data-sort={total ?? '—'}>{n(total)}</td>
               <td className="right tabular" data-sort={r.poweredOn ?? '—'}>{n(r.poweredOn)}</td>
-              <td className="right tabular" style={{ ...WRAP_NUM, minWidth: 70 }} data-sort={r.toolsRunning ?? '—'}><ToolsNum v={r.toolsRunning} unread={r.toolsUnread} /></td>
-              <td className="right tabular" style={{ ...WRAP_NUM, minWidth: 70 }} data-sort={r.tools112 ?? '—'}><ToolsNum v={r.tools112} unread={r.toolsUnread} /></td>
+              <td className="right tabular" style={{ ...WRAP_NUM, minWidth: 80 }} data-sort={r.toolsRunning ?? '—'}><ToolsNum v={r.toolsRunning} unread={r.toolsUnread} /></td>
+              <td className="right tabular" style={{ ...WRAP_NUM, minWidth: 80 }} data-sort={r.tools112 ?? '—'}><ToolsNum v={r.tools112} unread={r.toolsUnread} /></td>
               <td className="right tabular" data-sort={r.detailed ?? '—'}><b>{n(r.detailed)}</b></td>
               <td className="right tabular" data-sort={r.detailed != null && readableOf(r) ? r.detailed / readableOf(r) : '—'}>{pct(r.detailed, readableOf(r))}</td>
               <td className="right tabular" data-sort={r.vapp ?? '—'}>{n(r.vapp)}</td>
