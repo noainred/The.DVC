@@ -8,6 +8,8 @@ import Select from '../../components/Select.jsx';
 import { canCollect } from './cvpText.js';
 import { NOTE, MONO, ROW, GRID1, Tiles, CvpSelect, Pill } from './CvpNetParts.jsx';
 import { CHANGE_KIND, changeLabel, changeValue, naText, COMPARE_NOTE, bytesText, numText, TONE } from './cvpNetText.js';
+// v3.65: 비관리자 판본은 MAC 모양 장비 키(시리얼 없는 장비)가 토큰(masked-…)으로 온다 — 이름 칸에 토큰 글자를 보이지 않는다
+const keyNameOf = (k) => (typeof k === 'string' && k.startsWith('masked-') ? '(이름 없는 장비)' : k);
 
 /**
  * CVP › 작업 전후 비교(v3.38 ⑬). 스냅샷 = 그 시각 중앙 DB 최신값 복사(장비 접속 0). 찍기 · 지우기는 운영자 이상(서버가 다시 검사한다).
@@ -157,7 +159,7 @@ export default function CvpCompareView({ servers = [] }) {
           </div>
           {shownDevs.map((d) => (
             <div key={d.id} style={{ border: '1px solid var(--border)', borderRadius: 8, padding: 10, display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}>
-              <div style={ROW}><b style={MONO}>{d.hostname || d.id.split('\u0000')[2]}</b><Pill color={(STATE[d.state] || STATE.na)[1]}>{(STATE[d.state] || STATE.na)[0]}</Pill>{d.changes.length ? <span style={NOTE}>{d.changes.length}건</span> : null}</div>
+              <div style={ROW}><b style={MONO}>{d.hostname || keyNameOf(d.id.split('\u0000')[2])}</b><Pill color={(STATE[d.state] || STATE.na)[1]}>{(STATE[d.state] || STATE.na)[0]}</Pill>{d.changes.length ? <span style={NOTE}>{d.changes.length}건</span> : null}</div>
               {d.na?.length ? <div style={NOTE}>{naText(d.na)}</div> : null}
               {d.changes.length > 0 && (
                 <STable className="v3-table" minWidth={620}>

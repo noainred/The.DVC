@@ -119,10 +119,15 @@ test('② 경로 추적 끝 장비 이름도 가린다(반증 LM1 — 홉 이름
 });
 
 test('② 이름이 MAC 모양인 정상 장비는 위치 찾기 · 경로 추적 끝 · 홉 이름이 모두 같다(반증 NL1)', async () => {
+  // v3.65(사용자 2026-12-02 "그 세 곳도 MAC 가려줘" · 반증 3차 뒤 구조): 비관리자 CVP 응답의 MAC 모양 글자는 전부 가린다(cvp/keyMask.js) —
+  //   장비가 정한 MAC 모양 이름도 '(MAC 가림)'. 두 화면이 **같은 글자**인 것(NL1 의 뜻)은 그대로 고정하고, 관리자는 원문.
+  const { MAC_HIDDEN } = await import('../src/cvp/keyMask.js');
   const loc = await get('/tools/cvp/locate?q=00:50:56:9a:0b:0e', 'op');
-  assert.equal([...(loc.j.edge || []), ...(loc.j.transit || [])][0]?.hostname, 'cafe12345678');
+  assert.equal([...(loc.j.edge || []), ...(loc.j.transit || [])][0]?.hostname, MAC_HIDDEN);
   const pth = await get('/tools/cvp/path?a=00:50:56:9a:0b:0e&b=00:50:56:9a:0b:0d', 'op');
-  assert.equal(pth.j.a.edge?.hostname, 'cafe12345678', '경로 추적 끝도 같은 판정(이름 ≠ 키라 가리지 않는다)');
+  assert.equal(pth.j.a.edge?.hostname, MAC_HIDDEN, '경로 추적 끝도 같은 글자');
+  const adLoc = await get('/tools/cvp/locate?q=00:50:56:9a:0b:0e');
+  assert.equal([...(adLoc.j.edge || []), ...(adLoc.j.transit || [])][0]?.hostname, 'cafe12345678', '관리자는 원문');
 });
 
 test('② 이름 = 키(MAC)인 장비 — 경로 표 상태 이름도 가린다(판정 하나 — nameFromMacKey)', async () => {

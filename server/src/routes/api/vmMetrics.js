@@ -1,5 +1,6 @@
 // VM/호스트 메트릭·콘솔 티켓·iDRAC 전력 — api.js(구 2,445줄) 분할(v2.283.0). 본문은 원본 그대로, 등록 순서는 api.js 호출 순서가 보존한다.
 import { requirePerm } from '../../auth/auth.js';
+import { maskIdracInfoMacs } from '../../inventory/nicMacMask.js';   // v3.65 iDRAC 포트 MAC 가림
 import { inUserScope, inUserWriteScope, scopedVcenterIds } from '../../auth/scope.js';
 import { store } from '../../store.js';
 import { loadVcenterConfig } from '../../config.js';
@@ -157,6 +158,8 @@ export function maskHostPower(r) {
   if (out.info && typeof out.info === 'object' && Array.isArray(out.info.network)) {
     out.info = { ...out.info, network: out.info.network.map((n) => (n && typeof n === 'object' ? { ...n, ipv4: '', hostName: '', fqdn: '' } : n)) };
   }
+  // v3.65(사용자 2026-12-02 "그 세 곳도 MAC 가려줘" — 호스트 상세 NIC MAC 가림): iDRAC 포트 · NIC 포트 MAC 도 비관리자에게 싣지 않는다(판정 inventory/nicMacMask.js 하나)
+  if (out.info && typeof out.info === 'object') { out.info = maskIdracInfoMacs(out.info); out.macHidden = true; }
   return out;
 }
 

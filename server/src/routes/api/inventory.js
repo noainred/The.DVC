@@ -21,6 +21,8 @@ import { vmByVcenter } from '../../inventory/vmByVcenter.js';
 import { loadVmHygieneSettings } from '../../vmhygiene/settings.js';
 import { vmInsightOf } from '../../inventory/vmInsight.js'; // v3.21.0 VM 탭 '분석' 보기
 import { createYielder } from '../../util/timeSlice.js';
+import { isAdminReq } from '../../auth/addressMask.js';   // v3.65 NIC MAC 가림 판본
+import { maskHostNicMacs, maskVmNicMacs } from '../../inventory/nicMacMask.js';
 
 /**
  * 인벤토리 조회 권한 게이트(v2.536 — 인증·인가 전수 감사).
@@ -408,9 +410,11 @@ api.get('/hosts', invHosts, (req, res) => memoJson(req, res, 'inv:hosts', (snap)
     powerKw: Math.round(sm((h) => h.powerWatts) / 100) / 10,
     esxiVersions: Object.entries(verMap).map(([version, count]) => ({ version, count })).sort((a, b) => b.count - a.count),
   };
-  return { total: hosts.length, items: hosts, summary };
+  // v3.65(사용자 2026-12-02 "그 세 곳도 MAC 가려줘"): 비관리자 판본은 물리 NIC MAC 을 싣지 않는다(판정 inventory/nicMacMask.js 하나 — 캐시 열쇠에 판본)
+  const macAdmin = isAdminReq(req);
+  return { total: hosts.length, items: macAdmin ? hosts : hosts.map(maskHostNicMacs), summary, ...(macAdmin ? {} : { macHidden: true }) };
   // v3.20.0: 고른 법인 목록(정규화)도 키에 — URL 이 이미 다르지만 '범위 · 고른 법인' 을 키에서 바로 읽게 한다.
-}, { extraKey: `${scopeKey(req.user, store.get())}|${vcenterPickKey(req.query, store.get())}` }));
+}, { extraKey: `${scopeKey(req.user, store.get())}|${vcenterPickKey(req.query, store.get())}|mac${isAdminReq(req) ? 'a' : 'h'}` }));
 
 /** 요청의 원문 쿼리 문자열('?' 뒤) — 없으면 ''. 정규화기를 거치기 전 모양을 보기 위한 것이다. */
 function rawQueryOf(req) {
@@ -457,7 +461,10 @@ api.get('/vms', invVms, (req, res) => {
   if (sp.want) extra.signalCounts = { ...signalCounts(vms, sig.ctx), snapAgeDays: sig.ctx?.hygiene?.snapAgeDays ?? null };
   if (sp.signal) extra.signal = sp.signal;
   // 항목별 신호는 signals=1 일 때만(페이지 항목만 — 많아야 limit 개). 원본 스냅샷 객체는 바꾸지 않는다.
-  const withSig = (arr) => (sp.want ? arr.map((v) => ({ ...v, signals: vmSignalsOf(v, sig.ctx) })) : arr);
+  // v3.65(사용자 2026-12-02 "그 세 곳도 MAC 가려줘"): 비관리자 판본은 vNIC · 게스트 NIC MAC 을 싣지 않는다(판정 inventory/nicMacMask.js 하나 — 캐시 열쇠에 판본)
+  const macAdmin = isAdminReq(req);
+  const withSig = (arr) => { const a = macAdmin ? arr : arr.map(maskVmNicMacs); return sp.want ? a.map((v) => ({ ...v, signals: vmSignalsOf(v, sig.ctx) })) : a; };
+  if (!macAdmin) extra.macHidden = true;
   const limit = Math.max(1, Math.min(Number(q.limit) || 500, 5000)); // Math.max(1,…): 음수 limit 이 slice(0,-n)로 뒤에서 잘리는 것 방지
 
   // Aggregate over ALL matched VMs (not just the page) so the UI can show the
@@ -474,7 +481,7 @@ api.get('/vms', invVms, (req, res) => {
   const items = list.slice(0, limit);
   // 예전 응답에는 이어 받는 방법이 없다(nextCursor:null) — 나머지는 paged=1 로 다시 요청한다.
   return { total: list.length, items: withSig(items), totals, returned: items.length, hasMore: list.length > items.length, nextCursor: null, snapshotAt, ...extra };
-}, { extraKey: `${scopeKey(req.user, store.get())}|${vcenterPickKey(req.query, store.get())}${useSig ? `|h${sig.rev}` : ''}` });
+}, { extraKey: `${scopeKey(req.user, store.get())}|${vcenterPickKey(req.query, store.get())}${useSig ? `|h${sig.rev}` : ''}|mac${isAdminReq(req) ? 'a' : 'h'}` });
 });
 
 // v2.909(가상화 서버 허브 · 시안 ③): 법인(vCenter)별 VM 집계. /vms 와 같은 범위·필터(matchVms — 패널·GPU·신호 선택은 빼고).

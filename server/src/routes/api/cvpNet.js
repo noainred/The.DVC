@@ -41,6 +41,7 @@ import { numOrNull } from '../../util/numOrNull.js';
 import { createYielder } from '../../util/timeSlice.js';
 import { kickDemo, maskErrText, maskMlag, maskLldpText, isMacString, macHex } from './cvp.js';
 import { listDatacenters } from '../../datacenter/store.js';
+import { NAMELESS } from '../../cvp/keyMask.js';
 
 const writer = requireRole('admin', 'operator');
 const toolsPerm = requirePerm('tools');
@@ -172,7 +173,8 @@ export async function locateCompute(q, hx) {
 
 /** 위치 찾기 MAC 가림 글자(⑭ 경로 추적과 같은 글자 — routes/api/cvpPath.js MASK). */
 export const MAC_MASK = '(주소 가림)';
-export const NAMELESS = '(이름 없는 장비)';
+// v3.65: 이름 없는 장비 글자는 cvp/keyMask.js 하나(CVP 공통 가림과 같은 글자 — 둘이면 화면마다 달라진다). 예전 이름으로 다시 내보낸다.
+export { NAMELESS };
 /**
  * '이름이 키에서 왔고 그 키가 시스템 MAC 인가'(v3.64 반증 NL1 · NL2 — 판정 하나): 시리얼 없는 장비는 키 = 시스템 MAC 이고 이름이 없으면 키가 이름 칸에 들어간다.
  *   이름이 우연히 MAC 모양인 정상 장비(이름 ≠ 키)는 가리지 않는다. MAC 모양은 routes/api/cvp.js isMacString 하나(LLDP 가림과 같은 표기).
@@ -191,7 +193,7 @@ export function maskLocateMacs(body) {
   if (!body || typeof body !== 'object') return body;
   const m = (v) => (v == null || v === '' ? v : MAC_MASK);
   // 시리얼 없는 장비는 장비 키가 시스템 MAC 이고 이름이 없으면 그 키가 이름 칸에도 들어간다(반증 LM1) — 이름은 '(이름 없는 장비)',
-  //   키는 불투명 토큰(장비 상세를 열 수 없으므로 keyMasked — 화면이 열기 단추를 막는다)
+  //   키는 불투명 토큰(keyMasked). v3.65: 토큰은 CVP 라우트 공통 처리(routes/api/cvpKeyMask.js)가 원래 키로 되돌리므로 장비 상세가 열린다(같은 maskedIdToken)
   const dev = (x) => {
     if (!x) return x;
     const out = { ...x, mac: m(x.mac) };
