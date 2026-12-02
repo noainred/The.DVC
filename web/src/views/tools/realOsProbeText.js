@@ -225,10 +225,18 @@ export function versionSortKey(v) {
 }
 
 /** 아키텍처 칸 — 'X86 · 64bit'. 둘 다 없으면 '—'. */
-export function archText(r) {
+function archParts(r) {
   const a = r?.architecture || '';
   const b = r?.bitness ? `${r.bitness}bit` : '';
-  return [a, b].filter(Boolean).join(' · ') || '—';
+  return [a, b].filter(Boolean);
+}
+export function archText(r) {
+  return archParts(r).join(' · ') || '—';
+}
+/** '보고 그대로' 표 아키텍처 칸(v3.63.1) — 아키텍처 · 비트를 두 줄로(좁은 폭에서 'X86 ·' 처럼 구분점이 줄 끝에 남지 않게). 값은 archText 와 같다. */
+export function archLines(r) {
+  const p = archParts(r);
+  return p.length ? p : ['—'];
 }
 
 /** 내려받을 파일 이름 — real-os-probe-YYYYMMDD-HHmm.json */
@@ -338,4 +346,83 @@ export function missRateText(e) {
 /** 기준 표 행의 확인 등급(서버 osLifecycle.js grade) — 원문을 직접 열지 못한 값은 밝힌다. official · 없음은 null(덧붙이지 않음). */
 export function gradeText(grade) {
   return grade === 'indirect' ? '간접 확인' : null;
+}
+
+/** '보고 그대로' 표의 배포판 · 계열 칸(v3.63.1) — 첫 줄 배포판 · 둘째 줄 계열. 계열이 배포판과 **같을 때만** 한 줄(Windows 는 둘 다 'Windows').
+ *  보고되지 않은 값은 '—' 로 그대로 밝힌다(반증: 계열 미보고와 '배포판과 같음' 이 한 줄로 같아 보였다 — 이 카드는 'Tools 가 무엇을 보내는가' 를 보는 진단 카드).
+ *  보고 글자를 바꾸지 않는다(대소문자만 달라도 둘 다). */
+const txt = (v) => (typeof v === 'string' && v.trim() ? v : '');
+export function distroFamilyLines(r) {
+  const d = txt(r?.distroName), f = txt(r?.familyName);
+  if (d && f === d) return [d];
+  return [d || '—', f || '—'];
+}
+/** 정렬 열쇠 — 화면 첫 줄과 같은 값(배포판). 배포판이 없으면 빈 값이라 방향과 무관하게 뒤로 간다(첫 줄이 '—'). */
+export function distroFamilySortKey(r) {
+  return txt(r?.distroName);
+}
+
+/** 표 칸 줄바꿈 규약(v3.63.1 — 실제 OS 카드의 표 셋: 'vCenter별 수집 현황' · 분류 결과 · '보고 그대로').
+ *  전역 css 는 td · th 모두 white-space: nowrap 이라 칸 글자 · 머리글 길이가 그대로 표 폭이 되어, 1280 ~ 1440 폭에서 끝 열이 가로 스크롤 뒤로 숨었다.
+ *  WRAP_CELL — 공백에서 줄을 바꾸고 한글은 낱말 단위로(음절 사이에서 끊지 않음) · 칸보다 긴 낱말만 아무 데서나 끊는다 → 글자 칸의 최소 폭은 minWidth 가 정한다.
+ *  WRAP_HEAD — **정렬하지 않는 머리글(data-nosort)** 만 공백에서 두 줄로. 정렬 머리글은 STable 이 화살표(↕)를 뒤에 붙이는데, 한글 낱말과 화살표 사이에도
+ *    줄이 바뀔 수 있어 화살표가 혼자 다음 줄로 떨어졌다(Chromium 실측) — 정렬 머리글은 줄 자리를 <br /> 로 정해 nowrap 그대로 둔다(화살표가 마지막 줄에 붙는다).
+ *  수 칸(오른쪽 정렬)은 줄을 바꾸지 않는다 — 예산은 다섯 자리 수로 잡는다. 예산 · 시험은 web/src/views/tools/realOsTableFit.test.jsx. */
+export const WRAP_CELL = Object.freeze({ whiteSpace: 'normal', wordBreak: 'keep-all', overflowWrap: 'anywhere' });
+export const WRAP_HEAD = Object.freeze({ whiteSpace: 'normal', wordBreak: 'keep-all' });
+/** WRAP_NUM — 판 · 버전 · 수가 섞인 글(‘11,000 (못 읽음 123)’ · ‘읽은 12,000대 중 345’) 칸. 낱말(공백 · 점 뒤 <wbr>) 사이에서만 줄을 바꾸고
+ *  낱말 가운데서는 끊지 않는다(반증 2회차: anywhere 로 두었더니 판 ‘8.0.3.00300’ 이 ‘8.0.3.0030’ ⏎ ‘0’ 으로 갈려 다른 판으로 읽혔다).
+ *  break-word 는 최소 내용 폭에 들어가지 않으므로 칸의 최소 폭 = max(minWidth, 가장 긴 마디) — 판은 점마다 마디를 끊어(VerText) 마디가 짧다. */
+export const WRAP_NUM = Object.freeze({ whiteSpace: 'normal', wordBreak: 'keep-all', overflowWrap: 'break-word' });
+
+/** 판 · 버전 · 커널 · 빌드처럼 수가 든 글자의 줄바꿈 자리 — 구분 글자(. - _ / :) · 공백 **뒤**, 그리고 마디의 폭이 상한(숫자 8자 폭)에 이르면 거기서.
+ *  이으면 원문. 현실의 마디(날짜 '20261130' · VMware 빌드 '24322831' · '150600' · '00300')는 숫자 8자 안이라 숫자 가운데서 끊지 않고,
+ *  그보다 긴 마디(현실에 없는 값 — 구분 글자 없는 긴 판 '0x1A2B3C4D5E6F7A8B')는 상한마다 끊어 칸 폭을 위로 묶는다.
+ *  폭은 글자 수가 아니라 **글자 폭 단위**로 센다(반증 4 · 5차 실측: 'W' · 한글 8자 마디는 숫자 8자보다 1.6 ~ 2배 넓어 좁은 판 칸을 다시 넓혔다) —
+ *  숫자 · 소문자 1 · 대문자 1.25 · W M w m 1.6 · 한글 · 한자 · 전각 2. 고정폭 칸(mono)은 ASCII 가 모두 1. 글자가 아니거나 비었으면 []. */
+export const BREAK_MAX = 8;
+/** 고정폭 글꼴 칸(커널 · 빌드)의 상한 — 글자 폭이 일정해 12(약 83px)로도 칸(최소 120px) 안에 들고, 커널 낱말('lowlatency' · 'grsecurity' · 'loongarch64')을 가운데서 자르지 않는다(반증 4회차: 8 이면 'lowlaten' ⏎ 'cy'). */
+export const BREAK_MAX_MONO = 12;
+const BREAK_AFTER = new Set(['.', '-', '_', '/', ':']);
+const WIDE = /[\u1100-\u115F\u2E80-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFF60\uFFE0-\uFFE6]|[\u{1F300}-\u{1FAFF}]/u;
+export function glyphUnits(ch, mono = false) {
+  if (WIDE.test(ch)) return 2;
+  if (mono) return 1;
+  if (/[WMwm]/.test(ch)) return 1.6;
+  if (/[A-Z]/.test(ch)) return 1.25;
+  return 1;
+}
+export function breakChunks(v, max = BREAK_MAX, mono = false) {
+  if (typeof v !== 'string' || !v) return [];
+  const out = [];
+  let cur = '', w = 0;
+  for (const ch of v) {
+    const u = glyphUnits(ch, mono);
+    if (cur && w + u > max) { out.push(cur); cur = ''; w = 0; }   // 이 글자를 더하면 상한을 넘는다 — 앞에서 끊는다
+    cur += ch; w += u;
+    if (BREAK_AFTER.has(ch) || ch === ' ') { out.push(cur); cur = ''; w = 0; }
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+
+/** 기한 글자를 날짜 조각과 나머지로 — 날짜(YYYY-MM-DD)는 줄을 바꾸지 않게 따로 감싼다(하이픈에서 '2034-' · '05-31' 로 쪼개지지 않게).
+ *  [{ t, date }] · 조각을 이으면 원문과 같다. */
+const DATE_RE = /\d{4}-\d{2}-\d{2}/g;
+export function dateRuns(text) {
+  const s = typeof text === 'string' ? text : '';
+  const out = [];
+  let at = 0;
+  for (const m of s.matchAll(DATE_RE)) {
+    if (m.index > at) out.push({ t: s.slice(at, m.index), date: false });
+    out.push({ t: m[0], date: true });
+    at = m.index + m[0].length;
+  }
+  if (at < s.length) out.push({ t: s.slice(at), date: false });
+  return out;
+}
+
+/** 목록 칸 — 배열이 아니면 빈 목록, 객체가 아닌 행은 거른다(서버는 늘 배열 · 객체 행을 보내지만 화면이 그 가정 하나로 통째 깨지지 않게 · 반증 3 · 4회차). */
+export function objRows(x) {
+  return Array.isArray(x) ? x.filter((r) => r != null && typeof r === 'object' && !Array.isArray(r)) : [];
 }
