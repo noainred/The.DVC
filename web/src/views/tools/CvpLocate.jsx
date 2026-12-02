@@ -50,6 +50,7 @@ export default function CvpLocateView({ onOpen }) {
           <div style={ROW}>
             <span style={NOTE}>{KIND[r.query?.kind] || ''}</span><b style={MONO}>{r.query?.kind === 'mac' ? macText(r.query.value) : r.query?.value}</b>
             <span style={NOTE}>· 찾은 MAC {r.macs?.length ?? 0}개 · 가장자리 포트 {r.edge?.length ?? 0}곳 · 지나는 곳 {r.transit?.length ?? 0}곳</span>
+            {r.macHidden && <Pill color={TONE.dim} title="관리자 계정이 아니면 MAC 을 가립니다(경로 추적과 같은 규칙)">MAC 가림</Pill>}
           </div>
           {Array.isArray(r.subjects) && r.subjects.length > 0 && (
             <STable className="v3-table" minWidth={760}>
@@ -79,7 +80,9 @@ export default function CvpLocateView({ onOpen }) {
               {(r.edge || []).map((x, i) => (
                 <tr key={`${x.cvpId}|${x.key}|${x.port}|${x.mac}|${i}`}>
                   <td>{x.corpName || '법인 미지정'}</td>
-                  <td data-sort={x.hostname}><button type="button" style={LINKBTN} onClick={() => onOpen && onOpen({ cvpId: x.cvpId, key: x.key, hostname: x.hostname })}>{x.hostname}</button></td>
+                  <td data-sort={x.hostname}>{x.keyMasked
+                    ? <span style={MONO} title="이름 없는 장비(장비 키가 MAC) — 관리자가 아니면 장비 상세를 열 수 없습니다">{x.hostname}</span>
+                    : <button type="button" style={LINKBTN} onClick={() => onOpen && onOpen({ cvpId: x.cvpId, key: x.key, hostname: x.hostname })}>{x.hostname}</button>}</td>
                   <td style={MONO}>{x.port}</td>
                   <td data-sort={x.vlan ?? ''} style={MONO}>{x.vlan ?? '—'}</td>
                   <td style={MONO}>{macText(x.mac)}</td>
