@@ -52,7 +52,8 @@ export function pickMemoFor(snap) {
   if (!m) { m = new Map(); _pickMemoBySnap.set(snap, m); }
   return m;
 }
-const memoKey = (vm, vi) => `${vi?.rest ? 'r' : 'd'}|${vm.id}`;
+/** 기억 열쇠 — REST 표지 + vCenter + VM id. id 가 없는 VM 은 기억하지 않는다(null — 반증 2회차: 'd|undefined' 하나로 겹쳐 서로 다른 VM 의 판정이 섞였다). */
+const memoKey = (vm, vi) => (vm?.id == null || vm.id === '' ? null : `${vi?.rest ? 'r' : 'd'}|${String(vm.vcenterId ?? '')}|${vm.id}`);
 
 /**
  * VM 하나의 판정 원문 고르기(머리 주석 ①~④) — 합계(buildOsActual)와 VM 목록(buildOsActualVms)이 같은 함수를 쓴다.
@@ -61,7 +62,8 @@ const memoKey = (vm, vi) => `${vi?.rest ? 'r' : 'd'}|${vm.id}`;
 export function pickVmOs(vm, vi, { latestOf = null, identify = identifyOs } = {}) {
   const g = !vi?.rest && vm.gos && typeof vm.gos === 'object' ? vm.gos : null;
   const liveOk = !!(g && (g.parse === 'ok' || g.parse === 'partial') && g.detailed && typeof g.detailed === 'object' && !Array.isArray(g.detailed));
-  let row; const rowOf = () => { if (row === undefined) { try { row = latestOf ? latestOf(vm) : null; } catch { row = null; } } return row; };
+  let rowErr = false;   // 저장소 읽기가 던졌다(잠금 등) — 이 결과는 스냅샷 기억에 넣지 않는다(반증 2회차 — 실패가 스냅샷 동안 굳지 않게)
+  let row; const rowOf = () => { if (row === undefined) { try { row = latestOf ? latestOf(vm) : null; } catch { row = null; rowErr = true; } } return row; };
   let detail = null; let src = null; let at = null; let uncertain = false;
   let rawUnsure = false;
   let liveUnsure = false;   // v3.70(반증 C): 지금 살아 있는 보고가 **있지만** 확실하지 않아 저장소의 마지막 확실한 판정을 썼다('지금 보고 없음' 과 다르다 — vcenter.md 4단계 표지)
@@ -81,7 +83,7 @@ export function pickVmOs(vm, vi, { latestOf = null, identify = identifyOs } = {}
   const product = g?.vapp ? { name: g.vapp.name || null, vendor: g.vapp.vendor || null, version: g.vapp.version || null }
     : (r?.vapp_name || r?.vapp_vendor ? { name: r.vapp_name || null, vendor: r.vapp_vendor || null, version: r.vapp_version || null } : null);
   const mb = vm.cfg && typeof vm.cfg === 'object' ? vm.cfg.managedBy : null;
-  return { id: detail ? identify(detail) : null, detail, src, at, uncertain, liveUnsure, newerUnsure: liveUnsure || rawUnsure, appliance: !!product, managed: !!(mb && (mb.extensionKey || mb.type)), row: r, product };
+  return { id: detail ? identify(detail) : null, detail, src, at, uncertain, liveUnsure, newerUnsure: liveUnsure || rawUnsure, rowErr, appliance: !!product, managed: !!(mb && (mb.extensionKey || mb.type)), row: r, product };
 }
 
 /**
@@ -105,15 +107,23 @@ export function buildOsActual(vms, vcenters = [], { now = Date.now(), latestOf =
   const un = { vms: 0, alloc: zero(), config: new Map() };
   let mockSkipped = 0;
   const fleet = [];
-  const pickMemo = memo instanceof Map ? memo : new Map();   // 같은 VM 을 함대 · 합계에서(그리고 같은 스냅샷의 다른 요청에서) 두 번 고르지 않게
-  const choose = (vm, vi) => { const k = memoKey(vm, vi); let p = pickMemo.get(k); if (!p) { p = pickVmOs(vm, vi, { latestOf, identify }); pickMemo.set(k, p); } return p; };
+  // 같은 VM 을 함대 · 합계에서(그리고 같은 스냅샷의 다른 요청에서) 두 번 고르지 않게. 저장소를 못 읽는 중(latestOf 없음)의 결과는 스냅샷 기억에 넣지 않는다
+  //   (그 스냅샷 동안 저장소에 기대는 VM 이 '확인 안 됨' 으로 굳지 않게 — 5축 2회차 N5).
+  const pickMemo = memo instanceof Map && typeof latestOf === 'function' ? memo : new Map();
+  const choose = (vm, vi) => {
+    const k = memoKey(vm, vi);
+    let p = k == null ? null : pickMemo.get(k);
+    if (!p) { p = pickVmOs(vm, vi, { latestOf, identify }); if (k != null && !p.rowErr) pickMemo.set(k, p); }
+    return p;
+  };
   if (fleetVms) {
     const fvi = new Map();
     for (const vc of Array.isArray(fleetVcenters) ? fleetVcenters : []) if (vc && vc.id != null) fvi.set(String(vc.id), { mock: vc.mock === true, rest: restCollected(vc) });
     for (const vm of Array.isArray(fleetVms) ? fleetVms : []) {
       if (!vm || typeof vm !== 'object') continue;
-      const vi = vcInfo.get(String(vm.vcenterId ?? '')) || fvi.get(String(vm.vcenterId ?? '')) || {};
-      if (vi.mock) continue;
+      // 모르는 vCenter 의 VM 은 함대에 넣지 않는다(데모 표지를 모르면 데모 VM 이 섞인다 — 반증 2회차 · fleetVcenters 를 주지 않은 호출)
+      const vi = vcInfo.get(String(vm.vcenterId ?? '')) || fvi.get(String(vm.vcenterId ?? ''));
+      if (!vi || vi.mock) continue;
       const p = choose(vm, vi);
       if (p.id) fleet.push({ id: p.id, template: !!vm.template, appliance: p.appliance });
     }
@@ -189,8 +199,9 @@ export function buildOsActualVms(vms, vcenters = [], { now = Date.now(), latestO
     const vi = vcInfo.get(String(vm.vcenterId ?? '')) || {};
     if (vi.mock) continue;
     const mk = memoKey(vm, vi);
-    let p = memo instanceof Map ? memo.get(mk) : null;
-    if (!p) { p = pickVmOs(vm, vi, { latestOf, identify }); if (memo instanceof Map) memo.set(mk, p); }
+    const useMemo = memo instanceof Map && typeof latestOf === 'function' && mk != null;   // 5축 2회차 N5 · 반증 2회차 — 합계와 같은 규칙
+    let p = useMemo ? memo.get(mk) : null;
+    if (!p) { p = pickVmOs(vm, vi, { latestOf, identify }); if (useMemo && !p.rowErr) memo.set(mk, p); }
     picked.push({ vm, vi, p });
   }
   // 지원 상태 — 합계와 같은 판정(함대 최신 마이너는 이 범위의 VM 으로)
@@ -231,7 +242,7 @@ export function buildOsActualVms(vms, vcenters = [], { now = Date.now(), latestO
       status, end: life?.end || null,   // v3.70(5축 M5): 화면이 쓰지 않는 칸(reported · statusNote)은 싣지 않는다 — 7천 VM 응답 3MB
       configOs: typeof vm.guestOS === 'string' && vm.guestOS && vm.guestOS.toLowerCase() !== 'unknown' ? vm.guestOS : null, configDiffers: diff,
       nature: natureOf, product: p.product,
-      source: p.src, observedAt: p.at, uncertain: p.uncertain, newerUnsure: p.newerUnsure,
+      source: p.src, observedAt: p.at, uncertain: p.uncertain, liveUnsure: p.liveUnsure, newerUnsure: p.newerUnsure,
       reason: id ? null : (vi.rest ? 'restFallback' : noDetailReason(vm)),
     });
   }

@@ -20,7 +20,7 @@ describe('guestOsActualText', () => {
     expect(osCellText({ os: null })).toBe('');
     expect(kernelText({ os: 'Windows Server', build: 17763, point: '17763.2931' })).toBe('빌드 17763.2931');
     expect(kernelText({ os: 'Rocky', build: null, kernel: '5.14.0-427' })).toBe('5.14.0-427');
-    expect(observedText({ source: 'stored', observedAt: new Date(2026, 10, 30, 12).getTime(), uncertain: true })).toBe('마지막 확인 2026-11-30 · 보고 형식 불완전');
+    expect(observedText({ source: 'stored', observedAt: new Date(2026, 10, 30, 12).getTime(), uncertain: true })).toBe('마지막 확인 2026-11-30 · 확실하지 않은 판정(보고 형식 불완전)');
     expect(observedText({ source: 'live' })).toBe('');
     // v3.70(5축 L8): 지원 상태 정렬은 심한 순 — 상태 키의 알파벳 순이 아니다(standardEnded 가 notLatestMinor 보다 앞)
     const k = (st) => statusBadge({ os: 'Rocky Linux', status: st }).sort;
@@ -28,8 +28,24 @@ describe('guestOsActualText', () => {
     expect(k('supported') < statusBadge({ os: 'x', status: 'vendor' }).sort).toBe(true);
     expect(statusBadge({ os: 'x', status: 'vendor' }).sort < statusBadge({}).sort).toBe(true);
     // v3.70(반증 C): 지금 보고가 있지만 형식이 불완전해 마지막 확실한 판정을 쓴 VM
-    expect(observedText({ source: 'stored', newerUnsure: true, observedAt: new Date(2026, 10, 28, 12).getTime() })).toBe('보고 형식 불완전 — 마지막 확실한 판정 2026-11-28');
+    expect(observedText({ source: 'stored', liveUnsure: true, newerUnsure: true, observedAt: new Date(2026, 10, 28, 12).getTime() })).toBe('지금 보고 형식 불완전 — 마지막 확실한 판정 2026-11-28');
+    // 반증 2회차: 지금 보고는 없고 그 뒤 저장 보고가 불완전 — Summary 의 '지금 보고 없음' 갈래와 같게
+    expect(observedText({ source: 'stored', liveUnsure: false, newerUnsure: true, observedAt: new Date(2026, 10, 28, 12).getTime() })).toBe('마지막 확인 2026-11-28 · 그 뒤 보고 형식 불완전');
     // v3.70(5축 H1): 로컬 날짜 — 이른 아침(로컬 08:00) 관측이 하루 앞(UTC 날짜)으로 보이지 않는다
     expect(observedText({ source: 'stored', observedAt: new Date(2026, 10, 30, 0, 30).getTime() })).toBe('마지막 확인 2026-11-30');
+  });
+});
+
+describe('useTool 상태 고르기(v3.70 5축 2회차 N1)', () => {
+  it('조건이 바뀐 첫 렌더에 옛 조건의 상태를 돌려주지 않는다 — 실제 설치 OS(경로 없음) → OS·버전별 전환', async () => {
+    const { toolStateFor, toolKeyOf } = await import('./shared.jsx');
+    const params = { power: 'all' };
+    const nullState = { loading: false, k: toolKeyOf(null, params) };   // '실제 설치 OS' 보기에서 남은 상태
+    expect(toolStateFor(nullState, '/tools/guest-os', params)).toEqual({ loading: true });   // 예전: { loading:false } → data.items 를 읽어 깨졌다
+    expect(toolStateFor(nullState, null, params)).toBe(nullState);
+    const got = { loading: false, data: { items: [] }, k: toolKeyOf('/tools/guest-os', params) };
+    expect(toolStateFor(got, '/tools/guest-os', params)).toBe(got);
+    expect(toolStateFor(got, '/tools/guest-os', { power: 'on' })).toEqual({ loading: true }, '다른 질의의 data 를 돌려줬다');
+    expect(toolStateFor(null, null, {})).toEqual({ loading: false });
   });
 });

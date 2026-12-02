@@ -37,18 +37,30 @@ export async function saveResponseAsFile(res, fallbackName) {
   saveBlob(await res.blob(), name);
 }
 
+/**
+ * 도구 API 한 번 부르기(조건이 바뀌면 다시). 경로가 없으면(null) 부르지 않는다.
+ * v3.70(5축 2회차 N1): 돌려주는 상태는 **지금 조건(경로 · 질의)의 것만** — 조건이 바뀐 첫 렌더(효과가 돌기 전)에 옛 조건의 상태
+ *   (null 경로의 { loading:false } · 다른 질의의 data)를 돌려주면, Guest OS 도구의 '실제 설치 OS' → 'OS·버전별' 전환처럼 data 없이
+ *   loading:false 인 상태로 그려져 화면이 깨졌다. 옛 조건의 상태면 '불러오는 중' 으로 본다(늦게 온 이전 응답도 버린다).
+ */
+/** 조건 열쇠(경로 · 질의) — useTool 과 시험이 같은 함수. */
+export const toolKeyOf = (path, params) => `${path || ''}|${JSON.stringify(params)}`;
+/** 지금 조건의 상태만 — 옛 조건의 상태면 '불러오는 중'(경로가 없으면 아무것도 아님). 순수(시험이 고정). */
+export function toolStateFor(state, path, params) {
+  return state && state.k === toolKeyOf(path, params) ? state : { loading: !!path };
+}
 export function useTool(path, params) {
-  const [state, setState] = useState({ loading: true });
   const key = JSON.stringify(params);
+  const want = toolKeyOf(path, params);
+  const [state, setState] = useState({ loading: !!path, k: want });
   useEffect(() => {
-    // v3.70(5축 L10): 경로가 없으면 부르지 않는다(Guest OS 도구의 '실제 설치 OS' 보기는 설정값 기준 집계를 쓰지 않는다 — 훅은 조건부로 부를 수 없어 경로로 끈다)
-    if (!path) { setState({ loading: false }); return undefined; }
-    let active = true; setState({ loading: true });
-    fetchJson(path, params).then((d) => active && setState({ loading: false, data: d })).catch((e) => active && setState({ loading: false, error: e.message }));
+    if (!path) { setState({ loading: false, k: want }); return undefined; }
+    let active = true; setState({ loading: true, k: want });
+    fetchJson(path, params).then((d) => active && setState({ loading: false, data: d, k: want })).catch((e) => active && setState({ loading: false, error: e.message, k: want }));
     return () => { active = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path, key]);
-  return state;
+  return toolStateFor(state, path, params);
 }
 
 /*

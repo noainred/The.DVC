@@ -38,10 +38,11 @@ export function sourceLine(d) {
     // v3.70(반증 C): 저장된 마지막 확실한 판정을 쓴 VM 중에는 **지금 보고가 있지만 형식이 불완전한** VM 도 있다 — '지금 보고 없음' 으로 뭉치지 않는다
     const lu = Math.min(num(src.storedLiveUnsure), num(src.stored));
     parts.push(lu > 0
-      ? `그중 마지막 확실한 판정 ${n(num(src.stored))}(지금 보고 없음 ${n(num(src.stored) - lu)} · 보고 형식 불완전 ${n(lu)} · 확인 시각 기준)`
+      ? `그중 마지막 확실한 판정 ${n(num(src.stored))}(지금 보고 없음 ${n(num(src.stored) - lu)} · 지금 보고 형식 불완전 ${n(lu)} · 확인 시각 기준)`
       : `그중 마지막 확인값 ${n(num(src.stored))}(지금 보고 없음 · 확인 시각 기준)`);
   }
-  if (num(src.uncertain) > 0) parts.push(`보고 형식 불완전 ${n(num(src.uncertain))}`);
+  // 반증 2회차: 위의 '지금 보고 형식 불완전'(기준점을 씀)과 다른 것 — 기준점도 없어 확실하지 않은 보고로 판정한 VM
+  if (num(src.uncertain) > 0) parts.push(`확실하지 않은 판정 ${n(num(src.uncertain))}(보고 형식 불완전 · 마지막 확실한 판정 없음)`);
   return parts.join(' · ');
 }
 
@@ -100,14 +101,17 @@ export function foldKinds(classify, show = KIND_SHOW) {
   }
   let omittedKinds = 0;
   if (om && num(om.count) > 0) {
-    omittedKinds = num(om.kinds) + num(om.names);
-    items.push({ name: `목록 상한으로 생략한 ${n(omittedKinds)}가지`, version: null, count: num(om.count), alloc: om.alloc || null, unclassified: false, omitted: true });
+    omittedKinds = num(om.kinds);
+    const parts = [num(om.kinds) > 0 ? `종류 ${n(num(om.kinds))}가지` : '', num(om.names) > 0 ? `이름 · 버전 ${n(num(om.names))}가지` : ''].filter(Boolean).join(' · ');
+    items.push({ name: `목록 상한으로 생략 — ${parts}`, version: null, count: num(om.count), alloc: om.alloc || null, unclassified: false, omitted: true });
     count += num(om.count); alloc = addAllocOut(alloc, om.alloc); appliance += num(om.appliance); addStatus(om.status);
     if (Number.isFinite(om.configDiff)) { configDiff += om.configDiff; anyDiff = true; }
     configUnread += num(om.configUnread);
   }
   items.sort((a, b) => (a.omitted ? 1 : 0) - (b.omitted ? 1 : 0) || b.count - a.count || String(a.name).localeCompare(String(b.name)));
-  return { shown, others: { count, alloc, items, kinds: rest.length + new Set(un.map((u) => u.name)).size + omittedKinds, omittedKinds, status, appliance, configDiff: anyDiff ? configDiff : null, configUnread } };
+  // 가짓수 = 접힌 종류 + 생략된 종류 + 분류 못 한 이름(버전과 무관 — 서버가 센 전체 이름 수가 있으면 그것: 생략된 이름까지 · 5축 2회차 N4)
+  const unNames = Number.isFinite(classify?.unclassifiedNames) ? classify.unclassifiedNames : new Set(un.map((u) => u.name)).size;
+  return { shown, others: { count, alloc, items, kinds: rest.length + omittedKinds + unNames, omittedKinds, status, appliance, configDiff: anyDiff ? configDiff : null, configUnread } };
 }
 
 /** 합계 행의 '설정값과 다름' — 모든 종류 + 상한 생략분(보이는 칸의 합과 같다). 하나도 셀 수 없으면 null. */

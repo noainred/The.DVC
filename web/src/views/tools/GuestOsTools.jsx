@@ -44,12 +44,13 @@ export function GuestOs({ scope }) {
           <span className="muted" style={{ fontSize: 12 }}>vCenter 설정값 기준:</span>
           {viewBtn('os', 'OS·버전별')}{viewBtn('family', '계열별')}{viewBtn('vcenter', 'vCenter별')}
         </div>
-        <GuestOsActual scope={scope} />
+        <GuestOsActual key={scope || 'all'} scope={scope} />{/* v3.70(5축 2회차 N2): 범위를 바꾸면 직전 범위의 목록을 들고 있지 않는다(새로 그린다) */}
       </>
     );
   }
   if (loading) return <Loading />;
   if (error) return <ErrorBox message={error} />;
+  if (!data) return <Loading />;   // v3.70(5축 2회차 N1): 받은 것이 없으면 그리지 않는다(빈 data 로 data.items 를 읽어 화면이 깨졌다)
   const term = q.trim().toLowerCase();
   const num = (n) => (n || 0).toLocaleString();
   const countCell = (r, label, qq) => <button className="cell-link" title="대상 VM 보기 / CSV" onClick={() => setVmList({ label, q: qq })}>{r.total}</button>;

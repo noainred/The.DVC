@@ -404,7 +404,7 @@ export function osLatestOf(vm) {
  */
 const BATCH_AFTER = 20;
 export function osLatestBatch() {
-  const x = osDb(); if (!x) return () => null;
+  const x = osDb(); if (!x) return null;   // DB 를 못 여는 중 — 함수 대신 null(받는 쪽이 이 결과를 스냅샷 기억에 넣지 않게 · 5축 2회차 N5)
   const perVc = new Map();   // vc → { n, rows: Map|null }
   return (vm) => {
     const k = osRowKeyOf(x, vm); if (!k) return null;

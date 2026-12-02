@@ -26,7 +26,7 @@ describe('summaryOsActualText', () => {
     expect(sourceSegments({ source: { live: 0, stored: 0, reasons: { other: 0 } } })).toEqual([]);
   });
   it('출처 줄 — 확인 · 확인 안 됨 · 마지막 확인값 · 형식 불완전', () => {
-    expect(sourceLine(DATA)).toBe('게스트 안에서 확인된 VM 100 / 120 · 확인 안 됨 20 · 그중 마지막 확인값 10(지금 보고 없음 · 확인 시각 기준) · 보고 형식 불완전 2');
+    expect(sourceLine(DATA)).toBe('게스트 안에서 확인된 VM 100 / 120 · 확인 안 됨 20 · 그중 마지막 확인값 10(지금 보고 없음 · 확인 시각 기준) · 확실하지 않은 판정 2(보고 형식 불완전 · 마지막 확실한 판정 없음)');
   });
   it('지원 상태 4칸 — 대수와 종류 · 버전 상위 · 없으면 글', () => {
     const c = supportCards(DATA);
@@ -105,7 +105,8 @@ describe('v3.70 반증 반영(4단계)', () => {
       omitted: { kinds: 1, names: 10, count: 11, configDiff: 4, configUnread: 0, appliance: 0, status: { ended: 1 }, alloc: al(22, 44, 550) } };
     const f = foldKinds(c, 1);
     expect(f.others.count).toBe(3 + 2 + 11);
-    expect(f.others.kinds).toBe(1 + 1 + 11);
+    expect(f.others.kinds).toBe(1 + 1 + 1, '이름 · 버전 쌍(om.names)을 가짓수에 더했다 — 서버가 센 이름 수가 없으면 보이는 이름 수');
+    expect(foldKinds({ ...c, unclassifiedNames: 7 }, 1).others.kinds).toBe(1 + 1 + 7, '서버가 센 전체 이름 수를 쓰지 않았다(5축 2회차 N4)');
     expect(f.others.alloc.vcpu).toBe(6 + 4 + 22);
     expect(f.others.configDiff).toBe(2 + 4);
     expect(f.others.status.ended).toBe(3 + 1);
@@ -115,21 +116,23 @@ describe('v3.70 반증 반영(4단계)', () => {
   });
   it('C 저장된 마지막 확실한 판정 — 지금 보고가 있지만 형식이 불완전한 VM 을 따로 말한다', () => {
     const d = { vms: 20, source: { live: 5, stored: 10, storedLiveUnsure: 4, uncertain: 0, reasons: {} }, unconfirmed: { vms: 5 } };
-    expect(sourceLine(d)).toBe('게스트 안에서 확인된 VM 15 / 20 · 확인 안 됨 5 · 그중 마지막 확실한 판정 10(지금 보고 없음 6 · 보고 형식 불완전 4 · 확인 시각 기준)');
+    expect(sourceLine(d)).toBe('게스트 안에서 확인된 VM 15 / 20 · 확인 안 됨 5 · 그중 마지막 확실한 판정 10(지금 보고 없음 6 · 지금 보고 형식 불완전 4 · 확인 시각 기준)');
   });
   it('F 축 글자 — 긴 이름은 줄이고 축 높이를 가장 긴 이름에 맞춘다(범례와 겹치지 않게)', () => {
-    expect(axisLabel('SUSE Linux Enterprise Server')).toBe('SUSE Linux Enterprise S…');
+    expect(axisLabel('SUSE Linux Enterprise Server')).toBe('SUSE Linux En…');
     expect(axisLabel('Windows Server')).toBe('Windows Server');
-    expect(axisHeightOf([{ name: 'Ubuntu' }])).toBe(50);
-    expect(axisHeightOf([{ name: 'Red Hat Enterprise Linux' }])).toBeGreaterThan(70);
-    expect(axisHeightOf([{ name: 'x'.repeat(80) }])).toBeLessThanOrEqual(90);
+    expect(axisLabel('x'.repeat(40)).length).toBe(14);
+    expect(axisHeightOf([{ name: 'Ubuntu' }])).toBe(40);
+    expect(axisHeightOf([{ name: 'Red Hat Enterprise Linux' }])).toBeGreaterThanOrEqual(70);
+    expect(axisHeightOf([{ name: 'x'.repeat(80) }])).toBeLessThanOrEqual(80);
   });
   it('A 좁은 화면 — 합계 · 확인 안 됨 · 그 밖 카드에도 자원 줄(미상 표지 포함)', async () => {
     const mod = await import('./SummaryOsActual.jsx');
     const d = { ...DATA, alloc: al(240, 480, 6000, 3) };
     const html = renderToStaticMarkup(React.createElement(mod.__KindCardsForTest, { data: d }));
-    expect(html).toMatch(/합계[\s\S]*vCPU 240/);
-    expect(html).toMatch(/확인 안 됨[\s\S]*vCPU 40/);
+    expect(html).toMatch(/합계[\s\S]*<span style="white-space:nowrap">vCPU 240\(미상 3\)<\/span>/);
+    expect(html).toMatch(/확인 안 됨[\s\S]*<span style="white-space:nowrap">vCPU 40<\/span>/);
+    expect(html).toMatch(/<span style="white-space:nowrap">디스크 [0-9,]+ GB(\(미상 \d+\))?<\/span>/, '항목(이름 · 수 · 단위)이 한 묶음이 아니다 — 낱말 가운데에서 줄바꿈된다');
     expect(html).toMatch(/미상 3/);
   });
 });

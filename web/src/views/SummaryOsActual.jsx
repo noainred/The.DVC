@@ -171,23 +171,32 @@ function KindTable({ data, open, toggle }) {
   );
 }
 
-/** 좁은 카드의 자원 줄 — 표 칸과 같은 글 + 미상 표지(v3.70 반증 A: 카드 줄에서 '미상 N' 이 사라졌다). */
-function allocLine(a) {
+/**
+ * 좁은 카드의 자원 줄 — 표 칸과 같은 글 + 미상 표지(v3.70 반증 A: 카드 줄에서 '미상 N' 이 사라졌다).
+ * 항목(이름 · 수 · 단위)마다 줄바꿈하지 않는 묶음 — 줄은 항목 사이에서만 바뀐다(반증 2회차 · 메인 판독: '1,189,632' 와 'GB', '디스' 와 '크' 가 갈렸다).
+ */
+function allocParts(a) {
   const part = (label, k, unit) => { const c = allocOf(a, k); return `${label} ${c.text}${c.text !== '—' && unit ? ` ${unit}` : ''}${c.mark ? `(${c.mark})` : ''}`; };
-  return [part('vCPU', 'vcpu', ''), part('메모리', 'ram', 'GB'), part('디스크', 'disk', 'GB')].join(' · ');
+  return [part('vCPU', 'vcpu', ''), part('메모리', 'ram', 'GB'), part('디스크', 'disk', 'GB')];
+}
+function AllocLine({ a }) {
+  return (
+    <div className="muted" style={{ fontSize: 11.5 }}>
+      {allocParts(a).map((t, i) => <React.Fragment key={t}>{i > 0 ? ' · ' : ''}<span style={{ whiteSpace: 'nowrap' }}>{t}</span></React.Fragment>)}
+    </div>
+  );
 }
 
 /** 좁은 화면(시안 ④ Narrow) — 표 대신 종류 카드(버전은 카드 안 줄). */
 function KindCards({ data }) {
   const { shown, others } = foldKinds(data.classify);
   const un = data.unconfirmed || {};
-  const line = (a) => allocLine(a);
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
       {shown.map((k) => (
         <div key={k.kind} className="card" style={{ padding: '10px 12px', minWidth: 0 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}><b style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{k.name}</b><b className="tabular">{n(k.count)}</b></div>
-          <div className="muted" style={{ fontSize: 11.5 }}>{line(k.alloc)}</div>
+          <AllocLine a={k.alloc} />
           <div style={{ margin: '4px 0' }}><Badges list={kindBadges(k)} /></div>
           {(k.versions || []).map((v) => (
             <div key={v.version ?? ''} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 12, borderTop: '1px solid var(--border)', padding: '4px 0' }}>
@@ -200,21 +209,21 @@ function KindCards({ data }) {
       {others && (
         <div className="card" style={{ padding: '10px 12px' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between' }}><b>그 밖의 종류 <span className="muted" style={{ fontWeight: 400, fontSize: 12 }}>{n(others.kinds)}가지</span></b><b className="tabular">{n(others.count)}</b></div>
-          <div className="muted" style={{ fontSize: 11.5 }}>{line(others.alloc)}</div>
+          <AllocLine a={others.alloc} />
           {kindBadges(others).length > 0 && <div style={{ margin: '4px 0' }}><Badges list={kindBadges(others)} /></div>}
-          <div className="muted" style={{ fontSize: 11.5, overflowWrap: 'anywhere' }}>{others.items.slice(0, 6).map((it) => `${it.name}${it.version ? ` ${it.version}` : ''} ${n(it.count)}`).join(' · ')}{others.items.length > 6 ? ` 외 ${n(others.items.length - 6)}가지` : ''}</div>
+          <div className="muted" style={{ fontSize: 11.5, overflowWrap: 'anywhere' }}>{others.items.slice(0, 6).map((it) => `${it.name}${it.version ? ` ${it.version}` : ''} — ${n(it.count)}대`).join(' · ')}{others.items.length > 6 ? ` 외 ${n(others.items.length - 6)}가지` : ''}</div>
         </div>
       )}
       {un.vms > 0 && (
         <div className="card" style={{ padding: '10px 12px' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between' }}><b>확인 안 됨</b><b className="tabular">{n(un.vms)}</b></div>
-          <div className="muted" style={{ fontSize: 11.5 }}>{line(un.alloc)}</div>
+          <AllocLine a={un.alloc} />
           <div className="muted" style={{ fontSize: 11.5, overflowWrap: 'anywhere' }}>{configRefText(un)}</div>
         </div>
       )}
       <div className="card" style={{ padding: '10px 12px' }}>
         <div style={{ fontWeight: 700, display: 'flex', justifyContent: 'space-between' }}><span>합계</span><span className="tabular">{n(data.vms)} VM</span></div>
-        <div className="muted" style={{ fontSize: 11.5 }}>{line(data.alloc)}</div>
+        <AllocLine a={data.alloc} />
       </div>
     </div>
   );

@@ -613,5 +613,7 @@ export function buildClassify(entries, now = Date.now(), { noteMax = NOTE_MAX, f
     omitted = { kinds: restKinds.length, names: restUn.length, count, configDiff, configUnread, appliance, status: st, ...(al ? { alloc: allocOut(al, count) } : {}) };
   }
   return { asOf: LIFECYCLE_AS_OF, summary: sumAll ? { ...summary, alloc: allocOut(sumAll, summary.vms) } : summary, kinds: kindsOut, kindsOmitted: Math.max(0, kindAll.length - KIND_MAX), unclassified: un.items, unclassifiedOmitted: un.omitted,
-    ...(omitted ? { omitted } : {}) };
+    ...(omitted ? { omitted } : {}),
+    // v3.70(5축 2회차 N4): 분류 못 한 이름의 가짓수(버전과 무관 — '그 밖의 종류 N가지' 의 N 이 이름 · 버전 쌍으로 부풀지 않게). 자원이 있는 입력(Summary)만.
+    ...(withAlloc ? { unclassifiedNames: new Set([...unclassified.values()].map((u) => u.name)).size } : {}) };
 }

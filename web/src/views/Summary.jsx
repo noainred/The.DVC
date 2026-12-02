@@ -13,7 +13,7 @@ import { ratioOrNull, serverRatio, ratioLabel, ratioBadge, ratioKpi, numCell, RA
 // v2.632(감사 WEB2632-01·02): 기여도 표·설치 용량 판정은 corpContribution.js 하나가 한다(v2.747 에 version_6/v6Data.js 에서 옮겼다).
 import { corpContribution, contribNote, contribTotalLabel, dsUnknownMark, physStorageTB } from './corpContribution.js';
 // v3.19.2: VM 할당 합(vCPU · 메모리)의 못 읽은 VM 표기 — 서버가 0 으로 더하지 않고 vcpuUnknown · ramUnknown 으로 센다(합이 null 이면 '—').
-import { allocUnknownOf, allocCell, allocKpiSub, minMark, ratioKpiSub, ratioBadgeTitle, osAllocTotals as osAllocTotalsOf, axisLabel, axisHeightOf } from './summaryAllocText.js';
+import { allocUnknownOf, allocCell, allocKpiSub, minMark, ratioKpiSub, ratioBadgeTitle, osAllocTotals as osAllocTotalsOf, axisLabel, axisHeightOf, AXIS_ANGLE } from './summaryAllocText.js';
 import Select from '../components/Select.jsx';
 
 const OS_COLORS = {
@@ -315,8 +315,8 @@ export default function Summary({ scope, onGotoTab }) {
           <ResponsiveContainer width="100%" height={300}>
             <BarChart data={osAlloc} margin={{ top: 14, right: 16, left: 0, bottom: 0 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#243049" />
-              {/* v3.70(반증 F): 종류 이름이 판정 코어 이름('Red Hat Enterprise Linux' · 'SUSE Linux Enterprise Server')으로 길어져 기울인 축 글자가 범례와 겹쳤다 — 축 높이를 가장 긴 이름에 맞추고 너무 긴 이름은 줄인다(전체 이름은 툴팁) */}
-              <XAxis dataKey="name" stroke="#8b9bb4" fontSize={11} interval={0} angle={-20} textAnchor="end" height={axisHeightOf(osAlloc)} tickFormatter={axisLabel} />
+              {/* v3.70(반증 F · 2회차): 종류 이름이 판정 코어 이름으로 길어져 기울인 축 글자가 범례 · 이웃 글자와 겹치고 맨 왼쪽 글자가 잘렸다 — -45° · 14자 줄임 · 축 높이는 가장 긴 이름에 맞춘다(summaryAllocText.axisHeightOf · 전체 이름은 툴팁) */}
+              <XAxis dataKey="name" stroke="#8b9bb4" fontSize={11} interval={0} angle={AXIS_ANGLE} textAnchor="end" height={axisHeightOf(osAlloc)} tickFormatter={axisLabel} />
               <YAxis stroke="#8b9bb4" fontSize={11} />
               <Tooltip contentStyle={tipStyle} itemStyle={itemStyle} labelStyle={labelStyle} cursor={{ fill: 'rgba(59,130,246,.08)' }}
                 formatter={(v, n) => [fmt(v), n === 'vcpu' ? 'vCPU' : n === 'ramGB' ? 'RAM(GB)' : '디스크(GB)']} />

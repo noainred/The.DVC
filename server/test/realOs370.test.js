@@ -257,6 +257,7 @@ test('R2 상한으로 잘린 종류 · 이름의 합(omitted) — 표의 행 합
   assert.equal(c.omitted.names, 10);
   assert.equal(c.omitted.alloc.vcpu, 20);
   assert.equal(buildClassify2(entries.slice(55), T0).omitted, undefined, '상한 안이면 싣지 않는다');
+  assert.equal(c.unclassifiedNames, 60, '분류 못 한 이름의 가짓수(버전과 무관)');
 });
 
 test('R3 미래 시각 보고는 나이를 모른다(점검 카드 29회차 규칙과 같다 · 반증 B S6) · 최근 보고 형식 불완전 표지(살아 있는 보고 · 저장소 원문 — 반증 C · 5축 M3)', () => {
@@ -280,6 +281,7 @@ test('R3 미래 시각 보고는 나이를 모른다(점검 카드 29회차 규�
   assert.equal(pickVmOs(b, {}, { latestOf: () => rowC }).newerUnsure, false);
   const item = buildOsActualVms([a], VCS, { now: T0, latestOf: () => conf }).items[0];
   assert.equal(item.newerUnsure, true);
+  assert.equal(item.liveUnsure, true);
   assert.equal(item.reported, undefined, '쓰지 않는 칸을 실었다(5축 M5)');
 });
 
@@ -302,6 +304,12 @@ test('R4 확인 안 됨의 설정값 이름은 서버 한 벌(configKindName) ·
   buildOsActual(snap.vms, VCS, { now: T0, latestOf, memo });
   buildOsActualVms(snap.vms, VCS, { now: T0, latestOf, memo });
   assert.equal(calls, 1, '같은 스냅샷에서 원문을 두 번 골랐다');
+  // 저장소를 못 읽는 중(latestOf 없음)의 결과는 기억에 넣지 않는다(5축 2회차 N5)
+  const snap2 = { vms: [vm('vc-a', {})], vcenters: VCS };
+  const memo2 = pickMemoFor(snap2);
+  buildOsActual(snap2.vms, VCS, { now: T0, latestOf: null, memo: memo2 });
+  buildOsActualVms(snap2.vms, VCS, { now: T0, latestOf: null, memo: memo2 });
+  assert.equal(memo2.size, 0, '저장소 없이 고른 결과를 스냅샷 기억에 넣었다');
   assert.equal(pickMemoFor(snap), memo);
   assert.notEqual(pickMemoFor({ ...snap }), memo, '다른 스냅샷인데 기억을 나눴다');
   const { osFamily } = await import('../src/routes/api/shared.js');
@@ -320,6 +328,8 @@ test('R5 osLatestBatch — 점 조회(osLatestOf)와 같은 행 · 큰 vCenter �
   _resetOsRecorder();
   const vms = Array.from({ length: 30 }, (_, i) => ({ id: `vc-z:vm-${i}`, vcenterId: 'vc-z', name: `z${i}`, instanceUuid: `uz${i}`, gos: gos(T0, i % 2 ? R94 : R95) }));
   vms.push({ id: 'vc-y:vm-1', vcenterId: 'vc-y', name: 'y1', instanceUuid: 'uy1', gos: gos(T0, R94) });
+  // 별칭 — uuid 를 잠시 못 읽는 VM('vm:' 열쇠)은 그 vmId 의 uuid 행(osRowKeyOf 규칙 · 5축 2회차 시험 빈틈)
+  const aliasVm = { id: 'vc-z:vm-3', vcenterId: 'vc-z', name: 'z3', instanceUuid: '' };
   await runOsRecordOnce({ now: T0 + H, snap: { vcenters: [{ id: 'vc-z', status: 'connected' }, { id: 'vc-y', status: 'connected' }], vms }, unread: new Map(), registryIds: ['vc-z', 'vc-y'] });
   assert.ok(osLatestOf(vms[0]), '기록이 없다(시험 준비 실패)');
   let reads = 0;
@@ -327,7 +337,53 @@ test('R5 osLatestBatch — 점 조회(osLatestOf)와 같은 행 · 큰 vCenter �
   x.st.latestOfVc = { all: (vc) => { reads += 1; return orig.all(vc); } };
   try {
     const batch = osLatestBatch();
-    for (const v of [...vms, { id: 'vc-z:none', vcenterId: 'vc-z', instanceUuid: 'nope' }]) assert.deepEqual(batch(v), osLatestOf(v), v.id);
+    for (const v of [...vms, aliasVm, { id: 'vc-z:none', vcenterId: 'vc-z', instanceUuid: 'nope' }]) assert.deepEqual(batch(v), osLatestOf(v), v.id);
+    assert.ok(batch(aliasVm), '별칭 VM 에 uuid 행이 붙지 않았다(시험 준비 확인)');
     assert.equal(reads, 1, '큰 vCenter(30대)를 한 번에 읽지 않았거나 작은 vCenter 까지 통째로 읽었다');
   } finally { x.st.latestOfVc = orig; }
 });
+
+test('R6 저장소 경로 시간 — VM 이 4배면 시간도 대략 4배(제곱이 아니다 · 5축 2회차 시험 빈틈 — 비율로 본다)', async () => {
+  const { runOsRecordOnce, osLatestBatch, _resetOsRecorder } = await import('../src/inventory/osRecorder.js');
+  const { osDb, _resetOsDb } = await import('../src/inventory/osDb.js');
+  _resetOsDb(); _resetOsRecorder();
+  osDb().db.exec('DELETE FROM vm_os_latest; DELETE FROM vm_os_change;');
+  _resetOsRecorder();
+  const mk = (n) => Array.from({ length: n }, (_, i) => ({ id: `vc-${i % 30}:p${n}-${i}`, vcenterId: `vc-${i % 30}`, name: `p${n}-${i}`, instanceUuid: `p${n}-u${i}`, gos: gos(T0, i % 2 ? R94 : R95) }));
+  const small = mk(600); const big = mk(2400);
+  const vcs = Array.from({ length: 30 }, (_, i) => ({ id: `vc-${i}`, status: 'connected' }));
+  await runOsRecordOnce({ now: T0 + H, snap: { vcenters: vcs, vms: [...small, ...big] }, unread: new Map(), registryIds: vcs.map((v) => v.id) });
+  // 꺼진 VM(살아 있는 보고 없음) — 모두 저장소 기준점을 읽는다
+  const off = (list) => list.map((v) => ({ ...v, gos: undefined, powerState: 'POWERED_OFF' }));
+  const run = (list) => { let best = Infinity; for (let k = 0; k < 3; k += 1) { const t0 = performance.now(); buildOsActual(list, vcs, { now: T0 + 2 * H, latestOf: osLatestBatch() }); best = Math.min(best, performance.now() - t0); } return best; };
+  run(off(small));   // 데우기
+  const a = run(off(small)); const b = run(off(big));
+  const r1 = buildOsActual(off(big), vcs, { now: T0 + 2 * H, latestOf: osLatestBatch() });
+  assert.equal(r1.source.stored, big.length, '꺼진 VM 이 저장소 기준점을 읽지 못했다(시험 준비 확인)');
+  assert.ok(b / Math.max(a, 1) < 12, `4배 VM 에 ${(b / Math.max(a, 1)).toFixed(1)}배(제곱이면 약 16배) — ${a.toFixed(1)} → ${b.toFixed(1)}ms`);
+});
+
+test('R7 반증 2회차 — id 없는 VM 은 기억에서 섞이지 않는다 · 저장소 읽기 실패는 기억하지 않는다 · 함대에 모르는 vCenter(데모 표지를 모름)의 VM 을 넣지 않는다', () => {
+  const a = { ...vm('vc-a', { gos: gos(T0, R94) }), id: undefined };
+  const b = { ...vm('vc-a', { gos: gos(T0, L('Ubuntu', '22.04', 'Ubuntu 22.04.4 LTS')), guestOS: 'Ubuntu Linux (64-bit)' }), id: undefined };
+  const r = buildOsActual([a, b], VCS, { now: T0 + H, memo: new Map(), latestOf: () => null });
+  assert.deepEqual(r.classify.kinds.map((k) => k.kind).sort(), ['rocky', 'ubuntu'], 'id 없는 두 VM 의 판정이 섞였다');
+  // 저장소 읽기가 던지면 그 결과는 기억하지 않는다 — 다음 요청이 다시 읽는다
+  const c = vm('vc-a', {});
+  const snap = { vms: [c], vcenters: VCS };
+  const memo = pickMemoFor(snap);
+  let fail = true;
+  const latestOf = () => { if (fail) throw new Error('SQLITE_BUSY'); return { conf_detail: JSON.stringify(R94), conf_at: T0 }; };
+  assert.equal(buildOsActual(snap.vms, VCS, { now: T0 + H, latestOf, memo }).unconfirmed.vms, 1);
+  assert.equal(memo.size, 0, '실패한 고르기를 기억했다');
+  fail = false;
+  assert.equal(buildOsActual(snap.vms, VCS, { now: T0 + H, latestOf, memo }).unconfirmed.vms, 0, '저장소가 회복돼도 같은 스냅샷에서 확인 안 됨으로 남았다');
+  // 함대: fleetVcenters 를 주지 않은 호출 — 모르는 vCenter 의 VM 은 넣지 않는다
+  const TL = tableLatestMinor('rocky', 9, undefined, T0).latest;
+  const RL = (m) => L('Rocky Linux', `9.${m}`, `Rocky Linux 9.${m} (Blue Onyx)`);
+  const mockVms = [1, 2, 3].map(() => vm('vc-mock', { gos: gos(T0, RL(TL + 1)) }));
+  const mine = [1, 2].map(() => vm('vc-a', { gos: gos(T0, RL(TL)) }));
+  const s = buildOsActual(mine, [VCS[0]], { now: T0 + H, fleetVms: [...mine, ...mockVms] });
+  assert.equal(s.support.notLatestMinor, 0, '데모 표지를 모르는 vCenter 의 VM 이 함대 최신 마이너를 움직였다');
+});
+

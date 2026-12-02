@@ -860,8 +860,13 @@
 - **화면**: 날짜는 `dayStamp`(로컬 — UTC 날짜는 KST 아침 9시 전 관측을 하루 앞으로 보였다 · `dayStamp.test` 스윕이 막는다) · 지원 상태 정렬은 심한 순(`LIFE_ORDER` 순번) ·
   VM 목록 이름 입력은 300ms 디바운스 + 다시 부르는 동안 직전 응답 유지(글자마다 화면 전체가 로딩으로 내려가 입력칸 · 포커스가 사라졌다) · '확인 안 된 사유 보기' 링크는 `adminToolAllowed('real-os')` 일 때만 ·
   Summary 카드는 받은 합계가 있으면 일시 오류를 배너로만 · Guest OS 도구의 '실제 설치 OS' 보기는 설정값 기준 집계를 부르지 않는다(`useTool(null)`).
+- **반증 2회차 · 5축 2회차 교훈**: ① 훅이 돌려주는 상태는 **지금 조건의 것만**(`views/tools/shared.jsx toolStateFor` — 조건 열쇠로 비교). 쓰지 않는 요청을 끄려고 `useTool(null)` 을 넣자
+  보기를 바꾼 첫 렌더(효과 전)에 null 경로의 `{loading:false}` 가 그대로 나가 `data.items` 를 읽어 화면이 깨졌다(내 수정이 만든 결함 — 구조로 고쳤다). ② 기억 열쇠는 vCenter + id, id 없는 VM ·
+  저장소 읽기 실패(rowErr) · 저장소를 못 여는 중(latestOf 없음)의 결과는 기억하지 않는다. ③ 함대에 모르는 vCenter(데모 표지를 모름)의 VM 을 넣지 않는다. ④ 출처 줄과 목록 표지는 같은 갈래
+  (지금 보고 형식 불완전 = liveUnsure · 지금 보고 없음 + 그 뒤 보고 형식 불완전 · 확실하지 않은 판정). ⑤ 좁은 카드의 '이름 수 단위' 는 한 묶음(nowrap) — 수와 단위만 붙이면 한글 낱말 가운데('디스 / 크')에서 줄이 바뀐다.
+  ⑥ 막대그래프 축 글자는 -45° · 14자 — 평행한 기울인 글자 띠의 간격은 글자 높이 ÷ sin 각도라 -20° 는 좁은 카드에서 이웃과 닿았다(메인 Chromium 측정: 1280 ~ 1920 · 400, 첫 막대가 긴 이름일 때도 겹침 0 · 잘림 0).
 - 범위: 두 API 모두 사용자 범위를 요청 필터보다 먼저(`applyFilters` · `scopedVcenterIds`) · 범위 밖 vcenterId 는 빈 목록 · 응답 캐시 `extraKey: scopeKey(…)`. 반증 1회차가 범위 계정 실제 요청으로 확인했다.
-- 시험: `realOs370`(A1~A8 · B1~B3 · C1 · R1~R5) · 웹 `summaryOsActual.test.jsx` · `guestOsActual.test.jsx` — 반증 1회차 14건 · 5축 1회차 반영, 변이 20/20(생존 1종은 시험 보강 뒤 잡힘).
+- 시험: `realOs370`(A1~A8 · B1~B3 · C1 · R1~R7) · 웹 `summaryOsActual.test.jsx` · `guestOsActual.test.jsx` — 반증 1회차 14건 · 5축 1회차 반영, 변이 20/20(생존 1종은 시험 보강 뒤 잡힘).
 - **남긴 것**: VM 목록은 정렬이 전량 기준이어야 해서 서버 상한(1만)을 화면 상한(300)으로 줄이지 않았다(7천 VM 응답 약 3MB · gzip 약 117KB — 5축 M5 실측). 쓰지 않는 칸(reported · statusNote)만 뺐다.
   모든 사용자가 Summary 에서 실제 OS 분류 · '확인 안 된 사유' 수를 본다(예전에는 관리자 점검 카드에서만) — 시안 컨펌대로이고 수만이라 가림 대상이 아니다(security-api.md 관리자 판본 대상이 아님).
 

@@ -53,8 +53,12 @@ export function observedText(r) {
   const parts = [];
   const day = Number.isFinite(r?.observedAt) ? dayStamp(r.observedAt) || null : null;   // v3.70(5축 H1): 로컬 날짜(UTC 날짜는 KST 아침 9시 전 관측을 하루 앞으로 보였다)
   // v3.70(반증 C): 지금 보고가 있지만 형식이 불완전해 마지막 확실한 판정을 쓴 VM — '지금 보고 없음' 과 구별(vcenter.md 4단계 표지)
-  if (r?.source === 'stored' && r?.newerUnsure) parts.push(day ? `보고 형식 불완전 — 마지막 확실한 판정 ${day}` : '보고 형식 불완전 — 마지막 확실한 판정');
-  else if (r?.source === 'stored' && day) parts.push(`마지막 확인 ${day}`);
-  if (r?.uncertain) parts.push('보고 형식 불완전');
+  // 반증 2회차: Summary 출처 줄과 같은 갈래 — 지금 보고가 있지만 형식 불완전(liveUnsure) / 지금 보고 없음(그 뒤 저장 보고가 불완전하면 덧붙임)
+  if (r?.source === 'stored' && r?.liveUnsure) parts.push(day ? `지금 보고 형식 불완전 — 마지막 확실한 판정 ${day}` : '지금 보고 형식 불완전 — 마지막 확실한 판정');
+  else if (r?.source === 'stored') {
+    if (day) parts.push(`마지막 확인 ${day}`);
+    if (r?.newerUnsure) parts.push('그 뒤 보고 형식 불완전');
+  }
+  if (r?.uncertain) parts.push('확실하지 않은 판정(보고 형식 불완전)');
   return parts.join(' · ');
 }
