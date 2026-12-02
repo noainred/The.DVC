@@ -9,7 +9,7 @@
  *   토큰 되돌림 R1) → 기록 표(상한 없음 S2 · 저장 0.7초 S1) → 상한 · 밀어내기(T2 · T3) · 표 이관(T1). 그래서 **색인 없이 모양으로 가린다**:
  *   비관리자 CVP 응답의 MAC 모양 글자는 전부 가린다 — v3.47 LLDP · v3.64 위치 찾기 · ⑭ 경로 추적 · 포트 MAC 가림과 같은 등급(비관리자는 MAC 을 보지 않는다).
  *   - 키 칸(KEY_PROPS) 값에 MAC 이 들어 있으면 → 값 통째로 불투명 토큰(maskedIdToken — 같은 글자 → 같은 토큰). 토큰 → 원래 키는 되돌림 표(메모리 · 상한)에 남겨 요청이 되돌린다.
- *   - 합성 키('agent\0cvpId\0key' · 'cvpId/key' · 'cvpId|key' — 공백 없는 식별자)에서 MAC 이 든 마디 → 토큰(React key · 비교가 유지된다)
+ *   - 서버 내부 합성 키('agent\0cvpId\0key' — '\0' 로만 · 요청의 '\0' 은 공통 처리가 지운다)에서 MAC 이 든 마디 → 토큰. '/' · '|' 가 든 글자는 MAC 만 가림(반증 5차 V1)
  *   - 그 밖의 MAC → '(MAC 가림)'(MAC_HIDDEN — LLDP 가림과 같은 글자). MAC 찾기는 가림 전용(MAC_MASK_TOKEN — 다른 글자와 붙은 MAC 도 · 반증 4차 U1)
  *   - 키가 가려진 객체의 이름 칸(hostname · name · deviceName · devName)이 비었거나 그 키와 같은 MAC → '(이름 없는 장비)'(이름이 키에서 왔다)
  *   - 장비가 스스로 정한 MAC 모양 이름(키와 다름)도 비관리자에게는 '(MAC 가림)'(v3.64 NL1 의 '그대로 둠' 을 바꿨다 — MAC 모양 글자를 남기면 그것이 어느 장비의 MAC 인지
@@ -63,13 +63,15 @@ const replaceMacs = (s) => s.replace(MAC_MASK_TOKEN, (m) => (looksMacMask(m) ? M
 export function maskKeyString(s, prop) {
   if (typeof s !== 'string' || !hasMac(s)) return s;   // MAC 이 없는 글자(대부분)는 한 번 훑고 그대로
   if (KEY_PROPS.has(prop)) return tokenOf(s);
-  if (!/\s/.test(s) && /[\0|/]/.test(s)) return s.split(/([\0|/])/).map((p, i) => (i % 2 || !hasMac(p) ? p : tokenOf(p))).join('');
+  // 합성 키 마디 토큰은 **'\0' 로 이은 서버 내부 식별자에만**(devKey 'agent\0cvpId\0key' — 토폴로지 노드 · 링크가 이것으로 잇는다). 반증 5차 V1(재현):
+  //   '/' · '|' 까지 합성 식별자로 보면 사용자가 넣은 'x/<MAC>' 이 입력 되돌림(경로 추적 끝 이름)에서 장비 키와 같은 토큰이 되어 '이 MAC 이 장비 키인가' 를 맞춰 볼 수 있었다.
+  //   요청의 '\0' 은 공통 처리가 지우므로(routes/api/cvpKeyMask.js) 응답의 '\0' 글자는 서버가 만든 것이다. '/' · '|' 가 든 글자는 데이터와 무관하게 MAC 만 가린다.
+  if (s.includes('\u0000') && !/\s/.test(s)) return s.split('\u0000').map((p) => (hasMac(p) ? tokenOf(p) : p)).join('\u0000');
   return replaceMacs(s);
 }
-/** 깊이 상한(60)을 넘는 덩어리 — 글자로 풀어 MAC 만 가린다(토큰 없이 · 반증 4차 U3: 예전에는 원문이었다). */
-function deepFallback(v) {
-  try { return JSON.parse(replaceMacs(JSON.stringify(v))); } catch { return null; }
-}
+// 깊이 상한 — 응답 덩어리는 이보다 얕다. 넘는 부분은 싣지 않는다(반증 4차 U3: 예전 60 에서 원문 · 5차 V3: 글자로 풀어 가리면 수 칸이 깨져 통째로 null).
+const MAX_DEPTH = 1000;
+const TOO_DEEP = '(깊이 초과 — 싣지 않음)';
 
 const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 /** 객체 하나 — 키 이름(12글자 이상이면 장비 키일 수 있다)과 값. child(x, k) 는 값 가리기. 바뀐 것이 없으면 같은 객체(copy-on-write — 3만 행 실측 재구성만 49ms). */
@@ -101,7 +103,7 @@ function makeWalker(skipTop) {
   const walk = (v, prop, depth) => {
     if (typeof v === 'string') return maskKeyString(v, prop);
     if (!v || typeof v !== 'object') return v;
-    if (depth > 60) return deepFallback(v);
+    if (depth > MAX_DEPTH) return TOO_DEEP;
     if (depth === 1 && skipTop && skipTop.has(prop)) return v;   // 입력 되돌림(위치 찾기 query) — 사용자가 넣은 글자는 그대로(가리면 그것이 단서)
     if (Array.isArray(v)) {
       let out = null;
@@ -116,7 +118,7 @@ function makeWalker(skipTop) {
   return walk;
 }
 
-/** 응답 본문 가리기(새 객체 — 원본은 바꾸지 않는다 · 깊이 60 넘는 덩어리는 글자로 풀어 가림). skipTop: 맨 위 칸 중 사용자가 넣은 글자를 되돌려 싣는 칸. */
+/** 응답 본문 가리기(새 객체 — 원본은 바꾸지 않는다 · 깊이 MAX_DEPTH 넘는 부분은 싣지 않음). skipTop: 맨 위 칸 중 사용자가 넣은 글자를 되돌려 싣는 칸. */
 export function maskDeviceKeys(body, { skipTop = null } = {}) {
   return makeWalker(skipTop)(body, '', 0);
 }
@@ -129,7 +131,7 @@ const BIG = 256;
 export async function maskDeviceKeysAsync(body, { skipTop = null, yielder = createYielder(10) } = {}) {
   const sync = makeWalker(skipTop);
   const walkA = async (v, prop, depth) => {
-    if (!v || typeof v !== 'object' || depth > 60) return sync(v, prop, depth);   // 깊이 상한은 sync 가 deepFallback
+    if (!v || typeof v !== 'object' || depth > MAX_DEPTH) return sync(v, prop, depth);
     if (depth === 1 && skipTop && skipTop.has(prop)) return v;
     if (Array.isArray(v)) {
       if (v.length <= BIG) return sync(v, prop, depth);

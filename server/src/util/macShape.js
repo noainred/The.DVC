@@ -35,10 +35,11 @@ export function macHex(v) {
  *   비관리자 CVP 응답의 유일한 방어선(cvp/keyMask.js)이 된 뒤로는 놓치면 원문이다. 그래서 표기마다:
  *   - 앞뒤가 **16진 글자가 아니면** 잡는다(\b 대신 — 글자 · 밑줄 · 하이픈에 붙어도 잡는다)
  *   - 같은 구분자로 마디가 더 이어질 때만 뺀다(콜론 표기 앞뒤 '16진:' · 하이픈 '16진-' · 점 '16진.' — WWN 20:00:00:24:… 은 그대로 빠진다)
+ *   - 12자리 줄 앞이 '16진 4개 + 하이픈' 이면 뺀다(UUID 끝 마디 '…-a716-446655440000' — 반증 5차 V2 · CVP 식별자에 흔하다)
  *   선형(모든 반복에 상한 · 고정 길이 뒤돌아보기 — 정규식 규약). 판정은 looksMacMask(십진 콜론 한 자리 마디 '1:1:1:1:1:1' 슬롯 경로만 뺀다 —
  *   십진 4-4-4 는 MAC 과 구별할 수 없어 가리는 쪽: VMware OUI '0050-5612-3456' 이 그 꼴이다).
  */
-export const MAC_MASK_TOKEN = /(?<![0-9a-f])[0-9a-f]{12}(?![0-9a-f])|(?<![0-9a-f]:)(?<![0-9a-f])(?:[0-9a-f]{1,2}:){5}[0-9a-f]{1,2}(?![0-9a-f]|:[0-9a-f])|(?<![0-9a-f]-)(?<![0-9a-f])(?:[0-9a-f]{2}-){5}[0-9a-f]{2}(?![0-9a-f]|-[0-9a-f])|(?<![0-9a-f]\.)(?<![0-9a-f])(?:[0-9a-f]{4}\.){2}[0-9a-f]{4}(?![0-9a-f]|\.[0-9a-f])|(?<![0-9a-f]-)(?<![0-9a-f])(?:[0-9a-f]{4}-){2}[0-9a-f]{4}(?![0-9a-f]|-[0-9a-f])/gi;
+export const MAC_MASK_TOKEN = /(?<![0-9a-f])(?<![0-9a-f]{4}-)[0-9a-f]{12}(?![0-9a-f])|(?<![0-9a-f]:)(?<![0-9a-f])(?:[0-9a-f]{1,2}:){5}[0-9a-f]{1,2}(?![0-9a-f]|:[0-9a-f])|(?<![0-9a-f]-)(?<![0-9a-f])(?:[0-9a-f]{2}-){5}[0-9a-f]{2}(?![0-9a-f]|-[0-9a-f])|(?<![0-9a-f]\.)(?<![0-9a-f])(?:[0-9a-f]{4}\.){2}[0-9a-f]{4}(?![0-9a-f]|\.[0-9a-f])|(?<![0-9a-f]-)(?<![0-9a-f])(?:[0-9a-f]{4}-){2}[0-9a-f]{4}(?![0-9a-f]|-[0-9a-f])/gi;
 export function looksMacMask(m) {
   return !(/^[\d:]+$/.test(m) && m.includes(':') && m.split(':').some((x) => x.length === 1));
 }
@@ -47,7 +48,7 @@ export function looksMacMask(m) {
 const MAC_PRE = /[0-9a-f]{4}|[0-9a-f]{1,2}[:.-][0-9a-f]{1,2}[:.-]/i;
 const MAC_MASK_ONE = new RegExp(MAC_MASK_TOKEN.source, 'i');   // 첫 하나만(전역 · matchAll 은 반복자 · 배열 할당 — 3만 행 실측 90ms 의 대부분)
 export function hasMac(v) {
-  if (typeof v !== 'string' || v.length < 12 || !MAC_PRE.test(v)) return false;
+  if (typeof v !== 'string' || v.length < 11 || !MAC_PRE.test(v)) return false;   // 11 = 콜론 앞자리 생략 'a:b:c:d:e:f'(반증 5차 V4)
   const m = MAC_MASK_ONE.exec(v);
   if (!m) return false;
   if (looksMacMask(m[0])) return true;

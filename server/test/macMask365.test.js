@@ -89,8 +89,8 @@ test('① 순수 — 키 칸 토큰 · 이름 없는 장비 · 합성 키 마디
   assert.equal(KM.maskKeyString(MACKEY, 'deviceKey'), tok, '같은 글자 → 같은 토큰');
   assert.equal(KM.maskKeyString(MACKEY, 'hostname'), KM.MAC_HIDDEN, '키 칸이 아니면 MAC 가림(이름 없는 장비 판정은 객체 단위)');
   assert.equal(KM.maskKeyString(`e1\u0000${cvpId}\u0000${MACKEY}`, 'id'), `e1\u0000${cvpId}\u0000${tok}`, '합성 키 \\0');
-  assert.equal(KM.maskKeyString(`${cvpId}/${MACKEY}`, 'id'), `${cvpId}/${tok}`, '합성 키 /');
-  assert.equal(KM.maskKeyString(`${cvpId}|${MACKEY}`, 'id'), `${cvpId}|${tok}`, '합성 키 |');
+  assert.equal(KM.maskKeyString(`${cvpId}/${MACKEY}`, 'id'), `${cvpId}/${KM.MAC_HIDDEN}`, "'/' · '|' 는 데이터와 무관하게 MAC 만 가림(반증 5차 V1 — 입력 되돌림 토큰 오라클)");
+  assert.equal(KM.maskKeyString(`${cvpId}|${MACKEY}`, 'id'), `${cvpId}|${KM.MAC_HIDDEN}`);
   assert.equal(KM.maskKeyString('장비 001c.73aa.bbcc 스트리밍 끊김', 'title'), `장비 ${KM.MAC_HIDDEN} 스트리밍 끊김`, '글 안 · 다른 표기');
   assert.equal(KM.maskKeyString('장애 — 001c73000444 전원', 'title'), `장애 — ${KM.MAC_HIDDEN} 전원`, '어느 장비 키인지 몰라도(지워진 장비 · 이벤트에만 나오는 ID) 가린다 — 색인이 없다');
   assert.equal(KM.maskKeyString('cafe12345678', 'hostname'), KM.MAC_HIDDEN, '장비가 정한 MAC 모양 이름도 비관리자에게는 가린다(v3.64 NL1 을 바꿈)');
@@ -148,7 +148,40 @@ test('① 반증 4차 U1 · U2 · U3 — 다른 글자와 붙은 MAC · 긴 글�
   assert.equal(KM.requestKeyValue('vEOS-001c73aabbcc'), KM.UNKNOWN_KEY_TOKEN, 'MAC 이 든 원문 키 → 모르는 토큰');
   const o = KM.maskDeviceKeys({ key: 'vEOS-001c73aabbcc', hostname: 'vEOS-001c73aabbcc' });
   assert.deepEqual(o, { key: kt, hostname: `vEOS-${H}` }, '이름 정보는 남기고 MAC 만 가린다');
-  assert.equal(KM.maskKeyString(`${cvpId}/vEOS-001c73aabbcc`, 'id'), `${cvpId}/${kt}`, '합성 마디도 같은 토큰');
+  assert.equal(KM.maskKeyString(`e1\u0000${cvpId}\u0000vEOS-001c73aabbcc`, 'id'), `e1\u0000${cvpId}\u0000${kt}`, "서버 내부 합성('\\0') 마디도 같은 토큰");
+});
+
+test('① 반증 5차 — 11자 콜론 MAC · UUID 끝 마디 · 긴 글자 속 슬롯 경로 · 깊이 상한', () => {
+  const H = KM.MAC_HIDDEN;
+  assert.equal(KM.maskKeyString('a:b:c:d:e:f', 'title'), H, '앞자리를 생략한 11자 콜론 MAC(V4)');
+  assert.equal(KM.maskKeyString('evt 550e8400-e29b-41d4-a716-446655440000', 'key'), 'evt 550e8400-e29b-41d4-a716-446655440000', 'UUID 는 MAC 이 아니다(V2 — CVP 식별자 · 요청에 되돌려 쓴다)');
+  assert.equal(KM.maskKeyString('slot 1:1:1:1:1:1 port Ethernet1', 'desc'), 'slot 1:1:1:1:1:1 port Ethernet1', '긴 글자 속 십진 슬롯 경로는 MAC 이 아니다(Z3)');
+  let d100 = { mac: '00:1c:73:aa:bb:ce' }; for (let i = 0; i < 100; i++) d100 = { d: d100 };
+  const s100 = JSON.stringify(KM.maskDeviceKeys({ x: d100 }));
+  assert.ok(!s100.includes('00:1c:73:aa:bb:ce') && s100.includes(KM.MAC_HIDDEN) && !s100.includes('깊이 초과'), '깊이 100 도 같은 규칙으로 가린다(덩어리는 그대로 싣고)');
+  let d2k = { mac: '00:1c:73:aa:bb:cf', n: 123456789012 }; for (let i = 0; i < 1100; i++) d2k = { d: d2k };
+  const s2 = JSON.stringify(KM.maskDeviceKeys({ x: d2k }));
+  assert.ok(!s2.includes('00:1c:73:aa:bb:cf') && s2.includes('깊이 초과'), '상한을 넘는 부분은 싣지 않는다(V3 — 글자로 풀면 수 칸이 깨져 통째로 null 이었다)');
+});
+
+test('⑦ 반증 5차 V1 — 구분자를 붙인 MAC 입력의 되돌림이 장비 키 토큰과 같아지지 않는다 · 요청의 \\0 을 지운다', async () => {
+  const dj = (await get('/tools/cvp/devices', 'op')).j;
+  const tokens = new Set((dj.items || dj.devices || dj.rows).map((d) => d.key).filter((k) => String(k).startsWith('masked-')));
+  for (const sep of ['/', '|']) {
+    const pk = await get(`/tools/cvp/path?a=${encodeURIComponent(`x${sep}00:1c:73:aa:bb:cc`)}&b=10.9.9.9`, 'op');
+    const px = await get(`/tools/cvp/path?a=${encodeURIComponent(`x${sep}00:1c:73:12:34:56`)}&b=10.9.9.9`, 'op');
+    assert.equal(pk.s, px.s);
+    assert.equal(JSON.stringify(pk.j?.a?.label), JSON.stringify(px.j?.a?.label), `끝 이름이 MAC 과 무관하게 같다(${sep})`);
+    for (const t of tokens) assert.ok(!pk.t.includes(t), `응답에 장비 키 토큰이 나오지 않는다(${sep})`);
+  }
+  // '%00' 으로 넣은 '\0' 은 지워져 서버 내부 합성 식별자 꼴이 되지 않는다
+  const pn = await get(`/tools/cvp/path?a=${encodeURIComponent('x\u000000:1c:73:aa:bb:cc')}&b=10.9.9.9`, 'op');
+  for (const t of tokens) assert.ok(!pn.t.includes(t), '\\0 입력도');
+  const { cvpKeyMaskMiddleware } = await import('../src/routes/api/cvpKeyMask.js');
+  const req = { user: OPER, query: { a: 'x\u0000y' }, body: { n: { v: 'p\u0000q' } } };
+  cvpKeyMaskMiddleware(req, { json() { return this; }, status() { return this; } }, () => {});
+  assert.equal(req.query.a, 'xy');
+  assert.equal(req.body.n.v, 'pq');
 });
 
 test('③ CVP 공통 처리 — 목록 · 상세 · 토큰으로 상세 · 원문 MAC 키 = 없는 장비 · 관리자 원문', async () => {
@@ -252,8 +285,9 @@ test('⑤ CVP 밖 — 통합 검색 행 · 전력 합 스위치 항목 · iDRAC 
   // 전력 합 — 스위치 항목 id 'cvpId/key' · 이름
   const OC = await import('../src/routes/api/overviewCards.js');
   const masked = KM.maskDeviceKeys({ items: [{ id: `${cvpId}/${MACKEY}`, name: MACKEY }] });
-  assert.ok(masked.items[0].id.startsWith(`${cvpId}/masked-`) && masked.items[0].name === KM.MAC_HIDDEN);
-  assert.ok(String(OC.registerOverviewCards).includes('maskDeviceKeys'), '전력 합 라우트가 같은 가림을 지난다');
+  assert.equal(masked.items[0].name, KM.MAC_HIDDEN);
+  const ocSrc = String(OC.registerOverviewCards);
+  assert.ok(ocSrc.includes('maskDeviceKeys') && ocSrc.includes("maskKeyString(id.slice(i + 1), 'key')"), "전력 합 라우트 — 항목 id 'cvpId/key' 의 키 부분은 토큰(이름 없는 장비 둘이 같은 id 가 되지 않게)");
   // iDRAC 패널(호스트 상세) — iDRAC 포트 · NIC 포트 MAC
   const VMM = await import('../src/routes/api/vmMetrics.js');
   const hp = VMM.maskHostPower({ server: { host: '10.1.1.9' }, info: { network: [{ name: 'iDRAC', mac: 'd0:94:66:00:00:01', ipv4: '10.1.1.9' }], nics: [{ name: 'NIC.1', ports: [{ id: '1', mac: 'b0:26:28:00:00:02' }] }] } });

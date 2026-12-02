@@ -24,6 +24,7 @@ import * as l3store from '../../cvp/l3/store.js';
 import { createYielder } from '../../util/timeSlice.js';
 import { locateCompute, MAC_MASK, NAMELESS, nameFromMacKey } from './cvpNet.js';
 import { kickDemo, isMacString } from './cvp.js';
+import { hasMac } from '../../util/macShape.js';   // v3.65 반증 5차 V1
 
 const toolsPerm = requirePerm('tools');
 const fullScopeOnly = fullScopeOnlyWith('CVP 경로 추적은 전체 범위(vCenter 제한 없는) 계정만 볼 수 있습니다.');
@@ -180,7 +181,8 @@ export function registerCvpPath(api) {
       const mask = (x) => (admin || x == null ? x : MASK);
       // v3.65 반증 R2: 비관리자의 MAC 입력은 끝 이름(입력 되돌림)도 MAC 가림 — 그대로 두면 CVP 공통 가림이 '장비 키인 MAC' 만 이름 없는 장비 글자(NAMELESS)로 바꿔
       //   아무 MAC 과 응답이 달라졌다(이 MAC 이 장비 키인가를 맞춰 보는 단서). MAC 이면 모두 같은 글자로.
-      const endLabel = (q, label) => (!admin && q.kind === 'mac' ? MASK : label);
+      //   반증 5차 V1: 이름 질의라도 글자에 MAC 이 들어 있으면('x/<MAC>') 끝 이름 전체를 같은 글자로 — 입력 되돌림이 데이터와 무관하게.
+      const endLabel = (q, label) => (!admin && (q.kind === 'mac' || hasMac(String(label ?? ''))) ? MASK : label);
       const maskIps = (v) => (admin || v == null ? v : String(v).replace(/\b\d{1,3}(?:\.\d{1,3}){3}\b/g, MASK));
       const maskGap = (g) => ({ ...g, at: maskIps(g.at), nh: mask(g.nh ?? null), mac: mask(g.mac ?? null), reason: maskIps(g.reason) });
       // 끝 장비 이름 — 시리얼 없는 장비는 위치 찾기가 키(시스템 MAC)를 이름으로 준다(반증 LM1 — 홉 이름은 가렸는데 끝 칸만 빠졌다)

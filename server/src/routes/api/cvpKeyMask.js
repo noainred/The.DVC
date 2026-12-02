@@ -23,8 +23,22 @@ const resolveAll = (o) => {
 };
 const SKIP_TOP = new Set(['query']);   // 위치 찾기의 입력 되돌림 — 사용자가 넣은 글자는 그대로(가리면 그 자체가 단서)
 
+// 반증 5차 V1: 비관리자 요청 글자의 '\0' 을 지운다 — 응답의 '\0' 합성 식별자(마디 토큰)는 서버가 만든 것만 남게(사용자가 '%00' 으로 넣은 글자가 입력 되돌림에서
+//   토큰이 되면 장비 키 토큰과 같아져 '이 MAC 이 장비 키인가' 를 맞춰 본다). 정상 입력에 '\0' 은 없다.
+const NUL = /\u0000/g;
+const stripNul = (o, depth = 0) => {
+  if (!o || typeof o !== 'object' || depth > 4) return;
+  for (const k of Object.keys(o)) {
+    const v = o[k];
+    if (typeof v === 'string') { if (v.includes('\u0000')) o[k] = v.replace(NUL, ''); }
+    else if (v && typeof v === 'object') stripNul(v, depth + 1);
+  }
+};
+
 export function cvpKeyMaskMiddleware(req, res, next) {
   if (isAdminReq(req)) return next();
+  stripNul(req.query);
+  stripNul(req.body);
   resolveAll(req.query);
   resolveAll(req.body);
   const json = res.json.bind(res);
