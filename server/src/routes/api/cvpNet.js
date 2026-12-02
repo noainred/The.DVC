@@ -170,6 +170,25 @@ export async function locateCompute(q, hx) {
   } };
 }
 
+/** 위치 찾기 MAC 가림 글자(⑭ 경로 추적과 같은 글자 — routes/api/cvpPath.js MASK). */
+export const MAC_MASK = '(주소 가림)';
+/**
+ * 위치 찾기 답의 MAC 을 가린다(순수 · 비관리자 판본). 찾은 MAC 목록 · 대상(VM · 호스트) NIC MAC · 가장자리 · 지나는 곳의 MAC.
+ *   개수는 그대로(목록 길이 · 줄 수) · 질의로 넣은 글자(query.value)는 사용자가 넣은 값이라 그대로(⑭ 의 label 과 같다).
+ */
+export function maskLocateMacs(body) {
+  if (!body || typeof body !== 'object') return body;
+  const m = (v) => (v == null || v === '' ? v : MAC_MASK);
+  return {
+    ...body,
+    macs: Array.isArray(body.macs) ? body.macs.map(m) : body.macs,
+    subjects: Array.isArray(body.subjects) ? body.subjects.map((x) => (x && Array.isArray(x.macs) ? { ...x, macs: x.macs.map(m) } : x)) : body.subjects,
+    edge: Array.isArray(body.edge) ? body.edge.map((x) => (x ? { ...x, mac: m(x.mac) } : x)) : body.edge,
+    transit: Array.isArray(body.transit) ? body.transit.map((x) => (x ? { ...x, mac: m(x.mac) } : x)) : body.transit,
+    macHidden: true,
+  };
+}
+
 export function registerCvpNet(api) {
   // ── ④ ⑩ 링크 품질 ──────────────────────────────────────────────────────────────────────────────────────────
   api.get('/tools/cvp/linkq', toolsPerm, fullScopeOnly, async (req, res) => {
@@ -336,6 +355,7 @@ export function registerCvpNet(api) {
 
   // ── ① 위치 찾기 ────────────────────────────────────────────────────────────────────────────────────────────
   api.get('/tools/cvp/locate', toolsPerm, fullScopeOnly, async (req, res) => {
+    const admin = isAdminReq(req);
     const q = parseQuery(typeof req.query.q === 'string' ? req.query.q : '');
     if (q.kind === 'empty') return res.status(400).json({ ok: false, reason: 'MAC · IP · 이름 중 하나를 넣어 주세요.' });
     if (q.kind === 'bad') return res.status(400).json({ ok: false, reason: q.reason });
@@ -345,7 +365,12 @@ export function registerCvpNet(api) {
      *   3회차에 줄 밖으로 빼자 동시 12건이 정지 0.7초를 쌓았다. 그리고 **답에 나온 장비의 LLDP 만** 읽는다 — 예전에는 검색마다 전 장비 LLDP(수만 행)를 읽어
      *   한 건이 60~90ms 를 한 덩어리로 썼다.
      */
-    return heavyJson(req, res, heavyKey('locate', false, q.kind, qv), (hx) => locateCompute(q, hx), { lane: 'light' });
+    // v3.64(사용자 2026-12-02 '위치 찾기도 MAC 가리게 맞춰줘'): 비관리자 판본은 MAC 을 가린다(⑭ 경로 추적과 같은 등급 — v3.52 의 '검색 대상이라 보인다' 를 바꿈).
+    //   가림은 응답에만(locateCompute 는 ⑭ 가 ARP 대조에 실제 MAC 으로 쓴다) · 판본이 달라지므로 합류 키에 관리자 여부를 넣는다(예전 키는 false 고정).
+    return heavyJson(req, res, heavyKey('locate', admin, q.kind, qv), async (hx) => {
+      const r = await locateCompute(q, hx);
+      return r.status || admin ? r : { ...r, body: maskLocateMacs(r.body) };
+    }, { lane: 'light' });
   });
 
   // ── ③ 버전 준수(v3.41) — CVP 가 준 준수 · 버그/CVE · 수명주기를 그대로(포탈이 판정하지 않는다). 새 수집 없음(v2.641 CVP 단위 항목). ──

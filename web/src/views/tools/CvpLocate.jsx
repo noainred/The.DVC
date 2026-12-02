@@ -50,6 +50,7 @@ export default function CvpLocateView({ onOpen }) {
           <div style={ROW}>
             <span style={NOTE}>{KIND[r.query?.kind] || ''}</span><b style={MONO}>{r.query?.kind === 'mac' ? macText(r.query.value) : r.query?.value}</b>
             <span style={NOTE}>· 찾은 MAC {r.macs?.length ?? 0}개 · 가장자리 포트 {r.edge?.length ?? 0}곳 · 지나는 곳 {r.transit?.length ?? 0}곳</span>
+            {r.macHidden && <Pill color={TONE.dim} title="관리자 계정이 아니면 MAC 을 가립니다(경로 추적과 같은 규칙)">MAC 가림</Pill>}
           </div>
           {Array.isArray(r.subjects) && r.subjects.length > 0 && (
             <STable className="v3-table" minWidth={760}>

@@ -22,13 +22,13 @@ import { tracePath, HOPS_MAX, ipIndex, linkGraph } from '../../cvp/pathTrace.js'
 import { isMockMode } from '../../mock/demo/flags.js';
 import * as l3store from '../../cvp/l3/store.js';
 import { createYielder } from '../../util/timeSlice.js';
-import { locateCompute } from './cvpNet.js';
+import { locateCompute, MAC_MASK } from './cvpNet.js';
 import { kickDemo } from './cvp.js';
 
 const toolsPerm = requirePerm('tools');
 const fullScopeOnly = fullScopeOnlyWith('CVP 경로 추적은 전체 범위(vCenter 제한 없는) 계정만 볼 수 있습니다.');
 const DB_DOWN = { ok: false, reason: '중앙 CVP DB 를 열지 못했습니다.' };
-const MASK = '(주소 가림)';
+const MASK = MAC_MASK;   // 위치 찾기와 같은 가림 글자 하나(v3.64)
 const devKey = (a, c, k) => `${a}\u0000${c}\u0000${k}`;
 const qstr = (v) => (typeof v === 'string' ? v.slice(0, 128) : '');
 
