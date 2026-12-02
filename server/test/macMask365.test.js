@@ -217,6 +217,16 @@ test('④ 호스트 · VM NIC MAC — 비관리자 가림 · 관리자 원문 ·
   assert.equal((await get('/vms/vc-m%3Avm-1/endpoint-locations')).j.rows[0].mac, VM_NIC_MAC.replace(/:/g, ''), '관리자 원문');
 });
 
+test('② 지워진 장비의 MAC 키도 계속 가린다(옛 장애 · 이벤트 · 스냅샷에 남는다 — mac_key_seen)', async () => {
+  const CVP2 = (await import('../src/cvp/registry.js')).saveServer({ name: 'CVP-GONE', host: 'https://10.99.0.72', authMode: 'token', token: 't', agent: '' }).id;
+  await cdb.saveDevices({ agent: '', cvpId: CVP2, devices: [{ key: '001c73000444', ts: TS, hostname: '', ports: [] }] });
+  await cdb.pruneDevices('', { [CVP2]: [] });
+  KM._resetKeyMaskForTest();
+  const idx = await KM.macKeyIndex();
+  assert.ok(idx.byHex.has('001c73000444'), '장비 목록에서 지워져도 색인에 남는다');
+  assert.equal(KM.maskKeyString('장애 — 001c73000444 전원', 'title', idx), `장애 — ${KM.NAMELESS} 전원`);
+});
+
 test('② 경합 — 진행 중 색인 읽기는 같은 세대만 합류 · 응답을 보내는 순간 세대를 다시 본다', async () => {
   // (가) 읽기가 진행 중일 때 MAC 키 장비가 쓰이면, 그 뒤의 요청은 옛 읽기에 합류하지 않고 새로 읽는다
   KM._resetKeyMaskForTest();

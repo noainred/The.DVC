@@ -148,6 +148,7 @@ async function openInner() {
     addNetTables(conn);      // v3.38 네트워크 기능(docs/design/cvp-network-features) — 마지막 링크일 · 플랩 · 장비 포트 수 · GBIC 일 최저 · 스냅샷
     const maxOf = (col) => `NULLIF(MAX(IFNULL(port_daily.${col},-1e308), IFNULL(excluded.${col},-1e308)), -1e308)`;
     const st = {
+      macSeen: conn.prepare('INSERT INTO mac_key_seen (device_key, first_ts, last_ts) VALUES (?, ?, ?) ON CONFLICT(device_key) DO UPDATE SET last_ts = MAX(COALESCE(last_ts, 0), excluded.last_ts), first_ts = COALESCE(first_ts, excluded.first_ts)'),   // v3.65 가림 색인 원천
       upDevice: conn.prepare(`INSERT INTO device_latest (agent,cvp_id,device_key,ts,hostname,model,serial,mgmt_ip,eos_version,streaming,telemetry,parts_json,parts_at,bgp_json,ports_read,extra_json,info_json,sys_ts,cpu_pct,mem_pct,mem_total)
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         ON CONFLICT(agent,cvp_id,device_key) DO UPDATE SET ts=excluded.ts, hostname=excluded.hostname, model=excluded.model, serial=excluded.serial,
@@ -319,7 +320,23 @@ function addNetTables(conn) {
     CREATE TABLE IF NOT EXISTS cvp_snap_dev (
       snap_id INTEGER NOT NULL, agent TEXT NOT NULL, cvp_id TEXT NOT NULL, device_key TEXT NOT NULL, body BLOB NOT NULL,
       PRIMARY KEY (snap_id, agent, cvp_id, device_key));
-    CREATE TABLE IF NOT EXISTS cvp_kv (k TEXT PRIMARY KEY, v TEXT);`);
+    CREATE TABLE IF NOT EXISTS cvp_kv (k TEXT PRIMARY KEY, v TEXT);
+    CREATE TABLE IF NOT EXISTS mac_key_seen (device_key TEXT PRIMARY KEY, first_ts INTEGER, last_ts INTEGER);`);
+  // v3.65: 한 번이라도 본 MAC 모양 장비 키(시리얼 없는 장비) — 비관리자 가림 색인(cvp/keyMask.js)의 원천. 장비 목록에서 지워진 장비의 키도 옛 장애 · 이벤트 ·
+  //   스냅샷 · 포트 기록에 남으므로 '지금 있는 장비' 만으로 색인을 만들면 그 키가 가려지지 않는다. 지우지 않는다(작은 표 — 그런 장비 수만큼).
+  //   처음 한 번은 장비 · 포트 최신 · 장애 · L2 · 스냅샷 · 링크 이력의 키를 거둔다(cvp_kv 표지 — 큰 표본 표 port_sample · port_daily 는 훑지 않는다).
+  try {
+    if (!conn.prepare("SELECT v FROM cvp_kv WHERE k='mac_key_seen_v1'").get()) {
+      const found = new Set();
+      for (const t of ['device_latest', 'port_latest', 'cvp_fault_state', 'cvp_fault_event', 'l2_meta', 'cvp_snap_dev', 'dev_linkhist']) {
+        try { for (const r of conn.prepare(`SELECT DISTINCT device_key AS k FROM ${t}`).all()) if (isMacString(r.k)) found.add(r.k); } catch { /* 표 없음 — 다음 */ }
+      }
+      const ins = conn.prepare('INSERT OR IGNORE INTO mac_key_seen (device_key, first_ts, last_ts) VALUES (?, NULL, NULL)');
+      conn.exec('BEGIN');
+      try { for (const k of found) ins.run(k); conn.prepare("INSERT OR REPLACE INTO cvp_kv (k, v) VALUES ('mac_key_seen_v1', ?)").run(String(found.size)); conn.exec('COMMIT'); }
+      catch (e) { try { conn.exec('ROLLBACK'); } catch { /* */ } throw e; }
+    }
+  } catch (e) { console.warn(`[cvp-db] MAC 키 기록 표 처음 채우기 실패(지금 장비 · 앞으로 쓰는 장비는 가린다): ${e.message}`); }
   // v3.47 개발 중 만든 port_firstseen(seed 열 없음)을 맞춘다 — 릴리스된 판에는 없던 표라 빈 열 추가만.
   try { if (!conn.prepare('PRAGMA table_info(port_firstseen)').all().some((c) => c.name === 'seed')) conn.exec('ALTER TABLE port_firstseen ADD COLUMN seed INTEGER NOT NULL DEFAULT 0'); } catch { /* 표가 없으면 위 CREATE 가 만든다 */ }
 }
@@ -454,7 +471,7 @@ export async function saveDevices({ agent = LOCAL_AGENT, cvpId, devices = [], sa
         const olderRecord = prevTs != null && ts <= prevTs;
         const partsAt = d.parts === undefined ? null : (numOrNull(d.partsAt) ?? ts);
         const extra = d.partsMissingKinds || d.cvpVersion ? { partsMissingKinds: Array.isArray(d.partsMissingKinds) ? d.partsMissingKinds.slice(0, 8) : undefined } : null;
-        if (isMacString(key)) _macKeyGen++;
+        if (isMacString(key)) { st.macSeen.run(key, ts, ts); _macKeyGen++; }
         st.upDevice.run(agent, cvpId, key, ts, txt(d.hostname), txt(d.model), txt(d.serial), txt(d.mgmtIp, 64), txt(d.eosVersion, 64),
           boolInt(d.streaming), txt(d.telemetry, 32), d.parts === undefined ? null : jsonOrNull(d.parts), partsAt,
           jsonOrNull(d.bgp), Array.isArray(d.ports) ? 1 : 0, jsonOrNull(extra),
@@ -1079,7 +1096,10 @@ export async function lagMembers() {
 export async function deviceKeyNames({ limit = 50_000 } = {}) {
   const db = await open();
   if (!db) return { rows: [], unavailable: true };
-  return { rows: db.conn.prepare('SELECT device_key, hostname FROM device_latest LIMIT ?').all(limit).map((r) => ({ key: r.device_key, hostname: r.hostname || '' })) };
+  // v3.65: 지금 장비 + 한 번이라도 본 MAC 키(mac_key_seen — 지워진 장비의 키도 옛 기록에 남는다)
+  const rows = db.conn.prepare('SELECT device_key, hostname FROM device_latest LIMIT ?').all(limit).map((r) => ({ key: r.device_key, hostname: r.hostname || '' }));
+  for (const r of db.conn.prepare('SELECT device_key FROM mac_key_seen LIMIT ?').all(limit)) rows.push({ key: r.device_key, hostname: '' });
+  return { rows };
 }
 
 /** (agent, cvpId) 장비 키 집합 — 중앙이 엣지가 장비 레코드로 보고한 장비의 부속 자료(L3)만 받을 때(v3.62 점검 반영 — 보안 F6). null = DB 못 엶. */
