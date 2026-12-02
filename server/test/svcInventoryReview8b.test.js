@@ -139,6 +139,20 @@ test('A4: VM 폴더 경로를 모르면(undefined) 그 법인에 폴더 규칙�
   assert.equal(buildInventory({ members: [vm(undefined)], map: noRules, pins }).resolved.get('iu:A:1').auto.unchecked, undefined, '폴더 규칙이 없으면 확인할 것이 없다');
 });
 
+test('A4(라우트): REST 폴백 vCenter 의 VM(폴더 경로 필드 없음)은 입력 수집이 모름(undefined)으로 남겨 불필요한 고정을 만들지 않는다', async () => {
+  const prev = store.snapshot;
+  try {
+    registry.importServers([], 'replace');
+    setup({ corps: { 'vc-a': corpOf({ services: [S('s1', 'ERP'), S('s2', 'DB')], folderRules: [{ prefix: '/Prod', serviceId: 's1' }], nameRules: [{ match: 'prefix', value: 'db-', serviceId: 's2' }] }) },
+      pins: { 'iu:vc-a:u1': { serviceId: 's2', corp: 'vc-a', by: 'kim', at: 1 } } });
+    const vm = { id: 'vm-1', vcenterId: 'vc-a', name: 'db-01', instanceUuid: 'u1', powerState: 'POWERED_ON' };   // folderPath 없음(REST 폴백)
+    store.snapshot = snapOf({ vms: [vm] });
+    assert.equal((await call('GET /tools/svc-inventory/queues', { query: { corp: 'vc-a' } })).body.redundant.n, 0);
+    store.snapshot = snapOf({ vms: [{ ...vm, folderPath: '/Dev' }] });
+    assert.equal((await call('GET /tools/svc-inventory/queues', { query: { corp: 'vc-a' } })).body.redundant.n, 1, '경로를 읽었으면 그대로 불필요한 고정');
+  } finally { store.snapshot = prev; }
+});
+
 test('A5: 다른 법인 직접 고정이 있어도 같은 법인 옛 키(별칭) 고정을 쓴다 — 불일치 행은 그대로 보인다', () => {
   const map = { globals: [], settings: {}, corps: { A: corpOf({ services: [S('sa', 'ERP')] }), B: corpOf({ services: [S('sb', 'DB')] }) } };
   const m = { key: 'st:t1', keyKind: 'serviceTag', aliasKeys: ['fl:h1'], kind: 'bm', corp: 'B', name: 'srv', scan: null };
@@ -197,6 +211,9 @@ test('A15: 바꾼 것이 0건인 쓰기(유령 정리 · 옛 키 옮기기 · �
       assert.equal(r.statusCode, 200, JSON.stringify(body) + JSON.stringify(r.body));
       assert.equal(sm.storeRev(), r0, JSON.stringify(body));
     }
+    // 저장소 함수 자체도(두 파일 모두)
+    assert.equal(sm.mutateMap(() => ({ noop: true, result: { x: 1 } })).noop, true); assert.equal(sm.mutatePins(() => ({ noop: true })).noop, true);
+    assert.equal(sm.storeRev(), r0);
   } finally { store.snapshot = prev; registry.importServers([], 'replace'); }
 });
 
@@ -236,7 +253,10 @@ test('A8: 상속 속성 이름 법인 id(__proto__ · constructor · toString)�
     }
     assert.equal(({}).tagEnabled, undefined); assert.equal(Object.tagEnabled, undefined);
     const raw = '{"rev":1,"globals":[],"settings":{},"corps":{"__proto__":{"tagEnabled":true,"services":[]},"vc-a":{"services":[]}}}';
-    assert.deepEqual(Object.keys(sm.normalizeMap(JSON.parse(raw)).corps), ['vc-a']);
+    const nc = sm.normalizeMap(JSON.parse(raw)).corps;
+    assert.deepEqual(Object.keys(nc), ['vc-a']);
+    assert.equal(Object.getPrototypeOf(nc), Object.prototype, '파일의 __proto__ 키가 법인 표의 프로토타입을 바꾸지 않는다');
+    assert.equal(nc.tagEnabled, undefined);
     assert.equal(({}).tagEnabled, undefined);
   } finally { store.snapshot = prev; }
 });
