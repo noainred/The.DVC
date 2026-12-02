@@ -178,6 +178,9 @@ export function registerCvpPath(api) {
       if (ipc.truncated) notes.push('인터페이스 IP 색인이 상한에 닿아 일부 장비의 주소가 빠졌습니다 — 게이트웨이 · 다음 홉을 못 찾을 수 있습니다.');
       for (const [w, e] of [['A', ends[0]], ['B', ends[1]]]) if (e.arp?.macs > 1) notes.push(`${w} 주소의 MAC 이 수집한 ARP 에 ${e.arp.macs}개 있습니다(법인 간 주소 겹침 · 여러 장비) — 그중 하나로 찾았습니다.`);
       const mask = (x) => (admin || x == null ? x : MASK);
+      // v3.65 반증 R2: 비관리자의 MAC 입력은 끝 이름(입력 되돌림)도 MAC 가림 — 그대로 두면 CVP 공통 가림이 '장비 키인 MAC' 만 '(이름 없는 장비)' 로 바꿔
+      //   아무 MAC 과 응답이 달라졌다(이 MAC 이 장비 키인가를 맞춰 보는 단서). MAC 이면 모두 같은 글자로.
+      const endLabel = (q, label) => (!admin && q.kind === 'mac' ? MASK : label);
       const maskIps = (v) => (admin || v == null ? v : String(v).replace(/\b\d{1,3}(?:\.\d{1,3}){3}\b/g, MASK));
       const maskGap = (g) => ({ ...g, at: maskIps(g.at), nh: mask(g.nh ?? null), mac: mask(g.mac ?? null), reason: maskIps(g.reason) });
       // 끝 장비 이름 — 시리얼 없는 장비는 위치 찾기가 키(시스템 MAC)를 이름으로 준다(반증 LM1 — 홉 이름은 가렸는데 끝 칸만 빠졌다)
@@ -190,8 +193,8 @@ export function registerCvpPath(api) {
       };
       const body = {
         ok: true, status: t.status, mode: t.mode, ecmp: t.ecmp, ...(isMockMode() ? { demo: true } : {}),
-        a: { ...ends[0], edge: ends[0].edge ? endHost(ends[0].edge) : null, mac: admin ? ends[0].mac : (ends[0].mac ? MASK : null), ...(ends[0].arp ? { arp: { hostname: ends[0].arp.hostname, mac: mask(ends[0].arp.mac), macs: ends[0].arp.macs } } : {}) },
-        b: { ...ends[1], edge: ends[1].edge ? endHost(ends[1].edge) : null, mac: admin ? ends[1].mac : (ends[1].mac ? MASK : null), ...(ends[1].arp ? { arp: { hostname: ends[1].arp.hostname, mac: mask(ends[1].arp.mac), macs: ends[1].arp.macs } } : {}) },
+        a: { ...ends[0], label: endLabel(qa, ends[0].label), edge: ends[0].edge ? endHost(ends[0].edge) : null, mac: admin ? ends[0].mac : (ends[0].mac ? MASK : null), ...(ends[0].arp ? { arp: { hostname: ends[0].arp.hostname, mac: mask(ends[0].arp.mac), macs: ends[0].arp.macs } } : {}) },
+        b: { ...ends[1], label: endLabel(qb, ends[1].label), edge: ends[1].edge ? endHost(ends[1].edge) : null, mac: admin ? ends[1].mac : (ends[1].mac ? MASK : null), ...(ends[1].arp ? { arp: { hostname: ends[1].arp.hostname, mac: mask(ends[1].arp.mac), macs: ends[1].arp.macs } } : {}) },
         paths: t.paths.map((p) => ({ complete: p.complete, gaps: p.gaps.map(maskGap),
           hops: p.hops.map((h) => ({ hostname: h.hostname, role: h.role, inPort: realPort(h.dev, h.inPort) ?? null, outPort: realPort(h.dev, h.outPort) ?? null, via: h.via || null, linkKind: h.linkKind || null })) })),
         ...(t.bSide ? { bSide: t.bSide.map((h) => ({ hostname: h.hostname, role: h.role, inPort: realPort(h.dev, h.inPort) ?? null, outPort: realPort(h.dev, h.outPort) ?? null })) } : {}),

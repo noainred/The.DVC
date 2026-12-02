@@ -285,6 +285,114 @@ test('⑤ CVP 밖 — 통합 검색 행 · 전력 합 스위치 항목 · iDRAC 
   assert.equal(NM.maskNicList(same), same, '가릴 것이 없으면 같은 배열');
 });
 
+test('⑦ 반증 R1 · R2 — 키 칸이 아닌 칸의 토큰은 되돌리지 않는다 · 입력 되돌림으로 장비 키 여부를 맞춰 보지 못한다', async () => {
+  const dj = (await get('/tools/cvp/devices', 'op')).j;
+  const t = (dj.items || dj.devices || dj.rows).find((d) => d.model === 'vEOS' && d.hostname === KM.NAMELESS).key;
+  // R1: 위치 찾기 q=<토큰> — 예전에는 토큰이 원래 키(MAC)로 바뀌어 query.value(가림 제외 칸)로 원문이 돌아왔다
+  const r1 = await get(`/tools/cvp/locate?q=${encodeURIComponent(t)}`, 'op');
+  noRawMac(r1.j, [MACKEY, HEX2], '위치 찾기 q=토큰');
+  if (r1.j?.query) assert.equal(r1.j.query.value, t, '되돌리지 않은 입력 그대로');
+  // 입력 되돌림: 장비 키인 MAC 과 아무 MAC 이 같은 모양으로 돌아온다(가림이 단서가 되지 않게)
+  const rk = await get('/tools/cvp/locate?q=00:1c:73:aa:bb:cc', 'op');
+  const rx = await get('/tools/cvp/locate?q=00:1c:73:12:34:56', 'op');
+  assert.equal(rk.s, rx.s);
+  assert.equal(String(rk.j.query?.value).replace(/[^0-9a-f]/gi, '').toLowerCase(), MACKEY, '입력은 그대로(가리지 않는다)');
+  assert.equal(String(rx.j.query?.value).replace(/[^0-9a-f]/gi, '').toLowerCase(), '001c73123456');
+  // R2: 경로 추적 끝 이름 — 장비 키인 MAC 과 아무 MAC 이 같은 글자
+  const pk = await get('/tools/cvp/path?a=00:1c:73:aa:bb:cc&b=10.9.9.9', 'op');
+  const px = await get('/tools/cvp/path?a=00:1c:73:12:34:56&b=10.9.9.9', 'op');
+  assert.equal(pk.s, px.s, `${pk.t.slice(0, 160)} | ${px.t.slice(0, 160)}`);
+  assert.equal(pk.s, 200, `경로 추적이 실제로 답해야 이 비교가 뜻이 있다 — ${pk.t.slice(0, 200)}`);
+  {
+    assert.equal(pk.j.a.label, px.j.a.label, '끝 이름이 같다');
+    noRawMac(pk.j, [MACKEY], '경로 추적');
+    assert.equal((await get('/tools/cvp/path?a=00:1c:73:aa:bb:cc&b=10.9.9.9')).j.a.label, '001c73aabbcc', '관리자는 입력 그대로');
+  }
+});
+
+test('⑧ 반증 R3 · R4 — 베어메탈 포트 대조 · 이벤트에만 나오는 MAC 장비 ID', async () => {
+  const B = await import('../src/routes/api/bmUsage.js');
+  const now = Date.now();
+  const target = { key: 'S', name: 'bm-kr1-db01', vcenterId: 'vc1', paths: ['os'] };
+  const deps = {
+    currentTargets: async () => ({ targets: [target] }), bmAddressHosts: async () => [], listEdgeBmUsage: async () => [],
+    nicLatestFor: async () => ({ ok: true, nics: [{ nic: 'eno1', at: now, spanMs: 300_000, rxBps: 500_000, txBps: 1_000_000 }] }),
+    cvpServers: async () => [{ id: 'c1', datacenterId: 'DC-KR' }], datacenterOfVcenter: async () => 'DC-KR',
+    portLatestRows: async () => ({ rows: [{ cvp_id: 'c1', device_key: MACKEY, port: 'Et1', descr: 'bm-kr1-db01 eno1', in_bps: 8e6, out_bps: 4e6, rate_ts: now, hostname: '' }] }),
+    portsByDesc: async () => ({ rows: [{ cvpId: 'c1', key: MACKEY, port: 'Et1', desc: 'bm-kr1-db01 eno1', hostname: '' }] }),
+    cvpIntervalMs: async () => 300_000, cvpToolIssue: async () => null,
+    listPortMap: async () => [{ nic: 'eno1', cvpId: 'c1', deviceKey: MACKEY, port: 'Et1', by: 'admin', at: 1 }],
+  };
+  const op = await B.bmPortsView({ user: OPER, params: { key: 'S' }, query: {} }, {}, deps);
+  noRawMac(op, [MACKEY], '베어메탈 포트 대조(비관리자)');
+  assert.ok(op.candidates.length && String(op.candidates[0].deviceKey).startsWith('masked-'));
+  assert.equal(op.candidates[0].deviceName, KM.NAMELESS);
+  assert.equal(op.nics[0].mapping.deviceKey, op.candidates[0].deviceKey, '같은 키 → 같은 토큰(화면 대조 유지)');
+  assert.equal(op.nics[0].port.device, KM.NAMELESS);
+  const ad = await B.bmPortsView({ user: ADMIN, params: { key: 'S' }, query: {} }, {}, deps);
+  assert.equal(ad.candidates[0].deviceKey, MACKEY, '관리자 원문');
+  const down = await B.bmPortsView({ user: OPER, params: { key: 'S' }, query: {} }, {}, { ...deps, keyIndex: async () => { throw new Error('db'); } });
+  assert.equal(down.keyIndexUnavailable, true, '색인을 못 만들면 CVP 칸을 싣지 않는다');
+  noRawMac(down, [MACKEY], '색인 실패');
+  // R4: 장비 목록에 없는 MAC 장비 ID 가 이벤트 · 위치 결과에만 나온다
+  await cdb.saveEvents('', cvpId, [{ key: 'ev-r4', ts: Date.now() - 60_000, severity: 'warning', title: '스트리밍 끊김', devices: ['001c73000888'] }]);
+  await cdb.saveEndpoints('', cvpId, [{ mac: '0050569a0b99', at: Date.now(), status: 'ok', locations: [{ device: '001c73000999', port: 'Ethernet9', vlan: 10 }] }]);
+  const idx = await KM.macKeyIndex();
+  assert.ok(idx.byHex.has('001c73000888') && idx.byHex.has('001c73000999'), '이벤트 · 위치의 MAC 장비 ID 도 기록 표에');
+  const ev = await get('/tools/cvp/events?hours=24', 'op');
+  assert.equal(ev.s, 200);
+  noRawMac(ev.j, ['001c73000888'], '이벤트');
+});
+
+test('⑨ 공통 처리 — 상태 코드 보존(R5) · 본문 키 칸 · 색인 0개에서 새 장비 · 낡은 색인이 새 색인을 덮지 않음', async () => {
+  const { cvpKeyMaskMiddleware } = await import('../src/routes/api/cvpKeyMask.js');
+  const fakeRes = (resolve) => ({ headersSent: false, statusCode: 200, status(c) { this.statusCode = c; return this; }, json(b) { this.headersSent = true; resolve({ code: this.statusCode, b }); return this; }, set() { return this; } });
+  KM._resetKeyMaskForTest();
+  const tok = KM.maskKeyString(MACKEY, 'key', await KM.macKeyIndex());
+  // (가) R5 — 첫 json 뒤 라우트가 예외로 상태를 500 으로 바꿔도 첫 응답은 그 상태(200)
+  const r5 = await new Promise((resolve, reject) => {
+    const req = { user: OPER, query: { key: tok, q: tok }, body: { deviceKey: tok, text: tok } };
+    const res = fakeRes(resolve);
+    cvpKeyMaskMiddleware(req, res, () => {
+      try {
+        assert.equal(req.query.key, MACKEY, '키 칸 토큰 → 원래 키');
+        assert.equal(req.query.q, tok, '키 칸이 아니면 그대로(R1)');
+        assert.equal(req.body.deviceKey, MACKEY, '본문 키 칸도');
+        assert.equal(req.body.text, tok);
+      } catch (e) { reject(e); return; }
+      res.json({ key: MACKEY }); res.status(500); res.json({ ok: false });
+    }).catch(reject);
+  });
+  assert.equal(r5.code, 200);
+  assert.equal(r5.b.key, tok);
+  // (나) 미들웨어 때 MAC 키가 0개였다가 라우트가 읽는 사이 생겨도 보내는 순간 가린다
+  KM._resetKeyMaskForTest();
+  const list = [];
+  KM._setKeyNamesForTest(async () => ({ rows: list.map((k) => ({ key: k })) }));
+  const got = await new Promise((resolve, reject) => {
+    const res = fakeRes(resolve);
+    cvpKeyMaskMiddleware({ user: OPER, query: {}, body: {} }, res, async () => {
+      list.push('001c73000aaa');
+      await cdb.saveDevices({ agent: '', cvpId, devices: [{ key: '001c73000aaa', ts: TS, hostname: '', ports: [] }] });
+      res.json({ key: '001c73000aaa' });
+    }).catch(reject);
+  });
+  assert.ok(String(got.b.key).startsWith('masked-'), JSON.stringify(got.b));
+  // (다) 늦게 끝난 옛 세대 읽기가 새 세대 색인을 덮지 않는다(덮으면 다음 요청이 다시 읽는다)
+  KM._resetKeyMaskForTest();
+  let calls = 0; const gates = [];
+  KM._setKeyNamesForTest(() => { calls++; return new Promise((r) => gates.push(r)); });
+  const p1 = KM.macKeyIndex();
+  await cdb.saveDevices({ agent: '', cvpId, devices: [{ key: '001c73000bbb', ts: TS, hostname: '', ports: [] }] });
+  const p2 = KM.macKeyIndex();
+  gates[1]({ rows: [{ key: '001c73000bbb' }] }); await p2;
+  gates[0]({ rows: [] }); await p1;
+  const p3 = await KM.macKeyIndex();
+  assert.equal(calls, 2, '새 세대 색인이 남아 다시 읽지 않는다');
+  assert.ok(p3.byHex.has('001c73000bbb'));
+  KM._resetKeyMaskForTest();
+});
+
 test('⑥ 공통 처리가 덮는 범위 — CVP 라우트는 전부 /tools/cvp 아래 · 미들웨어가 등록보다 먼저', () => {
   const dir = new URL('../src/routes/api/', import.meta.url);
   const outside = [];

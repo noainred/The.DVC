@@ -352,6 +352,8 @@ export async function bmPortsView(req, snap, deps = {}) {
     // v2.922(반증 D15): CVP 도구 접근(권한 파일의 도구 키 'cvp') — 없으면 포트 설명·처리량을 내주지 않는다.
     cvpToolIssue: async (user) => (await import('../../auth/toolAccess.js')).issueFor(user, 'cvp'),
     maskText: async (v, hosts) => (await import('./cvp.js')).maskErrText(v, hosts),
+    // v3.65 반증 R3: 비관리자 판본 — MAC 모양 CVP 장비 키(시리얼 없는 장비) 가림 색인(CVP 화면과 같은 판정 cvp/keyMask.js)
+    keyIndex: async () => (await import('../../cvp/keyMask.js')).macKeyIndex(),
     ...deps,
   };
   const P = await import('../../bmusage/portCompare.js');
@@ -420,7 +422,13 @@ export async function bmPortsView(req, snap, deps = {}) {
         inErr: port.in_err, outErr: port.out_err, inDrop: port.in_drop ?? null, outDrop: port.out_drop ?? null, rateAt: port.rate_ts } : null,
       server: { rxBps: x.rxBps, txBps: x.txBps, at: x.at, dropDelta: x.dropDelta, errDelta: x.errDelta }, compare };
   })());
-  return { ...base, cvpAccess: true, cvpRegistered: true, nics: rows, candidates, ...(hiddenOutOfScope ? { hiddenOutOfScope } : {}), ...(nicRes?.ok === false ? { nicError: nicRes.reason } : {}) };
+  const out = { ...base, cvpAccess: true, cvpRegistered: true, nics: rows, candidates, ...(hiddenOutOfScope ? { hiddenOutOfScope } : {}), ...(nicRes?.ok === false ? { nicError: nicRes.reason } : {}) };
+  if (isAdmin) return out;
+  // v3.65 반증 R3: 후보 · 대응의 deviceKey · 포트의 장비 이름(port.device — 이름이 없으면 키)이 MAC 키 원문으로 나갔다. 색인을 못 만들면 가릴 키를 모르니 CVP 칸을 싣지 않는다.
+  let kidx;
+  try { kidx = await D.keyIndex(); } catch { return { ...base, cvpAccess: true, cvpRegistered: true, nics: rows.map((r) => ({ nic: r.nic, state: 'unknown', mapping: null, port: null, server: r.server, compare: null })), candidates: [], keyIndexUnavailable: true }; }
+  const { maskDeviceKeys } = await import('../../cvp/keyMask.js');
+  return kidx?.size ? maskDeviceKeys(out, kidx) : out;
 }
 /**
  * 성능 상세 대상 해석(이 노드 · 엣지 보관분) — **서버 = (법인, 키) 쌍**(maint/judge.js targetIdOf 하나 — 8a 반증 F1 · 8b 반증 F9).
