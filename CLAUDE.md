@@ -184,16 +184,17 @@ pyportal/ 아래 파일을 만질 때 자동 로드된다. 되돌리면 안 되�
 - **PR 완료 보고 블록**(2026-10-29 사용자 지시 '기억해줘'): PR 까지 끝나면 보고 끝에 항상 다음을 표시한다 —
   `요청`(2026-10-30 추가 '기억해줘' — 사용자가 요청한 내용: 원문 인용 + 진행 중 질문에 고른 선택(범위·검증 수준 등)) · `총 수행시간`(위 규칙대로 큰 대기 항목 괄호 분리) · `시작 시각`·`완료 시각`(**KST**, 시작은 `task_start` epoch 를
   `TZ=Asia/Seoul date -d @<epoch> '+%Y-%m-%d %H:%M'` 로 변환) · `버전`(릴리스했으면 `versions.json` latest 확인값, 문서·개발 도구만이면
-  '릴리스 없음 — 다음 기능 릴리스에 포함') · `링크`(PR · 릴리스 실행 · 아래 '실행 가능한 포탈 링크').
+  '릴리스 없음 — 다음 기능 릴리스에 포함') · `링크`(PR · 릴리스 실행 · main ZIP · 브랜치 ZIP · 아래 '기능을 여는 포탈 링크').
 - **모든 표는 제목(헤더) 클릭 정렬**(사용자 요구 '기억해줘'): 새 표는 `<table>` 대신 공용 `components/STable.jsx` 를 쓴다(규칙 상세는
   `docs/rules/web.md`·`components/sortableText.js` — `data-sort`·`data-nosort`·`data-pin`, null·'—' 는 항상 뒤로).
 - **화면이 바뀌는 변경은 Chromium 으로 직접 보고 보고할 것**(v2.507 지시): 1440px·400px · 오류 0 · 가로 넘침 · 클릭 · **스크린샷 직접 판독** ·
   A/B 로 내 결함인지 확정 · 끝나면 목 서버 종료 확인. 실행 방법은 `.claude/skills/verify/SKILL.md` '화면 검증'. 생략했으면 생략 사실을 보고에 적는다.
 - **PR 자동 진행**: 작업 완료 시 별도 요청 없이 PR 을 생성/갱신한다.
-- **모든 작업 끝에 실행 가능한 포탈 링크**(2026-12-01 사용자 '기억해줘' — PR·릴리스 여부와 무관): `versions.json` latest 의 설치본
-  `https://github.com/noainred/The.DVC/releases/download/downloads/` + `vmware-portal-offline-<v>-el9-x64.tar.gz`(`-cent9-`) · `vmware-portal-win-<v>-x64.zip` · 업그레이드 `vmware-portal-<v>.tar.gz`,
-  main ZIP `https://github.com/noainred/The.DVC/archive/refs/heads/main.zip` · 브랜치 ZIP(`<branch>.zip`) · PR. 받아지는지 GET 으로 확인(HEAD 는 서명 주소가 401).
-  공개 데모 주소는 없다 — 지어내지 말 것. 소스 실행은 `npm run build && npm start`(목 데이터) → `http://localhost:4000`.
+- **모든 작업 끝에 그 기능을 여는 포탈 링크**(2026-12-01 사용자 '기억해줘' · 12-02 정정 "실행중인 포탈에서 기능을 보는 링크 — # 뒤에 오는 링크" — 설치본 링크가 아니다):
+  만들거나 고친 화면의 `#` 경로를 `<포탈 주소>/#/tools/<k>` 꼴로 보인다(하위 보기 · 설정 탭 포함 — 예 `#/tools/svc-status/settings`). 경로는 코드
+  (`specialToolsList.js` k · 화면 `hashOf`)에서 읽고 지어내지 않는다 · 화면이 바뀐 작업은 Chromium 검증 때 그 주소로 연다 · 화면이 없으면 '화면 링크 없음' 과 이유.
+- **PR 완료 시 GitHub 다운로드 링크 자동 안내**: 브랜치 ZIP `https://github.com/noainred/The.DVC/archive/refs/heads/<branch>.zip`,
+  머지됐으면 main ZIP `https://github.com/noainred/The.DVC/archive/refs/heads/main.zip`, 그리고 PR 링크.
 - **작업 완료 시 자동 업그레이드가 되도록 반드시 릴리스를 게시**(★사용자 강조): 기능 작업은 버전업·커밋·PR 로 끝내지 말고
   GitHub 릴리스까지 게시하고 `versions.json` 의 `latest` 가 새 버전으로 바뀌었는지 확인해 보고한다
   (`https://github.com/noainred/The.DVC/releases/download/downloads/versions.json`). 게시 누락 = 자동 업그레이드 정지다.
