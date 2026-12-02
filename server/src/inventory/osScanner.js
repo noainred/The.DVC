@@ -274,11 +274,11 @@ export function osScanStatus() {
   const s = loadOsScanSettings();
   const summary = osSummary();
   // v3.67: 결과 저장소 상태 — DB 를 못 써 JSON 으로 도는 동안은 서비스 점검에 '주의' 로(콘솔에만 남던 빈틈 · 실제 OS 3단계 5축 2회차).
-  const store = osStoreStatus();
-  const storeWarn = store.mode === 'json' || store.lastError || store.importPending;
-  const why = store.mode === 'json' ? `게스트 조회 결과를 DB(os-inventory.db)에 쓰지 못해 JSON 으로 저장 중${store.dbError || store.lastError ? ` — ${store.dbError || store.lastError}` : ''}`
-    : store.importPending ? 'os-inventory.json 을 읽지 못해 들여오기를 미뤘습니다(원본은 그대로)' : `게스트 조회 결과 저장 실패 — ${store.lastError}`;
-  return { settings: rawSettings(), lastRun: s.lastRun, lastFound: s.lastFound, lastErr: s.lastErr, lastAuth: s.lastAuth || null, lastSkipped: s.lastSkipped || null, summary, store,
+  const st = osStoreStatus();   // ⚠ 이름을 'store' 로 두지 말 것 — 이 파일이 import 한 store(인벤토리)를 가린다(TDZ 스윕 sanPerfPush2566)
+  const storeWarn = st.mode === 'json' || st.lastError || st.importPending;
+  const why = st.mode === 'json' ? `게스트 조회 결과를 DB(os-inventory.db)에 쓰지 못해 JSON 으로 저장 중${st.dbError || st.lastError ? ` — ${st.dbError || st.lastError}` : ''}`
+    : st.importPending ? 'os-inventory.json 을 읽지 못해 들여오기를 미뤘습니다(원본은 그대로)' : `게스트 조회 결과 저장 실패 — ${st.lastError}`;
+  return { settings: rawSettings(), lastRun: s.lastRun, lastFound: s.lastFound, lastErr: s.lastErr, lastAuth: s.lastAuth || null, lastSkipped: s.lastSkipped || null, summary, store: st,
     ...(storeWarn ? { warn: true, warnText: why.slice(0, 200) } : {}),
     ...(isMockMode() ? { demo: true, enabledEffective: true } : {}) };
 }
