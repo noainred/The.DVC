@@ -226,7 +226,7 @@ test('P12-1: smallestN = sort().slice(0, n)(무작위 3,000회) · 상대 정렬
   const src = stripComments(fs.readFileSync(new URL('../src/routes/api/rack.js', import.meta.url), 'utf8'));
   const rv = src.slice(src.indexOf('async function roomViewOf('), src.indexOf('export function sheetNameOf('));
   assert.ok(!rv.includes('localeCompare'), '전산실 조회에 localeCompare 없음');
-  assert.ok(rv.includes('.sort(DUP_ORDER.compare)') && rv.includes('shared.partnersAsync(p.id, SERIAL_DUP_SHOW, dp)'));
+  assert.ok(rv.includes('.sort(DUP_ORDER.compare)') && rv.includes('shared.idsOf(p.id, SERIAL_DUP_SHOW)'));   // 15회차 X15-1: 상대 id 는 양보 앞(동기)
   assert.ok(!/\]\.sort\(\)\]/.test(rv) && !rv.includes('get(p.id)].sort()'), '상대 id 전부 정렬 없음');
   const seenRoute = src.slice(src.indexOf("'/tools/rack/mask-seen'"), src.indexOf("'/tools/rack/versions'"));
   assert.ok(!seenRoute.includes('localeCompare') && seenRoute.includes('KEY_ORDER.compare(a.key, b.key)'), '기록 관리 정렬도 콜레이터 하나');

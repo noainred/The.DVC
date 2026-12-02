@@ -303,7 +303,7 @@ async function viewerOf(req) {
       const why = String(e?.message || e).slice(0, 200);
       if (why !== _absorbWarn) { _absorbWarn = why; console.warn('[rack] 가림 재료를 흡수하지 못했습니다(관리자 요청 — 응답은 그대로):', why); }
     }
-    return { admin: true, showSerial: true, all: out.all ?? fleetServers(req.user), ledger: out.ledger ?? null, forCorp: async () => PLAIN_MASK, forCorps: async () => PLAIN_MASK };
+    return { admin: true, showSerial: true, all: out.all ?? fleetServers(req.user), ledger: out.ledger ?? null, forCorp: async () => PLAIN_MASK, forCorps: async () => PLAIN_MASK, keepAll: () => {} };
   }
   const showSerial = serialsVisible(req);
   let ix;
@@ -349,7 +349,10 @@ async function viewerOf(req) {
     }
     return cache.get(key);
   };
-  return { admin: false, showSerial, all: out.all, ix, ledger: mark, forCorp: (corpId) => forCorps([corpId]), forCorps };
+  // keepAll(법인들) — 이 요청이 곧 읽을 법인을 **첫 만들기 앞에** 캐시 상한에서 지킨다(15회차 X15-2: 목록이 법인 하나씩 forCorp 를 부르면 keep 에 '이미 만진 법인' 만 있어,
+  //   다른 요청이 담긴 법인 하나를 밀어낸 뒤에는 다음 forCorp 가 곧 읽을 범위 법인을 버리는 연쇄가 났다 — 목록은 원장 법인 전부를 먼저 알린다).
+  const keepAll = (corpIds) => { if (!showSerial) for (const c of corpIds || []) keep.add(String(c || '')); };
+  return { admin: false, showSerial, all: out.all, ix, ledger: mark, forCorp: (corpId) => forCorps([corpId]), forCorps, keepAll };
 }
 
 /**
@@ -365,6 +368,9 @@ async function viewerOf(req) {
 export const STABLE_TRIES = 3;
 const LEDGER_BUSY_REASON = '랙 원장이 바뀌는 중이라 조회 계정에 보일 판을 맞추지 못했습니다 — 잠시 뒤 다시 시도하세요.';
 let _afterViewerForTest = null;
+let _beforeDupTotalsForTest = null;
+/** 시험 전용 — 관리자 전산실 조회가 상대 수를 세기(양보) 바로 앞에 끼울 일(그 틈의 원장 쓰기가 응답을 어긋나게 하지 않는지 — 15회차 X15-1). 없으면 null. */
+export function _setBeforeDupTotalsForTest(fn = null) { _beforeDupTotalsForTest = fn; }
 /** 시험 전용 — 흡수(가림 색인)와 원장 읽기 사이에 끼울 일(끼어드는 쓰기의 순서를 고정한다). 없으면 null. */
 export function _setAfterViewerForTest(fn = null) { _afterViewerForTest = fn; }
 async function stableRead(req, read, corpIds = null) {
@@ -460,13 +466,18 @@ async function roomViewOf(req, roomId, corpId, acc, v) {
   // 상대 무리는 관리자만 만든다(13회차 L13-2 — 조회 계정은 상대 위치를 쓰지 않는데 무리 판정 비용을 치렀다)
   const { keys: placedKeys, serverDups, shared } = await R.placedSerialIndex(corpId, { partners: admin });
   // 겹친 시리얼의 상대 위치(관리자만 — 위치 글은 관리자가 이미 보는 원장 이름) · 장비마다 앞 SERIAL_DUP_SHOW 곳(id 순)과 남은 수(11회차 S11-5 — 묶음 상한에 걸린 장비가 소리 없이 빈 목록을 받았다)
-  //   상대 고르기는 무리마다 한 번(`rack/db.js sharedGroups` — 13회차 L13-2) · 여러 큰 무리가 겹친 꼴은 합집합 셈이 무리 크기의 곱이라 조각으로 양보한다(14회차 R14L-5)
-  let dupIds = null;
+  //   상대 고르기는 무리마다 한 번(`rack/db.js sharedGroups` — 13회차 L13-2) · 여러 큰 무리가 겹친 꼴은 합집합 셈이 무리 크기의 곱이라 조각으로 양보한다(14회차 R14L-5).
+  //   상대 id 와 위치 글은 양보 **앞**에서 — 장비 목록(getRoom)과 같은 시점(15회차 X15-1: 14회차 판은 양보 틈의 원장 쓰기로 한 응답 안에서 목록과 위치 글이 어긋났다 ·
+  //   관리자 판본은 stableRead 가 다시 읽지 않는다). 양보하는 것은 상대 수(그 시점의 키 색인으로 만든 메모리 무리를 센다)뿐이다.
+  let dupIds = null; let dupWhere = null;
   if (admin) {
-    dupIds = new Map(); const dp = createYielder(15);
-    for (const p of data.places) if (shared.has(p.id)) { dupIds.set(p.id, await shared.partnersAsync(p.id, SERIAL_DUP_SHOW, dp)); await dp(); }
+    dupIds = new Map();
+    for (const p of data.places) if (shared.has(p.id)) dupIds.set(p.id, { ids: shared.idsOf(p.id, SERIAL_DUP_SHOW), total: 0 });
+    dupWhere = await R.placeWhere([...dupIds.values()].flatMap((x) => x.ids));
+    if (_beforeDupTotalsForTest) await _beforeDupTotalsForTest();
+    const dp = createYielder(15);
+    for (const [id, d] of dupIds) { d.total = await shared.totalAsync(id, dp); await dp(); }
   }
-  const dupWhere = dupIds ? await R.placeWhere([...dupIds.values()].flatMap((x) => x.ids)) : null;
   const places = data.places.map((p) => {
     // 9회차 R9C-3 · 10회차 R10L-1: 서버 장비 둘 이상의 주 시리얼이 같으면 어느 쪽도 잇지 않고 '중복'(dup — 둘 다 같은 등록 서버에 이어져 어느 쪽이 맞는지 알 수 없다 · 반증 F7).
     //   상대가 추가 시리얼 · 서버 아닌 장비뿐이면 잇되(예전처럼) 관리자 판본에 겹침과 상대 위치를 싣는다(`serialDupWith` — 겹친 장비 **양쪽** 모두). 새 쓰기는 `serialClash` 가 막는다.
@@ -880,10 +891,12 @@ export function registerRack(api) {
     try {
       const acc = accessOf(req);
       const { t, types } = await stableRead(req, async (v) => {
+        const ledgerCorps = await R.ledgerCorpIds();
+        v.keepAll(ledgerCorps);   // 15회차 X15-2 — 읽을 법인 전부를 첫 색인 만들기 앞에
         const t = await treeView(req, v);
         // 랙 종류는 전 법인 공용 목록 — 이름은 **전 법인** 원장의 시리얼까지 재료로 가린다(2026-11-27 반증 P1: 원문으로 나갔다 ·
         //   6회차 보안 5 · 테스트 F1: 보이는 법인의 시리얼만 쓰면 다른 법인 원장에만 있는 시리얼이 범위 계정에게 보였다).
-        const typeMask = await v.forCorps(await R.ledgerCorpIds());
+        const typeMask = await v.forCorps(ledgerCorps);
         return { t, types: (await R.listTypes()).map((x) => projectType(x, typeMask)) };
       });
       res.json({

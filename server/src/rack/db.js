@@ -942,7 +942,9 @@ export function smallestN(items, n) {
  *   ⚠ 비용(14회차 R14L-5 정정): 무리 하나 꼴(한 키를 수천 대가 나눔)은 무리 크기의 합(선형)이다. 그러나 **장비마다 무리 조합이 다르고 큰 무리가 둘 이상** 걸친 꼴은
  *      조합마다 다른 무리를 훑어 무리 크기의 곱에 가깝다(무리 50 × 17 꼴 관리자 전산실 조회 833~881ms — 13회차 판 935ms). 13회차 문서의 '무리 크기의 합' 은 무리 하나 꼴에서만 맞았다.
  *      이런 원장은 SQL 로 고친 것 · 시리얼 겹침 거절(F7) 전 판을 되돌린 것뿐이다(새 쓰기는 `serialClash` 가 막는다). 정확한 수를 지키고 대신 **조각으로 나눠 양보**한다
- *      (`partnersAsync(id, n, pause)` — 합집합 훑기 4,096개마다 `pause` · 관리자 전산실 조회가 쓴다) — CPU 는 같지만 이벤트 루프를 막지 않는다. `partners` 는 같은 계산의 동기판(시험).
+ *      (`totalAsync(id, pause)` — 합집합 훑기 4,096개마다 `pause` · 관리자 전산실 조회가 쓴다) — 상대 셈 몫만 이벤트 루프를 막지 않는다(키 색인 훑기 `placedSerialIndex` 는
+ *      그 전부터 동기 — 같은 원장에서 0.2~0.3초 · 15회차 X15-7). 상대 id(`idsOf` — 무리마다 고른 n+1 개의 합)는 동기로 싸게 나오므로 부르는 쪽이 양보 **앞**에서 위치 글까지 읽는다
+ *      (15회차 X15-1: 14회차 판은 양보 틈에 원장 쓰기가 끼어 한 응답 안에서 장비 목록과 상대 위치 글이 다른 시점이었다). `partners` · `partnersAsync` 는 둘을 묶은 것(시험).
  */
 /** 시험 전용 — 상대 무리 순수 함수(키 → 장비 id Set 의 Map). */
 export const _sharedGroupsForTest = (byKey) => sharedGroups(byKey);
@@ -956,36 +958,64 @@ function sharedGroups(byKey) {
   }
   const topOf = (grp, n) => { if (grp.topN !== n) { grp.top = smallestN(grp.ids, n + 1); grp.topN = n; } return grp.top; };
   const totals = new Map();   // 무리 조합 → 합집합 크기
-  // 계산은 하나(생성기) — 합집합 훑기 4,096개마다 멈춘다. 동기판은 끝까지 돌리고, 비동기판은 멈출 때마다 양보한다.
-  function* unionSize(gs) {
+  const sigOf = (gs) => gs.map((g) => g.no).sort((a, b) => a - b).join(',');
+  // 합집합 셈은 상태(무리 · 위치 커서)를 가진 한 걸음 함수 하나 — 동기판은 한 번에, 비동기판은 4,096개씩 걷고 양보한다(15회차 X15-3: 14회차의 생성기는
+  //   뜨거운 고리에서 CPU 를 약 30% 더 썼다 — 평범한 고리 · 일이 한 조각 안이면 비동기판도 양보 없이 바로).
+  const unionState = (gs) => {
     const big = gs.reduce((a, b) => (b.ids.length > a.ids.length ? b : a));
-    const extra = new Set(); let k = 0;
-    for (const g of gs) {
-      if (g === big) continue;
-      for (const x of g.ids) { if (!big.set.has(x)) extra.add(x); if ((++k & 4095) === 0) yield; }
+    return { gs: gs.filter((g) => g !== big), big, gi: 0, xi: 0, extra: new Set() };
+  };
+  const unionStep = (st, budget) => {   // 끝났으면 true
+    let left = budget;
+    while (st.gi < st.gs.length) {
+      const ids = st.gs[st.gi].ids; const bigSet = st.big.set;
+      const end = Math.min(ids.length, st.xi + left);
+      for (let i = st.xi; i < end; i += 1) { const x = ids[i]; if (!bigSet.has(x)) st.extra.add(x); }
+      left -= end - st.xi; st.xi = end;
+      if (st.xi >= ids.length) { st.gi += 1; st.xi = 0; }
+      if (left <= 0) return st.gi >= st.gs.length;
     }
-    return big.ids.length + extra.size;
-  }
-  function* partnersOf(id, n) {
+    return true;
+  };
+  const totalOf = (id) => {
     const gs = member.get(id);
-    if (!gs) return { ids: [], total: 0 };
-    if (gs.length === 1) return { ids: topOf(gs[0], n).filter((x) => x !== id).slice(0, n), total: gs[0].ids.length - 1 };
-    const pool = new Set(); for (const g of gs) for (const x of topOf(g, n)) if (x !== id) pool.add(x);
-    const sig = gs.map((g) => g.no).sort((a, b) => a - b).join(',');
+    if (!gs) return 0;
+    if (gs.length === 1) return gs[0].ids.length - 1;
+    const sig = sigOf(gs);
     let size = totals.get(sig);
-    if (size === undefined) { size = yield* unionSize(gs); totals.set(sig, size); }
-    return { ids: smallestN(pool, n), total: size - 1 };
-  }
+    if (size === undefined) { const st = unionState(gs); unionStep(st, Infinity); size = st.big.ids.length + st.extra.size; totals.set(sig, size); }
+    return size - 1;
+  };
+  const idsOf = (id, n = Infinity) => {
+    const gs = member.get(id);
+    if (!gs) return [];
+    if (gs.length === 1) return topOf(gs[0], n).filter((x) => x !== id).slice(0, n);
+    const pool = new Set(); for (const g of gs) for (const x of topOf(g, n)) if (x !== id) pool.add(x);
+    return smallestN(pool, n);
+  };
+  /** 상대 수 — 합집합 셈이 크면 4,096개마다 `pause`(관리자 전산실 조회). 답은 `totalOf` 와 같다. */
+  const totalAsync = async (id, pause = null) => {
+    const gs = member.get(id);
+    if (!gs || gs.length === 1 || !pause) return totalOf(id);
+    const sig = sigOf(gs);
+    let size = totals.get(sig);
+    if (size === undefined) {
+      const st = unionState(gs);
+      while (!unionStep(st, 4096)) await pause();
+      size = st.big.ids.length + st.extra.size;
+      totals.set(sig, size);
+    }
+    return size - 1;
+  };
   return {
     has: (id) => member.has(id),
-    partners(id, n = Infinity) {
-      const it = partnersOf(id, n);
-      for (;;) { const r = it.next(); if (r.done) return r.value; }
-    },
-    async partnersAsync(id, n = Infinity, pause = null) {
-      const it = partnersOf(id, n);
-      for (;;) { const r = it.next(); if (r.done) return r.value; if (pause) await pause(); }
-    },
+    /** 상대 중 가장 작은 n 개(id 글자 순) — 동기 · 싸다(무리마다 고른 n+1 개의 합에서). */
+    idsOf,
+    /** 상대 수 — 동기(시험 · 작은 원장). */
+    total: totalOf,
+    totalAsync,
+    partners: (id, n = Infinity) => ({ ids: idsOf(id, n), total: totalOf(id) }),
+    partnersAsync: async (id, n = Infinity, pause = null) => ({ ids: idsOf(id, n), total: await totalAsync(id, pause) }),
   };
 }
 /**

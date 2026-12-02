@@ -127,7 +127,7 @@ test('R14L-2: 캐시 상한 — 목록은 같은 요청에서 만든 법인을 �
   await call('GET /tools/rack', { user: OP_A });   // 상한 없이 두 법인을 담아 크기를 잰다
   const s0 = M._corpIdxStateForTest();
   assert.deepEqual([...s0.corps].sort(), ['kr', 'us']);
-  const kr = (await M.corpSerialIndex('kr')).set.size; const us = (await M.corpSerialIndex('us')).set.size;
+  const kr = M.corpIdxUnits(await M.corpSerialIndex('kr')); const us = M.corpIdxUnits(await M.corpSerialIndex('us'));
   assert.equal(s0.n, kr + us, '셈은 색인 고유 키');
   M._setCorpIdxMaxForTest(kr + us - 1);
   try {
@@ -154,7 +154,7 @@ test('R14L-2: 캐시 상한 — 목록은 같은 요청에서 만든 법인을 �
 test('R14L-2: 두 법인을 보는 범위 계정 — 한 요청이 법인 하나씩 · 묶음으로 따로 불러도 같은 요청의 법인을 밀어내지 않고, 담지 못한 법인도 요청 안에서는 한 번만 만든다', async () => {
   restart(); bumpSnap(); await R.openRackDb();
   await call('GET /tools/rack', { user: OP_AB });
-  const kr = (await M.corpSerialIndex('kr')).set.size; const us = (await M.corpSerialIndex('us')).set.size;
+  const kr = M.corpIdxUnits(await M.corpSerialIndex('kr')); const us = M.corpIdxUnits(await M.corpSerialIndex('us'));
   M._setCorpIdxMaxForTest(kr + us - 1);
   try {
     restart(); bumpSnap(); await R.openRackDb();
@@ -171,7 +171,7 @@ test('R14L-2: 두 법인을 보는 범위 계정 — 한 요청이 법인 하나
 
 test('R14L-2: 상한에서 버리는 쪽은 이 요청이 읽지 않는 오래된 법인', async () => {
   restart(); bumpSnap();
-  const kr = (await M.corpSerialIndex('kr')).set.size; const us = (await M.corpSerialIndex('us')).set.size;
+  const kr = M.corpIdxUnits(await M.corpSerialIndex('kr')); const us = M.corpIdxUnits(await M.corpSerialIndex('us'));
   M._setCorpIdxMaxForTest(Math.max(kr, us));
   try {
     M._dropIndexForTest();
@@ -185,7 +185,7 @@ test('R14L-2: 상한에서 버리는 쪽은 이 요청이 읽지 않는 오래�
 
 test('R14L-2: 혼자 상한을 넘는 법인은 담지 않을 뿐 — 담긴 다른 법인을 밀어내지 않는다', async () => {
   restart(); bumpSnap();
-  const kr = (await M.corpSerialIndex('kr')).set.size; const us = (await M.corpSerialIndex('us')).set.size;
+  const kr = M.corpIdxUnits(await M.corpSerialIndex('kr')); const us = M.corpIdxUnits(await M.corpSerialIndex('us'));
   assert.ok(kr > us, `전제: kr(${kr}) > us(${us})`);
   M._setCorpIdxMaxForTest(us);
   try {
@@ -260,7 +260,8 @@ test('R14L-5: 여러 큰 무리 꼴 — partnersAsync 는 동기판과 같은 �
   assert.ok(pauses > 0, '합집합 셈이 4,096개마다 멈춘다');
   // 라우트는 비동기판을 쓴다(관리자 전산실 조회)
   const src = stripComments(fs.readFileSync(new URL('../src/routes/api/rack.js', import.meta.url), 'utf8'));
-  assert.ok(src.includes('dupIds.set(p.id, await shared.partnersAsync(p.id, SERIAL_DUP_SHOW, dp));'));
+  // 15회차 X15-1: 상대 id · 위치 글은 양보 앞(동기) · 상대 수만 양보하며 센다(행동은 rackR15fix1202 X15-1 · X15-4)
+  assert.ok(src.includes('dupIds.set(p.id, { ids: shared.idsOf(p.id, SERIAL_DUP_SHOW), total: 0 });') && src.includes('d.total = await shared.totalAsync(id, dp);'));
 });
 
 // ── M14-2 ──
@@ -305,28 +306,26 @@ test('M14-4 배선: 전산실 읽기 권한은 법인을 찾았는지와 무관�
   assert.ok(rv.includes('await readableRoomCorp(req, roomId, acc)'), '전산실 조회는 셈한 권한을 넘긴다');
 });
 
-// ── P14-1 ──
-test('P14-1: 라우트의 지속 503 응답(못 읽음 표지를 싣는 것)은 판정 규칙이 알아보는 code 를 함께 싣는다(머리 · 웹 재시도 · 안내)', () => {
-  const root = new URL('../src/routes/', import.meta.url);
-  const bad = []; let seen = 0;
-  const walk = (dir) => {
-    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-      const u = new URL(e.name + (e.isDirectory() ? '/' : ''), dir);
-      if (e.isDirectory()) { walk(u); continue; }
-      if (!e.name.endsWith('.js')) continue;
-      const lines = fs.readFileSync(u, 'utf8').split('\n');
-      lines.forEach((ln, i) => {
-        if (!/status\(503\)/.test(ln) || !/\b\w*[Uu]nreadable\s*:\s*true/.test(ln)) return;
-        seen += 1;
-        const code = /\bcode\s*:\s*'([^']+)'/.exec(ln)?.[1];
-        if (!code || !persistent503Body({ code })) bad.push(`${u.pathname.split('/src/')[1]}:${i + 1}`);
-      });
-    }
-  };
-  walk(root);
-  assert.ok(seen >= 7, `전제: 대상 줄을 찾았다(${seen})`);
-  assert.deepEqual(bad, [], '못 읽음 표지만 싣는 503');
-  const vc = fs.readFileSync(new URL('../src/routes/api/vcTools.js', import.meta.url), 'utf8');
-  assert.ok(vc.includes("if (cur.unreadable) return res.status(503).json({ ok: false, code: 'holdsUnreadable'"), '보류 목록 파일 못 읽음도 지속 표지');
-  assert.ok(persistent503Body({ code: 'holdsUnreadable' }));
+// ── P14-1 · 15회차 T15-1 ──
+test('P14-1 · T15-1: 지속 503(못 읽음)은 판정 규칙이 알아보는 표지를 싣는다 — 문장 단위 훑기(여러 줄 본문 · 객체 칸 상태 · readError · 한국어만) · 예외는 이유와 함께', async () => {
+  const { unmarkedPersistent503 } = await import('./_scan503.js');
+  // 예외(사람이 판단한 것) — 일시일 수 있는 DB 읽기 실패 · 다른 규약의 표지(자격증명 저장 방식 — 비밀 정책 잠금)
+  const ALLOW = new Map([
+    ['bmusage/onboard/keyStore.js', 'SECRETS_POLICY_UNAVAILABLE — 비밀 저장 정책 잠금(쓰기 거절 · 별도 규약)'],
+    ['bmusage/onboard/onboardRun.js', 'SECRETS_POLICY_UNAVAILABLE — 위와 같다'],
+    ['routes/api/hardwareGpu.js', 'metrics-db-unavailable — 이력 DB 열기 실패(잠시 뒤 다시 — 일시)'],
+    ['routes/api/xferSpeed.js', '측정 · Ping 기록 DB 읽기 예외(잠금 · 바쁨일 수 있다 — 일시로 둔다)'],
+  ]);
+  const hits = unmarkedPersistent503(new URL('../src/', import.meta.url).pathname);
+  const bad = hits.filter((h) => !ALLOW.has(h.split(':')[0]));
+  assert.deepEqual(bad, [], '못 읽음 503 에 표지가 없다 — code 를 싣거나(지속) 이유를 적어 예외에 넣는다(일시)');
+  assert.ok(hits.length >= 4, `전제: 예외 자리를 찾는다(${hits.length}) — 훑기가 문장을 떼지 못하면 0`);
+  // 15회차 P15-1: 웹 GET 의 남은 두 곳(스토리지 사용량 보고표 · 백업 관리 창 — 맥락 함수의 상태 객체)
+  const su = fs.readFileSync(new URL('../src/routes/api/storageUsage.js', import.meta.url), 'utf8');
+  assert.equal(su.split("code: 'registryUnreadable', registryUnreadable: true").length - 1, 2, '보고표 · 엑셀 둘 다');
+  const bm = stripComments(fs.readFileSync(new URL('../src/routes/api/backupManage.js', import.meta.url), 'utf8'));
+  assert.ok(bm.includes("status: 503, code: 'registryUnreadable' };"), '맥락 함수가 표지를 싣는다');
+  assert.equal(bm.split('if (ctx.error) return res.status(ctx.status).json({ ok: false, reason: ctx.error, ...(ctx.code ? { code: ctx.code } : {}) });').length - 1, 5, '맥락을 쓰는 라우트 다섯이 표지를 넘긴다');
+  assert.ok(!/ctx\.error\)\s*return res\.status\(ctx\.status\)\.json\(\{ ok: false, reason: ctx\.error \}\)/.test(bm), '표지를 버리는 응답 없음');
+  for (const c of ['holdsUnreadable', 'registryUnreadable', 'settingsUnreadable', 'datacentersUnreadable']) assert.ok(persistent503Body({ code: c }), c);
 });

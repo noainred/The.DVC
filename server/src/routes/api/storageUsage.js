@@ -37,7 +37,7 @@ export function registerStorageUsage(api) {
       // 등록부를 못 읽었으면 빈 표를 '장비 없음' 처럼 내려보내지 않는다(CLAUDE.md registryUnreadable 규약). 원문 조각은 관리자 상세에만.
       res.set('Retry-After', '60');
       return res.status(503).json({ error: '스토리지 등록부를 읽지 못했습니다 — 손상 보존본(storage-devices.json.corrupt.*)을 확인하세요.',
-        registryUnreadable: true, storageRegistryError: storageRegistryErrorView(r.registryError, { detail: admin }) });
+        code: 'registryUnreadable', registryUnreadable: true, storageRegistryError: storageRegistryErrorView(r.registryError, { detail: admin }) });
     }
     res.json(r);
   });

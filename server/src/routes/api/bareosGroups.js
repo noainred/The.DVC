@@ -131,8 +131,8 @@ function precheck(req, res, vcenterId, { selfId = '' } = {}) {
   const a = bareosAccess(req.user, vcenterId);
   if (a === 404) { res.status(404).json({ ok: false, reason: selfId ? NOT_FOUND : 'vCenter 를 찾을 수 없습니다.' }); return null; }
   if (a === 403) { res.status(403).json({ ok: false, reason: READ_ONLY }); return null; }
-  if (groupsLoadError()) { res.status(503).json({ ok: false, reason: '백업 그룹 원장을 읽지 못한 상태라 저장하지 않습니다(손상본 보존 — 서비스 점검에서 확인).' }); return null; }
-  if (registryLoadError()) { res.status(503).json({ ok: false, reason: '백업 대상 원장을 읽지 못한 상태라 저장하지 않습니다(손상본 보존).' }); return null; }
+  if (groupsLoadError()) { res.status(503).json({ ok: false, code: 'registryUnreadable', reason: '백업 그룹 원장을 읽지 못한 상태라 저장하지 않습니다(손상본 보존 — 서비스 점검에서 확인).' }); return null; }
+  if (registryLoadError()) { res.status(503).json({ ok: false, code: 'registryUnreadable', reason: '백업 대상 원장을 읽지 못한 상태라 저장하지 않습니다(손상본 보존).' }); return null; }
   let v;
   try { v = checkGroupInput({ ...(req.body || {}), vcenterId }, { selfId }); } catch (e) { sendBareosErr(res, e); return null; }
   const { unknown, need, system } = membersPlan(vcenterId, v.vmIds);
@@ -384,7 +384,7 @@ api.post('/tools/bareos-backup/groups/:id/cancel', adminOnly, (req, res) => {
 api.post('/tools/bareos-backup/groups/:id/run', adminOnly, (req, res) => {
   const g = groupFor(req, res); if (!g) return;
   if (groupRunning(g.id)) return res.status(409).json({ ok: false, reason: `‘${g.name}’ 그룹을 실행하는 중입니다 — 끝난 뒤 다시 시도하세요.` });
-  if (registryLoadError()) return res.status(503).json({ ok: false, reason: '백업 대상 원장을 읽지 못한 상태라 실행하지 않습니다(손상본 보존).' });
+  if (registryLoadError()) return res.status(503).json({ ok: false, code: 'registryUnreadable', reason: '백업 대상 원장을 읽지 못한 상태라 실행하지 않습니다(손상본 보존).' });
   const level = req.body?.level ? String(req.body.level) : null;
   if (level && !LEVELS.includes(level)) return res.status(400).json({ ok: false, reason: `레벨은 ${LEVELS.join('·')} 중 하나입니다.` });
   // 같은 Director 의 다른 그룹(예약)과 같은 줄에 선다(버그 점검 S8 — 수동 실행이 줄 밖에서 같은 Director 에 세션을 동시에 열었다)

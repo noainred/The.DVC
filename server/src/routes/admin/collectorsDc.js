@@ -259,7 +259,7 @@ adminRouter.put('/collectors/:id/datacenter', adminOnly, fullReadWriteScopeOnlyW
   const dc = b.datacenterId;
   let valid = new Set();
   try { valid = new Set((listDatacenters() || []).map((d) => String(d.id))); } catch { valid = new Set(); }
-  if (dc.trim() && !valid.size) return res.status(503).json({ ok: false, reason: '법인(DataCenter) 목록이 비어 있거나 읽지 못했습니다 — 설정 › DataCenter(법인)를 먼저 확인하세요.' });
+  if (dc.trim() && !valid.size) return res.status(503).json({ ok: false, code: 'datacentersUnreadable', reason: '법인(DataCenter) 목록이 비어 있거나 읽지 못했습니다 — 설정 › DataCenter(법인)를 먼저 확인하세요.' });
   const r = setCollectorDatacenterId(req.params.id, dc, valid);
   if (!r.ok) return res.status(r.status || 400).json({ ok: false, reason: r.reason, ...(r.code ? { [r.code]: true } : {}) });
   if (r.changed) {

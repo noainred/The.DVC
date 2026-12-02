@@ -35,7 +35,8 @@ export function ctxFor(req, vmId, { write = false } = {}) {
   const vm = (snap?.vms || []).find((v) => v.id === vmId);
   if (!vm || !inUserScope(req.user, snap, vm.vcenterId)) return { error: 'VM 을 찾을 수 없습니다.', status: 404 };
   if (write && !inUserWriteScope(req.user, snap, vm.vcenterId)) return { error: `조회 전용 범위 — '${vm.name}' 의 vCenter 는 수정 권한이 없습니다.`, status: 403 };
-  if (registryLoadError()) return { error: 'Veeam 서버 등록부를 읽지 못했습니다 — 설정 › Veeam 백업 서버에서 확인하세요.', status: 503 };
+  // code — 지속 503 표지(util/persistent503.js · 웹 재시도 · 안내 — 랙 15회차 P15-1: 일시 오류로 세 번 요청하고 '업그레이드 중' 안내로 사유를 가렸다)
+  if (registryLoadError()) return { error: 'Veeam 서버 등록부를 읽지 못했습니다 — 설정 › Veeam 백업 서버에서 확인하세요.', status: 503, code: 'registryUnreadable' };
   const vcId = String(vm.vcenterId);
   const vc = vcentersOf(snap).get(vcId) || { id: vcId, name: vcId, host: '' };
   const servers = serversForVcenter(vcId);
@@ -110,7 +111,7 @@ api.get('/tools/backup-run/portal-vms', toolsPerm, adminOnly, (req, res) => {
 /** VM 하나의 관리 정보(로컬 — Veeam 에 묻지 않는다). */
 api.get('/tools/backup-run/vm/:vmId', toolsPerm, adminOnly, (req, res) => {
   const ctx = ctxFor(req, String(req.params.vmId).slice(0, 300));
-  if (ctx.error) return res.status(ctx.status).json({ ok: false, reason: ctx.error });
+  if (ctx.error) return res.status(ctx.status).json({ ok: false, reason: ctx.error, ...(ctx.code ? { code: ctx.code } : {}) });
   const allowed = scopedVcenterIds(req.user, ctx.snap);
   const runs = listRuns().filter((r) => runVisible(r, allowed) && r.vms.some((v) => v.vmId === ctx.vm.id)).slice(0, 10).map((r) => {
     const v = r.vms.find((x) => x.vmId === ctx.vm.id);
@@ -128,7 +129,7 @@ api.get('/tools/backup-run/vm/:vmId', toolsPerm, adminOnly, (req, res) => {
 /** 복원 지점(Veeam 에 묻는다 — 읽기성 POST, 아무것도 바꾸지 않는다). Body: { serverId? } */
 api.post('/tools/backup-run/vm/:vmId/points', toolsPerm, adminOnly, async (req, res) => {
   const ctx = ctxFor(req, String(req.params.vmId).slice(0, 300));
-  if (ctx.error) return res.status(ctx.status).json({ ok: false, reason: ctx.error });
+  if (ctx.error) return res.status(ctx.status).json({ ok: false, reason: ctx.error, ...(ctx.code ? { code: ctx.code } : {}) });
   const server = serverOf(ctx, String(req.body?.serverId || ''));
   if (!server) return res.status(400).json({ ok: false, reason: '이 vCenter 를 맡는 Veeam B&R 서버가 등록돼 있지 않습니다.' });
   res.locals.perfExpectSlow = true;   // 고RTT·엣지 대행
@@ -139,7 +140,7 @@ api.post('/tools/backup-run/vm/:vmId/points', toolsPerm, adminOnly, async (req, 
 /** 새 VM 으로 복원 — 재인증 + 감사. Body: { serverId, restorePointId, newName, pointAt?, otp } */
 api.post('/tools/backup-run/vm/:vmId/restore', toolsPerm, adminOnly, reauth, (req, res) => {
   const ctx = ctxFor(req, String(req.params.vmId).slice(0, 300), { write: true });
-  if (ctx.error) return res.status(ctx.status).json({ ok: false, reason: ctx.error });
+  if (ctx.error) return res.status(ctx.status).json({ ok: false, reason: ctx.error, ...(ctx.code ? { code: ctx.code } : {}) });
   const b = req.body && typeof req.body === 'object' ? req.body : {};
   const pid = typeof b.restorePointId === 'string' ? b.restorePointId : '';
   const newName = typeof b.newName === 'string' ? b.newName.trim() : '';
@@ -163,7 +164,7 @@ api.post('/tools/backup-run/vm/:vmId/restore', toolsPerm, adminOnly, reauth, (re
 /** 포탈 전용 잡에서 빼기 — 재인증 + 감사. Body: { serverId, otp } */
 api.post('/tools/backup-run/vm/:vmId/exclude', toolsPerm, adminOnly, reauth, async (req, res) => {
   const ctx = ctxFor(req, String(req.params.vmId).slice(0, 300), { write: true });
-  if (ctx.error) return res.status(ctx.status).json({ ok: false, reason: ctx.error });
+  if (ctx.error) return res.status(ctx.status).json({ ok: false, reason: ctx.error, ...(ctx.code ? { code: ctx.code } : {}) });
   const server = serverOf(ctx, String(req.body?.serverId || ''));
   const issue = busyIssue(server);
   if (issue) return res.status(issue.status).json({ ok: false, reason: issue.error });
@@ -182,7 +183,7 @@ api.post('/tools/backup-run/vm/:vmId/exclude', toolsPerm, adminOnly, reauth, asy
 /** 백업 삭제(되돌릴 수 없음) — 재인증 + VM 이름 재입력 + 감사. Body: { serverId, confirmName, otp } */
 api.post('/tools/backup-run/vm/:vmId/delete-backup', toolsPerm, adminOnly, reauth, async (req, res) => {
   const ctx = ctxFor(req, String(req.params.vmId).slice(0, 300), { write: true });
-  if (ctx.error) return res.status(ctx.status).json({ ok: false, reason: ctx.error });
+  if (ctx.error) return res.status(ctx.status).json({ ok: false, reason: ctx.error, ...(ctx.code ? { code: ctx.code } : {}) });
   if (String(req.body?.confirmName || '') !== String(ctx.vm.name)) return res.status(400).json({ ok: false, reason: `확인을 위해 VM 이름('${ctx.vm.name}')을 그대로 입력하세요.` });
   const server = serverOf(ctx, String(req.body?.serverId || ''));
   const issue = busyIssue(server);

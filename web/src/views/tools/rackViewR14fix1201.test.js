@@ -29,6 +29,17 @@ describe('14회차 T14-2: 주소만 푸는 곳의 남는 태그 · 고르기는 
   });
 });
 
+describe('15회차 T15-2: sourcesFor 가 응답의 담지 못한 수와 다르면(크거나 작거나) 단정하지 않는다', () => {
+  const SRC = [S('collector:a', 500, 0), S('collector:b', 500, 0), S('collector:c', 500, 0)];
+  for (const sf of [{ h: 451, t: 0 }, { h: 450, t: 1 }, { h: 449, t: 0 }, { h: 900, t: 0 }]) {
+    it(`sourcesFor ${JSON.stringify(sf)} · short { h: 450, t: 0 } → '알 수 없어'`, () => {
+      const t = V.saturationText({ short: { h: 450, t: 0 }, sources: SRC, sourcesFor: sf }).text;
+      expect(t).not.toContain('한 곳만 꺼서는 풀리지 않습니다');
+      expect(t).toContain('보내는 곳 목록이 판정에 충분한지 알 수 없어');
+    });
+  }
+});
+
 describe('14회차 T14-2: 지속 표지 머리는 503 에서만', () => {
   const origFetch = globalThis.fetch;
   beforeEach(() => {
@@ -39,7 +50,7 @@ describe('14회차 T14-2: 지속 표지 머리는 503 에서만', () => {
   afterEach(() => { globalThis.fetch = origFetch; });
   const enc = (o) => new TextEncoder().encode(JSON.stringify(o));
   for (const [name, fn] of [['fetchJson', (o) => fetchJson('/tools/rack', {}, undefined, o)], ['pollFetch', (o) => _pollFetchForTest('/tools/x', {}, undefined, null, o)]]) {
-    for (const st of [500, 502]) {
+    for (const st of [500, 502, 504]) {
       it(`${name}: ${st} + X-Portal-Retry: no 는 머리를 보지 않고 일시 오류로 다시 시도한다(3번)`, async () => {
         let n = 0;
         globalThis.fetch = async () => { n += 1; return new Response(enc({ ok: false, reason: `bad-${n}` }), { status: st, headers: { 'content-type': 'application/json', 'X-Portal-Retry': 'no' } }); };
