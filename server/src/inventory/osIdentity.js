@@ -440,3 +440,58 @@ export function configDiffers(id, cfg) {
   }
   return false;
 }
+
+/**
+ * vCenter 설정값(summary.config.guestFullName)의 종류 이름 — Summary 'vCenter 설정값' 기준 표 · Guest OS 도구 계열 보기가 쓰는 **하나뿐인** 분류(v3.71 실제 OS 4단계 —
+ * 예전 routes/api/shared.js osFamily 의 문자열 포함 검사(Windows · RHEL · Ubuntu · CentOS · SUSE · Debian · Other)를 판정 코어로 합쳤다: Rocky · Alma · Oracle · Photon 이
+ * 'Other' 로 뭉치고, 'CentOS Stream' 이 CentOS 로 섞였다). 실제 OS 기준과 같은 종류 이름이라 기준을 바꿔도 행이 맞대어진다.
+ * 못 읽음('unknown' · 빈 값)은 '미상'(Other 로 뭉치지 않는다).
+ */
+export function configFamilyName(guestFullName) {
+  return configKindName(configKindOf(guestFullName));
+}
+/** configKindOf 결과 → 종류 이름(한 벌 — Summary '확인 안 됨' 행의 설정값 참고도 이 이름 · v3.71 반증 F: 웹이 따로 매핑해 'windows-other' 가 그대로 보였다). 못 읽음은 '미상'. */
+export function configKindName(ck) {
+  if (!ck) return '미상';
+  if (OS_KINDS[ck.kind]) return OS_KINDS[ck.kind].name;
+  if (ck.kind === 'other-linux') return '기타 Linux';
+  if (ck.kind === 'windows-other') return '기타 Windows';
+  return '기타';
+}
+
+/* ------------------------------ 확실한 판정 · 다른 OS(실제 OS 3단계 기록기 · 4단계 집계 공용) ------------------------------ */
+
+const NAMELESS = '(이름 없는 보고)';
+const lowerOf = (s) => (typeof s === 'string' ? s.toLowerCase() : '');
+/** 버전 행 단위가 마이너(월)까지인 종류 — 마이너를 모르면 확실한 판정이 아니다('9' 는 9.4 인지 9.6 인지 모른다). */
+const NEEDS_MINOR = new Set(['minor', 'yymm']);
+/**
+ * 확실한 판정인가 — 변경 판정의 기준점이 될 수 있는 관측(반증 2회차 재설계).
+ *   아니다: 판정 없음 · 이름 없는 보고 · 제품 이름 없는 Windows(서버 · 클라이언트를 가를 수 없다) · 버전 모름 · 마이너 단위 종류인데 마이너 없음 ·
+ *           판정 코어가 모르는 종류인데 주 버전 모름.
+ *   일부만 읽은 보고(partial)도 위 조건을 채우면 확실하다(칸을 다 읽고 형식 밖 조각만 있는 보고 — 2회차 N1).
+ */
+export function confidentId(id) {
+  if (!id) return false;
+  if (!id.kind) {
+    if (id.kindName === NAMELESS || id.family === 'windows') return false;
+    return id.major != null;
+  }
+  if (id.version == null) return false;
+  const unit = OS_KINDS[id.kind]?.unit;
+  if (NEEDS_MINOR.has(unit) && id.minor == null) return false;
+  return true;
+}
+/**
+ * 확실한 두 판정이 다른 OS 인가 — 종류 · 버전 행(모르는 종류는 보고된 이름 · 주 · 부) · 에디션(둘 다 알 때만 — Windows 서버 보고 이름에는 에디션이 없는 것이 보통이다).
+ * 포인트 · 빌드는 보지 않는다(Windows 누적 업데이트 'Build 17763.1879' · Ubuntu 22.04.4 → 22.04.5 는 같은 OS).
+ */
+export function differentOs(a, b) {
+  if (a.kind !== b.kind) return true;
+  if (!a.kind) {
+    if (lowerOf(a.kindName) !== lowerOf(b.kindName) || a.major !== b.major) return true;
+    return a.minor != null && b.minor != null && a.minor !== b.minor;
+  }
+  if (a.version !== b.version) return true;
+  return !!(a.edition && b.edition && a.edition !== b.edition);
+}

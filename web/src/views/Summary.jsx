@@ -4,6 +4,7 @@ import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid,
 } from 'recharts';
 import { usePolling } from '../api.js';
+import SummaryOsActual from './SummaryOsActual.jsx';   // v3.71 실제 OS 4단계
 import { Loading, ErrorBox, usageColor, Modal } from '../components/ui.jsx';
 import { GuestOsVmsModal } from './SpecialTools.jsx';
 import { STable } from '../components/STable.jsx';
@@ -12,12 +13,17 @@ import { ratioOrNull, serverRatio, ratioLabel, ratioBadge, ratioKpi, numCell, RA
 // v2.632(감사 WEB2632-01·02): 기여도 표·설치 용량 판정은 corpContribution.js 하나가 한다(v2.747 에 version_6/v6Data.js 에서 옮겼다).
 import { corpContribution, contribNote, contribTotalLabel, dsUnknownMark, physStorageTB } from './corpContribution.js';
 // v3.19.2: VM 할당 합(vCPU · 메모리)의 못 읽은 VM 표기 — 서버가 0 으로 더하지 않고 vcpuUnknown · ramUnknown 으로 센다(합이 null 이면 '—').
-import { allocUnknownOf, allocCell, allocKpiSub, minMark, ratioKpiSub, ratioBadgeTitle, osAllocTotals as osAllocTotalsOf } from './summaryAllocText.js';
+import { allocUnknownOf, allocCell, allocKpiSub, minMark, ratioKpiSub, ratioBadgeTitle, osAllocTotals as osAllocTotalsOf, axisLabel, axisHeightOf, axisAngleOf } from './summaryAllocText.js';
 import Select from '../components/Select.jsx';
 
 const OS_COLORS = {
   Windows: '#3b82f6', RHEL: '#ef4444', Ubuntu: '#f59e0b', CentOS: '#a855f7',
   SUSE: '#22c55e', Debian: '#ec4899', Other: '#64748b',
+  // v3.71(실제 OS 4단계): 설정값 종류 이름이 판정 코어 이름으로 바뀌었다(osIdentity.configFamilyName) — 새 이름의 색. 모르는 이름은 회색.
+  'Windows Server': '#3b82f6', 'Windows 10': '#60a5fa', 'Windows 11': '#93c5fd', 'Windows(7 · 8 · 8.1 · Vista · XP)': '#1d4ed8', '기타 Windows': '#64748b',
+  'Red Hat Enterprise Linux': '#ef4444', 'Rocky Linux': '#14b8a6', 'AlmaLinux': '#ec4899', 'Oracle Linux': '#f43f5e', 'CentOS Stream': '#c084fc',
+  'SUSE Linux Enterprise Server': '#22c55e', 'openSUSE Leap': '#4ade80', 'VMware Photon OS': '#22d3ee', 'Amazon Linux': '#f59e0b', 'Fedora': '#818cf8',
+  '기타 Linux': '#94a3b8', '기타': '#64748b', '미상': '#475569',
 };
 const tipStyle = { background: '#0c1322', border: '1px solid #243049', borderRadius: 8, color: '#e6edf6', fontSize: 12 };
 const itemStyle = { color: '#e6edf6' };
@@ -129,6 +135,8 @@ export default function Summary({ scope, onGotoTab }) {
   const [corp, setCorp] = useState(''); // '' = all 법인(vCenter)
   const [osPower, setOsPower] = useState('all'); // all | on | off
   const [osKind, setOsKind] = useState('all');   // all | vm | template
+  const [osBasis, setOsBasis] = useState('actual');   // v3.71 실제 OS 4단계: actual(게스트가 보고한 실제 설치 OS — 시안 기본) | config(vCenter 설정값 — 예전 표)
+  const [osNature, setOsNature] = useState('all');   // all | general | special(어플라이언스 · 시스템 VM) — 실제 설치 OS 기준에만
   const [showRatio, setShowRatio] = useState(false); // vCenter별 vCPU 가상화율 모달
   const [showMemRatio, setShowMemRatio] = useState(false); // vCenter별 메모리 가상화율 모달
   const [osDrill, setOsDrill] = useState(null); // Guest OS 계열 클릭 → 대상 VM 모달(계열명)
@@ -233,21 +241,44 @@ export default function Summary({ scope, onGotoTab }) {
       </div>
 
       <div className="section-title">OS별 할당 자원 합계 {corp ? `— ${corpName}` : ''}</div>
+      {/* v3.71(실제 OS 4단계 — 시안 docs/design/real-os/Main.dc.html): 기준 전환. 실제 설치 OS 는 전체 폭 카드(SummaryOsActual), vCenter 설정값은 예전 표 + 그래프. */}
+      <div className="card" style={{ marginBottom: 12 }}>
+        <div className="flex between wrap" style={{ gap: 8, alignItems: 'center' }}>
+          <b>OS 종류 · 버전별 vCPU · 메모리 · 디스크 합계</b>
+          <div className="flex gap wrap" style={{ alignItems: 'center' }}>
+            <div role="group" aria-label="합계 기준" style={{ display: 'inline-flex', border: '1px solid var(--border)', borderRadius: 8, overflow: 'hidden' }}>
+              {[['actual', '실제 설치 OS'], ['config', 'vCenter 설정값']].map(([k, t]) => (
+                <button key={k} type="button" aria-pressed={osBasis === k} onClick={() => setOsBasis(k)}
+                  style={{ border: 0, padding: '5px 10px', fontSize: 12, fontWeight: 600, cursor: 'pointer', background: osBasis === k ? 'var(--accent)' : 'transparent', color: osBasis === k ? '#fff' : 'inherit' }}>{t}</button>
+              ))}
+            </div>
+            <Select sort={false} className="select" value={osPower} onChange={(e) => setOsPower(e.target.value)} style={{ fontSize: 12, padding: '4px 8px' }}>
+              <option value="all">전원 전체</option>
+              <option value="on">On만</option>
+              <option value="off">Off만</option>
+            </Select>
+            <Select sort={false} className="select" value={osKind} onChange={(e) => setOsKind(e.target.value)} style={{ fontSize: 12, padding: '4px 8px' }}>
+              <option value="all">VM+템플릿</option>
+              <option value="vm">VM만</option>
+              <option value="template">템플릿만</option>
+            </Select>
+            {osBasis === 'actual' && (
+              <Select sort={false} className="select" value={osNature} onChange={(e) => setOsNature(e.target.value)} style={{ fontSize: 12, padding: '4px 8px' }}>
+                <option value="all">전체 VM</option>
+                <option value="general">일반 VM 만</option>
+                <option value="special">어플라이언스 · 시스템 VM 만</option>
+              </Select>
+            )}
+          </div>
+        </div>
+        {osBasis === 'actual' && <div style={{ marginTop: 10 }}><SummaryOsActual params={params} nature={osNature} /></div>}
+      </div>
+      {osBasis === 'config' && (
       <div className="grid cols-2">
         <div className="card">
           <div className="flex between wrap" style={{ marginBottom: 8, gap: 8, alignItems: 'center' }}>
-            <b>OS별 vCPU · 메모리 · 디스크 합계</b>
+            <b>vCenter 설정값 기준 — OS별 vCPU · 메모리 · 디스크 합계</b>
             <div className="flex gap wrap" style={{ alignItems: 'center' }}>
-              <Select sort={false} className="select" value={osPower} onChange={(e) => setOsPower(e.target.value)} style={{ fontSize: 12, padding: '4px 8px' }}>
-                <option value="all">전원 전체</option>
-                <option value="on">On만</option>
-                <option value="off">Off만</option>
-              </Select>
-              <Select sort={false} className="select" value={osKind} onChange={(e) => setOsKind(e.target.value)} style={{ fontSize: 12, padding: '4px 8px' }}>
-                <option value="all">VM+템플릿</option>
-                <option value="vm">VM만</option>
-                <option value="template">템플릿만</option>
-              </Select>
               <span className="muted" style={{ fontSize: 12 }}>{osAlloc.length} OS · {fmt(osAllocTotals.vms)} VM</span>
             </div>
           </div>
@@ -284,7 +315,8 @@ export default function Summary({ scope, onGotoTab }) {
           <ResponsiveContainer width="100%" height={300}>
             <BarChart data={osAlloc} margin={{ top: 14, right: 16, left: 0, bottom: 0 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#243049" />
-              <XAxis dataKey="name" stroke="#8b9bb4" fontSize={11} interval={0} angle={-20} textAnchor="end" height={50} />
+              {/* v3.71(반증 F · 2회차): 종류 이름이 판정 코어 이름으로 길어져 기울인 축 글자가 범례 · 이웃 글자와 겹치고 맨 왼쪽 글자가 잘렸다 — -45° · 14자 줄임 · 축 높이는 가장 긴 이름에 맞춘다(summaryAllocText.axisHeightOf · 전체 이름은 툴팁) */}
+              <XAxis dataKey="name" stroke="#8b9bb4" fontSize={11} interval={0} angle={axisAngleOf(osAlloc)} textAnchor="end" height={axisHeightOf(osAlloc)} tickFormatter={axisLabel} />
               <YAxis stroke="#8b9bb4" fontSize={11} />
               <Tooltip contentStyle={tipStyle} itemStyle={itemStyle} labelStyle={labelStyle} cursor={{ fill: 'rgba(59,130,246,.08)' }}
                 formatter={(v, n) => [fmt(v), n === 'vcpu' ? 'vCPU' : n === 'ramGB' ? 'RAM(GB)' : '디스크(GB)']} />
@@ -296,6 +328,7 @@ export default function Summary({ scope, onGotoTab }) {
           </ResponsiveContainer>
         </div>
       </div>
+      )}
 
       <div className="grid cols-2" style={{ marginTop: 16 }}>
         <div className="card">

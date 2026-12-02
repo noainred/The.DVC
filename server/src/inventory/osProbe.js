@@ -4,6 +4,7 @@
 //   이 결과(JSON)로 다음 단계의 판정 코어(종류 · 버전 분류)를 실측 문자열에 맞춰 고정한다(docs/design/real-os/README.md §7 1단계).
 // 원칙: VM 이름은 싣지 않는다(내려받아 밖으로 보내는 파일이다 — 종류 · 버전 · 개수만). 못 읽은 값은 0 이 아니라 따로 센다(사유별).
 //   O(N) 한 번 순회 · 목록마다 상한 + 잘라낸 개수(조용히 자르지 않는다).
+import { restCollected } from './vcSource.js';   // v3.71(5축 L13): REST 판정 한 벌
 import { toolsAtLeast, toolsVersionParts } from './guestDetail.js';
 import { toolsRead, toolsRunningOf } from './vmToolsDist.js';   // 19회차: Tools 를 읽었는가 — 판정 하나(REST 폴백은 Tools 를 읽지 않는다)
 import { identifyOs, identityInputKey, configKindOf, configDiffers } from './osIdentity.js';   // v3.62(실제 OS 2단계): 판정 코어
@@ -214,7 +215,7 @@ export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now
     if (t != null) add('toolsKnown');
     if (t === true) add('tools112');
     // 20회차: REST 폴백 행(엣지 REST 포함)은 Tools 보고 · 제품 정보 · 구성을 읽지 않는다 — 그 VM 은 보고 칸에 넣지 않고 따로 센다(0 이 아니다).
-    const restRow = r.collectSource === 'rest' || r.collectMethod === 'rest';
+    const restRow = restCollected(r);
     if (restRow) {
       add('restVms');
       r.noDetail.restFallback += 1; noDetail.restFallback += 1;
@@ -428,6 +429,28 @@ export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now
 function verRank(id) { return [id.major ?? -1, id.minor ?? -1, id.build ?? -1]; }
 function rankCmp(a, b) { for (let i = 0; i < 3; i += 1) if (a[i] !== b[i]) return b[i] - a[i]; return 0; }
 const zeroStatus = () => Object.fromEntries(LIFE_STATUS.map((k) => [k, 0]));
+/**
+ * 4단계(v3.71 — Summary 실제 OS 합계): 분류 입력에 자원(alloc: { vcpu, memMB, diskGB } — 못 읽은 칸은 null)이 있으면 종류 · 버전 · 미분류 · 합계에 더한다.
+ * 못 읽은 값은 0 으로 채우지 않고 따로 센다(summaryAllocText.allocCell 규약). 자원이 없는 입력(점검 카드)은 출력 모양이 예전 그대로다.
+ */
+const zeroAlloc = () => ({ vcpu: 0, memMB: 0, diskGB: 0, vcpuUnknown: 0, memUnknown: 0, diskUnknown: 0 });
+function addAlloc(acc, al) {
+  if (!al) return;
+  const one = (v, k, u) => { if (typeof v === 'number' && Number.isFinite(v)) acc[k] += v; else acc[u] += 1; };
+  one(al.vcpu, 'vcpu', 'vcpuUnknown'); one(al.memMB, 'memMB', 'memUnknown'); one(al.diskGB, 'diskGB', 'diskUnknown');
+}
+/** 내부 합 둘을 더한다(상한 생략분 합 — v3.71). */
+function mergeAlloc(acc, b) {
+  for (const k of ['vcpu', 'memMB', 'diskGB', 'vcpuUnknown', 'memUnknown', 'diskUnknown']) acc[k] += b[k] || 0;
+}
+/** 합 → 출력(메모리는 GB · 그 칸을 하나도 못 읽었으면 null). */
+export function allocOut(a, n) {
+  if (!a) return undefined;
+  const v = (sum, unk) => (n > 0 && unk >= n ? null : sum);
+  const mem = v(a.memMB, a.memUnknown);
+  return { vcpu: v(a.vcpu, a.vcpuUnknown), ramGB: mem == null ? null : Math.round((mem / 1024) * 10) / 10, diskGB: v(Math.round(a.diskGB), a.diskUnknown),
+    vcpuUnknown: a.vcpuUnknown, ramUnknown: a.memUnknown, diskUnknown: a.diskUnknown };
+}
 /** 함대 마이너를 받아들이는 폭 — 표의 최신보다 이만큼 앞선 마이너까지(그 너머는 시험판 · 잘못된 보고로 본다 · 5축 점검 C-3 · B-4 · B2-N5). */
 const FLEET_AHEAD_MAX = 1;
 /** 함대 마이너를 받아들이려면 그 마이너를 보고한 정식판 일반 VM 이 이만큼 있어야 한다(VM 한 대의 보고가 같은 주 버전 전체를 흔들지 않게 · C2-4). */
@@ -440,7 +463,12 @@ const FLEET_MIN_VMS = 2;
  * 설정값과 다름은 설정값을 못 읽었거나 비교할 수 없으면 configUnread 로 따로 센다(같다 · 다르다로 단정하지 않는다).
  * 행의 기한은 기준 표 사실(lifecycleFacts), 설명은 VM 마다 판정한 설명의 (상태, 설명)별 대수다 — 행 대표 판정은 두지 않는다(반증 7회차 구조 재설계).
  */
-export function buildClassify(entries, now = Date.now(), { noteMax = NOTE_MAX } = {}) {
+/**
+ * VM 마다의 지원 상태 판정 함수를 만든다 — 함대 최신 마이너(entries 에서 본 것)를 반영한 lifecycleOf(판정 기억 포함).
+ * buildClassify 와 4단계 VM 목록(osActual.buildOsActualVms)이 **같은 함수**를 쓴다(판정 한 벌 — 목록의 상태와 합계의 상태가 어긋나지 않게).
+ * @returns {(id:object)=>object}
+ */
+export function makeLifeOf(entries, now = Date.now()) {
   // 함대에서 본 가장 높은 마이너(종류 · 주 버전별) — 기준 표가 만들어진 뒤 나온 마이너가 보이면 그것이 최신이다(osLifecycle.js).
   //   시험판 · 템플릿 · 어플라이언스 보고는 빼고, 표의 최신보다 FLEET_AHEAD_MAX 넘게 앞선 값은 받지 않는다(이상값 하나가 같은 주 버전 전체를 흔들지 않게).
   const seen = new Map();   // 종류 · 주 · 마이너 → 보고한 정식판 일반 VM 수
@@ -466,19 +494,35 @@ export function buildClassify(entries, now = Date.now(), { noteMax = NOTE_MAX } 
     if (!lifeMemo.has(key)) lifeMemo.set(key, lifecycleOf(id, { now, fleetMaxMinor: fleetOf(id) }));
     return lifeMemo.get(key);
   };
+  lifeOf.fleetOf = fleetOf;
+  return lifeOf;
+}
+
+/**
+ * @param {object[]} entries 판정할 VM 들
+ * @param {{ noteMax?:number, fleetEntries?:object[] }} [o] fleetEntries — 함대 최신 마이너를 볼 VM 집합(v3.71 반증 B: Summary 합계와 VM 목록이 **같은 범위 전체**로
+ *   보게 — 주지 않으면 entries). 고른 법인 · 성격 · 전원 필터가 '최신 마이너 아님' 판정을 바꾸지 않게 한다.
+ */
+export function buildClassify(entries, now = Date.now(), { noteMax = NOTE_MAX, fleetEntries = null } = {}) {
+  const lifeOf = makeLifeOf(Array.isArray(fleetEntries) ? fleetEntries : entries, now);
+  const fleetOf = lifeOf.fleetOf;
   const kinds = new Map();
   const unclassified = new Map();
   const summary = { ...zeroStatus(), appliance: 0, unclassified: 0, vms: 0, old: 0, ageUnknown: 0 };
-  for (const { id, on, appliance, managed, diff, old, ageUnknown } of entries) {
+  const withAlloc = entries.some((e) => e && e.alloc);
+  const sumAll = withAlloc ? zeroAlloc() : null;
+  for (const { id, on, appliance, managed, diff, old, ageUnknown, alloc } of entries) {
     summary.vms += 1;
+    if (sumAll) addAlloc(sumAll, alloc);
     if (old) summary.old += 1;
     if (ageUnknown) summary.ageUnknown += 1;
     if (appliance) summary.appliance += 1;
     if (!id.kind) {
       if (!appliance) summary.unclassified += 1;
       const key = JSON.stringify([id.kindName, id.version ?? '']);
-      const u = unclassified.get(key) || { key, name: id.kindName, version: id.version, family: id.family, count: 0, poweredOn: 0, appliance: 0, old: 0, ageUnknown: 0, reported: new Map() };
+      const u = unclassified.get(key) || { key, name: id.kindName, version: id.version, family: id.family, count: 0, poweredOn: 0, appliance: 0, old: 0, ageUnknown: 0, reported: new Map(), alloc: withAlloc ? zeroAlloc() : null };
       u.count += 1; if (on) u.poweredOn += 1; if (appliance) u.appliance += 1; if (old) u.old += 1; if (ageUnknown) u.ageUnknown += 1;
+      if (u.alloc) addAlloc(u.alloc, alloc);
       bump(u.reported, id.reported, 1);
       unclassified.set(key, u);
       continue;
@@ -486,7 +530,7 @@ export function buildClassify(entries, now = Date.now(), { noteMax = NOTE_MAX } 
     const life = lifeOf(id);
     let k = kinds.get(id.kind);
     if (!k) {
-      k = { kind: id.kind, name: id.kindName, family: id.family, count: 0, poweredOn: 0, appliance: 0, managed: 0, configDiff: 0, configUnread: 0, old: 0, ageUnknown: 0, status: zeroStatus(), versions: new Map() };
+      k = { kind: id.kind, name: id.kindName, family: id.family, count: 0, poweredOn: 0, appliance: 0, managed: 0, configDiff: 0, configUnread: 0, old: 0, ageUnknown: 0, status: zeroStatus(), versions: new Map(), alloc: withAlloc ? zeroAlloc() : null };
       kinds.set(id.kind, k);
     }
     const vkey = id.version ?? '';
@@ -494,7 +538,7 @@ export function buildClassify(entries, now = Date.now(), { noteMax = NOTE_MAX } 
     if (!v) {
       v = {
         version: id.version, rank: verRank(id), sample: id, count: 0, poweredOn: 0, appliance: 0, managed: 0, configDiff: 0, configUnread: 0, els: 0, old: 0, ageUnknown: 0,
-        status: zeroStatus(), notes: new Map(), points: new Map(), editions: new Map(),
+        status: zeroStatus(), notes: new Map(), points: new Map(), editions: new Map(), alloc: withAlloc ? zeroAlloc() : null,
       };
       k.versions.set(vkey, v);
     }
@@ -506,6 +550,7 @@ export function buildClassify(entries, now = Date.now(), { noteMax = NOTE_MAX } 
     }
     for (const o of [k, v]) {
       o.count += 1;
+      if (o.alloc) addAlloc(o.alloc, alloc);
       if (on) o.poweredOn += 1;
       if (managed) o.managed += 1;
       if (old) o.old += 1;
@@ -529,6 +574,7 @@ export function buildClassify(entries, now = Date.now(), { noteMax = NOTE_MAX } 
     return {
       kind: k.kind, name: k.name, family: k.family, count: k.count, poweredOn: k.poweredOn, appliance: k.appliance, managed: k.managed,
       configDiff: k.configDiff, configUnread: k.configUnread, old: k.old, ageUnknown: k.ageUnknown, status: k.status,
+      ...(k.alloc ? { alloc: allocOut(k.alloc, k.count) } : {}),
       versions: vers.map((v) => {
         // 행은 두 가지만 싣는다(반증 1~7회차 구조 재설계 — '행 대표 판정' 하나로 상태가 섞인 행을 설명하면 대표를 고치는 방식마다 설명이 배지와 어긋났다):
         //   ① 기준 표 사실(lifecycleFacts — 같은 종류 · 버전이면 VM 과 무관) ② VM 마다 판정한 설명을 (상태, 설명)별 대수로(notes — 늘 실제 판정과 같다).
@@ -539,6 +585,7 @@ export function buildClassify(entries, now = Date.now(), { noteMax = NOTE_MAX } 
           els: v.els, old: v.old, ageUnknown: v.ageUnknown, status: v.status,
           end: f.end, extEnd: f.extEnd, ext: f.ext, latest: f.latest, latestFrom: f.latestFrom, grade: f.grade, state: f.state,
           ...(f.editionEnds ? { editionEnds: f.editionEnds } : {}),
+          ...(v.alloc ? { alloc: allocOut(v.alloc, v.count) } : {}),
           notes: notes.slice(0, noteMax), notesOmitted: Math.max(0, notes.length - noteMax),
         };
         putTop(o, 'points', v.points); putTop(o, 'editions', v.editions);
@@ -547,6 +594,26 @@ export function buildClassify(entries, now = Date.now(), { noteMax = NOTE_MAX } 
       versionsOmitted: Math.max(0, all.length - KIND_VER_MAX),
     };
   });
-  const un = topList(unclassified, UNCLASSIFIED_MAX, (u) => putTop({ name: u.name, version: u.version, family: u.family, count: u.count, poweredOn: u.poweredOn, appliance: u.appliance, old: u.old, ageUnknown: u.ageUnknown }, 'reported', u.reported));
-  return { asOf: LIFECYCLE_AS_OF, summary, kinds: kindsOut, kindsOmitted: Math.max(0, kindAll.length - KIND_MAX), unclassified: un.items, unclassifiedOmitted: un.omitted };
+  const un = topList(unclassified, UNCLASSIFIED_MAX, (u) => putTop({ name: u.name, version: u.version, family: u.family, count: u.count, poweredOn: u.poweredOn, appliance: u.appliance, old: u.old, ageUnknown: u.ageUnknown,
+    ...(u.alloc ? { alloc: allocOut(u.alloc, u.count) } : {}) }, 'reported', u.reported));
+  // v3.71(반증 A — 4단계): 상한(종류 KIND_MAX · 분류 못 한 이름 UNCLASSIFIED_MAX)으로 목록에서 잘린 것의 **합** — 표의 행 합이 합계와 같게(조용히 빠지지 않게).
+  //   버전 행 상한(KIND_VER_MAX)은 종류 행 수 · 자원이 이미 전부라 합에 빠짐이 없다.
+  const restKinds = kindAll.slice(KIND_MAX);
+  const restUn = [...unclassified.values()].sort((a, b) => b.count - a.count || String(a.key).localeCompare(String(b.key))).slice(UNCLASSIFIED_MAX);
+  let omitted = null;
+  if (restKinds.length || restUn.length) {
+    const st = zeroStatus(); const al = withAlloc ? zeroAlloc() : null;
+    let count = 0; let configDiff = 0; let configUnread = 0; let appliance = 0;
+    for (const k of restKinds) {
+      count += k.count; configDiff += k.configDiff; configUnread += k.configUnread; appliance += k.appliance;
+      for (const [x, c] of Object.entries(k.status)) st[x] += c;
+      if (al && k.alloc) mergeAlloc(al, k.alloc);
+    }
+    for (const u of restUn) { count += u.count; appliance += u.appliance; if (al && u.alloc) mergeAlloc(al, u.alloc); }
+    omitted = { kinds: restKinds.length, names: restUn.length, count, configDiff, configUnread, appliance, status: st, ...(al ? { alloc: allocOut(al, count) } : {}) };
+  }
+  return { asOf: LIFECYCLE_AS_OF, summary: sumAll ? { ...summary, alloc: allocOut(sumAll, summary.vms) } : summary, kinds: kindsOut, kindsOmitted: Math.max(0, kindAll.length - KIND_MAX), unclassified: un.items, unclassifiedOmitted: un.omitted,
+    ...(omitted ? { omitted } : {}),
+    // v3.71(5축 2회차 N4): 분류 못 한 이름의 가짓수(버전과 무관 — '그 밖의 종류 N가지' 의 N 이 이름 · 버전 쌍으로 부풀지 않게). 자원이 있는 입력(Summary)만.
+    ...(withAlloc ? { unclassifiedNames: new Set([...unclassified.values()].map((u) => u.name)).size } : {}) };
 }
