@@ -24,6 +24,28 @@ const r1 = (v) => (v == null ? null : Math.round(v * 10) / 10);
 const r3 = (v) => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v * 1000) / 1000 : null);
 export const hostKeyOf = (corp, name) => `${corp}|${lc(name)}`;
 
+// ── 8차 보강 C1 · C5: 판정 · 집계는 생성기 하나 — 동기 판(시험 · 작은 호출)과 시간 기준 양보 판(라우트 — createYielder)이 같은 코드를 돈다 ──
+const CHECK_EVERY = 511;   // 512 구성원마다 양보 여부를 본다(실제 양보는 yielder 가 시간으로 정한다)
+function runSync(it) { let r = it.next(); while (!r.done) r = it.next(); return r.value; }
+async function runAsync(it, yielder) { let r = it.next(); while (!r.done) { if (yielder) await yielder(); r = it.next(); } return r.value; }
+function deepFreeze(o) { if (o && typeof o === 'object' && !Object.isFrozen(o)) { Object.freeze(o); for (const v of Object.values(o)) deepFreeze(v); } return o; }
+/**
+ * 판정 core(순수 · 판본과 무관): 법인별 색인 + 구성원마다 resolveMember. 라우트는 (스냅샷 세대 · 저장소 rev · 입력 세대)마다 한 번 만들어
+ * 관리자 · 운영자 · 범위 계정 판본이 같이 쓴다(8차 보강 C1 — 예전에는 판본마다 전부 다시 판정했다).
+ */
+function* buildCoreGen({ members = [], map, pins = {}, bmFolderOf = null, bmFolderUnread = false } = {}) {
+  const idx = buildIndex(map);
+  // bmFolderOf(v2.987): 베어메탈 키 → 물리서버 폴더 경로(미분류 '' · 모름 undefined). 없으면(null) 물리서버 폴더 규칙을 건너뛴다.
+  // bmFolderUnread(8차 F1): 물리서버 폴더 저장소를 못 읽음 — 그 규칙이 있는 법인의 베어메탈 판정은 '확인 안 됨'(resolve.js).
+  const ctx = { tagCategory: map?.settings?.tagCategory || '', bmFolderOf, bmFolderUnread };
+  const resolved = new Map();          // key → r (전 구성원 — 유령 판정은 범위와 무관한 전체 집합으로)
+  let tick = 0;
+  for (const m of members) { if ((++tick & CHECK_EVERY) === 0) yield; resolved.set(m.key, resolveMember(m, idx, ctx, pins)); }
+  return { idx, resolved };
+}
+export function buildCore(input = {}) { return runSync(buildCoreGen(input)); }
+export function buildCoreAsync(input = {}, yielder = null) { return runAsync(buildCoreGen(input), yielder); }
+
 function emptyStat() {
   return {
     n: { vm: 0, bm: 0, total: 0 }, power: { on: 0, off: 0, unknown: 0 }, agg: emptyAgg(),
@@ -82,14 +104,13 @@ function finishStat(st, hostByKey) {
  *          corpNames:Map, scanEntries?:Map, adminView?:boolean, queueMembers?:object[]|null}} input
  *   queueMembers — members 와 같은 구성원을 큐에 실을 순서로 준 것(없으면 members 순서). 판정 · 집계에는 쓰지 않는다.
  */
-export function buildInventory({ members = [], map, pins = {}, hostByKey = new Map(), allowed = null, unreadCorps = new Set(), bmBlocked = false, bmHeldKeys = null, uuidUnreadCorps = new Set(), corpHold = new Map(), snapInitial = false, corpNames = new Map(), scanEntries = new Map(), adminView = true, knownCorps = null, bmFolderOf = null, bmFolderUnread = false, queueMembers = null } = {}) {
-  const idx = buildIndex(map);
-  // bmFolderOf(v2.987): 베어메탈 키 → 물리서버 폴더 경로(미분류 '' · 모름 undefined). 없으면(null) 물리서버 폴더 규칙을 건너뛴다.
-  // bmFolderUnread(8차 F1): 물리서버 폴더 저장소를 못 읽음 — 그 규칙이 있는 법인의 베어메탈 판정은 '확인 안 됨'(resolve.js).
-  const ctx = { tagCategory: map?.settings?.tagCategory || '', bmFolderOf, bmFolderUnread };
+function* buildInventoryGen({ members = [], map, pins = {}, hostByKey = new Map(), allowed = null, unreadCorps = new Set(), bmBlocked = false, bmHeldKeys = null, uuidUnreadCorps = new Set(), corpHold = new Map(), snapInitial = false, corpNames = new Map(), scanEntries = new Map(), adminView = true, knownCorps = null, bmFolderOf = null, bmFolderUnread = false, queueMembers = null, core = null } = {}) {
+  // 8차 보강 C1: 판정(색인 · 구성원마다 resolveMember)은 판본(범위 · 관리자)과 무관하다 — 라우트가 판본 밖에서 한 번 만든 core 를 넘기면 그대로 쓴다.
+  const { idx, resolved } = core || (yield* buildCoreGen({ members, map, pins, bmFolderOf, bmFolderUnread }));
   const inScope = (vc) => (allowed ? !!vc && allowed.has(vc) : true);
-  const resolved = new Map();          // key → r (전 구성원 — 유령 판정은 범위와 무관한 전체 집합으로)
-  for (const m of members) resolved.set(m.key, resolveMember(m, idx, ctx, pins));
+  // 8차 보강 C3: 구성원이 없는 서비스 · 전역의 집계는 모두 같다 — 한 번 만들어 같이 쓴다(9,000 서비스면 finishStat 9,000번이었다). 고치면 던지게 얼린다.
+  const EMPTY = deepFreeze(finishStat(emptyStat(), hostByKey));
+  let tick = 0;
 
   const svcStat = new Map();           // serviceId → stat
   const unStat = new Map();            // corp → stat (미지정)
@@ -97,6 +118,7 @@ export function buildInventory({ members = [], map, pins = {}, hostByKey = new M
   // 8차 보강 D7: 범위 안 '확인 안 됨' 구성원의 원인별 수 — 오류 원문(sourceErrors)을 받지 않는 계정도 화면 띠로 이유를 안다
   const uncheckedBy = {};
   for (const m of scoped) {
+    if ((++tick & CHECK_EVERY) === 0) yield;   // 8차 보강 C5: 시간 기준 양보 지점(비동기 판에서만 실제로 양보)
     const r = resolved.get(m.key);
     if (r.unchecked) { const by = r.uncheckedBy || 'other'; uncheckedBy[by] = (uncheckedBy[by] || 0) + 1; }
     const k = r.serviceId || null;
@@ -126,8 +148,9 @@ export function buildInventory({ members = [], map, pins = {}, hostByKey = new M
       orphan: knownCorps ? !knownCorps.has(vc) : false,
     });
     for (const s of c.services) {
-      services.push({ ...s, corp: vc, stat: finishStat(svcStat.get(s.id) || emptyStat(), hostByKey) });
+      services.push({ ...s, corp: vc, stat: svcStat.has(s.id) ? finishStat(svcStat.get(s.id), hostByKey) : EMPTY });
     }
+    yield;
   }
   const noCorp = !allowed && unStat.has('') ? finishStat(unStat.get(''), hostByKey) : null;
 
@@ -135,6 +158,7 @@ export function buildInventory({ members = [], map, pins = {}, hostByKey = new M
   const globalById = new Map((map?.globals || []).map((g) => [g.id, g]));
   const gStat = new Map(); const gCells = new Map();
   for (const m of scoped) {
+    if ((++tick & CHECK_EVERY) === 0) yield;
     const r = resolved.get(m.key);
     if (!r.serviceId) continue;
     const s = idx.get(m.corp)?.svcById.get(r.serviceId);
@@ -148,11 +172,14 @@ export function buildInventory({ members = [], map, pins = {}, hostByKey = new M
   // 8차 보강 D2: 연결된 법인 **전부**에 칸을 만든다 — 구성원이 0 인 법인도(지금 못 읽음 · 첫 수집 전 · 꺼짐이면 그 표지와 함께). 예전에는 구성원이 있는
   //   법인만 칸이 있어, 못 읽은 법인 · 수집 전 법인이 표지 없이 합계에서 빠졌다(부분 합 — '못 읽은 값은 0 이 아니다').
   const holdOf = (vc) => ({ stale: unreadCorps.has(vc), ...(corpHold.get(vc) ? { held: corpHold.get(vc) } : {}) });
+  // 8차 보강 C2: 서비스를 전역별로 한 번만 묶는다(예전: 전역마다 전 서비스 filter — 200 × 9,000)
+  const byGlobal = new Map();
+  for (const s of services) if (s.globalId) { const l = byGlobal.get(s.globalId); if (l) l.push(s); else byGlobal.set(s.globalId, [s]); }
   const globals = (map?.globals || []).map((g) => {
-    const linked = services.filter((s) => s.globalId === g.id);
+    const linked = byGlobal.get(g.id) || [];
     const gCorps = [...new Set(linked.map((s) => s.corp))].sort();
     const partial = { stale: gCorps.filter((vc) => unreadCorps.has(vc)).length, held: gCorps.filter((vc) => corpHold.has(vc)).length };
-    return { ...g, corps: gCorps, services: linked.map((s) => ({ id: s.id, corp: s.corp, name: s.name, owner: s.owner })), stat: finishStat(gStat.get(g.id) || emptyStat(), hostByKey), partial };
+    return { ...g, corps: gCorps, services: linked.map((s) => ({ id: s.id, corp: s.corp, name: s.name, owner: s.owner })), stat: gStat.has(g.id) ? finishStat(gStat.get(g.id), hostByKey) : EMPTY, partial };
   });
   const cells = {};
   const cellOf = (vc, f) => ({ n: f.n.total, vm: f.n.vm, bm: f.n.bm, faults: f.faults.member + f.faults.host, faultsUnknown: f.faults.memberUnknown + f.faults.hostUnknown, ...holdOf(vc), alloc: f.alloc, usage: { cpu: f.usage.cpu, mem: f.usage.mem, unread: f.usage.unread, stale: f.usage.stale, cpuUsed: f.usage.cpuUsed, cpuTotal: f.usage.cpuTotal }, backup: f.backup, hosts: f.hosts });
@@ -170,15 +197,21 @@ export function buildInventory({ members = [], map, pins = {}, hostByKey = new M
 
   // queueMembers(v2.990): **같은 구성원**을 큐에 실을 순서로(가린 판본 — 보이는 이름 → 보이는 키). 큐 순회는 구성원마다 독립이라 순서 · 표본(앞 N건)만 달라진다.
   //   판정(resolved) · 집계는 위에서 members 순서 그대로 끝냈다 — 판본마다 판정이 달라지지 않는다.
-  return { resolved, corps, services, noCorp, uncheckedBy, global: { globals, cells, unlinked }, queues: buildQueues({ members: queueMembers || members, resolved, pins, allowed, unreadCorps, bmBlocked, bmHeldKeys, uuidUnreadCorps, corpHold, snapInitial, idx, scanEntries, adminView, knownCorps }) };
+  yield;
+  return { resolved, corps, services, noCorp, uncheckedBy, emptyStat: EMPTY, global: { globals, cells, unlinked }, queues: yield* buildQueuesGen({ members: queueMembers || members, resolved, pins, allowed, unreadCorps, bmBlocked, bmHeldKeys, uuidUnreadCorps, corpHold, snapInitial, idx, scanEntries, adminView, knownCorps }) };
 }
+
+/** 동기 판(시험 · 작은 호출). 입력 · 결과는 예전과 같다(core 를 주면 판정을 다시 하지 않는다). */
+export function buildInventory(input = {}) { return runSync(buildInventoryGen(input)); }
+/** 시간 기준 양보 판(라우트) — yielder 는 util/timeSlice.js createYielder(15ms 조각). */
+export function buildInventoryAsync(input = {}, yielder = null) { return runAsync(buildInventoryGen(input), yielder); }
 
 /**
  * 운영 큐(순수): 미지정 출처별 묶음 · 매핑 안 된 값 · 드리프트 · 고정 법인 불일치 · 불필요한 고정 · 유령 키(판정 보류 포함).
  * ⚠ 유령 판정은 **읽지 못한 출처를 막는다**(4차 반증 5): 그 법인 vCenter 를 지금 못 읽거나(unreadCorps) 베어메탈 출처를 못 읽으면
  *   (bmBlocked — 등록부 손상·엣지 만료 등) 그 고정은 유령이 아니라 '판정 보류' 다. v2.783 P-B3 와 같은 사고 유형.
  */
-export function buildQueues({ members = [], resolved, pins = {}, allowed = null, unreadCorps = new Set(), bmBlocked = false, bmHeldKeys = null, uuidUnreadCorps = new Set(), corpHold = new Map(), snapInitial = false, idx, scanEntries = new Map(), adminView = true, knownCorps = null }) {
+function* buildQueuesGen({ members = [], resolved, pins = {}, allowed = null, unreadCorps = new Set(), bmBlocked = false, bmHeldKeys = null, uuidUnreadCorps = new Set(), corpHold = new Map(), snapInitial = false, idx, scanEntries = new Map(), adminView = true, knownCorps = null }) {
   const inScope = (vc) => (allowed ? !!vc && allowed.has(vc) : true);
   const groups = new Map();
   const unmapped = new Map();
@@ -190,7 +223,10 @@ export function buildQueues({ members = [], resolved, pins = {}, allowed = null,
   const keyCorps = new Map();
   const addKeyCorp = (k, c) => { if (!k || !c) return; if (!keyCorps.has(k)) keyCorps.set(k, new Set()); keyCorps.get(k).add(c); };
   for (const m of members) { if (!m.corp) continue; addKeyCorp(m.key, m.corp); for (const a of m.aliasKeys || []) addKeyCorp(a, m.corp); }
+  let tick = 0;
+  yield;
   for (const m of members) {
+    if ((++tick & CHECK_EVERY) === 0) yield;
     if (!inScope(m.corp)) continue;
     const r = resolved.get(m.key);
     // 법인 귀속을 모르는 구성원(corp '')은 '법인이 바뀌었다' 고 단정하지 않는다(7차 반증 4 — 귀속 판정 오류 동안 모든 베어메탈 고정이 지우기 버튼과 함께 떴다).
@@ -275,8 +311,12 @@ export function buildQueues({ members = [], resolved, pins = {}, allowed = null,
   // instanceUuid 를 **일부** VM 만 못 읽는 법인(그 VM 은 moref 키로 내려왔다 — 접근 불가 VM·엣지가 보낸 형식 오류 등)의 iu: 고정은 그 VM 의 것일 수 있다(7차 반증 2)
   const morefCorps = new Set(); for (const m of members) if (m.kind === 'vm' && m.corp && m.keyKind === 'moref') morefCorps.add(m.corp);
   const ghosts = []; const held = []; const orphaned = [];
-  for (const [k, rec] of Object.entries(pins || {})) {
-    if (live.has(k)) continue;
+  yield;
+  const P = pins || {};
+  for (const k in P) {   // 8차 보강 C5: Object.entries(5만 건 배열)를 만들지 않고 순회 · 양보 지점
+    if ((++tick & CHECK_EVERY) === 0) yield;
+    if (!Object.hasOwn(P, k) || live.has(k)) continue;
+    const rec = P[k];
     for (const [, p] of pinEntries(rec)) {   // 8차 보강(법인별 고정): 기록 안의 법인마다
     if (!inScope(p.corp)) continue;
     // 등록 해제된 vCenter 의 고정 — 유령 정리(법인 쓰기 404)로는 못 지운다. '법인 항목 정리'(corp.purge) 대상으로 따로 센다(5차 반증 R2).
@@ -303,3 +343,4 @@ export function buildQueues({ members = [], resolved, pins = {}, allowed = null,
     drift, mismatch, redundant, ghosts, ghostsHeld: held, orphaned, tagAmbiguous, ruleOverlap, aliasPins, dangling,
   };
 }
+export function buildQueues(input = {}) { return runSync(buildQueuesGen(input)); }
