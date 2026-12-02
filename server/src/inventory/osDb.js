@@ -1,0 +1,195 @@
+/**
+ * inventory/osDb.js — 실제 설치 OS 저장소(실제 OS 3단계 · docs/design/real-os/README.md §4 '저장'). 파일: `os-inventory.db`(dbDir 또는 configDir).
+ *
+ * 표 넷:
+ *   · `vm_os_latest` — VMware Tools 보고(vm.gos — inventory/guestDetail.js)의 **VM 별 최신 1행**. 키 (vCenter, VM 열쇠).
+ *       VM 열쇠는 instanceUuid(있으면) · 없으면 'vm:<vmId>'(osKeyOf 하나). 원문 칸만 둔다 — 종류 · 버전 판정은 읽을 때 판정 코어(osIdentity.js)가 한다
+ *       (판정 결과를 저장하면 코어를 고친 뒤 옛 판정이 남는다 — '판정 코어는 하나').
+ *       꺼진 VM · 보고가 잠시 없는 VM 은 마지막 값과 그 확인 시각(observed_at)을 그대로 둔다. VM 이 지워졌을 때만 지운다(osRecorder.js 정리 규칙).
+ *   · `vm_os_change` — OS 가 **바뀐 때만** 1행(첫 관측은 변경이 아니다). 바뀜 = **확실히 판정된** 새 관측이 기준점(conf_detail — 마지막으로 확실히 판정된 보고의 원문)과
+ *       같은 판정 코어로 읽어 다르다(osRecorder.js confidentId · differentOs). 확실하지 않은 관측(이름 없는 보고 · 제품 이름 없는 Windows · 마이너 단위인데 마이너 없음)은
+ *       기준점을 바꾸지 않는다 — 중간에 끼어도 다음 확실한 관측이 기준점과 비교되므로 변경이 사라지지 않는다(반증 2회차 N1) —
+ *       Tools 판이 바뀌어 칸 모양만 달라진 것(추가 판 칸이 새로 옴 등) · 판정 코어를 고친 것은 변경이 아니다. 커널 · 누적 업데이트 번호(Windows 보고 이름의
+ *       'Build 17763.1879') · 포인트 판(Ubuntu 22.04.4 → 22.04.5) · cpe 도 아니다 — 판정은 확정된 '버전 행' 단위다.
+ *       보관 CHANGE_KEEP_DAYS 일(at 단독 인덱스 + 청크 삭제).
+ *   · `vm_os_guest` — 게스트 조회(osScanner — 게스트 로그인으로 os-release · Win32_OperatingSystem)의 결과. 예전 `os-inventory.json` 맵을 옮긴 것이고
+ *       키는 예전과 같은 vmId 다(조회 대상 선정 · 정리 규칙이 vmId 로 돈다 — 5단계에서 게스트 조회를 다시 짤 때 다시 본다).
+ *   · `os_meta` — 들여온 JSON 의 수정 시각 등.
+ *
+ * 왜 동기(DatabaseSync)로 바로 여는가: 게스트 조회 저장소(osStore.js)의 API 가 동기이고, 종료 직전 저장(registerExitFlush)도 동기여야 한다.
+ *   node:sqlite 는 createRequire 로 읽는다(없는 런타임이면 null — 저장소는 JSON 으로 돈다 · 기록기는 '사용 불가' 를 말한다).
+ * 규약(docs/rules/perf-db.md): '키별 최신값' 은 최신 전용 표 + 관측 시각이 클 때만 갱신 · 쓰기는 트랜잭션으로 묶는다 · 정리는 청크 + 양보 ·
+ *   잠금으로 못 열면 래치하지 않고 잠시 뒤 다시(createLockRetry) · 파일 권한 0600(openSqlite).
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { config } from '../config.js';
+import { openSqlite, createLockRetry } from '../util/sqliteOpen.js';
+
+export const FILE = () => path.join(config.dbDir || config.configDir, 'os-inventory.db');
+/** 변경 이력 보관(일). OS 변경은 드물다(VM 당 몇 년에 몇 번) — 3년. */
+export const CHANGE_KEEP_DAYS = 1095;
+/** 원문 칸 상한(guestDetail.js VALUE_MAX 와 같다 — 이미 그 상한으로 잘려 온다. 여기서는 다시 지킨다). */
+const TEXT_MAX = 256;
+
+const lockRetry = createLockRetry();
+let _x = null;       // { db, st }
+let _tried = false;  // 잠금이 아닌 이유로 실패했다(래치) — 이 프로세스에서는 다시 열지 않는다
+let _err = '';
+
+let _sqlite;
+function sqliteMod() {
+  if (_sqlite !== undefined) return _sqlite;
+  try { _sqlite = createRequire(import.meta.url)('node:sqlite'); } catch { _sqlite = null; }
+  return _sqlite;
+}
+
+/** 글자 칸 정리 — 글자가 아니면 null · 상한. */
+export function t(v, n = TEXT_MAX) {
+  if (typeof v !== 'string') return null;
+  const s = v.length > n ? v.slice(0, n) : v;
+  return s === '' ? null : s;
+}
+/** 정수 시각 · 수 — 유한한 수가 아니면 null. */
+export function ms(v) { return typeof v === 'number' && Number.isFinite(v) ? Math.trunc(v) : null; }
+
+/**
+ * VM 열쇠 — instanceUuid 가 있으면 그것, 없으면 'vm:<vmId>'. 둘 다 없으면 null(기록하지 않는다).
+ * instanceUuid 는 수집기가 64자로 자른다(vcenter/soapClient.js). 'vm:' 로 시작하는 값은 UUID 가 아니다(형식이 다르다).
+ */
+export function osKeyOf(vm) {
+  const u = typeof vm?.instanceUuid === 'string' ? vm.instanceUuid.trim().slice(0, 64) : '';
+  if (u && !u.startsWith('vm:')) return u;
+  const id = vm?.id;
+  return id == null || id === '' ? null : `vm:${String(id).slice(0, 200)}`;
+}
+
+function schema(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS vm_os_latest (
+      vc TEXT NOT NULL, vkey TEXT NOT NULL,
+      vm_id TEXT, vm_name TEXT,
+      family_name TEXT, distro_name TEXT, distro_ver TEXT, distro_addl TEXT, pretty TEXT,
+      kernel TEXT, build TEXT, arch TEXT, bitness TEXT, cpe TEXT,
+      parse TEXT,                       -- 'ok' | 'partial'(guestDetail.js parse — 그 밖은 기록하지 않는다)
+      vapp_name TEXT, vapp_vendor TEXT, vapp_version TEXT,
+      sig TEXT NOT NULL,                -- 원문 열쇠(osSigOf — 커널 · cpe 제외 · 같으면 다시 판정하지 않는다)
+      conf_detail TEXT,                 -- 기준점: 마지막으로 '확실히 판정된' 보고의 원문 칸(JSON — 판정 결과가 아니다 · osRecorder.js confidentId)
+      conf_at INTEGER,                  -- 기준점 관측 시각
+      since_at INTEGER NOT NULL,        -- 지금 OS 를 처음 본 관측 시각(기준점이 바뀐 관측 · 확실한 판정이 아직 없으면 첫 관측)
+      observed_at INTEGER NOT NULL,     -- 마지막 관측 시각(vm.gos.at — 이보다 큰 관측만 반영한다)
+      written_at INTEGER NOT NULL,      -- 이 행을 마지막으로 쓴 시각(이 프로세스 시계)
+      PRIMARY KEY (vc, vkey)
+    );
+    CREATE INDEX IF NOT EXISTS idx_os_latest_vm ON vm_os_latest(vm_id);
+    CREATE TABLE IF NOT EXISTS vm_os_change (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      vc TEXT NOT NULL, vkey TEXT NOT NULL, src TEXT NOT NULL,   -- 'tools' | 'guest'
+      vm_id TEXT, vm_name TEXT,
+      at INTEGER NOT NULL,              -- 바뀐 것을 본 관측 시각
+      prev_at INTEGER,                  -- 바뀌기 전 OS 를 마지막으로 **확실히** 본 관측 시각(기준점 conf_at — 바뀐 때는 prev_at 과 at 사이 어딘가)
+      from_text TEXT, to_text TEXT,     -- 화면용 한 줄(보고된 이름 그대로)
+      from_label TEXT, to_label TEXT    -- 판정 열쇠(osRecorder.js idLabel — 종류 · 버전 행 · 에디션)
+    );
+    CREATE INDEX IF NOT EXISTS idx_os_change_at ON vm_os_change(at);
+    CREATE INDEX IF NOT EXISTS idx_os_change_vm ON vm_os_change(vc, vkey, at);
+    CREATE TABLE IF NOT EXISTS vm_os_guest (
+      vm_id TEXT PRIMARY KEY,
+      vc TEXT, vkey TEXT, vm_name TEXT, host TEXT, cluster TEXT, esxi_guest_os TEXT,
+      os TEXT, os_id TEXT, os_version TEXT, family TEXT, kernel TEXT,
+      mismatch INTEGER NOT NULL DEFAULT 0, error TEXT,
+      at INTEGER, ok_at INTEGER, error_at INTEGER
+    );
+    CREATE TABLE IF NOT EXISTS os_meta (k TEXT PRIMARY KEY, v TEXT);`);
+}
+
+/** 표에 없는 칸을 더한다(CREATE TABLE IF NOT EXISTS 는 이미 있는 표를 고치지 않는다 — 칸을 더한 판이 옛 파일을 열면 prepare 가 'no such column' 으로 실패한다). */
+function ensureColumns(db, table, cols) {
+  const have = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name));
+  for (const [name, type] of cols) if (!have.has(name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`);
+}
+
+function prepare(db) {
+  return {
+    latestAll: db.prepare('SELECT vc, vkey, vm_id, vm_name, sig, since_at, observed_at FROM vm_os_latest ORDER BY observed_at'),
+    // conf_detail · conf_at 은 NULL 을 넘기면 그대로 둔다(확실하지 않은 관측은 기준점을 바꾸지 않는다).
+    latestUpsert: db.prepare(`INSERT INTO vm_os_latest (vc, vkey, vm_id, vm_name, family_name, distro_name, distro_ver, distro_addl, pretty, kernel, build, arch, bitness, cpe,
+        parse, vapp_name, vapp_vendor, vapp_version, sig, conf_detail, conf_at, since_at, observed_at, written_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(vc, vkey) DO UPDATE SET vm_id=excluded.vm_id, vm_name=excluded.vm_name, family_name=excluded.family_name, distro_name=excluded.distro_name,
+        distro_ver=excluded.distro_ver, distro_addl=excluded.distro_addl, pretty=excluded.pretty, kernel=excluded.kernel, build=excluded.build, arch=excluded.arch,
+        bitness=excluded.bitness, cpe=excluded.cpe, parse=excluded.parse, vapp_name=excluded.vapp_name, vapp_vendor=excluded.vapp_vendor, vapp_version=excluded.vapp_version,
+        sig=excluded.sig, conf_detail=COALESCE(excluded.conf_detail, vm_os_latest.conf_detail), conf_at=COALESCE(excluded.conf_at, vm_os_latest.conf_at),
+        since_at=excluded.since_at, observed_at=excluded.observed_at, written_at=excluded.written_at
+      WHERE excluded.observed_at > vm_os_latest.observed_at`),
+    latestDel: db.prepare('DELETE FROM vm_os_latest WHERE vc=? AND vkey=?'),
+    latestRekey: db.prepare('UPDATE vm_os_latest SET vkey=?, vm_id=?, vm_name=? WHERE vc=? AND vkey=?'),
+    confOf: db.prepare('SELECT conf_detail, conf_at FROM vm_os_latest WHERE vc=? AND vkey=?'),
+    changeRekey: db.prepare('UPDATE vm_os_change SET vkey=? WHERE vc=? AND vkey=?'),
+    guestOf: db.prepare('SELECT * FROM vm_os_guest WHERE vm_id=?'),
+    latestOf: db.prepare('SELECT * FROM vm_os_latest WHERE vc=? AND vkey=?'),
+    latestOfVc: db.prepare('SELECT * FROM vm_os_latest WHERE vc=?'),
+    changeIns: db.prepare('INSERT INTO vm_os_change (vc, vkey, src, vm_id, vm_name, at, prev_at, from_text, to_text, from_label, to_label) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'),
+    changeOfVm: db.prepare('SELECT * FROM vm_os_change WHERE vc=? AND vkey=? ORDER BY at DESC, id DESC LIMIT ?'),
+    changeSince: db.prepare('SELECT * FROM vm_os_change WHERE at>=? ORDER BY at DESC, id DESC LIMIT ?'),
+    changePrune: db.prepare('DELETE FROM vm_os_change WHERE rowid IN (SELECT rowid FROM vm_os_change WHERE at<? LIMIT ?)'),
+    guestAll: db.prepare('SELECT * FROM vm_os_guest'),
+    guestUpsert: db.prepare(`INSERT INTO vm_os_guest (vm_id, vc, vkey, vm_name, host, cluster, esxi_guest_os, os, os_id, os_version, family, kernel, mismatch, error, at, ok_at, error_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(vm_id) DO UPDATE SET vc=excluded.vc, vkey=excluded.vkey, vm_name=excluded.vm_name, host=excluded.host, cluster=excluded.cluster,
+        esxi_guest_os=excluded.esxi_guest_os, os=excluded.os, os_id=excluded.os_id, os_version=excluded.os_version, family=excluded.family, kernel=excluded.kernel,
+        mismatch=excluded.mismatch, error=excluded.error, at=excluded.at, ok_at=excluded.ok_at, error_at=excluded.error_at`),
+    guestDel: db.prepare('DELETE FROM vm_os_guest WHERE vm_id=?'),
+    guestAtOf: db.prepare('SELECT at FROM vm_os_guest WHERE vm_id=?'),
+    metaGet: db.prepare('SELECT v FROM os_meta WHERE k=?'),
+    metaSet: db.prepare('INSERT INTO os_meta (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v'),
+  };
+}
+
+/**
+ * 연결 { db, st } 또는 null(사용 불가). 동기. 잠금이면 래치하지 않고 잠시 뒤 다시 연다(그동안 null).
+ * 잠금이 아닌 실패(런타임에 node:sqlite 없음 · 파일 손상 · 권한)는 이 프로세스 동안 래치한다 — 매 호출마다 다시 열어 로그를 채우지 않게.
+ */
+export function osDb() {
+  if (_x) return _x;
+  if (_tried || lockRetry.blocked()) return null;
+  const mod = sqliteMod();
+  if (!mod?.DatabaseSync) { _tried = true; _err = '이 Node 런타임에 node:sqlite 가 없습니다'; return null; }
+  let db = null;
+  try {
+    fs.mkdirSync(path.dirname(FILE()), { recursive: true });
+    db = openSqlite(new mod.DatabaseSync(FILE()));
+    schema(db);
+    ensureColumns(db, 'vm_os_latest', [['conf_detail', 'TEXT'], ['conf_at', 'INTEGER']]);
+    _x = { db, st: prepare(db) };
+    lockRetry.ok();
+    _err = '';
+    return _x;
+  } catch (e) {
+    try { db?.close(); } catch { /* 이미 닫힘 */ }
+    if (lockRetry.onFail(e)) { _err = lockRetry.note(); console.warn(`[os-db] ${_err}`); return null; }
+    _tried = true;
+    _err = String(e?.message || e).slice(0, 200);
+    console.warn(`[os-db] 사용 불가(게스트 조회 결과는 JSON 으로 저장합니다): ${_err}`);
+    return null;
+  }
+}
+
+/** 상태 문구(열지 못한 이유) — 열려 있으면 ''. */
+export function osDbError() { return _x ? '' : _err; }
+
+/** 트랜잭션 하나로 fn 을 돈다(던지면 되돌림). */
+export function inTx(x, fn) {
+  x.db.exec('BEGIN');
+  try { const r = fn(); x.db.exec('COMMIT'); return r; } catch (e) { try { x.db.exec('ROLLBACK'); } catch { /* */ } throw e; }
+}
+
+export function metaGet(x, k) { try { return x.st.metaGet.get(k)?.v ?? null; } catch { return null; } }
+export function metaSet(x, k, v) { x.st.metaSet.run(k, String(v)); }
+
+/** 시험용 — 연결을 닫고 상태를 비운다(설정 격리 디렉터리를 바꾼 뒤 다시 열게). */
+export function _resetOsDb() {
+  try { _x?.db.close(); } catch { /* */ }
+  _x = null; _tried = false; _err = ''; lockRetry.ok();
+}

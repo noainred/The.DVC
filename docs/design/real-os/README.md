@@ -92,6 +92,9 @@
 - v3.62.0 — 2단계: 판정 코어(`inventory/osIdentity.js`) · 지원 상태(`inventory/osLifecycle.js` — 기준 표 출처 `lifecycle-sources.md`) · 점검 JSON 판 17(`otherBreakdown` · `classify`) ·
   점검 화면 카드 두 장(`web/src/views/tools/RealOsClassify.jsx`). 기준 표의 공식 원문 상당수는 이 환경의 네트워크에서 열지 못해 확인 등급(official · indirect)을 달았다.
   규칙은 `docs/rules/vcenter.md` (v3.62.0 추가) 절. 다음: 운영 점검 화면의 '원인 미상 분해' 와 '분류하지 못한 이름' 캡처 → 4단계(Summary · Guest OS 화면을 판정 코어 기준으로).
+- v3.66.1 — 점검 카드 소품(칸 판정 하나로 · 원문 줄 문구) · CI 표 폭 측정 작업(ui-fit).
+- v3.69.0 — 3단계(저장): `os-inventory.db`(`inventory/osDb.js` — Tools 보고 최신값 · OS 변경 이력 · 게스트 조회 결과) · 기록기(`inventory/osRecorder.js` — 스냅샷만 읽음 · 중앙 전용) ·
+  `os-inventory.json` 들여오기(원본은 둠). 수집 · 버전 게이트 · 엣지 정제는 1단계(v3.54)에 이미 들어가 있었다. 규칙은 `docs/rules/vcenter.md` (v3.69.0 추가) 절. 다음: 4단계 화면.
 
 ## 9. 2판 시안 — 2026-12-01 실측 기준(컨펌 2026-12-01 · 2단계 v3.62.0 구현)
 
