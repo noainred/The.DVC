@@ -42,6 +42,7 @@ const FULL = {
   vcenters: [
     { id: 'vc1', name: 'vcenter-ap-northeast-01', version: '8.0.3.00300', vms: 12001, templates: 302, poweredOn: 11007, toolsRunning: 10011, toolsUnread: 13, tools112: 9013, detailed: 8017, vapp: 1019, managed: 23, cfgRead: 12303, restVms: 0, mock: true },
     { id: 'vc2', name: 'vcsa-very-long-fqdn-name-01.corp.subsidiary.example.com', version: '7.0.3', vms: 200, templates: 0, poweredOn: 150, toolsRunning: 140, tools112: 120, detailed: 199, vapp: 3, managed: 5, cfgRead: 100, restVms: 0 },
+    { id: 'vc3', name: 'vc-no-inventory', version: null, vms: null, templates: null, poweredOn: null, toolsRunning: null, tools112: null, detailed: null, vapp: null, managed: null, cfgRead: 0, noInventory: true, vcStatus: 'error' },   // 못 읽은 칸은 — · 빈 열쇠(정렬 맨 뒤)
   ],
   samples: [sample(), sample({ familyName: null, distroName: 'Windows', prettyName: 'Windows Server 2022', architecture: 'Some Vendor Specific Architecture Name', distroVersion: '10.0', count: 6060 }),
     sample({ familyName: 'Windows', distroName: 'Windows', count: 5050 }), sample({ distroName: '', familyName: 'Linux', count: 4040 }),
@@ -126,6 +127,7 @@ function audit(t, seat, numHeadMax = 70) {
       const want = right || tab ? WRAP_NUM : WRAP_CELL;
       const ok = sm['white-space'] === want.whiteSpace && sm['word-break'] === want.wordBreak && sm['overflow-wrap'] === want.overflowWrap;
       // 정렬 열쇠 — 수 칸은 보이는 수와 같은 값(빈 칸은 빈 열쇠 → 정렬 맨 뒤), 판 칸은 versionSortKey(반증 4회차: 열쇠를 바꿔도 시험이 몰랐다)
+      if (right && td.sort === undefined) bad.push(`수 칸 '${td.text}' 에 정렬 열쇠(data-sort) 없음 — 글자로 정렬된다`);
       if (right && td.sort !== undefined) {
         const nums = (td.text.match(/\d[\d,]*/g) || []).map((x) => Number(x.replace(/,/g, '')));
         const key = td.sort;
@@ -201,7 +203,10 @@ describe('실제 OS 카드 — 본문 전체를 그려서', () => {
   });
 
   it('표 밖 — KPI · 사유 · 머리 문구 · 보고 시각 · 문서에 없는 키 · 기준 시각 · 분해 격자 상수', () => {
-    for (const s of ['VM · 템플릿', '5,100', 'Tools 보고 있음', '2,000', 'Tools 11.2 이상', '3,000', `${reasonText('notRead', FULL.collect, true)} 15`,
+    for (const [label, value] of [['VM · 템플릿', '5,100'], ['Tools 보고 있음', '2,000'], ['Tools 11.2 이상', '3,000'], ['어플라이언스 제품 정보', '50']]) {
+      expect(html, label).toMatch(new RegExp(`<div class="label">${label}</div><div class="value"[^>]*>${value}</div>`));
+    }
+    for (const s of [`${reasonText('notRead', FULL.collect, true)} 15`,
       'Tools 가 보고한 OS 종류 · 버전(보고 그대로) 5가지 · 상한으로 5가지 생략(파일에도 없음)', '하루 안 1 · 1~7일 2 · 7일 넘음 3', '문서에 없는 키: fooKey(3)', `기준 시각 ${at(FULL.generatedAt)}`]) expect(text, s).toContain(s);
     expect(html).toContain(`minmax(min(100%, ${DIM_TRACK_MIN}px), 1fr)`);
     expect(html).toContain(`padding:8px ${(DIM_CELL_INSET - 2) / 2}px`);

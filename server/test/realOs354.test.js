@@ -586,7 +586,7 @@ test('R3 화면 — vCenter 를 법인이라 부르지 않는다 · 50행 절단
   assert.equal(/법인별 수집 현황|<th className="right">법인<\/th>/.test(jsx), false);
   assert.match(jsx, /vCenter별 수집 현황/);
   // v3.63.1: 표를 SampleTable 로 떼어 냈다 — 펼침 상태를 넘기고 표가 SAMPLE_VIEW 로 자른다(그려서 보는 시험은 web realOsTableFit.test.jsx)
-  assert.match(jsx, /<SampleTable samples=\{data\.samples\} all=\{allSamples\} \/>/); assert.match(jsx, /limit=\{all \? 0 : SAMPLE_VIEW\}/); assert.match(jsx, /모두 보기/);
+  assert.match(jsx, /<SampleTable samples=\{samples\} all=\{allSamples\} \/>/); assert.match(jsx, /const samples = objRows\(data\?\.samples\)/); assert.match(jsx, /limit=\{all \? 0 : SAMPLE_VIEW\}/); assert.match(jsx, /모두 보기/);
   assert.equal(/종류 · 버전 · 개수만 있습니다/.test(jsx), false, '파일에 vCenter 이름 · 오류 문구도 있다');
   assert.match(jsx, /수집 상태와 오류 문구/);
   assert.equal(pct(5849, 5850), '>99%'); assert.equal(pct(1, 5850), '<1%'); assert.equal(pct(0, 5850), '0%'); assert.equal(pct(5850, 5850), '100%'); assert.equal(pct(1, 2), '50%');
