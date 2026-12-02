@@ -109,8 +109,8 @@ export function autoResolve(m, idx, { tagCategory = '', bmFolderOf = null, bmFol
     if (c && f != null) for (const r of c.rules) if (folderMatches(r.prefix, f)) return hit(r.serviceId, 'folder', r.prefix);
     // 8차 보강 A4: 폴더 경로를 모름(undefined — REST 폴백 · 필드 없는 구버전 엣지)인데 그 법인에 폴더 규칙이 있으면 1순위를 확인하지 못했다.
     //   null 은 '구조상 위치 없음'(vApp 안 VM 등)이라 확인할 것이 없다 — 둘을 섞지 않는다(입력 수집이 undefined 를 그대로 둔다).
-    // 반증 N4: null 도 vApp 만이 아니다(vmPlacement 는 폴더 지도에 없는 부모 · 이름 없음 · 데이터센터 못 찾음 · 고리도 null) — 경로를 모르면 확인하지 못한 것이다
-    const folderUnknown = f == null && !!c && c.rules.length > 0;
+    // 반증 N4 · B4: 입력 수집이 '위치 없음'(vApp 안 — 수집기 vmParentless)만 null 로, 따라가지 못한 경로 · 필드 없음은 undefined 로 넘긴다 — undefined 만 모름
+    const folderUnknown = m.folderPath === undefined && !!c && c.rules.length > 0;
     let unchecked = folderUnknown; let tagUnmapped = null;
     let uncheckedBy = folderUnknown ? 'folder' : '';   // 반증 N7: 무엇을 확인하지 못했는지(화면 묶음 배지 · 문구)
     if (c && tagCategory && c.tagEnabled) {
@@ -174,7 +174,8 @@ export function resolveMember(m, idx, ctx = {}, pins = {}) {
   if (!pin && pins && Array.isArray(m?.aliasKeys)) {
     for (const a of m.aliasKeys) { const p = pinFor(pins[a], m.corp); if (p) { pin = p; pinKey = a; break; } }
   }
-  const mismatch = directOther ? { pinMismatch: { serviceId: directOther.serviceId, corp: directOther.corp } } : {};
+  // 반증 4회차: 잠든 다른 법인 고정이 여럿일 수 있다 — 법인 목록도 싣는다(범위 계정 표지는 범위 안 법인이 하나라도 있을 때만 — 라우트 memberRow)
+  const mismatch = directOther ? { pinMismatch: { serviceId: directOther.serviceId, corp: directOther.corp, corps: pinEntries(rec).map(([c]) => c).filter((c) => c !== m.corp) } } : {};
   if (!pin) return { ...auto, auto, ...mismatch };
   const c = idx.get(m.corp);
   if (!c || !c.svcById.has(pin.serviceId)) return { ...auto, auto, pinDangling: true, ...(pinKey ? { pinKey } : {}), ...mismatch };

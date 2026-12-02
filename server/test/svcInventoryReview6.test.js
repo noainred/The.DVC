@@ -118,8 +118,9 @@ test('6차 4: 다른 법인에 남은 베어메탈 옛 키 고정은 법인 불�
     assert.deepEqual(full.body.mismatch.map((x) => [x.key, x.aliasKey, x.pinCorp]), [['st:tag7x', oldKey, 'vc-b']]);
     assert.equal(full.body.ghostsN, 0);
     const sc = await call('GET /tools/svc-inventory/queues', { user: SCOPED, query: { corp: 'vc-a' } });
-    assert.equal(sc.body.mismatch.length, 1); assert.match(sc.body.mismatch[0].aliasKey, /^masked-/); assert.match(sc.body.mismatch[0].key, /^masked-/);
-    assert.equal(sc.body.mismatch[0].pinCorp, ''); assert.equal(/tag7x|vc-b|svc-b|fl:/i.test(JSON.stringify(sc.body.mismatch)), false);
+    // 8차 보강 반증 B7(법인별 고정): 범위 밖 법인의 잠든 고정 행은 범위 계정에 싣지 않는다(예전: 토큰 키 · 빈 pinCorp 행)
+    assert.equal(sc.body.mismatch.length, 0); assert.equal(/tag7x|vc-b|svc-b|fl:/i.test(JSON.stringify(sc.body)), false);
+    { const sm0 = await call('GET /tools/svc-inventory', { user: SCOPED }); assert.equal(sm0.body.queues.mismatch, 0); assert.equal(sm0.body.queuesByCorp['vc-a']?.mismatch || 0, 0); }
     // 2회차 R1: 같은 구성원의 새 키·옛 키 불일치는 행 2 · 개수 1(구성원 수) · R2: 고정이 있는 법인(vc-b)으로 한 건씩 지운다
     sm.mutatePins((d) => { d.pins['st:tag7x'] = P('svc-b', 'vc-b'); return {}; });
     const q2 = await call('GET /tools/svc-inventory/queues', { query: { corp: 'vc-a' } });
@@ -195,7 +196,8 @@ test('6차 5: 범위 계정 mismatch 에 범위 밖 법인 id·서비스 id 를 
     assert.equal(full.body.mismatch[0].pinCorp, 'vc-b'); assert.equal(full.body.mismatch[0].serviceId, 'svc-b-secret');
     const sc = await call('GET /tools/svc-inventory/queues', { user: SCOPED, query: { corp: 'vc-a' } });
     assert.equal(sc.statusCode, 200);
-    assert.equal(sc.body.mismatch.length, 1); assert.equal(sc.body.mismatch[0].pinCorpHidden, true);
+    // 8차 보강 반증 B7(법인별 고정): 범위 밖 법인의 잠든 고정 행은 범위 계정에 아예 싣지 않는다(예전: pinCorpHidden 행 — 법인 수 단서 · 처리할 수 없는 행)
+    assert.equal(sc.body.mismatch.length, 0);
     assert.equal(/vc-b|svc-b-secret/.test(JSON.stringify(sc.body.mismatch)), false);
     const nc = await call('GET /tools/svc-inventory/members', { query: { nocorp: '1' } });
     assert.equal(nc.statusCode, 200, JSON.stringify(nc.body));

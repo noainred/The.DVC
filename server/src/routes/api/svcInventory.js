@@ -41,7 +41,7 @@ import { vmRefOf, vmTagsOf, tagsPartialOf } from '../../tags/analyze.js';
 import { buildInventory, hostKeyOf } from '../../servicemap/build.js';
 import { bmFolderMatches } from '../../servicemap/resolve.js';
 import { CORP_OPS, FLEET_OPS } from '../../servicemap/ops.js';
-import { getMap, getPins, peekMap, peekPins, storeRev, storeLoadError, storeSaveError, unsafeCorpId, mutateMap, mutatePins, flushStore, resetCorrupt, LIMITS, cleanFolderPath, pinFor, withPin, withoutPin, setPinRec } from '../../servicemap/store.js';
+import { getMap, getPins, peekMap, peekPins, storeRev, storeLoadError, storeSaveError, unsafeCorpId, mutateMap, mutatePins, flushStore, resetCorrupt, LIMITS, cleanFolderPath, pinFor, pinEntries, withPin, withoutPin, setPinRec } from '../../servicemap/store.js';
 import { mergeLatestRows, rowsByAgentKeyOf, makeCapOf, clampEdgeTs } from './corpUsage.js';
 // v2.987 물리서버 폴더 규칙 — 배치 판정은 물리서버 폴더의 것 하나를 부른다(도메인 모듈 — routes 를 import 하지 않는다)
 import { peekMain as bmfPeekMain, peekAssign as bmfPeekAssign, storeRev as bmfStoreRev, storeLoadError as bmfStoreError } from '../../bmfolders/store.js';
@@ -353,7 +353,7 @@ async function gatherNowInner(snap, tagCategory) {
         : (cpu == null && mem == null) ? { state: 'unread', cpuPct: null, memPct: null, src: null }
           : { state: 'ok', cpuPct: cpu, memPct: mem, src: 'vcenter' };
     members.push({
-      key, keyKind, aliasKeys: vmAliasKeys(vm, keyKind), kind: 'vm', corp: vc, name: t(vm.name), folderPath: typeof vm.folderPath === 'string' ? vm.folderPath : vm.folderPath === undefined ? undefined : null, tags,   // undefined = 모름(8차 보강 A4) · null = 위치 없음
+      key, keyKind, aliasKeys: vmAliasKeys(vm, keyKind), kind: 'vm', corp: vc, name: t(vm.name), folderPath: typeof vm.folderPath === 'string' ? vm.folderPath : vm.vmParentless === true ? null : undefined, tags,   // null = 위치 없음(vApp 안 — 부모 폴더 없음) · 그 밖(필드 없음 · 따라가지 못함)은 undefined = 모름(8차 보강 A4 · 반증 N4 · B4)
       host: t(vm.host), powered, cores: numOrNull(vm.cpuCount), memGB: numOrNull(vm.memMB) != null ? Math.round((vm.memMB / 1024) * 10) / 10 : null,
       storageGB: numOrNull(vm.storageGB), usage, backup: backupOfVm(vm), ip: t(vm.ipAddress), vmId: t(vm.id),
     });
@@ -613,12 +613,13 @@ export function _resetHeldSinceForTest() { _heldSince.clear(); }
 export function heldWithSince(list, full, now = Date.now()) {
   const seen = new Set();
   const out = (list || []).map((x) => {
-    seen.add(x.key);
-    if (!_heldSince.has(x.key)) {
+    const hk = `${x.key}|${x.corp || ''}`;   // 반증 B6: 법인별 고정 — 같은 키의 다른 법인 보류는 따로 센다
+    seen.add(hk);
+    if (!_heldSince.has(hk)) {
       if (_heldSince.size >= HELD_SINCE_MAX) _heldSince.delete(_heldSince.keys().next().value);   // 가장 오래 넣은 것부터 버린다(새 보류가 null 이 되지 않게 — 3차 반증 6)
-      _heldSince.set(x.key, now);
+      _heldSince.set(hk, now);
     }
-    return { ...x, heldSince: _heldSince.get(x.key) ?? null };
+    return { ...x, heldSince: _heldSince.get(hk) ?? null };
   });
   if (full) for (const k of [..._heldSince.keys()]) if (!seen.has(k)) _heldSince.delete(k);
   return out;
@@ -634,12 +635,18 @@ export function heldWithSince(list, full, now = Date.now()) {
  * 8차 보강 A11: 지우거나 덮어쓴 고정의 **이전 값**(되돌릴 근거) — 서비스별 개수 + 앞 15건(키 → 서비스 · 쓴 사람). 고정 파일은 설정 변경 백업 밖이라(R1)
  * 잘못 누른 대량 정리를 되살릴 근거가 감사 기록뿐이다. 감사 상세 상한(900자) 안에 들게 짧게 만든다.
  */
-export function prevPinsText(list = []) {
+export function prevPinsText(list = [], budget = 480) {
   if (!list.length) return '';
   const bySvc = new Map(); for (const [, p] of list) { const k = p?.serviceId || '?'; bySvc.set(k, (bySvc.get(k) || 0) + 1); }
-  const svc = [...bySvc].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, n]) => `${k} ${n}`).join(', ');
-  const head = list.slice(0, 15).map(([k, p]) => `${k}→${p?.serviceId || '?'}${p?.by ? `(${String(p.by).slice(0, 24)})` : ''}`).join(', ');
-  return ` · 이전 값(서비스별: ${svc}) ${head}${list.length > 15 ? ` 외 ${list.length - 15}건` : ''}`;
+  const svc = [...bySvc].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([k, n]) => `${String(k).slice(0, 40)} ${n}`).join(', ');
+  // 반증 B1: 감사 상세 상한(900자) 안에 들게 글자 수로 자른다 — 키 목록 뒤에 붙이면 대량 쓰기에서 통째로 잘려 사라졌다(이전 값을 먼저 싣는다)
+  let head = ''; let n = 0;
+  for (const [k, p] of list) {
+    const one = `${k}→${p?.serviceId || '?'}${p?.by ? `(${String(p.by).slice(0, 24)})` : ''}`;
+    if (head.length + one.length + 2 > budget) break;
+    head += (head ? ', ' : '') + one; n += 1;
+  }
+  return ` · 이전 값(서비스별: ${svc}) ${head}${list.length > n ? ` 외 ${list.length - n}건` : ''}`;
 }
 /** 시험 전용(8차 보강 A10): 고정 쓰기의 판정과 쓰기 사이에 끼어들 함수 — 지금은 그 사이에 양보가 없어 경합을 만들 수 없다. 운영에서는 늘 null. */
 let _beforePinsWrite = null;
@@ -710,10 +717,12 @@ export function visibleOrder(list, admin, hide, { nameOf = (x) => maskName(x, ad
 /** 이름이 실리지 않는 키 목록(유령 · 정리 미리보기 · 불일치) — 보이는 키 순. */
 export const visibleKeyOrder = (keys, admin, hide, keyOf = (k) => pubKey(k, keyMask(admin, hide))) => visibleOrder(keys, admin, hide, { nameOf: () => '', keyOf });
 
-function memberRow(m, r, admin, hide = false) {
+function memberRow(m, r, admin, hide = false, allowed = null) {
   return {
     key: pubKey(m.key, keyMask(admin, hide)), keyKind: m.keyKind, kind: m.kind, corp: m.corp, name: maskName(m, admin, hide), serviceId: r.serviceId, src: r.src, via: r.src === 'folder' || r.src === 'bmfolder' || r.src === 'scan' || r.src === 'tag' || r.src === 'rule' ? r.via : '',
-    reason: r.reason || '', drift: !!r.drift, unchecked: !!r.unchecked, ...(r.uncheckedBy ? { uncheckedBy: r.uncheckedBy } : {}), pinMismatch: r.pinMismatch ? true : undefined,
+    reason: r.reason || '', drift: !!r.drift, unchecked: !!r.unchecked, ...(r.uncheckedBy ? { uncheckedBy: r.uncheckedBy } : {}),
+    // 반증 C1: 범위 계정에는 범위 밖 법인의 잠든 고정을 알리지 않는다(큐 · 개수에서 뺀 것과 같은 기준 — B7)
+    pinMismatch: r.pinMismatch && (!allowed || (r.pinMismatch.corps || [r.pinMismatch.corp]).some((c) => allowed.has(c))) ? true : undefined,
     // 반증 N7: 고정한 구성원도 자동 판정을 확인하지 못했으면 알린다(판정은 auto 에 있다 — unchecked 는 고정 행에서 늘 false 였다)
     ...(r.src === 'pin' && r.auto?.unchecked ? { autoUnchecked: true, uncheckedBy: r.auto.uncheckedBy || '' } : {}),
     autoServiceId: r.src === 'pin' ? (r.auto?.serviceId || null) : undefined,
@@ -745,6 +754,7 @@ export function registerSvcInventory(api) {
     await memoJson(req, res, 'svc-inventory', async (s) => {
       const { st, g, inv, allowed, bmUnread } = await inventoryFor(req, s);
       const q = inv.queues;
+      const mm = allowed ? q.mismatch.filter((x) => allowed.has(x.pinCorp)) : q.mismatch;   // 반증 B7: 범위 밖 법인의 잠든 고정은 세지 않는다
       return {
         ok: true, at: g.at, rev: st.rev, scoped: !!allowed,
         settings: { tagCategory: st.map.settings.tagCategory || '' },
@@ -756,7 +766,7 @@ export function registerSvcInventory(api) {
         })(),
         services: inv.services, noCorp: inv.noCorp,
         global: inv.global,
-        queues: { unassigned: q.unassigned.reduce((a, x) => a + x.n, 0), unassignedGroups: q.unassigned.length, unmapped: q.unmapped.length, drift: q.drift.length, mismatch: new Set(q.mismatch.map((x) => x.key)).size, redundant: q.redundant.length, ghosts: q.ghosts.length, ghostsHeld: q.ghostsHeld.length, orphaned: q.orphaned.length, tagAmbiguous: q.tagAmbiguous.length, ruleOverlap: q.ruleOverlap.length, aliasPins: q.aliasPins.length, dangling: q.dangling.length },
+        queues: { unassigned: q.unassigned.reduce((a, x) => a + x.n, 0), unassignedGroups: q.unassigned.length, unmapped: q.unmapped.length, drift: q.drift.length, mismatch: new Set(mm.map((x) => x.key)).size, redundant: q.redundant.length, ghosts: q.ghosts.length, ghostsHeld: q.ghostsHeld.length, orphaned: q.orphaned.length, tagAmbiguous: q.tagAmbiguous.length, ruleOverlap: q.ruleOverlap.length, aliasPins: q.aliasPins.length, dangling: q.dangling.length },
         // 법인을 고른 화면의 탭 숫자가 KPI 와 같은 기준이 되도록 법인별로도 센다(전 법인 숫자를 법인 화면에 쓰지 않는다).
         queuesByCorp: (() => {
           const o = {};
@@ -767,7 +777,7 @@ export function registerSvcInventory(api) {
           for (const x of q.ghosts) bump(x.corp, 'ghosts');
           for (const x of q.ghostsHeld) bump(x.corp, 'ghostsHeld');
           // 구성원 수로 센다 — 한 구성원이 새 키·옛 키 불일치를 함께 가지면 행이 둘이다(6차 반증 2회차 R1)
-          { const seen = new Set(); for (const x of q.mismatch) { if (seen.has(x.key)) continue; seen.add(x.key); bump(x.corp, 'mismatch'); } }
+          { const seen = new Set(); for (const x of mm) { if (seen.has(x.key)) continue; seen.add(x.key); bump(x.corp, 'mismatch'); } }
           for (const x of q.redundant) bump(x.corp, 'redundant');
           for (const x of q.tagAmbiguous) bump(x.corp, 'tagAmbiguous');
           for (const x of q.ruleOverlap) bump(x.corp, 'ruleOverlap');
@@ -808,7 +818,7 @@ export function registerSvcInventory(api) {
       };
       const list = members.filter(pick);   // 가린 판본은 보이는 순서(v2.990) — 자르기(CAP)보다 먼저
       const CAP = 5000;
-      const rows = list.slice(0, CAP).map((m) => memberRow(m, inv.resolved.get(m.key), admin, !!allowed));
+      const rows = list.slice(0, CAP).map((m) => memberRow(m, inv.resolved.get(m.key), admin, !!allowed, allowed));
       // 영향 호스트 — 호스트별 VM 을 한 번만 묶는다(전 법인 보기에서 호스트 수 × 구성원 수로 돌지 않게).
       const hostOf = (m) => hostKeyOf(m.corp, m.host);
       const listByHost = new Map();
@@ -858,7 +868,8 @@ export function registerSvcInventory(api) {
         unmapped: q.unmapped.filter(inCorp), drift: mask(q.drift.filter(inCorp)),
         // 고정이 가리키는 법인이 이 계정 범위 밖이면 그 법인 id·서비스 id 를 싣지 않는다(6차 5 — '어딘가 다른 법인에 고정돼 있다' 만)
         // 옛 키(별칭) 불일치 행의 aliasKey 도 베어메탈이면 토큰으로(R7 — fl:·st: 원문을 범위 계정에 싣지 않는다)
-        mismatch: mask(q.mismatch.filter(inCorp)).map((x) => ({ ...x, ...(x.aliasKey ? { aliasKey: pubKey(x.aliasKey, km) } : {}) }))
+        // 반증 B7(법인별 고정): 범위 밖 법인의 잠든 고정은 이 법인 판정과 무관하다 — 범위 계정에는 싣지 않는다(예전: '범위 밖 법인' 행으로 법인 수가 드러났고 처리할 수 없는 행이 검토 수에 남았다)
+        mismatch: mask(q.mismatch.filter(inCorp).filter((x) => !allowed || allowed.has(x.pinCorp))).map((x) => ({ ...x, ...(x.aliasKey ? { aliasKey: pubKey(x.aliasKey, km) } : {}) }))
           .map((x) => (allowed && !allowed.has(x.pinCorp) ? { ...x, pinCorp: '', serviceId: '', pinCorpHidden: true } : x)),
         // 불필요한 고정 — 고른 법인 것만(5차 반증 R9: 예전에는 법인을 골라도 전 범위 합계였다) · 정리 버튼이 키를 쓰므로 500건까지 싣는다.
         redundant: (() => { const l = q.redundant.filter(inCorp); return { n: l.length, items: mask(l.slice(0, LIMITS.pinBatch)) }; })(),
@@ -1049,6 +1060,7 @@ export function registerSvcInventory(api) {
         if (Number(b.expect.members) !== n || Number(b.expect.kept) !== kept) return res.status(409).json({ ok: false, reason: `미리 본 뒤 그 폴더의 서버가 바뀌었습니다(미리 본 ${Number(b.expect.members) || 0}대 · 지금 ${n}대) — 다시 확인하십시오.`, result: { members: n, kept } });
       }
       if (corpOp) {
+        if (bmRuleJudgedRev && _beforePinsWrite) await _beforePinsWrite();
         const r = mutateMap((d) => (bmRuleJudgedRev && storeRev() !== bmRuleJudgedRev ? { error: '그 사이 서비스 인벤토리가 바뀌었습니다 — 다시 확인하십시오.', status: 409 } : corpOp(d, { ...b, corp })));
         if (!r.ok) return res.status(r.status).json({ ok: false, reason: r.error });
         // 서비스를 지우면 그 서비스를 가리키는 고정도 지운다(구성원은 미지정으로 — 자동 규칙이 있으면 그쪽으로).
@@ -1098,11 +1110,13 @@ export function registerSvcInventory(api) {
         //   'all' — 고정 지정·지우기(사람이 이 구성원의 소속을 새로 정했다 · 지우기는 옛 키가 되살아나지 않게) · 'dup' — 고정 유지(같은 서비스인 중복만 —
         //   서비스가 다른 충돌은 '옛 키로 저장된 고정' 카드에서 사람이 고른다). 지운 개수는 결과·감사에 남긴다.
         // 법인별 고정: 이 법인 고정만 옮기고 지운다(같은 키의 다른 법인 고정은 그대로 — pinFor · withPin · withoutPin)
+        // 반증 C3: withPin 이 상한(16)을 넘어 뺀 잠든 다른 법인 고정도 이전 값으로 감사에 남긴다
+        const putPin = (d, k, e) => { const before = pinEntries(d.pins[k]); d.pins[k] = withPin(d.pins[k], corp, e); const keep = new Set(pinEntries(d.pins[k]).map(([c]) => c)); for (const [c, p] of before) if (c !== corp && !keep.has(c)) prevList.push([k, p]); };
         const moveAlias = (d, k, mode) => {
           for (const a of aliasOf.get(k) || []) {
             const pa = pinFor(d.pins[a], corp); if (!pa) continue;
             const cur = pinFor(d.pins[k], corp);
-            if (!cur) { d.pins[k] = withPin(d.pins[k], corp, pa); setPinRec(d, a, withoutPin(d.pins[a], corp)); continue; }
+            if (!cur) { putPin(d, k, pa); setPinRec(d, a, withoutPin(d.pins[a], corp)); continue; }
             if (mode === 'all' || pa.serviceId === cur.serviceId) { prevList.push([a, pa]); setPinRec(d, a, withoutPin(d.pins[a], corp)); aliasRemoved += 1; }
           }
         };
@@ -1121,7 +1135,7 @@ export function registerSvcInventory(api) {
               const was = pinFor(d.pins[k], corp);
               if (was) prevList.push([k, was]);
               moveAlias(d, k, 'all');
-              d.pins[k] = withPin(d.pins[k], corp, { serviceId, by: who, at: Date.now(), reviewed: false }); changed += 1;
+              putPin(d, k, { serviceId, by: who, at: Date.now(), reviewed: false }); changed += 1;
             } else {
               // 고칠지 먼저 정하고(건너뛰는 키는 옛 키도 건드리지 않는다 — 7차 반증 3 둘째 절) 그다음 옮기거나 지운다
               // onlyIfUnused 는 그 키의 고정만 본다(옛 키로 되짚어 가면 그 구성원이 지금 쓰는 옛 키 고정을 지울 수 있다)
@@ -1158,7 +1172,7 @@ export function registerSvcInventory(api) {
         });
         if (!r.ok) return res.status(r.status).json({ ok: false, reason: r.error });
         if (r.noop) return res.json({ ok: true, rev: storeRev(), result: r.result });
-        audit(corp, `${op} ${changed}건${serviceId ? ` → ${serviceId}` : ''}${skipped ? ` · 건너뜀 ${skipped}(다른 법인·없는 키)` : ''}${stale ? ` · 그대로 둠 ${stale}` : ''}${aliasRemoved ? ` · 옛 키 고정 ${aliasRemoved}건 함께 지움` : ''} · ${keys.slice(0, 20).join(',')}${keys.length > 20 ? ` 외 ${keys.length - 20}` : ''}${prevPinsText(prevList)}`);   // 반증 N6: 바뀐 키 목록과 이전 값을 함께
+        audit(corp, `${op} ${changed}건${serviceId ? ` → ${serviceId}` : ''}${skipped ? ` · 건너뜀 ${skipped}(다른 법인·없는 키)` : ''}${stale ? ` · 그대로 둠 ${stale}` : ''}${aliasRemoved ? ` · 옛 키 고정 ${aliasRemoved}건 함께 지움` : ''}${prevPinsText(prevList)} · 키 ${keys.slice(0, 20).join(',')}${keys.length > 20 ? ` 외 ${keys.length - 20}` : ''}`);   // 반증 N6 · B1: 이전 값을 먼저(상한에 잘리지 않게) · 그다음 바뀐 키 목록
         return done(r.result);
       }
 
@@ -1187,7 +1201,11 @@ export function registerSvcInventory(api) {
               const p = pinFor(d.pins[a], corp); if (!p) continue;
               const cur = pinFor(d.pins[m.key], corp);
               if (cur && cur.serviceId !== p.serviceId && !keepNew) { conflicts += 1; continue; }
-              if (cur) { dropped += 1; prevList.push([a, p]); } else { d.pins[m.key] = withPin(d.pins[m.key], corp, p); moved += 1; }
+              if (cur) { dropped += 1; prevList.push([a, p]); } else {
+                // 반증 4회차(C3 와 같은 꼴): 상한을 넘어 빠지는 잠든 다른 법인 고정도 감사에
+                const before = pinEntries(d.pins[m.key]); d.pins[m.key] = withPin(d.pins[m.key], corp, p); moved += 1;
+                const keep = new Set(pinEntries(d.pins[m.key]).map(([c]) => c)); for (const [c, x] of before) if (c !== corp && !keep.has(c)) prevList.push([m.key, x]);
+              }
               setPinRec(d, a, withoutPin(d.pins[a], corp));
             }
           }
@@ -1222,6 +1240,7 @@ export function registerSvcInventory(api) {
           if (b.expect !== ghostKeys.size) return res.status(409).json({ ok: false, reason: `유령 고정 수가 미리 본 것(${b.expect})과 지금(${ghostKeys.size})이 다릅니다 — 새로 고쳐 다시 확인하십시오.` });
         }
         let removed = 0; const prevList = [];
+        if (_beforePinsWrite) await _beforePinsWrite();
         const r = mutatePins((d) => {
           if (storeRev() !== judgedSt.rev) return { error: '그 사이 서비스 인벤토리가 바뀌었습니다 — 새로 고쳐 다시 확인하십시오.', status: 409 };   // 반증 N5: 판정 세대 대조
           for (const k of targets) { const p = pinFor(d.pins[k], corp); if (p) { prevList.push([k, p]); setPinRec(d, k, withoutPin(d.pins[k], corp)); removed += 1; } }   // 이 법인 고정만

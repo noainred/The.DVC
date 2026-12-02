@@ -213,7 +213,8 @@ export async function inventoryViaUpdates(vc, types, specs, { makeClient, signal
     }
     st.stats = { at: now, mode: initial ? 'initial' : 'incremental', changed, refetched, objects: st.objs.size, pages };
     st.lastError = null; st.failCount = 0;
-    return [...st.objs.values()].map((o) => ({ type: o.type, ref: o.ref, props: { ...o.props } }));
+    // 반증 4회차(8차 보강 C2): 증분 경로는 읽지 못한 속성(missingSet)을 싣지 않는다 — 소비처가 '못 읽음' 을 '값 없음' 으로 단정하지 않게 표지(missingUnknown)를 단다
+    return [...st.objs.values()].map((o) => ({ type: o.type, ref: o.ref, props: { ...o.props }, missingUnknown: true }));
   } catch (err) {
     const mine = sessions.get(vc.id) === st;   // 91회차 ⓑ: 맵 자리가 이 세션일 때만 바꾼다(다른 세션을 지우지 않는다)
     const aborted = !!signal?.aborted;   // 수집 데드라인으로 끊겼다 — 이 세션의 실패로 세지 않는다

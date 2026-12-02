@@ -32,6 +32,8 @@ const S = (id, name, extra = {}) => ({ id, name, path: '', tier: 2, owner: '', n
 const corpOf = (c = {}) => ({ folders: [], services: [], folderRules: [], aliases: [], nameRules: [], bmFolderRules: [], tagEnabled: false, ...c });
 const routes = new Map();
 route.registerSvcInventory({ get: (p, ...h) => routes.set(`GET ${p}`, h), post: (p, ...h) => routes.set(`POST ${p}`, h) });
+const { registerBmFolders } = await import('../src/routes/api/bmFolders.js');
+registerBmFolders({ get: (p, ...h) => routes.set(`GET ${p}`, h), post: (p, ...h) => routes.set(`POST ${p}`, h), put: (p, ...h) => routes.set(`PUT ${p}`, h), delete: (p, ...h) => routes.set(`DELETE ${p}`, h) });
 const ADMIN = { username: 'admin', role: 'admin', scope: { vcenters: [], regions: [], writeVcenters: [] } };
 const OPER = { username: 'oper8b', role: 'operator', scope: { vcenters: [], regions: [], writeVcenters: [] } };
 let seq = 0;
@@ -80,7 +82,7 @@ test('A1: 스캔 대역 파일을 못 읽는 동안 스캔 라벨을 뒤집은 �
     const un = (await call('GET /tools/svc-inventory/queues', { query: { corp: 'vc-a' } })).body.unassigned;
     const g = un.find((x) => x.kind === 'manual');
     assert.equal(g?.value, 'entries-unread', JSON.stringify(un));
-    assert.equal(g.uncheckedBm, 1);
+    assert.equal(g.uncheckedBm, 1); assert.deepEqual(g.uncheckedBy, { scan: 1 }, '무엇을 못 읽었는지(반증 N7)');
   } finally { store.snapshot = prev; registry.importServers([], 'replace'); fs.rmSync(SCAN, { force: true }); for (const f of fs.readdirSync(tmp)) if (f.startsWith('idrac-scan-ranges.json.corrupt')) fs.rmSync(path.join(tmp, f), { force: true }); }
 });
 
@@ -125,7 +127,7 @@ test('A3: 서버 분류가 던지면 베어메탈 고정은 보류(fail-closed) 
 });
 
 // ───────── A4 · A5 (판정 코어 — 순수) ─────────
-test('A4 · N4: VM 폴더 경로를 모르면(undefined · null — vmPlacement 의 null 은 vApp 만이 아니다) 그 법인에 폴더 규칙이 있을 때 아래 순위 판정은 확인 안 됨', () => {
+test('A4 · N4 · B4: VM 폴더 경로를 모르면(undefined) 그 법인에 폴더 규칙이 있을 때 아래 순위 판정은 확인 안 됨 — null(위치 없음 · vApp)은 확인할 것이 없다', () => {
   const map = { settings: { tagCategory: '' }, corps: { A: corpOf({ services: [S('s1', 'ERP'), S('s2', 'DB')], folderRules: [{ prefix: '/Prod', serviceId: 's1' }], nameRules: [{ match: 'prefix', value: 'db-', serviceId: 's2' }] }) } };
   const vm = (folderPath) => ({ key: 'iu:A:1', kind: 'vm', corp: 'A', name: 'db-01', folderPath, tags: undefined });
   const pins = { 'iu:A:1': { serviceId: 's2', corp: 'A', by: 'kim', at: 1 } };
@@ -134,8 +136,8 @@ test('A4 · N4: VM 폴더 경로를 모르면(undefined · null — vmPlacement 
   assert.equal(unknown.queues.redundant.length, 0, '모르는 경로로 정한 판정으로 불필요한 고정을 만들지 않는다');
   assert.equal(unknown.resolved.get('iu:A:1').auto.uncheckedBy, 'folder');
   const nul = buildInventory({ members: [vm(null)], map, pins });
-  assert.equal(nul.resolved.get('iu:A:1').auto.unchecked, true, 'null(따라가지 못함 · vApp)도 확인하지 못한 것이다(반증 N4)');
-  assert.equal(nul.queues.redundant.length, 0);
+  assert.equal(nul.resolved.get('iu:A:1').auto.unchecked, undefined, 'null 은 입력 수집이 vApp(부모 폴더 없음)일 때만 준다 — 영원히 확인 안 됨이 되지 않게(반증 B4)');
+  assert.equal(nul.queues.redundant.length, 1);
   assert.equal(buildInventory({ members: [vm('/Dev')], map, pins }).queues.redundant.length, 1, '경로를 읽었으면 그대로');
   const noRules = { settings: { tagCategory: '' }, corps: { A: corpOf({ services: [S('s2', 'DB')], nameRules: [{ match: 'prefix', value: 'db-', serviceId: 's2' }] }) } };
   assert.equal(buildInventory({ members: [vm(undefined)], map: noRules, pins }).resolved.get('iu:A:1').auto.unchecked, undefined, '폴더 규칙이 없으면 확인할 것이 없다');
@@ -152,6 +154,11 @@ test('A4(라우트): REST 폴백 vCenter 의 VM(폴더 경로 필드 없음)은 
     assert.equal((await call('GET /tools/svc-inventory/queues', { query: { corp: 'vc-a' } })).body.redundant.n, 0);
     store.snapshot = snapOf({ vms: [{ ...vm, folderPath: '/Dev' }] });
     assert.equal((await call('GET /tools/svc-inventory/queues', { query: { corp: 'vc-a' } })).body.redundant.n, 1, '경로를 읽었으면 그대로 불필요한 고정');
+    // 반증 N4 · B4: 따라가지 못한 null 은 모름(확인 안 됨) · 수집기가 부모 폴더 없음(vmParentless — vApp)이라 한 null 은 위치 없음
+    store.snapshot = snapOf({ vms: [{ ...vm, folderPath: null }] });
+    assert.equal((await call('GET /tools/svc-inventory/queues', { query: { corp: 'vc-a' } })).body.redundant.n, 0, '따라가지 못한 경로는 모름');
+    store.snapshot = snapOf({ vms: [{ ...vm, folderPath: null, vmParentless: true }] });
+    assert.equal((await call('GET /tools/svc-inventory/queues', { query: { corp: 'vc-a' } })).body.redundant.n, 1, 'vApp 안 VM 은 확인할 폴더가 없다');
   } finally { store.snapshot = prev; }
 });
 
@@ -186,7 +193,7 @@ test('A6(법인별 고정) · A11: 귀속이 바뀐 서버에 지금 법인이 �
     assert.equal(row.serviceId, 'a1'); assert.equal(row.src, 'pin');
     // 지금 법인 고정을 다시 바꾸면 그 이전 값(a1)을 감사에 남긴다 · 바뀐 키 목록도
     assert.equal((await call('POST /tools/svc-inventory/op', { body: { op: 'pins.set', corp: 'vc-a', keys: ['st:tag1'], serviceId: 'a2' } })).statusCode, 200);
-    assert.ok(auditLines('svc-inventory.pins.set').some((l) => l.includes('st:tag1→a1(opa)') && l.includes(' · st:tag1')), auditLines('svc-inventory.pins.set').join('\n'));
+    assert.ok(auditLines('svc-inventory.pins.set').some((l) => l.includes('st:tag1→a1(opa)') && l.includes('키 st:tag1')), auditLines('svc-inventory.pins.set').join('\n'));
     // 귀속이 vc-b 로 돌아온다 → B 의 고정이 다시 쓰인다 · A 의 고정은 잠든다(불일치 행)
     registry.importServers([SRV1({ vcenterId: 'vc-b' })], 'replace');
     store.snapshot = snapOf({ vcenters: vcs });
@@ -208,14 +215,18 @@ test('법인별 고정 도우미(순수): withPin · withoutPin · pinFor · pin
   let rec = sm.withPin(null, 'A', a);
   assert.deepEqual([rec.corp, rec.serviceId], ['A', 'a1']);
   rec = sm.withPin(rec, 'B', { serviceId: 'b1', by: 'y', at: 5 });
-  assert.equal(rec.corp, 'A', '대표는 그대로'); assert.equal(sm.pinFor(rec, 'B').serviceId, 'b1'); assert.equal(sm.pinFor(rec, 'C'), null);
-  assert.deepEqual(sm.pinEntries(rec).map(([c]) => c), ['A', 'B']);
+  assert.equal(rec.corp, 'B', '쓴 법인이 대표(반증 B3 — 구버전으로 되돌려도 지금 쓰는 고정이 남는다)'); assert.equal(sm.pinFor(rec, 'A').serviceId, 'a1'); assert.equal(sm.pinFor(rec, 'C'), null);
+  assert.deepEqual(sm.pinEntries(rec).map(([c]) => c), ['B', 'A']);
   rec = sm.withPin(rec, 'A', { serviceId: 'a2', by: 'z', at: 9 });
-  assert.equal(rec.serviceId, 'a2'); assert.equal(sm.pinFor(rec, 'B').serviceId, 'b1', '대표를 바꿔도 다른 법인은 그대로');
+  assert.equal(rec.corp, 'A'); assert.equal(rec.serviceId, 'a2'); assert.equal(sm.pinFor(rec, 'B').serviceId, 'b1', '대표를 바꿔도 다른 법인은 그대로');
   const noA = sm.withoutPin(rec, 'A');
   assert.equal(noA.corp, 'B', '대표를 빼면 다른 법인이 대표가 된다'); assert.equal(noA.others, undefined);
   assert.equal(sm.withoutPin(noA, 'B'), null, '남은 것이 없으면 null(키를 지운다)');
   assert.equal(sm.withoutPin(rec, 'C'), rec, '없는 법인은 그대로');
+  // 반증 B2: 다른 법인 고정이 상한(16)을 넘으면 가장 오래된 것을 뺀다 — 새로 쓴 법인은 늘 남는다(예전: 응답 changed 인데 저장되지 않음)
+  let many = null; for (let i = 0; i < 20; i++) many = sm.withPin(many, `C${i}`, { serviceId: `s${i}`, at: i + 1 });
+  assert.equal(many.corp, 'C19'); assert.equal(Object.keys(many.others).length, 16); assert.equal(sm.pinFor(many, 'C0'), null, '가장 오래된 것부터 뺀다'); assert.equal(sm.pinFor(many, 'C18').serviceId, 's18');
+  assert.equal(sm.pinFor(sm.normalizePin('k', many), 'C19').serviceId, 's19', '정리해도 남는다');
   const n = sm.normalizePin('k', { serviceId: 's', corp: 'A', others: { B: { serviceId: 'b', at: 1 }, A: { serviceId: 'dup' }, __proto__: { serviceId: 'p' }, constructor: { serviceId: 'c' }, C: 'bad' } });
   assert.deepEqual(Object.keys(n.others), ['B'], '대표와 같은 법인 · 상속 속성 이름 · 모양이 틀린 항목은 싣지 않는다');
   assert.equal(Object.getPrototypeOf(n.others), Object.prototype);
@@ -228,6 +239,11 @@ test('법인별 고정(판정): 같은 키에 두 법인 고정 — 구성원 �
   const inv = buildInventory({ members: [{ key: 'st:t1', aliasKeys: [], kind: 'bm', corp: 'A', name: 'srv' }], map, pins });
   assert.equal(inv.resolved.get('st:t1').serviceId, 'sa');
   assert.deepEqual(inv.queues.mismatch.map((x) => x.pinCorp), ['B']);
+  // 옛 키(별칭)에 다른 법인 고정만 있으면 쓰지 않는다(불일치 행 · aliasKey)
+  // (서비스 id 가 A 에도 있는 경우 — 다른 법인 고정을 쓰면 A 의 그 서비스로 잘못 정해진다)
+  const mapX = { globals: [], settings: {}, corps: { A: corpOf({ services: [S('sa', 'ERP'), S('sx', 'X')] }), B: corpOf({ services: [S('sx', 'X')] }) } };
+  const al = buildInventory({ members: [{ key: 'st:t2', aliasKeys: ['fl:h2'], kind: 'bm', corp: 'A', name: 'srv2' }], map: mapX, pins: { 'fl:h2': { serviceId: 'sx', corp: 'B', by: 'y', at: 1 } } });
+  assert.equal(al.resolved.get('st:t2').src, 'none'); assert.deepEqual(al.queues.mismatch.map((x) => [x.aliasKey, x.pinCorp]), [['fl:h2', 'B']]);
   // 구성원이 사라지면 두 법인 고정 모두 유령(법인마다 한 행)
   const gone = buildInventory({ members: [], map, pins, knownCorps: new Set(['A', 'B']) });
   assert.deepEqual(gone.queues.ghosts.map((x) => x.corp).sort(), ['A', 'B']);
@@ -423,4 +439,125 @@ test('N3: 초기화가 손상본을 옮기지 못하면(rename 실패) 손상 �
     for (const f of fs.readdirSync(tmp)) if (f.startsWith('service-map.json.corrupt')) fs.rmSync(path.join(tmp, f), { force: true });
     sm._resetForTest();
   }
+});
+
+// ───────── 법인별 고정 — 쓰기마다 그 법인 고정만(반증 2회차 전 보강) ─────────
+test('법인별 고정(쓰기): 고정 유지 · 법인 항목 정리 · 유령 정리는 그 법인 고정만 고친다 — 같은 키의 다른 법인 고정은 그대로', async () => {
+  const prev = store.snapshot;
+  const regFile = path.join(tmp, 'vcenters.json');
+  try {
+    registry.importServers([SRV1()], 'replace');   // st:tag1 귀속 vc-a
+    const two = (aSvc, bSvc, bCorp = 'vc-b') => sm.withPin({ serviceId: bSvc, corp: bCorp, by: 'lee', at: 1, reviewed: false }, 'vc-a', { serviceId: aSvc, by: 'kim', at: 2 });
+    setup({ corps: { 'vc-a': corpOf({ services: [S('a1', 'A-ERP'), S('a2', 'A-DB')], nameRules: [{ match: 'prefix', value: 'kr-', serviceId: 'a2' }] }), 'vc-b': corpOf({ services: [S('b1', 'B')] }), 'vc-gone': corpOf({ services: [S('g1', 'G')] }) },
+      pins: { 'st:tag1': two('a1', 'b1'), 'iu:vc-a:gone': two('a1', 'b1'), 'iu:x:both': two('a1', 'g1', 'vc-gone') } });
+    fs.writeFileSync(regFile, JSON.stringify({ vcenters: [{ id: 'vc-a', name: 'vcenter-a', host: 'a' }, { id: 'vc-b', name: 'vcenter-b', host: 'b' }] }));
+    store.snapshot = snapOf({ vcenters: [{ id: 'vc-a', name: 'vcenter-a', status: 'connected' }, { id: 'vc-b', name: 'vcenter-b', status: 'connected' }],
+      vms: [{ id: 'vm1', vcenterId: 'vc-a', name: 'vm1', instanceUuid: 'u1', powerState: 'POWERED_ON', folderPath: '/x' }] });   // VM 이 있는 법인(없으면 VM 고정은 보류 corp-no-vms)
+    // 고정 유지(반증 N2): 이 법인(vc-a) 고정만 검토 표지 — 대표(vc-b) 고정은 그대로
+    const rv = await call('POST /tools/svc-inventory/op', { body: { op: 'pins.review', corp: 'vc-a', keys: ['st:tag1'] } });
+    assert.equal(rv.statusCode, 200, JSON.stringify(rv.body));
+    const rec = sm.getPins().pins['st:tag1'];
+    assert.equal(sm.pinFor(rec, 'vc-a').reviewed, true); assert.equal(sm.pinFor(rec, 'vc-b').reviewed, false, '다른 법인 고정을 고치지 않는다');
+    // 유령 정리: vc-a 유령만 — 같은 키의 vc-b 고정은 남는다
+    const dry = await call('POST /tools/svc-inventory/op', { body: { op: 'ghosts.prune', corp: 'vc-a', dry: true } });
+    assert.ok(dry.body.result.keys.includes('iu:vc-a:gone'), JSON.stringify(dry.body));
+    assert.equal((await call('POST /tools/svc-inventory/op', { body: { op: 'ghosts.prune', corp: 'vc-a', keys: ['iu:vc-a:gone'] } })).statusCode, 200);
+    assert.equal(sm.pinFor(sm.getPins().pins['iu:vc-a:gone'], 'vc-a'), null); assert.equal(sm.pinFor(sm.getPins().pins['iu:vc-a:gone'], 'vc-b').serviceId, 'b1');
+    // 법인 항목 정리: vc-gone 고정만 — 같은 키의 vc-a 고정은 남는다
+    const pd = await call('POST /tools/svc-inventory/op', { body: { op: 'corp.purge', corp: 'vc-gone', dry: true } });
+    assert.equal(pd.statusCode, 200, JSON.stringify(pd.body)); assert.equal(pd.body.result.counts.pins, 1);
+    assert.equal((await call('POST /tools/svc-inventory/op', { body: { op: 'corp.purge', corp: 'vc-gone', expect: pd.body.result.counts } })).statusCode, 200);
+    const both = sm.getPins().pins['iu:x:both'];
+    assert.equal(sm.pinFor(both, 'vc-gone'), null); assert.equal(sm.pinFor(both, 'vc-a').serviceId, 'a1');
+  } finally { store.snapshot = prev; registry.importServers([], 'replace'); fs.rmSync(regFile, { force: true }); }
+});
+
+test('N5: 유령 정리 · 물리서버 폴더 규칙 추가도 판정(미리보기) 세대와 쓰는 세대가 다르면 409', async () => {
+  const prev = store.snapshot;
+  try {
+    registry.importServers([SRV1()], 'replace');
+    setup({ corps: { 'vc-a': corpOf({ services: [S('s1', 'ERP')] }) }, pins: { 'iu:vc-a:gone': { serviceId: 's1', corp: 'vc-a', by: 'kim', at: 1 } } });
+    fs.writeFileSync(path.join(tmp, 'bm-folders.json'), JSON.stringify({ rev: 1, corps: { 'vc-a': { folders: ['DB'] } }, rules: [], settings: { autoRules: false } }));
+    fs.writeFileSync(path.join(tmp, 'bm-folders-assign.json'), JSON.stringify({ rev: 1, assign: { 'st:tag1': { corp: 'vc-a', path: 'DB', name: 'kr-db-01', by: 'kim', at: 1 } } }));
+    (await import('../src/bmfolders/store.js'))._resetForTest();
+    store.snapshot = snapOf({ vms: [{ id: 'vm1', vcenterId: 'vc-a', name: 'vm1', instanceUuid: 'u1', powerState: 'POWERED_ON', folderPath: '/x' }] });
+    route._setBeforePinsWriteForTest(() => { sm.mutateMap((d) => { d.corps['vc-a'].folders = [...d.corps['vc-a'].folders, `끼어듦${Math.random()}`]; return { result: {} }; }); });
+    const pr = await call('POST /tools/svc-inventory/op', { body: { op: 'ghosts.prune', corp: 'vc-a', keys: ['iu:vc-a:gone'] } });
+    assert.equal(pr.statusCode, 409, JSON.stringify(pr.body)); assert.ok(sm.getPins().pins['iu:vc-a:gone']);
+    const add = await call('POST /tools/svc-inventory/op', { body: { op: 'bmrule.add', corp: 'vc-a', prefix: 'DB', serviceId: 's1', expect: { members: 1, kept: 0 } } });
+    assert.equal(add.statusCode, 409, JSON.stringify(add.body)); assert.deepEqual(sm.getMap().corps['vc-a'].bmFolderRules, []);
+  } finally { route._setBeforePinsWriteForTest(null); store.snapshot = prev; registry.importServers([], 'replace'); for (const f of ['bm-folders.json', 'bm-folders-assign.json']) fs.rmSync(path.join(tmp, f), { force: true }); }
+});
+
+test('N8: 물리서버 폴더 쓰기도 상속 속성 이름 법인 id 는 400', async () => {
+  const prev = store.snapshot;
+  try {
+    store.snapshot = snapOf();
+    for (const corp of ['__proto__', 'constructor', 'toString']) {
+      const r = await call('POST /tools/bm-folders/op', { body: { op: 'folder.add', corp, path: 'X' } });
+      assert.equal(r.statusCode, 400, `${corp} ${r.statusCode} ${JSON.stringify(r.body)}`);
+    }
+    assert.equal(({}).folders, undefined);
+  } finally { store.snapshot = prev; }
+});
+
+test('B1 · B5: 대량 지우기 감사에 이전 값이 남는다(상한에 잘리지 않게 먼저) · 쓰기 뒤 읽기 참조의 다른 법인 고정도 깊게 동결', async () => {
+  const prev = store.snapshot;
+  try {
+    const keys = Array.from({ length: 30 }, (_, i) => `iu:vc-a:${'0123456789abcdef'.repeat(2)}-${String(i).padStart(4, '0')}`);
+    setup({ corps: { 'vc-a': corpOf({ services: [S('s1', 'ERP')] }) }, pins: Object.fromEntries(keys.map((k) => [k, { serviceId: 's1', corp: 'vc-a', by: 'kim', at: 1 }])) });
+    store.snapshot = snapOf();
+    const r = await call('POST /tools/svc-inventory/op', { body: { op: 'pins.clear', corp: 'vc-a', keys } });
+    assert.equal(r.statusCode, 200, JSON.stringify(r.body)); assert.equal(r.body.result.changed, 30);
+    const line = auditLines('svc-inventory.pins.clear').at(-1);
+    assert.ok(line.includes('이전 값(서비스별: s1 30)') && line.includes('→s1(kim)') && /외 \d+건/.test(line), line);
+    assert.ok(line.includes(' · 키 iu:vc-a:'), '이전 값이 글자 상한 안에서 끝나 바뀐 키 목록도 남는다');
+    // B5
+    sm.mutatePins((d) => { d.pins['iu:x:1'] = sm.withPin(sm.withPin(null, 'vc-b', { serviceId: 'b', at: 1 }), 'vc-a', { serviceId: 's1', at: 2 }); return {}; });
+    const rec = sm.peekPins()['iu:x:1'];
+    assert.ok(Object.isFrozen(rec) && Object.isFrozen(rec.others) && Object.isFrozen(rec.others['vc-b']));
+    assert.throws(() => { rec.others['vc-b'].serviceId = 'HACK'; });
+  } finally { store.snapshot = prev; }
+});
+
+test('C1 · C3: 범위 계정 구성원 행에 범위 밖 법인의 잠든 고정 표지를 싣지 않는다 · 상한을 넘어 빠진 잠든 고정도 감사에 남는다', async () => {
+  const prev = store.snapshot;
+  const vcs = [{ id: 'vc-a', name: 'vcenter-a', status: 'connected' }, { id: 'vc-b', name: 'vcenter-b', status: 'connected' }];
+  try {
+    registry.importServers([SRV1()], 'replace');
+    setup({ corps: { 'vc-a': corpOf({ services: [S('a1', 'A')] }), 'vc-b': corpOf({ services: [S('b1', 'B')] }) }, pins: { 'st:tag1': { serviceId: 'b1', corp: 'vc-b', by: 'lee', at: 1 } } });
+    store.snapshot = snapOf({ vcenters: vcs });
+    const OPA = { username: 'opa', role: 'operator', scope: { vcenters: ['vc-a'], regions: [], writeVcenters: [] } };
+    assert.equal((await call('GET /tools/svc-inventory/members', { user: OPA, query: { corp: 'vc-a' } })).body.members.find((x) => x.kind === 'bm').pinMismatch, undefined);
+    assert.equal((await call('GET /tools/svc-inventory/members', { query: { corp: 'vc-a' } })).body.members.find((x) => x.key === 'st:tag1').pinMismatch, true, '전체 범위는 그대로');
+    // C3: 다른 법인 고정이 상한(대표 1 + 잠든 16)까지 찬 키에 지정 → 가장 오래된 것이 빠지고 감사에 남는다
+    let rec = null; for (let i = 0; i < 17; i++) rec = sm.withPin(rec, `vc-o${String(i).padStart(2, '0')}`, { serviceId: `o${i}`, by: 'old', at: i + 1 });
+    sm.mutatePins((d) => { d.pins['st:tag1'] = rec; return {}; });
+    assert.equal((await call('POST /tools/svc-inventory/op', { body: { op: 'pins.set', corp: 'vc-a', keys: ['st:tag1'], serviceId: 'a1' } })).statusCode, 200);
+    assert.equal(sm.pinFor(sm.getPins().pins['st:tag1'], 'vc-o00'), null, '가장 오래된 잠든 고정이 빠진다');
+    assert.ok(auditLines('svc-inventory.pins.set').at(-1).includes('st:tag1→o0(old)'), auditLines('svc-inventory.pins.set').at(-1));
+  } finally { store.snapshot = prev; registry.importServers([], 'replace'); }
+});
+
+test('반증 4회차: 잠든 고정이 여럿이면 범위 안 법인이 하나라도 있을 때 표지 · 옛 키 옮기기도 상한을 넘어 빠진 잠든 고정을 감사에 남긴다', async () => {
+  const prev = store.snapshot;
+  const vcs = [{ id: 'vc-a', name: 'vcenter-a', status: 'connected' }, { id: 'vc-b', name: 'vcenter-b', status: 'connected' }, { id: 'vc-c', name: 'vcenter-c', status: 'connected' }];
+  try {
+    registry.importServers([SRV1()], 'replace');
+    // 대표 = 마지막에 쓴 vc-b(범위 밖) · 잠든 vc-c(범위 안)
+    const rec = sm.withPin(sm.withPin(null, 'vc-c', { serviceId: 'c1', at: 1 }), 'vc-b', { serviceId: 'b1', at: 2 });
+    setup({ corps: { 'vc-a': corpOf({ services: [S('a1', 'A')] }), 'vc-b': corpOf({ services: [S('b1', 'B')] }), 'vc-c': corpOf({ services: [S('c1', 'C')] }) }, pins: { 'st:tag1': rec } });
+    store.snapshot = snapOf({ vcenters: vcs });
+    const OPAC = { username: 'opac', role: 'operator', scope: { vcenters: ['vc-a', 'vc-c'], regions: [], writeVcenters: [] } };
+    assert.equal((await call('GET /tools/svc-inventory/members', { user: OPAC, query: { corp: 'vc-a' } })).body.members.find((x) => x.kind === 'bm').pinMismatch, true, '범위 안 법인(vc-c)의 잠든 고정이 있다');
+    // 옛 키 옮기기: 새 키에 다른 법인 고정이 상한까지 찬 상태에서 이 법인 옛 키 고정을 옮긴다
+    registry.importServers([], 'replace');
+    let full = null; for (let i = 0; i < 17; i++) full = sm.withPin(full, `vc-o${String(i).padStart(2, '0')}`, { serviceId: `o${i}`, by: 'old', at: i + 1 });
+    setup({ corps: { 'vc-a': corpOf({ services: [S('a1', 'A')] }) }, pins: { 'iu:vc-a:u1': full, 'vm:vm-1': { serviceId: 'a1', corp: 'vc-a', by: 'kim', at: 99 } } });
+    store.snapshot = snapOf({ vms: [{ id: 'vm-1', vcenterId: 'vc-a', name: 'vm1', instanceUuid: 'u1', powerState: 'POWERED_ON', folderPath: '/x' }] });
+    const rk = await call('POST /tools/svc-inventory/op', { body: { op: 'pins.rekey', corp: 'vc-a' } });
+    assert.equal(rk.statusCode, 200, JSON.stringify(rk.body)); assert.equal(rk.body.result.moved, 1, JSON.stringify(rk.body));
+    assert.equal(sm.pinFor(sm.getPins().pins['iu:vc-a:u1'], 'vc-a').serviceId, 'a1');
+    assert.ok(auditLines('svc-inventory.pins.rekey').at(-1).includes('→o0(old)'), auditLines('svc-inventory.pins.rekey').at(-1));
+  } finally { store.snapshot = prev; registry.importServers([], 'replace'); }
 });

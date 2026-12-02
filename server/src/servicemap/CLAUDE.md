@@ -18,7 +18,8 @@
   비관리자 판본에는 스캔 엔트리 대역(CIDR)·주소 모양 BM 이름을 싣지 않는다. **범위 계정 판본에는 베어메탈 서비스태그를 싣지 않는다**(5차 R7·결정 ⑤ — `/insights/fleet` 403 과 같은 기준):
   키는 `pubKey`(st:·fl: → `maskedIdToken`) · 쓰기는 `keyResolverFor`(그 법인 후보 안에서만 · 원문 베어메탈 키 거부) · 이름 안의 태그는 `stripTag`(찾기·CSV 도 가린 이름) · 목록 순서 `visibleOrder`.
   새 응답 필드·새 키 입력을 만들면 **이 셋을 지나는지** 먼저 볼 것. 4차 반증 4(이름 규칙으로 가린 태그 맞혀 보기)는 v2.989 에 닫았다 — 베어메탈 이름 규칙은 가린 뒤 이름(`util/ruleName.js`, 판본 공통).
-- **고정**: 법인이 있는 구성원만(법인 없는 서버는 통합 서버 인벤토리에서 법인을 먼저 정한다). 자동 판정과 다르면 드리프트 큐. 법인이 바뀌면 무시(pinMismatch).
+- **고정은 (법인, 키) 쌍**(8차 보강): 키 하나의 기록 = 대표 + `others`(법인별) — 판정 · 쓰기는 `servicemap/pins.js`(`pinFor` · `withPin` · `withoutPin`)만. 쓴 법인이 대표 · 다른 법인 고정은 잠든 채 남고(불일치 행 — 범위 밖 법인 행은 범위 계정에 없음) 귀속이 돌아오면 다시 쓰인다.
+  법인이 있는 구성원만 고정한다. 자동 판정과 다르면 드리프트 큐.
   '고정 유지'(`pins.review`)는 그 순간의 자동 판정을 `reviewedAuto` 로 저장하고 **그와 같은 드리프트만** 가린다 — 자동 판정이 다른 서비스로 바뀌면 다시 묻는다.
   `reviewedAuto` 가 없는 옛 표지는 같다고 보지 않는다(5차 반증 R8 — 예전에는 검토 한 번이 이후 모든 드리프트를 숨겼다).
   화면은 '고정 유지' 에 **자기가 본 자동 판정(`expectAuto`)** 을 보내고, 지금 판정과 다르면 서버가 409 로 막는다(사람이 보지 못한 새 드리프트를 숨기지 않게 — 1차 반증 3).
@@ -58,6 +59,6 @@
 - **구성원 조회 `members?global=<id>`** 는 corp 없이도 범위 안 전 법인을 준다(화면 '전 법인 구성원 모두 보기'). 영향 호스트의 '함께 떠받치는 서비스' 에서는 **그 전역 서비스의 법인 서비스 id 를 모두** 뺀다(`svc` 만 빼면 자기 자신이 뜬다 — v2.887~v2.890 결함).
 - **라우트(`routes/api/svcInventory.js`)·이 폴더를 고치면 커밋 전에 `node scripts/api-doc.mjs` · `node scripts/arch-doc.mjs`** — 줄 번호가 바뀌어 `apiDoc2563`·`audit2613h` 가 깨진다(v2.887·v2.890 두 번 전량 verify 에서 처음 잡혔다).
 - **8차 · 보강 A**: 윗 순위 입력(VM 태그 · vCenter 폴더 경로 · 물리서버 폴더 저장소 · 스캔 대역 표)을 못 읽고 아래 순위로 정한 판정은 `unchecked` — 드리프트 · 불필요한 고정이 아니고 그 지우기 · 고정 유지는 409.
-  분류 입력(fleet-tags · fleet-assign)을 못 읽거나 분류가 던지면 `bmBlocked`(fail-closed) · 가린 판본 키는 `keyMask` 하나 · 다른 법인 고정은 그 법인 쓰기 범위로만 덮어쓴다 · 0건 쓰기는 `{noop}`(세대 유지) ·
+  분류 입력(fleet-tags · fleet-assign)을 못 읽거나 분류가 던지면 `bmBlocked`(fail-closed) · 가린 판본 키는 `keyMask` 하나 · 0건 쓰기는 `{noop}`(세대 유지) ·
   디스크 쓰기 실패는 재저장 + `storeUnsaved` · 법인 id 는 `unsafeCorpId` 400 · 데모 정리는 계획 먼저(0건이면 쓰지 않음 · 고정을 `by` 로 고르지 말 것 — 사용자 이름이다).
 - 회귀: `server/test/svcInventory2887.test.js` · `svcInventoryReview{5,5b,5c,5d,6,6b,7,8,8b}.test.js`(회차별 — 5c 판정 순서 변이) · `bmFolders2987.test.js` · 웹 `svcInventoryText.test.js`. 상세는 각 테스트 머리 주석.

@@ -170,9 +170,9 @@ export function ReviewView({ corp, nocorp = false, reloadKey, svcName, writableO
             <STable className="table svcinv-t" minWidth={680} limit={100}>
               <thead><tr><th>키</th><th>법인</th><th>고정된 서비스</th><th>고정한 사람 · 시각</th><th>상태</th></tr></thead>
               <tbody>
-                {q.ghosts.map((g) => <tr key={g.key}><td style={{ fontFamily: 'var(--mono)', fontSize: 12, wordBreak: 'break-all' }} title={isMaskedKey(g.key) ? MASKED_KEY_TITLE : undefined}>{keyText(g.key)}</td><td>{corpName(g.corp)}</td><td>{g.serviceName || '?'}</td><td>{g.by || '?'}{g.at ? ` · ${new Date(g.at).toLocaleDateString()}` : ''}</td><td><span className="badge amber">정리 대상</span></td></tr>)}
+                {q.ghosts.map((g) => <tr key={`${g.key}|${g.corp}`}><td style={{ fontFamily: 'var(--mono)', fontSize: 12, wordBreak: 'break-all' }} title={isMaskedKey(g.key) ? MASKED_KEY_TITLE : undefined}>{keyText(g.key)}</td><td>{corpName(g.corp)}</td><td>{g.serviceName || '?'}</td><td>{g.by || '?'}{g.at ? ` · ${new Date(g.at).toLocaleDateString()}` : ''}</td><td><span className="badge amber">정리 대상</span></td></tr>)}
                 {(q.ghostsHeld || []).map((g) => (
-                  <tr key={g.key}>
+                  <tr key={`${g.key}|${g.corp}`}>
                     <td style={{ fontFamily: 'var(--mono)', fontSize: 12, wordBreak: 'break-all', opacity: 0.7 }} title={isMaskedKey(g.key) ? MASKED_KEY_TITLE : undefined}>{keyText(g.key)}</td><td>{corpName(g.corp)}</td><td>{g.serviceName || '?'}</td><td>{g.by || '?'}{g.at ? ` · ${new Date(g.at).toLocaleDateString()}` : ''}</td>
                     <td><span className="badge gray" title={HELD_TEXT[g.held] || ''}>판정 보류</span>
                       {/* 사유 · 시작 시각은 줄바꿈한다 — svcinv-sub 기본(한 줄 말줄임 260px)이면 '… 부터' 가 잘렸다(Chromium 1440 실측) */}
@@ -223,7 +223,7 @@ function MismatchCard({ q, svcName, writableOf, op, busy, corpName }) {
       <STable className="table svcinv-t" minWidth={560} limit={50}>
         <thead><tr><th>구성원 · 지금 법인</th><th>고정이 있는 법인 · 서비스</th><th data-nosort>조치</th></tr></thead>
         <tbody>{rows.map((x) => (
-          <tr key={`${x.key}|${x.aliasKey || ''}`}>
+          <tr key={`${x.key}|${x.aliasKey || ''}|${x.pinCorp || ''}|${x.corp || ''}`}>
             <td data-sort={x.name}><b>{x.name}</b><div className="svcinv-sub">{corpName(x.corp)}{x.aliasKey ? ' · 옛 키 고정' : ''}</div></td>
             <td>{x.pinCorpHidden ? <span className="muted" title="이 계정의 조회 범위 밖 법인입니다">범위 밖 법인</span> : <>{corpName(x.pinCorp)}<div className="svcinv-sub">{svcName(x.serviceId)}</div></>}</td>
             <td>{!x.pinCorpHidden && x.pinCorp && writableOf(x.pinCorp)
@@ -250,7 +250,7 @@ function DanglingCard({ q, writableOf, op, busy, corpName }) {
       <STable className="table svcinv-t" minWidth={480} limit={50}>
         <thead><tr><th>구성원 · 법인</th><th>가리키던 서비스 id</th><th data-nosort>조치</th></tr></thead>
         <tbody>{rows.map((x) => (
-          <tr key={`${x.key}|${x.aliasKey || ''}`}>
+          <tr key={`${x.key}|${x.aliasKey || ''}|${x.pinCorp || ''}|${x.corp || ''}`}>
             <td data-sort={x.name}><b>{x.name}</b><div className="svcinv-sub">{corpName(x.corp)}{x.aliasKey ? ' · 옛 키 고정' : ''}</div></td>
             <td style={{ fontFamily: 'var(--mono)', fontSize: 12, wordBreak: 'break-all' }}>{x.serviceId || '—'}</td>
             <td>{writableOf(x.corp) ? <button type="button" className="logout-btn" style={btn} disabled={busy} onClick={() => op({ op: 'pins.clear', corp: x.corp, keys: [x.aliasKey || x.key], onlyIfUnused: true }, `${x.name}: 없는 서비스를 가리키던 고정을 지웠습니다.`)}>고정 지우기</button> : <span className="muted" style={{ fontSize: 12 }}>조회 전용</span>}</td>
