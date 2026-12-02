@@ -436,28 +436,28 @@ FinOps·이상탐지·예측·토폴로지·ChatOps. 마운트에서 `requirePer
 | GET | `/codex-check` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/statusTools.js:31](../server/src/routes/admin/statusTools.js#L31) |
 | GET | `/codex-check/file` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/statusTools.js:34](../server/src/routes/admin/statusTools.js#L34) |
 | POST | `/codex-check/write` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/statusTools.js:37](../server/src/routes/admin/statusTools.js#L37) |
-| GET | `/collectors` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/collectorsDc.js:209](../server/src/routes/admin/collectorsDc.js#L209) |
-| POST | `/collectors` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/collectorsDc.js:229](../server/src/routes/admin/collectorsDc.js#L229) |
-| DELETE | `/collectors/:id` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/collectorsDc.js:274](../server/src/routes/admin/collectorsDc.js#L274) |
-| PUT | `/collectors/:id` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/collectorsDc.js:237](../server/src/routes/admin/collectorsDc.js#L237) |
-| PUT | `/collectors/:id/datacenter` | 역할 `admin` · `fullReadWriteScopeOnlyWith` | [server/src/routes/admin/collectorsDc.js:256](../server/src/routes/admin/collectorsDc.js#L256) |
-| POST | `/collectors/:id/force-token` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/collectorsDc.js:686](../server/src/routes/admin/collectorsDc.js#L686) |
-| GET | `/collectors/export.csv` | 역할 `admin` · 권한 `data.csv` · `fleetOnly` | [server/src/routes/admin/collectorsDc.js:293](../server/src/routes/admin/collectorsDc.js#L293) |
-| POST | `/collectors/import` | 역할 `admin` · 권한 `data.csv` · `fleetOnly` · `textFields` | [server/src/routes/admin/collectorsDc.js:322](../server/src/routes/admin/collectorsDc.js#L322) |
-| POST | `/collectors/pull` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/collectorsDc.js:580](../server/src/routes/admin/collectorsDc.js#L580) |
-| GET | `/collectors/sample.csv` | 역할 `admin` · 권한 `data.csv` | [server/src/routes/admin/collectorsDc.js:308](../server/src/routes/admin/collectorsDc.js#L308) |
-| POST | `/collectors/set-password` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `textFields` | [server/src/routes/admin/collectorsDc.js:385](../server/src/routes/admin/collectorsDc.js#L385) |
-| POST | `/collectors/test` | 역할 `admin` · `fleetOnly` · `textFields` | [server/src/routes/admin/collectorsDc.js:608](../server/src/routes/admin/collectorsDc.js#L608) |
-| POST | `/collectors/upgrade` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/collectorsDc.js:587](../server/src/routes/admin/collectorsDc.js#L587) |
+| GET | `/collectors` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/collectorsDc.js:211](../server/src/routes/admin/collectorsDc.js#L211) |
+| POST | `/collectors` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/collectorsDc.js:231](../server/src/routes/admin/collectorsDc.js#L231) |
+| DELETE | `/collectors/:id` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/collectorsDc.js:276](../server/src/routes/admin/collectorsDc.js#L276) |
+| PUT | `/collectors/:id` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/collectorsDc.js:239](../server/src/routes/admin/collectorsDc.js#L239) |
+| PUT | `/collectors/:id/datacenter` | 역할 `admin` · `fullReadWriteScopeOnlyWith` | [server/src/routes/admin/collectorsDc.js:258](../server/src/routes/admin/collectorsDc.js#L258) |
+| POST | `/collectors/:id/force-token` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/collectorsDc.js:690](../server/src/routes/admin/collectorsDc.js#L690) |
+| GET | `/collectors/export.csv` | 역할 `admin` · 권한 `data.csv` · `fleetOnly` | [server/src/routes/admin/collectorsDc.js:295](../server/src/routes/admin/collectorsDc.js#L295) |
+| POST | `/collectors/import` | 역할 `admin` · 권한 `data.csv` · `fleetOnly` · `textFields` | [server/src/routes/admin/collectorsDc.js:324](../server/src/routes/admin/collectorsDc.js#L324) |
+| POST | `/collectors/pull` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/collectorsDc.js:584](../server/src/routes/admin/collectorsDc.js#L584) |
+| GET | `/collectors/sample.csv` | 역할 `admin` · 권한 `data.csv` | [server/src/routes/admin/collectorsDc.js:310](../server/src/routes/admin/collectorsDc.js#L310) |
+| POST | `/collectors/set-password` | 역할 `admin` · `fleetOnly` · `requireSettingsOwner` · `textFields` | [server/src/routes/admin/collectorsDc.js:387](../server/src/routes/admin/collectorsDc.js#L387) |
+| POST | `/collectors/test` | 역할 `admin` · `fleetOnly` · `textFields` | [server/src/routes/admin/collectorsDc.js:612](../server/src/routes/admin/collectorsDc.js#L612) |
+| POST | `/collectors/upgrade` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/collectorsDc.js:591](../server/src/routes/admin/collectorsDc.js#L591) |
 | GET | `/data-source` | 역할 `admin` | [server/src/routes/admin/vcenters.js:60](../server/src/routes/admin/vcenters.js#L60) |
 | PUT | `/data-source` | 역할 `admin` · `fleetWideOnly` | [server/src/routes/admin/vcenters.js:65](../server/src/routes/admin/vcenters.js#L65) |
-| GET | `/datacenter-order` | 역할 `admin` | [server/src/routes/admin/collectorsDc.js:483](../server/src/routes/admin/collectorsDc.js#L483) |
-| PUT | `/datacenter-order` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/collectorsDc.js:493](../server/src/routes/admin/collectorsDc.js#L493) |
-| GET | `/datacenters` | 역할 `admin` | [server/src/routes/admin/collectorsDc.js:444](../server/src/routes/admin/collectorsDc.js#L444) |
-| POST | `/datacenters` | 역할 `admin` · `fleetOnly` · `textFields` | [server/src/routes/admin/collectorsDc.js:455](../server/src/routes/admin/collectorsDc.js#L455) |
-| DELETE | `/datacenters/:id` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/collectorsDc.js:477](../server/src/routes/admin/collectorsDc.js#L477) |
-| PUT | `/datacenters/:id` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/collectorsDc.js:472](../server/src/routes/admin/collectorsDc.js#L472) |
-| PUT | `/datacenters/assign` | 역할 `admin` · `fullReadWriteScopeOnlyWith` | [server/src/routes/admin/collectorsDc.js:463](../server/src/routes/admin/collectorsDc.js#L463) |
+| GET | `/datacenter-order` | 역할 `admin` | [server/src/routes/admin/collectorsDc.js:485](../server/src/routes/admin/collectorsDc.js#L485) |
+| PUT | `/datacenter-order` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/collectorsDc.js:495](../server/src/routes/admin/collectorsDc.js#L495) |
+| GET | `/datacenters` | 역할 `admin` | [server/src/routes/admin/collectorsDc.js:446](../server/src/routes/admin/collectorsDc.js#L446) |
+| POST | `/datacenters` | 역할 `admin` · `fleetOnly` · `textFields` | [server/src/routes/admin/collectorsDc.js:457](../server/src/routes/admin/collectorsDc.js#L457) |
+| DELETE | `/datacenters/:id` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/collectorsDc.js:479](../server/src/routes/admin/collectorsDc.js#L479) |
+| PUT | `/datacenters/:id` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/collectorsDc.js:474](../server/src/routes/admin/collectorsDc.js#L474) |
+| PUT | `/datacenters/assign` | 역할 `admin` · `fullReadWriteScopeOnlyWith` | [server/src/routes/admin/collectorsDc.js:465](../server/src/routes/admin/collectorsDc.js#L465) |
 | POST | `/deep-search/probe` | 역할 `admin` | [server/src/routes/admin/backupNetSec.js:394](../server/src/routes/admin/backupNetSec.js#L394) |
 | GET | `/dir-usage` | 역할 `admin` · `fleetReadOnly` | [server/src/routes/admin/dirUsage.js:31](../server/src/routes/admin/dirUsage.js#L31) |
 | PUT | `/dir-usage` | 역할 `admin` · `fleetOnly` | [server/src/routes/admin/dirUsage.js:48](../server/src/routes/admin/dirUsage.js#L48) |
@@ -748,8 +748,8 @@ FinOps·이상탐지·예측·토폴로지·ChatOps. 마운트에서 `requirePer
 | GET | `/veeam/servers/sample.txt` | 역할 `admin` · 권한 `data.csv` · `fleetWideOnly` | [server/src/routes/admin/veeam.js:231](../server/src/routes/admin/veeam.js#L231) |
 | GET | `/veeam/vc-accounts` | 역할 `admin` · `fleetWideOnly` | [server/src/routes/admin/veeam.js:77](../server/src/routes/admin/veeam.js#L77) |
 | PUT | `/veeam/vc-accounts` | 역할 `admin` · `fleetWideOnly` | [server/src/routes/admin/veeam.js:78](../server/src/routes/admin/veeam.js#L78) |
-| GET | `/vm/:id/hardware` | 권한 `vm.reconfig` | [server/src/routes/admin/collectorsDc.js:505](../server/src/routes/admin/collectorsDc.js#L505) |
-| POST | `/vm/:id/reconfig` | 권한 `vm.reconfig` | [server/src/routes/admin/collectorsDc.js:533](../server/src/routes/admin/collectorsDc.js#L533) |
+| GET | `/vm/:id/hardware` | 권한 `vm.reconfig` | [server/src/routes/admin/collectorsDc.js:507](../server/src/routes/admin/collectorsDc.js#L507) |
+| POST | `/vm/:id/reconfig` | 권한 `vm.reconfig` | [server/src/routes/admin/collectorsDc.js:537](../server/src/routes/admin/collectorsDc.js#L537) |
 
 ## `/api/auth`
 
@@ -838,10 +838,10 @@ Prometheus/OTel 익스포터(선택 토큰).
 
 | 메서드 | 경로 | 게이트(공통 제외) | 소스 |
 |---|---|---|---|
-| GET | `/alarm-mutes` | 권한 `inv.alarms` | [server/src/routes/api/inventory.js:691](../server/src/routes/api/inventory.js#L691) |
-| POST | `/alarm-mutes` | 역할 `admin/operator` · 권한 `inv.alarms` · `auditMiddleware` | [server/src/routes/api/inventory.js:694](../server/src/routes/api/inventory.js#L694) |
-| DELETE | `/alarm-mutes/:id` | 역할 `admin/operator` · 권한 `inv.alarms` · `auditMiddleware` | [server/src/routes/api/inventory.js:702](../server/src/routes/api/inventory.js#L702) |
-| GET | `/alarms` | 권한 `inv.alarms` | [server/src/routes/api/inventory.js:674](../server/src/routes/api/inventory.js#L674) |
+| GET | `/alarm-mutes` | 권한 `inv.alarms` | [server/src/routes/api/inventory.js:698](../server/src/routes/api/inventory.js#L698) |
+| POST | `/alarm-mutes` | 역할 `admin/operator` · 권한 `inv.alarms` · `auditMiddleware` | [server/src/routes/api/inventory.js:701](../server/src/routes/api/inventory.js#L701) |
+| DELETE | `/alarm-mutes/:id` | 역할 `admin/operator` · 권한 `inv.alarms` · `auditMiddleware` | [server/src/routes/api/inventory.js:709](../server/src/routes/api/inventory.js#L709) |
+| GET | `/alarms` | 권한 `inv.alarms` | [server/src/routes/api/inventory.js:681](../server/src/routes/api/inventory.js#L681) |
 | GET | `/attach/:kind/:owner` | — | [server/src/routes/api/attach.js:136](../server/src/routes/api/attach.js#L136) |
 | POST | `/attach/:kind/:owner` | 역할 `admin/operator` · `uploadPrecheck` · `express.raw` | [server/src/routes/api/attach.js:152](../server/src/routes/api/attach.js#L152) |
 | GET | `/attach/admin/archive` | 역할 `admin` · `fleetOnly` | [server/src/routes/api/attach.js:86](../server/src/routes/api/attach.js#L86) |
@@ -861,20 +861,20 @@ Prometheus/OTel 익스포터(선택 토큰).
 | POST | `/board/posts/:id/comments/:cid/like` | 역할 `admin/operator` | [server/src/routes/api/bulletin.js:190](../server/src/routes/api/bulletin.js#L190) |
 | POST | `/board/posts/:id/like` | 역할 `admin/operator` | [server/src/routes/api/bulletin.js:186](../server/src/routes/api/bulletin.js#L186) |
 | GET | `/compare/matrix` | — | [server/src/routes/api/compareMatrix.js:28](../server/src/routes/api/compareMatrix.js#L28) |
-| GET | `/datastores` | 권한 `inv.datastores` | [server/src/routes/api/inventory.js:585](../server/src/routes/api/inventory.js#L585) |
-| GET | `/datastores/:id/browse` | 권한 `inv.datastores` | [server/src/routes/api/inventory.js:593](../server/src/routes/api/inventory.js#L593) |
+| GET | `/datastores` | 권한 `inv.datastores` | [server/src/routes/api/inventory.js:592](../server/src/routes/api/inventory.js#L592) |
+| GET | `/datastores/:id/browse` | 권한 `inv.datastores` | [server/src/routes/api/inventory.js:600](../server/src/routes/api/inventory.js#L600) |
 | GET | `/health` | — | [server/src/routes/api/overviewNsx.js:154](../server/src/routes/api/overviewNsx.js#L154) |
-| GET | `/hosts` | 권한 `inv.hosts` | [server/src/routes/api/inventory.js:365](../server/src/routes/api/inventory.js#L365) |
-| GET | `/hosts/:id` | 권한 `inv.hosts` | [server/src/routes/api/hostChecks.js:80](../server/src/routes/api/hostChecks.js#L80) |
-| POST | `/hosts/:id/endpoint-locate` | 권한 `inv.hosts` | [server/src/routes/api/hostSan.js:398](../server/src/routes/api/hostSan.js#L398) |
-| GET | `/hosts/:id/metrics` | 권한 `inv.hosts` | [server/src/routes/api/vmMetrics.js:201](../server/src/routes/api/vmMetrics.js#L201) |
-| GET | `/hosts/:id/net-uplinks` | 권한 `inv.hosts` | [server/src/routes/api/hostSan.js:262](../server/src/routes/api/hostSan.js#L262) |
-| GET | `/hosts/:id/nic-stats` | 권한 `inv.hosts` | [server/src/routes/api/vmMetrics.js:231](../server/src/routes/api/vmMetrics.js#L231) |
-| GET | `/hosts/:id/san-attribution` | 권한 `inv.hosts` | [server/src/routes/api/hostSan.js:206](../server/src/routes/api/hostSan.js#L206) |
-| GET | `/hosts/checks` | 권한 `inv.hosts` | [server/src/routes/api/hostChecks.js:55](../server/src/routes/api/hostChecks.js#L55) |
+| GET | `/hosts` | 권한 `inv.hosts` | [server/src/routes/api/inventory.js:367](../server/src/routes/api/inventory.js#L367) |
+| GET | `/hosts/:id` | 권한 `inv.hosts` | [server/src/routes/api/hostChecks.js:81](../server/src/routes/api/hostChecks.js#L81) |
+| POST | `/hosts/:id/endpoint-locate` | 권한 `inv.hosts` | [server/src/routes/api/hostSan.js:407](../server/src/routes/api/hostSan.js#L407) |
+| GET | `/hosts/:id/metrics` | 권한 `inv.hosts` | [server/src/routes/api/vmMetrics.js:204](../server/src/routes/api/vmMetrics.js#L204) |
+| GET | `/hosts/:id/net-uplinks` | 권한 `inv.hosts` | [server/src/routes/api/hostSan.js:267](../server/src/routes/api/hostSan.js#L267) |
+| GET | `/hosts/:id/nic-stats` | 권한 `inv.hosts` | [server/src/routes/api/vmMetrics.js:234](../server/src/routes/api/vmMetrics.js#L234) |
+| GET | `/hosts/:id/san-attribution` | 권한 `inv.hosts` | [server/src/routes/api/hostSan.js:211](../server/src/routes/api/hostSan.js#L211) |
+| GET | `/hosts/checks` | 권한 `inv.hosts` | [server/src/routes/api/hostChecks.js:56](../server/src/routes/api/hostChecks.js#L56) |
 | GET | `/hosts/corp` | 권한 `inv.hosts` | [server/src/routes/api/hostCorp.js:38](../server/src/routes/api/hostCorp.js#L38) |
 | GET | `/hosts/insight` | 권한 `inv.hosts` | [server/src/routes/api/hostInsight.js:26](../server/src/routes/api/hostInsight.js#L26) |
-| GET | `/idrac/host-power` | 권한 `inv.hosts` | [server/src/routes/api/vmMetrics.js:318](../server/src/routes/api/vmMetrics.js#L318) |
+| GET | `/idrac/host-power` | 권한 `inv.hosts` | [server/src/routes/api/vmMetrics.js:321](../server/src/routes/api/vmMetrics.js#L321) |
 | GET | `/issues` | — | [server/src/routes/api/issues.js:339](../server/src/routes/api/issues.js#L339) |
 | POST | `/issues` | `creators` | [server/src/routes/api/issues.js:444](../server/src/routes/api/issues.js#L444) |
 | DELETE | `/issues/:key` | 역할 `admin/operator` | [server/src/routes/api/issues.js:608](../server/src/routes/api/issues.js#L608) |
@@ -926,7 +926,7 @@ Prometheus/OTel 익스포터(선택 토큰).
 | DELETE | `/issues/templates/:id` | 역할 `admin` · `issueSettingsFleetOnly` · `fullWriteOnly` | [server/src/routes/api/issues.js:212](../server/src/routes/api/issues.js#L212) |
 | PUT | `/issues/templates/:id` | 역할 `admin` · `issueSettingsFleetOnly` · `fullWriteOnly` | [server/src/routes/api/issues.js:208](../server/src/routes/api/issues.js#L208) |
 | GET | `/issues/versions` | — | [server/src/routes/api/issues.js:347](../server/src/routes/api/issues.js#L347) |
-| GET | `/networks` | 권한 `inv.networks` | [server/src/routes/api/inventory.js:608](../server/src/routes/api/inventory.js#L608) |
+| GET | `/networks` | 권한 `inv.networks` | [server/src/routes/api/inventory.js:615](../server/src/routes/api/inventory.js#L615) |
 | GET | `/notices` | — | [server/src/routes/api/bulletin.js:109](../server/src/routes/api/bulletin.js#L109) |
 | POST | `/notices` | 역할 `admin` · `noticeFleetOnly` | [server/src/routes/api/bulletin.js:115](../server/src/routes/api/bulletin.js#L115) |
 | DELETE | `/notices/:id` | 역할 `admin` · `noticeFleetOnly` | [server/src/routes/api/bulletin.js:130](../server/src/routes/api/bulletin.js#L130) |
@@ -940,7 +940,7 @@ Prometheus/OTel 익스포터(선택 토큰).
 | GET | `/perf/client-config` | — | [server/src/routes/api/perfClient.js:117](../server/src/routes/api/perfClient.js#L117) |
 | POST | `/perf/client-stall` | — | [server/src/routes/api/perfClient.js:75](../server/src/routes/api/perfClient.js#L75) |
 | GET | `/perf/req-status` | — | [server/src/routes/api/perfClient.js:105](../server/src/routes/api/perfClient.js#L105) |
-| GET | `/platform/summary` | — | [server/src/routes/api/inventory.js:562](../server/src/routes/api/inventory.js#L562) |
+| GET | `/platform/summary` | — | [server/src/routes/api/inventory.js:569](../server/src/routes/api/inventory.js#L569) |
 | GET | `/provision/jobs` | — | [server/src/routes/api/provision.js:64](../server/src/routes/api/provision.js#L64) |
 | GET | `/provision/jobs/:id` | — | [server/src/routes/api/provision.js:70](../server/src/routes/api/provision.js#L70) |
 | GET | `/provision/placement` | 권한 `vm.provision` | [server/src/routes/api/provision.js:28](../server/src/routes/api/provision.js#L28) |
@@ -976,9 +976,9 @@ Prometheus/OTel 익스포터(선택 토큰).
 | POST | `/settings/ssh-access/servers/inherit` | 역할 `admin` · `requireSettingsOwner` · `judgeFirst` · `reauth` | [server/src/routes/api/sshAccess.js:162](../server/src/routes/api/sshAccess.js#L162) |
 | POST | `/settings/ssh-access/servers/os` | 역할 `admin` · `requireSettingsOwner` · `reauth` | [server/src/routes/api/sshAccess.js:183](../server/src/routes/api/sshAccess.js#L183) |
 | GET | `/settings/ssh-access/usage` | 역할 `admin` · `requireSettingsOwner` | [server/src/routes/api/sshAccess.js:224](../server/src/routes/api/sshAccess.js#L224) |
-| GET | `/summary` | — | [server/src/routes/api/inventory.js:167](../server/src/routes/api/inventory.js#L167) |
-| POST | `/tool-usage` | — | [server/src/routes/api/inventory.js:721](../server/src/routes/api/inventory.js#L721) |
-| GET | `/tool-usage/top` | — | [server/src/routes/api/inventory.js:717](../server/src/routes/api/inventory.js#L717) |
+| GET | `/summary` | — | [server/src/routes/api/inventory.js:169](../server/src/routes/api/inventory.js#L169) |
+| POST | `/tool-usage` | — | [server/src/routes/api/inventory.js:728](../server/src/routes/api/inventory.js#L728) |
+| GET | `/tool-usage/top` | — | [server/src/routes/api/inventory.js:724](../server/src/routes/api/inventory.js#L724) |
 | GET | `/tools/backup-detail` | 권한 `tools` | [server/src/routes/api/veeam.js:1507](../server/src/routes/api/veeam.js#L1507) |
 | GET | `/tools/backup-detail.csv` | 권한 `data.csv`, `tools` | [server/src/routes/api/veeam.js:1579](../server/src/routes/api/veeam.js#L1579) |
 | PUT | `/tools/backup-detail/marks` | 역할 `admin/operator` · 권한 `tools` · `textFields` | [server/src/routes/api/veeam.js:1522](../server/src/routes/api/veeam.js#L1522) |
@@ -1221,7 +1221,7 @@ Prometheus/OTel 익스포터(선택 토큰).
 | GET | `/tools/curuser/history` | 권한 `tools` | [server/src/routes/api/curUser.js:92](../server/src/routes/api/curUser.js#L92) |
 | GET | `/tools/curuser/settings` | 권한 `tools` | [server/src/routes/api/curUser.js:149](../server/src/routes/api/curUser.js#L149) |
 | PUT | `/tools/curuser/settings` | 역할 `admin` | [server/src/routes/api/curUser.js:191](../server/src/routes/api/curUser.js#L191) |
-| GET | `/tools/cvp` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvp.js:344](../server/src/routes/api/cvp.js#L344) |
+| GET | `/tools/cvp` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvp.js:329](../server/src/routes/api/cvp.js#L329) |
 | GET | `/tools/cvp/cfgbak` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` · `adminDetail` | [server/src/routes/api/cvpCfg.js:157](../server/src/routes/api/cvpCfg.js#L157) |
 | POST | `/tools/cvp/cfgbak/base` | 역할 `admin` · 권한 `tools` · `fullWrite` · `adminDetail` | [server/src/routes/api/cvpCfg.js:233](../server/src/routes/api/cvpCfg.js#L233) |
 | POST | `/tools/cvp/cfgbak/collect` | 역할 `admin` · 권한 `tools` · `fullWrite` · `adminDetail` | [server/src/routes/api/cvpCfg.js:248](../server/src/routes/api/cvpCfg.js#L248) |
@@ -1236,17 +1236,17 @@ Prometheus/OTel 익스포터(선택 토큰).
 | GET | `/tools/cvp/cfgbak/version` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` · `adminDetail` | [server/src/routes/api/cvpCfg.js:211](../server/src/routes/api/cvpCfg.js#L211) |
 | GET | `/tools/cvp/cfgbak/version/download` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` · `adminDetail` | [server/src/routes/api/cvpCfg.js:220](../server/src/routes/api/cvpCfg.js#L220) |
 | POST | `/tools/cvp/cfgbak/words/remove` | 역할 `admin` · 권한 `tools` · `fullWrite` · `adminDetail` · `requireSettingsOwner` · `ownOtpGate` | [server/src/routes/api/cvpCfg.js:382](../server/src/routes/api/cvpCfg.js#L382) |
-| POST | `/tools/cvp/collect` | 역할 `admin/operator` · 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvp.js:927](../server/src/routes/api/cvp.js#L927) |
+| POST | `/tools/cvp/collect` | 역할 `admin/operator` · 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvp.js:915](../server/src/routes/api/cvp.js#L915) |
 | GET | `/tools/cvp/compare` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvpNet.js:495](../server/src/routes/api/cvpNet.js#L495) |
 | GET | `/tools/cvp/compliance` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvpNet.js:397](../server/src/routes/api/cvpNet.js#L397) |
-| GET | `/tools/cvp/device` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvp.js:441](../server/src/routes/api/cvp.js#L441) |
-| GET | `/tools/cvp/device-series` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvp.js:581](../server/src/routes/api/cvp.js#L581) |
-| GET | `/tools/cvp/devices` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvp.js:374](../server/src/routes/api/cvp.js#L374) |
-| GET | `/tools/cvp/devices.csv` | 권한 `data.csv`, `tools` · `fullScopeOnly` | [server/src/routes/api/cvp.js:887](../server/src/routes/api/cvp.js#L887) |
-| GET | `/tools/cvp/events` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvp.js:598](../server/src/routes/api/cvp.js#L598) |
-| GET | `/tools/cvp/faults` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvp.js:813](../server/src/routes/api/cvp.js#L813) |
-| POST | `/tools/cvp/faults/close` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvp.js:853](../server/src/routes/api/cvp.js#L853) |
-| POST | `/tools/cvp/faults/scan` | 역할 `admin/operator` · 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvp.js:841](../server/src/routes/api/cvp.js#L841) |
+| GET | `/tools/cvp/device` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvp.js:426](../server/src/routes/api/cvp.js#L426) |
+| GET | `/tools/cvp/device-series` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvp.js:566](../server/src/routes/api/cvp.js#L566) |
+| GET | `/tools/cvp/devices` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvp.js:359](../server/src/routes/api/cvp.js#L359) |
+| GET | `/tools/cvp/devices.csv` | 권한 `data.csv`, `tools` · `fullScopeOnly` | [server/src/routes/api/cvp.js:872](../server/src/routes/api/cvp.js#L872) |
+| GET | `/tools/cvp/events` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvp.js:583](../server/src/routes/api/cvp.js#L583) |
+| GET | `/tools/cvp/faults` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvp.js:798](../server/src/routes/api/cvp.js#L798) |
+| POST | `/tools/cvp/faults/close` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvp.js:838](../server/src/routes/api/cvp.js#L838) |
+| POST | `/tools/cvp/faults/scan` | 역할 `admin/operator` · 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvp.js:826](../server/src/routes/api/cvp.js#L826) |
 | GET | `/tools/cvp/flow` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvpFlow.js:240](../server/src/routes/api/cvpFlow.js#L240) |
 | GET | `/tools/cvp/flow/settings` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvpFlow.js:427](../server/src/routes/api/cvpFlow.js#L427) |
 | PUT | `/tools/cvp/flow/settings` | 역할 `admin` · 권한 `tools` · `fullWrite` · `widenGate` | [server/src/routes/api/cvpFlow.js:441](../server/src/routes/api/cvpFlow.js#L441) |
@@ -1255,27 +1255,27 @@ Prometheus/OTel 익스포터(선택 토큰).
 | GET | `/tools/cvp/flow/status` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvpFlow.js:327](../server/src/routes/api/cvpFlow.js#L327) |
 | GET | `/tools/cvp/linkq` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvpNet.js:214](../server/src/routes/api/cvpNet.js#L214) |
 | GET | `/tools/cvp/locate` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvpNet.js:377](../server/src/routes/api/cvpNet.js#L377) |
-| GET | `/tools/cvp/optics` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvp.js:649](../server/src/routes/api/cvp.js#L649) |
+| GET | `/tools/cvp/optics` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvp.js:634](../server/src/routes/api/cvp.js#L634) |
 | GET | `/tools/cvp/optics/trend` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvpNet.js:322](../server/src/routes/api/cvpNet.js#L322) |
-| GET | `/tools/cvp/overview` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvp.js:397](../server/src/routes/api/cvp.js#L397) |
-| POST | `/tools/cvp/parse-preview` | 역할 `admin` · 권한 `tools` · `fullScopeReadPost` | [server/src/routes/api/cvp.js:874](../server/src/routes/api/cvp.js#L874) |
+| GET | `/tools/cvp/overview` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvp.js:382](../server/src/routes/api/cvp.js#L382) |
+| POST | `/tools/cvp/parse-preview` | 역할 `admin` · 권한 `tools` · `fullScopeReadPost` | [server/src/routes/api/cvp.js:859](../server/src/routes/api/cvp.js#L859) |
 | GET | `/tools/cvp/path` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvpPath.js:87](../server/src/routes/api/cvpPath.js#L87) |
 | GET | `/tools/cvp/path/l3` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvpPath.js:207](../server/src/routes/api/cvpPath.js#L207) |
-| GET | `/tools/cvp/port-series` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvp.js:912](../server/src/routes/api/cvp.js#L912) |
-| GET | `/tools/cvp/port-usage` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvp.js:785](../server/src/routes/api/cvp.js#L785) |
-| GET | `/tools/cvp/portmap` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvp.js:501](../server/src/routes/api/cvp.js#L501) |
-| GET | `/tools/cvp/portmap/summary` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvp.js:538](../server/src/routes/api/cvp.js#L538) |
+| GET | `/tools/cvp/port-series` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvp.js:900](../server/src/routes/api/cvp.js#L900) |
+| GET | `/tools/cvp/port-usage` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvp.js:770](../server/src/routes/api/cvp.js#L770) |
+| GET | `/tools/cvp/portmap` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvp.js:486](../server/src/routes/api/cvp.js#L486) |
+| GET | `/tools/cvp/portmap/summary` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvp.js:523](../server/src/routes/api/cvp.js#L523) |
 | GET | `/tools/cvp/portplan/forecast` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvpNet.js:267](../server/src/routes/api/cvpNet.js#L267) |
 | GET | `/tools/cvp/portplan/reclaim` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvpNet.js:241](../server/src/routes/api/cvpNet.js#L241) |
-| GET | `/tools/cvp/power` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvp.js:719](../server/src/routes/api/cvp.js#L719) |
+| GET | `/tools/cvp/power` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvp.js:704](../server/src/routes/api/cvp.js#L704) |
 | GET | `/tools/cvp/redundancy` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvpNet.js:408](../server/src/routes/api/cvpNet.js#L408) |
-| GET | `/tools/cvp/servers` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvp.js:950](../server/src/routes/api/cvp.js#L950) |
-| POST | `/tools/cvp/servers` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvp.js:979](../server/src/routes/api/cvp.js#L979) |
-| DELETE | `/tools/cvp/servers/:id` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvp.js:982](../server/src/routes/api/cvp.js#L982) |
-| PUT | `/tools/cvp/servers/:id` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvp.js:980](../server/src/routes/api/cvp.js#L980) |
-| POST | `/tools/cvp/servers/:id/test` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvp.js:995](../server/src/routes/api/cvp.js#L995) |
-| GET | `/tools/cvp/settings` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvp.js:1023](../server/src/routes/api/cvp.js#L1023) |
-| PUT | `/tools/cvp/settings` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvp.js:1027](../server/src/routes/api/cvp.js#L1027) |
+| GET | `/tools/cvp/servers` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvp.js:938](../server/src/routes/api/cvp.js#L938) |
+| POST | `/tools/cvp/servers` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvp.js:967](../server/src/routes/api/cvp.js#L967) |
+| DELETE | `/tools/cvp/servers/:id` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvp.js:970](../server/src/routes/api/cvp.js#L970) |
+| PUT | `/tools/cvp/servers/:id` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvp.js:968](../server/src/routes/api/cvp.js#L968) |
+| POST | `/tools/cvp/servers/:id/test` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvp.js:983](../server/src/routes/api/cvp.js#L983) |
+| GET | `/tools/cvp/settings` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvp.js:1011](../server/src/routes/api/cvp.js#L1011) |
+| PUT | `/tools/cvp/settings` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvp.js:1015](../server/src/routes/api/cvp.js#L1015) |
 | GET | `/tools/cvp/snapshots` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvpNet.js:448](../server/src/routes/api/cvpNet.js#L448) |
 | POST | `/tools/cvp/snapshots` | 역할 `admin/operator` · 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvpNet.js:456](../server/src/routes/api/cvpNet.js#L456) |
 | DELETE | `/tools/cvp/snapshots/:id` | 역할 `admin/operator` · 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/cvpNet.js:481](../server/src/routes/api/cvpNet.js#L481) |
@@ -1597,7 +1597,7 @@ Prometheus/OTel 익스포터(선택 토큰).
 | POST | `/tools/san-storage/report/send-now` | 역할 `admin` · `fullRwOnly` | [server/src/routes/api/sanStorage.js:284](../server/src/routes/api/sanStorage.js#L284) |
 | GET | `/tools/sanswitch` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/sanSwitch.js:199](../server/src/routes/api/sanSwitch.js#L199) |
 | GET | `/tools/sanswitch/activity` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/sanSwitch.js:1067](../server/src/routes/api/sanSwitch.js#L1067) |
-| GET | `/tools/sanswitch/attribution` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/hostSan.js:493](../server/src/routes/api/hostSan.js#L493) |
+| GET | `/tools/sanswitch/attribution` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/hostSan.js:505](../server/src/routes/api/hostSan.js#L505) |
 | POST | `/tools/sanswitch/collect-all` | 역할 `admin` · `fullScopeOnly` · `fullRwOnly` | [server/src/routes/api/sanSwitch.js:1091](../server/src/routes/api/sanSwitch.js#L1091) |
 | POST | `/tools/sanswitch/devices` | 역할 `admin` · `fullScopeOnly` · `fullRwOnly` | [server/src/routes/api/sanSwitch.js:352](../server/src/routes/api/sanSwitch.js#L352) |
 | DELETE | `/tools/sanswitch/devices/:id` | 역할 `admin` · `fullScopeOnly` · `fullRwOnly` | [server/src/routes/api/sanSwitch.js:360](../server/src/routes/api/sanSwitch.js#L360) |
@@ -1791,7 +1791,7 @@ Prometheus/OTel 익스포터(선택 토큰).
 | GET | `/tools/xfer-speed/ping` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/xferSpeed.js:320](../server/src/routes/api/xferSpeed.js#L320) |
 | POST | `/tools/xfer-speed/run` | 역할 `admin` · `fullScopeOnly` · `textFields` | [server/src/routes/api/xferSpeed.js:394](../server/src/routes/api/xferSpeed.js#L394) |
 | PUT | `/tools/xfer-speed/settings` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/xferSpeed.js:419](../server/src/routes/api/xferSpeed.js#L419) |
-| GET | `/top` | — | [server/src/routes/api/inventory.js:629](../server/src/routes/api/inventory.js#L629) |
+| GET | `/top` | — | [server/src/routes/api/inventory.js:636](../server/src/routes/api/inventory.js#L636) |
 | GET | `/ui-settings` | — | [server/src/routes/api/toolsInfo.js:338](../server/src/routes/api/toolsInfo.js#L338) |
 | PUT | `/ui-settings` | 역할 `admin/operator` | [server/src/routes/api/toolsInfo.js:340](../server/src/routes/api/toolsInfo.js#L340) |
 | POST | `/usage/track` | — | [server/src/routes/api/usage.js:15](../server/src/routes/api/usage.js#L15) |
@@ -1816,16 +1816,16 @@ Prometheus/OTel 익스포터(선택 토큰).
 | GET | `/veeam/vm-list/prefs` | 권한 `data.csv` | [server/src/routes/api/veeam.js:389](../server/src/routes/api/veeam.js#L389) |
 | PUT | `/veeam/vm-list/prefs` | 역할 `admin/operator` · 권한 `data.csv` · `textFields` · `prefsWrite` | [server/src/routes/api/veeam.js:397](../server/src/routes/api/veeam.js#L397) |
 | POST | `/veeam/vm-list/preview` | 권한 `data.csv` | [server/src/routes/api/veeam.js:368](../server/src/routes/api/veeam.js#L368) |
-| GET | `/vms` | 권한 `inv.vms` | [server/src/routes/api/inventory.js:429](../server/src/routes/api/inventory.js#L429) |
-| GET | `/vms/:id/console` | 권한 `vm.console` | [server/src/routes/api/vmMetrics.js:257](../server/src/routes/api/vmMetrics.js#L257) |
-| POST | `/vms/:id/endpoint-locate` | 권한 `inv.vms` | [server/src/routes/api/hostSan.js:414](../server/src/routes/api/hostSan.js#L414) |
-| GET | `/vms/:id/endpoint-locations` | 권한 `inv.vms` | [server/src/routes/api/hostSan.js:432](../server/src/routes/api/hostSan.js#L432) |
-| GET | `/vms/:id/metrics` | 권한 `inv.vms` | [server/src/routes/api/vmMetrics.js:168](../server/src/routes/api/vmMetrics.js#L168) |
+| GET | `/vms` | 권한 `inv.vms` | [server/src/routes/api/inventory.js:433](../server/src/routes/api/inventory.js#L433) |
+| GET | `/vms/:id/console` | 권한 `vm.console` | [server/src/routes/api/vmMetrics.js:260](../server/src/routes/api/vmMetrics.js#L260) |
+| POST | `/vms/:id/endpoint-locate` | 권한 `inv.vms` | [server/src/routes/api/hostSan.js:423](../server/src/routes/api/hostSan.js#L423) |
+| GET | `/vms/:id/endpoint-locations` | 권한 `inv.vms` | [server/src/routes/api/hostSan.js:441](../server/src/routes/api/hostSan.js#L441) |
+| GET | `/vms/:id/metrics` | 권한 `inv.vms` | [server/src/routes/api/vmMetrics.js:171](../server/src/routes/api/vmMetrics.js#L171) |
 | GET | `/vms/:id/partitions` | 권한 `inv.vms` | [server/src/routes/api/toolsGuestPart.js:46](../server/src/routes/api/toolsGuestPart.js#L46) |
 | GET | `/vms/:id/power-history` | 권한 `inv.vms` | [server/src/routes/api/vmPower.js:11](../server/src/routes/api/vmPower.js#L11) |
-| GET | `/vms/by-vcenter` | 권한 `inv.vms` | [server/src/routes/api/inventory.js:483](../server/src/routes/api/inventory.js#L483) |
-| GET | `/vms/insight` | 권한 `inv.vms` | [server/src/routes/api/inventory.js:507](../server/src/routes/api/inventory.js#L507) |
-| GET | `/vms/lookup` | 권한 `inv.vms` | [server/src/routes/api/inventory.js:523](../server/src/routes/api/inventory.js#L523) |
+| GET | `/vms/by-vcenter` | 권한 `inv.vms` | [server/src/routes/api/inventory.js:490](../server/src/routes/api/inventory.js#L490) |
+| GET | `/vms/insight` | 권한 `inv.vms` | [server/src/routes/api/inventory.js:514](../server/src/routes/api/inventory.js#L514) |
+| GET | `/vms/lookup` | 권한 `inv.vms` | [server/src/routes/api/inventory.js:530](../server/src/routes/api/inventory.js#L530) |
 | POST | `/vms/upgrade-tools` | 역할 `admin/operator` · 권한 `tools` · `auditMiddleware` | [server/src/routes/api/toolsInfo.js:286](../server/src/routes/api/toolsInfo.js#L286) |
 | POST | `/vms/usage` | 권한 `inv.vms` · `textFields` | [server/src/routes/api/toolsCapacity.js:466](../server/src/routes/api/toolsCapacity.js#L466) |
 | GET | `/wiki/backrefs` | — | [server/src/routes/api/wiki.js:206](../server/src/routes/api/wiki.js#L206) |

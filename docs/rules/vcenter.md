@@ -731,3 +731,12 @@
 - 남긴 것(다음 단계): Summary OS 합계 · Guest OS 목록 화면을 판정 코어 기준으로(시안 ①②④ · 4단계) · VM 성격 수동 지정 · SQLite 최신 표(3단계) · 게스트 조회 보완(5단계) ·
   **옛 분류기 두 벌(`routes/api/shared.js osFamily` — 설정값 기준 Summary · `inventory/osDetect.js classifyOs` — 게스트 조회)을 판정 코어로 합치기**(설계 §4 — 4 · 5단계에서 그 화면 · 수집을 바꿀 때. 지금은 세 벌이다 — 5축 점검 E-5).
   회귀 `server/test/realOs362.test.js`.
+
+### (v3.65.0 추가) 호스트 · VM NIC MAC 비관리자 가림(사용자 2026-12-02 "그 세 곳도 MAC 가려줘" — 범위 'CVP 세 곳 + 호스트 · VM 상세 NIC 표')
+
+- 판정은 `server/src/inventory/nicMacMask.js` 하나(라우트마다 복제 금지) · 관리자 판본 = `isAdminReq`(isAdminDetailUser). 가린 NIC 은 `{ mac: null, macHidden: true }` — **값이 없던 NIC 은 그대로**('가림' 과 '못 읽음' 을 섞지 않는다).
+- 칸: 호스트 `nics[].mac` · VM `dev.nics[].mac`(vNIC) · `dns.nics[].mac`(게스트 NIC) · iDRAC 패널 `info.network[].mac` · `info.nics[].ports[].mac`.
+- 경로: `/hosts/:id`(hostChecks.js) · `/hosts` · `/vms`(inventory.js — **memoJson 캐시 열쇠에 판본 `mac a|h`** · 빠지면 관리자 판본이 비관리자에게 캐시로 샌다) · `/vm/:id/hardware`(admin/collectorsDc.js) ·
+  `/idrac/host-power`(vmMetrics.js maskHostPower) · CVP 쪽 `/hosts/:id/net-uplinks` · `/vms/:id/endpoint-locations` 는 `docs/rules/cvp.md` v3.65.
+- 웹: MAC 칸 글자는 `web/src/nicMacText.js nicMacCell` 하나('(가림)' · 제목 'MAC 은 관리자에게만 보입니다') — 호스트 상세 NIC 표 · VM 상세 어댑터 표(`objTabs.vmNicRows` 가 macHidden 을 넘긴다) · VM 네트워크 위치(행 열쇠는 MAC 이 없으면 어댑터 이름 + 순번).
+- 회귀 `server/test/macMask365.test.js` ④ ⑤ · 웹 `nicMacText.test.js`. 남은 곳: 내보내기(hostExport · VM 엑셀) · IP관리 · IP 스캔 · VM DNS 도구 · 서버 분석 화면 — 사용자 결정 범위 밖.

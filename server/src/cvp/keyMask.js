@@ -38,7 +38,7 @@ export async function macKeyIndex({ now = Date.now() } = {}) {
   if (_idx && _idx.gen === gen && now - _at < TTL_MS) return _idx;
   // 진행 중 읽기는 **같은 세대에서 시작한 것만** 함께 쓴다(그 뒤에 생긴 MAC 키 장비를 빠뜨린 색인을 받지 않게)
   if (_loading && _loadingGen === gen) return _loading;
-  const p = cdb.deviceKeyNames().then((r) => {
+  const p = _names().then((r) => {
     const idx = { ...buildKeyIndex(r.rows || []), gen };
     if (!_idx || gen >= _idx.gen) { _idx = idx; _at = Date.now(); }
     return idx;
@@ -48,7 +48,10 @@ export async function macKeyIndex({ now = Date.now() } = {}) {
 }
 /** 색인이 지금 DB 세대와 맞는가(응답을 보내는 순간 다시 본다 — 미들웨어 뒤 라우트가 읽는 사이 새 MAC 키 장비가 쓰였으면 다시 만든다). */
 export const keyIndexFresh = (idx) => !!idx && idx.gen === cdb.macKeyGen();
-export function _resetKeyMaskForTest() { _idx = null; _at = 0; _loading = null; _loadingGen = -1; }
+export function _resetKeyMaskForTest() { _idx = null; _at = 0; _loading = null; _loadingGen = -1; _names = () => cdb.deviceKeyNames(); }
+let _names = () => cdb.deviceKeyNames();
+/** 테스트 전용 — 색인 원천을 바꾼다(진행 중 읽기와 세대가 엇갈리는 경합을 결정적으로 만들려고). */
+export function _setKeyNamesForTest(fn) { _names = typeof fn === 'function' ? fn : () => cdb.deviceKeyNames(); }
 
 /** 요청의 key 값 — 토큰이면 원래 키(모르면 그대로 — 라우트가 '없는 장비' 로 답한다). */
 export function resolveKeyToken(v, idx) {

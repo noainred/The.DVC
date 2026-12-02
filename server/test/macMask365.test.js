@@ -60,7 +60,9 @@ before(async () => {
     { key: 'JPE00000002', ts: TS, hostname: 'cafe12345678', serial: 'JPE00000002', model: 'DCS-7050', ports: [pt('Ethernet4')] },
   ] });
   // MAC 테이블 — 이름 없는 장비(키 = MAC)가 호스트 NIC MAC 을 배웠다 → 업링크 근거 문구에 그 MAC 이 실린다
-  await cdb.saveL2('', cvpId, [{ key: MACKEY, ts: TS, fdb: [{ mac: HOST_NIC_MAC.replace(/:/g, ''), vlan: 10, port: 'Ethernet1' }], lldp: [] }]);
+  //   + LLDP 이웃(ESXi 는 포트 ID 로 vmnic MAC 을 알린다) → 근거 'LLDP 이웃 esx01 · 00:50:56:…' 에 호스트 NIC MAC 이 실린다(v3.47 이 남기던 것)
+  await cdb.saveL2('', cvpId, [{ key: MACKEY, ts: TS, fdb: [{ mac: HOST_NIC_MAC.replace(/:/g, ''), vlan: 10, port: 'Ethernet1' }],
+    lldp: [{ port: 'Ethernet1', idx: '1', sysName: 'esx01.example.local', portId: HOST_NIC_MAC }] }]);
   // 인벤토리 — 호스트 NIC · VM vNIC · 게스트 NIC MAC
   const { store } = await import('../src/store.js');
   store.snapshot = {
@@ -206,11 +208,42 @@ test('④ 호스트 · VM NIC MAC — 비관리자 가림 · 관리자 원문 ·
   assert.ok(up.j.uplinks.some((u) => String(u.key).startsWith('masked-')), `이름 없는 장비의 업링크가 실렸다(가림 대상이 있다) — ${JSON.stringify(up.j.uplinks.map((u) => [u.key, u.basis]))}`);
   const adUp = await get('/hosts/vc-m%3Ahost-1/net-uplinks');
   assert.ok(JSON.stringify(adUp.j).includes(MACKEY), '관리자 원문');
+  assert.ok(JSON.stringify(adUp.j).includes(HOST_NIC_MAC), `근거 문구에 호스트 NIC MAC 이 실린다(시험 전제) — ${JSON.stringify(adUp.j.uplinks.map((u) => u.evidence))}`);
+  assert.ok(JSON.stringify(up.j.uplinks).includes('(MAC 가림)'), '비관리자 근거는 가림 글자');
   const ep = await get('/vms/vc-m%3Avm-1/endpoint-locations', 'op');
   assert.equal(ep.s, 200, ep.t.slice(0, 200));
   noRawMac(ep.j, [...hexes, MACKEY, HEX2], 'endpoint-locations');
   assert.equal(ep.j.rows[0].mac, null);
   assert.equal((await get('/vms/vc-m%3Avm-1/endpoint-locations')).j.rows[0].mac, VM_NIC_MAC.replace(/:/g, ''), '관리자 원문');
+});
+
+test('② 경합 — 진행 중 색인 읽기는 같은 세대만 합류 · 응답을 보내는 순간 세대를 다시 본다', async () => {
+  // (가) 읽기가 진행 중일 때 MAC 키 장비가 쓰이면, 그 뒤의 요청은 옛 읽기에 합류하지 않고 새로 읽는다
+  KM._resetKeyMaskForTest();
+  let calls = 0; const gates = [];
+  KM._setKeyNamesForTest(() => { calls++; return new Promise((r) => gates.push(r)); });
+  const p1 = KM.macKeyIndex();
+  await cdb.saveDevices({ agent: '', cvpId, devices: [{ key: '001c73000555', ts: TS, hostname: '', ports: [] }] });
+  const p2 = KM.macKeyIndex();
+  assert.equal(calls, 2, '세대가 바뀐 뒤의 요청은 새로 읽는다(옛 읽기에 합류하면 새 장비가 빠진 색인을 받는다)');
+  gates[0]({ rows: [{ key: MACKEY }] }); gates[1]({ rows: [{ key: MACKEY }, { key: '001c73000555' }] });
+  assert.ok((await p2).byHex.has('001c73000555'));
+  await p1;
+  KM._resetKeyMaskForTest();
+  // (나) 미들웨어가 색인을 얻은 뒤 라우트가 읽는 사이 새 MAC 키 장비가 쓰이면 — 보내는 순간 다시 만들어 가린다
+  const { cvpKeyMaskMiddleware } = await import('../src/routes/api/cvpKeyMask.js');
+  const sent = await new Promise((resolve, reject) => {
+    const req = { user: OPER, query: {}, body: {} };
+    const res = { headersSent: false, statusCode: 200, status(c) { this.statusCode = c; return this; }, json(b) { this.headersSent = true; resolve(b); return this; }, set() { return this; } };
+    cvpKeyMaskMiddleware(req, res, async () => {
+      try {
+        await cdb.saveDevices({ agent: '', cvpId, devices: [{ key: '001c73000666', ts: TS, hostname: '', ports: [] }] });
+        res.json({ rows: [{ key: '001c73000666', hostname: '' }] });
+      } catch (e) { reject(e); }
+    }).catch(reject);
+  });
+  assert.ok(String(sent.rows[0].key).startsWith('masked-'), JSON.stringify(sent));
+  assert.equal(sent.rows[0].hostname, KM.NAMELESS);
 });
 
 test('⑤ CVP 밖 — 통합 검색 행 · 전력 합 스위치 항목 · iDRAC 패널 · NIC 목록 함수', async () => {
