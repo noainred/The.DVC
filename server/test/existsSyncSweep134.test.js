@@ -423,7 +423,8 @@ test('V1 vCenter 등록부를 확인하지 못한 것은 "미구성" 이 아니�
     return { ids: ids ? [...ids] : null };
   }, tmpDir());
   assert.equal(r.ids, null, '못 읽은 등록부를 "없음" 으로 보고 스냅샷의 vCenter 만 알려진 것으로 판정했다(vc-b 의 행을 지운다)');
-  for (const rel of ['guestdisk/service.js', 'inventory/osScanner.js', 'routes/central/opsRoutes.js', 'routes/central.js']) {
+  // v3.67(실제 OS 3단계): 등록부 id 읽기(registryVcIds)를 osScanner.js 에서 osStore.js 로 옮겼다(Tools 보고 기록기도 쓴다) — 대조 파일도 옮긴다.
+  for (const rel of ['guestdisk/service.js', 'inventory/osStore.js', 'routes/central/opsRoutes.js', 'routes/central.js']) {
     const body = stripComments(fs.readFileSync(path.join(SRC, rel), 'utf8'));
     assert.doesNotMatch(body, /existsSync\(/, `${rel}: vcenters.json 유무를 existsSync 로 가르지 않는다`);
     assert.match(body, /!fileMissing\(/, `${rel}: 공용 판정(util/fileMissing.js)`);

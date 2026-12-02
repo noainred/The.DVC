@@ -90,6 +90,7 @@ const PURPOSES = {
   'vmperf.json': 'VM 성능 트래킹 설정(보존기간·대상 vCenter)',
   'vm-track.db': 'VM 수량·데이터스토어 사용량 추이(하루 2회 슬롯 스냅샷 + 변경분)',
   'snap-history.db': 'VM 별 스냅샷 이력(하루 1번 — 스냅샷이 있는 VM · 스냅샷 하나의 생김/없어짐) 400일 — 특수 기능 › 스냅샷 있는 VM(v3.26.0)',
+  'os-inventory.db': '실제 설치 OS — VMware Tools 보고 VM 별 최신값 · OS 변경 이력(3년) · 게스트 조회 결과(예전 os-inventory.json) — 특수 기능 › 실제 OS 확인(v3.67)',
   'capacity.db': '포탈 서버 자신의 리소스(CPU·메모리·디스크·네트워크) 샘플 — 리소스 적정성 진단용',
   'veeam-snap.db': 'Veeam 스냅샷 이벤트(생성·제거만 · 최근 31일) — vCenter 카드 백업 수량·VM 화면 Veeam 백업 시도를 바로 계산',
   'veeam-history.db': 'Veeam 일 단위 이력(라이선스 사용·만료 · 저장소 용량) 400일 — EM 탭 추이·소진 예측(v2.788)',
@@ -247,6 +248,12 @@ const DETAILS = {
     writer: 'vmtrack 폴러(하루 2회 슬롯 00시·12시 + 수동 스냅샷)',
     retention: 'prune 용 ts 인덱스 유지 — 슬롯 기반이라 증가가 완만',
     note: '전량 로스터를 매 슬롯 적재하지 않고 변경분만 저장한다(5,850 VM·1,100 DS 규모에서 연 수백만 행을 피하기 위함).',
+  },
+  'os-inventory.db': {
+    keeps: 'VMware Tools 가 보고한 실제 설치 OS 의 VM 별 최신 1행(vm_os_latest — 원문 칸 · 처음 본 시각 · 마지막 관측 시각) · OS 가 바뀐 때만 1행(vm_os_change) · 게스트 조회 결과(vm_os_guest — 예전 os-inventory.json).',
+    writer: 'OS 기록기(60초 틱 — 수집 결과만 읽고 보고 시각이 앞으로 간 VM 만 · vCenter 왕복 없음 · 중앙 전용) · 게스트 조회(osScanner — 바뀐 행만 2초 묶음)',
+    retention: '최신값은 VM 이 지워질 때까지(온전히 읽은 vCenter 에서 사라진 VM · 등록에서 지운 vCenter) · 변경 이력 3년(청크 정리)',
+    note: '종류 · 버전 판정은 저장하지 않는다(읽을 때 판정 코어가 한다 — 코어를 고쳐도 옛 판정이 남지 않게). 게스트 조회 결과는 os-inventory.json 으로도 내보낸다(백업 · 이전 판) — 다른 판이 고친 것은 그 뒤 바뀐 레코드만 합친다.',
   },
   'snap-history.db': {
     keeps: 'vCenter 별 그날 합계(snap_vcday — 못 읽은 날은 사유만) · 그날 스냅샷이 있던 VM(snap_day) · 스냅샷 하나의 생애(snap_item — 처음 본 날 · 마지막으로 본 날 · 없어진 날).',
