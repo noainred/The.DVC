@@ -28,3 +28,29 @@ export function macHex(v) {
   if (s.includes(':')) return s.split(':').map((x) => x.padStart(2, '0')).join('');
   return s.replace(/[^0-9a-f]/g, '');
 }
+
+/**
+ * v3.65 반증 4차 U1: **가림 전용** MAC 찾기 — MAC_TOKEN(표시 · LLDP 가림)은 앞뒤에 `\b` 와 '16진 + 구분자' 제외를 둬 WWN(8바이트)을 거르는데,
+ *   그 조건 때문에 다른 글자와 붙은 MAC('leaf-001c73aabbcc' · 'host001c73aabbcc' · '001c73aabbcc-eth1' · 'spine-00:1c:73:aa:bb:cc')을 놓쳤다.
+ *   비관리자 CVP 응답의 유일한 방어선(cvp/keyMask.js)이 된 뒤로는 놓치면 원문이다. 그래서 표기마다:
+ *   - 앞뒤가 **16진 글자가 아니면** 잡는다(\b 대신 — 글자 · 밑줄 · 하이픈에 붙어도 잡는다)
+ *   - 같은 구분자로 마디가 더 이어질 때만 뺀다(콜론 표기 앞뒤 '16진:' · 하이픈 '16진-' · 점 '16진.' — WWN 20:00:00:24:… 은 그대로 빠진다)
+ *   선형(모든 반복에 상한 · 고정 길이 뒤돌아보기 — 정규식 규약). 판정은 looksMacMask(십진 콜론 한 자리 마디 '1:1:1:1:1:1' 슬롯 경로만 뺀다 —
+ *   십진 4-4-4 는 MAC 과 구별할 수 없어 가리는 쪽: VMware OUI '0050-5612-3456' 이 그 꼴이다).
+ */
+export const MAC_MASK_TOKEN = /(?<![0-9a-f])[0-9a-f]{12}(?![0-9a-f])|(?<![0-9a-f]:)(?<![0-9a-f])(?:[0-9a-f]{1,2}:){5}[0-9a-f]{1,2}(?![0-9a-f]|:[0-9a-f])|(?<![0-9a-f]-)(?<![0-9a-f])(?:[0-9a-f]{2}-){5}[0-9a-f]{2}(?![0-9a-f]|-[0-9a-f])|(?<![0-9a-f]\.)(?<![0-9a-f])(?:[0-9a-f]{4}\.){2}[0-9a-f]{4}(?![0-9a-f]|\.[0-9a-f])|(?<![0-9a-f]-)(?<![0-9a-f])(?:[0-9a-f]{4}-){2}[0-9a-f]{4}(?![0-9a-f]|-[0-9a-f])/gi;
+export function looksMacMask(m) {
+  return !(/^[\d:]+$/.test(m) && m.includes(':') && m.split(':').some((x) => x.length === 1));
+}
+/** 글자 안에 (가림 기준) MAC 이 있는가 — 검색 대조 · 통합 검색 가림 · 요청 키 칸 판정. */
+// 빠른 거르기 — 어느 표기의 MAC 이든 '16진 4개 연속' 또는 '16진 1~2 + 구분자 + 16진 1~2 + 구분자' 를 품는다(필요조건). 없으면 큰 정규식을 돌리지 않는다(3만 행 실측 124 → 아래 측정).
+const MAC_PRE = /[0-9a-f]{4}|[0-9a-f]{1,2}[:.-][0-9a-f]{1,2}[:.-]/i;
+const MAC_MASK_ONE = new RegExp(MAC_MASK_TOKEN.source, 'i');   // 첫 하나만(전역 · matchAll 은 반복자 · 배열 할당 — 3만 행 실측 90ms 의 대부분)
+export function hasMac(v) {
+  if (typeof v !== 'string' || v.length < 12 || !MAC_PRE.test(v)) return false;
+  const m = MAC_MASK_ONE.exec(v);
+  if (!m) return false;
+  if (looksMacMask(m[0])) return true;
+  for (const x of v.matchAll(MAC_MASK_TOKEN)) if (looksMacMask(x[0])) return true;   // 드묾 — 첫 것이 십진 슬롯 경로일 때만
+  return false;
+}

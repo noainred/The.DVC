@@ -16,7 +16,7 @@
  *   _n, _a, _ip[], _addr, _sn[], _m }  — `_` 로 시작하는 칸은 검색 키(소문자 · 정규화)이고 응답에 싣지 않는다.
  */
 import { store } from '../store.js';
-import { isMacString } from '../util/macShape.js';
+import { hasMac } from '../util/macShape.js';
 import { numOrNull } from '../util/numOrNull.js';
 import { hostLedgerIp, buildIpamRowsShared } from '../ipam/ledger.js';
 import { analysisServersWithRemote, invForServer, hostVcByTag } from '../insights/analysisServers.js';
@@ -325,7 +325,7 @@ async function fromCvp(dcList, ctx) {
       if (!own(d)) continue;
       // v3.65: 시리얼 없는 장비는 키 = 시스템 MAC — 비관리자 판본에서 주소처럼 가린다. MAC 모양 이름도(cvp/keyMask.js — 비관리자는 MAC 모양 글자를 보지 않는다).
       ctx.out.push(mkRow('netswitch', { id: `${d.cvpId}|${d.key}`, name: d.hostname || d.key, addr: d.mgmtIp, serials: [d.serial],
-        hide: [d.key, d.hostname].filter((x) => isMacString(x)),
+        hide: [d.key, d.hostname].filter((x) => hasMac(x)),
         model: d.model, sub: d.eosVersion ? `EOS ${d.eosVersion}` : '', corp: corpOf(d.cvpId).corpName || '', agent: d.agent || '' }));
       n++;
       await ctx.tick();

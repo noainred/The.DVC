@@ -8,7 +8,7 @@
  *  - 등록부 CRUD·연결 테스트·설정: adminOnly(자격증명) + 감사로그(비밀 미기재).
  *  - 연결 테스트가 저장 비밀을 물려받으면 **host·계정·인증 방식을 저장값으로 고정**한다(v2.480 — 저장 비밀이 요청자 호스트로 가지 않게).
  */
-import { MAC_TOKEN, looksMac, isMacString, macHex, MAC_HIDDEN } from '../../util/macShape.js';
+import { MAC_TOKEN, looksMac, isMacString, macHex, MAC_HIDDEN, hasMac } from '../../util/macShape.js';
 import { maskKeyString } from '../../cvp/keyMask.js';
 import { heavyJson, heavyKey } from '../../cvp/heavyGate.js';   // v3.42: 무거운 조회 동시 상한 + 같은 조회 합류
 import { createYielder } from '../../util/timeSlice.js';
@@ -237,8 +237,8 @@ export function maskErrText(v, hosts = []) {
 export { isMacString, macHex } from '../../util/macShape.js';
 // v3.65: 비관리자 검색은 MAC 모양 장비 키(시리얼 없는 장비) · MAC 모양 이름과 맞춰 보지 않는다 — 응답에서 가려도 'MAC 일부로 검색 → 그 장비가 걸림' 으로
 //   MAC 을 알아낼 수 있다(cvp/keyMask.js — 비관리자 응답의 MAC 모양 글자는 전부 가린다).
-const searchKeyOf = (d, admin) => (admin || !isMacString(d.key) ? [d.key] : []);
-const searchNameOf = (d, admin) => (admin || !isMacString(d.hostname) ? d.hostname : '');
+const searchKeyOf = (d, admin) => (admin || !hasMac(d.key) ? [d.key] : []);
+const searchNameOf = (d, admin) => (admin || !hasMac(d.hostname) ? d.hostname : '');
 export function maskMacText(v) {
   if (typeof v !== 'string' || !v) return v;
   return v.slice(0, 4000).replace(MAC_TOKEN, (m) => (looksMac(m) ? MAC_HIDDEN : m));

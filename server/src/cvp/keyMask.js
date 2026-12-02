@@ -8,15 +8,15 @@
  * ⚠ 구조(반증 3차 뒤 다시 설계): 처음에는 '본 적 있는 MAC 키 색인' 으로 그 키만 가렸는데, 회차마다 색인이 새 빈틈을 만들었다 — 색인 밖 키(지워진 장비 · 이벤트에만 나오는 ID ·
  *   토큰 되돌림 R1) → 기록 표(상한 없음 S2 · 저장 0.7초 S1) → 상한 · 밀어내기(T2 · T3) · 표 이관(T1). 그래서 **색인 없이 모양으로 가린다**:
  *   비관리자 CVP 응답의 MAC 모양 글자는 전부 가린다 — v3.47 LLDP · v3.64 위치 찾기 · ⑭ 경로 추적 · 포트 MAC 가림과 같은 등급(비관리자는 MAC 을 보지 않는다).
- *   - 키 칸(KEY_PROPS) 값 전체가 MAC 모양 → 불투명 토큰(maskedIdToken — 같은 글자 → 같은 토큰). 토큰 → 원래 키는 되돌림 표(메모리 · 상한)에 남겨 요청이 되돌린다.
- *   - 합성 키 마디('agent\0cvpId\0key' · 'cvpId/key' · 'cvpId|key' 에서 구분자 사이 마디 전체가 MAC 모양) → 토큰(React key · 비교가 유지된다)
- *   - 그 밖의 MAC 모양 글자 → '(MAC 가림)'(MAC_HIDDEN — LLDP 가림과 같은 글자)
+ *   - 키 칸(KEY_PROPS) 값에 MAC 이 들어 있으면 → 값 통째로 불투명 토큰(maskedIdToken — 같은 글자 → 같은 토큰). 토큰 → 원래 키는 되돌림 표(메모리 · 상한)에 남겨 요청이 되돌린다.
+ *   - 합성 키('agent\0cvpId\0key' · 'cvpId/key' · 'cvpId|key' — 공백 없는 식별자)에서 MAC 이 든 마디 → 토큰(React key · 비교가 유지된다)
+ *   - 그 밖의 MAC → '(MAC 가림)'(MAC_HIDDEN — LLDP 가림과 같은 글자). MAC 찾기는 가림 전용(MAC_MASK_TOKEN — 다른 글자와 붙은 MAC 도 · 반증 4차 U1)
  *   - 키가 가려진 객체의 이름 칸(hostname · name · deviceName · devName)이 비었거나 그 키와 같은 MAC → '(이름 없는 장비)'(이름이 키에서 왔다)
  *   - 장비가 스스로 정한 MAC 모양 이름(키와 다름)도 비관리자에게는 '(MAC 가림)'(v3.64 NL1 의 '그대로 둠' 을 바꿨다 — MAC 모양 글자를 남기면 그것이 어느 장비의 MAC 인지
  *     판정할 수 없다. 관리자 화면은 그대로).
- *   요청 쪽(requestKeyValue): 키 칸의 토큰 → 되돌림 표의 원래 키(모르면 그대로 — 없는 장비) · MAC 모양 원문 → 모르는 토큰(원문으로 '이 MAC 이 장비 키인가' 를 맞춰 보지 못하게).
+ *   요청 쪽(requestKeyValue): 키 칸의 토큰 → 되돌림 표의 원래 키(모르면 그대로 — 없는 장비) · MAC 이 든 원문 → 모르는 토큰(원문으로 '이 MAC 이 장비 키인가' 를 맞춰 보지 못하게).
  */
-import { MAC_TOKEN, looksMac, isMacString, macHex, MAC_HIDDEN } from '../util/macShape.js';
+import { MAC_MASK_TOKEN, looksMacMask, hasMac, isMacString, macHex, MAC_HIDDEN } from '../util/macShape.js';
 import { maskedIdToken, MASK_TOKEN_PREFIX } from '../auth/addressMask.js';
 import { createYielder } from '../util/timeSlice.js';
 
@@ -45,25 +45,30 @@ export function resolveKeyToken(v) {
   if (typeof v !== 'string' || !v.startsWith(MASK_TOKEN_PREFIX)) return v;
   return _tokens.get(v) ?? v;
 }
-/** 비관리자 요청의 키 칸 값 하나 — 토큰은 원래 키로, MAC 모양 원문은 UNKNOWN_KEY_TOKEN 으로, 그 밖은 그대로. */
+/** 비관리자 요청의 키 칸 값 하나 — 토큰은 원래 키로, MAC 이 든 원문은 UNKNOWN_KEY_TOKEN 으로, 그 밖은 그대로. */
 export function requestKeyValue(v) {
   if (typeof v !== 'string') return v;
   if (v.startsWith(MASK_TOKEN_PREFIX)) return resolveKeyToken(v);
-  return isMacString(v) ? UNKNOWN_KEY_TOKEN : v;
+  return hasMac(v) ? UNKNOWN_KEY_TOKEN : v;
 }
 
-const SEP = new Set(['', '\u0000', '|', '/']);
-/** 글자 하나 가리기. prop = 그 글자가 담긴 칸 이름(키 칸이면 토큰). 한 번 훑기(3만 행 실측 — 칸마다 여러 번 돌리면 124ms). */
+const replaceMacs = (s) => s.replace(MAC_MASK_TOKEN, (m) => (looksMacMask(m) ? MAC_HIDDEN : m));
+/**
+ * 글자 하나 가리기. prop = 그 글자가 담긴 칸 이름. MAC 찾기는 가림 전용(util/macShape.js MAC_MASK_TOKEN — 반증 4차 U1: 다른 글자와 붙은 MAC 도) ·
+ *   길이 상한 없음(반증 4차 U2 — 예전 2만 자 뒤는 원문이었다 · 정규식은 선형).
+ *   - 키 칸: MAC 이 들어 있으면 **값 통째로** 토큰(이름으로 대신한 키 'vEOS-001c…' 도 상세가 열린다)
+ *   - 공백 없는 합성 식별자(\0 · | · / 로 나뉨): MAC 이 든 마디만 토큰(React key · 비교가 유지된다)
+ *   - 그 밖: MAC 부분만 '(MAC 가림)'
+ */
 export function maskKeyString(s, prop) {
-  if (typeof s !== 'string' || s.length < 12) return s;   // MAC 은 12글자 이상 — 짧은 글자(대부분의 칸)는 정규식을 돌리지 않는다
-  const head = s.length > 20_000 ? s.slice(0, 20_000) : s;
-  const out = head.replace(MAC_TOKEN, (m, off) => {
-    if (!looksMac(m)) return m;
-    if (off === 0 && m.length === head.length) return KEY_PROPS.has(prop) ? tokenOf(m) : MAC_HIDDEN;
-    const before = off === 0 ? '' : head[off - 1]; const after = head[off + m.length] ?? '';
-    return SEP.has(before) && SEP.has(after) && !/\s/.test(head) ? tokenOf(m) : MAC_HIDDEN;   // 합성 키 마디(공백 없는 식별자 안) · 글 안
-  });
-  return head === s ? out : out + s.slice(20_000);
+  if (typeof s !== 'string' || !hasMac(s)) return s;   // MAC 이 없는 글자(대부분)는 한 번 훑고 그대로
+  if (KEY_PROPS.has(prop)) return tokenOf(s);
+  if (!/\s/.test(s) && /[\0|/]/.test(s)) return s.split(/([\0|/])/).map((p, i) => (i % 2 || !hasMac(p) ? p : tokenOf(p))).join('');
+  return replaceMacs(s);
+}
+/** 깊이 상한(60)을 넘는 덩어리 — 글자로 풀어 MAC 만 가린다(토큰 없이 · 반증 4차 U3: 예전에는 원문이었다). */
+function deepFallback(v) {
+  try { return JSON.parse(replaceMacs(JSON.stringify(v))); } catch { return null; }
 }
 
 const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
@@ -74,7 +79,7 @@ function walkObject(v, child) {
     if (!own(v, k)) continue;
     const nk = k.length >= 12 ? maskKeyString(k, 'key') : k;   // 객체 키 이름도(장비 키로 묶은 맵)
     const x = child(v[k], k);
-    if (KEY_PROPS.has(k) && x !== v[k] && typeof v[k] === 'string' && isMacString(v[k])) hiddenKey = v[k];
+    if (KEY_PROPS.has(k) && x !== v[k] && typeof v[k] === 'string') hiddenKey = v[k];
     if (nk !== k || x !== v[k]) {
       if (!out) { out = {}; for (const k2 in v) { if (!own(v, k2)) continue; if (k2 === k) break; out[k2] = v[k2]; } }
       out[nk] = x;
@@ -82,11 +87,11 @@ function walkObject(v, child) {
   }
   // 키가 가려진 객체의 이름 칸 — 비었거나 그 키와 같은 MAC 이면 이름이 키에서 왔다(화면은 '이름 || 키' 로 보여 주므로 비워 두면 토큰 글자가 보인다)
   if (hiddenKey != null) {
-    const hk = macHex(hiddenKey);
+    const hk = macHex(hiddenKey);   // 키 전체가 MAC 일 때만 값 — 이름으로 대신한 키('vEOS-001c…')는 이름 칸이 'vEOS-(MAC 가림)' 으로 남는다(이름 정보를 지우지 않는다)
     for (const n of NAME_PROPS) {
       if (!own(v, n)) continue;
       const orig = v[n];
-      if (orig === '' || orig == null || (typeof orig === 'string' && macHex(orig) === hk)) { if (!out) out = { ...v }; out[n] = NAMELESS; }
+      if (orig === '' || orig == null || (hk != null && typeof orig === 'string' && macHex(orig) === hk)) { if (!out) out = { ...v }; out[n] = NAMELESS; }
     }
   }
   return out || v;
@@ -95,7 +100,8 @@ function walkObject(v, child) {
 function makeWalker(skipTop) {
   const walk = (v, prop, depth) => {
     if (typeof v === 'string') return maskKeyString(v, prop);
-    if (!v || typeof v !== 'object' || depth > 60) return v;
+    if (!v || typeof v !== 'object') return v;
+    if (depth > 60) return deepFallback(v);
     if (depth === 1 && skipTop && skipTop.has(prop)) return v;   // 입력 되돌림(위치 찾기 query) — 사용자가 넣은 글자는 그대로(가리면 그것이 단서)
     if (Array.isArray(v)) {
       let out = null;
@@ -110,7 +116,7 @@ function makeWalker(skipTop) {
   return walk;
 }
 
-/** 응답 본문 가리기(새 객체 — 원본은 바꾸지 않는다 · 깊이 상한 60). skipTop: 맨 위 칸 중 사용자가 넣은 글자를 되돌려 싣는 칸. */
+/** 응답 본문 가리기(새 객체 — 원본은 바꾸지 않는다 · 깊이 60 넘는 덩어리는 글자로 풀어 가림). skipTop: 맨 위 칸 중 사용자가 넣은 글자를 되돌려 싣는 칸. */
 export function maskDeviceKeys(body, { skipTop = null } = {}) {
   return makeWalker(skipTop)(body, '', 0);
 }
@@ -123,7 +129,7 @@ const BIG = 256;
 export async function maskDeviceKeysAsync(body, { skipTop = null, yielder = createYielder(10) } = {}) {
   const sync = makeWalker(skipTop);
   const walkA = async (v, prop, depth) => {
-    if (!v || typeof v !== 'object' || depth > 60) return sync(v, prop, depth);
+    if (!v || typeof v !== 'object' || depth > 60) return sync(v, prop, depth);   // 깊이 상한은 sync 가 deepFallback
     if (depth === 1 && skipTop && skipTop.has(prop)) return v;
     if (Array.isArray(v)) {
       if (v.length <= BIG) return sync(v, prop, depth);

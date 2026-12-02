@@ -127,6 +127,30 @@ test('① 순수 — 비동기 판은 동기 판과 같은 결과 · 요청 키 
   tm(200); assert.ok(tm(6000) < tm(600) * 40);
 });
 
+test('① 반증 4차 U1 · U2 · U3 — 다른 글자와 붙은 MAC · 긴 글자의 뒷부분 · 깊은 덩어리 · 이름으로 대신한 키', () => {
+  KM._resetKeyMaskForTest();
+  const H = KM.MAC_HIDDEN;
+  for (const [src, want] of [['leaf-001c73aabbcc', `leaf-${H}`], ['host001c73aabbcc', `host${H}`], ['to 001c73aabbcc-eth1', `to ${H}-eth1`], ['spine-00:1c:73:aa:bb:cc', `spine-${H}`],
+    ['vEOS_001c73aabbcc', `vEOS_${H}`], ['0x001c73aabbcc', `0x${H}`], ['0050-5612-3456', H]]) assert.equal(KM.maskKeyString(src, 'title'), want, src);
+  for (const keep of ['20:00:00:24:09:e4:bb:7e', 'abc001c73aabbcc', '1:1:1:1:1:1', '2001:db8:0:0:0:0:0:1', 'Ethernet1/1', 'deadbeef00112233', '00-1c-73-aa-bb-cc-dd'])
+    assert.equal(KM.maskKeyString(keep, 'title'), keep, `MAC 이 아니다(WWN · 긴 16진 · 슬롯 경로 · IPv6): ${keep}`);
+  // U2: 2만 자 뒤 · 경계에 걸친 MAC
+  const long = `${'x'.repeat(19_995)}001c73aabbcc 그리고 ${'y'.repeat(30_000)} 00:1c:73:aa:bb:cd`;
+  const ml = KM.maskKeyString(long, 'desc');
+  assert.ok(!/001c73aabbcc|00:1c:73:aa:bb:cd/.test(ml), '긴 글자의 어디에 있어도 가린다');
+  // U3: 깊이 60 을 넘는 덩어리
+  let deep = { mac: '00:1c:73:aa:bb:ce' }; for (let i = 0; i < 80; i++) deep = { d: deep };
+  assert.ok(!JSON.stringify(KM.maskDeviceKeys({ x: deep })).includes('00:1c:73:aa:bb:ce'), '깊은 곳도 가린다');
+  // 이름으로 대신한 키(시리얼 · 시스템 MAC 이 없는 장비 — 키 = 이름)에 MAC 이 들어 있으면 값 통째로 토큰 → 되돌림으로 상세가 열린다
+  const kt = KM.maskKeyString('vEOS-001c73aabbcc', 'key');
+  assert.ok(kt.startsWith('masked-'));
+  assert.equal(KM.requestKeyValue(kt), 'vEOS-001c73aabbcc');
+  assert.equal(KM.requestKeyValue('vEOS-001c73aabbcc'), KM.UNKNOWN_KEY_TOKEN, 'MAC 이 든 원문 키 → 모르는 토큰');
+  const o = KM.maskDeviceKeys({ key: 'vEOS-001c73aabbcc', hostname: 'vEOS-001c73aabbcc' });
+  assert.deepEqual(o, { key: kt, hostname: `vEOS-${H}` }, '이름 정보는 남기고 MAC 만 가린다');
+  assert.equal(KM.maskKeyString(`${cvpId}/vEOS-001c73aabbcc`, 'id'), `${cvpId}/${kt}`, '합성 마디도 같은 토큰');
+});
+
 test('③ CVP 공통 처리 — 목록 · 상세 · 토큰으로 상세 · 원문 MAC 키 = 없는 장비 · 관리자 원문', async () => {
   const op = await get('/tools/cvp/devices', 'op');
   assert.equal(op.s, 200);
