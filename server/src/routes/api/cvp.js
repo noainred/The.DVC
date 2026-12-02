@@ -226,7 +226,7 @@ export function maskErrText(v, hosts = []) {
 
 /**
  * v3.47(결정 D-1 — 사용자 선택 '권고'): LLDP 이웃 포트 ID 가 **MAC 모양**이면(서버 NIC MAC — 스위치는 인터페이스 이름을 준다) 비-admin 에게 가린다.
- *   장비 MAC · chassisId 와 같은 등급. 인터페이스 이름(Ethernet1 · vmnic0 · eth0)은 그대로. 위치 찾기의 VM · 호스트 MAC 은 검색 대상이라 일부러 보인다(이 함수를 쓰지 않는다).
+ *   장비 MAC · chassisId 와 같은 등급. 인터페이스 이름(Ethernet1 · vmnic0 · eth0)은 그대로. 위치 찾기의 MAC 은 v3.64 부터 비관리자에게 가린다(사용자 2026-12-02 — 칸 단위 가림 `routes/api/cvpNet.js maskLocateMacs` · 이 함수는 쓰지 않는다).
  *   호스트 상세 업링크 근거(hostSan net-uplinks)도 쓰지 않는다 — 같은 화면 NIC 표가 그 호스트 NIC MAC 을 이미 보인다(같은 사용자 · 같은 값).
  *   모든 반복에 상한(콜론 · 하이픈 6마디 · 점 3마디 · 맨 12자리) — 선형. 글자 길이도 먼저 자른다.
  */

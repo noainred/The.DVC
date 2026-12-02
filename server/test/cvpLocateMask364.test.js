@@ -18,7 +18,7 @@ process.env.AUTH_ENABLED = 'true';
 const NET = await import('../src/routes/api/cvpNet.js');
 const ADMIN = { username: 'noainred', role: 'admin', scope: null };
 const OPER = { username: 'op1', role: 'operator', scope: null };   // 도구 권한이 있는 비관리자
-let srv; let base;
+let srv; let base; let cvpId;
 
 before(async () => {
   const express = (await import('express')).default;
@@ -31,7 +31,12 @@ before(async () => {
   app.use('/api', api);
   srv = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
   base = `http://127.0.0.1:${srv.address().port}/api`;
-  reg.saveServer({ name: 'CVP-L', host: 'https://10.99.0.61', authMode: 'token', token: 't', agent: '' });
+  cvpId = reg.saveServer({ name: 'CVP-L', host: 'https://10.99.0.61', authMode: 'token', token: 't', agent: '' }).id;
+  // 시리얼 · 이름 없는 장비(키 = 시스템 MAC)가 VM MAC 을 배운 상태 — 반증 LM1
+  const cdb = await import('../src/cvp/db.js');
+  const H = 3600_000; const ts = Math.floor(Date.now() / H) * H;
+  await cdb.saveDevices({ agent: '', cvpId, devices: [{ key: '001c73aabbcc', ts, hostname: '', ports: [{ name: 'Ethernet5', oper: 'up', admin: 'up', desc: '' }] }] });
+  await cdb.saveL2('', cvpId, [{ key: '001c73aabbcc', ts, fdb: [{ mac: '0050569a0b0c', vlan: 10, port: 'Ethernet5' }], lldp: [] }]);
 });
 after(() => { try { srv?.close(); } catch { /* */ } try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* */ } });
 
@@ -86,7 +91,41 @@ test('② 같은 질의를 관리자 · 비관리자가 동시에 보내도 판�
   }
 });
 
+test('② 시리얼 · 이름 없는 장비 — 비관리자 답에 장비 키(시스템 MAC)가 이름 · 키로 남지 않는다(반증 LM1)', async () => {
+  const op = await get('/tools/cvp/locate?q=00:50:56:9a:0b:0c', 'op');
+  assert.equal(op.s, 200);
+  const rows = [...(op.j.edge || []), ...(op.j.transit || [])];
+  assert.ok(rows.length >= 1, '그 장비 포트가 답에 나온다');
+  assert.ok(!JSON.stringify({ ...op.j, query: null }).includes('001c73aabbcc'), '장비 MAC 원문이 어디에도 없다');
+  assert.ok(!JSON.stringify({ ...op.j, query: null }).includes('0050569a0b0c'), '찾은 MAC 원문도 없다');
+  assert.equal(rows[0].hostname, NET.NAMELESS);
+  assert.equal(rows[0].keyMasked, true, '화면이 장비 상세 열기를 막는다');
+  const ad = await get('/tools/cvp/locate?q=00:50:56:9a:0b:0c');
+  const arow = [...(ad.j.edge || []), ...(ad.j.transit || [])][0];
+  assert.equal(arow.key, '001c73aabbcc', '관리자는 원문(장비 상세를 열 수 있다)');
+  assert.equal(arow.keyMasked, undefined);
+});
+
+test('② 경로 추적 끝 장비 이름도 가린다(반증 LM1 — 홉 이름은 가렸는데 끝 칸만 빠졌다)', async () => {
+  const op = await get('/tools/cvp/path?a=00:50:56:9a:0b:0c&b=00:50:56:9a:0b:0d', 'op');
+  assert.equal(op.s, 200);
+  assert.equal(op.j.a.edge?.hostname, NET.NAMELESS);
+  assert.ok(!JSON.stringify({ ...op.j, a: { ...op.j.a, label: null }, b: { ...op.j.b, label: null } }).includes('001c73aabbcc'), '장비 MAC 원문이 경로 답에도 없다');
+  const ad = await get('/tools/cvp/path?a=00:50:56:9a:0b:0c&b=00:50:56:9a:0b:0d');
+  assert.equal(ad.j.a.edge?.hostname, '001c73aabbcc');
+});
+
+test('② 순수 — 이름 있는 장비 · 시리얼 키는 그대로', () => {
+  const m = NET.maskLocateMacs({ edge: [{ hostname: 'leaf1', key: 'JPE12345678', mac: 'aabbccddeeff' }], transit: [] });
+  assert.equal(m.edge[0].hostname, 'leaf1');
+  assert.equal(m.edge[0].key, 'JPE12345678');
+  assert.equal(m.edge[0].keyMasked, undefined);
+});
+
 test('③ 경로 추적과 같은 가림 글자 하나', () => {
   const src = fs.readFileSync(new URL('../src/routes/api/cvpPath.js', import.meta.url), 'utf8');
   assert.match(src, /const MASK = MAC_MASK;/, '경로 추적은 위치 찾기의 가림 글자를 그대로 쓴다');
+  assert.match(src, /const MAC_LIKE = MAC_LIKE_NET;/, 'MAC 모양 판정도 하나');
+  assert.ok(!src.includes("'(이름 없는 장비)'"), '이름 없는 장비 글자도 하나(NAMELESS)');
+  assert.match(src, /edge: ends\[0\]\.edge \? endHost\(/, '경로 추적 끝 장비 이름도 가린다(반증 LM1)');
 });

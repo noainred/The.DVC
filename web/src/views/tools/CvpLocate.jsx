@@ -80,7 +80,9 @@ export default function CvpLocateView({ onOpen }) {
               {(r.edge || []).map((x, i) => (
                 <tr key={`${x.cvpId}|${x.key}|${x.port}|${x.mac}|${i}`}>
                   <td>{x.corpName || '법인 미지정'}</td>
-                  <td data-sort={x.hostname}><button type="button" style={LINKBTN} onClick={() => onOpen && onOpen({ cvpId: x.cvpId, key: x.key, hostname: x.hostname })}>{x.hostname}</button></td>
+                  <td data-sort={x.hostname}>{x.keyMasked
+                    ? <span style={MONO} title="이름 없는 장비(장비 키가 MAC) — 관리자가 아니면 장비 상세를 열 수 없습니다">{x.hostname}</span>
+                    : <button type="button" style={LINKBTN} onClick={() => onOpen && onOpen({ cvpId: x.cvpId, key: x.key, hostname: x.hostname })}>{x.hostname}</button>}</td>
                   <td style={MONO}>{x.port}</td>
                   <td data-sort={x.vlan ?? ''} style={MONO}>{x.vlan ?? '—'}</td>
                   <td style={MONO}>{macText(x.mac)}</td>

@@ -18,7 +18,7 @@
  * 무거운 조회라 화면은 마운트 1회 + 새로고침(폴링 없음). 큰 조회는 날 단위 조각 + 시간 기준 양보(db.js).
  */
 import { requireRole, requirePerm } from '../../auth/auth.js';
-import { isAdminReq } from '../../auth/addressMask.js';
+import { isAdminReq, maskedIdToken } from '../../auth/addressMask.js';
 import { logAudit } from '../../audit.js';
 import { fullScopeOnlyWith } from '../admin/shared.js';
 import { listServers } from '../../cvp/registry.js';
@@ -172,6 +172,9 @@ export async function locateCompute(q, hx) {
 
 /** 위치 찾기 MAC 가림 글자(⑭ 경로 추적과 같은 글자 — routes/api/cvpPath.js MASK). */
 export const MAC_MASK = '(주소 가림)';
+/** MAC 모양(맨 12자리 · 콜론/하이픈 6마디 · 점 3마디) — 장비 키가 시스템 MAC 인 장비(시리얼 없음)를 가른다. ⑭ 경로 추적과 같은 판정 하나. */
+export const MAC_LIKE = /^(?:[0-9a-f]{12}|[0-9a-f]{2}(?:[:-][0-9a-f]{2}){5}|[0-9a-f]{4}(?:\.[0-9a-f]{4}){2})$/i;
+export const NAMELESS = '(이름 없는 장비)';
 /**
  * 위치 찾기 답의 MAC 을 가린다(순수 · 비관리자 판본). 찾은 MAC 목록 · 대상(VM · 호스트) NIC MAC · 가장자리 · 지나는 곳의 MAC.
  *   개수는 그대로(목록 길이 · 줄 수) · 질의로 넣은 글자(query.value)는 사용자가 넣은 값이라 그대로(⑭ 의 label 과 같다).
@@ -179,12 +182,21 @@ export const MAC_MASK = '(주소 가림)';
 export function maskLocateMacs(body) {
   if (!body || typeof body !== 'object') return body;
   const m = (v) => (v == null || v === '' ? v : MAC_MASK);
+  // 시리얼 없는 장비는 장비 키가 시스템 MAC 이고 이름이 없으면 그 키가 이름 칸에도 들어간다(반증 LM1) — 이름은 '(이름 없는 장비)',
+  //   키는 불투명 토큰(장비 상세를 열 수 없으므로 keyMasked — 화면이 열기 단추를 막는다)
+  const dev = (x) => {
+    if (!x) return x;
+    const out = { ...x, mac: m(x.mac) };
+    if (MAC_LIKE.test(String(x.hostname || ''))) out.hostname = NAMELESS;
+    if (MAC_LIKE.test(String(x.key || ''))) { out.key = maskedIdToken(String(x.key)); out.keyMasked = true; }
+    return out;
+  };
   return {
     ...body,
     macs: Array.isArray(body.macs) ? body.macs.map(m) : body.macs,
     subjects: Array.isArray(body.subjects) ? body.subjects.map((x) => (x && Array.isArray(x.macs) ? { ...x, macs: x.macs.map(m) } : x)) : body.subjects,
-    edge: Array.isArray(body.edge) ? body.edge.map((x) => (x ? { ...x, mac: m(x.mac) } : x)) : body.edge,
-    transit: Array.isArray(body.transit) ? body.transit.map((x) => (x ? { ...x, mac: m(x.mac) } : x)) : body.transit,
+    edge: Array.isArray(body.edge) ? body.edge.map(dev) : body.edge,
+    transit: Array.isArray(body.transit) ? body.transit.map(dev) : body.transit,
     macHidden: true,
   };
 }
