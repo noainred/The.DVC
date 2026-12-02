@@ -59,7 +59,7 @@ export function registerBareosPolicy(api) {
         settings, digests: regBad ? [] : jobDigests(), digestsKnown: !regBad, groups, groupsKnown, marks: marksBad ? {} : getMarks(), marksKnown: !marksBad,
         vmsById, allowed, admin, demo: isDemoActive(), now: Date.now(), vcName: (id) => names.get(id) || id, collecting,
       });
-      return { ...view, demo: isDemoActive() || undefined, canCollect: admin, groupsUnreadable: (() => { try { return !!groupsLoadError(); } catch { return true; } })() || undefined };
+      return { ...view, demo: isDemoActive() || undefined, canCollect: admin, groupsUnreadable: (() => { try { return !!groupsLoadError(); } catch { return true; } })() || undefined, groupsReadError: (() => { try { return !!groupsLoadError()?.readError; } catch { return false; } })() || undefined };   // 18회차 F18-2: 읽기 오류 표지 — 화면이 보존본 대신 읽기 오류 조치를
     }, { ttlMs: 30_000, extraKey: key });
   });
 

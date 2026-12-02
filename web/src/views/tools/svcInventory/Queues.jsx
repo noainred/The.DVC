@@ -7,7 +7,7 @@ import { fetchJson, postJson } from '../../../api.js';
 import { STable } from '../../../components/STable.jsx';
 import Select from '../../../components/Select.jsx';
 import { Loading, ErrorBox } from '../../../components/ui.jsx';
-import { GROUP_TITLE, groupActions, SRC_LABEL, opErrorText, keyText, isMaskedKey, MASKED_KEY_TITLE } from '../svcInventoryText.js';
+import { GROUP_TITLE, groupActions, SRC_LABEL, opErrorText, keyText, isMaskedKey, MASKED_KEY_TITLE, UNCHECKED_BY, uncheckedText } from '../svcInventoryText.js';
 
 const btn = { padding: '5px 10px', fontSize: 12, flex: 'none' };
 const svcLabel = (s) => `${s.path ? `${s.path}\\` : ''}${s.name}`;
@@ -45,8 +45,8 @@ export function UnassignedView({ corp, nocorp = false, reloadKey, servicesOf, wr
               <b style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{(GROUP_TITLE[g.kind] || (() => g.kind))(g)}</b>
               <span className="badge gray">{g.corp ? corpName(g.corp) : '법인 미지정'}</span>
               <span className="badge amber">{g.n}대{g.vm && g.bm ? ` (VM ${g.vm} · 베어메탈 ${g.bm})` : ''}</span>
-              {g.unchecked ? <span className="badge gray" title="태그를 읽지 못해 태그 규칙을 확인하지 못한 VM">태그 확인 안 됨 {g.unchecked}</span> : null}
-              {g.uncheckedBm ? <span className="badge gray" title="물리서버 폴더 저장소를 읽지 못해 물리서버 폴더 규칙을 확인하지 못한 베어메탈">물리서버 폴더 확인 안 됨 {g.uncheckedBm}</span> : null}
+              {/* 반증 N7: 무엇을 확인하지 못했는지 원인별로(태그 · vCenter 폴더 경로 · 물리서버 폴더 · 스캔 대역) */}
+              {Object.entries(g.uncheckedBy || {}).map(([by, n]) => <span key={by} className="badge gray" title={uncheckedText(by)}>{UNCHECKED_BY[by] || '입력'} 확인 안 됨 {n}</span>)}
               <span style={{ flex: 1 }} />
               {a.none ? <span className="muted" style={{ fontSize: 12 }}>통합 서버 인벤토리에서 법인을 먼저 정합니다</span> : null}
               {a.pinOnly && can ? <button type="button" className="logout-btn" style={btn} disabled={busy} onClick={() => onPinGroup(g)}>한 대씩 고정</button> : null}
@@ -170,9 +170,9 @@ export function ReviewView({ corp, nocorp = false, reloadKey, svcName, writableO
             <STable className="table svcinv-t" minWidth={680} limit={100}>
               <thead><tr><th>키</th><th>법인</th><th>고정된 서비스</th><th>고정한 사람 · 시각</th><th>상태</th></tr></thead>
               <tbody>
-                {q.ghosts.map((g) => <tr key={g.key}><td style={{ fontFamily: 'var(--mono)', fontSize: 12, wordBreak: 'break-all' }} title={isMaskedKey(g.key) ? MASKED_KEY_TITLE : undefined}>{keyText(g.key)}</td><td>{corpName(g.corp)}</td><td>{g.serviceName || '?'}</td><td>{g.by || '?'}{g.at ? ` · ${new Date(g.at).toLocaleDateString()}` : ''}</td><td><span className="badge amber">정리 대상</span></td></tr>)}
+                {q.ghosts.map((g) => <tr key={`${g.key}|${g.corp}`}><td style={{ fontFamily: 'var(--mono)', fontSize: 12, wordBreak: 'break-all' }} title={isMaskedKey(g.key) ? MASKED_KEY_TITLE : undefined}>{keyText(g.key)}</td><td>{corpName(g.corp)}</td><td>{g.serviceName || '?'}</td><td>{g.by || '?'}{g.at ? ` · ${new Date(g.at).toLocaleDateString()}` : ''}</td><td><span className="badge amber">정리 대상</span></td></tr>)}
                 {(q.ghostsHeld || []).map((g) => (
-                  <tr key={g.key}>
+                  <tr key={`${g.key}|${g.corp}`}>
                     <td style={{ fontFamily: 'var(--mono)', fontSize: 12, wordBreak: 'break-all', opacity: 0.7 }} title={isMaskedKey(g.key) ? MASKED_KEY_TITLE : undefined}>{keyText(g.key)}</td><td>{corpName(g.corp)}</td><td>{g.serviceName || '?'}</td><td>{g.by || '?'}{g.at ? ` · ${new Date(g.at).toLocaleDateString()}` : ''}</td>
                     <td><span className="badge gray" title={HELD_TEXT[g.held] || ''}>판정 보류</span>
                       {/* 사유 · 시작 시각은 줄바꿈한다 — svcinv-sub 기본(한 줄 말줄임 260px)이면 '… 부터' 가 잘렸다(Chromium 1440 실측) */}
@@ -218,12 +218,12 @@ function MismatchCard({ q, svcName, writableOf, op, busy, corpName }) {
   return (
     <div className="card" style={{ minWidth: 0, borderLeft: '3px solid var(--amber)' }}>
       <div className="flex wrap gap" style={{ padding: '10px 14px', borderBottom: '1px solid var(--border)', alignItems: 'center' }}>
-        <b>고정한 뒤 법인이 바뀐 구성원</b><span className="muted" style={{ fontSize: 12 }}>{members}대 · 고정 {rows.length}건 — 그 고정은 무시하고 자동 판정을 씁니다(필요 없으면 지웁니다)</span>
+        <b>고정한 뒤 법인이 바뀐 구성원</b><span className="muted" style={{ fontSize: 12 }}>{members}대 · 다른 법인 고정 {rows.length}건 — 그 고정은 잠든 채 남고(귀속이 돌아오면 다시 쓰입니다) 지금 법인에서는 쓰지 않습니다. 지금 법인은 따로 고정할 수 있습니다(필요 없으면 그 법인이 지웁니다)</span>
       </div>
       <STable className="table svcinv-t" minWidth={560} limit={50}>
         <thead><tr><th>구성원 · 지금 법인</th><th>고정이 있는 법인 · 서비스</th><th data-nosort>조치</th></tr></thead>
         <tbody>{rows.map((x) => (
-          <tr key={`${x.key}|${x.aliasKey || ''}`}>
+          <tr key={`${x.key}|${x.aliasKey || ''}|${x.pinCorp || ''}|${x.corp || ''}`}>
             <td data-sort={x.name}><b>{x.name}</b><div className="svcinv-sub">{corpName(x.corp)}{x.aliasKey ? ' · 옛 키 고정' : ''}</div></td>
             <td>{x.pinCorpHidden ? <span className="muted" title="이 계정의 조회 범위 밖 법인입니다">범위 밖 법인</span> : <>{corpName(x.pinCorp)}<div className="svcinv-sub">{svcName(x.serviceId)}</div></>}</td>
             <td>{!x.pinCorpHidden && x.pinCorp && writableOf(x.pinCorp)
@@ -250,7 +250,7 @@ function DanglingCard({ q, writableOf, op, busy, corpName }) {
       <STable className="table svcinv-t" minWidth={480} limit={50}>
         <thead><tr><th>구성원 · 법인</th><th>가리키던 서비스 id</th><th data-nosort>조치</th></tr></thead>
         <tbody>{rows.map((x) => (
-          <tr key={`${x.key}|${x.aliasKey || ''}`}>
+          <tr key={`${x.key}|${x.aliasKey || ''}|${x.pinCorp || ''}|${x.corp || ''}`}>
             <td data-sort={x.name}><b>{x.name}</b><div className="svcinv-sub">{corpName(x.corp)}{x.aliasKey ? ' · 옛 키 고정' : ''}</div></td>
             <td style={{ fontFamily: 'var(--mono)', fontSize: 12, wordBreak: 'break-all' }}>{x.serviceId || '—'}</td>
             <td>{writableOf(x.corp) ? <button type="button" className="logout-btn" style={btn} disabled={busy} onClick={() => op({ op: 'pins.clear', corp: x.corp, keys: [x.aliasKey || x.key], onlyIfUnused: true }, `${x.name}: 없는 서비스를 가리키던 고정을 지웠습니다.`)}>고정 지우기</button> : <span className="muted" style={{ fontSize: 12 }}>조회 전용</span>}</td>
@@ -470,7 +470,7 @@ function BmRuleAdd({ corp, folders, svcs, nameOf, op, busy, onDone }) {
         <span className="muted" style={{ fontSize: 12 }}>물리서버 폴더 규칙</span>
         <Select className="select" value={v.prefix} onChange={(e) => setV({ ...v, prefix: e.target.value })} style={{ maxWidth: 260 }} aria-label="물리서버 폴더"><option value="">폴더 선택…</option>{folders.map((p) => <option key={p} value={p}>{String(p).split('\\').join(' › ')}</option>)}</Select>
         <Select className="select" value={v.svc} onChange={(e) => setV({ ...v, svc: e.target.value })} style={{ maxWidth: 200 }} aria-label="서비스"><option value="">서비스 선택…</option>{svcs.map((s) => <option key={s.id} value={s.id}>{svcLabel(s)}</option>)}</Select>
-        <button type="button" className="login-btn" style={btn} disabled={busy || !v.prefix || !v.svc || !pv} onClick={async () => { const r = await op({ op: 'bmrule.add', corp, prefix: v.prefix, serviceId: v.svc }, `물리서버 폴더 규칙 ‘${String(v.prefix).split('\\').join(' › ')}’ 을 만들었습니다.`); if (r) onDone(); }}>추가</button>
+        <button type="button" className="login-btn" style={btn} disabled={busy || !v.prefix || !v.svc || !pv} onClick={async () => { const r = await op({ op: 'bmrule.add', corp, prefix: v.prefix, serviceId: v.svc, expect: { members: pv.members, kept: pv.kept } }, `물리서버 폴더 규칙 ‘${String(v.prefix).split('\\').join(' › ')}’ 을 만들었습니다.`); if (r) onDone(); }}>추가</button>
         <button type="button" className="logout-btn" style={btn} onClick={onDone}>취소</button>
       </div>
       {pvErr ? <div style={{ fontSize: 12, color: 'var(--red)' }}>{pvErr}</div> : null}

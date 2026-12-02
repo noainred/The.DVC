@@ -34,7 +34,7 @@
 - (v3.35.0 추가) 스냅샷 보류 목록 — 지금 상태는 holdRows 하나 · 풀기는 VM 이 없어도 · 걸기 · 연장은 VM 이 있어야 · 여러 건은 전부 아니면 0
 - (v3.54.0 추가) 실제 설치 OS 1단계 — VMware Tools 보고(guestDetailedData)는 이 요청만 SOAP 8.0.2.0 · 판 미달이면 묻지 않음 · 점검 카드는 VM 이름 없이
 - (v3.62.0 추가) 실제 설치 OS 2단계 — 판정 코어 하나(Windows 는 빌드 · 서버/클라이언트는 이름 · 모르는 OS 는 이름 그대로) · 지원 상태 기준 표는 확인 등급 · 출처 문서와 함께 · 어플라이언스는 경고에서 따로 · 원인 미상 분해
-- (v3.67.0 추가) 실제 설치 OS 3단계 — os-inventory.db(Tools 보고 최신값 · OS 변경 이력 · 게스트 조회 결과) · 스냅샷만 읽는 기록기 · JSON 들여오기
+- (v3.69.0 추가) 실제 설치 OS 3단계 — os-inventory.db(Tools 보고 최신값 · OS 변경 이력 · 게스트 조회 결과) · 스냅샷만 읽는 기록기 · JSON 들여오기
 
 ## 본문
 
@@ -767,7 +767,7 @@
   **옛 분류기 두 벌(`routes/api/shared.js osFamily` — 설정값 기준 Summary · `inventory/osDetect.js classifyOs` — 게스트 조회)을 판정 코어로 합치기**(설계 §4 — 4 · 5단계에서 그 화면 · 수집을 바꿀 때. 지금은 세 벌이다 — 5축 점검 E-5).
   회귀 `server/test/realOs362.test.js`.
 
-### (v3.67.0 추가) 실제 설치 OS 3단계 — 저장(os-inventory.db) · 기록기 · 게스트 조회 결과 이전(설계 `docs/design/real-os/README.md` §4 '저장' · §7 3단계)
+### (v3.69.0 추가) 실제 설치 OS 3단계 — 저장(os-inventory.db) · 기록기 · 게스트 조회 결과 이전(설계 `docs/design/real-os/README.md` §4 '저장' · §7 3단계)
 
 - **파일 하나 · 표 넷**(`inventory/osDb.js`): `vm_os_latest`(Tools 보고 VM 별 최신 1행 — 키 (vCenter, VM 열쇠)) · `vm_os_change`(OS 가 바뀐 때만) · `vm_os_guest`(게스트 조회 결과) · `os_meta`.
   VM 열쇠는 `osKeyOf` 하나 — instanceUuid, 없으면 `vm:<vmId>`(uuid 칸이 'vm:' 로 시작하면 uuid 로 보지 않는다 — 다른 VM 의 열쇠를 흉내 내지 못하게).
@@ -828,7 +828,7 @@
   - 상태: `osStoreStatus`(저장 방식 · DB 오류 · 마지막 저장 오류 · 미룬 들여오기)를 `osScanStatus.store` 에 싣고, JSON 모드 · 저장 오류 · 미룬 들여오기면 `warn`(서비스 점검 '게스트 OS 스캔' 행 — 스캔이 꺼져 있으면 '꺼짐' 이 먼저다).
   - 키는 예전과 같은 vmId(조회 대상 선정 · 정리가 vmId 로 돈다) — 5단계(게스트 조회 축소 · 엣지 이전)에서 다시 본다.
 - 등재: `insights/dbLocation.js MIGRATABLE` · `insights/portalDb.js`(용도 · 상세) · `insights/dbGuideData.js`(자세히) · `os-scan.json` 설명의 결과 위치 문구.
-- 시험 `server/test/realOs367.test.js`(S1~S36 · S14b · S14c · S24b · S24c). 1차 변이 26종 중 23종 잡힘(생존 3종은 동등 변이) · 재설계 뒤 2차 변이 26종 중 25종 잡힘(생존 1종 '제품 이름 없는 Windows 도 확실' 은 동등 — 그 판정은 주 버전도 없다). 반증 1회차 · 5축 1회차 결함마다 회귀 시험(S14 · S14b · S14c · S20~S27)을 두었고
+- 시험 `server/test/realOs369.test.js`(S1~S36 · S14b · S14c · S24b · S24c). 1차 변이 26종 중 23종 잡힘(생존 3종은 동등 변이) · 재설계 뒤 2차 변이 26종 중 25종 잡힘(생존 1종 '제품 이름 없는 Windows 도 확실' 은 동등 — 그 판정은 주 버전도 없다). 반증 1회차 · 5축 1회차 결함마다 회귀 시험(S14 · S14b · S14c · S20~S27)을 두었고
   **고치기 전 코드에서 11개 모두 실패 · 고친 뒤 통과**, 반증 2회차 재설계 시험(S24 · S24b · S24c · S28)은 **재설계 전 코드에서 4개 모두 실패 · 뒤 통과**, 3회차 S29 · 4회차 S32 · S33 · 5회차 S34 · S35 도 이전 판에서 실패를 확인했다.
   DB 는 표에 없는 칸을 열 때 보강한다(`ensureColumns` — CREATE TABLE IF NOT EXISTS 는 옛 표를 고치지 않는다).
 - 남긴 것(타협): 4단계 화면이 이 표를 읽기 전까지 **화면에 보이는 변화는 없다**(서비스 점검 행 · 포탈 DB 목록만) · VM 이 vCenter 를 옮기면(키가 vCenter 포함) 새 VM 으로 보고 이력이 이어지지 않는다 ·

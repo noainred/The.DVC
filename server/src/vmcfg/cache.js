@@ -41,7 +41,7 @@ export function put(vcId, ref, kind, value) {
 export function get(vcId, ref) { return _byVc.get(vcId)?.get(ref) || null; }
 
 /**
- * v3.67(실제 OS 3단계 반증 5회차 E4): moref 가 **다른 VM** 을 가리키게 됐으면(같은 주소로 vCenter 재구축 · moref 재사용) 그 moref 의 항목을 통째로 버린다.
+ * v3.69(실제 OS 3단계 반증 5회차 E4): moref 가 **다른 VM** 을 가리키게 됐으면(같은 주소로 vCenter 재구축 · moref 재사용) 그 moref 의 항목을 통째로 버린다.
  *   캐시는 moref 로만 키를 잡아, 재구축 뒤 옛 VM 의 구성 · 장치 · Tools 보고가 새 VM 에 붙었고(최대 갱신 주기 동안) 실제 OS 기록기가 그것을 'OS 변경' 이력으로 굳혔다(200대 중 거짓 160행).
  *   항목에 처음 붙일 때의 instanceUuid 를 적어 두고, 다르면 버린다(다음 주기에 '한 번도 안 읽은 것' 으로 먼저 다시 읽는다). uuid 를 못 읽으면 판단하지 않는다(그대로 쓴다).
  * @returns {boolean} 그 moref 의 항목을 써도 되는가

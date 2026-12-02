@@ -227,6 +227,23 @@ export function manualRemoteWriteRefusal(err, what = '등록부', { node = '' } 
 }
 
 /**
+ * 랙 16회차 P16-2(재현): 등록부 · 설정을 못 읽은 503 · 거절 문구의 **조치**를 오류 종류로 가른다(순수).
+ *   읽기 오류(EACCES · EIO · EISDIR — `makeLoadError` 의 `readError`)는 원본을 옮기지 않아 **보존본이 없다** — '손상 보존본을 확인하세요' 는
+ *   있지도 않은 파일을 찾게 했다(스토리지 사용량 화면 — 15회차 표지로 일시 안내가 걷히며 이 문구가 주 안내가 됐다). 실제 조치는 권한 · 소유자 · 디스크다.
+ *   같은 판단의 앞선 예: `storage/usageMail.js` · `util/exportPrefs.js`(113회차 R4).
+ * @param {null|{readError?:boolean}} err  그 저장소의 오류 값(`registryLoadError()` 등)
+ * @param {{file?:string, short?:boolean}} [o]  file = 보존본 이름 앞부분(예: 'storage-devices.json') · short = 괄호 안에 넣을 짧은 꼴
+ * @returns {string}
+ */
+export function unreadableNote(err, { file = '', short = false } = {}) {
+  if (err && typeof err === 'object' && err.readError) {
+    // 다시 읽는 간격은 말하지 않는다(17회차 — 로더마다 다르다: 캐시해 두고 다시 읽지 않는 로더도 있다 · 그런 말은 115회차 R8 의 거짓 안내 꼴)
+    return short ? '읽기 오류 — 원본 그대로 · 파일 권한 · 소유자 · 디스크 확인' : '읽기 오류입니다(원본은 그대로 있습니다). 파일 권한 · 소유자 · 디스크를 확인하세요';
+  }
+  return short ? '손상본 보존' : `손상 보존본(${String(file || '').slice(0, 80)}.corrupt.*)을 확인하세요`;
+}
+
+/**
  * v2.744(회귀 검토 GD-R1): 등록부 로드 오류를 **노드 밖으로 보내거나 화면에 실을 수 있는 요약**으로 바꾼다(순수).
  *   `registryLoadError().reason` 은 V8 JSON.parse 오류 원문이라 오류 위치 앞뒤 원문 약 10자를 싣는다 — 등록부가 자격증명 파일이라
  *   그 조각이 주소·평문 비밀번호 일부일 수 있다(재현: `"password": SuperSecret123!` → `..."assword": SuperSecre"... is not valid JSON`,

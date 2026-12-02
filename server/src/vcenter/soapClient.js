@@ -2336,7 +2336,7 @@ export async function collectFromVCenterSoap(vc, { signal = null, deadlineAt = D
     const vms = [];
     for (const o of objs.filter((x) => x.type === 'VirtualMachine')) {
       const p = o.props;
-      // v3.67(실제 OS 3단계 반증 5회차 E4): moref 가 다른 VM 을 가리키면(재구축 · 재사용) 옛 VM 의 캐시를 붙이지 않는다 — instanceUuid 로 확인(vmcfg/cache.js checkRefUuid).
+      // v3.69(실제 OS 3단계 반증 5회차 E4): moref 가 다른 VM 을 가리키면(재구축 · 재사용) 옛 VM 의 캐시를 붙이지 않는다 — instanceUuid 로 확인(vmcfg/cache.js checkRefUuid).
       const iuRaw = typeof p['config.instanceUuid'] === 'string' ? p['config.instanceUuid'].slice(0, 64) : '';
       const cfgEntry = vmCfgRefUuidOk(vc.id, o.ref, iuRaw) ? vmCfgCacheGet(vc.id, o.ref) : null;
       const host = hostByRef.get(p['runtime.host']);
@@ -2360,6 +2360,10 @@ export async function collectFromVCenterSoap(vc, { signal = null, deadlineAt = D
         folder: folderPath(p.parent),
         // v2.820: Bareos VMware 플러그인용 정확한 위치(vcenter/vmPlacement.js) — 못 따라가면 null(지어내지 않는다).
         ...vmPlacement(p.parent, folderByRef, dcByRef),
+        // 8차 보강(반증 B4): 부모 폴더가 없는 VM(vApp 안)은 '위치 없음' 이 확실하다 — 경로를 따라가지 못한 null 과 가른다(서비스 인벤토리 폴더 규칙 판정)
+        //   반증 C2: parent 를 읽지 못한 VM(missingSet — 권한 · 속성 오류)은 '위치 없음' 이 아니라 모름이다 — 표지를 싣지 않는다
+        //   증분 경로(missingUnknown — missingSet 을 싣지 않는다)도 확실하지 않으니 싣지 않는다(반증 4회차)
+        ...(p.parent || o.missingUnknown === true || (Array.isArray(o.missing) && o.missing.some((x) => x?.path === 'parent')) ? {} : { vmParentless: true }),
         resourcePool: poolName.get(p.resourcePool) || '',
         name: p.name,
         instanceUuid: iuRaw,

@@ -7,16 +7,17 @@
  * 폴링하지 않는다(열 때 1회 + 새로 고침 + 쓰기 뒤 재조회). 늦게 온 이전 응답은 버린다(요청 순번).
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { fetchJson, postJson, downloadFile, canCsv } from '../../api.js';
+import { fetchJson, postJson, downloadFile, canCsv, retryWaitMs } from '../../api.js';
 import { Loading, ErrorBox, SearchBox, Modal } from '../../components/ui.jsx';
 import { STable } from '../../components/STable.jsx';
 import Select from '../../components/Select.jsx';
 import { downloadFailText } from '../downloadFailText.js';
+import RackMaskCensus from './RackMaskCensus.jsx';
 import {
   U_PX, KIND_LABEL, FACE_LABEL, colorOf, legendOf, fmtU, placesForFace, placementIssue, dropStartU, boxOf, wattText,
   roomSummary, matchPlace, ACTION_LABEL, partChips, chipColor, statusKeyOf,
-  diffCountText, DIFF_OP_LABEL, DIFF_TYPE_LABEL, fieldsText, matchUnplaced, UNPLACED_PAGE, defaultLabelOf, changedFields,
-  viewAfterLoadFail, sameSpot, viewAfterMove, spotVisible, lostViewReason, modalWithRoom, conflictHint, nameTarget,
+  diffCountText, DIFF_OP_LABEL, DIFF_TYPE_LABEL, fieldsText, matchUnplaced, UNPLACED_PAGE, defaultLabelOf, changedFields, unplacedMode, linkNameText, rackRowRoleText, restoreMissingText, restoreConfirmText, serialDupList,
+  viewAfterLoadFail, sameSpot, viewAfterMove, spotVisible, lostViewReason, modalWithRoom, conflictHint, nameTarget, xlsxRetrying, roomRequests,
 } from './rackView.js';
 
 const card = { background: 'var(--panel)', border: '1px solid var(--border)', borderRadius: 12, minWidth: 0 };
@@ -75,11 +76,14 @@ function RackColumn({ rack, places, mode, face, q, selId, onPick, edit, drag, on
   return (
     <div style={{ width: 236, flex: '0 0 auto', minWidth: 0 }}>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, padding: '0 2px 4px', whiteSpace: 'nowrap', overflow: 'hidden' }}>
-        <strong style={{ ...mono, fontSize: 14 }}>{rack.name}</strong>
-        <span style={{ fontSize: 11, color: 'var(--text-dim)' }}>{rack.totalsStale ? `— / ${H}U` : `${t.usedU ?? 0} / ${H}U${t.usePct != null ? ` · ${t.usePct}%` : ''}`}</span>
-        <span title={[rack.row && `${rack.row} 줄`, rack.role].filter(Boolean).join(' · ') || undefined} style={{ fontSize: 11, color: 'var(--text-dim)', marginLeft: 'auto', overflow: 'hidden', textOverflow: 'ellipsis' }}>{[rack.row && `${rack.row} 줄`, rack.role].filter(Boolean).join(' · ')}</span>
+        {/* 이름은 줄이고(전체는 title) 사용 U 는 늘 보이게 — 조회 계정의 가린 이름('masked-… (이름 가림)')이 머리글을 넘쳐 사용 U · 용도를 밀어냈다(6회차 화면 D3).
+            줄 · 용도는 머리글에 두지 않고 아래 줄에 따로(줄바꿈) — 7회차 U1 은 긴 용도가 짧은 이름을 밀어냈고, 그 수정(남는 폭만)은 9회차 F1: 가린 이름 · 긴 이름 랙에서
+            줄 · 용도가 0px 로 사라졌다(조회 계정에게 줄 · 용도는 이 자리에만 나온다). */}
+        <strong title={rack.name} style={{ ...mono, fontSize: 14, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', flex: '0 1 auto' }}>{rack.name}</strong>
+        <span style={{ fontSize: 11, color: 'var(--text-dim)', flexShrink: 0, marginLeft: 'auto' }}>{rack.totalsStale ? `— / ${H}U` : `${t.usedU ?? 0} / ${H}U${t.usePct != null ? ` · ${t.usePct}%` : ''}`}</span>
       </div>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '2px 8px', fontSize: 10.5, color: 'var(--text-dim)', padding: '0 2px 6px' }}>
+        {rackRowRoleText(rack) ? <span data-rack-rowrole="" style={{ flex: '1 1 100%', minWidth: 0, fontSize: 11, overflowWrap: 'anywhere' }}>{rackRowRoleText(rack)}</span> : null}
         {/* 끌어 놓기를 화면에 먼저 반영한 랙은 합계가 옛 값이다 — 다시 불러올 때까지 숫자 대신 밝힌다(2회차 반증 C6) */}
         <span>{rack.totalsStale ? '합계 다시 불러오는 중…' : `운전 ${wattText(t.opW, t.opRead, t.devices)}`}</span>
         <span>세로 PDU A {rack.pduA} · B {rack.pduB}</span>
@@ -155,6 +159,7 @@ function Detail({ p, rack, onEdit, edit }) {
   const dt = { color: 'var(--text-dim)' };
   const dd = { margin: 0, minWidth: 0, overflowWrap: 'anywhere' };
   const st = statusKeyOf(p);
+  const dupList = serialDupList(p);
   return (
     <div style={{ padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 10 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -169,7 +174,7 @@ function Detail({ p, rack, onEdit, edit }) {
         <dd style={{ ...dd, ...mono }}>{p.serialHidden ? '— (범위 계정에는 보이지 않습니다)' : [p.serial, ...(p.extraSerials || [])].filter(Boolean).join(' / ') || '—'}</dd>
         <dt style={dt}>계획 전력</dt><dd style={dd}>운전 {wattText(p.opW)} · 정격 {wattText(p.ratedW)}</dd>
         <dt style={dt}>무게</dt><dd style={dd}>{p.weightKg == null ? '—' : `${p.weightKg} kg`}</dd>
-        {p.note ? <><dt style={dt}>메모</dt><dd style={dd}>{p.note}</dd></> : null}
+        {p.note ? <><dt style={dt}>관리 메모</dt><dd style={dd}>{p.note}</dd></> : null}
       </dl>
       {p.kind === 'server' ? (
         <div style={{ borderTop: '1px solid var(--border-soft)', paddingTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -179,10 +184,11 @@ function Detail({ p, rack, onEdit, edit }) {
           </div>
           {p.linkState === 'no-serial' ? <div style={{ fontSize: 12, color: 'var(--text-dim)' }}>서비스 태그가 비어 있어 iDRAC 등록 서버와 잇지 못했습니다 — 고치기에서 서비스 태그를 넣으세요.</div> : null}
           {p.linkState === 'not-found' ? <div style={{ fontSize: 12, color: '#fde68a' }}>이 서비스 태그의 서버를 iDRAC 등록 서버(이 계정이 볼 수 있는 범위)에서 찾지 못했습니다.</div> : null}
+          {p.linkState === 'dup' ? <div style={{ fontSize: 12, color: '#fde68a' }}>같은 서비스 태그가 이 법인 원장의 다른 서버에도 적혀 있어 어느 쪽이 맞는지 알 수 없습니다 — 잇지 않았습니다. 관리자가 한 곳만 남기세요(전각 · 보이지 않는 글자만 다른 옛 값일 수 있습니다).</div> : null}
           {l ? (
             <>
               <dl style={dl}>
-                <dt style={dt}>호스트 이름</dt><dd style={{ ...dd, ...mono }}>{l.hostname || l.name || '—'}</dd>
+                {linkNameText(l) != null ? <><dt style={dt}>호스트 이름</dt><dd style={{ ...dd, ...mono }}>{linkNameText(l)}</dd></> : null}
                 <dt style={dt}>모델</dt><dd style={dd}>{l.model || '—'}</dd>
                 <dt style={dt}>상태</dt><dd style={dd}>{{ ok: '정상', warn: '경고', crit: '장애' }[st] || '못 읽음'}</dd>
                 <dt style={dt}>전원</dt><dd style={dd}>{l.powerState === 'On' ? '켜짐' : l.powerState === 'Off' ? '꺼짐' : (l.powerState || '—')}</dd>
@@ -198,6 +204,14 @@ function Detail({ p, rack, onEdit, edit }) {
               {l.mgmtHost ? <a href={`https://${l.mgmtHost}`} target="_blank" rel="noopener noreferrer" style={{ fontSize: 12, color: '#93c5fd' }}>iDRAC 웹 콘솔 열기 ↗</a> : null}
             </>
           ) : null}
+        </div>
+      ) : null}
+      {/* 10회차 R10L-1: 겹친 시리얼은 양쪽 장비 모두에(종류 · 주/추가 무관) 상대 위치와 함께 — 관리자 판본에만 실린다(serialDupWith · 남은 수 serialDupMore — 11회차 S11-5 · W11-2) */}
+      {dupList ? (
+        <div data-serial-dup="" style={{ borderTop: '1px solid var(--border-soft)', paddingTop: 10, fontSize: 12, color: '#fde68a', overflowWrap: 'anywhere', minWidth: 0 }}>
+          같은 시리얼이 다른 장비에도 적혀 있습니다 — 한 곳만 남기세요(전각 · 보이지 않는 글자만 다른 옛 값일 수 있습니다 · 검색 칸에 시리얼을 넣으면 같은 전산실의 상대가 함께 걸립니다):
+          {dupList.items.length ? <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>{dupList.items.map((d) => <li key={d.key}>{d.text}</li>)}</ul> : null}
+          {dupList.more ? <div data-serial-dup-more="" style={{ marginTop: 4 }}>{dupList.more}</div> : null}
         </div>
       ) : null}
     </div>
@@ -239,7 +253,7 @@ function PlaceModal({ init, racks, onClose, onSave, onRemove, busy, saving, erro
           <label style={row}><span style={lab}>정격 전력(W)</span><input style={inp} inputMode="decimal" value={f.ratedW ?? ''} onChange={set('ratedW')} /></label>
           <label style={row}><span style={lab}>무게(kg)</span><input style={inp} inputMode="decimal" value={f.weightKg ?? ''} onChange={set('weightKg')} /></label>
         </div>
-        <label style={{ ...row, flex: 'none' }}><span style={lab}>메모</span><input style={inp} value={f.note} onChange={set('note')} /></label>
+        <label style={{ ...row, flex: 'none' }}><span style={lab}>메모(관리자에게만 보입니다 — 주소 · 접속 방법은 여기에)</span><input style={inp} value={f.note} onChange={set('note')} /></label>
         {error ? <div role="alert" style={{ fontSize: 12, color: '#fecaca', border: '1px solid var(--red)', background: 'rgba(239,68,68,.12)', borderRadius: 8, padding: '8px 10px' }}>{error}</div> : null}
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
           {init.id ? <button type="button" style={off({ ...btn, color: '#fecaca' }, busy)} disabled={busy} onClick={onRemove}>장비 빼기</button> : null}
@@ -337,7 +351,7 @@ function TypesModal({ types, onClose, onAdd, onRemove, busy, saving, error }) {
  * 판 기록(법인별 최근 30개) — 판을 고르면 '이 판에서 바뀐 것' 과 '되돌리면 바뀌는 것' 을 보여 주고, 권한이 있으면 그 판으로 되돌린다.
  * 되돌리기는 확인을 한 번 더 받는다(원장을 통째로 바꾼다). 판 목록은 열 때 1회 + 되돌린 뒤 다시 읽는다(폴링 없음).
  */
-function VersionsModal({ corpId, corpName, onClose, onRestored, onFailed }) {
+function VersionsModal({ corpId, corpName, isAdmin, onClose, onRestored, onFailed }) {
   const [list, setList] = useState(null);
   const [err, setErr] = useState(null);
   const [selVid, setSelVid] = useState(null);
@@ -433,7 +447,7 @@ function VersionsModal({ corpId, corpName, onClose, onRestored, onFailed }) {
                   </div>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                     <strong style={{ fontSize: 13 }}>되돌리면 바뀌는 것 <span style={{ fontWeight: 400, color: 'var(--text-dim)', fontSize: 12 }}>(지금 원장 → 판 #{detail.version.id})</span></strong>
-                    {detail.restore ? <><span style={{ fontSize: 12 }}>{diffCountText(detail.restore.counts)}</span>{itemList(detail.restore)}</> : <span style={{ fontSize: 12, color: 'var(--text-dim)' }}>—</span>}
+                    {detail.restore ? <><span style={{ fontSize: 12 }}>{diffCountText(detail.restore.counts)}</span>{itemList(detail.restore)}</> : <span style={{ fontSize: 12, color: 'var(--text-dim)' }}>{restoreMissingText(isAdmin)}</span>}
                   </div>
                   {list.canRestore && sel && selVid !== list.latestId ? (
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', padding: '10px 12px', border: `1px solid ${confirm ? 'var(--red)' : 'var(--border)'}`, borderRadius: 10, background: confirm ? 'rgba(239,68,68,.10)' : 'transparent' }}>
@@ -441,7 +455,7 @@ function VersionsModal({ corpId, corpName, onClose, onRestored, onFailed }) {
                         <button type="button" style={btnPri} onClick={() => setConfirm(true)}>이 판으로 되돌리기</button>
                       ) : (
                         <>
-                          <span style={{ fontSize: 12, flex: '1 1 260px' }}>{corpName} 의 랙 실장도 전체가 판 #{selVid} 의 모습으로 바뀝니다. 지금 모습도 판으로 남아 다시 되돌릴 수 있습니다. 열려 있는 다른 편집 화면은 다음 저장에서 최신을 다시 불러옵니다.</span>
+                          <span style={{ fontSize: 12, flex: '1 1 260px' }}>{restoreConfirmText(corpName, selVid, !!detail.restore)}</span>
                           <button type="button" style={off(btn, busy)} disabled={busy} onClick={() => setConfirm(false)}>취소</button>
                           <button type="button" style={off({ ...btnPri, background: 'var(--red)', borderColor: 'var(--red)', color: '#ffffff' }, busy)} disabled={busy} onClick={restore}>{busy ? '되돌리는 중…' : '되돌리기 확인'}</button>
                         </>
@@ -511,7 +525,11 @@ export default function RackTool() {
   const [note, setNote] = useState(null);     // { tone, text }
   const [dragInfo, setDragInfo] = useState(null);
   const [preview, setPreview] = useState(null);
-  const seq = useRef(0);
+  // 전산실 조회의 순번 · 앞 요청 끊기(17회차 K17-1 — 재현: 쓰기 뒤 다시 불러오기마다 새 요청을 보내고 앞 응답은 버리는데, 서버는 그 앞 요청도 끝까지 다시 읽어
+  //   병적 원장의 이어 끌어 놓기에서 마지막 화면이 약 4배 늦었다 · 서버는 끊긴 요청을 다시 읽지 않는다 — 웹만 끊어서는 효과가 없었다). 판정은 rackView.js roomRequests 하나(18회차 T18-2).
+  const roomReq = useRef(null);
+  if (!roomReq.current) roomReq.current = roomRequests();
+  useEffect(() => () => { roomReq.current?.cancel(); }, []);
   const roomIdRef = useRef('');
   roomIdRef.current = roomId;
   const viewRawRef = useRef(null);
@@ -531,23 +549,26 @@ export default function RackTool() {
   }, []);
 
   const loadRoom = useCallback(async (id) => {
-    const my = ++seq.current;   // 빈 전산실로 바꿀 때도 올린다 — 앞 요청의 늦은 응답이 되살아나지 않게(점검 C1)
+    const rq = roomReq.current;
+    const t = rq.begin();   // 앞 요청을 끊고 순번을 올린다 — 빈 전산실로 바꿀 때도(점검 C1 · 17회차 K17-1)
+    const my = t.my;
     if (!id) { setView(null); setViewErr(null); setLoadingRoom(false); return null; }
     setLoadingRoom(true);
     setViewErr(null);   // ‘낡음’(= 편집 잠금)은 화면 자료에 붙어 있어(staleErr) 여기서 지워지지 않는다 — 이 오류는 보여 줄 화면이 없을 때만 쓴다
     try {
-      const v = await fetchJson(`/tools/rack/room/${encodeURIComponent(id)}`);
-      if (my !== seq.current || id !== roomIdRef.current) return null;   // 늦게 온 이전 응답 · 다른 전산실 응답은 버린다
+      const v = await fetchJson(`/tools/rack/room/${encodeURIComponent(id)}`, {}, t.signal);
+      if (!rq.latest(t) || id !== roomIdRef.current) return null;   // 늦게 온 이전 응답 · 다른 전산실 응답은 버린다
       setView({ ...v, loadSeq: my }); setViewErr(null); lastRoomErr.current = null;
       return v;
     } catch (e) {
+      if (rq.aborted(t)) return null;   // 끊은 앞 요청(뒤 요청이 화면을 맡는다) — 실패로 그리지 않는다
       // 2회차 반증 B-3: ‘다시 불러오지 못한 화면’ 표시를 오류 상태 하나(viewErr)에 두면, 다른 전산실을 눌렀다 곧바로 돌아올 때 그 표시만 지워지고 낡은 화면이 잠금 없이 그려졌다.
       //   표시를 **그 전산실의 화면 자료**에 붙인다 — 그 전산실을 다시 불러오는 데 성공해 자료가 통째로 바뀔 때만 사라진다(이 실패보다 나중에 받은 자료는 건드리지 않는다).
       //   1회차 점검 정확성 2: 일시 실패(5xx · 네트워크)에 직전 화면까지 지우지 않는다 — 없어진 전산실(404) · 권한 없음(403)일 때만 비운다.
       setView((v) => viewAfterLoadFail(v, id, my, e));
-      if (my === seq.current && id === roomIdRef.current) { setViewErr(e); lastRoomErr.current = e; }
+      if (rq.latest(t) && id === roomIdRef.current) { setViewErr(e); lastRoomErr.current = e; }
       return null;
-    } finally { if (my === seq.current) setLoadingRoom(false); }
+    } finally { if (rq.latest(t)) setLoadingRoom(false); }
   }, []);
 
   useEffect(() => { loadTree(); }, [loadTree]);
@@ -714,7 +735,7 @@ export default function RackTool() {
   const exportXlsx = async () => {
     if (exporting || !view?.room?.id) return;
     setExporting(true);   // 내보내기는 서버에서 동시 1건 — 끝날 때까지 이 버튼만 잠근다
-    try { await downloadFile(`/tools/rack/room/${encodeURIComponent(view.room.id)}/xlsx`, `rack-${view.room.name || 'room'}.xlsx`); }
+    try { await xlsxRetrying(downloadFile, `/tools/rack/room/${encodeURIComponent(view.room.id)}/xlsx`, `rack-${view.room.name || 'room'}.xlsx`, { waitMs: retryWaitMs }); }
     catch (e) { say('err', downloadFailText ? downloadFailText(e) : (e?.message || '내려받지 못했습니다.')); }
     finally { setExporting(false); }
   };
@@ -759,6 +780,7 @@ export default function RackTool() {
         {view && canCsv() ? <button type="button" style={off(btn, exporting)} disabled={exporting} onClick={exportXlsx}>{exporting ? '내보내는 중…' : '엑셀 내보내기'}</button> : null}
         {corpId ? <button type="button" style={btn} onClick={() => setModal({ kind: 'versions' })}>판 기록</button> : null}
         {tree.canEditTypes ? <button type="button" style={btn} onClick={() => { setModalErr(''); setModal({ kind: 'types' }); }}>랙 종류</button> : null}
+        {tree.canEditTypes ? <button type="button" style={btn} onClick={() => setModal({ kind: 'census' })}>가림 집계</button> : null}
         {(canEdit || corpWritable) ? <button type="button" style={edit ? btn : btnPri} aria-pressed={edit} onClick={() => setEdit((x) => !x)}>{edit ? '편집 끝내기' : '배치 편집'}</button> : null}
       </div>
 
@@ -835,9 +857,10 @@ export default function RackTool() {
               </div>
               <div style={card}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px' }}>
-                  <strong>미배치 서버</strong><span style={{ color: 'var(--text-dim)' }}>{q.trim() ? `${unplacedHit.length} / ${view.unplacedTotal}` : view.unplacedTotal}</span>
+                  <strong>미배치 서버</strong><span style={{ color: 'var(--text-dim)' }}>{q.trim() && unplacedMode(view) === 'list' ? `${unplacedHit.length} / ${view.unplacedTotal}` : view.unplacedTotal}</span>
                   <span style={{ marginLeft: 'auto', fontSize: 11, color: 'var(--text-dim)' }}>{edit && canEdit ? '랙으로 끌어 놓기' : 'iDRAC 등록 · 원장에 없음'}</span>
                 </div>
+                {unplacedMode(view) === 'list' ? (<>
                 <div style={{ maxHeight: 360, overflowY: 'auto' }}>
                 {unplacedHit.slice(0, unplacedShow).map((u) => (
                   <div key={u.serverId}
@@ -862,6 +885,7 @@ export default function RackTool() {
                   </div>
                 ) : null}
                 {view.unplacedTotal > (view.unplaced || []).length ? <div style={{ padding: '8px 14px', fontSize: 11, color: 'var(--text-dim)', borderTop: '1px solid var(--border-soft)' }}>서버가 많아 앞 {(view.unplaced || []).length}대만 받았습니다(전체 {view.unplacedTotal}대) — 검색은 받은 목록 안에서만 됩니다.</div> : null}
+                </>) : <div style={{ padding: '8px 14px', fontSize: 12, color: 'var(--text-dim)', borderTop: '1px solid var(--border-soft)' }}>미배치 서버의 목록(등록부 이름 · 서비스 태그)은 관리자에게만 보입니다 — 이 계정에는 대수만 보입니다.</div>}
                 {view.serversNoTag ? <div style={{ padding: '8px 14px', fontSize: 11, color: 'var(--text-dim)', borderTop: '1px solid var(--border-soft)' }}>서비스 태그를 못 읽었거나 태그가 공통 기본값(여러 서버가 같은 값)인 서버 {view.serversNoTag}대는 태그로 이을 수 없어 미배치에서 뺐습니다.</div> : null}
               </div>
               <div style={card}>
@@ -946,7 +970,7 @@ export default function RackTool() {
           onRemove={async () => { const { id } = nameTarget(modal); if (!window.confirm(`전산실 ‘${modal.name || ''}’ 을(를) 지울까요? 판 기록에서 되돌릴 수 있습니다.`)) return; if (await run({ op: 'room.remove', id }, { okText: '전산실을 지웠습니다.', roomId: id })) await loadTree(); }} removeLabel="전산실 지우기(랙이 없을 때만)" />
       ) : null}
       {modal?.kind === 'versions' ? (
-        <VersionsModal corpId={corpId} corpName={corp?.name || corpId} onClose={closeModal}
+        <VersionsModal corpId={corpId} corpName={corp?.name || corpId} isAdmin={!!tree.isAdmin} onClose={closeModal}
           onRestored={async (text, forCorp) => {
             // 되돌리는 동안 창을 닫았거나 법인을 바꿨을 수 있다 — 그 창이 아직 열려 있을 때만 닫고, 그 법인을 보고 있을 때만 알린다.
             if (modalRef.current === modal) setModal(null);
@@ -958,6 +982,7 @@ export default function RackTool() {
             if (modalRef.current !== modal && spotVisible({ corp: forCorp }, { corp: corpIdRef.current })) say('err', `판 되돌리기를 하지 못했습니다 — ${text}`);
           }} />
       ) : null}
+      {modal?.kind === 'census' ? <RackMaskCensus onClose={() => setModal(null)} /> : null}
       {modal?.kind === 'types' ? (
         <TypesModal types={types} busy={busy} saving={busy && busyModal === modal} error={modalErr} onClose={closeModal}
           onAdd={async (name, heightU) => { const r = await run({ op: 'type.add', name, heightU }, { okText: '랙 종류를 추가했습니다.', closeModal: false }); if (r) await loadTree(); return !!r; }}

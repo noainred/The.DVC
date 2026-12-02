@@ -90,7 +90,7 @@ const PURPOSES = {
   'vmperf.json': 'VM 성능 트래킹 설정(보존기간·대상 vCenter)',
   'vm-track.db': 'VM 수량·데이터스토어 사용량 추이(하루 2회 슬롯 스냅샷 + 변경분)',
   'snap-history.db': 'VM 별 스냅샷 이력(하루 1번 — 스냅샷이 있는 VM · 스냅샷 하나의 생김/없어짐) 400일 — 특수 기능 › 스냅샷 있는 VM(v3.26.0)',
-  'os-inventory.db': '실제 설치 OS — VMware Tools 보고 VM 별 최신값 · OS 변경 이력(3년) · 게스트 조회 결과(예전 os-inventory.json) — 특수 기능 › 실제 OS 확인(v3.67)',
+  'os-inventory.db': '실제 설치 OS — VMware Tools 보고 VM 별 최신값 · OS 변경 이력(3년) · 게스트 조회 결과(예전 os-inventory.json) — 특수 기능 › 실제 OS 확인(v3.69)',
   'capacity.db': '포탈 서버 자신의 리소스(CPU·메모리·디스크·네트워크) 샘플 — 리소스 적정성 진단용',
   'veeam-snap.db': 'Veeam 스냅샷 이벤트(생성·제거만 · 최근 31일) — vCenter 카드 백업 수량·VM 화면 Veeam 백업 시도를 바로 계산',
   'veeam-history.db': 'Veeam 일 단위 이력(라이선스 사용·만료 · 저장소 용량) 400일 — EM 탭 추이·소진 예측(v2.788)',

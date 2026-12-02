@@ -19,11 +19,15 @@ export const REASON_TEXT = Object.freeze({
   'tag-unmapped': '태그 값에 맞는 서비스 없음',
   'no-scan-entry': '스캔 엔트리 없음(수동 등록)',
   'scan-entry-unknown': '보고된 스캔 엔트리를 중앙 등록부에서 찾지 못함(엣지가 따로 만든 엔트리 등)',
+  'scan-entries-unread': '스캔 대역(엔트리) 등록부를 읽지 못해 스캔 라벨을 확인하지 못함(확인 안 됨)',
   'source-old': '보고한 엣지·수집 서버가 스캔 엔트리 id 를 보내지 않음(구버전 — 최신 버전으로 올리면 엔트리로 묶입니다)',
   'source-unreported': '엣지·수집 서버가 이 서버의 등록 정보를 보내지 않음(OME 장치 · 서버 목록을 보내지 않는 수집 서버 · 아직 못 받음) — 수동 등록인지 모릅니다',
   'scan-label-empty': '스캔 엔트리 라벨이 비어 있음',
   'scan-label-unmapped': '스캔 라벨에 맞는 서비스 없음',
 });
+/** 8차 보강(반증 N7): '확인 안 됨' 의 원인 — 서버 uncheckedBy(윗 순위 입력 중 무엇을 못 읽었는가). */
+export const UNCHECKED_BY = Object.freeze({ tag: '태그', folder: 'vCenter 폴더 경로', bmfolder: '물리서버 폴더', scan: '스캔 대역' });
+export const uncheckedText = (by) => `${UNCHECKED_BY[by] || '윗 순위 입력'}을(를) 읽지 못해 자동 판정을 확인하지 못함`;
 export const GROUP_TITLE = Object.freeze({
   folder: (g) => (g.value === '/' ? 'vCenter 루트(폴더 없음)' : `vCenter 폴더 ${g.value}`),
   tag: (g) => `태그 값 ‘${g.value}’ — 서비스 없음`,
@@ -32,6 +36,7 @@ export const GROUP_TITLE = Object.freeze({
   placement: () => 'vSphere 위치 모름(vApp 안 VM 등)',
   manual: (g) => (g.value === 'old-source' ? '스캔 엔트리 id 를 보내지 않는 구버전 엣지·수집 서버 — 최신 버전으로 올리면 엔트리로 묶입니다'
     : g.value === 'unknown-entry' ? '중앙 등록부에 없는 스캔 엔트리(엣지가 따로 만든 엔트리 등)'
+      : g.value === 'entries-unread' ? '스캔 대역(엔트리) 등록부를 읽지 못함 — 스캔 라벨을 확인하지 못했습니다(읽히면 다시 묶입니다)'
       : g.value === 'not-reported' ? '등록 정보가 오지 않은 엣지·수집 서버 출처(OME 장치 · 서버 목록 없음 · 아직 못 받음) — 수동 등록인지 모릅니다'
         : '묶을 출처 없음(수동 등록 iDRAC)'),
   nocorp: (g) => (g.value === 'attr-error' ? '법인 귀속 없음 — 귀속 판정을 돌리지 못함(오류)'
@@ -201,8 +206,12 @@ export function writeResultNote(okText, result) {
   const skip = n0(r.skipped);
   const why = '다른 법인이거나 사라진 구성원, 또는 화면이 오래돼 키가 맞지 않습니다 — 새로 고쳐 다시 고르십시오';
   if (typeof r.changed === 'number') {
-    if (r.changed === 0) return { ok: false, warn: true, text: `바뀐 것이 없습니다${skip ? ` — ${skip}건을 건너뛰었습니다(${why})` : ''}.` };
-    if (skip) return { ok: true, warn: true, text: `${okText} 단, ${skip}건은 건너뛰었습니다(${why}).` };
+    // 8차 보강: 다른 법인 고정(쓰기 범위 밖 — A6) · 그대로 둔 것(판정이 바뀜 · 확인 안 됨)도 말한다(성공 문구만 띄우지 않는다)
+    const o = n0(r.otherCorp); const st = n0(r.stale); const un = n0(r.unknown);
+    const more = [o ? `다른 법인의 고정이 있는 ${o}건은 그 법인 쓰기 범위가 없어 바꾸지 않았습니다` : '',
+      st ? `${st}건은 그대로 뒀습니다${un ? `(그중 ${un}건은 윗 순위 입력을 못 읽어 자동 판정을 확인하지 못함)` : ''}` : ''].filter(Boolean).join(' · ');
+    if (r.changed === 0) return { ok: false, warn: true, text: `바뀐 것이 없습니다${skip ? ` — ${skip}건을 건너뛰었습니다(${why})` : ''}${more ? ` — ${more}` : ''}.` };
+    if (skip || more) return { ok: true, warn: true, text: `${okText}${skip ? ` 단, ${skip}건은 건너뛰었습니다(${why}).` : ''}${more ? ` ${more}.` : ''}` };
   }
   if (typeof r.moved === 'number') {
     const c = n0(r.conflicts); const o = n0(r.otherCorp);

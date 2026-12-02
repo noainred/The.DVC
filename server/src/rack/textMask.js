@@ -54,6 +54,9 @@ function projOf(text) {
   }
   return { proj, pos };
 }
+/** 태그의 비교 키 길이(구분자를 뺀 사영 — 색인이 키 상한 `KEY_MAX` 와 견주는 그 길이). 가림 재료 기록이 '색인에 들 수 있는 태그인가' 를 같은 눈으로 본다(8회차 N8-2). */
+export const tagKeyLength = (t) => projOf(String(t ?? '')).proj.length;
+export const TAG_KEY_MAX = KEY_MAX;
 // 구분자는 normKey 와 같은 정의 하나(3회차 점검 3: 손으로 적은 목록이라 유니코드 공백 14종 — U+2009 등 — 이 빠져, 비교 키는 같은데 가림은 못 찾았다).
 const isSep = isKeySep;
 const lensOf = (set) => { const l = new Set(); for (const s of set) l.add(s.length); return [...l].sort((a, b) => b - a); };   // 긴 것 먼저(짧은 것이 긴 것의 앞부분만 먹지 않게)
@@ -72,6 +75,21 @@ function headsOf(set) {
   for (const [h, g] of groups) heads.set(h, [...g].sort((a, b) => b - a));
   return { heads, headLen };
 }
+/**
+ * `lensOf` + `headsOf` 를 조각으로 — 4,096개마다 `pause`. 결과는 두 동기 함수와 같다(시험이 대조).
+ * 7회차 P7-2: 조각 빌드의 넣기 고리는 양보했지만 끝의 이 두 훑기가 동기여서 기록 20만에서 세대가 바뀔 때마다 이벤트 루프가 104~178ms(최대 400ms) 멈췄다.
+ */
+async function lensHeadsAsync(set, pause) {
+  const SLICE = 4095;
+  let i = 0;
+  const l = new Set(); let headLen = HEAD_LEN;
+  for (const s of set) { l.add(s.length); if (s.length < headLen) headLen = s.length; if ((++i & SLICE) === 0) await pause(); }
+  const groups = new Map();
+  for (const s of set) { const h = s.slice(0, headLen); let g = groups.get(h); if (!g) { g = new Set(); groups.set(h, g); } g.add(s.length); if ((++i & SLICE) === 0) await pause(); }
+  const heads = new Map();
+  for (const [h, g] of groups) { heads.set(h, [...g].sort((a, b) => b - a)); if ((++i & SLICE) === 0) await pause(); }
+  return { lens: [...l].sort((a, b) => b - a), heads, headLen };
+}
 
 /** 사영 구간 [a, b) 의 '구분자 자리 모양' — 키 글자 사이에 구분자가 끼어 있는 자리(키 안의 위치)를 쉼표로 이은 글자. 붙여 쓴 것은 ''. */
 function shapeOf(pos, a, b) {
@@ -85,19 +103,33 @@ function shapeOf(pos, a, b) {
  * 키는 글의 사영과 **같은 함수**(`projOf`)로 만든다 — ASCII 에서는 `normKey` 와 같고, 문자열 통째 소문자화가 글자마다 소문자화와 다른 글자
  * (낱말 끝 그리스 시그마 · 'İ')에서도 글과 키가 어긋나지 않는다(4회차 점검 보안 관찰 2).
  */
+function tagIndexAdd(set, shapes, t) {
+  const { proj: k, pos } = projOf(String(t ?? ''));
+  if (k.length < TAG_MASK_MIN || k.length > KEY_MAX) return;
+  set.add(k);
+  if (k.length >= TAG_FREE_MIN) return;
+  const sh = shapeOf(pos, 0, k.length);
+  if (!sh) return;
+  let g = shapes.get(k); if (!g) { g = new Set(); shapes.set(k, g); }
+  g.add(sh);
+}
 export function tagIndexOf(tags) {
   const set = new Set(); const shapes = new Map();   // shapes: 짧은 키 → 원문에 구분자가 있던 자리 모양들(머리말 '경계 규칙')
-  for (const t of tags || []) {
-    const { proj: k, pos } = projOf(String(t ?? ''));
-    if (k.length < TAG_MASK_MIN || k.length > KEY_MAX) continue;
-    set.add(k);
-    if (k.length >= TAG_FREE_MIN) continue;
-    const sh = shapeOf(pos, 0, k.length);
-    if (!sh) continue;
-    let g = shapes.get(k); if (!g) { g = new Set(); shapes.set(k, g); }
-    g.add(sh);
-  }
+  for (const t of tags || []) tagIndexAdd(set, shapes, t);
   return { set, lens: lensOf(set), shapes, ...headsOf(set) };
+}
+/**
+ * `tagIndexOf` 와 같은 색인을 조각으로 나눠 만든다 — `pause`(util/timeSlice.js createYielder)를 512개마다 부른다.
+ * 가림 재료 전체(함대 태그 · 기록 — 수만 개)로 만드는 색인은 이것으로(2026-11-27 성능 축: 20만 개에서 한 번에 1.6초 정지).
+ */
+export async function tagIndexOfAsync(tags, pause) {
+  const set = new Set(); const shapes = new Map();
+  let i = 0;
+  for (const t of tags || []) { tagIndexAdd(set, shapes, t); if ((++i & 511) === 0 && pause) await pause(); }
+  if (!pause) return { set, lens: lensOf(set), shapes, ...headsOf(set) };
+  await pause();
+  const { lens, heads, headLen } = await lensHeadsAsync(set, pause);
+  return { set, lens, shapes, heads, headLen };
 }
 
 /**
@@ -163,23 +195,50 @@ export function stripTags(text, ...indexes) {
 export function needleIndexOf(strings, { min = 1, max = 255 } = {}) {
   const set = new Set();
   for (const v of strings || []) {
-    const s = lowSameLen(String(v ?? '').trim());
+    const s = needleForm(v);
     if (s.length >= min && s.length <= max) set.add(s);
   }
   return { set, lens: lensOf(set), ...headsOf(set) };
+}
+/** `needleIndexOf` 와 같은 색인을 조각으로 나눠 만든다(`tagIndexOfAsync` 와 같은 까닭). */
+export async function needleIndexOfAsync(strings, { min = 1, max = 255 } = {}, pause = null) {
+  const set = new Set();
+  let i = 0;
+  for (const v of strings || []) {
+    const s = needleForm(v);
+    if (s.length >= min && s.length <= max) set.add(s);
+    if ((++i & 511) === 0 && pause) await pause();
+  }
+  if (!pause) return { set, lens: lensOf(set), ...headsOf(set) };
+  await pause();
+  const { lens, heads, headLen } = await lensHeadsAsync(set, pause);
+  return { set, lens, heads, headLen };
 }
 
 /**
  * 글자 속 목록 항목을 `repl` 로(대소문자 무시). 겹치는 항목은 구간을 합쳐 한 번에 바꾼다(앞 항목이 뒤 항목의 앞부분만 먹어 꼬리가 남지 않게).
  * 점 · 콜론이 든 `NEEDLE_FREE_MIN` 자 이상 항목(FQDN · IP)은 글 속 어디든, 그 밖은 호스트 이름 낱말 통째일 때만(머리말 '경계 규칙').
  */
+/** 주소 찾기의 경계 규칙(머리말) — `replaceNeedles` 와 범위 관리자 시리얼 칸 검사(`rack/material.js scopedSerialHostHit`)가 같은 함수를 쓴다. `low` = `lowSameLen(글)`. */
+export const needleAccept = (low) => (a, b) => {
+  if (b - a >= NEEDLE_FREE_MIN) { for (let i = a; i < b; i += 1) if (low[i] === '.' || low[i] === ':') return true; }
+  return !hostJoins(low[a], low[a - 1]) && !hostJoins(low[b - 1], low[b]);
+};
+/** 주소 찾기 집합에 넣는 꼴 — `needleIndexOf` 의 항목과 같다(앞뒤 공백 · 글자마다 소문자). */
+export const needleForm = (v) => lowSameLen(String(v ?? '').trim());
+/**
+ * 글 속에 목록 항목이 **하나라도 맞는가**(경계 규칙 같음) — `replaceNeedles(...) !== text` 로 보면 맞은 구간의 원문이 바꿀 글(`repl`)과 같을 때 '없음' 이 됐다
+ * (10회차 P10-5: 등록 주소가 '(주소 가림)' 글 그대로면 세대 색인 판정과 범위 판정이 갈렸다). 판정에는 이것을 쓴다.
+ */
+export function needleHit(text, index) {
+  if (typeof text !== 'string' || !text || !index || !index.set.size) return false;
+  const low = lowSameLen(text);
+  return matchSpans(low, [index], needleAccept(low)).length > 0;
+}
 export function replaceNeedles(text, index, repl) {
   if (typeof text !== 'string' || !text || !index || !index.set.size) return text;
   const low = lowSameLen(text);   // 글자마다 같은 길이 — 색인이 원문과 어긋나지 않는다
-  const accept = (a, b) => {
-    if (b - a >= NEEDLE_FREE_MIN) { for (let i = a; i < b; i += 1) if (low[i] === '.' || low[i] === ':') return true; }
-    return !hostJoins(low[a], low[a - 1]) && !hostJoins(low[b - 1], low[b]);
-  };
+  const accept = needleAccept(low);
   const spans = matchSpans(low, [index], accept);
   if (!spans.length) return text;
   let out = ''; let from = 0;

@@ -25,6 +25,7 @@ import { mergeScopedMap, filterScopedMap, keepScopedFields, ignoredGlobalFields,
 import { poolRun } from '../../util/pool.js'; // v2.575 IMP-08 — 동시성 풀 단일 소스
 import { strictIpv4Num } from '../../util/ipv4.js';
 import { ipBlockReason } from '../../util/ssrfBlock.js';
+import { codeOf503 } from '../../util/persistent503.js';
 import { accessMoved } from '../../util/secretCarry.js';   // 98회차: 연결 시험의 비밀 승계 판정 — 저장 경로(gpu/settings.js carriedPw)와 같은 판정
 import { textFields } from '../../util/coercionTrap.js';   // 163회차: 본문 값이 객체 · 배열이면 String()/Number()/.trim() 이 던져 500 이었다 — 400
 
@@ -386,7 +387,7 @@ adminRouter.post('/gpu-physical/auto-register', adminOnly, fleetOnly, textFields
   let id;
   // 95회차 F1: 갱신 결과도 본다 — 예전에는 updatePhysical 의 거절을 보지 않고 '갱신됨' 으로 답했다.
   const r = exist ? updatePhysical(exist.id, fields) : addPhysical(fields);
-  if (!r.ok) return res.status(r.status || 400).json({ ok: false, reason: r.reason, detected: det });
+  if (!r.ok) return res.status(r.status || 400).json({ ok: false, reason: r.reason, detected: det, ...codeOf503(r) });
   id = exist ? exist.id : r.id;
   pollPhysicalOnce().catch(() => {});
   res.json({ ok: true, id, updated: !!exist, noGpu: !det.gpuModels.length, detected: det });

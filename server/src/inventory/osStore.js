@@ -1,7 +1,7 @@
 /**
  * 게스트 조회 실제 OS 저장소 — VM별 1행, vmId 키로 upsert. 게스트에서 읽은 실제 OS와 ESXi 보고 guestOS의 불일치 여부 보관.
  *
- * v3.67(실제 OS 3단계): 원본을 `os-inventory.db` 의 `vm_os_guest` 표로 옮겼다(inventory/osDb.js). 바뀐 행만 트랜잭션 하나로 쓴다(2초 묶음 · 종료 직전 동기 저장).
+ * v3.69(실제 OS 3단계): 원본을 `os-inventory.db` 의 `vm_os_guest` 표로 옮겼다(inventory/osDb.js). 바뀐 행만 트랜잭션 하나로 쓴다(2초 묶음 · 종료 직전 동기 저장).
  *   - `os-inventory.json` 은 **DB 의 내보내기본**으로 계속 갱신한다(바뀐 뒤 30초 묶음 · 종료 직전) — 포탈 백업(CONFIG_DIR 의 JSON)에 최신 결과가 실리고,
  *     이전 판으로 되돌려도 그 판이 최신 값을 읽는다(5축 점검 F6 · 반증 A-3: 들여온 시점에 멈춘 JSON 을 되돌린 판이 읽고 쓰면 다시 올렸을 때 옛 OS 로 돌아갔다).
  *   - 들여오기(importOsJson): JSON 이 우리가 마지막으로 내보내거나 들여온 뒤 바뀌었을 때만(`os_meta.json_mtime`) · 그 시각(`json_imported_at`) **이후에 바뀐 레코드만**
@@ -478,7 +478,7 @@ export function pruneScopeOf(snap, { registryIds = [], unread = null } = {}) {
 }
 
 /**
- * 등록부의 vCenter id(정리의 '알려진 vCenter' — 스냅샷 vCenter 와 합친다). v3.67: osScanner.js 에서 옮겼다(기록기도 쓴다).
+ * 등록부의 vCenter id(정리의 '알려진 vCenter' — 스냅샷 vCenter 와 합친다). v3.69: osScanner.js 에서 옮겼다(기록기도 쓴다).
  * 등록부를 **못 읽었으면 null**(파일이 있는데 파싱 실패 — loadVcenterConfig 는 빈 목록을 돌려준다) — 그때는 vCenter 단위 정리를 하지 않는다
  * (손상 한 번이 전 vCenter 의 OS 기록을 지우지 않게). 파일이 아예 없으면(미구성·데모) 빈 목록이다.
  */

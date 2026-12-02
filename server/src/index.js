@@ -98,6 +98,8 @@ import { capacityRouter } from './routes/capacity.js';
 import { startCapacitySampler } from './capacity/sampler.js';
 import { startCapacityPush } from './agent/capacityPush.js';
 import { startSvcmonPoller } from './svcmon/poller.js';
+import { startMaterialWatch as startRackMaterialWatch } from './rack/material.js';
+import { flushMaskOnExit as flushRackMaskOnExit } from './rack/db.js';   // 종료 직전 랙 가림 재료 대기 값 쓰기(7회차 R7-1 — 메모리에만 있다)
 import { startSettingsSyncDetector } from './svcmon/settingsSync.js';
 import { startSvcmonTrials } from './svcmon/trial.js';
 import { startSvcmonPush } from './agent/svcmonPush.js';
@@ -175,7 +177,7 @@ import { startEdgeLogWorker } from './agent/edgeLogWorker.js';  // 엣지 로그
 import { startBmUsagePoller } from './bmusage/poller.js';       // 베어메탈 사용률 수집(v2.550) — 기본 꺼짐, 법인 단위 opt-in
 import { startLinkCheckPoller } from './linkcheck/poller.js';   // 통신 점검(v2.552) — 기본 꺼짐(opt-in)
 import { startSvcStatusPoller } from './svcstatus/poller.js';   // 포탈 서비스 상태 모니터링(v3.54) — 중앙 전용 · 기본 켜짐
-import { startOsRecorder } from './inventory/osRecorder.js';   // 실제 OS 기록(v3.67) — Tools 보고 최신값 · 변경 이력(os-inventory.db) · 중앙 전용
+import { startOsRecorder } from './inventory/osRecorder.js';   // 실제 OS 기록(v3.69) — Tools 보고 최신값 · 변경 이력(os-inventory.db) · 중앙 전용
 import { startIsiduPoller } from './isidu/poller.js';
 import { startIsiduDigest } from './isidu/digest.js';   // v2.742 아이실론 종합 메일(정한 요일·시각) — 중앙 전용 · 기본 꺼짐
 import { startIpamReport } from './ipam/report.js';   // v3.7.0 IP 관리 정기 보고(정한 요일·시각) — 중앙 전용 · 기본 꺼짐
@@ -214,6 +216,7 @@ import { resumeInstallJobs, reserveInstallResumeLocks } from './bareos/install/j
 import { startStoragePush } from './storage/push.js';            // 엣지→중앙 스냅샷 push(v2.302)
 import { startStorageConfigPull } from './agent/storageConfigPull.js'; // 중앙→엣지 장비 배포 pull(v2.302)
 import { queryNormalizer } from './util/queryNormalize.js'; // v2.575 BUG-22
+import { persistent503Header } from './util/persistent503.js';
 import { setApp as archSetApp } from './portalcheck/archScan.js'; // v2.614 아키텍처 점검(마운트 게이트·BIG_JSON 을 app 에서 읽는다)
 
 const app = express();
@@ -309,6 +312,11 @@ const CORS_ORIGINS = (process.env.CORS_ORIGINS || '').split(',').map((s) => s.tr
 app.use(cors(CORS_ORIGINS.length ? { origin: CORS_ORIGINS } : { origin: false }));
 // 응답 gzip 압축(큰 JSON만, 비동기) + 레이트 리밋(폭주/DoS 방어). 헬스/정적/메트릭은 제외.
 app.use(compression());
+// 랙 13회차 W13-2(구조 재설계): '다시 시도해도 같은 503' 을 응답 머리(`X-Portal-Retry: no`)로 — 웹은 본문을 엿보지 않고 머리로 재시도를 정한다.
+//   ⚠ 자리: **압축(compression) 바로 뒤 · 모든 라우터 앞**. 압축은 res.json 을 통째로 바꿔 res.end 로 직접 보내므로, 이 미들웨어가 압축 **앞**에 있으면
+//   그 래퍼가 한 번도 불리지 않는다(14회차 W14-1 재현: 13회차 판은 실제 서버에서 머리가 한 번도 붙지 않아 지속 503 을 웹이 세 번 요청했다).
+//   라우터보다 뒤로 옮기면 그 앞 라우터의 지속 503 이 머리 없이 나간다. res.json 을 바꾸는 미들웨어를 새로 들이면 이것보다 앞에 둘 것(test/persistent503Header.test.js ④ ⑤).
+app.use(persistent503Header());
 app.use(rateLimit({ skip: (req) => {
   // 48회차 F3(재현): express 라우팅은 대소문자를 가리지 않는다 — '/API/...' 가 제한을 건너뛰고 같은 라우트에 닿았다(v2.506 toolGate 와 같은 갈래).
   const p = String(req.path || '').toLowerCase();
@@ -676,6 +684,7 @@ const stagger = [
   startSanSwitchPerfPush,   // 〃 엣지→중앙 중계(v2.423) — CENTRAL_URL 미설정이면 자기기동 안 함, 커서 방식
   startRelayCheckPoller,    // HAProxy 경로 점검(v2.429) — 설정 꺼짐이면 틱만 돌고 아무것도 안 함
   startBmstorPoller, // 베어메탈 스토리지(v2.340) — 30초 틱 + 재진입 가드, 등록 0대면 대기
+  startRackMaterialWatch, // 랙 실장도 가림 재료 흡수(2026-11-27) — 60초 틱 + 재진입 가드 · 원장 파일(rack.db)이 있을 때만 · 등록부만 읽는다(네트워크 왕복 0)
   startBmstorHistory, // 〃 12시간 이력(v2.635) — 60초 틱 + 재진입 가드, 슬롯당 1회(부분 합이면 새 수집마다 보강)
   startBmstorWorker, // 〃 폴링 위임 워커(v2.341) — CENTRAL_URL 미설정이면 자기기동 안 함
   () => startGpuAllocHistory(() => store.get()), // GPU 할당율 일 단위 이력(v2.939) — 기동 2분 뒤 첫 회 · 1시간 · 재진입 가드 · vCenter 왕복 0
@@ -689,7 +698,7 @@ const stagger = [
   startSshAccessScheduler, // v3.9.0 SSH 공용 접속 주기 점검(첫 실행 90초 뒤 · 10분마다) — 키 원문 지문 대조 · 받는 곳 · 사용 기록 쓰기
   resumeHostAccessPending, // 호스트 접근 제어(v2.485) — 확정 대기(commit-confirm)가 남아 있으면 기한을 이어받아 자동 되돌림 타이머 재무장
   startPowerWatch,      // VM 전원 구간(v3.39.0) — 60초 틱, 10분마다 스냅샷 전원 상태 diff 만 기록 + 첫 관측 때 VM 추적 기록으로 소급 + 재진입 가드, vCenter 왕복 없음
-  startOsRecorder,      // 실제 OS 기록(v3.67) — 60초 틱, 스냅샷의 Tools 보고 중 관측 시각이 앞으로 간 VM 만 + 재진입 가드 · 긴급중단 보류 · vCenter 왕복 없음 · 엣지는 기동하지 않는다
+  startOsRecorder,      // 실제 OS 기록(v3.69) — 60초 틱, 스냅샷의 Tools 보고 중 관측 시각이 앞으로 간 VM 만 + 재진입 가드 · 긴급중단 보류 · vCenter 왕복 없음 · 엣지는 기동하지 않는다
   startPowerOffPoller,  // 전원 꺼짐 점검(v2.484) — 60초 틱, 설정 주기(기본 6h) 경과 시 스냅샷의 꺼진 VM 관측 적재 + 재진입 가드, vCenter 왕복 없음
   startGuestDiskPush,   // 〃 엣지→중앙 push(v2.466) — site 모드 vCenter 의 guest.disk 를 엣지가 수집해 중앙에 올림. CENTRAL_URL·pushGuestDisk 미충족이면 자기기동 안 함
   startVmSeriesPoller,  // 실시간 스파이크 수집(v2.510) — 적응형 타이머(기본 50분) + 재진입 가드 + 동시성 4 + 디스크 가드. opt-in(기본 꺼짐). 엣지면 저장 후 중앙 push
@@ -856,6 +865,8 @@ const gracefulExit = (signal, { beforeExit } = {}) => {
       try { stopFocusMonWorker(); stopFocusMon(); } catch (e) { console.warn(`[shutdown] 집중 모니터링 정지 실패: ${e?.message || e}`); }
       // v3.9.0: SSH 키 사용 기록 — 메모리에 모아 30초 뒤 쓰므로 종료 직전 남은 것을 쓴다(동기 · 작다).
       try { flushKeyUsage(); } catch (e) { console.warn(`[shutdown] 키 사용 기록 쓰기 실패: ${e?.message || e}`); }
+      // 2026-11-27(7회차 R7-1): 랙 가림 재료 — 파일 쓰기가 밀린 값(메모리에만 있다)을 쓴다. 조각마다 잠금을 1.5초까지 기다린다(유예 안쪽 · 못 쓰면 경고).
+      try { flushRackMaskOnExit(); } catch (e) { console.warn(`[shutdown] 랙 가림 재료 쓰기 실패: ${e?.message || e}`); }
       for (const h of exitHooks) { try { h(); } catch (e) { console.warn(`[shutdown] 종료 훅 실패: ${e?.message || e}`); } }
       process.exit(code);
     });

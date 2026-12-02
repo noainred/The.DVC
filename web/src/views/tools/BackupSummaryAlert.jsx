@@ -5,6 +5,7 @@
  *   메일 본문 · 수신자는 서버(veeam/staleAlert.js · 설정 › 메일 발송의 '백업 안 된 VM(매일)' 수신자)가 정한다.
  */
 import React, { useState } from 'react';
+import { unreadFixText } from '../loadErrorText.js';
 import { putJson, postJson } from '../../api.js';
 import { alertQueryOf, alertCondText, sameAlertQuery, alertStatusText } from './backupSummaryPlan.js';
 
@@ -44,7 +45,7 @@ export default function BackupSummaryAlert({ alert, finder, vcName, onChanged, r
         <b style={{ color: '#67e8f9' }}>이 조건을 알림으로(메일) — 하루 한 번</b>
         <span className="muted" style={{ fontSize: 12 }}>정한 시각(포탈 시각)에 전 법인에서 찾아 수와 목록(앞 200대)을 메일로 보냅니다 · 수신자는 설정 › 메일 발송의 ‘백업 안 된 VM(매일)’</span>
       </div>
-      {alert.unreadable && <div style={{ color: TONE.bad }}>메일 설정 파일을 읽지 못해 보내지 않고 저장도 막았습니다 — 손상본(backup-stale-alert.json.corrupt.*)을 확인하세요.</div>}
+      {alert.unreadable && <div style={{ color: TONE.bad }}>메일 설정 파일을 읽지 못해 보내지 않고 저장도 막았습니다 — {unreadFixText({ readError: alert.unreadableRead === true }, { corrupt: '손상본(backup-stale-alert.json.corrupt.*)을 확인하세요.' })}</div>}
       <div style={{ overflowWrap: 'anywhere' }}>
         <span className="muted">저장된 설정: </span>
         {s ? <><b style={{ color: s.enabled ? TONE.ok : 'var(--text-dim)' }}>{s.enabled ? `켜짐 · 매일 ${s.time}` : '꺼짐'}</b> · {alertCondText(s.q, vcName)}{s.savedBy ? <span className="muted"> · {s.savedBy} 저장</span> : null}</> : '—'}

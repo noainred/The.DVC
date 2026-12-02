@@ -64,7 +64,7 @@ import * as m_bmUsagePoller from '../bmusage/poller.js';
 import * as m_linkCheckPoller from '../linkcheck/poller.js';
 import * as m_xferSpeedPoller from '../xferspeed/poller.js';
 import * as m_svcStatusPoller from '../svcstatus/poller.js';   // v3.54 포탈 서비스 상태 모니터링(중앙 전용)
-import * as m_osRecorder from '../inventory/osRecorder.js';   // v3.67 실제 OS 기록(중앙 전용 — Tools 보고 최신값 · 변경 이력)
+import * as m_osRecorder from '../inventory/osRecorder.js';   // v3.69 실제 OS 기록(중앙 전용 — Tools 보고 최신값 · 변경 이력)
 import * as m_isiduPoller from '../isidu/poller.js';   // v2.736 아이실론 디렉터리 사용량
 import * as m_focusMonService from '../focusmon/service.js'; // v2.976 집중 모니터링(사람이 시작한 SSH 수집 — 1초 틱)
 import * as m_pingMonitor from '../ping/monitor.js';   // v2.964 Ping 연속 측정
@@ -165,7 +165,7 @@ export const CENTRAL_ONLY_SPEC = Object.freeze([
   { key: 'collect.xferSpeed', label: '법인 간 전송 속도 측정', group: 'collect', mod: '../xferspeed/poller.js', fn: 'xferSpeedStatus', centralOnly: true },
   // v3.54: 포탈 서비스 상태 모니터링 — 중앙이 재는 대상(엣지가 재는 대상은 push.svcStatus).
   { key: 'collect.svcStatus', label: '포탈 서비스 상태 측정', group: 'collect', mod: '../svcstatus/poller.js', fn: 'svcStatusPollerStatus', centralOnly: true },
-  // v3.67: 실제 OS 기록 — 중앙 스냅샷(엣지가 올린 vm.gos 포함)의 Tools 보고를 os-inventory.db 에 남긴다(엣지는 기동하지 않는다).
+  // v3.69: 실제 OS 기록 — 중앙 스냅샷(엣지가 올린 vm.gos 포함)의 Tools 보고를 os-inventory.db 에 남긴다(엣지는 기동하지 않는다).
   { key: 'collect.osRecord', label: '실제 OS 기록(Tools 보고)', group: 'collect', mod: '../inventory/osRecorder.js', fn: 'osRecorderStatus', centralOnly: true },
 ]);
 

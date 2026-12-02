@@ -528,7 +528,7 @@ export function policyView(o) {
     week, schedules: scheduleRows.slice(0, 1000), jobdefs: jobdefRows.slice(0, 500), filesets: filesetRows.slice(0, 500), pools: poolTable.slice(0, 1000),
     vms: vmRows, ...(Object.values(counts).reduce((a, b) => a + b, 0) > vmRows.length ? { vmsTruncated: true } : {}),
     ...(digestsKnown ? {} : { registryUnreadable: true }), ...(marksKnown ? {} : { marksUnreadable: true }),
-    loadError: !!policyLoadError() || undefined,
+    loadError: !!policyLoadError() || undefined, loadReadError: !!policyLoadError()?.readError || undefined,
     collect: { enabled: settings.defaults?.policy?.enabled !== false, time: settings.defaults?.policy?.time || '', last: db.sched?.at ?? null, lastOk: db.sched?.ok ?? null, busy: _busy },
   };
 }
@@ -718,7 +718,7 @@ export function poolsView(o) {
     ok: true, at: now, directors,
     kpis: { pools: poolsN, vols: volsN, full: poolsN === null ? null : full, unknownFull: poolsN === null ? null : unknownFull, errorVols: poolsN === null || (poolsN > 0 && errorVolsUnknown === poolsN) ? null : errorVols, errorVolsUnknown: poolsN === null ? null : errorVolsUnknown, maxPct, clients: clientsN },   // 53회차 N6: 볼륨을 전부 모르면 0 이 아니라 —
     pools: pools.slice(0, 1000), clients: clients.slice(0, 2000), ...(pools.length > 1000 ? { poolsTruncated: true } : {}),
-    ...(digestsKnown ? {} : { registryUnreadable: true }), loadError: !!policyLoadError() || undefined,
+    ...(digestsKnown ? {} : { registryUnreadable: true }), loadError: !!policyLoadError() || undefined, loadReadError: !!policyLoadError()?.readError || undefined,
   };
 }
 

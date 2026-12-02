@@ -29,6 +29,7 @@ import {
 import { unreadMark } from '../settingsUnreadMark.js';   // 123회차: 조회 응답의 읽기 오류 표지
 import fs from 'node:fs';
 import zlib from 'node:zlib';
+import { codeOf503 } from '../../util/persistent503.js';
 
 const writers = requireRole('admin', 'operator');
 const adminOnly = requireRole('admin');
@@ -51,7 +52,7 @@ function fullWriteOnly(req, res, next) {
 }
 const audit = (req, action, target, detail = '') => logAudit({ user: userOf(req), action, target, detail, ip: clientIp(req) });
 function fail(res, e, next) {
-  if (e && Number.isInteger(e.status)) return res.status(e.status).json({ ok: false, reason: e.message, ...(e.extra && typeof e.extra === 'object' ? e.extra : {}) });
+  if (e && Number.isInteger(e.status)) return res.status(e.status).json({ ok: false, reason: e.message, ...(e.extra && typeof e.extra === 'object' ? e.extra : {}), ...codeOf503(e) });
   return next(e);
 }
 /** 주인을 볼 수 있는가 · 쓸 수 있는가 — 볼 수 없으면 던진다(404). 위키는 읽기 전용 스페이스면 writable=false(저장과 같은 판정). */

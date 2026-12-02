@@ -27,3 +27,12 @@ export function createYielder(sliceMs = 15) {
   maybeYield.count = () => yields;
   return maybeYield;
 }
+
+/**
+ * 이벤트 루프 한 바퀴를 넘기는 양보 — 타이머 · 새 I/O 차례가 반드시 한 번 돈다.
+ * `setImmediate` 한 번은 I/O(폴 단계) 처리기 안에서 부르면 **같은 바퀴의** check 단계에서 곧바로 이어져 그 사이에 타이머 · I/O 가 끼지 못한다
+ * (2026-12-01 랙 10회차 P10-4 실측: 등록부 읽기 60ms 뒤 setImmediate 로 양보해도 타이머는 다음 양보 뒤에야 돌았다). 긴 동기 블록 바로 뒤에 쓴다.
+ */
+export function nextLoopTurn() {
+  return new Promise((r) => { setImmediate(() => setImmediate(r)); });
+}

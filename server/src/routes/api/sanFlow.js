@@ -22,6 +22,7 @@ import { demoSpath } from '../../mock/demo/storpath.js';
 import { numOrNull } from '../../util/numOrNull.js';
 import { rateOf, esxiBpsOf, flowRatesOf, staleMsOf } from '../../sanswitch/flowView.js';
 import { cmpVersion } from '../../util/cmpVersion.js';
+import { codeOf503 } from '../../util/persistent503.js';
 import { textFields } from '../../util/coercionTrap.js';   // 163회차: 본문 값이 객체 · 배열이면 String()/Number()/.trim() 이 던져 500 이었다 — 400
 
 const gate = [requirePerm('tools'), requireRole('admin'), fullReadWriteScopeOnlyWith('SAN 플로우 모니터(스위치 설정 변경)는 조회 · 쓰기 모두 전체 범위(vCenter 제한 없는) 관리자만 쓸 수 있습니다.')];
@@ -227,7 +228,7 @@ export function registerSanFlow(api) {
   /** 미리보기 — 만들기와 같은 판정(planCreate) · 같은 명령 조립(buildFlowCommands). 스위치를 건드리지 않는다(OTP 없이 · 감사 줄 없음). */
   api.post('/tools/san-flow/preview', ...gate, async (req, res) => {
     const p = await planCreate(req.body || {});
-    if (p.status) return res.status(p.status).json({ ok: false, reason: p.reason });
+    if (p.status) return res.status(p.status).json({ ok: false, reason: p.reason, ...codeOf503(p) });
     const built = buildFlowCommands('create', p.flows);
     if (built.issue) return res.status(400).json({ ok: false, reason: built.issue });
     res.set('Cache-Control', 'no-store').json({ ok: true, flows: p.flows.map(flowOut), cmds: built.cmds.map((c) => `${vfPrefixOf(p.dev)}${c}`),   // 58회차 F2: 실제로 보낼 글자(VF 접두 포함)
@@ -237,7 +238,7 @@ export function registerSanFlow(api) {
   /** 만들기 — 호스트 HBA 하나 · 그 zone 안 타깃 1~8개 → 타깃마다 모니터 플로우 하나. OTP 재인증. */
   api.post('/tools/san-flow/create', ...gate, reauth, async (req, res) => {
     const p = await planCreate(req.body || {});
-    if (p.status) return res.status(p.status).json({ ok: false, reason: p.reason });
+    if (p.status) return res.status(p.status).json({ ok: false, reason: p.reason, ...codeOf503(p) });
     const r = start(req, p.dev, 'create', p.flows);
     if (r.issue) return res.status(409).json({ ok: false, reason: r.issue });
     res.locals.auditDetail = `SAN 플로우 만들기 · ${p.dev.name || p.dev.id} · ${p.flows.map((f) => f.name).join(', ')} · ${p.h.name} ${p.row.hba}`;

@@ -5,6 +5,7 @@
  *   판정은 서버 하나 — 글자는 bareosPolicyText.js. 못 읽은 값은 '—'(0 이 아니다) · Director 가 싣지 않은 JobDefs 칸은 '기본'.
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { keptNote } from '../loadErrorText.js';
 import { fetchJson, postJson, toolAllowed, adminToolAllowed } from '../../api.js';
 import { Loading, ErrorBox } from '../../components/ui.jsx';
 import { STable } from '../../components/STable.jsx';
@@ -122,7 +123,7 @@ export default function BareosPolicyTab({ bare = false, reloadKey = 0 } = {}) {
     <div data-bareos-policy="" style={WRAP}>
       {head}
       {data.demo && <div className="banner warn">데모 Director 입니다 — 실제 Bareos 에 접속하지 않은 합성 결과입니다.</div>}
-      {data.loadError && <div className="banner bad">정책 수집본 파일을 읽지 못했습니다(손상본 보존) — 다음 수집이 다시 채웁니다.</div>}
+      {data.loadError && <div className="banner bad">정책 수집본 파일을 읽지 못했습니다({keptNote(null, data.loadReadError)}){data.loadReadError ? '' : ' — 다음 수집이 다시 채웁니다'}.</div>}
       {data.registryUnreadable && <div className="banner bad">Bareos 백업 대상 원장을 읽지 못해 VM 적용 정책을 모릅니다(—).</div>}
       {data.marksUnreadable && <div className="banner bad">백업 표시 파일을 읽지 못해 미등록 · 방식 불일치를 판정하지 않았습니다.</div>}
       {msg && <div role="status" className="card" style={{ padding: '8px 12px', fontSize: 12.5, color: TONE[msg.tone] }}>{msg.text}</div>}
@@ -154,7 +155,7 @@ export default function BareosPolicyTab({ bare = false, reloadKey = 0 } = {}) {
             </STable>
           </div>
         ) : <div className="muted" style={{ padding: '10px 14px', fontSize: 12.5 }}>범위 안에 Director 가 없습니다 — 설정 › 백업 › Bareos 백업 서버 › Director 와 매핑을 확인하세요.</div>}
-        {data.groupsUnreadable && <div role="alert" style={{ padding: '8px 14px', fontSize: 12, color: TONE.bad, borderTop: '1px solid var(--border-soft)' }}>포탈 백업 그룹 파일을 읽지 못했습니다 — 그룹 예약 수와 그룹으로만 도는 VM 의 정책은 모름으로 둡니다(손상본 bareos-groups.json.corrupt.* 확인).</div>}
+        {data.groupsUnreadable && <div role="alert" style={{ padding: '8px 14px', fontSize: 12, color: TONE.bad, borderTop: '1px solid var(--border-soft)' }}>포탈 백업 그룹 파일을 읽지 못했습니다 — 그룹 예약 수와 그룹으로만 도는 VM 의 정책은 모름으로 둡니다({data.groupsReadError ? keptNote(null, true) : '손상본 bareos-groups.json.corrupt.* 확인'}).</div>}
         {anyDenied && <div style={{ padding: '8px 14px', fontSize: 12, color: TONE.warn, borderTop: '1px solid var(--border-soft)' }}>‘권한 없음’ — 포탈 콘솔 Profile 의 Command ACL 에 show 가 없습니다. 자동 설정을 다시 돌리거나 Profile 에 show 를 더하면 Run 줄 · JobDefs · FileSet 이 보입니다(나머지 값은 그대로 수집됩니다).</div>}
       </Section>
 

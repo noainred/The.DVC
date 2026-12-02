@@ -1,4 +1,4 @@
-// v3.67 — 실제 설치 OS 3단계: 저장(os-inventory.db — inventory/osDb.js) · Tools 보고 기록기(osRecorder.js) · 게스트 조회 저장소의 DB 이전(osStore.js).
+// v3.69 — 실제 설치 OS 3단계: 저장(os-inventory.db — inventory/osDb.js) · Tools 보고 기록기(osRecorder.js) · 게스트 조회 저장소의 DB 이전(osStore.js).
 import './_isolateConfig.js';   // 첫 import — 이 시험은 설정 폴더에 DB · JSON 을 쓴다
 import test from 'node:test';
 import assert from 'node:assert/strict';
