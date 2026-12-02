@@ -172,7 +172,7 @@ test('① 반증 6차 — UUID 전체 꼴만 뺀다(X1) · 서버 식별자 모�
   assert.equal(KM.maskKeyString('550e8400-e29b-41d4-a716-446655440000', 'id'), '550e8400-e29b-41d4-a716-446655440000', 'UUID 는 그대로');
   const tok = KM.maskKeyString(MACKEY, 'key');
   assert.equal(KM.maskKeyString(`edge-a\u0000${cvpId}\u0000${MACKEY}\u0000Ethernet1`, 'id'), `edge-a\u0000${cvpId}\u0000${tok}\u0000Ethernet1`, '서버 식별자 모양(4마디)');
-  for (const bad of [`a\u0000b\u0000c\u0000d\u0000${MACKEY}`, `${MACKEY}\u0000${cvpId}\u0000x`, `x y\u0000${cvpId}\u0000${MACKEY}`, `x\u0000${MACKEY}`])
+  for (const bad of [`a\u0000b\u0000c\u0000d\u0000${MACKEY}`, `${MACKEY}\u0000${cvpId}\u0000x`, `x y\u0000${cvpId}\u0000${MACKEY}`, `x\u0000${MACKEY}`, `edge-a\u0000${cvpId}\u0000JPE1\u0000${MACKEY}`])
   { const o = KM.maskKeyString(bad, 'id'); assert.ok(!o.includes('masked-') && !o.includes(MACKEY) && o.includes(H), `모양이 아니면 토큰 없이 MAC 만 가림: ${JSON.stringify(bad)} → ${JSON.stringify(o)}`); }
 });
 
