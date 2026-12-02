@@ -131,7 +131,7 @@ test('③ vCenter 별 — 부분 합 + 수 · 전부 못 읽으면 null · VM �
 });
 
 test('④ OS 별 — 같은 규칙 · kind 필터 · null 행은 뒤로', async () => {
-  // v3.70(실제 OS 4단계): 설정값 종류 이름은 판정 코어(osIdentity.configFamilyName) — 'Windows' · 'RHEL' 이 'Windows Server' · 'Red Hat Enterprise Linux' 로 바뀌었다(규칙은 그대로).
+  // v3.71(실제 OS 4단계): 설정값 종류 이름은 판정 코어(osIdentity.configFamilyName) — 'Windows' · 'RHEL' 이 'Windows Server' · 'Red Hat Enterprise Linux' 로 바뀌었다(규칙은 그대로).
   const s = await summary();
   const os0 = Object.fromEntries(s.osAllocation.map((r) => [r.name, r]));
   assert.deepEqual([os0['Windows Server'].vms, os0['Windows Server'].vcpu, os0['Windows Server'].ramGB, os0['Windows Server'].vcpuUnknown, os0['Windows Server'].ramUnknown], [3, 20, 74, 1, 0]);

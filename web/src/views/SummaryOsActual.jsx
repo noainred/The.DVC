@@ -25,7 +25,7 @@ function allocOf(a, k) {
   return allocCell(val, unk, k === 'disk' ? 'disk' : k);
 }
 /**
- * 자원 칸 — **컴포넌트가 아니라 &lt;td&gt; 를 돌려주는 함수**다(v3.70 반증 E: STable 의 정렬 글 읽기(sortableText.cellText)는 행의 자식 중 &lt;td&gt; 만 칸으로 센다 —
+ * 자원 칸 — **컴포넌트가 아니라 &lt;td&gt; 를 돌려주는 함수**다(v3.71 반증 E: STable 의 정렬 글 읽기(sortableText.cellText)는 행의 자식 중 &lt;td&gt; 만 칸으로 센다 —
  * 컴포넌트(&lt;AllocTd/&gt;)로 두면 칸 번호가 밀려 vCPU · 메모리 · 디스크 · 설정값과 다름 정렬이 엉뚱한 칸으로 정렬했다).
  */
 function allocTd(a, k) {
@@ -48,7 +48,7 @@ function SourceBar({ data }) {
       <div style={{ fontSize: 12.5, marginBottom: 6, display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'space-between' }}>
         <span style={{ minWidth: 0 }}><b>확인 출처</b> <span className="muted">{sourceLine(data)}</span></span>
         {/* 22:05 Chromium 판독: 기본 링크색(짙은 파랑)이 어두운 카드에서 거의 보이지 않았다 — 테마 강조색 */}
-        {/* v3.70(반증 D): 실제 OS 확인(게스트)은 관리자 전용 도구 — 다른 계정에는 링크를 보이지 않는다(누르면 '접근 권한 없음' 으로 떨어졌다) */}
+        {/* v3.71(반증 D): 실제 OS 확인(게스트)은 관리자 전용 도구 — 다른 계정에는 링크를 보이지 않는다(누르면 '접근 권한 없음' 으로 떨어졌다) */}
         {adminToolAllowed('real-os') && <a href="#/tools/real-os" style={{ fontSize: 12, color: 'var(--accent)', textDecoration: 'underline', whiteSpace: 'nowrap' }}>확인 안 된 사유 보기</a>}
       </div>
       {data.storeUnavailable && <div style={{ fontSize: 12, color: 'var(--amber)', margin: '0 0 6px', whiteSpace: 'normal' }}>실제 OS 저장소(os-inventory.db)를 지금 읽지 못해 꺼진 VM 등의 마지막 확인값을 쓰지 못했습니다 — 그동안 '확인 안 됨' 이 늘어 보입니다(저장소가 다시 열리면 돌아옵니다 — 계속되면 서비스 점검의 실제 OS 기록 행에서 원인을 확인하세요).</div>}
@@ -139,7 +139,7 @@ function KindTable({ data, open, toggle }) {
               </td>
               <td className="right tabular">{n(others.count)}</td>
               {allocTds(others.alloc)}
-              {/* v3.70(반증 A · C): 접힌 종류의 지원 상태 · 설정값과 다름도 합으로(합계 행 = 보이는 칸의 합) */}
+              {/* v3.71(반증 A · C): 접힌 종류의 지원 상태 · 설정값과 다름도 합으로(합계 행 = 보이는 칸의 합) */}
               <td style={{ ...WRAP_CELL, minWidth: 200 }}><Badges list={kindBadges(others)} /></td>
               <td className="right tabular" style={{ ...WRAP_NUM, minWidth: 80 }}>{configDiffText(others)}</td>
             </tr>
@@ -173,7 +173,7 @@ function KindTable({ data, open, toggle }) {
 }
 
 /**
- * 좁은 카드의 자원 줄 — 표 칸과 같은 글 + 미상 표지(v3.70 반증 A: 카드 줄에서 '미상 N' 이 사라졌다).
+ * 좁은 카드의 자원 줄 — 표 칸과 같은 글 + 미상 표지(v3.71 반증 A: 카드 줄에서 '미상 N' 이 사라졌다).
  * 항목(이름 · 수 · 단위)마다 줄바꿈하지 않는 묶음 — 줄은 항목 사이에서만 바뀐다(반증 2회차 · 메인 판독: '1,189,632' 와 'GB', '디스' 와 '크' 가 갈렸다).
  */
 function allocParts(a) {
@@ -245,7 +245,7 @@ export default function SummaryOsActual({ params, nature }) {
   const q = { ...params, ...(nature && nature !== 'all' ? { nature } : {}) };
   const { data, error, loading } = usePolling('/summary/os-actual', q, 60_000);
   const toggle = (k) => setOpen((o) => ({ ...o, [k]: !o[k] }));
-  // v3.70(5축 L9): 받은 합계가 있으면 일시 폴링 오류로 갈아치우지 않는다(Summary 본체와 같은 규칙) — 오류는 위에 한 줄로
+  // v3.71(5축 L9): 받은 합계가 있으면 일시 폴링 오류로 갈아치우지 않는다(Summary 본체와 같은 규칙) — 오류는 위에 한 줄로
   if (error && !data) return <ErrorBox message={`실제 설치 OS 합계를 불러오지 못했습니다 — ${String(error.message || error)}`} />;
   if (!data) return <div className="muted" style={{ padding: 12 }}>{loading ? '불러오는 중…' : '데이터 없음'}</div>;
   const { shown, others } = foldKinds(data.classify);

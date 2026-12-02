@@ -17,7 +17,7 @@ export function GuestOsActual({ scope }) {
   const [chip, setChip] = useState('all');
   const [kind, setKind] = useState('');
   const [nature, setNature] = useState('all');
-  const [qIn, setQIn] = useState('');   // 입력칸 값(글자마다) — 요청은 멈춘 뒤 300ms(v3.70 반증 E: 글자마다 요청 · 화면 전체가 로딩으로 내려가 입력칸이 사라졌다)
+  const [qIn, setQIn] = useState('');   // 입력칸 값(글자마다) — 요청은 멈춘 뒤 300ms(v3.71 반증 E: 글자마다 요청 · 화면 전체가 로딩으로 내려가 입력칸이 사라졌다)
   const [q, setQ] = useState('');
   const [all, setAll] = useState(false);
   const [last, setLast] = useState(null);   // 마지막으로 받은 응답 — 조건을 바꿔 다시 부르는 동안에도 입력칸 · 표를 내리지 않는다

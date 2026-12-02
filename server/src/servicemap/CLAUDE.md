@@ -11,7 +11,7 @@
 - **물리서버 폴더 규칙(v2.987 `bmFolderRules`)**: 없으면 판정이 예전과 같다 · 세대 `bmfRevSafe` 가 memo · 캐시 열쇠에. 상세는 `bmfolders/CLAUDE.md` 끝 절.
 - **집계는 `corpusage/build.js` 의 `emptyAgg/addAgg/finishAgg` 를 그대로 쓴다**(가중 사용률 = Σ(사용률×용량)÷Σ용량 · 꺼진 VM 제외 · 못 읽음·오래됨·용량 없음은 따로 센다).
   같은 입력이면 법인 사용률 화면과 같은 값이어야 한다 — 복제 판정 금지.
-- **저장소(`store.js`)**: 메모리가 진실 · 200ms 디바운스 원자 쓰기 · rev 단조 증가. 고정 쓰기(`mutatePins`)는 **바뀐 키만** 정리·동결한다(6차 8 — 5만 건 깊은 복사가 쓰기마다 130ms) — fn 은 항목을 고치지 말고 새 객체로 바꿔 넣는다(고치면 던진다). 파일이 손상이면 **빈 트리로 시작하지 않고** 503 + 쓰기 차단,
+- **저장소(`store.js`)**: 메모리가 진실 · 200ms 디바운스 원자 쓰기 · rev 단조 증가. 고정 쓰기(`mutatePins`)는 **바뀐 키만** 정리·동결한다(6차 8) — fn 은 항목을 고치지 말고 새 객체로 바꿔 넣는다(고치면 던진다). 파일이 손상이면 **빈 트리로 시작하지 않고** 503 + 쓰기 차단,
   초기화(`store.reset`)는 전체 범위 관리자만이고 손상본을 보존한다(`preserveCorrupt`). 비밀은 싣지 않는다.
 - **범위**: 조회는 `scopedVcenterIds` 교집합이 요청 필터보다 먼저 · 법인 대상 쓰기는 `corpWriteAccess`(모르는 법인·조회 밖 404 → 쓰기 밖 403, writeVcenters 미설정 = 조회 범위) ·
   전역 카탈로그·태그 카테고리·초기화는 전체 범위 관리자(`FLEET_OPS`). 법인 미지정 구성원은 범위 계정에 싣지 않는다. 응답 캐시는 범위·쓰기 범위·관리자·저장소 rev 를 키에 넣는다.
@@ -42,7 +42,7 @@
   별칭 고정은 늘 live — 다른 법인 것은 **법인 불일치**(`mismatch` + `aliasKey` — 6차 4)이지 유령이 아니다(반증 F1: 귀속이 잠시 빈 서버의 고정이 정리됐다).
   단 **고정 법인에 그 키를 지금 키·옛 키로 가진 구성원이 있으면** 불일치가 아니다(`keyCorps` — 직접 키 행도 · 7차 1: 태그 없는 호스트 지금 키 = 같은 이름 호스트 옛 키). 법인 '' 구성원은 불일치로 싣지 않는다.
   화면의 불일치·보류·없는 서비스 행 지우기는 `pins.clear onlyIfUnused`(지금 판정에 쓰는 고정이면 409 — 화면 판정이 틀려도 서버가 막는다). '고정 유지' 는 옛 키 중복만 지운다(충돌은 사람이 고른다). 새 키·옛 키 고정이 함께 있으면 `aliasPins` 에 `dup`·`conflict` 로 드러내고, `pins.rekey` 는 충돌을 건너뛴다
-  (`keys`+`keepNew` 일 때만 옛 키를 지운다 · 옛 키 서비스로는 `pins.set` — 6차 3·9). 엣지 베어메탈은 `untaggedId`(엣지 `fleetUntaggedId` → 중앙 정제 → `untaggedServerId`)로 별칭을 만든다(6차 2 — 구버전 엣지는 승계 없음 · `/insights/fleet` 응답에는 싣지 않는다 — id 가 IP 일 수 있다, 반증 F2).
+  (`keys`+`keepNew` 일 때만 옛 키를 지운다 · 옛 키 서비스로는 `pins.set` — 6차 3·9). 엣지 베어메탈은 `untaggedId`(엣지 `fleetUntaggedId` → 중앙 정제 → `untaggedServerId`)로 별칭을 만든다(6차 2 — 구버전 엣지는 승계 없음 · `/insights/fleet` 응답에는 싣지 않는다 — id 가 IP 일 수 있다).
   베어메탈 별칭은 **태그가 없을 때의 fleetId**(일반 행 serverId · ESXi 호스트 행 name — 함대 분류와 같은 규칙)다 — lc(fleetId) 로 만들면 태그가 읽힌 뒤 절대 맞지 않는다(4차 반증 1, 시험은 실제 라우트로).
   `st:` 고정을 '함대 키 집합에 태그가 있다' 로 보류하지 말 것 — 그 집합에 ESXi 호스트 태그가 있어 가상화 호스트가 된 서버의 고정을 영원히 붙잡았다(4차 반증 2 — 되돌림). VM instanceUuid 를 하나도 못 읽는 법인의 `iu:` 고정은 보류 `uuid-unread` · 일부만 못 읽으면 `uuid-partial`(7차 2).
 - **의존 방향**: 도메인 모듈(`servicemap/*`)은 `routes/` 를 import 하지 않는다(arch 테스트) — 스냅샷·fleet·장애·백업 입력 수집은 라우트 층에서 한다.
@@ -51,14 +51,16 @@
 - **입력 다시 읽기**(`?fresh=1`): 쓰기 계정 · 프로세스당 `FRESH_MIN_MS` 한 번(429 + `waitSec`·`agoSec` — 상한은 포탈 전체에 하나라 다른 사용자가 읽은 입력은 일반 새로고침으로 받는다) —
   화면은 `meta.limits.freshMinMs` 로 안내하고(숫자를 박지 않는다) 진행 중·상한 동안 버튼을 잠근다. fresh 는 **재시도하지 않는다**(429 를 일시 오류로 다시 물으면 늦게 와 문구를 덮는다).
   `_gather` 를 비우지 말고 `_inputRev` 만 올린다 — gather 가 같은 스냅샷의 진행 중 수집 뒤에 잇는다(2차 반증 4: 비우면 수집이 두 벌 겹쳐 돈다).
-- **스캔 엔트리 id 는 세 경로**(등록부 · 엣지 push · 수집 서버 pull) — 판정은 `scanInfoOf` 하나(모르는 엔트리 · 구버전 · 못 받음 · 수동 등록). 상세 규칙은 `docs/design/service-map/README.md` '폴더 규칙 상세'(8차에 옮김).
-- **법인 귀속 없음은 이유별**(R18 둘째 절): 귀속 판정 오류 · 서비스 태그가 두 법인에 걸려 보류(`buildVcIndex.conflictTags`) · 어느 규칙에도 맞지 않음. 묶음 키 `nocorp|<이유>`.
+- **스캔 엔트리 id 는 세 경로**(등록부 · 엣지 push · 수집 서버 pull) — 판정은 `scanInfoOf` 하나(모르는 엔트리 · 구버전 · 못 받음 · 등록부 밖 · 수동 등록). 상세 README '폴더 규칙 상세'.
+- **법인 귀속 없음은 이유별**(R18): 귀속 판정 오류 · 태그가 두 법인에 걸려 보류(`conflictTags`) · 수동 소속 못 읽음 · 어느 규칙에도 안 맞음. 묶음 키 `nocorp|<이유>`.
 - **트리 '(법인 미지정)'** 은 `members?nocorp=1`·`queues?nocorp=1`(빈 `corp` 는 '조건 없음' 이라 전 법인이 나왔다 — 6차 6). 범위 계정 큐 `mismatch` 는 범위 밖 `pinCorp`·서비스 id 를 비운다(6차 5).
 - **수정 연산**(예약 버그 수정): `folder.rename`(마지막 단계 이름만 · 하위 경로 함께 · 있는 이름이면 409) · `folder.remove`(`moveUp` = 한 단계 걷어 냄 · `expect` 다르면 409) ·
   `rule/alias/namerule.update`(대상 서비스만 — 지우고 다시 넣는 사이 소속이 비지 않게) · 전역 `global.update/remove`(화면은 전체 범위 관리자만). 쓰기 결과가 0건이면 화면이 성공 문구 대신 경고(`writeResultNote`).
-- **구성원 조회 `members?global=<id>`** 는 corp 없이도 범위 안 전 법인을 준다(화면 '전 법인 구성원 모두 보기'). 영향 호스트의 '함께 떠받치는 서비스' 에서는 **그 전역 서비스의 법인 서비스 id 를 모두** 뺀다(`svc` 만 빼면 자기 자신이 뜬다 — v2.887~v2.890 결함).
-- **라우트(`routes/api/svcInventory.js`)·이 폴더를 고치면 커밋 전에 `node scripts/api-doc.mjs` · `node scripts/arch-doc.mjs`** — 줄 번호가 바뀌어 `apiDoc2563`·`audit2613h` 가 깨진다(v2.887·v2.890 두 번 전량 verify 에서 처음 잡혔다).
+- **`members?global=<id>`** 는 corp 없이 범위 안 전 법인. 영향 호스트의 '함께 떠받치는 서비스' 는 **그 전역의 법인 서비스 id 를 모두** 뺀다(`svc` 만 빼면 자기 자신이 뜬다).
+- **라우트(`routes/api/svcInventory.js`)·이 폴더를 고치면 커밋 전에 `node scripts/api-doc.mjs` · `node scripts/arch-doc.mjs`** — 줄 번호가 바뀌어 `apiDoc2563`·`audit2613h` 가 깨진다.
 - **8차 · 보강 A**: 윗 순위 입력(VM 태그 · vCenter 폴더 경로 · 물리서버 폴더 저장소 · 스캔 대역 표)을 못 읽고 아래 순위로 정한 판정은 `unchecked` — 드리프트 · 불필요한 고정이 아니고 그 지우기 · 고정 유지는 409.
   분류 입력(fleet-tags · fleet-assign)을 못 읽거나 분류가 던지면 `bmBlocked`(fail-closed) · 가린 판본 키는 `keyMask` 하나 · 0건 쓰기는 `{noop}`(세대 유지) ·
   디스크 쓰기 실패는 재저장 + `storeUnsaved` · 법인 id 는 `unsafeCorpId` 400 · 데모 정리는 계획 먼저(0건이면 쓰지 않음 · 고정을 `by` 로 고르지 말 것 — 사용자 이름이다).
-- 회귀: `server/test/svcInventory2887.test.js` · `svcInventoryReview{5,5b,5c,5d,6,6b,7,8,8b}.test.js`(회차별 — 5c 판정 순서 변이) · `bmFolders2987.test.js` · 웹 `svcInventoryText.test.js`. 상세는 각 테스트 머리 주석.
+- **8차 · 보강 B**: 백업 칸은 Bareos 코어(`backupOf` → `bareosClass` · `directorInfo`)만 — 따로 판정하지 않는다 · 전역 칸은 연결 법인 전부(`empty`·`stale`·`held`) ·
+  모름은 원인별로 센다(`uncheckedBy` · `heldCorps` · `resultsUnknown` — 범위 안만).
+- 회귀: `server/test/svcInventory2887.test.js` · `svcInventoryReview{5,5b,5c,5d,6,6b,7,8,8b,8c}.test.js`(회차별 — 5c 판정 순서 변이) · `bmFolders2987.test.js` · 웹 `svcInventoryText{,8c}.test.js`.

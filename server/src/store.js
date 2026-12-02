@@ -1024,11 +1024,14 @@ function rollupsOf(snap, { scoped = false } = {}) {
   // 한 번만 계산해 Map으로 조회한다.
   const vcRollup = byKey('vcenter');
   const vcMetrics = new Map(vcRollup.map((x) => [x.key, x]));
-  const sites = snap.vcenters.map((vc) => ({ ...vc, metrics: vcMetrics.get(vc.id) }));
+  // 서비스 인벤토리 8차 보강(반증 2회차 2): 태그를 읽은 때의 VM 목록(tagInv.tagVms)은 판정용 내부 자료 — 상시 폴링 응답(/vcenters 60초 · /overview 15초)의
+  //   sites 에는 싣지 않는다(목 20 vCenter 기준 원문 +13.6% · gzip +31%). 나머지 tagInv 는 지금까지와 같다.
+  const sites = snap.vcenters.map((vc) => ({ ...vc, ...(vc.tagInv?.tagVms ? { tagInv: withoutTagVms(vc.tagInv) } : {}), metrics: vcMetrics.get(vc.id) }));
 
   return { global, byRegion: byKey('region'), sites };
 }
 
+const withoutTagVms = (ti) => { const { tagVms: _drop, tagVmsTruncated: _t, ...rest } = ti; return rest; };
 const round = (v, d) => Number(v.toFixed(d));
 // v2.595(감사 WT-01): 사용량을 읽을 수 있는 호스트가 하나도 없으면 사용률은 '0%' 가 아니라 모른다(null).
 const pctOrNull = (used, total) => (total > 0 ? Math.round((used / total) * 100) : null);

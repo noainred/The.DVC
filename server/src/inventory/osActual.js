@@ -42,7 +42,7 @@ function confOfRow(r) {
 }
 
 /**
- * 스냅샷 하나에 대한 원문 고르기 기억(v3.70 5축 M6) — Summary 합계(URL · 범위마다)와 VM 목록이 같은 스냅샷에서 VM 마다 한 번만 고르게 한다.
+ * 스냅샷 하나에 대한 원문 고르기 기억(v3.71 5축 M6) — Summary 합계(URL · 범위마다)와 VM 목록이 같은 스냅샷에서 VM 마다 한 번만 고르게 한다.
  * 스냅샷 객체가 바뀌면(다음 수집) 새 기억 — 저장소(기록기 60초 틱)의 변화는 길어야 한 수집 주기 늦게 보인다. 스냅샷이 사라지면 함께 사라진다(WeakMap).
  */
 const _pickMemoBySnap = new WeakMap();
@@ -66,7 +66,7 @@ export function pickVmOs(vm, vi, { latestOf = null, identify = identifyOs } = {}
   let row; const rowOf = () => { if (row === undefined) { try { row = latestOf ? latestOf(vm) : null; } catch { row = null; rowErr = true; } } return row; };
   let detail = null; let src = null; let at = null; let uncertain = false;
   let rawUnsure = false;
-  let liveUnsure = false;   // v3.70(반증 C): 지금 살아 있는 보고가 **있지만** 확실하지 않아 저장소의 마지막 확실한 판정을 썼다('지금 보고 없음' 과 다르다 — vcenter.md 4단계 표지)
+  let liveUnsure = false;   // v3.71(반증 C): 지금 살아 있는 보고가 **있지만** 확실하지 않아 저장소의 마지막 확실한 판정을 썼다('지금 보고 없음' 과 다르다 — vcenter.md 4단계 표지)
   if (liveOk && confidentId(identify(g.detailed))) { detail = g.detailed; src = 'live'; at = ms(g.at); }
   else {
     const r = rowOf();
@@ -134,7 +134,7 @@ export function buildOsActual(vms, vcenters = [], { now = Date.now(), latestOf =
     if (!vi) continue;   // 넘겨받은 vCenter 목록에 없는 VM 은 세지 않는다(VM 목록과 같은 규칙 · 반증 3회차 — 스냅샷 불변조건에 기대지 않게)
     if (vi.mock) { mockSkipped += 1; continue; }
     const on = vm.powerState === 'POWERED_ON';
-    // 함대 집합은 전원 · 종류 · 성격 필터 전(필터가 '최신 마이너 아님' 판정을 바꾸지 않게 — v3.70 반증 B)
+    // 함대 집합은 전원 · 종류 · 성격 필터 전(필터가 '최신 마이너 아님' 판정을 바꾸지 않게 — v3.71 반증 B)
     const picked = choose(vm, vi);
     if (!fleetVms && picked.id) fleet.push({ id: picked.id, template: !!vm.template, appliance: picked.appliance });
     if (f.power === 'on' && !on) continue;
@@ -158,7 +158,7 @@ export function buildOsActual(vms, vcenters = [], { now = Date.now(), latestOf =
     }
     source[src] += 1; if (uncertain) source.uncertain += 1; if (liveUnsure) source.storedLiveUnsure += 1;
     if (src === 'stored' && !uncertain) source.storedSure += 1;   // 반증 3회차: 저장소의 **확실한** 판정(기준점)만 — 불확실한 저장 원문은 '확실하지 않은 판정' 에만 센다(두 번 세지 않게)
-    // 미래 시각(엣지 · vCenter 시계가 앞섬)은 나이를 모른다(점검 카드 29회차 규칙 'at <= now' 와 같다 — v3.70 반증 B S6)
+    // 미래 시각(엣지 · vCenter 시계가 앞섬)은 나이를 모른다(점검 카드 29회차 규칙 'at <= now' 와 같다 — v3.71 반증 B S6)
     const age = at != null && at <= now ? now - at : null;
     entries.push({ id, on, template: !!vm.template, appliance, managed, old: age != null && age >= WEEK_MS, ageUnknown: age == null,
       diff: configDiffers(id, configKindOf(vm.guestOS)), alloc: allocOfVm(vm) });
@@ -241,7 +241,7 @@ export function buildOsActualVms(vms, vcenters = [], { now = Date.now(), latestO
       id: vm.id, name: vm.name || '', vcenterId: vm.vcenterId, vcenterName: vcNames.get(String(vm.vcenterId)) || null, powerState: vm.powerState || null, template: !!vm.template,
       os: id ? id.kindName : null, kind: id ? (id.kind || null) : null, version: id ? (id.version ?? null) : null,
       kernel: typeof d.kernelVersion === 'string' ? d.kernelVersion : null, build: id?.build ?? null, point: id?.point ?? null,
-      status, end: life?.end || null,   // v3.70(5축 M5): 화면이 쓰지 않는 칸(reported · statusNote)은 싣지 않는다 — 7천 VM 응답 3MB
+      status, end: life?.end || null,   // v3.71(5축 M5): 화면이 쓰지 않는 칸(reported · statusNote)은 싣지 않는다 — 7천 VM 응답 3MB
       configOs: typeof vm.guestOS === 'string' && vm.guestOS && vm.guestOS.toLowerCase() !== 'unknown' ? vm.guestOS : null, configDiffers: diff,
       nature: natureOf, product: p.product,
       source: p.src, observedAt: p.at, uncertain: p.uncertain, liveUnsure: p.liveUnsure, newerUnsure: p.newerUnsure,

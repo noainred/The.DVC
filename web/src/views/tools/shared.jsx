@@ -3,6 +3,7 @@ import React, { useEffect, useState } from 'react';
 import { fetchJson, HttpError, dispositionName } from '../../api.js';
 import { numOrNull } from '../../numOrNull.js'; // v2.727(C-01)
 import { fmtW, fmtWh } from '../../util/fmt.js';
+import { pressable } from '../../components/pressable.js';   // 서비스 인벤토리 8차 보강 W9: 누르는 KPI 카드의 키보드 접근
 
 
 
@@ -39,7 +40,7 @@ export async function saveResponseAsFile(res, fallbackName) {
 
 /**
  * 도구 API 한 번 부르기(조건이 바뀌면 다시). 경로가 없으면(null) 부르지 않는다.
- * v3.70(5축 2회차 N1): 돌려주는 상태는 **지금 조건(경로 · 질의)의 것만** — 조건이 바뀐 첫 렌더(효과가 돌기 전)에 옛 조건의 상태
+ * v3.71(5축 2회차 N1): 돌려주는 상태는 **지금 조건(경로 · 질의)의 것만** — 조건이 바뀐 첫 렌더(효과가 돌기 전)에 옛 조건의 상태
  *   (null 경로의 { loading:false } · 다른 질의의 data)를 돌려주면, Guest OS 도구의 '실제 설치 OS' → 'OS·버전별' 전환처럼 data 없이
  *   loading:false 인 상태로 그려져 화면이 깨졌다. 옛 조건의 상태면 '불러오는 중' 으로 본다(늦게 온 이전 응답도 버린다).
  */
@@ -92,8 +93,9 @@ export function fmtTrendTick(ts, days) {
 }
 
 export function Card({ label, value, meta, accent, onClick, active }) {
+  // 누르는 카드는 키보드로도(Tab · Enter · Space — components/pressable.js · 서비스 인벤토리 8차 보강 W9). 장식 카드(onClick 없음)는 그대로.
   return (
-    <div className="card kpi" onClick={onClick}
+    <div className="card kpi" {...pressable(onClick)} aria-pressed={onClick && active !== undefined ? !!active : undefined}
       style={{ ...(onClick ? { cursor: 'pointer' } : {}), ...(active ? { border: '1px solid var(--accent,#2563eb)', boxShadow: '0 0 0 1px var(--accent,#2563eb)' } : {}) }}
       title={onClick ? '클릭하여 필터' : undefined}>
       <div className="label">{label}</div>

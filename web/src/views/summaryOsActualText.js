@@ -37,7 +37,7 @@ export function sourceLine(d) {
   // 반증 3회차: 저장소의 확실한 판정(기준점)만 — 불확실한 저장 원문은 아래 '확실하지 않은 판정' 에만 센다(한 VM 을 두 번 세지 않게). 옛 응답(storedSure 없음)은 stored.
   const sure = Number.isFinite(src.storedSure) ? num(src.storedSure) : num(src.stored);
   if (sure > 0) {
-    // v3.70(반증 C): 저장된 마지막 확실한 판정을 쓴 VM 중에는 **지금 보고가 있지만 형식이 불완전한** VM 도 있다 — '지금 보고 없음' 으로 뭉치지 않는다
+    // v3.71(반증 C): 저장된 마지막 확실한 판정을 쓴 VM 중에는 **지금 보고가 있지만 형식이 불완전한** VM 도 있다 — '지금 보고 없음' 으로 뭉치지 않는다
     const lu = Math.min(num(src.storedLiveUnsure), sure);
     parts.push(lu > 0
       ? `그중 마지막 확실한 판정 ${n(sure)}(지금 보고 없음 ${n(sure - lu)} · 지금 보고 형식 불완전 ${n(lu)} · 확인 시각 기준)`
@@ -74,7 +74,7 @@ export function addAllocOut(a, b) {
 
 /**
  * 종류 행을 많은 순으로 KIND_SHOW 개만 따로 보이고, 나머지 종류 + 분류하지 못한 이름(보고된 이름 그대로)을 '그 밖의 종류' 한 행으로 접는다.
- * v3.70(반증 A · C): 서버 목록 상한으로 잘린 것(classify.omitted — 종류 · 이름 수와 그 VM · 자원 · 상태 합)도 이 행에 더한다(행 합 = 합계) ·
+ * v3.71(반증 A · C): 서버 목록 상한으로 잘린 것(classify.omitted — 종류 · 이름 수와 그 VM · 자원 · 상태 합)도 이 행에 더한다(행 합 = 합계) ·
  *   접힌 종류의 지원 상태 · 설정값과 다름도 이 행에 합으로 싣는다(합계 행의 '설정값과 다름' 이 보이는 칸의 합과 같게).
  * @returns {{ shown: object[], others: { count:number, alloc:object|null, items: object[], kinds:number, status:object, appliance:number, configDiff:number|null, configUnread:number, omittedKinds:number } | null }}
  */
@@ -130,7 +130,7 @@ export function kindBadges(o) {
 }
 
 /** '확인 안 됨' 행의 설정값 참고 — 'CentOS 약 1,150 · Ubuntu 약 550 · …'(vCenter 설정값 — 실제 OS 가 아니다). 상위 5 + 그 밖.
- *  v3.70(반증 F): 이름은 서버가 준 한 벌(osIdentity.configKindName — '기타 Linux' · '기타 Windows' · '미상') — 웹이 따로 매핑하지 않는다. */
+ *  v3.71(반증 F): 이름은 서버가 준 한 벌(osIdentity.configKindName — '기타 Linux' · '기타 Windows' · '미상') — 웹이 따로 매핑하지 않는다. */
 export function configRefText(unconfirmed) {
   const list = (Array.isArray(unconfirmed?.config) ? unconfirmed.config : []).filter((c) => c && num(c.count) > 0);
   if (!list.length) return '';

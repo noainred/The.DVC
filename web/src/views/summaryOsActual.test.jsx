@@ -1,4 +1,4 @@
-// v3.70 — Summary 실제 설치 OS 합계 카드(실제 OS 4단계): 글 도우미와 화면 그리기.
+// v3.71 — Summary 실제 설치 OS 합계 카드(실제 OS 4단계): 글 도우미와 화면 그리기.
 import { describe, it, expect } from 'vitest';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -48,7 +48,7 @@ describe('summaryOsActualText', () => {
     expect(addAllocOut(null, al(1, 2, 3))).toEqual(al(1, 2, 3));
   });
   it('설정값 참고 — 상위 5 · 설정값 없음 · 그 밖', () => {
-    // v3.70(반증 F): 이름은 서버 한 벌(configKindName) — 웹이 내부 키('windows-other')를 그대로 보이거나 '설정값 없음' · '미상' 을 섞지 않는다
+    // v3.71(반증 F): 이름은 서버 한 벌(configKindName) — 웹이 내부 키('windows-other')를 그대로 보이거나 '설정값 없음' · '미상' 을 섞지 않는다
     expect(configRefText(DATA.unconfirmed)).toBe('설정값 참고 — CentOS 약 12 · 미상 약 8');
     expect(configRefText({ config: [{ kind: 'windows-other', name: '기타 Windows', count: 2 }] })).toBe('설정값 참고 — 기타 Windows 약 2');
     expect(configRefText({ config: [] })).toBe('');
@@ -85,7 +85,7 @@ describe('SummaryOsActual 그리기', () => {
   });
 });
 
-describe('v3.70 반증 반영(4단계)', () => {
+describe('v3.71 반증 반영(4단계)', () => {
   it('E 수 칸 정렬 — 종류 행의 칸 번호가 밀리지 않는다(자원 칸이 컴포넌트가 아니라 <td>)', async () => {
     globalThis.window = { matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) };
     const mod = await import('./SummaryOsActual.jsx');

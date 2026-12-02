@@ -37,7 +37,8 @@ import { buildCorpUsage } from '../../corpusage/build.js';
 import { idOf } from '../../bmusage/targets.js';
 import { loadBmUsageSettings } from '../../bmusage/settings.js';
 import { latestUsage } from '../../bmusage/db.js';
-import { vmRefOf, vmTagsOf, tagsPartialOf } from '../../tags/analyze.js';
+import { vmRefOf, vmTagsOf, tagsPartialOf, tagVmKnown } from '../../tags/analyze.js';
+import { bareosClass, bareosVmView } from '../../bareos/vmView.js';   // 8차 보강 D1: 백업 칸 판정 코어 하나(Bareos 화면과 같은 분류)
 import { buildInventory, hostKeyOf } from '../../servicemap/build.js';
 import { bmFolderMatches } from '../../servicemap/resolve.js';
 import { CORP_OPS, FLEET_OPS } from '../../servicemap/ops.js';
@@ -57,7 +58,6 @@ const csvPerm = requirePerm('data.csv');
 const writeRole = requireRole('admin', 'operator');
 const t = (v) => String(v ?? '').trim();
 const lc = (v) => t(v).toLowerCase();
-const DAY = 86_400_000;
 
 // ───────── 구성원 키 ─────────
 /** VM 키 — instanceUuid 가 있으면 `iu:<vcenterId>:<uuid>`(vCenter 안에서만 유일 — 4차 반증 17), 없으면 `vm:<vm.id>`(moref). */
@@ -145,14 +145,26 @@ export function collectorHeldKeys({ remoteServers = [], statusOf = () => null, c
   }
   return out;
 }
-/** Bareos 원장 → VM 백업 칸(순수). undefined = Bareos 미사용 · null = 원장 못 읽음 · 'ok' 24h 내 성공 · 'fail' 실패/지연 · 'none' 잡 없음. */
-export function backupOf(view, now) {
+/**
+ * Bareos 원장 → VM 백업 칸(순수). 판정은 Bareos 코어 하나 — `bareosClass` · Director 상태(`directorState` 의 resultsKnown · partial)를 그대로 쓴다
+ * (8차 보강 D1: 예전에는 따로 판정해 사람이 멈춘 실행 · 꺼 둔 잡 · 막 등록한 잡 · Director 를 못 읽는 법인을 모두 '실패·지연' 으로 셌다).
+ *   undefined = Bareos 미사용 · null = 모름(원장을 못 읽음 · Director 결과를 믿을 수 없음 · 잘린 조회의 진행 중 VM) · 'none' 잡 없음 ·
+ *   'fail' 마지막 실행 오류 또는 켜진 잡이 24시간 넘게 성공 없음(Bareos old) · 'never' 켜진 잡이 아직 한 번도 성공 없음(첫 실행 중 포함) ·
+ *   'off' 잡을 꺼 둠 · 'cancel' 마지막 실행을 사람이 멈춤(24시간 안 성공은 있음) · 'ok' 24시간 안 성공(경고 포함).
+ * 순서는 Bareos 우선 확인(priorityKind: 실패 → 오래됨 → 백업 전)과 같다. 잡 유무 · 켜짐은 원장만 보면 알아 결과를 몰라도 센다(corpCounts 와 같음).
+ */
+export function backupOf(view, now, dir = null) {
   if (view === null) return null;
   if (!view || view.job === false) return 'none';
-  if (view.st === 'error' || view.st === 'canceled') return 'fail';
-  const okAt = numOrNull(view.ok) ?? (view.st === 'ok' || view.st === 'warning' ? numOrNull(view.at) : null);
-  if (okAt != null && now - okAt <= DAY) return 'ok';
-  return view.job ? 'fail' : 'none';
+  const k = bareosClass(view, { rpoDays: 1, now });
+  const known = dir?.resultsKnown !== false && !(dir?.partial === true && k.run);
+  if (known && k.fail) return 'fail';
+  if (k.off) return 'off';
+  if (!known) return null;
+  if (k.old) return 'fail';
+  if (k.never) return 'never';
+  if (k.cancel) return 'cancel';
+  return 'ok';
 }
 
 /**
@@ -181,6 +193,8 @@ export function scanInfoOf(b, { edgeScan = new Map(), remoteScan = new Map(), re
   if (entryId) return { scan: null, scanWhy: entriesUnread ? 'entries-unread' : 'unknown-entry' };   // 8차 보강 A1: 표를 못 읽었으면 '모르는 엔트리' 가 아니다
   if (viaEdge && reported === null) return { scan: null, scanWhy: 'old-source' };
   if (viaEdge && reported === undefined) return { scan: null, scanWhy: 'not-reported' };
+  // 8차 보강 D5: iDRAC 등록부 밖 중앙 출처(OME 장치 · 베어메탈로 정한 vCenter 호스트)는 스캔 엔트리 정보가 없다 — '수동 등록' 이 아니다(엣지 쪽은 v2.901 E4)
+  if (!viaEdge && t(b?.source) && t(b.source) !== 'idrac') return { scan: null, scanWhy: 'outside-registry' };
   return { scan: null, scanWhy: undefined };
 }
 /**
@@ -262,15 +276,15 @@ async function gatherNowInner(snap, tagCategory) {
   const sourceErrors = [];
   const now = Date.now();
   const [{ getFleetInventory, fleetKeySources }, { loadRegistry }, { getInventory }, { allRemoteServers }, edgeUsage, { attributeBareMetalFromSnap },
-    { unreadVcenterReasons }, { getEdgeFleetServers, UNREADABLE_HOLD_MS }, { listScanRanges, scanRangesLoadError }, pf, bareosReg, { bareosVmView }, { datacenterOfVcenter }, { getCollectorStatus, remotePowerEntries, REMOTE_FRESH_MS }, { loadCollectors }, { loadFleetTags, fleetTagsLoadError }, { fleetAssignLoadError }] = await Promise.all([
+    { unreadVcenterReasons }, { getEdgeFleetServers, UNREADABLE_HOLD_MS }, { listScanRanges, scanRangesLoadError }, pf, bareosReg, { datacenterOfVcenter }, { getCollectorStatus, remotePowerEntries, REMOTE_FRESH_MS }, { loadCollectors }, { loadFleetTags, fleetTagsLoadError }, { fleetAssignLoadError }] = await Promise.all([
     import('../../insights/fleetInventory.js'), import('../../idrac/registry.js'), import('../../idrac/invCache.js'),
     import('../../collector/remoteInventory.js'), import('../../central/bmUsageEdgePull.js'), import('../../idrac/corpAttribution.js'),
     import('../../metrics/unreadVcenters.js'), import('../../central/fleet.js'), import('../../idrac/scanRanges.js'),
-    Promise.all([import('../../partfault/db.js'), import('../../partfault/settings.js')]), import('../../bareos/registry.js'), import('../../bareos/vmView.js'),
+    Promise.all([import('../../partfault/db.js'), import('../../partfault/settings.js')]), import('../../bareos/registry.js'),
     import('../../datacenter/store.js'), import('../../collector/state.js'), import('../../collector/registry.js'), import('../../insights/fleetTags.js'),
     import('../../insights/fleetAssign.js'),
   ]);
-  const bareosSet = await import('../../bareos/settings.js');
+  const [bareosSet, bareosSvc, bareosPoller, bareosViewsMod] = await Promise.all([import('../../bareos/settings.js'), import('../../bareos/service.js'), import('../../bareos/poller.js'), import('./bareosViews.js')]);
   const vcenters = snap?.vcenters || [];
   const corpNames = new Map(vcenters.filter((v) => v && t(v.id)).map((v) => [t(v.id), t(v.name) || t(v.id)]));
   const unread = (() => { try { return unreadVcenterReasons(snap); } catch { return new Map(); } })();
@@ -309,7 +323,8 @@ async function gatherNowInner(snap, tagCategory) {
   // ⚠ loadSettings 는 손상이어도 던지지 않고 빈 설정을 준다 — 손상은 settingsLoadError 로만 안다(5차 1차 반증 2: 손상이 '해당 없음' 으로 보였다).
   try {
     if (bareosSet.settingsLoadError()) throw new Error('Bareos 설정 파일을 읽지 못했습니다');
-    bareosCorps = new Set((bareosSet.loadSettings().sites || []).map((s) => t(s?.vcenterId)).filter(Boolean));
+    // 8차 보강 반증 4: 어느 법인이 Bareos 를 쓰는지도 Director 판정과 같은 설정(데모면 메모리 데모 설정 — Bareos 화면과 같은 출처)으로 본다
+    bareosCorps = new Set((bareosSvc.effectiveSettings().sites || []).map((s) => t(s?.vcenterId)).filter(Boolean));
   } catch (e) { bareosSettingsUnreadable = true; sourceErrors.push(`Bareos 설정: ${String(e?.message || e).slice(0, 160)}`); }
   try {
     if (bareosSettingsUnreadable) backupMeta = { used: true, unreadable: true };
@@ -322,13 +337,33 @@ async function gatherNowInner(snap, tagCategory) {
       backupMeta = bareosCorps.size ? { used: true, corps: bareosCorps.size } : { used: false };
     }
   } catch (e) { backupMeta = { used: true, unreadable: true }; sourceErrors.push(`Bareos 원장: ${String(e?.message || e).slice(0, 160)}`); }
+  // 8차 보강 D1: 그 법인 Director 의 결과를 믿을 수 있나 — Bareos 화면 · 그룹 · Summary 와 같은 판정(directorInfo → vmView.directorState).
+  //   조회 정지 · 실패 · 미설정 법인의 결과는 모름이다(예전에는 원장의 옛 성공 시각으로 그 법인 VM 이 전부 '실패·지연' 이었다).
+  //   판정을 못 하면(던짐) 모름 — 안다고 보지 않는다. 입력은 수집 한 번에 한 벌(설정 · 폴러 상태).
+  const dirMemo = new Map();
+  let dirInputs = null;
+  let dirFailed = false;
+  const dirOf = (vc) => {
+    if (dirMemo.has(vc)) return dirMemo.get(vc);
+    let v;
+    try {
+      dirInputs ||= { s: bareosSvc.effectiveSettings(), p: bareosPoller.pollerStatus(), demo: bareosSvc.isDemoActive() };
+      const d = bareosViewsMod.directorInfo(vc, dirInputs.s, dirInputs.p, dirInputs.demo);
+      v = { resultsKnown: d?.resultsKnown === true, partial: d?.partial === true };
+    } catch (e) {
+      v = { resultsKnown: false, partial: false };
+      if (!dirFailed) { dirFailed = true; sourceErrors.push(`Bareos Director 상태: ${String(e?.message || e).slice(0, 160)}`); }
+    }
+    dirMemo.set(vc, v);
+    return v;
+  };
   const backupOfVm = (vm) => {
     if (!backupMeta.used) return undefined;
     if (bareosSettingsUnreadable) return null;   // 어느 법인이 Bareos 를 쓰는지 모른다 — 모름
     if (!bareosCorps.has(t(vm.vcenterId))) return undefined;
     if (backupMeta.unreadable) return null;
     const j = bareosBy?.get(`${t(vm.vcenterId)}|${t(vm.id)}`) || null;
-    return backupOf(j ? bareosVmView(j, '') : { job: false }, now);
+    return backupOf(j ? bareosVmView(j, '') : { job: false }, now, j ? dirOf(t(vm.vcenterId)) : null);
   };
 
   // ── VM 구성원 ──
@@ -347,6 +382,8 @@ async function gatherNowInner(snap, tagCategory) {
       const mine = Array.isArray(got) ? got.filter((x) => lc(x.category) === lc(tagCategory)).map((x) => x.tag) : null;
       // 못 읽었거나(태그 null) 일부만 읽었는데 이 VM 태그가 없으면 '확인 안 됨'(미지정과 다르다)
       tags = mine == null ? null : (mine.length || !tagsPartialOf(inv) ? mine : null);
+      // 8차 보강 D9: 태그 연결을 읽을 때 없던 VM(그 뒤에 생김 — 수집기 tagVms 에 없음)의 빈 태그는 '태그 없음' 이 아니라 모름
+      if (Array.isArray(tags) && !tags.length && tagVmKnown(inv, ref) === false) tags = null;
     }
     const cpu = numOrNull(vm.cpuUsagePct); const mem = numOrNull(vm.memUsagePct);
     const usage = powered === false ? { state: 'unread' }
@@ -400,6 +437,7 @@ async function gatherNowInner(snap, tagCategory) {
   // 서버 법인의 DataCenter(E5 — 수집 서버가 준 값 우선, 없으면 귀속 vCenter 의 매핑). 매핑을 못 읽으면 '' = 폴백을 쓰지 않는다
   const dcOfServer = (b) => { if (t(b?.datacenterId)) return t(b.datacenterId); try { return t(datacenterOfVcenter(t(b?.vcenterId))); } catch { return ''; } };
   const seenBm = new Set();
+  const assignUnread = (() => { try { return !!fleetAssignLoadError(); } catch { return true; } })();   // 8차 보강 D8
   for (const b of attr.bareMetal || []) {
     if (!b || typeof b !== 'object') continue;
     const vc = t(b.vcenterId);
@@ -411,7 +449,8 @@ async function gatherNowInner(snap, tagCategory) {
     const sid = t(b.serverId);
     const { scan, scanWhy } = scanInfoOf(b, { edgeScan, remoteScan, regById, scanEntries, edgeScanByTag, dcOfServer, entriesUnread: !!scanUnread });
     // 법인 귀속이 없는 이유(5차 R18 둘째 절): 귀속 판정 자체가 실패 · 같은 서비스 태그가 두 법인에 걸려 보류 · 어느 규칙에도 맞지 않음
-    const corpWhy = vc ? undefined : attr.error ? 'attr-error' : attr.conflictTags?.has(lc(b.serviceTag)) ? 'tag-conflict' : undefined;
+    // 8차 보강 D8: 수동 소속(fleet-assign)을 못 읽는 동안 귀속이 비면 '어느 규칙에도 맞지 않음' 이 아니다 — 사람이 정한 소속을 지금 모른다
+    const corpWhy = vc ? undefined : attr.error ? 'attr-error' : attr.conflictTags?.has(lc(b.serviceTag)) ? 'tag-conflict' : assignUnread ? 'assign-unread' : undefined;
     let powered = null;
     try { const inv = b.source === 'edge' ? null : getInventory(sid); const ps = lc(inv?.powerState); powered = ps === 'on' ? true : ps === 'off' ? false : null; } catch { powered = null; }
     members.push({
@@ -463,7 +502,8 @@ async function gatherNowInner(snap, tagCategory) {
   const corpHold = new Map();
   for (const v of vcenters) { const id = t(v?.id); if (!id) continue; if (v.status === 'pending') corpHold.set(id, 'corp-pending'); else if (v.status === 'disabled') corpHold.set(id, 'corp-disabled'); }
   const snapInitial = !snap || snap.initial === true;
-  return { members, hostByKey, unreadCorps, bmBlocked, bmBlockedSources, bmHeldKeys, uuidUnreadCorps, corpHold, snapInitial, corpNames, scanEntries, faultsMeta, backupMeta, bareosCorps, sourceErrors, at: now };
+  const bareosDirUnknown = new Set([...dirMemo].filter(([, v]) => !v.resultsKnown).map(([vc]) => vc));   // 8차 보강 D1: 결과를 모르는 법인(화면 안내)
+  return { members, hostByKey, unreadCorps, bmBlocked, bmBlockedSources, bmHeldKeys, uuidUnreadCorps, corpHold, snapInitial, corpNames, scanEntries, faultsMeta, backupMeta, bareosCorps, bareosDirUnknown, sourceErrors, at: now };
 }
 
 // ───────── 권한 ─────────
@@ -598,7 +638,10 @@ function forceFresh(now = Date.now()) {
 }
 /** 백업 메타를 범위로 자른다 — 범위 계정에 함대 전체의 Bareos 매핑 법인 수를 싣지 않는다(5차 1차 Chromium 확인). */
 export function backupMetaFor(g, allowed) {
-  const m = g.backupMeta || { used: false };
+  const m0 = g.backupMeta || { used: false };
+  // 8차 보강 D1: Director 결과를 믿을 수 없는 법인 수(범위 안만) — 화면이 '모름' 의 이유를 말한다
+  const unk = m0.used ? [...(g.bareosDirUnknown || [])].filter((vc) => !allowed || allowed.has(vc)).length : 0;
+  const m = unk ? { ...m0, resultsUnknown: unk } : m0;
   if (!allowed || !m.used || m.corps == null) return m;
   const n = [...(g.bareosCorps || [])].filter((vc) => allowed.has(vc)).length;
   return n ? { ...m, corps: n } : { used: false };
@@ -789,7 +832,10 @@ export function registerSvcInventory(api) {
         })(),
         // bmFoldersUnread(8차 F1): 물리서버 폴더 저장소를 못 읽는 동안 그 규칙을 판정에 쓰지 못한다 — 화면이 띄운다(불필요한 고정 · 드리프트는 그 동안 보류)
         meta: { bmFoldersUnread: !!bmUnread, faults: g.faultsMeta, backup: backupMetaFor(g, allowed), unreadCorps: [...g.unreadCorps].filter((v) => !allowed || allowed.has(v)), bmBlocked: g.bmBlocked, sourceErrors: fleetAdmin(req.user, s) ? g.sourceErrors : [],   // 8차 보강 A18: 오류 원문은 전체 범위 관리자만(비관리자 · 쓰기 범위 관리자에게 싣지 않는다)
-          storeUnsaved: !!storeSaveError(), limits: { ...LIMITS, freshMinMs: FRESH_MIN_MS }, snapAt: s?.generatedAt || null, inputsAt: g.at },
+          storeUnsaved: !!storeSaveError(), limits: { ...LIMITS, freshMinMs: FRESH_MIN_MS }, snapAt: s?.generatedAt || null, inputsAt: g.at,
+          // 8차 보강 D2 · D7: 첫 수집 전 · 꺼진 법인(범위 안) · '확인 안 됨' 원인별 수 — 원문 없이 이유를 밝힌다(합계가 부분 합인 까닭 · 판정 보류 까닭)
+          heldCorps: [...(g.corpHold || new Map())].filter(([v]) => !allowed || allowed.has(v)).map(([vc, why]) => ({ vc, why })),
+          uncheckedBy: inv.uncheckedBy || {} },
       };
     }, { ttlMs: 12_000, extraKey });
   });
@@ -930,7 +976,7 @@ export function registerSvcInventory(api) {
       const svcById = new Map(inv.services.map((s) => [s.id, s]));
       const SRC = { pin: '고정', folder: 'vCenter 폴더 규칙', bmfolder: '물리서버 폴더 규칙', scan: '스캔 엔트리', tag: '태그', rule: '이름 규칙', none: '미지정' };
       // 5차 M11·R19: 전역 서비스·등급·담당자 · 드리프트 · 키 종류 · 백업은 화면과 같은 말(영문 코드 금지)
-      const BACKUP = { ok: '성공', fail: '실패·지연', none: '잡 없음' };
+      const BACKUP = { ok: '성공', fail: '실패·지연', never: '백업 전', off: '잡 꺼짐', cancel: '취소', none: '잡 없음' };   // 8차 보강 D1(Bareos 분류)
       const KEY_KIND = { instanceUuid: 'instanceUuid', moref: 'moref(임시)', serviceTag: '서비스태그', fleetId: 'fleetId(임시)' };
       const globalById = new Map((inv.global?.globals || []).map((x) => [x.id, x]));
       const lines = [CSV_BOM + csvLine(['법인', '폴더', '서비스', '전역 서비스', '등급', '담당자', '종류', '이름', '키', '키 종류', '소속 근거', '근거 값', '드리프트', '전원', 'CPU%', '메모리%', 'vCPU/코어', '메모리GB', '스토리지GB', '부품 장애', '백업 24h', '호스트', 'IP'])];
@@ -941,11 +987,14 @@ export function registerSvcInventory(api) {
         const gl = s?.globalId ? globalById.get(s.globalId) : null;
         // 드리프트 칸 — 고정한 구성원만 뜻이 있다. 자동 판정을 모르면(태그 못 읽음) '없음' 과 구별해 적는다(3차 반증 9)
         const drift = r.src !== 'pin' ? '' : r.drift ? `고정과 다름(자동: ${svcById.get(r.auto?.serviceId)?.name || r.auto?.serviceId || '—'})`
-          : r.auto?.unchecked ? '모름(윗 순위 입력을 못 읽어 자동 판정 확인 안 됨)' : r.auto?.serviceId ? '같음' : '자동 판정 없음';
+          : r.auto?.unchecked ? '모름(윗 순위 입력을 못 읽어 자동 판정 확인 안 됨)'
+          // 8차 보강 D3: '고정 유지' 로 검토한 드리프트(drift false)는 '같음' 이 아니다 — 자동 판정이 여전히 다르다
+          : r.auto?.serviceId && r.auto.serviceId !== r.serviceId ? `다름 — 고정 유지 검토함(자동: ${svcById.get(r.auto.serviceId)?.name || r.auto.serviceId})`
+          : r.auto?.serviceId ? '같음' : '자동 판정 없음';
         lines.push(csvLine([g.corpNames.get(m.corp) || m.corp || '(법인 미지정)', s?.path || '', s?.name || '(미지정)', gl?.name || '', s ? (s.tier ?? '') : '', s?.owner || '',
           m.kind === 'vm' ? 'VM' : '베어메탈', maskName(m, admin, !!allowed), pubKey(m.key, keyMask(admin, !!allowed)), KEY_KIND[m.keyKind] || m.keyKind || '', SRC[r.src] || r.src, r.via || r.reason || '', drift,
           m.powered === true ? '켜짐' : m.powered === false ? '꺼짐' : '모름', m.usage?.cpuPct ?? '', m.usage?.memPct ?? '', m.cores ?? '', m.memGB ?? '', m.kind === 'vm' ? (m.storageGB ?? '') : '',
-          m.faults == null ? '' : m.faults, m.kind !== 'vm' ? '' : m.backup === undefined ? '해당 없음' : (m.backup === null ? '모름' : (BACKUP[m.backup] || m.backup)), m.host || '', m.kind === 'vm' ? m.ip : '']));
+          m.faults == null ? '' : m.faults, m.kind !== 'vm' ? '' : m.backup === undefined ? '해당 없음' : (m.backup === null ? '모름' : (Object.hasOwn(BACKUP, m.backup) ? BACKUP[m.backup] : '모름')), m.host || '', m.kind === 'vm' ? m.ip : '']));
       }
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');
       res.setHeader('Content-Disposition', `attachment; filename="svc-inventory-${todayStamp()}.csv"`);

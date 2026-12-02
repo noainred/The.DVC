@@ -20,7 +20,7 @@ export function statusBadge(r) {
   if (r.status === 'vendor') return { badge: true, text: '제조사 관리', tone: 'gray', sub: null, sort: 'y-vendor' };
   const t = LIFE_TEXT[r.status] || '기준 없음';
   const sub = r.end ? `${r.end} 까지` : null;
-  // v3.70(5축 L8): 정렬 열쇠는 심한 순(LIFE_ORDER 순번) — 상태 키의 알파벳 순이 아니다
+  // v3.71(5축 L8): 정렬 열쇠는 심한 순(LIFE_ORDER 순번) — 상태 키의 알파벳 순이 아니다
   const rank = LIFE_ORDER.indexOf(r.status);
   return { badge: true, text: t, tone: LIFE_TONE[r.status] || 'gray', sub, sort: `${String(rank >= 0 ? rank : 98).padStart(2, '0')}-${r.status}` };
 }
@@ -51,8 +51,8 @@ export function kernelText(r) {
 /** 저장된 마지막 확인값이면 그 날짜 · 보고 형식 불완전 표지. */
 export function observedText(r) {
   const parts = [];
-  const day = Number.isFinite(r?.observedAt) ? dayStamp(r.observedAt) || null : null;   // v3.70(5축 H1): 로컬 날짜(UTC 날짜는 KST 아침 9시 전 관측을 하루 앞으로 보였다)
-  // v3.70(반증 C): 지금 보고가 있지만 형식이 불완전해 마지막 확실한 판정을 쓴 VM — '지금 보고 없음' 과 구별(vcenter.md 4단계 표지)
+  const day = Number.isFinite(r?.observedAt) ? dayStamp(r.observedAt) || null : null;   // v3.71(5축 H1): 로컬 날짜(UTC 날짜는 KST 아침 9시 전 관측을 하루 앞으로 보였다)
+  // v3.71(반증 C): 지금 보고가 있지만 형식이 불완전해 마지막 확실한 판정을 쓴 VM — '지금 보고 없음' 과 구별(vcenter.md 4단계 표지)
   // 반증 2회차: Summary 출처 줄과 같은 갈래 — 지금 보고가 있지만 형식 불완전(liveUnsure) / 지금 보고 없음(그 뒤 저장 보고가 불완전하면 덧붙임)
   if (r?.source === 'stored' && r?.liveUnsure) parts.push(day ? `지금 보고 형식 불완전 — 마지막 확실한 판정 ${day}` : '지금 보고 형식 불완전 — 마지막 확실한 판정');
   else if (r?.source === 'stored') {

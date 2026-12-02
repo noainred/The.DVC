@@ -1,4 +1,4 @@
-// v3.70 — 실제 설치 OS 4단계: Summary 실제 OS 합계 집계(inventory/osActual.js) · 분류 집계의 자원 합(osProbe.buildClassify alloc) · API(/summary/os-actual) 범위.
+// v3.71 — 실제 설치 OS 4단계: Summary 실제 OS 합계 집계(inventory/osActual.js) · 분류 집계의 자원 합(osProbe.buildClassify alloc) · API(/summary/os-actual) 범위.
 import './_isolateConfig.js';   // 첫 import — 라우트 모듈이 설정을 읽는다
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -212,7 +212,7 @@ test('C1 설정값 종류 이름 하나 — osFamily 는 판정 코어(configFam
   assert.doesNotMatch(src, /s\.includes\('rhel'\)|return 'Other';/, '옛 문자열 포함 분류기가 남았다(두 벌)');
 });
 
-/* ─────────────────────────── v3.70 반증 · 5축 반영(4단계) ─────────────────────────── */
+/* ─────────────────────────── v3.71 반증 · 5축 반영(4단계) ─────────────────────────── */
 import { tableLatestMinor } from '../src/inventory/osLifecycle.js';
 import { buildClassify as buildClassify2 } from '../src/inventory/osProbe.js';
 import { pickVmOs, pickMemoFor } from '../src/inventory/osActual.js';

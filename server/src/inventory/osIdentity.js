@@ -442,7 +442,7 @@ export function configDiffers(id, cfg) {
 }
 
 /**
- * vCenter 설정값(summary.config.guestFullName)의 종류 이름 — Summary 'vCenter 설정값' 기준 표 · Guest OS 도구 계열 보기가 쓰는 **하나뿐인** 분류(v3.70 실제 OS 4단계 —
+ * vCenter 설정값(summary.config.guestFullName)의 종류 이름 — Summary 'vCenter 설정값' 기준 표 · Guest OS 도구 계열 보기가 쓰는 **하나뿐인** 분류(v3.71 실제 OS 4단계 —
  * 예전 routes/api/shared.js osFamily 의 문자열 포함 검사(Windows · RHEL · Ubuntu · CentOS · SUSE · Debian · Other)를 판정 코어로 합쳤다: Rocky · Alma · Oracle · Photon 이
  * 'Other' 로 뭉치고, 'CentOS Stream' 이 CentOS 로 섞였다). 실제 OS 기준과 같은 종류 이름이라 기준을 바꿔도 행이 맞대어진다.
  * 못 읽음('unknown' · 빈 값)은 '미상'(Other 로 뭉치지 않는다).
@@ -450,7 +450,7 @@ export function configDiffers(id, cfg) {
 export function configFamilyName(guestFullName) {
   return configKindName(configKindOf(guestFullName));
 }
-/** configKindOf 결과 → 종류 이름(한 벌 — Summary '확인 안 됨' 행의 설정값 참고도 이 이름 · v3.70 반증 F: 웹이 따로 매핑해 'windows-other' 가 그대로 보였다). 못 읽음은 '미상'. */
+/** configKindOf 결과 → 종류 이름(한 벌 — Summary '확인 안 됨' 행의 설정값 참고도 이 이름 · v3.71 반증 F: 웹이 따로 매핑해 'windows-other' 가 그대로 보였다). 못 읽음은 '미상'. */
 export function configKindName(ck) {
   if (!ck) return '미상';
   if (OS_KINDS[ck.kind]) return OS_KINDS[ck.kind].name;

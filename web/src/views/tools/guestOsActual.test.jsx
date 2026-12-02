@@ -1,4 +1,4 @@
-// v3.70 — Guest OS 도구 실제 설치 OS VM 목록(실제 OS 4단계): 글 도우미.
+// v3.71 — Guest OS 도구 실제 설치 OS VM 목록(실제 OS 4단계): 글 도우미.
 import { describe, it, expect } from 'vitest';
 import { actualChips, statusBadge, natureText, osCellText, kernelText, observedText } from './guestOsActualText.js';
 import { LIFE_TEXT, REASON_TEXT } from './realOsProbeText.js';
@@ -22,21 +22,21 @@ describe('guestOsActualText', () => {
     expect(kernelText({ os: 'Rocky', build: null, kernel: '5.14.0-427' })).toBe('5.14.0-427');
     expect(observedText({ source: 'stored', observedAt: new Date(2026, 10, 30, 12).getTime(), uncertain: true })).toBe('마지막 확인 2026-11-30 · 확실하지 않은 판정(보고 형식 불완전)');
     expect(observedText({ source: 'live' })).toBe('');
-    // v3.70(5축 L8): 지원 상태 정렬은 심한 순 — 상태 키의 알파벳 순이 아니다(standardEnded 가 notLatestMinor 보다 앞)
+    // v3.71(5축 L8): 지원 상태 정렬은 심한 순 — 상태 키의 알파벳 순이 아니다(standardEnded 가 notLatestMinor 보다 앞)
     const k = (st) => statusBadge({ os: 'Rocky Linux', status: st }).sort;
     expect([k('supported'), k('notLatestMinor'), k('standardEnded'), k('ended')].sort()).toEqual([k('ended'), k('standardEnded'), k('notLatestMinor'), k('supported')]);
     expect(k('supported') < statusBadge({ os: 'x', status: 'vendor' }).sort).toBe(true);
     expect(statusBadge({ os: 'x', status: 'vendor' }).sort < statusBadge({}).sort).toBe(true);
-    // v3.70(반증 C): 지금 보고가 있지만 형식이 불완전해 마지막 확실한 판정을 쓴 VM
+    // v3.71(반증 C): 지금 보고가 있지만 형식이 불완전해 마지막 확실한 판정을 쓴 VM
     expect(observedText({ source: 'stored', liveUnsure: true, newerUnsure: true, observedAt: new Date(2026, 10, 28, 12).getTime() })).toBe('지금 보고 형식 불완전 — 마지막 확실한 판정 2026-11-28');
     // 반증 2회차: 지금 보고는 없고 그 뒤 저장 보고가 불완전 — Summary 의 '지금 보고 없음' 갈래와 같게
     expect(observedText({ source: 'stored', liveUnsure: false, newerUnsure: true, observedAt: new Date(2026, 10, 28, 12).getTime() })).toBe('마지막 확인 2026-11-28 · 그 뒤 보고 형식 불완전');
-    // v3.70(5축 H1): 로컬 날짜 — 이른 아침(로컬 08:00) 관측이 하루 앞(UTC 날짜)으로 보이지 않는다
+    // v3.71(5축 H1): 로컬 날짜 — 이른 아침(로컬 08:00) 관측이 하루 앞(UTC 날짜)으로 보이지 않는다
     expect(observedText({ source: 'stored', observedAt: new Date(2026, 10, 30, 0, 30).getTime() })).toBe('마지막 확인 2026-11-30');
   });
 });
 
-describe('useTool 상태 고르기(v3.70 5축 2회차 N1)', () => {
+describe('useTool 상태 고르기(v3.71 5축 2회차 N1)', () => {
   it('조건이 바뀐 첫 렌더에 옛 조건의 상태를 돌려주지 않는다 — 실제 설치 OS(경로 없음) → OS·버전별 전환', async () => {
     const { toolStateFor, toolKeyOf } = await import('./shared.jsx');
     const params = { power: 'all' };

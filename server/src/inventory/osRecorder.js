@@ -18,7 +18,7 @@
  *     옛 열쇠가 다른 uuid 면 이어받지 않는다(moref 재사용 — 다른 VM 이다 · 5축 F3).
  *   · 중앙 전용 — 엣지는 기동하지 않는다(엣지가 올린 vm.gos 를 중앙 스냅샷에서 함께 기록한다).
  */
-import { restCollected } from './vcSource.js';   // v3.70(5축 L13): REST 판정 한 벌
+import { restCollected } from './vcSource.js';   // v3.71(5축 L13): REST 판정 한 벌
 import { store } from '../store.js';
 import { config } from '../config.js';
 import { samplingUnreadReasons } from '../metrics/sampler.js';
@@ -399,7 +399,7 @@ export function osLatestOf(vm) {
   return x.st.latestOf.get(String(vm.vcenterId), k) ?? null;
 }
 /**
- * 요청 하나에서 여러 VM 의 최신 행을 읽는 함수(v3.70 5축 M6 — Summary 합계 · VM 목록: 꺼진 VM 수천 대가 점 조회 수천 번이 됐다).
+ * 요청 하나에서 여러 VM 의 최신 행을 읽는 함수(v3.71 5축 M6 — Summary 합계 · VM 목록: 꺼진 VM 수천 대가 점 조회 수천 번이 됐다).
  *   vCenter 마다 점 조회가 BATCH_AFTER 번을 넘으면 그 vCenter 의 행을 한 번에 읽어 둔다(몇 대만 필요한 큰 vCenter 를 통째로 읽지 않게). 행 규칙은 osLatestOf 와 같다(osRowKeyOf).
  */
 const BATCH_AFTER = 20;

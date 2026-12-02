@@ -11,7 +11,7 @@ import { numOrNull } from '../numOrNull.js';
 const n = numOrNull;
 const fmt = (v) => v.toLocaleString('en-US');
 /** 종류별 낱말 — 조사까지(‘vCPU 를’ · ‘메모리를’). */
-const WORD = Object.freeze({ vcpu: { name: 'vCPU', obj: 'vCPU 를' }, ram: { name: '메모리', obj: '메모리를' }, disk: { name: '디스크', obj: '디스크 용량을' } });   // disk: v3.70 실제 OS 합계
+const WORD = Object.freeze({ vcpu: { name: 'vCPU', obj: 'vCPU 를' }, ram: { name: '메모리', obj: '메모리를' }, disk: { name: '디스크', obj: '디스크 용량을' } });   // disk: v3.71 실제 OS 합계
 const wordOf = (kind) => WORD[kind] || WORD.vcpu;
 
 /** 그 행(allocation · OS 행 · vCenter 행)에서 vCPU('vcpu') · 메모리('ram')를 못 읽어 합에서 뺀 VM 수. 없거나 못 읽었으면 0. */
@@ -134,7 +134,7 @@ export function allocNullTitle(value, unknown, kind = 'vcpu') {
 }
 
 /**
- * 막대그래프 축 글자(v3.70 · 반증 2회차 · 5축 2회차 N3): 종류 이름이 판정 코어 이름('Red Hat Enterprise Linux')으로 길어져 -20° 로 기울인 글자가
+ * 막대그래프 축 글자(v3.71 · 반증 2회차 · 5축 2회차 N3): 종류 이름이 판정 코어 이름('Red Hat Enterprise Linux')으로 길어져 -20° 로 기울인 글자가
  * 이웃 글자와 닿고(평행한 글자 띠 사이 간격 = 글자 높이 ÷ sin 각도 — 20° 면 약 38px 가 필요한데 좁은 카드의 막대 칸은 그보다 좁다) 맨 왼쪽 글자가 카드 밖으로 잘렸다.
  * 그래서 -45°(띠 간격 약 18px 면 된다) · 14자에서 줄임(왼쪽으로 뻗는 길이 ≈ 14 × 6.2 × cos45 ≈ 61px — 세로 축 폭 안) · 축 높이는 가장 긴 줄인 이름에 맞춘다. 전체 이름은 툴팁.
  */

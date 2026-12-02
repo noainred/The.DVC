@@ -4,7 +4,7 @@
 //   이 결과(JSON)로 다음 단계의 판정 코어(종류 · 버전 분류)를 실측 문자열에 맞춰 고정한다(docs/design/real-os/README.md §7 1단계).
 // 원칙: VM 이름은 싣지 않는다(내려받아 밖으로 보내는 파일이다 — 종류 · 버전 · 개수만). 못 읽은 값은 0 이 아니라 따로 센다(사유별).
 //   O(N) 한 번 순회 · 목록마다 상한 + 잘라낸 개수(조용히 자르지 않는다).
-import { restCollected } from './vcSource.js';   // v3.70(5축 L13): REST 판정 한 벌
+import { restCollected } from './vcSource.js';   // v3.71(5축 L13): REST 판정 한 벌
 import { toolsAtLeast, toolsVersionParts } from './guestDetail.js';
 import { toolsRead, toolsRunningOf } from './vmToolsDist.js';   // 19회차: Tools 를 읽었는가 — 판정 하나(REST 폴백은 Tools 를 읽지 않는다)
 import { identifyOs, identityInputKey, configKindOf, configDiffers } from './osIdentity.js';   // v3.62(실제 OS 2단계): 판정 코어
@@ -430,7 +430,7 @@ function verRank(id) { return [id.major ?? -1, id.minor ?? -1, id.build ?? -1]; 
 function rankCmp(a, b) { for (let i = 0; i < 3; i += 1) if (a[i] !== b[i]) return b[i] - a[i]; return 0; }
 const zeroStatus = () => Object.fromEntries(LIFE_STATUS.map((k) => [k, 0]));
 /**
- * 4단계(v3.70 — Summary 실제 OS 합계): 분류 입력에 자원(alloc: { vcpu, memMB, diskGB } — 못 읽은 칸은 null)이 있으면 종류 · 버전 · 미분류 · 합계에 더한다.
+ * 4단계(v3.71 — Summary 실제 OS 합계): 분류 입력에 자원(alloc: { vcpu, memMB, diskGB } — 못 읽은 칸은 null)이 있으면 종류 · 버전 · 미분류 · 합계에 더한다.
  * 못 읽은 값은 0 으로 채우지 않고 따로 센다(summaryAllocText.allocCell 규약). 자원이 없는 입력(점검 카드)은 출력 모양이 예전 그대로다.
  */
 const zeroAlloc = () => ({ vcpu: 0, memMB: 0, diskGB: 0, vcpuUnknown: 0, memUnknown: 0, diskUnknown: 0 });
@@ -439,7 +439,7 @@ function addAlloc(acc, al) {
   const one = (v, k, u) => { if (typeof v === 'number' && Number.isFinite(v)) acc[k] += v; else acc[u] += 1; };
   one(al.vcpu, 'vcpu', 'vcpuUnknown'); one(al.memMB, 'memMB', 'memUnknown'); one(al.diskGB, 'diskGB', 'diskUnknown');
 }
-/** 내부 합 둘을 더한다(상한 생략분 합 — v3.70). */
+/** 내부 합 둘을 더한다(상한 생략분 합 — v3.71). */
 function mergeAlloc(acc, b) {
   for (const k of ['vcpu', 'memMB', 'diskGB', 'vcpuUnknown', 'memUnknown', 'diskUnknown']) acc[k] += b[k] || 0;
 }
@@ -500,7 +500,7 @@ export function makeLifeOf(entries, now = Date.now()) {
 
 /**
  * @param {object[]} entries 판정할 VM 들
- * @param {{ noteMax?:number, fleetEntries?:object[] }} [o] fleetEntries — 함대 최신 마이너를 볼 VM 집합(v3.70 반증 B: Summary 합계와 VM 목록이 **같은 범위 전체**로
+ * @param {{ noteMax?:number, fleetEntries?:object[] }} [o] fleetEntries — 함대 최신 마이너를 볼 VM 집합(v3.71 반증 B: Summary 합계와 VM 목록이 **같은 범위 전체**로
  *   보게 — 주지 않으면 entries). 고른 법인 · 성격 · 전원 필터가 '최신 마이너 아님' 판정을 바꾸지 않게 한다.
  */
 export function buildClassify(entries, now = Date.now(), { noteMax = NOTE_MAX, fleetEntries = null } = {}) {
@@ -596,7 +596,7 @@ export function buildClassify(entries, now = Date.now(), { noteMax = NOTE_MAX, f
   });
   const un = topList(unclassified, UNCLASSIFIED_MAX, (u) => putTop({ name: u.name, version: u.version, family: u.family, count: u.count, poweredOn: u.poweredOn, appliance: u.appliance, old: u.old, ageUnknown: u.ageUnknown,
     ...(u.alloc ? { alloc: allocOut(u.alloc, u.count) } : {}) }, 'reported', u.reported));
-  // v3.70(반증 A — 4단계): 상한(종류 KIND_MAX · 분류 못 한 이름 UNCLASSIFIED_MAX)으로 목록에서 잘린 것의 **합** — 표의 행 합이 합계와 같게(조용히 빠지지 않게).
+  // v3.71(반증 A — 4단계): 상한(종류 KIND_MAX · 분류 못 한 이름 UNCLASSIFIED_MAX)으로 목록에서 잘린 것의 **합** — 표의 행 합이 합계와 같게(조용히 빠지지 않게).
   //   버전 행 상한(KIND_VER_MAX)은 종류 행 수 · 자원이 이미 전부라 합에 빠짐이 없다.
   const restKinds = kindAll.slice(KIND_MAX);
   const restUn = [...unclassified.values()].sort((a, b) => b.count - a.count || String(a.key).localeCompare(String(b.key))).slice(UNCLASSIFIED_MAX);
@@ -614,6 +614,6 @@ export function buildClassify(entries, now = Date.now(), { noteMax = NOTE_MAX, f
   }
   return { asOf: LIFECYCLE_AS_OF, summary: sumAll ? { ...summary, alloc: allocOut(sumAll, summary.vms) } : summary, kinds: kindsOut, kindsOmitted: Math.max(0, kindAll.length - KIND_MAX), unclassified: un.items, unclassifiedOmitted: un.omitted,
     ...(omitted ? { omitted } : {}),
-    // v3.70(5축 2회차 N4): 분류 못 한 이름의 가짓수(버전과 무관 — '그 밖의 종류 N가지' 의 N 이 이름 · 버전 쌍으로 부풀지 않게). 자원이 있는 입력(Summary)만.
+    // v3.71(5축 2회차 N4): 분류 못 한 이름의 가짓수(버전과 무관 — '그 밖의 종류 N가지' 의 N 이 이름 · 버전 쌍으로 부풀지 않게). 자원이 있는 입력(Summary)만.
     ...(withAlloc ? { unclassifiedNames: new Set([...unclassified.values()].map((u) => u.name)).size } : {}) };
 }

@@ -4,7 +4,7 @@ import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid,
 } from 'recharts';
 import { usePolling } from '../api.js';
-import SummaryOsActual from './SummaryOsActual.jsx';   // v3.70 실제 OS 4단계
+import SummaryOsActual from './SummaryOsActual.jsx';   // v3.71 실제 OS 4단계
 import { Loading, ErrorBox, usageColor, Modal } from '../components/ui.jsx';
 import { GuestOsVmsModal } from './SpecialTools.jsx';
 import { STable } from '../components/STable.jsx';
@@ -19,7 +19,7 @@ import Select from '../components/Select.jsx';
 const OS_COLORS = {
   Windows: '#3b82f6', RHEL: '#ef4444', Ubuntu: '#f59e0b', CentOS: '#a855f7',
   SUSE: '#22c55e', Debian: '#ec4899', Other: '#64748b',
-  // v3.70(실제 OS 4단계): 설정값 종류 이름이 판정 코어 이름으로 바뀌었다(osIdentity.configFamilyName) — 새 이름의 색. 모르는 이름은 회색.
+  // v3.71(실제 OS 4단계): 설정값 종류 이름이 판정 코어 이름으로 바뀌었다(osIdentity.configFamilyName) — 새 이름의 색. 모르는 이름은 회색.
   'Windows Server': '#3b82f6', 'Windows 10': '#60a5fa', 'Windows 11': '#93c5fd', 'Windows(7 · 8 · 8.1 · Vista · XP)': '#1d4ed8', '기타 Windows': '#64748b',
   'Red Hat Enterprise Linux': '#ef4444', 'Rocky Linux': '#14b8a6', 'AlmaLinux': '#ec4899', 'Oracle Linux': '#f43f5e', 'CentOS Stream': '#c084fc',
   'SUSE Linux Enterprise Server': '#22c55e', 'openSUSE Leap': '#4ade80', 'VMware Photon OS': '#22d3ee', 'Amazon Linux': '#f59e0b', 'Fedora': '#818cf8',
@@ -135,7 +135,7 @@ export default function Summary({ scope, onGotoTab }) {
   const [corp, setCorp] = useState(''); // '' = all 법인(vCenter)
   const [osPower, setOsPower] = useState('all'); // all | on | off
   const [osKind, setOsKind] = useState('all');   // all | vm | template
-  const [osBasis, setOsBasis] = useState('actual');   // v3.70 실제 OS 4단계: actual(게스트가 보고한 실제 설치 OS — 시안 기본) | config(vCenter 설정값 — 예전 표)
+  const [osBasis, setOsBasis] = useState('actual');   // v3.71 실제 OS 4단계: actual(게스트가 보고한 실제 설치 OS — 시안 기본) | config(vCenter 설정값 — 예전 표)
   const [osNature, setOsNature] = useState('all');   // all | general | special(어플라이언스 · 시스템 VM) — 실제 설치 OS 기준에만
   const [showRatio, setShowRatio] = useState(false); // vCenter별 vCPU 가상화율 모달
   const [showMemRatio, setShowMemRatio] = useState(false); // vCenter별 메모리 가상화율 모달
@@ -241,7 +241,7 @@ export default function Summary({ scope, onGotoTab }) {
       </div>
 
       <div className="section-title">OS별 할당 자원 합계 {corp ? `— ${corpName}` : ''}</div>
-      {/* v3.70(실제 OS 4단계 — 시안 docs/design/real-os/Main.dc.html): 기준 전환. 실제 설치 OS 는 전체 폭 카드(SummaryOsActual), vCenter 설정값은 예전 표 + 그래프. */}
+      {/* v3.71(실제 OS 4단계 — 시안 docs/design/real-os/Main.dc.html): 기준 전환. 실제 설치 OS 는 전체 폭 카드(SummaryOsActual), vCenter 설정값은 예전 표 + 그래프. */}
       <div className="card" style={{ marginBottom: 12 }}>
         <div className="flex between wrap" style={{ gap: 8, alignItems: 'center' }}>
           <b>OS 종류 · 버전별 vCPU · 메모리 · 디스크 합계</b>
@@ -315,7 +315,7 @@ export default function Summary({ scope, onGotoTab }) {
           <ResponsiveContainer width="100%" height={300}>
             <BarChart data={osAlloc} margin={{ top: 14, right: 16, left: 0, bottom: 0 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#243049" />
-              {/* v3.70(반증 F · 2회차): 종류 이름이 판정 코어 이름으로 길어져 기울인 축 글자가 범례 · 이웃 글자와 겹치고 맨 왼쪽 글자가 잘렸다 — -45° · 14자 줄임 · 축 높이는 가장 긴 이름에 맞춘다(summaryAllocText.axisHeightOf · 전체 이름은 툴팁) */}
+              {/* v3.71(반증 F · 2회차): 종류 이름이 판정 코어 이름으로 길어져 기울인 축 글자가 범례 · 이웃 글자와 겹치고 맨 왼쪽 글자가 잘렸다 — -45° · 14자 줄임 · 축 높이는 가장 긴 이름에 맞춘다(summaryAllocText.axisHeightOf · 전체 이름은 툴팁) */}
               <XAxis dataKey="name" stroke="#8b9bb4" fontSize={11} interval={0} angle={axisAngleOf(osAlloc)} textAnchor="end" height={axisHeightOf(osAlloc)} tickFormatter={axisLabel} />
               <YAxis stroke="#8b9bb4" fontSize={11} />
               <Tooltip contentStyle={tipStyle} itemStyle={itemStyle} labelStyle={labelStyle} cursor={{ fill: 'rgba(59,130,246,.08)' }}
