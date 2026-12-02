@@ -393,6 +393,41 @@ test('⑨ 공통 처리 — 상태 코드 보존(R5) · 본문 키 칸 · 색인
   KM._resetKeyMaskForTest();
 });
 
+test('⑩ 반증 2차 S1 · S2 — 기록 표: 아는 키는 쓰지 않음 · 엣지 · 출처마다 상한(가짜 ID 가 진짜 키를 밀어내지 못한다)', async () => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const { config } = await import('../src/config.js');
+  const file = path.join(config.dbDir || config.configDir, 'cvp.db');
+  const rowsOf = (agent, src) => { const d = new DatabaseSync(file); try { return d.prepare('SELECT device_key AS k FROM mac_key_seen WHERE agent=? AND src=?').all(agent, src).map((r) => r.k); } finally { d.close(); } };
+  const mac = (p, i) => `${p}${i.toString(16).padStart(6, '0')}`;
+  // S1: 같은 MAC 장비 ID 32개가 달린 이벤트 500건 — 처음 한 번만 쓰고(세대 +1), 다시 저장하면 쓰기 · 세대 0
+  const ids = Array.from({ length: 32 }, (_, i) => mac('001c74', i));
+  const evs = (tag) => Array.from({ length: 500 }, (_, i) => ({ key: `ev-s1-${tag}-${i}`, ts: Date.now() - 60_000, severity: 'warning', title: 't', devices: ids }));
+  const g0 = cdb.macKeyGen();
+  await cdb.saveEvents('edge-s1', cvpId, evs('a'));
+  assert.equal(cdb.macKeyGen() - g0, 1, '새 키가 있는 저장 한 번에 세대 +1(이벤트 · ID 마다가 아니다)');
+  assert.equal(rowsOf('edge-s1', 'ref').length, 32, '중복은 한 번만');
+  const g1 = cdb.macKeyGen();
+  await cdb.saveEvents('edge-s1', cvpId, evs('b'));
+  assert.equal(cdb.macKeyGen(), g1, '아는 키만 있으면 세대를 올리지 않는다(쓰기 0 — 0.7초 막힘의 원인)');
+  // S2: 한 엣지가 장비 목록 밖 ID 를 상한보다 많이 보내도 그 엣지 몫만 찬다 — 다른 엣지 · 중앙의 진짜 키는 기록되고 색인에 있다
+  const cap = cdb.MAC_SEEN_CAP.ref;
+  const flood = Array.from({ length: cap + 500 }, (_, i) => mac('000000', i));
+  for (let i = 0; i < flood.length; i += 32) await cdb.saveEvents('edge-bad', cvpId, [{ key: `ev-f-${i}`, ts: Date.now() - 60_000, severity: 'warning', title: 'f', devices: flood.slice(i, i + 32) }]);
+  assert.equal(rowsOf('edge-bad', 'ref').length, cap, '오염된 엣지는 자기 몫(상한)까지만');
+  await cdb.saveEvents('', cvpId, [{ key: 'ev-real', ts: Date.now() - 60_000, severity: 'warning', title: '링크 다운', devices: ['001c73ddee02'] }]);
+  KM._resetKeyMaskForTest();
+  const idx = await KM.macKeyIndex();
+  assert.ok(idx.byHex.has('001c73ddee02'), '다른 엣지의 진짜 키는 밀려나지 않는다');
+  assert.equal(KM.maskKeyString('장비 001c73ddee02 링크 다운', 'title', idx), `장비 ${KM.NAMELESS} 링크 다운`);
+  // 장비 목록 출처('dev')는 가득 차면 가장 먼저 넣은 것을 밀어낸다(새 장비가 우선)
+  const dcap = cdb.MAC_SEEN_CAP.dev;
+  const devs = Array.from({ length: dcap + 3 }, (_, i) => ({ key: mac('001c75', i), ts: TS, hostname: '', ports: [] }));
+  await cdb.saveDevices({ agent: 'edge-dev', cvpId, devices: devs });
+  const kept = rowsOf('edge-dev', 'dev');
+  assert.equal(kept.length, dcap);
+  assert.ok(kept.includes(mac('001c75', dcap + 2)) && !kept.includes(mac('001c75', 0)), '가장 먼저 넣은 것부터 밀려난다');
+});
+
 test('⑥ 공통 처리가 덮는 범위 — CVP 라우트는 전부 /tools/cvp 아래 · 미들웨어가 등록보다 먼저', () => {
   const dir = new URL('../src/routes/api/', import.meta.url);
   const outside = [];
