@@ -62,6 +62,8 @@ vitest 파일/케이스 수, 빌드 성공)를 요약한다. exit 0 이 아니�
   Playwright 는 전역 설치분을 `createRequire('/opt/node22/lib/node_modules/playwright/package.json')` 로 불러오고
   `chromium.launch({ executablePath: '/opt/pw-browsers/chromium', args: ['--no-sandbox'] })`. `playwright install` 은 하지 말 것.
   스크린샷 경로는 절대 경로(스크래치패드)로 — 상대 경로면 저장소에 png 가 떨어진다.
+  ⚠ 표 · 가로 넘침을 잴 때는 `ignoreDefaultArgs: ['--hide-scrollbars']` 를 더한다 — 기본은 세로 스크롤 막대를 숨겨 Windows(막대 15px)보다 15px 넓게 잰다(v3.63.1 반증: '1280 맞음' 이 막대가 보이면 12px 넘침).
+    표의 '최소 내용 폭'(줄을 최대로 바꿨을 때)과 극단값 주입 측정의 예는 `scripts/ui-fit/realOsTables.cjs`.
 - 볼 것: ① `pageerror`·console error 0 ② `scrollWidth - clientWidth` 가로 넘침 ③ 1440px·400px 두 폭 ④ 실제 클릭으로 화면이 열리는지
   ⑤ 스크린샷을 **직접 읽어** 확인(수치만 보면 잘린 텍스트를 놓친다).
 - 내가 만든 결함인지는 A/B 로 확정한다(변경 전 코드로 되돌려 재빌드해 같은 수치가 나오는지). 확인 없이 내 탓·남의 탓으로 적는 것 둘 다 거짓 보고다.

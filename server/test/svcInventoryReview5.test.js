@@ -185,7 +185,7 @@ test('R2: 법인 항목 정리(corp.purge) — 전체 범위 관리자 · 등록
     assert.equal((await call('POST /tools/svc-inventory/op', { body: { op: 'corp.purge', corp: 'vc-a' } })).statusCode, 409, '아직 등록된 vCenter 는 거부');
     assert.equal((await call('POST /tools/svc-inventory/op', { body: { op: 'corp.purge', corp: 'vc-none' } })).statusCode, 404);
     const dry = await call('POST /tools/svc-inventory/op', { body: { op: 'corp.purge', corp: 'vc-gone', dry: true } });
-    assert.deepEqual(dry.body.result.counts, { services: 2, folders: 1, folderRules: 1, aliases: 0, nameRules: 0, pins: 1 });
+    assert.deepEqual(dry.body.result.counts, { services: 2, folders: 1, folderRules: 1, aliases: 0, nameRules: 0, bmFolderRules: 0, pins: 1 });   // bmFolderRules: 8차 F6
     assert.ok(sm.getMap().corps['vc-gone'], 'dry 는 지우지 않는다');
     const wrong = await call('POST /tools/svc-inventory/op', { body: { op: 'corp.purge', corp: 'vc-gone', expect: { ...dry.body.result.counts, services: 1 } } });
     assert.equal(wrong.statusCode, 409, '미리보기 개수와 다르면 지우지 않는다(다른 법인 미리보기·그 사이 변경)');

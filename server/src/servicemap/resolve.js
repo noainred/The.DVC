@@ -97,7 +97,10 @@ function bmLowerResolve(m, c) {
 }
 
 /** 자동 판정(고정 제외). 순수. */
-export function autoResolve(m, idx, { tagCategory = '', bmFolderOf = null } = {}) {
+// 8차 F1: 윗 순위 입력을 못 읽은 채 아래 순위로 정해진 판정에는 'unchecked'(확인 안 됨)를 붙인다 — VM 태그를 못 읽었는데 이름 규칙으로 정해졌거나,
+//   물리서버 폴더 저장소를 못 읽었는데(`bmFolderUnread`) 그 법인에 물리서버 폴더 규칙이 있는 베어메탈. 그런 판정으로 '불필요한 고정' · 드리프트를 만들지 않는다
+//   (예전: 저장소 손상 동안 규칙을 '없음' 처럼 건너뛰어, 규칙을 뒤집은 고정이 '불필요' 로 보였고 그 지우기가 사람이 정한 소속을 지웠다 — 재현).
+export function autoResolve(m, idx, { tagCategory = '', bmFolderOf = null, bmFolderUnread = false } = {}) {
   if (!m || !m.corp) return { serviceId: null, src: 'none', reason: m?.corpWhy === 'attr-error' ? 'no-corp-error' : m?.corpWhy === 'tag-conflict' ? 'no-corp-conflict' : 'no-corp' };
   const c = idx.get(m.corp);
   if (m.kind === 'vm') {
@@ -124,7 +127,7 @@ export function autoResolve(m, idx, { tagCategory = '', bmFolderOf = null } = {}
       }
     }
     const nr = c ? nameRuleOf(c, m.name) : null;
-    if (nr) return { ...hit(nr.r.serviceId, 'rule', `${nr.r.match}:${nr.r.value}`), ...(nr.others.length ? { ruleOverlap: nr.others } : {}) };
+    if (nr) return { ...hit(nr.r.serviceId, 'rule', `${nr.r.match}:${nr.r.value}`), ...(nr.others.length ? { ruleOverlap: nr.others } : {}), ...(unchecked ? { unchecked } : {}) };
     if (tagUnmapped != null) return { serviceId: null, src: 'none', reason: 'tag-unmapped', unmapped: { kind: 'tag', value: tagUnmapped }, ...(unchecked ? { unchecked } : {}) };
     if (f == null) return { serviceId: null, src: 'none', reason: 'placement-unknown', ...(unchecked ? { unchecked } : {}) };
     return { serviceId: null, src: 'none', reason: unchecked ? 'tags-unchecked' : 'no-folder-rule', unmapped: { kind: 'folder', value: f }, ...(unchecked ? { unchecked } : {}) };
@@ -141,10 +144,11 @@ export function autoResolve(m, idx, { tagCategory = '', bmFolderOf = null } = {}
     }
   }
   const scan = m.scan || null;
-  if (lower) return lower;
-  if (!scan) return { serviceId: null, src: 'none', reason: m.scanWhy === 'unknown-entry' ? 'scan-entry-unknown' : m.scanWhy === 'old-source' ? 'source-old' : m.scanWhy === 'not-reported' ? 'source-unreported' : 'no-scan-entry' };
-  if (!scan.label) return { serviceId: null, src: 'none', reason: 'scan-label-empty', unmapped: { kind: 'entry', value: String(scan.entryId || '') } };
-  return { serviceId: null, src: 'none', reason: 'scan-label-unmapped', unmapped: { kind: 'scan', value: scan.label } };
+  const mark = bmFolderUnread && c && c.bmRules.length ? (x) => ({ ...x, unchecked: true }) : (x) => x;   // 8차 F1
+  if (lower) return mark(lower);
+  if (!scan) return mark({ serviceId: null, src: 'none', reason: m.scanWhy === 'unknown-entry' ? 'scan-entry-unknown' : m.scanWhy === 'old-source' ? 'source-old' : m.scanWhy === 'not-reported' ? 'source-unreported' : 'no-scan-entry' });
+  if (!scan.label) return mark({ serviceId: null, src: 'none', reason: 'scan-label-empty', unmapped: { kind: 'entry', value: String(scan.entryId || '') } });
+  return mark({ serviceId: null, src: 'none', reason: 'scan-label-unmapped', unmapped: { kind: 'scan', value: scan.label } });
 }
 
 /**
@@ -163,9 +167,11 @@ export function resolveMember(m, idx, ctx = {}, pins = {}) {
   if (pin.corp !== m.corp) return { ...auto, auto, pinMismatch: { serviceId: pin.serviceId, corp: pin.corp } };
   const c = idx.get(m.corp);
   if (!c || !c.svcById.has(pin.serviceId)) return { ...auto, auto, pinDangling: true };
-  const differs = !!auto.serviceId && auto.serviceId !== pin.serviceId;
+  // 자동 판정을 확인하지 못했으면(unchecked — 8차 F1) 드리프트도 '불필요한 고정' 도 아니다 — 모르는 판정으로 사람이 정한 고정을 지우게 하지 않는다
+  const sure = !auto.unchecked;
+  const differs = sure && !!auto.serviceId && auto.serviceId !== pin.serviceId;
   const sameAsReviewed = pin.reviewed === true && pin.reviewedAuto !== undefined && (pin.reviewedAuto ?? null) === (auto.serviceId ?? null);
-  return { serviceId: pin.serviceId, src: 'pin', via: pin.by || '', auto, drift: differs && !sameAsReviewed, redundant: auto.serviceId === pin.serviceId, ...(pinKey ? { pinKey } : {}),
+  return { serviceId: pin.serviceId, src: 'pin', via: pin.by || '', auto, drift: differs && !sameAsReviewed, redundant: sure && auto.serviceId === pin.serviceId, ...(pinKey ? { pinKey } : {}),
     // legacy = 검토 당시 자동 판정을 기록하지 않은 옛 표지(바뀌었는지 모른다 — '바뀜' 이 아니라 '다시 확인')
     ...(differs && pin.reviewed === true && !sameAsReviewed ? { driftChanged: pin.reviewedAuto === undefined ? { legacy: true } : { reviewedAuto: pin.reviewedAuto } } : {}) };
 }

@@ -38,6 +38,8 @@ import { resolveBundleBytes, lastBundleReject } from '../../upgrade/bundleSource
 import { upgradeManager } from '../../upgrade/manager.js';
 import { adminOnly, ensureCollectorDatacenter, requireSettingsOwner, fullScopeOnlyWith, fullReadWriteScopeOnlyWith, remoteServersResolved, hostVcByTag } from './shared.js';
 import { textFields } from '../../util/coercionTrap.js';   // 163회차: 본문 값이 객체 · 배열이면 String()/Number()/.trim() 이 던져 500 이었다 — 400
+import { isAdminReq } from '../../auth/addressMask.js';   // v3.65 NIC MAC 가림 판본
+import { maskNicList } from '../../inventory/nicMacMask.js';
 // v2.643: CSV·텍스트 가져오기/내보내기는 관리자 이상 + 'data.csv' 권한(super_admin 항상, admin 은 권한 설정에서 끌 수 있다).
 const csvPerm = requirePerm('data.csv');
 // v2.611 AUTHZ2611: 전 법인 등록부·동작은 전체 범위 계정만(v2.607 fleetWideOnly 의 형제 등록부).
@@ -521,7 +523,9 @@ adminRouter.get('/vm/:id/hardware', requirePerm('vm.reconfig'), async (req, res)
       .filter((d) => d.vcenterId === t.vc.id)
       .map((d) => ({ name: d.name, freeGB: d.freeGB, capacityGB: d.capacityGB }))
       .sort(byName);
-    res.json({ ok: true, vmName: t.vm.name, powerState: hw.powerState, hw, networks, datastores });
+    // v3.65(사용자 2026-12-02 "그 세 곳도 MAC 가려줘"): 비관리자 판본은 vNIC MAC 을 싣지 않는다(판정 inventory/nicMacMask.js 하나 — VM 상세 NIC 표와 같다)
+    const admin = isAdminReq(req);
+    res.json({ ok: true, vmName: t.vm.name, powerState: hw.powerState, hw: admin || !hw ? hw : { ...hw, nics: maskNicList(hw.nics) }, networks, datastores, ...(admin ? {} : { macHidden: true }) });
   } catch (e) {
     // v2.743(VC-03): 주문형 로그인 문이 막았거나(비활성·점검중·site·인증 정지) 로그인이 거부되면 409 + 사유 필드 — 502 는 웹이
     //   재시도 대상으로 읽어 같은 거부를 다시 부른다(v2.742 고아 VMDK 스캔과 같은 판단).

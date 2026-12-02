@@ -35,7 +35,7 @@ import { csvLine, CSV_BOM } from '../../util/csv.js';
 import { pushAll } from '../../util/pushAll.js';   // 큰 배열 스프레드 push 금지(스윕 audit2603a)
 import { numOrNull } from '../../util/numOrNull.js';
 import { cleanFolderPath, cleanText, peekMap as smPeekMap, mutateMap as smMutateMap, flushStore as smFlushStore, storeLoadError as smLoadError, storeRev as smStoreRev } from '../../servicemap/store.js';
-import { sharedGather, sharedInputRev, sharedFresh, bmKeyOf, pubKey, keyResolverFor, maskName, corpWriteAccess, stripTag, visibleOrder, visibleKeyOrder } from './svcInventory.js';
+import { sharedGather, sharedInputRev, sharedFresh, bmKeyOf, pubKey, keyMask, keyResolverFor, maskName, corpWriteAccess, stripTag, visibleOrder, visibleKeyOrder } from './svcInventory.js';
 import { userToolAllowed } from '../../auth/permissions.js';
 import { buildFolders, searchMembers, parseTokens, srcClassOf, assignOf, aliasRegsOf, applyKeyMigration, keyMigrationPending } from '../../bmfolders/build.js';
 import {
@@ -269,7 +269,7 @@ const checkRevKey = () => { try { return `${assetStore.rev()}.${fwBaselineStore.
 function serverRow(m, p, admin, hide, ix, hx, chk) {
   const mgmt = t(m.mgmtHost) || t(hx?.mgmt);
   return {
-    key: pubKey(m.key, hide), kind: m.kind, corp: m.corp, name: nameOf(m, admin, hide), serviceTag: hide ? undefined : m.serviceTag, model: m.model,
+    key: pubKey(m.key, keyMask(admin, hide)), kind: m.kind, corp: m.corp, name: nameOf(m, admin, hide), serviceTag: hide ? undefined : m.serviceTag, model: m.model,
     src: srcClassOf(m), agent: hide ? undefined : (m.remoteAgent || (m.collectorId ? `수집 서버 ${m.collectorId}` : '')),
     path: p?.path || '', place: p?.src || null, moved: p?.moved ? true : undefined,
     powered: m.powered, usage: m.usage?.state || 'unread', cpu: m.usage?.cpuPct ?? null, mem: m.usage?.memPct ?? null,
@@ -574,8 +574,8 @@ export function registerBmFolders(api) {
         })).sort((a, b2) => a.name.localeCompare(b2.name, 'ko')),
         servers,
         // 목록에 없는 등록은 등록 저장 순서(= 누군가 등록한 순서)다 — 가린 판본은 보이는 이름 → 보이는 키 순(v2.990). 불일치는 이름을 싣지 않으므로 보이는 키 순
-        missing: visibleOrder(b.missing, admin, hide, { nameOf: (x) => missingName(x, admin, hide) }).map((x) => ({ key: pubKey(x.key, hide), corp: x.corp, path: x.path, name: missingName(x, admin, hide), state: x.state, why: x.why })),
-        mismatch: visibleKeyOrder(b.mismatch, admin, hide, (x) => pubKey(x.key, hide)).map((x) => ({ key: pubKey(x.key, hide), corp: x.corp, was: x.was, path: x.path })),
+        missing: visibleOrder(b.missing, admin, hide, { nameOf: (x) => missingName(x, admin, hide) }).map((x) => ({ key: pubKey(x.key, keyMask(admin, hide)), corp: x.corp, path: x.path, name: missingName(x, admin, hide), state: x.state, why: x.why })),
+        mismatch: visibleKeyOrder(b.mismatch, admin, hide, (x) => pubKey(x.key, keyMask(admin, hide))).map((x) => ({ key: pubKey(x.key, keyMask(admin, hide)), corp: x.corp, was: x.was, path: x.path })),
         noCorp: hide ? undefined : b.noCorp,
         prefixGroups: b.prefixGroups,
         rules: visibleRules(main, allowed).map((r) => ({ id: r.id, corp: r.corp, value: r.value, path: r.path, by: r.by, at: r.at, writable: r.corp === '*' ? full : writableOf(req.user, s, r.corp) })),
@@ -612,7 +612,7 @@ export function registerBmFolders(api) {
         nameFn: (m) => nameOf(m, admin, hide),
       });
       // 보이는 이름 → 키 토큰 순(반증 6: 원문 이름 순이면 가린 태그의 상대 순서가 드러났다). 찾기는 모든 판본에서 이 순서다(always) — 목록과 같은 비교 `visibleOrder` 하나
-      const rows = visibleOrder(r.rows, admin, hide, { nameOf: (x) => nameOf(x.m, admin, hide), keyOf: (x) => pubKey(x.m.key, hide), always: true });
+      const rows = visibleOrder(r.rows, admin, hide, { nameOf: (x) => nameOf(x.m, admin, hide), keyOf: (x) => pubKey(x.m.key, keyMask(admin, hide)), always: true });
       res.json({
         ok: true, total: r.total, shown: Math.min(r.total, LIMITS.searchRows), facets: r.facets, hideTag: hide,
         tokens: { include: parseTokens(String(req.query.inc ?? '').slice(0, 1024)), exclude: parseTokens(String(req.query.exc ?? '').slice(0, 1024)) },
@@ -634,7 +634,7 @@ export function registerBmFolders(api) {
       const admin = isAdminDetailUser(req.user);
       // 목록과 같은 노출 규칙 — 법인 미지정 베어메탈은 범위 없는 계정에만
       const visible = members.filter((m) => (m.corp ? (!allowed || allowed.has(m.corp)) : (!hide && m.kind === 'bm')));
-      const k = keyResolverFor(hide, visible.map((m) => m.key))(typeof req.query.key === 'string' ? req.query.key.slice(0, 200) : '');
+      const k = keyResolverFor(keyMask(admin, hide), visible.map((m) => m.key))(typeof req.query.key === 'string' ? req.query.key.slice(0, 200) : '');
       const m = k ? visible.find((x) => x.key === k) : null;
       if (!m) return res.status(404).json({ ok: false, error: 'not_found', reason: '서버를 찾지 못했습니다.' });
       res.set('Cache-Control', 'no-store');
@@ -662,9 +662,10 @@ export function registerBmFolders(api) {
     const st = await stateFor(req, snap);
     const { members, allowed } = st;
     const hide = !!allowed;
+    const admin = isAdminDetailUser(req.user);   // 8차 F5 — 비관리자는 fl: 키를 토큰으로 받고 보낸다
     const visible = members.filter((m) => (m.corp ? (!allowed || allowed.has(m.corp)) : (!hide && m.kind === 'bm')));
     const raw = typeof req.query.key === 'string' ? req.query.key : typeof req.body?.key === 'string' ? req.body.key : '';
-    const k = keyResolverFor(hide, visible.map((m) => m.key))(raw.slice(0, 200));
+    const k = keyResolverFor(keyMask(admin, hide), visible.map((m) => m.key))(raw.slice(0, 200));
     const m = k ? visible.find((x) => x.key === k) : null;
     if (!m) { res.status(404).json({ ok: false, error: 'not_found', reason: '서버를 찾지 못했습니다.' }); return null; }
     return { m, snap, hide, members, allowed, b: st.b };
@@ -884,7 +885,7 @@ export function registerBmFolders(api) {
       const hide = !!allowed;
       const admin = isAdminDetailUser(req.user);
       const visible = members.filter((m) => (m.corp ? (!allowed || allowed.has(m.corp)) : (!hide && m.kind === 'bm')));
-      const k = keyResolverFor(hide, visible.map((m) => m.key))(typeof req.query.key === 'string' ? req.query.key.slice(0, 200) : '');
+      const k = keyResolverFor(keyMask(admin, hide), visible.map((m) => m.key))(typeof req.query.key === 'string' ? req.query.key.slice(0, 200) : '');
       const m = k ? visible.find((x) => x.key === k) : null;
       if (!m) return res.status(404).json({ ok: false, error: 'not_found', reason: '서버를 찾지 못했습니다.' });
       res.set('Cache-Control', 'no-store');
@@ -940,7 +941,7 @@ export function registerBmFolders(api) {
       const hide = !!allowed;
       const admin = isAdminDetailUser(req.user);
       const visible = members.filter((m) => (m.corp ? (!allowed || allowed.has(m.corp)) : (!hide && m.kind === 'bm')));
-      const k = keyResolverFor(hide, visible.map((m) => m.key))(typeof req.query.key === 'string' ? req.query.key.slice(0, 200) : '');
+      const k = keyResolverFor(keyMask(admin, hide), visible.map((m) => m.key))(typeof req.query.key === 'string' ? req.query.key.slice(0, 200) : '');
       const m = k ? visible.find((x) => x.key === k) : null;
       if (!m) return res.status(404).json({ ok: false, error: 'not_found', reason: '서버를 찾지 못했습니다.' });
       res.set('Cache-Control', 'no-store');
@@ -979,7 +980,7 @@ export function registerBmFolders(api) {
       const hide = !!allowed;
       const admin = isAdminDetailUser(req.user);
       const visible = members.filter((m) => (m.corp ? (!allowed || allowed.has(m.corp)) : (!hide && m.kind === 'bm')));
-      const k = keyResolverFor(hide, visible.map((m) => m.key))(typeof req.query.key === 'string' ? req.query.key.slice(0, 200) : '');
+      const k = keyResolverFor(keyMask(admin, hide), visible.map((m) => m.key))(typeof req.query.key === 'string' ? req.query.key.slice(0, 200) : '');
       const me = k ? visible.find((x) => x.key === k) : null;
       if (!me) return res.status(404).json({ ok: false, error: 'not_found', reason: '서버를 찾지 못했습니다.' });
       res.set('Cache-Control', 'no-store');
@@ -1062,7 +1063,7 @@ export function registerBmFolders(api) {
       const hide = !!allowed;
       const admin = isAdminDetailUser(req.user);
       const inScope = members.filter((m) => m.corp && (!allowed || allowed.has(m.corp)));
-      const k = keyResolverFor(hide, inScope.map((m) => m.key))(typeof req.query.key === 'string' ? req.query.key.slice(0, 200) : '');
+      const k = keyResolverFor(keyMask(admin, hide), inScope.map((m) => m.key))(typeof req.query.key === 'string' ? req.query.key.slice(0, 200) : '');
       const m = k ? inScope.find((x) => x.key === k) : null;
       if (!m) return res.status(404).json({ ok: false, error: 'not_found', reason: '서버를 찾지 못했습니다.' });
       if (m.kind !== 'bm' || !m.usageKey) return res.json({ ok: true, rows: [], why: m.kind !== 'bm' ? 'esxi' : 'no-key' });
@@ -1198,14 +1199,14 @@ export function registerBmFolders(api) {
         const assign = peekAssign();
         const candidates = [...members.filter((m) => m.corp && (!allowed || allowed.has(m.corp))).map((m) => m.key),
           ...Object.entries(assign).filter(([, a]) => !allowed || allowed.has(a.corp)).map(([k]) => k)];
-        const resolve = keyResolverFor(hide, candidates);
+        const resolve = keyResolverFor(keyMask(admin, hide), candidates);
         const keys = [...new Set(rawKeys.map((k) => resolve(typeof k === 'string' ? k.slice(0, 200) : '')))];
 
         if (op === 'ghost.prune') {
           // 없어짐(출처를 다 읽었는데 목록에 없음)만 · 쓰기 범위 안만. 보류는 지우지 않는다. 실행은 미리 본 키 ∩ 지금 없어짐(그 사이 끼어든 키를 지우지 않게)
           const ghosts = b.missing.filter((x) => x.state === 'ghost' && inUserWriteScope(user, snap, x.corp)).map((x) => x.key);
           // 미리보기 키도 가린 판본은 보이는 키 순으로 자른다(v2.990 — 등록 저장 순서를 싣지 않는다)
-          if (body.dry === true) return res.json({ ok: true, result: { keys: visibleKeyOrder(ghosts, admin, hide).slice(0, 5000).map((k) => pubKey(k, hide)), n: ghosts.length, held: b.missing.filter((x) => x.state === 'held').length } });
+          if (body.dry === true) return res.json({ ok: true, result: { keys: visibleKeyOrder(ghosts, admin, hide).slice(0, 5000).map((k) => pubKey(k, keyMask(admin, hide))), n: ghosts.length, held: b.missing.filter((x) => x.state === 'held').length } });
           const want = new Set(keys.filter(Boolean));
           const del = ghosts.filter((k) => want.has(k));
           if (!del.length) return done({ removed: 0 });

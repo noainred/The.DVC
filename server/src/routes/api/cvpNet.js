@@ -18,7 +18,7 @@
  * 무거운 조회라 화면은 마운트 1회 + 새로고침(폴링 없음). 큰 조회는 날 단위 조각 + 시간 기준 양보(db.js).
  */
 import { requireRole, requirePerm } from '../../auth/auth.js';
-import { isAdminReq } from '../../auth/addressMask.js';
+import { isAdminReq, maskedIdToken } from '../../auth/addressMask.js';
 import { logAudit } from '../../audit.js';
 import { fullScopeOnlyWith } from '../admin/shared.js';
 import { listServers } from '../../cvp/registry.js';
@@ -39,8 +39,9 @@ import { store } from '../../store.js';
 import { capStr } from '../../util/capStr.js';
 import { numOrNull } from '../../util/numOrNull.js';
 import { createYielder } from '../../util/timeSlice.js';
-import { kickDemo, maskErrText, maskMlag, maskLldpText } from './cvp.js';
+import { kickDemo, maskErrText, maskMlag, maskLldpText, isMacString, macHex } from './cvp.js';
 import { listDatacenters } from '../../datacenter/store.js';
+import { NAMELESS } from '../../cvp/keyMask.js';
 
 const writer = requireRole('admin', 'operator');
 const toolsPerm = requirePerm('tools');
@@ -168,6 +169,46 @@ export async function locateCompute(q, hx) {
     l2: { devices: b.devices.length, fdbDevices: l2.fdbDevices ?? 0, fdbFailing: l2.fdbFailing ?? 0, lastAt: l2.lastAt ?? null },
     ...(fdb.truncated ? { fdbTruncated: true } : {}), ...(ansAll.size > ans.size ? { devicesTruncated: true, devicesOmitted: ansAll.size - ans.size, devicesMax: LOCATE_DEVS_MAX } : {}),
   } };
+}
+
+/** 위치 찾기 MAC 가림 글자(⑭ 경로 추적과 같은 글자 — routes/api/cvpPath.js MASK). */
+export const MAC_MASK = '(주소 가림)';
+// v3.65: 이름 없는 장비 글자는 cvp/keyMask.js 하나(CVP 공통 가림과 같은 글자 — 둘이면 화면마다 달라진다). 예전 이름으로 다시 내보낸다.
+export { NAMELESS };
+/**
+ * '이름이 키에서 왔고 그 키가 시스템 MAC 인가'(v3.64 반증 NL1 · NL2 — 판정 하나): 시리얼 없는 장비는 키 = 시스템 MAC 이고 이름이 없으면 키가 이름 칸에 들어간다.
+ *   이름이 우연히 MAC 모양인 정상 장비(이름 ≠ 키)는 가리지 않는다. MAC 모양은 routes/api/cvp.js isMacString 하나(LLDP 가림과 같은 표기).
+ */
+export function nameFromMacKey(hostname, key) {
+  const k = macHex(String(key ?? ''));
+  if (!k) return false;
+  // 이름 = 키 — 같은 MAC 을 다른 표기(대문자 · 구분자 · 앞자리 생략)로 쓴 이름도 같다(반증 NL3)
+  return !hostname || hostname === key || macHex(String(hostname)) === k;
+}
+/**
+ * 위치 찾기 답의 MAC 을 가린다(순수 · 비관리자 판본). 찾은 MAC 목록 · 대상(VM · 호스트) NIC MAC · 가장자리 · 지나는 곳의 MAC.
+ *   개수는 그대로(목록 길이 · 줄 수) · 질의로 넣은 글자(query.value)는 사용자가 넣은 값이라 그대로(⑭ 의 label 과 같다).
+ */
+export function maskLocateMacs(body) {
+  if (!body || typeof body !== 'object') return body;
+  const m = (v) => (v == null || v === '' ? v : MAC_MASK);
+  // 시리얼 없는 장비는 장비 키가 시스템 MAC 이고 이름이 없으면 그 키가 이름 칸에도 들어간다(반증 LM1) — 이름은 '(이름 없는 장비)',
+  //   키는 불투명 토큰(keyMasked). v3.65: 토큰은 CVP 라우트 공통 처리(routes/api/cvpKeyMask.js)가 원래 키로 되돌리므로 장비 상세가 열린다(같은 maskedIdToken)
+  const dev = (x) => {
+    if (!x) return x;
+    const out = { ...x, mac: m(x.mac) };
+    if (nameFromMacKey(x.hostname, x.key)) out.hostname = NAMELESS;
+    if (isMacString(String(x.key ?? ''))) { out.key = maskedIdToken(String(x.key)); out.keyMasked = true; }
+    return out;
+  };
+  return {
+    ...body,
+    macs: Array.isArray(body.macs) ? body.macs.map(m) : body.macs,
+    subjects: Array.isArray(body.subjects) ? body.subjects.map((x) => (x && Array.isArray(x.macs) ? { ...x, macs: x.macs.map(m) } : x)) : body.subjects,
+    edge: Array.isArray(body.edge) ? body.edge.map(dev) : body.edge,
+    transit: Array.isArray(body.transit) ? body.transit.map(dev) : body.transit,
+    macHidden: true,
+  };
 }
 
 export function registerCvpNet(api) {
@@ -336,6 +377,7 @@ export function registerCvpNet(api) {
 
   // ── ① 위치 찾기 ────────────────────────────────────────────────────────────────────────────────────────────
   api.get('/tools/cvp/locate', toolsPerm, fullScopeOnly, async (req, res) => {
+    const admin = isAdminReq(req);
     const q = parseQuery(typeof req.query.q === 'string' ? req.query.q : '');
     if (q.kind === 'empty') return res.status(400).json({ ok: false, reason: 'MAC · IP · 이름 중 하나를 넣어 주세요.' });
     if (q.kind === 'bad') return res.status(400).json({ ok: false, reason: q.reason });
@@ -345,7 +387,12 @@ export function registerCvpNet(api) {
      *   3회차에 줄 밖으로 빼자 동시 12건이 정지 0.7초를 쌓았다. 그리고 **답에 나온 장비의 LLDP 만** 읽는다 — 예전에는 검색마다 전 장비 LLDP(수만 행)를 읽어
      *   한 건이 60~90ms 를 한 덩어리로 썼다.
      */
-    return heavyJson(req, res, heavyKey('locate', false, q.kind, qv), (hx) => locateCompute(q, hx), { lane: 'light' });
+    // v3.64(사용자 2026-12-02 '위치 찾기도 MAC 가리게 맞춰줘'): 비관리자 판본은 MAC 을 가린다(⑭ 경로 추적과 같은 등급 — v3.52 의 '검색 대상이라 보인다' 를 바꿈).
+    //   가림은 응답에만(locateCompute 는 ⑭ 가 ARP 대조에 실제 MAC 으로 쓴다) · 판본이 달라지므로 합류 키에 관리자 여부를 넣는다(예전 키는 false 고정).
+    return heavyJson(req, res, heavyKey('locate', admin, q.kind, qv), async (hx) => {
+      const r = await locateCompute(q, hx);
+      return r.status || admin ? r : { ...r, body: maskLocateMacs(r.body) };
+    }, { lane: 'light' });
   });
 
   // ── ③ 버전 준수(v3.41) — CVP 가 준 준수 · 버그/CVE · 수명주기를 그대로(포탈이 판정하지 않는다). 새 수집 없음(v2.641 CVP 단위 항목). ──

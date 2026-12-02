@@ -22,13 +22,14 @@ import { tracePath, HOPS_MAX, ipIndex, linkGraph } from '../../cvp/pathTrace.js'
 import { isMockMode } from '../../mock/demo/flags.js';
 import * as l3store from '../../cvp/l3/store.js';
 import { createYielder } from '../../util/timeSlice.js';
-import { locateCompute } from './cvpNet.js';
-import { kickDemo } from './cvp.js';
+import { locateCompute, MAC_MASK, NAMELESS, nameFromMacKey } from './cvpNet.js';
+import { kickDemo, isMacString } from './cvp.js';
+import { hasMac } from '../../util/macShape.js';   // v3.65 반증 5차 V1
 
 const toolsPerm = requirePerm('tools');
 const fullScopeOnly = fullScopeOnlyWith('CVP 경로 추적은 전체 범위(vCenter 제한 없는) 계정만 볼 수 있습니다.');
 const DB_DOWN = { ok: false, reason: '중앙 CVP DB 를 열지 못했습니다.' };
-const MASK = '(주소 가림)';
+const MASK = MAC_MASK;   // 위치 찾기와 같은 가림 글자 하나(v3.64)
 const devKey = (a, c, k) => `${a}\u0000${c}\u0000${k}`;
 const qstr = (v) => (typeof v === 'string' ? v.slice(0, 128) : '');
 
@@ -80,7 +81,7 @@ async function ipIndexFor(servers, own) {
 }
 export function _resetPathCacheForTest() { _ipCache = null; }
 
-const MAC_LIKE = /^(?:[0-9a-f]{12}|[0-9a-f]{2}(?:[:-][0-9a-f]{2}){5}|[0-9a-f]{4}(?:\.[0-9a-f]{4}){2})$/i;
+const MAC_LIKE = { test: (v) => isMacString(v) };   // MAC 모양 판정 하나(routes/api/cvp.js isMacString — 위치 찾기 · LLDP 가림과 같은 표기 · v3.64 반증 NL2)
 export const ROUTES_STALE_MS = 24 * 3600_000;
 
 export function registerCvpPath(api) {
@@ -136,8 +137,9 @@ export function registerCvpPath(api) {
       if (lldp.unavailable) return { status: 503, body: DB_DOWN };
       const topo = buildTopology({ devices, lldp: lldp.rows.filter((r) => keys.has(devKey(r.agent, r.cvpId, r.key))), lldpMeta: lldp.meta, ports: [] });
       // 장비 이름 — 이름 없는 장비는 key(일련번호 · 없으면 시스템 MAC)인데 비관리자 판본에는 MAC 모양 key 를 싣지 않는다(점검 F8). 내부 키(agent\0cvp\0key)는 어디에도 싣지 않는다.
-      const nameMap = new Map(devices.map((d) => [devKey(d.agent, d.cvpId, d.key), d.hostname || (admin || !MAC_LIKE.test(String(d.key)) ? d.key : '(이름 없는 장비)')]));
-      const names = { get: (d) => nameMap.get(d) || (() => { const k = String(d).split('\u0000')[2] ?? ''; return admin || (k && !MAC_LIKE.test(k)) ? k || '(이름 없는 장비)' : '(이름 없는 장비)'; })() };
+      // 이름 없는 장비 판정은 위치 찾기와 하나(nameFromMacKey — 이름이 비었거나 이름 = 키이고 키가 MAC 모양) — 이름 = 키(MAC)인 장비의 홉 이름이 원문으로 남지 않게
+      const nameMap = new Map(devices.map((d) => [devKey(d.agent, d.cvpId, d.key), !admin && nameFromMacKey(d.hostname, d.key) ? NAMELESS : (d.hostname || d.key)]));
+      const names = { get: (d) => nameMap.get(d) || (() => { const k = String(d).split('\u0000')[2] ?? ''; return admin || (k && !MAC_LIKE.test(k)) ? k || NAMELESS : NAMELESS; })() };
       // 토폴로지 링크의 포트는 정규화 이름(et49/1)이다 — 화면에는 그 장비가 LLDP 로 보고한 원래 이름(Ethernet49/1)을 보인다
       const portName = new Map();
       for (const r of lldp.rows) { const k = `${devKey(r.agent, r.cvpId, r.key)}\u0000${normPort(r.port)}`; if (!portName.has(k)) portName.set(k, r.port); }
@@ -177,12 +179,24 @@ export function registerCvpPath(api) {
       if (ipc.truncated) notes.push('인터페이스 IP 색인이 상한에 닿아 일부 장비의 주소가 빠졌습니다 — 게이트웨이 · 다음 홉을 못 찾을 수 있습니다.');
       for (const [w, e] of [['A', ends[0]], ['B', ends[1]]]) if (e.arp?.macs > 1) notes.push(`${w} 주소의 MAC 이 수집한 ARP 에 ${e.arp.macs}개 있습니다(법인 간 주소 겹침 · 여러 장비) — 그중 하나로 찾았습니다.`);
       const mask = (x) => (admin || x == null ? x : MASK);
+      // v3.65 반증 R2: 비관리자의 MAC 입력은 끝 이름(입력 되돌림)도 MAC 가림 — 그대로 두면 CVP 공통 가림이 '장비 키인 MAC' 만 이름 없는 장비 글자(NAMELESS)로 바꿔
+      //   아무 MAC 과 응답이 달라졌다(이 MAC 이 장비 키인가를 맞춰 보는 단서). MAC 이면 모두 같은 글자로.
+      //   반증 5차 V1: 이름 질의라도 글자에 MAC 이 들어 있으면('x/<MAC>') 끝 이름 전체를 같은 글자로 — 입력 되돌림이 데이터와 무관하게.
+      const endLabel = (q, label) => (!admin && (q.kind === 'mac' || hasMac(String(label ?? ''))) ? MASK : label);
       const maskIps = (v) => (admin || v == null ? v : String(v).replace(/\b\d{1,3}(?:\.\d{1,3}){3}\b/g, MASK));
       const maskGap = (g) => ({ ...g, at: maskIps(g.at), nh: mask(g.nh ?? null), mac: mask(g.mac ?? null), reason: maskIps(g.reason) });
+      // 끝 장비 이름 — 시리얼 없는 장비는 위치 찾기가 키(시스템 MAC)를 이름으로 준다(반증 LM1 — 홉 이름은 가렸는데 끝 칸만 빠졌다)
+      // '이름이 키에서 왔고 키가 시스템 MAC' 일 때만(위치 찾기 · 홉 이름과 같은 판정 — 반증 NL1: 이름이 MAC 모양인 정상 장비를 끝 칸에서만 가렸다)
+      const endHost = (e) => {
+        if (!e) return e;
+        const out = { ...e, dev: undefined };
+        if (!admin && nameFromMacKey(e.hostname, String(e.dev ?? '').split('\u0000')[2] ?? '')) out.hostname = NAMELESS;
+        return out;
+      };
       const body = {
         ok: true, status: t.status, mode: t.mode, ecmp: t.ecmp, ...(isMockMode() ? { demo: true } : {}),
-        a: { ...ends[0], edge: ends[0].edge ? { ...ends[0].edge, dev: undefined } : null, mac: admin ? ends[0].mac : (ends[0].mac ? MASK : null), ...(ends[0].arp ? { arp: { hostname: ends[0].arp.hostname, mac: mask(ends[0].arp.mac), macs: ends[0].arp.macs } } : {}) },
-        b: { ...ends[1], edge: ends[1].edge ? { ...ends[1].edge, dev: undefined } : null, mac: admin ? ends[1].mac : (ends[1].mac ? MASK : null), ...(ends[1].arp ? { arp: { hostname: ends[1].arp.hostname, mac: mask(ends[1].arp.mac), macs: ends[1].arp.macs } } : {}) },
+        a: { ...ends[0], label: endLabel(qa, ends[0].label), edge: ends[0].edge ? endHost(ends[0].edge) : null, mac: admin ? ends[0].mac : (ends[0].mac ? MASK : null), ...(ends[0].arp ? { arp: { hostname: ends[0].arp.hostname, mac: mask(ends[0].arp.mac), macs: ends[0].arp.macs } } : {}) },
+        b: { ...ends[1], label: endLabel(qb, ends[1].label), edge: ends[1].edge ? endHost(ends[1].edge) : null, mac: admin ? ends[1].mac : (ends[1].mac ? MASK : null), ...(ends[1].arp ? { arp: { hostname: ends[1].arp.hostname, mac: mask(ends[1].arp.mac), macs: ends[1].arp.macs } } : {}) },
         paths: t.paths.map((p) => ({ complete: p.complete, gaps: p.gaps.map(maskGap),
           hops: p.hops.map((h) => ({ hostname: h.hostname, role: h.role, inPort: realPort(h.dev, h.inPort) ?? null, outPort: realPort(h.dev, h.outPort) ?? null, via: h.via || null, linkKind: h.linkKind || null })) })),
         ...(t.bSide ? { bSide: t.bSide.map((h) => ({ hostname: h.hostname, role: h.role, inPort: realPort(h.dev, h.inPort) ?? null, outPort: realPort(h.dev, h.outPort) ?? null })) } : {}),
@@ -200,7 +214,7 @@ export function registerCvpPath(api) {
     const admin = isAdminReq(req);
     const m = await l3store.l3Meta();
     if (m.unavailable) return res.status(503).json({ ok: false, reason: '경로 표 DB 를 열지 못했습니다.' });
-    const nameOf = (r) => r.hostname || (admin || !MAC_LIKE.test(String(r.key)) ? r.key : '(이름 없는 장비)');
+    const nameOf = (r) => (!admin && nameFromMacKey(r.hostname, r.key) ? NAMELESS : (r.hostname || r.key));
     const rows = m.rows.filter(own).map((r) => ({ hostname: nameOf(r), cvpId: r.cvpId, at: r.at, failAt: r.failAt, n: r.n, truncated: r.truncated, seenAt: r.seenAt }));
     res.json({ ok: true, rows, devices: rows.length, routes: rows.filter((r) => r.at.routes != null).length, arp: rows.filter((r) => r.at.arp != null).length, ips: rows.filter((r) => r.at.ips != null).length });
   });

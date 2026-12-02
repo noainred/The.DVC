@@ -319,6 +319,9 @@ function addNetTables(conn) {
       snap_id INTEGER NOT NULL, agent TEXT NOT NULL, cvp_id TEXT NOT NULL, device_key TEXT NOT NULL, body BLOB NOT NULL,
       PRIMARY KEY (snap_id, agent, cvp_id, device_key));
     CREATE TABLE IF NOT EXISTS cvp_kv (k TEXT PRIMARY KEY, v TEXT);`);
+  // v3.65 개발 중(브랜치 판 2096c3b7b ~ c0102541f)에만 만든 MAC 키 기록 표 — 반증 3차 뒤 색인 없이 모양으로 가리는 구조로 바꿔 쓰지 않는다(cvp/keyMask.js 머리말).
+  //   그 판을 돌린 DB 에 남은 표 · 표지를 지운다(남겨 둬도 쓰지 않지만 옛 구조가 다음 판의 새 표와 이름이 겹치지 않게 — 반증 3차 T1).
+  try { conn.exec("DROP TABLE IF EXISTS mac_key_seen; DELETE FROM cvp_kv WHERE k IN ('mac_key_seen_v1', 'mac_key_seen_v2')"); } catch { /* best effort */ }
   // v3.47 개발 중 만든 port_firstseen(seed 열 없음)을 맞춘다 — 릴리스된 판에는 없던 표라 빈 열 추가만.
   try { if (!conn.prepare('PRAGMA table_info(port_firstseen)').all().some((c) => c.name === 'seed')) conn.exec('ALTER TABLE port_firstseen ADD COLUMN seed INTEGER NOT NULL DEFAULT 0'); } catch { /* 표가 없으면 위 CREATE 가 만든다 */ }
 }
