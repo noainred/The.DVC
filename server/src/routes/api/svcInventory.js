@@ -38,7 +38,7 @@ import { idOf } from '../../bmusage/targets.js';
 import { loadBmUsageSettings } from '../../bmusage/settings.js';
 import { latestUsage } from '../../bmusage/db.js';
 import { vmRefOf, vmTagsOf, tagsPartialOf, tagVmKnown } from '../../tags/analyze.js';
-import { bareosClass } from '../../bareos/vmView.js';   // 8차 보강 D1: 백업 칸 판정 코어 하나(Bareos 화면과 같은 분류)
+import { bareosClass, bareosVmView } from '../../bareos/vmView.js';   // 8차 보강 D1: 백업 칸 판정 코어 하나(Bareos 화면과 같은 분류)
 import { buildInventory, hostKeyOf } from '../../servicemap/build.js';
 import { bmFolderMatches } from '../../servicemap/resolve.js';
 import { CORP_OPS, FLEET_OPS } from '../../servicemap/ops.js';
@@ -276,11 +276,11 @@ async function gatherNowInner(snap, tagCategory) {
   const sourceErrors = [];
   const now = Date.now();
   const [{ getFleetInventory, fleetKeySources }, { loadRegistry }, { getInventory }, { allRemoteServers }, edgeUsage, { attributeBareMetalFromSnap },
-    { unreadVcenterReasons }, { getEdgeFleetServers, UNREADABLE_HOLD_MS }, { listScanRanges, scanRangesLoadError }, pf, bareosReg, { bareosVmView }, { datacenterOfVcenter }, { getCollectorStatus, remotePowerEntries, REMOTE_FRESH_MS }, { loadCollectors }, { loadFleetTags, fleetTagsLoadError }, { fleetAssignLoadError }] = await Promise.all([
+    { unreadVcenterReasons }, { getEdgeFleetServers, UNREADABLE_HOLD_MS }, { listScanRanges, scanRangesLoadError }, pf, bareosReg, { datacenterOfVcenter }, { getCollectorStatus, remotePowerEntries, REMOTE_FRESH_MS }, { loadCollectors }, { loadFleetTags, fleetTagsLoadError }, { fleetAssignLoadError }] = await Promise.all([
     import('../../insights/fleetInventory.js'), import('../../idrac/registry.js'), import('../../idrac/invCache.js'),
     import('../../collector/remoteInventory.js'), import('../../central/bmUsageEdgePull.js'), import('../../idrac/corpAttribution.js'),
     import('../../metrics/unreadVcenters.js'), import('../../central/fleet.js'), import('../../idrac/scanRanges.js'),
-    Promise.all([import('../../partfault/db.js'), import('../../partfault/settings.js')]), import('../../bareos/registry.js'), import('../../bareos/vmView.js'),
+    Promise.all([import('../../partfault/db.js'), import('../../partfault/settings.js')]), import('../../bareos/registry.js'),
     import('../../datacenter/store.js'), import('../../collector/state.js'), import('../../collector/registry.js'), import('../../insights/fleetTags.js'),
     import('../../insights/fleetAssign.js'),
   ]);
