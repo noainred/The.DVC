@@ -3,6 +3,7 @@ import React, { useEffect, useState } from 'react';
 import { fetchJson, HttpError, dispositionName } from '../../api.js';
 import { numOrNull } from '../../numOrNull.js'; // v2.727(C-01)
 import { fmtW, fmtWh } from '../../util/fmt.js';
+import { pressable } from '../../components/pressable.js';   // 서비스 인벤토리 8차 보강 W9: 누르는 KPI 카드의 키보드 접근
 
 
 
@@ -78,8 +79,9 @@ export function fmtTrendTick(ts, days) {
 }
 
 export function Card({ label, value, meta, accent, onClick, active }) {
+  // 누르는 카드는 키보드로도(Tab · Enter · Space — components/pressable.js · 서비스 인벤토리 8차 보강 W9). 장식 카드(onClick 없음)는 그대로.
   return (
-    <div className="card kpi" onClick={onClick}
+    <div className="card kpi" {...pressable(onClick)} aria-pressed={onClick && active !== undefined ? !!active : undefined}
       style={{ ...(onClick ? { cursor: 'pointer' } : {}), ...(active ? { border: '1px solid var(--accent,#2563eb)', boxShadow: '0 0 0 1px var(--accent,#2563eb)' } : {}) }}
       title={onClick ? '클릭하여 필터' : undefined}>
       <div className="label">{label}</div>

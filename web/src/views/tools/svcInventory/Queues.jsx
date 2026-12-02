@@ -485,7 +485,7 @@ function BmRuleAdd({ corp, folders, svcs, nameOf, op, busy, onDone }) {
 }
 
 /** 소속 규칙 탭 — 판정 순서 + 이 법인의 규칙·별칭·이름 규칙 · 태그 켜기 · (전체 범위 관리자) 태그 카테고리. */
-export function RulesView({ corp, corpRow, servicesOf, writable, op, busy, canFleet, tagCategory, corpName }) {
+export function RulesView({ corp, corpRow, servicesOf, writable, op, busy, canFleet, tagCategory, corpName, bmUnread = false }) {
   const [f, setF] = useState({ prefix: '', svc: '', match: 'prefix', nv: '', nsvc: '', cat: tagCategory || '' });
   // 추가 입력칸은 '＋ 폴더 규칙'·'＋ 이름 규칙' 을 눌렀을 때만 연다(예약 2) · 행의 '대상 바꾸기' 는 한 행씩(예약 1-d — 지우고 다시 넣는 사이에 소속이 비지 않게 한 연산)
   const [adding, setAdding] = useState('');            // '' | 'folder' | 'name'
@@ -560,7 +560,7 @@ export function RulesView({ corp, corpRow, servicesOf, writable, op, busy, canFl
                   <div className="flex wrap gap">
                     <button type="button" className="logout-btn" style={btn} disabled={!svcs.length} title={svcs.length ? undefined : '먼저 이 법인에 서비스를 만드십시오'} onClick={() => setAdding('folder')}>＋ 폴더 규칙</button>
                     <button type="button" className="logout-btn" style={btn} disabled={!svcs.length} title={svcs.length ? undefined : '먼저 이 법인에 서비스를 만드십시오'} onClick={() => setAdding('name')}>＋ 이름 규칙</button>
-                    <button type="button" className="logout-btn" style={btn} disabled={!svcs.length || !(corpRow?.bmFolders || []).length} title={corpRow?.bmFoldersDenied ? '물리서버 폴더(Bare Metal Server) 도구 권한이 없습니다' : !(corpRow?.bmFolders || []).length ? '이 법인에 물리서버 폴더가 없습니다(특수 기능 › Bare Metal Server)' : svcs.length ? undefined : '먼저 이 법인에 서비스를 만드십시오'} onClick={() => setAdding('bm')}>＋ 물리서버 폴더 규칙</button>
+                    <button type="button" className="logout-btn" style={btn} disabled={!svcs.length || !(corpRow?.bmFolders || []).length} title={corpRow?.bmFoldersDenied ? '물리서버 폴더(Bare Metal Server) 도구 권한이 없습니다' : bmUnread ? '물리서버 폴더 저장소를 읽지 못해 이 법인의 폴더 목록을 모릅니다(특수 기능 › Bare Metal Server)' : !(corpRow?.bmFolders || []).length ? '이 법인에 물리서버 폴더가 없습니다(특수 기능 › Bare Metal Server)' : svcs.length ? undefined : '먼저 이 법인에 서비스를 만드십시오'} onClick={() => setAdding('bm')}>＋ 물리서버 폴더 규칙</button>
                   </div>
                 ) : null}
                 {adding === 'folder' ? (
