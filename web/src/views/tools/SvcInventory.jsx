@@ -193,6 +193,7 @@ export default function SvcInventory() {
         </div>
       </div>
       {note ? <div className="card" style={{ padding: '8px 12px', borderLeft: `3px solid ${note.warn ? 'var(--amber)' : note.ok ? 'var(--green)' : 'var(--red)'}`, fontSize: 13 }}>{note.ok && !note.warn ? '✓ ' : '⚠ '}{note.text}</div> : null}
+      {d.meta?.bmFoldersUnread ? <div className="card" style={{ padding: '8px 12px', borderLeft: '3px solid var(--amber)', fontSize: 13 }}>⚠ 물리서버 폴더 저장소를 읽지 못해 물리서버 폴더 규칙을 지금 판정에 쓰지 못합니다 — 그 규칙이 있는 법인의 베어메탈은 ‘확인 안 됨’ 으로 표시하고, 그 동안 불필요한 고정 · 드리프트로 묻지 않습니다(물리서버 폴더 화면에서 복원).</div> : null}
       {d.meta?.unreadCorps?.length ? <div className="card" style={{ padding: '8px 12px', borderLeft: '3px solid var(--amber)', fontSize: 13 }}>⚠ 지금 읽지 못하는 법인 {d.meta.unreadCorps.length}곳({d.meta.unreadCorps.slice(0, 5).map(corpName).join(', ')}) — 그 법인의 사용률은 지금 값이 아니라 ‘오래됨’ 으로 빠지고, 그 법인의 고정은 유령으로 보지 않습니다(판정 보류).</div> : null}
 
       {axis === 'svc' ? (
@@ -425,7 +426,7 @@ function OrphanBar({ corp, corpName, canFleet, busy, op, onPurged }) {
         }}>법인 항목 정리…</button>
       ) : (
         <>
-          <span>서비스 {c.services} · 폴더 {c.folders} · 폴더 규칙 {c.folderRules} · 별칭 {c.aliases} · 이름 규칙 {c.nameRules} · 고정 {c.pins} 를 지웁니다. 되돌릴 수 없습니다(서비스·규칙은 설정 변경 백업에 남고, 고정은 남지 않을 수 있습니다).</span>
+          <span>서비스 {c.services} · 폴더 {c.folders} · 폴더 규칙 {c.folderRules} · 별칭 {c.aliases} · 이름 규칙 {c.nameRules}{c.bmFolderRules != null ? ` · 물리서버 폴더 규칙 ${c.bmFolderRules}` : ''} · 고정 {c.pins} 를 지웁니다. 되돌릴 수 없습니다(서비스·규칙은 설정 변경 백업에 남고, 고정은 남지 않을 수 있습니다).</span>
           <button type="button" className="logout-btn" style={{ ...btn, color: 'var(--red)' }} disabled={busy || plan.corp !== corp} onClick={async () => { const r = await op({ op: 'corp.purge', corp, expect: plan.counts }, `${corpName(corp)} 의 법인 항목을 정리했습니다.`); if (r) onPurged(); }}>지우기</button>
           <button type="button" className="logout-btn" style={btn} disabled={busy} onClick={() => setPlan(null)}>취소</button>
         </>

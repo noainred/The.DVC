@@ -78,10 +78,11 @@ function finishStat(st, hostByKey) {
  *          corpNames:Map, scanEntries?:Map, adminView?:boolean, queueMembers?:object[]|null}} input
  *   queueMembers — members 와 같은 구성원을 큐에 실을 순서로 준 것(없으면 members 순서). 판정 · 집계에는 쓰지 않는다.
  */
-export function buildInventory({ members = [], map, pins = {}, hostByKey = new Map(), allowed = null, unreadCorps = new Set(), bmBlocked = false, bmHeldKeys = null, uuidUnreadCorps = new Set(), corpHold = new Map(), snapInitial = false, corpNames = new Map(), scanEntries = new Map(), adminView = true, knownCorps = null, bmFolderOf = null, queueMembers = null } = {}) {
+export function buildInventory({ members = [], map, pins = {}, hostByKey = new Map(), allowed = null, unreadCorps = new Set(), bmBlocked = false, bmHeldKeys = null, uuidUnreadCorps = new Set(), corpHold = new Map(), snapInitial = false, corpNames = new Map(), scanEntries = new Map(), adminView = true, knownCorps = null, bmFolderOf = null, bmFolderUnread = false, queueMembers = null } = {}) {
   const idx = buildIndex(map);
   // bmFolderOf(v2.987): 베어메탈 키 → 물리서버 폴더 경로(미분류 '' · 모름 undefined). 없으면(null) 물리서버 폴더 규칙을 건너뛴다.
-  const ctx = { tagCategory: map?.settings?.tagCategory || '', bmFolderOf };
+  // bmFolderUnread(8차 F1): 물리서버 폴더 저장소를 못 읽음 — 그 규칙이 있는 법인의 베어메탈 판정은 '확인 안 됨'(resolve.js).
+  const ctx = { tagCategory: map?.settings?.tagCategory || '', bmFolderOf, bmFolderUnread };
   const inScope = (vc) => (allowed ? !!vc && allowed.has(vc) : true);
   const resolved = new Map();          // key → r (전 구성원 — 유령 판정은 범위와 무관한 전체 집합으로)
   for (const m of members) resolved.set(m.key, resolveMember(m, idx, ctx, pins));

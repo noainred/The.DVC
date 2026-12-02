@@ -559,7 +559,7 @@ export function RulesView({ corp, corpRow, servicesOf, writable, op, busy, canFl
                   <div className="flex wrap gap">
                     <button type="button" className="logout-btn" style={btn} disabled={!svcs.length} title={svcs.length ? undefined : '먼저 이 법인에 서비스를 만드십시오'} onClick={() => setAdding('folder')}>＋ 폴더 규칙</button>
                     <button type="button" className="logout-btn" style={btn} disabled={!svcs.length} title={svcs.length ? undefined : '먼저 이 법인에 서비스를 만드십시오'} onClick={() => setAdding('name')}>＋ 이름 규칙</button>
-                    <button type="button" className="logout-btn" style={btn} disabled={!svcs.length || !(corpRow?.bmFolders || []).length} title={!(corpRow?.bmFolders || []).length ? '이 법인에 물리서버 폴더가 없습니다(특수 기능 › Bare Metal Server)' : svcs.length ? undefined : '먼저 이 법인에 서비스를 만드십시오'} onClick={() => setAdding('bm')}>＋ 물리서버 폴더 규칙</button>
+                    <button type="button" className="logout-btn" style={btn} disabled={!svcs.length || !(corpRow?.bmFolders || []).length} title={corpRow?.bmFoldersDenied ? '물리서버 폴더(Bare Metal Server) 도구 권한이 없습니다' : !(corpRow?.bmFolders || []).length ? '이 법인에 물리서버 폴더가 없습니다(특수 기능 › Bare Metal Server)' : svcs.length ? undefined : '먼저 이 법인에 서비스를 만드십시오'} onClick={() => setAdding('bm')}>＋ 물리서버 폴더 규칙</button>
                   </div>
                 ) : null}
                 {adding === 'folder' ? (

@@ -50,15 +50,13 @@
 - **입력 다시 읽기**(`?fresh=1`): 쓰기 계정 · 프로세스당 `FRESH_MIN_MS` 한 번(429 + `waitSec`·`agoSec` — 상한은 포탈 전체에 하나라 다른 사용자가 읽은 입력은 일반 새로고침으로 받는다) —
   화면은 `meta.limits.freshMinMs` 로 안내하고(숫자를 박지 않는다) 진행 중·상한 동안 버튼을 잠근다. fresh 는 **재시도하지 않는다**(429 를 일시 오류로 다시 물으면 늦게 와 문구를 덮는다).
   `_gather` 를 비우지 말고 `_inputRev` 만 올린다 — gather 가 같은 스냅샷의 진행 중 수집 뒤에 잇는다(2차 반증 4: 비우면 수집이 두 벌 겹쳐 돈다).
-- **스캔 엔트리 id 는 세 경로**: 등록부 `scanRangeId` · 엣지 push(`fleetPush` → `central/fleet.js` — 필드 없음 = null) · 수집 서버 pull(`collector/agent.js buildExport` →
-  `remoteInventory.js SERVER_STR_KEYS` — 필드 없음 = 구버전). 판정은 `scanInfoOf` 하나(모르는 엔트리 · 구버전 · **못 받음(not-reported)** · 수동 등록을 나눈다 — R6·R18).
-  엣지·수집 서버 출처인데 그 서버 기록이 없으면 '못 받음' 이지 수동 등록이 아니다(2차 반증 1). 수집 서버 경로가 id 를 주지 않으면 같은 서비스 태그의 엣지 push 값을 쓴다(값이 갈리면 쓰지 않는다 — 2차 반증 5).
-  v2.901(점검 E4 · E5): 엣지 push 의 **등록부 밖 장치(OME · 수집 서버 경유 — 중앙 fleet `edgeSource`)** 의 빈 scanRangeId 도 '못 받음'(`edgeScanReportable`) · 태그 폴백은
-  그 엔트리의 DataCenter 가 서버 법인의 DataCenter 와 같을 때만(모르거나 중앙에 없는 엔트리면 쓰지 않는다 · 빈 값은 그대로).
+- **스캔 엔트리 id 는 세 경로**(등록부 · 엣지 push · 수집 서버 pull) — 판정은 `scanInfoOf` 하나(모르는 엔트리 · 구버전 · 못 받음 · 수동 등록). 상세 규칙은 `docs/design/service-map/README.md` '폴더 규칙 상세'(8차에 옮김).
 - **법인 귀속 없음은 이유별**(R18 둘째 절): 귀속 판정 오류 · 서비스 태그가 두 법인에 걸려 보류(`buildVcIndex.conflictTags`) · 어느 규칙에도 맞지 않음. 묶음 키 `nocorp|<이유>`.
 - **트리 '(법인 미지정)'** 은 `members?nocorp=1`·`queues?nocorp=1`(빈 `corp` 는 '조건 없음' 이라 전 법인이 나왔다 — 6차 6). 범위 계정 큐 `mismatch` 는 범위 밖 `pinCorp`·서비스 id 를 비운다(6차 5).
 - **수정 연산**(예약 버그 수정): `folder.rename`(마지막 단계 이름만 · 하위 경로 함께 · 있는 이름이면 409) · `folder.remove`(`moveUp` = 한 단계 걷어 냄 · `expect` 다르면 409) ·
   `rule/alias/namerule.update`(대상 서비스만 — 지우고 다시 넣는 사이 소속이 비지 않게) · 전역 `global.update/remove`(화면은 전체 범위 관리자만). 쓰기 결과가 0건이면 화면이 성공 문구 대신 경고(`writeResultNote`).
 - **구성원 조회 `members?global=<id>`** 는 corp 없이도 범위 안 전 법인을 준다(화면 '전 법인 구성원 모두 보기'). 영향 호스트의 '함께 떠받치는 서비스' 에서는 **그 전역 서비스의 법인 서비스 id 를 모두** 뺀다(`svc` 만 빼면 자기 자신이 뜬다 — v2.887~v2.890 결함).
 - **라우트(`routes/api/svcInventory.js`)·이 폴더를 고치면 커밋 전에 `node scripts/api-doc.mjs` · `node scripts/arch-doc.mjs`** — 줄 번호가 바뀌어 `apiDoc2563`·`audit2613h` 가 깨진다(v2.887·v2.890 두 번 전량 verify 에서 처음 잡혔다).
-- 회귀: `server/test/svcInventory2887.test.js` · `svcInventoryReview5{,b,c,d}.test.js`(5차 1~4차 — c 는 판정 순서 변이 13종) · `svcInventoryReview6{,b}.test.js`(6차 · 변이 32/32) · `svcInventoryReview7.test.js`(7차 · 변이 13/13) · `bmFolders2987.test.js`(물리서버 폴더 규칙) · 웹 `svcInventoryText.test.js`. 회차별 상세는 각 테스트 머리 주석.
+- **8차**: 윗 순위 입력을 못 읽고 아래 순위로 정한 판정(VM 태그 null + 이름 규칙 · 물리서버 폴더 저장소 못 읽음 + 그 규칙 있는 법인)은 `unchecked` — 드리프트 · 불필요한 고정이 아니고 그 지우기 · 고정 유지는 409(메인 `meta.bmFoldersUnread`).
+  가린 판본 키는 `keyMask(admin, hide)` 하나(범위 'bm' · 비관리자 'fl' — fl: 은 주소 sha1) · 물리서버 폴더 경로 · 규칙 만들기는 `bm-folders` 도구 접근 · mock 이 아니면 데모 표지 항목을 걷어 낸다(`purgeSvcInvDemoIfLive`).
+- 회귀: `server/test/svcInventory2887.test.js` · `svcInventoryReview{5,5b,5c,5d,6,6b,7,8}.test.js`(회차별 — 5c 판정 순서 변이) · `bmFolders2987.test.js` · 웹 `svcInventoryText.test.js`. 상세는 각 테스트 머리 주석.

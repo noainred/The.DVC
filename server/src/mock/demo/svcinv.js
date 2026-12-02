@@ -17,7 +17,7 @@
 import { isMockMode } from './flags.js';
 import { demoBareMetalSpecs } from './idrac.js';
 import { isMockVcenter } from '../generator.js';
-import { peekMap, peekPins, storeLoadError, mutateMap, mutatePins } from '../../servicemap/store.js';
+import { peekMap, peekPins, storeLoadError, storeRev, mutateMap, mutatePins } from '../../servicemap/store.js';
 
 const DAY = 86_400_000;
 
@@ -155,4 +155,73 @@ export function ensureSvcInvDemo(snapshot, { vmKeyOf } = {}) {
   _last = { seeded: true, corps: vcs.length, globals: usedGlobals.size, pins: pr.ok ? Object.keys(pins).length : 0 };
   console.log(`[mock] 서비스 인벤토리 데모: 법인 ${vcs.length}곳 · 전역 서비스 ${usedGlobals.size}개 · 고정 ${_last.pins}건`);
   return _last;
+}
+
+/**
+ * 8차 F2 — **mock 이 아닐 때(live · auto) 데모 항목을 걷어 낸다**(재현: mock 으로 둘러본 뒤 live 로 바꾸면 데모 전역 15 · 법인 20 · 고정 18 · 태그 카테고리
+ * 'Owner-Team' 이 운영 저장소에 남아, 실제 vCenter id 가 목 id 와 같으면 실제 VM 이 데모 서비스로 판정됐다). svcmon 데모가 live 에서 데모 대상을
+ * 건너뛰는 것(v2.719 R1-01)과 같은 원칙 — 서비스 인벤토리는 저장소가 하나라 건너뛰는 대신 표지로 골라 지운다. 사람이 만든 것은 남긴다:
+ *  · 데모 서비스(id 's_demo_') 와 그것을 가리키는 규칙 · 별칭 · 이름 규칙 · 물리서버 폴더 규칙 · 고정
+ *  · 데모 고정(by 'demo')
+ *  · 데모 전역(id DEMO_GLOBALS) — **사람이 만든 서비스가 연결해 쓰고 있으면 남긴다**(데모 카탈로그를 실제로 쓰기 시작했을 수 있다)
+ *  · 데모 서비스가 있었고 걷어 낸 뒤 서비스 · 규칙이 하나도 없는 법인 항목(폴더는 데모 폴더뿐일 때)
+ *  · 태그 카테고리 'Owner-Team' — 남은 법인 중 태그를 켠 곳이 없을 때만
+ * 저장소 세대마다 한 번 본다(표지가 없으면 바로 끝 — 고정 5만 건 훑기는 세대당 1회). 쓰기는 mutate* 하나씩(설정 변경 백업에 남는다).
+ */
+const DEMO_GLOBAL_IDS = new Set(DEMO_GLOBALS.map((g) => g.id));
+const isDemoSvcId = (id) => typeof id === 'string' && id.startsWith('s_demo_');
+let _purgeRev = '';
+let _lastPurge = null;
+export function svcInvDemoPurgeStatus() { return _lastPurge; }
+export function _resetSvcInvDemoPurgeForTest() { _purgeRev = ''; _lastPurge = null; }
+export function purgeSvcInvDemoIfLive({ mock = isMockMode() } = {}) {
+  if (mock || storeLoadError()) return null;
+  const rev = storeRev();
+  if (rev === _purgeRev) return null;
+  const map = peekMap(); const pins = peekPins() || {};
+  const hasMap = (map.globals || []).some((g) => DEMO_GLOBAL_IDS.has(g?.id)) || Object.values(map.corps || {}).some((c) => (c?.services || []).some((x) => isDemoSvcId(x?.id)));
+  let hasPins = false;
+  for (const k in pins) { const p = pins[k]; if (p?.by === 'demo' || isDemoSvcId(p?.serviceId)) { hasPins = true; break; } }
+  if (!hasMap && !hasPins) { _purgeRev = rev; return null; }
+  const out = { services: 0, globals: 0, corps: 0, pins: 0, tagCategory: false };
+  const goneCorps = new Set();
+  if (hasMap) {
+    const r = mutateMap((d) => {
+      const demoFolders = new Set(FOLDERS);
+      for (const [vc, c] of Object.entries(d.corps || {})) {
+        const had = (c.services || []).filter((x) => isDemoSvcId(x.id)).length;
+        if (!had) continue;
+        out.services += had;
+        const keep = (r) => !isDemoSvcId(r?.serviceId);
+        c.services = c.services.filter((x) => !isDemoSvcId(x.id));
+        c.folderRules = (c.folderRules || []).filter(keep); c.aliases = (c.aliases || []).filter(keep);
+        c.nameRules = (c.nameRules || []).filter(keep); c.bmFolderRules = (c.bmFolderRules || []).filter(keep);
+        const empty = !c.services.length && !c.folderRules.length && !c.aliases.length && !c.nameRules.length && !c.bmFolderRules.length
+          && (c.folders || []).every((f) => demoFolders.has(f));
+        if (empty) { delete d.corps[vc]; goneCorps.add(vc); out.corps += 1; }
+      }
+      // 사람이 만든 서비스가 연결한 데모 전역은 남긴다
+      const linked = new Set(Object.values(d.corps || {}).flatMap((c) => (c.services || []).map((x) => x.globalId).filter(Boolean)));
+      const before = (d.globals || []).length;
+      d.globals = (d.globals || []).filter((g) => !DEMO_GLOBAL_IDS.has(g.id) || linked.has(g.id));
+      out.globals = before - d.globals.length;
+      if (d.settings?.tagCategory === DEMO_TAG_CATEGORY && !Object.values(d.corps || {}).some((c) => c.tagEnabled === true)) {
+        d.settings = { ...d.settings, tagCategory: '' }; out.tagCategory = true;
+      }
+      return { result: {} };
+    });
+    if (!r.ok) { _lastPurge = { error: r.error }; return _lastPurge; }
+  }
+  const pr = mutatePins((d) => {
+    for (const k of Object.keys(d.pins)) {
+      const p = d.pins[k];
+      if (p?.by === 'demo' || isDemoSvcId(p?.serviceId) || goneCorps.has(p?.corp)) { delete d.pins[k]; out.pins += 1; }
+    }
+    return {};
+  });
+  if (!pr.ok) { _lastPurge = { ...out, error: pr.error }; return _lastPurge; }
+  _purgeRev = storeRev();
+  _lastPurge = out;
+  console.warn(`[svcinv] 데이터 소스가 mock 이 아니라 데모 항목을 걷어 냈습니다 — 서비스 ${out.services} · 전역 ${out.globals} · 법인 항목 ${out.corps} · 고정 ${out.pins}${out.tagCategory ? ' · 태그 카테고리(데모)' : ''}`);
+  return out;
 }
