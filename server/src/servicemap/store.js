@@ -282,13 +282,14 @@ export function mutatePins(fn) {
   const next = draft.pins === undefined || !isObj(draft.pins) ? {} : (Object.isFrozen(draft.pins) ? { ...draft.pins } : draft.pins);
   // 바뀐 키(새로 넣었거나 다른 객체로 바뀐 키)만 정리한다. 지운 키는 next 에 없으므로 할 일이 없다. 바뀌지 않은 항목은 이미 정리·동결된 지금 값이다.
   const keys = Object.keys(next);
+  let count = keys.length;   // 8차 보강 C8(4축 F2): 개수는 한 번 센 목록에서 — 5만 건 Object.keys 를 두 번 돌지 않는다(약 9ms)
   for (const k of keys) {
     const v = next[k];
     if (v === prev[k]) continue;
     const o = normalizePin(k, v);
-    if (o) next[k] = Object.freeze(o); else delete next[k];
+    if (o) next[k] = Object.freeze(o); else { delete next[k]; count -= 1; }
   }
-  if (Object.keys(next).length > LIMITS.pins) return { ok: false, status: 400, error: `고정은 최대 ${LIMITS.pins}건입니다` };
+  if (count > LIMITS.pins) return { ok: false, status: 400, error: `고정은 최대 ${LIMITS.pins}건입니다` };
   S.pins = Object.freeze({ rev: (S.pins.rev || 0) + 1, pins: Object.freeze(next) });
   S.dirtyPins = true; schedule();
   return { ok: true, result: r.result };

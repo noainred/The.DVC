@@ -39,7 +39,8 @@ import { loadBmUsageSettings } from '../../bmusage/settings.js';
 import { latestUsage } from '../../bmusage/db.js';
 import { vmRefOf, vmTagsOf, tagsPartialOf, tagVmKnown } from '../../tags/analyze.js';
 import { bareosClass, bareosVmView } from '../../bareos/vmView.js';   // 8차 보강 D1: 백업 칸 판정 코어 하나(Bareos 화면과 같은 분류)
-import { buildInventory, hostKeyOf } from '../../servicemap/build.js';
+import { buildInventoryAsync, buildCoreAsync, hostKeyOf } from '../../servicemap/build.js';
+import { createYielder } from '../../util/timeSlice.js';   // 8차 보강 C5: 판정 · 집계는 15ms 조각으로 양보
 import { bmFolderMatches } from '../../servicemap/resolve.js';
 import { CORP_OPS, FLEET_OPS } from '../../servicemap/ops.js';
 import { getMap, getPins, peekMap, peekPins, storeRev, storeLoadError, storeSaveError, unsafeCorpId, mutateMap, mutatePins, flushStore, resetCorrupt, LIMITS, cleanFolderPath, pinFor, pinEntries, withPin, withoutPin, setPinRec } from '../../servicemap/store.js';
@@ -369,7 +370,10 @@ async function gatherNowInner(snap, tagCategory) {
   // ── VM 구성원 ──
   const tagInvOf = new Map(vcenters.map((v) => [t(v.id), v.tagInv || null]));
   const members = [];
+  const gy = createYielder(15);   // 8차 보강 C9(4축 F8): 입력 수집도 15ms 조각으로 양보(새 세대마다 45~55ms · 콜드 190~275ms 단일 블록이었다)
+  let gTick = 0;
   for (const vm of snap?.vms || []) {
+    if ((++gTick & 511) === 0) await gy();
     if (!vm || vm.template) continue;
     const vc = t(vm.vcenterId);
     const { key, keyKind } = vmKeyOf(vm);
@@ -399,6 +403,7 @@ async function gatherNowInner(snap, tagCategory) {
 
   // ── 베어메탈 구성원(통합 서버 인벤토리 분류 + 법인 귀속 규칙 — 4차 반증 2) + 사용률(법인별 사용량과 같은 판정) ──
   // 8차 보강 A3: 분류가 던지면 베어메탈 목록이 통째로 빈다 — 그 동안 베어메탈 고정 · 등록은 '없어짐' 이 아니라 판정 보류(아래 bmBlocked · fail-closed)
+  await gy();
   let fleetFailed = '';
   const fleet = await getFleetInventory(snap).catch((e) => { fleetFailed = String(e?.message || e).slice(0, 200); sourceErrors.push(`분류: ${fleetFailed}`); return { bareMetal: [], virtualizationHosts: [] }; });
   const attr = attributeBareMetalFromSnap(fleet.bareMetal || [], snap);
@@ -438,7 +443,9 @@ async function gatherNowInner(snap, tagCategory) {
   const dcOfServer = (b) => { if (t(b?.datacenterId)) return t(b.datacenterId); try { return t(datacenterOfVcenter(t(b?.vcenterId))); } catch { return ''; } };
   const seenBm = new Set();
   const assignUnread = (() => { try { return !!fleetAssignLoadError(); } catch { return true; } })();   // 8차 보강 D8
+  await gy();
   for (const b of attr.bareMetal || []) {
+    if ((++gTick & 255) === 0) await gy();
     if (!b || typeof b !== 'object') continue;
     const vc = t(b.vcenterId);
     const { key, keyKind } = bmKeyOf(b);
@@ -593,33 +600,61 @@ export function bmFolderMapOf(members = []) {
  * 판정·집계 결과 memo(5차 검토 M10/R5 — 실측: 6,500 구성원 buildInventory 중앙값 77ms 를 구성원·큐·후보·CSV 요청마다 되풀이했고,
  * 쓰기 한 번에 화면이 3요청을 보냈다). 키 = 스냅샷 세대 · 저장소 rev · 입력 세대(gather 시각 · inputRev) · 알려진 법인 · 범위 · 관리자 판본.
  * '세대가 바뀌면 무엇이 지워지는가': 키의 어느 값이 바뀌어도 새 키다 — 쓰기(rev) · 새 스냅샷 · 입력 다시 읽기 · 라벨 변경 · vCenter 등록부 변경.
- * TTL 12초 · 최대 4개(범위가 다른 계정 몇 명). 결과는 동결 참조를 품으므로 호출부는 고치지 않는다.
+ * 결과는 동결 참조를 품으므로 호출부는 고치지 않는다.
+ * 8차 보강 C1 · C4 · C5(5축 4축 F1 — 실측: 판본마다 판정을 다시 해 80~300ms 단일 블록 · 4개 FIFO 라 판본 6개가 번갈아 오면 18/18 miss):
+ *   ① 판정 core(색인 · resolveMember — 판본과 무관)는 판본 밖 키로 한 번(`_coreMemo`) ② 판본 memo 는 최근 사용 순(LRU) 8개
+ *   ③ 진행 중인 계산을 같은 키의 요청이 함께 기다린다(양보가 생겨 동시 요청이 두 번 계산하지 않게) ④ 계산은 15ms 조각으로 양보한다(createYielder).
  */
 const INV_MEMO_MS = 12_000;
-const INV_MEMO_MAX = 4;
-const _invMemo = new Map();
-const _invStats = { hits: 0, misses: 0 };
-export function _invMemoStats() { return { ..._invStats, size: _invMemo.size }; }
+const QUEUE_SHOW = 500;   // 8차 보강 C6: 드리프트 · 불일치 큐에 싣는 앞 N건(전체 수는 따로)
+const _queueOrder = new WeakMap();   // inv(판본 memo 결과) → 보이는 키 순 유령 · 보류(판본마다 한 번)
+const _queueOrderStats = { sorts: 0 };
+export function _queueOrderStatsForTest() { return { ..._queueOrderStats }; }
+const INV_MEMO_MAX = 8;
+const CORE_MEMO_MAX = 2;   // 백스톱 — 세대 축출(gen = core 키)로 실제로는 지금 세대 한 칸만 남는다
+const _invMemo = new Map();    // key → { at, p(Promise<{inv, members, bmUnread}>) } — 최근 사용이 뒤
+const _coreMemo = new Map();   // coreKey → { at, p(Promise<{idx, resolved, bmf}>) }
+const _invStats = { hits: 0, misses: 0, coreHits: 0, coreMisses: 0 };
+export function _invMemoStats() { return { ..._invStats, size: _invMemo.size, coreSize: _coreMemo.size }; }
+/**
+ * 최근 사용 순 memo 한 칸(진행 중 약속을 같이 기다린다 · 실패하면 지운다 · TTL · 상한).
+ * gen — 키의 세대(판정 core 키 = 스냅샷 세대 · 저장소 rev · 입력 세대): 새 세대를 넣을 때 다른 세대 항목을 버린다(쓰기 뒤 옛 rev 판정 —
+ *   전형 규모 한 칸 약 12MB — 이 상한 8개까지 남아 힙이 +92MB 였다. 진행 중인 계산은 그 약속을 기다리는 요청이 그대로 받는다).
+ */
+function memoTake(map, key, max, now, make, stats, hitName, missName, gen = null) {
+  for (const [k, v] of map) if (now - v.at >= INV_MEMO_MS || (gen != null && v.gen !== gen)) map.delete(k);
+  const hit = map.get(key);
+  if (hit) { map.delete(key); map.set(key, hit); stats[hitName] += 1; return hit.p; }   // 최근 사용으로 옮긴다
+  stats[missName] += 1;
+  const p = make();
+  map.set(key, { at: now, p, gen });
+  p.catch(() => { if (map.get(key)?.p === p) map.delete(key); });
+  while (map.size > max) map.delete(map.keys().next().value);
+  return p;
+}
 async function inventoryFor(req, snap) {
   const st = loadState();
   const g = await gather(snap, st.map.settings.tagCategory || '');
   const allowed = scopedVcenterIds(req.user, snap);
   const admin = isAdminDetailUser(req.user);
   const known = knownCorpsOf(snap);
-  const key = [snap?.generatedAt || 0, st.rev, st.bmRev, g.at, _inputRev, known ? `k${scopeSig(known)}` : '-', scopeSig(allowed), admin ? 'a' : 'u'].join('|');
+  const coreKey = [snap?.generatedAt || 0, st.rev, st.bmRev, g.at, _inputRev].join('|');
+  const key = [coreKey, known ? `k${scopeSig(known)}` : '-', scopeSig(allowed), admin ? 'a' : 'u'].join('|');
   const now = Date.now();
-  const hit = _invMemo.get(key);
-  if (hit && now - hit.at < INV_MEMO_MS) { _invStats.hits += 1; return { st, g, inv: hit.inv, members: hit.members, allowed, admin, bmUnread: hit.bmUnread }; }
-  _invStats.misses += 1;
-  // v2.990: 목록 · 큐에 싣는 순서 — 가린 판본은 보이는 이름 → 보이는 키(`visibleOrder`), 전체 범위 관리자는 수집 순서 그대로.
-  // 판정(resolved · 집계)은 **수집 순서 그대로** 돌린다(판본마다 판정이 달라지지 않게) — 큐를 채우는 순회만 이 순서를 쓴다(`queueMembers`).
-  const members = visibleOrder(g.members, admin, !!allowed);
-  const bmf = bmFolderMapOf(g.members);   // null = 물리서버 폴더 저장소를 못 읽음 — 그 규칙이 있는 법인의 베어메탈 판정은 '확인 안 됨'(8차 F1)
-  const inv = buildInventory({ members: g.members, queueMembers: members, map: st.map, pins: st.pins, bmFolderOf: bmf, bmFolderUnread: bmf === null, hostByKey: g.hostByKey, allowed, unreadCorps: g.unreadCorps, bmBlocked: g.bmBlocked, bmHeldKeys: g.bmHeldKeys, uuidUnreadCorps: g.uuidUnreadCorps, corpHold: g.corpHold, snapInitial: g.snapInitial, corpNames: g.corpNames, scanEntries: g.scanEntries, adminView: admin, knownCorps: known });
-  for (const [k, v] of _invMemo) if (now - v.at >= INV_MEMO_MS) _invMemo.delete(k);
-  while (_invMemo.size >= INV_MEMO_MAX) _invMemo.delete(_invMemo.keys().next().value);
-  _invMemo.set(key, { at: now, inv, members, bmUnread: bmf === null });
-  return { st, g, inv, members, allowed, admin, bmUnread: bmf === null };
+  const r = await memoTake(_invMemo, key, INV_MEMO_MAX, now, async () => {
+    // 판정 core — 판본과 무관(같은 세대 · rev 의 관리자 · 운영자 · 범위 계정이 같이 쓴다)
+    const core = await memoTake(_coreMemo, coreKey, CORE_MEMO_MAX, now, async () => {
+      const bmf = bmFolderMapOf(g.members);   // null = 물리서버 폴더 저장소를 못 읽음 — 그 규칙이 있는 법인의 베어메탈 판정은 '확인 안 됨'(8차 F1)
+      const c = await buildCoreAsync({ members: g.members, map: st.map, pins: st.pins, bmFolderOf: bmf, bmFolderUnread: bmf === null }, createYielder(15));
+      return { ...c, bmf };
+    }, _invStats, 'coreHits', 'coreMisses', coreKey);
+    // v2.990: 목록 · 큐에 싣는 순서 — 가린 판본은 보이는 이름 → 보이는 키(`visibleOrder`), 전체 범위 관리자는 수집 순서 그대로.
+    // 판정(resolved · 집계)은 **수집 순서 그대로** 돌린다(판본마다 판정이 달라지지 않게) — 큐를 채우는 순회만 이 순서를 쓴다(`queueMembers`).
+    const members = visibleOrder(g.members, admin, !!allowed);
+    const inv = await buildInventoryAsync({ members: g.members, queueMembers: members, map: st.map, pins: st.pins, core, hostByKey: g.hostByKey, allowed, unreadCorps: g.unreadCorps, bmBlocked: g.bmBlocked, bmHeldKeys: g.bmHeldKeys, uuidUnreadCorps: g.uuidUnreadCorps, corpHold: g.corpHold, snapInitial: g.snapInitial, corpNames: g.corpNames, scanEntries: g.scanEntries, adminView: admin, knownCorps: known }, createYielder(15));
+    return { inv, members, bmUnread: core.bmf === null };
+  }, _invStats, 'hits', 'misses', coreKey);
+  return { st, g, inv: r.inv, members: r.members, allowed, admin, bmUnread: r.bmUnread };
 }
 
 /**
@@ -795,6 +830,8 @@ export function registerSvcInventory(api) {
     // 8차 F3: 물리서버 폴더 경로 목록은 그 도구(bm-folders) 접근이 있는 계정에만 — 물리서버 폴더 쪽이 svcLinks 를 svc-inventory 접근으로 거르는 것과 짝. 캐시 열쇠에도 넣는다
     const bmfOk = userToolAllowed(req.user, 'bm-folders');
     const extraKey = `${scopeKey(req.user, snap)}|w${writeKeyOf(req.user, snap)}|${isAdminDetailUser(req.user) ? 'a' : 'u'}|f${bmfOk ? 1 : 0}|r${storeRev()}|b${bmfRevSafe()}|i${_inputRev}|s${storeSaveError() ? 1 : 0}`;   // s: 디스크 저장 실패 표지(8차 보강 A7 — 세대가 그대로여도 띠가 바뀐다)
+    const genKey = `r${storeRev()}.b${bmfRevSafe()}.i${_inputRev}`;   // 8차 보강 C7: 쓰기 · 입력 다시 읽기마다 옛 응답을 캐시에서 버린다(같은 세대 안에서도)
+    const compact = req.query.compact === '1';   // 8차 보강 C10 · 반증 4: 빈 집계 압축은 새 화면이 청할 때만
     await memoJson(req, res, 'svc-inventory', async (s) => {
       const { st, g, inv, allowed, bmUnread } = await inventoryFor(req, s);
       const q = inv.queues;
@@ -808,8 +845,12 @@ export function registerSvcInventory(api) {
           const bmf = bmfOk ? bmFolderPathsOf(g.members) : new Map();
           return inv.corps.map((c) => ({ ...c, writable: writableOf(req.user, s, c.vcenterId), bmFolders: bmf.get(c.vcenterId) || [], ...(bmfOk ? {} : { bmFoldersDenied: true }) }));
         })(),
-        services: inv.services, noCorp: inv.noCorp,
-        global: inv.global,
+        // 8차 보강 C10(4축 F4 — 응답 3.4MB 현실 / 9.8MB 전형, 대부분 빈 서비스의 같은 집계): 구성원이 없는 서비스 · 전역의 집계는 null 로 싣고
+        //   그 한 벌을 emptyStat 으로 한 번만 보낸다 — 화면이 받자마자 채운다(svcInventoryText.js withEmptyStats).
+        //   반증 4: 새 화면이 ?compact=1 을 보낼 때만 — 업그레이드 전에 열어 둔 탭(옛 번들)은 stat 을 가드 없이 읽어 깨졌다(응답 캐시 열쇠에 주소가 들어가 둘이 섞이지 않는다).
+        ...(compact ? { emptyStat: inv.emptyStat } : {}),
+        services: compact ? inv.services.map((x) => (x.stat === inv.emptyStat ? { ...x, stat: null } : x)) : inv.services, noCorp: inv.noCorp,
+        global: compact ? { ...inv.global, globals: inv.global.globals.map((x) => (x.stat === inv.emptyStat ? { ...x, stat: null } : x)) } : inv.global,
         queues: { unassigned: q.unassigned.reduce((a, x) => a + x.n, 0), unassignedGroups: q.unassigned.length, unmapped: q.unmapped.length, drift: q.drift.length, mismatch: new Set(mm.map((x) => x.key)).size, redundant: q.redundant.length, ghosts: q.ghosts.length, ghostsHeld: q.ghostsHeld.length, orphaned: q.orphaned.length, tagAmbiguous: q.tagAmbiguous.length, ruleOverlap: q.ruleOverlap.length, aliasPins: q.aliasPins.length, dangling: q.dangling.length },
         // 법인을 고른 화면의 탭 숫자가 KPI 와 같은 기준이 되도록 법인별로도 센다(전 법인 숫자를 법인 화면에 쓰지 않는다).
         queuesByCorp: (() => {
@@ -837,7 +878,7 @@ export function registerSvcInventory(api) {
           heldCorps: [...(g.corpHold || new Map())].filter(([v]) => !allowed || allowed.has(v)).map(([vc, why]) => ({ vc, why })),
           uncheckedBy: inv.uncheckedBy || {} },
       };
-    }, { ttlMs: 12_000, extraKey });
+    }, { ttlMs: 12_000, extraKey, genKey, dropSuperseded: true });
   });
 
   // ── 구성원 + 파생 호스트 ──
@@ -912,12 +953,16 @@ export function registerSvcInventory(api) {
       res.json({
         ok: true, rev: st.rev,
         unassigned: q.unassigned.filter(inCorp).map((x) => ({ ...x, names: mask(x.names), keys: x.keys.map((k) => pubKey(k, km)) })),
-        unmapped: q.unmapped.filter(inCorp), drift: mask(q.drift.filter(inCorp)),
+        // 8차 보강 C6(4축 F6): 드리프트 · 불일치도 다른 큐처럼 '전체 수 + 앞 QUEUE_SHOW 건'(예전: 상한 없이 2,500행 — 응답 830KB)
+        unmapped: q.unmapped.filter(inCorp), ...(() => { const l = q.drift.filter(inCorp); return { drift: mask(l.slice(0, QUEUE_SHOW)), driftN: l.length }; })(),
         // 고정이 가리키는 법인이 이 계정 범위 밖이면 그 법인 id·서비스 id 를 싣지 않는다(6차 5 — '어딘가 다른 법인에 고정돼 있다' 만)
         // 옛 키(별칭) 불일치 행의 aliasKey 도 베어메탈이면 토큰으로(R7 — fl:·st: 원문을 범위 계정에 싣지 않는다)
         // 반증 B7(법인별 고정): 범위 밖 법인의 잠든 고정은 이 법인 판정과 무관하다 — 범위 계정에는 싣지 않는다(예전: '범위 밖 법인' 행으로 법인 수가 드러났고 처리할 수 없는 행이 검토 수에 남았다)
-        mismatch: mask(q.mismatch.filter(inCorp).filter((x) => !allowed || allowed.has(x.pinCorp))).map((x) => ({ ...x, ...(x.aliasKey ? { aliasKey: pubKey(x.aliasKey, km) } : {}) }))
-          .map((x) => (allowed && !allowed.has(x.pinCorp) ? { ...x, pinCorp: '', serviceId: '', pinCorpHidden: true } : x)),
+        ...(() => {
+          const l = q.mismatch.filter(inCorp).filter((x) => !allowed || allowed.has(x.pinCorp));
+          return { mismatchN: l.length, mismatch: mask(l.slice(0, QUEUE_SHOW)).map((x) => ({ ...x, ...(x.aliasKey ? { aliasKey: pubKey(x.aliasKey, km) } : {}) }))
+            .map((x) => (allowed && !allowed.has(x.pinCorp) ? { ...x, pinCorp: '', serviceId: '', pinCorpHidden: true } : x)) };
+        })(),
         // 불필요한 고정 — 고른 법인 것만(5차 반증 R9: 예전에는 법인을 골라도 전 범위 합계였다) · 정리 버튼이 키를 쓰므로 500건까지 싣는다.
         redundant: (() => { const l = q.redundant.filter(inCorp); return { n: l.length, items: mask(l.slice(0, LIMITS.pinBatch)) }; })(),
         tagAmbiguous: (() => { const l = q.tagAmbiguous.filter(inCorp); return { n: l.length, items: mask(l.slice(0, 200)) }; })(),
@@ -929,8 +974,10 @@ export function registerSvcInventory(api) {
         // 유령·보류는 앞 GHOST_SHOW 건만 싣고 전체 개수·법인별 개수를 따로 준다(6차 8 — 실측: 상한 없이 고정 5만 건이면 응답 4.8MB). 정리 버튼은 법인별 개수로 연다.
         ...(() => {
           // 유령 · 보류는 고정 저장 순서(= 누군가 고정을 건 순서 — 관리자가 함대 순서 목록에서 한꺼번에 걸었으면 원문 순서)다 — 가린 판본은 보이는 키 순(v2.990), 자르기보다 먼저
-          const byKeyOrder = (l) => visibleKeyOrder(l, admin, hide, (x) => pubKey(x.key, km));
-          const gl = byKeyOrder(q.ghosts.filter(inCorp)); const hl = byKeyOrder(heldWithSince(q.ghostsHeld, !allowed).filter(inCorp));
+          // 8차 보강 C6: 보이는 키 순 정렬은 판본(inv)마다 한 번(유령 5만 건을 요청마다 정렬 · 토큰 계산하던 것 — 운영자 판본 43~75ms) · 법인 거르기는 순서를 지킨다
+          let ord = _queueOrder.get(inv);
+          if (!ord) { const byKeyOrder = (l) => visibleKeyOrder(l, admin, hide, (x) => pubKey(x.key, km)); ord = { ghosts: byKeyOrder(q.ghosts), held: byKeyOrder(q.ghostsHeld) }; _queueOrder.set(inv, ord); _queueOrderStats.sorts += 1; }
+          const gl = ord.ghosts.filter(inCorp); const hl = heldWithSince(ord.held, !allowed).filter(inCorp);
           const byCorp = {}; for (const x of gl) byCorp[x.corp] = (byCorp[x.corp] || 0) + 1;
           return { ghosts: maskKeyOnly(gl.slice(0, GHOST_SHOW)), ghostsN: gl.length, ghostsByCorp: byCorp, ghostsHeld: maskKeyOnly(hl.slice(0, GHOST_SHOW)), ghostsHeldN: hl.length };
         })(),

@@ -87,6 +87,17 @@ export function faultsView(f, available) {
   if (!available || !f) return null;
   return { member: n0(f.member), host: n0(f.host), unknown: n0(f.memberUnknown) + n0(f.hostUnknown), total: n0(f.member) + n0(f.host) };
 }
+/**
+ * 8차 보강 C10: 서버는 구성원이 없는 서비스 · 전역의 집계를 null 로 싣고 그 한 벌(emptyStat)을 따로 준다 — 받자마자 채워
+ * 화면의 다른 코드는 예전처럼 s.stat 을 읽는다(구버전 서버 응답은 emptyStat 이 없고 stat 이 다 차 있다 — 그대로).
+ */
+export function withEmptyStats(r) {
+  const e = r && typeof r === 'object' ? r.emptyStat : null;
+  if (!e) return r;
+  for (const s of r.services || []) if (s && s.stat == null) s.stat = e;
+  for (const g of r.global?.globals || []) if (g && g.stat == null) g.stat = e;
+  return r;
+}
 /** 백업 칸의 분류(서버 backupOf 와 같은 이름 — 8차 보강 D1: Bareos 판정 코어 그대로). */
 export const BACKUP_KINDS = Object.freeze(['ok', 'fail', 'never', 'off', 'cancel', 'none', 'unknown']);
 /** 구성원 한 대의 백업 칸 문구 · 배지 색 · 뜻(값이 없으면 null — 해당 없음 · 모름은 부르는 쪽이 그린다). */

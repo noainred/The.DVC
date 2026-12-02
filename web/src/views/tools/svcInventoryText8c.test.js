@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import { stripComments } from '../../test/_stripComments.js';
 import {
   backupView, backupFailOf, BACKUP_KINDS, BACKUP_MEMBER, BACKUP_UNKNOWN_TITLE, backupUnknownTitle, matrixCellValue, regionCell, cellUnknown, heldText,
-  partialText, allocUnknownText, uncheckedBannerText, heldCorpsText, staleAfterWrite, reloadFailText, REASON_TEXT, GROUP_TITLE, UNCHECKED_CAUSE,
+  partialText, allocUnknownText, uncheckedBannerText, heldCorpsText, staleAfterWrite, reloadFailText, withEmptyStats, REASON_TEXT, GROUP_TITLE, UNCHECKED_CAUSE,
 } from './svcInventoryText.js';
 
 const serverSrc = fs.readFileSync(new URL('../../../../server/src/routes/api/svcInventory.js', import.meta.url), 'utf8');
@@ -137,5 +137,22 @@ describe('화면 배선(소스 — 컴포넌트를 두 번 그리는 시험은 D
     expect(ui).toContain("window.matchMedia('(max-width: 1099px)')");
     const css = fs.readFileSync(new URL('../../styles.css', import.meta.url), 'utf8');
     expect(css).toMatch(/@media \(min-width: 1100px\) \{ \.svcinv-layout/);   // 위 기준 폭과 같은 값
+  });
+});
+
+describe('8차 보강 C10: 빈 집계는 null + emptyStat 한 벌 — 받자마자 채운다', () => {
+  it('서비스 · 전역의 null 집계를 emptyStat 으로 채우고, 집계가 있으면 그대로 · emptyStat 이 없는 응답(구버전 서버)은 그대로', () => {
+    const e = { n: { total: 0, vm: 0, bm: 0 } };
+    const full = { n: { total: 3, vm: 3, bm: 0 } };
+    const r = withEmptyStats({ emptyStat: e, services: [{ id: 'a', stat: null }, { id: 'b', stat: full }], global: { globals: [{ id: 'g', stat: null }] } });
+    expect(r.services[0].stat).toBe(e); expect(r.services[1].stat).toBe(full); expect(r.global.globals[0].stat).toBe(e);
+    const old = { services: [{ id: 'a', stat: full }] };
+    expect(withEmptyStats(old)).toBe(old);
+    expect(withEmptyStats(null)).toBe(null);
+  });
+  it('화면은 응답을 받자마자 채운다(load 한 곳)', () => {
+    const ui = stripComments(fs.readFileSync(new URL('./SvcInventory.jsx', import.meta.url), 'utf8'));
+    expect(ui).toContain('setD(withEmptyStats(r))');
+    expect(ui).toMatch(/fetchJson\('\/tools\/svc-inventory', fresh \? \{ fresh: '1', compact: '1' \} : \{ compact: '1' \}/);   // 반증 4: 새 화면만 압축을 청한다
   });
 });
