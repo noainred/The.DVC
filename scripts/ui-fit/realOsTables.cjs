@@ -119,7 +119,13 @@ function realistic(j) {
         t.style.minWidth = '0px'; t.style.width = '1px';
         const minc = t.offsetWidth;   // 줄을 최대로 바꿨을 때의 폭
         t.style.width = sw0; t.style.minWidth = mw0;
-        return { head, over: t.scrollWidth - wr.clientWidth, seat: wr.clientWidth, minc, spill, mid };
+        // 설명 줄(수 칸 둘째 줄 '못 읽음 N' · '읽은 N대 중')이 다시 갈렸는지 — 높이로 줄 수를 센다(반증 6 · 7회차: 낱말 갈림 검사는 공백에서의 갈림을 못 본다)
+        let descWrap = 0;
+        for (const d of t.querySelectorAll('td.right div.muted')) {
+          const lh = parseFloat(getComputedStyle(d).lineHeight) || parseFloat(getComputedStyle(d).fontSize) * 1.4;
+          if (Math.round(d.getBoundingClientRect().height / lh) > 1) descWrap++;
+        }
+        return { head, over: t.scrollWidth - wr.clientWidth, seat: wr.clientWidth, minc, spill, mid, descWrap };
       });
       const txt = document.body.innerText;
       return { tables, docSW: document.documentElement.scrollWidth, docCW: document.documentElement.clientWidth, bad: ['undefined', 'NaN', '[object'].filter((k) => txt.includes(k)) };
@@ -128,10 +134,11 @@ function realistic(j) {
     const over = r.tables.filter((t) => t.over > 0);
     const spill = r.tables.reduce((a, t) => a + t.spill, 0);
     const mids = r.tables.flatMap((t) => t.mid);
+    const descWrap = r.tables.reduce((a, t) => a + t.descWrap, 0);
     // 데모 · 현실 모양 값은 1280 이상에서 낱말 가운데 줄바꿈이 없어야 한다 — 극단값은 현실에 없는 긴 낱말이라 세기만 한다
     if ((mode === 'demo' || mode === 'real') && w >= 1280 && mids.length) fail = true;
     if (r.docSW > r.docCW || errs.length || r.bad.length || (w >= 1280 && over.length)) fail = true;
-    console.log(tag.padEnd(18), '문서', `${r.docSW}/${r.docCW}`, '넘친 표', over.length ? over.map((t) => `${t.head}:+${t.over}`).join(' ') : '없음', '칸 밖 글', spill, '낱말 갈림', mids.length ? `${mids.length}(${[...new Set(mids)].slice(0, 4).join(' ')})` : 0,
+    console.log(tag.padEnd(18), '문서', `${r.docSW}/${r.docCW}`, '넘친 표', over.length ? over.map((t) => `${t.head}:+${t.over}`).join(' ') : '없음', '칸 밖 글', spill, '낱말 갈림', mids.length ? `${mids.length}(${[...new Set(mids)].slice(0, 4).join(' ')})` : 0, '설명 줄 갈림', descWrap,
       '최소 내용 폭(여유)', r.tables.map((t, i) => `${i < 5 ? `분해${i}` : t.head}:${t.minc}(${t.seat - t.minc})`).join(' '), '오류', errs.length, r.bad.join(','));
     if (SHOTS && (w === 1280 || w === 1440 || w === 400) && !collapsed) await p.screenshot({ path: `${SHOTS}/${tag}.png`, fullPage: true });
     await p.close();

@@ -146,17 +146,17 @@ export function VcenterCollectTable({ data }) {
           const s = statusText(r.status, r, data);
           return (
             <tr key={r.id}>
-              <td style={{ ...WRAP_CELL, minWidth: 100 }}><b><NameText text={r.name || r.id} /></b></td>
+              <td style={{ ...WRAP_CELL, minWidth: 92 }}><b><NameText text={r.name || r.id} /></b></td>
               <td className="muted tabular" style={{ ...WRAP_NUM, minWidth: 64 }} data-sort={versionSortKey(r.version) || '—'}>{r.version ? <BreakText text={r.version} /> : '—'}</td>
               <td className="right tabular" data-sort={total ?? '—'}>{n(total)}</td>
               <td className="right tabular" data-sort={r.poweredOn ?? '—'}>{n(r.poweredOn)}</td>
-              <td className="right tabular" style={{ ...WRAP_NUM, minWidth: 80 }} data-sort={r.toolsRunning ?? '—'}><ToolsNum v={r.toolsRunning} unread={r.toolsUnread} /></td>
-              <td className="right tabular" style={{ ...WRAP_NUM, minWidth: 80 }} data-sort={r.tools112 ?? '—'}><ToolsNum v={r.tools112} unread={r.toolsUnread} /></td>
+              <td className="right tabular" style={{ ...WRAP_NUM, minWidth: 92 }} data-sort={r.toolsRunning ?? '—'}><ToolsNum v={r.toolsRunning} unread={r.toolsUnread} /></td>
+              <td className="right tabular" style={{ ...WRAP_NUM, minWidth: 92 }} data-sort={r.tools112 ?? '—'}><ToolsNum v={r.tools112} unread={r.toolsUnread} /></td>
               <td className="right tabular" data-sort={r.detailed ?? '—'}><b>{n(r.detailed)}</b></td>
               <td className="right tabular" data-sort={r.detailed != null && readableOf(r) ? r.detailed / readableOf(r) : '—'}>{pct(r.detailed, readableOf(r))}</td>
               <td className="right tabular" data-sort={r.vapp ?? '—'}>{n(r.vapp)}</td>
               <td className="right tabular" style={{ ...WRAP_NUM, minWidth: 110 }} data-sort={r.cfgRead ? r.managed : '—'}><ManagedNum managed={r.managed} cfgRead={r.cfgRead} total={readableOf(r)} /></td>
-              <td style={{ ...WRAP_CELL, minWidth: 100, fontSize: 12, color: s.tone === 'amber' ? 'var(--amber)' : undefined }} className={s.tone === 'muted' ? 'muted' : ''}>{s.text}</td>
+              <td style={{ ...WRAP_CELL, minWidth: 92, fontSize: 12, color: s.tone === 'amber' ? 'var(--amber)' : undefined }} className={s.tone === 'muted' ? 'muted' : ''}>{s.text}</td>
             </tr>
           );
         })}
