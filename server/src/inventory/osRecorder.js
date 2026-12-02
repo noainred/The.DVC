@@ -131,14 +131,21 @@ function memOf(vc) {
   return mem.get(vc);
 }
 
-function prevFromMem(vc, vkey, vmId, vmName = null) {
+/** 메모리 사본의 행 e 와 지금 VM(이름 · 보고 시각)이 같은 VM 이라는 근거가 있는가 — 보고 시각이 기록한 관측보다 늦지 않다(캐시에서 붙은 같은 보고) 또는 이름이 같다. */
+function sameVmEvidence(e, name, gosAt) {
+  if (gosAt != null && e.obs != null && gosAt <= e.obs) return true;
+  return e.vmName != null && name != null && e.vmName === name;
+}
+
+function prevFromMem(vc, vkey, vmId, vmName = null, gosAt = null) {
   const m = mem.get(vc);
   // uuid 를 지금 못 읽는 VM('vm:' 열쇠)이 이미 uuid 열쇠 행을 가졌으면 그 행이 이 VM 의 행이다 — 두 번째 행을 만들지 않는다(반증 2회차 N2).
-  //   이름이 같을 때만 — moref 를 재사용한 새 VM 이 지워진 VM 의 행을 덮지 않게(반증 3회차 A1). 이름도 바뀌었으면 두 번째 행이 잠시 생긴다(드문 겹침 — 정리가 지운다).
+  //   같은 VM 인 근거(sameVmEvidence): 보고 시각이 이미 기록한 관측보다 늦지 않다(접근 불가 VM 의 보고는 vmcfg 캐시에서 그대로 붙는다 — 이름이 .vmx 경로 등으로 바뀌어도)
+  //   또는 이름이 같다. moref 를 재사용한 새 VM(새 보고 · 다른 이름)이 지워진 VM 의 행을 덮지 않게(반증 3회차 A1 · 4회차 이름 전제).
   if (isVmKey(vkey) && vmId) {
     const real = byVm.get(vc)?.get(vmId);
     const e = real ? m?.get(real) : null;
-    if (real && !isVmKey(real) && e && e.vmName != null && e.vmName === vmName) return { prev: { vkey: real, ...e }, rekeyFrom: null, alias: real };
+    if (real && !isVmKey(real) && e && sameVmEvidence(e, vmName, gosAt)) return { prev: { vkey: real, ...e }, rekeyFrom: null, alias: real };
   }
   const hit = m?.get(vkey);
   if (hit) return { prev: { vkey, ...hit }, rekeyFrom: null };
@@ -159,9 +166,10 @@ export function planVm(vm, prevOf) {
   if (!vc || !key0) return null;
   const vmId = vm.id == null ? null : t(String(vm.id), 300);
   const vmName = typeof vm.name === 'string' ? vm.name : null;
-  const { prev, rekeyFrom, alias } = prevOf(vc, key0, vmId, vmName);
-  const vkey = alias || key0;
   const g = vm.gos;
+  const gosAt = g && typeof g === 'object' ? ms(g.at) : null;
+  const { prev, rekeyFrom, alias } = prevOf(vc, key0, vmId, t(vmName, 200), gosAt);
+  const vkey = alias || key0;
   const ok = g && typeof g === 'object' && (g.parse === 'ok' || g.parse === 'partial') && g.detailed && typeof g.detailed === 'object' && !Array.isArray(g.detailed);
   const obs = ok ? ms(g.at) : null;
   const fresh = ok && obs != null && obs > 0 && (!prev || obs > prev.obs);
@@ -248,14 +256,14 @@ export function pruneLatest(x, snap, registryIds, unread) {
   if (!scope) return out;
   const rest = restVcIds(snap);
   const keys = new Map();    // vc → Set(vkey)
-  const ids = new Map();     // vc → Map(vmId → { key, name })
+  const ids = new Map();     // vc → Map(vmId → { key, name, gosAt })
   for (const v of snap.vms || []) {
     if (!v || v.vcenterId == null) continue;
     const k = osKeyOf(v); if (!k) continue;
     const vc = String(v.vcenterId);
     if (!keys.has(vc)) { keys.set(vc, new Set()); ids.set(vc, new Map()); }
     keys.get(vc).add(k);
-    if (v.id != null) ids.get(vc).set(t(String(v.id), 300), { key: k, name: typeof v.name === 'string' ? t(v.name, 200) : null });
+    if (v.id != null) ids.get(vc).set(t(String(v.id), 300), { key: k, name: typeof v.name === 'string' ? t(v.name, 200) : null, gosAt: v.gos && typeof v.gos === 'object' ? ms(v.gos.at) : null });
   }
   const del = [];
   for (const [vc, m] of mem) {
@@ -263,8 +271,8 @@ export function pruneLatest(x, snap, registryIds, unread) {
       if (!scope.known.has(vc)) { if (scope.registryKnown) { del.push([vc, vkey]); out.removedVcenter += 1; } else out.keptUnread += 1; continue; }
       if (keys.get(vc)?.has(vkey)) continue;
       const now = e?.vmId ? ids.get(vc)?.get(e.vmId) : undefined;
-      // 그 VM 은 있는데 uuid 를 지금 못 읽는다 — 이름도 같을 때만(moref 를 재사용한 다른 VM 이면 옛 행은 지운다 · 반증 3회차 A1)
-      if (now && isVmKey(now.key) && e.vmName != null && now.name === e.vmName) { out.keptUnread += 1; continue; }
+      // 그 VM 은 있는데 uuid 를 지금 못 읽는다 — 같은 VM 이라는 근거가 있을 때만(sameVmEvidence — moref 를 재사용한 다른 VM 이면 옛 행은 지운다 · 반증 3회차 A1)
+      if (now && isVmKey(now.key) && sameVmEvidence(e, now.name, now.gosAt)) { out.keptUnread += 1; continue; }
       if (scope.complete.has(vc) && !rest.has(vc)) { del.push([vc, vkey]); out.removedVm += 1; continue; }
       out.keptUnread += 1;
     }

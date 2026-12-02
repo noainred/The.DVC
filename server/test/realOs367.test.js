@@ -766,3 +766,53 @@ test('S31 변이 보강 — 버전 없는 CentOS · 주 버전 없는 모르는 
   assert.equal(osStore.osStoreMode(), 'db');
   assert.equal(fs.statSync(J).mtimeMs, m0, '바뀐 것 없는 전환이 JSON 을 다시 썼다');
 });
+
+test('S32 접근 불가 VM — 이름이 .vmx 경로로 바뀌고 uuid 를 못 읽어도(보고는 캐시에서 그대로) 두 번째 행을 만들지 않고 정리도 지우지 않는다 · 처음 본 시각 유지(반증 4회차 이름 전제 · R6c)', async () => {
+  fresh();
+  const g0 = gos(T0, R94);
+  await rec(snapOf([vm('vc-a', 'vm-5', 'U5', g0, 'erp-db-05')]), T0);
+  const r = await rec(snapOf([vm('vc-a', 'vm-5', '', g0, '[ds01] erp-db-05/erp-db-05.vmx')]), T0 + 6 * H, { prune: true });
+  assert.deepEqual(latestRows().map((x2) => x2.vkey), ['U5'], `접근 불가 VM 의 행을 지우거나 두 번째 행을 만들었다: ${JSON.stringify(r)}`);
+  assert.equal(latestRows()[0].since_at, T0);
+  // 돌아오면 그대로 이어진다
+  await rec(snapOf([vm('vc-a', 'vm-5', 'U5', gos(T0 + 12 * H, R95), 'erp-db-05')]), T0 + 12 * H);
+  assert.equal(changes().length, 1);
+});
+
+test('S33 읽지 못한 원본 JSON 은 DB 실패 폴백 · JSON 모드 저장도 덮지 않는다 · 읽히면 합친다(반증 4회차 S2 · S5)', () => {
+  const J = path.join(config.configDir, 'os-inventory.json');
+  const orig = { 'vc-a:keep': { vmId: 'vc-a:keep', vcenterId: 'vc-a', os: 'Rocky Linux 9.6', osVersion: '9.6', family: 'Rocky', osId: 'rocky', at: T0, okAt: T0 } };
+  const realRead = fs.readFileSync;
+  const patch = (on) => { fs.readFileSync = on ? function p(f, ...a) { if (String(f) === J) { const e = new Error('EIO(시험)'); e.code = 'EIO'; throw e; } return realRead.call(this, f, ...a); } : realRead; };
+  // S2 — DB 모드 · 미룬 들여오기 중 DB 저장 실패
+  fresh();
+  fs.writeFileSync(J, JSON.stringify(orig));
+  patch(true);
+  try {
+    osStore.getOsResults();
+    osDb().db.exec("CREATE TRIGGER boom BEFORE INSERT ON vm_os_guest BEGIN SELECT RAISE(ABORT, 'disk full(시험)'); END;");
+    osStore.upsertOs(gvm('vc-a', 'z'), RHEL94);
+    osStore._flushOsStore();
+  } finally { patch(false); }
+  assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(J, 'utf8'))), ['vc-a:keep'], 'DB 실패 폴백이 아직 읽지 못한 원본 JSON 을 덮었다');
+  osDb().db.exec('DROP TRIGGER boom');
+  osStore._flushOsStore();
+  assert.equal(osStore.getScanInfo('vc-a:keep')?.os, 'Rocky Linux 9.6', '읽히게 된 뒤 원본을 들여오지 않았다');
+  assert.equal(osStore.getScanInfo('vc-a:z')?.os, RHEL94.os, '그 사이의 조회 결과를 잃었다');
+  // S5 — JSON 모드 기동 때 읽기 오류
+  fresh();
+  fs.writeFileSync(J, JSON.stringify(orig));
+  fs.renameSync(path.dirname(DB_FILE()), path.dirname(DB_FILE()));   // (no-op — 아래에서 DB 자리를 막는다)
+  fs.mkdirSync(DB_FILE(), { recursive: true }); _resetOsDb();
+  patch(true);
+  try {
+    osStore.upsertOs(gvm('vc-a', 'j'), RHEL94);
+    assert.equal(osStore.osStoreMode(), 'json');
+    osStore._flushOsStore();
+  } finally { patch(false); }
+  assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(J, 'utf8'))), ['vc-a:keep'], 'JSON 모드 저장이 기동 때 읽지 못한 원본을 덮었다');
+  osStore.getOsResults();   // 다시 읽기 → 합침
+  osStore._flushOsStore();
+  assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(J, 'utf8'))).sort(), ['vc-a:j', 'vc-a:keep']);
+  fs.rmSync(DB_FILE(), { recursive: true, force: true }); _resetOsDb();
+});

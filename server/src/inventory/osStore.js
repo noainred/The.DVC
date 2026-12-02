@@ -110,16 +110,23 @@ function readJsonFile() {
   return { kind: 'ok', obj: o };
 }
 
-/** JSON 모드에서 쓰는 읽기 — 못 읽으면 빈 맵(예전 동작). */
+/** JSON 모드에서 쓰는 읽기 — 못 읽으면 빈 맵. 읽기 오류면 importPending 을 세워 그 원본을 덮지 않는다(손상은 예전처럼 빈 목록 — 다음 저장이 덮는다). */
 function readJson() {
   const out = new Map();
   const r = readJsonFile();
-  if (r.kind !== 'ok') { if (r.kind !== 'none') console.warn(`[osStore] ${base()} 를 읽지 못했습니다(${r.kind === 'corrupt' ? '형식 손상' : errText(r.error)}) — 빈 목록으로 시작합니다`); return out; }
+  if (r.kind === 'read-error') { importPending = true; console.warn(`[osStore] ${base()} 를 읽지 못했습니다(${errText(r.error)}) — 원본을 덮지 않고 다시 읽어 봅니다`); return out; }
+  if (r.kind !== 'ok') { if (r.kind !== 'none') console.warn(`[osStore] ${base()} 형식이 깨져 빈 목록으로 시작합니다`); return out; }
   for (const [k, v] of Object.entries(r.obj)) { const rec = recOfJson(k, v); if (rec) out.set(k, rec); }
   return out;
 }
 
+let warnedPending = false;
 function writeJson() {
+  // 읽지 못한 원본을 덮지 않는다(5축 2회차 N4 · 반증 4회차 S2 · S5 — 내보내기뿐 아니라 DB 실패 폴백 · JSON 모드 저장도). 이번 변경은 메모리에 남고 다음 저장 때 다시 본다.
+  if (importPending) {
+    if (!warnedPending) { warnedPending = true; console.warn(`[osStore] ${base()} 를 아직 읽지 못해 이 파일을 덮지 않습니다(원본 그대로) — 읽히면 합쳐서 씁니다`); }
+    return false;
+  }
   try { fs.mkdirSync(path.dirname(FILE()), { recursive: true }); atomicWriteFileSync(FILE(), JSON.stringify(Object.fromEntries(map || new Map()), null, 0), { mode: 0o600 }); return true; } catch (e) {
     console.warn(`[osStore] ${base()} 저장 실패: ${errText(e)}`);
     return false;
@@ -167,8 +174,9 @@ export function importOsJson(x, { force = false } = {}) {
   const r = readJsonFile();
   if (r.kind === 'none') { importPending = false; return 0; }
   if (r.kind === 'read-error') {   // 읽기 오류 ≠ 손상 — 들여옴으로 적지 않는다(다음에 다시 · 그 전에는 내보내기가 덮지 않는다)
+    const again = importPending;
     importPending = true;
-    console.warn(`[osStore] ${base()} 를 읽지 못해 들여오지 않았습니다(${errText(r.error)}) — 원본은 그대로이고 다음에 다시 봅니다`);
+    if (!again) console.warn(`[osStore] ${base()} 를 읽지 못해 들여오지 않았습니다(${errText(r.error)}) — 원본은 그대로이고 다음에 다시 봅니다`);
     return 0;
   }
   if (r.kind === 'corrupt') {      // 손상 — 보존본으로 옮기고(다음 내보내기가 덮지 않게) 같은 파일로 매번 경고하지 않게 적는다
@@ -196,7 +204,7 @@ export function importOsJson(x, { force = false } = {}) {
     metaSet(x, 'json_mtime', st.mtimeMs);
     metaSet(x, 'json_imported_at', Date.now());
   });
-  importPending = false; foreignSeen = true;   // 우리가 쓰지 않은 파일이다(우리 내보내기는 mtime 을 적어 여기까지 오지 않는다) — DB 로 돈 뒤 다시 내보낸다
+  importPending = false; warnedPending = false; foreignSeen = true;   // 우리가 쓰지 않은 파일이다(우리 내보내기는 mtime 을 적어 여기까지 오지 않는다) — DB 로 돈 뒤 다시 내보낸다
   if (n) console.log(`[osStore] ${base()} 의 게스트 조회 결과 ${n}행을 DB(os-inventory.db)에 반영했습니다 — 파일은 DB 의 내보내기본으로 계속 씁니다`);
   return n;
 }
@@ -262,8 +270,25 @@ function load() {
 /** 읽기 · 쓰기 입구 — JSON 모드면 DB 로 옮길 때인지 본다(trySwitch — 열기 · 옮기기 실패 모두 간격이 있다). */
 function ready() {
   load();
-  if (mode === 'json') trySwitch();
+  if (mode === 'json') {
+    if (importPending) retryJsonRead();
+    trySwitch();
+  }
   return map;
+}
+
+/** JSON 모드에서 읽지 못한 원본을 다시 읽어 메모리와 합친다(칸 묶음별 — mergeGuest). 읽히면 importPending 을 내린다. */
+function retryJsonRead() {
+  const r = readJsonFile();
+  if (r.kind === 'read-error') return;
+  importPending = false; warnedPending = false;
+  if (r.kind !== 'ok') return;
+  for (const [k, v] of Object.entries(r.obj)) {
+    const rec = recOfJson(k, v); if (!rec) continue;
+    const cur = map.get(k);
+    map.set(k, cur ? mergeGuest(rec, cur) : rec);
+  }
+  jsonDirty = true;
 }
 
 /** 쌓인 변경을 지금 쓴다(동기 — 종료 직전 저장 · 묶음 타이머 공용). */
@@ -302,11 +327,12 @@ function persistSoon(delay = 2000) {
 }
 registerExitFlush('inventory/osStore', () => {
   if (wt || dirty.size || removed.size || pendingChanges.length) flushNow({ exiting: true });
-  if (et) exportJson();
+  // 저장이 실패했으면(잠금 · 디스크) 내보내기 안의 저장을 다시 하지 않는다 — busy_timeout 을 두 번 기다리지 않게(반증 4회차 X1). JSON 은 실패 폴백이 이미 썼다.
+  if (et && !dirty.size && !removed.size) exportJson();
 });
 
 /** 시험용 — 메모리 사본을 비운다(다음 호출이 DB · JSON 에서 다시 읽는다). 쌓인 변경은 버린다. */
-export function _resetOsStore() { if (wt) { clearTimeout(wt); wt = null; } if (et) { clearTimeout(et); et = null; } map = null; mode = null; keyOf.clear(); dirty.clear(); removed.clear(); pendingChanges.length = 0; jsonDirty = false; switchRetryAt = 0; switchBackoff = SWITCH_BACKOFF_MIN; importPending = false; foreignSeen = false; lastError = ''; }
+export function _resetOsStore() { if (wt) { clearTimeout(wt); wt = null; } if (et) { clearTimeout(et); et = null; } map = null; mode = null; keyOf.clear(); dirty.clear(); removed.clear(); pendingChanges.length = 0; jsonDirty = false; switchRetryAt = 0; switchBackoff = SWITCH_BACKOFF_MIN; importPending = false; foreignSeen = false; lastError = ''; warnedPending = false; }
 /** 상태 — 저장 방식 · DB 오류 · 마지막 저장 오류 · 미룬 들여오기(osScanStatus 가 싣는다 — JSON 모드에 갇힌 것이 콘솔에만 보이던 빈틈 · 5축 2회차). */
 export function osStoreStatus() {
   return { mode, dbError: osDbError() || null, lastError: lastError || null, importPending, ...(switchRetryAt ? { retryAt: switchRetryAt } : {}) };
