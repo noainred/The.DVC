@@ -183,6 +183,12 @@ test('③ 검색어 · CSV · 새 장비 즉시 가림', async () => {
   assert.equal(cnt((await get('/tools/cvp/devices?q=73aabb', 'op')).j), 0);
   assert.equal(cnt((await get('/tools/cvp/devices?q=73aabb')).j), 1, '관리자는 찾는다');
   assert.equal(cnt((await get('/tools/cvp/devices?q=cafe1234', 'op')).j), 0, 'MAC 모양 이름으로도 찾지 못한다(응답에서 가린 글자)');
+  // MAC 이 '들어 있는' 이름(반증 4차 U1) — 비관리자는 그 이름으로 찾지 못하고 응답에서도 MAC 부분이 가려진다
+  await cdb.saveDevices({ agent: '', cvpId, devices: [{ key: 'JPE00000004', ts: TS, hostname: 'leaf-001c7300face', serial: 'JPE00000004', ports: [] }] });
+  assert.equal(cnt((await get('/tools/cvp/devices?q=7300face', 'op')).j), 0);
+  assert.equal(cnt((await get('/tools/cvp/devices?q=7300face')).j), 1, '관리자는 찾는다');
+  const lj = (await get('/tools/cvp/devices', 'op')).j;
+  assert.equal((lj.items || lj.devices || lj.rows).find((d) => d.key === 'JPE00000004').hostname, `leaf-${KM.MAC_HIDDEN}`);
   assert.equal(cnt((await get('/tools/cvp/devices?q=cafe1234')).j), 1, '관리자는 찾는다');
   // CSV 는 'data.csv' 권한(관리자 전용 — auth/permissions.js)이라 비관리자는 받지 못한다. 라우트 안의 비관리자 가림은 권한 표가 바뀔 때의 이중 방어다.
   const csv = await get('/tools/cvp/devices.csv', 'op');
@@ -241,8 +247,8 @@ test('⑤ CVP 밖 — 통합 검색 행 · 전력 합 스위치 항목 · iDRAC 
   assert.equal(q.matchTier(r, q.parseQuery('73:dd:ee'), { addrSearchable: false }), null, '비관리자는 MAC 키로 찾지 못한다');
   // 실제 색인 경로(fromCvp)가 hide 를 싣는다 — 이름 = 키 장비 · 이름 없는 장비
   const idx = await ix.inventoryIndex({ force: true });
-  const sw = idx.rows.filter((x) => x.kind === 'netswitch' && /^(00:1c:73:dd:ee:01|001c73aabbcc|cafe12345678)$/.test(x.name));
-  assert.ok(sw.length >= 3 && sw.every((x) => Array.isArray(x._hide) && x._hide.length), JSON.stringify(sw.map((x) => [x.name, x._hide])));
+  const sw = idx.rows.filter((x) => x.kind === 'netswitch' && /^(00:1c:73:dd:ee:01|001c73aabbcc|cafe12345678|leaf-001c7300face)$/.test(x.name));
+  assert.ok(sw.length >= 4 && sw.every((x) => Array.isArray(x._hide) && x._hide.length), JSON.stringify(sw.map((x) => [x.name, x._hide])));
   // 전력 합 — 스위치 항목 id 'cvpId/key' · 이름
   const OC = await import('../src/routes/api/overviewCards.js');
   const masked = KM.maskDeviceKeys({ items: [{ id: `${cvpId}/${MACKEY}`, name: MACKEY }] });
