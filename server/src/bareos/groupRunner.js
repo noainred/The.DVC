@@ -15,6 +15,7 @@ import { listGroups, getGroup, claimSlots, recordMisses, recordFire, recordPrune
 import { PRUNE_WAIT_MAX_MS } from './groupRetention.js';
 import { decideFire, CATCHUP_MS, slotKey, nextSlot } from './groupSchedule.js';
 import { jobDigests, markPending, patchJob, registryLoadError, inBatch, markCancelReq, applyRunRow, clearPending, runUnknownHeld, markRunUnknown } from './registry.js';
+import { unreadableNote } from '../util/registryCore.js';
 import { onDirector, isDemoActive, effectiveSettings } from './service.js';
 import { lateRunJobs } from './lateReplies.js'; // v2.938: 엣지 대행 늦은 회신 반영(제안 6번)
 import { jobDirectorId } from './settings.js';
@@ -141,7 +142,7 @@ export async function runGroup(groupId, { trigger = 'manual', by = '', level = n
   const g = getGroup(groupId);
   if (!g) throw fail('not-found', '백업 그룹을 찾을 수 없습니다.');
   if (_groupBusy.has(groupId)) throw fail('busy', `‘${g.name}’ 그룹을 실행하는 중입니다 — 끝난 뒤 다시 시도하세요.`);
-  if (registryLoadError()) throw fail('unavailable', '백업 대상 원장을 읽지 못한 상태라 실행하지 않습니다(손상본 보존).');
+  { const le = registryLoadError(); if (le) throw fail('unavailable', `백업 대상 원장을 읽지 못한 상태라 실행하지 않습니다(${unreadableNote(le, { short: true })}).`); }
   _groupBusy.add(groupId);
   // 수동 실행은 보내는 중 표지를 여기서(예약은 회차를 차지할 때 함께 썼다) — 보내는 도중 재시작하면 화면이 그 사실을 보인다(v2.830 검토 L2)
   if (trigger !== 'timer') markSending(groupId, { key: '', at: Date.now(), trigger });
@@ -489,7 +490,7 @@ export function cancelGroupRun(groupId, { by = '', includeScheduled = false, ski
   if (!g) throw fail('not-found', '백업 그룹을 찾을 수 없습니다.');
   if (_cancelling.has(groupId)) throw fail('busy', `‘${g.name}’ 그룹의 회차를 이미 멈추는 중입니다.`);
   if (_pruning.has(groupId)) throw fail('busy', `‘${g.name}’ 그룹의 보관 정리 중입니다 — 정리는 끝난 실행만 지웁니다. 끝난 뒤 다시 보세요.`);
-  if (registryLoadError()) throw fail('unavailable', '백업 대상 원장을 읽지 못한 상태라 멈추지 않습니다(손상본 보존 — Director 에서 직접 취소하세요).');
+  { const le = registryLoadError(); if (le) throw fail('unavailable', `백업 대상 원장을 읽지 못한 상태라 멈추지 않습니다(${unreadableNote(le, { short: true })} — Director 에서 직접 취소하세요).`); }
   const jobs = new Map(jobDigests().filter((j) => j.vcenterId === g.vcenterId).map((j) => [j.vmId, j]));
   const plan = cancelPlan(g, jobs, now);
   const e = _runs.get(groupId);   // queued · sending 이면 반드시 있다(cancelPlan 이 그 표로 판정했다)
@@ -597,7 +598,7 @@ export async function previewPrune(groupId, { keep: keepIn, demoOnly = false, si
   if (!g) throw fail('not-found', '백업 그룹을 찾을 수 없습니다.');
   const keep = keepIn === undefined ? (g.keep ?? null) : keepIn;
   if (keep == null) throw fail('invalid', '보관 개수가 없습니다(제한 없음) — 정리하지 않으므로 미리 볼 것이 없습니다.');
-  if (registryLoadError()) throw fail('unavailable', '백업 대상 원장을 읽지 못한 상태라 미리 보지 않습니다(손상본 보존).');
+  { const le = registryLoadError(); if (le) throw fail('unavailable', `백업 대상 원장을 읽지 못한 상태라 미리 보지 않습니다(${unreadableNote(le, { short: true })}).`); }
   if (_previewing.has(groupId)) throw fail('busy', `‘${g.name}’ 그룹의 미리 보기가 진행 중입니다 — 끝난 뒤 다시 시도하세요.`);
   _previewing.add(groupId);
   const out = { keep, jobs: 0, would: 0, vms: 0, noBase: 0, failed: 0, notSent: 0, errors: [], rows: [] };
@@ -653,7 +654,7 @@ export async function pruneGroup(groupId, { trigger = 'timer', signal = null } =
   const g = getGroup(groupId);
   if (!g) throw fail('not-found', '백업 그룹을 찾을 수 없습니다.');
   if (g.keep == null) return null;
-  if (registryLoadError()) throw fail('unavailable', '백업 대상 원장을 읽지 못한 상태라 정리하지 않습니다(손상본 보존).');
+  { const le = registryLoadError(); if (le) throw fail('unavailable', `백업 대상 원장을 읽지 못한 상태라 정리하지 않습니다(${unreadableNote(le, { short: true })}).`); }
   noteGroupRunStart(groupId, g.name);
   const locked = [];
   const out = { at: 0, fireAt: g.lastFire?.at ?? null, keep: g.keep, jobs: 0, deleted: 0, failed: 0, skipped: 0, notDeleted: 0, unknownDeleted: 0, noBase: 0, keptMin: null, keptMax: null, baseMin: null, baseMax: null, errors: [] };

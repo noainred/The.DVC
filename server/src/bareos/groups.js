@@ -25,7 +25,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { config } from '../config.js';
 import { atomicWriteFileSync, preserveCorrupt, safeLoadText } from '../util/atomicWrite.js';
-import { makeLoadError } from '../util/registryCore.js';
+import { makeLoadError, unreadableNote } from '../util/registryCore.js';
 import { isResourceName } from './names.js';
 import { normSchedule, decideFire } from './groupSchedule.js';
 import { normKeep } from './groupRetention.js';
@@ -87,7 +87,7 @@ function persist() {
 /** 바꾸기 → 쓰기. 쓰기가 실패하면 메모리도 되돌린다(화면은 '저장됨', 재시작하면 사라지는 일이 없게 — registry.addJob 과 같은 규칙). */
 function mutate(fn) {
   const db = load();
-  if (_loadErr.get()) throw fail('unavailable', '백업 그룹 원장을 읽지 못한 상태라 바꾸지 않습니다(손상본 보존 — 서비스 점검에서 확인).');
+  { const le = _loadErr.get(); if (le) throw fail('unavailable', `백업 그룹 원장을 읽지 못한 상태라 바꾸지 않습니다(${unreadableNote(le, { short: true })} — 서비스 점검에서 확인).`); }
   const before = JSON.stringify(db.groups);
   try {
     const out = fn(db);

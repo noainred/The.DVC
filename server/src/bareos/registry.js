@@ -27,7 +27,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { config } from '../config.js';
 import { atomicWriteFileSync, preserveCorrupt, safeLoadText } from '../util/atomicWrite.js';
-import { makeLoadError } from '../util/registryCore.js';
+import { makeLoadError, unreadableNote } from '../util/registryCore.js';
 import { isFinalStatus, statusOf, RECENT_RUNS_VIEW } from './names.js';
 import { cancelTracked } from './cancelState.js';
 import { DEFAULT_DIRECTOR_ID } from './settings.js';
@@ -167,10 +167,10 @@ export function findByVm(vcenterId, vmId) { return copy(load().jobs.find((j) => 
  * 새 대상 추가(Director 잡을 만든 **뒤**에 부른다). 같은 VM 은 한 번만.
  * @returns {object} 저장한 job
  */
-const LOAD_ERR_ADD = '백업 대상 원장을 읽지 못한 상태라 새 대상을 추가하지 않습니다(손상본 보존 — 다빈치 서비스 점검에서 확인).';
+const loadErrAdd = (le) => `백업 대상 원장을 읽지 못한 상태라 새 대상을 추가하지 않습니다(${unreadableNote(le, { short: true })} — 다빈치 서비스 점검에서 확인).`;   // 조치는 오류 종류로(랙 17회차 F1)
 export function addJob(input) {
   const db = load();
-  if (_loadErr.get()) throw new Error(LOAD_ERR_ADD);
+  { const le = _loadErr.get(); if (le) throw new Error(loadErrAdd(le)); }
   const retiredBefore = db.retired;
   const job = insertJob(db, input);
   // 파일에 못 쓰면 메모리에도 넣지 않는다(v2.822 — 예전에는 메모리에만 남아 화면은 '등록됨', 재시작하면 사라졌다)
@@ -186,7 +186,7 @@ export function addJob(input) {
  */
 export function addJobs(inputs) {
   const db = load();
-  if (_loadErr.get()) throw new Error(LOAD_ERR_ADD);
+  { const le = _loadErr.get(); if (le) throw new Error(loadErrAdd(le)); }
   const jobsBefore = db.jobs.slice();
   const retiredBefore = db.retired;
   const out = (Array.isArray(inputs) ? inputs : []).map((input) => {
@@ -276,7 +276,7 @@ export function patchJob(id, patch) {
  */
 export function rebindJobs(list, { restart = true } = {}) {
   const db = load();
-  if (_loadErr.get()) throw new Error('백업 대상 원장을 읽지 못한 상태라 바꾸지 않습니다(손상본 보존 — 서비스 점검에서 확인).');
+  { const le = _loadErr.get(); if (le) throw new Error(`백업 대상 원장을 읽지 못한 상태라 바꾸지 않습니다(${unreadableNote(le, { short: true })} — 서비스 점검에서 확인).`); }
   const before = db.jobs.map((j) => ({ ...j }));
   const retiredBefore = db.retired;
   const out = (Array.isArray(list) ? list : []).map((x) => {

@@ -68,7 +68,7 @@ export function activeHoldMap(now = Date.now()) {
  */
 export function setHold({ vcenterId, vmId, vmName = '', days, reason = '' }, user, now = Date.now()) {
   const cur = loadHolds(now);
-  if (cur.unreadable) return { ok: false, status: 503, reason: '보류 목록 파일을 읽지 못해 저장하지 않습니다 — 파일을 확인한 뒤 다시 시도하세요.' };
+  if (cur.unreadable) return { ok: false, status: 503, code: 'holdsUnreadable', reason: '보류 목록 파일을 읽지 못해 저장하지 않습니다 — 파일을 확인한 뒤 다시 시도하세요.' };
   const d = numOrNull(days);
   if (d == null || !Number.isInteger(d) || d < 0 || d > HOLD_DAYS_MAX) return { ok: false, status: 400, reason: `보류 일수는 0(풀기) ~ ${HOLD_DAYS_MAX}일 정수입니다.` };
   const key = holdKey(vcenterId, vmId);
@@ -102,7 +102,7 @@ export function activeHold(vcenterId, vmId, now = Date.now()) {
  */
 export function releaseHolds(keys, now = Date.now()) {
   const cur = loadHolds(now);
-  if (cur.unreadable) return { ok: false, status: 503, reason: '보류 목록 파일을 읽지 못해 저장하지 않습니다 — 파일을 확인한 뒤 다시 시도하세요.' };
+  if (cur.unreadable) return { ok: false, status: 503, code: 'holdsUnreadable', reason: '보류 목록 파일을 읽지 못해 저장하지 않습니다 — 파일을 확인한 뒤 다시 시도하세요.' };
   const want = new Set((keys || []).map((k) => holdKey(k.vcenterId, k.vmId)));
   const released = cur.holds.filter((h) => want.has(holdKey(h.vcenterId, h.vmId)));
   if (!released.length) return { ok: true, released };

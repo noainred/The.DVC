@@ -6,6 +6,7 @@
  * ⚠ 훅은 조기 return 위 · 400px 에서 가로 넘침 없게 그리드 칸은 minmax(0, 1fr) · 표는 STable(자기 가로 스크롤).
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { keptNote } from '../loadErrorText.js';
 import { usePolling, postJson } from '../../api.js';
 import { requireChanged } from '../changeResult.js';   // 128회차: 409(취소할 실행 없음 · 이미 보냄 · 돌고 있지 않음) 본문을 ‘취소를 보냈습니다’ 로 읽지 않는다
 import { useHashTab } from '../../hooks/useHashTab.js';
@@ -116,7 +117,7 @@ export default function BareosLiveTab({ hashSub = 'live' } = {}) {
         </span>
       </div>
       {error && <div className="banner warn">새로 읽지 못했습니다({error?.body?.reason || error.message}) — 아래는 마지막으로 읽은 값입니다.</div>}
-      {data.registryLoadError && <div className="banner bad">백업 대상 원장을 읽지 못했습니다(손상본 보존) — 진행 현황이 비어 보일 수 있습니다.</div>}
+      {data.registryLoadError && <div className="banner bad">백업 대상 원장을 읽지 못했습니다({keptNote(null, data.registryReadError)}) — 진행 현황이 비어 보일 수 있습니다.</div>}
       {!corps.length && <div className="card" style={{ padding: 14, fontSize: 13 }}>볼 수 있는 법인이 없습니다 — 설정 › 백업 › Bareos 백업 서버에서 법인별 Director 를 묶으세요(범위 계정은 자기 법인만 보입니다).</div>}
 
       {corps.length > 0 && view === 'all' && <AllView data={data} corps={corps} counts={counts} filter={filter} setFilter={setFilter} q={q} setQ={setQ} onOpen={open} />}

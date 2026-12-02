@@ -6,6 +6,7 @@
  *   판정(가득 참 · 사용 % · 쓰는 잡 수)은 서버 하나 — 글자는 bareosPolicyText.js. 못 읽은 값은 '—'(0 이 아니다).
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { keptNote } from '../loadErrorText.js';
 import { fetchJson, toolAllowed } from '../../api.js';
 import { Loading, ErrorBox } from '../../components/ui.jsx';
 import { STable } from '../../components/STable.jsx';
@@ -98,7 +99,7 @@ export default function BareosPoolsTab({ bare = false, reloadKey = 0 } = {}) {
       {head}
       {/* 정책 · 보존 한 화면(bare)에서는 위 정책 구획이 같은 데모 안내를 이미 보인다 — 두 번 쌓지 않는다 */}
       {data.demo && !bare && <div className="banner warn">데모 Director 입니다 — 실제 Bareos 에 접속하지 않은 합성 결과입니다.</div>}
-      {data.loadError && <div className="banner bad">정책 수집본 파일을 읽지 못했습니다(손상본 보존) — 다음 수집이 다시 채웁니다.</div>}
+      {data.loadError && <div className="banner bad">정책 수집본 파일을 읽지 못했습니다({keptNote(null, data.loadReadError)}){data.loadReadError ? '' : ' — 다음 수집이 다시 채웁니다'}.</div>}
       {data.registryUnreadable && <div className="banner bad">Bareos 백업 대상 원장을 읽지 못해 쓰는 잡 수를 세지 못했습니다(포탈 잡 0 으로 보이는 칸도 모름입니다).</div>}
 
       {bare && (

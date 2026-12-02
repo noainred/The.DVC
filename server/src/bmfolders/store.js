@@ -195,7 +195,7 @@ export function peekAssign() { ensureLoaded(); return S.assign.assign; }
  */
 export function mutateMain(fn) {
   ensureLoaded();
-  if (S.mainErr) return { ok: false, status: 503, error: `bm-folders.json 을 읽지 못해 쓰기를 막았습니다 — ${S.mainErr}` };
+  if (S.mainErr) return { ok: false, status: 503, code: 'registryUnreadable', error: `bm-folders.json 을 읽지 못해 쓰기를 막았습니다 — ${S.mainErr}` };
   const draft = JSON.parse(JSON.stringify(S.main));
   const r = fn(draft) || {};
   if (r.error) return { ok: false, status: r.status || 400, error: r.error };
@@ -215,7 +215,7 @@ export function mutateMain(fn) {
  */
 export function mutateAssign(fn) {
   ensureLoaded();
-  if (S.assignErr) return { ok: false, status: 503, error: `bm-folders-assign.json 을 읽지 못해 쓰기를 막았습니다 — ${S.assignErr}` };
+  if (S.assignErr) return { ok: false, status: 503, code: 'registryUnreadable', error: `bm-folders-assign.json 을 읽지 못해 쓰기를 막았습니다 — ${S.assignErr}` };
   const prev = S.assign.assign;
   const draft = { assign: { ...prev } };
   const r = fn(draft) || {};

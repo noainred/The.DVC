@@ -38,6 +38,7 @@ import {
   listPosts, getPost, createPost, updatePost, deletePost, addComment, deleteComment, setLike, LIMITS, NOTICE_LEVELS,
   bulletinSeq, bulletinPersistOf, waitBulletinPersist, bulletinHealth, retryBulletinWrites, PERSIST_WAIT_MS, bulletinLoadError,
 } from '../../bulletin/store.js';
+import { codeOf503 } from '../../util/persistent503.js';
 
 const adminOnly = requireRole('admin');
 const writers = requireRole('admin', 'operator');
@@ -90,7 +91,7 @@ async function persistView(req, kind, { wait = true } = {}) {
 function fail(res, e, next, req = null) {
   if (e && Number.isInteger(e.status)) {
     const reason = e.status === 403 && req && scopedAdminReject(req) ? `${e.message} — ${SCOPED_MOD_NOTE}` : e.message;
-    return res.status(e.status).json({ ok: false, reason, ...(e.field ? { field: e.field } : {}), ...(e.extra && typeof e.extra === 'object' ? e.extra : {}) });
+    return res.status(e.status).json({ ok: false, reason, ...(e.field ? { field: e.field } : {}), ...(e.extra && typeof e.extra === 'object' ? e.extra : {}), ...codeOf503(e) });
   }
   return next(e);
 }

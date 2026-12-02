@@ -23,6 +23,7 @@ import { renderVmExportWorkbook, XLSX_MIME, liveResultText } from '../../vcenter
 import { veeamVmViews } from '../../veeam/vmViewProvider.js';   // v2.801 Veeam 묶음 — veeam 라우트가 건 vcBackup → vmBackupView(VM 목록과 같은 판정)
 import { YN_DAYS, ynDaysOf } from '../../veeam/backupStatus.js';
 import { LOOKBACK_DAYS } from '../../veeam/snapEvents.js';
+import { codeOf503 } from '../../util/persistent503.js';
 
 const csvPerm = requirePerm('data.csv');
 const toolsPerm = requirePerm('tools');
@@ -175,7 +176,7 @@ export function registerVmExport(api) {
   const prefsWrite = (fn) => (req, res) => {
     if (isDemoGuest(req.user)) return res.status(403).json({ ok: false, reason: '데모 계정은 저장할 수 없습니다.' });
     const r = fn(req);
-    if (!r.ok) return res.status(r.status || 400).json({ ok: false, reason: r.reason, ...(r.code ? { [r.code]: true } : {}) });
+    if (!r.ok) return res.status(r.status || 400).json({ ok: false, reason: r.reason, ...(r.code ? { [r.code]: true } : {}), ...codeOf503(r) });
     logAudit({
       user: req.user?.username, action: 'vm-export.prefs', target: String(objOf(req.body).slot ?? req.query?.slot ?? '').slice(0, 16),
       detail: req.method === 'DELETE' ? '지움' : `저장 · ${(objOf(objOf(req.body).value).cols || []).length}개 항목${objOf(req.body).alsoDefault === true ? ' · 기본값으로도' : ''}`, ip: req.ip,

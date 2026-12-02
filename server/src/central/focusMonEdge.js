@@ -15,6 +15,7 @@ import { pullFromEdge } from './edgePull.js';
 import { featureMinEdgeVersion } from './featureMinEdgeVersion.js';
 import * as store from '../focusmon/store.js';
 import { listTargets, registryLoadError, getSettings } from '../focusmon/registry.js';
+import { unreadableNote } from '../util/registryCore.js';
 import { setWakeImpl, setAlertDeps } from '../focusmon/service.js';
 import { procEveryFor } from '../focusmon/tune.js'; // v3.16.0 ⑯ C3 — 엣지 서버의 프로세스 표본 주기도 중앙의 자동 조절을 따른다
 import { enqueueNotify, noteEventSent, deliveryOutcome } from '../alerts.js'; // v3.16.0 ⑯ C1 — 포탈의 기존 알람 · 메일 채널(대기열 — 한 번에 하나씩)
@@ -272,7 +273,7 @@ export function handleEdgeSync(agent, body, now = Date.now()) {
   const b = isObj(body) ? body : {};
   const key = String(agent || '').toLowerCase();
   // 등록부를 못 읽으면 빈 목록(200)을 주지 않는다 — 엣지가 수집기를 다 닫고 '대상 없음' 으로 잘못 기록한다(반증 10번 · registryUnreadable 규약).
-  if (registryLoadError()) return { ok: false, code: 'registryUnreadable', reason: '중앙의 집중 모니터링 등록부를 읽지 못했습니다 — 중앙 관리자가 손상 보존본을 확인해야 합니다.' };
+  { const le = registryLoadError(); if (le) return { ok: false, code: 'registryUnreadable', reason: `중앙의 집중 모니터링 등록부를 읽지 못했습니다 — 중앙 관리자가 확인해야 합니다(${unreadableNote(le, { short: true })}).` }; }   // 조치는 오류 종류로(랙 17회차 F1)
   const mine = new Map(listTargets().filter((t) => String(t.agent || '').toLowerCase() === key).map((t) => [t.id, t]));
   const sentAt = n(b.sentAt);
   const toCentral = (t) => edgeTimeToCentral(t, sentAt, now);

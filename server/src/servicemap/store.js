@@ -242,7 +242,7 @@ export function peekPins() { ensureLoaded(); return S.pins.pins; }
  */
 export function mutateMap(fn) {
   ensureLoaded();
-  if (S.mapErr) return { ok: false, status: 503, error: `service-map.json 을 읽지 못해 쓰기를 막았습니다 — ${S.mapErr}` };
+  if (S.mapErr) return { ok: false, status: 503, code: 'registryUnreadable', error: `service-map.json 을 읽지 못해 쓰기를 막았습니다 — ${S.mapErr}` };
   const draft = JSON.parse(JSON.stringify(S.map));
   const r = fn(draft) || {};
   if (r.error) return { ok: false, status: r.status || 400, error: r.error };
@@ -259,7 +259,7 @@ export function mutateMap(fn) {
  */
 export function mutatePins(fn) {
   ensureLoaded();
-  if (S.pinErr) return { ok: false, status: 503, error: `service-map-pins.json 을 읽지 못해 쓰기를 막았습니다 — ${S.pinErr}` };
+  if (S.pinErr) return { ok: false, status: 503, code: 'registryUnreadable', error: `service-map-pins.json 을 읽지 못해 쓰기를 막았습니다 — ${S.pinErr}` };
   const prev = S.pins.pins;
   const draft = { rev: S.pins.rev, pins: { ...prev } };
   const r = fn(draft) || {};

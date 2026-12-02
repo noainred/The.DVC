@@ -23,3 +23,14 @@ export function unreadFixText(le, { corrupt = '서비스 점검에서 기본값�
     ? '읽기 오류라 손상 보존본은 없습니다 — 원본은 그대로 있으니 파일 권한 · 소유자 · 디스크를 확인하세요(읽히면 풀립니다).'
     : corrupt;
 }
+
+/**
+ * 랙 17회차 F1(재현 — Bareos 화면): 못 읽은 표지 배너의 괄호 말 '(손상본 보존)' 을 오류 종류로 — 읽기 오류(EACCES · EIO · EISDIR)는 원본을 옮기지 않아
+ *   **보존본이 없다**(그룹 탭이 'EISDIR' 사유 옆에 '손상본 보존' 을 붙였다). 서버 `util/registryCore.js unreadableNote({short:true})` 와 같은 뜻의 화면 판(문구는 화면용).
+ * @param {object|null} le  표지 객체 `{ readError }`(없으면 null) · @param {boolean} [readError]  표지가 불리언뿐인 응답의 따로 실린 값(`groupsReadError` 등)
+ * @returns {string}  괄호 안에 넣을 짧은 말
+ */
+export function keptNote(le, readError = false) {
+  const rd = readError === true || (!!le && typeof le === 'object' && le.readError === true);
+  return rd ? '읽기 오류 — 원본은 그대로 · 파일 권한 · 소유자 · 디스크 확인' : '손상본 보존';
+}
