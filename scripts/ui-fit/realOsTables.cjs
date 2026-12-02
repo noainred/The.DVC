@@ -14,6 +14,7 @@
 //   어느 폭에서든 페이지가 가로로 넘치면 종료 코드 1. 400 같은 좁은 폭은 표 안 가로 스크롤이 정상이다(표 자리보다 넓어도 실패가 아니다).
 // Playwright: 환경 변수 UI_FIT_PLAYWRIGHT(playwright 의 package.json 경로 — CI) → 클라우드 세션 전역 설치분(/opt/node22/lib/node_modules/playwright) 순.
 //   Chromium: UI_FIT_CHROMIUM → /opt/pw-browsers/chromium(있으면) → Playwright 가 설치한 것. 모드는 UI_FIT_MODES(쉼표 — demo,real,extreme,extreme13).
+//   UI_FIT_EXPECT_FONTS(쉼표 — 예 'Inter,WenQuanYi Zen Hei'): 그려진 글꼴에 그 이름이 없으면 실패(CI 가 준다). 세 번째 인자(스크린샷 폴더)에는 오류가 난 화면도 남긴다.
 //   CI(.github/workflows/ci.yml 'ui-fit' 작업)가 v3.64.2 부터 이 스크립트를 돌린다 — 글꼴은 Inter · WQY 정흑(클라우드 세션과 같은 짝)을 깔고 잰다.
 'use strict';
 const fs = require('fs');
@@ -22,6 +23,15 @@ const pwFrom = process.env.UI_FIT_PLAYWRIGHT || '/opt/node22/lib/node_modules/pl
 const { chromium } = createRequire(pwFrom)('playwright');
 const CHROMIUM = process.env.UI_FIT_CHROMIUM || (fs.existsSync('/opt/pw-browsers/chromium') ? '/opt/pw-browsers/chromium' : undefined);
 const MODES = (process.env.UI_FIT_MODES || 'demo,real,extreme,extreme13').split(',').map((x) => x.trim()).filter(Boolean);
+// 반증 8회차 (C): 잘 모르는 모드 · 빈 목록은 아무것도 재지 않고 통과했다 — 멈춘다.
+const KNOWN_MODES = new Set(['demo', 'real', 'extreme', 'extreme13']);
+if (!MODES.length || MODES.some((m) => !KNOWN_MODES.has(m))) { console.error(`[ui-fit] UI_FIT_MODES 가 비었거나 모르는 모드가 있습니다: '${process.env.UI_FIT_MODES ?? ''}' — demo · real · extreme · extreme13 중에서 고르세요.`); process.exit(2); }
+// 그려진 글꼴 확인(반증 8회차 (C) — 한글이 어느 글꼴로 그려졌는지 보지 않았다): 'Inter,WenQuanYi Zen Hei' 처럼 주면 첫 화면에서 라틴 · 한글 칸의 실제 글꼴(Chromium
+//   CSS.getPlatformFontsForNode)에 그 이름이 있어야 한다. 주지 않으면 쓰인 글꼴을 출력만 한다.
+const EXPECT_FONTS = (process.env.UI_FIT_EXPECT_FONTS || '').split(',').map((x) => x.trim()).filter(Boolean);
+/** 카드에 있어야 하는 표(첫 머리글) — 응답이 비거나 표가 그려지지 않으면 '넘친 표 없음' 으로 통과하던 빈틈(반증 8회차 (C)). */
+const MUST_HEADS = ['vCenter', '종류', '보고된 이름', '제품'];   // 수집 현황 · 분류 · 분류하지 못한 이름과 보고 그대로(둘 다 '보고된 이름') · 어플라이언스
+const MIN_TABLES = 10;   // 원인 미상 분해 5 + 위 5(데모 응답 기준 — 이 스크립트는 목 서버만 잰다)
 
 const PORT = process.argv[2] || '4797';
 const WIDTHS = (process.argv[3] || '1280,1300,1366,1369,1440,1548,1719,1920,400').split(',').map(Number);
@@ -75,6 +85,31 @@ function realistic(j) {
   return j;
 }
 
+let fontsChecked = false;
+/** 실제로 그려진 글꼴 — 라틴 칸(vCenter 표 첫 칸)과 한글 칸(카드 제목)의 플랫폼 글꼴 이름(글리프 수 순). */
+async function usedFonts(p) {
+  const cdp = await p.context().newCDPSession(p);
+  try {
+    await cdp.send('DOM.enable'); await cdp.send('CSS.enable');
+    await p.evaluate(() => {
+      const card = [...document.querySelectorAll('.card')].find((c) => c.textContent.includes('VMware Tools 보고 수집 점검'));
+      const ko = [...(card?.querySelectorAll('*') || [])].find((e) => e.children.length === 0 && /[가-힣]{3}/.test(e.textContent || ''));
+      const vt = [...(card?.querySelectorAll('table') || [])].find((t) => (t.querySelector('thead th')?.textContent || '').trim().startsWith('vCenter'));
+      const latin = vt?.querySelector('tbody td');
+      ko?.setAttribute('data-uifit', 'ko'); latin?.setAttribute('data-uifit', 'latin');
+    });
+    const { root } = await cdp.send('DOM.getDocument', { depth: 0 });
+    const out = {};
+    for (const k of ['ko', 'latin']) {
+      const { nodeId } = await cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector: `[data-uifit="${k}"]` });
+      if (!nodeId) { out[k] = []; continue; }
+      const { fonts } = await cdp.send('CSS.getPlatformFontsForNode', { nodeId });
+      out[k] = (fonts || []).sort((a, b) => b.glyphCount - a.glyphCount).map((f) => f.familyName);
+    }
+    return out;
+  } finally { await cdp.detach().catch(() => {}); }
+}
+
 (async () => {
   // ⚠ 스크롤 막대를 보이게 — 기본(--hide-scrollbars)은 Windows 보다 15px 넓게 잰다
   const b = await chromium.launch({ ...(CHROMIUM ? { executablePath: CHROMIUM } : {}), args: ['--no-sandbox'], ignoreDefaultArgs: ['--hide-scrollbars'] });
@@ -85,7 +120,8 @@ function realistic(j) {
     const errs = [];
     p.on('pageerror', (e) => errs.push(e.message));
     p.on('console', (m) => { if (m.type() === 'error') errs.push(m.text()); });
-    if (mode !== 'demo') await p.route('**/api/admin/os-scan/probe*', async (route) => { const r = await route.fetch(); const j = await r.json(); await route.fulfill({ response: r, json: mode === 'real' ? realistic(j) : extreme(j) }); });
+    let swapped = 0;   // 응답을 바꿔 끼운 횟수 — real · extreme 인데 0 이면 데모 값을 잰 것이다(API 경로가 바뀌면 조용히 통과하던 빈틈 — 반증 8회차 (C))
+    if (mode !== 'demo') await p.route('**/api/admin/os-scan/probe*', async (route) => { const r = await route.fetch(); const j = await r.json(); swapped++; await route.fulfill({ response: r, json: mode === 'real' ? realistic(j) : extreme(j) }); });
     await p.goto(`http://127.0.0.1:${PORT}/#/tools/real-os`);
     await p.waitForSelector('text=보고 그대로', { timeout: 60000 });
     await p.waitForTimeout(800);
@@ -136,16 +172,29 @@ function realistic(j) {
       return { tables, docSW: document.documentElement.scrollWidth, docCW: document.documentElement.clientWidth, bad: ['undefined', 'NaN', '[object'].filter((k) => txt.includes(k)) };
     });
     const tag = `${mode}_${w}${collapsed ? '_col' : ''}`;
+    if (mode !== 'demo' && !swapped) errs.push('응답을 바꿔 끼우지 못했습니다(점검 API 경로 확인) — 데모 값을 잰 것입니다');
+    const heads = r.tables.map((t) => t.head);
+    if (r.tables.length < MIN_TABLES) errs.push(`표가 ${r.tables.length}장뿐입니다(${MIN_TABLES}장 이상이어야 한다 — 응답이 비었거나 그려지지 않음)`);
+    for (const h of MUST_HEADS) if (!heads.includes(h)) errs.push(`'${h}' 머리글로 시작하는 표가 없습니다`);
+    if (EXPECT_FONTS.length || !fontsChecked) {
+      const used = await usedFonts(p);
+      if (!fontsChecked) console.log('[ui-fit] 그려진 글꼴', JSON.stringify(used));
+      fontsChecked = true;
+      for (const f of EXPECT_FONTS) if (!Object.values(used).some((arr) => arr.includes(f))) errs.push(`그려진 글꼴에 '${f}' 가 없습니다(${JSON.stringify(used)})`);
+    }
     const over = r.tables.filter((t) => t.over > 0);
     const spill = r.tables.reduce((a, t) => a + t.spill, 0);
     const mids = r.tables.flatMap((t) => t.mid);
     const descWrap = r.tables.reduce((a, t) => a + t.descWrap, 0);
     // 데모 · 현실 모양 값은 1280 이상에서 낱말 가운데 줄바꿈이 없어야 한다 — 극단값은 현실에 없는 긴 낱말이라 세기만 한다
     if ((mode === 'demo' || mode === 'real') && w >= 1280 && mids.length) fail = true;
+    // 설명 줄('못 읽음 N' · '읽은 N대 중')은 데모 · 현실 모양 값(세 자리까지)에서 1280 이상이면 한 줄이어야 한다(반증 8회차 (C) — 세기만 하고 실패로 치지 않았다)
+    if ((mode === 'demo' || mode === 'real') && w >= 1280 && descWrap) fail = true;
     if (r.docSW > r.docCW || errs.length || r.bad.length || (w >= 1280 && over.length)) fail = true;
     console.log(tag.padEnd(18), '문서', `${r.docSW}/${r.docCW}`, '넘친 표', over.length ? over.map((t) => `${t.head}:+${t.over}`).join(' ') : '없음', '칸 밖 글', spill, '낱말 갈림', mids.length ? `${mids.length}(${[...new Set(mids)].slice(0, 4).join(' ')})` : 0, '설명 줄 갈림', descWrap,
       '최소 내용 폭(여유)', r.tables.map((t, i) => `${i < 5 ? `분해${i}` : t.head}:${t.minc}(${t.seat - t.minc})`).join(' '), '오류', errs.length, r.bad.join(','));
-    if (SHOTS && (w === 1280 || w === 1440 || w === 400) && !collapsed) await p.screenshot({ path: `${SHOTS}/${tag}.png`, fullPage: true });
+    if (errs.length) console.log('   오류:', errs.slice(0, 5).join(' / '));
+    if (SHOTS && ((w === 1280 || w === 1440 || w === 400) && !collapsed || errs.length)) await p.screenshot({ path: `${SHOTS}/${tag}.png`, fullPage: true });
     await p.close();
   }
   await b.close();

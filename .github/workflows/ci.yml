@@ -142,7 +142,8 @@ jobs:
           echo '=== root (개발 도구) ==='; npm audit --audit-level=critical
 
   # v3.64.2: 표 가로 넘침은 단위 시험(jsdom/SSR)이 재지 못한다 — v3.63.1 실제 OS 카드 표 작업에서 결함을 잡은 것은 모두 브라우저 측정이었다.
-  #   scripts/ui-fit/realOsTables.cjs 를 스크롤 막대가 보이는 Chromium 으로 돌린다(1280 이상 표 넘침 · 페이지 넘침 · 데모 · 현실 모양 값의 낱말 갈림이면 실패).
+  #   scripts/ui-fit/realOsTables.cjs 를 스크롤 막대가 보이는 Chromium 으로 돌린다(1280 이상 표 넘침 · 페이지 넘침 · 데모 · 현실 모양 값의 낱말 갈림 · 설명 줄 갈림 ·
+  #   표 수 · 응답 바꿔 끼우기 · 그려진 글꼴(Inter · WenQuanYi Zen Hei)이 어긋나면 실패 — 실패 화면과 서버 로그는 산출물로 올린다).
   #   글꼴은 클라우드 세션과 같은 짝(Inter · WQY 정흑)을 깔아 측정값이 로컬과 맞게 한다 — 글꼴이 다르면 폭이 달라진다(반증 4 · 5회차 실측).
   ui-fit:
     timeout-minutes: 30
@@ -165,8 +166,9 @@ jobs:
 
       - name: Playwright · Chromium · 글꼴 설치
         run: |
-          sudo apt-get update
-          sudo apt-get install -y fonts-inter fonts-wqy-zenhei
+          # 반증 8회차 (C): 저장소 목록 받기가 한 번 실패하면 작업 전체가 실패했다 — 세 번까지 다시
+          for i in 1 2 3; do sudo apt-get update && sudo apt-get install -y fonts-inter fonts-wqy-zenhei && break; [ "$i" = 3 ] && exit 1; sleep 15; done
+          fc-match 'sans-serif:lang=ko'; fc-match Inter
           npm install --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/pw" playwright@1.63.0
           "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install --with-deps chromium
 
@@ -182,7 +184,21 @@ jobs:
       - name: 표 폭 측정
         env:
           UI_FIT_PLAYWRIGHT: ${{ runner.temp }}/pw/node_modules/playwright/package.json
-        run: node scripts/ui-fit/realOsTables.cjs 4797 1280,1366,1369,1440,1548,1920,400
+          # 측정 기준 글꼴로 실제 그려졌는지 확인한다(러너에 다른 한글 글꼴이 있어 폭이 달라지면 여기서 멈춘다 — 반증 8회차 (C))
+          UI_FIT_EXPECT_FONTS: Inter,WenQuanYi Zen Hei
+        run: |
+          mkdir -p "$RUNNER_TEMP/ui-fit-shots"
+          node scripts/ui-fit/realOsTables.cjs 4797 1280,1366,1369,1440,1548,1920,400 "$RUNNER_TEMP/ui-fit-shots"
+
+      - name: 실패 화면 · 서버 로그 올리기
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-fit-failure
+          path: |
+            ${{ runner.temp }}/ui-fit-shots
+            ${{ runner.temp }}/mock.log
+          retention-days: 7
 
       - name: 목 서버 종료
         if: always()
