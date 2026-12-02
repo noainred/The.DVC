@@ -108,7 +108,7 @@ export default function GlobalAxis({ d, regionOf, corpName, writableOf, op, busy
                   </div>
                 );
               })}
-              {unlinked.length > 200 ? <div className="muted" style={{ padding: '4px 12px 8px', fontSize: 12 }}>… 외 {unlinked.length - 200}개(법인별 인프라 축의 서비스 속성에서도 연결할 수 있습니다)</div> : null}
+              {unlinked.length > 200 ? <div className="muted" style={{ padding: '4px 12px 8px', fontSize: 12 }}>… 외 {unlinked.length - 200}개(법인별 인프라 축에서 서비스를 고르고 ‘⚙ 설정’ 을 눌러도 연결할 수 있습니다)</div> : null}
             </div>
           ) : null}
         </div>
