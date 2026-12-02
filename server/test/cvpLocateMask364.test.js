@@ -145,6 +145,9 @@ test('② 순수 — 이름 있는 장비 · 시리얼 키는 그대로 · 이�
   assert.equal(m.edge[2].keyMasked, true, '4-4-4 하이픈 키도 MAC(LLDP 가림과 같은 표기)');
   assert.equal(m.edge[3].hostname, NET.NAMELESS, '대문자 콜론도');
   assert.equal(NET.nameFromMacKey('', '1588-1234-5678'), false, '십진수 4-4-4(전화 꼴)는 MAC 이 아니다(LLDP 가림과 같은 판정)');
+  // 같은 MAC 을 다른 표기로 쓴 이름(반증 NL3) — 대문자 · 구분자 없음 · 앞자리 생략 콜론
+  for (const nm of ['00:1C:73:AA:BB:06', '001c73aabb06', '0:1c:73:aa:bb:6', '001c.73aa.bb06']) assert.equal(NET.nameFromMacKey(nm, '00:1c:73:aa:bb:06'), true, nm);
+  assert.equal(NET.nameFromMacKey('00:1c:73:aa:bb:07', '00:1c:73:aa:bb:06'), false, '다른 MAC 모양 이름은 장비가 정한 이름');
 });
 
 test('③ 경로 추적과 같은 가림 글자 하나', () => {

@@ -247,6 +247,13 @@ export function isMacString(v) {
   const s = typeof v === 'string' ? v.trim() : '';
   return s.length >= 12 && s.length <= 17 && MAC_EXACT.test(s) && looksMac(s);
 }
+/** MAC 글자 → 12자리 소문자(콜론 앞자리 생략도 채운다). MAC 이 아니면 null — 표기가 달라도 같은 MAC 인지 비교할 때(v3.64 반증 NL3). */
+export function macHex(v) {
+  if (!isMacString(v)) return null;
+  const s = v.trim().toLowerCase();
+  if (s.includes(':')) return s.split(':').map((x) => x.padStart(2, '0')).join('');
+  return s.replace(/[^0-9a-f]/g, '');
+}
 export function maskMacText(v) {
   if (typeof v !== 'string' || !v) return v;
   return v.slice(0, 4000).replace(MAC_TOKEN, (m) => (looksMac(m) ? '(MAC 가림)' : m));
