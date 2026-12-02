@@ -41,6 +41,8 @@ export default function SvcInventory() {
   const [form, setForm] = useState('');
   const [fv, setFv] = useState({});
   const [pin, setPin] = useState(null);
+  // 서비스 속성 카드는 '⚙ 설정' 을 눌렀을 때만 연다(2026-12-02 사용자 — 평소에는 숨겨 표를 넓게) · 연 서비스 id 로 들고 있어 다른 서비스를 고르면 닫힌다
+  const [attrFor, setAttrFor] = useState('');
   const [gsel, setGsel] = useState('');
   const [gcorp, setGcorp] = useState('');
   const [reloadKey, setReloadKey] = useState(0);
@@ -191,6 +193,7 @@ export default function SvcInventory() {
         </div>
       </div>
       {note ? <div className="card" style={{ padding: '8px 12px', borderLeft: `3px solid ${note.warn ? 'var(--amber)' : note.ok ? 'var(--green)' : 'var(--red)'}`, fontSize: 13 }}>{note.ok && !note.warn ? '✓ ' : '⚠ '}{note.text}</div> : null}
+      {d.meta?.bmFoldersUnread ? <div className="card" style={{ padding: '8px 12px', borderLeft: '3px solid var(--amber)', fontSize: 13 }}>⚠ 물리서버 폴더 저장소를 읽지 못해 물리서버 폴더 규칙을 지금 판정에 쓰지 못합니다 — 그 규칙이 있는 법인의 베어메탈은 ‘확인 안 됨’ 으로 표시하고, 그 동안 불필요한 고정 · 드리프트로 묻지 않습니다(물리서버 폴더 화면에서 복원).</div> : null}
       {d.meta?.unreadCorps?.length ? <div className="card" style={{ padding: '8px 12px', borderLeft: '3px solid var(--amber)', fontSize: 13 }}>⚠ 지금 읽지 못하는 법인 {d.meta.unreadCorps.length}곳({d.meta.unreadCorps.slice(0, 5).map(corpName).join(', ')}) — 그 법인의 사용률은 지금 값이 아니라 ‘오래됨’ 으로 빠지고, 그 법인의 고정은 유령으로 보지 않습니다(판정 보류).</div> : null}
 
       {axis === 'svc' ? (
@@ -206,7 +209,7 @@ export default function SvcInventory() {
           </div>
           <div className="svcinv-layout">
             <CorpTree corps={corps} servicesOf={servicesOf} noCorp={d.noCorp} sel={sel} open={open}
-              onSel={(x) => { setSel(x); setSelRow(x.type === 'svc' ? x.id : x.type === 'un' ? `un:${x.corp}` : ''); if (x.type === 'un') setView('un'); else if (x.type === 'svc') setView('svc'); setForm(''); }}
+              onSel={(x) => { setSel(x); setAttrFor(''); setSelRow(x.type === 'svc' ? x.id : x.type === 'un' ? `un:${x.corp}` : ''); if (x.type === 'un') setView('un'); else if (x.type === 'svc') setView('svc'); setForm(''); }}
               onToggle={(k) => setOpen((s) => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n; })} />
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
               <div className="card" style={{ minWidth: 0 }}>
@@ -235,6 +238,12 @@ export default function SvcInventory() {
                       </> : null}
                     </>
                   )}
+                  {selSvc ? (
+                    <button type="button" className="logout-btn" aria-pressed={attrFor === selSvc.id} aria-label={`서비스 ‘${selSvc.name}’ 설정`}
+                      title={attrFor === selSvc.id ? '서비스 속성 닫기' : '서비스 속성(이름 · 등급 · 담당자 · 메모 · 폴더 · 전역 연결 · 삭제)'}
+                      style={attrFor === selSvc.id ? { ...btn, borderColor: 'var(--accent)', background: 'rgba(59,130,246,.16)' } : btn}
+                      onClick={() => setAttrFor(attrFor === selSvc.id ? '' : selSvc.id)}>⚙ 설정</button>
+                  ) : null}
                 </div>
                 {form === 'frename' && canWriteHere && sel.type === 'folder' ? (
                   <div className="flex wrap gap" style={{ padding: '8px 14px', background: 'var(--panel-2)', alignItems: 'center' }}>
@@ -272,9 +281,9 @@ export default function SvcInventory() {
                 ) : null}
               </div>
 
+              {selSvc && attrFor === selSvc.id ? <AttrCard key={selSvc.id} s={selSvc} d={d} writable={writableOf(selSvc.corp)} op={op} busy={busy} folderOptions={folderOptions} onClose={() => setAttrFor('')} onDeleted={() => { setAttrFor(''); setSel({ type: 'corp', corp: selSvc.corp }); setSelRow(''); }} /> : null}
               {view === 'svc' ? (
                 <>
-                  {selSvc ? <AttrCard key={selSvc.id} s={selSvc} d={d} writable={writableOf(selSvc.corp)} op={op} busy={busy} folderOptions={folderOptions} onDeleted={() => { setSel({ type: 'corp', corp: selSvc.corp }); setSelRow(''); }} /> : null}
                   <div className="card" style={{ minWidth: 0 }}>
                     <div className="flex wrap gap" style={{ padding: '10px 14px', borderBottom: '1px solid var(--border)', alignItems: 'center' }}>
                       <b>서비스별 현황</b><span className="muted" style={{ fontSize: 12 }}>{filtering ? `${listed.length}개 / ${shown.length}개` : `${shown.length}개`} · 행을 누르면 아래 구성원·영향 호스트</span>
@@ -339,7 +348,7 @@ function ServiceRow({ s, d, corpName, showCorp, on, onClick, orphanOf }) {
 }
 
 /** 서비스 속성 — 등급 · 담당자 · 메모 · 폴더 이동 · 전역 연결 · 삭제. */
-function AttrCard({ s, d, writable, op, busy, folderOptions, onDeleted }) {
+function AttrCard({ s, d, writable, op, busy, folderOptions, onClose, onDeleted }) {
   const [v, setV] = useState({ tier: String(s.tier), owner: s.owner || '', note: s.note || '', path: s.path || '', globalId: s.globalId || '', name: s.name });
   const [ask, setAsk] = useState(null);   // 개명 확인(5차 반증 R3) — { kinds, n }
   const globals = d.global?.globals || [];
@@ -349,7 +358,8 @@ function AttrCard({ s, d, writable, op, busy, folderOptions, onDeleted }) {
     setAsk(null);
     const kept = (keepAlias || []).map((k) => (k === 'scan' ? '스캔 라벨' : '태그 값')).join('·');
     return op({ op: 'service.update', corp: s.corp, id: s.id, name: v.name, tier: Number(v.tier), owner: v.owner, note: v.note, path: v.path, globalId: v.globalId, ...(keepAlias ? { keepAlias } : {}) },
-      `‘${v.name}’ 속성을 저장했습니다${kept ? ` — 옛 이름 ‘${s.name}’ 을(를) ${kept} 별칭으로 남겼습니다` : ''}.`);
+      `‘${v.name}’ 속성을 저장했습니다${kept ? ` — 옛 이름 ‘${s.name}’ 을(를) ${kept} 별칭으로 남겼습니다` : ''}.`)
+      .then((r) => { if (r) onClose?.(); return r; });   // 저장되면 닫는다(평소에는 숨김 — 2026-12-02 사용자)
   };
   const onSave = () => {
     const kinds = ['scan', 'tag'].filter((k) => byName[k] > 0);
@@ -360,6 +370,8 @@ function AttrCard({ s, d, writable, op, busy, folderOptions, onDeleted }) {
     <div className="card" style={{ minWidth: 0 }}>
       <div className="flex wrap gap" style={{ padding: '10px 14px', borderBottom: '1px solid var(--border)', alignItems: 'center' }}>
         <b>서비스 속성 — {s.name}</b><span className="muted" style={{ fontSize: 12 }}>{writable ? '법인 관리자가 바꿉니다 · 감사 로그' : '조회 전용'}</span>
+        <span style={{ flex: 1 }} />
+        <button type="button" className="logout-btn" style={btn} onClick={onClose}>닫기</button>
       </div>
       <div style={{ display: 'grid', gridTemplateColumns: 'auto minmax(0, 1fr)', gap: '6px 10px', padding: '10px 14px', alignItems: 'center', fontSize: 13 }}>
         <span className="muted">이름</span><input className="input" value={v.name} disabled={!writable} onChange={(e) => setV({ ...v, name: e.target.value })} style={{ maxWidth: 260 }} />
@@ -414,7 +426,7 @@ function OrphanBar({ corp, corpName, canFleet, busy, op, onPurged }) {
         }}>법인 항목 정리…</button>
       ) : (
         <>
-          <span>서비스 {c.services} · 폴더 {c.folders} · 폴더 규칙 {c.folderRules} · 별칭 {c.aliases} · 이름 규칙 {c.nameRules} · 고정 {c.pins} 를 지웁니다. 되돌릴 수 없습니다(서비스·규칙은 설정 변경 백업에 남고, 고정은 남지 않을 수 있습니다).</span>
+          <span>서비스 {c.services} · 폴더 {c.folders} · 폴더 규칙 {c.folderRules} · 별칭 {c.aliases} · 이름 규칙 {c.nameRules}{c.bmFolderRules != null ? ` · 물리서버 폴더 규칙 ${c.bmFolderRules}` : ''} · 고정 {c.pins} 를 지웁니다. 되돌릴 수 없습니다(서비스·규칙은 설정 변경 백업에 남고, 고정은 남지 않을 수 있습니다).</span>
           <button type="button" className="logout-btn" style={{ ...btn, color: 'var(--red)' }} disabled={busy || plan.corp !== corp} onClick={async () => { const r = await op({ op: 'corp.purge', corp, expect: plan.counts }, `${corpName(corp)} 의 법인 항목을 정리했습니다.`); if (r) onPurged(); }}>지우기</button>
           <button type="button" className="logout-btn" style={btn} disabled={busy} onClick={() => setPlan(null)}>취소</button>
         </>
