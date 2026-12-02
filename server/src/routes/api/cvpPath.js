@@ -136,7 +136,8 @@ export function registerCvpPath(api) {
       if (lldp.unavailable) return { status: 503, body: DB_DOWN };
       const topo = buildTopology({ devices, lldp: lldp.rows.filter((r) => keys.has(devKey(r.agent, r.cvpId, r.key))), lldpMeta: lldp.meta, ports: [] });
       // 장비 이름 — 이름 없는 장비는 key(일련번호 · 없으면 시스템 MAC)인데 비관리자 판본에는 MAC 모양 key 를 싣지 않는다(점검 F8). 내부 키(agent\0cvp\0key)는 어디에도 싣지 않는다.
-      const nameMap = new Map(devices.map((d) => [devKey(d.agent, d.cvpId, d.key), d.hostname || (admin || !MAC_LIKE.test(String(d.key)) ? d.key : NAMELESS)]));
+      // 이름 없는 장비 판정은 위치 찾기와 하나(nameFromMacKey — 이름이 비었거나 이름 = 키이고 키가 MAC 모양) — 이름 = 키(MAC)인 장비의 홉 이름이 원문으로 남지 않게
+      const nameMap = new Map(devices.map((d) => [devKey(d.agent, d.cvpId, d.key), !admin && nameFromMacKey(d.hostname, d.key) ? NAMELESS : (d.hostname || d.key)]));
       const names = { get: (d) => nameMap.get(d) || (() => { const k = String(d).split('\u0000')[2] ?? ''; return admin || (k && !MAC_LIKE.test(k)) ? k || NAMELESS : NAMELESS; })() };
       // 토폴로지 링크의 포트는 정규화 이름(et49/1)이다 — 화면에는 그 장비가 LLDP 로 보고한 원래 이름(Ethernet49/1)을 보인다
       const portName = new Map();
@@ -208,7 +209,7 @@ export function registerCvpPath(api) {
     const admin = isAdminReq(req);
     const m = await l3store.l3Meta();
     if (m.unavailable) return res.status(503).json({ ok: false, reason: '경로 표 DB 를 열지 못했습니다.' });
-    const nameOf = (r) => r.hostname || (admin || !MAC_LIKE.test(String(r.key)) ? r.key : NAMELESS);
+    const nameOf = (r) => (!admin && nameFromMacKey(r.hostname, r.key) ? NAMELESS : (r.hostname || r.key));
     const rows = m.rows.filter(own).map((r) => ({ hostname: nameOf(r), cvpId: r.cvpId, at: r.at, failAt: r.failAt, n: r.n, truncated: r.truncated, seenAt: r.seenAt }));
     res.json({ ok: true, rows, devices: rows.length, routes: rows.filter((r) => r.at.routes != null).length, arp: rows.filter((r) => r.at.arp != null).length, ips: rows.filter((r) => r.at.ips != null).length });
   });

@@ -125,6 +125,13 @@ test('② 이름이 MAC 모양인 정상 장비는 위치 찾기 · 경로 추�
   assert.equal(pth.j.a.edge?.hostname, 'cafe12345678', '경로 추적 끝도 같은 판정(이름 ≠ 키라 가리지 않는다)');
 });
 
+test('② 이름 = 키(MAC)인 장비 — 경로 표 상태 이름도 가린다(판정 하나 — nameFromMacKey)', async () => {
+  const l3 = await import('../src/cvp/l3/store.js');
+  await l3.saveL3('', cvpId, [{ key: '001c73aabb99', hostname: '001c73aabb99', ts: Date.now(), ips: [] }]);
+  const op = await get('/tools/cvp/path/l3', 'op');
+  assert.ok(!JSON.stringify(op.j).includes('001c73aabb99'), '이름 = 키(MAC)여도 원문이 남지 않는다');
+});
+
 test('② 순수 — 이름 있는 장비 · 시리얼 키는 그대로 · 이름이 MAC 모양인 정상 장비도 그대로(반증 NL1) · 4-4-4 하이픈 키는 가림(반증 NL2)', () => {
   const m = NET.maskLocateMacs({ edge: [{ hostname: 'leaf1', key: 'JPE12345678', mac: 'aabbccddeeff' },
     { hostname: 'cafe12345678', key: 'JPE00000001', mac: 'aabbccddee01' },
