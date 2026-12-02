@@ -119,9 +119,10 @@ test('① 순수 — 비동기 판은 동기 판과 같은 결과 · 요청 키 
   assert.equal(KM.requestKeyValue('aaaaaaaaaaaa', idx), 'aaaaaaaaaaaa', '색인에 없는 MAC 은 그대로(원래도 없는 장비)');
   assert.equal(KM.requestKeyValue('JPE1', idx), 'JPE1');
   assert.equal(KM.requestKeyValue('masked-zzzz', idx), 'masked-zzzz', '모르는 토큰은 그대로');
-  // 선형 — 길이 10배에 시간이 40배가 되지 않는다(정규식 규약)
-  const tm = (n) => { const s = '0a:'.repeat(n); const t0 = process.hrtime.bigint(); for (let i = 0; i < 30; i++) KM.maskKeyString(s, 'title', idx); return Number(process.hrtime.bigint() - t0); };
-  tm(100); assert.ok(tm(1300) < tm(130) * 40);
+  // 선형 — 길이 10배에 시간이 40배가 되지 않는다(정규식 규약). 동시 실행에서 작은 측정이 흔들리지 않게 크게 · 세 번 중 최솟값(단독 실측 약 10배)
+  const once = (n) => { const s = '0a:'.repeat(n); const t0 = process.hrtime.bigint(); for (let i = 0; i < 20; i++) KM.maskKeyString(s, 'title', idx); return Number(process.hrtime.bigint() - t0); };
+  const tm = (n) => Math.min(once(n), once(n), once(n));
+  tm(200); assert.ok(tm(6000) < tm(600) * 40);
 });
 
 test('② 색인 세대 — MAC 키 장비가 쓰이면 기억(30초)을 기다리지 않고 다시 만든다', async () => {

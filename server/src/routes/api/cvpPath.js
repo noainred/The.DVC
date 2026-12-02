@@ -178,7 +178,7 @@ export function registerCvpPath(api) {
       if (ipc.truncated) notes.push('인터페이스 IP 색인이 상한에 닿아 일부 장비의 주소가 빠졌습니다 — 게이트웨이 · 다음 홉을 못 찾을 수 있습니다.');
       for (const [w, e] of [['A', ends[0]], ['B', ends[1]]]) if (e.arp?.macs > 1) notes.push(`${w} 주소의 MAC 이 수집한 ARP 에 ${e.arp.macs}개 있습니다(법인 간 주소 겹침 · 여러 장비) — 그중 하나로 찾았습니다.`);
       const mask = (x) => (admin || x == null ? x : MASK);
-      // v3.65 반증 R2: 비관리자의 MAC 입력은 끝 이름(입력 되돌림)도 MAC 가림 — 그대로 두면 CVP 공통 가림이 '장비 키인 MAC' 만 '(이름 없는 장비)' 로 바꿔
+      // v3.65 반증 R2: 비관리자의 MAC 입력은 끝 이름(입력 되돌림)도 MAC 가림 — 그대로 두면 CVP 공통 가림이 '장비 키인 MAC' 만 이름 없는 장비 글자(NAMELESS)로 바꿔
       //   아무 MAC 과 응답이 달라졌다(이 MAC 이 장비 키인가를 맞춰 보는 단서). MAC 이면 모두 같은 글자로.
       const endLabel = (q, label) => (!admin && q.kind === 'mac' ? MASK : label);
       const maskIps = (v) => (admin || v == null ? v : String(v).replace(/\b\d{1,3}(?:\.\d{1,3}){3}\b/g, MASK));
