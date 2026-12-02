@@ -119,5 +119,30 @@ test('⑤ res.json 을 바꾸는 곳 전수 — 압축 · 머리 둘뿐(새로 �
     }
   };
   walk(root);
-  assert.deepEqual(found.sort(), ['util/compress.js', 'util/persistent503.js']);
+  // v3.65 CVP 키 가림(routes/api/cvpKeyMask.js — 다른 세션)은 라우터 안에서 감싼다(머리 미들웨어보다 바깥 — 가린 본문으로 안쪽 json 을 부른다) · 아래 ⑥ 이 머리가 남는지 실제로 본다.
+  assert.deepEqual(found.sort(), ['routes/api/cvpKeyMask.js', 'util/compress.js', 'util/persistent503.js']);
+});
+
+test('⑥ CVP 키 가림(비관리자 · res.json 을 비동기로 감쌈)을 지나도 지속 503 머리와 code 가 남는다(압축 포함)', async () => {
+  const { cvpKeyMaskMiddleware } = await import('../src/routes/api/cvpKeyMask.js');
+  const app = express();
+  app.use(compression()); app.use(persistent503Header()); app.use(express.json());
+  app.use((req, _res, next) => { req.user = { username: 'op', role: 'operator' }; next(); });
+  const r = express.Router();
+  r.use('/tools/cvp', cvpKeyMaskMiddleware);
+  r.get('/tools/cvp/x', (_req, res) => res.status(503).json({ ok: false, code: 'registryUnreadable', reason: 'CVP 등록부를 읽지 못했습니다 — aa:bb:cc:dd:ee:ff' }));
+  r.get('/tools/cvp/y', (_req, res) => res.status(503).json({ ok: false, reason: '잠시 뒤' }));
+  app.use('/api', r);
+  const srv = await new Promise((ok) => { const x = app.listen(0, '127.0.0.1', () => ok(x)); });
+  try {
+    const base = `http://127.0.0.1:${srv.address().port}/api/tools/cvp`;
+    for (const enc of ['gzip', 'identity']) {
+      const a = await fetch(`${base}/x`, { headers: { 'accept-encoding': enc } });
+      const body = await a.json();
+      assert.equal(a.status, 503); assert.equal(a.headers.get(PERSISTENT_503_HEADER), 'no', enc); assert.equal(body.code, 'registryUnreadable');
+      assert.doesNotMatch(body.reason, /aa:bb:cc:dd:ee:ff/i, '가림은 그대로 돈다');
+      const b = await fetch(`${base}/y`, { headers: { 'accept-encoding': enc } }); await b.arrayBuffer();
+      assert.equal(b.headers.get(PERSISTENT_503_HEADER), null, '일시 503 에는 없다');
+    }
+  } finally { await new Promise((ok) => srv.close(ok)); }
 });
