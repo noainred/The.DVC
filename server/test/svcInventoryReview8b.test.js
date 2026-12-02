@@ -125,16 +125,18 @@ test('A3: 서버 분류가 던지면 베어메탈 고정은 보류(fail-closed) 
 });
 
 // ───────── A4 · A5 (판정 코어 — 순수) ─────────
-test('A4: VM 폴더 경로를 모르면(undefined) 그 법인에 폴더 규칙이 있을 때 아래 순위 판정은 확인 안 됨 — null(위치 없음)은 그대로', () => {
+test('A4 · N4: VM 폴더 경로를 모르면(undefined · null — vmPlacement 의 null 은 vApp 만이 아니다) 그 법인에 폴더 규칙이 있을 때 아래 순위 판정은 확인 안 됨', () => {
   const map = { settings: { tagCategory: '' }, corps: { A: corpOf({ services: [S('s1', 'ERP'), S('s2', 'DB')], folderRules: [{ prefix: '/Prod', serviceId: 's1' }], nameRules: [{ match: 'prefix', value: 'db-', serviceId: 's2' }] }) } };
   const vm = (folderPath) => ({ key: 'iu:A:1', kind: 'vm', corp: 'A', name: 'db-01', folderPath, tags: undefined });
   const pins = { 'iu:A:1': { serviceId: 's2', corp: 'A', by: 'kim', at: 1 } };
   const unknown = buildInventory({ members: [vm(undefined)], map, pins });
   assert.equal(unknown.resolved.get('iu:A:1').auto.unchecked, true);
   assert.equal(unknown.queues.redundant.length, 0, '모르는 경로로 정한 판정으로 불필요한 고정을 만들지 않는다');
-  const vapp = buildInventory({ members: [vm(null)], map, pins });
-  assert.equal(vapp.resolved.get('iu:A:1').auto.unchecked, undefined, 'vApp(위치 없음)은 확인할 것이 없다');
-  assert.equal(vapp.queues.redundant.length, 1);
+  assert.equal(unknown.resolved.get('iu:A:1').auto.uncheckedBy, 'folder');
+  const nul = buildInventory({ members: [vm(null)], map, pins });
+  assert.equal(nul.resolved.get('iu:A:1').auto.unchecked, true, 'null(따라가지 못함 · vApp)도 확인하지 못한 것이다(반증 N4)');
+  assert.equal(nul.queues.redundant.length, 0);
+  assert.equal(buildInventory({ members: [vm('/Dev')], map, pins }).queues.redundant.length, 1, '경로를 읽었으면 그대로');
   const noRules = { settings: { tagCategory: '' }, corps: { A: corpOf({ services: [S('s2', 'DB')], nameRules: [{ match: 'prefix', value: 'db-', serviceId: 's2' }] }) } };
   assert.equal(buildInventory({ members: [vm(undefined)], map: noRules, pins }).resolved.get('iu:A:1').auto.unchecked, undefined, '폴더 규칙이 없으면 확인할 것이 없다');
 });
@@ -165,25 +167,70 @@ test('A5: 다른 법인 직접 고정이 있어도 같은 법인 옛 키(별칭)
 });
 
 // ───────── A6 · A10 · A11 · A15: 고정 쓰기 ─────────
-test('A6 · A11: 한 대씩 고정은 쓰기 범위 밖 다른 법인 고정을 덮어쓰지 않는다(409) — 쓰기 범위가 있으면 덮어쓰고 이전 값을 감사에 남긴다', async () => {
+test('A6(법인별 고정) · A11: 귀속이 바뀐 서버에 지금 법인이 고정해도 다른 법인 고정은 잠든 채 남고, 귀속이 돌아오면 그 고정이 다시 쓰인다 — 감사에 바뀐 키 · 이전 값', async () => {
   const prev = store.snapshot;
+  const vcs = [{ id: 'vc-a', name: 'vcenter-a', status: 'connected' }, { id: 'vc-b', name: 'vcenter-b', status: 'connected' }];
   try {
-    registry.importServers([SRV1()], 'replace');
-    setup({ corps: { 'vc-a': corpOf({ services: [S('a1', 'A-ERP')] }), 'vc-b': corpOf({ services: [S('b1', 'B-DB')] }) },
+    registry.importServers([SRV1()], 'replace');   // 귀속 vc-a
+    setup({ corps: { 'vc-a': corpOf({ services: [S('a1', 'A-ERP'), S('a2', 'A-DB')] }), 'vc-b': corpOf({ services: [S('b1', 'B-DB')] }) },
       pins: { 'st:tag1': { serviceId: 'b1', corp: 'vc-b', by: 'lee', at: 1 } } });
-    store.snapshot = snapOf({ vcenters: [{ id: 'vc-a', name: 'vcenter-a', status: 'connected' }, { id: 'vc-b', name: 'vcenter-b', status: 'connected' }] });
+    store.snapshot = snapOf({ vcenters: vcs });
     const OPA = { username: 'opa', role: 'operator', scope: { vcenters: ['vc-a'], regions: [], writeVcenters: [] } };
     const tok = (await call('GET /tools/svc-inventory/members', { user: OPA, query: { corp: 'vc-a' } })).body.members.find((x) => x.kind === 'bm').key;
     const r = await call('POST /tools/svc-inventory/op', { user: OPA, body: { op: 'pins.set', corp: 'vc-a', keys: [tok], serviceId: 'a1' } });
-    assert.equal(r.statusCode, 409, JSON.stringify(r.body));
-    { const p = sm.getPins().pins['st:tag1']; assert.deepEqual([p.serviceId, p.corp, p.by, p.at], ['b1', 'vc-b', 'lee', 1], 'B 사람이 정한 고정 그대로'); }
-    const ok = await call('POST /tools/svc-inventory/op', { body: { op: 'pins.set', corp: 'vc-a', keys: ['st:tag1'], serviceId: 'a1' } });
-    assert.equal(ok.statusCode, 200, JSON.stringify(ok.body)); assert.equal(sm.getPins().pins['st:tag1'].corp, 'vc-a');
-    assert.ok(auditLines('svc-inventory.pins.set').some((l) => l.includes('이전 값') && l.includes('st:tag1→b1(lee)')), auditLines('svc-inventory.pins.set').join('\n'));
-    const clr = await call('POST /tools/svc-inventory/op', { body: { op: 'pins.clear', corp: 'vc-a', keys: ['st:tag1'] } });
-    assert.equal(clr.statusCode, 200);
-    assert.ok(auditLines('svc-inventory.pins.clear').some((l) => l.includes('st:tag1→a1(admin)')));
+    assert.equal(r.statusCode, 200, JSON.stringify(r.body)); assert.equal(r.body.result.changed, 1);
+    const rec = sm.getPins().pins['st:tag1'];
+    assert.equal(sm.pinFor(rec, 'vc-a').serviceId, 'a1', '지금 법인 고정');
+    assert.equal(sm.pinFor(rec, 'vc-b').serviceId, 'b1', '다른 법인 고정은 잠든 채 남는다'); assert.equal(sm.pinFor(rec, 'vc-b').by, 'lee');
+    let row = (await call('GET /tools/svc-inventory/members', { query: { corp: 'vc-a' } })).body.members.find((x) => x.key === 'st:tag1');
+    assert.equal(row.serviceId, 'a1'); assert.equal(row.src, 'pin');
+    // 지금 법인 고정을 다시 바꾸면 그 이전 값(a1)을 감사에 남긴다 · 바뀐 키 목록도
+    assert.equal((await call('POST /tools/svc-inventory/op', { body: { op: 'pins.set', corp: 'vc-a', keys: ['st:tag1'], serviceId: 'a2' } })).statusCode, 200);
+    assert.ok(auditLines('svc-inventory.pins.set').some((l) => l.includes('st:tag1→a1(opa)') && l.includes(' · st:tag1')), auditLines('svc-inventory.pins.set').join('\n'));
+    // 귀속이 vc-b 로 돌아온다 → B 의 고정이 다시 쓰인다 · A 의 고정은 잠든다(불일치 행)
+    registry.importServers([SRV1({ vcenterId: 'vc-b' })], 'replace');
+    store.snapshot = snapOf({ vcenters: vcs });
+    row = (await call('GET /tools/svc-inventory/members', { query: { corp: 'vc-b' } })).body.members.find((x) => x.key === 'st:tag1');
+    assert.equal(row.serviceId, 'b1', 'B 사람이 정한 소속이 그대로 돌아온다');
+    const q = await call('GET /tools/svc-inventory/queues', { query: { corp: 'vc-b' } });
+    assert.ok(q.body.mismatch.some((x) => x.key === 'st:tag1' && x.pinCorp === 'vc-a'), JSON.stringify(q.body.mismatch));
+    // 불일치 행 지우기(그 고정이 있는 법인으로) — A 고정만 지우고 B 고정은 그대로
+    const clr = await call('POST /tools/svc-inventory/op', { body: { op: 'pins.clear', corp: 'vc-a', keys: ['st:tag1'], onlyIfUnused: true } });
+    assert.equal(clr.statusCode, 200, JSON.stringify(clr.body));
+    const rec2 = sm.getPins().pins['st:tag1'];
+    assert.equal(sm.pinFor(rec2, 'vc-a'), null); assert.equal(sm.pinFor(rec2, 'vc-b').serviceId, 'b1');
+    assert.ok(auditLines('svc-inventory.pins.clear').some((l) => l.includes('st:tag1→a2')));
   } finally { store.snapshot = prev; registry.importServers([], 'replace'); }
+});
+
+test('법인별 고정 도우미(순수): withPin · withoutPin · pinFor · pinEntries · normalizePin(others)', () => {
+  const a = { serviceId: 'a1', by: 'x', at: 2 };
+  let rec = sm.withPin(null, 'A', a);
+  assert.deepEqual([rec.corp, rec.serviceId], ['A', 'a1']);
+  rec = sm.withPin(rec, 'B', { serviceId: 'b1', by: 'y', at: 5 });
+  assert.equal(rec.corp, 'A', '대표는 그대로'); assert.equal(sm.pinFor(rec, 'B').serviceId, 'b1'); assert.equal(sm.pinFor(rec, 'C'), null);
+  assert.deepEqual(sm.pinEntries(rec).map(([c]) => c), ['A', 'B']);
+  rec = sm.withPin(rec, 'A', { serviceId: 'a2', by: 'z', at: 9 });
+  assert.equal(rec.serviceId, 'a2'); assert.equal(sm.pinFor(rec, 'B').serviceId, 'b1', '대표를 바꿔도 다른 법인은 그대로');
+  const noA = sm.withoutPin(rec, 'A');
+  assert.equal(noA.corp, 'B', '대표를 빼면 다른 법인이 대표가 된다'); assert.equal(noA.others, undefined);
+  assert.equal(sm.withoutPin(noA, 'B'), null, '남은 것이 없으면 null(키를 지운다)');
+  assert.equal(sm.withoutPin(rec, 'C'), rec, '없는 법인은 그대로');
+  const n = sm.normalizePin('k', { serviceId: 's', corp: 'A', others: { B: { serviceId: 'b', at: 1 }, A: { serviceId: 'dup' }, __proto__: { serviceId: 'p' }, constructor: { serviceId: 'c' }, C: 'bad' } });
+  assert.deepEqual(Object.keys(n.others), ['B'], '대표와 같은 법인 · 상속 속성 이름 · 모양이 틀린 항목은 싣지 않는다');
+  assert.equal(Object.getPrototypeOf(n.others), Object.prototype);
+  assert.equal(sm.normalizePin('k', { serviceId: 's', corp: 'A' }).others, undefined, '예전 기록은 그대로');
+});
+
+test('법인별 고정(판정): 같은 키에 두 법인 고정 — 구성원 법인의 고정만 쓰고 다른 법인 고정은 불일치 행 · 유령은 (법인, 키) 마다', () => {
+  const map = { globals: [], settings: {}, corps: { A: corpOf({ services: [S('sa', 'ERP')] }), B: corpOf({ services: [S('sb', 'DB')] }) } };
+  const pins = { 'st:t1': sm.withPin(sm.withPin(null, 'B', { serviceId: 'sb', by: 'y', at: 1 }), 'A', { serviceId: 'sa', by: 'x', at: 2 }) };
+  const inv = buildInventory({ members: [{ key: 'st:t1', aliasKeys: [], kind: 'bm', corp: 'A', name: 'srv' }], map, pins });
+  assert.equal(inv.resolved.get('st:t1').serviceId, 'sa');
+  assert.deepEqual(inv.queues.mismatch.map((x) => x.pinCorp), ['B']);
+  // 구성원이 사라지면 두 법인 고정 모두 유령(법인마다 한 행)
+  const gone = buildInventory({ members: [], map, pins, knownCorps: new Set(['A', 'B']) });
+  assert.deepEqual(gone.queues.ghosts.map((x) => x.corp).sort(), ['A', 'B']);
 });
 
 test('A10: 판정과 쓰기 사이에 저장소가 바뀌면 판정에 기댄 고정 쓰기는 409', async () => {
@@ -352,5 +399,28 @@ test('A17 · A18: 스캔 라벨 403 문구에 법인 수가 없다 · 입력 오
   } finally {
     store.snapshot = prev;
     for (const f of fs.readdirSync(tmp)) if (f.startsWith('idrac-scan-ranges.json') || f === 'datacenters.json') fs.rmSync(path.join(tmp, f), { force: true });
+  }
+});
+
+test('N3: 초기화가 손상본을 옮기지 못하면(rename 실패) 손상 상태를 그대로 두고 500 — 재저장이 원본을 빈 저장소로 덮지 않는다', async () => {
+  const prev = store.snapshot;
+  const MAP = path.join(tmp, 'service-map.json');
+  const origRename = fs.renameSync;
+  try {
+    sm._resetForTest();
+    fs.writeFileSync(MAP, '{ broken but precious');
+    fs.writeFileSync(path.join(tmp, 'service-map-pins.json'), JSON.stringify({ rev: 0, pins: {} }));
+    store.snapshot = snapOf();
+    assert.ok(sm.storeLoadError());
+    fs.renameSync = (a, b) => { if (String(a).endsWith('service-map.json') && String(b).includes('.corrupt')) { const e = new Error('EPERM'); e.code = 'EPERM'; throw e; } return origRename(a, b); };
+    const r = await call('POST /tools/svc-inventory/op', { body: { op: 'store.reset' } });
+    assert.equal(r.statusCode, 500, JSON.stringify(r.body)); assert.equal(r.body.error, 'preserveFailed');
+    assert.ok(sm.storeLoadError(), '손상 상태 그대로(쓰기 차단 유지)');
+    await new Promise((res) => setTimeout(res, 1200));
+    assert.equal(fs.readFileSync(MAP, 'utf8'), '{ broken but precious', '원본이 그대로');
+  } finally {
+    fs.renameSync = origRename; store.snapshot = prev;
+    for (const f of fs.readdirSync(tmp)) if (f.startsWith('service-map.json.corrupt')) fs.rmSync(path.join(tmp, f), { force: true });
+    sm._resetForTest();
   }
 });

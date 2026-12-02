@@ -1125,6 +1125,8 @@ export function registerBmFolders(api) {
       if (isDemoGuest(user)) return res.status(403).json({ ok: false, error: 'forbidden', reason: '데모 계정은 바꿀 수 없습니다.' });
       const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
       const op = t(body.op);
+      // 반증 N8(8차 보강): 법인 id 가 객체의 상속 속성 이름(__proto__ · constructor · toString …)이면 `if (!d.corps[corp])` 꼴이 상속 값을 봐 500 이었다 — 400
+      if ([body.corp, body.to].some((v) => typeof v === 'string' && t(v) in Object.prototype)) return res.status(400).json({ ok: false, reason: '쓸 수 없는 법인 id 입니다.' });
       const who = user?.username || 'unknown';
       const audit = (target, detail) => logAudit({ user: who, action: `bm-folders.${op}`, target: String(target || '').slice(0, 200), detail: String(detail || '').slice(0, 900) });
       const done = (result) => {

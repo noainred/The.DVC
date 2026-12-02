@@ -25,6 +25,9 @@ export const REASON_TEXT = Object.freeze({
   'scan-label-empty': '스캔 엔트리 라벨이 비어 있음',
   'scan-label-unmapped': '스캔 라벨에 맞는 서비스 없음',
 });
+/** 8차 보강(반증 N7): '확인 안 됨' 의 원인 — 서버 uncheckedBy(윗 순위 입력 중 무엇을 못 읽었는가). */
+export const UNCHECKED_BY = Object.freeze({ tag: '태그', folder: 'vCenter 폴더 경로', bmfolder: '물리서버 폴더', scan: '스캔 대역' });
+export const uncheckedText = (by) => `${UNCHECKED_BY[by] || '윗 순위 입력'}을(를) 읽지 못해 자동 판정을 확인하지 못함`;
 export const GROUP_TITLE = Object.freeze({
   folder: (g) => (g.value === '/' ? 'vCenter 루트(폴더 없음)' : `vCenter 폴더 ${g.value}`),
   tag: (g) => `태그 값 ‘${g.value}’ — 서비스 없음`,

@@ -21,6 +21,8 @@
  *   복구는 백업 복원 또는 전체 범위 관리자의 '초기화'(손상본을 .corrupt.<ts> 로 옮기고 빈 저장소로 — 감사 로그).
  */
 import fs from 'node:fs';
+import { normalizePin } from './pins.js';
+import { fileMissing } from '../util/fileMissing.js';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { config } from '../config.js';
@@ -139,13 +141,8 @@ export function normalizeMap(raw) {
   }
   return out;
 }
-/** 고정 한 건 정리(순수) — 모르는 모양이면 null. normalizePins 와 mutatePins(바뀐 키만)가 같은 함수를 쓴다(판정 복제 금지). */
-export function normalizePin(k, p) {
-  if (!k || typeof k !== 'string' || k.length > 256 || !isObj(p) || typeof p.serviceId !== 'string' || typeof p.corp !== 'string') return null;
-  const o = { serviceId: p.serviceId.slice(0, 64), corp: p.corp.slice(0, 128), by: String(p.by || '').slice(0, 64), at: Number.isFinite(p.at) ? p.at : 0, reviewed: p.reviewed === true };
-  if (o.reviewed && (p.reviewedAuto === null || typeof p.reviewedAuto === 'string')) o.reviewedAuto = p.reviewedAuto === null ? null : p.reviewedAuto.slice(0, 64);
-  return o;
-}
+// 8차 보강: 법인별 고정 — 정리 · 고르기 · 쓰기 도우미는 순수 모듈 pins.js 하나(판정 코어 resolve.js 도 같은 것을 쓴다 · 저장소를 import 하지 않게)
+export { normalizePin, pinFor, pinEntries, withPin, withoutPin, setPinRec } from './pins.js';
 export function normalizePins(raw) {
   const out = emptyPins();
   if (!isObj(raw)) return out;
@@ -300,11 +297,20 @@ export function mutatePins(fn) {
 /** 손상 상태에서 빈 저장소로 — 손상본은 .corrupt.<ts> 로 보존. 전체 범위 관리자만 부른다(라우트 게이트). */
 export function resetCorrupt() {
   ensureLoaded();
-  const moved = [];
-  if (S.mapErr) { const b = preserveCorrupt(MAP_FILE(), S.mapErr); if (b) moved.push(path.basename(b)); S.mapErr = null; S.map = deepFreeze(emptyMap()); S.dirtyMap = true; }
-  if (S.pinErr) { const b = preserveCorrupt(PIN_FILE(), S.pinErr); if (b) moved.push(path.basename(b)); S.pinErr = null; S.pins = deepFreeze(emptyPins()); S.dirtyPins = true; }
-  const ok = flush();
-  return { ok, moved };
+  const moved = []; const notMoved = [];
+  // 반증 N3: 손상본을 옮기지 못했는데(파일은 있는데 rename 실패) 오류 상태를 지우면 다음 저장(8차 보강 A7 재저장 타이머 포함)이 원본을 빈 저장소로 덮었다 —
+  //   옮기지 못한 파일은 손상 상태 그대로 두고(쓰기 차단 유지) 알린다. 파일이 아예 없으면 보존할 것이 없으니 비운다.
+  const reset = (file, err, apply) => {
+    if (!err) return;
+    const b = preserveCorrupt(file(), err);
+    if (b) { moved.push(path.basename(b)); apply(); return; }
+    if (fileMissing(file())) { apply(); return; }
+    notMoved.push(path.basename(file()));
+  };
+  reset(MAP_FILE, S.mapErr, () => { S.mapErr = null; S.map = deepFreeze(emptyMap()); S.dirtyMap = true; });
+  reset(PIN_FILE, S.pinErr, () => { S.pinErr = null; S.pins = deepFreeze(emptyPins()); S.dirtyPins = true; });
+  const ok = flush() && !notMoved.length;
+  return { ok, moved, ...(notMoved.length ? { notMoved } : {}) };
 }
 
 /** 법인 하나(없으면 빈 모양을 만들어 돌려준다 — draft 전용). */

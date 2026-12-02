@@ -16,6 +16,7 @@
  */
 import { emptyAgg, addAgg, finishAgg } from '../corpusage/build.js';
 import { buildIndex, resolveMember, sortNameRules } from './resolve.js';
+import { pinFor, pinEntries } from './pins.js';
 
 const lc = (s) => String(s ?? '').trim().toLowerCase();
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
@@ -177,20 +178,22 @@ export function buildQueues({ members = [], resolved, pins = {}, allowed = null,
     const r = resolved.get(m.key);
     // 법인 귀속을 모르는 구성원(corp '')은 '법인이 바뀌었다' 고 단정하지 않는다(7차 반증 4 — 귀속 판정 오류 동안 모든 베어메탈 고정이 지우기 버튼과 함께 떴다).
     // 고정이 있는 법인에 그 키를 옛 키로 가진 구성원이 있으면 그 구성원이 쓰는 고정이다(7차 반증 1 변형 2).
-    if (r.pinMismatch && m.corp && !keyCorps.get(m.key)?.has(r.pinMismatch.corp)) mismatch.push({ key: m.key, name: m.name, kind: m.kind, corp: m.corp, pinCorp: r.pinMismatch.corp, serviceId: r.pinMismatch.serviceId });
+    // 8차 보강(법인별 고정): 같은 키에 잠든 다른 법인 고정이 여럿일 수 있다 — 법인마다 한 행(그 고정이 있는 법인이 지운다 · 지금 소속은 이 법인 고정 · 자동 판정)
+    if (m.corp) for (const [c, p] of pinEntries(pins[m.key])) if (c !== m.corp && !keyCorps.get(m.key)?.has(c)) mismatch.push({ key: m.key, name: m.name, kind: m.kind, corp: m.corp, pinCorp: c, serviceId: p.serviceId });
     // 없는 서비스를 가리키는 고정 — 판정은 자동으로 돌아가 있다. 예전에는 어디에도 안 보였다(7차 반증 5)
-    if (r.pinDangling && m.corp) dangling.push({ key: m.key, name: m.name, kind: m.kind, corp: m.corp, serviceId: pins[r.pinKey || m.key]?.serviceId || '', ...(r.pinKey ? { aliasKey: r.pinKey } : {}) });
+    if (r.pinDangling && m.corp) dangling.push({ key: m.key, name: m.name, kind: m.kind, corp: m.corp, serviceId: pinFor(pins[r.pinKey || m.key], m.corp)?.serviceId || '', ...(r.pinKey ? { aliasKey: r.pinKey } : {}) });
     // 다른 법인에 남은 옛 키(별칭) 고정(6차 4 — 예전에는 유령·불일치·옛 키 큐 어디에도 없었다). 법인 귀속을 모르는 구성원은 판단하지 않는다(F1).
     // ⚠ 고정이 있는 법인에 **같은 옛 키를 가진 다른 구성원**이 있으면 그 구성원이 승계한 고정이다 — 불일치가 아니다(남긴 것 ① 점검: 이름이 같은 ESXi 호스트가
     //   두 법인에서 베어메탈이면 태그를 읽기 전 옛 키가 같다. 예전에는 다른 법인 쪽에 거짓 불일치 행이 뜨고 그 '고정 지우기' 가 원래 서버의 고정을 지웠다).
     if (m.corp && Array.isArray(m.aliasKeys)) {
       for (const a of m.aliasKeys) {
-        const pa = pins[a];
-        if (!pa || pa.corp === m.corp || keyCorps.get(a)?.has(pa.corp)) continue;
-        mismatch.push({ key: m.key, name: m.name, kind: m.kind, corp: m.corp, pinCorp: pa.corp, serviceId: pa.serviceId, aliasKey: a });
+        for (const [c, pa] of pinEntries(pins[a])) {
+          if (c === m.corp || keyCorps.get(a)?.has(c)) continue;
+          mismatch.push({ key: m.key, name: m.name, kind: m.kind, corp: m.corp, pinCorp: c, serviceId: pa.serviceId, aliasKey: a });
+        }
       }
     }
-    if (r.drift) drift.push({ key: m.key, name: m.name, kind: m.kind, corp: m.corp, pin: { serviceId: r.serviceId, by: pins[r.pinKey || m.key]?.by || '', at: pins[r.pinKey || m.key]?.at || 0 }, auto: { serviceId: r.auto.serviceId, src: r.auto.src, via: r.auto.via || '' },
+    if (r.drift) drift.push({ key: m.key, name: m.name, kind: m.kind, corp: m.corp, pin: { serviceId: r.serviceId, by: pinFor(pins[r.pinKey || m.key], m.corp)?.by || '', at: pinFor(pins[r.pinKey || m.key], m.corp)?.at || 0 }, auto: { serviceId: r.auto.serviceId, src: r.auto.src, via: r.auto.via || '' },
       ...(r.driftChanged ? { changed: r.driftChanged.legacy ? { legacy: true } : { reviewedAuto: r.driftChanged.reviewedAuto } } : {}) });
     // 불필요한 고정 — 단 '모호한 자동 판정을 사람이 확인한 고정'(태그 모호·규칙 겹침)은 불필요하지 않다: 지우면 다시 모호로 돌아간다(3차 반증 4 — 순환)
     if (r.src === 'pin' && r.redundant && !r.auto?.tagAmbiguous && !r.auto?.ruleOverlap) redundant.push({ key: m.key, name: m.name, kind: m.kind, corp: m.corp, serviceId: r.serviceId, via: r.auto.src });
@@ -200,11 +203,12 @@ export function buildQueues({ members = [], resolved, pins = {}, allowed = null,
     if (r.src === 'pin' && r.pinKey) aliasPins.push({ key: m.key, name: m.name, kind: m.kind, corp: m.corp, aliasKey: r.pinKey, serviceId: r.serviceId, state: 'alias' });
     // 새 키 고정과 옛 키(별칭) 고정이 **함께** 있다(6차 3·9) — 판정은 새 키를 쓰고 옛 키는 어디에도 안 보였다. 서비스가 같으면 '중복'(지워도 그만),
     // 다르면 '충돌'(REST 폴백 중 단 vm: 고정이 SOAP 복구 뒤 옛 iu: 고정에 조용히 지던 경우 등 — 사람이 고른다).
-    else if (pins[m.key] && pins[m.key].corp === m.corp && Array.isArray(m.aliasKeys)) {
+    else if (pinFor(pins[m.key], m.corp) && Array.isArray(m.aliasKeys)) {
+      const main = pinFor(pins[m.key], m.corp);
       for (const a of m.aliasKeys) {
-        const pa = pins[a];
-        if (!pa || pa.corp !== m.corp) continue;
-        aliasPins.push({ key: m.key, name: m.name, kind: m.kind, corp: m.corp, aliasKey: a, serviceId: pins[m.key].serviceId, aliasServiceId: pa.serviceId, state: pa.serviceId === pins[m.key].serviceId ? 'dup' : 'conflict' });
+        const pa = pinFor(pins[a], m.corp);
+        if (!pa) continue;
+        aliasPins.push({ key: m.key, name: m.name, kind: m.kind, corp: m.corp, aliasKey: a, serviceId: main.serviceId, aliasServiceId: pa.serviceId, state: pa.serviceId === main.serviceId ? 'dup' : 'conflict' });
       }
     }
     // 이름 규칙 둘 이상(다른 서비스)이 걸림 — 결과가 적용 순서에 달렸다(3차 반증 1: 순서를 바꾼 업그레이드에서 조용히 옮겨 간 구성원).
@@ -228,11 +232,11 @@ export function buildQueues({ members = [], resolved, pins = {}, allowed = null,
     }
     if (!groups.has(gk)) {
       const e = kind === 'entry' ? scanEntries.get(value) : null;
-      groups.set(gk, { key: gk, kind, corp: m.corp, value, n: 0, vm: 0, bm: 0, unchecked: 0, uncheckedBm: 0, names: [], keys: [],
+      groups.set(gk, { key: gk, kind, corp: m.corp, value, n: 0, vm: 0, bm: 0, unchecked: 0, uncheckedBm: 0, uncheckedBy: {}, names: [], keys: [],
         ...(kind === 'entry' ? { entry: { id: value, ...(adminView && e ? { range: e.range || '' } : {}), service: e?.service || '' } } : {}) });
     }
     const g = groups.get(gk);
-    g.n += 1; if (m.kind === 'vm') g.vm += 1; else g.bm += 1; if (r.unchecked) { if (m.kind === 'vm') g.unchecked += 1; else g.uncheckedBm += 1; }   // 8차 재확인 G4: VM = 태그 · 베어메탈 = 물리서버 폴더
+    g.n += 1; if (m.kind === 'vm') g.vm += 1; else g.bm += 1; if (r.unchecked) { if (m.kind === 'vm') g.unchecked += 1; else g.uncheckedBm += 1; const by = r.uncheckedBy || '?'; g.uncheckedBy[by] = (g.uncheckedBy[by] || 0) + 1; }   // 8차 재확인 G4 · 반증 N7: 무엇을 못 읽었는지(tag · folder · bmfolder · scan)
     if (g.names.length < NAME_CAP) g.names.push({ key: m.key, name: m.name, kind: m.kind });
     g.keys.push(m.key);
     if (kind === 'scan' || kind === 'tag') {
@@ -254,8 +258,10 @@ export function buildQueues({ members = [], resolved, pins = {}, allowed = null,
   // instanceUuid 를 **일부** VM 만 못 읽는 법인(그 VM 은 moref 키로 내려왔다 — 접근 불가 VM·엣지가 보낸 형식 오류 등)의 iu: 고정은 그 VM 의 것일 수 있다(7차 반증 2)
   const morefCorps = new Set(); for (const m of members) if (m.kind === 'vm' && m.corp && m.keyKind === 'moref') morefCorps.add(m.corp);
   const ghosts = []; const held = []; const orphaned = [];
-  for (const [k, p] of Object.entries(pins || {})) {
-    if (live.has(k) || !inScope(p.corp)) continue;
+  for (const [k, rec] of Object.entries(pins || {})) {
+    if (live.has(k)) continue;
+    for (const [, p] of pinEntries(rec)) {   // 8차 보강(법인별 고정): 기록 안의 법인마다
+    if (!inScope(p.corp)) continue;
     // 등록 해제된 vCenter 의 고정 — 유령 정리(법인 쓰기 404)로는 못 지운다. '법인 항목 정리'(corp.purge) 대상으로 따로 센다(5차 반증 R2).
     if (knownCorps && !knownCorps.has(p.corp)) { orphaned.push({ key: k, serviceId: p.serviceId, corp: p.corp }); continue; }
     const svcName = idx?.get(p.corp)?.svcById.get(p.serviceId)?.name || '';
@@ -272,6 +278,7 @@ export function buildQueues({ members = [], resolved, pins = {}, allowed = null,
         : corpHold.get(p.corp) || (isVm && !vmCorps.has(p.corp) ? 'corp-no-vms' : isBm && bmBlocked ? 'bm-source-unread' : isBm && bmHeldKeys?.has?.(k) ? 'bm-collector-listed' : uuidUnread ? 'uuid-unread'
           : k.startsWith('iu:') && morefCorps.has(p.corp) ? 'uuid-partial' : '');
     (why ? held : ghosts).push({ key: k, serviceId: p.serviceId, serviceName: svcName, corp: p.corp, by: p.by, at: p.at, ...(why ? { held: why } : {}) });
+    }
   }
   return {
     unassigned: [...groups.values()].sort((a, b) => b.n - a.n || a.key.localeCompare(b.key)),

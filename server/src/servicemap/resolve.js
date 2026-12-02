@@ -26,6 +26,7 @@
  *   tags: undefined = 태그 규칙 꺼짐 · null = 그 vCenter 태그를 못 읽음(unchecked) · [] = 읽었고 카테고리 태그 없음.
  */
 import { ruleNameOf } from '../util/ruleName.js';
+import { pinFor, pinEntries } from './pins.js';
 const lc = (s) => String(s ?? '').trim().toLowerCase();
 const NAME_INPUT_MAX = 128;   // 이름 규칙 입력 상한(선형 비교라 길이만 자른다)
 const FOLDER_INPUT_MAX = 256;
@@ -108,10 +109,12 @@ export function autoResolve(m, idx, { tagCategory = '', bmFolderOf = null, bmFol
     if (c && f != null) for (const r of c.rules) if (folderMatches(r.prefix, f)) return hit(r.serviceId, 'folder', r.prefix);
     // 8차 보강 A4: 폴더 경로를 모름(undefined — REST 폴백 · 필드 없는 구버전 엣지)인데 그 법인에 폴더 규칙이 있으면 1순위를 확인하지 못했다.
     //   null 은 '구조상 위치 없음'(vApp 안 VM 등)이라 확인할 것이 없다 — 둘을 섞지 않는다(입력 수집이 undefined 를 그대로 둔다).
-    const folderUnknown = m.folderPath === undefined && !!c && c.rules.length > 0;
+    // 반증 N4: null 도 vApp 만이 아니다(vmPlacement 는 폴더 지도에 없는 부모 · 이름 없음 · 데이터센터 못 찾음 · 고리도 null) — 경로를 모르면 확인하지 못한 것이다
+    const folderUnknown = f == null && !!c && c.rules.length > 0;
     let unchecked = folderUnknown; let tagUnmapped = null;
+    let uncheckedBy = folderUnknown ? 'folder' : '';   // 반증 N7: 무엇을 확인하지 못했는지(화면 묶음 배지 · 문구)
     if (c && tagCategory && c.tagEnabled) {
-      if (m.tags === null) unchecked = true;
+      if (m.tags === null) { unchecked = true; uncheckedBy = uncheckedBy || 'tag'; }
       else if (Array.isArray(m.tags) && m.tags.length) {
         // 대소문자만 다른 값은 한 값이다('DB'·'db' 가 '태그 2' 로 보이지 않게 — 3차 반증 10). 정렬은 소문자 → 원문 순(결정적).
         const seen = new Set(); const vals = [];
@@ -124,16 +127,16 @@ export function autoResolve(m, idx, { tagCategory = '', bmFolderOf = null, bmFol
         const multi = vals.length > 1 ? { multi: true, tagValues: shown } : {};
         if (hits.length) {
           const ambiguous = new Set(hits.map((x) => x.id)).size > 1;
-          return { ...hit(hits[0].id, 'tag', hits[0].v), ...multi, ...(ambiguous ? { tagAmbiguous: true } : {}), ...(folderUnknown ? { unchecked: true } : {}) };
+          return { ...hit(hits[0].id, 'tag', hits[0].v), ...multi, ...(ambiguous ? { tagAmbiguous: true } : {}), ...(folderUnknown ? { unchecked: true, uncheckedBy: 'folder' } : {}) };
         }
         if (vals.length) tagUnmapped = vals[0];
       }
     }
     const nr = c ? nameRuleOf(c, m.name) : null;
-    if (nr) return { ...hit(nr.r.serviceId, 'rule', `${nr.r.match}:${nr.r.value}`), ...(nr.others.length ? { ruleOverlap: nr.others } : {}), ...(unchecked ? { unchecked } : {}) };
-    if (tagUnmapped != null) return { serviceId: null, src: 'none', reason: 'tag-unmapped', unmapped: { kind: 'tag', value: tagUnmapped }, ...(unchecked ? { unchecked } : {}) };
-    if (f == null) return { serviceId: null, src: 'none', reason: 'placement-unknown', ...(unchecked ? { unchecked } : {}) };
-    return { serviceId: null, src: 'none', reason: unchecked ? 'tags-unchecked' : 'no-folder-rule', unmapped: { kind: 'folder', value: f }, ...(unchecked ? { unchecked } : {}) };
+    if (nr) return { ...hit(nr.r.serviceId, 'rule', `${nr.r.match}:${nr.r.value}`), ...(nr.others.length ? { ruleOverlap: nr.others } : {}), ...(unchecked ? { unchecked, uncheckedBy } : {}) };
+    if (tagUnmapped != null) return { serviceId: null, src: 'none', reason: 'tag-unmapped', unmapped: { kind: 'tag', value: tagUnmapped }, ...(unchecked ? { unchecked, uncheckedBy } : {}) };
+    if (f == null) return { serviceId: null, src: 'none', reason: 'placement-unknown', ...(unchecked ? { unchecked, uncheckedBy } : {}) };
+    return { serviceId: null, src: 'none', reason: unchecked ? 'tags-unchecked' : 'no-folder-rule', unmapped: { kind: 'folder', value: f }, ...(unchecked ? { unchecked, uncheckedBy } : {}) };
   }
   // 베어메탈 — 2b. 물리서버 폴더 규칙(가장 긴 접두)
   const lower = bmLowerResolve(m, c);
@@ -148,7 +151,8 @@ export function autoResolve(m, idx, { tagCategory = '', bmFolderOf = null, bmFol
   }
   const scan = m.scan || null;
   // 8차 F1 · 보강 A1: 물리서버 폴더 저장소를 못 읽음(그 규칙이 있는 법인) · 스캔 대역 표를 못 읽음(엔트리 id 가 있는 서버) — 윗 순위를 확인하지 못했다
-  const mark = (bmFolderUnread && c && c.bmRules.length) || m.scanWhy === 'entries-unread' ? (x) => ({ ...x, unchecked: true }) : (x) => x;
+  const markBy = bmFolderUnread && c && c.bmRules.length ? 'bmfolder' : m.scanWhy === 'entries-unread' ? 'scan' : '';
+  const mark = markBy ? (x) => ({ ...x, unchecked: true, uncheckedBy: markBy }) : (x) => x;
   if (lower) return mark(lower);
   if (!scan) return mark({ serviceId: null, src: 'none', reason: m.scanWhy === 'entries-unread' ? 'scan-entries-unread' : m.scanWhy === 'unknown-entry' ? 'scan-entry-unknown' : m.scanWhy === 'old-source' ? 'source-old' : m.scanWhy === 'not-reported' ? 'source-unreported' : 'no-scan-entry' });
   if (!scan.label) return mark({ serviceId: null, src: 'none', reason: 'scan-label-empty', unmapped: { kind: 'entry', value: String(scan.entryId || '') } });
@@ -161,15 +165,14 @@ export function autoResolve(m, idx, { tagCategory = '', bmFolderOf = null, bmFol
  */
 export function resolveMember(m, idx, ctx = {}, pins = {}) {
   const auto = autoResolve(m, idx, ctx);
-  let pin = pins && m ? pins[m.key] : null;
+  // 8차 보강(법인별 고정): 이 구성원 법인의 고정만 쓴다(`pinFor`). 같은 키의 다른 법인 고정은 잠든 채 남는다(귀속이 돌아오면 다시 쓰인다) — 판정은 쓰지 않고
+  //   불일치(pinMismatch)로 알린다. 지금 키에 이 법인 고정이 없으면 같은 법인 옛 키(별칭) 고정을 쓴다(5차 R15 · 보강 A5: 다른 법인 직접 고정이 그것을 가리지 않는다).
+  const rec = pins && m ? pins[m.key] : null;
+  let pin = pinFor(rec, m.corp);
   let pinKey;
-  // 8차 보강 A5: 지금 키 고정이 **다른 법인** 것이면 쓰지 않고(불일치), 같은 법인 옛 키(별칭) 고정이 있으면 그것을 쓴다 — 예전에는 다른 법인 직접 고정이
-  //   같은 법인 별칭 고정을 가려 판정에도 큐에도 안 보였고, 불일치 행의 '고정 지우기' 를 누르면 숨은 고정이 갑자기 살아나 소속이 바뀌었다(재현).
-  const directOther = pin && pin.corp !== m.corp ? pin : null;
-  if (directOther) pin = null;
-  // 키 등급이 올라 새 키에 고정이 없으면 낮은 등급 키(별칭)의 고정을 쓴다 — 같은 법인 것만(5차 R15: 예전에는 옛 고정이 '정리 대상 유령' 이 됐다)
+  const directOther = !pin && rec ? pinEntries(rec).find(([c]) => c !== m.corp)?.[1] || null : null;
   if (!pin && pins && Array.isArray(m?.aliasKeys)) {
-    for (const a of m.aliasKeys) { const p = pins[a]; if (p && p.corp === m.corp) { pin = p; pinKey = a; break; } }
+    for (const a of m.aliasKeys) { const p = pinFor(pins[a], m.corp); if (p) { pin = p; pinKey = a; break; } }
   }
   const mismatch = directOther ? { pinMismatch: { serviceId: directOther.serviceId, corp: directOther.corp } } : {};
   if (!pin) return { ...auto, auto, ...mismatch };

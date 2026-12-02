@@ -178,7 +178,9 @@ test('6차 3: pins.rekey 는 충돌을 건너뛰고(conflicts) 중복은 옛 키
     // 반증 F6: 새 키 고정이 다른 법인 것(불일치 — 판정이 쓰지 않는다)이면 이 법인 옛 키 고정을 '이미 있음' 으로 지우지 않는다
     setup({ 'iu:vc-a:u-vm-1': P('s1', 'vc-b'), 'vm:vm-1': P('s2') });
     const r6 = await call('POST /tools/svc-inventory/op', { body: { op: 'pins.rekey', corp: 'vc-a' } });
-    assert.deepEqual(r6.body.result, { moved: 0, dropped: 0, otherCorp: 1 }); assert.ok(sm.getPins().pins['vm:vm-1']);
+    // 8차 보강(법인별 고정): 새 키의 다른 법인(vc-b) 고정은 잠든 채 두고, 이 법인 옛 키 고정을 새 키로 옮겨 나란히 둔다(예전: 건너뜀 otherCorp — 이 법인 고정이 옛 키에 묶였다)
+    assert.deepEqual(r6.body.result, { moved: 1, dropped: 0 });
+    { const rec = sm.getPins().pins['iu:vc-a:u-vm-1']; assert.equal(sm.pinFor(rec, 'vc-a').serviceId, 's2'); assert.equal(sm.pinFor(rec, 'vc-b').serviceId, 's1'); assert.equal(sm.getPins().pins['vm:vm-1'], undefined); }
   } finally { store.snapshot = prev; }
 });
 

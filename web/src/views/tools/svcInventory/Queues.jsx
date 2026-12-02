@@ -7,7 +7,7 @@ import { fetchJson, postJson } from '../../../api.js';
 import { STable } from '../../../components/STable.jsx';
 import Select from '../../../components/Select.jsx';
 import { Loading, ErrorBox } from '../../../components/ui.jsx';
-import { GROUP_TITLE, groupActions, SRC_LABEL, opErrorText, keyText, isMaskedKey, MASKED_KEY_TITLE } from '../svcInventoryText.js';
+import { GROUP_TITLE, groupActions, SRC_LABEL, opErrorText, keyText, isMaskedKey, MASKED_KEY_TITLE, UNCHECKED_BY, uncheckedText } from '../svcInventoryText.js';
 
 const btn = { padding: '5px 10px', fontSize: 12, flex: 'none' };
 const svcLabel = (s) => `${s.path ? `${s.path}\\` : ''}${s.name}`;
@@ -45,8 +45,8 @@ export function UnassignedView({ corp, nocorp = false, reloadKey, servicesOf, wr
               <b style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{(GROUP_TITLE[g.kind] || (() => g.kind))(g)}</b>
               <span className="badge gray">{g.corp ? corpName(g.corp) : '법인 미지정'}</span>
               <span className="badge amber">{g.n}대{g.vm && g.bm ? ` (VM ${g.vm} · 베어메탈 ${g.bm})` : ''}</span>
-              {g.unchecked ? <span className="badge gray" title="태그를 읽지 못해 태그 규칙을 확인하지 못한 VM">태그 확인 안 됨 {g.unchecked}</span> : null}
-              {g.uncheckedBm ? <span className="badge gray" title="물리서버 폴더 저장소를 읽지 못해 물리서버 폴더 규칙을 확인하지 못한 베어메탈">물리서버 폴더 확인 안 됨 {g.uncheckedBm}</span> : null}
+              {/* 반증 N7: 무엇을 확인하지 못했는지 원인별로(태그 · vCenter 폴더 경로 · 물리서버 폴더 · 스캔 대역) */}
+              {Object.entries(g.uncheckedBy || {}).map(([by, n]) => <span key={by} className="badge gray" title={uncheckedText(by)}>{UNCHECKED_BY[by] || '입력'} 확인 안 됨 {n}</span>)}
               <span style={{ flex: 1 }} />
               {a.none ? <span className="muted" style={{ fontSize: 12 }}>통합 서버 인벤토리에서 법인을 먼저 정합니다</span> : null}
               {a.pinOnly && can ? <button type="button" className="logout-btn" style={btn} disabled={busy} onClick={() => onPinGroup(g)}>한 대씩 고정</button> : null}
@@ -218,7 +218,7 @@ function MismatchCard({ q, svcName, writableOf, op, busy, corpName }) {
   return (
     <div className="card" style={{ minWidth: 0, borderLeft: '3px solid var(--amber)' }}>
       <div className="flex wrap gap" style={{ padding: '10px 14px', borderBottom: '1px solid var(--border)', alignItems: 'center' }}>
-        <b>고정한 뒤 법인이 바뀐 구성원</b><span className="muted" style={{ fontSize: 12 }}>{members}대 · 고정 {rows.length}건 — 그 고정은 무시하고 자동 판정을 씁니다(필요 없으면 지웁니다)</span>
+        <b>고정한 뒤 법인이 바뀐 구성원</b><span className="muted" style={{ fontSize: 12 }}>{members}대 · 다른 법인 고정 {rows.length}건 — 그 고정은 잠든 채 남고(귀속이 돌아오면 다시 쓰입니다) 지금 법인에서는 쓰지 않습니다. 지금 법인은 따로 고정할 수 있습니다(필요 없으면 그 법인이 지웁니다)</span>
       </div>
       <STable className="table svcinv-t" minWidth={560} limit={50}>
         <thead><tr><th>구성원 · 지금 법인</th><th>고정이 있는 법인 · 서비스</th><th data-nosort>조치</th></tr></thead>

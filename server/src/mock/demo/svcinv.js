@@ -19,7 +19,7 @@ import { dataSourceUnread } from '../../runtime-settings.js';
 import { logAudit } from '../../audit.js';
 import { demoBareMetalSpecs } from './idrac.js';
 import { isMockVcenter } from '../generator.js';
-import { peekMap, peekPins, storeLoadError, storeRev, mutateMap, mutatePins } from '../../servicemap/store.js';
+import { peekMap, peekPins, storeLoadError, storeRev, mutateMap, mutatePins, pinEntries, withoutPin, setPinRec } from '../../servicemap/store.js';
 
 const DAY = 86_400_000;
 
@@ -180,7 +180,7 @@ const DEMO_GLOBAL_IDS = new Set(DEMO_GLOBALS.map((g) => g.id));
  */
 export function touchedDemoCorps(map, pins = {}) {
   const out = new Set();
-  for (const k in pins) { const p = pins[k]; if (isDemoSvcId(p?.serviceId) && p.by !== 'demo') out.add(p.corp); }
+  for (const k in pins) for (const [c, p] of pinEntries(pins[k])) if (isDemoSvcId(p?.serviceId) && p.by !== 'demo') out.add(c);   // 법인별 고정
   for (const [vc, c] of Object.entries(map?.corps || {})) {
     if (out.has(vc)) continue;
     const seedSvc = new Map(DEMO_GLOBALS.map((g) => [svcIdOf(vc, g.id), g]));
@@ -216,7 +216,7 @@ const globalTouched = (g) => { const s = DEMO_GLOBAL_SEED.get(g?.id); return !s 
 /**
  * 8차 보강 A13: 정리 계획(순수) — 지울 것을 먼저 센다. 예전에는 '데모 표지가 있다' 만 보고 쓰기를 커밋해, 사람 손이 닿아 남은 법인 · 연결된 데모 전역이 있으면
  * 저장소 세대가 바뀔 때마다(사람 쓰기마다) 0건 쓰기 두 번 · 0건 감사 · 디스크 쓰기를 되풀이했다(재현: 쓰기 5회에 '0건' 감사 5줄 · 매번 약 100ms).
- * @returns {{ corps: Map<string,{gone:boolean}>, globals: Set<string>, pins: string[], tagCategory: boolean, skippedCorps: number, services: number, total: number }}
+ * @returns {{ corps: Map<string,{gone:boolean}>, globals: Set<string>, pins: Array<[string, string]>, tagCategory: boolean, skippedCorps: number, services: number, total: number }}
  */
 export function planDemoPurge(map, pins = {}) {
   const touched = touchedDemoCorps(map, pins);
@@ -238,7 +238,7 @@ export function planDemoPurge(map, pins = {}) {
   const linked = new Set(remaining.flatMap((c) => (c.services || []).map((x) => x.globalId).filter(Boolean)));
   const globals = new Set((map?.globals || []).filter((g) => DEMO_GLOBAL_IDS.has(g?.id) && !linked.has(g.id) && !globalTouched(g)).map((g) => g.id));
   const pinKeys = [];
-  for (const k in pins) { const p = pins[k]; if ((isDemoSvcId(p?.serviceId) && !touched.has(p?.corp)) || corps.get(p?.corp)?.gone) pinKeys.push(k); }
+  for (const k in pins) for (const [c, p] of pinEntries(pins[k])) if ((isDemoSvcId(p?.serviceId) && !touched.has(c)) || corps.get(c)?.gone) pinKeys.push([k, c]);   // (키, 법인) 쌍
   // 태그 카테고리는 이번에 데모를 실제로 걷을 때만(남은 법인이 태그를 켜 두었으면 그대로) — 다른 이유로 남은 'Owner-Team' 을 나중에 지우지 않는다
   const tagCategory = map?.settings?.tagCategory === DEMO_TAG_CATEGORY && (services > 0 || globals.size > 0) && !remaining.some((c) => c.tagEnabled === true);
   const gone = [...corps.values()].filter((x) => x.gone).length;
@@ -277,7 +277,7 @@ export function purgeSvcInvDemoIfLive({ mock = isMockMode(), sourceUnread = data
     if (!r.ok) { _lastPurge = { error: r.error }; return _lastPurge; }
   }
   if (plan.pins.length) {
-    const pr = mutatePins((d) => { for (const k of plan.pins) delete d.pins[k]; return {}; });
+    const pr = mutatePins((d) => { for (const [k, c] of plan.pins) setPinRec(d, k, withoutPin(d.pins[k], c)); return {}; });
     if (!pr.ok) { _lastPurge = { ...out, error: pr.error }; return _lastPurge; }
   }
   _purgeRev = storeRev();
