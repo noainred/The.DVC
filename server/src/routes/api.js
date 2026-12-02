@@ -195,8 +195,9 @@ registerSanSwitch(api);
 registerSanStorage(api);   // v2.948 — /tools/san-storage*(조회 tools+전체 범위 · 매핑 · 임계값 PUT 은 전체 범위 관리자)
 registerHostSan(api);
 registerSanFlow(api);   // v2.935 — /tools/san-flow*(전체 범위 관리자 · 만들기 · 지우기는 OTP 재인증)   // v2.920 — /hosts/:id/san-attribution · /hosts/:id/net-uplinks · /tools/sanswitch/attribution
-// v3.65(사용자 2026-12-02 "그 세 곳도 MAC 가려줘"): CVP 응답의 장비 키 가림 — 시리얼 없는 장비는 키 = 시스템 MAC. 비관리자 판본은 CVP 라우트
-//   전부를 이 한 곳에서 가리고(응답 res.json · 키 칸 토큰 · 이름 칸 '(이름 없는 장비)'), 요청의 토큰은 원래 키로 되돌린다(cvp/keyMask.js). 관리자는 지나간다.
+// v3.65(사용자 2026-12-02 "그 세 곳도 MAC 가려줘"): CVP 응답의 MAC 가림 — 시리얼 없는 장비는 키 = 시스템 MAC. 비관리자 판본은 CVP 라우트
+//   전부를 이 한 곳에서 가리고(응답 res.json · MAC 모양 글자 전부 — 키 칸은 토큰 · 이름 없는 장비 · 그 밖 '(MAC 가림)'), 요청 키 칸의 토큰은 원래 키로 되돌린다
+//   (cvp/keyMask.js — 색인 없이 모양으로). 관리자는 지나간다.
 //   ⚠ CVP 라우트 등록보다 **먼저** 있어야 한다(아래로 옮기면 res.json 을 감싸지 못한다).
 api.use('/tools/cvp', cvpKeyMaskMiddleware);
 registerCvp(api);
