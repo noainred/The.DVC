@@ -35,6 +35,8 @@ const classifyData = {
         points: [{ value: '24.04.1', count: 101 }], editions: [{ value: 'Server Edition Z', count: 7 }] },
       { version: '20.04 LTS', count: 165, poweredOn: 145, appliance: 0, configDiff: 0, configUnread: 0, status: status({ standardEnded: 165 }), end: '2025-05-31', ext: [{ name: 'ESM(Ubuntu Pro)', end: '2030-05-31' }],
         grade: 'indirect', notes: [], points: [], editions: [] },
+    ] }, { kind: 'alma', name: 'AlmaLinux', count: 2, versions: [
+      { version: '9.2', count: 2, poweredOn: 1, appliance: 2, configDiff: 2, configUnread: 0, status: status(), end: '2032-05-31', latest: 9, grade: 'official', notes: [], points: [], editions: [] },
     ] }],
     unclassified: [{ name: 'Kylin Linux Advanced Server', version: '10.1.2', count: 37, poweredOn: 33, appliance: 0, reported: [{ value: 'Kylin Linux Advanced Server V10 (Lance)', count: 37 }], reportedOmitted: 0 }],
   },
@@ -145,7 +147,7 @@ describe('실제 OS 카드 표 — 래퍼 · 칸 규약 · 최소 폭 예산 · 
     expect(html).toContain('Legacy 애드온(유료) <span style="white-space:nowrap">2039-05-31</span>');
     expect(html).toContain('LTSS(유료) 가입 시 <span style="white-space:nowrap">2027-12-31</span> 까지');
     for (const s of ['24.<wbr/>04 LTS', '1,234 · 비교 못 함 99', '40대 — ', '두 번째 설명', '에디션 Server Edition Z (7대)', '24.04.1 (101대)', '간접 확인',
-      'Kylin Linux Advanced Server V10 (Lance) (37대)', '10.<wbr/>1.<wbr/>2']) expect(html, s).toContain(s);
+      'Kylin Linux Advanced Server V10 (Lance) (37대)', '10.<wbr/>1.<wbr/>2', '— 전부 어플라이언스']) expect(html, s).toContain(s);
   });
 
   it('원인 미상 분해 · 어플라이언스', () => {
