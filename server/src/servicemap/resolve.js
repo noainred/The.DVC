@@ -106,7 +106,10 @@ export function autoResolve(m, idx, { tagCategory = '', bmFolderOf = null, bmFol
   if (m.kind === 'vm') {
     const f = typeof m.folderPath === 'string' ? m.folderPath.slice(0, FOLDER_INPUT_MAX) : null;
     if (c && f != null) for (const r of c.rules) if (folderMatches(r.prefix, f)) return hit(r.serviceId, 'folder', r.prefix);
-    let unchecked = false; let tagUnmapped = null;
+    // 8차 보강 A4: 폴더 경로를 모름(undefined — REST 폴백 · 필드 없는 구버전 엣지)인데 그 법인에 폴더 규칙이 있으면 1순위를 확인하지 못했다.
+    //   null 은 '구조상 위치 없음'(vApp 안 VM 등)이라 확인할 것이 없다 — 둘을 섞지 않는다(입력 수집이 undefined 를 그대로 둔다).
+    const folderUnknown = m.folderPath === undefined && !!c && c.rules.length > 0;
+    let unchecked = folderUnknown; let tagUnmapped = null;
     if (c && tagCategory && c.tagEnabled) {
       if (m.tags === null) unchecked = true;
       else if (Array.isArray(m.tags) && m.tags.length) {
@@ -121,7 +124,7 @@ export function autoResolve(m, idx, { tagCategory = '', bmFolderOf = null, bmFol
         const multi = vals.length > 1 ? { multi: true, tagValues: shown } : {};
         if (hits.length) {
           const ambiguous = new Set(hits.map((x) => x.id)).size > 1;
-          return { ...hit(hits[0].id, 'tag', hits[0].v), ...multi, ...(ambiguous ? { tagAmbiguous: true } : {}) };
+          return { ...hit(hits[0].id, 'tag', hits[0].v), ...multi, ...(ambiguous ? { tagAmbiguous: true } : {}), ...(folderUnknown ? { unchecked: true } : {}) };
         }
         if (vals.length) tagUnmapped = vals[0];
       }
@@ -144,9 +147,10 @@ export function autoResolve(m, idx, { tagCategory = '', bmFolderOf = null, bmFol
     }
   }
   const scan = m.scan || null;
-  const mark = bmFolderUnread && c && c.bmRules.length ? (x) => ({ ...x, unchecked: true }) : (x) => x;   // 8차 F1
+  // 8차 F1 · 보강 A1: 물리서버 폴더 저장소를 못 읽음(그 규칙이 있는 법인) · 스캔 대역 표를 못 읽음(엔트리 id 가 있는 서버) — 윗 순위를 확인하지 못했다
+  const mark = (bmFolderUnread && c && c.bmRules.length) || m.scanWhy === 'entries-unread' ? (x) => ({ ...x, unchecked: true }) : (x) => x;
   if (lower) return mark(lower);
-  if (!scan) return mark({ serviceId: null, src: 'none', reason: m.scanWhy === 'unknown-entry' ? 'scan-entry-unknown' : m.scanWhy === 'old-source' ? 'source-old' : m.scanWhy === 'not-reported' ? 'source-unreported' : 'no-scan-entry' });
+  if (!scan) return mark({ serviceId: null, src: 'none', reason: m.scanWhy === 'entries-unread' ? 'scan-entries-unread' : m.scanWhy === 'unknown-entry' ? 'scan-entry-unknown' : m.scanWhy === 'old-source' ? 'source-old' : m.scanWhy === 'not-reported' ? 'source-unreported' : 'no-scan-entry' });
   if (!scan.label) return mark({ serviceId: null, src: 'none', reason: 'scan-label-empty', unmapped: { kind: 'entry', value: String(scan.entryId || '') } });
   return mark({ serviceId: null, src: 'none', reason: 'scan-label-unmapped', unmapped: { kind: 'scan', value: scan.label } });
 }
@@ -159,19 +163,23 @@ export function resolveMember(m, idx, ctx = {}, pins = {}) {
   const auto = autoResolve(m, idx, ctx);
   let pin = pins && m ? pins[m.key] : null;
   let pinKey;
+  // 8차 보강 A5: 지금 키 고정이 **다른 법인** 것이면 쓰지 않고(불일치), 같은 법인 옛 키(별칭) 고정이 있으면 그것을 쓴다 — 예전에는 다른 법인 직접 고정이
+  //   같은 법인 별칭 고정을 가려 판정에도 큐에도 안 보였고, 불일치 행의 '고정 지우기' 를 누르면 숨은 고정이 갑자기 살아나 소속이 바뀌었다(재현).
+  const directOther = pin && pin.corp !== m.corp ? pin : null;
+  if (directOther) pin = null;
   // 키 등급이 올라 새 키에 고정이 없으면 낮은 등급 키(별칭)의 고정을 쓴다 — 같은 법인 것만(5차 R15: 예전에는 옛 고정이 '정리 대상 유령' 이 됐다)
   if (!pin && pins && Array.isArray(m?.aliasKeys)) {
     for (const a of m.aliasKeys) { const p = pins[a]; if (p && p.corp === m.corp) { pin = p; pinKey = a; break; } }
   }
-  if (!pin) return { ...auto, auto };
-  if (pin.corp !== m.corp) return { ...auto, auto, pinMismatch: { serviceId: pin.serviceId, corp: pin.corp } };
+  const mismatch = directOther ? { pinMismatch: { serviceId: directOther.serviceId, corp: directOther.corp } } : {};
+  if (!pin) return { ...auto, auto, ...mismatch };
   const c = idx.get(m.corp);
-  if (!c || !c.svcById.has(pin.serviceId)) return { ...auto, auto, pinDangling: true };
+  if (!c || !c.svcById.has(pin.serviceId)) return { ...auto, auto, pinDangling: true, ...(pinKey ? { pinKey } : {}), ...mismatch };
   // 자동 판정을 확인하지 못했으면(unchecked — 8차 F1) 드리프트도 '불필요한 고정' 도 아니다 — 모르는 판정으로 사람이 정한 고정을 지우게 하지 않는다
   const sure = !auto.unchecked;
   const differs = sure && !!auto.serviceId && auto.serviceId !== pin.serviceId;
   const sameAsReviewed = pin.reviewed === true && pin.reviewedAuto !== undefined && (pin.reviewedAuto ?? null) === (auto.serviceId ?? null);
-  return { serviceId: pin.serviceId, src: 'pin', via: pin.by || '', auto, drift: differs && !sameAsReviewed, redundant: sure && auto.serviceId === pin.serviceId, ...(pinKey ? { pinKey } : {}),
+  return { serviceId: pin.serviceId, src: 'pin', via: pin.by || '', auto, drift: differs && !sameAsReviewed, redundant: sure && auto.serviceId === pin.serviceId, ...(pinKey ? { pinKey } : {}), ...mismatch,
     // legacy = 검토 당시 자동 판정을 기록하지 않은 옛 표지(바뀌었는지 모른다 — '바뀜' 이 아니라 '다시 확인')
     ...(differs && pin.reviewed === true && !sameAsReviewed ? { driftChanged: pin.reviewedAuto === undefined ? { legacy: true } : { reviewedAuto: pin.reviewedAuto } } : {}) };
 }

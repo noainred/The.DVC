@@ -193,6 +193,7 @@ export default function SvcInventory() {
         </div>
       </div>
       {note ? <div className="card" style={{ padding: '8px 12px', borderLeft: `3px solid ${note.warn ? 'var(--amber)' : note.ok ? 'var(--green)' : 'var(--red)'}`, fontSize: 13 }}>{note.ok && !note.warn ? '✓ ' : '⚠ '}{note.text}</div> : null}
+      {d.meta?.storeUnsaved ? <div className="card" style={{ padding: '8px 12px', borderLeft: '3px solid var(--red)', fontSize: 13 }}>⚠ 서비스 인벤토리 변경 가운데 아직 디스크에 저장하지 못한 것이 있습니다 — 자동으로 다시 저장을 시도하고 있습니다. 그 전에 포탈이 재시작되면 그 변경은 사라집니다(디스크 공간 · 권한을 확인하십시오).</div> : null}
       {d.meta?.bmFoldersUnread ? <div className="card" style={{ padding: '8px 12px', borderLeft: '3px solid var(--amber)', fontSize: 13 }}>⚠ 물리서버 폴더 저장소를 읽지 못해 물리서버 폴더 규칙을 지금 판정에 쓰지 못합니다 — 그 규칙이 있는 법인의 베어메탈은 ‘확인 안 됨’ 으로 표시하고, 그 동안 불필요한 고정 · 드리프트로 묻지 않습니다(물리서버 폴더 화면에서 복원).</div> : null}
       {d.meta?.unreadCorps?.length ? <div className="card" style={{ padding: '8px 12px', borderLeft: '3px solid var(--amber)', fontSize: 13 }}>⚠ 지금 읽지 못하는 법인 {d.meta.unreadCorps.length}곳({d.meta.unreadCorps.slice(0, 5).map(corpName).join(', ')}) — 그 법인의 사용률은 지금 값이 아니라 ‘오래됨’ 으로 빠지고, 그 법인의 고정은 유령으로 보지 않습니다(판정 보류).</div> : null}
 

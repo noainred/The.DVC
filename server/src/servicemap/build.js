@@ -223,7 +223,7 @@ export function buildQueues({ members = [], resolved, pins = {}, allowed = null,
     else if (r.reason === 'placement-unknown') { kind = 'placement'; gk = `placement|${m.corp}`; }
     else {
       // 묶을 출처 없음 — 이유별로 나눈다(5차 R18: 예전에는 수동 등록·구버전 엣지·모르는 엔트리를 한 묶음으로 뭉뚱그렸다)
-      kind = 'manual'; value = r.reason === 'scan-entry-unknown' ? 'unknown-entry' : r.reason === 'source-old' ? 'old-source' : r.reason === 'source-unreported' ? 'not-reported' : '';
+      kind = 'manual'; value = r.reason === 'scan-entries-unread' ? 'entries-unread' : r.reason === 'scan-entry-unknown' ? 'unknown-entry' : r.reason === 'source-old' ? 'old-source' : r.reason === 'source-unreported' ? 'not-reported' : '';
       gk = `manual|${m.corp}|${value}`;
     }
     if (!groups.has(gk)) {

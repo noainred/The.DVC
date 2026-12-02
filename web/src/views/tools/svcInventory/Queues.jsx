@@ -470,7 +470,7 @@ function BmRuleAdd({ corp, folders, svcs, nameOf, op, busy, onDone }) {
         <span className="muted" style={{ fontSize: 12 }}>물리서버 폴더 규칙</span>
         <Select className="select" value={v.prefix} onChange={(e) => setV({ ...v, prefix: e.target.value })} style={{ maxWidth: 260 }} aria-label="물리서버 폴더"><option value="">폴더 선택…</option>{folders.map((p) => <option key={p} value={p}>{String(p).split('\\').join(' › ')}</option>)}</Select>
         <Select className="select" value={v.svc} onChange={(e) => setV({ ...v, svc: e.target.value })} style={{ maxWidth: 200 }} aria-label="서비스"><option value="">서비스 선택…</option>{svcs.map((s) => <option key={s.id} value={s.id}>{svcLabel(s)}</option>)}</Select>
-        <button type="button" className="login-btn" style={btn} disabled={busy || !v.prefix || !v.svc || !pv} onClick={async () => { const r = await op({ op: 'bmrule.add', corp, prefix: v.prefix, serviceId: v.svc }, `물리서버 폴더 규칙 ‘${String(v.prefix).split('\\').join(' › ')}’ 을 만들었습니다.`); if (r) onDone(); }}>추가</button>
+        <button type="button" className="login-btn" style={btn} disabled={busy || !v.prefix || !v.svc || !pv} onClick={async () => { const r = await op({ op: 'bmrule.add', corp, prefix: v.prefix, serviceId: v.svc, expect: { members: pv.members, kept: pv.kept } }, `물리서버 폴더 규칙 ‘${String(v.prefix).split('\\').join(' › ')}’ 을 만들었습니다.`); if (r) onDone(); }}>추가</button>
         <button type="button" className="logout-btn" style={btn} onClick={onDone}>취소</button>
       </div>
       {pvErr ? <div style={{ fontSize: 12, color: 'var(--red)' }}>{pvErr}</div> : null}
