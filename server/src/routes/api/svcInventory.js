@@ -554,7 +554,7 @@ async function inventoryFor(req, snap) {
   const key = [snap?.generatedAt || 0, st.rev, st.bmRev, g.at, _inputRev, known ? `k${scopeSig(known)}` : '-', scopeSig(allowed), admin ? 'a' : 'u'].join('|');
   const now = Date.now();
   const hit = _invMemo.get(key);
-  if (hit && now - hit.at < INV_MEMO_MS) { _invStats.hits += 1; return { st, g, inv: hit.inv, members: hit.members, allowed, admin }; }
+  if (hit && now - hit.at < INV_MEMO_MS) { _invStats.hits += 1; return { st, g, inv: hit.inv, members: hit.members, allowed, admin, bmUnread: hit.bmUnread }; }
   _invStats.misses += 1;
   // v2.990: 목록 · 큐에 싣는 순서 — 가린 판본은 보이는 이름 → 보이는 키(`visibleOrder`), 전체 범위 관리자는 수집 순서 그대로.
   // 판정(resolved · 집계)은 **수집 순서 그대로** 돌린다(판본마다 판정이 달라지지 않게) — 큐를 채우는 순회만 이 순서를 쓴다(`queueMembers`).
@@ -563,8 +563,8 @@ async function inventoryFor(req, snap) {
   const inv = buildInventory({ members: g.members, queueMembers: members, map: st.map, pins: st.pins, bmFolderOf: bmf, bmFolderUnread: bmf === null, hostByKey: g.hostByKey, allowed, unreadCorps: g.unreadCorps, bmBlocked: g.bmBlocked, bmHeldKeys: g.bmHeldKeys, uuidUnreadCorps: g.uuidUnreadCorps, corpHold: g.corpHold, snapInitial: g.snapInitial, corpNames: g.corpNames, scanEntries: g.scanEntries, adminView: admin, knownCorps: known });
   for (const [k, v] of _invMemo) if (now - v.at >= INV_MEMO_MS) _invMemo.delete(k);
   while (_invMemo.size >= INV_MEMO_MAX) _invMemo.delete(_invMemo.keys().next().value);
-  _invMemo.set(key, { at: now, inv, members });
-  return { st, g, inv, members, allowed, admin };
+  _invMemo.set(key, { at: now, inv, members, bmUnread: bmf === null });
+  return { st, g, inv, members, allowed, admin, bmUnread: bmf === null };
 }
 
 /**
@@ -713,7 +713,7 @@ export function registerSvcInventory(api) {
     const bmfOk = userToolAllowed(req.user, 'bm-folders');
     const extraKey = `${scopeKey(req.user, snap)}|w${writeKeyOf(req.user, snap)}|${isAdminDetailUser(req.user) ? 'a' : 'u'}|f${bmfOk ? 1 : 0}|r${storeRev()}|b${bmfRevSafe()}|i${_inputRev}`;
     await memoJson(req, res, 'svc-inventory', async (s) => {
-      const { st, g, inv, allowed } = await inventoryFor(req, s);
+      const { st, g, inv, allowed, bmUnread } = await inventoryFor(req, s);
       const q = inv.queues;
       return {
         ok: true, at: g.at, rev: st.rev, scoped: !!allowed,
@@ -747,7 +747,7 @@ export function registerSvcInventory(api) {
           return o;
         })(),
         // bmFoldersUnread(8차 F1): 물리서버 폴더 저장소를 못 읽는 동안 그 규칙을 판정에 쓰지 못한다 — 화면이 띄운다(불필요한 고정 · 드리프트는 그 동안 보류)
-        meta: { bmFoldersUnread: st.bmRev === 'x', faults: g.faultsMeta, backup: backupMetaFor(g, allowed), unreadCorps: [...g.unreadCorps].filter((v) => !allowed || allowed.has(v)), bmBlocked: g.bmBlocked, sourceErrors: allowed ? [] : g.sourceErrors, limits: { ...LIMITS, freshMinMs: FRESH_MIN_MS }, snapAt: s?.generatedAt || null, inputsAt: g.at },
+        meta: { bmFoldersUnread: !!bmUnread, faults: g.faultsMeta, backup: backupMetaFor(g, allowed), unreadCorps: [...g.unreadCorps].filter((v) => !allowed || allowed.has(v)), bmBlocked: g.bmBlocked, sourceErrors: allowed ? [] : g.sourceErrors, limits: { ...LIMITS, freshMinMs: FRESH_MIN_MS }, snapAt: s?.generatedAt || null, inputsAt: g.at },
       };
     }, { ttlMs: 12_000, extraKey });
   });

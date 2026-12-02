@@ -46,6 +46,7 @@ export function UnassignedView({ corp, nocorp = false, reloadKey, servicesOf, wr
               <span className="badge gray">{g.corp ? corpName(g.corp) : '법인 미지정'}</span>
               <span className="badge amber">{g.n}대{g.vm && g.bm ? ` (VM ${g.vm} · 베어메탈 ${g.bm})` : ''}</span>
               {g.unchecked ? <span className="badge gray" title="태그를 읽지 못해 태그 규칙을 확인하지 못한 VM">태그 확인 안 됨 {g.unchecked}</span> : null}
+              {g.uncheckedBm ? <span className="badge gray" title="물리서버 폴더 저장소를 읽지 못해 물리서버 폴더 규칙을 확인하지 못한 베어메탈">물리서버 폴더 확인 안 됨 {g.uncheckedBm}</span> : null}
               <span style={{ flex: 1 }} />
               {a.none ? <span className="muted" style={{ fontSize: 12 }}>통합 서버 인벤토리에서 법인을 먼저 정합니다</span> : null}
               {a.pinOnly && can ? <button type="button" className="logout-btn" style={btn} disabled={busy} onClick={() => onPinGroup(g)}>한 대씩 고정</button> : null}
@@ -495,7 +496,7 @@ export function RulesView({ corp, corpRow, servicesOf, writable, op, busy, canFl
   const nameOf = (id) => svcs.find((s) => s.id === id)?.name || '?';
   const closeAdd = () => { setAdding(''); setF((x) => ({ ...x, prefix: '', svc: '', nv: '', nsvc: '', match: 'prefix' })); };
   /** 규칙 한 행의 '→ 서비스' 칸과 조치 칸. body = 그 규칙을 가리키는 연산 인자(update 는 serviceId 만 더한다). */
-  const ruleCells = (k, serviceId, body, label) => (edit?.k === k ? (
+  const ruleCells = (k, serviceId, body, label, lock = '') => (edit?.k === k ? (
     <>
       <td><Select className="select" value={edit.svc} onChange={(e) => setEdit({ ...edit, svc: e.target.value })} style={{ maxWidth: 200 }} aria-label="새 대상 서비스">{svcs.map((s) => <option key={s.id} value={s.id}>{svcLabel(s)}</option>)}</Select></td>
       <td><span className="flex wrap gap">
@@ -507,7 +508,7 @@ export function RulesView({ corp, corpRow, servicesOf, writable, op, busy, canFl
     <>
       <td><b>{nameOf(serviceId)}</b></td>
       <td>{writable ? <span className="flex wrap gap">
-        <button type="button" className="logout-btn" style={btn} disabled={busy || svcs.length < 2} title={svcs.length < 2 ? '이 법인에 다른 서비스가 없습니다' : '이 규칙이 가리키는 서비스를 바꿉니다(규칙 값은 그대로)'} onClick={() => setEdit({ k, svc: serviceId })}>대상 바꾸기</button>
+        <button type="button" className="logout-btn" style={btn} disabled={busy || svcs.length < 2 || !!lock} title={lock || (svcs.length < 2 ? '이 법인에 다른 서비스가 없습니다' : '이 규칙이 가리키는 서비스를 바꿉니다(규칙 값은 그대로)')} onClick={() => setEdit({ k, svc: serviceId })}>대상 바꾸기</button>
         <button type="button" className="logout-btn" style={btn} disabled={busy} onClick={() => op(body, `${label} 을(를) 지웠습니다.`)}>지우기</button>
       </span> : null}</td>
     </>
@@ -547,7 +548,7 @@ export function RulesView({ corp, corpRow, servicesOf, writable, op, busy, canFl
             <STable className="table" minWidth={560}>
               <thead><tr><th>종류</th><th>값</th><th>→ 서비스</th><th data-nosort /></tr></thead>
               <tbody>
-                {(corpRow?.bmFolderRules || []).map((r) => <tr key={`b${r.prefix}`}><td>물리서버 폴더</td><td>{String(r.prefix).split('\\').join(' › ')}</td>{ruleCells(`b${r.prefix}`, r.serviceId, { op: 'bmrule.remove', corp, prefix: r.prefix }, `물리서버 폴더 규칙 ‘${String(r.prefix).split('\\').join(' › ')}’`)}</tr>)}
+                {(corpRow?.bmFolderRules || []).map((r) => <tr key={`b${r.prefix}`}><td>물리서버 폴더</td><td>{String(r.prefix).split('\\').join(' › ')}</td>{ruleCells(`b${r.prefix}`, r.serviceId, { op: 'bmrule.remove', corp, prefix: r.prefix }, `물리서버 폴더 규칙 ‘${String(r.prefix).split('\\').join(' › ')}’`, corpRow?.bmFoldersDenied ? '물리서버 폴더(Bare Metal Server) 도구 권한이 없어 대상을 바꿀 수 없습니다(지우기는 됩니다)' : '')}</tr>)}
                 {(corpRow?.folderRules || []).map((r) => <tr key={`f${r.prefix}`}><td>폴더 접두</td><td style={{ fontFamily: 'var(--mono)' }}>{r.prefix}</td>{ruleCells(`f${r.prefix}`, r.serviceId, { op: 'rule.remove', corp, prefix: r.prefix }, `폴더 규칙 ‘${r.prefix}’`)}</tr>)}
                 {(corpRow?.aliases || []).map((a) => <tr key={`a${a.kind}${a.value}`}><td>{a.kind === 'scan' ? '스캔 라벨 별칭' : '태그 별칭'}</td><td style={{ fontFamily: 'var(--mono)' }}>{a.value}</td>{ruleCells(`a${a.kind}${a.value}`, a.serviceId, { op: 'alias.remove', corp, kind: a.kind, value: a.value }, `별칭 ‘${a.value}’`)}</tr>)}
                 {(corpRow?.nameRules || []).map((r) => <tr key={`n${r.match}${r.value}`}><td>이름 {r.match === 'prefix' ? '접두' : r.match === 'suffix' ? '접미' : '포함'}{r.order ? <span className="badge gray" style={{ marginLeft: 4 }} title="이름 규칙 적용 순서 — 접두·접미가 포함보다 먼저, 같은 종류면 긴 값 먼저, 그다음 등록 순">{r.order}번째</span> : null}</td><td style={{ fontFamily: 'var(--mono)' }}>{r.value}</td>{ruleCells(`n${r.match}${r.value}`, r.serviceId, { op: 'namerule.remove', corp, match: r.match, value: r.value }, `이름 규칙 ‘${r.value}’`)}</tr>)}

@@ -228,11 +228,11 @@ export function buildQueues({ members = [], resolved, pins = {}, allowed = null,
     }
     if (!groups.has(gk)) {
       const e = kind === 'entry' ? scanEntries.get(value) : null;
-      groups.set(gk, { key: gk, kind, corp: m.corp, value, n: 0, vm: 0, bm: 0, unchecked: 0, names: [], keys: [],
+      groups.set(gk, { key: gk, kind, corp: m.corp, value, n: 0, vm: 0, bm: 0, unchecked: 0, uncheckedBm: 0, names: [], keys: [],
         ...(kind === 'entry' ? { entry: { id: value, ...(adminView && e ? { range: e.range || '' } : {}), service: e?.service || '' } } : {}) });
     }
     const g = groups.get(gk);
-    g.n += 1; if (m.kind === 'vm') g.vm += 1; else g.bm += 1; if (r.unchecked) g.unchecked += 1;
+    g.n += 1; if (m.kind === 'vm') g.vm += 1; else g.bm += 1; if (r.unchecked) { if (m.kind === 'vm') g.unchecked += 1; else g.uncheckedBm += 1; }   // 8차 재확인 G4: VM = 태그 · 베어메탈 = 물리서버 폴더
     if (g.names.length < NAME_CAP) g.names.push({ key: m.key, name: m.name, kind: m.kind });
     g.keys.push(m.key);
     if (kind === 'scan' || kind === 'tag') {

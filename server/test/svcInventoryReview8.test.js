@@ -272,3 +272,68 @@ test('8차 F2: 사람이 손대지 않은 데모만 있으면 live 에서 전부
     assert.equal(inv.resolved.get('iu:vc-us-east:real').serviceId, null, '실제 VM 이 데모 폴더 규칙으로 정해지지 않는다');
   } finally { setDataSource('mock'); }
 });
+
+// ───────── 재확인(G1~G4) ─────────
+test('8차 재확인 G1: 사용자 이름이 demo 인 실제 계정의 고정은 지우지 않는다(by 가 아니라 가리키는 서비스로 고른다)', () => {
+  try {
+    setDataSource('live');
+    setup({ corps: { 'vc-a': corpOf({ services: [S('s1', 'ERP')] }) }, pins: { 'iu:vc-a:u1': { serviceId: 's1', corp: 'vc-a', by: 'demo', at: 1 } } });
+    demo._resetSvcInvDemoPurgeForTest();
+    assert.equal(demo.purgeSvcInvDemoIfLive(), null, '데모 표지(s_demo_)가 없으면 아무것도 하지 않는다');
+    assert.ok(sm.peekPins()['iu:vc-a:u1'], 'demo 라는 실제 계정의 고정이 그대로');
+  } finally { setDataSource('mock'); }
+});
+
+test('8차 재확인 G2: 저장된 데이터 소스를 읽지 못한 동안에는 걷어 내지 않는다', () => {
+  const SNAP = gen.generateSnapshot();
+  try {
+    setup({ corps: {} });
+    setDataSource('mock');
+    demo._resetSvcInvDemoForTest(); demo._resetSvcInvDemoPurgeForTest();
+    assert.equal(demo.ensureSvcInvDemo(SNAP, { vmKeyOf })?.seeded, true);
+    const n = Object.keys(sm.peekMap().corps).length;
+    assert.equal(demo.purgeSvcInvDemoIfLive({ mock: false, sourceUnread: () => ({ readError: true, code: 'EIO' }) }), null);
+    assert.equal(Object.keys(sm.peekMap().corps).length, n, '데모 트리 그대로');
+  } finally { setDataSource('mock'); }
+});
+
+test('8차 재확인 G3: 사람 손이 닿은 데모 법인(속성 수정 · 시드에 없는 규칙 · 사람의 고정)은 통째로 건너뛴다 — 손대지 않은 법인만 걷어 낸다', () => {
+  const SNAP = gen.generateSnapshot();
+  try {
+    setup({ corps: {} });
+    setDataSource('mock');
+    demo._resetSvcInvDemoForTest(); demo._resetSvcInvDemoPurgeForTest();
+    assert.equal(demo.ensureSvcInvDemo(SNAP, { vmKeyOf })?.seeded, true);
+    const corps = Object.keys(sm.peekMap().corps);
+    const [renamed, ruled, pinned] = corps;
+    const sidOf = (vc) => sm.peekMap().corps[vc].services[0].id;
+    const sR = sidOf(renamed); const sU = sidOf(ruled); const sP = sidOf(pinned);
+    sm.mutateMap((d) => {
+      d.corps[renamed].services = d.corps[renamed].services.map((x) => (x.id === sR ? { ...x, owner: '실제 담당팀' } : x));
+      d.corps[ruled].folderRules.push({ prefix: '/Real/App', serviceId: sU });
+      return { result: {} };
+    });
+    sm.mutatePins((d) => { d.pins['iu:x:human'] = { serviceId: sP, corp: pinned, by: 'kim', at: 1 }; return {}; });
+    assert.deepEqual([...demo.touchedDemoCorps(sm.peekMap(), sm.peekPins())].sort(), [renamed, ruled, pinned].sort());
+    setDataSource('live');
+    const out = demo.purgeSvcInvDemoIfLive();
+    assert.equal(out.skippedCorps, 3, JSON.stringify(out));
+    const map = sm.peekMap();
+    assert.deepEqual(Object.keys(map.corps).sort(), [renamed, ruled, pinned].sort(), '손이 닿은 법인만 남는다');
+    assert.ok(map.corps[renamed].services.some((x) => x.id === sR && x.owner === '실제 담당팀'));
+    assert.ok(map.corps[ruled].folderRules.some((r) => r.prefix === '/Real/App'));
+    assert.ok(sm.peekPins()['iu:x:human'], '사람의 고정 그대로');
+    assert.ok(map.globals.length > 0, '남은 법인이 연결한 데모 전역은 남는다');
+    assert.equal(map.settings.tagCategory, demo.DEMO_TAG_CATEGORY, '남은 법인이 태그를 켜 두었으면 카테고리도 남는다');
+  } finally { setDataSource('mock'); }
+});
+
+test('8차 재확인 G4: 미지정 묶음의 확인 안 됨은 VM(태그) · 베어메탈(물리서버 폴더)로 따로 센다', () => {
+  const map = { settings: { tagCategory: 'Team' }, corps: { A: corpOf({ services: [S('s1', 'ERP')], bmFolderRules: [{ prefix: 'DB', serviceId: 's1' }], tagEnabled: true }) } };
+  const members = [{ key: 'st:a', kind: 'bm', corp: 'A', name: 'x1' }, { key: 'st:b', kind: 'bm', corp: 'A', name: 'x2' }, { key: 'iu:A:1', kind: 'vm', corp: 'A', name: 'v', folderPath: '/x', tags: null }];
+  const inv = buildInventory({ members, map, pins: {}, bmFolderOf: null, bmFolderUnread: true });
+  const bmG = inv.queues.unassigned.find((g) => g.bm);
+  assert.equal(bmG.uncheckedBm, 2); assert.equal(bmG.unchecked, 0, '베어메탈을 태그 확인 안 됨으로 세지 않는다');
+  const vmG = inv.queues.unassigned.find((g) => g.vm);
+  assert.equal(vmG.unchecked, 1);
+});

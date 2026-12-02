@@ -166,7 +166,7 @@ export function filterServices(list, { q = '', tier1 = false, noOwner = false, c
  */
 export const isMaskedKey = (k) => typeof k === 'string' && k.startsWith('masked-');
 export const keyText = (k) => (isMaskedKey(k) ? '(가림)' : String(k ?? ''));
-export const MASKED_KEY_TITLE = '범위가 지정된 계정에는 베어메탈 식별 키(서비스태그)를 가린 표지로 보입니다 — 고정·정리는 그대로 됩니다';
+export const MASKED_KEY_TITLE = '가린 베어메탈 식별 키입니다 — 범위가 지정된 계정에는 서비스태그 키를, 관리자가 아닌 계정에는 주소에서 만든 임시 키(fleetId)를 가린 표지로 보입니다. 고정·정리는 그대로 됩니다';
 
 /** 서버 오류 → 사람이 읽을 문장. */
 export function opErrorText(e) {

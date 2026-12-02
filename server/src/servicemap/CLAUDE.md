@@ -58,5 +58,5 @@
 - **구성원 조회 `members?global=<id>`** 는 corp 없이도 범위 안 전 법인을 준다(화면 '전 법인 구성원 모두 보기'). 영향 호스트의 '함께 떠받치는 서비스' 에서는 **그 전역 서비스의 법인 서비스 id 를 모두** 뺀다(`svc` 만 빼면 자기 자신이 뜬다 — v2.887~v2.890 결함).
 - **라우트(`routes/api/svcInventory.js`)·이 폴더를 고치면 커밋 전에 `node scripts/api-doc.mjs` · `node scripts/arch-doc.mjs`** — 줄 번호가 바뀌어 `apiDoc2563`·`audit2613h` 가 깨진다(v2.887·v2.890 두 번 전량 verify 에서 처음 잡혔다).
 - **8차**: 윗 순위 입력을 못 읽고 아래 순위로 정한 판정(VM 태그 null + 이름 규칙 · 물리서버 폴더 저장소 못 읽음 + 그 규칙 있는 법인)은 `unchecked` — 드리프트 · 불필요한 고정이 아니고 그 지우기 · 고정 유지는 409(메인 `meta.bmFoldersUnread`).
-  가린 판본 키는 `keyMask(admin, hide)` 하나(범위 'bm' · 비관리자 'fl' — fl: 은 주소 sha1) · 물리서버 폴더 경로 · 규칙 만들기는 `bm-folders` 도구 접근 · mock 이 아니면 데모 표지 항목을 걷어 낸다(`purgeSvcInvDemoIfLive`).
+  가린 판본 키는 `keyMask(admin, hide)` 하나(범위 'bm' · 비관리자 'fl' — fl: 은 주소 sha1) · 물리서버 폴더 경로 · 규칙 만들기는 `bm-folders` 도구 접근 · mock 이 아니면 손대지 않은 법인의 데모 항목만 걷어 낸다(`purgeSvcInvDemoIfLive` — 고정을 `by` 로 고르지 말 것: 사용자 이름이다).
 - 회귀: `server/test/svcInventory2887.test.js` · `svcInventoryReview{5,5b,5c,5d,6,6b,7,8}.test.js`(회차별 — 5c 판정 순서 변이) · `bmFolders2987.test.js` · 웹 `svcInventoryText.test.js`. 상세는 각 테스트 머리 주석.
