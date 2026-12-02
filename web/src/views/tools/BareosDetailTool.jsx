@@ -7,6 +7,7 @@
  * ⚠ 훅은 조기 return 위 · 늦게 온 이전 법인의 응답은 버린다 · 못 읽은 값은 '—' · 결과를 모르는 법인은 결과 기준 필터 수가 '—'.
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { keptNote } from '../loadErrorText.js';
 import { fetchJson, usePolling, downloadFile, canCsv, hasRole, toolAllowed } from '../../api.js';
 import { Loading, ErrorBox } from '../../components/ui.jsx';
 import Select from '../../components/Select.jsx';
@@ -133,7 +134,7 @@ export default function BareosDetailTool() {
       {head}
       {data.demo && <Note>데모 Director 입니다 — 실제 Bareos 에 접속하지 않은 합성 결과입니다(백업 방식 표시는 실제 파일).</Note>}
       {data.marksUnreadable && <Note tone="bad">백업 표시 파일(backup-marks.json)을 읽지 못해 백업 방식을 모릅니다 — 잡이 있는 VM 만 보이고 미등록·방식 불일치는 셀 수 없습니다(—).</Note>}
-      {data.registryUnreadable && <Note tone="bad">Bareos 백업 대상 원장을 읽지 못해 잡·결과를 모릅니다(—) — 손상본은 설정 폴더에 보존돼 있습니다.</Note>}
+      {data.registryUnreadable && <Note tone="bad">Bareos 백업 대상 원장을 읽지 못해 잡·결과를 모릅니다(—) — {data.registryReadError ? keptNote(null, true) : '손상본은 설정 폴더에 보존돼 있습니다'}.</Note>}
       {unknownNote && <Note>{unknownNote}</Note>}
       {csvErr && <Note tone="bad">CSV 내보내기 실패 — {csvErr?.status === 403 ? 'CSV 권한이 없습니다.' : String(csvErr.message || csvErr)}</Note>}
 

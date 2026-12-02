@@ -53,6 +53,7 @@ import { remotePower } from '../../idrac/remotePowerSettings.js';
 import { ownOtpGate } from './reauth.js';
 import { assetStore, fwBaselineStore, adminBaselineLookup, advisoryStore, caseStore, upsertCase, removeCase, casesOfTag, CASE_STATUSES } from '../../bmcheck/store.js';
 import { WARRANTY_SOON_DAYS } from '../../bmcheck/warranty.js';
+import { codeOf503 } from '../../util/persistent503.js';
 import { judgePeerGroup, avgValueOf, PEER_MIN, PEER_GROUP_MAX, PEER_AVG_MIN_SAMPLES, PEER_AVG_MIN_COVERAGE } from '../../bmcheck/peer.js';   // v3.48 같은 묶음 대비
 
 const toolsPerm = requirePerm('tools');
@@ -685,14 +686,14 @@ export function registerBmFolders(api) {
       if (!writerOk(req.user)) return res.status(403).json({ ok: false, reason: '케이스를 적으려면 운영자 이상 권한이 필요합니다.' });
       const x = await caseMember(req, res); if (!x) return;
       const w = corpWriteAccess(req.user, x.snap, x.m.corp);
-      if (w) return res.status(w.status).json({ ok: false, reason: w.reason });
+      if (w) return res.status(w.status).json({ ok: false, reason: w.reason, ...codeOf503(w) });
       const tag = t(x.m.serviceTag);
       if (!tag) return res.status(400).json({ ok: false, reason: '서비스 태그를 모르는 서버에는 케이스를 적을 수 없습니다.' });
       const refused = caseStore.refusal();
       if (refused) return res.status(409).json({ ok: false, ...refused });
       const b = req.body || {};
       const r = upsertCase({ id: String(b.id || ''), tag, corp: t(x.m.corp), part: String(b.part || '').trim(), caseNo: String(b.caseNo || '').trim(), status: String(b.status || 'open'), note: String(b.note || ''), by: String(req.user?.username || '') });
-      if (!r.ok) return res.status(r.status || 500).json({ ok: false, reason: r.reason || '저장하지 못했습니다.' });
+      if (!r.ok) return res.status(r.status || 500).json({ ok: false, reason: r.reason || '저장하지 못했습니다.', ...codeOf503(r) });
       if (r.changed) logAudit({ user: req.user?.username, action: b.id ? '물리서버 제조사 케이스 고침' : '물리서버 제조사 케이스 적음', target: `${x.m.name || ''}`.slice(0, 120), detail: `상태 ${String(b.status || 'open')}${b.caseNo ? ` · 케이스 ${String(b.caseNo).slice(0, 64)}` : ''}`, ip: req.ip });
       return res.json({ ok: true, id: r.id, changed: !!r.changed });
     } catch (e) { if (!res.headersSent) res.status(500).json({ ok: false, reason: String(e?.message || e).slice(0, 300) }); }
@@ -703,13 +704,13 @@ export function registerBmFolders(api) {
       if (!writerOk(req.user)) return res.status(403).json({ ok: false, reason: '케이스를 지우려면 운영자 이상 권한이 필요합니다.' });
       const x = await caseMember(req, res); if (!x) return;
       const w = corpWriteAccess(req.user, x.snap, x.m.corp);
-      if (w) return res.status(w.status).json({ ok: false, reason: w.reason });
+      if (w) return res.status(w.status).json({ ok: false, reason: w.reason, ...codeOf503(w) });
       const tag = t(x.m.serviceTag);
       if (!tag) return res.status(404).json({ ok: false, reason: '케이스를 찾지 못했습니다.' });
       const refused = caseStore.refusal();
       if (refused) return res.status(409).json({ ok: false, ...refused });
       const r = removeCase({ id: String(req.body?.id || ''), tag, corp: t(x.m.corp) });
-      if (!r.ok) return res.status(r.status || 500).json({ ok: false, reason: r.reason || '지우지 못했습니다.' });
+      if (!r.ok) return res.status(r.status || 500).json({ ok: false, reason: r.reason || '지우지 못했습니다.', ...codeOf503(r) });
       logAudit({ user: req.user?.username, action: '물리서버 제조사 케이스 지움', target: `${x.m.name || ''}`.slice(0, 120), detail: `끝난 케이스${r.removed.caseNo ? ` ${r.removed.caseNo}` : ''}`.slice(0, 120), ip: req.ip });
       return res.json({ ok: true });
     } catch (e) { if (!res.headersSent) res.status(500).json({ ok: false, reason: String(e?.message || e).slice(0, 300) }); }
@@ -729,7 +730,7 @@ export function registerBmFolders(api) {
     if (!x.m.corp) { if (!fleet) { res.status(404).json({ ok: false, error: 'not_found', reason: '서버를 찾지 못했습니다.' }); return null; } }
     else {
       const w = corpWriteAccess(req.user, x.snap, x.m.corp);
-      if (w) { res.status(w.status).json({ ok: false, reason: w.reason }); return null; }
+      if (w) { res.status(w.status).json({ ok: false, reason: w.reason, ...codeOf503(w) }); return null; }
     }
     const st = remotePower.get();
     if (!st.enabled) { res.status(403).json({ ok: false, code: 'remote-power-off', reason: '원격 전원 · LED 가 꺼져 있습니다(전체 범위 관리자가 Bare Metal Server › 원격 전원 설정에서 켭니다).' }); return null; }
@@ -1133,7 +1134,7 @@ export function registerBmFolders(api) {
         if (!flushStore()) return res.status(500).json({ ok: false, reason: '저장에 실패했습니다(디스크 쓰기) — 다시 시도하십시오.' });
         return res.json({ ok: true, rev: storeRev(), result });
       };
-      const fail = (r) => res.status(r.status).json({ ok: false, reason: r.error });
+      const fail = (r) => res.status(r.status).json({ ok: false, reason: r.error, ...codeOf503(r) });
 
       if (op === 'store.reset') {
         if (!fleetAdmin(user, snap)) return res.status(403).json({ ok: false, error: 'forbidden', reason: '초기화는 전체 범위 관리자만 할 수 있습니다.' });
@@ -1165,7 +1166,7 @@ export function registerBmFolders(api) {
           if (!fleetAdmin(user, snap)) return res.status(403).json({ ok: false, error: 'forbidden', reason: '전 법인 규칙은 전체 범위 관리자만 바꿀 수 있습니다.' });
         } else {
           const deny = corpWriteAccess(user, snap, corp);
-          if (deny) return res.status(deny.status).json({ ok: false, error: deny.status === 403 ? 'forbidden' : 'not_found', reason: deny.reason });
+          if (deny) return res.status(deny.status).json({ ok: false, error: deny.status === 403 ? 'forbidden' : 'not_found', reason: deny.reason, ...codeOf503(deny) });
         }
         if (op === 'rule.remove') {
           const r = mutateMain((d) => { d.rules = d.rules.filter((x) => x.id !== rule.id); return { result: { id: rule.id } }; });
@@ -1248,7 +1249,7 @@ export function registerBmFolders(api) {
         const onlyCorp = t(body.corp);
         if (onlyCorp) {
           const deny = corpWriteAccess(user, snap, onlyCorp);
-          if (deny) return res.status(deny.status).json({ ok: false, error: deny.status === 403 ? 'forbidden' : 'not_found', reason: deny.reason });
+          if (deny) return res.status(deny.status).json({ ok: false, error: deny.status === 403 ? 'forbidden' : 'not_found', reason: deny.reason, ...codeOf503(deny) });
         }
         const moveExisting = body.moveExisting === true;
         const createMissing = body.createMissing !== false;
@@ -1303,7 +1304,7 @@ export function registerBmFolders(api) {
       if (op === 'folder.add' || op === 'folder.rename' || op === 'folder.move' || op === 'folder.remove' || op === 'folder.copy') {
         const corp = t(op === 'folder.copy' ? body.to : body.corp);
         const deny = corpWriteAccess(user, snap, corp);
-        if (deny) return res.status(deny.status).json({ ok: false, error: deny.status === 403 ? 'forbidden' : 'not_found', reason: deny.reason });
+        if (deny) return res.status(deny.status).json({ ok: false, error: deny.status === 403 ? 'forbidden' : 'not_found', reason: deny.reason, ...codeOf503(deny) });
         const tree = b.corps.find((c) => c.vcenterId === corp);
         const existing = new Set((tree?.folders || []).map((f) => f.path));
 

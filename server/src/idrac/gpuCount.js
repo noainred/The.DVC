@@ -11,18 +11,14 @@
  *   SSH 물리 서버의 GPU 는 이 함수가 세지 않는다 — 호출부가 '합계에 넣지 않은 별도 수' 로 보인다.
  * 인벤토리가 아예 없는 서버의 GPU 는 알 수 없다 — `invMissing` 이 0 이 아니면 합계는 최소값이다.
  */
-import { numOrNull } from '../util/numOrNull.js';
 import { readInvArr } from './hwSummary.js';
+import { invTimeMs } from '../util/invTime.js';
 
 /** 인벤토리가 이보다 오래되면 '지금 수집된' 값이 아니다(인벤토리 주기 30분 — 넉넉히 하루). 합계에는 넣고 따로 센다. */
 export const INVENTORY_STALE_MS = 24 * 3_600_000;
 
-const tsMs = (v) => {
-  const n = numOrNull(v);
-  if (n != null) return n;
-  if (typeof v === 'string' && v.trim()) { const p = Date.parse(v); return Number.isFinite(p) ? p : null; }
-  return null;
-};
+// 수집 시각 해석은 `util/invTime.js` 하나(2026-12-01 랙 10회차 R10U-4 — 엣지 인벤토리 정제와 같은 엄격한 꼴 · 느슨한 Date.parse 를 따로 두지 않는다).
+const tsMs = invTimeMs;
 
 /** 집계 대상 서버인가 — 비활성·OME 콘솔(관리 콘솔 등록이라 물리 서버가 아니다)은 세지 않는다. */
 export const gpuCountable = (s) => !!s && s.enabled !== false && s.type !== 'ome';

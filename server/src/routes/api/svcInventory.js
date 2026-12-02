@@ -48,6 +48,7 @@ import { peekMain as bmfPeekMain, peekAssign as bmfPeekAssign, storeRev as bmfSt
 import { placeMember as bmfPlaceMember, sortRules as bmfSortRules, aliasGuardOf as bmfAliasGuardOf } from '../../bmfolders/build.js';
 import { lowSameLen, TAG_MASK_MIN } from '../../util/ruleName.js';
 import { scopeSig } from '../../util/scopeSig.js';
+import { codeOf503 } from '../../util/persistent503.js';
 import { ensureSvcInvDemo, purgeSvcInvDemoIfLive } from '../../mock/demo/svcinv.js';   // v3.31.0 데모(mock 전용 · 빈 저장소에만)
 import { textFields, stripCoercionTraps } from '../../util/coercionTrap.js';   // 163회차: 본문 값이 객체 · 배열이면 String()/Number()/.trim() 이 던져 500 이었다 — 400
 
@@ -1001,11 +1002,11 @@ export function registerSvcInventory(api) {
           // 8차 보강 A12: 미리보기 개수(expect) 없이는 지우지 않는다 — 예전에는 빠지면(API 직접 호출) 대조 없이 지웠다
           if (!b.expect || typeof b.expect !== 'object' || Array.isArray(b.expect)) return res.status(400).json({ ok: false, reason: '먼저 미리보기(dry)로 지울 개수를 확인하고 그 개수(expect)를 보내십시오.', result: { counts } });
           if (b.expect && typeof b.expect === 'object' && Object.keys(counts).some((k) => Number(b.expect[k]) !== counts[k])) return res.status(409).json({ ok: false, reason: '지울 개수가 미리보기와 다릅니다 — 다시 확인하십시오.', result: { counts } });
-          if (c) { const r1 = mutateMap((d) => { delete d.corps[corp]; return { result: {} }; }); if (!r1.ok) return res.status(r1.status).json({ ok: false, reason: r1.error }); }
+          if (c) { const r1 = mutateMap((d) => { delete d.corps[corp]; return { result: {} }; }); if (!r1.ok) return res.status(r1.status).json({ ok: false, reason: r1.error, ...codeOf503(r1) }); }
           const purgedPins = pinKeys.map((k) => [k, pinFor(peekPins()[k], corp)]);   // 8차 보강 A11
           if (pinKeys.length) {
             const r2 = mutatePins((d) => { for (const k of pinKeys) setPinRec(d, k, withoutPin(d.pins[k], corp)); return { result: {} }; });   // 다른 법인 고정은 남긴다
-            if (!r2.ok) return res.status(r2.status).json({ ok: false, reason: `법인 항목은 지웠지만 고정 정리에 실패했습니다 — ${r2.error}` });
+            if (!r2.ok) return res.status(r2.status).json({ ok: false, reason: `법인 항목은 지웠지만 고정 정리에 실패했습니다 — ${r2.error}`, ...codeOf503(r2) });
           }
           audit(corp, `등록 해제된 vCenter 의 법인 항목 정리 ${JSON.stringify(counts)}${prevPinsText(purgedPins)}`);
           return done({ corp, counts });
@@ -1019,7 +1020,7 @@ export function registerSvcInventory(api) {
           return res.json({ ok: true, rev: storeRev(), result: r });
         }
         const r = mutateMap((d) => fleetOp(d, b));
-        if (!r.ok) return res.status(r.status).json({ ok: false, reason: r.error });
+        if (!r.ok) return res.status(r.status).json({ ok: false, reason: r.error, ...codeOf503(r) });
         // 되돌릴 근거를 남긴다(7차 반증 6): 수정은 바꾸기 전 값(before) · 삭제는 지운 이름과 연결이 풀린 법인 서비스 수
         audit(b.id || b.name || op, JSON.stringify({ name: b.name, tier: b.tier, owner: b.owner, value: b.value,
           ...(r.result?.before ? { before: r.result.before } : {}), ...(op === 'global.remove' ? { removedName: r.result?.name, unlinked: r.result?.unlinked } : {}) }).slice(0, 600));
@@ -1028,7 +1029,7 @@ export function registerSvcInventory(api) {
 
       // 이하 법인 연산 — 쓰기 범위 확인('조회 밖 404 → 쓰기 밖 403')
       const deny = corpWriteAccess(user, snap, b.corp);
-      if (deny) return res.status(deny.status).json({ ok: false, error: deny.status === 403 ? 'forbidden' : 'not_found', reason: deny.reason });
+      if (deny) return res.status(deny.status).json({ ok: false, error: deny.status === 403 ? 'forbidden' : 'not_found', reason: deny.reason, ...codeOf503(deny) });
       const corp = t(b.corp);
       if (storeLoadError()) return res.status(503).json({ ok: false, error: 'registryUnreadable', reason: '저장소를 읽지 못해 쓰기를 막았습니다.' });
 
@@ -1062,12 +1063,12 @@ export function registerSvcInventory(api) {
       if (corpOp) {
         if (bmRuleJudgedRev && _beforePinsWrite) await _beforePinsWrite();
         const r = mutateMap((d) => (bmRuleJudgedRev && storeRev() !== bmRuleJudgedRev ? { error: '그 사이 서비스 인벤토리가 바뀌었습니다 — 다시 확인하십시오.', status: 409 } : corpOp(d, { ...b, corp })));
-        if (!r.ok) return res.status(r.status).json({ ok: false, reason: r.error });
+        if (!r.ok) return res.status(r.status).json({ ok: false, reason: r.error, ...codeOf503(r) });
         // 서비스를 지우면 그 서비스를 가리키는 고정도 지운다(구성원은 미지정으로 — 자동 규칙이 있으면 그쪽으로).
         let pinsRemoved = 0; const prevList = [];
         if (op === 'service.remove') {
           const rp = mutatePins((d) => { for (const k of Object.keys(d.pins)) { const p = pinFor(d.pins[k], corp); if (p && p.serviceId === r.result.removed) { prevList.push([k, p]); setPinRec(d, k, withoutPin(d.pins[k], corp)); pinsRemoved += 1; } } return pinsRemoved ? { result: {} } : { noop: true }; });
-          if (!rp.ok) return res.status(rp.status).json({ ok: false, reason: `서비스는 지웠지만 고정 정리에 실패했습니다 — ${rp.error}` });
+          if (!rp.ok) return res.status(rp.status).json({ ok: false, reason: `서비스는 지웠지만 고정 정리에 실패했습니다 — ${rp.error}`, ...codeOf503(rp) });
         }
         audit(corp, `${op} ${JSON.stringify({ id: b.id, name: b.name, path: b.path, prefix: b.prefix, kind: b.kind, match: b.match, value: b.value, serviceId: b.serviceId, globalId: b.globalId, enabled: b.enabled, moveUp: b.moveUp === true || undefined, keepAlias: Array.isArray(b.keepAlias) ? b.keepAlias.slice(0, 2) : undefined, from: r.result?.from }).slice(0, 600)}${pinsRemoved ? ` · 고정 ${pinsRemoved}건 정리${prevPinsText(prevList)}` : ''}`);
         return done({ ...r.result, ...(pinsRemoved ? { pinsRemoved } : {}) });
@@ -1170,7 +1171,7 @@ export function registerSvcInventory(api) {
           if (!changed && !aliasRemoved) return { noop: true, result };   // 8차 보강 A15: 바꾼 것이 없으면 세대를 올리지 않는다
           return { result };
         });
-        if (!r.ok) return res.status(r.status).json({ ok: false, reason: r.error });
+        if (!r.ok) return res.status(r.status).json({ ok: false, reason: r.error, ...codeOf503(r) });
         if (r.noop) return res.json({ ok: true, rev: storeRev(), result: r.result });
         audit(corp, `${op} ${changed}건${serviceId ? ` → ${serviceId}` : ''}${skipped ? ` · 건너뜀 ${skipped}(다른 법인·없는 키)` : ''}${stale ? ` · 그대로 둠 ${stale}` : ''}${aliasRemoved ? ` · 옛 키 고정 ${aliasRemoved}건 함께 지움` : ''}${prevPinsText(prevList)} · 키 ${keys.slice(0, 20).join(',')}${keys.length > 20 ? ` 외 ${keys.length - 20}` : ''}`);   // 반증 N6 · B1: 이전 값을 먼저(상한에 잘리지 않게) · 그다음 바뀐 키 목록
         return done(r.result);
@@ -1212,7 +1213,7 @@ export function registerSvcInventory(api) {
           const result = { moved, dropped, ...(conflicts ? { conflicts } : {}) };
           return !moved && !dropped ? { noop: true, result } : { result };   // 8차 보강 A15
         });
-        if (!r.ok) return res.status(r.status).json({ ok: false, reason: r.error });
+        if (!r.ok) return res.status(r.status).json({ ok: false, reason: r.error, ...codeOf503(r) });
         if (r.noop) return res.json({ ok: true, rev: storeRev(), result: r.result });
         audit(corp, `옛 키 고정 ${moved}건을 새 키로 옮김${dropped ? ` · 새 키에 이미 있던 ${dropped}건은 옛 키만 지움${keepNew ? '(충돌 — 새 키 유지 선택)' : ''}` : ''}${conflicts ? ` · 서비스가 다른 ${conflicts}건은 건너뜀` : ''}${prevPinsText(prevList)}`);
         return done(r.result);
@@ -1246,7 +1247,7 @@ export function registerSvcInventory(api) {
           for (const k of targets) { const p = pinFor(d.pins[k], corp); if (p) { prevList.push([k, p]); setPinRec(d, k, withoutPin(d.pins[k], corp)); removed += 1; } }   // 이 법인 고정만
           return removed ? { result: { removed, skipped } } : { noop: true, result: { removed, skipped } };   // 8차 보강 A15
         });
-        if (!r.ok) return res.status(r.status).json({ ok: false, reason: r.error });
+        if (!r.ok) return res.status(r.status).json({ ok: false, reason: r.error, ...codeOf503(r) });
         if (r.noop) return res.json({ ok: true, rev: storeRev(), result: r.result });
         audit(corp, `유령 고정 ${removed}건 정리(판정 보류 제외)${skipped ? ` · 미리 본 뒤 유령이 아니게 된 ${skipped}건 건너뜀` : ''}${prevPinsText(prevList)}`);
         return done(r.result);
@@ -1269,7 +1270,7 @@ export function registerSvcInventory(api) {
           if (outside.length) return res.status(403).json({ ok: false, error: 'forbidden', reason: '이 DataCenter 의 다른 법인 가운데 쓰기 범위가 없는 곳이 있어 라벨을 정할 수 없습니다(라벨은 DataCenter 공용).' });
         }
         const r = setScanRangeLabel(entry.id, b.label, { datacenterId: t(entry.datacenterId) });
-        if (!r.ok) return res.status(r.status).json({ ok: false, reason: r.reason });
+        if (!r.ok) return res.status(r.status).json({ ok: false, reason: r.reason, ...codeOf503(r) });
         audit(corp, `스캔 엔트리 ${entry.id} 라벨 '${t(b.label).slice(0, 128)}'`);
         _inputRev += 1;   // 라벨은 입력이다 — 다음 조회가 (진행 중 수집 뒤에) 새로 모은다
         return res.json({ ok: true, rev: storeRev(), result: { entryId: entry.id } });

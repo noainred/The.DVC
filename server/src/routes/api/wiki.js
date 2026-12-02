@@ -35,6 +35,7 @@ import { resolveMentions } from '../../issues/notify.js';
 import { loadIssueSettings, suggestAssignee, emailOf } from '../../issues/settings.js';
 import { mentionCandidates } from '../../issues/mentionables.js';
 import { planCommentIssue, vcenterOfSpace } from '../../issues/fromComment.js';
+import { codeOf503 } from '../../util/persistent503.js';
 
 const writers = requireRole('admin', 'operator');
 // v2.889 관리자 템플릿 — 전 법인 공용(모든 스페이스의 '새 문서') · 관리자 + 전체 범위 + 쓰기 범위 무제한
@@ -133,7 +134,7 @@ function dropExpiredTrash() {
   for (const id of gone) { forgetPage(id); removeOwnerAfterPersist('wiki', id, { seq, state: 'pending', wait: waitWikiPersist }); }
 }
 function fail(res, e, next) {
-  if (e && Number.isInteger(e.status)) return res.status(e.status).json({ ok: false, reason: e.message, ...(e.field ? { field: e.field } : {}), ...(e.extra && typeof e.extra === 'object' ? e.extra : {}) });
+  if (e && Number.isInteger(e.status)) return res.status(e.status).json({ ok: false, reason: e.message, ...(e.field ? { field: e.field } : {}), ...(e.extra && typeof e.extra === 'object' ? e.extra : {}), ...codeOf503(e) });
   return next(e);
 }
 const ID_RE = /^W\d{1,9}$/;

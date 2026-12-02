@@ -54,6 +54,7 @@ import { removeOwnerAfterPersist } from '../../attach/store.js';
 import { currentVersion } from '../../config.js';
 import { listNotes } from '../../release-notes.js';
 import { fileStamp } from '../../util/dayKey.js';
+import { codeOf503 } from '../../util/persistent503.js';
 import { textFields } from '../../util/coercionTrap.js';   // 163회차: 본문 값이 객체 · 배열이면 String()/Number()/.trim() 이 던져 500 이었다 — 400
 
 const writers = requireRole('admin', 'operator');
@@ -126,7 +127,7 @@ async function persistView(req, { wait = true } = {}) {
 function fail(res, e, next, req = null) {
   if (e && Number.isInteger(e.status)) {
     const reason = e.status === 403 && req && isAdmin(req) && !isMod(req) && /관리자만/.test(e.message) ? `${e.message} — ${SCOPED_MOD_NOTE}` : e.message;
-    return res.status(e.status).json({ ok: false, reason, ...(e.field ? { field: e.field } : {}), ...(e.extra && typeof e.extra === 'object' ? e.extra : {}) });
+    return res.status(e.status).json({ ok: false, reason, ...(e.field ? { field: e.field } : {}), ...(e.extra && typeof e.extra === 'object' ? e.extra : {}), ...codeOf503(e) });
   }
   return next(e);
 }

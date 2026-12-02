@@ -10,7 +10,14 @@
  */
 export const TAG_MASK_MIN = 4;
 /** 글자마다 소문자로 — 길이가 바뀌는 글자('İ' → 'i̇')는 그대로 둔다(색인 보존 · 문맥 소문자화 'Σ' → 'ς' 없음). */
-export function lowSameLen(s) { let o = ''; for (const ch of String(s ?? '')) { const l = ch.toLowerCase(); o += l.length === ch.length ? l : ch; } return o; }
+// ASCII 만이면 글자마다 소문자와 같다(ASCII 글자의 소문자는 길이가 바뀌지 않는다) — 글자마다 이어 붙이는 문자열 사슬을 만들지 않는다
+//   (2026-12-01 랙 10회차 P10-1: 바늘 하나가 1~1.4KB 사슬로 남아 색인 · 집합의 메모리를 키웠다).
+const ASCII_ONLY = /^[\x00-\x7f]*$/;
+export function lowSameLen(s) {
+  const str = String(s ?? '');
+  if (ASCII_ONLY.test(str)) return str.toLowerCase();
+  let o = ''; for (const ch of str) { const l = ch.toLowerCase(); o += l.length === ch.length ? l : ch; } return o;
+}
 export function ruleNameOf(m) {
   if (!m || m.nameIsAddr) return '';
   const n = lowSameLen(String(m.name ?? '').trim().slice(0, 256));

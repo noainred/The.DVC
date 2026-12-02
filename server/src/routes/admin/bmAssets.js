@@ -16,6 +16,7 @@ import { parseAdvisoryCsv, advisoriesToCsv, sampleAdvisoryCsv, ADVISORY_COLUMNS,
 import { FW_TYPES, FW_LABEL_MAX, FW_VER_MAX } from '../../bmcheck/fw.js';
 import { remotePower } from '../../idrac/remotePowerSettings.js';   // v3.52 원격 전원 · LED 켜기 스위치(⑦ ⑥)
 import { ownOtpGate } from '../api/reauth.js';
+import { codeOf503 } from '../../util/persistent503.js';
 import { config } from '../../config.js';   // v3.52 OTP 필요 여부(인증 켜짐) — 화면이 OTP 칸을 보일지 정한다
 
 const csvPerm = requirePerm('data.csv');
@@ -66,7 +67,7 @@ export function registerBmAssets(adminRouter, { D = {} } = {}) {
     const b = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
     const before = remotePower.get();
     const r = remotePower.save({ enabled: b.enabled, allowForce: b.allowForce }, { by: req.user?.username || '' });
-    if (!r.ok) return res.status(r.status || 400).json({ ok: false, reason: r.reason });
+    if (!r.ok) return res.status(r.status || 400).json({ ok: false, reason: r.reason, ...codeOf503(r) });
     logAudit({ user: req.user?.username, action: '물리서버 원격 전원 · LED 설정 저장', detail: `켜기 ${before.enabled ? '켜짐' : '꺼짐'}→${r.value.enabled ? '켜짐' : '꺼짐'} · 강제 동작 ${before.allowForce ? '허용' : '막음'}→${r.value.allowForce ? '허용' : '막음'}`, ip: req.ip });
     res.json({ ok: true, settings: r.value });
   });
@@ -86,7 +87,7 @@ export function registerBmAssets(adminRouter, { D = {} } = {}) {
     const b = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
     const before = E.eventSubStore.get();
     const r = E.eventSubStore.save({ enabled: b.enabled, base: b.base, rotate: b.rotate === undefined ? false : b.rotate }, { by: req.user?.username || '' });
-    if (!r.ok) return res.status(r.status || 400).json({ ok: false, reason: r.reason });
+    if (!r.ok) return res.status(r.status || 400).json({ ok: false, reason: r.reason, ...codeOf503(r) });
     if (r.rotated) E.clearSyncResults();
     logAudit({ user: req.user?.username, action: '물리서버 이벤트 구독 설정 저장', detail: `켜기 ${before.enabled ? '켜짐' : '꺼짐'}→${r.value.enabled ? '켜짐' : '꺼짐'} · 받는 주소 ${r.value.base || '(없음)'}${r.rotated ? ' · 비밀 새로 만듦(다시 구독해야 받습니다)' : ''}`.slice(0, 300), ip: req.ip });
     res.json({ ok: true, settings: E.eventSubPublic(r.value), rotated: !!r.rotated });
@@ -134,7 +135,7 @@ export function registerBmAssets(adminRouter, { D = {} } = {}) {
     if (!ex || typeof ex !== 'object') return res.status(400).json({ ok: false, reason: '권고 표는 먼저 검증한 뒤에 적용할 수 있습니다.' });
     if (ex.n !== base.n || (ex.at ?? null) !== base.at) return res.status(409).json({ ...view, ok: false, error: 'changed', reason: '검증한 뒤에 권고 표가 바뀌었습니다 — 다시 검증하십시오.' });
     const saved = V.save({ v: 1, at: Date.now(), by: String(req.user?.username || '').slice(0, 80), rows });
-    if (!saved.ok) return res.status(saved.status || 500).json({ ok: false, reason: saved.reason || '저장하지 못했습니다.' });
+    if (!saved.ok) return res.status(saved.status || 500).json({ ok: false, reason: saved.reason || '저장하지 못했습니다.', ...codeOf503(saved) });
     logAudit({ user: req.user?.username, action: '물리서버 보안 권고 표 올리기(파일로 바꾸기)', target: `${rows.length}줄`, detail: `이전 ${base.n}줄`, ip: req.ip });
     res.json({ ...view, changed: true });
   });
@@ -187,7 +188,7 @@ export function registerBmAssets(adminRouter, { D = {} } = {}) {
     if (!next) return res.status(400).json({ ok: false, reason: `오류 줄이 ${summary.error}개 있어 ‘원장을 파일로 바꾸기’ 를 하지 않았습니다 — 오류 줄의 서버가 원장에서 사라지지 않게 전부 멈췄습니다. 오류를 고친 뒤 다시 올리십시오.`, ...view });
     if (!summary.add && !summary.update && !summary.remove) return res.json({ ok: true, changed: false, replace, ...view });
     const saved = A.save({ v: 1, at: Date.now(), by: String(req.user?.username || '').slice(0, 80), rows: next });
-    if (!saved.ok) return res.status(saved.status || 500).json({ ok: false, reason: saved.reason || '저장하지 못했습니다.' });
+    if (!saved.ok) return res.status(saved.status || 500).json({ ok: false, reason: saved.reason || '저장하지 못했습니다.', ...codeOf503(saved) });
     logAudit({ user: req.user?.username, action: `물리서버 자산 원장 올리기${replace ? '(파일로 바꾸기)' : ''}`, target: `${rows.length}줄`, detail: `더함 ${summary.add} · 바꿈 ${summary.update} · 같음 ${summary.same} · 오류 ${summary.error}${replace ? ` · 지움 ${summary.remove}` : ''}`, ip: req.ip });
     res.json({ ok: true, changed: true, replace, ...view });
   });
@@ -215,7 +216,7 @@ export function registerBmAssets(adminRouter, { D = {} } = {}) {
     const refused = B.refusal();
     if (refused) return res.status(409).json({ ok: false, ...refused });
     const r = (D.setAdminBaseline || setAdminBaseline)({ model, key, label, type, version, by: String(req.user?.username || '') });
-    if (!r.ok) return res.status(r.status || 500).json({ ok: false, reason: r.reason || '저장하지 못했습니다.' });
+    if (!r.ok) return res.status(r.status || 500).json({ ok: false, reason: r.reason || '저장하지 못했습니다.', ...codeOf503(r) });
     if (r.changed) logAudit({ user: req.user?.username, action: version ? '물리서버 펌웨어 기준 지정' : '물리서버 펌웨어 기준 해제', target: `${model} · ${label || key}`.slice(0, 200), detail: version ? `버전 ${version}` : '다수 버전 대조로 되돌림', ip: req.ip });
     res.json({ ok: true, changed: !!r.changed });
   });

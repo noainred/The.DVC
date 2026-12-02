@@ -56,6 +56,7 @@ import { ERROR_DAYS, veeamVmRows, bareosRows, stuckRows, emSessionRows, collectR
 import { loadAlert, saveAlert, alertLoadError, alertStatus, sendNow as sendStaleAlertNow, setStaleProvider, MAIL_KIND as STALE_MAIL_KIND } from '../../veeam/staleAlert.js';   // v2.838 백업 안 된 VM 일일 메일
 import { load as loadMailSettings } from '../../mail/settings.js';
 import { dayIndex, dayStartMs } from '../../util/dayKey.js';
+import { codeOf503 } from '../../util/persistent503.js';
 export { VM_LIST_MAX_IDS };
 import { logAudit } from '../../audit.js';
 import { csvLine, CSV_BOM } from '../../util/csv.js';
@@ -144,7 +145,7 @@ function registryUnreadable503(res) {
   let e = null;
   try { e = registryLoadError(); } catch (x) { e = { at: Date.now(), reason: String(x?.message || x) }; }
   if (!e) return false;
-  res.status(503).set('Cache-Control', 'no-store').json({ ok: false, reason: REGISTRY_UNREADABLE_TEXT, registryUnreadable: true, since: e.at || null });
+  res.status(503).set('Cache-Control', 'no-store').json({ ok: false, code: 'registryUnreadable', reason: REGISTRY_UNREADABLE_TEXT, registryUnreadable: true, since: e.at || null });   // code — 지속 503 표지(util/persistent503.js · 웹 재시도 · 안내 — 랙 14회차 P14-1)
   return true;
 }
 const registryBroken = () => { try { return !!registryLoadError(); } catch { return true; } };
@@ -390,7 +391,7 @@ export function registerVeeamBadges(api) {
   const prefsWrite = (fn) => (req, res) => {
     if (isDemoGuest(req.user)) return res.status(403).json({ ok: false, reason: '데모 계정은 저장할 수 없습니다.' });
     const r = fn(req);
-    if (!r.ok) return res.status(r.status || 400).json({ ok: false, reason: r.reason, ...(r.code ? { [r.code]: true } : {}) });
+    if (!r.ok) return res.status(r.status || 400).json({ ok: false, reason: r.reason, ...(r.code ? { [r.code]: true } : {}), ...codeOf503(r) });
     logAudit({ user: req.user?.username, action: 'vm-list.prefs', target: String(req.body?.slot ?? req.query?.slot ?? ''), detail: req.method === 'DELETE' ? '지움' : `저장 · ${(req.body?.value?.cols || []).length}개 항목${req.body?.alsoDefault ? ' · 기본값으로도' : ''}`, ip: req.ip });
     res.json({ ok: true, prefs: r.prefs });
   };
@@ -1405,7 +1406,7 @@ export function registerBackupStatus(api) {
     try { const m = loadMailSettings(); mail = { enabled: !!m?.enabled, kindEnabled: m?.kinds?.[STALE_MAIL_KIND]?.enabled !== false }; } catch { mail = null; }
     // v2.901(점검 S3 — 사용자 결정 '관리자 판본에만'): 저장한 관리자 계정명(savedBy)은 관리자 판본에만 — 형제 Bareos 사전 점검 cfgOut 과 같은 가림.
     const settings = loadAlert();
-    return res.json({ ok: true, canEdit: alertEditor(req), settings: isAdminDetailUser(req.user) ? settings : maskSavedBy(settings), unreadable: !!alertLoadError() || undefined, status: alertStatus(), mail });
+    return res.json({ ok: true, canEdit: alertEditor(req), settings: isAdminDetailUser(req.user) ? settings : maskSavedBy(settings), unreadable: !!alertLoadError() || undefined, unreadableRead: !!alertLoadError()?.readError || undefined, status: alertStatus(), mail });   // 18회차 F18-2: 읽기 오류 표지 — 화면이 보존본 대신 읽기 오류 조치를
   });
   api.put('/tools/backup-summary/alert', toolsPerm, requireRole('admin'), alertFullScope, (req, res) => {
     if (!alertEditor(req)) return res.status(403).json({ ok: false, reason: '전 법인 자료를 메일로 보내는 설정이라 전체 범위 관리자만 바꿀 수 있습니다.' });

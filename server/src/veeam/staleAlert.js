@@ -13,7 +13,7 @@
 import path from 'node:path';
 import { config } from '../config.js';
 import { atomicWriteFileSync, safeLoadText } from '../util/atomicWrite.js';
-import { makeLoadError } from '../util/registryCore.js';
+import { makeLoadError, unreadableNote } from '../util/registryCore.js';
 import { readJsonFile } from '../util/jsonFileRead.js';
 import { registerStateFile } from '../util/stateFiles.js';
 import { localClock, localStamp } from '../util/dayKey.js';
@@ -77,7 +77,7 @@ export const alertRev = () => _rev;
 
 /** 저장(관리자 · 전체 범위 — 라우트가 정한다). 못 읽은 설정 위에는 쓰지 않는다(손상본을 빈 값으로 덮지 않게). */
 export function saveAlert(body, { by = '', now = Date.now() } = {}) {
-  if (alertLoadError()) throw fail('unreadable', '메일 설정 파일을 읽지 못해 저장하지 않습니다 — 손상본을 확인하세요.');
+  { const le = alertLoadError(); if (le) throw fail('unreadable', `메일 설정 파일을 읽지 못해 저장하지 않습니다 — ${unreadableNote(le, { file: 'backup-stale-alert.json' })}.`); }   // 조치는 오류 종류로(랙 17회차 F1)
   const n = normAlert(body);
   const next = { ...n, savedBy: String(by || '').slice(0, 64), savedAt: now };
   atomicWriteFileSync(FILE(), JSON.stringify(next, null, 2), { mode: 0o600 });

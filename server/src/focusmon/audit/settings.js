@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../../config.js';
 import { atomicWriteFileSync, preserveCorrupt } from '../../util/atomicWrite.js';
-import { makeLoadError } from '../../util/registryCore.js';
+import { makeLoadError, unreadableNote } from '../../util/registryCore.js';
 import { dirIssue } from './bundle.js';
 
 export const SETTINGS_FILE = 'focusmon-audit-settings.json';
@@ -23,7 +23,7 @@ function load() {
   loadErr.clear();
   let raw;
   try { raw = fs.readFileSync(file(), 'utf8'); } catch (e) {
-    if (e?.code !== 'ENOENT') loadErr.set(e); else loadErr.checkCorruptOnly(file());
+    if (e?.code !== 'ENOENT') Object.assign(loadErr.set(e), { readError: true }); else loadErr.checkCorruptOnly(file());   // 읽기 오류 — 원본은 그대로(조치가 다르다 · 랙 17회차 F1)
     cache = { dir: '' };
     return cache;
   }
@@ -39,11 +39,11 @@ function load() {
 export function installSettingsError() { load(); return loadErr.get(); }
 /** 지금 설치 디렉터리('' = 기본 경로). 읽지 못했으면 null(모름 — 기본 경로로 지어내지 않는다). */
 export function installDir() { load(); return loadErr.get() ? null : cache.dir; }
-export function installSettingsView() { load(); return { dir: loadErr.get() ? null : cache.dir, at: cache.at || null, by: cache.by || '', error: loadErr.get() ? String(loadErr.get().reason || '손상') : null }; }
+export function installSettingsView() { load(); return { dir: loadErr.get() ? null : cache.dir, at: cache.at || null, by: cache.by || '', error: loadErr.get() ? String(loadErr.get().reason || '손상') : null, errorRead: !!loadErr.get()?.readError }; }   // errorRead: 화면이 보존본 대신 읽기 오류 조치를(랙 17회차 F1)
 /** 저장 — 규칙 밖이면 { ok:false, code } · 파일을 못 읽은 상태면 거절(보존본을 확인하기 전에 덮지 않는다). */
 export function saveInstallDir(dir, { by = '', now = Date.now() } = {}) {
   load();
-  if (loadErr.get()) return { ok: false, code: 'settings-unreadable', reason: `설치 디렉터리 설정(${SETTINGS_FILE})을 읽지 못해 저장하지 않았습니다 — 손상 보존본을 확인하세요.` };
+  { const le = loadErr.get(); if (le) return { ok: false, code: 'settings-unreadable', reason: `설치 디렉터리 설정(${SETTINGS_FILE})을 읽지 못해 저장하지 않았습니다 — ${unreadableNote(le, { file: SETTINGS_FILE })}.` }; }
   const d = typeof dir === 'string' ? dir : null;
   if (d === null) return { ok: false, code: 'not-string', reason: '디렉터리는 글자여야 합니다.' };
   const issue = dirIssue(d);

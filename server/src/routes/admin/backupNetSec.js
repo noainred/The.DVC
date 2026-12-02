@@ -32,6 +32,7 @@ import { analyzeNetIssues } from '../../security/netIssueStore.js';
 import path from 'node:path';
 import { dirPathIssue } from '../../util/dirPathGuard.js';
 import { adminOnly, requireSettingsOwner, fullScopeOnlyWith } from './shared.js';
+import { codeOf503 } from '../../util/persistent503.js';
 import { textFields, rejectNonText, nonTextField } from '../../util/coercionTrap.js';   // 163회차: 본문 값이 객체 · 배열이면 String()/Number()/.trim() 이 던져 500 이었다 — 400
 
 // v2.675: 로그인 실패 분석 화면 조회 기억 시간(같은 조건 · 동시 요청 합류). '지금 분석' 이 비운다.
@@ -189,7 +190,7 @@ adminRouter.get('/backup/download/:name', adminOnly, requireSettingsOwner, (req,
 // v2.768(점검 R3-C5-01): '없음'(404)과 '열 수 없음'(상한 초과·손상 — 422)을 구분한다. 예전에는 셋 다 '백업을 찾을 수 없습니다' 였다.
 function sendReadFailure(res, code) {
   const f = readBackupFailure(code);
-  return res.status(f.status).json({ ok: false, error: f.error, reason: f.reason });
+  return res.status(f.status).json({ ok: false, error: f.error, reason: f.reason, ...codeOf503(f) });
 }
 adminRouter.get('/backup/view/:name', adminOnly, requireSettingsOwner, (req, res) => {
   const rb = readBackupDetailed(req.params.name);
@@ -476,6 +477,6 @@ function denyGuestScanOutOfScope(req, res) {
   res.status(code).json({ ok: false, reason: code === 403 ? GUEST_SCAN_READONLY : '작업을 찾을 수 없습니다.' });
   return true;
 }
-adminRouter.delete('/security/guest-scans/:id', adminOnly, (req, res) => { if (denyGuestScanOutOfScope(req, res)) return; try { res.json({ ok: removeGuestScan(req.params.id) }); } catch (e) { res.status(e?.status === 409 ? 409 : 500).json({ ok: false, code: e?.code || null, reason: String(e?.message || e).slice(0, 300) }); } });   // 22회차 D-12
+adminRouter.delete('/security/guest-scans/:id', adminOnly, (req, res) => { if (denyGuestScanOutOfScope(req, res)) return; try { res.json({ ok: removeGuestScan(req.params.id) }); } catch (e) { res.status(e?.status === 409 ? 409 : e?.status === 503 ? 503 : 500).json({ ok: false, code: e?.code || null, reason: String(e?.message || e).slice(0, 300) }); } });   // 22회차 D-12 · 503 은 그대로(랙 18회차 F18-5 — 지금 생산자는 503 을 던지지 않는다)
 adminRouter.post('/security/guest-scans/:id/run', adminOnly, async (req, res) => { if (denyGuestScanOutOfScope(req, res)) return; try { res.json(await runGuestScanNow(req.params.id)); } catch (e) { res.status(500).json({ ok: false, reason: e.message }); } });
 }
