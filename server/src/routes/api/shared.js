@@ -1,6 +1,7 @@
 // routes/api 공용 헬퍼 — api.js(구 2,445줄) 분할(v2.283.0)로 이동. 본문은 원본 그대로.
 // 여러 도메인 모듈이 함께 쓰는 선언만 여기 둔다(단일 도메인 헬퍼는 각 모듈에).
 import { scopedVcenterIds } from '../../auth/scope.js';
+import { configFamilyName } from '../../inventory/osIdentity.js';   // v3.70 설정값 종류 이름은 판정 코어 하나
 import { store } from '../../store.js';
 import { snapMemo, sendCached } from '../../util/snapCache.js';
 import { poolRun } from '../../util/pool.js'; // v2.579: 동시성 풀 단일 소스
@@ -163,14 +164,15 @@ export function scopeSlice(snap, user, vcenterId) {
 export const SCOPE_KEY_ALL = SCOPE_SIG_ALL;
 export const scopeKey = (user, snap) => scopeSig(scopedVcenterIds(user, snap));
 
-/** Map a guest OS string to a coarse family for distribution charts. */
+/**
+ * vCenter 설정값(guestOS)의 종류 이름 — v3.70(실제 OS 4단계): 판정 코어 osIdentity.configFamilyName 하나로 합쳤다(예전 문자열 포함 검사는 Rocky · Alma · Oracle · Photon 을
+ * 'Other' 로 뭉쳤다). 이름은 실제 OS 기준 표와 같은 종류 이름('Red Hat Enterprise Linux' · 'Rocky Linux' · 'Windows Server' …)이고 못 읽음은 '미상'.
+ */
+// v3.70(5축 L1): 판정 코어 이름은 글자 비교보다 약 7배 무겁다(6천 VM 에 +15ms · 15초 폴링 /summary) — 설정값 글자별로 기억한다(상한 2,000 — 넘으면 비운다).
+const _famMemo = new Map();
 export function osFamily(os = '') {
-  const s = os.toLowerCase();
-  if (s.includes('windows')) return 'Windows';
-  if (s.includes('red hat') || s.includes('rhel')) return 'RHEL';
-  if (s.includes('ubuntu')) return 'Ubuntu';
-  if (s.includes('centos')) return 'CentOS';
-  if (s.includes('suse')) return 'SUSE';
-  if (s.includes('debian')) return 'Debian';
-  return 'Other';
+  const k = typeof os === 'string' ? os : String(os ?? '');
+  let v = _famMemo.get(k);
+  if (v === undefined) { if (_famMemo.size >= 2000) _famMemo.clear(); v = configFamilyName(k); _famMemo.set(k, v); }
+  return v;
 }

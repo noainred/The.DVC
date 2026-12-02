@@ -17,6 +17,8 @@ import { isPagedRequest, prepareVmPage, buildVmPage } from '../../inventory/vmPa
 import { parseVmFacets, passGpu, filterVmsByFacets, vmDistribution, VM_FACET_KEYS } from '../../inventory/vmDist.js'; // v2.746(VM 상세 C안)
 import { parseSignalQuery, filterVmsBySignal, signalCounts, signalContext, vmSignalsOf } from '../../inventory/vmSignals.js'; // v2.909 가상화 서버 허브
 import { vmTotals } from '../../inventory/vmTotals.js';
+import { buildOsActual, pickMemoFor } from '../../inventory/osActual.js';   // v3.70 실제 OS 4단계 — Summary 실제 설치 OS 합계
+import { osLatestBatch } from '../../inventory/osRecorder.js';   // 〃 — 살아 있는 보고가 없거나 확실하지 않을 때 저장소 기준점(osRowKeyOf 규칙)
 import { vmByVcenter } from '../../inventory/vmByVcenter.js';
 import { loadVmHygieneSettings } from '../../vmhygiene/settings.js';
 import { vmInsightOf } from '../../inventory/vmInsight.js'; // v3.21.0 VM 탭 '분석' 보기
@@ -358,6 +360,20 @@ api.get('/summary', (req, res) => memoJson(req, res, 'summary', (snap) => {
   };
   // 본문은 applyFilters(req.user)로 스코프되지만 memoJson 캐시 키에 scope 서명이 없으면 무제한
   // 계정의 전체 요약이 범위 제한 계정에 캐시로 새어 나간다(상시 폴링 경로 — 실제 유출). extraKey 필수.
+}, { extraKey: scopeKey(req.user, store.get()) }));
+
+// v3.70(실제 OS 4단계 — 시안 docs/design/real-os/Main.dc.html · 컨펌 2026-12-01): Summary 'OS 종류 · 버전별 vCPU · 메모리 · 디스크 합계' 의 **실제 설치 OS** 기준.
+//   범위는 /summary 와 같은 applyFilters(사용자 scope 를 요청 필터보다 먼저) · 응답 캐시는 범위 서명 열쇠(extraKey — 범위 계정에 전 법인 합계가 새지 않게).
+//   판정은 한 벌(inventory/osActual.js 머리 주석 — 판정 코어 · 지원 상태 · 보고 없음 사유는 점검 카드와 같은 함수). 쿼리 power(all/on/off) · kind(all/vm/template) · nature(all/general/special).
+api.get('/summary/os-actual', (req, res) => memoJson(req, res, 'summary-os-actual', (snap) => {
+  const vcenters = applyFilters(snap.vcenters.map((v) => ({ ...v, vcenterId: v.id })), req.query, snap, ['name'], req.user);
+  const vcIds = new Set(vcenters.map((v) => v.id));
+  const vms = snap.vms.filter((v) => vcIds.has(v.vcenterId));
+  // 함대 최신 마이너는 사용자 범위 전체로(요청 필터 전 — VM 목록 /tools/guest-os/actual-vms 와 같은 집합 · v3.70 반증 B)
+  const allowed = scopedVcenterIds(req.user, snap);
+  const fleetVcenters = allowed ? snap.vcenters.filter((v) => allowed.has(v.id)) : snap.vcenters;
+  const fleetVms = allowed ? snap.vms.filter((v) => allowed.has(v.vcenterId)) : snap.vms;
+  return buildOsActual(vms, vcenters, { latestOf: osLatestBatch(), memo: pickMemoFor(snap), power: req.query.power, kind: req.query.kind, nature: req.query.nature, fleetVms, fleetVcenters });
 }, { extraKey: scopeKey(req.user, store.get()) }));
 
 // 인벤토리 목록 5종(/hosts /vms /datastores /networks /alarms)은 상시 폴링 경로라 memoJson 으로

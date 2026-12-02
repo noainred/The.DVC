@@ -13,6 +13,8 @@ import { licenseExpiryStatus } from '../../util/licenseExpiry.js';
 import { collectHorizonLicenses, listHorizon } from '../../horizon/horizon.js';
 import { memoJson, scopeKey, osFamily } from './shared.js';
 import { aggregateGuestOs } from '../../inventory/guestOsAgg.js';
+import { buildOsActualVms, pickMemoFor } from '../../inventory/osActual.js';   // v3.70 실제 OS 4단계 — VM 목록
+import { osLatestBatch } from '../../inventory/osRecorder.js';   // 〃 — 저장소 기준점(osRowKeyOf 규칙)
 import { numOrNull } from '../../util/numOrNull.js'; // v2.727(C-01)
 import { dayKey, localStamp } from "../../util/dayKey.js";
 import { visibleNsxManagers } from '../../nsx/scope.js';
@@ -87,6 +89,21 @@ api.get('/tools/guest-os/vms', requirePerm('tools'), (req, res) => {
     : String(a.vcenterId || '').localeCompare(String(b.vcenterId || ''))));
   res.json({ total: items.length, items: items.slice(0, 10000) });
 });
+
+// v3.70(실제 OS 4단계 — 시안 docs/design/real-os/VmList.dc.html · 컨펌 2026-12-01): 실제 설치 OS VM 목록.
+//   범위는 사용자 scope 를 요청 필터보다 먼저(scopedVcenterIds 교집합) · 범위 밖 vcenterId 는 빈 목록(존재를 흘리지 않음) · 판정은 Summary 합계와 같은 함수(inventory/osActual.js).
+//   쿼리 chip(all/ended/standardEnded/notLatestMinor/configDiff/unconfirmed) · kind · version · nature(all/general/special) · vcenterId · q(VM 이름) · limit.
+api.get('/tools/guest-os/actual-vms', requirePerm('tools'), (req, res) => memoJson(req, res, 'tools-guest-os-actual-vms', (snap) => {
+  let vms = snap.vms; let vcs = snap.vcenters;
+  const allowed = scopedVcenterIds(req.user, snap);
+  if (allowed) { vms = vms.filter((v) => allowed.has(v.vcenterId)); vcs = vcs.filter((v) => allowed.has(v.id)); }
+  const str = (v, n = 200) => (typeof v === 'string' ? v.slice(0, n) : '');
+  const vcenterId = str(req.query.vcenterId);
+  if (vcenterId && allowed && !allowed.has(vcenterId)) return { asOf: null, counts: { all: 0 }, kinds: [], total: 0, items: [], omitted: 0 };
+  const vcNames = new Map(vcs.map((v) => [String(v.id), v.name || null]));
+  return buildOsActualVms(vms, vcs, { latestOf: osLatestBatch(), memo: pickMemoFor(snap), vcNames, chip: str(req.query.chip, 32), kind: str(req.query.kind, 120), version: str(req.query.version, 64),
+    nature: str(req.query.nature, 16), vcenterId, q: str(req.query.q, 100), limit: Number(req.query.limit) || undefined });
+}, { extraKey: scopeKey(req.user, store.get()) }));
 
 // Host HBA adapters and their link speeds (optionally per vCenter).
 api.get('/tools/hba', requirePerm('tools'), (req, res) => {

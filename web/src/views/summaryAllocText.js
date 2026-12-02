@@ -11,7 +11,7 @@ import { numOrNull } from '../numOrNull.js';
 const n = numOrNull;
 const fmt = (v) => v.toLocaleString('en-US');
 /** 종류별 낱말 — 조사까지(‘vCPU 를’ · ‘메모리를’). */
-const WORD = Object.freeze({ vcpu: { name: 'vCPU', obj: 'vCPU 를' }, ram: { name: '메모리', obj: '메모리를' } });
+const WORD = Object.freeze({ vcpu: { name: 'vCPU', obj: 'vCPU 를' }, ram: { name: '메모리', obj: '메모리를' }, disk: { name: '디스크', obj: '디스크 용량을' } });   // disk: v3.70 실제 OS 합계
 const wordOf = (kind) => WORD[kind] || WORD.vcpu;
 
 /** 그 행(allocation · OS 행 · vCenter 행)에서 vCPU('vcpu') · 메모리('ram')를 못 읽어 합에서 뺀 VM 수. 없거나 못 읽었으면 0. */
@@ -131,4 +131,13 @@ export function allocNullTitle(value, unknown, kind = 'vcpu') {
   const u = n(unknown) > 0 ? n(unknown) : 0;
   if (u > 0 && n(value) == null) return `VM ${fmt(u)}대의 ${wordOf(kind).obj} 하나도 읽지 못해 비율을 내지 않았습니다(할당 0 이 아닙니다).`;
   return '';
+}
+
+/** 막대그래프 축 글자 — 24자 넘는 이름은 줄인다(전체 이름은 툴팁 · v3.70). */
+export const AXIS_LABEL_MAX = 24;
+export function axisLabel(name) { const t = String(name ?? ''); return t.length > AXIS_LABEL_MAX ? `${t.slice(0, AXIS_LABEL_MAX - 1)}…` : t; }
+/** 기울인(-20°) 축 글자 높이 — 가장 긴(줄인) 이름에 맞춘다(50 ~ 90px). */
+export function axisHeightOf(rows) {
+  const max = (Array.isArray(rows) ? rows : []).reduce((m, r) => Math.max(m, axisLabel(r?.name).length), 0);
+  return Math.min(90, Math.max(50, Math.round(16 + max * 2.6)));
 }

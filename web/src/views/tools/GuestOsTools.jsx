@@ -12,6 +12,7 @@ import { dayStamp } from '../../dayStamp.js';
 import BoldText from '../../components/boldText.jsx';
 import { guestAuthLines } from '../authSkipText.js'; // v2.591(감사 F2): 게스트 계정 인증 실패 정지·차단기
 import { RealOsProbe } from './RealOsProbe.jsx'; // v3.54(실제 OS 1단계 실측): VMware Tools 보고 수집 점검
+import { GuestOsActual } from './GuestOsActual.jsx'; // v3.70(실제 OS 4단계): 실제 설치 OS VM 목록(시안 VmList)
 import { allocText } from '../summaryAllocText.js';   // v3.28.1: 할당 vCPU — 못 읽은 VM 은 0 이 아니라 '미상 N'(하나도 못 읽었으면 '—')
 import { saveBlob } from '../../util/saveBlob.js';   // v3.17.5: 내려받기는 공용 헬퍼 하나(즉시 revoke · 문서 밖 click 금지)
 import { unreadMarkOf, unreadKind, saveLockedByUnread, shouldReseed } from '../settingsUnread.js';   // 112회차: 못 읽은 동안의 기본값 폼으로 저장하지 않는다
@@ -26,13 +27,27 @@ const FILTER_GROUP = { alignItems: 'center', gap: 6, flex: 'none' };
 export function GuestOs({ scope }) {
   const [q, setQ] = useState('');
   // 하위 탭을 URL 에 실어 새로고침·북마크·뒤로가기에서 유지한다(v2.438, hooks/useHashTab.js).
-  const [view, setView] = useHashTab({ base: ['tools', 'guestos'], valid: ['os', 'family', 'vcenter'], fallback: 'os' });
+  // v3.70(실제 OS 4단계 — 시안 VmList · 컨펌 2026-12-01): '실제 설치 OS'(게스트가 보고한 OS 의 VM 목록)를 첫 보기로. 나머지 셋은 vCenter 설정값 기준.
+  const [view, setView] = useHashTab({ base: ['tools', 'guestos'], valid: ['actual', 'os', 'family', 'vcenter'], fallback: 'actual' });
   const [power, setPower] = useState('all'); // all | on | off
   const [kind, setKind] = useState('all');   // all | vm | template
   const [vmList, setVmList] = useState(null); // { label, q:{os|family} }
   const [openVc, setOpenVc] = useState(null); // vCenter별 뷰에서 펼친 행(OS 분해)
   const params = { ...(scope ? { vcenterId: scope } : {}), ...(power !== 'all' ? { power } : {}), ...(kind !== 'all' ? { kind } : {}) };
-  const { loading, data, error } = useTool('/tools/guest-os', params);
+  const { loading, data, error } = useTool(view === 'actual' ? null : '/tools/guest-os', params);   // v3.70(5축 L10): 실제 설치 OS 보기에서는 부르지 않는다
+  const viewBtn = (k, label) => <button key={k} className={view === k ? 'login-btn' : 'logout-btn'} style={{ flex: 'none', padding: '7px 14px' }} onClick={() => setView(k)}>{label}</button>;
+  if (view === 'actual') {
+    return (
+      <>
+        <div className="flex gap wrap" style={{ marginBottom: 10, alignItems: 'center' }}>
+          {viewBtn('actual', '실제 설치 OS')}
+          <span className="muted" style={{ fontSize: 12 }}>vCenter 설정값 기준:</span>
+          {viewBtn('os', 'OS·버전별')}{viewBtn('family', '계열별')}{viewBtn('vcenter', 'vCenter별')}
+        </div>
+        <GuestOsActual scope={scope} />
+      </>
+    );
+  }
   if (loading) return <Loading />;
   if (error) return <ErrorBox message={error} />;
   const term = q.trim().toLowerCase();
@@ -65,6 +80,8 @@ export function GuestOs({ scope }) {
         <Card label="OS 계열" value={data.families.length} meta={data.families.slice(0, 3).map((f) => f.family).join(' · ')} />
       </div>
       <div className="flex gap wrap" style={{ marginBottom: 8, alignItems: 'center' }}>
+        {viewBtn('actual', '실제 설치 OS')}
+        <span className="muted" style={{ fontSize: 12 }}>vCenter 설정값 기준:</span>
         <button className={view === 'os' ? 'login-btn' : 'logout-btn'} style={{ flex: 'none', padding: '7px 14px' }} onClick={() => setView('os')}>OS·버전별 ({data.items.length})</button>
         <button className={view === 'family' ? 'login-btn' : 'logout-btn'} style={{ flex: 'none', padding: '7px 14px' }} onClick={() => setView('family')}>계열별 ({data.families.length})</button>
         <button className={view === 'vcenter' ? 'login-btn' : 'logout-btn'} style={{ flex: 'none', padding: '7px 14px' }} onClick={() => setView('vcenter')}>vCenter별 ({(data.byVcenter || []).length})</button>
@@ -147,7 +164,7 @@ export function GuestOsVmsModal({ label, params, onClose }) {
     const lines = [head.join(',')];
     for (const r of items) lines.push([r.name, r.vcenterId, r.cluster, r.host, r.cpu ?? '', r.memGB ?? '', r.diskGB ?? '', r.ip, r.powerState === 'POWERED_ON' ? 'On' : 'Off'].map(esc).join(','));   // v2.727(C-01): 못 읽은 용량은 빈 칸
     const blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
-    saveBlob(blob, `guestos-${String(label).replace(/[^a-zA-Z0-9._-]+/g, '_')}-${dayStamp()}.csv`);
+    saveBlob(blob, `guestos-${String(label).replace(/[^a-zA-Z0-9._\-가-힣]+/g, '_')}-${dayStamp()}.csv`);   // v3.70(반증 F): 한글 종류 이름('미상' · '기타')이 '_' 로 지워졌다
   };
   const cols = [
     { key: 'name', label: 'VM', render: (r) => <VmLink name={r.name} vcenterId={r.vcenterId} label={r.name} /> },

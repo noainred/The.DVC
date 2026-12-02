@@ -1,0 +1,35 @@
+// v3.70 — Guest OS 도구 실제 설치 OS VM 목록(실제 OS 4단계): 글 도우미.
+import { describe, it, expect } from 'vitest';
+import { actualChips, statusBadge, natureText, osCellText, kernelText, observedText } from './guestOsActualText.js';
+import { LIFE_TEXT, REASON_TEXT } from './realOsProbeText.js';
+
+describe('guestOsActualText', () => {
+  it('칩 — 전체 · 확인 안 됨은 늘 · 0 인 상태 칩은 숨김(고른 칩은 남김)', () => {
+    const d = { counts: { all: 10, ended: 0, standardEnded: 2, notLatestMinor: 0, configDiff: 3, unconfirmed: 0 }, chip: 'ended' };
+    expect(actualChips(d).map((c) => c.key)).toEqual(['all', 'ended', 'standardEnded', 'configDiff', 'unconfirmed']);
+  });
+  it('지원 상태 칸 — 판정 글 한 벌 · 제조사 관리 · 판정 안 함 + 사유', () => {
+    expect(statusBadge({ os: 'CentOS', status: 'ended', end: '2024-06-30' })).toMatchObject({ badge: true, text: LIFE_TEXT.ended, sub: '2024-06-30 까지' });
+    expect(statusBadge({ os: 'Photon', status: 'vendor' }).text).toBe('제조사 관리');
+    expect(statusBadge({ os: null, reason: 'toolsOld' })).toMatchObject({ badge: false, text: '판정 안 함', sub: REASON_TEXT.toolsOld });
+  });
+  it('성격 · OS · 커널 · 마지막 확인', () => {
+    expect(natureText({ nature: 'appliance', product: { vendor: 'VMware', name: 'vCenter', version: '8.0' } })).toEqual({ badge: '어플라이언스', text: 'VMware vCenter 8.0' });
+    expect(natureText({ nature: 'general' })).toEqual({ badge: null, text: '일반 VM' });
+    expect(osCellText({ os: 'Rocky Linux', version: '9.4' })).toBe('Rocky Linux 9.4');
+    expect(osCellText({ os: null })).toBe('');
+    expect(kernelText({ os: 'Windows Server', build: 17763, point: '17763.2931' })).toBe('빌드 17763.2931');
+    expect(kernelText({ os: 'Rocky', build: null, kernel: '5.14.0-427' })).toBe('5.14.0-427');
+    expect(observedText({ source: 'stored', observedAt: new Date(2026, 10, 30, 12).getTime(), uncertain: true })).toBe('마지막 확인 2026-11-30 · 보고 형식 불완전');
+    expect(observedText({ source: 'live' })).toBe('');
+    // v3.70(5축 L8): 지원 상태 정렬은 심한 순 — 상태 키의 알파벳 순이 아니다(standardEnded 가 notLatestMinor 보다 앞)
+    const k = (st) => statusBadge({ os: 'Rocky Linux', status: st }).sort;
+    expect([k('supported'), k('notLatestMinor'), k('standardEnded'), k('ended')].sort()).toEqual([k('ended'), k('standardEnded'), k('notLatestMinor'), k('supported')]);
+    expect(k('supported') < statusBadge({ os: 'x', status: 'vendor' }).sort).toBe(true);
+    expect(statusBadge({ os: 'x', status: 'vendor' }).sort < statusBadge({}).sort).toBe(true);
+    // v3.70(반증 C): 지금 보고가 있지만 형식이 불완전해 마지막 확실한 판정을 쓴 VM
+    expect(observedText({ source: 'stored', newerUnsure: true, observedAt: new Date(2026, 10, 28, 12).getTime() })).toBe('보고 형식 불완전 — 마지막 확실한 판정 2026-11-28');
+    // v3.70(5축 H1): 로컬 날짜 — 이른 아침(로컬 08:00) 관측이 하루 앞(UTC 날짜)으로 보이지 않는다
+    expect(observedText({ source: 'stored', observedAt: new Date(2026, 10, 30, 0, 30).getTime() })).toBe('마지막 확인 2026-11-30');
+  });
+});

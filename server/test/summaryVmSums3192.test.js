@@ -131,19 +131,20 @@ test('③ vCenter 별 — 부분 합 + 수 · 전부 못 읽으면 null · VM �
 });
 
 test('④ OS 별 — 같은 규칙 · kind 필터 · null 행은 뒤로', async () => {
+  // v3.70(실제 OS 4단계): 설정값 종류 이름은 판정 코어(osIdentity.configFamilyName) — 'Windows' · 'RHEL' 이 'Windows Server' · 'Red Hat Enterprise Linux' 로 바뀌었다(규칙은 그대로).
   const s = await summary();
   const os0 = Object.fromEntries(s.osAllocation.map((r) => [r.name, r]));
-  assert.deepEqual([os0.Windows.vms, os0.Windows.vcpu, os0.Windows.ramGB, os0.Windows.vcpuUnknown, os0.Windows.ramUnknown], [3, 20, 74, 1, 0]);
-  assert.deepEqual([os0.RHEL.vms, os0.RHEL.vcpu, os0.RHEL.ramGB, os0.RHEL.vcpuUnknown, os0.RHEL.ramUnknown], [3, 3, 4, 1, 2]);
+  assert.deepEqual([os0['Windows Server'].vms, os0['Windows Server'].vcpu, os0['Windows Server'].ramGB, os0['Windows Server'].vcpuUnknown, os0['Windows Server'].ramUnknown], [3, 20, 74, 1, 0]);
+  assert.deepEqual([os0['Red Hat Enterprise Linux'].vms, os0['Red Hat Enterprise Linux'].vcpu, os0['Red Hat Enterprise Linux'].ramGB, os0['Red Hat Enterprise Linux'].vcpuUnknown, os0['Red Hat Enterprise Linux'].ramUnknown], [3, 3, 4, 1, 2]);
   assert.deepEqual([os0.Ubuntu.vms, os0.Ubuntu.vcpu, os0.Ubuntu.ramGB, os0.Ubuntu.vcpuUnknown, os0.Ubuntu.ramUnknown], [2, null, null, 2, 2], 'VM 을 하나도 못 읽은 OS 는 null');
-  assert.deepEqual(s.osAllocation.map((r) => r.name), ['Windows', 'RHEL', 'Ubuntu'], 'vCPU 큰 순 · null 은 맨 뒤');
+  assert.deepEqual(s.osAllocation.map((r) => r.name), ['Windows Server', 'Red Hat Enterprise Linux', 'Ubuntu'], 'vCPU 큰 순 · null 은 맨 뒤');
   assert.equal(s.osAllocation.reduce((a, r) => a + r.vcpuUnknown, 0), TOTAL.vcpuUnknown, 'OS 별 수의 합 = 전체 수');
   // kind=vm — 템플릿(16 vCPU)이 빠진다
   const vmOnly = Object.fromEntries((await summary('?kind=vm')).osAllocation.map((r) => [r.name, r]));
-  assert.deepEqual([vmOnly.Windows.vms, vmOnly.Windows.vcpu, vmOnly.Windows.vcpuUnknown], [2, 4, 1]);
+  assert.deepEqual([vmOnly['Windows Server'].vms, vmOnly['Windows Server'].vcpu, vmOnly['Windows Server'].vcpuUnknown], [2, 4, 1]);
   // kind=template — 템플릿만(읽힌 값)
   const tpl = (await summary('?kind=template')).osAllocation;
-  assert.deepEqual(tpl.map((r) => [r.name, r.vms, r.vcpu, r.ramGB, r.vcpuUnknown, r.ramUnknown]), [['Windows', 1, 16, 64, 0, 0]]);
+  assert.deepEqual(tpl.map((r) => [r.name, r.vms, r.vcpu, r.ramGB, r.vcpuUnknown, r.ramUnknown]), [['Windows Server', 1, 16, 64, 0, 0]]);
   // kind 필터는 OS 표에만 듣는다 — 전체 합은 그대로
   assert.equal((await summary('?kind=vm')).allocation.vcpuAllocated, TOTAL.vcpu);
 });

@@ -193,3 +193,13 @@ export function _resetOsDb() {
   try { _x?.db.close(); } catch { /* */ }
   _x = null; _tried = false; _err = ''; lockRetry.ok();
 }
+
+/** 최신 행의 원문 칸 → identifyOs 입력(detailed 모양) — 기록기 · 4단계 집계 공용. */
+export function detailOfRow(r) {
+  if (!r) return null;
+  const d = {};
+  const put = (k, v) => { if (typeof v === 'string' && v) d[k] = v; };
+  put('familyName', r.family_name); put('distroName', r.distro_name); put('distroVersion', r.distro_ver); put('distroAddlVersion', r.distro_addl);
+  put('prettyName', r.pretty); put('kernelVersion', r.kernel); put('buildNumber', r.build); put('architecture', r.arch); put('bitness', r.bitness); put('cpeString', r.cpe);
+  return Object.keys(d).length ? d : null;
+}

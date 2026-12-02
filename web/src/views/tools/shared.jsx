@@ -41,6 +41,8 @@ export function useTool(path, params) {
   const [state, setState] = useState({ loading: true });
   const key = JSON.stringify(params);
   useEffect(() => {
+    // v3.70(5축 L10): 경로가 없으면 부르지 않는다(Guest OS 도구의 '실제 설치 OS' 보기는 설정값 기준 집계를 쓰지 않는다 — 훅은 조건부로 부를 수 없어 경로로 끈다)
+    if (!path) { setState({ loading: false }); return undefined; }
     let active = true; setState({ loading: true });
     fetchJson(path, params).then((d) => active && setState({ loading: false, data: d })).catch((e) => active && setState({ loading: false, error: e.message }));
     return () => { active = false; };

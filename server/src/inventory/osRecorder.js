@@ -18,13 +18,14 @@
  *     옛 열쇠가 다른 uuid 면 이어받지 않는다(moref 재사용 — 다른 VM 이다 · 5축 F3).
  *   · 중앙 전용 — 엣지는 기동하지 않는다(엣지가 올린 vm.gos 를 중앙 스냅샷에서 함께 기록한다).
  */
+import { restCollected } from './vcSource.js';   // v3.70(5축 L13): REST 판정 한 벌
 import { store } from '../store.js';
 import { config } from '../config.js';
 import { samplingUnreadReasons } from '../metrics/sampler.js';
 import { createYielder } from '../util/timeSlice.js';
 import { chunkedDelete, createPruneFlight } from '../util/chunkedPrune.js';
-import { identifyOs, OS_KINDS } from './osIdentity.js';
-import { osDb, osDbError, inTx, osKeyOf, t, ms, CHANGE_KEEP_DAYS } from './osDb.js';
+import { identifyOs, confidentId, differentOs } from './osIdentity.js';
+import { osDb, osDbError, inTx, osKeyOf, t, ms, CHANGE_KEEP_DAYS, detailOfRow } from './osDb.js';
 import { pruneScopeOf, registryVcIds } from './osStore.js';
 
 const TICK_MS = 60_000;
@@ -42,7 +43,6 @@ const PRUNE_CHANGE_EVERY = 1440;
 
 const isEdge = () => !!(config.agent?.centralUrl && config.agent?.centralToken);
 const isVmKey = (k) => typeof k === 'string' && k.startsWith('vm:');
-const lower = (s) => (typeof s === 'string' ? s.toLowerCase() : '');
 
 let running = false;
 let timer = null;
@@ -71,49 +71,10 @@ export function idLabel(d) {
   return [id.kind, id.version ?? '', id.edition ?? ''].join('|');
 }
 
-const NAMELESS = '(이름 없는 보고)';
-/** 버전 행 단위가 마이너(월)까지인 종류 — 마이너를 모르면 확실한 판정이 아니다('9' 는 9.4 인지 9.6 인지 모른다). */
-const NEEDS_MINOR = new Set(['minor', 'yymm']);
-/**
- * 확실한 판정인가 — 변경 판정의 기준점이 될 수 있는 관측(반증 2회차 재설계).
- *   아니다: 판정 없음 · 이름 없는 보고 · 제품 이름 없는 Windows(서버 · 클라이언트를 가를 수 없다) · 버전 모름 · 마이너 단위 종류인데 마이너 없음 ·
- *           판정 코어가 모르는 종류인데 주 버전 모름.
- *   일부만 읽은 보고(partial)도 위 조건을 채우면 확실하다(칸을 다 읽고 형식 밖 조각만 있는 보고 — 2회차 N1).
- */
-export function confidentId(id) {
-  if (!id) return false;
-  if (!id.kind) {
-    if (id.kindName === NAMELESS || id.family === 'windows') return false;
-    return id.major != null;
-  }
-  if (id.version == null) return false;
-  const unit = OS_KINDS[id.kind]?.unit;
-  if (NEEDS_MINOR.has(unit) && id.minor == null) return false;
-  return true;
-}
-/**
- * 확실한 두 판정이 다른 OS 인가 — 종류 · 버전 행(모르는 종류는 보고된 이름 · 주 · 부) · 에디션(둘 다 알 때만 — Windows 서버 보고 이름에는 에디션이 없는 것이 보통이다).
- * 포인트 · 빌드는 보지 않는다(Windows 누적 업데이트 'Build 17763.1879' · Ubuntu 22.04.4 → 22.04.5 는 같은 OS).
- */
-export function differentOs(a, b) {
-  if (a.kind !== b.kind) return true;
-  if (!a.kind) {
-    if (lower(a.kindName) !== lower(b.kindName) || a.major !== b.major) return true;
-    return a.minor != null && b.minor != null && a.minor !== b.minor;
-  }
-  if (a.version !== b.version) return true;
-  return !!(a.edition && b.edition && a.edition !== b.edition);
-}
+// confidentId · differentOs 는 판정 코어 옆(osIdentity.js)으로 옮겼다(4단계 집계도 쓴다 — 판정 한 벌). 여기서는 다시 내보낸다.
+export { confidentId, differentOs };
 
-/** 최신 행의 원문 칸 → identifyOs 입력(detailed 모양). */
-export function detailOfRow(r) {
-  if (!r) return null;
-  const d = {};
-  const put = (k, v) => { if (typeof v === 'string' && v) d[k] = v; };
-  put('familyName', r.family_name); put('distroName', r.distro_name); put('distroVersion', r.distro_ver); put('distroAddlVersion', r.distro_addl);
-  put('prettyName', r.pretty); put('kernelVersion', r.kernel); put('buildNumber', r.build); put('architecture', r.arch); put('bitness', r.bitness); put('cpeString', r.cpe);
-  return Object.keys(d).length ? d : null;
-}
+export { detailOfRow };
 
 /** DB 에서 메모리 사본을 채운다 — 지역 변수에 다 채운 뒤에만 대입한다(읽기가 던지면 사본은 null 그대로 — 다음 틱이 다시 · 5축 F8). */
 function loadMem(x) {
@@ -244,7 +205,7 @@ function writePlan(x, p, now) {
 /** REST 로 받은 vCenter — VM 에 instanceUuid · Tools 보고가 없다(열쇠를 믿을 수 없다 — 온전히 읽은 것으로 보지 않는다). */
 function restVcIds(snap) {
   const out = new Set();
-  for (const vc of snap?.vcenters || []) if (vc && vc.id != null && (vc.collectSource === 'rest' || vc.collectMethod === 'rest')) out.add(String(vc.id));
+  for (const vc of snap?.vcenters || []) if (vc && vc.id != null && restCollected(vc)) out.add(String(vc.id));
   return out;
 }
 
@@ -436,6 +397,23 @@ export function osLatestOf(vm) {
   const x = osDb(); if (!x) return null;
   const k = osRowKeyOf(x, vm); if (!k) return null;
   return x.st.latestOf.get(String(vm.vcenterId), k) ?? null;
+}
+/**
+ * 요청 하나에서 여러 VM 의 최신 행을 읽는 함수(v3.70 5축 M6 — Summary 합계 · VM 목록: 꺼진 VM 수천 대가 점 조회 수천 번이 됐다).
+ *   vCenter 마다 점 조회가 BATCH_AFTER 번을 넘으면 그 vCenter 의 행을 한 번에 읽어 둔다(몇 대만 필요한 큰 vCenter 를 통째로 읽지 않게). 행 규칙은 osLatestOf 와 같다(osRowKeyOf).
+ */
+const BATCH_AFTER = 20;
+export function osLatestBatch() {
+  const x = osDb(); if (!x) return () => null;
+  const perVc = new Map();   // vc → { n, rows: Map|null }
+  return (vm) => {
+    const k = osRowKeyOf(x, vm); if (!k) return null;
+    const vc = String(vm.vcenterId);
+    let e = perVc.get(vc);
+    if (!e) { e = { n: 0, rows: null }; perVc.set(vc, e); }
+    if (!e.rows && (e.n += 1) > BATCH_AFTER) { e.rows = new Map(); for (const r of x.st.latestOfVc.all(vc)) e.rows.set(r.vkey, r); }
+    return e.rows ? (e.rows.get(k) ?? null) : (x.st.latestOf.get(vc, k) ?? null);
+  };
 }
 /** VM 하나의 변경 이력(최근 순). */
 export function osChangesOf(vm, limit = 50) {
