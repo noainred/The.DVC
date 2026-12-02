@@ -38,6 +38,7 @@
 - (v2.976) 집중 모니터링 — admin + 전체 범위 · 키 로그인만 · 인증 거부 자동 재시도 금지 · 프로세스 comm 만 · 원격 명령 상수
 - (베어메탈 사용률 점검 6회차 A1 추가) 공용 게이트 fullScopeOnlyWith · requireSettingsOwner — 안전 메서드(GET · HEAD · OPTIONS)는 조회 범위만 · 그 밖은 조회 ∧ 쓰기 전체(isFullReadWriteScope) · 사유 따로 · 던지면 거부 · 읽기성 POST 예외 1 · 소유자 GET 도 조회 ∧ 쓰기 전체(2026-11-19 결정)
 - (163~165회차 추가) 본문 값의 모양 검사는 `util/coercionTrap.js textFields` — 순서는 권한 판정(403) → 모양(400) → OTP · 받는 쪽을 막으면 읽는 쪽도
+- (2026-12-01 루트 CLAUDE.md 에서 이동) 의존성 잔여 수용 — CI `npm audit --omit=dev` 는 critical 만 차단 · d3-color · exceljs→uuid · vitest 수용 근거
 
 ## 본문
 
@@ -757,3 +758,5 @@
   - **받는 쪽을 막았으면 읽는 쪽도**: 막기 전 판이 저장해 둔 틀린 모양은 남는다 — 목록 · 고르기 경로가 던지지 않게 한다(`net/monitor.js healStoredShapes` · `proxy/registry.js resolveProxy`). 저장 뒤 응답에서 던지면 그 뒤 조회까지 막힌다(net/monitors · remote/proxies 실례).
   - `strOf`(객체 → '')로 조용히 바꾸지 않는다('' 가 기본값 · 전체로 읽히는 칸이 있다) · 전역 오류 처리기에서 400 으로 바꾸지 않는다(157 판정 — 던진 시점에 상태가 바뀌었는지 모른다).
   - 시험: 게이트 순서는 **로그인을 켠 채 등급이 다른 계정**으로 · 퍼징은 **정상 기준 본문 + 칸 하나**로(앞 검사가 뒤 변환을 가린다). 회귀 `decide163` · `rebut165`. 남은 꼴: 배열 원소가 객체(`ids.map(String)` 류 8곳) · `POST /api/admin/agent-deploy`.
+
+- **의존성 잔여 수용**(2026-12-01 루트 CLAUDE.md 에서 원문 그대로 이동 — 크기 상한): CI(`ci.yml`)의 `npm audit` 는 **critical 만 차단**(v2.478)이고 **`--omit=dev` 기준**이다. 잔여 수용 항목 — 웹 high `d3-color`(3d-force-graph·react-simple-maps·recharts 경유. v2.500 에서 색 문자열이 **전부 프론트 상수**임을 재확인했다: `Topology3D` COLOR 맵·`WorldMap` 상수·`sInfo.color` 계열, 서버 응답에 color 필드 없음 → 외부 입력 도달 불가. override 강제는 지도·차트 회귀 위험이 실익보다 크다), 서버 moderate `exceljs→uuid`(exceljs 는 `uuid.v4` 만 사용 — CVE 는 v3/v5/v6 의 `buf` 인자 경계검사). 개발·빌드 전용 잔여는 v2.500 의 비파괴 `npm audit fix` 로 11→6 건이 됐고, 남은 critical 은 **dev 전용 `vitest`**(Vitest UI 서버가 열려 있을 때만 성립 — `@vitest/ui` 미설치·`--ui` 미사용. 수정본은 4.1.11+ 로 2.1.9 에서 두 메이저 점프라 미적용). 새 critical 이 뜨면 PR 이 막히니 `npm audit --omit=dev` 로 먼저 확인.

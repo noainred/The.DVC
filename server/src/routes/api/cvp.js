@@ -226,7 +226,7 @@ export function maskErrText(v, hosts = []) {
 
 /**
  * v3.47(결정 D-1 — 사용자 선택 '권고'): LLDP 이웃 포트 ID 가 **MAC 모양**이면(서버 NIC MAC — 스위치는 인터페이스 이름을 준다) 비-admin 에게 가린다.
- *   장비 MAC · chassisId 와 같은 등급. 인터페이스 이름(Ethernet1 · vmnic0 · eth0)은 그대로. 위치 찾기의 VM · 호스트 MAC 은 검색 대상이라 일부러 보인다(이 함수를 쓰지 않는다).
+ *   장비 MAC · chassisId 와 같은 등급. 인터페이스 이름(Ethernet1 · vmnic0 · eth0)은 그대로. 위치 찾기의 MAC 은 v3.64 부터 비관리자에게 가린다(사용자 2026-12-02 — 칸 단위 가림 `routes/api/cvpNet.js maskLocateMacs` · 이 함수는 쓰지 않는다).
  *   호스트 상세 업링크 근거(hostSan net-uplinks)도 쓰지 않는다 — 같은 화면 NIC 표가 그 호스트 NIC MAC 을 이미 보인다(같은 사용자 · 같은 값).
  *   모든 반복에 상한(콜론 · 하이픈 6마디 · 점 3마디 · 맨 12자리) — 선형. 글자 길이도 먼저 자른다.
  */
@@ -240,6 +240,19 @@ function looksMac(m) {
   if (/^\d{4}-\d{4}-\d{4}$/.test(m)) return false;
   if (/^[\d:]+$/.test(m) && m.includes(':') && m.split(':').some((x) => x.length === 1)) return false;
   return true;
+}
+/** 글자 전체가 MAC 하나인가(maskMacText 와 같은 표기 · 같은 looksMac 판정 — 위치 찾기 · 경로 추적의 '키가 시스템 MAC 인 장비' 판정 하나 · v3.64 반증 NL2). */
+const MAC_EXACT = /^(?:(?:[0-9a-f]{1,2}:){5}[0-9a-f]{1,2}|(?:[0-9a-f]{2}-){5}[0-9a-f]{2}|(?:[0-9a-f]{4}\.){2}[0-9a-f]{4}|(?:[0-9a-f]{4}-){2}[0-9a-f]{4}|[0-9a-f]{12})$/i;
+export function isMacString(v) {
+  const s = typeof v === 'string' ? v.trim() : '';
+  return s.length >= 12 && s.length <= 17 && MAC_EXACT.test(s) && looksMac(s);
+}
+/** MAC 글자 → 12자리 소문자(콜론 앞자리 생략도 채운다). MAC 이 아니면 null — 표기가 달라도 같은 MAC 인지 비교할 때(v3.64 반증 NL3). */
+export function macHex(v) {
+  if (!isMacString(v)) return null;
+  const s = v.trim().toLowerCase();
+  if (s.includes(':')) return s.split(':').map((x) => x.padStart(2, '0')).join('');
+  return s.replace(/[^0-9a-f]/g, '');
 }
 export function maskMacText(v) {
   if (typeof v !== 'string' || !v) return v;
