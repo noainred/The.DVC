@@ -43,7 +43,8 @@ const breakdownData = {
 
 /** 그린 표에서 칸 · 머리글을 꺼낸다(SSR 글자 — 속성은 class · style · data-nosort 만 본다). */
 function cells(html) {
-  const tds = [...html.matchAll(/<td([^>]*)>/g)].map((m) => ({ cls: (m[1].match(/class="([^"]*)"/) || [])[1] || '', style: (m[1].match(/style="([^"]*)"/) || [])[1] || '' }));
+  const tds = [...html.matchAll(/<td([^>]*)>([\s\S]*?)<\/td>/g)].map((m) => ({ cls: (m[1].match(/class="([^"]*)"/) || [])[1] || '', style: (m[1].match(/style="([^"]*)"/) || [])[1] || '',
+    text: m[2].replace(/<[^>]+>/g, '') }));
   const ths = [...html.matchAll(/<th([^>]*)>([\s\S]*?)<\/th>/g)].map((m) => ({ attrs: m[1], inner: m[2], style: (m[1].match(/style="([^"]*)"/) || [])[1] || '' }));
   return { tds, ths };
 }
@@ -57,7 +58,9 @@ function checkTable(t, label) {
   expect(tds.length, `${label} 칸`).toBeGreaterThan(0);
   for (const td of tds) {
     const numeric = /\bright\b/.test(td.cls);
-    if (!numeric) expect(isWrap(td.style), `${label} 글자 칸 ${td.cls}|${td.style}`).toBe(true);
+    // 수 칸(오른쪽 정렬)도 글자가 섞이면('읽은 12,000대 중 345' · '11,000 (못 읽음 123)') 줄을 바꿔야 한다 — 수 · 쉼표 · % · — 만이면 한 줄
+    const pureNumber = /^[\d,.%—\s-]*$/.test(td.text);
+    if (!numeric || !pureNumber) expect(isWrap(td.style), `${label} 글자 칸 '${td.text}' ${td.cls}|${td.style}`).toBe(true);
     else if (td.style) expect(isWrap(td.style), `${label} 수 칸에 스타일이 있으면 WRAP_CELL ${td.style}`).toBe(true);
   }
   for (const th of ths) {
