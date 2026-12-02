@@ -39,7 +39,7 @@ test('옛 DB 를 처음 열면 표마다 남은 MAC 키를 거둔다(v1 같이 �
     }
     c.prepare(`INSERT INTO ${table} (${names.join(',')}) VALUES (${names.map(() => '?').join(',')})`).run(...vals);
   };
-  V1.forEach((t, i) => fill(t, { agent: '', cvp_id: 'c1', device_key: keyOf(i) }));
+  V1.forEach((t, i) => fill(t, { agent: 'edge-b', cvp_id: 'c1', device_key: keyOf(i) }));   // 엣지 행 — 기록 표의 엣지(상한 몫)도 그 엣지여야 한다
   fill('cvp_event', { agent: '', cvp_id: 'c1', ev_key: 'e1', ts: 1, severity: 'warning', devices_json: JSON.stringify([keyOf(50), 'JPE9']), seen_at: 1 });
   fill('ep_loc', { agent: '', cvp_id: 'c1', mac: '0050569a0001', device: keyOf(51), port: 'Ethernet1', at: 1 });
   c.close();
@@ -61,7 +61,10 @@ test('옛 DB 를 처음 열면 표마다 남은 MAC 키를 거둔다(v1 같이 �
   const d = new DatabaseSync(file);
   const marks = Object.fromEntries(d.prepare("SELECT k, v FROM cvp_kv WHERE k LIKE 'mac_key_seen_%'").all().map((r) => [r.k, r.v]));
   const seen = d.prepare('SELECT device_key FROM mac_key_seen').all().map((r) => r.device_key);
+  const rows = d.prepare('SELECT agent, src, device_key AS k FROM mac_key_seen').all();
   d.close();
   assert.ok(marks.mac_key_seen_v1 && marks.mac_key_seen_v2, JSON.stringify(marks));
   assert.ok(!seen.includes('JPE00000001') && !seen.includes('JPE9'), 'MAC 모양 키만 기록');
+  V1.forEach((t, i) => assert.deepEqual(rows.filter((r) => r.k === keyOf(i)).map((r) => [r.agent, r.src]), [['edge-b', 'dev']], `${t} 의 키는 그 엣지 · 장비 출처로`));
+  assert.deepEqual(rows.filter((r) => r.k === keyOf(50)).map((r) => [r.agent, r.src]), [['', 'ref']], '이벤트 ID 는 장비 목록 밖 출처');
 });
