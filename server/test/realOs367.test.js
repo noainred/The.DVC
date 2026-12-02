@@ -856,3 +856,18 @@ test('S35 JSON 모드에서 다시 읽기가 그 사이 정리로 지운 VM 을 
   assert.equal(osStore.getScanInfo('vc-a:y')?.os, 'RHEL 9.0');
   fs.rmSync(DB_FILE(), { recursive: true, force: true }); _resetOsDb();
 });
+
+
+test('S36 읽기도 쓰기와 같은 규칙 — uuid 를 잠시 못 읽는 VM 의 최신 행 · 이력은 그 vmId 의 uuid 행에서 찾는다 · 지워진 VM 의 남은 행은 스냅샷 VM 기준으로 세면 끼지 않는다(반증 6회차 C1)', async () => {
+  fresh();
+  await rec(snapOf([vm('vc-a', 'a', 'UA', gos(T0, R94), 'a'), vm('vc-a', 'b', 'UB', gos(T0, R94), 'b'), vm('vc-a', 'c', 'UC', gos(T0, W19a), 'c')]), T0);
+  await rec(snapOf([vm('vc-a', 'b', 'UB', gos(T0 + 6 * H, R95), 'b')]), T0 + 6 * H);
+  // b 는 uuid 를 잠시 못 읽고(보고는 캐시), c 는 지워졌고 그 moref 를 uuid 없는 새 VM d 가 받았다
+  const g = gos(T0 + 6 * H, R95);
+  const snapVms = [vm('vc-a', 'a', 'UA', gos(T0, R94), 'a'), vm('vc-a', 'b', '', g, 'b'), vm('vc-a', 'c', '', gos(T0 + 7 * H, U4), 'd-new')];
+  await rec(snapOf(snapVms), T0 + 7 * H, { prune: true });
+  const seen = snapVms.map((v) => osLatestOf(v)?.vkey ?? null);
+  assert.deepEqual(seen, ['UA', 'UB', 'vm:vc-a:c'], `스냅샷 VM 기준 조회가 쓰기와 다른 행을 찾았다: ${seen}`);
+  assert.equal(osChangesOf(snapVms[1]).length, 1, 'uuid 를 못 읽는 VM 의 이력을 찾지 못했다');
+  assert.ok(!seen.includes('UC'), '지워진 VM 의 행이 새 VM 에 붙었다');
+});

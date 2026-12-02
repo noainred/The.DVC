@@ -417,16 +417,30 @@ export function startOsRecorder() {
 
 /* ------------------------------ 읽기(4단계 화면 · 시험) ------------------------------ */
 
+/**
+ * 스냅샷 VM 하나의 행 열쇠 — **쓰기와 같은 규칙**(반증 6회차 C1): uuid 를 지금 못 읽는 VM 은 그 vmId 가 가리키는 uuid 행(같은 VM 이라는 근거가 있을 때 — sameVmEvidence).
+ * 4단계 화면은 표를 그대로 세지 말고 스냅샷 VM 마다 이 열쇠로 행을 붙여 센다(지워진 VM 의 남은 행 · 'vm:' 두 번째 행이 합계에 끼지 않게).
+ */
+export function osRowKeyOf(x, vm) {
+  const k = osKeyOf(vm); if (!k || vm?.vcenterId == null) return null;
+  if (!isVmKey(k) || vm.id == null) return k;
+  if (!mem) loadMem(x);
+  const vc = String(vm.vcenterId);
+  const real = byVm.get(vc)?.get(t(String(vm.id), 300));
+  const e = real ? mem.get(vc)?.get(real) : null;
+  const gosAt = vm.gos && typeof vm.gos === 'object' ? ms(vm.gos.at) : null;
+  return real && !isVmKey(real) && e && sameVmEvidence(e, typeof vm.name === 'string' ? t(vm.name, 200) : null, gosAt) ? real : k;
+}
 /** VM 하나의 최신 행(원문 칸) — 없으면 null. */
 export function osLatestOf(vm) {
   const x = osDb(); if (!x) return null;
-  const k = osKeyOf(vm); if (!k || vm?.vcenterId == null) return null;
+  const k = osRowKeyOf(x, vm); if (!k) return null;
   return x.st.latestOf.get(String(vm.vcenterId), k) ?? null;
 }
 /** VM 하나의 변경 이력(최근 순). */
 export function osChangesOf(vm, limit = 50) {
   const x = osDb(); if (!x) return [];
-  const k = osKeyOf(vm); if (!k || vm?.vcenterId == null) return [];
+  const k = osRowKeyOf(x, vm); if (!k) return [];
   return x.st.changeOfVm.all(String(vm.vcenterId), k, Math.max(1, Math.min(500, Math.trunc(limit) || 50)));
 }
 
