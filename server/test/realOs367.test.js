@@ -682,9 +682,14 @@ test('S29 이력의 직전 시각은 바뀌기 전 OS 를 마지막으로 확실
   await rec(snapOf([vm('vc-a', 'vm-12', 'U-X', gos(T0, R94), 'old-db-01')]), T0);
   const r = await rec(snapOf([vm('vc-a', 'vm-12', '', gos(T0 + H, W19a), 'new-win-07')]), T0 + H, { prune: true });
   assert.equal(changes().length, 0, '지워진 VM 의 행에 새 VM 을 써 거짓 OS 변경이 생겼다');
-  const keys = latestRows().map((x2) => x2.vkey);
-  assert.ok(!keys.includes('U-X'), `지워진 VM 의 행이 정리되지 않았다: ${keys} ${JSON.stringify(r.prune)}`);
-  assert.ok(keys.includes('vm:vc-a:vm-12'));
+  let keys = latestRows().map((x2) => x2.vkey);
+  assert.ok(keys.includes('vm:vc-a:vm-12'), '새 VM 은 제 행에 써야 한다');
+  assert.equal(latestRows().find((x2) => x2.vkey === 'U-X').distro_name, 'Rocky Linux', '지워진 VM 의 행을 덮었다');
+  // uuid 를 못 읽는 동안은 옛 행을 남긴다(판단할 수 없다 · 반증 5회차 E1) — 그 VM 이 다른 uuid 를 말하면 지운다
+  assert.ok(keys.includes('U-X'), JSON.stringify(r.prune));
+  await rec(snapOf([vm('vc-a', 'vm-12', 'U-NEW', gos(T0 + H, W19a), 'new-win-07')]), T0 + 2 * H, { prune: true });
+  keys = latestRows().map((x2) => x2.vkey);
+  assert.ok(!keys.includes('U-X'), `새 VM 이 다른 uuid 를 말하는데도 옛 행을 남겼다: ${keys}`);
   // C4 — 칸이 없는 옛 표를 열어도 쓴다
   fresh();
   const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite');
@@ -814,5 +819,40 @@ test('S33 읽지 못한 원본 JSON 은 DB 실패 폴백 · JSON 모드 저장�
   osStore.getOsResults();   // 다시 읽기 → 합침
   osStore._flushOsStore();
   assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(J, 'utf8'))).sort(), ['vc-a:j', 'vc-a:keep']);
+  fs.rmSync(DB_FILE(), { recursive: true, force: true }); _resetOsDb();
+});
+
+
+test('S34 vmcfg 캐시 — moref 가 다른 VM(다른 instanceUuid)을 가리키면 그 항목을 버린다(같은 주소로 vCenter 재구축 · 반증 5회차 E4) · uuid 를 못 읽으면 판단하지 않는다 · 수집기가 이 판정으로 붙인다', async () => {
+  const c = await import('../src/vmcfg/cache.js');
+  c._resetVmCfgCache();
+  c.put('vc', 'vm-1', 'os', { at: T0, parse: 'ok' });
+  assert.equal(c.checkRefUuid('vc', 'vm-1', 'U-A'), true, '처음 붙일 때는 쓴다(uuid 를 적는다)');
+  assert.equal(c.checkRefUuid('vc', 'vm-1', ''), true, 'uuid 를 못 읽으면 판단하지 않는다');
+  assert.equal(c.checkRefUuid('vc', 'vm-1', 'U-A'), true);
+  assert.ok(c.get('vc', 'vm-1')?.os);
+  assert.equal(c.checkRefUuid('vc', 'vm-1', 'U-B'), false, 'moref 가 다른 VM 을 가리키는데 옛 항목을 썼다');
+  assert.equal(c.get('vc', 'vm-1'), null, '다른 VM 의 항목을 버리지 않았다(다음 주기에 다시 읽어야 한다)');
+  assert.equal(c.checkRefUuid('vc', 'vm-9', 'U-Z'), true, '항목이 없으면 그대로');
+  c._resetVmCfgCache();
+  const src = fs.readFileSync(path.join(SRC, 'vcenter/soapClient.js'), 'utf8');
+  assert.match(src, /const cfgEntry = vmCfgRefUuidOk\(vc\.id, o\.ref, iuRaw\) \? vmCfgCacheGet\(vc\.id, o\.ref\) : null;/, '수집기가 VM 에 캐시를 붙일 때 uuid 를 확인하지 않는다');
+});
+
+test('S35 JSON 모드에서 다시 읽기가 그 사이 정리로 지운 VM 을 되살리지 않는다(반증 5회차 M1)', () => {
+  fresh();
+  const J = path.join(config.configDir, 'os-inventory.json');
+  fs.writeFileSync(J, JSON.stringify({ 'vc-a:x': { vmId: 'vc-a:x', vcenterId: 'vc-a', os: 'RHEL 9.0', osVersion: '9.0', family: 'RHEL', osId: 'rhel', at: T0, okAt: T0 },
+    'vc-a:y': { vmId: 'vc-a:y', vcenterId: 'vc-a', os: 'RHEL 9.0', osVersion: '9.0', family: 'RHEL', osId: 'rhel', at: T0, okAt: T0 } }));
+  fs.mkdirSync(DB_FILE(), { recursive: true }); _resetOsDb();
+  const realRead = fs.readFileSync;
+  fs.readFileSync = function p(f, ...a) { if (String(f) === J) { const e = new Error('EIO(시험)'); e.code = 'EIO'; throw e; } return realRead.call(this, f, ...a); };
+  try {
+    osStore.upsertOs(gvm('vc-a', 'x'), RHEL94);
+    osStore.pruneMissing({ vcenters: [{ id: 'vc-a', status: 'connected' }], vms: [gvm('vc-a', 'y')] }, { registryIds: ['vc-a'] });
+  } finally { fs.readFileSync = realRead; }
+  osStore.getOsResults();   // 다시 읽기
+  assert.equal(osStore.getScanInfo('vc-a:x'), null, '정리로 지운 VM 이 옛 파일 값으로 되살아났다');
+  assert.equal(osStore.getScanInfo('vc-a:y')?.os, 'RHEL 9.0');
   fs.rmSync(DB_FILE(), { recursive: true, force: true }); _resetOsDb();
 });

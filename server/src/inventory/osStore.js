@@ -284,6 +284,7 @@ function retryJsonRead() {
   importPending = false; warnedPending = false;
   if (r.kind !== 'ok') return;
   for (const [k, v] of Object.entries(r.obj)) {
+    if (removed.has(k)) continue;   // 그 사이 정리로 지운 VM 을 옛 파일 값으로 되살리지 않는다(반증 5회차 M1)
     const rec = recOfJson(k, v); if (!rec) continue;
     const cur = map.get(k);
     map.set(k, cur ? mergeGuest(rec, cur) : rec);

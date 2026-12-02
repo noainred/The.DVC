@@ -131,7 +131,11 @@ function memOf(vc) {
   return mem.get(vc);
 }
 
-/** 메모리 사본의 행 e 와 지금 VM(이름 · 보고 시각)이 같은 VM 이라는 근거가 있는가 — 보고 시각이 기록한 관측보다 늦지 않다(캐시에서 붙은 같은 보고) 또는 이름이 같다. */
+/**
+ * 메모리 사본의 행 e 와 지금 VM(이름 · 보고 시각)이 같은 VM 이라는 근거가 있는가 — 보고 시각이 기록한 관측보다 늦지 않다(캐시에서 붙은 같은 보고) 또는 이름이 같다.
+ * ⚠ 보고 시각 근거는 vmcfg 가 그 VM 의 OS 를 다시 묻기 전(기본 6시간)이고 기록기가 그 관측을 썼을 때만 성립한다 — 그 밖은 이름에 기댄다(반증 5회차 C1).
+ *   그래서 이 근거는 **쓰기(alias)** 에만 쓰고, 정리는 근거 없이도 지우지 않는다(pruneLatest).
+ */
 function sameVmEvidence(e, name, gosAt) {
   if (gosAt != null && e.obs != null && gosAt <= e.obs) return true;
   return e.vmName != null && name != null && e.vmName === name;
@@ -246,7 +250,7 @@ function restVcIds(snap) {
 
 /**
  * 지워진 VM 의 최신 행 정리 — 범위는 osStore.pruneScopeOf 한 벌. 트랜잭션 하나(행 수는 지워진 VM 수 — 작다) · 메모리는 COMMIT 뒤에.
- * '있음' = 그 열쇠의 VM 이 스냅샷에 있다 **또는** 그 행의 vmId 가 스냅샷에 있고 그 VM 의 열쇠를 지금 모른다('vm:' — uuid 를 못 읽음).
+ * '있음' = 그 열쇠의 VM 이 스냅샷에 있다 **또는** 그 행의 vmId 가 스냅샷에 있고 그 VM 의 열쇠를 지금 모른다('vm:' — uuid 를 못 읽음 · 근거 없이 남긴다).
  *   vmId 가 있어도 그 VM 이 **다른 uuid** 를 말하면(moref 재사용) 이 행의 VM 은 없다.
  * @returns {{ removedVcenter:number, removedVm:number, keptUnread:number }}
  */
@@ -256,14 +260,14 @@ export function pruneLatest(x, snap, registryIds, unread) {
   if (!scope) return out;
   const rest = restVcIds(snap);
   const keys = new Map();    // vc → Set(vkey)
-  const ids = new Map();     // vc → Map(vmId → { key, name, gosAt })
+  const ids = new Map();     // vc → Map(vmId → { key })
   for (const v of snap.vms || []) {
     if (!v || v.vcenterId == null) continue;
     const k = osKeyOf(v); if (!k) continue;
     const vc = String(v.vcenterId);
     if (!keys.has(vc)) { keys.set(vc, new Set()); ids.set(vc, new Map()); }
     keys.get(vc).add(k);
-    if (v.id != null) ids.get(vc).set(t(String(v.id), 300), { key: k, name: typeof v.name === 'string' ? t(v.name, 200) : null, gosAt: v.gos && typeof v.gos === 'object' ? ms(v.gos.at) : null });
+    if (v.id != null) ids.get(vc).set(t(String(v.id), 300), { key: k });
   }
   const del = [];
   for (const [vc, m] of mem) {
@@ -271,8 +275,9 @@ export function pruneLatest(x, snap, registryIds, unread) {
       if (!scope.known.has(vc)) { if (scope.registryKnown) { del.push([vc, vkey]); out.removedVcenter += 1; } else out.keptUnread += 1; continue; }
       if (keys.get(vc)?.has(vkey)) continue;
       const now = e?.vmId ? ids.get(vc)?.get(e.vmId) : undefined;
-      // 그 VM 은 있는데 uuid 를 지금 못 읽는다 — 같은 VM 이라는 근거가 있을 때만(sameVmEvidence — moref 를 재사용한 다른 VM 이면 옛 행은 지운다 · 반증 3회차 A1)
-      if (now && isVmKey(now.key) && sameVmEvidence(e, now.name, now.gosAt)) { out.keptUnread += 1; continue; }
+      // 그 vmId 의 VM 은 있는데 uuid 를 지금 못 읽는다 — 지우지 않는다(판단할 수 없다 · 반증 5회차 E1: 접근 불가가 vmcfg 갱신 주기보다 길면 보고 시각 근거가 사라지고
+      //   이름은 바뀔 수 있다). 그 VM 이 다른 uuid 를 말하게 되면 그때 지운다. 남의 행에 **쓰는** 것(alias)은 따로 근거를 본다(sameVmEvidence) — 정리는 지우지 않는 쪽, 쓰기는 근거가 있는 쪽.
+      if (now && isVmKey(now.key)) { out.keptUnread += 1; continue; }
       if (scope.complete.has(vc) && !rest.has(vc)) { del.push([vc, vkey]); out.removedVm += 1; continue; }
       out.keptUnread += 1;
     }
