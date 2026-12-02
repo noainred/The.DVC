@@ -16,9 +16,10 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ProbeBody, VcenterCollectTable, SampleTable, ApplianceTable } from './RealOsProbe.jsx';
 import { ClassifyResult, OtherBreakdown, DIM_TRACK_MIN, DIM_CELL_INSET } from './RealOsClassify.jsx';
+import { ToolsNum, ManagedNum } from './realOsCells.jsx';
 import {
   distroFamilyLines, distroFamilySortKey, archLines, archText, dateRuns, breakChunks, BREAK_MAX, BREAK_MAX_MONO, WRAP_CELL, WRAP_HEAD, WRAP_NUM,
-  lifeBadges, lifeSortKey, dimValueText, missRateText, n, at, reasonText, versionSortKey, objRows, glyphUnits,
+  lifeBadges, lifeSortKey, dimValueText, missRateText, n, at, reasonText, versionSortKey, objRows, glyphUnits, toolsParts, toolsCell, managedParts, managedText, unparsedText,
 } from './realOsProbeText.js';
 
 const SEAT = 951;
@@ -401,6 +402,35 @@ describe('칸 글자 함수', () => {
       expect(breakChunks(s).join('')).toBe(s);
       for (const c of breakChunks(s)) expect([...c].reduce((a2, ch) => a2 + glyphUnits(ch), 0)).toBeLessThanOrEqual(BREAK_MAX);
     }
+  });
+  it('Tools · 시스템 VM 칸 — 글 판과 화면 판이 같은 판정 하나(toolsParts · managedParts)', () => {
+    const toolsCases = [[null, 3], [undefined, 0], [0, 0], [110, 0], [110, 3], [12345, 99], [5, null], [5, -1], [5, '3']];
+    for (const [v, u] of toolsCases) {
+      const p = toolsParts(v, u);
+      expect(toolsCell(v, u)).toBe(p.unread ? `${p.value} (못 읽음 ${p.unread})` : p.value);
+      const h = renderToStaticMarkup(<ToolsNum v={v} unread={u} />);
+      expect(strip(h)).toBe(p.unread ? `${p.value}못 읽음 ${p.unread}` : p.value);
+    }
+    expect(toolsParts(null, 3)).toEqual({ value: '—', unread: null });
+    expect(toolsParts(110, 3)).toEqual({ value: '110', unread: '3' });
+    const mCases = [[1, 0, 5], [1, null, 5], [2, 5, 5], [1, 1, 2], [0, 3, null], [7, 10, 9]];
+    for (const [m, r, t] of mCases) {
+      const p = managedParts(m, r, t);
+      expect(managedText(m, r, t)).toBe(p.read ? `읽은 ${p.read}대 중 ${p.value}` : p.value);
+      expect(strip(renderToStaticMarkup(<ManagedNum managed={m} cfgRead={r} total={t} />))).toBe(p.read ? `${p.value}읽은 ${p.read}대 중` : p.value);
+    }
+    expect(managedText(0, 0, 5)).toBe('—');
+    expect(managedText(1, 1, 2)).toBe('읽은 1대 중 1');
+  });
+  it('unparsedText — 목록 · 상한 수에 맞는 말(목록이 비었는데 0가지라고 하지 않는다)', () => {
+    expect(unparsedText(2, 2)).toBe('원문 2가지는 내려받은 파일에 있고, 상한으로 2가지는 파일에도 없습니다.');
+    expect(unparsedText(0, 2)).toBe('원문은 상한으로 2가지가 빠져 파일에도 없습니다.');
+    expect(unparsedText(3, 0)).toBe('원문은 내려받은 파일에 있습니다.');
+    expect(unparsedText(0, 0)).toBe('원문은 받지 못했습니다.');
+    expect(unparsedText(NaN, undefined)).toBe('원문은 받지 못했습니다.');
+    const h = strip(renderToStaticMarkup(<ProbeBody data={{ ...FULL, unparsed: 'xyz', unparsedOmitted: 2 }} allSamples onToggleAll={() => {}} />));
+    expect(h).toContain('원문은 상한으로 2가지가 빠져 파일에도 없습니다.');
+    expect(h).not.toContain('원문 0가지');
   });
   it('규약 상수 — 바꾸면 예산을 다시 잰다', () => {
     expect(WRAP_CELL).toEqual({ whiteSpace: 'normal', wordBreak: 'keep-all', overflowWrap: 'anywhere' });

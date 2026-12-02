@@ -62,10 +62,16 @@ export function showOsOffBanner(data) { return !!data && !data.demo && data.coll
 
 export const OS_OFF_BANNER = '이 포탈의 실제 OS 수집이 꺼져 있습니다(VM_OS_SCAN=false). 이 포탈이 직접 수집하는 vCenter 는 새 값이 들어오지 않고, 이미 읽은 값도 다음 수집 주기에 지워져 ‘아직 읽지 않음’ 으로 셉니다.';   // 33회차: 32회차에 덧붙인 '점검 · 정지 예외' 는 도달할 수 없는 상태였다(VM_OS_SCAN 은 기동 때만 읽고 캐시는 메모리 — 재기동하면 비어 있다)
 
-/** Tools 칸 — 못 읽었으면 '—', 일부만 못 읽었으면 '(못 읽음 N)' 을 덧붙인다(19회차: REST 폴백 행이 0 으로 보였다). */
+/** Tools 칸의 판정 하나(v3.64.2 — 글 판 toolsCell 과 화면 판 ToolsNum 이 같은 판정을 두 벌 들고 있었다).
+ *  { value: 첫 줄 글 · 못 읽었으면 '—', unread: 일부를 못 읽었으면 그 수(글) · 아니면 null } */
+export function toolsParts(v, unread) {
+  if (v == null) return { value: '—', unread: null };
+  return { value: n(v), unread: typeof unread === 'number' && unread > 0 ? n(unread) : null };
+}
+/** Tools 칸 글 — 못 읽었으면 '—', 일부만 못 읽었으면 '(못 읽음 N)' 을 덧붙인다(19회차: REST 폴백 행이 0 으로 보였다). 판정은 toolsParts. */
 export function toolsCell(v, unread) {
-  if (v == null) return '—';
-  return typeof unread === 'number' && unread > 0 ? `${n(v)} (못 읽음 ${n(unread)})` : n(v);
+  const p = toolsParts(v, unread);
+  return p.unread ? `${p.value} (못 읽음 ${p.unread})` : p.value;
 }
 
 /** 보고율 분모 — VM · 템플릿 가운데 Tools 보고를 읽는 수집 경로의 VM(REST 폴백 제외 · 20회차). 못 읽으면 null. */
@@ -208,9 +214,14 @@ export function topText(list, max = 3, omitted = 0) {
 
 /** 시스템 VM 수 — 구성(vm.cfg)을 읽은 VM 에서만 셀 수 있다(점검 2회차: 못 읽은 VM 을 0 으로 섞지 않는다). 다 읽었으면 숫자만, 일부면 '읽은 N대 중 M', 하나도 못 읽었으면 '—'. */
 export function managedText(managed, cfgRead, total) {
-  if (!(typeof cfgRead === 'number' && cfgRead > 0)) return '—';
-  if (typeof total === 'number' && cfgRead < total) return `읽은 ${n(cfgRead)}대 중 ${n(managed)}`;
-  return n(managed);
+  const p = managedParts(managed, cfgRead, total);
+  return p.read ? `읽은 ${p.read}대 중 ${p.value}` : p.value;
+}
+/** 시스템 VM 칸의 판정 하나(v3.64.2 — managedText 와 화면 판 ManagedNum 이 같은 판정을 두 벌 들고 있었다).
+ *  { value: 첫 줄 글 · 구성을 하나도 못 읽었으면 '—', read: 일부만 읽었으면 읽은 수(글) · 아니면 null } */
+export function managedParts(managed, cfgRead, total) {
+  if (!(typeof cfgRead === 'number' && cfgRead > 0)) return { value: '—', read: null };
+  return { value: n(managed), read: typeof total === 'number' && cfgRead < total ? n(cfgRead) : null };
 }
 
 /**
@@ -425,4 +436,15 @@ export function dateRuns(text) {
 /** 목록 칸 — 배열이 아니면 빈 목록, 객체가 아닌 행은 거른다(서버는 늘 배열 · 객체 행을 보내지만 화면이 그 가정 하나로 통째 깨지지 않게 · 반증 3 · 4회차). */
 export function objRows(x) {
   return Array.isArray(x) ? x.filter((r) => r != null && typeof r === 'object' && !Array.isArray(r)) : [];
+}
+
+/** 형식을 못 읽은 보고 원문 줄의 뒷말(v3.64.2 — 반증 6회차 B: 원문 목록이 비었는데 상한 수만 오면 '원문 0가지는 내려받은 파일에 있고' 라고 했다).
+ *  listed = 파일에 실린 원문 가짓수 · omitted = 상한으로 빠진 가짓수(파일에도 없음). */
+export function unparsedText(listed, omitted) {
+  const l = Number.isFinite(listed) && listed > 0 ? listed : 0;
+  const o = Number.isFinite(omitted) && omitted > 0 ? omitted : 0;
+  if (l && o) return `원문 ${n(l)}가지는 내려받은 파일에 있고, 상한으로 ${n(o)}가지는 파일에도 없습니다.`;
+  if (o) return `원문은 상한으로 ${n(o)}가지가 빠져 파일에도 없습니다.`;
+  if (l) return '원문은 내려받은 파일에 있습니다.';
+  return '원문은 받지 못했습니다.';
 }

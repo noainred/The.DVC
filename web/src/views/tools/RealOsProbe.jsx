@@ -8,7 +8,7 @@ import { saveText } from '../../util/saveBlob.js';
 import { Card } from './shared.jsx';
 import { ErrorBox } from '../../components/ui.jsx';
 import { OtherBreakdown, ClassifyResult } from './RealOsClassify.jsx';   // v3.62 실제 OS 2단계
-import { reasonText, applianceOsText, readableOf, collectPhrase, OS_OFF_BANNER, showOsOffBanner, n, pct, at, statusText, topText, managedText, archText, versionSortKey, probeFileName, distroFamilyLines, distroFamilySortKey, archLines, WRAP_CELL, WRAP_HEAD, WRAP_NUM, BREAK_MAX_MONO, objRows } from './realOsProbeText.js';
+import { reasonText, applianceOsText, readableOf, collectPhrase, OS_OFF_BANNER, showOsOffBanner, n, pct, at, statusText, topText, managedText, archText, versionSortKey, probeFileName, unparsedText, distroFamilyLines, distroFamilySortKey, archLines, WRAP_CELL, WRAP_HEAD, WRAP_NUM, BREAK_MAX_MONO, objRows } from './realOsProbeText.js';
 import { BreakText, NameText, ToolsNum, ManagedNum } from './realOsCells.jsx';
 
 const SAMPLE_VIEW = 50;   // 표본 표가 처음에 그리는 행 수 — 넘으면 제목이 밝히고 '모두 보기' 로 펼친다
@@ -113,9 +113,7 @@ export function ProbeBody({ data, allSamples, onToggleAll }) {
           {t.extraDropped > 0 && <div>상한 · 이름 형식으로 버린 모르는 키 {n(t.extraDropped)}개(파일에도 없음)</div>}
           {(unparsed.length > 0 || t.unparsedVms > 0 || t.partialVms > 0) && (
             <div>
-              {[t.unparsedVms > 0 ? `형식을 읽지 못한 보고 ${n(t.unparsedVms)}건` : '', t.partialVms > 0 ? `일부만 읽은 보고 ${n(t.partialVms)}건` : ''].filter(Boolean).join(' · ')} — {data.unparsedOmitted
-                ? `원문 ${n(unparsed.length)}가지는 내려받은 파일에 있고, 상한으로 ${n(data.unparsedOmitted)}가지는 파일에도 없습니다.`
-                : '원문은 내려받은 파일에 있습니다.'}
+              {[t.unparsedVms > 0 ? `형식을 읽지 못한 보고 ${n(t.unparsedVms)}건` : '', t.partialVms > 0 ? `일부만 읽은 보고 ${n(t.partialVms)}건` : ''].filter(Boolean).join(' · ')} — {unparsedText(unparsed.length, data.unparsedOmitted)}
             </div>
           )}
         </div>
