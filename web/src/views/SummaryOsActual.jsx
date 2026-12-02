@@ -51,7 +51,7 @@ function SourceBar({ data }) {
         {/* v3.70(반증 D): 실제 OS 확인(게스트)은 관리자 전용 도구 — 다른 계정에는 링크를 보이지 않는다(누르면 '접근 권한 없음' 으로 떨어졌다) */}
         {adminToolAllowed('real-os') && <a href="#/tools/real-os" style={{ fontSize: 12, color: 'var(--accent)', textDecoration: 'underline', whiteSpace: 'nowrap' }}>확인 안 된 사유 보기</a>}
       </div>
-      {data.storeUnavailable && <div style={{ fontSize: 12, color: 'var(--amber)', margin: '0 0 6px', whiteSpace: 'normal' }}>실제 OS 저장소(os-inventory.db)를 지금 읽지 못해 꺼진 VM 등의 마지막 확인값을 쓰지 못했습니다 — 그동안 '확인 안 됨' 이 일시적으로 늘어 보입니다(서비스 점검의 실제 OS 기록 행을 확인하세요).</div>}
+      {data.storeUnavailable && <div style={{ fontSize: 12, color: 'var(--amber)', margin: '0 0 6px', whiteSpace: 'normal' }}>실제 OS 저장소(os-inventory.db)를 지금 읽지 못해 꺼진 VM 등의 마지막 확인값을 쓰지 못했습니다 — 그동안 '확인 안 됨' 이 늘어 보입니다(저장소가 다시 열리면 돌아옵니다 — 계속되면 서비스 점검의 실제 OS 기록 행에서 원인을 확인하세요).</div>}
       {total > 0 && (
         <div style={{ display: 'flex', gap: 2, height: 12, borderRadius: 6, overflow: 'hidden', background: 'var(--bg)' }} role="img" aria-label="확인 출처 비율">
           {segs.map((s) => <div key={s.key} title={`${s.label} ${n(s.count)}`} style={{ flex: `${s.count} 0 0`, background: s.color, minWidth: 2 }} />)}

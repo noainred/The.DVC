@@ -105,7 +105,8 @@ api.get('/tools/guest-os/actual-vms', requirePerm('tools'), (req, res) => memoJs
   const out = buildOsActualVms(vms, vcs, { latestOf, memo: pickMemoFor(snap), vcNames, chip: str(req.query.chip, 32), kind: str(req.query.kind, 120), version: str(req.query.version, 64),
     nature: str(req.query.nature, 16), vcenterId, q: str(req.query.q, 100), limit: Number(req.query.limit) || undefined });
   // 저장소(os-inventory.db)를 지금 못 여는 중 — 기준점에 기대던 VM 이 '확인 안 됨' 으로 옮겨 간다. 조용히 옮기지 않고 응답에 표지(반증 3회차)
-  return latestOf ? out : { ...out, storeUnavailable: true };
+  //   이 응답은 ETag · 304 로 가리지 않는다(__noStore — ETag 는 열쇠 해시라 회복 뒤에도 같은 스냅샷 동안 표지가 남았다 · 반증 4회차)
+  return latestOf ? out : { ...out, storeUnavailable: true, __noStore: true };
 }, { extraKey: scopeKey(req.user, store.get()) }));
 
 // Host HBA adapters and their link speeds (optionally per vCenter).

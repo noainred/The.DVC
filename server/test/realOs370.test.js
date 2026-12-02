@@ -130,7 +130,7 @@ test('A8 API — /summary/os-actual 은 사용자 범위를 요청 필터보다 
   assert.match(body, /applyFilters\([\s\S]*?, req\.user\);/, '범위를 거르지 않는다');
   assert.match(body, /extraKey: scopeKey\(req\.user, store\.get\(\)\)/, '응답 캐시가 범위 계정끼리 섞인다');
   assert.match(body, /const latestOf = osLatestBatch\(\);[\s\S]*latestOf,/, '저장소 조회가 osRowKeyOf 규칙의 일괄 읽기(osLatestBatch)가 아니다');
-  assert.match(body, /return latestOf \? out : \{ \.\.\.out, storeUnavailable: true \}/, '저장소를 못 여는 동안을 응답에 밝히지 않는다(반증 3회차)');
+  assert.match(body, /return latestOf \? out : \{ \.\.\.out, storeUnavailable: true, __noStore: true \}/, '저장소를 못 여는 동안을 응답에 밝히지 않는다(반증 3회차)');
   assert.match(body, /memo: pickMemoFor\(snap\)/, '같은 스냅샷의 원문 고르기를 요청마다 다시 한다(5축 M6)');
   assert.match(body, /fleetVms, fleetVcenters/, '함대 최신 마이너를 범위 전체로 보지 않는다(반증 B)');
 });
@@ -404,6 +404,6 @@ test('R8 반증 3회차 — 출처 수는 한 VM 을 두 번 세지 않는다(st
   assert.equal(sum.vms, 1);
   assert.equal(list.counts.all, sum.vms, '두 화면이 다르게 셌다');
   const src = fs.readFileSync(path.join(SRC, 'routes/api/toolsInfo.js'), 'utf8');
-  assert.match(src, /return latestOf \? out : \{ \.\.\.out, storeUnavailable: true \}/);
+  assert.match(src, /return latestOf \? out : \{ \.\.\.out, storeUnavailable: true, __noStore: true \}/);
 });
 

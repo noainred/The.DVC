@@ -376,7 +376,8 @@ api.get('/summary/os-actual', (req, res) => memoJson(req, res, 'summary-os-actua
   const latestOf = osLatestBatch();
   const out = buildOsActual(vms, vcenters, { latestOf, memo: pickMemoFor(snap), power: req.query.power, kind: req.query.kind, nature: req.query.nature, fleetVms, fleetVcenters });
   // 저장소(os-inventory.db)를 지금 못 여는 중 — 기준점에 기대던 VM 이 '확인 안 됨' 으로 옮겨 간다. 조용히 옮기지 않고 응답에 표지(반증 3회차)
-  return latestOf ? out : { ...out, storeUnavailable: true };
+  //   이 응답은 ETag · 304 로 가리지 않는다(__noStore — ETag 는 열쇠 해시라 회복 뒤에도 같은 스냅샷 동안 표지가 남았다 · 반증 4회차)
+  return latestOf ? out : { ...out, storeUnavailable: true, __noStore: true };
 }, { extraKey: scopeKey(req.user, store.get()) }));
 
 // 인벤토리 목록 5종(/hosts /vms /datastores /networks /alarms)은 상시 폴링 경로라 memoJson 으로

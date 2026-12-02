@@ -54,7 +54,7 @@ export function GuestOsActual({ scope }) {
         <span className="muted" style={{ fontSize: 12 }}>{data.total.toLocaleString('en-US')} VM{data.omitted > 0 ? ` · 상한으로 ${data.omitted.toLocaleString('en-US')}대 생략` : ''} · 지원 기준 표 {data.asOf || '—'}{loading || qIn !== q ? ' · 불러오는 중…' : ''}</span>
       </div>
       {error && <div className="banner warn" style={{ marginBottom: 8 }}>목록을 다시 읽지 못했습니다: {String(error)} — 아래는 직전에 받은 목록입니다.</div>}
-      {data.storeUnavailable && <div className="banner warn" style={{ marginBottom: 8 }}>실제 OS 저장소(os-inventory.db)를 지금 읽지 못해 꺼진 VM 등의 마지막 확인값을 쓰지 못했습니다 — 그동안 '확인 안 됨' 이 일시적으로 늘어 보입니다.</div>}
+      {data.storeUnavailable && <div className="banner warn" style={{ marginBottom: 8 }}>실제 OS 저장소(os-inventory.db)를 지금 읽지 못해 꺼진 VM 등의 마지막 확인값을 쓰지 못했습니다 — 그동안 '확인 안 됨' 이 늘어 보입니다(저장소가 다시 열리면 돌아옵니다 — 계속되면 서비스 점검의 실제 OS 기록 행에서 원인을 확인하세요).</div>}
       <STable className="v3-table" minWidth={ACTUAL_VM_TABLE_MIN} limit={all ? 0 : VIEW_LIMIT}>
         <thead><tr>
           <th>VM</th><th>vCenter</th><th>실제 OS ·<br />버전</th><th>커널 /<br />빌드</th><th>지원 상태</th><th>vCenter<br />설정값</th><th>성격 ·<br />제품</th>
