@@ -12,11 +12,16 @@
 //   node scripts/ui-fit/realOsTables.cjs [포트=4797] [폭 목록=1280,1300,1366,1369,1440,1548,1719,1920,400] [스크린샷 폴더]
 // 결과: 줄마다 '데이터_폭(_col=사이드바 접음)' · 넘친 표 · 칸 밖으로 넘친 글 수 · 낱말 가운데 줄바꿈 수(예) · 표별 최소 내용 폭(여유) · 오류 수. 1280 이상에서 표가 넘치거나 데모 값의 낱말이 가운데서 갈리거나
 //   어느 폭에서든 페이지가 가로로 넘치면 종료 코드 1. 400 같은 좁은 폭은 표 안 가로 스크롤이 정상이다(표 자리보다 넓어도 실패가 아니다).
-// Playwright 는 전역 설치분(/opt/node22/lib/node_modules/playwright)과 /opt/pw-browsers/chromium 을 쓴다 — .claude/skills/verify/SKILL.md '화면 검증'.
+// Playwright: 환경 변수 UI_FIT_PLAYWRIGHT(playwright 의 package.json 경로 — CI) → 클라우드 세션 전역 설치분(/opt/node22/lib/node_modules/playwright) 순.
+//   Chromium: UI_FIT_CHROMIUM → /opt/pw-browsers/chromium(있으면) → Playwright 가 설치한 것. 모드는 UI_FIT_MODES(쉼표 — demo,real,extreme,extreme13).
+//   CI(.github/workflows/ci.yml 'ui-fit' 작업)가 v3.64.2 부터 이 스크립트를 돌린다 — 글꼴은 Inter · WQY 정흑(클라우드 세션과 같은 짝)을 깔고 잰다.
 'use strict';
+const fs = require('fs');
 const { createRequire } = require('module');
-const req = createRequire('/opt/node22/lib/node_modules/playwright/package.json');
-const { chromium } = req('playwright');
+const pwFrom = process.env.UI_FIT_PLAYWRIGHT || '/opt/node22/lib/node_modules/playwright/package.json';
+const { chromium } = createRequire(pwFrom)('playwright');
+const CHROMIUM = process.env.UI_FIT_CHROMIUM || (fs.existsSync('/opt/pw-browsers/chromium') ? '/opt/pw-browsers/chromium' : undefined);
+const MODES = (process.env.UI_FIT_MODES || 'demo,real,extreme,extreme13').split(',').map((x) => x.trim()).filter(Boolean);
 
 const PORT = process.argv[2] || '4797';
 const WIDTHS = (process.argv[3] || '1280,1300,1366,1369,1440,1548,1719,1920,400').split(',').map(Number);
@@ -49,7 +54,7 @@ function extreme(j) {
 
 // 빌드가 소스보다 오래되면 옛 화면을 잰다 — 경고하고 멈춘다(반증 4회차 (d))
 {
-  const fs = require('fs'), path = require('path');
+  const path = require('path');
   const root = path.resolve(__dirname, '../..');
   const dist = path.join(root, 'web/dist/index.html');
   const newest = (d) => fs.readdirSync(d, { withFileTypes: true }).reduce((m, e) => Math.max(m, e.isDirectory() ? newest(path.join(d, e.name)) : fs.statSync(path.join(d, e.name)).mtimeMs), 0);
@@ -72,10 +77,10 @@ function realistic(j) {
 
 (async () => {
   // ⚠ 스크롤 막대를 보이게 — 기본(--hide-scrollbars)은 Windows 보다 15px 넓게 잰다
-  const b = await chromium.launch({ executablePath: '/opt/pw-browsers/chromium', args: ['--no-sandbox'], ignoreDefaultArgs: ['--hide-scrollbars'] });
+  const b = await chromium.launch({ ...(CHROMIUM ? { executablePath: CHROMIUM } : {}), args: ['--no-sandbox'], ignoreDefaultArgs: ['--hide-scrollbars'] });
   let fail = false;
   // extreme13: 극단값 + 브라우저 최소 글자 크기 13px(표 글자 11 ~ 12px 가 13px 로 커진다 — 반증 4회차)
-  for (const mode of ['demo', 'real', 'extreme', 'extreme13']) for (const w of WIDTHS) for (const collapsed of (w < 1200 ? [false] : [false, true])) {
+  for (const mode of MODES) for (const w of WIDTHS) for (const collapsed of (w < 1200 ? [false] : [false, true])) {
     const p = await b.newPage({ viewport: { width: w, height: 900 }, deviceScaleFactor: 1 });
     const errs = [];
     p.on('pageerror', (e) => errs.push(e.message));
