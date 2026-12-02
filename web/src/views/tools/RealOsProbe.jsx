@@ -8,7 +8,8 @@ import { saveText } from '../../util/saveBlob.js';
 import { Card } from './shared.jsx';
 import { ErrorBox } from '../../components/ui.jsx';
 import { OtherBreakdown, ClassifyResult } from './RealOsClassify.jsx';   // v3.62 실제 OS 2단계
-import { reasonText, applianceOsText, readableOf, collectPhrase, OS_OFF_BANNER, showOsOffBanner, toolsCell, n, pct, at, statusText, topText, managedText, archText, versionSortKey, probeFileName, distroFamilyLines, distroFamilySortKey, archLines, WRAP_CELL, WRAP_HEAD } from './realOsProbeText.js';
+import { reasonText, applianceOsText, readableOf, collectPhrase, OS_OFF_BANNER, showOsOffBanner, toolsCell, n, pct, at, statusText, topText, managedText, archText, versionSortKey, probeFileName, distroFamilyLines, distroFamilySortKey, archLines, WRAP_CELL, WRAP_HEAD, WRAP_NUM } from './realOsProbeText.js';
+import { VerText } from './realOsCells.jsx';
 
 const SAMPLE_VIEW = 50;   // 표본 표가 처음에 그리는 행 수 — 넘으면 제목이 밝히고 '모두 보기' 로 펼친다
 // 표 최소 폭(v3.63.1) — 칸 최소 폭 합 이하로 둔다(좁은 화면에서 표 안 가로 스크롤 · 래퍼 짝은 STable 이 만든다). 예산은 아래 표 주석 · realOsTableFit.test.jsx.
@@ -132,22 +133,22 @@ export function VcenterCollectTable({ data }) {
         <th className="right">Tools<br />11.2+</th><th className="right">보고<br />있음</th><th className="right">보고율</th><th className="right">제품<br />정보</th><th className="right">시스템<br />VM</th><th>수집 상태</th>
       </tr></thead>
       <tbody>
-        {(data?.vcenters || []).map((r) => {
+        {(Array.isArray(data?.vcenters) ? data.vcenters : []).map((r) => {
           const total = r.vms == null ? null : r.vms + (r.templates || 0);   // 29회차: 인벤토리 없는 행은 null(—)
           const s = statusText(r.status, r, data);
           return (
             <tr key={r.id}>
-              <td style={{ ...WRAP_CELL, minWidth: 120 }}><b>{r.name || r.id}</b></td>
-              <td className="muted" style={{ ...WRAP_CELL, minWidth: 64 }} data-sort={versionSortKey(r.version) || '—'}>{r.version || '—'}</td>
+              <td style={{ ...WRAP_CELL, minWidth: 110 }}><b>{r.name || r.id}</b></td>
+              <td className="muted tabular" style={{ ...WRAP_NUM, minWidth: 64 }} data-sort={versionSortKey(r.version) || '—'}>{r.version ? <VerText v={r.version} /> : '—'}</td>
               <td className="right tabular" data-sort={total ?? '—'}>{n(total)}</td>
               <td className="right tabular" data-sort={r.poweredOn ?? '—'}>{n(r.poweredOn)}</td>
-              <td className="right tabular" style={{ ...WRAP_CELL, minWidth: 70 }} data-sort={r.toolsRunning ?? '—'}>{toolsCell(r.toolsRunning, r.toolsUnread)}</td>
-              <td className="right tabular" style={{ ...WRAP_CELL, minWidth: 70 }} data-sort={r.tools112 ?? '—'}>{toolsCell(r.tools112, r.toolsUnread)}</td>
+              <td className="right tabular" style={{ ...WRAP_NUM, minWidth: 70 }} data-sort={r.toolsRunning ?? '—'}>{toolsCell(r.toolsRunning, r.toolsUnread)}</td>
+              <td className="right tabular" style={{ ...WRAP_NUM, minWidth: 70 }} data-sort={r.tools112 ?? '—'}>{toolsCell(r.tools112, r.toolsUnread)}</td>
               <td className="right tabular" data-sort={r.detailed ?? '—'}><b>{n(r.detailed)}</b></td>
               <td className="right tabular" data-sort={r.detailed != null && readableOf(r) ? r.detailed / readableOf(r) : '—'}>{pct(r.detailed, readableOf(r))}</td>
               <td className="right tabular" data-sort={r.vapp ?? '—'}>{n(r.vapp)}</td>
-              <td className="right tabular" style={{ ...WRAP_CELL, minWidth: 110 }} data-sort={r.cfgRead ? r.managed : '—'}>{managedText(r.managed, r.cfgRead, readableOf(r))}</td>
-              <td style={{ ...WRAP_CELL, minWidth: 120, fontSize: 12, color: s.tone === 'amber' ? 'var(--amber)' : undefined }} className={s.tone === 'muted' ? 'muted' : ''}>{s.text}</td>
+              <td className="right tabular" style={{ ...WRAP_NUM, minWidth: 110 }} data-sort={r.cfgRead ? r.managed : '—'}>{managedText(r.managed, r.cfgRead, readableOf(r))}</td>
+              <td style={{ ...WRAP_CELL, minWidth: 110, fontSize: 12, color: s.tone === 'amber' ? 'var(--amber)' : undefined }} className={s.tone === 'muted' ? 'muted' : ''}>{s.text}</td>
             </tr>
           );
         })}
@@ -170,13 +171,13 @@ export function SampleTable({ samples, all }) {
           <tr key={`${r.prettyName}-${r.distroVersion}-${r.architecture}-${r.bitness}-${i}`}>
             <td style={{ ...WRAP_CELL, minWidth: 140 }}><b>{r.prettyName || '—'}</b>{r.appliance ? <span className="badge gray" style={{ marginLeft: 6 }} title="OVF 제품 정보가 있는 VM">어플라이언스 {n(r.appliance)}</span> : null}{r.managed ? <span className="badge gray" style={{ marginLeft: 6 }} title="vSphere 확장이 관리하는 VM(복제본 · vCLS 등)">확장 관리 {n(r.managed)}</span> : null}</td>
             <td style={{ ...WRAP_CELL, minWidth: 110 }} data-sort={distroFamilySortKey(r)}>{distroFamilyLines(r).map((t, k) => k === 0 ? <div key={k}>{t}</div> : <div key={k} className="muted" style={{ fontSize: 11.5 }}>{t}</div>)}</td>
-            <td className="tabular" style={{ ...WRAP_CELL, minWidth: 86 }} data-sort={versionSortKey(r.distroVersion)}>{r.distroVersion || '—'}</td>
+            <td className="tabular" style={{ ...WRAP_NUM, minWidth: 86 }} data-sort={versionSortKey(r.distroVersion)}>{r.distroVersion ? <VerText v={r.distroVersion} /> : '—'}</td>
             <td className="muted" style={{ ...WRAP_CELL, minWidth: 72 }} data-sort={archText(r)}>{archLines(r).map((t, k) => <div key={k}>{t}</div>)}</td>
             <td className="right tabular" data-sort={r.count}>{n(r.count)}</td>
             <td className="right tabular" data-sort={r.poweredOn}>{n(r.poweredOn)}</td>
             <td className="right tabular" data-sort={r.vcenters}>{n(r.vcenters)}</td>
             <td style={{ ...WRAP_CELL, fontSize: 12, minWidth: 130 }} className="muted">{topText(r.configOs, 3, r.configOsOmitted)}</td>
-            <td style={{ ...WRAP_CELL, fontSize: 11.5, minWidth: 130, fontFamily: 'monospace' }} className="muted">{topText(r.kernels, 2, r.kernelsOmitted)}{(r.buildNumber || []).length ? <div>빌드 {topText(r.buildNumber, 2, r.buildNumberOmitted)}</div> : null}</td>
+            <td style={{ ...WRAP_CELL, fontSize: 11.5, minWidth: 120, fontFamily: 'monospace' }} className="muted">{topText(r.kernels, 2, r.kernelsOmitted)}{(r.buildNumber || []).length ? <div>빌드 {topText(r.buildNumber, 2, r.buildNumberOmitted)}</div> : null}</td>
           </tr>
         ))}
       </tbody>
@@ -200,7 +201,7 @@ export function ApplianceTable({ data }) {
             <tr key={`${r.name}-${r.version}-${i}`}>
               <td style={{ ...WRAP_CELL, minWidth: 160 }}><b>{r.name || '—'}</b></td>
               <td style={{ ...WRAP_CELL, minWidth: 110 }}>{r.vendor || '—'}</td>
-              <td className="tabular" style={{ ...WRAP_CELL, minWidth: 70 }} data-sort={versionSortKey(r.version)}>{r.version || '—'}</td>
+              <td className="tabular" style={{ ...WRAP_NUM, minWidth: 70 }} data-sort={versionSortKey(r.version)}>{r.version ? <VerText v={r.version} /> : '—'}</td>
               <td className="right tabular" data-sort={r.count}>{n(r.count)}</td>
               <td className="muted" style={{ ...WRAP_CELL, fontSize: 12, minWidth: 200 }}>{applianceOsText(r)}</td>
             </tr>

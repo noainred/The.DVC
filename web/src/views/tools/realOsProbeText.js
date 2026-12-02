@@ -370,6 +370,20 @@ export function distroFamilySortKey(r) {
  *  수 칸(오른쪽 정렬)은 줄을 바꾸지 않는다 — 예산은 다섯 자리 수로 잡는다. 예산 · 시험은 web/src/views/tools/realOsTableFit.test.jsx. */
 export const WRAP_CELL = Object.freeze({ whiteSpace: 'normal', wordBreak: 'keep-all', overflowWrap: 'anywhere' });
 export const WRAP_HEAD = Object.freeze({ whiteSpace: 'normal', wordBreak: 'keep-all' });
+/** WRAP_NUM — 판 · 버전 · 수가 섞인 글(‘11,000 (못 읽음 123)’ · ‘읽은 12,000대 중 345’) 칸. 낱말(공백 · 점 뒤 <wbr>) 사이에서만 줄을 바꾸고
+ *  낱말 가운데서는 끊지 않는다(반증 2회차: anywhere 로 두었더니 판 ‘8.0.3.00300’ 이 ‘8.0.3.0030’ ⏎ ‘0’ 으로 갈려 다른 판으로 읽혔다).
+ *  break-word 는 최소 내용 폭에 들어가지 않으므로 칸의 최소 폭 = max(minWidth, 가장 긴 마디) — 판은 점마다 마디를 끊어(VerText) 마디가 짧다. */
+export const WRAP_NUM = Object.freeze({ whiteSpace: 'normal', wordBreak: 'keep-all', overflowWrap: 'break-word' });
+
+/** 판 · 버전 글자를 점 뒤에서 마디로 — 이으면 원문. 글자가 아니거나 비었으면 []. */
+export function versionChunks(v) {
+  if (typeof v !== 'string' || !v) return [];
+  const out = [];
+  let at = 0;
+  for (let i = 0; i < v.length; i++) if (v[i] === '.' && i + 1 < v.length) { out.push(v.slice(at, i + 1)); at = i + 1; }
+  out.push(v.slice(at));
+  return out;
+}
 
 /** 기한 글자를 날짜 조각과 나머지로 — 날짜(YYYY-MM-DD)는 줄을 바꾸지 않게 따로 감싼다(하이픈에서 '2034-' · '05-31' 로 쪼개지지 않게).
  *  [{ t, date }] · 조각을 이으면 원문과 같다. */

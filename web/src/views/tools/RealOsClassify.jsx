@@ -7,8 +7,9 @@ import { STable } from '../../components/STable.jsx';
 import { Card } from './shared.jsx';
 import {
   n, versionSortKey, topText, lifeBadges, lifeDateParts, lifeSortKey, configDiffText, DIM_TEXT, dimValueText, missRateText, gradeText, sumOrNull, GRADE_NOTE,
-  WRAP_CELL, WRAP_HEAD, dateRuns,
+  WRAP_CELL, WRAP_HEAD, WRAP_NUM,
 } from './realOsProbeText.js';
+import { VerText, DateText } from './realOsCells.jsx';
 
 const DIM_ORDER = ['vcenter', 'esxi', 'tools', 'hw', 'configFamily'];
 const DIM_VIEW = 10;
@@ -119,7 +120,7 @@ export function ClassifyResult({ data }) {
             return (
               <tr key={`${k.kind}-${v.version ?? ''}`}>
                 <td style={{ ...WRAP_CELL, minWidth: 110 }}><b>{k.name}</b></td>
-                <td className="tabular" style={{ ...WRAP_CELL, minWidth: 76 }} data-sort={versionSortKey(v.version ?? '')}>{v.version ?? <span className="muted">버전 모름</span>}</td>
+                <td className="tabular" style={{ ...WRAP_NUM, minWidth: 76 }} data-sort={versionSortKey(v.version ?? '')}>{v.version != null ? <VerText v={v.version} /> : <span className="muted">버전 모름</span>}</td>
                 <td className="right tabular" data-sort={v.count}>{n(v.count)}</td>
                 <td className="right tabular" data-sort={v.poweredOn}>{n(v.poweredOn)}</td>
                 <td className="right tabular" data-sort={v.appliance}>{v.appliance ? n(v.appliance) : <span className="muted">0</span>}</td>
@@ -128,16 +129,16 @@ export function ClassifyResult({ data }) {
                   {!badges.length && <span className="muted">— 전부 어플라이언스</span>}
                 </td>
                 <td style={{ ...WRAP_CELL, minWidth: 150, fontSize: 12 }} data-sort={lifeSortKey(v)}>
-                  {/* v3.63.1: 조각 통째 nowrap 이던 것을 날짜만 nowrap 으로 — 'Legacy 애드온(유료) 2039-05-31' 한 조각(약 190px)이 칸 최소 폭을 정해 표가 넘쳤다. 날짜는 하이픈에서 쪼개지지 않는다. */}
-                  {lifeDateParts(v).map((p, i) => <React.Fragment key={i}>{i > 0 ? ' · ' : ''}{dateRuns(p).map((x, j) => x.date ? <span key={j} style={{ whiteSpace: 'nowrap' }}>{x.t}</span> : <React.Fragment key={j}>{x.t}</React.Fragment>)}</React.Fragment>)}
+                  {/* v3.63.1: 조각 통째 nowrap 이던 것을 날짜만 nowrap 으로(DateText) — 'Legacy 애드온(유료) 2039-05-31' 한 조각(약 190px)이 칸 최소 폭을 정해 표가 넘쳤다. 아래 설명 줄의 날짜도 같다(반증 2회차: '2027-12-' ⏎ '31'). */}
+                  {lifeDateParts(v).map((p, i) => <React.Fragment key={i}>{i > 0 ? ' · ' : ''}<DateText text={p} /></React.Fragment>)}
                   {!lifeDateParts(v).length && '—'}
                   {(v.notes || []).map((x, i) => (
-                    <div key={i} className="muted" style={{ fontSize: 11.5 }}>{(v.notes || []).length > 1 || x.count !== sumOrNull(...Object.values(v.status || {})) ? `${n(x.count)}대 — ` : ''}{x.note}</div>
+                    <div key={i} className="muted" style={{ fontSize: 11.5 }}>{(v.notes || []).length > 1 || x.count !== sumOrNull(...Object.values(v.status || {})) ? `${n(x.count)}대 — ` : ''}<DateText text={x.note} /></div>
                   ))}
                   {v.notesOmitted > 0 && <div className="muted" style={{ fontSize: 11 }}>설명 {n(v.notesOmitted)}가지 더(상한)</div>}
                   {gradeText(v.grade) && <div className="muted" style={{ fontSize: 11 }}>{gradeText(v.grade)}</div>}
                 </td>
-                <td className="right tabular" style={{ ...WRAP_CELL, minWidth: 70 }} data-sort={v.configDiff ?? '—'}>{configDiffText(v)}</td>
+                <td className="right tabular" style={{ ...WRAP_NUM, minWidth: 70 }} data-sort={v.configDiff ?? '—'}>{configDiffText(v)}</td>
                 <td style={{ ...WRAP_CELL, fontSize: 11.5, minWidth: 110 }} className="muted">
                   {topText(v.points, 3, v.pointsOmitted)}
                   {(v.editions || []).length > 0 && <div>에디션 {topText(v.editions, 2, v.editionsOmitted)}</div>}
@@ -167,7 +168,7 @@ export function ClassifyResult({ data }) {
               {c.unclassified.map((u, i) => (
                 <tr key={`${u.name}-${u.version ?? ''}-${i}`}>
                   <td style={{ ...WRAP_CELL, minWidth: 150 }}><b>{u.name}</b></td>
-                  <td className="tabular" style={{ ...WRAP_CELL, minWidth: 76 }} data-sort={versionSortKey(u.version ?? '')}>{u.version ?? '—'}</td>
+                  <td className="tabular" style={{ ...WRAP_NUM, minWidth: 76 }} data-sort={versionSortKey(u.version ?? '')}>{u.version != null && u.version !== '' ? <VerText v={u.version} /> : '—'}</td>
                   <td style={{ ...WRAP_CELL, minWidth: 180 }} className="muted">{topText(u.reported, 3, u.reportedOmitted)}</td>
                   <td className="right tabular" data-sort={u.count}>{n(u.count)}</td>
                   <td className="right tabular" data-sort={u.poweredOn}>{n(u.poweredOn)}</td>

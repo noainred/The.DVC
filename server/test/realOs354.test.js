@@ -585,7 +585,8 @@ test('R3 화면 — vCenter 를 법인이라 부르지 않는다 · 50행 절단
   const jsx = fs.readFileSync(new URL('../../web/src/views/tools/RealOsProbe.jsx', import.meta.url), 'utf8');
   assert.equal(/법인별 수집 현황|<th className="right">법인<\/th>/.test(jsx), false);
   assert.match(jsx, /vCenter별 수집 현황/);
-  assert.match(jsx, /limit=\{allSamples \? 0 : SAMPLE_VIEW\}/); assert.match(jsx, /모두 보기/);
+  // v3.63.1: 표를 SampleTable 로 떼어 냈다 — 펼침 상태를 넘기고 표가 SAMPLE_VIEW 로 자른다(그려서 보는 시험은 web realOsTableFit.test.jsx)
+  assert.match(jsx, /<SampleTable samples=\{data\.samples\} all=\{allSamples\} \/>/); assert.match(jsx, /limit=\{all \? 0 : SAMPLE_VIEW\}/); assert.match(jsx, /모두 보기/);
   assert.equal(/종류 · 버전 · 개수만 있습니다/.test(jsx), false, '파일에 vCenter 이름 · 오류 문구도 있다');
   assert.match(jsx, /수집 상태와 오류 문구/);
   assert.equal(pct(5849, 5850), '>99%'); assert.equal(pct(1, 5850), '<1%'); assert.equal(pct(0, 5850), '0%'); assert.equal(pct(5850, 5850), '100%'); assert.equal(pct(1, 2), '50%');
@@ -960,7 +961,7 @@ test('R11 쉬는 상태를 정상 톤으로 덮지 않는다 · 끄면 쉼도 �
   await refreshVmCfg(fakeClient(), 'vcQ', ['vm-1'], { now: NOW, settings: { ...SET, vmOsScan: false } });
   assert.equal(statusOf('vcQ').osBackoffUntil, 0, '끄면 경로 오류 쉼도 지운다 — 다시 켜면 바로 묻는다');
   const jsx = fs.readFileSync(new URL('../../web/src/views/tools/RealOsProbe.jsx', import.meta.url), 'utf8');
-  assert.match(jsx, /VM · 템플릿<\/th>/);
+  assert.match(jsx, /VM ·<br \/>템플릿<\/th>/);   // v3.63.1: 정렬 머리글은 줄 자리를 <br /> 로 정한다(화살표가 혼자 떨어지지 않게)
 });
 
 /* ---------------------------- 점검 12회차 — os 예산 재설계(cfg → dev → os · 같은 시한 규칙) ---------------------------- */
@@ -1380,7 +1381,7 @@ test('R22 판을 못 읽은 vCenter(수집기 자리표시 unknown)는 판 null 
   assert.deepEqual([R.version, R.build], [null, null]);
   assert.deepEqual([S.version, S.build], ['8.0.3', '24322831']);
   const src = fs.readFileSync(new URL('../../web/src/views/tools/RealOsProbe.jsx', import.meta.url), 'utf8');
-  assert.match(src, /data-sort=\{versionSortKey\(r\.version\) \|\| '—'\}>\{r\.version \|\| '—'\}/);
+  assert.match(src, /data-sort=\{versionSortKey\(r\.version\) \|\| '—'\}>\{r\.version \? <VerText v=\{r\.version\} \/> : '—'\}/);   // v3.63.1: 판은 점 뒤에서만 줄바꿈(VerText)
 });
 
 /* ------------------------------ 점검 23회차 ------------------------------ */
