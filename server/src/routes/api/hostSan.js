@@ -13,7 +13,7 @@ import { requirePerm, toolActorOf } from '../../auth/auth.js';
 import { inUserScope, inUserWriteScope, scopedVcenterIds } from '../../auth/scope.js';
 import { shortOf as cvpShortOf } from '../../cvp/portmap.js';   // v3.53 반증 F9 — IP 이름은 통째로
 import { maskErrText, maskMacText } from './cvp.js';
-import { macKeyIndex, maskDeviceKeys } from '../../cvp/keyMask.js';   // v3.65 MAC 모양 장비 키 가림(CVP 화면과 같은 판정)
+import { maskDeviceKeys } from '../../cvp/keyMask.js';   // v3.65 MAC 가림(CVP 화면과 같은 판정)
 import { hostFlowOut, FLOW_SHOWN_STATES, staleMsOf } from '../../sanswitch/flowView.js';
 import { listFlows, SHOW_EVERY_MS as FLOW_SHOW_EVERY_MS } from '../../sanswitch/flowJobs.js';
 import { loadSettings as loadCvpSettings } from '../../cvp/settings.js';
@@ -105,9 +105,8 @@ async function locateNow(servers, macs) {
   return { direct, queued };
 }
 
-const KEY_IDX_DOWN = { ok: false, reason: '장비 키 가림 색인을 만들지 못했습니다 — 잠시 뒤 다시 시도하세요.' };
-/** v3.65: idx 가 있으면(비관리자) MAC 모양 장비 키를 가려 보낸다 — 관리자는 idx = null(원문). */
-function sendKeyMasked(res, idx, body) { return res.json(idx?.size ? maskDeviceKeys(body, idx) : body); }
+/** v3.65: 비관리자 판본은 CVP 화면과 같은 MAC 가림(장비 키 토큰 · 이름 없는 장비 · MAC 모양 글자) — 관리자는 원문. */
+function sendKeyMasked(res, admin, body) { return res.json(admin ? body : maskDeviceKeys(body)); }
 
 /** 범위 계정의 법인 제한 — 전체 범위면 null(제한 없음), 범위 계정이면 그 호스트 vCenter 의 법인 id('' 이면 '법인 미지정' = 아무것도 못 본다). */
 function corpLimitOf(req, snap, host) {
@@ -380,11 +379,9 @@ export function registerHostSan(api) {
       return typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, typeof x === 'string' ? mkS(x) : x])) : v;
     };
     if (!admin) events = events.map((e) => ({ ...e, title: mkS(e.title), desc: mkS(e.desc) }));
-    // v3.65: 비관리자 — 스위치 장비 키가 MAC(시리얼 없는 장비)이면 CVP 화면과 같은 가림(cvp/keyMask.js — 키 칸 토큰 · 이름 칸 '(이름 없는 장비)').
-    //   토큰은 CVP 라우트 공통 처리가 원래 키로 되돌리므로 '장비 상세' 연결은 그대로 열린다. 색인을 못 만들면 가릴 키를 모르니 보내지 않는다(503).
-    let keyIdx = null;
-    if (!admin) { try { keyIdx = await macKeyIndex(); } catch { return res.status(503).json(KEY_IDX_DOWN); } }
-    sendKeyMasked(res.set('Cache-Control', 'no-store'), keyIdx, {
+    // v3.65: 비관리자 — 스위치 장비 키가 MAC(시리얼 없는 장비)이면 CVP 화면과 같은 가림(cvp/keyMask.js — 키 칸 토큰 · 이름 없는 장비 · MAC 모양 글자).
+    //   토큰은 CVP 라우트 공통 처리가 원래 키로 되돌리므로 '장비 상세' 연결은 그대로 열린다.
+    sendKeyMasked(res.set('Cache-Control', 'no-store'), admin, {
       ok: true, host: { id: h.id, name: h.name, vcenterId: h.vcenterId },
       // v3.47(5회차 수정 검토 V4): 포트 설명(desc)에도 남의 MAC 가림(mkS) — 근거(evidence)만 가리면 같은 행 설명에 그 MAC 이 원문으로 남았다
       uplinks: m.uplinks.map((u) => ({ cvpId: u.cvpId, agent: u.agent, key: u.key, hostname: u.hostname, port: u.port, desc: admin ? (u.desc ?? '') : mkS(u.desc ?? ''), nic: u.nic, basis: u.basis, basisLabel: BASIS_LABEL[u.basis] || null,
@@ -495,9 +492,7 @@ export function registerHostSan(api) {
       return { label: n.label, mac: admin ? n.mac : null, verdict, ...(note ? { note } : {}), askedAt: meta?.at ?? null, ...(edgeAheadMs ? { edgeClockAheadMs: edgeAheadMs } : {}), reason: admin ? mask(meta?.reason || null) : maskMacText(mask(meta?.reason || null)),
         locations: locs.slice(0, 4).map((r) => ({ cvpId: r.cvpId, hostname: r.hostname || r.key, port: r.port, vlan: r.vlan, learnedAt: r.learnedAt, macType: r.macType })) };
     });
-    let keyIdx = null;
-    if (!admin) { try { keyIdx = await macKeyIndex(); } catch { return res.status(503).json(KEY_IDX_DOWN); } }
-    sendKeyMasked(res.set('Cache-Control', 'no-store'), keyIdx, { ok: true, vm: { id: v.id, name: v.name, host: v.host }, hostKnown: !!host, hostPortsKnown: hostUp.length > 0, hostNicsKnown: knownNics.size, hostNicsUp: upNics, rows,
+    sendKeyMasked(res.set('Cache-Control', 'no-store'), admin, { ok: true, vm: { id: v.id, name: v.name, host: v.host }, hostKnown: !!host, hostPortsKnown: hostUp.length > 0, hostNicsKnown: knownNics.size, hostNicsUp: upNics, rows,
       ...(er.unavailable ? { unavailable: true } : {}), servers: servers.length, pending: servers.some((sv) => pendingEndpointRequest(sv.id)), canLocate: canLocate(req),
       scan: cvpEndpointScanOn(), partsEveryMs: PARTS_EVERY_MS, ...(admin ? {} : { macHidden: true }) });
   });

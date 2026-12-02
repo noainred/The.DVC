@@ -19,7 +19,6 @@
  *   ts 단독 인덱스 · COUNT(*) 는 짧게 캐시하고 캐시임을 밝힌다(countsAt).
  */
 import fs from 'node:fs';
-import { isMacString } from '../util/macShape.js';
 import crypto from 'node:crypto';   // v2.924(B-②): L2 내용 해시
 import zlib from 'node:zlib';       // v3.38 작업 전후 비교 스냅샷(장비마다 gzip JSON)
 import { createYielder } from '../util/timeSlice.js';
@@ -289,30 +288,6 @@ async function openInner() {
  *  - cvp_snap · cvp_snap_dev  작업 전후 비교 스냅샷(중앙 DB 복사 — 장비 접속 0). 장비마다 gzip JSON 한 행.
  *  - cvp_kv         작은 표지(백필 완료 등).
  */
-async function backfillMacKeysV2(conn) {
-  if (conn.prepare("SELECT v FROM cvp_kv WHERE k='mac_key_seen_v2'").get()) return;
-  const CH = 2000; let n = 0;
-  for (const [sql, pick] of [
-    ['SELECT rowid AS r, agent AS a, devices_json AS v FROM cvp_event WHERE rowid > ? ORDER BY rowid LIMIT ?', (v) => { try { const x = JSON.parse(v || '[]'); return Array.isArray(x) ? x : []; } catch { return []; } }],
-    ['SELECT rowid AS r, agent AS a, device AS v FROM ep_loc WHERE rowid > ? ORDER BY rowid LIMIT ?', (v) => [v]],
-  ]) {
-    let last = 0;
-    for (;;) {
-      let rows;
-      try { rows = conn.prepare(sql).all(last, CH); } catch { break; }   // 표 없음
-      if (!rows.length) break;
-      // 조각 안에서 엣지별로 모아 한 번씩(중복 · 아는 키는 noteMacKeys 가 메모리에서 거른다 — 반증 2차 S1)
-      const byAgent = new Map();
-      for (const r of rows) { last = r.r; let a = byAgent.get(r.a); if (!a) byAgent.set(r.a, a = []); for (const x of pick(r.v)) a.push(x); }
-      conn.exec('BEGIN');
-      try { for (const [a, ids] of byAgent) n += noteMacKeys(conn, a, 'ref', ids, null); conn.exec('COMMIT'); } catch (e) { macSeenReset(conn); try { conn.exec('ROLLBACK'); } catch { /* */ } throw e; }
-      if (rows.length < CH) break;
-      await new Promise((r) => { setImmediate(r); });
-    }
-  }
-  conn.prepare("INSERT OR REPLACE INTO cvp_kv (k, v) VALUES ('mac_key_seen_v2', ?)").run(String(n));
-}
-
 function addNetTables(conn) {
   conn.exec(`CREATE TABLE IF NOT EXISTS port_lastlink (
       agent TEXT NOT NULL, cvp_id TEXT NOT NULL, device_key TEXT NOT NULL, port TEXT NOT NULL, day INTEGER NOT NULL,
@@ -343,34 +318,10 @@ function addNetTables(conn) {
     CREATE TABLE IF NOT EXISTS cvp_snap_dev (
       snap_id INTEGER NOT NULL, agent TEXT NOT NULL, cvp_id TEXT NOT NULL, device_key TEXT NOT NULL, body BLOB NOT NULL,
       PRIMARY KEY (snap_id, agent, cvp_id, device_key));
-    CREATE TABLE IF NOT EXISTS cvp_kv (k TEXT PRIMARY KEY, v TEXT);
-    CREATE TABLE IF NOT EXISTS mac_key_seen (agent TEXT NOT NULL, device_key TEXT NOT NULL, src TEXT NOT NULL, at INTEGER, PRIMARY KEY (agent, src, device_key));`);
-  // v3.65: 한 번이라도 본 MAC 모양 장비 키(시리얼 없는 장비) — 비관리자 가림 색인(cvp/keyMask.js)의 원천. 장비 목록에서 지워진 장비의 키도 옛 장애 · 이벤트 ·
-  //   스냅샷 · 포트 기록에 남으므로 '지금 있는 장비' 만으로 색인을 만들면 그 키가 가려지지 않는다. 출처(src)를 나눈다: 'dev' = 장비 목록 · 장비 키로 묶인 표,
-  //   'ref' = 이벤트 devices · 위치 결과 device(장비 목록 밖에서 온 ID). **엣지(agent) · 출처마다 상한**(MAC_SEEN_CAP — 반증 2차 S2: 상한이 없고 색인이 앞 5만 개만
-  //   읽어 오염된 엣지가 가짜 ID 로 진짜 키를 밀어냈다) — 한 엣지는 자기 몫만 채운다. 상한이 있으니 색인은 표 전부를 읽는다.
-  //   처음 한 번은 장비 · 포트 최신 · 장애 · L2 · 스냅샷 · 링크 이력 표의 키를 거둔다(cvp_kv 표지 — 큰 표본 표 port_sample · port_daily 는 훑지 않는다).
-  try {
-    if (!conn.prepare("SELECT v FROM cvp_kv WHERE k='mac_key_seen_v1'").get()) {
-      const byAgent = new Map();
-      for (const t of ['device_latest', 'port_latest', 'cvp_fault_state', 'cvp_fault_event', 'l2_meta', 'cvp_snap_dev', 'dev_linkhist']) {
-        try {
-          for (const r of conn.prepare(`SELECT DISTINCT agent AS a, device_key AS k FROM ${t}`).all()) {
-            if (!isMacString(r.k)) continue;
-            let set = byAgent.get(r.a); if (!set) byAgent.set(r.a, set = new Set());
-            set.add(r.k);
-          }
-        } catch { /* 표 없음 — 다음 */ }
-      }
-      let n = 0;
-      conn.exec('BEGIN');
-      try { for (const [a, set] of byAgent) n += noteMacKeys(conn, a, 'dev', set, null); conn.prepare("INSERT OR REPLACE INTO cvp_kv (k, v) VALUES ('mac_key_seen_v1', ?)").run(String(n)); conn.exec('COMMIT'); }
-      catch (e) { macSeenReset(conn); try { conn.exec('ROLLBACK'); } catch { /* */ } throw e; }
-    }
-  } catch (e) { console.warn(`[cvp-db] MAC 키 기록 표 처음 채우기 실패(지금 장비 · 앞으로 쓰는 장비는 가린다): ${e.message}`); }
-  // v3.65 반증 R4: 이벤트 본문(devices JSON) · 위치 결과(ep_loc.device)에만 남은 MAC 장비 ID 도 처음 한 번 거둔다 — 행이 많을 수 있어 열기를 막지 않게
-  //   다음 틱부터 조각(2천 행)으로 나눠 읽는다(cvp_kv mac_key_seen_v2 — 다 거둔 뒤 표지). 그 사이 가림 색인은 v1 까지의 키로 돈다.
-  setImmediate(() => { backfillMacKeysV2(conn).catch((e) => console.warn(`[cvp-db] MAC 키 기록 표 이벤트 · 위치 거두기 실패: ${e.message}`)); });
+    CREATE TABLE IF NOT EXISTS cvp_kv (k TEXT PRIMARY KEY, v TEXT);`);
+  // v3.65 개발 중(브랜치 판 2096c3b7b ~ c0102541f)에만 만든 MAC 키 기록 표 — 반증 3차 뒤 색인 없이 모양으로 가리는 구조로 바꿔 쓰지 않는다(cvp/keyMask.js 머리말).
+  //   그 판을 돌린 DB 에 남은 표 · 표지를 지운다(남겨 둬도 쓰지 않지만 옛 구조가 다음 판의 새 표와 이름이 겹치지 않게 — 반증 3차 T1).
+  try { conn.exec("DROP TABLE IF EXISTS mac_key_seen; DELETE FROM cvp_kv WHERE k IN ('mac_key_seen_v1', 'mac_key_seen_v2')"); } catch { /* best effort */ }
   // v3.47 개발 중 만든 port_firstseen(seed 열 없음)을 맞춘다 — 릴리스된 판에는 없던 표라 빈 열 추가만.
   try { if (!conn.prepare('PRAGMA table_info(port_firstseen)').all().some((c) => c.name === 'seed')) conn.exec('ALTER TABLE port_firstseen ADD COLUMN seed INTEGER NOT NULL DEFAULT 0'); } catch { /* 표가 없으면 위 CREATE 가 만든다 */ }
 }
@@ -480,62 +431,6 @@ export const sampleWorthy = (p) => !!p && p.oper === 'up' && ['inBps', 'outBps',
  *   delPortsOld 는 같은 트랜잭션 안에 남으므로 재전송 이중 계수 방지는 그대로다.
  */
 export const SAVE_TXN_DEVICES = 30;
-// v3.65: MAC 모양 장비 키가 쓰이거나 장비가 지워지면 세대를 올린다 — cvp/keyMask.js 의 가림 색인이 30초 기억을 기다리지 않고 다시 만든다
-//   (새 '키 = MAC' 장비가 생긴 직후 비관리자 응답에 원문이 실리는 틈을 없앤다).
-let _macKeyGen = 0;
-export const macKeyGen = () => _macKeyGen;
-/**
- * v3.65: MAC 키 기록(mac_key_seen) — 판정 · 쓰기는 이 함수 하나. 저장 경로(saveDevices 'dev' · saveEvents · saveEndpoints 'ref' — 반증 R4)와 처음 채우기가 부른다.
- *   트랜잭션 안에서 부를 것. 반증 2차 S1(재현 — 이벤트 2천 × 장비 32 저장이 0.7초 동기): 문장은 연결마다 한 번 준비 · 호출 안 중복 제거 ·
- *   **이미 아는 키는 메모리 집합으로 건너뛴다**(쓰기 0) · 새 키가 있을 때만 세대를 올린다. 반증 2차 S2: 엣지 · 출처마다 상한(MAC_SEEN_CAP) —
- *   'dev' 는 가득 차면 가장 먼저 넣은 것을 밀어낸다(장비 목록이 정한 새 장비가 우선 · 지금 장비는 device_latest 에서도 읽는다),
- *   'ref'(장비 목록 밖 ID — 엣지가 보낸 이벤트)는 가득 차면 더 받지 않는다(가짜 ID 가 진짜 키를 밀어내지 못하게 · 한 번 경고).
- * @returns {number} 새로 기록한 키 수
- */
-export const MAC_SEEN_CAP = Object.freeze({ dev: 2000, ref: 1000 });
-const _macSeenByConn = new WeakMap();   // conn → { sets: Map(`agent\0src` → Set), st, warned: Set }
-function macSeenOf(conn) {
-  let m = _macSeenByConn.get(conn);
-  if (m) return m;
-  m = { sets: new Map(), warned: new Set(), st: {
-    ins: conn.prepare('INSERT OR IGNORE INTO mac_key_seen (agent, device_key, src, at) VALUES (?, ?, ?, ?)'),
-    oldest: conn.prepare('SELECT device_key AS k FROM mac_key_seen WHERE agent=? AND src=? ORDER BY COALESCE(at, 0), rowid LIMIT 1'),
-    del: conn.prepare('DELETE FROM mac_key_seen WHERE agent=? AND src=? AND device_key=?'),
-  } };
-  for (const r of conn.prepare('SELECT agent AS a, src AS s, device_key AS k FROM mac_key_seen').all()) {
-    const key = `${r.a}\u0000${r.s}`; let set = m.sets.get(key); if (!set) m.sets.set(key, set = new Set()); set.add(r.k);
-  }
-  _macSeenByConn.set(conn, m);
-  return m;
-}
-/** 되돌린 트랜잭션 뒤 — 메모리 집합에 들어갔지만 표에는 없는 키가 생기므로 집합을 버린다(다음 기록이 표에서 다시 읽는다 · resetLinkDayMemo 와 같은 규칙). */
-function macSeenReset(conn) { _macSeenByConn.delete(conn); }
-function noteMacKeys(conn, agent, src, ids, ts = null) {
-  const m = macSeenOf(conn);
-  const a = String(agent ?? '');
-  const bk = `${a}\u0000${src}`;
-  let set = m.sets.get(bk); if (!set) m.sets.set(bk, set = new Set());
-  const cap = MAC_SEEN_CAP[src] || 0;
-  const call = new Set(); let added = 0;
-  for (const id of ids) {
-    const k = typeof id === 'string' ? id.trim().slice(0, 128) : '';
-    if (!k || call.has(k) || set.has(k)) continue;
-    call.add(k);
-    if (!isMacString(k)) continue;
-    if (set.size >= cap) {
-      if (src !== 'dev') {
-        if (!m.warned.has(bk)) { m.warned.add(bk); console.warn(`[cvp-db] MAC 키 기록 표 — 엣지 '${a || '중앙 직접'}' 의 장비 목록 밖 ID 가 상한 ${cap}개에 닿아 더 받지 않습니다(그 뒤 ID 는 가림 색인에 없을 수 있습니다)`); }
-        break;
-      }
-      const old = m.st.oldest.get(a, src);
-      if (old) { m.st.del.run(a, src, old.k); set.delete(old.k); }
-    }
-    m.st.ins.run(a, k, src, ts == null ? null : (Math.trunc(Number(ts)) || null));
-    set.add(k); added++;
-  }
-  if (added) _macKeyGen++;
-  return added;
-}
 export async function saveDevices({ agent = LOCAL_AGENT, cvpId, devices = [], samples = false, txnDevices = SAVE_TXN_DEVICES }) {
   const db = await open();
   if (!db) return { devices: 0, ports: 0, samples: 0, duplicates: 0, unavailable: true };
@@ -557,7 +452,6 @@ export async function saveDevices({ agent = LOCAL_AGENT, cvpId, devices = [], sa
         const olderRecord = prevTs != null && ts <= prevTs;
         const partsAt = d.parts === undefined ? null : (numOrNull(d.partsAt) ?? ts);
         const extra = d.partsMissingKinds || d.cvpVersion ? { partsMissingKinds: Array.isArray(d.partsMissingKinds) ? d.partsMissingKinds.slice(0, 8) : undefined } : null;
-        if (isMacString(key)) noteMacKeys(conn, agent, 'dev', [key], ts);   // v3.65 — 아는 키는 메모리에서 건너뛴다(쓰기 0)
         st.upDevice.run(agent, cvpId, key, ts, txt(d.hostname), txt(d.model), txt(d.serial), txt(d.mgmtIp, 64), txt(d.eosVersion, 64),
           boolInt(d.streaming), txt(d.telemetry, 32), d.parts === undefined ? null : jsonOrNull(d.parts), partsAt,
           jsonOrNull(d.bgp), Array.isArray(d.ports) ? 1 : 0, jsonOrNull(extra),
@@ -608,7 +502,7 @@ export async function saveDevices({ agent = LOCAL_AGENT, cvpId, devices = [], sa
         }
       }
       conn.exec('COMMIT');
-    } catch (e) { resetLinkDayMemo(); macSeenReset(conn); try { conn.exec('ROLLBACK'); } catch { /* */ } throw e; }
+    } catch (e) { resetLinkDayMemo(); try { conn.exec('ROLLBACK'); } catch { /* */ } throw e; }
   }
   if (nd || ns) _counts = null;
   return { devices: nd, ports: np, samples: ns, duplicates: dup, ...(stalePorts ? { stalePorts } : {}) };
@@ -799,7 +693,7 @@ export async function pruneDevices(agent, keepByCvp = {}, { cvpIds = null } = {}
       const keep = new Set(cvpIds.map(String));
       const have = db.conn.prepare('SELECT DISTINCT cvp_id AS c FROM device_latest WHERE agent=?').all(agent).map((r) => r.c);
       for (const c of have) if (!keep.has(c)) {
-        removed += Number(db.conn.prepare('DELETE FROM device_latest WHERE agent=? AND cvp_id=?').run(agent, c).changes); _macKeyGen++;
+        removed += Number(db.conn.prepare('DELETE FROM device_latest WHERE agent=? AND cvp_id=?').run(agent, c).changes);
         db.conn.prepare('DELETE FROM port_latest WHERE agent=? AND cvp_id=?').run(agent, c);
         db.conn.prepare('DELETE FROM port_lastlink WHERE agent=? AND cvp_id=?').run(agent, c);   // v3.38 최신 표(장비 수 × 포트)
         db.conn.prepare('DELETE FROM dev_linkhist WHERE agent=? AND cvp_id=?').run(agent, c);
@@ -812,7 +706,7 @@ export async function pruneDevices(agent, keepByCvp = {}, { cvpIds = null } = {}
       const keep = new Set(keys.map(String));
       const have = db.conn.prepare('SELECT device_key AS k FROM device_latest WHERE agent=? AND cvp_id=?').all(agent, cvpId).map((r) => r.k);
       for (const k of have) if (!keep.has(k)) {
-        removed += Number(db.conn.prepare('DELETE FROM device_latest WHERE agent=? AND cvp_id=? AND device_key=?').run(agent, cvpId, k).changes); _macKeyGen++;
+        removed += Number(db.conn.prepare('DELETE FROM device_latest WHERE agent=? AND cvp_id=? AND device_key=?').run(agent, cvpId, k).changes);
         db.conn.prepare('DELETE FROM port_latest WHERE agent=? AND cvp_id=? AND device_key=?').run(agent, cvpId, k);
         db.conn.prepare('DELETE FROM port_lastlink WHERE agent=? AND cvp_id=? AND device_key=?').run(agent, cvpId, k);   // v3.38
         db.conn.prepare('DELETE FROM dev_linkhist WHERE agent=? AND cvp_id=? AND device_key=?').run(agent, cvpId, k);
@@ -1178,17 +1072,6 @@ export async function lagMembers() {
     .map((r) => ({ agent: r.agent, cvpId: r.cvp_id, key: r.device_key, port: r.port, lag: r.lag })) };
 }
 
-/** 장비 키가 MAC 모양일 수 있는 장비(키 · 이름 — 시리얼 없는 장비는 키 = 시스템 MAC). 호출부(cvp/keyMask.js)가 MAC 모양만 고른다(v3.65). */
-export async function deviceKeyNames({ limit = 50_000 } = {}) {
-  const db = await open();
-  if (!db) return { rows: [], unavailable: true };
-  // v3.65: 지금 장비 + 한 번이라도 본 MAC 키(mac_key_seen — 지워진 장비의 키도 옛 기록에 남는다)
-  const rows = db.conn.prepare('SELECT device_key, hostname FROM device_latest LIMIT ?').all(limit).map((r) => ({ key: r.device_key, hostname: r.hostname || '' }));
-  // 표 전부(LIMIT 없음 — 엣지 · 출처마다 상한이 있어 크기가 정해져 있다 · 반증 2차 S2: 앞 5만 개만 읽어 진짜 키가 밀려났다)
-  for (const r of db.conn.prepare('SELECT DISTINCT device_key FROM mac_key_seen').all()) rows.push({ key: r.device_key, hostname: '' });
-  return { rows };
-}
-
 /** (agent, cvpId) 장비 키 집합 — 중앙이 엣지가 장비 레코드로 보고한 장비의 부속 자료(L3)만 받을 때(v3.62 점검 반영 — 보안 F6). null = DB 못 엶. */
 export async function deviceKeySet(agent, cvpId) {
   const db = await open();
@@ -1500,11 +1383,10 @@ export async function saveEvents(agent, cvpId, events = [], { now = Date.now() }
       if (!key || ts == null) continue;
       db.st.upEvent.run(agent, cvpId, key, ts, txt(e.severity, 16) || 'unknown', txt(e.title, 256), txt(e.desc, 1000), txt(e.type, 128),
         jsonOrNull(Array.isArray(e.devices) ? e.devices.slice(0, 32) : []), boolInt(e.ack), numOrNull(e.updatedAt), e.deleted ? 1 : 0, now);
-      if (Array.isArray(e.devices)) noteMacKeys(db.conn, agent, 'ref', e.devices.slice(0, 32), ts);   // v3.65 반증 R4 · 2차 S1 S2(아는 키 건너뜀 · 엣지별 상한)
       n++;
     }
     db.conn.exec('COMMIT');
-  } catch (err) { macSeenReset(db.conn); try { db.conn.exec('ROLLBACK'); } catch { /* */ } throw err; }
+  } catch (err) { try { db.conn.exec('ROLLBACK'); } catch { /* */ } throw err; }
   return { saved: n, ...(Array.isArray(events) && events.length > EVENT_SAVE_MAX ? { capped: events.length - EVENT_SAVE_MAX } : {}) };
 }
 
@@ -1960,7 +1842,6 @@ export async function saveEndpoints(agent, cvpId, results = []) {
         for (const l of (Array.isArray(r.locations) ? r.locations : []).slice(0, EP_LOC_MAX)) {
           if (!l?.device || !l?.port) continue;
           const vl = Number.isInteger(l.vlan) && l.vlan >= 0 && l.vlan <= 4095 ? l.vlan : -1;
-          noteMacKeys(c, a, 'ref', [String(l.device).slice(0, 64)]);   // v3.65 반증 R4 — 위치 결과의 장비 ID(시리얼 없는 장비는 MAC)
           ins.run(a, id, mac, String(l.device).slice(0, 64), String(l.port).slice(0, 64), vl, l.learnedAt == null ? null : String(l.learnedAt).slice(0, 40),
             l.macType == null ? null : String(l.macType).slice(0, 40), l.likelihood == null ? null : String(l.likelihood).slice(0, 40), Math.trunc(Number(r.at)));
         }
@@ -1972,7 +1853,7 @@ export async function saveEndpoints(agent, cvpId, results = []) {
       saved += 1;
     }
     c.exec('COMMIT');
-  } catch (e) { macSeenReset(c); try { c.exec('ROLLBACK'); } catch { /* */ } throw e; }
+  } catch (e) { try { c.exec('ROLLBACK'); } catch { /* */ } throw e; }
   await new Promise((r) => setImmediate(r));
   return { saved };
 }

@@ -8,8 +8,8 @@
  *  - 등록부 CRUD·연결 테스트·설정: adminOnly(자격증명) + 감사로그(비밀 미기재).
  *  - 연결 테스트가 저장 비밀을 물려받으면 **host·계정·인증 방식을 저장값으로 고정**한다(v2.480 — 저장 비밀이 요청자 호스트로 가지 않게).
  */
-import { MAC_TOKEN, looksMac, isMacString, macHex } from '../../util/macShape.js';
-import { maskKeyString, macKeyIndex } from '../../cvp/keyMask.js';
+import { MAC_TOKEN, looksMac, isMacString, macHex, MAC_HIDDEN } from '../../util/macShape.js';
+import { maskKeyString } from '../../cvp/keyMask.js';
 import { heavyJson, heavyKey } from '../../cvp/heavyGate.js';   // v3.42: 무거운 조회 동시 상한 + 같은 조회 합류
 import { createYielder } from '../../util/timeSlice.js';
 import { isDemoGuest } from '../../auth/demoGuest.js';
@@ -235,13 +235,13 @@ export function maskErrText(v, hosts = []) {
 // 5회차 A3(추정 → 반영): 4-4-4 하이픈(화웨이 · H3C · HPE Comware) · 콜론의 앞자리 0 생략(0:50:56:a:bb:cc)도 MAC 이다. 하이픈 2자리 표기는 앞자리 생략을 받지 않는다(판 번호 '4-27-4-1-2-3' 류를 가리지 않게).
 // MAC 모양 판정은 util/macShape.js 하나(v3.65 — 위치 찾기 · 경로 추적 · CVP 장비 키 · 호스트 · VM NIC 가림이 같이 쓴다). 예전 이름으로 다시 내보낸다.
 export { isMacString, macHex } from '../../util/macShape.js';
-// v3.65: 비관리자 검색은 MAC 모양 장비 키(시리얼 없는 장비)와 맞춰 보지 않는다 — 키를 가려도 'MAC 일부로 검색 → 그 장비가 걸림' 으로 MAC 을 알아낼 수 있다.
-//   MAC 모양 이름이 키와 같으면(이름이 키에서 왔다) 이름도 맞춰 보지 않는다(keyMask 의 응답 가림과 같은 규칙).
+// v3.65: 비관리자 검색은 MAC 모양 장비 키(시리얼 없는 장비) · MAC 모양 이름과 맞춰 보지 않는다 — 응답에서 가려도 'MAC 일부로 검색 → 그 장비가 걸림' 으로
+//   MAC 을 알아낼 수 있다(cvp/keyMask.js — 비관리자 응답의 MAC 모양 글자는 전부 가린다).
 const searchKeyOf = (d, admin) => (admin || !isMacString(d.key) ? [d.key] : []);
-const searchNameOf = (d, admin) => (admin || !isMacString(d.key) || !d.hostname || macHex(d.hostname) !== macHex(d.key) ? d.hostname : '');
+const searchNameOf = (d, admin) => (admin || !isMacString(d.hostname) ? d.hostname : '');
 export function maskMacText(v) {
   if (typeof v !== 'string' || !v) return v;
-  return v.slice(0, 4000).replace(MAC_TOKEN, (m) => (looksMac(m) ? '(MAC 가림)' : m));
+  return v.slice(0, 4000).replace(MAC_TOKEN, (m) => (looksMac(m) ? MAC_HIDDEN : m));
 }
 /**
  * 5회차 A3-F1 · F2: LLDP 에서 온 글자(시스템 이름 · 포트 ID · 포트 설명)는 **주소 가림 + MAC 가림** 둘 다 — 화면마다 따로 걸어 포트 구성도 · 토폴로지는 IP 모양 포트 ID 를,
@@ -258,7 +258,7 @@ export function maskForeignMacs(v, own = new Set()) {
     if (!looksMac(m)) return m;
     const parts = m.toLowerCase().split(/[:.-]/);
     const hex = parts.length === 6 ? parts.map((x) => x.padStart(2, '0')).join('') : parts.join('');
-    return own.has(hex) ? m : '(MAC 가림)';
+    return own.has(hex) ? m : MAC_HIDDEN;
   });
 }
 
@@ -879,15 +879,12 @@ api.get('/tools/cvp/devices.csv', csvPerm, toolsPerm, fullScopeOnly, async (req,
   if (unavailable) return res.status(503).json({ ok: false, reason: '중앙 CVP DB 를 열지 못했습니다.' });
   let list = rows.filter(rowOwnerOf(servers));
   if (q) list = list.filter((d) => [searchNameOf(d, admin), d.model, d.serial, d.eosVersion, ...searchKeyOf(d, admin), ...(admin ? [d.mgmtIp] : [])].some((x) => String(x || '').toLowerCase().includes(q)));
-  // v3.65: 비관리자 — 이름 칸의 MAC 모양 장비 키 가림. 색인은 행을 **읽은 뒤** 다시 묻는다(읽는 사이 새로 쓰인 MAC 키 장비도 가린다 — 세대 확인)
-  let kidx = null;
-  if (!admin) { try { kidx = await macKeyIndex(); } catch { return res.status(503).json({ ok: false, reason: '장비 키 가림 색인을 만들지 못했습니다 — 잠시 뒤 다시 시도하세요.' }); } }
   const n = (v) => (v == null ? '' : v);
   const head = ['호스트명', '모델', '시리얼', '관리 주소', 'EOS', '스트리밍', '파트 정상', '파트 주의', '파트 장애', '파트 미확인', '빈 슬롯', '포트 up', '포트 down', '포트 전체', 'BGP established', 'BGP down', 'BGP 피어', 'CVP', '엣지', '수집 시각', '텔레메트리'];
   const lines = [csvLine(head)];
   for (const d of list) {
     const p = partsSummary(d.partsList); const bg = d.bgpPeers ? bgpSummary(d.bgpPeers) : null; const po = d.ports;
-    lines.push(csvLine([admin ? d.hostname : maskKeyString(d.hostname || '', 'hostname', kidx), d.model, d.serial, admin ? d.mgmtIp : '', d.eosVersion, d.streaming === true ? 'yes' : d.streaming === false ? 'no' : '',
+    lines.push(csvLine([admin ? d.hostname : maskKeyString(d.hostname || '', 'hostname')   /* v3.65 비관리자 — MAC 모양 이름 가림(CSV 는 관리자 전용 권한 — 이중 방어) */, d.model, d.serial, admin ? d.mgmtIp : '', d.eosVersion, d.streaming === true ? 'yes' : d.streaming === false ? 'no' : '',
       n(p?.ok), n(p?.warn), n(p?.fault), n(p?.unknown), n(p?.absent), n(po?.up), n(po?.down), n(po?.total), n(bg?.established), n(bg?.down), n(bg?.peers),
       nameOf.get(String(d.cvpId)) || d.cvpId, d.agent || '', localStamp(d.collectedAt), d.telemetry || '']));
   }
