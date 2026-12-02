@@ -95,6 +95,7 @@ export function mkRow(kind, f) {
   row._nAddr = addrs.some((a) => row._n.includes(a));
   row._aAddr = addrs.some((a) => row._a.includes(a));
   row._mAddr = addrs.some((a) => row._m.includes(a));
+  row._snAddr = hidden.length > 0 && row._sn.some((x) => hidden.some((h) => { const hn = normSerial(h); return x.includes(hn) || hn.includes(x); }));   // v3.65 반증 6차 X2: 가린 값이 든 시리얼 — 가리는 판본에서는 그 시리얼로 찾지 않는다
   // v2.928(B3): VM 메모 · 태그 — 응답에는 싣지 않고 찾는 칸으로만 쓴다(메모는 길 수 있다). 태그는 그 도구 권한이 있는 계정만 찾는다(inventoryAccess.tagsSearchable).
   if (f.notes) row._notes = String(f.notes).slice(0, NOTES_MAX).toLowerCase();
   if (Array.isArray(f.tags) && f.tags.length) { row.tags = f.tags.slice(0, TAGS_MAX).map((t) => str(t)); row._tags = row.tags.join('\n').toLowerCase(); }
@@ -325,7 +326,7 @@ async function fromCvp(dcList, ctx) {
       if (!own(d)) continue;
       // v3.65: 시리얼 없는 장비는 키 = 시스템 MAC — 비관리자 판본에서 주소처럼 가린다. MAC 모양 이름도(cvp/keyMask.js — 비관리자는 MAC 모양 글자를 보지 않는다).
       ctx.out.push(mkRow('netswitch', { id: `${d.cvpId}|${d.key}`, name: d.hostname || d.key, addr: d.mgmtIp, serials: [d.serial],
-        hide: [d.key, d.hostname].filter((x) => hasMac(x)),
+        hide: [d.key, d.hostname, d.serial].filter((x) => hasMac(x)),   // 반증 6차 X2 — MAC 모양 시리얼도
         model: d.model, sub: d.eosVersion ? `EOS ${d.eosVersion}` : '', corp: corpOf(d.cvpId).corpName || '', agent: d.agent || '' }));
       n++;
       await ctx.tick();

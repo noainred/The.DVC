@@ -82,7 +82,7 @@ export function publicRow(row, plan) {
     alt: leaks(row.alt) ? '' : row.alt,
     ips: hide ? [] : row.ips,
     addr: hide ? '' : row.addr,
-    serials: row.serials.slice(0, 4),
+    serials: (hide ? row.serials.filter((x) => !leaks(x)) : row.serials).slice(0, 4),   // v3.65 반증 6차 X2 — 가린 값이 든 시리얼은 싣지 않는다
     model: row.model, sub: row.sub, status: row.status, statusText: row.statusText,
     vcenterId: row.vcenterId, corp: row.corp, agent: row.agent,
   };

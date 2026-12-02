@@ -164,6 +164,34 @@ test('① 반증 5차 — 11자 콜론 MAC · UUID 끝 마디 · 긴 글자 속 
   assert.ok(!s2.includes('00:1c:73:aa:bb:cf') && s2.includes('깊이 초과'), '상한을 넘는 부분은 싣지 않는다(V3 — 글자로 풀면 수 칸이 깨져 통째로 null 이었다)');
 });
 
+test('① 반증 6차 — UUID 전체 꼴만 뺀다(X1) · 서버 식별자 모양일 때만 마디 토큰(X3)', () => {
+  const H = KM.MAC_HIDDEN;
+  for (const [src, want] of [['face-001c73aabbcc', `face-${H}`], ['esx-2024-001c73aabbcc', `esx-2024-${H}`], ['rack-1234-001c73aabbcc', `rack-1234-${H}`], ['port 0042-0050569a0b0c', `port 0042-${H}`]])
+    assert.equal(KM.maskKeyString(src, 'desc'), want, src);
+  assert.ok(KM.maskKeyString('veos-0001-001c73aabbcc', 'key').startsWith('masked-'), '키 칸 — MAC 이 들면 통째로 토큰');
+  assert.equal(KM.maskKeyString('550e8400-e29b-41d4-a716-446655440000', 'id'), '550e8400-e29b-41d4-a716-446655440000', 'UUID 는 그대로');
+  const tok = KM.maskKeyString(MACKEY, 'key');
+  assert.equal(KM.maskKeyString(`edge-a\u0000${cvpId}\u0000${MACKEY}\u0000Ethernet1`, 'id'), `edge-a\u0000${cvpId}\u0000${tok}\u0000Ethernet1`, '서버 식별자 모양(4마디)');
+  for (const bad of [`a\u0000b\u0000c\u0000d\u0000${MACKEY}`, `${MACKEY}\u0000${cvpId}\u0000x`, `x y\u0000${cvpId}\u0000${MACKEY}`, `x\u0000${MACKEY}`])
+    assert.ok(!KM.maskKeyString(bad, 'id').includes('masked-'), `모양이 아니면 토큰 없이 MAC 만 가림: ${JSON.stringify(bad)}`);
+});
+
+test('③ 반증 6차 X2 — MAC 모양 시리얼로 찾지 못하고 통합 검색에 싣지 않는다', async () => {
+  await cdb.saveDevices({ agent: '', cvpId, devices: [{ key: '001c73cc0001', ts: TS, hostname: 'leaf-sn', serial: '001c73cc0001', ports: [] }] });
+  const cnt = (j) => (j.items || j.devices || j.rows || []).length;
+  assert.equal(cnt((await get('/tools/cvp/devices?q=73cc00', 'op')).j), 0, '비관리자 — 시리얼 대조 없음(건수로 맞춰 보기)');
+  assert.equal(cnt((await get('/tools/cvp/devices?q=73cc00')).j), 1, '관리자는 찾는다');
+  const ix = await import('../src/search/inventoryIndex.js');
+  const ac = await import('../src/search/inventoryAccess.js');
+  const q = await import('../src/search/inventoryQuery.js');
+  const r = ix.mkRow('netswitch', { id: `${cvpId}|001c73cc0001`, name: 'leaf-sn', hide: ['001c73cc0001'], addr: '10.0.0.9', serials: ['001c73cc0001'] });
+  assert.deepEqual(ac.publicRow(r, { admin: false }).serials, [], '가린 값이 든 시리얼은 싣지 않는다');
+  assert.deepEqual(ac.publicRow(r, { admin: true }).serials, ['001c73cc0001']);
+  assert.equal(q.matchTier(r, q.parseQuery('sn:73cc0001'), { addrSearchable: false }), null, 'sn: 모드도');
+  assert.equal(q.matchTier(r, q.parseQuery('73cc0001'), { addrSearchable: false }), null, '글자 검색도');
+  assert.ok(q.matchTier(r, q.parseQuery('sn:73cc0001'), { addrSearchable: true }) != null, '관리자는 찾는다');
+});
+
 test('⑦ 반증 5차 V1 — 구분자를 붙인 MAC 입력의 되돌림이 장비 키 토큰과 같아지지 않는다 · 요청의 \\0 을 지운다', async () => {
   const dj = (await get('/tools/cvp/devices', 'op')).j;
   const tokens = new Set((dj.items || dj.devices || dj.rows).map((d) => d.key).filter((k) => String(k).startsWith('masked-')));

@@ -52,6 +52,16 @@ export function requestKeyValue(v) {
   return hasMac(v) ? UNKNOWN_KEY_TOKEN : v;
 }
 
+// 서버 내부 식별자 모양 — devKey 'agent\0cvpId\0key'(+ '\0port'): 마디 3~4개 · 엣지 이름 · CVP id 글자 · MAC 은 셋째 마디(장비 키)에만.
+//   반증 6차 X3: 장비가 보낸 글자(LLDP 이름 등)에 '\0' 이 섞이면 서버 식별자로 오인해 토큰이 될 수 있었다 — 모양이 아니면 데이터와 무관하게 MAC 만 가린다.
+const ID_SEG = /^[A-Za-z0-9._-]{0,64}$/;
+function serverIdTokens(s) {
+  const p = s.split('\u0000');
+  if (p.length < 3 || p.length > 4 || !ID_SEG.test(p[0]) || !p[1] || !ID_SEG.test(p[1]) || /\s/.test(s)) return null;
+  if (hasMac(p[0]) || hasMac(p[1]) || (p.length === 4 && hasMac(p[3]))) return null;   // MAC 은 장비 키 마디에만
+  if (hasMac(p[2])) p[2] = tokenOf(p[2]);
+  return p.join('\u0000');
+}
 const replaceMacs = (s) => s.replace(MAC_MASK_TOKEN, (m) => (looksMacMask(m) ? MAC_HIDDEN : m));
 /**
  * 글자 하나 가리기. prop = 그 글자가 담긴 칸 이름. MAC 찾기는 가림 전용(util/macShape.js MAC_MASK_TOKEN — 반증 4차 U1: 다른 글자와 붙은 MAC 도) ·
@@ -66,7 +76,7 @@ export function maskKeyString(s, prop) {
   // 합성 키 마디 토큰은 **'\0' 로 이은 서버 내부 식별자에만**(devKey 'agent\0cvpId\0key' — 토폴로지 노드 · 링크가 이것으로 잇는다). 반증 5차 V1(재현):
   //   '/' · '|' 까지 합성 식별자로 보면 사용자가 넣은 'x/<MAC>' 이 입력 되돌림(경로 추적 끝 이름)에서 장비 키와 같은 토큰이 되어 '이 MAC 이 장비 키인가' 를 맞춰 볼 수 있었다.
   //   요청의 '\0' 은 공통 처리가 지우므로(routes/api/cvpKeyMask.js) 응답의 '\0' 글자는 서버가 만든 것이다. '/' · '|' 가 든 글자는 데이터와 무관하게 MAC 만 가린다.
-  if (s.includes('\u0000') && !/\s/.test(s)) return s.split('\u0000').map((p) => (hasMac(p) ? tokenOf(p) : p)).join('\u0000');
+  if (s.includes('\u0000')) { const t = serverIdTokens(s); if (t != null) return t; }
   return replaceMacs(s);
 }
 // 깊이 상한 — 응답 덩어리는 이보다 얕다. 넘는 부분은 싣지 않는다(반증 4차 U3: 예전 60 에서 원문 · 5차 V3: 글자로 풀어 가리면 수 칸이 깨져 통째로 null).

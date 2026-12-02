@@ -239,6 +239,7 @@ export { isMacString, macHex } from '../../util/macShape.js';
 //   MAC 을 알아낼 수 있다(cvp/keyMask.js — 비관리자 응답의 MAC 모양 글자는 전부 가린다).
 const searchKeyOf = (d, admin) => (admin || !hasMac(d.key) ? [d.key] : []);
 const searchNameOf = (d, admin) => (admin || !hasMac(d.hostname) ? d.hostname : '');
+const searchSerialOf = (d, admin) => (admin || !hasMac(d.serial) ? d.serial : '');   // 반증 6차 X2 — MAC 모양 시리얼도(건수로 한 글자씩 맞춰 볼 수 있었다)
 export function maskMacText(v) {
   if (typeof v !== 'string' || !v) return v;
   return v.slice(0, 4000).replace(MAC_TOKEN, (m) => (looksMac(m) ? MAC_HIDDEN : m));
@@ -364,7 +365,7 @@ api.get('/tools/cvp/devices', toolsPerm, fullScopeOnly, async (req, res) => {
   const servers = listServers();
   const { rows, unavailable } = await cdb.listDeviceRows({ cvpId });
   let list = rows.filter(rowOwnerOf(servers));
-  if (q) list = list.filter((d) => [searchNameOf(d, admin), d.model, d.serial, d.eosVersion, ...searchKeyOf(d, admin), ...(admin ? [d.mgmtIp] : [])].some((x) => String(x || '').toLowerCase().includes(q)));
+  if (q) list = list.filter((d) => [searchNameOf(d, admin), d.model, searchSerialOf(d, admin), d.eosVersion, ...searchKeyOf(d, admin), ...(admin ? [d.mgmtIp] : [])].some((x) => String(x || '').toLowerCase().includes(q)));
   const omitted = Math.max(0, list.length - DEVICE_LIST_MAX);
   // v2.645: 법인(= 그 CVP 서버에 지정한 DataCenter) — 화면의 법인·모델 칩이 쓴다. 지정이 없으면 corpId '' ('법인 미지정').
   const corpOf = corpResolver(servers, dcList());
@@ -878,7 +879,7 @@ api.get('/tools/cvp/devices.csv', csvPerm, toolsPerm, fullScopeOnly, async (req,
   const { rows, unavailable } = await cdb.listDeviceRows({ cvpId });
   if (unavailable) return res.status(503).json({ ok: false, reason: '중앙 CVP DB 를 열지 못했습니다.' });
   let list = rows.filter(rowOwnerOf(servers));
-  if (q) list = list.filter((d) => [searchNameOf(d, admin), d.model, d.serial, d.eosVersion, ...searchKeyOf(d, admin), ...(admin ? [d.mgmtIp] : [])].some((x) => String(x || '').toLowerCase().includes(q)));
+  if (q) list = list.filter((d) => [searchNameOf(d, admin), d.model, searchSerialOf(d, admin), d.eosVersion, ...searchKeyOf(d, admin), ...(admin ? [d.mgmtIp] : [])].some((x) => String(x || '').toLowerCase().includes(q)));
   const n = (v) => (v == null ? '' : v);
   const head = ['호스트명', '모델', '시리얼', '관리 주소', 'EOS', '스트리밍', '파트 정상', '파트 주의', '파트 장애', '파트 미확인', '빈 슬롯', '포트 up', '포트 down', '포트 전체', 'BGP established', 'BGP down', 'BGP 피어', 'CVP', '엣지', '수집 시각', '텔레메트리'];
   const lines = [csvLine(head)];
