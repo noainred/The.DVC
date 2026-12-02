@@ -305,7 +305,7 @@ async function backfillMacKeysV2(conn) {
       const byAgent = new Map();
       for (const r of rows) { last = r.r; let a = byAgent.get(r.a); if (!a) byAgent.set(r.a, a = []); for (const x of pick(r.v)) a.push(x); }
       conn.exec('BEGIN');
-      try { for (const [a, ids] of byAgent) n += noteMacKeys(conn, a, 'ref', ids, null); conn.exec('COMMIT'); } catch (e) { try { conn.exec('ROLLBACK'); } catch { /* */ } throw e; }
+      try { for (const [a, ids] of byAgent) n += noteMacKeys(conn, a, 'ref', ids, null); conn.exec('COMMIT'); } catch (e) { macSeenReset(conn); try { conn.exec('ROLLBACK'); } catch { /* */ } throw e; }
       if (rows.length < CH) break;
       await new Promise((r) => { setImmediate(r); });
     }
@@ -365,7 +365,7 @@ function addNetTables(conn) {
       let n = 0;
       conn.exec('BEGIN');
       try { for (const [a, set] of byAgent) n += noteMacKeys(conn, a, 'dev', set, null); conn.prepare("INSERT OR REPLACE INTO cvp_kv (k, v) VALUES ('mac_key_seen_v1', ?)").run(String(n)); conn.exec('COMMIT'); }
-      catch (e) { try { conn.exec('ROLLBACK'); } catch { /* */ } throw e; }
+      catch (e) { macSeenReset(conn); try { conn.exec('ROLLBACK'); } catch { /* */ } throw e; }
     }
   } catch (e) { console.warn(`[cvp-db] MAC 키 기록 표 처음 채우기 실패(지금 장비 · 앞으로 쓰는 장비는 가린다): ${e.message}`); }
   // v3.65 반증 R4: 이벤트 본문(devices JSON) · 위치 결과(ep_loc.device)에만 남은 MAC 장비 ID 도 처음 한 번 거둔다 — 행이 많을 수 있어 열기를 막지 않게
@@ -508,6 +508,8 @@ function macSeenOf(conn) {
   _macSeenByConn.set(conn, m);
   return m;
 }
+/** 되돌린 트랜잭션 뒤 — 메모리 집합에 들어갔지만 표에는 없는 키가 생기므로 집합을 버린다(다음 기록이 표에서 다시 읽는다 · resetLinkDayMemo 와 같은 규칙). */
+function macSeenReset(conn) { _macSeenByConn.delete(conn); }
 function noteMacKeys(conn, agent, src, ids, ts = null) {
   const m = macSeenOf(conn);
   const a = String(agent ?? '');
@@ -606,7 +608,7 @@ export async function saveDevices({ agent = LOCAL_AGENT, cvpId, devices = [], sa
         }
       }
       conn.exec('COMMIT');
-    } catch (e) { resetLinkDayMemo(); try { conn.exec('ROLLBACK'); } catch { /* */ } throw e; }
+    } catch (e) { resetLinkDayMemo(); macSeenReset(conn); try { conn.exec('ROLLBACK'); } catch { /* */ } throw e; }
   }
   if (nd || ns) _counts = null;
   return { devices: nd, ports: np, samples: ns, duplicates: dup, ...(stalePorts ? { stalePorts } : {}) };
@@ -1502,7 +1504,7 @@ export async function saveEvents(agent, cvpId, events = [], { now = Date.now() }
       n++;
     }
     db.conn.exec('COMMIT');
-  } catch (err) { try { db.conn.exec('ROLLBACK'); } catch { /* */ } throw err; }
+  } catch (err) { macSeenReset(db.conn); try { db.conn.exec('ROLLBACK'); } catch { /* */ } throw err; }
   return { saved: n, ...(Array.isArray(events) && events.length > EVENT_SAVE_MAX ? { capped: events.length - EVENT_SAVE_MAX } : {}) };
 }
 
@@ -1970,7 +1972,7 @@ export async function saveEndpoints(agent, cvpId, results = []) {
       saved += 1;
     }
     c.exec('COMMIT');
-  } catch (e) { try { c.exec('ROLLBACK'); } catch { /* */ } throw e; }
+  } catch (e) { macSeenReset(c); try { c.exec('ROLLBACK'); } catch { /* */ } throw e; }
   await new Promise((r) => setImmediate(r));
   return { saved };
 }

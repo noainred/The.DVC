@@ -428,6 +428,14 @@ test('⑩ 반증 2차 S1 · S2 — 기록 표: 아는 키는 쓰지 않음 · �
   assert.ok(kept.includes(mac('001c75', dcap + 2)) && !kept.includes(mac('001c75', 0)), '가장 먼저 넣은 것부터 밀려난다');
 });
 
+test('⑪ 되돌린 저장 뒤에도 기록 표와 메모리가 어긋나지 않는다(다음 저장이 다시 쓴다)', async () => {
+  const bad = { get key() { throw new Error('중간 실패'); } };
+  await assert.rejects(cdb.saveEvents('edge-rb', cvpId, [{ key: 'ev-rb1', ts: Date.now() - 60_000, severity: 'warning', title: 't', devices: ['001c73eeee01'] }, bad]));
+  await cdb.saveEvents('edge-rb', cvpId, [{ key: 'ev-rb2', ts: Date.now() - 60_000, severity: 'warning', title: 't', devices: ['001c73eeee01'] }]);
+  const names = await cdb.deviceKeyNames();
+  assert.ok(names.rows.some((r) => r.key === '001c73eeee01'), '되돌린 트랜잭션의 키를 메모리가 "안다" 고 건너뛰면 표에 영영 없다');
+});
+
 test('⑥ 공통 처리가 덮는 범위 — CVP 라우트는 전부 /tools/cvp 아래 · 미들웨어가 등록보다 먼저', () => {
   const dir = new URL('../src/routes/api/', import.meta.url);
   const outside = [];
