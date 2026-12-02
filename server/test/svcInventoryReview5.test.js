@@ -134,7 +134,7 @@ test('R4: 별칭 ↔ 서비스명 충돌은 409 — 다른 서비스 이름과 �
 test('M1: 백업 칸 — 매핑 없는 법인 VM(undefined)은 해당 없음(na)으로 세고 잡 없음·모름과 섞지 않는다', () => {
   const map = mapOf({ A: { services: [S('s1', 'ERP')], folderRules: [{ prefix: '/ERP', serviceId: 's1' }] } });
   const inv = buildInventory({ members: [vm('v1', 'A', '/ERP', { backup: undefined }), vm('v2', 'A', '/ERP', { backup: 'none' }), vm('v3', 'A', '/ERP', { backup: null }), vm('v4', 'A', '/ERP', { backup: 'ok' })], map });
-  assert.deepEqual(inv.services[0].stat.backup, { ok: 1, fail: 0, none: 1, unknown: 1, na: 1 });
+  assert.deepEqual(inv.services[0].stat.backup, { ok: 1, fail: 0, never: 0, off: 0, cancel: 0, none: 1, unknown: 1, na: 1 });   // 8차 보강 D1: Bareos 분류(백업 전 · 잡 꺼짐 · 취소)를 따로 센다
 });
 
 test('M1: 범위 계정의 백업 메타는 자기 법인 기준 — 함대 전체 Bareos 매핑 법인 수를 싣지 않는다', () => {

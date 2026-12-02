@@ -20,7 +20,7 @@
  * 비교는 소문자(4차 반증 20) — **단 vCenter 폴더 규칙은 대소문자를 구분한다**(vSphere 폴더 이름이 대소문자를 구분하므로 '/ERP' 와 '/erp' 는 다른 폴더다 — 5차 R12 머리말 정정).
  *
  * 구성원 입력 모양:
- *   { key, kind:'vm'|'bm', corp, name, folderPath?:string|null, tags?:string[]|null, scan?:{entryId,label}|null, scanWhy?:'unknown-entry'|'old-source'|'not-reported', corpWhy? }
+ *   { key, kind:'vm'|'bm', corp, name, folderPath?:string|null, tags?:string[]|null, scan?:{entryId,label}|null, scanWhy?:'unknown-entry'|'old-source'|'not-reported'|'entries-unread'|'outside-registry', corpWhy? }
  *   베어메탈의 물리서버 폴더는 구성원이 아니라 ctx.bmFolderOf(키 → 경로)로 받는다 — 입력 수집(스냅샷 세대)과 물리서버 폴더 저장소(rev)의 세대가 달라서다.
  *   scanWhy(5차 R18): scan 이 없는 이유 — 보고된 엔트리 id 가 중앙 등록부에 없음 · 보고한 엣지·수집 서버가 엔트리 id 를 보내지 않는 구버전.
  *   tags: undefined = 태그 규칙 꺼짐 · null = 그 vCenter 태그를 못 읽음(unchecked) · [] = 읽었고 카테고리 태그 없음.
@@ -29,7 +29,10 @@ import { ruleNameOf } from '../util/ruleName.js';
 import { pinFor, pinEntries } from './pins.js';
 const lc = (s) => String(s ?? '').trim().toLowerCase();
 const NAME_INPUT_MAX = 128;   // 이름 규칙 입력 상한(선형 비교라 길이만 자른다)
-const FOLDER_INPUT_MAX = 256;
+// 8차 보강 D4: 폴더 경로는 자르지 않는다 — 256자에서 자른 뒤 비교하면 세그먼트 경계가 아닌 곳에서 규칙이 걸리고(…/eee 가 …/eeeXYZ/… 를 잡음)
+//   접두 정리가 '/' 를 붙여 257자가 된 규칙은 영영 걸리지 않았다. 비교(=== · startsWith)는 접두 길이에 비례하므로 경로 길이를 묶을 필요가 없다.
+//   비정상으로 긴 경로(상한 초과)는 잘라 맞추지 않고 '모름'(undefined)으로 본다 — 폴더 규칙이 있는 법인이면 확인 안 됨.
+export const FOLDER_INPUT_MAX = 4096;
 
 /** 저장소(map) → 법인별 판정 색인. 요청(세대)당 한 번 만든다(4차 반증 9 — 구성원마다 전 법인 규칙을 훑지 않는다). */
 export function buildIndex(map) {
@@ -102,15 +105,16 @@ function bmLowerResolve(m, c) {
 //   물리서버 폴더 저장소를 못 읽었는데(`bmFolderUnread`) 그 법인에 물리서버 폴더 규칙이 있는 베어메탈. 그런 판정으로 '불필요한 고정' · 드리프트를 만들지 않는다
 //   (예전: 저장소 손상 동안 규칙을 '없음' 처럼 건너뛰어, 규칙을 뒤집은 고정이 '불필요' 로 보였고 그 지우기가 사람이 정한 소속을 지웠다 — 재현).
 export function autoResolve(m, idx, { tagCategory = '', bmFolderOf = null, bmFolderUnread = false } = {}) {
-  if (!m || !m.corp) return { serviceId: null, src: 'none', reason: m?.corpWhy === 'attr-error' ? 'no-corp-error' : m?.corpWhy === 'tag-conflict' ? 'no-corp-conflict' : 'no-corp' };
+  if (!m || !m.corp) return { serviceId: null, src: 'none', reason: m?.corpWhy === 'attr-error' ? 'no-corp-error' : m?.corpWhy === 'tag-conflict' ? 'no-corp-conflict' : m?.corpWhy === 'assign-unread' ? 'no-corp-assign-unread' : 'no-corp' };
   const c = idx.get(m.corp);
   if (m.kind === 'vm') {
-    const f = typeof m.folderPath === 'string' ? m.folderPath.slice(0, FOLDER_INPUT_MAX) : null;
+    const tooLong = typeof m.folderPath === 'string' && m.folderPath.length > FOLDER_INPUT_MAX;
+    const f = typeof m.folderPath === 'string' && !tooLong ? m.folderPath : null;
     if (c && f != null) for (const r of c.rules) if (folderMatches(r.prefix, f)) return hit(r.serviceId, 'folder', r.prefix);
     // 8차 보강 A4: 폴더 경로를 모름(undefined — REST 폴백 · 필드 없는 구버전 엣지)인데 그 법인에 폴더 규칙이 있으면 1순위를 확인하지 못했다.
     //   null 은 '구조상 위치 없음'(vApp 안 VM 등)이라 확인할 것이 없다 — 둘을 섞지 않는다(입력 수집이 undefined 를 그대로 둔다).
     // 반증 N4 · B4: 입력 수집이 '위치 없음'(vApp 안 — 수집기 vmParentless)만 null 로, 따라가지 못한 경로 · 필드 없음은 undefined 로 넘긴다 — undefined 만 모름
-    const folderUnknown = m.folderPath === undefined && !!c && c.rules.length > 0;
+    const folderUnknown = (m.folderPath === undefined || tooLong) && !!c && c.rules.length > 0;
     let unchecked = folderUnknown; let tagUnmapped = null;
     let uncheckedBy = folderUnknown ? 'folder' : '';   // 반증 N7: 무엇을 확인하지 못했는지(화면 묶음 배지 · 문구)
     if (c && tagCategory && c.tagEnabled) {
@@ -154,7 +158,7 @@ export function autoResolve(m, idx, { tagCategory = '', bmFolderOf = null, bmFol
   const markBy = bmFolderUnread && c && c.bmRules.length ? 'bmfolder' : m.scanWhy === 'entries-unread' ? 'scan' : '';
   const mark = markBy ? (x) => ({ ...x, unchecked: true, uncheckedBy: markBy }) : (x) => x;
   if (lower) return mark(lower);
-  if (!scan) return mark({ serviceId: null, src: 'none', reason: m.scanWhy === 'entries-unread' ? 'scan-entries-unread' : m.scanWhy === 'unknown-entry' ? 'scan-entry-unknown' : m.scanWhy === 'old-source' ? 'source-old' : m.scanWhy === 'not-reported' ? 'source-unreported' : 'no-scan-entry' });
+  if (!scan) return mark({ serviceId: null, src: 'none', reason: m.scanWhy === 'entries-unread' ? 'scan-entries-unread' : m.scanWhy === 'unknown-entry' ? 'scan-entry-unknown' : m.scanWhy === 'old-source' ? 'source-old' : m.scanWhy === 'not-reported' ? 'source-unreported' : m.scanWhy === 'outside-registry' ? 'source-outside-registry' : 'no-scan-entry' });
   if (!scan.label) return mark({ serviceId: null, src: 'none', reason: 'scan-label-empty', unmapped: { kind: 'entry', value: String(scan.entryId || '') } });
   return mark({ serviceId: null, src: 'none', reason: 'scan-label-unmapped', unmapped: { kind: 'scan', value: scan.label } });
 }

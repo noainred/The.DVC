@@ -10,7 +10,7 @@
  *
  * 구성원(입력):
  *   { key, keyKind, kind:'vm'|'bm', corp, name, folderPath, tags, scan, host, powered:true|false|null,
- *     cores, memGB, storageGB, usage:{state,cpuPct,memPct,src}, faults:number|null|undefined, backup:'ok'|'fail'|'none'|null|undefined,
+ *     cores, memGB, storageGB, usage:{state,cpuPct,memPct,src}, faults:number|null|undefined, backup:'ok'|'fail'|'never'|'off'|'cancel'|'none'|null|undefined,
  *     ip, serviceTag, source, remoteAgent }
  * 파생 호스트(입력): Map(`${corp}|${소문자 이름}` → { name, corp, serviceTag, usage, faults })
  */
@@ -27,9 +27,10 @@ export const hostKeyOf = (corp, name) => `${corp}|${lc(name)}`;
 function emptyStat() {
   return {
     n: { vm: 0, bm: 0, total: 0 }, power: { on: 0, off: 0, unknown: 0 }, agg: emptyAgg(),
-    alloc: { vcpu: 0, vmMemGB: 0, storageGB: 0, storageUnknown: 0, bmCores: 0, bmMemGB: 0, bmCapUnknown: 0 },
+    // 8차 보강 D6: vCPU · VM 메모리 · 베어메탈 메모리도 '모름' 을 센다(예전에는 스토리지 · 베어메탈 코어만 — 부분 합이 표지 없이 나왔다)
+    alloc: { vcpu: 0, vcpuUnknown: 0, vmMemGB: 0, vmMemUnknown: 0, storageGB: 0, storageUnknown: 0, bmCores: 0, bmMemGB: 0, bmCapUnknown: 0, bmMemUnknown: 0 },
     faults: { member: 0, memberUnknown: 0, host: 0, hostUnknown: 0 },
-    backup: { ok: 0, fail: 0, none: 0, unknown: 0, na: 0 },
+    backup: { ok: 0, fail: 0, never: 0, off: 0, cancel: 0, none: 0, unknown: 0, na: 0 },
     src: { pin: 0, folder: 0, bmfolder: 0, scan: 0, tag: 0, rule: 0, none: 0 }, drift: 0, unchecked: 0,
     byName: { scan: 0, tag: 0 },   // 서비스 이름 그대로(별칭 아님)로 걸린 스캔 라벨·태그 값 — 개명하면 끊기는 대수(5차 반증 R3)
     hosts: new Set(),
@@ -40,15 +41,17 @@ function addMember(st, m, r) {
   if (m.kind === 'vm') st.n.vm += 1; else st.n.bm += 1;
   if (m.powered === true) st.power.on += 1; else if (m.powered === false) st.power.off += 1; else st.power.unknown += 1;
   if (m.kind === 'vm') {
-    if (num(m.cores) != null) st.alloc.vcpu += m.cores;
-    if (num(m.memGB) != null) st.alloc.vmMemGB += m.memGB;
+    if (num(m.cores) != null) st.alloc.vcpu += m.cores; else st.alloc.vcpuUnknown += 1;
+    if (num(m.memGB) != null) st.alloc.vmMemGB += m.memGB; else st.alloc.vmMemUnknown += 1;
     if (num(m.storageGB) != null) st.alloc.storageGB += m.storageGB; else st.alloc.storageUnknown += 1;
     if (m.host) st.hosts.add(hostKeyOf(m.corp, m.host));
     // undefined = 이 법인에 Bareos Director 매핑이 없다(해당 없음 — 5차 검토 M1) · null = 원장을 못 읽음(모름)
-    if (m.backup === 'ok') st.backup.ok += 1; else if (m.backup === 'fail') st.backup.fail += 1; else if (m.backup === 'none') st.backup.none += 1; else if (m.backup === null) st.backup.unknown += 1; else st.backup.na += 1;
+    // 8차 보강 D1: Bareos 분류 그대로(실패·지연 · 백업 전 · 잡 꺼짐 · 취소 — 판정은 svcInventory backupOf 하나) · 모르는 값은 해당 없음으로 넣지 않는다
+    if (m.backup === null) st.backup.unknown += 1; else if (m.backup === undefined) st.backup.na += 1;
+    else if (Object.hasOwn(st.backup, m.backup) && m.backup !== 'unknown' && m.backup !== 'na') st.backup[m.backup] += 1; else st.backup.unknown += 1;
   } else {
     if (num(m.cores) != null) st.alloc.bmCores += m.cores; else st.alloc.bmCapUnknown += 1;
-    if (num(m.memGB) != null) st.alloc.bmMemGB += m.memGB;
+    if (num(m.memGB) != null) st.alloc.bmMemGB += m.memGB; else st.alloc.bmMemUnknown += 1;
     if (m.faults === null) st.faults.memberUnknown += 1; else if (num(m.faults) != null) st.faults.member += m.faults;
   }
   // 사용률: 꺼진 VM 은 넣지 않는다. 나머지는 corpusage addAgg 그대로(state ok/stale/unread · 용량 없으면 noCap).
@@ -91,8 +94,11 @@ export function buildInventory({ members = [], map, pins = {}, hostByKey = new M
   const svcStat = new Map();           // serviceId → stat
   const unStat = new Map();            // corp → stat (미지정)
   const scoped = members.filter((m) => inScope(m.corp));
+  // 8차 보강 D7: 범위 안 '확인 안 됨' 구성원의 원인별 수 — 오류 원문(sourceErrors)을 받지 않는 계정도 화면 띠로 이유를 안다
+  const uncheckedBy = {};
   for (const m of scoped) {
     const r = resolved.get(m.key);
+    if (r.unchecked) { const by = r.uncheckedBy || 'other'; uncheckedBy[by] = (uncheckedBy[by] || 0) + 1; }
     const k = r.serviceId || null;
     const bucket = k ? svcStat : unStat;
     const id = k || m.corp || '';
@@ -114,6 +120,8 @@ export function buildInventory({ members = [], map, pins = {}, hostByKey = new M
       bmFolderRules: c.bmFolderRules || [],
       unassigned: unStat.has(vc) ? finishStat(unStat.get(vc), hostByKey) : null,
       stale: unreadCorps.has(vc),
+      // 8차 보강 D2: 첫 수집 전 · 꺼진 법인(corp-pending · corp-disabled) — 그 법인 구성원은 합계에 없다(부분 합을 표지 없이 내지 않게)
+      held: corpHold.get(vc) || null,
       // 등록 해제된 vCenter — 저장소에만 남은 법인 항목(5차 반증 R2). knownCorps 가 null(스냅샷 vCenter 0개 — 기동 직후 등)이면 판단하지 않는다.
       orphan: knownCorps ? !knownCorps.has(vc) : false,
     });
@@ -137,15 +145,24 @@ export function buildInventory({ members = [], map, pins = {}, hostByKey = new M
     if (!gCells.has(ck)) gCells.set(ck, emptyStat());
     addMember(gCells.get(ck), m, r);
   }
+  // 8차 보강 D2: 연결된 법인 **전부**에 칸을 만든다 — 구성원이 0 인 법인도(지금 못 읽음 · 첫 수집 전 · 꺼짐이면 그 표지와 함께). 예전에는 구성원이 있는
+  //   법인만 칸이 있어, 못 읽은 법인 · 수집 전 법인이 표지 없이 합계에서 빠졌다(부분 합 — '못 읽은 값은 0 이 아니다').
+  const holdOf = (vc) => ({ stale: unreadCorps.has(vc), ...(corpHold.get(vc) ? { held: corpHold.get(vc) } : {}) });
   const globals = (map?.globals || []).map((g) => {
     const linked = services.filter((s) => s.globalId === g.id);
-    return { ...g, corps: [...new Set(linked.map((s) => s.corp))].sort(), services: linked.map((s) => ({ id: s.id, corp: s.corp, name: s.name, owner: s.owner })), stat: finishStat(gStat.get(g.id) || emptyStat(), hostByKey) };
+    const gCorps = [...new Set(linked.map((s) => s.corp))].sort();
+    const partial = { stale: gCorps.filter((vc) => unreadCorps.has(vc)).length, held: gCorps.filter((vc) => corpHold.has(vc)).length };
+    return { ...g, corps: gCorps, services: linked.map((s) => ({ id: s.id, corp: s.corp, name: s.name, owner: s.owner })), stat: finishStat(gStat.get(g.id) || emptyStat(), hostByKey), partial };
   });
   const cells = {};
+  const cellOf = (vc, f) => ({ n: f.n.total, vm: f.n.vm, bm: f.n.bm, faults: f.faults.member + f.faults.host, faultsUnknown: f.faults.memberUnknown + f.faults.hostUnknown, ...holdOf(vc), alloc: f.alloc, usage: { cpu: f.usage.cpu, mem: f.usage.mem, unread: f.usage.unread, stale: f.usage.stale, cpuUsed: f.usage.cpuUsed, cpuTotal: f.usage.cpuTotal }, backup: f.backup, hosts: f.hosts });
   for (const [ck, st] of gCells) {
     const [gid, vc] = [ck.slice(0, ck.indexOf('|')), ck.slice(ck.indexOf('|') + 1)];
-    const f = finishStat(st, hostByKey);
-    (cells[gid] ||= {})[vc] = { n: f.n.total, vm: f.n.vm, bm: f.n.bm, faults: f.faults.member + f.faults.host, faultsUnknown: f.faults.memberUnknown + f.faults.hostUnknown, stale: unreadCorps.has(vc), alloc: f.alloc, usage: { cpu: f.usage.cpu, mem: f.usage.mem, unread: f.usage.unread, stale: f.usage.stale, cpuUsed: f.usage.cpuUsed, cpuTotal: f.usage.cpuTotal }, backup: f.backup, hosts: f.hosts };
+    (cells[gid] ||= {})[vc] = cellOf(vc, finishStat(st, hostByKey));
+  }
+  for (const g of globals) {
+    // 빈 칸은 짧게(약 90B — 집계 객체 전체면 404B 라 전역 응답이 현실 규모 0.75 → 1.6MB 로 늘었다) · 화면은 empty 를 '구성원 0'(알면) / '모름'(보류 · 못 읽음)으로 읽는다
+    for (const vc of g.corps) if (!cells[g.id]?.[vc]) (cells[g.id] ||= {})[vc] = { n: 0, vm: 0, bm: 0, faults: 0, faultsUnknown: 0, hosts: 0, ...holdOf(vc), empty: true };
   }
   const globalNames = new Map((map?.globals || []).map((g) => [lc(g.name), g.id]));
   const unlinked = services.filter((s) => !s.globalId || !globalById.has(s.globalId))
@@ -153,7 +170,7 @@ export function buildInventory({ members = [], map, pins = {}, hostByKey = new M
 
   // queueMembers(v2.990): **같은 구성원**을 큐에 실을 순서로(가린 판본 — 보이는 이름 → 보이는 키). 큐 순회는 구성원마다 독립이라 순서 · 표본(앞 N건)만 달라진다.
   //   판정(resolved) · 집계는 위에서 members 순서 그대로 끝냈다 — 판본마다 판정이 달라지지 않는다.
-  return { resolved, corps, services, noCorp, global: { globals, cells, unlinked }, queues: buildQueues({ members: queueMembers || members, resolved, pins, allowed, unreadCorps, bmBlocked, bmHeldKeys, uuidUnreadCorps, corpHold, snapInitial, idx, scanEntries, adminView, knownCorps }) };
+  return { resolved, corps, services, noCorp, uncheckedBy, global: { globals, cells, unlinked }, queues: buildQueues({ members: queueMembers || members, resolved, pins, allowed, unreadCorps, bmBlocked, bmHeldKeys, uuidUnreadCorps, corpHold, snapInitial, idx, scanEntries, adminView, knownCorps }) };
 }
 
 /**
@@ -217,7 +234,7 @@ export function buildQueues({ members = [], resolved, pins = {}, allowed = null,
     if (r.serviceId) continue;
     let gk; let kind; let value = '';
     if (!m.corp) {   // 이유별로 나눈다(5차 R18 둘째 절) — 귀속 판정 실패 · 서비스 태그가 두 법인에 걸림 · 어느 규칙에도 맞지 않음
-      kind = 'nocorp'; value = r.reason === 'no-corp-error' ? 'attr-error' : r.reason === 'no-corp-conflict' ? 'tag-conflict' : '';
+      kind = 'nocorp'; value = r.reason === 'no-corp-error' ? 'attr-error' : r.reason === 'no-corp-conflict' ? 'tag-conflict' : r.reason === 'no-corp-assign-unread' ? 'assign-unread' : '';
       gk = value ? `nocorp|${value}` : 'nocorp';
     }
     else if (r.unmapped?.kind === 'folder') { kind = 'folder'; value = r.unmapped.value; gk = `folder|${m.corp}|${value}`; }
@@ -227,7 +244,7 @@ export function buildQueues({ members = [], resolved, pins = {}, allowed = null,
     else if (r.reason === 'placement-unknown') { kind = 'placement'; gk = `placement|${m.corp}`; }
     else {
       // 묶을 출처 없음 — 이유별로 나눈다(5차 R18: 예전에는 수동 등록·구버전 엣지·모르는 엔트리를 한 묶음으로 뭉뚱그렸다)
-      kind = 'manual'; value = r.reason === 'scan-entries-unread' ? 'entries-unread' : r.reason === 'scan-entry-unknown' ? 'unknown-entry' : r.reason === 'source-old' ? 'old-source' : r.reason === 'source-unreported' ? 'not-reported' : '';
+      kind = 'manual'; value = r.reason === 'scan-entries-unread' ? 'entries-unread' : r.reason === 'scan-entry-unknown' ? 'unknown-entry' : r.reason === 'source-old' ? 'old-source' : r.reason === 'source-unreported' ? 'not-reported' : r.reason === 'source-outside-registry' ? 'outside-registry' : '';
       gk = `manual|${m.corp}|${value}`;
     }
     if (!groups.has(gk)) {
