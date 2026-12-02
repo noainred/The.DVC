@@ -9,12 +9,15 @@ import {
   n, versionSortKey, topText, lifeBadges, lifeDateParts, lifeSortKey, configDiffText, DIM_TEXT, dimValueText, missRateText, gradeText, sumOrNull, GRADE_NOTE,
   WRAP_CELL, WRAP_HEAD, WRAP_NUM,
 } from './realOsProbeText.js';
-import { VerText, DateText } from './realOsCells.jsx';
+import { BreakText, DateText } from './realOsCells.jsx';
 
 const DIM_ORDER = ['vcenter', 'esxi', 'tools', 'hw', 'configFamily'];
 const DIM_VIEW = 10;
 // 표 최소 폭(v3.63.1) — 칸 최소 폭 합 이하(규약 · 예산은 realOsProbeText.js WRAP_CELL 주석 · RealOsProbe.jsx 표 주석 · realOsTableFit.test.jsx).
 export const CLASSIFY_TABLE_MIN = 880;
+// 원인 미상 분해 격자 — 칸 하나의 최소 자리 = DIM_TRACK_MIN − DIM_CELL_INSET(안쪽 여백 10 × 2 + 테두리 1 × 2). 반증 3회차: 시험이 실측 상수(342)를 박아 실제 최소(318)를 놓쳤다 — 여기 값에서 계산한다.
+export const DIM_TRACK_MIN = 340;
+export const DIM_CELL_INSET = 22;
 export const UNCLASSIFIED_TABLE_MIN = 640;
 
 /** 분해 칸 하나 — 상한(10행)은 정렬 뒤에 자르고, 숨은 수를 말하고 펼칠 수 있다(5축 점검 D-7). */
@@ -22,7 +25,7 @@ function DimTable({ dim, items, omitted, vcNames }) {
   const [all, setAll] = useState(false);
   const shownCut = all ? 0 : Math.max(0, items.length - DIM_VIEW);
   return (
-    <div style={{ minWidth: 0, border: '1px solid var(--border, #243049)', borderRadius: 10, padding: '8px 10px' }}>
+    <div style={{ minWidth: 0, border: '1px solid var(--border, #243049)', borderRadius: 10, padding: `8px ${(DIM_CELL_INSET - 2) / 2}px` }}>
       <div className="flex gap wrap" style={{ alignItems: 'center', marginBottom: 4, minHeight: 24 }}>
         <b style={{ fontSize: 12, marginRight: 'auto' }}>{DIM_TEXT[dim]}</b>
         {items.length > DIM_VIEW && (
@@ -34,7 +37,7 @@ function DimTable({ dim, items, omitted, vcNames }) {
         <tbody>
           {items.map((e, i) => (
             <tr key={`${dim}-${e.value ?? ''}-${i}`}>
-              <td style={{ ...WRAP_CELL, minWidth: 100 }} className={e.value == null ? 'muted' : ''} data-sort={e.value == null ? '—' : undefined}>{dimValueText(dim, e.value, vcNames)}</td>
+              <td style={{ ...WRAP_CELL, minWidth: 80 }} className={e.value == null ? 'muted' : ''} data-sort={e.value == null ? '—' : undefined}>{dimValueText(dim, e.value, vcNames)}</td>
               <td className="right tabular" data-sort={e.missing}><b>{n(e.missing)}</b></td>
               <td className="right tabular" data-sort={e.reported}>{n(e.reported)}</td>
               <td className="right tabular" data-sort={e.missing + e.reported > 0 ? e.missing / (e.missing + e.reported) : '—'}>{missRateText(e)}</td>
@@ -56,7 +59,7 @@ export function OtherBreakdown({ data }) {
   const ob = data?.otherBreakdown;
   const pop = ob?.population;
   if (!pop || !(pop.missing > 0)) return null;
-  const vcNames = new Map((data.vcenters || []).map((r) => [r.id, r.name || r.id]));
+  const vcNames = new Map((Array.isArray(data.vcenters) ? data.vcenters : []).filter((r) => r && typeof r === 'object').map((r) => [r.id, r.name || r.id]));
   return (
     <div style={{ marginBottom: 12 }}>
       <div style={{ fontSize: 12.5, fontWeight: 700, margin: '6px 0' }}>
@@ -66,7 +69,7 @@ export function OtherBreakdown({ data }) {
         vCenter 가 Tools 보고를 물어본 VM(vCenter 8.0.2 이상) 중 켜져 있고 Tools 11.2 이상이 실행 중인 VM 만 셉니다. ‘없음’ 은 보고 없음 사유가 ‘Tools 정상인데 보고 없음’ 인 VM 이고,
         읽기 거부 · 값 빔 · 형식 못 읽음 · 옛 엣지처럼 원인을 아는 사유는 위 ‘보고 없음 사유’ 에만 있습니다. 한 칸(특정 ESXi 판 · Tools 판 · vCenter)에 없음이 몰리고 있음이 거의 없으면 그것이 원인 후보입니다 — 원인을 단정하지는 않습니다.
       </p>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 340px), 1fr))', gap: 10, alignItems: 'start' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: `repeat(auto-fit, minmax(min(100%, ${DIM_TRACK_MIN}px), 1fr))`, gap: 10, alignItems: 'start' }}>
         {DIM_ORDER.map((dim) => (
           <DimTable key={dim} dim={dim} items={Array.isArray(ob[dim]) ? ob[dim] : []} omitted={Number.isFinite(ob[`${dim}Omitted`]) ? ob[`${dim}Omitted`] : 0} vcNames={vcNames} />
         ))}
@@ -120,7 +123,7 @@ export function ClassifyResult({ data }) {
             return (
               <tr key={`${k.kind}-${v.version ?? ''}`}>
                 <td style={{ ...WRAP_CELL, minWidth: 110 }}><b>{k.name}</b></td>
-                <td className="tabular" style={{ ...WRAP_NUM, minWidth: 76 }} data-sort={versionSortKey(v.version ?? '')}>{v.version != null ? <VerText v={v.version} /> : <span className="muted">버전 모름</span>}</td>
+                <td className="tabular" style={{ ...WRAP_NUM, minWidth: 76 }} data-sort={versionSortKey(v.version ?? '')}>{v.version != null ? <BreakText text={v.version} /> : <span className="muted">버전 모름</span>}</td>
                 <td className="right tabular" data-sort={v.count}>{n(v.count)}</td>
                 <td className="right tabular" data-sort={v.poweredOn}>{n(v.poweredOn)}</td>
                 <td className="right tabular" data-sort={v.appliance}>{v.appliance ? n(v.appliance) : <span className="muted">0</span>}</td>
@@ -168,7 +171,7 @@ export function ClassifyResult({ data }) {
               {c.unclassified.map((u, i) => (
                 <tr key={`${u.name}-${u.version ?? ''}-${i}`}>
                   <td style={{ ...WRAP_CELL, minWidth: 150 }}><b>{u.name}</b></td>
-                  <td className="tabular" style={{ ...WRAP_NUM, minWidth: 76 }} data-sort={versionSortKey(u.version ?? '')}>{u.version != null && u.version !== '' ? <VerText v={u.version} /> : '—'}</td>
+                  <td className="tabular" style={{ ...WRAP_NUM, minWidth: 76 }} data-sort={versionSortKey(u.version ?? '')}>{u.version != null && u.version !== '' ? <BreakText text={u.version} /> : '—'}</td>
                   <td style={{ ...WRAP_CELL, minWidth: 180 }} className="muted">{topText(u.reported, 3, u.reportedOmitted)}</td>
                   <td className="right tabular" data-sort={u.count}>{n(u.count)}</td>
                   <td className="right tabular" data-sort={u.poweredOn}>{n(u.poweredOn)}</td>

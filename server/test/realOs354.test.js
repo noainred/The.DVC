@@ -1381,7 +1381,7 @@ test('R22 판을 못 읽은 vCenter(수집기 자리표시 unknown)는 판 null 
   assert.deepEqual([R.version, R.build], [null, null]);
   assert.deepEqual([S.version, S.build], ['8.0.3', '24322831']);
   const src = fs.readFileSync(new URL('../../web/src/views/tools/RealOsProbe.jsx', import.meta.url), 'utf8');
-  assert.match(src, /data-sort=\{versionSortKey\(r\.version\) \|\| '—'\}>\{r\.version \? <VerText v=\{r\.version\} \/> : '—'\}/);   // v3.63.1: 판은 점 뒤에서만 줄바꿈(VerText)
+  assert.match(src, /data-sort=\{versionSortKey\(r\.version\) \|\| '—'\}>\{r\.version \? <BreakText text=\{r\.version\} \/> : '—'\}/);   // v3.63.1: 판은 정한 자리에서만 줄바꿈(BreakText)
 });
 
 /* ------------------------------ 점검 23회차 ------------------------------ */

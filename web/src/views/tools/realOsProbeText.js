@@ -375,13 +375,21 @@ export const WRAP_HEAD = Object.freeze({ whiteSpace: 'normal', wordBreak: 'keep-
  *  break-word 는 최소 내용 폭에 들어가지 않으므로 칸의 최소 폭 = max(minWidth, 가장 긴 마디) — 판은 점마다 마디를 끊어(VerText) 마디가 짧다. */
 export const WRAP_NUM = Object.freeze({ whiteSpace: 'normal', wordBreak: 'keep-all', overflowWrap: 'break-word' });
 
-/** 판 · 버전 글자를 점 뒤에서 마디로 — 이으면 원문. 글자가 아니거나 비었으면 []. */
-export function versionChunks(v) {
+/** 판 · 버전 · 커널 · 빌드처럼 수가 든 글자의 줄바꿈 자리 — 점 · 하이픈 · 밑줄 · 빗금 · 쌍점 · 공백 **뒤**, 그리고 그 마디가 8자에 이르면 8자마다.
+ *  이으면 원문. 현실의 마디(날짜 '20261130' · VMware 빌드 '24322831' · '150600' · '00300')는 8자 안이라 숫자 가운데서 끊지 않고,
+ *  그보다 긴 마디(현실에 없는 값 — 점 없는 긴 판 '0x1A2B3C4D5E6F7A8B')는 8자마다 끊어 칸 폭을 위로 묶는다
+ *  (반증 3회차: break-word 칸을 그런 판이 통째로 넓혔다. 12자로 잡았더니 좁은 판 칸에서 12자 마디가 다시 넘쳤다 — 실측). 글자가 아니거나 비었으면 []. */
+export const BREAK_MAX = 8;
+const BREAK_AFTER = new Set(['.', '-', '_', '/', ':']);
+export function breakChunks(v) {
   if (typeof v !== 'string' || !v) return [];
   const out = [];
-  let at = 0;
-  for (let i = 0; i < v.length; i++) if (v[i] === '.' && i + 1 < v.length) { out.push(v.slice(at, i + 1)); at = i + 1; }
-  out.push(v.slice(at));
+  let cur = '';
+  for (const ch of v) {
+    cur += ch;
+    if (BREAK_AFTER.has(ch) || ch === ' ' || [...cur].length >= BREAK_MAX) { out.push(cur); cur = ''; }
+  }
+  if (cur) out.push(cur);
   return out;
 }
 
