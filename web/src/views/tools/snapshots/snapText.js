@@ -483,3 +483,13 @@ export function holdPlaceText(h, withCluster = true) {
   if (h?.state === 'gone' && h.heldName) parts.push('걸 때의 이름');
   return parts.filter(Boolean).join(' · ');
 }
+
+/**
+ * v3.77.0(보류 결정 3): VM 줄의 보류 단추 상태 — null(단추 없음: 관리자 아님 · 템플릿 · 예외 목록) · 'locked'(쓰기 범위 밖 — 서버 writable:false · 단추 대신 사유) ·
+ *   'change'(보류 중 — 바꾸기 · 풀기) · 'new'(보류 걸기). 쓰기 판정은 서버(snapshotToolView writable — writeScopedVcenterIds)가 한다.
+ */
+export function holdAction(x, isAdmin) {
+  if (!isAdmin || !x || x.skip === 'template' || x.skip === 'exception') return null;
+  if (x.writable === false) return 'locked';
+  return x.hold ? 'change' : 'new';
+}

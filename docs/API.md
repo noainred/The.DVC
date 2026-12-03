@@ -1293,7 +1293,7 @@ Prometheus/OTel 익스포터(선택 토큰).
 | POST | `/tools/disk-bad/scan` | 역할 `admin/operator` · 권한 `tools` | [server/src/routes/api/diskBad.js:295](../server/src/routes/api/diskBad.js#L295) |
 | GET | `/tools/disk-bad/server/:id` | 권한 `tools` | [server/src/routes/api/diskBad.js:276](../server/src/routes/api/diskBad.js#L276) |
 | PUT | `/tools/disk-bad/settings` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/diskBad.js:377](../server/src/routes/api/diskBad.js#L377) |
-| GET | `/tools/duplicate-ips` | 권한 `tools` | [server/src/routes/api/vcTools.js:56](../server/src/routes/api/vcTools.js#L56) |
+| GET | `/tools/duplicate-ips` | 권한 `tools` | [server/src/routes/api/vcTools.js:64](../server/src/routes/api/vcTools.js#L64) |
 | GET | `/tools/edge-log` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/edgeLog.js:111](../server/src/routes/api/edgeLog.js#L111) |
 | GET | `/tools/edge-log-local` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/edgeLog.js:123](../server/src/routes/api/edgeLog.js#L123) |
 | GET | `/tools/edge-log/:agent` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/edgeLog.js:172](../server/src/routes/api/edgeLog.js#L172) |
@@ -1647,14 +1647,14 @@ Prometheus/OTel 익스포터(선택 토큰).
 | POST | `/tools/server-info/read` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/serverInfo.js:25](../server/src/routes/api/serverInfo.js#L25) |
 | GET | `/tools/service-check` | 권한 `tools` | [server/src/routes/api/checksLogs.js:224](../server/src/routes/api/checksLogs.js#L224) |
 | POST | `/tools/service-check/settings-files/confirm` | 역할 `admin` · `settingsFleetOnly` | [server/src/routes/api/checksLogs.js:240](../server/src/routes/api/checksLogs.js#L240) |
-| GET | `/tools/snapshots` | 권한 `tools` | [server/src/routes/api/vcTools.js:180](../server/src/routes/api/vcTools.js#L180) |
-| GET | `/tools/snapshots/creators` | 권한 `tools` | [server/src/routes/api/vcTools.js:220](../server/src/routes/api/vcTools.js#L220) |
-| GET | `/tools/snapshots/history` | 권한 `tools` | [server/src/routes/api/vcTools.js:202](../server/src/routes/api/vcTools.js#L202) |
-| GET | `/tools/snapshots/history/vm` | 권한 `tools` | [server/src/routes/api/vcTools.js:304](../server/src/routes/api/vcTools.js#L304) |
-| GET | `/tools/snapshots/holds` | 권한 `tools` | [server/src/routes/api/vcTools.js:241](../server/src/routes/api/vcTools.js#L241) |
-| PUT | `/tools/snapshots/holds` | 역할 `admin` · 권한 `tools` | [server/src/routes/api/vcTools.js:255](../server/src/routes/api/vcTools.js#L255) |
-| POST | `/tools/snapshots/holds/release` | 역할 `admin` · 권한 `tools` | [server/src/routes/api/vcTools.js:275](../server/src/routes/api/vcTools.js#L275) |
-| GET | `/tools/solutions` | 권한 `tools` | [server/src/routes/api/vcTools.js:92](../server/src/routes/api/vcTools.js#L92) |
+| GET | `/tools/snapshots` | 권한 `tools` | [server/src/routes/api/vcTools.js:188](../server/src/routes/api/vcTools.js#L188) |
+| GET | `/tools/snapshots/creators` | 권한 `tools` | [server/src/routes/api/vcTools.js:229](../server/src/routes/api/vcTools.js#L229) |
+| GET | `/tools/snapshots/history` | 권한 `tools` | [server/src/routes/api/vcTools.js:211](../server/src/routes/api/vcTools.js#L211) |
+| GET | `/tools/snapshots/history/vm` | 권한 `tools` | [server/src/routes/api/vcTools.js:330](../server/src/routes/api/vcTools.js#L330) |
+| GET | `/tools/snapshots/holds` | 권한 `tools` | [server/src/routes/api/vcTools.js:250](../server/src/routes/api/vcTools.js#L250) |
+| PUT | `/tools/snapshots/holds` | 역할 `admin` · 권한 `tools` | [server/src/routes/api/vcTools.js:264](../server/src/routes/api/vcTools.js#L264) |
+| POST | `/tools/snapshots/holds/release` | 역할 `admin` · 권한 `tools` | [server/src/routes/api/vcTools.js:295](../server/src/routes/api/vcTools.js#L295) |
+| GET | `/tools/solutions` | 권한 `tools` | [server/src/routes/api/vcTools.js:100](../server/src/routes/api/vcTools.js#L100) |
 | GET | `/tools/storage` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/storageMon.js:89](../server/src/routes/api/storageMon.js#L89) |
 | GET | `/tools/storage-growth` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/storageMon.js:886](../server/src/routes/api/storageMon.js#L886) |
 | GET | `/tools/storage-growth/:id/daily` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/storageMon.js:961](../server/src/routes/api/storageMon.js#L961) |
@@ -1776,7 +1776,7 @@ Prometheus/OTel 익스포터(선택 토큰).
 | PUT | `/tools/vmseries/settings` | 역할 `admin` | [server/src/routes/api/vmSeries.js:177](../server/src/routes/api/vmSeries.js#L177) |
 | GET | `/tools/vmseries/status` | 권한 `tools` | [server/src/routes/api/vmSeries.js:256](../server/src/routes/api/vmSeries.js#L256) |
 | GET | `/tools/vmseries/top` | 권한 `tools` | [server/src/routes/api/vmSeries.js:283](../server/src/routes/api/vmSeries.js#L283) |
-| GET | `/tools/vmtools` | 권한 `tools` | [server/src/routes/api/vcTools.js:162](../server/src/routes/api/vcTools.js#L162) |
+| GET | `/tools/vmtools` | 권한 `tools` | [server/src/routes/api/vcTools.js:170](../server/src/routes/api/vcTools.js#L170) |
 | GET | `/tools/vmware-config` | 권한 `tools` · `csvPermIfDownload` | [server/src/routes/api/checksLogs.js:270](../server/src/routes/api/checksLogs.js#L270) |
 | GET | `/tools/waste` | 권한 `tools` | [server/src/routes/api/toolsCapacity.js:419](../server/src/routes/api/toolsCapacity.js#L419) |
 | GET | `/tools/waste/export` | 권한 `data.csv`, `tools` | [server/src/routes/api/toolsCapacity.js:614](../server/src/routes/api/toolsCapacity.js#L614) |
@@ -1809,7 +1809,7 @@ Prometheus/OTel 익스포터(선택 토큰).
 | POST | `/user-menu/distribute` | 역할 `admin` · `menuFleetOnly` · `requireSuperAdmin` | [server/src/routes/api/userMenu.js:118](../server/src/routes/api/userMenu.js#L118) |
 | POST | `/user-menu/restore-prev` | — | [server/src/routes/api/userMenu.js:98](../server/src/routes/api/userMenu.js#L98) |
 | GET | `/vcenter-info/:kind` | — | [server/src/routes/api/vcInfo.js:123](../server/src/routes/api/vcInfo.js#L123) |
-| GET | `/vcenters` | — | [server/src/routes/api/vcTools.js:45](../server/src/routes/api/vcTools.js#L45) |
+| GET | `/vcenters` | — | [server/src/routes/api/vcTools.js:53](../server/src/routes/api/vcTools.js#L53) |
 | GET | `/vcenters/:id/usage-history` | — | [server/src/routes/api/toolsCapacity.js:929](../server/src/routes/api/toolsCapacity.js#L929) |
 | GET | `/veeam/backup-counts` | — | [server/src/routes/api/veeam.js:407](../server/src/routes/api/veeam.js#L407) |
 | GET | `/veeam/badges` | — | [server/src/routes/api/veeam.js:299](../server/src/routes/api/veeam.js#L299) |

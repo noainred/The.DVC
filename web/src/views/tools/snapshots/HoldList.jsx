@@ -27,7 +27,8 @@ export function extendDays(h, now = Date.now()) {
 
 /** 보류 풀기 요청 → 안내 글. 여러 건 · 한 건 모두 이 한 경로(서버가 하나라도 걸리면 아무것도 풀지 않는다). */
 export function releaseHoldKeys(keys, post = postJson) {
-  return post('/tools/snapshots/holds/release', { keys: keys.map((k) => ({ vcenterId: k.vcenterId, vmId: k.vmId })) })
+  // v3.77.0(결정 1): 키마다 목록에서 본 판(at — 건 시각)을 함께 보낸다 — 그 사이 다른 관리자가 바꾼 보류가 있으면 서버가 409(아무것도 풀지 않음)
+  return post('/tools/snapshots/holds/release', { keys: keys.map((k) => ({ vcenterId: k.vcenterId, vmId: k.vmId, at: numOrNull(k.at) })) })
     .then((r) => { requireChanged(r); return `${numOrNull(r.released) ?? keys.length}건의 보류를 풀었습니다 — 다음 판정부터 사내 기준으로 다시 봅니다.`; });
 }
 
@@ -58,6 +59,7 @@ export default function HoldList({ rows, isAdmin, unreadable = false, daysMax = 
   const [ask, setAsk] = useState(null);      // { keys, label }
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const [notice, setNotice] = useState('');   // v3.77.0: 판이 바뀌어 거절된 사유 — 다시 받은 목록 위에 남긴다(잠깐 뜨고 사라지는 안내가 아니라)
   const [ext, setExt] = useState(null);      // 연장 창 { key, vcenterId, vmId, days, reason }
   const sum = holdSummary(rows, now);
   const ql = q.trim().toLowerCase();
@@ -71,18 +73,19 @@ export default function HoldList({ rows, isAdmin, unreadable = false, daysMax = 
   const allOn = pickable.length > 0 && pickable.every((h) => sel[holdKeyOf(h)]);
   const showBy = isAdmin && (rows || []).some((h) => h.by);
 
-  const askRelease = (hs, label) => { setErr(''); setExt(null); setAsk({ keys: hs, label }); };
+  const askRelease = (hs, label) => { setErr(''); setNotice(''); setExt(null); setAsk({ keys: hs, label }); };
   const doRelease = () => {
     if (!ask) return;
     setBusy(true); setErr('');
     releaseHoldKeys(ask.keys).then((m) => { setBusy(false); setAsk(null); setSel({}); onChanged?.(m); })
-      .catch((e) => { setBusy(false); setErr(e.message); });
+      // v3.77.0(결정 1): 판이 바뀐 보류가 있으면(409 hold-changed) 확인 줄을 닫고 목록을 다시 받는다 — 옛 목록 그대로 다시 누르지 않게
+      .catch((e) => { setBusy(false); if (e?.body?.code === 'hold-changed') { setAsk(null); setSel({}); setNotice(e.message); onChanged?.(''); } else setErr(e.message); });
   };
   const releaseLabel = (h) => (h.state === 'gone' ? `‘${h.vmName}’ 은 VM 이 없어 보류만 지웁니다.` : `‘${h.vmName}’ 의 보류를 풉니다 — 다음 판정부터 사내 기준으로 다시 봅니다.`);
   const actions = (h) => canWrite && (!rowWrite(h) ? <span className="snp-note">쓰기 범위 밖</span> :
     <span className="snp-hact">
       {h.state === 'has' && ExtendForm && (
-        <button type="button" className="snp-btn sm" onClick={() => { setAsk(null); setExt(ext?.key === holdKeyOf(h) ? null : { key: holdKeyOf(h), vcenterId: h.vcenterId, vmId: h.vmId, days: extendDays(h, now), reason: h.reason || '' }); }}>연장…</button>
+        <button type="button" className="snp-btn sm" onClick={() => { setAsk(null); setExt(ext?.key === holdKeyOf(h) ? null : { key: holdKeyOf(h), vcenterId: h.vcenterId, vmId: h.vmId, days: extendDays(h, now), reason: h.reason || '', expect: { held: true, at: numOrNull(h.at) } }); }}>연장…</button>
       )}
       <button type="button" className="snp-btn sm" onClick={() => askRelease([h], releaseLabel(h))}>풀기</button>
     </span>
@@ -91,6 +94,7 @@ export default function HoldList({ rows, isAdmin, unreadable = false, daysMax = 
 
   return (
     <div className="snp-holds">
+      {notice && <div className="snp-hwarn" role="status">{notice}</div>}
       {unreadable && <div className="snp-note warn">보류 목록 파일을 읽지 못했습니다 — 마지막으로 읽은 목록을 보여 줍니다(원본은 그대로 · 다시 읽음). 그동안 풀기 · 연장은 잠급니다.</div>}
       <div className="snp-hkpis" aria-label="보류 요약">
         <div className="snp-kp"><span className="l">보류 중</span><span className="v">{sum.n.toLocaleString('en-US')}</span>

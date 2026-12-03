@@ -27,7 +27,7 @@ import { requireChanged } from '../../changeResult.js';
 import {
   BANDS, BAND_COLOR, BAND_FG, bandLabels, VIEWS, signalDefs, matchKey, sortItems, gbSum, groupItems, GROUPS, bandGradient, summaryOf, corpCards,
   logPos, gbText, daysText, dateText, requestText, CSV_HEAD, csvRow, parseSnapHash, buildSnapHash,
-  changeMap, changeKey, clearedSince, seriesValues, lineGeom, goneRows, goneSummary, GROW_GB, corpFootText, unreadSumText, trendOf, excludedMarks, trendCaption,
+  changeMap, changeKey, clearedSince, seriesValues, lineGeom, goneRows, goneSummary, GROW_GB, corpFootText, unreadSumText, trendOf, excludedMarks, trendCaption, holdAction,
 } from './snapText.js';
 import HoldList from './HoldList.jsx';
 import './snapshots.css';
@@ -489,8 +489,11 @@ export default function SnapshotTool({ scope = '', initial = null, initialHist =
                       {x.depth != null && <span>줄기 깊이 {x.depth}(권고 2~{th.adviseChain ?? 3})</span>}
                       <span className="snp-note">크기는 VM 한 대의 합계입니다 — 스냅샷 하나하나의 크기는 수집하지 않습니다.</span>
                       {x.vcenterId && x.id && <a href={vcHash(x.vcenterId, { type: 'vm', id: x.id })}>VM 상세 열기 →</a>}
-                      {isAdmin && x.skip !== 'template' && x.skip !== 'exception' && (
-                        <button type="button" className="snp-btn sm" onClick={() => setHoldForm(holdForm?.key === k ? null : { key: k, vcenterId: x.vcenterId, vmId: x.id, days: x.hold ? 0 : 30, reason: '' })}>
+                      {/* v3.77.0(결정 3): 쓰기 범위 밖 vCenter 의 VM 은 보류 단추 대신 사유(누르면 서버가 403 이던 것) — 판정 holdAction(snapText) */}
+                      {holdAction(x, isAdmin) === 'locked' && <span className="snp-note">보류 — 쓰기 범위 밖이라 바꿀 수 없습니다</span>}
+                      {(holdAction(x, isAdmin) === 'change' || holdAction(x, isAdmin) === 'new') && (
+                        <button type="button" className="snp-btn sm" onClick={() => setHoldForm(holdForm?.key === k ? null : { key: k, vcenterId: x.vcenterId, vmId: x.id, days: x.hold ? 0 : 30, reason: '',
+                          expect: { held: !!x.hold, at: x.hold ? numOrNull(x.hold.at) : null } })}>   {/* 결정 1: 연 때 본 판 */}
                           {x.hold ? '보류 바꾸기 · 풀기…' : '보류…'}</button>
                       )}
                     </span>
@@ -594,7 +597,8 @@ export function creatorText(c, x) {
  *   서버가 거절해도(보류 상한 · 사유 없음 · 일수 밖) ‘N일 보류했습니다’ 라고 말하고 창을 닫았다. 거절 본문은 사유를 던진다(changeResult.requireChanged).
  */
 export function saveHold(form, put = putJson) {
-  return put('/tools/snapshots/holds', { vcenterId: form.vcenterId, vmId: form.vmId, days: Number(form.days), reason: form.reason })
+  // v3.77.0(결정 1): 창을 열 때 본 보류의 판(expect — { held, at })을 함께 보낸다 — 그 사이 다른 관리자가 바꿨으면 서버가 409(사유를 창에 보인다)
+  return put('/tools/snapshots/holds', { vcenterId: form.vcenterId, vmId: form.vmId, days: Number(form.days), reason: form.reason, ...(form.expect ? { expect: form.expect } : {}) })
     .then((r) => { requireChanged(r); return Number(form.days) ? `${form.days}일 보류했습니다 — 그동안 이 VM 의 스냅샷은 판정하지 않습니다(카드 · VM 구성 점검 · 알림 포함).` : '보류를 풀었습니다.'; });
 }
 

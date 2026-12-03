@@ -150,27 +150,27 @@ test('④ POST 여러 건 풀기 — 전부 아니면 0 · 404 → 403 · 모양
   const before = heldKeys();
   const url = '/api/tools/snapshots/holds/release';
   // 하나라도 목록에 없으면 404 · 아무것도 풀지 않는다
-  let r = await send('fadm', 'POST', url, { keys: [{ vcenterId: 'vc-1', vmId: 'vc-1:gone1' }, { vcenterId: 'vc-1', vmId: 'vc-1:nohold' }] });
+  let r = await send('fadm', 'POST', url, { keys: [{ vcenterId: 'vc-1', vmId: 'vc-1:gone1', at: NOW }, { vcenterId: 'vc-1', vmId: 'vc-1:nohold', at: NOW }] });
   assert.equal(r.status, 404); assert.equal(r.body.missing, 1); assert.deepEqual(heldKeys(), before);
   // 조회 밖 키가 섞이면 404(존재 은닉) · 아무것도 풀지 않는다
-  r = await send('sadm', 'POST', url, { keys: [{ vcenterId: 'vc-1', vmId: 'vc-1:gone1' }, { vcenterId: 'vc-2', vmId: 'vc-2:c' }] });
+  r = await send('sadm', 'POST', url, { keys: [{ vcenterId: 'vc-1', vmId: 'vc-1:gone1', at: NOW }, { vcenterId: 'vc-2', vmId: 'vc-2:c', at: NOW }] });
   assert.equal(r.status, 404); assert.deepEqual(heldKeys(), before);
   // 쓰기 밖 403 · 아무것도 풀지 않는다
-  r = await send('wadm', 'POST', url, { keys: [{ vcenterId: 'vc-1', vmId: 'vc-1:gone1' }, { vcenterId: 'vc-2', vmId: 'vc-2:gone2' }] });
+  r = await send('wadm', 'POST', url, { keys: [{ vcenterId: 'vc-1', vmId: 'vc-1:gone1', at: NOW }, { vcenterId: 'vc-2', vmId: 'vc-2:gone2', at: NOW }] });
   assert.equal(r.status, 403); assert.deepEqual(heldKeys(), before);
   // 모양
-  for (const body of [{}, { keys: [] }, { keys: 'vc-1' }, { keys: [{ vcenterId: { toString: 1 }, vmId: 'x' }] }, { keys: [['vc-1', 'vc-1:a']] }]) {
+  for (const body of [{}, { keys: [] }, { keys: 'vc-1' }, { keys: [{ vcenterId: { toString: 1 }, vmId: 'x', at: NOW }] }, { keys: [['vc-1', 'vc-1:a']] }, { keys: [{ vcenterId: 'vc-1', vmId: 'vc-1:a' }] }, { keys: [{ vcenterId: 'vc-1', vmId: 'vc-1:a', at: '1' }] }]) {
     r = await send('fadm', 'POST', url, body);
     assert.equal(r.status, 400, JSON.stringify(body)); assert.equal(r.body.field, 'keys');
   }
-  assert.equal((await send('op', 'POST', url, { keys: [{ vcenterId: 'vc-1', vmId: 'vc-1:gone1' }] })).status, 403, '관리자만');
+  assert.equal((await send('op', 'POST', url, { keys: [{ vcenterId: 'vc-1', vmId: 'vc-1:gone1', at: NOW }] })).status, 403, '관리자만');
   assert.deepEqual(heldKeys(), before);
   // 성공 — 파일은 한 번만 쓴다(같은 키 두 번은 한 번으로)
   const file = path.join(DIR, HOLDS_FILE_NAME);
   const orig = fs.renameSync; let writes = 0;
   fs.renameSync = function patched(a, b) { if (b === file) writes += 1; return orig.apply(this, arguments); };
   try {
-    r = await send('fadm', 'POST', url, { keys: [{ vcenterId: 'vc-1', vmId: 'vc-1:gone1' }, { vcenterId: 'vc-9', vmId: 'vc-9:y' }, { vcenterId: 'vc-3', vmId: 'vc-3:x' }, { vcenterId: 'vc-9', vmId: 'vc-9:y' }] });
+    r = await send('fadm', 'POST', url, { keys: [{ vcenterId: 'vc-1', vmId: 'vc-1:gone1', at: NOW }, { vcenterId: 'vc-9', vmId: 'vc-9:y', at: NOW }, { vcenterId: 'vc-3', vmId: 'vc-3:x', at: NOW }, { vcenterId: 'vc-9', vmId: 'vc-9:y', at: NOW }] });
   } finally { fs.renameSync = orig; }
   assert.equal(r.status, 200); assert.equal(r.body.released, 3);
   assert.equal(writes, 1, '여러 건을 풀어도 파일은 한 번만 쓴다');
