@@ -60,3 +60,5 @@
   - 쓰기 범위 밖 보류(조회만 되는 vCenter)는 풀기 · 연장 · 고르기 대신 ‘쓰기 범위 밖’(반증 r3350).
   - 연장 창의 기본 기간은 남은 일수 이상인 가장 짧은 선택지(시안은 고정 30일 — 남은 80일이면 기간을 줄였다).
 - 회귀: `server/test/snapHolds3350.test.js` · `rebut3350.test.js` · `web/src/views/tools/snapshots/snapHolds3350.test.jsx` · `rebut3350.test.jsx`. 규칙: `docs/rules/vcenter.md` ‘스냅샷 보류 목록’.
+- v3.77.0(2026-12-04 사용자 '결정 1 2 3 권장안대로 구현해줘' — 반증 r3350 이 남긴 결정 셋): ① 목록을 받은 뒤 다른 관리자가 바꾼 보류는 풀기 · 연장이 바꾸지 않는다(판 `at` 비교 → 409, 화면은 안내 + 다시 받기)
+  ② 여러 건 풀기 감사는 건마다 한 줄 ③ 기존 VM 줄의 보류 단추도 쓰기 범위 밖이면 잠근다. 회귀 `snapHolds3770.test.js` · `snapHolds3770.test.jsx`.
