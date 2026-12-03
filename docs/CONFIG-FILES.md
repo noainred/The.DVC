@@ -223,7 +223,7 @@
 | `nsx.json` | 설정 | NSX Manager registry — read/write the managed list in CONFIG_DIR/nsx.json, | ✅ |  | ✅ | nsx/registry.js |
 | `onboard-prev` | 디렉터리 | 서버 등록(온보딩) 분석 → 적용(7b단계 · 설계 PROFILES §18 '연결 시험 → 적용 → 엣지 배포'). | ✅ |  | ✅ | bmusage/onboard/onboardRun.js |
 | `os-inventory.db` | DB | 실제 설치 OS 저장소(실제 OS 3단계 · docs/design/real-os/README.md §4 '저장'). 파일: `os-inventory.db`(dbDir 또는 configDir). |  |  |  | inventory/osDb.js |
-| `os-inventory.json` | 설정 | 게스트 조회 실제 OS 저장소 — VM별 1행, vmId 키로 upsert. 게스트에서 읽은 실제 OS와 ESXi 보고 guestOS의 불일치 여부 보관. | ✅ |  | ✅ | inventory/osStore.js |
+| `os-inventory.json` | 설정 | 게스트 조회 실제 OS 저장소 — DB(os-inventory.db)를 열지 못할 때의 저장소이자 DB 의 내보내기본(VM 별 1행 — 게스트에서 읽은 실제 OS · ESXi 보고 guestOS 와의 불일치 · 쓰기 순서 표지) | ✅ |  | ✅ | inventory/osStore.js |
 | `os-scan.json` | 설정 | 실제 OS 인벤토리 스캐너 — 주기적으로 'DB에 없는(또는 오래된) VM'을 찾아 게스트에서 실제 OS를 읽어 저장. | ✅ |  | ✅ | inventory/osScanner.js |
 | `packages` | 디렉터리 | 디렉터리 — 내려받은 설치/업그레이드 패키지 보관(PACKAGE_DIR) |  |  |  | config.js |
 | `packages.json` | 설정 | Web-editable package source settings — lets an admin change the package | ✅ |  | ✅ | upgrade/packageSettings.js |
@@ -453,6 +453,7 @@
 - **`vm-track.db`** — 슬롯 기반(하루 2회)이라 증가가 완만하다
 - **`sanswitch-perf.db`** — 첫 수집·카운터 리셋은 값이 없다(null) — 0 으로 채우지 않는다
 - **`rma-tests.db`** — 상태 변화 + 1시간 단위만 저장(diff-저장)
+- **`os-inventory.json`** — 옆에 `os-inventory.json.floor`(v3.76.1 — 이 파일을 쓴 포탈이 아는 가장 늦은 쓰기 순서 표지 한 줄 · 비밀 없음 · 0600)를 함께 둔다. 지우면 바닥 근거가 JSON 첫 기록의 칸 · 파일 수정 시각만 남아, 시계가 앞서 있던 때 쓴 VM 을 지운 뒤 DB 없이 다시 조회한 결과가 다음 기동에서 걸러질 수 있다 — JSON 을 옛 사본으로 되돌릴 때도 옆 파일은 그대로 둔다(이 기계가 아는 바닥이 남아야 한다). 저장소를 처음부터 다시 만들 때(JSON · os-inventory.db 를 지울 때)는 옆 파일도 함께 지운다(남으면 그 바닥이 이어진다). 두 파일 다 일반 파일이 아니면(폴더 · 이름 있는 파이프) 읽지 않는다
 - **`ipam.db`** — ⚠ WAL 로 전환하지 말 것(외부 리더의 -wal/-shm 호환 미확인). **DB 경로 이관 대상에서도 제외**된다 — 외부 연동이 경로를 고정으로 알고 있기 때문
 - **`vcenter-logs-cursor.json`** — 상태 파일(백업 감시 제외). 지우면 다음 수집이 마지막 저장 시각부터 다시 읽는다(중복 저장은 없음 — 번호@시각 키)
 - **`vcenter-logs.db`** — 보존일수(설정 › vCenter 로그 보관)로 통제한다. 경로 이관 대상 아님

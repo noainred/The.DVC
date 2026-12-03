@@ -1,6 +1,6 @@
 // v3.69 — 실제 설치 OS 3단계: 저장(os-inventory.db — inventory/osDb.js) · Tools 보고 기록기(osRecorder.js) · 게스트 조회 저장소의 DB 이전(osStore.js).
 import './_isolateConfig.js';   // 첫 import — 이 시험은 설정 폴더에 DB · JSON 을 쓴다
-import test from 'node:test';
+import test0 from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -29,9 +29,22 @@ const rec = (snap, now, o = {}) => runOsRecordOnce({ now, snap, unread: NO_UNREA
 const changes = () => osDb().db.prepare('SELECT * FROM vm_os_change ORDER BY id').all();
 const latestRows = () => osDb().db.prepare('SELECT * FROM vm_os_latest ORDER BY vc, vkey').all();
 
+/** JSON 을 읽기로 여는 것을 막는다(when() 이 참일 때) — 저장소는 일반 파일인지 보려고 fd 로 연다(v3.76.1 반증 11회차 V2). 되돌리는 함수를 준다. */
+function failJsonOpen(J, code, when = () => true) {
+  const open0 = fs.openSync; const W = fs.constants.O_WRONLY | fs.constants.O_RDWR;
+  fs.openSync = function (f, fl, ...a) { if (when() && String(f) === J && typeof fl === 'number' && !(fl & W)) { const e = new Error(`${code}(시험)`); e.code = code; throw e; } return open0.call(this, f, fl, ...a); };
+  return () => { fs.openSync = open0; };
+}
+// 옆 파일 없음 판 — import 주소의 ?noside 로 가르고(환경 변수가 아니라 · 반증 13회차 F2) 시험 이름 뒤에 표시한다(F1 · 14회차 G1 — realOsStamp3761 과 같다).
+const NO_SIDE = new URL(import.meta.url).searchParams.has('noside');
+const test = NO_SIDE ? (name, ...a) => test0(`${name} [옆 파일 없음]`, ...a) : test0;   // 표지는 뒤에 — `^` 로 고정한 이름 패턴이 두 판을 함께 고르게(반증 14회차 G1)
 function fresh() {
   _resetOsRecorder(); osStore._resetOsStore(); _resetOsDb();
-  for (const f of [DB_FILE(), `${DB_FILE()}-wal`, `${DB_FILE()}-shm`, path.join(config.configDir, 'os-inventory.json')]) { try { fs.rmSync(f, { recursive: true, force: true }); } catch { /* */ } }
+  for (const f of [DB_FILE(), `${DB_FILE()}-wal`, `${DB_FILE()}-shm`, path.join(config.configDir, 'os-inventory.json'), path.join(config.configDir, 'os-inventory.json.floor')]) { try { fs.rmSync(f, { recursive: true, force: true }); } catch { /* */ } }
+  // 깨진 JSON 보존본도 — 격리를 끈 한 프로세스 실행(원래 판 + 옆 파일 없음 판이 설정 폴더를 함께 쓴다)에서 앞 판의 보존본이 S14b 의 '하나' 를 깼다(반증 13회차 F2 뒤)
+  for (const f of fs.readdirSync(config.configDir)) if (f.startsWith('os-inventory.json.corrupt.')) fs.rmSync(path.join(config.configDir, f), { force: true });
+  // 옆 파일 없음 판(realOs369NoSide.test.js — 반증 12회차 D1): 바닥 옆 파일 자리를 막아 그것이 가리던 장치를 혼자서도 시험한다
+  if (NO_SIDE) fs.mkdirSync(path.join(config.configDir, 'os-inventory.json.floor'), { recursive: true });
 }
 
 const R94 = L('Rocky Linux', '9.4', 'Rocky Linux 9.4 (Blue Onyx)', '5.14.0-427.42.1.el9_4.x86_64');
@@ -311,7 +324,7 @@ test('S14b JSON 읽기 오류는 들여옴으로 적지 않는다(다음에 다�
   const J = path.join(config.configDir, 'os-inventory.json');
   fs.mkdirSync(J, { recursive: true });   // 읽기 오류(EISDIR)
   osStore.getOsResults();
-  assert.equal(osDb().db.prepare("SELECT v FROM os_meta WHERE k='json_mtime'").get(), undefined, '읽지 못한 JSON 을 들여옴으로 적었다');
+  for (const k of ['json_hash', 'json_imported_at']) assert.equal(osDb().db.prepare('SELECT v FROM os_meta WHERE k=?').get(k), undefined, `읽지 못한 JSON 을 들여옴으로 적었다(${k})`);   // v3.76.1: 수정 시각 대신 내용(json_hash)
   fs.rmSync(J, { recursive: true, force: true });
   fs.writeFileSync(J, JSON.stringify({ 'vc-a:9': { vmId: 'vc-a:9', vcenterId: 'vc-a', os: 'Rocky Linux 9.4', osVersion: '9.4', at: T0, okAt: T0 } }));
   osStore._resetOsStore();
@@ -625,6 +638,8 @@ test('S26 게스트 조회 Windows — ver 폴백(패치 번호 붙음)과 Power
   assert.equal(osStore.guestOsChanged({ osId: 'windows', family: 'Windows', osVersion: '10.0.17763' }, { osId: 'windows', family: 'Windows', osVersion: '10.0.20348' }), false, 'os 가 빈 칸이면 비교하지 않는다');
 });
 
+// v3.76.1: 이 시험은 main CI 에서 가끔 실패했다(error 가 null) — 내보내기와 JSON 모드 쓰기가 같은 밀리초면 들여오기가
+// 그 레코드를 건너뛰었다(시각만 엄격 비교). 제품을 쓰기 순서 표지로 고쳤고, 시계를 고정해 결정적으로 재현하는 판은 realOsStamp3761 ①.
 test('S27 JSON 모드에서 정리 · 실패 기록 뒤 DB 가 열리면 지운 것은 지우고 OS 는 성공한 새 값을 지킨다(5축 F4)', () => {
   fresh();
   osStore.getOsResults();
@@ -655,29 +670,61 @@ test('S27 JSON 모드에서 정리 · 실패 기록 뒤 DB 가 열리면 지운 
   assert.equal(rows[0].error, '게스트 로그인 실패');
 });
 
-test('S28 DB 는 열리는데 옮기기(들여오기)가 실패하면 — 읽기마다 다시 시도하며 JSON 을 통째로 다시 쓰지 않는다 · 간격이 지나면 옮긴다(반증 2회차 N4)', () => {
+test('S28 DB 는 열리는데 옮기기(들여오기)가 실패하면 — 읽기마다 다시 시도하며 JSON 을 통째로 다시 쓰지 않는다 · 간격이 지나면 옮긴다(반증 2회차 N4 · R7 — 기동 들여오기는 얹고 저장이 다시 쓴다)', () => {
+  // R7(반증 6회차 N3-c) 정정: 기동 들여오기 트랜잭션이 실패하면 예전에는 JSON 모드로 떨어졌다(그 파일의 옛 값 · 지운 VM 을 보였다). 이제 DB 로 돌며 계산한 병합을
+  //   메모리에 얹고 저장이 다시 쓴다 — 결과는 보이고(3000), 얹은 것뿐이면 저장이 실패해도 파일을 다시 쓰지 않는다. 옮기기 간격은 ② JSON 모드에서 그대로 본다.
   fresh();
   const J = path.join(config.configDir, 'os-inventory.json');
   const recs = {};
   for (let i = 0; i < 3000; i++) recs[`vc-a:${i}`] = { vmId: `vc-a:${i}`, vcenterId: 'vc-a', vmName: `v${i}`, os: 'Rocky Linux 9.4', osVersion: '9.4', family: 'Rocky', osId: 'rocky', at: T0, okAt: T0 };
   fs.writeFileSync(J, JSON.stringify(recs));
-  osDb().db.exec("CREATE TRIGGER boom BEFORE INSERT ON vm_os_guest BEGIN SELECT RAISE(ABORT, 'disk full(시험)'); END;");
+  const BOOM28 = "CREATE TRIGGER boom BEFORE INSERT ON vm_os_guest BEGIN SELECT RAISE(ABORT, 'disk full(시험)'); END;";
+  const nRows = () => osDb().db.prepare('SELECT COUNT(*) AS n FROM vm_os_guest').get().n;
+  // ① 기동 — 들여오기 트랜잭션 실패
+  osDb().db.exec(BOOM28);
   osStore._resetOsStore();
-  assert.equal(osStore.getOsResults().length, 3000, 'DB 옮기기가 실패해도 JSON 의 결과는 보여야 한다');
-  assert.equal(osStore.osStoreMode(), 'json');
-  const m0 = fs.statSync(J).mtimeMs;
-  const t0 = performance.now();
-  for (let i = 0; i < 100; i++) { osStore.getOsResults(); osStore.getScanInfo('vc-a:1'); }
-  const ms = performance.now() - t0;
-  assert.equal(fs.statSync(J).mtimeMs, m0, '읽기마다 JSON 을 다시 썼다');
-  assert.ok(ms < 500, `읽기 200번에 ${Math.round(ms)}ms — 매번 옮기기를 다시 시도한다`);
-  osDb().db.exec('DROP TRIGGER boom');
-  osStore.getOsResults();
-  assert.equal(osStore.osStoreMode(), 'json', '간격 안에 다시 시도했다');
-  osStore._osStoreRetryNow();
-  osStore.getOsResults();
-  assert.equal(osStore.osStoreMode(), 'db', '간격이 지난 뒤 옮기지 않았다');
-  assert.equal(osDb().db.prepare('SELECT COUNT(*) AS n FROM vm_os_guest').get().n, 3000);
+  const w0 = console.warn; console.warn = () => {};
+  try {
+    assert.equal(osStore.getOsResults().length, 3000, 'DB 옮기기가 실패해도 JSON 의 결과는 보여야 한다');
+    assert.equal(osStore.osStoreMode(), 'db', '들여오기 트랜잭션 하나가 실패했다고 JSON 모드로 떨어졌다');
+    const m0 = fs.statSync(J).mtimeMs;
+    const t0 = performance.now();
+    for (let i = 0; i < 100; i++) { osStore.getOsResults(); osStore.getScanInfo('vc-a:1'); }
+    const ms = performance.now() - t0;
+    assert.ok(ms < 500, `읽기 200번에 ${Math.round(ms)}ms — 매번 옮기기를 다시 시도한다`);
+    osStore._flushOsStore(); osStore._flushOsStore();                     // 얹은 것을 저장 — 실패
+    assert.equal(nRows(), 0, '시험 전제 — 저장이 실패해야 한다');
+    assert.equal(fs.statSync(J).mtimeMs, m0, '얹은 것뿐인데 저장 실패마다 JSON 을 통째로 다시 썼다');
+    osDb().db.exec('DROP TRIGGER boom');
+    osStore._flushOsStore();
+    assert.equal(nRows(), 3000, '트리거를 지운 뒤 저장이 얹은 것을 쓰지 않았다');
+    osStore._resetOsStore();
+    assert.equal(osStore.getOsResults().length, 3000);
+    // ② JSON 모드에서 옮기기 — 옮기기 트랜잭션 실패는 간격을 두고 다시 시도한다
+    fresh();
+    fs.writeFileSync(J, JSON.stringify(recs));
+    fs.rmSync(DB_FILE(), { recursive: true, force: true }); fs.mkdirSync(DB_FILE(), { recursive: true }); _resetOsDb();
+    osStore._resetOsStore();
+    assert.equal(osStore.getOsResults().length, 3000);
+    assert.equal(osStore.osStoreMode(), 'json');
+    osStore.upsertOs(gvm('vc-a', 'new'), RHEL94);
+    fs.rmSync(DB_FILE(), { recursive: true, force: true }); _resetOsDb(); osDb().db.exec(BOOM28);
+    osStore._osStoreRetryNow(); osStore.getOsResults();                  // 옮기기 — 쌓인 쓰기 트랜잭션이 실패
+    assert.equal(osStore.osStoreMode(), 'json');
+    const m1 = fs.statSync(J).mtimeMs;
+    const t1 = performance.now();
+    for (let i = 0; i < 100; i++) { osStore.getOsResults(); osStore.getScanInfo('vc-a:1'); }
+    const ms1 = performance.now() - t1;
+    assert.equal(fs.statSync(J).mtimeMs, m1, '읽기마다 JSON 을 다시 썼다');
+    assert.ok(ms1 < 500, `읽기 200번에 ${Math.round(ms1)}ms — 매번 옮기기를 다시 시도한다`);
+    osDb().db.exec('DROP TRIGGER boom');
+    osStore.getOsResults();
+    assert.equal(osStore.osStoreMode(), 'json', '간격 안에 다시 시도했다');
+    osStore._osStoreRetryNow();
+    osStore.getOsResults();
+    assert.equal(osStore.osStoreMode(), 'db', '간격이 지난 뒤 옮기지 않았다');
+    assert.equal(nRows(), 3001);
+  } finally { console.warn = w0; }
 });
 
 test('S29 이력의 직전 시각은 바뀌기 전 OS 를 마지막으로 확실히 본 시각(기준점) · moref 를 재사용한 새 VM(이름 다름 · uuid 못 읽음)은 지워진 VM 의 행을 덮지 않는다 · 옛 표에 칸을 보강한다(반증 3회차 Q4a · A1 · C4)', async () => {
@@ -724,6 +771,7 @@ test('S30 읽기 오류로 들여오기를 미룬 원본을 내보내기가 덮�
   const realRead = fs.readFileSync;
   let fail = true;
   fs.readFileSync = function patched(f, ...a) { if (fail && String(f) === J) { const e = new Error('EMFILE(시험)'); e.code = 'EMFILE'; throw e; } return realRead.call(this, f, ...a); };
+  const undoOpen = failJsonOpen(J, 'EMFILE', () => fail);
   try {
     osStore.getOsResults();
     assert.equal(osStore.osStoreStatus().importPending, true);
@@ -732,7 +780,7 @@ test('S30 읽기 오류로 들여오기를 미룬 원본을 내보내기가 덮�
     assert.equal(Object.keys(JSON.parse(realRead(J, 'utf8'))).length, 5, '아직 들여오지 못한 원본 JSON 을 내보내기로 덮었다(이전 판의 게스트 결과가 사라진다)');
     fail = false;
     osStore._flushOsStore();
-  } finally { fs.readFileSync = realRead; }
+  } finally { fs.readFileSync = realRead; undoOpen(); }
   const after = JSON.parse(fs.readFileSync(J, 'utf8'));
   assert.equal(Object.keys(after).length, 6, '읽히게 된 뒤 들여오고 함께 내보내지 않았다');
   assert.equal(osStore.getScanInfo('vc-a:o3')?.os, 'Rocky Linux 9.2');
@@ -798,7 +846,8 @@ test('S33 읽지 못한 원본 JSON 은 DB 실패 폴백 · JSON 모드 저장�
   const J = path.join(config.configDir, 'os-inventory.json');
   const orig = { 'vc-a:keep': { vmId: 'vc-a:keep', vcenterId: 'vc-a', os: 'Rocky Linux 9.6', osVersion: '9.6', family: 'Rocky', osId: 'rocky', at: T0, okAt: T0 } };
   const realRead = fs.readFileSync;
-  const patch = (on) => { fs.readFileSync = on ? function p(f, ...a) { if (String(f) === J) { const e = new Error('EIO(시험)'); e.code = 'EIO'; throw e; } return realRead.call(this, f, ...a); } : realRead; };
+  let undoOpen = null;
+  const patch = (on) => { fs.readFileSync = on ? function p(f, ...a) { if (String(f) === J) { const e = new Error('EIO(시험)'); e.code = 'EIO'; throw e; } return realRead.call(this, f, ...a); } : realRead; if (on && !undoOpen) undoOpen = failJsonOpen(J, 'EIO'); if (!on && undoOpen) { undoOpen(); undoOpen = null; } };
   // S2 — DB 모드 · 미룬 들여오기 중 DB 저장 실패
   fresh();
   fs.writeFileSync(J, JSON.stringify(orig));
@@ -857,10 +906,11 @@ test('S35 JSON 모드에서 다시 읽기가 그 사이 정리로 지운 VM 을 
   fs.mkdirSync(DB_FILE(), { recursive: true }); _resetOsDb();
   const realRead = fs.readFileSync;
   fs.readFileSync = function p(f, ...a) { if (String(f) === J) { const e = new Error('EIO(시험)'); e.code = 'EIO'; throw e; } return realRead.call(this, f, ...a); };
+  const undoOpen = failJsonOpen(J, 'EIO');
   try {
     osStore.upsertOs(gvm('vc-a', 'x'), RHEL94);
     osStore.pruneMissing({ vcenters: [{ id: 'vc-a', status: 'connected' }], vms: [gvm('vc-a', 'y')] }, { registryIds: ['vc-a'] });
-  } finally { fs.readFileSync = realRead; }
+  } finally { fs.readFileSync = realRead; undoOpen(); }
   osStore.getOsResults();   // 다시 읽기
   assert.equal(osStore.getScanInfo('vc-a:x'), null, '정리로 지운 VM 이 옛 파일 값으로 되살아났다');
   assert.equal(osStore.getScanInfo('vc-a:y')?.os, 'RHEL 9.0');
