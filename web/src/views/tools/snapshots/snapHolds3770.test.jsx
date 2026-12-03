@@ -33,7 +33,7 @@ describe('결정 1 — 판을 함께 보낸다', () => {
     expect(list).toMatch(/expect: \{ held: true, at: numOrNull\(h\.at\) \}/);
     // 409 안내는 스냅샷 화면의 결과 표(키 ‘*’ — 구조 재설계)로: 목록 위에 남고 탭을 옮겨도 남는다(동작은 holdNotes3770.test.jsx 가 실제로 눌러 본다)
     //   r3770j: 판정은 snapText.holdFailNote 하나(상태 기반) — 판이 옛것일 수 있으면(409 · 404 · 결과 모름) 고른 것을 비운다
-    expect(list).toMatch(/const n = holdFailNote\(e, \{ release: true \}\);\n\s+onNote\('\*', \{ text: n\.text, \.\.\.who, \.\.\.\(n\.unsure \? \{ unsure: true \} : \{\}\), release: true \}\);\n\s+if \(n\.stale\) setSel\(\{\}\);/);
+    expect(list).toMatch(/const n = holdFailNote\(e, \{ release: true \}\);\n\s+onNote\('\*', \{ text: n\.text, \.\.\.who \}\);[^\n]*\n\s+if \(n\.stale\) setSel\(\{\}\);/);
     expect(list).toMatch(/\{holdNoteLines\(notes\)\.filter\(/);
   });
 });

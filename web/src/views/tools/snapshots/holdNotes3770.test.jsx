@@ -829,6 +829,17 @@ describe('재반증 r3770j — 판정은 상태 하나(holdOutcome): 받지 않�
       expect([textOf(c), c.props.className]).toEqual([chip, `snp-tg ${cls} snp-hfail`]);
     }
   });
+  it('J2 보류 탭 연장 창에서 0일(보류 풀기)을 고른 결과도 ‘풀기’ 로 — ‘지금 있는 것’ 의 그 VM 줄 표시가 ‘보류 풀기 확인 필요’', async () => {
+    reset(); click(tabBtn('보류 ')); click(btn(screen(), '연장…'));
+    daysSel(screen()).props.onChange({ target: { value: '0' } }); screen();
+    const res = await saveVisible('풀기', null);
+    expect(put.mock.calls[0][1].days).toBe(0);
+    res.j(new Error('Failed to fetch')); await settle(); screen(); await settle();
+    expect(textOf(screen())).toContain('gamma · VC-A — 보류를 풀었는지 확인하지 못했습니다');
+    click(tabBtn('지금 있는 것'));
+    const c = find(screen(), (n) => n.type === 'button' && String(n.props.className || '').includes('snp-hfail'));
+    expect([textOf(c), c.props.className]).toEqual(['보류 풀기 확인 필요', 'snp-tg a snp-hfail']);
+  });
   it('J3 고른 것 풀기 404(목록에 없는 보류): 아무것도 풀지 않았지만 목록이 옛것 — 다시 받고 고른 것을 비운다 · ‘확인 필요’ 가 아니다', async () => {
     reset(); click(tabBtn('보류 '));
     click(find(screen(), isPick));
@@ -840,7 +851,7 @@ describe('재반증 r3770j — 판정은 상태 하나(holdOutcome): 받지 않�
     expect(holdsFetches()).toBeGreaterThan(n0);
     expect(!!find(screen(), isPick)?.props['aria-pressed']).toBe(false);
     expect(textOf(screen())).toContain(`보류를 풀지 못했습니다 — ${m}`);
-    expect(notesOf()?.['*']).toMatchObject({ release: true }); expect(notesOf()?.['*'].unsure).toBeUndefined();
+    expect(textOf(screen())).not.toContain('확인하지 못했습니다');                       // 결과 모름이 아니다(서버가 아무것도 풀지 않았다고 답했다)
   });
   it('J4(화면): 앞단이 JSON 이 아닌 200 을 주면 성공이 아니다 — 결과를 모른다(창을 닫고 다시 받는다 · ‘확인 필요’)', async () => {
     reset(); click(vmBtn('alpha')); click(vmHoldBtn());

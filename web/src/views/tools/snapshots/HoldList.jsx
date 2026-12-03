@@ -117,7 +117,7 @@ export default function HoldList({ rows, isAdmin, unreadable = false, daysMax = 
         // r3770e N2: 확인 줄(대상 글)을 닫으므로 결과에 대상을 싣는다 — 한 건이면 VM · vCenter, 여러 건이면 건수
         const who = keys.length === 1 ? { name: keys[0].vmName, where: keys[0].vcName } : { name: `고른 보류 ${keys.length}건` };
         const n = holdFailNote(e, { release: true });
-        onNote('*', { text: n.text, ...who, ...(n.unsure ? { unsure: true } : {}), release: true });
+        onNote('*', { text: n.text, ...who });   // ‘*’ 는 글 줄로만 보인다(holdNoteLines) — 표시 칩이 없어 unsure · release 칸을 싣지 않는다
         if (n.stale) setSel({});   // 판이 옛것일 수 있으면(409 · 404 · 결과 모름 — r3770i · r3770j J3) 고른 것도 비운다 · 다시 받기는 runHold 가 한다
       });
   };
