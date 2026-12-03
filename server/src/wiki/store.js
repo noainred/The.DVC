@@ -133,6 +133,24 @@ export const wikiIdle = (o) => writer.idle(o);
 export const wikiSeq = () => writer.seq();
 export const waitWikiPersist = (seq, o) => writer.waitPersist(seq, o);
 export function wikiPersist({ admin = false } = {}) { return writer.persist({ admin, extra: admin ? { bytes: cache?.bytes ?? null, maxBytes: wikiMaxBytes() } : {} }); }
+/**
+ * v3.76.0 데모 정리(mock/demo/docs.js purgeDocsDemo — live 에서): **모든 문서 · 휴지통 · 스페이스 설정이 조건을 만족할 때만** 위키를 비운다(새 설치와 같다).
+ * 하나라도 아니면 아무것도 지우지 않는다(섞인 위키에서 일부만 지우면 상위 · 링크가 끊긴다). 이벤트를 내지 않는다.
+ * @param {(page:object)=>boolean} pagePred · @param {(id:string, space:object)=>boolean} spacePred
+ * @returns {{removed:number}|{kept:string}}
+ */
+export function purgeWikiIfAll(pagePred, spacePred) {
+  const c = load();
+  if (_readErr) return { kept: 'read-error' };
+  const ok = (f) => { try { return f() === true; } catch { return false; } };
+  const n = c.pages.length + c.trash.length;
+  const spaces = Object.entries(c.spaces || {});
+  if (!n && !spaces.length) return { removed: 0 };
+  if (![...c.pages, ...c.trash].every((p) => ok(() => pagePred(p))) || !spaces.every(([id, sp]) => ok(() => spacePred(id, sp)))) return { kept: 'mixed' };
+  c.pages = []; c.trash = []; c.spaces = {}; c.nextNum = 1; c.sizes = new Map();
+  commit({ spacesChanged: true });
+  return { removed: n };
+}
 export function _resetWikiCache() { writer.reset(); cache = null; _readErr = null; _reader.reset(); }
 export const _setWikiIoForTest = (over, retry) => writer.setIoForTest(over, retry);
 

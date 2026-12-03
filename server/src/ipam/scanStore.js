@@ -802,6 +802,7 @@ const sameList = (a, b) => { const x = a || [], y = b || []; return x.length ===
  * @returns {{merged:number, capped:number}} 병합한 IP 수 · 전체 상한(MAX_SCAN_IPS)으로 받지 않은 새 IP 수
  */
 export function mergeScanResults(alive, ts = Date.now(), agent = LOCAL, opts = {}) {
+  if (isDemoAgentName(agent)) _demoHistMaybe = true;   // v3.76.0: 데모 엣지가 이력을 만들었을 수 있다(purgeDemoScan 이 이력을 훑을지)
   const seenOnly = opts?.seenOnly === true;
   // v3.1.0: 스캔이 본 변화(설계 ipam-alerts-mac-dns ① — 변화 기록 · 알림). 부분 결과(시한에 걸린 스캔)는 비교하지 않는다(보드 ③-4).
   const changes = seenOnly ? null : [];
@@ -1421,4 +1422,64 @@ export function seedDemoScan({ settings = {}, merges = [], baselineAt = {}, runs
   }
   if (nRep) scheduleWrite(REP);
   return { agents: names.length, merged, runs: runs.length, reports: nRep };
+}
+
+/* ── v3.76.0 데모 정리(mock/demo/purge.js 가 live 에서 부른다 — 반증 F1) ──
+ * 설치 예제가 DATA_SOURCE=mock 이라 운영 포탈은 보통 mock 으로 처음 뜬 뒤 live 로 바뀐다. 그때 데모 엣지(`mock-` — mock/demo/edge.js isDemoEdgeId 와 같은 표지)의
+ * 스캔 자료가 남으면 실제 엣지 보고의 '이전 상태' 가 되어 가짜 호스트명 · MAC 변경 알림을 만들고(F1a), ARP 항목이 충돌 의심(기본 켜짐 · critical) 재료가 되고(F1b),
+ * 대장 · ipam.db 에 '(네트워크 스캔)' 행으로 남는다(F1c). 여기서 데모 엣지의 설정 · 결과 · 이력 · 기준선 · 보고 · 실행 이력을 걷어 낸다.
+ *  · 결과는 **마지막으로 본 에이전트가 데모인 IP 만**(실제 엣지가 그 뒤에 본 IP 는 실제 결과다) · 이력은 항목의 에이전트가 데모이고 남은 결과가 없는 IP 만.
+ *  · 설정을 못 읽었으면(쓰기 거절 상태) 설정은 두고 나머지만 — 다음 호출이 다시 본다. 사람이 지정한 IP 관리상태(override)는 건드리지 않는다.
+ *  · 결과 · 이력이 데모 흔적이 없으면 훑지 않는다(_demoHistMaybe — 기동 직후 한 번은 훑는다).
+ */
+const isDemoAgentName = (a) => /^mock-/i.test(String(a || ''));
+let _demoHistMaybe = true;
+/** @returns {{settings:number, results:number, history:number, baseline:number, reports:number, runs:number, error?:string}} */
+export function purgeDemoScan() {
+  const out = { settings: 0, results: 0, history: 0, baseline: 0, reports: 0, runs: 0 };
+  // ① 설정(배정) — 읽기 · 쓰기 거절 중이면 두고 다음 호출에서
+  try {
+    const all = loadAll();
+    const demo = Object.keys(all.agents || {}).filter(isDemoAgentName);
+    if (demo.length) {
+      const no = scanCfgWriteRefusal();
+      if (no) out.error = String(no.reason || no.message || 'scan-settings-unwritable').slice(0, 160);
+      else {
+        const agents = { ...all.agents };
+        for (const k of demo) delete agents[k];
+        saveAll({ ...all, agents });
+        out.settings = demo.length;
+      }
+    }
+  } catch (e) { out.error = String(e?.message || e).slice(0, 160); }
+  // ② 결과 — 데모 에이전트가 마지막으로 본 IP(카운터로 먼저 본다 — 없으면 훑지 않는다)
+  if ([..._agentCount.keys()].some(isDemoAgentName)) {
+    let maxLeft = 0;
+    for (const [ip, r] of Object.entries(results)) {
+      if (isDemoAgentName(r?.agent)) { bumpAgent(r.agent, -1); indexMac(ip, r, null); delete results[ip]; _resultCount--; out.results++; }
+      else if ((r?.lastSeen || 0) > maxLeft) maxLeft = r.lastSeen || 0;
+    }
+    _maxSeen = maxLeft;
+    if (out.results) { scheduleWrite(RES); scanRevN++; }
+  }
+  // ③ 이력 — 항목의 에이전트가 데모이고 그 IP 의 결과가 남지 않은 것
+  if (_demoHistMaybe || out.results) {
+    for (const [ip, e] of Object.entries(history)) {
+      if (!e || typeof e !== 'object' || !isDemoAgentName(e.agent)) continue;
+      if (Object.prototype.hasOwnProperty.call(results, ip)) continue;
+      delete history[ip]; _histCount--; out.history++;
+    }
+    _demoHistMaybe = false;
+    if (out.history) { histDirty = true; histPersistDirty = true; scheduleWrite(HIST); scanRevN++; }
+  }
+  // ④ 기준선 · 보고 · 실행 이력
+  for (const k of Object.keys(baseline)) if (isDemoAgentName(k)) { delete baseline[k]; out.baseline++; }
+  if (out.baseline) scheduleWrite(BASE);
+  for (const k of Object.keys(reports)) if (isDemoAgentName(k)) { delete reports[k]; out.reports++; }
+  if (out.reports) scheduleWrite(REP);
+  const before = runs.length;
+  runs = runs.filter((r) => !isDemoAgentName(r?.agent));
+  out.runs = before - runs.length;
+  if (out.runs) scheduleWrite(RUNLOG);
+  return out;
 }

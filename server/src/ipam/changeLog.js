@@ -162,5 +162,21 @@ export function seedDemoChanges(list = []) {
   return keep.length;
 }
 
+/**
+ * v3.76.0 데모 정리(mock/demo/purge.js 가 live 에서 부른다 — 반증 F1): 데모 엣지(mock-)의 변화 항목을 걷어 낸다. 기록을 못 읽은 상태면 손대지 않는다.
+ * @returns {number} 지운 건수
+ */
+export function purgeDemoChanges() {
+  const b = load();
+  if (_readErr) return 0;
+  const keep = b.filter((e) => !/^mock-/i.test(String(e?.agent || '')));
+  const n = b.length - keep.length;
+  if (!n) return 0;
+  b.length = 0;
+  for (const e of keep) b.push(e);
+  markDirty();
+  return n;
+}
+
 export function _resetChangeLogForTest() { writeNow(); buf = null; seq = 0; dirty = false; _reader.reset(); _readErr = ''; }
 export function _flushChangeLogForTest() { writeNow(); }

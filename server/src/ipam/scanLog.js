@@ -171,4 +171,19 @@ export function seedDemoScanLog(list = []) {
   return add.length;
 }
 
+/**
+ * v3.76.0 데모 정리(mock/demo/purge.js 가 live 에서 부른다 — 반증 F1): 데모 엣지(mock-) 줄을 걷어 낸다. 이 포탈 · 실제 엣지 줄은 그대로.
+ * @returns {number} 지운 줄 수
+ */
+export function purgeDemoScanLog() {
+  const b = load();
+  const keep = b.filter((e) => !/^mock-/i.test(String(e?.agent || '')));
+  const n = b.length - keep.length;
+  if (!n) return 0;
+  b.length = 0;
+  pushAll(b, keep);
+  markDirty();
+  return n;
+}
+
 export function _resetScanLogForTest() { flush(); buf = null; tickOpen = false; dirty = false; }

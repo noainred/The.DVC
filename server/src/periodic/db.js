@@ -14,6 +14,7 @@ import { config } from '../config.js';
 import { openSqlite, createLockRetry } from '../util/sqliteOpen.js';
 import { chunkedDelete, createPruneFlight } from '../util/chunkedPrune.js';
 import { KINDS } from './rules.js';
+import { fileMissing } from '../util/fileMissing.js';   // v3.76.0 데모 정리 — DB 가 없으면 만들지 않는다
 
 const FILE = () => path.join(config.dbDir || config.configDir, 'periodic.db');
 /**
@@ -153,6 +154,9 @@ function stmts(db) {
     pruneRuns: db.prepare('DELETE FROM pr_runs WHERE rowid IN (SELECT rowid FROM pr_runs WHERE kind = ? AND generated_at < ? LIMIT ?)'),
     pruneDeliv: db.prepare('DELETE FROM pr_deliveries WHERE rowid IN (SELECT rowid FROM pr_deliveries WHERE kind = ? AND at < ? LIMIT ?)'),
     countRuns: db.prepare('SELECT COUNT(*) AS n FROM pr_runs'),
+    idsBy: db.prepare('SELECT id FROM pr_runs WHERE by_user = ? LIMIT 500'),
+    delRun: db.prepare('DELETE FROM pr_runs WHERE id = ?'),
+    delDelivOfRun: db.prepare('DELETE FROM pr_deliveries WHERE run_id = ?'),
   };
   _stmtsFor = db;
   return _stmts;
@@ -274,6 +278,29 @@ export async function prunePeriodic(retainDays, now = Date.now()) {
     }
     return { deleted };
   });
+}
+
+/**
+ * v3.76.0: 만든 사람이 by 인 회차와 그 전달 기록을 지운다(데모 정리 — 데모 회차는 수십 개라 한 트랜잭션 · 상한 500). DB 를 못 열면 null.
+ * DB 파일이 없으면 열지 않는다(정기 보고를 쓰지 않는 설치본에 빈 DB 를 만들지 않게). @returns {Promise<number|null>}
+ */
+export async function deleteRunsBy(by) {
+  if (!_db && fileMissing(FILE())) return 0;
+  const db = await getPeriodicDb();
+  if (!db) return null;
+  const st = stmts(db);
+  const ids = st.idsBy.all(String(by)).map((r) => r.id);
+  if (!ids.length) return 0;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    for (const id of ids) { st.delDelivOfRun.run(id); st.delRun.run(id); }
+    db.exec('COMMIT');
+  } catch (e) {
+    try { db.exec('ROLLBACK'); } catch { /* 이미 끝남 */ }
+    console.warn(`[periodic-db] 회차를 지우지 못했습니다: ${String(e?.message || e).slice(0, 160)}`);
+    return null;
+  }
+  return ids.length;
 }
 
 /** 화면 '지금 상태' — 파일 크기 · 회차 수. */

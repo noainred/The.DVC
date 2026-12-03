@@ -9,9 +9,12 @@
  *   · ⚠ 알림: 이 글들이 만드는 이벤트(새 이슈 · 할당 · 댓글 · 문서 저장 · 기한 임박)는 실제 메일 · 채팅으로 가지 않는다 —
  *     issues/notify.js 가 mock 모드에서 `demo-` 작성자 · 담당 · 보고자의 이벤트를 버린다(데모 규칙 '데모 데이터로 실제 알림 채널에 보내지 않는다').
  *     기한 · 멈춤 알림은 이벤트에 담당만 실리므로 **샘플 이슈는 모두 담당(demo-*)이 있다**(빈 담당을 두지 말 것).
- *   · live 로 바꿔도 글은 남는다(사람이 지운다) — 사람이 쓰는 저장소라 자동으로 지우지 않는다.
+ *   · v3.76.0(반증 F2 · F3): 넣은 레코드의 id 를 `demo-docs-seed.json`(mock/demo/docsSeed.js)에 적는다 — 알림(기한 · SLA · 멈춤 · P0 채팅)은
+ *     그 기록에 있는 이슈를 **모드와 무관하게** 보내지 않고, live 로 바꾸면 정리 단계(mock/demo/purge.js → purgeDocsDemo)가
+ *     **저장소의 모든 레코드가 넣은 샘플이고 사람 손이 닿지 않았을 때만** 그 저장소를 비운다(섞였으면 남긴다 — 일부만 지우면 링크가 끊긴다).
  */
 import { isMockMode } from './flags.js';
+import { readDocsSeed, writeDocsSeed, touchedByHuman } from './docsSeed.js';
 
 export const DOCS_DEMO_USERS = Object.freeze(['demo-kim', 'demo-lee', 'demo-park', 'demo-choi', 'demo-jung']);
 export const isDemoAuthor = (name) => /^demo-/.test(String(name || ''));
@@ -128,26 +131,36 @@ export async function ensureDocsDemo(snapshot, { now = Date.now(), deps = null }
   const out = { issues: 0, pages: 0, posts: 0, skipped: [] };
   const step = (fn) => { try { return fn(); } catch (e) { if (out.skipped.length < 5) out.skipped.push(String(e?.message || e).slice(0, 120)); return null; } };
 
+  const reg = readDocsSeed();
+  if (reg.unreadable) { _state = null; return { skipped: 'seed-record-unreadable' }; }   // 넣은 것을 적지 못하면 넣지 않는다(정리 · 알림 억제가 기록을 본다)
+  // 다시 넣어도 되는가 — 파일이 없거나(새 설치) · 정리 단계가 비운 저장소(기록에 purgedAt)이고 지금도 비었을 때
+  const again = (k) => Boolean(reg[k]?.purgedAt);
+  const note = (k, patch) => { try { writeDocsSeed(k, { ...patch, seededAt: now, purgedAt: null }); } catch (e) { out.skipped.push(`기록: ${String(e?.message || e).slice(0, 100)}`); } };
+
   // ① 이슈 — 위키가 이슈 키를 참조하므로 먼저
   const keys = [];
-  if (d.issues.empty()) {
+  const issueIds = [];
+  if (d.issues.empty(again('issues'))) {
     for (const [type, title, priority, status, assignee, reporter, ago, vi, labels, dueIn, body, comments] of ISSUES) {
       const t0 = now - ago * DAY - (title.length % 7) * HOUR;
       const x = step(() => atTime(t0, () => d.issues.create({ type, title, priority, status: status === 'progress' || status === 'review' || status === 'done' ? 'todo' : status, assignee, labels, body,
         vcenterId: vcOf(vi), dueAt: dueIn == null ? null : now + dueIn * DAY, watchers: [reporter] }, reporter, { known })));
       keys.push(x?.key || null);
       if (!x) continue;
+      issueIds.push(x.id);
       out.issues += 1;
       // 진행 상태는 할당 뒤 시간을 두고 옮긴다(이력이 실제처럼 쌓이게) — 진행 중 → 검토 → 완료
       const path = { progress: ['progress'], review: ['progress', 'review'], done: ['progress', 'review', 'done'] }[status] || [];
       path.forEach((s, k) => step(() => atTime(Math.min(now - HOUR, t0 + (k + 1) * 3 * HOUR), () => d.issues.setStatus(x.key, s, assignee || reporter))));
       for (const [who, h, text] of comments) step(() => atTime(Math.min(now - 10 * 60_000, t0 + h * HOUR), () => d.issues.comment(x.key, { body: text }, who)));
     }
+    if (issueIds.length) note('issues', { ids: issueIds, keys: keys.filter(Boolean) });
   }
   const fillKeys = (md) => md.replace(/\{\{ISS:(\d+)\}\}/g, (_, i) => keys[Number(i)] || '관련 이슈');
 
   // ② 위키 — 공용 스페이스 대문 · 문서 트리 · 법인 스페이스
-  if (d.wiki.empty()) {
+  const pageIds = [];
+  if (d.wiki.empty(again('wiki'))) {
     step(() => atTime(now - 41 * DAY, () => d.wiki.updateSpace('pub', {
       homeMd: '## 인프라 운영 위키\n\n장애 대응 · 정기 점검 · 온보딩 절차를 모았습니다. 새 문서는 템플릿에서 시작하세요.\n',
       notice: { md: '12월 정기 점검은 둘째 주 토요일 새벽입니다 — 게시판 안내를 보세요.', until: now + 14 * DAY },
@@ -162,6 +175,7 @@ export async function ensureDocsDemo(snapshot, { now = Date.now(), deps = null }
       const p = step(() => atTime(t0, () => d.wiki.create({ spaceId: 'pub', title, body: fillKeys(body), status, labels, parentId: parent == null ? null : ids[parent] || null }, who, { known })));
       ids.push(p?.id || null);
       if (!p) continue;
+      pageIds.push(p.id);
       out.pages += 1;
       let ver = p.version; let md = fillKeys(body);
       for (const [ew, h, add, note] of edits) {
@@ -173,16 +187,19 @@ export async function ensureDocsDemo(snapshot, { now = Date.now(), deps = null }
     }
     for (const [vi, title, body] of CORP_PAGES) {
       const p = step(() => atTime(now - (20 + vi) * DAY, () => d.wiki.create({ spaceId: vcOf(vi), title, body, status: 'approved', labels: ['법인'] }, 'demo-lee', { known })));
-      if (p) out.pages += 1;
+      if (p) { pageIds.push(p.id); out.pages += 1; }
     }
+    note('wiki', { ids: pageIds, spaces: ['pub'] });   // 공용 스페이스 설정(대문 · 공지 · 바로가기 · 담당 · 당번)도 샘플이다
   }
 
   // ③ 게시판
-  if (d.board.empty()) {
+  const postIds = [];
+  if (d.board.empty(again('board'))) {
     for (const [title, body, who, ago, pinned, comments, likes] of POSTS) {
       const t0 = now - ago * DAY - (title.length % 9) * HOUR;
       const p = step(() => atTime(t0, () => d.board.create({ title, body, pinned }, who, { isAdmin: pinned })));
       if (!p) continue;
+      postIds.push(p.id);
       out.posts += 1;
       const cids = [];
       for (const [cw, h, text, replyTo] of comments) {
@@ -191,6 +208,7 @@ export async function ensureDocsDemo(snapshot, { now = Date.now(), deps = null }
       }
       for (const lw of likes) step(() => d.board.like(p.id, null, lw, true));
     }
+    if (postIds.length) note('board', { ids: postIds });
   }
   if (out.issues || out.pages || out.posts) {
     console.log(`[mock] 위키 · 게시판 · 이슈 데모: 이슈 ${out.issues}건 · 문서 ${out.pages}개 · 게시글 ${out.posts}개(작성자 demo-* · 알림 채널로 보내지 않음)${out.skipped.length ? ` · 건너뜀 ${out.skipped.length}(${out.skipped.join(' / ')})` : ''}`);
@@ -206,25 +224,55 @@ async function defaultDeps() {
   return {
     isMockVc: isMockVcenter,
     issues: {
-      empty: () => !I.issuesReadError?.() && I.listIssues({ done: 'all', limit: 1 }).all === 0 && fileMissing(I.issuesFile()),
+      empty: (again) => !I.issuesReadError?.() && I.listIssues({ done: 'all', limit: 1 }).all === 0 && (again || fileMissing(I.issuesFile())),
       create: (body, user, { known }) => I.createIssue(body, user, { known }),
       setStatus: (key, s, user) => I.setStatus(key, s, user),
       comment: (key, body, user) => I.addComment(key, body, user),
     },
     wiki: {
-      empty: () => !W.wikiReadError() && W.searchPages({ q: '', includeArchived: true, limit: 1 }).total === 0 && fileMissing(W.wikiFile()),
+      empty: (again) => !W.wikiReadError() && W.searchPages({ q: '', includeArchived: true, limit: 1 }).total === 0 && (again || fileMissing(W.wikiFile())),
       updateSpace: (id, body, user) => W.updateSpace(id, body, user),
       create: (body, user, { known }) => W.createPage(body, user, { known }),
       update: (id, body, user) => W.updatePage(id, body, user),
       comment: (id, body, user) => W.addComment(id, body, user),
     },
     board: {
-      empty: () => !B.bulletinLoadError('board') && B.listPosts({ limit: 1 }).all === 0 && fileMissing(B.boardFilePath()),
+      empty: (again) => !B.bulletinLoadError('board') && B.listPosts({ limit: 1 }).all === 0 && (again || fileMissing(B.boardFilePath())),
       create: (body, user, opts) => B.createPost(body, user, opts),
       comment: (id, body, user) => B.addComment(id, body, user),
       like: (id, cid, user, on) => B.setLike(id, cid, user, on),
     },
   };
+}
+/**
+ * v3.76.0 정리(live — mock/demo/purge.js 가 부른다): 저장소마다 **모든 레코드가 넣은 샘플(기록의 id)이고 사람 칸이 모두 데모 이름**일 때만 비운다.
+ * 섞였으면 남기고(`kept`) 기록도 그대로 둔다(남은 샘플 이슈의 알림 억제가 기록을 본다). 기록을 못 읽으면 아무것도 하지 않는다.
+ * @param deps 시험용 주입 { issues(pred), wiki(pagePred, spacePred), board(pred) } — 각각 store 의 purge*IfAll
+ */
+export async function purgeDocsDemo({ deps = null, now = Date.now() } = {}) {
+  const reg = readDocsSeed();
+  if (reg.unreadable) return { skipped: 'seed-record-unreadable' };
+  if (!['issues', 'wiki', 'board'].some((k) => reg[k].ids.length)) return { removed: 0 };
+  const d = deps || await purgeDeps();
+  const seed = (list, rec) => Boolean(rec && list.includes(rec.id)) && !touchedByHuman(rec);
+  const out = { issues: 0, pages: 0, posts: 0, kept: [] };
+  const run = (k, label, fn, field) => {
+    if (!reg[k].ids.length) return;
+    let r;
+    try { r = fn(); } catch (e) { r = { kept: `error: ${String(e?.message || e).slice(0, 80)}` }; }
+    if (Number.isFinite(r?.removed)) {
+      out[field] = r.removed;
+      try { writeDocsSeed(k, { ids: [], ...(k === 'issues' ? { keys: [] } : {}), ...(k === 'wiki' ? { spaces: [] } : {}), purgedAt: now }); } catch { /* 다음 정리가 다시 본다(빈 저장소라 0) */ }
+    } else out.kept.push(`${label}(${r?.kept || '모름'})`);
+  };
+  run('issues', '이슈', () => d.issues((x) => seed(reg.issues.ids, x)), 'issues');
+  run('wiki', '위키', () => d.wiki((p) => seed(reg.wiki.ids, p), (id, sp) => reg.wiki.spaces.includes(id) && !touchedByHuman(sp)), 'pages');
+  run('board', '게시판', () => d.board((x) => seed(reg.board.ids, x)), 'posts');
+  return out;
+}
+async function purgeDeps() {
+  const [W, B, I] = await Promise.all([import('../../wiki/store.js'), import('../../bulletin/store.js'), import('../../issues/store.js')]);
+  return { issues: I.purgeIssuesIfAll, wiki: W.purgeWikiIfAll, board: B.purgeBoardIfAll };
 }
 /** 시험 전용. */
 export function _resetDocsDemoForTest() { _state = null; }

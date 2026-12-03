@@ -158,6 +158,20 @@ export function seedDemoGuestScans(jobs = []) {
   cache = list;
   return list.length;
 }
+/**
+ * v3.76.0 데모 정리(mock/demo/purge.js 가 live 에서 부른다): 데모 작업(`mock-gscan-` · 비밀 없음)을 걷어 낸다. 사람이 저장한 작업은 그대로.
+ * 읽기 오류 · 봉인 불일치 중에는 하지 않는다(쓰면 원본 · 암호문을 덮는다). 지운 수.
+ */
+export function purgeDemoGuestScans() {
+  load();
+  if (_readErr || _undecryptable || !cache) return 0;
+  const keep = cache.filter((j) => !(String(j?.id || '').startsWith('mock-gscan-') && !j.guestPass));
+  const n = cache.length - keep.length;
+  if (!n) return 0;
+  writeList(keep);
+  cache = keep;
+  return n;
+}
 export function removeGuestScan(id) {
   load();
   assertWritable();   // 103회차 F7

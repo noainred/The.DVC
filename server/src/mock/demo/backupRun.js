@@ -151,8 +151,8 @@ export async function ensureBackupRunDemo(snapshot, { now = Date.now(), deps = n
   return { runs: n, portalVms: vmN };
 }
 async function defaultDeps() {
-  const [runs, pv, st, gen] = await Promise.all([import('../../veeam/run/runs.js'), import('../../veeam/run/portalVms.js'), import('../../veeam/run/settings.js'), import('../generator.js')]);
-  return { seedRuns: runs.seedDemoRuns, portalSeedable: pv.portalVmsDemoSeedable, notePortalRun: pv.notePortalRun, jobPrefix: () => st.getRunSettings().jobPrefix, isMockVc: gen.isMockVcenter };
+  const [runs, pv, st] = await Promise.all([import('../../veeam/run/runs.js'), import('../../veeam/run/portalVms.js'), import('../../veeam/run/settings.js')]);
+  return { seedRuns: runs.seedDemoRuns, portalSeedable: pv.portalVmsDemoSeedable, notePortalRun: pv.notePortalRun, jobPrefix: () => st.getRunSettings().jobPrefix, isMockVc: isMockVcenter };
 }
 /** 시험 전용. */
 export function _resetBackupRunDemoForTest() { _state = null; }

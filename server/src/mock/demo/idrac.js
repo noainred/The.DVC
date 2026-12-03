@@ -548,7 +548,7 @@ export async function mockIdracDemoTick(snapshot, { now = Date.now() } = {}) {
   }
   if (!_powerBackfill) _powerBackfill = backfillPower(list, { now }).catch((e) => { console.warn(`[mock] iDRAC 전력 백필 실패: ${e?.message || e}`); });
   // v3.75.0: 게스트 조사 스케줄 데모 작업(guest-scans.json 이 없을 때 한 번 · 게스트 접속 0 — mock/demo/guestscan.js).
-  import('./guestscan.js').then((m) => m.ensureGuestScanDemo(snapshot, { now })).catch((e) => { console.warn(`[mock] 게스트 조사 스케줄 데모 실패: ${e?.message || e}`); });
+  Promise.all([import('./guestscan.js'), import('../../security/guestScanScheduler.js')]).then(([m, gs]) => m.ensureGuestScanDemo(snapshot, { now, seed: gs.seedDemoGuestScans })).catch((e) => { console.warn(`[mock] 게스트 조사 스케줄 데모 실패: ${e?.message || e}`); });
   // v3.75.0: 위키 · 게시판 · 이슈 샘플(각 저장소가 비었고 파일이 없을 때 한 번 · 작성자 demo-* · 알림 채널로 보내지 않음 — mock/demo/docs.js).
   import('./docs.js').then((m) => m.ensureDocsDemo(snapshot, { now })).catch((e) => { console.warn(`[mock] 위키 · 게시판 · 이슈 데모 실패: ${e?.message || e}`); });
   // v3.75.0: 엣지 토큰 맞추기 — 개별 토큰(평문 없음) · 자동 적용 기록(파일이 없을 때 한 번), 그 뒤 틱마다 데모 토큰의 마지막 사용 시각(mock/demo/edgetoken.js).

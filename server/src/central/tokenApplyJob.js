@@ -91,11 +91,25 @@ export function listJobs({ agent = '', limit = 20 } = {}) {
 export function seedDemoTokenJobs(jobs = []) {
   if (!isMockMode()) return 0;
   if (loadJobs().length || !fileMissing(logFile())) return 0;
-  const list = (Array.isArray(jobs) ? jobs : []).filter((j) => j && typeof j === 'object' && /^tok_mock-/.test(String(j.id || '')) && ['ok', 'warn', 'failed'].includes(j.state)).slice(0, KEEP);
-  if (!list.length) return 0;
-  _jobs = list.map((j) => ({ ...structuredClone(j), demo: true }));
+  const ok = (Array.isArray(jobs) ? jobs : []).filter((j) => j && typeof j === 'object' && isDemoTokenJobId(j.id) && ['ok', 'warn', 'failed'].includes(j.state));
+  if (!ok.length) return 0;
+  _jobs = ok.slice(0, KEEP).map((j) => ({ ...structuredClone(j), demo: true }));   // 배열 자르기(글자 절단 아님)
   saveJobs();
   return _jobs.length;
+}
+const isDemoTokenJobId = (id) => typeof id === 'string' && /^tok_mock-/.test(id);
+/**
+ * v3.76.0 데모 정리(mock/demo/purge.js 가 live 에서 부른다): 데모 기록(`demo: true` · id `tok_mock-`)을 걷어 낸다. 사람이 돌린 작업은 그대로. 지운 수.
+ * 진행 중인 작업은 데모일 수 없다(데모는 끝난 작업만 넣는다) — 그래도 진행 중이면 건드리지 않는다.
+ */
+export function purgeDemoTokenJobs() {
+  const jobs = loadJobs();
+  const keep = jobs.filter((j) => !(j.demo === true && isDemoTokenJobId(j.id) && j.state !== 'running'));
+  const n = jobs.length - keep.length;
+  if (!n) return 0;
+  _jobs = keep;
+  saveJobs();
+  return n;
 }
 export function getJob(id) { const j = loadJobs().find((x) => x.id === id); return j ? structuredClone(j) : null; }
 export function runningJobFor(agent) { return _running.get(String(agent || '').toLowerCase()) || null; }

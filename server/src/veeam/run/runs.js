@@ -92,6 +92,20 @@ export function seedDemoRuns(list = []) {
   persist();
   return Math.min(ok.length, MAX_RUNS);
 }
+/**
+ * v3.76.0 데모 정리(mock/demo/purge.js 가 live 에서 부른다): 데모 실행(id `vbr_mock-` · 그룹 서버가 전부 데모 `mock-` · 끝난 것)을 걷어 낸다.
+ * 사람이 보낸 실행은 그대로 · 읽기 오류 중에는 하지 않는다(persist 가 거절 — 원본을 덮지 않는다). 지운 수.
+ */
+export function purgeDemoRuns() {
+  const runs = load();
+  if (_readErr || !_runs) return 0;
+  const keep = runs.filter((r) => !(/^vbr_mock-/.test(String(r.id || '')) && r.status !== 'running' && r.groups.length && r.groups.every((g) => /^mock-/.test(String(g?.serverId || '')))));
+  const n = runs.length - keep.length;
+  if (!n) return 0;
+  _runs = keep;
+  persist();
+  return n;
+}
 export function listRuns() { return load(); }
 export function getRun(id) { return load().find((r) => r.id === id) || null; }
 /** 이 서버로 진행 중인 실행이 있나. */

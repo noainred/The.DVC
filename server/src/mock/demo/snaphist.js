@@ -74,10 +74,10 @@ export async function backfillSnapHistDemo(deps, { now = Date.now(), days = SNAP
   _state = 'running';
   let ok = 0; let fail = 0;
   try {
-    const d0 = new Date(now); d0.setHours(0, 0, 0, 0);
+    // 실제 기록(snaphist/poller · history dayKeyAgo)과 같은 달력 — 프로세스 시각의 k일 전 기록 시각(서머타임에도 날짜가 하루씩 · 날짜 생성자로 — setHours 자정 자르기 금지 스윕)
+    const base = new Date(now);
     for (let k = days; k >= 1; k--) {
-      const day = new Date(d0.getTime()); day.setDate(day.getDate() - k);   // 로컬 자정(서머타임에도 날짜가 하루씩)
-      const t = day.getTime() + deps.recordHour() * HOUR + 7 * 60_000;
+      const t = new Date(base.getFullYear(), base.getMonth(), base.getDate() - k, deps.recordHour(), 7).getTime();
       const rec = deps.dayRecord(snapAt(snap, t, now), { now: t, hygiene: deps.hygiene });
       const r = await deps.commitDay(rec);
       if (r?.ok) ok += 1; else fail += 1;

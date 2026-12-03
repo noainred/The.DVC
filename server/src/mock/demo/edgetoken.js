@@ -14,7 +14,7 @@
 import crypto from 'node:crypto';
 import { isMockMode } from './flags.js';
 import { DEMO_EDGES, DEMO_EDGE_VERSION_FALLBACK } from './edge.js';
-import { STEP_LABEL as LABEL, MIN_EDGE_API_VERSION as MIN_API } from '../../central/tokenApplyJob.js';
+import { STEP_LABEL as LABEL, MIN_EDGE_API_VERSION as MIN_API, seedDemoTokenJobs } from '../../central/tokenApplyJob.js';
 
 const SEC = 1000;
 const MIN = 60_000;
@@ -130,8 +130,8 @@ export async function ensureEdgeTokenDemo({ now = Date.now(), deps = null } = {}
   return { tokens, jobs, ...(consistent ? {} : { jobsSkipped: 'tokens-mismatch' }) };
 }
 async function defaultDeps() {
-  const [at, tj, cfg] = await Promise.all([import('../../central/agentTokens.js'), import('../../central/tokenApplyJob.js'), import('../../config.js')]);
-  return { seedTokens: at.seedDemoAgentTokens, seedJobs: tj.seedDemoTokenJobs, listTokens: at.listAgentTokens, version: () => cfg.currentVersion() };
+  const [at, cfg] = await Promise.all([import('../../central/agentTokens.js'), import('../../config.js')]);
+  return { seedTokens: at.seedDemoAgentTokens, seedJobs: seedDemoTokenJobs, listTokens: at.listAgentTokens, version: () => cfg.currentVersion() };
 }
 /** 데모 틱마다 — 데모 개별 토큰의 마지막 사용 시각(합성 pull). mock 에서만. */
 export async function touchEdgeTokenDemo(now = Date.now()) {

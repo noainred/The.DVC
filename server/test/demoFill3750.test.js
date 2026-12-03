@@ -46,10 +46,10 @@ test('③ 게스트 조사 스케줄 데모 — 파일 없을 때만 · 비밀 �
   assert.ok(jobs.every((j) => gen.isMockVcenter(SNAP.vcenters.find((v) => v.id === j.vcenterId))), '목 vCenter 만');
   assert.deepEqual(demo.planGuestScanDemo({ vcenters: [{ id: 'real-vc', name: 'real' }] }, { isMockVc: gen.isMockVcenter }), [], '목 vCenter 가 없으면 계획 없음');
 
-  const r = await demo.ensureGuestScanDemo(SNAP, {});
+  const r = await demo.ensureGuestScanDemo(SNAP, { seed: gs.seedDemoGuestScans });   // 넣기 함수는 데모 틱(idrac.js)이 넘긴다(순환 없음)
   assert.equal(r.seeded, 6);
   assert.ok(fs.existsSync(path.join(CFG, 'guest-scans.json')));
-  assert.deepEqual(await demo.ensureGuestScanDemo(SNAP, {}), { skipped: 'done' }, '한 번만');
+  assert.deepEqual(await demo.ensureGuestScanDemo(SNAP, { seed: gs.seedDemoGuestScans }), { skipped: 'done' }, '한 번만');
   assert.equal(gs.seedDemoGuestScans(jobs), 0, '이미 파일 · 작업이 있으면 넣지 않는다');
   const list = gs.listGuestScans();
   assert.equal(list.length, 6);

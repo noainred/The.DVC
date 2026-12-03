@@ -100,6 +100,7 @@ import { startCapacityPush } from './agent/capacityPush.js';
 import { startSvcmonPoller } from './svcmon/poller.js';
 import { startMaterialWatch as startRackMaterialWatch } from './rack/material.js';
 import { startRackDemoWatch } from './mock/demo/rack.js';
+import { startDemoPurgeWatch } from './mock/demo/purge.js';   // v3.76.0 live 전환 시 데모 시드 정리
 import { flushMaskOnExit as flushRackMaskOnExit } from './rack/db.js';   // 종료 직전 랙 가림 재료 대기 값 쓰기(7회차 R7-1 — 메모리에만 있다)
 import { startSettingsSyncDetector } from './svcmon/settingsSync.js';
 import { startSvcmonTrials } from './svcmon/trial.js';
@@ -689,6 +690,7 @@ const stagger = [
   startSanSwitchPerfPush,   // 〃 엣지→중앙 중계(v2.423) — CENTRAL_URL 미설정이면 자기기동 안 함, 커서 방식
   startRelayCheckPoller,    // HAProxy 경로 점검(v2.429) — 설정 꺼짐이면 틱만 돌고 아무것도 안 함
   startBmstorPoller, // 베어메탈 스토리지(v2.340) — 30초 틱 + 재진입 가드, 등록 0대면 대기
+  startDemoPurgeWatch, // 데모 시드 정리(v3.76.0) — live 면 5초 뒤 · 60초마다(live 구간마다 처음 5번만 실제로 본다) · 데모 표지가 있는 것만 · 데이터 소스를 못 읽으면 지우지 않음 · 감사
   startRackDemoWatch, // 랙 실장도 데모 원장(2026-12-03) — mock 이면 준비되는 대로 한 번 넣기(20초 · 30분까지 · 빈 원장에만) · 아니면 손대지 않은 데모 원장 정리 한 번
   startRackMaterialWatch, // 랙 실장도 가림 재료 흡수(2026-11-27) — 60초 틱 + 재진입 가드 · 원장 파일(rack.db)이 있을 때만 · 등록부만 읽는다(네트워크 왕복 0)
   startBmstorHistory, // 〃 12시간 이력(v2.635) — 60초 틱 + 재진입 가드, 슬롯당 1회(부분 합이면 새 수집마다 보강)

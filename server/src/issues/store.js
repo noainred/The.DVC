@@ -493,6 +493,22 @@ export async function issuesIdle({ maxMs = 5_000 } = {}) {
   }
   return true;
 }
+/**
+ * v3.76.0 데모 정리(mock/demo/docs.js purgeDocsDemo — live 에서): **모든 이슈가 pred 를 만족할 때만** 저장소를 비운다(번호도 1부터 — 새 설치와 같다).
+ * 하나라도 아니면(사람이 만든 이슈가 있다) 아무것도 지우지 않는다 — 섞인 저장소에서 일부만 지우면 링크 · 참조가 끊긴다. 이벤트를 내지 않는다(알림 없음).
+ * @returns {{removed:number}|{kept:string}}
+ */
+export function purgeIssuesIfAll(pred) {
+  const c = load();
+  if (_readErr) return { kept: 'read-error' };
+  if (!c.issues.length) return { removed: 0 };
+  if (!c.issues.every((x) => { try { return pred(x) === true; } catch { return false; } })) return { kept: 'mixed' };
+  const n = c.issues.length;
+  commit([], { nextSeq: 1 });
+  c.sizes = new Map(); c.bytes = 0;
+  return { removed: n };
+}
+
 /** 테스트 전용 — 대기분을 쓰고 캐시를 비운다(CONFIG_DIR 를 바꾼 뒤 다시 읽게). */
 export function _resetIssuesCache() {
   flushIssuesNow();

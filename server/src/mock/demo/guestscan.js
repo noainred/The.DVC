@@ -7,7 +7,7 @@
  *   · id 는 `mock-gscan-` · 게스트 계정 · 비밀번호 없음(비밀을 만들지 않는다) · 목 vCenter 만.
  *   · 실행(주기 · '지금 실행')은 **게스트에 접속하지 않는다** — 스케줄러 runJob 이 mock + 데모 작업이면 `demoGuestScanFound` 로
  *     마지막 실행 · 발견 수만 채운다. 발견 수의 출처는 화면 분석과 같은 합성 자료(그 vCenter · OS 의 최근 한 주기)다 — 저장소에는 아무것도 쓰지 않는다.
- *   · live 로 바꾸면 스케줄러가 이 작업을 건너뛴다(목록에는 남는다 — 사람이 지운다).
+ *   · live 로 바꾸면 스케줄러가 이 작업을 건너뛰고, 정리 단계(mock/demo/purge.js — v3.76.0)가 `mock-gscan-` 작업(비밀 없는 것)을 걷어 낸다.
  */
 import { isMockMode, demoHash } from './flags.js';
 
@@ -70,12 +70,12 @@ export function demoGuestScanFound(job, snapshot, now, deps) {
 let _state = null;   // null | 'done'
 /**
  * 빈 guest-scans.json 에 데모 작업을 넣는다(mock · 파일이 없을 때만 · 한 번). 데모 틱(idrac.js)이 부른다.
- * @param deps 시험용 주입 { seed(jobs) → 넣은 수, isMockVc, found(job) }
+ * @param deps 시험용 주입 { seed(jobs) → 넣은 수, isMockVc, found(job) } · seed 넣기 함수(deps 가 없을 때 — 데모 틱이 넘긴다)
  */
-export async function ensureGuestScanDemo(snapshot, { now = Date.now(), deps = null } = {}) {
+export async function ensureGuestScanDemo(snapshot, { now = Date.now(), deps = null, seed = null } = {}) {
   if (!isMockMode()) return { skipped: 'not-mock' };
   if (_state) return { skipped: _state };
-  const d = deps || await defaultDeps();
+  const d = deps || await defaultDeps(seed);
   const jobs = planGuestScanDemo(snapshot, { now, isMockVc: d.isMockVc });
   if (!jobs.length) return { waiting: 'no-mock-vcenter' };   // 다음 틱에 다시
   _state = 'done';
@@ -84,9 +84,12 @@ export async function ensureGuestScanDemo(snapshot, { now = Date.now(), deps = n
   if (n) console.log(`[mock] 게스트 조사 스케줄 데모: 작업 ${n}개(게스트 접속 0 — 실행은 합성 자료로 발견 수만 채운다)`);
   return { seeded: n };
 }
-async function defaultDeps() {
-  const [{ isMockVcenter }, gs, users] = await Promise.all([import('../generator.js'), import('../../security/guestScanScheduler.js'), import('./users.js')]);
-  return { isMockVc: isMockVcenter, seed: gs.seedDemoGuestScans, found: (j, snap, at) => demoGuestScanFound(j, snap, at, users) };
+// 스케줄러(security/guestScanScheduler.js)는 이 파일을 가져다 쓴다(runJob → demoGuestScanFound) — 거꾸로 가져오면 순환이라(arch2579 SCC)
+//   넣기 함수(seedDemoGuestScans)는 부르는 쪽(데모 틱 idrac.js)이 `seed` 로 넘긴다.
+async function defaultDeps(seed) {
+  if (typeof seed !== 'function') throw new Error('seed(넣기 함수)가 없습니다 — 데모 틱이 guestScanScheduler.seedDemoGuestScans 를 넘깁니다');
+  const [{ isMockVcenter }, users] = await Promise.all([import('../generator.js'), import('./users.js')]);
+  return { isMockVc: isMockVcenter, seed, found: (j, snap, at) => demoGuestScanFound(j, snap, at, users) };
 }
 /** 시험 전용. */
 export function _resetGuestScanDemoForTest() { _state = null; }

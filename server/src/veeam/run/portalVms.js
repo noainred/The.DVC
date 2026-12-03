@@ -55,6 +55,19 @@ function upsert(vmId, base, patch) {
   return true;
 }
 
+/**
+ * v3.76.0 데모 정리(mock/demo/purge.js 가 live 에서 부른다): 데모 B&R(`mock-vbr`)로 마지막 백업이 적힌 줄을 걷어 낸다 — 사람이 그 VM 을
+ * 실제 B&R 로 다시 백업했으면 serverId 가 바뀌어 남는다. 읽기 오류 중에는 하지 않는다. 지운 수.
+ */
+export function purgeDemoPortalVms() {
+  const m = load();
+  if (!_map) return 0;
+  let n = 0;
+  for (const [id, r] of m) if (r?.serverId === 'mock-vbr' && /^vbr_mock-/.test(String(r.lastRunId || ''))) { m.delete(id); n += 1; }
+  if (n) persist();
+  return n;
+}
+
 /** 실행 1건을 목록에 반영(백업 방식 VM · 복원). 건너뜀(skipped)은 보낸 것이 아니라 넣지 않는다. 바뀐 것이 있으면 저장. */
 export function notePortalRun(run) {
   if (!run || !Array.isArray(run.vms)) return false;

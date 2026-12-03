@@ -142,7 +142,7 @@ function dcHelpers() {
  * @param {{kind:string, slot?:number|null, manual?:boolean, preview?:boolean, by?:string, now?:number, deliver?:boolean}} o
  * @returns {Promise<{ok:boolean, id?:string, doc?:object, previewId?:string, reason?:string, code?:string}>}
  */
-export async function generateRun({ kind, slot = null, manual = false, preview = false, by = 'schedule', now = Date.now(), deliver = true } = {}) {
+export async function generateRun({ kind, slot = null, manual = false, preview = false, by = 'schedule', now = Date.now(), deliver = true, demoSeed = false } = {}) {
   if (!KINDS.includes(kind)) return { ok: false, code: 'bad-kind', reason: '주기는 일일 · 주간 · 월간 · 분기 중 하나입니다.' };
   if (isEdge()) return { ok: false, code: 'edge', reason: '엣지는 정기 점검 보고를 만들지 않습니다(중앙만 만듭니다).' };
   if (_busy) return { ok: false, code: 'busy', reason: `다른 보고서를 만드는 중입니다(${KIND_LABEL[_busy.kind]} ${_busy.id || ''}) — 끝난 뒤 다시 하세요.` };
@@ -165,7 +165,7 @@ export async function generateRun({ kind, slot = null, manual = false, preview =
     const prev = await db.previousRun(kind, period.from);
     const { dcOfVc, dcName } = dcHelpers();
     const withBackup = s.backup?.kinds?.includes(kind);
-    const doc = await assembleRun({ kind, slot: slot ?? null, period, id, items, readers: READERS, snap, now, by: manual || preview ? (by || 'admin') : 'schedule', manual: manual || preview,
+    const doc = await assembleRun({ kind, slot: slot ?? null, period, id, items, readers: READERS, snap, now, by: manual || preview ? (by || 'admin') : (demoSeed ? DEMO_RUN_BY : 'schedule'), manual: manual || preview,
       prev, dcOfVc, dcName, mock, onProgress: (p) => { if (_busy) _busy.done = p.done; },
       ...(withBackup ? { backup: (ctx) => backupSectionFor({ from: period.from, to: period.to, now, settings: s, ctx }) } : {}) });
     if (preview) {
@@ -358,11 +358,21 @@ async function retryDue(now = Date.now()) {
 
 /* ── 데모(mock) 지난 회차 ── */
 /**
+ * v3.76.0 데모 정리(mock/demo/purge.js 가 live 에서 부른다 — 반증 F5): 데모 지난 회차(만든 사람 `demo-seed`)를 걷어 낸다 — 그 회차가 '직전 기간' id 를
+ * 차지해 live 의 같은 기간 예약 회차가 'exists' 로 건너뛰었다. 예약 · 수동 회차는 그대로. 조립 중이면 다음 정리로 미룬다. @returns {Promise<number|null>}
+ */
+export async function purgeDemoRuns() {
+  if (_busy) return null;
+  return db.deleteRunsBy(DEMO_RUN_BY);
+}
+/**
  * v3.75.0: 데모 설치본의 회차 목록이 '이 조건에 맞는 회차가 아직 없습니다' 로 비었다(회차는 정한 시각에 하나씩 쌓인다).
  * 데모에서만, **보관된 회차가 하나도 없을 때 한 번** 지난 회차 몇 개를 예약 회차와 **같은 조립**(generateRun — 보관만 · 전달 없음)으로 만든다.
  * 인벤토리가 전부 목 vCenter 일 때만 — 그래야 회차에 '데모(목) 데이터로 만든 보고서' 표지(doc.mock)가 붙는다. 같은 기간은 한 번(이미 있으면 건너뜀).
  */
 const DAY_MS = 86_400_000;
+/** v3.76.0: 데모 지난 회차의 만든 사람 표지 — 정리 단계(live)가 이것으로 가른다(예약 회차는 'schedule'). */
+export const DEMO_RUN_BY = 'demo-seed';
 let _demoRuns = null;
 export function demoBackfillRuns(now = Date.now()) {
   if (_demoRuns) return _demoRuns;
@@ -386,7 +396,8 @@ export function demoBackfillRuns(now = Date.now()) {
       if (seen.has(id)) continue;
       seen.add(id);
       while (_busy) await new Promise((r) => setTimeout(r, 1_000));   // 예약 회차가 조립 중이면 끝날 때까지
-      const r = await generateRun({ kind, slot, now: slot, deliver: false });
+      if (!isMockMode()) break;   // v3.76.0: 도중에 live 로 바뀌면 멈춘다(정리 단계가 이미 넣은 것을 걷어 낸다)
+      const r = await generateRun({ kind, slot, now: slot, deliver: false, demoSeed: true });
       if (r.ok) made += 1;
       await new Promise((r2) => setTimeout(r2, 200));   // 회차 사이 쉼(조립이 이벤트 루프를 오래 잡지 않게)
     }

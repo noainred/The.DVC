@@ -60,7 +60,7 @@ const svcOf = (ports) => ports.map((p) => portService(p));
  * 엣지 하나의 계획(순수) — 대역 · VM 생존 항목 · 관리망 장비 · 변화. 맡은 목 vCenter 가 없거나 켜진 VM 이 없으면 null.
  * taken = 앞 엣지가 이미 고른 /24(같은 IP 를 두 엣지가 보고하면 소유 에이전트가 보고마다 뒤바뀐다 — 한 곳만).
  */
-function planEdge(e, ei, snapshot, { now, isMockVc, vmByVc, taken }) {
+function planEdge(e, ei, snapshot, { now, isMockVc, vmByVc, taken, fixed = null }) {
   const vcs = (snapshot?.vcenters || []).filter((v) => v?.id && isMockVc(v) && demoEdgeOfVcenter(v.id)?.id === e.id)
     .sort((a, b) => String(a.id).localeCompare(String(b.id)));
   const ranges = []; const vms = [];
@@ -71,17 +71,21 @@ function planEdge(e, ei, snapshot, { now, isMockVc, vmByVc, taken }) {
     const list = vmByVc.get(vc.id) || [];
     const cnt = new Map();
     for (const vm of list) { const p = prefix24(ipOf(vm)); if (p) cnt.set(p, (cnt.get(p) || 0) + 1); }
-    const best = [...cnt.entries()].filter(([pfx]) => !taken.has(pfx)).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0];
+    // 반증 F6: 틱마다 켜진 VM 수가 흔들려(호스트 끊김) 가장 많은 /24 가 바뀌면 VM 전체가 다른 대역으로 옮겨 간다 — 저장된 대역(fixed)에 든 /24 를 먼저 고른다
+    //   (없으면 예전처럼 켜진 VM 이 가장 많은 /24 — 사람이 대역을 바꿨으면 틱이 설정 대역으로 걸러 낸다).
+    const fx = (pfx) => (fixed && fixed.has(pfx) ? 1 : 0);
+    const best = [...cnt.entries()].filter(([pfx]) => !taken.has(pfx)).sort((a, b) => fx(b[0]) - fx(a[0]) || b[1] - a[1] || a[0].localeCompare(b[0]))[0];
     if (!best) continue;
     taken.add(best[0]);
     ranges.push(`${best[0]}.0/24`);
     if (infraOct == null) infraOct = Number(best[0].split('.')[1]);
     const dom = (vm) => vm?.dns?.stack?.domain || `${String(vc.id).replace(/^vc-/, '')}.corp.example`;
     for (const vm of list) {
-      const seen = new Set();
-      for (const ip of [ipOf(vm), ...(Array.isArray(vm.ipAddresses) ? vm.ipAddresses : [])]) {
-        if (typeof ip !== 'string' || seen.has(ip) || usedIp.has(ip) || prefix24(ip) !== best[0]) continue;
-        seen.add(ip); usedIp.add(ip);
+      // 반증 F6(재현 — 240틱): 대표 IP(vm.ipAddress)만 본다. 보조 IP 에는 같은 사이트 다른 VM 의 대표 IP 가 일부러 들어 있다(생성기 DEMO_DUP_IDX — IP 중복 시연) —
+      //   보조 IP 까지 보면 주인 VM 이 꺼진 틱에 다른 VM 이 그 IP 로 응답해 '호스트명 변경' 이 오갔다. 대표 IP 는 VM 마다 하나라(사이트 · 순번) 주인이 바뀌지 않는다.
+      for (const ip of [ipOf(vm)]) {
+        if (typeof ip !== 'string' || !ip || usedIp.has(ip) || prefix24(ip) !== best[0]) continue;
+        usedIp.add(ip);
         if (demoHash(`ipscan-quiet|${vm.id}|${ip}`) % 33 === 0) continue;   // 열린 포트 없음(방화벽) — 응답 없음
         const win = isWin(vm);
         const h = demoHash(`ipscan-port|${vm.id}`);
@@ -137,13 +141,20 @@ function planEdge(e, ei, snapshot, { now, isMockVc, vmByVc, taken }) {
   }
   // DNS 불일치(싱가포르 — VM 하나의 역DNS 이름을 정방향으로 물으니 같은 대역의 다른 IP): 결과의 dnsFwd 와 맞춘다.
   let mismatch = null;
+  //   반증 F6(재현 — 대상이 틱마다 옮겨 90건): 대상은 **한 번 고르면 유지**(_mmPick — 이 프로세스 동안) · 그 VM 이 꺼진 틱에는 불일치를 싣지 않는다(다른 VM 으로 옮기지 않는다).
+  //   '다른 IP' 는 같은 대역의 .254(생성기 VM 대표 IP 는 .1~.253 — 주인 없는 주소)로 고정한다(다른 VM 의 IP 를 쓰면 그 VM 이 꺼질 때 주소가 바뀌었다).
   if (ei === 1) {
-    const cand = vms.filter((v) => v.names.dns);
-    const pick = cand.length ? cand[demoHash(`dnsmm|${e.id}`) % cand.length] : null;
-    const other = pick ? vms.find((v) => v.ip !== pick.ip && prefix24(v.ip) === prefix24(pick.ip)) : null;
-    if (pick && other) {
-      mismatch = { ip: pick.ip, addrs: [other.ip] };
-      changes.push({ type: 'dns-mismatch', ip: pick.ip, name: pick.names.dns, status: 'other', from: 'match', addrs: [other.ip], ts: now - 2 * DAY - 75 * MIN, notify: 'none' });
+    let pickId = _mmPick.get(e.id);
+    if (!pickId) {
+      const cand = vms.filter((v) => v.names.dns).sort((a, b) => demoHash(`dnsmm|${e.id}|${a.vmId}`) - demoHash(`dnsmm|${e.id}|${b.vmId}`) || String(a.vmId).localeCompare(String(b.vmId)));
+      pickId = cand[0]?.vmId || null;
+      if (pickId) _mmPick.set(e.id, pickId);
+    }
+    const pick = pickId ? vms.find((v) => v.vmId === pickId && v.names.dns) : null;
+    if (pick) {
+      const other = `${prefix24(pick.ip)}.254`;
+      mismatch = { ip: pick.ip, addrs: [other] };
+      changes.push({ type: 'dns-mismatch', ip: pick.ip, name: pick.names.dns, status: 'other', from: 'match', addrs: [other], ts: now - 2 * DAY - 75 * MIN, notify: 'none' });
     }
   }
   const intervalMs = (INTERVAL_H[e.slug] || 4) * HOUR;
@@ -189,8 +200,12 @@ export function nameStatsOf(alive, p) {
 const scannedOf = (p) => p.ranges.length * SCANNED_PER_24;
 const durationOf = (p, seed) => p.ranges.length * (28_000 + (demoHash(seed) % 25_000)) + 8_000;
 
-/** 데모 계획(순수) — 엣지마다. 목 vCenter 가 아직 없으면 []. */
-export function planIpScanDemo(snapshot, { now = Date.now(), isMockVc = () => true } = {}) {
+const _mmPick = new Map();   // 엣지 → DNS 불일치 시연 VM id(반증 F6 — 한 번 고르면 유지)
+/**
+ * 데모 계획 — 엣지마다. 목 vCenter 가 아직 없으면 []. DNS 불일치 대상만 프로세스 메모리(_mmPick)를 본다(그 밖은 순수).
+ * fixed = 저장된 데모 엣지 대역의 /24 접두 Set(틱 — 대역이 흔들리지 않게 먼저 고른다) · 그 밖은 켜진 VM 이 가장 많은 /24.
+ */
+export function planIpScanDemo(snapshot, { now = Date.now(), isMockVc = () => true, fixed = null } = {}) {
   const vmByVc = new Map();
   for (const vm of snapshot?.vms || []) {
     if (!vm || vm.template || !(vm.powerState === 'POWERED_ON' || vm.powerState === 'poweredOn') || !ipOf(vm)) continue;
@@ -198,7 +213,7 @@ export function planIpScanDemo(snapshot, { now = Date.now(), isMockVc = () => tr
   }
   const taken = new Set();
   const out = [];
-  DEMO_EDGES.forEach((e, ei) => { const p = planEdge(e, ei, snapshot, { now, isMockVc, vmByVc, taken }); if (p) out.push(p); });
+  DEMO_EDGES.forEach((e, ei) => { const p = planEdge(e, ei, snapshot, { now, isMockVc, vmByVc, taken, fixed }); if (p) out.push(p); });
   return out;
 }
 
@@ -288,7 +303,10 @@ export async function tickIpScanDemo(snapshot, { now = Date.now(), deps = null }
     due.push({ e, cfg });
   }
   if (!due.length) return 0;
-  const plans = new Map(planIpScanDemo(snapshot, { now, isMockVc: d.isMockVc }).map((p) => [p.agent, p]));
+  // 반증 F6: 저장된 데모 대역(/24)에 맞춰 계획한다 — 켜진 VM 수가 흔들려도 VM 대역이 옮겨 가지 않게.
+  const fixed = new Set();
+  for (const e of DEMO_EDGES) for (const spec of d.settingsOf(e.id)?.ranges || []) { const m = /^(\d+\.\d+\.\d+)\.0\/24$/.exec(String(spec)); if (m) fixed.add(m[1]); }
+  const plans = new Map(planIpScanDemo(snapshot, { now, isMockVc: d.isMockVc, fixed: fixed.size ? fixed : null }).map((p) => [p.agent, p]));
   let n = 0;
   for (const { e, cfg } of due) {
     const p = plans.get(e.id);
@@ -318,4 +336,4 @@ async function defaultDeps() {
   };
 }
 /** 시험 전용. */
-export function _resetIpScanDemoForTest() { _state = null; }
+export function _resetIpScanDemoForTest() { _state = null; _mmPick.clear(); }

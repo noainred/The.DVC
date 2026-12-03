@@ -249,6 +249,18 @@ export function startFocusMon() {
  *  · 사람이 끝내면 정의 파일이 빈 목록으로 남아 다시 시작하지 않는다(파일이 있으면 아무것도 하지 않는다 — 읽기 오류도 '있음' 쪽).
  * @returns {{ok:boolean, session?:object, skipped?:string}}
  */
+/**
+ * v3.76.0 데모 정리(mock/demo/purge.js 가 live 에서 부른다): 데모 첫 기동이 시작한 계속 수집(만든 사람 'demo' · 대상이 전부 데모 대상)을 끝낸다 —
+ * live 에서는 데모 대상이 풀리지 않아 '대상 없음' 수집이 남았다. 사람이 시작한 수집은 그대로. 끝낸 수.
+ */
+export function purgeDemoRecord() {
+  let n = 0;
+  for (const s of store.listSessions()) {
+    if (s.by !== 'demo' || !s.targets.length || !s.targets.every((t) => isDemoTarget(t))) continue;
+    if (stopCollection(s.id, 'demo-purge').ok) n += 1;
+  }
+  return n;
+}
 export function startDemoRecord() {
   if (!isMockMode()) return { ok: false, skipped: 'not-mock' };
   if (!fileMissing(store.sessionsFilePath())) return { ok: false, skipped: 'sessions-file' };

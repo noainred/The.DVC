@@ -115,7 +115,9 @@ export function agentTokensLoadError() {
 }
 
 /** 개별 토큰이 하나라도 발급돼 있는가(있으면 per-agent 인증 경로가 활성). */
-export function hasAnyAgentToken() { return load().length > 0; }
+// v3.76.0(반증 F4): 데모 항목(`demo: true` — 평문이 없는 해시라 어떤 요청도 인증하지 못한다)은 '개별 토큰이 있다' 로 세지 않는다 —
+//   세면 공유 · 개별 토큰을 발급한 적 없는 설치본의 /api/central 이 404(엣지 6시간 물러남) 대신 403 을 돌려준다.
+export function hasAnyAgentToken() { return load().some((e) => e?.demo !== true); }
 
 /** 관리 화면용 목록 — 해시/토큰은 절대 노출하지 않는다. */
 export function listAgentTokens() {
@@ -226,6 +228,21 @@ export function touchDemoAgentTokens(now = Date.now()) {
  * 등록된 항목 전부를 순회해도 일치 위치가 타이밍으로 새지 않는다.
  * @returns {string|null} agent 이름(원래 표기) 또는 null
  */
+/**
+ * v3.76.0 데모 정리(mock/demo/purge.js 가 live 에서 부른다 — 반증 F4): 데모 항목(`demo: true` · `mock-` 이름)을 걷어 낸다. 사람이 발급한 항목은 그대로.
+ * 읽기 오류 · 손상 중에는 하지 않는다(save 가 거절한다 — 원본을 덮지 않는다). 지운 수.
+ */
+export function purgeDemoAgentTokens() {
+  const list = load();
+  if (loadErr.get() || readPending) return 0;
+  const keep = list.filter((e) => !(e?.demo === true && /^mock-/i.test(String(e?.agent || ''))));
+  const n = list.length - keep.length;
+  if (!n) return 0;
+  cache = keep;
+  save();
+  return n;
+}
+
 export function resolveAgentByToken(token) {
   const t = String(token || '');
   if (!t) return null;
