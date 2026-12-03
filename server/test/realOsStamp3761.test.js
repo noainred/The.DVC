@@ -386,7 +386,8 @@ test('⑭ DB 저장 실패로 JSON 에 썼다가 DB 가 돌아온 뒤 정리한 
       osStore.pruneMissing({ vcenters: [{ id: 'vc-a', status: 'connected' }], vms: [gvm('vc-a', 'keep')] }, { registryIds: ['vc-a'] });
       for (let i = 0; i < 5; i++) { osStore.upsertOs(gvm('vc-a', 'keep'), RHEL94); mock.timers.tick(2_000); }   // 정리 · 묶음 저장이 이어진다
       assert.deepEqual(x.db.prepare('SELECT vm_id FROM vm_os_guest ORDER BY vm_id').all().map((r) => r.vm_id), ['vc-a:keep']);
-      assert.equal(writes, 0, `폴백에서 돌아온 뒤 30초 묶음 전에 JSON 을 ${writes}번 썼다(저장마다 전체를 다시 씀)`);
+      // 지우는 저장은 파일을 먼저 한 번 쓴다(반증 7회차 S3 — 같은 트랜잭션에 흡수했다고 적는다) · 그 뒤 묶음 저장은 쓰지 않는다
+      assert.equal(writes, 1, `폴백에서 돌아온 뒤 30초 묶음 전에 JSON 을 ${writes}번 썼다(지우는 저장 한 번 밖에 저장마다 전체를 다시 씀)`);
       // 30초 묶음 내보내기 전에 비정상 종료(kill -9 · 정전) — 타이머도 종료 직전 저장도 돌지 않는다
       osStore._resetOsStore(); _resetOsDb();
     } finally { fs.renameSync = ren0; endTimers(); }
@@ -1282,7 +1283,7 @@ test('㊴ 내보내기 표지는 디스크의 파일 그대로 — 맨 위 레�
   } finally { clock.reset(); console.warn = warn0; endTimers(); }
 });
 
-test('㊵ 미룬 들여오기의 트랜잭션이 실패하면 — 미룸을 풀지 않는다: 내보내기가 아직 들여오지 못한 원본을 덮지 않고, 다음 저장이 표지를 그 파일까지 올려 다음 기동이 거르지도 않는다(반증 5회차 L2)', () => {
+test('㊵ 미룬 들여오기의 트랜잭션이 실패하면 — 내보내기가 아직 DB 에 없는 원본을 덮지 않고, 다음 저장이 표지를 그 파일까지 올려 다음 기동이 거르지도 않는다(반증 5회차 L2 · 7회차 S6 — 이제 계산한 병합을 얹고 미룸을 푼다)', () => {
   mock.timers.enable({ apis: ['setTimeout'] });
   const warn0 = console.warn; const log0 = console.log; console.warn = () => {}; console.log = () => {};
   const ren0 = fs.renameSync;
@@ -1304,7 +1305,9 @@ test('㊵ 미룬 들여오기의 트랜잭션이 실패하면 — 미룸을 풀�
       osStore.upsertOs(gvm('vc-a', 'z'), ROCKY('9.1')); clock.adv(2_000);       // 미룬 동안의 저장(성공)
       undoRead(); undoRead = null; left = failN;                               // 파일은 읽히지만 큰 트랜잭션이 실패(디스크 가득)
       clock.adv(30_000);                                                       // 내보내기 → 미룬 들여오기(실패)
-      assert.equal(osStore.osStoreStatus().importPending, true, `${name}: 들여오기가 실패했는데 미룸을 풀었다`);
+      // 정정(반증 7회차 S6): 예전에는 미룸을 풀지 않고 30초마다 통째로 다시 들여왔다 — 이제 그 병합을 메모리에 얹고(그 파일을 다 담았다) 저장이 늘린 간격으로 다시 쓴다
+      assert.equal(osStore.osStoreStatus().importPending, false, `${name}: 들여오기 트랜잭션이 실패했는데 그 병합을 얹지 않았다(30초마다 통째로 다시 들여온다)`);
+      assert.equal(osStore.getScanInfo('vc-a:x')?.osVersion, '9.4', `${name}: 얹은 병합을 보이지 않았다`);
       const j = JSON.parse(fs.readFileSync(JSON_FILE(), 'utf8'));
       assert.equal(j['vc-a:x']?.osVersion, '9.4', `${name}: 아직 들여오지 못한 원본을 내보내기가 덮었다`);
       left = 0;
@@ -2140,4 +2143,230 @@ test('67 앞 미룸과 다른 파일을 미루며 쓰면 — 앞 미룸이 지�
     assert.equal(osStore.getScanInfo('vc-a:gone')?.os, ROCKY('9.6').os, '다른 파일의 더 나중 기록(다시 나타난 VM)을 앞 미룸의 지운 표시로 걸렀다');
     assert.equal(osStore.getScanInfo('vc-a:j')?.os, ROCKY('9.4').os);
   } finally { undoRead?.(); clock.reset(); unq(); endTimers(); }
+});
+
+test('68 기동 들여오기가 실패해 얹은 VM 을 저장 실패 동안 다시 조회하거나 엣지에서 받으면 — 그 새 결과는 얹은 것이 아니다: 곧바로 폴백 JSON 에 써 비정상 종료에 잃지 않는다(변이 R16 · R16b)', () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const unq = quietOn();
+  try {
+    for (const via of ['scan', 'edge']) {
+      aheadBase({ k1: ROCKY('9.4') });                                          // 파일: k1 Rocky 9.4(DB 행보다 나중) · DB: k1 RHEL
+      osDb().db.exec(BOOM); osStore.getOsResults();                            // 기동 들여오기 트랜잭션 실패 → 얹음
+      assert.equal(osStore.getScanInfo('vc-a:k1')?.os, ROCKY('9.4').os, `${via}: 시험 전제 — 얹었다`);
+      clock.adv(2_000);                                                        // 얹은 것만 저장 — 실패(파일은 그대로 · 다음 DB 시도는 10초 뒤)
+      clock.set(300_000);
+      if (via === 'scan') osStore.upsertOs(gvm('vc-a', 'k1'), ROCKY('9.7'));
+      else assert.notEqual(osStore.ingestEdgeGuest(gvm('vc-a', 'k1'), { ...ROCKY('9.7'), error: '', at: Date.now(), okAt: Date.now() }), 'same');
+      clock.adv(2_000);                                                        // 묶음 — 간격 안이라 폴백만
+      assert.equal(JSON.parse(fs.readFileSync(JSON_FILE(), 'utf8'))['vc-a:k1']?.os, ROCKY('9.7').os, `${via}: 얹은 VM 의 새 결과를 '얹은 것뿐' 으로 보고 폴백 JSON 에 쓰지 않았다`);
+      osDb().db.exec('DROP TRIGGER boom');
+      crashNow(); osStore.getOsResults();                                      // 비정상 종료 → 다시 기동(디스크 풀림)
+      assert.equal(osStore.getScanInfo('vc-a:k1')?.os, ROCKY('9.7').os, `${via}: 얹은 VM 의 새 결과를 비정상 종료에 잃었다`);
+    }
+  } finally { clock.reset(); unq(); endTimers(); }
+});
+
+const BOOM_F1 = "CREATE TRIGGER boomf1 BEFORE INSERT ON vm_os_guest WHEN NEW.vm_id = 'vc-a:f1' BEGIN SELECT RAISE(ABORT, 'disk full(시험)'); END;";
+test('69 JSON 모드에서 DB 로 옮길 때 들여오기 트랜잭션이 실패해도 — 얹은 것을 저장할 변경으로 넘긴다: 내보내기가 그 파일을 흡수했다고 적기 전에 DB 에 쓰고, 그 저장이 그 파일을 흡수했다고 적는다(변이 R19 · R9)', () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const unq = quietOn();
+  const sha = () => createHash('sha256').update(fs.readFileSync(JSON_FILE())).digest('hex');
+  try {
+    fresh(); clock.set(0);
+    osStore.getOsResults(); osStore.upsertOs(gvm('vc-a', 'keep'), RHEL94); osStore.upsertOs(gvm('vc-a', 'f1'), RHEL94);
+    clock.adv(2_000); clock.adv(30_000);                                      // P1 — DB · 내보내기
+    osDb().db.exec(BOOM); osStore.upsertOs(gvm('vc-a', 'f1'), ROCKY('9.4')); clock.adv(2_000);   // 저장 실패 → f1 Rocky 는 폴백 파일에만
+    osDb().db.exec('DROP TRIGGER boom');
+    loseDb(); osStore.getOsResults();                                         // P2 — DB 를 못 연다 · JSON 모드(파일의 f1 Rocky)
+    assert.equal(osStore.osStoreMode(), 'json');
+    osStore.upsertOs(gvm('vc-a', 'j'), ROCKY('9.6'));                          // JSON 모드에서 쓴 것(옮기기가 직접 쓴다)
+    // DB 가 돌아온다 — 옮기기의 들여오기 트랜잭션만 실패(f1 행 쓰기 · 디스크 가득)
+    const real = DB_FILE();
+    fs.rmSync(real, { recursive: true, force: true }); fs.renameSync(real + '.moved', real); fs.rmSync(DB_FILE() + '.blocker', { recursive: true, force: true });
+    _resetOsDb(); osDb().db.exec(BOOM_F1);
+    osStore._flushOsStore();                                                  // 옮기기 · 곧바로 내보내기 시도
+    assert.equal(osStore.osStoreMode(), 'db', '시험 전제 — 옮겼다');
+    assert.equal(osStore.getScanInfo('vc-a:f1')?.os, ROCKY('9.4').os, '옮길 때 들여오지 못한 파일의 더 나중 기록을 보이지 않았다');
+    assert.equal(rowOf('vc-a:f1')?.os, RHEL94.os, '시험 전제 — 들여오기가 f1 을 쓰지 못했다');
+    assert.equal(rowOf('vc-a:j')?.os, ROCKY('9.6').os);
+    const h = sha();
+    clock.adv(2_000);                                                         // 얹은 것 저장 — 실패(다시 시도는 10초 뒤)
+    osDb().db.exec('DROP TRIGGER boomf1');
+    clock.adv(10_000);                                                        // 다시 시도 — 성공
+    assert.equal(rowOf('vc-a:f1')?.os, ROCKY('9.4').os, '옮길 때 얹은 것을 DB 에 쓰지 않았다');
+    assert.equal(sha(), h, '시험 전제 — 그 사이 파일을 다시 쓰지 않았다');
+    assert.equal(metaOf('json_hash'), h, '얹은 것을 저장했는데 그 파일을 흡수했다고 적지 않았다(내보내기 전에 다시 기동하면 그 파일을 다시 파싱한다)');
+    clock.adv(30_000);                                                        // 내보내기
+    crashNow(); osStore.getOsResults();
+    assert.equal(osStore.getScanInfo('vc-a:f1')?.os, ROCKY('9.4').os, '옮길 때 얹은 것을 내보내기가 흡수했다고 적어 다시 기동하자 잃었다');
+    assert.equal(osStore.getScanInfo('vc-a:j')?.os, ROCKY('9.6').os);
+  } finally { clock.reset(); unq(); endTimers(); }
+});
+
+/*
+ * 70~75 — 반증 7회차(S1~S6) 재현을 시험으로(R8). 각 시험은 38152862(R7 끝)에서 실패한다(A/B — docs/rules/vcenter.md R8).
+ */
+/** DB 가 돌아온다(옮기기 · 다시 기동 전 — 트리거를 걸 틈을 준다). */
+function dbBack() {
+  const real = DB_FILE();
+  fs.rmSync(real, { recursive: true, force: true }); fs.renameSync(real + '.moved', real); fs.rmSync(DB_FILE() + '.blocker', { recursive: true, force: true });
+  _resetOsDb();
+}
+const pruneTo = (refs) => osStore.pruneMissing({ vcenters: [{ id: 'vc-a', status: 'connected' }], vms: refs.map((r) => gvm('vc-a', r)) }, { registryIds: ['vc-a'] });
+
+test('70 읽지 못한 채(미룸) DB 로 옮길 때 — 들여오기는 이번에 옮긴 VM 도 견준다: 그 파일의 다른 칸 묶음(앞 프로세스의 OS 성공)을 잃지 않는다(반증 7회차 S2)', () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const unq = quietOn();
+  let undoRead = null;
+  try {
+    fresh(); clock.set(0);
+    osStore.getOsResults(); osStore.upsertOs(gvm('vc-a', 'k'), RHEL94); osStore.upsertOs(gvm('vc-a', 'j'), RHEL94);
+    clock.adv(2_000); clock.adv(30_000);                                      // P1 — DB · 내보냄
+    osDb().db.exec(BOOM); clock.adv(5_000);
+    osStore.upsertOs(gvm('vc-a', 'k'), ROCKY('9.4')); osStore.upsertOs(gvm('vc-a', 'j'), ROCKY('9.4'));
+    clock.adv(2_000);                                                        // 저장 실패 → 폴백 파일에만 Rocky
+    osDb().db.exec('DROP TRIGGER boom'); crashNow(); clock.adv(60_000);
+    loseDb(); undoRead = jsonReadFails(); osStore.getOsResults();            // P2 — DB 못 엶 · 파일 읽기 오류(JSON 모드 · 미룸)
+    assert.equal(osStore.osStoreMode(), 'json'); assert.equal(osStore.osStoreStatus().importPending, true);
+    osStore.upsertOs(gvm('vc-a', 'k'), null, 'timeout'); clock.adv(1_000);   // k 조회 실패 — OS 칸은 이 쓰기가 정하지 않는다
+    undoRead(); undoRead = null; dbBack(); osStore._osStoreRetryNow();
+    clock.adv(1_000);                                                        // 저장 타이머 → 옮기기(다시 읽기 없이)
+    assert.equal(osStore.osStoreMode(), 'db', '시험 전제 — 옮겼다');
+    assert.equal(rowOf('vc-a:k')?.os, ROCKY('9.4').os, '미룬 채 옮기며 방금 쓴 VM 을 건너뛰어 그 파일의 OS 성공을 잃었다');
+    assert.equal(rowOf('vc-a:k')?.error, 'timeout', '이 프로세스의 시도(실패)가 그 파일의 앞선 시도에 졌다');
+    assert.equal(rowOf('vc-a:j')?.os, ROCKY('9.4').os);
+    crashNow(); osStore.getOsResults();
+    assert.equal(osStore.getScanInfo('vc-a:k')?.os, ROCKY('9.4').os);
+  } finally { undoRead?.(); clock.reset(); unq(); endTimers(); }
+});
+
+test('71 지운 뒤 내보내기 전에 비정상 종료하고 다음 프로세스가 DB 없이(JSON 모드) 시계가 뒤로 간 채 그 VM 을 다시 조회해도 — 다음 기동이 그 결과를 거르지 않는다: 지우는 저장이 파일을 먼저 쓰고 같은 트랜잭션에 흡수했다고 적는다(반증 7회차 S3)', () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const unq = quietOn();
+  const ren0 = fs.renameSync;
+  // 파일 시계 = 모의 시계(운영에서는 벽시계와 같은 시계 — 원자 쓰기의 rename 뒤에 맞춘다)
+  fs.renameSync = function (from, to) { const r = ren0.call(this, from, to); if (String(to) === JSON_FILE()) touchAsClock(); return r; };
+  try {
+    for (const sw of [false, true]) {
+      fresh(); clock.set(0);
+      osStore.getOsResults(); osStore.upsertOs(gvm('vc-a', 'keep'), RHEL94); osStore.upsertOs(gvm('vc-a', 'v'), RHEL94);
+      clock.adv(2_000); clock.adv(30_000); clock.adv(20_000);                  // P1 — 저장 · 내보냄 · 20초 뒤
+      pruneTo(['keep']); clock.adv(2_000);                                     // v 지움(삭제 표지) — 내보내기(30초) 전에
+      assert.ok(osDb().db.prepare('SELECT 1 FROM vm_os_guest_gone WHERE vm_id=?').get('vc-a:v'), '시험 전제 — 삭제 표지');
+      crashNow(); clock.set(clock.off + 10_000 - 15_000);                      // P2 — 10초 뒤 · 시계가 15초 뒤로
+      loseDb(); osStore.getOsResults();
+      assert.equal(osStore.osStoreMode(), 'json');
+      osStore.upsertOs(gvm('vc-a', 'v'), ROCKY('9.5')); clock.adv(2_000);      // v 가 다시 나타나 조회됨
+      clock.adv(60_000);
+      if (sw) { dbBack(); osStore._osStoreRetryNow(); osStore._flushOsStore(); } else { osStore._resetOsStore(); dbBack(); osStore.getOsResults(); }
+      assert.equal(osStore.osStoreMode(), 'db');
+      assert.equal(osStore.getScanInfo('vc-a:v')?.os, ROCKY('9.5').os, `${sw ? '옮기기' : '다시 기동'}: 지운 뒤 다시 조회한 결과를 DB 에만 있던 삭제 표지로 걸렀다`);
+      assert.ok(osStore.getScanInfo('vc-a:keep'));
+    }
+  } finally { fs.renameSync = ren0; clock.reset(); unq(); endTimers(); }
+});
+
+test('72 표지 한도(STAMP_LIM)에서 — 내보낸 뒤 DB 에만 쓴 행이 있어도 다음 프로세스가 DB 없이(JSON 모드) 쓴 것이 이긴다: 한도에서는 순번이 시계 노릇을 한다(반증 7회차 S4)', () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const unq = quietOn();
+  const LIM = 8.64e15;
+  try {
+    for (const postN of [0, 5]) {
+      fresh(); clock.set(0);
+      osStore.getOsResults(); osStore.upsertOs(gvm('vc-a', 'a'), ROCKY('9.3')); osStore.upsertOs(gvm('vc-a', 'b'), ROCKY('9.3'));
+      clock.adv(2_000); clock.adv(30_000);
+      const j = JSON.parse(fs.readFileSync(JSON_FILE(), 'utf8')); const t = Date.now();   // 한도에 붙은 레코드(손상 · 손으로 고친 파일)
+      j['vc-b:p'] = { ...j['vc-a:a'], vmId: 'vc-b:p', vmName: 'p', vcenterId: 'vc-b', at: t, okAt: t, wt: LIM, sq: 0, owt: LIM, osq: 0 };
+      fs.writeFileSync(JSON_FILE(), JSON.stringify(j));
+      clock.adv(60_000); crashNow(); osStore.getOsResults();                   // P2 — 들여온다(바닥이 한도)
+      for (let i = 0; i < 30; i += 1) osStore.upsertOs(gvm('vc-a', `v${i}`), ROCKY('9.3'));
+      osStore.upsertOs(gvm('vc-a', 'a'), ROCKY('9.4')); clock.adv(2_000); clock.adv(30_000);   // 저장 · 내보냄
+      clock.adv(5_000);
+      for (let i = 0; i < postN; i += 1) osStore.upsertOs(gvm('vc-a', `w${i}`), ROCKY('9.3'));
+      osStore.upsertOs(gvm('vc-a', 'a'), ROCKY('9.45')); clock.adv(2_000);      // 내보낸 뒤 DB 에만 — 내보내기 전에 종료
+      assert.equal(Number(rowOf('vc-a:a')?.wt), LIM, '시험 전제 — 표지가 한도에 붙었다');
+      crashNow(); clock.adv(60_000); loseDb(); osStore.getOsResults();         // P3 — DB 못 엶(JSON 모드)
+      assert.equal(osStore.osStoreMode(), 'json');
+      osStore.upsertOs(gvm('vc-a', 'a'), ROCKY('9.5')); clock.adv(2_000); clock.adv(60_000);
+      osStore._resetOsStore(); dbBack(); osStore.getOsResults();                // 다시 기동 — DB 가 돌아왔다
+      assert.equal(osStore.getScanInfo('vc-a:a')?.osVersion, '9.5', `postN=${postN}: 한도에서 JSON 모드로 쓴 것이 내보낸 뒤 DB 에만 쓴 앞선 행에 졌다`);
+    }
+  } finally { clock.reset(); unq(); endTimers(); }
+});
+
+test('73 읽지 못해 미룬 동안 저장이 잇달아 실패한 뒤 디스크가 풀리면 — 새 결과는 다음 묶음 저장(2초)에 DB 로: 미룬 동안은 폴백이 없으니 늘린 간격(최대 80초)을 쓰지 않는다(반증 7회차 S5)', () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const unq = quietOn();
+  let undoRead = null;
+  try {
+    fresh(); clock.set(0);
+    osStore.getOsResults(); osStore.upsertOs(gvm('vc-a', 'a'), RHEL94); clock.adv(2_000); clock.adv(30_000);
+    crashNow(); clock.adv(10_000);
+    undoRead = jsonReadFails(); osStore.getOsResults();                      // 기동 — 파일 읽기 오류(DB 모드 · 미룸)
+    assert.equal(osStore.osStoreStatus().importPending, true);
+    osDb().db.exec(BOOM);                                                    // 디스크 가득
+    osStore.upsertOs(gvm('vc-a', 'a'), ROCKY('9.3')); clock.adv(2_000);       // 1회 실패
+    clock.adv(10_000); clock.adv(20_000); clock.adv(40_000); clock.adv(1_000); // 2 · 3 · 4회 실패
+    osDb().db.exec('DROP TRIGGER boom');                                     // 디스크가 풀림
+    osStore.upsertOs(gvm('vc-a', 'n'), ROCKY('9.5')); clock.adv(2_000);
+    assert.equal(rowOf('vc-a:n')?.os, ROCKY('9.5').os, '미룬 동안(폴백 없음) 디스크가 풀렸는데 새 결과를 늘린 간격 동안 메모리에만 두었다');
+    assert.equal(rowOf('vc-a:a')?.os, ROCKY('9.3').os);
+    crashNow(); undoRead(); undoRead = null; osStore.getOsResults();
+    assert.equal(osStore.getScanInfo('vc-a:n')?.os, ROCKY('9.5').os);
+    assert.equal(osStore.getScanInfo('vc-a:a')?.os, ROCKY('9.3').os);
+  } finally { undoRead?.(); clock.reset(); unq(); endTimers(); }
+});
+
+test('74 내보내기의 미룬 들여오기 트랜잭션이 실패하면 — 기동과 같이 그 병합을 얹고 저장이 늘린 간격으로 다시 쓴다: 30초마다 통째로 다시 들여오지 않는다(반증 7회차 S6)', () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const unq = quietOn();
+  let undoRead = null;
+  const N = 200;
+  try {
+    fresh(); clock.set(0);
+    osStore.getOsResults();
+    for (let i = 0; i < N; i += 1) osStore.upsertOs(gvm('vc-a', `v${i}`), RHEL94);
+    clock.adv(2_000); clock.adv(30_000);
+    osDb().db.exec(BOOM);
+    for (let i = 0; i < N; i += 1) osStore.upsertOs(gvm('vc-a', `v${i}`), ROCKY('9.4'));
+    clock.adv(2_000);                                                        // 폴백이 파일에 N행
+    osDb().db.exec('DROP TRIGGER boom'); crashNow(); clock.adv(60_000);
+    undoRead = jsonReadFails(); osStore.getOsResults(); undoRead(); undoRead = null;   // 기동 — 미룸(DB 모드) · 그 뒤 파일은 읽힌다
+    assert.equal(osStore.osStoreStatus().importPending, true);
+    const x = osDb(); const up0 = x.st.guestUpsert; let calls = 0; let fail = true;
+    x.st.guestUpsert = { run: (...a) => { calls += 1; if (fail && calls % N === 0) throw Object.assign(new Error('database or disk is full(시험)'), { errcode: 13 }); return up0.run(...a); } };
+    let bursts = 0;
+    for (let t = 0; t < 600_000; t += 1_000) { const c0 = calls; clock.adv(1_000); if (calls !== c0) bursts += 1; }
+    assert.equal(osStore.osStoreStatus().importPending, false, '들여오기 트랜잭션이 실패했는데 그 병합을 얹지 않았다');
+    assert.equal(osStore.getScanInfo('vc-a:v0')?.os, ROCKY('9.4').os);
+    assert.ok(bursts <= 12, `10분 동안 DB 쓰기 시도 ${bursts}회 — 늘린 간격(10 · 20 · 40 · 80초)을 따르지 않았다(예전: 30초마다 통째로 다시 들여옴 = 20회)`);
+    fail = false; clock.adv(80_000);
+    assert.equal(rowOf('vc-a:v0')?.os, ROCKY('9.4').os, '풀린 뒤 얹은 것을 저장하지 않았다');
+    crashNow(); osStore.getOsResults();
+    assert.equal(osStore.getScanInfo(`vc-a:v${N - 1}`)?.os, ROCKY('9.4').os);
+    assert.equal(flaggedRows(), 0); assert.equal(metaOf('pend_file') || '', '');
+  } finally { undoRead?.(); clock.reset(); unq(); endTimers(); }
+});
+
+test('75 저장 실패가 이어지는 동안 새 결과가 잇달아 와도 — 폴백 JSON 은 10초에 한 번까지만 통째로 다시 쓰고(main 과 같게), 마지막 결과도 그 간격 안에 파일에 있다(반증 7회차 S1)', () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const unq = quietOn();
+  const ren0 = fs.renameSync;
+  let writes = 0;
+  try {
+    fresh(); clock.set(0);
+    osStore.getOsResults(); osStore.upsertOs(gvm('vc-a', 'a'), RHEL94); clock.adv(2_000); clock.adv(30_000);
+    const x = osDb(); const up0 = x.st.guestUpsert;
+    x.st.guestUpsert = { run: () => { throw Object.assign(new Error('database or disk is full(시험)'), { errcode: 13 }); } };
+    osStore.upsertOs(gvm('vc-a', 'a'), ROCKY('9.3')); clock.adv(2_000);      // 첫 실패(폴백)
+    fs.renameSync = function (from, to) { if (String(to) === JSON_FILE()) writes += 1; return ren0.call(this, from, to); };
+    for (let i = 0; i < 120; i += 1) { osStore.upsertOs(gvm('vc-a', `n${i}`), ROCKY('9.5')); clock.adv(1_000); }   // 120초 동안 1초마다 새 결과
+    assert.ok(writes <= 14, `120초 동안 폴백 JSON 을 ${writes}번 통째로 다시 썼다(묶음마다 — main 은 10초에 한 번 = 12회)`);
+    clock.adv(12_000);
+    assert.equal(JSON.parse(fs.readFileSync(JSON_FILE(), 'utf8'))['vc-a:n119']?.os, ROCKY('9.5').os, '마지막 결과가 간격 + 묶음 안에 폴백 파일에 없다(R36)');
+    fs.renameSync = ren0; x.st.guestUpsert = up0;
+    crashNow(); osStore.getOsResults();
+    assert.equal(osStore.getScanInfo('vc-a:n119')?.os, ROCKY('9.5').os);
+    assert.equal(osStore.getScanInfo('vc-a:a')?.os, ROCKY('9.3').os);
+  } finally { fs.renameSync = ren0; clock.reset(); unq(); endTimers(); }
 });

@@ -93,6 +93,13 @@ let persistFails = 0;
 let rt = null;                 // DB 다시 시도 타이머(늘린 간격) — 이것이 울릴 때만 DB 를 다시 시도한다(묶음 · 내보내기 타이머는 폴백만 · 종료 직전 저장은 예외).
                                //   벽시계로 가르지 않는다(시계가 뒤로 가면 다시 시도가 그만큼 밀렸다)
 let fbGen = -1;                // 마지막으로 폴백 JSON 을 쓴 때의 gen — 그 뒤 바뀐 것이 없으면 다시 쓰지 않는다
+/*
+ * 폴백 JSON 쓰기는 FALLBACK_GAP 에 한 번까지(반증 7회차 S1 — 간격 안의 새 결과마다(묶음 2초) VM 3만(12MB)을 통째로 다시 써 120초에 60회 · main 은 실패마다 = 10초에 한 번).
+ *   쓴 뒤 그 간격 동안 바뀐 것은 간격 끝에 한 번 쓴다(새 결과는 늦어도 간격 + 묶음 안에 디스크에 — R36). 쓰기가 실패해도(디스크 가득) 간격은 같다. 종료 직전 저장은 기다리지 않는다.
+ */
+let ft = null;
+let fbWant = false;
+const FALLBACK_GAP = 10_000;
 const PERSIST_RETRY_MIN = 10_000;
 const PERSIST_RETRY_MAX = 80_000;
 let gen = 0;                    // v3.73(5단계): 레코드가 바뀔 때마다 1 — 엣지 push(agent/osScanPush.js)가 '바뀐 것이 있는가' 를 본다
@@ -127,7 +134,14 @@ const SQ_FOLLOW = 2 ** 52;
 const wnum = (v) => { const n = num(v); return n != null && n >= 0 && n <= STAMP_LIM ? n : null; };
 let sqNext = 0;
 let floorWt = 0;
-const stampNow = (now = Date.now()) => { const w = Math.min(Math.max(num(now) ?? 0, floorWt), STAMP_LIM); floorWt = w; return { wt: w, sq: ++sqNext }; };
+const stampNow = (now = Date.now()) => {
+  const w = Math.min(Math.max(num(now) ?? 0, floorWt), STAMP_LIM);
+  floorWt = w;
+  // 한도에 멈췄으면 쓴 순서가 더 늘지 않는다 — 순번이 시계 노릇을 한다(지금(ms)보다 작은 순번을 주지 않는다 · 반증 7회차 S4: 다른 프로세스가 내보낸 뒤 DB 에만 쓴 행(한도 · 더 큰 순번)을
+  //   JSON 모드 프로세스는 모른다 — 파일의 최대 순번만 따라 올리면 그 뒤 쓴 것이 졌다. 이제 한도 밖과 같이 벽시계가 가른다(시계가 뒤로 가면 같은 남은 위험)).
+  if (w >= STAMP_LIM) { const c = num(now); if (c != null && c > sqNext && c <= SQ_FOLLOW) sqNext = c; }
+  return { wt: w, sq: ++sqNext };
+};
 /**
  * 이보다 작은 쓴 순서를 주지 않는다 — 다른 프로세스(재시작 전 · 다른 판)가 남긴 표지보다 **엄격히** 뒤에 쓰도록 적재한 것의 +1 과 그 순번(sq)을 준다.
  * +1 이 한도를 넘으면(근거가 한도에 있다) 쓴 순서는 한도에 두고 순번을 그 근거의 순번 위로 — 다음 표지가 (한도, 그 순번 + 1) 이상이다(반증 6회차 N1).
@@ -344,16 +358,18 @@ function exportJson() {
   if (mode !== 'db' || !map) return;
   // 쌓인 저장을 먼저 쓴다 — 조회가 이어져도 내보내기가 미뤄지지 않게(5축 2회차 N8). 그래도 남으면(저장 실패) 기다린다(내보내기 시각이 그것을 '이미 DB 에 있음' 으로 만들지 않게).
   //   저장이 실패해 다시 시도를 기다리는 중이면 flushNow 가 그 간격을 따른다(DB 는 건너뛰고 폴백만 — R7 · 이 타이머가 30초마다 DB 를 다시 시도하지 않게).
-  if (dirty.size || removed.size || pendingChanges.length) flushNow();
+  if ((dirty.size || removed.size || pendingChanges.length) && flushNow() === 'marked') return;   // 지우는 저장이 방금 이 파일을 쓰고 흡수했다고 적었다(S3)
   if (et) { clearTimeout(et); et = null; }
   if (dirty.size || removed.size) { exportSoon(); return; }
   const x = osDb();
   if (!x) return;
   // 읽기 오류로 미룬 들여오기가 있으면 먼저 — 아직 읽지 못한 원본(예: 이전 판의 게스트 결과)을 내보내기로 덮지 않는다(N4).
+  //   그 들여오기 트랜잭션이 실패하면 기동과 같이 얹는다(저장이 늘린 간격으로 다시 쓴다 — 반증 7회차 S6: 예전에는 30초마다 통째로 다시 들여왔다 · VM 3만이면 한 번 약 1초).
   if (importPending) {
-    try { importOsJson(x, { force: true }); } catch (e) { lastError = String(e?.message || e).slice(0, 200); }
-    if (importPending) { exportSoon(); return; }
-    try { loadFromDb(x); } catch (e) { lastError = String(e?.message || e).slice(0, 200); return; }
+    let redo = null;
+    try { importOsJson(x, { force: true }); } catch (e) { lastError = String(e?.message || e).slice(0, 200); if (e?.osImport) redo = e.osImport; }
+    if (importPending && !redo) { exportSoon(); return; }
+    try { loadFromDb(x, null, redo); } catch (e) { lastError = String(e?.message || e).slice(0, 200); return; }
     adoptRedo();
     if (dirty.size) { exportSoon(); return; }   // 얹은 것이 아직 DB 에 없다 — 저장이 먼저(그 전에 내보내 적으면 다음 기동이 그 파일을 흡수했다고 본다)
   }
@@ -563,8 +579,11 @@ export function importOsJson(x, { force = false, skip = null } = {}) {
   return puts.length;
 }
 
-/** @param {Set<string>|null} [skip] 방금 DB 에 쓴 VM(옮기기 — 들여오기가 같은 파일의 그 레코드를 다시 견주지 않게 · 반증 5회차 L3) */
-function loadFromDb(x, skip = null) {
+/**
+ * @param {Set<string>|null} [skip] 방금 DB 에 쓴 VM(옮기기 — 들여오기가 같은 파일의 그 레코드를 다시 견주지 않게 · 반증 5회차 L3)
+ * @param {object|null} [redo0] 부른 쪽이 방금 한 들여오기가 트랜잭션에서 실패했다(e.osImport) — 다시 들여오지 않고 그것을 얹는다(내보내기의 미룬 들여오기 · 반증 7회차 S6)
+ */
+function loadFromDb(x, skip = null, redo0 = null) {
   raiseFloorFromMeta(x);
   // 미룬 동안 쓴 묶음 — 들여오기가 견주기 전에(보통 0행). 이 프로세스의 미룸이 이었으면 모두 그 미룸의 것(메모리와 합친다), 아니면 앞 프로세스의 것(따로 — notePending 이 잇거나 내린다).
   if (x.st.guestFlagged) {
@@ -572,8 +591,8 @@ function loadFromDb(x, skip = null) {
     const a = pendMine ? pendAtt : prevAtt; const o2 = pendMine ? pendOs : prevOs;
     for (const r of x.st.guestFlagged.all()) { if (r.pa != null) a.add(r.vm_id); if (r.po != null) o2.add(r.vm_id); }
   }
-  let redo = null;
-  try { importOsJson(x, { skip }); } catch (e) {
+  let redo = redo0;
+  if (!redo) try { importOsJson(x, { skip }); } catch (e) {
     if (!e?.osImport) throw e;   // 들여오기 트랜잭션이 아닌 실패(DB 읽기 등) — 부른 쪽이 정한다(기동: JSON 모드 · 옮기기: 다시)
     // 들여오기 트랜잭션이 실패했다(디스크 가득 · 잠금) — 계산한 병합을 메모리에 얹고 저장이 맡는다(R7 · 위 redoIds 주석)
     redo = e.osImport;
@@ -652,7 +671,9 @@ function raiseFloorFromRows(x) {
  */
 function switchToDb(x) {
   if (jsonDirty && !importPending) { if (!writeJson()) throw new Error(`${base()} 저장 실패 — 옮기지 않습니다`); jsonDirty = false; }
-  const skip = new Set([...dirty, ...removed]);
+  // 방금 쓴 VM 은 들여오기가 다시 견주지 않는다(L3 — 그 행이 그 파일의 레코드보다 나중이다). 미룬 동안은 아니다 — 이 프로세스는 그 파일을 읽지 못했으니 그 레코드의
+  //   다른 칸 묶음(예: 앞 프로세스의 OS 성공)은 이 쓰기보다 나중일 수 있다 · 미룬 표시가 이 쓰기의 묶음을 이기게 한다(반증 7회차 S2 — 건너뛰자 그 파일의 OS 를 잃었다).
+  const skip = importPending ? null : new Set([...dirty, ...removed]);
   if (removed.size || dirty.size) {
     raiseFloorFromRows(x);
     inTx(x, () => {
@@ -779,11 +800,17 @@ function flushNow({ exiting = false } = {}) {
   }
   const x = osDb();
   if (!x) { writeJson(); if (!exiting) persistSoon(30_000); return; }
-  if (persistFails && rt && !exiting) {
-    // 늘린 간격 안 — DB 는 다시 시도하지 않고 그 뒤 바뀐 것만 폴백 JSON 에(다음 기동이 들여온다) · DB 는 rt 가 울릴 때
+  if (persistFails && rt && !exiting && !importPending) {
+    // 늘린 간격 안 — DB 는 다시 시도하지 않고 그 뒤 바뀐 것만 폴백 JSON 에(다음 기동이 들여온다) · DB 는 rt 가 울릴 때.
+    //   미룬 동안은 폴백이 없다(읽지 못한 원본을 덮지 않는다) — 늘린 간격을 쓰지 않고 저장마다 DB 를 시도한다(반증 7회차 S5 — 디스크가 풀린 뒤에도 최대 80초 동안 메모리에만 있었다)
     fallbackJson();
     return;
   }
+  // 지우는 저장은 파일을 먼저 쓰고 같은 트랜잭션에 그 파일을 흡수했다고 적는다(반증 7회차 S3) — 지운 뒤 내보내기 전에(30초) 비정상 종료하면 디스크의 파일은 지우기 전 것이라
+  //   다음 프로세스가 JSON 모드로 돌 때 바닥(그 파일의 수정 시각 · 레코드)이 DB 에만 있는 삭제 표지 아래였다 — 시계가 뒤로 간 채 그 VM 을 다시 조회하면 다음 기동이 그 결과를 걸렀다.
+  //   트랜잭션이 실패하면 이 파일이 곧 폴백이다(fbGen). 미룬 동안은 쓰지 않는다(읽지 못한 원본을 덮지 않는다 — 그 동안 지운 것은 미룬 삭제 표지가 맡는다).
+  let pre = null;
+  if (removed.size && !importPending) { pre = writeJson() || null; if (pre) fbGen = gen; }
   try {
     inTx(x, () => {
       if (importPending && (removed.size || dirty.size)) notePending(x);   // 미룬 동안 쓴 것 — 그 파일 식별을 표시와 같은 트랜잭션에
@@ -793,19 +820,20 @@ function flushNow({ exiting = false } = {}) {
       for (const c of pendingChanges) x.st.changeIns.run(...c);
       // 이제 메모리의 모든 레코드가 DB 에 있다 — 폴백이 파일에 쓴 레코드(모두 그 파일의 가장 큰 표지 이하)를 다음 기동이 되살리지 않게 표지를 올린다
       //   (반증 H2 — 표지 칸 없이 연 옛 파일에서도). 읽지 못한 파일이 있으면 올리지 않는다 — 그 파일의 레코드는 아직 DB 에 없을 수 있다(그 동안 지운 것은 삭제 표지 — delGuest).
-      if (!importPending) setMark(x, fileMax);
+      if (pre) markFile(x, pre, fileMax); else if (!importPending) setMark(x, fileMax);
       // 들여오기가 실패해 얹은 것이 이제 DB 에 있다 — 그 파일을 흡수했다고 적고 미룬 표시를 내린다(그 들여오기 트랜잭션이 하려던 것 · 미룬 중이면 그 미룸의 것이라 두고 다음 들여오기가)
       if (redoMark && !importPending) { if (!redoMark.stale) markFile(x, redoMark.hash, redoMark.fmax); if (pendingLeft(x)) clearPendingRows(x); }
     });
     if (redoMark && !importPending) { prevAtt.clear(); prevOs.clear(); }
-    redoMark = null; redoOnly.clear(); persistFails = 0; if (rt) { clearTimeout(rt); rt = null; }
+    redoMark = null; redoOnly.clear(); persistFails = 0; if (rt) { clearTimeout(rt); rt = null; } clearFallbackTimer();
     dirty.clear(); removed.clear(); goneAt.clear(); pendingChanges.length = 0; lastError = '';
+    if (pre) return 'marked';   // 지우는 저장은 방금 그 파일을 썼고 흡수했다고 적었다 — 내보낼 것이 없다
     exportSoon();
   } catch (e) {
     // DB 에 못 썼다(디스크 가득 · 잠금) — JSON 에라도 남기고(다음 기동이 '들여온 뒤 바뀐 레코드' 로 들여온다) 다시 시도한다(반증 G3).
     lastError = String(e?.message || e).slice(0, 200);
     console.warn(`[osStore] DB 저장 실패 — JSON 에 남기고 다시 시도합니다: ${lastError}`);
-    fallbackJson();
+    fallbackJson({ now: exiting });
     persistFails += 1;
     if (!exiting) retrySoon(Math.min(PERSIST_RETRY_MIN * 2 ** Math.min(persistFails - 1, 3), PERSIST_RETRY_MAX));
   }
@@ -814,12 +842,24 @@ function flushNow({ exiting = false } = {}) {
 /**
  * DB 저장이 실패한 동안의 폴백 — 메모리를 JSON 에 쓴다(다음 기동이 '들여온 뒤 바뀐 레코드' 로 들여온다 · 반증 G3).
  *   들여오기가 실패해 얹은 것뿐이면(그 내용은 이미 그 파일에 있다) · 지난 폴백 뒤 바뀐 것이 없으면 쓰지 않는다(재시도마다 통째로 다시 쓰지 않게).
+ *   쓰기는 FALLBACK_GAP 에 한 번까지 — 그 사이 부르면 간격 끝에 쓴다(반증 7회차 S1). now = 종료 직전(기다리지 않는다).
  */
-function fallbackJson() {
-  if (gen === fbGen) return;
-  if (!removed.size && ![...dirty].some((id) => !redoOnly.has(id))) return;
-  if (writeJson()) fbGen = gen;
+function fallbackJson({ now = false } = {}) {
+  if (ft && !now) { fbWant = true; return; }
+  if (!fallbackWrite()) return;
+  if (ft) clearTimeout(ft);
+  fbWant = false;
+  ft = setTimeout(() => { ft = null; if (fbWant) { fbWant = false; fallbackJson(); } }, FALLBACK_GAP);
+  ft.unref?.();
 }
+/** 폴백을 쓸 것이 있으면 쓴다 — 쓰기를 시도했으면 true(성공하면 그 gen 을 적는다). */
+function fallbackWrite() {
+  if (gen === fbGen) return false;
+  if (!removed.size && ![...dirty].some((id) => !redoOnly.has(id))) return false;
+  if (writeJson()) fbGen = gen;
+  return true;
+}
+function clearFallbackTimer() { if (ft) { clearTimeout(ft); ft = null; } fbWant = false; }
 function persistSoon(delay = 2000) {
   if (wt) return;
   wt = setTimeout(() => { wt = null; flushNow(); }, delay);
@@ -837,7 +877,7 @@ registerExitFlush('inventory/osStore', () => {
 });
 
 /** 시험용 — 메모리 사본을 비운다(다음 호출이 DB · JSON 에서 다시 읽는다). 쌓인 변경은 버린다. */
-export function _resetOsStore() { gen = 0; floorWt = 0; sqNext = 0; fileMax = null; ostamps.clear(); ownAtt.clear(); ownOs.clear(); pendAtt.clear(); pendOs.clear(); prevAtt.clear(); prevOs.clear(); pendSession = null; pendMine = false; redoIds.clear(); redoOnly.clear(); redoMark = null; persistFails = 0; fbGen = -1; if (rt) { clearTimeout(rt); rt = null; } if (wt) { clearTimeout(wt); wt = null; } if (et) { clearTimeout(et); et = null; } map = null; mode = null; keyOf.clear(); stamps.clear(); dirty.clear(); removed.clear(); goneAt.clear(); pendingChanges.length = 0; jsonDirty = false; switchRetryAt = 0; switchBackoff = SWITCH_BACKOFF_MIN; importPending = false; foreignSeen = false; lastError = ''; warnedPending = false; }
+export function _resetOsStore() { gen = 0; floorWt = 0; sqNext = 0; fileMax = null; ostamps.clear(); ownAtt.clear(); ownOs.clear(); pendAtt.clear(); pendOs.clear(); prevAtt.clear(); prevOs.clear(); pendSession = null; pendMine = false; redoIds.clear(); redoOnly.clear(); redoMark = null; persistFails = 0; fbGen = -1; if (rt) { clearTimeout(rt); rt = null; } clearFallbackTimer(); if (wt) { clearTimeout(wt); wt = null; } if (et) { clearTimeout(et); et = null; } map = null; mode = null; keyOf.clear(); stamps.clear(); dirty.clear(); removed.clear(); goneAt.clear(); pendingChanges.length = 0; jsonDirty = false; switchRetryAt = 0; switchBackoff = SWITCH_BACKOFF_MIN; importPending = false; foreignSeen = false; lastError = ''; warnedPending = false; }
 /** 상태 — 저장 방식 · DB 오류 · 마지막 저장 오류 · 미룬 들여오기(osScanStatus 가 싣는다 — JSON 모드에 갇힌 것이 콘솔에만 보이던 빈틈 · 5축 2회차). */
 export function osStoreStatus() {
   return { mode, dbError: osDbError() || null, lastError: lastError || null, importPending, ...(switchRetryAt ? { retryAt: switchRetryAt } : {}) };
