@@ -2093,3 +2093,51 @@ test('65 저장 실패로 DB 다시 시도 간격이 늘어난 동안 새로 쓴
     assert.equal(osStore.getScanInfo('vc-a:a')?.os, ROCKY('9.3').os);
   } finally { clock.reset(); unq(); endTimers(); }
 });
+
+test('66 미룬 채 다시 기동해 같은 파일을 또 미루며 쓰면 — 앞 프로세스의 미룬 표시를 이어 믿는다: 그 쓰기 · 지움이 파일의 앞선 기록에 지지 않는다(R7 계보 잇기 · 변이 P11 · P11i)', () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const unq = quietOn();
+  let undoRead = null;
+  try {
+    aheadBase({ gone: true });                                               // 파일: k1 · gone 이 DB 보다 나중(수정 시각은 그보다 앞 — 복원)
+    undoRead = jsonReadFails(); osStore.getOsResults();                      // P1 — 미룸
+    osStore.upsertOs(gvm('vc-a', 'k1'), ROCKY('9.4')); clock.adv(2_000);
+    osStore.pruneMissing({ vcenters: [{ id: 'vc-a', status: 'connected' }], vms: [gvm('vc-a', 'keep'), gvm('vc-a', 'k1')] }, { registryIds: ['vc-a'] }); clock.adv(2_000);
+    crashNow(); osStore.getOsResults();                                      // P2 — 아직 못 읽음(같은 파일) · 미룸
+    assert.equal(osStore.osStoreStatus().importPending, true, '시험 전제 — P2 도 미뤄야 한다');
+    osStore.upsertOs(gvm('vc-a', 'j'), ROCKY('9.6')); clock.adv(2_000);      // P2 가 미룬 동안 쓴다 — 앞 표시에 잇는다
+    undoRead(); undoRead = null;
+    clock.adv(30_000);                                                       // 내보내기 — 이 프로세스의 미룬 들여오기
+    assert.equal(osStore.osStoreStatus().importPending, false);
+    assert.equal(osStore.getScanInfo('vc-a:k1')?.os, ROCKY('9.4').os, '앞 프로세스가 미룬 동안 쓴 것이 파일의 앞선 기록에 졌다(잇지 않았다)');
+    assert.equal(osStore.getScanInfo('vc-a:gone'), null, '앞 프로세스가 미룬 동안 지운 VM 이 되살아났다');
+    assert.equal(osStore.getScanInfo('vc-a:j')?.os, ROCKY('9.6').os);
+    assert.equal(rowOf('vc-a:k1')?.os, ROCKY('9.4').os); assert.equal(rowOf('vc-a:gone'), undefined);
+    assert.equal(flaggedRows(), 0); assert.equal(metaOf('pend_file'), '');
+  } finally { undoRead?.(); clock.reset(); unq(); endTimers(); }
+});
+
+test('67 앞 미룸과 다른 파일을 미루며 쓰면 — 앞 미룸이 지운 표시(pd)도 내려 표지로 가른다: 그 파일의 더 나중 기록(다시 나타난 VM)을 거르지 않는다(R7 계보 내리기 · 변이 P11e)', () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const unq = quietOn();
+  let undoRead = null;
+  try {
+    aheadBase({ gone: true });
+    undoRead = jsonReadFails(); osStore.getOsResults();                      // P1 — F1 미룸
+    osStore.pruneMissing({ vcenters: [{ id: 'vc-a', status: 'connected' }], vms: [gvm('vc-a', 'keep'), gvm('vc-a', 'k1')] }, { registryIds: ['vc-a'] }); clock.adv(2_000);
+    assert.equal(osDb().db.prepare('SELECT pd FROM vm_os_guest_gone WHERE vm_id=?').get('vc-a:gone')?.pd, 1, '시험 전제 — 미룬 동안 지운 표시');
+    crashNow(); undoRead(); undoRead = null;
+    // F2 — 그 뒤 (다른 프로세스가) 그 VM 을 다시 보고 쓴 파일(그 기록은 삭제 표지보다 나중)
+    const f = JSON.parse(fs.readFileSync(JSON_FILE(), 'utf8'));
+    const later = Date.now() + 3_600_000;
+    f['vc-a:gone'] = { ...f['vc-a:gone'], os: ROCKY('9.6').os, osVersion: '9.6', family: 'Rocky', osId: 'rocky', at: later, okAt: later, wt: later, sq: 1, owt: later, osq: 1 };
+    fs.writeFileSync(JSON_FILE(), JSON.stringify(f));
+    undoRead = jsonReadFails(); osStore.getOsResults();                      // P2 — F2 미룸(다른 식별)
+    osStore.upsertOs(gvm('vc-a', 'j'), ROCKY('9.4')); clock.adv(2_000);      // 미룬 동안 쓴다 — 앞 표시를 내린다
+    assert.equal(osDb().db.prepare('SELECT pd FROM vm_os_guest_gone WHERE vm_id=?').get('vc-a:gone')?.pd ?? null, null, '다른 파일의 미룸인데 앞 미룸의 지운 표시를 내리지 않았다');
+    undoRead(); undoRead = null;
+    clock.adv(30_000);                                                       // 내보내기 — 미룬 들여오기
+    assert.equal(osStore.getScanInfo('vc-a:gone')?.os, ROCKY('9.6').os, '다른 파일의 더 나중 기록(다시 나타난 VM)을 앞 미룸의 지운 표시로 걸렀다');
+    assert.equal(osStore.getScanInfo('vc-a:j')?.os, ROCKY('9.4').os);
+  } finally { undoRead?.(); clock.reset(); unq(); endTimers(); }
+});
