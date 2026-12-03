@@ -25,7 +25,7 @@
  *     central-agent-tokens.json 은 현재 파일 우선 병합(백업에만 있는 항목은 되살리되 개수를 경고). 제외 목록에 넣지 않는 이유:
  *     새 서버 재해 복구에서 전 엣지 토큰·계정이 유실된다.
  *   - 114회차(복원 대상 전수): 파일마다 복원 동작이 정해져 있다 — 합침(reconcileForApply) · 제외(RESTORE_EXCLUDE) · 지금 파일이 있으면 그대로
- *     (RESTORE_KEEP_CURRENT — 보낸 회차 · 실행 원장 · 커서) · 그대로. 분류표는 `test/restoreSweep114.test.js` 에 있고, 새 `*.json` 이름이 표에 없으면 그 시험이 실패한다.
+ *     (RESTORE_KEEP_CURRENT — 보낸 회차 · 실행 원장 · 커서 · 마지막 관측) · 그대로. 분류표는 `test/restoreSweep114.test.js` 에 있고, 새 `*.json` 이름이 표에 없으면 그 시험이 실패한다.
  *     어느 경우든 **지금 파일이 없으면(새 서버 재해 복구) 백업 그대로**다(제외만 빼고).
  */
 import fs from 'node:fs';
@@ -90,6 +90,7 @@ const KEEP_LEDGER = '보낸 회차 · 알린 사건 기록 — 되돌리면 이�
 const KEEP_RUN = '실행 회차 · 실행 기록 — 되돌리면 이미 돈 작업을 다시 돌리거나 진행 중인 실행의 추적을 잃는다';
 const KEEP_CURSOR = '읽은 위치 · 기준선 — 되돌리면 이미 처리한 구간을 다시 처리한다';
 const KEEP_KEY = 'CVP 설정 백업 비밀 줄 지문 키 — 되돌리면 지문 세대가 바뀌어 비밀 줄 비교가 한 번 끊긴다(지금 파일이 없을 때만 백업에서 — 재해 복구 · v3.60)';
+const KEEP_OBSERVED = '마지막으로 본 수집 대상의 상태 — 되돌리면 백업 뒤 바뀐 대상을 옛 값으로 판정한다(지금 파일이 없을 때만 백업에서 — 재해 복구 · v3.74.1)';
 const KEEP_SWITCH = '본인 OTP 로 켜는 장비 조작 스위치 · 장비에 건 받는 주소 비밀 — 되돌리면 OTP 없이 원격 전원이 다시 켜지거나 장비 구독의 비밀과 어긋난다(v3.56)';
 export const RESTORE_KEEP_CURRENT = new Map([
   // 메일 · 알림 발송 기록
@@ -109,6 +110,8 @@ export const RESTORE_KEEP_CURRENT = new Map([
   // 수집 커서 · 증분 기준선
   ...['diskbad-cursors.json', 'vcenter-logs-cursor.json', 'cvp-push.json', 'isidu-push.json', 'sanswitch-perf-push.json', 'net-issues-state.json', 'ipam-change-baseline.json',
   ].map((n) => [n, KEEP_CURSOR]),
+  // v3.74.1 수집 서버가 전력을 보내는가(서비스 점검 '전력 수집' 행이 재시작 뒤 첫 pull 전에 읽는다 — 옛 판본이면 끊긴 '보내던' 엣지를 출처에서 뺀다)
+  ['collector-power-state.json', KEEP_OBSERVED],
   // v3.52 물리서버 원격 전원 · LED 켜기(⑦ ⑥) · 이벤트 구독(⑬)
   ...['bm-power.json', 'bm-events.json'].map((n) => [n, KEEP_SWITCH]),
 ]);
