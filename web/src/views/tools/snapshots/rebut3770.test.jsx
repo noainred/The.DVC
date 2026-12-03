@@ -5,7 +5,9 @@ import { describe, it, expect, vi } from 'vitest';
 import fs from 'node:fs';
 
 const put = vi.fn();
-vi.mock('../../../api.js', async (orig) => ({ ...(await orig()), fetchJson: () => new Promise(() => {}), putJson: (...a) => put(...a), canCsv: () => true, toolAllowed: () => true, hasRole: () => true }));
+// r3770j: 보류 쓰기는 api.sendJsonStatus({ status, data }) — 시험의 본문은 모양대로 상태를 붙인다(성공 200 · hold-changed 409 · 그 밖 400)
+const status = (b) => (b?.ok === true ? 200 : b?.code === 'hold-changed' ? 409 : 400);
+vi.mock('../../../api.js', async (orig) => ({ ...(await orig()), fetchJson: () => new Promise(() => {}), sendJsonStatus: (p, m, b) => Promise.resolve(put(p, b)).then((d) => ({ status: status(d), data: d })), canCsv: () => true, toolAllowed: () => true, hasRole: () => true }));
 const { HoldForm } = await import('./SnapshotTool.jsx');
 const { sameHoldForm } = await import('./snapText.js');
 const src = (f) => fs.readFileSync(new URL(f, import.meta.url), 'utf8');
@@ -24,7 +26,7 @@ async function saveWith(body, { fail = true, open = null } = {}) {
   put.mockReset(); put.mockResolvedValue(body);
   const calls = []; const fails = []; const dones = [];
   const form = { key: 'k', vcenterId: 'va', vmId: 'va:1', days: 30, reason: '연장', expect: { held: true, at: 5 } };
-  const el = HoldForm({ form, setForm: (f) => calls.push(typeof f === 'function' ? f(open || form) : f), held: true, onDone: (m) => dones.push(m), ...(fail ? { onFail: (m, code) => fails.push([m, code]) } : {}) });
+  const el = HoldForm({ form, setForm: (f) => calls.push(typeof f === 'function' ? f(open || form) : f), held: true, onDone: (m) => dones.push(m), ...(fail ? { onFail: (e, o) => fails.push([e.message, e.body?.code || '', o]) } : {}) });
   buttons(el)[0].props.onClick();
   await tick(); await tick();
   return { calls, fails, dones, sent: put.mock.calls[0]?.[1] };
@@ -34,13 +36,13 @@ describe('보류 창 — 실패는 부르는 쪽(onFail)이 둘 곳을 정한다
   it('409 hold-changed → onFail(사유, 코드) · 창에 오류로 남기지 않는다(옛 판을 든 채 열려 있지 않게)', async () => {
     const r = await saveWith({ ok: false, code: 'hold-changed', changed: 1, reason: '목록을 받은 뒤 이 보류가 풀렸거나 기한이 지났습니다 — 아무것도 바꾸지 않았습니다.' });
     expect(r.sent.expect).toEqual({ held: true, at: 5 });
-    expect(r.fails).toEqual([['목록을 받은 뒤 이 보류가 풀렸거나 기한이 지났습니다 — 아무것도 바꾸지 않았습니다.', 'hold-changed']]);
+    expect(r.fails).toEqual([['목록을 받은 뒤 이 보류가 풀렸거나 기한이 지났습니다 — 아무것도 바꾸지 않았습니다.', 'hold-changed', { release: false }]]);
     expect(r.calls.filter((f) => f?.error)).toEqual([]);
     expect(r.dones).toEqual([]);
   });
   it('다른 거절(400 · 503 등)도 onFail 로 — 코드가 없으면 빈 글자', async () => {
     const r = await saveWith({ ok: false, reason: '보류 사유를 적어 주세요.' });
-    expect(r.fails).toEqual([['보류 사유를 적어 주세요.', '']]);
+    expect(r.fails).toEqual([['보류 사유를 적어 주세요.', '', { release: false }]]);
   });
   it('onFail 을 넘기지 않은 곳은 이 창이 아직 열려 있을 때만 창 안에 사유', async () => {
     const r = await saveWith({ ok: false, code: 'hold-changed', reason: '바뀜' }, { fail: false });
@@ -63,8 +65,13 @@ describe('같은 창일 때만 바꾸기(sameHoldForm) · 두 소비처가 같�
   });
   it('VM 줄 · 보류 탭 연장 창이 같은 글(holdNoteText)로 같은 결과 표에 — 창 갱신은 sameHoldForm 으로만', () => {
     const tool = src('./SnapshotTool.jsx'); const list = src('./HoldList.jsx');
-    expect(tool).toMatch(/holdNote\(k, \{ text: holdNoteText\(m, code, \{ unsure \}\), name: x\.name, where: x\.vcName, \.\.\.\(unsure \? \{ unsure: true \} : \{\}\) \}\);\n\s+setHoldForm\(sameHoldForm\(k, stale \? null : /);
-    expect(list).toMatch(/onNote\(key, \{ text: holdNoteText\(m, code, \{ unsure \}\), name: h\.vmName, where: h\.vcName, \.\.\.\(unsure \? \{ unsure: true \} : \{\}\) \}\);\n\s+setExt\(sameHoldForm\(key, stale \? null : /);
+    // r3770j: 글 · 다시 받기 · 창 닫기 판정은 snapText.holdFailNote 하나(상태 기반) — 두 창이 같은 모양으로 싣는다
+    const shape = (target, name, where) => new RegExp(`const n = holdFailNote\\(e, o\\);\\n\\s+${target}, \\{ text: n\\.text, name: ${name}, where: ${where}, \\.\\.\\.\\(n\\.unsure \\? \\{ unsure: true \\} : \\{\\}\\), \\.\\.\\.\\(n\\.release \\? \\{ release: true \\} : \\{\\}\\) \\}\\);\\n\\s+`);
+    expect(tool).toMatch(shape('holdNote\\(k', 'x\\.name', 'x\\.vcName'));
+    expect(tool).toMatch(/setHoldForm\(sameHoldForm\(k, n\.stale \? null : /);
+    expect(list).toMatch(shape('onNote\\(key', 'h\\.vmName', 'h\\.vcName'));
+    expect(list).toMatch(/setExt\(sameHoldForm\(key, n\.stale \? null : /);
+    expect(tool).toMatch(/onFail=\{\(e, o\) => holdFail\(k, x, e, o\)\}/); expect(list).toMatch(/onFail=\{\(e, o\) => extFail\(ext\.key, extRow, e, o\)\}/);
     // 두 창 모두 화면의 요청 하나씩(runHold) — 잠긴 이유 글에 쓸 대상 이름을 싣는다(r3770f F2 · F3)
     expect(tool).toMatch(/run=\{\(key, task, meta\) => runHold\(key, task, \{ \.\.\.meta, name: x\.name, where: x\.vcName \}\)\}/);
     expect(list).toMatch(/run=\{\(key, task, meta\) => onRun\(key, task, \{ \.\.\.meta, name: extRow\.vmName, where: extRow\.vcName \}\)\}/);

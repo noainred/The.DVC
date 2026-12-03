@@ -30,7 +30,13 @@ vi.mock('react', async (orig) => {
 // 받기 응답: H.holdsBody · H.dataBody 가 함수면 시험이 답을 쥔다(늦게 · 뒤바뀌어 — r3770g G1 · M11)
 const put = vi.fn();
 const post = vi.fn();
-vi.mock('../../../api.js', async (orig) => ({ ...(await orig()), fetchJson: (url) => { H.fetched.push(url); const b = url === '/tools/snapshots/holds' ? H.holdsBody : url === '/tools/snapshots' ? H.dataBody : null; return typeof b === 'function' ? b(url) : b ? Promise.resolve(b) : new Promise(() => {}); }, putJson: (...a) => put(...a), postJson: (...a) => post(...a),
+// r3770j: 화면은 상태를 버리지 않는 sendJsonStatus({ status, data })로 쓴다. 시험은 예전처럼 put · post 에 본문(성공 { ok:true } · 409 hold-changed · 그 밖 400 모양)이나
+//   HttpError 모양(status · body — 그 상태 그대로)을 주고, 상태 없이 던진 오류는 답을 받지 못한 것(연결 · 시한)이다.
+const wire = (fn) => (path, body) => Promise.resolve().then(() => fn(path, body)).then(
+  (b) => (b && typeof b === 'object' && Number.isInteger(b.status) && 'data' in b ? b : { status: b?.ok === true ? 200 : b?.code === 'hold-changed' ? 409 : 400, data: b }),
+  (e) => { if (e?.status) return { status: e.status, data: e.body ?? null }; throw e; });
+vi.mock('../../../api.js', async (orig) => ({ ...(await orig()), fetchJson: (url) => { H.fetched.push(url); const b = url === '/tools/snapshots/holds' ? H.holdsBody : url === '/tools/snapshots' ? H.dataBody : null; return typeof b === 'function' ? b(url) : b ? Promise.resolve(b) : new Promise(() => {}); },
+  sendJsonStatus: (path, method, body) => wire(method === 'PUT' ? put : post)(path, body),
   canCsv: () => true, toolAllowed: () => true, hasRole: () => true }));
 const { snapshotToolView, holdRows } = await import('../../../../../server/src/snaphist/view.js');
 const { default: SnapshotTool, HoldForm } = await import('./SnapshotTool.jsx');
@@ -170,8 +176,9 @@ describe('VM 줄 — 실패는 그 VM 의 결과로 남는다(창이 보이든 �
     res.j(new Error('Failed to fetch')); await settle();
     const chip = find(screen(), (n) => n.type === 'button' && String(n.props.className || '').includes('snp-hfail'));
     expect(textOf(chip)).toBe('보류 저장 확인 필요');
-    expect(chip.props.title).toBe('보류를 저장했는지 확인하지 못했습니다 — Failed to fetch · 다시 받은 목록에서 지금 상태를 확인해 주세요');
+    expect(chip.props.title).toBe('보류를 저장했는지 확인하지 못했습니다 — 응답을 받지 못했습니다(Failed to fetch) · 다시 받은 목록에서 지금 상태를 확인해 주세요');
     expect(chip.props['aria-label']).toBe('보류 저장 확인 필요(누르면 줄을 펼쳐 사유를 봅니다)');
+    expect(chip.props.className).toBe('snp-tg a snp-hfail');   // r3770j: 결과를 모르면 빨강(실패)이 아니라 노랑
   });
   it('VM 줄의 실패는 보류 탭 목록 위에도(이름 · vCenter) — 탭을 옮겨도 남는다', async () => {
     reset(); click(vmBtn('alpha')); click(vmHoldBtn());
@@ -316,9 +323,9 @@ describe('보류 탭 — 연장 창 · 풀기도 같은 결과 표', () => {
     const res = await releaseVisible();
     click(tabBtn('지금 있는 것'));
     res.j(new Error('Failed to fetch')); await settle();
-    expect(textOf(offBand(screen()))).toContain('보류를 풀었는지 확인하지 못했습니다 — Failed to fetch');
+    expect(textOf(offBand(screen()))).toContain('보류를 풀었는지 확인하지 못했습니다 — 응답을 받지 못했습니다(Failed to fetch)');
     click(tabBtn('보류 '));
-    expect(textOf(screen())).toContain('보류를 풀었는지 확인하지 못했습니다 — Failed to fetch');
+    expect(textOf(screen())).toContain('보류를 풀었는지 확인하지 못했습니다 — 응답을 받지 못했습니다(Failed to fetch)');
   });
   it('연장 창 토글 · 닫기는 그 VM 결과를 지운다', async () => {
     openExt();
@@ -695,7 +702,7 @@ describe('재반증 r3770i — 결과를 모르면(답 없음 · 5xx · 빈 본�
     res.j(new Error('Failed to fetch')); await settle(); screen(); await settle();
     expect(forms(screen())).toEqual([]);
     expect(vmHoldBtn().props.disabled).toBe(true);
-    expect(textOf(screen())).toContain('보류를 저장했는지 확인하지 못했습니다 — Failed to fetch');
+    expect(textOf(screen())).toContain('보류를 저장했는지 확인하지 못했습니다 — 응답을 받지 못했습니다(Failed to fetch)');
     dq.q.at(-1).r(dataWith([[KA, { until: NOW + 30 * DAY, reason: '이관 끝날 때까지', at: NEW_AT }]])); await settle();
     click(vmHoldBtn());
     expect(forms(screen())[0].expect).toEqual({ held: true, at: NEW_AT });
@@ -724,7 +731,7 @@ describe('재반증 r3770i — 결과를 모르면(답 없음 · 5xx · 빈 본�
     r1.j(new Error('signal timed out')); await settle(); screen(); await settle();
     expect(find(screen(), (n) => n.type === HoldForm)).toBeNull();
     expect(btn(screen(), '연장…').props.disabled).toBe(true);
-    expect(textOf(screen())).toContain('gamma · VC-A — 보류를 저장했는지 확인하지 못했습니다 — signal timed out');
+    expect(textOf(screen())).toContain('gamma · VC-A — 보류를 저장했는지 확인하지 못했습니다 — 응답을 받지 못했습니다(signal timed out)');
     hq.q.at(-1).r({ ...HOLDS_BODY, holds: HOLDS_BODY.holds.map((h) => ({ ...h, at: NEW_AT })) }); await settle();
     click(btn(screen(), '연장…'));
     await saveVisible('보류', null);
@@ -773,6 +780,80 @@ describe('재반증 r3770i — 결과를 모르면(답 없음 · 5xx · 빈 본�
   });
 });
 
+describe('재반증 r3770j — 판정은 상태 하나(holdOutcome): 받지 않은 거절은 창 · 입력을 남기고, 목록이 옛것이면 다시 받는다', () => {
+  const HTTP = (status, body, m = `/tools/snapshots/holds -> ${status}`) => Object.assign(new Error(m), { status, body });
+  const isPick = (n) => n.type === 'button' && /^gamma 고르기$/.test(String(n.props['aria-label'] || ''));
+  const daysSel = (tree) => find(find(tree, (n) => n.type === HoldForm), (n) => n.props?.sort === false && typeof n.props.onChange === 'function');
+  // J1: r3770i 는 본문 모양(ok:false + 사유 글자)으로 ‘안 바뀜’ 을 골라, 아래 거절을 ‘결과 모름’ 으로 읽고 창을 닫아 적던 사유를 버렸다
+  const J1 = [
+    [HTTP(429, { error: '요청이 너무 많습니다. 잠시 후 다시 시도하세요.', retryAfterSec: 3 }), '요청이 너무 많습니다. 잠시 후 다시 시도하세요.'],
+    [HTTP(413, { ok: false, error: 'payload too large' }), '요청 본문이 너무 큽니다(HTTP 413 · payload too large)'],
+    [HTTP(403, { error: 'otp_enrollment_required', reason: 'OTP 등록을 마쳐야 포탈을 사용할 수 있습니다.' }), 'OTP 등록을 마쳐야 포탈을 사용할 수 있습니다.'],
+    [HTTP(400, { ok: false, error: 'bad request' }), '요청이 거절되었습니다(HTTP 400 · bad request)'],
+    [HTTP(400, null), '요청이 거절되었습니다(HTTP 400)'],                                                   // 앞단 HTML 400
+  ];
+  it('J1 VM 줄: 429 · 413 · OTP 403 · 본문 오류 400 은 서버가 받지 않았다 — 창 · 적던 사유를 남기고 다시 받지 않는다 · ‘실패’(빨강)', async () => {
+    for (const [e, m] of J1) {
+      reset(); click(vmBtn('alpha')); click(vmHoldBtn());
+      const res = await saveVisible('보류', '적던 사유');
+      const n0 = H.fetched.length;
+      res.j(e); await settle(); screen(); await settle();
+      expect(forms(screen())[0], m).toMatchObject({ key: KA, busy: false, reason: '적던 사유' });
+      expect(H.fetched.length, m).toBe(n0);
+      expect(vmHoldBtn().props.disabled, m).toBeFalsy();
+      expect(textOf(screen())).toContain(`보류를 저장하지 못했습니다 — ${m}`);
+      click(vmBtn('alpha'));
+      expect(find(screen(), isChip)?.props.className, m).toBe('snp-tg r snp-hfail');
+    }
+  });
+  it('J1 보류 탭 연장: 429 도 연장 창 · 적던 사유를 남긴다 · 그 줄을 잠그지 않는다', async () => {
+    reset(); click(tabBtn('보류 ')); click(btn(screen(), '연장…'));
+    const res = await saveVisible('보류', '연장 사유');
+    const n0 = H.fetched.length;
+    res.j(J1[0][0]); await settle(); screen(); await settle();
+    expect(find(screen(), (n) => n.type === HoldForm)?.props.form).toMatchObject({ key: KC, busy: false, reason: '연장 사유' });
+    expect(H.fetched.length).toBe(n0);
+    expect(btn(screen(), '풀기').props.disabled).toBeFalsy();
+  });
+  it('J2 VM 줄 창에서 0일(풀기)을 고른 결과는 ‘풀기’ 로 말한다 — 결과 모름은 ‘보류 풀기 확인 필요’(노랑) · 거절은 ‘보류를 풀지 못했습니다’', async () => {
+    for (const [fail, chip, cls, text] of [[new Error('Failed to fetch'), '보류 풀기 확인 필요', 'a', '보류를 풀었는지 확인하지 못했습니다 — 응답을 받지 못했습니다(Failed to fetch)'],
+      [HTTP(400, R400), '보류 풀기 실패', 'r', `보류를 풀지 못했습니다 — ${R400.reason}`]]) {
+      reset(); click(vmBtn('gamma')); click(vmHoldBtn());
+      daysSel(screen()).props.onChange({ target: { value: '0' } }); screen();
+      const res = await saveVisible('풀기', null);
+      expect(put.mock.calls[0][1].days).toBe(0);
+      res.j(fail); await settle(); screen(); await settle();
+      expect(textOf(screen())).toContain(text);
+      click(vmBtn('gamma'));                                 // 접기 — 이름 칸의 결과 단추
+      const c = find(screen(), (n) => n.type === 'button' && String(n.props.className || '').includes('snp-hfail'));
+      expect([textOf(c), c.props.className]).toEqual([chip, `snp-tg ${cls} snp-hfail`]);
+    }
+  });
+  it('J3 고른 것 풀기 404(목록에 없는 보류): 아무것도 풀지 않았지만 목록이 옛것 — 다시 받고 고른 것을 비운다 · ‘확인 필요’ 가 아니다', async () => {
+    reset(); click(tabBtn('보류 '));
+    click(find(screen(), isPick));
+    click(btn(screen(), '고른 것 풀기'));
+    const res = await releaseVisible();
+    const n0 = holdsFetches();
+    const m = '찾을 수 없는 보류가 1건 있어 아무것도 풀지 않았습니다 — 이미 풀렸거나 기한이 지났을 수 있습니다(목록을 다시 받아 주세요).';
+    res.j(HTTP(404, { ok: false, reason: m, missing: 1 })); await settle(); screen(); await settle();
+    expect(holdsFetches()).toBeGreaterThan(n0);
+    expect(!!find(screen(), isPick)?.props['aria-pressed']).toBe(false);
+    expect(textOf(screen())).toContain(`보류를 풀지 못했습니다 — ${m}`);
+    expect(notesOf()?.['*']).toMatchObject({ release: true }); expect(notesOf()?.['*'].unsure).toBeUndefined();
+  });
+  it('J4(화면): 앞단이 JSON 이 아닌 200 을 주면 성공이 아니다 — 결과를 모른다(창을 닫고 다시 받는다 · ‘확인 필요’)', async () => {
+    reset(); click(vmBtn('alpha')); click(vmHoldBtn());
+    const res = await saveVisible();
+    const n0 = H.fetched.length;
+    res.r({ status: 200, data: null }); await settle(); screen(); await settle();
+    expect(forms(screen())).toEqual([]);
+    expect(H.fetched.length).toBeGreaterThan(n0);
+    expect(textOf(screen())).toContain('보류를 저장했는지 확인하지 못했습니다 — 응답 본문을 읽지 못했습니다(HTTP 200)');
+    expect(textOf(screen())).not.toContain('30일 보류했습니다');
+  });
+});
+
 describe('결과 표 판정 함수(snapText)', () => {
   it('holdNoteText — 409 는 서버 사유 그대로 · 그 밖은 무엇이 실패했는지 붙인다(풀기는 따로)', () => {
     expect(T.holdNoteText('바뀜', 'hold-changed')).toBe('바뀜');
@@ -784,6 +865,9 @@ describe('결과 표 판정 함수(snapText)', () => {
     expect(T.holdNoteText('signal timed out', '', { unsure: true })).toBe('보류를 저장했는지 확인하지 못했습니다 — signal timed out · 다시 받은 목록에서 지금 상태를 확인해 주세요');
     expect(T.holdNoteText('끊김', '', { release: true, unsure: true })).toBe('보류를 풀었는지 확인하지 못했습니다 — 끊김 · 다시 받은 목록에서 지금 상태를 확인해 주세요');
     expect(T.holdChip({ unsure: true })).toBe('보류 저장 확인 필요'); expect(T.holdChip({ text: 'x' })).toBe('보류 저장 실패');
+    // r3770j J2: 창에서 0일(풀기)을 고른 결과는 ‘풀기’ 로 · 색은 결과 모름만 노랑
+    expect(T.holdChip({ release: true })).toBe('보류 풀기 실패'); expect(T.holdChip({ release: true, unsure: true })).toBe('보류 풀기 확인 필요');
+    expect(T.holdChipCls({ unsure: true })).toBe('a'); expect(T.holdChipCls({ text: 'x' })).toBe('r'); expect(T.holdChipCls(null)).toBe('r');
   });
   it('holdNotesSet — 넣기 · 지우기, 지울 것이 없으면 같은 객체(상태가 바뀌지 않게)', () => {
     const a = T.holdNotesSet({}, 'A', { text: 'x' });
@@ -803,25 +887,48 @@ describe('결과 표 판정 함수(snapText)', () => {
     expect(T.holdBusyText({ key: 'A', name: 'alpha', where: 'VC-A' })).toBe('보류를 저장하는 중입니다(alpha · VC-A)');
     expect(T.holdBusyText({ key: 'A', name: '', where: '' })).toBe('다른 보류 요청을 처리하는 중입니다');
   });
-  it('holdStaleAfter · holdRefused — 서버가 바꾸지 않았다고 확실히 답한 것만 ‘안 바뀜’ · 그 밖(409 · 답 없음 · 5xx · 빈 본문)은 다시 받는다(r3770i I1)', () => {
-    const E = (extra) => Object.assign(new Error('x'), extra);
-    expect(T.holdStaleAfter(E({ body: { ok: false, code: 'hold-changed', reason: 'r' }, changeRejected: true }))).toBe(true);
-    expect(T.holdStaleAfter(E({ status: 409, body: { ok: false, code: 'hold-changed', reason: 'r' } }))).toBe(true);
-    expect(T.holdStaleAfter(new Error('Failed to fetch'))).toBe(true);
-    expect(T.holdStaleAfter(null)).toBe(true);
-    expect(T.holdStaleAfter(E({ status: 502, body: {} }))).toBe(true);                                        // 앞단 HTML — api.js 의 빈 본문
-    expect(T.holdStaleAfter(E({ status: 500, body: { ok: false, error: 'internal error' } }))).toBe(true);     // 공통 오류 처리기 — 쓰기 뒤일 수 있다
-    expect(T.holdStaleAfter(E({ status: 500, body: { ok: false, reason: '무엇' } }))).toBe(true);              // 5xx 는 사유가 있어도 모른다
-    expect(T.holdStaleAfter(E({ status: 503, body: { ok: false, reason: '업그레이드 중' } }))).toBe(true);
-    expect(T.holdStaleAfter(E({ body: { ok: false, reason: '400' } }))).toBe(true);                            // 상태도 changeRejected 도 없으면 모른다
-    expect(T.holdStaleAfter(E({ body: { ok: false, reason: '400' }, changeRejected: true }))).toBe(false);      // 400 본문(sendJson 이 돌려줌)
-    expect(T.holdStaleAfter(E({ status: 400, body: { ok: false, reason: 'r' } }))).toBe(false);
-    expect(T.holdStaleAfter(E({ status: 404, body: { ok: false, reason: 'r' } }))).toBe(false);
-    expect(T.holdStaleAfter(E({ status: 403, body: { ok: false, reason: 'r' } }))).toBe(false);
-    expect(T.holdStaleAfter(E({ status: 403, body: { error: 'forbidden', requiredRole: ['admin'] } }))).toBe(false);
-    expect(T.holdStaleAfter(E({ status: 503, body: { ok: false, code: 'holdsUnreadable', reason: 'r' } }))).toBe(false);
-    expect(T.holdStaleAfter(E({ status: 400, body: { ok: false, reason: '  ' } }))).toBe(true);               // 사유가 빈 거절은 우리 서버 모양이 아니다
-    expect(T.holdRefused(E({ status: 400, body: [] }))).toBe(false);
+  it('holdOutcome — 상태가 먼저, 본문은 그 안에서만(재반증 r3770j · 판정 하나)', () => {
+    const O = T.holdOutcome;
+    expect(O(200, { ok: true })).toBe('ok'); expect(O(201, { ok: true, hold: null })).toBe('ok');
+    expect(O(200, { ok: false, reason: 'r' })).toBe('refused');
+    for (const d of [null, {}, [], 'ok', { hold: 1 }]) expect(O(200, d), JSON.stringify(d)).toBe('unknown');   // J4: JSON 이 아닌 2xx · ok 없는 본문은 성공이 아니다
+    expect(O(409, { ok: false, code: 'hold-changed', reason: 'r' })).toBe('changed');
+    expect(O(409, null)).toBe('refused'); expect(O(409, { ok: false, reason: 'r' })).toBe('refused');            // J4: 앞단 HTML 409 — 받지 않았다
+    expect(O(404, { ok: false, reason: '찾을 수 없습니다.' })).toBe('gone'); expect(O(404, null)).toBe('gone');   // J3: 목록이 옛것 — 다시 받는다
+    // J1: 서버 · 앞단이 받지 않은 4xx 는 본문 모양과 상관없이 거절
+    for (const [st, d] of [[400, { ok: false, reason: 'r' }], [400, null], [400, { ok: false, error: 'bad request' }], [403, { error: 'forbidden', requiredRole: ['admin'] }],
+      [403, { error: 'otp_enrollment_required', reason: 'OTP 등록을 마쳐야 합니다.' }], [413, { ok: false, error: 'payload too large' }], [413, null],
+      [429, { error: '요청이 너무 많습니다. 잠시 후 다시 시도하세요.', retryAfterSec: 3 }], [400, { ok: false, reason: '  ' }], [408, null]]) expect(O(st, d), `${st} ${JSON.stringify(d)}`).toBe('refused');
+    expect(O(503, { ok: false, code: 'holdsUnreadable', reason: 'r' })).toBe('refused');                          // 쓰기 앞의 거절
+    for (const [st, d] of [[500, { ok: false, error: 'internal error' }], [500, { ok: false, reason: '무엇' }], [502, null], [504, {}], [503, { ok: false, reason: '업그레이드 중' }], [503, null],
+      [0, null], [undefined, undefined], [302, null], [100, null]]) expect(O(st, d), `${st} ${JSON.stringify(d)}`).toBe('unknown');
+  });
+  it('holdWrite — 성공은 본문, 아니면 holdOutcome · status · body 를 단 오류(사람이 읽을 한글 사유가 먼저 · 영문 코드는 괄호에)', async () => {
+    const W = (r) => T.holdWrite(() => r).catch((e) => e);
+    expect(await T.holdWrite(() => Promise.resolve({ status: 200, data: { ok: true, released: 2 } }))).toEqual({ ok: true, released: 2 });
+    let e = await W({ status: 400, data: { ok: false, reason: '보류 사유를 적어 주세요.' } });
+    expect([e.holdOutcome, e.status, e.message, e.body.reason]).toEqual(['refused', 400, '보류 사유를 적어 주세요.', '보류 사유를 적어 주세요.']);
+    e = await W({ status: 429, data: { error: '요청이 너무 많습니다. 잠시 후 다시 시도하세요.', retryAfterSec: 3 } });
+    expect([e.holdOutcome, e.message]).toEqual(['refused', '요청이 너무 많습니다. 잠시 후 다시 시도하세요.']);
+    expect((await W({ status: 403, data: { error: 'forbidden', requiredRole: ['admin'] } })).message).toBe('권한이 없습니다(HTTP 403 · forbidden)');
+    expect((await W({ status: 413, data: { ok: false, error: 'payload too large' } })).message).toBe('요청 본문이 너무 큽니다(HTTP 413 · payload too large)');
+    expect((await W({ status: 400, data: null })).message).toBe('요청이 거절되었습니다(HTTP 400)');
+    e = await W({ status: 502, data: null }); expect([e.holdOutcome, e.message]).toEqual(['unknown', '서버 · 앞단 오류(HTTP 502)']);
+    e = await W({ status: 200, data: null }); expect([e.holdOutcome, e.message]).toEqual(['unknown', '응답 본문을 읽지 못했습니다(HTTP 200)']);
+    e = await W({ status: 409, data: { ok: false, code: 'hold-changed', reason: '바뀜' } }); expect([e.holdOutcome, e.message, e.body.code]).toEqual(['changed', '바뀜', 'hold-changed']);
+    e = await W(Promise.reject(new Error('Failed to fetch'))); expect([e.holdOutcome, e.status, e.message]).toEqual(['unknown', 0, '응답을 받지 못했습니다(Failed to fetch)']);
+    e = await W(Promise.reject(Object.assign(new Error('세션이 만료되었습니다.'), { status: 401 }))); expect([e.holdOutcome, e.message]).toEqual(['refused', '세션이 만료되었습니다.']);
+    e = await T.holdWrite(() => { throw new Error('x'); }).catch((x) => x); expect(e.holdOutcome).toBe('unknown');   // 보내기 전 예외도 모름 쪽(안전)
+  });
+  it('holdStaleAfter · holdFailNote — 받지 않은 거절 · 겹친 누름만 판이 그대로 · 결과 모름만 ‘확인 필요’', () => {
+    const E = (o, m = 'm') => Object.assign(new Error(m), { holdOutcome: o });
+    expect([E('refused'), E('busy')].map(T.holdStaleAfter)).toEqual([false, false]);
+    expect([E('changed'), E('gone'), E('unknown'), new Error('x'), null].map(T.holdStaleAfter)).toEqual([true, true, true, true, true]);
+    expect(T.holdFailNote(E('refused', '거절'))).toEqual({ text: '보류를 저장하지 못했습니다 — 거절', unsure: false, stale: false, release: false });
+    expect(T.holdFailNote(E('changed', '바뀜'))).toEqual({ text: '바뀜', unsure: false, stale: true, release: false });
+    expect(T.holdFailNote(E('gone', '없음'), { release: true })).toEqual({ text: '보류를 풀지 못했습니다 — 없음', unsure: false, stale: true, release: true });
+    expect(T.holdFailNote(E('unknown', '끊김'), { release: true })).toEqual({ text: '보류를 풀었는지 확인하지 못했습니다 — 끊김 · 다시 받은 목록에서 지금 상태를 확인해 주세요', unsure: true, stale: true, release: true });
+    expect(T.holdRefused, '옛 본문 모양 판정은 걷었다').toBeUndefined();
   });
   it('holdResyncMark · Done — 표시 번호보다 뒤에 시작한 받기만 그 칸을 내린다 · 둘 다 내리면 키를 지운다 · 바뀔 것이 없으면 같은 객체', () => {
     const s = T.holdResyncMark({}, ['A'], { data: 3, holds: 5 });

@@ -12,17 +12,17 @@ describe('결정 1 — 판을 함께 보낸다', () => {
   it('여러 건 풀기는 키마다 at(수 또는 null)을 싣는다', async () => {
     const sent = [];
     await releaseHoldKeys([{ vcenterId: 'va', vmId: 'va:1', at: 1_790_000_000_000, reason: '버림' }, { vcenterId: 'va', vmId: 'va:2', at: null }],
-      async (url, body) => { sent.push(body); return { ok: true, released: 2 }; });
+      async (url, method, body) => { sent.push(body); return { status: 200, data: { ok: true, released: 2 } }; });   // r3770j: api.sendJsonStatus 모양
     expect(sent[0]).toEqual({ keys: [{ vcenterId: 'va', vmId: 'va:1', at: 1_790_000_000_000 }, { vcenterId: 'va', vmId: 'va:2', at: null }] });
   });
   it('409 hold-changed 본문은 사유와 code 를 지닌 오류로 던진다(화면이 목록을 다시 받는 근거)', async () => {
     const body = { ok: false, code: 'hold-changed', changed: 1, reason: '목록을 받은 뒤 다른 관리자가 이 보류를 바꿨습니다 — 아무것도 바꾸지 않았습니다.' };
-    const e = await releaseHoldKeys([{ vcenterId: 'va', vmId: 'va:1', at: 1 }], async () => body).catch((x) => x);
-    expect(e).toBeInstanceOf(Error); expect(e.message).toMatch(/다른 관리자가/); expect(e.body?.code).toBe('hold-changed');
+    const e = await releaseHoldKeys([{ vcenterId: 'va', vmId: 'va:1', at: 1 }], async () => ({ status: 409, data: body })).catch((x) => x);
+    expect(e).toBeInstanceOf(Error); expect(e.message).toMatch(/다른 관리자가/); expect(e.body?.code).toBe('hold-changed'); expect(e.holdOutcome).toBe('changed');
   });
   it('한 건 저장(saveHold)은 창을 열 때 본 판(expect)을 싣는다 · 없으면 싣지 않는다', async () => {
     const sent = [];
-    const put = async (url, body) => { sent.push(body); return { ok: true }; };
+    const put = async (url, method, body) => { sent.push(body); return { status: 200, data: { ok: true } }; };
     await saveHold({ vcenterId: 'va', vmId: 'va:1', days: 30, reason: 'r', expect: { held: true, at: 5 } }, put);
     await saveHold({ vcenterId: 'va', vmId: 'va:1', days: 30, reason: 'r' }, put);
     expect(sent[0].expect).toEqual({ held: true, at: 5 }); expect('expect' in sent[1]).toBe(false);
@@ -32,7 +32,8 @@ describe('결정 1 — 판을 함께 보낸다', () => {
     expect(tool).toMatch(/expect: \{ held: !!x\.hold, at: x\.hold \? numOrNull\(x\.hold\.at\) : null \}/);
     expect(list).toMatch(/expect: \{ held: true, at: numOrNull\(h\.at\) \}/);
     // 409 안내는 스냅샷 화면의 결과 표(키 ‘*’ — 구조 재설계)로: 목록 위에 남고 탭을 옮겨도 남는다(동작은 holdNotes3770.test.jsx 가 실제로 눌러 본다)
-    expect(list).toMatch(/onNote\('\*', \{ text: holdNoteText\(e\.message, code, \{ release: true, unsure \}\), \.\.\.who, \.\.\.\(unsure \? \{ unsure: true \} : \{\}\) \}\);\n\s+if \(stale\) setSel\(\{\}\);/);
+    //   r3770j: 판정은 snapText.holdFailNote 하나(상태 기반) — 판이 옛것일 수 있으면(409 · 404 · 결과 모름) 고른 것을 비운다
+    expect(list).toMatch(/const n = holdFailNote\(e, \{ release: true \}\);\n\s+onNote\('\*', \{ text: n\.text, \.\.\.who, \.\.\.\(n\.unsure \? \{ unsure: true \} : \{\}\), release: true \}\);\n\s+if \(n\.stale\) setSel\(\{\}\);/);
     expect(list).toMatch(/\{holdNoteLines\(notes\)\.filter\(/);
   });
 });

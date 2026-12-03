@@ -8,12 +8,11 @@
  * 좁은 화면(720px 이하)은 표 대신 카드로 쌓는다(가로로 밀지 않음 · 여러 건 고르기는 넓은 화면에서만).
  */
 import React, { useMemo, useState } from 'react';
-import { postJson } from '../../../api.js';
+import { sendJsonStatus } from '../../../api.js';
 import { STable } from '../../../components/STable.jsx';
 import { useNarrowScreen } from '../../../components/useNarrowScreen.js';
-import { requireChanged } from '../../changeResult.js';
 import { numOrNull } from '../../../numOrNull.js';
-import { HOLD_VIEWS, HOLD_STATE_CLS, holdMatch, holdSummary, holdStateText, holdLeftDays, holdSort, holdKeyOf, holdPlaceText, dateText, sameHoldForm, holdNoteText, holdNoteLines, holdBusyText, HOLD_RESYNC_TEXT, holdResyncWaits, holdStaleAfter } from './snapText.js';
+import { HOLD_VIEWS, HOLD_STATE_CLS, holdMatch, holdSummary, holdStateText, holdLeftDays, holdSort, holdKeyOf, holdPlaceText, dateText, sameHoldForm, holdNoteLines, holdBusyText, HOLD_RESYNC_TEXT, holdResyncWaits, holdWrite, holdFailNote } from './snapText.js';
 
 /**
  * 연장 창의 기본 기간(반증 r3350 D2): 창은 ‘오늘부터 N일’ 로 다시 건다 — 고정 30일이면 80일 남은 보류의 ‘연장’ 이 기간을 줄였다.
@@ -25,11 +24,11 @@ export function extendDays(h, now = Date.now()) {
   return [7, 14, 30, 60, 90].find((d) => d >= left) ?? 90;
 }
 
-/** 보류 풀기 요청 → 안내 글. 여러 건 · 한 건 모두 이 한 경로(서버가 하나라도 걸리면 아무것도 풀지 않는다). */
-export function releaseHoldKeys(keys, post = postJson) {
+/** 보류 풀기 요청 → 안내 글. 여러 건 · 한 건 모두 이 한 경로(서버가 하나라도 걸리면 아무것도 풀지 않는다). 결과 판정은 snapText.holdWrite(상태 기반 — r3770j). */
+export function releaseHoldKeys(keys, send = sendJsonStatus) {
   // v3.77.0(결정 1): 키마다 목록에서 본 판(at — 건 시각)을 함께 보낸다 — 그 사이 다른 관리자가 바꾼 보류가 있으면 서버가 409(아무것도 풀지 않음)
-  return post('/tools/snapshots/holds/release', { keys: keys.map((k) => ({ vcenterId: k.vcenterId, vmId: k.vmId, at: numOrNull(k.at) })) })
-    .then((r) => { requireChanged(r); return `${numOrNull(r.released) ?? keys.length}건의 보류를 풀었습니다 — 다음 판정부터 사내 기준으로 다시 봅니다.`; });
+  return holdWrite(() => send('/tools/snapshots/holds/release', 'POST', { keys: keys.map((k) => ({ vcenterId: k.vcenterId, vmId: k.vmId, at: numOrNull(k.at) })) }))
+    .then((r) => `${numOrNull(r.released) ?? keys.length}건의 보류를 풀었습니다 — 다음 판정부터 사내 기준으로 다시 봅니다.`);
 }
 
 function LeftBar({ h, now, daysMax, short = false }) {   // short = 표(끝나는 날 칸이 이미 노란색 — 칸 폭을 아낀다 · Chromium 1440 판독)
@@ -91,12 +90,13 @@ export default function HoldList({ rows, isAdmin, unreadable = false, daysMax = 
 
   // 풀기 확인 줄을 열기만 해서는 결과를 지우지 않는다(취소할 수 있다 — D7) — 지우는 것은 요청 시작(runHold) · 성공
   const askRelease = (hs, label) => { if (locked || hs.some(stale)) return; setExt(null); setAsk({ keys: hs, label }); };
-  // 연장 창의 저장 결과 — 실패는 늘 그 VM 의 결과로(목록 위 · 이름 · vCenter). 판이 옛것일 수 있으면(409 · 결과 모름 — holdStaleAfter) 창(옛 판)을 닫고 다시 받는다 ·
-  //   서버가 바꾸지 않았다고 답했으면 창을 열어 둔다(고쳐서 다시). r3770i I2: 결과를 모를 때 열어 두면 줄은 잠겨도 창의 ‘보류’ 가 옛 at 으로 다시 보냈다.
-  const extFail = (key, h, m, code, stale = code === 'hold-changed') => {
-    const unsure = stale && code !== 'hold-changed';
-    onNote(key, { text: holdNoteText(m, code, { unsure }), name: h.vmName, where: h.vcName, ...(unsure ? { unsure: true } : {}) });
-    setExt(sameHoldForm(key, stale ? null : (g) => ({ ...g, busy: false })));
+  // 연장 창의 저장 결과 — 실패는 늘 그 VM 의 결과로(목록 위 · 이름 · vCenter). 판정은 snapText.holdFailNote 하나(상태 기반 — r3770j):
+  //   판이 옛것일 수 있으면(409 · 404 · 결과 모름) 창(옛 판)을 닫고 다시 받는다 — r3770i I2: 결과를 모를 때 열어 두면 줄은 잠겨도 창의 ‘보류’ 가 옛 at 으로 다시 보냈다.
+  //   서버 · 앞단이 받지 않았으면(400 · 403 · 413 · 429 …) 창을 열어 둔다(고쳐서 다시 — r3770j J1).
+  const extFail = (key, h, e, o) => {
+    const n = holdFailNote(e, o);
+    onNote(key, { text: n.text, name: h.vmName, where: h.vcName, ...(n.unsure ? { unsure: true } : {}), ...(n.release ? { release: true } : {}) });
+    setExt(sameHoldForm(key, n.stale ? null : (g) => ({ ...g, busy: false })));
     // 다시 받기는 runHold 가 한다(쓰기가 끝나면 한 곳 — r3770h) — 여기서 또 부르면 같은 일을 두 번 적는다(변이 V15 가 살아남은 이유)
   };
   // r3770g G1 · r3770h H2: 쓰기가 끝난 줄은 보류 목록을 다시 받을 때까지 연장 · 풀기를 잠근다(옛 판 at 으로 다시 보내 409 가 났다)
@@ -116,9 +116,9 @@ export default function HoldList({ rows, isAdmin, unreadable = false, daysMax = 
         setAsk(null);
         // r3770e N2: 확인 줄(대상 글)을 닫으므로 결과에 대상을 싣는다 — 한 건이면 VM · vCenter, 여러 건이면 건수
         const who = keys.length === 1 ? { name: keys[0].vmName, where: keys[0].vcName } : { name: `고른 보류 ${keys.length}건` };
-        const stale = holdStaleAfter(e); const unsure = stale && code !== 'hold-changed';
-        onNote('*', { text: holdNoteText(e.message, code, { release: true, unsure }), ...who, ...(unsure ? { unsure: true } : {}) });
-        if (stale) setSel({});   // 판이 옛것일 수 있으면 고른 것도 비운다(r3770i — 결과 모름도 409 와 같이) · 다시 받기는 runHold 가 한다
+        const n = holdFailNote(e, { release: true });
+        onNote('*', { text: n.text, ...who, ...(n.unsure ? { unsure: true } : {}), release: true });
+        if (n.stale) setSel({});   // 판이 옛것일 수 있으면(409 · 404 · 결과 모름 — r3770i · r3770j J3) 고른 것도 비운다 · 다시 받기는 runHold 가 한다
       });
   };
   const releaseLabel = (h) => (h.state === 'gone' ? `‘${h.vmName}’ 은 VM 이 없어 보류만 지웁니다.` : `‘${h.vmName}’ 의 보류를 풉니다 — 다음 판정부터 사내 기준으로 다시 봅니다.`);
@@ -185,7 +185,7 @@ export default function HoldList({ rows, isAdmin, unreadable = false, daysMax = 
         <div className="snp-hext" aria-label={`${extRow.vmName} 보류 연장`}>
           <span><b>{extRow.vmName}</b> 연장 — 오늘부터 고른 기간 · 사유는 그대로 채워 둡니다</span>
           <ExtendForm form={ext} setForm={setExt} held run={(key, task, meta) => onRun(key, task, { ...meta, name: extRow.vmName, where: extRow.vcName })} locked={locked && !ext.busy} lockText={holdBusyText(busy, ext.key)} onDone={(m) => { setExt(sameHoldForm(ext.key, null)); onChanged?.(m); }}
-            onFail={(m, code, stale) => extFail(ext.key, extRow, m, code, stale)} onClose={() => onNote(ext.key, null)} />
+            onFail={(e, o) => extFail(ext.key, extRow, e, o)} onClose={() => onNote(ext.key, null)} />
           {notes?.[ext.key] && <HoldNote text={notes[ext.key].text} label={`${extRow.vmName} 안내 지우기`} onClear={() => onNote(ext.key, null)} />}
         </div>
       )}

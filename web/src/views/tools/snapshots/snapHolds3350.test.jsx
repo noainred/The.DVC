@@ -87,12 +87,14 @@ describe('보류 탭 화면', () => {
 describe('풀기 요청', () => {
   it('키와 판만 보내고(다른 칸은 싣지 않는다) · 거절 본문은 사유를 던지고 · 성공은 푼 수를 말한다', async () => {
     const sent = [];
-    const post = async (url, body) => { sent.push([url, body]); return { ok: true, released: 2 }; };
+    const post = async (url, method, body) => { sent.push([url, body, method]); return { status: 200, data: { ok: true, released: 2 } }; };   // r3770j: api.sendJsonStatus 모양
     const m = await releaseHoldKeys([{ vcenterId: 'va', vmId: 'va:gone', vmName: 'x', reason: 'y' }, { vcenterId: 'vp', vmId: 'vp:x' }], post);
     expect(m).toMatch(/^2건의 보류를 풀었습니다/);
-    expect(sent[0][0]).toBe('/tools/snapshots/holds/release');
+    expect(sent[0][0]).toBe('/tools/snapshots/holds/release'); expect(sent[0][2]).toBe('POST');
     expect(sent[0][1]).toEqual({ keys: [{ vcenterId: 'va', vmId: 'va:gone', at: null }, { vcenterId: 'vp', vmId: 'vp:x', at: null }] });   // v3.77.0: 판(at)도 — 모르면 null
-    await expect(releaseHoldKeys([{ vcenterId: 'va', vmId: 'a' }], async () => ({ ok: false, reason: '찾을 수 없는 보류가 1건 있어 아무것도 풀지 않았습니다' }))).rejects.toThrow(/아무것도 풀지 않았습니다/);
+    await expect(releaseHoldKeys([{ vcenterId: 'va', vmId: 'a' }], async () => ({ status: 404, data: { ok: false, reason: '찾을 수 없는 보류가 1건 있어 아무것도 풀지 않았습니다' } }))).rejects.toThrow(/아무것도 풀지 않았습니다/);
+    // r3770j J4: 앞단이 JSON 이 아닌 409 를 주면 성공(‘N건의 보류를 풀었습니다’)이 아니다
+    await expect(releaseHoldKeys([{ vcenterId: 'va', vmId: 'a' }], async () => ({ status: 409, data: null }))).rejects.toThrow('요청이 거절되었습니다(HTTP 409)');
   });
 });
 

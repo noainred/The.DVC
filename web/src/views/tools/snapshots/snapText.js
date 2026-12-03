@@ -544,34 +544,79 @@ export function holdBusyText(busy, here = null) {
  *   r3770i: ‘보류가 바뀌어’ 는 결과를 모를 때(답 없음) 단정이었다 — 중립으로.
  */
 export const HOLD_RESYNC_TEXT = '최신 보류 상태를 다시 받는 중입니다';
-/** 접힌 줄의 결과 표시 글 — 결과를 모르면 ‘실패’ 라 하지 않는다(r3770i). */
-export const holdChip = (n) => (n?.unsure ? '보류 저장 확인 필요' : '보류 저장 실패');
 /**
- * 서버가 **바꾸지 않았다** 고 확실히 답했는가(재반증 r3770i I1) — 우리 서버의 거절 본문을 받았을 때만:
- *   · 본문 { ok:false, reason: 글자 } 을 4xx 로(HttpError.status) 또는 400 · 409 본문을 돌려받아 changeResult.requireChanged 가 던진 것(changeRejected — 상태 없음)
- *   · 라우트 앞 권한 거절 403 { error:'forbidden' } · 보류 파일을 못 읽은 503 { code:'holdsUnreadable' }(쓰기 전에 거절)
- *   그 밖은 결과를 모른다: 답 없음(연결 끊김 · 시한 — 본문 없음) · 앞단(프록시)의 502 · 504 HTML(api.js 가 빈 본문 {} 을 만든다) ·
- *   서버 공통 오류 처리기의 500 { ok:false, error } — 처리 도중 예외라 쓰기 뒤일 수 있다.
- *   r3770h 는 ‘본문이 객체면 거절’ 로 읽어 빈 본문 {} · 500 을 ‘안 바뀜’ 으로 놓쳤다.
+ * 접힌 줄의 결과 표시 글 · 색 — 무엇을 했는지(저장 · 풀기 — 창에서 0일을 고르면 풀기)와 결과(실패 · 확인 필요)를 함께(재반증 r3770j J2).
+ *   결과를 모르면 ‘실패’ 라 하지 않고(r3770i) 빨강이 아닌 노랑으로 — 서버가 했을 수 있다.
  */
-export function holdRefused(e) {
-  const b = e?.body;
-  if (!b || typeof b !== 'object' || Array.isArray(b)) return false;
-  const st = Number(e?.status) || 0;
-  if (b.code === 'hold-changed') return false;
-  if (b.code === 'holdsUnreadable') return st === 503 || (st === 0 && !!e?.changeRejected);
-  const said = b.ok === false && typeof b.reason === 'string' && b.reason.trim() !== '';
-  const perm = st === 403 && b.error === 'forbidden';
-  if (!said && !perm) return false;
-  return st === 0 ? !!e?.changeRejected : st >= 400 && st < 500;
+export const holdChip = (n) => `${n?.release ? '보류 풀기' : '보류 저장'} ${n?.unsure ? '확인 필요' : '실패'}`;
+export const holdChipCls = (n) => (n?.unsure ? 'a' : 'r');
+/**
+ * 보류 쓰기 응답의 뜻 — **판정은 이것 하나**(재반증 r3770j · 구조 재설계). HTTP 상태가 먼저, 본문은 그 안에서만 본다:
+ *   'ok'       2xx + { ok:true }
+ *   'changed'  409 + code 'hold-changed'(판이 바뀜 — 아무것도 바꾸지 않았다 · 우리가 본 판이 옛것)
+ *   'gone'     404(대상이 없음 — 아무것도 바꾸지 않았다 · 우리가 본 목록이 옛것)
+ *   'refused'  그 밖의 4xx(서버 · 앞단이 받지 않았다 — 400 · 403 · 413 · 429 · OTP 등록 403 · 다른 409 …) · 2xx + { ok:false } ·
+ *              503 + code 'holdsUnreadable'(보류 파일을 못 읽어 쓰기 전에 거절 — 라우트 · setHold · releaseHolds 모두 쓰기 앞)
+ *   'unknown'  그 밖 — 5xx(처리 도중 예외는 쓰기 뒤일 수 있다) · 앞단 502 · 504 · JSON 이 아닌 2xx · 답 없음 · 상태 없음
+ *   r3770i 는 본문 모양(ok:false + 사유 글자)으로 ‘안 바뀜’ 을 골라, 사유 칸이 다른 거절(429 { error } · 413 · OTP 403)을 ‘모름’ 으로 읽어 창을 닫고 입력을 버렸고(J1),
+ *   api.js 는 JSON 이 아닌 400 · 409 를 {} 로 돌려줘 changeResult.requireChanged 가 ‘성공’ 으로 읽었다(J4). 상태는 api.sendJsonStatus 가 버리지 않는다.
+ */
+export function holdOutcome(status, data) {
+  const st = Number(status) || 0;
+  const b = data && typeof data === 'object' && !Array.isArray(data) ? data : null;
+  if (st >= 200 && st < 300) return b?.ok === true ? 'ok' : b?.ok === false ? 'refused' : 'unknown';
+  if (st === 409) return b?.code === 'hold-changed' ? 'changed' : 'refused';
+  if (st === 404) return 'gone';
+  if (st >= 400 && st < 500) return 'refused';
+  if (st === 503 && b?.code === 'holdsUnreadable') return 'refused';
+  return 'unknown';
+}
+const HOLD_HTTP_TEXT = Object.freeze({ 403: '권한이 없습니다', 404: '대상을 찾을 수 없습니다', 413: '요청 본문이 너무 큽니다', 429: '요청이 너무 많습니다 — 잠시 뒤 다시 시도해 주세요' });
+const hangul = (v) => (typeof v === 'string' && /[가-힣]/.test(v) ? v.trim().slice(0, 300) : '');
+/** 실패 사유 글 — 사람이 읽을 서버 사유(한글)가 먼저, 없으면 상태로(영문 코드는 괄호에 — ‘forbidden’ 만 보이지 않게). */
+function holdFailMessage(st, b, o) {
+  const said = hangul(b?.reason) || hangul(b?.error);
+  if (said) return said;
+  const code = [b?.code, b?.error, b?.reason].find((v) => typeof v === 'string' && v.trim());
+  const base = HOLD_HTTP_TEXT[st] || (st >= 200 && st < 300 ? '응답 본문을 읽지 못했습니다' : o === 'unknown' ? '서버 · 앞단 오류' : '요청이 거절되었습니다');
+  return `${base}(HTTP ${st}${code ? ` · ${String(code).trim().slice(0, 60)}` : ''})`;
 }
 /**
- * 쓰기 실패 뒤에도 우리가 본 판이 옛것일 수 있는가(r3770h H2 · r3770i I1): 판이 바뀐 거절(409)이거나 · 서버가 바꾸지 않았다고 확실히 답하지 않았으면(holdRefused) 그렇다.
- * 그러면 그 키를 다시 받기까지 잠그고 · 열린 창(옛 판)을 닫는다(I2 · I3 — 409 와 같이).
+ * 보류 쓰기 하나 — call() 은 api.sendJsonStatus 의 약속({ status, data }). 성공('ok')이면 본문, 아니면 holdOutcome · status · body 를 단 오류를 던진다.
+ *   답을 받지 못했으면(연결 · 시한 — call 이 던짐) 'unknown', 401(세션 끝 — 인증에서 거절)은 'refused'.
+ */
+export function holdWrite(call) {
+  return Promise.resolve().then(call).then((r) => {
+    const st = Number(r?.status) || 0;
+    const o = holdOutcome(st, r?.data);
+    if (o === 'ok') return r.data;
+    const b = r?.data && typeof r.data === 'object' && !Array.isArray(r.data) ? r.data : {};
+    throw Object.assign(new Error(holdFailMessage(st, b, o)), { holdOutcome: o, status: st, body: b });
+  }, (e) => {
+    if (e?.holdOutcome) throw e;
+    const st = Number(e?.status) || 0;
+    const raw = String(e?.message || '').trim().slice(0, 120);
+    throw Object.assign(new Error(st === 401 ? (raw || '세션이 만료되었습니다.') : `응답을 받지 못했습니다${raw ? `(${raw})` : ''}`), { holdOutcome: st === 401 ? 'refused' : 'unknown', status: st, body: {} });
+  });
+}
+/**
+ * 쓰기 실패 뒤에도 우리가 본 판이 옛것일 수 있는가 — 서버가 받지 않았다고 확실한 것('refused')과 겹친 누름('busy' — 보내지 않았다)만 아니다.
+ *   그러면(changed · gone · unknown) 그 키를 다시 받기까지 잠그고 · 열린 창(옛 판)을 닫는다(r3770h H2 · r3770i I2 · I3).
+ *   holdOutcome 이 없는 오류(쓰기 길 밖의 예외)는 모른다 — 다시 받는 쪽이 안전하다.
  */
 export function holdStaleAfter(e) {
-  if (e?.body?.code === 'hold-changed') return true;
-  return !holdRefused(e);
+  const o = e?.holdOutcome || 'unknown';
+  return o !== 'refused' && o !== 'busy';
+}
+/**
+ * 실패 결과 하나 — 글 · 확인 필요(unknown) · 다시 받기(stale) · 풀기였는가. VM 줄 창 · 보류 탭 연장 · 고른 것 풀기가 모두 이것으로 결과 표에 싣는다(판정 하나).
+ * @param {Error} e  holdWrite 가 던진 오류
+ * @param {{ release?: boolean }} o  풀기(보류 탭 풀기 · 창에서 0일)
+ */
+export function holdFailNote(e, { release = false } = {}) {
+  const o = e?.holdOutcome || 'unknown';
+  const unsure = o === 'unknown';
+  return { text: holdNoteText(String(e?.message || ''), o === 'changed' ? 'hold-changed' : '', { release, unsure }), unsure, stale: holdStaleAfter(e), release: !!release };
 }
 /**
  * 다시 받기 표: { [VM 키]: { data, holds } } — 값은 ‘이 번호보다 뒤에 시작한 받기가 와야 풀린다’ 는 받기 번호(null = 기다리지 않음).
