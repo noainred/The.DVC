@@ -1922,7 +1922,7 @@ test('59 기동 들여오기 트랜잭션이 실패해 얹은 뒤 — 저장이 
     const onDisk = JSON.parse(fs.readFileSync(JSON_FILE(), 'utf8'));
     assert.equal(onDisk['vc-a:gone'], undefined); assert.equal(onDisk['vc-a:y']?.os, ROCKY('9.6').os);
     osDb().db.exec('DROP TRIGGER boom');
-    clock.adv(10_000);                                                       // 저장 성공
+    clock.adv(20_000);                                                       // 저장 성공(두 번 잇달아 실패 — 다음 시도는 20초 뒤 · 시험 61)
     assert.equal(rowOf('vc-a:k1')?.os, ROCKY('9.4').os, '얹은 것을 저장하지 않았다');
     assert.equal(rowOf('vc-a:y')?.os, ROCKY('9.6').os);
     assert.equal(rowOf('vc-a:gone'), undefined, '지운 VM 을 얹은 것이 되살렸다');
@@ -1958,4 +1958,30 @@ test('60 기동 들여오기 트랜잭션이 실패해 얹은 채 저장 전에 
     assert.equal(rowOf('vc-a:k1')?.os, ROCKY('9.4').os);
     assert.equal(flaggedRows(), 0); assert.equal(metaOf('pend_file'), '');
   } finally { undoRead?.(); clock.reset(); unq(); endTimers(); }
+});
+
+test('61 저장이 잇달아 실패하면 다시 시도 간격을 10 · 20 · 40 · 80초로 늘리고(얹은 VM 수천을 디스크 가득 동안 10초마다 다시 쓰지 않게) · 성공하면 다시 10초부터(R7)', () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const unq = quietOn();
+  try {
+    fresh(); clock.set(0);
+    osStore.getOsResults(); osStore.upsertOs(gvm('vc-a', 'k'), RHEL94); clock.adv(2_000); clock.adv(30_000);
+    const x = osDb(); const up0 = x.st.guestUpsert; let calls = 0; let fail = true;
+    x.st.guestUpsert = { run: (...a) => { calls += 1; if (fail) throw Object.assign(new Error('database or disk is full(시험)'), { errcode: 13 }); return up0.run(...a); } };
+    osStore.upsertOs(gvm('vc-a', 'k'), ROCKY('9.4')); clock.adv(2_000);     // 1회 실패 → 10초 뒤
+    assert.equal(calls, 1, '시험 전제 — 저장이 한 번 시도돼야 한다');
+    const tries = [];
+    for (const gap of [10_000, 20_000, 40_000, 80_000, 80_000]) {
+      const c0 = calls; clock.adv(gap - 1); const early = calls - c0; clock.adv(1);
+      tries.push([gap, early, calls - c0 - early]);
+      assert.equal(early, 0, `간격 ${gap}ms 보다 일찍 다시 시도했다: ${JSON.stringify(tries)}`);
+      assert.equal(calls - c0, 1, `간격 ${gap}ms 에 다시 시도하지 않았다: ${JSON.stringify(tries)}`);
+    }
+    fail = false; clock.adv(80_000);                                         // 성공
+    assert.equal(rowOf('vc-a:k')?.os, ROCKY('9.4').os);
+    fail = true; osStore.upsertOs(gvm('vc-a', 'k'), RHEL94); clock.adv(2_000);   // 성공 뒤 첫 실패 — 다시 10초
+    const c0 = calls; clock.adv(10_000);
+    assert.equal(calls - c0, 1, '성공한 뒤에도 늘린 간격을 이어 썼다');
+    fail = false; clock.adv(20_000);
+  } finally { clock.reset(); unq(); endTimers(); }
 });

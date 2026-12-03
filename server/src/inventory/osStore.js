@@ -84,6 +84,13 @@ let jsonDirty = false;          // JSON 모드에서 바뀐 것이 아직 파일
 let importPending = false;      // 읽기 오류로 들여오기를 미뤘다 — 들여오기 전에는 내보내기로 원본을 덮지 않는다(5축 2회차 N4)
 let foreignSeen = false;        // 우리가 쓰지 않은 JSON(다른 판 · 백업 복원 · 손상)을 처리했다 — DB 로 돈 뒤 다시 내보낸다(N5)
 let lastError = '';             // 상태(osScanStatus)에 싣는 마지막 저장 오류
+/*
+ * 저장(flushNow)이 잇달아 실패한 횟수 — 다시 시도 간격을 10 · 20 · 40 · 80초로 늘린다(R7). 기동 들여오기가 실패해 얹은 것(VM 3만)을 디스크 가득 동안 10초마다 다시 쓰면
+ *   한 번에 약 250ms(실측 · 6천은 약 55ms)씩 이벤트 루프를 멈췄다. 성공하면 0 — 그 뒤 첫 실패는 다시 10초.
+ */
+let persistFails = 0;
+const PERSIST_RETRY_MIN = 10_000;
+const PERSIST_RETRY_MAX = 80_000;
 let gen = 0;                    // v3.73(5단계): 레코드가 바뀔 때마다 1 — 엣지 push(agent/osScanPush.js)가 '바뀐 것이 있는가' 를 본다
 /** DB 로 옮기기 재시도 간격 — 열렸는데 옮기기(들여오기 · 지우기)가 실패하면 30초부터 두 배씩 10분까지(반증 2회차 N4: 간격 없이 읽기마다 JSON 3MB 를 다시 썼다). */
 const SWITCH_BACKOFF_MIN = 30_000;
@@ -781,7 +788,7 @@ function flushNow({ exiting = false } = {}) {
       if (redoMark && !importPending) { if (!redoMark.stale) markFile(x, redoMark.hash, redoMark.fmax); if (pendingLeft(x)) clearPendingRows(x); }
     });
     if (redoMark && !importPending) { prevAtt.clear(); prevOs.clear(); }
-    redoMark = null; redoOnly.clear();
+    redoMark = null; redoOnly.clear(); persistFails = 0;
     dirty.clear(); removed.clear(); goneAt.clear(); pendingChanges.length = 0; lastError = '';
     exportSoon();
   } catch (e) {
@@ -790,7 +797,8 @@ function flushNow({ exiting = false } = {}) {
     console.warn(`[osStore] DB 저장 실패 — JSON 에 남기고 다시 시도합니다: ${lastError}`);
     // 들여오기가 실패해 얹은 것뿐이면(그 뒤 바뀐 것 없음) 다시 쓰지 않는다 — 그 내용은 이미 그 파일에 있다(재시도마다 통째로 다시 쓰지 않게)
     if (removed.size || [...dirty].some((id) => !redoOnly.has(id))) writeJson();
-    if (!exiting) persistSoon(10_000);
+    persistFails += 1;
+    if (!exiting) persistSoon(Math.min(PERSIST_RETRY_MIN * 2 ** Math.min(persistFails - 1, 3), PERSIST_RETRY_MAX));
   }
 }
 
@@ -806,7 +814,7 @@ registerExitFlush('inventory/osStore', () => {
 });
 
 /** 시험용 — 메모리 사본을 비운다(다음 호출이 DB · JSON 에서 다시 읽는다). 쌓인 변경은 버린다. */
-export function _resetOsStore() { gen = 0; floorWt = 0; sqNext = 0; fileMax = null; ostamps.clear(); ownAtt.clear(); ownOs.clear(); pendAtt.clear(); pendOs.clear(); prevAtt.clear(); prevOs.clear(); pendSession = null; pendMine = false; redoIds.clear(); redoOnly.clear(); redoMark = null; if (wt) { clearTimeout(wt); wt = null; } if (et) { clearTimeout(et); et = null; } map = null; mode = null; keyOf.clear(); stamps.clear(); dirty.clear(); removed.clear(); goneAt.clear(); pendingChanges.length = 0; jsonDirty = false; switchRetryAt = 0; switchBackoff = SWITCH_BACKOFF_MIN; importPending = false; foreignSeen = false; lastError = ''; warnedPending = false; }
+export function _resetOsStore() { gen = 0; floorWt = 0; sqNext = 0; fileMax = null; ostamps.clear(); ownAtt.clear(); ownOs.clear(); pendAtt.clear(); pendOs.clear(); prevAtt.clear(); prevOs.clear(); pendSession = null; pendMine = false; redoIds.clear(); redoOnly.clear(); redoMark = null; persistFails = 0; if (wt) { clearTimeout(wt); wt = null; } if (et) { clearTimeout(et); et = null; } map = null; mode = null; keyOf.clear(); stamps.clear(); dirty.clear(); removed.clear(); goneAt.clear(); pendingChanges.length = 0; jsonDirty = false; switchRetryAt = 0; switchBackoff = SWITCH_BACKOFF_MIN; importPending = false; foreignSeen = false; lastError = ''; warnedPending = false; }
 /** 상태 — 저장 방식 · DB 오류 · 마지막 저장 오류 · 미룬 들여오기(osScanStatus 가 싣는다 — JSON 모드에 갇힌 것이 콘솔에만 보이던 빈틈 · 5축 2회차). */
 export function osStoreStatus() {
   return { mode, dbError: osDbError() || null, lastError: lastError || null, importPending, ...(switchRetryAt ? { retryAt: switchRetryAt } : {}) };
