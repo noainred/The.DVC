@@ -226,7 +226,7 @@ export async function overlayIdracPower(snap) {
     // 우선순위: 서버에 명시 지정된 vcenterId → 호스트명 → 서비스태그 → (미매핑).
     // 설정 시 vCenter 미매핑(귀속 안 됨) 측정 전력을 총합/보고/롤업에서 제외.
     // vcenterFirst: 매칭된 Dell 호스트는 vCenter 추정 전력으로, iDRAC은 베어메탈만 — 호스트 전력에 iDRAC을 섞지 않는다.
-    // v3.74.1: physical = 물리 출처(iDRAC · OME · 원격)끼리만 중복 제거한 현재 전력 대수 + 등록부 활성 항목 수 — 서비스 점검 '전력 수집' 행의 판정 근거.
+    // v3.74.1: physical = 물리 출처(iDRAC · OME · 원격)끼리만 중복 제거한 현재 전력 대수 { idrac, ome, remote } — 서비스 점검 '전력 수집' 행의 판정 근거.
     //   아래 servers(관제 콘솔 '전력 보고 N대')는 vCenter 추정 호스트를 먼저 넣어 물리 대수를 가리므로 그 행이 쓰면 iDRAC/OME 가 0대여도 '정상' 이 된다(반증 2회차 F1).
     //   매핑 필터(filterMeasuredByMapping) 밖의 수다 — '값이 들어오는가' 를 보는 것이지 귀속이 아니다.
     const physical = {};

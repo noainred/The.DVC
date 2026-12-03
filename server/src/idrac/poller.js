@@ -7,7 +7,7 @@
 
 import { config } from '../config.js';
 import { withJob } from '../perf/monitor.js'; // v2.498: 스톨 발생 시 '진행 중 작업' 표시(계측 전용)
-import { loadRegistry, correctHpeServiceTag } from './registry.js';
+import { loadRegistry, correctHpeServiceTag, isIdracPollTarget } from './registry.js';
 import { fetchPower, fetchInventory, fetchSensors, fetchSensorCollection, pruneSensorPaths, sensorPathKeyOf } from './redfish.js';
 import { setThermalDetail, setSensorCollection, sensorCollectionStale } from './sensorDetailCache.js'; // v2.659 센서 상세
 import { pushSensorSample, setSensorPollCycle, markSensorPollStart } from './sensorStore.js';
@@ -226,7 +226,7 @@ async function pollOnceInner({ manual = false, only = null, onRefreshed = null, 
     _sensorPathPruneAt = Date.now();
     try { pruneSensorPathCache(registry); } catch { /* 캐시 정리 실패가 폴을 막지 않는다 */ }
   }
-  const servers = registry.filter((s) => s.enabled !== false && s.host && s.username && s.password && !String(s.id).startsWith('mock-')
+  const servers = registry.filter((s) => isIdracPollTarget(s)   // v3.74.1: 판정 하나(서비스 점검 '전력 수집' 행과 같다)
     && (!only || (only.has(String(s.id)) && s.type !== 'ome')));
   // v2.493: 폴 대상에서 제외된 서버를 **이유와 함께** 기록한다. 이전에는 조용히 빠져 lastRun 에
   // 흔적조차 없었다 — 비밀번호 미저장·비활성 서버가 '수집이 멈춘 것' 으로 오해되고, 화면·로그

@@ -299,6 +299,15 @@ export function _resetPullerForTest() {
 export function _ageCycleForTest(ms) { cycleStartedAt -= ms; }
 
 /**
+ * v3.74.1: pull 대상 수집 서버 판정 하나 — 활성 · URL 있음 · 데모 엣지 아님. 주기 pull · 즉시 당김 · 서비스 점검 '전력 수집' 행(전력을 보내는
+ *   원격 수집기 = 이 판정을 통과한 수집기의 상태만)이 같은 함수를 쓴다(비활성 · 데모 수집기의 남은 상태를 출처로 세지 않게 — 반증 3회차 R1 · E2).
+ * @param {object} c 등록부 항목
+ */
+export function isPullTarget(c) {
+  return !!c && typeof c === 'object' && c.enabled !== false && !!c.url && !isDemoCollector(c);
+}
+
+/**
  * 특정 에이전트(수집 서버)만 즉시 1회 당긴다 — 위임/PUSH 스캔이 엣지에 서버를 현지 등록한
  * 직후 호출하면, 다음 주기(기본 60초)를 기다리지 않고 바로 중앙 인벤토리·전력에 반영된다.
  * 주기 폴(pullNow)·다른 즉시 당김과 겹치면 건너뛴다(그쪽이 곧 반영하므로 무해).
@@ -307,7 +316,7 @@ export function _ageCycleForTest(ms) { cycleStartedAt -= ms; }
 export async function pullCollectorByAgent(agentName) {
   const key = String(agentName || '').trim().toLowerCase();
   if (!key) return false;
-  const c = loadCollectors().find((x) => x.enabled !== false && x.url && !isDemoCollector(x)
+  const c = loadCollectors().find((x) => isPullTarget(x)
     && (String(x.id || '').toLowerCase() === key || String(x.name || '').toLowerCase() === key));
   if (!c) return false;
   if (pulling || inflight.has(c.id) || cycleBusy.has(c.id)) return false; // 주기 폴/중복과 겹치지 않게
@@ -332,7 +341,7 @@ async function pullNowInner(signal = null) {
   if (isMockMode()) demoEdgeTick().catch((e) => console.warn(`[collector] 데모 엣지 틱 실패: ${e?.message || e}`));
   // 즉시 당김이 진행 중인 수집기는 이번 주기에서 건너뛴다(같은 수집기 pullOne 교차 실행 방지).
   // v2.620(EDGE2620-02): 직전 실패 엣지는 큐 뒤로(아래 주석).
-  const enabled = loadCollectors().filter((c) => c.enabled !== false && c.url && !inflight.has(c.id) && !isDemoCollector(c));
+  const enabled = loadCollectors().filter((c) => isPullTarget(c) && !inflight.has(c.id));
   // v2.693: 버려진 주기가 아직 붙잡고 있는 수집 서버는 건너뛴다(같은 수집 서버 pullOne 교차 실행 방지) — 개수는 상태에 남긴다.
   //   단 그 pull 마저 상한의 2배를 넘겼으면 영영 끝나지 않는 것으로 보고 놓아준다 — 놓지 않으면 그 수집 서버는 다시는 pull 되지 않는다.
   const nowMs = Date.now(); const maxMs = pullCycleMaxMs();

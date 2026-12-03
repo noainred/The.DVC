@@ -159,8 +159,8 @@ export async function latestPowerByHostName() {
  */
 // v2.733(C2-02): unread·hostReadable 을 주면 읽지 못한 vCenter·호스트의 vCenter 추정 전력을 넣지 않는다(vcPowerSkipReason).
 //   주지 않으면 예전 그대로다(호출부가 스냅샷으로 판정 입력을 넘긴다 — store.js·routes/insights.js·overviewCards·fleetInventory).
-// v3.74.1 physicalOut(선택 — 객체를 넘기면 채운다): **물리 출처(iDRAC · OME · 원격)끼리만** 중복 제거한 '현재 전력' 대수
-//   { idrac, ome, remote } + 등록부의 활성 항목 수 { registeredIdrac, registeredOme(연결 수) }.
+// v3.74.1 physicalOut(선택 — 객체를 넘기면 채운다): **물리 출처(iDRAC · OME · 원격)끼리만** 중복 제거한 '현재 전력' 대수 { idrac, ome, remote }.
+//   (폴 대상 · 수집 서버 수는 여기서 세지 않는다 — 서비스 점검이 폴러 · puller 와 같은 판정 함수로 지금 등록부에서 센다.)
 //   vcenterFirst 목록에서는 ESXi 를 받치는 물리 서버가 vCenter 추정 항목에 밀려 빠지므로(아래 dedup) 반환 목록의 source 로 세면
 //   물리 대수가 줄어든다 — 그래서 같은 후보 · 같은 순서를 별도 추적기로 한 번 더 판정한다(물리만 부른 결과와 같다 · 추가 I/O 없음).
 //   반환 목록은 이 인자와 무관하게 예전과 같다(test/healthPowerRow3741.test.js 가 대조). 소비처: store.overlayIdracPower → 서비스 점검 '전력 수집' 행.
@@ -191,7 +191,7 @@ export async function allMeasuredPower({ hosts = [], vcenterFirst = false, unrea
   const mainTrack = dedupTracker();
   const phys = physicalOut && typeof physicalOut === 'object' ? physicalOut : null;
   const physTrack = phys ? dedupTracker() : null;
-  if (phys) Object.assign(phys, { idrac: 0, ome: 0, remote: 0, registeredIdrac: 0, registeredOme: 0 });
+  if (phys) Object.assign(phys, { idrac: 0, ome: 0, remote: 0 });
   // entry를 추가하되, 이미 집계된 서버면 건너뛴다(mainTrack).
   const tryAdd = (entry, serviceTag, hostNames) => {
     if (mainTrack(entry.serverId, serviceTag, hostNames)) out.push(entry);
@@ -211,9 +211,8 @@ export async function allMeasuredPower({ hosts = [], vcenterFirst = false, unrea
   // 물리 실측 소스(iDRAC 직접 + OME 장비 + 원격 수집기).
   const addPhysical = () => {
     for (const s of loadRegistry()) {
-      if (s.type === 'ome') { if (phys && s.enabled !== false) phys.registeredOme++; continue; }
+      if (s.type === 'ome') continue;
       if (s.enabled === false) continue; // 비활성 서버는 폴링 대상이 아니라 '현재 전력'에서 제외
-      if (phys) phys.registeredIdrac++;
       const sample = latest.get(s.id);
       if (!sample || sample.watts == null || !Number.isFinite(sample.watts)) continue;
       if (sample.ts && (nowTs - sample.ts) > POWER_STALE_MS) continue; // 오래된 샘플은 '현재'가 아님(무응답/장기 정지)
