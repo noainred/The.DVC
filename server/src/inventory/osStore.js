@@ -283,8 +283,9 @@ function readRegular(file, max = 0) {
   try {
     const st = fs.fstatSync(fd);
     if (!st.isFile()) {
-      const what = st.isDirectory() ? '폴더' : st.isFIFO() ? '이름 있는 파이프' : st.isCharacterDevice() ? '문자 장치' : st.isBlockDevice() ? '블록 장치' : st.isSocket() ? '소켓' : '알 수 없는 종류';
-      throw Object.assign(new Error(`${path.basename(file)} 이 일반 파일이 아닙니다(${what})`), { code: st.isDirectory() ? 'EISDIR' : 'ENOTREG' });
+      // 소켓은 여기 오지 않는다(열기가 ENXIO — 반증 13회차 F3)
+      const what = st.isDirectory() ? '폴더' : st.isFIFO() ? '이름 있는 파이프' : st.isCharacterDevice() ? '문자 장치' : st.isBlockDevice() ? '블록 장치' : '알 수 없는 종류';
+      throw Object.assign(new Error(`일반 파일이 아님: ${what}`), { code: st.isDirectory() ? 'EISDIR' : 'ENOTREG' });
     }
     if (!max) return fs.readFileSync(fd);
     const b = Buffer.alloc(max); const n = fs.readSync(fd, b, 0, max, 0);

@@ -1,6 +1,6 @@
 // v3.69 — 실제 설치 OS 3단계: 저장(os-inventory.db — inventory/osDb.js) · Tools 보고 기록기(osRecorder.js) · 게스트 조회 저장소의 DB 이전(osStore.js).
 import './_isolateConfig.js';   // 첫 import — 이 시험은 설정 폴더에 DB · JSON 을 쓴다
-import test from 'node:test';
+import test0 from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -35,11 +35,16 @@ function failJsonOpen(J, code, when = () => true) {
   fs.openSync = function (f, fl, ...a) { if (when() && String(f) === J && typeof fl === 'number' && !(fl & W)) { const e = new Error(`${code}(시험)`); e.code = code; throw e; } return open0.call(this, f, fl, ...a); };
   return () => { fs.openSync = open0; };
 }
+// 옆 파일 없음 판 — import 주소의 ?noside 로 가르고(환경 변수가 아니라 · 반증 13회차 F2) 시험 이름 앞에 표시한다(F1 — realOsStamp3761 과 같다).
+const NO_SIDE = new URL(import.meta.url).searchParams.has('noside');
+const test = NO_SIDE ? (name, ...a) => test0(`[옆 파일 없음] ${name}`, ...a) : test0;
 function fresh() {
   _resetOsRecorder(); osStore._resetOsStore(); _resetOsDb();
   for (const f of [DB_FILE(), `${DB_FILE()}-wal`, `${DB_FILE()}-shm`, path.join(config.configDir, 'os-inventory.json'), path.join(config.configDir, 'os-inventory.json.floor')]) { try { fs.rmSync(f, { recursive: true, force: true }); } catch { /* */ } }
+  // 깨진 JSON 보존본도 — 격리를 끈 한 프로세스 실행(원래 판 + 옆 파일 없음 판이 설정 폴더를 함께 쓴다)에서 앞 판의 보존본이 S14b 의 '하나' 를 깼다(반증 13회차 F2 뒤)
+  for (const f of fs.readdirSync(config.configDir)) if (f.startsWith('os-inventory.json.corrupt.')) fs.rmSync(path.join(config.configDir, f), { force: true });
   // 옆 파일 없음 판(realOs369NoSide.test.js — 반증 12회차 D1): 바닥 옆 파일 자리를 막아 그것이 가리던 장치를 혼자서도 시험한다
-  if (process.env.OS_TEST_NO_SIDE === '1') fs.mkdirSync(path.join(config.configDir, 'os-inventory.json.floor'), { recursive: true });
+  if (NO_SIDE) fs.mkdirSync(path.join(config.configDir, 'os-inventory.json.floor'), { recursive: true });
 }
 
 const R94 = L('Rocky Linux', '9.4', 'Rocky Linux 9.4 (Blue Onyx)', '5.14.0-427.42.1.el9_4.x86_64');

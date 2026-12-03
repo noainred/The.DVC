@@ -3,7 +3,7 @@
 //   새 레코드를 골라, 같은 밀리초에 쓴 실패 기록을 '이미 DB 에 있음' 으로 건너뛰었다(시계를 같은 ms 로 고정하면 20/20 재현).
 //   같은 판정이 엣지가 보낸 레코드(시도 시각은 예전 · 쓴 것은 지금)도 건너뛰었다 — JSON 모드에서 받은 것이 DB 가 돌아올 때 사라졌다.
 import './_isolateConfig.js';   // 첫 import — 이 시험은 설정 폴더에 DB · JSON 을 쓴다
-import test, { mock } from 'node:test';
+import test0, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -17,11 +17,16 @@ import * as osStore from '../src/inventory/osStore.js';
 
 const JSON_FILE = () => path.join(config.configDir, 'os-inventory.json');
 /**
- * 옆 파일 없음 판(반증 12회차 D1): `realOsStamp3761NoSide.test.js` 가 OS_TEST_NO_SIDE=1 로 이 파일 전체를 한 번 더 돈다 — fresh() 가 바닥 옆 파일 자리를 막는다(blockSide).
+ * 옆 파일 없음 판(반증 12회차 D1): `realOsStamp3761NoSide.test.js` 가 이 파일을 `?noside` 를 붙여 한 번 더 불러 전체를 다시 돈다 — fresh() 가 바닥 옆 파일 자리를 막는다(blockSide).
  *   옆 파일은 DB 를 열 때도 읽혀(V1) 다시 매기기 · 믿음 · 파일 레코드 바닥 · 삭제 표지 메타 바닥을 가렸다 — 옆 파일이 없는 기동(쓰기 실패 · 옆 파일 없이 복원한 JSON ·
  *   v3.76.0 이하가 쓴 파일 · 일반 파일이 아님)은 운영에서 생기므로 그 장치들을 혼자서도 시험한다. 옆 파일이 있어야 성립하는 시험(88 · 89 · 91 · 92 · 93)은 그 판에서 뺀다.
  */
-const NO_SIDE = process.env.OS_TEST_NO_SIDE === '1';
+// 판은 import 주소로 가른다(환경 변수가 아니라) — 격리를 끄고(--experimental-test-isolation=none) 한 프로세스로 돌려도 원래 판과 따로 평가되고 값이 새지 않는다(반증 13회차 F2).
+const NO_SIDE = new URL(import.meta.url).searchParams.has('noside');
+// 그 판의 시험은 이름 앞에 표시한다 — 실패가 원래 판 이름 · 위치로만 보이면 원래 파일만 다시 돌려 통과하고 '가끔 실패' 로 오판한다(반증 13회차 F1).
+const test = NO_SIDE ? (name, ...a) => test0(`[옆 파일 없음] ${name}`, ...a) : test0;
+// 격리를 끈 한 프로세스 실행에서 두 번째로 평가된 판인가 — 종료 저장(runExitFlush)은 프로세스에 한 번이라 그 판의 76 은 돌 수 없다(건너뛴다고 밝힌다)
+const SECOND_IN_PROCESS = (globalThis.__realOsStamp3761Inst = (globalThis.__realOsStamp3761Inst || 0) + 1) > 1;
 const SIDE_ONLY = { skip: NO_SIDE ? '옆 파일이 있어야 성립하는 시험(옆 파일 없음 판에서는 뺀다)' : false };
 const gvm = (vc, ref, guestOS = 'Red Hat Enterprise Linux 8 (64-bit)') => ({ id: `${vc}:${ref}`, name: ref, vcenterId: vc, host: 'esx1', cluster: 'c', guestOS, instanceUuid: '' });
 const RHEL94 = { os: 'Red Hat Enterprise Linux 9.4 (Plow)', osVersion: '9.4', family: 'RHEL', osId: 'rhel', kernel: '5.14.0-427' };
@@ -2403,7 +2408,7 @@ test('75 저장 실패가 이어지는 동안 새 결과가 잇달아 와도 —
   } finally { fs.renameSync = ren0; clock.reset(); unq(); endTimers(); }
 });
 
-test('76 저장 실패 동안 폴백 쓰기 간격(10초) 안에 종료하면 — 종료 직전 저장은 간격을 기다리지 않고 마지막 결과를 폴백 JSON 에 쓴다(R8 · S1 고침의 경계 · 이 파일에서 runExitFlush 는 이것 하나)', () => {
+test('76 저장 실패 동안 폴백 쓰기 간격(10초) 안에 종료하면 — 종료 직전 저장은 간격을 기다리지 않고 마지막 결과를 폴백 JSON 에 쓴다(R8 · S1 고침의 경계 · 이 파일에서 runExitFlush 는 이것 하나)', { skip: SECOND_IN_PROCESS ? '격리를 끈 한 프로세스 실행 — 종료 저장은 프로세스에 한 번이라 두 번째 판에서는 돌 수 없다' : false }, () => {
   mock.timers.enable({ apis: ['setTimeout'] });
   const unq = quietOn();
   try {
@@ -2860,7 +2865,7 @@ test('93 옆 파일 · JSON 자리에 FIFO 가 있어도 — JSON 모드 적재�
       if (target === 'json') {
         assert.equal(r.pend, true, 'JSON 자리의 FIFO 는 읽지 못한 원본 — 들여오기를 미루고 덮지 않는다');
         // 경고가 무엇이 그 자리에 있는지 말한다(ENOTREG 는 errno 가 아니다 — 반증 12회차 D2)
-        assert.match(String(c.stderr), /os-inventory\.json 를 읽지 못했습니다\(ENOTREG — os-inventory\.json 이 일반 파일이 아닙니다\(이름 있는 파이프\)\)/, `경고: ${String(c.stderr).slice(0, 300)}`);
+        assert.match(String(c.stderr), /os-inventory\.json 를 읽지 못했습니다\(ENOTREG — 일반 파일이 아님: 이름 있는 파이프\)/, `경고: ${String(c.stderr).slice(0, 300)}`);
       }
       assert.ok(fs.statSync(p).isFIFO(), `${target}: FIFO 를 덮었다`);
       fs.rmSync(p, { force: true });
