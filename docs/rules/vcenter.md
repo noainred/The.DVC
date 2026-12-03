@@ -634,6 +634,18 @@
       시험 틀은 효과의 정리 함수(cleanup)도 React 처럼 부른다(보류 목록 받기의 live 가드 — M6) · 보류 목록 쪽 받기 번호 시험(M7 H1 · M6 Mc) ·
       실제 api.js 오류 모양 시험 `holdStale3770.test.jsx`(fetch 만 바꿔 끼움 — 502 · 504 HTML · 500 · 끊김 · 시한 · 409 · 400 · 403 · 404 · 503).
       남긴 것(추정 · 범위 밖): 쓰기가 도는 중 다른 화면으로 갔다 돌아오면 새 화면 인스턴스에는 다시 받기 표시가 없다(새 인스턴스도 마운트 때 목록을 새로 받지만, 받기 전 그 사이에는 옛 판을 보일 수 있다 — 막으려면 인스턴스 사이 공유 상태가 필요하다).
+      **재반증 r3770j — 구조 재설계: 쓰기 결과 판정은 HTTP 상태 하나**(r3770h · r3770i 가 본문 모양으로 ‘안 바뀜’ 을 추측할 때마다 새 틈이 났다 — ‘부분 수정마다 새 결함이면 구조를 다시 설계’ 규칙):
+      r3770i 의 ‘ok:false + 사유 글자면 거절’ 은 사유 칸이 다른 거절 — **429 `{ error, retryAfterSec }` · 본문 파서 413 · 400 `{ ok:false, error }` · OTP 등록 403** — 을 ‘결과 모름’ 으로 읽어
+      **창을 닫고 적던 사유를 버렸다**(J1 — r3770i 가 만든 회귀). 또 api.js `sendJson` · `postJson` 은 JSON 이 아닌 400 · 409 를 `{}` 로 돌려줘 `requireChanged` 가 **‘보류했습니다’ 로 읽었다**(J4 — 156회차부터 · 앞단이 HTML 오류를 줄 때).
+      이제 쓰기는 상태를 버리지 않는 **`api.js sendJsonStatus`**(`{ status, data }` · JSON 이 아니면 data null · 던지는 것은 답 없음 · 401 뿐)로 보내고, 판정은 **`snapText.holdOutcome(status, data)` 하나**:
+      `ok`(2xx + ok:true) · `changed`(409 + hold-changed) · `gone`(404 — 아무것도 바꾸지 않았지만 목록이 옛것) · `refused`(그 밖의 4xx · 2xx + ok:false · 503 + holdsUnreadable — 서버 · 앞단이 받지 않았다) ·
+      `unknown`(5xx · 앞단 502 · 504 · JSON 이 아닌 2xx · 답 없음). `holdWrite(call)` 이 성공이 아니면 `holdOutcome` · `status` · `body` 를 단 오류를 던지고(글은 한글 reason · error 가 먼저 — 영문 코드는
+      ‘권한이 없습니다(HTTP 403 · forbidden)’ 처럼 괄호에 · 답 없음은 ‘응답을 받지 못했습니다(원문)’ · 401 은 refused), `holdFailNote(e, { release })` 가 글 · 확인 필요(unknown) · 다시 받기(changed · gone · unknown)를
+      정한다 — VM 줄 창 · 보류 탭 연장 창 · 고른 것 풀기가 모두 이것 하나(`holdRefused` 는 걷었다). 받지 않은 거절은 **창 · 입력을 남기고 다시 받지 않는다** · 풀기 404 는 다시 받고 고른 것을 비운다(J3).
+      창에서 0일(풀기)을 고른 결과는 ‘풀기’ 로 말하고(J2 — 접힌 표시 ‘보류 풀기 실패 · 확인 필요’ · `holdChip`), 결과 모름 표시는 노랑(`.snp-tg.a` · `holdChipCls`). 고른 것 풀기 결과(키 ‘*’)는 글 줄로만 보여 unsure · release 칸을 싣지 않는다.
+      runHold 의 겹친 누름 거절은 `holdOutcome: 'busy'`(보내지 않았다 — 다시 받지 않는다 · 부르는 쪽은 hold-busy 를 먼저 본다).
+      시험: 시험 틀은 `sendJsonStatus` 를 흉내 내 본문 · HttpError 모양을 상태로 바꾼다 · r3770j 화면 재현(J1 VM 줄 · 연장 · J2 VM 줄 · 연장 · J3 · J4) · `holdOutcome` 표 · 실제 api.js 시험(`holdStale3770.test.jsx` — HTML 400 · 409 · 200 · 502 · 504 · 500 · 503 · 끊김 · 시한 · 409 · 404 · 400 · 403 · OTP · 413 · 429 · 401).
+      남긴 것: api.js 의 `sendJson` · `postJson` 이 JSON 이 아닌 400 · 409 를 `{}` 로 돌려주는 것(J4 의 뿌리)은 **보류 길만** 고쳤다 — 같은 함수를 쓰는 다른 화면의 `requireChanged` 길은 그대로다(별건 — 다음 점검의 첫 후보).
     **화면 폭(3~6차 실측)**: 표 안의 보류 창(`.snp-hold`) · 실패 사유(`.snp-rownote`)는 **모든 폭에서** 왼쪽 고정 + 폭 = **표 상자 기준**(`div:has(> table.snp-tbl)` 에 container-type · `100cqw - 52px` · vw 는 대체값) —
     720px 아래만이면 1280 · 1024(표가 상자 안에서 밀리는 폭)에서 상자 밖, vw 어림은 세로 스크롤 막대(15px)만큼 넘쳤다. 본표 최소 폭 1,100(161회차의 1,122 는 막대가 없을 때 — 막대가 있으면 1440 상자 1,107).
     회귀 `server/test/rebut3770.test.js` · `web/src/views/tools/snapshots/rebut3770.test.jsx`.
