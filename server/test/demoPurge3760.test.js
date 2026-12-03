@@ -884,4 +884,13 @@ test('⑪ 7차 Y3 · Y2 — 데모 기록은 실제 자료를 바꾸지 않고 �
   assert.ok(out.b && typeof out.b.error === 'string', `정기 보고 못 엶 = 오류 ${JSON.stringify(out.b)}`);
   assert.equal(out.n, out.max, `정리는 상한(${out.max})만큼만 돈다 — 못 엶이 상한을 풀지 않는다`);
   assert.ok(/오류/.test(out.notes?.snapHist || '') && /오류/.test(out.notes?.periodic || ''), `'지우지 않은 것' 에 오류로 남는다 ${JSON.stringify(out.notes)}`);
+  // 대조 — 정기 보고가 회차를 만드는 중(곧 풀리는 일시 상태)만 '나중에'(null): 그때는 정리가 한 번 더 본다
+  const svc = await import('../src/periodic/service.js');
+  const gen1 = svc.generateRun({ kind: 'daily', preview: true, now: NOW });   // 미리보기 — 보관 · 전달 없음 · 바쁨 표지는 첫 await 전에 선다
+  const busyR = await svc.purgeDemoRuns();
+  const g = await gen1;
+  assert.equal(g.ok, true, JSON.stringify(g).slice(0, 200));
+  assert.equal(busyR, null, '만드는 중 — 나중에(null)');
+  const idleR = await svc.purgeDemoRuns();
+  assert.ok(Number.isFinite(idleR), `바쁘지 않으면 지운 수 ${JSON.stringify(idleR)}`);
 });
