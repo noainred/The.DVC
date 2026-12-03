@@ -1985,3 +1985,24 @@ test('61 저장이 잇달아 실패하면 다시 시도 간격을 10 · 20 · 40
     fail = false; clock.adv(20_000);
   } finally { clock.reset(); unq(); endTimers(); }
 });
+
+test('62 기동 들여오기가 실패해 얹은 뒤 디스크 가득이 이어져도 — 저장 시도는 늘린 간격(2 · 12 · 32 · 72 · 152 · 232초)대로만: 내보내기 타이머(30초)가 저장을 다시 하지 않는다(R7)', () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const unq = quietOn();
+  try {
+    aheadBase({ k1: ROCKY('9.4') });
+    osDb().db.exec(BOOM);
+    const base = clock.off;
+    osStore.getOsResults();                                                  // 얹음 — 저장 2초 · 내보내기 30초 뒤
+    assert.equal(osStore.getScanInfo('vc-a:k1')?.os, ROCKY('9.4').os);
+    const x = osDb(); const up0 = x.st.guestUpsert; const at = [];
+    x.st.guestUpsert = { run: (...a) => { if (!at.length || at[at.length - 1] !== clock.off - base) at.push(clock.off - base); return up0.run(...a); } };
+    for (let i = 0; i < 240; i++) clock.adv(1_000);
+    assert.deepEqual(at, [2_000, 12_000, 32_000, 72_000, 152_000, 232_000], `저장 시도 시각(기동 뒤 ms): ${at}`);
+    osDb().db.exec('DROP TRIGGER boom');
+    clock.adv(80_000);
+    assert.equal(rowOf('vc-a:k1')?.os, ROCKY('9.4').os, '디스크가 풀린 뒤 얹은 것을 저장하지 않았다');
+    clock.adv(30_000);
+    assert.equal(osStore.osStoreStatus().lastError || '', '', '저장이 성공한 뒤에도 오류가 남았다');
+  } finally { clock.reset(); unq(); endTimers(); }
+});

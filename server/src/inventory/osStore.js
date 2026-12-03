@@ -339,7 +339,8 @@ function exportJson() {
   if (et) { clearTimeout(et); et = null; }
   if (mode !== 'db' || !map) return;
   // 쌓인 저장을 먼저 쓴다 — 조회가 이어져도 내보내기가 미뤄지지 않게(5축 2회차 N8). 그래도 남으면(저장 실패) 기다린다(내보내기 시각이 그것을 '이미 DB 에 있음' 으로 만들지 않게).
-  if (dirty.size || removed.size || pendingChanges.length) flushNow();
+  //   저장이 실패해 다시 시도를 기다리는 중이면 그 간격을 따른다(R7 persistFails — 이 타이머가 30초마다 저장을 다시 해 간격을 늘린 뜻이 없어지지 않게).
+  if ((dirty.size || removed.size || pendingChanges.length) && !(persistFails && wt)) flushNow();
   if (et) { clearTimeout(et); et = null; }
   if (dirty.size || removed.size) { exportSoon(); return; }
   const x = osDb();
