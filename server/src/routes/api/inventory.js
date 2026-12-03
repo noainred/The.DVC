@@ -464,8 +464,10 @@ api.get('/vms', invVms, (req, res) => {
   if (!sp.ok) return res.status(400).json({ ok: false, error: 'bad-facet', reason: 'bad-facet', field: sp.field });
   const useSig = !!(sp.signal || sp.want);
   const sig = useSig ? vmSignalCtx() : { ctx: null, rev: '' };
-  // 재반증 r3770s G1: 판정 개정은 세대 조각(genKey)에 — 신호를 안 쓰는 요청도 같은 조각을 준다(조각이 다르면 두 꼴의 요청이 서로의 칸을 세대 축출로 지운다)
-  const jrev = useSig ? sig.rev : vmHygieneJudgeRev();
+  // 재반증 r3770s G1 · r3770t E1: 판정 개정은 세대 조각(genKey)에 — 신호를 쓰는 요청만 판정에 기대므로 캐시 이름을 나눈다('inv:vms-sig').
+  //   한 이름에 두면 조각이 다른 두 꼴이 서로의 칸을 세대 축출로 지우고(r3770s), 같은 조각을 주면 판정과 무관한 신호 없는 요청이
+  //   보류를 쓸 때마다 다시 계산하며 보류 파일 stat · 설정 로드에 묶인다(r3770t — VM 5,850대 11~16ms). 이름이 다르면 칸 묶음도 따로다(snapCache).
+  const memoName = useSig ? 'inv:vms-sig' : 'inv:vms';
   const paged = isPagedRequest(req.query);
   if (paged) {
     const snapNow = store.get();
@@ -474,7 +476,7 @@ api.get('/vms', invVms, (req, res) => {
     if (!chk.ok) return res.status(chk.status).json({ ok: false, error: chk.code, reason: chk.code, ...(chk.why ? { why: chk.why } : {}) });
   }
   const wantDist = req.query.dist === '1' || req.query.dist === 'true';
-  return memoJson(req, res, 'inv:vms', (snap) => {
+  return memoJson(req, res, memoName, (snap) => {
   const q = req.query;
   // 페이지 순회는 vmPaging 이 전순서(정렬 값 → VM id)로 정렬한다 — 예전 정렬(동률은 스냅샷 순서)은 경계에서 누락·중복이 난다.
   const matched = matchVmsFacet(snap, q, req.user, sel, { sort: q.sortBy && !paged ? (arr) => sortBy(arr, q.sortBy, q.order) : null, signal: sp.signal, ctx: sig.ctx });
@@ -506,7 +508,7 @@ api.get('/vms', invVms, (req, res) => {
   const items = list.slice(0, limit);
   // 예전 응답에는 이어 받는 방법이 없다(nextCursor:null) — 나머지는 paged=1 로 다시 요청한다.
   return { total: list.length, items: withSig(items), totals, returned: items.length, hasMore: list.length > items.length, nextCursor: null, snapshotAt, ...extra };
-}, { genKey: `h${jrev}`, extraKey: `${scopeKey(req.user, store.get())}|${vcenterPickKey(req.query, store.get())}|mac${isAdminReq(req) ? 'a' : 'h'}` });
+}, { genKey: useSig ? `h${sig.rev}` : '', extraKey: `${scopeKey(req.user, store.get())}|${vcenterPickKey(req.query, store.get())}|mac${isAdminReq(req) ? 'a' : 'h'}` });
 });
 
 // v2.909(가상화 서버 허브 · 시안 ③): 법인(vCenter)별 VM 집계. /vms 와 같은 범위·필터(matchVms — 패널·GPU·신호 선택은 빼고).

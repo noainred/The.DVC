@@ -154,6 +154,15 @@ export function vmHygieneJudgeRev(s) {
   return `${o?.rev ?? '-'}.h${o?.holdsGen ?? holdsGeneration()}`;
 }
 
+/**
+ * 설정 개정만(보류 세대 없이) — 보류와 무관한 응답(스냅샷 작성자 목록 — creatorExclude 만 쓴다)의 캐시 세대 조각.
+ *   재반증 r3770t R1: 설정 rev 를 extraKey 끝 조각에 넣어 같은 스냅샷 세대에서 설정을 저장할 때마다 옛 칸이 세대가 바뀔 때까지 남았다(perf-db.md genKey 규칙).
+ *   못 받으면 '-'(그때 계산도 빈 제외 목록 — 열쇠가 계산보다 새 판이 되지 않는다).
+ */
+export function vmHygieneSettingsRev() {
+  try { return loadVmHygieneSettings()?.rev ?? '-'; } catch { return '-'; }
+}
+
 export function saveVmHygieneSettings(body, user) {
   const cur = loadVmHygieneSettings();
   if (cur.unreadable) throw new Error('VM 구성 점검 설정 파일을 읽지 못해 저장하지 않습니다 — 파일을 확인한 뒤 다시 저장하세요(읽지 못한 값 위에 덮어쓰지 않습니다)');

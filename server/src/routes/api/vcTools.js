@@ -17,7 +17,7 @@ import { vmToolsDistribution, TOOLS_IDS_MAX } from '../../inventory/vmToolsDist.
 import { snapshotToolView, readableVcenterIds, holdRows } from '../../snaphist/view.js';
 import { historyStatus, historySeries, goneList, vmHistory, dayAgo, clampDays } from '../../snaphist/history.js';
 import { snapHistGeneration } from '../../snaphist/db.js';
-import { loadVmHygieneSettings, vmHygieneJudgeRev } from '../../vmhygiene/settings.js';
+import { loadVmHygieneSettings, vmHygieneJudgeRev, vmHygieneSettingsRev } from '../../vmhygiene/settings.js';
 import { loadVcenterConfig } from '../../config.js';
 import { numOrNull } from '../../util/numOrNull.js';
 import { memoJson, scopeKey, vcenterPickOf, vcenterPickKey } from './shared.js';
@@ -247,7 +247,7 @@ api.get('/tools/snapshots/creators', requirePerm('tools'), (req, res) => memoJso
   for (const [k, c] of Object.entries(r.byVm)) byVm[k] = { user: admin ? c.user : null, ts: c.ts };
   // 153회차: coveredFrom — 이벤트 DB 가 31일을 다 덮지 못한 vCenter('partial')의 '빠짐없이 가진 가장 이른 시각'(모르면 null)
   return { ok: true, byVm, vcenters: r.vcenters, coveredFrom: r.coveredFrom, ambiguous: r.ambiguous, listed: r.listed, excludeCount: exclude.length, ...(admin ? {} : { userMasked: Object.keys(byVm).length > 0 }), windowDays: 31 };
-}, { extraKey: `${scopeKey(req.user, store.get())}|${vcenterPickKey(req.query, store.get())}|${isAdminDetailUser(req.user) ? 'a' : 'u'}|s${loadVmHygieneSettings().rev}`, ttlMs: 300_000 }));
+}, { genKey: `s${vmHygieneSettingsRev()}`, extraKey: `${scopeKey(req.user, store.get())}|${vcenterPickKey(req.query, store.get())}|${isAdminDetailUser(req.user) ? 'a' : 'u'}`, ttlMs: 300_000 }));
 
 // v3.28.0 스냅샷 보류(기한 있는 예외 — vmhygiene/holds.js). 조회는 범위 안 보류만 · 건 계정은 관리자 판본만.
 //   쓰기는 관리자(requireRole) · 조회 범위 밖 vCenter 는 404 → 쓰기 범위 밖은 403(server/CLAUDE.md writeVcenters 규약) · 감사 기록.

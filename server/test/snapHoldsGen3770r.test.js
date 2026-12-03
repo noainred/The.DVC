@@ -29,6 +29,7 @@ const { setHold, loadHolds, HOLDS_FILE_NAME, _resetHoldsForTest, holdsGeneration
 const { _resetVmHygieneSettings, loadVmHygieneSettings, saveVmHygieneSettings, vmHygieneJudgeRev } = await import('../src/vmhygiene/settings.js');
 const { READ_RETRY_MS, _setJsonFileLoadClockForTest } = await import('../src/util/jsonFileRead.js');
 const { _snapCacheStats, snapCacheClear } = await import('../src/util/snapCache.js');
+const { stripComments } = await import('./_stripComments.js');
 
 let gen = 0;
 const snapOf = () => ({
@@ -61,7 +62,7 @@ function send(user, method, url, body, extraHeaders = {}) {
     const data = body === undefined ? undefined : JSON.stringify(body);
     const req = http.request({ host: '127.0.0.1', port: PORT, path: url, method, headers: { ...(user ? { 'x-u': user } : {}), ...extraHeaders, ...(data ? { 'content-type': 'application/json', 'content-length': Buffer.byteLength(data) } : {}) } }, (res) => {
       let t = ''; res.setEncoding('utf8'); res.on('data', (c) => { t += c; });
-      res.on('end', () => { let j = null; try { j = JSON.parse(t); } catch { /* */ } resolve({ status: res.statusCode, body: j }); });
+      res.on('end', () => { let j = null; try { j = JSON.parse(t); } catch { /* */ } resolve({ status: res.statusCode, body: j, etag: res.headers.etag ?? null }); });
     });
     req.setTimeout(20_000, () => req.destroy(new Error('timeout')));
     req.on('error', reject);
@@ -256,7 +257,7 @@ test('C1 단조 시계: 기본 시계는 performance.now — 벽시계(Date.now)
 const JUDGED = {
   'tools-snapshots': '/api/tools/snapshots',
   'vm-hygiene': '/api/tools/vm-hygiene',
-  'inv:vms': '/api/vms?signals=1',
+  'inv:vms-sig': '/api/vms?signals=1',
   'inv:vms-byvc': '/api/vms/by-vcenter',
   'inv:vms-insight': '/api/vms/insight',
   'platform:summary': '/api/platform/summary',
@@ -288,19 +289,78 @@ test('G1 고침(재반증 r3770s): 판정 개정은 응답 캐시 열쇠의 세�
   } finally { _setHoldsRacyMsForTest(); try { saveVmHygieneSettings({ snapAgeDays: 7 }, 'kim'); } catch { /* */ } clear(); }
 });
 
-test('G1 고침: VM 목록(/api/vms)은 신호를 쓰는 요청과 안 쓰는 요청이 같은 세대 조각 — 번갈아 받아도 서로의 칸을 세대 축출로 지우지 않는다', async () => {
+test('VM 목록(/api/vms) 캐시 이름을 나눔(재반증 r3770t E1): 신호 요청은 inv:vms-sig(판정 개정 조각) · 신호 없는 요청은 inv:vms(조각 없음) — 번갈아 받아도 서로 지우지 않고, 보류를 써도 신호 없는 칸은 그대로(보류 파일 stat · 읽기 0)', async () => {
   clear(); _setHoldsRacyMsForTest(0); snapCacheClear();
   try {
     store.snapshot = snapOf();
+    let plain0 = null;
     for (let i = 0; i < 3; i++) {
-      assert.equal((await send('fadm', 'GET', '/api/vms')).status, 200);
+      const a = await send('fadm', 'GET', '/api/vms');
+      assert.equal(a.status, 200); assert.ok(a.etag); plain0 ??= a.etag; assert.equal(a.etag, plain0, '신호 없는 칸은 번갈아 받아도 같은 열쇠');
       assert.equal((await send('fadm', 'GET', '/api/vms?signals=1')).status, 200);
     }
-    assert.deepEqual(_snapCacheStats('inv:vms'), { entries: 2, generations: 1 }, '두 꼴이 한 세대에 함께 있다');
+    assert.deepEqual(_snapCacheStats('inv:vms'), { entries: 1, generations: 1 }, '신호 없는 칸 하나');
+    assert.deepEqual(_snapCacheStats('inv:vms-sig'), { entries: 1, generations: 1 }, '신호 칸 하나 — 두 꼴이 서로를 축출하지 않는다');
+    const sig0 = (await send('fadm', 'GET', '/api/vms?signals=1')).etag;
     holdA();
-    assert.equal((await send('fadm', 'GET', '/api/vms')).status, 200);
-    assert.deepEqual(_snapCacheStats('inv:vms'), { entries: 1, generations: 1 }, '보류를 쓰면 신호 없는 칸도 새 세대로(한 번 다시 계산 — 옛 칸을 남기지 않는다)');
-  } finally { _setHoldsRacyMsForTest(); clear(); }
+    zero();
+    const plain1 = await send('fadm', 'GET', '/api/vms');
+    assert.deepEqual({ ...cnt }, { stat: 0, read: 0 }, '신호 없는 요청은 보류 파일을 보지 않는다(예전에는 요청마다 stat · 막 바뀐 창 안 읽기)');
+    assert.equal(plain1.etag, plain0, '보류를 써도 신호 없는 칸은 같은 열쇠 — 다시 계산하지 않는다(판정과 무관)');
+    const sig1 = await send('fadm', 'GET', '/api/vms?signals=1');
+    assert.notEqual(sig1.etag, sig0, '신호 칸은 새 판정 개정');
+    assert.deepEqual(_snapCacheStats('inv:vms'), { entries: 1, generations: 1 });
+    assert.deepEqual(_snapCacheStats('inv:vms-sig'), { entries: 1, generations: 1 }, '옛 판 신호 칸은 세대 축출');
+  } finally { _setHoldsRacyMsForTest(); clear(); snapCacheClear(); }
+});
+
+test('스냅샷 작성자 목록(/api/tools/snapshots/creators — 재반증 r3770t R1): 설정 개정은 세대 조각 — 같은 스냅샷 세대에서 설정을 5번 저장해도 지금 판 한 칸(예전 6칸) · 보류 쓰기는 열쇠와 무관', async () => {
+  clear(); _setHoldsRacyMsForTest(0); snapCacheClear();
+  const U = '/api/tools/snapshots/creators';
+  try {
+    store.snapshot = snapOf();
+    const r0 = await send('fadm', 'GET', U);
+    assert.equal(r0.status, 200, JSON.stringify(r0.body)?.slice(0, 200));
+    for (let i = 0; i < 5; i++) { saveVmHygieneSettings({ snapAgeDays: 10 + i }, 'kim'); assert.equal((await send('fadm', 'GET', U)).status, 200); }
+    assert.deepEqual(_snapCacheStats('tools-snapshots-creators'), { entries: 1, generations: 1 }, '설정 저장마다 옛 칸이 남았다');
+    const e0 = (await send('fadm', 'GET', U)).etag;
+    for (let i = 0; i < 3; i++) { holdA(); assert.equal((await send('fadm', 'GET', U)).etag, e0, '보류를 써도 같은 열쇠(보류 세대를 넣지 않는다)'); }
+    saveVmHygieneSettings({ creatorExclude: ['svc-backup'] }, 'kim');
+    const r1 = await send('fadm', 'GET', U);
+    assert.notEqual(r1.etag, e0, '제외 목록을 바꾸면 곧바로 새 칸');
+    assert.equal(r1.body.excludeCount, 1);
+    assert.deepEqual(_snapCacheStats('tools-snapshots-creators'), { entries: 1, generations: 1 });
+  } finally { _setHoldsRacyMsForTest(); try { saveVmHygieneSettings({ snapAgeDays: 7, creatorExclude: [] }, 'kim'); } catch { /* */ } clear(); snapCacheClear(); }
+});
+
+test('VM 분석(/api/vms/insight) · 플랫폼 요약(/api/platform/summary — 재반증 r3770t R2): 보류를 걸면 곧바로 새 판정 · 풀면 처음 판정(열쇠에서 판정 개정을 통째로 빼도 예전 시험은 잡지 못했다)', async () => {
+  clear(); _setHoldsRacyMsForTest(0); snapCacheClear();
+  const U = ['/api/vms/insight', '/api/platform/summary'];
+  const bodies = async () => Promise.all(U.map(async (u) => { const r = await send('fadm', 'GET', u); assert.equal(r.status, 200, u); const { generatedAt: _g, ...b } = r.body; return JSON.stringify(b); }));
+  try {
+    store.snapshot = snapOf();
+    const before = await bodies();                                           // erp-app-02 는 스냅샷 10일(기준 7일) — ‘오래된 스냅샷’
+    holdA();                                                                 // 같은 스냅샷 세대 · TTL 30초 안
+    const held = await bodies();
+    assert.equal(setHold({ vcenterId: 'vc-1', vmId: 'vc-1:a', days: 0 }, 'kim').ok, true);
+    const released = await bodies();
+    for (let i = 0; i < U.length; i++) {
+      assert.notEqual(held[i], before[i], `${U[i]}: 보류를 건 뒤 곧바로 새 판정`);
+      assert.equal(released[i], before[i], `${U[i]}: 풀면 처음 판정`);
+    }
+  } finally { _setHoldsRacyMsForTest(); clear(); snapCacheClear(); }
+});
+
+test('소스 계약(재반증 r3770s G1 · r3770t R1): 판정 개정 · 설정 개정 · 보류 세대는 응답 캐시 열쇠의 끝 조각(extraKey)에 두지 않는다 — 세대 조각(genKey · 공개 API 첫 조각)에만', () => {
+  const SRC = path.join(path.dirname(new URL(import.meta.url).pathname), '../src');
+  const read = (f) => stripComments(fs.readFileSync(path.join(SRC, f), 'utf8'));
+  for (const f of ['routes/api/inventory.js', 'routes/api/vcTools.js', 'routes/api/vmHygiene.js']) {
+    const keys = read(f).match(/extraKey:\s*`[^`]*`/g) || [];
+    assert.ok(keys.length > 0, f);
+    for (const k of keys) assert.doesNotMatch(k, /vmHygieneJudgeRev|vmHygieneSettingsRev|loadVmHygieneSettings|holdsGeneration|sig\.rev|jrev/, `${f}: ${k}`);
+  }
+  const pub = read('routes/publicApiRows.js');
+  assert.match(pub, /const key = `\$\{snap\?\.generatedAt \?\? ''\}\.j\$\{vmHygieneJudgeRev\(\)\}\|/, '공개 API 는 첫 조각');
 });
 
 test('공개 API 스냅샷 행(/api/v1/compliance/snapshots): 보류를 걸고 풀거나 기준 설정을 바꾸면 곧바로 새 판정 — 예전에는 20초 메모가 옛 판정을 냈다', async () => {
