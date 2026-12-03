@@ -738,6 +738,8 @@ C2(parent 를 못 읽은 VM 도 '위치 없음' 으로 단정 → 모름) · C3(
 - 1 저장 뒤 재조회 실패 경고가 그 뒤 다시 읽기에 성공해도 카드 안에 남음 → 화면을 다시 읽으면(`loadedAt`) 내린다.
 - 2 `tagVms` 가 상시 폴링 응답(`/vcenters` 60초 · `/overview` 15초 — 롤업 sites)에 실림(원문 +13.6% · gzip +31%) → 롤업 sites 에서 뺀다(판정용 원본은 그대로).
   같은 응답의 나머지 `tagInv`(약 83% · 웹은 읽지 않음)는 원래부터 있던 별건 — 이번에 손대지 않았다.
+  → **정정(v3.74.0 에서 고침)**: 롤업 sites 에서 `tagInv` 를 통째로 뺐다(소비처 0건 전수 확인 · 원본 `snap.vcenters[].tagInv` 는 그대로). 목 20 vCenter 실측
+  `/vcenters` 476,434B → 79,350B(gzip 64,608B → 6,253B) · `/overview` 481,614B → 84,503B. 회귀 `server/test/rollupSitesTagInv3740.test.js` · 규칙 `docs/rules/perf-db.md` '롤업 O(N)'.
 - 3 `tagVms` 상한(50,000)에서 잘리면 뒤쪽 VM 이 '그 뒤에 생김' 으로 굳음 → `tagVmsTruncated` 이면 목록에 없는 VM 은 모름(null).
 - 문서로 남길 것: 엣지가 구버전(`tagVms` 를 보내지 않음)인 동안 그 엣지가 맡은 vCenter 는 D9 이전 동작(빈 태그 = 읽었고 없음) · REST 폴백 주기는 원래부터 전 VM 태그 확인 안 됨.
 

@@ -100,6 +100,16 @@ export function registryLoadError() {
   return loadErr.get();
 }
 
+/**
+ * v3.74.1: iDRAC 폴러가 실제로 폴링하는 등록 항목인가(iDRAC 서버 · OME 연결 공통) — 활성 · 주소 · 계정 · 비밀번호 있음 · mock 데모 잔존 아님.
+ *   폴러(idrac/poller.js)와 서비스 점검 '전력 수집' 행(폴 대상이 있는데 값이 없으면 주의)이 같은 함수를 쓴다 — 폴러가 건너뛰는 항목을
+ *   '출처' 로 세면 그 행이 영영 '주의' 였다(반증 3회차 R4). 건너뛰는 이유 문구는 폴러의 skipReason 이 말한다.
+ * @param {object} s 등록 항목
+ */
+export function isIdracPollTarget(s) {
+  return !!s && typeof s === 'object' && s.enabled !== false && !!s.host && !!s.username && !!s.password && !String(s.id).startsWith('mock-');
+}
+
 // 결정(78 남긴 것 ①): parse 실패(형식 · 복호 포함 — 예전 try 블록과 같은 범위)만 손상이다.
 const parseServers = (text) => { const parsed = JSON.parse(text); return openSecretsDeep(Array.isArray(parsed?.servers) ? parsed.servers : []); }; // 캐시는 평문 보관(v2.296) — 소비 코드 무변경
 const WHAT = 'iDRAC 등록부(idrac.json)';

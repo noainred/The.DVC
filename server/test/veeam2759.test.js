@@ -126,12 +126,17 @@ test('v2.759.1 핫픽스 — 실제 로그 DB(SQLite) 백필은 워커가 읽고
     if (rows.length === 20_000) { await logs.insertManyAsync(rows); rows = []; }
   }
   const before = { ...D._backfillStats };
-  let maxLag = 0; let last = performance.now();
-  const iv = setInterval(() => { const t = performance.now(); maxLag = Math.max(maxLag, t - last - 10); last = t; }, 10);
+  const gaps = []; let last = performance.now();
+  const iv = setInterval(() => { const t = performance.now(); gaps.push(t - last - 10); last = t; }, 10);
   try { await D.backfillSnap({ logsDb: logs, vcenterIds: [VC3], now: NOW }); } finally { clearInterval(iv); }
   assert.ok(D._backfillStats.worker - before.worker >= 8, '워커 경로로 읽었다');
   assert.equal(D._backfillStats.inline, before.inline, '주 스레드 검색은 없다');
   const db = await D.getSnapDb();
   assert.equal(db.rowsFor(VC3, 0, 1e6).length, 2000, '스냅샷 행 전부(1%)');
-  assert.ok(maxLag < 250, `백필 중 이벤트 루프 최대 지연 ${Math.round(maxLag)}ms(주 스레드는 넣기만)`);
+  // 17회차(2026-12-03 — main CI 가 이 단언 하나로 실패 · 최대 262ms, 같은 코드 로컬 1~13ms · 부하 속에서도): 벽시계 **최대** 지연은 CI 의 한 번 튄 값
+  //   (병렬 시험 속 스케줄 · GC 추정)에 깨졌다. 그리고 이 단언은 회귀를 가르지 못한다 — 주 스레드 읽기로 되돌린 판(조각 queryAsync · 동기 query)도 로컬 최대 13~27ms 였다
+  //   (하루 창 검색이 색인을 타 빠르다). 회귀를 잡는 것은 위의 경로 단언(워커 · 주 스레드 검색 0)이다. 코드가 만드는 막힘은 **하루 창마다 되풀이**되므로
+  //   한 번 튄 값을 빼고 **두 번째로 큰 지연**을 본다(사본 변이: 하루마다 주 스레드 300ms 바쁜 대기 → 상위 300 · 300 · 300ms 로 실패 · 한 번만 300ms → 통과 · 주 스레드 읽기로 되돌림 → 경로 단언이 실패).
+  gaps.sort((x, y) => y - x);
+  assert.ok((gaps[1] ?? 0) < 250, `백필 중 이벤트 루프 지연이 두 번 이상 250ms 를 넘었다(상위 ${gaps.slice(0, 3).map(Math.round).join(' · ')}ms — 주 스레드는 넣기만)`);
 });
