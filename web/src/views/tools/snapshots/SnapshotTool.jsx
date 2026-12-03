@@ -91,8 +91,9 @@ export default function SnapshotTool({ scope = '', initial = null, initialHist =
   const holdRun = useRef({ id: 0, cur: 0, owner: null });   // 같은 틱 안의 두 번 누름도 막는다(상태는 다음 그리기에야 바뀐다)
   // r3770g G1 · r3770h H1 · H2: 보류 쓰기가 끝난 키는 그 판을 읽는 목록을 새로 받을 때까지 그 VM 의 보류 창 · 연장 · 풀기를 열지 않는다(snapText.holdResyncMark — 받기 번호로)
   const [resync, setResync] = useState({});
-  const hgen = useRef(0);
-  const recheck = useRef(false);   // r3770n N1: 지금 보류 목록 받기가 ‘못 읽음 다시 확인’(hre)으로 시작했는가   // 보류 목록 받기 번호(스냅샷 목록은 seq)
+  const hgen = useRef(0);   // 보류 목록 받기 번호(스냅샷 목록은 seq)
+  // r3770o O1: 마지막으로 화면에 넣은 보류 목록이 ‘못 읽음’ 이었는가 — 풀림은 어느 받기가 봤든 이 값의 전이(못 읽음 → 읽힘)로 안다
+  const holdsUnread = useRef(false);
   const [holds, setHolds] = useState(initialHolds);   // v3.35.0 보류 목록(GET /tools/snapshots/holds — 가벼운 조회라 들어올 때 · 바꾼 뒤 한 번)
   const [hre, setHre] = useState(0);                 // r3770m M1: 보류 파일을 못 읽는 동안 보류 목록만 다시 확인하는 번호(스냅샷 목록 · 이력은 다시 받지 않는다)
   const seq = useRef(0);
@@ -126,19 +127,20 @@ export default function SnapshotTool({ scope = '', initial = null, initialHist =
   // v3.35.0 보류 목록 — 들어올 때 · 다시 받기 · 보류를 바꾼 뒤 한 번(늦게 온 이전 응답은 버린다). 실패하면 탭에 ‘—’.
   //   r3770m M1: 서버가 보류 파일을 못 읽었다고 하면(unreadable — 보류 단추 · 창이 잠긴다) 보류 목록만 HOLD_RECHECK_MS 뒤 다시 확인한다 — 서버는 파일을 다시 읽는데
   //   화면이 다시 받지 않아 잠금이 스스로 풀리지 않았다. 읽히면(또는 받기가 실패하면) 멈춘다 · 다른 받기가 먼저 돌면 정리 함수가 시계를 지운다.
+  //   r3770n N1 · r3770o O1: 못 읽음 → 읽힘을 보면(다시 확인 · ‘다시 받기’ · 범위 바꿈 — 어느 받기든) VM 줄의 보류 표시 · 판(x.hold)은 못 읽던 때 받은 스냅샷 목록이다
+  //   (못 읽는 채 서버가 다시 시작하면 보류가 모두 빠져 있다 · 같은 ‘다시 받기’ 의 스냅샷 목록도 풀림 전에 처리됐을 수 있다). 그 목록을 한 번 새로 받고(tick — 전이 한 번에 한 번)
+  //   받을 때까지 VM 줄 보류를 잠근다(holdDataWaits — 지금 번호보다 뒤에 시작한 받기가 오면 풀린다). 전에는 ‘다시 확인으로 시작한 받기’ 표지로만 알아봐 다른 길이 빠졌다(O1).
   useEffect(() => {
     let live = true;
     let again = null;
     const my = ++hgen.current;
-    const viaRecheck = recheck.current; recheck.current = false;
     const fin = () => setResync((s) => holdResyncDone(s, 'holds', my));
     fetchJson('/tools/snapshots/holds', params).then((d) => {
       if (!live) return;
+      const was = holdsUnread.current; holdsUnread.current = !!d?.unreadable;   // 받기 실패(catch)는 모름 — 마지막 값을 그대로 둔다
       setHolds(d); fin();
-      if (d?.unreadable) again = setTimeout(() => { if (live) { recheck.current = true; setHre((n) => n + 1); } }, HOLD_RECHECK_MS);
-      else if (viaRecheck) {
-        // r3770n N1: 다시 확인으로 읽힌 것을 알았다 — VM 줄의 보류 표시 · 판(x.hold)은 못 읽던 때 받은 스냅샷 목록이다(못 읽는 채 서버가 다시 시작하면 보류가 모두 빠져 있다).
-        //   그 목록을 한 번 새로 받고(tick — 풀릴 때 한 번뿐) 받을 때까지 VM 줄 보류를 잠근다(holdDataWaits — 지금 번호보다 뒤에 시작한 받기가 오면 풀린다)
+      if (d?.unreadable) again = setTimeout(() => { if (live) setHre((n) => n + 1); }, HOLD_RECHECK_MS);
+      else if (was) {
         setResync((s) => holdResyncMarkAll(s, seq.current));
         setTick((t) => t + 1);
       }

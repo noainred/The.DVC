@@ -4,6 +4,7 @@
  *      돌려줬다(지속 503 표지 holdsUnreadable 도 잃었다). 판을 보기 전에 읽기 오류면 503(여러 건 풀기와 같은 판정).
  *   ② 본 보류가 지금 목록에 없으면(기한이 지났거나 풀림) 409 사유가 ‘다른 관리자가 이 보류를 바꿨습니다’ 라고 단정했다 — 기한만 지나도 그 글이었다.
  *   ③ 여러 건 풀기의 건마다 감사 줄이 끝날 시각을 날짜로 바꾸다 던지면(Date 범위 밖) 파일을 고쳐 쓴 뒤 500 — 풀렸는데 감사 줄이 없었다.
+ *   ④ 재반증 r3770o O1b: 못 읽던 보류 파일을 바로잡은 뒤 첫 스냅샷 목록 요청이 옛 세대 열쇠로 못 읽음 때 응답 캐시(보류가 빠진 판)를 받았다.
  * 실제 api 라우터를 index.js 순서(queryNormalizer → express.json → 사용자 → 라우터)로 띄운다(로그인 켠 채).
  */
 import test from 'node:test';
@@ -25,6 +26,7 @@ const express = (await import('express')).default;
 const { queryNormalizer } = await import('../src/util/queryNormalize.js');
 const { store } = await import('../src/store.js');
 const { setHold, loadHolds, HOLDS_FILE_NAME, _resetHoldsForTest } = await import('../src/vmhygiene/holds.js');
+const { READ_RETRY_MS, _setJsonFileLoadClockForTest } = await import('../src/util/jsonFileRead.js');
 
 store.snapshot = {
   generatedAt: new Date(NOW).toISOString(), source: 'mock',
@@ -126,4 +128,30 @@ test('③ 여러 건 풀기 감사 줄 — 날짜로 못 바꾸는 끝날 시각
   assert.equal(mine.length, 1, '감사 줄을 남긴다');
   assert.match(mine[0].detail, /끝날 예정 —/);
   clear();
+});
+
+test('④ r3770o O1b: 못 읽던 보류 파일이 다시 읽히면 스냅샷 목록 응답 캐시(20초)도 곧바로 새 판 — 열쇠의 세대를 만들기 전에 파일을 다시 본다', async () => {
+  clear();
+  assert.equal(setHold({ vcenterId: 'vc-1', vmId: 'vc-1:a', vmName: 'erp-app-02', days: 30, reason: '이관' }, 'kim', NOW - DAY).ok, true);
+  const text = fs.readFileSync(FILE, 'utf8');
+  fs.rmSync(FILE); fs.mkdirSync(FILE); _resetHoldsForTest();   // 못 읽는 채 다시 켜진 서버(holds.js _last = [])
+  let t = Date.now();
+  _setJsonFileLoadClockForTest(() => t);
+  try {
+    const a = await send('fadm', 'GET', '/api/tools/snapshots');
+    assert.equal(a.status, 200);
+    assert.equal(a.body.items.find((x) => x.id === 'vc-1:a')?.hold ?? null, null, '못 읽는 동안은 보류가 빠진 판(직전 목록이 비었다)');
+    assert.equal((await send('fadm', 'GET', URL_SET)).body?.unreadable, true);
+    fs.rmSync(FILE, { recursive: true }); fs.writeFileSync(FILE, text);   // 파일을 바로잡았다
+    t += READ_RETRY_MS + 1;                                               // 공용 리더의 다시 읽기 간격이 지났다(응답 캐시 20초는 아직)
+    // 같은 ‘다시 받기’ 에서 스냅샷 목록이 보류 목록보다 먼저 처리돼도 새 판이어야 한다(전에는 옛 세대 열쇠로 캐시를 받았다)
+    const b = await send('fadm', 'GET', '/api/tools/snapshots');
+    assert.equal(b.status, 200);
+    const hold = b.body.items.find((x) => x.id === 'vc-1:a')?.hold;
+    assert.ok(hold, `파일을 바로잡은 뒤 첫 스냅샷 목록에 보류가 실린다: ${JSON.stringify(hold)}`);
+    assert.equal(hold.at, NOW - DAY, '판(at)도 파일의 것');
+    const h = await send('fadm', 'GET', URL_SET);
+    assert.equal(h.body?.unreadable, false);
+    assert.equal(h.body?.holds?.length, 1, '보류 목록과 같은 판');
+  } finally { _setJsonFileLoadClockForTest(); clear(); }
 });

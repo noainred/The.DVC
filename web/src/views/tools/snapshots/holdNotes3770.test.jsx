@@ -1163,12 +1163,12 @@ describe('재반증 r3770n — 못 읽음에서 풀리면 스냅샷 목록도 �
     expect([holdsFetches() - h1, snapFetches() - s1]).toEqual([0, 0]);   // 풀릴 때 한 번뿐 — 되풀이하지 않는다
     expect(holdsFetches() - h0).toBeLessThanOrEqual(2);                  // 다시 확인 1 + 새로 받기 1
   });
-  it('N1 손으로 ‘다시 받기’ 로 읽힌 것을 알면(스냅샷 목록도 같이 받았다) 또 받지 않는다', async () => {
+  it('N1 · r3770o: 손으로 ‘다시 받기’ 로 읽힌 것을 알아도 한 번 더 새로 받는다 — 같은 받기의 스냅샷 목록은 풀림 전에 처리됐을 수 있다(전에는 ‘같이 받았으니 충분’ 으로 넘겼다)', async () => {
     await mount({ ...HOLDS_BODY, unreadable: true }, DATA);
-    H.holdsBody = HOLDS_BODY;
-    const s0 = snapFetches();
-    click(btn(screen(), '다시 받기')); await settle(); screen(); await settle(); screen();
-    expect(snapFetches()).toBe(s0 + 1);                                  // 다시 받기 한 번만
+    H.holdsBody = HOLDS_BODY; H.dataBody = DATA;
+    const s0 = snapFetches(); const h0 = holdsFetches();
+    click(btn(screen(), '다시 받기')); await settle(); screen(); await settle(); screen(); await settle(); screen();
+    expect([snapFetches() - s0, holdsFetches() - h0]).toEqual([2, 2]);   // 다시 받기 1 + 풀림 새로 받기 1 — 끝
     click(vmBtn('alpha'));
     expect(vmHoldBtn().props.disabled).toBeFalsy();
   });
@@ -1203,6 +1203,182 @@ describe('재반증 r3770n — 못 읽음에서 풀리면 스냅샷 목록도 �
     expect(T.holdDataWaits(d, 'B')).toBe(false);
     expect(T.holdResyncWaits(d, 'A', 'holds')).toBe(true);                     // 키의 보류 목록 기다림은 그대로
     expect(T.holdDataWaits(null, 'A')).toBe(false);
+  });
+});
+
+describe('재반증 r3770o — 풀림은 어느 받기가 봤든 상태 전이(못 읽음 → 읽힘)로 안다 · VM 줄은 그 뒤 시작한 스냅샷 목록이 올 때까지 잠근다', () => {
+  const formOf = () => find(screen(), (n) => n.type === HoldForm);
+  const snapFetches = () => H.fetched.filter((u) => u === '/tools/snapshots').length;
+  const mount = async (holdsBody, dataBody = null) => { reset(); H.holdsBody = holdsBody; H.dataBody = dataBody; H.slots = []; H.effects = []; screen(); await settle(); screen(); };
+  const deferred = () => { const q = []; const fn = () => new Promise((r, j) => q.push({ r, j })); fn.q = q; return fn; };
+  const flush = async () => { screen(); await settle(); screen(); await settle(); screen(); };
+  const EMPTY_UNREAD = { ...HOLDS_BODY, holds: [], unreadable: true };   // 못 읽는 채 서버가 다시 시작(holds.js _last = [])
+  const HELD = snapshotToolView(INV, { hygiene: { snapAgeDays: 7, snapCount: 3, snapSizeGB: 100, exceptions: [], holds: new Map([[KC, { until: NOW + 10 * DAY, reason: '이관 중', at: NOW - DAY }]]) }, now: NOW });
+  const WAIT_TITLE = `${T.HOLD_RESYNC_TEXT} — 받은 뒤 다시 열어 주세요.`;
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true }); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('O1a 다시 확인 받기가 나간 뒤 ‘다시 받기’ 를 눌러도(다시 확인 응답은 버려진다) 풀림을 알고 잠근다 — 앞서 나간 스냅샷 목록(옛 판)으로는 풀지 않는다', async () => {
+    await mount(EMPTY_UNREAD, DATA);
+    click(vmBtn('gamma'));
+    expect(vmHoldBtn().props.disabled).toBe(true);
+    const hq = deferred(); H.holdsBody = hq;
+    await vi.advanceTimersByTimeAsync(T.HOLD_RECHECK_MS); await flush();
+    expect(hq.q.length).toBe(1);                                         // 다시 확인 받기가 나가 있다
+    const dq = deferred(); H.dataBody = dq; H.holdsBody = HOLDS_BODY;    // 파일을 바로잡았다 — gamma 보류 중
+    click(btn(screen(), '다시 받기')); await flush();
+    hq.q.shift().r(HOLDS_BODY); await flush();                           // 늦게 온 다시 확인 응답 — 버려진다
+    expect(dq.q.length).toBe(2);                                         // 다시 받기의 받기 N + 풀림 새로 받기 N+1
+    let b = vmHoldBtn();
+    expect(b.props.disabled).toBe(true);
+    expect(b.props.title).toBe(WAIT_TITLE);
+    dq.q.shift().r(DATA); await flush();                                 // N — 풀림 전에 처리된 옛 판(보류 없음)
+    expect(vmHoldBtn().props.disabled).toBe(true);                       // 내리지 않는다
+    dq.q.shift().r(HELD); await flush();
+    b = vmHoldBtn();
+    expect([b.props.disabled, textOf(b)]).toEqual([false, '보류 바꾸기 · 풀기…']);
+    click(b);
+    expect(forms(screen())[0].expect).toEqual({ held: true, at: NOW - DAY });
+  });
+
+  it('O1b 시계 전에 ‘다시 받기’ 로 읽힌 것을 알아도 — 온 스냅샷 목록이 못 읽음 때 판이어도(서버 응답 캐시) 잠그고 한 번 더 받아 바로잡는다 · 그 뒤로는 받지 않는다', async () => {
+    await mount(EMPTY_UNREAD, DATA);
+    click(vmBtn('gamma'));
+    const dq = deferred(); H.dataBody = dq; H.holdsBody = HOLDS_BODY;
+    click(btn(screen(), '다시 받기')); await flush();
+    expect(dq.q.length).toBe(2);
+    expect(vmHoldBtn().props.disabled).toBe(true);
+    dq.q.shift().r(DATA); await flush();
+    expect(vmHoldBtn().props.disabled).toBe(true);
+    dq.q.shift().r(HELD); await flush();
+    expect(textOf(vmHoldBtn())).toBe('보류 바꾸기 · 풀기…');
+    const s1 = snapFetches(); const h1 = holdsFetches();
+    await vi.advanceTimersByTimeAsync(T.HOLD_RECHECK_MS * 3); await flush();
+    expect([snapFetches() - s1, holdsFetches() - h1]).toEqual([0, 0]);
+    click(tabBtn('보류 '));
+    expect(textOf(screen())).toContain('이관 중');                        // 보류 탭과 VM 줄이 같은 판
+  });
+
+  it('O1 범위(고른 vCenter)를 바꾼 받기가 풀림을 봐도 같다', async () => {
+    await mount(EMPTY_UNREAD, DATA);
+    click(vmBtn('gamma'));
+    const dq = deferred(); H.dataBody = dq; H.holdsBody = HOLDS_BODY;
+    expect(Array.isArray(H.slots[1].v)).toBe(true);                      // vcPick 칸
+    H.slots[1].v = ['va']; await flush();
+    expect(dq.q.length).toBe(2);
+    expect(vmHoldBtn().props.disabled).toBe(true);
+    dq.q.shift().r(DATA); dq.q.shift().r(HELD); await flush();
+    expect(textOf(vmHoldBtn())).toBe('보류 바꾸기 · 풀기…');
+  });
+
+  it('O1 읽히는 동안의 받기 · 받기 실패는 풀림이 아니다 — 한 번씩만 받는다 · 실패 뒤 읽힘은 마지막으로 넣은 값(못 읽음)에서의 전이', async () => {
+    await mount(HOLDS_BODY, DATA);
+    for (let i = 0; i < 2; i++) {
+      const s = snapFetches(); const h = holdsFetches();
+      click(btn(screen(), '다시 받기')); await flush();
+      expect([holdsFetches() - h, snapFetches() - s]).toEqual([1, 1]);
+    }
+    H.holdsBody = EMPTY_UNREAD; click(btn(screen(), '다시 받기')); await flush();
+    H.holdsBody = () => Promise.reject(new Error('Failed to fetch'));
+    click(btn(screen(), '다시 받기')); await flush();                   // 모름 — 마지막 값(못 읽음)을 그대로 둔다
+    H.holdsBody = HOLDS_BODY; H.dataBody = HELD;
+    const s = snapFetches(); const h = holdsFetches();
+    click(btn(screen(), '다시 받기')); await flush(); await flush();
+    expect([holdsFetches() - h, snapFetches() - s]).toEqual([2, 2]);    // 실패를 사이에 둔 풀림도 한 번 더 받는다
+  });
+
+  it('O1 버려진 늦은 응답(못 읽음)은 마지막 값을 바꾸지 않는다 — 다음 ‘다시 받기’ 를 풀림으로 읽어 한 번 더 받지 않는다', async () => {
+    await mount(EMPTY_UNREAD, DATA);
+    const hq = deferred(); H.holdsBody = hq;
+    await vi.advanceTimersByTimeAsync(T.HOLD_RECHECK_MS); await flush();
+    expect(hq.q.length).toBe(1);                                         // 다시 확인 받기(서버는 아직 못 읽음 때 처리)
+    H.holdsBody = HOLDS_BODY; H.dataBody = HELD;
+    click(btn(screen(), '다시 받기')); await flush(); await flush();       // 풀림 — 한 번 더 받고 끝
+    hq.q.shift().r(EMPTY_UNREAD); await flush();                         // 늦게 온 다시 확인 응답 — 버려진다
+    expect(textOf(screen())).not.toContain('보류 목록 파일을 읽지 못해');
+    const s = snapFetches(); const h = holdsFetches();
+    click(btn(screen(), '다시 받기')); await flush(); await flush();
+    expect([holdsFetches() - h, snapFetches() - s]).toEqual([1, 1]);
+  });
+
+  it('V11 풀림 뒤 새로 받는 동안 이미 열린 VM 줄 창도 잠근다(저장 단추 · ‘다시 받는 중’) — 온 뒤에 풀린다', async () => {
+    await mount(HOLDS_BODY, DATA);
+    click(vmBtn('gamma')); click(vmHoldBtn());
+    expect(formOf()).toBeTruthy();
+    H.holdsBody = EMPTY_UNREAD; click(btn(screen(), '다시 받기')); await flush();
+    expect(formOf().props.blocked).toMatch(/^보류 목록 파일을 읽지 못해/);
+    const dq = deferred(); H.dataBody = dq; H.holdsBody = HOLDS_BODY;
+    await vi.advanceTimersByTimeAsync(T.HOLD_RECHECK_MS); await flush();
+    let f = formOf();
+    expect([f.props.blocked, f.props.locked, f.props.lockText]).toEqual(['', true, T.HOLD_RESYNC_TEXT]);
+    expect(btn(f, '보류').props.disabled).toBe(true);
+    dq.q.shift().r(HELD); await flush();
+    f = formOf();
+    expect(f.props.locked).toBe(false);
+  });
+
+  it('축1: 시계와 ‘다시 받기’ 가 한 그리기에 묶여도 한 번 더 받을 뿐 · 풀린 뒤 ‘다시 받기’ 는 한 번씩', async () => {
+    await mount(EMPTY_UNREAD, DATA);
+    const before = screen();
+    H.holdsBody = HOLDS_BODY; H.dataBody = HELD;
+    const s0 = snapFetches(); const h0 = holdsFetches();
+    await vi.advanceTimersByTimeAsync(T.HOLD_RECHECK_MS);                // 시계: hre+1(아직 그리지 않음)
+    click(btn(before, '다시 받기')); await flush();                      // 같은 그리기에 tick 도
+    await vi.advanceTimersByTimeAsync(T.HOLD_RECHECK_MS * 4); await flush();
+    expect([holdsFetches() - h0, snapFetches() - s0]).toEqual([2, 2]);
+    for (let i = 0; i < 3; i++) {
+      const s = snapFetches(); const h = holdsFetches();
+      click(btn(screen(), '다시 받기')); await flush();
+      expect([holdsFetches() - h, snapFetches() - s]).toEqual([1, 1]);
+    }
+    click(vmBtn('gamma'));
+    expect(textOf(vmHoldBtn())).toBe('보류 바꾸기 · 풀기…');
+  });
+
+  it('축2(변이: 잠금 번호를 하나 앞으로): 풀림 응답과 같은 틈에 앞서 나간 스냅샷 목록 N 이 와도(React 는 효과를 그린 뒤에 돌린다) N 으로는 잠금을 내리지 않는다', async () => {
+    await mount(EMPTY_UNREAD, DATA);
+    click(vmBtn('gamma'));
+    const dq = deferred(); H.dataBody = dq;
+    click(btn(screen(), '다시 받기')); await flush();                    // 받기 N(느림) · 보류 목록은 못 읽음 → 시계
+    const hq = deferred(); H.holdsBody = hq;
+    await vi.advanceTimersByTimeAsync(T.HOLD_RECHECK_MS); await flush();
+    expect([hq.q.length, dq.q.length]).toEqual([1, 1]);
+    hq.q.shift().r(HOLDS_BODY); dq.q.shift().r(DATA); await settle();   // 그리기 전 같은 틈에 둘 다
+    expect(dq.q.length).toBe(0);                                         // 새로 받기 N+1 은 다음 그리기의 효과
+    await flush();
+    expect(dq.q.length).toBe(1);
+    expect(vmHoldBtn().props.disabled).toBe(true);
+    dq.q.shift().r(HELD); await flush();
+    expect(textOf(vmHoldBtn())).toBe('보류 바꾸기 · 풀기…');
+  });
+
+  it('축2: 새로 받기 중 범위를 바꾸면 그 뒤 받기가 와야 내린다 · 실패여도 내린다(영구 잠금 없음)', async () => {
+    await mount(EMPTY_UNREAD, DATA);
+    click(vmBtn('gamma'));
+    const dq = deferred(); H.dataBody = dq; H.holdsBody = HOLDS_BODY;
+    await vi.advanceTimersByTimeAsync(T.HOLD_RECHECK_MS); await flush();
+    expect(vmHoldBtn().props.disabled).toBe(true);
+    H.slots[1].v = ['va']; await flush();
+    expect(dq.q.length).toBe(2);
+    dq.q.shift().r(HELD); await flush();
+    expect(vmHoldBtn().props.disabled).toBe(true);                       // 밀려난 받기는 내리지 못한다
+    dq.q.shift().j(new Error('Failed to fetch')); await flush();
+    expect(vmHoldBtn().props.disabled).toBeFalsy();
+    expect(textOf(screen())).toContain('다시 받지 못했습니다');
+  });
+
+  it('축3: 파일이 깜빡이면(읽힘 → 못 읽음 → 읽힘) 전이마다 한 번씩 · 끝없는 되풀이 없음', async () => {
+    await mount(EMPTY_UNREAD, DATA);
+    const seqBodies = [HOLDS_BODY, EMPTY_UNREAD, HOLDS_BODY];
+    H.holdsBody = () => Promise.resolve(seqBodies.length > 1 ? seqBodies.shift() : seqBodies[0]);
+    H.dataBody = HELD;
+    const s0 = snapFetches(); const h0 = holdsFetches();
+    await vi.advanceTimersByTimeAsync(T.HOLD_RECHECK_MS); await flush();
+    expect([holdsFetches() - h0, snapFetches() - s0]).toEqual([2, 1]);
+    await vi.advanceTimersByTimeAsync(T.HOLD_RECHECK_MS); await flush();
+    expect([holdsFetches() - h0, snapFetches() - s0]).toEqual([4, 2]);
+    await vi.advanceTimersByTimeAsync(T.HOLD_RECHECK_MS * 10); await flush();
+    expect([holdsFetches() - h0, snapFetches() - s0]).toEqual([4, 2]);
   });
 });
 

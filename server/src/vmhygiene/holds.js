@@ -39,8 +39,14 @@ let _last = [];           // 마지막으로 읽은 목록(읽기 오류 동안 
 let _unreadable = false;
 let _onChange = null;
 let _gen = 0;
-/** 보류 세대 — 바뀌면 오른다(응답 캐시 열쇠). */
-export function holdsGeneration() { return _gen; }
+/**
+ * 보류 세대 — 바뀌면 오른다(응답 캐시 열쇠).
+ *   재반증 r3770o O1b(재현): 읽기 오류 동안에는 세대를 돌려주기 전에 파일을 다시 본다(loadHolds — 공용 리더의 재읽기 간격 안이면 디스크를 보지 않는다).
+ *   세대는 loadHolds 가 읽기 오류에서 풀릴 때 오르는데, 스냅샷 화면 응답 캐시(routes/api/vcTools.js — 20초)는 열쇠를 **처리 전에** 만든다 — 파일을 바로잡은 뒤
+ *   첫 스냅샷 목록 요청이 옛 세대 열쇠로 못 읽음 때 판(보류가 빠진 목록)을 받았고, 같은 ‘다시 받기’ 의 보류 목록은 ‘읽힘 · 보류 중’ 이라 두 탭이 어긋났다.
+ *   읽히는 동안에는 쓰기(setHold · releaseHolds)만 세대를 올리므로 파일을 보지 않는다(요청마다 디스크를 읽지 않게).
+ */
+export function holdsGeneration() { if (_unreadable) loadHolds(); return _gen; }
 export function onHoldsChange(fn) { _onChange = typeof fn === 'function' ? fn : null; }
 /**
  * 153회차: 마지막 loadHolds 가 읽기 오류였는가 — 설정 캐시(settings.js)가 그때 붙인 목록(기동 직후면 빈 목록)을 굳히지 않게 한다.
