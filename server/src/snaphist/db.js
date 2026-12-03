@@ -247,25 +247,31 @@ export async function pruneSnapHist(days = retentionDays()) {
  *   (목 사이트 id 중 지금 등록부에 없는 것 — 부르는 쪽이 가른다). 데모 백필(mock/demo/snaphist.js — 100일)과 mock 동안의 매일 기록이 live 에서
  *   기록 시작일('started')을 앞당기고 그 날들을 '기록 있음' 으로 보이게 했다. 세 표를 청크로 지우고(perf-db — 50ms 목표 · 청크 사이 양보) 시작일을 남은 기록의 첫 날로
  *   고친다(남은 기록이 없으면 지운다 — 다음 기록이 다시 정한다). **DB 파일이 없으면 만들지 않는다**.
- * @returns {Promise<{rows:number}|null>} 지운 행 수 · DB 를 못 열면 null
+ * 재반증 3차 E1: 여러 번 양보하는 긴 정리라 `shouldStop`(다시 mock 이 됐다)을 표 · vCenter 마다 본다 — 멈추면 `stopped: true`(지운 만큼은 시작일을 고친다).
+ * @param {{shouldStop?:()=>boolean}} [o]
+ * @returns {Promise<{rows:number, stopped?:boolean}|null>} 지운 행 수 · DB 를 못 열면 null
  */
-export async function purgeVcentersSnapHist(ids = []) {
+export async function purgeVcentersSnapHist(ids = [], { shouldStop = null } = {}) {
   const list = [...new Set((ids || []).map((x) => String(x || '')).filter(Boolean))];
   if (!list.length) return { rows: 0 };
   if (!impl && fileMissing(DB_PATH)) return { rows: 0 };
   const x = await getSnapHistDb();
   if (!x) return null;
   const opt = { targetMs: 50, maxRows: 0 };
-  let rows = 0;
-  for (const id of list) {
-    for (const stmt of [x.st.purgeDayOf, x.st.purgeItemOf, x.st.purgeVcdayOf]) rows += (await chunkedDelete(stmt, [id], opt))?.deleted || 0;
+  let rows = 0; let stopped = false;
+  const stop = () => { try { return typeof shouldStop === 'function' && shouldStop() === true; } catch { return true; } };   // 판정이 던지면 멈춘다(지우는 쪽이 물러난다)
+  outer: for (const id of list) {
+    for (const stmt of [x.st.purgeDayOf, x.st.purgeItemOf, x.st.purgeVcdayOf]) {
+      if (stop()) { stopped = true; break outer; }
+      rows += (await chunkedDelete(stmt, [id], opt))?.deleted || 0;
+    }
   }
   if (rows) {
     const first = x.st.firstAnyDay.get()?.d || null;
     if (first) x.st.metaSet.run('started', first); else x.st.metaDel.run('started');
     _gen += 1;
   }
-  return { rows };
+  return { rows, ...(stopped ? { stopped: true } : {}) };
 }
 
 export async function snapHistMeta() {

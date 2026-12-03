@@ -141,7 +141,8 @@ const ASIS = {
     'svcmon-trial.json', 'svcmon-settings-sync.json', 'ipam-vcrange-migration.json', 'bm-onboard-applied.json', 'central-svcmon-assign.json',
     // v3.76.0 데모 샘플 기록 — 넣은 이슈 · 문서 · 글의 id(issues · wiki · board.json 과 한 벌 · 알림 억제는 id 일치(이벤트는 키 + 보고자 demo-)이고 담당이 비었거나 demo- 일 때만이라 어긋나도 사람 이슈를 가리지 않는다)
     //   · Ping 데모를 넣었다는 표지(ping-targets.json 과 한 벌)
-    'demo-docs-seed.json', 'demo-ping-seed.json'],
+    //   · 데모 정리 상태(mock 을 본 때 · 정리를 끝낸 때 — 재반증 3차): 백업 판본의 저장소와 한 벌이다(mock 때 백업을 되살리면 다시 정리하고, 정리 뒤 백업이면 다시 훑지 않는다)
+    'demo-docs-seed.json', 'demo-ping-seed.json', 'demo-purge-state.json'],
   '설정 + 실행 필드가 섞였지만 그대로 — 실행 필드가 다음 실행을 정하지 않는다(대기는 Director 가 모르면 내려가고 · 마무리는 꺼진 VM 에만 · 플로우 기록은 장비와 어긋나면 드러난다)': [
     'bareos-jobs.json', 'san-flows.json'],
 };

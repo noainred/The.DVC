@@ -16,16 +16,74 @@
  *  · 부르는 곳: 기동 감시(`startDemoPurgeWatch` — live 면 바로 · 60초마다 · mock 이면 아무것도 안 함) · 데이터 소스 변경 라우트(PUT /data-source).
  *    live 로 바뀐 뒤 처음 몇 번(`LIVE_PASSES`)만 돈다 — 전환 직전에 시작된 비동기 넣기(정기 보고 백필 · SAN 플로우 시드)가 늦게 쓰는 것까지 걷는다.
  *    다시 mock 이 되면 횟수를 새로 센다.
+ *  · **mock 을 거친 뒤 한 번**(재반증 3차 — C3 · C4 · N8b 의 공통 뿌리): 예전엔 횟수가 프로세스 메모리라 mock 을 거친 적 없는 live 설치본도 기동마다 처음 5번
+ *    정리를 돌았다 — 데모 엣지와 같은 이름의 사람 엣지 자료를 재기동마다 지우고, 섞여서 남긴 저장소의 '지우지 않은 것' 감사를 재기동마다 쌓았다.
+ *    이제 상태 파일(`demo-purge-state.json` — mockSeenAt · purgedAt)에 'mock 을 봤다' 와 '정리를 끝냈다' 를 적고, **mock 을 본 뒤 끝난 정리가 있으면 돌지 않는다**.
+ *    '끝났다' = 이번 live 구간의 마지막 회차(LIVE_PASSES 번째)가 모든 단계를 해냈다(못 함 · 오류 · 건너뜀 없음 · 중간에 mock 으로 돌아가지 않음).
+ *    상태 파일이 없거나 못 읽으면 예전처럼 돈다(모르면 정리한다 — 데모가 실서비스에 남는 쪽이 더 나쁘다).
  */
+import fs from 'node:fs';
+import path from 'node:path';
+import { config } from '../../config.js';
+import { atomicWriteFileSync } from '../../util/atomicWrite.js';
 import { isMockMode } from './flags.js';
+import { DEMO_EDGES } from './edge.js';
 import { dataSourceUnread } from '../../runtime-settings.js';
 import { logAudit } from '../../audit.js';
 
 export const LIVE_PASSES = 5;
 export const PURGE_INTERVAL_MS = 60_000;
+export const PURGE_STATE_FILE = 'demo-purge-state.json';
 
-/** 정리 단계 목록 — [키, 이름, 정리 함수(→ 지운 수 · 또는 { removed, kept })]. 시험은 deps 로 바꾼다. */
-async function defaultSteps() {
+const stateFile = () => path.join(config.configDir, PURGE_STATE_FILE);
+const tsOr = (v) => (Number.isFinite(v) && v > 0 ? v : null);
+/**
+ * 정리 상태 — `{ ok:true, mockSeenAt, purgedAt }` · 파일 없음 `{ ok:false, missing:true }` · 못 읽음(권한 · 손상) `{ ok:false }`.
+ * 134회차: 있다/없다를 existsSync 로 가르지 않는다(읽어서 ENOENT 만 없음).
+ */
+export function readPurgeState() {
+  let text;
+  try { text = fs.readFileSync(stateFile(), 'utf8'); } catch (e) { return e?.code === 'ENOENT' ? { ok: false, missing: true } : { ok: false }; }
+  try {
+    const j = JSON.parse(text);
+    if (!j || typeof j !== 'object' || Array.isArray(j)) return { ok: false };
+    return { ok: true, mockSeenAt: tsOr(j.mockSeenAt), purgedAt: tsOr(j.purgedAt) };
+  } catch { return { ok: false }; }
+}
+function writePurgeState(s) {
+  atomicWriteFileSync(stateFile(), JSON.stringify({ v: 1, mockSeenAt: s.mockSeenAt ?? null, purgedAt: s.purgedAt ?? null }), { mode: 0o600 });
+}
+/** 정리가 필요한가 — 상태를 모르면(없음 · 못 읽음) 필요하다(예전 동작). 끝난 정리가 없거나 그 뒤(같은 시각 포함)에 mock 을 봤으면 필요. */
+export function purgeNeeded(s = readPurgeState()) {
+  if (!s.ok || s.purgedAt == null) return true;
+  return s.mockSeenAt != null && s.mockSeenAt >= s.purgedAt;
+}
+/**
+ * mock 을 봤다고 적는다 — 이번 mock 구간을 이미 적었으면 쓰지 않는다(분마다 쓰지 않게). 상태를 못 읽으면 쓰지 않는다(그때 정리는 어차피 돈다).
+ * @returns {boolean} 적었는가
+ */
+export function noteMockSeen(now = Date.now()) {
+  const s = readPurgeState();
+  if (!s.ok && !s.missing) return false;
+  if (s.ok && s.mockSeenAt != null && (s.purgedAt == null || s.mockSeenAt >= s.purgedAt)) return false;
+  try { writePurgeState({ mockSeenAt: now, purgedAt: s.ok ? s.purgedAt : null }); return true; } catch (e) {
+    console.warn(`[mock] 데모 정리 상태(${PURGE_STATE_FILE})를 쓰지 못했습니다 — live 로 바꾸면 기동마다 정리를 다시 봅니다: ${String(e?.message || e).slice(0, 120)}`);
+    return false;
+  }
+}
+function notePurged(at) {
+  const s = readPurgeState();
+  try { writePurgeState({ mockSeenAt: s.ok ? s.mockSeenAt : null, purgedAt: at }); return true; } catch (e) {
+    console.warn(`[mock] 데모 정리 상태(${PURGE_STATE_FILE})를 쓰지 못했습니다 — 다음 기동에 정리를 다시 봅니다: ${String(e?.message || e).slice(0, 120)}`);
+    return false;
+  }
+}
+
+/**
+ * 정리 단계 목록 — [키, 이름, 정리 함수(→ 지운 수 · 또는 { removed, kept })]. 시험은 deps 로 바꾼다.
+ * @param {()=>boolean} shouldStop 긴 단계(스냅샷 이력)가 도중에 멈출지 — 다시 mock 이 됐다(재반증 3차 E1)
+ */
+async function defaultSteps(shouldStop) {
   const [scan, scanLog, changes, tokens, tokenJobs, runs, portalVms, gscan, periodic, flows, focus, docs, snapDb, gen, reg] = await Promise.all([
     import('../../ipam/scanStore.js'), import('../../ipam/scanLog.js'), import('../../ipam/changeLog.js'),
     import('../../central/agentTokens.js'), import('../../central/tokenApplyJob.js'),
@@ -34,10 +92,19 @@ async function defaultSteps() {
     import('../../sanswitch/flowJobs.js'), import('../../focusmon/service.js'), import('./docs.js'),
     import('../../snaphist/db.js'), import('../generator.js'), import('../../vcenter/registry.js'),
   ]);
+  // 재반증 3차 C3: 시드 이름이어도 사람이 개별 토큰을 발급했으면(데모 표지 없음) 사람 엣지다 — 그 엣지의 스캔 자료는 지우지 않는다(토큰 단계와 같은 판정).
+  //   토큰 목록을 못 읽으면 스캔 단계는 건너뛴다(모르는 채 지우지 않는다 — 다음 회차 · 다음 기동이 다시 본다).
+  let edgePred;
+  const isDemoEdge = () => (edgePred === undefined ? (edgePred = tokens.unclaimedSeededEdgePredicate()) : edgePred);
+  const scanStep = (fn) => () => { const p = isDemoEdge(); return p ? fn(p) : { skipped: '엣지 토큰 목록을 읽지 못함' }; };
   return [
-    ['ipScan', 'IP 스캔(결과 · 이력 · 대역 · 보고 · 실행)', () => scan.purgeDemoScan()],
-    ['ipScanLog', 'IP 스캔 로그', () => scanLog.purgeDemoScanLog()],
-    ['ipChanges', 'IP 변화 기록', () => changes.purgeDemoChanges()],
+    ['ipScan', 'IP 스캔(결과 · 이력 · 대역 · 보고 · 실행)', scanStep((p) => {
+      const r = scan.purgeDemoScan({ isDemo: p });
+      const claimed = DEMO_EDGES.map((e) => e.id).filter((id) => !p(id));   // 사람이 토큰으로 가져간 데모 이름 — 그 엣지 자료는 남겼다(감사에 적는다)
+      return claimed.length ? { ...r, kept: claimed.map((id) => `${id}(사람 토큰)`) } : r;
+    })],
+    ['ipScanLog', 'IP 스캔 로그', scanStep((p) => scanLog.purgeDemoScanLog({ isDemo: p }))],
+    ['ipChanges', 'IP 변화 기록', scanStep((p) => changes.purgeDemoChanges({ isDemo: p }))],
     ['agentTokens', '엣지 개별 토큰(데모)', () => tokens.purgeDemoAgentTokens()],
     ['tokenJobs', '엣지 토큰 자동 적용 기록', () => tokenJobs.purgeDemoTokenJobs()],
     ['backupRuns', '백업 실행 기록', () => runs.purgeDemoRuns()],
@@ -52,7 +119,7 @@ async function defaultSteps() {
     ['snapHist', '스냅샷 이력(목 vCenter 기록)', async () => {
       if (reg.registryLoadError()) return { skipped: 'vCenter 등록부를 읽지 못함' };
       const live = new Set(reg.listRegistry().map((v) => String(v?.id || '')));
-      return snapDb.purgeVcentersSnapHist(gen.mockVcenterIdentities().map((s) => s.id).filter((id) => !live.has(id)));
+      return snapDb.purgeVcentersSnapHist(gen.mockVcenterIdentities().map((s) => s.id).filter((id) => !live.has(id)), { shouldStop });
     }],
   ];
 }
@@ -60,48 +127,55 @@ async function defaultSteps() {
 /** 정리 결과 하나를 '지운 수' 와 '남긴 사유' 로 — 함수마다 돌려주는 모양이 달라서(수 · 객체 · null). */
 function countOf(v) {
   if (Number.isFinite(v)) return { n: v };
-  if (v == null) return { n: 0, note: '나중에(지금은 못 함)' };
+  if (v == null) return { n: 0, note: '나중에(지금은 못 함)', incomplete: true };
   if (typeof v === 'object') {
     // 재반증 N4: 오류를 함께 돌려줘도 그때까지 지운 수는 센다(예: IP 스캔은 배정 파일을 못 써도 결과 · 이력은 지운다 — 예전엔 0 으로 쳐 '걷어 냄' 감사가 빠졌다)
     let n = 0;
     for (const [k, x] of Object.entries(v)) if (k !== 'kept' && Number.isFinite(x)) n += x;
     const kept = Array.isArray(v.kept) && v.kept.length ? `사람 손이 닿아 남김: ${v.kept.join(' · ')}` : (typeof v.skipped === 'string' ? `건너뜀: ${v.skipped}` : '');
     const note = [v.error ? `오류: ${String(v.error).slice(0, 80)}` : '', kept].filter(Boolean).join(' · ');
-    return { n, ...(note ? { note } : {}) };
+    // '끝냄' 판정(상태 파일) — 오류 · 건너뜀 · 도중 멈춤은 끝내지 못한 것이다('남김' 은 끝낸 것 — 사람 것이라 두기로 정했다)
+    const incomplete = Boolean(v.error) || typeof v.skipped === 'string' || v.stopped === true;
+    return { n, ...(note ? { note } : {}), ...(incomplete ? { incomplete: true } : {}) };
   }
   return { n: 0 };
 }
 
 let _inflight = null;
 let _livePasses = 0;          // live 로 본 뒤 돈 횟수(mock 을 보면 0 으로)
-let _keptNoted = '';          // 같은 '남김' 을 매번 감사에 쓰지 않게
+let _keptNoted = '';          // 같은 '남김' 을 매번 감사에 쓰지 않게(한 프로세스 안 — 끝난 뒤에는 상태 파일이 정리 자체를 멈춘다)
 
 /**
- * 실서비스(mock 아님)면 데모 시드를 걷어 낸다. mock · 데이터 소스를 못 읽음 · 이번 live 구간의 횟수를 다 썼으면 null.
- * @param {{mock?:boolean|null, sourceUnread?:Function, steps?:Array, force?:boolean}} o 시험용 — mock 고정 · 단계 주입 · 횟수 무시
- * @returns {Promise<null|{removed:number, by:object, notes:object}>}
+ * 실서비스(mock 아님)면 데모 시드를 걷어 낸다. mock · 데이터 소스를 못 읽음 · 이번 live 구간의 횟수를 다 썼음 · mock 을 본 뒤 끝낸 정리가 있음이면 null.
+ * @param {{mock?:boolean|null, sourceUnread?:Function, steps?:Array, force?:boolean, recordState?:boolean}} o 시험용 — mock 고정 · 단계 주입 · 횟수 · 상태 무시 ·
+ *   주입 단계로도 '끝냄' 을 적기(기본: 주입 단계는 실제 저장소를 다 본 것이 아니라 적지 않는다)
+ * @returns {Promise<null|{removed:number, by:object, notes:object, stopped?:'mock', done?:true}>}
  */
-export function purgeDemoSeedsIfLive({ mock = null, sourceUnread = dataSourceUnread, steps = null, force = false } = {}) {
+export function purgeDemoSeedsIfLive({ mock = null, sourceUnread = dataSourceUnread, steps = null, force = false, recordState = false } = {}) {
   const isMock = () => (mock == null ? isMockMode() : !!mock);
-  if (isMock()) { _livePasses = 0; return Promise.resolve(null); }
+  if (isMock()) { _livePasses = 0; if (mock == null) noteMockSeen(); return Promise.resolve(null); }   // 재반증 3차: mock 을 봤다(상태 파일 — 다음 live 에서 정리)
   try { if (sourceUnread()) return Promise.resolve(null); } catch { return Promise.resolve(null); }
   if (_inflight) return _inflight;
   if (!force && _livePasses >= LIVE_PASSES) return Promise.resolve(null);
+  if (!force && !purgeNeeded()) return Promise.resolve(null);   // 재반증 3차: mock 을 본 뒤 끝난 정리가 있다 — 사람 자료를 다시 훑지 않는다
   _inflight = (async () => {
-    const list = steps || await defaultSteps();
+    const list = steps || await defaultSteps(isMock);
     if (isMock()) return null;   // 단계를 불러오는 동안 다시 mock 이 됐다
     _livePasses += 1;
+    const startedAt = Date.now();
     const by = {}; const notes = {}; let removed = 0;
-    let stopped = false;
+    let stopped = false; let complete = true;
     for (const [key, , fn] of list) {
       if (isMock()) { stopped = true; break; }   // 재반증 N3: 정리 도중 다시 mock 이 되면 남은 단계는 하지 않는다(예전엔 끝까지 지웠다)
       let r;
       try { r = await fn(); } catch (e) { r = { error: e?.message || String(e) }; }
       const c = countOf(r);
       if (c.n) { by[key] = c.n; removed += c.n; }
+      if (c.incomplete) complete = false;
       if (c.note && c.note !== '나중에(지금은 못 함)') notes[key] = c.note;
       if (c.note === '나중에(지금은 못 함)' && _livePasses >= LIVE_PASSES) _livePasses = LIVE_PASSES - 1;   // 못 한 단계가 있으면 한 번 더 본다
     }
+    if (isMock()) stopped = true;   // 마지막 단계 뒤에 바뀌었어도 '끝냄' 으로 적지 않는다
     const names = new Map(list.map(([k, label]) => [k, label]));
     if (removed) {
       const text = Object.entries(by).map(([k, n]) => `${names.get(k) || k} ${n}`).join(' · ');
@@ -115,7 +189,11 @@ export function purgeDemoSeedsIfLive({ mock = null, sourceUnread = dataSourceUnr
       try { logAudit({ user: 'system', action: 'demo.purge', target: '', detail: `데모(시드) 정리 — 지우지 않은 것: ${keptText}` }); } catch { /* 위와 같다 */ }
     }
     if (stopped) _livePasses = 0;   // 다시 live 가 되면 처음부터 센다
-    return { removed, by, notes, ...(stopped ? { stopped: 'mock' } : {}) };
+    // 재반증 3차: 이번 live 구간의 마지막 회차가 모든 단계를 해냈으면 '끝냄' 을 적는다(그 회차의 시작 시각 — 그 뒤에 본 mock 은 다음 정리를 부른다).
+    //   시험 주입 단계(steps)로 돈 회차는 적지 않는다(실제 저장소를 다 본 것이 아니다).
+    let done = false;
+    if (!stopped && complete && (!steps || recordState) && _livePasses >= LIVE_PASSES) done = notePurged(startedAt);
+    return { removed, by, notes, ...(stopped ? { stopped: 'mock' } : {}), ...(done ? { done: true } : {}) };
   })().finally(() => { _inflight = null; });
   return _inflight;
 }
@@ -127,6 +205,7 @@ export function purgeDemoSeedsIfLive({ mock = null, sourceUnread = dataSourceUnr
  */
 export function startDemoPurgeWatch({ intervalMs = PURGE_INTERVAL_MS, firstMs = 5_000 } = {}) {
   let timer = null; let stopped = false;
+  try { if (isMockMode()) noteMockSeen(); } catch { /* 첫 틱이 다시 본다 */ }   // 기동 직후의 데모 넣기보다 먼저 'mock 을 봤다' 를 적는다
   const tick = async () => {
     timer = null;
     try { await purgeDemoSeedsIfLive(); } catch (e) { console.warn(`[mock] 데모 시드 정리 오류: ${String(e?.message || e).slice(0, 160)}`); }
@@ -136,5 +215,10 @@ export function startDemoPurgeWatch({ intervalMs = PURGE_INTERVAL_MS, firstMs = 
   return () => { stopped = true; if (timer) clearTimeout(timer); };
 }
 
+/** 시험 전용 — 실제 단계 목록(멈춤 판정 주입). */
+export const _defaultStepsForTest = (shouldStop) => defaultSteps(shouldStop);
 /** 시험 전용. */
-export function _resetDemoPurgeForTest() { _inflight = null; _livePasses = 0; _keptNoted = ''; }
+export function _resetDemoPurgeForTest({ keepState = false } = {}) {
+  _inflight = null; _livePasses = 0; _keptNoted = '';
+  if (!keepState) { try { fs.rmSync(stateFile(), { force: true }); } catch { /* 없음 */ } }
+}

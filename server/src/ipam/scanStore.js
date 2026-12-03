@@ -1435,13 +1435,16 @@ export function seedDemoScan({ settings = {}, merges = [], baselineAt = {}, runs
  */
 const isDemoAgentName = (a) => isSeededDemoEdge(a);   // 재반증 N2: 'mock-' 접두가 아니라 시드가 쓴 이름만(사람 엣지 'mock-lab' 의 자료를 지웠다)
 let _demoHistMaybe = true;
-/** @returns {{settings:number, results:number, history:number, baseline:number, reports:number, runs:number, error?:string}} */
-export function purgeDemoScan() {
+/**
+ * @param {{isDemo?:(agent:string)=>boolean}} [o] 지울 엣지 판정 — 정리 단계가 '사람이 토큰으로 가져간 시드 이름' 을 뺀 판정을 넘긴다(재반증 3차 C3)
+ * @returns {{settings:number, results:number, history:number, baseline:number, reports:number, runs:number, error?:string}}
+ */
+export function purgeDemoScan({ isDemo = isDemoAgentName } = {}) {
   const out = { settings: 0, results: 0, history: 0, baseline: 0, reports: 0, runs: 0 };
   // ① 설정(배정) — 읽기 · 쓰기 거절 중이면 두고 다음 호출에서
   try {
     const all = loadAll();
-    const demo = Object.keys(all.agents || {}).filter(isDemoAgentName);
+    const demo = Object.keys(all.agents || {}).filter(isDemo);
     if (demo.length) {
       const no = scanCfgWriteRefusal();
       if (no) out.error = String(no.reason || no.message || 'scan-settings-unwritable').slice(0, 160);
@@ -1454,10 +1457,10 @@ export function purgeDemoScan() {
     }
   } catch (e) { out.error = String(e?.message || e).slice(0, 160); }
   // ② 결과 — 데모 에이전트가 마지막으로 본 IP(카운터로 먼저 본다 — 없으면 훑지 않는다)
-  if ([..._agentCount.keys()].some(isDemoAgentName)) {
+  if ([..._agentCount.keys()].some(isDemo)) {
     let maxLeft = 0;
     for (const [ip, r] of Object.entries(results)) {
-      if (isDemoAgentName(r?.agent)) { bumpAgent(r.agent, -1); indexMac(ip, r, null); delete results[ip]; _resultCount--; out.results++; }
+      if (isDemo(r?.agent)) { bumpAgent(r.agent, -1); indexMac(ip, r, null); delete results[ip]; _resultCount--; out.results++; }
       else if ((r?.lastSeen || 0) > maxLeft) maxLeft = r.lastSeen || 0;
     }
     _maxSeen = maxLeft;
@@ -1466,7 +1469,7 @@ export function purgeDemoScan() {
   // ③ 이력 — 항목의 에이전트가 데모이고 그 IP 의 결과가 남지 않은 것
   if (_demoHistMaybe || out.results) {
     for (const [ip, e] of Object.entries(history)) {
-      if (!e || typeof e !== 'object' || !isDemoAgentName(e.agent)) continue;
+      if (!e || typeof e !== 'object' || !isDemo(e.agent)) continue;
       if (Object.prototype.hasOwnProperty.call(results, ip)) continue;
       delete history[ip]; _histCount--; out.history++;
     }
@@ -1474,12 +1477,12 @@ export function purgeDemoScan() {
     if (out.history) { histDirty = true; histPersistDirty = true; scheduleWrite(HIST); scanRevN++; }
   }
   // ④ 기준선 · 보고 · 실행 이력
-  for (const k of Object.keys(baseline)) if (isDemoAgentName(k)) { delete baseline[k]; out.baseline++; }
+  for (const k of Object.keys(baseline)) if (isDemo(k)) { delete baseline[k]; out.baseline++; }
   if (out.baseline) scheduleWrite(BASE);
-  for (const k of Object.keys(reports)) if (isDemoAgentName(k)) { delete reports[k]; out.reports++; }
+  for (const k of Object.keys(reports)) if (isDemo(k)) { delete reports[k]; out.reports++; }
   if (out.reports) scheduleWrite(REP);
   const before = runs.length;
-  runs = runs.filter((r) => !isDemoAgentName(r?.agent));
+  runs = runs.filter((r) => !isDemo(r?.agent));
   out.runs = before - runs.length;
   if (out.runs) scheduleWrite(RUNLOG);
   return out;

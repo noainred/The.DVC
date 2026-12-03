@@ -167,10 +167,10 @@ export function seedDemoChanges(list = []) {
  * v3.76.0 데모 정리(mock/demo/purge.js 가 live 에서 부른다 — 반증 F1): 데모 엣지(mock-)의 변화 항목을 걷어 낸다. 기록을 못 읽은 상태면 손대지 않는다.
  * @returns {number} 지운 건수
  */
-export function purgeDemoChanges() {
+export function purgeDemoChanges({ isDemo = isSeededDemoEdge } = {}) {   // isDemo — 재반증 3차 C3
   const b = load();
   if (_readErr) return 0;
-  const keep = b.filter((e) => !isSeededDemoEdge(e?.agent));   // 재반증 N2
+  const keep = b.filter((e) => !isDemo(e?.agent));   // 재반증 N2
   const n = b.length - keep.length;
   if (!n) return 0;
   b.length = 0;

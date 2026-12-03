@@ -244,6 +244,26 @@ export function purgeDemoAgentTokens() {
   return n;
 }
 
+/**
+ * v3.76.0(재반증 3차 C3): **사람이 개별 토큰을 발급한 엣지 이름**(데모 표지 없는 항목 — 소문자). 데모 엣지와 같은 이름이어도 사람이 다시 발급했으면 그 엣지는
+ *   사람 것이다 — 데모 정리(IP 스캔 자료)와 '스캔 보고 끊김' 제외가 이 목록을 본다. 읽기 오류 · 손상 중이면 null(모름).
+ * @returns {Set<string>|null}
+ */
+export function humanClaimedAgentNames() {
+  const list = load();
+  if (loadErr.get() || readPending) return null;
+  return new Set(list.filter((e) => e && e.demo !== true).map((e) => String(e.agent ?? '').trim().toLowerCase()).filter(Boolean));
+}
+/**
+ * 데모 정리가 지울 엣지인가 — 시드가 쓴 이름(mock/demo/edge.js isSeededDemoEdge)이고 사람이 개별 토큰으로 가져가지 않았다. 토큰 목록을 못 읽으면 null(모름 — 정리는 건너뛴다).
+ * @returns {((name:string)=>boolean)|null}
+ */
+export function unclaimedSeededEdgePredicate() {
+  const claimed = humanClaimedAgentNames();
+  if (!claimed) return null;
+  return (name) => isSeededDemoEdge(name) && !claimed.has(String(name ?? '').trim().toLowerCase());
+}
+
 export function resolveAgentByToken(token) {
   const t = String(token || '');
   if (!t) return null;

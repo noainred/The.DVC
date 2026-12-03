@@ -134,19 +134,25 @@ export const wikiSeq = () => writer.seq();
 export const waitWikiPersist = (seq, o) => writer.waitPersist(seq, o);
 export function wikiPersist({ admin = false } = {}) { return writer.persist({ admin, extra: admin ? { bytes: cache?.bytes ?? null, maxBytes: wikiMaxBytes() } : {} }); }
 /**
- * v3.76.0 데모 정리(mock/demo/docs.js purgeDocsDemo — live 에서): **모든 문서 · 휴지통 · 스페이스 설정이 조건을 만족할 때만** 위키를 비운다(새 설치와 같다).
+ * v3.76.0 데모 정리(mock/demo/docs.js purgeDocsDemo — live 에서): **모든 문서 · 휴지통 · 스페이스 설정이 조건을 만족할 때만** 위키를 비운다(문서 번호는 되감지 않는다 — 재반증 N1).
  * 하나라도 아니면 아무것도 지우지 않는다(섞인 위키에서 일부만 지우면 상위 · 링크가 끊긴다). 이벤트를 내지 않는다.
  * @param {(page:object)=>boolean} pagePred · @param {(id:string, space:object)=>boolean} spacePred
- * @returns {{removed:number}|{kept:string}}
+ * 재반증 3차 C4: `recorded`(문서가 넣은 기록에 있는가)를 주면 섞였을 때 기록에 있는 문서가 몇 개 남았는지(`recordedLeft` — 휴지통 포함)도 돌려준다.
+ * @returns {{removed:number}|{kept:string, recordedLeft?:number}}
  */
-export function purgeWikiIfAll(pagePred, spacePred) {
+export function purgeWikiIfAll(pagePred, spacePred, { recorded = null } = {}) {
   const c = load();
   if (_readErr) return { kept: 'read-error' };
   const ok = (f) => { try { return f() === true; } catch { return false; } };
   const n = c.pages.length + c.trash.length;
   const spaces = Object.entries(c.spaces || {});
   if (!n && !spaces.length) return { removed: 0 };
-  if (![...c.pages, ...c.trash].every((p) => ok(() => pagePred(p))) || !spaces.every(([id, sp]) => ok(() => spacePred(id, sp)))) return { kept: 'mixed' };
+  if (![...c.pages, ...c.trash].every((p) => ok(() => pagePred(p))) || !spaces.every(([id, sp]) => ok(() => spacePred(id, sp)))) {
+    if (typeof recorded !== 'function') return { kept: 'mixed' };
+    let left = 0;
+    for (const p of [...c.pages, ...c.trash]) { try { if (recorded(p) === true) left++; } catch { left++; } }
+    return { kept: 'mixed', recordedLeft: left };
+  }
   c.pages = []; c.trash = []; c.spaces = {}; c.sizes = new Map();   // 재반증 N1: 문서 번호(nextNum)는 되감지 않는다(옛 번호 링크가 새 문서를 가리키지 않게)
   commit({ spacesChanged: true });
   return { removed: n };

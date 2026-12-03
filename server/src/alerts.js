@@ -28,7 +28,8 @@ import { headerSafeText } from './util/smtp.js'; // v2.743(INJPKG-03): 메일 �
 import { registerExitFlush } from './util/exitFlush.js';
 import { unreadVcenterReasons } from './metrics/unreadVcenters.js';
 import { getScanResults, macIpCount, getAgentReports, listScanAgents, loadScanSettings, LOCAL } from './ipam/scanStore.js';   // v3.1.0: IP 충돌 의심 규칙(스캔이 본 ARP MAC)
-import { isSeededDemoEdge } from './mock/demo/edge.js';   // v3.75.0: 데모 엣지 스캔 배정은 '보고 끊김' 판정에서 뺀다(v3.76.0 재반증 N2 — 시드가 쓴 이름만)
+import { isSeededDemoEdge } from './mock/demo/edge.js';
+import { humanClaimedAgentNames } from './central/agentTokens.js';   // v3.76.0(재반증 3차 C3): 사람이 토큰으로 가져간 시드 이름은 데모가 아니다   // v3.75.0: 데모 엣지 스캔 배정은 '보고 끊김' 판정에서 뺀다(v3.76.0 재반증 N2 — 시드가 쓴 이름만)
 import { findConflicts } from './ipam/conflict.js';
 import { duplicateAlerts, subnetFullAlerts, scanStaleAlerts, DUP_MANY_KEY, dupBundleEndTitle, dupBundledExpiredTitle, DUP_BUNDLED_EXPIRED_DETAIL } from './ipam/instantAlerts.js'; // v3.7.0 바로 알림 3가지 · 결정 62 묶음 문구
 import { peekIpamRows, listSubnets } from './ipam/ledger.js';
@@ -171,7 +172,10 @@ export function alertConfigWriteRefusal() {
  *   live 로 바꾸면 데모 보고가 멈춰 '끊김' 이 실제 메일 · 채팅으로 나간다. v3.76.0(재반증 N2): 'mock-' 접두가 아니라 시드가 쓴 이름만 뺀다 — 사람이 'mock-lab' 으로 지은 엣지는 끊김을 알린다.
  */
 export function scanStaleTargets() {
-  const agents = listScanAgents().filter((a) => !isSeededDemoEdge(a.name));
+  // 재반증 3차 C3: 시드 이름이어도 사람이 개별 토큰을 발급했으면 사람 엣지다(끊김을 알린다). 토큰 목록을 못 읽으면 시드 이름은 모두 뺀다(데모 경보가 실제 채널로 가지 않게).
+  const claimed = humanClaimedAgentNames();
+  const demo = (n) => isSeededDemoEdge(n) && !(claimed && claimed.has(String(n ?? '').trim().toLowerCase()));
+  const agents = listScanAgents().filter((a) => !demo(a.name));
   if (!agents.some((a) => a.name === LOCAL)) agents.unshift({ name: LOCAL, ...loadScanSettings(LOCAL) });
   return agents;
 }

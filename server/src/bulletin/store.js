@@ -530,13 +530,19 @@ export function bulletinStoreStatus() {
 /**
  * v3.76.0 데모 정리(mock/demo/docs.js purgeDocsDemo — live 에서): 게시판 글이 **모두** pred 를 만족할 때만 비운다(공지는 건드리지 않는다).
  * 하나라도 아니면 아무것도 지우지 않는다. 파일을 못 읽은 상태면 하지 않는다(loadForWrite 가 거절 — 원본을 덮지 않는다).
- * @returns {{removed:number}|{kept:string}}
+ * 재반증 3차 C4: `recorded`(넣은 기록에 있는가)를 주면 섞였을 때 기록에 있는 글이 몇 개 남았는지(`recordedLeft`)도 돌려준다.
+ * @returns {{removed:number}|{kept:string, recordedLeft?:number}}
  */
-export function purgeBoardIfAll(pred) {
+export function purgeBoardIfAll(pred, { recorded = null } = {}) {
   let list;
   try { list = loadForWrite(boardFile(), 'board'); } catch { return { kept: 'read-error' }; }
   if (!list.length) return { removed: 0 };
-  if (!list.every((x) => { try { return pred(x) === true; } catch { return false; } })) return { kept: 'mixed' };
+  if (!list.every((x) => { try { return pred(x) === true; } catch { return false; } })) {
+    if (typeof recorded !== 'function') return { kept: 'mixed' };
+    let left = 0;
+    for (const x of list) { try { if (recorded(x) === true) left++; } catch { left++; } }
+    return { kept: 'mixed', recordedLeft: left };
+  }
   const w = writerOf(boardFile(), 'board');
   save(boardFile(), 'board', [], -(w.bytes ?? 0) + Buffer.byteLength(JSON.stringify({ board: [] }), 'utf8'));
   return { removed: list.length };

@@ -145,6 +145,8 @@ function stmts(db) {
     countAll: db.prepare('SELECT COUNT(*) AS n FROM pr_runs WHERE generated_at >= ? AND generated_at < ?'),
     countKind: db.prepare('SELECT COUNT(*) AS n FROM pr_runs WHERE kind = ? AND generated_at >= ? AND generated_at < ?'),
     prevRun: db.prepare(`SELECT ${RUN_COLS}, matrix, doc FROM pr_runs WHERE kind = ? AND manual = 0 AND status = 'done' AND period_from < ? ORDER BY period_from DESC LIMIT 1`),
+    // v3.76.0(재반증 3차 C1): live 의 '직전 회차' 는 데모 백필 회차(by_user = demo-seed)를 건너뛴다 — 정리 전에 만든 실제 회차가 데모 값을 '직전 대비' 로 실었다
+    prevRunExcl: db.prepare(`SELECT ${RUN_COLS}, matrix, doc FROM pr_runs WHERE kind = ? AND manual = 0 AND status = 'done' AND period_from < ? AND (by_user IS NULL OR by_user <> ?) ORDER BY period_from DESC LIMIT 1`),
     lastOfKind: db.prepare(`SELECT ${RUN_COLS} FROM pr_runs WHERE kind = ? ORDER BY generated_at DESC LIMIT 1`),
     addDeliv: db.prepare('INSERT INTO pr_deliveries(run_id, kind, channel, target, state, at, reason, attempt, next_at, recipients) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'),
     updDeliv: db.prepare('UPDATE pr_deliveries SET state = ?, at = ?, reason = ?, attempt = ?, next_at = ?, recipients = ? WHERE id = ?'),
@@ -207,10 +209,12 @@ export async function hasRun(id) {
   return !!stmts(db).hasRun.get(String(id));
 }
 /** 같은 주기의 직전 예약 회차(완료) — 지난 회차 대비. */
-export async function previousRun(kind, periodFrom) {
+/** @param {{excludeBy?:string}} [o] 이 만든 사람의 회차는 건너뛴다(live 에서 데모 회차 — 재반증 3차 C1) */
+export async function previousRun(kind, periodFrom, { excludeBy = null } = {}) {
   const db = await getPeriodicDb();
   if (!db) return null;
-  const r = stmts(db).prevRun.get(String(kind), Number(periodFrom));
+  const st = stmts(db);
+  const r = excludeBy ? st.prevRunExcl.get(String(kind), Number(periodFrom), String(excludeBy)) : st.prevRun.get(String(kind), Number(periodFrom));
   return r ? { ...rowOf(r), doc: jsonOr(r.doc, null) } : null;
 }
 export async function lastRunOfKind(kind) {

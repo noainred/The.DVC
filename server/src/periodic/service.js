@@ -138,6 +138,23 @@ function dcHelpers() {
 }
 
 /**
+ * 이 기간의 예약 회차가 이미 있는가(true · false · DB 를 못 열면 null).
+ * v3.76.0(재반증 N7): live 이고 그 회차가 **데모 백필 회차**(demo-seed)면 지우고 비었다고 본다 — 정리 단계가 돌기 전(백필 조립 중이면 최대 60초 미뤄진다)
+ *   예약 틱이 그 기간을 'exists' 로 건너뛰면 실제 회차를 영영 만들지 않는다(틱은 lastSlot 을 이미 저장했다).
+ * 재반증 3차 C2: 지우려는 사이 정리가 먼저 지웠으면(deleteRunIfBy false) 다시 본다 — 예전엔 없는 회차를 'exists' 로 건너뛰었다.
+ * @param {{live:boolean, d?:object}} o d 는 시험용(db 모듈 대신)
+ */
+export async function periodSlotTaken(id, { live, d = db } = {}) {
+  const exists = await d.hasRun(id);
+  if (exists == null) return null;
+  if (!exists) return false;
+  if (!live) return true;
+  const r = await d.deleteRunIfBy(id, DEMO_RUN_BY);
+  if (r === true) return false;
+  if (r === false) { const again = await d.hasRun(id); return again == null ? null : Boolean(again); }
+  return true;   // 지우기 실패(DB 오류) — 있는 것으로(덮어쓰지 않는다)
+}
+/**
  * 회차 하나를 만든다(예약 · 수동 · 미리보기).
  * @param {{kind:string, slot?:number|null, manual?:boolean, preview?:boolean, by?:string, now?:number, deliver?:boolean}} o
  * @returns {Promise<{ok:boolean, id?:string, doc?:object, previewId?:string, reason?:string, code?:string}>}
@@ -151,12 +168,9 @@ export async function generateRun({ kind, slot = null, manual = false, preview =
   const period = periodOf(kind, slot ?? now);
   const id = manual || preview ? manualRunId(period.id, now) : period.id;
   if (!manual && !preview) {
-    const exists = await db.hasRun(id);
-    if (exists == null) return { ok: false, code: 'db-unavailable', reason: `보관 DB 를 열지 못했습니다: ${db.periodicDbError() || '사유 미상'}` };
-    // v3.76.0(재반증 N7): 같은 기간의 회차가 **데모 백필 회차**(demo-seed)이고 지금 mock 이 아니면 지우고 만든다 — live 로 바뀐 뒤 정리 단계가 돌기 전
-    //   (백필 조립 중이면 정리가 최대 60초 미뤄진다) 예약 틱이 그 기간을 'exists' 로 건너뛰면 실제 회차를 영영 만들지 않는다.
-    const replaced = exists && !isMockMode() ? await db.deleteRunIfBy(id, DEMO_RUN_BY) : false;
-    if (exists && !replaced) return { ok: false, code: 'exists', reason: `이미 만든 회차입니다(${id}).` };
+    const taken = await periodSlotTaken(id, { live: !isMockMode() });
+    if (taken == null) return { ok: false, code: 'db-unavailable', reason: `보관 DB 를 열지 못했습니다: ${db.periodicDbError() || '사유 미상'}` };
+    if (taken) return { ok: false, code: 'exists', reason: `이미 만든 회차입니다(${id}).` };
   }
   _busy = { kind, id, startedAt: Date.now(), done: 0, total: 0 };
   try {
@@ -165,7 +179,7 @@ export async function generateRun({ kind, slot = null, manual = false, preview =
     const snap = store.get();
     const vcs = (snap?.vcenters || []).filter((v) => v && v.status !== 'disabled');
     const mock = vcs.length > 0 && vcs.every((v) => isMockVcenter(v));
-    const prev = await db.previousRun(kind, period.from);
+    const prev = await db.previousRun(kind, period.from, isMockMode() ? {} : { excludeBy: DEMO_RUN_BY });   // 재반증 3차 C1: live 는 데모 회차를 '직전' 으로 쓰지 않는다
     const { dcOfVc, dcName } = dcHelpers();
     const withBackup = s.backup?.kinds?.includes(kind);
     const doc = await assembleRun({ kind, slot: slot ?? null, period, id, items, readers: READERS, snap, now, by: manual || preview ? (by || 'admin') : (demoSeed ? DEMO_RUN_BY : 'schedule'), manual: manual || preview,

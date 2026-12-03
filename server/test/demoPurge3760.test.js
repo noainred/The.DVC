@@ -153,6 +153,13 @@ test('② 실제 저장소 — 데모만 걷히고 사람 데이터는 남는다
   const alerts = await import('../src/alerts.js');
   assert.ok(alerts.scanStaleTargets().some((a) => a.name === 'mock-lab'), "사람 엣지 'mock-lab' 은 '스캔 보고 끊김' 대상이다");
   assert.ok(alerts.scanStaleTargets().every((a) => a.name !== 'mock-Edge-Seoul'), '데모 엣지는 아니다');
+  // 재반증 3차 C3 — 사람이 토큰으로 가져간 데모 이름은 사람 엣지다('끊김' 을 알린다)
+  assert.ok(alerts.scanStaleTargets().some((a) => a.name === 'mock-Edge-Singapore'), "사람이 가져간 'mock-Edge-Singapore' 는 끊김 판정 대상");
+  const sgpResults0 = Object.values(st.getScanResults()).filter((x) => x.agent === 'mock-Edge-Singapore').length;
+  assert.ok(sgpResults0 > 0, '가져간 이름의 결과가 있다');
+  const sgpLog0 = lg.listScanLog({ limit: 1000 }).entries.filter((e) => e.agent === 'mock-Edge-Singapore').length;
+  const sgpChg0 = ch.listChanges({ limit: 1000 }).entries.filter((e) => e.agent === 'mock-Edge-Singapore').length;
+  assert.ok(sgpLog0 > 0 && sgpChg0 > 0, `가져간 이름의 로그 ${sgpLog0} · 변화 기록 ${sgpChg0}`);
   const runs0 = runs.listRuns().length; const pv0 = pv.listPortalVms().length;
   assert.ok(runs0 >= 10 && pv0 > 0);
   const tok0 = at.listAgentTokens().length;
@@ -166,19 +173,28 @@ test('② 실제 저장소 — 데모만 걷히고 사람 데이터는 남는다
   const r = await live(() => P.purgeDemoSeedsIfLive({ sourceUnread: () => null }))();
   assert.ok(r && r.removed > 1000, JSON.stringify(r));
   for (const k of ['ipScan', 'ipScanLog', 'ipChanges', 'agentTokens', 'tokenJobs', 'backupRuns', 'portalVms', 'guestScans']) assert.ok(r.by[k] > 0, `${k} 를 지웠다 ${JSON.stringify(r.by)}`);
+  // 재반증 3차 C3 — 사람이 토큰으로 가져간 데모 이름의 스캔 자료는 남기고 감사에 적는다(이름만 보고 지우지 않는다)
+  assert.match(r.notes.ipScan || '', /mock-Edge-Singapore\(사람 토큰\)/, JSON.stringify(r.notes));
+  assert.ok(st.loadScanSettings('mock-Edge-Singapore').enabled, '가져간 이름의 배정');
+  assert.equal(Object.values(st.getScanResults()).filter((x) => x.agent === 'mock-Edge-Singapore').length, sgpResults0, '가져간 이름의 결과');
+  assert.ok(Object.keys(st.getAgentReports()).includes('mock-Edge-Singapore'), '가져간 이름의 보고');
+  assert.equal(lg.listScanLog({ limit: 1000 }).entries.filter((e) => e.agent === 'mock-Edge-Singapore').length, sgpLog0, '가져간 이름의 로그');
+  assert.equal(ch.listChanges({ limit: 1000 }).entries.filter((e) => e.agent === 'mock-Edge-Singapore').length, sgpChg0, '가져간 이름의 변화 기록');
+  assert.ok(alerts.scanStaleTargets().some((a) => a.name === 'mock-Edge-Singapore'));
   // IP 스캔 — 데모 엣지 흔적 없음 · 사람 것은 남음
   const res = st.getScanResults();
-  assert.ok(Object.values(res).every((x) => x.agent === 'mock-lab' || !/^mock-/i.test(x.agent)), '데모 엣지 결과 없음');
+  const HUMAN = new Set(['mock-lab', 'mock-Edge-Singapore']);   // 재반증 3차 C3: 사람이 토큰으로 가져간 데모 이름(Singapore)도 사람 엣지다
+  assert.ok(Object.values(res).every((x) => HUMAN.has(x.agent) || !/^mock-/i.test(x.agent)), '데모 엣지 결과 없음');
   assert.equal(res[human.ip]?.agent, 'edge-real', '사람 엣지 결과는 남는다');
   assert.equal(st.getIpHistory(demoIp), null, '데모 이력 없음');
   assert.ok(st.getIpHistory(human.ip), '사람 이력은 남는다');
-  assert.ok(st.listScanAgents().every((a) => a.name === 'mock-lab' || !/^mock-/i.test(a.name)), '데모 엣지 배정 없음');
+  assert.ok(st.listScanAgents().every((a) => HUMAN.has(a.name) || !/^mock-/i.test(a.name)), '데모 엣지 배정 없음');
   assert.ok(st.loadScanSettings('edge-real').enabled, '사람 엣지 배정은 남는다');
-  assert.ok(Object.keys(st.getAgentReports()).every((k) => k === 'mock-lab' || !/^mock-/i.test(k)));
-  assert.ok(st.getScanRuns(1000).every((x) => x.agent === 'mock-lab' || !/^mock-/i.test(x.agent)));
-  assert.ok(lg.listScanLog({ limit: 1000 }).entries.every((e) => e.agent === 'mock-lab' || !/^mock-/i.test(e.agent)), '데모 로그 줄 없음');
+  assert.ok(Object.keys(st.getAgentReports()).every((k) => HUMAN.has(k) || !/^mock-/i.test(k)));
+  assert.ok(st.getScanRuns(1000).every((x) => HUMAN.has(x.agent) || !/^mock-/i.test(x.agent)));
+  assert.ok(lg.listScanLog({ limit: 1000 }).entries.every((e) => HUMAN.has(e.agent) || !/^mock-/i.test(e.agent)), '데모 로그 줄 없음');
   assert.ok(lg.listScanLog({ limit: 1000 }).entries.some((e) => e.agent === 'edge-real'), '사람 로그 줄은 남는다');
-  assert.ok(ch.listChanges({ limit: 1000 }).entries.every((e) => e.agent === 'mock-lab' || !/^mock-/i.test(e.agent)), '데모 변화 기록 없음');
+  assert.ok(ch.listChanges({ limit: 1000 }).entries.every((e) => HUMAN.has(e.agent) || !/^mock-/i.test(e.agent)), '데모 변화 기록 없음');
   // 재반증 N2 — 'mock-lab'(사람 엣지)의 배정 · 결과 · 이력 · 보고 · 로그 · 변화 기록 · 토큰은 그대로
   assert.ok(st.loadScanSettings('mock-lab').enabled, "'mock-lab' 배정");
   assert.equal(res[lab.ip]?.agent, 'mock-lab', "'mock-lab' 결과");
@@ -204,6 +220,13 @@ test('② 실제 저장소 — 데모만 걷히고 사람 데이터는 남는다
   P._resetDemoPurgeForTest();
   const r2 = await live(() => P.purgeDemoSeedsIfLive({ sourceUnread: () => null }))();
   assert.equal(r2.removed, 0, JSON.stringify(r2));
+  // 재반증 3차 C3 — 토큰 목록을 못 읽으면 누가 가져간 이름인지 모르므로 스캔 자료는 건너뛴다(끝냄으로 적지 않는다)
+  fs.writeFileSync(tokFile, '{ 깨진 토큰 목록'); at._resetAgentTokenCache();
+  assert.equal(at.humanClaimedAgentNames(), null);
+  P._resetDemoPurgeForTest();
+  const r3 = await live(() => P.purgeDemoSeedsIfLive({ sourceUnread: () => null }))();
+  for (const k of ['ipScan', 'ipScanLog', 'ipChanges']) assert.match(r3.notes[k] || '', /토큰 목록을 읽지 못함/, `${k} ${JSON.stringify(r3.notes)}`);
+  assert.ok(alerts.scanStaleTargets().every((a) => a.name !== 'mock-Edge-Singapore'), '모르면 시드 이름은 끊김 판정에서 뺀다(데모 경보가 실제 채널로 가지 않게)');
 });
 
 test('④ 위키 · 게시판 · 이슈 — 넣은 기록 · 손대지 않은 저장소만 비운다 · 남은 샘플 이슈는 기한 알림 · P0 채팅 없음(F2 · F3)', async () => {
@@ -281,6 +304,40 @@ test('④ 위키 · 게시판 · 이슈 — 넣은 기록 · 손대지 않은 �
   assert.equal(seedReg.isSeedIssue({ id: 'human-id-1', key: oldKeys[0], reporter: 'demo-kim', assignee: '' }), false, 'id 가 기록에 없다');
   assert.equal(seedReg.isSeedIssue({ key: oldKeys[0], reporter: 'real-kim', assignee: '' }), false, '이벤트 — 보고자가 사람');
   assert.equal(seedReg.isSeedIssue({ key: oldKeys[0], reporter: 'demo-kim', assignee: '' }), true, '이벤트 — 기록의 키 + 데모 보고자');
+  // 재반증 3차 C4 — 섞인 게시판에서 사람이 샘플 글을 다 지웠으면 '남김' 으로 알리지 않고 기록을 비운다(재기동마다 '남김' 감사가 쌓였다 ·
+  //   다시 mock 이 돼도 넣지 않는다 — 사람 글이 있는 저장소다)
+  B.createPost({ title: '사람 글', body: '본문' }, 'real-kim');
+  const o1 = await live(() => docs.purgeDocsDemo({ now }))();
+  assert.ok(o1.kept.includes('게시판(mixed)'), `샘플이 남은 섞인 게시판은 남김 — ${JSON.stringify(o1)}`);
+  assert.ok(!o1.kept.some((k) => k.startsWith('이슈')), `이슈 저장소에는 사람 이슈만 남았다 — 남김이 아니다 ${JSON.stringify(o1)}`);
+  assert.equal(seedReg.readDocsSeed().issues.ids.length, 0, '이슈 기록을 비웠다');
+  const boardIds = seedReg.readDocsSeed().board.ids;
+  assert.equal(boardIds.length, 5);
+  for (const id of boardIds) B.deletePost(id, 'admin', { isAdmin: true });
+  const o2 = await live(() => docs.purgeDocsDemo({ now }))();
+  assert.ok(!o2.kept.some((k) => k.startsWith('게시판')), `샘플이 하나도 없으면 남김이 아니다 — ${JSON.stringify(o2)}`);
+  assert.equal(o2.posts, 0);
+  const reg3 = seedReg.readDocsSeed();
+  assert.equal(reg3.board.ids.length, 0, '기록을 비웠다(다음부터 보지 않는다)');
+  assert.ok(!reg3.board.purgedAt, '비운 것이 아니라 사람 것이 됐다(purgedAt 없음)');
+  assert.equal(B.listPosts({ limit: 50 }).all, 1, '사람 글은 그대로');
+  const o3 = await live(() => docs.purgeDocsDemo({ now }))();
+  assert.deepEqual(o3, { removed: 0 }, `기록이 모두 비어 더 보지 않는다 — ${JSON.stringify(o3)}`);
+  docs._resetDocsDemoForTest();
+  const again2 = await docs.ensureDocsDemo(SNAP, { now });
+  assert.equal(again2.posts, 0, '사람 저장소에는 다시 넣지 않는다');
+  // 위키도 같다 — 휴지통에 있는 샘플은 '남은 것'(되살릴 수 있다) · 영구 삭제까지 하면 남김이 아니다
+  assert.equal(again2.pages, 12, '위키는 앞의 정리가 비운 저장소라 다시 넣었다');
+  W.createPage({ title: '사람 문서', body: '본문', spaceId: 'pub' }, 'real-kim');
+  const wikiIds = seedReg.readDocsSeed().wiki.ids;
+  for (let pass = 0; pass < 12; pass++) for (const id of wikiIds) { try { W.deletePage(id, 'admin', { isMod: true }); } catch { /* 하위 문서가 먼저 */ } }
+  const w1 = await live(() => docs.purgeDocsDemo({ now }))();
+  assert.ok(w1.kept.includes('위키(mixed)'), `휴지통의 샘플은 남은 것 — ${JSON.stringify(w1)}`);
+  for (const id of wikiIds) W.purgeTrashItem(id, 'admin', { isMod: true });
+  const w2 = await live(() => docs.purgeDocsDemo({ now }))();
+  assert.ok(!(w2.kept || []).some((k) => k.startsWith('위키')), JSON.stringify(w2));
+  assert.equal(seedReg.readDocsSeed().wiki.ids.length, 0);
+  assert.equal(W.searchPages({ q: '', includeArchived: true, limit: 100 }).total, 1, '사람 문서는 그대로');
 
   // 손대지 않은 판정 — 사람 칸
   assert.equal(seedReg.touchedByHuman({ createdBy: 'demo-kim', comments: [{ author: 'demo-lee' }], watchers: ['demo-park'] }), false);
@@ -305,13 +362,30 @@ test('⑤ F5 정기 보고 — 데모 회차만 지우고 예약 회차는 남�
   assert.equal(seeded.total, bf.made);
   assert.ok(seeded.runs.length === bf.made && seeded.runs.every((x) => x.by === svc.DEMO_RUN_BY), `백필 회차 표지 — ${JSON.stringify(seeded.runs.map((x) => x.by))}`);
   // 재반증 N7 — 정리가 돌기 전에 예약 틱이 같은 기간을 만나도: mock 이면 'exists' · live 면 데모 회차를 지우고 실제 회차를 만든다
-  const one = seeded.runs.find((x) => x.kind === 'daily');
+  // 가장 최근 일일 회차(그 앞에도 데모 회차가 있다 — 재반증 3차 C1 은 그 앞 회차가 '직전' 으로 실리는지 본다)
+  const one = seeded.runs.filter((x) => x.kind === 'daily').sort((a, b) => b.slot - a.slot)[0];
+  assert.ok(seeded.runs.some((x) => x.kind === 'daily' && x.slot < one.slot), '그 앞 기간에도 데모 일일 회차가 있다');
   store.get = () => SNAP;
   try {
     const m1 = await svc.generateRun({ kind: one.kind, slot: one.slot, now: one.slot, deliver: false });
     assert.equal(m1.code, 'exists', JSON.stringify(m1).slice(0, 200));
+    // mock 에서는 데모 회차끼리 직전 대비를 보인다(시연 — 재반증 3차 C1 은 live 만 거른다). 미리보기는 보관하지 않는다.
+    const prevDemo = seeded.runs.filter((x) => x.kind === 'daily' && x.slot < one.slot).sort((a, b) => b.slot - a.slot)[0];
+    const pv = await svc.generateRun({ kind: one.kind, slot: one.slot, now: one.slot, preview: true, deliver: false });
+    assert.equal(pv.ok, true, JSON.stringify(pv).slice(0, 200));
+    assert.ok(pv.doc && typeof pv.doc === 'object' && 'prevId' in pv.doc, '미리보기 문서에 직전 회차 칸이 있다');
+    assert.equal(pv.doc.prevId, prevDemo.id, 'mock 의 직전 회차는 앞 기간의 데모 회차다');
     const l1 = await live(() => svc.generateRun({ kind: one.kind, slot: one.slot, now: one.slot, deliver: false }))();
     assert.equal(l1.ok, true, JSON.stringify(l1).slice(0, 200));
+    // 재반증 3차 C1 — live 의 실제 회차는 데모 회차를 '직전 회차' 로 쓰지 않는다(그 직전 대비가 메일 · 채팅으로 나갔다)
+    const made = await db.getRun(one.id);
+    assert.equal(made.run?.by, 'schedule');
+    assert.ok(made.run.doc && typeof made.run.doc === 'object', '회차 문서가 있다(아래 검사가 헛돌지 않게)');
+    assert.ok('prevId' in made.run.doc, '문서에 직전 회차 칸이 있다');
+    assert.equal(made.run.doc.prevId, null, `직전 회차가 데모 회차다: ${made.run.doc.prevId}`);
+    // mock 에서는 데모 회차끼리 직전 대비를 보인다(시연)
+    const demoPrev = await db.previousRun('daily', one.periodFrom ?? one.slot);
+    assert.equal(demoPrev?.by, svc.DEMO_RUN_BY, '대조 — 걸러 내지 않으면 데모 회차가 직전이다');
   } finally { store.get = origGet; }
   assert.equal((await db.getRun(one.id)).run?.by, 'schedule', '그 기간은 실제(예약) 회차가 됐다');
   assert.equal(await db.deleteRunIfBy(one.id, svc.DEMO_RUN_BY), false, '예약 회차는 데모 표지로 지우지 않는다');
@@ -329,6 +403,16 @@ test('⑤ F5 정기 보고 — 데모 회차만 지우고 예약 회차는 남�
   assert.ok((await db.getRun('D-real')).run, '예약 회차는 남는다');
   assert.equal((await db.deliveriesOfRun('D-demo-1')).length, 0, '데모 회차의 전달 기록도');
   assert.equal(await svc.purgeDemoRuns(), 0);
+  // 재반증 3차 C2 — live 에서 데모 회차를 지우려는 사이 정리가 먼저 지웠으면(deleteRunIfBy false) 다시 보고 '비었다' 로(예전엔 'exists' 로 건너뛰어 그 기간 회차를 영영 만들지 않았다)
+  const fake = (seq, del) => { let i = 0; return { hasRun: async () => seq[Math.min(i++, seq.length - 1)], deleteRunIfBy: async () => del }; };
+  assert.equal(await svc.periodSlotTaken('D-x', { live: true, d: fake([true, false], false) }), false, '정리가 먼저 지웠다');
+  assert.equal(await svc.periodSlotTaken('D-x', { live: true, d: fake([true, true], false) }), true, '사람(예약) 회차가 있다');
+  assert.equal(await svc.periodSlotTaken('D-x', { live: true, d: fake([true], true) }), false, '데모 회차를 지웠다');
+  assert.equal(await svc.periodSlotTaken('D-x', { live: true, d: fake([true], null) }), true, '지우기 실패 — 있는 것으로');
+  assert.equal(await svc.periodSlotTaken('D-x', { live: true, d: fake([true, null], false) }), null, '다시 볼 때 DB 를 못 열었다');
+  assert.equal(await svc.periodSlotTaken('D-x', { live: false, d: fake([true], true) }), true, 'mock 은 지우지 않는다');
+  assert.equal(await svc.periodSlotTaken('D-x', { live: true, d: fake([null], true) }), null);
+  assert.equal(await svc.periodSlotTaken('D-x', { live: true, d: fake([false], true) }), false);
 });
 
 test('⑥ SAN 플로우 · 집중 모니터링 — 시드가 만든 것만 정리한다', async () => {
@@ -423,6 +507,10 @@ test('⑧ 재반증 N8 — 스냅샷 이력의 목 vCenter 기록(데모 백필)
   assert.equal(bf2.ok, 2, JSON.stringify(bf2));
   const rows2 = st0.vcdaySince.all('0000-00-00').length;
   assert.ok(rows2 > 0);
+  // 재반증 3차 E1 — 정리 단계는 멈춤 판정(다시 mock)을 스냅샷 정리에 넘긴다
+  const snapStep = (await P._defaultStepsForTest(() => true)).find(([key]) => key === 'snapHist')[2];
+  assert.deepEqual(await snapStep(), { rows: 0, stopped: true }, '멈춤 판정이 스냅샷 정리에 닿는다');
+  assert.equal(st0.vcdaySince.all('0000-00-00').length, rows2);
   fs.writeFileSync(path.join(CFG, 'vcenters.json'), '{ 깨진 등록부');
   assert.ok(reg.registryLoadError(), '등록부를 못 읽는다');
   P._resetDemoPurgeForTest();
@@ -430,4 +518,68 @@ test('⑧ 재반증 N8 — 스냅샷 이력의 목 vCenter 기록(데모 백필)
   assert.equal(r3.by.snapHist, undefined, JSON.stringify(r3));
   assert.match(r3.notes.snapHist || '', /건너뜀/);
   assert.equal(st0.vcdaySince.all('0000-00-00').length, rows2, '못 읽은 동안 지우지 않는다');
+  // 재반증 3차 E1 — 여러 번 양보하는 긴 정리는 도중에 멈출 수 있다(다시 mock 이 됐다): 표 · vCenter 마다 본다
+  const ids = [...new Set(st0.vcdaySince.all('0000-00-00').map((x) => x.vcenter_id))];
+  assert.ok(ids.length >= 2, `vCenter ${ids.length}`);
+  let k = 0;
+  const part = await sdb.purgeVcentersSnapHist(ids, { shouldStop: () => k++ >= 1 });
+  assert.equal(part.stopped, true, JSON.stringify(part));
+  assert.equal(k, 2, '표 하나를 지운 뒤 멈췄다');
+  assert.equal(st0.vcdaySince.all('0000-00-00').length, rows2, '멈춘 뒤의 표는 그대로');
+  const thr = await sdb.purgeVcentersSnapHist(ids, { shouldStop: () => { throw new Error('판정 오류'); } });
+  assert.deepEqual(thr, { rows: 0, stopped: true }, '판정이 던지면 지우지 않고 멈춘다');
+  const full = await sdb.purgeVcentersSnapHist(ids, { shouldStop: () => false });
+  assert.ok(full.rows > 0 && !full.stopped, JSON.stringify(full));
+  assert.equal(st0.vcdaySince.all('0000-00-00').length, 0);
+});
+
+test('⑨ 재반증 3차 — 정리는 mock 을 거친 뒤 한 번: 끝낸 정리는 상태 파일에 적고 그 뒤 기동은 다시 훑지 않는다 · mock 을 보면 다시 정리한다', async () => {
+  const stateFile = path.join(CFG, P.PURGE_STATE_FILE);
+  P._resetDemoPurgeForTest();
+  assert.equal(fs.existsSync(stateFile), false);
+  assert.equal(P.purgeNeeded(), true, '상태 파일이 없으면 정리한다(모르면 정리)');
+  let calls = 0;
+  const stepsOf = (fn) => [['a', '가', async () => { calls++; return fn(); }]];
+  const runPasses = async (fn, n) => { const out = []; for (let i = 0; i < n; i++) out.push(await live(() => P.purgeDemoSeedsIfLive({ sourceUnread: () => null, steps: stepsOf(fn), recordState: true }))()); return out; };
+  // 끝내지 못한 회차(건너뜀 · 오류 · 못 함 · 도중 멈춤)는 '끝냄' 을 적지 않는다
+  for (const [label, bad] of [['건너뜀', () => ({ skipped: '못 읽음' })], ['오류', () => ({ error: 'e', a: 1 })], ['못 함', () => null], ['멈춤', () => ({ rows: 3, stopped: true })]]) {
+    P._resetDemoPurgeForTest();
+    const out = await runPasses(bad, P.LIVE_PASSES + 1);
+    assert.ok(out.every((x) => !x?.done), `${label}: 끝냄 없음`);
+    assert.equal(P.readPurgeState().ok ? P.readPurgeState().purgedAt : null, null, `${label}: 상태에 적지 않는다`);
+  }
+  // 다 해낸 회차 — 이번 live 구간의 마지막(LIVE_PASSES 번째)에만 적는다(전환 직전에 시작된 늦은 넣기까지 걷은 뒤). '남김' 도 해낸 것이다.
+  P._resetDemoPurgeForTest();
+  const t0 = Date.now();
+  const out = await runPasses(() => ({ x: 1, kept: ['위키(mixed)'] }), P.LIVE_PASSES);
+  assert.deepEqual(out.map((x) => Boolean(x?.done)), [...Array(P.LIVE_PASSES - 1).fill(false), true]);
+  const s1 = P.readPurgeState();
+  assert.ok(s1.ok && s1.purgedAt >= t0 && s1.mockSeenAt == null, JSON.stringify(s1));
+  assert.equal(P.purgeNeeded(), false);
+  // 다음 기동(메모리는 처음 · 상태 파일은 그대로) — 단계를 부르지 않는다(C3 · C4: 사람 자료를 재기동마다 다시 훑지 않는다)
+  P._resetDemoPurgeForTest({ keepState: true });
+  calls = 0;
+  assert.equal(await live(() => P.purgeDemoSeedsIfLive({ sourceUnread: () => null, steps: stepsOf(() => 5) }))(), null);
+  assert.equal(calls, 0, '끝낸 뒤에는 단계를 부르지 않는다');
+  // mock 을 보면(기동 감시 · 데이터 소스 변경이 부른다) 적고 — 다음 live 에서 다시 정리한다
+  assert.equal(await P.purgeDemoSeedsIfLive({ sourceUnread: () => null }), null, '지금은 mock');
+  const s2 = P.readPurgeState();
+  assert.ok(s2.ok && s2.mockSeenAt >= s1.purgedAt && s2.purgedAt === s1.purgedAt, JSON.stringify(s2));
+  assert.equal(P.noteMockSeen(), false, '같은 mock 구간은 다시 쓰지 않는다');
+  assert.equal(P.purgeNeeded(), true);
+  calls = 0;
+  const again = await live(() => P.purgeDemoSeedsIfLive({ sourceUnread: () => null, steps: stepsOf(() => 2) }))();
+  assert.equal(calls, 1);
+  assert.equal(again.removed, 2);
+  // 상태 파일을 못 읽으면(손상) 예전처럼 정리한다 · 그때 mock 표시는 쓰지 않는다
+  fs.writeFileSync(stateFile, '{ 깨짐');
+  assert.equal(P.readPurgeState().ok, false);
+  assert.equal(P.purgeNeeded(), true);
+  assert.equal(P.noteMockSeen(), false);
+  assert.equal(fs.readFileSync(stateFile, 'utf8'), '{ 깨짐');
+  // 기동 감시는 시작할 때 mock 이면 바로 적는다(기동 직후 데모 넣기보다 먼저)
+  P._resetDemoPurgeForTest();
+  const stop = P.startDemoPurgeWatch({ firstMs: 3_600_000 });
+  try { assert.ok(P.readPurgeState().mockSeenAt > 0, '기동 감시 시작 때 mock 을 적었다'); } finally { stop(); }
+  P._resetDemoPurgeForTest();
 });

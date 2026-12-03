@@ -176,9 +176,9 @@ export function seedDemoScanLog(list = []) {
  * v3.76.0 데모 정리(mock/demo/purge.js 가 live 에서 부른다 — 반증 F1): 데모 엣지(mock-) 줄을 걷어 낸다. 이 포탈 · 실제 엣지 줄은 그대로.
  * @returns {number} 지운 줄 수
  */
-export function purgeDemoScanLog() {
+export function purgeDemoScanLog({ isDemo = isSeededDemoEdge } = {}) {   // isDemo — 재반증 3차 C3(사람이 토큰으로 가져간 시드 이름은 뺀 판정)
   const b = load();
-  const keep = b.filter((e) => !isSeededDemoEdge(e?.agent));   // 재반증 N2: 시드가 쓴 엣지 이름만
+  const keep = b.filter((e) => !isDemo(e?.agent));   // 재반증 N2: 시드가 쓴 엣지 이름만
   const n = b.length - keep.length;
   if (!n) return 0;
   b.length = 0;

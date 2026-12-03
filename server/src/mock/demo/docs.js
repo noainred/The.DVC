@@ -260,14 +260,20 @@ export async function purgeDocsDemo({ deps = null, now = Date.now() } = {}) {
     if (!reg[k].ids.length) return;
     let r;
     try { r = fn(); } catch (e) { r = { kept: `error: ${String(e?.message || e).slice(0, 80)}` }; }
+    const empty = { ids: [], ...(k === 'issues' ? { keys: [] } : {}), ...(k === 'wiki' ? { spaces: [] } : {}) };
     if (Number.isFinite(r?.removed)) {
       out[field] = r.removed;
-      try { writeDocsSeed(k, { ids: [], ...(k === 'issues' ? { keys: [] } : {}), ...(k === 'wiki' ? { spaces: [] } : {}), purgedAt: now }); } catch { /* 다음 정리가 다시 본다(빈 저장소라 0) */ }
+      try { writeDocsSeed(k, { ...empty, purgedAt: now }); } catch { /* 다음 정리가 다시 본다(빈 저장소라 0) */ }
+    } else if (r?.kept === 'mixed' && r.recordedLeft === 0) {
+      // 재반증 3차 C4: 넣은 샘플이 하나도 남지 않았다(사람이 다 지웠다) — 저장소는 사람 것이다. '남김' 으로 알리지 않고 기록을 비운다
+      //   (다음부터 보지 않는다 · purgedAt 을 적지 않으므로 다시 mock 이 돼도 넣지 않는다 — 사람 문서가 있는 저장소다).
+      try { writeDocsSeed(k, empty); } catch { out.kept.push(`${label}(기록을 비우지 못함)`); }
     } else out.kept.push(`${label}(${r?.kept || '모름'})`);
   };
-  run('issues', '이슈', () => d.issues((x) => seed(reg.issues.ids, x)), 'issues');
-  run('wiki', '위키', () => d.wiki((p) => seed(reg.wiki.ids, p), (id, sp) => reg.wiki.spaces.includes(id) && !touchedByHuman(sp)), 'pages');
-  run('board', '게시판', () => d.board((x) => seed(reg.board.ids, x)), 'posts');
+  const recordedIn = (list) => (x) => Boolean(x && list.includes(x.id));
+  run('issues', '이슈', () => d.issues((x) => seed(reg.issues.ids, x), { recorded: recordedIn(reg.issues.ids) }), 'issues');
+  run('wiki', '위키', () => d.wiki((p) => seed(reg.wiki.ids, p), (id, sp) => reg.wiki.spaces.includes(id) && !touchedByHuman(sp), { recorded: recordedIn(reg.wiki.ids) }), 'pages');
+  run('board', '게시판', () => d.board((x) => seed(reg.board.ids, x), { recorded: recordedIn(reg.board.ids) }), 'posts');
   return out;
 }
 async function purgeDeps() {
