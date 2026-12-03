@@ -15,7 +15,7 @@ import { config } from '../config.js';
 import { atomicWriteFileSync, safeLoadText } from '../util/atomicWrite.js';
 import { makeJsonFileReader } from '../util/jsonFileLoad.js';   // 결정(56~75 남긴 것) 71
 import { numOrNull } from '../util/numOrNull.js';
-import { activeHoldMap, onHoldsChange, holdsUnreadable } from './holds.js';
+import { activeHoldMap, onHoldsChange, holdsUnreadable, holdsGeneration } from './holds.js';
 
 export const SETTINGS_FILE_NAME = 'vm-hygiene.json';
 const FILE = () => path.join(config.configDir, 'vm-hygiene.json');
@@ -92,10 +92,14 @@ onHoldsChange(() => { cache = null; });
 //   파일이 다시 읽혀도 캐시의 빈 Map 이 그대로라(보류 쓰기 · 설정 저장 · 재시작 전까지) 보류한 VM 이 위반으로 판정되고 알림에 실렸다.
 //   읽기 오류 동안만 호출마다 다시 붙인다 — 디스크는 공용 리더의 재읽기 간격(30초)으로만 본다(간격 안이면 직전 목록으로 Map 만 다시 만든다).
 let cacheHoldsUnread = false;
+// 재반증 r3770p P1(재현): 붙인 보류 Map 을 보류 세대에 묶는다 — 쓰기 API 밖에서 파일이 바뀌면(못 읽음에서 다른 내용으로 풀림 · 손으로 고침 · 손상 · 지움)
+//   onHoldsChange 가 불리지 않아, 읽히던 때 만든 캐시가 옛 Map 으로 판정(카드 · VM 구성 점검 · 알림 · 스냅샷 화면)했다. 세대는 holds.js 가 파일 상태를 따라 올린다.
+let cacheHoldsGen = null;
 export function loadVmHygieneSettings() {
   if (cache) {
-    if (cacheHoldsUnread) { withHolds(cache); cacheHoldsUnread = holdsUnreadable(); }
-    return cache;
+    const c = cache;
+    if (cacheHoldsUnread || holdsGeneration() !== cacheHoldsGen) { withHolds(c); cacheHoldsUnread = holdsUnreadable(); cacheHoldsGen = holdsGeneration(); }
+    return c;
   }
   let base = { ...DEFAULTS, notify: { ...DEFAULTS.notify } };
   // 69회차 F4(재현 — cost/settings.js 와 같은 꼴): 읽기 오류는 손상이 아니다 — 원본을 옮기지 않고 기본값을 캐시하지 않으며(71: 간격이 지난 다음 호출에서 다시 읽는다)
@@ -115,7 +119,7 @@ export function loadVmHygieneSettings() {
   }
   const { updatedAt = null, updatedBy = null, ...core } = base;
   cache = withHolds({ ...core, updatedAt, updatedBy, rev: revOf(core) });
-  cacheHoldsUnread = holdsUnreadable();
+  cacheHoldsUnread = holdsUnreadable(); cacheHoldsGen = holdsGeneration();
   return cache;
 }
 

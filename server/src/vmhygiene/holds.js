@@ -8,6 +8,7 @@
  *     그래서 설정 저장(saveVmHygieneSettings — 열거되는 키만 펼친다) · 설정 응답 · rev 에는 섞이지 않고, 카드 · VM 구성 점검 · 알림 · 스냅샷 화면이 같은 판정을 본다.
  *   · 못 읽은 파일(read-error)은 **보류 없음이 아니다** — 이전에 읽은 목록을 그대로 쓰고(없으면 빈 목록 + unreadable) 저장은 거절한다(읽지 못한 값 위에 덮지 않는다).
  */
+import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../config.js';
 import { atomicWriteFileSync } from '../util/atomicWrite.js';
@@ -39,27 +40,45 @@ let _last = [];           // 마지막으로 읽은 목록(읽기 오류 동안 
 let _unreadable = false;
 let _onChange = null;
 let _gen = 0;
+// 재반증 r3770p P1 · P1b · P3: 세대는 **적용한 목록이 바뀔 때마다** 오른다 — 쓰기 API(setHold · releaseHolds)만이 아니라 파일이 밖에서 바뀐 것
+//   (못 읽음에서 다른 내용으로 풀림 · 읽히는 동안 손으로 고침 · 손상 · 지움)도. _sig = 마지막으로 적용한 내용(ok 면 원문, 없음 · 손상이면 ''),
+//   _stat = 그때 파일의 stat 서명 — 읽히는 동안 세대를 물으면 stat 만 보고(디스크 내용을 읽지 않는다) 다르면 다시 읽는다.
+let _sig = null;
+let _stat = null;
+function statSig() {
+  try { const st = fs.statSync(FILE()); return `${st.mtimeMs}:${st.size}:${st.ino}`; } catch (e) { return e?.code === 'ENOENT' ? 'missing' : 'stat-error'; }
+}
 /**
- * 보류 세대 — 바뀌면 오른다(응답 캐시 열쇠).
- *   재반증 r3770o O1b(재현): 읽기 오류 동안에는 세대를 돌려주기 전에 파일을 다시 본다(loadHolds — 공용 리더의 재읽기 간격 안이면 디스크를 보지 않는다).
- *   세대는 loadHolds 가 읽기 오류에서 풀릴 때 오르는데, 스냅샷 화면 응답 캐시(routes/api/vcTools.js — 20초)는 열쇠를 **처리 전에** 만든다 — 파일을 바로잡은 뒤
- *   첫 스냅샷 목록 요청이 옛 세대 열쇠로 못 읽음 때 판(보류가 빠진 목록)을 받았고, 같은 ‘다시 받기’ 의 보류 목록은 ‘읽힘 · 보류 중’ 이라 두 탭이 어긋났다.
- *   읽히는 동안에는 쓰기(setHold · releaseHolds)만 세대를 올리므로 파일을 보지 않는다(요청마다 디스크를 읽지 않게).
+ * 보류 세대 — 적용한 목록이 바뀌면 오른다(스냅샷 화면 응답 캐시 열쇠 · 판정 설정 캐시의 보류 Map — vmhygiene/settings.js).
+ *   돌려주기 전에 파일이 바뀌었는지 본다: 읽기 오류 동안에는 loadHolds(공용 리더의 재읽기 간격 안이면 디스크를 보지 않는다), 읽히는 동안에는 stat 서명만
+ *   (다르면 loadHolds). 재반증 r3770o O1b(재현): 응답 캐시는 열쇠를 **처리 전에** 만든다 — 세대가 파일 상태를 따라오지 않으면 파일을 바로잡은 뒤 첫 스냅샷
+ *   목록 요청이 옛 열쇠로 못 읽음 때 판을 받았다. r3770p P1b: 읽히는 동안 밖에서 고친 파일도 같다.
  */
-export function holdsGeneration() { if (_unreadable) loadHolds(); return _gen; }
+export function holdsGeneration() {
+  if (_unreadable || _stat === null || statSig() !== _stat) loadHolds();
+  return _gen;
+}
 export function onHoldsChange(fn) { _onChange = typeof fn === 'function' ? fn : null; }
 /**
  * 153회차: 마지막 loadHolds 가 읽기 오류였는가 — 설정 캐시(settings.js)가 그때 붙인 목록(기동 직후면 빈 목록)을 굳히지 않게 한다.
- *   읽기 오류가 풀리면 세대(_gen)도 올린다(스냅샷 화면 응답 캐시가 옛 판정을 붙잡지 않게).
+ *   풀려서 적용한 내용이 바뀌면 세대(_gen)가 오른다(holdsGeneration — 스냅샷 화면 응답 캐시 · 설정 캐시의 보류 Map 이 옛 판정을 붙잡지 않게).
  */
 export function holdsUnreadable() { return _unreadable; }
 
 /** 지금 목록(지난 것은 뺀다). */
 export function loadHolds(now = Date.now()) {
+  const st = statSig();   // 읽기 **전** 서명 — 읽는 사이 파일이 바뀌면 다음 세대 확인에서 다시 읽는다(놓치지 않는 쪽)
   const r = _reader.read();
-  if (r.kind === 'ok') { if (_unreadable) _gen += 1; _last = r.value.holds.map(normHold).filter(Boolean).slice(0, HOLDS_MAX); _unreadable = false; }
-  else if (r.kind === 'read-error') _unreadable = true;
-  else { if (r.kind !== 'missing') console.warn('[snapshot-holds] 파일을 읽지 못해 보존하고 빈 목록으로 시작합니다'); _last = []; _unreadable = false; }
+  if (r.kind === 'read-error') _unreadable = true;   // 직전 목록을 이어 쓴다 — 세대 그대로(판이 바뀐 것이 아니다)
+  else {
+    if (r.kind === 'ok') _last = r.value.holds.map(normHold).filter(Boolean).slice(0, HOLDS_MAX);
+    else { if (r.kind !== 'missing') console.warn('[snapshot-holds] 파일을 읽지 못해 보존하고 빈 목록으로 시작합니다'); _last = []; }
+    const sig = r.kind === 'ok' ? r.text : '';
+    // 적용한 내용이 바뀌면 세대(손으로 고침 · 손상 · 지움 · 못 읽음에서 다른 내용으로 풀림 — r3770p P1 · P1b · P3). 못 읽는 동안 _last 는 _sig 의 목록 그대로라
+    //   같은 내용으로 풀리면 판이 같다(올리지 않는다). 기동 때 못 읽었으면 _sig 가 null 이라 풀릴 때 오른다(r3770o O1b — 그때 _last 는 빈 목록).
+    if (sig !== _sig) _gen += 1;
+    _unreadable = false; _sig = sig; _stat = st;
+  }
   return { holds: _last.filter((h) => h.until > now), unreadable: _unreadable };
 }
 
@@ -87,8 +106,9 @@ export function setHold({ vcenterId, vmId, vmName = '', days, reason = '' }, use
     if (rest.length >= HOLDS_MAX) return { ok: false, status: 400, reason: `보류는 ${HOLDS_MAX}건까지입니다.` };
     rest.push(hold);
   }
-  atomicWriteFileSync(FILE(), JSON.stringify({ holds: rest }, null, 2));
-  _reader.reset(); _last = rest; _gen += 1;
+  const text = JSON.stringify({ holds: rest }, null, 2);
+  atomicWriteFileSync(FILE(), text);
+  _reader.reset(); _last = rest; _gen += 1; _sig = text; _stat = statSig();
   if (_onChange) { try { _onChange(); } catch { /* 캐시 무효화 실패는 다음 읽기에 맡긴다 */ } }
   return { ok: true, hold };
 }
@@ -113,10 +133,11 @@ export function releaseHolds(keys, now = Date.now()) {
   const released = cur.holds.filter((h) => want.has(holdKey(h.vcenterId, h.vmId)));
   if (!released.length) return { ok: true, released };
   const rest = cur.holds.filter((h) => !want.has(holdKey(h.vcenterId, h.vmId)));
-  atomicWriteFileSync(FILE(), JSON.stringify({ holds: rest }, null, 2));
-  _reader.reset(); _last = rest; _gen += 1;
+  const text = JSON.stringify({ holds: rest }, null, 2);
+  atomicWriteFileSync(FILE(), text);
+  _reader.reset(); _last = rest; _gen += 1; _sig = text; _stat = statSig();
   if (_onChange) { try { _onChange(); } catch { /* 캐시 무효화 실패는 다음 읽기에 맡긴다 */ } }
   return { ok: true, released };
 }
 
-export function _resetHoldsForTest() { _reader.reset(); _last = []; _unreadable = false; }
+export function _resetHoldsForTest() { _reader.reset(); _last = []; _unreadable = false; _sig = null; _stat = null; }

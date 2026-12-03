@@ -1202,6 +1202,7 @@ describe('재반증 r3770n — 못 읽음에서 풀리면 스냅샷 목록도 �
     const d = T.holdResyncDone(s, 'data', 6);
     expect(T.holdDataWaits(d, 'B')).toBe(false);
     expect(T.holdResyncWaits(d, 'A', 'holds')).toBe(true);                     // 키의 보류 목록 기다림은 그대로
+    expect(Object.hasOwn(d, T.HOLD_RESYNC_ALL)).toBe(false);                   // 모든 줄 칸은 스냅샷 목록만 기다린다 — 내리면 칸이 남지 않는다(변이 T10)
     expect(T.holdDataWaits(null, 'A')).toBe(false);
   });
 });
@@ -1379,6 +1380,16 @@ describe('재반증 r3770o — 풀림은 어느 받기가 봤든 상태 전이(�
     expect([holdsFetches() - h0, snapFetches() - s0]).toEqual([4, 2]);
     await vi.advanceTimersByTimeAsync(T.HOLD_RECHECK_MS * 10); await flush();
     expect([holdsFetches() - h0, snapFetches() - s0]).toEqual([4, 2]);
+  });
+
+  it('재반증 r3770p Q3: 읽히던 중 받기 실패 → 읽힘은 전이가 아니다 — ‘다시 받기’ 한 번에 한 번씩만 받는다(실패는 마지막 값을 바꾸지 않는다)', async () => {
+    await mount(HOLDS_BODY, DATA);
+    H.holdsBody = () => Promise.reject(new Error('Failed to fetch'));
+    click(btn(screen(), '다시 받기')); await flush();
+    H.holdsBody = HOLDS_BODY;
+    const s = snapFetches(); const h = holdsFetches();
+    click(btn(screen(), '다시 받기')); await flush(); await flush();
+    expect([holdsFetches() - h, snapFetches() - s]).toEqual([1, 1]);
   });
 });
 
