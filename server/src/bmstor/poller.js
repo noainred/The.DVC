@@ -14,7 +14,8 @@
 
 import { listBmServersRaw, getBmSettings } from './registry.js';
 import { withResolvedAuth, authCredOf, AUTH_ERROR } from '../bmusage/onboard/refs.js'; // 7b: 키 · 공통 계정 참조 해석 · 인증 정지 자격 지문(판정 하나)
-import { gateAccountLogin } from '../sshaccess/accountGate.js';   // v3.24 반증 F2: 같은 공통 계정 비밀번호는 탐침 하나의 결과를 본 뒤에
+import { gateAccountLogin, PROBE_MISS_MAX } from '../sshaccess/accountGate.js';   // v3.24 반증 F2: 같은 공통 계정 비밀번호는 탐침 하나의 결과를 본 뒤에
+import { makeCredGate, credKey, usesOwnPassword, makeProbeOrder } from '../sshaccess/credGate.js';   // 점검 3회차 R3S-2: 서버 단독 비밀번호도 주기마다 일괄 문 하나
 import { noteCredOutcome } from '../sshaccess/outcome.js';
 import { wasLoggedIn, markLoggedIn, markPasswordSent } from '../sshaccess/loginMark.js';   // 3회차 F4 · 4회차 R4S-3   // v3.9.0 키 사용 기록 · v3.24 공통 계정 사용 기록 + 계정 단위 정지(로그인 거부)
 import { isAuthFailureText } from '../util/authGuard.js';
@@ -53,6 +54,8 @@ function noteAuth(srv, r, { logged = false } = {}) {
   if (!srv) return r;
   // 3회차 F4(재현): 로그인은 됐는데 df 가 실패한 결과(Windows · 마운트 없음)도 자격은 맞다 — 정지를 푼다(코어 readServer 와 같은 기준)
   if (r?.ok || logged) { authGuard.clearAuthStop(srv.id); return r; }
+  // 점검 3회차 R3S-2: 문(계정 탐침 · 일괄 문)이 보내지 않은 결과(authErrorCode — 접속 0회)는 서버별 인증 정지를 걸지 않는다(그 서버는 거부를 본 적이 없다)
+  if (r?.authErrorCode) return r;
   if (isAuthResult(r)) {
     const rec = authGuard.markAuthStopped(srv.id, srv, r.error || 'SSH 인증 실패');
     console.warn(`[bmstor] ${srv.name || srv.host}: 인증 실패로 주기 수집 정지(${rec.attempts}회) — 비밀번호를 고치면 자동 재개합니다`);
@@ -242,6 +245,8 @@ async function collectViaEdge(agent, servers) {
  * v3.24 반증 F2: 중앙 직접 수집 한 대 — 공통 계정 비밀번호 접속이면 계정 탐침(sshaccess/accountGate)을 지난다.
  *   거부 판정은 접속 단계 표지(authFailed — collect.js 가 isSshAuthError 로 세운다)만 · 보내지 않은 결과는 authErrorCode(사용 기록 · 인증 정지에 들지 않는다).
  */
+const bmstorRejected = (r) => r?.authFailed === true;
+const gateHeld = (code) => ({ ok: false, mounts: [], error: AUTH_ERROR[code] || AUTH_ERROR['account-stopped'], authErrorCode: code });
 const gatedCollect = (s) => gateAccountLogin(s, () => {
   // 4회차 R4S-3: 장비 시한 안에서(탐침 대기는 시한 밖 — run 안에서 연다) · 시한이면 로그인 · 송신 표시를 잇는다(탐침 판정)
   let logged = false; let pwSent = false;
@@ -249,9 +254,24 @@ const gatedCollect = (s) => gateAccountLogin(s, () => {
     .catch((e) => { const o = { ok: false, mounts: [], error: String(e?.message || e).slice(0, 300) }; return logged ? markLoggedIn(o) : pwSent ? markPasswordSent(o) : o; });
 }, {
   feature: 'bm-storage',
-  rejected: (r) => r?.authFailed === true,
-  stopped: (code) => ({ ok: false, mounts: [], error: AUTH_ERROR[code] || AUTH_ERROR['account-stopped'], authErrorCode: code }),
+  rejected: bmstorRejected,
+  stopped: gateHeld,
 });
+
+/*
+ * 점검 3회차 R3S-2(재현 — 서버 명령 일괄 4대는 틀린 비밀번호 1번인데 이어진 bm-storage 주기 한 번이 남은 7대에 7번): **서버 단독 비밀번호**(공통 계정 · 키 아님)는
+ *   주기마다 일괄 문 하나(sshaccess/credGate.js — 같은 계정명 · 비밀번호는 탐침 하나의 결과를 본 뒤에 · 거부면 나머지를 보내지 않음). 대기는 장비 시한 밖이다
+ *   (gatedCollect 의 run 이 시한을 연다 — 서버 단독 비밀번호는 계정 탐침을 그냥 지난다). 탐침의 연결 실패가 PROBE_MISS_MAX 번 연달으면 이번에는 나머지를 보내지 않는다
+ *   (망이 끊긴 법인에서 N대 × 연결 시한이 직렬로 돌며 풀 자리 4개를 쥐지 않게) — 다음 주기는 최근에 붙었던 서버부터 탐침한다(probeOrder).
+ *   보내지 않은 서버에는 서버별 인증 정지를 걸지 않는다(noteAuth — authErrorCode) · 계정 단위 정지는 공통 계정에만.
+ */
+const probeOrder = makeProbeOrder();
+const cycleCollect = (credGate) => async (s) => {
+  if (!usesOwnPassword(s)) return gatedCollect(s);
+  const r = await credGate(credKey(s), () => gatedCollect(s));
+  probeOrder.note(s.id, r, bmstorRejected);
+  return r;
+};
 
 /** 전체 1회 수집. 진행 중이면 { skipped: true } — 폴러/수동 API 가 같은 가드를 쓴다. */
 /*  v2.720(감사 R1-03·B2-01): `demoOnly` — 데모 계정의 수동 수집은 데모 서버(mock-)만 합성한다. 사람이 등록한 서버(중앙 SSH·엣지 잡·
@@ -311,7 +331,7 @@ export async function bmCollectNow(trigger = 'manual', { demoOnly = false } = {}
       latest.set(s.id, { ...(prev || { mounts: [] }), ok: false, mounts: [], error: 'SSH 키 · 공통 계정 인증 서버는 엣지 위임 잡으로 보내지 않습니다(키는 법인 밖으로 나가지 않음) — 이 서버를 그 엣지 포탈에 등록하세요.', at: Date.now(), agent: s.agent || '' });
     }
     const [centralResults, ...edgeResults] = await Promise.all([
-      (async () => [...demoBmResults(demoServers), ...(central.length ? await collectMany(central, { collect: gatedCollect }) : [])])(),
+      (async () => [...demoBmResults(demoServers), ...(central.length ? await collectMany(probeOrder.order(central), { collect: cycleCollect(makeCredGate({ rejected: bmstorRejected, missMax: PROBE_MISS_MAX, held: gateHeld })) }) : [])])(),
       ...[...pushByAgent.entries()].map(([agent, list]) => collectViaEdge(agent, list)),
     ]);
     const at = Date.now();

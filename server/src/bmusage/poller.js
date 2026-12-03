@@ -29,7 +29,8 @@ import { withDeadline, isSshAuthError } from '../proxy/sshExec.js';
 import { createAuthGuard, isAuthFailureText, authStopText } from '../util/authGuard.js';
 import { loadBmUsageSettings, bmUsageEnabled, enterpriseActive, onBmUsageSettingsChange, STORE_DEFAULTS, effectiveRawDays, SNAPSHOT_KEEP_DAYS, bmUsageLocalLoadError, RETENTION_MAX } from './settings.js';
 import { withResolvedAuth, authCredOf, AUTH_ERROR } from './onboard/refs.js'; // 7b: OS 등록 항목의 키 · 공통 계정 참조 → 접속 자격
-import { gateAccountLogin } from '../sshaccess/accountGate.js';   // v3.24 반증 F2: 같은 공통 계정 비밀번호는 탐침 하나의 결과를 본 뒤에
+import { gateAccountLogin, PROBE_MISS_MAX } from '../sshaccess/accountGate.js';   // v3.24 반증 F2: 같은 공통 계정 비밀번호는 탐침 하나의 결과를 본 뒤에
+import { makeCredGate, credKey, usesOwnPassword, makeProbeOrder } from '../sshaccess/credGate.js';   // 점검 3회차 R3S-2: 서버 단독 비밀번호도 주기마다 일괄 문 하나
 import { markPasswordSent, markLoggedIn } from '../sshaccess/loginMark.js';   // 점검 2회차 B1 · Q1(b)
 import { noteCredOutcome } from '../sshaccess/outcome.js';   // v3.9.0 키 사용 기록 · v3.24 공통 계정 사용 기록 + 계정 단위 정지(로그인 거부)
 import { resolveTargets, pathCountsOf } from './targets.js';
@@ -668,7 +669,17 @@ export function planPeakForCycle(realTargets = [], { intervalMs, st = storeOf(),
   const { steps, ...rest } = plan;
   return { at: Date.now(), ...rest, baseSamples: est.n, steps: (steps || []).slice(0, 6) };
 }
-async function collectOne(target, { trigger = 'auto', intervalMs = null, prevRunMs = 0, runT0 = null, peakPlan = null, logExtra = null, top = true } = {}) {
+/** OS 접속 단계 거부 판정(계정 탐침 · 일괄 문이 같은 함수 — 명령 출력의 ‘Permission denied’ 로 멈추지 않게 · 반증 F3). */
+const osLoginRejected = (r) => !!r && r.ok === false && !r.authErrorCode && isSshAuthError({ message: String(r.error || '') });
+/** 문(계정 탐침 · 일괄 문)이 보내지 않았을 때의 OS 결과 — authErrorCode(접속 0회: 소요 · 사용 기록 · 서버별 인증 정지에 들지 않는다 · 결측 사유 gate-held). */
+const osGateHeld = (code) => ({ ok: false, error: AUTH_ERROR[code] || AUTH_ERROR['account-stopped'], authErrorCode: code });
+/*
+ * 점검 3회차 R3S-2: **서버 단독 비밀번호**(공통 계정 · 키 아님) OS 접속은 주기마다 일괄 문 하나(sshaccess/credGate.js — 같은 계정명 · 비밀번호는 탐침 하나의 결과를 본 뒤에 ·
+ *   거부면 나머지를 보내지 않음). 탐침의 연결 실패가 PROBE_MISS_MAX 번 연달으면 이번에는 나머지를 보내지 않고, 다음 주기는 최근에 붙었던 서버부터 탐침한다(probeOrder).
+ *   수동 실행도 같은 문을 지난다(막지 않는다 — 한 주기 안에서 같은 틀린 비밀번호를 N번 보내지 않게 할 뿐). collectOne 을 문 없이(credGate null) 부르면 예전 그대로다.
+ */
+const _probeOrder = makeProbeOrder();
+async function collectOne(target, { trigger = 'auto', intervalMs = null, prevRunMs = 0, runT0 = null, peakPlan = null, logExtra = null, top = true, credGate = null } = {}) {
   const t0 = Date.now();
   const dev = authDev(target);
   // ⚠ **수동 실행은 막지 않는다** — 사람이 1회 누르는 것은 잠금 위험이 없고, 비밀번호를 고친 뒤
@@ -698,15 +709,18 @@ async function collectOne(target, { trigger = 'auto', intervalMs = null, prevRun
   // 6단계 수집 건강: OS(SSH) 세션 소요 — 실제로 연 경우만(정지 · 경로 없음은 재지 않는다 — 0 으로 세지 않는다).
   let osMs = null;
   const osT0 = Date.now();
-  jobs.push((target.paths.includes('os') && !stopped)
-    // v3.24 반증 F2: 공통 계정 비밀번호 접속은 계정 탐침을 지난다 — 대기는 장비 시한 밖(시한은 탐침 뒤 run 안에서 연다).
-    // 점검 2회차 B1: 장비 시한이 먼저 오면(비밀번호를 보낸 뒤 판정 전) 그 결과에도 표시 — 탐침 문이 남은 서버에 이어 보내지 않게
-    ? gateAccountLogin(target.osHost, () => { let pwSent = false; let logged = false; return withDeadline(DEVICE_TIMEOUT_MS, (signal) => collectOsUsage(target.osHost, { signal, budgetMs: OS_BUDGET.effective, ...osStoreOpts(storeOf(), peakPlan), ...(logExtra ? { extraCommands: [logExtra] } : {}), top, onPasswordSent: () => { pwSent = true; }, onLoggedIn: () => { logged = true; } }), 'OS 수집 시한 초과')
+  // v3.24 반증 F2: 공통 계정 비밀번호 접속은 계정 탐침을 지난다 — 대기는 장비 시한 밖(시한은 탐침 뒤 run 안에서 연다).
+  // 점검 2회차 B1: 장비 시한이 먼저 오면(비밀번호를 보낸 뒤 판정 전) 그 결과에도 표시 — 탐침 문이 남은 서버에 이어 보내지 않게
+  const osJob = () => gateAccountLogin(target.osHost, () => { let pwSent = false; let logged = false; return withDeadline(DEVICE_TIMEOUT_MS, (signal) => collectOsUsage(target.osHost, { signal, budgetMs: OS_BUDGET.effective, ...osStoreOpts(storeOf(), peakPlan), ...(logExtra ? { extraCommands: [logExtra] } : {}), top, onPasswordSent: () => { pwSent = true; }, onLoggedIn: () => { logged = true; } }), 'OS 수집 시한 초과')
       .catch((e) => { const o = { ok: false, error: String(e?.message || e).slice(0, 300) }; return logged ? markLoggedIn(o) : pwSent ? markPasswordSent(o) : o; }); }, {
       feature: 'bm-usage',
-      rejected: (r) => !!r && r.ok === false && !r.authErrorCode && isSshAuthError({ message: String(r.error || '') }),
-      stopped: (code) => ({ ok: false, error: AUTH_ERROR[code] || AUTH_ERROR['account-stopped'], authErrorCode: code }),
-    })
+      rejected: osLoginRejected,
+      stopped: osGateHeld,
+    });
+  // 점검 3회차 R3S-2: 서버 단독 비밀번호는 이 주기의 일괄 문을 먼저 지난다(대기는 장비 시한 밖 — 시한은 osJob 의 run 안에서 연다)
+  const ownPwGate = typeof credGate === 'function' && usesOwnPassword(target.osHost);
+  jobs.push((target.paths.includes('os') && !stopped)
+    ? (ownPwGate ? credGate(credKey(target.osHost), osJob).then((r) => { _probeOrder.note(target.key, r, osLoginRejected); return r; }) : osJob())
       // 1회차 점검 D6: 자격 해석이 막아(authErrorCode — 키 사용 중지 · 폴더 · 기능 · 퇴역 · 바꿔치기) 또는 주소가 없어 **접속하지 않은** 결과는 소요에 넣지 않는다
       //   (예전: 0~1ms 로 들어가 p50 을 끌어내렸다 — 법인 키 사용 중지면 한 법인 전체). 정지 · 경로 없음과 같은 원칙(bmPerfStage6Health ②).
       .then((r) => { osMs = (r?.authErrorCode || r?.notConnected) ? null : Date.now() - osT0; return r; })
@@ -796,7 +810,8 @@ async function collectOne(target, { trigger = 'auto', intervalMs = null, prevRun
   }
 
   // 인증 실패면 주기 수집을 멈춘다 — 반복 시도는 결과가 같고 계정만 잠근다.
-  if (dev && os && os.ok === false && !os.authStopped && isAuthFailureText(os.error)) {
+  // 점검 3회차 R3S-2: 문이 보내지 않은 결과(authErrorCode — 접속 0회)는 서버별 인증 정지를 걸지 않는다(문구가 ‘거부’ 를 말해도 그 서버는 거부를 본 적이 없다)
+  if (dev && os && os.ok === false && !os.authStopped && !os.authErrorCode && isAuthFailureText(os.error)) {
     const rec = guard.markAuthStopped(dev.id, dev, os.error);
     _authStopped.set(target.key, rec);
     console.warn(`[bmusage] ${target.name}: 인증 실패로 주기 수집 정지(${rec.attempts}회) — ${rec.reason}`);
@@ -1089,7 +1104,9 @@ export async function pollBmUsageOnce({ trigger = 'auto', demoOnly = false } = {
       if (ms?.scopes?.collect) maintSkip.push({ tg, ms }); else collectTargets.push(tg);
       await yM();
     }
-    const realResults0 = collectTargets.length ? await pool(collectTargets, CONCURRENCY, (tg) => withSlot(() => collectOne(tg, { trigger, intervalMs, prevRunMs, runT0: t0, peakPlan, logExtra: (tg.paths || []).includes('os') ? L.logExtraFor(tg, logCtx) : null, top: topOn })).catch((e) => ({ ok: false, target: tg, error: String(e?.message || e) }))) : [];
+    // 점검 3회차 R3S-2: 서버 단독 비밀번호 일괄 문은 주기 하나에 하나(같은 계정명 · 비밀번호 N대가 틀린 비밀번호를 N번 보내지 않게) · 목록은 탐침 순서(최근에 붙었던 서버부터)
+    const credGate = makeCredGate({ rejected: osLoginRejected, missMax: PROBE_MISS_MAX, held: osGateHeld });
+    const realResults0 = collectTargets.length ? await pool(_probeOrder.order(collectTargets, (tg) => tg.key), CONCURRENCY, (tg) => withSlot(() => collectOne(tg, { trigger, intervalMs, prevRunMs, runT0: t0, peakPlan, logExtra: (tg.paths || []).includes('os') ? L.logExtraFor(tg, logCtx) : null, credGate, top: topOn })).catch((e) => ({ ok: false, target: tg, error: String(e?.message || e) }))) : [];
     const MR = mj ? MAINT : null;
     for (const r of markInMaint(realResults0, maintOf)) MR?.countSuppression('collectFail', r.inMaint.ids);
     const skippedResults = maintSkip.map(({ tg, ms }) => {
@@ -1358,7 +1375,7 @@ export function startBmUsagePoller() {
 export function stopBmUsagePoller() { _timer?.stop?.(); _timer = null; }
 /** 테스트 전용 — 진행 중 주기의 시작을 과거로(상한 경과 재현). */
 export function _ageCycleForTest(ms) { _runSince -= ms; }
-export function _resetForTest() { _runSeq = 0; _runSince = 0; _stuck.releases = 0; _stuck.lastAt = null; _stuck.lastAgeMs = null; _lastLiveKeys = null; _lastRepair = null; _cycleSamples = []; _peakPlan = null; _prev.clear(); _authStopped.clear(); _detail.clear(); _last = null; _running = false; _pruneTick = 0; _lastPrune = null; _fleetOverride = null; _health = null; _healthSince = new Map(); guard._resetForTest(); }
+export function _resetForTest() { _runSeq = 0; _runSince = 0; _stuck.releases = 0; _stuck.lastAt = null; _stuck.lastAgeMs = null; _lastLiveKeys = null; _lastRepair = null; _cycleSamples = []; _peakPlan = null; _prev.clear(); _authStopped.clear(); _detail.clear(); _last = null; _running = false; _pruneTick = 0; _lastPrune = null; _fleetOverride = null; _health = null; _healthSince = new Map(); _probeOrder._clear(); guard._resetForTest(); }
 /** 테스트 전용 — 분류 함수 대체(EDGE2628-03) · 인메모리 상태 주입(EDGE2628-02). */
 export function _setFleetForTest(fn) { _fleetOverride = typeof fn === 'function' ? fn : null; }
 /** 시험 이음매(8b) — OS 수집기를 바꾼다(실제 폴러 주기 · 적재 배선을 SSH 없이 시험). 운영 경로는 늘 collectOsUsage. */

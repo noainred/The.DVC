@@ -14,7 +14,6 @@
  *   같은 탐침 · 같은 결과 기록). WinRM 은 명령 시한에 받은 칸을 돌려주지 않는다(전부 아니면 실패 — 한계). 실제 Windows 서버로는 확인하지 못했다(설계 §8.4).
  * 돌려주는 것: 비밀 없음 — `{ ok, code, reason, os, via, auth:{kind, account, source}, stdout, stderr, ms, exit }`(exit = 명령의 끝 코드 · 모르면 null)(stdout 은 기능이 해석한다 · 화면 · 저장에 원문을 싣지 않는다).
  */
-import crypto from 'node:crypto';
 import { listBmServersRaw, registryLoadError } from '../bmstor/registry.js';
 import { withResolvedAuth, effectiveAccountOf, AUTH_ERROR } from '../bmusage/onboard/refs.js';
 import { withSsh, isSshAuthError, isSshHostKeyError } from '../proxy/sshExec.js';
@@ -23,6 +22,9 @@ import { gateAccountLogin } from './accountGate.js';
 import { winrmRun, WINRM_PORT } from '../winrm/client.js';   // v3.25(3단계) — Windows 단계 지정이 WinRM 일 때
 import { noteCredOutcome } from './outcome.js';
 import { authStopText } from '../util/authGuard.js';
+// 점검 3회차 R3S-2: 일괄 문 · 열쇠는 무의존 leaf 하나(credGate.js) — 두 폴러(bm-storage · bm-usage)가 주기마다 같은 문을 쓴다. 예전 이름으로도 내보낸다(batch.js · 시험).
+import { makeCredGate, credKey } from './credGate.js';
+export { makeCredGate, credKey };
 /*
  * 점검 2회차 C1(재현 — 폴러 1회 정지 뒤 서버 명령 3번 → 틀린 비밀번호 +3): 서버 단독 비밀번호(공통 계정 · 키 아님)는 일괄 문(한 일괄 동안)만 지났다 —
  *   설계 §4.2 ④ ‘서버 정지’ 검사가 없어 누를 때마다 같은 틀린 비밀번호가 나갔다. 이제 같은 등록부 서버의 **스토리지 수집 인증 정지**(bmstor-auth-stops — 하나)를
@@ -53,28 +55,10 @@ export function ntlmNameOf(loginName) {
   return { username: s, domain: '' };
 }
 
-/**
- * 일괄 문(서버 단독 비밀번호 — 반증 F2): 같은 계정명 · 비밀번호(해시 — 원문을 열쇠로 두지 않는다)로 가는 일괄 안의 접속은 첫 결과를 본 뒤에.
- *   거부면 나머지는 보내지 않는다(`same-cred-rejected`) · 성공이면 함께 · 연결 실패면 다음 하나가 탐침. 일괄 하나 동안만 산다(메모리 · 호출부가 만든다).
+/*
+ * 일괄 문(서버 단독 비밀번호 — 반증 F2): 같은 계정명 · 비밀번호(해시)로 가는 일괄 안의 접속은 첫 결과를 본 뒤에 — 본체는 credGate.js(판정 credVerdict 하나 ·
+ *   loginMark 의 wasLoggedIn · wasPasswordSent). 거부면 나머지는 보내지 않는다(`same-cred-rejected`) · 성공이면 함께 · 연결 실패면 다음 하나가 탐침(일괄은 끝까지 — missMax 없음).
  */
-export function makeCredGate() {
-  const state = new Map();   // 열쇠 → { verdict:'ok'|'rejected'|null, inflight:Promise|null }
-  return async function credGate(key, run) {
-    for (let i = 0; i < 10_000; i += 1) {
-      const st = state.get(key) || { verdict: null, inflight: null };
-      if (st.verdict === 'rejected') return { ok: false, sameCredRejected: true };
-      if (st.verdict === 'ok') return run();
-      if (st.inflight) { await st.inflight; continue; }
-      let done; st.inflight = new Promise((r) => { done = r; }); state.set(key, st);
-      let v = null;
-      // 2회차 Q6 · B1: 로그인 뒤 실패(loggedIn)는 성공 · 비밀번호를 보낸 뒤 판정 모름(passwordSent)은 거부처럼 남은 서버에 보내지 않는다(계정 잠금 방지)
-      try { const r = await run(); v = r?.ok || r?.loggedIn === true ? 'ok' : (r?.authFailed || r?.passwordSent === true ? 'rejected' : null); return r; }
-      finally { st.verdict = v; st.inflight = null; done(); }
-    }
-    return { ok: false, sameCredRejected: true };
-  };
-}
-const credKey = (srv) => crypto.createHash('sha256').update(`${t(srv.username || 'root', 128).toLowerCase()}\0${srv.password || ''}`).digest('hex').slice(0, 24);
 
 /**
  * @param {string} serverId  bm-storage 등록부 id
