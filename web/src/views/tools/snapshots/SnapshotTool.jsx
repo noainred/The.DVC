@@ -492,13 +492,16 @@ export default function SnapshotTool({ scope = '', initial = null, initialHist =
                       {/* v3.77.0(결정 3): 쓰기 범위 밖 vCenter 의 VM 은 보류 단추 대신 사유(누르면 서버가 403 이던 것) — 판정 holdAction(snapText) */}
                       {holdAction(x, isAdmin) === 'locked' && <span className="snp-note">보류 — 쓰기 범위 밖이라 바꿀 수 없습니다</span>}
                       {(holdAction(x, isAdmin) === 'change' || holdAction(x, isAdmin) === 'new') && (
-                        <button type="button" className="snp-btn sm" onClick={() => setHoldForm(holdForm?.key === k ? null : { key: k, vcenterId: x.vcenterId, vmId: x.id, days: x.hold ? 0 : 30, reason: '',
+                        <button type="button" className="snp-btn sm" onClick={() => setHoldForm(holdForm?.key === k && !holdForm.stale ? null : { key: k, vcenterId: x.vcenterId, vmId: x.id, days: x.hold ? 0 : 30, reason: '',
                           expect: { held: !!x.hold, at: x.hold ? numOrNull(x.hold.at) : null } })}>   {/* 결정 1: 연 때 본 판 */}
                           {x.hold ? '보류 바꾸기 · 풀기…' : '보류…'}</button>
                       )}
                     </span>
-                    {holdForm?.key === k && <HoldForm form={holdForm} setForm={setHoldForm} held={!!x.hold} onDone={(m) => { setHoldForm(null); flash(m); setTick((t) => t + 1); }}
-                      onStale={(m) => { setHoldForm(null); flash(m); setTick((t) => t + 1); }} />}
+                    {/* 반증 r3770 ④ 뒤: 판이 바뀐 거절(409)은 창을 닫고 다시 받되, 사유는 **그 줄에 남긴다**(위쪽 2.5초 안내는 표 아래 줄에서 보이지 않는다) —
+                        단추를 다시 누르면 새로 받은 판으로 창이 열린다 */}
+                    {holdForm?.key === k && (holdForm.stale ? <div className="snp-hwarn" role="status">{holdForm.stale}</div>
+                      : <HoldForm form={holdForm} setForm={setHoldForm} held={!!x.hold} onDone={(m) => { setHoldForm(null); flash(m); setTick((t) => t + 1); }}
+                        onStale={(m) => { setHoldForm({ key: k, stale: m }); setTick((t) => t + 1); }} />)}
                     </td></tr>,
                   );
                 }

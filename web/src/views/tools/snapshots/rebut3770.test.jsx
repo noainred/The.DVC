@@ -47,7 +47,10 @@ describe('보류 창 — 409 hold-changed 면 창을 닫고 다시 받는다', (
   });
   it('두 소비처(VM 줄 · 보류 탭 연장 창)가 onStale 로 창을 닫고 다시 받는다', () => {
     const tool = src('./SnapshotTool.jsx'); const list = src('./HoldList.jsx');
-    expect(tool).toMatch(/onStale=\{\(m\) => \{ setHoldForm\(null\); flash\(m\); setTick\(\(t\) => t \+ 1\); \}\}/);
+    // VM 줄: 창을 닫고(사유는 그 줄에 남김 — stale) 다시 받는다 · 단추는 stale 이면 닫지 않고 새 판으로 연다
+    expect(tool).toMatch(/onStale=\{\(m\) => \{ setHoldForm\(\{ key: k, stale: m \}\); setTick\(\(t\) => t \+ 1\); \}\}/);
+    expect(tool).toMatch(/holdForm\.stale \? <div className="snp-hwarn" role="status">\{holdForm\.stale\}<\/div>/);
+    expect(tool).toMatch(/setHoldForm\(holdForm\?\.key === k && !holdForm\.stale \? null : \{/);
     expect(list).toMatch(/onStale=\{\(m\) => \{ setExt\(null\); setNotice\(m\); onChanged\?\.\(''\); \}\}/);
     expect(list).toMatch(/onClick=\{\(\) => \{ setAsk\(null\); setNotice\(''\); setExt\(/);   // 연장 창을 열면 지난 거절 안내를 지운다(풀기 확인과 같다)
   });
