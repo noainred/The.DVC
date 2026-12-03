@@ -184,6 +184,8 @@ div:has(> table.snp-tbl) { container-type: inline-size; }
 .snp-hext .snp-hnote { flex: 1 1 100%; }
 /* 표에 안 보이는 VM 의 보류 결과(‘지금 있는 것’ · ‘정리된 것’ 탭 표 위 — r3770d D2) */
 .snp-hnotes { display: grid; gap: 8px; margin: 0 0 12px; min-width: 0; }
+/* 접힌 VM 줄의 보류 결과 표시 — VM 이름 칸(r3770e N7) */
+.snp-hfail { display: inline-block; margin-top: 4px; }
 .snp-hvm { display: block; font-weight: 700; max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .snp-holds .snp-tbl .snp-sub { max-width: 190px; }
 /* Chromium 1440 판독: 사유 칸이 다른 칸(줄바꿈 금지)에 밀려 약 70px 로 좁아져 120자 사유 한 줄이 340px 높이가 됐다 — 사유 칸에 바닥 폭을 준다.

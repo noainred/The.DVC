@@ -107,7 +107,9 @@ export default function HoldList({ rows, isAdmin, unreadable = false, daysMax = 
         const code = e?.body?.code || '';
         if (code === 'hold-busy') return;                // 겹친 누름 — 보내지 않았다 · 앞 요청이 이 확인 줄을 마무리한다
         setAsk(null);
-        onNote('*', { text: holdNoteText(e.message, code, '보류를 풀지 못했습니다') });
+        // r3770e N2: 확인 줄(대상 글)을 닫으므로 결과에 대상을 싣는다 — 한 건이면 VM · vCenter, 여러 건이면 건수
+        const who = keys.length === 1 ? { name: keys[0].vmName, where: keys[0].vcName } : { name: `고른 보류 ${keys.length}건` };
+        onNote('*', { text: holdNoteText(e.message, code, '보류를 풀지 못했습니다'), ...who });
         if (code === 'hold-changed') { setSel({}); onChanged?.(''); }
       });
   };
@@ -128,6 +130,8 @@ export default function HoldList({ rows, isAdmin, unreadable = false, daysMax = 
       {holdNoteLines(notes).filter((n) => !(extRow && n.key === ext.key)).map((n) => (
         <HoldNote key={n.key} text={n.text} label={n.label} onClear={() => onNote(n.key, null)} />
       ))}
+      {/* 잠긴 이유를 보이는 글로(r3770e N6) — 이 탭의 풀기 · 연장 창이 진행 중이면 그 자리가 ‘푸는 중…’ · ‘저장 중…’ 을 말한다 */}
+      {locked && !relBusy && !ext?.busy && <div className="snp-note" role="status">다른 보류 요청을 처리하는 중입니다 — 끝날 때까지 연장 · 풀기를 잠급니다.</div>}
       {unreadable && <div className="snp-note warn">보류 목록 파일을 읽지 못했습니다 — 마지막으로 읽은 목록을 보여 줍니다(원본은 그대로 · 다시 읽음). 그동안 풀기 · 연장은 잠급니다.</div>}
       <div className="snp-hkpis" aria-label="보류 요약">
         <div className="snp-kp"><span className="l">보류 중</span><span className="v">{sum.n.toLocaleString('en-US')}</span>
