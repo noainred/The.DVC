@@ -53,10 +53,13 @@ function startFakeEdge({ hosts = 3, ageMs = 30_000, prefix = 'esx' } = {}) {
     edges.push(e); ok(e);
   }));
 }
-/** 닫힌 포트(연결 거부) — 엣지 불통. */
-async function closedPort() {
-  const s = http.createServer(); await new Promise((r) => s.listen(0, '127.0.0.1', r));
-  const port = s.address().port; await new Promise((r) => s.close(r)); return port;
+/** 불통 엣지 — 연결을 받자마자 끊는다(닫은 포트 번호를 다시 쓰면 병렬 시험이 그 번호를 잡는 경합이 있다 — 반증 6회차 추정). */
+async function deadEdge() {
+  const srv = http.createServer();
+  srv.on('connection', (sock) => sock.destroy());
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const e = { port: srv.address().port, close: () => new Promise((r) => { srv.close(() => r()); }) };
+  edges.push(e); return e.port;
 }
 const col = (id, port) => ({ id, name: id, url: `http://127.0.0.1:${port}`, token: 'x', enabled: true });
 const pr = async () => { await store.refresh({ force: true }); return H.getServiceCheck({ isAdmin: true }).checks.find((c) => c.key === 'power'); };
@@ -82,7 +85,7 @@ test('W1 실제 pullNow → 기록 파일 → 재시작 → 엣지 불통 — �
 
   // 재시작 — 두 엣지 모두 끊겼다(처음부터 실패 · neverOk)
   restart(['e-pw', 'e-san']);
-  const dead = await closedPort();
+  const dead = await deadEdge();
   fs.writeFileSync(COLS, JSON.stringify({ collectors: [col('e-pw', dead), col('e-san', dead)] }));
   r = await pr();
   assert.equal(r.status, 'unknown', `첫 pull 전 — 확인 중: ${r.detail}`);
@@ -130,8 +133,8 @@ test('W2 실제 pollNow(불통 iDRAC) → 주기 기록 → 주의 · 긴급중�
   }
 });
 
-test('W3 주기 pull 꺼짐은 출처 아님(결함 2) · 기록 없이 끊긴 엣지는 판정 보류(결함 4 — 업그레이드 첫 기동)', async () => {
-  const dead = await closedPort();
+test('W3 주기 pull 꺼짐은 출처 아님(결함 2 · 6회차 A — 상태 꼴과 무관) · 기록 없이 끊긴 엣지는 판정 보류(결함 4)', async () => {
+  const dead = await deadEdge();
   fs.writeFileSync(COLS, JSON.stringify({ collectors: [col('e-old', dead)] }));
   fs.rmSync(SENDERS, { force: true }); PS._resetPowerSendersForTest();   // 기록 파일이 없다(이 기록을 쓰기 전 판에서 올라온 첫 기동)
   try {
@@ -150,8 +153,27 @@ test('W3 주기 pull 꺼짐은 출처 아님(결함 2) · 기록 없이 끊긴 �
       r = await pr();
       assert.equal(r.status, 'off', `확인 중이 아니다: ${r.detail}`);
       assert.match(r.detail, /주기 pull 꺼짐\(COLLECTOR_PULL_INTERVAL_MS=0\)으로 받지 않는 1곳/);
+      // 6회차 A(재현): pull 이 아닌 경로가 심은 상태(자기등록 버전 표지 · 미검증 등록 표지)가 있어도 출처 아님 — 영구 '확인 중' · '실패 중' 이 아니다
+      for (const st of [{ version: '3.74.0', registeredVersion: true }, { ok: false, error: '등록 URL 검증 실패', unverified: true }]) {
+        CS.setCollectorStatus('e-old', st);
+        r = await pr();
+        assert.equal(r.status, 'off', `${JSON.stringify(st)}: ${r.detail}`);
+        CS.clearCollectorStatus('e-old');
+      }
+      // 즉시 당김(위임 스캔 회신 — pull 꺼짐에도 돈다)으로 받은 신선한 값은 정상 · 그 뒤 오래된 표본만 오면 '오래됨(주의)' 이 아니라 출처 아님
+      const live = await startFakeEdge({ hosts: 2, prefix: 'po' });
+      fs.writeFileSync(COLS, JSON.stringify({ collectors: [col('e-old', live.port)] }));
+      assert.equal(await P.pullCollectorByAgent('e-old'), true);
+      r = await pr();
+      assert.equal(r.status, 'ok', r.detail); assert.match(r.detail, /원격 2\)/);
+      const old = await startFakeEdge({ hosts: 2, prefix: 'po', ageMs: 3 * 3_600_000 });
+      fs.writeFileSync(COLS, JSON.stringify({ collectors: [col('e-old', old.port)] }));
+      assert.equal(await P.pullCollectorByAgent('e-old'), true);
+      r = await pr();
+      assert.equal(r.status, 'off', `pull 꺼짐 — 오래된 표본을 주의로 올리지 않는다: ${r.detail}`);
     } finally { config.collector.pullIntervalMs = was; }
+    restart(['e-old']);
     r = await pr();
-    assert.equal(r.status, 'unknown', '주기 pull 이 켜져 있으면 첫 pull 전은 확인 중');
+    assert.equal(r.status, 'unknown', '주기 pull 이 켜져 있으면 첫 pull 전은 확인 중(기록: 보냄)');
   } finally { restart(['e-old']); fs.rmSync(COLS, { force: true }); fs.rmSync(SENDERS, { force: true }); }
 });

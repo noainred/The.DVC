@@ -352,6 +352,8 @@ export function metricsSamplerRow(m, { now = Date.now(), uptimeMs = process.upti
   };
 }
 
+const STOPPED_TXT = '긴급중단 중 — 수집과 스냅샷 갱신이 멈춰 판정하지 않습니다';   // 전력 행(아래) — 반증 5회차 3 · 6회차 B
+
 /**
  * v3.74.1 '전력 수집(iDRAC/OME)' 행 — 순수(시험이 같은 함수를 부른다) · **스냅샷 하나만 본다**(store.overlayIdracPower 가 값과 판정 증거를 함께 둔다).
  *   값 = 물리 출처(iDRAC · OME · 원격 수집기)끼리만 중복 제거한 '현재 전력' 대수(measuredPower.physical).
@@ -365,9 +367,11 @@ export function metricsSamplerRow(m, { now = Date.now(), uptimeMs = process.upti
  *     아니면 정상이 하나라도 있으면 정상 · 아니면 꺼짐. 이유 문구는 그 등급의 것을 모두 싣는다.
  *     로컬: 등록부 못 읽음 → 모름 · 값 > 0 → 정상 · 폴러 꺼짐 · 대상 없음 → 없음 · 긴급중단 → 모름 · 이 기동에서 폴한 대상 > 0 → 주의 · 그 밖(아직 폴 전) → 모름.
  *     원격: 등록부 못 읽음 → 모름 · 보내던 수집기 실패 → 주의 · 정상 pull 인데 신선한 값 0(오래됨) → 주의 · 아직 받지 못함 → 모름(확인 중) ·
- *       실패 중인데 보내는지 기록 없음 → 모름(판정 보류 — 업그레이드 첫 기동 · 반증 5회차 4) · 주기 pull 꺼짐 · 받은 적 없음 → 없음(5회차 2) ·
+ *       실패 중인데 보내는지 기록 없음 → 모름(판정 보류 — 업그레이드 첫 기동 등 · 반증 5회차 4) ·
+ *       주기 pull 꺼짐 → 신선한 값이 있으면 정상 · 없으면 없음(상태 꼴과 무관 — 5회차 2 · 6회차 A) ·
  *       값을 보내는 수집기 → 정상 · 그 밖 없음.
- *     첫 수집 전 · 집계를 못 읽음 · 증거가 없음 · **지금 긴급중단 중**(스냅샷이 언다 — 5회차 3) → 행 전체 모름(numOrNull 규약 — 0 으로 판정하지 않는다).
+ *     첫 수집 전 · 집계를 못 읽음 · 증거가 없음 · **지금 긴급중단 중**(스냅샷이 언다 — 5회차 3 · 원인 문구는 긴급중단이 앞선다 — 6회차 B) → 행 전체 모름
+ *     (numOrNull 규약 — 0 으로 판정하지 않는다).
  *     불변식: 정상은 물리 실측 > 0 일 때만(어긋나면 판정 보류 — 5회차 1).
  *   한계: 로컬은 있음/없음 판정이다 — iDRAC · OME 일부만 멈춘 것은 값이 남은 동안 정상이다(iDRAC 폴러 주기 소요는 'idrac-cycle' 행이 본다).
  *     원격은 수집기마다 본다. 판정은 스냅샷 주기만큼 늦다(값과 같은 시점이라 엇갈리지 않는다).
@@ -382,7 +386,8 @@ export function powerServiceRow({ snap, beforeFirst = false, stoppedNow = false,
   const vcEst = beforeFirst ? null : numOrNull(mp?.vcenterEstimated);
   const vcTxt = vcEst != null && vcEst > 0 ? `vCenter 추정 ${vcEst}대(판정에 넣지 않음)` : '';
   if (ci == null || co == null || cr == null) {
-    const why = beforeFirst ? '첫 수집 전이라 아직 모릅니다' : '측정 전력 집계를 읽지 못했습니다';
+    // 긴급중단이 켜진 채 기동하면 첫 수집이 오지 않는다 — 원인은 긴급중단이다(반증 6회차 B: '첫 수집 전' 이라고만 말했다)
+    const why = stoppedNow ? STOPPED_TXT : beforeFirst ? '첫 수집 전이라 아직 모릅니다' : '측정 전력 집계를 읽지 못했습니다';
     return { status: 'unknown', detail: ['물리 실측 —', why, vcTxt].filter(Boolean).join(' · '), at: now };
   }
   const ev = mp.evidence && typeof mp.evidence === 'object' ? mp.evidence : null;   // 객체가 아니면 증거 없음과 같다
@@ -391,7 +396,7 @@ export function powerServiceRow({ snap, beforeFirst = false, stoppedNow = false,
   const physTxt = !ev || L ? `물리 실측 ${ci + co + cr}대(iDRAC ${ci} · OME ${co} · 원격 ${cr})` : `물리 실측 —(iDRAC — · OME — · 원격 ${cr})`;
   // 반증 5회차 결함 3: 긴급중단 중에는 store.refresh 가 돌지 않아 스냅샷이 언다 — 중단 전 판정을 그대로 보이지 않는다(전역 표지 하나 · 등록부를 읽지 않는다)
   if (stoppedNow) {
-    return { status: 'unknown', detail: [physTxt, '긴급중단 중 — 수집과 스냅샷 갱신이 멈춰 판정하지 않습니다(수는 중단 전 스냅샷)', vcTxt].filter(Boolean).join(' · '), at: now };
+    return { status: 'unknown', detail: [physTxt, `${STOPPED_TXT}(수는 중단 전 스냅샷)`, vcTxt].filter(Boolean).join(' · '), at: now };
   }
   if (!ev) {
     return { status: 'unknown', detail: [physTxt, '판정 증거(폴 대상 · 수집기 상태)를 모으지 못해 판정하지 않습니다', vcTxt].filter(Boolean).join(' · '), at: now };
@@ -418,7 +423,8 @@ export function powerServiceRow({ snap, beforeFirst = false, stoppedNow = false,
   else {
     if (rf) issues.push({ level: 'warn', text: `전력을 보내던 원격 수집기 ${rf}곳이 실패 중입니다(그곳 값은 갱신되지 않습니다)` });
     if (rs) issues.push({ level: 'warn', text: `원격 수집기 ${rs}곳이 전력 호스트를 보고했지만 신선한 전력 값이 없습니다(오래된 표본)` });
-    if (ru) issues.push({ level: 'unknown', text: `원격 수집기 ${ru}곳이 실패 중인데 전력을 보내는지 기록이 없어 판정을 보류합니다(업그레이드 · 등록 뒤 한 번도 받지 못함)` });
+    // 원인은 단정하지 않는다(반증 6회차 C — 기록이 없는 까닭은 업그레이드 첫 기동 · 새 등록 · 기록 파일을 못 읽음 · 상한 초과 등)
+    if (ru) issues.push({ level: 'unknown', text: `원격 수집기 ${ru}곳이 실패 중인데 전력을 보내는지 기록이 없어 판정을 보류합니다(이 기동에서 받은 적이 없고 재시작 전 기록도 없음)` });
     if (rw) issues.push({ level: 'unknown', text: `원격 수집기 ${rw}곳은 기동 뒤 아직 받지 못해 그곳 전력을 확인 중입니다` });
     remote = rf || rs ? 'warn' : rw || ru ? 'unknown' : rl ? 'ok' : 'none';
   }

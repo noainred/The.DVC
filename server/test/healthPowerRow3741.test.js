@@ -79,7 +79,10 @@ test('① powerServiceRow — 증거만 보고 로컬 · 원격 두 부분으로
     assert.equal(r.status, 'unknown');
     assert.equal(r.detail, `물리 실측 2대(iDRAC 0 · OME 0 · 원격 2) · 긴급중단 중 — 수집과 스냅샷 갱신이 멈춰 판정하지 않습니다(수는 중단 전 스냅샷)${VC}`);
   }
-  assert.equal(row(snapOf(PH(), EV()), { stoppedNow: true, beforeFirst: true }).detail, '물리 실측 — · 첫 수집 전이라 아직 모릅니다', '첫 수집 전이 앞선다');
+  // 긴급중단이 켜진 채 기동 — 첫 수집이 오지 않는 원인은 긴급중단이다(반증 6회차 B: '첫 수집 전' 이라고만 말했다) · 집계를 못 읽어도 같다
+  assert.equal(row(snapOf(PH(), EV()), { stoppedNow: true, beforeFirst: true }).detail, '물리 실측 — · 긴급중단 중 — 수집과 스냅샷 갱신이 멈춰 판정하지 않습니다');
+  assert.equal(row(undefined, { stoppedNow: true }).status, 'unknown');
+  assert.match(row(undefined, { stoppedNow: true }).detail, /^물리 실측 — · 긴급중단 중 — /);
   r = row(snapOf(PH(), EV({ pollerOn: false, local: LOC({ idrac: 5, ome: 1, attempted: 6 }) })));
   assert.equal(r.status, 'off', r.detail); assert.match(r.detail, /iDRAC 폴러 꺼짐\(IDRAC_ENABLED=false\)/);
   assert.equal(row(snapOf(PH({ idrac: 2 }), EV({ pollerOn: false }))).status, 'ok', '폴러를 꺼도 아직 신선한 값은 값이다');
@@ -106,7 +109,8 @@ test('① powerServiceRow — 증거만 보고 로컬 · 원격 두 부분으로
   // 실패 중인데 보내는지 기록이 없다(업그레이드 첫 기동 · 새 등록 — 결함 4) → '확인 중' 이 아니라 판정 보류 · 확실한 주의는 앞선다
   r = row(snapOf(PH({ idrac: 4 }), EV({ local: loc4, remote: REM({ targets: 1, unrecorded: 1 }) })));
   assert.equal(r.status, 'unknown');
-  assert.match(r.detail, /원격 수집기 1곳이 실패 중인데 전력을 보내는지 기록이 없어 판정을 보류합니다\(업그레이드 · 등록 뒤 한 번도 받지 못함\) · .* · 전력 원격 수집기 0곳 · 판정 보류 1곳/);
+  assert.match(r.detail, /원격 수집기 1곳이 실패 중인데 전력을 보내는지 기록이 없어 판정을 보류합니다\(이 기동에서 받은 적이 없고 재시작 전 기록도 없음\) · .* · 전력 원격 수집기 0곳 · 판정 보류 1곳/);
+  assert.doesNotMatch(r.detail, /업그레이드/, '기록이 없는 까닭(업그레이드 · 새 등록 · 기록 파일을 못 읽음)을 단정하지 않는다(반증 6회차 C)');
   assert.doesNotMatch(r.detail, /확인 중입니다/);
   assert.equal(row(snapOf(PH({ idrac: 4 }), EV({ local: loc4, remote: REM({ failing: 1, unrecorded: 1 }) }))).status, 'warn');
   // 주기 pull 꺼짐으로 받지 않는 곳(결함 2) → 출처가 아니다(로컬 폴러 꺼짐과 대칭) · 칸에 사실을 적는다
@@ -224,13 +228,13 @@ test('② 증거 셈(capture → settle) — 폴러 · puller 와 같은 판정 
     try { assert.equal(EVM.capturePowerEvidence().pollerOn, false); } finally { config.idrac.enabled = was; }
     assert.equal(EVM.settlePowerEvidence(null, fresh), null);
 
-    // 주기 pull 꺼짐(결함 2): 이 기동에서 받은 적 없는 곳은 기다려도 오지 않는다 — 확인 중이 아니라 출처 아님(pullOff) · 받은 곳은 그대로 판정
+    // 주기 pull 꺼짐(결함 2 · 6회차 A): 원격은 기대 출처가 아니다 — 신선한 값이 있는 곳만 정상, 나머지는 상태 꼴(실패 · 오래됨 · 받기 전)과 무관하게 출처 아님
     const wasPull = config.collector.pullIntervalMs;
     config.collector.pullIntervalMs = 0;
     try {
       ev = EVM.settlePowerEvidence(EVM.capturePowerEvidence(), fresh);
       assert.equal(ev.pullerOn, false);
-      assert.deepEqual(ev.remote, REM({ targets: 11, live: 2, stale: 1, failing: 2, waiting: 0, unrecorded: 1, pullOff: 2 }));
+      assert.deepEqual(ev.remote, REM({ targets: 11, live: 2, pullOff: 6 }), 'live=c-live·c-degr(신선 값) · pullOff=c-stale·c-fail·c-new·c-was·c-down·c-down2 · 안 보내는 곳 제외');
     } finally { config.collector.pullIntervalMs = wasPull; }
   } finally {
     for (const id of Object.keys(st)) CS.clearCollectorStatus(id);
@@ -253,6 +257,10 @@ test('②-2 증거 셈 — 상태는 capture 와 같은 키로 읽는다(손으�
     ev = EVM.settlePowerEvidence(EVM.capturePowerEvidence(), new Map([['7', 2]]));
     assert.deepEqual(ev.remote, REM({ targets: 2, live: 1, waiting: 1 }), '신선 수는 글자 키(service.js 가 String(collectorId) 로 센다)');
     assert.equal(JSON.stringify(ev).includes('"key"'), false, '스냅샷 모양에는 상태 키도 없다');
+    const wasPull = config.collector.pullIntervalMs;
+    config.collector.pullIntervalMs = 0;   // 주기 pull 꺼짐 — 자기등록 표지만 있는 곳도 '확인 중' 이 아니라 출처 아님(6회차 A)
+    try { assert.deepEqual(EVM.settlePowerEvidence(EVM.capturePowerEvidence(), new Map([['7', 2]])).remote, REM({ targets: 2, live: 1, pullOff: 1 })); }
+    finally { config.collector.pullIntervalMs = wasPull; }
   } finally { CS.clearCollectorStatus(7); CS.clearCollectorStatus('c-reg'); fs.rmSync(COLS, { force: true }); }
 });
 

@@ -19,7 +19,7 @@
  *   · 원격 = pull 대상(collector/pullTarget.isPullTarget) 가운데 '전력을 보내는' 수집기 — 이 기동의 정상 pull 이 받은 전력 호스트 수(state.js hosts)가
  *     있으면 그것, 없으면(재시작 뒤 아직 받지 못함 · 처음부터 실패) 재시작 전 기록(powerSenders.js — 파일). 둘 다 없으면 모름.
  *     보내던 곳이 실패 중이면 주의 · 실패 중인데 보내는지 기록이 없으면 판정 보류(unrecorded) · 아직 받지 못했으면 확인 중 ·
- *     주기 pull 이 꺼졌고 받은 적 없으면 출처 아님(pullOff) · 정상 pull 인데 그 수집기의 신선한 값이 0 이면 주의(오래됨).
+ *     주기 pull 이 꺼졌으면 신선한 값이 있을 때만 정상 · 없으면 출처 아님(pullOff) · 정상 pull 인데 그 수집기의 신선한 값이 0 이면 주의(오래됨).
  *
  * 등록부를 못 읽으면 그 부분은 null(모름) — loadRegistry · loadCollectors 는 읽기 오류 때 빈 목록을 주므로 오류 표지를 먼저 본다(반증 3회차 R2).
  * 증거 수집이 던져도 전력 집계(Overview 합계)를 깨지 않는다 — 호출부(store)가 이 결과만 버린다.
@@ -86,8 +86,14 @@ export function settlePowerEvidence(ev, remoteFresh) {
     for (const c of ev.collectors) {
       const sends = c.hosts != null ? c.hosts > 0 : c.persisted;   // true · false · null(모름)
       if (sends === false) continue;                                // 전력을 보내지 않는 수집기(SAN · 스토리지 전용 등) — 출처가 아니다
-      // 주기 pull 이 꺼져 있고 이 기동에서 받은 적도 없다 — 기다려도 오지 않는다(확인 중이 아니다 · 결함 2). 즉시 당김으로 받은 곳은 아래로 판정한다.
-      if (ev.pullerOn === false && !c.has) { remote.pullOff += 1; continue; }
+      // 주기 pull 이 꺼져 있으면 원격은 기대 출처가 아니다(반증 5회차 결함 2 · 6회차 A): 신선한 값이 있으면 정상, 없으면 출처 아님(pullOff).
+      //   상태 꼴(자기등록 · 업그레이드 표지 · 미검증 표지 · 즉시 당김 한 번)로 갈래를 나누지 않는다 — 6회차 A: '상태 없음' 에 기대던 판정이
+      //   그 표지들 때문에 영구 '확인 중' · '실패 중' · (즉시 당김 뒤 신선도 경계를 넘으면) '오래됨' 이 됐다. 기다려도 다음 pull 은 오지 않는다.
+      if (ev.pullerOn === false) {
+        const fresh = remoteFresh instanceof Map ? (Number(remoteFresh.get(c.id)) || 0) : 0;
+        if (fresh > 0) remote.live += 1; else remote.pullOff += 1;
+        continue;
+      }
       if (c.has && c.ok === false) {
         if (sends === true) remote.failing += 1;
         else remote.unrecorded += 1;   // 실패 중인데 보내는지 기록이 없다(업그레이드 첫 기동 · 새 등록 — 결함 4) — '확인 중' 이 아니라 판정 보류
