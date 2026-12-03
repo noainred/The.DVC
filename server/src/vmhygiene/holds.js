@@ -73,7 +73,7 @@ function statSig(now = Date.now()) {
  */
 export function holdsGeneration() {
   if (_unreadable || _stat === null) loadHolds();   // 못 읽음 — 리더 간격 안이면 stat 도 하지 않는다(r3770q E1)
-  else if (_mono() - _readAt >= RECHECK_MS) loadHolds();   // 서명이 같아도 간격마다 한 번 내용을 본다(r3770r C1)
+  else if (_mono() >= _readAt + RECHECK_MS) loadHolds();   // 서명이 같아도 간격마다 한 번 내용을 본다(r3770r C1) — 더하기로 견준다(재반증 r3770s F1: 빼기는 (p + 30000) - p 가 부동소수로 30000 아래가 되는 p 가 있다)
   else if (statSig() !== _stat) loadHolds();          // 서명이 다르거나 막 바뀐 파일(null — _stat 은 여기서 null 이 아니다)
   return _gen;
 }

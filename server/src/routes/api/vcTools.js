@@ -201,7 +201,7 @@ api.get('/tools/snapshots', requirePerm('tools'), (req, res) => memoJson(req, re
       dcOf: (id) => datacenterOfVcenter(id), dcNames,
     });
     // v3.77.0(보류 결정 3): 줄마다 writable(쓰기 범위)을 싣는다 — 캐시 열쇠에 쓰기 범위 서명도(조회 범위가 같고 쓰기 범위가 다른 두 계정이 같은 응답을 받지 않게)
-  }, { extraKey: `${scopeKey(req.user, store.get())}|w${scopeSig(writeScopedVcenterIds(req.user, store.get()))}|${vcenterPickKey(req.query, store.get())}|j${vmHygieneJudgeRev()}`, ttlMs: 20_000 }));   // 판정 개정(설정 rev + 보류 세대) — 보류 · 기준 설정을 바꾸면 곧바로 다시 계산(r3770r: 예전에는 보류 세대만이라 기준 설정은 20초 뒤)
+  }, { extraKey: `${scopeKey(req.user, store.get())}|w${scopeSig(writeScopedVcenterIds(req.user, store.get()))}|${vcenterPickKey(req.query, store.get())}`, genKey: `j${vmHygieneJudgeRev()}`, ttlMs: 20_000 }));   // 판정 개정(설정 rev + 보류 세대) — 보류 · 기준 설정을 바꾸면 곧바로 다시 계산(r3770r: 예전에는 보류 세대만이라 기준 설정은 20초 뒤) · 세대 조각에(r3770s G1 — 옛 판 응답을 남기지 않는다)
 
 // v3.26.0 스냅샷 이력(snaphist — 하루 1번 기록). 범위 → 고른 법인 순으로 vCenter 를 고른 뒤 그 vCenter 의 기록만 읽는다.
 //   부분 합은 추이에 넣지 않는다(빠진 vCenter 가 있는 날은 null + missing — snaphist/history.js aggregateDays).

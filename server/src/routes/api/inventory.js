@@ -464,6 +464,8 @@ api.get('/vms', invVms, (req, res) => {
   if (!sp.ok) return res.status(400).json({ ok: false, error: 'bad-facet', reason: 'bad-facet', field: sp.field });
   const useSig = !!(sp.signal || sp.want);
   const sig = useSig ? vmSignalCtx() : { ctx: null, rev: '' };
+  // 재반증 r3770s G1: 판정 개정은 세대 조각(genKey)에 — 신호를 안 쓰는 요청도 같은 조각을 준다(조각이 다르면 두 꼴의 요청이 서로의 칸을 세대 축출로 지운다)
+  const jrev = useSig ? sig.rev : vmHygieneJudgeRev();
   const paged = isPagedRequest(req.query);
   if (paged) {
     const snapNow = store.get();
@@ -504,7 +506,7 @@ api.get('/vms', invVms, (req, res) => {
   const items = list.slice(0, limit);
   // 예전 응답에는 이어 받는 방법이 없다(nextCursor:null) — 나머지는 paged=1 로 다시 요청한다.
   return { total: list.length, items: withSig(items), totals, returned: items.length, hasMore: list.length > items.length, nextCursor: null, snapshotAt, ...extra };
-}, { extraKey: `${scopeKey(req.user, store.get())}|${vcenterPickKey(req.query, store.get())}${useSig ? `|h${sig.rev}` : ''}|mac${isAdminReq(req) ? 'a' : 'h'}` });
+}, { genKey: `h${jrev}`, extraKey: `${scopeKey(req.user, store.get())}|${vcenterPickKey(req.query, store.get())}|mac${isAdminReq(req) ? 'a' : 'h'}` });
 });
 
 // v2.909(가상화 서버 허브 · 시안 ③): 법인(vCenter)별 VM 집계. /vms 와 같은 범위·필터(matchVms — 패널·GPU·신호 선택은 빼고).
@@ -527,7 +529,7 @@ api.get('/vms/by-vcenter', invVms, (req, res) => {
     const narrowed = !!(req.query.q || req.query.powerState || req.query.os || req.query.host || req.query.toolsStatus);
     const r = vmByVcenter({ vcenters, vms, ctx: sig.ctx, dropEmpty: narrowed });
     return { ok: true, ...r, snapAgeDays: sig.ctx?.hygiene?.snapAgeDays ?? null, snapshotAt: snap.generatedAt ?? null, initial: snap.initial === true };
-  }, { ttlMs: 30_000, extraKey: `${scopeKey(req.user, store.get())}|${vcenterPickKey(req.query, store.get())}|h${sig.rev}` });
+  }, { ttlMs: 30_000, genKey: `h${sig.rev}`, extraKey: `${scopeKey(req.user, store.get())}|${vcenterPickKey(req.query, store.get())}` });
 });
 
 // v3.21.0 VM 탭 '분석' 보기(설계 docs/design/vm-insight · 집계 inventory/vmInsight.js) — 법인(vCenter)마다 한 줄 + 법인마다 상위 N.
@@ -546,7 +548,7 @@ api.get('/vms/insight', invVms, (req, res) => {
     const vms = (snap.vms || []).filter((v) => v && (!allowed || allowed.has(v.vcenterId)) && (!regionIds || regionIds.has(v.vcenterId)));
     const r = await vmInsightOf({ vcenters, vms, ctx: sig.ctx, unlisted: !region, yielder: createYielder(15) });
     return { ok: true, generatedAt: snap.generatedAt ?? null, initial: snap.initial === true, region, ...r };
-  }, { ttlMs: 30_000, extraKey: `${scopeKey(req.user, store.get())}|h${sig.rev}` });
+  }, { ttlMs: 30_000, genKey: `h${sig.rev}`, extraKey: scopeKey(req.user, store.get()) });
 });
 
 // VM 단건 조회 — 이름/IP/호스트명으로 스냅샷에서 찾아 상세 팝업에 쓴다(모든 화면 공용).
@@ -609,7 +611,7 @@ api.get('/platform/summary', (req, res) => {
     const vms = canVms ? (snap.vms || []).filter((v) => ids.has(v.vcenterId)) : null;
     const r = platformSummaryOf({ vcenters, hosts, vms, ctx: sig.ctx, readable: usageReadable, staleOf: siteInventoryStale, pick });
     return { ok: true, ...r, generatedAt: snap.generatedAt ?? null, initial: snap.initial === true, snapAgeDays: sig.ctx?.hygiene?.snapAgeDays ?? null };
-  }, { ttlMs: 30_000, extraKey: `${scopeKey(req.user, store.get())}|${vcenterPickKey(req.query, store.get())}|h${sig.rev}|p${canHosts ? 1 : 0}${canVms ? 1 : 0}` });
+  }, { ttlMs: 30_000, genKey: `h${sig.rev}`, extraKey: `${scopeKey(req.user, store.get())}|${vcenterPickKey(req.query, store.get())}|p${canHosts ? 1 : 0}${canVms ? 1 : 0}` });
 });
 
 api.get('/datastores', invDs, (req, res) => memoJson(req, res, 'inv:datastores', (snap) => {

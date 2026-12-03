@@ -4,6 +4,8 @@
  *     고침: 설정 객체가 Map 과 같은 읽기의 세대(holdsGen)를 싣고 판정 개정이 그것을 쓴다 · 보류가 바뀌면 새 객체(이미 돌려준 객체는 바꾸지 않는다).
  *   C1(조건 흉내): 파일 시각이 서버 시계보다 앞서면 막 바뀐 파일 창이 꺼져 같은 서명의 재쓰기를 못 봤다 — 고침: 서명이 같아도 RECHECK 마다 한 번 내용을 읽는다.
  *   공개 API 스냅샷 행 · 내부 스냅샷 목록 열쇠도 판정 개정(설정 rev + 보류 세대)을 쓴다(예전: 공개 API 는 둘 다 · 내부는 설정 rev 가 20초 늦었다).
+ *   재반증 r3770s: G1 판정 개정은 열쇠의 **세대 조각**(genKey · 공개 API 는 첫 조각)에 — 끝 조각이면 보류를 쓸 때마다 옛 판 응답이 세대가 바뀔 때까지 남았다 ·
+ *   F1 다시 읽기 간격은 더하기로 견준다(빼기는 소수 자리 시각에서 간격 아래로 떨어졌다 — 이 파일의 단조 시계 시험이 간헐 실패).
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -26,6 +28,7 @@ const { store } = await import('../src/store.js');
 const { setHold, loadHolds, HOLDS_FILE_NAME, _resetHoldsForTest, holdsGeneration, _setHoldsRacyMsForTest, _setHoldsClockForTest, HOLDS_RECHECK_MS } = await import('../src/vmhygiene/holds.js');
 const { _resetVmHygieneSettings, loadVmHygieneSettings, saveVmHygieneSettings, vmHygieneJudgeRev } = await import('../src/vmhygiene/settings.js');
 const { READ_RETRY_MS, _setJsonFileLoadClockForTest } = await import('../src/util/jsonFileRead.js');
+const { _snapCacheStats, snapCacheClear } = await import('../src/util/snapCache.js');
 
 let gen = 0;
 const snapOf = () => ({
@@ -230,10 +233,12 @@ test('C1 비용: 다시 읽기는 간격마다 한 번 — 간격 안에서는 s
   } finally { _setHoldsClockForTest(); _setHoldsRacyMsForTest(); clear(); }
 });
 
-test('C1 단조 시계: 기본 시계는 performance.now — 벽시계(Date.now)를 한 시간 앞으로 돌려도 다시 읽지 않고, performance.now 가 간격을 지나면 다시 읽는다', () => {
+test('C1 단조 시계: 기본 시계는 performance.now — 벽시계(Date.now)를 한 시간 앞으로 돌려도 다시 읽지 않고, performance.now 가 간격을 지나면 다시 읽는다(소수 자리 시각에서도 정확히 간격에)', () => {
   clear(); _setHoldsRacyMsForTest(0); _setHoldsClockForTest();
   const realPerf = performance.now; const realDate = Date.now;
-  let p = realPerf.call(performance); let d = realDate();
+  // 재반증 r3770s F1: 이 시각은 (p + 30000) - p === 29999.999999999985 — 빼기로 견주면 간격을 지나도 다시 읽지 않았다(실제 performance.now 값이면 10~20% 간헐 실패)
+  let p = 110800.70299081535; let d = realDate();
+  assert.ok((p + HOLDS_RECHECK_MS) - p < HOLDS_RECHECK_MS, '시험 전제: 빼기로는 간격 아래로 떨어지는 시각');
   performance.now = () => p; Date.now = () => d;
   try {
     holdA();
@@ -245,6 +250,57 @@ test('C1 단조 시계: 기본 시계는 performance.now — 벽시계(Date.now)
     zero(); holdsGeneration(); assert.deepEqual({ ...cnt }, { stat: 1, read: 1 }, 'performance.now 가 간격을 지나면 한 번 읽는다');
     zero(); holdsGeneration(); assert.deepEqual({ ...cnt }, { stat: 1, read: 0 });
   } finally { performance.now = realPerf; Date.now = realDate; _setHoldsRacyMsForTest(); clear(); }
+});
+
+/** 판정 개정을 열쇠에 넣은 응답 캐시(이름 → 경로) — 재반증 r3770s G1 의 목록 그대로. */
+const JUDGED = {
+  'tools-snapshots': '/api/tools/snapshots',
+  'vm-hygiene': '/api/tools/vm-hygiene',
+  'inv:vms': '/api/vms?signals=1',
+  'inv:vms-byvc': '/api/vms/by-vcenter',
+  'inv:vms-insight': '/api/vms/insight',
+  'platform:summary': '/api/platform/summary',
+  'publicapi-snapshots': '/api/v1/compliance/snapshots',
+};
+let _apiKey = null;
+const getJ = (u) => (u.startsWith('/api/v1/')
+  ? send(null, 'GET', u, undefined, { 'x-api-key': (_apiKey ??= issueApiKey({ name: 'r3770s', groups: [...GROUP_KEYS] }).plaintext) })
+  : send('fadm', 'GET', u));
+
+test('G1 고침(재반증 r3770s): 판정 개정은 응답 캐시 열쇠의 세대 조각 — 같은 스냅샷 세대에서 보류를 10번 써도 이름마다 지금 판 한 칸만 남는다(예전 11칸)', async () => {
+  clear(); _setHoldsRacyMsForTest(0); snapCacheClear();
+  try {
+    store.snapshot = snapOf();                                                 // 이 시험 동안 스냅샷 세대는 하나
+    const hitAll = async () => { for (const u of Object.values(JUDGED)) { const r = await getJ(u); assert.equal(r.status, 200, `${u} ${JSON.stringify(r.body)?.slice(0, 200)}`); } };
+    await hitAll();
+    for (let i = 0; i < 10; i++) {
+      assert.equal(setHold({ vcenterId: 'vc-1', vmId: 'vc-1:a', vmName: 'erp-app-02', days: i % 2 ? 0 : 30, reason: '이관' }, 'kim', NOW - DAY).ok, true);
+      await hitAll();                                                         // 화면이 쓰기 뒤 다시 받는 것처럼
+    }
+    for (const n of Object.keys(JUDGED)) assert.deepEqual(_snapCacheStats(n), { entries: 1, generations: 1 }, `${n}: 옛 판 응답이 남았다`);
+    // 기준 설정 저장도 같다(판정 개정의 설정 rev 조각)
+    saveVmHygieneSettings({ snapAgeDays: 30 }, 'kim'); await hitAll();
+    for (const n of Object.keys(JUDGED)) assert.deepEqual(_snapCacheStats(n), { entries: 1, generations: 1 }, `${n}: 설정 저장 뒤 옛 판 응답이 남았다`);
+    // 보류가 그대로면 캐시는 맞는다(세대 조각이 같다 — 다시 계산하지 않는다)
+    const before = await getJ(JUDGED['tools-snapshots']);
+    assert.deepEqual(_snapCacheStats('tools-snapshots'), { entries: 1, generations: 1 });
+    assert.deepEqual((await getJ(JUDGED['tools-snapshots'])).body, before.body);
+  } finally { _setHoldsRacyMsForTest(); try { saveVmHygieneSettings({ snapAgeDays: 7 }, 'kim'); } catch { /* */ } clear(); }
+});
+
+test('G1 고침: VM 목록(/api/vms)은 신호를 쓰는 요청과 안 쓰는 요청이 같은 세대 조각 — 번갈아 받아도 서로의 칸을 세대 축출로 지우지 않는다', async () => {
+  clear(); _setHoldsRacyMsForTest(0); snapCacheClear();
+  try {
+    store.snapshot = snapOf();
+    for (let i = 0; i < 3; i++) {
+      assert.equal((await send('fadm', 'GET', '/api/vms')).status, 200);
+      assert.equal((await send('fadm', 'GET', '/api/vms?signals=1')).status, 200);
+    }
+    assert.deepEqual(_snapCacheStats('inv:vms'), { entries: 2, generations: 1 }, '두 꼴이 한 세대에 함께 있다');
+    holdA();
+    assert.equal((await send('fadm', 'GET', '/api/vms')).status, 200);
+    assert.deepEqual(_snapCacheStats('inv:vms'), { entries: 1, generations: 1 }, '보류를 쓰면 신호 없는 칸도 새 세대로(한 번 다시 계산 — 옛 칸을 남기지 않는다)');
+  } finally { _setHoldsRacyMsForTest(); clear(); }
 });
 
 test('공개 API 스냅샷 행(/api/v1/compliance/snapshots): 보류를 걸고 풀거나 기준 설정을 바꾸면 곧바로 새 판정 — 예전에는 20초 메모가 옛 판정을 냈다', async () => {

@@ -251,11 +251,12 @@ export function snapshotContext(user, snap, vcId = null) {
 
 /**
  * 스냅샷 행 메모(반증 A C-3 — 120건에 루프 2.1초). 20초(내부 /tools/snapshots 와 같은 TTL) ·
- *   열쇠 = 세대 | 범위 서명 | 고른 vCenter | 판정 개정(설정 rev + 보류 세대 — 재반증 r3770r: 예전에는 보류 · 기준 설정을 바꾼 뒤 그 20초 동안 옛 판정이 나갔다.
- *   열쇠를 계산 **전에** 만들고 계산은 그 뒤 설정을 다시 받으므로 열쇠의 판이 계산의 판보다 새롭지 않다 — 칸에 옛 판이 새 열쇠로 들어가지 않는다).
+ *   열쇠 = 세대.판정 개정 | 범위 서명 | 고른 vCenter. 판정 개정(설정 rev + 보류 세대 — 재반증 r3770r: 예전에는 보류 · 기준 설정을 바꾼 뒤 그 20초 동안 옛 판정이 나갔다)은
+ *   **세대 조각**(첫 `|` 앞)에 둔다 — snapMemo 는 새 열쇠를 넣을 때 세대가 다른 칸을 버리므로 보류를 쓸 때마다 옛 판 응답이 남지 않는다(재반증 r3770s G1 · perf-db.md genKey 규칙).
+ *   열쇠를 계산 **전에** 만들고 계산은 그 뒤 설정을 다시 받으므로 열쇠의 판이 계산의 판보다 새롭지 않다 — 칸에 옛 판이 새 열쇠로 들어가지 않는다.
  */
 export async function snapshotRowsMemo(snap, user, vcId = null) {
-  const key = `${snap?.generatedAt ?? ''}|${scopeKey(user, snap)}|${vcId == null ? 'A' : `V${vcId}`}|${vmHygieneJudgeRev()}`;
+  const key = `${snap?.generatedAt ?? ''}.j${vmHygieneJudgeRev()}|${scopeKey(user, snap)}|${vcId == null ? 'A' : `V${vcId}`}`;
   return snapMemo('publicapi-snapshots', key, 20_000, async () => snapshotRows(snap, snapshotContext(user, snap, vcId)));
 }
 

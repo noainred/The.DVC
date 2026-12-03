@@ -87,7 +87,7 @@ export function registerVmHygiene(api) {
     //   같은 원문(다른 법인 VM 이름 · 메모 조각)이 이 경로로 나갔다. 두 경로가 maskedSettings 하나를 쓴다.
     const settings = settingsFor(req.user, snap, r.settings);
     return { ...r, settings, initial: snap.initial === true, generatedAt: snap.generatedAt || null, notify: isAdmin ? vmHygieneNotifierStatus() : null };
-  }, { extraKey: `${scopeKey(req.user, store.get())}|${vmHygieneJudgeRev()}|${isAdminDetailUser(req.user) ? 'a' : 'u'}` }));   // 판정 개정(설정 rev + 보류 세대 — r3770q: rev 만이면 보류를 바꾼 뒤 TTL 동안 옛 판정)
+  }, { genKey: `j${vmHygieneJudgeRev()}`, extraKey: `${scopeKey(req.user, store.get())}|${isAdminDetailUser(req.user) ? 'a' : 'u'}` }));   // 판정 개정(설정 rev + 보류 세대 — r3770q: rev 만이면 보류를 바꾼 뒤 TTL 동안 옛 판정)은 세대 조각에(재반증 r3770s G1 — 끝 조각이면 쓰기마다 옛 응답이 세대가 바뀔 때까지 남는다)
 
   api.get('/tools/vm-hygiene/settings', toolsPerm, (req, res) => {
     const s = loadVmHygieneSettings();
