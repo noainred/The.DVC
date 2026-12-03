@@ -160,6 +160,10 @@
    161회차(Chromium 400px — 표를 옆으로 밀지 않은 상태): 창은 고르기 칸(36px) + 칸 여백(8px) 뒤에서 시작한다 — 폭을 100vw - 84px 로 잡으면 그 44px 만큼
    표 상자 오른쪽 밖으로 나가 사유 칸 31px · 저장 실패 사유의 줄 끝 12px 가 잘렸다(156 은 자동 스크롤로 밀린 뒤의 화면만 쟀다) → 그 44px 을 뺀다. */
 @media (max-width: 720px) { .snp-hold { position: sticky; left: 0; max-width: calc(100vw - 128px); box-sizing: border-box; white-space: normal; } }
+/* v3.77.0 화면 3차 판독(400px): VM 줄 안의 보류 실패 사유(.snp-rownote — 판이 바뀐 409 등)도 같은 표 상자 안이라, 표를 옆으로 밀면 글 앞부분이
+   스크롤 왼쪽 밖에 놓였다 — 보류 창과 같이 왼쪽에 붙이고 폭을 화면에 맞춘다(글이 접힌다). */
+.snp-rownote { margin-top: 8px; }
+@media (max-width: 720px) { .snp-rownote { position: sticky; left: 0; max-width: calc(100vw - 128px); box-sizing: border-box; white-space: normal; } }
 .snp-sum { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; font-size: 12px; color: var(--text-dim); }
 
 /* v3.35.0 보류 탭(HoldList.jsx · 시안 docs/design/snapshot-holds ⑫ ⑬) */

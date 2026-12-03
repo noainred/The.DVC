@@ -71,7 +71,7 @@ describe('r3770c — 실패 사유를 둘 곳(holdFailPlace) · 같은 창일 �
     expect(tool).toMatch(/onFail=\{\(m, code\) => holdFail\(k, m, code\)\}/);
     expect(tool).toMatch(/if \(holdFailPlace\(holdFormRef\.current, k, code\) === 'form'\) \{ setHoldForm\(sameHoldForm\(k, \(g\) => \(\{ \.\.\.g, busy: false, error: m \}\)\)\); return; \}/);
     expect(tool).toMatch(/setHoldForm\(sameHoldForm\(k, null\)\); setHoldNotes\(\(s\) => \(\{ \.\.\.s, \[k\]: m \}\)\);\n\s+if \(code === 'hold-changed'\) setTick/);
-    expect(tool).toMatch(/\{holdNotes\[k\] && holdForm\?\.key !== k && <div className="snp-hwarn" role="status">\{holdNotes\[k\]\}<\/div>\}/);
+    expect(tool).toMatch(/\{holdNotes\[k\] && holdForm\?\.key !== k && <div className="snp-hwarn snp-rownote" role="status">\{holdNotes\[k\]\}<\/div>\}/);
     expect(tool).toMatch(/onClick=\{\(\) => \{ setHoldNotes\(\(s\) => dropKey\(s, k\)\); setHoldForm\(holdForm\?\.key === k \? null : \{/);   // 창을 열면 그 줄의 지난 사유를 지운다
     expect(tool).toMatch(/onDone=\{\(m\) => \{ setHoldForm\(sameHoldForm\(k, null\)\); flash\(m\);/);
     expect(list).toMatch(/onFail=\{\(m, code\) => extFail\(ext\.key, extRow\.vmName, m, code\)\}/);
@@ -79,5 +79,17 @@ describe('r3770c — 실패 사유를 둘 곳(holdFailPlace) · 같은 창일 �
     expect(list).toMatch(/setExt\(sameHoldForm\(key, null\)\); setNotice\(name \? `\$\{name\} — \$\{m\}` : m\);\n\s+if \(code === 'hold-changed'\) onChanged\?\.\(''\);/);
     expect(list).toMatch(/onDone=\{\(m\) => \{ setExt\(sameHoldForm\(ext\.key, null\)\); onChanged\?\.\(m\); \}\}/);
     expect(list).toMatch(/onClick=\{\(\) => \{ setAsk\(null\); setNotice\(''\); setExt\(/);   // 연장 창을 열면 지난 거절 안내를 지운다(풀기 확인과 같다)
+  });
+});
+
+describe('화면 3차 판독(400px) — VM 줄 안의 실패 사유도 표의 가로 스크롤 밖으로 밀리지 않는다', () => {
+  it('보류 창(.snp-hold)과 같은 좁은 화면 규칙 — 왼쪽에 붙이고 폭을 화면에 맞춰 접는다', async () => {
+    const { stripComments } = await import('../../../test/_stripComments.js');
+    const css = stripComments(src('./snapshots.css'));
+    const m = /@media \(max-width: 720px\) \{ \.snp-rownote \{([^}]*)\} \}/.exec(css);
+    expect(m).not.toBeNull();
+    expect(m[1]).toMatch(/position: sticky; left: 0;/);
+    expect(m[1]).toMatch(/max-width: calc\(100vw - 128px\);/);
+    expect(m[1]).toMatch(/white-space: normal;/);
   });
 });

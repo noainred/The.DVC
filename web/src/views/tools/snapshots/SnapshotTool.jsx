@@ -508,7 +508,7 @@ export default function SnapshotTool({ scope = '', initial = null, initialHist =
                     </span>
                     {/* 반증 r3770 ④ 뒤: 판이 바뀐 거절(409)은 창을 닫고 다시 받되, 사유는 **그 줄에 남긴다**(위쪽 2.5초 안내는 표 아래 줄에서 보이지 않는다) —
                         단추를 다시 누르면 새로 받은 판으로 창이 열린다. r3770c: 사유는 줄마다(holdNotes) — 저장 중 다른 줄 창을 열어도 이 줄에 남는다 */}
-                    {holdNotes[k] && holdForm?.key !== k && <div className="snp-hwarn" role="status">{holdNotes[k]}</div>}
+                    {holdNotes[k] && holdForm?.key !== k && <div className="snp-hwarn snp-rownote" role="status">{holdNotes[k]}</div>}
                     {holdForm?.key === k && <HoldForm form={holdForm} setForm={setHoldForm} held={!!x.hold} onDone={(m) => { setHoldForm(sameHoldForm(k, null)); flash(m); setTick((t) => t + 1); }}
                       onFail={(m, code) => holdFail(k, m, code)} />}
                     </td></tr>,
