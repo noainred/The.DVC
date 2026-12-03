@@ -3,13 +3,13 @@
 //   새 레코드를 골라, 같은 밀리초에 쓴 실패 기록을 '이미 DB 에 있음' 으로 건너뛰었다(시계를 같은 ms 로 고정하면 20/20 재현).
 //   같은 판정이 엣지가 보낸 레코드(시도 시각은 예전 · 쓴 것은 지금)도 건너뛰었다 — JSON 모드에서 받은 것이 DB 가 돌아올 때 사라졌다.
 import './_isolateConfig.js';   // 첫 import — 이 시험은 설정 폴더에 DB · JSON 을 쓴다
-import test from 'node:test';
+import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { config } from '../src/config.js';
-import { osDb, FILE as DB_FILE, _resetOsDb } from '../src/inventory/osDb.js';
+import { osDb, osDbError, FILE as DB_FILE, _resetOsDb } from '../src/inventory/osDb.js';
 import { _resetOsRecorder } from '../src/inventory/osRecorder.js';
 import * as osStore from '../src/inventory/osStore.js';
 
@@ -251,4 +251,136 @@ test('⑩ JSON 읽기 오류에서 회복할 때 — 같은 밀리초면 메모�
     assert.equal(r.os, RHEL94.os, '파일의 성공 OS 를 잃었다');
     assert.equal(r.error, '게스트 로그인 실패', '같은 ms 에 나중에 쓴 실패 기록이 파일의 앞선 기록에 묻혔다');
   });
+});
+
+// ── 반증 1회차(v3.76.1) 결함마다 회귀 시험 — 고치기 전 코드에서 실패를 확인했다 ──
+
+test('⑪ 같은 밀리초 — JSON 모드에서 **다른 OS 로 성공한** 조회가 DB 가 돌아오면 이긴다(성공 시각 동률을 표지가 가른다 · 반증 F6 가)', () => {
+  fresh();
+  frozen(() => {
+    osStore.getOsResults();
+    osStore.upsertOs(gvm('vc-a', 'k1'), RHEL94);
+    osStore._flushOsStore();
+    loseDb();
+    osStore.upsertOs(gvm('vc-a', 'k1'), ROCKY9);       // 같은 ms · 다시 읽었더니 Rocky
+    osStore._flushOsStore();
+    restoreDb();
+  });
+  assert.equal(guestRows().find((r) => r.vm_id === 'vc-a:k1')?.os, ROCKY9.os, '같은 ms 에 나중에 읽은 OS 를 잃었다');
+});
+
+test('⑫ 같은 밀리초 — 내보내기 직전 **마지막으로** 쓴 레코드(표지 = 내보내기 표지)를 DB 에서 지우면 되살아나지 않는다(경계 · 반증 F6 나)', () => {
+  fresh();
+  frozen(() => {
+    osStore.getOsResults();
+    osStore.upsertOs(gvm('vc-a', 'first'), RHEL94);
+    osStore.upsertOs(gvm('vc-a', 'last'), RHEL94);     // 순번 = 내보내기 순번
+    osStore._flushOsStore();
+    osDb().db.prepare('DELETE FROM vm_os_guest WHERE vm_id=?').run('vc-a:last');
+    loseDb();
+    osStore.upsertOs(gvm('vc-a', 'new'), ROCKY9);
+    osStore._flushOsStore();
+    restoreDb();
+  });
+  assert.deepEqual(guestRows().map((r) => r.vm_id), ['vc-a:first', 'vc-a:new']);
+});
+
+test('⑬ 파일 수정 시각이 바뀌지 않아도(거친 파일 시스템 시계 · 같은 눈금) 다른 파일이면 들여온다 — 같은 파일이면 다시 읽지 않는다(반증 F1)', () => {
+  fresh();
+  osStore.getOsResults();
+  osStore.upsertOs(gvm('vc-a', 'k1'), RHEL94);
+  osStore._flushOsStore();                           // 내보내기 — json_mtime · 동일성 기록
+  const x0 = osDb();
+  const done = Number(x0.db.prepare("SELECT v FROM os_meta WHERE k='json_mtime'").get().v);
+  assert.equal(osStore.importOsJson(x0), 0, '우리가 내보낸 그 파일을 다시 들여왔다');
+  loseDb();
+  osStore.upsertOs(gvm('vc-a', 'k1'), null, '게스트 로그인 실패');   // JSON 모드 — 원자 쓰기(새 inode)
+  osStore._flushOsStore();
+  // 파일 시스템 시계가 거칠어 수정 시각이 내보내기와 같은 눈금(또는 그 앞)에 찍힌 것과 같게 — 수정 시각만 보면 '바뀌지 않음' 이다
+  const old = (done - 1000) / 1000;
+  fs.utimesSync(JSON_FILE(), old, old);
+  assert.ok(!(fs.statSync(JSON_FILE()).mtimeMs > done));
+  restoreDb();
+  assert.equal(guestRows().find((r) => r.vm_id === 'vc-a:k1')?.error, '게스트 로그인 실패', '수정 시각이 같은 눈금이라 JSON 모드에서 쓴 파일을 통째로 건너뛰었다');
+});
+
+test('⑭ DB 저장 실패로 JSON 에 썼다가 DB 저장이 돌아오면 곧바로 내보낸다 — 그 사이 정리한 행이 비정상 종료 뒤 되살아나지 않는다(반증 F2)', () => {
+  fresh();
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    osStore.getOsResults();
+    osStore.upsertOs(gvm('vc-a', 'keep'), RHEL94);
+    osStore._flushOsStore();                         // 내보내기 표지 M0
+    const x = osDb();
+    x.db.exec("CREATE TRIGGER boom BEFORE INSERT ON vm_os_guest BEGIN SELECT RAISE(ABORT, 'disk full(시험)'); END;");
+    osStore.ingestEdgeGuest(gvm('vc-a', 'edge'), { ...ROCKY9, error: '', at: realNow() - 3_600_000, okAt: realNow() - 3_600_000 });
+    osStore.upsertOs(gvm('vc-a', 'scan'), RHEL94);
+    mock.timers.tick(2_000);                         // 묶음 저장 — DB 실패 → JSON 폴백(표지 > M0)
+    assert.equal(x.db.prepare('SELECT COUNT(*) AS n FROM vm_os_guest').get().n, 1);
+    x.db.exec('DROP TRIGGER boom');
+    mock.timers.tick(10_000);                        // 다시 시도 — DB 에 실린다(곧바로 내보낸다)
+    assert.equal(x.db.prepare('SELECT COUNT(*) AS n FROM vm_os_guest').get().n, 3);
+    const ino1 = fs.statSync(JSON_FILE()).ino;
+    osStore.pruneMissing({ vcenters: [{ id: 'vc-a', status: 'connected' }], vms: [gvm('vc-a', 'keep')] }, { registryIds: ['vc-a'] });
+    mock.timers.tick(2_000);                         // 정리가 DB 에서 지운다
+    assert.deepEqual(x.db.prepare('SELECT vm_id FROM vm_os_guest ORDER BY vm_id').all().map((r) => r.vm_id), ['vc-a:keep']);
+    // 곧바로 내보내기는 폴백 뒤 한 번만 — 그다음 저장은 다시 30초 묶음이다(저장마다 수 MB 를 동기로 다시 쓰지 않게)
+    assert.equal(fs.statSync(JSON_FILE()).ino, ino1, '폴백 뒤 첫 내보내기 다음에도 저장마다 곧바로 내보냈다(30초 묶음이 깨짐)');
+    // 30초 묶음 내보내기 전에 비정상 종료(kill -9 · 정전) — 타이머도 종료 직전 저장도 돌지 않는다
+    osStore._resetOsStore(); _resetOsDb();
+  } finally { mock.timers.reset(); }
+  osStore.getOsResults();                            // 다시 기동
+  assert.equal(osStore.osStoreMode(), 'db');
+  assert.deepEqual(guestRows().map((r) => r.vm_id), ['vc-a:keep'], '정리한 행이 폴백 JSON 에서 되살아났다');
+});
+
+test('⑮ 파일의 거대 정수(2^53 초과 — 시각 · 표지)는 버린다 — DB 에 들어가 다음 읽기를 영구히 막지 않는다(반증 F3)', () => {
+  fresh();
+  const big = 1e17;
+  const T = realNow() - 3_600_000;
+  fs.mkdirSync(path.dirname(JSON_FILE()), { recursive: true });
+  fs.writeFileSync(JSON_FILE(), JSON.stringify({
+    'vc-a:big': { vmName: 'big', vcenterId: 'vc-a', os: RHEL94.os, osId: 'rhel', osVersion: '9.4', family: 'RHEL', error: '', at: big, okAt: big, errorAt: big, wt: big, sq: big },
+    'vc-a:ok': { vmName: 'ok', vcenterId: 'vc-a', os: RHEL94.os, osId: 'rhel', osVersion: '9.4', family: 'RHEL', error: '', at: T, okAt: T, wt: big, sq: -5 },
+  }));
+  osStore.getOsResults();                            // 첫 들여오기(전부)
+  assert.equal(osStore.osStoreMode(), 'db');
+  osStore._resetOsStore(); _resetOsDb();             // 다시 기동 — DB 에서 읽는다
+  const got = osStore.getOsResults();
+  assert.equal(osStore.osStoreMode(), 'db', '거대 정수가 DB 에 들어가 읽기가 던졌다(JSON 모드로 떨어짐)');
+  const rows = guestRows();
+  assert.ok(rows.every((r) => [r.at, r.ok_at, r.error_at, r.wt, r.sq].every((v) => v == null || Number.isSafeInteger(v))));
+  const ok = rows.find((r) => r.vm_id === 'vc-a:ok');
+  assert.deepEqual([ok.wt, ok.sq], [T, 0], '버린 표지는 시도 시각 · 순번 0 으로(옛 레코드와 같게)');
+  assert.ok(got.some((r) => r.vmId === 'vc-a:ok'));
+});
+
+test('⑯ 디스크 가득으로 옛 판 DB 에 칸을 더하지 못하면 래치하지 않고 1분 뒤 다시 연다(반증 F4)', () => {
+  fresh();
+  const require = createRequire(import.meta.url);
+  const { DatabaseSync } = require('node:sqlite');
+  fs.mkdirSync(path.dirname(DB_FILE()), { recursive: true });
+  const db = new DatabaseSync(DB_FILE());
+  db.exec(`CREATE TABLE vm_os_guest (vm_id TEXT PRIMARY KEY, vc TEXT, vkey TEXT, vm_name TEXT, host TEXT, cluster TEXT, esxi_guest_os TEXT,
+    os TEXT, os_id TEXT, os_version TEXT, family TEXT, kernel TEXT, mismatch INTEGER NOT NULL DEFAULT 0, error TEXT, at INTEGER, ok_at INTEGER, error_at INTEGER)`);
+  db.close();
+  _resetOsDb(); osStore._resetOsStore();
+  const exec0 = DatabaseSync.prototype.exec;
+  let full = true;
+  DatabaseSync.prototype.exec = function (sql) {
+    if (full && /ALTER TABLE vm_os_guest/.test(sql)) throw Object.assign(new Error('database or disk is full'), { code: 'ERR_SQLITE_ERROR', errcode: 13 });
+    return exec0.call(this, sql);
+  };
+  try {
+    assert.equal(osDb(), null);
+    assert.match(osDbError(), /디스크가 가득/);
+    full = false;                                    // 공간이 풀렸다
+    assert.equal(osDb(), null, '1분 안에는 다시 열지 않는다(매 호출 재시도 · 로그 폭주 방지)');
+    const now = Date.now;
+    Date.now = () => now() + 61_000;
+    try { assert.ok(osDb(), '디스크 가득을 래치해 공간이 풀려도 재시작 전까지 열지 못했다'); } finally { Date.now = now; }
+    assert.equal(osDbError(), '');
+    const cols = osDb().db.prepare('PRAGMA table_info(vm_os_guest)').all().map((c) => c.name);
+    assert.ok(cols.includes('wt') && cols.includes('sq'));
+  } finally { DatabaseSync.prototype.exec = exec0; }
 });

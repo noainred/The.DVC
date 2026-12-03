@@ -15,7 +15,7 @@
  *   · `vm_os_guest` — 게스트 조회(osScanner — 게스트 로그인으로 os-release · Win32_OperatingSystem)의 결과. 예전 `os-inventory.json` 맵을 옮긴 것이고
  *       키는 예전과 같은 vmId 다(조회 대상 선정 · 정리 규칙이 vmId 로 돈다 — 5단계에서 게스트 조회를 다시 짤 때 다시 본다).
  *       v3.76.1: 행마다 쓰기 순서 표지(`wt` 쓴 시각 · `sq` 같은 밀리초 안 순번 — osStore.js 머리 주석)를 둔다.
- *   · `os_meta` — 들여온 JSON 의 수정 시각 · 마지막 내보내기 표지(`json_imported_at` · `json_export_sq`) 등.
+ *   · `os_meta` — 들여온 JSON 의 수정 시각 · 동일성(`json_fp` — inode · 크기) · 마지막 내보내기 표지(`json_imported_at` · `json_export_sq`) 등.
  *
  * 왜 동기(DatabaseSync)로 바로 여는가: 게스트 조회 저장소(osStore.js)의 API 가 동기이고, 종료 직전 저장(registerExitFlush)도 동기여야 한다.
  *   node:sqlite 는 createRequire 로 읽는다(없는 런타임이면 null — 저장소는 JSON 으로 돈다 · 기록기는 '사용 불가' 를 말한다).
@@ -38,6 +38,13 @@ const lockRetry = createLockRetry();
 let _x = null;       // { db, st }
 let _tried = false;  // 잠금이 아닌 이유로 실패했다(래치) — 이 프로세스에서는 다시 열지 않는다
 let _err = '';
+/**
+ * v3.76.1 반증 F4: 디스크 가득(SQLITE_FULL · ENOSPC)은 래치하지 않고 1분 뒤 다시 연다 — 옛 판 파일에 칸을 더하는(ALTER) 쓰기가 남은 공간 수십 KB 에서 실패해
+ *   Tools 보고 기록(vm_os_latest)까지 재시작 전까지 막혔다(main 은 그 파일을 쓰기 없이 열었다). 새 파일을 만들 때의 디스크 가득도 같은 처리(예전에는 래치).
+ */
+const FULL_RETRY_MS = 60_000;
+let _fullAt = 0;
+const isDiskFull = (e) => { const c = e && (e.errcode ?? e.errno); return c === 13 || /disk is full|SQLITE_FULL|ENOSPC/i.test(`${e?.code || ''} ${e?.message || ''}`); };
 
 let _sqlite;
 function sqliteMod() {
@@ -151,11 +158,13 @@ function prepare(db) {
 
 /**
  * 연결 { db, st } 또는 null(사용 불가). 동기. 잠금이면 래치하지 않고 잠시 뒤 다시 연다(그동안 null).
- * 잠금이 아닌 실패(런타임에 node:sqlite 없음 · 파일 손상 · 권한)는 이 프로세스 동안 래치한다 — 매 호출마다 다시 열어 로그를 채우지 않게.
+ * 잠금이 아닌 실패(런타임에 node:sqlite 없음 · 파일 손상 · 권한)는 이 프로세스 동안 래치한다 — 매 호출마다 다시 열어 로그를 채우지 않게. 디스크 가득은 1분 뒤 다시(v3.76.1 — 위 FULL_RETRY_MS).
  */
 export function osDb() {
   if (_x) return _x;
   if (_tried || lockRetry.blocked()) return null;
+  const now0 = Date.now();
+  if (_fullAt && now0 < _fullAt && now0 >= _fullAt - FULL_RETRY_MS) return null;   // 벽시계가 뒤로 갔으면 막지 않는다(createLockRetry 와 같은 규칙)
   const mod = sqliteMod();
   if (!mod?.DatabaseSync) { _tried = true; _err = '이 Node 런타임에 node:sqlite 가 없습니다'; return null; }
   let db = null;
@@ -167,11 +176,19 @@ export function osDb() {
     ensureColumns(db, 'vm_os_guest', [['wt', 'INTEGER'], ['sq', 'INTEGER']]);   // v3.76.1 — 옛 판이 만든 파일
     _x = { db, st: prepare(db) };
     lockRetry.ok();
+    _fullAt = 0;
     _err = '';
     return _x;
   } catch (e) {
     try { db?.close(); } catch { /* 이미 닫힘 */ }
     if (lockRetry.onFail(e)) { _err = lockRetry.note(); console.warn(`[os-db] ${_err}`); return null; }
+    if (isDiskFull(e)) {
+      const first = !_fullAt;
+      _fullAt = Date.now() + FULL_RETRY_MS;
+      _err = `디스크가 가득 차 열지 못했습니다(1분 뒤 다시 시도합니다): ${String(e?.message || e).slice(0, 160)}`;
+      if (first) console.warn(`[os-db] ${_err}`);
+      return null;
+    }
     _tried = true;
     _err = String(e?.message || e).slice(0, 200);
     console.warn(`[os-db] 사용 불가(게스트 조회 결과는 JSON 으로 저장합니다): ${_err}`);
@@ -194,7 +211,7 @@ export function metaSet(x, k, v) { x.st.metaSet.run(k, String(v)); }
 /** 시험용 — 연결을 닫고 상태를 비운다(설정 격리 디렉터리를 바꾼 뒤 다시 열게). */
 export function _resetOsDb() {
   try { _x?.db.close(); } catch { /* */ }
-  _x = null; _tried = false; _err = ''; lockRetry.ok();
+  _x = null; _tried = false; _err = ''; _fullAt = 0; lockRetry.ok();
 }
 
 /** 최신 행의 원문 칸 → identifyOs 입력(detailed 모양) — 기록기 · 4단계 집계 공용. */

@@ -4,7 +4,7 @@
  * v3.69(실제 OS 3단계): 원본을 `os-inventory.db` 의 `vm_os_guest` 표로 옮겼다(inventory/osDb.js). 바뀐 행만 트랜잭션 하나로 쓴다(2초 묶음 · 종료 직전 동기 저장).
  *   - `os-inventory.json` 은 **DB 의 내보내기본**으로 계속 갱신한다(바뀐 뒤 30초 묶음 · 종료 직전) — 포탈 백업(CONFIG_DIR 의 JSON)에 최신 결과가 실리고,
  *     이전 판으로 되돌려도 그 판이 최신 값을 읽는다(5축 점검 F6 · 반증 A-3: 들여온 시점에 멈춘 JSON 을 되돌린 판이 읽고 쓰면 다시 올렸을 때 옛 OS 로 돌아갔다).
- *   - 들여오기(importOsJson): JSON 이 우리가 마지막으로 내보내거나 들여온 뒤 바뀌었을 때만(`os_meta.json_mtime`) · 그 표지(`json_imported_at` · `json_export_sq`) **뒤에 쓰인 레코드만**
+ *   - 들여오기(importOsJson): JSON 이 우리가 마지막으로 내보내거나 들여온 뒤 바뀌었을 때만(`os_meta.json_mtime` · 동일성 `json_fp`) · 그 표지(`json_imported_at` · `json_export_sq`) **뒤에 쓰인 레코드만**
  *     (그 전 레코드는 이미 DB 에 있다 — DB 에서 지운 행이 되살아나지 않게) · 칸 묶음별로 합친다(mergeGuest — OS 칸은 마지막 성공 시각 okAt 이,
  *     시도 칸(오류 · 시각)은 마지막 시도 시각 at 이 더 새로운 쪽). 읽기 오류는 '들여옴' 으로 적지 않고, 깨진 파일은 보존본으로 옮긴다(107회차 '읽기 오류 ≠ 손상').
  *   - v3.76.1 쓰기 순서 표지: 레코드마다 { wt 쓴 시각, sq 같은 밀리초 안 순번 }(DB 칸 wt · sq · JSON 칸 wt · sq — API · 엣지 push 의 레코드 모양에는 싣지 않는다).
@@ -43,6 +43,7 @@ let jsonDirty = false;          // JSON 모드에서 바뀐 것이 아직 파일
 let importPending = false;      // 읽기 오류로 들여오기를 미뤘다 — 들여오기 전에는 내보내기로 원본을 덮지 않는다(5축 2회차 N4)
 let foreignSeen = false;        // 우리가 쓰지 않은 JSON(다른 판 · 백업 복원 · 손상)을 처리했다 — DB 로 돈 뒤 다시 내보낸다(N5)
 let lastError = '';             // 상태(osScanStatus)에 싣는 마지막 저장 오류
+let fellBack = false;           // v3.76.1 반증 F2: DB 저장이 실패해 JSON 에 썼다 — DB 저장이 돌아오면 곧바로 내보내 표지를 올린다(그 사이 정리한 행이 재기동 때 되살아나지 않게)
 let gen = 0;                    // v3.73(5단계): 레코드가 바뀔 때마다 1 — 엣지 push(agent/osScanPush.js)가 '바뀐 것이 있는가' 를 본다
 /** DB 로 옮기기 재시도 간격 — 열렸는데 옮기기(들여오기 · 지우기)가 실패하면 30초부터 두 배씩 10분까지(반증 2회차 N4: 간격 없이 읽기마다 JSON 3MB 를 다시 썼다). */
 const SWITCH_BACKOFF_MIN = 30_000;
@@ -51,7 +52,8 @@ let switchRetryAt = 0;
 let switchBackoff = SWITCH_BACKOFF_MIN;
 
 const str = (v, n = 256) => (typeof v === 'string' ? (v.length > n ? v.slice(0, n) : v) : '');
-const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? Math.trunc(v) : null);
+// 안전한 정수만 — 2^53 을 넘는 값을 INTEGER 칸에 넣으면 다음 읽기(guestAll)가 ERR_OUT_OF_RANGE 로 던져 DB 모드가 영구히 막혔다(v3.76.1 반증 F3 — 파일의 at · wt · sq).
+const num = (v) => { if (typeof v !== 'number' || !Number.isFinite(v)) return null; const n = Math.trunc(v); return Number.isSafeInteger(n) ? n : null; };
 
 /*
  * v3.76.1 쓰기 순서 표지 — { wt: 쓴 시각(ms), sq: 같은 밀리초 안 순번 }. 순서는 (wt, sq) 사전식.
@@ -190,14 +192,24 @@ function exportJson() {
     try { loadFromDb(x); } catch (e) { lastError = String(e?.message || e).slice(0, 200); return; }
   }
   if (!writeJson()) return;
-  try { const st = fs.statSync(FILE()); markExported(x, st.mtimeMs); } catch (e) { console.warn(`[osStore] 내보내기 기록 실패: ${errText(e)}`); }
+  try { const st = fs.statSync(FILE()); markExported(x, st); fellBack = false; } catch (e) { console.warn(`[osStore] 내보내기 기록 실패: ${errText(e)}`); }
 }
 /**
- * '이 파일은 DB 에 다 있다' 표지 — 파일 수정 시각 + 쓰기 순서 표지(지금 시각 · 지금까지 준 순번). 이 뒤에 쓰인 레코드는 표지가 더 크다(같은 밀리초여도 순번이).
+ * 파일 동일성 — 수정 시각만으로는 '바뀌었는가' 를 가르지 못한다: 파일 시스템 시계가 거칠면(커널 6.13 전 · 틱 단위 4ms 등) 내보내기와 그 뒤의 쓰기가
+ *   같은 눈금에 떨어져 바뀐 파일을 통째로 건너뛰었다(v3.76.1 반증 F1 — 4ms 눈금에서 S27 흐름 300회 중 20회). 원자 쓰기(atomicWriteFileSync)는 매번 새 inode 라
+ *   inode · 크기를 함께 적어 둔다(우리가 쓴 그 파일인가). 기록이 없는 옛 DB 는 수정 시각만 본다(예전 규칙).
+ */
+const fileFp = (st) => `${st.ino}:${st.size}`;
+function markSeen(x, st) {
+  metaSet(x, 'json_mtime', st.mtimeMs);
+  metaSet(x, 'json_fp', fileFp(st));
+}
+/**
+ * '이 파일은 DB 에 다 있다' 표지 — 파일 수정 시각 · 동일성 + 쓰기 순서 표지(지금 시각 · 지금까지 준 순번). 이 뒤에 쓰인 레코드는 표지가 더 크다(같은 밀리초여도 순번이).
  * 들여오기는 이 표지보다 **나중에 쓰인** 레코드만 본다(importOsJson). 순번을 함께 적지 않으면 같은 밀리초에 쓴 레코드를 '이미 있음' 으로 건너뛰었다(v3.76.1).
  */
-function markExported(x, mtimeMs) {
-  metaSet(x, 'json_mtime', mtimeMs);
+function markExported(x, st) {
+  markSeen(x, st);
   metaSet(x, 'json_imported_at', Date.now());
   metaSet(x, 'json_export_sq', sqNext);
 }
@@ -219,7 +231,9 @@ export function importOsJson(x, { force = false } = {}) {
   }
   if (!st.isFile()) { importPending = true; console.warn(`[osStore] ${base()} 가 파일이 아니라 들여오지 않았습니다`); return 0; }
   const done = Number(metaGet(x, 'json_mtime') || 0);
-  if (!force && !(st.mtimeMs > done)) return 0;
+  const fp0 = metaGet(x, 'json_fp');
+  const changed = st.mtimeMs > done || (typeof fp0 === 'string' && fp0 !== '' && fp0 !== fileFp(st));   // 같은 눈금이어도 다른 파일이면 바뀐 것(반증 F1)
+  if (!force && !changed) return 0;
   const r = readJsonFile();
   if (r.kind === 'none') { importPending = false; return 0; }
   if (r.kind === 'read-error') {   // 읽기 오류 ≠ 손상 — 들여옴으로 적지 않는다(다음에 다시 · 그 전에는 내보내기가 덮지 않는다)
@@ -232,7 +246,7 @@ export function importOsJson(x, { force = false } = {}) {
     let bak = null;
     try { bak = corruptBackupPath(FILE()); fs.renameSync(FILE(), bak); } catch { bak = null; }
     console.warn(`[osStore] ${base()} 형식이 깨져 들여오지 않았습니다 — ${bak ? `${path.basename(bak)} 로 보존했습니다` : '보존본을 만들지 못했습니다(원본 그대로)'}`);
-    metaSet(x, 'json_mtime', st.mtimeMs);
+    markSeen(x, st);
     importPending = false; foreignSeen = true;
     return 0;
   }
@@ -255,7 +269,7 @@ export function importOsJson(x, { force = false } = {}) {
       x.st.guestUpsert.run(...rowArgs(merged, cur?.vkey || null, laterOf(cs, s)));
       n += 1;
     }
-    markExported(x, st.mtimeMs);
+    markExported(x, st);
   });
   importPending = false; warnedPending = false; foreignSeen = true;   // 우리가 쓰지 않은 파일이다(우리 내보내기는 mtime 을 적어 여기까지 오지 않는다) — DB 로 돈 뒤 다시 내보낸다
   if (n) console.log(`[osStore] ${base()} 의 게스트 조회 결과 ${n}행을 DB(os-inventory.db)에 반영했습니다 — 파일은 DB 의 내보내기본으로 계속 씁니다`);
@@ -360,7 +374,7 @@ function flushNow({ exiting = false } = {}) {
     return;
   }
   const x = osDb();
-  if (!x) { writeJson(); if (!exiting) persistSoon(30_000); return; }
+  if (!x) { if (writeJson()) fellBack = true; if (!exiting) persistSoon(30_000); return; }
   try {
     inTx(x, () => {
       for (const id of removed) x.st.guestDel.run(id);
@@ -368,12 +382,15 @@ function flushNow({ exiting = false } = {}) {
       for (const c of pendingChanges) x.st.changeIns.run(...c);
     });
     dirty.clear(); removed.clear(); pendingChanges.length = 0; lastError = '';
+    // 실패 폴백이 JSON 에 쓴 레코드는 표지가 마지막 내보내기보다 나중이다 — 30초를 기다리는 사이 정리가 그 행을 지우고 비정상 종료하면
+    // 다음 기동이 그 JSON 에서 되살렸다(반증 F2). DB 에 다 실렸으니 지금 내보내 표지를 올린다.
+    if (fellBack && !exiting) { exportJson(); if (!fellBack) return; }   // 실패 · 보류(디스크 · 미룬 들여오기)면 아래 묶음으로 다시
     exportSoon();
   } catch (e) {
     // DB 에 못 썼다(디스크 가득 · 잠금) — JSON 에라도 남기고(다음 기동이 '들여온 뒤 바뀐 레코드' 로 들여온다) 다시 시도한다(반증 G3).
     lastError = String(e?.message || e).slice(0, 200);
     console.warn(`[osStore] DB 저장 실패 — JSON 에 남기고 다시 시도합니다: ${lastError}`);
-    writeJson();
+    if (writeJson()) fellBack = true;
     if (!exiting) persistSoon(10_000);
   }
 }
@@ -390,7 +407,7 @@ registerExitFlush('inventory/osStore', () => {
 });
 
 /** 시험용 — 메모리 사본을 비운다(다음 호출이 DB · JSON 에서 다시 읽는다). 쌓인 변경은 버린다. */
-export function _resetOsStore() { gen = 0; if (wt) { clearTimeout(wt); wt = null; } if (et) { clearTimeout(et); et = null; } map = null; mode = null; keyOf.clear(); stamps.clear(); dirty.clear(); removed.clear(); pendingChanges.length = 0; jsonDirty = false; switchRetryAt = 0; switchBackoff = SWITCH_BACKOFF_MIN; importPending = false; foreignSeen = false; lastError = ''; warnedPending = false; }
+export function _resetOsStore() { gen = 0; if (wt) { clearTimeout(wt); wt = null; } if (et) { clearTimeout(et); et = null; } map = null; mode = null; keyOf.clear(); stamps.clear(); dirty.clear(); removed.clear(); pendingChanges.length = 0; jsonDirty = false; switchRetryAt = 0; switchBackoff = SWITCH_BACKOFF_MIN; importPending = false; foreignSeen = false; fellBack = false; lastError = ''; warnedPending = false; }
 /** 상태 — 저장 방식 · DB 오류 · 마지막 저장 오류 · 미룬 들여오기(osScanStatus 가 싣는다 — JSON 모드에 갇힌 것이 콘솔에만 보이던 빈틈 · 5축 2회차). */
 export function osStoreStatus() {
   return { mode, dbError: osDbError() || null, lastError: lastError || null, importPending, ...(switchRetryAt ? { retryAt: switchRetryAt } : {}) };
