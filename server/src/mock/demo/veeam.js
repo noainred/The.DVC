@@ -9,7 +9,8 @@ import { TASK_MSG } from '../../veeam/parse.js';
 
 const DAY = 86_400_000;
 const GB = 1024 ** 3;
-const SERVER = '데모 Veeam';
+export const DEMO_VEEAM_SERVER = '데모 Veeam';
+const SERVER = DEMO_VEEAM_SERVER;
 
 /** VM 1대의 데모 값 — 대상이 아니면 null. */
 function demoEntry(v, now) {

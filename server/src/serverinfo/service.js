@@ -34,7 +34,7 @@ export function buildView() {
   SI.pruneTo(servers.map((s) => s.id));
   const rows = servers.map((s) => {
     const ef = effectiveAccountOf(s);
-    const r = SI.getResult(s.id);
+    const r = SI.getResult(s.id) || demoResultOf(s);
     return {
       id: s.id, name: s.name || s.host, host: s.host, port: Number(s.port) || 22, corp: t(s.vcenterId, 128), os: s.os === 'windows' ? 'windows' : (s.os === 'linux' ? 'linux' : ''),
       agent: t(s.agent, 64), enabled: s.enabled !== false, demo: isDemoId(s.id), reading: BATCH.has(s.id),
@@ -44,6 +44,18 @@ export function buildView() {
   });
   return { ok: true, servers: rows, limits: { batch: READ_BATCH_MAX, concurrency: READ_CONCURRENCY }, storeError: SI.storeLoadError() || '',
     job: BATCH.view() };
+}
+
+/**
+ * v3.75.0 데모(mock) 서버의 '읽은 적 없음' 대신 보이는 합성 결과 — 그전에는 데모 설치본이 '아직 안 읽음 24' 로 비었고, 데모 계정은 관리자 게이트에 막혀
+ * 읽기 단추를 누를 수도 없었다. 값은 읽기(readOne)가 넣는 것과 같은 합성(demoServerInfo)이고 **보관하지 않는다**(GET 이 파일을 쓰지 않게) —
+ * 사람이 읽기를 누르면 그 결과가 보관돼 이것을 대신한다. 읽은 때는 프로세스 시작 시각에서 서버마다 조금씩 앞(누를 때마다 바뀌지 않게).
+ */
+const DEMO_READ_BASE = Date.now();
+function demoResultOf(s) {
+  if (!isMockMode() || !isDemoId(s.id)) return null;
+  const back = (parseInt(String(s.id).replace(/[^0-9a-f]/gi, '').slice(-4) || '0', 16) % 360) * 60_000;
+  return { ...demoServerInfo(s), at: DEMO_READ_BASE - back, by: 'demo' };
 }
 
 /** 한 대 읽고 보관한다(결과 행을 돌려준다 — 비밀 · 원문 없음). */

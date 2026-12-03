@@ -32,7 +32,7 @@ function run(req, snap) {
   //   않게 그 vCenter 목록(범위 안만)과 partial 을 싣는다. 화면이 '읽지 못한 vCenter N곳 제외 — 하한' 을 말한다.
   const notReadVcenters = notReadVcentersOf(scoped);
   // 71회차(69회차 F4 반증): 단가 파일을 읽지 못했으면(unreadable) '단가 미설정' 이 아니다 — 화면이 다시 입력하라고 하지 않게 밝힌다(저장은 거절된다).
-  return { ...r, categories: tagCategories(scoped.vcenters), notReadVcenters, partial: notReadPartialOf(notReadVcenters), settingsUnreadable: cs.unreadable === true };
+  return { ...r, categories: tagCategories(scoped.vcenters), notReadVcenters, partial: notReadPartialOf(notReadVcenters), settingsUnreadable: cs.unreadable === true, ...(cs.demo === true ? { ratesDemo: true } : {}) };   // v3.75.0 데모 단가
 }
 
 export function registerCostShowback(api) {

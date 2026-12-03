@@ -34,6 +34,8 @@ import { tokenFingerprintParts, sameToken } from '../util/tokenFingerprint.js';
 import { cmpVersion } from '../util/cmpVersion.js';
 import { capStr } from '../util/capStr.js';
 import { sameHostName } from '../util/sameHostName.js';
+import { fileMissing } from '../util/fileMissing.js';
+import { isMockMode } from '../mock/demo/flags.js';
 
 export const LOG_FILE_NAME = 'edge-token-apply-log.json';
 registerStateFile(LOG_FILE_NAME);
@@ -81,6 +83,19 @@ export function listJobs({ agent = '', limit = 20 } = {}) {
   const mine = loadJobs().filter((j) => !want || `${j.agent}`.toLowerCase() === want);
   const n = Math.max(1, Math.min(KEEP, limit));
   return mine.slice(0, n).map((j) => structuredClone(j));
+}
+/**
+ * v3.75.0 데모(DATA_SOURCE=mock — mock/demo/edgetoken.js): 빈 설치본에 지난 자동 적용 기록을 넣는다(엣지 접속 · 발급 없음 — 기록만).
+ * mock · 기록 파일이 정말 없고(ENOENT) · 메모리 기록도 없을 때만 · id 가 `tok_mock-` 이고 끝난 작업만. 넣은 수.
+ */
+export function seedDemoTokenJobs(jobs = []) {
+  if (!isMockMode()) return 0;
+  if (loadJobs().length || !fileMissing(logFile())) return 0;
+  const list = (Array.isArray(jobs) ? jobs : []).filter((j) => j && typeof j === 'object' && /^tok_mock-/.test(String(j.id || '')) && ['ok', 'warn', 'failed'].includes(j.state)).slice(0, KEEP);
+  if (!list.length) return 0;
+  _jobs = list.map((j) => ({ ...structuredClone(j), demo: true }));
+  saveJobs();
+  return _jobs.length;
 }
 export function getJob(id) { const j = loadJobs().find((x) => x.id === id); return j ? structuredClone(j) : null; }
 export function runningJobFor(agent) { return _running.get(String(agent || '').toLowerCase()) || null; }

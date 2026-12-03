@@ -547,6 +547,18 @@ export async function mockIdracDemoTick(snapshot, { now = Date.now() } = {}) {
     _metricsBackfill = backfillTrendMetrics(await demoServers(snapshot), { now }).catch((e) => { console.warn(`[mock] iDRAC 추이 백필 실패: ${e?.message || e}`); });
   }
   if (!_powerBackfill) _powerBackfill = backfillPower(list, { now }).catch((e) => { console.warn(`[mock] iDRAC 전력 백필 실패: ${e?.message || e}`); });
+  // v3.75.0: 랙 실장도 데모 원장 — 법인 할당 · 서버 법인 연결이 끝난 뒤에(위 추이 백필과 같은 조건). 원장이 비어 있을 때 한 번만 · 기다리지 않는다.
+  if (_metricsBackfill) { import('./rack.js').then((m) => m.ensureRackDemo(snapshot, { now })).catch((e) => { console.warn(`[mock] 랙 실장도 데모 실패: ${e?.message || e}`); }); }
+  // v3.75.0: 게스트 조사 스케줄 데모 작업(guest-scans.json 이 없을 때 한 번 · 게스트 접속 0 — mock/demo/guestscan.js).
+  import('./guestscan.js').then((m) => m.ensureGuestScanDemo(snapshot, { now })).catch((e) => { console.warn(`[mock] 게스트 조사 스케줄 데모 실패: ${e?.message || e}`); });
+  // v3.75.0: 위키 · 게시판 · 이슈 샘플(각 저장소가 비었고 파일이 없을 때 한 번 · 작성자 demo-* · 알림 채널로 보내지 않음 — mock/demo/docs.js).
+  import('./docs.js').then((m) => m.ensureDocsDemo(snapshot, { now })).catch((e) => { console.warn(`[mock] 위키 · 게시판 · 이슈 데모 실패: ${e?.message || e}`); });
+  // v3.75.0: 엣지 토큰 맞추기 — 개별 토큰(평문 없음) · 자동 적용 기록(파일이 없을 때 한 번), 그 뒤 틱마다 데모 토큰의 마지막 사용 시각(mock/demo/edgetoken.js).
+  import('./edgetoken.js').then(async (m) => { await m.ensureEdgeTokenDemo({ now }); await m.touchEdgeTokenDemo(now); }).catch((e) => { console.warn(`[mock] 엣지 토큰 데모 실패: ${e?.message || e}`); });
+  // v3.75.0: 백업 실행 · 포탈 백업 VM 지난 기록(두 파일이 없을 때 한 번 · Veeam 접속 0 — mock/demo/backupRun.js).
+  import('./backupRun.js').then((m) => m.ensureBackupRunDemo(snapshot, { now })).catch((e) => { console.warn(`[mock] 백업 실행 데모 실패: ${e?.message || e}`); });
+  // v3.75.0: IP 스캔 — 데모 엣지 5곳의 대역 · 결과 · 실행 이력 · 로그 · IP 변화(스캔 파일이 없을 때 한 번), 그 뒤 틱마다 주기가 지난 데모 엣지를 보고(장비 접속 0 — mock/demo/ipscan.js).
+  import('./ipscan.js').then(async (m) => { await m.ensureIpScanDemo(snapshot, { now }); await m.tickIpScanDemo(snapshot, { now }); }).catch((e) => { console.warn(`[mock] IP 스캔 데모 실패: ${e?.message || e}`); });
   return { servers: list.length, inventoryRefreshed: refreshed, demo: true };
 }
 

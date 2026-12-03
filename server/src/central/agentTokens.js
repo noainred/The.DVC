@@ -26,6 +26,7 @@ import { fileMissing } from '../util/fileMissing.js';   // 134회차: '정말 �
 import { capStr } from '../util/capStr.js';
 import { makeLoadError, summarizeRegistryError } from '../util/registryCore.js'; // v2.771(점검 R6-F4-2): '읽지 못함' 표지
 import { makeJsonFileReader, READ_RETRY_MS } from '../util/jsonFileLoad.js'; // 87회차 ⓐ: 읽기 오류 ≠ 손상(공용 읽기 판정)
+import { isMockMode } from '../mock/demo/flags.js';
 
 const FILE = path.join(config.configDir, 'central-agent-tokens.json');
 const sha256 = (s) => crypto.createHash('sha256').update(String(s), 'utf8').digest();
@@ -178,6 +179,46 @@ function touch(entry) {
   if (entry.lastUsedAt && now - entry.lastUsedAt < TOUCH_MS) return;
   entry.lastUsedAt = now;
   try { save(); } catch { /* 사용시각 기록 실패는 인증에 영향 없음 */ }
+}
+
+/**
+ * v3.75.0 데모(DATA_SOURCE=mock — mock/demo/edgetoken.js): 빈 설치본에 데모 엣지(`mock-` 이름)의 개별 토큰 항목을 넣는다.
+ * **평문은 어디에도 없다** — 여기서 만든 난수의 해시만 저장하고 난수는 버린다(아무도 그 토큰을 모른다 → 이 항목으로 인증되는 요청은 없다).
+ * 파일이 정말 없고(ENOENT) · 읽기 오류 · 손상 표지가 없고 · 항목이 0개일 때만. `demo: true` 를 단다(touchDemoAgentTokens 가 그것만 올린다). 넣은 수.
+ */
+export function seedDemoAgentTokens(entries = [], { now = Date.now() } = {}) {
+  if (!isMockMode()) return 0;
+  const list = load();
+  if (list.length || loadErr.get() || readPending || !fileMissing(FILE)) return 0;
+  const out = [];
+  for (const e of Array.isArray(entries) ? entries : []) {
+    const agent = String(e?.agent || '').trim();
+    if (!/^mock-[A-Za-z0-9._-]{1,59}$/.test(agent) || out.some((x) => norm(x.agent) === norm(agent))) continue;
+    const createdAt = Number.isFinite(Number(e.createdAt)) && Number(e.createdAt) > 0 ? Number(e.createdAt) : now;
+    const used = Number(e.lastUsedAt);
+    out.push({ agent, hash: sha256(crypto.randomBytes(32).toString('hex')).toString('hex'), createdAt, lastUsedAt: Number.isFinite(used) && used >= createdAt ? used : null, note: capStr(String(e.note || ''), 200), demo: true });
+  }
+  if (!out.length) return 0;
+  cache = out;
+  save();
+  return out.length;
+}
+/**
+ * v3.75.0 데모: 데모 항목(`demo: true`)의 마지막 사용 시각을 데모 틱이 올린다 — 데모 엣지의 합성 pull 과 같은 뜻(실제 요청 없음).
+ * mock 에서만 · 항목마다 60초 스로틀 · 바뀐 것이 있을 때만 저장 · 읽기 오류 · 손상 중에는 하지 않는다. 사람이 발급한 항목(demo 표지 없음)은 건드리지 않는다.
+ */
+export function touchDemoAgentTokens(now = Date.now()) {
+  if (!isMockMode()) return 0;
+  const list = load();
+  if (loadErr.get() || readPending) return 0;
+  let n = 0;
+  for (const e of list) {
+    if (e.demo !== true || !/^mock-/i.test(String(e.agent || ''))) continue;
+    if (e.lastUsedAt && now - e.lastUsedAt < TOUCH_MS) continue;
+    e.lastUsedAt = now; n += 1;
+  }
+  if (n) { try { save(); } catch { return 0; } }
+  return n;
 }
 
 /**

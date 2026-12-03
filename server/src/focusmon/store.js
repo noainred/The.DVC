@@ -41,6 +41,8 @@ const START_GRACE_MS = 90_000;
 
 const SESS_FILE = registerStateFile('focusmon-sessions.json');
 const sessFile = () => path.join(config.configDir, SESS_FILE);
+/** 계속 수집 정의 파일 경로(데모 첫 기동 판정 — service.startDemoRecord 가 '파일이 한 번도 없었는가' 를 본다). */
+export const sessionsFilePath = () => sessFile();
 
 /* ── 대상 메모리 ─────────────────────────────────────────────────────────────── */
 const T = new Map(); // id → { cur, recent:[closed], procs: Map(minute → [snap]), latest, latestProcs, hello, lastAt }

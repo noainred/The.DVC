@@ -26,6 +26,8 @@ import { serverRunSettings, getRunSettings } from './settings.js';
 import { portalJobName } from './plan.js';
 import { poolRun } from '../../util/pool.js';
 import { notePortalRun } from './portalVms.js';
+import { fileMissing } from '../../util/fileMissing.js';
+import { isMockMode } from '../../mock/demo/flags.js';
 
 const FILE_NAME = 'veeam-backup-runs.json';
 registerStateFile(FILE_NAME);
@@ -73,6 +75,23 @@ function persist() {
   catch (e) { console.warn(`[veeam-run] 실행 기록 저장 실패: ${e?.message || e}`); }
 }
 
+/**
+ * v3.75.0 데모(DATA_SOURCE=mock — mock/demo/backupRun.js): 빈 설치본에 지난 실행 기록을 넣는다(Veeam 접속 없음 — 기록만).
+ * mock · 읽기 오류 없음 · 기록 파일이 정말 없고(ENOENT) · 메모리 기록도 없을 때만. 끝난(done) 실행 · id `vbr_mock-` · 그룹 서버가 전부 데모(`mock-`)인 것만
+ * (진행 중 실행은 넣지 않는다 — 재시작 복구 · 서버별 409 가드와 무관하게). 넣은 수.
+ */
+export function seedDemoRuns(list = []) {
+  if (!isMockMode() || runsLoadError()) return 0;
+  const runs = load();
+  if (runs.length || !fileMissing(FILE())) return 0;
+  const ok = (Array.isArray(list) ? list : []).filter((r) => r && typeof r === 'object' && /^vbr_mock-/.test(String(r.id || '')) && r.status === 'done'
+    && Array.isArray(r.vms) && Array.isArray(r.groups) && r.groups.length && r.groups.every((g) => /^mock-/.test(String(g?.serverId || ''))));
+  if (!ok.length) return 0;
+  for (const r of ok.slice(0, MAX_RUNS)) runs.push(structuredClone(r));
+  runs.sort((a, b) => (b.at || 0) - (a.at || 0));
+  persist();
+  return Math.min(ok.length, MAX_RUNS);
+}
 export function listRuns() { return load(); }
 export function getRun(id) { return load().find((r) => r.id === id) || null; }
 /** 이 서버로 진행 중인 실행이 있나. */

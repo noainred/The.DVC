@@ -111,6 +111,8 @@ export function boardMaxBytes() {
 
 const noticesFile = () => path.join(config.configDir, 'notices.json');
 const boardFile = () => path.join(config.configDir, 'board.json');
+/** v3.75.0: 게시판 파일 경로(데모 샘플이 '파일이 없을 때만' 을 가르는 데 쓴다 — mock/demo/docs.js). */
+export const boardFilePath = () => boardFile();
 /** 라우트가 쓰는 저장소 이름 → 파일·배열 키. */
 const KINDS = Object.freeze({ board: { fileOf: boardFile, key: 'posts' }, notices: { fileOf: noticesFile, key: 'notices' } });
 

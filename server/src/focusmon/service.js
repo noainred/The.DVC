@@ -13,7 +13,8 @@ import * as db from './db.js';
 import { createRunner } from './runner.js';
 import { listTargets, getTarget, getSettings, registryLoadError } from './registry.js';
 import { createNodeSampler } from './load.js';
-import { DEMO_TARGETS, isDemoTarget } from './mock.js';
+import { DEMO_TARGETS, isDemoTarget, DEMO_RECORD_NAMES } from './mock.js';
+import { fileMissing } from '../util/fileMissing.js';
 import { recordTick, flushOnExit, recorderStatus } from './recorder.js';
 import { every } from '../util/longTimer.js';
 import { startAuditService } from './audit/service.js';
@@ -234,9 +235,29 @@ export function startFocusMon() {
   try { nodeTick(); } catch { /* 첫 창의 기준점 */ }
   // v3.57.0 반증 SD-3: 기계 경계(메모리)를 DB 의 최근 24시간 '접속처 바뀜' 사건으로 되살린다 — 재시작 뒤 가득 참 추정 · 구간 평균이 예전 서버 값을 섞지 않게(못 읽으면 없이 간다)
   restoreResets().catch(() => {});
+  // v3.75.0 데모(mock): 첫 기동이면 데모 대상 일부로 계속 수집 하나를 시작한다(아래 startDemoRecord).
+  if (isMockMode()) { try { startDemoRecord(); } catch (e) { console.warn(`[focusmon] 데모 계속 수집 시작 실패: ${String(e?.message || e).slice(0, 160)}`); } }
   // 계속 수집 정의가 남아 있으면(재시작) 곧바로 이어 받는다 — 첫 틱이 desiredFor 로 읽는다.
   const resumed = store.listSessions().filter((x) => x.resumed).length;
   if (resumed) console.log(`[focusmon] 계속 수집 ${resumed}건을 이어 받습니다.`);
+}
+
+/**
+ * v3.75.0 데모(mock) 첫 기동 — 계속 수집 정의 파일이 **한 번도 만들어지지 않았으면**(ENOENT) 데모 대상 몇 대로 계속 수집 하나를 시작한다.
+ * 그전에는 데모 설치본의 개요가 '볼 서버가 없습니다' 로 비어, 수집 시작 단추를 눌러야(데모 계정은 쓰기 차단이라 누를 수도 없다) 화면이 채워졌다.
+ *  · 표본은 mock.js(SSH 0) · 알림은 목 모드라 발송하지 않는다(alerts mock) · 데모 대상만(등록부 대상은 건드리지 않는다).
+ *  · 사람이 끝내면 정의 파일이 빈 목록으로 남아 다시 시작하지 않는다(파일이 있으면 아무것도 하지 않는다 — 읽기 오류도 '있음' 쪽).
+ * @returns {{ok:boolean, session?:object, skipped?:string}}
+ */
+export function startDemoRecord() {
+  if (!isMockMode()) return { ok: false, skipped: 'not-mock' };
+  if (!fileMissing(store.sessionsFilePath())) return { ok: false, skipped: 'sessions-file' };
+  if (store.listSessions().length) return { ok: false, skipped: 'sessions' };
+  const ids = DEMO_TARGETS.filter((t) => DEMO_RECORD_NAMES.includes(t.name)).map((t) => t.id);
+  if (!ids.length) return { ok: false, skipped: 'no-demo-targets' };
+  const r = startCollection({ targets: ids, interval: 10, mode: 'record', by: 'demo' });
+  if (r.ok) console.log(`[focusmon] 데모 계속 수집 시작: ${ids.length}대(10초 · 표본은 합성 — SSH 0)`);
+  return r;
 }
 
 /** 최근 24시간 '접속처 바뀜' 사건 → 기계 경계(store.noteResetAt). 되살린 수. */

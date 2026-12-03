@@ -28,6 +28,8 @@ import { macInfo, entryMac } from './macVendor.js'; // v2.999: MAC → 제조사
 import { confirmHoursOf, DNS_CONFIRM_HOURS_MIN, DNS_CONFIRM_HOURS_MAX, DNS_FWD_STATES, DNS_OTHER_MAX } from './dnsConfirm.js'; // v3.2.0: DNS 정합성
 import { cleanQuiet } from './scanQuiet.js'; // v3.7.0: 주기 스캔 쉬는 시간
 import { admitAgent, EDGE_MAX_AGENTS } from '../central/edgeRecord.js'; // 결정(56~75 남긴 것) 60: 에이전트별 보고 기록 상한(cvp-data 와 같은 판정)
+import { fileMissing } from '../util/fileMissing.js';   // v3.75.0: 데모 시드 — 파일이 정말 없을 때만(134회차 판정)
+import { isMockMode } from '../mock/demo/flags.js';     // v3.75.0: 데모 시드는 mock 에서만
 
 const MAX_MERGE = 20_000; // 한 보고당 병합 상한(악의/오작동 에이전트의 대량 주입 방지)
 // v2.603(감사 CEN2603-02): **전체** 상한. MAX_MERGE 는 한 호출에만 걸려, 배정 범위가 없는 토큰이 보고를 반복하면 results·history 가
@@ -1376,3 +1378,47 @@ export function recordRun({ agent = LOCAL, scanned = 0, alive = 0, durationMs = 
 }
 
 export function getScanRuns(limit = 50) { return runs.slice(0, limit); }
+
+/*
+ * v3.75.0 데모(DATA_SOURCE=mock — mock/demo/ipscan.js 가 부른다): 비어 있는 스캔 설정 · 결과 · 이력 · 보고 · 실행 이력을 처음 한 번 채운다.
+ *   그전에는 IP 관리 › 스캔(현황 · 일정 · 로그 · IP 변화 · 대역)이 모두 '기록 없음' 이었다(데모에는 스캔하는 엣지가 없다).
+ *   · mock 에서만 · 데모 엣지 이름(mock-)만 · 다섯 파일(설정 · 결과 · IP 이력 · 보고 · 실행 이력)이 **모두 정말 없고** 메모리도 비었을 때만(134회차 fileMissing).
+ *   · 이 포탈(LOCAL) 설정은 만들지 않는다 — 실제 스캔(scanPoller)이 돌지 않게. 엣지 배정은 데모 엣지 이름이라 실제 엣지가 받아 가지 않는다.
+ *   · 결과는 진짜 병합(mergeScanResults)을 시각 순서로 부른다(대장 · 이력 · 에이전트별 개수 색인이 실제와 같은 길로 만들어지게).
+ *     기준선은 병합이 **끝난 뒤** 첫 스캔 시각으로 표시한다 — 먼저 표시하면 첫 병합이 전부 '새 미등록 IP' 변화가 된다.
+ *   · 실행 이력 · 보고는 지난 시각 그대로 넣는다(recordRun · recordAgentReport 는 '지금' 만 쓴다).
+ * @returns {null | { agents:number, merged:number, runs:number, reports:number }} 넣지 않았으면 null
+ */
+const DEMO_AGENT_RE = /^mock-[A-Za-z0-9._-]{1,59}$/;
+export function seedDemoScan({ settings = {}, merges = [], baselineAt = {}, runs: runList = [], reports: repMap = {} } = {}) {
+  if (!isMockMode()) return null;
+  const names = settings && typeof settings === 'object' ? Object.keys(settings) : [];
+  if (!names.length || !names.every((n) => DEMO_AGENT_RE.test(n))) return null;
+  if (_cfgLoadErr.get() || Object.keys(loadAll().agents || {}).length) return null;
+  if (_resultCount || Object.keys(history).length || runs.length || Object.keys(reports).length) return null;
+  for (const f of [CFG, RES, HIST, REP, RUNLOG]) if (!fileMissing(f)) return null;
+  saveAll({ agents: Object.fromEntries(names.map((n) => [n, normalizeCfg(settings[n])])) });
+  let merged = 0;
+  for (const m of (Array.isArray(merges) ? merges : []).filter((x) => x && names.includes(x.agent) && numOrNull(x.ts) != null).sort((a, b) => a.ts - b.ts)) {
+    merged += mergeScanResults(Array.isArray(m.alive) ? m.alive : [], m.ts, m.agent).merged;
+  }
+  for (const n of names) { const at = numOrNull(baselineAt?.[n]); if (at != null) markBaseline(n, at); }
+  for (const r of Array.isArray(runList) ? runList : []) {
+    if (!r || !names.includes(r.agent) || numOrNull(r.at) == null) continue;
+    const ns = cleanNameStats(r.nameStats);
+    runs.push({ at: numOrNull(r.at), agent: r.agent, scanned: numOrNull(r.scanned), alive: numOrNull(r.alive), durationMs: numOrNull(r.durationMs), ...(ns ? { nameStats: ns } : {}) });
+  }
+  runs.sort((a, b) => b.at - a.at);
+  if (runs.length > MAX_RUNS) runs = runs.slice(0, MAX_RUNS);
+  if (runs.length) scheduleWrite(RUNLOG);
+  let nRep = 0;
+  for (const n of names) {
+    const r = repMap?.[n];
+    if (!r || numOrNull(r.at) == null) continue;
+    const ns = cleanNameStats(r.nameStats);
+    reports[n] = { at: numOrNull(r.at), scanned: numOrNull(r.scanned), alive: numOrNull(r.alive), ...(ns ? { nameStats: ns } : {}) };
+    nRep++;
+  }
+  if (nRep) scheduleWrite(REP);
+  return { agents: names.length, merged, runs: runs.length, reports: nRep };
+}

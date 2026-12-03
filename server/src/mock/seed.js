@@ -88,13 +88,23 @@ let pingSeeded = false;
 const REGION_RTT = { '아시아': 28, '중국': 70, '북미': 175, '유럽': 255 };
 function rttFor(region) { return jitter(REGION_RTT[region] || 120, 0.15); }
 
+/** v3.75.0: 데모 Ping 시드를 건너뛸 사유(순수) — 'real'(사람이 등록한 대상) · 'seeded'(이미 시드) · null(시드). 데모 엣지 대상(`edge_mock-`)은 실 대상이 아니다. */
+export function pingSeedSkip(targets = []) {
+  const isDemoTarget = (id) => /^(mock-|edge_mock-)/.test(String(id || ''));
+  if (targets.some((t) => !isDemoTarget(t?.id))) return 'real';
+  if (targets.some((t) => String(t?.id || '').startsWith('mock-vc'))) return 'seeded';
+  return null;
+}
 async function ensurePingSeed(snapshot) {
   if (pingSeeded) return;
   const { listTargets, addTarget } = await import('../ping/store.js');
   const vcs = snapshot?.vcenters || [];
   if (!vcs.length) return; // 스냅샷 아직
   pingSeeded = true;
-  if (listTargets().length) return; // 실 대상 있으면 시드 안 함
+  // 실(사람이 등록한) 대상이 있으면 시드 안 함 · 이미 시드했으면(재기동) 다시 하지 않음.
+  // v3.75.0(하위 탭 순회로 확인): 예전 `listTargets().length` 는 데모 엣지 대상(edgeSeed.js — `edge_mock-*`)이 먼저 들어가면 참이 되어
+  //   vCenter 도달 · 포트 시드를 영영 건너뛰었다 — 네트워크 › Ping 모니터링 · vCenter 포트 응답속도가 '대상이 없습니다' 였다. 데모 id 는 실 대상이 아니다.
+  if (pingSeedSkip(listTargets())) return;
   let n = 0;
   for (const vc of vcs) {
     const ip = `10.${hash(vc.id) % 250}.${hash(vc.name) % 250}.10`;

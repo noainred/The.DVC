@@ -20,6 +20,7 @@ import { sendPortalMail } from '../mail/service.js';
 import { load as loadMailCfg } from '../mail/settings.js';
 import { store } from '../store.js';
 import { isMockVcenter } from '../mock/generator.js';
+import { isMockMode } from '../mock/demo/flags.js';
 import { listDatacenters, getDatacenterAssign } from '../datacenter/store.js';
 import {
   KINDS, KIND_LABEL, settingsOf, normalizeSettings, planKindTick, nextSlots, periodOf, manualRunId, matrixOf, scopeCutDoc, actionsOf,
@@ -355,6 +356,46 @@ async function retryDue(now = Date.now()) {
   return n;
 }
 
+/* ── 데모(mock) 지난 회차 ── */
+/**
+ * v3.75.0: 데모 설치본의 회차 목록이 '이 조건에 맞는 회차가 아직 없습니다' 로 비었다(회차는 정한 시각에 하나씩 쌓인다).
+ * 데모에서만, **보관된 회차가 하나도 없을 때 한 번** 지난 회차 몇 개를 예약 회차와 **같은 조립**(generateRun — 보관만 · 전달 없음)으로 만든다.
+ * 인벤토리가 전부 목 vCenter 일 때만 — 그래야 회차에 '데모(목) 데이터로 만든 보고서' 표지(doc.mock)가 붙는다. 같은 기간은 한 번(이미 있으면 건너뜀).
+ */
+const DAY_MS = 86_400_000;
+let _demoRuns = null;
+export function demoBackfillRuns(now = Date.now()) {
+  if (_demoRuns) return _demoRuns;
+  _demoRuns = (async () => {
+    if (!isMockMode() || isEdge()) return { skipped: 'not-mock' };
+    const vcs = (store.get()?.vcenters || []).filter((v) => v && v.status !== 'disabled');
+    if (!vcs.length || !vcs.every((v) => isMockVcenter(v))) return { skipped: 'not-demo-inventory' };
+    const have = await db.listRuns({ from: 0, limit: 1 });
+    if (!have || have.total) return { skipped: have ? 'runs-exist' : 'db-unavailable' };
+    const d = new Date(now);
+    const monthAt = (k) => Math.min(now, new Date(d.getFullYear(), d.getMonth() - k, 2, 9).getTime());
+    const slots = [
+      ...[2, 1, 0].map((k) => ['quarterly', monthAt(3 * k)]),
+      ...[3, 2, 1, 0].map((k) => ['monthly', monthAt(k)]),
+      ...[4, 3, 2, 1, 0].map((k) => ['weekly', now - k * 7 * DAY_MS]),
+      ...[7, 6, 5, 4, 3, 2, 1, 0].map((k) => ['daily', now - k * DAY_MS]),
+    ];
+    let made = 0; const seen = new Set();
+    for (const [kind, slot] of slots) {
+      const id = periodOf(kind, slot).id;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      while (_busy) await new Promise((r) => setTimeout(r, 1_000));   // 예약 회차가 조립 중이면 끝날 때까지
+      const r = await generateRun({ kind, slot, now: slot, deliver: false });
+      if (r.ok) made += 1;
+      await new Promise((r2) => setTimeout(r2, 200));   // 회차 사이 쉼(조립이 이벤트 루프를 오래 잡지 않게)
+    }
+    console.log(`[mock] 정기 점검 보고 데모: 지난 회차 ${made}개(예약 회차와 같은 조립 · 보관만 · 전달 없음)`);
+    return { made };
+  })().catch((e) => ({ error: String(e?.message || e).slice(0, 200) }));
+  return _demoRuns;
+}
+
 /* ── 틱 ── */
 export async function tick(now = Date.now()) {
   if (isEdge()) return { action: 'edge' };
@@ -362,6 +403,7 @@ export async function tick(now = Date.now()) {
   _lastTick = { at: now };
   const s = loadSettings();
   if (!s) return { action: 'unreadable' };
+  if (_tickN === 1 && isMockMode()) demoBackfillRuns(now).catch(() => {});   // 데모: 첫 틱에 한 번(기다리지 않는다 — 예약 회차는 _busy 로 비켜 간다)
   const st = state();
   const results = [];
   for (const kind of KINDS) {

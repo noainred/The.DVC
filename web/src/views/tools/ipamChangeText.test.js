@@ -6,7 +6,7 @@ import { parseQuietAgents, IPAM_RULES } from '../Alerts2.jsx';
 describe('ipamChangeText', () => {
   it('종류 · 알림 결과 라벨은 서버 목록과 1:1(모르는 값은 —)', () => {
     expect(CHANGE_ORDER).toEqual(['conflict', 'mac-change', 'new-ip', 'reserved-up', 'rename', 'dns-mismatch', 'conflict-resolved', 'baseline']);
-    expect(Object.keys(NOTIFY_TEXT).sort()).toEqual(['engine', 'excluded', 'failed', 'flap', 'none', 'off', 'quiet', 'sent', 'skipped', 'summary']);
+    expect(Object.keys(NOTIFY_TEXT).sort()).toEqual(['demo', 'engine', 'excluded', 'failed', 'flap', 'none', 'off', 'quiet', 'sent', 'skipped', 'summary']);
     expect(notifyBadge('nope')).toEqual(NOTIFY_TEXT.none);
     expect(CHANGE_TYPE.conflict.tone).toBe('red');
   });

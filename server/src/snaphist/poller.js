@@ -16,6 +16,7 @@ import { snapshotFrozenByStop } from '../metrics/sampler.js'; // 164회차: 긴�
 import { dayRecord, dayKeyOf } from './record.js';
 import { commitDay, okVcentersOfDay, pruneSnapHist, getSnapHistDb, retentionDays } from './db.js';
 import { envPositive } from '../util/envNumber.js';
+import { isMockMode } from '../mock/demo/flags.js';
 
 const TICK_MS = 60_000;
 export const RETRY_MS = 10 * 60_000;
@@ -68,6 +69,17 @@ async function runInner({ now = Date.now(), force = false, trigger = 'tick' } = 
   try {
     const db = await getSnapHistDb();
     if (!db) return { ok: false, reason: 'snap-history DB 사용 불가' };
+    // v3.75.0 데모(mock): 기록이 하나도 없으면 첫 기록 전에 과거분을 같은 함수로 채운다(mock/demo/snaphist.js — 기록 시각 · 시작 표지 앞).
+    // 모든 vCenter 를 지금 읽을 수 있을 때만(첫 수집 중이면 과거 100일이 전부 '빠진 날' 로 남는다 — 다음 틱에 다시).
+    const snap0 = store.get();
+    const allIds = (snap0?.vcenters || []).filter((vc) => vc && vc.id != null).map((vc) => String(vc.id));
+    if (isMockMode() && allIds.length && readableNow(snap0, allIds).length === allIds.length) {
+      try {
+        const m = await import('../mock/demo/snaphist.js');
+        let hygiene = null; try { hygiene = loadVmHygieneSettings(); } catch { hygiene = null; }
+        await m.backfillSnapHistDemo({ getDb: getSnapHistDb, commitDay, dayRecord, recordHour, hygiene, snap: snap0 }, { now });
+      } catch (e) { console.warn(`[snaphist] 데모 과거분 실패: ${String(e?.message || e).slice(0, 160)}`); }
+    }
     if (!force && new Date(now).getHours() < recordHour()) return { ok: true, idle: 'before-hour' };
     const snap = store.get();
     if (!snap?.vcenters?.length) return { ok: true, idle: 'no-inventory' };
