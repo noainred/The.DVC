@@ -171,6 +171,7 @@ test('W3 주기 pull 꺼짐은 출처 아님(결함 2 · 6회차 A — 상태 �
       assert.equal(await P.pullCollectorByAgent('e-old'), true);
       r = await pr();
       assert.equal(r.status, 'off', `pull 꺼짐 — 오래된 표본을 주의로 올리지 않는다: ${r.detail}`);
+      assert.match(r.detail, /으로 받지 않는 1곳\(그 가운데 이 기동에 받던 값이 오래된 곳 1\)/, '사실은 적는다(반증 7회차 1)');
     } finally { config.collector.pullIntervalMs = was; }
     restart(['e-old']);
     r = await pr();

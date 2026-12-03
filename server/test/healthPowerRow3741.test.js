@@ -45,7 +45,7 @@ beforeEach(() => { PC._resetIdracPollCycleForTest(); PS._resetPowerSendersForTes
 
 const PH = (o = {}) => ({ idrac: 0, ome: 0, remote: 0, ...o });
 const LOC = (o = {}) => ({ idrac: 0, ome: 0, attempted: 0, cycleDone: true, stopped: false, ...o });
-const REM = (o = {}) => ({ targets: 0, live: 0, stale: 0, failing: 0, waiting: 0, unrecorded: 0, pullOff: 0, ...o });
+const REM = (o = {}) => ({ targets: 0, live: 0, stale: 0, failing: 0, waiting: 0, unrecorded: 0, pullOff: 0, pullOffStale: 0, ...o });
 const EV = (o = {}) => ({ pollerOn: true, demo: false, local: LOC(), remote: REM(), ...o });
 const snapOf = (physical, evidence = EV(), extra = {}) => ({ measuredPower: { servers: 632, physical, evidence, vcenterEstimated: 632, ...extra }, rollups: { global: { powerReporting: 632 } } });
 const row = (snap, o = {}) => H.powerServiceRow({ snap, ...o });
@@ -117,6 +117,9 @@ test('① powerServiceRow — 증거만 보고 로컬 · 원격 두 부분으로
   r = row(snapOf(PH(), EV({ remote: REM({ targets: 2, pullOff: 2 }) })));
   assert.equal(r.status, 'off', r.detail); assert.match(r.detail, /전력 원격 수집기 0곳 · 주기 pull 꺼짐\(COLLECTOR_PULL_INTERVAL_MS=0\)으로 받지 않는 2곳/);
   assert.equal(row(snapOf(PH({ idrac: 3 }), EV({ local: LOC({ idrac: 3, attempted: 3 }), remote: REM({ pullOff: 1 }) }))).status, 'ok');
+  // 반증 7회차 1: pull 꺼짐이면 죽은 엣지를 주의로 올리지 않는다(정상 운영에서도 값이 늘 오래된다) — 이 기동에 받던 값이 오래된 곳은 수로 적는다
+  r = row(snapOf(PH(), EV({ remote: REM({ targets: 2, pullOff: 2, pullOffStale: 1 }) })));
+  assert.equal(r.status, 'off'); assert.match(r.detail, /으로 받지 않는 2곳\(그 가운데 이 기동에 받던 값이 오래된 곳 1\)/);
   // 불변식(결함 1): 정상 근거가 있는데 물리 실측 0대 — 증거와 값이 어긋났다 → 판정 보류(거짓 정상 금지)
   r = row(snapOf(PH(), EV({ remote: REM({ targets: 1, live: 1 }) })));
   assert.equal(r.status, 'unknown'); assert.match(r.detail, /^물리 실측 0대\(iDRAC 0 · OME 0 · 원격 0\) · 정상 근거가 있는데 물리 실측 0대라 판정을 보류합니다 · /);
@@ -234,7 +237,8 @@ test('② 증거 셈(capture → settle) — 폴러 · puller 와 같은 판정 
     try {
       ev = EVM.settlePowerEvidence(EVM.capturePowerEvidence(), fresh);
       assert.equal(ev.pullerOn, false);
-      assert.deepEqual(ev.remote, REM({ targets: 11, live: 2, pullOff: 6 }), 'live=c-live·c-degr(신선 값) · pullOff=c-stale·c-fail·c-new·c-was·c-down·c-down2 · 안 보내는 곳 제외');
+      assert.deepEqual(ev.remote, REM({ targets: 11, live: 2, pullOff: 6, pullOffStale: 2 }),
+        'live=c-live·c-degr(신선 값) · pullOff=c-stale·c-fail·c-new·c-was·c-down·c-down2(그 가운데 이 기동에 받던 곳 c-stale·c-fail) · 안 보내는 곳 제외');
     } finally { config.collector.pullIntervalMs = wasPull; }
   } finally {
     for (const id of Object.keys(st)) CS.clearCollectorStatus(id);

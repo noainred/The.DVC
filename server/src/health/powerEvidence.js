@@ -82,7 +82,7 @@ export function settlePowerEvidence(ev, remoteFresh) {
   if (!ev || typeof ev !== 'object') return null;
   let remote = null;
   if (Array.isArray(ev.collectors)) {
-    remote = { targets: ev.collectors.length, live: 0, stale: 0, failing: 0, waiting: 0, unrecorded: 0, pullOff: 0 };
+    remote = { targets: ev.collectors.length, live: 0, stale: 0, failing: 0, waiting: 0, unrecorded: 0, pullOff: 0, pullOffStale: 0 };
     for (const c of ev.collectors) {
       const sends = c.hosts != null ? c.hosts > 0 : c.persisted;   // true · false · null(모름)
       if (sends === false) continue;                                // 전력을 보내지 않는 수집기(SAN · 스토리지 전용 등) — 출처가 아니다
@@ -91,7 +91,12 @@ export function settlePowerEvidence(ev, remoteFresh) {
       //   그 표지들 때문에 영구 '확인 중' · '실패 중' · (즉시 당김 뒤 신선도 경계를 넘으면) '오래됨' 이 됐다. 기다려도 다음 pull 은 오지 않는다.
       if (ev.pullerOn === false) {
         const fresh = remoteFresh instanceof Map ? (Number(remoteFresh.get(c.id)) || 0) : 0;
-        if (fresh > 0) remote.live += 1; else remote.pullOff += 1;
+        if (fresh > 0) remote.live += 1;
+        else {
+          remote.pullOff += 1;
+          // 이 기동에 전력을 받았던 곳(즉시 당김 등)인데 지금 신선한 값이 없다 — 주의로 올리지는 않되(pull 꺼짐 운영에서 늘 생긴다 — 6회차 A-c) 수로 적는다(7회차 1)
+          if (c.hosts != null && c.hosts > 0) remote.pullOffStale += 1;
+        }
         continue;
       }
       if (c.has && c.ok === false) {

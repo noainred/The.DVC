@@ -417,7 +417,7 @@ export function powerServiceRow({ snap, beforeFirst = false, stoppedNow = false,
 
   // 원격(수집 서버)
   const R = ev.remote && typeof ev.remote === 'object' ? ev.remote : null;
-  const [rl, rs, rf, rw, ru, rp] = R ? [cnt(R.live), cnt(R.stale), cnt(R.failing), cnt(R.waiting), cnt(R.unrecorded), cnt(R.pullOff)] : [0, 0, 0, 0, 0, 0];
+  const [rl, rs, rf, rw, ru, rp, rps] = R ? [cnt(R.live), cnt(R.stale), cnt(R.failing), cnt(R.waiting), cnt(R.unrecorded), cnt(R.pullOff), cnt(R.pullOffStale)] : [0, 0, 0, 0, 0, 0, 0];
   let remote;
   if (!R) { remote = 'unknown'; issues.push({ level: 'unknown', text: '수집 서버 등록부를 읽지 못해 원격 수집기를 모릅니다' }); }
   else {
@@ -442,7 +442,8 @@ export function powerServiceRow({ snap, beforeFirst = false, stoppedNow = false,
   const known = rl + rs + rf;
   const colTxt = !R ? '전력 원격 수집기 —'
     : `전력 원격 수집기 ${known}곳${rf || rs ? `(${[rf ? `실패 ${rf}` : '', rs ? `오래됨 ${rs}` : ''].filter(Boolean).join(' · ')})` : ''}${rw ? ` · 확인 중 ${rw}곳` : ''}`
-      + `${ru ? ` · 판정 보류 ${ru}곳` : ''}${rp ? ` · 주기 pull 꺼짐(COLLECTOR_PULL_INTERVAL_MS=0)으로 받지 않는 ${rp}곳` : ''}`;
+      + `${ru ? ` · 판정 보류 ${ru}곳` : ''}${rp ? ` · 주기 pull 꺼짐(COLLECTOR_PULL_INTERVAL_MS=0)으로 받지 않는 ${rp}곳` : ''}`
+      + `${rp && rps ? `(그 가운데 이 기동에 받던 값이 오래된 곳 ${rps})` : ''}`;   // 반증 7회차 1: pull 꺼짐이면 죽은 엣지를 주의로 올리지 않는다 — 사실만 적는다
   return { status, detail: [physTxt, why, targetTxt, colTxt, vcTxt].filter(Boolean).join(' · '), at: now };
 }
 
