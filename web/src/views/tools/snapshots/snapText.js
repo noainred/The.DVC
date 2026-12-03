@@ -493,3 +493,12 @@ export function holdAction(x, isAdmin) {
   if (x.writable === false) return 'locked';
   return x.hold ? 'change' : 'new';
 }
+
+/**
+ * 반증 r3770b: 보류 창 상태 갱신기 — 지금 열린 창이 **같은 키**일 때만 바꾼다(아니면 그대로).
+ *   저장 중(A 줄)에 다른 줄(B)의 창을 열면, A 의 응답(성공 닫기 · 409 사유 · 거절 사유)이 B 창을 덮어 B 에 적던 것이 사라졌다.
+ *   next 는 값 또는 (지금 창) => 값.
+ */
+export function sameHoldForm(key, next) {
+  return (f) => (f && f.key === key ? (typeof next === 'function' ? next(f) : next) : f);
+}

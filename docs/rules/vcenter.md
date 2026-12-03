@@ -583,6 +583,7 @@
     ③ 감사 줄의 끝날 날짜는 Date 범위 밖이면 ‘—’(`toISOString` 이 던지면 파일을 고쳐 쓴 **뒤** 500 — 풀렸는데 감사 줄이 없었다 · normHold 는 until 위 끝을 보지 않는다)
     ④ 보류 창(HoldForm)은 409 면 창을 닫고 다시 받는다(`onStale` — 열어 둔 창은 연 때 본 판을 들고 있어 저장할 때마다 409 였다) · 보류 탭은 목록 위 안내 ·
     VM 줄은 **그 줄 안에 사유를 남기고**(`holdForm.stale` — 위쪽 2.5초 안내는 표 아래 줄에서 보이지 않는다) 단추를 다시 누르면 새 판으로 연다.
+    재반증 r3770b(확정 0): 창 응답(성공 닫기 · 409 사유 · 거절 사유)은 **그 창이 아직 열려 있을 때만** 반영(`snapText.sameHoldForm`) — 저장 중 다른 줄의 창을 열면 앞 응답이 새 창을 덮어 적던 것이 사라졌다(전부터 있던 꼴).
     회귀 `server/test/rebut3770.test.js` · `web/src/views/tools/snapshots/rebut3770.test.jsx`.
   - 화면 `HoldList.jsx`: 못 읽은 보류 파일이면 목록은 보이고 풀기 · 연장을 잠근다 · 목록을 못 받으면 탭 수 ‘—’ · 연장 창은 표 밖(위)에(표 줄 사이에 끼우면 STable 정렬이 짝을 잃는다) · 720px 이하는 카드.
   - 720px 이하 법인 카드는 1열(`snapshots.css` — 2열이면 글자 자리 약 143px 라 이름 · 크기 줄이 말줄임). 회귀 `server/test/snapHolds3350.test.js` · `web/src/views/tools/snapshots/snapHolds3350.test.jsx`.

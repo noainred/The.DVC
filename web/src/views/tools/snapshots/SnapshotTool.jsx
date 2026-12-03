@@ -27,7 +27,7 @@ import { requireChanged } from '../../changeResult.js';
 import {
   BANDS, BAND_COLOR, BAND_FG, bandLabels, VIEWS, signalDefs, matchKey, sortItems, gbSum, groupItems, GROUPS, bandGradient, summaryOf, corpCards,
   logPos, gbText, daysText, dateText, requestText, CSV_HEAD, csvRow, parseSnapHash, buildSnapHash,
-  changeMap, changeKey, clearedSince, seriesValues, lineGeom, goneRows, goneSummary, GROW_GB, corpFootText, unreadSumText, trendOf, excludedMarks, trendCaption, holdAction,
+  changeMap, changeKey, clearedSince, seriesValues, lineGeom, goneRows, goneSummary, GROW_GB, corpFootText, unreadSumText, trendOf, excludedMarks, trendCaption, holdAction, sameHoldForm,
 } from './snapText.js';
 import HoldList from './HoldList.jsx';
 import './snapshots.css';
@@ -500,8 +500,8 @@ export default function SnapshotTool({ scope = '', initial = null, initialHist =
                     {/* 반증 r3770 ④ 뒤: 판이 바뀐 거절(409)은 창을 닫고 다시 받되, 사유는 **그 줄에 남긴다**(위쪽 2.5초 안내는 표 아래 줄에서 보이지 않는다) —
                         단추를 다시 누르면 새로 받은 판으로 창이 열린다 */}
                     {holdForm?.key === k && (holdForm.stale ? <div className="snp-hwarn" role="status">{holdForm.stale}</div>
-                      : <HoldForm form={holdForm} setForm={setHoldForm} held={!!x.hold} onDone={(m) => { setHoldForm(null); flash(m); setTick((t) => t + 1); }}
-                        onStale={(m) => { setHoldForm({ key: k, stale: m }); setTick((t) => t + 1); }} />)}
+                      : <HoldForm form={holdForm} setForm={setHoldForm} held={!!x.hold} onDone={(m) => { setHoldForm(sameHoldForm(k, null)); flash(m); setTick((t) => t + 1); }}
+                        onStale={(m) => { setHoldForm(sameHoldForm(k, { key: k, stale: m })); setTick((t) => t + 1); }} />)}
                     </td></tr>,
                   );
                 }
@@ -623,9 +623,10 @@ export function HoldForm({ form, setForm, held, onDone, onStale }) {
     setForm({ ...form, busy: true, error: '' });
     // 반증 r3770: 판이 바뀌었으면(409 hold-changed) 창을 닫고 다시 받는다(onStale) — 열어 둔 창은 연 때 본 판(expect)을 그대로 들고 있어
     //   ‘다시 받기’ 뒤에도 저장할 때마다 409 였다(창을 닫고 다시 열어야만 풀렸다). 여러 건 풀기의 409 와 같은 길.
+    //   r3770b: 거절 사유는 **이 창이 아직 열려 있을 때만**(sameHoldForm) — 저장 중 다른 줄의 창을 열었으면 그 창을 덮지 않는다.
     saveHold(form).then(onDone).catch((e) => {
       if (e?.body?.code === 'hold-changed' && onStale) onStale(e.message);
-      else setForm({ ...form, busy: false, error: e.message });
+      else setForm(sameHoldForm(form.key, { ...form, busy: false, error: e.message }));
     });
   };
   return (

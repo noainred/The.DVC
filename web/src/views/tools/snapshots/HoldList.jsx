@@ -13,7 +13,7 @@ import { STable } from '../../../components/STable.jsx';
 import { useNarrowScreen } from '../../../components/useNarrowScreen.js';
 import { requireChanged } from '../../changeResult.js';
 import { numOrNull } from '../../../numOrNull.js';
-import { HOLD_VIEWS, HOLD_STATE_CLS, holdMatch, holdSummary, holdStateText, holdLeftDays, holdSort, holdKeyOf, holdPlaceText, dateText } from './snapText.js';
+import { HOLD_VIEWS, HOLD_STATE_CLS, holdMatch, holdSummary, holdStateText, holdLeftDays, holdSort, holdKeyOf, holdPlaceText, dateText, sameHoldForm } from './snapText.js';
 
 /**
  * 연장 창의 기본 기간(반증 r3350 D2): 창은 ‘오늘부터 N일’ 로 다시 건다 — 고정 30일이면 80일 남은 보류의 ‘연장’ 이 기간을 줄였다.
@@ -138,8 +138,8 @@ export default function HoldList({ rows, isAdmin, unreadable = false, daysMax = 
       {extRow && ExtendForm && (
         <div className="snp-hext" aria-label={`${extRow.vmName} 보류 연장`}>
           <span><b>{extRow.vmName}</b> 연장 — 오늘부터 고른 기간 · 사유는 그대로 채워 둡니다</span>
-          <ExtendForm form={ext} setForm={setExt} held onDone={(m) => { setExt(null); onChanged?.(m); }}
-            onStale={(m) => { setExt(null); setNotice(m); onChanged?.(''); }} />
+          <ExtendForm form={ext} setForm={setExt} held onDone={(m) => { setExt(sameHoldForm(ext.key, null)); onChanged?.(m); }}
+            onStale={(m) => { setExt(sameHoldForm(ext.key, null)); setNotice(m); onChanged?.(''); }} />
         </div>
       )}
       {narrow ? (
