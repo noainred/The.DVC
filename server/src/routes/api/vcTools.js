@@ -35,7 +35,13 @@ const isRev = (v) => v === null || (typeof v === 'number' && Number.isFinite(v))
 const HOLD_CHANGED = (n) => ({ ok: false, code: 'hold-changed', changed: n,
   reason: n > 1 ? `목록을 받은 뒤 다른 관리자가 바꾼 보류가 ${n}건 있어 아무것도 바꾸지 않았습니다 — 목록을 다시 받아 확인해 주십시오.`
     : '목록을 받은 뒤 다른 관리자가 이 보류를 바꿨습니다 — 아무것도 바꾸지 않았습니다. 다시 받아 확인해 주십시오.' });
+// 반증 r3770 ②: 본 보류가 지금 목록에 없으면 원인을 단정하지 않는다(기한이 지나도 이 길이다 — ‘다른 관리자가 바꿨다’ 가 아니다)
+const HOLD_GONE = { ok: false, code: 'hold-changed', changed: 1,
+  reason: '목록을 받은 뒤 이 보류가 풀렸거나 기한이 지났습니다 — 아무것도 바꾸지 않았습니다. 다시 받아 확인해 주십시오.' };
 
+// 반증 r3770 ③: 날짜로 못 바꾸는 시각(Date 범위 밖 — normHold 는 until 의 위 끝을 보지 않는다)이면 '—' — toISOString 이 던지면 파일을 고쳐 쓴 **뒤** 500 이라
+//   보류는 풀렸는데 감사 줄이 없었다.
+const auditDay = (ts) => { const n = numOrNull(ts); const d = n != null ? new Date(n) : null; return d && Number.isFinite(d.getTime()) ? d.toISOString().slice(0, 10) : '—'; };
 /**
  * v3.77.0(결정 2): 여러 건 풀기의 감사는 **건마다 한 줄**(무엇을 · 어떤 사유로 걸려 있던 것을 풀었는지). 예전 요약 한 줄은 500자에서 이름이 잘려
  *   10~15건까지만 남았다(반증 r3350 D3). 줄은 logAuditMany 로 한 번에 쓴다(2,000건이어도 append 한 번).
@@ -44,7 +50,7 @@ function releaseAuditLines(released, { user, ip }) {
   const n = released.length;
   return released.map((h, i) => ({
     user, ip, action: 'snapshot.hold', target: `${h.vcenterId}/${h.vmName || h.vmId}`,
-    detail: `보류 풀기(여러 건 ${n}건 중 ${i + 1}) — 걸었던 사유: ${h.reason || '—'} · 건 사람 ${h.by || '—'} · 끝날 예정 ${numOrNull(h.until) != null ? new Date(h.until).toISOString().slice(0, 10) : '—'}`,
+    detail: `보류 풀기(여러 건 ${n}건 중 ${i + 1}) — 걸었던 사유: ${h.reason || '—'} · 건 사람 ${h.by || '—'} · 끝날 예정 ${auditDay(h.until)}`,
   }));
 }
 
@@ -279,7 +285,11 @@ api.put('/tools/snapshots/holds', requireRole('admin'), requirePerm('tools'), (r
     return res.status(400).json({ ok: false, reason: '‘expect’ 는 { held: 참/거짓, at: 수 또는 null } 이어야 합니다.', field: 'expect', code: 'not-text' });
   }
   if (expect !== undefined) {
-    const cur = held || activeHold(vcenterId, vmId);
+    // 반증 r3770 ①: 못 읽은 보류 파일은 ‘보류 없음’ 이 아니다 — 못 읽은 동안의 목록(기동 직후면 빈 목록)과 판을 견주면 거짓 409 였다(503 표지도 잃었다). 여러 건 풀기와 같이 503 이 먼저.
+    const all = loadHolds();
+    if (all.unreadable) return res.status(503).json({ ok: false, code: 'holdsUnreadable', reason: '보류 목록 파일을 읽지 못해 저장하지 않습니다 — 파일을 확인한 뒤 다시 시도하세요.' });
+    const cur = all.holds.find((h) => holdKey(h.vcenterId, h.vmId) === holdKey(vcenterId, vmId)) || null;
+    if (expect.held && !cur) return res.status(409).json(HOLD_GONE);
     if (expect.held !== !!cur || (cur && holdRev(cur) !== expect.at)) return res.status(409).json(HOLD_CHANGED(1));
   }
   const r = setHold({ vcenterId, vmId, vmName: vm?.name || held?.vmName || '', days: b.days, reason: typeof b.reason === 'string' ? b.reason : '' }, req.user?.username);

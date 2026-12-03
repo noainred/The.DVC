@@ -497,7 +497,8 @@ export default function SnapshotTool({ scope = '', initial = null, initialHist =
                           {x.hold ? '보류 바꾸기 · 풀기…' : '보류…'}</button>
                       )}
                     </span>
-                    {holdForm?.key === k && <HoldForm form={holdForm} setForm={setHoldForm} held={!!x.hold} onDone={(m) => { setHoldForm(null); flash(m); setTick((t) => t + 1); }} />}
+                    {holdForm?.key === k && <HoldForm form={holdForm} setForm={setHoldForm} held={!!x.hold} onDone={(m) => { setHoldForm(null); flash(m); setTick((t) => t + 1); }}
+                      onStale={(m) => { setHoldForm(null); flash(m); setTick((t) => t + 1); }} />}
                     </td></tr>,
                   );
                 }
@@ -614,10 +615,15 @@ export function creatorExcludeNote(c) {
 }
 
 /** 보류(관리자) — 기한 1~90일 · 사유 필수 · 0 일 = 풀기. 판정은 서버 hygieneFindings 하나라 카드 · VM 구성 점검 · 알림에도 같이 빠진다. */
-function HoldForm({ form, setForm, held, onDone }) {
+export function HoldForm({ form, setForm, held, onDone, onStale }) {
   const save = () => {
     setForm({ ...form, busy: true, error: '' });
-    saveHold(form).then(onDone).catch((e) => setForm({ ...form, busy: false, error: e.message }));
+    // 반증 r3770: 판이 바뀌었으면(409 hold-changed) 창을 닫고 다시 받는다(onStale) — 열어 둔 창은 연 때 본 판(expect)을 그대로 들고 있어
+    //   ‘다시 받기’ 뒤에도 저장할 때마다 409 였다(창을 닫고 다시 열어야만 풀렸다). 여러 건 풀기의 409 와 같은 길.
+    saveHold(form).then(onDone).catch((e) => {
+      if (e?.body?.code === 'hold-changed' && onStale) onStale(e.message);
+      else setForm({ ...form, busy: false, error: e.message });
+    });
   };
   return (
     <div className="snp-hold" role="group" aria-label="스냅샷 보류">

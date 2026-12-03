@@ -85,7 +85,7 @@ export default function HoldList({ rows, isAdmin, unreadable = false, daysMax = 
   const actions = (h) => canWrite && (!rowWrite(h) ? <span className="snp-note">쓰기 범위 밖</span> :
     <span className="snp-hact">
       {h.state === 'has' && ExtendForm && (
-        <button type="button" className="snp-btn sm" onClick={() => { setAsk(null); setExt(ext?.key === holdKeyOf(h) ? null : { key: holdKeyOf(h), vcenterId: h.vcenterId, vmId: h.vmId, days: extendDays(h, now), reason: h.reason || '', expect: { held: true, at: numOrNull(h.at) } }); }}>연장…</button>
+        <button type="button" className="snp-btn sm" onClick={() => { setAsk(null); setNotice(''); setExt(ext?.key === holdKeyOf(h) ? null : { key: holdKeyOf(h), vcenterId: h.vcenterId, vmId: h.vmId, days: extendDays(h, now), reason: h.reason || '', expect: { held: true, at: numOrNull(h.at) } }); }}>연장…</button>
       )}
       <button type="button" className="snp-btn sm" onClick={() => askRelease([h], releaseLabel(h))}>풀기</button>
     </span>
@@ -138,7 +138,8 @@ export default function HoldList({ rows, isAdmin, unreadable = false, daysMax = 
       {extRow && ExtendForm && (
         <div className="snp-hext" aria-label={`${extRow.vmName} 보류 연장`}>
           <span><b>{extRow.vmName}</b> 연장 — 오늘부터 고른 기간 · 사유는 그대로 채워 둡니다</span>
-          <ExtendForm form={ext} setForm={setExt} held onDone={(m) => { setExt(null); onChanged?.(m); }} />
+          <ExtendForm form={ext} setForm={setExt} held onDone={(m) => { setExt(null); onChanged?.(m); }}
+            onStale={(m) => { setExt(null); setNotice(m); onChanged?.(''); }} />
         </div>
       )}
       {narrow ? (
