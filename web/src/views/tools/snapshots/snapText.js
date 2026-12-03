@@ -527,9 +527,23 @@ export const HOLD_BUSY_TEXT = '다른 보류 요청을 처리하는 중입니다
  */
 export function holdBusyText(busy, here = null) {
   if (!busy) return '';
-  if (busy.key === '*') return '보류를 푸는 중입니다';
-  if (here != null && busy.key === here) return '이 VM 의 보류를 저장하는 중입니다';
-  return busy.name ? `${busy.name} 의 보류를 저장하는 중입니다` : '다른 보류 요청을 처리하는 중입니다';
+  // r3770g G2 · G3: 풀기는 대상 키(keys)로 ‘이 VM’ 을 가리고, 대상은 이름 · vCenter 로(같은 이름 VM 이 vCenter 마다 있다 — 목 데이터 lb-us-0067 실례)
+  const rel = busy.key === '*';
+  const act = rel ? '보류를 푸는 중입니다' : '보류를 저장하는 중입니다';
+  if (here != null && (rel ? (busy.keys || []).includes(here) : busy.key === here)) return `이 VM 의 ${act}`;
+  const who = busy.name ? `${busy.name}${busy.where ? ` · ${busy.where}` : ''}` : '';
+  return who ? `${act}(${who})` : rel ? act : '다른 보류 요청을 처리하는 중입니다';
+}
+/** 판이 바뀐 거절(409) 뒤 그 판을 읽는 목록을 다시 받는 동안의 글(r3770g G1 — 받기 전에 다시 열면 옛 판으로 보내 409 가 되풀이됐다). */
+export const HOLD_RESYNC_TEXT = '판이 바뀌어 목록을 다시 받는 중입니다';
+/**
+ * 다시 받기 표(r3770g G1): { [VM 키]: { data, holds } } — data = 스냅샷 목록(VM 줄의 x.hold) · holds = 보류 목록(보류 탭의 h.at)을 아직 다시 받지 못함.
+ * mark(키들) 은 둘 다 세우고, done(part) 는 그 목록이 도착하면(성공 · 실패 모두 — 실패면 더 기다려도 오지 않는다) 그 칸을 내린다.
+ */
+export function holdResyncMark(s, keys) { const o = { ...(s || {}) }; for (const k of keys || []) o[k] = { data: true, holds: true }; return o; }
+export function holdResyncDone(s, part) {
+  const es = Object.entries(s || {}); if (!es.some(([, v]) => v[part])) return s;
+  const o = {}; for (const [k, v] of es) { const n = { ...v, [part]: false }; if (n.data || n.holds) o[k] = n; } return o;
 }
 /** 결과 표 갱신(순수) — note 가 null 이면 그 키를 지운다(없으면 같은 객체 — 상태가 바뀌지 않게). */
 export function holdNotesSet(notes, key, note) {

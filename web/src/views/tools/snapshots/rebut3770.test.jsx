@@ -66,8 +66,8 @@ describe('같은 창일 때만 바꾸기(sameHoldForm) · 두 소비처가 같�
     expect(tool).toMatch(/holdNote\(k, \{ text: holdNoteText\(m, code\), name: x\.name, where: x\.vcName \}\);\n\s+setHoldForm\(sameHoldForm\(k, code === 'hold-changed' \? null : /);
     expect(list).toMatch(/onNote\(key, \{ text: holdNoteText\(m, code\), name: h\.vmName, where: h\.vcName \}\);\n\s+setExt\(sameHoldForm\(key, code === 'hold-changed' \? null : /);
     // 두 창 모두 화면의 요청 하나씩(runHold) — 잠긴 이유 글에 쓸 대상 이름을 싣는다(r3770f F2 · F3)
-    expect(tool).toMatch(/run=\{\(key, task, meta\) => runHold\(key, task, \{ \.\.\.meta, name: x\.name \}\)\}/);
-    expect(list).toMatch(/run=\{\(key, task, meta\) => onRun\(key, task, \{ \.\.\.meta, name: extRow\.vmName \}\)\}/);
+    expect(tool).toMatch(/run=\{\(key, task, meta\) => runHold\(key, task, \{ \.\.\.meta, name: x\.name, where: x\.vcName \}\)\}/);
+    expect(list).toMatch(/run=\{\(key, task, meta\) => onRun\(key, task, \{ \.\.\.meta, name: extRow\.vmName, where: extRow\.vcName \}\)\}/);
     expect(tool).not.toMatch(/holdFailPlace|holdFormRef/);
     expect(list).not.toMatch(/holdFailPlace|extRef|setNotice/);
   });
