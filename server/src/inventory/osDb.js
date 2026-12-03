@@ -16,11 +16,14 @@
  *       키는 예전과 같은 vmId 다(조회 대상 선정 · 정리 규칙이 vmId 로 돈다 — 5단계에서 게스트 조회를 다시 짤 때 다시 본다).
  *       v3.76.1: 행마다 쓰기 순서 표지(`wt` · `sq` — 레코드를 쓴 순서 · 시도 칸을 가른다)와 OS 칸 표지(`ok_wt` · `ok_sq` — OS 칸을 마지막으로 정한 쓰기의 표지 ·
  *       OS 칸을 가른다)를 둔다(osStore.js 머리 주석). 표지는 순서만 말한다 — 화면 · API 의 시각(at · ok_at · error_at)은 관측한 벽시계 그대로다.
- *   · `vm_os_guest_gone` — v3.76.1 삭제 표지(정리가 지운 VM 과 그때의 쓰기 순서 표지 — **읽지 못한 JSON 이 있어 내보내기 표지를 올리지 못하는 동안** 지운 것만).
- *       들여오기는 이보다 앞서 쓰인 JSON 레코드를 되살리지 않는다 · 내보내기(지운 VM 이 없는 파일로 바꿔 씀)가 비운다(보통은 비어 있다).
+ *       미룬 표시(`pa` · `po`): 시도 칸 · OS 칸을 **JSON 을 읽지 못한 동안**(미룬 들여오기) 썼다 — 그 파일이 다시 읽히면 그 파일의 기록보다 나중이다.
+ *   · `vm_os_guest_gone` — v3.76.1 삭제 표지(미룬 동안 정리가 지운 VM 과 그때의 쓰기 순서 표지 — 그 동안만 쓴다). 들여오기는 그 파일에서 되살리지 않는다.
+ *       미룬 표시 · 삭제 표지는 들여오기가 끝나면(들여옴 · 같은 내용 · 파일 없음 · 손상) 비운다(보통은 비어 있다).
  *       표지 칸 · 이 표를 옛 파일에 더하지 못하면(디스크 가득) 표지 없이 열고(`_x.stamped` false — 예전 규칙) 1분마다 다시 더한다.
  *   · `os_meta` — 마지막으로 내보내거나 들여온 JSON 의 내용(`json_hash` — sha256 · 같으면 기동이 읽지 않는다) · 내보내기 표지(`json_imported_at` · `json_export_sq` —
- *       DB 가 흡수한 파일의 가장 큰 레코드 표지: 내보낼 때 · 들여올 때 · 게스트 결과 저장이 성공할 때 올린다) 등. 옛 판이 쓰던 `json_mtime` 은 더 쓰지 않는다(남아 있어도 읽지 않는다).
+ *       **디스크에 있는(DB 가 흡수한) 파일의 가장 큰 레코드 표지**: 내보낼 때 · 들여올 때 · 폴백 뒤 게스트 결과 저장이 성공할 때 정한다) ·
+ *       미룸이 시작될 때 그 파일의 식별(`pend_file` — 장치 · inode · 크기 · 수정 시각 · 모르면 '?' · 미룬 표시를 믿을지 가른다) 등.
+ *       옛 판이 쓰던 `json_mtime` 은 더 쓰지 않는다(남아 있어도 읽지 않는다).
  *
  * 왜 동기(DatabaseSync)로 바로 여는가: 게스트 조회 저장소(osStore.js)의 API 가 동기이고, 종료 직전 저장(registerExitFlush)도 동기여야 한다.
  *   node:sqlite 는 createRequire 로 읽는다(없는 런타임이면 null — 저장소는 JSON 으로 돈다 · 기록기는 '사용 불가' 를 말한다).
@@ -69,7 +72,7 @@ function upgrade(db) {
   // 표지 있는 문장으로 바꾼 연결이 'no such column' 으로 깨지지 않게 — 1분 뒤 다시).
   db.exec('BEGIN');
   try {
-    ensureColumns(db, 'vm_os_guest', [['wt', 'INTEGER'], ['sq', 'INTEGER'], ['ok_wt', 'INTEGER'], ['ok_sq', 'INTEGER']]);
+    ensureColumns(db, 'vm_os_guest', [['wt', 'INTEGER'], ['sq', 'INTEGER'], ['ok_wt', 'INTEGER'], ['ok_sq', 'INTEGER'], ['pa', 'INTEGER'], ['po', 'INTEGER']]);
     db.exec('CREATE TABLE IF NOT EXISTS vm_os_guest_gone (vm_id TEXT PRIMARY KEY, wt INTEGER NOT NULL, sq INTEGER NOT NULL)');
     db.exec('COMMIT');
   } catch (e) { try { db.exec('ROLLBACK'); } catch { /* */ } throw e; }
@@ -139,7 +142,8 @@ function schema(db) {
       mismatch INTEGER NOT NULL DEFAULT 0, error TEXT,
       at INTEGER, ok_at INTEGER, error_at INTEGER,
       wt INTEGER, sq INTEGER,           -- v3.76.1 쓰기 순서 표지(osStore.js — 쓴 순서 · 같은 밀리초 안 순번). 옛 행은 NULL(시도 시각 at 으로 폴백)
-      ok_wt INTEGER, ok_sq INTEGER      -- v3.76.1 OS 칸 표지(OS 칸을 마지막으로 정한 쓰기). 옛 행 · OS 를 읽은 적 없는 행은 NULL(성공 시각 ok_at 으로 폴백)
+      ok_wt INTEGER, ok_sq INTEGER,     -- v3.76.1 OS 칸 표지(OS 칸을 마지막으로 정한 쓰기). 옛 행 · OS 를 읽은 적 없는 행은 NULL(성공 시각 ok_at 으로 폴백)
+      pa INTEGER, po INTEGER            -- v3.76.1 미룬 동안 쓴 묶음(1 — 시도 칸 · OS 칸을 JSON 을 읽지 못한 동안 썼다 · 들여오기가 끝나면 NULL · osStore.js 머리 주석)
     );
     CREATE TABLE IF NOT EXISTS os_meta (k TEXT PRIMARY KEY, v TEXT);`);
 }
@@ -185,17 +189,21 @@ function prepare(db, stamped = true) {
         esxi_guest_os=excluded.esxi_guest_os, os=excluded.os, os_id=excluded.os_id, os_version=excluded.os_version, family=excluded.family, kernel=excluded.kernel,
         mismatch=excluded.mismatch, error=excluded.error, at=excluded.at, ok_at=excluded.ok_at, error_at=excluded.error_at`;
   if (stamped) {
-    // 인자 21개(…, wt, sq, ok_wt, ok_sq) — osStore.rowArgs
-    st.guestUpsert = db.prepare(`INSERT INTO vm_os_guest (${cols}, wt, sq, ok_wt, ok_sq) VALUES (${Array(21).fill('?').join(', ')})
-      ON CONFLICT(vm_id) DO UPDATE SET ${set}, wt=excluded.wt, sq=excluded.sq, ok_wt=excluded.ok_wt, ok_sq=excluded.ok_sq`);
+    // 인자 23개(…, wt, sq, ok_wt, ok_sq, pa, po) — osStore.rowArgs
+    st.guestUpsert = db.prepare(`INSERT INTO vm_os_guest (${cols}, wt, sq, ok_wt, ok_sq, pa, po) VALUES (${Array(23).fill('?').join(', ')})
+      ON CONFLICT(vm_id) DO UPDATE SET ${set}, wt=excluded.wt, sq=excluded.sq, ok_wt=excluded.ok_wt, ok_sq=excluded.ok_sq, pa=excluded.pa, po=excluded.po`);
+    // 미룬 동안 쓴 묶음 표시(pa · po) — 들여오기가 그 파일과 견줄 때 읽고(osStore.loadFromDb — 보통 0행 · 전체 훑기 1회) 끝나면 지운다.
+    st.guestFlagged = db.prepare('SELECT vm_id, pa, po FROM vm_os_guest WHERE pa IS NOT NULL OR po IS NOT NULL');
+    st.flagClear = db.prepare('UPDATE vm_os_guest SET pa=NULL, po=NULL WHERE pa IS NOT NULL OR po IS NOT NULL');
     // 행의 가장 큰 쓰기 표지(옛 행은 시도 시각) — DB 로 옮길 때 이 프로세스의 표지가 그보다 나중이게(osStore.switchToDb). 집계 하나(perf-db 규약).
     st.guestMaxWt = db.prepare('SELECT MAX(COALESCE(wt, at)) AS w FROM vm_os_guest');
-    // 삭제 표지 — 정리(지움) 때의 쓰기 순서 표지. 들여오기는 이보다 앞서 쓰인 레코드를 되살리지 않는다(osStore.importOsJson). 내보내기가 비운다.
+    // 삭제 표지 — 미룬 동안(JSON 을 읽지 못한 동안) 정리가 지운 VM 과 그때의 쓰기 순서 표지. 들여오기는 그 파일에서 되살리지 않는다(osStore.importOsJson). 들여오기가 끝나면 비운다.
     st.goneSet = db.prepare('INSERT INTO vm_os_guest_gone (vm_id, wt, sq) VALUES (?, ?, ?) ON CONFLICT(vm_id) DO UPDATE SET wt=excluded.wt, sq=excluded.sq');
     st.goneAll = db.prepare('SELECT vm_id, wt, sq FROM vm_os_guest_gone');
+    st.goneAny = db.prepare('SELECT 1 AS x FROM vm_os_guest_gone LIMIT 1');
     st.goneClear = db.prepare('DELETE FROM vm_os_guest_gone');
   } else {
-    // 표지 칸이 없는 옛 파일(칸을 더하지 못함 — 디스크 가득): 같은 인자 21개를 받아 표지 넷은 버린다 · 삭제 표지 없음(예전 규칙)
+    // 표지 칸이 없는 옛 파일(칸을 더하지 못함 — 디스크 가득): 같은 인자 23개를 받아 표지 넷 · 미룬 표시 둘은 버린다 · 삭제 표지 없음(예전 규칙 — 미룬 표시는 메모리에만)
     const raw = db.prepare(`INSERT INTO vm_os_guest (${cols}) VALUES (${Array(17).fill('?').join(', ')}) ON CONFLICT(vm_id) DO UPDATE SET ${set}`);
     st.guestUpsert = { run: (...a) => raw.run(...a.slice(0, 17)) };
     st.guestMaxWt = db.prepare('SELECT MAX(at) AS w FROM vm_os_guest');
