@@ -586,6 +586,8 @@
     재반증 r3770b(확정 0) · 화면 2차: 창 응답은 **그 창이 아직 열려 있을 때만** 창을 바꾸고(`snapText.sameHoldForm` — 저장 중 다른 줄의 창을 열면 앞 응답이 새 창을 덮어 적던 것이 사라졌다 · 전부터 있던 꼴),
     실패 사유를 둘 곳은 `snapText.holdFailPlace` 하나 — 409 는 늘 그 줄(VM 줄 `holdNotes` · 보류 탭은 목록 위에 VM 이름을 붙여) + 다시 받기, 다른 거절은 그 창이 열려 있을 때만 창 안 · 아니면 그 줄
     (덮지 않게만 고쳤더니 앞 줄의 409 가 어디에도 안 보이는 무음 실패였다 — 화면 2차 측정).
+    **화면 폭(3~6차 실측)**: 표 안의 보류 창(`.snp-hold`) · 실패 사유(`.snp-rownote`)는 **모든 폭에서** 왼쪽 고정 + 폭 = **표 상자 기준**(`div:has(> table.snp-tbl)` 에 container-type · `100cqw - 52px` · vw 는 대체값) —
+    720px 아래만이면 1280 · 1024(표가 상자 안에서 밀리는 폭)에서 상자 밖, vw 어림은 세로 스크롤 막대(15px)만큼 넘쳤다. 본표 최소 폭 1,100(161회차의 1,122 는 막대가 없을 때 — 막대가 있으면 1440 상자 1,107).
     회귀 `server/test/rebut3770.test.js` · `web/src/views/tools/snapshots/rebut3770.test.jsx`.
   - 화면 `HoldList.jsx`: 못 읽은 보류 파일이면 목록은 보이고 풀기 · 연장을 잠근다 · 목록을 못 받으면 탭 수 ‘—’ · 연장 창은 표 밖(위)에(표 줄 사이에 끼우면 STable 정렬이 짝을 잃는다) · 720px 이하는 카드.
   - 720px 이하 법인 카드는 1열(`snapshots.css` — 2열이면 글자 자리 약 143px 라 이름 · 크기 줄이 말줄임). 회귀 `server/test/snapHolds3350.test.js` · `web/src/views/tools/snapshots/snapHolds3350.test.jsx`.
