@@ -315,7 +315,28 @@ export const ACTION_LABEL = Object.freeze({
   'rack.add': '랙 추가', 'rack.update': '랙 수정', 'rack.remove': '랙 삭제',
   'place.add': '장비 놓기', 'place.move': '장비 옮기기', 'place.update': '장비 정보 수정', 'place.remove': '장비 빼기',
   'version.restore': '판 되돌리기', 'version.baseline': '기준 판(판 기록 시작)',
+  'demo.seed': '데모(mock) 자료 넣기',
 });
+
+/**
+ * 실서비스 원장에 데모(mock) 때 넣은 장비가 남은 법인 안내(2026-12-03 반증 D5 — 서버 `demoLeft`: 보이는 법인 · 대수만).
+ * 실서비스 정리는 사람 손이 닿은 법인을 통째로 남긴다(사람 자료를 지우지 않는다) — 그 법인에 데모 자료가 섞여 있음을 밝힌다. 지금 법인을 앞에, 나머지는 이름 · 대수로(5곳까지). 없으면 ''.
+ */
+export function demoLeftText(demoLeft, corps, corpId = '') {
+  const list = (Array.isArray(demoLeft) ? demoLeft : []).filter((x) => x && x.corpId && Number(x.places) > 0);
+  if (!list.length) return '';
+  const name = (id) => (corps || []).find((c) => c.id === id)?.name || id;
+  const mine = list.find((x) => x.corpId === corpId);
+  const others = list.filter((x) => x !== mine);
+  const parts = [];
+  if (mine) parts.push(`이 법인(${name(mine.corpId)}) 원장에 데모(mock) 때 넣은 장비 ${mine.places}대가 남아 있습니다.`);
+  if (others.length) {
+    const shown = others.slice(0, 5).map((x) => `${name(x.corpId)} ${x.places}대`).join(' · ');
+    parts.push(`${mine ? '다른 법인에도 남아 있습니다' : '데모(mock) 때 넣은 장비가 남은 법인'}: ${shown}${others.length > 5 ? ` 외 ${others.length - 5}곳` : ''}.`);
+  }
+  parts.push('실서비스로 바뀔 때 사람이 고친 법인은 사람 자료를 지우지 않으려고 자동으로 걷어 내지 않았습니다 — 그 장비를 빼면 이 안내가 사라집니다.');
+  return parts.join(' ');
+}
 
 const DIFF_PARTS = [
   ['site', '데이터센터'], ['room', '전산실'], ['rack', '랙'], ['place', '장비'],

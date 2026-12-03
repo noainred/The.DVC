@@ -31,7 +31,7 @@ import { scopeIdracServers } from '../admin/idracCore.js';
 import { loadRegistry as loadIdracRegistry } from '../../idrac/registry.js';
 import { hwSummaryOf, mgmtHostOf } from '../../idrac/hwSummary.js';
 import { partHealthRollup } from '../../idrac/invView.js';
-import { cleanText, cleanPlaceInput, cleanRackInput, intIn, rackTotals, serialKeyOf, dropInvisible, foldWidth, serialAddressLike, LIMITS, KIND_LABEL } from '../../rack/layout.js';
+import { cleanText, cleanPlaceInput, cleanRackInput, intIn, rackTotals, serialKeyOf, dropInvisible, foldWidth, serialAddressLike, serverCorpOf, LIMITS, KIND_LABEL } from '../../rack/layout.js';
 import { projectSite, projectRoom, projectType, projectRack, projectPlace, projectLink, projectDiff } from '../../rack/project.js';
 import * as R from '../../rack/db.js';
 import { VERSION_KEEP } from '../../rack/versions.js';
@@ -42,6 +42,8 @@ import { tagIndexOf, stripTags, needleIndexOfAsync, replaceNeedles, needleHit, c
 import { cleanTag, realTags, usableTag, fleetServers, absorbFleet, forgetMaterial, currentMaterialSets, materialIndex, corpTagIndexOfAsync, corpSerialIndex, scopedSerialHostHit, materialSources } from '../../rack/material.js';
 import { todayStamp } from '../../util/dayKey.js';
 import { isIPv6 } from 'node:net';
+import { ensureRackDemo, purgeRackDemoIfLive } from '../../mock/demo/rack.js';   // 데모(mock 전용 · 빈 원장에만 · 2026-12-03)
+import { isMockMode } from '../../mock/demo/flags.js';
 
 const toolsPerm = requirePerm('tools');
 const csvPerm = requirePerm('data.csv');
@@ -116,8 +118,7 @@ function corpServers(req, corpId, all) {
   const byKey = new Map();
   const list = [];
   for (const s of servers) {
-    const dc = String(s.datacenterId || assign[String(s.vcenterId || s.mappedVcenterId || '')] || '');
-    if (dc !== corpId) continue;
+    if (serverCorpOf(s, assign) !== corpId) continue;   // 법인 판정은 하나(`rack/layout.js serverCorpOf` — 데모 원장 넣기와 같은 함수)
     let inv = null; try { inv = invForServer(s); } catch { inv = null; }
     // 등록부 칸이 자리표시 값('None' 등)이면 인벤토리의 진짜 태그로 넘어간다(5회차 점검 정확성 관찰 4 — 진짜 태그가 있는데도 잇지 못하는 서버가 됐다).
     //   태그는 보이지 않는 글자를 지우고 다듬은 값으로 본다(연결 키 · 화면에 싣는 태그 · 가림 재료가 같은 값 — 등록부는 trim 만 한다 · 5회차 점검 보안 1 의 남은 쪽).
@@ -904,8 +905,23 @@ async function maskCensus(req, corpIds) {
   return { fields, sum, notes, places, racks, samples, sampleOmitted, material: { hosts: counts.hosts, tags: counts.tags, firstLabels: firstLabels.size, pending: counts.pending, overflow: counts.overflow, overflowBy: counts.overflowBy, max: counts.max, overMax: counts.overMax, short: counts.short, sources, sourcesFor } };
 }
 
+/**
+ * 실서비스에서 데모(mock) 때 넣은 장비가 아직 남은 법인(보이는 법인만 · 대수만 — 이름 · 시리얼은 싣지 않는다). 반증 D5: 실서비스 정리는 사람 손이 닿은 법인을
+ * 통째로 남기므로(사람 자료를 지우지 않는다) 그 법인에 데모 자료가 섞여 있음을 화면이 밝힌다. mock 이면 빈 목록(원장 전부가 데모다). 못 읽으면 빈 목록(목록 조회를 막지 않는다).
+ */
+async function demoLeftOf(corps) {
+  if (isMockMode()) return [];
+  try {
+    const left = await R.demoLeftByCorp();
+    return (corps || []).filter((c) => left.get(String(c.id)) > 0).map((c) => ({ corpId: c.id, places: left.get(String(c.id)) }));
+  } catch (e) { console.warn(`[rack] 남은 데모 장비를 세지 못했습니다: ${e?.message || e}`); return []; }
+}
+
 export function registerRack(api) {
   api.get('/tools/rack', toolsPerm, async (req, res) => {
+    // 데모(mock) 원장 — mock 모드 · 원장을 한 번도 쓰지 않았을 때만 한 번 넣는다(준비 전이면 아무것도 하지 않음) · 실서비스면 손대지 않은 데모 원장을 걷어 낸다(`mock/demo/rack.js`).
+    await ensureRackDemo();
+    try { await purgeRackDemoIfLive(); } catch (e) { console.warn(`[rack] 데모 원장 정리 실패: ${e?.message || e}`); }
     try {
       const acc = accessOf(req);
       const { t, types } = await stableRead(req, async (v) => {
@@ -918,7 +934,7 @@ export function registerRack(api) {
         return { t, types: (await R.listTypes()).map((x) => projectType(x, typeMask)) };
       });
       res.json({
-        ok: true, corps: t.corps, sites: t.sites, rooms: t.rooms, types,
+        ok: true, corps: t.corps, sites: t.sites, rooms: t.rooms, types, demoLeft: await demoLeftOf(t.corps),
         canEditTypes: isAdminDetailUser(req.user) && isFullReadWriteScope(req.user, store.get()),
         isAdmin: acc.isAdmin, kinds: KIND_LABEL, limits: LIMITS,
       });

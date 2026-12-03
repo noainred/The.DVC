@@ -82,6 +82,46 @@ function hostHbas(h, used) {
 }
 
 /**
+ * vCenter 하나 · 팹 하나의 스위치 머리(포트 없이 — 이름 · 모델 · 시리얼 · 포트 수 …). 판정은 이것 하나 — SAN 데모 배치(`planSanDemo`)와
+ * 랙 데모(`rack.js` — 같은 이름 · 시리얼로 랙에 놓는다 · `planSanHeads`)가 같이 쓴다.
+ */
+function sanSwitchHeads(vcId, fab) {
+  const short = shortOf(vcId);
+  const m = [6, 8, 10][demoHash(`${vcId}|n`) % 3] / 2;   // 팹당 스위치 수(코어 1 + 엣지 m-1)
+  const sws = [];
+  for (let k = 0; k < m; k++) {
+    const id = `${SAN_DEMO_PREFIX}${vcId}-${fab}${k}`;
+    const seed = id;
+    const core = k === 0;
+    const P = core ? (demoHash(`${seed}|P`) % 2 ? 128 : 96) : (demoHash(`${seed}|P`) % 2 ? 64 : 48);
+    const pod = P >= 64 && demoHash(`${seed}|pod`) % 3 === 0 ? 16 : 0;
+    sws.push({
+      id, vcId, fabric: fab, k, core, seed, P, licensed: P - pod,
+      name: `${short}-SAN-${fab}${String(k + 1).padStart(2, '0')}${core ? '-CORE' : ''}`,
+      domain: k + 1,
+      wwn: wwnOf(['10', '00', 'c4', 'f5', '7c'], `${seed}|sw`),
+      model: P >= 96 ? 'G630' : 'G620', switchType: P >= 96 ? '173.0' : '162.0',
+      fos: pick(['v9.1.1c', 'v9.2.0b', 'v9.1.1d'], `${vcId}|fos`),
+      serial: `GEP${String(demoHash(`${seed}|serial`) % 1e7).padStart(7, '0')}`,
+      host: demoIp(`${seed}|mgmt`, 10),
+      bootAt: EPOCH + (demoHash(`${seed}|boot`) % (40 * 24)) * HOUR,
+      psuFault: demoHash(`${seed}|psu`) % 23 === 0,
+      ports: [],
+    });
+  }
+  return sws;
+}
+/**
+ * 스위치 머리만(포트 · 존 없이 — vCenter 순 · 팹 A → B). 랙 데모는 이름 · 모델 · 시리얼만 쓴다 — `planSanDemo` 는 호스트 HBA 포트까지 만들어
+ * 시연 규모에서 약 55ms 를 한 덩어리로 잡았다(2026-12-03 반증 D4 실측). 결과의 머리는 `planSanDemo` 와 같다(시험이 대조).
+ */
+export function planSanHeads(snapshot = {}) {
+  const out = [];
+  for (const vc of (snapshot.vcenters || []).filter((v) => v && v.id)) for (const fab of ['A', 'B']) out.push(...sanSwitchHeads(String(vc.id), fab));
+  return out;
+}
+
+/**
  * 메인 스냅샷 → 스위치 배치(순수). 같은 스냅샷이면 언제나 같은 결과다.
  * @returns {Array<object>} 스위치 layout 배열(장비 id 순)
  */
@@ -100,27 +140,7 @@ export function planSanDemo(snapshot = {}) {
       .map((h) => ({ name: String(h.name || 'host').replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 40), kind: 'host', hbas: hostHbas(h, used) }));
     for (const fab of ['A', 'B']) {
       const f = fab === 'A' ? 0 : 1;
-      const sws = [];
-      for (let k = 0; k < m; k++) {
-        const id = `${SAN_DEMO_PREFIX}${vcId}-${fab}${k}`;
-        const seed = id;
-        const core = k === 0;
-        const P = core ? (demoHash(`${seed}|P`) % 2 ? 128 : 96) : (demoHash(`${seed}|P`) % 2 ? 64 : 48);
-        const pod = P >= 64 && demoHash(`${seed}|pod`) % 3 === 0 ? 16 : 0;
-        sws.push({
-          id, vcId, fabric: fab, k, core, seed, P, licensed: P - pod,
-          name: `${short}-SAN-${fab}${String(k + 1).padStart(2, '0')}${core ? '-CORE' : ''}`,
-          domain: k + 1,
-          wwn: wwnOf(['10', '00', 'c4', 'f5', '7c'], `${seed}|sw`),
-          model: P >= 96 ? 'G630' : 'G620', switchType: P >= 96 ? '173.0' : '162.0',
-          fos: pick(['v9.1.1c', 'v9.2.0b', 'v9.1.1d'], `${vcId}|fos`),
-          serial: `GEP${String(demoHash(`${seed}|serial`) % 1e7).padStart(7, '0')}`,
-          host: demoIp(`${seed}|mgmt`, 10),
-          bootAt: EPOCH + (demoHash(`${seed}|boot`) % (40 * 24)) * HOUR,
-          psuFault: demoHash(`${seed}|psu`) % 23 === 0,
-          ports: [],
-        });
-      }
+      const sws = sanSwitchHeads(vcId, fab);
       const coreSw = sws[0];
       const take = (sw) => { const i = sw._next ?? 0; sw._next = i + 1; return i; };
       // ① 어레이 포트(코어) — 어레이마다 컨트롤러 2 × 포트 2
