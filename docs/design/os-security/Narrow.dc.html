@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>OS 보안 점검 — 좁은 화면</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+KR:wght@400;500;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+body{margin:0;background:#0a0e17;color:#e6edf6;font-family:"Inter","Noto Sans KR","Apple SD Gothic Neo",sans-serif;font-size:13px}
+a{color:#93c5fd}a:hover{color:#bfdbfe}
+.card{background:#141b2d;border:1px solid #243049;border-radius:12px;min-width:0}
+.mono{font-family:"JetBrains Mono",ui-monospace,monospace}
+.sm{font-size:11.5px;color:#8b9bb4}
+.tab{min-height:44px;display:inline-flex;align-items:center;padding:0 12px;text-decoration:none;color:#8b9bb4;font-weight:600;font-size:13.5px;border-bottom:3px solid transparent;white-space:nowrap}
+.tab.on{color:#e6edf6;font-weight:800;border-bottom-color:#3b82f6}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:44px;padding:0 14px;border-radius:8px;border:1px solid #243049;background:#1a2236;color:#e6edf6;font:inherit;font-size:13px;font-weight:600;cursor:pointer}
+.btn.pri{background:#3b82f6;border-color:#3b82f6;color:#ffffff}
+.tag{display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 8px;border-radius:999px;font-size:11px;font-weight:700;white-space:nowrap}
+.tag.bad{background:rgba(239,68,68,.16);color:#fca5a5}.tag.warn{background:rgba(245,158,11,.16);color:#fcd34d}.tag.ok{background:rgba(34,197,94,.16);color:#86efac}.tag.unk{background:rgba(139,155,180,.14);color:#aebbd0}
+.sect{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:12px 14px;border-bottom:1px solid #243049}
+.sect h2{margin:0;font-size:15px;font-weight:800}
+.kpi{padding:12px 14px;display:flex;flex-direction:column;gap:4px}
+.kpi .lbl{font-size:12px;color:#8b9bb4}
+.kpi .big{font-size:24px;font-weight:800;line-height:1.1}
+.meter{display:block;height:8px;border-radius:4px;background:#1f2a40;overflow:hidden}
+.meter i{display:block;height:100%;border-radius:4px}
+.g{background:#4ade80}.a{background:#fbbf24}.r{background:#f87171}
+.corp{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 10px;padding:12px 14px;border-bottom:1px solid #1f2a40;text-decoration:none;color:#e6edf6;min-height:44px}
+</style>
+</helmet>
+<div style="min-height:100vh;box-sizing:border-box;padding:14px 12px 28px;display:flex;flex-direction:column;gap:12px">
+
+  <div style="display:flex;flex-direction:column;gap:4px">
+    <span class="sm">특수 도구 › 보안 · 계정</span>
+    <h1 style="margin:0;font-size:20px;font-weight:800">OS 보안 점검</h1>
+    <span class="sm">마지막 점검 12-02 02:10 ~ 05:48</span>
+  </div>
+
+  <div style="display:flex;gap:8px">
+    <button class="btn pri" type="button" style="flex:1">지금 점검</button>
+    <button class="btn" type="button">Excel</button>
+  </div>
+
+  <nav style="display:flex;overflow-x:auto;border-bottom:1px solid #243049" aria-label="OS 보안 점검 탭">
+    <a class="tab on" href="Main.dc.html">전체 현황</a>
+    <a class="tab" href="Hosts.dc.html">대상별</a>
+    <a class="tab" href="Checks.dc.html">항목별</a>
+    <a class="tab" href="Settings.dc.html">설정 · 예외</a>
+  </nav>
+
+  <div class="card" style="padding:12px 14px;display:flex;flex-direction:column;gap:6px;border-color:#3b4a6b">
+    <span style="font-weight:700">VM 5,850대 중 4,912대를 점검했습니다.</span>
+    <span class="sm">못 읽은 938대는 점수에 넣지 않았습니다 — 게스트 계정 없음 611 · VMware Tools 응답 없음 284 · 시한 초과 43</span>
+  </div>
+
+  <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px">
+    <div class="card kpi"><span class="lbl">평균 점수</span><span class="big">71</span><span class="sm">Linux 74 · Windows 66</span></div>
+    <div class="card kpi"><span class="lbl">높음 실패</span><span class="big" style="color:#fca5a5">1,284</span><span class="sm">대상 412대</span></div>
+    <div class="card kpi"><span class="lbl">못 읽음</span><span class="big" style="color:#aebbd0">938</span><span class="sm">따로 셈</span></div>
+    <div class="card kpi"><span class="lbl">지난 점검 대비</span><span class="big">+2</span><span class="sm">해결 112 · 새 실패 37</span></div>
+  </div>
+
+  <div class="card">
+    <div class="sect"><h2>먼저 고칠 항목</h2></div>
+    <a href="Checks.dc.html" class="corp"><span style="font-weight:700">root 원격 SSH 로그인 허용</span><span><b>318</b><span class="sm">대</span></span><span class="sm">Linux · <span class="tag bad">높음</span></span><span></span></a>
+    <a href="Checks.dc.html" class="corp"><span style="font-weight:700">계정 잠금 임계값 없음</span><span><b>252</b><span class="sm">대</span></span><span class="sm">Linux · Windows · <span class="tag bad">높음</span></span><span></span></a>
+    <a href="Checks.dc.html" class="corp" style="border-bottom:0"><span style="font-weight:700">SMBv1 사용</span><span><b>207</b><span class="sm">대</span></span><span class="sm">Windows · <span class="tag bad">높음</span></span><span></span></a>
+  </div>
+
+  <div class="card">
+    <div class="sect"><h2>법인별</h2><span class="sm">점수 낮은 순</span></div>
+    <a href="Hosts.dc.html" class="corp"><span style="font-weight:700">폴란드</span><span style="font-weight:800">52</span><span class="meter" style="grid-column:1 / -1"><i class="r" style="width:52%"></i></span><span class="sm" style="grid-column:1 / -1">점검 371 / 412 · 높음 실패 214 · 못 읽음 41</span></a>
+    <a href="Hosts.dc.html" class="corp"><span style="font-weight:700">멕시코</span><span style="font-weight:800">58</span><span class="meter" style="grid-column:1 / -1"><i class="r" style="width:58%"></i></span><span class="sm" style="grid-column:1 / -1">점검 120 / 188 · 높음 실패 96 · 못 읽음 68</span></a>
+    <a href="Hosts.dc.html" class="corp"><span style="font-weight:700">인도</span><span style="font-weight:800">63</span><span class="meter" style="grid-column:1 / -1"><i class="a" style="width:63%"></i></span><span class="sm" style="grid-column:1 / -1">점검 298 / 305 · 높음 실패 131 · 못 읽음 7</span></a>
+    <a href="Hosts.dc.html" class="corp"><span style="font-weight:700">한국 본사</span><span style="font-weight:800">79</span><span class="meter" style="grid-column:1 / -1"><i class="a" style="width:79%"></i></span><span class="sm" style="grid-column:1 / -1">점검 1,744 / 1,920 · 높음 실패 302 · 못 읽음 176</span></a>
+    <a href="Hosts.dc.html" class="corp" style="border-bottom:0"><span style="font-weight:700">브라질</span><span class="tag unk">못 읽음</span><span class="sm" style="grid-column:1 / -1">엣지가 결과를 올리지 않음 · 마지막 점검 11-25 (7일 전)</span></a>
+  </div>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":400,"height":1500}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>
