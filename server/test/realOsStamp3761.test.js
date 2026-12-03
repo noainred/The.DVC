@@ -670,7 +670,7 @@ test('⑳ 파일을 읽지 못한 동안(들여오기를 미룸 — 표지를 �
   } finally { fs.readFileSync = read0; console.warn = warn0; endTimers(); }
 });
 
-test('㉑ 읽기 오류가 풀렸는데 내용이 그대로면 미룬 들여오기를 끝낸다 — 내보내기 · 저장 표지가 다시 돈다', () => {
+test('㉑ 읽기 오류가 풀렸는데 내용이 그대로면 미룬 들여오기를 끝낸다 — 내보내기(와 그 표지)가 다시 돈다', () => {
   fresh();
   mock.timers.enable({ apis: ['setTimeout'] });
   const warn0 = console.warn; console.warn = () => {};
@@ -689,8 +689,8 @@ test('㉑ 읽기 오류가 풀렸는데 내용이 그대로면 미룬 들여오�
     const before = Number(osDb().db.prepare("SELECT v FROM os_meta WHERE k='json_imported_at'").get().v);
     Date.now = () => realNow() + 5_000;
     osStore.upsertOs(gvm('vc-a', 'k1'), ROCKY9);
-    mock.timers.tick(2_000);
-    assert.ok(Number(osDb().db.prepare("SELECT v FROM os_meta WHERE k='json_imported_at'").get().v) > before, '저장이 표지를 올리지 않았다');
+    mock.timers.tick(2_000); mock.timers.tick(30_000);   // 저장 · 내보내기 — 내보낸 파일의 새 레코드까지 표지가 오른다
+    assert.ok(Number(osDb().db.prepare("SELECT v FROM os_meta WHERE k='json_imported_at'").get().v) > before, '내보내기가 표지를 올리지 않았다(미룬 들여오기가 끝나지 않아 막혔다)');
   } finally { undo?.(); Date.now = realNow; console.warn = warn0; endTimers(); }
 });
 
@@ -805,4 +805,105 @@ test('㉕ 원본을 읽지 못하거나 깨졌던 동안 쓴 결과도 — 시�
       assert.equal(guestRows().find((r) => r.vm_id === 'vc-a:k1')?.os, ROCKY9.os, `${name}: 그 뒤 읽은 OS 가 앞선 시각의 기록에 졌다`);
     }
   } finally { undoRead?.(); clock.reset(); console.warn = warn0; endTimers(); }
+});
+
+const ROCKY95 = { os: 'Rocky Linux 9.5 (Blue Onyx)', osVersion: '9.5', family: 'Rocky', osId: 'rocky', kernel: '5.14.0-503' };
+const rowOf = (id) => guestRows().find((r) => r.vm_id === id);
+
+test('㉖ 표지 바닥이 미래 값을 받아도(다른 기계의 파일 · 미래 수정 시각 · 앞섰던 시계) 관측 시각은 벽시계 그대로 — 엣지 결과를 거절하지 않고, 하루 넘게 앞선 근거는 바닥으로 쓰지 않는다(반증 4회차 K1)', () => {
+  const warn0 = console.warn; console.warn = () => {};
+  const near = (t, msg) => assert.ok(Math.abs(t - Date.now()) < 60_000, `${msg}: ${((t - Date.now()) / 3_600_000).toFixed(2)}h 앞섰다`);
+  const AHEAD9 = 9 * 3_600_000; const YEAR = 365 * 24 * 3_600_000;
+  const V = {
+    '다른 기계의 레코드(+9시간)': (ahead) => {
+      const j = JSON.parse(fs.readFileSync(JSON_FILE(), 'utf8')); const t = Date.now() + ahead;
+      j['vc-b:foreign'] = { vmName: 'foreign', vcenterId: 'vc-b', host: 'h', cluster: 'c', esxiGuestOS: '', os: RHEL94.os, osId: 'rhel', osVersion: '9.4', family: 'RHEL', kernel: '', mismatch: false, error: '', at: t, okAt: t, wt: t, sq: 1, owt: t, osq: 1 };
+      fs.writeFileSync(JSON_FILE(), JSON.stringify(j));
+      osStore._resetOsStore(); _resetOsDb();
+    },
+    '앞섰던 시계로 한 번 저장(+9시간)': (ahead) => {
+      osStore._resetOsStore(); _resetOsDb();
+      Date.now = () => realNow() + ahead;
+      try { osStore.getOsResults(); osStore.upsertOs(gvm('vc-a', 'early'), RHEL94); osStore._flushOsStore(); } finally { Date.now = realNow; }
+      osStore._resetOsStore(); _resetOsDb();
+    },
+    '미래 수정 시각 · JSON 모드(+9시간)': (ahead) => { loseDb(); const f = (Date.now() + ahead) / 1000; fs.utimesSync(JSON_FILE(), f, f); },
+  };
+  try {
+    for (const [name, make] of Object.entries(V)) {
+      fresh();
+      osStore.getOsResults(); osStore.upsertOs(gvm('vc-a', 'base'), RHEL94); osStore._flushOsStore();
+      make(AHEAD9);
+      osStore.upsertOs(gvm('vc-a', 'n1'), RHEL94);
+      near(osStore.getScanInfo('vc-a:n1').at, `${name}: 새 조회 시각`);
+      near(osStore.getScanInfo('vc-a:n1').okAt, `${name}: 새 성공 시각`);
+      if (osStore.osStoreMode() === 'json') restoreDb();
+      osStore._flushOsStore();
+      const t2 = Date.now();
+      assert.equal(osStore.ingestEdgeGuest(gvm('vc-a', 'n1'), { os: ROCKY95.os, osId: 'rocky', osVersion: '9.5', kernel: '', error: '', at: t2 + 1, okAt: t2 + 1 }), 'new', `${name}: 엣지가 지금 읽은 결과를 거절했다`);
+      osStore._flushOsStore();
+      osStore._resetOsStore(); _resetOsDb();         // 재시작해도
+      osStore.upsertOs(gvm('vc-a', 'n2'), RHEL94);
+      near(osStore.getScanInfo('vc-a:n2').at, `${name}: 재시작 뒤 새 조회 시각`);
+      assert.equal(osStore.getScanInfo('vc-a:n1').os, ROCKY95.os, `${name}: 엣지 결과를 잃었다`);
+    }
+    // 하루 넘게 앞선 근거(+1년 — 다른 기계의 파일)는 순서의 바닥으로도 쓰지 않는다(2^53 · Date 범위에 닿지 않게) · 범위 밖 관측 시각은 버린다
+    fresh();
+    osStore.getOsResults(); osStore.upsertOs(gvm('vc-a', 'base'), RHEL94); osStore._flushOsStore();
+    V['다른 기계의 레코드(+9시간)'](YEAR);
+    const j = JSON.parse(fs.readFileSync(JSON_FILE(), 'utf8'));
+    j['vc-b:huge'] = { ...j['vc-b:foreign'], at: 9e15, okAt: 9e15 };
+    fs.writeFileSync(JSON_FILE(), JSON.stringify(j));
+    osStore.upsertOs(gvm('vc-a', 'n1'), RHEL94); osStore._flushOsStore();
+    assert.ok(rowOf('vc-a:n1').wt < Date.now() + 60_000, `하루 넘게 앞선 표지가 바닥이 됐다(${((rowOf('vc-a:n1').wt - Date.now()) / 3_600_000).toFixed(0)}h)`);
+    const huge = osStore.getScanInfo('vc-b:huge');
+    assert.ok(huge && huge.at === 0 && huge.okAt == null, 'Date 범위 밖 관측 시각을 그대로 실었다');
+    assert.doesNotThrow(() => new Date(huge.at).toISOString());
+  } finally { Date.now = realNow; console.warn = warn0; endTimers(); }
+});
+
+test('㉗ DB 를 못 연 채 기동해 쓴 결과는 같은 프로세스에서 DB 로 옮길 때 — 벽시계가 10초만 뒤로 갔어도 내보내기 뒤에 저장된 DB 행에 지지 않는다(반증 4회차 K2)', () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const warn0 = console.warn; console.warn = () => {};
+  try {
+    for (const back of [10_000, 60_000, 3_600_000]) {
+      fresh(); clock.set(0);
+      osStore.getOsResults();
+      osStore.upsertOs(gvm('vc-a', 'x'), RHEL94);
+      clock.adv(2_000); clock.adv(30_000); touchAsClock();   // 저장 · 내보내기(+32초)
+      clock.adv(8_000);
+      osStore.upsertOs(gvm('vc-a', 'x'), ROCKY9);            // 다시 읽어 저장(+42초) — 내보내기 전에 종료
+      clock.adv(2_000);
+      loseDb();                                              // 다시 기동 — DB 를 못 연다
+      clock.set(42_000 - back);                              // NTP 정정
+      osStore.upsertOs(gvm('vc-a', 'x'), ROCKY95);           // 가장 나중 결과
+      assert.equal(osStore.osStoreMode(), 'json', '시험 전제 — JSON 모드');
+      osStore._flushOsStore();
+      restoreDb();                                           // 같은 프로세스에서 옮긴다
+      clock.reset();
+      assert.equal(rowOf('vc-a:x').os, ROCKY95.os, `${back / 1000}초 역행: 가장 나중 결과를 DB 의 앞선 행이 덮었다`);
+    }
+  } finally { clock.reset(); console.warn = warn0; endTimers(); }
+});
+
+test('㉘ DB 를 못 연 채 쓴 결과를 옮기기 전에 다시 종료해도 — 시계가 뒤로 갔어도 그 뒤 다시 조회하지 않은 VM 의 결과는 다음 기동이 들여온다(내보내기 표지 = 흡수한 파일까지)', () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const warn0 = console.warn; console.warn = () => {};
+  try {
+    fresh(); clock.set(0);
+    osStore.getOsResults();
+    osStore.upsertOs(gvm('vc-a', 'x'), RHEL94);
+    osStore.upsertOs(gvm('vc-a', 'y'), RHEL94);
+    clock.adv(2_000); clock.adv(30_000); touchAsClock();   // 저장 · 내보내기(+32초)
+    clock.adv(8_000);
+    osStore.upsertOs(gvm('vc-a', 'x'), ROCKY9);            // x 만 다시 읽어 저장(+42초) — 내보내기 전에 종료
+    clock.adv(2_000);
+    loseDb(); clock.set(32_000);                           // 다시 기동 — DB 를 못 연다 · 시계 10초 역행
+    osStore.upsertOs(gvm('vc-a', 'y'), ROCKY9);            // y 를 새로 읽었다
+    osStore._flushOsStore();                               // JSON 에 쓴다 — 옮기기 전에 다시 종료
+    clock.reset();
+    rebootWithDb();
+    assert.equal(rowOf('vc-a:y').os, ROCKY9.os, 'JSON 모드에서 쓴 y 를 다음 기동이 이미 있음으로 걸렀다');
+    assert.equal(rowOf('vc-a:x').os, ROCKY9.os, '파일의 옛 x 가 DB 의 새 x 를 덮었다');
+  } finally { clock.reset(); console.warn = warn0; endTimers(); }
 });
