@@ -49,7 +49,7 @@ describe('A1 스냅샷 보류 — 서버가 거절한 저장(400 본문)을 ‘�
     expect(at).toBeGreaterThan(0);
     const body = s.slice(at);
     // v3.77.0: 화면의 요청 하나씩(run = runHold)을 지나도 saveHold 하나로 저장한다
-    expect(body).toMatch(/\(run \? run\(form\.key, \(\) => saveHold\(form\), \{ owner: form \}\) : saveHold\(form\)\)\.then\(onDone\)\.catch\(/);
+    expect(body).toMatch(/\(run \? run\(form\.key, \(\) => saveHold\(form\), \{ owner: form, release: Number\(form\.days\) === 0 \}\) : saveHold\(form\)\)\.then\(onDone\)\.catch\(/);
     expect(body).not.toMatch(/putJson\(/);
   });
   it('좁은 화면 — 보류 창(저장 실패 사유 포함)이 표의 가로 스크롤 밖으로 밀리지 않게 폭을 화면에 맞추고 왼쪽에 붙인다', () => {

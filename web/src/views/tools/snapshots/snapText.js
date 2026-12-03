@@ -534,7 +534,7 @@ export function holdBusyText(busy, here = null) {
   if (!busy) return '';
   // r3770g G2 · G3: 풀기는 대상 키(keys)로 ‘이 VM’ 을 가리고, 대상은 이름 · vCenter 로(같은 이름 VM 이 vCenter 마다 있다 — 목 데이터 lb-us-0067 실례)
   const rel = busy.key === '*';
-  const act = rel ? '보류를 푸는 중입니다' : '보류를 저장하는 중입니다';
+  const act = rel || busy.release ? '보류를 푸는 중입니다' : '보류를 저장하는 중입니다';   // r3770k K2: 창에서 0일(풀기)을 보내는 중도 ‘푸는 중’
   if (here != null && (rel ? (busy.keys || []).includes(here) : busy.key === here)) return `이 VM 의 ${act}`;
   const who = [busy.name, busy.where].filter(Boolean).join(' · ');   // r3770h H6: 이름이 비어도 vCenter 는 남긴다
   return who ? `${act}(${who})` : rel ? act : '다른 보류 요청을 처리하는 중입니다';
@@ -561,7 +561,8 @@ export const holdChipCls = (n) => (n?.unsure ? 'a' : 'r');
  *   r3770i 는 본문 모양(ok:false + 사유 글자)으로 ‘안 바뀜’ 을 골라, 사유 칸이 다른 거절(429 { error } · 413 · OTP 403)을 ‘모름’ 으로 읽어 창을 닫고 입력을 버렸고(J1),
  *   api.js 는 JSON 이 아닌 400 · 409 를 {} 로 돌려줘 changeResult.requireChanged 가 ‘성공’ 으로 읽었다(J4). 상태는 api.sendJsonStatus 가 버리지 않는다.
  */
-export function holdOutcome(status, data) {
+export function holdOutcome(status, data, redirected = false) {
+  if (redirected) return 'unknown';   // r3770k K1: 앞단이 넘긴(3xx) 응답은 이 쓰기의 답이 아니다 — 303 이면 같은 주소의 GET 목록 { ok:true } 이 성공으로 읽혔다
   const st = Number(status) || 0;
   const b = data && typeof data === 'object' && !Array.isArray(data) ? data : null;
   if (st >= 200 && st < 300) return b?.ok === true ? 'ok' : b?.ok === false ? 'refused' : 'unknown';
@@ -582,16 +583,20 @@ function holdFailMessage(st, b, o) {
   return `${base}(HTTP ${st}${code ? ` · ${String(code).trim().slice(0, 60)}` : ''})`;
 }
 /**
- * 보류 쓰기 하나 — call() 은 api.sendJsonStatus 의 약속({ status, data }). 성공('ok')이면 본문, 아니면 holdOutcome · status · body 를 단 오류를 던진다.
+ * 보류 쓰기 하나 — call() 은 api.sendJsonStatus 의 약속({ status, data, redirected }). 성공('ok')이면 본문, 아니면 holdOutcome · status · body 를 단 오류를 던진다.
  *   답을 받지 못했으면(연결 · 시한 — call 이 던짐) 'unknown', 401(세션 끝 — 인증에서 거절)은 'refused'.
+ *   okShape(본문) — 그 라우트의 성공 모양(재반증 r3770k K1): 2xx + ok:true 라도 모양이 다르면(다른 라우트의 응답) 결과를 모른다.
  */
-export function holdWrite(call) {
+export function holdWrite(call, okShape = () => true) {
   return Promise.resolve().then(call).then((r) => {
     const st = Number(r?.status) || 0;
-    const o = holdOutcome(st, r?.data);
+    let o = holdOutcome(st, r?.data, !!r?.redirected);
+    const odd = o === 'ok' && !okShape(r.data);
+    if (odd) o = 'unknown';
     if (o === 'ok') return r.data;
     const b = r?.data && typeof r.data === 'object' && !Array.isArray(r.data) ? r.data : {};
-    throw Object.assign(new Error(holdFailMessage(st, b, o)), { holdOutcome: o, status: st, body: b });
+    const m = r?.redirected ? `요청이 다른 주소로 넘겨졌습니다(HTTP ${st})` : odd ? `예상하지 못한 응답입니다(HTTP ${st})` : holdFailMessage(st, b, o);
+    throw Object.assign(new Error(m), { holdOutcome: o, status: st, body: b });
   }, (e) => {
     if (e?.holdOutcome) throw e;
     const st = Number(e?.status) || 0;
@@ -607,6 +612,14 @@ export function holdWrite(call) {
 export function holdStaleAfter(e) {
   const o = e?.holdOutcome || 'unknown';
   return o !== 'refused' && o !== 'busy';
+}
+/**
+ * 받지 않은 거절이지만 우리가 본 목록의 **표지**가 옛것일 수 있는가(재반증 r3770k K3) — 잠그지도 창을 닫지도 않고 목록만 다시 받는다:
+ *   503 holdsUnreadable(보류 파일을 못 읽음 — 다시 받으면 목록이 ‘못 읽음’ 표지와 잠금을 보인다) · 403(쓰기 범위 · 역할이 바뀌었을 수 있다 — 다시 받으면 줄의 쓰기 표지가 맞춰진다).
+ *   429 · 413 · 400 은 넣지 않는다(목록과 무관 — 429 에 요청을 더 보내지 않게).
+ */
+export function holdRefreshAfter(e) {
+  return e?.holdOutcome === 'refused' && (e.status === 403 || e.status === 503);
 }
 /**
  * 실패 결과 하나 — 글 · 확인 필요(unknown) · 다시 받기(stale) · 풀기였는가. VM 줄 창 · 보류 탭 연장 · 고른 것 풀기가 모두 이것으로 결과 표에 싣는다(판정 하나).

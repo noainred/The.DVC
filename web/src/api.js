@@ -373,7 +373,7 @@ export async function sendJson(path, method, body = {}, opts = {}) {
   } finally { endReq(perfId); }
 }
 /**
- * v3.77.0(스냅샷 보류 재반증 r3770j — 구조 재설계): **상태를 버리지 않는 쓰기** — { status, data } 를 그대로 돌려준다(data = JSON 이 아니면 null).
+ * v3.77.0(스냅샷 보류 재반증 r3770j — 구조 재설계): **상태를 버리지 않는 쓰기** — { status, data, redirected } 를 그대로 돌려준다(data = JSON 이 아니면 null).
  *   sendJson 은 2xx · 400 · 409 의 본문만 돌려주고 그 밖은 던져, 부르는 쪽이 ‘서버가 바꾸지 않았다’ 와 ‘결과를 모른다’ 를 본문 모양으로 추측해야 했다
  *   (r3770h · r3770i · r3770j 가 추측마다 새 틈을 냈다 — JSON 이 아닌 400 · 409 본문은 {} 로 바뀌어 ‘성공’ 으로까지 읽혔다).
  *   상태로 가르는 판정은 부르는 쪽 하나(예: snapshots/snapText.js holdOutcome). 던지는 것은 답을 받지 못했을 때(연결 · 시한)와
@@ -391,7 +391,8 @@ export async function sendJsonStatus(path, method, body = {}, opts = {}) {
     });
     if (res.status === 401) { expireSession(sent); throw Object.assign(new Error('세션이 만료되었습니다.'), { status: 401 }); }
     const data = await res.json().catch(() => null);
-    return { status: res.status, data };
+    // redirected: 앞단이 3xx 로 넘기면 fetch 는 PUT · POST 를 GET 으로 바꿔 따라간다(303) — 받은 것은 다른 요청의 응답이다(재반증 r3770k K1)
+    return { status: res.status, data, redirected: !!res.redirected };
   } finally { endReq(perfId); }
 }
 export const putJson = (path, body, opts) => sendJson(path, 'PUT', body, opts);

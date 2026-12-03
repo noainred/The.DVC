@@ -84,6 +84,21 @@ describe('보류 쓰기 결과 — 실제 api.js(sendJsonStatus) 응답마다', 
       }
     }
   });
+  it('r3770k K1: 성공 모양이 아닌 2xx(같은 주소 GET 목록 { ok:true, holds }) · 앞단이 넘긴(redirected) 응답 → 결과 모름(성공 안내를 만들지 않는다)', async () => {
+    for (const [what, go] of BOTH) {
+      vi.stubGlobal('fetch', json(200, { ok: true, holds: [], daysMax: 90 }));
+      let e = await fail(go());
+      expect([e?.holdOutcome, e?.message, holdStaleAfter(e)], what).toEqual(['unknown', '예상하지 못한 응답입니다(HTTP 200)', true]);
+      // fetch 는 303 을 따라가며 PUT · POST 를 GET 으로 바꾼다 — Response 의 redirected 는 만들 수 없어 모양만 흉내 낸다
+      vi.stubGlobal('fetch', vi.fn(async () => ({ status: 200, redirected: true, json: async () => ({ ok: true, hold: null, released: 1 }) })));
+      e = await fail(go());
+      expect([e?.holdOutcome, e?.message], what).toEqual(['unknown', '요청이 다른 주소로 넘겨졌습니다(HTTP 200)']);
+      vi.stubGlobal('fetch', vi.fn(async () => ({ status: 404, redirected: true, json: async () => ({ ok: false, reason: '찾을 수 없습니다.' }) })));
+      expect((await fail(go()))?.holdOutcome, what).toBe('unknown');   // 넘겨진 곳의 404 는 ‘대상 없음’ 이 아니다
+    }
+    vi.stubGlobal('fetch', json(200, { ok: true }));
+    expect((await fail(releaseHoldKeys(KEYS)))?.holdOutcome).toBe('unknown');   // 풀기 성공 모양 = released 정수
+  });
   it('401 — 세션 끝(인증에서 거절 · 바뀐 것 없음) → 거절', async () => {
     vi.stubGlobal('fetch', json(401, { error: 'unauthorized' }));
     const e = await fail(saveHold(FORM));

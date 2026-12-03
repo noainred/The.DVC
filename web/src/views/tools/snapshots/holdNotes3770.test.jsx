@@ -164,7 +164,7 @@ describe('VM 줄 — 실패는 그 VM 의 결과로 남는다(창이 보이든 �
     const failOnce = async () => { reset(); click(vmBtn('alpha')); click(vmHoldBtn()); const r = await saveVisible(); r.r(R400); await settle(); expect(notesOf()?.[KA]).toBeTruthy(); };
     await failOnce(); click(vmHoldBtn()); expect(notesOf()?.[KA]).toBeUndefined();                          // 창 단추(토글)
     await failOnce(); const r2 = await saveVisible(); expect(notesOf()?.[KA]).toBeUndefined();               // 다시 저장(응답 전)
-    r2.r({ ok: true }); await settle(); expect(forms(screen())).toEqual([]);                                // 성공 — 창 닫힘
+    r2.r({ ok: true, hold: null }); await settle(); expect(forms(screen())).toEqual([]);                                // 성공 — 창 닫힘
     expect(notesOf()?.[KA]).toBeUndefined();
     await failOnce(); click(btn(screen(), '지우기')); expect(notesOf()?.[KA]).toBeUndefined();               // 지우기
     await failOnce(); click(btn(screen(), '닫기')); expect(notesOf()?.[KA]).toBeUndefined();                 // 창 닫기
@@ -216,7 +216,7 @@ describe('보류를 바꾸는 요청은 화면에 하나씩 — 진행 중이면
     click(tabBtn('보류 '));
     expect(btn(screen(), '연장…').props.disabled).toBe(true);
     expect(btn(screen(), '풀기').props.disabled).toBe(true);
-    res.r({ ok: true }); await settle();
+    res.r({ ok: true, hold: null }); await settle();
     expect(btn(screen(), '연장…').props.disabled).toBeFalsy();
     expect(btn(screen(), '풀기').props.disabled).toBeFalsy();
   });
@@ -244,7 +244,7 @@ describe('보류를 바꾸는 요청은 화면에 하나씩 — 진행 중이면
     expect(notesOf()?.[KA]).toBeUndefined();              // ‘다른 보류 요청을 처리하는 중’ 이 결과로 남지 않는다
     expect(forms(screen())[0]).toMatchObject({ key: KA, busy: true });   // r3770e N1: 첫 요청이 도는 동안 창은 저장 중 그대로(닫기 · 입력 잠김)
     expect(btn(screen(), '닫기').props.disabled).toBe(true);
-    done.r({ ok: true }); await settle();
+    done.r({ ok: true, hold: null }); await settle();
     expect(forms(screen())).toEqual([]);
     expect(notesOf()?.[KA]).toBeUndefined();
   });
@@ -359,7 +359,7 @@ describe('반증 r3770e — 잠긴 이유 · 풀기 대상 · 다시 받은 판 
     click(tabBtn('보류 '));
     expect(textOf(screen())).toContain('보류를 저장하는 중입니다(alpha · VC-A) — 끝날 때까지 연장 · 풀기를 잠급니다.');
     expect(btn(screen(), '풀기').props.title).toBe('보류를 저장하는 중입니다(alpha · VC-A) — 끝난 뒤 다시 눌러 주세요.');
-    res.r({ ok: true }); await settle();
+    res.r({ ok: true, hold: null }); await settle();
     expect(textOf(screen())).not.toContain('저장하는 중입니다 — ');
   });
   it('풀기 거절 안내에 대상 — 한 건이면 VM · vCenter(N2)', async () => {
@@ -419,7 +419,7 @@ describe('재반증 r3770f — 진행 중 표시는 부모의 holdBusy 하나에
     const t = textOf(screen());
     expect(t).toContain(`보류를 저장하는 중입니다(gamma · VC-A)${LOCK_TAB}`);
     expect(t).not.toContain('다른 보류 요청');
-    res.r({ ok: true }); await settle();
+    res.r({ ok: true, hold: null }); await settle();
   });
   it('F3: VM 줄 — 진행 중인 요청이 그 VM 의 것(보류 탭 연장)이면 ‘이 VM’ · 다른 VM 이면 그 이름', async () => {
     openExtC();
@@ -430,7 +430,7 @@ describe('재반증 r3770f — 진행 중 표시는 부모의 holdBusy 하나에
     click(vmBtn('alpha'));
     expect(textOf(screen())).toContain('보류를 저장하는 중입니다(gamma · VC-A) — 끝나면 풀립니다');
     expect(vmHoldBtn().props.title).toBe('보류를 저장하는 중입니다(gamma · VC-A) — 끝난 뒤 다시 눌러 주세요.');
-    res.r({ ok: true }); await settle();
+    res.r({ ok: true, hold: null }); await settle();
   });
   it('F4: 같은 VM 의 다른 창(보류 탭 연장)이 도는 동안 VM 줄 창의 옛 판 저장이 거절돼도 그 창은 ‘저장 중’ 으로 남지 않는다(주인 = 창)', async () => {
     reset(); click(vmBtn('gamma')); click(vmHoldBtn());
@@ -445,7 +445,7 @@ describe('재반증 r3770f — 진행 중 표시는 부모의 holdBusy 하나에
     expect(forms(tree)[0]).toMatchObject({ key: KC, busy: false });
     expect(btn(tree, '닫기').props.disabled).toBeFalsy();
     expect(put).toHaveBeenCalledTimes(1);                   // 옛 판 저장은 나가지 않았다
-    res.r({ ok: true }); await settle();
+    res.r({ ok: true, hold: null }); await settle();
   });
   it('F5: 접힌 줄 ‘보류 저장 실패’ 는 단추 — 누르면 줄이 펼쳐져 사유가 보이고, 이름에 사유를 싣는다', async () => {
     reset(); click(vmBtn('alpha')); click(vmHoldBtn());
@@ -551,7 +551,7 @@ describe('재반증 r3770g — 다시 받기 전 옛 판 · 풀기 대상 · 같
     const res = await saveVisible('보류', null);
     click(tabBtn('지금 있는 것'));
     expect(btn(screen(), '보류').props.title).toBe('보류를 저장하는 중입니다(gamma · VC-A) — 끝난 뒤 다시 눌러 주세요.');
-    res.r({ ok: true }); await settle();
+    res.r({ ok: true, hold: null }); await settle();
   });
   it('G6: 저장 중인 판의 저장을 다시 불러도(단추 밖 입구) 요청은 하나 · 창은 저장 중 그대로', async () => {
     reset(); click(vmBtn('alpha')); click(vmHoldBtn());
@@ -561,14 +561,14 @@ describe('재반증 r3770g — 다시 받기 전 옛 판 · 풀기 대상 · 같
     again.props.onClick(); await settle();
     expect(put).toHaveBeenCalledTimes(1);
     expect(forms(screen())[0]).toMatchObject({ key: KA, busy: true });
-    res.r({ ok: true }); await settle();
+    res.r({ ok: true, hold: null }); await settle();
   });
   it('M11: 스냅샷 목록 응답이 뒤바뀌어 와도 늦게 온 이전 응답은 버린다(seq)', async () => {
     reset(); const dq = deferred(); H.dataBody = dq;
     click(vmBtn('alpha')); click(vmHoldBtn());
-    let res = await saveVisible(); res.r({ ok: true }); await settle(); screen();
+    let res = await saveVisible(); res.r({ ok: true, hold: null }); await settle(); screen();
     click(vmBtn('beta')); click(vmHoldBtn());
-    res = await saveVisible(); res.r({ ok: true }); await settle(); screen();
+    res = await saveVisible(); res.r({ ok: true, hold: null }); await settle(); screen();
     expect(dq.q).toHaveLength(2);
     dq.q[1](dataWith([[KA, { until: NOW + 5 * DAY, reason: '새 판', at: NOW - 5000 }]])); await settle();
     dq.q[0](DATA); await settle();
@@ -587,7 +587,7 @@ describe('재반증 r3770h — 쓰기가 끝나면(성공 · 409 · 답 없음) 
     click(vmBtn('alpha')); click(vmHoldBtn());
     const res = await saveVisible();
     const dq = deferred(); H.dataBody = dq;
-    res.r({ ok: true }); await settle(); screen(); await settle();
+    res.r({ ok: true, hold: null }); await settle(); screen(); await settle();
     expect(dq.q).toHaveLength(1);
     const b = vmHoldBtn();
     expect(b.props.disabled).toBe(true);
@@ -604,7 +604,7 @@ describe('재반증 r3770h — 쓰기가 끝나면(성공 · 409 · 답 없음) 
     openExtC(); const NEW_AT = NOW - 7000;
     const r1 = await saveVisible('보류', null);
     const hq = deferred(); H.holdsBody = hq;
-    r1.r({ ok: true }); await settle(); screen(); await settle();
+    r1.r({ ok: true, hold: null }); await settle(); screen(); await settle();
     expect(hq.q).toHaveLength(1);
     expect(btn(screen(), '연장…').props.disabled).toBe(true);
     expect(btn(screen(), '풀기').props.disabled).toBe(true);
@@ -627,11 +627,11 @@ describe('재반증 r3770h — 쓰기가 끝나면(성공 · 409 · 답 없음) 
   it('H1: 표시한 뒤 · 새 받기가 시작되기 전에 도착한 앞선 받기(옛 판)는 잠금을 풀지 않는다', async () => {
     reset(); const dq = deferred(); H.dataBody = dq;
     click(vmBtn('beta')); click(vmHoldBtn());
-    let res = await saveVisible(); res.r({ ok: true }); await settle();
+    let res = await saveVisible(); res.r({ ok: true, hold: null }); await settle();
     click(vmBtn('alpha'));                                     // 이 그리기에서 받기 ①(beta 저장 뒤 · alpha 저장 전)이 나간다 — 아직 안 옴
     expect(dq.q).toHaveLength(1);
     click(vmHoldBtn());
-    res = await saveVisible(); res.r({ ok: true }); await settle();   // alpha 표시 · tick — 새 받기는 다음 그리기에
+    res = await saveVisible(); res.r({ ok: true, hold: null }); await settle();   // alpha 표시 · tick — 새 받기는 다음 그리기에
     dq.q[0].r(DATA); await settle();                           // 받기 ①(alpha 저장 전 시작 — 옛 판)이 지금 도착
     expect(vmHoldBtn().props.disabled).toBe(true);            // 이 그리기 뒤에 받기 ② 가 나간다
     await settle();
@@ -643,10 +643,10 @@ describe('재반증 r3770h — 쓰기가 끝나면(성공 · 409 · 답 없음) 
   it('Mc: 표시 뒤에 시작했어도 더 새 받기에 밀려 버려진 응답은 잠금을 풀지 않는다(보이는 목록이 바뀌지 않았다)', async () => {
     reset(); const dq = deferred(); H.dataBody = dq;
     click(vmBtn('alpha')); click(vmHoldBtn());
-    let res = await saveVisible(); res.r({ ok: true }); await settle();
+    let res = await saveVisible(); res.r({ ok: true, hold: null }); await settle();
     click(vmBtn('beta'));                                      // 받기 ①(alpha 표시 뒤)이 나간다
     click(vmHoldBtn());
-    res = await saveVisible(); res.r({ ok: true }); await settle();
+    res = await saveVisible(); res.r({ ok: true, hold: null }); await settle();
     click(vmBtn('alpha'));                                     // 받기 ②(beta 표시 뒤)가 나간다 — ① 은 이제 옛 받기
     expect(dq.q).toHaveLength(2);
     dq.q[0].r(dataWith([[KA, { until: NOW + 30 * DAY, reason: 'r', at: NOW - 9000 }]])); await settle();   // ① 이 늦게 — 버린다(seq)
@@ -660,7 +660,7 @@ describe('재반증 r3770h — 쓰기가 끝나면(성공 · 409 · 답 없음) 
     reset(); const dq = deferred(); const hq = deferred(); H.dataBody = dq; H.holdsBody = hq;
     click(vmBtn('gamma')); click(vmHoldBtn());
     const res = await saveVisible();
-    res.r({ ok: true }); await settle(); screen(); await settle();
+    res.r({ ok: true, hold: null }); await settle(); screen(); await settle();
     expect(vmHoldBtn().props.disabled).toBe(true);
     expect(resyncOf()?.[KC]).toBeTruthy();
     dq.q.at(-1).j(new Error('Failed to fetch')); await settle();
@@ -682,7 +682,7 @@ describe('재반증 r3770h — 쓰기가 끝나면(성공 · 409 · 답 없음) 
     reset(); const hq = deferred(); H.holdsBody = hq;
     click(vmBtn('alpha')); click(vmHoldBtn());
     const res = await saveVisible();
-    res.r({ ok: true }); await settle(); screen(); await settle();
+    res.r({ ok: true, hold: null }); await settle(); screen(); await settle();
     click(tabBtn('보류 '));
     expect(textOf(screen())).not.toContain(T.HOLD_RESYNC_TEXT);   // 보류 탭 목록(옛 판)에 alpha 가 없다
     expect(btn(screen(), '연장…').props.disabled).toBeFalsy();
@@ -721,7 +721,8 @@ describe('재반증 r3770i — 결과를 모르면(답 없음 · 5xx · 빈 본�
     const n0 = H.fetched.length;
     res.j(HTTP(403, { error: 'forbidden', requiredRole: ['admin'] }, '권한이 없습니다')); await settle(); screen(); await settle();
     expect(forms(screen())[0]).toMatchObject({ key: KA, busy: false });
-    expect(H.fetched.length).toBe(n0);
+    expect(H.fetched.length).toBeGreaterThan(n0);                       // r3770k K3: 403 은 줄의 쓰기 표지가 옛것일 수 있어 다시 받기만(잠그지 않는다)
+    expect(vmHoldBtn().props.disabled).toBeFalsy();
     expect(textOf(screen())).toContain('보류를 저장하지 못했습니다 — 권한이 없습니다');
   });
   it('I2 보류 탭: 연장의 답을 못 받으면 연장 창(옛 판)을 닫고 · 그 줄을 다시 받을 때까지 잠근다 — 온 뒤 새 판으로', async () => {
@@ -751,11 +752,11 @@ describe('재반증 r3770i — 결과를 모르면(답 없음 · 5xx · 빈 본�
   it('M7 보류 목록 쪽 H1: 표시 뒤 · 새 받기 전에 도착한 앞선 보류 목록 받기(옛 판)는 그 줄의 잠금을 풀지 않는다', async () => {
     reset(); const hq = deferred(); H.holdsBody = hq;
     click(vmBtn('alpha')); click(vmHoldBtn());
-    let res = await saveVisible(); res.r({ ok: true }); await settle();
+    let res = await saveVisible(); res.r({ ok: true, hold: null }); await settle();
     click(tabBtn('보류 '));                                     // 받기 ①(alpha 표시 뒤 · gamma 연장 전)이 나간다
     expect(hq.q).toHaveLength(1);
     click(btn(screen(), '연장…'));
-    res = await saveVisible('보류', null); res.r({ ok: true }); await settle();   // gamma 표시 — 새 받기는 다음 그리기에
+    res = await saveVisible('보류', null); res.r({ ok: true, hold: null }); await settle();   // gamma 표시 — 새 받기는 다음 그리기에
     hq.q[0].r(HOLDS_BODY); await settle();                       // 받기 ①(gamma 연장 전 시작 — 옛 판)이 지금 도착
     expect(btn(screen(), '연장…').props.disabled).toBe(true);     // 이 그리기 뒤에 받기 ② 가 나간다
     await settle();
@@ -767,10 +768,10 @@ describe('재반증 r3770i — 결과를 모르면(답 없음 · 5xx · 빈 본�
   it('M6 보류 목록 쪽 Mc: 더 새 받기에 밀려 버려진(live 아님) 보류 목록 응답은 잠금을 풀지 않는다', async () => {
     reset(); const hq = deferred(); H.holdsBody = hq;
     click(tabBtn('보류 ')); click(btn(screen(), '연장…'));
-    let res = await saveVisible('보류', null); res.r({ ok: true }); await settle();
+    let res = await saveVisible('보류', null); res.r({ ok: true, hold: null }); await settle();
     screen();                                                    // 받기 ①(gamma 표시 뒤)
     click(tabBtn('지금 있는 것')); click(vmBtn('alpha')); click(vmHoldBtn());
-    res = await saveVisible(); res.r({ ok: true }); await settle();
+    res = await saveVisible(); res.r({ ok: true, hold: null }); await settle();
     click(tabBtn('보류 '));                                      // 받기 ② — ① 은 이제 live 아님
     expect(hq.q).toHaveLength(2);
     hq.q[0].r({ ...HOLDS_BODY, holds: HOLDS_BODY.holds.map((h) => ({ ...h, at: NOW - 14000 })) }); await settle();
@@ -799,7 +800,7 @@ describe('재반증 r3770j — 판정은 상태 하나(holdOutcome): 받지 않�
       const n0 = H.fetched.length;
       res.j(e); await settle(); screen(); await settle();
       expect(forms(screen())[0], m).toMatchObject({ key: KA, busy: false, reason: '적던 사유' });
-      expect(H.fetched.length, m).toBe(n0);
+      expect(H.fetched.length > n0, m).toBe(e.status === 403);          // r3770k K3: 403 만 다시 받는다(잠그지 않고) — 429 에는 요청을 더 보내지 않는다
       expect(vmHoldBtn().props.disabled, m).toBeFalsy();
       expect(textOf(screen())).toContain(`보류를 저장하지 못했습니다 — ${m}`);
       click(vmBtn('alpha'));
@@ -862,6 +863,54 @@ describe('재반증 r3770j — 판정은 상태 하나(holdOutcome): 받지 않�
     expect(H.fetched.length).toBeGreaterThan(n0);
     expect(textOf(screen())).toContain('보류를 저장했는지 확인하지 못했습니다 — 응답 본문을 읽지 못했습니다(HTTP 200)');
     expect(textOf(screen())).not.toContain('30일 보류했습니다');
+  });
+});
+
+describe('재반증 r3770k — 풀기 진행 글 · 다른 응답을 성공으로 읽지 않기 · 거절 뒤 표지 다시 받기', () => {
+  const HTTP = (status, body, m = `/tools/snapshots/holds -> ${status}`) => Object.assign(new Error(m), { status, body });
+  const daysSel = (tree) => find(find(tree, (n) => n.type === HoldForm), (n) => n.props?.sort === false && typeof n.props.onChange === 'function');
+  it('K2 VM 줄 창에서 0일(풀기)을 보내는 동안 — 창 단추 ‘푸는 중…’ · 다른 줄은 ‘보류를 푸는 중입니다(gamma · VC-A)’', async () => {
+    reset(); click(vmBtn('gamma')); click(vmHoldBtn());
+    daysSel(screen()).props.onChange({ target: { value: '0' } }); screen();
+    const res = await saveVisible('풀기', null);
+    expect(btn(screen(), '푸는 중…')).toBeTruthy(); expect(btn(screen(), '저장 중…')).toBeNull();
+    const t = click(vmBtn('alpha'));                     // 다른 줄을 펼치면 그 줄의 잠긴 이유 글
+    expect(textOf(t)).toContain('보류를 푸는 중입니다(gamma · VC-A) — 끝나면 풀립니다');
+    expect(textOf(t)).not.toContain('보류를 저장하는 중입니다');
+    res.r({ ok: true, hold: null }); await settle();
+  });
+  it('K1 성공 모양이 아닌 2xx(다른 라우트의 { ok:true }) · 넘겨진 응답은 결과를 모른다 — 창을 닫고 다시 받는다 · ‘보류했습니다’ 가 아니다', async () => {
+    for (const [r, m] of [[{ status: 200, data: { ok: true, holds: [] } }, '예상하지 못한 응답입니다(HTTP 200)'], [{ status: 200, data: { ok: true, hold: null }, redirected: true }, '요청이 다른 주소로 넘겨졌습니다(HTTP 200)']]) {
+      reset(); click(vmBtn('alpha')); click(vmHoldBtn());
+      const res = await saveVisible();
+      const n0 = H.fetched.length;
+      res.r(r); await settle(); screen(); await settle();
+      expect(forms(screen()), m).toEqual([]);
+      expect(H.fetched.length).toBeGreaterThan(n0);
+      expect(textOf(screen())).toContain(`보류를 저장했는지 확인하지 못했습니다 — ${m}`);
+      expect(textOf(screen())).not.toContain('보류했습니다 —');
+    }
+  });
+  it('K3 연장의 503 holdsUnreadable — 창 · 입력을 남기고(받지 않은 거절) 보류 목록은 다시 받는다(못 읽음 표지가 오게) · 그 줄을 잠그지 않는다', async () => {
+    reset(); click(tabBtn('보류 ')); click(btn(screen(), '연장…'));
+    const res = await saveVisible('보류', '연장 사유');
+    const n0 = holdsFetches();
+    res.j(HTTP(503, { ok: false, code: 'holdsUnreadable', reason: '보류 목록 파일을 읽지 못해 저장하지 않습니다 — 파일을 확인한 뒤 다시 시도하세요.' })); await settle(); screen(); await settle();
+    expect(find(screen(), (n) => n.type === HoldForm)?.props.form).toMatchObject({ key: KC, busy: false, reason: '연장 사유' });
+    expect(holdsFetches()).toBeGreaterThan(n0);
+    expect(btn(screen(), '풀기').props.disabled).toBeFalsy();
+    expect(textOf(screen())).toContain('보류를 저장하지 못했습니다 — 보류 목록 파일을 읽지 못해');   // 연장 창이 열려 있으면 그 창 아래에(목록 위 줄에서는 뺀다)
+  });
+  it('holdBusyText · holdRefreshAfter · holdOutcome(넘겨짐) · holdWrite(모양)', async () => {
+    expect(T.holdBusyText({ key: 'A', name: 'g', where: 'VC', release: true })).toBe('보류를 푸는 중입니다(g · VC)');
+    expect(T.holdBusyText({ key: 'A', release: true }, 'A')).toBe('이 VM 의 보류를 푸는 중입니다');
+    const E = (o, status) => Object.assign(new Error('m'), { holdOutcome: o, status });
+    expect([E('refused', 403), E('refused', 503), E('refused', 429), E('refused', 400), E('refused', 413), E('unknown', 503), E('changed', 409), null].map(T.holdRefreshAfter))
+      .toEqual([true, true, false, false, false, false, false, false]);
+    expect(T.holdOutcome(200, { ok: true }, true)).toBe('unknown'); expect(T.holdOutcome(404, null, true)).toBe('unknown'); expect(T.holdOutcome(200, { ok: true }, false)).toBe('ok');
+    const e = await T.holdWrite(() => ({ status: 200, data: { ok: true } }), (d) => Object.hasOwn(d, 'hold')).catch((x) => x);
+    expect([e.holdOutcome, e.message]).toEqual(['unknown', '예상하지 못한 응답입니다(HTTP 200)']);
+    expect(await T.holdWrite(() => ({ status: 200, data: { ok: true, hold: null } }), (d) => Object.hasOwn(d, 'hold'))).toEqual({ ok: true, hold: null });
   });
 });
 

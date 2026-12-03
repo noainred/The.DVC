@@ -27,7 +27,8 @@ export function extendDays(h, now = Date.now()) {
 /** 보류 풀기 요청 → 안내 글. 여러 건 · 한 건 모두 이 한 경로(서버가 하나라도 걸리면 아무것도 풀지 않는다). 결과 판정은 snapText.holdWrite(상태 기반 — r3770j). */
 export function releaseHoldKeys(keys, send = sendJsonStatus) {
   // v3.77.0(결정 1): 키마다 목록에서 본 판(at — 건 시각)을 함께 보낸다 — 그 사이 다른 관리자가 바꾼 보류가 있으면 서버가 409(아무것도 풀지 않음)
-  return holdWrite(() => send('/tools/snapshots/holds/release', 'POST', { keys: keys.map((k) => ({ vcenterId: k.vcenterId, vmId: k.vmId, at: numOrNull(k.at) })) }))
+  //   성공 모양 = { ok:true, released: 정수 }(r3770k K1)
+  return holdWrite(() => send('/tools/snapshots/holds/release', 'POST', { keys: keys.map((k) => ({ vcenterId: k.vcenterId, vmId: k.vmId, at: numOrNull(k.at) })) }), (d) => Number.isInteger(d.released))
     .then((r) => `${numOrNull(r.released) ?? keys.length}건의 보류를 풀었습니다 — 다음 판정부터 사내 기준으로 다시 봅니다.`);
 }
 

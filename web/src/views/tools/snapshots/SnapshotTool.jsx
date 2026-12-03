@@ -26,7 +26,7 @@ import { vcHash } from '../../vcd/vcdRoute.js';
 import {
   BANDS, BAND_COLOR, BAND_FG, bandLabels, VIEWS, signalDefs, matchKey, sortItems, gbSum, groupItems, GROUPS, bandGradient, summaryOf, corpCards,
   logPos, gbText, daysText, dateText, requestText, CSV_HEAD, csvRow, parseSnapHash, buildSnapHash,
-  changeMap, changeKey, clearedSince, seriesValues, lineGeom, goneRows, goneSummary, GROW_GB, corpFootText, unreadSumText, trendOf, excludedMarks, trendCaption, holdAction, sameHoldForm, holdNotesSet, holdNoteLines, holdBusyText, HOLD_BUSY_TEXT, HOLD_RESYNC_TEXT, holdResyncMark, holdResyncDone, holdResyncWaits, holdStaleAfter, holdChip, holdChipCls, holdWrite, holdFailNote,
+  changeMap, changeKey, clearedSince, seriesValues, lineGeom, goneRows, goneSummary, GROW_GB, corpFootText, unreadSumText, trendOf, excludedMarks, trendCaption, holdAction, sameHoldForm, holdNotesSet, holdNoteLines, holdBusyText, HOLD_BUSY_TEXT, HOLD_RESYNC_TEXT, holdResyncMark, holdResyncDone, holdResyncWaits, holdStaleAfter, holdRefreshAfter, holdChip, holdChipCls, holdWrite, holdFailNote,
 } from './snapText.js';
 import HoldList, { HoldNote } from './HoldList.jsx';
 import './snapshots.css';
@@ -195,13 +195,14 @@ export default function SnapshotTool({ scope = '', initial = null, initialHist =
     const r = holdRun.current;
     if (r.cur) return Promise.reject(Object.assign(new Error(HOLD_BUSY_TEXT), { holdOutcome: 'busy', body: { code: 'hold-busy', owner: r.owner } }));
     const id = ++r.id; r.cur = id; r.owner = meta.owner ?? null;
-    setHoldBusy({ key, id, name: meta.name || '', where: meta.where || '', keys: meta.keys || null }); holdNote(key, null);
+    setHoldBusy({ key, id, name: meta.name || '', where: meta.where || '', keys: meta.keys || null, release: !!meta.release }); holdNote(key, null);
     // r3770h H2: 쓰기가 끝나면(성공 · 판이 바뀐 거절 · 답을 못 받음 — snapText.holdStaleAfter) 그 키의 판은 옛것이다 — 표시하고 두 목록을 다시 받는다.
     //   409 길에만 걸었더니(r3770g) 방금 성공한 보류를 다시 열 때 옛 판으로 보내 ‘다른 관리자가 바꿨습니다’ 를 봤다(훨씬 자주 지나는 길). 한 곳에서 건다.
     const touched = key === '*' ? (meta.keys || []) : [key];
     const stale = () => { markResync(touched); setTick((t) => t + 1); };
     return Promise.resolve().then(task)
-      .then((v) => { stale(); return v; }, (e) => { if (holdStaleAfter(e)) stale(); throw e; })
+      // r3770k K3: 받지 않은 거절이라도 목록 표지가 옛것일 수 있으면(503 못 읽음 · 403) 잠그지 않고 다시 받기만
+      .then((v) => { stale(); return v; }, (e) => { if (holdStaleAfter(e)) stale(); else if (holdRefreshAfter(e)) setTick((t) => t + 1); throw e; })
       .finally(() => { if (r.cur === id) { r.cur = 0; r.owner = null; } setHoldBusy((b) => (b?.id === id ? null : b)); });
   };
   // VM 줄 보류 창의 저장 결과 — 실패는 늘 그 VM 의 결과로(창이 지금 보이든 말든). 판정은 snapText.holdFailNote 하나(상태 기반 — 재반증 r3770j):
@@ -664,7 +665,8 @@ export function creatorText(c, x) {
  */
 export function saveHold(form, send = sendJsonStatus) {
   // v3.77.0(결정 1): 창을 열 때 본 보류의 판(expect — { held, at })을 함께 보낸다 — 그 사이 다른 관리자가 바꿨으면 서버가 409(사유를 결과 표에 보인다)
-  return holdWrite(() => send('/tools/snapshots/holds', 'PUT', { vcenterId: form.vcenterId, vmId: form.vmId, days: Number(form.days), reason: form.reason, ...(form.expect ? { expect: form.expect } : {}) }))
+  //   성공 모양 = { ok:true, hold }(hold 는 풀기면 null — r3770k K1: 다른 라우트의 { ok:true } 를 성공으로 읽지 않게)
+  return holdWrite(() => send('/tools/snapshots/holds', 'PUT', { vcenterId: form.vcenterId, vmId: form.vmId, days: Number(form.days), reason: form.reason, ...(form.expect ? { expect: form.expect } : {}) }), (d) => Object.hasOwn(d, 'hold'))
     .then(() => (Number(form.days) ? `${form.days}일 보류했습니다 — 그동안 이 VM 의 스냅샷은 판정하지 않습니다(카드 · VM 구성 점검 · 알림 포함).` : '보류를 풀었습니다.'));
 }
 
@@ -688,7 +690,7 @@ export function HoldForm({ form, setForm, held, run, locked = false, lockText = 
     //   실패 사유는 창이 아니라 부르는 쪽의 결과 표(VM 키마다 — snapText.holdNotesSet)로: 창은 안 보이거나 버려질 수 있다(r3770b · c — 구조 재설계).
     //   onFail 이 없으면 이 창이 아직 열려 있을 때만 창 안에.
     //   run(부르는 쪽의 runHold)이 있으면 화면에 하나씩 — 진행 중인 다른 보류 요청이 있으면 거절(onFail).
-    (run ? run(form.key, () => saveHold(form), { owner: form }) : saveHold(form)).then(onDone).catch((e) => {
+    (run ? run(form.key, () => saveHold(form), { owner: form, release: Number(form.days) === 0 }) : saveHold(form)).then(onDone).catch((e) => {
       // 겹친 요청(같은 틱 두 번 누름 — runHold 가 보내지 않음)은 결과가 아니다 — 앞 요청이 이 창을 마무리한다 · 저장 중 표시만 되돌린다(앞 요청이 다른 창 것이면 잠김으로 보인다)
       //   (r3770e N1: 진행 중인 요청이 이 창 것이면 건드리지 않는다 — 저장 중 표시를 되돌리면 첫 요청이 도는 동안 닫기 · 입력이 열렸다.
       //    ‘이 창 것’ = 같은 판의 창(form 객체 — 두 번 누름은 같은 판에서 나온다). 키로 가리면 같은 VM 의 다른 창이 도는 동안 이 창이 ‘저장 중’ 으로 남았다 — r3770f F4)
@@ -705,7 +707,7 @@ export function HoldForm({ form, setForm, held, run, locked = false, lockText = 
         {[7, 14, 30, 60, 90].map((d) => <option key={d} value={d}>{d}일</option>)}
       </Select></label>
       {Number(form.days) > 0 && <label className="grow">사유 <input type="text" maxLength={200} value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} placeholder="예: DB 이관 끝날 때까지(11월 말)" disabled={form.busy} /></label>}
-      <button type="button" className="snp-btn sm" onClick={save} disabled={form.busy || locked || (Number(form.days) > 0 && !form.reason.trim())} title={locked ? `${lockText || '다른 보류 요청을 처리하는 중입니다'} — 끝난 뒤 다시 눌러 주세요.` : undefined}>{form.busy ? '저장 중…' : Number(form.days) ? '보류' : '풀기'}</button>
+      <button type="button" className="snp-btn sm" onClick={save} disabled={form.busy || locked || (Number(form.days) > 0 && !form.reason.trim())} title={locked ? `${lockText || '다른 보류 요청을 처리하는 중입니다'} — 끝난 뒤 다시 눌러 주세요.` : undefined}>{form.busy ? (Number(form.days) ? '저장 중…' : '푸는 중…') : Number(form.days) ? '보류' : '풀기'}</button>
       <button type="button" className="snp-btn sm" onClick={() => { setForm(null); onClose?.(); }} disabled={form.busy}>닫기</button>
       <span className="snp-note">관리자만 · 기한이 지나면 자동으로 다시 판정합니다 · 감사 기록에 남습니다.</span>
       {form.error && <span className="snp-note warn">저장하지 못했습니다 — {form.error}</span>}

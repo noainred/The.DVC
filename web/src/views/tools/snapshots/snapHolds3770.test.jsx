@@ -22,7 +22,7 @@ describe('결정 1 — 판을 함께 보낸다', () => {
   });
   it('한 건 저장(saveHold)은 창을 열 때 본 판(expect)을 싣는다 · 없으면 싣지 않는다', async () => {
     const sent = [];
-    const put = async (url, method, body) => { sent.push(body); return { status: 200, data: { ok: true } }; };
+    const put = async (url, method, body) => { sent.push(body); return { status: 200, data: { ok: true, hold: null } }; };
     await saveHold({ vcenterId: 'va', vmId: 'va:1', days: 30, reason: 'r', expect: { held: true, at: 5 } }, put);
     await saveHold({ vcenterId: 'va', vmId: 'va:1', days: 30, reason: 'r' }, put);
     expect(sent[0].expect).toEqual({ held: true, at: 5 }); expect('expect' in sent[1]).toBe(false);
