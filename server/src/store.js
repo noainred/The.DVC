@@ -226,22 +226,27 @@ export async function overlayIdracPower(snap) {
     // 우선순위: 서버에 명시 지정된 vcenterId → 호스트명 → 서비스태그 → (미매핑).
     // 설정 시 vCenter 미매핑(귀속 안 됨) 측정 전력을 총합/보고/롤업에서 제외.
     // vcenterFirst: 매칭된 Dell 호스트는 vCenter 추정 전력으로, iDRAC은 베어메탈만 — 호스트 전력에 iDRAC을 섞지 않는다.
-    const measured = filterMeasuredByMapping(applyFleetAssign(await allMeasuredPower({ hosts: snap.hosts, vcenterFirst: true, ...vcSkip })), snap);
+    // v3.74.1: physical = 물리 출처(iDRAC · OME · 원격)끼리만 중복 제거한 현재 전력 대수 + 등록부 활성 항목 수 — 서비스 점검 '전력 수집' 행의 판정 근거.
+    //   아래 servers(관제 콘솔 '전력 보고 N대')는 vCenter 추정 호스트를 먼저 넣어 물리 대수를 가리므로 그 행이 쓰면 iDRAC/OME 가 0대여도 '정상' 이 된다(반증 2회차 F1).
+    //   매핑 필터(filterMeasuredByMapping) 밖의 수다 — '값이 들어오는가' 를 보는 것이지 귀속이 아니다.
+    const physical = {};
+    const measured = filterMeasuredByMapping(applyFleetAssign(await allMeasuredPower({ hosts: snap.hosts, vcenterFirst: true, ...vcSkip, physicalOut: physical })), snap);
     const idx = buildHostIndex(snap.hosts);
     const validVcIds = new Set(snap.vcenters.map((v) => v.id));
     const byVc = new Map();
     const countByVc = new Map(); // v2.583: 범위 계정 KPI 용(vCenter 별 보고 서버 수 — scopedRollups)
-    let totalW = 0, count = 0;
+    let totalW = 0, count = 0, vcEst = 0;
     for (const mm of measured) {
       const w = Number(mm.watts);
       if (!Number.isFinite(w)) continue;
       count++; totalW += w;
+      if (mm.source === 'vcenter') vcEst++;
       const hit = resolveServerVcenter(mm, idx, validVcIds);
       const vcId = hit ? hit.vcenterId : '(미매핑)';
       byVc.set(vcId, (byVc.get(vcId) || 0) + w);
       countByVc.set(vcId, (countByVc.get(vcId) || 0) + 1);
     }
-    snap.measuredPower = { totalWatts: Math.round(totalW), servers: count, byVc: Object.fromEntries(byVc), countByVc: Object.fromEntries(countByVc),
+    snap.measuredPower = { totalWatts: Math.round(totalW), servers: count, byVc: Object.fromEntries(byVc), countByVc: Object.fromEntries(countByVc), physical, vcenterEstimated: vcEst,
       vcPowerSkipped: loadPowerSettings().includeVcenterPower === false ? null : vcPowerSkippedOf(snap.hosts, vcSkip) }; // v2.733(C2-02): 합산에서 뺀 vCenter 추정 전력(대수·사유)
   } catch { /* power overlay is best-effort */ }
   return snap;

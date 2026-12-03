@@ -2380,3 +2380,13 @@ v3.54.0 으로, 그 뒤 또 다른 세션이 **v3.54.0(실제 설치 OS)** 을 �
   화면은 사유별 건수를 말하고, 정리 결과는 그 줄 자리에 말한다. 정리는 센 뒤에 확인된 기록을 건드리지 않는다.
 - 대기 중 문구도 이미 끝난 것(건너뜀 · 넘침 · 꺼짐)을 모두 말한다(15b S4).
 - 회귀: `server/test/bmDesign352b.test.js`(15b S1 · 키 왕복 · 15c P1 IP 바뀜 · P2 사유 · 15a J1) · 변이 6개 전부 잡힘.
+
+### v3.74.1 서비스 점검 '전력 수집(iDRAC/OME)' 행 — 관제 콘솔 수 ≠ 물리 수집 대수(2026-12-03)
+
+- 롤업 값은 `rollups.global.*` 에 있다 — `rollups.powerReporting` 같은 최상위 칸은 없다(서비스 점검이 그 칸을 읽어 '측정 호스트 0' 이 늘 떴다 · v3.74.0 반증).
+- `rollups.global.powerReporting`(= `measuredPower.servers` — 관제 콘솔 '서버 전력 보고 N대')은 vCenter 추정 전력 호스트를 **먼저** 넣고(vcenterFirst · includeVcenterPower 기본 켬)
+  같은 박스의 iDRAC 을 dedup 으로 뺀 수다 — **iDRAC/OME 수집이 도는가의 근거가 아니다**(iDRAC/OME 0대여도 수백 대 — 첫 수정이 그 수로 판정해 거짓 '정상', 반증 2회차 F1 재현).
+  물리 수집 판정은 `measuredPower.physical`(`allMeasuredPower({ physicalOut })` — 같은 후보 · 같은 순서를 별도 추적기로 **물리끼리만** dedup · 반환 목록 불변)로 한다.
+- vcenterFirst 목록의 `source` 로 물리 대수를 세지 말 것 — ESXi 를 받치는 iDRAC 서버가 vCenter 추정 항목에 밀려 빠져 줄어든다.
+- 원격 수집기 **개수**는 전력 값의 근거가 아니다 — 전력을 보내던(상태 `hosts > 0` — 직전 정상 pull 의 전력 호스트 수 · 실패해도 유지) 수집기만 출처, `ok === false` 는 실패(정상 근거 아님).
+- 판정: 물리 > 0 정상(전력을 보내던 수집기 실패면 주의) · 출처가 있는데 0 주의 · 출처 없음 꺼짐 · 첫 수집 전 · 집계 못 읽음 · (물리 0 이고) 등록부 못 읽음 모름. 회귀 `test/healthPowerRow3741.test.js`(변이 16/16).
