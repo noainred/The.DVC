@@ -49,8 +49,9 @@ th.r,td.r{text-align:right}
 
   <nav style="display:flex;flex-wrap:wrap;border-bottom:1px solid #243049" aria-label="OS 보안 점검 탭">
     <a class="tab" href="Main.dc.html">전체 현황</a>
-    <a class="tab" href="Hosts.dc.html">대상별<span class="n">5,850</span></a>
+    <a class="tab" href="Hosts.dc.html">대상별<span class="n">6,062</span></a>
     <a class="tab" href="Checks.dc.html">항목별<span class="n">54</span></a>
+    <a class="tab" href="Intrusion.dc.html">침해 흔적<span class="n" style="background:rgba(239,68,68,.22);color:#fca5a5">3</span></a>
     <a class="tab on" href="Settings.dc.html">설정 · 예외<span class="n">12</span></a>
   </nav>
 
@@ -70,22 +71,24 @@ th.r,td.r{text-align:right}
         <span class="l">점검 기준</span>
         <div class="v"><span class="opt on">기본 54항목</span><span class="opt">높음만 21항목</span><span class="sm">항목별 켜기 · 끄기는 ‘항목별’ 탭에서</span></div>
         <span class="l">알림 메일</span>
-        <div class="v"><span class="opt on">높음 항목이 새로 실패하면</span><span class="opt">보내지 않음</span><span class="sm">법인마다 점검 한 번에 한 통으로 묶습니다</span></div>
+        <div class="v"><span class="opt on">침해 의심이 새로 생기면</span><span class="opt on">높음 항목이 새로 실패하면</span><span class="opt">보내지 않음</span><span class="sm">법인마다 점검 한 번에 한 통으로 묶습니다</span></div>
+        <span class="l">침해 흔적 기준선</span>
+        <div class="v"><span>첫 점검은 기준선만 만들고 알리지 않습니다</span><span class="sm">그 뒤로는 기준선과 달라진 것(새 계정 · 키 · 서비스 · 예약 작업 · 리슨 포트)만 발견으로 올립니다</span></div>
       </div>
       <div style="display:flex;flex-wrap:wrap;gap:8px;padding:12px 16px;border-top:1px solid #243049"><button class="btn pri" type="button">저장</button><span class="sm" style="align-self:center">저장 내용은 감사 로그에 남습니다</span></div>
     </div>
 
     <div class="card" style="flex:1 1 560px">
-      <div class="sect"><h2>법인별 대상 · 게스트 계정</h2><span class="sm">계정은 ‘게스트 계정 설정’ 에 등록한 것을 그대로 씁니다 — 여기서 암호를 받지 않습니다</span></div>
+      <div class="sect"><h2>법인별 대상 · 계정</h2><span class="sm" style="white-space:normal">VM 은 ‘게스트 계정 설정’, 베어메탈은 ‘베어메탈 OS 계정’ 에 등록한 것을 그대로 씁니다 — 여기서 암호를 받지 않습니다</span></div>
       <div style="overflow-x:auto">
-      <table style="min-width:520px">
-        <thead><tr><th>법인</th><th>점검</th><th>Linux 계정</th><th>Windows 계정</th><th>어디서 실행</th></tr></thead>
+      <table style="min-width:680px">
+        <thead><tr><th>법인</th><th>점검</th><th>Linux 계정</th><th>Windows 계정</th><th>베어메탈(SSH)</th><th>어디서 실행</th></tr></thead>
         <tbody>
-          <tr><td style="font-weight:700">한국 본사</td><td><span class="tag ok">켜짐</span></td><td><span class="tag ok">있음</span></td><td><span class="tag ok">있음</span></td><td>법인 엣지 <span class="sm mono">edge-kr-01</span></td></tr>
-          <tr><td style="font-weight:700">폴란드</td><td><span class="tag ok">켜짐</span></td><td><span class="tag ok">있음</span></td><td><span class="tag ok">있음</span></td><td>법인 엣지 <span class="sm mono">edge-pl-01</span></td></tr>
-          <tr><td style="font-weight:700">멕시코</td><td><span class="tag ok">켜짐</span></td><td><span class="tag ok">있음</span></td><td><span class="tag unk">없음</span> <span class="sm">Windows 68대 못 읽음</span></td><td>법인 엣지 <span class="sm mono">edge-mx-01</span></td></tr>
-          <tr><td style="font-weight:700">인도</td><td><span class="tag ok">켜짐</span></td><td><span class="tag bad">인증 실패 — 멈춤</span></td><td><span class="tag ok">있음</span></td><td>중앙에서 직접 <span class="sm">엣지 없음</span></td></tr>
-          <tr><td style="font-weight:700">독일</td><td><span class="tag unk">꺼짐</span></td><td><span class="tag ok">있음</span></td><td><span class="tag ok">있음</span></td><td>법인 엣지 <span class="sm mono">edge-de-01</span></td></tr>
+          <tr><td style="font-weight:700">한국 본사</td><td><span class="tag ok">켜짐</span></td><td><span class="tag ok">있음</span></td><td><span class="tag ok">있음</span></td><td>96대 중 88대 등록</td><td>법인 엣지 <span class="sm mono">edge-kr-01</span></td></tr>
+          <tr><td style="font-weight:700">폴란드</td><td><span class="tag ok">켜짐</span></td><td><span class="tag ok">있음</span></td><td><span class="tag ok">있음</span></td><td>14대 중 12대 등록</td><td>법인 엣지 <span class="sm mono">edge-pl-01</span></td></tr>
+          <tr><td style="font-weight:700">멕시코</td><td><span class="tag ok">켜짐</span></td><td><span class="tag ok">있음</span></td><td><span class="tag unk">없음</span> <span class="sm">Windows 68대 못 읽음</span></td><td>6대 중 6대 등록</td><td>법인 엣지 <span class="sm mono">edge-mx-01</span></td></tr>
+          <tr><td style="font-weight:700">인도</td><td><span class="tag ok">켜짐</span></td><td><span class="tag bad">인증 실패 — 멈춤</span></td><td><span class="tag ok">있음</span></td><td><span class="tag unk">대상 없음</span></td><td>중앙에서 직접 <span class="sm">엣지 없음</span></td></tr>
+          <tr><td style="font-weight:700">독일</td><td><span class="tag unk">꺼짐</span></td><td><span class="tag ok">있음</span></td><td><span class="tag ok">있음</span></td><td>9대 중 0대 등록 <span class="sm">전부 못 읽음</span></td><td>법인 엣지 <span class="sm mono">edge-de-01</span></td></tr>
         </tbody>
       </table>
       </div>

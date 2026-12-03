@@ -49,18 +49,25 @@ a{color:#93c5fd}a:hover{color:#bfdbfe}
     <a class="tab on" href="Main.dc.html">전체 현황</a>
     <a class="tab" href="Hosts.dc.html">대상별</a>
     <a class="tab" href="Checks.dc.html">항목별</a>
+    <a class="tab" href="Intrusion.dc.html">침해 흔적</a>
     <a class="tab" href="Settings.dc.html">설정 · 예외</a>
   </nav>
 
+  <a href="Intrusion.dc.html" class="card" style="padding:12px 14px;display:flex;flex-direction:column;gap:6px;border-color:rgba(239,68,68,.55);text-decoration:none;color:#e6edf6">
+    <span><span class="tag bad">침해 의심 3대</span></span>
+    <span style="font-weight:700">pl-file-01 · us-etl-11 · kr-hpc-bm-07</span>
+    <span class="sm">확인 필요 41건 · 눌러서 보기 →</span>
+  </a>
+
   <div class="card" style="padding:12px 14px;display:flex;flex-direction:column;gap:6px;border-color:#3b4a6b">
-    <span style="font-weight:700">VM 5,850대 중 4,912대를 점검했습니다.</span>
-    <span class="sm">못 읽은 938대는 점수에 넣지 않았습니다 — 게스트 계정 없음 611 · VMware Tools 응답 없음 284 · 시한 초과 43</span>
+    <span style="font-weight:700">대상 6,062대(VM 5,850 · 베어메탈 212) 중 5,096대를 점검했습니다.</span>
+    <span class="sm">못 읽은 966대는 점수에 넣지 않았습니다 — 게스트 계정 없음 611 · VMware Tools 응답 없음 284 · SSH 접속 불가 28 · 시한 초과 43</span>
   </div>
 
   <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px">
     <div class="card kpi"><span class="lbl">평균 점수</span><span class="big">71</span><span class="sm">Linux 74 · Windows 66</span></div>
     <div class="card kpi"><span class="lbl">높음 실패</span><span class="big" style="color:#fca5a5">1,284</span><span class="sm">대상 412대</span></div>
-    <div class="card kpi"><span class="lbl">못 읽음</span><span class="big" style="color:#aebbd0">938</span><span class="sm">따로 셈</span></div>
+    <div class="card kpi"><span class="lbl">못 읽음</span><span class="big" style="color:#aebbd0">966</span><span class="sm">따로 셈</span></div>
     <div class="card kpi"><span class="lbl">지난 점검 대비</span><span class="big">+2</span><span class="sm">해결 112 · 새 실패 37</span></div>
   </div>
 
