@@ -12,6 +12,7 @@ import { createHash } from 'node:crypto';
 import { config } from '../src/config.js';
 import { osDb, osDbError, FILE as DB_FILE, _resetOsDb } from '../src/inventory/osDb.js';
 import { _resetOsRecorder } from '../src/inventory/osRecorder.js';
+import { runExitFlush } from '../src/util/exitFlush.js';
 import * as osStore from '../src/inventory/osStore.js';
 
 const JSON_FILE = () => path.join(config.configDir, 'os-inventory.json');
@@ -2253,6 +2254,8 @@ test('71 지운 뒤 내보내기 전에 비정상 종료하고 다음 프로세�
       clock.adv(2_000); clock.adv(30_000); clock.adv(20_000);                  // P1 — 저장 · 내보냄 · 20초 뒤
       pruneTo(['keep']); clock.adv(2_000);                                     // v 지움(삭제 표지) — 내보내기(30초) 전에
       assert.ok(osDb().db.prepare('SELECT 1 FROM vm_os_guest_gone WHERE vm_id=?').get('vc-a:v'), '시험 전제 — 삭제 표지');
+      assert.equal(JSON.parse(fs.readFileSync(JSON_FILE(), 'utf8'))['vc-a:v'], undefined, '지우는 저장이 파일을 먼저 쓰지 않았다');
+      assert.equal(metaOf('json_hash'), createHash('sha256').update(fs.readFileSync(JSON_FILE())).digest('hex'), '지우는 저장이 쓴 파일을 같은 트랜잭션에 흡수했다고 적지 않았다(다음 기동이 다시 파싱)');
       crashNow(); clock.set(clock.off + 10_000 - 15_000);                      // P2 — 10초 뒤 · 시계가 15초 뒤로
       loseDb(); osStore.getOsResults();
       assert.equal(osStore.osStoreMode(), 'json');
@@ -2369,4 +2372,40 @@ test('75 저장 실패가 이어지는 동안 새 결과가 잇달아 와도 —
     assert.equal(osStore.getScanInfo('vc-a:n119')?.os, ROCKY('9.5').os);
     assert.equal(osStore.getScanInfo('vc-a:a')?.os, ROCKY('9.3').os);
   } finally { fs.renameSync = ren0; clock.reset(); unq(); endTimers(); }
+});
+
+test('76 저장 실패 동안 폴백 쓰기 간격(10초) 안에 종료하면 — 종료 직전 저장은 간격을 기다리지 않고 마지막 결과를 폴백 JSON 에 쓴다(R8 · S1 고침의 경계 · 이 파일에서 runExitFlush 는 이것 하나)', () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const unq = quietOn();
+  try {
+    fresh(); clock.set(0);
+    osStore.getOsResults(); osStore.upsertOs(gvm('vc-a', 'a'), RHEL94); clock.adv(2_000); clock.adv(30_000);
+    const x = osDb(); const up0 = x.st.guestUpsert;
+    x.st.guestUpsert = { run: () => { throw Object.assign(new Error('database or disk is full(시험)'), { errcode: 13 }); } };
+    osStore.upsertOs(gvm('vc-a', 'a'), ROCKY('9.3')); clock.adv(2_000);      // 첫 실패 — 폴백을 쓰고 10초 간격이 시작된다
+    osStore.upsertOs(gvm('vc-a', 'z'), ROCKY('9.6'));                          // 간격 안의 새 결과 — 묶음(2초) 전에 종료
+    assert.equal(runExitFlush('시험').skipped, false);
+    assert.equal(JSON.parse(fs.readFileSync(JSON_FILE(), 'utf8'))['vc-a:z']?.os, ROCKY('9.6').os, '종료 직전 저장이 폴백 간격을 기다려 마지막 결과를 쓰지 않았다');
+    x.st.guestUpsert = up0;
+    crashNow(); osStore.getOsResults();
+    assert.equal(osStore.getScanInfo('vc-a:z')?.os, ROCKY('9.6').os);
+  } finally { clock.reset(); unq(); endTimers(); }
+});
+
+test('77 옛 판이 남긴 내보내기 표지(내보낸 시각 · 순번 없음)가 지금보다 앞서도 — 그 뒤 저장이 실패해 폴백 파일에만 남긴 결과를 다음 기동이 거르지 않는다: DB 를 열 때 그 표지 위로 바닥을 올린다(변이 Q3)', () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const unq = quietOn();
+  try {
+    fresh(); clock.set(0);
+    osStore.getOsResults(); osStore.upsertOs(gvm('vc-a', 'keep'), RHEL94); clock.adv(2_000); clock.adv(30_000);
+    const db = osDb().db;                                                    // 옛 판의 표지 — 내보낸 시각(행들의 시도 시각보다 나중) · 순번 칸 없음
+    db.prepare('UPDATE os_meta SET v=? WHERE k=?').run(String(Date.now() + 3_600_000), 'json_imported_at');
+    db.prepare('DELETE FROM os_meta WHERE k IN (?, ?)').run('json_export_sq', 'json_hash');
+    crashNow(); osStore.getOsResults();                                      // P2 — 시계는 그 표지보다 1시간 앞서 있지 않다
+    osDb().db.exec(BOOM);
+    osStore.upsertOs(gvm('vc-a', 'v'), ROCKY('9.5')); clock.adv(2_000);      // 저장 실패 → 폴백 파일에만
+    osDb().db.exec('DROP TRIGGER boom');
+    crashNow(); osStore.getOsResults();                                      // P3 — 들여온다
+    assert.equal(osStore.getScanInfo('vc-a:v')?.os, ROCKY('9.5').os, '옛 판의 앞선 내보내기 표지 아래로 쓴 결과를 다음 기동이 걸렀다');
+  } finally { clock.reset(); unq(); endTimers(); }
 });
