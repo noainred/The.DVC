@@ -645,6 +645,11 @@
       창에서 0일(풀기)을 고른 결과는 ‘풀기’ 로 말하고(J2 — 접힌 표시 ‘보류 풀기 실패 · 확인 필요’ · `holdChip`), 결과 모름 표시는 노랑(`.snp-tg.a` · `holdChipCls`). 고른 것 풀기 결과(키 ‘*’)는 글 줄로만 보여 unsure · release 칸을 싣지 않는다.
       runHold 의 겹친 누름 거절은 `holdOutcome: 'busy'`(보내지 않았다 — 다시 받지 않는다 · 부르는 쪽은 hold-busy 를 먼저 본다).
       시험: 시험 틀은 `sendJsonStatus` 를 흉내 내 본문 · HttpError 모양을 상태로 바꾼다 · r3770j 화면 재현(J1 VM 줄 · 연장 · J2 VM 줄 · 연장 · J3 · J4) · `holdOutcome` 표 · 실제 api.js 시험(`holdStale3770.test.jsx` — HTML 400 · 409 · 200 · 502 · 504 · 500 · 503 · 끊김 · 시한 · 409 · 404 · 400 · 403 · OTP · 413 · 429 · 401).
+      **재반증 r3770k**(재설계를 깨는 확정 반례 없음 · 확정 1 · 추정 2 — 모두 낮음): K2 창에서 0일(풀기)을 보내는 동안의 글이 ‘저장 중…’ · ‘보류를 저장하는 중입니다’ 였다(결과 글만 ‘풀기’) —
+      HoldForm 이 run meta 에 `release` 를 싣고 `holdBusy.release` · 창 단추 ‘푸는 중…’. K1 성공 판정이 ‘2xx + ok:true’ 만 보아, 앞단이 303 으로 넘기면(fetch 는 PUT · POST 를 GET 으로 바꿔 따라간다)
+      같은 주소의 GET 목록 `{ ok:true, holds }` 을 ‘보류했습니다’ 로 읽을 수 있었다 — `sendJsonStatus` 가 `redirected` 를 돌려주고 `holdOutcome` 은 넘겨진 응답을 결과 모름으로 ·
+      `holdWrite(call, okShape)` 가 라우트의 성공 모양(PUT `hold` 칸 · 풀기 `released` 정수)을 본다. K3 받지 않은 거절 중 **403 · 503 holdsUnreadable** 은 목록의 표지(쓰기 범위 · 못 읽음 잠금)가 옛것일 수 있어
+      잠그지도 창을 닫지도 않고 두 목록만 다시 받는다(`holdRefreshAfter` — 429 · 413 · 400 은 요청을 더 보내지 않는다).
       남긴 것: api.js 의 `sendJson` · `postJson` 이 JSON 이 아닌 400 · 409 를 `{}` 로 돌려주는 것(J4 의 뿌리)은 **보류 길만** 고쳤다 — 같은 함수를 쓰는 다른 화면의 `requireChanged` 길은 그대로다(별건 — 다음 점검의 첫 후보).
     **화면 폭(3~6차 실측)**: 표 안의 보류 창(`.snp-hold`) · 실패 사유(`.snp-rownote`)는 **모든 폭에서** 왼쪽 고정 + 폭 = **표 상자 기준**(`div:has(> table.snp-tbl)` 에 container-type · `100cqw - 52px` · vw 는 대체값) —
     720px 아래만이면 1280 · 1024(표가 상자 안에서 밀리는 폭)에서 상자 밖, vw 어림은 세로 스크롤 막대(15px)만큼 넘쳤다. 본표 최소 폭 1,100(161회차의 1,122 는 막대가 없을 때 — 막대가 있으면 1440 상자 1,107).
