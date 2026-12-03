@@ -101,6 +101,10 @@
     두 화면을 그린다. 키 이름을 바꾸면 한쪽이 조용히 빈다. 주기·상한 **숫자를 문구에 박지 말 것**
     (`poller.intervalMs` 가 주는 값만 쓴다).
 - **롤업 O(N)**(`withRollups`): 호스트/VM/DS/알람을 vCenter별 1회 그룹핑 후 조회(`pick`). 그룹마다 전체 재순회(O(N×vCenter)) 금지.
+  - (v3.74 추가) **롤업 `sites` 는 상시 폴링 응답 그 자체다**(`/vcenters` App 60초 · vCenter 화면 15초 · `/overview` 15초 — `rollupsOf` 가 vCenter 객체를 펼친다).
+    판정용 대형 자료를 vCenter 객체에 실으면 sites 에서 뺄 것 — 태그 인벤토리(`tagInv`)는 목 20 vCenter 실측 `/vcenters` 476,434B 중 396,888B(83%)였고,
+    빼서 79,350B(gzip 64,608B → 6,253B). 판정 소비처는 원본 `snap.vcenters[]` 에서 읽는다(원본은 건드리지 않는다). 회귀 `test/rollupSitesTagInv3740.test.js`.
+    남은 큰 칸(같은 실측 — clusterCfg 35KB · licenses 19KB · solutions 12KB)은 화면 소비처를 확인하지 않았다 — 빼려면 먼저 전수로 볼 것.
 - **시계열 prune 스로틀 + ts 인덱스**: 매 샘플 DELETE 스캔 금지 — N틱마다 1회(store 10틱·metrics 20틱·idrac.poller 10틱). `DELETE WHERE ts<?`는 `ts` 단독 인덱스가 있어야 풀스캔을 피한다(복합 `(server_id,ts)`로는 못 탐).
 - **ETag/304**(`util/compress.js`): res.json 래퍼가 본문 SHA-1로 약한 ETag를 발급하고 If-None-Match 일치 시 304(본문 0바이트). 이 래퍼는 res.end로 직접 종료해 Express 기본 ETag가 동작하지 않으므로, 응답 경로 수정 시 ETag 발급을 없애면 프론트 `pollFetch`의 304 지원이 통째로 죽는다(과거 실제 그 상태였음 — 15초 폴 × 30초 스냅샷이면 절반이 무변동 재전송).
 - **SQLite PRAGMA**: idrac/metrics/logs DB는 `WAL + synchronous=NORMAL + busy_timeout=3000`(단건 insert 5ms→0.01ms 실측). **ipam.db만 예외** — 외부 프로그램이 직접 읽는 공유 파일이라 저널 기본(DELETE) 유지 + busy_timeout만. WAL 전환 금지(외부 리더의 -wal/-shm 호환 미확인).
