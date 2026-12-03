@@ -117,7 +117,7 @@ function sanSwitchHeads(vcId, fab) {
  */
 export function planSanHeads(snapshot = {}) {
   const out = [];
-  for (const vc of (snapshot.vcenters || []).filter((v) => v && v.id)) for (const fab of ['A', 'B']) out.push(...sanSwitchHeads(String(vc.id), fab));
+  for (const vc of (snapshot.vcenters || []).filter((v) => v && v.id)) for (const fab of ['A', 'B']) for (const sw of sanSwitchHeads(String(vc.id), fab)) out.push(sw);
   return out;
 }
 

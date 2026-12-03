@@ -353,6 +353,52 @@ test('⑪ 실서비스 정리: 사람 손이 닿은 법인 · 그 법인이 쓰�
   assert.equal(await D.purgeRackDemoIfLive({ mock: false, sourceUnread: () => null }), null, '두 번째는 할 일 없음');
   D._resetRackDemoForTest();
   assert.deepEqual(await D.ensureRackDemo({ snapshot: SNAP }), { skipped: 'done' });
+  // 반증 2차 N1: 실서비스 전산실 조회가 데모 장비에 표시(demo)를 싣는다 — 어느 장비가 데모인지 화면이 가리킬 수 있게.
+  //   사람이 이름 · 시리얼 · 모델을 고치면 사람 장비로 보고 표시를 지운다(안내 대수에서도 빠진다). 메모 · 옮기기만이면 남긴다. mock 이면 싣지 않는다.
+  {
+    const rid = (await R.listTree(new Set([kept]))).rooms[0].id;
+    const room = async (user = OP) => { const r = await call('GET /tools/rack/room/:id', { user, params: { id: rid } }); assert.equal(r.statusCode, 200); return r.body; };
+    assert.ok((await room(ADMIN)).places.every((x) => !('demo' in x)), 'mock 이면 표시를 싣지 않는다(원장 전부가 데모)');
+    setDataSource('live');
+    try {
+      let v = await room();
+      assert.ok(v.places.length >= 5, `전제: 장비 5대 이상(${v.places.length})`);
+      assert.ok(v.places.every((x) => x.demo === true), '남긴 법인 장비는 전부 데모 표시');
+      // 원장 함수 계약: 그 전산실 장비만(다른 전산실 · 법인의 표시 id 를 섞지 않는다 — 조회마다 원장 전체 표시를 싣는 비용을 막는다)
+      assert.deepEqual([...(await R.demoPlaceIdsInRoom(rid))].sort(), v.places.map((x) => x.id).sort());
+      assert.equal((await R.demoPlaceIdsInRoom('no-such-room')).size, 0);
+      // 옮길 수 있는 장비 하나(같은 랙 안 빈 자리 — 면과 상관없이 빈 U 로 보수적으로 찾는다)
+      const rackH = new Map(v.racks.map((k) => [k.id, k.heightU]));
+      let mv = null;
+      for (const x of v.places) {
+        const used = new Set(v.places.filter((y) => y.rackId === x.rackId && y.id !== x.id).flatMap((y) => Array.from({ length: y.uSize }, (_, i) => y.uStart + i)));
+        for (let u = 1; u + x.uSize - 1 <= rackH.get(x.rackId) && !mv; u++) {
+          if (u !== x.uStart && Array.from({ length: x.uSize }, (_, i) => u + i).every((k) => !used.has(k))) mv = { id: x.id, uStart: u };
+        }
+        if (mv) break;
+      }
+      assert.ok(mv, '전제: 옮길 빈 자리가 있다');
+      const rest = v.places.filter((x) => x.id !== mv.id);
+      const [pl, ps, pm, pn] = rest;
+      let rev = v.rev;
+      const op = async (id, place) => {
+        const w = await call('POST /tools/rack/op', { user: ADMIN, body: { op: 'place.update', id, rev, place } });
+        assert.equal(w.statusCode, 200, JSON.stringify(w.body)); assert.ok(!w.body.unchanged, '바뀐 저장'); rev = w.body.rev;
+      };
+      await op(pl.id, { label: `${pl.label || 'x'}-real` });
+      await op(ps.id, { serial: 'HUMANFIX01' });
+      await op(pm.id, { model: `${pm.model || 'm'} R2` });
+      await op(pn.id, { note: '사람 메모' });
+      await op(mv.id, { uStart: mv.uStart });
+      v = await room();
+      const demoOf = new Map(v.places.map((x) => [x.id, x.demo === true]));
+      assert.deepEqual([pl.id, ps.id, pm.id].map((id) => demoOf.get(id)), [false, false, false], '이름 · 시리얼 · 모델을 고친 장비는 표시가 지워진다');
+      assert.deepEqual([pn.id, mv.id].map((id) => demoOf.get(id)), [true, true], '메모 · 옮기기만 한 장비는 데모 그대로');
+      assert.equal(v.places.find((x) => x.id === mv.id).uStart, mv.uStart, '전제: 옮겨졌다');
+      assert.equal((await R.demoLeftByCorp()).get(kept), keptPlaces - 3, '고친 3대는 남은 데모 대수에서 빠진다');
+      assert.deepEqual((await call('GET /tools/rack', { user: OP })).body.demoLeft, [{ corpId: kept, places: keptPlaces - 3 }]);
+    } finally { setDataSource('mock'); }
+  }
   // 사람이 남긴 법인의 데모 장비를 다 빼면 남은 데모 장비가 0 — 안내가 사라진다(랙 · 전산실은 남아도 장비로 센다)
   for (const m of (await R.listTree(new Set([kept]))).rooms) {
     let rev = (await call('GET /tools/rack/room/:id', { user: ADMIN, params: { id: m.id } })).body.rev;
@@ -438,6 +484,36 @@ test('⑫-4 넣는 중 실서비스로 바뀌고 정리가 없으면 멈춘 채�
   assert.equal((await R.demoSeedState()).flag, 1, '넣는 중(상태 1)으로 남는다');
   const r = await D.ensureRackDemo({ snapshot: SNAP });
   assert.equal(r.seeded, true); assert.equal(r.corps, 30 - n, '남은 법인만'); assert.equal(r.skippedCorps, n);
+});
+
+test('⑫-7 정리가 넣기를 기다리는 사이 다시 mock 으로 바뀌면 걷어 내지 않는다(반증 2차 N2 — 기다린 뒤 데이터 소스를 다시 본다)', async () => {
+  const file = path.join(tmp, 'rack-flipback.db');
+  useLedger(file);
+  const seeding = D.ensureRackDemo({ snapshot: SNAP });
+  await untilSomeCorpSeeded(file);
+  setDataSource('live');
+  let purging;
+  // 정리는 실서비스에서 시작해 진행 중인 넣기를 기다린다 — 그 사이(같은 차례) 다시 mock 으로 돌린다. 넣기는 mock 이라 끝까지 간다.
+  try { purging = D.purgeRackDemoIfLive({ sourceUnread: () => null }); } finally { setDataSource('mock'); }
+  const [s, p] = await Promise.all([seeding, purging]);
+  assert.equal(s.seeded, true, JSON.stringify(s)); assert.equal(s.corps, 30);
+  assert.equal(p, null, '기다린 뒤 mock 이면 정리하지 않는다');
+  assert.equal(new Set((await R.listTree(null)).sites.map((x) => x.corpId)).size, 30, 'mock 원장(데모)이 그대로 남는다');
+  assert.equal((await R.demoSeedState()).flag, 2);
+});
+
+test('⑫-8 넣기가 원장을 열기 전에 실서비스로 바뀌면 원장 파일을 만들지 않는다(반증 2차 N4)', async () => {
+  const file = path.join(tmp, 'rack-early.db');
+  useLedger(file);
+  let r;
+  const seeding = D.ensureRackDemo({ snapshot: SNAP });   // 시작 판정(mock)은 지나고 — 같은 차례에 실서비스로
+  setDataSource('live');
+  try { r = await seeding; } finally { setDataSource('mock'); }
+  assert.deepEqual(r, { pending: 'not-mock' }, '아무것도 넣지 않고 멈춘다');
+  assert.equal(fs.existsSync(file), false, '실서비스에서 원장 파일(빈 원장)을 만들지 않는다');
+  D._resetRackDemoForTest();
+  const again = await D.ensureRackDemo({ snapshot: SNAP });
+  assert.equal(again.seeded, true, '다시 mock 이면 처음부터 넣는다'); assert.equal(again.corps, 30);
 });
 
 test('⑫-6 실서비스에서 정리할 것이 없었던 프로세스가 mock 으로 바뀌어 넣었다가 다시 실서비스면 걷어 낸다(넣기가 정리 표시를 푼다)', async () => {

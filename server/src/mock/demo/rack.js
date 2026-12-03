@@ -382,6 +382,7 @@ async function seedOnce(snapshot) {
   const pre = await precheck(snapshot);
   if (pre.pending) return pre;
   await yieldNow();
+  if (!isMockMode()) return NOT_MOCK;   // 원장을 열기 전에도(실서비스로 바뀌었으면 원장 파일을 만들지 않는다)
   const st = await R.demoSeedState();
   if (st.flag === 2) return { skipped: 'done' };
   if (st.flag !== 1 && !st.untouched) return { skipped: 'not-empty' };
@@ -446,11 +447,16 @@ let _lastPurge = null;
  * 실서비스(mock 아님)에서 데모 원장을 걷어 낸다 — 사람 손이 닿은 법인은 그대로(`rack/db.js demoPurge`). 저장된 데이터 소스를 모르면 지우지 않는다(svcinv.js G2 와 같다).
  * @returns {Promise<null|object>}
  */
-export async function purgeRackDemoIfLive({ mock = isMockMode(), sourceUnread = dataSourceUnread } = {}) {
-  if (mock) return null;
+export async function purgeRackDemoIfLive({ mock = null, sourceUnread = dataSourceUnread } = {}) {
+  const isMock = () => (mock == null ? isMockMode() : !!mock);   // 시험은 mock 을 넘겨 고정한다 · 넘기지 않으면 볼 때마다 지금 값
+  if (isMock()) return null;
   // 반증 D3: 진행 중인 넣기(mock 일 때 시작)를 먼저 기다린다 — 넣기는 법인마다 데이터 소스를 다시 보고 멈추며, 기다리지 않으면 넣기가 끝에 '끝남' 을
   //   덮어써(정리가 푼 표시를) 다시 mock 으로 돌아와도 넣지 않았고, 정리가 넣기보다 먼저 끝나 그 뒤에 넣은 법인이 실서비스 원장에 남았다.
-  if (_inflight) { try { await _inflight; } catch { /* 넣기 실패는 넣기가 기록한다 */ } }
+  if (_inflight) {
+    try { await _inflight; } catch { /* 넣기 실패는 넣기가 기록한다 */ }
+    // 반증 2차 N2(재현): 기다리는 동안 다시 mock 으로 돌아오면 넣기는 끝까지 가는데, 부를 때 본 'live' 로 방금 넣은 원장을 다 지우고 감사에 사실과 다른 사유를 남겼다.
+    if (isMock()) return null;
+  }
   if (_purgeClean) return null;
   try { if (sourceUnread()) return null; } catch { return null; }
   if (fileMissing(R.rackDbFile())) { _purgeClean = true; return null; }   // 원장 파일이 없으면 열지 않는다(엣지 · 랙을 쓰지 않는 설치본에 빈 원장을 만들지 않게)

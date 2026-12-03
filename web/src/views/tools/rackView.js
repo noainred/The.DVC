@@ -334,9 +334,11 @@ export function demoLeftText(demoLeft, corps, corpId = '') {
     const shown = others.slice(0, 5).map((x) => `${name(x.corpId)} ${x.places}대`).join(' · ');
     parts.push(`${mine ? '다른 법인에도 남아 있습니다' : '데모(mock) 때 넣은 장비가 남은 법인'}: ${shown}${others.length > 5 ? ` 외 ${others.length - 5}곳` : ''}.`);
   }
-  parts.push('실서비스로 바뀔 때 사람이 고친 법인은 사람 자료를 지우지 않으려고 자동으로 걷어 내지 않았습니다 — 그 장비를 빼면 이 안내가 사라집니다.');
+  parts.push('실서비스로 바뀔 때 사람이 고친 법인은 사람 자료를 지우지 않으려고 자동으로 걷어 내지 않았습니다. 랙에서 ‘데모’ 표시가 붙은 장비입니다 — 쓰지 않으면 빼고, 실제 장비면 이름 · 시리얼 · 모델 · 종류를 실제 값으로 고치면 표시와 이 안내가 사라집니다.');
   return parts.join(' ');
 }
+/** 상세 칸의 데모 장비 안내(장비 하나 — 반증 2차 N1). */
+export const DEMO_PLACE_NOTE = '데모(mock) 때 자동으로 넣은 장비입니다. 실제 장비가 아니면 빼고, 실제 장비면 이름 · 시리얼 · 모델 · 종류를 실제 값으로 고치세요 — 고치면 이 표시가 사라집니다(옮기기 · 메모만으로는 남습니다).';
 
 const DIFF_PARTS = [
   ['site', '데이터센터'], ['room', '전산실'], ['rack', '랙'], ['place', '장비'],

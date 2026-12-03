@@ -17,7 +17,7 @@ import {
   U_PX, KIND_LABEL, FACE_LABEL, colorOf, legendOf, fmtU, placesForFace, placementIssue, dropStartU, boxOf, wattText,
   roomSummary, matchPlace, ACTION_LABEL, partChips, chipColor, statusKeyOf,
   diffCountText, DIFF_OP_LABEL, DIFF_TYPE_LABEL, fieldsText, matchUnplaced, UNPLACED_PAGE, defaultLabelOf, changedFields, unplacedMode, linkNameText, rackRowRoleText, restoreMissingText, restoreConfirmText, serialDupList,
-  viewAfterLoadFail, sameSpot, viewAfterMove, spotVisible, lostViewReason, modalWithRoom, conflictHint, nameTarget, xlsxRetrying, roomRequests, demoLeftText,
+  viewAfterLoadFail, sameSpot, viewAfterMove, spotVisible, lostViewReason, modalWithRoom, conflictHint, nameTarget, xlsxRetrying, roomRequests, demoLeftText, DEMO_PLACE_NOTE,
 } from './rackView.js';
 
 const card = { background: 'var(--panel)', border: '1px solid var(--border)', borderRadius: 12, minWidth: 0 };
@@ -31,6 +31,8 @@ const saveText = (busy, saving) => (saving ? '저장 중…' : busy ? '앞 저�
 const lab = { fontSize: 11, color: 'var(--text-dim)', fontWeight: 600 };
 const sel = { height: 32, padding: '0 8px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--panel-deep)', color: 'var(--text)', minWidth: 0 };
 const mono = { fontFamily: 'var(--mono)' };
+/** 데모(mock) 때 자동으로 넣고 아직 사람이 이름 · 시리얼 · 모델 · 종류를 고치지 않은 장비의 표시(실서비스에서만 — 서버가 place.demo 를 싣는다 · 반증 2차 N1). */
+const DEMO_TAG = { flex: '0 0 auto', fontSize: 8.5, fontWeight: 700, lineHeight: 1, padding: '1px 3px', borderRadius: 3, border: '1px solid #f59e0b', background: '#451a03', color: '#fde68a' };
 const grp = { display: 'inline-flex', alignItems: 'center', gap: 8, minWidth: 0, maxWidth: '100%' };   // 이름표 + 칸을 한 묶음으로(좁은 화면에서 서로 다른 줄로 갈라지지 않게)
 const segBtn = (on) => ({ height: 30, padding: '0 12px', border: 0, background: on ? 'rgba(59,130,246,.22)' : 'transparent', color: on ? 'var(--text)' : '#aebbd0', fontWeight: 600, fontSize: 12, cursor: 'pointer' });
 const seg = { display: 'inline-flex', border: '1px solid var(--border)', borderRadius: 8, overflow: 'hidden', background: 'var(--panel-deep)' };
@@ -118,8 +120,8 @@ function RackColumn({ rack, places, mode, face, q, selId, onPick, edit, drag, on
                 onDragStart={edit ? (e) => { e.dataTransfer.effectAllowed = 'move'; try { e.dataTransfer.setData('text/plain', p.id); } catch { /* */ } drag.start({ type: 'place', id: p.id, size: p.uSize, face: p.face }); } : undefined}
                 onDragEnd={edit ? () => drag.end() : undefined}
                 onClick={() => onPick(p.id)}
-                title={`${p.label || p.serial || '이름 없음'} — ${rack.name} ${fmtU(p)} · ${FACE_LABEL[p.face] || ''}`}
-                aria-label={`${p.label || p.serial || '이름 없음'}, ${rack.name} ${fmtU(p)}, ${rearOfFull ? `뒷면${back ? '' : `, ${c.val}`}` : c.val}`}
+                title={`${p.label || p.serial || '이름 없음'} — ${rack.name} ${fmtU(p)} · ${FACE_LABEL[p.face] || ''}${p.demo ? ' · 데모(mock) 때 넣은 장비' : ''}`}
+                aria-label={`${p.label || p.serial || '이름 없음'}, ${rack.name} ${fmtU(p)}, ${rearOfFull ? `뒷면${back ? '' : `, ${c.val}`}` : c.val}${p.demo ? ', 데모' : ''}`}
                 className="rk-place"
                 style={{
                   position: 'absolute', left: 1, right: 1, bottom: b.bottom, height: b.height, boxSizing: 'border-box', borderRadius: 3,
@@ -131,6 +133,7 @@ function RackColumn({ rack, places, mode, face, q, selId, onPick, edit, drag, on
                   opacity: dragging ? 0.35 : (m === false ? 0.35 : 1),
                 }}
               >
+                {p.demo ? <span aria-hidden="true" style={DEMO_TAG}>데모</span> : null}
                 <span style={{ ...mono, fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0, flex: 1 }}>{p.label || p.serial || '이름 없음'}</span>
                 <span style={{ fontWeight: 700, flex: '0 0 auto' }}>{back ? '뒷면' : c.val}</span>
               </button>
@@ -165,8 +168,10 @@ function Detail({ p, rack, onEdit, edit }) {
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
         <span style={{ fontSize: 10, fontWeight: 700, border: '1px solid var(--border)', borderRadius: 5, padding: '1px 6px', color: '#c3cee0' }}>{KIND_LABEL[p.kind] || '기타'}</span>
         <strong style={{ ...mono, fontSize: 14, overflowWrap: 'anywhere' }}>{p.label || p.serial || '이름 없음'}</strong>
+        {p.demo ? <span style={{ ...DEMO_TAG, fontSize: 10, padding: '1px 6px' }}>데모</span> : null}
         {edit ? <button type="button" style={{ ...btn, marginLeft: 'auto' }} onClick={onEdit}>고치기</button> : null}
       </div>
+      {p.demo ? <div role="note" style={{ fontSize: 12, color: '#fde68a', overflowWrap: 'anywhere' }}>{DEMO_PLACE_NOTE}</div> : null}
       <dl style={dl}>
         <dt style={dt}>위치</dt><dd style={{ ...dd, ...mono }}>{rack?.name} · {fmtU(p)} ({p.uSize}U) · {FACE_LABEL[p.face]}</dd>
         <dt style={dt}>모델</dt><dd style={dd}>{p.model || '—'}</dd>

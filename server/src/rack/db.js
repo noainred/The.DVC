@@ -1322,6 +1322,13 @@ export async function demoRowsLeft() {
   const db = await need();
   return !!db.prepare("SELECT 1 AS x FROM rack_demo WHERE kind IN ('corp', 'type') LIMIT 1").get();
 }
+/** 그 전산실에 있는 데모(mock)가 넣은 장비 id(반증 2차 N1 — 화면이 어느 장비가 데모인지 표시한다 · 표시가 없으면 빈 집합 한 행 질의). */
+export async function demoPlaceIdsInRoom(roomId) {
+  const db = await need();
+  if (!db.prepare("SELECT 1 AS x FROM rack_demo WHERE kind = 'place' LIMIT 1").get()) return new Set();
+  return new Set(db.prepare(`SELECT p.id FROM rack_place p JOIN rack_rack r ON r.id = p.rack_id JOIN rack_demo d ON d.kind = 'place' AND d.id = p.id
+    WHERE r.room_id = ?`).all(String(roomId || '')).map((x) => x.id));
+}
 /**
  * 데모가 넣은 장비 중 원장에 아직 있는 것의 법인별 대수(반증 D5 — 실서비스 정리가 사람 손이 닿아 남긴 법인에 데모 자료가 섞여 있음을 화면이 밝힌다).
  * 사람이 그 장비(또는 랙 · 전산실 · 데이터센터)를 지우면 줄고, 0 이면 법인이 빠진다 — 지운 장비의 표시는 남아도 세지 않는다(행 수 ≤ 넣은 장비 수).
@@ -1671,6 +1678,11 @@ export function updatePlace({ roomId, rev, user, id, rackId = '', input }) {
       .run(toRackId, next.face, next.uStart, next.uSize, next.kind, next.label || '', next.model || '', next.serial || '', serialKeyOf(next.serial),
         JSON.stringify(next.extraSerials || []), next.note || '', next.ratedW ?? null, next.opW ?? null, next.weightKg ?? null, Date.now(), id);
     if ('serial' in input || 'extraSerials' in input) { setPlaceKeys(db, id, keysOf(next)); seeSerials(db, corpId, keysOf(next)); }
+    // 데모 반증 2차 N1: 데모(mock)가 넣은 장비의 이름 · 시리얼 · 모델 · 종류를 사람이 고치면 사람 장비로 본다 — 데모 표시를 지워 '남은 데모 장비' 안내 · 배지에서 뺀다
+    //   (고쳐 쓴 장비를 안내가 계속 데모로 세면 '빼면 사라진다' 가 사람 장비를 지우라는 말이 됐다). 자리 · 메모 · 전력 · 무게만 바꾼 것은 그대로 데모.
+    if (['label', 'serial', 'model', 'kind'].some((k) => storedP[k] !== cur[k]) || JSON.stringify(next.extraSerials || []) !== JSON.stringify(cur.extraSerials || [])) {
+      db.prepare("DELETE FROM rack_demo WHERE kind = 'place' AND id = ?").run(id);
+    }
     const moved = toRackId !== cur.rackId || next.uStart !== cur.uStart || next.face !== cur.face || next.uSize !== cur.uSize;
     const fromRack = racksById.get(cur.rackId);
     return {

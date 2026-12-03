@@ -917,6 +917,18 @@ async function demoLeftOf(corps) {
   } catch (e) { console.warn(`[rack] 남은 데모 장비를 세지 못했습니다: ${e?.message || e}`); return []; }
 }
 
+/**
+ * 실서비스 전산실 응답의 장비에 데모(mock) 표시(demo: true)를 단다 — 반증 2차 N1: 안내가 대수만 알려 어느 장비가 데모인지 알 수 없었다.
+ * 응답 객체를 바꾸지 않고 새로 만든다(조회 캐시를 더럽히지 않게). mock 이면 그대로(전부 데모) · 못 읽으면 그대로(조회를 막지 않는다).
+ */
+async function withDemoMarks(v) {
+  if (isMockMode()) return v;
+  let ids;
+  try { ids = await R.demoPlaceIdsInRoom(v.room?.id); } catch (e) { console.warn(`[rack] 데모 장비 표시를 읽지 못했습니다: ${e?.message || e}`); return v; }
+  if (!ids.size) return v;
+  return { ...v, places: (v.places || []).map((p) => (ids.has(p.id) ? { ...p, demo: true } : p)) };
+}
+
 export function registerRack(api) {
   api.get('/tools/rack', toolsPerm, async (req, res) => {
     // 데모(mock) 원장 — mock 모드 · 원장을 한 번도 쓰지 않았을 때만 한 번 넣는다(준비 전이면 아무것도 하지 않음) · 실서비스면 손대지 않은 데모 원장을 걷어 낸다(`mock/demo/rack.js`).
@@ -1024,7 +1036,7 @@ export function registerRack(api) {
     try {
       const v = await roomView(req, req.params.id);
       if (!v) return res.status(404).json({ ok: false, reason: '전산실을 찾지 못했습니다.' });
-      return res.json(v);
+      return res.json(await withDemoMarks(v));
     } catch (e) { return sendErr(res, e); }
   });
   api.get('/tools/rack/room/:id/xlsx', toolsPerm, csvPerm, async (req, res) => {
