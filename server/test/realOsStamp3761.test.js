@@ -135,7 +135,7 @@ test('④ 옛 형식 JSON(표지 없음)은 예전 규칙 그대로 — 시도 �
   // 옛 판이 쓴 파일(표지 칸 없음) — 내보내기 앞 레코드 1 · 뒤 레코드 1
   const rec = (at, os) => ({ vmName: 'x', vcenterId: 'vc-a', host: 'esx1', cluster: 'c', esxiGuestOS: '', ...os, mismatch: false, error: '', at, okAt: at });
   const obj = JSON.parse(fs.readFileSync(JSON_FILE(), 'utf8'));
-  for (const v of Object.values(obj)) { delete v.wt; delete v.sq; }
+  for (const v of Object.values(obj)) { delete v.wt; delete v.sq; delete v.ff; }   // 옛 판은 바닥 칸(ff — R9)도 쓰지 않는다
   obj['vc-a:before'] = rec(since - 60_000, ROCKY9);
   obj['vc-a:after'] = rec(since + 60_000, ROCKY9);
   fs.writeFileSync(JSON_FILE(), JSON.stringify(obj));
@@ -1933,7 +1933,7 @@ test('59 기동 들여오기 트랜잭션이 실패해 얹은 뒤 — 저장이 
     assert.equal(rowOf('vc-a:y')?.os, ROCKY('9.6').os);
     assert.equal(rowOf('vc-a:gone'), undefined, '지운 VM 을 얹은 것이 되살렸다');
     assert.notEqual(metaOf('json_hash'), h1, '폴백이 다시 쓴 뒤인데 얹은 옛 파일의 해시를 적었다 — 디스크에 없는 파일을 흡수했다고 적는다');
-    const top = Math.max(...Object.entries(onDisk).filter(([k]) => k).map(([, r]) => Number(r.wt)));   // 빈 이름 = 바닥 칸(R9 — 레코드가 아니다)
+    const top = Math.max(...Object.values(onDisk).map((r) => Number(r.wt)));
     assert.equal(Number(metaOf('json_imported_at')), top, '내보내기 표지가 디스크 파일의 가장 큰 표지가 아니다(얹은 옛 파일의 표지로 내려갔다)');
     crashNow(); osStore.getOsResults();                                      // 내보내기 전 비정상 종료 → 다시 기동
     assert.equal(osStore.getScanInfo('vc-a:k1')?.os, ROCKY('9.4').os);
@@ -2468,11 +2468,11 @@ test('79 바닥 근거를 지닌 유일한 레코드(미래 · 한도 표지)를
       assert.ok(g && Number(g.wt) >= w, `${kind}: 시험 전제 — 삭제 표지가 그 표지 위`);
       const fl = JSON.parse(fs.readFileSync(JSON_FILE(), 'utf8'));
       assert.equal(fl['vc-a:f'], undefined);
-      assert.equal(typeof fl[''], 'string', `${kind}: 파일에 바닥 칸이 없다`);
+      assert.equal(Object.values(fl).filter((v) => typeof v.ff === 'string').length, 1, `${kind}: 파일의 첫 레코드에 바닥 칸(ff)이 없다`);
+      assert.ok(Object.entries(fl).every(([k, v]) => k && v && typeof v === 'object' && !Array.isArray(v)), `${kind}: 레코드가 아닌 키가 있다 — v3.68.0 이하는 모든 키를 VM 으로 읽는다(반증 9회차 U1)`);
       crashNow(); clock.adv(10_000);                                           // 시계는 뒤로 가지 않는다
       loseDb(); osStore.getOsResults();
       assert.equal(osStore.osStoreMode(), 'json');
-      assert.ok(!osStore.getOsResults().some((r) => !r.vmId), `${kind}: 바닥 칸을 VM 으로 읽었다`);
       osStore.upsertOs(gvm('vc-a', 'f'), ROCKY('9.5')); clock.adv(2_000);      // f 가 다시 나타나 조회됨(JSON 모드)
       clock.adv(60_000);
       osStore._resetOsStore(); dbBack(); osStore.getOsResults();               // 다음 기동 — DB 가 돌아왔다

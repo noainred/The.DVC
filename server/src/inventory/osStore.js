@@ -304,13 +304,13 @@ function raiseFloorFromMtime() {
   if (num(t) != null && t > floorMs) floorMs = t;   // 한도에서는 순번 바닥(stampNow · 반증 8회차 T2)
 }
 /**
- * 파일의 바닥 칸 — 그 파일을 쓴 프로세스가 아는 가장 큰 표지(쓴 것 · 적재한 근거 — 삭제 표지 포함)를 `"": "<쓴 순서>:<순번>"` 으로 싣는다(반증 8회차 T1).
+ * 파일의 바닥 칸 — 그 파일을 쓴 프로세스가 아는 가장 큰 표지(쓴 것 · 적재한 근거 — 삭제 표지 포함)를 **첫 레코드의 칸** `ff: "<쓴 순서>:<순번>"` 으로 싣는다(반증 8회차 T1).
  *   지운 레코드의 표지는 파일에 남지 않는다 — 그것이 바닥 근거의 전부였으면(한도 · 미래 표지) DB 를 못 연 다음 프로세스의 바닥이 DB 에만 있는 삭제 표지 아래였고,
- *   그 VM 을 다시 조회한 결과를 다음 기동이 걸렀다(시계가 뒤로 가지 않아도). 빈 이름은 VM 이 아니다(recOfJson 이 버린다 — 옛 판도) · 글자라 레코드를 도는 곳은 건너뛴다.
+ *   그 VM 을 다시 조회한 결과를 다음 기동이 걸렀다(시계가 뒤로 가지 않아도).
+ *   레코드 밖(빈 이름 키)에 두지 않는다(반증 9회차 U1 — v3.68.0 이하는 이 파일이 저장소라 모든 키를 검증 없이 VM 으로 넣어 요약 수 · 목록에 가짜 행이 섰다).
+ *   레코드의 모르는 칸은 옛 판이 모두 버리거나(recOfJson — v3.69~) 그대로 둔다(v3.68.0 이하 — 보이지 않는다). 레코드가 없으면 실을 곳이 없다(수정 시각 바닥만 — 남긴 것).
  */
-const FLOOR_KEY = '';
-function fileFloor(obj) {
-  const v = obj[FLOOR_KEY];
+function floorOf(v) {
   if (typeof v !== 'string' || v.length > 40 || !/^\d{1,16}:\d{1,16}$/.test(v)) return null;
   const i = v.indexOf(':');
   const w = wnum(Number(v.slice(0, i))); const q = num(Number(v.slice(i + 1)));
@@ -318,8 +318,8 @@ function fileFloor(obj) {
 }
 /** 파일의 가장 큰 표지 — 레코드의 시도 칸 · OS 칸 둘 다와 바닥 칸(바닥 근거 · 머리 주석 · 내보내기 표지가 아니다 — 그것은 레코드만). */
 function fileTop(obj) {
-  let mx = fileFloor(obj);
-  for (const v of Object.values(obj)) if (v && typeof v === 'object') mx = laterOf(laterOf(mx, stampFrom(v.wt, v.sq, num(v.at) ?? 0)), ostFrom(v.owt, v.osq, num(v.okAt)));
+  let mx = null;
+  for (const v of Object.values(obj)) if (v && typeof v === 'object') mx = laterOf(laterOf(laterOf(mx, stampFrom(v.wt, v.sq, num(v.at) ?? 0)), ostFrom(v.owt, v.osq, num(v.okAt))), floorOf(v.ff));
   return mx;
 }
 /** JSON 모드 적재 — 파일의 레코드 표지(+1) · 수정 시각으로 바닥을 올린다. */
@@ -351,11 +351,12 @@ function writeJson() {
     return false;
   }
   // 레코드마다 쓰기 순서 표지(wt · sq) · OS 칸 표지(owt · osq)를 함께 쓴다 — 옛 판은 모르는 칸이라 읽을 때 버린다(recOfJson 은 아는 칸만).
-  const out = { [FLOOR_KEY]: `${floorWt}:${sqNext}` };   // 바닥 칸(fileFloor — 이 프로세스가 준 · 아는 가장 큰 표지 이상)
-  let mx = null;
+  const out = {};
+  let mx = null; let ff = `${floorWt}:${sqNext}`;   // 바닥 칸(floorOf — 이 프로세스가 준 · 아는 가장 큰 표지 이상) — 첫 레코드에만
   for (const [k, r] of (map || new Map())) {
     const s = stamps.get(k); const o = ostamps.get(k);
-    out[k] = s ? { ...r, wt: s.wt, sq: s.sq, ...(o ? { owt: o.wt, osq: o.sq } : {}) } : r;
+    out[k] = s || ff ? { ...r, ...(s ? { wt: s.wt, sq: s.sq, ...(o ? { owt: o.wt, osq: o.sq } : {}) } : {}), ...(ff ? { ff } : {}) } : r;
+    ff = null;
     mx = laterOf(mx, s || stampFrom(null, null, r.at));
   }
   try {
