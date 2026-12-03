@@ -50,6 +50,13 @@ let _sig = null;
 let _stat = null;
 const RACY_MS_DEFAULT = 2_000;
 let RACY_MS = RACY_MS_DEFAULT;
+// 재반증 r3770r C1(조건 흉내로 확정 · 낮음): 서명은 ‘바뀌었을지 모른다’ 만 본다 — 파일 시각이 이 서버 시계보다 앞서면(NFS 서버 시계가 빠름 등) 막 바뀐 파일 창이 꺼지고,
+//   그 상태의 시각 눈금 안 같은 크기 재쓰기는 서명이 같을 수 있다. 그래서 서명이 같아도 마지막으로 내용을 읽은 지 RECHECK_MS(단조 시계 — 벽시계를 되돌려도
+//   멈추지 않는다)가 지나면 한 번 다시 읽는다 — 놓쳐도 그 안에 맞는다(내용이 같으면 세대 그대로). 비용은 그 간격에 한 번 읽기.
+const RECHECK_MS = 30_000;
+const monoNow = () => performance.now();
+let _mono = monoNow;
+let _readAt = -Infinity;   // 마지막으로 내용을 읽은(못 읽음 제외) 단조 시각 — 쓰기(setHold · releaseHolds)는 쓰기 직전에 loadHolds 로 읽는다
 function statSig(now = Date.now()) {
   try {
     const st = fs.statSync(FILE());
@@ -61,11 +68,12 @@ function statSig(now = Date.now()) {
 /**
  * 보류 세대 — 적용한 목록이 바뀌면 오른다(스냅샷 화면 응답 캐시 열쇠 · 판정 설정 캐시의 보류 Map — vmhygiene/settings.js).
  *   돌려주기 전에 파일이 바뀌었는지 본다: 읽기 오류 동안에는 loadHolds(공용 리더의 재읽기 간격 안이면 디스크를 보지 않는다), 읽히는 동안에는 stat 서명만
- *   (다르면 loadHolds). 재반증 r3770o O1b(재현): 응답 캐시는 열쇠를 **처리 전에** 만든다 — 세대가 파일 상태를 따라오지 않으면 파일을 바로잡은 뒤 첫 스냅샷
+ *   (다르면 loadHolds) · 서명이 같아도 RECHECK_MS 마다 한 번 내용(r3770r C1). 재반증 r3770o O1b(재현): 응답 캐시는 열쇠를 **처리 전에** 만든다 — 세대가 파일 상태를 따라오지 않으면 파일을 바로잡은 뒤 첫 스냅샷
  *   목록 요청이 옛 열쇠로 못 읽음 때 판을 받았다. r3770p P1b: 읽히는 동안 밖에서 고친 파일도 같다.
  */
 export function holdsGeneration() {
   if (_unreadable || _stat === null) loadHolds();   // 못 읽음 — 리더 간격 안이면 stat 도 하지 않는다(r3770q E1)
+  else if (_mono() - _readAt >= RECHECK_MS) loadHolds();   // 서명이 같아도 간격마다 한 번 내용을 본다(r3770r C1)
   else if (statSig() !== _stat) loadHolds();          // 서명이 다르거나 막 바뀐 파일(null — _stat 은 여기서 null 이 아니다)
   return _gen;
 }
@@ -83,6 +91,7 @@ export function holdsUnreadable() { return _unreadable; }
 export function loadHolds(now = Date.now()) {
   // 읽기 **전** 서명 — 읽는 사이 파일이 바뀌면 다음 세대 확인에서 다시 읽는다(놓치지 않는 쪽). 리더가 재읽기 간격 안이면(못 읽음) 디스크를 보지 않으므로 stat 도 하지 않는다(r3770q E1)
   const st = _reader.due() ? statSig() : null;
+  const t0 = _mono();   // 읽기 **전** 시각(읽는 사이 바뀐 것은 다음 간격에 — 놓치지 않는 쪽)
   const r = _reader.read();
   if (r.kind === 'read-error') _unreadable = true;   // 직전 목록을 이어 쓴다 — 세대 그대로(판이 바뀐 것이 아니다)
   else {
@@ -92,7 +101,7 @@ export function loadHolds(now = Date.now()) {
     // 적용한 내용이 바뀌면 세대(손으로 고침 · 손상 · 지움 · 못 읽음에서 다른 내용으로 풀림 — r3770p P1 · P1b · P3). 못 읽는 동안 _last 는 _sig 의 목록 그대로라
     //   같은 내용으로 풀리면 판이 같다(올리지 않는다). 기동 때 못 읽었으면 _sig 가 null 이라 풀릴 때 오른다(r3770o O1b — 그때 _last 는 빈 목록).
     if (sig !== _sig) _gen += 1;
-    _unreadable = false; _sig = sig; _stat = st;
+    _unreadable = false; _sig = sig; _stat = st; _readAt = t0;
   }
   return { holds: _last.filter((h) => h.until > now), unreadable: _unreadable, gen: _gen };
 }
@@ -158,6 +167,9 @@ export function releaseHolds(keys, now = Date.now()) {
   return { ok: true, released };
 }
 
-export function _resetHoldsForTest() { _reader.reset(); _last = []; _unreadable = false; _sig = null; _stat = null; }
+export function _resetHoldsForTest() { _reader.reset(); _last = []; _unreadable = false; _sig = null; _stat = null; }   // _readAt 은 두어도 된다 — _stat null 이면 다음 확인이 먼저 읽는다
 /** 시험 — 막 바뀐 파일을 믿지 않는 창(ms). 인자 없으면 기본값. */
 export function _setHoldsRacyMsForTest(ms = RACY_MS_DEFAULT) { RACY_MS = ms; }
+/** 시험 — 다시 읽기 간격의 단조 시계(ms 를 돌려주는 함수). 인자 없으면 performance.now. */
+export function _setHoldsClockForTest(fn) { _mono = typeof fn === 'function' ? fn : monoNow; }
+export const HOLDS_RECHECK_MS = RECHECK_MS;

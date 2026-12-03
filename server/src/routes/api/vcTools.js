@@ -3,7 +3,7 @@ import { scopedVcenterIds, inUserScope, inUserWriteScope, writeScopedVcenterIds 
 import { requirePerm, requireRole } from '../../auth/auth.js'; // v2.479(감사 S-4)
 import { isAdminDetailUser } from '../../auth/demoGuest.js';
 import { logAudit, logAuditMany } from '../../audit.js';
-import { loadHolds, setHold, releaseHolds, activeHold, holdKey, HOLD_DAYS_MAX, HOLDS_MAX, holdsGeneration } from '../../vmhygiene/holds.js';
+import { loadHolds, setHold, releaseHolds, activeHold, holdKey, HOLD_DAYS_MAX, HOLDS_MAX } from '../../vmhygiene/holds.js';
 import { snapshotCreators } from '../../snaphist/creators.js';
 import { kickSnapBackfill } from '../../veeam/snapWarm.js';   // 153회차: 이벤트 DB 가 31일을 덮지 못한 vCenter 가 있으면 백필을 시작한다(Veeam 화면과 같은 경로)
 import { store } from '../../store.js';
@@ -17,7 +17,7 @@ import { vmToolsDistribution, TOOLS_IDS_MAX } from '../../inventory/vmToolsDist.
 import { snapshotToolView, readableVcenterIds, holdRows } from '../../snaphist/view.js';
 import { historyStatus, historySeries, goneList, vmHistory, dayAgo, clampDays } from '../../snaphist/history.js';
 import { snapHistGeneration } from '../../snaphist/db.js';
-import { loadVmHygieneSettings } from '../../vmhygiene/settings.js';
+import { loadVmHygieneSettings, vmHygieneJudgeRev } from '../../vmhygiene/settings.js';
 import { loadVcenterConfig } from '../../config.js';
 import { numOrNull } from '../../util/numOrNull.js';
 import { memoJson, scopeKey, vcenterPickOf, vcenterPickKey } from './shared.js';
@@ -201,7 +201,7 @@ api.get('/tools/snapshots', requirePerm('tools'), (req, res) => memoJson(req, re
       dcOf: (id) => datacenterOfVcenter(id), dcNames,
     });
     // v3.77.0(보류 결정 3): 줄마다 writable(쓰기 범위)을 싣는다 — 캐시 열쇠에 쓰기 범위 서명도(조회 범위가 같고 쓰기 범위가 다른 두 계정이 같은 응답을 받지 않게)
-  }, { extraKey: `${scopeKey(req.user, store.get())}|w${scopeSig(writeScopedVcenterIds(req.user, store.get()))}|${vcenterPickKey(req.query, store.get())}|h${holdsGeneration()}`, ttlMs: 20_000 }));   // 보류를 바꾸면 곧바로 다시 계산
+  }, { extraKey: `${scopeKey(req.user, store.get())}|w${scopeSig(writeScopedVcenterIds(req.user, store.get()))}|${vcenterPickKey(req.query, store.get())}|j${vmHygieneJudgeRev()}`, ttlMs: 20_000 }));   // 판정 개정(설정 rev + 보류 세대) — 보류 · 기준 설정을 바꾸면 곧바로 다시 계산(r3770r: 예전에는 보류 세대만이라 기준 설정은 20초 뒤)
 
 // v3.26.0 스냅샷 이력(snaphist — 하루 1번 기록). 범위 → 고른 법인 순으로 vCenter 를 고른 뒤 그 vCenter 의 기록만 읽는다.
 //   부분 합은 추이에 넣지 않는다(빠진 vCenter 가 있는 날은 null + missing — snaphist/history.js aggregateDays).
