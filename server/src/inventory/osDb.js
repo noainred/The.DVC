@@ -17,7 +17,8 @@
  *       v3.76.1: 행마다 쓰기 순서 표지(`wt` · `sq` — 레코드를 쓴 순서 · 시도 칸을 가른다)와 OS 칸 표지(`ok_wt` · `ok_sq` — OS 칸을 마지막으로 정한 쓰기의 표지 ·
  *       OS 칸을 가른다)를 둔다(osStore.js 머리 주석). 표지는 순서만 말한다 — 화면 · API 의 시각(at · ok_at · error_at)은 관측한 벽시계 그대로다.
  *       미룬 표시(`pa` · `po`): 시도 칸 · OS 칸을 **JSON 을 읽지 못한 동안**(미룬 들여오기) 썼다 — 그 파일이 다시 읽히면 그 파일의 기록보다 나중이다.
- *   · `vm_os_guest_gone` — v3.76.1 삭제 표지(미룬 동안 정리가 지운 VM 과 그때의 쓰기 순서 표지 — 그 동안만 쓴다). 들여오기는 그 파일에서 되살리지 않는다.
+ *   · `vm_os_guest_gone` — v3.76.1 삭제 표지(정리가 지운 VM 과 그때의 쓰기 순서 표지 · `pd` = 미룬 동안 지움). 들여오기는 그보다 먼저 쓰인 그 VM 의 레코드를
+ *       되살리지 않는다(옛 사본을 되돌려도 — 반증 6회차 N2). 평소 것은 보관 기간(osStore TOMB_KEEP_MS)이 지나면 지운다.
  *       미룬 표시 · 삭제 표지는 들여오기가 끝나면(들여옴 · 같은 내용 · 파일 없음 · 손상) 비운다(보통은 비어 있다).
  *       표지 칸 · 이 표를 옛 파일에 더하지 못하면(디스크 가득) 표지 없이 열고(`_x.stamped` false — 예전 규칙) 1분마다 다시 더한다.
  *   · `os_meta` — 마지막으로 내보내거나 들여온 JSON 의 내용(`json_hash` — sha256 · 같으면 기동이 읽지 않는다) · 내보내기 표지(`json_imported_at` · `json_export_sq` —
@@ -73,7 +74,8 @@ function upgrade(db) {
   db.exec('BEGIN');
   try {
     ensureColumns(db, 'vm_os_guest', [['wt', 'INTEGER'], ['sq', 'INTEGER'], ['ok_wt', 'INTEGER'], ['ok_sq', 'INTEGER'], ['pa', 'INTEGER'], ['po', 'INTEGER']]);
-    db.exec('CREATE TABLE IF NOT EXISTS vm_os_guest_gone (vm_id TEXT PRIMARY KEY, wt INTEGER NOT NULL, sq INTEGER NOT NULL)');
+    db.exec('CREATE TABLE IF NOT EXISTS vm_os_guest_gone (vm_id TEXT PRIMARY KEY, wt INTEGER NOT NULL, sq INTEGER NOT NULL, pd INTEGER)');
+    ensureColumns(db, 'vm_os_guest_gone', [['pd', 'INTEGER']]);   // 반증 6회차 R7 — 미룬 동안 지운 것(1) · 평소 지운 것(NULL)
     db.exec('COMMIT');
   } catch (e) { try { db.exec('ROLLBACK'); } catch { /* */ } throw e; }
 }
@@ -195,13 +197,21 @@ function prepare(db, stamped = true) {
     // 미룬 동안 쓴 묶음 표시(pa · po) — 들여오기가 그 파일과 견줄 때 읽고(osStore.loadFromDb — 보통 0행 · 전체 훑기 1회) 끝나면 지운다.
     st.guestFlagged = db.prepare('SELECT vm_id, pa, po FROM vm_os_guest WHERE pa IS NOT NULL OR po IS NOT NULL');
     st.flagClear = db.prepare('UPDATE vm_os_guest SET pa=NULL, po=NULL WHERE pa IS NOT NULL OR po IS NOT NULL');
-    // 행의 가장 큰 쓰기 표지(옛 행은 시도 시각) — DB 로 옮길 때 이 프로세스의 표지가 그보다 나중이게(osStore.switchToDb). 집계 하나(perf-db 규약).
+    // 행의 가장 큰 쓰기 표지(옛 행은 시도 시각) · OS 칸 표지(옛 행은 성공 시각) — DB 로 옮길 때 이 프로세스의 표지가 그보다 나중이게(osStore.switchToDb).
+    //   집계는 문장마다 하나(perf-db 규약). 그 값이 표지 한도면 그 한도의 가장 큰 순번도(반증 6회차 N1 — 한도에서는 순번만 남는다 · 그때만 부른다).
     st.guestMaxWt = db.prepare('SELECT MAX(COALESCE(wt, at)) AS w FROM vm_os_guest');
-    // 삭제 표지 — 미룬 동안(JSON 을 읽지 못한 동안) 정리가 지운 VM 과 그때의 쓰기 순서 표지. 들여오기는 그 파일에서 되살리지 않는다(osStore.importOsJson). 들여오기가 끝나면 비운다.
-    st.goneSet = db.prepare('INSERT INTO vm_os_guest_gone (vm_id, wt, sq) VALUES (?, ?, ?) ON CONFLICT(vm_id) DO UPDATE SET wt=excluded.wt, sq=excluded.sq');
-    st.goneAll = db.prepare('SELECT vm_id, wt, sq FROM vm_os_guest_gone');
-    st.goneAny = db.prepare('SELECT 1 AS x FROM vm_os_guest_gone LIMIT 1');
-    st.goneClear = db.prepare('DELETE FROM vm_os_guest_gone');
+    st.guestMaxOk = db.prepare('SELECT MAX(COALESCE(ok_wt, ok_at)) AS w FROM vm_os_guest');
+    st.guestMaxSqAt = db.prepare('SELECT MAX(sq) AS s FROM vm_os_guest WHERE wt = ?');
+    st.guestMaxOkSqAt = db.prepare('SELECT MAX(ok_sq) AS s FROM vm_os_guest WHERE ok_wt = ?');
+    // 삭제 표지 — 정리가 지운 VM 과 그때의 쓰기 순서 표지. 들여오기는 그보다 먼저 쓰인 그 VM 의 레코드를 되살리지 않는다(osStore.importOsJson — 옛 사본을 되돌려도).
+    //   pd = 미룬 동안(JSON 을 읽지 못한 동안) 지웠다(믿으면 표지와 무관하게 이긴다 · 그 파일을 다 들여오면 NULL). 평소 것은 보관 기간이 지나면 지운다(osStore TOMB_KEEP_MS).
+    st.goneSet = db.prepare('INSERT INTO vm_os_guest_gone (vm_id, wt, sq, pd) VALUES (?, ?, ?, ?) ON CONFLICT(vm_id) DO UPDATE SET wt=excluded.wt, sq=excluded.sq, pd=excluded.pd');
+    st.goneAll = db.prepare('SELECT vm_id, wt, sq, pd FROM vm_os_guest_gone');
+    st.goneMaxWt = db.prepare('SELECT MAX(wt) AS w FROM vm_os_guest_gone');
+    st.goneMaxSqAt = db.prepare('SELECT MAX(sq) AS s FROM vm_os_guest_gone WHERE wt = ?');
+    st.gonePendAny = db.prepare('SELECT 1 AS x FROM vm_os_guest_gone WHERE pd IS NOT NULL LIMIT 1');
+    st.gonePendClear = db.prepare('UPDATE vm_os_guest_gone SET pd=NULL WHERE pd IS NOT NULL');
+    st.goneExpire = db.prepare('DELETE FROM vm_os_guest_gone WHERE pd IS NULL AND wt < ?');
   } else {
     // 표지 칸이 없는 옛 파일(칸을 더하지 못함 — 디스크 가득): 같은 인자 23개를 받아 표지 넷 · 미룬 표시 둘은 버린다 · 삭제 표지 없음(예전 규칙 — 미룬 표시는 메모리에만)
     const raw = db.prepare(`INSERT INTO vm_os_guest (${cols}) VALUES (${Array(17).fill('?').join(', ')}) ON CONFLICT(vm_id) DO UPDATE SET ${set}`);

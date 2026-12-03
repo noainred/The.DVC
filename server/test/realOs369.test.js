@@ -657,29 +657,61 @@ test('S27 JSON 모드에서 정리 · 실패 기록 뒤 DB 가 열리면 지운 
   assert.equal(rows[0].error, '게스트 로그인 실패');
 });
 
-test('S28 DB 는 열리는데 옮기기(들여오기)가 실패하면 — 읽기마다 다시 시도하며 JSON 을 통째로 다시 쓰지 않는다 · 간격이 지나면 옮긴다(반증 2회차 N4)', () => {
+test('S28 DB 는 열리는데 옮기기(들여오기)가 실패하면 — 읽기마다 다시 시도하며 JSON 을 통째로 다시 쓰지 않는다 · 간격이 지나면 옮긴다(반증 2회차 N4 · R7 — 기동 들여오기는 얹고 저장이 다시 쓴다)', () => {
+  // R7(반증 6회차 N3-c) 정정: 기동 들여오기 트랜잭션이 실패하면 예전에는 JSON 모드로 떨어졌다(그 파일의 옛 값 · 지운 VM 을 보였다). 이제 DB 로 돌며 계산한 병합을
+  //   메모리에 얹고 저장이 다시 쓴다 — 결과는 보이고(3000), 얹은 것뿐이면 저장이 실패해도 파일을 다시 쓰지 않는다. 옮기기 간격은 ② JSON 모드에서 그대로 본다.
   fresh();
   const J = path.join(config.configDir, 'os-inventory.json');
   const recs = {};
   for (let i = 0; i < 3000; i++) recs[`vc-a:${i}`] = { vmId: `vc-a:${i}`, vcenterId: 'vc-a', vmName: `v${i}`, os: 'Rocky Linux 9.4', osVersion: '9.4', family: 'Rocky', osId: 'rocky', at: T0, okAt: T0 };
   fs.writeFileSync(J, JSON.stringify(recs));
-  osDb().db.exec("CREATE TRIGGER boom BEFORE INSERT ON vm_os_guest BEGIN SELECT RAISE(ABORT, 'disk full(시험)'); END;");
+  const BOOM28 = "CREATE TRIGGER boom BEFORE INSERT ON vm_os_guest BEGIN SELECT RAISE(ABORT, 'disk full(시험)'); END;";
+  const nRows = () => osDb().db.prepare('SELECT COUNT(*) AS n FROM vm_os_guest').get().n;
+  // ① 기동 — 들여오기 트랜잭션 실패
+  osDb().db.exec(BOOM28);
   osStore._resetOsStore();
-  assert.equal(osStore.getOsResults().length, 3000, 'DB 옮기기가 실패해도 JSON 의 결과는 보여야 한다');
-  assert.equal(osStore.osStoreMode(), 'json');
-  const m0 = fs.statSync(J).mtimeMs;
-  const t0 = performance.now();
-  for (let i = 0; i < 100; i++) { osStore.getOsResults(); osStore.getScanInfo('vc-a:1'); }
-  const ms = performance.now() - t0;
-  assert.equal(fs.statSync(J).mtimeMs, m0, '읽기마다 JSON 을 다시 썼다');
-  assert.ok(ms < 500, `읽기 200번에 ${Math.round(ms)}ms — 매번 옮기기를 다시 시도한다`);
-  osDb().db.exec('DROP TRIGGER boom');
-  osStore.getOsResults();
-  assert.equal(osStore.osStoreMode(), 'json', '간격 안에 다시 시도했다');
-  osStore._osStoreRetryNow();
-  osStore.getOsResults();
-  assert.equal(osStore.osStoreMode(), 'db', '간격이 지난 뒤 옮기지 않았다');
-  assert.equal(osDb().db.prepare('SELECT COUNT(*) AS n FROM vm_os_guest').get().n, 3000);
+  const w0 = console.warn; console.warn = () => {};
+  try {
+    assert.equal(osStore.getOsResults().length, 3000, 'DB 옮기기가 실패해도 JSON 의 결과는 보여야 한다');
+    assert.equal(osStore.osStoreMode(), 'db', '들여오기 트랜잭션 하나가 실패했다고 JSON 모드로 떨어졌다');
+    const m0 = fs.statSync(J).mtimeMs;
+    const t0 = performance.now();
+    for (let i = 0; i < 100; i++) { osStore.getOsResults(); osStore.getScanInfo('vc-a:1'); }
+    const ms = performance.now() - t0;
+    assert.ok(ms < 500, `읽기 200번에 ${Math.round(ms)}ms — 매번 옮기기를 다시 시도한다`);
+    osStore._flushOsStore(); osStore._flushOsStore();                     // 얹은 것을 저장 — 실패
+    assert.equal(nRows(), 0, '시험 전제 — 저장이 실패해야 한다');
+    assert.equal(fs.statSync(J).mtimeMs, m0, '얹은 것뿐인데 저장 실패마다 JSON 을 통째로 다시 썼다');
+    osDb().db.exec('DROP TRIGGER boom');
+    osStore._flushOsStore();
+    assert.equal(nRows(), 3000, '트리거를 지운 뒤 저장이 얹은 것을 쓰지 않았다');
+    osStore._resetOsStore();
+    assert.equal(osStore.getOsResults().length, 3000);
+    // ② JSON 모드에서 옮기기 — 옮기기 트랜잭션 실패는 간격을 두고 다시 시도한다
+    fresh();
+    fs.writeFileSync(J, JSON.stringify(recs));
+    fs.rmSync(DB_FILE(), { recursive: true, force: true }); fs.mkdirSync(DB_FILE(), { recursive: true }); _resetOsDb();
+    osStore._resetOsStore();
+    assert.equal(osStore.getOsResults().length, 3000);
+    assert.equal(osStore.osStoreMode(), 'json');
+    osStore.upsertOs(gvm('vc-a', 'new'), RHEL94);
+    fs.rmSync(DB_FILE(), { recursive: true, force: true }); _resetOsDb(); osDb().db.exec(BOOM28);
+    osStore._osStoreRetryNow(); osStore.getOsResults();                  // 옮기기 — 쌓인 쓰기 트랜잭션이 실패
+    assert.equal(osStore.osStoreMode(), 'json');
+    const m1 = fs.statSync(J).mtimeMs;
+    const t1 = performance.now();
+    for (let i = 0; i < 100; i++) { osStore.getOsResults(); osStore.getScanInfo('vc-a:1'); }
+    const ms1 = performance.now() - t1;
+    assert.equal(fs.statSync(J).mtimeMs, m1, '읽기마다 JSON 을 다시 썼다');
+    assert.ok(ms1 < 500, `읽기 200번에 ${Math.round(ms1)}ms — 매번 옮기기를 다시 시도한다`);
+    osDb().db.exec('DROP TRIGGER boom');
+    osStore.getOsResults();
+    assert.equal(osStore.osStoreMode(), 'json', '간격 안에 다시 시도했다');
+    osStore._osStoreRetryNow();
+    osStore.getOsResults();
+    assert.equal(osStore.osStoreMode(), 'db', '간격이 지난 뒤 옮기지 않았다');
+    assert.equal(nRows(), 3001);
+  } finally { console.warn = w0; }
 });
 
 test('S29 이력의 직전 시각은 바뀌기 전 OS 를 마지막으로 확실히 본 시각(기준점) · moref 를 재사용한 새 VM(이름 다름 · uuid 못 읽음)은 지워진 VM 의 행을 덮지 않는다 · 옛 표에 칸을 보강한다(반증 3회차 Q4a · A1 · C4)', async () => {
