@@ -111,6 +111,8 @@ export function boardMaxBytes() {
 
 const noticesFile = () => path.join(config.configDir, 'notices.json');
 const boardFile = () => path.join(config.configDir, 'board.json');
+/** v3.75.0: 게시판 파일 경로(데모 샘플이 '파일이 없을 때만' 을 가르는 데 쓴다 — mock/demo/docs.js). */
+export const boardFilePath = () => boardFile();
 /** 라우트가 쓰는 저장소 이름 → 파일·배열 키. */
 const KINDS = Object.freeze({ board: { fileOf: boardFile, key: 'posts' }, notices: { fileOf: noticesFile, key: 'notices' } });
 
@@ -525,6 +527,26 @@ export function bulletinStoreStatus() {
 }
 
 /** 테스트 전용 — 대기분을 쓰고 캐시를 비운다(CONFIG_DIR 를 바꾼 뒤 다시 읽게). */
+/**
+ * v3.76.0 데모 정리(mock/demo/docs.js purgeDocsDemo — live 에서): 게시판 글이 **모두** pred 를 만족할 때만 비운다(공지는 건드리지 않는다).
+ * 하나라도 아니면 아무것도 지우지 않는다. 파일을 못 읽은 상태면 하지 않는다(loadForWrite 가 거절 — 원본을 덮지 않는다).
+ * 재반증 3차 C4: `recorded`(넣은 기록에 있는가)를 주면 섞였을 때 기록에 있는 글이 몇 개 남았는지(`recordedLeft`)도 돌려준다.
+ * @returns {{removed:number}|{kept:string, recordedLeft?:number}}
+ */
+export function purgeBoardIfAll(pred, { recorded = null } = {}) {
+  let list;
+  try { list = loadForWrite(boardFile(), 'board'); } catch { return { kept: 'read-error' }; }
+  if (!list.length) return { removed: 0 };
+  if (!list.every((x) => { try { return pred(x) === true; } catch { return false; } })) {
+    if (typeof recorded !== 'function') return { kept: 'mixed' };
+    let left = 0;
+    for (const x of list) { try { if (recorded(x) === true) left++; } catch { left++; } }
+    return { kept: 'mixed', recordedLeft: left };
+  }
+  const w = writerOf(boardFile(), 'board');
+  save(boardFile(), 'board', [], -(w.bytes ?? 0) + Buffer.byteLength(JSON.stringify({ board: [] }), 'utf8'));
+  return { removed: list.length };
+}
 export function _resetBulletinCache() {
   flushBulletinNow();
   for (const w of writers.values()) {

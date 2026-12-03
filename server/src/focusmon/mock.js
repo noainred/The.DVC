@@ -52,6 +52,8 @@ export const DEMO_TARGETS = Object.freeze(DEF.map((d, i) => Object.freeze({
 })));
 const BY_ID = new Map(DEMO_TARGETS.map((t, i) => [t.id, i]));
 export const isDemoTarget = (id) => BY_ID.has(String(id));
+/** v3.75.0: 데모 첫 기동에 계속 수집으로 시작하는 대상(service.startDemoRecord) — 법인 셋 · 역할 고루(나머지는 사람이 더해 볼 수 있게 남긴다). */
+export const DEMO_RECORD_NAMES = Object.freeze(['kr-db-01', 'kr-was-01', 'kr-bak-01', 'kr-nfs-01', 'pl-db-01', 'pl-was-02', 'pl-file-01', 'us-db-01', 'us-was-01', 'us-mes-01']);
 
 export function demoHello(id) {
   const i = BY_ID.get(String(id)) ?? 0;

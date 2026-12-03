@@ -15,11 +15,15 @@ import { makeJsonFileReader } from '../util/jsonFileRead.js';   // 107회차: �
 import { registerStateFile } from '../util/stateFiles.js';
 import { registerExitFlush } from '../util/exitFlush.js';
 import { numOrNull } from '../util/numOrNull.js';
+import { fileMissing } from '../util/fileMissing.js';   // v3.75.0: 데모 시드 — 파일이 정말 없을 때만
+import { isMockMode } from '../mock/demo/flags.js';
+import { isSeededDemoEdge } from '../mock/demo/edge.js';   // v3.76.0(재반증 N2): 정리는 시드가 쓴 정확한 엣지 이름만
 
 export const CHANGE_TYPES = Object.freeze(['conflict', 'conflict-resolved', 'mac-change', 'new-ip', 'reserved-up', 'rename', 'baseline', 'dns-mismatch']);   // v3.2.0 dns-mismatch(기록만 — 알림 규칙 없음)
 /** 알림 결과: sent(보냄) · failed(보내지 못함) · off(규칙 꺼짐) · quiet(알리지 않을 에이전트) · excluded(그 IP 는 MAC 변경 알림 제외) ·
- *  flap(두 MAC 사이 오감 — 처음 한 번만) · summary(묶음 상한 초과 — 요약 한 건으로) · engine(상태형 — 알림 엔진이 보낸다) · none(알림 대상 아님) */
-export const NOTIFY_STATES = Object.freeze(['sent', 'failed', 'off', 'quiet', 'excluded', 'flap', 'summary', 'engine', 'none', 'skipped']);
+ *  flap(두 MAC 사이 오감 — 처음 한 번만) · summary(묶음 상한 초과 — 요약 한 건으로) · engine(상태형 — 알림 엔진이 보낸다) · none(알림 대상 아님) ·
+ *  demo(v3.75.0 — mock 의 데모 엣지 변화: 규칙이 켜져 있어도 메일 · 채팅 · 알림함으로 보내지 않는다) */
+export const NOTIFY_STATES = Object.freeze(['sent', 'failed', 'off', 'quiet', 'excluded', 'flap', 'summary', 'engine', 'none', 'skipped', 'demo']);   // v3.75.0 demo — 데모 엣지의 변화(mock) · 보내지 않는다
 export const CHANGE_LOG_MAX = 5000;
 export const CHANGE_LOG_MAX_AGE_MS = 180 * 86_400_000;
 const FILE = () => path.join(config.configDir, 'ipam-changes.json'); // 리터럴 — scripts/config-doc.mjs 가 이 형태만 읽는다
@@ -134,6 +138,45 @@ export function listChanges({ type = '', ip = '', agent = '', limit = 500 } = {}
   }
   const n = Math.max(1, Math.min(CHANGE_LOG_MAX, Math.floor(numOrNull(limit) ?? 500)));
   return { entries: rows.slice(0, n).map((e) => ({ ...e })), matched: rows.length, total: all.length, counts, max: CHANGE_LOG_MAX, maxAgeDays: CHANGE_LOG_MAX_AGE_MS / 86_400_000, truncated: rows.length > n };
+}
+
+/**
+ * v3.75.0 데모(DATA_SOURCE=mock — mock/demo/ipscan.js): 비어 있는 변화 기록에 데모 엣지(mock-)의 지난 변화를 시각 순서로 넣는다(한 번).
+ *   mock 에서만 · 기록 파일이 정말 없고 메모리도 비었을 때만 · 데모 엣지 항목만. 알림 결과는 넣는 쪽이 정한 값(아는 상태만 — cleanChange)이다 — 보내지 않는다.
+ * @returns {number} 넣은 건수
+ */
+export function seedDemoChanges(list = []) {
+  if (!isMockMode()) return 0;
+  const b = load();
+  if (_readErr || b.length || !fileMissing(FILE())) return 0;
+  const add = [];
+  for (const c of Array.isArray(list) ? list : []) {
+    if (!/^mock-/i.test(String(c?.agent || ''))) continue;
+    const e = cleanChange(c, numOrNull(c.ts) ?? Date.now());
+    if (e) add.push(e);
+  }
+  if (!add.length) return 0;
+  const cut = Date.now() - CHANGE_LOG_MAX_AGE_MS;
+  const keep = add.filter((e) => e.ts >= cut).sort((x, y) => x.ts - y.ts).slice(-CHANGE_LOG_MAX);
+  for (const e of keep) { e.id = ++seq; b.push(e); }
+  if (keep.length) markDirty();
+  return keep.length;
+}
+
+/**
+ * v3.76.0 데모 정리(mock/demo/purge.js 가 live 에서 부른다 — 반증 F1): 데모 엣지(mock-)의 변화 항목을 걷어 낸다. 기록을 못 읽은 상태면 손대지 않는다.
+ * @returns {number} 지운 건수
+ */
+export function purgeDemoChanges({ isDemo = isSeededDemoEdge } = {}) {   // isDemo — 재반증 3차 C3
+  const b = load();
+  if (_readErr) return 0;
+  const keep = b.filter((e) => !isDemo(e?.agent));   // 재반증 N2
+  const n = b.length - keep.length;
+  if (!n) return 0;
+  b.length = 0;
+  for (const e of keep) b.push(e);
+  markDirty();
+  return n;
 }
 
 export function _resetChangeLogForTest() { writeNow(); buf = null; seq = 0; dirty = false; _reader.reset(); _readErr = ''; }

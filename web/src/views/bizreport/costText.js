@@ -20,6 +20,12 @@ export function ratesNote(data) {
   if (!data) return null;
   // 71회차(69회차 F4 반증): 단가 파일을 읽지 못한 것(서버 settingsUnreadable)은 '설정 안 됨' 이 아니다 — 다시 입력하라고 하지 않는다(저장도 거절된다).
   if (data.settingsUnreadable === true) return '단가 설정 파일을 읽지 못해 비용은 계산하지 않고 할당량만 보여 줍니다 — 서버의 설정 파일(cost-rates.json)을 확인하세요(파일은 그대로 두었습니다).';
+  // v3.75.0: 데모(mock)에서 단가 파일이 없으면 서버가 데모 단가로 계산한다 — 실제 단가처럼 보이지 않게 밝힌다.
+  if (data.ratesDemo === true) {
+    const r = data.rates || {};
+    const parts = [['vcpu', 'vCPU'], ['ramGB', '메모리 GB'], ['storageGB', '스토리지 GB']].map(([k, l]) => `${l} ${moneyText(r[k], data.currency)}`).join(' · ');
+    return `데모 단가(월 · ${parts})로 계산한 예시입니다 — 데모에서만 쓰고 설정 파일에는 저장하지 않았습니다. 실제 단가는 이 화면의 단가 설정에서 입력합니다(관리자).`;
+  }
   if (!data.ratesSet) return '단가가 설정되지 않아 비용은 계산하지 않고 할당량만 보여 줍니다 — 단가는 이 화면의 단가 설정에서 입력합니다(관리자).';
   if (data.partialRates) {
     const miss = [['vcpu', 'vCPU'], ['ramGB', '메모리'], ['storageGB', '스토리지']].filter(([k]) => data.rates?.[k] == null).map(([, l]) => l);

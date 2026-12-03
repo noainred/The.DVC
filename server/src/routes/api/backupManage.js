@@ -12,7 +12,7 @@ import { requireRole, requirePerm } from '../../auth/auth.js';
 import { scopedVcenterIds, inUserScope, inUserWriteScope } from '../../auth/scope.js';
 import { store } from '../../store.js';
 import { logAudit } from '../../audit.js';
-import { serversForVcenter, getServerWithSecret, registryLoadError } from '../../veeam/registry.js';
+import { getServerWithSecret, registryLoadError } from '../../veeam/registry.js';
 import { reauth } from './reauth.js';
 import { vcentersOf, vcRunState, runVisible, busyFlags } from './backupRun.js';
 import { portalJobName, morefOf, vmSizeOf } from '../../veeam/run/plan.js';
@@ -23,6 +23,8 @@ import { listPortalVms, getPortalVm, notePortalVm } from '../../veeam/run/portal
 import { NEW_NAME_RE } from '../../veeam/run/manage.js';
 import { codeOf503 } from '../../util/persistent503.js';
 import { numOrNull } from '../../util/numOrNull.js';   // 전체 점검 2회차 V-5
+import { isDemoVbrId, DEMO_NO_SEND } from '../../mock/demo/backupRun.js';   // v3.75.0 데모 B&R — 관리 요청을 보내지 않는다
+import { DEMO_VEEAM_SERVER } from '../../mock/demo/veeam.js';
 
 const adminOnly = requireRole('admin');
 const toolsPerm = requirePerm('tools');
@@ -40,9 +42,9 @@ export function ctxFor(req, vmId, { write = false } = {}) {
   if (registryLoadError()) return { error: 'Veeam 서버 등록부를 읽지 못했습니다 — 설정 › Veeam 백업 서버에서 확인하세요.', status: 503, code: 'registryUnreadable' };
   const vcId = String(vm.vcenterId);
   const vc = vcentersOf(snap).get(vcId) || { id: vcId, name: vcId, host: '' };
-  const servers = serversForVcenter(vcId);
   const vms = (snap?.vms || []).filter((v) => v.vcenterId === vcId);
   const s = vcRunState(vc, vms, req);
+  const servers = s.servers;   // 등록 서버(없고 mock 이면 데모 서버 — vcRunState 한 곳에서 정한다)
   const record = getPortalVm(vmId);
   const hostObj = (snap?.hosts || []).find((h) => h.vcenterId === vcId && h.name === vm.host);
   const hostMoref = hostObj ? morefOf(hostObj) : '';
@@ -67,11 +69,13 @@ function takenNames(ctx) {
 function serverOf(ctx, wanted) {
   const ids = ctx.servers.map((d) => d.id);
   const id = ids.includes(wanted) ? wanted : ids.includes(ctx.record?.serverId) ? ctx.record.serverId : ids.includes(ctx.run?.serverId) ? ctx.run.serverId : ids[0];
+  if (id && isDemoVbrId(id)) return { id, name: DEMO_VEEAM_SERVER, demo: true };   // v3.75.0 — 비밀 · 접속처 없음(busyIssue · points 가 막는다)
   return id ? getServerWithSecret(id) : null;
 }
 /** 보내기 전 공통 확인(진행 중·인증 정지). */
 function busyIssue(server) {
   if (!server) return { error: '이 vCenter 를 맡는 Veeam B&R 서버가 등록돼 있지 않습니다.', status: 400 };
+  if (server.demo) return { error: DEMO_NO_SEND, status: 409 };
   const busy = serverBusy(server.id);
   if (busy) return { error: busy.reason || `Veeam 서버 '${server.name}' 로 진행 중인 요청이 있습니다(${busy.id}) — 끝난 뒤 다시 하세요.`, status: 409 };
   if (authStopOf(server)) return { error: `Veeam 서버 '${server.name}' 은(는) 인증 실패로 정지 중입니다 — 설정 › Veeam 백업 서버에서 계정을 고치세요.`, status: 409 };
@@ -133,6 +137,7 @@ api.post('/tools/backup-run/vm/:vmId/points', toolsPerm, adminOnly, async (req, 
   if (ctx.error) return res.status(ctx.status).json({ ok: false, reason: ctx.error, ...(ctx.code ? { code: ctx.code } : {}) });
   const server = serverOf(ctx, String(req.body?.serverId || ''));
   if (!server) return res.status(400).json({ ok: false, reason: '이 vCenter 를 맡는 Veeam B&R 서버가 등록돼 있지 않습니다.' });
+  if (server.demo) return res.status(409).json({ ok: false, reason: DEMO_NO_SEND });
   res.locals.perfExpectSlow = true;   // 고RTT·엣지 대행
   const r = await dispatchOp(server, 'vmPoints', { vm: { name: ctx.vm.name, objectId: ctx.record?.objectId || morefOf(ctx.vm), hostName: ctx.jobHostName }, jobName: ctx.record?.jobName || ctx.jobName });
   res.json({ ...r, serverId: server.id, serverName: server.name });

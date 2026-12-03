@@ -25,6 +25,7 @@ export const NOTIFY_TEXT = Object.freeze({
   excluded: { text: '기록만', tone: 'gray', title: '이 IP 는 관리상태에서 MAC 변경 알림을 제외했습니다' },
   flap: { text: '기록만', tone: 'gray', title: '예전에 본 MAC 으로 되돌아갔습니다(이중화 의심) — 처음 바뀐 때만 알립니다' },
   engine: { text: '알림 엔진', tone: 'blue', title: '상태형 알림 — 설정 › 알림의 현재 발생 중 · 최근 통지가 말합니다' },
+  demo: { text: '기록만', tone: 'gray', title: '데모 엣지의 변화입니다 — 데모에서는 알림 규칙이 켜져 있어도 메일 · 채팅 · 알림함으로 보내지 않습니다' },
   none: { text: '—', tone: '' },
 });
 export function notifyBadge(state) { return NOTIFY_TEXT[state] || NOTIFY_TEXT.none; }

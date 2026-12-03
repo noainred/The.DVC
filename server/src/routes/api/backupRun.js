@@ -25,6 +25,7 @@ import { startRun, listRuns, getRun, activeRunFor, closeRun, serverBusy, runsLoa
 import { dispatchOp, authStopOf } from '../../veeam/run/dispatch.js';
 import { pendingView } from '../../veeam/run/edgeOps.js';
 import { codeOf503 } from '../../util/persistent503.js';
+import { demoRunServers, demoRunMatch, isDemoVbrId, DEMO_NO_SEND } from '../../mock/demo/backupRun.js';   // v3.75.0 데모 B&R(mock · 등록 서버 없는 vCenter)
 
 const adminOnly = requireRole('admin');
 const toolsPerm = requirePerm('tools');
@@ -56,8 +57,11 @@ export function busyFlags(busy) {
 }
 
 export function vcRunState(vc, vms, req) {
-  const servers = serversForVcenter(vc.id);   // enabled · 등록 순서 · 비밀 없음
-  const m = servers.length ? veeamMatchFor(vc, vms, req) : { known: false, match: null };
+  const registered = serversForVcenter(vc.id);   // enabled · 등록 순서 · 비밀 없음
+  // v3.75.0 데모(mock): 사람이 등록한 B&R 이 없는 목 vCenter 는 데모 서버('데모 Veeam') + 배지와 같은 데모 대조(mock/demo/backupRun.js) — 보내기는 planFor 가 막는다.
+  const demo = demoRunServers(registered, vc);
+  const servers = registered.length ? registered : demo;
+  const m = demo.length ? demoRunMatch(vc, vms) : servers.length ? veeamMatchFor(vc, vms, req) : { known: false, match: null };
   const st = getRunSettings();
   const hostName = veeamHostFor(vc, { manual: st.hosts[vc.id] || '', aliasHosts: m.match?.aliasHosts || [] });
   const rows = new Map();
@@ -102,6 +106,7 @@ export function planFor(req) {
   const plan = planBackup(items, { mode, unprotected });
   if (!plan.groups.length) return { plan, vcs, mode, error: '보낼 VM 이 없습니다 — 고른 VM 이 전부 건너뜀입니다(아래 사유).', status: 400 };
   for (const g of plan.groups) {
+    if (isDemoVbrId(g.serverId)) return { plan, vcs, mode, error: DEMO_NO_SEND, status: 409 };   // v3.75.0 데모 서버 — 미리보기까지만(실행은 보내지 않는다)
     const busy = serverBusy(g.serverId);   // 실행 기록 + 관리 작업(빼기·삭제 — v2.819)
     if (busy) return { plan, vcs, mode, error: busy.reason || `Veeam 서버 '${g.serverName}' 로 진행 중인 요청이 있습니다(${busy.id}) — 끝난 뒤 다시 요청하세요.`, status: 409, ...(busy.id ? { runId: busy.id } : {}) };
     const srv = getServerWithSecret(g.serverId);
@@ -134,7 +139,7 @@ api.get('/tools/backup-run/vms', toolsPerm, adminOnly, (req, res) => {
   const vcId = String(req.query.vcenterId || '').slice(0, 128);
   const vcs = vcentersOf(snap);
   const allowed = scopedVcenterIds(req.user, snap);
-  const list = [...vcs.values()].filter((v) => !allowed || allowed.has(v.id)).map((v) => ({ id: v.id, name: v.name, linked: serversForVcenter(v.id).length > 0 }));
+  const list = [...vcs.values()].filter((v) => !allowed || allowed.has(v.id)).map((v) => { const reg = serversForVcenter(v.id); return { id: v.id, name: v.name, linked: reg.length > 0 || demoRunServers(reg, v).length > 0 }; });
   if (!vcId) return res.json({ ok: true, vcenters: list, rows: [] });
   if (!vcs.has(vcId) || !inUserScope(req.user, snap, vcId)) return res.status(404).json({ ok: false, reason: 'vCenter 를 찾을 수 없습니다.' });
   const vms = (snap?.vms || []).filter((v) => v.vcenterId === vcId);
@@ -153,7 +158,7 @@ api.get('/tools/backup-run/vms', toolsPerm, adminOnly, (req, res) => {
     const full = getServerWithSecret(d.id);
     const stop = authStopOf(full);
     return { id: d.id, name: d.name, via: d.agent ? 'edge' : 'central', ...(admin ? { agent: d.agent || '' } : {}), authStopped: !!stop, ...busyFlags(serverBusy(d.id)),
-      repositorySet: !!serverRunSettings(d.id).repositoryId };
+      repositorySet: !!serverRunSettings(d.id).repositoryId, ...(d.demo ? { demo: true } : {}) };
   });
   res.json({ ok: true, vcenters: list, vcenter: { id: vcId, name: s.vc.name }, known: s.known, hostName: s.hostName, jobName: portalJobName(getRunSettings().jobPrefix, s.vc),
     servers, rows, counts, writable, maxVms: MAX_BACKUP_VMS, ...(registryLoadError() ? { registryUnreadable: true } : {}), ...(settingsLoadError() ? { settingsUnreadable: true } : {}) });

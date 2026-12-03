@@ -24,6 +24,8 @@ import { createAuthGuard, authStopView, authStopText, createAuthBreaker, runWith
 import { vcAuthGuard, isVcAuthError } from '../vcenter/restClient.js';
 import { gpuAuthGuard, isGpuAuthError, guestAccountStopDev } from '../gpu/sshCollect.js';
 import { numOrNull } from '../util/numOrNull.js';
+import { fileMissing } from '../util/fileMissing.js';
+import { isMockMode } from '../mock/demo/flags.js';   // v3.75.0 데모 작업(mock/demo/guestscan.js)
 
 const FILE = path.join(config.configDir, 'guest-scans.json');
 
@@ -142,6 +144,34 @@ export function saveGuestScan(body = {}) {
   cache = next;
   return redact(j);
 }
+/**
+ * v3.75.0 데모(mock): 빈 설치본에 데모 작업을 넣는다 — **파일이 없고**(읽기 오류 · 봉인 불일치 · 이미 있는 작업 없음) mock 일 때만, `mock-gscan-` id 만.
+ * 넣은 수를 돌려준다(0 = 넣지 않음). 사람이 저장한 작업이 하나라도 있으면 아무것도 하지 않는다.
+ */
+export function seedDemoGuestScans(jobs = []) {
+  if (!isMockMode()) return 0;
+  load();
+  if (_readErr || _undecryptable || (cache && cache.length) || !fileMissing(FILE)) return 0;
+  const list = (Array.isArray(jobs) ? jobs : []).filter((j) => j && String(j.id || '').startsWith('mock-gscan-') && !j.guestPass);
+  if (!list.length) return 0;
+  writeList(list);
+  cache = list;
+  return list.length;
+}
+/**
+ * v3.76.0 데모 정리(mock/demo/purge.js 가 live 에서 부른다): 데모 작업(`mock-gscan-` · 비밀 없음)을 걷어 낸다. 사람이 저장한 작업은 그대로.
+ * 읽기 오류 · 봉인 불일치 중에는 하지 않는다(쓰면 원본 · 암호문을 덮는다). 지운 수.
+ */
+export function purgeDemoGuestScans() {
+  load();
+  if (_readErr || _undecryptable || !cache) return 0;
+  const keep = cache.filter((j) => !(String(j?.id || '').startsWith('mock-gscan-') && !j.guestPass));
+  const n = cache.length - keep.length;
+  if (!n) return 0;
+  writeList(keep);
+  cache = keep;
+  return n;
+}
 export function removeGuestScan(id) {
   load();
   assertWritable();   // 103회차 F7
@@ -164,6 +194,18 @@ export const guestScanAuthGuard = createAuthGuard({ file: 'guestscan-auth-stops.
 const jobDevOf = (j) => ({ id: `gscan|${j.id}`, username: j.guestUser, password: j.guestPass });
 
 async function runJob(j, { manual = false } = {}) {
+  // v3.75.0 데모(mock): 데모 작업은 게스트에 접속하지 않는다 — 화면 분석과 같은 합성 자료로 발견 수만 채운다(mock/demo/guestscan.js · 저장소에 쓰지 않음).
+  if (isMockMode() && String(j.id).startsWith('mock-gscan-')) {
+    const [{ demoGuestScanFound }, users] = await Promise.all([import('../mock/demo/guestscan.js'), import('../mock/demo/users.js')]);
+    let found = null; try { found = demoGuestScanFound(j, store.get(), Date.now(), users); } catch { found = null; }
+    const fields = { lastRun: Date.now(), lastFound: found, lastErr: '', lastAuth: null };
+    Object.assign(j, fields);
+    const cur = (load() || []).find((x) => x.id === j.id);
+    if (cur && cur !== j) Object.assign(cur, fields);
+    if (cur) persist();
+    console.log(`[gscan] ${j.name} 데모 실행 — 게스트 접속 없음 · ${found ?? '—'}건(합성 자료)`);
+    return;
+  }
   const vc = (loadVcenterConfig().vcenters || []).find((v) => v.id === j.vcenterId);
   if (!vc) { const cur = (load() || []).find((x) => x.id === j.id) || j; cur.lastRun = j.lastRun = Date.now(); cur.lastErr = j.lastErr = 'vCenter 설정 없음(live 필요)'; persist(); return; }
   const jobCreds = !!(j.guestUser && j.guestPass);
@@ -281,6 +323,7 @@ export function guestScanTick(now = Date.now()) {
   const started = [];
   for (const j of load()) {
     if (!j.enabled || runningJobs.has(j.id)) continue;
+    if (!isMockMode() && String(j.id).startsWith('mock-gscan-')) continue;   // v3.75.0: 데모 작업은 live 에서 돌지 않는다(목 vCenter — 사람이 지운다)
     if (j.lastRun && now - j.lastRun < j.intervalMin * 60_000) continue;
     started.push(runGuestScanNow(j.id, { trigger: 'schedule' }).catch(() => {}));
   }

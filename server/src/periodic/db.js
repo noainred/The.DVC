@@ -14,6 +14,7 @@ import { config } from '../config.js';
 import { openSqlite, createLockRetry } from '../util/sqliteOpen.js';
 import { chunkedDelete, createPruneFlight } from '../util/chunkedPrune.js';
 import { KINDS } from './rules.js';
+import { fileMissing } from '../util/fileMissing.js';   // v3.76.0 데모 정리 — DB 가 없으면 만들지 않는다
 
 const FILE = () => path.join(config.dbDir || config.configDir, 'periodic.db');
 /**
@@ -144,6 +145,8 @@ function stmts(db) {
     countAll: db.prepare('SELECT COUNT(*) AS n FROM pr_runs WHERE generated_at >= ? AND generated_at < ?'),
     countKind: db.prepare('SELECT COUNT(*) AS n FROM pr_runs WHERE kind = ? AND generated_at >= ? AND generated_at < ?'),
     prevRun: db.prepare(`SELECT ${RUN_COLS}, matrix, doc FROM pr_runs WHERE kind = ? AND manual = 0 AND status = 'done' AND period_from < ? ORDER BY period_from DESC LIMIT 1`),
+    // v3.76.0(재반증 3차 C1): live 의 '직전 회차' 는 데모 백필 회차(by_user = demo-seed)를 건너뛴다 — 정리 전에 만든 실제 회차가 데모 값을 '직전 대비' 로 실었다
+    prevRunExcl: db.prepare(`SELECT ${RUN_COLS}, matrix, doc FROM pr_runs WHERE kind = ? AND manual = 0 AND status = 'done' AND period_from < ? AND (by_user IS NULL OR by_user <> ?) ORDER BY period_from DESC LIMIT 1`),
     lastOfKind: db.prepare(`SELECT ${RUN_COLS} FROM pr_runs WHERE kind = ? ORDER BY generated_at DESC LIMIT 1`),
     addDeliv: db.prepare('INSERT INTO pr_deliveries(run_id, kind, channel, target, state, at, reason, attempt, next_at, recipients) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'),
     updDeliv: db.prepare('UPDATE pr_deliveries SET state = ?, at = ?, reason = ?, attempt = ?, next_at = ?, recipients = ? WHERE id = ?'),
@@ -153,6 +156,10 @@ function stmts(db) {
     pruneRuns: db.prepare('DELETE FROM pr_runs WHERE rowid IN (SELECT rowid FROM pr_runs WHERE kind = ? AND generated_at < ? LIMIT ?)'),
     pruneDeliv: db.prepare('DELETE FROM pr_deliveries WHERE rowid IN (SELECT rowid FROM pr_deliveries WHERE kind = ? AND at < ? LIMIT ?)'),
     countRuns: db.prepare('SELECT COUNT(*) AS n FROM pr_runs'),
+    idsBy: db.prepare('SELECT id FROM pr_runs WHERE by_user = ? LIMIT 500'),
+    idIfBy: db.prepare('SELECT id FROM pr_runs WHERE id = ? AND by_user = ?'),
+    delRun: db.prepare('DELETE FROM pr_runs WHERE id = ?'),
+    delDelivOfRun: db.prepare('DELETE FROM pr_deliveries WHERE run_id = ?'),
   };
   _stmtsFor = db;
   return _stmts;
@@ -202,10 +209,12 @@ export async function hasRun(id) {
   return !!stmts(db).hasRun.get(String(id));
 }
 /** 같은 주기의 직전 예약 회차(완료) — 지난 회차 대비. */
-export async function previousRun(kind, periodFrom) {
+/** @param {{excludeBy?:string}} [o] 이 만든 사람의 회차는 건너뛴다(live 에서 데모 회차 — 재반증 3차 C1) */
+export async function previousRun(kind, periodFrom, { excludeBy = null } = {}) {
   const db = await getPeriodicDb();
   if (!db) return null;
-  const r = stmts(db).prevRun.get(String(kind), Number(periodFrom));
+  const st = stmts(db);
+  const r = excludeBy ? st.prevRunExcl.get(String(kind), Number(periodFrom), String(excludeBy)) : st.prevRun.get(String(kind), Number(periodFrom));
   return r ? { ...rowOf(r), doc: jsonOr(r.doc, null) } : null;
 }
 export async function lastRunOfKind(kind) {
@@ -274,6 +283,48 @@ export async function prunePeriodic(retainDays, now = Date.now()) {
     }
     return { deleted };
   });
+}
+
+/**
+ * v3.76.0: 만든 사람이 by 인 회차와 그 전달 기록을 지운다(데모 정리 — 데모 회차는 수십 개라 한 트랜잭션 · 상한 500). DB 를 못 열면 null.
+ * DB 파일이 없으면 열지 않는다(정기 보고를 쓰지 않는 설치본에 빈 DB 를 만들지 않게). @returns {Promise<number|null>}
+ */
+export async function deleteRunsBy(by) {
+  if (!_db && fileMissing(FILE())) return 0;
+  const db = await getPeriodicDb();
+  if (!db) return null;
+  const st = stmts(db);
+  const ids = st.idsBy.all(String(by)).map((r) => r.id);
+  if (!ids.length) return 0;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    for (const id of ids) { st.delDelivOfRun.run(id); st.delRun.run(id); }
+    db.exec('COMMIT');
+  } catch (e) {
+    try { db.exec('ROLLBACK'); } catch { /* 이미 끝남 */ }
+    console.warn(`[periodic-db] 회차를 지우지 못했습니다: ${String(e?.message || e).slice(0, 160)}`);
+    return null;
+  }
+  return ids.length;
+}
+
+/** v3.76.0(재반증 N7): 회차 하나를 그 회차의 만든 사람이 by 일 때만 지운다(전달 기록 포함 · 한 트랜잭션). 지웠으면 true · 아니면 false · DB 를 못 열면 null. */
+export async function deleteRunIfBy(id, by) {
+  if (!_db && fileMissing(FILE())) return false;
+  const db = await getPeriodicDb();
+  if (!db) return null;
+  const st = stmts(db);
+  if (!st.idIfBy.get(String(id), String(by))) return false;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    st.delDelivOfRun.run(String(id)); st.delRun.run(String(id));
+    db.exec('COMMIT');
+  } catch (e) {
+    try { db.exec('ROLLBACK'); } catch { /* 이미 끝남 */ }
+    console.warn(`[periodic-db] 회차를 지우지 못했습니다: ${String(e?.message || e).slice(0, 160)}`);
+    return null;
+  }
+  return true;
 }
 
 /** 화면 '지금 상태' — 파일 크기 · 회차 수. */

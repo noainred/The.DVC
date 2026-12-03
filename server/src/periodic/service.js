@@ -20,6 +20,7 @@ import { sendPortalMail } from '../mail/service.js';
 import { load as loadMailCfg } from '../mail/settings.js';
 import { store } from '../store.js';
 import { isMockVcenter } from '../mock/generator.js';
+import { isMockMode } from '../mock/demo/flags.js';
 import { listDatacenters, getDatacenterAssign } from '../datacenter/store.js';
 import {
   KINDS, KIND_LABEL, settingsOf, normalizeSettings, planKindTick, nextSlots, periodOf, manualRunId, matrixOf, scopeCutDoc, actionsOf,
@@ -137,11 +138,28 @@ function dcHelpers() {
 }
 
 /**
+ * 이 기간의 예약 회차가 이미 있는가(true · false · DB 를 못 열면 null).
+ * v3.76.0(재반증 N7): live 이고 그 회차가 **데모 백필 회차**(demo-seed)면 지우고 비었다고 본다 — 정리 단계가 돌기 전(백필 조립 중이면 최대 60초 미뤄진다)
+ *   예약 틱이 그 기간을 'exists' 로 건너뛰면 실제 회차를 영영 만들지 않는다(틱은 lastSlot 을 이미 저장했다).
+ * 재반증 3차 C2: 지우려는 사이 정리가 먼저 지웠으면(deleteRunIfBy false) 다시 본다 — 예전엔 없는 회차를 'exists' 로 건너뛰었다.
+ * @param {{live:boolean, d?:object}} o d 는 시험용(db 모듈 대신)
+ */
+export async function periodSlotTaken(id, { live, d = db } = {}) {
+  const exists = await d.hasRun(id);
+  if (exists == null) return null;
+  if (!exists) return false;
+  if (!live) return true;
+  const r = await d.deleteRunIfBy(id, DEMO_RUN_BY);
+  if (r === true) return false;
+  if (r === false) { const again = await d.hasRun(id); return again == null ? null : Boolean(again); }
+  return true;   // 지우기 실패(DB 오류) — 있는 것으로(덮어쓰지 않는다)
+}
+/**
  * 회차 하나를 만든다(예약 · 수동 · 미리보기).
  * @param {{kind:string, slot?:number|null, manual?:boolean, preview?:boolean, by?:string, now?:number, deliver?:boolean}} o
  * @returns {Promise<{ok:boolean, id?:string, doc?:object, previewId?:string, reason?:string, code?:string}>}
  */
-export async function generateRun({ kind, slot = null, manual = false, preview = false, by = 'schedule', now = Date.now(), deliver = true } = {}) {
+export async function generateRun({ kind, slot = null, manual = false, preview = false, by = 'schedule', now = Date.now(), deliver = true, demoSeed = false } = {}) {
   if (!KINDS.includes(kind)) return { ok: false, code: 'bad-kind', reason: '주기는 일일 · 주간 · 월간 · 분기 중 하나입니다.' };
   if (isEdge()) return { ok: false, code: 'edge', reason: '엣지는 정기 점검 보고를 만들지 않습니다(중앙만 만듭니다).' };
   if (_busy) return { ok: false, code: 'busy', reason: `다른 보고서를 만드는 중입니다(${KIND_LABEL[_busy.kind]} ${_busy.id || ''}) — 끝난 뒤 다시 하세요.` };
@@ -150,9 +168,9 @@ export async function generateRun({ kind, slot = null, manual = false, preview =
   const period = periodOf(kind, slot ?? now);
   const id = manual || preview ? manualRunId(period.id, now) : period.id;
   if (!manual && !preview) {
-    const exists = await db.hasRun(id);
-    if (exists == null) return { ok: false, code: 'db-unavailable', reason: `보관 DB 를 열지 못했습니다: ${db.periodicDbError() || '사유 미상'}` };
-    if (exists) return { ok: false, code: 'exists', reason: `이미 만든 회차입니다(${id}).` };
+    const taken = await periodSlotTaken(id, { live: !isMockMode() });
+    if (taken == null) return { ok: false, code: 'db-unavailable', reason: `보관 DB 를 열지 못했습니다: ${db.periodicDbError() || '사유 미상'}` };
+    if (taken) return { ok: false, code: 'exists', reason: `이미 만든 회차입니다(${id}).` };
   }
   _busy = { kind, id, startedAt: Date.now(), done: 0, total: 0 };
   try {
@@ -161,10 +179,10 @@ export async function generateRun({ kind, slot = null, manual = false, preview =
     const snap = store.get();
     const vcs = (snap?.vcenters || []).filter((v) => v && v.status !== 'disabled');
     const mock = vcs.length > 0 && vcs.every((v) => isMockVcenter(v));
-    const prev = await db.previousRun(kind, period.from);
+    const prev = await db.previousRun(kind, period.from, isMockMode() ? {} : { excludeBy: DEMO_RUN_BY });   // 재반증 3차 C1: live 는 데모 회차를 '직전' 으로 쓰지 않는다
     const { dcOfVc, dcName } = dcHelpers();
     const withBackup = s.backup?.kinds?.includes(kind);
-    const doc = await assembleRun({ kind, slot: slot ?? null, period, id, items, readers: READERS, snap, now, by: manual || preview ? (by || 'admin') : 'schedule', manual: manual || preview,
+    const doc = await assembleRun({ kind, slot: slot ?? null, period, id, items, readers: READERS, snap, now, by: manual || preview ? (by || 'admin') : (demoSeed ? DEMO_RUN_BY : 'schedule'), manual: manual || preview,
       prev, dcOfVc, dcName, mock, onProgress: (p) => { if (_busy) _busy.done = p.done; },
       ...(withBackup ? { backup: (ctx) => backupSectionFor({ from: period.from, to: period.to, now, settings: s, ctx }) } : {}) });
     if (preview) {
@@ -355,6 +373,58 @@ async function retryDue(now = Date.now()) {
   return n;
 }
 
+/* ── 데모(mock) 지난 회차 ── */
+/**
+ * v3.76.0 데모 정리(mock/demo/purge.js 가 live 에서 부른다 — 반증 F5): 데모 지난 회차(만든 사람 `demo-seed`)를 걷어 낸다 — 그 회차가 '직전 기간' id 를
+ * 차지해 live 의 같은 기간 예약 회차가 'exists' 로 건너뛰었다. 예약 · 수동 회차는 그대로. 조립 중이면 다음 정리로 미룬다. @returns {Promise<number|null>}
+ */
+export async function purgeDemoRuns() {
+  if (_busy) return null;   // 회차를 만드는 중 — 곧 풀리는 일시 상태라 '나중에'(정리가 한 번 더 본다)
+  const n = await db.deleteRunsBy(DEMO_RUN_BY);
+  return n == null ? { error: '정기 보고 DB 를 열지 못했거나 회차를 지우지 못함' } : n;   // 재반증 7차 Y2: 못 엶을 '나중에' 로 돌려주면 정리 횟수 상한이 풀렸다
+}
+/**
+ * v3.75.0: 데모 설치본의 회차 목록이 '이 조건에 맞는 회차가 아직 없습니다' 로 비었다(회차는 정한 시각에 하나씩 쌓인다).
+ * 데모에서만, **보관된 회차가 하나도 없을 때 한 번** 지난 회차 몇 개를 예약 회차와 **같은 조립**(generateRun — 보관만 · 전달 없음)으로 만든다.
+ * 인벤토리가 전부 목 vCenter 일 때만 — 그래야 회차에 '데모(목) 데이터로 만든 보고서' 표지(doc.mock)가 붙는다. 같은 기간은 한 번(이미 있으면 건너뜀).
+ */
+const DAY_MS = 86_400_000;
+/** v3.76.0: 데모 지난 회차의 만든 사람 표지 — 정리 단계(live)가 이것으로 가른다(예약 회차는 'schedule'). */
+export const DEMO_RUN_BY = 'demo-seed';
+let _demoRuns = null;
+export function demoBackfillRuns(now = Date.now()) {
+  if (_demoRuns) return _demoRuns;
+  _demoRuns = (async () => {
+    if (!isMockMode() || isEdge()) return { skipped: 'not-mock' };
+    const vcs = (store.get()?.vcenters || []).filter((v) => v && v.status !== 'disabled');
+    if (!vcs.length || !vcs.every((v) => isMockVcenter(v))) return { skipped: 'not-demo-inventory' };
+    const have = await db.listRuns({ from: 0, limit: 1 });
+    if (!have || have.total) return { skipped: have ? 'runs-exist' : 'db-unavailable' };
+    const d = new Date(now);
+    const monthAt = (k) => Math.min(now, new Date(d.getFullYear(), d.getMonth() - k, 2, 9).getTime());
+    const slots = [
+      ...[2, 1, 0].map((k) => ['quarterly', monthAt(3 * k)]),
+      ...[3, 2, 1, 0].map((k) => ['monthly', monthAt(k)]),
+      ...[4, 3, 2, 1, 0].map((k) => ['weekly', now - k * 7 * DAY_MS]),
+      ...[7, 6, 5, 4, 3, 2, 1, 0].map((k) => ['daily', now - k * DAY_MS]),
+    ];
+    let made = 0; const seen = new Set();
+    for (const [kind, slot] of slots) {
+      const id = periodOf(kind, slot).id;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      while (_busy) await new Promise((r) => setTimeout(r, 1_000));   // 예약 회차가 조립 중이면 끝날 때까지
+      if (!isMockMode()) break;   // v3.76.0: 도중에 live 로 바뀌면 멈춘다(정리 단계가 이미 넣은 것을 걷어 낸다)
+      const r = await generateRun({ kind, slot, now: slot, deliver: false, demoSeed: true });
+      if (r.ok) made += 1;
+      await new Promise((r2) => setTimeout(r2, 200));   // 회차 사이 쉼(조립이 이벤트 루프를 오래 잡지 않게)
+    }
+    console.log(`[mock] 정기 점검 보고 데모: 지난 회차 ${made}개(예약 회차와 같은 조립 · 보관만 · 전달 없음)`);
+    return { made };
+  })().catch((e) => ({ error: String(e?.message || e).slice(0, 200) }));
+  return _demoRuns;
+}
+
 /* ── 틱 ── */
 export async function tick(now = Date.now()) {
   if (isEdge()) return { action: 'edge' };
@@ -362,6 +432,7 @@ export async function tick(now = Date.now()) {
   _lastTick = { at: now };
   const s = loadSettings();
   if (!s) return { action: 'unreadable' };
+  if (_tickN === 1 && isMockMode()) demoBackfillRuns(now).catch(() => {});   // 데모: 첫 틱에 한 번(기다리지 않는다 — 예약 회차는 _busy 로 비켜 간다)
   const st = state();
   const results = [];
   for (const kind of KINDS) {

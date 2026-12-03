@@ -14,6 +14,7 @@ import { config } from '../config.js';
 import { atomicWriteFileSync, safeLoadText } from '../util/atomicWrite.js';
 import { makeJsonFileReader } from '../util/jsonFileLoad.js';   // 결정(56~75 남긴 것) 71
 import { numOrNull } from '../util/numOrNull.js';
+import { isMockMode } from '../mock/demo/flags.js';   // v3.75.0 데모 단가
 
 export const SETTINGS_FILE_NAME = 'cost-rates.json';
 const FILE = () => path.join(config.configDir, 'cost-rates.json');
@@ -22,6 +23,11 @@ export const RATE_KEYS = Object.freeze(['vcpu', 'ramGB', 'storageGB']);
 export const RATE_MAX = 1e9;
 export const STORAGE_BASES = Object.freeze(['used', 'provisioned']);
 export const OFF_POLICIES = Object.freeze(['full', 'storage', 'none']);
+/**
+ * v3.75.0 데모(mock) 단가 — **단가 파일이 없을 때만**(한 번도 저장하지 않음) 쓰는 월 단가(KRW). 파일은 쓰지 않는다(flags.js 규칙 — live 로 바꾸면 '단가 없음' 으로 돌아간다).
+ * 응답에 `demo: true` 를 실어 화면이 '데모 단가' 라고 밝힌다. 사람이 저장하면 그 값이 파일이 되고 데모 단가는 더 쓰지 않는다.
+ */
+export const DEMO_RATES = Object.freeze({ currency: 'KRW', vcpu: 15_000, ramGB: 4_000, storageGB: 120 });
 
 let cache = null;
 const isObj = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
@@ -56,7 +62,7 @@ export function applyPatch(cur, body = {}) {
 }
 
 export function loadCostSettings() {
-  if (cache) return cache;
+  if (cache && cache.mockMode === isMockMode()) return cache;   // v3.75.0: 데이터 소스가 바뀌면 다시 계산(데모 단가는 mock 에서만)
   let base = { ...DEFAULTS };
   let updatedAt = null; let updatedBy = null;
   // 69회차 F4(재현): 읽기 오류(EIO · EACCES · EISDIR …)는 손상이 아니다 — 예전에는 파싱 실패와 같은 catch 에서 원본을 .corrupt 로 옮겨,
@@ -72,14 +78,17 @@ export function loadCostSettings() {
   } else if (r.kind === 'corrupt') {
     console.warn(`[cost] 단가 설정 파일을 읽지 못했습니다 — 원본을 .corrupt 로 보존하고 기본값(단가 없음)으로 시작합니다: ${safeLoadText(r.error) || '사유 미상'}`);
   }
-  cache = { ...base, updatedAt, updatedBy, rev: revOf(base) };
+  const mockMode = isMockMode();
+  const demo = r.kind === 'missing' && mockMode;   // 손상(보존한 직후)은 데모 단가로 덮지 않는다 — 그 사실을 화면이 말하게 기본값 그대로
+  if (demo) base = applyPatch(base, DEMO_RATES);
+  cache = { ...base, updatedAt, updatedBy, rev: revOf({ ...base, demo }), mockMode, ...(demo ? { demo: true } : {}) };
   return cache;
 }
 
 export function saveCostSettings(body, user) {
   const cur = loadCostSettings();
   if (cur.unreadable) throw new Error('단가 설정 파일을 읽지 못해 저장하지 않습니다 — 파일을 확인한 뒤 다시 저장하세요(읽지 못한 값 위에 덮어쓰지 않습니다)');
-  const { rev, updatedAt, updatedBy, unreadable, ...core } = cur;
+  const { rev, updatedAt, updatedBy, unreadable, mockMode, demo, ...core } = cur;   // v3.75.0: 데모 단가를 보고 저장하면 화면에 보인 값이 파일이 된다
   const next = applyPatch(core, body);
   atomicWriteFileSync(FILE(), JSON.stringify({ ...next, updatedAt: Date.now(), updatedBy: user ? String(user).slice(0, 128) : null }, null, 2));
   cache = null; _reader.reset();

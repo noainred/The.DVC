@@ -11,6 +11,8 @@ import { config } from '../../config.js';
 import { atomicWriteFileSync } from '../../util/atomicWrite.js';
 import { makeJsonFileReader } from '../../util/jsonFileRead.js';   // 94회차 F2: 읽기 오류 ≠ 손상
 import { registerStateFile } from '../../util/stateFiles.js';
+import { fileMissing } from '../../util/fileMissing.js';   // v3.75.0: 데모 시드 — 파일이 정말 없을 때만
+import { isMockMode } from '../../mock/demo/flags.js';
 
 const FILE_NAME = 'veeam-portal-vms.json';
 registerStateFile(FILE_NAME);
@@ -53,6 +55,19 @@ function upsert(vmId, base, patch) {
   return true;
 }
 
+/**
+ * v3.76.0 데모 정리(mock/demo/purge.js 가 live 에서 부른다): 데모 B&R(`mock-vbr`)로 마지막 백업이 적힌 줄을 걷어 낸다 — 사람이 그 VM 을
+ * 실제 B&R 로 다시 백업했으면 serverId 가 바뀌어 남는다. 읽기 오류 중에는 하지 않는다. 지운 수.
+ */
+export function purgeDemoPortalVms() {
+  const m = load();
+  if (!_map) return 0;
+  let n = 0;
+  for (const [id, r] of m) if (r?.serverId === 'mock-vbr' && /^vbr_mock-/.test(String(r.lastRunId || ''))) { m.delete(id); n += 1; }
+  if (n) persist();
+  return n;
+}
+
 /** 실행 1건을 목록에 반영(백업 방식 VM · 복원). 건너뜀(skipped)은 보낸 것이 아니라 넣지 않는다. 바뀐 것이 있으면 저장. */
 export function notePortalRun(run) {
   if (!run || !Array.isArray(run.vms)) return false;
@@ -90,6 +105,16 @@ export function notePortalVm(vmId, patch) {
   if (!cur) return false;
   if (upsert(vmId, { vcenterId: cur.vcenterId, name: cur.name }, patch)) { persist(); return true; }
   return false;
+}
+
+/**
+ * v3.75.0 데모(DATA_SOURCE=mock — mock/demo/backupRun.js): 이 목록에 데모 실행을 반영해도 되는가 — mock · 읽기 오류 없음 · 파일이 정말 없음 · 비었음.
+ *   실행 기록(runs.js seedDemoRuns)보다 **먼저** 묻는다 — 사람이 포탈로 백업한 VM 목록에 데모 VM 이 섞이지 않게(실행 기록만 없고 이 목록은 있는 설치본).
+ */
+export function portalVmsDemoSeedable() {
+  if (!isMockMode()) return false;
+  const m = load();
+  return _map != null && m.size === 0 && fileMissing(FILE());   // 읽기 오류면 _map 이 비어 있다(캐시하지 않음)
 }
 
 export function getPortalVm(vmId) { return load().get(vmId) || null; }

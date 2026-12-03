@@ -38,6 +38,7 @@ import { scheduleSignRequired } from '../rma/signing.js';           // 서명이
 import { keepOtpReasons } from '../bareos/groupRetention.js';      // 보관 개수 저장이 본인 OTP 를 받는 저장인가(지워질 범위가 넓어지는가)
 import { reconcileCfgSettingsText } from '../cvp/cfgbak/restoreRule.js';   // v3.60 CVP 설정 백업 — 가림 낱말은 줄이지 않는다
 import { reconcileFlowSettingsText } from '../cvp/flow/restoreRule.js';     // v3.62 CVP 흐름 — 허용 송신원은 복원으로 넓히지 않는다
+import { claimedNamesOfFile } from '../central/agentClaims.js';                  // v3.76.0 인증한 시드 이름 — 두 판의 합
 
 const SERVER_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 /** config.js 의 configDir 과 같은 식(테스트가 대조한다) — config.js 를 import 하지 않으려고 따로 둔다. */
@@ -165,7 +166,11 @@ export function reconcileUsersText(backupText, currentText) {
 }
 
 const agentKey = (a) => String(a ?? '').trim().toLowerCase();
-/** central-agent-tokens.json — 현재 파일 우선 병합. @returns {{ text:string, revived:string[], currentUnreadable:boolean }} */
+/**
+ * central-agent-tokens.json — 현재 파일 우선 병합. @returns {{ text:string, revived:string[], currentUnreadable:boolean }}
+ * v3.76.0(재반증 5차): '인증한 시드 이름'(`claimed` — central/agentClaims.js)은 **두 판의 합**이다 — 어느 판에서든 실제 엣지가 그 이름으로 인증했으면 그 이름의 자료에
+ *   사람 것이 섞였다(데모 정리가 지우지 않는다). 예전처럼 `{ ...b }` 로 백업 판 칸만 두면 백업 뒤에 인증한 이름이 빠졌다. 칸이 없는 옛 판은 그 판의 증거(lastUsedAt)로 읽는다.
+ */
 export function reconcileAgentTokensText(backupText, currentText) {
   const b = parseJson(backupText);
   if (!b || !Array.isArray(b.tokens)) return { text: String(backupText), revived: [], currentUnreadable: false };
@@ -180,7 +185,8 @@ export function reconcileAgentTokensText(backupText, currentText) {
     if (have.has(k)) continue; // 같은 엣지는 현재 항목(재발급한 새 토큰)이 이긴다
     have.add(k); tokens.push(t); revived.push(String(t.agent).slice(0, 64));
   }
-  return { text: JSON.stringify({ ...b, tokens }, null, 2), revived, currentUnreadable: curList === null };
+  const claimed = [...new Set([...claimedNamesOfFile(b), ...claimedNamesOfFile(cur)])].sort();
+  return { text: JSON.stringify({ ...b, tokens, claimed }, null, 2), revived, currentUnreadable: curList === null };
 }
 
 /**

@@ -34,7 +34,9 @@ import { loadIssueSettings, emailOf } from './settings.js';
 import { issueViewers } from './visibility.js';
 import { load as loadMailSettings } from '../mail/settings.js';
 import { issueDocIndex, onWikiEvent } from '../wiki/store.js';
+import { isMockMode } from '../mock/demo/flags.js';   // v3.75.0 데모 샘플(mock/demo/docs.js) 알림 가드
 import { addInbox } from './inbox.js';
+import { isSeedIssue } from '../mock/demo/docsSeed.js';   // v3.76.0(반증 F2 · F3) 데모 샘플 이슈 기록
 
 export const BATCH_MS = 60_000;
 export const DUE_SCAN_MS = 30 * 60_000;
@@ -191,7 +193,19 @@ function pushLine(u, line) {
  * 위키 이벤트(v2.881 — 문서 저장 · 댓글 · @멘션) → 사람별 묶음. 받는 사람: 지켜보는 사람 + 새로 언급된 사람(+ 댓글이면 만든 사람) · 본인 제외 ·
  * **그 스페이스(법인)를 볼 수 있는 사람만**(이슈와 같은 판정 — visibility.js). 팀 채팅에는 싣지 않는다(문서 편집은 채널 소음이 크다).
  */
+/**
+ * v3.75.0 데모 가드(데모 규칙 '데모 데이터로 실제 알림 채널에 보내지 않는다'): mock 모드에서 데모 샘플(mock/demo/docs.js — 작성자 · 담당 · 보고자가 `demo-`)이
+ * 만든 이벤트는 메일 · 채팅 · 알림함으로 보내지 않는다. 기한 · SLA · 멈춤 알림(actor 없음)은 이슈의 담당 · 보고자로 가린다. 순수.
+ */
+export function isDemoNotifyEvent(ev, mock = isMockMode()) {
+  if (!ev || typeof ev !== 'object') return false;
+  if (ev.issue && isSeedIssue(ev.issue)) return true;   // v3.76.0(반증 F2): 넣은 기록에 있는 샘플 이슈는 모드와 무관하게(live 로 바꾼 뒤 남은 것 포함)
+  if (!mock) return false;
+  const names = [ev.actor, ev.issue?.assignee, ev.issue?.reporter, ev.page?.createdBy];
+  return names.some((n) => typeof n === 'string' && n.startsWith('demo-'));
+}
 export function queueWikiEvent(ev, settings = loadIssueSettings(), viewers = issueViewers()) {
+  if (isDemoNotifyEvent(ev)) return 0;   // v3.75.0 데모 샘플
   const n = settings?.notify || {};
   const mailOn = !!n.enabled && n.events?.wiki !== false;
   const inboxOn = settings?.inbox?.enabled !== false; // v2.908 포탈 알림함 — 메일 스위치와 따로
@@ -221,6 +235,7 @@ export function queueWikiEvent(ev, settings = loadIssueSettings(), viewers = iss
 
 /** 이벤트 하나를 묶음에 넣는다(라우트·기한 검사가 부른다 — 저장소 훅이 연결한다). */
 export function queueIssueEvent(ev) {
+  if (isDemoNotifyEvent(ev)) return 0;   // v3.75.0 데모 샘플
   const settings = loadIssueSettings();
   const mailOn = eventOn(ev, settings);
   const inboxOn = settings.inbox?.enabled !== false; // v2.908 포탈 알림함 — 받을 사람 판정은 같고 스위치는 따로
@@ -350,6 +365,7 @@ export function scanDue(now = Date.now()) {
     const d = dueDays(r.dueAt, now);
     // 기한이 오늘·내일(포탈 날짜)이거나 지났을 때 — 화면의 '오늘'·'내일'·'초과' 와 같은 기준(감사 A4-03).
     if (!r.assignee || d == null || d > 1) continue;
+    if (isSeedIssue(r)) continue;   // v3.76.0(반증 F2): 데모 샘플 이슈(넣은 기록 · 담당이 데모 이름)는 기한 알림을 보내지 않는다 — 모드와 무관하게
     if (s[r.key] === today || pendingDue.get(r.key) === today) continue;
     queueIssueEvent({ type: 'due', actor: '', overdue: d < 0, dueDay: today, issue: { key: r.key, title: r.title, assignee: r.assignee, dueAt: r.dueAt, vcenterId: r.vcenterId || '' } });
     n += 1;
@@ -377,7 +393,7 @@ export function scanSla(now = Date.now()) {
   let n = 0;
   for (const r of listIssues({ done: 'open', limit: 100_000, now }).rows) {
     const sla = r.sla;
-    if (!sla) continue;
+    if (!sla || isSeedIssue(r)) continue;   // v3.76.0(반증 F2): 데모 샘플 이슈는 SLA 알림 없음(기록도 지워진다 — live 에 없으니)
     for (const kind of ['respond', 'resolve']) {
       const st0 = sla[kind];
       if (st0?.state !== 'breached') continue;
@@ -411,7 +427,7 @@ export function scanStale(now = Date.now()) {
   let n = 0;
   for (const r of listIssues({ done: 'open', status: 'progress', limit: 100_000, now }).rows) {
     const idle = Math.floor((now - (Number(r.updatedAt) || 0)) / 86_400_000);
-    if (!r.assignee || idle < days) continue;
+    if (!r.assignee || idle < days || isSeedIssue(r)) continue;   // v3.76.0(반증 F2): 데모 샘플 이슈는 멈춤 알림 없음
     const mk = `stale:${r.key}`;
     live.add(mk);
     if ((s[mk] && s[mk] > again) || pendingDue.has(mk)) continue;

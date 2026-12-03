@@ -97,6 +97,7 @@ const MERGE = {
   'guest-scans.json': '게스트 조사 — lastRun 은 지금 것',
   'daily-report.json': '일일 보고 — lastRunTs 는 지금 것',
   'idrac-scan-ranges.json': 'iDRAC 대역 — lastRun 은 지금 것',
+  // v3.76.0(재반증 4차 S1 — 재현): 데모 정리 상태는 복원하면 '다시 정리 필요' 로 — 옛 live 백업의 '끝냄' 이 새 설치의 데모(번들에 없는 스캔 결과 · SQLite)를 영영 남겼다
 };
 /** ⓑ 제외 — 복원하지 않는다(RESTORE_EXCLUDE) · 백업에 담지도 않는다(DATA_FILE_NAMES). */
 const EXCLUDE = ['session-state.json', 'upgrade-signature-override.json', 'bareos-dr-runs.json', 'ssh-access-state.json', 'emergency-stop.json', 'security-session.trusted.json',
@@ -138,7 +139,10 @@ const ASIS = {
     'idrac-scan-log.json', 'ipam-scan-log.json', 'log-analysis-stats.json', 'tool-usage.json', 'credentials-usage.json', 'ssh-key-usage.json', 'portal-db-size-history.json', 'svcmon-batches.json',
     'ssh-access-installed.json'],
   '함께 복원되는 설정과 한 벌인 상태 — 백업 판본끼리가 맞다(지금 것을 두면 짝이 깨진다)': [
-    'svcmon-trial.json', 'svcmon-settings-sync.json', 'ipam-vcrange-migration.json', 'bm-onboard-applied.json', 'central-svcmon-assign.json'],
+    'svcmon-trial.json', 'svcmon-settings-sync.json', 'ipam-vcrange-migration.json', 'bm-onboard-applied.json', 'central-svcmon-assign.json',
+    // v3.76.0 데모 샘플 기록 — 넣은 이슈 · 문서 · 글의 id(issues · wiki · board.json 과 한 벌 · 알림 억제는 id 일치(이벤트는 키 + 보고자 demo-)이고 담당이 비었거나 demo- 일 때만이라 어긋나도 사람 이슈를 가리지 않는다)
+    //   · Ping 데모를 넣었다는 표지(ping-targets.json 과 한 벌)
+    'demo-docs-seed.json', 'demo-ping-seed.json'],
   '설정 + 실행 필드가 섞였지만 그대로 — 실행 필드가 다음 실행을 정하지 않는다(대기는 Director 가 모르면 내려가고 · 마무리는 꺼진 VM 에만 · 플로우 기록은 장비와 어긋나면 드러난다)': [
     'bareos-jobs.json', 'san-flows.json'],
 };
@@ -243,7 +247,9 @@ test('분류표 ↔ 코드 — 제외 · 지금 것 유지 · 합침이 실제 �
 test('기동 순서 — 적용 모듈이 새로 싣는 두 판정 모듈도 config 를 싣지 않는 leaf 다', () => {
   const importsOf = (rel) => [...fs.readFileSync(path.join(SRC, rel), 'utf8').matchAll(/^import\s[^;]*?from\s+'([^']+)'|^import\s+'([^']+)'/gm)].map((x) => x[1] || x[2]);
   assert.deepEqual(importsOf('backup/stagedRestore.js').filter((s) => !s.startsWith('node:')),
-    ['../util/atomicWrite.js', '../bmusage/onboard/keyBundle.js', '../rma/signing.js', '../bareos/groupRetention.js', '../cvp/cfgbak/restoreRule.js', '../cvp/flow/restoreRule.js']);
+    ['../util/atomicWrite.js', '../bmusage/onboard/keyBundle.js', '../rma/signing.js', '../bareos/groupRetention.js', '../cvp/cfgbak/restoreRule.js', '../cvp/flow/restoreRule.js', '../central/agentClaims.js']);
+  // v3.76.0: 엣지 토큰 병합의 '인증한 이름' 판정 — 아무것도 싣지 않는다(시드 이름 판정은 부르는 쪽이 넘긴다)
+  assert.deepEqual(importsOf('central/agentClaims.js'), []);
   // v3.60: CVP 설정 백업 가림 낱말 맞춤 — restoreRule → core(순수 · node: 만)
   assert.deepEqual(importsOf('cvp/cfgbak/restoreRule.js'), ['./core.js']);
   assert.deepEqual(importsOf('cvp/cfgbak/core.js').filter((s) => !s.startsWith('node:')), []);

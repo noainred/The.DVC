@@ -37,6 +37,13 @@ export const DEMO_EDGE_VERSION_FALLBACK = '2.708.0';
 /** mock- 접두 수집 서버(데모) — live 폴러는 이 항목에 접속하지 않는다. */
 export function isDemoEdgeId(id) { return /^mock-/i.test(String(id ?? '').trim()); }
 
+/**
+ * v3.76.0(재반증 N2): 데모 시드가 만든 자료의 엣지 이름인가 — **시드가 쓴 정확한 이름만**(DEMO_EDGES). 지우거나(정리 단계) live 에서 판정을 바꾸는 곳은
+ *   이것을 쓴다 — 'mock-' 접두(isDemoEdgeId)로 지우면 토큰 발급이 막지 않는 'mock-lab' 같은 사람 엣지의 스캔 배정 · 결과 · 이력 · 변화 기록까지 지웠다(재현).
+ */
+const SEEDED_EDGE_NAMES = new Set(DEMO_EDGES.map((e) => e.id.toLowerCase()));
+export function isSeededDemoEdge(name) { return SEEDED_EDGE_NAMES.has(String(name ?? '').trim().toLowerCase()); }
+
 /** 수집 서버 항목이 데모 엣지인가(id 또는 URL 이 .demo.invalid). */
 export function isDemoCollector(c) {
   if (!c) return false;
