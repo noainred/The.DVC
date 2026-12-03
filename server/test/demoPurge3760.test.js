@@ -557,7 +557,10 @@ test('⑧ 재반증 N8 · 5차 R4 — 스냅샷 이력은 데모 표지가 있�
   const liveDays = [];
   const demoOkBefore = new Set(demoDays().filter((k) => k.startsWith(`${realId}|`)).map((k) => k.split('|')[1]));
   for (const k of [3, 2, 1, 0]) {   // 실제 기록 4일(이 중 3일은 데모가 쓴 날과 같다 — 7차 Y3: 실제 기록은 데모가 쓴 'ok' 날을 그대로 덮고 표지를 지운다)
-    const t = NOW - k * DAY;
+    // 날짜는 달력으로(데모 과거분 mock/demo/snaphist.js 와 같은 getDate() - k) — NOW - k*DAY 는 서머타임이 끝난 25시간짜리 날을 지나면 같은 날을 두 번 만들어
+    // 현지 23시대(반 시간 단위 시간대는 0시대)에 실패했다(반증 15회차 H1 — UTC · 서울에서는 생기지 않는다).
+    const b = new Date(NOW);
+    const t = new Date(b.getFullYear(), b.getMonth(), b.getDate() - k, b.getHours(), b.getMinutes()).getTime();
     const r = rec.dayRecord(oneVc, { now: t });
     const c = await sdb.commitDay(r);
     assert.equal(c.ok, true, JSON.stringify(c));

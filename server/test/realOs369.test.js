@@ -35,7 +35,7 @@ function failJsonOpen(J, code, when = () => true) {
   fs.openSync = function (f, fl, ...a) { if (when() && String(f) === J && typeof fl === 'number' && !(fl & W)) { const e = new Error(`${code}(시험)`); e.code = code; throw e; } return open0.call(this, f, fl, ...a); };
   return () => { fs.openSync = open0; };
 }
-// 옆 파일 없음 판 — import 주소의 ?noside 로 가르고(환경 변수가 아니라 · 반증 13회차 F2) 시험 이름 앞에 표시한다(F1 — realOsStamp3761 과 같다).
+// 옆 파일 없음 판 — import 주소의 ?noside 로 가르고(환경 변수가 아니라 · 반증 13회차 F2) 시험 이름 뒤에 표시한다(F1 · 14회차 G1 — realOsStamp3761 과 같다).
 const NO_SIDE = new URL(import.meta.url).searchParams.has('noside');
 const test = NO_SIDE ? (name, ...a) => test0(`${name} [옆 파일 없음]`, ...a) : test0;   // 표지는 뒤에 — `^` 로 고정한 이름 패턴이 두 판을 함께 고르게(반증 14회차 G1)
 function fresh() {
