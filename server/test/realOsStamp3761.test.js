@@ -1024,8 +1024,9 @@ test('㉜ DB 모드에서 파일을 읽지 못한 채 기동해 그동안 쓴 �
       clock.adv(2_000); clock.adv(30_000);
       clock.set(100_000);                                     // 시계가 앞서 있던 동안 — 폴백으로 JSON 에만(+100초)
       osDb().db.exec(BOOM);
-      osStore.upsertOs(gvm('vc-a', 'k1'), RHEL94, 'x'); osStore.upsertOs(gvm('vc-a', 'k1'), RHEL94);
-      osStore.upsertOs(gvm('vc-a', 'gone'), RHEL94);
+      // 그 경우가 보는 VM 만 — 다른 VM 의 들여올 것이 있으면 들여오기가 어차피 내용 · 표지를 적어 '그 결정만으로 적는가' 를 가리지 못한다
+      if (v.rescan) { osStore.upsertOs(gvm('vc-a', 'k1'), RHEL94, 'x'); osStore.upsertOs(gvm('vc-a', 'k1'), RHEL94); }
+      if (v.prune) osStore.upsertOs(gvm('vc-a', 'gone'), RHEL94);
       clock.adv(2_000);
       if (!v.backdate) touchAsClock();                        // 그 순간의 수정 시각(+102초)
       osDb().db.exec('DROP TRIGGER boom');
