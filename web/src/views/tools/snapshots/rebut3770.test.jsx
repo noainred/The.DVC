@@ -89,7 +89,10 @@ describe('화면 3차 판독(400px) — VM 줄 안의 실패 사유도 표의 �
     const m = /@media \(max-width: 720px\) \{ \.snp-rownote \{([^}]*)\} \}/.exec(css);
     expect(m).not.toBeNull();
     expect(m[1]).toMatch(/position: sticky; left: 0;/);
-    expect(m[1]).toMatch(/max-width: calc\(100vw - 128px\);/);
+    expect(m[1]).toMatch(/max-width: calc\(100cqw - 52px\);/);   // 4차 실측: 폭은 표 상자 기준(vw 어림은 13px 넘침)
     expect(m[1]).toMatch(/white-space: normal;/);
+    const hold = /@media \(max-width: 720px\) \{ \.snp-hold \{([^}]*)\} \}/.exec(css);
+    expect(hold[1]).toMatch(/max-width: calc\(100cqw - 52px\);/);   // 보류 창도 같은 값
+    expect(css).toMatch(/div:has\(> table\.snp-tbl\) \{ container-type: inline-size; \}/);   // cqw 의 기준 = 표 상자(가로 스크롤 감싸개)
   });
 });
