@@ -13,7 +13,7 @@ import { STable } from '../../../components/STable.jsx';
 import { useNarrowScreen } from '../../../components/useNarrowScreen.js';
 import { requireChanged } from '../../changeResult.js';
 import { numOrNull } from '../../../numOrNull.js';
-import { HOLD_VIEWS, HOLD_STATE_CLS, holdMatch, holdSummary, holdStateText, holdLeftDays, holdSort, holdKeyOf, holdPlaceText, dateText, sameHoldForm, holdNoteText, holdNoteLines } from './snapText.js';
+import { HOLD_VIEWS, HOLD_STATE_CLS, holdMatch, holdSummary, holdStateText, holdLeftDays, holdSort, holdKeyOf, holdPlaceText, dateText, sameHoldForm, holdNoteText, holdNoteLines, HOLD_BUSY_TEXT } from './snapText.js';
 
 /**
  * 연장 창의 기본 기간(반증 r3350 D2): 창은 ‘오늘부터 N일’ 로 다시 건다 — 고정 30일이면 80일 남은 보류의 ‘연장’ 이 기간을 줄였다.
@@ -44,33 +44,37 @@ function LeftBar({ h, now, daysMax, short = false }) {   // short = 표(끝나�
   );
 }
 
+/** 보류 결과 한 줄(VM 줄 · 보류 탭 목록 위 · 표 위) — 그 VM 의 창을 다시 열거나 저장이 되면 스스로 지워지고, ‘지우기’ 로 직접 지울 수도 있다(VM 이 표에서 빠져 창을 다시 열 길이 없을 때). */
+export function HoldNote({ text, label = '', className = '', onClear }) {
+  return (
+    <div className={`snp-hwarn snp-hnote ${className}`.trim()} role="status">
+      <span>{text}</span>
+      {onClear && <button type="button" className="snp-btn sm" onClick={onClear} aria-label={label || '이 안내 지우기'}>지우기</button>}
+    </div>
+  );
+}
+
 /**
  * @param {object} p
  * @param {object[]} p.rows      서버 holdRows(이미 고른 법인 카드로 거른 것)
  * @param {boolean} p.isAdmin    풀기 · 연장 · 고르기 · 건 사람 칸
  * @param {boolean} p.unreadable 보류 파일을 읽지 못함 — 풀기 · 연장을 잠근다
  * @param {Function} p.ExtendForm 연장 창(SnapshotTool 의 HoldForm — 같은 저장 경로 saveHold)
+ * @param {object} p.notes      보류 결과(스냅샷 화면 — VM 키마다 · 풀기는 ‘*’) · p.onNote(키, 결과|null)
+ * @param {object} p.busy       진행 중인 보류 요청 { key, id }(스냅샷 화면 — 화면에 하나씩) · p.onRun(키, 할 일) → Promise
  */
-/** 보류 저장 결과 한 줄(VM 줄 · 보류 탭 목록 위) — 그 VM 의 창을 다시 열거나 저장이 되면 스스로 지워지고, ‘지우기’ 로 직접 지울 수도 있다(VM 이 표에서 빠져 창을 다시 열 길이 없을 때). */
-export function HoldNote({ text, className = '', onClear }) {
-  return (
-    <div className={`snp-hwarn snp-hnote ${className}`.trim()} role="status">
-      <span>{text}</span>
-      {onClear && <button type="button" className="snp-btn sm" onClick={onClear} aria-label="이 안내 지우기">지우기</button>}
-    </div>
-  );
-}
-
-export default function HoldList({ rows, isAdmin, unreadable = false, daysMax = 90, max = null, total = null, now = Date.now(), onChanged, ExtendForm, notes = null, onNote = () => {} }) {
+export default function HoldList({ rows, isAdmin, unreadable = false, daysMax = 90, max = null, total = null, now = Date.now(), onChanged, ExtendForm, notes = null, onNote = () => {},
+  busy = null, onRun = (key, task) => Promise.resolve().then(task) }) {
   const narrow = useNarrowScreen('(max-width: 720px)');
   const [view, setView] = useState('all');
   const [q, setQ] = useState('');
   const [sel, setSel] = useState({});
   const [ask, setAsk] = useState(null);      // { keys, label }
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState('');
-  // v3.77.0: 보류 저장 결과(판이 바뀐 거절 · 연장 실패)는 스냅샷 화면이 VM 키마다 갖는다(notes · onNote — 구조 재설계) — 목록 위에 남기고 탭을 옮겨도 남는다.
-  //   여러 건 풀기의 거절은 키 ‘*’.
+  // v3.77.0 구조 재설계(snapText 설명): 결과(연장 · 풀기의 거절)는 스냅샷 화면이 VM 키마다 갖고(notes · onNote — 풀기는 키 ‘*’), 진행 중인 요청도 화면이 갖는다
+  //   (busy · onRun — 화면에 하나씩). 이 목록은 탭을 옮기면 언마운트되므로 지역 상태(옛 busy · err)에 두면 결과 · 잠금이 사라졌다(반증 r3770d D1 · D9).
+  const locked = !!busy;                     // 어느 보류 요청이든 진행 중 — 연장 · 풀기 단추를 잠근다(응답이 다른 확인 줄 · 창에 붙지 않게 — D8 · D3)
+  const relBusy = busy?.key === '*';
+  const lockTitle = locked ? HOLD_BUSY_TEXT : undefined;
   const [ext, setExt] = useState(null);      // 연장 창 { key, vcenterId, vmId, days, reason }
   const sum = holdSummary(rows, now);
   const ql = q.trim().toLowerCase();
@@ -84,36 +88,45 @@ export default function HoldList({ rows, isAdmin, unreadable = false, daysMax = 
   const allOn = pickable.length > 0 && pickable.every((h) => sel[holdKeyOf(h)]);
   const showBy = isAdmin && (rows || []).some((h) => h.by);
 
-  const askRelease = (hs, label) => { setErr(''); onNote('*', null); for (const h of hs) onNote(holdKeyOf(h), null); setExt(null); setAsk({ keys: hs, label }); };
-  // 연장 창의 저장 결과 — 실패는 늘 그 VM 의 결과로(목록 위 · 이름을 붙여). 판이 바뀐 거절(409)이면 창(옛 판)을 닫고 다시 받는다 · 그 밖은 창을 열어 둔다(고쳐서 다시)
-  const extFail = (key, name, m, code) => {
-    onNote(key, { text: holdNoteText(m, code), name });
+  // 풀기 확인 줄을 열기만 해서는 결과를 지우지 않는다(취소할 수 있다 — D7) — 지우는 것은 요청 시작(runHold) · 성공
+  const askRelease = (hs, label) => { if (locked) return; setExt(null); setAsk({ keys: hs, label }); };
+  // 연장 창의 저장 결과 — 실패는 늘 그 VM 의 결과로(목록 위 · 이름 · vCenter). 판이 바뀐 거절(409)이면 창(옛 판)을 닫고 다시 받는다 · 그 밖은 창을 열어 둔다(고쳐서 다시)
+  const extFail = (key, h, m, code) => {
+    onNote(key, { text: holdNoteText(m, code), name: h.vmName, where: h.vcName });
     setExt(sameHoldForm(key, code === 'hold-changed' ? null : (g) => ({ ...g, busy: false })));
     if (code === 'hold-changed') onChanged?.('');
   };
+  // 풀기 — 결과는 늘 화면의 결과 표 ‘*’ 로(탭을 옮겨도 남는다), 확인 줄은 어느 결과든 닫는다(다시 풀려면 다시 누른다).
+  //   v3.77.0(결정 1): 판이 바뀐 보류가 있으면(409 hold-changed) 고른 것도 비우고 목록을 다시 받는다 — 옛 목록 그대로 다시 누르지 않게. 그 밖의 거절은 고른 것을 남긴다(다시 시도).
   const doRelease = () => {
-    if (!ask) return;
-    setBusy(true); setErr('');
-    releaseHoldKeys(ask.keys).then((m) => { setBusy(false); setAsk(null); setSel({}); onChanged?.(m); })
-      // v3.77.0(결정 1): 판이 바뀐 보류가 있으면(409 hold-changed) 확인 줄을 닫고 목록을 다시 받는다 — 옛 목록 그대로 다시 누르지 않게
-      .catch((e) => { setBusy(false); if (e?.body?.code === 'hold-changed') { setAsk(null); setSel({}); onNote('*', { text: e.message }); onChanged?.(''); } else setErr(e.message); });
+    if (!ask || locked) return;
+    const keys = ask.keys;
+    onRun('*', () => releaseHoldKeys(keys))
+      .then((m) => { for (const h of keys) onNote(holdKeyOf(h), null); setAsk(null); setSel({}); onChanged?.(m); })
+      .catch((e) => {
+        const code = e?.body?.code || '';
+        if (code === 'hold-busy') return;                // 겹친 누름 — 보내지 않았다 · 앞 요청이 이 확인 줄을 마무리한다
+        setAsk(null);
+        onNote('*', { text: holdNoteText(e.message, code, '보류를 풀지 못했습니다') });
+        if (code === 'hold-changed') { setSel({}); onChanged?.(''); }
+      });
   };
   const releaseLabel = (h) => (h.state === 'gone' ? `‘${h.vmName}’ 은 VM 이 없어 보류만 지웁니다.` : `‘${h.vmName}’ 의 보류를 풉니다 — 다음 판정부터 사내 기준으로 다시 봅니다.`);
   const actions = (h) => canWrite && (!rowWrite(h) ? <span className="snp-note">쓰기 범위 밖</span> :
     <span className="snp-hact">
       {h.state === 'has' && ExtendForm && (
-        <button type="button" className="snp-btn sm" onClick={() => { setAsk(null); onNote('*', null); onNote(holdKeyOf(h), null); setExt(ext?.key === holdKeyOf(h) ? null : { key: holdKeyOf(h), vcenterId: h.vcenterId, vmId: h.vmId, days: extendDays(h, now), reason: h.reason || '', expect: { held: true, at: numOrNull(h.at) } }); }}>연장…</button>
+        <button type="button" className="snp-btn sm" disabled={locked} title={lockTitle} onClick={() => { if (locked) return; setAsk(null); onNote(holdKeyOf(h), null); setExt(ext?.key === holdKeyOf(h) ? null : { key: holdKeyOf(h), vcenterId: h.vcenterId, vmId: h.vmId, days: extendDays(h, now), reason: h.reason || '', expect: { held: true, at: numOrNull(h.at) } }); }}>연장…</button>
       )}
-      <button type="button" className="snp-btn sm" onClick={() => askRelease([h], releaseLabel(h))}>풀기</button>
+      <button type="button" className="snp-btn sm" disabled={locked} title={lockTitle} onClick={() => askRelease([h], releaseLabel(h))}>풀기</button>
     </span>
   );
   const extRow = ext && (rows || []).find((h) => holdKeyOf(h) === ext.key);
 
   return (
     <div className="snp-holds">
-      {/* 보류 저장 결과(스냅샷 화면의 notes) — 지금 연장 창이 열린 VM 의 것은 그 창 아래에(한 곳에만) */}
+      {/* 보류 결과(스냅샷 화면의 notes) — 지금 연장 창이 열린 VM 의 것은 그 창 아래에(한 곳에만) */}
       {holdNoteLines(notes).filter((n) => !(extRow && n.key === ext.key)).map((n) => (
-        <HoldNote key={n.key} text={n.text} onClear={() => onNote(n.key, null)} />
+        <HoldNote key={n.key} text={n.text} label={n.label} onClear={() => onNote(n.key, null)} />
       ))}
       {unreadable && <div className="snp-note warn">보류 목록 파일을 읽지 못했습니다 — 마지막으로 읽은 목록을 보여 줍니다(원본은 그대로 · 다시 읽음). 그동안 풀기 · 연장은 잠급니다.</div>}
       <div className="snp-hkpis" aria-label="보류 요약">
@@ -142,25 +155,24 @@ export default function HoldList({ rows, isAdmin, unreadable = false, daysMax = 
       {canWrite && !narrow && selKeys.length > 0 && (
         <div className="snp-selbar" aria-live="polite">
           <span>고른 보류 {selKeys.length}건</span>
-          <button type="button" className="snp-btn sm" onClick={() => askRelease(selKeys, `고른 보류 ${selKeys.length}건을 풉니다 — 다음 판정부터 사내 기준으로 다시 봅니다.`)}>고른 것 풀기</button>
+          <button type="button" className="snp-btn sm" disabled={locked} title={lockTitle} onClick={() => askRelease(selKeys, `고른 보류 ${selKeys.length}건을 풉니다 — 다음 판정부터 사내 기준으로 다시 봅니다.`)}>고른 것 풀기</button>
           <button type="button" className="snp-btn sm" onClick={() => setSel({})}>선택 풀기</button>
         </div>
       )}
       {ask && (
         <div className="snp-hask" role="alertdialog" aria-label="보류 풀기 확인">
           <span>{ask.label}</span>
-          <button type="button" className="snp-btn sm" onClick={doRelease} disabled={busy}>{busy ? '푸는 중…' : '풀기'}</button>
-          <button type="button" className="snp-btn sm" onClick={() => { setAsk(null); setErr(''); }} disabled={busy}>닫기</button>
-          {err && <span className="snp-note warn">풀지 못했습니다 — {err}</span>}
+          <button type="button" className="snp-btn sm" onClick={doRelease} disabled={locked} title={relBusy ? undefined : lockTitle}>{relBusy ? '푸는 중…' : '풀기'}</button>
+          <button type="button" className="snp-btn sm" onClick={() => setAsk(null)} disabled={relBusy}>닫기</button>
         </div>
       )}
       {/* 연장 창은 표 밖(위)에 — 표 줄 사이에 끼우면 제목 정렬(STable — tbody 의 줄을 다시 배열)이 짝을 잃는다 */}
       {extRow && ExtendForm && (
         <div className="snp-hext" aria-label={`${extRow.vmName} 보류 연장`}>
           <span><b>{extRow.vmName}</b> 연장 — 오늘부터 고른 기간 · 사유는 그대로 채워 둡니다</span>
-          <ExtendForm form={ext} setForm={setExt} held onStart={() => onNote(ext.key, null)} onDone={(m) => { onNote(ext.key, null); setExt(sameHoldForm(ext.key, null)); onChanged?.(m); }}
-            onFail={(m, code) => extFail(ext.key, extRow.vmName, m, code)} onClose={() => onNote(ext.key, null)} />
-          {notes?.[ext.key] && <HoldNote text={notes[ext.key].text} onClear={() => onNote(ext.key, null)} />}
+          <ExtendForm form={ext} setForm={setExt} held run={onRun} locked={locked && !ext.busy} onDone={(m) => { setExt(sameHoldForm(ext.key, null)); onChanged?.(m); }}
+            onFail={(m, code) => extFail(ext.key, extRow, m, code)} onClose={() => onNote(ext.key, null)} />
+          {notes?.[ext.key] && <HoldNote text={notes[ext.key].text} label={`${extRow.vmName} 안내 지우기`} onClear={() => onNote(ext.key, null)} />}
         </div>
       )}
       {narrow ? (

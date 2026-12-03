@@ -1,24 +1,29 @@
-// v3.77.0 보류 저장 결과 — 구조 재설계(r3770 ④ → r3770b → 화면 2차 → r3770c 로 부분 수정이 네 번 새 결함을 냈다).
-//   결과(실패 사유)는 VM 키마다 하나, 스냅샷 화면(부모)이 갖는다(snapText.holdNotesSet). 창(VM 줄 · 보류 탭 연장)은 결과를 들지 않는다 —
-//   창은 펼친 줄 · 탭 · 다른 줄 창에 따라 안 보이거나 버려져, 창에 넣은 사유가 어디에도 남지 않았다(r3770c 재현 순서가 아래 첫 시험).
+// v3.77.0 보류 쓰기 결과 · 진행 — 구조 재설계(r3770 ④ → r3770b → 화면 2차 → r3770c → r3770d 로 부분 수정마다 새 결함이 났다).
+//   ① 결과(실패 사유)는 VM 키마다 하나(풀기는 ‘*’), 스냅샷 화면(부모)이 갖는다(snapText.holdNotesSet) — 창 · 보류 탭 지역 상태는 안 보이거나 언마운트로 버려졌다.
+//   ② 보류를 바꾸는 요청은 화면에 하나씩(runHold) — 진행 중이면 보류 단추를 모두 잠근다(탭을 옮겨도).
 // 실제 SnapshotTool · HoldList 를 훅 흉내로 돌린다(r3770c 반증의 틀 — 그리는 도구 없이 함수로 부르고 훅은 칸 배열).
-//   흉내 규칙: 클릭은 누른 뒤 곧바로 다시 그린다 · 응답 뒤 그리기는 다음 클릭 · 화면 읽기 때.
+//   흉내 규칙: 클릭은 누른 뒤 곧바로 다시 그린다 · 응답 뒤 그리기는 다음 클릭 · 화면 읽기 때 · 잠긴(disabled) 단추는 누를 수 없다(실제 브라우저처럼 — 반증 r3770d T2).
+//   효과(useEffect)는 보류 목록을 받는 것만 deps 가 바뀔 때 돌린다 — 409 뒤 ‘다시 받기’ 를 세려고(반증 r3770d T1: 이 줄을 지워도 시험이 다 통과했다).
 //   HoldList 가 그려지지 않은 판에서는 그 칸을 버린다(React 의 언마운트 — 탭을 옮기면 연장 창이 사라진다).
 import { describe, it, expect, vi } from 'vitest';
 
-const H = vi.hoisted(() => ({ slots: [], i: 0 }));
+const H = vi.hoisted(() => ({ slots: [], i: 0, effects: [], fetched: [] }));
 vi.mock('react', async (orig) => {
   const R = await orig();
   const slot = (make) => { const i = H.i++; if (!(i in H.slots)) H.slots[i] = make(); return i; };
   const useState = (init) => { const i = slot(() => (typeof init === 'function' ? init() : init)); return [H.slots[i], (v) => { H.slots[i] = typeof v === 'function' ? v(H.slots[i]) : v; }]; };
   const useRef = (init) => H.slots[slot(() => ({ current: init }))];
   const useMemo = (fn) => fn();
-  const useEffect = () => {};
+  const useEffect = (fn, deps) => {
+    const i = slot(() => ({ deps: null })); const st = H.slots[i];
+    const changed = !st.deps || !deps || deps.length !== st.deps.length || deps.some((d, j) => !Object.is(d, st.deps[j]));
+    if (changed) { st.deps = deps || []; if (/\/tools\/snapshots\/holds['"]/.test(String(fn))) H.effects.push(fn); }
+  };
   return { ...R, default: { ...R.default, useState, useRef, useMemo, useEffect }, useState, useRef, useMemo, useEffect };
 });
 const put = vi.fn();
 const post = vi.fn();
-vi.mock('../../../api.js', async (orig) => ({ ...(await orig()), fetchJson: () => new Promise(() => {}), putJson: (...a) => put(...a), postJson: (...a) => post(...a),
+vi.mock('../../../api.js', async (orig) => ({ ...(await orig()), fetchJson: (url) => { H.fetched.push(url); return new Promise(() => {}); }, putJson: (...a) => put(...a), postJson: (...a) => post(...a),
   canCsv: () => true, toolAllowed: () => true, hasRole: () => true }));
 const { snapshotToolView, holdRows } = await import('../../../../../server/src/snaphist/view.js');
 const { default: SnapshotTool, HoldForm } = await import('./SnapshotTool.jsx');
@@ -51,6 +56,7 @@ function screen() {
   const base = H.i; expand.list = false;
   const tree = expand(top);
   if (!expand.list) H.slots.length = base;
+  for (const f of H.effects.splice(0)) f();
   return tree;
 }
 function walk(el, visit) {
@@ -63,58 +69,72 @@ const textOf = (el) => { const out = []; walk(el, (n) => { if (typeof n !== 'obj
 const find = (tree, pred) => { let hit = null; walk(tree, (n) => { if (!hit && n && typeof n === 'object' && pred(n)) hit = n; }); return hit; };
 const findAll = (tree, pred) => { const out = []; walk(tree, (n) => { if (n && typeof n === 'object' && pred(n)) out.push(n); }); return out; };
 const count = (s, part) => s.split(part).length - 1;
-const click = (el) => { expect(el, '누를 단추가 없음').toBeTruthy(); el.props.onClick(); return screen(); };
+const click = (el) => { expect(el, '누를 단추가 없음').toBeTruthy(); expect(el.props.disabled, `잠긴 단추 ‘${textOf(el)}’`).toBeFalsy(); el.props.onClick(); return screen(); };
 const btn = (tree, label) => find(tree, (n) => n.type === 'button' && textOf(n) === label);
 const vmBtn = (name) => find(screen(), (n) => n.type === 'button' && n.props.className === 'snp-vm' && String(n.props.title || '').startsWith(`${name} `));
 const tabBtn = (prefix) => find(screen(), (n) => n.type === 'button' && n.props['aria-pressed'] !== undefined && textOf(n).startsWith(prefix));
 const vmHoldBtn = () => find(screen(), (n) => n.type === 'button' && /^보류(…| 바꾸기 · 풀기…)$/.test(textOf(n)));
 const forms = (tree) => findAll(tree, (n) => n.type === HoldForm).map((n) => n.props.form);
-const notesOf = () => H.slots.find((v) => v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).some((k) => k.includes('\n') && v[k]?.text));
+const notesOf = () => H.slots.find((v) => v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).some((k) => (k.includes('\n') || k === '*') && v[k]?.text));
+const holdsFetches = () => H.fetched.filter((u) => u === '/tools/snapshots/holds').length;
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const settle = async () => { await tick(); await tick(); };
-/** 지금 보이는 보류 창에 사유를 적고 저장을 누른다 — 응답은 돌려준 r(본문) · j(던짐)로 나중에. */
-function saveVisible(label = '보류', reason = '이관 끝날 때까지') {
-  let done; put.mockReset(); put.mockImplementation(() => new Promise((r, j) => { done = { r, j }; }));
+/** 지금 보이는 보류 창에 사유를 적고 저장을 누른다 — 응답은 돌려준 r(본문) · j(던짐)로 나중에(요청은 runHold 의 다음 틱에 나간다). */
+async function saveVisible(label = '보류', reason = '이관 끝날 때까지') {
+  const done = {}; put.mockReset(); put.mockImplementation(() => new Promise((r, j) => { done.r = r; done.j = j; }));
   const f = find(screen(), (n) => n.type === HoldForm);
   const input = find(f, (n) => n.type === 'input');
   if (input && reason != null) { input.props.onChange({ target: { value: reason } }); }
   click(btn(screen(), label));
+  await tick();
+  expect(done.r, '요청이 나가지 않음').toBeTruthy();
   return done;
 }
-const reset = () => { H.slots = []; screen(); };
+/** 보류 탭의 확인 줄에서 ‘풀기’ — 응답은 나중에. */
+async function releaseVisible() {
+  const done = {}; post.mockReset(); post.mockImplementation(() => new Promise((r, j) => { done.r = r; done.j = j; }));
+  const ask = find(screen(), (n) => n.props?.role === 'alertdialog');
+  click(btn(ask, '풀기'));
+  await tick();
+  expect(done.r, '풀기 요청이 나가지 않음').toBeTruthy();
+  return done;
+}
+const reset = () => { H.slots = []; H.effects = []; H.fetched = []; screen(); };
+const offBand = (tree) => find(tree, (n) => n.props?.className === 'snp-hnotes');
 const R400 = { ok: false, reason: '보류는 2000건까지입니다.' };
 const R409 = { ok: false, code: 'hold-changed', changed: 1, reason: '목록을 받은 뒤 다른 관리자가 이 보류를 바꿨습니다 — 아무것도 바꾸지 않았습니다.' };
 
 describe('VM 줄 — 실패는 그 VM 의 결과로 남는다(창이 보이든 말든)', () => {
   it('r3770c 순서: 저장 → 다른 줄 펼침 → 거절 → 다른 줄 창 열기 → 앞 줄을 다시 펼치면 사유가 보이고, 다른 줄 창은 그대로', async () => {
     reset(); click(vmBtn('alpha')); click(vmHoldBtn());
-    const res = saveVisible();
+    const res = await saveVisible();
     click(vmBtn('beta'));
     res.r(R400); await settle();
-    click(vmHoldBtn());                                   // beta 창
-    const bf = forms(screen())[0];
-    expect(bf.key).toBe(KB);
+    click(vmHoldBtn());                                   // beta 창(응답 뒤라 잠기지 않았다)
+    expect(forms(screen())[0].key).toBe(KB);
     find(find(screen(), (n) => n.type === HoldForm), (n) => n.type === 'input').props.onChange({ target: { value: '적던 것' } });
     click(vmBtn('alpha'));
-    const t = textOf(screen());
-    expect(count(t, '보류를 저장하지 못했습니다 — 보류는 2000건까지입니다.')).toBe(1);
+    expect(count(textOf(screen()), '보류를 저장하지 못했습니다 — 보류는 2000건까지입니다.')).toBe(1);
     click(vmBtn('beta'));
     expect(forms(screen())[0]).toMatchObject({ key: KB, reason: '적던 것' });   // 앞 창의 응답이 새 창을 덮지 않는다(r3770b)
   });
   it('보이는 창의 거절(400): 창은 열어 둔 채(고쳐서 다시) 사유는 창 아래 한 번 — 창 안에 겹쳐 적지 않는다', async () => {
     reset(); click(vmBtn('alpha')); click(vmHoldBtn());
-    const res = saveVisible();
+    const res = await saveVisible();
     res.r(R400); await settle();
     const tree = screen();
     expect(forms(tree)[0]).toMatchObject({ key: KA, busy: false });
     expect(forms(tree)[0].error || '').toBe('');
     expect(count(textOf(tree), '보류는 2000건까지입니다.')).toBe(1);
+    expect(btn(tree, '보류').props.disabled).toBeFalsy();   // 잠김이 풀렸다(다시 저장)
   });
-  it('판이 바뀐 거절(409): 창(옛 판)을 닫고 서버 사유를 그대로 — 줄을 접어도 신호 칸에 ‘보류 저장 실패’', async () => {
+  it('판이 바뀐 거절(409): 창(옛 판)을 닫고 서버 사유를 그대로 · 보류 목록을 다시 받는다 — 줄을 접어도 신호 칸에 ‘보류 저장 실패’', async () => {
     reset(); click(vmBtn('alpha')); click(vmHoldBtn());
-    const res = saveVisible();
+    const before = holdsFetches();
+    const res = await saveVisible();
     res.r(R409); await settle();
     let tree = screen();
+    expect(holdsFetches()).toBe(before + 1);              // T1: 다시 받기(setTick)를 시험이 지킨다
     expect(forms(tree)).toEqual([]);
     expect(textOf(tree)).toContain('다른 관리자가 이 보류를 바꿨습니다');
     expect(textOf(tree)).not.toContain('저장하지 못했습니다');
@@ -122,63 +142,121 @@ describe('VM 줄 — 실패는 그 VM 의 결과로 남는다(창이 보이든 �
     const chip = find(tree, (n) => n.type === 'em' && textOf(n) === '보류 저장 실패');
     expect(chip?.props.title).toContain('다른 관리자가 이 보류를 바꿨습니다');
     expect(findAll(tree, (n) => n.type === 'em' && textOf(n) === '보류 저장 실패')).toHaveLength(1);   // 다른 VM 줄에는 없다
+    expect(offBand(tree)).toBe(null);                     // 줄이 그려져 있으면 표 위 줄은 없다(한 곳)
   });
   it('지우는 때 — 그 VM 창을 다시 열 때 · 다시 저장을 누를 때(응답 전) · 저장 성공 · ‘지우기’ · 창 닫기', async () => {
-    const failOnce = async () => { reset(); click(vmBtn('alpha')); click(vmHoldBtn()); const r = saveVisible(); r.r(R400); await settle(); expect(notesOf()?.[KA]).toBeTruthy(); };
+    const failOnce = async () => { reset(); click(vmBtn('alpha')); click(vmHoldBtn()); const r = await saveVisible(); r.r(R400); await settle(); expect(notesOf()?.[KA]).toBeTruthy(); };
     await failOnce(); click(vmHoldBtn()); expect(notesOf()?.[KA]).toBeUndefined();                          // 창 단추(토글)
-    await failOnce(); const r2 = saveVisible(); expect(notesOf()?.[KA]).toBeUndefined();                     // 다시 저장(응답 전)
+    await failOnce(); const r2 = await saveVisible(); expect(notesOf()?.[KA]).toBeUndefined();               // 다시 저장(응답 전)
     r2.r({ ok: true }); await settle(); expect(forms(screen())).toEqual([]);                                // 성공 — 창 닫힘
     expect(notesOf()?.[KA]).toBeUndefined();
     await failOnce(); click(btn(screen(), '지우기')); expect(notesOf()?.[KA]).toBeUndefined();               // 지우기
     await failOnce(); click(btn(screen(), '닫기')); expect(notesOf()?.[KA]).toBeUndefined();                 // 창 닫기
   });
-  it('같은 VM 의 다른 창(보류 탭 연장)이 먼저 실패해도, 뒤에 온 VM 줄 저장 성공이 그 VM 의 결과를 지운다(마지막 결과가 성공)', async () => {
-    reset(); click(vmBtn('gamma')); click(vmHoldBtn());
-    const r1 = saveVisible(forms(screen())[0].days ? '보류' : '풀기');
-    click(tabBtn('보류 ')); click(btn(screen(), '연장…'));
-    const r2 = saveVisible('보류', null);
-    r2.r(R400); await settle();
-    expect(notesOf()?.[KC]).toBeTruthy();
-    r1.r({ ok: true }); await settle();
-    expect(notesOf()?.[KC]).toBeUndefined();
-  });
   it('연결 끊김(던짐)도 사유로 남긴다 — 무엇이 실패했는지 붙여서', async () => {
     reset(); click(vmBtn('alpha')); click(vmHoldBtn());
-    const res = saveVisible();
+    const res = await saveVisible();
     click(vmBtn('alpha'));                                // 접기
     res.j(new Error('Failed to fetch')); await settle();
     const tree = screen();
     expect(find(tree, (n) => n.type === 'em' && textOf(n) === '보류 저장 실패')?.props.title).toBe('보류를 저장하지 못했습니다 — Failed to fetch');
   });
-  it('VM 줄의 실패는 보류 탭 목록 위에도(이름을 붙여) — 탭을 옮겨도 남는다', async () => {
+  it('VM 줄의 실패는 보류 탭 목록 위에도(이름 · vCenter) — 탭을 옮겨도 남는다', async () => {
     reset(); click(vmBtn('alpha')); click(vmHoldBtn());
-    const res = saveVisible();
+    const res = await saveVisible();
     click(tabBtn('보류 '));                               // 저장 중 보류 탭으로
     res.r(R400); await settle();
-    expect(textOf(screen())).toContain('alpha — 보류를 저장하지 못했습니다 — 보류는 2000건까지입니다.');
+    expect(textOf(screen())).toContain('alpha · VC-A — 보류를 저장하지 못했습니다 — 보류는 2000건까지입니다.');
+    expect(find(screen(), (n) => n.type === 'button' && n.props['aria-label'] === 'alpha · VC-A 안내 지우기')).toBeTruthy();   // 읽는 이름에 어느 VM 인지(D6)
     click(tabBtn('지금 있는 것'));                        // alpha 는 펼친 그대로 — 창 아래에 같은 사유
     expect(forms(screen())[0]).toMatchObject({ key: KA, busy: false });
     expect(textOf(screen())).toContain('보류를 저장하지 못했습니다 — 보류는 2000건까지입니다.');
   });
+  it('표에서 빠진 VM(찾기)의 결과는 표 위 한 줄로 — 그 VM 이 다시 보이면 줄 쪽으로(r3770d D2)', async () => {
+    reset(); click(vmBtn('alpha')); click(vmHoldBtn());
+    const res = await saveVisible();
+    find(screen(), (n) => n.type === 'input' && n.props.className === 'snp-find').props.onChange({ target: { value: 'beta' } });
+    res.r(R400); await settle();
+    let tree = screen();
+    expect(vmBtn('alpha')).toBe(null);
+    expect(textOf(offBand(tree))).toContain('alpha · VC-A — 보류를 저장하지 못했습니다 — 보류는 2000건까지입니다.');
+    find(tree, (n) => n.type === 'input' && n.props.className === 'snp-find').props.onChange({ target: { value: '' } });
+    tree = screen();
+    expect(offBand(tree)).toBe(null);
+    expect(find(tree, (n) => n.type === 'em' && textOf(n) === '보류 저장 실패')).toBeTruthy();
+  });
 });
 
-describe('보류 탭 — 연장 창 · 여러 건 풀기도 같은 결과 표', () => {
+describe('보류를 바꾸는 요청은 화면에 하나씩 — 진행 중이면 보류 단추를 모두 잠근다(r3770d D3 · D8 · D9)', () => {
+  it('VM 줄 저장 중: 그 줄 · 다른 줄의 ‘보류…’ 와 보류 탭의 연장 · 풀기가 잠기고, 끝나면 풀린다', async () => {
+    reset(); click(vmBtn('alpha')); click(vmHoldBtn());
+    const res = await saveVisible();
+    expect(vmHoldBtn().props.disabled).toBe(true);        // 같은 키 창을 닫았다 다시 열 수 없다(D3)
+    click(vmBtn('beta'));
+    expect(vmHoldBtn().props.disabled).toBe(true);
+    click(tabBtn('보류 '));
+    expect(btn(screen(), '연장…').props.disabled).toBe(true);
+    expect(btn(screen(), '풀기').props.disabled).toBe(true);
+    res.r({ ok: true }); await settle();
+    expect(btn(screen(), '연장…').props.disabled).toBeFalsy();
+    expect(btn(screen(), '풀기').props.disabled).toBeFalsy();
+  });
+  it('풀기 중 탭을 왕복해도 잠김이 남는다 — 같은 풀기를 두 번 보내지 않는다(D9) · 끝나면 결과가 남는다', async () => {
+    reset(); click(tabBtn('보류 '));
+    click(btn(screen(), '풀기'));
+    const res = await releaseVisible();
+    click(tabBtn('지금 있는 것')); click(tabBtn('보류 '));
+    expect(btn(screen(), '풀기').props.disabled).toBe(true);
+    expect(post).toHaveBeenCalledTimes(1);
+    res.j(new Error('Failed to fetch')); await settle();
+    expect(btn(screen(), '풀기').props.disabled).toBeFalsy();
+  });
+  it('겹친 요청은 보내지 않는다(같은 틱의 두 번 누름 — 상태보다 먼저 막는다) · 겹친 쪽의 거절은 결과로 남기지 않는다(첫 요청의 결과가 남는다)', async () => {
+    reset(); click(vmBtn('alpha')); click(vmHoldBtn());
+    const done = {}; put.mockReset(); put.mockImplementation(() => new Promise((r) => { done.r = r; }));
+    find(find(screen(), (n) => n.type === HoldForm), (n) => n.type === 'input').props.onChange({ target: { value: '사유' } });
+    const s2 = btn(screen(), '보류');
+    s2.props.onClick(); s2.props.onClick();               // 다시 그리기 전에 두 번
+    await settle();
+    expect(put).toHaveBeenCalledTimes(1);
+    expect(notesOf()?.[KA]).toBeUndefined();              // ‘다른 보류 요청을 처리하는 중’ 이 결과로 남지 않는다
+    done.r({ ok: true }); await settle();
+    expect(forms(screen())).toEqual([]);
+    expect(notesOf()?.[KA]).toBeUndefined();
+  });
+  it('풀기도 — 같은 틱 두 번이면 요청 하나 · 성공 뒤에 ‘처리하는 중’ 안내가 남지 않는다', async () => {
+    reset(); click(tabBtn('보류 '));
+    click(btn(screen(), '풀기'));
+    const done = {}; post.mockReset(); post.mockImplementation(() => new Promise((r) => { done.r = r; }));
+    const b = btn(find(screen(), (n) => n.props?.role === 'alertdialog'), '풀기');
+    b.props.onClick(); b.props.onClick();
+    await settle();
+    expect(post).toHaveBeenCalledTimes(1);
+    done.r({ ok: true, released: 1 }); await settle();
+    expect(notesOf()?.['*']).toBeUndefined();
+    expect(textOf(screen())).not.toContain('처리하는 중');
+  });
+});
+
+describe('보류 탭 — 연장 창 · 풀기도 같은 결과 표', () => {
   const openExt = () => { reset(); click(tabBtn('보류 ')); click(btn(screen(), '연장…')); expect(forms(screen())[0]?.key).toBe(KC); };
   it('연장 저장 중 탭을 옮기면(연장 창은 사라진다) 거절이 와도 남는다 — 돌아오면 목록 위에 그 VM 이름으로', async () => {
     openExt();
-    const res = saveVisible('보류', null);
+    const res = await saveVisible('보류', null);
     click(tabBtn('지금 있는 것'));
     res.r(R400); await settle();
+    expect(find(screen(), (n) => n.type === 'em' && textOf(n) === '보류 저장 실패')?.props.title).toContain('보류를 저장하지 못했습니다');   // 지금 탭에서는 gamma 줄(접힘)의 신호 칸
+    expect(offBand(screen())).toBe(null);
     click(tabBtn('보류 '));
     const tree = screen();
     expect(forms(tree)).toEqual([]);                      // 창은 언마운트로 사라졌다
-    expect(textOf(tree)).toContain('gamma — 보류를 저장하지 못했습니다 — 보류는 2000건까지입니다.');
+    expect(textOf(tree)).toContain('gamma · VC-A — 보류를 저장하지 못했습니다 — 보류는 2000건까지입니다.');
     click(btn(tree, '지우기'));
     expect(notesOf()?.[KC]).toBeUndefined();
   });
   it('보이는 연장 창의 거절(400)은 창 아래 한 번(목록 위에 겹치지 않음) · 창은 열어 둔다', async () => {
     openExt();
-    const res = saveVisible('보류', null);
+    const res = await saveVisible('보류', null);
     res.r(R400); await settle();
     const tree = screen();
     expect(forms(tree)[0]).toMatchObject({ key: KC, busy: false });
@@ -186,32 +264,72 @@ describe('보류 탭 — 연장 창 · 여러 건 풀기도 같은 결과 표', 
     const ext = find(tree, (n) => n.props?.className === 'snp-hext');
     expect(textOf(ext)).toContain('보류를 저장하지 못했습니다 — 보류는 2000건까지입니다.');
   });
-  it('연장의 409: 창(옛 판)을 닫고 목록 위에 서버 사유 — VM 줄을 펼치면 그 줄에도', async () => {
+  it('연장의 409: 창(옛 판)을 닫고 목록 위에 서버 사유 · 보류 목록을 다시 받는다', async () => {
     openExt();
-    const res = saveVisible('보류', null);
+    const before = holdsFetches();
+    const res = await saveVisible('보류', null);
     res.r(R409); await settle();
     const tree = screen();
+    expect(holdsFetches()).toBe(before + 1);              // T1
     expect(forms(tree)).toEqual([]);
-    expect(textOf(tree)).toContain('gamma — 목록을 받은 뒤 다른 관리자가 이 보류를 바꿨습니다');
+    expect(textOf(tree)).toContain('gamma · VC-A — 목록을 받은 뒤 다른 관리자가 이 보류를 바꿨습니다');
   });
-  it('여러 건 풀기의 409 는 목록 위 맨 앞(키 ‘*’) — 다시 풀기를 고르면 지운다', async () => {
+  it('풀기의 409: 목록 위 맨 앞(‘*’) · 다시 받기 — 풀기를 고르기만 하거나 다른 VM 연장을 열어도 남고, 새 풀기를 보내면 지운다(D5 · D7)', async () => {
     reset(); click(tabBtn('보류 '));
-    post.mockReset(); post.mockResolvedValue(R409);
-    click(btn(screen(), '풀기'));                         // 줄의 풀기 → 확인 줄
-    const ask = find(screen(), (n) => n.props?.role === 'alertdialog');
-    click(btn(ask, '풀기')); await settle();
-    expect(textOf(screen())).toContain('다른 관리자가 이 보류를 바꿨습니다');
-    expect(T.holdNoteLines(notesOf() || H.slots.find((v) => v && typeof v === 'object' && v['*']))[0].key).toBe('*');
+    const before = holdsFetches();
     click(btn(screen(), '풀기'));
+    const res = await releaseVisible();
+    res.r(R409); await settle(); screen();
+    expect(holdsFetches()).toBe(before + 1);              // T1
+    expect(T.holdNoteLines(notesOf())[0].key).toBe('*');
+    expect(textOf(screen())).toContain('다른 관리자가 이 보류를 바꿨습니다');
+    click(btn(screen(), '풀기')); click(btn(find(screen(), (n) => n.props?.role === 'alertdialog'), '닫기'));
+    click(btn(screen(), '연장…'));
+    expect(textOf(screen())).toContain('다른 관리자가 이 보류를 바꿨습니다');
+    click(btn(screen(), '연장…'));                        // 연장 창 닫기
+    click(btn(screen(), '풀기'));
+    const r2 = await releaseVisible();
     expect(textOf(screen())).not.toContain('다른 관리자가 이 보류를 바꿨습니다');
+    r2.r({ ok: true, released: 1 }); await settle();
+  });
+  it('풀기의 다른 거절(연결 끊김)도 결과 표로 — 탭을 옮겨도 남고 ‘지금 있는 것’ 표 위에도 보인다(D1)', async () => {
+    reset(); click(tabBtn('보류 '));
+    click(btn(screen(), '풀기'));
+    const res = await releaseVisible();
+    click(tabBtn('지금 있는 것'));
+    res.j(new Error('Failed to fetch')); await settle();
+    expect(textOf(offBand(screen()))).toContain('보류를 풀지 못했습니다 — Failed to fetch');
+    click(tabBtn('보류 '));
+    expect(textOf(screen())).toContain('보류를 풀지 못했습니다 — Failed to fetch');
+  });
+  it('연장 창 토글 · 닫기는 그 VM 결과를 지운다', async () => {
+    openExt();
+    const r1 = await saveVisible('보류', null); r1.r(R400); await settle();
+    click(btn(screen(), '연장…'));                        // 토글(닫기)
+    expect(notesOf()?.[KC]).toBeUndefined();
+    click(btn(screen(), '연장…'));
+    const r2 = await saveVisible('보류', null); r2.r(R400); await settle();
+    click(btn(find(screen(), (n) => n.props?.className === 'snp-hext'), '닫기'));
+    expect(notesOf()?.[KC]).toBeUndefined();
+  });
+  it('풀기 성공은 그 VM 의 지난 결과를 지운다 — 풀기를 고르기만 해서는 남는다', async () => {
+    openExt();
+    const r1 = await saveVisible('보류', null); r1.r(R400); await settle();
+    click(btn(screen(), '풀기'));                         // 확인 줄 — 연장 창은 닫히고 결과는 목록 위로
+    expect(forms(screen())).toEqual([]);
+    expect(notesOf()?.[KC]).toBeTruthy();
+    const res = await releaseVisible();
+    res.r({ ok: true, released: 1 }); await settle();
+    expect(notesOf()?.[KC]).toBeUndefined();
   });
 });
 
 describe('결과 표 판정 함수(snapText)', () => {
-  it('holdNoteText — 409 는 서버 사유 그대로 · 그 밖은 무엇이 실패했는지 붙인다', () => {
+  it('holdNoteText — 409 는 서버 사유 그대로 · 그 밖은 무엇이 실패했는지 붙인다(풀기는 따로)', () => {
     expect(T.holdNoteText('바뀜', 'hold-changed')).toBe('바뀜');
     expect(T.holdNoteText('signal timed out', '')).toBe('보류를 저장하지 못했습니다 — signal timed out');
     expect(T.holdNoteText('못 읽음', 'holdsUnreadable')).toBe('보류를 저장하지 못했습니다 — 못 읽음');
+    expect(T.holdNoteText('끊김', '', '보류를 풀지 못했습니다')).toBe('보류를 풀지 못했습니다 — 끊김');
   });
   it('holdNotesSet — 넣기 · 지우기, 지울 것이 없으면 같은 객체(상태가 바뀌지 않게)', () => {
     const a = T.holdNotesSet({}, 'A', { text: 'x' });
@@ -220,8 +338,10 @@ describe('결과 표 판정 함수(snapText)', () => {
     expect(T.holdNotesSet(a, 'B', null)).toBe(a);
     expect(T.holdNotesSet(null, 'B', null)).toEqual({});
   });
-  it('holdNoteLines — 여러 건 풀기(‘*’)가 먼저 · VM 은 ‘이름 — 사유’', () => {
-    expect(T.holdNoteLines({ A: { text: '거절', name: 'alpha' }, '*': { text: '바뀜' } })).toEqual([{ key: '*', text: '바뀜' }, { key: 'A', text: 'alpha — 거절' }]);
+  it('holdNoteLines — 여러 건 풀기(‘*’)가 먼저 · VM 은 ‘이름 · vCenter — 사유’ · 지우기 단추의 읽는 이름', () => {
+    expect(T.holdNoteLines({ A: { text: '거절', name: 'alpha', where: 'VC-A' }, '*': { text: '바뀜' } })).toEqual([
+      { key: '*', text: '바뀜', label: '보류 풀기 안내 지우기' }, { key: 'A', text: 'alpha · VC-A — 거절', label: 'alpha · VC-A 안내 지우기' }]);
+    expect(T.holdNoteLines({ A: { text: '거절', name: 'alpha' } })[0].text).toBe('alpha — 거절');
     expect(T.holdNoteLines(null)).toEqual([]);
   });
 });

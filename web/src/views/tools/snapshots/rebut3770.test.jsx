@@ -63,8 +63,10 @@ describe('같은 창일 때만 바꾸기(sameHoldForm) · 두 소비처가 같�
   });
   it('VM 줄 · 보류 탭 연장 창이 같은 글(holdNoteText)로 같은 결과 표에 — 창 갱신은 sameHoldForm 으로만', () => {
     const tool = src('./SnapshotTool.jsx'); const list = src('./HoldList.jsx');
-    expect(tool).toMatch(/holdNote\(k, \{ text: holdNoteText\(m, code\), name \}\);\n\s+setHoldForm\(sameHoldForm\(k, code === 'hold-changed' \? null : /);
-    expect(list).toMatch(/onNote\(key, \{ text: holdNoteText\(m, code\), name \}\);\n\s+setExt\(sameHoldForm\(key, code === 'hold-changed' \? null : /);
+    expect(tool).toMatch(/holdNote\(k, \{ text: holdNoteText\(m, code\), name: x\.name, where: x\.vcName \}\);\n\s+setHoldForm\(sameHoldForm\(k, code === 'hold-changed' \? null : /);
+    expect(list).toMatch(/onNote\(key, \{ text: holdNoteText\(m, code\), name: h\.vmName, where: h\.vcName \}\);\n\s+setExt\(sameHoldForm\(key, code === 'hold-changed' \? null : /);
+    expect(tool).toMatch(/run=\{runHold\}/);                // 두 창 모두 화면의 요청 하나씩(runHold)
+    expect(list).toMatch(/run=\{onRun\}/);
     expect(tool).not.toMatch(/holdFailPlace|holdFormRef/);
     expect(list).not.toMatch(/holdFailPlace|extRef|setNotice/);
   });

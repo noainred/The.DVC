@@ -504,24 +504,31 @@ export function sameHoldForm(key, next) {
 }
 
 /**
- * v3.77.0 보류 저장 결과 — **구조 재설계**(r3770 ④ · r3770b · 화면 2차 · r3770c 가 부분 수정마다 새 결함을 냈다):
- *   결과(실패 사유)는 **VM 키마다 하나**, 스냅샷 화면(부모)이 갖는다. 창(VM 줄 · 보류 탭 연장 — 화면마다 하나뿐)은 결과를 들지 않는다 —
- *   창은 펼친 줄 · 탭 · 다른 줄 창에 따라 안 보이거나 버려져, 창에 넣은 사유가 어디에도 남지 않았다(실패 시점에 ‘어디에 둘지’ 판정하던 holdFailPlace 를 걷었다).
- *   보이는 곳: VM 줄(펼치면 창 아래 · 접혀 있어도 신호 칸 ‘보류 저장 실패’) · 보류 탭(목록 위 — VM 이름을 붙여). 탭을 옮겨도 남는다.
- *   지우는 때: 그 VM 의 창을 열거나 닫음 · 그 VM 저장을 다시 누름 · 그 VM 저장 성공 · 그 VM 을 풀기로 고름.
+ * v3.77.0 보류 쓰기 결과 · 진행 — **구조 재설계**(r3770 ④ · r3770b · 화면 2차 · r3770c · r3770d 가 부분 수정마다 새 결함을 냈다):
+ *   ① 결과(실패 사유)는 **VM 키마다 하나**(여러 건 풀기는 키 ‘*’), 스냅샷 화면(부모)이 갖는다. 창(VM 줄 · 보류 탭 연장)이나 보류 탭의 지역 상태에 두면
+ *      창은 펼친 줄 · 탭 · 다른 줄 창에 따라 안 보이거나 버려지고, 보류 탭은 탭을 옮기면 언마운트돼 사유가 어디에도 남지 않았다(옛 holdFailPlace · 풀기 err).
+ *   ② 보류를 바꾸는 요청은 **화면에 하나씩**(부모의 runHold — 진행 중이면 보류 단추 · 저장 · 풀기를 모두 잠근다 · 탭을 옮겨도 잠김이 남는다).
+ *      동시에 둘을 허용하면 같은 키 창을 닫았다 다시 연 뒤 앞 요청 응답이 새 창을 바꾸고(r3770d D3), 풀기 응답이 다른 확인 줄에 붙었다(D8b).
+ *   보이는 곳: VM 줄(펼치면 창 아래 · 접혀 있어도 신호 칸 ‘보류 저장 실패’) · 보류 탭 목록 위(VM 이름 · vCenter) · 그 밖의 탭에서 표에 안 보이는 VM 은 표 위 한 줄.
+ *   지우는 때: 그 VM 의 창을 열거나 닫음 · 그 키의 요청 시작 · 그 VM 저장 성공 · 그 VM 이 든 풀기 성공 · ‘지우기’(다른 VM 의 동작은 지우지 않는다 — r3770d D5 · D7).
  */
 /** 창 밖에 남기는 보류 실패 글 — 409(판이 바뀜)는 서버 사유 그대로(이미 ‘아무것도 바꾸지 않았습니다’ 를 말한다), 그 밖은 무엇이 실패했는지 붙인다(반증 r3770c). */
-export function holdNoteText(m, code) {
-  return code === 'hold-changed' ? m : `보류를 저장하지 못했습니다 — ${m}`;
+export function holdNoteText(m, code, what = '보류를 저장하지 못했습니다') {
+  return code === 'hold-changed' ? m : `${what} — ${m}`;
 }
+/** 진행 중인 보류 요청이 있을 때 단추 title · 겹친 요청의 거절 사유. */
+export const HOLD_BUSY_TEXT = '다른 보류 요청을 처리하는 중입니다 — 끝난 뒤 다시 눌러 주세요.';
 /** 결과 표 갱신(순수) — note 가 null 이면 그 키를 지운다(없으면 같은 객체 — 상태가 바뀌지 않게). */
 export function holdNotesSet(notes, key, note) {
   const n = notes || {};
   if (note == null) { if (!Object.hasOwn(n, key)) return n; const o = { ...n }; delete o[key]; return o; }
   return { ...n, [key]: note };
 }
-/** 보류 탭 목록 위 글 — 여러 건 풀기 거절(‘*’)이 먼저, 그 뒤 VM 마다 ‘이름 — 사유’. */
+/** 결과 줄 — 여러 건 풀기(‘*’)가 먼저, 그 뒤 VM 마다 ‘이름 · vCenter — 사유’(이름만으로는 다른 vCenter 의 같은 이름 VM 을 가르지 못한다 — r3770d E1). label = ‘지우기’ 의 읽는 이름. */
 export function holdNoteLines(notes) {
   const es = Object.entries(notes || {});
-  return [...es.filter(([k]) => k === '*'), ...es.filter(([k]) => k !== '*')].map(([k, v]) => ({ key: k, text: v?.name ? `${v.name} — ${v.text}` : String(v?.text || '') }));
+  return [...es.filter(([k]) => k === '*'), ...es.filter(([k]) => k !== '*')].map(([k, v]) => {
+    const who = v?.name ? `${v.name}${v.where ? ` · ${v.where}` : ''}` : '';
+    return { key: k, text: who ? `${who} — ${v.text}` : String(v?.text || ''), label: `${who || (k === '*' ? '보류 풀기' : '보류')} 안내 지우기` };
+  });
 }
