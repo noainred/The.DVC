@@ -134,12 +134,14 @@ const SQ_FOLLOW = 2 ** 52;
 const wnum = (v) => { const n = num(v); return n != null && n >= 0 && n <= STAMP_LIM ? n : null; };
 let sqNext = 0;
 let floorWt = 0;
+/** 시각 근거(JSON 모드의 파일 수정 시각 + 1초)의 가장 큰 값 — 한도에서는 순번이 시계라 이것도 순번 바닥이다(반증 8회차 T2: 쓴 순서 칸에만 걸어 한도에서는 듣지 않았다). */
+let floorMs = 0;
 const stampNow = (now = Date.now()) => {
   const w = Math.min(Math.max(num(now) ?? 0, floorWt), STAMP_LIM);
   floorWt = w;
   // 한도에 멈췄으면 쓴 순서가 더 늘지 않는다 — 순번이 시계 노릇을 한다(지금(ms)보다 작은 순번을 주지 않는다 · 반증 7회차 S4: 다른 프로세스가 내보낸 뒤 DB 에만 쓴 행(한도 · 더 큰 순번)을
   //   JSON 모드 프로세스는 모른다 — 파일의 최대 순번만 따라 올리면 그 뒤 쓴 것이 졌다. 이제 한도 밖과 같이 벽시계가 가른다(시계가 뒤로 가면 같은 남은 위험)).
-  if (w >= STAMP_LIM) { const c = num(now); if (c != null && c > sqNext && c <= SQ_FOLLOW) sqNext = c; }
+  if (w >= STAMP_LIM) { const c = Math.max(num(now) ?? 0, floorMs); if (c > sqNext && c <= SQ_FOLLOW) sqNext = c; }
   return { wt: w, sq: ++sqNext };
 };
 /**
@@ -296,11 +298,27 @@ function fileIdOf(st = null) {
  * 읽지 못하거나 깨진 파일도 — 레코드 표지를 모르니 이것만(다시 읽힐 때 이 프로세스가 그 사이 쓴 것이 그 파일의 레코드보다 나중이게 · 시험 ㉕).
  */
 function raiseFloorFromMtime() {
-  try { raiseFloor(Math.ceil(fs.statSync(FILE()).mtimeMs) + 1000); } catch { /* 없음 · 상태도 못 읽음 */ }
+  let t;
+  try { t = Math.ceil(fs.statSync(FILE()).mtimeMs) + 1000; } catch { return; /* 없음 · 상태도 못 읽음 */ }
+  raiseFloor(t);
+  if (num(t) != null && t > floorMs) floorMs = t;   // 한도에서는 순번 바닥(stampNow · 반증 8회차 T2)
 }
-/** 파일 레코드들의 가장 큰 표지 — 시도 칸 · OS 칸 둘 다(바닥 근거 · 머리 주석). */
+/**
+ * 파일의 바닥 칸 — 그 파일을 쓴 프로세스가 아는 가장 큰 표지(쓴 것 · 적재한 근거 — 삭제 표지 포함)를 `"": "<쓴 순서>:<순번>"` 으로 싣는다(반증 8회차 T1).
+ *   지운 레코드의 표지는 파일에 남지 않는다 — 그것이 바닥 근거의 전부였으면(한도 · 미래 표지) DB 를 못 연 다음 프로세스의 바닥이 DB 에만 있는 삭제 표지 아래였고,
+ *   그 VM 을 다시 조회한 결과를 다음 기동이 걸렀다(시계가 뒤로 가지 않아도). 빈 이름은 VM 이 아니다(recOfJson 이 버린다 — 옛 판도) · 글자라 레코드를 도는 곳은 건너뛴다.
+ */
+const FLOOR_KEY = '';
+function fileFloor(obj) {
+  const v = obj[FLOOR_KEY];
+  if (typeof v !== 'string' || v.length > 40 || !/^\d{1,16}:\d{1,16}$/.test(v)) return null;
+  const i = v.indexOf(':');
+  const w = wnum(Number(v.slice(0, i))); const q = num(Number(v.slice(i + 1)));
+  return w != null && q != null ? { wt: w, sq: q } : null;
+}
+/** 파일의 가장 큰 표지 — 레코드의 시도 칸 · OS 칸 둘 다와 바닥 칸(바닥 근거 · 머리 주석 · 내보내기 표지가 아니다 — 그것은 레코드만). */
 function fileTop(obj) {
-  let mx = null;
+  let mx = fileFloor(obj);
   for (const v of Object.values(obj)) if (v && typeof v === 'object') mx = laterOf(laterOf(mx, stampFrom(v.wt, v.sq, num(v.at) ?? 0)), ostFrom(v.owt, v.osq, num(v.okAt)));
   return mx;
 }
@@ -333,7 +351,7 @@ function writeJson() {
     return false;
   }
   // 레코드마다 쓰기 순서 표지(wt · sq) · OS 칸 표지(owt · osq)를 함께 쓴다 — 옛 판은 모르는 칸이라 읽을 때 버린다(recOfJson 은 아는 칸만).
-  const out = {};
+  const out = { [FLOOR_KEY]: `${floorWt}:${sqNext}` };   // 바닥 칸(fileFloor — 이 프로세스가 준 · 아는 가장 큰 표지 이상)
   let mx = null;
   for (const [k, r] of (map || new Map())) {
     const s = stamps.get(k); const o = ostamps.get(k);
@@ -827,7 +845,7 @@ function flushNow({ exiting = false } = {}) {
     if (redoMark && !importPending) { prevAtt.clear(); prevOs.clear(); }
     redoMark = null; redoOnly.clear(); persistFails = 0; if (rt) { clearTimeout(rt); rt = null; } clearFallbackTimer();
     dirty.clear(); removed.clear(); goneAt.clear(); pendingChanges.length = 0; lastError = '';
-    if (pre) return 'marked';   // 지우는 저장은 방금 그 파일을 썼고 흡수했다고 적었다 — 내보낼 것이 없다
+    if (pre) { if (et) { clearTimeout(et); et = null; } return 'marked'; }   // 지우는 저장은 방금 그 파일을 썼고 흡수했다고 적었다 — 내보낼 것이 없다(걸려 있던 내보내기도 — 반증 8회차 T3)
     exportSoon();
   } catch (e) {
     // DB 에 못 썼다(디스크 가득 · 잠금) — JSON 에라도 남기고(다음 기동이 '들여온 뒤 바뀐 레코드' 로 들여온다) 다시 시도한다(반증 G3).
@@ -877,7 +895,7 @@ registerExitFlush('inventory/osStore', () => {
 });
 
 /** 시험용 — 메모리 사본을 비운다(다음 호출이 DB · JSON 에서 다시 읽는다). 쌓인 변경은 버린다. */
-export function _resetOsStore() { gen = 0; floorWt = 0; sqNext = 0; fileMax = null; ostamps.clear(); ownAtt.clear(); ownOs.clear(); pendAtt.clear(); pendOs.clear(); prevAtt.clear(); prevOs.clear(); pendSession = null; pendMine = false; redoIds.clear(); redoOnly.clear(); redoMark = null; persistFails = 0; fbGen = -1; if (rt) { clearTimeout(rt); rt = null; } clearFallbackTimer(); if (wt) { clearTimeout(wt); wt = null; } if (et) { clearTimeout(et); et = null; } map = null; mode = null; keyOf.clear(); stamps.clear(); dirty.clear(); removed.clear(); goneAt.clear(); pendingChanges.length = 0; jsonDirty = false; switchRetryAt = 0; switchBackoff = SWITCH_BACKOFF_MIN; importPending = false; foreignSeen = false; lastError = ''; warnedPending = false; }
+export function _resetOsStore() { gen = 0; floorWt = 0; sqNext = 0; floorMs = 0; fileMax = null; ostamps.clear(); ownAtt.clear(); ownOs.clear(); pendAtt.clear(); pendOs.clear(); prevAtt.clear(); prevOs.clear(); pendSession = null; pendMine = false; redoIds.clear(); redoOnly.clear(); redoMark = null; persistFails = 0; fbGen = -1; if (rt) { clearTimeout(rt); rt = null; } clearFallbackTimer(); if (wt) { clearTimeout(wt); wt = null; } if (et) { clearTimeout(et); et = null; } map = null; mode = null; keyOf.clear(); stamps.clear(); dirty.clear(); removed.clear(); goneAt.clear(); pendingChanges.length = 0; jsonDirty = false; switchRetryAt = 0; switchBackoff = SWITCH_BACKOFF_MIN; importPending = false; foreignSeen = false; lastError = ''; warnedPending = false; }
 /** 상태 — 저장 방식 · DB 오류 · 마지막 저장 오류 · 미룬 들여오기(osScanStatus 가 싣는다 — JSON 모드에 갇힌 것이 콘솔에만 보이던 빈틈 · 5축 2회차). */
 export function osStoreStatus() {
   return { mode, dbError: osDbError() || null, lastError: lastError || null, importPending, ...(switchRetryAt ? { retryAt: switchRetryAt } : {}) };

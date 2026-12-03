@@ -768,7 +768,7 @@ test('S30 읽기 오류로 들여오기를 미룬 원본을 내보내기가 덮�
     osStore._flushOsStore();
   } finally { fs.readFileSync = realRead; }
   const after = JSON.parse(fs.readFileSync(J, 'utf8'));
-  assert.equal(Object.keys(after).length, 6, '읽히게 된 뒤 들여오고 함께 내보내지 않았다');
+  assert.equal(Object.keys(after).filter((k) => k).length, 6, '읽히게 된 뒤 들여오고 함께 내보내지 않았다');   // 빈 이름 = 바닥 칸(v3.76.1 R9)
   assert.equal(osStore.getScanInfo('vc-a:o3')?.os, 'Rocky Linux 9.2');
   assert.equal(osStore.osStoreStatus().importPending, false);
   // N5 — 다른 판이 쓴 JSON(옛 값)을 들여온 뒤 디스크 JSON 이 DB 와 같아진다
@@ -778,7 +778,7 @@ test('S30 읽기 오류로 들여오기를 미룬 원본을 내보내기가 덮�
   osStore.getOsResults();
   osStore._flushOsStore();
   assert.equal(JSON.parse(fs.readFileSync(J, 'utf8'))['vc-a:n1'].os, RHEL94.os, '다른 판이 쓴 옛 JSON 을 들여온 뒤 디스크 JSON 이 옛 값으로 남았다');
-  assert.equal(Object.keys(JSON.parse(fs.readFileSync(J, 'utf8'))).length, 6);
+  assert.equal(Object.keys(JSON.parse(fs.readFileSync(J, 'utf8'))).filter((k) => k).length, 6);   // 빈 이름 = 바닥 칸(v3.76.1 R9 — VM 이 아니다)
   // 상태 — JSON 모드면 경고
   const { osScanStatus } = await import('../src/inventory/osScanner.js');
   assert.equal(osScanStatus().warn, undefined);
@@ -862,7 +862,7 @@ test('S33 읽지 못한 원본 JSON 은 DB 실패 폴백 · JSON 모드 저장�
   assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(J, 'utf8'))), ['vc-a:keep'], 'JSON 모드 저장이 기동 때 읽지 못한 원본을 덮었다');
   osStore.getOsResults();   // 다시 읽기 → 합침
   osStore._flushOsStore();
-  assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(J, 'utf8'))).sort(), ['vc-a:j', 'vc-a:keep']);
+  assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(J, 'utf8'))).filter((k) => k).sort(), ['vc-a:j', 'vc-a:keep']);   // 빈 이름 = 바닥 칸
   fs.rmSync(DB_FILE(), { recursive: true, force: true }); _resetOsDb();
 });
 
