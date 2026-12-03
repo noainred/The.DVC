@@ -159,8 +159,9 @@ export async function latestPowerByHostName() {
  */
 // v2.733(C2-02): unread·hostReadable 을 주면 읽지 못한 vCenter·호스트의 vCenter 추정 전력을 넣지 않는다(vcPowerSkipReason).
 //   주지 않으면 예전 그대로다(호출부가 스냅샷으로 판정 입력을 넘긴다 — store.js·routes/insights.js·overviewCards·fleetInventory).
-// v3.74.1 physicalOut(선택 — 객체를 넘기면 채운다): **물리 출처(iDRAC · OME · 원격)끼리만** 중복 제거한 '현재 전력' 대수 { idrac, ome, remote }.
-//   (폴 대상 · 수집 서버 수는 여기서 세지 않는다 — 서비스 점검이 폴러 · puller 와 같은 판정 함수로 지금 등록부에서 센다.)
+// v3.74.1 physicalOut(선택 — 객체를 넘기면 채운다): **물리 출처(iDRAC · OME · 원격)끼리만** 중복 제거한 '현재 전력' 대수 { idrac, ome, remote }
+//   + remoteFresh(Map 수집 서버 id → 신선한 원격 항목 수 · 중복 제거 전 — 아래 설명).
+//   (폴 대상 · 수집 서버 수는 여기서 세지 않는다 — health/powerEvidence.js 가 폴러 · puller 와 같은 판정 함수로 값보다 먼저 센다.)
 //   vcenterFirst 목록에서는 ESXi 를 받치는 물리 서버가 vCenter 추정 항목에 밀려 빠지므로(아래 dedup) 반환 목록의 source 로 세면
 //   물리 대수가 줄어든다 — 그래서 같은 후보 · 같은 순서를 별도 추적기로 한 번 더 판정한다(물리만 부른 결과와 같다 · 추가 I/O 없음).
 //   반환 목록은 이 인자와 무관하게 예전과 같다(test/healthPowerRow3741.test.js 가 대조). 소비처: store.overlayIdracPower → 서비스 점검 '전력 수집' 행.
@@ -191,7 +192,9 @@ export async function allMeasuredPower({ hosts = [], vcenterFirst = false, unrea
   const mainTrack = dedupTracker();
   const phys = physicalOut && typeof physicalOut === 'object' ? physicalOut : null;
   const physTrack = phys ? dedupTracker() : null;
-  if (phys) Object.assign(phys, { idrac: 0, ome: 0, remote: 0 });
+  // remoteFresh(v3.74.1 반증 4회차): 수집 서버별 **신선한** 원격 전력 항목 수 — 물리 중복 제거 **전**(같은 서버를 중앙 iDRAC 으로도 폴하면 그 엣지 값은
+  //   위 dedup 으로 빠지지만, '그 엣지가 값을 보내는가' 는 참이다). 서비스 점검 '전력 수집' 행이 '보낸다던 수집기의 값이 신선한가' 를 수집기마다 본다.
+  if (phys) Object.assign(phys, { idrac: 0, ome: 0, remote: 0, remoteFresh: new Map() });
   // entry를 추가하되, 이미 집계된 서버면 건너뛴다(mainTrack).
   const tryAdd = (entry, serviceTag, hostNames) => {
     if (mainTrack(entry.serverId, serviceTag, hostNames)) out.push(entry);
@@ -258,6 +261,7 @@ export async function allMeasuredPower({ hosts = [], vcenterFirst = false, unrea
         if (seenRemoteOrigin.has(origin)) continue;
         seenRemoteOrigin.add(origin);
       }
+      if (phys) { const cid = String(r.collectorId ?? ''); phys.remoteFresh.set(cid, (phys.remoteFresh.get(cid) || 0) + 1); }
       const id = `remote:${r.collectorId}:${r.serverId != null ? r.serverId : host}`;
       const hostNames = [norm(host)];
       tryAddPhysical({ serverId: id, serverName: r.serverName || host, watts: r.watts, ts: r.ts, host: norm(host), hostNames, model: (r.model || '').trim(), serviceTag: r.serviceTag || '', vcenterId: r.vcenterId || '', datacenterId: r.datacenterId || '', collectorId: r.collectorId || '', datacenterLabel: r.datacenter || '', source: 'remote', dbKey: r.dbKey || `rmt:${norm(host)}`, ...(conflictHosts.has(host) ? { hostConflict: true } : {}) }, r.serviceTag, conflictHosts.has(host) ? [] : [host].filter(Boolean));

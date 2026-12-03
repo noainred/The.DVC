@@ -4,7 +4,7 @@
  *   무엇을 안 보는지(push/pull 워커) 말한다.
  * 각 항목: { key, label, status:'ok'|'warn'|'down'|'off'|'unknown', detail, at }.
  *   v2.742(TIMING-05): 'unknown' = 아직 결과를 받지 못한 비동기 상태 함수(정상도 장애도 아니다 — 화면은 회색 '확인 중').
- *   v3.74.1: 판정 입력을 읽지 못한 행(첫 수집 전 · 집계 없음 · 등록부 못 읽음 — 예 '전력 수집')도 'unknown' 이다(numOrNull 규약 — 0 으로 판정하지 않는다).
+ *   v3.74.1: 판정 입력을 읽지 못했거나 아직 확인 중인 행(첫 수집 전 · 집계 없음 · 등록부 못 읽음 · 기동 뒤 첫 폴 · pull 전 — 예 '전력 수집')도 'unknown' 이다(numOrNull 규약 — 0 으로 판정하지 않는다).
  * 모든 점검은 try/catch로 격리되어 하나가 실패해도 전체 패널이 죽지 않는다.
  */
 
@@ -16,8 +16,8 @@ import { scanStatus } from '../ipam/scanPoller.js';
 import { backupStatus } from '../backup/settings.js';
 import { upgradeManager } from '../upgrade/manager.js';
 import { nsxStore } from '../nsx/store.js';
-import { allCollectorStatus, getCollectorStatus } from '../collector/state.js';
-import { pullerStatus, pullerHealth, isPullTarget } from '../collector/puller.js';
+import { allCollectorStatus } from '../collector/state.js';
+import { pullerStatus, pullerHealth } from '../collector/puller.js';
 import { listInventory } from '../central/inventory.js';
 import { listAgentConfigs } from '../central/agentConfig.js';
 import { getAllGpuGuestDiag } from '../central/gpuGuestDiag.js';
@@ -94,10 +94,7 @@ import { READ_RETRY_MS } from '../util/jsonFileRead.js';
 import { bulletinHealth } from '../bulletin/store.js'; // 2026-10-09 검토 I-05
 import { runtimeServiceRow } from '../util/runtimeCheck.js'; // 2026-10-09 검토 I-06
 import { authGuardHealthRow } from '../util/authGuard.js'; // 127회차: 인증 정지 기록 파일을 못 읽는 도구(전 가드 한 행)
-import { numOrNull } from '../util/numOrNull.js';
-// v3.74.1 전력 행 — 폴러 · puller 와 같은 대상 판정 · 등록부 못 읽음을 '0' 과 가른다
-import { registryLoadError as idracRegistryLoadError, loadRegistry as loadIdracRegistry, isIdracPollTarget } from '../idrac/registry.js';
-import { loadCollectors, registryLoadError as collectorRegistryLoadError } from '../collector/registry.js';
+import { numOrNull } from '../util/numOrNull.js'; // v3.74.1 전력 행 — 못 읽은 값은 0 이 아니다(판정 증거는 health/powerEvidence.js · 스냅샷)
 import { secretsKeyMissing } from '../security/secretVault.js'; // 135회차 결정 D-d: 자격증명 암호화 키를 쓸 수 없는 상태(읽는 곳이 0곳이었다 — 콘솔 한 줄뿐)
 
 /** spec `mod` 경로 → 모듈. 표에 새 모듈이 생기면 여기에 한 줄 더한다(테스트가 빠진 것을 잡는다). */
@@ -355,86 +352,81 @@ export function metricsSamplerRow(m, { now = Date.now(), uptimeMs = process.upti
 }
 
 /**
- * v3.74.1 '전력 수집(iDRAC/OME)' 행 — 순수(시험이 같은 함수를 부른다). **물리 전력 값이 들어오는가** 를 본다.
- *   값 = 물리 출처(iDRAC · OME · 원격 수집기)끼리만 중복 제거한 '현재 전력' 대수(store.overlayIdracPower → measuredPower.physical).
+ * v3.74.1 '전력 수집(iDRAC/OME)' 행 — 순수(시험이 같은 함수를 부른다) · **스냅샷 하나만 본다**(store.overlayIdracPower 가 값과 판정 증거를 함께 둔다).
+ *   값 = 물리 출처(iDRAC · OME · 원격 수집기)끼리만 중복 제거한 '현재 전력' 대수(measuredPower.physical).
  *   ⚠ 관제 콘솔 '서버 전력 보고 N대'(rollups.global.powerReporting = measuredPower.servers)로 판정하지 않는다 — 그 수는 vCenter 추정 전력
  *     호스트를 먼저 넣고(vcenterFirst · includeVcenterPower 기본 켬) 같은 박스의 iDRAC 을 dedup 으로 빼므로 iDRAC/OME 가 0대이거나 전부
  *     끊겨도 수백 대다(첫 수정이 그 수를 읽어 거짓 '정상' — 반증 2회차 F1 · 목 데이터 632대 전부 vCenter 출처). vCenter 추정 대수는 참고로만 싣는다.
  *   v3.74.0 이전: rollups.powerReporting(없는 칸)을 읽어 늘 0 이었고 상태가 원격 수집기 '개수' 로만 갈렸다(실패 중인 수집기도 정상 근거 — 반증 F3).
- *   출처 = **수집기가 실제로 도는 대상만**(반증 3회차 R1 · R4 · E2 — 남은 상태 · 건너뛰는 항목을 출처로 세면 행이 영영 '주의' 였다):
- *     로컬 = iDRAC 폴러가 켜져 있고(IDRAC_ENABLED) 폴 대상(registry.isIdracPollTarget — 폴러와 같은 판정)인 iDRAC 서버 · OME 연결,
- *     원격 = pull 대상(puller.isPullTarget — 비활성 · 데모 제외) 수집기 중 상태 hosts(직전 정상 pull 의 전력 호스트 수 · 실패해도 유지) > 0 인 것.
+ *   기대 출처 = 판정 증거(measuredPower.evidence — health/powerEvidence.js 머리말: 값보다 먼저 찍는다 · 폴러 · puller 와 같은 판정 함수 ·
+ *     이 기동에서 시도한 대상만 · 전력을 보내던 수집기는 재시작 뒤에도 파일 기록으로 안다 — 반증 3회차 R1 · R4 · E2 · 4회차 F · B · A0 · A1).
  *   판정은 로컬 · 원격을 따로 내고 합친다 — 주의가 하나라도 있으면 주의 · 아니면 모름이 하나라도 있으면 모름(부분은 정상에 넣지 않는다) ·
- *     아니면 정상이 하나라도 있으면 정상 · 아니면 꺼짐.
- *     로컬: 등록부 못 읽음 → 모름(수는 '—') · 값 > 0 → 정상 · 폴 대상 > 0 → 주의 · 그 밖 없음(폴러 꺼짐 포함).
- *     원격: 등록부 못 읽음 → 모름 · 보내던 수집기 실패(ok === false) → 주의 · 값 > 0 → 정상 · 보내던 수집기 > 0 → 주의 · 그 밖 없음.
- *     첫 수집 전 · 집계를 못 읽음 → 행 전체 모름(numOrNull 규약 — 0 으로 판정하지 않는다).
- *   한계: 있음/없음 판정이다 — 출처 일부만 멈춘 것(엣지 하나의 iDRAC 등)은 값이 남은 동안 정상이다. 원격 값은 스냅샷 시점, 수집기 상태는 지금이라
- *     중앙 재시작 직후 첫 pull 과 다음 스냅샷 사이(한 주기)에 잠깐 '주의' 가 날 수 있다(반증 3회차 E1 — 추정 · 재현 안 함).
- *   iDRAC 폴러 주기는 'idrac-cycle' 행 · 수집기 연결은 'collectors' 행 · 등록부 파일은 'registry-files' 행이 본다. 회귀 test/healthPowerRow3741.test.js.
- * @param {{ snap?: object, beforeFirst?: boolean, now?: number, idracPollerOn?: boolean,
- *   idracTargets?: {idrac:number, ome:number}|null, collectors?: object[]|null }} p  idracTargets · collectors 가 null 이면 그 등록부를 못 읽음
+ *     아니면 정상이 하나라도 있으면 정상 · 아니면 꺼짐. 이유 문구는 그 등급의 것을 모두 싣는다.
+ *     로컬: 등록부 못 읽음 → 모름 · 값 > 0 → 정상 · 폴러 꺼짐 · 대상 없음 → 없음 · 긴급중단 → 모름 · 이 기동에서 폴한 대상 > 0 → 주의 · 그 밖(아직 폴 전) → 모름.
+ *     원격: 등록부 못 읽음 → 모름 · 보내던 수집기 실패 → 주의 · 정상 pull 인데 신선한 값 0(오래됨) → 주의 · 아직 받지 못함 · 보내는지 모름 → 모름 ·
+ *       값을 보내는 수집기 → 정상 · 그 밖 없음.
+ *     첫 수집 전 · 집계를 못 읽음 · 증거가 없음 → 행 전체 모름(numOrNull 규약 — 0 으로 판정하지 않는다).
+ *   한계: 로컬은 있음/없음 판정이다 — iDRAC · OME 일부만 멈춘 것은 값이 남은 동안 정상이다(iDRAC 폴러 주기 · 실패는 'idrac-cycle' 행이 본다).
+ *     원격은 수집기마다 본다. 판정은 스냅샷 주기만큼 늦다(값과 같은 시점이라 엇갈리지 않는다).
+ *   수집기 연결은 'collectors' 행 · 등록부 파일은 'registry-files' 행이 본다. 회귀 test/healthPowerRow3741.test.js.
+ * @param {{ snap?: object, beforeFirst?: boolean, now?: number }} p
  */
-export function powerServiceRow({ snap, beforeFirst = false, now = Date.now(), idracPollerOn = true, idracTargets = { idrac: 0, ome: 0 }, collectors = [] } = {}) {
+export function powerServiceRow({ snap, beforeFirst = false, now = Date.now() } = {}) {
   const mp = snap?.measuredPower;
   const ph = mp && typeof mp === 'object' ? mp.physical : null;
   const n = (k) => (!beforeFirst && ph && typeof ph === 'object' ? numOrNull(ph[k]) : null);
   const [ci, co, cr] = [n('idrac'), n('ome'), n('remote')];
-  const cnt = (v, unit) => (v == null ? '—' : `${v}${unit}`);
   const vcEst = beforeFirst ? null : numOrNull(mp?.vcenterEstimated);
   const vcTxt = vcEst != null && vcEst > 0 ? `vCenter 추정 ${vcEst}대(판정에 넣지 않음)` : '';
   if (ci == null || co == null || cr == null) {
     const why = beforeFirst ? '첫 수집 전이라 아직 모릅니다' : '측정 전력 집계를 읽지 못했습니다';
     return { status: 'unknown', detail: ['물리 실측 —', why, vcTxt].filter(Boolean).join(' · '), at: now };
   }
+  const ev = mp.evidence && typeof mp.evidence === 'object' ? mp.evidence : null;   // 객체가 아니면 증거 없음과 같다
+  const L = ev && ev.local && typeof ev.local === 'object' ? ev.local : null;
+  // iDRAC 등록부를 못 읽었으면 iDRAC · OME 값도 '—' 다 — 값을 세는 쪽(allMeasuredPower)도 같은 등록부를 읽어 빈 목록(0)을 받는다(반증 3회차 R2 — '0대' 로 말하지 않는다)
+  const physTxt = !ev || L ? `물리 실측 ${ci + co + cr}대(iDRAC ${ci} · OME ${co} · 원격 ${cr})` : `물리 실측 —(iDRAC — · OME — · 원격 ${cr})`;
+  if (!ev) {
+    return { status: 'unknown', detail: [physTxt, '판정 증거(폴 대상 · 수집기 상태)를 모으지 못해 판정하지 않습니다', vcTxt].filter(Boolean).join(' · '), at: now };
+  }
+  const cnt = (v) => numOrNull(v) ?? 0;
+  const issues = [];   // { level:'warn'|'unknown', text }
 
   // 로컬(iDRAC · OME)
-  const localRead = idracTargets != null && typeof idracTargets === 'object';
-  const ti = localRead ? (numOrNull(idracTargets.idrac) ?? 0) : null;
-  const to = localRead ? (numOrNull(idracTargets.ome) ?? 0) : null;
-  const pollerOn = idracPollerOn !== false;
-  let local; let localWhy = '';
-  if (!localRead) { local = 'unknown'; localWhy = 'iDRAC 등록부를 읽지 못해 iDRAC · OME 를 모릅니다'; }
+  const pollerOn = ev.pollerOn !== false;
+  const [ti, to, ta] = L ? [cnt(L.idrac), cnt(L.ome), cnt(L.attempted)] : [null, null, null];
+  let local;
+  if (!L) { local = 'unknown'; issues.push({ level: 'unknown', text: 'iDRAC 등록부를 읽지 못해 iDRAC · OME 를 모릅니다' }); }
   else if (ci + co > 0) local = 'ok';
-  else if (pollerOn && ti + to > 0) { local = 'warn'; localWhy = '폴 대상이 있는데 iDRAC · OME 전력 값이 하나도 없습니다'; }
-  else local = 'none';
+  else if (!pollerOn || ti + to === 0) local = 'none';
+  else if (L.stopped) { local = 'unknown'; issues.push({ level: 'unknown', text: '긴급중단으로 iDRAC · OME 수집이 멈춰 있습니다' }); }
+  else if (ta > 0) { local = 'warn'; issues.push({ level: 'warn', text: `이 기동에서 폴한 iDRAC · OME ${ta}곳에서 전력 값이 하나도 없습니다` }); }
+  else { local = 'unknown'; issues.push({ level: 'unknown', text: '기동(또는 등록) 뒤 iDRAC · OME 폴이 아직 끝나지 않아 확인 중입니다' }); }
 
   // 원격(수집 서버)
-  const remoteRead = Array.isArray(collectors);
-  const powerCols = remoteRead ? collectors.filter((c) => c && typeof c === 'object' && (numOrNull(c.hosts) ?? 0) > 0) : [];
-  const failing = powerCols.filter((c) => c.ok === false).length;
-  let remote; let remoteWhy = '';
-  if (!remoteRead) { remote = 'unknown'; remoteWhy = '수집 서버 등록부를 읽지 못해 원격 수집기를 모릅니다'; }
-  else if (failing) { remote = 'warn'; remoteWhy = `전력을 보내던 원격 수집기 ${failing}곳이 실패 중입니다(그곳 값은 갱신되지 않습니다)`; }
-  else if (cr > 0) remote = 'ok';
-  else if (powerCols.length) { remote = 'warn'; remoteWhy = '전력을 보내던 원격 수집기가 있는데 원격 전력 값이 하나도 없습니다'; }
-  else remote = 'none';
+  const R = ev.remote && typeof ev.remote === 'object' ? ev.remote : null;
+  const [rl, rs, rf, rw] = R ? [cnt(R.live), cnt(R.stale), cnt(R.failing), cnt(R.waiting)] : [0, 0, 0, 0];
+  let remote;
+  if (!R) { remote = 'unknown'; issues.push({ level: 'unknown', text: '수집 서버 등록부를 읽지 못해 원격 수집기를 모릅니다' }); }
+  else {
+    if (rf) issues.push({ level: 'warn', text: `전력을 보내던 원격 수집기 ${rf}곳이 실패 중입니다(그곳 값은 갱신되지 않습니다)` });
+    if (rs) issues.push({ level: 'warn', text: `원격 수집기 ${rs}곳이 전력 호스트를 보고했지만 신선한 전력 값이 없습니다(오래된 표본)` });
+    if (rw) issues.push({ level: 'unknown', text: `원격 수집기 ${rw}곳은 기동 뒤 아직 받지 못해 그곳 전력을 확인 중입니다` });
+    remote = rf || rs ? 'warn' : rw ? 'unknown' : rl ? 'ok' : 'none';
+  }
 
   const parts = [local, remote];
   const status = parts.includes('warn') ? 'warn' : parts.includes('unknown') ? 'unknown' : parts.includes('ok') ? 'ok' : 'off';
-  const why = status === 'off' ? '전력 출처(폴 대상 iDRAC/OME · 전력을 보내는 원격 수집기)가 없습니다' : [localWhy, remoteWhy].filter(Boolean).join(' · ');
-  const physTxt = localRead ? `물리 실측 ${ci + co + cr}대(iDRAC ${ci} · OME ${co} · 원격 ${cr})` : `물리 실측 —(iDRAC — · OME — · 원격 ${cr})`;
-  const targetTxt = !pollerOn ? 'iDRAC 폴러 꺼짐(IDRAC_ENABLED=false)' : `폴 대상 iDRAC ${cnt(ti, '대')} · OME 연결 ${cnt(to, '개')}`;
-  const colTxt = remoteRead ? `전력 원격 수집기 ${powerCols.length}곳${failing ? `(실패 ${failing})` : ''}` : '전력 원격 수집기 —';
+  const why = status === 'off' ? '전력 출처(폴 대상 iDRAC/OME · 전력을 보내는 원격 수집기)가 없습니다'
+    : issues.filter((x) => x.level === status).map((x) => x.text).join(' · ');
+  const targetTxt = !pollerOn ? 'iDRAC 폴러 꺼짐(IDRAC_ENABLED=false)'
+    : !L ? '폴 대상 iDRAC — · OME 연결 —'
+      : ev.demo && ti + to === 0 ? '데모 — 합성 표본(장비 폴 없음)'
+        : `폴 대상 iDRAC ${ti}대 · OME 연결 ${to}개`;
+  const known = rl + rs + rf;
+  const colTxt = !R ? '전력 원격 수집기 —'
+    : `전력 원격 수집기 ${known}곳${rf || rs ? `(${[rf ? `실패 ${rf}` : '', rs ? `오래됨 ${rs}` : ''].filter(Boolean).join(' · ')})` : ''}${rw ? ` · 확인 중 ${rw}곳` : ''}`;
   return { status, detail: [physTxt, why, targetTxt, colTxt, vcTxt].filter(Boolean).join(' · '), at: now };
-}
-
-/**
- * v3.74.1: 전력 행의 입력 — 폴러 · puller 와 같은 판정 함수로 **지금** 등록부에서 센다(등록부를 못 읽으면 null).
- *   iDRAC 등록부는 읽기 오류 때 빈 목록을 주므로(loadRegistry) 오류 표지를 먼저 본다 — 못 읽은 것을 '0대' 로 말하지 않는다(반증 3회차 R2).
- */
-function powerRowInputs() {
-  let idracTargets = null;
-  if (!idracRegistryLoadError()) {
-    idracTargets = { idrac: 0, ome: 0 };
-    for (const s of loadIdracRegistry()) if (isIdracPollTarget(s)) idracTargets[s.type === 'ome' ? 'ome' : 'idrac'] += 1;
-  }
-  let collectors = null;
-  const list = loadCollectors();
-  if (!collectorRegistryLoadError({ skipLoad: true })) {
-    collectors = list.filter(isPullTarget).map((c) => getCollectorStatus(c.id)).filter(Boolean);
-  }
-  return { idracTargets, collectors, idracPollerOn: config.idrac?.enabled !== false };
 }
 
 export function getServiceCheck(opts = {}) {
@@ -552,7 +544,7 @@ export function getServiceCheck(opts = {}) {
   }));
 
   checks.push(wrap('power', '전력 수집(iDRAC/OME)', () => powerServiceRow({
-    snap: store.get(), beforeFirst: store.beforeFirstCollection?.() === true, ...powerRowInputs() })));
+    snap: store.get(), beforeFirst: store.beforeFirstCollection?.() === true })));
 
   // v2.634: iDRAC 폴 주기 — 한 주기가 간격보다 훨씬 오래 걸리면 표본이 늦게 와 법인 전산실 온도가 '미갱신' 으로
   //   빠진다(2026-09-28 사용자 신고 0/980). 주기 소요·지금 주기 경과를 여기서 말한다.

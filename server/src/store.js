@@ -6,6 +6,7 @@ import { generateSnapshot } from './mock/generator.js';
 import { collectFromVCenter, vcAuthGuard, isVcAuthError } from './vcenter/restClient.js';
 import { describeError } from './util/errors.js';
 import { latestPowerByHostName, latestPowerByServiceTag, allMeasuredPower, vcPowerKey, vcPowerSkipReason, vcPowerSkippedOf } from './idrac/service.js';
+import { capturePowerEvidence, settlePowerEvidence } from './health/powerEvidence.js'; // v3.74.1: 서비스 점검 '전력 수집' 행의 판정 증거(값보다 먼저 찍는다)
 import { unreadVcenterReasons } from './metrics/unreadVcenters.js'; // v2.733(C2-02): 지표 샘플러와 같은 판정(순수 leaf — sampler 는 store 를 import 해 여기서 쓸 수 없다)
 import { filterMeasuredByMapping, loadPowerSettings } from './idrac/powerSettings.js';
 import { applyFleetAssign } from './insights/fleetAssign.js';
@@ -229,8 +230,14 @@ export async function overlayIdracPower(snap) {
     // v3.74.1: physical = 물리 출처(iDRAC · OME · 원격)끼리만 중복 제거한 현재 전력 대수 { idrac, ome, remote } — 서비스 점검 '전력 수집' 행의 판정 근거.
     //   아래 servers(관제 콘솔 '전력 보고 N대')는 vCenter 추정 호스트를 먼저 넣어 물리 대수를 가리므로 그 행이 쓰면 iDRAC/OME 가 0대여도 '정상' 이 된다(반증 2회차 F1).
     //   매핑 필터(filterMeasuredByMapping) 밖의 수다 — '값이 들어오는가' 를 보는 것이지 귀속이 아니다.
-    const physical = {};
-    const measured = filterMeasuredByMapping(applyFleetAssign(await allMeasuredPower({ hosts: snap.hosts, vcenterFirst: true, ...vcSkip, physicalOut: physical })), snap);
+    //   v3.74.1(반증 4회차 재설계): 판정 증거(기대 출처 — 폴러 · 수집기가 이 기동에서 시도한 대상 · 전력을 보내던 수집기)는 **값을 읽기 전에** 찍는다
+    //   (health/powerEvidence.js — 같은 시점 규칙). 증거 수집이 던져도 전력 집계는 계속한다(evidence 만 null → 그 행은 '모름').
+    let evidence = null;
+    try { evidence = capturePowerEvidence(); } catch (e) { console.warn(`[store] 전력 판정 증거 수집 실패: ${e?.message || e}`); }
+    const physOut = {};
+    const measured = filterMeasuredByMapping(applyFleetAssign(await allMeasuredPower({ hosts: snap.hosts, vcenterFirst: true, ...vcSkip, physicalOut: physOut })), snap);
+    const physical = { idrac: physOut.idrac, ome: physOut.ome, remote: physOut.remote };   // 수집기별 수(remoteFresh)는 스냅샷에 싣지 않는다(id 가 들어 있다)
+    try { evidence = evidence ? settlePowerEvidence(evidence, physOut.remoteFresh) : null; } catch (e) { evidence = null; console.warn(`[store] 전력 판정 증거 셈 실패: ${e?.message || e}`); }
     const idx = buildHostIndex(snap.hosts);
     const validVcIds = new Set(snap.vcenters.map((v) => v.id));
     const byVc = new Map();
@@ -246,7 +253,7 @@ export async function overlayIdracPower(snap) {
       byVc.set(vcId, (byVc.get(vcId) || 0) + w);
       countByVc.set(vcId, (countByVc.get(vcId) || 0) + 1);
     }
-    snap.measuredPower = { totalWatts: Math.round(totalW), servers: count, byVc: Object.fromEntries(byVc), countByVc: Object.fromEntries(countByVc), physical, vcenterEstimated: vcEst,
+    snap.measuredPower = { totalWatts: Math.round(totalW), servers: count, byVc: Object.fromEntries(byVc), countByVc: Object.fromEntries(countByVc), physical, evidence, vcenterEstimated: vcEst,
       vcPowerSkipped: loadPowerSettings().includeVcenterPower === false ? null : vcPowerSkippedOf(snap.hosts, vcSkip) }; // v2.733(C2-02): 합산에서 뺀 vCenter 추정 전력(대수·사유)
   } catch { /* power overlay is best-effort */ }
   return snap;

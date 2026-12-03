@@ -163,8 +163,10 @@ test('⑦ puller·통신 점검 폴러는 데모 항목을 건너뛴다(소스 �
   assert.doesNotMatch(pure, /import\(/, 'edge.js 에 동적 import 금지(순환 — 시드·틱은 edgeSeed.js)');
   assert.deepEqual([...pure.matchAll(/^import .* from '([^']+)'/gm)].map((m) => m[1]).sort(), ['../../util/tokenFingerprint.js', './flags.js']);
   const src = fs.readFileSync(new URL('../src/collector/puller.js', import.meta.url), 'utf8');
-  // v3.74.1: pull 대상 판정은 isPullTarget 하나(주기 pull · 즉시 당김 · 서비스 점검 '전력 수집' 행) — 그 안에서 데모 항목을 뺀다
-  assert.match(src, /export function isPullTarget\(c\) \{[^}]*!isDemoCollector\(c\)/, 'pull 대상 판정이 데모 항목을 뺀다');
+  // v3.74.1: pull 대상 판정은 isPullTarget 하나(collector/pullTarget.js — 주기 pull · 즉시 당김 · 서비스 점검 '전력 수집' 행의 판정 증거) — 그 안에서 데모 항목을 뺀다
+  const pt = fs.readFileSync(new URL('../src/collector/pullTarget.js', import.meta.url), 'utf8');
+  assert.match(pt, /export function isPullTarget\(c\) \{[^}]*!isDemoCollector\(c\)/, 'pull 대상 판정이 데모 항목을 뺀다');
+  assert.match(src, /import \{ isPullTarget \} from '\.\/pullTarget\.js'/, 'puller 는 그 판정을 가져다 쓴다(사본 금지)');
   assert.match(src, /loadCollectors\(\)\.filter\(\(c\) => isPullTarget\(c\)/, '주기 pull 이 같은 판정');
   assert.match(src, /loadCollectors\(\)\.find\(\(x\) => isPullTarget\(x\)/, '즉시 당김이 같은 판정');
   const lp = fs.readFileSync(new URL('../src/linkcheck/poller.js', import.meta.url), 'utf8');

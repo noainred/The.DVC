@@ -1,18 +1,20 @@
 /**
  * v3.74.1 — 서비스 점검 '전력 수집(iDRAC/OME)' 행은 **물리 출처(iDRAC · OME · 원격)끼리만 중복 제거한 현재 전력 대수**와
- *   **수집기가 실제로 도는 대상**(폴러 · puller 와 같은 판정 함수)으로 판정한다.
+ *   **같은 스냅샷에 값보다 먼저 찍은 판정 증거**(health/powerEvidence.js — 이 기동에서 폴한 대상 · 전력을 보내던 수집기)로 판정한다.
  *   기존 결함(v3.74.0 반증): `rollups.powerReporting`(없는 칸)을 읽어 '측정 호스트' 가 늘 0 · ok/off 가 원격 수집기 '개수' 로만 갈렸다.
  *   첫 수정의 결함(반증 2회차 F1 — 재현): global.powerReporting 은 vCenter 추정 호스트를 먼저 넣은 수라 iDRAC/OME 0대여도 '정상 632'.
- *   재설계의 결함(반증 3회차 R1 · R2 · R4 · E2 — 재현): 비활성 · 데모 수집기의 남은 상태 · 폴러가 건너뛰는 등록 항목 · IDRAC_ENABLED=false 를 출처로 세어
- *   영영 '주의' · 등록부를 못 읽었는데 '등록 0대'. 출처를 폴러(registry.isIdracPollTarget) · puller(isPullTarget) 판정 하나로 세게 다시 짰다.
- *  ① 순수 판정(powerServiceRow) — 로컬 · 원격 두 부분 · 못 읽은 부분은 '—' · 모름 · 문구 규약
- *  ② 실제 getServiceCheck(목 스냅샷) — vCenter 추정 632대여도 꺼짐 · 연결부(수집기 등록부 · 비활성 · 데모 · 폴러 꺼짐 · 폴 대상 판정 · 첫 수집 전)
- *  ③ allMeasuredPower physicalOut — 반환 목록 불변 · '물리만 부른 결과' 와 같다(별칭 충돌 포함) · 스토어가 목 호스트에 가린 iDRAC 도 센다
- *  ④ 연결부 — 등록부 읽기 오류(마지막 — 다시 읽기 간격 30초)
- *  ⑤ 소스 스윕 — 관제 콘솔 수로 판정하지 않는다 · 대상 판정은 하나
+ *   2차의 결함(반증 3회차 R1 · R2 · R4 · E2 — 재현): 비활성 · 데모 수집기 · 폴러가 건너뛰는 항목 · IDRAC_ENABLED=false 를 출처로 세었다.
+ *   3차의 결함(반증 4회차 F · B · A0 · A1 — 재현): 수집기 상태가 메모리뿐이라 재시작 뒤 처음부터 끊긴 엣지가 출처에서 사라지고('꺼짐' · '정상'),
+ *     기대 출처를 요청 시점 · 값을 스냅샷 시점에 읽어 재시작 직후 잠깐 '주의'(OME 첫 폴 전 · 첫 pull 뒤 스냅샷 전). 증거를 스냅샷으로 옮겼다.
+ *  ① 순수 판정(powerServiceRow) — 증거만 보고 로컬 · 원격 두 부분 · 못 읽은 부분은 '—' · 모름 · 문구 규약
+ *  ② 증거 셈(capture → settle) — 실제 등록부 · 상태 · 재시작 전 기록 · 읽는 사이 끝난 pull
+ *  ③ 실제 getServiceCheck(목 스냅샷) — F1 · 재시작 시나리오(F · A0) · 폴 전 확인 중(B) · 폴러 꺼짐 · 스냅샷만 본다(요청 시점 등록부를 읽지 않는다)
+ *  ④ allMeasuredPower physicalOut — 반환 목록 불변 · 물리만 부른 결과와 같다 · remoteFresh 는 중복 제거 전 · 스냅샷에 싣지 않는다
+ *  ⑤ 재시작 전 기록 파일(collector/powerSenders.js) · ⑥ 폴 주기 기록(idrac/pollCycle.js) · ⑦ 소스 스윕
+ *  ⑧ 연결부 — 등록부 읽기 오류(마지막 — 다시 읽기 간격 30초)
  */
 import './_isolateConfig.js';
-import { test, after } from 'node:test';
+import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -29,149 +31,249 @@ after(() => {
 const SRC = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src');
 const REG = path.join(DIR, 'idrac.json');
 const COLS = path.join(DIR, 'collectors.json');
+const SENDERS = path.join(DIR, 'collector-power-state.json');
 
 const { store } = await import('../src/store.js');
 const { config } = await import('../src/config.js');
 const H = await import('../src/health/services.js');
 const CS = await import('../src/collector/state.js');
+const EVM = await import('../src/health/powerEvidence.js');
+const PS = await import('../src/collector/powerSenders.js');
+const PC = await import('../src/idrac/pollCycle.js');
+
+beforeEach(() => { PC._resetIdracPollCycleForTest(); PS._resetPowerSendersForTest(); fs.rmSync(SENDERS, { force: true, recursive: true }); });
 
 const PH = (o = {}) => ({ idrac: 0, ome: 0, remote: 0, ...o });
-const T0 = { idrac: 0, ome: 0 };
-const snapOf = (physical, extra = {}) => ({ measuredPower: { servers: 632, physical, vcenterEstimated: 632, ...extra }, rollups: { global: { powerReporting: 632 } } });
-const row = (p) => H.powerServiceRow({ idracTargets: T0, collectors: [], ...p });
-const BAD_TEXT = /—\s*—|—\s*(대|개|곳)|undefined|null|NaN|`/;
+const LOC = (o = {}) => ({ idrac: 0, ome: 0, attempted: 0, cycleDone: true, stopped: false, ...o });
+const REM = (o = {}) => ({ targets: 0, live: 0, stale: 0, failing: 0, waiting: 0, ...o });
+const EV = (o = {}) => ({ pollerOn: true, demo: false, local: LOC(), remote: REM(), ...o });
+const snapOf = (physical, evidence = EV(), extra = {}) => ({ measuredPower: { servers: 632, physical, evidence, vcenterEstimated: 632, ...extra }, rollups: { global: { powerReporting: 632 } } });
+const row = (snap, o = {}) => H.powerServiceRow({ snap, ...o });
+const BAD_TEXT = /—\s*—|—\s*(대|개|곳)|undefined|null|NaN|Infinity|\[object|`/;
+const VC = ' · vCenter 추정 632대(판정에 넣지 않음)';
 
-test('① powerServiceRow — 로컬 · 원격 두 부분으로 판정 · vCenter 추정은 근거가 아니다 · 못 읽은 부분은 모름', () => {
+test('① powerServiceRow — 증거만 보고 로컬 · 원격 두 부분으로 판정 · vCenter 추정은 근거가 아니다 · 못 읽은 부분은 모름', () => {
   const T = 1_700_000_000_000;
-  let r = row({ snap: snapOf(PH({ idrac: 3, ome: 2, remote: 1 })), idracTargets: { idrac: 4, ome: 1 }, now: T });
+  let r = H.powerServiceRow({ snap: snapOf(PH({ idrac: 3, ome: 2, remote: 1 }), EV({ local: LOC({ idrac: 4, ome: 1, attempted: 5 }), remote: REM({ targets: 1, live: 1 }) })), now: T });
   assert.equal(r.status, 'ok'); assert.equal(r.at, T);
-  assert.equal(r.detail, '물리 실측 6대(iDRAC 3 · OME 2 · 원격 1) · 폴 대상 iDRAC 4대 · OME 연결 1개 · 전력 원격 수집기 0곳 · vCenter 추정 632대(판정에 넣지 않음)');
+  assert.equal(r.detail, `물리 실측 6대(iDRAC 3 · OME 2 · 원격 1) · 폴 대상 iDRAC 4대 · OME 연결 1개 · 전력 원격 수집기 1곳${VC}`);
 
   // 반증 2회차 F1: 관제 콘솔 수(632 — 전부 vCenter 추정)가 있어도 물리 0 · 출처 없음이면 꺼짐
-  r = row({ snap: snapOf(PH()) });
+  r = row(snapOf(PH()));
   assert.equal(r.status, 'off', r.detail);
-  assert.match(r.detail, /^물리 실측 0대\(iDRAC 0 · OME 0 · 원격 0\) · 전력 출처\(폴 대상 iDRAC\/OME · 전력을 보내는 원격 수집기\)가 없습니다 · /);
+  assert.equal(r.detail, `물리 실측 0대(iDRAC 0 · OME 0 · 원격 0) · 전력 출처(폴 대상 iDRAC/OME · 전력을 보내는 원격 수집기)가 없습니다 · 폴 대상 iDRAC 0대 · OME 연결 0개 · 전력 원격 수집기 0곳${VC}`);
 
-  // 로컬: 폴 대상이 있는데 값 0 → 주의 · OME 연결만 있어도 · 폴러 꺼짐이면 출처가 아니다(반증 3회차 R4)
-  r = row({ snap: snapOf(PH()), idracTargets: { idrac: 5, ome: 0 } });
-  assert.equal(r.status, 'warn'); assert.match(r.detail, /폴 대상이 있는데 iDRAC · OME 전력 값이 하나도 없습니다 · 폴 대상 iDRAC 5대/);
-  assert.equal(row({ snap: snapOf(PH()), idracTargets: { idrac: 0, ome: 1 } }).status, 'warn');
-  r = row({ snap: snapOf(PH()), idracTargets: { idrac: 5, ome: 1 }, idracPollerOn: false });
+  // 로컬: 이 기동에서 폴한 대상이 있는데 값 0 → 주의 · 아직 폴 전(재시작 직후 · 새 등록) → 확인 중(반증 4회차 B) · 긴급중단 → 모름 · 폴러 꺼짐 → 출처 아님(R4)
+  r = row(snapOf(PH(), EV({ local: LOC({ idrac: 5, attempted: 5 }) })));
+  assert.equal(r.status, 'warn'); assert.match(r.detail, /이 기동에서 폴한 iDRAC · OME 5곳에서 전력 값이 하나도 없습니다 · 폴 대상 iDRAC 5대/);
+  assert.equal(row(snapOf(PH(), EV({ local: LOC({ ome: 1, attempted: 1 }) }))).status, 'warn');
+  r = row(snapOf(PH(), EV({ local: LOC({ ome: 1, attempted: 0, cycleDone: false }) })));
+  assert.equal(r.status, 'unknown', `OME 첫 폴 전(캐시가 메모리뿐) — 주의가 아니다: ${r.detail}`);
+  assert.match(r.detail, /기동\(또는 등록\) 뒤 iDRAC · OME 폴이 아직 끝나지 않아 확인 중입니다/);
+  assert.equal(row(snapOf(PH(), EV({ local: LOC({ idrac: 1, attempted: 0, cycleDone: true }) }))).status, 'unknown', '주기는 돌았지만 새 대상은 아직 폴 전');
+  r = row(snapOf(PH(), EV({ local: LOC({ idrac: 2, attempted: 2, stopped: true }) })));
+  assert.equal(r.status, 'unknown'); assert.match(r.detail, /긴급중단으로 iDRAC · OME 수집이 멈춰 있습니다/);
+  r = row(snapOf(PH(), EV({ pollerOn: false, local: LOC({ idrac: 5, ome: 1, attempted: 6 }) })));
   assert.equal(r.status, 'off', r.detail); assert.match(r.detail, /iDRAC 폴러 꺼짐\(IDRAC_ENABLED=false\)/);
-  assert.equal(row({ snap: snapOf(PH({ idrac: 2 })), idracPollerOn: false }).status, 'ok', '폴러를 꺼도 아직 신선한 값은 값이다');
+  assert.equal(row(snapOf(PH({ idrac: 2 }), EV({ pollerOn: false }))).status, 'ok', '폴러를 꺼도 아직 신선한 값은 값이다');
 
-  // 원격: 전력을 보내던(hosts > 0) 수집기만 출처 · 스토리지 전용 · 한 번도 성공 못 함 · 이상한 값은 출처가 아니다
-  r = row({ snap: snapOf(PH()), collectors: [{ ok: true, hosts: 3 }] });
-  assert.equal(r.status, 'warn'); assert.match(r.detail, /전력을 보내던 원격 수집기가 있는데 원격 전력 값이 하나도 없습니다 · .* · 전력 원격 수집기 1곳/);
-  for (const c of [{ ok: true, hosts: 0 }, { ok: false, neverOk: true }, { ok: true, hosts: '' }, { ok: true, hosts: [] }, null, 'x']) {
-    assert.equal(row({ snap: snapOf(PH()), collectors: [c] }).status, 'off', JSON.stringify(c));
-  }
-  // 반증 F3: 실패 중인 수집기는 정상 근거가 아니다 — 값이 있어도 전력을 보내던 수집기가 실패 중이면 주의
-  r = row({ snap: snapOf(PH({ idrac: 4 })), collectors: [{ ok: false, hosts: 3 }, { ok: true, hosts: 2 }] });
-  assert.equal(r.status, 'warn'); assert.match(r.detail, /전력을 보내던 원격 수집기 1곳이 실패 중입니다/); assert.match(r.detail, /전력 원격 수집기 2곳\(실패 1\)/);
-  assert.equal(row({ snap: snapOf(PH({ idrac: 4, remote: 3 })), collectors: [{ ok: true, degraded: true, hosts: 3 }] }).status, 'ok', '저하(일시 오류)는 실패가 아니다');
-  // 반증 3회차 N2: 전력을 보내지 않던 수집기(SAN 전용 · 한 번도 성공 못 함)의 실패는 이 행의 일이 아니다('collectors' 행)
-  for (const c of [{ ok: false, hosts: 0 }, { ok: false, neverOk: true }]) assert.equal(row({ snap: snapOf(PH({ idrac: 4 })), collectors: [c] }).status, 'ok', JSON.stringify(c));
-  // 한쪽 정상 · 다른 쪽 주의 → 주의(부분 장애를 정상으로 덮지 않는다)
-  assert.equal(row({ snap: snapOf(PH({ remote: 2 })), idracTargets: { idrac: 3, ome: 0 }, collectors: [{ ok: true, hosts: 2 }] }).status, 'warn');
+  // 원격: 보내던 수집기 실패(반증 F3 · 4회차 F) · 정상 pull 인데 신선한 값 0(오래됨) → 주의 · 아직 받지 못함 → 확인 중(A0) · 보내는 수집기 → 정상
+  const loc4 = LOC({ idrac: 4, attempted: 4 });
+  r = row(snapOf(PH({ idrac: 4, remote: 3 }), EV({ local: loc4, remote: REM({ targets: 2, live: 1, failing: 1 }) })));
+  assert.equal(r.status, 'warn'); assert.match(r.detail, /전력을 보내던 원격 수집기 1곳이 실패 중입니다\(그곳 값은 갱신되지 않습니다\)/); assert.match(r.detail, /전력 원격 수집기 2곳\(실패 1\)/);
+  r = row(snapOf(PH({ idrac: 4 }), EV({ local: loc4, remote: REM({ targets: 1, stale: 1 }) })));
+  assert.equal(r.status, 'warn'); assert.match(r.detail, /원격 수집기 1곳이 전력 호스트를 보고했지만 신선한 전력 값이 없습니다\(오래된 표본\)/); assert.match(r.detail, /전력 원격 수집기 1곳\(오래됨 1\)/);
+  r = row(snapOf(PH({ idrac: 4 }), EV({ local: loc4, remote: REM({ targets: 3, failing: 1, stale: 1, waiting: 1 }) })));
+  assert.equal(r.status, 'warn');
+  assert.match(r.detail, /실패 중입니다\(그곳 값은 갱신되지 않습니다\) · 원격 수집기 1곳이 전력 호스트를/, '같은 등급의 이유는 모두 싣는다');
+  assert.doesNotMatch(r.detail, /확인 중입니다/, '주의 행에는 주의 이유만(확인 중 문장은 수집기 칸의 수로)');
+  assert.match(r.detail, /전력 원격 수집기 2곳\(실패 1 · 오래됨 1\) · 확인 중 1곳/);
+  r = row(snapOf(PH({ idrac: 4 }), EV({ local: loc4, remote: REM({ targets: 2, waiting: 2 }) })));
+  assert.equal(r.status, 'unknown', '재시작 직후 — 로컬이 정상이어도 원격을 모르면 모름(A0 · 부분 합은 정상에 넣지 않는다)');
+  assert.match(r.detail, /원격 수집기 2곳은 기동 뒤 아직 받지 못해 그곳 전력을 확인 중입니다 · .* · 전력 원격 수집기 0곳 · 확인 중 2곳/);
+  assert.equal(row(snapOf(PH({ remote: 3 }), EV({ remote: REM({ targets: 1, live: 1 }) }))).status, 'ok');
+  assert.equal(row(snapOf(PH({ remote: 3 }), EV({ remote: REM({ targets: 4 }) }))).status, 'off', '전력을 보내지 않는 수집기(SAN 전용)만 — 원격 출처 없음');
+  // 한쪽 정상 · 다른 쪽 주의 → 주의(부분 장애를 정상으로 덮지 않는다) · 로컬 주의는 원격 확인 중보다 앞선다
+  assert.equal(row(snapOf(PH({ remote: 2 }), EV({ local: LOC({ idrac: 3, attempted: 3 }), remote: REM({ live: 1 }) }))).status, 'warn');
+  assert.equal(row(snapOf(PH(), EV({ local: LOC({ idrac: 3, attempted: 3 }), remote: REM({ waiting: 1 }) }))).status, 'warn');
 
-  // 반증 3회차 R2: iDRAC 등록부를 못 읽음(null) → 로컬 수 '—' · 로컬 모름(꺼짐 · 0대로 말하지 않는다)
-  r = row({ snap: snapOf(PH()), idracTargets: null });
+  // 반증 3회차 R2: iDRAC 등록부를 못 읽음 → 로컬 수 '—'(값을 세는 쪽도 빈 목록을 받는다) · 로컬 모름
+  r = row(snapOf(PH({ idrac: 0, remote: 0 }), EV({ local: null })));
   assert.equal(r.status, 'unknown');
   assert.match(r.detail, /^물리 실측 —\(iDRAC — · OME — · 원격 0\) · iDRAC 등록부를 읽지 못해 iDRAC · OME 를 모릅니다 · 폴 대상 iDRAC — · OME 연결 — · /, r.detail);
-  // 원격은 정상이어도 로컬을 모르면 모름(부분 합은 정상에 넣지 않는다) · 원격의 확실한 주의는 로컬 모름보다 앞선다(N6 — 순서를 정해 고정)
-  assert.equal(row({ snap: snapOf(PH({ remote: 2 })), idracTargets: null, collectors: [{ ok: true, hosts: 2 }] }).status, 'unknown');
-  assert.equal(row({ snap: snapOf(PH()), idracTargets: null, collectors: [{ ok: true, hosts: 2 }] }).status, 'warn');
-  assert.equal(row({ snap: snapOf(PH({ remote: 2 })), idracTargets: null, collectors: [{ ok: false, hosts: 2 }] }).status, 'warn');
-  // 수집 서버 등록부를 못 읽음(null) → 원격 모름 · 로컬이 정상이어도 모름 · 로컬의 확실한 주의는 앞선다
-  r = row({ snap: snapOf(PH({ idrac: 3 })), collectors: null });
-  assert.equal(r.status, 'unknown'); assert.match(r.detail, /수집 서버 등록부를 읽지 못해 원격 수집기를 모릅니다 · .* · 전력 원격 수집기 — · /, r.detail);
-  assert.equal(row({ snap: snapOf(PH()), idracTargets: { idrac: 2, ome: 0 }, collectors: null }).status, 'warn');
+  // N6 — 순서를 정해 고정: 원격 정상이어도 로컬을 모르면 모름 · 원격의 확실한 주의는 로컬 모름보다 앞선다
+  assert.equal(row(snapOf(PH({ remote: 2 }), EV({ local: null, remote: REM({ live: 1 }) }))).status, 'unknown');
+  assert.equal(row(snapOf(PH({ remote: 2 }), EV({ local: null, remote: REM({ failing: 1 }) }))).status, 'warn');
+  // 수집 서버 등록부를 못 읽음 → 원격 모름 · 로컬이 정상이어도 모름 · 로컬의 확실한 주의는 앞선다
+  r = row(snapOf(PH({ idrac: 3 }), EV({ remote: null })));
+  assert.equal(r.status, 'unknown'); assert.match(r.detail, /수집 서버 등록부를 읽지 못해 원격 수집기를 모릅니다 · .* · 전력 원격 수집기 —/, r.detail);
+  assert.equal(row(snapOf(PH(), EV({ local: LOC({ idrac: 2, attempted: 2 }), remote: null }))).status, 'warn');
 
+  // 증거가 없음(증거 수집이 던졌다 · 구 스냅샷) → 값은 보이되 판정하지 않는다(모름)
+  for (const evidence of [null, undefined, 'x', 7]) {
+    const snap = snapOf(PH({ idrac: 2 }));
+    snap.measuredPower.evidence = evidence;   // snapOf 의 기본값(undefined → EV())을 피해 직접 넣는다
+    r = row(snap);
+    assert.equal(r.status, 'unknown', String(evidence));
+    assert.equal(r.detail, `물리 실측 2대(iDRAC 2 · OME 0 · 원격 0) · 판정 증거(폴 대상 · 수집기 상태)를 모으지 못해 판정하지 않습니다${VC}`);
+  }
   // 집계를 못 읽음(측정 전력 없음 · physical 없음 · 칸이 수가 아님) → 행 전체 모름 · '—' · 단위 없음
   for (const snap of [undefined, {}, { measuredPower: null }, { measuredPower: { servers: 632 } }, snapOf(null), snapOf(PH({ idrac: null })),
     snapOf(PH({ ome: '' })), snapOf(PH({ remote: [] })), snapOf('x')]) {
-    r = row({ snap, idracTargets: { idrac: 3, ome: 0 }, collectors: [{ ok: true, hosts: 2 }] });
+    r = row(snap);
     assert.equal(r.status, 'unknown', JSON.stringify(snap));
     assert.match(r.detail, /^물리 실측 — · 측정 전력 집계를 읽지 못했습니다/, r.detail);
   }
-  // 첫 수집 전 → 스냅샷에 수가 있어도 모름(수집기 개수는 전력 값의 근거가 아니다)
-  r = row({ snap: snapOf(PH({ idrac: 9 })), beforeFirst: true, idracTargets: { idrac: 9, ome: 0 }, collectors: [{ ok: true, hosts: 4 }] });
+  // 첫 수집 전 → 스냅샷에 수가 있어도 모름
+  r = row(snapOf(PH({ idrac: 9 }), EV({ remote: REM({ live: 4 }) })), { beforeFirst: true });
   assert.equal(r.status, 'unknown'); assert.equal(r.detail, '물리 실측 — · 첫 수집 전이라 아직 모릅니다');
+  // 데모: 폴 대상 0대인데 값이 있다(합성 표본) — 모순처럼 읽히지 않게 출처를 밝힌다(반증 4회차 문구)
+  assert.match(row(snapOf(PH({ idrac: 1200 }), EV({ demo: true }))).detail, /물리 실측 1200대.* · 데모 — 합성 표본\(장비 폴 없음\) · /);
+  // 증거 칸이 수가 아니어도 문구가 깨지지 않는다(못 읽은 칸은 0 — 판정에 '있음' 으로 넣지 않는다)
+  assert.equal(row(snapOf(PH(), EV({ local: LOC({ idrac: '', attempted: null }), remote: REM({ failing: '', waiting: [] }) }))).status, 'off');
 
-  // 문구 규약 — 조합 전부에서 줄표 겹침 · 값 없음에 단위 · 백틱 · undefined/null/NaN 없음
-  const snaps = [snapOf(PH()), snapOf(PH({ idrac: 1, remote: 2 })), snapOf(null), {}];
-  const tgts = [T0, { idrac: 2, ome: 1 }, null];
-  const colss = [[], [{ ok: true, hosts: 2 }], [{ ok: false, hosts: 2 }], null];
+  // 문구 규약 — 조합 전부에서 줄표 겹침 · 값 없음에 단위 · 백틱 · undefined/null/NaN 없음 · 상태는 넷 중 하나
+  const phs = [PH(), PH({ idrac: 1, remote: 2 }), null, 'x'];
+  const locs = [LOC(), LOC({ idrac: 2, ome: 1, attempted: 3 }), LOC({ idrac: 2, cycleDone: false }), LOC({ ome: 1, stopped: true }), null];
+  const rems = [REM(), REM({ live: 1 }), REM({ failing: 1, stale: 2 }), REM({ waiting: 3 }), null];
   let n = 0;
-  for (const snap of snaps) for (const idracTargets of tgts) for (const collectors of colss) for (const beforeFirst of [false, true]) for (const idracPollerOn of [true, false]) {
-    r = H.powerServiceRow({ snap, idracTargets, collectors, beforeFirst, idracPollerOn });
+  for (const p of phs) for (const local of locs) for (const remote of rems) for (const pollerOn of [true, false]) for (const demo of [false, true]) for (const beforeFirst of [false, true]) {
+    r = H.powerServiceRow({ snap: snapOf(p, EV({ local, remote, pollerOn, demo })), beforeFirst });
     assert.ok(['ok', 'warn', 'unknown', 'off'].includes(r.status));
     assert.doesNotMatch(r.detail, BAD_TEXT, r.detail); n++;
   }
-  assert.equal(n, 192);
+  assert.equal(n, 800);
 });
 
-test('② getServiceCheck(목 스냅샷) — vCenter 추정 632대여도 꺼짐 · 출처는 폴러 · puller 와 같은 판정(비활성 · 데모 · 폴러 꺼짐 · 건너뛰는 항목 제외)', async () => {
-  await store.refresh({ force: true });
+test('② 증거 셈(capture → settle) — 폴러 · puller 와 같은 판정 · 재시작 전 기록 · 읽는 사이 끝난 pull 은 신선도를 묻지 않는다', () => {
+  fs.writeFileSync(COLS, JSON.stringify({ collectors: [
+    'c-live', 'c-stale', 'c-degr', 'c-fail', 'c-san', 'c-new', 'c-was', 'c-was-san', 'c-down', 'c-down2', 'c-down3',
+  ].map((id, i) => ({ id, name: id, url: `https://10.3.0.${i + 1}:8443`, token: 'x', enabled: true })).concat([
+    { id: 'c-off', name: 'off', url: 'https://10.3.1.1:8443', token: 'x', enabled: false },
+    { id: 'c-demo', name: 'demo', url: 'https://x.demo.invalid', token: 'x', enabled: true },
+    { id: 'c-nourl', name: 'nourl', token: 'x', enabled: true },
+  ]) }));
+  fs.writeFileSync(SENDERS, JSON.stringify({ v: 1, collectors: { 'c-was': { sends: true }, 'c-was-san': { sends: false }, 'c-down': { sends: true }, 'c-down3': { sends: false }, 'c-off': { sends: true } } }));
+  PS._resetPowerSendersForTest();
+  const st = {
+    'c-live': { ok: true, hosts: 2 }, 'c-stale': { ok: true, hosts: 3 }, 'c-degr': { ok: true, degraded: true, hosts: 1 }, 'c-fail': { ok: false, hosts: 4 },
+    'c-san': { ok: false, hosts: 0 }, 'c-down': { ok: false, at: null, neverOk: true }, 'c-down2': { ok: false, at: null, neverOk: true }, 'c-down3': { ok: false, at: null, neverOk: true },
+    'c-off': { ok: false, hosts: 3 }, 'c-demo': { ok: false, hosts: 9 }, 'c-nourl': { ok: false, hosts: 9 }, 'c-gone': { ok: false, hosts: 4 },
+  };
+  for (const [id, s] of Object.entries(st)) CS.setCollectorStatus(id, s);
+  fs.writeFileSync(REG, JSON.stringify({ servers: [
+    { id: 'p1', name: 'nopw', host: '10.2.0.1', username: 'root' },
+    { id: 'mock-1', name: 'mockleft', host: '10.2.0.2', username: 'root', password: 'pw' },
+    { id: 'p3', name: 'disabled', host: '10.2.0.3', username: 'root', password: 'pw', enabled: false },
+    { id: 'p4', name: 'target', host: '10.2.0.4', username: 'root', password: 'pw' },
+    { id: 'o9', name: 'OME-T', host: '10.2.1.1', username: 'admin', password: 'pw', type: 'ome' },
+  ] }));
+  try {
+    const fresh = new Map([['c-live', 2], ['c-degr', 1], ['c-off', 3], ['c-gone', 4]]);
+    let ev = EVM.settlePowerEvidence(EVM.capturePowerEvidence(), fresh);
+    assert.deepEqual(ev.remote, { targets: 11, live: 2, stale: 1, failing: 2, waiting: 3 },
+      'live=c-live·c-degr · stale=c-stale · failing=c-fail·c-down(재시작 전 기록) · waiting=c-new·c-was·c-down2 · 비활성 · 데모 · URL 없음 · 등록부에 없음 · 안 보내는 곳 제외');
+    assert.deepEqual(ev.local, { idrac: 1, ome: 1, attempted: 0, cycleDone: false, stopped: false }, '폴 대상은 p4 · o9 — 아직 폴 전');
+    assert.equal(ev.pollerOn, true); assert.equal(ev.demo, true, '이 시험은 목 모드');
+    assert.equal(JSON.stringify(ev).includes('c-'), false, '스냅샷에 싣는 모양에는 수집기 id 가 없다');
+
+    // 같은 시점 규칙: 찍은 뒤(값을 읽는 사이) 새 pull 이 끝난 수집기는 신선도를 묻지 않는다(반증 4회차 A1 — 엇갈린 시각의 거짓 주의)
+    const cap = EVM.capturePowerEvidence();
+    CS.setCollectorStatus('c-stale', { ok: true, hosts: 3, at: Date.now() + 5 });
+    ev = EVM.settlePowerEvidence(cap, fresh);
+    assert.equal(ev.remote.stale, 0); assert.equal(ev.remote.live, 3);
+    assert.equal(EVM.settlePowerEvidence(EVM.capturePowerEvidence(), fresh).remote.stale, 1, '그 다음 스냅샷은 다시 묻는다');
+    assert.equal(EVM.settlePowerEvidence(EVM.capturePowerEvidence(), null).remote.stale, 3, '신선 수를 모르면 정상 pull 의 보내는 곳은 모두 오래됨');
+
+    // 로컬 — 이 기동에서 폴한 대상만 기대 출처(폴 대상이 아닌 항목이 주기 결과에 있어도 세지 않는다)
+    PC._resetIdracPollCycleForTest({ servers: 2, finishedAt: Date.now(), results: [{ id: 'p4' }, { id: 'o9' }, { id: 'p1' }] });
+    assert.deepEqual(EVM.settlePowerEvidence(EVM.capturePowerEvidence(), fresh).local, { idrac: 1, ome: 1, attempted: 2, cycleDone: true, stopped: false });
+    PC._resetIdracPollCycleForTest({ servers: 1, results: [{ id: 'p4' }] });
+    assert.equal(EVM.capturePowerEvidence().local.attempted, 1);
+    PC._resetIdracPollCycleForTest({ skipped: '긴급중단', results: [] });
+    assert.equal(EVM.capturePowerEvidence().local.stopped, true);
+    const was = config.idrac.enabled;
+    config.idrac.enabled = false;
+    try { assert.equal(EVM.capturePowerEvidence().pollerOn, false); } finally { config.idrac.enabled = was; }
+    assert.equal(EVM.settlePowerEvidence(null, fresh), null);
+  } finally {
+    for (const id of Object.keys(st)) CS.clearCollectorStatus(id);
+    fs.rmSync(COLS, { force: true }); fs.rmSync(REG, { force: true });
+  }
+});
+
+test('③ getServiceCheck(목 스냅샷) — F1 · 재시작 시나리오(F · A0) · 폴 전 확인 중(B) · 폴러 꺼짐 · 스냅샷만 본다', async () => {
+  const pr = () => H.getServiceCheck({ isAdmin: true }).checks.find((c) => c.key === 'power');
+  const refresh = () => store.refresh({ force: true });
+  await refresh();
   const s = store.get();
   const g = s?.rollups?.global;
   assert.ok(Number.isInteger(g?.powerReporting) && g.powerReporting > 0, `전제: 관제 콘솔 수가 0 보다 크다(아니면 F1 대조가 빈 검사) — ${g?.powerReporting}`);
   assert.deepEqual(s.measuredPower?.physical, PH(), '전제: 목 모드에는 iDRAC · OME · 원격 값이 없다(목 전력은 전부 vCenter 추정)');
   assert.equal(s.measuredPower.vcenterEstimated, g.powerReporting, '목 전력 보고 서버는 전부 vCenter 추정');
-  const pr = () => H.getServiceCheck({ isAdmin: true }).checks.find((c) => c.key === 'power');
   let r = pr();
   assert.ok(r, 'power 행이 있다');
   assert.equal(r.status, 'off', `반증 2회차 F1 — vCenter 추정 ${g.powerReporting}대로 '정상' 이 되면 안 된다: ${r.detail}`);
-  assert.match(r.detail, new RegExp(`vCenter 추정 ${g.powerReporting}대\\(판정에 넣지 않음\\)`));
+  assert.match(r.detail, new RegExp(`데모 — 합성 표본\\(장비 폴 없음\\) · 전력 원격 수집기 0곳 · vCenter 추정 ${g.powerReporting}대\\(판정에 넣지 않음\\)$`));
 
-  // 원격(반증 3회차 R1 · E2): 상태 맵에 남은 비활성 · 데모 · 등록부에 없는 수집기는 출처가 아니다 — pull 대상(isPullTarget)의 상태만
-  const ids = ['t3741-on', 't3741-off', 'edge-x', 't3741-gone'];
-  fs.writeFileSync(COLS, JSON.stringify({ collectors: [
-    { id: 't3741-on', name: 'on', url: 'https://10.1.0.1:8443', token: 'x', enabled: true },
-    { id: 't3741-off', name: 'off', url: 'https://10.1.0.2:8443', token: 'x', enabled: false },
-    { id: 'edge-x', name: 'demo', url: 'https://x.demo.invalid', token: 'x', enabled: true },
-  ] }));
-  CS.setCollectorStatus('t3741-on', { ok: true, hosts: 2 });
-  CS.setCollectorStatus('t3741-off', { ok: false, hosts: 3, error: 'x' });
-  CS.setCollectorStatus('edge-x', { ok: true, hosts: 9, demo: true });
-  CS.setCollectorStatus('t3741-gone', { ok: false, hosts: 4 });
+  const col = (enabled = true) => fs.writeFileSync(COLS, JSON.stringify({ collectors: [{ id: 't3741-on', name: 'on', url: 'https://10.1.0.1:8443', token: 'x', enabled }] }));
   try {
+    // 스냅샷만 본다 — 등록부 · 상태를 바꿔도 다음 스냅샷 전에는 행이 그대로다(값과 증거가 같은 시점)
+    col(); CS.setCollectorStatus('t3741-on', { ok: true, hosts: 2 });
+    assert.equal(pr().status, 'off', '요청 시점 등록부를 읽지 않는다');
+    await refresh();
     r = pr();
-    assert.equal(r.status, 'warn', r.detail);
-    assert.match(r.detail, /전력을 보내던 원격 수집기가 있는데 원격 전력 값이 하나도 없습니다/);
-    assert.match(r.detail, /전력 원격 수집기 1곳 · /, '활성 · 실제 수집기 하나만(비활성 · 데모 · 등록부에 없는 것 제외 — 실패 표시도 없다)');
-    // 그 하나마저 비활성으로 바꾸면 출처가 없다(남은 상태로 '주의' 가 고정되지 않는다)
-    fs.writeFileSync(COLS, JSON.stringify({ collectors: [{ id: 't3741-on', name: 'on', url: 'https://10.1.0.1:8443', token: 'x', enabled: false }] }));
-    r = pr();
-    assert.equal(r.status, 'off', r.detail);
-  } finally { for (const id of ids) CS.clearCollectorStatus(id); fs.rmSync(COLS, { force: true }); }
+    assert.equal(r.status, 'warn', `정상 pull 이 전력 호스트 2를 받았는데 그 값이 없다(오래됨): ${r.detail}`);
+    assert.match(r.detail, /원격 수집기 1곳이 전력 호스트를 보고했지만 신선한 전력 값이 없습니다/); assert.match(r.detail, /전력 원격 수집기 1곳\(오래됨 1\) · /);
+    col(false); await refresh();
+    assert.equal(pr().status, 'off', '비활성 수집기의 남은 상태는 출처가 아니다(R1)');
 
-  // 로컬(반증 3회차 R4): 폴 대상(계정 · 비밀번호 있음 · 활성 · mock- 아님)만 출처 · 폴러 꺼짐이면 출처가 아니다
+    // 재시작 시나리오(반증 4회차 F · A0): 메모리 상태가 비었다 — 재시작 전 기록이 '보냄' 이면 확인 중 → 처음부터 실패면 주의
+    col(); CS.clearCollectorStatus('t3741-on');
+    fs.writeFileSync(SENDERS, JSON.stringify({ v: 1, collectors: { 't3741-on': { sends: true, at: 1 } } })); PS._resetPowerSendersForTest();
+    await refresh(); r = pr();
+    assert.equal(r.status, 'unknown', `재시작 뒤 첫 pull 전 — 꺼짐이 아니다: ${r.detail}`);
+    assert.match(r.detail, /원격 수집기 1곳은 기동 뒤 아직 받지 못해 그곳 전력을 확인 중입니다/);
+    CS.setCollectorStatus('t3741-on', { ok: false, at: null, neverOk: true, error: 'ECONNREFUSED', fails: 1 });
+    await refresh(); r = pr();
+    assert.equal(r.status, 'warn', `재시작 뒤 처음부터 끊긴 '보내던' 엣지 — 꺼짐 · 정상이 아니다(F): ${r.detail}`);
+    assert.match(r.detail, /전력을 보내던 원격 수집기 1곳이 실패 중입니다/);
+    // 기록이 '안 보냄'(SAN 전용) 이면 재시작 앞뒤가 같다 — 출처가 아니다 · 기록이 없으면 모름
+    fs.writeFileSync(SENDERS, JSON.stringify({ v: 1, collectors: { 't3741-on': { sends: false } } })); PS._resetPowerSendersForTest();
+    await refresh(); assert.equal(pr().status, 'off');
+    fs.rmSync(SENDERS, { force: true }); PS._resetPowerSendersForTest();
+    await refresh(); assert.equal(pr().status, 'unknown', '보내는지 모르는 끊긴 엣지 — 모름(0 으로 판정하지 않는다)');
+  } finally { CS.clearCollectorStatus('t3741-on'); fs.rmSync(COLS, { force: true }); }
+
+  // 로컬: 폴 대상만 · 이 기동에서 폴하기 전에는 확인 중(B) · 폴한 뒤 값 0 이면 주의 · 폴러 꺼짐이면 출처가 아니다(R4)
   fs.writeFileSync(REG, JSON.stringify({ servers: [
-    { id: 'p1', name: 'nopw', host: '10.2.0.1', username: 'root' },                                // 비밀번호 없음 — 폴러가 건너뛴다
-    { id: 'mock-1', name: 'mockleft', host: '10.2.0.2', username: 'root', password: 'pw' },       // mock 잔존 — 폴러가 건너뛴다
+    { id: 'p1', name: 'nopw', host: '10.2.0.1', username: 'root' },
+    { id: 'mock-1', name: 'mockleft', host: '10.2.0.2', username: 'root', password: 'pw' },
     { id: 'p3', name: 'disabled', host: '10.2.0.3', username: 'root', password: 'pw', enabled: false },
   ] }));
   try {
-    assert.equal(pr().status, 'off', '폴러가 건너뛰는 항목만 있으면 출처가 없다');
+    await refresh(); assert.equal(pr().status, 'off', '폴러가 건너뛰는 항목만 있으면 출처가 없다');
     fs.writeFileSync(REG, JSON.stringify({ servers: [
       { id: 'p1', name: 'nopw', host: '10.2.0.1', username: 'root' },
-      { id: 'p4', name: 'target', host: '10.2.0.4', username: 'root', password: 'pw' },           // 폴 대상 — 값 없음
       { id: 'o9', name: 'OME-T', host: '10.2.1.1', username: 'admin', password: 'pw', type: 'ome' },
     ] }));
-    r = pr();
-    assert.equal(r.status, 'warn', r.detail); assert.match(r.detail, /폴 대상 iDRAC 1대 · OME 연결 1개/);
+    await refresh(); r = pr();
+    assert.equal(r.status, 'unknown', `OME 만 있는 중앙 · 첫 폴 전 — 주의가 아니다(B): ${r.detail}`);
+    assert.match(r.detail, /폴 대상 iDRAC 0대 · OME 연결 1개/);
+    PC._resetIdracPollCycleForTest({ servers: 1, finishedAt: Date.now(), results: [{ id: 'o9', type: 'ome', devices: 0 }] });
+    await refresh(); r = pr();
+    assert.equal(r.status, 'warn', r.detail); assert.match(r.detail, /이 기동에서 폴한 iDRAC · OME 1곳에서 전력 값이 하나도 없습니다/);
     const was = config.idrac.enabled;
     config.idrac.enabled = false;
     try {
-      r = pr();
+      await refresh(); r = pr();
       assert.equal(r.status, 'off', r.detail); assert.match(r.detail, /iDRAC 폴러 꺼짐/);
     } finally { config.idrac.enabled = was; }
   } finally { fs.rmSync(REG, { force: true }); }
 
   // 첫 수집 전 표지가 전달된다 — 스냅샷에 수(물리 0)가 있어도 '꺼짐' 이 아니라 '첫 수집 전' 모름
   //   (목 모드는 병합 표지가 서서 publishSkeleton 이 거절한다 — store 주석이 말하는 '테스트의 직접 대입' 으로 initial 골격을 만든다)
+  await refresh();
   const prev = store.snapshot;
   store.snapshot = { ...prev, initial: true };
   try {
@@ -182,7 +284,7 @@ test('② getServiceCheck(목 스냅샷) — vCenter 추정 632대여도 꺼짐 
   assert.equal(pr().status, 'off');
 });
 
-test('③ allMeasuredPower physicalOut — 반환 목록 불변 · 물리만 부른 결과와 같다(별칭 충돌 포함) · 스토어는 목 호스트에 가린 iDRAC 도 센다', async () => {
+test('④ allMeasuredPower physicalOut — 반환 목록 불변 · 물리만 부른 결과와 같다 · remoteFresh 는 중복 제거 전 · 스냅샷에는 수만', async () => {
   const svc = await import('../src/idrac/service.js');
   const { getDb } = await import('../src/idrac/db.js');
   const ome = await import('../src/idrac/omeCache.js');
@@ -208,6 +310,7 @@ test('③ allMeasuredPower physicalOut — 반환 목록 불변 · 물리만 부
   CS.setRemoteHost('esx02', { watts: 250, ts: now - 30_000, collectorId: 'c3741', serverId: 7, serverName: 'esx02' });
   CS.setRemoteHost('ome-srv1', { watts: 5, ts: now - 30_000, collectorId: 'c3741', serverId: 8, serverName: 'ome-srv1' }); // OME 와 같은 박스
   CS.setRemoteHost('alias-x', { watts: 7, ts: now - 30_000, collectorId: 'c3741', serverId: 9, serverName: 'alias-x' });
+  CS.setRemoteHost('old-r', { watts: 9, ts: now - 3 * 3_600_000, collectorId: 'c3741', serverId: 10, serverName: 'old-r' }); // 신선도 밖 — 어디에도 세지 않는다
   try {
     const hosts = [{ name: 'esx01', powerWatts: 300, vcenterId: 'vc1' }, { name: 'esx02', powerWatts: 280, vcenterId: 'vc1' }];
     const key = (list) => list.map((m) => ({ ...m, ts: m.source === 'vcenter' ? null : m.ts }));
@@ -215,11 +318,13 @@ test('③ allMeasuredPower physicalOut — 반환 목록 불변 · 물리만 부
     const withOut = await svc.allMeasuredPower({ hosts, vcenterFirst: true, physicalOut: phys });
     const plain = await svc.allMeasuredPower({ hosts, vcenterFirst: true });
     assert.deepEqual(key(withOut), key(plain), '반환 목록은 physicalOut 과 무관하게 같다');
-    assert.deepEqual(phys, { idrac: 4, ome: 1, remote: 2 });
+    const { remoteFresh, ...counts } = phys;
+    assert.deepEqual(counts, { idrac: 4, ome: 1, remote: 2 });
+    assert.deepEqual([...remoteFresh], [['c3741', 3]], '수집기별 신선 수는 물리 중복 제거 전(OME 와 같은 박스 ome-srv1 도 그 엣지가 보낸 값이다) · 오래된 old-r 제외');
 
     const only = await svc.allMeasuredPower({ hosts: [] });
     const bySrc = (list) => list.reduce((a, m) => ({ ...a, [m.source]: (a[m.source] || 0) + 1 }), {});
-    assert.deepEqual(bySrc(only), phys, '물리만 부른 결과와 같다(별칭이 겹치는 원격 alias-x 는 다른 서버)');
+    assert.deepEqual(bySrc(only), counts, '물리만 부른 결과와 같다(별칭이 겹치는 원격 alias-x 는 다른 서버)');
     assert.deepEqual(bySrc(plain), { vcenter: 2, idrac: 3, ome: 1, remote: 1 }, 'vcenterFirst 목록의 source 로 세면 물리가 줄어든다(별도 추적기를 두는 이유)');
     const physB = {};
     await svc.allMeasuredPower({ hosts, physicalOut: physB });
@@ -228,11 +333,33 @@ test('③ allMeasuredPower physicalOut — 반환 목록 불변 · 물리만 부
     // 스토어 덧씌우기: s5 는 목 호스트에 가려 목록(servers)에서는 빠지지만 물리 수에는 든다(N29 — 목록의 출처별 개수로 세면 3)
     await store.refresh({ force: true });
     const mp = store.get().measuredPower;
-    assert.deepEqual(mp.physical, { idrac: 4, ome: 1, remote: 2 });
+    assert.deepEqual(mp.physical, { idrac: 4, ome: 1, remote: 2 }, '스냅샷에는 수만(수집기별 Map 은 싣지 않는다)');
     assert.equal(mp.servers, mp.vcenterEstimated + 6, '목록에는 s1 · s2 · s6 · TAG1 · esx02 · alias-x 여섯 — s5 는 목 호스트에 가렸다(빈 검사 아님)');
+    assert.deepEqual(mp.evidence.local, { idrac: 5, ome: 1, attempted: 0, cycleDone: false, stopped: false });
+    assert.deepEqual(mp.evidence.remote, { targets: 0, live: 0, stale: 0, failing: 0, waiting: 0 }, 'c3741 은 등록부에 없다 — pull 대상이 아니다');
     const r = H.getServiceCheck({ isAdmin: true }).checks.find((c) => c.key === 'power');
     assert.equal(r.status, 'ok', r.detail);
-    assert.match(r.detail, /^물리 실측 7대\(iDRAC 4 · OME 1 · 원격 2\) · 폴 대상 iDRAC 5대 · OME 연결 1개 · /);
+    assert.match(r.detail, /^물리 실측 7대\(iDRAC 4 · OME 1 · 원격 2\) · 폴 대상 iDRAC 5대 · OME 연결 1개 · 전력 원격 수집기 0곳 · /);
+
+    // 등록된 수집기가 신선한 값을 보냄 → live — 수집기별 신선 수(remoteFresh)가 스토어의 셈까지 전달된다(끊기면 오래됨으로 거짓 주의)
+    fs.writeFileSync(COLS, JSON.stringify({ collectors: [{ id: 'c3741', name: 'c', url: 'https://10.4.0.1:8443', token: 'x', enabled: true }] }));
+    CS.setCollectorStatus('c3741', { ok: true, hosts: 4 });
+    try {
+      await store.refresh({ force: true });
+      assert.deepEqual(store.get().measuredPower.evidence.remote, { targets: 1, live: 1, stale: 0, failing: 0, waiting: 0 });
+      const r3 = H.getServiceCheck({ isAdmin: true }).checks.find((c) => c.key === 'power');
+      assert.equal(r3.status, 'ok', r3.detail); assert.match(r3.detail, / · 전력 원격 수집기 1곳 · vCenter 추정/);
+    } finally { CS.clearCollectorStatus('c3741'); fs.rmSync(COLS, { force: true }); }
+
+    // 증거 수집이 던져도(수집 서버 등록부의 null 원소 — 등록부 정리가 던진다) 전력 집계는 계속되고 그 부분만 모름
+    fs.writeFileSync(COLS, JSON.stringify({ collectors: [null] }));
+    try {
+      await store.refresh({ force: true });
+      const mp2 = store.get().measuredPower;
+      assert.ok(Number.isFinite(mp2?.totalWatts) && mp2.physical?.idrac === 4, 'Overview 전력 집계는 그대로');
+      const r2 = H.getServiceCheck({ isAdmin: true }).checks.find((c) => c.key === 'power');
+      assert.equal(r2.status, 'unknown', r2.detail); assert.match(r2.detail, /수집 서버 등록부를 읽지 못해 원격 수집기를 모릅니다/);
+    } finally { fs.rmSync(COLS, { force: true }); }
   } finally {
     CS.clearCollectorHosts('c3741');
     ome.setOmeDevices('o1', []); ome.setOmeDevices('o2', []);
@@ -240,38 +367,121 @@ test('③ allMeasuredPower physicalOut — 반환 목록 불변 · 물리만 부
   }
 });
 
-test('④ 연결부 — 등록부를 못 읽으면(읽기 오류 — 폴더) 그 부분은 모름 · 수는 —', async () => {
+test('⑤ 재시작 전 기록(collector-power-state.json) — 바뀔 때만 · 못 읽은 기록은 모름 · 못 읽는 동안 덮지 않는다 · 상태 파일', async () => {
+  assert.equal(PS.powerSenderOf('a'), null, '파일 없음 → 모름');
+  PS.notePowerSender('a', 3); PS.notePowerSender('b', 0);
+  for (const bad of [NaN, '', null, undefined, [], -1, 'x']) PS.notePowerSender('c', bad);
+  PS.notePowerSender('', 2); PS.notePowerSender(null, 2);
+  assert.equal(PS.powerSenderOf('a'), true); assert.equal(PS.powerSenderOf('b'), false); assert.equal(PS.powerSenderOf('c'), null, "못 읽은 hosts('' · null 등)를 '안 보냄' 으로 적지 않는다");
+  PS._flushPowerSendersForTest();
+  const saved = JSON.parse(fs.readFileSync(SENDERS, 'utf8'));
+  assert.deepEqual(Object.keys(saved.collectors).sort(), ['a', 'b']); assert.equal(saved.v, 1);
+  assert.equal(saved.collectors.a.sends, true); assert.ok(Number.isFinite(saved.collectors.a.at));
+  const atA = saved.collectors.a.at;
+  PS._resetPowerSendersForTest();
+  assert.equal(PS.powerSenderOf('a'), true, '재시작(메모리 비움) 뒤에도 안다');
+  PS.notePowerSender('a', 9); PS._flushPowerSendersForTest();
+  assert.equal(JSON.parse(fs.readFileSync(SENDERS, 'utf8')).collectors.a.at, atA, '값(보냄)이 같으면 다시 적지 않는다(대수 변화로 쓰기가 잦아지지 않게)');
+  PS.notePowerSender('a', 0);
+  assert.equal(PS.powerSenderOf('a'), false);
+  assert.equal(PS.prunePowerSenders(new Set(['a'])), 1); assert.equal(PS.powerSenderOf('b'), null, '삭제된 수집 서버의 기록은 지운다');
+  assert.equal(PS.prunePowerSenders(['a']), 0, 'Set 이 아니면(등록부를 못 읽은 빈 목록 등) 지우지 않는다');
+
+  // 손상(parse 실패 · 객체 아님) → 캐시라 새로 시작(모름) · 다음 기록이 다시 채운다
+  PS._resetPowerSendersForTest();   // 걸린 쓰기(prune)를 먼저 내린다 — 아래 손상 파일을 덮지 않게
+  fs.writeFileSync(SENDERS, '{ broken'); PS._resetPowerSendersForTest();
+  assert.equal(PS.powerSenderOf('a'), null);
+  PS.notePowerSender('a', 1); PS._flushPowerSendersForTest();
+  assert.equal(JSON.parse(fs.readFileSync(SENDERS, 'utf8')).collectors.a.sends, true);
+  fs.writeFileSync(SENDERS, JSON.stringify({ v: 1, collectors: { a: { sends: 'yes' }, b: null, c: { sends: true }, d: 5 } })); PS._resetPowerSendersForTest();
+  assert.deepEqual(['a', 'b', 'c', 'd'].map(PS.powerSenderOf), [null, null, true, null], '모양이 틀린 항목은 모름');
+  fs.writeFileSync(SENDERS, '[1,2]'); PS._resetPowerSendersForTest();
+  assert.equal(PS.powerSenderOf('c'), null);
+
+  // 읽기 오류(파일 자리에 폴더) → 모름 · 쓰지 않는다(원본 위에 덮지 않게) · 던지지 않는다
+  fs.rmSync(SENDERS, { force: true }); fs.mkdirSync(SENDERS); PS._resetPowerSendersForTest();
+  assert.equal(PS.powerSenderOf('a'), null);
+  PS.notePowerSender('a', 1); PS._flushPowerSendersForTest();
+  assert.ok(fs.statSync(SENDERS).isDirectory(), '못 읽는 동안은 쓰지 않는다');
+  assert.equal(PS.prunePowerSenders(new Set()), 0);
+  fs.rmSync(SENDERS, { recursive: true, force: true });
+
+  // 상태 파일 — 백업 '변경 감시' · 엣지 설정 push 가 설정으로 보지 않는다
+  const { isRuntimeStateFile } = await import('../src/backup/service.js');
+  assert.equal(isRuntimeStateFile(PS.POWER_SENDERS_FILE), true);
+  assert.equal(PS.POWER_SENDERS_FILE, 'collector-power-state.json');
+});
+
+test('⑥ 폴 주기 기록(idrac/pollCycle.js) — 끝난 정규 주기만 · 결과의 서버 id · 긴급중단', () => {
+  assert.equal(PC.lastIdracPollCycle(), null, '이 기동에서 아직 끝난 주기가 없다');
+  PC.noteIdracPollCycle({ servers: 2, finishedAt: 5, results: [{ id: 1 }, { id: 'a' }, null, { name: 'x' }] });
+  let c = PC.lastIdracPollCycle();
+  assert.deepEqual([...c.ids].sort(), ['1', 'a']); assert.equal(c.servers, 2); assert.equal(c.at, 5); assert.equal(c.stopped, false);
+  PC.noteIdracPollCycle({ at: 7, ok: 0, failed: 0, skipped: '긴급중단', results: [] });
+  c = PC.lastIdracPollCycle(); assert.equal(c.stopped, true); assert.equal(c.servers, 0); assert.equal(c.at, 7);
+  PC.noteIdracPollCycle({ at: 9, ok: 3, mock: true, results: [] });
+  assert.equal(PC.lastIdracPollCycle().mock, true);
+  PC.noteIdracPollCycle(null); PC.noteIdracPollCycle('x');
+  assert.equal(PC.lastIdracPollCycle().at, 9, '이상한 입력은 무시');
+});
+
+test('⑦ 소스 스윕 — 행은 스냅샷만 본다 · 증거는 값보다 먼저 · 대상 판정은 하나 · pull 성공이 기록을 남긴다', () => {
+  const read = (f) => stripComments(fs.readFileSync(path.join(SRC, f), 'utf8'));
+  const src = read('health/services.js');
+  const a = src.indexOf('export function powerServiceRow');
+  const body = src.slice(a, src.indexOf('\nexport function ', a + 10));
+  assert.ok(a > 0 && body.length > 800, 'powerServiceRow 를 찾았다');
+  assert.doesNotMatch(body, /powerReporting|\.servers\b|rollups/, '관제 콘솔 수로 판정하지 않는다');
+  assert.match(body, /\.physical\b/); assert.match(body, /\.evidence\b/);
+  assert.doesNotMatch(body, /loadRegistry|loadCollectors|getCollectorStatus|registryLoadError|powerSenderOf|lastIdracPollCycle|config\./, '요청 시점의 등록부 · 상태를 읽지 않는다(값과 같은 시점 — 4회차 A1 · B)');
+  assert.doesNotMatch(src, /isIdracPollTarget|isPullTarget|powerRowInputs/, '판정 입력은 스냅샷 증거 하나');
+  assert.doesNotMatch(src, /\br\s*\.\s*powerReporting\b/, '옛 꼴(r = rollups || {} → r.powerReporting)');
+
+  const st = read('store.js');
+  const o = st.indexOf('export async function overlayIdracPower');
+  const ob = st.slice(o, st.indexOf('\nfunction ', o) > 0 ? st.indexOf('\nfunction ', o) : o + 8000);
+  const [ic, im, is] = [ob.indexOf('capturePowerEvidence('), ob.indexOf('allMeasuredPower('), ob.indexOf('settlePowerEvidence(')];
+  assert.ok(ic > 0 && im > ic && is > im, `증거는 값을 읽기 전에 찍고 뒤에 셈한다(같은 시점 규칙) — ${ic} < ${im} < ${is}`);
+  assert.match(ob, /evidence = capturePowerEvidence\(\); \} catch/, '증거 수집이 던져도 전력 집계는 계속된다');
+
+  const ev = read('health/powerEvidence.js');
+  for (const f of ['isIdracPollTarget(', 'isPullTarget(', 'powerSenderOf(', 'lastIdracPollCycle(', 'idracRegistryLoadError(', 'collectorRegistryLoadError(']) assert.ok(ev.includes(f), f);
+  // 폴러 · puller 는 같은 판정 함수를 쓴다(복제 금지 — 증거와 어긋나면 R1 · R4 가 되살아난다)
+  assert.doesNotMatch(read('idrac/poller.js'), /s\.username\s*&&\s*s\.password/, 'iDRAC 폴 대상 판정을 인라인으로 다시 쓰지 않는다');
+  const pull = read('collector/puller.js');
+  assert.doesNotMatch(pull, /enabled\s*!==\s*false\s*&&\s*\w+\.url\s*&&/, 'pull 대상 판정을 인라인으로 다시 쓰지 않는다');
+  assert.doesNotMatch(pull, /export function isPullTarget/, '정의는 collector/pullTarget.js 하나');
+  assert.ok((pull.match(/isPullTarget\(/g) || []).length >= 2, '주기 pull + 즉시 당김');
+  // pull 성공 두 경로가 '전력을 보내는가' 를 남긴다(재시작 뒤 판정 — 4회차 F) · 정리는 등록부를 읽었을 때만
+  assert.equal((pull.match(/setCollectorStatus\(c\.id, withUpgradeKept\(c\.id, statusFromPull\(r\)\)\);\s*if \(!r\.skipped\) notePowerSender\(c\.id, r\.hosts\);/g) || []).length, 2);
+  const els = pull.indexOf('pullerStats.registryUnreadableAt = null;');
+  assert.ok(els > 0 && pull.indexOf('prunePowerSenders(', els) > els && pull.indexOf('prunePowerSenders(', els) < pull.indexOf('await poolRun(', els), '정리는 등록부를 읽은 갈래에서만');
+  assert.equal((pull.match(/prunePowerSenders\(/g) || []).length, 1, '정리 호출은 하나');
+  assert.match(pull.slice(els), /^pullerStats\.registryUnreadableAt = null;\s*try \{\s*const ids = new Set\(loadCollectors\(\)\.map\(\(c\) => c\.id\)\);\s*clearStaleRemote\(ids\);\s*prunePowerSenders\(new Set\(\[\.\.\.ids\]\.map\(String\)\)\);/,
+    '정리는 잔류 정리와 같은 갈래 · 같은 목록(등록부를 읽었을 때만 — 오류 갈래 밖으로 옮기면 못 읽은 빈 목록으로 기록을 지운다)');
+  // 폴러: 끝난 정규 주기만 기록(이벤트 읽기 갈래는 기록하지 않는다)
+  const pl = read('idrac/poller.js');
+  const reg = pl.indexOf("withJob('idrac.poll', ");
+  assert.ok(reg > 0 && pl.indexOf('noteIdracPollCycle(lastRun)', reg) > reg && pl.indexOf('noteIdracPollCycle(lastRun)', reg) < pl.indexOf('} finally {', reg), '정규 주기가 끝난 뒤 기록');
+  assert.equal((pl.match(/noteIdracPollCycle\(/g) || []).length, 1, '이벤트 읽기(idrac.poll.event)는 기록하지 않는다');
+});
+
+test('⑧ 연결부 — 등록부를 못 읽으면(읽기 오류 — 폴더) 그 부분은 모름 · 수는 —', async () => {
   // ⚠ 마지막에 둔다 — 등록부 읽기 오류 뒤에는 다시 읽기 간격(30초) 동안 디스크를 보지 않아 뒤 시험이 빈 등록부를 받는다.
-  await store.refresh({ force: true });
   const pr = () => H.getServiceCheck({ isAdmin: true }).checks.find((c) => c.key === 'power');
+  await store.refresh({ force: true });
   assert.equal(pr().status, 'off', '전제: 등록부가 없으면 꺼짐');
   fs.mkdirSync(REG);
   try {
+    await store.refresh({ force: true });
     const r = pr();
     assert.equal(r.status, 'unknown', r.detail);
     assert.match(r.detail, /^물리 실측 —\(iDRAC — · OME — · 원격 0\) · iDRAC 등록부를 읽지 못해 iDRAC · OME 를 모릅니다 · 폴 대상 iDRAC — · OME 연결 — · /, r.detail);
   } finally { fs.rmSync(REG, { recursive: true, force: true }); }
   fs.mkdirSync(COLS);
   try {
+    await store.refresh({ force: true });
     const r = pr();
     assert.equal(r.status, 'unknown', r.detail); assert.match(r.detail, /수집 서버 등록부를 읽지 못해 원격 수집기를 모릅니다 · .*전력 원격 수집기 —/);
   } finally { fs.rmSync(COLS, { recursive: true, force: true }); }
-});
-
-test('⑤ 소스 스윕 — 관제 콘솔 수로 판정하지 않는다 · 폴 대상 · pull 대상 판정은 하나', () => {
-  const read = (f) => stripComments(fs.readFileSync(path.join(SRC, f), 'utf8'));
-  const src = read('health/services.js');
-  const a = src.indexOf('export function powerServiceRow');
-  const body = src.slice(a, src.indexOf('\nfunction ', a + 10));
-  assert.ok(a > 0 && body.length > 500, 'powerServiceRow 를 찾았다');
-  assert.doesNotMatch(body, /powerReporting|\.servers\b|rollups/, '관제 콘솔 수로 판정하지 않는다');
-  assert.match(body, /\.physical\b/, 'measuredPower.physical 로 판정한다');
-  assert.doesNotMatch(src, /\br\s*\.\s*powerReporting\b/, '옛 꼴(r = rollups || {} → r.powerReporting)');
-  assert.match(src, /isIdracPollTarget/); assert.match(src, /isPullTarget/);
-  assert.doesNotMatch(src, /allCollectorStatus\(\)[^\n]*powerServiceRow|powerServiceRow\([^)]*allCollectorStatus/, '상태 맵 전체(비활성 · 데모 잔존 포함)를 넘기지 않는다');
-  // 폴러 · puller 는 같은 판정 함수를 쓴다(복제 금지 — 서비스 점검과 어긋나면 R1 · R4 가 되살아난다)
-  assert.doesNotMatch(read('idrac/poller.js'), /s\.username\s*&&\s*s\.password/, 'iDRAC 폴 대상 판정을 인라인으로 다시 쓰지 않는다');
-  const pull = read('collector/puller.js');
-  assert.doesNotMatch(pull, /enabled\s*!==\s*false\s*&&\s*\w+\.url\s*&&/, 'pull 대상 판정을 인라인으로 다시 쓰지 않는다');
-  assert.ok((pull.match(/isPullTarget\(/g) || []).length >= 3, '정의 + 주기 pull + 즉시 당김');
 });
