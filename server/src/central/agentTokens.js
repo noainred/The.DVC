@@ -28,12 +28,14 @@ import { makeLoadError, summarizeRegistryError } from '../util/registryCore.js';
 import { makeJsonFileReader, READ_RETRY_MS } from '../util/jsonFileLoad.js'; // 87회차 ⓐ: 읽기 오류 ≠ 손상(공용 읽기 판정)
 import { isMockMode } from '../mock/demo/flags.js';
 import { isSeededDemoEdge } from '../mock/demo/edge.js';   // v3.76.0(재반증 N2): 정리는 시드가 쓴 정확한 엣지 이름만
+import { claimedNamesOfFile, normAgentName } from './agentClaims.js';   // v3.76.0(재반증 5차): 인증한 시드 이름(회전 · 회수에도 남는다)
 
 const FILE = path.join(config.configDir, 'central-agent-tokens.json');
 const sha256 = (s) => crypto.createHash('sha256').update(String(s), 'utf8').digest();
 const norm = (a) => String(a || '').trim().toLowerCase();
 
 let cache = null; // [{ agent, hash(hex), createdAt, lastUsedAt, note }]
+let claimedSet = null; // v3.76.0: 실제 엣지가 개별 토큰으로 인증한 적이 있는 시드 이름(소문자) — 파일의 `claimed` 칸(agentClaims.js)
 
 /**
  * v2.771(점검 R6-F4-2): 토큰 파일을 **읽지 못했다**는 사실. 예전에는 손상/읽기 오류면 rename 뒤 cache=[] 를 프로세스 수명 동안 고정해
@@ -49,7 +51,10 @@ const loadErr = makeLoadError({ label: '엣지 개별 토큰', file: FILE });   
  *   이제 읽기 오류는 원본을 두고(옮기지 않는다) · 결과를 캐시로 믿지 않으며(READ_RETRY_MS 간격으로 다시 읽어 읽히면 재시작 없이 풀린다) ·
  *   발급 · 회수 · 사용 시각 저장을 거절한다(원자적 rename 이 보존본도 없이 원본을 덮는다). 손상(parse 실패)은 예전과 같다(보존 → 503 → 발급으로 풀림).
  */
-const parseTokens = (text) => { const parsed = JSON.parse(text); return Array.isArray(parsed?.tokens) ? parsed.tokens.filter((t) => t && t.agent && t.hash) : []; };
+const parseTokens = (text) => {
+  const parsed = JSON.parse(text);
+  return { tokens: Array.isArray(parsed?.tokens) ? parsed.tokens.filter((t) => t && t.agent && t.hash) : [], claimed: claimedNamesOfFile(parsed, isSeededDemoEdge) };
+};
 let reader = null; let readerFile = '';
 let readPending = false;   // 마지막 읽기가 읽기 오류였다 — 캐시(빈 목록)를 믿지 않는다
 function readTokens() {
@@ -65,6 +70,7 @@ function load() {
   if (!exists && !readPending) {
     // 표지가 선 채 파일이 없으면(보존본으로 옮겨진 뒤) 빈 목록 그대로 — 매 요청 existsSync 1회뿐이다.
     if (!cache) { loadErr.checkCorruptOnly(FILE); cache = []; }
+    if (!claimedSet) claimedSet = new Set();
     return cache;
   }
   const r = readTokens();
@@ -77,13 +83,14 @@ function load() {
     return cache;
   }
   if (readPending) { readPending = false; loadErr.clear(); }
-  if (r.kind === 'ok') { cache = r.value; loadErr.clear(); return cache; }
-  if (r.kind === 'missing') { if (!cache) cache = []; loadErr.checkCorruptOnly(FILE); return cache; }
+  if (r.kind === 'ok') { cache = r.value.tokens; claimedSet = r.value.claimed; loadErr.clear(); return cache; }
+  if (r.kind === 'missing') { if (!cache) cache = []; if (!claimedSet) claimedSet = new Set(); loadErr.checkCorruptOnly(FILE); return cache; }
   // 손상 파일을 조용히 빈 값으로 덮어쓰면 전 엣지 토큰이 유실된다 → 보존(reader 가 preserveCorrupt 로 옮겼다) 후 경고.
   // v2.744(최종 수정분 검토 RV2744F-LOAD-01): 사유는 요약(safeLoadText) — V8 JSON.parse 오류 원문은 파일 조각을 싣는다(콘솔 → /admin/logs·엣지 로그).
   console.error(`[central-token] central-agent-tokens.json 파싱 실패(${safeLoadText(r.error) || '사유 미상'}) — 손상본을 .corrupt로 보존했습니다. 개별 토큰 인증은 보존본을 되돌리거나 토큰을 다시 발급할 때까지 503 으로 답합니다.`);
   loadErr.set(r.error);
   cache = [];
+  if (!claimedSet) claimedSet = new Set();   // 이 프로세스가 이미 읽은 '인증한 이름' 은 남긴다(손상본에 있던 것 — 다음 저장이 다시 쓴다)
   return cache;
 }
 
@@ -99,7 +106,8 @@ function save() {
   if (readPending) throw Object.assign(new Error(writeRefusal() || '엣지 개별 토큰 파일을 읽지 못한 상태라 저장하지 않았습니다.'), { code: 'registry-unreadable', readError: true });
   // v2.771(R6-F4-2): 다시 읽지 않고 메모리 목록(cache — 발급·회수·touch 가 고친 것)을 쓴다. 표지가 선 동안 load() 는 파일을 다시 읽으므로
   //   보존 rename 이 실패해 손상 파일이 남아 있으면 방금 발급한 항목이 빈 목록으로 덮였다.
-  atomicWriteFileSync(FILE, JSON.stringify({ tokens: cache || load() }, null, 2), { mode: 0o600 });
+  const tokens = cache || load();
+  atomicWriteFileSync(FILE, JSON.stringify({ tokens, claimed: [...(claimedSet || [])].sort() }, null, 2), { mode: 0o600 });   // v3.76.0: claimed — agentClaims.js
   loadErr.clear(); // v2.771(R6-F4-2): 관리자 발급/회수 저장이 성공하면 그 목록이 진실이다(touch 는 해석된 항목이 있을 때만 — 읽지 못한 동안엔 없다)
 }
 
@@ -245,18 +253,34 @@ export function purgeDemoAgentTokens() {
 }
 
 /**
- * v3.76.0(재반증 3차 C3): **사람이 개별 토큰을 발급해 실제 엣지가 그 토큰으로 인증한 이름**(데모 표지 없음 ∧ lastUsedAt 있음 — 소문자).
+ * v3.76.0(재반증 3차 C3 · 5차 재설계): **실제 엣지가 개별 토큰으로 인증한 적이 있는 시드 이름**(소문자 — 토큰 파일 `claimed`, central/agentClaims.js).
  *   데모 엣지와 같은 이름이어도 실제 엣지가 보고를 시작했으면 그 이름의 자료는 사람 것이 섞였다 — 데모 정리(IP 스캔 자료)와 '스캔 보고 끊김' 제외가 이 목록을 본다.
- *   재반증 4차 S2: 발급만 하고 아직 인증한 적 없는 토큰은 넣지 않는다 — mock 동안 시드 이름으로 다시 발급하면 그 엣지의 데모 자료가 남고 없는 엣지에 '보고 끊김'
- *   알림이 실제 채널로 나갔다(재현). 인증한 적 없으면 그 이름으로 들어온 실제 보고가 없다(사용 시각은 실제 인증만 올린다 — touch · 데모 항목은 touchDemoAgentTokens).
- *   읽기 오류 · 손상 중이면 null(모름).
+ *   central 게이트가 **이름 바인딩 검사를 통과한 요청**에서만 더하고(noteAgentClaim), 토큰을 회전 · 회수해도 남는다(4차 S2 의 lastUsedAt 판정은 회전이 비웠고
+ *   바인딩 전에 찍혔다). 발급만 하고 아무도 인증하지 않은 토큰은 넣지 않는다(mock 동안 시드 이름으로 다시 발급한 경우 — 4차 S2). 읽기 오류 · 손상 중이면 null(모름).
  * @returns {Set<string>|null}
  */
 export function humanClaimedAgentNames() {
-  const list = load();
-  if (loadErr.get() || readPending) return null;
-  const used = (e) => Number.isFinite(Number(e.lastUsedAt)) && Number(e.lastUsedAt) > 0;
-  return new Set(list.filter((e) => e && e.demo !== true && used(e)).map((e) => String(e.agent ?? '').trim().toLowerCase()).filter(Boolean));
+  load();
+  if (loadErr.get() || readPending || !claimedSet) return null;
+  return new Set(claimedSet);
+}
+/**
+ * v3.76.0: central 게이트가 개별 토큰 요청의 **이름 바인딩 검사를 통과한 뒤** 부른다 — 시드 이름이면 '인증한 이름' 에 더하고 저장한다(이름마다 한 번 · 저장 실패는 60초 뒤 다시).
+ *   시드 이름이 아니면 아무것도 하지 않는다(목록은 시드 이름 다섯 개를 넘지 않는다). 읽기 오류 · 손상 중에는 하지 않는다(인증도 되지 않는다).
+ * @returns {boolean} 새로 적었는가
+ */
+const CLAIM_RETRY_MS = 60_000;
+const _claimTried = new Map();
+export function noteAgentClaim(agent, now = Date.now()) {
+  if (!isSeededDemoEdge(agent)) return false;
+  load();
+  if (loadErr.get() || readPending || !claimedSet) return false;
+  const k = normAgentName(agent);
+  if (claimedSet.has(k)) return false;
+  if (now - (_claimTried.get(k) || 0) < CLAIM_RETRY_MS) return false;
+  _claimTried.set(k, now);
+  claimedSet.add(k);
+  try { save(); return true; } catch { claimedSet.delete(k); return false; }
 }
 /**
  * 데모 정리가 지울 엣지인가 — 시드가 쓴 이름(mock/demo/edge.js isSeededDemoEdge)이고 사람이 개별 토큰으로 가져가지 않았다. 토큰 목록을 못 읽으면 null(모름 — 정리는 건너뛴다).
@@ -286,4 +310,4 @@ export function resolveAgentByToken(token) {
 }
 
 /** 테스트용 — 캐시를 비워 파일을 다시 읽게 한다. */
-export function _resetAgentTokenCache() { cache = null; loadErr.clear(); readPending = false; reader = null; }
+export function _resetAgentTokenCache() { cache = null; claimedSet = null; _claimTried.clear(); loadErr.clear(); readPending = false; reader = null; }

@@ -79,7 +79,7 @@ export async function backfillSnapHistDemo(deps, { now = Date.now(), days = SNAP
     for (let k = days; k >= 1; k--) {
       const t = new Date(base.getFullYear(), base.getMonth(), base.getDate() - k, deps.recordHour(), 7).getTime();
       const rec = deps.dayRecord(snapAt(snap, t, now), { now: t, hygiene: deps.hygiene });
-      const r = await deps.commitDay(rec);
+      const r = await deps.commitDay({ ...rec, demo: true });   // v3.76.0: 데모 표지(db.commitDay) — live 로 바꾸면 정리가 이것만 걷는다
       if (r?.ok) ok += 1; else fail += 1;
       await yieldNow();
     }

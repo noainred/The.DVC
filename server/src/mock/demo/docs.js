@@ -247,6 +247,8 @@ async function defaultDeps() {
 /**
  * v3.76.0 정리(live — mock/demo/purge.js 가 부른다): 저장소마다 **모든 레코드가 넣은 샘플(기록의 id)이고 사람 칸이 모두 데모 이름**일 때만 비운다.
  * 섞였으면 남기고(`kept`) 기록도 그대로 둔다(남은 샘플 이슈의 알림 억제가 기록을 본다). 기록을 못 읽으면 아무것도 하지 않는다.
+ * 재반증 5차 R2: 저장소를 **못 읽음 · 예외 · 기록을 비우지 못함은 '남김' 이 아니라 오류**(`error`)다 — 예전엔 `kept` 에 섞여 감사에 '사람 손이 닿아 남김' 으로 적혔다
+ *   (정리는 다음 기동에 다시 본다 — mock/demo/purge.js). `kept` 는 사람 문서와 섞인 저장소(mixed)뿐이다.
  * @param deps 시험용 주입 { issues(pred), wiki(pagePred, spacePred), board(pred) } — 각각 store 의 purge*IfAll
  */
 export async function purgeDocsDemo({ deps = null, now = Date.now() } = {}) {
@@ -256,10 +258,11 @@ export async function purgeDocsDemo({ deps = null, now = Date.now() } = {}) {
   const d = deps || await purgeDeps();
   const seed = (list, rec) => Boolean(rec && list.includes(rec.id)) && !touchedByHuman(rec);
   const out = { issues: 0, pages: 0, posts: 0, spaces: 0, kept: [] };
+  const errors = [];
   const run = (k, label, fn, field) => {
     if (!reg[k].ids.length) return;
     let r;
-    try { r = fn(); } catch (e) { r = { kept: `error: ${String(e?.message || e).slice(0, 80)}` }; }
+    try { r = fn(); } catch (e) { r = { error: String(e?.message || e).slice(0, 80) }; }
     const empty = { ids: [], ...(k === 'issues' ? { keys: [] } : {}), ...(k === 'wiki' ? { spaces: [] } : {}) };
     if (Number.isFinite(r?.removed)) {
       out[field] = r.removed;
@@ -269,13 +272,15 @@ export async function purgeDocsDemo({ deps = null, now = Date.now() } = {}) {
       //   (다음부터 보지 않는다 · purgedAt 을 적지 않으므로 다시 mock 이 돼도 넣지 않는다 — 사람 문서가 있는 저장소다).
       //   재반증 4차 W1: 위키는 그때 사람 손이 닿지 않은 샘플 스페이스 설정도 걷는다(store 가 센 수 — 지운 것으로 센다).
       if (Number.isFinite(r.spacesRemoved)) out.spaces = r.spacesRemoved;
-      try { writeDocsSeed(k, empty); } catch { out.kept.push(`${label}(기록을 비우지 못함)`); }
-    } else out.kept.push(`${label}(${r?.kept || '모름'})`);
+      try { writeDocsSeed(k, empty); } catch { errors.push(`${label}(기록을 비우지 못함)`); }
+    } else if (r?.kept === 'mixed') out.kept.push(`${label}(mixed)`);
+    else errors.push(`${label}(${r?.error ? `error: ${r.error}` : r?.kept || '모름'})`);   // read-error · 예외 · 모르는 답 — 끝내지 못했다
   };
   const recordedIn = (list) => (x) => Boolean(x && list.includes(x.id));
   run('issues', '이슈', () => d.issues((x) => seed(reg.issues.ids, x), { recorded: recordedIn(reg.issues.ids) }), 'issues');
   run('wiki', '위키', () => d.wiki((p) => seed(reg.wiki.ids, p), (id, sp) => reg.wiki.spaces.includes(id) && !touchedByHuman(sp), { recorded: recordedIn(reg.wiki.ids) }), 'pages');
   run('board', '게시판', () => d.board((x) => seed(reg.board.ids, x), { recorded: recordedIn(reg.board.ids) }), 'posts');
+  if (errors.length) out.error = errors.join(' · ');
   return out;
 }
 async function purgeDeps() {

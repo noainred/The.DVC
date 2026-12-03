@@ -98,7 +98,6 @@ const MERGE = {
   'daily-report.json': '일일 보고 — lastRunTs 는 지금 것',
   'idrac-scan-ranges.json': 'iDRAC 대역 — lastRun 은 지금 것',
   // v3.76.0(재반증 4차 S1 — 재현): 데모 정리 상태는 복원하면 '다시 정리 필요' 로 — 옛 live 백업의 '끝냄' 이 새 설치의 데모(번들에 없는 스캔 결과 · SQLite)를 영영 남겼다
-  'demo-purge-state.json': '데모 정리 상태 — 복원하면 다음 live 에서 한 번 다시 정리(끝냄을 따라 들이지 않는다)',
 };
 /** ⓑ 제외 — 복원하지 않는다(RESTORE_EXCLUDE) · 백업에 담지도 않는다(DATA_FILE_NAMES). */
 const EXCLUDE = ['session-state.json', 'upgrade-signature-override.json', 'bareos-dr-runs.json', 'ssh-access-state.json', 'emergency-stop.json', 'security-session.trusted.json',
@@ -248,7 +247,9 @@ test('분류표 ↔ 코드 — 제외 · 지금 것 유지 · 합침이 실제 �
 test('기동 순서 — 적용 모듈이 새로 싣는 두 판정 모듈도 config 를 싣지 않는 leaf 다', () => {
   const importsOf = (rel) => [...fs.readFileSync(path.join(SRC, rel), 'utf8').matchAll(/^import\s[^;]*?from\s+'([^']+)'|^import\s+'([^']+)'/gm)].map((x) => x[1] || x[2]);
   assert.deepEqual(importsOf('backup/stagedRestore.js').filter((s) => !s.startsWith('node:')),
-    ['../util/atomicWrite.js', '../bmusage/onboard/keyBundle.js', '../rma/signing.js', '../bareos/groupRetention.js', '../cvp/cfgbak/restoreRule.js', '../cvp/flow/restoreRule.js']);
+    ['../util/atomicWrite.js', '../bmusage/onboard/keyBundle.js', '../rma/signing.js', '../bareos/groupRetention.js', '../cvp/cfgbak/restoreRule.js', '../cvp/flow/restoreRule.js', '../central/agentClaims.js']);
+  // v3.76.0: 엣지 토큰 병합의 '인증한 이름' 판정 — 아무것도 싣지 않는다(시드 이름 판정은 부르는 쪽이 넘긴다)
+  assert.deepEqual(importsOf('central/agentClaims.js'), []);
   // v3.60: CVP 설정 백업 가림 낱말 맞춤 — restoreRule → core(순수 · node: 만)
   assert.deepEqual(importsOf('cvp/cfgbak/restoreRule.js'), ['./core.js']);
   assert.deepEqual(importsOf('cvp/cfgbak/core.js').filter((s) => !s.startsWith('node:')), []);

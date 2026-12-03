@@ -94,9 +94,14 @@ export function vcDayRecord(snap, vcId, { now, hygiene, unread }) {
   return { vcenterId: vcId, status: sum.countUnknown ? 'partial' : 'ok', rows, items, vmIds, knownVms, sum };
 }
 
-/** 등록된 vCenter 전부의 하루치(only 를 주면 그 vCenter 만). */
+/**
+ * 등록된 vCenter 전부의 하루치(only 를 주면 그 vCenter 만).
+ * v3.76.0: 목 인벤토리(`snap.source === 'mock'` — mock/generator.js)면 vCenter 마다 `demo: true` — db.commitDay 가 데모 표지를 단다(live 로 바꾼 직후
+ *   새 수집이 끝나기 전의 목 스냅샷을 기록해도 표지가 붙는다 — 지금 데이터 소스가 아니라 **기록한 인벤토리**로 가른다).
+ */
 export function dayRecord(snap, { now = Date.now(), hygiene = null, only = null } = {}) {
   const unread = unreadVcenterReasons(snap);
+  const demo = snap?.source === 'mock';
   const ids = (snap?.vcenters || []).filter((vc) => vc && vc.id != null).map((vc) => String(vc.id)).filter((id) => !only || only.has(id));
-  return { day: dayKeyOf(now), ts: now, perVc: ids.map((id) => vcDayRecord(snap, id, { now, hygiene, unread })) };
+  return { day: dayKeyOf(now), ts: now, perVc: ids.map((id) => ({ ...vcDayRecord(snap, id, { now, hygiene, unread }), ...(demo ? { demo: true } : {}) })) };
 }

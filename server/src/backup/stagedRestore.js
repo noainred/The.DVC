@@ -38,6 +38,7 @@ import { scheduleSignRequired } from '../rma/signing.js';           // 서명이
 import { keepOtpReasons } from '../bareos/groupRetention.js';      // 보관 개수 저장이 본인 OTP 를 받는 저장인가(지워질 범위가 넓어지는가)
 import { reconcileCfgSettingsText } from '../cvp/cfgbak/restoreRule.js';   // v3.60 CVP 설정 백업 — 가림 낱말은 줄이지 않는다
 import { reconcileFlowSettingsText } from '../cvp/flow/restoreRule.js';     // v3.62 CVP 흐름 — 허용 송신원은 복원으로 넓히지 않는다
+import { claimedNamesOfFile } from '../central/agentClaims.js';                  // v3.76.0 인증한 시드 이름 — 두 판의 합
 
 const SERVER_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 /** config.js 의 configDir 과 같은 식(테스트가 대조한다) — config.js 를 import 하지 않으려고 따로 둔다. */
@@ -124,8 +125,6 @@ export const AUTH_STOPS_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,80}-auth-stops\.json$/
  *   백업 판본의 옛 `last*` 를 그대로 쓰면 재시작 직후 '아직 안 돌았다' 로 보고 다시 돌린다(게스트 조사 = 도메인 계정으로 게스트 재로그인 · OS 스캔 = 전 VM 재스캔 ·
  *   일일 보고 = 같은 날 다시 발송 · 연속 캡처 · iDRAC 대역). 정의(설정)는 백업 것, 실행 필드(`last*` · useCount — service.js RUN_FIELD_RE 와 같은 규칙)는 지금 것.
  */
-/** v3.76.0(재반증 4차 S1): 복원한 데모 정리 상태 — 끝낸 정리 없음(= 다음 live 에서 한 번 정리). 형식은 mock/demo/purge.js 와 같다(시험 대조 · 이 모듈은 그 모듈을 싣지 않는다). */
-export const DEMO_PURGE_STATE_AFTER_RESTORE = '{"v":2,"gen":0,"purgedGen":null}';
 export const RESTORE_RUN_FIELDS_CURRENT = new Set(['capture-monitors.json', 'os-scan.json', 'guest-scans.json', 'daily-report.json', 'idrac-scan-ranges.json']);
 /** 예약 파일 읽기 상한 — 번들 해제 상한(64MB)의 JSON 이스케이프 팽창까지 감안한 여유. 넘으면 적용하지 않는다. */
 export const STAGED_MAX_BYTES = 512 * 1024 * 1024;
@@ -167,7 +166,11 @@ export function reconcileUsersText(backupText, currentText) {
 }
 
 const agentKey = (a) => String(a ?? '').trim().toLowerCase();
-/** central-agent-tokens.json — 현재 파일 우선 병합. @returns {{ text:string, revived:string[], currentUnreadable:boolean }} */
+/**
+ * central-agent-tokens.json — 현재 파일 우선 병합. @returns {{ text:string, revived:string[], currentUnreadable:boolean }}
+ * v3.76.0(재반증 5차): '인증한 시드 이름'(`claimed` — central/agentClaims.js)은 **두 판의 합**이다 — 어느 판에서든 실제 엣지가 그 이름으로 인증했으면 그 이름의 자료에
+ *   사람 것이 섞였다(데모 정리가 지우지 않는다). 예전처럼 `{ ...b }` 로 백업 판 칸만 두면 백업 뒤에 인증한 이름이 빠졌다. 칸이 없는 옛 판은 그 판의 증거(lastUsedAt)로 읽는다.
+ */
 export function reconcileAgentTokensText(backupText, currentText) {
   const b = parseJson(backupText);
   if (!b || !Array.isArray(b.tokens)) return { text: String(backupText), revived: [], currentUnreadable: false };
@@ -182,7 +185,8 @@ export function reconcileAgentTokensText(backupText, currentText) {
     if (have.has(k)) continue; // 같은 엣지는 현재 항목(재발급한 새 토큰)이 이긴다
     have.add(k); tokens.push(t); revived.push(String(t.agent).slice(0, 64));
   }
-  return { text: JSON.stringify({ ...b, tokens }, null, 2), revived, currentUnreadable: curList === null };
+  const claimed = [...new Set([...claimedNamesOfFile(b), ...claimedNamesOfFile(cur)])].sort();
+  return { text: JSON.stringify({ ...b, tokens, claimed }, null, 2), revived, currentUnreadable: curList === null };
 }
 
 /**
@@ -806,15 +810,6 @@ export function reconcileForApply(name, content, configDir) {
     ].filter(Boolean).join(' · ');
     return { content: r.text, info: { cvpFlowSourcesDropped: r.droppedSources, cvpFlowReceiveHeld: r.heldReceive },
       warning: { file: name, reason: `${why} — 송신원 더하기 · 수신 켜기 · 포트 · 받을 주소 바꾸기는 소유자 등급 + 본인 OTP 라 복원으로 넓히지 않습니다(필요하면 CVP 설정 › 흐름 분석에서 OTP 로 바꾸세요).` } };
-  }
-  if (name === 'demo-purge-state.json') {
-    // v3.76.0(재반증 4차 S1 — 재현): 데모 정리 상태(mock/demo/purge.js)는 **복원하면 '다시 정리 필요' 로 적용**한다. 이 파일의 '끝냄' 은 이 서버의 저장소가
-    //   정리됐다는 뜻인데 복원은 저장소 일부(설정 폴더 JSON)만 백업 판본으로 바꾸고 스캔 결과 · 이력(DATA_FILE_NAMES) · 정기 보고 · 스냅샷 이력 SQLite 는 번들에 없다 —
-    //   옛 live 서버의 백업을 새로 설치한(mock 으로 뜬) 서버에 복원하면 '끝냄' 이 따라와 새 서버의 데모 스캔 결과 · 회차 · 이력이 실서비스에 영영 남았다.
-    //   거꾸로 mock 때 만든 백업을 되살리면 데모가 돌아온다. 어느 쪽이든 한 번 더 정리하면 맞다(정리는 데모 표지가 있는 것만 지운다).
-    //   지금 파일 읽기 오류면 이 파일만 적용하지 않는다(그때 정리는 어차피 돈다 — 못 읽은 상태는 '필요'). 형식은 purge.js readPurgeState 와 같다(시험이 대조).
-    readCurrentOrThrow(configDir, name, '데모 정리 상태');
-    return { content: DEMO_PURGE_STATE_AFTER_RESTORE };
   }
   if (name === 'bareos-rehearsal.json') {   // 120회차(114 OPEN — 재현)
     const r = reconcileRehearsalText(content, readCurrentOrThrow(configDir, name, 'Bareos 복원 검증 정책'));

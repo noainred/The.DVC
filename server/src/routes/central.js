@@ -40,7 +40,7 @@ import { fileMissing } from '../util/fileMissing.js';   // 134회차: '정말 �
 import { instanceId } from '../instanceId.js';
 import { getAssignment, setResult, listAssignments as listScanAssignments, assignmentsLoadError } from '../central/assignments.js'; // v2.727(D-01): 손상 판정
 import { tokenMatches } from '../util/secureCompare.js';
-import { resolveAgentByToken, hasAnyAgentToken, listAgentTokens, agentTokensLoadError } from '../central/agentTokens.js';
+import { resolveAgentByToken, hasAnyAgentToken, listAgentTokens, agentTokensLoadError, noteAgentClaim } from '../central/agentTokens.js';
 import { setInventory, getInventory, listInventory } from '../central/inventory.js';
 import { noteAgentIdentity, noteVcenterOwner } from '../central/agentIdentity.js';
 import { isMockVcenter } from '../mock/generator.js';
@@ -270,7 +270,9 @@ export function getCentralAuthStats() {
  */
 /**
  * v2.538: export 한다 — index.js 의 BIG_JSON 게이트가 **본문을 파싱하기 전에** 이 함수로 토큰을 본다.
- * 순수(부작용 없음): 토큰 파일 캐시 조회 + 상수시간 비교뿐. sharedStats 갱신은 아래 use() 가 한다.
+ * 토큰 파일 캐시 조회 + 상수시간 비교. sharedStats 갱신은 아래 use() 가 한다. ⚠ 정정(v3.76.0 재반증 5차 — 예전 주석은 '순수(부작용 없음)'):
+ *   개별 토큰이 맞으면 resolveAgentByToken 이 사용 시각(lastUsedAt)을 60초 스로틀로 **파일에 적는다** — 이름 바인딩 검사 전이라 403 으로 끝날 요청도 적힌다.
+ *   '실제로 받아들인 요청' 이 필요한 판정은 lastUsedAt 을 보지 말 것(데모 정리의 '인증한 시드 이름' 은 아래 미들웨어가 바인딩 통과 뒤 noteAgentClaim 으로 적는다).
  */
 export function resolveCentralAuth(req) {
   const t = req.get('X-Central-Token') || (req.get('Authorization') || '').replace(/^Bearer\s+/i, '');
@@ -371,6 +373,8 @@ centralRouter.use((req, res, next) => {
         return res.status(403).json({ ok: false, reason: `이 토큰은 '${auth.agent}' 전용입니다(요청: '${String(claim).slice(0, 80)}').` });
       }
     }
+    // v3.76.0(재반증 5차): 바인딩을 통과한 개별 토큰 요청 — 시드 이름(데모 엣지 이름)이면 '실제 엣지가 인증한 이름' 으로 적는다(데모 정리 · 보고 끊김 제외가 본다).
+    try { noteAgentClaim(auth.agent); } catch { /* 기록 실패는 요청을 막지 않는다 */ }
   }
   if (auth.mode === 'shared') {
     sharedStats.uses++; sharedStats.lastAt = Date.now();
