@@ -615,11 +615,25 @@ export function holdStaleAfter(e) {
 }
 /**
  * 받지 않은 거절이지만 우리가 본 목록의 **표지**가 옛것일 수 있는가(재반증 r3770k K3) — 잠그지도 창을 닫지도 않고 목록만 다시 받는다:
- *   503 holdsUnreadable(보류 파일을 못 읽음 — 다시 받으면 목록이 ‘못 읽음’ 표지와 잠금을 보인다) · 403(쓰기 범위 · 역할이 바뀌었을 수 있다 — 다시 받으면 줄의 쓰기 표지가 맞춰진다).
+ *   503 holdsUnreadable(보류 파일을 못 읽음 — 다시 받으면 목록이 ‘못 읽음’ 표지를 보인다) · 403(쓰기 범위 · 역할이 바뀌었을 수 있다 — 다시 받으면 줄의 쓰기 표지가 맞춰진다).
+ *   다시 받은 표지는 줄의 단추와 **열린 창**을 함께 잠근다(holdBlockText — 재반증 r3770l L1: 줄만 잠그면 창의 ‘보류’ 가 같은 거절을 되풀이했다).
  *   429 · 413 · 400 은 넣지 않는다(목록과 무관 — 429 에 요청을 더 보내지 않게).
  */
 export function holdRefreshAfter(e) {
   return e?.holdOutcome === 'refused' && (e.status === 403 || e.status === 503);
+}
+/**
+ * 지금 받은 목록으로는 이 보류를 바꿀 수 없는 이유('' = 바꿀 수 있음) — 재반증 r3770l L1 · L1c.
+ *   보류 파일을 못 읽음(holds.unreadable — 서버가 503 으로 거절) · 쓰기 범위 밖(서버 writable:false — 403) · 이제 바꿀 수 없는 줄(관리자 아님 · 템플릿 · 예외 목록 · 보류가 아닌 줄).
+ *   진행 중 잠금(holdBusyText — 끝나면 풀린다)과 다르다: 다시 받은 목록이 바뀌어야 풀린다. 열린 창은 닫지 않고(적던 사유를 지킨다) 이 글로 잠근다.
+ *   VM 줄(‘지금 있는 것’) · 보류 탭 연장 창 · 줄 단추가 모두 이것 하나로 판정한다(판정 코어는 하나).
+ * @param {{ unreadable?: boolean, outOfScope?: boolean, off?: boolean }} s
+ */
+export function holdBlockText({ unreadable = false, outOfScope = false, off = false } = {}) {
+  if (unreadable) return '보류 목록 파일을 읽지 못해 지금은 보류를 바꿀 수 없습니다(서버가 다시 읽으면 풀립니다)';
+  if (outOfScope) return '쓰기 범위 밖이라 이 보류를 바꿀 수 없습니다';
+  if (off) return '지금 받은 목록으로는 이 보류를 바꿀 수 없습니다';
+  return '';
 }
 /**
  * 실패 결과 하나 — 글 · 확인 필요(unknown) · 다시 받기(stale) · 풀기였는가. VM 줄 창 · 보류 탭 연장 · 고른 것 풀기가 모두 이것으로 결과 표에 싣는다(판정 하나).

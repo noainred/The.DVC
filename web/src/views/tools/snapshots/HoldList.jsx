@@ -12,7 +12,7 @@ import { sendJsonStatus } from '../../../api.js';
 import { STable } from '../../../components/STable.jsx';
 import { useNarrowScreen } from '../../../components/useNarrowScreen.js';
 import { numOrNull } from '../../../numOrNull.js';
-import { HOLD_VIEWS, HOLD_STATE_CLS, holdMatch, holdSummary, holdStateText, holdLeftDays, holdSort, holdKeyOf, holdPlaceText, dateText, sameHoldForm, holdNoteLines, holdBusyText, HOLD_RESYNC_TEXT, holdResyncWaits, holdWrite, holdFailNote } from './snapText.js';
+import { HOLD_VIEWS, HOLD_STATE_CLS, holdMatch, holdSummary, holdStateText, holdLeftDays, holdSort, holdKeyOf, holdPlaceText, dateText, sameHoldForm, holdNoteLines, holdBusyText, HOLD_RESYNC_TEXT, holdResyncWaits, holdWrite, holdFailNote, holdBlockText } from './snapText.js';
 
 /**
  * 연장 창의 기본 기간(반증 r3350 D2): 창은 ‘오늘부터 N일’ 로 다시 건다 — 고정 30일이면 80일 남은 보류의 ‘연장’ 이 기간을 줄였다.
@@ -184,8 +184,11 @@ export default function HoldList({ rows, isAdmin, unreadable = false, daysMax = 
       {/* 연장 창은 표 밖(위)에 — 표 줄 사이에 끼우면 제목 정렬(STable — tbody 의 줄을 다시 배열)이 짝을 잃는다 */}
       {extRow && ExtendForm && (
         <div className="snp-hext" aria-label={`${extRow.vmName} 보류 연장`}>
-          <span><b>{extRow.vmName}</b> 연장 — 오늘부터 고른 기간 · 사유는 그대로 채워 둡니다</span>
-          <ExtendForm form={ext} setForm={setExt} held run={(key, task, meta) => onRun(key, task, { ...meta, name: extRow.vmName, where: extRow.vcName })} locked={locked && !ext.busy} lockText={holdBusyText(busy, ext.key)} onDone={(m) => { setExt(sameHoldForm(ext.key, null)); onChanged?.(m); }}
+          {/* r3770l L3: 0일(보류 풀기)을 고르면 제목도 풀기로 */}
+          <span><b>{extRow.vmName}</b> {Number(ext.days) === 0 ? '보류 풀기 — 다음 판정부터 사내 기준으로 다시 봅니다' : '연장 — 오늘부터 고른 기간 · 사유는 그대로 채워 둡니다'}</span>
+          {/* r3770l L1: 다시 받은 목록이 ‘못 읽음’ · ‘쓰기 범위 밖’ 이면 줄 단추와 함께 이 창도 잠근다(닫지 않는다 — 적던 사유) · 판정 snapText.holdBlockText */}
+          <ExtendForm form={ext} setForm={setExt} held run={(key, task, meta) => onRun(key, task, { ...meta, name: extRow.vmName, where: extRow.vcName })} locked={locked && !ext.busy} lockText={holdBusyText(busy, ext.key)}
+            blocked={holdBlockText({ unreadable, outOfScope: extRow.writable === false })} onDone={(m) => { setExt(sameHoldForm(ext.key, null)); onChanged?.(m); }}
             onFail={(e, o) => extFail(ext.key, extRow, e, o)} onClose={() => onNote(ext.key, null)} />
           {notes?.[ext.key] && <HoldNote text={notes[ext.key].text} label={`${extRow.vmName} 안내 지우기`} onClear={() => onNote(ext.key, null)} />}
         </div>

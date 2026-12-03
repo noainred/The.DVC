@@ -914,6 +914,103 @@ describe('재반증 r3770k — 풀기 진행 글 · 다른 응답을 성공으�
   });
 });
 
+describe('재반증 r3770l — 다시 받은 표지(못 읽음 · 쓰기 범위 밖)는 줄 단추와 함께 열린 창도 잠근다(닫지 않는다 — 적던 사유) · 0일 제목', () => {
+  const HTTP = (status, body, m = `/tools/snapshots/holds -> ${status}`) => Object.assign(new Error(m), { status, body });
+  const daysSel = (tree) => find(find(tree, (n) => n.type === HoldForm), (n) => n.props?.sort === false && typeof n.props.onChange === 'function');
+  const formOf = () => find(screen(), (n) => n.type === HoldForm);
+  const WHY503 = '보류 목록 파일을 읽지 못해 저장하지 않습니다 — 파일을 확인한 뒤 다시 시도하세요.';
+  const UNREAD = '보류 목록 파일을 읽지 못해 지금은 보류를 바꿀 수 없습니다(서버가 다시 읽으면 풀립니다)';
+  const SCOPE = '쓰기 범위 밖이라 이 보류를 바꿀 수 없습니다';
+  it('L1 연장 창 503 → 다시 받은 목록이 못 읽음이면 창은 열린 채(적던 사유) ‘보류’ 를 잠그고 이유를 보인다 — 같은 거절 · 다시 받기를 되풀이하지 않는다', async () => {
+    reset(); click(tabBtn('보류 ')); click(btn(screen(), '연장…'));
+    H.holdsBody = { ...HOLDS_BODY, unreadable: true };
+    const res = await saveVisible('보류', '연장 사유');
+    const n0 = holdsFetches();
+    res.j(HTTP(503, { ok: false, code: 'holdsUnreadable', reason: WHY503 })); await settle(); screen(); await settle();
+    expect(holdsFetches()).toBe(n0 + 1);
+    const f = formOf();
+    expect(f?.props.form).toMatchObject({ key: KC, busy: false, reason: '연장 사유' });   // 닫지 않는다
+    expect(f.props.blocked).toBe(UNREAD);
+    const save = btn(f, '보류');
+    expect(save.props.disabled).toBe(true);
+    expect(save.props.title).toBe(UNREAD);
+    expect(textOf(f)).toContain(`${UNREAD} — 적던 내용은 그대로 둡니다.`);
+    put.mockReset(); save.props.onClick(); await settle();   // 단추 밖 입구(Enter 등)로 불러도 보내지 않는다
+    expect(put).not.toHaveBeenCalled();
+    expect(btn(f, '닫기').props.disabled).toBeFalsy();                    // 닫기는 열려 있다
+  });
+  it('L1b 연장 창 403 → 다시 받은 줄이 쓰기 범위 밖이면 창의 ‘보류’ 도 잠근다(이유 글)', async () => {
+    reset(); click(tabBtn('보류 ')); click(btn(screen(), '연장…'));
+    H.holdsBody = { ...HOLDS_BODY, holds: HOLDS_BODY.holds.map((h) => ({ ...h, writable: false })) };
+    const res = await saveVisible('보류', '연장 사유');
+    res.j(HTTP(403, { ok: false, reason: '이 vCenter 는 쓰기 범위 밖입니다.' })); await settle(); screen(); await settle();
+    const f = formOf();
+    expect(f?.props.form).toMatchObject({ key: KC, busy: false, reason: '연장 사유' });
+    expect(btn(f, '보류').props.disabled).toBe(true);
+    expect(textOf(f)).toContain(SCOPE);
+  });
+  it('L1c VM 줄 창 503 → 보류 목록이 못 읽음이면 VM 줄의 ‘보류…’ 단추와 열린 창을 함께 잠그고 이유를 보인다(전에는 보류 탭만 읽었다)', async () => {
+    reset(); click(vmBtn('alpha')); click(vmHoldBtn());
+    H.holdsBody = { ...HOLDS_BODY, unreadable: true };
+    const res = await saveVisible('보류', '적던 사유');
+    res.j(HTTP(503, { ok: false, code: 'holdsUnreadable', reason: WHY503 })); await settle(); screen(); await settle();
+    const f = formOf();
+    expect(f?.props.form).toMatchObject({ key: KA, busy: false, reason: '적던 사유' });
+    expect(btn(f, '보류').props.disabled).toBe(true);
+    expect(textOf(f)).toContain(UNREAD);
+    expect(vmHoldBtn().props.disabled).toBe(true);
+    expect(vmHoldBtn().props.title).toBe(UNREAD);
+    expect(textOf(screen())).toContain(UNREAD);   // 줄의 보이는 글(창을 닫아도 남는다)
+    click(btn(f, '닫기'));
+    expect(forms(screen())).toEqual([]);
+    expect(find(screen(), (n) => n.type === 'span' && textOf(n) === UNREAD)).toBeTruthy();
+  });
+  it('L1c 들어올 때 받은 보류 목록이 못 읽음이면 VM 줄 ‘보류…’ 는 잠겨 있고 이유를 보인다(창을 열 수 없다)', async () => {
+    reset(); H.holdsBody = { ...HOLDS_BODY, unreadable: true };
+    H.slots = []; H.effects = []; screen(); await settle();   // 새로 마운트 — 들어올 때 받은 보류 목록이 못 읽음
+    click(vmBtn('alpha'));
+    expect(vmHoldBtn().props.disabled).toBe(true);
+    expect(textOf(screen())).toContain(UNREAD);
+  });
+  it('L1c VM 줄 창 403 → 다시 받은 스냅샷 목록이 쓰기 범위 밖(writable:false)이면 줄은 사유 글 · 열린 창은 잠긴 채 남는다', async () => {
+    reset(); click(vmBtn('alpha')); click(vmHoldBtn());
+    H.dataBody = snapshotToolView(INV, { writable: new Set(), hygiene: { snapAgeDays: 7, snapCount: 3, snapSizeGB: 100, exceptions: [] }, now: NOW });
+    const res = await saveVisible('보류', '적던 사유');
+    res.j(HTTP(403, { ok: false, reason: '이 vCenter 는 쓰기 범위 밖입니다.' })); await settle(); screen(); await settle();
+    expect(textOf(screen())).toContain('보류 — 쓰기 범위 밖이라 바꿀 수 없습니다');   // 줄(결정 3)
+    expect(vmHoldBtn()).toBeNull();
+    const f = formOf();
+    expect(f?.props.form).toMatchObject({ key: KA, busy: false, reason: '적던 사유' });
+    expect(btn(f, '보류').props.disabled).toBe(true);
+    expect(textOf(f)).toContain(SCOPE);
+  });
+  it('L1c VM 줄 창 403 → 다시 받은 목록에서 그 VM 이 예외 목록에 들었으면(보류 단추 없음) 열린 창도 잠근다', async () => {
+    reset(); click(vmBtn('alpha')); click(vmHoldBtn());
+    H.dataBody = snapshotToolView(INV, { hygiene: { snapAgeDays: 7, snapCount: 3, snapSizeGB: 100, exceptions: ['alpha'] }, now: NOW });
+    const res = await saveVisible('보류', '적던 사유');
+    res.j(HTTP(403, { ok: false, reason: '권한이 없습니다' })); await settle(); screen(); await settle();
+    expect(vmHoldBtn()).toBeNull();
+    const f = formOf();
+    expect(f?.props.form).toMatchObject({ key: KA, busy: false, reason: '적던 사유' });
+    expect(btn(f, '보류').props.disabled).toBe(true);
+    expect(textOf(f)).toContain('지금 받은 목록으로는 이 보류를 바꿀 수 없습니다');
+  });
+  it('L3 연장 창에서 0일(보류 풀기)을 고르면 제목도 ‘보류 풀기’', async () => {
+    reset(); click(tabBtn('보류 ')); click(btn(screen(), '연장…'));
+    const box = () => find(screen(), (n) => n.props?.className === 'snp-hext');
+    expect(textOf(box())).toContain('gamma 연장 — 오늘부터 고른 기간');
+    daysSel(screen()).props.onChange({ target: { value: '0' } });
+    expect(textOf(box())).toContain('gamma 보류 풀기 — 다음 판정부터 사내 기준으로 다시 봅니다');
+    expect(textOf(box())).not.toContain('연장 —');
+  });
+  it('holdBlockText — 못 읽음 > 쓰기 범위 밖 > 바꿀 수 없는 줄 · 아무것도 아니면 빈 글', () => {
+    expect(T.holdBlockText()).toBe('');
+    expect(T.holdBlockText({ unreadable: true, outOfScope: true, off: true })).toBe(UNREAD);
+    expect(T.holdBlockText({ outOfScope: true, off: true })).toBe(SCOPE);
+    expect(T.holdBlockText({ off: true })).toBe('지금 받은 목록으로는 이 보류를 바꿀 수 없습니다');
+  });
+});
+
 describe('결과 표 판정 함수(snapText)', () => {
   it('holdNoteText — 409 는 서버 사유 그대로 · 그 밖은 무엇이 실패했는지 붙인다(풀기는 따로)', () => {
     expect(T.holdNoteText('바뀜', 'hold-changed')).toBe('바뀜');
