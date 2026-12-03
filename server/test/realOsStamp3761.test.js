@@ -24,7 +24,7 @@ const JSON_FILE = () => path.join(config.configDir, 'os-inventory.json');
 // 판은 import 주소로 가른다(환경 변수가 아니라) — 격리를 끄고(--experimental-test-isolation=none) 한 프로세스로 돌려도 원래 판과 따로 평가되고 값이 새지 않는다(반증 13회차 F2).
 const NO_SIDE = new URL(import.meta.url).searchParams.has('noside');
 // 그 판의 시험은 이름 앞에 표시한다 — 실패가 원래 판 이름 · 위치로만 보이면 원래 파일만 다시 돌려 통과하고 '가끔 실패' 로 오판한다(반증 13회차 F1).
-const test = NO_SIDE ? (name, ...a) => test0(`[옆 파일 없음] ${name}`, ...a) : test0;
+const test = NO_SIDE ? (name, ...a) => test0(`${name} [옆 파일 없음]`, ...a) : test0;   // 표지는 뒤에 — `^` 로 고정한 이름 패턴이 두 판을 함께 고르게(반증 14회차 G1)
 // 격리를 끈 한 프로세스 실행에서 두 번째로 평가된 판인가 — 종료 저장(runExitFlush)은 프로세스에 한 번이라 그 판의 76 은 돌 수 없다(건너뛴다고 밝힌다)
 const SECOND_IN_PROCESS = (globalThis.__realOsStamp3761Inst = (globalThis.__realOsStamp3761Inst || 0) + 1) > 1;
 const SIDE_ONLY = { skip: NO_SIDE ? '옆 파일이 있어야 성립하는 시험(옆 파일 없음 판에서는 뺀다)' : false };

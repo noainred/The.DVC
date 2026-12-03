@@ -37,7 +37,7 @@ function failJsonOpen(J, code, when = () => true) {
 }
 // 옆 파일 없음 판 — import 주소의 ?noside 로 가르고(환경 변수가 아니라 · 반증 13회차 F2) 시험 이름 앞에 표시한다(F1 — realOsStamp3761 과 같다).
 const NO_SIDE = new URL(import.meta.url).searchParams.has('noside');
-const test = NO_SIDE ? (name, ...a) => test0(`[옆 파일 없음] ${name}`, ...a) : test0;
+const test = NO_SIDE ? (name, ...a) => test0(`${name} [옆 파일 없음]`, ...a) : test0;   // 표지는 뒤에 — `^` 로 고정한 이름 패턴이 두 판을 함께 고르게(반증 14회차 G1)
 function fresh() {
   _resetOsRecorder(); osStore._resetOsStore(); _resetOsDb();
   for (const f of [DB_FILE(), `${DB_FILE()}-wal`, `${DB_FILE()}-shm`, path.join(config.configDir, 'os-inventory.json'), path.join(config.configDir, 'os-inventory.json.floor')]) { try { fs.rmSync(f, { recursive: true, force: true }); } catch { /* */ } }

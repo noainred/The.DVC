@@ -829,7 +829,11 @@ test('⑪ 7차 Y3 · Y2 — 데모 기록은 실제 자료를 바꾸지 않고 �
     assert.equal(rm.recorded, vcs.length, 'mock 모드 — 목 인벤토리 기록');
     assert.deepEqual([...(await sdb.demoVcentersOfDay(dayKeyOf(Tm)))].sort(), [...ids].sort(), '모두 표지');
     // Y3(a): auto 모드 — 접속 실패로 목으로 채운 vCenter(표지) → 같은 날 실제로 복구되면 실제 값으로 다시 쓴다(정리를 기다리지 않는다)
-    const Ta = NOW - 60 * DAY; const da = dayKeyOf(Ta);
+    // 아래는 Ta · +1분 · +1시간 · +2시간을 '같은 날'(dayKeyOf — 현지 날짜)로 본다 — NOW 는 정시로만 내렸으므로 현지 22 · 23시대에 돌면
+    // +2시간이 다음 날이 되어 실패했다(가짜 시계로 재현 — 실제 시각 의존). 그날 현지 10시로 고정한다(시간대 전환 시각 0~3시에서도 떨어져 있다).
+    const Ta = (() => { const d = new Date(NOW - 60 * DAY); return new Date(d.getFullYear(), d.getMonth(), d.getDate(), 10).getTime(); })();
+    const da = dayKeyOf(Ta);
+    assert.equal(dayKeyOf(Ta + 7_200_000), da, '시험 전제 — 마지막 호출도 같은 날');
     await live(async () => {
       store.snapshot = { ...small, source: 'auto', vcenters: vcs.map((v, i) => ({ ...v, mock: i === 0 })), generatedAt: new Date().toISOString() };
       const r1 = await SP.runSnapHistOnce({ now: Ta, force: true });
