@@ -4,12 +4,16 @@
  * v3.69(실제 OS 3단계): 원본을 `os-inventory.db` 의 `vm_os_guest` 표로 옮겼다(inventory/osDb.js). 바뀐 행만 트랜잭션 하나로 쓴다(2초 묶음 · 종료 직전 동기 저장).
  *   - `os-inventory.json` 은 **DB 의 내보내기본**으로 계속 갱신한다(바뀐 뒤 30초 묶음 · 종료 직전) — 포탈 백업(CONFIG_DIR 의 JSON)에 최신 결과가 실리고,
  *     이전 판으로 되돌려도 그 판이 최신 값을 읽는다(5축 점검 F6 · 반증 A-3: 들여온 시점에 멈춘 JSON 을 되돌린 판이 읽고 쓰면 다시 올렸을 때 옛 OS 로 돌아갔다).
- *   - 들여오기(importOsJson): 기동 · DB 로 옮길 때마다 파일을 읽어(v3.76.1 — 파일 단위 관문 없음) 마지막 표지(`json_imported_at` · `json_export_sq`) · 그 VM 의 삭제 표지 **뒤에 쓰인 레코드만**
+ *   - 들여오기(importOsJson): 기동 · DB 로 옮길 때. 파일 **내용**(sha256)이 마지막으로 쓰거나 들여온 그대로면 읽을 것이 없다(v3.76.1 — 수정 시각 · inode 관문은
+ *     바뀐 파일을 건너뛰었다). 다르면 마지막 표지(`json_imported_at` · `json_export_sq`) · 그 VM 의 삭제 표지 **뒤에 쓰인 레코드만**
  *     (그 전 레코드는 이미 DB 에 있다 — DB 에서 지운 행이 되살아나지 않게) · 칸 묶음별로 합친다(mergeGuest — OS 칸은 마지막 성공 시각 okAt 이,
  *     시도 칸(오류 · 시각)은 마지막 시도 시각 at 이 더 새로운 쪽). 읽기 오류는 '들여옴' 으로 적지 않고, 깨진 파일은 보존본으로 옮긴다(107회차 '읽기 오류 ≠ 손상').
  *   - v3.76.1 쓰기 순서 표지: 레코드마다 { wt 쓴 시각, sq 같은 밀리초 안 순번 }(DB 칸 wt · sq · JSON 칸 wt · sq — API · 엣지 push 의 레코드 모양에는 싣지 않는다).
  *     '뒤에 쓰였나' 는 시도 시각(at)이 아니라 이 표지로 본다 — 같은 밀리초에 쓴 레코드(main CI realOs369 S27)와 엣지가 보낸 레코드(시도 시각은 예전)를 건너뛰지 않게.
  *     병합에서 두 시각이 같으면 나중에 쓴 쪽. 표지가 없는 옛 레코드는 at · 순번 0(예전 규칙 그대로).
+ *     표지(쓴 시각)와 이 저장소가 찍는 시각(at · okAt · errorAt)은 **늘기만 한다** — 적재한 표지 · 행 · 레코드보다 작아지지 않는다(반증 H3: 벽시계가 뒤로 가면
+ *     새로 쓴 결과가 '이미 있음' 으로 걸러지거나 병합에서 옛 결과에 졌다). 내보내기 표지는 내보낼 때와 **DB 저장이 성공할 때** 올린다(반증 H2 — 폴백 파일의
+ *     레코드는 저장이 성공하는 순간 모두 DB 에 있다). 삭제 표지는 표지를 올리지 못하는 동안(읽지 못한 파일이 있는 동안)만 남긴다.
  *   - DB 를 못 열면(node:sqlite 없음 · 손상 · 권한 · 잠금) 예전처럼 JSON 으로 돈다. 읽기 · 저장 때 DB 로 옮길 때인지 다시 보고(trySwitch — 실패하면 30초부터 두 배씩 10분 간격),
  *     옮길 때 JSON 에서 바꾼 것은 들여오기로 합치고 지운 것은 DB 에서도 지운다(switchToDb). DB 저장이 실패하면 JSON 에 남기고 다시 시도한다.
  *   - 조회 성공이 직전 OS 와 다르면 변경 이력(`vm_os_change` · src 'guest')에 1행(DB 일 때만 — guestOsChanged).
@@ -17,6 +21,7 @@
  */
 
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import path from 'node:path';
 import { config, loadVcenterConfig } from '../config.js';
 import { identifyGuest, guestKindName, configKindOf, configDiffers, confidentId, differentOs } from './osIdentity.js';   // v3.73(실제 OS 5단계): 옛 osDetect.classifyOs(계열 글자 비교)를 판정 코어 한 벌로 합쳤다
@@ -38,7 +43,7 @@ const keyOf = new Map(); // vmId -> VM 열쇠(osKeyOf — instanceUuid 또는 'v
 const stamps = new Map(); // v3.76.1 vmId -> 쓰기 순서 표지 { wt, sq }(머리 주석). 레코드 모양(API · 엣지 push)을 바꾸지 않으려고 따로 둔다.
 const dirty = new Set();
 const removed = new Set();
-const goneAt = new Map();      // v3.76.1 vmId -> 지운 때의 쓰기 순서 표지 — DB 의 삭제 표지(vm_os_guest_gone)로 간다(들여오기가 지운 행을 되살리지 않게)
+const goneAt = new Map();      // v3.76.1 vmId -> 지운 때의 쓰기 순서 표지 — 읽지 못한 파일이 있는 동안(importPending) 지우면 DB 의 삭제 표지(vm_os_guest_gone)로 간다
 const pendingChanges = [];
 let jsonDirty = false;          // JSON 모드에서 바뀐 것이 아직 파일에 없다
 let importPending = false;      // 읽기 오류로 들여오기를 미뤘다 — 들여오기 전에는 내보내기로 원본을 덮지 않는다(5축 2회차 N4)
@@ -57,12 +62,16 @@ const num = (v) => { if (typeof v !== 'number' || !Number.isFinite(v)) return nu
 
 /*
  * v3.76.1 쓰기 순서 표지 — { wt: 쓴 시각(ms), sq: 같은 밀리초 안 순번 }. 순서는 (wt, sq) 사전식.
- *   sq 는 이 프로세스 동안 늘기만 한다(_resetOsStore 로도 되돌리지 않는다). 다른 프로세스(재시작 · 다른 판)와는 쓴 시각이 같을 수 없어
+ *   sq 는 이 프로세스 동안 늘기만 한다. 다른 프로세스(재시작 · 다른 판)의 표지와는 쓴 시각이 가른다 — 적재한 표지 · 행 · 레코드 · 삭제 표지의 +1ms 를
+ *   바닥으로 쓰므로(raiseFloor — 반증 H3) 새 프로세스의 표지는 순번이 1 부터여도 앞 프로세스의 어느 표지보다 나중이다(시험의 _resetOsStore 도 순번 · 바닥을 0 으로 — 재시작 흉내).
  *   sq 는 같은 밀리초 안에서만 뜻이 있다 — 그래서 저장할 필요가 있는 것은 레코드의 (wt, sq) 와 마지막 내보내기 표지(meta) 뿐이다.
  *   표지가 없는 옛 레코드(옛 판이 쓴 JSON · 옛 행)는 시도 시각(at)을 쓴 시각으로, 순번 0 으로 본다 — 예전 규칙('at > 내보낸 시각')과 같다.
  */
 let sqNext = 0;
-const stampNow = (now = Date.now()) => ({ wt: now, sq: ++sqNext });
+let floorWt = 0;   // 반증 H3: 마지막으로 준 쓴 시각 · 적재한 표지(+1) — 벽시계가 뒤로 가도(NTP 정정) 표지가 줄지 않게
+const stampNow = (now = Date.now()) => { const w = Math.max(num(now) ?? 0, floorWt); floorWt = w; return { wt: w, sq: ++sqNext }; };
+/** 이보다 작은 쓴 시각을 주지 않는다 — 다른 프로세스(재시작 전 · 다른 판)가 남긴 표지보다 **엄격히** 뒤에 쓰도록 적재한 것의 +1 을 준다(순번은 이어지지 않는다). */
+const raiseFloor = (w) => { const n = num(w); if (n != null && n > floorWt) floorWt = n; };
 const stampFrom = (wt, sq, at) => ({ wt: num(wt) ?? (num(at) ?? 0), sq: Math.max(0, num(sq) ?? 0) });
 /** b 가 a 보다 나중에 쓰였는가(같은 표지는 아니다). */
 const laterStamp = (a, b) => b.wt > a.wt || (b.wt === a.wt && b.sq > a.sq);
@@ -138,14 +147,37 @@ export function mergeGuest(a, b, sa = null, sb = null) {
 }
 const sameRec = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
-/** JSON 파일 읽기 — { kind:'none' } · { kind:'read-error', error } · { kind:'corrupt', error } · { kind:'ok', obj }. */
-function readJsonFile() {
-  let text;
-  try { text = fs.readFileSync(FILE(), 'utf8'); } catch (e) { return e?.code === 'ENOENT' ? { kind: 'none' } : { kind: 'read-error', error: e }; }
+/** JSON 파일 바이트 — { kind:'none' } · { kind:'read-error', error } · { kind:'ok', buf }. */
+function readJsonBuf() {
+  try { return { kind: 'ok', buf: fs.readFileSync(FILE()) }; } catch (e) { return e?.code === 'ENOENT' ? { kind: 'none' } : { kind: 'read-error', error: e }; }
+}
+/** 바이트 → { kind:'corrupt', error } · { kind:'ok', obj }. */
+function parseJsonBuf(buf) {
   let o;
-  try { o = JSON.parse(text); } catch (e) { return { kind: 'corrupt', error: e }; }
+  try { o = JSON.parse(buf.toString('utf8')); } catch (e) { return { kind: 'corrupt', error: e }; }
   if (!o || typeof o !== 'object' || Array.isArray(o)) return { kind: 'corrupt', error: new Error('객체가 아님') };
   return { kind: 'ok', obj: o };
+}
+/** JSON 파일 읽기 — { kind:'none' } · { kind:'read-error', error } · { kind:'corrupt', error } · { kind:'ok', obj }. */
+function readJsonFile() {
+  const r = readJsonBuf();
+  return r.kind === 'ok' ? parseJsonBuf(r.buf) : r;
+}
+/** 파일 내용의 동일성(sha256) — '우리가 마지막으로 쓰거나 들여온 그 내용인가'. 3만 VM(12.9MB) 약 10ms(실측 — 파싱은 약 30ms + 레코드 거르기). */
+const hashOf = (data) => crypto.createHash('sha256').update(data).digest('hex');
+/**
+ * 파일 수정 시각 + 1초를 바닥으로 — 내보내기는 쓰기 바로 뒤에 표지를 남기므로 이것이 그 표지를 덮는다(JSON 모드는 DB 의 표지를 읽을 수 없다 · 반증 H3).
+ * 읽지 못하거나 깨진 파일도 — 레코드 표지를 모르니 이것만(다시 읽힐 때 이 프로세스가 그 사이 쓴 것이 그 파일의 레코드보다 나중이게).
+ */
+function raiseFloorFromMtime() {
+  try { raiseFloor(Math.ceil(fs.statSync(FILE()).mtimeMs) + 1000); } catch { /* 없음 · 상태도 못 읽음 */ }
+}
+/** JSON 모드 적재 — 파일의 레코드 표지(+1ms) · 수정 시각으로 바닥을 올린다. */
+function raiseFloorFromFile(obj) {
+  let mx = 0;
+  for (const v of Object.values(obj)) if (v && typeof v === 'object') { const w = stampFrom(v.wt, v.sq, num(v.at) ?? 0).wt; if (w > mx) mx = w; }
+  if (mx) raiseFloor(mx + 1);
+  raiseFloorFromMtime();
 }
 
 /** JSON 모드에서 쓰는 읽기 — 못 읽으면 빈 맵. 읽기 오류면 importPending 을 세워 그 원본을 덮지 않는다(손상은 예전처럼 빈 목록 — 다음 저장이 덮는다). */
@@ -153,9 +185,10 @@ function readJson() {
   const out = new Map();
   stamps.clear();
   const r = readJsonFile();
-  if (r.kind === 'read-error') { importPending = true; console.warn(`[osStore] ${base()} 를 읽지 못했습니다(${errText(r.error)}) — 원본을 덮지 않고 다시 읽어 봅니다`); return out; }
-  if (r.kind !== 'ok') { if (r.kind !== 'none') console.warn(`[osStore] ${base()} 형식이 깨져 빈 목록으로 시작합니다`); return out; }
+  if (r.kind === 'read-error') { importPending = true; raiseFloorFromMtime(); console.warn(`[osStore] ${base()} 를 읽지 못했습니다(${errText(r.error)}) — 원본을 덮지 않고 다시 읽어 봅니다`); return out; }
+  if (r.kind !== 'ok') { if (r.kind !== 'none') { raiseFloorFromMtime(); console.warn(`[osStore] ${base()} 형식이 깨져 빈 목록으로 시작합니다`); } return out; }
   for (const [k, v] of Object.entries(r.obj)) { const rec = recOfJson(k, v); if (rec) { out.set(k, rec); stamps.set(k, stampFrom(v.wt, v.sq, rec.at)); } }
+  raiseFloorFromFile(r.obj);
   return out;
 }
 
@@ -169,7 +202,11 @@ function writeJson() {
   // 레코드마다 쓰기 순서 표지(wt · sq)를 함께 쓴다 — 옛 판은 모르는 칸이라 읽을 때 버린다(recOfJson 은 아는 칸만).
   const out = {};
   for (const [k, r] of (map || new Map())) { const s = stamps.get(k); out[k] = s ? { ...r, wt: s.wt, sq: s.sq } : r; }
-  try { fs.mkdirSync(path.dirname(FILE()), { recursive: true }); atomicWriteFileSync(FILE(), JSON.stringify(out, null, 0), { mode: 0o600 }); return true; } catch (e) {
+  try {
+    const buf = Buffer.from(JSON.stringify(out, null, 0), 'utf8');
+    fs.mkdirSync(path.dirname(FILE()), { recursive: true }); atomicWriteFileSync(FILE(), buf, { mode: 0o600 });
+    return hashOf(buf);   // 쓴 내용의 동일성 — 내보내기가 표지와 함께 적는다(다음 기동이 그대로면 읽지 않는다)
+  } catch (e) {
     console.warn(`[osStore] ${base()} 저장 실패: ${errText(e)}`);
     return false;
   }
@@ -191,29 +228,26 @@ function exportJson() {
     if (importPending) { exportSoon(); return; }
     try { loadFromDb(x); } catch (e) { lastError = String(e?.message || e).slice(0, 200); return; }
   }
-  if (!writeJson()) return;
-  try { const st = fs.statSync(FILE()); markExported(x, st); } catch (e) { console.warn(`[osStore] 내보내기 기록 실패: ${errText(e)}`); }
+  const h = writeJson();
+  if (!h) return;
+  try { markExported(x, h); } catch (e) { console.warn(`[osStore] 내보내기 기록 실패: ${errText(e)}`); }
 }
 /**
- * 파일 동일성(inode · 크기) — '우리가 마지막으로 쓰거나 들여온 그 파일인가'. **들여오기 여부를 정하지 않는다**(v3.76.1 반증 G1 — inode 는 원자 쓰기 두 번이면
- *   되돌아오고 수정 시각은 거친 파일 시스템 시계에서 같은 눈금이라, 파일 단위 관문은 바뀐 파일을 통째로 건너뛰었다) — 들여온 것이 없을 때 다시 내보낼지만 정한다.
- */
-const fileFp = (st) => `${st.ino}:${st.size}`;
-function markSeen(x, st) {
-  metaSet(x, 'json_mtime', st.mtimeMs);
-  metaSet(x, 'json_fp', fileFp(st));
-}
-/**
- * '이 파일은 DB 에 다 있다' 표지 — 파일 수정 시각 · 동일성 + 쓰기 순서 표지(지금 시각 · 지금까지 준 순번). 이 뒤에 쓰인 레코드는 표지가 더 크다(같은 밀리초여도 순번이).
+ * 내보내기 표지 — '파일에서 이 표지 이하로 쓰인 레코드는 DB 에 다 있다(또는 일부러 지웠다)'. 지금 준 표지라 그 전에 쓰인 레코드는 모두 이하다(같은 밀리초여도 순번이).
  * 들여오기는 이 표지보다 **나중에 쓰인** 레코드만 본다(importOsJson). 순번을 함께 적지 않으면 같은 밀리초에 쓴 레코드를 '이미 있음' 으로 건너뛰었다(v3.76.1).
+ * 내보낼 때 · 들여올 때 · **DB 저장이 성공할 때**(flushNow — 반증 H2: 폴백이 파일에 쓴 레코드는 이때 모두 DB 에 있다) 올린다.
  */
-function markExported(x, st) {
-  const now = Date.now();
-  markSeen(x, st);
-  metaSet(x, 'json_imported_at', now);
-  metaSet(x, 'json_export_sq', sqNext);
+function raiseMark(x) {
+  const m = stampNow();
+  metaSet(x, 'json_imported_at', m.wt);
+  metaSet(x, 'json_export_sq', m.sq);
   // 이 표지 이하의 삭제 표지는 더 쓸모가 없다 — 그보다 앞서 쓰인 레코드는 내보내기 표지가 이미 거른다(표가 지운 VM 만큼 자라지 않게)
-  x.st.gonePrune?.run(now, now, sqNext);
+  x.st.gonePrune?.run(m.wt, m.wt, m.sq);
+}
+/** 내보냈거나 들여온 파일 — 그 내용(sha256)을 적고 표지를 올린다. 다음 기동이 같은 내용이면 읽지 않는다(반증 H1 · H5 — 기동을 읽기 전용으로 · 3만 VM 파싱을 건너뛴다). */
+function markExported(x, hash) {
+  metaSet(x, 'json_hash', hash);
+  raiseMark(x);
 }
 function exportSoon() {
   if (et) return;
@@ -222,10 +256,12 @@ function exportSoon() {
 }
 
 /**
- * JSON → DB 들여오기(머리 주석). 기동 · DB 로 옮길 때마다 파일을 읽고 **레코드마다** 가른다 — 마지막 내보내기 표지보다 나중에 쓰였고, 그 VM 의 삭제 표지보다
- *   나중에 쓰인 것만. v3.76.1 반증 F1 · G1: '파일이 바뀌었나'(수정 시각 · inode) 관문은 거친 파일 시스템 시계 · 벽시계가 뒤로 감에서 바뀐 파일을 통째로 건너뛰었고,
- *   inode 는 원자 쓰기 두 번이면 되돌아와(ext4 — 실측) 동일성으로도 막지 못했다. 파일 단위 판정은 다시 내보낼지(foreignSeen)만 정한다.
- *   표지 비교는 원본(JSON 값)에서 먼저 한다 — 걸러질 레코드를 판정 코어(recOfJson → normalized)에 넣지 않게(기동마다 3만 건).
+ * JSON → DB 들여오기(머리 주석). 기동 · DB 로 옮길 때.
+ *   ① 파일 내용(sha256)이 마지막으로 쓰거나 들여온 그대로면 읽을 것이 없다 — 그때 적은 표지가 그 레코드를 모두 덮는다(표지는 늘기만 한다). 읽기만 하고 끝낸다
+ *      (반증 H1: 들여올 것이 없어도 표지를 다시 쓰면 거의 가득 찬 디스크에서 기동이 JSON 모드로 떨어졌다 · H5: 3만 VM 파싱을 건너뛴다).
+ *      수정 시각 · inode 는 쓰지 않는다(v3.76.1 반증 F1 · G1 — 거친 파일 시스템 시계 · 원자 쓰기 두 번이면 되돌아오는 inode 로 바뀐 파일을 통째로 건너뛰었다).
+ *   ② 다르면 **레코드마다** 가른다 — 마지막 내보내기 표지보다 나중에 쓰였고, 그 VM 의 삭제 표지보다 나중에 쓰인 것만. 표지 비교는 원본(JSON 값)에서 먼저 한다
+ *      (걸러질 레코드를 판정 코어(recOfJson → normalized)에 넣지 않게). 들여온 것이 있을 때만 쓴다(행 · 내용 · 표지 — 한 트랜잭션). 없으면 다시 내보내기만 예약한다.
  * @param {{ force?: boolean }} [opt] force = 미룬 들여오기(읽기 오류 뒤) — 다 읽었으면 다시 내보낸다
  * @returns {number} 들여온(바꾼) 행 수
  */
@@ -235,79 +271,105 @@ export function importOsJson(x, { force = false } = {}) {
     if (e?.code !== 'ENOENT') { importPending = true; console.warn(`[osStore] ${base()} 상태를 읽지 못해 들여오지 않았습니다(${errText(e)}) — 다음에 다시 봅니다`); } else importPending = false;
     return 0;
   }
-  if (!st.isFile()) { importPending = true; console.warn(`[osStore] ${base()} 가 파일이 아니라 들여오지 않았습니다`); return 0; }
-  const done = Number(metaGet(x, 'json_mtime') || 0);
-  const fp0 = metaGet(x, 'json_fp');
-  // 우리가 마지막으로 쓰거나 들여온 그 파일로 보이는가 — 아니면 들여온 것이 없어도 다시 내보낸다(N5 — 다른 판 · 백업 복원 · 손상을 DB 의 내보내기본으로 바꾼다)
-  const sameFile = !(st.mtimeMs > done) && (typeof fp0 !== 'string' || fp0 === '' || fp0 === fileFp(st));
-  const r = readJsonFile();
-  if (r.kind === 'none') { importPending = false; return 0; }
-  if (r.kind === 'read-error') {   // 읽기 오류 ≠ 손상 — 들여옴으로 적지 않는다(다음에 다시 · 그 전에는 내보내기가 덮지 않는다)
+  if (!st.isFile()) { importPending = true; raiseFloorFromMtime(); console.warn(`[osStore] ${base()} 가 파일이 아니라 들여오지 않았습니다`); return 0; }
+  const b = readJsonBuf();
+  if (b.kind === 'none') { importPending = false; return 0; }
+  if (b.kind === 'read-error') {   // 읽기 오류 ≠ 손상 — 들여옴으로 적지 않는다(다음에 다시 · 그 전에는 내보내기가 덮지 않는다)
     const again = importPending;
     importPending = true;
-    if (!again) console.warn(`[osStore] ${base()} 를 읽지 못해 들여오지 않았습니다(${errText(r.error)}) — 원본은 그대로이고 다음에 다시 봅니다`);
+    raiseFloorFromMtime();   // 그 파일의 레코드를 모른다 — 다시 읽혀 합칠 때 그 사이 쓴 것이 나중이게
+    if (!again) console.warn(`[osStore] ${base()} 를 읽지 못해 들여오지 않았습니다(${errText(b.error)}) — 원본은 그대로이고 다음에 다시 봅니다`);
     return 0;
   }
-  if (r.kind === 'corrupt') {      // 손상 — 보존본으로 옮기고(다음 내보내기가 덮지 않게) 같은 파일로 매번 경고하지 않게 적는다
+  const hash = hashOf(b.buf);
+  const since = Number(metaGet(x, 'json_imported_at') || 0);
+  const mark = { wt: since, sq: Math.max(0, Number(metaGet(x, 'json_export_sq') || 0)) };   // 옛 판 DB 는 순번이 없다 — 0(예전 규칙)
+  const gone = new Map();   // 삭제 표지(읽지 못한 파일이 있던 동안 지운 것만 · 표지 이하는 지워 두므로 작다 · 칸 없는 옛 파일이면 없음)
+  if (x.st.goneAll) for (const g of x.st.goneAll.all()) { const gs = stampFrom(g.wt, g.sq, 0); gone.set(g.vm_id, gs); raiseFloor(gs.wt + 1); }
+  // 이 뒤에 쓰는 것은 표지 · 삭제 표지보다 나중이어야 한다(재시작 · 벽시계가 뒤로 감 — 반증 H3: 그보다 앞선 표지로 쓴 레코드는 다음 들여오기가 거른다)
+  raiseFloor(since + 1);
+  if (metaGet(x, 'json_hash') === hash) { importPending = false; warnedPending = false; return 0; }   // ① 그 내용 그대로 — 읽을 것이 없다
+  const r = parseJsonBuf(b.buf);
+  if (r.kind === 'corrupt') {      // 손상 — 보존본으로 옮기고(다음 내보내기가 덮지 않게) 같은 내용으로 매번 경고하지 않게 적는다
     let bak = null;
     try { bak = corruptBackupPath(FILE()); fs.renameSync(FILE(), bak); } catch { bak = null; }
     console.warn(`[osStore] ${base()} 형식이 깨져 들여오지 않았습니다 — ${bak ? `${path.basename(bak)} 로 보존했습니다` : '보존본을 만들지 못했습니다(원본 그대로)'}`);
-    markSeen(x, st);
+    try { metaSet(x, 'json_hash', hash); } catch { /* 적지 못해도 기동은 계속 — 다음에 다시 경고할 뿐 */ }
     importPending = false; foreignSeen = true;
     return 0;
   }
-  const since = Number(metaGet(x, 'json_imported_at') || 0);
-  const mark = { wt: since, sq: Math.max(0, Number(metaGet(x, 'json_export_sq') || 0)) };   // 옛 판 DB 는 순번이 없다 — 0(예전 규칙)
-  const gone = new Map();   // 삭제 표지(내보내기 표지 이하는 지워 두므로 작다 · 칸 없는 옛 파일이면 없음)
-  if (x.st.goneAll) for (const g of x.st.goneAll.all()) gone.set(g.vm_id, stampFrom(g.wt, g.sq, 0));
-  let n = 0;
-  inTx(x, () => {
-    for (const [k, v] of Object.entries(r.obj)) {
-      if (!v || typeof v !== 'object') continue;
-      // 마지막 표지 **뒤에 쓰인** 레코드만(그 전 레코드는 이미 DB 에 있다 — 지운 행이 되살아나지 않게). v3.76.1: 시도 시각(at)이 아니라 쓰기 순서 표지로 —
-      //   ① 같은 밀리초에 쓴 레코드를 '이미 있음' 으로 건너뛰지 않는다 ② 엣지가 보낸 레코드(시도 시각은 예전 · 쓴 것은 지금)를 건너뛰지 않는다. 표지가 없는 옛 레코드는 at.
-      const s = stampFrom(v.wt, v.sq, num(v.at) ?? 0);
-      if (since && !laterStamp(mark, s)) continue;
-      const g = gone.get(k);
-      if (g && !laterStamp(g, s)) continue;   // 지운 뒤에 쓰인 것이 아니다 — 되살리지 않는다(삭제 표지)
-      const rec = recOfJson(k, v);
-      if (!rec) continue;
-      const cur = x.st.guestOf.get(rec.vmId);
-      const curRec = cur ? recOfRow(cur) : null;
-      const cs = cur ? stampFrom(cur.wt, cur.sq, cur.at) : null;
-      const merged = curRec ? mergeGuest(curRec, rec, cs, s) : rec;
-      if (curRec && sameRec(merged, curRec)) continue;
-      x.st.guestUpsert.run(...rowArgs(merged, cur?.vkey || null, laterOf(cs, s)));
-      n += 1;
-    }
-    markExported(x, st);
-  });
+  const puts = [];
+  let maxWt = 0;
+  for (const [k, v] of Object.entries(r.obj)) {
+    if (!v || typeof v !== 'object') continue;
+    // 마지막 표지 **뒤에 쓰인** 레코드만(그 전 레코드는 이미 DB 에 있다 — 지운 행이 되살아나지 않게). v3.76.1: 시도 시각(at)이 아니라 쓰기 순서 표지로 —
+    //   ① 같은 밀리초에 쓴 레코드를 '이미 있음' 으로 건너뛰지 않는다 ② 엣지가 보낸 레코드(시도 시각은 예전 · 쓴 것은 지금)를 건너뛰지 않는다. 표지가 없는 옛 레코드는 at.
+    const s = stampFrom(v.wt, v.sq, num(v.at) ?? 0);
+    if (s.wt > maxWt) maxWt = s.wt;
+    if (since && !laterStamp(mark, s)) continue;
+    const g = gone.get(k);
+    if (g && !laterStamp(g, s)) continue;   // 지운 뒤에 쓰인 것이 아니다 — 되살리지 않는다(삭제 표지)
+    const rec = recOfJson(k, v);
+    if (!rec) continue;
+    const cur = x.st.guestOf.get(rec.vmId);
+    const curRec = cur ? recOfRow(cur) : null;
+    const cs = cur ? stampFrom(cur.wt, cur.sq, cur.at) : null;
+    const merged = curRec ? mergeGuest(curRec, rec, cs, s) : rec;
+    if (curRec && sameRec(merged, curRec)) continue;
+    puts.push(rowArgs(merged, cur?.vkey || null, laterOf(cs, s)));
+  }
+  if (maxWt) raiseFloor(maxWt + 1);   // 새 표지(아래 markExported · 이 뒤의 쓰기)가 파일의 모든 레코드보다 나중이게
   importPending = false; warnedPending = false;
-  if (n || force || !sameFile) foreignSeen = true;   // 들여온 것이 있거나 우리가 쓴 그 파일이 아니다 — DB 로 돈 뒤 다시 내보낸다
-  if (n) console.log(`[osStore] ${base()} 의 게스트 조회 결과 ${n}행을 DB(os-inventory.db)에 반영했습니다 — 파일은 DB 의 내보내기본으로 계속 씁니다`);
-  return n;
+  foreignSeen = true;   // 우리가 마지막으로 쓰거나 들여온 그 내용이 아니다 — DB 로 돈 뒤 다시 내보낸다(내용 · 표지는 그 내보내기가 적는다 · force 도 같다)
+  if (!puts.length) return 0;   // 들여올 것이 없다 — 쓰지 않는다(기동을 읽기 전용으로 · 반증 H1)
+  inTx(x, () => {
+    for (const a of puts) x.st.guestUpsert.run(...a);
+    markExported(x, hash);
+  });
+  console.log(`[osStore] ${base()} 의 게스트 조회 결과 ${puts.length}행을 DB(os-inventory.db)에 반영했습니다 — 파일은 DB 의 내보내기본으로 계속 씁니다`);
+  return puts.length;
 }
 
 function loadFromDb(x) {
   importOsJson(x);
   const m = new Map(); const k = new Map(); const s = new Map();
+  let maxWt = 0;
   for (const r of x.st.guestAll.all()) {
     if (typeof r.vm_id !== 'string' || !r.vm_id) continue;
     m.set(r.vm_id, recOfRow(r));
-    s.set(r.vm_id, stampFrom(r.wt, r.sq, r.at));
+    const st = stampFrom(r.wt, r.sq, r.at);
+    s.set(r.vm_id, st);
+    if (st.wt > maxWt) maxWt = st.wt;
     if (r.vkey) k.set(r.vm_id, r.vkey);
   }
+  if (maxWt) raiseFloor(maxWt + 1);   // 이 뒤의 쓰기(표지 · 시도 시각)가 DB 의 어느 행보다도 나중이게(반증 H3)
   map = m; keyOf.clear(); for (const [a, b] of k) keyOf.set(a, b);
   stamps.clear(); for (const [a, b] of s) stamps.set(a, b);
 }
 
 /**
- * JSON 모드 → DB: JSON 에서 바꾼 것은 들여오기로(칸 묶음별 병합), 지운 것은 DB 에서도 지운다.
+ * JSON 모드 → DB: 이 프로세스가 JSON 모드에서 바꾼 것(dirty)은 DB 행과 칸 묶음별로 합쳐 바로 쓰고(표지와 무관하게 — 반증 H3: 벽시계가 뒤로 가 표지가
+ * DB 의 내보내기 표지보다 작아도 잃지 않게), 지운 것은 DB 에서도 지운다. 파일에 남은 다른 프로세스의 쓰기는 들여오기가(표지로) 맡는다.
  * JSON 에 아직 안 쓴 변경이 있으면 먼저 쓰고, 그 쓰기가 실패하면 옮기지 않는다(바꾼 것이 들여오기에 실리지 않은 채 버려지지 않게).
  */
 function switchToDb(x) {
   if (jsonDirty) { if (!writeJson()) throw new Error(`${base()} 저장 실패 — 옮기지 않습니다`); jsonDirty = false; }
-  if (removed.size) inTx(x, () => { for (const id of removed) delGuest(x, id); });
+  if (removed.size || dirty.size) {
+    inTx(x, () => {
+      for (const id of removed) delGuest(x, id);
+      for (const id of dirty) {
+        const rec = map.get(id);
+        if (!rec) continue;
+        const cur = x.st.guestOf.get(id);
+        const curRec = cur ? recOfRow(cur) : null;
+        const cs = cur ? stampFrom(cur.wt, cur.sq, cur.at) : null;
+        const s = stamps.get(id) || null;
+        const merged = curRec ? mergeGuest(curRec, rec, cs, s) : rec;
+        if (curRec && sameRec(merged, curRec)) continue;
+        x.st.guestUpsert.run(...rowArgs(merged, cur?.vkey || null, laterOf(cs, s)));
+      }
+    });
+  }
   loadFromDb(x);
   mode = 'db'; foreignSeen = false; lastError = '';
   dirty.clear(); removed.clear(); goneAt.clear(); pendingChanges.length = 0;
@@ -372,17 +434,18 @@ function retryJsonRead() {
     map.set(k, cur ? mergeGuest(rec, cur, fs0, cs) : rec);
     stamps.set(k, cur ? laterOf(fs0, cs) : fs0);
   }
+  raiseFloorFromFile(r.obj);
   jsonDirty = true;
 }
 
 /**
- * 행을 지우고 삭제 표지를 남긴다(v3.76.1 — 반증 F2 · G2 재설계). 실패 폴백이 JSON 에 쓴 레코드는 표지가 마지막 내보내기보다 나중이라, 다음 내보내기 전에
- *   정리가 지우고 비정상 종료하면 다음 기동이 그 JSON 에서 되살렸다. '돌아오면 곧바로 내보내기' 는 그 내보내기가 실패하면(JSON 만 디스크 가득 ·
- *   다른 볼륨) 막지 못했고 저장마다 전체를 다시 썼다(G3 · G4) — 파일이 아니라 DB 에 '언제 지웠나' 를 남겨 들여오기가 그보다 앞서 쓰인 레코드를 거른다.
+ * 행을 지운다(v3.76.1 — 반증 F2 · G2 · H2). 실패 폴백이 JSON 에 쓴 레코드는 표지가 마지막 내보내기보다 나중이라, 지운 뒤 비정상 종료하면 다음 기동이
+ *   그 JSON 에서 되살렸다. 보통은 같은 저장 트랜잭션이 내보내기 표지를 올려(flushNow — raiseMark) 그 레코드를 덮는다. 읽지 못한 파일이 있는 동안(importPending)은
+ *   표지를 올릴 수 없으므로(그 파일에 아직 DB 에 없는 레코드가 있다) '언제 지웠나'(삭제 표지)를 DB 에 남겨 들여오기가 그보다 앞서 쓰인 레코드를 거른다.
  */
 function delGuest(x, id) {
   x.st.guestDel.run(id);
-  const g = goneAt.get(id);
+  const g = importPending ? goneAt.get(id) : null;
   if (g && x.st.goneSet) x.st.goneSet.run(id, g.wt, g.sq);
 }
 
@@ -403,6 +466,9 @@ function flushNow({ exiting = false } = {}) {
       for (const id of removed) delGuest(x, id);
       for (const id of dirty) { const r = map.get(id); if (r) x.st.guestUpsert.run(...rowArgs(r)); }
       for (const c of pendingChanges) x.st.changeIns.run(...c);
+      // 이제 메모리의 모든 레코드가 DB 에 있다 — 폴백이 파일에 쓴 레코드(모두 이 표지 이하)를 다음 기동이 되살리지 않게 표지를 올린다(반증 H2 — 표지 칸 없이 연 옛 파일에서도).
+      //   읽지 못한 파일이 있으면 올리지 않는다 — 그 파일의 레코드는 아직 DB 에 없을 수 있다(그 동안 지운 것은 삭제 표지가 맡는다 — delGuest).
+      if (!importPending) raiseMark(x);
     });
     dirty.clear(); removed.clear(); goneAt.clear(); pendingChanges.length = 0; lastError = '';
     exportSoon();
@@ -427,7 +493,7 @@ registerExitFlush('inventory/osStore', () => {
 });
 
 /** 시험용 — 메모리 사본을 비운다(다음 호출이 DB · JSON 에서 다시 읽는다). 쌓인 변경은 버린다. */
-export function _resetOsStore() { gen = 0; if (wt) { clearTimeout(wt); wt = null; } if (et) { clearTimeout(et); et = null; } map = null; mode = null; keyOf.clear(); stamps.clear(); dirty.clear(); removed.clear(); goneAt.clear(); pendingChanges.length = 0; jsonDirty = false; switchRetryAt = 0; switchBackoff = SWITCH_BACKOFF_MIN; importPending = false; foreignSeen = false; lastError = ''; warnedPending = false; }
+export function _resetOsStore() { gen = 0; floorWt = 0; sqNext = 0; if (wt) { clearTimeout(wt); wt = null; } if (et) { clearTimeout(et); et = null; } map = null; mode = null; keyOf.clear(); stamps.clear(); dirty.clear(); removed.clear(); goneAt.clear(); pendingChanges.length = 0; jsonDirty = false; switchRetryAt = 0; switchBackoff = SWITCH_BACKOFF_MIN; importPending = false; foreignSeen = false; lastError = ''; warnedPending = false; }
 /** 상태 — 저장 방식 · DB 오류 · 마지막 저장 오류 · 미룬 들여오기(osScanStatus 가 싣는다 — JSON 모드에 갇힌 것이 콘솔에만 보이던 빈틈 · 5축 2회차). */
 export function osStoreStatus() {
   return { mode, dbError: osDbError() || null, lastError: lastError || null, importPending, ...(switchRetryAt ? { retryAt: switchRetryAt } : {}) };
@@ -501,7 +567,8 @@ function vmMapOf(snap) {
  */
 export function upsertOs(vm, detected, error = '') {
   ready();
-  const now = Date.now();
+  const stamp = stampNow();
+  const now = stamp.wt;   // 시도 · 성공 시각도 늘기만 한다(반증 H3 — 벽시계가 뒤로 가면 새 결과가 병합에서 옛 결과에 졌다). 보통은 지금 시각 그대로다.
   const prev = map.get(vm.id) || null;
   const keep = !detected && prev && prev.os ? prev : null;   // 실패 + 직전에 읽은 OS 가 있다 → 그 OS 를 남긴다
   const src = detected || keep || null;
@@ -516,7 +583,7 @@ export function upsertOs(vm, detected, error = '') {
     ...(!detected ? { errorAt: now } : {}),
   });
   map.set(vm.id, rec);
-  stamps.set(vm.id, stampNow(now));
+  stamps.set(vm.id, stamp);
   const k = osKeyOf(vm);
   if (k) keyOf.set(vm.id, k);
   dirty.add(vm.id); removed.delete(vm.id); goneAt.delete(vm.id); gen += 1; if (mode === 'json') jsonDirty = true;

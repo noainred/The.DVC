@@ -311,7 +311,7 @@ test('S14b JSON 읽기 오류는 들여옴으로 적지 않는다(다음에 다�
   const J = path.join(config.configDir, 'os-inventory.json');
   fs.mkdirSync(J, { recursive: true });   // 읽기 오류(EISDIR)
   osStore.getOsResults();
-  assert.equal(osDb().db.prepare("SELECT v FROM os_meta WHERE k='json_mtime'").get(), undefined, '읽지 못한 JSON 을 들여옴으로 적었다');
+  for (const k of ['json_hash', 'json_imported_at']) assert.equal(osDb().db.prepare('SELECT v FROM os_meta WHERE k=?').get(k), undefined, `읽지 못한 JSON 을 들여옴으로 적었다(${k})`);   // v3.76.1: 수정 시각 대신 내용(json_hash)
   fs.rmSync(J, { recursive: true, force: true });
   fs.writeFileSync(J, JSON.stringify({ 'vc-a:9': { vmId: 'vc-a:9', vcenterId: 'vc-a', os: 'Rocky Linux 9.4', osVersion: '9.4', at: T0, okAt: T0 } }));
   osStore._resetOsStore();

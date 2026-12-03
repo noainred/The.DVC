@@ -15,9 +15,11 @@
  *   · `vm_os_guest` — 게스트 조회(osScanner — 게스트 로그인으로 os-release · Win32_OperatingSystem)의 결과. 예전 `os-inventory.json` 맵을 옮긴 것이고
  *       키는 예전과 같은 vmId 다(조회 대상 선정 · 정리 규칙이 vmId 로 돈다 — 5단계에서 게스트 조회를 다시 짤 때 다시 본다).
  *       v3.76.1: 행마다 쓰기 순서 표지(`wt` 쓴 시각 · `sq` 같은 밀리초 안 순번 — osStore.js 머리 주석)를 둔다.
- *   · `vm_os_guest_gone` — v3.76.1 삭제 표지(정리가 지운 VM 과 그때의 쓰기 순서 표지). 들여오기는 이보다 앞서 쓰인 JSON 레코드를 되살리지 않는다 · 내보내기 표지 이하는 지운다.
+ *   · `vm_os_guest_gone` — v3.76.1 삭제 표지(정리가 지운 VM 과 그때의 쓰기 순서 표지 — **읽지 못한 JSON 이 있어 내보내기 표지를 올리지 못하는 동안** 지운 것만).
+ *       들여오기는 이보다 앞서 쓰인 JSON 레코드를 되살리지 않는다 · 내보내기 표지 이하는 지운다(보통은 비어 있다).
  *       표지 칸 · 이 표를 옛 파일에 더하지 못하면(디스크 가득) 표지 없이 열고(`_x.stamped` false — 예전 규칙) 1분마다 다시 더한다.
- *   · `os_meta` — 들여온 JSON 의 수정 시각 · 동일성(`json_fp` — inode · 크기 · 다시 내보낼지만 정한다) · 마지막 내보내기 표지(`json_imported_at` · `json_export_sq`) 등.
+ *   · `os_meta` — 마지막으로 내보내거나 들여온 JSON 의 내용(`json_hash` — sha256 · 같으면 기동이 읽지 않는다) · 내보내기 표지(`json_imported_at` · `json_export_sq` —
+ *       내보낼 때 · 들여올 때 · 게스트 결과 저장이 성공할 때 올린다) 등. 옛 판이 쓰던 `json_mtime` 은 더 쓰지 않는다(남아 있어도 읽지 않는다).
  *
  * 왜 동기(DatabaseSync)로 바로 여는가: 게스트 조회 저장소(osStore.js)의 API 가 동기이고, 종료 직전 저장(registerExitFlush)도 동기여야 한다.
  *   node:sqlite 는 createRequire 로 읽는다(없는 런타임이면 null — 저장소는 JSON 으로 돈다 · 기록기는 '사용 불가' 를 말한다).
