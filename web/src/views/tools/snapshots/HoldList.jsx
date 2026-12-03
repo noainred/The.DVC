@@ -13,7 +13,7 @@ import { STable } from '../../../components/STable.jsx';
 import { useNarrowScreen } from '../../../components/useNarrowScreen.js';
 import { requireChanged } from '../../changeResult.js';
 import { numOrNull } from '../../../numOrNull.js';
-import { HOLD_VIEWS, HOLD_STATE_CLS, holdMatch, holdSummary, holdStateText, holdLeftDays, holdSort, holdKeyOf, holdPlaceText, dateText, sameHoldForm, holdNoteText, holdNoteLines, HOLD_BUSY_TEXT } from './snapText.js';
+import { HOLD_VIEWS, HOLD_STATE_CLS, holdMatch, holdSummary, holdStateText, holdLeftDays, holdSort, holdKeyOf, holdPlaceText, dateText, sameHoldForm, holdNoteText, holdNoteLines, holdBusyText } from './snapText.js';
 
 /**
  * 연장 창의 기본 기간(반증 r3350 D2): 창은 ‘오늘부터 N일’ 로 다시 건다 — 고정 30일이면 80일 남은 보류의 ‘연장’ 이 기간을 줄였다.
@@ -74,7 +74,7 @@ export default function HoldList({ rows, isAdmin, unreadable = false, daysMax = 
   //   (busy · onRun — 화면에 하나씩). 이 목록은 탭을 옮기면 언마운트되므로 지역 상태(옛 busy · err)에 두면 결과 · 잠금이 사라졌다(반증 r3770d D1 · D9).
   const locked = !!busy;                     // 어느 보류 요청이든 진행 중 — 연장 · 풀기 단추를 잠근다(응답이 다른 확인 줄 · 창에 붙지 않게 — D8 · D3)
   const relBusy = busy?.key === '*';
-  const lockTitle = locked ? HOLD_BUSY_TEXT : undefined;
+  const lockTitle = locked ? `${holdBusyText(busy)} — 끝난 뒤 다시 눌러 주세요.` : undefined;
   const [ext, setExt] = useState(null);      // 연장 창 { key, vcenterId, vmId, days, reason }
   const sum = holdSummary(rows, now);
   const ql = q.trim().toLowerCase();
@@ -130,8 +130,9 @@ export default function HoldList({ rows, isAdmin, unreadable = false, daysMax = 
       {holdNoteLines(notes).filter((n) => !(extRow && n.key === ext.key)).map((n) => (
         <HoldNote key={n.key} text={n.text} label={n.label} onClear={() => onNote(n.key, null)} />
       ))}
-      {/* 잠긴 이유를 보이는 글로(r3770e N6) — 이 탭의 풀기 · 연장 창이 진행 중이면 그 자리가 ‘푸는 중…’ · ‘저장 중…’ 을 말한다 */}
-      {locked && !relBusy && !ext?.busy && <div className="snp-note" role="status">다른 보류 요청을 처리하는 중입니다 — 끝날 때까지 연장 · 풀기를 잠급니다.</div>}
+      {/* 잠긴 이유를 보이는 글로(r3770e N6) — 글은 부모의 busy 에서(r3770f F1 · F2: 확인 줄 · 연장 창은 탭을 오가면 버려진다 — 그때도 무엇이 도는지 말한다).
+          그 확인 줄 · 연장 창이 지금 보이며 진행 중이면 그 자리가 ‘푸는 중…’ · ‘저장 중…’ 을 말하므로 겹쳐 쓰지 않는다 */}
+      {locked && !(relBusy && ask) && !(ext?.busy && ext.key === busy.key) && <div className="snp-note" role="status">{holdBusyText(busy)} — 끝날 때까지 연장 · 풀기를 잠급니다.</div>}
       {unreadable && <div className="snp-note warn">보류 목록 파일을 읽지 못했습니다 — 마지막으로 읽은 목록을 보여 줍니다(원본은 그대로 · 다시 읽음). 그동안 풀기 · 연장은 잠급니다.</div>}
       <div className="snp-hkpis" aria-label="보류 요약">
         <div className="snp-kp"><span className="l">보류 중</span><span className="v">{sum.n.toLocaleString('en-US')}</span>
@@ -174,7 +175,7 @@ export default function HoldList({ rows, isAdmin, unreadable = false, daysMax = 
       {extRow && ExtendForm && (
         <div className="snp-hext" aria-label={`${extRow.vmName} 보류 연장`}>
           <span><b>{extRow.vmName}</b> 연장 — 오늘부터 고른 기간 · 사유는 그대로 채워 둡니다</span>
-          <ExtendForm form={ext} setForm={setExt} held run={onRun} locked={locked && !ext.busy} onDone={(m) => { setExt(sameHoldForm(ext.key, null)); onChanged?.(m); }}
+          <ExtendForm form={ext} setForm={setExt} held run={(key, task, meta) => onRun(key, task, { ...meta, name: extRow.vmName })} locked={locked && !ext.busy} onDone={(m) => { setExt(sameHoldForm(ext.key, null)); onChanged?.(m); }}
             onFail={(m, code) => extFail(ext.key, extRow, m, code)} onClose={() => onNote(ext.key, null)} />
           {notes?.[ext.key] && <HoldNote text={notes[ext.key].text} label={`${extRow.vmName} 안내 지우기`} onClear={() => onNote(ext.key, null)} />}
         </div>

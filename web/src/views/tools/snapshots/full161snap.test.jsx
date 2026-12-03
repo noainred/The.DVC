@@ -16,7 +16,7 @@ describe('B2 보류 창 — 좁은 화면에서 표를 밀지 않아도 표 상�
   it('폭 상한이 화면 여백(82px) + 창이 시작하는 자리(고르기 칸 36px + 칸 여백 8px)를 뺀다', () => {
     // v3.77.0 화면 4 · 5차: 규칙은 표 안에서 모든 폭에(1280 · 1024 도 표가 상자 안에서 밀린다) · 폭은 표 상자 기준(cqw) — vw 는 cqw 를 모르는 브라우저의 대체값.
     //   세로 스크롤 막대(15px)가 있으면 400px 의 표 상자는 41 ~ 344 였다(아래 161 실측 359 는 막대가 없을 때) — vw 어림이 13px 넘친 까닭.
-    const m = /\.snp-tbl \.snp-hold, \.snp-tbl \.snp-rownote \{([^}]*)\}/.exec(css);
+    const m = /\.snp-tbl \.snp-hold, \.snp-tbl \.snp-rownote(?:, [^{]*)? \{([^}]*)\}/.exec(css);
     expect(m).not.toBeNull();
     const px = Number(/max-width: calc\(100vw - (\d+)px\);/.exec(m[1])?.[1]);
     // Chromium 400px 실측(161): 표 상자 x 41 ~ 359(= 100vw - 82) · 창 시작 x 85(= 41 + 44) → 폭이 100vw - 126px 를 넘으면 오른쪽이 잘린다

@@ -27,7 +27,7 @@ import { requireChanged } from '../../changeResult.js';
 import {
   BANDS, BAND_COLOR, BAND_FG, bandLabels, VIEWS, signalDefs, matchKey, sortItems, gbSum, groupItems, GROUPS, bandGradient, summaryOf, corpCards,
   logPos, gbText, daysText, dateText, requestText, CSV_HEAD, csvRow, parseSnapHash, buildSnapHash,
-  changeMap, changeKey, clearedSince, seriesValues, lineGeom, goneRows, goneSummary, GROW_GB, corpFootText, unreadSumText, trendOf, excludedMarks, trendCaption, holdAction, sameHoldForm, holdNoteText, holdNotesSet, holdNoteLines, HOLD_BUSY_TEXT,
+  changeMap, changeKey, clearedSince, seriesValues, lineGeom, goneRows, goneSummary, GROW_GB, corpFootText, unreadSumText, trendOf, excludedMarks, trendCaption, holdAction, sameHoldForm, holdNoteText, holdNotesSet, holdNoteLines, holdBusyText, HOLD_BUSY_TEXT,
 } from './snapText.js';
 import HoldList, { HoldNote } from './HoldList.jsx';
 import './snapshots.css';
@@ -89,7 +89,7 @@ export default function SnapshotTool({ scope = '', initial = null, initialHist =
   const [holdNotes, setHoldNotes] = useState({});
   // 보류를 바꾸는 요청은 화면에 하나씩(runHold — snapText 설명 ②): 진행 중인 요청 { key, id } · 탭을 옮겨도 남아 그동안 보류 단추를 모두 잠근다
   const [holdBusy, setHoldBusy] = useState(null);
-  const holdRun = useRef({ id: 0, cur: 0, key: null });   // 같은 틱 안의 두 번 누름도 막는다(상태는 다음 그리기에야 바뀐다)
+  const holdRun = useRef({ id: 0, cur: 0, owner: null });   // 같은 틱 안의 두 번 누름도 막는다(상태는 다음 그리기에야 바뀐다)
   const [holds, setHolds] = useState(initialHolds);   // v3.35.0 보류 목록(GET /tools/snapshots/holds — 가벼운 조회라 들어올 때 · 바꾼 뒤 한 번)
   const seq = useRef(0);
   const hseq = useRef(0);
@@ -179,12 +179,14 @@ export default function SnapshotTool({ scope = '', initial = null, initialHist =
   const flash = (t) => { setMsg(t); setTimeout(() => setMsg(''), 2500); };
   const holdNote = (k, note) => setHoldNotes((s) => holdNotesSet(s, k, note));
   // 보류 쓰기 요청 하나 — 진행 중인 다른 요청이 있으면 보내지 않고 거절(단추는 이미 잠겨 있다) · 시작하면 그 키의 지난 결과를 지운다 · 끝나면(성공 · 실패 · 시한) 잠금을 푼다
-  const runHold = (key, task) => {
+  //   meta.name — 잠긴 이유 글에 쓰는 대상 이름(holdBusyText) · meta.owner — 요청을 낸 창(겹친 거절을 받은 창이 ‘제 요청이 도는 중’ 인지 가린다 —
+  //   r3770e 는 키로 가려 같은 VM 의 다른 창(보류 탭 연장)이 도는 동안 VM 줄 창이 ‘저장 중’ 으로 남았다 — r3770f F4)
+  const runHold = (key, task, meta = {}) => {
     const r = holdRun.current;
-    if (r.cur) return Promise.reject(Object.assign(new Error(HOLD_BUSY_TEXT), { body: { code: 'hold-busy', key: r.key } }));   // key — 진행 중인 요청의 키(겹친 쪽이 제 창인지 가린다)
-    const id = ++r.id; r.cur = id; r.key = key;
-    setHoldBusy({ key, id }); holdNote(key, null);
-    return Promise.resolve().then(task).finally(() => { if (r.cur === id) { r.cur = 0; r.key = null; } setHoldBusy((b) => (b?.id === id ? null : b)); });
+    if (r.cur) return Promise.reject(Object.assign(new Error(HOLD_BUSY_TEXT), { body: { code: 'hold-busy', owner: r.owner } }));
+    const id = ++r.id; r.cur = id; r.owner = meta.owner ?? null;
+    setHoldBusy({ key, id, name: meta.name || '' }); holdNote(key, null);
+    return Promise.resolve().then(task).finally(() => { if (r.cur === id) { r.cur = 0; r.owner = null; } setHoldBusy((b) => (b?.id === id ? null : b)); });
   };
   // VM 줄 보류 창의 저장 결과 — 실패는 늘 그 VM 의 결과로(창이 지금 보이든 말든). 판이 바뀐 거절(409)이면 창(옛 판)을 닫고 다시 받는다 · 그 밖은 창을 열어 둔다(고쳐서 다시)
   const holdFail = (k, x, m, code) => {
@@ -469,7 +471,9 @@ export default function SnapshotTool({ scope = '', initial = null, initialHist =
                       {/* 보류 결과 표시는 VM 이름 칸에(r3770e N7 — 맨 오른쪽 신호 칸은 표가 가로로 밀리는 폭(400 · 1280 상자)에서 화면 밖이었다) */}
                       <button type="button" className="snp-vm" aria-expanded={isOpen} onClick={() => setOpen(isOpen ? '' : k)} title={`${x.name} — 누르면 스냅샷 ${x.snapshotCount}개가 펼쳐집니다`}>
                       <b><i className="snp-cv">{isOpen ? '▾' : '▸'}</i>{x.name}</b><span className="snp-sub">{group === 'corp' ? '' : `${x.corpName} · `}{x.cluster || '클러스터 없음'} · {x.host || '호스트 모름'}</span></button>
-                      {holdNotes[k] && <em className="snp-tg r snp-hfail" title={holdNotes[k].text}>보류 저장 실패</em>}</td>
+                      {/* r3770f F5: title 만으로는 터치 · 화면 읽기에 사유가 안 갔다 — 누르면 줄을 펼쳐(사유가 창 아래에 보인다) · 이름에 사유를 싣는다 */}
+                      {holdNotes[k] && <button type="button" className="snp-tg r snp-hfail" title={holdNotes[k].text} aria-label={`보류 저장 실패 — ${holdNotes[k].text}(누르면 줄을 펼칩니다)`}
+                        onClick={() => setOpen(k)}>보류 저장 실패</button>}</td>
                     <td><span className="snp-sub" style={{ color: 'var(--text)', fontSize: 12.5 }}>{x.oldestName || '—'}</span>
                       <span className="snp-sub">{numOrNull(x.oldestTs) != null ? `${dateText(x.oldestTs)} 만듦` : '생성일 못 읽음'}{x.oldestDesc ? ` · ${x.oldestDesc}` : ' · 설명 없음'}</span>
                       {/* 161회차(Chromium 판독): 이 줄은 접는다 — 한 줄 말줄임(.snp-sub)이면 153회차가 붙인 ‘ · 일부만 읽음’ 이 ‘ · 일…’ 로, 긴 사유(…모름(비활성 · 점검중))가 중간에서 잘렸다 */}
@@ -513,7 +517,7 @@ export default function SnapshotTool({ scope = '', initial = null, initialHist =
                   }
                   const vh = vmHist[k];
                   rows.push(
-                    <tr key={`${k}:h`} className="foot"><td /><td colSpan={cols - 1}><VmHistRow h={vh} /></td></tr>,
+                    <tr key={`${k}:h`} className="foot"><td /><td colSpan={cols - 1}><div className="snp-stick"><VmHistRow h={vh} /></div></td></tr>,
                   );
                   rows.push(
                     <tr key={`${k}:f`} className="foot"><td /><td colSpan={cols - 1}><span className="snp-foot">
@@ -526,15 +530,15 @@ export default function SnapshotTool({ scope = '', initial = null, initialHist =
                       {/* v3.77.0(결정 3): 쓰기 범위 밖 vCenter 의 VM 은 보류 단추 대신 사유(누르면 서버가 403 이던 것) — 판정 holdAction(snapText) */}
                       {holdAction(x, isAdmin) === 'locked' && <span className="snp-note">보류 — 쓰기 범위 밖이라 바꿀 수 없습니다</span>}
                       {(holdAction(x, isAdmin) === 'change' || holdAction(x, isAdmin) === 'new') && (
-                        <button type="button" className="snp-btn sm" disabled={!!holdBusy} title={holdBusy ? HOLD_BUSY_TEXT : undefined} onClick={() => { holdNote(k, null); setHoldForm(holdForm?.key === k ? null : { key: k, vcenterId: x.vcenterId, vmId: x.id, days: x.hold ? 0 : 30, reason: '',
+                        <button type="button" className="snp-btn sm" disabled={!!holdBusy} title={holdBusy ? `${holdBusyText(holdBusy, k)} — 끝난 뒤 다시 눌러 주세요.` : undefined} onClick={() => { holdNote(k, null); setHoldForm(holdForm?.key === k ? null : { key: k, vcenterId: x.vcenterId, vmId: x.id, days: x.hold ? 0 : 30, reason: '',
                           expect: { held: !!x.hold, at: x.hold ? numOrNull(x.hold.at) : null } }); }}>   {/* 결정 1: 연 때 본 판 */}
                           {x.hold ? '보류 바꾸기 · 풀기…' : '보류…'}</button>
                       )}
-                      {/* 잠긴 이유를 보이는 글로(r3770e N6 — title 만으로는 안 보였다) · 제 창이 저장 중이면 창이 ‘저장 중…’ 을 말한다 */}
-                      {holdAction(x, isAdmin) && holdAction(x, isAdmin) !== 'locked' && holdBusy && !(holdForm?.key === k && holdForm.busy) && <span className="snp-note">다른 보류 요청을 처리하는 중 — 끝나면 풀립니다</span>}
+                      {/* 잠긴 이유를 보이는 글로(r3770e N6 — title 만으로는 안 보였다) · 제 창이 저장 중이면 창이 ‘저장 중…’ 을 말한다 · 글은 부모의 holdBusy 에서(r3770f F3) */}
+                      {holdAction(x, isAdmin) && holdAction(x, isAdmin) !== 'locked' && holdBusy && !(holdForm?.key === k && holdForm.busy) && <span className="snp-note">{holdBusyText(holdBusy, k)} — 끝나면 풀립니다</span>}
                     </span>
                     {/* 보류 창 · 저장 결과(구조 재설계): 결과는 창이 아니라 그 VM 의 것(holdNotes) — 창 아래에, 창이 닫혀 있어도 보인다(위쪽 2.5초 안내는 표 아래 줄에서 안 보인다) */}
-                    {holdForm?.key === k && <HoldForm form={holdForm} setForm={setHoldForm} held={!!x.hold} run={runHold} locked={!!holdBusy && !holdForm.busy} onDone={(m) => holdDone(k, m)}
+                    {holdForm?.key === k && <HoldForm form={holdForm} setForm={setHoldForm} held={!!x.hold} run={(key, task, meta) => runHold(key, task, { ...meta, name: x.name })} locked={!!holdBusy && !holdForm.busy} onDone={(m) => holdDone(k, m)}
                       onFail={(m, code) => holdFail(k, x, m, code)} onClose={() => holdNote(k, null)} />}
                     {holdNotes[k] && <HoldNote text={holdNotes[k].text} label={`${x.name} 안내 지우기`} className="snp-rownote" onClear={() => holdNote(k, null)} />}
                     </td></tr>,
@@ -661,10 +665,11 @@ export function HoldForm({ form, setForm, held, run, locked = false, onDone, onF
     //   실패 사유는 창이 아니라 부르는 쪽의 결과 표(VM 키마다 — snapText.holdNotesSet)로: 창은 안 보이거나 버려질 수 있다(r3770b · c — 구조 재설계).
     //   onFail 이 없으면 이 창이 아직 열려 있을 때만 창 안에.
     //   run(부르는 쪽의 runHold)이 있으면 화면에 하나씩 — 진행 중인 다른 보류 요청이 있으면 거절(onFail).
-    (run ? run(form.key, () => saveHold(form)) : saveHold(form)).then(onDone).catch((e) => {
+    (run ? run(form.key, () => saveHold(form), { owner: form }) : saveHold(form)).then(onDone).catch((e) => {
       // 겹친 요청(같은 틱 두 번 누름 — runHold 가 보내지 않음)은 결과가 아니다 — 앞 요청이 이 창을 마무리한다 · 저장 중 표시만 되돌린다(앞 요청이 다른 창 것이면 잠김으로 보인다)
-      //   (r3770e N1: 진행 중인 요청이 이 창 것이면 건드리지 않는다 — 저장 중 표시를 되돌리면 첫 요청이 도는 동안 닫기 · 입력이 열렸다)
-      if (e?.body?.code === 'hold-busy') { if (e.body.key !== form.key) setForm(sameHoldForm(form.key, (g) => ({ ...g, busy: false }))); return; }
+      //   (r3770e N1: 진행 중인 요청이 이 창 것이면 건드리지 않는다 — 저장 중 표시를 되돌리면 첫 요청이 도는 동안 닫기 · 입력이 열렸다.
+      //    ‘이 창 것’ = 같은 판의 창(form 객체 — 두 번 누름은 같은 판에서 나온다). 키로 가리면 같은 VM 의 다른 창이 도는 동안 이 창이 ‘저장 중’ 으로 남았다 — r3770f F4)
+      if (e?.body?.code === 'hold-busy') { if (e.body.owner !== form) setForm(sameHoldForm(form.key, (g) => ({ ...g, busy: false }))); return; }
       if (onFail) onFail(e.message, e?.body?.code || '');
       else setForm(sameHoldForm(form.key, { ...form, busy: false, error: e.message }));
     });

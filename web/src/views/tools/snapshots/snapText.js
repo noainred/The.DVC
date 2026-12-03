@@ -518,6 +518,19 @@ export function holdNoteText(m, code, what = '보류를 저장하지 못했습�
 }
 /** 진행 중인 보류 요청이 있을 때 단추 title · 겹친 요청의 거절 사유. */
 export const HOLD_BUSY_TEXT = '다른 보류 요청을 처리하는 중입니다 — 끝난 뒤 다시 눌러 주세요.';
+/**
+ * 진행 중인 보류 요청을 말하는 글 — 부모(SnapshotTool)의 holdBusy 하나에서만 만든다(재반증 r3770f F1~F3).
+ *   r3770e 는 잠긴 이유 글을 ‘이 탭의 확인 줄 · 연장 창이 진행 중인가’(HoldList 지역 상태 ask · ext)로 가렸는데, 그 상태는 탭을 오가면 버려져
+ *   풀기 중에는 아무 글도 없었고(F1) 제가 시작한 연장을 ‘다른 요청’ 이라 했다(F2 · F3 — VM 줄). 무엇이 진행 중인지는 부모만 안다.
+ * @param {{ key: string, name?: string } | null} busy  진행 중인 요청(key ‘*’ = 풀기)
+ * @param {string | null} here  이 글을 보이는 VM 의 키(보류 탭이면 null)
+ */
+export function holdBusyText(busy, here = null) {
+  if (!busy) return '';
+  if (busy.key === '*') return '보류를 푸는 중입니다';
+  if (here != null && busy.key === here) return '이 VM 의 보류를 저장하는 중입니다';
+  return busy.name ? `${busy.name} 의 보류를 저장하는 중입니다` : '다른 보류 요청을 처리하는 중입니다';
+}
 /** 결과 표 갱신(순수) — note 가 null 이면 그 키를 지운다(없으면 같은 객체 — 상태가 바뀌지 않게). */
 export function holdNotesSet(notes, key, note) {
   const n = notes || {};

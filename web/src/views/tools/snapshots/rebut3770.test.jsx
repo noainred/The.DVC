@@ -65,8 +65,9 @@ describe('같은 창일 때만 바꾸기(sameHoldForm) · 두 소비처가 같�
     const tool = src('./SnapshotTool.jsx'); const list = src('./HoldList.jsx');
     expect(tool).toMatch(/holdNote\(k, \{ text: holdNoteText\(m, code\), name: x\.name, where: x\.vcName \}\);\n\s+setHoldForm\(sameHoldForm\(k, code === 'hold-changed' \? null : /);
     expect(list).toMatch(/onNote\(key, \{ text: holdNoteText\(m, code\), name: h\.vmName, where: h\.vcName \}\);\n\s+setExt\(sameHoldForm\(key, code === 'hold-changed' \? null : /);
-    expect(tool).toMatch(/run=\{runHold\}/);                // 두 창 모두 화면의 요청 하나씩(runHold)
-    expect(list).toMatch(/run=\{onRun\}/);
+    // 두 창 모두 화면의 요청 하나씩(runHold) — 잠긴 이유 글에 쓸 대상 이름을 싣는다(r3770f F2 · F3)
+    expect(tool).toMatch(/run=\{\(key, task, meta\) => runHold\(key, task, \{ \.\.\.meta, name: x\.name \}\)\}/);
+    expect(list).toMatch(/run=\{\(key, task, meta\) => onRun\(key, task, \{ \.\.\.meta, name: extRow\.vmName \}\)\}/);
     expect(tool).not.toMatch(/holdFailPlace|holdFormRef/);
     expect(list).not.toMatch(/holdFailPlace|extRef|setNotice/);
   });
@@ -76,10 +77,13 @@ describe('화면 3 · 4 · 5차 판독 — VM 줄 안의 보류 창 · 실패 �
   it('표 안에서는 모든 폭에 — 왼쪽에 붙이고 폭은 표 상자(가로 스크롤 감싸개) 기준으로 접는다', async () => {
     const { stripComments } = await import('../../../test/_stripComments.js');
     const css = stripComments(src('./snapshots.css'));
-    const m = /\.snp-tbl \.snp-hold, \.snp-tbl \.snp-rownote \{([^}]*)\}/.exec(css);
+    const m = /\.snp-tbl \.snp-hold, \.snp-tbl \.snp-rownote(?:, [^{]*)? \{([^}]*)\}/.exec(css);
     expect(m).not.toBeNull();
     expect(m[1]).toMatch(/position: sticky; left: 0;/);
     expect(m[1]).toMatch(/max-width: calc\(100cqw - 52px\);/);   // 4차 실측: vw 어림은 13px 넘침
+    // 9차 실측(400px): 펼친 줄의 바닥 줄(잠긴 이유 글 · 데이터스토어) · 이력 줄도 표 폭 그대로라 상자 밖이었다 — 같은 규칙에(r3770f)
+    expect(css).toMatch(/\.snp-tbl \.snp-hold, \.snp-tbl \.snp-rownote, \.snp-tbl \.snp-foot, \.snp-tbl \.snp-stick \{/);
+    expect(src('./SnapshotTool.jsx')).toMatch(/<div className="snp-stick"><VmHistRow h=\{vh\} \/><\/div>/);
     expect(m[1]).toMatch(/white-space: normal;/);
     expect(css).not.toMatch(/@media \(max-width: 720px\) \{ \.snp-(hold|rownote) \{/);   // 5차 실측: 720px 아래만이면 1280 · 1024 에서 상자 밖
     expect(css).toMatch(/div:has\(> table\.snp-tbl\) \{ container-type: inline-size; \}/);   // cqw 의 기준 = 표 상자
