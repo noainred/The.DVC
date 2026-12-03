@@ -7,13 +7,13 @@
  * 지금 상태는 서버(snaphist/view.js holdRows)가 정한다 — ‘확인 못 함’(그 vCenter 를 지금 못 읽음)을 ‘VM 없음’ 으로 단정하지 않는다.
  * 좁은 화면(720px 이하)은 표 대신 카드로 쌓는다(가로로 밀지 않음 · 여러 건 고르기는 넓은 화면에서만).
  */
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { postJson } from '../../../api.js';
 import { STable } from '../../../components/STable.jsx';
 import { useNarrowScreen } from '../../../components/useNarrowScreen.js';
 import { requireChanged } from '../../changeResult.js';
 import { numOrNull } from '../../../numOrNull.js';
-import { HOLD_VIEWS, HOLD_STATE_CLS, holdMatch, holdSummary, holdStateText, holdLeftDays, holdSort, holdKeyOf, holdPlaceText, dateText, sameHoldForm, holdFailPlace } from './snapText.js';
+import { HOLD_VIEWS, HOLD_STATE_CLS, holdMatch, holdSummary, holdStateText, holdLeftDays, holdSort, holdKeyOf, holdPlaceText, dateText, sameHoldForm, holdNoteText, holdNoteLines } from './snapText.js';
 
 /**
  * 연장 창의 기본 기간(반증 r3350 D2): 창은 ‘오늘부터 N일’ 로 다시 건다 — 고정 30일이면 80일 남은 보류의 ‘연장’ 이 기간을 줄였다.
@@ -51,7 +51,17 @@ function LeftBar({ h, now, daysMax, short = false }) {   // short = 표(끝나�
  * @param {boolean} p.unreadable 보류 파일을 읽지 못함 — 풀기 · 연장을 잠근다
  * @param {Function} p.ExtendForm 연장 창(SnapshotTool 의 HoldForm — 같은 저장 경로 saveHold)
  */
-export default function HoldList({ rows, isAdmin, unreadable = false, daysMax = 90, max = null, total = null, now = Date.now(), onChanged, ExtendForm }) {
+/** 보류 저장 결과 한 줄(VM 줄 · 보류 탭 목록 위) — 그 VM 의 창을 다시 열거나 저장이 되면 스스로 지워지고, ‘지우기’ 로 직접 지울 수도 있다(VM 이 표에서 빠져 창을 다시 열 길이 없을 때). */
+export function HoldNote({ text, className = '', onClear }) {
+  return (
+    <div className={`snp-hwarn snp-hnote ${className}`.trim()} role="status">
+      <span>{text}</span>
+      {onClear && <button type="button" className="snp-btn sm" onClick={onClear} aria-label="이 안내 지우기">지우기</button>}
+    </div>
+  );
+}
+
+export default function HoldList({ rows, isAdmin, unreadable = false, daysMax = 90, max = null, total = null, now = Date.now(), onChanged, ExtendForm, notes = null, onNote = () => {} }) {
   const narrow = useNarrowScreen('(max-width: 720px)');
   const [view, setView] = useState('all');
   const [q, setQ] = useState('');
@@ -59,10 +69,9 @@ export default function HoldList({ rows, isAdmin, unreadable = false, daysMax = 
   const [ask, setAsk] = useState(null);      // { keys, label }
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
-  const [notice, setNotice] = useState('');   // v3.77.0: 판이 바뀌어 거절된 사유 — 다시 받은 목록 위에 남긴다(잠깐 뜨고 사라지는 안내가 아니라)
+  // v3.77.0: 보류 저장 결과(판이 바뀐 거절 · 연장 실패)는 스냅샷 화면이 VM 키마다 갖는다(notes · onNote — 구조 재설계) — 목록 위에 남기고 탭을 옮겨도 남는다.
+  //   여러 건 풀기의 거절은 키 ‘*’.
   const [ext, setExt] = useState(null);      // 연장 창 { key, vcenterId, vmId, days, reason }
-  const extRef = useRef(null);
-  extRef.current = ext;
   const sum = holdSummary(rows, now);
   const ql = q.trim().toLowerCase();
   const shown = useMemo(() => holdSort(rows).filter((h) => holdMatch(h, view, now))
@@ -75,12 +84,11 @@ export default function HoldList({ rows, isAdmin, unreadable = false, daysMax = 
   const allOn = pickable.length > 0 && pickable.every((h) => sel[holdKeyOf(h)]);
   const showBy = isAdmin && (rows || []).some((h) => h.by);
 
-  const askRelease = (hs, label) => { setErr(''); setNotice(''); setExt(null); setAsk({ keys: hs, label }); };
-  // r3770c: 연장 창 저장 실패 — 판정 holdFailPlace(snapText) 하나. 'form' 이면 그 창 안(고쳐서 다시), 'note' 면 창을 닫고 목록 위 안내
-  //   (어느 VM 인지 이름을 붙인다 — 그 사이 다른 줄의 창이 열려 있을 수 있다) · 판이 바뀐 거절(409)이면 다시 받는다.
+  const askRelease = (hs, label) => { setErr(''); onNote('*', null); for (const h of hs) onNote(holdKeyOf(h), null); setExt(null); setAsk({ keys: hs, label }); };
+  // 연장 창의 저장 결과 — 실패는 늘 그 VM 의 결과로(목록 위 · 이름을 붙여). 판이 바뀐 거절(409)이면 창(옛 판)을 닫고 다시 받는다 · 그 밖은 창을 열어 둔다(고쳐서 다시)
   const extFail = (key, name, m, code) => {
-    if (holdFailPlace(extRef.current, key, code) === 'form') { setExt(sameHoldForm(key, (g) => ({ ...g, busy: false, error: m }))); return; }
-    setExt(sameHoldForm(key, null)); setNotice(name ? `${name} — ${m}` : m);
+    onNote(key, { text: holdNoteText(m, code), name });
+    setExt(sameHoldForm(key, code === 'hold-changed' ? null : (g) => ({ ...g, busy: false })));
     if (code === 'hold-changed') onChanged?.('');
   };
   const doRelease = () => {
@@ -88,13 +96,13 @@ export default function HoldList({ rows, isAdmin, unreadable = false, daysMax = 
     setBusy(true); setErr('');
     releaseHoldKeys(ask.keys).then((m) => { setBusy(false); setAsk(null); setSel({}); onChanged?.(m); })
       // v3.77.0(결정 1): 판이 바뀐 보류가 있으면(409 hold-changed) 확인 줄을 닫고 목록을 다시 받는다 — 옛 목록 그대로 다시 누르지 않게
-      .catch((e) => { setBusy(false); if (e?.body?.code === 'hold-changed') { setAsk(null); setSel({}); setNotice(e.message); onChanged?.(''); } else setErr(e.message); });
+      .catch((e) => { setBusy(false); if (e?.body?.code === 'hold-changed') { setAsk(null); setSel({}); onNote('*', { text: e.message }); onChanged?.(''); } else setErr(e.message); });
   };
   const releaseLabel = (h) => (h.state === 'gone' ? `‘${h.vmName}’ 은 VM 이 없어 보류만 지웁니다.` : `‘${h.vmName}’ 의 보류를 풉니다 — 다음 판정부터 사내 기준으로 다시 봅니다.`);
   const actions = (h) => canWrite && (!rowWrite(h) ? <span className="snp-note">쓰기 범위 밖</span> :
     <span className="snp-hact">
       {h.state === 'has' && ExtendForm && (
-        <button type="button" className="snp-btn sm" onClick={() => { setAsk(null); setNotice(''); setExt(ext?.key === holdKeyOf(h) ? null : { key: holdKeyOf(h), vcenterId: h.vcenterId, vmId: h.vmId, days: extendDays(h, now), reason: h.reason || '', expect: { held: true, at: numOrNull(h.at) } }); }}>연장…</button>
+        <button type="button" className="snp-btn sm" onClick={() => { setAsk(null); onNote('*', null); onNote(holdKeyOf(h), null); setExt(ext?.key === holdKeyOf(h) ? null : { key: holdKeyOf(h), vcenterId: h.vcenterId, vmId: h.vmId, days: extendDays(h, now), reason: h.reason || '', expect: { held: true, at: numOrNull(h.at) } }); }}>연장…</button>
       )}
       <button type="button" className="snp-btn sm" onClick={() => askRelease([h], releaseLabel(h))}>풀기</button>
     </span>
@@ -103,7 +111,10 @@ export default function HoldList({ rows, isAdmin, unreadable = false, daysMax = 
 
   return (
     <div className="snp-holds">
-      {notice && <div className="snp-hwarn" role="status">{notice}</div>}
+      {/* 보류 저장 결과(스냅샷 화면의 notes) — 지금 연장 창이 열린 VM 의 것은 그 창 아래에(한 곳에만) */}
+      {holdNoteLines(notes).filter((n) => !(extRow && n.key === ext.key)).map((n) => (
+        <HoldNote key={n.key} text={n.text} onClear={() => onNote(n.key, null)} />
+      ))}
       {unreadable && <div className="snp-note warn">보류 목록 파일을 읽지 못했습니다 — 마지막으로 읽은 목록을 보여 줍니다(원본은 그대로 · 다시 읽음). 그동안 풀기 · 연장은 잠급니다.</div>}
       <div className="snp-hkpis" aria-label="보류 요약">
         <div className="snp-kp"><span className="l">보류 중</span><span className="v">{sum.n.toLocaleString('en-US')}</span>
@@ -147,8 +158,9 @@ export default function HoldList({ rows, isAdmin, unreadable = false, daysMax = 
       {extRow && ExtendForm && (
         <div className="snp-hext" aria-label={`${extRow.vmName} 보류 연장`}>
           <span><b>{extRow.vmName}</b> 연장 — 오늘부터 고른 기간 · 사유는 그대로 채워 둡니다</span>
-          <ExtendForm form={ext} setForm={setExt} held onDone={(m) => { setExt(sameHoldForm(ext.key, null)); onChanged?.(m); }}
-            onFail={(m, code) => extFail(ext.key, extRow.vmName, m, code)} />
+          <ExtendForm form={ext} setForm={setExt} held onStart={() => onNote(ext.key, null)} onDone={(m) => { onNote(ext.key, null); setExt(sameHoldForm(ext.key, null)); onChanged?.(m); }}
+            onFail={(m, code) => extFail(ext.key, extRow.vmName, m, code)} onClose={() => onNote(ext.key, null)} />
+          {notes?.[ext.key] && <HoldNote text={notes[ext.key].text} onClear={() => onNote(ext.key, null)} />}
         </div>
       )}
       {narrow ? (

@@ -7,7 +7,7 @@ import fs from 'node:fs';
 const put = vi.fn();
 vi.mock('../../../api.js', async (orig) => ({ ...(await orig()), fetchJson: () => new Promise(() => {}), putJson: (...a) => put(...a), canCsv: () => true, toolAllowed: () => true, hasRole: () => true }));
 const { HoldForm } = await import('./SnapshotTool.jsx');
-const { sameHoldForm, holdFailPlace } = await import('./snapText.js');
+const { sameHoldForm } = await import('./snapText.js');
 const src = (f) => fs.readFileSync(new URL(f, import.meta.url), 'utf8');
 
 /** 요소 나무에서 button 요소를 차례로 모은다(HoldForm 은 훅이 없어 함수로 불러 나무를 얻는다). */
@@ -51,14 +51,9 @@ describe('보류 창 — 실패는 부르는 쪽(onFail)이 둘 곳을 정한다
   });
 });
 
-describe('r3770c — 실패 사유를 둘 곳(holdFailPlace) · 같은 창일 때만 바꾸기(sameHoldForm)', () => {
-  it('409 는 늘 줄(note) · 다른 거절은 그 창이 열려 있을 때만 창 안(form) — 다른 줄 창 · 닫힌 창이면 줄', () => {
-    expect(holdFailPlace({ key: 'A' }, 'A', 'hold-changed')).toBe('note');
-    expect(holdFailPlace({ key: 'A' }, 'A', '')).toBe('form');
-    expect(holdFailPlace({ key: 'A' }, 'A', 'holdsUnreadable')).toBe('form');
-    expect(holdFailPlace({ key: 'B' }, 'A', '')).toBe('note');
-    expect(holdFailPlace(null, 'A', '')).toBe('note');
-  });
+describe('같은 창일 때만 바꾸기(sameHoldForm) · 두 소비처가 같은 결과 표로', () => {
+  // r3770c 뒤 구조 재설계: 실패 사유를 ‘어디에 둘지’ 판정(holdFailPlace)을 걷고, 결과는 VM 키마다 스냅샷 화면이 갖는다(snapText.holdNotesSet).
+  //   동작(저장 → 다른 줄 펼침 → 거절 → 다른 줄 창 · 탭 옮김 · 접힌 줄 표시 · 지우는 때)은 holdNotes3770.test.jsx 가 실제 화면을 눌러 본다.
   it('같은 키일 때만 바꾸고(값 · 함수) 다른 창 · 닫힌 창은 그대로', () => {
     const a = { key: 'A', days: 30 }; const b = { key: 'B', days: 7, reason: '적던 것' };
     expect(sameHoldForm('A', null)(a)).toBe(null);
@@ -66,19 +61,12 @@ describe('r3770c — 실패 사유를 둘 곳(holdFailPlace) · 같은 창일 �
     expect(sameHoldForm('A', (f) => ({ ...f, busy: false }))(a)).toEqual({ key: 'A', days: 30, busy: false });
     expect(sameHoldForm('A', null)(null)).toBe(null);
   });
-  it('두 소비처(VM 줄 · 보류 탭 연장 창)가 같은 판정으로 — 사유는 줄(holdNotes) · 목록 위(이름을 붙여), 409 면 다시 받기, 성공은 그 창일 때만 닫기', () => {
+  it('VM 줄 · 보류 탭 연장 창이 같은 글(holdNoteText)로 같은 결과 표에 — 창 갱신은 sameHoldForm 으로만', () => {
     const tool = src('./SnapshotTool.jsx'); const list = src('./HoldList.jsx');
-    expect(tool).toMatch(/onFail=\{\(m, code\) => holdFail\(k, m, code\)\}/);
-    expect(tool).toMatch(/if \(holdFailPlace\(holdFormRef\.current, k, code\) === 'form'\) \{ setHoldForm\(sameHoldForm\(k, \(g\) => \(\{ \.\.\.g, busy: false, error: m \}\)\)\); return; \}/);
-    expect(tool).toMatch(/setHoldForm\(sameHoldForm\(k, null\)\); setHoldNotes\(\(s\) => \(\{ \.\.\.s, \[k\]: m \}\)\);\n\s+if \(code === 'hold-changed'\) setTick/);
-    expect(tool).toMatch(/\{holdNotes\[k\] && holdForm\?\.key !== k && <div className="snp-hwarn snp-rownote" role="status">\{holdNotes\[k\]\}<\/div>\}/);
-    expect(tool).toMatch(/onClick=\{\(\) => \{ setHoldNotes\(\(s\) => dropKey\(s, k\)\); setHoldForm\(holdForm\?\.key === k \? null : \{/);   // 창을 열면 그 줄의 지난 사유를 지운다
-    expect(tool).toMatch(/onDone=\{\(m\) => \{ setHoldForm\(sameHoldForm\(k, null\)\); flash\(m\);/);
-    expect(list).toMatch(/onFail=\{\(m, code\) => extFail\(ext\.key, extRow\.vmName, m, code\)\}/);
-    expect(list).toMatch(/if \(holdFailPlace\(extRef\.current, key, code\) === 'form'\)/);
-    expect(list).toMatch(/setExt\(sameHoldForm\(key, null\)\); setNotice\(name \? `\$\{name\} — \$\{m\}` : m\);\n\s+if \(code === 'hold-changed'\) onChanged\?\.\(''\);/);
-    expect(list).toMatch(/onDone=\{\(m\) => \{ setExt\(sameHoldForm\(ext\.key, null\)\); onChanged\?\.\(m\); \}\}/);
-    expect(list).toMatch(/onClick=\{\(\) => \{ setAsk\(null\); setNotice\(''\); setExt\(/);   // 연장 창을 열면 지난 거절 안내를 지운다(풀기 확인과 같다)
+    expect(tool).toMatch(/holdNote\(k, \{ text: holdNoteText\(m, code\), name \}\);\n\s+setHoldForm\(sameHoldForm\(k, code === 'hold-changed' \? null : /);
+    expect(list).toMatch(/onNote\(key, \{ text: holdNoteText\(m, code\), name \}\);\n\s+setExt\(sameHoldForm\(key, code === 'hold-changed' \? null : /);
+    expect(tool).not.toMatch(/holdFailPlace|holdFormRef/);
+    expect(list).not.toMatch(/holdFailPlace|extRef|setNotice/);
   });
 });
 

@@ -504,10 +504,24 @@ export function sameHoldForm(key, next) {
 }
 
 /**
- * r3770c: 보류 창 저장이 실패했을 때 사유를 어디에 둘지 — 'form'(그 창 안 · 고쳐서 다시 저장) | 'note'(그 줄 · 보류 탭은 목록 위).
- *   판이 바뀐 거절(409 hold-changed)은 늘 'note'(창을 닫고 다시 받는다 — 열어 둔 창은 옛 판을 들고 있다).
- *   그 밖의 거절은 지금 열린 창이 그 키일 때만 'form' — 저장 중에 다른 줄의 창을 열었거나 닫았으면 'note'(사유가 어디에도 안 보이는 무음 실패 금지).
+ * v3.77.0 보류 저장 결과 — **구조 재설계**(r3770 ④ · r3770b · 화면 2차 · r3770c 가 부분 수정마다 새 결함을 냈다):
+ *   결과(실패 사유)는 **VM 키마다 하나**, 스냅샷 화면(부모)이 갖는다. 창(VM 줄 · 보류 탭 연장 — 화면마다 하나뿐)은 결과를 들지 않는다 —
+ *   창은 펼친 줄 · 탭 · 다른 줄 창에 따라 안 보이거나 버려져, 창에 넣은 사유가 어디에도 남지 않았다(실패 시점에 ‘어디에 둘지’ 판정하던 holdFailPlace 를 걷었다).
+ *   보이는 곳: VM 줄(펼치면 창 아래 · 접혀 있어도 신호 칸 ‘보류 저장 실패’) · 보류 탭(목록 위 — VM 이름을 붙여). 탭을 옮겨도 남는다.
+ *   지우는 때: 그 VM 의 창을 열거나 닫음 · 그 VM 저장을 다시 누름 · 그 VM 저장 성공 · 그 VM 을 풀기로 고름.
  */
-export function holdFailPlace(openForm, key, code) {
-  return code !== 'hold-changed' && openForm && openForm.key === key ? 'form' : 'note';
+/** 창 밖에 남기는 보류 실패 글 — 409(판이 바뀜)는 서버 사유 그대로(이미 ‘아무것도 바꾸지 않았습니다’ 를 말한다), 그 밖은 무엇이 실패했는지 붙인다(반증 r3770c). */
+export function holdNoteText(m, code) {
+  return code === 'hold-changed' ? m : `보류를 저장하지 못했습니다 — ${m}`;
+}
+/** 결과 표 갱신(순수) — note 가 null 이면 그 키를 지운다(없으면 같은 객체 — 상태가 바뀌지 않게). */
+export function holdNotesSet(notes, key, note) {
+  const n = notes || {};
+  if (note == null) { if (!Object.hasOwn(n, key)) return n; const o = { ...n }; delete o[key]; return o; }
+  return { ...n, [key]: note };
+}
+/** 보류 탭 목록 위 글 — 여러 건 풀기 거절(‘*’)이 먼저, 그 뒤 VM 마다 ‘이름 — 사유’. */
+export function holdNoteLines(notes) {
+  const es = Object.entries(notes || {});
+  return [...es.filter(([k]) => k === '*'), ...es.filter(([k]) => k !== '*')].map(([k, v]) => ({ key: k, text: v?.name ? `${v.name} — ${v.text}` : String(v?.text || '') }));
 }
