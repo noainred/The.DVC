@@ -176,7 +176,8 @@ const laterStamp = (a, b) => b.wt > a.wt || (b.wt === a.wt && b.sq > a.sq);
 const laterOf = (a, b) => (a && b ? (laterStamp(a, b) ? b : a) : (b || a || null));
 const setOst = (id, o) => { if (o) ostamps.set(id, o); else ostamps.delete(id); };
 const base = () => path.basename(FILE());
-const errText = (e) => String(e?.code || e?.message || e).slice(0, 120);
+// ENOTREG 는 errno 가 아니다(readRegular 가 붙인다) — 무엇이 그 자리에 있는지 글로 보인다(반증 12회차 D2)
+const errText = (e) => String(e?.code === 'ENOTREG' ? `ENOTREG — ${e.message}` : (e?.code || e?.message || e)).slice(0, 120);
 
 /** DB 행 → 레코드(예전 JSON 레코드와 같은 모양). */
 /**
@@ -281,7 +282,10 @@ function readRegular(file, max = 0) {
   const fd = fs.openSync(file, fs.constants.O_RDONLY | O_NONBLOCK);
   try {
     const st = fs.fstatSync(fd);
-    if (!st.isFile()) throw Object.assign(new Error(`${path.basename(file)} 이 일반 파일이 아닙니다`), { code: st.isDirectory() ? 'EISDIR' : 'ENOTREG' });
+    if (!st.isFile()) {
+      const what = st.isDirectory() ? '폴더' : st.isFIFO() ? '이름 있는 파이프' : st.isCharacterDevice() ? '문자 장치' : st.isBlockDevice() ? '블록 장치' : st.isSocket() ? '소켓' : '알 수 없는 종류';
+      throw Object.assign(new Error(`${path.basename(file)} 이 일반 파일이 아닙니다(${what})`), { code: st.isDirectory() ? 'EISDIR' : 'ENOTREG' });
+    }
     if (!max) return fs.readFileSync(fd);
     const b = Buffer.alloc(max); const n = fs.readSync(fd, b, 0, max, 0);
     return b.subarray(0, n);

@@ -38,6 +38,8 @@ function failJsonOpen(J, code, when = () => true) {
 function fresh() {
   _resetOsRecorder(); osStore._resetOsStore(); _resetOsDb();
   for (const f of [DB_FILE(), `${DB_FILE()}-wal`, `${DB_FILE()}-shm`, path.join(config.configDir, 'os-inventory.json'), path.join(config.configDir, 'os-inventory.json.floor')]) { try { fs.rmSync(f, { recursive: true, force: true }); } catch { /* */ } }
+  // 옆 파일 없음 판(realOs369NoSide.test.js — 반증 12회차 D1): 바닥 옆 파일 자리를 막아 그것이 가리던 장치를 혼자서도 시험한다
+  if (process.env.OS_TEST_NO_SIDE === '1') fs.mkdirSync(path.join(config.configDir, 'os-inventory.json.floor'), { recursive: true });
 }
 
 const R94 = L('Rocky Linux', '9.4', 'Rocky Linux 9.4 (Blue Onyx)', '5.14.0-427.42.1.el9_4.x86_64');

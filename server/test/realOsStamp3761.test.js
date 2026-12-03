@@ -16,6 +16,13 @@ import { runExitFlush } from '../src/util/exitFlush.js';
 import * as osStore from '../src/inventory/osStore.js';
 
 const JSON_FILE = () => path.join(config.configDir, 'os-inventory.json');
+/**
+ * 옆 파일 없음 판(반증 12회차 D1): `realOsStamp3761NoSide.test.js` 가 OS_TEST_NO_SIDE=1 로 이 파일 전체를 한 번 더 돈다 — fresh() 가 바닥 옆 파일 자리를 막는다(blockSide).
+ *   옆 파일은 DB 를 열 때도 읽혀(V1) 다시 매기기 · 믿음 · 파일 레코드 바닥 · 삭제 표지 메타 바닥을 가렸다 — 옆 파일이 없는 기동(쓰기 실패 · 옆 파일 없이 복원한 JSON ·
+ *   v3.76.0 이하가 쓴 파일 · 일반 파일이 아님)은 운영에서 생기므로 그 장치들을 혼자서도 시험한다. 옆 파일이 있어야 성립하는 시험(88 · 89 · 91 · 92 · 93)은 그 판에서 뺀다.
+ */
+const NO_SIDE = process.env.OS_TEST_NO_SIDE === '1';
+const SIDE_ONLY = { skip: NO_SIDE ? '옆 파일이 있어야 성립하는 시험(옆 파일 없음 판에서는 뺀다)' : false };
 const gvm = (vc, ref, guestOS = 'Red Hat Enterprise Linux 8 (64-bit)') => ({ id: `${vc}:${ref}`, name: ref, vcenterId: vc, host: 'esx1', cluster: 'c', guestOS, instanceUuid: '' });
 const RHEL94 = { os: 'Red Hat Enterprise Linux 9.4 (Plow)', osVersion: '9.4', family: 'RHEL', osId: 'rhel', kernel: '5.14.0-427' };
 const ROCKY9 = { os: 'Rocky Linux 9.4 (Blue Onyx)', osVersion: '9.4', family: 'Rocky', osId: 'rocky', kernel: '5.14.0-427' };
@@ -23,6 +30,7 @@ const ROCKY9 = { os: 'Rocky Linux 9.4 (Blue Onyx)', osVersion: '9.4', family: 'R
 function fresh() {
   _resetOsRecorder(); osStore._resetOsStore(); _resetOsDb();
   for (const f of [DB_FILE(), `${DB_FILE()}-wal`, `${DB_FILE()}-shm`, `${DB_FILE()}.moved`, `${DB_FILE()}.blocker`, JSON_FILE(), `${JSON_FILE()}.floor`]) { try { fs.rmSync(f, { recursive: true, force: true }); } catch { /* */ } }
+  if (NO_SIDE) blockSide();
 }
 /**
  * 바닥 옆 파일(R11)을 쓰지도 읽지도 못하게 한다(그 자리에 폴더) — 옆 파일이 없는 경우(쓰기 실패 · 옆 파일 없이 복원한 JSON · 옆 파일을 모르는 v3.76.0 이하가 쓴 파일)의 대비
@@ -1815,7 +1823,7 @@ test('55 기동 들여오기의 트랜잭션이 실패해도(디스크 가득) �
   let undoRead = null;
   try {
     aheadBase({ gone: true });
-    fs.rmSync(`${JSON_FILE()}.floor`, { force: true });                     // 옆 파일이 없을 때(옛 판이 쓴 폴백 파일 — 있으면 P1 이 그 바닥 위로 써 들여올 행이 없다 · 반증 11회차 V1)
+    fs.rmSync(`${JSON_FILE()}.floor`, { recursive: true, force: true });    // 옆 파일이 없을 때(옛 판이 쓴 폴백 파일 — 있으면 P1 이 그 바닥 위로 써 들여올 행이 없다 · 반증 11회차 V1)
     undoRead = jsonReadFails(); osStore.getOsResults();                      // P1 — 미룸
     osStore.upsertOs(gvm('vc-a', 'k1'), ROCKY('9.4')); clock.adv(2_000);
     osStore.pruneMissing({ vcenters: [{ id: 'vc-a', status: 'connected' }], vms: [gvm('vc-a', 'keep'), gvm('vc-a', 'k1')] }, { registryIds: ['vc-a'] }); clock.adv(2_000);
@@ -2716,7 +2724,7 @@ function rescanWithoutDbThenBoot(kind) {
   return osStore.getScanInfo('vc-a:f')?.osVersion;
 }
 
-test('88 모든 VM 을 지워 파일에 레코드가 없을 때도(바닥 칸을 실을 레코드가 없다) — 바닥이 미래 · 한도면 다음 프로세스가 DB 없이 다시 조회한 결과를 다음 기동이 거르지 않는다: 바닥 옆 파일(반증 10회차 U2 · R10 의 퇴행)', () => {
+test('88 모든 VM 을 지워 파일에 레코드가 없을 때도(바닥 칸을 실을 레코드가 없다) — 바닥이 미래 · 한도면 다음 프로세스가 DB 없이 다시 조회한 결과를 다음 기동이 거르지 않는다: 바닥 옆 파일(반증 10회차 U2 · R10 의 퇴행)', SIDE_ONLY, () => {
   mock.timers.enable({ apis: ['setTimeout'] });
   const unq = quietOn();
   const fc = fileClock();
@@ -2733,7 +2741,7 @@ test('88 모든 VM 을 지워 파일에 레코드가 없을 때도(바닥 칸을
   } finally { fc.undo(); clock.reset(); unq(); endTimers(); }
 });
 
-test('89 옛 판(표지를 모른다)이 그 사이 JSON 을 다시 써 바닥 칸이 사라져도 — 다음 프로세스가 DB 없이 다시 조회한 결과를 다음 기동이 거르지 않는다: 옆 파일은 옛 판이 건드리지 않는다(R10 남긴 것 ⑪)', () => {
+test('89 옛 판(표지를 모른다)이 그 사이 JSON 을 다시 써 바닥 칸이 사라져도 — 다음 프로세스가 DB 없이 다시 조회한 결과를 다음 기동이 거르지 않는다: 옆 파일은 옛 판이 건드리지 않는다(R10 남긴 것 ⑪)', SIDE_ONLY, () => {
   mock.timers.enable({ apis: ['setTimeout'] });
   const unq = quietOn();
   const fc = fileClock();
@@ -2771,7 +2779,7 @@ test('90 바닥 옆 파일을 쓰지 못해도(그 자리에 폴더) — JSON �
   } finally { console.warn = w0; console.log = l0; clock.reset(); endTimers(); }
 });
 
-test('91 지우는 저장의 먼저 쓰기가 실패하고(디스크 가득 — 큰 JSON 만) 트랜잭션은 성공한 뒤 종료해도 — 옆 파일을 먼저 썼으면 다음 프로세스가 DB 없이 다시 조회한 결과를 다음 기동이 거르지 않는다(R8 · R10 남긴 것 ⑩)', () => {
+test('91 지우는 저장의 먼저 쓰기가 실패하고(디스크 가득 — 큰 JSON 만) 트랜잭션은 성공한 뒤 종료해도 — 옆 파일을 먼저 썼으면 다음 프로세스가 DB 없이 다시 조회한 결과를 다음 기동이 거르지 않는다(R8 · R10 남긴 것 ⑩)', SIDE_ONLY, () => {
   mock.timers.enable({ apis: ['setTimeout'] });
   const unq = quietOn();
   const fc = fileClock();
@@ -2800,7 +2808,7 @@ test('91 지우는 저장의 먼저 쓰기가 실패하고(디스크 가득 — 
   } finally { fs.renameSync = ren0; fc.undo(); clock.reset(); unq(); endTimers(); }
 });
 
-test('92 바닥 근거가 옆 파일에만 있는 채(시계가 앞선 JSON 모드 프로세스가 쓰고 모두 지운 빈 파일) DB 로 기동해 다시 조회해도 — 그 앞선 때 떠 둔 사본을 되돌린 들여오기에 지지 않는다: DB 를 열 때도 옆 파일을 읽는다(반증 11회차 V1)', () => {
+test('92 바닥 근거가 옆 파일에만 있는 채(시계가 앞선 JSON 모드 프로세스가 쓰고 모두 지운 빈 파일) DB 로 기동해 다시 조회해도 — 그 앞선 때 떠 둔 사본을 되돌린 들여오기에 지지 않는다: DB 를 열 때도 옆 파일을 읽는다(반증 11회차 V1)', SIDE_ONLY, () => {
   mock.timers.enable({ apis: ['setTimeout'] });
   const unq = quietOn();
   const fc = fileClock();
@@ -2828,7 +2836,7 @@ test('92 바닥 근거가 옆 파일에만 있는 채(시계가 앞선 JSON 모�
   } finally { fc.undo(); clock.reset(); unq(); endTimers(); }
 });
 
-test('93 옆 파일 · JSON 자리에 FIFO 가 있어도 — JSON 모드 적재가 멈추지 않는다: 일반 파일만 막힘 없이 연다(반증 11회차 V2 · JSON 자리는 main 부터 같았다)', (t) => {
+test('93 옆 파일 · JSON 자리에 FIFO 가 있어도 — JSON 모드 적재가 멈추지 않는다: 일반 파일만 막힘 없이 연다(반증 11회차 V2 · JSON 자리는 main 부터 같았다)', SIDE_ONLY, (t) => {
   const { execFileSync } = createRequire(import.meta.url)('node:child_process');
   try { execFileSync('mkfifo', ['--version'], { stdio: 'ignore' }); } catch { t.skip('mkfifo 없음'); return; }
   mock.timers.enable({ apis: ['setTimeout'] });
@@ -2842,15 +2850,18 @@ test('93 옆 파일 · JSON 자리에 FIFO 가 있어도 — JSON 모드 적재�
       fs.rmSync(p, { force: true }); execFileSync('mkfifo', [p]);
       loseDb();
       const src = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../src/inventory/osStore.js');
-      let out = '';
-      try {
-        out = String(execFileSync(process.execPath, ['--experimental-sqlite', '--no-warnings', '--input-type=module', '-e',
-          `const s = await import(${JSON.stringify(src)}); s.getOsResults(); console.log(JSON.stringify({ mode: s.osStoreMode(), pend: s.osStoreStatus().importPending })); process.exit(0);`],
-        { env: { ...process.env, CONFIG_DIR: config.configDir }, timeout: 20_000, stdio: ['ignore', 'pipe', 'ignore'] })).trim();
-      } catch (e) { assert.fail(`${target}: JSON 모드 적재가 끝나지 않았다(${e.code === 'ETIMEDOUT' || e.signal ? '20초 시한 — FIFO 에서 멈춤' : e.message})`); }
-      const r = JSON.parse(out.split('\n').pop());
+      const { spawnSync } = createRequire(import.meta.url)('node:child_process');
+      const c = spawnSync(process.execPath, ['--experimental-sqlite', '--no-warnings', '--input-type=module', '-e',
+        `const s = await import(${JSON.stringify(src)}); s.getOsResults(); console.log(JSON.stringify({ mode: s.osStoreMode(), pend: s.osStoreStatus().importPending })); process.exit(0);`],
+      { env: { ...process.env, CONFIG_DIR: config.configDir }, timeout: 20_000, encoding: 'utf8' });
+      if (c.error || c.signal || c.status !== 0) assert.fail(`${target}: JSON 모드 적재가 끝나지 않았다(${c.error?.code === 'ETIMEDOUT' || c.signal ? '20초 시한 — FIFO 에서 멈춤' : String(c.error?.message || c.stderr).slice(0, 200)})`);
+      const r = JSON.parse(String(c.stdout).trim().split('\n').pop());
       assert.equal(r.mode, 'json', `${target}: 시험 전제 — JSON 모드`);
-      if (target === 'json') assert.equal(r.pend, true, 'JSON 자리의 FIFO 는 읽지 못한 원본 — 들여오기를 미루고 덮지 않는다');
+      if (target === 'json') {
+        assert.equal(r.pend, true, 'JSON 자리의 FIFO 는 읽지 못한 원본 — 들여오기를 미루고 덮지 않는다');
+        // 경고가 무엇이 그 자리에 있는지 말한다(ENOTREG 는 errno 가 아니다 — 반증 12회차 D2)
+        assert.match(String(c.stderr), /os-inventory\.json 를 읽지 못했습니다\(ENOTREG — os-inventory\.json 이 일반 파일이 아닙니다\(이름 있는 파이프\)\)/, `경고: ${String(c.stderr).slice(0, 300)}`);
+      }
       assert.ok(fs.statSync(p).isFIFO(), `${target}: FIFO 를 덮었다`);
       fs.rmSync(p, { force: true });
       dbBack();
