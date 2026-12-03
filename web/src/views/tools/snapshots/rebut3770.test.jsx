@@ -82,17 +82,17 @@ describe('r3770c — 실패 사유를 둘 곳(holdFailPlace) · 같은 창일 �
   });
 });
 
-describe('화면 3차 판독(400px) — VM 줄 안의 실패 사유도 표의 가로 스크롤 밖으로 밀리지 않는다', () => {
-  it('보류 창(.snp-hold)과 같은 좁은 화면 규칙 — 왼쪽에 붙이고 폭을 화면에 맞춰 접는다', async () => {
+describe('화면 3 · 4 · 5차 판독 — VM 줄 안의 보류 창 · 실패 사유가 표의 가로 스크롤 밖으로 밀리지 않는다', () => {
+  it('표 안에서는 모든 폭에 — 왼쪽에 붙이고 폭은 표 상자(가로 스크롤 감싸개) 기준으로 접는다', async () => {
     const { stripComments } = await import('../../../test/_stripComments.js');
     const css = stripComments(src('./snapshots.css'));
-    const m = /@media \(max-width: 720px\) \{ \.snp-rownote \{([^}]*)\} \}/.exec(css);
+    const m = /\.snp-tbl \.snp-hold, \.snp-tbl \.snp-rownote \{([^}]*)\}/.exec(css);
     expect(m).not.toBeNull();
     expect(m[1]).toMatch(/position: sticky; left: 0;/);
-    expect(m[1]).toMatch(/max-width: calc\(100cqw - 52px\);/);   // 4차 실측: 폭은 표 상자 기준(vw 어림은 13px 넘침)
+    expect(m[1]).toMatch(/max-width: calc\(100cqw - 52px\);/);   // 4차 실측: vw 어림은 13px 넘침
     expect(m[1]).toMatch(/white-space: normal;/);
-    const hold = /@media \(max-width: 720px\) \{ \.snp-hold \{([^}]*)\} \}/.exec(css);
-    expect(hold[1]).toMatch(/max-width: calc\(100cqw - 52px\);/);   // 보류 창도 같은 값
-    expect(css).toMatch(/div:has\(> table\.snp-tbl\) \{ container-type: inline-size; \}/);   // cqw 의 기준 = 표 상자(가로 스크롤 감싸개)
+    expect(css).not.toMatch(/@media \(max-width: 720px\) \{ \.snp-(hold|rownote) \{/);   // 5차 실측: 720px 아래만이면 1280 · 1024 에서 상자 밖
+    expect(css).toMatch(/div:has\(> table\.snp-tbl\) \{ container-type: inline-size; \}/);   // cqw 의 기준 = 표 상자
+    expect(css).toMatch(/\.snp-hext \.snp-hold \{[^}]*position: static; max-width: none;/);   // 보류 탭 연장 창(표 밖)은 예전대로
   });
 });

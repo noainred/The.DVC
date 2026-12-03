@@ -48,10 +48,11 @@ describe('A1 스냅샷 보류 — 서버가 거절한 저장(400 본문)을 ‘�
   it('좁은 화면 — 보류 창(저장 실패 사유 포함)이 표의 가로 스크롤 밖으로 밀리지 않게 폭을 화면에 맞추고 왼쪽에 붙인다', () => {
     // Chromium 400px 판독: 표 상자(최소 폭 1180px) 안이라 ‘보류’ 를 누르면 사유 줄이 스크롤 왼쪽 화면 밖에 놓였다(창 폭 1128px)
     const css = stripComments(fs.readFileSync(path.join(here, './snapshots/snapshots.css'), 'utf8'));
-    const m = /@media \(max-width: 720px\) \{ \.snp-hold \{([^}]*)\} \}/.exec(css);
+    // v3.77.0 화면 5차: 표가 상자 안에서 밀리는 폭(1280 · 1024)도 같은 일이라 720px 아래만이 아니라 표 안에서는 모든 폭에 — 폭은 표 상자 기준(cqw)
+    const m = /\.snp-tbl \.snp-hold, \.snp-tbl \.snp-rownote \{([^}]*)\}/.exec(css);
     expect(m).not.toBeNull();
     expect(m[1]).toMatch(/position: sticky; left: 0;/);
-    expect(m[1]).toMatch(/max-width: calc\(100vw - \d+px\);/);
+    expect(m[1]).toMatch(/max-width: calc\(100vw - \d+px\); max-width: calc\(100cqw - \d+px\);/);
     expect(m[1]).toMatch(/white-space: normal;/);
   });
 });

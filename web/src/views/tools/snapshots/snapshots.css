@@ -159,15 +159,16 @@
    창 폭을 화면에 맞추고 표를 옆으로 밀어도 왼쪽에 붙여 둔다(넓은 화면은 그대로 · 표 칸의 줄바꿈 금지를 풀어 안내 글이 접힌다).
    161회차(Chromium 400px — 표를 옆으로 밀지 않은 상태): 창은 고르기 칸(36px) + 칸 여백(8px) 뒤에서 시작한다 — 폭을 100vw - 84px 로 잡으면 그 44px 만큼
    표 상자 오른쪽 밖으로 나가 사유 칸 31px · 저장 실패 사유의 줄 끝 12px 가 잘렸다(156 은 자동 스크롤로 밀린 뒤의 화면만 쟀다) → 그 44px 을 뺀다. */
-@media (max-width: 720px) { .snp-hold { position: sticky; left: 0; max-width: calc(100vw - 160px); max-width: calc(100cqw - 52px); box-sizing: border-box; white-space: normal; } }
 /* v3.77.0 화면 3차 판독(400px): VM 줄 안의 보류 실패 사유(.snp-rownote — 판이 바뀐 409 등)도 같은 표 상자 안이라, 표를 옆으로 밀면 글 앞부분이
    스크롤 왼쪽 밖에 놓였다 — 보류 창과 같이 왼쪽에 붙이고 폭을 표 상자에 맞춘다(글이 접힌다).
    4차 실측(400px · 표를 밀지 않음): 화면 폭(vw)으로 어림한 폭은 오른쪽이 표 상자 밖으로 13px 나갔다(상자 41~344 · 글 85~357 — 쪽 여백 · 세로 스크롤 막대에
    따라 달라진다) → 폭은 **표 상자(가로 스크롤 감싸개) 폭 기준**(container-type · cqw — focusMon.css 와 같은 길). 52px = 고르기 칸 36 + 칸 여백 8 + 오른쪽 여유 8.
-   cqw 를 모르는 브라우저는 앞 줄의 vw 값을 쓴다. 보류 창(.snp-hold)도 같은 값. */
+   cqw 를 모르는 브라우저는 앞 줄의 vw 값을 쓴다. 보류 창(.snp-hold)도 같은 값.
+   5차 실측(1280 · 1024 — 표가 상자 안에서 밀리는 폭): 이 규칙이 720px 이하에만 있어 창 · 안내가 표 폭(약 1,047px) 그대로 상자 오른쪽 밖으로 나갔고
+   끝까지 밀면 왼쪽 밖이었다(보류 창은 156회차부터 그랬다) → **표 안에서는 모든 폭에** 건다(1440 처럼 표 = 상자면 폭이 예전과 같다). */
 div:has(> table.snp-tbl) { container-type: inline-size; }
 .snp-rownote { margin-top: 8px; }
-@media (max-width: 720px) { .snp-rownote { position: sticky; left: 0; max-width: calc(100vw - 160px); max-width: calc(100cqw - 52px); box-sizing: border-box; white-space: normal; } }
+.snp-tbl .snp-hold, .snp-tbl .snp-rownote { position: sticky; left: 0; max-width: calc(100vw - 160px); max-width: calc(100cqw - 52px); box-sizing: border-box; white-space: normal; }
 .snp-sum { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; font-size: 12px; color: var(--text-dim); }
 
 /* v3.35.0 보류 탭(HoldList.jsx · 시안 docs/design/snapshot-holds ⑫ ⑬) */
