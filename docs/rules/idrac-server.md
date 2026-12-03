@@ -2383,6 +2383,8 @@ v3.54.0 으로, 그 뒤 또 다른 세션이 **v3.54.0(실제 설치 OS)** 을 �
 
 ### v3.74.1 서비스 점검 '전력 수집(iDRAC/OME)' 행 — 관제 콘솔 수 ≠ 물리 수집 대수 · 출처는 수집기가 실제로 도는 대상(2026-12-03)
 
+> 실제 릴리스는 **v3.75.1** 이다(코드 · 시험 표지는 v3.74.1 — 반증 회차를 도는 사이 main 이 v3.75.0 까지 먼저 나가 번호만 올렸다).
+
 - 롤업 값은 `rollups.global.*` 에 있다 — `rollups.powerReporting` 같은 최상위 칸은 없다(서비스 점검이 그 칸을 읽어 '측정 호스트 0' 이 늘 떴다 · v3.74.0 반증).
 - `rollups.global.powerReporting`(= `measuredPower.servers` — 관제 콘솔 '서버 전력 보고 N대')은 vCenter 추정 전력 호스트를 **먼저** 넣고(vcenterFirst · includeVcenterPower 기본 켬)
   같은 박스의 iDRAC 을 dedup 으로 뺀 수다 — **iDRAC/OME 수집이 도는가의 근거가 아니다**(iDRAC/OME 0대여도 수백 대 — 첫 수정이 그 수로 판정해 거짓 '정상', 반증 2회차 F1 재현).
