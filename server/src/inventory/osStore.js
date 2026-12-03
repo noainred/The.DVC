@@ -43,7 +43,7 @@ const FILE = () => path.join(config.configDir, 'os-inventory.json');
  *   옛 판이 JSON 을 다시 쓴 뒤(ff 가 사라진다)에도 남는다. JSON 보다 **먼저** 쓴다(그 사이 종료하면 옆 파일이 앞선다 — 바닥은 올리기만 한다).
  *   백업 대상이 아니다(.json 이 아니다 — 되돌린 옛 JSON 옆에도 이 기계가 아는 바닥이 남는다).
  */
-const SIDE = () => `${FILE()}.floor`;
+const SIDE = () => `${FILE()}.floor`;   // JSON 모드 적재(readJson)와 DB 를 열 때(loadFromDb — 반증 11회차 V1) 읽는다
 /** DB 일 때 JSON 내보내기 묶음 간격. */
 const EXPORT_DELAY_MS = 30_000;
 /** 평소 삭제 표지 보관 기간(R7) — 그보다 오래 전에 떠 둔 JSON 사본을 되돌리면 그때 이미 지운 VM 이 다음 정리까지 보일 수 있다(남긴 것 · 1년 넘게 — 연 단위 백업 하나를 덮게). */
@@ -272,8 +272,23 @@ function mergeStored(a, b, A, B) {
 const sameRec = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 /** JSON 파일 바이트 — { kind:'none' } · { kind:'read-error', error } · { kind:'ok', buf }. */
+const O_NONBLOCK = fs.constants.O_NONBLOCK || 0;
+/**
+ * 일반 파일만 막힘 없이 읽는다(max 바이트까지 · 0 이면 끝까지) — 그 자리가 FIFO · 장치면 O_NONBLOCK 없이 열거나 읽을 때 이벤트 루프가 멈춘다
+ *   (반증 11회차 V2 — 옆 파일 · JSON 둘 다. JSON 자리는 main 부터 같았다). 일반 파일이 아니면 던진다(폴더는 EISDIR — 예전 readFileSync 와 같은 갈래). 선례 sshaccess/inbox.js.
+ */
+function readRegular(file, max = 0) {
+  const fd = fs.openSync(file, fs.constants.O_RDONLY | O_NONBLOCK);
+  try {
+    const st = fs.fstatSync(fd);
+    if (!st.isFile()) throw Object.assign(new Error(`${path.basename(file)} 이 일반 파일이 아닙니다`), { code: st.isDirectory() ? 'EISDIR' : 'ENOTREG' });
+    if (!max) return fs.readFileSync(fd);
+    const b = Buffer.alloc(max); const n = fs.readSync(fd, b, 0, max, 0);
+    return b.subarray(0, n);
+  } finally { try { fs.closeSync(fd); } catch { /* */ } }
+}
 function readJsonBuf() {
-  try { return { kind: 'ok', buf: fs.readFileSync(FILE()) }; } catch (e) { return e?.code === 'ENOENT' ? { kind: 'none' } : { kind: 'read-error', error: e }; }
+  try { return { kind: 'ok', buf: readRegular(FILE()) }; } catch (e) { return e?.code === 'ENOENT' ? { kind: 'none' } : { kind: 'read-error', error: e }; }
 }
 /** 바이트 → { kind:'corrupt', error } · { kind:'ok', obj }. */
 function parseJsonBuf(buf) {
@@ -310,14 +325,9 @@ function raiseFloorFromMtime() {
   raiseFloor(t);
   if (num(t) != null && t > floorMs) floorMs = t;   // 한도에서는 순번 바닥(stampNow · 반증 8회차 T2)
 }
-/** 옆 파일의 바닥(R11 — 위 SIDE). 없음 · 못 읽음 · 형식이 틀림은 없는 것(첫 레코드 칸 · 수정 시각 바닥만 — R10 과 같다). 64바이트만 읽는다. */
+/** 옆 파일의 바닥(R11 — 위 SIDE). 없음 · 못 읽음 · 일반 파일 아님 · 형식이 틀림은 없는 것(첫 레코드 칸 · 수정 시각 바닥만 — R10 과 같다). 64바이트만 읽는다. */
 function raiseFloorFromSide() {
-  let fd = null;
-  try {
-    fd = fs.openSync(SIDE(), 'r');
-    const b = Buffer.alloc(64); const n = fs.readSync(fd, b, 0, 64, 0);
-    floorAfter(floorOf(b.toString('utf8', 0, n)));
-  } catch { /* 없음 · 폴더 · 못 읽음 */ } finally { if (fd != null) try { fs.closeSync(fd); } catch { /* */ } }
+  try { floorAfter(floorOf(readRegular(SIDE(), 64).toString('utf8'))); } catch { /* 없음 · 폴더 · FIFO · 못 읽음 */ }
 }
 let warnedSide = false;
 /** 옆 파일 쓰기 — 실패해도 JSON 은 쓴다(결과가 바닥보다 중요하다 · 바닥은 첫 레코드 칸 · 수정 시각만 — R10 과 같다). 경고는 성공할 때까지 한 번. */
@@ -632,6 +642,7 @@ export function importOsJson(x, { force = false, skip = null } = {}) {
  */
 function loadFromDb(x, skip = null, redo0 = null) {
   raiseFloorFromMeta(x);
+  raiseFloorFromSide();   // DB 모드도(반증 11회차 V1 — 바닥 근거가 옆 파일에만 있을 수 있다: 시계가 앞선 JSON 모드 프로세스가 모두 지운 빈 파일 · JSON 을 읽지 못하는 기동)
   // 미룬 동안 쓴 묶음 — 들여오기가 견주기 전에(보통 0행). 이 프로세스의 미룸이 이었으면 모두 그 미룸의 것(메모리와 합친다), 아니면 앞 프로세스의 것(따로 — notePending 이 잇거나 내린다).
   if (x.st.guestFlagged) {
     if (!pendMine) { prevAtt.clear(); prevOs.clear(); }

@@ -29,6 +29,12 @@ const rec = (snap, now, o = {}) => runOsRecordOnce({ now, snap, unread: NO_UNREA
 const changes = () => osDb().db.prepare('SELECT * FROM vm_os_change ORDER BY id').all();
 const latestRows = () => osDb().db.prepare('SELECT * FROM vm_os_latest ORDER BY vc, vkey').all();
 
+/** JSON 을 읽기로 여는 것을 막는다(when() 이 참일 때) — 저장소는 일반 파일인지 보려고 fd 로 연다(v3.76.1 반증 11회차 V2). 되돌리는 함수를 준다. */
+function failJsonOpen(J, code, when = () => true) {
+  const open0 = fs.openSync; const W = fs.constants.O_WRONLY | fs.constants.O_RDWR;
+  fs.openSync = function (f, fl, ...a) { if (when() && String(f) === J && typeof fl === 'number' && !(fl & W)) { const e = new Error(`${code}(시험)`); e.code = code; throw e; } return open0.call(this, f, fl, ...a); };
+  return () => { fs.openSync = open0; };
+}
 function fresh() {
   _resetOsRecorder(); osStore._resetOsStore(); _resetOsDb();
   for (const f of [DB_FILE(), `${DB_FILE()}-wal`, `${DB_FILE()}-shm`, path.join(config.configDir, 'os-inventory.json'), path.join(config.configDir, 'os-inventory.json.floor')]) { try { fs.rmSync(f, { recursive: true, force: true }); } catch { /* */ } }
@@ -758,6 +764,7 @@ test('S30 읽기 오류로 들여오기를 미룬 원본을 내보내기가 덮�
   const realRead = fs.readFileSync;
   let fail = true;
   fs.readFileSync = function patched(f, ...a) { if (fail && String(f) === J) { const e = new Error('EMFILE(시험)'); e.code = 'EMFILE'; throw e; } return realRead.call(this, f, ...a); };
+  const undoOpen = failJsonOpen(J, 'EMFILE', () => fail);
   try {
     osStore.getOsResults();
     assert.equal(osStore.osStoreStatus().importPending, true);
@@ -766,7 +773,7 @@ test('S30 읽기 오류로 들여오기를 미룬 원본을 내보내기가 덮�
     assert.equal(Object.keys(JSON.parse(realRead(J, 'utf8'))).length, 5, '아직 들여오지 못한 원본 JSON 을 내보내기로 덮었다(이전 판의 게스트 결과가 사라진다)');
     fail = false;
     osStore._flushOsStore();
-  } finally { fs.readFileSync = realRead; }
+  } finally { fs.readFileSync = realRead; undoOpen(); }
   const after = JSON.parse(fs.readFileSync(J, 'utf8'));
   assert.equal(Object.keys(after).length, 6, '읽히게 된 뒤 들여오고 함께 내보내지 않았다');
   assert.equal(osStore.getScanInfo('vc-a:o3')?.os, 'Rocky Linux 9.2');
@@ -832,7 +839,8 @@ test('S33 읽지 못한 원본 JSON 은 DB 실패 폴백 · JSON 모드 저장�
   const J = path.join(config.configDir, 'os-inventory.json');
   const orig = { 'vc-a:keep': { vmId: 'vc-a:keep', vcenterId: 'vc-a', os: 'Rocky Linux 9.6', osVersion: '9.6', family: 'Rocky', osId: 'rocky', at: T0, okAt: T0 } };
   const realRead = fs.readFileSync;
-  const patch = (on) => { fs.readFileSync = on ? function p(f, ...a) { if (String(f) === J) { const e = new Error('EIO(시험)'); e.code = 'EIO'; throw e; } return realRead.call(this, f, ...a); } : realRead; };
+  let undoOpen = null;
+  const patch = (on) => { fs.readFileSync = on ? function p(f, ...a) { if (String(f) === J) { const e = new Error('EIO(시험)'); e.code = 'EIO'; throw e; } return realRead.call(this, f, ...a); } : realRead; if (on && !undoOpen) undoOpen = failJsonOpen(J, 'EIO'); if (!on && undoOpen) { undoOpen(); undoOpen = null; } };
   // S2 — DB 모드 · 미룬 들여오기 중 DB 저장 실패
   fresh();
   fs.writeFileSync(J, JSON.stringify(orig));
@@ -891,10 +899,11 @@ test('S35 JSON 모드에서 다시 읽기가 그 사이 정리로 지운 VM 을 
   fs.mkdirSync(DB_FILE(), { recursive: true }); _resetOsDb();
   const realRead = fs.readFileSync;
   fs.readFileSync = function p(f, ...a) { if (String(f) === J) { const e = new Error('EIO(시험)'); e.code = 'EIO'; throw e; } return realRead.call(this, f, ...a); };
+  const undoOpen = failJsonOpen(J, 'EIO');
   try {
     osStore.upsertOs(gvm('vc-a', 'x'), RHEL94);
     osStore.pruneMissing({ vcenters: [{ id: 'vc-a', status: 'connected' }], vms: [gvm('vc-a', 'y')] }, { registryIds: ['vc-a'] });
-  } finally { fs.readFileSync = realRead; }
+  } finally { fs.readFileSync = realRead; undoOpen(); }
   osStore.getOsResults();   // 다시 읽기
   assert.equal(osStore.getScanInfo('vc-a:x'), null, '정리로 지운 VM 이 옛 파일 값으로 되살아났다');
   assert.equal(osStore.getScanInfo('vc-a:y')?.os, 'RHEL 9.0');
