@@ -97,7 +97,7 @@ export default function HoldList({ rows, isAdmin, unreadable = false, daysMax = 
     const unsure = stale && code !== 'hold-changed';
     onNote(key, { text: holdNoteText(m, code, { unsure }), name: h.vmName, where: h.vcName, ...(unsure ? { unsure: true } : {}) });
     setExt(sameHoldForm(key, stale ? null : (g) => ({ ...g, busy: false })));
-    if (stale) onChanged?.('');
+    // 다시 받기는 runHold 가 한다(쓰기가 끝나면 한 곳 — r3770h) — 여기서 또 부르면 같은 일을 두 번 적는다(변이 V15 가 살아남은 이유)
   };
   // r3770g G1 · r3770h H2: 쓰기가 끝난 줄은 보류 목록을 다시 받을 때까지 연장 · 풀기를 잠근다(옛 판 at 으로 다시 보내 409 가 났다)
   const stale = (h) => holdResyncWaits(resync, holdKeyOf(h), 'holds');
@@ -118,7 +118,7 @@ export default function HoldList({ rows, isAdmin, unreadable = false, daysMax = 
         const who = keys.length === 1 ? { name: keys[0].vmName, where: keys[0].vcName } : { name: `고른 보류 ${keys.length}건` };
         const stale = holdStaleAfter(e); const unsure = stale && code !== 'hold-changed';
         onNote('*', { text: holdNoteText(e.message, code, { release: true, unsure }), ...who, ...(unsure ? { unsure: true } : {}) });
-        if (stale) { setSel({}); onChanged?.(''); }   // 판이 옛것일 수 있으면 고른 것도 비운다(r3770i — 결과 모름도 409 와 같이)
+        if (stale) setSel({});   // 판이 옛것일 수 있으면 고른 것도 비운다(r3770i — 결과 모름도 409 와 같이) · 다시 받기는 runHold 가 한다
       });
   };
   const releaseLabel = (h) => (h.state === 'gone' ? `‘${h.vmName}’ 은 VM 이 없어 보류만 지웁니다.` : `‘${h.vmName}’ 의 보류를 풉니다 — 다음 판정부터 사내 기준으로 다시 봅니다.`);

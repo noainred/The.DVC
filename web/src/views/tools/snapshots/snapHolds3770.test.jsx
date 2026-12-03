@@ -32,7 +32,7 @@ describe('결정 1 — 판을 함께 보낸다', () => {
     expect(tool).toMatch(/expect: \{ held: !!x\.hold, at: x\.hold \? numOrNull\(x\.hold\.at\) : null \}/);
     expect(list).toMatch(/expect: \{ held: true, at: numOrNull\(h\.at\) \}/);
     // 409 안내는 스냅샷 화면의 결과 표(키 ‘*’ — 구조 재설계)로: 목록 위에 남고 탭을 옮겨도 남는다(동작은 holdNotes3770.test.jsx 가 실제로 눌러 본다)
-    expect(list).toMatch(/onNote\('\*', \{ text: holdNoteText\(e\.message, code, \{ release: true, unsure \}\), \.\.\.who, \.\.\.\(unsure \? \{ unsure: true \} : \{\}\) \}\);\n\s+if \(stale\) \{ setSel\(\{\}\); onChanged\?\.\(''\); \}/);
+    expect(list).toMatch(/onNote\('\*', \{ text: holdNoteText\(e\.message, code, \{ release: true, unsure \}\), \.\.\.who, \.\.\.\(unsure \? \{ unsure: true \} : \{\}\) \}\);\n\s+if \(stale\) setSel\(\{\}\);/);
     expect(list).toMatch(/\{holdNoteLines\(notes\)\.filter\(/);
   });
 });
