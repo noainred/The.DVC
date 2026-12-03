@@ -734,3 +734,23 @@ test('㉓ DB 로 옮길 때 이 프로세스가 바꾼 것은 DB 행과 칸 묶�
     assert.equal(row.error, '게스트 로그인 실패', 'JSON 모드의 실패 기록을 잃었다');
   } finally { clock.reset(); console.warn = warn0; endTimers(); }
 });
+
+test('㉔ 수정 시각이 레코드보다 앞선 파일(시계가 뒤로 간 뒤 복사 · 복원)로 JSON 모드를 시작해도 — 그 뒤 쓴 결과가 DB 의 앞선 시각 행에 지지 않는다(파일 레코드 표지가 바닥)', () => {
+  fresh();
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const warn0 = console.warn; console.warn = () => {};
+  try {
+    clock.set(100_000);                              // 시계가 100초 앞서 있던 동안 — DB 행 · 파일 레코드가 +100초
+    osStore.getOsResults();
+    osStore.upsertOs(gvm('vc-a', 'k1'), RHEL94);
+    clock.adv(2_000); clock.adv(30_000);           // 저장 · 내보내기
+    clock.set(-60_000);                              // NTP 정정 — 그 뒤 파일을 복사 · 복원해 수정 시각이 지금(-60초)이 된다
+    touchAsClock();
+    loseDb();                                        // 다시 기동 — DB 를 못 열어 그 파일로 돈다
+    osStore.upsertOs(gvm('vc-a', 'k1'), ROCKY9);     // 다시 읽었더니 Rocky
+    assert.equal(osStore.osStoreMode(), 'json', '시험 전제 — JSON 모드여야 한다');
+    osStore._flushOsStore();
+    restoreDb();                                     // 같은 프로세스에서 DB 로 옮긴다 — DB 행(+100초)과 칸 묶음별로 합친다
+    assert.equal(guestRows().find((r) => r.vm_id === 'vc-a:k1')?.os, ROCKY9.os, '그 뒤 읽은 OS 가 DB 의 앞선 시각 행에 졌다');
+  } finally { clock.reset(); console.warn = warn0; endTimers(); }
+});
