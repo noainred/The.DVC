@@ -309,7 +309,7 @@ test('D9: 수집기 · 엣지 정제 · 판정 — 태그를 읽을 때의 VM �
 test('D9(반증 2회차 2 → 후속): 태그 인벤토리(tagInv)는 통째로 상시 폴링 응답(롤업 sites — /vcenters · /overview)에 싣지 않는다', async () => {
   const { scopedRollups } = await import('../src/store.js');   // 전체 롤업과 같은 rollupsOf 를 탄다(범위 계정용 공개 진입점)
   const tagInv = { tagsAt: 1, categories: [{ name: 'Service' }], tags: [{ name: 'ERP', cat: 0 }], vmTags: { 'vm-1': [0] }, tagVms: ['vm-1', 'vm-2'], tagVmsTruncated: true };
-  const vc = { id: 'vc-a', name: 'a', status: 'connected', location: { region: 'r' }, tagInv };
+  const vc = { id: 'vc-a', name: 'a', status: 'connected', location: { region: 'r' }, clusterCfg: { clusters: [{ name: 'c1' }] }, licenses: [{ name: 'vSphere' }], solutions: [{ key: 'nsx' }], tagInv };
   const vcNoTag = { id: 'vc-b', name: 'b', status: 'connected', location: { region: 'r' } };
   const r = scopedRollups({ vcenters: [vc, vcNoTag], hosts: [], vms: [], datastores: [], networks: [], alarms: [] }, new Set(['vc-a', 'vc-b']));
   for (const site of r.sites) {
@@ -317,7 +317,9 @@ test('D9(반증 2회차 2 → 후속): 태그 인벤토리(tagInv)는 통째로 
     assert.ok(site.metrics, `${site.id}: metrics 는 그대로 붙는다`);
   }
   const site = r.sites.find((x) => x.id === 'vc-a');
-  assert.equal(site.name, 'a'); assert.equal(site.status, 'connected'); assert.deepEqual(site.location, { region: 'r' }, '나머지 vCenter 필드는 그대로');
+  // 반증(v3.74.0) M8 · M9: tagInv 말고는 원본과 같은 칸 · 같은 값(다른 칸을 함께 빼거나 tagInv 를 다른 이름으로 다시 실으면 실패)
+  const { metrics: _m, ...siteRest } = site; const { tagInv: _t, ...vcRest } = vc;
+  assert.deepEqual(siteRest, vcRest, '나머지 vCenter 필드는 그대로(tagInv 만 빠진다)');
   assert.equal(vc.tagInv, tagInv, '판정용 원본(스냅샷 vcenters)은 같은 객체 그대로');
   assert.deepEqual(vc.tagInv.tagVms, ['vm-1', 'vm-2']); assert.deepEqual(vc.tagInv.vmTags, { 'vm-1': [0] });
   assert.equal(Object.hasOwn(vc, 'metrics'), false, '원본 vCenter 객체에 metrics 를 붙이지 않는다(사본에만)');

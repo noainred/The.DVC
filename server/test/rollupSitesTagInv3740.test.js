@@ -47,6 +47,16 @@ before(async () => {
 });
 
 const tagged = () => (snap.vcenters || []).filter((v) => v?.tagInv && typeof v.tagInv === 'object');
+// 응답 vCenter 는 '원본에서 tagInv 만 빼고 metrics 를 더한 것' 과 값까지 같아야 한다(JSON 왕복 — 응답에 실리는 모양으로 비교).
+//   반증(v3.74.0) M8 · M9: 다른 칸(clusterCfg · licenses · solutions)까지 빼거나 tagInv 를 다른 이름으로 다시 실어도 예전 단언(이름 · 상태 · 위치 · metrics)은 통과했다.
+const J = (o) => JSON.parse(JSON.stringify(o));
+function assertSiteIsOriginalMinusTagInv(s, where) {
+  const vc = (snap.vcenters || []).find((v) => v?.id === s.id);
+  assert.ok(vc, `${where} ${s.id}: 원본 vCenter 가 있다`);
+  const { metrics: _m, ...siteRest } = J(s);
+  const { tagInv: _t, ...vcRest } = J(vc);
+  assert.deepEqual(siteRest, vcRest, `${where} ${s.id}: tagInv 말고는 원본과 같은 칸 · 같은 값이어야 한다`);
+}
 
 test('전제: 목 스냅샷이 태그 인벤토리를 싣는다(아니면 아래 시험이 빈 검사가 된다)', () => {
   assert.ok((snap.vcenters || []).length >= 2, '목 vCenter 가 있다');
@@ -62,13 +72,15 @@ test('① /vcenters · /overview(전체 범위) — 응답 vCenter 에 tagInv �
     assert.equal(Object.hasOwn(s, 'tagInv'), false, `/vcenters ${s.id}: tagInv 가 실렸다`);
     assert.ok(s.metrics && typeof s.metrics === 'object', `/vcenters ${s.id}: metrics 는 그대로`);
     assert.equal(typeof s.name, 'string');
+    assertSiteIsOriginalMinusTagInv(s, '/vcenters');
   }
+  assert.ok(vcs.body.some((s) => s.clusterCfg && s.licenses && s.solutions), '목 데이터가 다른 큰 칸(clusterCfg · licenses · solutions)도 싣는다 — 위 대조가 빈 검사가 아니다');
   assert.equal(JSON.stringify(vcs.body).includes('"tagInv"'), false, '/vcenters 본문 어디에도 tagInv 가 없다');
 
   const ov = await call('GET /overview', ADMIN);
   assert.equal(ov.statusCode, 200);
   assert.ok(Array.isArray(ov.body.sites) && ov.body.sites.length === snap.vcenters.length);
-  for (const s of ov.body.sites) assert.equal(Object.hasOwn(s, 'tagInv'), false, `/overview ${s.id}: tagInv 가 실렸다`);
+  for (const s of ov.body.sites) { assert.equal(Object.hasOwn(s, 'tagInv'), false, `/overview ${s.id}: tagInv 가 실렸다`); assertSiteIsOriginalMinusTagInv(s, '/overview'); }
   assert.equal(JSON.stringify(ov.body).includes('"tagInv"'), false, '/overview 본문 어디에도 tagInv 가 없다');
   assert.ok(ov.body.global && Array.isArray(ov.body.byRegion), 'global · byRegion 은 그대로');
 
@@ -81,11 +93,11 @@ test('② 범위 계정 — /overview 는 scopedRollups 로 다시 계산해도 
   const u = scoped(ids);
   const vcs = await call('GET /vcenters', u);
   assert.deepEqual(vcs.body.map((s) => s.id).sort(), [...ids].sort());
-  for (const s of vcs.body) assert.equal(Object.hasOwn(s, 'tagInv'), false);
+  for (const s of vcs.body) { assert.equal(Object.hasOwn(s, 'tagInv'), false); assertSiteIsOriginalMinusTagInv(s, '범위 /vcenters'); }
   const ov = await call('GET /overview', u);
   assert.equal(ov.body.scoped, true, '범위 롤업 경로를 탔다');
   assert.deepEqual(ov.body.sites.map((s) => s.id).sort(), [...ids].sort());
-  for (const s of ov.body.sites) assert.equal(Object.hasOwn(s, 'tagInv'), false);
+  for (const s of ov.body.sites) { assert.equal(Object.hasOwn(s, 'tagInv'), false); assertSiteIsOriginalMinusTagInv(s, '범위 /overview'); }
 });
 
 test('③ 원본 판정 소비처(태그 점검 /tools/vm-tags)는 여전히 스냅샷의 태그를 읽는다', async () => {
