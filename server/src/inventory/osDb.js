@@ -14,7 +14,8 @@
  *       보관 CHANGE_KEEP_DAYS 일(at 단독 인덱스 + 청크 삭제).
  *   · `vm_os_guest` — 게스트 조회(osScanner — 게스트 로그인으로 os-release · Win32_OperatingSystem)의 결과. 예전 `os-inventory.json` 맵을 옮긴 것이고
  *       키는 예전과 같은 vmId 다(조회 대상 선정 · 정리 규칙이 vmId 로 돈다 — 5단계에서 게스트 조회를 다시 짤 때 다시 본다).
- *   · `os_meta` — 들여온 JSON 의 수정 시각 등.
+ *       v3.76.1: 행마다 쓰기 순서 표지(`wt` 쓴 시각 · `sq` 같은 밀리초 안 순번 — osStore.js 머리 주석)를 둔다.
+ *   · `os_meta` — 들여온 JSON 의 수정 시각 · 마지막 내보내기 표지(`json_imported_at` · `json_export_sq`) 등.
  *
  * 왜 동기(DatabaseSync)로 바로 여는가: 게스트 조회 저장소(osStore.js)의 API 가 동기이고, 종료 직전 저장(registerExitFlush)도 동기여야 한다.
  *   node:sqlite 는 createRequire 로 읽는다(없는 런타임이면 null — 저장소는 JSON 으로 돈다 · 기록기는 '사용 불가' 를 말한다).
@@ -99,7 +100,8 @@ function schema(db) {
       vc TEXT, vkey TEXT, vm_name TEXT, host TEXT, cluster TEXT, esxi_guest_os TEXT,
       os TEXT, os_id TEXT, os_version TEXT, family TEXT, kernel TEXT,
       mismatch INTEGER NOT NULL DEFAULT 0, error TEXT,
-      at INTEGER, ok_at INTEGER, error_at INTEGER
+      at INTEGER, ok_at INTEGER, error_at INTEGER,
+      wt INTEGER, sq INTEGER            -- v3.76.1 쓰기 순서 표지(osStore.js — 쓴 시각 · 같은 밀리초 안 순번). 옛 행은 NULL(시도 시각 at 으로 폴백)
     );
     CREATE TABLE IF NOT EXISTS os_meta (k TEXT PRIMARY KEY, v TEXT);`);
 }
@@ -135,11 +137,11 @@ function prepare(db) {
     changeSince: db.prepare('SELECT * FROM vm_os_change WHERE at>=? ORDER BY at DESC, id DESC LIMIT ?'),
     changePrune: db.prepare('DELETE FROM vm_os_change WHERE rowid IN (SELECT rowid FROM vm_os_change WHERE at<? LIMIT ?)'),
     guestAll: db.prepare('SELECT * FROM vm_os_guest'),
-    guestUpsert: db.prepare(`INSERT INTO vm_os_guest (vm_id, vc, vkey, vm_name, host, cluster, esxi_guest_os, os, os_id, os_version, family, kernel, mismatch, error, at, ok_at, error_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    guestUpsert: db.prepare(`INSERT INTO vm_os_guest (vm_id, vc, vkey, vm_name, host, cluster, esxi_guest_os, os, os_id, os_version, family, kernel, mismatch, error, at, ok_at, error_at, wt, sq)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(vm_id) DO UPDATE SET vc=excluded.vc, vkey=excluded.vkey, vm_name=excluded.vm_name, host=excluded.host, cluster=excluded.cluster,
         esxi_guest_os=excluded.esxi_guest_os, os=excluded.os, os_id=excluded.os_id, os_version=excluded.os_version, family=excluded.family, kernel=excluded.kernel,
-        mismatch=excluded.mismatch, error=excluded.error, at=excluded.at, ok_at=excluded.ok_at, error_at=excluded.error_at`),
+        mismatch=excluded.mismatch, error=excluded.error, at=excluded.at, ok_at=excluded.ok_at, error_at=excluded.error_at, wt=excluded.wt, sq=excluded.sq`),
     guestDel: db.prepare('DELETE FROM vm_os_guest WHERE vm_id=?'),
     guestAtOf: db.prepare('SELECT at FROM vm_os_guest WHERE vm_id=?'),
     metaGet: db.prepare('SELECT v FROM os_meta WHERE k=?'),
@@ -162,6 +164,7 @@ export function osDb() {
     db = openSqlite(new mod.DatabaseSync(FILE()));
     schema(db);
     ensureColumns(db, 'vm_os_latest', [['conf_detail', 'TEXT'], ['conf_at', 'INTEGER']]);
+    ensureColumns(db, 'vm_os_guest', [['wt', 'INTEGER'], ['sq', 'INTEGER']]);   // v3.76.1 — 옛 판이 만든 파일
     _x = { db, st: prepare(db) };
     lockRetry.ok();
     _err = '';

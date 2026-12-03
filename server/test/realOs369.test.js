@@ -625,6 +625,8 @@ test('S26 게스트 조회 Windows — ver 폴백(패치 번호 붙음)과 Power
   assert.equal(osStore.guestOsChanged({ osId: 'windows', family: 'Windows', osVersion: '10.0.17763' }, { osId: 'windows', family: 'Windows', osVersion: '10.0.20348' }), false, 'os 가 빈 칸이면 비교하지 않는다');
 });
 
+// v3.76.1: 이 시험은 main CI 에서 가끔 실패했다(error 가 null) — 내보내기와 JSON 모드 쓰기가 같은 밀리초면 들여오기가
+// 그 레코드를 건너뛰었다(시각만 엄격 비교). 제품을 쓰기 순서 표지로 고쳤고, 시계를 고정해 결정적으로 재현하는 판은 realOsStamp3761 ①.
 test('S27 JSON 모드에서 정리 · 실패 기록 뒤 DB 가 열리면 지운 것은 지우고 OS 는 성공한 새 값을 지킨다(5축 F4)', () => {
   fresh();
   osStore.getOsResults();
