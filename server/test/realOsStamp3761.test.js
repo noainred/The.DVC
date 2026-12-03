@@ -754,3 +754,55 @@ test('㉔ 수정 시각이 레코드보다 앞선 파일(시계가 뒤로 간 �
     assert.equal(guestRows().find((r) => r.vm_id === 'vc-a:k1')?.os, ROCKY9.os, '그 뒤 읽은 OS 가 DB 의 앞선 시각 행에 졌다');
   } finally { clock.reset(); console.warn = warn0; endTimers(); }
 });
+
+test('㉕ 원본을 읽지 못하거나 깨졌던 동안 쓴 결과도 — 시계가 뒤로 간 뒤 앞선 시각의 파일 레코드 · DB 행에 지지 않는다(수정 시각 · 다시 읽은 레코드가 바닥)', () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const warn0 = console.warn; console.warn = () => {};
+  const crash = () => { osStore._resetOsStore(); _resetOsDb(); };
+  let undoRead = null;
+  const V = {
+    // JSON 모드 · 깨진 원본(그 순간 수정 시각 +132초) — 레코드를 모르니 수정 시각이 바닥이다
+    '깨진 원본 · JSON 모드': () => {
+      clock.set(100_000); osStore.getOsResults();
+      osStore.upsertOs(gvm('vc-a', 'k1'), RHEL94); clock.adv(2_000); clock.adv(30_000);
+      fs.writeFileSync(JSON_FILE(), '{ 깨짐'); touchAsClock();
+      clock.set(-60_000); loseDb();
+      osStore.upsertOs(gvm('vc-a', 'k1'), ROCKY9); assert.equal(osStore.osStoreMode(), 'json', '시험 전제 — JSON 모드');
+      osStore._flushOsStore(); restoreDb();
+    },
+    // DB 모드 · 앞선 프로세스가 시계가 앞선 채(+100초) 폴백으로 JSON 에만 쓴 레코드 — 지금 읽지 못한다(들여오기를 미룸)
+    '읽지 못한 원본 · DB 모드': () => {
+      clock.set(0); osStore.getOsResults();
+      osStore.upsertOs(gvm('vc-a', 'keep'), RHEL94); clock.adv(2_000); clock.adv(30_000);
+      clock.set(100_000);
+      osDb().db.exec(BOOM); osStore.upsertOs(gvm('vc-a', 'k1'), RHEL94); clock.adv(2_000); osDb().db.exec('DROP TRIGGER boom');
+      touchAsClock(); crash();
+      clock.set(-60_000); undoRead = jsonReadFails(); osStore.getOsResults();
+      assert.equal(osStore.osStoreStatus().importPending, true, '시험 전제 — 들여오기를 미뤄야 한다');
+      osStore.upsertOs(gvm('vc-a', 'k1'), ROCKY9); clock.adv(2_000);
+      undoRead(); undoRead = null;
+      clock.adv(30_000);                             // 내보내기 — 미룬 들여오기를 먼저(앞선 시각의 RHEL 이 DB 의 Rocky 와 합쳐진다)
+      assert.equal(osStore.osStoreStatus().importPending, false, '시험 전제 — 들여왔어야 한다');
+    },
+    // JSON 모드 · 복사 · 복원한 원본(수정 시각 -60초 · 레코드 +100초)을 처음에 못 읽었다가 다시 읽었다 — 다시 읽은 레코드가 바닥이다
+    '읽지 못했다 다시 읽은 원본 · JSON 모드': () => {
+      clock.set(100_000); osStore.getOsResults();
+      osStore.upsertOs(gvm('vc-a', 'k1'), RHEL94); clock.adv(2_000); clock.adv(30_000);
+      clock.set(-60_000); touchAsClock();
+      loseDb(); undoRead = jsonReadFails(); osStore.getOsResults();
+      undoRead(); undoRead = null;
+      osStore.getOsResults();                        // 다시 읽어 합친다
+      assert.equal(osStore.getOsResults().find((r) => r.vmId === 'vc-a:k1')?.os, RHEL94.os, '시험 전제 — 다시 읽은 원본이 합쳐져야 한다');
+      osStore.upsertOs(gvm('vc-a', 'k1'), ROCKY9); assert.equal(osStore.osStoreMode(), 'json', '시험 전제 — JSON 모드');
+      osStore._flushOsStore(); restoreDb();
+    },
+  };
+  try {
+    for (const [name, run] of Object.entries(V)) {
+      fresh();
+      run();
+      clock.reset();
+      assert.equal(guestRows().find((r) => r.vm_id === 'vc-a:k1')?.os, ROCKY9.os, `${name}: 그 뒤 읽은 OS 가 앞선 시각의 기록에 졌다`);
+    }
+  } finally { undoRead?.(); clock.reset(); console.warn = warn0; endTimers(); }
+});

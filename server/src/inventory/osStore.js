@@ -167,7 +167,7 @@ function readJsonFile() {
 const hashOf = (data) => crypto.createHash('sha256').update(data).digest('hex');
 /**
  * 파일 수정 시각 + 1초를 바닥으로 — 내보내기는 쓰기 바로 뒤에 표지를 남기므로 이것이 그 표지를 덮는다(JSON 모드는 DB 의 표지를 읽을 수 없다 · 반증 H3).
- * 읽지 못하거나 깨진 파일도 — 레코드 표지를 모르니 이것만(다시 읽힐 때 이 프로세스가 그 사이 쓴 것이 그 파일의 레코드보다 나중이게).
+ * 읽지 못하거나 깨진 파일도 — 레코드 표지를 모르니 이것만(다시 읽힐 때 이 프로세스가 그 사이 쓴 것이 그 파일의 레코드보다 나중이게 · 시험 ㉕).
  */
 function raiseFloorFromMtime() {
   try { raiseFloor(Math.ceil(fs.statSync(FILE()).mtimeMs) + 1000); } catch { /* 없음 · 상태도 못 읽음 */ }
@@ -271,7 +271,7 @@ export function importOsJson(x, { force = false } = {}) {
     if (e?.code !== 'ENOENT') { importPending = true; console.warn(`[osStore] ${base()} 상태를 읽지 못해 들여오지 않았습니다(${errText(e)}) — 다음에 다시 봅니다`); } else importPending = false;
     return 0;
   }
-  if (!st.isFile()) { importPending = true; raiseFloorFromMtime(); console.warn(`[osStore] ${base()} 가 파일이 아니라 들여오지 않았습니다`); return 0; }
+  if (!st.isFile()) { importPending = true; console.warn(`[osStore] ${base()} 가 파일이 아니라 들여오지 않았습니다`); return 0; }   // 그것의 수정 시각은 레코드와 무관 — 바닥으로 쓰지 않는다
   const b = readJsonBuf();
   if (b.kind === 'none') { importPending = false; return 0; }
   if (b.kind === 'read-error') {   // 읽기 오류 ≠ 손상 — 들여옴으로 적지 않는다(다음에 다시 · 그 전에는 내보내기가 덮지 않는다)
