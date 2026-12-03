@@ -136,7 +136,7 @@ export default function SnapshotTool({ scope = '', initial = null, initialHist =
       if (!live) return;
       setHolds(d); fin();
       if (d?.unreadable) again = setTimeout(() => { if (live) { recheck.current = true; setHre((n) => n + 1); } }, HOLD_RECHECK_MS);
-      else if (viaRecheck && d?.ok !== false) {
+      else if (viaRecheck) {
         // r3770n N1: 다시 확인으로 읽힌 것을 알았다 — VM 줄의 보류 표시 · 판(x.hold)은 못 읽던 때 받은 스냅샷 목록이다(못 읽는 채 서버가 다시 시작하면 보류가 모두 빠져 있다).
         //   그 목록을 한 번 새로 받고(tick — 풀릴 때 한 번뿐) 받을 때까지 VM 줄 보류를 잠근다(holdDataWaits — 지금 번호보다 뒤에 시작한 받기가 오면 풀린다)
         setResync((s) => holdResyncMarkAll(s, seq.current));
