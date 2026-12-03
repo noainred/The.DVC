@@ -379,8 +379,9 @@ async function retryDue(now = Date.now()) {
  * 차지해 live 의 같은 기간 예약 회차가 'exists' 로 건너뛰었다. 예약 · 수동 회차는 그대로. 조립 중이면 다음 정리로 미룬다. @returns {Promise<number|null>}
  */
 export async function purgeDemoRuns() {
-  if (_busy) return null;
-  return db.deleteRunsBy(DEMO_RUN_BY);
+  if (_busy) return null;   // 회차를 만드는 중 — 곧 풀리는 일시 상태라 '나중에'(정리가 한 번 더 본다)
+  const n = await db.deleteRunsBy(DEMO_RUN_BY);
+  return n == null ? { error: '정기 보고 DB 를 열지 못했거나 회차를 지우지 못함' } : n;   // 재반증 7차 Y2: 못 엶을 '나중에' 로 돌려주면 정리 횟수 상한이 풀렸다
 }
 /**
  * v3.75.0: 데모 설치본의 회차 목록이 '이 조건에 맞는 회차가 아직 없습니다' 로 비었다(회차는 정한 시각에 하나씩 쌓인다).

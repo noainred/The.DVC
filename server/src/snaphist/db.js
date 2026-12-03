@@ -13,8 +13,9 @@
  *       gone_at = ‘없어진 것을 처음 본 시각’ — 실제로 지운 시각은 last_seen 과 gone_at 사이다(하루 한 번 기록이라). gone_reason 'snap' | 'vm'(VM 이 없어짐).
  *   snap_meta(k, v) — 'started' = 첫 기록 날.
  *   snap_demo(vcenter_id, day) + snap_item.demo — v3.76.0 **데모 표지**(재반증 5차 R4 — 구조 재설계): 데모 기록(목 인벤토리 — `snap.source === 'mock'` ·
- *       자동 모드에서 목으로 채운 vCenter `vc.mock`(6차 X2) · 데모 백필)이 쓴 (vCenter, 날)과 데모 기록이 만든 항목. 실제 기록이 그 (vCenter, 날)을 **새로** 쓰면
- *       표지를 지우고(그날이 이미 'ok' 면 다시 쓰지 않으므로 표지도 그대로 — 정리가 걷어 내고, 오늘이면 다음 실제 기록이 다시 쓴다 · 6차 D2 정정), 그 항목을 보면 항목 표지를 벗긴다.
+ *       자동 모드에서 목으로 채운 vCenter `vc.mock`(6차 X2) · 데모 백필)이 쓴 (vCenter, 날)과 데모 기록이 만든 항목. 실제 기록은 그 (vCenter, 날)을 'ok' 여도
+ *       실제 값으로 덮고 표지를 지운다(7차 Y3 — 6차의 '이미 ok 면 다시 쓰지 않는다' 를 바꿨다 · poller 가 그날을 다시 쓸 일로 본다). 데모 기록은 표지 없는 행 · 실제 항목을
+ *       바꾸지 않는다(commitDay). 실제 기록이 데모 항목을 보면 항목 표지를 벗긴다.
  *       데이터 소스를 live 로 바꾸면 정리(mock/demo/purge.js → purgeDemoSnapHist)가 **표지가 있는 것만** 지운다 — 예전처럼 '목 사이트 id 중 지금 등록부에 없는 것' 을
  *       지우면 복원으로 등록부가 옛 판이 됐을 때 예제 id(vc-ap-northeast 등)를 그대로 쓴 실제 vCenter 의 이력이 사라졌다(재현 — 30일치).
  * 규약(루트 CLAUDE.md · docs/rules/perf-db.md): WAL · busy_timeout(openSqlite) · 하루치 쓰기는 **한 트랜잭션** · prune 은 스로틀 + 청크 · ts 단독 인덱스 ·
@@ -94,12 +95,13 @@ function initSqlite() {
       delDayVc: db.prepare('DELETE FROM snap_day WHERE day = ? AND vcenter_id = ?'),
       insDay: db.prepare(`INSERT OR REPLACE INTO snap_day (day, vcenter_id, vm_id, name, count, gb, oldest_ts, power, judged, over, ts)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
-      openItems: db.prepare('SELECT vm_id, skey, name FROM snap_item WHERE vcenter_id = ? AND gone_at IS NULL'),
+      openItems: db.prepare('SELECT vm_id, skey, name, demo FROM snap_item WHERE vcenter_id = ? AND gone_at IS NULL'),
       // demo — 데모 기록이 만든 항목 1 · 실제 기록 0. 겹치면 작은 쪽(실제 기록이 본 항목은 데모 표지를 벗는다 · 데모 기록은 실제 항목에 표지를 달지 않는다)
       upItem: db.prepare(`INSERT INTO snap_item (vcenter_id, vm_id, skey, name, vm_name, create_ts, mem, quiesced, first_seen, last_seen, gone_at, gone_reason, demo)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?)
         ON CONFLICT(vcenter_id, vm_id, skey) DO UPDATE SET name=excluded.name, vm_name=excluded.vm_name, mem=excluded.mem, quiesced=excluded.quiesced,
-          last_seen=excluded.last_seen, gone_at=NULL, gone_reason=NULL, demo=MIN(snap_item.demo, excluded.demo)`),
+          last_seen=excluded.last_seen, gone_at=NULL, gone_reason=NULL, demo=MIN(snap_item.demo, excluded.demo)
+        WHERE snap_item.demo >= excluded.demo`),   // 재반증 7차 Y3(b): 데모 기록(1)은 실제 항목(0)을 고치거나 되살리지 않는다 — 실제 기록(0)은 무엇이든
       seenItem: db.prepare('UPDATE snap_item SET last_seen = ?, vm_name = ?, demo = MIN(demo, ?) WHERE vcenter_id = ? AND vm_id = ? AND skey = ?'),
       goneItem: db.prepare('UPDATE snap_item SET gone_at = ?, gone_reason = ? WHERE vcenter_id = ? AND vm_id = ? AND skey = ? AND gone_at IS NULL'),
       metaGet: db.prepare('SELECT v FROM snap_meta WHERE k = ?'),
@@ -126,6 +128,8 @@ function initSqlite() {
       // v3.76.0 데모 표지 — (vCenter, 날) 하나 = 데모 기록이 쓴 날. 실제 기록이 그 날을 쓰면 지운다.
       insDemo: db.prepare('INSERT OR IGNORE INTO snap_demo (vcenter_id, day) VALUES (?, ?)'),
       delDemo: db.prepare('DELETE FROM snap_demo WHERE vcenter_id = ? AND day = ?'),
+      isDemoDay: db.prepare('SELECT 1 AS x FROM snap_demo WHERE vcenter_id = ? AND day = ?'),
+      demoOfDay: db.prepare('SELECT vcenter_id FROM snap_demo WHERE day = ?'),
       anyDemoDay: db.prepare('SELECT 1 AS x FROM snap_demo LIMIT 1'),
       anyDemoItem: db.prepare('SELECT 1 AS x FROM snap_item WHERE demo = 1 LIMIT 1'),
       demoDays: db.prepare('SELECT vcenter_id, day FROM snap_demo ORDER BY day, vcenter_id LIMIT ?'),
@@ -172,6 +176,13 @@ export async function okVcentersOfDay(day) {
   return new Set(x.st.dayStatuses.all(day).filter((r) => r.status === 'ok').map((r) => r.vcenter_id));
 }
 
+/** v3.76.0(재반증 7차 Y3): 그날 데모 기록이 쓴(표지 달린) vCenter 집합 — 실제 값을 읽게 되면 그날을 다시 쓴다(poller). DB 를 못 열면 null. */
+export async function demoVcentersOfDay(day) {
+  const x = await getSnapHistDb();
+  if (!x) return null;
+  return new Set(x.st.demoOfDay.all(day).map((r) => r.vcenter_id));
+}
+
 /**
  * VM 하나의 지금 항목을 열린 항목과 맞춘다(순수 — 시험용). 열쇠가 같으면 같은 스냅샷. 한쪽이 이름만 열쇠('|이름')이면 **이름이 같은 열린 항목 하나와**
  * 양방향으로 맞춘다(반증 5 — 줄기 → 이름만 → 줄기에서 둘로 갈라지지 않게 · 반증 6 — 같은 이름 여럿은 하나씩만 짝짓는다).
@@ -194,6 +205,8 @@ export function matchItems(opens, list) {
  * 하루치 기록(한 트랜잭션). rec = record.dayRecord() 결과. 이미 'ok' 인 vCenter 는 건너뛴다(하루 한 번).
  * v3.76.0 데모 표지: `rec.demo === true`(데모 백필) 또는 `vc.demo === true`(목 인벤토리 — record.dayRecord 가 단다)면 그 (vCenter, 날)에 표지를 달고 만든 항목에 demo=1,
  *   아니면(실제 기록) 그 (vCenter, 날)의 표지를 지우고 본 항목의 표지를 벗긴다.
+ * 재반증 7차 Y3 — **데모 기록은 실제 자료를 바꾸지 않는다**: 데모 기록은 표지 없는 행(실제 기록 — 'ok' 가 아니어도)을 덮지 않고, 실제 항목을 닫거나 고치거나 되살리지 않는다(데모 항목만 본다).
+ *   실제 기록은 데모가 쓴 날을 'ok' 여도 덮는다(그날의 VM 행을 먼저 비운다) — auto 모드에서 목으로 채운 날이 같은 날 복구돼도 실제 값이 남는다(정리를 기다리지 않는다).
  * @returns {{ok:boolean, recorded:number, missing:number, gone:number, reason?:string}}
  */
 export async function commitDay(rec) {
@@ -206,8 +219,13 @@ export async function commitDay(rec) {
   try {
     for (const vc of rec.perVc) {
       const cur = st.vcdayStatus.get(day, vc.vcenterId);
-      if (cur?.status === 'ok') continue;
       const demo = rec.demo === true || vc.demo === true ? 1 : 0;
+      const marked = cur ? Boolean(st.isDemoDay.get(vc.vcenterId, day)) : false;
+      if (cur && (demo ? !marked || cur.status === 'ok' : cur.status === 'ok' && !marked)) continue;   // 7차 Y3: 데모는 실제 행을 덮지 않고 · 실제는 데모 행을 덮는다
+      if (marked && !demo) {   // 데모가 쓴 그날 — 합계 행(insVcday 는 'ok' 행을 덮지 않는다 · 하루 한 번)과 VM 행을 비우고 실제 값으로 쓴다('ok' 가 아니어도 가짜 행을 남기지 않는다)
+        st.purgeDemoVcday.run(day, vc.vcenterId);
+        st.delDayVc.run(day, vc.vcenterId);
+      }
       if (demo) st.insDemo.run(vc.vcenterId, day); else st.delDemo.run(vc.vcenterId, day);
       if (vc.status !== 'ok') {
         st.insVcday.run(day, vc.vcenterId, vc.status, null, null, null, null, null, null, null, ts);
@@ -221,7 +239,7 @@ export async function commitDay(rec) {
       // 항목 — 지금 있는 것은 넣거나 last_seen 을 올리고, 열린 것 중 안 보이는 것은 닫는다(집합을 아는 VM · 없어진 VM 만)
       const byVm = new Map();
       for (const it of vc.items) { if (!byVm.has(it.vmId)) byVm.set(it.vmId, []); byVm.get(it.vmId).push(it); }
-      const open = st.openItems.all(vc.vcenterId);
+      const open = st.openItems.all(vc.vcenterId).filter((o) => !demo || o.demo === 1);   // 7차 Y3(b): 데모 기록은 데모 항목만 짝짓고 닫는다
       const openByVm = new Map();
       for (const o of open) { if (!openByVm.has(o.vm_id)) openByVm.set(o.vm_id, []); openByVm.get(o.vm_id).push(o); }
       const matchedByVm = new Map();
@@ -278,12 +296,13 @@ export async function pruneSnapHist(days = retentionDays()) {
  *   (vCenter, 날) 묶음마다 한 트랜잭션 · 시간 기준 양보(perf-db) · 재반증 3차 E1: 묶음마다 `shouldStop`(다시 mock 이 됐다)을 본다 — 멈추면 `stopped: true`
  *   (지운 만큼은 시작일을 고친다 — 남은 표지는 다음 정리가 본다).
  * @param {{shouldStop?:()=>boolean, batch?:number}} [o]
- * @returns {Promise<{rows:number, stopped?:boolean}|null>} 지운 행 수 · DB 를 못 열면 null
+ * 재반증 7차 Y2: DB 를 못 열면 null('나중에')이 아니라 `{ error }` — null 은 정리 횟수 상한을 풀어 그 기동 내내 60초마다 다시 돌았다(조용히).
+ * @returns {Promise<{rows:number, stopped?:boolean}|{error:string}>} 지운 행 수 · DB 를 못 열면 error
  */
 export async function purgeDemoSnapHist({ shouldStop = null, batch = 50 } = {}) {
   if (!impl && fileMissing(DB_PATH)) return { rows: 0 };
   const x = await getSnapHistDb();
-  if (!x) return null;
+  if (!x) return { error: 'snap-history DB 를 열지 못함' };
   const { db, st } = x;
   if (!st.anyDemoDay.get() && !st.anyDemoItem.get()) return { rows: 0 };   // 빠른 길 — 표지가 없으면 읽기 두 번뿐
   const stop = () => { try { return typeof shouldStop === 'function' && shouldStop() === true; } catch { return true; } };   // 판정이 던지면 멈춘다(지우는 쪽이 물러난다)

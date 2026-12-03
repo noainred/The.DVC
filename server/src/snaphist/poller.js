@@ -13,8 +13,8 @@ import { store } from '../store.js';
 import { loadVmHygieneSettings } from '../vmhygiene/settings.js';
 import { unreadVcenterReasons } from '../metrics/unreadVcenters.js';
 import { snapshotFrozenByStop } from '../metrics/sampler.js'; // 164회차: 긴급중단으로 얼어 있는 스냅샷 판정(샘플러와 같은 것)
-import { dayRecord, dayKeyOf } from './record.js';
-import { commitDay, okVcentersOfDay, pruneSnapHist, getSnapHistDb, retentionDays } from './db.js';
+import { dayRecord, dayKeyOf, isDemoVcenterRecord } from './record.js';
+import { commitDay, okVcentersOfDay, demoVcentersOfDay, pruneSnapHist, getSnapHistDb, retentionDays } from './db.js';
 import { envPositive } from '../util/envNumber.js';
 import { isMockMode } from '../mock/demo/flags.js';
 
@@ -91,6 +91,9 @@ async function runInner({ now = Date.now(), force = false, trigger = 'tick' } = 
     const day = dayKeyOf(now);
     const okSet = await okVcentersOfDay(day);
     if (!okSet) return { ok: false, reason: 'snap-history DB 사용 불가' };
+    // 재반증 7차 Y3: 데모가 쓴 날(표지)은 지금 실제 값을 읽는 vCenter 에게는 '끝난 날' 이 아니다 — 같은 날 실제 값으로 다시 쓴다(commitDay 가 덮는다)
+    const demoSet = await demoVcentersOfDay(day);
+    if (demoSet?.size) for (const vc of snap.vcenters) if (vc && demoSet.has(String(vc.id)) && !isDemoVcenterRecord(snap, vc)) okSet.delete(String(vc.id));
     const todo = pendingVcenters(snap, okSet);
     if (!todo.length) return { ok: true, idle: 'done' };
     const firstToday = lastTry.day !== day;

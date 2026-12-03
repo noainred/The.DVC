@@ -14,6 +14,7 @@ import './_isolateConfig.js';
  *  ⑦ F7 Ping — 한 번 넣었으면(표지) 데모 대상을 다 지워도 다시 넣지 않는다.
  *  ⑧ · ⑧b 스냅샷 이력 — 표지(기록하는 순간에만)가 있는 것만 걷는다 · 옛 DB 에는 표지를 달지 않는다(6차 X1).
  *  ⑨ 기동마다 처음 몇 번 · 지우지 않은 것 감사 중복 없음.  ⑩ 6차 X2(자동 모드 vc.mock 표지) · X4(live 에서 남은 mock 스냅샷은 기록하지 않음).
+ *  ⑪ 7차 Y3(데모 기록은 실제 자료를 바꾸지 않음 · 실제 기록은 데모가 쓴 날을 같은 날 덮음) · Y2(DB 못 엶 = 오류 · 상한 유지) · mock 모드 기록.
  */
 import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
@@ -554,14 +555,16 @@ test('⑧ 재반증 N8 · 5차 R4 — 스냅샷 이력은 데모 표지가 있�
   const bfKeys = x0.db.prepare('SELECT vm_id, skey FROM snap_item WHERE vcenter_id = ? AND demo = 1').all(realId).map((r) => `${r.vm_id}|${r.skey}`);
   assert.ok(bfKeys.length > 0, '데모 백필이 그 vCenter 에 만든 항목');
   const liveDays = [];
-  for (const k of [3, 2, 1, 0]) {   // 실제 기록 4일(이 중 3일은 데모가 쓴 날과 같다 — 실제 기록이 덮고 표지를 지운다)
+  const demoOkBefore = new Set(demoDays().filter((k) => k.startsWith(`${realId}|`)).map((k) => k.split('|')[1]));
+  for (const k of [3, 2, 1, 0]) {   // 실제 기록 4일(이 중 3일은 데모가 쓴 날과 같다 — 7차 Y3: 실제 기록은 데모가 쓴 'ok' 날을 그대로 덮고 표지를 지운다)
     const t = NOW - k * DAY;
     const r = rec.dayRecord(oneVc, { now: t });
-    x0.db.prepare("DELETE FROM snap_vcday WHERE day = ? AND vcenter_id = ?").run(r.day, realId);   // 그날 'ok' 를 비워 실제 기록이 다시 쓰게(하루 한 번 규칙)
     const c = await sdb.commitDay(r);
     assert.equal(c.ok, true, JSON.stringify(c));
+    assert.equal(c.recorded, 1, `데모가 쓴 날(${demoOkBefore.has(r.day) ? '표지' : '빈 날'})도 실제 기록이 쓴다 ${r.day}`);
     liveDays.push(r.day);
   }
+  assert.ok(liveDays.filter((d) => demoOkBefore.has(d)).length >= 3, `데모가 'ok' 로 쓴 날 3일을 덮었다 ${[...demoOkBefore].join(',')}`);
   const markedReal = demoDays().filter((k) => k.startsWith(`${realId}|`));
   assert.ok(markedReal.every((k) => !liveDays.includes(k.split('|')[1])), `실제 기록이 쓴 날은 표지가 없다 ${markedReal.join(',')}`);
   const liveItems = x0.db.prepare('SELECT COUNT(*) AS n FROM snap_item WHERE vcenter_id = ? AND demo = 0').get(realId).n;
@@ -571,14 +574,21 @@ test('⑧ 재반증 N8 · 5차 R4 — 스냅샷 이력은 데모 표지가 있�
   assert.ok(seenBf > 0, `데모 백필 항목을 실제 기록이 봤다 ${seenBf}/${bfKeys.length}`);
   assert.equal(x0.db.prepare('SELECT COUNT(*) AS n FROM snap_item WHERE vcenter_id = ? AND gone_at IS NULL AND demo = 1').get(realId).n, 0, '실제 기록이 지금 보는 항목에 표지가 없다');
   // 거꾸로 데모 기록은 실제 항목에 표지를 달지 않는다 — 사라졌다 되살아난 항목(충돌 갱신)도 · 지금 열린 항목(본 시각 갱신)도
+  //   재반증 7차 Y3(b): 데모 기록은 실제 항목을 **아예 건드리지 않는다** — 사라진 실제 항목을 되살리지 않고 · 열린 실제 항목을 닫거나 본 시각을 올리지 않는다
   const revived = x0.db.prepare('SELECT vm_id, skey FROM snap_item WHERE vcenter_id = ? AND gone_at IS NULL AND demo = 0 LIMIT 1').get(realId);
   assert.ok(revived);
   x0.db.prepare("UPDATE snap_item SET gone_at = ?, gone_reason = 'snap' WHERE vcenter_id = ? AND vm_id = ? AND skey = ?").run(NOW - DAY, realId, revived.vm_id, revived.skey);
-  const demoRec = rec.dayRecord(oneVc, { now: NOW - 20 * DAY });
+  const realOpen = () => x0.db.prepare('SELECT vm_id, skey, last_seen, gone_at, name FROM snap_item WHERE vcenter_id = ? AND demo = 0 ORDER BY vm_id, skey').all(realId).map((r) => ({ ...r }));
+  const openBefore = realOpen();
+  const vmGoneKeys = new Set(oneVc.vms.slice(0, 1).map((v) => v.id));
+  const demoRec = rec.dayRecord({ ...oneVc, vms: oneVc.vms.filter((v) => !vmGoneKeys.has(v.id)) }, { now: NOW - 20 * DAY });   // VM 하나가 없는 데모 기록 — 실제였다면 그 VM 항목을 닫는다
   assert.equal((await sdb.commitDay({ ...demoRec, demo: true })).ok, true);
   const revRow = x0.db.prepare('SELECT gone_at, demo FROM snap_item WHERE vcenter_id = ? AND vm_id = ? AND skey = ?').get(realId, revived.vm_id, revived.skey);
-  assert.deepEqual({ gone: revRow.gone_at, demo: revRow.demo }, { gone: null, demo: 0 }, '데모 기록이 되살린 실제 항목은 표지가 없다');
-  assert.equal(x0.db.prepare('SELECT COUNT(*) AS n FROM snap_item WHERE vcenter_id = ? AND demo = 1').get(realId).n, 0, '데모 기록이 본 실제 항목도 표지가 없다');
+  assert.deepEqual({ gone: revRow.gone_at, demo: revRow.demo }, { gone: NOW - DAY, demo: 0 }, '데모 기록은 사라진 실제 항목을 되살리지 않는다(같은 열쇠 — 충돌 갱신 경로)');
+  assert.deepEqual(realOpen(), openBefore, '데모 기록은 실제 항목을 닫거나(없는 VM) 본 시각 · 이름을 고치지 않는다');
+  const realKeys = new Set(openBefore.map((r) => `${r.vm_id}|${r.skey}`));
+  const demoItemKeys = x0.db.prepare('SELECT vm_id, skey FROM snap_item WHERE vcenter_id = ? AND demo = 1').all(realId).map((r) => `${r.vm_id}|${r.skey}`);
+  assert.ok(demoItemKeys.every((k) => !realKeys.has(k)), `데모 기록은 실제 항목에 표지를 달지 않는다 — 데모 항목은 데모 기록이 새로 만든 것뿐 ${demoItemKeys.join(',')}`);
   assert.ok(demoDays().includes(`${realId}|${demoRec.day}`), '데모 기록이 쓴 날은 표지');
   // 키 모양이 바뀌어 이름으로 짝지어진 항목(줄기 있는 기록 → 이름만 있는 기록 — db.matchItems 의 touch)도 실제 기록이 보면 표지를 벗는다
   const tv = { ...exVc, id: 'vc-touch-real', name: 'vc-touch-real' };
@@ -793,4 +803,85 @@ test('⑩ 6차 X2 · X4 — 자동 모드에서 목으로 채운 vCenter 기록�
       assert.equal((await sdb.okVcentersOfDay(day)).size, vcs.length, '대조 — live 스냅샷은 그대로 기록한다');
     })();
   } finally { store.snapshot = prev; }
+});
+
+test('⑪ 7차 Y3 · Y2 — 데모 기록은 실제 자료를 바꾸지 않고 실제 기록은 데모가 쓴 날을 같은 날 덮는다 · mock 모드는 목 인벤토리를 기록한다 · DB 를 못 열면 오류(횟수 상한 유지)', async () => {
+  const { dayRecord, dayKeyOf } = await import('../src/snaphist/record.js');
+  const { store } = await import('../src/store.js');
+  const SP = await import('../src/snaphist/poller.js');
+  const sdb = await import('../src/snaphist/db.js');
+  const x = await sdb.getSnapHistDb();
+  const vcs = SNAP.vcenters.slice(3, 5);
+  const ids = new Set(vcs.map((v) => String(v.id)));
+  const small = { ...SNAP, vcenters: vcs, vms: SNAP.vms.filter((v) => ids.has(String(v.vcenterId))), hosts: [], datastores: [] };
+  const v0 = String(vcs[0].id);
+  const vcday = (d, id) => x.db.prepare('SELECT status, vms, snaps FROM snap_vcday WHERE day = ? AND vcenter_id = ?').get(d, id);
+  const prev = store.snapshot;
+  if (!x.st.metaGet.get('started')) x.st.metaSet.run('started', dayKeyOf(NOW - 300 * DAY));   // 데모 과거분(기록이 하나도 없을 때만)이 이 시험의 날을 미리 채우지 않게
+  try {
+    // 변이 X4b: mock 모드는 목 인벤토리를 그대로 기록한다(표지와 함께) — live 가드가 mock 모드까지 막으면 데모 이력이 멈춘다
+    const Tm = NOW - 50 * DAY;
+    store.snapshot = { ...small, source: 'mock', generatedAt: new Date().toISOString() };
+    const rm = await SP.runSnapHistOnce({ now: Tm, force: true });
+    assert.equal(rm.ok, true, JSON.stringify(rm));
+    assert.equal(rm.recorded, vcs.length, 'mock 모드 — 목 인벤토리 기록');
+    assert.deepEqual([...(await sdb.demoVcentersOfDay(dayKeyOf(Tm)))].sort(), [...ids].sort(), '모두 표지');
+    // Y3(a): auto 모드 — 접속 실패로 목으로 채운 vCenter(표지) → 같은 날 실제로 복구되면 실제 값으로 다시 쓴다(정리를 기다리지 않는다)
+    const Ta = NOW - 60 * DAY; const da = dayKeyOf(Ta);
+    await live(async () => {
+      store.snapshot = { ...small, source: 'auto', vcenters: vcs.map((v, i) => ({ ...v, mock: i === 0 })), generatedAt: new Date().toISOString() };
+      const r1 = await SP.runSnapHistOnce({ now: Ta, force: true });
+      assert.equal(r1.recorded, vcs.length, JSON.stringify(r1));
+      assert.deepEqual([...(await sdb.demoVcentersOfDay(da))], [v0], '목으로 채운 vCenter 만 표지');
+      const fake = vcday(da, v0);
+      const r1b = await SP.runSnapHistOnce({ now: Ta + 60_000, force: true });
+      assert.equal(r1b.idle, 'done', `아직 목으로 채운 동안은 그날을 다시 쓰지 않는다 ${JSON.stringify(r1b)}`);
+      const dropVm = small.vms.find((v) => String(v.vcenterId) === v0 && Number(v.snapshotCount) > 0);
+      assert.ok(dropVm);
+      store.snapshot = { ...small, source: 'auto', vms: small.vms.filter((v) => v !== dropVm), generatedAt: new Date().toISOString() };   // 복구 — 실제 값(스냅샷 VM 하나 적다)
+      const r2 = await SP.runSnapHistOnce({ now: Ta + 3_600_000, force: true });
+      assert.equal(r2.recorded, 1, `복구된 vCenter 만 다시 쓴다 ${JSON.stringify(r2)}`);
+      assert.equal((await sdb.demoVcentersOfDay(da)).size, 0, '표지가 지워졌다');
+      const realRow = vcday(da, v0);
+      assert.ok(realRow.status === 'ok' && realRow.snaps < fake.snaps, `실제 값으로 덮었다 ${JSON.stringify({ fake, realRow })}`);
+      assert.equal(x.db.prepare('SELECT COUNT(*) AS n FROM snap_day WHERE day = ? AND vcenter_id = ? AND vm_id = ?').get(da, v0, dropVm.id).n, 0, '가짜 VM 행을 남기지 않는다');
+      const r3 = await SP.runSnapHistOnce({ now: Ta + 7_200_000, force: true });
+      assert.equal(r3.idle, 'done', '실제로 쓴 날은 하루 한 번 규칙 그대로');
+    })();
+    // Y3: 데모 기록은 실제 행을 덮지 않는다('ok' 가 아니어도 — 실제가 '못 읽음' 이라고 적은 날)
+    const Tn = NOW - 70 * DAY; const dn = dayKeyOf(Tn);
+    const ny = 'vc-y3-real';
+    const ySnap = { ...small, source: 'mock', vcenters: [{ ...vcs[0], id: ny, name: ny }], vms: small.vms.filter((v) => String(v.vcenterId) === v0).map((v) => ({ ...v, vcenterId: ny })) };
+    assert.equal((await sdb.commitDay({ day: dn, ts: Tn, perVc: [{ vcenterId: ny, status: 'unreachable' }] })).ok, true);
+    const rd = await sdb.commitDay(dayRecord(ySnap, { now: Tn + 60_000 }));
+    assert.equal(rd.recorded + rd.missing, 0, `데모 기록이 실제 '못 읽음' 행을 덮지 않는다 ${JSON.stringify(rd)}`);
+    assert.equal(vcday(dn, ny).status, 'unreachable');
+    assert.equal((await sdb.demoVcentersOfDay(dn)).size, 0, '표지도 달지 않는다');
+    // 거꾸로 실제 기록이 '못 읽음' 이어도 데모가 쓴 날의 가짜 VM 행 · 합계를 남기지 않는다(표지도 지운다)
+    const Tb = NOW - 80 * DAY; const db2 = dayKeyOf(Tb);
+    assert.equal((await sdb.commitDay(dayRecord(ySnap, { now: Tb }))).recorded, 1, '데모 기록');
+    assert.ok(x.db.prepare('SELECT COUNT(*) AS n FROM snap_day WHERE day = ? AND vcenter_id = ?').get(db2, ny).n > 0);
+    assert.equal((await sdb.commitDay({ day: db2, ts: Tb + 60_000, perVc: [{ vcenterId: ny, status: 'unreachable' }] })).missing, 1);
+    assert.deepEqual({ ...vcday(db2, ny) }, { status: 'unreachable', vms: null, snaps: null }, '합계는 실제 사유로');
+    assert.equal(x.db.prepare('SELECT COUNT(*) AS n FROM snap_day WHERE day = ? AND vcenter_id = ?').get(db2, ny).n, 0, '가짜 VM 행을 남기지 않는다');
+    assert.equal((await sdb.demoVcentersOfDay(db2)).size, 0);
+    for (const tb of ['snap_vcday', 'snap_day', 'snap_item', 'snap_demo']) x.db.prepare(`DELETE FROM ${tb} WHERE vcenter_id = ?`).run(ny);
+  } finally { store.snapshot = prev; }
+  // Y2: 스냅샷 이력 · 정기 보고 DB 를 못 열면 '나중에'(null)가 아니라 오류 — 정리 횟수 상한(LIVE_PASSES)이 풀리지 않는다
+  const dir = fs.mkdtempSync(path.join(CFG, 'y2-'));
+  fs.mkdirSync(path.join(dir, 'snap-history.db')); fs.mkdirSync(path.join(dir, 'periodic.db'));   // 폴더라 열 수 없다
+  const code = `process.env.SNAPHIST_DB_PATH=${JSON.stringify(path.join(dir, 'snap-history.db'))};process.env.DATA_SOURCE='live';process.env.CONFIG_DIR=${JSON.stringify(dir)};
+    const s=await import(${JSON.stringify(path.resolve('src/snaphist/db.js'))});const p=await import(${JSON.stringify(path.resolve('src/periodic/service.js'))});
+    const P=await import(${JSON.stringify(path.resolve('src/mock/demo/purge.js'))});
+    const a=await s.purgeDemoSnapHist();const b=await p.purgeDemoRuns();
+    const steps=[['snapHist','스냅샷',()=>s.purgeDemoSnapHist()],['periodic','정기',()=>p.purgeDemoRuns()]];
+    let n=0;let notes=null;for(let i=0;i<P.LIVE_PASSES+3;i++){const r=await P.purgeDemoSeedsIfLive({mock:false,sourceUnread:()=>null,steps});if(r){n++;notes=r.notes;}}
+    process.stdout.write(JSON.stringify({a,b,n,max:P.LIVE_PASSES,notes}));process.exit(0);`;
+  const { execFileSync } = await import('node:child_process');
+  const out = JSON.parse(execFileSync(process.execPath, ['--experimental-sqlite', '--no-warnings', '--input-type=module', '-e', code], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }));
+  fs.rmSync(dir, { recursive: true, force: true });
+  assert.ok(out.a && typeof out.a.error === 'string', `스냅샷 이력 못 엶 = 오류 ${JSON.stringify(out.a)}`);
+  assert.ok(out.b && typeof out.b.error === 'string', `정기 보고 못 엶 = 오류 ${JSON.stringify(out.b)}`);
+  assert.equal(out.n, out.max, `정리는 상한(${out.max})만큼만 돈다 — 못 엶이 상한을 풀지 않는다`);
+  assert.ok(/오류/.test(out.notes?.snapHist || '') && /오류/.test(out.notes?.periodic || ''), `'지우지 않은 것' 에 오류로 남는다 ${JSON.stringify(out.notes)}`);
 });
