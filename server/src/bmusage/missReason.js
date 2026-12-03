@@ -19,6 +19,8 @@ export function osMissOf(os) {
   // 4회차 F4-1 · F4-2(재현): 3회차의 unreachable(‘iDRAC 미도달’ · ‘응답 없음’) · timeout(‘SSH 시한 초과 · 집중 모니터링 후보’)은 접속 0회 서버를 실패로 단정했다 —
   //   탐침 문이 보내지 않은 것은 전용 code(gate-held — ‘같은 계정 탐침 문이 이번엔 보내지 않음’)
   if (os.authErrorCode === 'account-probe-unreached' || os.authErrorCode === 'account-login-unknown') return 'gate-held';
+  // 점검 3회차 R3S-2: 서버 단독 비밀번호 일괄 문(sshaccess/credGate.js)이 보내지 않은 것도 같은 code — 접속 0회(키 · 계정 설정 문제가 아니다 · 서버별 인증 정지도 아니다)
+  if (os.authErrorCode === 'same-cred-rejected' || os.authErrorCode === 'same-cred-unreached') return 'gate-held';
   if (os.authErrorCode) return 'cred-config';
   const e = String(os.error || '');
   if (os.busy) return 'pool-busy';

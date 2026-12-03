@@ -16,6 +16,7 @@ import { listBmServersRaw, registryLoadError, bmServerRefCounts, replaceBmServer
 import { loadRegistry as loadIdracRegistry, registryLoadError as idracLoadError } from '../../idrac/registry.js';
 import * as KS from './keyStore.js';
 import { stopMatch, assignFor, accountStopFor, assignRefs } from '../../sshaccess/state.js';   // v3.9.0: 긴급 조치 ‘이 법인 키 사용 중지’(상태 파일 — 못 읽으면 키 접속을 멈춘다) · v3.24: 계층 지정 · 계정 단위 정지
+import { SAME_CRED_TEXT } from '../../sshaccess/credGate.js';   // 점검 3회차 R3S-2: 서버 단독 비밀번호 일괄 문 문구(정의는 하나 — 엣지 수집 bmstor/collect.js 도 쓴다)
 import { addrKey } from './bindRule.js';
 import { parsePrivateKey } from './keyParse.js';
 import { sshHostKeyFingerprint } from '../../proxy/sshExec.js';
@@ -232,6 +233,9 @@ export const AUTH_ERROR = Object.freeze({
   // 2회차 M1 · B1(계정 탐침 문 — 비밀번호를 보내지 않았다 · 다음 주기에 다시 본다)
   'account-probe-unreached': '같은 공통 계정을 쓰는 서버가 연달아 접속되지 않아(망 끊김 추정) 이번에는 이 서버에 붙지 않았습니다 — 비밀번호를 보내지 않았습니다. 2분 뒤(주기 수집은 다음 주기에) 다시 봅니다.',
   'account-login-unknown': '이 서버에 보낸 로그인이 시한 안에 판정되지 않아(거부였을 수 있음 — 계정 잠금 방지) 이 서버는 잠시(최대 30분) 쉽니다. 같은 공통 계정에서 성공 없이 3번이면 계정을 멈춥니다.',
+  // 점검 3회차 R3S-2(서버 단독 비밀번호 일괄 문 — sshaccess/credGate.js · 두 폴러가 주기마다 하나): 비밀번호를 보내지 않았다 · 서버별 인증 정지를 걸지 않는다
+  'same-cred-rejected': SAME_CRED_TEXT['same-cred-rejected'],
+  'same-cred-unreached': SAME_CRED_TEXT['same-cred-unreached'],
   'account-corp-stopped': '이 법인의 저장 계정 · 키 사용이 중지됐습니다(긴급 조치) — 설정 › 보안 › 서버 접속에서 재개하기 전에는 공통 계정으로 접속하지 않습니다.',
   'account-feature': '이 공통 계정은 이 기능에 허용되지 않았습니다 — 설정 › 보안 › 서버 접속에서 계정의 ‘쓸 수 있는 기능’ 을 확인하세요.',
   'account-os': '공통 계정의 OS(Linux · Windows)가 서버의 OS 와 다릅니다 — 다른 OS 의 비밀번호를 보내지 않습니다. 서버의 OS 종류나 계정을 확인하세요.',

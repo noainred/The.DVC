@@ -20,7 +20,7 @@
  *   (명령 주입 방어 — 그 함수가 단일 소스다).
  */
 import { markLoggedIn, markPasswordSent } from '../../sshaccess/loginMark.js';   // 점검 2회차 Q1(b) · B1
-import { withSsh, EXEC_MAX_OUTPUT } from '../../proxy/sshExec.js';
+import { withSsh, EXEC_MAX_OUTPUT, clipSshError } from '../../proxy/sshExec.js';
 import { sanitizeMounts, parseDfOutput } from '../../bmstor/collect.js';
 import {
   splitSections, parseProcStat, parseMemInfo, parseDiskstats, parseNetDev, parseNetInfo, parseFcHosts, parseClkTck,
@@ -474,7 +474,8 @@ export async function collectOsUsage(osHost = {}, { signal, budgetMs = SESSION_B
     });
     return r && r.ok === false ? markLoggedIn(r) : r;
   } catch (e) {
-    const out = { ok: false, error: String(e?.message || e).slice(0, 300) };
+    // 재반증 R1: 끝의 호스트키 표지를 남기고 자른다(일괄 문 skip · 결측 사유 host-key 가 표지를 본다)
+    const out = { ok: false, error: clipSshError(e?.message || e, 300) };
     if (logged) return markLoggedIn(out);
     return pwSent ? markPasswordSent(out) : out;
   }

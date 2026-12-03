@@ -19,6 +19,7 @@
  */
 import { accountStopFor, setAccountStop, accountResumeEpoch } from './state.js';
 import { wasLoggedIn, wasPasswordSent } from './loginMark.js';
+import { PROBE_MISS_MAX } from './credGate.js';   // 점검 3회차 R3S-2: 정의는 하나(서버 단독 비밀번호 일괄 문과 같은 값 — 엣지 수집 bmstor/collect.js 도 쓴다)
 
 const okVersion = new Map();   // accountId → { v: 성공한 비밀번호 판(문자열), at: 마지막 성공 시각, until: 빠른 길이 열려 있는 끝 — 마지막 성공 + 신선도(늘리지 않는다) }
 /** 빠른 길(탐침 없이 동시에)을 여는 마지막 성공의 신선도 — 한 주기 안의 성공은 서로 이어 주고, 주기 사이(분 단위)는 넘지 않게. */
@@ -38,7 +39,7 @@ const MEM_STOP_MS = 3_600_000;
  *      비밀번호를 보내지 않았다 · 다음 주기에 다시 본다). 성공 · 거부를 보면 연속 수를 지운다. 순위 ① 덕에 죽은 서버만 앞에 있어서 늘 건너뛰는 일은 없다
  *      (그 서버들은 다음 주기에 순위 2 로 밀린다).
  */
-export const PROBE_MISS_MAX = 3;
+export { PROBE_MISS_MAX };
 export const PROBE_MISS_HOLD_MS = 120_000;
 const SERVER_OK_KEEP_MS = 24 * 3_600_000;
 const SERVER_MISS_KEEP_MS = 3_600_000;

@@ -113,6 +113,16 @@ export function makeSshHostVerifier(host, port, onResult) {
  * v2.731(A1-02): 승인할 노드를 말한다 — 엣지가 만든 이 문구는 스냅샷 오류로 중앙 화면에 그대로 실리는데, 승인 저장소는 노드마다
  * 따로라 중앙에서는 승인할 수 없다(peerTrust.js peerApproveWhere — 엣지 이름은 인증 판정 낱말이 없을 때만 싣는다).
  */
+/**
+ * 오류 문구를 n 자로 자르되 끝의 장비 신뢰 표지(`[SSH_HOSTKEY_UNTRUSTED]`)는 남긴다(점검 3회차 R3S-2 재반증 R1 — 재현): 표지는 문구 맨 끝에 붙는데
+ *   bm-usage OS 수집기가 300자로 잘라 표지가 사라졌다 — 일괄 문의 호스트키 건너뜀(skip)이 듣지 않아 정상 서버가 ‘망 끊김 추정’ 으로 보류됐고 결측 사유도 host-key 가 아니라 ssh-error 였다.
+ */
+export function clipSshError(msg, n = 300) {
+  const s = String(msg ?? '');
+  if (s.length <= n) return s;
+  const tag = `[${SSH_HOSTKEY_ERROR_CODE}]`;
+  return s.includes(tag) ? `${s.slice(0, Math.max(0, n - tag.length - 2))}… ${tag}` : s.slice(0, n);
+}
 export function sshHostKeyError(r = {}) {
   const why = HOSTKEY_REASON_TEXT[r.reason] || HOSTKEY_REASON_TEXT.unknown;
   let where = { text: '설정 › 장비 신뢰(SSH 호스트키·TLS 인증서)', note: '' };
