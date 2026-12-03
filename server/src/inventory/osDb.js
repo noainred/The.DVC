@@ -15,7 +15,9 @@
  *   · `vm_os_guest` — 게스트 조회(osScanner — 게스트 로그인으로 os-release · Win32_OperatingSystem)의 결과. 예전 `os-inventory.json` 맵을 옮긴 것이고
  *       키는 예전과 같은 vmId 다(조회 대상 선정 · 정리 규칙이 vmId 로 돈다 — 5단계에서 게스트 조회를 다시 짤 때 다시 본다).
  *       v3.76.1: 행마다 쓰기 순서 표지(`wt` 쓴 시각 · `sq` 같은 밀리초 안 순번 — osStore.js 머리 주석)를 둔다.
- *   · `os_meta` — 들여온 JSON 의 수정 시각 · 동일성(`json_fp` — inode · 크기) · 마지막 내보내기 표지(`json_imported_at` · `json_export_sq`) 등.
+ *   · `vm_os_guest_gone` — v3.76.1 삭제 표지(정리가 지운 VM 과 그때의 쓰기 순서 표지). 들여오기는 이보다 앞서 쓰인 JSON 레코드를 되살리지 않는다 · 내보내기 표지 이하는 지운다.
+ *       표지 칸 · 이 표를 옛 파일에 더하지 못하면(디스크 가득) 표지 없이 열고(`_x.stamped` false — 예전 규칙) 1분마다 다시 더한다.
+ *   · `os_meta` — 들여온 JSON 의 수정 시각 · 동일성(`json_fp` — inode · 크기 · 다시 내보낼지만 정한다) · 마지막 내보내기 표지(`json_imported_at` · `json_export_sq`) 등.
  *
  * 왜 동기(DatabaseSync)로 바로 여는가: 게스트 조회 저장소(osStore.js)의 API 가 동기이고, 종료 직전 저장(registerExitFlush)도 동기여야 한다.
  *   node:sqlite 는 createRequire 로 읽는다(없는 런타임이면 null — 저장소는 JSON 으로 돈다 · 기록기는 '사용 불가' 를 말한다).
@@ -39,12 +41,30 @@ let _x = null;       // { db, st }
 let _tried = false;  // 잠금이 아닌 이유로 실패했다(래치) — 이 프로세스에서는 다시 열지 않는다
 let _err = '';
 /**
- * v3.76.1 반증 F4: 디스크 가득(SQLITE_FULL · ENOSPC)은 래치하지 않고 1분 뒤 다시 연다 — 옛 판 파일에 칸을 더하는(ALTER) 쓰기가 남은 공간 수십 KB 에서 실패해
- *   Tools 보고 기록(vm_os_latest)까지 재시작 전까지 막혔다(main 은 그 파일을 쓰기 없이 열었다). 새 파일을 만들 때의 디스크 가득도 같은 처리(예전에는 래치).
+ * v3.76.1 디스크 · 입출력 실패는 래치하지 않고 1분 뒤 다시 연다(반증 F4 · G5). 디스크 가득은 SQLite 가 SQLITE_FULL(13)로도,
+ *   공유 메모리 파일을 늘리다 SQLITE_IOERR(10 — 예 4874 IOERR_SHMSIZE)로도 알린다(남은 공간 16KB 이하에서 실측) — 둘 다 공간이 풀리면 낫는다.
+ *   예전에는 둘 다 래치해 Tools 보고 기록(vm_os_latest)까지 재시작 전까지 멈췄다.
  */
-const FULL_RETRY_MS = 60_000;
-let _fullAt = 0;
-const isDiskFull = (e) => { const c = e && (e.errcode ?? e.errno); return c === 13 || /disk is full|SQLITE_FULL|ENOSPC/i.test(`${e?.code || ''} ${e?.message || ''}`); };
+const SPACE_RETRY_MS = 60_000;
+let _spaceAt = 0;
+export function isSpaceOrIoError(e) {
+  const c = e && (e.errcode ?? e.errno);
+  const prim = typeof c === 'number' && c > 0 ? (c & 0xff) : null;   // 확장 코드의 아래 8비트가 기본 코드
+  if (prim === 13 || prim === 10) return true;
+  if (['ENOSPC', 'EDQUOT', 'EIO'].includes(e?.code)) return true;
+  return /database or disk is full|disk I\/O error|SQLITE_(FULL|IOERR)/i.test(String(e?.message || ''));
+}
+/** 벽시계가 뒤로 갔으면(NTP) 막지 않는다 — createLockRetry 와 같은 규칙. */
+const waiting = (at, now = Date.now()) => at > 0 && now < at && now >= at - SPACE_RETRY_MS;
+/**
+ * v3.76.1 쓰기 순서 표지 칸(vm_os_guest.wt · sq) · 삭제 표지 표(vm_os_guest_gone). 옛 판 파일에 더하는 것은 **쓰기**라 디스크가 가득이면 실패한다 —
+ *   그때는 표지 없이(예전 규칙으로) 열고 1분마다 다시 더해 본다(반증 G5: 열지 못하면 main 이 열던 옛 파일을 새 판만 못 열었다). `_x.stamped` 가 그 여부.
+ */
+let _upAt = 0;
+function upgrade(db) {
+  ensureColumns(db, 'vm_os_guest', [['wt', 'INTEGER'], ['sq', 'INTEGER']]);
+  db.exec('CREATE TABLE IF NOT EXISTS vm_os_guest_gone (vm_id TEXT PRIMARY KEY, wt INTEGER NOT NULL, sq INTEGER NOT NULL)');
+}
 
 let _sqlite;
 function sqliteMod() {
@@ -119,8 +139,8 @@ function ensureColumns(db, table, cols) {
   for (const [name, type] of cols) if (!have.has(name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`);
 }
 
-function prepare(db) {
-  return {
+function prepare(db, stamped = true) {
+  const st = {
     latestAll: db.prepare('SELECT vc, vkey, vm_id, vm_name, sig, since_at, observed_at FROM vm_os_latest ORDER BY observed_at'),
     // conf_detail · conf_at 은 NULL 을 넘기면 그대로 둔다(확실하지 않은 관측은 기준점을 바꾸지 않는다).
     latestUpsert: db.prepare(`INSERT INTO vm_os_latest (vc, vkey, vm_id, vm_name, family_name, distro_name, distro_ver, distro_addl, pretty, kernel, build, arch, bitness, cpe,
@@ -144,27 +164,39 @@ function prepare(db) {
     changeSince: db.prepare('SELECT * FROM vm_os_change WHERE at>=? ORDER BY at DESC, id DESC LIMIT ?'),
     changePrune: db.prepare('DELETE FROM vm_os_change WHERE rowid IN (SELECT rowid FROM vm_os_change WHERE at<? LIMIT ?)'),
     guestAll: db.prepare('SELECT * FROM vm_os_guest'),
-    guestUpsert: db.prepare(`INSERT INTO vm_os_guest (vm_id, vc, vkey, vm_name, host, cluster, esxi_guest_os, os, os_id, os_version, family, kernel, mismatch, error, at, ok_at, error_at, wt, sq)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(vm_id) DO UPDATE SET vc=excluded.vc, vkey=excluded.vkey, vm_name=excluded.vm_name, host=excluded.host, cluster=excluded.cluster,
-        esxi_guest_os=excluded.esxi_guest_os, os=excluded.os, os_id=excluded.os_id, os_version=excluded.os_version, family=excluded.family, kernel=excluded.kernel,
-        mismatch=excluded.mismatch, error=excluded.error, at=excluded.at, ok_at=excluded.ok_at, error_at=excluded.error_at, wt=excluded.wt, sq=excluded.sq`),
     guestDel: db.prepare('DELETE FROM vm_os_guest WHERE vm_id=?'),
     guestAtOf: db.prepare('SELECT at FROM vm_os_guest WHERE vm_id=?'),
     metaGet: db.prepare('SELECT v FROM os_meta WHERE k=?'),
     metaSet: db.prepare('INSERT INTO os_meta (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v'),
   };
+  const cols = 'vm_id, vc, vkey, vm_name, host, cluster, esxi_guest_os, os, os_id, os_version, family, kernel, mismatch, error, at, ok_at, error_at';
+  const set = `vc=excluded.vc, vkey=excluded.vkey, vm_name=excluded.vm_name, host=excluded.host, cluster=excluded.cluster,
+        esxi_guest_os=excluded.esxi_guest_os, os=excluded.os, os_id=excluded.os_id, os_version=excluded.os_version, family=excluded.family, kernel=excluded.kernel,
+        mismatch=excluded.mismatch, error=excluded.error, at=excluded.at, ok_at=excluded.ok_at, error_at=excluded.error_at`;
+  if (stamped) {
+    // 인자 19개(…, wt, sq) — osStore.rowArgs
+    st.guestUpsert = db.prepare(`INSERT INTO vm_os_guest (${cols}, wt, sq) VALUES (${Array(19).fill('?').join(', ')})
+      ON CONFLICT(vm_id) DO UPDATE SET ${set}, wt=excluded.wt, sq=excluded.sq`);
+    // 삭제 표지 — 정리(지움) 때의 쓰기 순서 표지. 들여오기는 이보다 앞서 쓰인 레코드를 되살리지 않는다(osStore.importOsJson). 내보내기 표지 이하는 지운다.
+    st.goneSet = db.prepare('INSERT INTO vm_os_guest_gone (vm_id, wt, sq) VALUES (?, ?, ?) ON CONFLICT(vm_id) DO UPDATE SET wt=excluded.wt, sq=excluded.sq');
+    st.goneAll = db.prepare('SELECT vm_id, wt, sq FROM vm_os_guest_gone');
+    st.gonePrune = db.prepare('DELETE FROM vm_os_guest_gone WHERE wt < ? OR (wt = ? AND sq <= ?)');
+  } else {
+    // 표지 칸이 없는 옛 파일(칸을 더하지 못함 — 디스크 가득): 같은 인자 19개를 받아 표지 둘은 버린다 · 삭제 표지 없음(예전 규칙)
+    const raw = db.prepare(`INSERT INTO vm_os_guest (${cols}) VALUES (${Array(17).fill('?').join(', ')}) ON CONFLICT(vm_id) DO UPDATE SET ${set}`);
+    st.guestUpsert = { run: (...a) => raw.run(...a.slice(0, 17)) };
+  }
+  return st;
 }
 
 /**
  * 연결 { db, st } 또는 null(사용 불가). 동기. 잠금이면 래치하지 않고 잠시 뒤 다시 연다(그동안 null).
- * 잠금이 아닌 실패(런타임에 node:sqlite 없음 · 파일 손상 · 권한)는 이 프로세스 동안 래치한다 — 매 호출마다 다시 열어 로그를 채우지 않게. 디스크 가득은 1분 뒤 다시(v3.76.1 — 위 FULL_RETRY_MS).
+ * 잠금이 아닌 실패(런타임에 node:sqlite 없음 · 파일 손상 · 권한)는 이 프로세스 동안 래치한다 — 매 호출마다 다시 열어 로그를 채우지 않게. 디스크 가득 · 입출력 오류는 1분 뒤 다시(v3.76.1 — 위 SPACE_RETRY_MS).
  */
 export function osDb() {
-  if (_x) return _x;
+  if (_x) { if (!_x.stamped && !waiting(_upAt)) tryUpgrade(); return _x; }
   if (_tried || lockRetry.blocked()) return null;
-  const now0 = Date.now();
-  if (_fullAt && now0 < _fullAt && now0 >= _fullAt - FULL_RETRY_MS) return null;   // 벽시계가 뒤로 갔으면 막지 않는다(createLockRetry 와 같은 규칙)
+  if (waiting(_spaceAt)) return null;
   const mod = sqliteMod();
   if (!mod?.DatabaseSync) { _tried = true; _err = '이 Node 런타임에 node:sqlite 가 없습니다'; return null; }
   let db = null;
@@ -173,19 +205,24 @@ export function osDb() {
     db = openSqlite(new mod.DatabaseSync(FILE()));
     schema(db);
     ensureColumns(db, 'vm_os_latest', [['conf_detail', 'TEXT'], ['conf_at', 'INTEGER']]);
-    ensureColumns(db, 'vm_os_guest', [['wt', 'INTEGER'], ['sq', 'INTEGER']]);   // v3.76.1 — 옛 판이 만든 파일
-    _x = { db, st: prepare(db) };
+    let stamped = true;
+    try { upgrade(db); } catch (e) {   // v3.76.1 — 옛 판이 만든 파일
+      if (!isSpaceOrIoError(e)) throw e;
+      stamped = false; _upAt = Date.now() + SPACE_RETRY_MS;
+      console.warn(`[os-db] 쓰기 순서 표지 칸을 더하지 못해(디스크) 표지 없이 엽니다 — 1분마다 다시 더해 봅니다: ${String(e?.message || e).slice(0, 160)}`);
+    }
+    _x = { db, st: prepare(db, stamped), stamped };
     lockRetry.ok();
-    _fullAt = 0;
+    _spaceAt = 0;
     _err = '';
     return _x;
   } catch (e) {
     try { db?.close(); } catch { /* 이미 닫힘 */ }
     if (lockRetry.onFail(e)) { _err = lockRetry.note(); console.warn(`[os-db] ${_err}`); return null; }
-    if (isDiskFull(e)) {
-      const first = !_fullAt;
-      _fullAt = Date.now() + FULL_RETRY_MS;
-      _err = `디스크가 가득 차 열지 못했습니다(1분 뒤 다시 시도합니다): ${String(e?.message || e).slice(0, 160)}`;
+    if (isSpaceOrIoError(e)) {
+      const first = !_spaceAt;
+      _spaceAt = Date.now() + SPACE_RETRY_MS;
+      _err = `디스크가 가득 차거나 입출력 오류로 열지 못했습니다(1분 뒤 다시 시도합니다): ${String(e?.message || e).slice(0, 160)}`;
       if (first) console.warn(`[os-db] ${_err}`);
       return null;
     }
@@ -193,6 +230,18 @@ export function osDb() {
     _err = String(e?.message || e).slice(0, 200);
     console.warn(`[os-db] 사용 불가(게스트 조회 결과는 JSON 으로 저장합니다): ${_err}`);
     return null;
+  }
+}
+
+/** 표지 칸 · 삭제 표지 표를 다시 더해 본다 — 되면 표지 있는 문장으로 바꾼다(새 객체 — 이미 받아 간 연결은 옛 문장 그대로 끝까지 돈다). */
+function tryUpgrade() {
+  try {
+    upgrade(_x.db);
+    _x = { db: _x.db, st: prepare(_x.db, true), stamped: true };
+    console.log('[os-db] 쓰기 순서 표지 칸을 더했습니다');
+  } catch (e) {
+    _upAt = Date.now() + SPACE_RETRY_MS;
+    if (!isSpaceOrIoError(e)) console.warn(`[os-db] 쓰기 순서 표지 칸을 더하지 못했습니다(1분 뒤 다시): ${String(e?.message || e).slice(0, 160)}`);
   }
 }
 
@@ -211,7 +260,7 @@ export function metaSet(x, k, v) { x.st.metaSet.run(k, String(v)); }
 /** 시험용 — 연결을 닫고 상태를 비운다(설정 격리 디렉터리를 바꾼 뒤 다시 열게). */
 export function _resetOsDb() {
   try { _x?.db.close(); } catch { /* */ }
-  _x = null; _tried = false; _err = ''; _fullAt = 0; lockRetry.ok();
+  _x = null; _tried = false; _err = ''; _spaceAt = 0; _upAt = 0; lockRetry.ok();
 }
 
 /** 최신 행의 원문 칸 → identifyOs 입력(detailed 모양) — 기록기 · 4단계 집계 공용. */
