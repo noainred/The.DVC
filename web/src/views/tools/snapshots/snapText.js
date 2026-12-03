@@ -531,20 +531,35 @@ export function holdBusyText(busy, here = null) {
   const rel = busy.key === '*';
   const act = rel ? '보류를 푸는 중입니다' : '보류를 저장하는 중입니다';
   if (here != null && (rel ? (busy.keys || []).includes(here) : busy.key === here)) return `이 VM 의 ${act}`;
-  const who = busy.name ? `${busy.name}${busy.where ? ` · ${busy.where}` : ''}` : '';
+  const who = [busy.name, busy.where].filter(Boolean).join(' · ');   // r3770h H6: 이름이 비어도 vCenter 는 남긴다
   return who ? `${act}(${who})` : rel ? act : '다른 보류 요청을 처리하는 중입니다';
 }
-/** 판이 바뀐 거절(409) 뒤 그 판을 읽는 목록을 다시 받는 동안의 글(r3770g G1 — 받기 전에 다시 열면 옛 판으로 보내 409 가 되풀이됐다). */
-export const HOLD_RESYNC_TEXT = '판이 바뀌어 목록을 다시 받는 중입니다';
+/** 보류 쓰기가 끝난 뒤 그 판을 읽는 목록을 다시 받는 동안의 글(r3770g G1 · r3770h H2 — 받기 전에 다시 열면 옛 판으로 보내 409 가 났다). */
+export const HOLD_RESYNC_TEXT = '보류가 바뀌어 목록을 다시 받는 중입니다';
 /**
- * 다시 받기 표(r3770g G1): { [VM 키]: { data, holds } } — data = 스냅샷 목록(VM 줄의 x.hold) · holds = 보류 목록(보류 탭의 h.at)을 아직 다시 받지 못함.
- * mark(키들) 은 둘 다 세우고, done(part) 는 그 목록이 도착하면(성공 · 실패 모두 — 실패면 더 기다려도 오지 않는다) 그 칸을 내린다.
+ * 쓰기 실패 뒤에도 우리가 본 판이 옛것일 수 있는가(r3770h H2): 판이 바뀐 거절(409)이거나 답을 못 받았으면(연결 끊김 · 시한 — 서버가 했는지 모른다) 그렇다.
+ * 서버가 본문으로 거절한 그 밖의 것(400 · 403 · 404 · 503)은 바꾸지 않았다.
  */
-export function holdResyncMark(s, keys) { const o = { ...(s || {}) }; for (const k of keys || []) o[k] = { data: true, holds: true }; return o; }
-export function holdResyncDone(s, part) {
-  const es = Object.entries(s || {}); if (!es.some(([, v]) => v[part])) return s;
-  const o = {}; for (const [k, v] of es) { const n = { ...v, [part]: false }; if (n.data || n.holds) o[k] = n; } return o;
+export function holdStaleAfter(e) {
+  const b = e?.body;
+  if (!b || typeof b !== 'object') return true;
+  return b.code === 'hold-changed';
 }
+/**
+ * 다시 받기 표: { [VM 키]: { data, holds } } — 값은 ‘이 번호보다 뒤에 시작한 받기가 와야 풀린다’ 는 받기 번호(null = 기다리지 않음).
+ *   data = 스냅샷 목록(VM 줄의 x.hold — 받기 번호 seq) · holds = 보류 목록(보류 탭의 h.at — 받기 번호 hgen).
+ *   r3770h H1: 참 · 거짓으로 두면, 표시한 뒤 · 새 받기가 시작되기 전에 도착한 **앞서 나간 받기**(옛 판)가 표시를 내렸다 — 번호로 가린다.
+ * mark(키들, 지금 번호) 는 둘 다 세우고, done(part, 받기 번호) 는 그 번호가 표시보다 뒤면(성공 · 실패 모두 — 실패면 더 기다려도 오지 않는다) 그 칸을 내린다.
+ */
+export function holdResyncMark(s, keys, at = { data: 0, holds: 0 }) { const o = { ...(s || {}) }; for (const k of keys || []) o[k] = { data: at.data, holds: at.holds }; return o; }
+export function holdResyncDone(s, part, my) {
+  const es = Object.entries(s || {}); if (!es.some(([, v]) => v[part] != null && my > v[part])) return s;
+  const o = {};
+  for (const [k, v] of es) { const n = v[part] != null && my > v[part] ? { ...v, [part]: null } : v; if (n.data != null || n.holds != null) o[k] = n; }
+  return o;
+}
+/** 그 키가 그 목록을 기다리는가. */
+export const holdResyncWaits = (s, key, part) => s?.[key]?.[part] != null;
 /** 결과 표 갱신(순수) — note 가 null 이면 그 키를 지운다(없으면 같은 객체 — 상태가 바뀌지 않게). */
 export function holdNotesSet(notes, key, note) {
   const n = notes || {};

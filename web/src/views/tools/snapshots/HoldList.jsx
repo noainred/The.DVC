@@ -13,7 +13,7 @@ import { STable } from '../../../components/STable.jsx';
 import { useNarrowScreen } from '../../../components/useNarrowScreen.js';
 import { requireChanged } from '../../changeResult.js';
 import { numOrNull } from '../../../numOrNull.js';
-import { HOLD_VIEWS, HOLD_STATE_CLS, holdMatch, holdSummary, holdStateText, holdLeftDays, holdSort, holdKeyOf, holdPlaceText, dateText, sameHoldForm, holdNoteText, holdNoteLines, holdBusyText, HOLD_RESYNC_TEXT } from './snapText.js';
+import { HOLD_VIEWS, HOLD_STATE_CLS, holdMatch, holdSummary, holdStateText, holdLeftDays, holdSort, holdKeyOf, holdPlaceText, dateText, sameHoldForm, holdNoteText, holdNoteLines, holdBusyText, HOLD_RESYNC_TEXT, holdResyncWaits } from './snapText.js';
 
 /**
  * 연장 창의 기본 기간(반증 r3350 D2): 창은 ‘오늘부터 N일’ 로 다시 건다 — 고정 30일이면 80일 남은 보류의 ‘연장’ 이 기간을 줄였다.
@@ -62,10 +62,10 @@ export function HoldNote({ text, label = '', className = '', onClear }) {
  * @param {Function} p.ExtendForm 연장 창(SnapshotTool 의 HoldForm — 같은 저장 경로 saveHold)
  * @param {object} p.notes      보류 결과(스냅샷 화면 — VM 키마다 · 풀기는 ‘*’) · p.onNote(키, 결과|null)
  * @param {object} p.busy       진행 중인 보류 요청 { key, id, name, where, keys }(스냅샷 화면 — 화면에 하나씩) · p.onRun(키, 할 일, { name, where, keys, owner }) → Promise
- * @param {object} p.resync     판이 바뀌어 다시 받는 중인 키 { [키]: { data, holds } } · p.onStale(키들) — 409 를 받은 키를 알린다(r3770g G1)
+ * @param {object} p.resync     보류 쓰기가 끝나 목록을 다시 받는 중인 키 { [키]: { data, holds } }(스냅샷 화면의 runHold 가 건다 — r3770g G1 · r3770h H2)
  */
 export default function HoldList({ rows, isAdmin, unreadable = false, daysMax = 90, max = null, total = null, now = Date.now(), onChanged, ExtendForm, notes = null, onNote = () => {},
-  busy = null, onRun = (key, task) => Promise.resolve().then(task), resync = null, onStale = () => {} }) {
+  busy = null, onRun = (key, task) => Promise.resolve().then(task), resync = null }) {
   const narrow = useNarrowScreen('(max-width: 720px)');
   const [view, setView] = useState('all');
   const [q, setQ] = useState('');
@@ -95,11 +95,11 @@ export default function HoldList({ rows, isAdmin, unreadable = false, daysMax = 
   const extFail = (key, h, m, code) => {
     onNote(key, { text: holdNoteText(m, code), name: h.vmName, where: h.vcName });
     setExt(sameHoldForm(key, code === 'hold-changed' ? null : (g) => ({ ...g, busy: false })));
-    if (code === 'hold-changed') { onStale([key]); onChanged?.(''); }
+    if (code === 'hold-changed') onChanged?.('');
   };
-  // r3770g G1: 판이 바뀐 줄은 보류 목록을 다시 받을 때까지 연장 · 풀기를 잠근다(옛 판 at 으로 다시 보내 409 가 되풀이됐다)
-  const stale = (h) => !!resync?.[holdKeyOf(h)]?.holds;
-  const anyStale = Object.values(resync || {}).some((v) => v.holds);
+  // r3770g G1 · r3770h H2: 쓰기가 끝난 줄은 보류 목록을 다시 받을 때까지 연장 · 풀기를 잠근다(옛 판 at 으로 다시 보내 409 가 났다)
+  const stale = (h) => holdResyncWaits(resync, holdKeyOf(h), 'holds');
+  const anyStale = (rows || []).some(stale);   // r3770h H6: 목록에 있는 줄이 잠길 때만(새 보류의 409 등 목록에 없는 키는 잠글 줄이 없다)
   const staleTitle = `${HOLD_RESYNC_TEXT} — 받은 뒤 다시 눌러 주세요.`;
   // 풀기 — 결과는 늘 화면의 결과 표 ‘*’ 로(탭을 옮겨도 남는다), 확인 줄은 어느 결과든 닫는다(다시 풀려면 다시 누른다).
   //   v3.77.0(결정 1): 판이 바뀐 보류가 있으면(409 hold-changed) 고른 것도 비우고 목록을 다시 받는다 — 옛 목록 그대로 다시 누르지 않게. 그 밖의 거절은 고른 것을 남긴다(다시 시도).
@@ -115,7 +115,7 @@ export default function HoldList({ rows, isAdmin, unreadable = false, daysMax = 
         // r3770e N2: 확인 줄(대상 글)을 닫으므로 결과에 대상을 싣는다 — 한 건이면 VM · vCenter, 여러 건이면 건수
         const who = keys.length === 1 ? { name: keys[0].vmName, where: keys[0].vcName } : { name: `고른 보류 ${keys.length}건` };
         onNote('*', { text: holdNoteText(e.message, code, '보류를 풀지 못했습니다'), ...who });
-        if (code === 'hold-changed') { setSel({}); onStale(keys.map(holdKeyOf)); onChanged?.(''); }
+        if (code === 'hold-changed') { setSel({}); onChanged?.(''); }
       });
   };
   const releaseLabel = (h) => (h.state === 'gone' ? `‘${h.vmName}’ 은 VM 이 없어 보류만 지웁니다.` : `‘${h.vmName}’ 의 보류를 풉니다 — 다음 판정부터 사내 기준으로 다시 봅니다.`);
