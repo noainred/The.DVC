@@ -69,7 +69,7 @@ async function runInner({ now = Date.now(), force = false, trigger = 'tick' } = 
   try {
     const db = await getSnapHistDb();
     if (!db) return { ok: false, reason: 'snap-history DB 사용 불가' };
-    // v3.75.0 데모(mock): 기록이 하나도 없으면 첫 기록 전에 과거분을 같은 함수로 채운다(mock/demo/snaphist.js — 기록 시각 · 시작 표지 앞).
+    // v3.76.0 데모(mock — 코드 표지 v3.75.0 · 이 판에서 처음 생겼다): 기록이 하나도 없으면 첫 기록 전에 과거분을 같은 함수로 채운다(mock/demo/snaphist.js — 기록 시각 · 시작 표지 앞).
     // 모든 vCenter 를 지금 읽을 수 있을 때만(첫 수집 중이면 과거 100일이 전부 '빠진 날' 로 남는다 — 다음 틱에 다시).
     const snap0 = store.get();
     const allIds = (snap0?.vcenters || []).filter((vc) => vc && vc.id != null).map((vc) => String(vc.id));
@@ -83,6 +83,9 @@ async function runInner({ now = Date.now(), force = false, trigger = 'tick' } = 
     if (!force && new Date(now).getHours() < recordHour()) return { ok: true, idle: 'before-hour' };
     const snap = store.get();
     if (!snap?.vcenters?.length) return { ok: true, idle: 'no-inventory' };
+    // v3.76.0(재반증 6차 X4): 데이터 소스를 mock 에서 바꾼 뒤 첫 수집 전까지 스토어에 남은 **목 인벤토리**는 오늘 기록으로 남기지 않는다 — 표지가 붙어도
+    //   정리(처음 몇 번)가 끝난 뒤면 다음 기동까지 남고, 그 사이 예제 id 를 쓰는 실제 vCenter 의 그날 기록이 하루 한 번 규칙으로 건너뛰어진다(첫 수집 뒤 다시 시도).
+    if (snap.source === 'mock' && !isMockMode()) return { ok: true, idle: 'mock-inventory' };
     // 164회차(결정 6): 긴급중단 중 · 푼 뒤 다음 병합 전에는 스냅샷이 얼어 있다 — 그 값을 오늘 기록으로 남기지 않는다(오늘 'ok' 가 아니니 풀리고 병합되면 같은 날 다시 시도)
     if (snapshotFrozenByStop(snap)) return { ok: true, idle: 'emergency-stop' };
     const day = dayKeyOf(now);

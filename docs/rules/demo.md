@@ -140,10 +140,10 @@
       ① 상태 파일 `demo-purge-state.json` · 세대 · 복원 합침(`DEMO_PURGE_STATE_AFTER_RESTORE`)을 지웠다. 정리는 **live 로 뜰 때마다(그리고 PUT /data-source 로 live 로 바꿀 때마다) 처음 `LIVE_PASSES`(5)번** 돈다 —
          복원 · 읽기 오류 · '나중에 다 지워짐'(R1 · R2 · R3)은 다음 기동이 다시 보므로 구조상 사라진다. 지울 것이 없으면 쓰지 않는다(파일 · 표 · DB 를 만들지 않는다 — 빠른 길은 읽기 몇 번).
       ② 스냅샷 이력 = **데모 기록이 단 표지**(`snaphist/db.js` — `snap_demo(vcenter_id, day)` + `snap_item.demo`): 데모 백필(`mock/demo/snaphist.js` — `rec.demo`)과
-         목 인벤토리 기록(`record.dayRecord` — `snap.source === 'mock'` 이면 vCenter 마다 `demo:true` · 지금 데이터 소스가 아니라 **기록한 인벤토리**로 가른다 — live 전환 직후의 목 스냅샷 기록(3차 E2)도 표지가 붙는다)이 달고,
-         실제 기록이 그 (vCenter, 날)을 쓰면 표지를 지우고 본 항목은 표지를 벗는다(`MIN(demo, 0)`). 정리(`purgeDemoSnapHist`)는 표지 달린 (vCenter, 날)의 `snap_day` · `snap_vcday` 와 표지 항목만 —
+         목 인벤토리 기록(`record.dayRecord` — `snap.source === 'mock'` 이면 vCenter 마다 `demo:true` · 자동 모드에서 목으로 채운 vCenter(`vc.mock`)도(6차 X2) · 지금 데이터 소스가 아니라 **기록한 인벤토리**로 가른다)이 달고,
+         실제 기록이 그 (vCenter, 날)을 **새로** 쓰면(그날이 아직 'ok' 가 아닐 때 — 'ok' 인 날은 다시 쓰지 않아 표지도 그대로 · 6차 D2 정정) 표지를 지우고 본 항목은 표지를 벗는다(`MIN(demo, 0)`). 정리(`purgeDemoSnapHist`)는 표지 달린 (vCenter, 날)의 `snap_day` · `snap_vcday` 와 표지 항목만 —
          묶음(50)마다 한 트랜잭션 · 시간 기준 양보 · 묶음마다 멈춤 판정(3차 E1). 시작일은 남은 첫 날로. 보관 정리(`pruneSnapHist`)가 지난 날의 표지도 지운다.
-         옛 DB(meta `demoMark` 없음)는 처음 열 때 한 번 옮긴다 — **지금 mock 이면** 목 vCenter id 의 기록에 표지를 단다(그 판은 목 인벤토리만 기록했다) · live · auto 면 아무것도 달지 않는다(가를 근거가 없어 지우지 않는 쪽).
+         ⚠ (6차 X1 — 재현) 5차는 옛 DB(meta `demoMark` 없음)를 처음 열 때 '지금 mock 이면 목 vCenter id 의 기록에 표지' 로 옮겼다 — **걷어 냈다**(아래 '재반증(6차)'). 표지는 기록하는 순간에만 단다.
       ③ IP 스캔의 '사람 엣지' = **실제 엣지가 개별 토큰으로 인증한 적이 있는 시드 이름**(`central/agentClaims.js` — 토큰 파일의 `claimed` 목록 · 소문자 · 시드 이름만):
          central 게이트가 **이름 바인딩 검사를 통과한 뒤** `agentTokens.noteAgentClaim` 으로 적는다(이름마다 한 번 · 저장 실패는 60초 뒤 다시) · 회전 · 회수에도 남는다.
          `claimed` 칸이 없는 옛 파일은 그때의 증거(데모 표지 없음 ∧ 시드 이름 ∧ lastUsedAt)로 한 번 읽고 다음 저장이 칸을 쓴다. 복원 병합(`stagedRestore.reconcileAgentTokensText`)은 두 판의 `claimed` 를 합친다
@@ -154,10 +154,16 @@
         이름으로 짝지으면 '본 시각' 경로라 둘 다 따로 시험해야 한다) · 보관 정리의 표지 · 백필 표지(목 스냅샷이면 vc.demo 와 겹쳐 출처 없는 스냅샷으로만 드러난다) · 저장 실패 기억 · 재시도 간격 · 공용 토큰 · 기록 못 비움 ·
         감사 동작 앞머리 — 시험을 보강해 잡았고, 두 번째 회차에 놓친 2건(이름 짝짓기 · 데모 날 VM 행)도 더해 잡았다. 표지를 지우지 않는 변이는 정리 루프가 끝나지 않아 시간 제한으로 잡힌다.
       남긴 것(5차 · 타협): 공용 토큰(개별 토큰 없음)으로 시드 이름을 그대로 쓰는 사람 엣지는 여전히 데모로 보고 live 기동마다 그 스캔 자료를 걷는다(개별 토큰으로 한 번 인증하면 그 뒤로는 남는다 — 가를 근거가 없다) ·
-        예전 판(v3.75 이하)에서 mock 을 거쳐 **업그레이드 전에** 이미 live 로 바꾼 설치의 옛 스냅샷 이력 데모 행(그 판의 mock 매일 기록)은 남는다(live 옮김은 표지를 달지 않는다 — 보관 기간이 지나며 빠진다) ·
-        live → mock → live 를 거친 설치에서 예제 id 를 그대로 쓰는 실제 vCenter 는 mock 옮김 때 그 id 의 옛 기록이 표지를 받아 다음 live 에서 걷힌다(옮김은 한 번 · 좁은 경우) ·
-        auto 모드에서 목으로 채운 vCenter(`vc.mock`)의 기록은 표지가 없다(원래부터 — 스냅샷 단위 `source` 로만 가른다) · 복원 병합의 `claimed` 는 거르지 않은 합집합(읽을 때 거른다) ·
-        위 E3 · 수집 서버 등록부 · RMA 데모(4차 '남긴 것')는 그대로다.
+        예전 판(v3.75 이하)이 쓴 스냅샷 이력 데모 행(그 판의 mock 매일 기록 · 100일 백필)은 업그레이드 뒤 mock 이든 live 든 **남는다**(6차 X1 — 실제 기록과 가를 수 없다 · 보관 기간이 지나며 빠진다) ·
+        복원 병합의 `claimed` 는 거르지 않은 합집합(읽을 때 거른다) · 위 E3 · 수집 서버 등록부 · RMA 데모(4차 '남긴 것')는 그대로다.
+    · ⚠⚠ **재반증(6차) — 5차 재설계 검토: 확정 1 · 고침 3 · 문구 2**(반증 1인 · R1~R4 해소 · 인증 이름 위조 경로 없음 · 기동 순서 leaf 유지 · 기동당 비용 확인):
+      X1(확정 · 재현) 옛 DB 옮김이 실제 기록을 지웠다 — 예제 id(vc-ap-northeast 등)를 그대로 쓴 실제 vCenter 의 기록이 업그레이드 뒤 mock 으로 처음 열 때 표지를 받아 다음 live 에서 걷혔다.
+        → 옮김 단계(`markLegacyDemoRows` · meta `demoMark`)를 **없앴다** — 표지는 기록하는 순간에만. '지금 등록부에 없는 id 만' 으로 좁히는 안은 5차 R4(복원으로 등록부가 옛 판)와 같은 부류라 쓰지 않았다.
+        대가: 예전 판의 데모 행은 남는다(위 '남긴 것'). 회귀 `demoPurge3760` ⑧b(옛 DB 를 mock · live 로 열어도 표지 0 · 정리 0행 · demoMark 없음).
+      X2 자동 모드에서 목으로 채운 vCenter(`vc.mock`)의 기록에 표지가 없었다 → `dayRecord` 가 `snap.source === 'mock' || vc.mock === true` 로 표지(⑩).
+      X4 live 로 바꾼 직후 스토어에 남은 mock 스냅샷을 폴러가 표지 없이 기록할 수 있었다(표지는 붙지만 이번 기동의 정리 횟수가 끝난 뒤 기록되면 다음 live 기동까지 남는다) → 폴러가 `snap.source === 'mock' && !isMockMode()` 면 `idle: 'mock-inventory'`(⑩ · 대조로 live 스냅샷은 기록).
+      X3(주석 · 타협) 토큰 파일이 손상된 채 토큰을 다시 발급하면 `claimed` 가 비어 저장될 수 있다 — 손상 파일은 보존본으로 남고(preserveCorrupt) 그 이름은 다음 개별 토큰 인증이 다시 적는다. 그 사이 한 번의 live 기동이 그 이름의 스캔 자료를 걷을 수 있다.
+      D1 · D2 문구: 폴러 백필 주석('데모 — v3.75.0 표지') · '실제 수집이 같은 날을 기록하면 표지가 지워진다'(그날이 'ok' 면 아니다)를 정정했다(릴리스 노트 포함).
 - ⚠ **v3.75.0 — 랙 실장도 데모 원장**(사용자 요청 "mock 데이터 빠졌는데 추가해줘" · 선택 '시연 규모 전부' · '전체 검증'. 회귀 `server/test/demoRack1203.test.js` · 웹 `rackViewDemoLeft1203.test.js` — 사본 변이 49건 · 살아남은 3건은 등가(아래)):
   · 모듈 `mock/demo/rack.js` · 원장 쪽 `rack/db.js demoSeed*` · `demoPurge`. 예전 데모의 #/tools/rack 은 원장 0(법인 목록만)이었다.
   · 넣는 때: mock 모드 · 엣지(EDGE_ALL · CENTRAL_URL 둘 다 — 반증 D7) 아님 · **원장을 한 번도 쓰지 않았을 때만**(데이터센터 · 판 · 이력 · 랙 종류가 모두 없다) · 준비(목 vCenter 스냅샷 · 그 vCenter 전부의 법인 할당 · 등록부의

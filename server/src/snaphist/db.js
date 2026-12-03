@@ -11,9 +11,10 @@
  *   snap_day(day, vcenter_id, vm_id, name, count, gb, oldest_ts, power, judged, over, ts) — 그날 스냅샷이 있던 VM 한 대.
  *   snap_item(vcenter_id, vm_id, skey, name, vm_name, create_ts, mem, quiesced, first_seen, last_seen, gone_at, gone_reason) — 스냅샷 하나의 생애.
  *       gone_at = ‘없어진 것을 처음 본 시각’ — 실제로 지운 시각은 last_seen 과 gone_at 사이다(하루 한 번 기록이라). gone_reason 'snap' | 'vm'(VM 이 없어짐).
- *   snap_meta(k, v) — 'started' = 첫 기록 날 · 'demoMark' = 아래 표지를 처음 단 판(v3.76.0 — 옛 DB 를 한 번 옮겼다).
+ *   snap_meta(k, v) — 'started' = 첫 기록 날.
  *   snap_demo(vcenter_id, day) + snap_item.demo — v3.76.0 **데모 표지**(재반증 5차 R4 — 구조 재설계): 데모 기록(목 인벤토리 — `snap.source === 'mock'` ·
- *       데모 백필)이 쓴 (vCenter, 날)과 데모 기록이 만든 항목. 실제 기록이 그 (vCenter, 날)을 쓰면 표지를 지우고, 그 항목을 보면 항목 표지를 벗긴다.
+ *       자동 모드에서 목으로 채운 vCenter `vc.mock`(6차 X2) · 데모 백필)이 쓴 (vCenter, 날)과 데모 기록이 만든 항목. 실제 기록이 그 (vCenter, 날)을 **새로** 쓰면
+ *       표지를 지우고(그날이 이미 'ok' 면 다시 쓰지 않으므로 표지도 그대로 — 정리가 걷어 내고, 오늘이면 다음 실제 기록이 다시 쓴다 · 6차 D2 정정), 그 항목을 보면 항목 표지를 벗긴다.
  *       데이터 소스를 live 로 바꾸면 정리(mock/demo/purge.js → purgeDemoSnapHist)가 **표지가 있는 것만** 지운다 — 예전처럼 '목 사이트 id 중 지금 등록부에 없는 것' 을
  *       지우면 복원으로 등록부가 옛 판이 됐을 때 예제 id(vc-ap-northeast 등)를 그대로 쓴 실제 vCenter 의 이력이 사라졌다(재현 — 30일치).
  * 규약(루트 CLAUDE.md · docs/rules/perf-db.md): WAL · busy_timeout(openSqlite) · 하루치 쓰기는 **한 트랜잭션** · prune 은 스로틀 + 청크 · ts 단독 인덱스 ·
@@ -29,7 +30,6 @@ import { fileMissing } from '../util/fileMissing.js';   // v3.76.0 데모 정리
 import { addMissingColumns } from '../vmtrack/db.js';
 import { envPositive } from '../util/envNumber.js';
 import { isBareKey, dayKeyOf } from './record.js';
-import { isMockMode } from '../mock/demo/flags.js';
 
 const lockRetry = createLockRetry();
 const DB_PATH = process.env.SNAPHIST_DB_PATH || path.join(config.dbDir || config.configDir, 'snap-history.db');
@@ -48,7 +48,7 @@ export function snapHistGeneration() { return _gen; }
 
 function initSqlite() {
   // eslint-disable-next-line import/no-unresolved
-  return import('node:sqlite').then(async ({ DatabaseSync }) => {
+  return import('node:sqlite').then(({ DatabaseSync }) => {
     fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
     const db = openSqlite(new DatabaseSync(DB_PATH));
     db.exec(`
@@ -82,7 +82,6 @@ function initSqlite() {
     addMissingColumns(db, 'snap_vcday', [['count_unknown', 'INTEGER']]);
     addMissingColumns(db, 'snap_item', [['demo', 'INTEGER NOT NULL DEFAULT 0']]);   // v3.76.0 데모 표지(아래 머리말 · purgeDemoSnapHist)
     db.exec('CREATE INDEX IF NOT EXISTS idx_snapitem_demo ON snap_item (demo) WHERE demo = 1');   // 부분 색인 — 표지 있는 항목만(정리 · 빠른 길이 전체를 훑지 않게)
-    await markLegacyDemoRows(db);
     try { fs.chmodSync(DB_PATH, 0o600); } catch { /* best effort */ }
     const st = {
       vcdayStatus: db.prepare('SELECT status FROM snap_vcday WHERE day = ? AND vcenter_id = ?'),
@@ -138,29 +137,12 @@ function initSqlite() {
   });
 }
 
-/**
- * v3.76.0: 표지를 처음 다는 판(meta 'demoMark' 없음)에서 한 번 — **지금 mock 이면** 이미 있는 목 vCenter 의 기록(v3.75 데모 백필 100일 · mock 동안의 매일 기록)에
- *   표지를 단다(목 인벤토리만 기록했으니 데모다). live · auto 면 아무것도 달지 않는다 — 옛 기록이 데모인지 실제인지 표지 없이 가를 수 없어 지우지 않는 쪽을 고른다
- *   (예전 판(v3.75 이하)에서 mock 을 거쳐 이미 live 로 바꾼 설치의 옛 데모 기록은 남는다 — docs/rules/demo.md '타협'). 한 트랜잭션 · 표가 비었으면 쓰는 것은 표식 한 줄뿐.
+/*
+ * v3.76.0(재반증 6차 X1 — 재현): 표지는 **기록하는 순간에만** 단다(commitDay — 데모 백필 · 목 인벤토리 · auto 의 목 채움 vCenter).
+ *   표지 이전 판의 기록에 나중에 표지를 다는 옮김(목 vCenter id 로 판정 — 처음 판)은 없앴다: 목 id(vc-us-east · vc-ap-northeast …)는 사람이 그대로 쓸 만한 이름이라,
+ *   예전 판에서 실제 이력을 쌓은 뒤 mock 인 동안 이 판이 처음 뜨면 그 id 의 실제 30일 이력에 표지가 붙어 live 정리가 지웠다(되돌릴 수 없다 — 백업 번들에 없다).
+ *   등록부로 빼는 판정도 5차 R4(복원으로 바뀐 등록부)와 같은 부류라 쓰지 않는다. 그래서 예전 판의 mock 매일 기록은 남는다(보관 기간이 지나면 빠진다 — docs/rules/demo.md '타협').
  */
-async function markLegacyDemoRows(db) {
-  const has = db.prepare("SELECT v FROM snap_meta WHERE k = 'demoMark'").get();
-  if (has) return;
-  let ids = [];
-  if (isMockMode()) {
-    try { ids = (await import('../mock/generator.js')).mockVcenterIdentities().map((s) => String(s.id)); } catch { return; }   // 목 id 를 모르면 다음 열기에 다시 본다
-  }
-  db.exec('BEGIN');
-  try {
-    if (ids.length) {
-      const ph = ids.map(() => '?').join(',');
-      db.prepare(`INSERT OR IGNORE INTO snap_demo (vcenter_id, day) SELECT vcenter_id, day FROM snap_vcday WHERE vcenter_id IN (${ph})`).run(...ids);
-      db.prepare(`UPDATE snap_item SET demo = 1 WHERE vcenter_id IN (${ph})`).run(...ids);
-    }
-    db.prepare("INSERT INTO snap_meta (k, v) VALUES ('demoMark', '1') ON CONFLICT(k) DO UPDATE SET v = excluded.v").run();
-    db.exec('COMMIT');
-  } catch (e) { try { db.exec('ROLLBACK'); } catch { /* */ } throw e; }
-}
 
 /** DB 준비(1회). 실패하면 null — 예외를 던지지 않는다. */
 export async function getSnapHistDb() {

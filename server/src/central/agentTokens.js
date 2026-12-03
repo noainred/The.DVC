@@ -90,7 +90,9 @@ function load() {
   console.error(`[central-token] central-agent-tokens.json 파싱 실패(${safeLoadText(r.error) || '사유 미상'}) — 손상본을 .corrupt로 보존했습니다. 개별 토큰 인증은 보존본을 되돌리거나 토큰을 다시 발급할 때까지 503 으로 답합니다.`);
   loadErr.set(r.error);
   cache = [];
-  if (!claimedSet) claimedSet = new Set();   // 이 프로세스가 이미 읽은 '인증한 이름' 은 남긴다(손상본에 있던 것 — 다음 저장이 다시 쓴다)
+  // 이 프로세스가 **이미 읽은** '인증한 이름' 은 남긴다(다음 저장이 다시 쓴다). ⚠ 손상본으로 처음 기동했으면 빈 집합이다 — 손상본의 claimed 는 읽지 못한다(재반증 6차 X3 —
+  //   그 뒤 재발급 저장이 claimed: [] 를 쓰고, 그 시드 이름의 엣지가 새 토큰으로 다시 인증하기 전에 기동이 끼면 그 이름의 스캔 자료가 정리된다 · docs/rules/demo.md '타협').
+  if (!claimedSet) claimedSet = new Set();
   return cache;
 }
 
