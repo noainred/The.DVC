@@ -18,14 +18,18 @@
  *    다시 mock 이 되면 횟수를 새로 센다.
  *  · **mock 을 거친 뒤 한 번**(재반증 3차 — C3 · C4 · N8b 의 공통 뿌리): 예전엔 횟수가 프로세스 메모리라 mock 을 거친 적 없는 live 설치본도 기동마다 처음 5번
  *    정리를 돌았다 — 데모 엣지와 같은 이름의 사람 엣지 자료를 재기동마다 지우고, 섞여서 남긴 저장소의 '지우지 않은 것' 감사를 재기동마다 쌓았다.
- *    이제 상태 파일(`demo-purge-state.json` — mockSeenAt · purgedAt)에 'mock 을 봤다' 와 '정리를 끝냈다' 를 적고, **mock 을 본 뒤 끝난 정리가 있으면 돌지 않는다**.
+ *    이제 상태 파일(`demo-purge-state.json` — {v:2, gen, purgedGen})에 'mock 을 봤다' 와 '정리를 끝냈다' 를 적고, **mock 을 본 뒤 끝난 정리가 있으면 돌지 않는다**.
  *    '끝났다' = 이번 live 구간의 마지막 회차(LIVE_PASSES 번째)가 모든 단계를 해냈다(못 함 · 오류 · 건너뜀 없음 · 중간에 mock 으로 돌아가지 않음).
  *    상태 파일이 없거나 못 읽으면 예전처럼 돈다(모르면 정리한다 — 데모가 실서비스에 남는 쪽이 더 나쁘다).
+ *  · 재반증 4차: **벽시계를 견주지 않는다**(S3a — 시계가 되돌아가면 mock 을 거쳐도 '끝냄' 이 이겼다). mock 구간을 볼 때마다 세대(gen)를 하나 올리고,
+ *    끝낸 정리는 그 회차를 시작할 때의 세대를 적는다(purgedGen) — gen > purgedGen 이면 다시 정리한다. 손상된 상태 파일은 보존본(.corrupt.*)으로 옮긴 뒤에만
+ *    새로 쓴다(S3b — 옮기지 못하면 쓰지 않는다). 백업 복원은 이 파일을 '다시 정리 필요' 로 적용한다(S1 — backup/stagedRestore.js: 복원된 저장소에는
+ *    정리가 보증하지 않는 판본이 섞이고, 스캔 결과 · 이력 · SQLite 는 번들에 없다 — 옛 live 판본의 '끝냄' 이 새 설치의 데모를 영영 남겼다).
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../../config.js';
-import { atomicWriteFileSync } from '../../util/atomicWrite.js';
+import { atomicWriteFileSync, preserveCorrupt } from '../../util/atomicWrite.js';
 import { isMockMode } from './flags.js';
 import { DEMO_EDGES } from './edge.js';
 import { dataSourceUnread } from '../../runtime-settings.js';
@@ -36,44 +40,56 @@ export const PURGE_INTERVAL_MS = 60_000;
 export const PURGE_STATE_FILE = 'demo-purge-state.json';
 
 const stateFile = () => path.join(config.configDir, PURGE_STATE_FILE);
-const tsOr = (v) => (Number.isFinite(v) && v > 0 ? v : null);
+const intOr = (v) => (Number.isSafeInteger(v) && v >= 0 ? v : null);
 /**
- * 정리 상태 — `{ ok:true, mockSeenAt, purgedAt }` · 파일 없음 `{ ok:false, missing:true }` · 못 읽음(권한 · 손상) `{ ok:false }`.
+ * 정리 상태 — `{ ok:true, gen, purgedGen }` · 파일 없음 `{ ok:false, missing:true }` · 형식이 틀림(손상 · 옛 판) `{ ok:false, corrupt:true }` · 못 읽음(권한 등) `{ ok:false }`.
  * 134회차: 있다/없다를 existsSync 로 가르지 않는다(읽어서 ENOENT 만 없음).
  */
 export function readPurgeState() {
   let text;
   try { text = fs.readFileSync(stateFile(), 'utf8'); } catch (e) { return e?.code === 'ENOENT' ? { ok: false, missing: true } : { ok: false }; }
-  try {
-    const j = JSON.parse(text);
-    if (!j || typeof j !== 'object' || Array.isArray(j)) return { ok: false };
-    return { ok: true, mockSeenAt: tsOr(j.mockSeenAt), purgedAt: tsOr(j.purgedAt) };
-  } catch { return { ok: false }; }
+  let j;
+  try { j = JSON.parse(text); } catch { return { ok: false, corrupt: true }; }
+  if (!j || typeof j !== 'object' || Array.isArray(j) || j.v !== 2) return { ok: false, corrupt: true };
+  const gen = intOr(j.gen);
+  const purgedGen = j.purgedGen === null ? null : intOr(j.purgedGen);
+  if (gen == null || (j.purgedGen !== null && (purgedGen == null || purgedGen > gen))) return { ok: false, corrupt: true };
+  return { ok: true, gen, purgedGen };
 }
-function writePurgeState(s) {
-  atomicWriteFileSync(stateFile(), JSON.stringify({ v: 1, mockSeenAt: s.mockSeenAt ?? null, purgedAt: s.purgedAt ?? null }), { mode: 0o600 });
+function writePurgeState({ gen, purgedGen }) {
+  atomicWriteFileSync(stateFile(), JSON.stringify({ v: 2, gen, purgedGen }), { mode: 0o600 });
 }
-/** 정리가 필요한가 — 상태를 모르면(없음 · 못 읽음) 필요하다(예전 동작). 끝난 정리가 없거나 그 뒤(같은 시각 포함)에 mock 을 봤으면 필요. */
+/** 쓰기 전 — 손상본이면 보존본으로 옮긴다(옮기지 못하면 false: 덮지 않는다). 권한 등으로 못 읽었으면 false(지금 값을 모른 채 쓰지 않는다). */
+function writableOver(s) {
+  if (s.ok || s.missing) return true;
+  if (!s.corrupt) return false;
+  return preserveCorrupt(stateFile(), 'demo-purge-state') != null;
+}
+/** 정리가 필요한가 — 상태를 모르면(없음 · 못 읽음 · 손상) 필요하다(예전 동작). 끝난 정리가 없거나 그 뒤에 mock 을 봤으면(세대가 올라갔으면) 필요. */
 export function purgeNeeded(s = readPurgeState()) {
-  if (!s.ok || s.purgedAt == null) return true;
-  return s.mockSeenAt != null && s.mockSeenAt >= s.purgedAt;
+  if (!s.ok || s.purgedGen == null) return true;
+  return s.gen > s.purgedGen;
 }
 /**
- * mock 을 봤다고 적는다 — 이번 mock 구간을 이미 적었으면 쓰지 않는다(분마다 쓰지 않게). 상태를 못 읽으면 쓰지 않는다(그때 정리는 어차피 돈다).
+ * mock 을 봤다고 적는다 — 이미 정리가 필요한 상태(이번 mock 구간을 적었거나 끝낸 정리가 없다)면 쓰지 않는다(분마다 쓰지 않게).
+ * 못 읽으면(권한 등) 쓰지 않는다 · 손상이면 보존본으로 옮긴 뒤 새로 쓴다.
  * @returns {boolean} 적었는가
  */
-export function noteMockSeen(now = Date.now()) {
+export function noteMockSeen() {
   const s = readPurgeState();
-  if (!s.ok && !s.missing) return false;
-  if (s.ok && s.mockSeenAt != null && (s.purgedAt == null || s.mockSeenAt >= s.purgedAt)) return false;
-  try { writePurgeState({ mockSeenAt: now, purgedAt: s.ok ? s.purgedAt : null }); return true; } catch (e) {
+  if (s.ok && purgeNeeded(s)) return false;
+  if (!writableOver(s)) return false;
+  try { writePurgeState(s.ok ? { gen: s.gen + 1, purgedGen: s.purgedGen } : { gen: 1, purgedGen: null }); return true; } catch (e) {
     console.warn(`[mock] 데모 정리 상태(${PURGE_STATE_FILE})를 쓰지 못했습니다 — live 로 바꾸면 기동마다 정리를 다시 봅니다: ${String(e?.message || e).slice(0, 120)}`);
     return false;
   }
 }
-function notePurged(at) {
+/** 그 회차를 시작할 때 본 세대(없음 · 못 읽음 · 손상 = 0). */
+function currentGen() { const s = readPurgeState(); return s.ok ? s.gen : 0; }
+function notePurged(genAtStart) {
   const s = readPurgeState();
-  try { writePurgeState({ mockSeenAt: s.ok ? s.mockSeenAt : null, purgedAt: at }); return true; } catch (e) {
+  if (!writableOver(s)) return false;
+  try { writePurgeState({ gen: s.ok ? Math.max(s.gen, genAtStart) : genAtStart, purgedGen: genAtStart }); return true; } catch (e) {
     console.warn(`[mock] 데모 정리 상태(${PURGE_STATE_FILE})를 쓰지 못했습니다 — 다음 기동에 정리를 다시 봅니다: ${String(e?.message || e).slice(0, 120)}`);
     return false;
   }
@@ -162,7 +178,7 @@ export function purgeDemoSeedsIfLive({ mock = null, sourceUnread = dataSourceUnr
     const list = steps || await defaultSteps(isMock);
     if (isMock()) return null;   // 단계를 불러오는 동안 다시 mock 이 됐다
     _livePasses += 1;
-    const startedAt = Date.now();
+    const genAtStart = currentGen();   // 재반증 4차 S3a: 시각 대신 세대 — 이 회차 동안 mock 을 보면 세대가 올라 '끝냄' 뒤에도 다시 정리한다
     const by = {}; const notes = {}; let removed = 0;
     let stopped = false; let complete = true;
     for (const [key, , fn] of list) {
@@ -189,10 +205,10 @@ export function purgeDemoSeedsIfLive({ mock = null, sourceUnread = dataSourceUnr
       try { logAudit({ user: 'system', action: 'demo.purge', target: '', detail: `데모(시드) 정리 — 지우지 않은 것: ${keptText}` }); } catch { /* 위와 같다 */ }
     }
     if (stopped) _livePasses = 0;   // 다시 live 가 되면 처음부터 센다
-    // 재반증 3차: 이번 live 구간의 마지막 회차가 모든 단계를 해냈으면 '끝냄' 을 적는다(그 회차의 시작 시각 — 그 뒤에 본 mock 은 다음 정리를 부른다).
+    // 재반증 3차: 이번 live 구간의 마지막 회차가 모든 단계를 해냈으면 '끝냄' 을 적는다(그 회차를 시작할 때의 세대 — 그 뒤에 본 mock 은 세대를 올려 다음 정리를 부른다).
     //   시험 주입 단계(steps)로 돈 회차는 적지 않는다(실제 저장소를 다 본 것이 아니다).
     let done = false;
-    if (!stopped && complete && (!steps || recordState) && _livePasses >= LIVE_PASSES) done = notePurged(startedAt);
+    if (!stopped && complete && (!steps || recordState) && _livePasses >= LIVE_PASSES) done = notePurged(genAtStart);
     return { removed, by, notes, ...(stopped ? { stopped: 'mock' } : {}), ...(done ? { done: true } : {}) };
   })().finally(() => { _inflight = null; });
   return _inflight;

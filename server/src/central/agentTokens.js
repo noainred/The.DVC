@@ -245,14 +245,18 @@ export function purgeDemoAgentTokens() {
 }
 
 /**
- * v3.76.0(재반증 3차 C3): **사람이 개별 토큰을 발급한 엣지 이름**(데모 표지 없는 항목 — 소문자). 데모 엣지와 같은 이름이어도 사람이 다시 발급했으면 그 엣지는
- *   사람 것이다 — 데모 정리(IP 스캔 자료)와 '스캔 보고 끊김' 제외가 이 목록을 본다. 읽기 오류 · 손상 중이면 null(모름).
+ * v3.76.0(재반증 3차 C3): **사람이 개별 토큰을 발급해 실제 엣지가 그 토큰으로 인증한 이름**(데모 표지 없음 ∧ lastUsedAt 있음 — 소문자).
+ *   데모 엣지와 같은 이름이어도 실제 엣지가 보고를 시작했으면 그 이름의 자료는 사람 것이 섞였다 — 데모 정리(IP 스캔 자료)와 '스캔 보고 끊김' 제외가 이 목록을 본다.
+ *   재반증 4차 S2: 발급만 하고 아직 인증한 적 없는 토큰은 넣지 않는다 — mock 동안 시드 이름으로 다시 발급하면 그 엣지의 데모 자료가 남고 없는 엣지에 '보고 끊김'
+ *   알림이 실제 채널로 나갔다(재현). 인증한 적 없으면 그 이름으로 들어온 실제 보고가 없다(사용 시각은 실제 인증만 올린다 — touch · 데모 항목은 touchDemoAgentTokens).
+ *   읽기 오류 · 손상 중이면 null(모름).
  * @returns {Set<string>|null}
  */
 export function humanClaimedAgentNames() {
   const list = load();
   if (loadErr.get() || readPending) return null;
-  return new Set(list.filter((e) => e && e.demo !== true).map((e) => String(e.agent ?? '').trim().toLowerCase()).filter(Boolean));
+  const used = (e) => Number.isFinite(Number(e.lastUsedAt)) && Number(e.lastUsedAt) > 0;
+  return new Set(list.filter((e) => e && e.demo !== true && used(e)).map((e) => String(e.agent ?? '').trim().toLowerCase()).filter(Boolean));
 }
 /**
  * 데모 정리가 지울 엣지인가 — 시드가 쓴 이름(mock/demo/edge.js isSeededDemoEdge)이고 사람이 개별 토큰으로 가져가지 않았다. 토큰 목록을 못 읽으면 null(모름 — 정리는 건너뛴다).

@@ -151,7 +151,20 @@ export function purgeWikiIfAll(pagePred, spacePred, { recorded = null } = {}) {
     if (typeof recorded !== 'function') return { kept: 'mixed' };
     let left = 0;
     for (const p of [...c.pages, ...c.trash]) { try { if (recorded(p) === true) left++; } catch { left++; } }
-    return { kept: 'mixed', recordedLeft: left };
+    // 재반증 4차 W1: 넣은 샘플 문서가 하나도 남지 않았으면(사람이 다 지웠다) 사람 손이 닿지 않은 샘플 스페이스 설정(대문 · 공지 · 바로가기 · 담당 · 당번 — 데모 이름)만
+    //   걷는다 — 예전엔 기록을 비우며 그 설정이 실서비스에 영영 남았다. 설정이 없는 스페이스는 기본값(빈 설정)으로 보인다(c.spaces[id] || {}).
+    let spacesRemoved = 0;
+    if (left === 0) {
+      const drop = spaces.filter(([id, sp]) => ok(() => spacePred(id, sp))).map(([id]) => id);
+      if (drop.length) {
+        const next = { ...c.spaces };
+        for (const id of drop) delete next[id];
+        c.spaces = next;
+        commit({ spacesChanged: true });
+        spacesRemoved = drop.length;
+      }
+    }
+    return { kept: 'mixed', recordedLeft: left, ...(spacesRemoved ? { spacesRemoved } : {}) };
   }
   c.pages = []; c.trash = []; c.spaces = {}; c.sizes = new Map();   // 재반증 N1: 문서 번호(nextNum)는 되감지 않는다(옛 번호 링크가 새 문서를 가리키지 않게)
   commit({ spacesChanged: true });

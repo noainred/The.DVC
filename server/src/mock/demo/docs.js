@@ -255,7 +255,7 @@ export async function purgeDocsDemo({ deps = null, now = Date.now() } = {}) {
   if (!['issues', 'wiki', 'board'].some((k) => reg[k].ids.length)) return { removed: 0 };
   const d = deps || await purgeDeps();
   const seed = (list, rec) => Boolean(rec && list.includes(rec.id)) && !touchedByHuman(rec);
-  const out = { issues: 0, pages: 0, posts: 0, kept: [] };
+  const out = { issues: 0, pages: 0, posts: 0, spaces: 0, kept: [] };
   const run = (k, label, fn, field) => {
     if (!reg[k].ids.length) return;
     let r;
@@ -267,6 +267,8 @@ export async function purgeDocsDemo({ deps = null, now = Date.now() } = {}) {
     } else if (r?.kept === 'mixed' && r.recordedLeft === 0) {
       // 재반증 3차 C4: 넣은 샘플이 하나도 남지 않았다(사람이 다 지웠다) — 저장소는 사람 것이다. '남김' 으로 알리지 않고 기록을 비운다
       //   (다음부터 보지 않는다 · purgedAt 을 적지 않으므로 다시 mock 이 돼도 넣지 않는다 — 사람 문서가 있는 저장소다).
+      //   재반증 4차 W1: 위키는 그때 사람 손이 닿지 않은 샘플 스페이스 설정도 걷는다(store 가 센 수 — 지운 것으로 센다).
+      if (Number.isFinite(r.spacesRemoved)) out.spaces = r.spacesRemoved;
       try { writeDocsSeed(k, empty); } catch { out.kept.push(`${label}(기록을 비우지 못함)`); }
     } else out.kept.push(`${label}(${r?.kept || '모름'})`);
   };

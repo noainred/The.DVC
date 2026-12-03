@@ -97,6 +97,8 @@ const MERGE = {
   'guest-scans.json': '게스트 조사 — lastRun 은 지금 것',
   'daily-report.json': '일일 보고 — lastRunTs 는 지금 것',
   'idrac-scan-ranges.json': 'iDRAC 대역 — lastRun 은 지금 것',
+  // v3.76.0(재반증 4차 S1 — 재현): 데모 정리 상태는 복원하면 '다시 정리 필요' 로 — 옛 live 백업의 '끝냄' 이 새 설치의 데모(번들에 없는 스캔 결과 · SQLite)를 영영 남겼다
+  'demo-purge-state.json': '데모 정리 상태 — 복원하면 다음 live 에서 한 번 다시 정리(끝냄을 따라 들이지 않는다)',
 };
 /** ⓑ 제외 — 복원하지 않는다(RESTORE_EXCLUDE) · 백업에 담지도 않는다(DATA_FILE_NAMES). */
 const EXCLUDE = ['session-state.json', 'upgrade-signature-override.json', 'bareos-dr-runs.json', 'ssh-access-state.json', 'emergency-stop.json', 'security-session.trusted.json',
@@ -141,8 +143,7 @@ const ASIS = {
     'svcmon-trial.json', 'svcmon-settings-sync.json', 'ipam-vcrange-migration.json', 'bm-onboard-applied.json', 'central-svcmon-assign.json',
     // v3.76.0 데모 샘플 기록 — 넣은 이슈 · 문서 · 글의 id(issues · wiki · board.json 과 한 벌 · 알림 억제는 id 일치(이벤트는 키 + 보고자 demo-)이고 담당이 비었거나 demo- 일 때만이라 어긋나도 사람 이슈를 가리지 않는다)
     //   · Ping 데모를 넣었다는 표지(ping-targets.json 과 한 벌)
-    //   · 데모 정리 상태(mock 을 본 때 · 정리를 끝낸 때 — 재반증 3차): 백업 판본의 저장소와 한 벌이다(mock 때 백업을 되살리면 다시 정리하고, 정리 뒤 백업이면 다시 훑지 않는다)
-    'demo-docs-seed.json', 'demo-ping-seed.json', 'demo-purge-state.json'],
+    'demo-docs-seed.json', 'demo-ping-seed.json'],
   '설정 + 실행 필드가 섞였지만 그대로 — 실행 필드가 다음 실행을 정하지 않는다(대기는 Director 가 모르면 내려가고 · 마무리는 꺼진 VM 에만 · 플로우 기록은 장비와 어긋나면 드러난다)': [
     'bareos-jobs.json', 'san-flows.json'],
 };

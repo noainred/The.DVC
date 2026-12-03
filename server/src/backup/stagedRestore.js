@@ -121,6 +121,8 @@ export const AUTH_STOPS_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,80}-auth-stops\.json$/
  *   백업 판본의 옛 `last*` 를 그대로 쓰면 재시작 직후 '아직 안 돌았다' 로 보고 다시 돌린다(게스트 조사 = 도메인 계정으로 게스트 재로그인 · OS 스캔 = 전 VM 재스캔 ·
  *   일일 보고 = 같은 날 다시 발송 · 연속 캡처 · iDRAC 대역). 정의(설정)는 백업 것, 실행 필드(`last*` · useCount — service.js RUN_FIELD_RE 와 같은 규칙)는 지금 것.
  */
+/** v3.76.0(재반증 4차 S1): 복원한 데모 정리 상태 — 끝낸 정리 없음(= 다음 live 에서 한 번 정리). 형식은 mock/demo/purge.js 와 같다(시험 대조 · 이 모듈은 그 모듈을 싣지 않는다). */
+export const DEMO_PURGE_STATE_AFTER_RESTORE = '{"v":2,"gen":0,"purgedGen":null}';
 export const RESTORE_RUN_FIELDS_CURRENT = new Set(['capture-monitors.json', 'os-scan.json', 'guest-scans.json', 'daily-report.json', 'idrac-scan-ranges.json']);
 /** 예약 파일 읽기 상한 — 번들 해제 상한(64MB)의 JSON 이스케이프 팽창까지 감안한 여유. 넘으면 적용하지 않는다. */
 export const STAGED_MAX_BYTES = 512 * 1024 * 1024;
@@ -801,6 +803,15 @@ export function reconcileForApply(name, content, configDir) {
     ].filter(Boolean).join(' · ');
     return { content: r.text, info: { cvpFlowSourcesDropped: r.droppedSources, cvpFlowReceiveHeld: r.heldReceive },
       warning: { file: name, reason: `${why} — 송신원 더하기 · 수신 켜기 · 포트 · 받을 주소 바꾸기는 소유자 등급 + 본인 OTP 라 복원으로 넓히지 않습니다(필요하면 CVP 설정 › 흐름 분석에서 OTP 로 바꾸세요).` } };
+  }
+  if (name === 'demo-purge-state.json') {
+    // v3.76.0(재반증 4차 S1 — 재현): 데모 정리 상태(mock/demo/purge.js)는 **복원하면 '다시 정리 필요' 로 적용**한다. 이 파일의 '끝냄' 은 이 서버의 저장소가
+    //   정리됐다는 뜻인데 복원은 저장소 일부(설정 폴더 JSON)만 백업 판본으로 바꾸고 스캔 결과 · 이력(DATA_FILE_NAMES) · 정기 보고 · 스냅샷 이력 SQLite 는 번들에 없다 —
+    //   옛 live 서버의 백업을 새로 설치한(mock 으로 뜬) 서버에 복원하면 '끝냄' 이 따라와 새 서버의 데모 스캔 결과 · 회차 · 이력이 실서비스에 영영 남았다.
+    //   거꾸로 mock 때 만든 백업을 되살리면 데모가 돌아온다. 어느 쪽이든 한 번 더 정리하면 맞다(정리는 데모 표지가 있는 것만 지운다).
+    //   지금 파일 읽기 오류면 이 파일만 적용하지 않는다(그때 정리는 어차피 돈다 — 못 읽은 상태는 '필요'). 형식은 purge.js readPurgeState 와 같다(시험이 대조).
+    readCurrentOrThrow(configDir, name, '데모 정리 상태');
+    return { content: DEMO_PURGE_STATE_AFTER_RESTORE };
   }
   if (name === 'bareos-rehearsal.json') {   // 120회차(114 OPEN — 재현)
     const r = reconcileRehearsalText(content, readCurrentOrThrow(configDir, name, 'Bareos 복원 검증 정책'));

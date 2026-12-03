@@ -137,8 +137,17 @@ test('② 실제 저장소 — 데모만 걷히고 사람 데이터는 남는다
   lg.recordScanLog({ event: 'report', agent: 'edge-real', scanned: 254, alive: 1, durationMs: 1000, dropped: 0, message: '' });
   // 재반증 N2 — 사람이 'mock-' 으로 지은 엣지(토큰 발급이 막지 않는다)의 자료는 데모가 아니다
   assert.equal(at.issueAgentToken('mock-lab').ok !== false, true);
-  // 변이 M13 — 사람이 데모 엣지 이름으로 다시 발급한 토큰(데모 표지가 없다)은 사람 것이다(이름만 보고 지우면 안 된다)
-  assert.equal(at.issueAgentToken('mock-Edge-Singapore').ok, true);
+  // 변이 M13 — 사람이 데모 엣지 이름으로 다시 발급해 실제 엣지가 인증한 토큰(데모 표지 없음 · 사용 시각 있음)은 사람 것이다(이름만 보고 지우면 안 된다)
+  const sgpTok = at.issueAgentToken('mock-Edge-Singapore');
+  assert.equal(sgpTok.ok, true);
+  assert.equal(at.resolveAgentByToken(sgpTok.token), 'mock-Edge-Singapore', '실제 엣지가 그 토큰으로 인증했다(사용 시각)');
+  // 재반증 4차 S2 — 발급만 하고 인증한 적 없는 토큰은 사람 것으로 보지 않는다(mock 동안 시드 이름으로 다시 발급 — 그 이름의 자료는 아직 데모뿐이다)
+  assert.equal(at.issueAgentToken('mock-Edge-Seoul').ok, true);
+  assert.equal(at.listAgentTokens().find((t) => t.agent === 'mock-Edge-Seoul')?.lastUsedAt, null);
+  assert.ok(!at.humanClaimedAgentNames().has('mock-edge-seoul'), '인증한 적 없는 재발급 이름은 사람 것이 아니다');
+  assert.ok(at.humanClaimedAgentNames().has('mock-edge-singapore'));
+  const seoul0 = Object.values(st.getScanResults()).filter((x) => x.agent === 'mock-Edge-Seoul').length;
+  assert.ok(seoul0 > 0, '재발급한 이름의 데모 결과가 있다');
   // 변이 M12 — 데모 표지가 있어도 시드가 쓰지 않은 이름이면 남긴다(가져온 · 손으로 고친 파일 — 표지 하나만 보고 지우지 않는다)
   const tokFile = path.join(CFG, 'central-agent-tokens.json');
   const tokJson = JSON.parse(fs.readFileSync(tokFile, 'utf8'));
@@ -175,6 +184,13 @@ test('② 실제 저장소 — 데모만 걷히고 사람 데이터는 남는다
   for (const k of ['ipScan', 'ipScanLog', 'ipChanges', 'agentTokens', 'tokenJobs', 'backupRuns', 'portalVms', 'guestScans']) assert.ok(r.by[k] > 0, `${k} 를 지웠다 ${JSON.stringify(r.by)}`);
   // 재반증 3차 C3 — 사람이 토큰으로 가져간 데모 이름의 스캔 자료는 남기고 감사에 적는다(이름만 보고 지우지 않는다)
   assert.match(r.notes.ipScan || '', /mock-Edge-Singapore\(사람 토큰\)/, JSON.stringify(r.notes));
+  assert.doesNotMatch(r.notes.ipScan || '', /mock-Edge-Seoul/, '인증한 적 없는 재발급 이름은 남기지 않는다');
+  // 재반증 4차 S2 — 인증한 적 없는 재발급 이름(Seoul)의 데모 자료는 걷히고, 없는 엣지에 '스캔 보고 끊김' 을 알리지 않는다
+  assert.equal(Object.values(st.getScanResults()).filter((x) => x.agent === 'mock-Edge-Seoul').length, 0, '재발급 이름의 데모 결과');
+  assert.equal(st.loadScanSettings('mock-Edge-Seoul').enabled, false, '재발급 이름의 데모 배정');
+  assert.ok(lg.listScanLog({ limit: 1000 }).entries.every((e) => e.agent !== 'mock-Edge-Seoul'), '재발급 이름의 데모 로그');
+  assert.ok(ch.listChanges({ limit: 1000 }).entries.every((e) => e.agent !== 'mock-Edge-Seoul'), '재발급 이름의 데모 변화 기록');
+  assert.ok(alerts.scanStaleTargets().every((a) => a.name !== 'mock-Edge-Seoul'), '없는 엣지에 끊김 알림 없음');
   assert.ok(st.loadScanSettings('mock-Edge-Singapore').enabled, '가져간 이름의 배정');
   assert.equal(Object.values(st.getScanResults()).filter((x) => x.agent === 'mock-Edge-Singapore').length, sgpResults0, '가져간 이름의 결과');
   assert.ok(Object.keys(st.getAgentReports()).includes('mock-Edge-Singapore'), '가져간 이름의 보고');
@@ -202,7 +218,7 @@ test('② 실제 저장소 — 데모만 걷히고 사람 데이터는 남는다
   assert.ok(lg.listScanLog({ limit: 1000 }).entries.some((e) => e.agent === 'mock-lab'), "'mock-lab' 로그");
   assert.ok(ch.listChanges({ limit: 1000 }).entries.some((e) => e.agent === 'mock-lab'), "'mock-lab' 변화 기록");
   // 토큰 · 기록 · 백업 · 게스트 조사
-  assert.deepEqual(at.listAgentTokens().map((t) => t.agent).sort(), ['edge-imported', 'mock-Edge-Singapore', 'mock-lab', 'real-edge-01']);
+  assert.deepEqual(at.listAgentTokens().map((t) => t.agent).sort(), ['edge-imported', 'mock-Edge-Seoul', 'mock-Edge-Singapore', 'mock-lab', 'real-edge-01'], '사람이 발급한 토큰은(인증 전이라도) 남는다');
   assert.ok(tok0 > 1);
   assert.equal(tj.listJobs({ limit: 50 }).length, 0);
   assert.equal(runs.listRuns().length, 0);
@@ -333,11 +349,29 @@ test('④ 위키 · 게시판 · 이슈 — 넣은 기록 · 손대지 않은 �
   for (let pass = 0; pass < 12; pass++) for (const id of wikiIds) { try { W.deletePage(id, 'admin', { isMod: true }); } catch { /* 하위 문서가 먼저 */ } }
   const w1 = await live(() => docs.purgeDocsDemo({ now }))();
   assert.ok(w1.kept.includes('위키(mixed)'), `휴지통의 샘플은 남은 것 — ${JSON.stringify(w1)}`);
+  // 재반증 4차 W1 — 샘플 스페이스 설정(대문 · 담당 · 당번 — 데모 이름)이 아직 있다(샘플 문서가 휴지통에 남은 동안은 손대지 않는다)
+  assert.ok(W.spaceView('pub').owners.includes('demo-kim') && W.spaceView('pub').oncall.length > 0, JSON.stringify(W.spaceView('pub')).slice(0, 200));
   for (const id of wikiIds) W.purgeTrashItem(id, 'admin', { isMod: true });
   const w2 = await live(() => docs.purgeDocsDemo({ now }))();
   assert.ok(!(w2.kept || []).some((k) => k.startsWith('위키')), JSON.stringify(w2));
   assert.equal(seedReg.readDocsSeed().wiki.ids.length, 0);
   assert.equal(W.searchPages({ q: '', includeArchived: true, limit: 100 }).total, 1, '사람 문서는 그대로');
+  // 샘플 문서가 하나도 없으면 사람 손이 닿지 않은 샘플 스페이스 설정도 걷는다(기본값 — 빈 설정) · 지운 것으로 센다
+  assert.equal(w2.spaces, 1, JSON.stringify(w2));
+  const pubAfter = W.spaceView('pub');
+  assert.deepEqual([pubAfter.homeMd, pubAfter.notice, pubAfter.quickLinks, pubAfter.owners, pubAfter.oncall], ['', null, [], [], []], JSON.stringify(pubAfter).slice(0, 200));
+  // store 단위 — 사람이 손댄 스페이스(판정 false)는 남기고, 넣은 샘플 문서가 남아 있으면(left > 0) 샘플 스페이스도 건드리지 않는다
+  W.updateSpace('pub', { homeMd: '사람 대문' }, 'real-kim');
+  assert.equal(W.spaceView('pub').homeMd, '사람 대문');
+  const humanPageId = W.searchPages({ q: '', includeArchived: true, limit: 100 }).rows?.[0]?.id;
+  assert.ok(humanPageId, '사람 문서 id');
+  assert.deepEqual(W.purgeWikiIfAll(() => false, () => false, { recorded: () => false }), { kept: 'mixed', recordedLeft: 0 });
+  assert.equal(W.spaceView('pub').homeMd, '사람 대문', '사람이 고친 스페이스(판정 false)는 남는다');
+  assert.deepEqual(W.purgeWikiIfAll(() => false, () => true, { recorded: (p) => p.id === humanPageId }), { kept: 'mixed', recordedLeft: 1 });
+  assert.equal(W.spaceView('pub').homeMd, '사람 대문', '샘플 문서가 남아 있으면 스페이스를 건드리지 않는다');
+  assert.deepEqual(W.purgeWikiIfAll(() => false, () => true, { recorded: () => false }), { kept: 'mixed', recordedLeft: 0, spacesRemoved: 1 });
+  assert.equal(W.spaceView('pub').homeMd, '');
+  assert.equal(W.searchPages({ q: '', includeArchived: true, limit: 100 }).total, 1, '문서는 그대로');
 
   // 손대지 않은 판정 — 사람 칸
   assert.equal(seedReg.touchedByHuman({ createdBy: 'demo-kim', comments: [{ author: 'demo-lee' }], watchers: ['demo-park'] }), false);
@@ -546,7 +580,7 @@ test('⑨ 재반증 3차 — 정리는 mock 을 거친 뒤 한 번: 끝낸 정�
     P._resetDemoPurgeForTest();
     const out = await runPasses(bad, P.LIVE_PASSES + 1);
     assert.ok(out.every((x) => !x?.done), `${label}: 끝냄 없음`);
-    assert.equal(P.readPurgeState().ok ? P.readPurgeState().purgedAt : null, null, `${label}: 상태에 적지 않는다`);
+    assert.equal(P.readPurgeState().ok ? P.readPurgeState().purgedGen : null, null, `${label}: 상태에 적지 않는다`);
   }
   // 다 해낸 회차 — 이번 live 구간의 마지막(LIVE_PASSES 번째)에만 적는다(전환 직전에 시작된 늦은 넣기까지 걷은 뒤). '남김' 도 해낸 것이다.
   P._resetDemoPurgeForTest();
@@ -554,32 +588,88 @@ test('⑨ 재반증 3차 — 정리는 mock 을 거친 뒤 한 번: 끝낸 정�
   const out = await runPasses(() => ({ x: 1, kept: ['위키(mixed)'] }), P.LIVE_PASSES);
   assert.deepEqual(out.map((x) => Boolean(x?.done)), [...Array(P.LIVE_PASSES - 1).fill(false), true]);
   const s1 = P.readPurgeState();
-  assert.ok(s1.ok && s1.purgedAt >= t0 && s1.mockSeenAt == null, JSON.stringify(s1));
+  assert.ok(s1.ok && s1.purgedGen === s1.gen, JSON.stringify(s1));
+  assert.ok(t0 > 0);
   assert.equal(P.purgeNeeded(), false);
   // 다음 기동(메모리는 처음 · 상태 파일은 그대로) — 단계를 부르지 않는다(C3 · C4: 사람 자료를 재기동마다 다시 훑지 않는다)
   P._resetDemoPurgeForTest({ keepState: true });
   calls = 0;
   assert.equal(await live(() => P.purgeDemoSeedsIfLive({ sourceUnread: () => null, steps: stepsOf(() => 5) }))(), null);
   assert.equal(calls, 0, '끝낸 뒤에는 단계를 부르지 않는다');
-  // mock 을 보면(기동 감시 · 데이터 소스 변경이 부른다) 적고 — 다음 live 에서 다시 정리한다
-  assert.equal(await P.purgeDemoSeedsIfLive({ sourceUnread: () => null }), null, '지금은 mock');
+  // mock 을 보면(기동 감시 · 데이터 소스 변경이 부른다) 적고 — 다음 live 에서 다시 정리한다.
+  //   재반증 4차 S3a: 벽시계를 견주지 않는다 — 시계가 끝낸 정리보다 1년 앞으로 되돌아가 있어도 mock 을 거치면 다시 정리한다(세대)
+  const realNow = Date.now;
+  Date.now = () => realNow() - 365 * DAY;
+  try { assert.equal(await P.purgeDemoSeedsIfLive({ sourceUnread: () => null }), null, '지금은 mock'); } finally { Date.now = realNow; }
   const s2 = P.readPurgeState();
-  assert.ok(s2.ok && s2.mockSeenAt >= s1.purgedAt && s2.purgedAt === s1.purgedAt, JSON.stringify(s2));
+  assert.ok(s2.ok && s2.gen === s1.gen + 1 && s2.purgedGen === s1.purgedGen, JSON.stringify(s2));
   assert.equal(P.noteMockSeen(), false, '같은 mock 구간은 다시 쓰지 않는다');
+  assert.equal(P.readPurgeState().gen, s2.gen);
   assert.equal(P.purgeNeeded(), true);
   calls = 0;
   const again = await live(() => P.purgeDemoSeedsIfLive({ sourceUnread: () => null, steps: stepsOf(() => 2) }))();
   assert.equal(calls, 1);
   assert.equal(again.removed, 2);
-  // 상태 파일을 못 읽으면(손상) 예전처럼 정리한다 · 그때 mock 표시는 쓰지 않는다
-  fs.writeFileSync(stateFile, '{ 깨짐');
-  assert.equal(P.readPurgeState().ok, false);
+  assert.deepEqual(P.readPurgeState(), s2, '주입 단계(recordState 없음)로 돈 회차는 끝냄을 적지 않는다');
+  // 정리 회차 동안 mock 을 보면(다른 곳에서 세대가 올라가면) 그 회차의 '끝냄' 은 시작 때 세대만 덮는다 — 다음 live 에서 다시 정리한다
+  P._resetDemoPurgeForTest();
+  let noted = null;
+  for (let i = 1; i < P.LIVE_PASSES; i++) await live(() => P.purgeDemoSeedsIfLive({ sourceUnread: () => null, steps: stepsOf(() => 1), recordState: true }))();
+  const last = await live(() => P.purgeDemoSeedsIfLive({ sourceUnread: () => null, steps: [['a', '가', async () => { noted = P.noteMockSeen(); return 1; }]], recordState: true }))();
+  assert.equal(noted, true, '회차 도중 mock 을 적었다');
+  assert.equal(last.done, true);
+  const s4 = P.readPurgeState();
+  assert.ok(s4.ok && s4.gen === s4.purgedGen + 1, `회차 도중 올라간 세대는 남는다 ${JSON.stringify(s4)}`);
   assert.equal(P.purgeNeeded(), true);
-  assert.equal(P.noteMockSeen(), false);
-  assert.equal(fs.readFileSync(stateFile, 'utf8'), '{ 깨짐');
+  // 재반증 4차 S3b: 상태 파일이 손상이면 정리는 돌고(모르면 정리), 쓰기 전에 손상본을 보존본(.corrupt.*)으로 옮긴다 — 덮어 지우지 않는다
+  const corrupts = () => fs.readdirSync(CFG).filter((n) => n.startsWith(`${P.PURGE_STATE_FILE}.corrupt.`));
+  for (const n of corrupts()) fs.rmSync(path.join(CFG, n));
+  fs.writeFileSync(stateFile, '{ 깨짐');
+  assert.deepEqual(P.readPurgeState(), { ok: false, corrupt: true });
+  assert.equal(P.purgeNeeded(), true);
+  assert.equal(P.noteMockSeen(), true, '손상본을 옮기고 mock 을 적는다');
+  assert.equal(corrupts().length, 1, '손상본 보존');
+  assert.equal(fs.readFileSync(path.join(CFG, corrupts()[0]), 'utf8'), '{ 깨짐');
+  assert.deepEqual(P.readPurgeState(), { ok: true, gen: 1, purgedGen: null });
+  fs.writeFileSync(stateFile, '{ 또 깨짐');
+  P._resetDemoPurgeForTest({ keepState: true });
+  const out2 = await runPasses(() => ({ x: 1 }), P.LIVE_PASSES);
+  assert.equal(out2.at(-1).done, true, '손상이어도 정리를 끝내면 적는다(보존한 뒤)');
+  assert.equal(corrupts().length, 2, '끝냄을 적기 전에도 손상본을 보존한다');
+  assert.equal(P.purgeNeeded(), false);
+  // 옛 판(v1 — 시각) · 형식이 틀린 상태는 손상으로 본다(정리한다)
+  for (const bad of [{ v: 1, mockSeenAt: 1, purgedAt: 2 }, { v: 1, gen: 2, purgedGen: 2 }, { v: 3, gen: 2, purgedGen: 2 }, { gen: 2, purgedGen: 2 }, { v: 2, gen: -1, purgedGen: null }, { v: 2, gen: 1, purgedGen: 2 }, { v: 2, gen: 1.5, purgedGen: 1 }, { v: 2, gen: 3, purgedGen: '3' }, [], null]) {
+    fs.writeFileSync(stateFile, JSON.stringify(bad));
+    assert.equal(P.readPurgeState().corrupt, true, JSON.stringify(bad));
+    assert.equal(P.purgeNeeded(), true, JSON.stringify(bad));
+  }
+  // 못 읽음(권한 등 — 같은 이름의 폴더로 만든다: root 로 도는 시험은 chmod 로 읽기 오류를 만들 수 없다)은 쓰지 않는다 · 정리는 돈다
+  fs.rmSync(stateFile, { force: true });
+  fs.mkdirSync(stateFile);
+  try {
+    assert.deepEqual(P.readPurgeState(), { ok: false });
+    assert.equal(P.purgeNeeded(), true);
+    assert.equal(P.noteMockSeen(), false);
+    assert.ok(fs.statSync(stateFile).isDirectory(), '못 읽은 것을 덮지 않는다');
+  } finally { fs.rmSync(stateFile, { recursive: true, force: true }); }
+  for (const n of corrupts()) fs.rmSync(path.join(CFG, n));
+  // 재반증 4차 S1: 백업 복원은 이 파일을 '다시 정리 필요' 로 적용한다 — 옛 live 서버의 '끝냄' 이 새 설치의 데모를 남기지 않게(형식은 이 모듈과 같다)
+  const SR = await import('../src/backup/stagedRestore.js');
+  fs.writeFileSync(stateFile, JSON.stringify({ v: 2, gen: 7, purgedGen: 7 }));
+  assert.equal(P.purgeNeeded(), false);
+  const rc = SR.reconcileForApply(P.PURGE_STATE_FILE, JSON.stringify({ v: 2, gen: 3, purgedGen: 3 }), CFG);
+  assert.equal(rc.keep, undefined);
+  fs.writeFileSync(stateFile, rc.content);
+  assert.deepEqual(P.readPurgeState(), { ok: true, gen: 0, purgedGen: null }, '복원한 상태를 이 모듈이 읽는다');
+  assert.equal(P.purgeNeeded(), true, '복원하면 다음 live 에서 한 번 다시 정리한다');
+  assert.equal(P.noteMockSeen(), false, '이미 필요하다');
+  P._resetDemoPurgeForTest({ keepState: true });
+  const out3 = await runPasses(() => ({ x: 1 }), P.LIVE_PASSES);
+  assert.equal(out3.at(-1).done, true);
+  assert.equal(P.purgeNeeded(), false);
   // 기동 감시는 시작할 때 mock 이면 바로 적는다(기동 직후 데모 넣기보다 먼저)
   P._resetDemoPurgeForTest();
   const stop = P.startDemoPurgeWatch({ firstMs: 3_600_000 });
-  try { assert.ok(P.readPurgeState().mockSeenAt > 0, '기동 감시 시작 때 mock 을 적었다'); } finally { stop(); }
+  try { assert.deepEqual(P.readPurgeState(), { ok: true, gen: 1, purgedGen: null }, '기동 감시 시작 때 mock 을 적었다'); } finally { stop(); }
   P._resetDemoPurgeForTest();
 });
