@@ -31,6 +31,7 @@ import { registerStateFile } from '../util/stateFiles.js';
 import { registerExitFlush } from '../util/exitFlush.js';
 import { numOrNull } from '../util/numOrNull.js';
 import { isMockMode } from '../mock/demo/flags.js';   // v3.75.0: 데모 시드는 mock 에서만
+import { pushAll } from '../util/pushAll.js';
 
 export const SCAN_LOG_FILE_NAME = 'ipam-scan-log.json';
 registerStateFile(SCAN_LOG_FILE_NAME);
@@ -163,7 +164,7 @@ export function seedDemoScanLog(list = []) {
     add.push(entryOf(evt, event, at, str(evt.agent, 120), str(evt.message)));
   }
   if (!add.length) return 0;
-  b.push(...add);
+  pushAll(b, add);   // 큰 배열은 펼쳐 붙이지 않는다(util/pushAll.js — 스윕 audit2603a)
   b.sort((x, y) => (numOrNull(x?.at) ?? 0) - (numOrNull(y?.at) ?? 0));
   if (b.length > SCAN_LOG_MAX) b.splice(0, b.length - SCAN_LOG_MAX);
   markDirty();

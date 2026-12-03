@@ -58,8 +58,8 @@ export function busyFlags(busy) {
 
 export function vcRunState(vc, vms, req) {
   const registered = serversForVcenter(vc.id);   // enabled · 등록 순서 · 비밀 없음
-  // v3.75.0 데모(mock): 사람이 등록한 B&R 이 없는 vCenter 는 데모 서버('데모 Veeam') + 배지와 같은 데모 대조(mock/demo/backupRun.js) — 보내기는 planFor 가 막는다.
-  const demo = demoRunServers(registered);
+  // v3.75.0 데모(mock): 사람이 등록한 B&R 이 없는 목 vCenter 는 데모 서버('데모 Veeam') + 배지와 같은 데모 대조(mock/demo/backupRun.js) — 보내기는 planFor 가 막는다.
+  const demo = demoRunServers(registered, vc);
   const servers = registered.length ? registered : demo;
   const m = demo.length ? demoRunMatch(vc, vms) : servers.length ? veeamMatchFor(vc, vms, req) : { known: false, match: null };
   const st = getRunSettings();
@@ -139,7 +139,7 @@ api.get('/tools/backup-run/vms', toolsPerm, adminOnly, (req, res) => {
   const vcId = String(req.query.vcenterId || '').slice(0, 128);
   const vcs = vcentersOf(snap);
   const allowed = scopedVcenterIds(req.user, snap);
-  const list = [...vcs.values()].filter((v) => !allowed || allowed.has(v.id)).map((v) => { const reg = serversForVcenter(v.id); return { id: v.id, name: v.name, linked: reg.length > 0 || demoRunServers(reg).length > 0 }; });
+  const list = [...vcs.values()].filter((v) => !allowed || allowed.has(v.id)).map((v) => { const reg = serversForVcenter(v.id); return { id: v.id, name: v.name, linked: reg.length > 0 || demoRunServers(reg, v).length > 0 }; });
   if (!vcId) return res.json({ ok: true, vcenters: list, rows: [] });
   if (!vcs.has(vcId) || !inUserScope(req.user, snap, vcId)) return res.status(404).json({ ok: false, reason: 'vCenter 를 찾을 수 없습니다.' });
   const vms = (snap?.vms || []).filter((v) => v.vcenterId === vcId);

@@ -3,7 +3,7 @@ import './_isolateConfig.js';
  * v3.75.0 — 빠진 데모(mock) 채우기(사용자 요청 2026-12-03 "전체 소스에서 빠진 목업 추가해줘" · 선택 'A+B+C + 하위 탭까지 조사' · 표준 검증).
  *
  * 고정하는 것
- *  ① 랙 실장도 데모 — 데이터센터가 둘 이상인 법인에서 합성 ToR 의 시리얼이 겹치지 않는다(시험 서버 실측: 겹친 6대를 원장이 거부했다).
+ *  ① (랙 실장도 데모는 main 의 mock/demo/rack.js — 시험 demoRack1203 — 로 대체해 이 파일에서 뺐다)
  *  ② 네트워크 Ping 데모 — 데모 엣지 대상(edge_mock-*)이 먼저 들어가 있어도 vCenter 도달 · 포트 시드를 건너뛰지 않는다(예전 `length` 판정 — 하위 탭 순회로 확인).
  *  ③ 게스트 조사 스케줄 데모 — 파일이 없을 때만 `mock-gscan-` 작업 · 비밀 없음 · 실행은 게스트에 접속하지 않고(합성 자료) · live 에서는 돌지 않는다.
  *  ④ 위키 · 게시판 · 이슈 샘플 — 빈 저장소에만 · 한 번 · 작성 시각이 지난 몇 주에 흩어진다 · 데모 이벤트는 알림(메일 · 채팅 · 알림함)으로 가지 않는다.
@@ -26,21 +26,6 @@ const { setDataSource } = await import('../src/runtime-settings.js');
 const gen = await import('../src/mock/generator.js');
 const SNAP = gen.generateSnapshot();
 const DAY = 86_400_000;
-
-test('① 랙 데모 — 데이터센터 둘 이상인 법인도 합성 ToR 시리얼이 겹치지 않는다', async () => {
-  const { planCorpRacks } = await import('../src/mock/demo/rack.js');
-  const servers = Array.from({ length: 150 }, (_, i) => ({ id: `mock-s${i}`, name: `s${i}`, model: 'PowerEdge R650', serviceTag: `TAG${i}` }));
-  const p = planCorpRacks({ id: 'dc-seoul', name: 'Seoul', city: 'Seoul', code: 'SEO' }, { servers, net: [], san: [], storage: [] });
-  assert.ok(p.sites.length >= 2, '서버 150대면 데이터센터가 둘 이상');
-  const seen = new Map();
-  for (const s of p.sites) for (const r of s.rooms) for (const rk of r.racks) for (const pl of rk.places) {
-    if (!pl.serial) continue;
-    assert.ok(!seen.has(pl.serial), `시리얼 겹침: ${pl.label} ↔ ${seen.get(pl.serial)}`);
-    seen.set(pl.serial, pl.label);
-  }
-  const tors = [...seen.values()].filter((l) => /-tor-/.test(l));
-  assert.ok(tors.some((l) => l.startsWith('seo-tor-a01')) && tors.some((l) => l.startsWith('seo2-tor-a01')), 'DC2 의 ToR 이름에 데이터센터 순번이 들어간다');
-});
 
 test('② Ping 데모 — 데모 엣지 대상만 있으면 vCenter 시드를 한다 · 사람이 등록한 대상이 있으면 · 이미 시드했으면 하지 않는다', async () => {
   const { pingSeedSkip } = await import('../src/mock/seed.js');
@@ -264,12 +249,18 @@ test('⑧ 백업 실행 데모 — 등록 B&R 없는 목 vCenter 만 데모 서�
   const { store } = await import('../src/store.js');
   const { planFor } = await import('../src/routes/api/backupRun.js');
   const { registerBackupManage } = await import('../src/routes/api/backupManage.js');
-  const vm0 = SNAP.vms.find((v) => gen.isMockVcenter(SNAP.vcenters.find((c) => c.id === v.vcenterId)) && v.powerState === 'POWERED_ON' && !v.template);
+  // 데모 대조는 지금 시각으로 '백업 중' 을 정한다 — 지금 백업 중인 VM 을 고르면 계획이 '건너뜀' 이 되어 시각에 따라 깨진다(실측). 백업 중이 아닌 VM 을 고른다.
+  const { demoVeeamMatch } = await import('../src/mock/demo/veeam.js');
+  const cand = SNAP.vms.filter((v) => gen.isMockVcenter(SNAP.vcenters.find((c) => c.id === v.vcenterId)) && v.powerState === 'POWERED_ON' && !v.template);
+  const dm0 = demoVeeamMatch(cand[0].vcenterId, SNAP.vms, Date.now());
+  const vm0 = cand.find((v) => v.vcenterId === cand[0].vcenterId && dm0.byVm[v.id] && !dm0.byVm[v.id].run);
+  assert.ok(vm0, '백업 중이 아닌 보호 VM 이 있다');
+  const vc0 = SNAP.vcenters.find((c) => c.id === vm0.vcenterId);
   const origGet = store.get; store.get = () => SNAP;
   try {
     setDataSource('live');
     try {
-      assert.deepEqual(br.demoRunServers([]), [], 'live — 데모 서버 없음');
+      assert.deepEqual(br.demoRunServers([], vc0), [], 'live — 데모 서버 없음');
       assert.equal(runs.seedDemoRuns([{ id: 'vbr_mock-1', status: 'done', vms: [], groups: [{ serverId: 'mock-vbr' }] }]), 0);
       assert.equal(pv.portalVmsDemoSeedable(), false);
       const live = planFor({ body: { vmIds: [vm0.id] }, user: ADMIN });
@@ -277,8 +268,12 @@ test('⑧ 백업 실행 데모 — 등록 B&R 없는 목 vCenter 만 데모 서�
       br._resetBackupRunDemoForTest();
       assert.deepEqual(await br.ensureBackupRunDemo(SNAP, { now: NOW }), { skipped: 'not-mock' });
     } finally { setDataSource('mock'); }
-    assert.equal(br.demoRunServers([]).length, 1);
-    assert.equal(br.demoRunServers([{ id: 'vbr-real' }]).length, 0, '사람이 등록한 B&R 이 있으면 데모 서버 없음');
+    assert.equal(br.demoRunServers([], vc0).length, 1);
+    assert.equal(br.demoRunServers([{ id: 'vbr-real' }], vc0).length, 0, '사람이 등록한 B&R 이 있으면 데모 서버 없음');
+    // mock 에서도 사람이 등록한 vCenter(목 SITES 가 아님)는 데모 서버를 붙이지 않는다 — B&R 이 없으면 '연결 안 됨' 이 정직하다
+    assert.equal(br.demoRunServers([], { id: 'vc-real-01', name: 'vcenter.real.example' }).length, 0, '목 vCenter 가 아니면 데모 서버 없음');
+    assert.equal(br.demoRunServers([], { id: vc0.id, name: 'renamed' }).length, 0, '목 vCenter id 라도 이름이 다르면(사람이 같은 id 로 등록) 데모 아님');
+    assert.equal(br.demoRunServers([]).length, 0, 'vCenter 를 모르면 데모 서버 없음');
     // 포탈 백업 VM 목록이 이미 있으면 실행 기록도 넣지 않는다(두 파일이 함께 비었을 때만)
     br._resetBackupRunDemoForTest();
     let seeded = 0;
@@ -295,7 +290,7 @@ test('⑧ 백업 실행 데모 — 등록 B&R 없는 목 vCenter 만 데모 서�
     assert.equal(runs.seedDemoRuns(list), 0, '이미 기록이 있으면 넣지 않는다');
     // 실행 · 미리보기 판정 — 데모 서버로 가는 묶음이면 409(보내지 않음)
     const p = planFor({ body: { vmIds: [vm0.id] }, user: ADMIN });
-    assert.equal(p.status, 409);
+    assert.equal(p.status, 409, `${p.error} ${JSON.stringify(p.plan?.vms?.slice(0, 2))}`);
     assert.equal(p.error, br.DEMO_NO_SEND);
     assert.ok(p.plan.groups.length >= 1, '미리보기(계획)는 만든다');
     // 관리 창(복원 지점 · 빼기) — 데모 서버는 409
@@ -309,7 +304,7 @@ test('⑧ 백업 실행 데모 — 등록 B&R 없는 목 vCenter 만 데모 서�
       const post = (q, body) => fetch(`${b}${q}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       for (const [q, body] of [['/points', {}], ['/exclude', {}], ['/delete-backup', { confirmName: vm0.name }]]) {
         const res = await post(q, body);
-        assert.equal(res.status, 409, q);
+        assert.equal(res.status, 409, `${q} ${res.status === 409 ? "" : JSON.stringify(await res.clone().json())}`);
         assert.equal((await res.json()).reason, br.DEMO_NO_SEND, q);
       }
       assert.equal(runs.serverBusy(br.DEMO_VBR_ID), null, '자리를 차지하지 않았다');

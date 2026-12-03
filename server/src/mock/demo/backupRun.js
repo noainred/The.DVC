@@ -14,6 +14,7 @@
 import { isMockMode, demoHash, demoRand } from './flags.js';
 import { DEMO_VEEAM_SERVER, demoVeeamMatch } from './veeam.js';
 import { morefOf, vmSizeOf, portalJobName } from '../../veeam/run/plan.js';
+import { isMockVcenter } from '../generator.js';   // 데모 B&R 은 목 vCenter 에만(사람이 등록한 vCenter 를 '보호됨' 으로 꾸미지 않는다)
 
 export const DEMO_VBR_ID = 'mock-vbr';
 export const isDemoVbrId = (id) => String(id || '') === DEMO_VBR_ID;
@@ -21,9 +22,13 @@ export const DEMO_NO_SEND = "데모 Veeam 서버('데모 Veeam')입니다 — �
 const MIN = 60_000;
 const DAY = 86_400_000;
 
-/** 그 vCenter 의 데모 B&R(등록 서버가 없을 때 · mock 에서만). serversForVcenter 와 같은 모양(비밀 없음). */
-export function demoRunServers(registered = []) {
-  if (!isMockMode() || (Array.isArray(registered) && registered.length)) return [];
+/**
+ * 그 vCenter 의 데모 B&R(mock · **목 vCenter**(생성기 SITES 의 id · 이름) · 등록 서버가 없을 때). serversForVcenter 와 같은 모양(비밀 없음).
+ * 목 vCenter 조건: mock 모드에서도 사람이 등록한 실제 vCenter 는 B&R 이 없으면 '연결 안 됨'(unmapped)이 정직하다 — 데모 대조로 '보호됨' 을 꾸미지 않는다
+ * (처음 판은 이 조건이 없어 기존 시험 veeamRun2818 이 잡았다).
+ */
+export function demoRunServers(registered = [], vc = null) {
+  if (!isMockMode() || (Array.isArray(registered) && registered.length) || !isMockVcenter(vc)) return [];
   return [{ id: DEMO_VBR_ID, name: DEMO_VEEAM_SERVER, agent: '', demo: true }];
 }
 /** Veeam 이 그 vCenter 를 부르는 이름(데모 — 합성 FQDN). */
