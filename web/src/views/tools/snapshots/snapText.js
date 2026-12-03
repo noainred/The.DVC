@@ -683,6 +683,14 @@ export function holdResyncDone(s, part, my) {
 }
 /** 그 키가 그 목록을 기다리는가. */
 export const holdResyncWaits = (s, key, part) => s?.[key]?.[part] != null;
+/**
+ * 재반증 r3770n N1: 다시 받기 표의 ‘모든 VM 줄’ 칸 — 보류 파일을 못 읽다가 다시 확인으로 읽힌 것을 알면, VM 줄의 보류 표시 · 판(x.hold)은 못 읽던 때 받은
+ *   스냅샷 목록이라(못 읽는 채 서버가 다시 시작하면 보류가 모두 빠져 있다) 그 목록을 새로 받을 때까지 VM 줄 보류를 모두 잠근다. 값은 holdResyncMark 와 같은 받기 번호.
+ */
+export const HOLD_RESYNC_ALL = '*all';
+export function holdResyncMarkAll(s, dataAt) { return { ...(s || {}), [HOLD_RESYNC_ALL]: { data: dataAt, holds: null } }; }
+/** VM 줄(스냅샷 목록의 x.hold)이 그 키의 보류를 다시 받기를 기다리는가 — 그 키의 쓰기 뒤(holdResyncMark) 또는 못 읽음에서 풀린 뒤(holdResyncMarkAll). */
+export const holdDataWaits = (s, key) => holdResyncWaits(s, key, 'data') || holdResyncWaits(s, HOLD_RESYNC_ALL, 'data');
 /** 결과 표 갱신(순수) — note 가 null 이면 그 키를 지운다(없으면 같은 객체 — 상태가 바뀌지 않게). */
 export function holdNotesSet(notes, key, note) {
   const n = notes || {};

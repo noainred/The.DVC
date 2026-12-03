@@ -26,7 +26,7 @@ import { vcHash } from '../../vcd/vcdRoute.js';
 import {
   BANDS, BAND_COLOR, BAND_FG, bandLabels, VIEWS, signalDefs, matchKey, sortItems, gbSum, groupItems, GROUPS, bandGradient, summaryOf, corpCards,
   logPos, gbText, daysText, dateText, requestText, CSV_HEAD, csvRow, parseSnapHash, buildSnapHash,
-  changeMap, changeKey, clearedSince, seriesValues, lineGeom, goneRows, goneSummary, GROW_GB, corpFootText, unreadSumText, trendOf, excludedMarks, trendCaption, holdAction, sameHoldForm, holdNotesSet, holdNoteLines, holdBusyText, HOLD_BUSY_TEXT, HOLD_RESYNC_TEXT, holdResyncMark, holdResyncDone, holdResyncWaits, holdStaleAfter, holdRefreshAfter, holdBlockText, HOLD_RECHECK_MS, holdChip, holdChipCls, holdWrite, holdFailNote,
+  changeMap, changeKey, clearedSince, seriesValues, lineGeom, goneRows, goneSummary, GROW_GB, corpFootText, unreadSumText, trendOf, excludedMarks, trendCaption, holdAction, sameHoldForm, holdNotesSet, holdNoteLines, holdBusyText, HOLD_BUSY_TEXT, HOLD_RESYNC_TEXT, holdResyncMark, holdResyncDone, holdResyncWaits, holdResyncMarkAll, holdDataWaits, holdStaleAfter, holdRefreshAfter, holdBlockText, HOLD_RECHECK_MS, holdChip, holdChipCls, holdWrite, holdFailNote,
 } from './snapText.js';
 import HoldList, { HoldNote } from './HoldList.jsx';
 import './snapshots.css';
@@ -91,7 +91,8 @@ export default function SnapshotTool({ scope = '', initial = null, initialHist =
   const holdRun = useRef({ id: 0, cur: 0, owner: null });   // 같은 틱 안의 두 번 누름도 막는다(상태는 다음 그리기에야 바뀐다)
   // r3770g G1 · r3770h H1 · H2: 보류 쓰기가 끝난 키는 그 판을 읽는 목록을 새로 받을 때까지 그 VM 의 보류 창 · 연장 · 풀기를 열지 않는다(snapText.holdResyncMark — 받기 번호로)
   const [resync, setResync] = useState({});
-  const hgen = useRef(0);   // 보류 목록 받기 번호(스냅샷 목록은 seq)
+  const hgen = useRef(0);
+  const recheck = useRef(false);   // r3770n N1: 지금 보류 목록 받기가 ‘못 읽음 다시 확인’(hre)으로 시작했는가   // 보류 목록 받기 번호(스냅샷 목록은 seq)
   const [holds, setHolds] = useState(initialHolds);   // v3.35.0 보류 목록(GET /tools/snapshots/holds — 가벼운 조회라 들어올 때 · 바꾼 뒤 한 번)
   const [hre, setHre] = useState(0);                 // r3770m M1: 보류 파일을 못 읽는 동안 보류 목록만 다시 확인하는 번호(스냅샷 목록 · 이력은 다시 받지 않는다)
   const seq = useRef(0);
@@ -129,11 +130,18 @@ export default function SnapshotTool({ scope = '', initial = null, initialHist =
     let live = true;
     let again = null;
     const my = ++hgen.current;
+    const viaRecheck = recheck.current; recheck.current = false;
     const fin = () => setResync((s) => holdResyncDone(s, 'holds', my));
     fetchJson('/tools/snapshots/holds', params).then((d) => {
       if (!live) return;
       setHolds(d); fin();
-      if (d?.unreadable) again = setTimeout(() => { if (live) setHre((n) => n + 1); }, HOLD_RECHECK_MS);
+      if (d?.unreadable) again = setTimeout(() => { if (live) { recheck.current = true; setHre((n) => n + 1); } }, HOLD_RECHECK_MS);
+      else if (viaRecheck && d?.ok !== false) {
+        // r3770n N1: 다시 확인으로 읽힌 것을 알았다 — VM 줄의 보류 표시 · 판(x.hold)은 못 읽던 때 받은 스냅샷 목록이다(못 읽는 채 서버가 다시 시작하면 보류가 모두 빠져 있다).
+        //   그 목록을 한 번 새로 받고(tick — 풀릴 때 한 번뿐) 받을 때까지 VM 줄 보류를 잠근다(holdDataWaits — 지금 번호보다 뒤에 시작한 받기가 오면 풀린다)
+        setResync((s) => holdResyncMarkAll(s, seq.current));
+        setTick((t) => t + 1);
+      }
     }).catch((e) => { if (live) { setHolds({ ok: false, error: e.message }); fin(); } });
     return () => { live = false; clearTimeout(again); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -561,7 +569,7 @@ export default function SnapshotTool({ scope = '', initial = null, initialHist =
                       {/* v3.77.0(결정 3): 쓰기 범위 밖 vCenter 의 VM 은 보류 단추 대신 사유(누르면 서버가 403 이던 것) — 판정 holdAction(snapText) */}
                       {holdAction(x, isAdmin) === 'locked' && <span className="snp-note">보류 — 쓰기 범위 밖이라 바꿀 수 없습니다</span>}
                       {(holdAction(x, isAdmin) === 'change' || holdAction(x, isAdmin) === 'new') && (
-                        <button type="button" className="snp-btn sm" disabled={!!holdBusy || holdResyncWaits(resync, k, 'data') || !!holdsBlock} title={holdsBlock || (holdResyncWaits(resync, k, 'data') ? `${HOLD_RESYNC_TEXT} — 받은 뒤 다시 열어 주세요.` : holdBusy ? `${holdBusyText(holdBusy, k)} — 끝난 뒤 다시 눌러 주세요.` : undefined)} onClick={() => { holdNote(k, null); setHoldForm(holdForm?.key === k ? null : { key: k, vcenterId: x.vcenterId, vmId: x.id, days: x.hold ? 0 : 30, reason: '',
+                        <button type="button" className="snp-btn sm" disabled={!!holdBusy || holdDataWaits(resync, k) || !!holdsBlock} title={holdsBlock || (holdDataWaits(resync, k) ? `${HOLD_RESYNC_TEXT} — 받은 뒤 다시 열어 주세요.` : holdBusy ? `${holdBusyText(holdBusy, k)} — 끝난 뒤 다시 눌러 주세요.` : undefined)} onClick={() => { holdNote(k, null); setHoldForm(holdForm?.key === k ? null : { key: k, vcenterId: x.vcenterId, vmId: x.id, days: x.hold ? 0 : 30, reason: '',
                           expect: { held: !!x.hold, at: x.hold ? numOrNull(x.hold.at) : null } }); }}>   {/* 결정 1: 연 때 본 판 */}
                           {x.hold ? '보류 바꾸기 · 풀기…' : '보류…'}</button>
                       )}
@@ -569,12 +577,12 @@ export default function SnapshotTool({ scope = '', initial = null, initialHist =
                       {/* r3770l L1c: 보류 파일을 못 읽으면(holds.unreadable — 서버가 503 으로 거절) 이 탭에서도 단추를 잠그고 이유를 보인다(전에는 보류 탭만 읽었다) */}
                       {/*   창이 열려 있으면 창이 같은 이유를 말하므로 줄에서는 뺀다(같은 글이 위아래로 두 번 — r3770m 관찰) */}
                       {holdAction(x, isAdmin) && holdAction(x, isAdmin) !== 'locked' && (holdsBlock ? holdForm?.key !== k && <span className="snp-note warn">{holdsBlock}</span>
-                        : holdResyncWaits(resync, k, 'data') ? <span className="snp-note">{HOLD_RESYNC_TEXT} — 받으면 다시 열 수 있습니다</span>
+                        : holdDataWaits(resync, k) ? <span className="snp-note">{HOLD_RESYNC_TEXT} — 받으면 다시 열 수 있습니다</span>
                         : holdBusy && !(holdForm?.key === k && holdForm.busy) && <span className="snp-note">{holdBusyText(holdBusy, k)} — 끝나면 풀립니다</span>)}
                     </span>
                     {/* 보류 창 · 저장 결과(구조 재설계): 결과는 창이 아니라 그 VM 의 것(holdNotes) — 창 아래에, 창이 닫혀 있어도 보인다(위쪽 2.5초 안내는 표 아래 줄에서 안 보인다) */}
                     {holdForm?.key === k && <HoldForm form={holdForm} setForm={setHoldForm} held={!!x.hold} run={(key, task, meta) => runHold(key, task, { ...meta, name: x.name, where: x.vcName })}
-                      locked={(!!holdBusy && !holdForm.busy) || holdResyncWaits(resync, k, 'data')} lockText={holdResyncWaits(resync, k, 'data') ? HOLD_RESYNC_TEXT : holdBusyText(holdBusy, k)}
+                      locked={(!!holdBusy && !holdForm.busy) || holdDataWaits(resync, k)} lockText={holdDataWaits(resync, k) ? HOLD_RESYNC_TEXT : holdBusyText(holdBusy, k)}
                       blocked={holdBlockText({ unreadable: !!holds?.unreadable, outOfScope: holdAction(x, isAdmin) === 'locked', off: !holdAction(x, isAdmin) })} onDone={(m) => holdDone(k, m)}
                       onFail={(e, o) => holdFail(k, x, e, o)} onClose={() => holdNote(k, null)} />}
                     {holdNotes[k] && <HoldNote text={holdNotes[k].text} label={`${x.name} 안내 지우기`} className="snp-rownote" onClear={() => holdNote(k, null)} />}

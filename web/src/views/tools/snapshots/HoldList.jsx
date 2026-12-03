@@ -199,9 +199,10 @@ export default function HoldList({ rows, isAdmin, unreadable = false, daysMax = 
         <div className="snp-hext" aria-label={`${extRow.vmName} 보류 연장`}>
           {/* r3770l L3: 0일(보류 풀기)을 고르면 제목도 풀기로 */}
           <span><b>{extRow.vmName}</b> {Number(ext.days) === 0 ? '보류 풀기 — 다음 판정부터 사내 기준으로 다시 봅니다' : '연장 — 오늘부터 고른 기간 · 사유는 그대로 채워 둡니다'}</span>
-          {/* r3770l L1 · r3770m M2: 다시 받은 줄이 ‘못 읽음’ · ‘쓰기 범위 밖’ · 연장하지 않는 상태(스냅샷 없음 · VM 없음)면 줄 단추와 함께 이 창도 잠근다(닫지 않는다 — 적던 사유) · 판정 holdRowBlock 하나 */}
+          {/* r3770l L1 · r3770m M2: 다시 받은 줄이 ‘못 읽음’ · ‘쓰기 범위 밖’ · 연장하지 않는 상태(스냅샷 없음 · VM 없음)면 줄 단추와 함께 이 창도 잠근다(닫지 않는다 — 적던 사유) · 판정 holdRowBlock 하나
+              r3770n N2: 0일(보류 풀기)을 고른 창은 풀기 판정으로(줄의 ‘풀기’ 와 같다 — 연장 판정이면 ‘풀기는 됩니다’ 인데 잠겼다) */}
           <ExtendForm form={ext} setForm={setExt} held run={(key, task, meta) => onRun(key, task, { ...meta, name: extRow.vmName, where: extRow.vcName })} locked={locked && !ext.busy} lockText={holdBusyText(busy, ext.key)}
-            blocked={blk(extRow).extend} onDone={(m) => { setExt(sameHoldForm(ext.key, null)); onChanged?.(m); }}
+            blocked={Number(ext.days) === 0 ? blk(extRow).release : blk(extRow).extend} onDone={(m) => { setExt(sameHoldForm(ext.key, null)); onChanged?.(m); }}
             onFail={(e, o) => extFail(ext.key, extRow, e, o)} onClose={() => onNote(ext.key, null)} />
           {notes?.[ext.key] && <HoldNote text={notes[ext.key].text} label={`${extRow.vmName} 안내 지우기`} onClear={() => onNote(ext.key, null)} />}
         </div>
