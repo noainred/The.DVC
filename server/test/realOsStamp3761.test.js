@@ -501,7 +501,7 @@ const BOOM = "CREATE TRIGGER boom BEFORE INSERT ON vm_os_guest BEGIN SELECT RAIS
 test('⑰ 들여올 것이 없으면 기동은 DB 에 쓰지 않는다 — 쓰기만 실패하는 디스크(거의 가득)에서도 DB 로 돈다(반증 H1)', () => {
   fresh();
   mock.timers.enable({ apis: ['setTimeout'] });
-  const warn0 = console.warn; console.warn = () => {};
+  const warn0 = console.warn; const warned = []; console.warn = (...a) => { warned.push(a.join(' ')); };
   try {
     osStore.getOsResults();
     osStore.upsertOs(gvm('vc-a', 'k1'), RHEL94);
@@ -515,6 +515,8 @@ test('⑰ 들여올 것이 없으면 기동은 DB 에 쓰지 않는다 — 쓰�
       const rows = osStore.getOsResults();
       assert.equal(osStore.osStoreMode(), 'db', `${variant}: 들여올 것이 없는데 기동이 DB 에 쓰다 실패해 JSON 모드로 떨어졌다`);
       assert.equal(rows.find((r) => r.vmId === 'vc-a:k1')?.os, RHEL94.os);
+      // 쓰기를 시도조차 하지 않는다(R7 변이 M4 — 실패를 삼켜 모드는 지켜도, 거의 가득 찬 디스크에 기동마다 쓰기를 시도했다)
+      assert.deepEqual(warned.filter((w) => /기록 실패/.test(w)), [], `${variant}: 들여올 것이 없는데 기동이 DB 에 쓰려 했다`);
     }
   } finally { console.warn = warn0; endTimers(); }
 });
@@ -2005,4 +2007,53 @@ test('62 기동 들여오기가 실패해 얹은 뒤 디스크 가득이 이어�
     clock.adv(30_000);
     assert.equal(osStore.osStoreStatus().lastError || '', '', '저장이 성공한 뒤에도 오류가 남았다');
   } finally { clock.reset(); unq(); endTimers(); }
+});
+
+test('63 옛 판이 쓴 행(표지 칸 없음 · 시각만)이 지금보다 앞서도 — JSON 모드에서 쓴 것을 DB 로 옮길 때 그 행의 시각 위로 바닥을 올려 이 프로세스의 쓰기가 이긴다(옮기기 행 바닥 · 변이 Q68)', () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const unq = quietOn();
+  try {
+    fresh(); clock.set(0);
+    osStore.getOsResults(); osStore.upsertOs(gvm('vc-a', 'keep'), RHEL94); clock.adv(2_000); clock.adv(30_000);   // 내보냄 — 그 파일에 k 는 없다
+    const ahead = Date.now() + 3_600_000;
+    osDb().db.prepare(`INSERT INTO vm_os_guest (vm_id, vc, vkey, vm_name, os, os_version, family, os_id, at, ok_at) VALUES ('vc-a:k', 'vc-a', 'vm:vc-a:k', 'old-name', ?, '9.4', 'RHEL', 'rhel', ?, ?)`)
+      .run(RHEL94.os, ahead, Date.now() - 3_600_000);                         // 옛 판이 쓴 행 — 표지 칸 없음 · 시도 시각이 지금보다 1시간 앞(성공 시각은 뒤 — 시도 묶음만 가른다)
+    crashNow(); loseDb(); osStore.getOsResults();                           // 다음 기동 — DB 를 못 연다(JSON 모드 · 그 파일은 k 를 모른다)
+    assert.equal(osStore.osStoreMode(), 'json');
+    osStore.upsertOs(gvm('vc-a', 'k'), ROCKY('9.6')); clock.adv(2_000);     // JSON 모드에서 쓴다
+    restoreDb(); osStore._osStoreRetryNow(); osStore.getOsResults();         // DB 로 옮긴다
+    assert.equal(osStore.osStoreMode(), 'db');
+    assert.equal(osStore.getScanInfo('vc-a:k')?.os, ROCKY('9.6').os, '옮기기가 이 프로세스의 쓰기를 옛 판 행(시각만 앞선)에 졌다');
+    assert.equal(osStore.getScanInfo('vc-a:k')?.vmName, 'k', '옮기기가 이 프로세스의 시도 묶음(이름)을 옛 판 행(시도 시각만 앞선)에 졌다');
+    assert.equal(rowOf('vc-a:k')?.vm_name, 'k');
+  } finally { clock.reset(); unq(); endTimers(); }
+});
+
+test('64 읽지 못해 미룬 파일이 없어지면(지움 · 읽을 때 없음) — 미룸을 끝내고 내보내기가 파일을 다시 쓴다: 미룬 채 영영 내보내지 않던 경우를 막는다(변이 P17 · P18)', () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const unq = quietOn();
+  let undoRead = null;
+  try {
+    for (const how of ['지움', '읽을 때 없음']) {
+      fresh(); clock.set(0);
+      osStore.getOsResults(); osStore.upsertOs(gvm('vc-a', 'keep'), RHEL94); clock.adv(2_000); clock.adv(30_000);
+      crashNow(); undoRead = jsonReadFails(); osStore.getOsResults();           // 미룸
+      assert.equal(osStore.osStoreStatus().importPending, true, `${how}: 시험 전제 — 미뤄야 한다`);
+      osStore.upsertOs(gvm('vc-a', 'k'), ROCKY('9.4')); clock.adv(2_000);       // 미룬 동안 쓴다(표시)
+      undoRead(); undoRead = null;
+      if (how === '지움') fs.rmSync(JSON_FILE());
+      else {
+        const read0 = fs.readFileSync;
+        fs.readFileSync = function (f, ...a) { if (String(f) === JSON_FILE()) throw Object.assign(new Error('ENOENT(시험)'), { code: 'ENOENT' }); return read0.call(this, f, ...a); };
+        undoRead = () => { fs.readFileSync = read0; };
+      }
+      clock.adv(30_000);                                                         // 내보내기 — 미룬 들여오기가 견줄 파일이 없다
+      if (undoRead) { undoRead(); undoRead = null; }
+      assert.equal(osStore.osStoreStatus().importPending, false, `${how}: 견줄 파일이 없는데 미룸을 끝내지 않았다`);
+      clock.adv(30_000);
+      assert.doesNotThrow(() => fs.statSync(JSON_FILE()), `${how}: 내보내기가 파일을 다시 쓰지 않았다`);
+      assert.equal(JSON.parse(fs.readFileSync(JSON_FILE(), 'utf8'))['vc-a:k']?.os, ROCKY('9.4').os, `${how}: 미룬 동안 쓴 것을 내보내지 않았다`);
+      assert.equal(flaggedRows(), 0); assert.equal(metaOf('pend_file'), '');
+    }
+  } finally { undoRead?.(); clock.reset(); unq(); endTimers(); }
 });
