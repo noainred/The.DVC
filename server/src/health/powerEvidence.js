@@ -18,7 +18,8 @@
  *     대상이 있는데 아직 폴하지 않았으면 기대하지 않고 '확인 중'(모름)이다.
  *   · 원격 = pull 대상(collector/pullTarget.isPullTarget) 가운데 '전력을 보내는' 수집기 — 이 기동의 정상 pull 이 받은 전력 호스트 수(state.js hosts)가
  *     있으면 그것, 없으면(재시작 뒤 아직 받지 못함 · 처음부터 실패) 재시작 전 기록(powerSenders.js — 파일). 둘 다 없으면 모름.
- *     보내던 곳이 실패 중이면 주의 · 아직 받지 못했거나 보내는지 모르면 확인 중 · 정상 pull 인데 그 수집기의 신선한 값이 0 이면 주의(오래됨).
+ *     보내던 곳이 실패 중이면 주의 · 실패 중인데 보내는지 기록이 없으면 판정 보류(unrecorded) · 아직 받지 못했으면 확인 중 ·
+ *     주기 pull 이 꺼졌고 받은 적 없으면 출처 아님(pullOff) · 정상 pull 인데 그 수집기의 신선한 값이 0 이면 주의(오래됨).
  *
  * 등록부를 못 읽으면 그 부분은 null(모름) — loadRegistry · loadCollectors 는 읽기 오류 때 빈 목록을 주므로 오류 표지를 먼저 본다(반증 3회차 R2).
  * 증거 수집이 던져도 전력 집계(Overview 합계)를 깨지 않는다 — 호출부(store)가 이 결과만 버린다.
@@ -55,7 +56,8 @@ export function capturePowerEvidence() {
       if (!isPullTarget(c)) continue;
       const st = getCollectorStatus(c.id);
       collectors.push({
-        id: String(c.id),
+        id: String(c.id),                              // 신선 수(remoteFresh) 키 — service.js 가 String(collectorId) 로 센다
+        key: c.id,                                     // 상태 맵 키(원래 꼴 — 손으로 적은 숫자 id 는 수로 들어 있다 · 반증 5회차 결함 1)
         at: st ? (st.at ?? null) : undefined,          // undefined = 상태 없음(이 기동에서 한 번도 시도하지 않음)
         has: !!st,
         ok: st ? st.ok : undefined,
@@ -64,7 +66,11 @@ export function capturePowerEvidence() {
       });
     }
   }
-  return { pollerOn: config.idrac?.enabled !== false, demo: isMockMode() === true, local, collectors };
+  return {
+    pollerOn: config.idrac?.enabled !== false,
+    pullerOn: Number(config.collector?.pullIntervalMs) > 0,   // 반증 5회차 결함 2: 주기 pull 꺼짐(COLLECTOR_PULL_INTERVAL_MS=0) — 로컬 pollerOn 과 대칭
+    demo: isMockMode() === true, local, collectors,
+  };
 }
 
 /**
@@ -76,17 +82,25 @@ export function settlePowerEvidence(ev, remoteFresh) {
   if (!ev || typeof ev !== 'object') return null;
   let remote = null;
   if (Array.isArray(ev.collectors)) {
-    remote = { targets: ev.collectors.length, live: 0, stale: 0, failing: 0, waiting: 0 };
+    remote = { targets: ev.collectors.length, live: 0, stale: 0, failing: 0, waiting: 0, unrecorded: 0, pullOff: 0 };
     for (const c of ev.collectors) {
       const sends = c.hosts != null ? c.hosts > 0 : c.persisted;   // true · false · null(모름)
       if (sends === false) continue;                                // 전력을 보내지 않는 수집기(SAN · 스토리지 전용 등) — 출처가 아니다
-      if (c.has && c.ok === false) { if (sends === true) remote.failing += 1; else remote.waiting += 1; continue; }
-      if (!c.has || c.hosts == null) { remote.waiting += 1; continue; }   // 이 기동에서 아직 정상 pull 을 받지 못했다(보내던 곳이어도 확인 중)
-      // 이 기동의 정상 pull 이 전력 호스트를 받았다(저하 — 직전 값 유지 — 도 여기). 값을 읽는 사이 새 pull 이 끝났으면 신선도를 묻지 않는다.
-      const changed = (getCollectorStatus(c.id)?.at ?? null) !== c.at;
+      // 주기 pull 이 꺼져 있고 이 기동에서 받은 적도 없다 — 기다려도 오지 않는다(확인 중이 아니다 · 결함 2). 즉시 당김으로 받은 곳은 아래로 판정한다.
+      if (ev.pullerOn === false && !c.has) { remote.pullOff += 1; continue; }
+      if (c.has && c.ok === false) {
+        if (sends === true) remote.failing += 1;
+        else remote.unrecorded += 1;   // 실패 중인데 보내는지 기록이 없다(업그레이드 첫 기동 · 새 등록 — 결함 4) — '확인 중' 이 아니라 판정 보류
+        continue;
+      }
+      if (!c.has || c.hosts == null) { remote.waiting += 1; continue; }   // 이 기동에서 아직 정상 pull 을 받지 못했다(자기등록 표지만 있는 상태 포함 · 보내던 곳이어도 확인 중)
+      // 이 기동의 정상 pull 이 전력 호스트를 받았다(저하 — 직전 값 유지 — 도 여기). 값을 읽는 사이 새 pull 이 끝났으면 이번에는 판정하지 않는다
+      //   (확인 중 — 결함 1: 예전에는 정상으로 세어, 상태를 다른 키로 읽으면 '오래된 표본뿐인데 정상' 이었다). 상태는 capture 와 같은 키(원래 꼴)로 읽는다.
+      const changed = (getCollectorStatus(c.key ?? c.id)?.at ?? null) !== c.at;
+      if (changed) { remote.waiting += 1; continue; }
       const fresh = remoteFresh instanceof Map ? (Number(remoteFresh.get(c.id)) || 0) : 0;
-      if (!changed && fresh === 0) remote.stale += 1; else remote.live += 1;
+      if (fresh === 0) remote.stale += 1; else remote.live += 1;
     }
   }
-  return { pollerOn: ev.pollerOn !== false, demo: ev.demo === true, local: ev.local ? { ...ev.local } : null, remote };
+  return { pollerOn: ev.pollerOn !== false, pullerOn: ev.pullerOn !== false, demo: ev.demo === true, local: ev.local ? { ...ev.local } : null, remote };
 }
