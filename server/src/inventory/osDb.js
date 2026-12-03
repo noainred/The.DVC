@@ -62,9 +62,16 @@ const waiting = (at, now = Date.now()) => at > 0 && now < at && now >= at - SPAC
  */
 let _upAt = 0;
 function upgrade(db) {
-  ensureColumns(db, 'vm_os_guest', [['wt', 'INTEGER'], ['sq', 'INTEGER']]);
-  db.exec('CREATE TABLE IF NOT EXISTS vm_os_guest_gone (vm_id TEXT PRIMARY KEY, wt INTEGER NOT NULL, sq INTEGER NOT NULL)');
+  // 자기 트랜잭션으로 — 칸 · 표를 한꺼번에. 다른 트랜잭션이 열려 있으면 BEGIN 이 던져 여기서 멈춘다(그 트랜잭션이 되돌려지면 ALTER 도 함께 사라져,
+  // 표지 있는 문장으로 바꾼 연결이 'no such column' 으로 깨지지 않게 — 1분 뒤 다시).
+  db.exec('BEGIN');
+  try {
+    ensureColumns(db, 'vm_os_guest', [['wt', 'INTEGER'], ['sq', 'INTEGER']]);
+    db.exec('CREATE TABLE IF NOT EXISTS vm_os_guest_gone (vm_id TEXT PRIMARY KEY, wt INTEGER NOT NULL, sq INTEGER NOT NULL)');
+    db.exec('COMMIT');
+  } catch (e) { try { db.exec('ROLLBACK'); } catch { /* */ } throw e; }
 }
+const inOtherTx = (e) => /within a transaction/i.test(String(e?.message || ''));
 
 let _sqlite;
 function sqliteMod() {
@@ -241,7 +248,7 @@ function tryUpgrade() {
     console.log('[os-db] 쓰기 순서 표지 칸을 더했습니다');
   } catch (e) {
     _upAt = Date.now() + SPACE_RETRY_MS;
-    if (!isSpaceOrIoError(e)) console.warn(`[os-db] 쓰기 순서 표지 칸을 더하지 못했습니다(1분 뒤 다시): ${String(e?.message || e).slice(0, 160)}`);
+    if (!isSpaceOrIoError(e) && !inOtherTx(e)) console.warn(`[os-db] 쓰기 순서 표지 칸을 더하지 못했습니다(1분 뒤 다시): ${String(e?.message || e).slice(0, 160)}`);
   }
 }
 

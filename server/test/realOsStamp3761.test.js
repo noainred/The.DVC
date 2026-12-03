@@ -427,7 +427,13 @@ test('⑯ 디스크 가득 · 입출력 오류 — 옛 판 DB 는 표지 없이 
     assert.equal(guestRows().find((r) => r.vm_id === 'vc-a:k1')?.os, RHEL94.os);
     fail = null;                                     // 공간이 풀렸다
     at(30_000); assert.equal(osDb().stamped, false, '1분 안에 다시 더해 보았다(매 호출 재시도)');
-    at(61_000); assert.equal(osDb().stamped, true, '공간이 풀린 뒤 1분이 지나도 칸을 더하지 않았다');
+    // 다른 트랜잭션이 열려 있으면 미룬다 — 그 트랜잭션이 되돌려지면 ALTER 도 사라져 표지 문장으로 바꾼 연결이 깨진다
+    const xt = osDb();
+    at(61_000);
+    xt.db.exec('BEGIN');
+    try { assert.equal(osDb().stamped, false, '다른 트랜잭션 안에서 칸을 더했다'); } finally { xt.db.exec('ROLLBACK'); }
+    assert.ok(!xt.db.prepare('PRAGMA table_info(vm_os_guest)').all().some((c) => c.name === 'wt'));
+    at(122_000); assert.equal(osDb().stamped, true, '공간이 풀린 뒤 1분이 지나도 칸을 더하지 않았다');
     Date.now = now;
     const cols = osDb().db.prepare('PRAGMA table_info(vm_os_guest)').all().map((c) => c.name);
     assert.ok(cols.includes('wt') && cols.includes('sq'));
