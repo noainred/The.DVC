@@ -1984,7 +1984,11 @@ test('61 저장이 잇달아 실패하면 다시 시도 간격을 10 · 20 · 40
     fail = true; osStore.upsertOs(gvm('vc-a', 'k'), RHEL94); clock.adv(2_000);   // 성공 뒤 첫 실패 — 다시 10초
     const c0 = calls; clock.adv(10_000);
     assert.equal(calls - c0, 1, '성공한 뒤에도 늘린 간격을 이어 썼다');
-    fail = false; clock.adv(20_000);
+    // 벽시계가 한 시간 뒤로 가도(NTP 정정) 다시 시도는 타이머대로(20초 뒤) — 벽시계로 가르면 그만큼 밀렸다
+    clock.set(clock.off - 3_600_000);
+    const c1 = calls; clock.adv(20_000);
+    assert.equal(calls - c1, 1, '벽시계가 뒤로 간 뒤 다시 시도가 밀렸다');
+    fail = false; clock.adv(40_000);
   } finally { clock.reset(); unq(); endTimers(); }
 });
 
@@ -2056,4 +2060,36 @@ test('64 읽지 못해 미룬 파일이 없어지면(지움 · 읽을 때 없음
       assert.equal(flaggedRows(), 0); assert.equal(metaOf('pend_file'), '');
     }
   } finally { undoRead?.(); clock.reset(); unq(); endTimers(); }
+});
+
+test('65 저장 실패로 DB 다시 시도 간격이 늘어난 동안 새로 쓴 결과는 — 곧바로(묶음 2초) 폴백 JSON 에 써 비정상 종료에 잃지 않고, DB 는 그 간격대로만 다시 시도한다 · 바뀐 것이 없으면 폴백을 다시 쓰지 않는다(반증 7회차 R36)', () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const unq = quietOn();
+  try {
+    fresh(); clock.set(0);
+    osStore.getOsResults(); osStore.upsertOs(gvm('vc-a', 'a'), RHEL94); clock.adv(2_000); clock.adv(30_000);
+    const x = osDb(); const up0 = x.st.guestUpsert; let tries = 0;
+    x.st.guestUpsert = { run: (...a) => { tries += 1; throw Object.assign(new Error('database or disk is full(시험)'), { errcode: 13 }); } };
+    osStore.upsertOs(gvm('vc-a', 'a'), ROCKY('9.3')); clock.adv(2_000);      // 1회 실패(폴백)
+    clock.adv(10_000); clock.adv(20_000); clock.adv(40_000);                  // 2 · 3 · 4회 실패 — 다음 DB 시도는 80초 뒤
+    assert.equal(tries, 4, '시험 전제 — DB 시도 4회');
+    const m0 = fs.statSync(JSON_FILE()).mtimeMs; const t0 = tries;
+    clock.adv(1_000);
+    osStore.upsertOs(gvm('vc-a', 'n'), ROCKY('9.5')); clock.adv(2_000);       // 새 결과 — 묶음 2초
+    assert.equal(tries, t0, '간격 안인데 DB 를 다시 시도했다');
+    assert.equal(JSON.parse(fs.readFileSync(JSON_FILE(), 'utf8'))['vc-a:n']?.os, ROCKY('9.5').os, '간격 안에 새로 쓴 결과를 폴백 JSON 에 쓰지 않았다(비정상 종료에 잃는다)');
+    const m1 = fs.statSync(JSON_FILE()).mtimeMs;
+    assert.ok(m1 >= m0);
+    clock.adv(30_000);                                                        // 내보내기 타이머 — 간격 안 · 바뀐 것 없음
+    assert.equal(tries, t0, '내보내기 타이머가 간격 안에 DB 를 다시 시도했다');
+    const id1 = fs.statSync(JSON_FILE(), { bigint: true });
+    clock.adv(47_000);                                                        // 간격 끝(80초) — DB 다시 시도(실패) · 바뀐 것이 없으니 폴백은 그대로
+    assert.equal(tries, t0 + 1, '간격이 지났는데 DB 를 다시 시도하지 않았다');
+    const id2 = fs.statSync(JSON_FILE(), { bigint: true });
+    assert.ok(id2.ino === id1.ino && id2.mtimeNs === id1.mtimeNs, '바뀐 것이 없는데 실패한 재시도가 폴백 JSON 을 통째로 다시 썼다');
+    x.st.guestUpsert = up0;
+    crashNow(); osStore.getOsResults();                                       // 비정상 종료 → 다시 기동(디스크 풀림)
+    assert.equal(osStore.getScanInfo('vc-a:n')?.os, ROCKY('9.5').os, '간격 안에 쓴 결과를 비정상 종료에 잃었다');
+    assert.equal(osStore.getScanInfo('vc-a:a')?.os, ROCKY('9.3').os);
+  } finally { clock.reset(); unq(); endTimers(); }
 });
