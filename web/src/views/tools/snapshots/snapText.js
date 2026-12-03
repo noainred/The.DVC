@@ -578,7 +578,7 @@ function holdFailMessage(st, b, o) {
   const said = hangul(b?.reason) || hangul(b?.error);
   if (said) return said;
   const code = [b?.code, b?.error, b?.reason].find((v) => typeof v === 'string' && v.trim());
-  const base = HOLD_HTTP_TEXT[st] || (st >= 200 && st < 300 ? '응답 본문을 읽지 못했습니다' : o === 'unknown' ? '서버 · 앞단 오류' : '요청이 거절되었습니다');
+  const base = HOLD_HTTP_TEXT[st] || (o !== 'unknown' ? '요청이 거절되었습니다' : st >= 200 && st < 300 ? '응답 본문을 읽지 못했습니다' : '서버 · 앞단 오류');
   return `${base}(HTTP ${st}${code ? ` · ${String(code).trim().slice(0, 60)}` : ''})`;
 }
 /**

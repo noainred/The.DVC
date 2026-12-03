@@ -926,6 +926,7 @@ describe('결과 표 판정 함수(snapText)', () => {
     expect((await W({ status: 400, data: null })).message).toBe('요청이 거절되었습니다(HTTP 400)');
     e = await W({ status: 502, data: null }); expect([e.holdOutcome, e.message]).toEqual(['unknown', '서버 · 앞단 오류(HTTP 502)']);
     e = await W({ status: 200, data: null }); expect([e.holdOutcome, e.message]).toEqual(['unknown', '응답 본문을 읽지 못했습니다(HTTP 200)']);
+    e = await W({ status: 200, data: { ok: false } }); expect([e.holdOutcome, e.message]).toEqual(['refused', '요청이 거절되었습니다(HTTP 200)']);   // 사유 없는 2xx 거절 — ‘본문을 못 읽음’ 이 아니다
     e = await W({ status: 409, data: { ok: false, code: 'hold-changed', reason: '바뀜' } }); expect([e.holdOutcome, e.message, e.body.code]).toEqual(['changed', '바뀜', 'hold-changed']);
     e = await W(Promise.reject(new Error('Failed to fetch'))); expect([e.holdOutcome, e.status, e.message]).toEqual(['unknown', 0, '응답을 받지 못했습니다(Failed to fetch)']);
     e = await W(Promise.reject(Object.assign(new Error('세션이 만료되었습니다.'), { status: 401 }))); expect([e.holdOutcome, e.message]).toEqual(['refused', '세션이 만료되었습니다.']);
