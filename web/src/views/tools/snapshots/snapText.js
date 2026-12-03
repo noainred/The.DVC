@@ -512,9 +512,14 @@ export function sameHoldForm(key, next) {
  *   보이는 곳: VM 줄(펼치면 창 아래 · 접혀 있어도 신호 칸 ‘보류 저장 실패’) · 보류 탭 목록 위(VM 이름 · vCenter) · 그 밖의 탭에서 표에 안 보이는 VM 은 표 위 한 줄.
  *   지우는 때: 그 VM 의 창을 열거나 닫음 · 그 키의 요청 시작 · 그 VM 저장 성공 · 그 VM 이 든 풀기 성공 · ‘지우기’(다른 VM 의 동작은 지우지 않는다 — r3770d D5 · D7).
  */
-/** 창 밖에 남기는 보류 실패 글 — 409(판이 바뀜)는 서버 사유 그대로(이미 ‘아무것도 바꾸지 않았습니다’ 를 말한다), 그 밖은 무엇이 실패했는지 붙인다(반증 r3770c). */
-export function holdNoteText(m, code, what = '보류를 저장하지 못했습니다') {
-  return code === 'hold-changed' ? m : `${what} — ${m}`;
+/**
+ * 창 밖에 남기는 보류 실패 글 — 409(판이 바뀜)는 서버 사유 그대로(이미 ‘아무것도 바꾸지 않았습니다’ 를 말한다), 그 밖은 무엇이 실패했는지 붙인다(반증 r3770c).
+ *   unsure(재반증 r3770i I3): 결과를 모르면(답을 못 받음 · 5xx — holdStaleAfter) ‘못했습니다’ 라 단정하지 않는다 — 서버가 했을 수 있다.
+ */
+export function holdNoteText(m, code, { release = false, unsure = false } = {}) {
+  if (code === 'hold-changed') return m;
+  if (unsure) return `${release ? '보류를 풀었는지' : '보류를 저장했는지'} 확인하지 못했습니다 — ${m} · 다시 받은 목록에서 지금 상태를 확인해 주세요`;
+  return `${release ? '보류를 풀지 못했습니다' : '보류를 저장하지 못했습니다'} — ${m}`;
 }
 /** 진행 중인 보류 요청이 있을 때 단추 title · 겹친 요청의 거절 사유. */
 export const HOLD_BUSY_TEXT = '다른 보류 요청을 처리하는 중입니다 — 끝난 뒤 다시 눌러 주세요.';
@@ -534,16 +539,39 @@ export function holdBusyText(busy, here = null) {
   const who = [busy.name, busy.where].filter(Boolean).join(' · ');   // r3770h H6: 이름이 비어도 vCenter 는 남긴다
   return who ? `${act}(${who})` : rel ? act : '다른 보류 요청을 처리하는 중입니다';
 }
-/** 보류 쓰기가 끝난 뒤 그 판을 읽는 목록을 다시 받는 동안의 글(r3770g G1 · r3770h H2 — 받기 전에 다시 열면 옛 판으로 보내 409 가 났다). */
-export const HOLD_RESYNC_TEXT = '보류가 바뀌어 목록을 다시 받는 중입니다';
 /**
- * 쓰기 실패 뒤에도 우리가 본 판이 옛것일 수 있는가(r3770h H2): 판이 바뀐 거절(409)이거나 답을 못 받았으면(연결 끊김 · 시한 — 서버가 했는지 모른다) 그렇다.
- * 서버가 본문으로 거절한 그 밖의 것(400 · 403 · 404 · 503)은 바꾸지 않았다.
+ * 보류 쓰기가 끝난 뒤 그 판을 읽는 목록을 다시 받는 동안의 글(r3770g G1 · r3770h H2 — 받기 전에 다시 열면 옛 판으로 보내 409 가 났다).
+ *   r3770i: ‘보류가 바뀌어’ 는 결과를 모를 때(답 없음) 단정이었다 — 중립으로.
+ */
+export const HOLD_RESYNC_TEXT = '최신 보류 상태를 다시 받는 중입니다';
+/** 접힌 줄의 결과 표시 글 — 결과를 모르면 ‘실패’ 라 하지 않는다(r3770i). */
+export const holdChip = (n) => (n?.unsure ? '보류 저장 확인 필요' : '보류 저장 실패');
+/**
+ * 서버가 **바꾸지 않았다** 고 확실히 답했는가(재반증 r3770i I1) — 우리 서버의 거절 본문을 받았을 때만:
+ *   · 본문 { ok:false, reason: 글자 } 을 4xx 로(HttpError.status) 또는 400 · 409 본문을 돌려받아 changeResult.requireChanged 가 던진 것(changeRejected — 상태 없음)
+ *   · 라우트 앞 권한 거절 403 { error:'forbidden' } · 보류 파일을 못 읽은 503 { code:'holdsUnreadable' }(쓰기 전에 거절)
+ *   그 밖은 결과를 모른다: 답 없음(연결 끊김 · 시한 — 본문 없음) · 앞단(프록시)의 502 · 504 HTML(api.js 가 빈 본문 {} 을 만든다) ·
+ *   서버 공통 오류 처리기의 500 { ok:false, error } — 처리 도중 예외라 쓰기 뒤일 수 있다.
+ *   r3770h 는 ‘본문이 객체면 거절’ 로 읽어 빈 본문 {} · 500 을 ‘안 바뀜’ 으로 놓쳤다.
+ */
+export function holdRefused(e) {
+  const b = e?.body;
+  if (!b || typeof b !== 'object' || Array.isArray(b)) return false;
+  const st = Number(e?.status) || 0;
+  if (b.code === 'hold-changed') return false;
+  if (b.code === 'holdsUnreadable') return st === 503 || (st === 0 && !!e?.changeRejected);
+  const said = b.ok === false && typeof b.reason === 'string' && b.reason.trim() !== '';
+  const perm = st === 403 && b.error === 'forbidden';
+  if (!said && !perm) return false;
+  return st === 0 ? !!e?.changeRejected : st >= 400 && st < 500;
+}
+/**
+ * 쓰기 실패 뒤에도 우리가 본 판이 옛것일 수 있는가(r3770h H2 · r3770i I1): 판이 바뀐 거절(409)이거나 · 서버가 바꾸지 않았다고 확실히 답하지 않았으면(holdRefused) 그렇다.
+ * 그러면 그 키를 다시 받기까지 잠그고 · 열린 창(옛 판)을 닫는다(I2 · I3 — 409 와 같이).
  */
 export function holdStaleAfter(e) {
-  const b = e?.body;
-  if (!b || typeof b !== 'object') return true;
-  return b.code === 'hold-changed';
+  if (e?.body?.code === 'hold-changed') return true;
+  return !holdRefused(e);
 }
 /**
  * 다시 받기 표: { [VM 키]: { data, holds } } — 값은 ‘이 번호보다 뒤에 시작한 받기가 와야 풀린다’ 는 받기 번호(null = 기다리지 않음).
