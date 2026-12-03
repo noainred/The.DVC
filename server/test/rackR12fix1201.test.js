@@ -213,7 +213,8 @@ test('X12-2 배선: 조회 경로(목록 · 전산실 · 엑셀 · 판 목록 ·
   const x = reg.slice(reg.indexOf("'/tools/rack/room/:id/xlsx'"));
   assert.ok(x.indexOf("acquireExport('rack-xlsx'") < x.indexOf('roomView(req'), '엑셀: 잠금 → 전산실 읽기');
   const db = stripComments(fs.readFileSync(new URL('../src/rack/db.js', import.meta.url), 'utf8'));
-  assert.equal(db.split('return ledgerTx(db,').length - 1, 10, '원장 쓰기 트랜잭션 10곳(데이터센터 3 · 전산실 3 · 랙 종류 2 · 전산실 쓰기 · 되돌리기)');
+  assert.equal(db.split('return ledgerTx(db,').length - 1, 12, '원장 쓰기 트랜잭션 12곳(데이터센터 3 · 전산실 3 · 랙 종류 2 · 전산실 쓰기 · 되돌리기 · 데모 넣기 시작 · 데모 법인 — 2026-12-03)');
+  assert.equal(db.split('const r = ledgerTx(db,').length - 1, 1, '데모 걷어 내기(demoPurge — 커밋 뒤 캐시를 비우려고 결과를 받는다)');
   assert.equal(db.split('return tx(db,').length - 1, 0, '원장 쓰기가 번호 없는 tx 로 남지 않았다');
 });
 

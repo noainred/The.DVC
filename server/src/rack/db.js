@@ -150,6 +150,9 @@ async function openInner() {
       CREATE TABLE IF NOT EXISTS rack_mask_seen (
         kind TEXT NOT NULL, key TEXT NOT NULL, first_seen INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (kind, key)
       ) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS rack_demo (
+        kind TEXT NOT NULL, id TEXT NOT NULL, ver INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (kind, id)
+      ) WITHOUT ROWID;
     `);
     if (!conn.prepare('PRAGMA table_info(rack_mask_seen)').all().some((c) => c.name === 'first_seen')) conn.exec('ALTER TABLE rack_mask_seen ADD COLUMN first_seen INTEGER NOT NULL DEFAULT 0');
     // 가림 재료의 메모리 사본(`_mat`)은 핸들을 다시 열어도 버리지 않는다 — 파일보다 앞선 값(아직 못 쓴 값)이 있을 수 있다. 대기 중인 값은 새 핸들로 쓴다.
@@ -1168,6 +1171,224 @@ export async function removeType({ id }) {
   });
 }
 
+// ───────────────────────── 데모 시드(mock 전용 — `mock/demo/rack.js` 가 부른다 · 2026-12-03 사용자 요청 'mock 데이터 빠졌는데 추가해줘') ─────────────────────────
+//   장비를 화면 쓰기(addPlace)로 하나씩 넣으면 쓰기마다 법인 원장 전체를 판으로 남겨(1,200대면 판 수천 개 · 제곱 시간) 판 30개가 데모 넣기로 다 찬다 —
+//   **법인마다 트랜잭션 하나**로 넣고 판 · 법인 이력은 하나씩만 남긴다(이 파일 머리말 '대량 가져오기는 한 트랜잭션에 판 하나').
+//   상태: rack_meta `demoSeed` — 0(없음) = 넣은 적 없음 · 1 = 넣는 중(법인마다 트랜잭션 — 중단되면 다음 기동이 남은 법인을 이어서) · 2 = 끝.
+//   rack_demo(kind, id, ver): 'corp'(id = 법인 · ver = 넣을 때 남긴 판 id — 실서비스 정리가 '사람 손이 닿지 않았는가' 를 이것으로 본다) · 'type'(넣은 랙 종류 id) ·
+//   'place'(넣은 장비 id · ver = 그 법인의 넣은 판 id — 반증 D5: 사람 손이 닿아 정리가 남긴 법인에 데모 장비가 몇 대 남았는지 화면이 밝힌다 · `demoLeftByCorp`).
+const DEMO_META = 'demoSeed';
+const DEMO_STARTED = 1;
+const DEMO_DONE = 2;
+/** 데모 넣기 상태 — 원장이 한 번도 쓰이지 않았는가(데이터센터 · 판 · 이력 · 랙 종류가 모두 없다) · 넣은 법인. */
+export async function demoSeedState() {
+  const db = await need();
+  const any = (t) => !!db.prepare(`SELECT 1 AS x FROM ${t} LIMIT 1`).get();
+  return {
+    flag: metaGet(db, DEMO_META),
+    untouched: !any('rack_site') && !any('rack_version') && !any('rack_log') && !any('rack_type'),
+    corps: new Set(db.prepare("SELECT id FROM rack_demo WHERE kind = 'corp'").all().map((r) => r.id)),
+  };
+}
+/**
+ * 데모 넣기 시작(한 트랜잭션) — 원장이 한 번도 쓰이지 않았을 때만(또는 넣는 중이던 것을 이어서) 상태를 1 로 두고 랙 종류를 넣는다.
+ * @param {{types:Array<{name:string,heightU:number,widthMm?:number|null,depthMm?:number|null}>}} plan
+ * @returns {Promise<{ok:true, typeIds:Object<string,string>}|{skipped:string}>}
+ */
+export async function demoSeedBegin({ types = [] } = {}) {
+  const db = await need();
+  return ledgerTx(db, () => {   // 랙 종류는 전 법인 공용 — 법인을 알리지 않는다(모든 조회가 다시 읽는다)
+    const flag = metaGet(db, DEMO_META);
+    if (flag === DEMO_DONE) return { skipped: 'done' };
+    if (flag !== DEMO_STARTED) {
+      const any = (t) => !!db.prepare(`SELECT 1 AS x FROM ${t} LIMIT 1`).get();
+      if (any('rack_site') || any('rack_version') || any('rack_log') || any('rack_type')) return { skipped: 'not-empty' };
+      db.prepare('INSERT INTO rack_meta (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v').run(DEMO_META, DEMO_STARTED);
+    }
+    const have = db.prepare('SELECT id, name FROM rack_type').all();
+    const typeIds = {};
+    for (const t of types) {
+      const name = canonName(t.name);
+      const hit = have.find((r) => visName(r.name) === visName(name));
+      if (hit) { typeIds[t.name] = hit.id; continue; }
+      const id = newId();
+      db.prepare('INSERT INTO rack_type (id,name,height_u,width_mm,depth_mm) VALUES (?,?,?,?,?)').run(id, name, t.heightU, t.widthMm ?? null, t.depthMm ?? null);
+      db.prepare("INSERT OR IGNORE INTO rack_demo (kind, id, ver) VALUES ('type', ?, 0)").run(id);
+      have.push({ id, name }); typeIds[t.name] = id;
+    }
+    return { ok: true, typeIds };
+  });
+}
+/**
+ * 법인 하나의 데모 원장을 한 트랜잭션으로(데이터센터 · 전산실 · 랙 · 장비 · 키 색인 · 시리얼 기록 · 이력 · 판 하나).
+ * 입력은 화면 쓰기와 같은 정리를 거친 값이어야 한다(`cleanRackInput` · `cleanPlaceInput` — `mock/demo/rack.js` 가 한다). 여기서는 원장 규칙을 다시 본다:
+ * 겹침(`placementIssue`) · 랙 하나의 장비 수 · 전산실 하나의 랙 수 · 법인 안 시리얼 중복 · 이름 중복 · 판 상한(`saveVersion`). 어긋나면 던져 그 법인을 통째로 취소한다.
+ * 넣는 중(상태 1)이 아니거나 그 법인에 이미 원장 · 데모 표시가 있으면 아무것도 하지 않는다(사람이 그 사이 만든 원장을 건드리지 않는다).
+ * @param {{corpId:string, detail?:string, sites:Array<{name:string, rooms:Array<{name:string, racks:Array<{input:object, places:object[]}>}>}>}} plan
+ */
+export async function demoSeedCorp(plan) {
+  const db = await need();
+  const corpId = String(plan?.corpId || '');
+  if (!corpId) fail(400, '법인이 없습니다.');
+  return ledgerTx(db, (touch) => {
+    if (metaGet(db, DEMO_META) !== DEMO_STARTED) return { skipped: 'not-started' };
+    if (db.prepare('SELECT 1 AS x FROM rack_site WHERE corp_id = ? LIMIT 1').get(corpId)) return { skipped: 'has-ledger' };
+    if (db.prepare("SELECT 1 AS x FROM rack_demo WHERE kind = 'corp' AND id = ?").get(corpId)) return { skipped: 'seeded' };
+    // 반증 D2(재현): 데이터센터는 없어도 판 · 이력 · 시리얼 기록이 있으면 사람이 만들었다 지운 법인이다 — 넣으면 실서비스 정리가 그 사람의 판 · 이력까지 지운다.
+    //   (넣는 중에 이어 넣기(상태 1)는 '원장이 비었나' 를 다시 보지 않으므로 법인마다 여기서 본다.)
+    for (const t of ['rack_version', 'rack_log', 'rack_serial_seen']) {
+      if (db.prepare(`SELECT 1 AS x FROM ${t} WHERE corp_id = ? LIMIT 1`).get(corpId)) return { skipped: 'has-history' };
+    }
+    touch(corpId);
+    const now = Date.now();
+    const insSite = db.prepare('INSERT INTO rack_site (id,corp_id,name,sort,created_at) VALUES (?,?,?,?,?)');
+    const insRoom = db.prepare('INSERT INTO rack_room (id,site_id,name,sort,rev,updated_at) VALUES (?,?,?,?,?,?)');
+    const insRack = db.prepare('INSERT INTO rack_rack (id,room_id,name,row_name,type_id,height_u,role,pdu_a,pdu_b,sort) VALUES (?,?,?,?,?,?,?,?,?,?)');
+    const insPlace = db.prepare(`INSERT INTO rack_place (id,rack_id,face,u_start,u_size,kind,label,model,serial,serial_key,extra_serials,note,rated_w,op_w,weight_kg,updated_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+    const typeOf = new Map(db.prepare('SELECT * FROM rack_type').all().map((r) => [r.id, typeRow(r)]));
+    // 전산실 rev 는 되돌리기와 같은 규칙(전역 바닥값 · 지금 최댓값 중 큰 것 + 1) — 지웠다 되살린 전산실이 옛 rev 를 받지 않게.
+    const rev = Math.max(metaGet(db, 'revFloor'), Number(db.prepare('SELECT MAX(rev) AS m FROM rack_room').get()?.m) || 0) + 1;
+    const corpKeys = new Set();
+    const n = { sites: 0, rooms: 0, racks: 0, places: 0 };
+    const roomLogs = [];
+    const siteRows = [];
+    const placeIds = [];
+    for (const [si, s] of (plan.sites || []).entries()) {
+      const sname = canonName(s.name);
+      if (!sname || nameTaken(siteRows, sname)) fail(409, `데모 데이터센터 이름이 비었거나 겹칩니다: ${sname}`);
+      const siteId = newId(); siteRows.push({ id: siteId, name: sname });
+      insSite.run(siteId, corpId, sname, si, now); n.sites += 1;
+      const roomRows = [];
+      for (const [ri, m] of (s.rooms || []).entries()) {
+        const mname = canonName(m.name);
+        if (!mname || nameTaken(roomRows, mname)) fail(409, `데모 전산실 이름이 비었거나 겹칩니다: ${mname}`);
+        if ((m.racks || []).length > LIMITS.maxRacksPerRoom) fail(409, `전산실 하나에 랙은 ${LIMITS.maxRacksPerRoom}개까지입니다.`);
+        const roomId = newId(); roomRows.push({ id: roomId, name: mname });
+        insRoom.run(roomId, siteId, mname, ri, rev, now); n.rooms += 1;
+        const rackRows = [];
+        let placesInRoom = 0;
+        for (const [ki, k] of (m.racks || []).entries()) {
+          const input = k.input || {};
+          if (!canonName(input.name) || nameTaken(rackRows, input.name)) fail(409, `데모 랙 이름이 비었거나 겹칩니다: ${input.name}`);
+          const t = input.typeId ? typeOf.get(input.typeId) : null;
+          if (input.typeId && !t) fail(400, '랙 종류를 찾지 못했습니다.');
+          const heightU = t ? t.heightU : input.heightU;
+          const rackId = newId(); rackRows.push({ id: rackId, name: input.name });
+          insRack.run(rackId, roomId, input.name, input.row || '', input.typeId || '', heightU, input.role || '', input.pduA || 0, input.pduB || 0, ki);
+          n.racks += 1;
+          const rack = { id: rackId, heightU };
+          const placed = [];
+          if ((k.places || []).length > LIMITS.maxPlacesPerRack) fail(409, `랙 하나에 장비는 ${LIMITS.maxPlacesPerRack}대까지입니다.`);
+          for (const p of k.places || []) {
+            const issue = placementIssue(rack, placed, p);
+            if (issue) fail(409, `데모 배치가 원장 규칙에 맞지 않습니다(${input.name} · ${p.label || p.serial}): ${issue.reason}`);
+            const keys = keysOf(p);
+            for (const key of keys) { if (corpKeys.has(key)) fail(409, `데모 시리얼이 법인 안에서 겹칩니다: ${p.serial}`); }
+            for (const key of keys) corpKeys.add(key);
+            const id = newId();
+            insPlace.run(id, rackId, p.face, p.uStart, p.uSize, p.kind, p.label || '', p.model || '', p.serial || '', serialKeyOf(p.serial || ''),
+              JSON.stringify(p.extraSerials || []), p.note || '', p.ratedW ?? null, p.opW ?? null, p.weightKg ?? null, now);
+            setPlaceKeys(db, id, keys);
+            placed.push({ ...p, id });
+            placeIds.push(id);
+            n.places += 1; placesInRoom += 1;
+          }
+        }
+        roomLogs.push({ roomId, detail: `${sname} › ${mname} — 랙 ${rackRows.length}개 · 장비 ${placesInRoom}대` });
+      }
+    }
+    seeSerials(db, corpId, corpKeys);
+    // 법인 이력 하나(판 하나 — 넣은 원장 전체) + 전산실마다 이력 한 줄(판 없이 — 그 전산실 화면의 이력이 비지 않게).
+    log(db, { user: 'system', corpId, action: 'demo.seed', detail: String(plan.detail || '데모(mock) 원장 — 시연용 합성 자료'), tags: [] });
+    const ver = db.prepare('SELECT id FROM rack_version WHERE corp_id = ? ORDER BY id DESC LIMIT 1').get(corpId)?.id;
+    if (!Number.isInteger(ver)) fail(500, '데모 판을 남기지 못했습니다.');
+    for (const r of roomLogs) log(db, { user: 'system', corpId, roomId: r.roomId, action: 'demo.seed', detail: r.detail, version: false, tags: [] });
+    db.prepare("INSERT INTO rack_demo (kind, id, ver) VALUES ('corp', ?, ?)").run(corpId, ver);
+    const insDemoPlace = db.prepare("INSERT INTO rack_demo (kind, id, ver) VALUES ('place', ?, ?)");
+    for (const id of placeIds) insDemoPlace.run(id, ver);
+    return { ok: true, ...n, versionId: ver };
+  });
+}
+/** 데모 넣기를 끝으로 표시한다(그 뒤로는 비어 있어도 다시 넣지 않는다 — 관리자가 데모 원장을 지운 것을 되살리지 않게). */
+export async function demoSeedFinish() {
+  const db = await need();
+  if (metaGet(db, DEMO_META) !== DEMO_STARTED) return false;
+  tx(db, () => db.prepare('INSERT INTO rack_meta (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v').run(DEMO_META, DEMO_DONE));
+  return true;
+}
+/** 실서비스 정리가 볼 데모 표시(법인 · 랙 종류)가 남아 있는가(매 조회의 비용을 피하는 데 쓴다 — 한 행). 장비 표시('place')는 정리 대상이 아니다(남긴 법인의 안내용). */
+export async function demoRowsLeft() {
+  const db = await need();
+  return !!db.prepare("SELECT 1 AS x FROM rack_demo WHERE kind IN ('corp', 'type') LIMIT 1").get();
+}
+/** 그 전산실에 있는 데모(mock)가 넣은 장비 id(반증 2차 N1 — 화면이 어느 장비가 데모인지 표시한다 · 표시가 없으면 빈 집합 한 행 질의). */
+export async function demoPlaceIdsInRoom(roomId) {
+  const db = await need();
+  if (!db.prepare("SELECT 1 AS x FROM rack_demo WHERE kind = 'place' LIMIT 1").get()) return new Set();
+  return new Set(db.prepare(`SELECT p.id FROM rack_place p JOIN rack_rack r ON r.id = p.rack_id JOIN rack_demo d ON d.kind = 'place' AND d.id = p.id
+    WHERE r.room_id = ?`).all(String(roomId || '')).map((x) => x.id));
+}
+/**
+ * 데모가 넣은 장비 중 원장에 아직 있는 것의 법인별 대수(반증 D5 — 실서비스 정리가 사람 손이 닿아 남긴 법인에 데모 자료가 섞여 있음을 화면이 밝힌다).
+ * 사람이 그 장비(또는 랙 · 전산실 · 데이터센터)를 지우면 줄고, 0 이면 법인이 빠진다 — 지운 장비의 표시는 남아도 세지 않는다(행 수 ≤ 넣은 장비 수).
+ * @returns {Promise<Map<string, number>>}
+ */
+export async function demoLeftByCorp() {
+  const db = await need();
+  if (!db.prepare("SELECT 1 AS x FROM rack_demo WHERE kind = 'place' LIMIT 1").get()) return new Map();
+  const rows = db.prepare(`SELECT s.corp_id AS corp, COUNT(*) AS n FROM rack_demo d
+    JOIN rack_place p ON p.id = d.id JOIN rack_rack r ON r.id = p.rack_id JOIN rack_room m ON m.id = r.room_id JOIN rack_site s ON s.id = m.site_id
+    WHERE d.kind = 'place' GROUP BY s.corp_id`).all();
+  return new Map(rows.map((r) => [String(r.corp), Number(r.n)]));
+}
+/**
+ * 실서비스(데이터 소스가 mock 이 아님)에서 데모 원장을 걷어 낸다(한 트랜잭션) — **사람 손이 닿지 않은 법인만**: 그 법인의 최신 판이 넣을 때 남긴 판 그대로인가
+ * (원장을 바꾸는 쓰기 · 되돌리기는 모두 새 판을 남긴다 — 판이 30개를 넘어 넣은 판이 잘렸어도 '닿음' 이다). 닿은 법인은 사람 자료로 보고 법인 표시만 지운다 — 장비 표시('place')는 남겨 화면이 '데모 장비 N대가 남음' 을 밝힌다(반증 D5 · `demoLeftByCorp`).
+ * 지우는 것: 그 법인의 장비 · 키 색인 · 랙 · 전산실(rev 는 바닥값으로 기억) · 데이터센터 · 이력 · 판 · 시리얼 기록, 그리고 쓰는 랙이 없는 데모 랙 종류.
+ * 닿은 법인이 없으면 상태를 지운다(다시 mock 으로 돌아와 원장이 비어 있으면 다시 넣을 수 있게).
+ */
+export async function demoPurge() {
+  const db = await need();
+  const rows = db.prepare("SELECT kind, id, ver FROM rack_demo WHERE kind IN ('corp', 'type')").all();
+  if (!rows.length) return null;
+  const out = { corps: 0, skippedCorps: 0, sites: 0, rooms: 0, racks: 0, places: 0, types: 0 };
+  const inCorpRooms = 'SELECT m.id FROM rack_room m JOIN rack_site s ON s.id = m.site_id WHERE s.corp_id = ?';
+  const inCorpRacks = `SELECT r.id FROM rack_rack r WHERE r.room_id IN (${inCorpRooms})`;
+  const r = ledgerTx(db, (touch) => {
+    for (const row of rows) {
+      if (row.kind !== 'corp') continue;
+      const corpId = row.id;
+      db.prepare("DELETE FROM rack_demo WHERE kind = 'corp' AND id = ?").run(corpId);
+      const latest = db.prepare('SELECT id FROM rack_version WHERE corp_id = ? ORDER BY id DESC LIMIT 1').get(corpId)?.id;
+      if (latest !== row.ver) { out.skippedCorps += 1; continue; }
+      touch(corpId);
+      bumpRevFloor(db, Number(db.prepare(`SELECT MAX(rev) AS m FROM rack_room WHERE id IN (${inCorpRooms})`).get(corpId)?.m) || 0);
+      db.prepare(`DELETE FROM rack_place_key WHERE place_id IN (SELECT id FROM rack_place WHERE rack_id IN (${inCorpRacks}))`).run(corpId);
+      out.places += db.prepare(`DELETE FROM rack_place WHERE rack_id IN (${inCorpRacks})`).run(corpId).changes;
+      out.racks += db.prepare(`DELETE FROM rack_rack WHERE room_id IN (${inCorpRooms})`).run(corpId).changes;
+      out.rooms += db.prepare('DELETE FROM rack_room WHERE site_id IN (SELECT id FROM rack_site WHERE corp_id = ?)').run(corpId).changes;
+      out.sites += db.prepare('DELETE FROM rack_site WHERE corp_id = ?').run(corpId).changes;
+      db.prepare('DELETE FROM rack_log WHERE corp_id = ?').run(corpId);
+      db.prepare('DELETE FROM rack_version WHERE corp_id = ?').run(corpId);
+      db.prepare('DELETE FROM rack_serial_seen WHERE corp_id = ?').run(corpId);
+      db.prepare("DELETE FROM rack_demo WHERE kind = 'place' AND ver = ?").run(row.ver);   // 그 법인의 장비 표시(판 id 는 법인마다 다르다 — AUTOINCREMENT)
+      out.corps += 1;
+    }
+    for (const row of rows) {
+      if (row.kind !== 'type') continue;
+      out.types += db.prepare('DELETE FROM rack_type WHERE id = ? AND NOT EXISTS (SELECT 1 FROM rack_rack WHERE type_id = ?)').run(row.id, row.id).changes;
+      db.prepare("DELETE FROM rack_demo WHERE kind = 'type' AND id = ?").run(row.id);
+    }
+    if (!out.skippedCorps) db.prepare('DELETE FROM rack_meta WHERE k = ?').run(DEMO_META);
+    return out;
+  });
+  if (r.types) typeGen += 1;
+  dropRoomFrags();
+  DETAIL_CACHE.clear();
+  return r;
+}
+
 /**
  * 전산실 단위 쓰기(랙 · 배치) — rev 대조 + 올림 + 이력을 한 트랜잭션에.
  * @param {(ctx:{db:object, room:object, corpId:string, racksById:Map, placesOf:(rackId:string)=>object[]}) => {result?:object, action:string, detail:string}} fn
@@ -1457,6 +1678,11 @@ export function updatePlace({ roomId, rev, user, id, rackId = '', input }) {
       .run(toRackId, next.face, next.uStart, next.uSize, next.kind, next.label || '', next.model || '', next.serial || '', serialKeyOf(next.serial),
         JSON.stringify(next.extraSerials || []), next.note || '', next.ratedW ?? null, next.opW ?? null, next.weightKg ?? null, Date.now(), id);
     if ('serial' in input || 'extraSerials' in input) { setPlaceKeys(db, id, keysOf(next)); seeSerials(db, corpId, keysOf(next)); }
+    // 데모 반증 2차 N1: 데모(mock)가 넣은 장비의 이름 · 시리얼 · 모델 · 종류를 사람이 고치면 사람 장비로 본다 — 데모 표시를 지워 '남은 데모 장비' 안내 · 배지에서 뺀다
+    //   (고쳐 쓴 장비를 안내가 계속 데모로 세면 '빼면 사라진다' 가 사람 장비를 지우라는 말이 됐다). 자리 · 메모 · 전력 · 무게만 바꾼 것은 그대로 데모.
+    if (['label', 'serial', 'model', 'kind'].some((k) => storedP[k] !== cur[k]) || JSON.stringify(next.extraSerials || []) !== JSON.stringify(cur.extraSerials || [])) {
+      db.prepare("DELETE FROM rack_demo WHERE kind = 'place' AND id = ?").run(id);
+    }
     const moved = toRackId !== cur.rackId || next.uStart !== cur.uStart || next.face !== cur.face || next.uSize !== cur.uSize;
     const fromRack = racksById.get(cur.rackId);
     return {
