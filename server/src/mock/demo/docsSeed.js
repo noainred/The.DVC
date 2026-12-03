@@ -57,15 +57,17 @@ export function writeDocsSeed(store, patch) {
 }
 
 /**
- * 이 이슈가 **아직 데모 샘플인가**(알림을 보내지 않는다) — 넣은 기록에 있고 담당이 데모 이름 그대로일 때.
+ * 이 이슈가 **아직 데모 샘플인가**(알림을 보내지 않는다) — 넣은 기록에 있고 담당이 비었거나 데모 이름 그대로일 때.
  * 사람이 자기에게 다시 맡긴 샘플은 그 사람 일이다(알림을 되살린다). 기록을 읽지 못했으면 담당 · 보고자 모두 데모 이름일 때(물러난 판정).
+ *  · 재반증 N6: **id 가 있으면 id 로만** 가른다(번호 키는 저장소가 새로 시작되면 다시 쓰인다 — 키만 같은 사람 이슈를 샘플로 봐 알림을 버렸다).
+ *    알림 이벤트(issues/store evIssue)는 id 가 없어 키로 보되 **보고자도 데모 이름**일 때만(사람이 만든 이슈의 보고자는 사람이다).
  */
 export function isSeedIssue(issue) {
   if (!issue || typeof issue !== 'object') return false;
   const r = readDocsSeed();
   if (r.unreadable) return isDemoName(issue.assignee) && isDemoName(issue.reporter);
-  const inSeed = (issue.id && r.issues.ids.includes(issue.id)) || (issue.key && r.issues.keys.includes(issue.key));
-  return Boolean(inSeed) && (issue.assignee == null || issue.assignee === '' || isDemoName(issue.assignee));
+  const inSeed = issue.id ? r.issues.ids.includes(issue.id) : Boolean(issue.key && r.issues.keys.includes(issue.key) && isDemoName(issue.reporter));
+  return inSeed && (issue.assignee == null || issue.assignee === '' || isDemoName(issue.assignee));
 }
 
 /*

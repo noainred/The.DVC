@@ -30,6 +30,7 @@ import { cleanQuiet } from './scanQuiet.js'; // v3.7.0: 주기 스캔 쉬는 시
 import { admitAgent, EDGE_MAX_AGENTS } from '../central/edgeRecord.js'; // 결정(56~75 남긴 것) 60: 에이전트별 보고 기록 상한(cvp-data 와 같은 판정)
 import { fileMissing } from '../util/fileMissing.js';   // v3.75.0: 데모 시드 — 파일이 정말 없을 때만(134회차 판정)
 import { isMockMode } from '../mock/demo/flags.js';     // v3.75.0: 데모 시드는 mock 에서만
+import { isSeededDemoEdge } from '../mock/demo/edge.js';   // v3.76.0(재반증 N2): 정리는 시드가 쓴 정확한 엣지 이름만
 
 const MAX_MERGE = 20_000; // 한 보고당 병합 상한(악의/오작동 에이전트의 대량 주입 방지)
 // v2.603(감사 CEN2603-02): **전체** 상한. MAX_MERGE 는 한 호출에만 걸려, 배정 범위가 없는 토큰이 보고를 반복하면 results·history 가
@@ -1425,14 +1426,14 @@ export function seedDemoScan({ settings = {}, merges = [], baselineAt = {}, runs
 }
 
 /* ── v3.76.0 데모 정리(mock/demo/purge.js 가 live 에서 부른다 — 반증 F1) ──
- * 설치 예제가 DATA_SOURCE=mock 이라 운영 포탈은 보통 mock 으로 처음 뜬 뒤 live 로 바뀐다. 그때 데모 엣지(`mock-` — mock/demo/edge.js isDemoEdgeId 와 같은 표지)의
+ * 설치 예제가 DATA_SOURCE=mock 이라 운영 포탈은 보통 mock 으로 처음 뜬 뒤 live 로 바뀐다. 그때 데모 엣지(시드가 쓴 이름 — mock/demo/edge.js isSeededDemoEdge)의
  * 스캔 자료가 남으면 실제 엣지 보고의 '이전 상태' 가 되어 가짜 호스트명 · MAC 변경 알림을 만들고(F1a), ARP 항목이 충돌 의심(기본 켜짐 · critical) 재료가 되고(F1b),
  * 대장 · ipam.db 에 '(네트워크 스캔)' 행으로 남는다(F1c). 여기서 데모 엣지의 설정 · 결과 · 이력 · 기준선 · 보고 · 실행 이력을 걷어 낸다.
  *  · 결과는 **마지막으로 본 에이전트가 데모인 IP 만**(실제 엣지가 그 뒤에 본 IP 는 실제 결과다) · 이력은 항목의 에이전트가 데모이고 남은 결과가 없는 IP 만.
  *  · 설정을 못 읽었으면(쓰기 거절 상태) 설정은 두고 나머지만 — 다음 호출이 다시 본다. 사람이 지정한 IP 관리상태(override)는 건드리지 않는다.
  *  · 결과 · 이력이 데모 흔적이 없으면 훑지 않는다(_demoHistMaybe — 기동 직후 한 번은 훑는다).
  */
-const isDemoAgentName = (a) => /^mock-/i.test(String(a || ''));
+const isDemoAgentName = (a) => isSeededDemoEdge(a);   // 재반증 N2: 'mock-' 접두가 아니라 시드가 쓴 이름만(사람 엣지 'mock-lab' 의 자료를 지웠다)
 let _demoHistMaybe = true;
 /** @returns {{settings:number, results:number, history:number, baseline:number, reports:number, runs:number, error?:string}} */
 export function purgeDemoScan() {

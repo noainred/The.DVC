@@ -10,6 +10,8 @@
  *   · live 로 바꾸면 스케줄러가 이 작업을 건너뛰고, 정리 단계(mock/demo/purge.js — v3.76.0)가 `mock-gscan-` 작업(비밀 없는 것)을 걷어 낸다.
  */
 import { isMockMode, demoHash } from './flags.js';
+import { isMockVcenter } from '../generator.js';
+import * as users from './users.js';
 
 export const GSCAN_DEMO_PREFIX = 'mock-gscan-';
 export const isDemoGuestScanId = (id) => String(id || '').startsWith(GSCAN_DEMO_PREFIX);
@@ -88,7 +90,6 @@ export async function ensureGuestScanDemo(snapshot, { now = Date.now(), deps = n
 //   넣기 함수(seedDemoGuestScans)는 부르는 쪽(데모 틱 idrac.js)이 `seed` 로 넘긴다.
 async function defaultDeps(seed) {
   if (typeof seed !== 'function') throw new Error('seed(넣기 함수)가 없습니다 — 데모 틱이 guestScanScheduler.seedDemoGuestScans 를 넘깁니다');
-  const [{ isMockVcenter }, users] = await Promise.all([import('../generator.js'), import('./users.js')]);
   return { isMockVc: isMockVcenter, seed, found: (j, snap, at) => demoGuestScanFound(j, snap, at, users) };
 }
 /** 시험 전용. */

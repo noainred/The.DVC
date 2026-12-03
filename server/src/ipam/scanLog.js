@@ -31,6 +31,7 @@ import { registerStateFile } from '../util/stateFiles.js';
 import { registerExitFlush } from '../util/exitFlush.js';
 import { numOrNull } from '../util/numOrNull.js';
 import { isMockMode } from '../mock/demo/flags.js';   // v3.75.0: 데모 시드는 mock 에서만
+import { isSeededDemoEdge } from '../mock/demo/edge.js';   // v3.76.0(재반증 N2)
 import { pushAll } from '../util/pushAll.js';
 
 export const SCAN_LOG_FILE_NAME = 'ipam-scan-log.json';
@@ -177,7 +178,7 @@ export function seedDemoScanLog(list = []) {
  */
 export function purgeDemoScanLog() {
   const b = load();
-  const keep = b.filter((e) => !/^mock-/i.test(String(e?.agent || '')));
+  const keep = b.filter((e) => !isSeededDemoEdge(e?.agent));   // 재반증 N2: 시드가 쓴 엣지 이름만
   const n = b.length - keep.length;
   if (!n) return 0;
   b.length = 0;

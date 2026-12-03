@@ -26,12 +26,13 @@ export const PURGE_INTERVAL_MS = 60_000;
 
 /** 정리 단계 목록 — [키, 이름, 정리 함수(→ 지운 수 · 또는 { removed, kept })]. 시험은 deps 로 바꾼다. */
 async function defaultSteps() {
-  const [scan, scanLog, changes, tokens, tokenJobs, runs, portalVms, gscan, periodic, flows, focus, docs] = await Promise.all([
+  const [scan, scanLog, changes, tokens, tokenJobs, runs, portalVms, gscan, periodic, flows, focus, docs, snapDb, gen, reg] = await Promise.all([
     import('../../ipam/scanStore.js'), import('../../ipam/scanLog.js'), import('../../ipam/changeLog.js'),
     import('../../central/agentTokens.js'), import('../../central/tokenApplyJob.js'),
     import('../../veeam/run/runs.js'), import('../../veeam/run/portalVms.js'),
     import('../../security/guestScanScheduler.js'), import('../../periodic/service.js'),
     import('../../sanswitch/flowJobs.js'), import('../../focusmon/service.js'), import('./docs.js'),
+    import('../../snaphist/db.js'), import('../generator.js'), import('../../vcenter/registry.js'),
   ]);
   return [
     ['ipScan', 'IP 스캔(결과 · 이력 · 대역 · 보고 · 실행)', () => scan.purgeDemoScan()],
@@ -46,6 +47,13 @@ async function defaultSteps() {
     ['sanFlows', 'SAN 플로우 기록', () => flows.purgeDemoFlows()],
     ['focusMon', '집중 모니터링 데모 수집', () => focus.purgeDemoRecord()],
     ['docs', '위키 · 게시판 · 이슈 샘플', () => docs.purgeDocsDemo()],
+    // 재반증 N8: 스냅샷 이력의 목 vCenter 기록(데모 백필 100일 · mock 동안의 매일 기록) — 목 사이트 id 중 **지금 등록부에 없는 것만**
+    //   (예제 파일을 그대로 써서 사이트 id 가 같은 실제 vCenter 의 기록은 지우지 않는다) · 등록부를 못 읽으면 건너뛴다.
+    ['snapHist', '스냅샷 이력(목 vCenter 기록)', async () => {
+      if (reg.registryLoadError()) return { skipped: 'vCenter 등록부를 읽지 못함' };
+      const live = new Set(reg.listRegistry().map((v) => String(v?.id || '')));
+      return snapDb.purgeVcentersSnapHist(gen.mockVcenterIdentities().map((s) => s.id).filter((id) => !live.has(id)));
+    }],
   ];
 }
 
@@ -54,11 +62,12 @@ function countOf(v) {
   if (Number.isFinite(v)) return { n: v };
   if (v == null) return { n: 0, note: '나중에(지금은 못 함)' };
   if (typeof v === 'object') {
-    if (v.error) return { n: 0, note: `오류: ${String(v.error).slice(0, 80)}` };
+    // 재반증 N4: 오류를 함께 돌려줘도 그때까지 지운 수는 센다(예: IP 스캔은 배정 파일을 못 써도 결과 · 이력은 지운다 — 예전엔 0 으로 쳐 '걷어 냄' 감사가 빠졌다)
     let n = 0;
     for (const [k, x] of Object.entries(v)) if (k !== 'kept' && Number.isFinite(x)) n += x;
     const kept = Array.isArray(v.kept) && v.kept.length ? `사람 손이 닿아 남김: ${v.kept.join(' · ')}` : (typeof v.skipped === 'string' ? `건너뜀: ${v.skipped}` : '');
-    return { n, ...(kept ? { note: kept } : {}) };
+    const note = [v.error ? `오류: ${String(v.error).slice(0, 80)}` : '', kept].filter(Boolean).join(' · ');
+    return { n, ...(note ? { note } : {}) };
   }
   return { n: 0 };
 }
@@ -83,7 +92,9 @@ export function purgeDemoSeedsIfLive({ mock = null, sourceUnread = dataSourceUnr
     if (isMock()) return null;   // 단계를 불러오는 동안 다시 mock 이 됐다
     _livePasses += 1;
     const by = {}; const notes = {}; let removed = 0;
+    let stopped = false;
     for (const [key, , fn] of list) {
+      if (isMock()) { stopped = true; break; }   // 재반증 N3: 정리 도중 다시 mock 이 되면 남은 단계는 하지 않는다(예전엔 끝까지 지웠다)
       let r;
       try { r = await fn(); } catch (e) { r = { error: e?.message || String(e) }; }
       const c = countOf(r);
@@ -103,7 +114,8 @@ export function purgeDemoSeedsIfLive({ mock = null, sourceUnread = dataSourceUnr
       console.warn(`[mock] 데모 시드 정리 — 지우지 않은 것: ${keptText}`);
       try { logAudit({ user: 'system', action: 'demo.purge', target: '', detail: `데모(시드) 정리 — 지우지 않은 것: ${keptText}` }); } catch { /* 위와 같다 */ }
     }
-    return { removed, by, notes };
+    if (stopped) _livePasses = 0;   // 다시 live 가 되면 처음부터 센다
+    return { removed, by, notes, ...(stopped ? { stopped: 'mock' } : {}) };
   })().finally(() => { _inflight = null; });
   return _inflight;
 }

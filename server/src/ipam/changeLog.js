@@ -17,6 +17,7 @@ import { registerExitFlush } from '../util/exitFlush.js';
 import { numOrNull } from '../util/numOrNull.js';
 import { fileMissing } from '../util/fileMissing.js';   // v3.75.0: 데모 시드 — 파일이 정말 없을 때만
 import { isMockMode } from '../mock/demo/flags.js';
+import { isSeededDemoEdge } from '../mock/demo/edge.js';   // v3.76.0(재반증 N2): 정리는 시드가 쓴 정확한 엣지 이름만
 
 export const CHANGE_TYPES = Object.freeze(['conflict', 'conflict-resolved', 'mac-change', 'new-ip', 'reserved-up', 'rename', 'baseline', 'dns-mismatch']);   // v3.2.0 dns-mismatch(기록만 — 알림 규칙 없음)
 /** 알림 결과: sent(보냄) · failed(보내지 못함) · off(규칙 꺼짐) · quiet(알리지 않을 에이전트) · excluded(그 IP 는 MAC 변경 알림 제외) ·
@@ -169,7 +170,7 @@ export function seedDemoChanges(list = []) {
 export function purgeDemoChanges() {
   const b = load();
   if (_readErr) return 0;
-  const keep = b.filter((e) => !/^mock-/i.test(String(e?.agent || '')));
+  const keep = b.filter((e) => !isSeededDemoEdge(e?.agent));   // 재반증 N2
   const n = b.length - keep.length;
   if (!n) return 0;
   b.length = 0;

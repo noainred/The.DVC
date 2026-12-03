@@ -20,6 +20,7 @@ import path from 'node:path';
 import { config } from '../config.js';
 import { openSqlite, withOpenCleanup, createLockRetry } from '../util/sqliteOpen.js';
 import { chunkedDelete } from '../util/chunkedPrune.js';
+import { fileMissing } from '../util/fileMissing.js';   // v3.76.0 데모 정리 — DB 파일이 없으면 만들지 않는다
 import { addMissingColumns } from '../vmtrack/db.js';
 import { envPositive } from '../util/envNumber.js';
 import { isBareKey } from './record.js';
@@ -109,6 +110,12 @@ function initSqlite() {
       pruneVcday: db.prepare('DELETE FROM snap_vcday WHERE rowid IN (SELECT rowid FROM snap_vcday WHERE ts < ? LIMIT ?)'),
       pruneDay: db.prepare('DELETE FROM snap_day WHERE rowid IN (SELECT rowid FROM snap_day WHERE ts < ? LIMIT ?)'),
       pruneItem: db.prepare('DELETE FROM snap_item WHERE rowid IN (SELECT rowid FROM snap_item WHERE gone_at IS NOT NULL AND gone_at < ? LIMIT ?)'),
+      // v3.76.0 데모 정리(vCenter 하나의 기록 — 청크)
+      purgeVcdayOf: db.prepare('DELETE FROM snap_vcday WHERE rowid IN (SELECT rowid FROM snap_vcday WHERE vcenter_id = ? LIMIT ?)'),
+      purgeDayOf: db.prepare('DELETE FROM snap_day WHERE rowid IN (SELECT rowid FROM snap_day WHERE vcenter_id = ? LIMIT ?)'),
+      purgeItemOf: db.prepare('DELETE FROM snap_item WHERE rowid IN (SELECT rowid FROM snap_item WHERE vcenter_id = ? LIMIT ?)'),
+      firstAnyDay: db.prepare('SELECT MIN(day) AS d FROM snap_vcday'),
+      metaDel: db.prepare('DELETE FROM snap_meta WHERE k = ?'),
     };
     return { db, st };
   });
@@ -233,6 +240,32 @@ export async function pruneSnapHist(days = retentionDays()) {
   const c = await chunkedDelete(x.st.pruneItem, [cut], opt);
   _gen += 1;
   return { ok: true, deleted: (a?.deleted || 0) + (b?.deleted || 0) + (c?.deleted || 0) };
+}
+
+/**
+ * v3.76.0(재반증 N8): 데모(목) vCenter 의 스냅샷 이력을 걷어 낸다 — 정리 단계(mock/demo/purge.js)가 live 에서 부른다. ids = 지울 vCenter id
+ *   (목 사이트 id 중 지금 등록부에 없는 것 — 부르는 쪽이 가른다). 데모 백필(mock/demo/snaphist.js — 100일)과 mock 동안의 매일 기록이 live 에서
+ *   기록 시작일('started')을 앞당기고 그 날들을 '기록 있음' 으로 보이게 했다. 세 표를 청크로 지우고(perf-db — 50ms 목표 · 청크 사이 양보) 시작일을 남은 기록의 첫 날로
+ *   고친다(남은 기록이 없으면 지운다 — 다음 기록이 다시 정한다). **DB 파일이 없으면 만들지 않는다**.
+ * @returns {Promise<{rows:number}|null>} 지운 행 수 · DB 를 못 열면 null
+ */
+export async function purgeVcentersSnapHist(ids = []) {
+  const list = [...new Set((ids || []).map((x) => String(x || '')).filter(Boolean))];
+  if (!list.length) return { rows: 0 };
+  if (!impl && fileMissing(DB_PATH)) return { rows: 0 };
+  const x = await getSnapHistDb();
+  if (!x) return null;
+  const opt = { targetMs: 50, maxRows: 0 };
+  let rows = 0;
+  for (const id of list) {
+    for (const stmt of [x.st.purgeDayOf, x.st.purgeItemOf, x.st.purgeVcdayOf]) rows += (await chunkedDelete(stmt, [id], opt))?.deleted || 0;
+  }
+  if (rows) {
+    const first = x.st.firstAnyDay.get()?.d || null;
+    if (first) x.st.metaSet.run('started', first); else x.st.metaDel.run('started');
+    _gen += 1;
+  }
+  return { rows };
 }
 
 export async function snapHistMeta() {

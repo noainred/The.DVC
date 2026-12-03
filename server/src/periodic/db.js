@@ -155,6 +155,7 @@ function stmts(db) {
     pruneDeliv: db.prepare('DELETE FROM pr_deliveries WHERE rowid IN (SELECT rowid FROM pr_deliveries WHERE kind = ? AND at < ? LIMIT ?)'),
     countRuns: db.prepare('SELECT COUNT(*) AS n FROM pr_runs'),
     idsBy: db.prepare('SELECT id FROM pr_runs WHERE by_user = ? LIMIT 500'),
+    idIfBy: db.prepare('SELECT id FROM pr_runs WHERE id = ? AND by_user = ?'),
     delRun: db.prepare('DELETE FROM pr_runs WHERE id = ?'),
     delDelivOfRun: db.prepare('DELETE FROM pr_deliveries WHERE run_id = ?'),
   };
@@ -301,6 +302,25 @@ export async function deleteRunsBy(by) {
     return null;
   }
   return ids.length;
+}
+
+/** v3.76.0(재반증 N7): 회차 하나를 그 회차의 만든 사람이 by 일 때만 지운다(전달 기록 포함 · 한 트랜잭션). 지웠으면 true · 아니면 false · DB 를 못 열면 null. */
+export async function deleteRunIfBy(id, by) {
+  if (!_db && fileMissing(FILE())) return false;
+  const db = await getPeriodicDb();
+  if (!db) return null;
+  const st = stmts(db);
+  if (!st.idIfBy.get(String(id), String(by))) return false;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    st.delDelivOfRun.run(String(id)); st.delRun.run(String(id));
+    db.exec('COMMIT');
+  } catch (e) {
+    try { db.exec('ROLLBACK'); } catch { /* 이미 끝남 */ }
+    console.warn(`[periodic-db] 회차를 지우지 못했습니다: ${String(e?.message || e).slice(0, 160)}`);
+    return null;
+  }
+  return true;
 }
 
 /** 화면 '지금 상태' — 파일 크기 · 회차 수. */

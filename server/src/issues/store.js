@@ -504,7 +504,7 @@ export function purgeIssuesIfAll(pred) {
   if (!c.issues.length) return { removed: 0 };
   if (!c.issues.every((x) => { try { return pred(x) === true; } catch { return false; } })) return { kept: 'mixed' };
   const n = c.issues.length;
-  commit([], { nextSeq: 1 });
+  commit([]);   // v3.76.0(재반증 N1): 번호(nextSeq)는 되감지 않는다 — 되감으면 남은 샘플 위키 문서 · 게시글의 'ISS-1' 링크가 새 사람 이슈를 가리켰다(재현)
   c.sizes = new Map(); c.bytes = 0;
   return { removed: n };
 }

@@ -147,7 +147,7 @@ export function purgeWikiIfAll(pagePred, spacePred) {
   const spaces = Object.entries(c.spaces || {});
   if (!n && !spaces.length) return { removed: 0 };
   if (![...c.pages, ...c.trash].every((p) => ok(() => pagePred(p))) || !spaces.every(([id, sp]) => ok(() => spacePred(id, sp)))) return { kept: 'mixed' };
-  c.pages = []; c.trash = []; c.spaces = {}; c.nextNum = 1; c.sizes = new Map();
+  c.pages = []; c.trash = []; c.spaces = {}; c.sizes = new Map();   // 재반증 N1: 문서 번호(nextNum)는 되감지 않는다(옛 번호 링크가 새 문서를 가리키지 않게)
   commit({ spacesChanged: true });
   return { removed: n };
 }

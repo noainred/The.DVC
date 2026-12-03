@@ -27,6 +27,7 @@ import { capStr } from '../util/capStr.js';
 import { makeLoadError, summarizeRegistryError } from '../util/registryCore.js'; // v2.771(점검 R6-F4-2): '읽지 못함' 표지
 import { makeJsonFileReader, READ_RETRY_MS } from '../util/jsonFileLoad.js'; // 87회차 ⓐ: 읽기 오류 ≠ 손상(공용 읽기 판정)
 import { isMockMode } from '../mock/demo/flags.js';
+import { isSeededDemoEdge } from '../mock/demo/edge.js';   // v3.76.0(재반증 N2): 정리는 시드가 쓴 정확한 엣지 이름만
 
 const FILE = path.join(config.configDir, 'central-agent-tokens.json');
 const sha256 = (s) => crypto.createHash('sha256').update(String(s), 'utf8').digest();
@@ -235,7 +236,7 @@ export function touchDemoAgentTokens(now = Date.now()) {
 export function purgeDemoAgentTokens() {
   const list = load();
   if (loadErr.get() || readPending) return 0;
-  const keep = list.filter((e) => !(e?.demo === true && /^mock-/i.test(String(e?.agent || ''))));
+  const keep = list.filter((e) => !(e?.demo === true && isSeededDemoEdge(e?.agent)));   // 재반증 N2: 시드가 쓴 엣지 이름만
   const n = list.length - keep.length;
   if (!n) return 0;
   cache = keep;

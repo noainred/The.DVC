@@ -153,7 +153,10 @@ export async function generateRun({ kind, slot = null, manual = false, preview =
   if (!manual && !preview) {
     const exists = await db.hasRun(id);
     if (exists == null) return { ok: false, code: 'db-unavailable', reason: `보관 DB 를 열지 못했습니다: ${db.periodicDbError() || '사유 미상'}` };
-    if (exists) return { ok: false, code: 'exists', reason: `이미 만든 회차입니다(${id}).` };
+    // v3.76.0(재반증 N7): 같은 기간의 회차가 **데모 백필 회차**(demo-seed)이고 지금 mock 이 아니면 지우고 만든다 — live 로 바뀐 뒤 정리 단계가 돌기 전
+    //   (백필 조립 중이면 정리가 최대 60초 미뤄진다) 예약 틱이 그 기간을 'exists' 로 건너뛰면 실제 회차를 영영 만들지 않는다.
+    const replaced = exists && !isMockMode() ? await db.deleteRunIfBy(id, DEMO_RUN_BY) : false;
+    if (exists && !replaced) return { ok: false, code: 'exists', reason: `이미 만든 회차입니다(${id}).` };
   }
   _busy = { kind, id, startedAt: Date.now(), done: 0, total: 0 };
   try {

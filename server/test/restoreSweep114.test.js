@@ -139,7 +139,7 @@ const ASIS = {
     'ssh-access-installed.json'],
   '함께 복원되는 설정과 한 벌인 상태 — 백업 판본끼리가 맞다(지금 것을 두면 짝이 깨진다)': [
     'svcmon-trial.json', 'svcmon-settings-sync.json', 'ipam-vcrange-migration.json', 'bm-onboard-applied.json', 'central-svcmon-assign.json',
-    // v3.76.0 데모 샘플 기록 — 넣은 이슈 · 문서 · 글의 id(issues · wiki · board.json 과 한 벌 · 알림 억제는 담당이 demo- 일 때만이라 어긋나도 사람 이슈를 가리지 않는다)
+    // v3.76.0 데모 샘플 기록 — 넣은 이슈 · 문서 · 글의 id(issues · wiki · board.json 과 한 벌 · 알림 억제는 id 일치(이벤트는 키 + 보고자 demo-)이고 담당이 비었거나 demo- 일 때만이라 어긋나도 사람 이슈를 가리지 않는다)
     //   · Ping 데모를 넣었다는 표지(ping-targets.json 과 한 벌)
     'demo-docs-seed.json', 'demo-ping-seed.json'],
   '설정 + 실행 필드가 섞였지만 그대로 — 실행 필드가 다음 실행을 정하지 않는다(대기는 Director 가 모르면 내려가고 · 마무리는 꺼진 VM 에만 · 플로우 기록은 장비와 어긋나면 드러난다)': [
