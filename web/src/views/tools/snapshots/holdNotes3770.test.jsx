@@ -5,7 +5,7 @@
 //   흉내 규칙: 클릭은 누른 뒤 곧바로 다시 그린다 · 응답 뒤 그리기는 다음 클릭 · 화면 읽기 때 · 잠긴(disabled) 단추는 누를 수 없다(실제 브라우저처럼 — 반증 r3770d T2).
 //   효과(useEffect)는 보류 목록을 받는 것만 deps 가 바뀔 때 돌린다 — 409 뒤 ‘다시 받기’ 를 세려고(반증 r3770d T1: 이 줄을 지워도 시험이 다 통과했다).
 //   HoldList 가 그려지지 않은 판에서는 그 칸을 버린다(React 의 언마운트 — 탭을 옮기면 연장 창이 사라진다).
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const H = vi.hoisted(() => ({ slots: [], i: 0, effects: [], fetched: [], holdsBody: null, dataBody: null }));
 vi.mock('react', async (orig) => {
@@ -919,8 +919,11 @@ describe('재반증 r3770l — 다시 받은 표지(못 읽음 · 쓰기 범위 
   const daysSel = (tree) => find(find(tree, (n) => n.type === HoldForm), (n) => n.props?.sort === false && typeof n.props.onChange === 'function');
   const formOf = () => find(screen(), (n) => n.type === HoldForm);
   const WHY503 = '보류 목록 파일을 읽지 못해 저장하지 않습니다 — 파일을 확인한 뒤 다시 시도하세요.';
-  const UNREAD = '보류 목록 파일을 읽지 못해 지금은 보류를 바꿀 수 없습니다(서버가 다시 읽으면 풀립니다)';
-  const SCOPE = '쓰기 범위 밖이라 이 보류를 바꿀 수 없습니다';
+  const UNREAD = '보류 목록 파일을 읽지 못해 지금은 보류를 바꿀 수 없습니다 — 서버가 다시 읽으면 저절로 풀립니다';
+  const SCOPE = '쓰기 범위 밖이라 이 VM 의 보류를 바꿀 수 없습니다';
+  // 못 읽음이면 화면이 HOLD_RECHECK_MS 뒤 보류 목록을 다시 확인한다(r3770m M1) — 시험이 끝난 뒤 남은 시계가 돌지 않게 가짜 시계(실제 시간만큼은 흐른다)
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true }); });
+  afterEach(() => { vi.useRealTimers(); });
   it('L1 연장 창 503 → 다시 받은 목록이 못 읽음이면 창은 열린 채(적던 사유) ‘보류’ 를 잠그고 이유를 보인다 — 같은 거절 · 다시 받기를 되풀이하지 않는다', async () => {
     reset(); click(tabBtn('보류 ')); click(btn(screen(), '연장…'));
     H.holdsBody = { ...HOLDS_BODY, unreadable: true };
@@ -993,7 +996,7 @@ describe('재반증 r3770l — 다시 받은 표지(못 읽음 · 쓰기 범위 
     const f = formOf();
     expect(f?.props.form).toMatchObject({ key: KA, busy: false, reason: '적던 사유' });
     expect(btn(f, '보류').props.disabled).toBe(true);
-    expect(textOf(f)).toContain('지금 받은 목록으로는 이 보류를 바꿀 수 없습니다');
+    expect(textOf(f)).toContain('지금 받은 목록으로는 이 VM 의 보류를 바꿀 수 없습니다');
   });
   it('L3 연장 창에서 0일(보류 풀기)을 고르면 제목도 ‘보류 풀기’', async () => {
     reset(); click(tabBtn('보류 ')); click(btn(screen(), '연장…'));
@@ -1007,7 +1010,122 @@ describe('재반증 r3770l — 다시 받은 표지(못 읽음 · 쓰기 범위 
     expect(T.holdBlockText()).toBe('');
     expect(T.holdBlockText({ unreadable: true, outOfScope: true, off: true })).toBe(UNREAD);
     expect(T.holdBlockText({ outOfScope: true, off: true })).toBe(SCOPE);
-    expect(T.holdBlockText({ off: true })).toBe('지금 받은 목록으로는 이 보류를 바꿀 수 없습니다');
+    expect(T.holdBlockText({ off: true })).toBe('지금 받은 목록으로는 이 VM 의 보류를 바꿀 수 없습니다');
+  });
+});
+
+describe('재반증 r3770m — 못 읽음은 보류 목록만 다시 확인해 저절로 풀린다 · 보류 탭은 줄 · 창 · 확인 줄이 판정 하나(holdRowBlock)', () => {
+  const HTTP = (status, body, m = `/tools/snapshots/holds -> ${status}`) => Object.assign(new Error(m), { status, body });
+  const formOf = () => find(screen(), (n) => n.type === HoldForm);
+  const askOf = () => find(screen(), (n) => n.props?.role === 'alertdialog');
+  const UNREAD = '보류 목록 파일을 읽지 못해 지금은 보류를 바꿀 수 없습니다 — 서버가 다시 읽으면 저절로 풀립니다';
+  const SCOPE = '쓰기 범위 밖이라 이 VM 의 보류를 바꿀 수 없습니다';
+  const snapFetches = () => H.fetched.filter((u) => u === '/tools/snapshots').length;
+  const mount = async (holdsBody, dataBody = null) => { reset(); H.holdsBody = holdsBody; H.dataBody = dataBody; H.slots = []; H.effects = []; screen(); await settle(); screen(); };
+  const TWO = { ...HOLDS_BODY, holds: holdRows(INV, [...HOLDS, { vcenterId: 'va', vmId: 'va:b', vmName: 'beta', until: NOW + 20 * DAY, reason: '검증', by: 'kim.ops', at: NOW - 2 * DAY }], { now: NOW, registered: new Set(['va']), admin: true }), total: 2 };
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true }); });
+  afterEach(() => { vi.useRealTimers(); });
+  it('M1 못 읽는 동안 보류 목록만 HOLD_RECHECK_MS 마다 다시 확인 — 읽히면 잠금이 저절로 풀리고 더 받지 않는다 · 스냅샷 목록은 다시 받지 않는다', async () => {
+    await mount({ ...HOLDS_BODY, unreadable: true });
+    click(vmBtn('alpha'));
+    expect(vmHoldBtn().props.disabled).toBe(true);
+    const n0 = holdsFetches(); const s0 = snapFetches();
+    await vi.advanceTimersByTimeAsync(T.HOLD_RECHECK_MS - 200); screen(); await settle();
+    expect(holdsFetches()).toBe(n0);                                     // 간격 전에는 받지 않는다
+    await vi.advanceTimersByTimeAsync(200); screen(); await settle(); screen();
+    expect(holdsFetches()).toBe(n0 + 1);                                 // 아직 못 읽음 — 한 번 더 확인
+    expect(vmHoldBtn().props.disabled).toBe(true);
+    H.holdsBody = HOLDS_BODY;                                            // 서버가 다시 읽었다
+    await vi.advanceTimersByTimeAsync(T.HOLD_RECHECK_MS); screen(); await settle(); screen();
+    expect(holdsFetches()).toBe(n0 + 2);
+    expect(vmHoldBtn().props.disabled).toBeFalsy();                      // 누르지 않아도 풀린다
+    expect(textOf(screen())).not.toContain(UNREAD);
+    await vi.advanceTimersByTimeAsync(T.HOLD_RECHECK_MS * 3); screen(); await settle();
+    expect(holdsFetches()).toBe(n0 + 2);                                 // 읽히면 멈춘다
+    expect(snapFetches()).toBe(s0);                                      // 무거운 스냅샷 목록은 다시 받지 않는다
+  });
+  it('M1 다시 확인이 실패하면(목록을 못 받음) 멈춘다 — 잠금도 풀린다(모름 — 서버가 503 으로 막는다)', async () => {
+    await mount({ ...HOLDS_BODY, unreadable: true });
+    const n0 = holdsFetches();
+    H.holdsBody = () => Promise.reject(new Error('Failed to fetch'));
+    await vi.advanceTimersByTimeAsync(T.HOLD_RECHECK_MS); screen(); await settle(); screen();
+    expect(holdsFetches()).toBe(n0 + 1);
+    await vi.advanceTimersByTimeAsync(T.HOLD_RECHECK_MS * 3); screen(); await settle();
+    expect(holdsFetches()).toBe(n0 + 1);
+    click(vmBtn('alpha'));
+    expect(vmHoldBtn().props.disabled).toBeFalsy();
+  });
+  it('M1 글은 사실대로 — 보류 탭 표지 · VM 줄 글이 ‘저절로 풀립니다’', async () => {
+    await mount({ ...HOLDS_BODY, unreadable: true });
+    click(vmBtn('alpha'));
+    expect(textOf(screen())).toContain(UNREAD);
+    click(tabBtn('보류 '));
+    expect(textOf(screen())).toContain('그동안 풀기 · 연장은 잠급니다 — 서버가 다시 읽으면 저절로 풀립니다.');
+    expect(textOf(screen())).not.toContain('다시 읽음)');
+  });
+  it('M2 보류 탭 연장 창 — 다시 받은 줄이 연장하지 않는 상태(스냅샷 없음 · VM 없음)면 줄의 ‘연장…’ 과 함께 창도 잠근다(풀기는 남는다)', async () => {
+    for (const [state, txt] of [['none', '스냅샷 없음'], ['gone', 'VM 없음']]) {
+      reset(); click(tabBtn('보류 ')); click(btn(screen(), '연장…'));
+      H.holdsBody = { ...HOLDS_BODY, holds: HOLDS_BODY.holds.map((h) => ({ ...h, state })) };
+      const res = await saveVisible('보류', '연장 사유');
+      res.j(HTTP(403, { ok: false, reason: '권한이 없습니다' })); await settle(); screen(); await settle();
+      const t = screen();
+      expect(btn(t, '연장…'), state).toBeNull();
+      expect(findAll(t, (n) => n.type === 'button' && textOf(n) === '풀기').length).toBeGreaterThan(0);
+      const f = formOf();
+      expect(f.props.form).toMatchObject({ key: KC, busy: false, reason: '연장 사유' });
+      expect(btn(f, '보류').props.disabled).toBe(true);
+      expect(textOf(f)).toContain(`지금 받은 목록에서 이 보류는 ‘${txt}’ 이라 연장하지 않습니다(풀기는 됩니다)`);
+    }
+  });
+  it('M3 풀기 확인 줄 — 열어 둔 사이 ‘다시 받기’ 로 받은 목록이 못 읽음 · 쓰기 범위 밖이면 ‘풀기’ 를 잠그고 이유를 보인다(보내지 않는다)', async () => {
+    for (const [body, why] of [[{ ...HOLDS_BODY, unreadable: true }, UNREAD], [{ ...HOLDS_BODY, holds: HOLDS_BODY.holds.map((h) => ({ ...h, writable: false })) }, SCOPE]]) {
+      await mount(HOLDS_BODY, DATA);
+      click(tabBtn('보류 ')); click(btn(screen(), '풀기'));
+      expect(btn(askOf(), '풀기').props.disabled, why).toBeFalsy();
+      H.holdsBody = body;
+      click(btn(screen(), '다시 받기')); await settle(); screen();
+      const b = btn(askOf(), '풀기');
+      expect(b.props.disabled, why).toBe(true);
+      expect(b.props.title).toBe(why);
+      expect(textOf(askOf())).toContain(why);
+      post.mockReset(); b.props.onClick(); await settle();
+      expect(post).not.toHaveBeenCalled();
+      H.holdsBody = HOLDS_BODY;                                          // 다시 읽히면 풀린다
+      click(btn(screen(), '다시 받기')); await settle(); screen();
+      expect(btn(askOf(), '풀기').props.disabled).toBeFalsy();
+    }
+  });
+  it('M3 고른 것 풀기 확인 줄 — 고른 것 중 하나가 쓰기 범위 밖이 되면 그 VM 이름과 이유', async () => {
+    await mount(TWO, DATA);
+    click(tabBtn('보류 '));
+    click(find(screen(), (n) => n.type === 'button' && n.props['aria-label'] === '보이는 보류 모두 고르기'));
+    click(btn(screen(), '고른 것 풀기'));
+    H.holdsBody = { ...TWO, holds: TWO.holds.map((h) => (h.vmName === 'beta' ? { ...h, writable: false } : h)) };
+    click(btn(screen(), '다시 받기')); await settle(); screen();
+    expect(btn(askOf(), '풀기').props.disabled).toBe(true);
+    expect(textOf(askOf())).toContain(`고른 보류 중 ‘beta’ — ${SCOPE}`);
+  });
+  it('관찰: VM 줄 창이 잠기면 같은 이유 글을 줄에서는 빼고 창에만(위아래 두 번 쓰지 않는다)', async () => {
+    reset(); click(vmBtn('alpha')); click(vmHoldBtn());
+    H.holdsBody = { ...HOLDS_BODY, unreadable: true };
+    const res = await saveVisible('보류', '적던 사유');
+    res.j(HTTP(503, { ok: false, code: 'holdsUnreadable', reason: '보류 목록 파일을 읽지 못해 저장하지 않습니다.' })); await settle(); screen(); await settle();
+    expect(count(textOf(screen()), UNREAD)).toBe(1);
+    click(btn(formOf(), '닫기'));
+    expect(count(textOf(screen()), UNREAD)).toBe(1);                       // 창을 닫으면 줄이 말한다
+  });
+  it('holdRowBlock — 못 읽음 > 쓰기 범위 밖 > 관리자 아님 · 연장은 스냅샷이 있는 보류만', () => {
+    const h = { state: 'has', writable: true, vmName: 'g' };
+    expect(T.holdRowBlock(h, { admin: true })).toEqual({ release: '', extend: '' });
+    expect(T.holdRowBlock(h, { admin: true, unreadable: true })).toEqual({ release: UNREAD, extend: UNREAD });
+    expect(T.holdRowBlock({ ...h, writable: false }, { admin: true, unreadable: true }).release).toBe(UNREAD);
+    expect(T.holdRowBlock({ ...h, writable: false }, { admin: true })).toEqual({ release: SCOPE, extend: SCOPE });
+    expect(T.holdRowBlock(h, { admin: false }).release).toBe('지금 받은 목록으로는 이 VM 의 보류를 바꿀 수 없습니다');
+    expect(T.holdRowBlock(null, { admin: true }).release).toBe('지금 받은 목록으로는 이 VM 의 보류를 바꿀 수 없습니다');
+    expect(T.holdRowBlock({ ...h, state: 'unknown', why: 'x' }, { admin: true })).toEqual({ release: '', extend: '지금 받은 목록에서 이 보류는 ‘확인 못 함’ 이라 연장하지 않습니다(풀기는 됩니다)' });
+    expect(T.holdRowBlock({ ...h, writable: undefined }, { admin: true }).release).toBe('');   // 표지 없음은 막지 않는다(서버가 판정)
+    expect(T.HOLD_RECHECK_MS).toBe(30_000);
   });
 });
 

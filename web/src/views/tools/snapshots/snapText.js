@@ -623,17 +623,40 @@ export function holdRefreshAfter(e) {
   return e?.holdOutcome === 'refused' && (e.status === 403 || e.status === 503);
 }
 /**
+ * 보류 파일을 못 읽는 동안 보류 목록만 다시 확인하는 간격(재반증 r3770m M1) — 서버는 못 읽은 파일을 주기적으로 다시 읽는데(jsonFileRead READ_RETRY_MS)
+ *   화면은 들어올 때 · ‘다시 받기’ · 보류를 바꾼 뒤에만 목록을 받아, 잠긴 단추가 스스로 풀리지 않았다. 가벼운 조회(보류 목록)만 · 못 읽음인 동안만 다시 받는다.
+ */
+export const HOLD_RECHECK_MS = 30_000;
+const HOLD_BLOCK = Object.freeze({
+  unreadable: '보류 목록 파일을 읽지 못해 지금은 보류를 바꿀 수 없습니다 — 서버가 다시 읽으면 저절로 풀립니다',
+  scope: '쓰기 범위 밖이라 이 VM 의 보류를 바꿀 수 없습니다',
+  off: '지금 받은 목록으로는 이 VM 의 보류를 바꿀 수 없습니다',
+});
+/**
  * 지금 받은 목록으로는 이 보류를 바꿀 수 없는 이유('' = 바꿀 수 있음) — 재반증 r3770l L1 · L1c.
- *   보류 파일을 못 읽음(holds.unreadable — 서버가 503 으로 거절) · 쓰기 범위 밖(서버 writable:false — 403) · 이제 바꿀 수 없는 줄(관리자 아님 · 템플릿 · 예외 목록 · 보류가 아닌 줄).
+ *   보류 파일을 못 읽음(holds.unreadable — 서버가 503 으로 거절) · 쓰기 범위 밖(서버 writable:false — 403) · 이제 바꿀 수 없는 줄(관리자 아님 · 템플릿 · 예외 목록).
  *   진행 중 잠금(holdBusyText — 끝나면 풀린다)과 다르다: 다시 받은 목록이 바뀌어야 풀린다. 열린 창은 닫지 않고(적던 사유를 지킨다) 이 글로 잠근다.
- *   VM 줄(‘지금 있는 것’) · 보류 탭 연장 창 · 줄 단추가 모두 이것 하나로 판정한다(판정 코어는 하나).
+ *   VM 줄(‘지금 있는 것’)은 holdAction 과 이것으로 줄 단추 · 창을 함께 판정하고, 보류 탭은 holdRowBlock(이것을 쓴다)으로 줄 · 고르기 · 연장 창 · 풀기 확인 줄을 함께 판정한다.
  * @param {{ unreadable?: boolean, outOfScope?: boolean, off?: boolean }} s
  */
 export function holdBlockText({ unreadable = false, outOfScope = false, off = false } = {}) {
-  if (unreadable) return '보류 목록 파일을 읽지 못해 지금은 보류를 바꿀 수 없습니다(서버가 다시 읽으면 풀립니다)';
-  if (outOfScope) return '쓰기 범위 밖이라 이 보류를 바꿀 수 없습니다';
-  if (off) return '지금 받은 목록으로는 이 보류를 바꿀 수 없습니다';
+  if (unreadable) return HOLD_BLOCK.unreadable;
+  if (outOfScope) return HOLD_BLOCK.scope;
+  if (off) return HOLD_BLOCK.off;
   return '';
+}
+/**
+ * 보류 탭 줄 하나로 지금 할 수 있는 것 — 줄 단추(연장… · 풀기) · 고르기 · 연장 창 · 풀기 확인 줄이 **모두 이것 하나로** 판정한다(재반증 r3770m M2 · M3:
+ *   줄은 canWrite · rowWrite · state 로, 창 · 확인 줄은 따로 봐서 다시 받은 줄이 바뀌면 창 · 확인 줄이 줄이 주지 않는 요청을 보냈다 — 스냅샷이 없는 보류의 연장 · 못 읽음 중 풀기).
+ *   연장은 스냅샷이 있는 보류만(줄이 예전부터 그랬다 — 스냅샷 없음 · VM 없음 · 확인 못 함은 풀기만).
+ * @param {object} h  보류 목록 줄(서버 holdRows — state · writable)
+ * @param {{ admin?: boolean, unreadable?: boolean }} o
+ * @returns {{ release: string, extend: string }} 막는 이유('' = 할 수 있음)
+ */
+export function holdRowBlock(h, { admin = false, unreadable = false } = {}) {
+  const base = holdBlockText({ unreadable, outOfScope: h?.writable === false, off: !admin || !h });
+  if (base) return { release: base, extend: base };
+  return { release: '', extend: h.state === 'has' ? '' : `지금 받은 목록에서 이 보류는 ‘${holdStateText(h)}’ 이라 연장하지 않습니다(풀기는 됩니다)` };
 }
 /**
  * 실패 결과 하나 — 글 · 확인 필요(unknown) · 다시 받기(stale) · 풀기였는가. VM 줄 창 · 보류 탭 연장 · 고른 것 풀기가 모두 이것으로 결과 표에 싣는다(판정 하나).

@@ -12,7 +12,7 @@ import { sendJsonStatus } from '../../../api.js';
 import { STable } from '../../../components/STable.jsx';
 import { useNarrowScreen } from '../../../components/useNarrowScreen.js';
 import { numOrNull } from '../../../numOrNull.js';
-import { HOLD_VIEWS, HOLD_STATE_CLS, holdMatch, holdSummary, holdStateText, holdLeftDays, holdSort, holdKeyOf, holdPlaceText, dateText, sameHoldForm, holdNoteLines, holdBusyText, HOLD_RESYNC_TEXT, holdResyncWaits, holdWrite, holdFailNote, holdBlockText } from './snapText.js';
+import { HOLD_VIEWS, HOLD_STATE_CLS, holdMatch, holdSummary, holdStateText, holdLeftDays, holdSort, holdKeyOf, holdPlaceText, dateText, sameHoldForm, holdNoteLines, holdBusyText, HOLD_RESYNC_TEXT, holdResyncWaits, holdWrite, holdFailNote, holdRowBlock } from './snapText.js';
 
 /**
  * 연장 창의 기본 기간(반증 r3350 D2): 창은 ‘오늘부터 N일’ 로 다시 건다 — 고정 30일이면 80일 남은 보류의 ‘연장’ 이 기간을 줄였다.
@@ -82,8 +82,10 @@ export default function HoldList({ rows, isAdmin, unreadable = false, daysMax = 
   const shown = useMemo(() => holdSort(rows).filter((h) => holdMatch(h, view, now))
     .filter((h) => !ql || [h.vmName, h.heldName, h.corpName, h.vcName, h.reason, h.cluster].some((s) => s && String(s).toLowerCase().includes(ql))), [rows, view, ql, now]);
   const canWrite = isAdmin && !unreadable;
-  // 반증 r3350: 쓰기 범위 밖 보류(서버 holdRows writable:false)는 풀기 · 고르기를 잠근다 — 섞어 고르면 서버가 전부 거절(403)한다.
-  const rowWrite = (h) => canWrite && h.writable !== false;
+  // 줄 하나로 지금 할 수 있는 것 — 줄 단추 · 고르기 · 연장 창 · 풀기 확인 줄이 모두 이것 하나로(snapText.holdRowBlock — 재반증 r3770m M2 · M3: 따로 보면 다시 받은 줄과 어긋났다).
+  //   반증 r3350: 쓰기 범위 밖 보류(서버 holdRows writable:false)는 풀기 · 고르기를 잠근다 — 섞어 고르면 서버가 전부 거절(403)한다.
+  const blk = (h) => holdRowBlock(h, { admin: isAdmin, unreadable });
+  const rowWrite = (h) => canWrite && !blk(h).release;
   const selKeys = (rows || []).filter((h) => rowWrite(h) && sel[holdKeyOf(h)]);
   const pickable = shown.filter(rowWrite);
   const allOn = pickable.length > 0 && pickable.every((h) => sel[holdKeyOf(h)]);
@@ -104,10 +106,20 @@ export default function HoldList({ rows, isAdmin, unreadable = false, daysMax = 
   const stale = (h) => holdResyncWaits(resync, holdKeyOf(h), 'holds');
   const anyStale = (rows || []).some(stale);   // r3770h H6: 목록에 있는 줄이 잠길 때만(새 보류의 409 등 목록에 없는 키는 잠글 줄이 없다)
   const staleTitle = `${HOLD_RESYNC_TEXT} — 받은 뒤 다시 눌러 주세요.`;
+  // r3770m M3: 풀기 확인 줄도 같은 판정 — 열어 둔 사이 다시 받은 줄(‘다시 받기’ · 못 읽음 다시 확인)이 못 읽음 · 쓰기 범위 밖이면 잠그고 이유를 보인다.
+  //   목록에서 사라진 줄은 열 때 본 줄로 판정한다(판이 바뀐 것은 서버가 409 로 막는다).
+  const askBlock = (() => {
+    if (!ask) return '';
+    for (const k of ask.keys) {
+      const why = blk((rows || []).find((h) => holdKeyOf(h) === holdKeyOf(k)) || k).release;
+      if (why) return ask.keys.length > 1 ? `고른 보류 중 ‘${k.vmName}’ — ${why}` : why;
+    }
+    return '';
+  })();
   // 풀기 — 결과는 늘 화면의 결과 표 ‘*’ 로(탭을 옮겨도 남는다), 확인 줄은 어느 결과든 닫는다(다시 풀려면 다시 누른다).
   //   v3.77.0(결정 1): 판이 바뀐 보류가 있으면(409 hold-changed) 고른 것도 비우고 목록을 다시 받는다 — 옛 목록 그대로 다시 누르지 않게. 그 밖의 거절은 고른 것을 남긴다(다시 시도).
   const doRelease = () => {
-    if (!ask || locked) return;
+    if (!ask || locked || askBlock) return;
     const keys = ask.keys;
     onRun('*', () => releaseHoldKeys(keys), keys.length === 1 ? { name: keys[0].vmName, where: keys[0].vcName, keys: keys.map(holdKeyOf) } : { name: `고른 보류 ${keys.length}건`, keys: keys.map(holdKeyOf) })
       .then((m) => { for (const h of keys) onNote(holdKeyOf(h), null); setAsk(null); setSel({}); onChanged?.(m); })
@@ -125,7 +137,7 @@ export default function HoldList({ rows, isAdmin, unreadable = false, daysMax = 
   const releaseLabel = (h) => (h.state === 'gone' ? `‘${h.vmName}’ 은 VM 이 없어 보류만 지웁니다.` : `‘${h.vmName}’ 의 보류를 풉니다 — 다음 판정부터 사내 기준으로 다시 봅니다.`);
   const actions = (h) => canWrite && (!rowWrite(h) ? <span className="snp-note">쓰기 범위 밖</span> :
     <span className="snp-hact">
-      {h.state === 'has' && ExtendForm && (
+      {!blk(h).extend && ExtendForm && (
         <button type="button" className="snp-btn sm" disabled={locked || stale(h)} title={stale(h) ? staleTitle : lockTitle} onClick={() => { if (locked || stale(h)) return; setAsk(null); onNote(holdKeyOf(h), null); setExt(ext?.key === holdKeyOf(h) ? null : { key: holdKeyOf(h), vcenterId: h.vcenterId, vmId: h.vmId, days: extendDays(h, now), reason: h.reason || '', expect: { held: true, at: numOrNull(h.at) } }); }}>연장…</button>
       )}
       <button type="button" className="snp-btn sm" disabled={locked || stale(h)} title={stale(h) ? staleTitle : lockTitle} onClick={() => askRelease([h], releaseLabel(h))}>풀기</button>
@@ -143,7 +155,7 @@ export default function HoldList({ rows, isAdmin, unreadable = false, daysMax = 
           그 확인 줄 · 연장 창이 지금 보이며 진행 중이면 그 자리가 ‘푸는 중…’ · ‘저장 중…’ 을 말하므로 겹쳐 쓰지 않는다 */}
       {locked && !(relBusy && ask) && !(ext?.busy && ext.key === busy.key) && <div className="snp-note" role="status">{holdBusyText(busy)} — 끝날 때까지 연장 · 풀기를 잠급니다.</div>}
       {anyStale && <div className="snp-note" role="status">{HOLD_RESYNC_TEXT} — 받을 때까지 그 보류의 연장 · 풀기를 잠급니다.</div>}
-      {unreadable && <div className="snp-note warn">보류 목록 파일을 읽지 못했습니다 — 마지막으로 읽은 목록을 보여 줍니다(원본은 그대로 · 다시 읽음). 그동안 풀기 · 연장은 잠급니다.</div>}
+      {unreadable && <div className="snp-note warn">보류 목록 파일을 읽지 못했습니다 — 마지막으로 읽은 목록을 보여 줍니다(원본은 그대로). 그동안 풀기 · 연장은 잠급니다 — 서버가 다시 읽으면 저절로 풀립니다.</div>}
       <div className="snp-hkpis" aria-label="보류 요약">
         <div className="snp-kp"><span className="l">보류 중</span><span className="v">{sum.n.toLocaleString('en-US')}</span>
           <span className="s">법인 {sum.corps}곳{max ? ` · 상한 ${max.toLocaleString('en-US')}건${total != null ? `(전체 ${total.toLocaleString('en-US')}건)` : ''}` : ''}</span></div>
@@ -177,8 +189,9 @@ export default function HoldList({ rows, isAdmin, unreadable = false, daysMax = 
       {ask && (
         <div className="snp-hask" role="alertdialog" aria-label="보류 풀기 확인">
           <span>{ask.label}</span>
-          <button type="button" className="snp-btn sm" onClick={doRelease} disabled={locked} title={relBusy ? undefined : lockTitle}>{relBusy ? '푸는 중…' : '풀기'}</button>
+          <button type="button" className="snp-btn sm" onClick={doRelease} disabled={locked || !!askBlock} title={relBusy ? undefined : askBlock || lockTitle}>{relBusy ? '푸는 중…' : '풀기'}</button>
           <button type="button" className="snp-btn sm" onClick={() => setAsk(null)} disabled={relBusy}>닫기</button>
+          {askBlock && !relBusy && <span className="snp-note warn" role="status">{askBlock}</span>}
         </div>
       )}
       {/* 연장 창은 표 밖(위)에 — 표 줄 사이에 끼우면 제목 정렬(STable — tbody 의 줄을 다시 배열)이 짝을 잃는다 */}
@@ -186,9 +199,9 @@ export default function HoldList({ rows, isAdmin, unreadable = false, daysMax = 
         <div className="snp-hext" aria-label={`${extRow.vmName} 보류 연장`}>
           {/* r3770l L3: 0일(보류 풀기)을 고르면 제목도 풀기로 */}
           <span><b>{extRow.vmName}</b> {Number(ext.days) === 0 ? '보류 풀기 — 다음 판정부터 사내 기준으로 다시 봅니다' : '연장 — 오늘부터 고른 기간 · 사유는 그대로 채워 둡니다'}</span>
-          {/* r3770l L1: 다시 받은 목록이 ‘못 읽음’ · ‘쓰기 범위 밖’ 이면 줄 단추와 함께 이 창도 잠근다(닫지 않는다 — 적던 사유) · 판정 snapText.holdBlockText */}
+          {/* r3770l L1 · r3770m M2: 다시 받은 줄이 ‘못 읽음’ · ‘쓰기 범위 밖’ · 연장하지 않는 상태(스냅샷 없음 · VM 없음)면 줄 단추와 함께 이 창도 잠근다(닫지 않는다 — 적던 사유) · 판정 holdRowBlock 하나 */}
           <ExtendForm form={ext} setForm={setExt} held run={(key, task, meta) => onRun(key, task, { ...meta, name: extRow.vmName, where: extRow.vcName })} locked={locked && !ext.busy} lockText={holdBusyText(busy, ext.key)}
-            blocked={holdBlockText({ unreadable, outOfScope: extRow.writable === false })} onDone={(m) => { setExt(sameHoldForm(ext.key, null)); onChanged?.(m); }}
+            blocked={blk(extRow).extend} onDone={(m) => { setExt(sameHoldForm(ext.key, null)); onChanged?.(m); }}
             onFail={(e, o) => extFail(ext.key, extRow, e, o)} onClose={() => onNote(ext.key, null)} />
           {notes?.[ext.key] && <HoldNote text={notes[ext.key].text} label={`${extRow.vmName} 안내 지우기`} onClear={() => onNote(ext.key, null)} />}
         </div>
