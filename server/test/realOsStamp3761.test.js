@@ -860,20 +860,29 @@ test('㉖ 표지 바닥이 미래 값을 받아도(다른 기계의 파일 · �
     // 한도(Date 범위)에 닿은 표지 — 바닥은 한도에서 멈추고(2^53 · 읽을 수 없는 표지가 되지 않게) · 한도 밖 표지 · 관측 시각은 없는 것(옛 규칙)으로 읽는다
     const j = JSON.parse(fs.readFileSync(JSON_FILE(), 'utf8'));
     j['vc-b:lim'] = { ...j['vc-b:foreign'], wt: LIM, sq: 7, owt: LIM, osq: 7 };
-    j['vc-b:huge'] = { ...j['vc-b:foreign'], at: 9e15, okAt: 9e15, wt: 9e15, owt: 9e15 };
+    j['vc-b:huge'] = { ...j['vc-b:foreign'], at: 9e15, okAt: 9e15, wt: LIM - 1, owt: LIM - 1 };   // 표지는 범위 안(들여온다) · 관측 시각만 Date 범위 밖(변이 Q37)
+    // 표지 칸만 범위 밖(한도 초과 · 음수) — 없는 표지로 보고 시각(at · okAt)으로 가른다(변이 L1c · L1d · L1f · L1g: 그대로 받으면 한도 위 표지가 이 뒤의 모든 쓰기를 이기고 · 음수는 거른다)
+    const tA = Date.now() + YEAR + 3_600_000;
+    j['vc-b:wbig'] = { ...j['vc-b:foreign'], at: tA, okAt: tA, wt: 9e15, sq: 3, owt: 9e15, osq: 3 };
+    j['vc-b:wneg'] = { ...j['vc-b:foreign'], at: tA + 1, okAt: tA + 1, wt: -5, sq: 3, owt: -5, osq: 3 };
     fs.writeFileSync(JSON_FILE(), JSON.stringify(j));
     osStore._resetOsStore(); _resetOsDb();
     osStore.upsertOs(gvm('vc-a', 'n2'), RHEL94); osStore._flushOsStore();
     near(osStore.getScanInfo('vc-a:n2').at, '한도 표지를 받은 뒤 새 조회 시각');
     assert.equal(rowOf('vc-a:n2').wt, LIM, '바닥이 한도를 넘었다(다시 읽을 수 없는 표지)');
     assert.equal(rowOf('vc-b:lim')?.os, RHEL94.os, '한도의 표지를 가진 레코드를 들여오지 않았다');
+    assert.equal(rowOf('vc-b:wbig')?.wt, tA, '한도 밖 표지를 표지로 받았다(시각으로 갈라야 한다)');
+    assert.equal(rowOf('vc-b:wbig')?.ok_wt, tA, '한도 밖 OS 표지를 표지로 받았다');
+    assert.equal(rowOf('vc-b:wneg')?.wt, tA + 1, '음수 표지를 표지로 받았다(들여오지 않았거나 그대로 실었다)');
+    assert.equal(rowOf('vc-b:wneg')?.ok_wt, tA + 1, '음수 OS 표지를 표지로 받았다');
     osStore._resetOsStore(); _resetOsDb();                    // 다시 읽어도 그 표지는 표지다
     assert.equal(osStore.getScanInfo('vc-a:n2')?.os, RHEL94.os);
     osStore.upsertOs(gvm('vc-a', 'n3'), RHEL94); osStore._flushOsStore();
     assert.equal(rowOf('vc-a:n3').wt, LIM, '한도의 표지를 다시 읽지 못했다(바닥이 한도에 오르지 않았다)');
     const huge = osStore.getScanInfo('vc-b:huge');
-    assert.ok(!huge || (huge.at === 0 && huge.okAt == null), 'Date 범위 밖 관측 시각을 그대로 실었다');
-    if (huge) assert.doesNotThrow(() => new Date(huge.at).toISOString());
+    assert.ok(huge, '시험 전제 — 범위 안 표지의 레코드는 들여온다');
+    assert.ok(huge.at === 0 && huge.okAt == null, 'Date 범위 밖 관측 시각을 그대로 실었다');
+    assert.doesNotThrow(() => new Date(huge.at).toISOString());
   } finally { Date.now = realNow; console.warn = warn0; endTimers(); }
 });
 
@@ -923,12 +932,14 @@ test('㉘ DB 를 못 연 채 쓴 결과를 옮기기 전에 다시 종료해도 
   } finally { clock.reset(); console.warn = warn0; endTimers(); }
 });
 
-test('㉙ 내보내기 표지 위의 행을 정리로 다 지운 뒤 시계가 뒤로 간 채 다시 기동해도 — DB 저장 실패로 JSON 에만 남긴 결과를 그다음 기동이 들여온다(내보내기 표지가 바닥 · 같은 ms 순번 경계도)', () => {
+test('㉙ 내보내기 표지 위의 행을 정리로 다 지운 뒤 시계가 뒤로 간 채 다시 기동해도 — DB 저장 실패로 JSON 에만 남긴 결과를 그다음 기동이 들여온다(내보내기 표지가 바닥 · 같은 ms 순번 경계도 · 정리 뒤 내보내지 못한 채 중단해도)', () => {
   mock.timers.enable({ apis: ['setTimeout'] });
   const warn0 = console.warn; console.warn = () => {};
   const crash = () => { osStore._resetOsStore(); _resetOsDb(); };
   try {
-    for (const atMark of [false, true]) {
+    // exported=false(R6 변이 Q3 · Q21 생존으로 더함): 내보내기 표지를 그 파일로 **정하게** 바뀐 뒤로는 정리 뒤 내보내기가 표지를 남은 행으로 내린다 —
+    //   바닥이 필요한 것은 정리를 저장한 뒤 내보내기 전에 중단한 때다(표지는 지운 a 그대로 · DB 행은 그 아래).
+    for (const [atMark, exported] of [[false, true], [true, true], [false, false], [true, false]]) {
       fresh(); clock.set(0);
       osStore.getOsResults();
       osStore.upsertOs(gvm('vc-a', 'keep'), RHEL94);
@@ -938,7 +949,10 @@ test('㉙ 내보내기 표지 위의 행을 정리로 다 지운 뒤 시계가 �
       const M = Number(osDb().db.prepare("SELECT v FROM os_meta WHERE k = 'json_imported_at'").get()?.v);
       assert.ok(M > 0, '시험 전제 — 내보내기 표지가 있어야 한다');
       PRUNE_KEEP();                                           // a 가 지워졌다 — DB 의 가장 큰 행 표지가 표지보다 작아진다
-      clock.adv(2_000); clock.adv(30_000);
+      clock.adv(2_000);
+      // 읽지 못한 파일이 없으면 삭제 표지를 남기지 않는다(평소에는 비어 있다 — 남기면 다음 기동이 지우려고 쓴다 · 변이 Q15)
+      assert.equal(osDb().db.prepare('SELECT COUNT(*) AS n FROM vm_os_guest_gone').get().n, 0, '읽지 못한 파일이 없는데 삭제 표지를 남겼다');
+      if (exported) clock.adv(30_000);
       crash();
       if (atMark) { const m = M; Date.now = () => m; }        // 표지와 같은 ms(순번은 새 프로세스라 1 부터)
       else clock.set(0);                                      // 37초 역행 — 표지보다 앞
@@ -950,7 +964,7 @@ test('㉙ 내보내기 표지 위의 행을 정리로 다 지운 뒤 시계가 �
       osDb().db.exec('DROP TRIGGER boom');
       crash(); clock.reset();
       osStore.getOsResults();
-      assert.equal(rowOf('vc-a:b')?.os, ROCKY9.os, `${atMark ? '표지와 같은 ms' : '시계 역행'}: JSON 에만 남긴 결과를 내보내기 표지 이하로 보고 걸렀다`);
+      assert.equal(rowOf('vc-a:b')?.os, ROCKY9.os, `${atMark ? '표지와 같은 ms' : '시계 역행'}${exported ? '' : ' · 정리 뒤 내보내기 전 중단'}: JSON 에만 남긴 결과를 내보내기 표지 이하로 보고 걸렀다`);
     }
   } finally { clock.reset(); console.warn = warn0; endTimers(); }
 });
@@ -1399,5 +1413,258 @@ test('㊹ 파일 식별이 달라 미룬 표시를 믿지 못해도 — 읽지 �
     const t = (Date.now() + 5_000) / 1000; fs.utimesSync(JSON_FILE(), t, t);   // 그 파일을 누가 건드렸다(식별이 바뀐다 — 내용은 그대로)
     osStore.getOsResults();                                                   // 다음 프로세스 — 믿지 못한다(표지로)
     assert.equal(rowOf('vc-a:k')?.os, ROCKY9.os, '그 뒤 읽은 OS 가 읽지 못했던 파일의 앞선 기록에 졌다(수정 시각 바닥이 없다)');
+  } finally { undoRead?.(); clock.reset(); console.warn = warn0; console.log = log0; endTimers(); }
+});
+
+test('㊺ 파일에만 있는(DB 저장 실패로 남긴) 더 나중 기록을 읽지 못한 채 쓰고 · 식별이 바뀌어 미룬 표시를 믿지 못해도 — 그 파일의 수정 시각(+1초) 바닥으로 그 뒤 쓴 것이 이긴다(JSON 모드 시작 · DB 모드 시작 · 변이 Q29 · Q32)', () => {
+  // ㊹ 는 그 파일의 기록이 DB 행과 같아 옮기기의 다시 매기기(DB 행 위)만으로도 이겼다 — 파일의 기록이 DB 의 어느 행보다 나중이면 수정 시각 바닥만 지킨다.
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const warn0 = console.warn; const log0 = console.log; console.warn = () => {}; console.log = () => {};
+  let undoRead = null;
+  try {
+    for (const start of ['json', 'db']) {
+      fresh(); clock.set(100_000);
+      osStore.getOsResults(); osStore.upsertOs(gvm('vc-a', 'keep'), RHEL94); clock.adv(2_000); clock.adv(30_000);   // 내보내기 — 표지 = keep
+      osDb().db.exec(BOOM);
+      osStore.upsertOs(gvm('vc-a', 'k'), RHEL94); clock.adv(2_000);            // DB 저장 실패 → 파일에만(DB 의 어느 행보다 나중)
+      touchAsClock();
+      osDb().db.exec('DROP TRIGGER boom');
+      crashNow();
+      clock.set(0);                                                           // NTP 정정 · 다시 기동 — 그 파일을 읽지 못한다
+      undoRead = jsonReadFails();
+      if (start === 'json') {
+        loseDb(); osStore.getOsResults();
+        assert.equal(osStore.osStoreMode(), 'json', '시험 전제 — JSON 모드');
+        osStore.upsertOs(gvm('vc-a', 'k'), ROCKY9);
+        clock.adv(2_000); restoreDb();                                        // 옮김(미룬 표시 · 다시 매김은 DB 행 위까지)
+        assert.equal(osStore.osStoreMode(), 'db', '시험 전제 — 옮겼어야 한다');
+      } else {
+        osStore.getOsResults();
+        assert.equal(osStore.osStoreMode(), 'db', '시험 전제 — DB 모드(들여오기를 미룸)');
+        osStore.upsertOs(gvm('vc-a', 'k'), ROCKY9);
+        clock.adv(2_000);                                                     // 미룬 표시와 함께 저장
+      }
+      crashNow(); undoRead(); undoRead = null;
+      const t = (Date.now() + 5_000) / 1000; fs.utimesSync(JSON_FILE(), t, t);   // 식별이 바뀐다(내용은 그대로) — 다음 프로세스는 표지로 가른다
+      osStore.getOsResults();
+      assert.equal(rowOf('vc-a:k')?.os, ROCKY9.os, `${start} 모드 시작: 그 뒤 읽은 OS 가 읽지 못했던 파일의 더 나중 기록에 졌다(수정 시각 바닥이 없다)`);
+    }
+  } finally { undoRead?.(); clock.reset(); console.warn = warn0; console.log = log0; endTimers(); }
+});
+
+test('㊻ 옛 파일을 복원해 들여올 것이 없었어도 — 저장이 성공하면 내보내기 표지를 그 파일로 정한다: 내보내기 전에 중단 · 시계가 뒤로 간 채 JSON 모드로 쓴 것을 다음 기동이 거르지 않는다(변이 Q50)', () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const warn0 = console.warn; const log0 = console.log; console.warn = () => {}; console.log = () => {};
+  try {
+    fresh(); clock.set(100_000);
+    osStore.getOsResults(); osStore.upsertOs(gvm('vc-a', 'a'), RHEL94); clock.adv(2_000); clock.adv(30_000);   // 파일 F1 = { a }
+    const f1 = fs.readFileSync(JSON_FILE()); const f1t = Date.now() / 1000;
+    clock.adv(100_000);
+    osStore.upsertOs(gvm('vc-a', 'b'), RHEL94); clock.adv(2_000); clock.adv(30_000);                        // 파일 F2 = { a, b } — 표지 = b
+    crashNow();
+    fs.writeFileSync(JSON_FILE(), f1); fs.utimesSync(JSON_FILE(), f1t, f1t);                                  // F1 을 복원(수정 시각 그대로 — cp -p)
+    osStore.getOsResults();                                                                                    // 들여올 것 없음(a 는 표지 이하)
+    assert.equal(osStore.osStoreMode(), 'db');
+    osStore.upsertOs(gvm('vc-a', 'c'), RHEL94); clock.adv(2_000);                                              // 저장 성공 — 표지가 F1(디스크)로
+    crashNow();                                                                                                // 내보내기 전
+    clock.set(150_000);                                                                                        // 시계가 b 보다 앞으로 돌아갔다 · DB 를 못 연다
+    loseDb(); osStore.getOsResults();
+    assert.equal(osStore.osStoreMode(), 'json', '시험 전제 — JSON 모드');
+    osStore.upsertOs(gvm('vc-a', 'd'), ROCKY9); clock.adv(2_000);                                              // 파일에만
+    crashNow();                                                                                                // 옮기기 전에 중단 — d 는 파일에만
+    { const real = DB_FILE(); fs.rmSync(real, { recursive: true, force: true }); fs.renameSync(real + '.moved', real); fs.rmSync(DB_FILE() + '.blocker', { recursive: true, force: true }); _resetOsDb(); }
+    clock.reset();
+    osStore.getOsResults();
+    assert.equal(rowOf('vc-a:d')?.os, ROCKY9.os, '디스크에 없는 파일(F2)의 표지가 남아 JSON 모드로 쓴 결과를 이미 있음으로 걸렀다');
+  } finally { clock.reset(); console.warn = warn0; console.log = log0; endTimers(); }
+});
+
+/*
+ * ㊼~㊿ — R6 변이(P · 미룬 표시) 생존으로 더한 시험. 앞 시험들은 '믿음' 과 '표지 비교' 가 같은 답을 내는 경우만 봐 둘을 가르지 못했다 —
+ *   여기서는 파일 쪽 기록이 더 나중 표지(시계가 앞서 있던 동안 폴백으로 남긴 기록 · 다른 기록자)라 둘이 다른 답을 낸다.
+ */
+/** 파일에만 DB 행보다 나중 기록을 남기고(+100초 · 폴백) 시계가 뒤로 간 뒤 그 파일을 복사 · 복원한 상태(수정 시각 -60초 — 레코드보다 앞섬)로 다시 기동 직전까지. */
+function aheadBase({ k1 = RHEL94, gone = false } = {}) {
+  fresh(); clock.set(0);
+  osStore.getOsResults();
+  osStore.upsertOs(gvm('vc-a', 'keep'), RHEL94); osStore.upsertOs(gvm('vc-a', 'k1'), RHEL94); osStore.upsertOs(gvm('vc-a', 'gone'), RHEL94);
+  clock.adv(2_000); clock.adv(30_000);
+  clock.set(100_000); osDb().db.exec(BOOM);
+  osStore.upsertOs(gvm('vc-a', 'k1'), k1);
+  if (gone) osStore.upsertOs(gvm('vc-a', 'gone'), RHEL94);
+  clock.adv(2_000);
+  osDb().db.exec('DROP TRIGGER boom');
+  crashNow();
+  clock.set(-60_000); touchAsClock();
+}
+const flaggedRows = () => osDb().db.prepare('SELECT COUNT(*) AS n FROM vm_os_guest WHERE pa IS NOT NULL OR po IS NOT NULL').get().n;
+
+test('㊼ 미룬 동안 무엇을 표시하나 — 엣지에서 받은 결과도 이 프로세스의 쓰기(표시 · 이긴다) · 실패가 남긴 OS 는 이 쓰기가 정한 것이 아니다(표시하지 않아 파일의 더 나중 OS 가 이긴다)', () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const warn0 = console.warn; const log0 = console.log; console.warn = () => {}; console.log = () => {};
+  let undoRead = null;
+  try {
+    // 엣지 받기(변이 P32)
+    aheadBase();
+    undoRead = jsonReadFails(); osStore.getOsResults();
+    assert.equal(osStore.osStoreStatus().importPending, true, '시험 전제 — 미뤄야 한다');
+    const te = Date.now() + 200_000;                                          // 엣지의 관측 시각(그 엣지의 시계 — DB 행보다 나중)
+    assert.equal(osStore.ingestEdgeGuest(gvm('vc-a', 'k1'), { os: ROCKY95.os, osId: 'rocky', osVersion: '9.5', kernel: '', error: '', at: te, okAt: te }), 'new', '시험 전제 — 받아야 한다');
+    clock.adv(2_000);
+    undoRead(); undoRead = null; osStore._flushOsStore();
+    assert.equal(osStore.osStoreStatus().importPending, false, '시험 전제 — 들여왔어야 한다');
+    assert.equal(rowOf('vc-a:k1')?.os, ROCKY95.os, '미룬 동안 엣지에서 받은 결과가 다시 읽힌 파일의 앞선 기록에 졌다(표시하지 않았다)');
+    // 실패가 남긴 OS(변이 P31) — 시도 칸(오류)은 이 쓰기 · OS 칸은 그 파일의 더 나중 성공
+    aheadBase({ k1: ROCKY('9.6') });
+    undoRead = jsonReadFails(); osStore.getOsResults();
+    osStore.upsertOs(gvm('vc-a', 'k1'), null, 'ssh 실패(시험)');               // 실패 — DB 행의 OS(RHEL 9.4)를 남긴다
+    clock.adv(2_000);
+    undoRead(); undoRead = null; osStore._flushOsStore();
+    assert.equal(rowOf('vc-a:k1')?.error, 'ssh 실패(시험)', '미룬 동안의 실패(시도 칸)가 파일의 앞선 시도에 졌다');
+    assert.equal(rowOf('vc-a:k1')?.os, ROCKY('9.6').os, '실패가 남긴 옛 OS 를 이 쓰기의 것으로 표시해 파일의 더 나중 성공을 덮었다');
+    // OS 없는 실패(직전 OS 도 없음 — 엣지가 성공 시각만 보낸 뒤)는 OS 칸 표시를 지운다(변이 P30 — 남기면 빈 OS 가 파일의 더 나중 성공을 지운다)
+    fresh(); clock.set(0);
+    osStore.getOsResults(); osStore.upsertOs(gvm('vc-a', 'keep'), RHEL94); osStore.upsertOs(gvm('vc-a', 'n'), null, '처음부터 실패(시험)');
+    clock.adv(2_000); clock.adv(30_000);
+    clock.set(100_000); osDb().db.exec(BOOM);
+    osStore.upsertOs(gvm('vc-a', 'n'), ROCKY('9.6')); clock.adv(2_000);       // 파일에만 — 그 VM 의 첫 성공
+    osDb().db.exec('DROP TRIGGER boom'); crashNow();
+    clock.set(-60_000); touchAsClock();
+    undoRead = jsonReadFails(); osStore.getOsResults();
+    const tn = Date.now() + 200_000;
+    osStore.ingestEdgeGuest(gvm('vc-a', 'n'), { os: '', osId: '', osVersion: '', kernel: '', error: '', at: tn, okAt: tn });   // 성공 시각만(OS 빈 칸)
+    osStore.upsertOs(gvm('vc-a', 'n'), null, 'ssh 실패(시험)');               // 그 뒤 실패 — 남길 OS 가 없다
+    clock.adv(2_000);
+    undoRead(); undoRead = null; osStore._flushOsStore();
+    assert.equal(rowOf('vc-a:n')?.os, ROCKY('9.6').os, 'OS 없는 실패의 OS 칸 표시를 남겨 빈 OS 가 파일의 더 나중 성공을 지웠다');
+  } finally { undoRead?.(); clock.reset(); console.warn = warn0; console.log = log0; endTimers(); }
+});
+
+test('㊽ 같은 프로세스는 자기 미룸을 믿는다 — 미룬 동안 그 파일이 바뀌어도(복원 · 다시 미룸) · JSON 모드에서 미룬 채 옮긴 뒤 더 쓰지 않아도 · 경로가 잠시 폴더여도(삭제 표지 유지) · 끝나면 표시를 메모리에서도 비운다', () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const warn0 = console.warn; const log0 = console.log; console.warn = () => {}; console.log = () => {};
+  let undoRead = null;
+  const tmp = `${JSON_FILE()}.copy`;
+  try {
+    // 미룬 동안 그 파일을 다시 복원(식별이 바뀐다) · 아직 읽지 못한 채 한 번 더 시도(변이 P7 · P12) · 끝난 뒤 쓴 행에 표시가 남지 않는다(P15)
+    aheadBase();
+    undoRead = jsonReadFails(); osStore.getOsResults();
+    osStore.upsertOs(gvm('vc-a', 'k1'), ROCKY9); clock.adv(2_000);
+    fs.copyFileSync(JSON_FILE(), tmp); fs.rmSync(JSON_FILE()); fs.copyFileSync(tmp, JSON_FILE());
+    { const t = (Date.now() + 10_000) / 1000; fs.utimesSync(JSON_FILE(), t, t); }   // 수정 시각이 다르다(inode 를 되돌려 써도 식별이 바뀐다)
+    osStore._flushOsStore();                                                   // 아직 읽지 못한다 — 다시 미룸(시작의 식별을 그대로)
+    assert.equal(osStore.osStoreStatus().importPending, true, '시험 전제 — 아직 미뤄야 한다');
+    undoRead(); undoRead = null; osStore._flushOsStore();
+    assert.equal(osStore.osStoreStatus().importPending, false, '시험 전제 — 들여왔어야 한다');
+    assert.equal(rowOf('vc-a:k1')?.os, ROCKY9.os, '미룬 동안 그 파일이 바뀌자 자기 미룸을 믿지 않아 그 뒤 읽은 OS 가 졌다');
+    osStore.upsertOs(gvm('vc-a', 'k1'), ROCKY95); clock.adv(2_000);
+    assert.equal(flaggedRows(), 0, '미룸이 끝난 뒤 쓴 행에 미룬 표시가 남았다(메모리 표시를 비우지 않았다)');
+    // JSON 모드에서 미룬 채 옮기고 더 쓰지 않음(변이 P10 — 그 파일 식별은 옮기는 트랜잭션이 적는다)
+    aheadBase();
+    undoRead = jsonReadFails(); loseDb(); osStore.getOsResults();
+    assert.equal(osStore.osStoreMode(), 'json', '시험 전제 — JSON 모드');
+    osStore.upsertOs(gvm('vc-a', 'k1'), ROCKY9);
+    clock.adv(2_000); restoreDb();
+    assert.ok(metaOf('pend_file') && metaOf('pend_file') !== '?', '옮기면서 그 파일 식별을 적지 않았다');
+    undoRead(); undoRead = null; osStore._flushOsStore();
+    assert.equal(rowOf('vc-a:k1')?.os, ROCKY9.os, 'JSON 모드에서 미룬 채 쓴 결과가 옮긴 뒤 다시 읽힌 파일의 앞선 기록에 졌다');
+    // 그 경로가 잠시 폴더(파일 아님) — 미룸을 끝내지 않는다: 삭제 표지를 지우면 파일이 돌아온 뒤 비정상 종료 · 다시 기동에서 지운 VM 이 되살아난다(변이 P19)
+    aheadBase({ gone: true });
+    undoRead = jsonReadFails(); osStore.getOsResults();
+    osStore.pruneMissing({ vcenters: [{ id: 'vc-a', status: 'connected' }], vms: [gvm('vc-a', 'keep'), gvm('vc-a', 'k1')] }, { registryIds: ['vc-a'] });
+    clock.adv(2_000);
+    undoRead(); undoRead = null;
+    fs.renameSync(JSON_FILE(), tmp); fs.mkdirSync(JSON_FILE());
+    osStore._flushOsStore();
+    assert.equal(osStore.osStoreStatus().importPending, true, '파일이 아닌 경로를 보고 미룸을 끝냈다');
+    fs.rmdirSync(JSON_FILE()); fs.renameSync(tmp, JSON_FILE());
+    crashNow(); osStore.getOsResults();
+    assert.equal(rowOf('vc-a:gone'), undefined, '경로가 잠시 폴더였던 뒤 읽지 못한 동안 지운 VM 이 되살아났다');
+    // 옮기는 순간에야 파일을 못 읽게 됨 — 옮기기는 미룸이 아니라 식별을 적지 않는다(변이 P37: '?' 를 남기면 그 뒤 시작한 미룸이 자기 식별을 적지 못해 믿음이 꺼진다.
+    //   이 경로의 결과는 같은 프로세스의 바닥(JSON 모드에서 쓴 표지 위)이 지켜 손실로 이어지지는 않았다 — 식별 칸을 직접 본다)
+    fresh(); clock.set(0);
+    osStore.getOsResults(); osStore.upsertOs(gvm('vc-a', 'keep'), RHEL94); osStore.upsertOs(gvm('vc-a', 'k1'), RHEL94);
+    clock.adv(2_000); clock.adv(30_000);
+    clock.set(100_000); loseDb(); osStore.getOsResults();                     // 시계가 앞서 있던 동안 JSON 모드로 쓴다(파일 레코드 +100초)
+    assert.equal(osStore.osStoreMode(), 'json', '시험 전제 — JSON 모드');
+    osStore.upsertOs(gvm('vc-a', 'k1'), RHEL94, 'x'); osStore.upsertOs(gvm('vc-a', 'k1'), RHEL94);
+    clock.set(-60_000);                                                        // NTP 정정
+    undoRead = jsonReadFails();
+    clock.adv(2_000); restoreDb();                                             // 옮긴다 — 옮긴 뒤 들여오기가 그 파일을 못 읽어 미룬다
+    assert.equal(osStore.osStoreStatus().importPending, true, '시험 전제 — 옮긴 뒤 미뤄야 한다');
+    assert.equal(metaOf('pend_file') || '', '', '미룸이 아닌 옮기기가 그 파일 식별을 적었다');
+    osStore.upsertOs(gvm('vc-a', 'k1'), ROCKY9); clock.adv(2_000);            // 미룬 동안 다시 조회
+    undoRead(); undoRead = null; osStore._flushOsStore();
+    assert.equal(rowOf('vc-a:k1')?.os, ROCKY9.os, '옮긴 뒤 미룬 동안 쓴 결과를 믿지 못해 그 파일의 앞선 기록에 졌다');
+  } finally { undoRead?.(); try { fs.rmSync(tmp, { force: true }); } catch { /* */ } clock.reset(); console.warn = warn0; console.log = log0; endTimers(); }
+});
+
+test('㊾ 다른 프로세스의 미룸은 처음 적은 식별로만 믿는다 — 그 사이 JSON 모드로 다시 쓴 파일을 다음 미룸이 덮어 적지 않는다 · 모르는 식별(상태를 읽지 못함)은 믿지 않는다', () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const warn0 = console.warn; const log0 = console.log; console.warn = () => {}; console.log = () => {};
+  let undoRead = null; const st0 = fs.statSync;
+  const statFails = () => { fs.statSync = function (f, ...a) { if (String(f) === JSON_FILE()) throw Object.assign(new Error('EIO(시험)'), { code: 'EIO' }); return st0.call(this, f, ...a); }; };
+  const withDb = () => { const real = DB_FILE(); fs.rmSync(real, { recursive: true, force: true }); fs.renameSync(real + '.moved', real); fs.rmSync(DB_FILE() + '.blocker', { recursive: true, force: true }); _resetOsDb(); };
+  try {
+    for (const unknown of [false, true]) {
+      const name = unknown ? '모르는 식별(변이 P6)' : '덮어 적기(변이 P11)';
+      fresh(); clock.set(0);
+      osStore.getOsResults(); osStore.upsertOs(gvm('vc-a', 'keep'), RHEL94); osStore.upsertOs(gvm('vc-a', 'k'), RHEL94);
+      clock.adv(2_000); clock.adv(30_000); touchAsClock();
+      clock.set(60_000); crashNow();
+      if (unknown) statFails(); else undoRead = jsonReadFails();
+      osStore.getOsResults();                                                   // P1 — 미룬 채 DB 모드
+      assert.equal(osStore.osStoreStatus().importPending, true, `${name}: 시험 전제 — 미뤄야 한다`);
+      osStore.upsertOs(gvm('vc-a', 'k'), ROCKY('9.3')); clock.adv(2_000);
+      assert.equal(metaOf('pend_file'), unknown ? '?' : metaOf('pend_file'), `${name}: 시험 전제`);
+      fs.statSync = st0; undoRead?.(); undoRead = null;
+      clock.set(120_000); loseDb(); osStore.getOsResults();                     // P2 — JSON 모드(P1 의 쓰기를 모른다) · 그 뒤 다시 조회
+      assert.equal(osStore.osStoreMode(), 'json', `${name}: 시험 전제 — JSON 모드`);
+      osStore.upsertOs(gvm('vc-a', 'k'), ROCKY('9.6')); osStore._flushOsStore(); touchAsClock();
+      clock.set(180_000); osStore._resetOsStore(); withDb();
+      if (unknown) statFails(); else undoRead = jsonReadFails();
+      osStore.getOsResults();                                                   // P3 — 다시 미룬 채 DB 모드(이번 식별은 P2 의 파일 · 또는 다시 모름)
+      assert.equal(osStore.osStoreStatus().importPending, true, `${name}: 시험 전제 — 다시 미뤄야 한다`);
+      osStore.upsertOs(gvm('vc-a', 'w'), RHEL94); clock.adv(2_000);            // 다른 VM 을 미룬 채 쓴다(그 파일 식별을 적는 트랜잭션)
+      fs.statSync = st0; undoRead?.(); undoRead = null;
+      osStore._flushOsStore();                                                  // 다시 읽힌다 — 같은 프로세스의 미룬 들여오기
+      assert.equal(osStore.osStoreStatus().importPending, false, `${name}: 시험 전제 — 들여왔어야 한다`);
+      assert.equal(osStore.getScanInfo('vc-a:k')?.osVersion, '9.6', `${name}: 그 뒤 JSON 모드에서 다시 조회한 결과가 그 전 프로세스의 미룬 표시에 졌다`);
+      assert.equal(osStore.getScanInfo('vc-a:w')?.os, RHEL94.os, `${name}: 미룬 채 쓴 다른 VM 을 잃었다`);
+    }
+  } finally { fs.statSync = st0; undoRead?.(); clock.reset(); console.warn = warn0; console.log = log0; endTimers(); }
+});
+
+test('㊿ 파일 식별은 장치 · inode · 크기 · 수정 시각 모두 — 다른 기록자가 같은 inode 에 고쳐 쓴 파일(수정 시각만 · 크기만 다름)의 미룬 표시는 믿지 않는다(변이 P33 · P34)', () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const warn0 = console.warn; const log0 = console.log; console.warn = () => {}; console.log = () => {};
+  let undoRead = null;
+  try {
+    for (const diff of ['mtime', 'size']) {
+      fresh(); clock.set(0);
+      osStore.getOsResults(); osStore.upsertOs(gvm('vc-a', 'keep'), RHEL94); osStore.upsertOs(gvm('vc-a', 'k'), RHEL94);
+      clock.adv(2_000); clock.adv(30_000);
+      const PAD = 400;
+      fs.writeFileSync(JSON_FILE(), Buffer.concat([fs.readFileSync(JSON_FILE()), Buffer.alloc(PAD, 0x20)]));   // 제자리(같은 inode) · 뒤 공백
+      const size0 = fs.statSync(JSON_FILE()).size;
+      const T = Math.floor(Date.now() / 1000) - 10; fs.utimesSync(JSON_FILE(), T, T);                         // 정수 초 — 다시 맞출 수 있게
+      clock.set(60_000); crashNow();
+      undoRead = jsonReadFails(); osStore.getOsResults();                     // P1 — 미룬 채 쓴다
+      osStore.upsertOs(gvm('vc-a', 'k'), ROCKY('9.3')); clock.adv(2_000);
+      undoRead(); undoRead = null; crashNow();
+      const ino0 = fs.statSync(JSON_FILE()).ino;
+      const j = JSON.parse(fs.readFileSync(JSON_FILE(), 'utf8'));               // 다른 기록자가 제자리에 고쳐 쓴다(더 나중 조회)
+      const tw = Date.now() + 150_000;
+      j['vc-a:k'] = { ...j['vc-a:k'], os: ROCKY('9.6').os, osId: 'rocky', osVersion: '9.6', family: 'Rocky', at: tw, okAt: tw, wt: tw, sq: 1, owt: tw, osq: 1 };
+      let out = Buffer.from(JSON.stringify(j), 'utf8');
+      if (diff === 'mtime') { assert.ok(out.length <= size0, '시험 전제 — 같은 크기로 맞출 수 있어야 한다'); out = Buffer.concat([out, Buffer.alloc(size0 - out.length, 0x20)]); }
+      fs.writeFileSync(JSON_FILE(), out);
+      if (diff === 'mtime') fs.utimesSync(JSON_FILE(), T + 5, T + 5); else fs.utimesSync(JSON_FILE(), T, T);
+      const s1 = fs.statSync(JSON_FILE());
+      assert.equal(s1.ino, ino0, `${diff}: 시험 전제 — 같은 inode`);
+      assert.equal(s1.size === size0, diff === 'mtime', `${diff}: 시험 전제 — 크기`);
+      clock.set(180_000); osStore.getOsResults();                              // P2 — 들여오기
+      assert.equal(osStore.getScanInfo('vc-a:k')?.osVersion, '9.6', `${diff} 만 다른 파일: 앞 프로세스의 미룬 표시를 믿어 다른 기록자의 더 나중 조회가 졌다`);
+    }
   } finally { undoRead?.(); clock.reset(); console.warn = warn0; console.log = log0; endTimers(); }
 });
