@@ -38,7 +38,7 @@ th.r,td.r{text-align:right}
 .score b{display:inline-block;width:26px;text-align:right;font-weight:800}
 .meter{display:inline-block;width:110px;height:8px;border-radius:4px;background:#1f2a40;overflow:hidden}
 .meter i{display:block;height:100%;border-radius:4px}
-.g{background:#4ade80}.a{background:#fbbf24}.r{background:#f87171}.u{background:#64748b}
+.cg{background:#4ade80}.ca{background:#fbbf24}.cr{background:#f87171}.cu{background:#64748b}
 .hist{display:grid;grid-template-columns:64px minmax(0,1fr) 56px;gap:8px 10px;align-items:center;font-size:12px}
 .hist .bar{height:14px;border-radius:4px;background:#1f2a40;overflow:hidden}
 .hist .bar i{display:block;height:100%}
@@ -65,6 +65,7 @@ th.r,td.r{text-align:right}
     <a class="tab" href="Hosts.dc.html">대상별<span class="n">6,062</span></a>
     <a class="tab" href="Checks.dc.html">항목별<span class="n">54</span></a>
     <a class="tab" href="Intrusion.dc.html">침해 흔적<span class="n" style="background:rgba(239,68,68,.22);color:#fca5a5">3</span></a>
+    <a class="tab" href="Logins.dc.html">로그인 감시<span class="n" style="background:rgba(239,68,68,.22);color:#fca5a5">4</span></a>
     <a class="tab" href="Settings.dc.html">설정 · 예외<span class="n">12</span></a>
   </nav>
 
@@ -121,13 +122,13 @@ th.r,td.r{text-align:right}
       <table style="min-width:760px">
         <thead><tr><th>법인</th><th class="r">대상</th><th class="r">점검됨</th><th>점수</th><th class="r">높음 실패</th><th class="r">못 읽음</th><th>마지막 점검</th><th></th></tr></thead>
         <tbody>
-          <tr><td style="font-weight:700">폴란드</td><td class="r">412</td><td class="r">371</td><td><span class="score"><b>52</b><span class="meter"><i class="r" style="width:52%"></i></span></span></td><td class="r" style="color:#fca5a5;font-weight:700">214</td><td class="r">41</td><td>12-02 03:40</td><td><a href="Hosts.dc.html" style="text-decoration:none;font-weight:700">열기 →</a></td></tr>
-          <tr><td style="font-weight:700">멕시코</td><td class="r">188</td><td class="r">120</td><td><span class="score"><b>58</b><span class="meter"><i class="r" style="width:58%"></i></span></span></td><td class="r" style="color:#fca5a5;font-weight:700">96</td><td class="r">68</td><td>12-02 04:15</td><td><a href="Hosts.dc.html" style="text-decoration:none;font-weight:700">열기 →</a></td></tr>
-          <tr><td style="font-weight:700">인도</td><td class="r">305</td><td class="r">298</td><td><span class="score"><b>63</b><span class="meter"><i class="a" style="width:63%"></i></span></span></td><td class="r" style="color:#fca5a5;font-weight:700">131</td><td class="r">7</td><td>12-02 02:55</td><td><a href="Hosts.dc.html" style="text-decoration:none;font-weight:700">열기 →</a></td></tr>
-          <tr><td style="font-weight:700">미국 동부</td><td class="r">540</td><td class="r">502</td><td><span class="score"><b>68</b><span class="meter"><i class="a" style="width:68%"></i></span></span></td><td class="r" style="color:#fca5a5;font-weight:700">177</td><td class="r">38</td><td>12-02 05:48</td><td><a href="Hosts.dc.html" style="text-decoration:none;font-weight:700">열기 →</a></td></tr>
-          <tr><td style="font-weight:700">베트남</td><td class="r">266</td><td class="r">266</td><td><span class="score"><b>72</b><span class="meter"><i class="a" style="width:72%"></i></span></span></td><td class="r">58</td><td class="r">0</td><td>12-02 02:31</td><td><a href="Hosts.dc.html" style="text-decoration:none;font-weight:700">열기 →</a></td></tr>
-          <tr><td style="font-weight:700">한국 본사</td><td class="r">1,920</td><td class="r">1,744</td><td><span class="score"><b>79</b><span class="meter"><i class="a" style="width:79%"></i></span></span></td><td class="r">302</td><td class="r">176</td><td>12-02 02:10</td><td><a href="Hosts.dc.html" style="text-decoration:none;font-weight:700">열기 →</a></td></tr>
-          <tr><td style="font-weight:700">독일</td><td class="r">231</td><td class="r">229</td><td><span class="score"><b>88</b><span class="meter"><i class="g" style="width:88%"></i></span></span></td><td class="r">12</td><td class="r">2</td><td>12-02 03:02</td><td><a href="Hosts.dc.html" style="text-decoration:none;font-weight:700">열기 →</a></td></tr>
+          <tr><td style="font-weight:700">폴란드</td><td class="r">412</td><td class="r">371</td><td><span class="score"><b>52</b><span class="meter"><i class="cr" style="width:52%"></i></span></span></td><td class="r" style="color:#fca5a5;font-weight:700">214</td><td class="r">41</td><td>12-02 03:40</td><td><a href="Hosts.dc.html" style="text-decoration:none;font-weight:700">열기 →</a></td></tr>
+          <tr><td style="font-weight:700">멕시코</td><td class="r">188</td><td class="r">120</td><td><span class="score"><b>58</b><span class="meter"><i class="cr" style="width:58%"></i></span></span></td><td class="r" style="color:#fca5a5;font-weight:700">96</td><td class="r">68</td><td>12-02 04:15</td><td><a href="Hosts.dc.html" style="text-decoration:none;font-weight:700">열기 →</a></td></tr>
+          <tr><td style="font-weight:700">인도</td><td class="r">305</td><td class="r">298</td><td><span class="score"><b>63</b><span class="meter"><i class="ca" style="width:63%"></i></span></span></td><td class="r" style="color:#fca5a5;font-weight:700">131</td><td class="r">7</td><td>12-02 02:55</td><td><a href="Hosts.dc.html" style="text-decoration:none;font-weight:700">열기 →</a></td></tr>
+          <tr><td style="font-weight:700">미국 동부</td><td class="r">540</td><td class="r">502</td><td><span class="score"><b>68</b><span class="meter"><i class="ca" style="width:68%"></i></span></span></td><td class="r" style="color:#fca5a5;font-weight:700">177</td><td class="r">38</td><td>12-02 05:48</td><td><a href="Hosts.dc.html" style="text-decoration:none;font-weight:700">열기 →</a></td></tr>
+          <tr><td style="font-weight:700">베트남</td><td class="r">266</td><td class="r">266</td><td><span class="score"><b>72</b><span class="meter"><i class="ca" style="width:72%"></i></span></span></td><td class="r">58</td><td class="r">0</td><td>12-02 02:31</td><td><a href="Hosts.dc.html" style="text-decoration:none;font-weight:700">열기 →</a></td></tr>
+          <tr><td style="font-weight:700">한국 본사</td><td class="r">1,920</td><td class="r">1,744</td><td><span class="score"><b>79</b><span class="meter"><i class="ca" style="width:79%"></i></span></span></td><td class="r">302</td><td class="r">176</td><td>12-02 02:10</td><td><a href="Hosts.dc.html" style="text-decoration:none;font-weight:700">열기 →</a></td></tr>
+          <tr><td style="font-weight:700">독일</td><td class="r">231</td><td class="r">229</td><td><span class="score"><b>88</b><span class="meter"><i class="cg" style="width:88%"></i></span></span></td><td class="r">12</td><td class="r">2</td><td>12-02 03:02</td><td><a href="Hosts.dc.html" style="text-decoration:none;font-weight:700">열기 →</a></td></tr>
           <tr><td style="font-weight:700">브라질</td><td class="r">97</td><td class="r">0</td><td><span class="tag unk">못 읽음</span> <span class="sm">엣지가 결과를 올리지 않음</span></td><td class="r">—</td><td class="r">97</td><td>11-25 04:20 <span class="sm">· 7일 전</span></td><td><a href="Hosts.dc.html" style="text-decoration:none;font-weight:700">열기 →</a></td></tr>
         </tbody>
       </table>
@@ -171,11 +172,11 @@ th.r,td.r{text-align:right}
       <div class="card">
         <div class="sect"><h2>점수 분포</h2><span class="sm">점검된 5,096대</span></div>
         <div class="hist" style="padding:14px 16px">
-          <span>90 이상</span><span class="bar"><i class="g" style="width:19%"></i></span><span style="text-align:right">640</span>
-          <span>80 ~ 89</span><span class="bar"><i class="g" style="width:43%"></i></span><span style="text-align:right">1,440</span>
-          <span>70 ~ 79</span><span class="bar"><i class="a" style="width:50%"></i></span><span style="text-align:right">1,660</span>
-          <span>60 ~ 69</span><span class="bar"><i class="a" style="width:27%"></i></span><span style="text-align:right">905</span>
-          <span>60 미만</span><span class="bar"><i class="r" style="width:14%"></i></span><span style="text-align:right">451</span>
+          <span>90 이상</span><span class="bar"><i class="cg" style="width:19%"></i></span><span style="text-align:right">640</span>
+          <span>80 ~ 89</span><span class="bar"><i class="cg" style="width:43%"></i></span><span style="text-align:right">1,440</span>
+          <span>70 ~ 79</span><span class="bar"><i class="ca" style="width:50%"></i></span><span style="text-align:right">1,660</span>
+          <span>60 ~ 69</span><span class="bar"><i class="ca" style="width:27%"></i></span><span style="text-align:right">905</span>
+          <span>60 미만</span><span class="bar"><i class="cr" style="width:14%"></i></span><span style="text-align:right">451</span>
         </div>
       </div>
 
@@ -187,21 +188,21 @@ th.r,td.r{text-align:right}
     <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0">
       <div style="padding:14px 16px;border-right:1px solid #243049;display:flex;flex-direction:column;gap:9px">
         <span style="font-weight:800">Linux</span>
-        <div class="hist" style="grid-template-columns:130px minmax(0,1fr) 44px"><span>계정 · 인증</span><span class="bar"><i class="a" style="width:68%"></i></span><span style="text-align:right">68%</span>
-        <span>SSH · 원격 접속</span><span class="bar"><i class="r" style="width:57%"></i></span><span style="text-align:right">57%</span>
-        <span>파일 · 권한</span><span class="bar"><i class="g" style="width:91%"></i></span><span style="text-align:right">91%</span>
-        <span>서비스 · 방화벽</span><span class="bar"><i class="a" style="width:77%"></i></span><span style="text-align:right">77%</span>
-        <span>로그 · 감사</span><span class="bar"><i class="a" style="width:72%"></i></span><span style="text-align:right">72%</span>
-        <span>패치 · 커널</span><span class="bar"><i class="g" style="width:83%"></i></span><span style="text-align:right">83%</span></div>
+        <div class="hist" style="grid-template-columns:130px minmax(0,1fr) 44px"><span>계정 · 인증</span><span class="bar"><i class="ca" style="width:68%"></i></span><span style="text-align:right">68%</span>
+        <span>SSH · 원격 접속</span><span class="bar"><i class="cr" style="width:57%"></i></span><span style="text-align:right">57%</span>
+        <span>파일 · 권한</span><span class="bar"><i class="cg" style="width:91%"></i></span><span style="text-align:right">91%</span>
+        <span>서비스 · 방화벽</span><span class="bar"><i class="ca" style="width:77%"></i></span><span style="text-align:right">77%</span>
+        <span>로그 · 감사</span><span class="bar"><i class="ca" style="width:72%"></i></span><span style="text-align:right">72%</span>
+        <span>패치 · 커널</span><span class="bar"><i class="cg" style="width:83%"></i></span><span style="text-align:right">83%</span></div>
       </div>
       <div style="padding:14px 16px;display:flex;flex-direction:column;gap:9px">
         <span style="font-weight:800">Windows</span>
-        <div class="hist" style="grid-template-columns:130px minmax(0,1fr) 44px"><span>계정 · 암호 정책</span><span class="bar"><i class="a" style="width:61%"></i></span><span style="text-align:right">61%</span>
-        <span>원격 접속(RDP)</span><span class="bar"><i class="a" style="width:70%"></i></span><span style="text-align:right">70%</span>
-        <span>서비스 · 공유</span><span class="bar"><i class="r" style="width:55%"></i></span><span style="text-align:right">55%</span>
-        <span>방화벽 · 백신</span><span class="bar"><i class="g" style="width:86%"></i></span><span style="text-align:right">86%</span>
-        <span>감사 · 로그</span><span class="bar"><i class="a" style="width:64%"></i></span><span style="text-align:right">64%</span>
-        <span>패치</span><span class="bar"><i class="a" style="width:73%"></i></span><span style="text-align:right">73%</span></div>
+        <div class="hist" style="grid-template-columns:130px minmax(0,1fr) 44px"><span>계정 · 암호 정책</span><span class="bar"><i class="ca" style="width:61%"></i></span><span style="text-align:right">61%</span>
+        <span>원격 접속(RDP)</span><span class="bar"><i class="ca" style="width:70%"></i></span><span style="text-align:right">70%</span>
+        <span>서비스 · 공유</span><span class="bar"><i class="cr" style="width:55%"></i></span><span style="text-align:right">55%</span>
+        <span>방화벽 · 백신</span><span class="bar"><i class="cg" style="width:86%"></i></span><span style="text-align:right">86%</span>
+        <span>감사 · 로그</span><span class="bar"><i class="ca" style="width:64%"></i></span><span style="text-align:right">64%</span>
+        <span>패치</span><span class="bar"><i class="ca" style="width:73%"></i></span><span style="text-align:right">73%</span></div>
       </div>
     </div>
   </div>
