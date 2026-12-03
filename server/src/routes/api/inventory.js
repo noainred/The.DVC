@@ -21,7 +21,7 @@ import { buildOsActual, pickMemoFor } from '../../inventory/osActual.js';   // v
 import { osLatestBatch } from '../../inventory/osRecorder.js';   // 〃 — 살아 있는 보고가 없거나 확실하지 않을 때 저장소 기준점(osRowKeyOf 규칙)
 import { guestOsOf } from '../../inventory/osStore.js';   // v3.73 실제 OS 5단계 — Tools 로 확인되지 않은 VM 의 보완 출처(게스트 조회 결과)
 import { vmByVcenter } from '../../inventory/vmByVcenter.js';
-import { loadVmHygieneSettings } from '../../vmhygiene/settings.js';
+import { loadVmHygieneSettings, vmHygieneJudgeRev } from '../../vmhygiene/settings.js';
 import { vmInsightOf } from '../../inventory/vmInsight.js'; // v3.21.0 VM 탭 '분석' 보기
 import { createYielder } from '../../util/timeSlice.js';
 import { codeOf503 } from '../../util/persistent503.js';
@@ -157,10 +157,11 @@ function matchVmsFacet(snap, q, user, sel, { sort = null, signal = null, ctx = n
   return { pre: pre.vms, gpuCounts: pre.gpuCounts, kpiVms, items: filterVmsBySignal(filterVmsByFacets(kpiVms, sel), signal, ctx) };
 }
 
-/** v2.909: 신호 판정 문맥 — 'VM 구성 점검' 설정(스냅샷 기준 일수·예외). 캐시 키에는 설정 개정(rev)을 넣는다(설정을 바꾸면 다음 요청부터 새 판정). */
+/** v2.909: 신호 판정 문맥 — 'VM 구성 점검' 설정(스냅샷 기준 일수·예외 · 보류). 캐시 키에는 판정 개정(설정 rev + 보류 세대)을 넣는다(설정 · 보류를 바꾸면 다음 요청부터 새 판정 —
+ *   재반증 r3770q: rev 만이면 보류를 바꾼 뒤 TTL 동안 ‘오래된 스냅샷’ 신호가 옛 판정). */
 function vmSignalCtx() {
   const s = loadVmHygieneSettings();
-  return { ctx: signalContext(s, Date.now()), rev: s?.rev ?? '-' };
+  return { ctx: signalContext(s, Date.now()), rev: vmHygieneJudgeRev(s) };
 }
 
 export function registerInventory(api) {

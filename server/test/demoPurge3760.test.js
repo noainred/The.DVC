@@ -829,7 +829,9 @@ test('⑪ 7차 Y3 · Y2 — 데모 기록은 실제 자료를 바꾸지 않고 �
     assert.equal(rm.recorded, vcs.length, 'mock 모드 — 목 인벤토리 기록');
     assert.deepEqual([...(await sdb.demoVcentersOfDay(dayKeyOf(Tm)))].sort(), [...ids].sort(), '모두 표지');
     // Y3(a): auto 모드 — 접속 실패로 목으로 채운 vCenter(표지) → 같은 날 실제로 복구되면 실제 값으로 다시 쓴다(정리를 기다리지 않는다)
-    const Ta = NOW - 60 * DAY; const da = dayKeyOf(Ta);
+    // 같은 날 안에서 2시간을 더한다 — NOW(정시 경계)에서 바로 더하면 그 시각이 22 ~ 23시(지역 시각 — dayKeyOf)일 때 다음 날로 넘어가 '하루 한 번' 단언이 깨졌다
+    //   (v3.77.0 CI 22:00 UTC 실측 — 이 시험이 들어온 v3.76.0 부터 매일 두 시간 실패). 그날 03:00 에서 잰다.
+    const Ta = (() => { const d = new Date(NOW - 60 * DAY); d.setHours(3, 0, 0, 0); return d.getTime(); })(); const da = dayKeyOf(Ta);
     await live(async () => {
       store.snapshot = { ...small, source: 'auto', vcenters: vcs.map((v, i) => ({ ...v, mock: i === 0 })), generatedAt: new Date().toISOString() };
       const r1 = await SP.runSnapHistOnce({ now: Ta, force: true });

@@ -20,7 +20,7 @@ import { csvLine, CSV_BOM } from '../../util/csv.js';
 import { fileStamp } from '../../util/dayKey.js';
 import { analyzeVmHygiene, ALL_CODES, hygieneSummaryByVc } from '../../vmhygiene/analyze.js';
 import { isSummaryQuery, SUMMARY_TOP_N } from './toolSummary.js';   // v3.21.0 VM 분석 화면 요약 — 같은 라우트 · 같은 게이트 안에서
-import { loadVmHygieneSettings, saveVmHygieneSettings } from '../../vmhygiene/settings.js';
+import { loadVmHygieneSettings, saveVmHygieneSettings, vmHygieneJudgeRev } from '../../vmhygiene/settings.js';
 import { vmHygieneNotifyOnce, vmHygieneNotifierStatus } from '../../vmhygiene/notifier.js';
 import { notReadVcentersOf, notReadPartialOf, notReadCsvLines } from '../../corelicense/analyze.js'; // v2.744(감사 후속 FC): 읽지 못한 vCenter 판정 한 벌(VC-03 과 같은 함수)
 
@@ -87,7 +87,7 @@ export function registerVmHygiene(api) {
     //   같은 원문(다른 법인 VM 이름 · 메모 조각)이 이 경로로 나갔다. 두 경로가 maskedSettings 하나를 쓴다.
     const settings = settingsFor(req.user, snap, r.settings);
     return { ...r, settings, initial: snap.initial === true, generatedAt: snap.generatedAt || null, notify: isAdmin ? vmHygieneNotifierStatus() : null };
-  }, { extraKey: `${scopeKey(req.user, store.get())}|${loadVmHygieneSettings().rev}|${isAdminDetailUser(req.user) ? 'a' : 'u'}` }));
+  }, { extraKey: `${scopeKey(req.user, store.get())}|${vmHygieneJudgeRev()}|${isAdminDetailUser(req.user) ? 'a' : 'u'}` }));   // 판정 개정(설정 rev + 보류 세대 — r3770q: rev 만이면 보류를 바꾼 뒤 TTL 동안 옛 판정)
 
   api.get('/tools/vm-hygiene/settings', toolsPerm, (req, res) => {
     const s = loadVmHygieneSettings();

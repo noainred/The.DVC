@@ -43,10 +43,20 @@ let _gen = 0;
 // 재반증 r3770p P1 · P1b · P3: 세대는 **적용한 목록이 바뀔 때마다** 오른다 — 쓰기 API(setHold · releaseHolds)만이 아니라 파일이 밖에서 바뀐 것
 //   (못 읽음에서 다른 내용으로 풀림 · 읽히는 동안 손으로 고침 · 손상 · 지움)도. _sig = 마지막으로 적용한 내용(ok 면 원문, 없음 · 손상이면 ''),
 //   _stat = 그때 파일의 stat 서명 — 읽히는 동안 세대를 물으면 stat 만 보고(디스크 내용을 읽지 않는다) 다르면 다시 읽는다.
+// 재반증 r3770q R3(재현): mtime · 크기 · inode 만이면 같은 inode 에 같은 크기로 고치고 mtime 을 되돌린(또는 시각 눈금 안에서 다시 쓴) 파일을 놓쳤다 —
+//   서명에 ctime 을 더하고(사람이 되돌릴 수 없다), **막 바뀐 파일은 서명을 믿지 않는다**(ctime · mtime 이 RACY_MS 안 — 파일 시각 눈금은 커널 · 파일시스템마다
+//   1ms ~ 1s 라 그 안의 같은 크기 재쓰기는 서명이 같다 · git 의 ‘racy’ 와 같은 처리). 믿지 않는 동안은 세대를 물을 때마다 다시 읽는다(내용이 같으면 세대 그대로).
 let _sig = null;
 let _stat = null;
-function statSig() {
-  try { const st = fs.statSync(FILE()); return `${st.mtimeMs}:${st.size}:${st.ino}`; } catch (e) { return e?.code === 'ENOENT' ? 'missing' : 'stat-error'; }
+const RACY_MS_DEFAULT = 2_000;
+let RACY_MS = RACY_MS_DEFAULT;
+function statSig(now = Date.now()) {
+  try {
+    const st = fs.statSync(FILE());
+    const age = now - Math.max(st.mtimeMs, st.ctimeMs);
+    if (age >= 0 && age < RACY_MS) return null;   // 막 바뀜 — 서명으로 판정하지 않는다(다음 물음에 다시 읽는다). 미래 시각(시계 어긋남)은 서명을 믿는다
+    return `${st.mtimeMs}:${st.ctimeMs}:${st.size}:${st.ino}`;
+  } catch (e) { return e?.code === 'ENOENT' ? 'missing' : 'stat-error'; }
 }
 /**
  * 보류 세대 — 적용한 목록이 바뀌면 오른다(스냅샷 화면 응답 캐시 열쇠 · 판정 설정 캐시의 보류 Map — vmhygiene/settings.js).
@@ -55,7 +65,8 @@ function statSig() {
  *   목록 요청이 옛 열쇠로 못 읽음 때 판을 받았다. r3770p P1b: 읽히는 동안 밖에서 고친 파일도 같다.
  */
 export function holdsGeneration() {
-  if (_unreadable || _stat === null || statSig() !== _stat) loadHolds();
+  if (_unreadable || _stat === null) loadHolds();   // 못 읽음 — 리더 간격 안이면 stat 도 하지 않는다(r3770q E1)
+  else if (statSig() !== _stat) loadHolds();          // 서명이 다르거나 막 바뀐 파일(null — _stat 은 여기서 null 이 아니다)
   return _gen;
 }
 export function onHoldsChange(fn) { _onChange = typeof fn === 'function' ? fn : null; }
@@ -65,9 +76,13 @@ export function onHoldsChange(fn) { _onChange = typeof fn === 'function' ? fn : 
  */
 export function holdsUnreadable() { return _unreadable; }
 
-/** 지금 목록(지난 것은 뺀다). */
+/**
+ * 지금 목록(지난 것은 뺀다) · gen = 이 읽기로 적용한 내용의 세대(재반증 r3770q R2 · R2b — 목록과 세대를 같은 읽기에서 얻는다. 따로 물으면 그 사이 바뀐 파일로
+ *   목록은 옛 판 · 세대는 새 판이 되어 설정 캐시가 다음 내용 변경까지 옛 Map 을 들었다).
+ */
 export function loadHolds(now = Date.now()) {
-  const st = statSig();   // 읽기 **전** 서명 — 읽는 사이 파일이 바뀌면 다음 세대 확인에서 다시 읽는다(놓치지 않는 쪽)
+  // 읽기 **전** 서명 — 읽는 사이 파일이 바뀌면 다음 세대 확인에서 다시 읽는다(놓치지 않는 쪽). 리더가 재읽기 간격 안이면(못 읽음) 디스크를 보지 않으므로 stat 도 하지 않는다(r3770q E1)
+  const st = _reader.due() ? statSig() : null;
   const r = _reader.read();
   if (r.kind === 'read-error') _unreadable = true;   // 직전 목록을 이어 쓴다 — 세대 그대로(판이 바뀐 것이 아니다)
   else {
@@ -79,12 +94,15 @@ export function loadHolds(now = Date.now()) {
     if (sig !== _sig) _gen += 1;
     _unreadable = false; _sig = sig; _stat = st;
   }
-  return { holds: _last.filter((h) => h.until > now), unreadable: _unreadable };
+  return { holds: _last.filter((h) => h.until > now), unreadable: _unreadable, gen: _gen };
 }
 
 /** 판정용 Map — 키 holdKey(vcenterId, vmId). */
-export function activeHoldMap(now = Date.now()) {
-  return new Map(loadHolds(now).holds.map((h) => [holdKey(h.vcenterId, h.vmId), h]));
+export function activeHoldMap(now = Date.now()) { return activeHolds(now).map; }
+/** 판정용 Map + 그 Map 을 만든 읽기의 세대 · 못 읽음 표지(설정 캐시가 셋을 한 번에 기록한다 — r3770q R2 · R2b). */
+export function activeHolds(now = Date.now()) {
+  const r = loadHolds(now);
+  return { map: new Map(r.holds.map((h) => [holdKey(h.vcenterId, h.vmId), h])), gen: r.gen, unreadable: r.unreadable };
 }
 
 /**
@@ -141,3 +159,5 @@ export function releaseHolds(keys, now = Date.now()) {
 }
 
 export function _resetHoldsForTest() { _reader.reset(); _last = []; _unreadable = false; _sig = null; _stat = null; }
+/** 시험 — 막 바뀐 파일을 믿지 않는 창(ms). 인자 없으면 기본값. */
+export function _setHoldsRacyMsForTest(ms = RACY_MS_DEFAULT) { RACY_MS = ms; }

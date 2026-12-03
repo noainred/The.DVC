@@ -15,7 +15,7 @@ import { config } from '../config.js';
 import { atomicWriteFileSync, safeLoadText } from '../util/atomicWrite.js';
 import { makeJsonFileReader } from '../util/jsonFileLoad.js';   // 결정(56~75 남긴 것) 71
 import { numOrNull } from '../util/numOrNull.js';
-import { activeHoldMap, onHoldsChange, holdsUnreadable, holdsGeneration } from './holds.js';
+import { activeHolds, onHoldsChange, holdsGeneration } from './holds.js';
 
 export const SETTINGS_FILE_NAME = 'vm-hygiene.json';
 const FILE = () => path.join(config.configDir, 'vm-hygiene.json');
@@ -86,19 +86,21 @@ const _reader = makeJsonFileReader(FILE, { parse: (t) => { const p = JSON.parse(
  * v3.28.0: 스냅샷 보류(holds.js)를 **열거되지 않는 속성** holds 로 붙인다 — 판정(hygieneFindings)은 보고, 저장 · 응답 · rev 에는 섞이지 않는다.
  * 보류를 바꾸면 캐시를 버린다(onHoldsChange). 기한은 판정이 지금 시각으로 다시 본다.
  */
-const withHolds = (o) => { try { Object.defineProperty(o, 'holds', { value: activeHoldMap(), enumerable: false, configurable: true }); } catch { /* 얼린 객체 — 보류 없이 */ } return o; };
+// 재반증 r3770q R2 · R2b(경합 주입 재현): 붙인 Map · 그 세대 · 못 읽음 표지는 **같은 읽기 한 번**(activeHolds)에서 얻는다 — 예전에는 Map 을 붙인 뒤 세대를 따로 물어,
+//   그 사이 밖에서 바뀐 파일로 Map 은 옛 판 · 세대는 새 판이 되어 다음 내용 변경 · 쓰기 · 재시작까지 옛 Map 으로 판정했다.
+const withHolds = (o) => { const h = activeHolds(); try { Object.defineProperty(o, 'holds', { value: h.map, enumerable: false, configurable: true }); } catch { /* 얼린 객체 — 보류 없이 */ } return h; };
 onHoldsChange(() => { cache = null; });
 // 153회차(재현): 보류 파일을 **읽지 못한 채** 만든 캐시는 그때의 목록(직전 목록 — 기동 직후면 빈 목록)을 굳히지 않는다. 예전에는 기동 때 읽기 오류였으면
 //   파일이 다시 읽혀도 캐시의 빈 Map 이 그대로라(보류 쓰기 · 설정 저장 · 재시작 전까지) 보류한 VM 이 위반으로 판정되고 알림에 실렸다.
-//   읽기 오류 동안만 호출마다 다시 붙인다 — 디스크는 공용 리더의 재읽기 간격(30초)으로만 본다(간격 안이면 직전 목록으로 Map 만 다시 만든다).
-let cacheHoldsUnread = false;
+//   그때는 ‘읽기 오류 동안 호출마다 다시 붙이기’ 로 막았고, 이제 아래 세대가 덮는다 — 못 읽는 동안 Map 은 직전 적용 내용 그대로이고, 다시 읽혀 적용한 내용이
+//   달라지면(기동 직후 못 읽음은 적용한 내용이 없어 늘 달라진다) 세대가 올라 다시 붙인다(r3770q — 표지로 다시 붙이는 길은 같은 결과라 걷어 냄 · 시험 N153-1).
 // 재반증 r3770p P1(재현): 붙인 보류 Map 을 보류 세대에 묶는다 — 쓰기 API 밖에서 파일이 바뀌면(못 읽음에서 다른 내용으로 풀림 · 손으로 고침 · 손상 · 지움)
 //   onHoldsChange 가 불리지 않아, 읽히던 때 만든 캐시가 옛 Map 으로 판정(카드 · VM 구성 점검 · 알림 · 스냅샷 화면)했다. 세대는 holds.js 가 파일 상태를 따라 올린다.
 let cacheHoldsGen = null;
 export function loadVmHygieneSettings() {
   if (cache) {
     const c = cache;
-    if (cacheHoldsUnread || holdsGeneration() !== cacheHoldsGen) { withHolds(c); cacheHoldsUnread = holdsUnreadable(); cacheHoldsGen = holdsGeneration(); }
+    if (holdsGeneration() !== cacheHoldsGen) cacheHoldsGen = withHolds(c).gen;
     return c;
   }
   let base = { ...DEFAULTS, notify: { ...DEFAULTS.notify } };
@@ -107,7 +109,9 @@ export function loadVmHygieneSettings() {
   const r = _reader.read();
   if (r.kind === 'read-error') {
     const { updatedAt: _a, updatedBy: _b, ...core0 } = base;
-    return withHolds({ ...core0, updatedAt: null, updatedBy: null, unreadable: true, rev: 'unreadable' });
+    const o = { ...core0, updatedAt: null, updatedBy: null, unreadable: true, rev: 'unreadable' };
+    withHolds(o);
+    return o;
   }
   if (r.kind === 'ok') {
     const p = r.value;
@@ -118,10 +122,17 @@ export function loadVmHygieneSettings() {
     console.warn(`[vm-hygiene] 설정 파일을 읽지 못했습니다 — 원본을 .corrupt 로 보존하고 기본값으로 시작합니다: ${safeLoadText(r.error) || '사유 미상'}`);
   }
   const { updatedAt = null, updatedBy = null, ...core } = base;
-  cache = withHolds({ ...core, updatedAt, updatedBy, rev: revOf(core) });
-  cacheHoldsUnread = holdsUnreadable(); cacheHoldsGen = holdsGeneration();
+  const c = { ...core, updatedAt, updatedBy, rev: revOf(core) };
+  const h = withHolds(c);
+  cache = c; cacheHoldsGen = h.gen;
   return cache;
 }
+
+/**
+ * 판정 개정 — 설정 개정(rev) + 보류 세대. 판정 결과(VM 구성 점검 · VM 신호 · VM 분석)를 담는 응답 캐시 열쇠는 이것을 쓴다:
+ *   rev 는 열거되는 설정만 보므로(보류 Map 은 열거되지 않는 속성) rev 만 열쇠에 넣으면 보류를 바꾼 뒤 TTL 동안 옛 판정이 나갔다(재반증 r3770q 관찰 — 이 판 이전부터).
+ */
+export function vmHygieneJudgeRev(s = loadVmHygieneSettings()) { return `${s?.rev ?? '-'}.h${holdsGeneration()}`; }
 
 export function saveVmHygieneSettings(body, user) {
   const cur = loadVmHygieneSettings();

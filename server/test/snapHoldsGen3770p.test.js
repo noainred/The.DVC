@@ -23,7 +23,7 @@ fs.writeFileSync(path.join(DIR, 'vcenters.json'), JSON.stringify({ vcenters: [{ 
 const express = (await import('express')).default;
 const { queryNormalizer } = await import('../src/util/queryNormalize.js');
 const { store } = await import('../src/store.js');
-const { setHold, loadHolds, HOLDS_FILE_NAME, _resetHoldsForTest, holdsGeneration } = await import('../src/vmhygiene/holds.js');
+const { setHold, loadHolds, HOLDS_FILE_NAME, _resetHoldsForTest, holdsGeneration, _setHoldsRacyMsForTest } = await import('../src/vmhygiene/holds.js');
 const { _resetVmHygieneSettings, loadVmHygieneSettings } = await import('../src/vmhygiene/settings.js');
 const { READ_RETRY_MS, _setJsonFileLoadClockForTest } = await import('../src/util/jsonFileRead.js');
 
@@ -114,6 +114,7 @@ test('P1b: 읽히는 동안 밖에서 파일 내용이 바뀌어도(쓰기 API �
 
 test('P2b: 읽히는 동안에는 세대 확인이 파일 내용을 읽지 않는다(stat 만 — 스냅샷 목록 요청 20번 · 판정 설정 읽기 20번 — 0번)', async () => {
   clear();
+  _setHoldsRacyMsForTest(0);   // 막 바뀐 파일 창(r3770q R3 — 그 안에서는 일부러 다시 읽는다 · snapHoldsGen3770q) 밖에서 잰다
   assert.equal(setHold({ vcenterId: 'vc-1', vmId: 'vc-1:a', vmName: 'erp-app-02', days: 30, reason: '이관' }, 'kim', NOW - DAY).ok, true);
   await send('fadm', 'GET', '/api/tools/snapshots');                          // 판정 설정 캐시 · 응답 캐시를 만든다
   const orig = fs.readFileSync; let reads = 0;
@@ -122,7 +123,7 @@ test('P2b: 읽히는 동안에는 세대 확인이 파일 내용을 읽지 않�
     for (let i = 0; i < 20; i++) assert.equal((await send('fadm', 'GET', '/api/tools/snapshots')).status, 200);
     for (let i = 0; i < 20; i++) loadVmHygieneSettings();
     assert.equal(reads, 0);
-  } finally { fs.readFileSync = orig; clear(); }
+  } finally { fs.readFileSync = orig; _setHoldsRacyMsForTest(); clear(); }
 });
 
 test('P2: 못 읽음 동안 스냅샷 목록 요청마다 디스크를 보지 않는다(30초 간격 안 0번 · 지나면 1번) · 콘솔은 첫 실패 한 줄', async () => {

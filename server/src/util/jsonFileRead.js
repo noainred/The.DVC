@@ -75,5 +75,7 @@ export function makeJsonFileReader(fileOf, { parse = parseJsonObject, preserve =
     reset() { lastError = null; retryAt = 0; },
     /** 읽기 오류로 다시 읽기를 기다리는 중인가. */
     pending: () => !!lastError,
+    /** 다음 read() 가 디스크를 보는가(재읽기 간격 안이 아닌가) — 부르는 쪽이 그 전에 하는 stat 도 간격을 따르게(보류 세대 r3770q E1). */
+    due: () => !(lastError && inRetryWindow(_now(), retryAt, retryMs)),
   };
 }
