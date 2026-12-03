@@ -31,7 +31,7 @@ const latestRows = () => osDb().db.prepare('SELECT * FROM vm_os_latest ORDER BY 
 
 function fresh() {
   _resetOsRecorder(); osStore._resetOsStore(); _resetOsDb();
-  for (const f of [DB_FILE(), `${DB_FILE()}-wal`, `${DB_FILE()}-shm`, path.join(config.configDir, 'os-inventory.json')]) { try { fs.rmSync(f, { recursive: true, force: true }); } catch { /* */ } }
+  for (const f of [DB_FILE(), `${DB_FILE()}-wal`, `${DB_FILE()}-shm`, path.join(config.configDir, 'os-inventory.json'), path.join(config.configDir, 'os-inventory.json.floor')]) { try { fs.rmSync(f, { recursive: true, force: true }); } catch { /* */ } }
 }
 
 const R94 = L('Rocky Linux', '9.4', 'Rocky Linux 9.4 (Blue Onyx)', '5.14.0-427.42.1.el9_4.x86_64');

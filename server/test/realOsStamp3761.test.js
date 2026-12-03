@@ -22,7 +22,7 @@ const ROCKY9 = { os: 'Rocky Linux 9.4 (Blue Onyx)', osVersion: '9.4', family: 'R
 
 function fresh() {
   _resetOsRecorder(); osStore._resetOsStore(); _resetOsDb();
-  for (const f of [DB_FILE(), `${DB_FILE()}-wal`, `${DB_FILE()}-shm`, `${DB_FILE()}.moved`, `${DB_FILE()}.blocker`, JSON_FILE()]) { try { fs.rmSync(f, { recursive: true, force: true }); } catch { /* */ } }
+  for (const f of [DB_FILE(), `${DB_FILE()}-wal`, `${DB_FILE()}-shm`, `${DB_FILE()}.moved`, `${DB_FILE()}.blocker`, JSON_FILE(), `${JSON_FILE()}.floor`]) { try { fs.rmSync(f, { recursive: true, force: true }); } catch { /* */ } }
 }
 /** 이 프로세스가 DB 를 놓친다(재시작 + DB 자리에 폴더) — 다음 읽기 · 쓰기는 JSON 모드. realOs369 S27 과 같은 꼴. */
 function loseDb() {
@@ -2655,4 +2655,126 @@ test('87 손상 · 조작한 한도 레코드의 순번이 따라갈 한도(2^52
     const rows = osDb().db.prepare('SELECT vm_id, sq, ok_sq FROM vm_os_guest').all();
     for (const r of rows) assert.ok(Number.isSafeInteger(r.sq) && Number.isSafeInteger(r.ok_sq), `${r.vm_id}: 순번 ${r.sq} · ${r.ok_sq} — 안전한 정수를 넘어 쓰지 못했다(없음 = 읽을 때 0 · 'Number(null) === 0' 으로 거르지 않는다)`);
   } finally { clock.reset(); unq(); endTimers(); }
+});
+
+/*
+ * 88~91 — 반증 10회차 U2(R10 이 만든 퇴행 — 레코드가 없는 파일에는 첫 레코드 칸 ff 를 실을 곳이 없다)와 그 남긴 것 ⑪ · ⑩ 을 시험으로(R11 — 바닥 옆 파일).
+ *   88 · 89 · 91 은 b2c9cb62(R10)에서 실패한다(A/B — docs/rules/vcenter.md R11).
+ */
+const SIDE_FILE = () => `${JSON_FILE()}.floor`;
+/** 옆 파일의 바닥 — { wt, sq } 또는 null. */
+function sideFloor() {
+  let v; try { v = fs.readFileSync(SIDE_FILE(), 'utf8'); } catch { return null; }
+  const m = /^(\d{1,16}):(\d{1,16})$/.exec(v);
+  return m ? { wt: Number(m[1]), sq: Number(m[2]) } : null;
+}
+/** 바닥(미래 1시간 · 한도 + 큰 순번)인 f 를 들여온 뒤 정리로 keep 만 남기고(빈 목록이면 모두) 지운다 — f 의 표지 { w, q } 를 준다. */
+function floorThenPrune(kind, keep) {
+  osStore.getOsResults(); osStore.upsertOs(gvm('vc-a', 'keep'), RHEL94); osStore.upsertOs(gvm('vc-a', 'f'), RHEL94);
+  clock.adv(2_000); clock.adv(30_000);
+  const j = JSON.parse(fs.readFileSync(JSON_FILE(), 'utf8')); const w = kind === 'lim' ? LIM79 : Date.now() + 3_600_000;
+  const q = kind === 'lim' ? 1e15 : 1;
+  j['vc-a:f'] = { ...j['vc-a:f'], os: ROCKY('9.3').os, osVersion: '9.3', wt: w, sq: q, owt: w, osq: q };
+  fs.writeFileSync(JSON_FILE(), JSON.stringify(j)); touchAsClock();
+  clock.adv(5_000); crashNow(); osStore.getOsResults();
+  assert.equal(osStore.getScanInfo('vc-a:f')?.osVersion, '9.3', `${kind}: 시험 전제 — 들여왔다`);
+  clock.adv(20_000);
+  pruneTo(keep.length ? keep : ['zzz']); clock.adv(2_000);                 // 'zzz' — 그 vCenter 의 목록이 비지 않게(모든 기록을 지운다)
+  const g = osDb().db.prepare('SELECT wt, sq FROM vm_os_guest_gone WHERE vm_id=?').get('vc-a:f');
+  assert.ok(g && Number(g.wt) >= w, `${kind}: 시험 전제 — 삭제 표지가 그 표지 위`);
+  return { w, q, g };
+}
+/** 다음 프로세스가 DB 없이(JSON 모드) f 를 다시 조회하고, 그다음 기동에서 DB 가 돌아온다 — f 의 버전을 준다. */
+function rescanWithoutDbThenBoot(kind) {
+  crashNow(); clock.adv(10_000);
+  loseDb(); osStore.getOsResults();
+  assert.equal(osStore.osStoreMode(), 'json', `${kind}: 시험 전제 — JSON 모드`);
+  osStore.upsertOs(gvm('vc-a', 'f'), ROCKY('9.5')); clock.adv(2_000);
+  clock.adv(60_000);
+  osStore._resetOsStore(); dbBack(); osStore.getOsResults();
+  return osStore.getScanInfo('vc-a:f')?.osVersion;
+}
+
+test('88 모든 VM 을 지워 파일에 레코드가 없을 때도(바닥 칸을 실을 레코드가 없다) — 바닥이 미래 · 한도면 다음 프로세스가 DB 없이 다시 조회한 결과를 다음 기동이 거르지 않는다: 바닥 옆 파일(반증 10회차 U2 · R10 의 퇴행)', () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const unq = quietOn();
+  const fc = fileClock();
+  try {
+    for (const kind of ['ahead', 'lim', 'lim-nofile']) {                   // nofile — 빈 파일마저 없어졌다(손으로 지움 · 그 파일을 뺀 복원 — 읽기의 '없음' 경로)
+      fresh(); clock.set(0);
+      const { g } = floorThenPrune(kind.startsWith('lim') ? 'lim' : kind, []);
+      assert.deepEqual(JSON.parse(fs.readFileSync(JSON_FILE(), 'utf8')), {}, `${kind}: 시험 전제 — 레코드가 없는 파일`);
+      if (kind.endsWith('nofile')) fs.rmSync(JSON_FILE());
+      const sf = sideFloor();
+      assert.ok(sf && (sf.wt > Number(g.wt) || (sf.wt === Number(g.wt) && sf.sq >= Number(g.sq))), `${kind}: 옆 파일 바닥 ${JSON.stringify(sf)} 이 삭제 표지 ${g.wt}:${g.sq} 아래다(바닥은 준 표지의 가장 큰 것 — 읽는 쪽이 그 뒤로 올린다)`);
+      assert.equal(rescanWithoutDbThenBoot(kind), '9.5', `${kind}: 레코드가 없는 파일 — 다시 조회한 결과를 DB 에만 있던 (앞선) 삭제 표지로 걸렀다`);
+    }
+  } finally { fc.undo(); clock.reset(); unq(); endTimers(); }
+});
+
+test('89 옛 판(표지를 모른다)이 그 사이 JSON 을 다시 써 바닥 칸이 사라져도 — 다음 프로세스가 DB 없이 다시 조회한 결과를 다음 기동이 거르지 않는다: 옆 파일은 옛 판이 건드리지 않는다(R10 남긴 것 ⑪)', () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const unq = quietOn();
+  const fc = fileClock();
+  try {
+    for (const kind of ['ahead', 'lim']) {
+      fresh(); clock.set(0);
+      floorThenPrune(kind, ['keep']);
+      const fl = JSON.parse(fs.readFileSync(JSON_FILE(), 'utf8'));
+      for (const v of Object.values(fl)) { delete v.wt; delete v.sq; delete v.owt; delete v.osq; delete v.ff; }   // 옛 판이 다시 씀(아는 칸만)
+      fs.writeFileSync(JSON_FILE(), JSON.stringify(fl)); touchAsClock();
+      assert.equal(rescanWithoutDbThenBoot(kind), '9.5', `${kind}: 옛 판이 다시 쓴 파일 — 다시 조회한 결과를 앞선 삭제 표지로 걸렀다`);
+      assert.ok(osStore.getScanInfo('vc-a:keep'));
+    }
+  } finally { fc.undo(); clock.reset(); unq(); endTimers(); }
+});
+
+test('90 바닥 옆 파일을 쓰지 못해도(그 자리에 폴더) — JSON 은 그대로 쓰고 경고는 한 번: 결과가 바닥보다 중요하다 · 다시 쓸 수 있게 되면 옆 파일이 돌아온다', () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const warns = []; const w0 = console.warn; const l0 = console.log;
+  console.warn = (...a) => warns.push(a.join(' ')); console.log = () => {};
+  try {
+    fresh(); clock.set(0);
+    osStore.getOsResults(); crashNow();                                      // DB 를 만들어 둔다(loseDb 가 옮긴다)
+    fs.mkdirSync(SIDE_FILE(), { recursive: true });
+    loseDb(); osStore.getOsResults();
+    assert.equal(osStore.osStoreMode(), 'json');
+    osStore.upsertOs(gvm('vc-a', 'a'), RHEL94); clock.adv(2_000);
+    osStore.upsertOs(gvm('vc-a', 'b'), RHEL94); clock.adv(2_000);
+    const j = JSON.parse(fs.readFileSync(JSON_FILE(), 'utf8'));
+    assert.ok(j['vc-a:a'] && j['vc-a:b'], '옆 파일을 쓰지 못해 JSON 도 쓰지 않았다');
+    assert.equal(warns.filter((m) => m.includes('.floor')).length, 1, `경고가 한 번이 아니다: ${warns.filter((m) => m.includes('.floor')).length}`);
+    fs.rmSync(SIDE_FILE(), { recursive: true, force: true });
+    osStore.upsertOs(gvm('vc-a', 'c'), RHEL94); clock.adv(2_000);
+    assert.ok(sideFloor(), '다시 쓸 수 있게 된 뒤에도 옆 파일이 없다');
+  } finally { console.warn = w0; console.log = l0; clock.reset(); endTimers(); }
+});
+
+test('91 지우는 저장의 먼저 쓰기가 실패하고(디스크 가득 — 큰 JSON 만) 트랜잭션은 성공한 뒤 종료해도 — 옆 파일을 먼저 썼으면 다음 프로세스가 DB 없이 다시 조회한 결과를 다음 기동이 거르지 않는다(R8 · R10 남긴 것 ⑩)', () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const unq = quietOn();
+  const fc = fileClock();
+  const ren0 = fs.renameSync;
+  try {
+    for (const kind of ['ahead', 'lim']) {
+      fresh(); clock.set(0);
+      let full = false;
+      fs.renameSync = function (from, to) { if (full && String(to) === JSON_FILE()) throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' }); return ren0.call(this, from, to); };
+      const before = () => { full = true; };
+      // floorThenPrune 와 같되 지우기 직전에 JSON 쓰기만 막는다
+      osStore.getOsResults(); osStore.upsertOs(gvm('vc-a', 'keep'), RHEL94); osStore.upsertOs(gvm('vc-a', 'f'), RHEL94);
+      clock.adv(2_000); clock.adv(30_000);
+      const j = JSON.parse(fs.readFileSync(JSON_FILE(), 'utf8')); const w = kind === 'lim' ? LIM79 : Date.now() + 3_600_000; const q = kind === 'lim' ? 1e15 : 1;
+      j['vc-a:f'] = { ...j['vc-a:f'], os: ROCKY('9.3').os, osVersion: '9.3', wt: w, sq: q, owt: w, osq: q };
+      fs.writeFileSync(JSON_FILE(), JSON.stringify(j)); touchAsClock();
+      clock.adv(5_000); crashNow(); osStore.getOsResults();
+      clock.adv(20_000);
+      before(); pruneTo(['keep']); clock.adv(2_000);
+      const g = osDb().db.prepare('SELECT wt FROM vm_os_guest_gone WHERE vm_id=?').get('vc-a:f');
+      assert.ok(g && Number(g.wt) >= w, `${kind}: 시험 전제 — 트랜잭션은 성공(삭제 표지)`);
+      assert.equal(JSON.parse(fs.readFileSync(JSON_FILE(), 'utf8'))['vc-a:f']?.osVersion, '9.3', `${kind}: 시험 전제 — JSON 은 지우기 전 그대로`);
+      full = false;
+      assert.equal(rescanWithoutDbThenBoot(kind), '9.5', `${kind}: JSON 을 쓰지 못한 지우는 저장 뒤 — 다시 조회한 결과를 앞선 삭제 표지로 걸렀다`);
+    }
+  } finally { fs.renameSync = ren0; fc.undo(); clock.reset(); unq(); endTimers(); }
 });
