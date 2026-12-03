@@ -83,6 +83,7 @@ function initSqlite() {
     addMissingColumns(db, 'snap_vcday', [['count_unknown', 'INTEGER']]);
     addMissingColumns(db, 'snap_item', [['demo', 'INTEGER NOT NULL DEFAULT 0']]);   // v3.76.0 데모 표지(아래 머리말 · purgeDemoSnapHist)
     db.exec('CREATE INDEX IF NOT EXISTS idx_snapitem_demo ON snap_item (demo) WHERE demo = 1');   // 부분 색인 — 표지 있는 항목만(정리 · 빠른 길이 전체를 훑지 않게)
+    db.exec('CREATE INDEX IF NOT EXISTS idx_snapdemo_day ON snap_demo (day)');   // 재반증 8차 P1: 폴러가 매 분 부르는 날짜 조회(demoOfDay)가 표를 훑지 않게 — 기본 키는 (vcenter_id, day) 라 day 단독 조회에 못 쓴다
     try { fs.chmodSync(DB_PATH, 0o600); } catch { /* best effort */ }
     const st = {
       vcdayStatus: db.prepare('SELECT status FROM snap_vcday WHERE day = ? AND vcenter_id = ?'),

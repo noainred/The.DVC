@@ -815,6 +815,8 @@ test('⑪ 7차 Y3 · Y2 — 데모 기록은 실제 자료를 바꾸지 않고 �
   const ids = new Set(vcs.map((v) => String(v.id)));
   const small = { ...SNAP, vcenters: vcs, vms: SNAP.vms.filter((v) => ids.has(String(v.vcenterId))), hosts: [], datastores: [] };
   const v0 = String(vcs[0].id);
+  const plan = x.db.prepare('EXPLAIN QUERY PLAN SELECT vcenter_id FROM snap_demo WHERE day = ?').all('2026-01-01').map((r) => r.detail).join(' | ');
+  assert.match(plan, /^SEARCH snap_demo USING (COVERING )?INDEX/, `폴러가 매 분 부르는 날짜 조회는 색인을 쓴다(8차 P1) — ${plan}`);
   const vcday = (d, id) => x.db.prepare('SELECT status, vms, snaps FROM snap_vcday WHERE day = ? AND vcenter_id = ?').get(d, id);
   const prev = store.snapshot;
   if (!x.st.metaGet.get('started')) x.st.metaSet.run('started', dayKeyOf(NOW - 300 * DAY));   // 데모 과거분(기록이 하나도 없을 때만)이 이 시험의 날을 미리 채우지 않게
