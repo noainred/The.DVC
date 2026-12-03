@@ -8,7 +8,7 @@
 import { config, clampIntervalMs } from '../config.js';
 import { createChangeLogger } from '../util/logThrottle.js';
 import { resilientFetch } from '../util/resilientFetch.js';
-import { collectMany } from '../bmstor/collect.js';
+import { collectMany, makeBmstorCredGate } from '../bmstor/collect.js';
 import { agentHeaders, withAgentQuery } from './agentNameCarry.js'; // v2.629 A6-01: 원문 이름 헤더는 한글 이름에서 fetch 가 던진다
 import zlib from 'node:zlib';
 import { promisify } from 'node:util';
@@ -93,9 +93,11 @@ export async function runBmstorWorkerOnce() {
     const { jobs } = await readJsonCapped(r, EDGE_RESPONSE_MAX_BYTES, '중앙 응답');
     if (!jobs || !jobs.length) { _last = { at: Date.now(), ok: true, jobs: 0 }; return null; } // v2.600 EDGE2600-07: 성공 인출(0건)도 상태 갱신 — 끈적한 오류 방지
     let postErr = null;
+    // 점검 3회차 R3S-2 재반증 R4: 한 번에 받은 잡 여럿(밀린 잡 · 재인출)은 서버 단독 비밀번호 일괄 문 하나를 나눠 쓴다 — 잡마다 따로면 같은 틀린 비밀번호가 잡마다 1번씩 더 갔다
+    const credGate = makeBmstorCredGate();
     for (const job of jobs) {
       let results;
-      try { results = await collectMany(Array.isArray(job.servers) ? job.servers : []); }
+      try { results = await collectMany(Array.isArray(job.servers) ? job.servers : [], { credGate }); }
       catch (e) { results = (job.servers || []).map((s) => ({ id: s.id, ok: false, mounts: [], error: e.message })); }
       // 결과에서 자격증명이 나가지 않게 용량 필드만 회신(collectMany 결과가 이미 그 형태지만 명시 필터).
       // v2.915: 디스크 I/O 표본(io · ioError)도 올린다 — 수치뿐이다. 중앙은 sanitizeBmResult 로 아는 필드만 받는다(엣지 export 필드 = 중앙 화이트리스트).

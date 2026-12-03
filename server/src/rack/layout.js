@@ -246,6 +246,15 @@ export function cleanRackInput(body = {}, { partial = false } = {}) {
 }
 
 /**
+ * iDRAC 등록 서버의 법인(순수) — 등록부의 법인(DataCenter) 칸, 없으면 그 서버 vCenter 의 법인 할당. 판정은 이것 하나
+ * (랙 조회의 법인별 서버 · 데모 원장 넣기 `mock/demo/rack.js` 가 같은 함수로 묶는다 — 둘이 갈리면 데모 장비가 '미연결' 로 보인다).
+ * @param {object} s 등록부 항목 · @param {Object<string,string>} assign vCenter → 법인(`datacenter/store.js getDatacenterAssign`)
+ */
+export function serverCorpOf(s, assign) {
+  return String(s?.datacenterId || assign?.[String(s?.vcenterId || s?.mappedVcenterId || '')] || '');
+}
+
+/**
  * 랙 합계(순수) — 사용 U · 계획 전력 · 무게. 못 읽은(비어 있는) 값은 합에 넣지 않고 **몇 대 중 몇 대**인지 함께 돌려준다
  * (CLAUDE.md '못 읽은 값은 0 이 아니다' — 부분 합을 전체처럼 보이지 않게).
  * 같은 U 를 앞 · 뒤로 나눠 쓴 반깊이 장비는 U 를 한 번만 센다.

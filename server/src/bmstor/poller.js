@@ -53,6 +53,8 @@ function noteAuth(srv, r, { logged = false } = {}) {
   if (!srv) return r;
   // 3회차 F4(재현): 로그인은 됐는데 df 가 실패한 결과(Windows · 마운트 없음)도 자격은 맞다 — 정지를 푼다(코어 readServer 와 같은 기준)
   if (r?.ok || logged) { authGuard.clearAuthStop(srv.id); return r; }
+  // 점검 3회차 R3S-2: 문(계정 탐침 · 일괄 문)이 보내지 않은 결과(authErrorCode — 접속 0회)는 서버별 인증 정지를 걸지 않는다(그 서버는 거부를 본 적이 없다)
+  if (r?.authErrorCode) return r;
   if (isAuthResult(r)) {
     const rec = authGuard.markAuthStopped(srv.id, srv, r.error || 'SSH 인증 실패');
     console.warn(`[bmstor] ${srv.name || srv.host}: 인증 실패로 주기 수집 정지(${rec.attempts}회) — 비밀번호를 고치면 자동 재개합니다`);
@@ -242,17 +244,25 @@ async function collectViaEdge(agent, servers) {
  * v3.24 반증 F2: 중앙 직접 수집 한 대 — 공통 계정 비밀번호 접속이면 계정 탐침(sshaccess/accountGate)을 지난다.
  *   거부 판정은 접속 단계 표지(authFailed — collect.js 가 isSshAuthError 로 세운다)만 · 보내지 않은 결과는 authErrorCode(사용 기록 · 인증 정지에 들지 않는다).
  */
-const gatedCollect = (s) => gateAccountLogin(s, () => {
+const bmstorRejected = (r) => r?.authFailed === true;
+const gateHeld = (code) => ({ ok: false, mounts: [], error: AUTH_ERROR[code] || AUTH_ERROR['account-stopped'], authErrorCode: code });
+// 점검 3회차 R3S-2 · 반증 F5: 두 번째 인자 onLoggedIn — 서버 단독 비밀번호 일괄 문(collect.js collectMany)의 탐침이면 로그인 순간에 대기자를 푼다
+const gatedCollect = (s, { onLoggedIn: gateLoggedIn = null } = {}) => gateAccountLogin(s, () => {
   // 4회차 R4S-3: 장비 시한 안에서(탐침 대기는 시한 밖 — run 안에서 연다) · 시한이면 로그인 · 송신 표시를 잇는다(탐침 판정)
   let logged = false; let pwSent = false;
-  return withDeadline(collectDeadlineMs(), (signal) => collectServer(s, { signal, onLoggedIn: () => { logged = true; }, onPasswordSent: () => { pwSent = true; } }), '스토리지 수집 시한 초과')
+  return withDeadline(collectDeadlineMs(), (signal) => collectServer(s, { signal, onLoggedIn: () => { logged = true; gateLoggedIn?.(); }, onPasswordSent: () => { pwSent = true; } }), '스토리지 수집 시한 초과')
     .catch((e) => { const o = { ok: false, mounts: [], error: String(e?.message || e).slice(0, 300) }; return logged ? markLoggedIn(o) : pwSent ? markPasswordSent(o) : o; });
 }, {
   feature: 'bm-storage',
-  rejected: (r) => r?.authFailed === true,
-  stopped: (code) => ({ ok: false, mounts: [], error: AUTH_ERROR[code] || AUTH_ERROR['account-stopped'], authErrorCode: code }),
+  rejected: bmstorRejected,
+  stopped: gateHeld,
 });
 
+/*
+ * 점검 3회차 R3S-2(재현 — 서버 명령 일괄 4대는 틀린 비밀번호 1번인데 이어진 bm-storage 주기 한 번이 남은 7대에 7번): **서버 단독 비밀번호**의 일괄 문은
+ *   collect.js collectMany 안에 있다(주기 하나 = 호출 하나 · 엣지 위임 잡 · 중앙 PUSH 도 같은 함수 — 반증 F8). 보내지 않은 서버에는 서버별 인증 정지를 걸지 않는다(noteAuth — authErrorCode)
+ *   · 계정 단위 정지는 공통 계정에만. 대기는 장비 시한 밖(gatedCollect 의 run 이 시한을 연다).
+ */
 /** 전체 1회 수집. 진행 중이면 { skipped: true } — 폴러/수동 API 가 같은 가드를 쓴다. */
 /*  v2.720(감사 R1-03·B2-01): `demoOnly` — 데모 계정의 수동 수집은 데모 서버(mock-)만 합성한다. 사람이 등록한 서버(중앙 SSH·엣지 잡·
  *   엣지 PUSH)는 건드리지 않고 뺀 대수를 skippedNonDemo 로 밝힌다. */

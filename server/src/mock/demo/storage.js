@@ -110,6 +110,15 @@ export function demoStorageDevices(dcOf = (v) => v) {
   }));
 }
 
+/**
+ * 데모 장비의 랙 실장 재료(2026-12-03 — 랙 실장도 데모 `mock/demo/rack.js`) — 같은 장비 표에서 이름 · 종류 · 노드 수 · 법인만(접속 정보 없음).
+ * @param {(vcId:string)=>string} dcOf vCenter → DataCenter id
+ * @returns {Array<{id:string,name:string,type:string,nodes:number,datacenterId:string,vc:string}>}
+ */
+export function demoStorageRackSpecs(dcOf = (v) => v) {
+  return SPECS.map((s) => ({ id: `${DEMO_PREFIX}st-${s.k}`, name: s.name, type: s.type, nodes: s.nodes, datacenterId: s.dc || dcOf(s.vc) || s.vc || '', vc: s.vc || '' }));
+}
+
 const r2 = (x) => Math.round(x * 10) / 10;
 const VERSION = { isilon: 'OneFS 9.5.0.4', unity480: 'Unity OE 5.4.0.0.5.094', powerstore: 'PowerStoreOS 3.6.1.0', powermax: 'PowerMaxOS 10.1.0.2', vmax: 'HYPERMAX OS 5978.711', xtremio: 'XIOS 6.4.1-20', vplex: 'GeoSynchrony 6.2.0.05', metronode: 'Metro node 8.0.1.0' };
 const POWER_SRC = {

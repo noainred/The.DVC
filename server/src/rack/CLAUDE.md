@@ -1,6 +1,6 @@
 # 랙 실장도(`server/src/rack/` · 라우트 `routes/api/rack.js` · 화면 `web/src/views/tools/RackTool.jsx`) 불변조건
 
-설계: `docs/design/rack-elevation/README.md` · 조회 계정 가림 재설계 `docs/design/rack-mask-redesign/README.md`(2026-11-27 컨펌 — 안 B′ · 지금은 1단계 '닫기' 까지). 회귀: `test/rackLedger.test.js` · `test/rackRoutes.test.js` · `test/rackVersions.test.js` · `test/rackAudit1124.test.js`(2026-11-24 점검) · `test/rackPerf1126.test.js`(개선 1 · 2) · `test/rackGaps{Pure,Db,Routes,Head,Leak,R2x,R2sec,Refute,R3x}1126.test.js` · `test/rackGapsR3fix1126.test.js`(가림 순수 함수를 느린 기준 구현과 무작위 대조 포함) · `test/rackMaskMatrix1126.test.js`(가림 표기 행렬 × 응답 경로 — **가림 판정을 고치면 이 표에 표기를 더할 것**)(2026-11-26 점검 1~3회차) · `web/src/views/tools/{rackView,rackViewGaps1126}.test.js`.
+설계: `docs/design/rack-elevation/README.md` · 조회 계정 가림 재설계 `docs/design/rack-mask-redesign/README.md`(2026-11-27 컨펌 — 안 B′ · 지금은 1단계 '닫기' 까지). 회귀: `test/rackLedger.test.js` · `test/rackRoutes.test.js` · `test/rackVersions.test.js` · `test/rackAudit1124.test.js`(2026-11-24 점검) · `test/rackPerf1126.test.js`(개선 1 · 2) · `test/rackGaps{Pure,Db,Routes,Head,Leak,R2x,R2sec,Refute,R3x,R3fix}1126.test.js` · `test/demoRack1203.test.js` · `test/rackMaskMatrix1126.test.js`(가림 표기 행렬 × 응답 경로 — **가림 판정을 고치면 이 표에 표기를 더할 것**)(2026-11-26 점검 1~3회차) · `web/src/views/tools/{rackView,rackViewGaps1126}.test.js`.
 
 - **원장은 중앙 한 곳**(2026-11-20 사용자 결정). 사람이 정한 위치만 저장한다 — 상태 · 온도 · 전력 측정값은 넣지 않고 화면을 그릴 때 수집 모듈에서 잇는다.
   계층은 법인(`datacenter/store.js` DataCenter = 법인 묶음) → 데이터센터(site · 물리) → 전산실 → 랙 → 배치. 법인 하나에 데이터센터가 여럿일 수 있다.
@@ -17,6 +17,7 @@
   되돌리기도 새 판(되돌리기를 되돌릴 수 있다) · 되돌리기는 이력(rack_log)을 지우지 않는다 · 판이 없는 법인은 **첫 변경 전에도** 기준 판(`ensureBaseline`) ·
   판 압축 해제는 `SNAP_MAX_BYTES` 상한 + 실패 경고(내용 없이) · 차이 결과 캐시는 (법인, 판, 최신 판) 키 + 사본 반환 · 차이에는 시리얼 값을 싣지 않는다(필드 이름만). 판정은 `rack/versions.js`.
   회귀 `test/rackVersions.test.js`(변이 13건 전부 잡힘).
+- **데모 원장(mock — `docs/rules/demo.md` v3.75.0)**: 쓴 적 없는 원장에만 · 법인마다 트랜잭션 하나 · 실서비스 정리는 최신 판이 넣은 판 그대로인 법인만 — **새 원장 쓰기 경로는 판을 남길 것**(정리가 판으로 사람 손을 본다).
 - 겹침 판정은 서버 `layout.js placementIssue` 가 진실 — 웹 `rackView.js` 는 끌어 놓는 동안 미리 보기만 하고, 두 판정은 `rackView.test.js` 가 같은 입력으로 대조한다.
 - **2026-11-24 점검(5축 + 반증 1인 · 확정 25건)에서 고정한 것**: 랙 합계에는 **후면 전용 장비도** 든다(`rackTotals` 가 앞 · 뒤 같은 U 를 한 번만 센다 — 라우트에서 거르지 말 것) ·
   비관리자 판본은 IP 로 등록한 서버의 id · 이름을 `addressMatcher` 로 가리고(토큰 · '이름 가림') OS 호스트 이름은 관리자만 · 시리얼을 가리는 판본은 이름 속 서비스 태그도 `stripTag` ·
@@ -29,8 +30,7 @@
   핸들을 열 때 · 닫을 때 비운다 · 판 모양은 여전히 `buildSnapshot` 하나. 시리얼 중복 · 놓인 키 집합은 `rack_place_key(key, place_id)` 색인에서 — 장비 행을 쓰는 곳
   (놓기 · 고치기 · 빼기 · 되돌리기)이 같은 트랜잭션에서 `setPlaceKeys` 로 맞추고, 색인이 없던 원장은 열 때 한 번 채운다(`rack_meta placeKeys`). 새 장비 쓰기 경로(엑셀 가져오기 등)도 `setPlaceKeys` 를 부를 것.
   자기 점검 `RACK_SELF_CHECK=1`(랙 테스트 전부가 켠다)은 캐시로 만든 판 · 색인 판정을 원장 훑기와 매번 대조해 다르면 던진다 — SQL 로 원장을 직접 고친 테스트는 `_resyncForTest()`.
-  실측(장비 5,100대 법인 · 4 vCPU 컨테이너 · 중앙값): 전산실 10곳이면 옮기기 33 → 12ms · 시리얼 고치기 45 → 10ms, **전산실 1곳에 다 있으면** 36 → 32ms · 46 → 32ms(그 전산실을 통째로 다시 읽는다) ·
-  판 크기 67 → 72KB(gzip 1단계) · `placedSerialKeys` 는 5ms 그대로. 미배치 서버 목록은 법인당 `UNPLACED_MAX` 대까지 싣고 화면이 검색어로 거른다(`rackView.js matchUnplaced`).
+  실측은 `docs/rules/rack.md` '개선 1 · 2 실측'(전산실 1곳에 다 있으면 이득이 작다). 미배치 서버 목록은 법인당 `UNPLACED_MAX` 대까지 싣고 화면이 검색어로 거른다(`rackView.js matchUnplaced`).
 - **조회 계정 응답은 칸 목록 투영 · 가림 재료는 줄지 않는다(2026-11-27 · 사용자 컨펌 '안 B′ · 메모는 관리자 전용' · 6 · 7회차 점검 반영 — 상세 `docs/rules/rack.md` 2026-11-27 · 11-28 절)**:
   응답은 **적어 둔 칸만** 싣는다 — `rack/project.js`(데이터센터 · 전산실 · 랙 종류 · 랙 · 장비 · hw · 연결 정보 `projectLink` · 판 차이)와 라우트(전산실 응답 머리 · 이력 줄 · 판 머리). 행을 펼쳐 싣지 않는다.
   관리자만: 메모 · 등록부 서버 이름 · OS 호스트 이름 · 관리 주소 · 미배치 목록(그 밖에는 대수 + `unplacedListed:false`) · 되돌리기 미리 보기 · 작업자.
