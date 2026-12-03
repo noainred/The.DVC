@@ -2340,6 +2340,7 @@ test('74 내보내기의 미룬 들여오기 트랜잭션이 실패하면 — �
     x.st.guestUpsert = { run: (...a) => { calls += 1; if (fail && calls % N === 0) throw Object.assign(new Error('database or disk is full(시험)'), { errcode: 13 }); return up0.run(...a); } };
     let bursts = 0;
     for (let t = 0; t < 600_000; t += 1_000) { const c0 = calls; clock.adv(1_000); if (calls !== c0) bursts += 1; }
+    assert.equal(calls, bursts * N, `시도마다 트랜잭션 하나(N행)여야 한다 — 얹을 때 같은 파일을 다시 들여왔다(${calls} ≠ ${bursts}×${N} · 변이 S6c)`);
     assert.equal(osStore.osStoreStatus().importPending, false, '들여오기 트랜잭션이 실패했는데 그 병합을 얹지 않았다');
     assert.equal(osStore.getScanInfo('vc-a:v0')?.os, ROCKY('9.4').os);
     assert.ok(bursts <= 12, `10분 동안 DB 쓰기 시도 ${bursts}회 — 늘린 간격(10 · 20 · 40 · 80초)을 따르지 않았다(예전: 30초마다 통째로 다시 들여옴 = 20회)`);
@@ -2407,5 +2408,21 @@ test('77 옛 판이 남긴 내보내기 표지(내보낸 시각 · 순번 없음
     osDb().db.exec('DROP TRIGGER boom');
     crashNow(); osStore.getOsResults();                                      // P3 — 들여온다
     assert.equal(osStore.getScanInfo('vc-a:v')?.os, ROCKY('9.5').os, '옛 판의 앞선 내보내기 표지 아래로 쓴 결과를 다음 기동이 걸렀다');
+  } finally { clock.reset(); unq(); endTimers(); }
+});
+
+test('78 지우는 저장이 파일을 먼저 쓰고 흡수했다고 적었으면 — 그 뒤 바뀐 것이 없는 동안 내보내기가 같은 파일을 다시 쓰지 않는다(R8 S3 의 비용 — 30초 뒤 내보내기를 앞당긴 것 · 변이 S3d)', () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const unq = quietOn();
+  try {
+    fresh(); clock.set(0);
+    osStore.getOsResults(); osStore.upsertOs(gvm('vc-a', 'keep'), RHEL94); osStore.upsertOs(gvm('vc-a', 'v'), RHEL94);
+    clock.adv(2_000); clock.adv(30_000);                                      // 저장 · 내보냄
+    pruneTo(['keep']); clock.adv(2_000);                                      // 지우는 저장 — 파일을 먼저 쓴다
+    const id1 = fs.statSync(JSON_FILE(), { bigint: true });
+    assert.equal(JSON.parse(fs.readFileSync(JSON_FILE(), 'utf8'))['vc-a:v'], undefined);
+    clock.adv(31_000); clock.adv(31_000);                                     // 바뀐 것 없음 — 내보내기 타이머가 남았어도 다시 쓰지 않는다
+    const id2 = fs.statSync(JSON_FILE(), { bigint: true });
+    assert.ok(id2.ino === id1.ino && id2.mtimeNs === id1.mtimeNs, '지우는 저장이 쓰고 흡수했다고 적은 파일을 내보내기가 30초 뒤 통째로 다시 썼다');
   } finally { clock.reset(); unq(); endTimers(); }
 });
