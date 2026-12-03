@@ -7,13 +7,13 @@
  * 지금 상태는 서버(snaphist/view.js holdRows)가 정한다 — ‘확인 못 함’(그 vCenter 를 지금 못 읽음)을 ‘VM 없음’ 으로 단정하지 않는다.
  * 좁은 화면(720px 이하)은 표 대신 카드로 쌓는다(가로로 밀지 않음 · 여러 건 고르기는 넓은 화면에서만).
  */
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { postJson } from '../../../api.js';
 import { STable } from '../../../components/STable.jsx';
 import { useNarrowScreen } from '../../../components/useNarrowScreen.js';
 import { requireChanged } from '../../changeResult.js';
 import { numOrNull } from '../../../numOrNull.js';
-import { HOLD_VIEWS, HOLD_STATE_CLS, holdMatch, holdSummary, holdStateText, holdLeftDays, holdSort, holdKeyOf, holdPlaceText, dateText, sameHoldForm } from './snapText.js';
+import { HOLD_VIEWS, HOLD_STATE_CLS, holdMatch, holdSummary, holdStateText, holdLeftDays, holdSort, holdKeyOf, holdPlaceText, dateText, sameHoldForm, holdFailPlace } from './snapText.js';
 
 /**
  * 연장 창의 기본 기간(반증 r3350 D2): 창은 ‘오늘부터 N일’ 로 다시 건다 — 고정 30일이면 80일 남은 보류의 ‘연장’ 이 기간을 줄였다.
@@ -61,6 +61,8 @@ export default function HoldList({ rows, isAdmin, unreadable = false, daysMax = 
   const [err, setErr] = useState('');
   const [notice, setNotice] = useState('');   // v3.77.0: 판이 바뀌어 거절된 사유 — 다시 받은 목록 위에 남긴다(잠깐 뜨고 사라지는 안내가 아니라)
   const [ext, setExt] = useState(null);      // 연장 창 { key, vcenterId, vmId, days, reason }
+  const extRef = useRef(null);
+  extRef.current = ext;
   const sum = holdSummary(rows, now);
   const ql = q.trim().toLowerCase();
   const shown = useMemo(() => holdSort(rows).filter((h) => holdMatch(h, view, now))
@@ -74,6 +76,13 @@ export default function HoldList({ rows, isAdmin, unreadable = false, daysMax = 
   const showBy = isAdmin && (rows || []).some((h) => h.by);
 
   const askRelease = (hs, label) => { setErr(''); setNotice(''); setExt(null); setAsk({ keys: hs, label }); };
+  // r3770c: 연장 창 저장 실패 — 판정 holdFailPlace(snapText) 하나. 'form' 이면 그 창 안(고쳐서 다시), 'note' 면 창을 닫고 목록 위 안내
+  //   (어느 VM 인지 이름을 붙인다 — 그 사이 다른 줄의 창이 열려 있을 수 있다) · 판이 바뀐 거절(409)이면 다시 받는다.
+  const extFail = (key, name, m, code) => {
+    if (holdFailPlace(extRef.current, key, code) === 'form') { setExt(sameHoldForm(key, (g) => ({ ...g, busy: false, error: m }))); return; }
+    setExt(sameHoldForm(key, null)); setNotice(name ? `${name} — ${m}` : m);
+    if (code === 'hold-changed') onChanged?.('');
+  };
   const doRelease = () => {
     if (!ask) return;
     setBusy(true); setErr('');
@@ -139,7 +148,7 @@ export default function HoldList({ rows, isAdmin, unreadable = false, daysMax = 
         <div className="snp-hext" aria-label={`${extRow.vmName} 보류 연장`}>
           <span><b>{extRow.vmName}</b> 연장 — 오늘부터 고른 기간 · 사유는 그대로 채워 둡니다</span>
           <ExtendForm form={ext} setForm={setExt} held onDone={(m) => { setExt(sameHoldForm(ext.key, null)); onChanged?.(m); }}
-            onStale={(m) => { setExt(sameHoldForm(ext.key, null)); setNotice(m); onChanged?.(''); }} />
+            onFail={(m, code) => extFail(ext.key, extRow.vmName, m, code)} />
         </div>
       )}
       {narrow ? (

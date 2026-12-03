@@ -502,3 +502,12 @@ export function holdAction(x, isAdmin) {
 export function sameHoldForm(key, next) {
   return (f) => (f && f.key === key ? (typeof next === 'function' ? next(f) : next) : f);
 }
+
+/**
+ * r3770c: 보류 창 저장이 실패했을 때 사유를 어디에 둘지 — 'form'(그 창 안 · 고쳐서 다시 저장) | 'note'(그 줄 · 보류 탭은 목록 위).
+ *   판이 바뀐 거절(409 hold-changed)은 늘 'note'(창을 닫고 다시 받는다 — 열어 둔 창은 옛 판을 들고 있다).
+ *   그 밖의 거절은 지금 열린 창이 그 키일 때만 'form' — 저장 중에 다른 줄의 창을 열었거나 닫았으면 'note'(사유가 어디에도 안 보이는 무음 실패 금지).
+ */
+export function holdFailPlace(openForm, key, code) {
+  return code !== 'hold-changed' && openForm && openForm.key === key ? 'form' : 'note';
+}
