@@ -86,6 +86,7 @@ describe('IMP-07 — edgelog/spec.js 표가 실재하고 빠짐이 없다', () =
       ['security/loginMonitor.js', '포탈 자체 서비스 — lastSummary 에 로그인 실패 계정명·IP 가 담긴다. 설정 › 보안 화면이 따로 있다. 등재는 별건'],
       ['perf/stallWatch.js', '포탈 자체 감시(v2.617, 수집·push/pull 아님) — 서비스 점검에 전용 행(stallwatch)이 있고, 멈춘 동안의 기록·스택은 그 노드의 journal [stallwatch] 줄에 남는다(엣지 로그 표의 폴러 판정(주기·최근 실행)과 뜻이 맞지 않는다)'],
       ['reports/dailyReport.js', '포탈 자체 서비스(메일 보고) — 설정 › 일일 보고 화면이 상태를 보여준다. 등재는 별건'],
+      ['mock/demo/rack.js', 'mock(데모) · 중앙 전용(v3.75 랙 실장도 데모 원장 — 엣지(EDGE_ALL · CENTRAL_URL)에서는 넣지도 걷지도 않는다. 넣기 · 실패는 콘솔 [mock] 줄, 실서비스 정리는 콘솔 [rack] 줄 · 감사 rack.demo-purge · 랙 화면 남은 데모 안내가 말한다)'],
     ]);
     const inSpec = new Set(STATUS_SPEC.map((s) => path.normalize(s.mod).replace(/^\.\.\//, '')));
     // ① index.js 의 start* import 원천
