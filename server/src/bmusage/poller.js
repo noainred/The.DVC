@@ -26,7 +26,7 @@ import { config } from '../config.js';
 import { store } from '../store.js';
 import { startAdaptiveTimer } from '../util/adaptiveTimer.js';
 import { withDeadline, isSshAuthError } from '../proxy/sshExec.js';
-import { createAuthGuard, isAuthFailureText, authStopText } from '../util/authGuard.js';
+import { createAuthGuard, isAuthFailureText, authStopText, isPeerRejectText } from '../util/authGuard.js';
 import { loadBmUsageSettings, bmUsageEnabled, enterpriseActive, onBmUsageSettingsChange, STORE_DEFAULTS, effectiveRawDays, SNAPSHOT_KEEP_DAYS, bmUsageLocalLoadError, RETENTION_MAX } from './settings.js';
 import { withResolvedAuth, authCredOf, AUTH_ERROR } from './onboard/refs.js'; // 7b: OS 등록 항목의 키 · 공통 계정 참조 → 접속 자격
 import { gateAccountLogin, PROBE_MISS_MAX } from '../sshaccess/accountGate.js';   // v3.24 반증 F2: 같은 공통 계정 비밀번호는 탐침 하나의 결과를 본 뒤에
@@ -673,6 +673,8 @@ export function planPeakForCycle(realTargets = [], { intervalMs, st = storeOf(),
 const osLoginRejected = (r) => !!r && r.ok === false && !r.authErrorCode && isSshAuthError({ message: String(r.error || '') });
 /** 문(계정 탐침 · 일괄 문)이 보내지 않았을 때의 OS 결과 — authErrorCode(접속 0회: 소요 · 사용 기록 · 서버별 인증 정지에 들지 않는다 · 결측 사유 gate-held). */
 const osGateHeld = (code) => ({ ok: false, error: AUTH_ERROR[code] || AUTH_ERROR['account-stopped'], authErrorCode: code });
+/** 호스트키 · 인증서 불신은 비밀번호 전에 끊긴다 — 일괄 문이 연결 실패 연속(망 끊김 추정)으로 세지 않는다. */
+const osPeerRefused = (r) => isPeerRejectText(String(r?.error || ''));
 /*
  * 점검 3회차 R3S-2: **서버 단독 비밀번호**(공통 계정 · 키 아님) OS 접속은 주기마다 일괄 문 하나(sshaccess/credGate.js — 같은 계정명 · 비밀번호는 탐침 하나의 결과를 본 뒤에 ·
  *   거부면 나머지를 보내지 않음). 탐침의 연결 실패가 PROBE_MISS_MAX 번 연달으면 이번에는 나머지를 보내지 않고, 다음 주기는 최근에 붙었던 서버부터 탐침한다(probeOrder).
@@ -707,11 +709,13 @@ async function collectOne(target, { trigger = 'auto', intervalMs = null, prevRun
     : entStopped ? Promise.resolve({ ok: false, kind: 'auth-stopped', error: authStopText(entStopped, `iDRAC 인증 실패로 주기 수집이 정지됐습니다(${entStopped.attempts}회 시도). 비밀번호를 고치면 자동 재개합니다.`), authStopped: entStopped })
       : idracTelemetryJob(target.idrac, { full, allowList }));
   // 6단계 수집 건강: OS(SSH) 세션 소요 — 실제로 연 경우만(정지 · 경로 없음은 재지 않는다 — 0 으로 세지 않는다).
-  let osMs = null;
-  const osT0 = Date.now();
+  // 반증 F7: SSH 소요(수집 건강 통계)는 접속을 시작한 때부터(계정 탐침 · 일괄 문 대기는 넣지 않는다 — 코어 readServer 와 같은 기준 · 예전에는 대기가 p50 을 부풀렸다).
+  //   ⚠ 서버 한 대 소요 ms(피크 창 예산 실측)는 대기를 **넣는다** — 대기자도 풀 자리를 쥐므로 주기 예측(평균 × 대상 ÷ 동시성)에는 그쪽이 맞다(재반증 정정).
+  let osMs = null; let osRunAt = null;
   // v3.24 반증 F2: 공통 계정 비밀번호 접속은 계정 탐침을 지난다 — 대기는 장비 시한 밖(시한은 탐침 뒤 run 안에서 연다).
   // 점검 2회차 B1: 장비 시한이 먼저 오면(비밀번호를 보낸 뒤 판정 전) 그 결과에도 표시 — 탐침 문이 남은 서버에 이어 보내지 않게
-  const osJob = () => gateAccountLogin(target.osHost, () => { let pwSent = false; let logged = false; return withDeadline(DEVICE_TIMEOUT_MS, (signal) => collectOsUsage(target.osHost, { signal, budgetMs: OS_BUDGET.effective, ...osStoreOpts(storeOf(), peakPlan), ...(logExtra ? { extraCommands: [logExtra] } : {}), top, onPasswordSent: () => { pwSent = true; }, onLoggedIn: () => { logged = true; } }), 'OS 수집 시한 초과')
+  // 반증 F5: gateHooks — 서버 단독 비밀번호 일괄 문의 탐침이면 로그인 순간에 대기자를 푼다(피크 창 표본이 끝날 때까지 풀 자리를 쥐지 않게)
+  const osJob = (gateHooks = null) => gateAccountLogin(target.osHost, () => { let pwSent = false; let logged = false; return withDeadline(DEVICE_TIMEOUT_MS, (signal) => { osRunAt = Date.now(); return collectOsUsage(target.osHost, { signal, budgetMs: OS_BUDGET.effective, ...osStoreOpts(storeOf(), peakPlan), ...(logExtra ? { extraCommands: [logExtra] } : {}), top, onPasswordSent: () => { pwSent = true; }, onLoggedIn: () => { logged = true; gateHooks?.loggedIn?.(); } }); }, 'OS 수집 시한 초과')
       .catch((e) => { const o = { ok: false, error: String(e?.message || e).slice(0, 300) }; return logged ? markLoggedIn(o) : pwSent ? markPasswordSent(o) : o; }); }, {
       feature: 'bm-usage',
       rejected: osLoginRejected,
@@ -720,10 +724,10 @@ async function collectOne(target, { trigger = 'auto', intervalMs = null, prevRun
   // 점검 3회차 R3S-2: 서버 단독 비밀번호는 이 주기의 일괄 문을 먼저 지난다(대기는 장비 시한 밖 — 시한은 osJob 의 run 안에서 연다)
   const ownPwGate = typeof credGate === 'function' && usesOwnPassword(target.osHost);
   jobs.push((target.paths.includes('os') && !stopped)
-    ? (ownPwGate ? credGate(credKey(target.osHost), osJob).then((r) => { _probeOrder.note(target.key, r, osLoginRejected); return r; }) : osJob())
+    ? (ownPwGate ? credGate(credKey(target.osHost), osJob).then((r) => { _probeOrder.note(target.key, r, osLoginRejected, osPeerRefused); return r; }) : osJob())
       // 1회차 점검 D6: 자격 해석이 막아(authErrorCode — 키 사용 중지 · 폴더 · 기능 · 퇴역 · 바꿔치기) 또는 주소가 없어 **접속하지 않은** 결과는 소요에 넣지 않는다
       //   (예전: 0~1ms 로 들어가 p50 을 끌어내렸다 — 법인 키 사용 중지면 한 법인 전체). 정지 · 경로 없음과 같은 원칙(bmPerfStage6Health ②).
-      .then((r) => { osMs = (r?.authErrorCode || r?.notConnected) ? null : Date.now() - osT0; return r; })
+      .then((r) => { osMs = (r?.authErrorCode || r?.notConnected || osRunAt == null) ? null : Date.now() - osRunAt; return r; })
     : Promise.resolve(stopped ? { ok: false, error: authStopText(stopped, `인증 실패로 주기 수집이 정지됐습니다(${stopped.attempts}회 시도). 비밀번호를 고치면 자동 재개합니다.`), authStopped: stopped } : null));
   const [idrac, os] = await Promise.all(jobs);
   // 자격 해석이 막아 접속하지 않은 키(사용 중지 · 폴더 · 기능 · 바꿔치기)는 ‘사용’ 이 아니다 — 주기마다 실패로 쌓지 않는다(반증 D3).
@@ -1105,7 +1109,7 @@ export async function pollBmUsageOnce({ trigger = 'auto', demoOnly = false } = {
       await yM();
     }
     // 점검 3회차 R3S-2: 서버 단독 비밀번호 일괄 문은 주기 하나에 하나(같은 계정명 · 비밀번호 N대가 틀린 비밀번호를 N번 보내지 않게) · 목록은 탐침 순서(최근에 붙었던 서버부터)
-    const credGate = makeCredGate({ rejected: osLoginRejected, missMax: PROBE_MISS_MAX, held: osGateHeld });
+    const credGate = makeCredGate({ rejected: osLoginRejected, skip: osPeerRefused, missMax: PROBE_MISS_MAX, held: osGateHeld, recheck: true });
     const realResults0 = collectTargets.length ? await pool(_probeOrder.order(collectTargets, (tg) => tg.key), CONCURRENCY, (tg) => withSlot(() => collectOne(tg, { trigger, intervalMs, prevRunMs, runT0: t0, peakPlan, logExtra: (tg.paths || []).includes('os') ? L.logExtraFor(tg, logCtx) : null, credGate, top: topOn })).catch((e) => ({ ok: false, target: tg, error: String(e?.message || e) }))) : [];
     const MR = mj ? MAINT : null;
     for (const r of markInMaint(realResults0, maintOf)) MR?.countSuppression('collectFail', r.inMaint.ids);

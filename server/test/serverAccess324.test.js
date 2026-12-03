@@ -457,11 +457,11 @@ test('⑩ 반증 F2 — 같은 공통 계정을 물려받는 서버 5대가 한 
   assert.match(src('bmusage/poller.js'), /gateAccountLogin\(target\.osHost, \(\) => \{ let pwSent = false; let logged = false; return withDeadline\(DEVICE_TIMEOUT_MS/);
   // 점검 2회차 A1: 집중 모니터링도 같은 문을 지난다
   assert.match(src('bmusage/focus/run.js'), /sess\.hasOs \? gateAccountLogin\(osHostNow, /);
-  // 점검 3회차 R3S-2: 주기 수집 함수는 cycleCollect(서버 단독 비밀번호 일괄 문 → gatedCollect · 그 밖은 gatedCollect 그대로)
-  assert.match(src('bmstor/poller.js'), /collectMany\(probeOrder\.order\(central\), \{ collect: cycleCollect\(makeCredGate\(/);
-  assert.match(src('bmstor/poller.js'), /if \(!usesOwnPassword\(s\)\) return gatedCollect\(s\);\n\s+const r = await credGate\(credKey\(s\), \(\) => gatedCollect\(s\)\);/);
+  assert.match(src('bmstor/poller.js'), /collectMany\(central, \{ collect: gatedCollect \}\)/);
+  // 점검 3회차 R3S-2 · 반증 F8: 서버 단독 비밀번호 일괄 문은 collectMany 안(중앙 주기 · 엣지 위임 잡 · 중앙 PUSH 가 같은 함수) — 탐침은 로그인 순간에 대기자를 푼다
+  assert.match(src('bmstor/collect.js'), /if \(usesOwnPassword\(s\)\) \{\n\s+out = await credGate\(credKey\(s\), \(hooks\) => collect\(s, \{ onLoggedIn: hooks\.loggedIn \}\)\);/);
   // 4회차 R4S-3: 수집은 장비 시한 안에서(탐침 대기는 시한 밖 — gateAccountLogin 의 run 안에서 연다)
-  assert.match(src('bmstor/poller.js'), /const gatedCollect = \(s\) => gateAccountLogin\(s, \(\) => \{[\s\S]{0,400}?withDeadline\(collectDeadlineMs\(\), \(signal\) => collectServer\(s, \{ signal,/);
+  assert.match(src('bmstor/poller.js'), /const gatedCollect = \(s(?:, \{ onLoggedIn: gateLoggedIn = null \} = \{\})?\) => gateAccountLogin\(s, \(\) => \{[\s\S]{0,400}?withDeadline\(collectDeadlineMs\(\), \(signal\) => collectServer\(s, \{ signal,/);
   // 키 로그인(판 없음)은 문을 지나지 않는다
   let nk = 0; await Promise.all(Array.from({ length: 3 }, () => G.gateAccountLogin({ credAccountId: z.id, name: 'k' }, async () => { nk += 1; return { ok: false, error: 'auth' }; }, opts)));
   assert.equal(nk, 3);

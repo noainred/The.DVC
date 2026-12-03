@@ -5,6 +5,9 @@ import './_isolateConfig.js';
  *   (서버 명령 일괄은 makeCredGate 로 1번이었다). 서버별 인증 정지(util/authGuard)는 첫 거부 뒤에야 그 서버만 멈춘다.
  *   ① 문 자체(판정 = loginMark · 접속 단계 표지 · 연결 실패 3연속이면 보류 · 탐침 순서) ② bm-storage 실제 주기(가짜 sshd 6대) ③ bm-usage 실제 주기(같은 6대 · 실제 OS 수집기)
  *   ④ · ④-b 연결 실패 3연속 보류 뒤 다음 주기는 보내지 않은 서버부터(죽은 서버가 늘 앞에 서지 않는다 — 두 폴러) ⑤ 결측 사유 · 문구 · 판정 코어 하나.
+ *   반증 1인(2026-12-02) 확정분: ⑥ 비밀번호를 받고 답하지 않는 서버(F1) · 그 서버만 비밀번호가 다른 로컬 계정(F2)이 매 주기 · 수동 탐침으로 고착해 정상 서버를 막지 않는다
+ *   ⑦ 엣지 위임 잡 · 중앙 PUSH 경로(collectMany 기본 — F8)도 주기당 1번 · 밀린 잡 여럿은 문 하나(재반증 R4) · 탐침은 로그인 순간 대기자를 푼다(F5)
+ *   ⑧ 재반증 R1 — bm-usage 가 오류 문구를 자를 때 호스트키 표지를 남긴다(일괄 문 skip · 결측 사유 host-key).
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -23,6 +26,9 @@ process.env.DATA_SOURCE = 'live';
 process.env.SSRF_ALLOW_LOOPBACK = 'true';
 process.env.SSH_HOSTKEY_POLICY = 'observe';
 process.env.BMSTOR_IO_SAMPLE_SEC = '0';   // df 만(I/O 표본 exec 없음 — 시도 수와 무관)
+// 비밀번호를 받고 답하지 않는 서버(⑥)를 기다리는 로그인 시한 — 운영 기본 15초를 시험에서 줄인다(osSsh 는 모듈 로드 때 읽는다 — import 전에)
+process.env.BMSTOR_SSH_TIMEOUT_MS = '3000';
+process.env.BMUSAGE_SSH_TIMEOUT_MS = '3000';
 delete process.env.CENTRAL_URL;
 test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
 
@@ -30,6 +36,7 @@ const VAULT = await import(`${SRC}/security/secretVault.js`);
 VAULT.saveSecretsPolicy({ mode: 'encrypted', level: 1 });
 const BM = await import(`${SRC}/bmstor/registry.js`);
 const BP = await import(`${SRC}/bmstor/poller.js`);
+const BC = await import(`${SRC}/bmstor/collect.js`);
 const CG = await import(`${SRC}/sshaccess/credGate.js`);
 const RS = await import(`${SRC}/sshaccess/readServer.js`);
 const LM = await import(`${SRC}/sshaccess/loginMark.js`);
@@ -45,26 +52,33 @@ const ssh2 = (await import('ssh2')).default;
 /* ── 가짜 sshd 여럿 — 상태(비밀번호 · 본 시도)를 함께 쓴다(같은 AD 계정을 쓰는 서버 여러 대) ── */
 const ST = { passwords: { svc: 'PW-OLD' }, seen: [] };
 const { privateKey: HOSTKEY } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs1', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } });
-async function fakeSshd() {
-  const srv = new ssh2.Server({ hostKeys: [HOSTKEY] }, (client) => {
+/** opts.hang — 비밀번호를 받고 답하지 않는다(PAM · sssd 멈춤) · opts.pw — 그 서버만의 실제 비밀번호(로컬 계정) · opts.execDelayMs — 명령이 늦다 · opts.port · opts.hostKey — 같은 주소에 새 키(재설치) */
+const newHostKey = () => crypto.generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs1', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } }).privateKey;
+async function fakeSshd(opts = {}) {
+  const srv = new ssh2.Server({ hostKeys: [opts.hostKey || HOSTKEY] }, (client) => {
     client.on('authentication', (ctx) => {
       if (ctx.method !== 'password') return ctx.reject(['password']);
-      ST.seen.push({ username: ctx.username, password: ctx.password });
-      return ST.passwords[ctx.username] === ctx.password ? ctx.accept() : ctx.reject(['password']);
+      ST.seen.push({ username: ctx.username, password: ctx.password, at: Date.now() });
+      if (opts.hang) return undefined;   // 답하지 않음
+      const want = opts.pw ? opts.pw[ctx.username] : ST.passwords[ctx.username];
+      return want === ctx.password ? ctx.accept() : ctx.reject(['password']);
     });
     client.on('ready', () => client.on('session', (accept) => {
       const s = accept();
       s.on('exec', (acc, _rej, info) => {
         const stream = acc();
-        if (info.command.startsWith('df')) stream.write('Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/sda1 1000 500 500 50% /\n');
-        else stream.write('ok\n');
-        stream.exit(0); stream.end();
+        const out = () => {
+          if (info.command.startsWith('df')) stream.write('Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/sda1 1000 500 500 50% /\n');
+          else stream.write('ok\n');
+          stream.exit(0); stream.end();
+        };
+        if (opts.execDelayMs) setTimeout(out, opts.execDelayMs); else out();
       });
     }));
     client.on('error', () => {});
   });
-  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
-  return { port: srv.address().port, close: () => srv.close() };
+  await new Promise((r) => srv.listen(opts.port || 0, '127.0.0.1', r));
+  return { port: srv.address().port, close: () => new Promise((r) => srv.close(() => r())) };
 }
 /** 닫힌 포트(연결 거부 — 비밀번호를 보내지 않는 연결 실패). */
 async function closedPort() {
@@ -76,7 +90,14 @@ async function closedPort() {
 }
 const N = 6;
 const SSHDS = await Promise.all(Array.from({ length: N + 3 }, () => fakeSshd()));
-test.after(() => SSHDS.forEach((x) => x.close()));
+// ⑥ 멈추는 서버 하나 + 정상 셋(계정 hng) · 그 서버만 실제 비밀번호가 다른 로컬 계정 하나 + 정상 셋(계정 loc) ⑦ 엣지 경로 여섯(edg) · 명령이 늦은 넷(slw)
+const HNG = await Promise.all([fakeSshd({ hang: true }), fakeSshd(), fakeSshd(), fakeSshd()]);
+const LOC = await Promise.all([fakeSshd({ pw: { loc: 'LOC-ODD' } }), fakeSshd(), fakeSshd(), fakeSshd()]);
+const EDG = await Promise.all(Array.from({ length: 6 }, () => fakeSshd()));
+const SLW = await Promise.all(Array.from({ length: 4 }, () => fakeSshd({ execDelayMs: 1500 })));
+// ⑧ 호스트키가 바뀔 셋(재설치) + 정상 둘(계정 hkx)
+const HKX = await Promise.all(Array.from({ length: 5 }, () => fakeSshd()));
+test.after(() => [...SSHDS, ...HNG, ...LOC, ...EDG, ...SLW, ...HKX].forEach((x) => x.close()));
 const tries = (pw) => ST.seen.filter((x) => x.password === pw).length;
 const byName = (n) => BM.listBmServersRaw().find((x) => x.name === n);
 const save = (body) => { const r = BM.saveBmServer({ host: '127.0.0.1', vcenterId: 'vcX', os: 'linux', mounts: ['/'], ...body }); assert.equal(r.ok, true, r.reason); return byName(body.name); };
@@ -99,16 +120,64 @@ test('① 문 자체 — 판정은 loginMark · 접속 단계 표지 · 거부�
   const rej = (r) => r?.authFailed === true;
   assert.equal(CG.credVerdict(LM.markLoggedIn({ ok: false, error: 'df: Permission denied' }), rej), 'ok');
   assert.equal(CG.credVerdict({ ok: false, loggedIn: true }, rej), 'ok');
-  assert.equal(CG.credVerdict(LM.markPasswordSent({ ok: false, error: 'timeout' }), rej), 'rejected');
+  assert.equal(CG.credVerdict(LM.markPasswordSent({ ok: false, error: 'timeout' }), rej), 'sent', '보낸 뒤 판정 모름 — 문은 거부처럼 막되 탐침 순서는 거부와 같이 맨 뒤');
   assert.equal(CG.credVerdict({ ok: false, error: 'All configured authentication methods failed' }, rej), 'other', '문구로는 거부를 판정하지 않는다');
   assert.equal(CG.credVerdict({ ok: false, authFailed: true }, rej), 'rejected');
   for (const x of [{ ok: false, authErrorCode: 'not-configured' }, { ok: false, busy: true }, { ok: false, notConnected: true }]) assert.equal(CG.credVerdict(x, rej), 'skip');
+  assert.equal(CG.credVerdict({ ok: false, authStopped: { attempts: 1 } }, rej), 'skip', '정지로 시도하지 않음 — 접속 0회');
+  // 호스트키 · 인증서 불신(비밀번호 전에 끊김)은 호출부 skip 으로 — 연결 실패 연속(망 끊김 추정)으로 세지 않는다
+  const peer = (r) => String(r?.error || '').includes('[SSH_HOSTKEY_UNTRUSTED]');
+  assert.equal(CG.credVerdict({ ok: false, error: '[SSH_HOSTKEY_UNTRUSTED] x' }, rej, peer), 'skip');
+  assert.equal(CG.credVerdict({ ok: false, error: '[SSH_HOSTKEY_UNTRUSTED] x' }, rej), 'other');
   // 거부면 한 번만 · 나머지는 held(호출부 모양)
   const held = (code) => ({ ok: false, held: code });
   let n = 0;
   const g1 = CG.makeCredGate({ rejected: rej, missMax: 3, held });
   const r1 = await Promise.all(Array.from({ length: 6 }, () => g1('k', async () => { n += 1; await new Promise((r) => setTimeout(r, 5)); return { ok: false, authFailed: true }; })));
   assert.equal(n, 1); assert.equal(r1.filter((x) => x.held === 'same-cred-rejected').length, 5);
+  // 보낸 뒤 판정 모름도 이번에는 나머지를 보내지 않는다(서버 쪽에서는 거부로 셌을 수 있다)
+  n = 0;
+  const g1s = CG.makeCredGate({ rejected: rej, missMax: 3, held });
+  const r1s = await Promise.all(Array.from({ length: 4 }, () => g1s('k', async () => { n += 1; await new Promise((r) => setTimeout(r, 5)); return LM.markPasswordSent({ ok: false, error: 'Timed out while waiting for handshake' }); })));
+  assert.equal(n, 1); assert.equal(r1s.filter((x) => x.held === 'same-cred-rejected').length, 3);
+  // 반증 F5: 탐침이 로그인 순간 hooks.loggedIn() 을 부르면 대기자는 탐침의 수집이 끝나기 전에 간다
+  {
+    const order = [];
+    let finishProbe;
+    const g = CG.makeCredGate({ rejected: rej, missMax: 3, held });
+    const probe = g('k', async (hooks) => { order.push('probe-login'); hooks.loggedIn(); await new Promise((r) => { finishProbe = r; }); order.push('probe-done'); return { ok: true }; });
+    const waiters = [1, 2].map(() => g('k', async () => { order.push('waiter'); return { ok: true }; }));
+    // 해제가 없으면 대기자가 탐침 끝을 기다리고 탐침은 시험이 끝내 주기를 기다린다 — 멈추지 않고 실패하도록 시한을 둔다(변이 N2)
+    let timer;
+    const released = await Promise.race([Promise.all(waiters).then(() => true), new Promise((r) => { timer = setTimeout(() => r(false), 2000); })]);
+    clearTimeout(timer);
+    const atRelease = [...order];   // 탐침을 끝내기 전의 순서
+    finishProbe(); await probe; await Promise.all(waiters);
+    assert.equal(released, true, '대기자가 탐침 수집이 끝나기를 기다렸다(로그인 순간 해제 없음)');
+    assert.deepEqual(atRelease, ['probe-login', 'waiter', 'waiter'], '대기자는 탐침이 끝나기 전에 갔다');
+    // 부르지 않으면 예전처럼 run 이 끝날 때 판정(코어 · 일괄은 그대로)
+    const order2 = [];
+    let fin2;
+    const g2b = CG.makeCredGate({ rejected: rej });
+    const p2 = g2b('k', async () => { await new Promise((r) => { fin2 = r; }); order2.push('probe-done'); return { ok: true }; });
+    const w2 = g2b('k', async () => { order2.push('waiter'); return { ok: true }; });
+    await new Promise((r) => setTimeout(r, 20));
+    assert.deepEqual(order2, []);
+    fin2(); await Promise.all([p2, w2]);
+    assert.deepEqual(order2, ['probe-done', 'waiter']);
+  }
+  // 반증 F3: recheck — 탐침이 로그인된 뒤에도 확실한 거부(접속 단계 표지)가 나오면 아직 안 간 서버는 보내지 않는다 · 보낸 뒤 모름으로는 뒤집지 않는다 · 기본(사람 일괄)은 끝까지
+  for (const recheck of [true, false]) {
+    let m = 0;
+    const g = CG.makeCredGate({ rejected: rej, held, recheck });
+    const run = (out) => async () => { m += 1; return out; };
+    assert.equal((await g('k', run({ ok: true }))).ok, true);
+    assert.equal(LM.wasPasswordSent(await g('k', run(LM.markPasswordSent({ ok: false, error: 'timeout' })))), true);
+    assert.equal((await g('k', run({ ok: false, authFailed: true }))).authFailed, true);
+    const last = await g('k', run({ ok: true }));
+    assert.equal(last.held, recheck ? 'same-cred-rejected' : undefined, `recheck ${recheck}`);
+    assert.equal(m, recheck ? 3 : 4);
+  }
   // 연결 실패 3연속이면 나머지는 보내지 않는다(같은 열쇠만 — 다른 열쇠는 따로)
   n = 0;
   const g2 = CG.makeCredGate({ rejected: rej, missMax: 3, held });
@@ -125,10 +194,14 @@ test('① 문 자체 — 판정은 loginMark · 접속 단계 표지 · 거부�
   const g4 = CG.makeCredGate();
   await Promise.all(Array.from({ length: 5 }, () => g4('k', async () => { n += 1; return { ok: false, error: 'connect' }; })));
   assert.equal(n, 5);
-  // 탐침 순서 — 닿음 0 · 기록 없음(보내지 않음 포함) 1 · 닿지 않음 2 · 같은 순위는 원래 순서
+  // 탐침 순서 — 닿음 0 · 기록 없음(보내지 않음 · 호스트키 포함) 1 · 닿지 않음 2 · 거부 · 보낸 뒤 모름 3(반증 F1 · F2 — 맨 앞이면 그 서버가 매 주기 탐침이 되어 정상 서버를 막았다)
   const po = CG.makeProbeOrder();
   po.note('a', { ok: false, error: 'connect' }, rej); po.note('b', { ok: true }, rej); po.note('c', { ok: false, authErrorCode: 'same-cred-unreached' }, rej); po.note('e', { ok: false, authFailed: true }, rej);
-  assert.deepEqual(po.order([{ id: 'a' }, { id: 'c' }, { id: 'd' }, { id: 'b' }, { id: 'e' }]).map((x) => x.id), ['b', 'e', 'c', 'd', 'a']);
+  po.note('f', LM.markPasswordSent({ ok: false, error: 'Timed out while waiting for handshake' }), rej); po.note('g', { ok: false, error: '[SSH_HOSTKEY_UNTRUSTED] x' }, rej, peer);
+  assert.deepEqual(po.order([{ id: 'e' }, { id: 'f' }, { id: 'a' }, { id: 'c' }, { id: 'g' }, { id: 'd' }, { id: 'b' }]).map((x) => x.id), ['b', 'c', 'g', 'd', 'a', 'e', 'f']);
+  // 다시 닿으면 앞으로(거부였던 서버도 비밀번호를 고치면 성공 → 0)
+  po.note('e', { ok: true }, rej);
+  assert.equal(po.rankOf('e'), 0);
 });
 
 test('② bm-storage 실제 주기 — 비밀번호가 바뀐 뒤 틀린 비밀번호는 주기 한 번에 1번(예전 6번) · 보내지 않은 5대는 서버별 인증 정지 없음', async () => {
@@ -258,10 +331,23 @@ test('⑤ 결측 사유 · 문구 · 판정 코어 하나 — 보내지 않음�
   const defs = walk(SRC).filter((f) => /function makeCredGate\b/.test(fs.readFileSync(f, 'utf8')));
   assert.deepEqual(defs.map((f) => path.relative(SRC, f)), [path.join('sshaccess', 'credGate.js')]);
   const src = (f) => fs.readFileSync(path.join(SRC, f), 'utf8');
-  for (const f of ['bmstor/poller.js', 'bmusage/poller.js']) {
+  // 문을 만드는 곳: bm-storage 는 collectMany(중앙 주기 · 엣지 위임 잡 · 중앙 PUSH 세 경로 — 반증 F8) · bm-usage 는 주기마다
+  for (const f of ['bmstor/collect.js', 'bmusage/poller.js']) {
     assert.match(src(f), /from '\.\.\/sshaccess\/credGate\.js'/, f);
-    assert.match(src(f), /makeCredGate\(\{ rejected: [A-Za-z]+, missMax: PROBE_MISS_MAX, held: [A-Za-z]+ \}\)/, `${f} — 주기마다 문 하나 · 연결 실패 보류`);
+    assert.match(src(f), /makeCredGate\(\{ rejected: [A-Za-z]+, skip: [A-Za-z]+, missMax: PROBE_MISS_MAX, held, recheck: true \}\)|makeCredGate\(\{ rejected: [A-Za-z]+, skip: [A-Za-z]+, missMax: PROBE_MISS_MAX, held: [A-Za-z]+, recheck: true \}\)/, `${f} — 문 하나 · 호스트키 건너뜀 · 연결 실패 보류 · 재확인`);
   }
+  // 엣지 두 경로는 collectMany 기본 수집(문 포함)을 그대로 쓴다 — collect 를 바꿔 끼우면 문을 지나지 않는다
+  assert.match(src('agent/bmstorWorker.js'), /const credGate = makeBmstorCredGate\(\);\n\s+for \(const job of jobs\) \{[\s\S]{0,80}await collectMany\(Array\.isArray\(job\.servers\) \? job\.servers : \[\], \{ credGate \}\)/, '한 번에 받은 잡 여럿은 문 하나(재반증 R4)');
+  assert.match(src('routes/collector.js'), /await bmstorCollectMany\(servers\)/);
+  // 정의는 하나: 연결 실패 상한(계정 탐침이 다시 내보낸다) · 문구(refs.AUTH_ERROR 가 가져다 쓴다)
+  assert.equal(AG.PROBE_MISS_MAX, CG.PROBE_MISS_MAX);
+  for (const code of CG.SAME_CRED_CODES) assert.equal(AUTH_ERROR[code], CG.SAME_CRED_TEXT[code]);
+  // bm-usage: 탐침의 로그인 순간을 문에 알린다(F5) · OS 소요는 접속을 시작한 때부터(F7 — 대기 제외)
+  assert.match(src('bmusage/poller.js'), /onLoggedIn: \(\) => \{ logged = true; gateHooks\?\.loggedIn\?\.\(\); \}/);
+  assert.match(src('bmusage/poller.js'), /osMs = \(r\?\.authErrorCode \|\| r\?\.notConnected \|\| osRunAt == null\) \? null : Date\.now\(\) - osRunAt;/);
+  // 서버 한 대 소요(피크 창 예산 실측)는 대기를 넣는다 — 대기자도 풀 자리를 쥔다(재반증 정정 — 주기 예측 평균 × 대상 ÷ 동시성)
+  assert.match(src('bmusage/poller.js'), /return \{ ok, target, built, idrac, os, ent, ms: Date\.now\(\) - t0, osMs,/);
+  assert.match(src('bmstor/poller.js'), /onLoggedIn: \(\) => \{ logged = true; gateLoggedIn\?\.\(\); \}/);
   // credGate.js 는 무의존 leaf(node:crypto · loginMark 만 — 폴러 · 코어가 순환 없이 함께 쓴다)
   const imports = [...src('sshaccess/credGate.js').matchAll(/^import .* from '([^']+)';$/gm)].map((m) => m[1]).sort();
   assert.deepEqual(imports, ['./loginMark.js', 'node:crypto']);
@@ -270,4 +356,100 @@ test('⑤ 결측 사유 · 문구 · 판정 코어 하나 — 보내지 않음�
   assert.ok(noteAuthBody.indexOf('if (r?.authErrorCode) return r;') >= 0
     && noteAuthBody.indexOf('if (r?.authErrorCode) return r;') < noteAuthBody.indexOf('markAuthStopped'), 'bm-storage noteAuth — 정지 판정 앞에서 보내지 않은 결과를 거른다');
   assert.match(src('bmusage/poller.js'), /os\.ok === false && !os\.authStopped && !os\.authErrorCode && isAuthFailureText\(os\.error\)/, 'bm-usage — 보내지 않은 결과는 서버별 정지 밖');
+});
+
+test('⑥ 반증 F1 · F2 — 비밀번호를 받고 답하지 않는 서버 · 그 서버만 비밀번호가 다른 로컬 계정은 다음 주기부터 탐침 맨 뒤(정상 서버를 매 주기 · 수동으로 막지 않는다)', async () => {
+  // F1: 등록 순서상 멈추는 서버가 앞(같은 계정명 · 비밀번호) — 첫 주기는 그 서버가 탐침이 되어 나머지를 보류(보낸 뒤 판정 모름 = 잠금 방지)
+  ST.passwords.hng = 'HNG-1';
+  const sick = save({ name: 'hng-0-sick', port: HNG[0].port, username: 'hng', password: 'HNG-1' });
+  const good = [1, 2, 3].map((i) => save({ name: `hng-${i}-good`, port: HNG[i].port, username: 'hng', password: 'HNG-1' }));
+  await BP.bmCollectNow('auto');
+  const L1 = BP.getBmLatest();
+  assert.equal(L1.get(sick.id)?.ok, false);
+  assert.deepEqual(good.map((x) => L1.get(x.id)?.authErrorCode), ['same-cred-rejected', 'same-cred-rejected', 'same-cred-rejected'], '첫 주기는 보류(멈춘 서버의 판정을 모른다)');
+  assert.equal(BP.bmstorAuthStopFor(sick), null, '시한은 인증 거부가 아니다 — 서버별 정지 없음');
+  // 다음 주기 · 수동 — 멈춘 서버는 탐침 맨 뒤라 정상 서버가 먼저 탐침(성공) — 예전에는 매 주기 0대(반증 재현 s1)
+  for (const trig of ['auto', 'auto', 'manual']) {
+    await BP.bmCollectNow(trig);
+    const L = BP.getBmLatest();
+    assert.deepEqual(good.map((x) => L.get(x.id)?.ok), [true, true, true], `${trig}: ${JSON.stringify(good.map((x) => L.get(x.id)?.error))}`);
+  }
+  // F2: 로컬 계정(서버마다 따로) — 한 대만 실제 비밀번호가 다르다(포탈 칸은 넷 다 같은 값)
+  ST.passwords.loc = 'LOC-1';
+  const odd = save({ name: 'loc-0-odd', port: LOC[0].port, username: 'loc', password: 'LOC-1' });
+  const lg = [1, 2, 3].map((i) => save({ name: `loc-${i}-good`, port: LOC[i].port, username: 'loc', password: 'LOC-1' }));
+  await BP.bmCollectNow('auto');
+  assert.ok(BP.bmstorAuthStopFor(odd), '거부된 서버는 서버별 정지');
+  for (const trig of ['auto', 'manual', 'manual']) {
+    const b = tries('LOC-1');
+    await BP.bmCollectNow(trig);
+    const L = BP.getBmLatest();
+    assert.deepEqual(lg.map((x) => L.get(x.id)?.ok), [true, true, true], `${trig}: ${JSON.stringify(lg.map((x) => L.get(x.id)?.error))}`);
+    // 수동은 서버별 정지를 넘어 그 서버에도 간다(사람이 누른 확인 — authGuard 규칙 3) · 탐침 맨 뒤라 정상 서버를 막지 않는다
+    assert.equal(tries('LOC-1') - b, trig === 'manual' ? 4 : 3, trig);
+  }
+});
+
+test('⑦ 반증 F8 · F5 — 엣지 위임 잡 · 중앙 PUSH 경로(collectMany 기본)도 주기당 1번 · 결과는 입력 자리 · 탐침은 로그인 순간 대기자를 푼다', async () => {
+  // 엣지 두 경로(agent/bmstorWorker · /api/collector/bmstor-collect)가 부르는 그대로 — collect 를 넘기지 않는다(키 · 공통 계정 서버는 엣지 잡에 실리지 않는다)
+  ST.passwords.edg = 'EDG-1';
+  const list = EDG.map((x, i) => ({ id: `edg-${i + 1}`, host: '127.0.0.1', port: x.port, username: 'edg', password: 'EDG-1', mounts: ['/'] }));
+  const r0 = await BC.collectMany(list);
+  assert.deepEqual(r0.map((x) => x.ok), list.map(() => true));
+  assert.equal(tries('EDG-1'), 6);
+  ST.passwords.edg = 'EDG-2';
+  const r1 = await BC.collectMany(list);
+  assert.equal(tries('EDG-1'), 7, '비밀번호가 바뀐 뒤 위임 잡 한 번에 1번(예전 6번)');
+  assert.deepEqual(r1.map((x) => x.id), list.map((x) => x.id), '결과는 입력 자리 그대로(실행 순서만 탐침 순서)');
+  assert.equal(r1.filter((x) => x.authFailed === true).length, 1);
+  const held = r1.filter((x) => x.authErrorCode === 'same-cred-rejected');
+  assert.equal(held.length, 5);
+  // 엣지 회신은 용량 필드만(authErrorCode 없이 문구) — 중앙 서버별 정지는 문구를 보므로 이 문구가 인증 실패로 읽히면 안 된다
+  for (const h of held) { assert.equal(h.error, CG.SAME_CRED_TEXT['same-cred-rejected']); assert.equal(isAuthFailureText(h.error), false); }
+  // 다음 잡 — 거부된 서버는 맨 뒤 · 나머지 중 하나가 탐침(1번 더)
+  await BC.collectMany(list);
+  assert.equal(tries('EDG-1'), 8);
+  // 재반증 R4: 엣지 워커가 밀린 잡 둘을 한 번에 받으면 문 하나를 나눠 쓴다 — 둘째 잡은 보내지 않는다(잡마다 문이면 1번씩 더 갔다)
+  const shared = BC.makeBmstorCredGate();
+  const b4 = tries('EDG-1');
+  await BC.collectMany(list, { credGate: shared });
+  const r4 = await BC.collectMany(list, { credGate: shared });
+  assert.equal(tries('EDG-1') - b4, 1, '밀린 잡 둘 — 합쳐 1번');
+  assert.ok(r4.every((x) => x.authErrorCode === 'same-cred-rejected'), JSON.stringify(r4.map((x) => x.authErrorCode)));
+  // F5: 탐침의 명령이 1.5초 걸려도 대기자는 로그인 순간 출발한다(예전: 탐침 수집이 끝날 때까지 풀 자리를 쥐고 기다렸다 — 반증 재현 s7)
+  ST.passwords.slw = 'SLW-1';
+  const slow = SLW.map((x, i) => ({ id: `slw-${i + 1}`, host: '127.0.0.1', port: x.port, username: 'slw', password: 'SLW-1', mounts: ['/'] }));
+  const rs = await BC.collectMany(slow, { concurrency: 4 });
+  assert.deepEqual(rs.map((x) => x.ok), [true, true, true, true]);
+  const at = ST.seen.filter((x) => x.password === 'SLW-1').map((x) => x.at);
+  assert.equal(at.length, 4);
+  assert.ok(Math.max(...at) - Math.min(...at) < 1000, `대기자 로그인이 탐침 명령(1.5초)이 끝나기 전 — 간격 ${Math.max(...at) - Math.min(...at)}ms`);
+});
+
+test('⑧ 재반증 R1 — bm-usage 가 오류 문구를 300자로 자를 때 호스트키 표지를 남긴다: 바뀐 키(재설치) 서버가 앞이어도 정상 서버를 ‘망 끊김 추정’ 으로 보류하지 않고 결측 사유는 host-key', async (t) => {
+  const { clipSshError } = await import(`${SRC}/proxy/sshExec.js`);
+  const { isPeerRejectText } = await import(`${SRC}/util/authGuard.js`);
+  const long = `${'가'.repeat(400)} [SSH_HOSTKEY_UNTRUSTED]`;
+  assert.equal(clipSshError(long, 300).length, 300);
+  assert.equal(isPeerRejectText(clipSshError(long, 300)), true, '표지를 남긴다');
+  assert.equal(isPeerRejectText(long.slice(0, 300)), false, '그냥 자르면 표지가 사라진다(예전)');
+  assert.equal(clipSshError('x'.repeat(400), 300), 'x'.repeat(300));
+  assert.equal(clipSshError('짧음', 300), '짧음');
+  let sqlite = true; try { await import('node:sqlite'); } catch { sqlite = false; }
+  if (!sqlite) return t.skip('node:sqlite 없음');
+  ST.passwords.hkx = 'HKX-1';
+  const hx = HKX.map((x, i) => save({ name: `hkx-${i + 1}`, port: x.port, username: 'hkx', password: 'HKX-1' }));   // 1~3 이 앞(키가 바뀔 서버)
+  const P = await import(`${SRC}/bmusage/poller.js`);
+  P._resetForTest();
+  P._setFleetForTest(async () => ({ bareMetal: hx.map((s, i) => ({ serverId: `hx-${i + 1}`, name: s.name, serviceTag: `R3S2H${i + 1}`, vcenterId: 'vcX' })), virtualizationHosts: [] }));
+  t.after(() => { P._setFleetForTest(null); P._resetForTest(); });
+  await P.pollBmUsageOnce({ trigger: 'auto' });   // 키 관찰(observe)
+  assert.equal(tries('HKX-1'), 5);
+  // 같은 주소에 새 호스트키(재설치) — 앞의 셋
+  for (let i = 0; i < 3; i += 1) { await HKX[i].close(); HKX[i] = await fakeSshd({ port: hx[i].port, hostKey: newHostKey() }); }
+  await P.pollBmUsageOnce({ trigger: 'auto' });
+  const reasons = Object.fromEntries((P.collectHealthNow()?.node?.reasons || []).map((x) => [`${x.path}:${x.code}`, x.n]));
+  assert.equal(reasons['os:host-key'], 3, JSON.stringify(reasons));
+  assert.equal(reasons['os:gate-held'], undefined, `호스트키 거부는 연결 실패 연속이 아니다 — 정상 서버를 보류하지 않는다 ${JSON.stringify(reasons)}`);
+  assert.equal(tries('HKX-1'), 7, '정상 둘은 이번 주기에도 로그인(호스트키 거부 서버에는 비밀번호를 보내지 않았다)');
 });
