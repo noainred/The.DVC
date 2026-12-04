@@ -107,7 +107,7 @@ function hasCorruptCopies() {
   try { return fs.readdirSync(path.dirname(STATE_FILE())).some((n) => n.startsWith(`${base}.corrupt`)); } catch { return false; }
 }
 /** 상태 파일을 잃어 멈춘 코드. */
-export const BLOCK_CODES = new Set(['state-missing', 'state-corrupt']);
+export const BLOCK_CODES = new Set(['state-missing', 'state-corrupt', 'guard-corrupt']);
 const blockMissing = () => ({ code: 'state-missing', at: Date.now(), reason: '상태 파일(보류 목록 포함)이 없는데 보관 기준 · 보관한 꾸러미가 남아 있습니다 — 관리자가 지금 확인 · 파일로 가져오기 · 앞 판으로 중 하나를 하기 전까지 자동 적용을 멈춥니다(기준 판 · 가장 높은 보류 판은 보관 기준 파일로 지킵니다)' });
 const blockCorrupt = () => ({ code: 'state-corrupt', at: Date.now(), reason: '상태 파일(보류 목록 포함)이 손상돼 보존하고 다시 썼습니다 — 관리자가 지금 확인 · 파일로 가져오기 · 앞 판으로 중 하나를 하기 전까지 자동 적용을 멈춥니다(기준 판 · 가장 높은 보류 판은 보관 기준 파일로 지킵니다)' });
 
@@ -138,62 +138,114 @@ export function readState() {
   return { state: _state, unreadable: false, readError: '' };
 }
 
-/** 상태를 고친다(확정 지점). 읽기 오류면 거절(원본을 덮지 않는다). 쓰기 직전에 파일이 바뀌었으면 다시 읽은 것 위에 고친다. fn(state) → 새 state. */
-export function updateState(fn, guardOpts = {}) {
+/**
+ * 상태를 고친다(확정 지점). 읽기 오류면 거절(원본을 덮지 않는다). 쓰기 직전에 파일이 바뀌었으면 다시 읽은 것 위에 고친다. fn(state) → 새 state.
+ * guard — 보관 기준을 **내리는** 동작이면(관리자가 명시로 한 것만):
+ *   setCurrent: true      보관 기준의 지금 판을 새 상태의 지금 판으로 둔다(앞 판으로 · 낮은 판 확인 가져오기)
+ *   release: [판, …]      보관 기준의 보류에서 그 판만 뺀다(보류 풀기 · 보류 판 확인 가져오기 · 보류 판으로 되돌리기)
+ *   이때는 보관 기준을 **먼저** 쓴다 — 못 쓰면 동작 전체를 실패로(아무것도 바뀌지 않음 · 반증 2회차 G3) · 상태 파일 쓰기가 실패하면 보관 기준을 되돌린다.
+ *   그 밖의 확정은 상태 파일을 쓴 뒤 보관 기준을 **올리기만** 한다(지금 판은 높은 쪽 · 보류는 합집합).
+ */
+export function updateState(fn, guard = {}) {
   const r = readState();
   if (r.unreadable) throw Object.assign(new Error(`상태 파일(${STATE_NAME})을 읽지 못해(${r.readError}) 바꾸지 않았습니다 — 원본은 그대로 있습니다`), { code: 'state-unreadable', status: 503 });
+  const g = readGuard();
+  if (g?.unreadable) throw Object.assign(new Error(`보관 기준 파일(${GUARD_NAME})을 읽지 못해(${g.code}) 바꾸지 않았습니다`), { code: 'guard-unreadable', status: 503 });
   const next = normState(fn(structuredClone(r.state)));
-  writeStateFile(next);
+  const lowering = guard.setCurrent === true || (Array.isArray(guard.release) && guard.release.length > 0);
+  if (lowering) {
+    const prevText = g && !g.corrupt ? readGuardText() : null;
+    writeGuard(guardTarget(g, next, guard));   // 던지면 그대로 실패 — 상태 파일은 쓰지 않았다
+    try { writeStateFile(next); } catch (e) {
+      try { if (prevText != null) atomicWriteFileSync(guardFile(), prevText, { mode: 0o640 }); else fs.rmSync(guardFile(), { force: true }); } catch { /* 보관 기준이 낮아진 채 남아도 상태 파일(그대로)이 기준을 지킨다 */ }
+      throw e;
+    }
+  } else {
+    writeStateFile(next);
+    raiseGuard(g, next);
+  }
   if (!next.autoBlock) _lastGood = next;
-  syncGuard(next, guardOpts);
   return next;
 }
 
-/* ───────── 보관 기준 파일(guard.json — 반증 1회차 F1 · F2 · F5 · F7 · F8 구조) ─────────
- * <패키지 폴더>/secfeed/guard.json = 마지막으로 확정한 상태의 { 지금 판(판 · 해시), 가장 높은 보류 판 }. 설정 폴더(CONFIG_DIR)와 따로 있고 설정 백업 · 복원 밖이다.
- * 기준 판 = max(메모리 · 상태 파일 · 보관 기준) — 상태 파일을 잃거나 옛 판으로 복원되거나(멈춤을 손으로 풀어도) 기준이 내려가지 않는다.
- * **확정한 뒤에 쓴다**(확정이 실패하면 바뀌지 않는다 — 거짓 멈춤 없음). 값을 **내리는** 것은 관리자가 명시로 한 동작뿐이다(lowerCurrent: 앞 판으로 · 낮은 판 확인 가져오기 /
- * lowerHeld: 보류 풀기 · 보류 판 확인 가져오기) — 그 밖의 확정은 올리기만 한다. 쓰기 실패는 콘솔 한 줄 + 상태의 guardError(더 높은 쪽으로 남거나 늦을 뿐 — 기준이 내려가지 않는다).
+/* ───────── 보관 기준 파일(guard.json — 반증 1 · 2회차 구조) ─────────
+ * <패키지 폴더>/secfeed/guard.json = { 지금 판(판 · 해시), 보류 판 목록 } — 마지막으로 확정한 상태를 따라가되 **관리자가 명시로 내리기 전에는 내려가지 않는다**.
+ *   패키지 폴더 기본값은 <CONFIG_DIR>/packages 다 — 설정 백업은 최상위 파일만 담고 복원도 최상위만 쓰므로 **설정 백업 · 복원 대상이 아니다**(설정 폴더를 통째로 잃으면 함께 잃는다).
+ * 기준 판 = max(메모리 · 상태 파일 · 보관 기준) · 보류 = 상태 파일 목록 ∪ 보관 기준 목록 — 상태 파일을 잃거나 옛 판으로 복원되거나 멈춤을 손으로 풀어도 내려가지 않는다.
+ * 못 읽음(읽기 오류 · 심링크 · 일반 파일 아님)은 '없음' 이 아니다 — 바꾸기 · 받기를 거절하고 덮어쓰지 않는다(G2). 손상은 보존하고 자동 적용을 멈춘다.
+ * 열기는 O_NOFOLLOW · O_NONBLOCK + fstat 일반 파일 확인(FIFO 로 이벤트 루프를 막지 않게 · G5).
  */
 const GUARD_NAME = 'guard.json';
+const GUARD_MAX_BYTES = 16_384;
 const guardFile = () => path.join(secfeedDir(), GUARD_NAME);
 let _guardErr = null; let _guardWarned = false;
+const sortHeld = (list) => [...new Set(list)].sort((a, b) => cmpVersion(b, a)).slice(0, HELD_MAX);
 function normGuard(o) {
-  if (!o || typeof o !== 'object' || Array.isArray(o)) return { current: null, held: null, bad: true };
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return null;
   const c = o.current && typeof o.current === 'object' && isBundleVersion(o.current.version) ? { version: o.current.version, sha256: /^[0-9a-f]{64}$/.test(String(o.current.sha256 || '')) ? o.current.sha256 : null } : null;
-  return { current: c, held: isBundleVersion(o.held) ? o.held : null };
+  const held = sortHeld(Array.isArray(o.held) ? o.held.filter((v) => isBundleVersion(v)) : []);
+  return { current: c, held };
 }
-/** @returns {null | { current: {version, sha256}|null, held: string|null, bad?: true, unreadable?: true }} 없으면 null(ENOENT 만). */
+function readGuardText() {
+  const C = fs.constants;
+  let fd;
+  try { fd = fs.openSync(guardFile(), C.O_RDONLY | (C.O_NONBLOCK || 0) | (C.O_NOFOLLOW || 0)); } catch (e) {
+    if (e?.code === 'ENOENT') return null;
+    throw Object.assign(new Error('open'), { code: e?.code === 'ELOOP' ? 'symlink' : String(e?.code || 'open').slice(0, 32) });
+  }
+  try {
+    const st = fs.fstatSync(fd);
+    if (!st.isFile()) throw Object.assign(new Error('not-file'), { code: 'not-file' });
+    if (st.size > GUARD_MAX_BYTES) throw Object.assign(new Error('too-big'), { code: 'too-big' });
+    return fs.readFileSync(fd, 'utf8');
+  } finally { try { fs.closeSync(fd); } catch { /* */ } }
+}
+/**
+ * @returns {null | { current: {version, sha256}|null, held: string[] } | { unreadable: true, code } | { corrupt: true }}
+ *   null = 없음(ENOENT 만). unreadable = 읽기 오류 · 심링크 · 일반 파일 아님 · 너무 큼(덮어쓰지 않는다). corrupt = JSON 이 아니거나 모양이 틀림.
+ */
 export function readGuard() {
   let text;
-  try { text = fs.readFileSync(guardFile(), 'utf8'); } catch (e) { return e?.code === 'ENOENT' ? null : { current: null, held: null, unreadable: true }; }
-  if (text.length > 4096) return { current: null, held: null, bad: true };
-  try { return normGuard(JSON.parse(text)); } catch { return { current: null, held: null, bad: true }; }
+  try { text = readGuardText(); } catch (e) { return { unreadable: true, code: e?.code || 'error', current: null, held: [] }; }
+  if (text == null) return null;
+  let o; try { o = JSON.parse(text); } catch { return { corrupt: true, current: null, held: [] }; }
+  return normGuard(o) || { corrupt: true, current: null, held: [] };
 }
-const maxV = (a, b) => (!a ? b : !b ? a : (cmpVersion(a, b) >= 0 ? a : b));
-function syncGuard(state, { lowerCurrent = false, lowerHeld = false } = {}) {
-  const g = readGuard();
-  const want = {
-    current: state.current ? { version: state.current.version, sha256: state.current.sha256 } : null,
-    held: maxHeld(state),
-  };
-  if (g && !g.bad && !g.unreadable) {
-    if (!lowerCurrent && g.current && (!want.current || cmpVersion(g.current.version, want.current.version) > 0)) want.current = g.current;
-    if (!lowerHeld) want.held = maxV(g.held, want.held);
-  }
-  if (!g && !want.current && !want.held) return;   // 새 설치 · 아무것도 확정하지 않음 — 기준 파일을 만들지 않는다
-  if (g && !g.bad && !g.unreadable && JSON.stringify({ current: g.current, held: g.held }) === JSON.stringify(want)) { _guardErr = null; return; }
-  try {
-    fs.mkdirSync(secfeedDir(), { recursive: true, mode: 0o750 });
-    atomicWriteFileSync(guardFile(), `${JSON.stringify({ v: 1, ...want, at: Date.now() })}\n`, { mode: 0o640 });
-    _guardErr = null; _guardWarned = false;
-  } catch (e) {
+const metaOf = (m) => (m ? { version: m.version, sha256: m.sha256 || null } : null);
+const higherCur = (a, b) => (!a ? b : !b ? a : (cmpVersion(a.version, b.version) >= 0 ? a : b));
+function guardTarget(g, next, { setCurrent = false, release = [] } = {}) {
+  const ok = g && !g.corrupt && !g.unreadable ? g : null;
+  const cur = setCurrent ? metaOf(next.current) : higherCur(ok?.current || null, metaOf(next.current));
+  const held = sortHeld([...(ok?.held || []), ...next.held.map((h) => h.version)].filter((v) => !release.some((x) => cmpVersion(x, v) === 0)));
+  return { current: cur, held };
+}
+function writeGuard(target) {
+  fs.mkdirSync(secfeedDir(), { recursive: true, mode: 0o750 });
+  atomicWriteFileSync(guardFile(), `${JSON.stringify({ v: 2, ...target, at: Date.now() })}\n`, { mode: 0o640 });
+  _guardErr = null; _guardWarned = false;
+}
+/** 확정 뒤 — 올리기만(지금 판은 높은 쪽 · 보류는 합집합). 바뀔 것이 없으면 쓰지 않는다. 실패는 콘솔 한 줄 + guardError(상태 파일이 있는 동안 기준은 그대로다). */
+function raiseGuard(g, next) {
+  if (g?.unreadable) return;   // 못 읽은 기준을 덮지 않는다
+  const target = guardTarget(g, next);
+  if (!g && !target.current && !target.held.length) return;   // 새 설치 · 아무것도 확정하지 않음
+  if (g && !g.corrupt && JSON.stringify({ current: g.current, held: g.held }) === JSON.stringify(target)) return;
+  try { writeGuard(target); } catch (e) {
     _guardErr = String(e?.code || 'error').slice(0, 32);
     if (!_guardWarned) { _guardWarned = true; console.warn(`[secfeed] 보관 기준 파일(${GUARD_NAME})을 쓰지 못했습니다(${_guardErr}) — 상태 파일 기준으로 계속합니다`); }
   }
 }
-/** 상태 · 화면용 — 보관 기준과 그 쓰기 오류. */
-export function guardInfo() { const g = readGuard(); return { current: g?.current?.version || null, held: g?.held || null, present: !!g, error: _guardErr || (g?.unreadable ? 'unreadable' : g?.bad ? 'corrupt' : null) }; }
+/** 상태 · 화면용 — 보관 기준과 그 쓰기 · 읽기 오류. */
+export function guardInfo() {
+  const g = readGuard();
+  return { current: g?.current?.version || null, held: g?.held || [], present: !!g, error: g?.unreadable ? `unreadable:${g.code}` : g?.corrupt ? 'corrupt' : _guardErr };
+}
+/** 손상 보관 기준 — 보존본으로 옮기고 상태에 멈춤을 적는다(관리자가 손으로 확정하면 상태 파일에서 다시 만든다). */
+export function preserveCorruptGuard() {
+  try { fs.renameSync(guardFile(), `${guardFile()}.corrupt.${Date.now()}`); } catch { return false; }
+  try { updateState((st) => { st.autoBlock = { code: 'guard-corrupt', at: Date.now(), reason: '보관 기준 파일이 손상돼 보존했습니다 — 관리자가 지금 확인 · 파일로 가져오기 · 앞 판으로 중 하나를 하기 전까지 자동 적용을 멈춥니다' }; return st; }); } catch { /* 다음 읽기에서 */ }
+  return true;
+}
 
 export const maxHeld = (state) => state.held.reduce((m, h) => (m == null || cmpVersion(h.version, m) > 0 ? h.version : m), null);
 /** 보류 판정은 숫자로(글자 비교 아님 — 점검 A1-05). */
@@ -304,7 +356,7 @@ export function gcSlots() {
   const rs = readState();
   let names = [];
   try { names = fs.readdirSync(secfeedDir()); } catch { return 0; }
-  const keepDirs = !rs.unreadable && !BLOCK_CODES.has(rs.state.autoBlock?.code);
+  const keepDirs = !rs.unreadable && !BLOCK_CODES.has(rs.state.autoBlock?.code) && !readGuard()?.unreadable;
   const g = readGuard();
   const live = new Set([rs.state.current?.dir, rs.state.previous?.dir, g?.current?.sha256 ? slotDirName(g.current.version, g.current.sha256) : null].filter(Boolean));
   let n = 0;

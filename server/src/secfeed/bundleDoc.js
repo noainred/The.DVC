@@ -53,12 +53,13 @@ export const LIMITS = Object.freeze({
   bodyGzBytes: 8 * 1024 * 1024,
   bodyBytes: 32 * 1024 * 1024,
   lineChars: 16_384,
-  headChars: 65_536,
+  headChars: 131_072,
   lines: 40_000,
   kev: 20_000,
   eol: 2000,
   rmm: 2000,
   rmmFiles: 40,
+  knownNames: 4000,
   refs: 8,
   sources: 40,
   notices: 16,
@@ -152,7 +153,7 @@ const isText = (s, max) => typeof s === 'string' && s.length > 0 && s.length <= 
  * 객체 하나를 칸 규칙(spec)으로 정규화한다. 선언한 칸만 꺼내고 모르는 칸은 버린다. 틀리면 errs 에 넣는다.
  * spec: { 칸: [종류, 옵션] } — 종류: text · re · date · iso · url · int · bool · enum · dateOrBool · list
  */
-function pick(o, spec, where, errs) {
+function pick(o, spec, where, errs, { lenient = false } = {}) {
   if (!o || typeof o !== 'object' || Array.isArray(o)) { errs.push(`${where}: 객체가 아닙니다`); return null; }
   const out = {};
   for (const [k, [kind, opt = {}]] of Object.entries(spec)) {
@@ -186,7 +187,7 @@ function pick(o, spec, where, errs) {
       }
       default: ok = false;
     }
-    if (!ok) errs.push(`${where}.${k}: 형식이 틀렸습니다`);
+    if (!ok) { if (lenient && !opt.req) out[k] = kind === 'list' ? [] : null; else errs.push(`${where}.${k}: 형식이 틀렸습니다`); }
     else out[k] = val;
   }
   return out;
@@ -196,6 +197,8 @@ function pick(o, spec, where, errs) {
  * 출처 항목. 기준 칸(base*)은 '마지막으로 정상이던 판' 의 값이다 — 급증 · 급감 · 칸 결측 판정이 물려받기 기한(14일)과 함께 풀리지 않게
  * 빌드가 이것과 견준다(점검 A2-03 · A2-05). filled = 핵심 칸이 채워진 수(eol: 종료일 있는 항목 · rmm: 실행 파일 이름 합 · kev: 항목 수).
  * droppedParts = 항목은 실었지만 그 안에서 버린 조각(http 링크 · 거부 · 와일드카드 이름 — 설계 §9 S-13). withheld = 확인 전이라 싣지 않은 새 이름 수(A2-02).
+ * knownNames = 서명된 판에 실린 적이 있는 실행 파일 이름(rmm 출처만 — 만드는 쪽의 '새 이름' 판정 기준). 물려받기 기한이 지나도 기준값처럼 이어 싣는다
+ *   (14일 넘게 실패한 뒤 모든 이름이 '새 이름' 이 되어 복구가 막히던 것 — 반증 2회차 Q1). 포탈은 읽기만 하고 쓰지 않는다.
  */
 const SOURCE_SPEC = Object.freeze({
   id: ['re', { re: SRC_ID_RE, max: 48, req: true }],
@@ -213,6 +216,7 @@ const SOURCE_SPEC = Object.freeze({
   baseFilled: ['int', { max: 1_000_000 }],
   baseAt: ['iso'],
   withheld: ['int', { max: 100_000 }],
+  knownNames: ['list', { max: LIMITS.knownNames, item: (x) => typeof x === 'string' && x.length <= 100 && FILE_NAME_RE.test(x) }],
   upstream: ['re', { re: UPSTREAM_RE, max: 64 }],
   stale: ['bool'],
   reason: ['text', { max: 300 }],
@@ -276,7 +280,8 @@ export function normHead(o, version, { lenient = false } = {}) {
     const ids = new Set();
     o.sources.forEach((s, i) => {
       const e1 = [];
-      const r = pick(s, SOURCE_SPEC, `출처[${i}]`, e1);
+      // 관대한 읽기: 선택 칸이 틀리면 그 칸만 비우고(기준값 · 알던 이름을 잃지 않게 — 반증 2회차 Q3) 필수 칸이 틀리면 그 출처를 버린다
+      const r = pick(s, SOURCE_SPEC, `출처[${i}]`, e1, { lenient });
       if (e1.length) { if (!lenient) for (const e of e1) errs.push(e); return; }
       if (!r) return;
       if (ids.has(r.id)) errs.push(`출처[${i}]: 같은 id(${r.id})가 두 번 있습니다`);
