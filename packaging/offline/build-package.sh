@@ -162,6 +162,7 @@ cp "$SCRIPT_DIR/install.sh" "$SCRIPT_DIR/uninstall.sh" "$STAGE/"
 cp "$SCRIPT_DIR/release-verify-lib.sh" "$STAGE/"   # v2.730(S-10): install.sh 가 source 하는 패키지 서명 확인
 cp "$SCRIPT_DIR/vmware-portal.service" "$STAGE/"
 cp "$SCRIPT_DIR/vmware-portal-rma@.service" "$STAGE/"
+cp "$SCRIPT_DIR/vmware-portal-sec.service" "$STAGE/"   # v3.78 OS 보안 점검의 보안 서비스(격리 단위 — install.sh 6-00)
 cp "$SCRIPT_DIR/portal.env.example" "$STAGE/"
 cp "$SCRIPT_DIR/OFFLINE-INSTALL.md" "$STAGE/README.md"
 chmod +x "$STAGE/install.sh" "$STAGE/uninstall.sh"

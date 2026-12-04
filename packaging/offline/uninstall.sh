@@ -69,6 +69,18 @@ vp_purge_user() {
   if [[ "$uid" == 0 ]]; then echo "⚠ 계정 '$u' 은 uid 0 이라 지우지 않습니다(서비스를 root 로 돌린 설치)."; return 0; fi
   userdel "$u" 2>/dev/null || true
 }
+# vp_purge_sec_user — 보안 서비스 계정(v3.78)은 **이 설치가 만든 계정일 때만** 지운다(설명 'VMware Portal security service' · 로그인 셸 없음).
+#   install.sh 는 같은 이름의 남의 계정을 쓰지 않는데(vp_sec_account_ok), --purge 가 그 계정을 지우던 것을 막는다(반증 3-9).
+vp_purge_sec_user() {
+  local ent gecos shell
+  ent="$(getent passwd vmportal-sec)" || return 0
+  IFS=: read -r _ _ _ _ gecos _ shell <<<"$ent"
+  if [[ "$gecos" != "VMware Portal security service" ]] || [[ "$shell" != /sbin/nologin && "$shell" != /usr/sbin/nologin ]]; then
+    echo "⚠ 계정 vmportal-sec 은 이 설치가 만든 계정이 아니어서(설명 · 로그인 셸이 다름) 지우지 않습니다."
+    return 0
+  fi
+  vp_purge_user vmportal-sec
+}
 # vp_prefix_is_install <prefix> — rm -rf 대상이 이 포탈의 설치본(앱 진입점 또는 번들 Node 런타임)인가.
 vp_prefix_is_install() { [[ -f "$1/app/server/src/index.js" || -x "$1/runtime/node/bin/node" ]]; }
 # vp_note_sibling_backups <prefix> — 설치 폴더 **옆**의 '<prefix>.bak.*' 는 지우지 않고 알리기만 한다(109회차 A-1).
@@ -94,6 +106,9 @@ for u in $(systemctl list-units --all --plain --no-legend 'vmware-portal-rma@*' 
   systemctl disable --now "$u" 2>/dev/null || true
 done
 rm -f /etc/systemd/system/vmware-portal-rma@.service /etc/sudoers.d/vmware-portal-rma /etc/sudoers.d/vmware-portal-hostaccess
+# v3.78 보안 서비스(OS 보안 점검) 단위 — 보안 기록(/var/lib/vmware-portal-sec)과 계정(vmportal-sec)은 --purge 일 때만 지운다.
+systemctl disable --now vmware-portal-sec 2>/dev/null || true
+rm -f /etc/systemd/system/vmware-portal-sec.service
 systemctl daemon-reload
 
 # v2.689(B5): install.sh 가 만든 OTP 등록 도구 링크. **이 설치본을 가리킬 때만** 지운다 —
@@ -154,6 +169,9 @@ if [[ "$PURGE" -eq 1 ]]; then
   echo "==> 설정 및 사용자 제거(purge)"
   rm -rf "$CONFIG_DIR"
   vp_purge_user "$SERVICE_USER"
+  # v3.78 보안 서비스 계정 · 보안 기록(StateDirectory) — --purge 일 때만
+  rm -rf /var/lib/vmware-portal-sec
+  vp_purge_sec_user
 else
   echo "==> 설정 유지: $CONFIG_DIR  (완전 삭제는 --purge)"
 fi
