@@ -8,7 +8,7 @@
  */
 import fs from 'node:fs';
 import { config } from '../config.js';
-import { callService, socketPathFor, readToken } from './rpc.js';
+import { callService, socketPathFor, readToken, ossecDirOf } from './rpc.js';
 
 const APP = (() => { try { return JSON.parse(fs.readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version || ''; } catch { return ''; } })();
 export const UNAVAILABLE_CODES = Object.freeze(['unavailable', 'no-token', 'timeout', 'closed', 'version-mismatch', 'unauthorized', 'bad-frame']);
@@ -19,7 +19,8 @@ const last = { okAt: null, failAt: null, error: null, code: null, health: null }
 /** 호출 하나. 실패는 code 가 붙은 Error — UNAVAILABLE_CODES 면 '보안 서비스 응답 없음'. */
 export async function ossecCall(call, args = {}, { timeoutMs, configDir = config.configDir } = {}) {
   try {
-    const r = await callService({ socketPath: socketPathFor(configDir), token: readToken(configDir), call, args, timeoutMs: timeoutMs ?? TIMEOUTS[call] ?? 10_000, app: APP });
+    const dir = ossecDirOf(configDir);
+    const r = await callService({ socketPath: socketPathFor(dir), token: readToken(dir), call, args, timeoutMs: timeoutMs ?? TIMEOUTS[call] ?? 10_000, app: APP });
     last.okAt = Date.now(); last.error = null; last.code = null;
     if (call === 'health') last.health = r;
     return r;

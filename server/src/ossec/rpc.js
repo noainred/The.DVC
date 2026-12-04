@@ -2,8 +2,10 @@
  * ossec/rpc.js — 포탈 프로세스 ↔ 보안 서비스 프로세스의 **정해 둔 호출**(v3.78 안 · 결정 42).
  *
  * 설계 `docs/design/os-security/README.md` §5-14 끝(목업 ㉔). 1차 구성은 같은 서버의 두 프로세스다.
- *  - 통로: Linux · macOS 는 설정 폴더의 유닉스 소켓(`ossec.sock` · 0600), Windows 는 이름 있는 파이프.
- *  - **토큰**: 보안 서비스가 처음 뜰 때 설정 폴더에 `ossec-token`(0600 · 32바이트)을 만들고 포탈이 읽는다. 모든 요청이 싣는다.
+ *  - 폴더: 보안 서비스의 것은 전부 `CONFIG_DIR/ossec/`(0700) 한 곳에 둔다(소켓 · 토큰 · DB). systemd 단위는 설정 폴더를 통째로 가리고
+ *    이 폴더만 보이게 한다(packaging/offline/vmware-portal-sec.service — 서비스가 portal.env · 계정 파일을 읽지 못하게).
+ *  - 통로: Linux · macOS 는 그 폴더의 유닉스 소켓(`ossec.sock` · 0600), Windows 는 이름 있는 파이프.
+ *  - **토큰**: 보안 서비스가 처음 뜰 때 그 폴더에 `ossec-token`(0600 · 32바이트)을 만들고 포탈이 읽는다. 모든 요청이 싣는다.
  *    소켓 파일 권한이 1차 방어이고 토큰은 2차다(Windows 파이프는 기본 권한이 넓다 — 토큰 없이 받으면 다른 계정이 부를 수 있다).
  *  - 틀: 요청 · 응답 모두 JSON 한 줄(줄바꿈으로 끝). 한 연결에 요청 하나 · 응답 하나. 줄 길이 상한을 **읽는 중에** 건다.
  *  - **호출은 다섯 가지뿐**(CALLS) — 그 밖의 이름은 거부하고 센다. 포탈에서 보안 기록을 **지우는 호출은 없다**(오래된 원본 정리는 보안 서비스가 스스로).
@@ -22,7 +24,9 @@ export const REQUEST_MAX_BYTES = 1024 * 1024;
 export const RESPONSE_MAX_BYTES = 16 * 1024 * 1024;
 const TOKEN_RE = /^[0-9a-f]{64}$/;
 
-/** 통로 주소 — 설정 폴더마다 하나(같은 서버에 설치가 둘이어도 섞이지 않게). */
+/** 보안 서비스 폴더 — 두 프로세스가 같은 식으로 셈한다(환경변수로 바꾸지 않는다: 단위 파일은 portal.env 를 읽지 않아 어긋난다). */
+export const ossecDirOf = (configDir) => path.join(configDir, 'ossec');
+/** 통로 주소 — 보안 서비스 폴더마다 하나(같은 서버에 설치가 둘이어도 섞이지 않게). 인자는 ossecDirOf 의 값. */
 export function socketPathFor(configDir, platform = process.platform) {
   if (platform === 'win32') {
     const h = crypto.createHash('sha256').update(path.resolve(configDir)).digest('hex').slice(0, 16);

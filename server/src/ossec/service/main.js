@@ -2,7 +2,7 @@
 /**
  * ossec/service/main.js — **보안 서비스 프로세스** 진입점(v3.78 안 · 결정 42 '나').
  *
- *   node --experimental-sqlite server/src/ossec/service/main.js        (systemd: vmware-portal-sec.service — portal.env 공유)
+ *   node --experimental-sqlite server/src/ossec/service/main.js        (systemd: vmware-portal-sec.service — portal.env 를 읽지 않는다)
  *
  * 포탈 본체(index.js)와 **다른 프로세스**로 돈다(설계 §5-14 · 목업 ㉔):
  *  1. 보안 분석(해석 · 판정 · 집계)이 포탈의 이벤트 루프 · DB 와 섞이지 않는다.
@@ -10,7 +10,12 @@
  *  3. 포탈이 다시 시작하는 동안에도 받은 결과를 마저 저장한다.
  * 막지 못하는 것(같은 서버 · 같은 계정): 포탈이 침해되면 이 서비스의 기록 · 코드에도 닿는다 — 화면 ㉔ 와 README 에 그대로 적었다.
  *
- * 받는 것은 설정 폴더의 소켓(0600) + 토큰(ossec-token, 0600)으로 온 **정해 둔 호출 다섯 가지**뿐이다(rpc.js).
+ * 받는 것은 `CONFIG_DIR/ossec/` 의 소켓(0600) + 토큰(ossec-token, 0600)으로 온 **정해 둔 호출 다섯 가지**뿐이다(rpc.js).
+ *
+ * 업그레이드: 포탈의 자체 업그레이드는 앱 폴더를 바꾼 뒤 **포탈 프로세스만** 끝낸다(upgrade.js restartProcess — systemd 가 다시 띄운다).
+ * 이 서비스는 옛 코드로 계속 돌 수 있으므로, 디스크의 판(package.json)을 1분마다 보고 **판이 바뀌면 스스로 끝낸다** — systemd
+ * (Restart=always) · Windows 예약 작업의 반복 실행이 새 코드로 다시 띄운다(PartOf 가 자동 재시작에도 퍼지는지에 기대지 않는다).
+ * 이미 다른 보안 서비스가 돌고 있으면 끝 코드 3 으로 끝난다(반복 실행이 그 코드에서 멈춘다 — 같은 서비스를 둘 띄우지 않게).
  */
 import fs from 'node:fs';
 import net from 'node:net';
@@ -18,25 +23,52 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { config } from '../../config.js';
 import { atomicWriteFileSync } from '../../util/atomicWrite.js';
-import { socketPathFor, ensureToken, parseRequest, readLine, PROTOCOL_V, REQUEST_MAX_BYTES } from '../rpc.js';
+import { socketPathFor, ensureToken, parseRequest, readLine, PROTOCOL_V, REQUEST_MAX_BYTES, ossecDirOf } from '../rpc.js';
 import { openOssecDb } from './db.js';
 import { createHandlers } from './handlers.js';
 
-const APP = (() => { try { return JSON.parse(fs.readFileSync(new URL('../../../package.json', import.meta.url), 'utf8')).version || ''; } catch { return ''; } })();
+const PKG_URL = new URL('../../../package.json', import.meta.url);
+/** 디스크의 판 — 못 읽으면 null(판이 바뀐 것으로 치지 않는다: 업그레이드가 폴더를 바꾸는 순간 잠깐 없을 수 있다). */
+export function readAppVersion(url = PKG_URL) { try { const v = JSON.parse(fs.readFileSync(url, 'utf8')).version; return typeof v === 'string' && v ? v : null; } catch { return null; } }
+const APP = readAppVersion() || '';
 const MAX_CONN = 32;
+export const EXIT_ALREADY_RUNNING = 3;
+
+/**
+ * 판 바뀜 감시 — 읽은 판이 시작 때와 다르면 onChange 한 번. 못 읽음(null)은 바뀜이 아니다.
+ * @returns {{ check: () => boolean, stop: () => void }}
+ */
+export function watchAppVersion({ started = APP, read = readAppVersion, onChange, intervalMs = 60_000, timers = { setInterval, clearInterval } } = {}) {
+  let fired = false;
+  const check = () => {
+    if (fired || !started) return false;
+    const v = read();
+    if (v == null || v === started) return false;
+    fired = true;
+    onChange?.(v);
+    return true;
+  };
+  const t = timers.setInterval(check, intervalMs);
+  t?.unref?.();
+  return { check, stop: () => timers.clearInterval(t) };
+}
 
 /**
  * 서비스 하나를 띄운다(시험도 같은 함수를 쓴다). 소켓이 남아 있으면 — 아무도 듣지 않을 때만 지운다(살아 있는 서비스를 가로채지 않게).
  * @returns {Promise<{ server: net.Server, socketPath: string, close: () => Promise<void> }>}
  */
-export async function startService({ configDir = config.configDir, dbFile = path.join(config.dbDir || config.configDir, 'ossec.db'), now = () => Date.now(), log = console } = {}) {
-  fs.mkdirSync(configDir, { recursive: true });
-  const token = ensureToken(configDir, { write: (f, t, o) => atomicWriteFileSync(f, t, o) });
+export async function startService({ configDir = config.configDir, dir = ossecDirOf(configDir), dbFile = path.join(dir, 'ossec.db'), now = () => Date.now(), log = console } = {}) {
+  // 보안 서비스의 것은 한 폴더에(0700) — systemd 단위가 설정 폴더를 가리고 이 폴더만 보이게 한다.
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (process.platform !== 'win32') { try { fs.chmodSync(dir, 0o700); } catch { /* 이미 있는 폴더 — 소켓 · 토큰 0600 이 다음 방어 */ } }
+  const token = ensureToken(dir, { write: (f, t, o) => atomicWriteFileSync(f, t, o) });
   const db = await openOssecDb(dbFile);
   const dbBytes = () => { let n = 0; for (const f of [dbFile, `${dbFile}-wal`]) { try { n += fs.statSync(f).size; } catch { /* 없음 */ } } return n; };
   const h = createHandlers({ db, now, app: APP, startedAt: now(), dbBytes });
-  const socketPath = socketPathFor(configDir);
-  if (process.platform !== 'win32') await clearStaleSocket(socketPath);
+  const socketPath = socketPathFor(dir);
+  if (process.platform !== 'win32') {
+    try { await clearStaleSocket(socketPath); } catch (e) { try { db.close(); } catch { /* 이미 닫힘 */ } throw e; }
+  }
 
   let open = 0;
   const server = net.createServer((sock) => {
@@ -57,7 +89,10 @@ export async function startService({ configDir = config.configDir, dbFile = path
       if (!sock.destroyed) sock.end(`${JSON.stringify(res)}\n`);
     }, () => { sock.destroy(); });
   });
-  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(socketPath, () => { server.off('error', reject); resolve(); }); });
+  await new Promise((resolve, reject) => {
+    server.once('error', (e) => { try { db.close(); } catch { /* 이미 닫힘 */ } reject(e?.code === 'EADDRINUSE' ? Object.assign(new Error(`보안 서비스가 이미 돌고 있습니다(${socketPath})`), { code: 'already-running' }) : e); });
+    server.listen(socketPath, () => { server.removeAllListeners('error'); resolve(); });
+  });
   if (process.platform !== 'win32') { try { fs.chmodSync(socketPath, 0o600); } catch { /* 폴더 권한이 1차 방어 */ } }
   log.log?.(`[ossec] 보안 서비스 시작 — 소켓 ${socketPath} · DB ${dbFile} · pid ${process.pid}`);
   const close = () => new Promise((resolve) => {
@@ -72,17 +107,19 @@ async function clearStaleSocket(p) {
   try { st = fs.lstatSync(p); } catch (e) { if (e.code === 'ENOENT') return; throw e; }
   if (!st.isSocket()) throw new Error(`${p} 가 소켓이 아닙니다 — 지우지 않고 멈춥니다(확인 후 직접 옮기세요)`);
   const alive = await new Promise((resolve) => { const s = net.createConnection(p); s.once('connect', () => { s.destroy(); resolve(true); }); s.once('error', () => resolve(false)); });
-  if (alive) throw new Error(`보안 서비스가 이미 돌고 있습니다(${p})`);
+  if (alive) throw Object.assign(new Error(`보안 서비스가 이미 돌고 있습니다(${p})`), { code: 'already-running' });
   fs.unlinkSync(p);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   startService().then((svc) => {
-    const stop = () => { svc.close().then(() => process.exit(0)); setTimeout(() => process.exit(0), 5000).unref(); };
+    let stopping = false;
+    const stop = () => { if (stopping) return; stopping = true; svc.close().then(() => process.exit(0)); setTimeout(() => process.exit(0), 5000).unref(); };
     process.on('SIGTERM', stop);
     process.on('SIGINT', stop);
+    watchAppVersion({ onChange: (v) => { console.log(`[ossec] 판이 바뀌었습니다(${APP} → ${v}) — 새 코드로 다시 뜨도록 끝냅니다`); stop(); } });
   }, (e) => {
     console.error(`[ossec] 보안 서비스를 시작하지 못했습니다: ${String(e?.message || e).slice(0, 300)}`);
-    process.exit(1);
+    process.exit(e?.code === 'already-running' ? EXIT_ALREADY_RUNNING : 1);
   });
 }

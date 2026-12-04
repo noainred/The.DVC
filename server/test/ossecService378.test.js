@@ -130,11 +130,15 @@ function realLinuxOutput(nonce) {
 
 test('③-2 소켓 · 토큰 파일 0600 · 토큰이 틀리면 거부 · 모르는 호출 거부 · 큰 요청은 읽는 중에 끊음', { skip: process.platform === 'win32' }, async () => {
   assert.equal(fs.statSync(svc.socketPath).mode & 0o777, 0o600, '소켓 0600');
-  assert.equal(fs.statSync(RPC.tokenPathFor(cfgDir)).mode & 0o777, 0o600, '토큰 0600');
+  const odir = RPC.ossecDirOf(cfgDir);
+  assert.equal(path.dirname(svc.socketPath), odir, '소켓 · 토큰 · DB 는 설정 폴더 아래 ossec/ 한 곳(단위 파일이 이 폴더만 보이게 한다)');
+  assert.equal(fs.statSync(odir).mode & 0o777, 0o700, '보안 서비스 폴더 0700');
+  assert.equal(fs.statSync(RPC.tokenPathFor(odir)).mode & 0o777, 0o600, '토큰 0600');
+  assert.equal(fs.existsSync(RPC.tokenPathFor(cfgDir)), false, '설정 폴더 바로 아래에는 토큰이 없다');
   const raw = (line) => new Promise((resolve) => { const s = net.createConnection(svc.socketPath, () => s.write(line)); let b = ''; s.on('data', (d) => { b += d; }); s.on('close', () => resolve(b)); s.on('error', () => resolve(b)); });
   const bad = JSON.parse(await raw(`${JSON.stringify({ v: 1, token: 'f'.repeat(64), call: 'health' })}\n`));
   assert.equal(bad.ok, false); assert.equal(bad.error.code, 'unauthorized');
-  const tok = RPC.readToken(cfgDir);
+  const tok = RPC.readToken(RPC.ossecDirOf(cfgDir));
   const unk = JSON.parse(await raw(`${JSON.stringify({ v: 1, token: tok, call: 'purge' })}\n`));
   assert.equal(unk.error.code, 'unknown-call');
   const t0 = Date.now();
@@ -148,11 +152,11 @@ test('③-2 소켓 · 토큰 파일 0600 · 토큰이 틀리면 거부 · 모르
 });
 
 test('③-3 남은 소켓 — 살아 있으면 두 번째 시작을 거부, 소켓이 아닌 파일은 지우지 않음', { skip: process.platform === 'win32' }, async () => {
-  await assert.rejects(SVC.startService({ configDir: cfgDir, dbFile: path.join(dir, 'db2', 'ossec.db'), log: { log() {} } }), /이미 돌고/);
-  const d2 = path.join(dir, 'cfg2'); fs.mkdirSync(d2);
-  fs.writeFileSync(path.join(d2, 'ossec.sock'), 'not a socket');
+  await assert.rejects(SVC.startService({ configDir: cfgDir, dbFile: path.join(dir, 'db2', 'ossec.db'), log: { log() {} } }), (e) => /이미 돌고/.test(e.message) && e.code === 'already-running', '끝 코드 3 으로 이어지는 코드');
+  const d2 = path.join(dir, 'cfg2'); fs.mkdirSync(path.join(d2, 'ossec'), { recursive: true });
+  fs.writeFileSync(path.join(d2, 'ossec', 'ossec.sock'), 'not a socket');
   await assert.rejects(SVC.startService({ configDir: d2, dbFile: path.join(dir, 'db3', 'ossec.db'), log: { log() {} } }), /소켓이 아닙니다/);
-  assert.equal(fs.readFileSync(path.join(d2, 'ossec.sock'), 'utf8'), 'not a socket');
+  assert.equal(fs.readFileSync(path.join(d2, 'ossec', 'ossec.sock'), 'utf8'), 'not a socket');
 });
 
 test('④ 끝에서 끝 — 설정 · 회차 · 결과 넣기 · 조회(범위 · 관리자 판본)', async () => {
@@ -264,19 +268,40 @@ test('④-2 다시 켠 뒤 — 마지막으로 받은 결과는 DB 의 최신 �
 
 test('⑤ 실제 자식 프로세스 — 띄우고 health · SIGTERM 으로 끝내면 소켓을 치운다', { skip: process.platform === 'win32' }, async () => {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'ossec-child-'));
-  const child = spawn(process.execPath, ['--experimental-sqlite', path.join(SRC, 'ossec', 'service', 'main.js')], { env: { ...process.env, CONFIG_DIR: d, DB_DIR: d }, stdio: ['ignore', 'pipe', 'pipe'] });
+  // 환경은 PATH · CONFIG_DIR 둘뿐 — 단위 파일이 portal.env 를 읽지 않아도 뜬다(비밀이 이 프로세스 환경에 없다)
+  const env = { PATH: process.env.PATH, CONFIG_DIR: d };
+  const main = path.join(SRC, 'ossec', 'service', 'main.js');
+  const child = spawn(process.execPath, ['--experimental-sqlite', main], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   let errOut = ''; child.stderr.on('data', (b) => { errOut += b; });
-  const sock = RPC.socketPathFor(d);
+  const sock = RPC.socketPathFor(RPC.ossecDirOf(d));
   for (let i = 0; i < 100 && !fs.existsSync(sock); i++) await new Promise((r) => setTimeout(r, 100));
   assert.ok(fs.existsSync(sock), `소켓이 생겨야 함 — ${errOut.slice(0, 300)}`);
   const h = await CLI.ossecCall('health', {}, { configDir: d });
   assert.equal(h.pid, child.pid, '다른 프로세스가 답한다');
+  // 같은 폴더로 하나 더 — 끝 코드 3(반복 실행이 그 코드에서 멈춘다) · 살아 있는 소켓을 지우지 않는다
+  const second = spawnSync(process.execPath, ['--experimental-sqlite', main], { env, encoding: 'utf8', timeout: 20_000 });
+  assert.equal(second.status, SVC.EXIT_ALREADY_RUNNING, second.stderr.slice(0, 300));
+  assert.equal((await CLI.ossecCall('health', {}, { configDir: d })).pid, child.pid, '첫 서비스가 그대로 답한다');
   const exited = new Promise((r) => child.once('exit', (code) => r(code)));
   child.kill('SIGTERM');
   assert.equal(await exited, 0);
   assert.equal(fs.existsSync(sock), false, '끝날 때 소켓을 치운다');
   await assert.rejects(CLI.ossecCall('health', {}, { configDir: d }), (e) => e.code === 'unavailable');
   fs.rmSync(d, { recursive: true, force: true });
+});
+
+test('⑦ 판 바뀜 감시 — 디스크의 판이 바뀌면 한 번만 끝내고, 못 읽음은 바뀜이 아니다', () => {
+  let disk = '3.78.0'; let fired = 0; let got = null;
+  const timers = { setInterval: () => ({ unref() {} }), clearInterval: () => {} };
+  const w = SVC.watchAppVersion({ started: '3.78.0', read: () => disk, onChange: (v) => { fired += 1; got = v; }, timers });
+  assert.equal(w.check(), false);
+  disk = null; assert.equal(w.check(), false, '업그레이드가 폴더를 바꾸는 순간의 못 읽음 — 끝내지 않는다');
+  disk = '3.79.0'; assert.equal(w.check(), true); assert.equal(got, '3.79.0');
+  assert.equal(w.check(), false); assert.equal(fired, 1, '한 번만');
+  const w2 = SVC.watchAppVersion({ started: '', read: () => '9.9.9', onChange: () => { fired += 1; }, timers });
+  assert.equal(w2.check(), false, '시작 판을 못 읽었으면 감시하지 않는다(끝없는 재시작 방지)');
+  assert.equal(SVC.readAppVersion(new URL('file:///nonexistent/package.json')), null);
+  assert.match(SVC.readAppVersion(), /^\d+\.\d+\.\d+/);
 });
 
 test('⑥ 소스 경계 — 보안 서비스는 계정 저장소를 모르고, 포탈 코드는 보안 DB 를 열지 않는다', () => {
