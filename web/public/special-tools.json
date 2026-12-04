@@ -1,6 +1,6 @@
 {
-  "generatedAt": "2026-11-27T12:31:35.473Z",
-  "count": 132,
+  "generatedAt": "2026-12-04T05:37:49.414Z",
+  "count": 133,
   "tools": [
     {
       "k": "service-hub",
@@ -44,6 +44,14 @@
     },
     {
       "k": "threats",
+      "adminOnly": false,
+      "perm": null,
+      "external": null,
+      "topTab": false,
+      "comingSoon": false
+    },
+    {
+      "k": "os-security",
       "adminOnly": false,
       "perm": null,
       "external": null,

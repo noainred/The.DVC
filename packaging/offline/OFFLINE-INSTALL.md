@@ -15,6 +15,7 @@ vmware-portal-offline-<버전>-el9-x64/
 ├── release-verify-lib.sh   # install.sh 가 쓰는 패키지 서명 확인
 ├── vmware-portal.service   # systemd 유닛 템플릿
 ├── vmware-portal-rma@.service  # RMA(원격 명령 에이전트) 유닛 템플릿
+├── vmware-portal-sec.service   # 보안 서비스(OS 보안 점검 — 해석 · 판정 · 저장) 격리 유닛(v3.78)
 ├── portal.env.example      # 환경설정 예시
 ├── VERSION
 └── README.md               # (이 문서)
@@ -125,12 +126,36 @@ sudo ./install.sh --port 4000      # 이 실행이 sudoers 를 넓힌 뒤 portal
 root 소유일 때만 이 파일의 키 추가를 받고, 서비스 계정 소유면 회수 항목만 합친다. install.sh 는 root 소유 파일의 사본을
 `/usr/local/libexec/vmware-portal<설치경로>/trust/` 에 남긴다. 절차는 `docs/RELEASE-SIGNING.md` 8절.
 
+### 보안 서비스 (v3.78 OS 보안 점검)
+
+`vmware-portal-sec.service` 는 특수 기능 'OS 보안 점검' 의 결과를 해석 · 판정 · 저장하는 **별도 프로세스**다(DB `/var/lib/vmware-portal-sec/ossec.db`).
+install.sh 가 계정 `vmportal-sec` 를 만들고 유닛을 설치 · 활성화하며, 포탈 유닛이 함께 띄운다(`Wants=` · 포탈을 멈추거나 다시 시작하면 함께 — `PartOf=`).
+- **데모(데이터 원천 mock)** 에서는 이 유닛이 있어도 쓰지 않는다 — 포탈이 데모 전용 보안 서비스(자식 프로세스 · 설정 폴더 안의 별도 DB)를 띄워 데모 결과가 운영 보안 기록에 섞이지 않는다.
+- `uninstall.sh --purge` 는 계정 `vmportal-sec` 를 이 설치가 만든 것(설명 'VMware Portal security service' · 셸 `/sbin/nologin` 또는 `/usr/sbin/nologin`)일 때만 지운다.
+- **격리**: 포탈과 **다른 OS 계정**으로 돌고 포탈 프로세스를 보지 못한다(같은 계정이면 침해된 보안 서비스가 포탈 프로세스의 비밀을 읽을 수 있었다).
+  설정 폴더를 가리고 파일 시스템을 읽기 전용 · 네트워크 없이 돌린다 — portal.env · 계정 파일을 읽지 못한다. 포탈은 그 계정의 그룹에만 들어가(`SupplementaryGroups=`)
+  `/var/lib/vmware-portal-sec`(systemd 가 만든다 · 0750)의 소켓 · 토큰에 닿는다. 보안 기록과 계정은 `uninstall.sh --purge` 일 때만 지운다.
+- **업그레이드**: 관리자 UI · 자동 업그레이드는 포탈만 다시 시작한다 — 보안 서비스는 새 판을 1분 안에 알아채고 스스로 다시 뜬다.
+- **이 유닛이 없는 설치본**(예전 install.sh 로 설치한 뒤 자동 업그레이드만 받은 서버 · Windows)은 OS 보안 점검을 **돌리지 않는다** — 화면이 '설치 필요' 와 사유를 보이고,
+  전체 범위 관리자에게는 이 서버에 맞는 명령을 보인다(2026-12-04 결정 '격리 단위 하나' — 격리 없는 자식 프로세스로 대신 돌리지 않는다). 쓰려면 **같은 판의 설치 패키지**로
+  위 '방법 1' 처럼 `install.sh` 를 root 로 한 번 실행한다(설정 · 데이터는 그대로 · 포탈이 다시 시작된다). 처음 설치 때 `--prefix` · `--user` · `--port` 를 바꿨으면 같은 값을 준다
+  (`--port` 가 빠지면 firewalld 에 4000/tcp 를 새로 연다 — portal.env 의 PORT 는 그대로라 포탈은 원래 포트로 돈다). 화면에 보이는 명령은 이 값들을 이미 담고 있다.
+  설치 패키지와 같은 판의 `vmware-portal-<판>.manifest.json` 을 **같은 폴더**에 두고 그 폴더에서 푼다(install.sh 가 그 폴더에서 서명 파일을 찾는다).
+- install.sh 가 보안 서비스 단위를 **깔지 않는 경우**(포탈은 그대로 설치되고 화면이 '설치 필요'): ① 계정 `vmportal-sec` 를 만들지 못함 ② 같은 이름의 계정이 이미 있는데
+  시스템 계정이 아니거나 · 로그인 셸이 있거나 · 같은 이름의 그룹에 구성원이 있음(그 사람이 보안 서비스의 토큰 · 소켓에 닿는다 — 남의 계정을 고치지 않는다)
+  ③ 그 계정이 설치 폴더의 런타임 · 앱에 닿지 못함(이미 있는 `$PREFIX` · `runtime` · `app` 을 0750 등으로 좁혀 둔 경우 — 예전 판을 umask 027 서버에 설치했으면 그렇다.
+  install.sh 는 이미 있는 폴더의 권한을 바꾸지 않는다: `chmod o+x` 로 통과만 연 뒤 다시 실행한다 · 설치 패키지를 일반 계정이 umask 027 로 풀었으면 앱 안쪽
+  파일까지 닫혀 있다 — root 로 `umask 022` 에서 다시 푼 뒤 실행한다). 이때 지난 설치가 깐 보안 단위가 있으면 끄고 지운다
+  (보안 기록 `/var/lib/vmware-portal-sec` 은 그대로). 사유는 install.sh 출력의 ⚠ 줄에 있다.
+
 ## 운영 명령
 
 ```bash
 systemctl status vmware-portal       # 상태
 journalctl -u vmware-portal -f       # 실시간 로그
-systemctl restart vmware-portal      # 재시작
+systemctl restart vmware-portal      # 재시작(보안 서비스도 함께)
+systemctl status vmware-portal-sec   # 보안 서비스(OS 보안 점검) 상태
+journalctl -u vmware-portal-sec -f   # 보안 서비스 로그
 ```
 
 ## 업그레이드 (오프라인)

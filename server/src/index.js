@@ -113,6 +113,8 @@ import { closePool as closeSvcmonPool } from './svcmon/pool.js';
 import { startPingMonitor, stopPingMonitor } from './ping/monitor.js';
 import { startLoginMonitor } from './security/loginMonitor.js';
 import { startGuestScanScheduler } from './security/guestScanScheduler.js';
+import { startOssecScheduler } from './ossec/runner.js';   // v3.78 OS 보안 점검 주기(기본 꺼짐 — 보안 서비스의 설정을 5분마다 본다)
+import { startOssecService, stopOssecService } from './ossec/supervisor.js';   // v3.78 보안 서비스 — 운영은 install.sh 의 격리 단위 하나 · 데모(mock)만 포탈의 자식 · 그 밖은 설치 필요(ossec/mode.js)
 import { startOsScanner } from './inventory/osScanner.js';
 import { startDbSizeSampler } from './insights/portalDb.js';
 import { startCertMonitor } from './security/certMonitor.js';
@@ -651,11 +653,13 @@ startLoopLagMonitor(); // 이벤트 루프 지연 계측(additive·no-op-on-fail
 try { pruneHangLog(); } catch { /* hang 로그 보존일 정리(기동 1회) — 실패 무시 */ }
 try { enableSignatureLog(); } catch (e) { console.warn(`[upgrade] 서명 검증 기록을 읽지 못했습니다(${e?.message || e})`); } // v2.736.1: 재시작을 넘어 남긴다
 upgradeManager.start();
+// v3.78: 보안 서비스(별도 프로세스) — 주기 점검(stagger 안)보다 먼저. 길을 정하고(데모면 자식을 띄우고) 1분마다 다시 본다 · 실패해도 포탈 기동은 계속.
+try { startOssecService(); } catch (e) { console.warn(`[ossec] 보안 서비스 기동 준비 실패: ${String(e?.message || e).slice(0, 200)}`); }
 const stagger = [
   startSelfRegister, // 엣지 자기등록(EDGE_MODE=all) — 중앙 수집 서버 목록에 자동 등록
   startIdracPoller, startIdracScanPoller, startNsxPoller, startAlertEngine, startMetricsSampler, startGpuGuestPoller, startPhysicalGpuPoller,
   startIpScanPoller, startIpamChangeNotify, startIpScanAgent, startCollectorPuller, startAgentScanner, startIdracScanWorker, startInventoryPush,
-  startGpuGuestPush, startGpuGuestConfigPull, startUsersConfigPull, startPingWorker, startConfigPush, startFleetPush, startBackupScheduler, startLogPoller, startLogQueryWorker, startCaptureWorker, startCaptureMonitor, startLoginMonitor, startGuestScanScheduler, startOsScanner,
+  startGpuGuestPush, startGpuGuestConfigPull, startUsersConfigPull, startPingWorker, startConfigPush, startFleetPush, startBackupScheduler, startLogPoller, startLogQueryWorker, startCaptureWorker, startCaptureMonitor, startLoginMonitor, startGuestScanScheduler, startOssecScheduler, startOsScanner,
   startDbSizeSampler, startPingMonitor, startCertMonitor, startDailyReport, startSvcmonPoller,
   startCapacitySampler, startCapacityPush,   // 리소스 적정성 진단 — 로컬 상시 샘플 + (엣지면) 중앙 push
   // 엣지 위임(RMA): 엣지는 결과를 밀어 올리고(push), 중앙은 무보고를 감시한다.
@@ -867,7 +871,8 @@ const gracefulExit = (signal, { beforeExit } = {}) => {
   const done = (code) => {
     if (exiting) return;
     exiting = true;
-    closeCsvLogAsync(2000).catch(() => {}).finally(() => {
+    // v3.78: 데모용 보안 서비스 자식(있으면)도 함께 끝낸다 — SIGTERM 후 1.5초(DB 를 닫고 소켓을 치운다), 넘으면 SIGKILL. systemd 단위면 할 일 없음.
+    Promise.all([closeCsvLogAsync(2000).catch(() => {}), stopOssecService({ waitMs: 1500 }).catch(() => {})]).finally(() => {
       svcmonShutdown();
       // v2.964: Ping 연속 측정 — 진행 중이던 요약 창을 버리지 않고 쓴다(DB 가 열려 있으면 동기 쓰기).
       try { stopPingMonitor(); } catch (e) { console.warn(`[shutdown] Ping 모니터 정지 실패: ${e?.message || e}`); }

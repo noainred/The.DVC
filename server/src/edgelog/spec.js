@@ -200,6 +200,8 @@ export const STATUS_SPEC = Object.freeze([
   { key: 'service.sanStorageNotify', label: 'SAN 스토리지 성능 알림', group: 'service', mod: '../sanswitch/storagePerfNotify.js', fn: 'storagePerfNotifyStatus' }, // v2.953 — 중앙만(엣지는 보내지 않음 · 상태는 꺼짐으로 보고)
   { key: 'service.storageInspectSchedule', label: 'PowerScale 주간 점검 회차 · 보고서', group: 'service', mod: '../storage/inspect/schedule.js', fn: 'inspectScheduleStatus' }, // v2.965 — 중앙만(엣지는 edge:true)
   { key: 'service.sanStorageReport', label: 'SAN 스토리지 성능 월간 보고서', group: 'service', mod: '../sanswitch/storagePerfReportMail.js', fn: 'storagePerfReportStatus' }, // v2.955 — 알림과 같은 짝(인자 없이 부르면 지금 시각)
+  { key: 'service.ossecRunner', label: 'OS 보안 점검 회차', group: 'service', mod: '../ossec/runner.js', fn: 'runnerStatus' }, // v3.78 — 회차 진행 · 마지막 회차(수 · 시각 · 시작한 계정)
+  { key: 'service.ossecService', label: 'OS 보안 점검 보안 서비스(띄우는 방식)', group: 'service', mod: '../ossec/supervisor.js', fn: 'supervisorStatus' }, // v3.78 — 길(단위 · 데모 자식 · 설치 필요 + 사유) · 다시 띄운 횟수 · 걸림으로 끝낸 수(설치 안내 경로는 싣지 않는다)
 ]);
 
 /** 표의 키 집합 — 중앙 수신이 모르는 키를 조용히 받아들이지 않게 한다. */

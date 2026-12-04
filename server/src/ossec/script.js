@@ -1,0 +1,254 @@
+/**
+ * ossec/script.js — 대상 안에서 도는 **읽기 전용** 점검 스크립트(v3.78 안 · 1차 '높음' 항목).
+ *
+ * 설계 `docs/design/os-security/README.md` §4(스크립트의 자기 보호 · 점검이 만든 흔적 빼기) · §10 D-06 · D-07 · D-17.
+ *
+ * 규칙 — 되돌리지 말 것:
+ *  - **스크립트 글은 고정**이다. 끼워 넣는 값은 회차 표지(nonce) 하나뿐이고 그 값은 여기서 형식(16자리 소문자 16진수)을 다시 본다.
+ *    사용자 · 대상 · 패턴에서 온 글자는 스크립트에 들어가지 않는다(패턴이 대상 안의 명령이 되면 안 된다 — 설계 §5-7 불변식 ①).
+ *  - **ASCII 만**(Windows 파워셸 파일은 인코딩이 판마다 달리 읽힌다 — `curuser/agentScript.js` 와 같은 규칙). 시험이 바이트를 본다.
+ *  - **상태를 바꾸지 않는다**: 설정 파일을 고치지 않고, 서비스를 켜고 끄지 않고, 계정을 만들지 않는다. 남기는 것은
+ *    잠금 표지(끝나면 지움)와 Windows 보안 정책 내보내기 임시 파일(읽은 뒤 지움)뿐이다.
+ *  - **읽은 값만** 출력한다 — 파일 본문 · 암호 해시 · 키 본문은 내보내지 않는다. 계정 이름 · 포트 번호 · 설정 줄의 값 · 시각만.
+ *  - **자기 보호**: 같은 점검이 이미 돌면 바로 끝낸다(busy) · 낮은 우선순위 · 명령마다 시한(timeout 이 있으면 20초).
+ *    대상 안의 프로세스를 포탈이 끝내지 못하므로(게스트 작업에 종료 요청이 없다) 스크립트가 스스로 짧게 끝나야 한다.
+ *    감시 프로세스로 자기 자신을 죽이는 방식은 쓰지 않는다 — 끝난 뒤 같은 번호를 받은 다른 프로세스를 죽일 수 있다.
+ *  - 출력 한 줄 = `OSSEC1 <종류> …`. 종류: H(머리 — nonce · pid · 권한) · V(항목 값) · E(못 읽음 사유) · N(해당 없음) · END.
+ *    해석은 `parse.js` 하나이고, 항목 번호는 `catalog.js` 와 같아야 한다(시험이 대조).
+ */
+import crypto from 'node:crypto';
+
+export const NONCE_RE = /^[0-9a-f]{16}$/;
+/** 회차 표지 — 점검이 만든 흔적(이 프로세스 · 이 임시 파일)을 다음 탐지에서 빼는 데 쓴다(설계 §10 D-07). */
+export const newNonce = () => crypto.randomBytes(8).toString('hex');
+
+function assertNonce(n) {
+  if (!NONCE_RE.test(String(n || ''))) throw new Error('점검 회차 표지 형식이 아닙니다');
+  return n;
+}
+
+/* ── Linux(POSIX sh) ─────────────────────────────────────────────────────────────────── */
+const LINUX_BODY = String.raw`umask 077
+PATH=/usr/sbin:/usr/bin:/sbin:/bin:$PATH
+LC_ALL=C
+export PATH LC_ALL
+U=$(id -u 2>/dev/null)
+L=""
+if [ "$U" = "0" ] && [ -d /run ]; then L=/run/portal-ossec.lock
+elif [ -n "$HOME" ] && [ -d "$HOME" ] && [ -w "$HOME" ]; then L="$HOME/.portal-ossec.lock"; fi
+o() { printf 'OSSEC1 %s\n' "$*"; }
+# the lock lives only where other accounts cannot create it first (root: /run, others: own HOME). no shared /tmp name:
+# another account could create it in advance and keep every run busy. without a usable place, run without the lock.
+# busy only when another check really holds the lock (the directory exists).
+if [ -n "$L" ]; then
+  if mkdir "$L" 2>/dev/null; then trap 'rmdir "$L" 2>/dev/null' EXIT
+  elif [ -d "$L" ]; then
+    if [ -n "$(find "$L" -maxdepth 0 -mmin +30 2>/dev/null)" ] && rmdir "$L" 2>/dev/null && mkdir "$L" 2>/dev/null; then trap 'rmdir "$L" 2>/dev/null' EXIT; else o "H nonce=$N busy=1"; exit 0; fi
+  fi
+fi
+trap 'exit 1' HUP INT TERM PIPE
+renice -n 19 -p $$ >/dev/null 2>&1
+if command -v ionice >/dev/null 2>&1; then ionice -c 3 -p $$ >/dev/null 2>&1; fi
+T=""
+if command -v timeout >/dev/null 2>&1; then T="timeout 20"; fi
+o "H nonce=$N pid=$$ os=linux uid=$U v=1"
+
+# L-AC-01 empty password accounts: names and count only (no hashes)
+if [ -r /etc/shadow ]; then
+  o "V L-AC-01 count $(awk -F: '$2==""{c++} END{print c+0}' /etc/shadow 2>/dev/null)"
+  o "V L-AC-01 names $(awk -F: '$2==""{print $1}' /etc/shadow 2>/dev/null | head -n 20 | tr '\n' ' ')"
+else o "E L-AC-01 perm"; fi
+
+# L-AC-03 lockout module and deny
+if [ -d /etc/pam.d ]; then
+  PF=$(cat /etc/pam.d/system-auth /etc/pam.d/password-auth /etc/pam.d/common-auth 2>/dev/null | grep -E '^[[:space:]]*auth[[:space:]]' | grep -E 'pam_(faillock|tally2|tally)[.]so')
+  MOD=$(printf '%s\n' "$PF" | grep -oE 'pam_(faillock|tally2|tally)' | head -n 1)
+  if [ -z "$MOD" ]; then MOD=none; fi
+  o "V L-AC-03 module $MOD"
+  o "V L-AC-03 pam_deny $(printf '%s\n' "$PF" | grep -oE 'deny=[0-9]+' | head -n 1 | cut -d= -f2)"
+  if [ -r /etc/security/faillock.conf ]; then
+    o "V L-AC-03 conf_deny $(grep -E '^[[:space:]]*deny[[:space:]]*=' /etc/security/faillock.conf 2>/dev/null | tail -n 1 | cut -d= -f2 | tr -d ' \t')"
+  fi
+else o "E L-AC-03 nocmd"; fi
+
+# L-AC-04 names of UID 0 accounts
+if [ -r /etc/passwd ]; then
+  o "V L-AC-04 names $(awk -F: '$3==0{print $1}' /etc/passwd 2>/dev/null | head -n 20 | tr '\n' ' ')"
+else o "E L-AC-04 perm"; fi
+
+# L-SSH-01/02 effective sshd settings (two lines only)
+S=$(command -v sshd 2>/dev/null)
+if [ -z "$S" ] && [ -x /usr/sbin/sshd ]; then S=/usr/sbin/sshd; fi
+if [ -z "$S" ]; then o "N L-SSH-01"; o "N L-SSH-02"; else
+  X=$($T "$S" -T 2>/dev/null | grep -iE '^(permitrootlogin|permitemptypasswords) ')
+  if [ -n "$X" ]; then
+    o "V L-SSH-01 permitrootlogin $(printf '%s\n' "$X" | awk 'tolower($1)=="permitrootlogin"{print $2; exit}')"
+    o "V L-SSH-02 permitemptypasswords $(printf '%s\n' "$X" | awk 'tolower($1)=="permitemptypasswords"{print $2; exit}')"
+  else o "E L-SSH-01 fail"; o "E L-SSH-02 fail"; fi
+fi
+
+# L-FS-02 owner, group and mode of /etc/shadow
+if [ -e /etc/shadow ]; then o "V L-FS-02 stat $(stat -c '%U %G %a' /etc/shadow 2>/dev/null)"; else o "N L-FS-02"; fi
+
+# L-SV-01 cleartext remote service ports (only these five are reported)
+TL=""
+if command -v ss >/dev/null 2>&1; then P=$($T ss -ltn 2>/dev/null); R=$?; TL=ss
+elif command -v netstat >/dev/null 2>&1; then P=$($T netstat -ltn 2>/dev/null); R=$?; TL=netstat; fi
+if [ -z "$TL" ]; then o "E L-SV-01 nocmd"
+elif [ "$R" != "0" ]; then o "E L-SV-01 fail"
+elif ! command -v awk >/dev/null 2>&1; then o "E L-SV-01 nocmd"
+else
+  o "V L-SV-01 tool $TL"
+  # '-' = none of the five; the judge treats a missing bad field as unread (a broken pipe must not read as pass)
+  # count the listening sockets that were parsed - zero means the listing was not understood (not 'no cleartext ports')
+  LC=$(printf '%s\n' "$P" | awk '{for(i=1;i<=NF;i++) if ($i ~ /[:.][0-9]+$/) {n++; break}} END {print n+0}')
+  B=$(printf '%s\n' "$P" | awk '{for(i=1;i<=NF;i++) if ($i ~ /[:.][0-9]+$/) {print $i; break}}' | sed 's/.*[:.]//' | grep -xE '21|23|512|513|514' | sort -un | tr '\n' ' ')
+  if [ -z "$B" ]; then B=-; fi
+  o "V L-SV-01 listen $LC"
+  o "V L-SV-01 bad $B"
+fi
+
+# L-PT-01 last package install time (target clock)
+LT=""; SRC=""
+RQ=""; RR=0
+if command -v rpm >/dev/null 2>&1; then
+  # take the list only when rpm finished (a timed-out partial list would give an old date - false fail)
+  RQ=$($T rpm -qa --qf '%{INSTALLTIME}\n' 2>/dev/null); RR=$?
+  if [ "$RR" = "0" ]; then LT=$(printf '%s\n' "$RQ" | sort -n | tail -n 1); SRC=rpm; fi
+fi
+if [ -z "$LT" ] && [ -f /var/lib/dpkg/status ]; then LT=$(stat -c %Y /var/lib/dpkg/status 2>/dev/null); SRC=dpkg; fi
+if [ -n "$LT" ]; then o "V L-PT-01 last $LT"; o "V L-PT-01 now $(date +%s 2>/dev/null)"; o "V L-PT-01 source $SRC"
+elif [ "$RR" = "124" ]; then o "E L-PT-01 timeout"
+elif [ "$RR" != "0" ]; then o "E L-PT-01 fail"
+else o "E L-PT-01 nocmd"; fi
+
+# L-PT-02 distribution id and version (parsed, never sourced)
+if [ -r /etc/os-release ]; then
+  o "V L-PT-02 id $(sed -n 's/^ID=//p' /etc/os-release | head -n 1 | tr -d '"')"
+  o "V L-PT-02 version $(sed -n 's/^VERSION_ID=//p' /etc/os-release | head -n 1 | tr -d '"')"
+else o "E L-PT-02 nocmd"; fi
+
+o "END"
+`;
+
+/**
+ * Linux 점검 스크립트(sh). `runGuestScript` 가 `sh <파일>` 로 돌린다.
+ * @param {{nonce:string}} o
+ */
+export function buildLinuxScript({ nonce }) {
+  return `#!/bin/sh\n# portal os security check v1 (read-only)\nN=${assertNonce(nonce)}\n${LINUX_BODY}`;
+}
+
+/* ── Windows(PowerShell 파일 + 그것을 부르는 .bat) ───────────────────────────────────────── */
+const WIN_PS1_BODY = String.raw`$ErrorActionPreference = 'Stop'
+try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch {}
+function O([string]$s) { [Console]::Out.WriteLine('OSSEC1 ' + $s) }
+function V([string]$id, [string]$k, $v) { $t = [string]$v; $t = $t -replace '[\r\n\t]', ' '; if ($t.Length -gt 300) { $t = $t.Substring(0, 300) }; O ('V ' + $id + ' ' + $k + ' ' + $t) }
+function E([string]$id, [string]$code) { O ('E ' + $id + ' ' + $code) }
+function NA([string]$id) { O ('N ' + $id) }
+function Q([string]$cls, [string]$flt) {
+  if (Get-Command Get-CimInstance -ErrorAction SilentlyContinue) {
+    if ($flt) { return Get-CimInstance -ClassName $cls -Filter $flt } else { return Get-CimInstance -ClassName $cls }
+  }
+  if ($flt) { return Get-WmiObject -Class $cls -Filter $flt } else { return Get-WmiObject -Class $cls }
+}
+function RV([string]$path, [string]$name) {
+  try { $k = Get-ItemProperty -LiteralPath $path -ErrorAction Stop } catch { return 'nokey' }
+  if ($k.PSObject.Properties[$name]) { return [string]$k.$name } else { return 'absent' }
+}
+function EP($d) { return [int64](($d.ToUniversalTime()) - (New-Object DateTime 1970, 1, 1, 0, 0, 0, ([DateTimeKind]::Utc))).TotalSeconds }
+
+$mx = $null; $got = $false
+try { $mx = New-Object System.Threading.Mutex($false, 'Global\PortalOssecCheck'); try { $got = $mx.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $got = $true } } catch { $got = $true }
+if (-not $got) { O ('H nonce=' + $N + ' busy=1'); exit 0 }
+# self-deadline: a hung WMI / secedit call must not hold the global mutex forever (next runs would all be busy).
+# a hidden helper ends this process after 300 s; the mutex is then abandoned and the next run takes it (AbandonedMutexException above).
+$wd = $null
+# the helper takes a handle to this process right away and waits on it (no kill by PID number later - the number could be reused)
+try { $wd = Start-Process -FilePath 'powershell.exe' -ArgumentList ('-NoProfile -NonInteractive -Command "$p = Get-Process -Id ' + $PID + ' -ErrorAction SilentlyContinue; if ($p -and -not $p.WaitForExit(300000)) { $p.Kill() }"') -WindowStyle Hidden -PassThru } catch {}
+try {
+  try { (Get-Process -Id $PID).PriorityClass = 'BelowNormal' } catch {}
+  $adm = $false
+  try { $adm = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) } catch {}
+  O ('H nonce=' + $N + ' pid=' + $PID + ' os=windows admin=' + [int]$adm + ' v=1')
+
+  # W-AC-01 built-in guest (SID ...-501)
+  try { $g = @(Q 'Win32_UserAccount' "LocalAccount=True AND SID LIKE '%-501'"); if ($g.Count -gt 0) { V 'W-AC-01' 'disabled' ([int][bool]$g[0].Disabled) } else { NA 'W-AC-01' } } catch { E 'W-AC-01' 'fail' }
+
+  # W-AC-03/05 local security policy (export to a temp file, read two lines, delete)
+  $inf = Join-Path $env:windir ('Temp\portal-ossec-' + $N + '.inf')
+  try {
+    $null = Start-Process -FilePath 'secedit.exe' -ArgumentList @('/export', '/cfg', ('"' + $inf + '"'), '/areas', 'SECURITYPOLICY', '/quiet') -Wait -NoNewWindow -PassThru
+    if (Test-Path -LiteralPath $inf) {
+      $lines = @(Get-Content -LiteralPath $inf)
+      $lc = $lines | Where-Object { $_ -match '^\s*LockoutBadCount\s*=' } | Select-Object -First 1
+      $pc = $lines | Where-Object { $_ -match '^\s*PasswordComplexity\s*=' } | Select-Object -First 1
+      if ($lc) { V 'W-AC-03' 'lockout' (($lc -split '=', 2)[1].Trim()) } else { V 'W-AC-03' 'lockout' '' }
+      if ($pc) { V 'W-AC-05' 'complexity' (($pc -split '=', 2)[1].Trim()) } else { V 'W-AC-05' 'complexity' '' }
+    } else { E 'W-AC-03' 'perm'; E 'W-AC-05' 'perm' }
+  } catch { E 'W-AC-03' 'fail'; E 'W-AC-05' 'fail' }
+  finally { Remove-Item -LiteralPath $inf -Force -ErrorAction SilentlyContinue }
+
+  # W-AC-04 blank password use limited to console
+  try { V 'W-AC-04' 'value' (RV 'HKLM:\SYSTEM\CurrentControlSet\Control\Lsa' 'LimitBlankPasswordUse') } catch { E 'W-AC-04' 'fail' }
+
+  # W-RD-01 remote desktop allowed and NLA (local and policy)
+  try {
+    $ts = 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server'
+    $pol = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services'
+    V 'W-RD-01' 'deny' (RV $ts 'fDenyTSConnections')
+    V 'W-RD-01' 'deny_policy' (RV $pol 'fDenyTSConnections')
+    V 'W-RD-01' 'nla' (RV ($ts + '\WinStations\RDP-Tcp') 'UserAuthentication')
+    V 'W-RD-01' 'nla_policy' (RV $pol 'UserAuthentication')
+  } catch { E 'W-RD-01' 'fail' }
+
+  # W-SV-01 SMBv1
+  try {
+    if (Get-Command Get-SmbServerConfiguration -ErrorAction SilentlyContinue) { V 'W-SV-01' 'smb1' ([int][bool](Get-SmbServerConfiguration).EnableSMB1Protocol); V 'W-SV-01' 'source' 'cmdlet' }
+    else { V 'W-SV-01' 'smb1' (RV 'HKLM:\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters' 'SMB1'); V 'W-SV-01' 'source' 'registry' }
+  } catch { E 'W-SV-01' 'fail' }
+
+  # W-PT-01 latest update install date (target clock)
+  try {
+    $h = Get-HotFix | Where-Object { $_.InstalledOn } | Sort-Object InstalledOn -Descending | Select-Object -First 1
+    if ($h) { V 'W-PT-01' 'last' (EP $h.InstalledOn); V 'W-PT-01' 'kb' $h.HotFixID } else { V 'W-PT-01' 'last' '' }
+    V 'W-PT-01' 'now' (EP (Get-Date))
+  } catch { E 'W-PT-01' 'fail' }
+
+  # W-PT-02 build number and product type
+  try { $os = @(Q 'Win32_OperatingSystem' '')[0]; V 'W-PT-02' 'build' $os.BuildNumber; V 'W-PT-02' 'producttype' $os.ProductType } catch { E 'W-PT-02' 'fail' }
+
+  # W-AV-01 Defender running mode and real-time protection
+  try {
+    if (Get-Command Get-MpComputerStatus -ErrorAction SilentlyContinue) { $s = Get-MpComputerStatus; V 'W-AV-01' 'mode' $s.AMRunningMode; V 'W-AV-01' 'rtp' ([int][bool]$s.RealTimeProtectionEnabled) }
+    else { E 'W-AV-01' 'nocmd' }
+  } catch { E 'W-AV-01' 'fail' }
+
+  O 'END'
+} finally { if ($wd) { try { $wd.Kill() } catch {} }; if ($mx) { try { $mx.ReleaseMutex() } catch {} } }
+`;
+
+/**
+ * Windows 점검 — 파워셸 파일 하나와 그것을 부르는 .bat(`runGuestScript` 는 cmd.exe 로 .bat 을 돌린다).
+ * 파워셸 본문을 명령줄에 싣지 않는다(cmd 한 줄 8,191자 한도 — 설계 §10 D-17). 실행 정책이 그룹 정책으로 막혀 있으면 머리 줄이
+ * 나오지 않고 오류 출력에 그 사실이 남는다 — `parse.js classifyNoOutput` 이 '실행 정책' 으로 가른다(조용히 통과로 치지 않는다).
+ * @param {{nonce:string, dir?:string}} o
+ * @returns {{ bat:string, ps1:string, ps1Path:string }}
+ */
+export function buildWindowsScript({ nonce, dir = 'C:\\Windows\\Temp' }) {
+  const n = assertNonce(nonce);
+  if (!/^[A-Za-z]:\\[A-Za-z0-9 _\\.-]{1,120}$/.test(dir) || dir.includes('..')) throw new Error('Windows 임시 폴더 형식이 아닙니다');
+  const ps1Path = `${dir}\\portal-ossec-${n}.ps1`;
+  const ps1 = `# portal os security check v1 (read-only)\r\n$N = '${n}'\r\n${WIN_PS1_BODY.replace(/\r?\n/g, '\r\n')}`;
+  const bat = `@echo off\r\npowershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "${ps1Path}"\r\n`;
+  return { bat, ps1, ps1Path };
+}
+
+/** 스크립트에 든 항목 번호 — 시험이 catalog 와 대조한다. */
+export function scriptCheckIds(os) {
+  const body = os === 'windows' ? WIN_PS1_BODY : LINUX_BODY;
+  const ids = new Set();
+  const re = os === 'windows' ? /'(W-[A-Z]{2,3}-\d{2})'/g : /\b(L-[A-Z]{2,3}-\d{2})\b/g;
+  for (const m of body.matchAll(re)) ids.add(m[1]);
+  return [...ids];
+}

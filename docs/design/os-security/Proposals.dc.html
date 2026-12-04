@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>OS 보안 점검 — 추가 기능 제안</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+KR:wght@400;500;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+body{margin:0;background:#0a0e17;color:#e6edf6;font-family:"Inter","Noto Sans KR","Apple SD Gothic Neo",sans-serif;font-size:13px}
+a{color:#93c5fd}a:hover{color:#bfdbfe}
+.card{background:#141b2d;border:1px solid #243049;border-radius:12px;min-width:0}
+.mono{font-family:"JetBrains Mono",ui-monospace,monospace}
+.sm{font-size:11.5px;color:#8b9bb4}
+.tab{min-height:44px;display:inline-flex;align-items:center;padding:0 11px;text-decoration:none;color:#8b9bb4;font-weight:600;font-size:13.5px;white-space:nowrap;border-bottom:3px solid transparent}
+.tab.on{color:#e6edf6;font-weight:800;border-bottom-color:#3b82f6}
+.tab .n{margin-left:6px;font-size:11px;padding:1px 7px;border-radius:999px;background:#1f2a40;color:#aebbd0}
+.tab .n.hot{background:rgba(239,68,68,.22);color:#fca5a5}
+.btn{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:0 13px;border-radius:8px;border:1px solid #243049;background:#1a2236;color:#e6edf6;font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;text-decoration:none}
+.btn.pri{background:#3b82f6;border-color:#3b82f6;color:#ffffff}
+.chip{display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:0 12px;border-radius:8px;border:1px solid #243049;background:#1a2236;color:#aebbd0;font:inherit;font-size:12px;font-weight:700;cursor:pointer}
+.chip.on{background:#e6edf6;border-color:#e6edf6;color:#0a0e17}
+.tag{display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 8px;border-radius:999px;font-size:11px;font-weight:700;white-space:nowrap}
+.tag.bad{background:rgba(239,68,68,.16);color:#fca5a5}.tag.warn{background:rgba(245,158,11,.16);color:#fcd34d}.tag.ok{background:rgba(34,197,94,.16);color:#86efac}.tag.unk{background:rgba(139,155,180,.14);color:#aebbd0}.tag.info{background:rgba(59,130,246,.16);color:#93c5fd}
+table{border-collapse:collapse;width:100%}
+th{font-size:12px;font-weight:600;color:#8b9bb4;text-align:left;padding:9px 10px;background:#0f1626;border-bottom:1px solid #243049;white-space:nowrap}
+td{padding:10px 10px;border-bottom:1px solid #1f2a40;vertical-align:top;font-size:12.5px}
+td.nw{white-space:nowrap}
+th.num,td.num{text-align:right;white-space:nowrap}
+tr.hot td{background:rgba(239,68,68,.05)}
+.sect{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:12px 16px;border-bottom:1px solid #243049}
+.sect h2{margin:0;font-size:15px;font-weight:800}
+.kpi{padding:14px 16px;display:flex;flex-direction:column;gap:6px}
+.kpi .lbl{font-size:12px;color:#8b9bb4}
+.kpi .big{font-size:28px;font-weight:800;line-height:1.1}
+.kpi .sub{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:11.5px;color:#8b9bb4}
+.kv{display:grid;grid-template-columns:96px minmax(0,1fr);gap:8px 12px;font-size:12.5px;padding:12px 16px}
+.kv dt{color:#aebbd0;font-weight:600;margin:0}.kv dd{margin:0;white-space:normal;min-width:0}
+.tab .n.hot{background:rgba(239,68,68,.22);color:#fca5a5}
+.tabsep{align-self:center;width:1px;height:18px;background:#243049;margin:0 6px}
+.xev table{border-collapse:collapse;width:100%}
+.xev th{font-size:12px;font-weight:600;color:#8b9bb4;text-align:left;padding:9px 10px;background:#0c1220;border-bottom:1px solid #243049;white-space:nowrap}
+.xev td{padding:10px 10px;border-bottom:1px solid #1f2a40;vertical-align:top;font-size:12px}
+.xev td.nw{white-space:nowrap}
+.xline{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:11.5px;line-height:1.6;background:#0c1220;border:1px solid #243049;border-radius:8px;padding:10px 12px;white-space:pre-wrap;word-break:break-all;color:#c9d5e6}
+.xhl{background:rgba(245,158,11,.28);color:#fde68a;border-radius:3px;padding:0 2px}
+.xmut{color:#8b9bb4}
+.xgrid{display:grid;gap:3px;align-items:center;font-size:11.5px}
+.xc{height:22px;border-radius:4px;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:800}
+.xc.same{background:#1a2a3f;color:#5d7396}.xc.diff{background:rgba(239,68,68,.30);color:#fecaca}.xc.expl{background:rgba(59,130,246,.22);color:#bfdbfe}.xc.unk{background:repeating-linear-gradient(45deg,#1a2236,#1a2236 4px,#222c44 4px,#222c44 8px);color:#8b9bb4}
+.xbars{display:flex;align-items:flex-end;gap:3px;height:70px}
+.xbars i{flex:1;min-width:0;background:#3b82f6;border-radius:2px 2px 0 0;display:block}
+.xbars i.hi{background:#f87171}
+.xfld{display:flex;flex-direction:column;gap:4px;min-width:0}
+.xfld label{font-size:11.5px;color:#aebbd0;font-weight:600}
+.xin{min-height:34px;box-sizing:border-box;padding:6px 10px;border-radius:8px;border:1px solid #2f3d5c;background:#0c1220;color:#e6edf6;font-size:12.5px;display:flex;align-items:center;min-width:0}
+.xm{text-align:center;white-space:nowrap}
+th.xm{text-align:center}
+.pv{display:inline-block;padding:2px 7px;border-radius:5px;font-size:11px;font-weight:700;white-space:nowrap}
+.pv.s{background:rgba(34,197,94,.14);color:#86efac}
+.pv.m{background:rgba(139,155,180,.16);color:#aebbd0}
+</style>
+</helmet>
+<div style="min-height:100vh;box-sizing:border-box;padding:20px 24px 32px">
+<div style="max-width:1400px;margin:0 auto;display:flex;flex-direction:column;gap:14px">
+
+  <div style="display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px 16px">
+    <div style="display:flex;flex-direction:column;gap:4px;flex:1 1 420px;min-width:0">
+      <span class="sm">특수 도구 › 보안 · 계정</span>
+      <h1 style="margin:0;font-size:22px;font-weight:800">OS 보안 점검</h1>
+    </div>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+      <span class="sm">2026-12-04 조사</span>
+    </div>
+  </div>
+
+  <nav style="display:flex;flex-wrap:wrap;border-bottom:1px solid #243049" aria-label="OS 보안 점검 탭">
+    <a class="tab" href="Summary.dc.html">종합 분석<span class="n hot">12</span></a>
+    <span class="tabsep" aria-hidden="true"></span>
+    <a class="tab" href="Main.dc.html">전체 현황</a>
+    <a class="tab" href="Hosts.dc.html">대상별<span class="n">6,062</span></a>
+    <a class="tab" href="Checks.dc.html">항목별<span class="n">54</span></a>
+    <span class="tabsep" aria-hidden="true"></span>
+    <a class="tab" href="Intrusion.dc.html">침해 흔적<span class="n hot">3</span></a>
+    <a class="tab" href="Logins.dc.html">로그인 감시<span class="n hot">4</span></a>
+    <a class="tab" href="Files.dc.html">위변조 파일<span class="n hot">7</span></a>
+    <a class="tab" href="LogAnalysis.dc.html">로그 분석<span class="n">17</span></a>
+    <a class="tab" href="Cross.dc.html">교차 분석<span class="n">23</span></a>
+    <span class="tabsep" aria-hidden="true"></span>
+    <a class="tab" href="Patterns.dc.html">탐지 패턴<span class="n">46</span></a>
+    <a class="tab" href="Advisories.dc.html">보안 권고<span class="n hot">5</span></a>
+    <a class="tab" href="Settings.dc.html">설정 · 예외<span class="n">12</span></a>
+  </nav>
+  <div class="card" style="padding:12px 16px;display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center;border-color:#3b4a6b">
+    <span style="font-weight:700">CrowdStrike 와 커뮤니티에서 평이 좋은 기능을 이 포탈의 방식(에이전트 없음 · 읽기 전용 · 법인 쪽 실행)에 맞춰 추린 제안입니다.</span>
+    <span class="sm" style="white-space:normal;flex:1 1 420px;min-width:0">‘검색으로 확인’ 은 이번에 검색 결과로 그 기능의 존재와 요지를 확인한 것, ‘기억 기준’ 은 확인하지 못한 것입니다. 레딧 글은 이 환경에서 열리지 않아 직접 읽지 못했습니다 — 커뮤니티 쪽은 공개 가이드 · 기술 커뮤니티 글 · 기관 권고로 대신했습니다.</span>
+  </div>
+  <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px">
+    <div class="card kpi"><span class="lbl">넣기 권장</span><span class="big" style="color:#86efac">7<span style="font-size:14px;font-weight:600;color:#8b9bb4"> 개</span></span><span class="sub"><span>1 ~ 7 번 · 추정 합 약 18 시간</span></span></div>
+    <div class="card kpi"><span class="lbl">결정 필요</span><span class="big" style="color:#fcd34d">2<span style="font-size:14px;font-weight:600;color:#8b9bb4"> 개</span></span><span class="sub"><span>한 번 찾기 · 증거 보존 꾸러미</span></span></div>
+    <div class="card kpi"><span class="lbl">넣지 않기 권장</span><span class="big" style="color:#aebbd0">3<span style="font-size:14px;font-weight:600;color:#8b9bb4"> 개</span></span><span class="sub"><span>격리 · 원격 명령 · 상시 에이전트 — 원칙과 충돌</span></span></div>
+    <div class="card kpi"><span class="lbl">화면 시안</span><span class="big">3<span style="font-size:14px;font-weight:600;color:#8b9bb4"> 장</span></span><span class="sub"><span>⑲ 랜섬웨어 징후 · ⑳ 계정 · 키 · 도구 · ㉑ 감시 범위</span></span></div>
+  </div>
+  <div class="card">
+    <div class="sect"><h2>제안 12 가지</h2><span class="sm">권장 순 · 추정은 전부 추정(실측 아님)</span></div>
+    <div style="overflow-x:auto">
+    <table style="min-width:1280px">
+      <thead><tr><th class="num">#</th><th style="min-width:190px">제안</th><th style="min-width:220px">어디서 왔나</th><th style="min-width:230px">이 포탈에서는</th><th style="min-width:150px">이미 있는 것</th><th>원칙</th><th>추정</th><th>권장</th><th>시안</th></tr></thead>
+      <tbody>
+          <tr><td class="num" style="font-weight:800">1</td><td style="white-space:normal"><b>랜섬웨어 조기 징후</b><div class="sm" style="white-space:normal">암호화가 퍼지기 시작한 서버를 백업 · 스토리지 · OS 세 곳의 신호로 찾음</div></td><td style="white-space:normal">Veeam 인라인 검사 — 백업 블록의 암호화 비율 · 랜섬 노트 <span class="pv s">검색으로 확인</span><br>CrowdStrike 행위 탐지 <span class="pv m">기억 기준</span></td><td style="white-space:normal">백업 변화량이 평소의 몇 배인지 + 데이터스토어 급증 + 그림자 복사본 삭제 · 확장자 바뀐 파일 수를 한 대상으로 겹쳐 봄</td><td style="white-space:normal" class="sm">백업 화면(Veeam · Bareos)의 작업 기록 · 스토리지 증가량 · vCenter 성능 값</td><td style="white-space:normal"><span class="sm">읽기 전용 유지</span></td><td class="nw">약 4 시간</td><td class="nw"><span class="tag ok">넣기 권장</span></td><td style="white-space:normal;min-width:86px"><a href="Ransom.dc.html">시안 ⑲</a></td></tr>
+          <tr><td class="num" style="font-weight:800">2</td><td style="white-space:normal"><b>고칠 순서 — 실제로 악용되는 것 먼저</b><div class="sm" style="white-space:normal">점수(CVSS) 순이 아니라 지금 공격에 쓰이는 취약점부터</div></td><td style="white-space:normal">Falcon Spotlight · Exposure Management 의 ExPRT.AI — CISA 악용 목록의 취약점은 전부 최고 등급 <span class="pv s">검색으로 확인</span></td><td style="white-space:normal">⑮ 보안 권고의 줄 순서를 ‘악용 중 × 밖에서 닿는 포트가 열림 × 서비스 중요도’ 로. 예측 모델이 아니라 규칙</td><td style="white-space:normal" class="sm">⑮ 보안 권고 · 설정 점검이 읽는 열린 포트 · 서비스 인벤토리</td><td style="white-space:normal"><span class="sm">읽기 전용 유지</span></td><td class="nw">약 2 시간</td><td class="nw"><span class="tag ok">넣기 권장</span></td><td style="white-space:normal;min-width:86px"><span class="sm">⑮ 정렬만 바뀜</span></td></tr>
+          <tr><td class="num" style="font-weight:800">3</td><td style="white-space:normal"><b>계정 · SSH 키 · 원격 접속 도구 목록</b><div class="sm" style="white-space:normal">공격자가 쓰기 좋은 것을 전 서버에서 한 표로</div></td><td style="white-space:normal">Falcon Discover — 응용 프로그램 · 자산 목록 <span class="pv s">검색으로 확인</span><br>Falcon Identity — 신원 기반 사건 <span class="pv s">검색으로 확인</span><br>CISA AA23-025A — 원격 접속 도구를 감사하라 <span class="pv s">검색으로 확인</span></td><td style="white-space:normal">관리자 권한 계정 · 오래 안 쓴 계정 · 같은 키가 여러 서버에 · 허용 목록에 없는 원격 접속 도구</td><td style="white-space:normal" class="sm">설정 점검이 이미 읽는 계정 · 키 · 서비스 목록(값만 모아 다른 각도로 보임)</td><td style="white-space:normal"><span class="sm">읽기 전용 유지</span></td><td class="nw">약 4 시간</td><td class="nw"><span class="tag ok">넣기 권장</span></td><td style="white-space:normal;min-width:86px"><a href="Accounts.dc.html">시안 ⑳</a></td></tr>
+          <tr><td class="num" style="font-weight:800">4</td><td style="white-space:normal"><b>미끼 계정</b><div class="sm" style="white-space:normal">아무도 쓰지 않는 계정으로 로그인이 시도되면 그것만으로 높음</div></td><td style="white-space:normal">CrowdStrike 허니토큰 안내 <span class="pv s">검색으로 확인</span><br>MS Defender for Identity — 스캐너가 건드려 오탐이 난 사례 <span class="pv s">검색으로 확인</span></td><td style="white-space:normal">관리자가 만들어 둔 미끼 계정의 이름만 등록 → 로그인 감시가 그 이름을 보면 즉시 메일. 조회만으로는 올리지 않음(오탐 사례 반영)</td><td style="white-space:normal" class="sm">⑨ 로그인 감시가 모으는 기록</td><td style="white-space:normal"><span class="sm">포탈은 계정을 만들지 않음</span></td><td class="nw">약 1.5 시간</td><td class="nw"><span class="tag ok">넣기 권장</span></td><td style="white-space:normal;min-width:86px"><a href="Accounts.dc.html">시안 ⑳ 안</a></td></tr>
+          <tr><td class="num" style="font-weight:800">5</td><td style="white-space:normal"><b>감시 범위 지도</b><div class="sm" style="white-space:normal">이 도구가 공격의 어느 단계를 보고 어느 단계를 못 보는지</div></td><td style="white-space:normal">MITRE ATT&CK 전술 <span class="pv m">기억 기준</span><br>CrowdStrike 가 탐지마다 전술을 붙임 <span class="pv m">기억 기준</span></td><td style="white-space:normal">전술마다 어느 점검이 보는지 · 못 보는 것 · 법인별로 점검이 닿는 비율</td><td style="white-space:normal" class="sm">각 화면의 근거 자료(못 읽은 수)</td><td style="white-space:normal"><span class="sm">읽기 전용 유지</span></td><td class="nw">약 2.5 시간</td><td class="nw"><span class="tag ok">넣기 권장</span></td><td style="white-space:normal;min-width:86px"><a href="Coverage.dc.html">시안 ㉑</a></td></tr>
+          <tr><td class="num" style="font-weight:800">6</td><td style="white-space:normal"><b>경보 품질 · 걸려야 하는 표본</b><div class="sm" style="white-space:normal">오탐이 많은 패턴을 숫자로 보이고, 패턴을 고칠 때마다 표본으로 시험</div></td><td style="white-space:normal">Wazuh 튜닝 가이드 — 좁게 억제 · 변경 전후에 ‘걸려야 하는 표본’ 으로 시험 <span class="pv s">검색으로 확인</span></td><td style="white-space:normal">패턴별 ‘정상으로 확인’ 비율 · 억제 규칙(기한 필수) · 표본이 안 걸리면 판을 내보내지 않음</td><td style="white-space:normal" class="sm">⑭ 탐지 패턴의 ‘먼저 돌려 보기’ · 발견 처리 기록</td><td style="white-space:normal"><span class="sm">읽기 전용 유지</span></td><td class="nw">약 3 시간</td><td class="nw"><span class="tag ok">넣기 권장</span></td><td style="white-space:normal;min-width:86px"><a href="Coverage.dc.html">시안 ㉑ 안</a></td></tr>
+          <tr><td class="num" style="font-weight:800">7</td><td style="white-space:normal"><b>보안 제품이 도는지</b><div class="sm" style="white-space:normal">백신 · EDR 이 설치돼 있고 실제로 돌고 있는지</div></td><td style="white-space:normal">CrowdStrike 는 센서 상태를 관리 화면에 보임 <span class="pv m">기억 기준</span></td><td style="white-space:normal">설정 점검 항목으로 추가 — 이 포탈은 막지 않으므로 막는 제품이 비어 있는 서버를 보여 줌</td><td style="white-space:normal" class="sm">설정 점검의 서비스 목록</td><td style="white-space:normal"><span class="sm">읽기 전용 유지</span></td><td class="nw">약 1 시간</td><td class="nw"><span class="tag ok">넣기 권장</span></td><td style="white-space:normal;min-width:86px"><a href="Coverage.dc.html">시안 ㉑ 안</a></td></tr>
+          <tr><td class="num" style="font-weight:800">8</td><td style="white-space:normal"><b>한 번 찾기</b><div class="sm" style="white-space:normal">‘이 해시 · 이 계정 · 이 포트가 어디에 있나’ 를 전 서버에 한 번 물음</div></td><td style="white-space:normal">osquery · Velociraptor 의 헌트 <span class="pv m">기억 기준</span><br>Falcon 조사 화면 <span class="pv m">기억 기준</span></td><td style="white-space:normal">저장된 결과에서 먼저 찾고, 없으면 다음 점검 때 읽음. 상시 패턴과 달리 한 번만</td><td style="white-space:normal" class="sm">⑭ 의 ‘먼저 돌려 보기’ 와 같은 엔진</td><td style="white-space:normal"><span class="sm">읽기 전용 유지</span></td><td class="nw">약 3 시간</td><td class="nw"><span class="tag warn">결정 필요</span></td><td style="white-space:normal;min-width:86px"><span class="sm">⑭ 와 겹침 — 시안 없음</span></td></tr>
+          <tr><td class="num" style="font-weight:800">9</td><td style="white-space:normal"><b>증거 보존 꾸러미</b><div class="sm" style="white-space:normal">침해 의심이 뜨면 그 시점의 기록을 묶어 남김</div></td><td style="white-space:normal">Falcon Forensics — 시점 포렌식 자료 자동 수집 <span class="pv s">검색으로 확인</span></td><td style="white-space:normal">로그 · 프로세스 · 연결 목록을 그 법인 쪽에 묶어 보관(법인 밖으로 내보내지 않음)</td><td style="white-space:normal" class="sm">점검 스크립트 · 법인 엣지</td><td style="white-space:normal"><span class="sm">읽기 전용이나 양이 큼 · 개인 정보 섞임</span></td><td class="nw">약 4 시간</td><td class="nw"><span class="tag warn">결정 필요</span></td><td style="white-space:normal;min-width:86px"><span class="sm">시안 없음</span></td></tr>
+          <tr><td class="num" style="font-weight:800">10</td><td style="white-space:normal"><b>격리</b><div class="sm" style="white-space:normal">침해 의심 서버를 망에서 떼어 냄</div></td><td style="white-space:normal">Falcon 네트워크 격리 <span class="pv s">검색으로 확인</span></td><td style="white-space:normal">vCenter 로 VM 의 망 연결을 끊거나 스냅샷을 뜨는 것은 가능 — 그러나 서버를 바꾸는 동작</td><td style="white-space:normal" class="sm">vCenter 연결</td><td style="white-space:normal"><span class="tag bad">읽기 전용 원칙과 충돌</span></td><td class="nw">약 3 시간 + 위험</td><td class="nw"><span class="tag unk">넣지 않기 권장</span></td><td style="white-space:normal;min-width:86px"><span class="sm">안내문만 유지</span></td></tr>
+          <tr><td class="num" style="font-weight:800">11</td><td style="white-space:normal"><b>원격 명령</b><div class="sm" style="white-space:normal">서버에 붙어 명령을 내려 조치</div></td><td style="white-space:normal">Falcon Real Time Response <span class="pv s">검색으로 확인</span></td><td style="white-space:normal">—</td><td style="white-space:normal" class="sm">—</td><td style="white-space:normal"><span class="tag bad">읽기 전용 원칙과 충돌</span></td><td class="nw">—</td><td class="nw"><span class="tag unk">넣지 않기 권장</span></td><td style="white-space:normal;min-width:86px">—</td></tr>
+          <tr><td class="num" style="font-weight:800">12</td><td style="white-space:normal"><b>상시 에이전트 · 실시간 차단 · 사람 헌팅</b><div class="sm" style="white-space:normal">CrowdStrike 의 본체</div></td><td style="white-space:normal">Falcon 센서 · Prevent <span class="pv s">검색으로 확인</span> · OverWatch <span class="pv m">기억 기준</span></td><td style="white-space:normal">이 포탈은 에이전트가 없고 주기 점검입니다 — 대신 7 번(막는 제품이 도는지)과 5 번(무엇을 못 보는지)을 넣습니다</td><td style="white-space:normal" class="sm">—</td><td style="white-space:normal"><span class="sm">범위 밖</span></td><td class="nw">—</td><td class="nw"><span class="tag unk">넣지 않음</span></td><td style="white-space:normal;min-width:86px">—</td></tr>
+      </tbody>
+    </table>
+    </div>
+    <div class="sm" style="padding:10px 16px;white-space:normal">CrowdStrike 가 잘하는 것의 중심은 서버마다 도는 상시 에이전트와 실시간 차단입니다 — 이 포탈이 따라 할 수 없고 따라 하지 않는 부분입니다. 가져온 것은 ‘무엇을 먼저 보여 줄지’ 의 생각들입니다: 실제 악용되는 것 먼저 · 계정과 신원을 따로 보기 · 자산 목록 · 탐지에 전술 붙이기.</div>
+  </div>
+
+  <div style="display:flex;flex-wrap:wrap;gap:14px;align-items:flex-start">
+    <div class="card" style="flex:1 1 440px">
+      <div class="sect"><h2>왜 이 순서인가</h2></div>
+      <div style="padding:12px 16px;display:flex;flex-direction:column;gap:9px" class="sm">
+        <span style="white-space:normal"><b style="color:#e6edf6">1 번이 먼저인 이유</b> — 백업 · 스토리지 · vCenter 값을 이미 한 포탈에 모으고 있습니다. 서버 보안 제품은 이 세 곳을 함께 보지 못합니다.</span>
+        <span style="white-space:normal"><b style="color:#e6edf6">3 · 4 번</b> — 새로 읽을 것이 거의 없습니다. 설정 점검과 로그인 감시가 이미 읽는 값을 다른 각도로 보일 뿐입니다.</span>
+        <span style="white-space:normal"><b style="color:#e6edf6">5 · 6 · 7 번</b> — 탐지를 늘리는 기능이 아니라 ‘이 도구를 얼마나 믿어도 되는지’ 를 보이는 기능입니다. 탭이 늘수록 필요합니다.</span>
+        <span style="white-space:normal"><b style="color:#e6edf6">10 · 11 번을 뺀 이유</b> — 잘못 누르면 운영 서버가 멈춥니다. 지금까지 정한 ‘읽기만 한다’ 를 바꾸는 결정이라, 넣으려면 2 인 승인 · 되돌리기 · 감사를 따로 설계해야 합니다.</span>
+      </div>
+    </div>
+    <div class="card" style="flex:1 1 440px">
+      <div class="sect"><h2>확인한 것 · 확인하지 못한 것</h2></div>
+      <div style="padding:12px 16px;display:flex;flex-direction:column;gap:9px" class="sm">
+        <span style="white-space:normal"><span class="pv s">검색으로 확인</span> CrowdStrike 블로그 · 안내 페이지(ExPRT.AI · 네트워크 격리 · 허니토큰), Dell 의 Falcon 모듈 안내(Discover · Forensics · Identity — 오래된 목록일 수 있음), Veeam 도움말(인라인 검사), CISA AA23-025A, Wazuh 튜닝 가이드, MS 기술 커뮤니티 글.</span>
+        <span style="white-space:normal"><span class="pv m">기억 기준</span> CrowdStrike 의 사건 묶기 점수 · 탐지 화면의 전술 표기 · OverWatch · 센서 상태 화면, osquery · Velociraptor 헌트. 검색 결과에 나오지 않았거나 찾아보지 않았습니다.</span>
+        <span style="white-space:normal"><b style="color:#fcd34d">읽지 못함</b> — 레딧. 이 환경의 검색이 그 사이트에 접근하지 못합니다. 특정 글을 주시면 그 내용으로 다시 추리겠습니다.</span>
+        <span style="white-space:normal">제조사 자료의 성능 수치(예: 우선순위 모델의 적중률)는 제조사 주장이라 가져오지 않았습니다.</span>
+      </div>
+    </div>
+  </div>
+
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1700}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>
