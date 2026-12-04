@@ -23,9 +23,12 @@ Environment=NODE_OPTIONS="--experimental-sqlite --report-on-fatalerror --report-
 # 처리되지 않은 예외의 스택 트레이스를 HTTP 응답 본문에 그대로 싣는다(경로/모듈 노출).
 # 서버에는 전역 에러 핸들러(server/src/index.js 끝)도 있으나 이중 방어로 함께 둔다.
 Environment=NODE_ENV=production
-# v3.78: 보안 서비스는 위 단위가 띄운다 — 포탈은 자식으로 띄우지 않고 부르기만 한다(server/src/ossec/supervisor.js).
+# v3.78: 보안 서비스는 위 단위가 띄운다(다른 OS 계정 @SEC_USER@) — 포탈은 자식으로 띄우지 않고 부르기만 한다(server/src/ossec/supervisor.js).
+#   포탈은 그 계정의 그룹에만 들어가 소켓 · 토큰이 있는 폴더(OSSEC_DIR)에 닿는다. 세 줄은 install.sh 가 보안 서비스 단위를 깔 때만 남긴다.
 #   이 줄이 없는 설치본(자동 업그레이드만 받은 서버 · Windows · 개발 실행)은 포탈이 자식 프로세스로 띄운다(격리 없음).
 Environment=OSSEC_SERVICE=systemd
+Environment=OSSEC_DIR=/var/lib/vmware-portal-sec
+SupplementaryGroups=@SEC_USER@
 ExecStart=@PREFIX@/runtime/node/bin/node @PREFIX@/app/server/src/index.js
 # Auto-restart on exit — this is also how the in-app upgrade "재시작" works
 # (the process exits under systemd and is restarted with the new code).

@@ -94,7 +94,7 @@ for u in $(systemctl list-units --all --plain --no-legend 'vmware-portal-rma@*' 
   systemctl disable --now "$u" 2>/dev/null || true
 done
 rm -f /etc/systemd/system/vmware-portal-rma@.service /etc/sudoers.d/vmware-portal-rma /etc/sudoers.d/vmware-portal-hostaccess
-# v3.78 보안 서비스(OS 보안 점검) 단위 — 보안 기록(CONFIG_DIR/ossec)은 설정 폴더와 같이 남긴다(아래 설정 폴더 안내를 따른다).
+# v3.78 보안 서비스(OS 보안 점검) 단위 — 보안 기록(/var/lib/vmware-portal-sec)과 계정(vmportal-sec)은 --purge 일 때만 지운다.
 systemctl disable --now vmware-portal-sec 2>/dev/null || true
 rm -f /etc/systemd/system/vmware-portal-sec.service
 systemctl daemon-reload
@@ -157,6 +157,9 @@ if [[ "$PURGE" -eq 1 ]]; then
   echo "==> 설정 및 사용자 제거(purge)"
   rm -rf "$CONFIG_DIR"
   vp_purge_user "$SERVICE_USER"
+  # v3.78 보안 서비스 계정 · 보안 기록(StateDirectory) — --purge 일 때만
+  rm -rf /var/lib/vmware-portal-sec
+  vp_purge_user vmportal-sec
 else
   echo "==> 설정 유지: $CONFIG_DIR  (완전 삭제는 --purge)"
 fi

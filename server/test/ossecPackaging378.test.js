@@ -35,11 +35,16 @@ const lines = (t) => t.split('\n').map((l) => l.trim()).filter((l) => l && !l.st
 test('① 보안 서비스 단위 — 격리 줄 · portal.env 없음 · 끝 코드 3 · 포탈과 함께', () => {
   const L = lines(SEC);
   for (const want of [
-    'TemporaryFileSystem=@CONFIG_DIR@:ro', 'BindPaths=@CONFIG_DIR@/ossec', 'ProtectSystem=strict', 'ProtectHome=true',
+    'TemporaryFileSystem=@CONFIG_DIR@:ro', 'ProtectSystem=strict', 'ProtectHome=true',
     'PrivateNetwork=true', 'RestrictAddressFamilies=AF_UNIX', 'IPAddressDeny=any', 'NoNewPrivileges=true', 'CapabilityBoundingSet=',
     'PrivateTmp=true', 'PrivateDevices=true', 'RestartPreventExitStatus=3', 'SuccessExitStatus=3', 'Restart=always',
-    'PartOf=vmware-portal.service', 'User=@USER@', 'Environment=CONFIG_DIR=@CONFIG_DIR@', 'WantedBy=multi-user.target',
+    'PartOf=vmware-portal.service', 'Environment=CONFIG_DIR=@CONFIG_DIR@', 'WantedBy=multi-user.target',
+    // 포탈과 다른 OS 계정 · 포탈 프로세스를 보지 못함(5축 2-1 — 같은 계정이면 /proc/<포탈 pid>/environ 으로 AUTH_SECRET 을 읽었다 · 시험장에서 재현)
+    'User=@SEC_USER@', 'Group=@SEC_USER@', 'ProtectProc=invisible', 'ProcSubset=pid',
+    'StateDirectory=vmware-portal-sec', 'StateDirectoryMode=0750', 'Environment=OSSEC_DIR=/var/lib/vmware-portal-sec', 'Environment=OSSEC_SHARE_GROUP=1',
   ]) assert.ok(L.includes(want), `빠짐: ${want}`);
+  assert.equal(L.some((l) => /^(User|Group)=@USER@$/.test(l)), false, '포탈 계정으로 돌지 않는다');
+  assert.equal(L.some((l) => l.startsWith('BindPaths=')), false, '설정 폴더 안을 다시 보이게 하지 않는다(보안 폴더는 StateDirectory)');
   assert.equal(L.some((l) => l.startsWith('EnvironmentFile=')), false, 'portal.env 를 읽지 않는다(비밀이 환경에 실리지 않게)');
   assert.equal(L.some((l) => /^ReadWritePaths=/.test(l)), false, '쓸 수 있는 곳은 BindPaths 의 보안 폴더뿐');
   assert.equal(L.some((l) => /^MemoryDenyWriteExecute=true/.test(l)), false, 'Node JIT 는 W+X 가 필요하다 — 켜면 뜨지 않는다');
@@ -53,6 +58,8 @@ test('② 포탈 단위 — 보안 서비스를 함께 띄우고 자식은 띄�
   const L = lines(PORTAL);
   assert.ok(L.includes('Wants=vmware-portal-sec.service'));
   assert.ok(L.includes('Environment=OSSEC_SERVICE=systemd'));
+  assert.ok(L.includes('Environment=OSSEC_DIR=/var/lib/vmware-portal-sec'), '두 단위가 같은 폴더(portal.env 가 아니라 단위 파일에)');
+  assert.ok(L.includes('SupplementaryGroups=@SEC_USER@'), '포탈은 보안 서비스 계정의 그룹에만 들어간다');
 });
 
 /** install.sh 의 '# 6) systemd service' ~ '# 6-0) RMA' 구간 + 끝의 enable 줄 판정. */
@@ -62,7 +69,7 @@ function installSection() {
   assert.ok(a > 0 && b > a, 'install.sh 구간을 찾지 못함');
   return INSTALL.slice(a, b);
 }
-function runSection({ withSecUnit }) {
+function runSection({ withSecUnit, useraddFails = false }) {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'ossec-pkg-')); cleanup.push(d);
   const pkg = path.join(d, 'pkg'); const unitDir = path.join(d, 'units'); const cfg = path.join(d, 'etc');
   fs.mkdirSync(pkg); fs.mkdirSync(unitDir); fs.mkdirSync(cfg);
@@ -72,8 +79,10 @@ function runSection({ withSecUnit }) {
   const script = [
     'set -euo pipefail',
     `SCRIPT_DIR=${JSON.stringify(pkg)}; PREFIX=/opt/vmware-portal; SERVICE_USER=vmportal; CONFIG_DIR=${JSON.stringify(cfg)}; SERVICE_NAME=vmware-portal`,
-    // runuser 흉내 — 받은 계정 · 명령을 적고 명령만 돈다(계정 전환은 하지 않는다)
-    `runuser() { echo "runuser $*" >> ${JSON.stringify(path.join(d, 'calls'))}; [[ "$1" == "-u" ]] || return 9; shift 2; [[ "$1" == "--" ]] && shift; "$@"; }`,
+    // 계정 흉내 — useradd · id 를 적기만 한다(이 기계의 계정을 만들지 않는다)
+    `useradd() { echo "useradd $*" >> ${JSON.stringify(path.join(d, 'calls'))}; return ${useraddFails ? 1 : 0}; }`,
+    `id() { [[ "$1" == "vmportal-sec" ]] && return 1; command id "$@"; }`,
+    `runuser() { echo "runuser $*" >> ${JSON.stringify(path.join(d, 'calls'))}; return 9; }`,
     body,
   ].join('\n');
   const r = spawnSync('bash', ['-c', script], { encoding: 'utf8' });
@@ -89,17 +98,21 @@ test('③ install.sh 6-00 — 자리표시 · 서비스 계정으로 폴더 · �
   assert.equal(/@[A-Z_]+@/.test(a.sec + a.portal), false, '남은 자리표시 없음');
   assert.match(a.sec, new RegExp(`^TemporaryFileSystem=${a.cfg.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}:ro$`, 'm'));
   assert.match(a.portal, /^Environment=OSSEC_SERVICE=systemd$/m);
-  assert.match(a.calls, /^runuser -u vmportal -- mkdir -p -m 0700 -- .*\/etc\/ossec$/m, '폴더는 서비스 계정으로');
-  assert.equal(fs.statSync(path.join(a.cfg, 'ossec')).mode & 0o777, 0o700);
+  assert.match(a.calls, /^useradd --system --no-create-home --home-dir \/nonexistent --shell \/sbin\/nologin --user-group .* vmportal-sec$/m, '보안 서비스 계정을 만든다');
+  assert.match(a.sec, /^User=vmportal-sec$/m); assert.match(a.portal, /^SupplementaryGroups=vmportal-sec$/m);
+  assert.equal(fs.existsSync(path.join(a.cfg, 'ossec')), false, 'root 가 설정 폴더 안에 보안 폴더를 만들지 않는다(StateDirectory)');
+  assert.doesNotMatch(a.calls, /runuser/);
   const b = runSection({ withSecUnit: false });
   assert.equal(b.sec, null);
-  assert.doesNotMatch(lines(b.portal).join('\n'), /OSSEC_SERVICE|vmware-portal-sec/, '단위가 없으면 포탈이 자식으로 띄우게 둔다(주석 밖 줄)');
+  assert.doesNotMatch(lines(b.portal).join('\n'), /OSSEC_SERVICE|OSSEC_DIR|SupplementaryGroups|vmware-portal-sec/, '단위가 없으면 포탈이 자식으로 띄우게 둔다(주석 밖 줄)');
   assert.match(lines(a.portal).join('\n'), /^Wants=vmware-portal-sec\.service$/m);
   assert.equal(b.calls, '');
-  // root 로 보안 폴더를 만들지 않는다(서비스 계정 소유 폴더에서 링크를 따라간다)
+  // 계정을 만들지 못하면 — 단위를 깔지 않고 포탈 단위에서 네 줄을 뺀다(없는 그룹을 SupplementaryGroups 에 두면 포탈이 뜨지 않는다)
+  const c = runSection({ withSecUnit: true, useraddFails: true });
+  assert.equal(c.sec, null);
+  assert.doesNotMatch(lines(c.portal).join('\n'), /OSSEC_SERVICE|OSSEC_DIR|SupplementaryGroups|vmware-portal-sec/);
   const sec = installSection();
-  assert.doesNotMatch(sec, /install -d[^\n]*ossec/, 'root 의 install -d 로 만들지 않는다');
-  for (const l of sec.split('\n').filter((x) => /mkdir[^\n]*ossec/.test(x) && !x.trim().startsWith('#'))) assert.match(l, /runuser -u "\$SERVICE_USER" --/, l);
+  assert.doesNotMatch(sec, /install -d[^\n]*ossec|mkdir[^\n]*ossec/, 'root 가 보안 폴더를 만들지 않는다');
   assert.match(INSTALL, /if \[\[ \$VP_SEC_UNIT -eq 1 \]\]; then systemctl enable vmware-portal-sec/);
 });
 
@@ -107,6 +120,7 @@ test('④ uninstall.sh 가 멈추고 지우고 · build-package.sh 가 꾸러미
   const un = rd('packaging/offline/uninstall.sh');
   assert.match(un, /systemctl disable --now vmware-portal-sec/);
   assert.match(un, /rm -f \/etc\/systemd\/system\/vmware-portal-sec\.service/);
+  assert.match(un, /rm -rf \/var\/lib\/vmware-portal-sec\n  vp_purge_user vmportal-sec/, '보안 기록 · 계정은 --purge 일 때만');
   assert.match(rd('packaging/offline/build-package.sh'), /cp "\$SCRIPT_DIR\/vmware-portal-sec\.service" "\$STAGE\/"/);
 });
 

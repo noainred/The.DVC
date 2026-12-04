@@ -27,8 +27,12 @@ export const REQUEST_MAX_BYTES = 1024 * 1024;
 export const RESPONSE_MAX_BYTES = 16 * 1024 * 1024;
 const TOKEN_RE = /^[0-9a-f]{64}$/;
 
-/** 보안 서비스 폴더 — 두 프로세스가 같은 식으로 셈한다(환경변수로 바꾸지 않는다: 단위 파일은 portal.env 를 읽지 않아 어긋난다). */
-export const ossecDirOf = (configDir) => path.join(configDir, 'ossec');
+/**
+ * 보안 서비스 폴더 — 두 프로세스가 같은 식으로 셈한다. 기본은 `CONFIG_DIR/ossec`(포탈의 자식 · 개발).
+ * install.sh 의 격리 단위는 다른 OS 계정이라 systemd StateDirectory(`/var/lib/vmware-portal-sec`)를 쓰고, **두 단위 파일이 같은 OSSEC_DIR 을 직접 싣는다**
+ * (portal.env 에 두지 않는다 — 보안 서비스 단위는 portal.env 를 읽지 않아 어긋난다). 절대 경로만 받는다.
+ */
+export const ossecDirOf = (configDir, env = process.env) => (typeof env.OSSEC_DIR === 'string' && path.isAbsolute(env.OSSEC_DIR) ? env.OSSEC_DIR : path.join(configDir, 'ossec'));
 /** 통로 주소 — 보안 서비스 폴더마다 하나(같은 서버에 설치가 둘이어도 섞이지 않게). 인자는 ossecDirOf 의 값. */
 export function socketPathFor(configDir, platform = process.platform) {
   if (platform === 'win32') {
@@ -47,11 +51,11 @@ export function readToken(configDir) {
   } catch { return null; }
 }
 /** 보안 서비스 기동 때 — 있으면 그대로, 없거나 틀리면 새로(0600 · 원자적 쓰기). */
-export function ensureToken(configDir, { write }) {
+export function ensureToken(configDir, { write, mode = 0o600 }) {
   const cur = readToken(configDir);
-  if (cur) return cur;
+  if (cur) { try { fs.chmodSync(tokenPathFor(configDir), mode); } catch { /* 권한을 맞추지 못해도 읽을 수는 있다 */ } return cur; }
   const t = crypto.randomBytes(32).toString('hex');
-  write(tokenPathFor(configDir), `${t}\n`, { mode: 0o600 });
+  write(tokenPathFor(configDir), `${t}\n`, { mode });
   return t;
 }
 export function tokenEqual(a, b) {

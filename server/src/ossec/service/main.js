@@ -74,11 +74,14 @@ export function watchParent({ pid, kill = (p, sig) => process.kill(p, sig), onGo
  * 서비스 하나를 띄운다(시험도 같은 함수를 쓴다). 소켓이 남아 있으면 — 아무도 듣지 않을 때만 지운다(살아 있는 서비스를 가로채지 않게).
  * @returns {Promise<{ server: net.Server, socketPath: string, close: () => Promise<void> }>}
  */
-export async function startService({ configDir = resolveConfigDir(), dir = ossecDirOf(configDir), dbFile = path.join(dir, 'ossec.db'), now = () => Date.now(), log = console } = {}) {
-  // 보안 서비스의 것은 한 폴더에(0700) — systemd 단위가 설정 폴더를 가리고 이 폴더만 보이게 한다.
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  if (process.platform !== 'win32') { try { fs.chmodSync(dir, 0o700); } catch { /* 이미 있는 폴더 — 소켓 · 토큰 0600 이 다음 방어 */ } }
-  const token = ensureToken(dir, { write: (f, t, o) => atomicWriteFileSync(f, t, o) });
+export async function startService({ configDir = resolveConfigDir(), dir = ossecDirOf(configDir), dbFile = path.join(dir, 'ossec.db'), now = () => Date.now(), log = console, shareGroup = process.env.OSSEC_SHARE_GROUP === '1' } = {}) {
+  // 보안 서비스의 것은 한 폴더에. 포탈의 자식(같은 계정)이면 0700 · 0600. 격리 단위(다른 계정 · OSSEC_SHARE_GROUP=1)면 포탈이 그룹으로 닿게
+  // 폴더 0750 · 소켓 0660 · 토큰 0640(DB 는 어느 쪽이든 0600 — 보안 기록은 이 계정만).
+  const shared = shareGroup;
+  const dirMode = shared ? 0o750 : 0o700;
+  fs.mkdirSync(dir, { recursive: true, mode: dirMode });
+  if (process.platform !== 'win32') { try { fs.chmodSync(dir, dirMode); } catch { /* 이미 있는 폴더 — 소켓 · 토큰 권한이 다음 방어 */ } }
+  const token = ensureToken(dir, { write: (f, t, o) => atomicWriteFileSync(f, t, o), mode: shared ? 0o640 : 0o600 });
   const db = await openOssecDb(dbFile);
   const dbBytes = () => { let n = 0; for (const f of [dbFile, `${dbFile}-wal`]) { try { n += fs.statSync(f).size; } catch { /* 없음 */ } } return n; };
   const h = createHandlers({ db, now, app: APP, startedAt: now(), dbBytes });
@@ -116,7 +119,7 @@ export async function startService({ configDir = resolveConfigDir(), dir = ossec
     server.once('error', (e) => { try { db.close(); } catch { /* 이미 닫힘 */ } reject(e?.code === 'EADDRINUSE' ? Object.assign(new Error(`보안 서비스가 이미 돌고 있습니다(${socketPath})`), { code: 'already-running' }) : e); });
     server.listen(socketPath, () => { server.removeAllListeners('error'); resolve(); });
   });
-  if (process.platform !== 'win32') { try { fs.chmodSync(socketPath, 0o600); } catch { /* 폴더 권한이 1차 방어 */ } }
+  if (process.platform !== 'win32') { try { fs.chmodSync(socketPath, shared ? 0o660 : 0o600); } catch { /* 폴더 권한이 1차 방어 */ } }
   log.log?.(`[ossec] 보안 서비스 시작 — 소켓 ${socketPath} · DB ${dbFile} · pid ${process.pid}`);
   const close = () => new Promise((resolve) => {
     server.close(() => { try { db.close(); } catch { /* 이미 닫힘 */ } if (process.platform !== 'win32') { try { fs.unlinkSync(socketPath); } catch { /* 없음 */ } } resolve(); });

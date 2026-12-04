@@ -230,6 +230,20 @@ test('③-4 통로를 가로챈 쪽 — 토큰을 받지 못하고 응답을 위
   fs.rmSync(d2, { recursive: true, force: true });
 });
 
+test('③-5 격리 단위(다른 계정) — OSSEC_DIR · 그룹 공유 권한(폴더 0750 · 소켓 0660 · 토큰 0640 · DB 0600)', { skip: process.platform === 'win32' }, async () => {
+  assert.equal(RPC.ossecDirOf('/etc/vmware-portal', { OSSEC_DIR: '/var/lib/vmware-portal-sec' }), '/var/lib/vmware-portal-sec');
+  assert.equal(RPC.ossecDirOf('/etc/vmware-portal', { OSSEC_DIR: 'relative/dir' }), '/etc/vmware-portal/ossec', '절대 경로만');
+  assert.equal(RPC.ossecDirOf('/etc/vmware-portal', {}), '/etc/vmware-portal/ossec');
+  const d2 = fs.mkdtempSync(path.join(os.tmpdir(), 'ossec-share-'));
+  const sv = await SVC.startService({ configDir: path.join(d2, 'cfg'), dir: path.join(d2, 'state'), shareGroup: true, log: { log() {}, warn() {} } });
+  try {
+    assert.equal(fs.statSync(path.join(d2, 'state')).mode & 0o777, 0o750);
+    assert.equal(fs.statSync(sv.socketPath).mode & 0o777, 0o660);
+    assert.equal(fs.statSync(RPC.tokenPathFor(path.join(d2, 'state'))).mode & 0o777, 0o640);
+    assert.equal(fs.statSync(path.join(d2, 'state', 'ossec.db')).mode & 0o777, 0o600, '보안 기록은 그 계정만');
+  } finally { await sv.close(); fs.rmSync(d2, { recursive: true, force: true }); }
+});
+
 test('③-3 남은 소켓 — 살아 있으면 두 번째 시작을 거부, 소켓이 아닌 파일은 지우지 않음', { skip: process.platform === 'win32' }, async () => {
   await assert.rejects(SVC.startService({ configDir: cfgDir, dbFile: path.join(dir, 'db2', 'ossec.db'), log: { log() {} } }), (e) => /이미 돌고/.test(e.message) && e.code === 'already-running', '끝 코드 3 으로 이어지는 코드');
   const d2 = path.join(dir, 'cfg2'); fs.mkdirSync(path.join(d2, 'ossec'), { recursive: true });

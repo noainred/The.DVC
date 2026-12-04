@@ -129,7 +129,7 @@ export function runCountText(r) {
 /** 보안 서비스를 누가 띄우나(서버 ossec/supervisor.js 의 mode) → 화면 글. */
 export function supervisorText(sup) {
   if (!sup || !sup.mode) return '—';
-  if (sup.mode === 'systemd') return 'systemd 단위(격리 — 설정 폴더를 가리고 읽기 전용 · 네트워크 없음)';
+  if (sup.mode === 'systemd') return 'systemd 단위(격리 — 다른 OS 계정 · 포탈 프로세스를 보지 못함 · 설정 폴더를 가림 · 읽기 전용 · 네트워크 없음)';
   if (sup.mode === 'off') return '띄우지 않음(OSSEC_SERVICE=off)';
   if (sup.external) return '포탈의 자식 대신 이미 돌던 보안 서비스를 씀';
   return '포탈의 자식 프로세스(OS 격리 없음)';
