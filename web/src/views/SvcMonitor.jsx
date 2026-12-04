@@ -16,7 +16,7 @@ import { blankOr } from './blankOr.js';
 import { edgeCardKind, edgeCardWarn, edgeCardMeta, edgeNoReportTotal } from './svcmon/edgeCardText.js';
 import Select from '../components/Select.jsx';
 import OverviewDash from './svcmon/OverviewDash.jsx';   // v2.915 개요(기술 뷰 — Datadog 대시보드 참고)
-import { isFullScopeAdmin, isFullScopeEditor } from './svcmon/svcmonAccess.js';
+import { isFullScopeAdmin, isFullScopeEditor, isFullReadScopeAdmin } from './svcmon/svcmonAccess.js';
 import { periodText, driftBannerText } from './svcmon/syncLogic.js';
 import { idsByFolder, folderCheck, toggleIds, selectionInfo } from './svcmon/easyRegister.js';   // v2.960 쉬운 등록 A(선택 모드 · 사용/중지)
 import TrialModal from './svcmon/TrialModal.jsx';
@@ -563,12 +563,14 @@ export default function SvcMonitor() {
   const ackDrift = async () => { try { await postJson('/svcmon/settings-sync/ack', {}); setDriftHidden(true); refresh(); } catch (e) { window.alert(e.message); } };
   const isAdminFull = isFullScopeAdmin(me);   // 검토·확인 라우트가 adminOnly + fullScopeOnly(반증 H1) — v2.932(점검 D1-09): 판정은 svcmonAccess.js 하나
   const driftEvery = periodText(drift?.intervalMs);   // v2.932(점검 D1-08): 감지 주기는 서버 값(없으면 숫자 없이)
-  const driftBanner = isAdminFull && !driftHidden && driftN > 0 ? (
+  // 설정 연동 1회차 P1 후속: 배너(읽기)는 조회 범위 전체 관리자에게 — 서버가 settingsDrift 를 주는 기준과 같다. 쓰기 버튼('새 항목 확인')만 쓰기 범위까지 본다.
+  const isAdminRead = isFullReadScopeAdmin(me);
+  const driftBanner = isAdminRead && !driftHidden && driftN > 0 ? (
     <div className="tv-banner" role="status">
       <span><b>{driftBannerText(drift).title}</b>{` — ${driftBannerText(drift).parts.join(' · ')}`}
         {drift.at ? ` · 마지막 확인 ${new Date(drift.at).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', hour12: false })}(${driftEvery ? `${driftEvery} 주기` : '주기 감지'} · 카탈로그 읽기만)` : ''}</span>
       <a className="pc-btn accent" style={{ marginLeft: 'auto', textDecoration: 'none' }} href="#/tools/svcmon-config/sync">설정 연동에서 검토</a>
-      {(drift.new || 0) > 0 && <button type="button" className="pc-btn" title="지금까지 생긴 새 항목을 본 것으로 둡니다(미등록은 설정 연동 탭에 그대로 남습니다)" onClick={ackDrift}>새 항목 확인</button>}
+      {isAdminFull && (drift.new || 0) > 0 && <button type="button" className="pc-btn" title="지금까지 생긴 새 항목을 본 것으로 둡니다(미등록은 설정 연동 탭에 그대로 남습니다)" onClick={ackDrift}>새 항목 확인</button>}
       <button type="button" className="pc-btn" onClick={() => setDriftHidden(true)}>나중에</button>
     </div>
   ) : null;
@@ -731,7 +733,7 @@ export default function SvcMonitor() {
                         <span>{tests.length} tests{alarms ? ` · ${alarms} alarm` : ''}{target.origin ? ` · 출처 설정 연동` : ''}{target.agent ? ` · 엣지 ${target.agent}` : ''}</span>
                         {canToggle && (
                           <button type="button" className={`tv-sw${target.enabled !== false ? ' on' : ''}`} role="switch" aria-checked={target.enabled !== false} disabled={busy}
-                            aria-label={`${target.name} 감시 ${target.enabled !== false ? '사용' : '중지'}`} title={target.enabled !== false ? '누르면 중지' : '누르면 바로 사용(시험 없이) — 시험 점검은 우클릭 메뉴 · 선택 모드'}
+                            aria-label={`${target.name} 감시 사용`} title={target.enabled !== false ? '누르면 중지' : '누르면 바로 사용(시험 없이) — 시험 점검은 우클릭 메뉴 · 선택 모드'}
                             onClick={() => setEnabledFor({ targets: [target.id] }, target.enabled === false, target.enabled === false ? `${target.name} 사용` : `${target.name} 중지`)}>
                             {target.enabled !== false ? '사용' : '중지'}<i aria-hidden="true" />
                           </button>

@@ -11,17 +11,17 @@
  */
 
 import { logAudit } from '../../audit.js';
-import { listTargets, storeRevision, planBulkTargets, svcmonStoreWriteRefusal } from '../../svcmon/store.js';
+import { listTargets, getTarget, storeRevision, planBulkTargets, svcmonStoreWriteRefusal } from '../../svcmon/store.js';
 import {
   readCatalog, planApply, previewOf, executePlan, detachTarget, getOptions, setOptions, kindMeta, driftRing, dailySummary, syncEvents,
-  lastDetection, syncAvailableHere, ackDrift, MAX_ROWS, MAX_APPLY, GONE_ACTIONS, EXCLUDED_KINDS, SYNC_ROOT, detectTiming,
+  lastDetection, syncAvailableHere, ackDrift, syncStateReadError, MAX_ROWS, MAX_APPLY, GONE_ACTIONS, EXCLUDED_KINDS, SYNC_ROOT, detectTiming,
   coverageSummary, requestDetect, planRepath, executeRepath,
 } from '../../svcmon/settingsSync.js';
 import { edgeOfTarget } from '../../central/svcmonAssignSync.js';
 import { svcmonAssignLoadError } from '../../central/svcmonAssign.js';
-import { cancelTrials } from '../../svcmon/trial.js';
+import { noteHumanEdit } from '../../svcmon/trial.js';
 import { isAdminDetailUser } from '../../auth/demoGuest.js';
-import { scopedVcenterIds } from '../../auth/scope.js';
+import { scopedVcenterIds, isFullReadWriteScope } from '../../auth/scope.js';
 import { store as _storeForScope } from '../../store.js';
 import { recordBatch } from '../../svcmon/batches.js';
 import { buildDashAsync } from '../../svcmon/dash.js';
@@ -34,6 +34,16 @@ import { syncByAgentAssignments } from '../../central/svcmonAssignSync.js';
 import { canEdit, fullScopeOnly, adminOnly } from './shared.js';
 // 105회차 A6(103 F1 덜 고침): 감시 대상 파일 읽기 오류 동안 설정 연동 적용 · 정리 · 해제는 store.save() 가 409 를 던졌지만 이 라우트는 잡지 않아
 //   전역 오류 처리기의 사유 없는 500 이 됐다(형제 tree · transfer · generate 는 사전 검사). 같은 사전 검사로 사유를 화면까지 싣는다.
+/*
+ * 반증 N6(재현): 설정 연동 상태 파일(known · 옵션)을 읽지 못하는 동안 적용하면 known 을 쓰지 못하거나 빈 상태 위에 써서, 읽기가 돌아온 뒤
+ *   사람이 지운 대상을 자동 등록이 '연동된 적 없음' 으로 되살렸다. 옵션 저장(S5)과 같이 상태를 쓰는 라우트(적용 · 확인)는 409 로 거절한다.
+ */
+const stateUnreadable = (res) => {
+  const code = syncStateReadError();
+  if (!code) return false;
+  res.status(409).json({ ok: false, readError: true, code, error: `설정 연동 상태 파일을 읽지 못했습니다(${code}) — 파일 권한 · 디스크를 확인한 뒤 다시 시도하세요(읽힐 때까지 적용 · 자동 등록을 멈춥니다).` });
+  return true;
+};
 const storeUnreadable = (res) => { const r = svcmonStoreWriteRefusal(); if (!r) return false; res.status(409).json({ ok: false, error: r.reason, code: r.code, readError: true }); return true; };
 
 const t = (v) => String(v ?? '').trim();
@@ -55,6 +65,15 @@ function edgeRows(now = Date.now()) {
     out.set(name, { agent: name, silent: null, ageMs: null, rows: 0, items: 0, counts: null, assignedTargets: a.counts?.targets ?? 0, byAgent: a.scope?.byAgent === true, assignState: a.state || '', noReport: true });
   }
   return [...out.values()].sort((a, b) => a.agent.localeCompare(b.agent));
+}
+
+/** 1회차 P5: 사라짐 처리 감사 문구 — 처리별 수 + 이름 앞 10개. */
+function goneDetail(gone = []) {
+  if (!gone.length) return '';
+  const by = {}; for (const g of gone) by[g.action] = (by[g.action] || 0) + 1;
+  const label = { delete: '삭제', disable: '중지', keep: '유지' };
+  const names = gone.slice(0, 10).map((g) => `${g.name}(${label[g.action] || g.action})`).join(', ');
+  return `(${Object.entries(by).map(([k, n]) => `${label[k] || k} ${n}`).join(' · ')} — ${names}${gone.length > 10 ? ` 외 ${gone.length - 10}` : ''})`;
 }
 
 const edgeOnly = (res) => res.status(409).json({ ok: false, reason: 'edge-node', error: '엣지 노드에서는 설정 연동을 쓰지 않습니다 — Monitoring 대상은 중앙에서 배정됩니다.' });
@@ -95,6 +114,11 @@ export function _dashStateForTest({ reset = false } = {}) { if (reset) { _dashMe
 
 /** 개요 '감시 범위' 를 실을 수 있는 요청 — adminOnly + fullScopeOnly 와 같은 기준(관리자 판본 · 범위 없음) · 엣지 노드 아님. */
 const coverageAllowed = (req) => syncAvailableHere() && isAdminDetailUser(req.user) && !scopedVcenterIds(req.user, _storeForScope.get());
+/**
+ * 1회차 P1(재현): 등록 · 사용/중지는 쓰기 라우트(fullScopeOnly — 조회 ∧ 쓰기 전체)라 쓰기 범위가 일부인 관리자는 403 이다. 수치는 카탈로그(GET — 조회 범위)와 같이 보이되
+ *   화면이 버튼을 잠그게 **쓸 수 있는가** 를 함께 싣는다(판정은 isFullReadWriteScope 하나 — `!scopedVcenterIds` 만 보면 v2.904 P-1 의 함정).
+ */
+const coverageWritable = (req) => { try { return isFullReadWriteScope(req.user, _storeForScope.get()); } catch { return false; } };
 
 export function registerSettingsSync(svcmonRouter) {
 
@@ -127,7 +151,7 @@ async function planFrom(body = {}) {
   const builtByKey = new Map((built.targets || []).map((x) => [t(x.id), x]));
   const plan = planApply(cat.rows, keys, {
     enabled: body.enabled === true, goneAction: GONE_ACTIONS.includes(body.goneAction) ? body.goneAction : 'disable',
-    withChecks: body.withChecks !== false, builtByKey, corpEdge: body.corpEdge === true,
+    withChecks: body.withChecks !== false, builtByKey, corpEdge: body.corpEdge === true, restoreGoneOff: body.restoreGoneOff !== false,
   });
   return { plan, keys };
 }
@@ -145,20 +169,30 @@ svcmonRouter.post('/settings-sync/preview', adminOnly, fullScopeOnly, async (req
 svcmonRouter.post('/settings-sync/apply', adminOnly, fullScopeOnly, async (req, res) => {
   if (!syncAvailableHere()) return edgeOnly(res);
   if (storeUnreadable(res)) return;   // 105회차 A6
+  if (stateUnreadable(res)) return;   // 반증 N6
   const r = await planFrom(req.body || {});
   if (r.error) return res.status(400).json({ ok: false, error: r.error });
   const user = req.user?.username || '';
+  // 1회차 T1(재현): 주소 반영 · 사라짐 처리는 대상의 host · 점검 정의 · 사용 여부를 바꾼다 — 그 대상의 시험 대기를 옛 값으로 판정하지 않게 멈춘다('사람이 마지막').
+  //   반증 N12 · 재확인 R2-N8: 적용 **전 · 후 대상**으로 trial.noteHumanEdit 가 정한다(트리 수정과 같은 판정 코어) — 주소 · 점검 · 담당 엣지가 바뀐 대상은 멈추고
+  //   시험 전처럼 중지, 사라짐 중지 · 삭제는 멈춤, 담당 유지(agentKept)만 · 사라짐 '그대로' 처럼 대상이 바뀌지 않은 행은 시험을 잇는다(예전에는 전부 멈추고 중지로 되돌렸다).
+  const touched = [...new Set([...r.plan.change.map((c) => c.targetId), ...r.plan.gone.map((g) => g.targetId)].filter(Boolean))];
+  const before = new Map(touched.map((id) => { const x = getTarget(id); return [id, x ? structuredClone(x) : null]; }));
   const out = executePlan(r.plan, { user });
-  if (out.added) {
+  for (const [id, bf] of before) noteHumanEdit(bf, getTarget(id), { reason: '설정 연동 적용(주소 반영 · 사라짐 처리)으로 시험을 멈췄습니다.' });
+  if (out.added) {   // 반증 N7: 파일 저장이 실패해도 메모리에는 추가됐다 — 원장도 남겨야 되돌리기가 된다
     recordBatch({ id: out.batch, createdBy: user, source: 'settings', kind: 'infra', path: SYNC_ROOT, targets: out.added, tests: out.newTests, note: `설정 연동 — ${r.plan.add.length}건 선택` });
   }
   const assign = req.body?.syncAssign === true && out.agents.length ? syncAssignments(out.agents, user) : [];
   logAudit({
     user, action: 'svcmon.settings-sync.apply', target: out.batch,
-    detail: `추가 ${out.added}(점검 ${out.newTests}) · 주소 반영 ${out.changed.length} · 사라짐 ${out.gone.length} · 건너뜀 ${r.plan.skip.length} · 실패 ${out.errors.length}${out.committed ? '' : ' · 추가 취소'}${assign.length ? ` · 배정 ${assign.filter((x) => x.ok).length}/${assign.length}` : ''}`,
+    // 1회차 P5(재현): '사라짐 N' 만으로는 지웠는지 · 중지했는지 · 무엇인지 알 수 없었다 — 처리별 수와 대상 이름(앞 10개)을 남긴다.
+    detail: `추가 ${out.added}(점검 ${out.newTests}) · 주소 반영 ${out.changed.length} · 사라짐 ${out.gone.length}${goneDetail(out.gone)} · 건너뜀 ${r.plan.skip.length} · 실패 ${out.errors.length}${out.committed ? '' : ' · 추가 취소'}${out.saveFailed ? ' · 파일 저장 실패' : ''}${assign.length ? ` · 배정 ${assign.filter((x) => x.ok).length}/${assign.length}` : ''}`.slice(0, 1000),
   });
   requestDetect();   // v2.960(B): 개요 '감시 범위' 카드를 곧바로 맞춘다(2초 묶음 · 감지 타이머가 돌 때만)
   // 추가가 취소돼도(오류 1건이면 0건 — 대량 등록 규약) 200 + ok:false 로 결과 본문을 그대로 돌려준다 — 화면이 어떤 행이 왜 막혔는지 보여 준다.
+  // 1회차 S7: 감시 대상 파일 저장 실패는 대량 등록 라우트(tree.js)처럼 500 — 화면이 '등록됨' 으로 보지 않게(메모리에는 있다).
+  if (out.saveFailed) return res.status(500).json({ ok: false, error: '감시 대상 파일을 저장하지 못했습니다 — 포탈 로그를 확인하세요(메모리에는 반영됐고 다음 저장이 다시 씁니다).', result: { ...out, skip: r.plan.skip.slice(0, 200) }, assign });
   res.json({ ok: out.committed && !out.errors.length, result: { ...out, skip: r.plan.skip.slice(0, 200) }, assign });
 });
 
@@ -178,7 +212,7 @@ svcmonRouter.post('/settings-sync/repath', adminOnly, fullScopeOnly, async (req,
   const plan = planRepath(cat.rows, keys, { edgeOf: (x) => edgeOfTarget(x, list), assignUnreadable });
   if (req.body?.mode !== 'apply') return res.json({ ok: true, preview: { move: plan.move.map(({ agent, ...m }) => m), skip: plan.skip.slice(0, 500) } });
   const user = req.user?.username || '';
-  cancelTrials(plan.move.map((m) => m.targetId), '대상을 법인 폴더로 옮겨 시험 대기를 멈췄습니다.');   // 경로가 바뀌면 대기 판정 키(경로 · 이름)가 맞지 않는다
+  // 반증 N12: 경로만 바뀌는 정리는 시험을 멈추지 않는다 — 판정 틱이 옛 경로 · 새 경로 행을 모두 받는다(alt). 예전에는 멈춰 대상이 검증 없이 켜진 채 남았다.
   const out = executeRepath(plan);
   const assign = out.agents.length ? syncAssignments(out.agents, user) : [];
   logAudit({ user, action: 'svcmon.settings-sync.repath', detail: `옮김 ${out.moved.length} · 건너뜀 ${plan.skip.length} · 실패 ${out.errors.length}${assign.length ? ` · 배정 ${assign.filter((x) => x.ok).length}/${assign.length}` : ''}` });
@@ -189,6 +223,9 @@ svcmonRouter.post('/settings-sync/repath', adminOnly, fullScopeOnly, async (req,
 /** 자동 등록 종류(기본 없음 = 끔). */
 svcmonRouter.put('/settings-sync/options', adminOnly, fullScopeOnly, (req, res) => {
   if (!syncAvailableHere()) return edgeOnly(res);
+  // 1회차 S5: 상태 파일을 못 읽은 동안은 바꾸지 않는다(빈 known 위에서 켜면 지운 대상을 되살린다) — 사유를 싣는다.
+  const sre = syncStateReadError();
+  if (sre) return res.status(409).json({ ok: false, readError: true, code: sre, error: `설정 연동 상태 파일을 읽지 못했습니다(${sre}) — 파일 권한 · 디스크를 확인한 뒤 다시 저장하세요(읽힐 때까지 자동 등록을 멈춥니다).` });
   const before = getOptions();
   const next = setOptions(req.body || {});
   logAudit({ user: req.user?.username, action: 'svcmon.settings-sync.options', detail: `자동 등록 ${before.autoKinds.join(',') || '없음'} → ${next.autoKinds.join(',') || '없음'}` });
@@ -201,12 +238,14 @@ svcmonRouter.put('/settings-sync/options', adminOnly, fullScopeOnly, (req, res) 
 /** 배너 '확인' — 지금까지 설정에 새로 생긴 항목을 본 것으로 둔다(미등록 상태는 설정 연동 탭에 그대로 남는다). */
 svcmonRouter.post('/settings-sync/ack', adminOnly, fullScopeOnly, (req, res) => {
   if (!syncAvailableHere()) return edgeOnly(res);
+  if (stateUnreadable(res)) return;   // 반증 N6
   const r = ackDrift();
   res.status(r.saved ? 200 : 500).json({ ok: r.saved, ackAt: r.ackAt });
 });
 
 /** 연동 해제 — 대상은 남기고 출처만 지운다(수동 대상으로 전환). */
 svcmonRouter.post('/settings-sync/detach/:id', adminOnly, fullScopeOnly, (req, res) => {
+  if (!syncAvailableHere()) return edgeOnly(res);   // 설정 연동 1회차 P6(재현): 다른 쓰기 라우트는 엣지 노드에서 409 인데 해제만 빠져 있었다
   if (storeUnreadable(res)) return;   // 105회차 A6
   const r = detachTarget(String(req.params.id || ''));
   if (!r) return res.status(404).json({ ok: false, error: '대상을 찾을 수 없습니다.' });
@@ -220,7 +259,7 @@ svcmonRouter.get('/overview', async (req, res) => {
   // 같은 저장소 세대·30초 안이면 재사용(화면 60초 갱신 — 무거운 API 15초 폴링 금지). 계산 중이면 그 계산을 함께 기다린다.
   const key = `${storeRevision()}|${Math.floor(now / 30_000)}`;
   // v2.960(B): '감시 범위' 는 관리자(전체 범위)에게만 — 캐시 본문(전 계정 공유)에 넣지 않고 응답마다 붙인다(카탈로그 게이트와 같은 기준 · 반증 H1).
-  const withCoverage = (body) => (coverageAllowed(req) ? { ...body, coverage: coverageSummary() } : body);
+  const withCoverage = (body) => (coverageAllowed(req) ? { ...body, coverage: coverageSummary(), coverageWritable: coverageWritable(req) } : body);
   if (_dashMemo && _dashMemo.key === key) return res.json(withCoverage(_dashMemo.body));
   if (!_dashInflight || _dashInflight.key !== key) {
     const promise = computeDash(now)

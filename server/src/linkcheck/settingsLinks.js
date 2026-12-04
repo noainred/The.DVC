@@ -56,17 +56,19 @@ export function targetIdOf(kind, ref) { return `${kind}|${t(ref) || '-'}`; }
  * 대상 하나를 만든다. `entry` 는 등록부 원본(비밀 제거본)이고 화면·조치가 쓰는 사실만 옮긴다.
  * @returns {object|null} `bad` 가 있으면 `problem` 으로 올릴 객체
  */
-function makeTarget(kind, { ref, name, address, port, agent, vcenterId, enabled = true, facts = {} }) {
+function makeTarget(kind, { ref, name, address, port, agent, agentUnknown = false, vcenterId, enabled = true, facts = {} }) {
   const spec = SETTING_KINDS[kind];
   if (!spec) return null;
+  // 설정 연동 1회차 C7(재현): 포트 없는 http:// 주소(=80)를 443 으로 읽었다 — 종류 기본 포트도 없으면 주소의 스킴 기본 포트.
+  const schemeDefault = /^http:\/\//i.test(t(address)) ? 80 : 443;
   const tg = splitTarget(address, {
-    defaultPort: port || spec.defaultPort || 443,
+    defaultPort: port || spec.defaultPort || schemeDefault,
     defaultScheme: spec.probe.mode === 'http' || spec.probe.mode === 'tls' ? 'https' : 'tcp',
   });
   const base = {
     id: targetIdOf(kind, ref), kind, ref: t(ref),
     label: spec.label, group: spec.group, depth: spec.depth, settings: spec.settings,
-    name: t(name) || t(ref), agent: t(agent), vcenterId: t(vcenterId),
+    name: t(name) || t(ref), agent: t(agent), ...(agentUnknown && !t(agent) ? { agentUnknown: true } : {}), vcenterId: t(vcenterId),
     enabled: enabled !== false,
     // ⚠ 등록값을 **그대로** 싣는다(화면이 '무엇이 등록돼 있나' 를 보여줘야 조치가 가능하다).
     address: t(address),
@@ -76,6 +78,21 @@ function makeTarget(kind, { ref, name, address, port, agent, vcenterId, enabled 
   // 포트 우선순위: 등록부 명시 포트 > 주소에 박힌 포트 > 종류 기본값
   const finalPort = Number.isInteger(port) && port > 0 ? port : tg.port;
   return { ...base, scheme: tg.scheme, host: tg.host, port: finalPort, hadScheme: !!tg.hadScheme, basePath: tg.basePath || '' };
+}
+
+/** 중계 토폴로지(비밀 제거본) → 노드 목록(main · 사이트마다 edge · irs). ref 는 `<dc>:<역할>` — 노드에 id 가 없다(주소 ref 는 겹칠 수 있다). */
+export function relayNodesOf(topo) {
+  const out = [];
+  if (!topo || typeof topo !== 'object') return out;
+  if (topo.main && (t(topo.main.publicIp) || t(topo.main.privateIp))) out.push({ ...topo.main, ref: 'main', role: 'main', dc: '', name: t(topo.main.name) || 'Main' });
+  for (const s of Array.isArray(topo.sites) ? topo.sites : []) {
+    for (const role of ['edge', 'irs']) {
+      const n = s?.[role];
+      if (!n || !(t(n.publicIp) || t(n.privateIp))) continue;
+      out.push({ ...n, ref: `${t(s.dc) || '-'}:${role}`, role, dc: t(s.dc), name: `${t(s.dc) || '사이트'} ${role === 'edge' ? 'Edge' : 'IRS'}` });
+    }
+  }
+  return out;
 }
 
 /** 등록부 하나를 안전하게 읽는다 — 던지면 그 등록부만 비우고 사유를 남긴다. */
@@ -121,16 +138,32 @@ export async function buildSettingsTargets(deps = {}) {
    *   — 통신 점검 화면도 '못 읽음' 을 말한다(조용한 0건 금지 — 이 파일 머리말과 같은 원칙). 원문(파일 조각)은 싣지 않는다.
    */
   const LOAD_ERROR_REASON = '등록부 파일을 읽지 못했습니다(손상본을 보존했습니다) — 이 출처의 항목이 빠졌을 수 있습니다.';
+  const READ_ERROR_REASON = '등록부 파일을 읽지 못했습니다(파일은 그대로 두었고 다시 읽습니다) — 이 출처의 항목이 빠졌을 수 있습니다.';
+  const READ_ONLY_MARKERS = new Set(['relayTopologyReadError', 'credentialsReadError']);
   /** @returns {boolean} 모듈이 load-error 표지 함수를 갖고 있는가(있으면 그 판정이 진실 — 파일 판정을 겹쳐 보지 않는다) */
   function noteLoadError(key, m) {
-    for (const fn of ['registryLoadError', 'emRegistryLoadError', 'settingsLoadError', 'isiduSettingsLoadError']) {
+    // 설정 연동 1회차 C3(재현): 표지 이름이 다른 모듈(horizon · deploy · relaytopo · credentials)은 손상 파일 판정으로만 넘어가 **읽기 오류**(파일은 그대로)를 놓쳤다 —
+    //   연동 대상이 '보류' 가 아니라 '사라짐' 이었다. 모듈마다 내보내는 이름을 함께 본다.
+    //   relaytopo · credentials 의 표지는 **읽기 오류만** 말한다(손상은 보존본으로 옮기고 null) — 그 둘은 표지가 null 이면 손상 파일 판정으로 넘긴다
+    //   (1회차 관련 시험 D1-01: 표지만 보고 true 를 돌려 손상본만 남은 relaytopo 가 '보류' 대신 '사라짐' 이 됐다).
+    for (const fn of ['registryLoadError', 'emRegistryLoadError', 'settingsLoadError', 'isiduSettingsLoadError', 'horizonLoadError', 'deployTargetsLoadError', 'relayTopologyReadError', 'credentialsReadError']) {
       if (typeof m?.[fn] !== 'function') continue;
       let bad = null;
       try { bad = m[fn](); } catch { bad = null; }
-      if (bad) errors.push({ source: key, reason: LOAD_ERROR_REASON });
-      return true;
+      if (bad) { errors.push({ source: key, reason: READ_ONLY_MARKERS.has(fn) || bad.readError ? READ_ERROR_REASON : LOAD_ERROR_REASON }); return true; }
+      return !READ_ONLY_MARKERS.has(fn);
     }
     return false;
+  }
+  /** 1회차 C3: safe() 로 직접 읽는 출처(mail · ad · remote)도 모듈의 읽기 오류 표지와 손상 파일을 본다(예전에는 보지 않아 '사라짐'). */
+  async function noteFlag(key, modPath, fnName, file) {
+    try {
+      const m = await import(modPath);
+      let bad = null;
+      if (typeof m?.[fnName] === 'function') { try { bad = m[fnName](); } catch { bad = null; } }
+      if (!bad && file) { damagedFile ||= (await import('../settingsStatus/sources.js')).damaged; bad = damagedFile(file); }
+      if (bad) errors.push({ source: key, reason: LOAD_ERROR_REASON });
+    } catch (e) { console.warn(`[linkcheck] 읽기 오류 표지 확인 실패(${key}): ${String(e?.message || e).slice(0, 120)}`); }
   }
   let damagedFile = null;
   async function noteDamagedFile(key) {
@@ -160,6 +193,9 @@ export async function buildSettingsTargets(deps = {}) {
     push(makeTarget('set:vcenter', {
       ref: t(v.id), name: t(v.name) || t(v.id), address: v.host, vcenterId: t(v.id), enabled: v.enabled !== false,
       agent: t(v.collectMode) === 'site' ? (t(v.remoteAgent) || observedBy.get(t(v.id)) || '') : '',
+      // 반증 N2(재현): 현지 수집(site)인데 선언(remoteAgent)도 관측(collectedBy)도 없으면 담당을 **모른다** — '중앙' 으로 읽으면 관측이 잠깐 빈 감지가
+      //   '담당 엣지 변경(→ 중앙)' 으로 깜빡였다. 모름은 판정하지 않는다(classifyCatalog · originOf).
+      agentUnknown: t(v.collectMode) === 'site' && !t(v.remoteAgent) && !observedBy.get(t(v.id)),
       facts: { collectMode: t(v.collectMode) || 'direct', username: t(v.username), hasPassword: v.hasPassword !== false },
     }));
   }
@@ -203,11 +239,13 @@ export async function buildSettingsTargets(deps = {}) {
       facts: { username: t(d.username), hasPassword: !!d.hasPassword, hasKey: !!d.hasPrivateKey },
     }));
   }
-  for (const nd of await load('relaytopo', '../relaytopo/store.js', ['loadTopology'], (m, n) => (m[n]()?.nodes || []))) {
-    const addr = t(nd.publicIp) || t(nd.privateIp) || t(nd.host);
+  // 설정 연동 1회차 C2(재현): 토폴로지는 { main, services, sites:[{ dc, edge, irs }] } 모양이다 — 예전 로더는 있지도 않은 nodes 를 읽어 늘 0건이었다.
+  for (const nd of await load('relaytopo', '../relaytopo/store.js', ['loadTopology'], (m, n) => relayNodesOf(m[n]()))) {
+    const addr = t(nd.publicIp) || t(nd.privateIp);
+    if (!addr) continue;
     push(makeTarget('set:relaytopo', {
-      ref: t(nd.id) || addr, name: t(nd.name) || t(nd.dc) || addr, address: addr, port: Number(nd.sshPort) || 22,
-      facts: { role: t(nd.role), dc: t(nd.dc), privateIp: t(nd.privateIp), publicIp: t(nd.publicIp) },
+      ref: nd.ref, name: nd.name, address: addr, port: Number(nd.ssh?.port) || 22,
+      facts: { role: nd.role, dc: nd.dc, privateIp: t(nd.privateIp), publicIp: t(nd.publicIp) },
     }));
   }
 
@@ -224,12 +262,14 @@ export async function buildSettingsTargets(deps = {}) {
   for (const b of await load('bmstor', '../bmstor/registry.js', ['listBmServers'], (m, n) => m[n]())) {
     push(makeTarget('set:bmstor', {
       ref: t(b.id), name: t(b.name) || t(b.host), address: b.host, port: Number(b.port) || 22, agent: t(b.agent), enabled: b.enabled !== false,
-      facts: { username: t(b.username), hasPassword: !!b.hasPassword, mounts: Array.isArray(b.mounts) ? b.mounts.length : 0 },
+      // 설정 연동 1회차 C12(재현): 등록부에 법인(datacenterId)이 있는데 싣지 않아 설정 연동에서 늘 '전역' 이었다.
+      facts: { username: t(b.username), hasPassword: !!b.hasPassword, mounts: Array.isArray(b.mounts) ? b.mounts.length : 0, datacenterId: t(b.datacenterId) },
     }));
   }
   for (const g of await load('gpuPhysical', '../gpu/physicalRegistry.js', ['listPhysical'], (m, n) => m[n]())) {
     push(makeTarget('set:gpu-physical', {
       ref: t(g.id), name: t(g.name) || t(g.host), address: g.host, port: Number(g.port) || 22, enabled: g.enabled !== false,
+      vcenterId: t(g.vcenterId),   // 1회차 C12: 귀속 vCenter → 법인
       facts: { username: t(g.username), hasPassword: !!g.hasPassword },
     }));
   }
@@ -337,6 +377,7 @@ export async function buildSettingsTargets(deps = {}) {
   /* ── 원격접속 · 캡처 · 통합 계정 ───────────────────────────────────────── */
   {
     const cfg = deps.remote || (await safe('remote', async () => (await import('../proxy/registry.js')).getConfigSafe?.() || {}, errors)) || {};
+    if (!deps.remote) await noteFlag('remote', '../proxy/registry.js', 'registryReadError', 'remote-access.json');
     for (const p of (Array.isArray(cfg.proxies) ? cfg.proxies : [])) {
       const dp = p?.dataplane || {};
       if (t(dp.url)) {
@@ -354,13 +395,18 @@ export async function buildSettingsTargets(deps = {}) {
       }
     }
   }
+  // 설정 연동 1회차 C2(재현): 감시 정의는 캡처 호스트를 hostA(듀얼이면 hostB 도)로 준다 — 예전 로더는 없는 host · captureHost 를 읽어 늘 0건이었다.
+  //   단일 모드의 hostB 자리는 상대(peer — 캡처 호스트가 아니다)라 싣지 않는다.
   for (const m of await load('capture', '../net/monitor.js', ['listMonitors'], (m, n) => m[n]())) {
-    const addr = t(m.host) || t(m.captureHost);
-    if (!addr) continue;
-    push(makeTarget('set:capture', {
-      ref: t(m.id) || addr, name: t(m.name) || addr, address: addr, port: Number(m.port) || 22, enabled: m.enabled !== false,
-      facts: { username: t(m.username), iface: t(m.iface) },
-    }));
+    const sides = [['A', t(m.hostA), m.portA]];
+    if (t(m.mode) === 'dual') sides.push(['B', t(m.hostB), m.portB]);
+    for (const [side, addr, port] of sides) {
+      if (!addr) continue;
+      push(makeTarget('set:capture', {
+        ref: `${t(m.id) || addr}:${side}`, name: `${t(m.name) || addr}${sides.length > 1 ? ` (${side})` : ''}`, address: addr, port: Number(port) || 22, enabled: m.enabled !== false,
+        facts: { iface: t(m.iface), side },
+      }));
+    }
   }
   for (const c of await load('credentials', '../security/credentialStore.js', ['listCredentials'], (m, n) => m[n]())) {
     for (const h of (Array.isArray(c.hosts) ? c.hosts : []).slice(0, 50)) {
@@ -375,6 +421,7 @@ export async function buildSettingsTargets(deps = {}) {
   /* ── 알림 · 인증 · 업그레이드 ──────────────────────────────────────────── */
   {
     const mail = deps.mail || (await safe('mail', async () => (await import('../mail/settings.js')).load(), errors)) || {};
+    if (!deps.mail) await noteFlag('mail', '../mail/settings.js', 'mailSettingsLoadError', 'mail.json');
     const smtp = mail?.smtp || {};
     if (t(smtp.host)) {
       push(makeTarget('set:smtp', {
@@ -397,10 +444,14 @@ export async function buildSettingsTargets(deps = {}) {
   }
   {
     const ad = deps.ad || (await safe('ad', async () => (await import('../auth/ad.js')).loadAdConfig(), errors)) || {};
+    if (!deps.ad) await noteFlag('ad', '../auth/ad.js', 'adConfigReadError', 'auth.json');
     if (t(ad.url)) {
       const ldaps = /^ldaps:/i.test(t(ad.url));
+      // 설정 연동 1회차 C6(재현): URL 에 적은 포트(글로벌 카탈로그 3268/3269 등)를 버리고 389/636 으로 쟀다 — 실제 접속(auth/ad.js)은 URL 포트를 쓴다.
+      let urlPort = 0;
+      try { urlPort = Number(new URL(t(ad.url)).port) || 0; } catch { urlPort = 0; }
       push(makeTarget('set:ad', {
-        ref: 'ad', name: 'AD / LDAP', address: ad.url, port: ldaps ? 636 : 389, enabled: ad.enabled !== false,
+        ref: 'ad', name: 'AD / LDAP', address: ad.url, port: urlPort || (ldaps ? 636 : 389), enabled: ad.enabled !== false,
         facts: { ldaps, domain: t(ad.domain), baseDN: t(ad.baseDN) },
       }));
     }
