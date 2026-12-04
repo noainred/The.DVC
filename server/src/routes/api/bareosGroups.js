@@ -13,6 +13,7 @@ import { relayLimits } from '../../bareos/edgeOps.js';
 import { directorById, directorConn, siteMissing } from '../../bareos/settings.js';
 import { jobDigests, MAX_JOBS, registryLoadError } from '../../bareos/registry.js';
 import { listGroups, getGroup, addGroup, updateGroup, deleteGroup, checkGroupInput, groupsLoadError, MAX_MEMBERS, MAX_GROUPS, FIRES_KEEP } from '../../bareos/groups.js';
+import { unreadableNote } from '../../util/registryCore.js';
 import { nextSlot, scheduleText, slotKey, CATCHUP_MS, LEVELS, clockStamp, clockInfo, CLOCKS } from '../../bareos/groupSchedule.js';
 import { queueGroupRun, groupRunning, groupPruning, previewPrune, cancelGroupRun, cancelPlan, groupCanceling, groupProgress } from '../../bareos/groupRunner.js';
 import { cancelInfo, CANCEL_WAIT_MS } from '../../bareos/cancelState.js';
@@ -23,6 +24,7 @@ import { isSystemVm } from '../../veeam/backupStatus.js';
 import { poolPolicyOf, jobPolicyResolver } from '../../bareos/policy.js';
 import { pollerStatus } from '../../bareos/poller.js';
 import { directorInfo } from './bareosViews.js';
+import { textFields } from '../../util/coercionTrap.js';   // 163회차: 본문 값이 객체 · 배열이면 String()/Number()/.trim() 이 던져 500 이었다 — 400
 
 const adminOnly = requireRole('admin');
 /**
@@ -130,8 +132,8 @@ function precheck(req, res, vcenterId, { selfId = '' } = {}) {
   const a = bareosAccess(req.user, vcenterId);
   if (a === 404) { res.status(404).json({ ok: false, reason: selfId ? NOT_FOUND : 'vCenter 를 찾을 수 없습니다.' }); return null; }
   if (a === 403) { res.status(403).json({ ok: false, reason: READ_ONLY }); return null; }
-  if (groupsLoadError()) { res.status(503).json({ ok: false, reason: '백업 그룹 원장을 읽지 못한 상태라 저장하지 않습니다(손상본 보존 — 서비스 점검에서 확인).' }); return null; }
-  if (registryLoadError()) { res.status(503).json({ ok: false, reason: '백업 대상 원장을 읽지 못한 상태라 저장하지 않습니다(손상본 보존).' }); return null; }
+  { const ge = groupsLoadError(); if (ge) { res.status(503).json({ ok: false, code: 'registryUnreadable', reason: `백업 그룹 원장을 읽지 못한 상태라 저장하지 않습니다(${unreadableNote(ge, { short: true })} — 서비스 점검에서 확인).` }); return null; } }   // 조치는 오류 종류로(16회차 P16-2)
+  { const re = registryLoadError(); if (re) { res.status(503).json({ ok: false, code: 'registryUnreadable', reason: `백업 대상 원장을 읽지 못한 상태라 저장하지 않습니다(${unreadableNote(re, { short: true })}).` }); return null; } }
   let v;
   try { v = checkGroupInput({ ...(req.body || {}), vcenterId }, { selfId }); } catch (e) { sendBareosErr(res, e); return null; }
   const { unknown, need, system } = membersPlan(vcenterId, v.vmIds);
@@ -222,12 +224,13 @@ api.get('/tools/bareos-backup/groups/tree', adminOnly, (req, res) => {
   // v2.846 버그 점검(U-9): Director 상태(인증 정지 · 조회 실패 · 미설정)면 원장의 결과는 마지막으로 읽은 값이다 — 통합·법인별 현황과 같은 판정
   //   (bareosViews.directorInfo → vmView.directorState)으로 resultsKnown 을 실어 화면이 '성공 n/n'(초록) 대신 '모름' 으로 그리게 한다.
   let dirSt = null;
-  try { const di = directorInfo(vcenterId, settings, pollerStatus(), isDemoActive()); dirSt = { state: di.state, resultsKnown: di.resultsKnown }; } catch { dirSt = { state: 'error', resultsKnown: false }; }
+  try { const di = directorInfo(vcenterId, settings, pollerStatus(), isDemoActive()); dirSt = { state: di.state, resultsKnown: di.resultsKnown, ...(di.partial ? { partial: true } : {}) }; } catch { dirSt = { state: 'error', resultsKnown: false }; }   // 반증 G1: 잘린 조회 표지
   res.json({
     ok: true, vcenterId, vcName: vc?.name || vcenterId, now, tz: serverTz(), clocks: clockInfo(now), catchupMs: CATCHUP_MS,
     director: si.view ? { ...si.view, ...dirSt } : null, directorState: dirSt, mapped: !!si.site && !si.mappingMissing?.length, mappingMissing: si.mappingMissing, siteDefaults: si.site ? { storage: si.site.storage, pool: si.site.pool, schedule: si.site.schedule || '' } : null,
     writable: bareosAccess(req.user, vcenterId) === 0, marksKnown,
     groupsLoadError: !!groupsLoadError(), registryLoadError: !!registryLoadError(),
+    groupsReadError: !!groupsLoadError()?.readError, registryReadError: !!registryLoadError()?.readError, // 읽기 오류(원본 그대로 · 보존본 없음)면 화면이 조치를 가른다(랙 17회차 F1)
     limits: { maxMembers: MAX_MEMBERS, maxGroups: MAX_GROUPS, firesKeep: FIRES_KEEP, maxBulk: MAX_BULK, jobsLeft: Math.max(0, MAX_JOBS - jobDigests().length) },
     levels: LEVELS, clockKinds: CLOCKS, keepLimits: { min: KEEP_MIN, max: KEEP_MAX, presets: KEEP_PRESETS }, relayLimits: relayLimits(), cancelWaitMs: CANCEL_WAIT_MS,   // 화면이 저장(등록)·실행을 기다리는 시간 — 숫자를 화면에 박지 않는다
     // v2.840 그룹 카드 '적용 풀 · 보존' — 그 Director 정책 수집본(접속하지 않는다 · 수집 전이면 null). 풀 = 그룹 풀 → 법인 매핑 풀(잡 기본값).
@@ -268,7 +271,7 @@ api.get('/tools/bareos-backup/groups/options', adminOnly, async (req, res) => {
 });
 
 /** 새 그룹 — body { vcenterId, name, vmIds, schedule, storage?, pool?, keep? }(keep: 보관 개수 · 비우면 제한 없음). 잡 없는 VM 은 먼저 등록(Director 스케줄 없이)하고, 등록된 VM 만 그룹에 넣는다. */
-api.post('/tools/bareos-backup/groups', adminOnly, async (req, res) => {
+api.post('/tools/bareos-backup/groups', adminOnly, textFields('vcenterId', 'name'), async (req, res) => {
   const vcenterId = String(req.body?.vcenterId || '');
   const v = precheck(req, res, vcenterId); if (!v) return;
   const si = siteInfo(vcenterId, effectiveSettings());
@@ -383,7 +386,7 @@ api.post('/tools/bareos-backup/groups/:id/cancel', adminOnly, (req, res) => {
 api.post('/tools/bareos-backup/groups/:id/run', adminOnly, (req, res) => {
   const g = groupFor(req, res); if (!g) return;
   if (groupRunning(g.id)) return res.status(409).json({ ok: false, reason: `‘${g.name}’ 그룹을 실행하는 중입니다 — 끝난 뒤 다시 시도하세요.` });
-  if (registryLoadError()) return res.status(503).json({ ok: false, reason: '백업 대상 원장을 읽지 못한 상태라 실행하지 않습니다(손상본 보존).' });
+  { const re = registryLoadError(); if (re) return res.status(503).json({ ok: false, code: 'registryUnreadable', reason: `백업 대상 원장을 읽지 못한 상태라 실행하지 않습니다(${unreadableNote(re, { short: true })}).` }); }
   const level = req.body?.level ? String(req.body.level) : null;
   if (level && !LEVELS.includes(level)) return res.status(400).json({ ok: false, reason: `레벨은 ${LEVELS.join('·')} 중 하나입니다.` });
   // 같은 Director 의 다른 그룹(예약)과 같은 줄에 선다(버그 점검 S8 — 수동 실행이 줄 밖에서 같은 Director 에 세션을 동시에 열었다)

@@ -16,6 +16,18 @@ export function tagsPartialOf(inv) {
 }
 const lc = (s) => String(s || '').toLowerCase();
 export const ROWS_MAX = 2000;
+/**
+ * 서비스 인벤토리 8차 보강 D9: 이 VM 이 태그 연결을 읽을 때 있었는가 — 수집기가 남긴 목록(tagVms)으로 판정(순수 · 목록 Set 은 inv 마다 한 번).
+ *   true = 있었다(빈 태그 = 정말 없음) · false = 그 뒤에 생겼다(빈 태그 = 모름) · null = 목록이 없는 보고(구버전 · 목 데이터 — 지금까지처럼 읽은 것으로 본다).
+ */
+const _tagVmSets = new WeakMap();
+export function tagVmKnown(inv, ref) {
+  if (!inv || !Array.isArray(inv.tagVms)) return null;
+  let set = _tagVmSets.get(inv);
+  if (!set) { set = new Set(inv.tagVms); _tagVmSets.set(inv, set); }
+  if (set.has(ref)) return true;
+  return inv.tagVmsTruncated === true ? null : false;   // 반증 2회차 3: 상한에 잘린 목록이면 '없음' 을 단정하지 않는다
+}
 
 export function vmRefOf(vcenterId, vmId) {
   return typeof vmId === 'string' && vmId.startsWith(`${vcenterId}:`) ? vmId.slice(vcenterId.length + 1) : null;
@@ -96,8 +108,9 @@ export function analyzeTags(vcenters, vms, policy = {}, { q = '' } = {}) {
         const t = inv.tags[i]; if (!t) continue;
         const cname = t.cat != null ? inv.categories[t.cat]?.name : null;
         if (!cname) continue;
-        const ck = lc(cname); present.add(ck);
-        const e = cats.get(ck); if (e) e.vms += 1;
+        const ck = lc(cname);
+        // 46회차 V2(재현): '붙은 VM' 은 VM 당 카테고리 한 번 — 여러 개를 붙일 수 있는 카테고리에서 태그 수만큼 세어 100% 를 넘었다
+        if (!present.has(ck)) { present.add(ck); const e = cats.get(ck); if (e) e.vms += 1; }
         if (corpKey && ck === corpKey) corpTags.push(t.name);
       }
       const missing = req.filter((r) => !present.has(r.key)).map((r) => r.name);

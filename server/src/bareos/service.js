@@ -13,9 +13,11 @@ import {
 } from './settings.js';
 import { OPS, JOB_NAME_SUFFIXES, MID_COMMAND_CODES } from './ops.js';
 import { addJobFailText } from './configurePerm.js';
-import { enqueueEdgeOp } from './edgeOps.js';
+import { enqueueEdgeOp, EDGE_MUTATING } from './edgeOps.js';
+import { noteDirectOpStart, noteDirectOpEnd } from './inflight.js';   // 52회차 F1
 import { config } from '../config.js';
 import { addJob as registryAddJob, addJobs as registryAddJobs, listJobs, findByVm, registryLoadError, jobCount, retireName, retiredNames, jobDigests, MAX_JOBS } from './registry.js';
+import { unreadableNote } from '../util/registryCore.js';
 import { backupPluginOptions, jobNameFor, normLevel } from './names.js';
 import { createAuthGuard } from '../util/authGuard.js';
 import { isMockMode } from '../mock/demo/flags.js';
@@ -201,7 +203,11 @@ export async function onDirector(directorId, kind, args = {}, { trigger = 'manua
     }
   }
   // hooks: 중앙 직접 실행에서만 쓰는 함수(예: poll 의 disableNow — 그 순간의 원장으로 고른다). 직렬화하지 않는다(엣지 대행에는 없다).
-  return withDirector(directorId, (s) => op(s, args, { signal, ...(hooks || {}) }), { trigger, signal, demoOnly });
+  // 52회차 F1: 상태를 바꾸는 작업은 끝날 때까지 자동 업그레이드가 기다린다(bareos/inflight.js — 엣지 대행과 같은 판정 EDGE_MUTATING)
+  const noteId = EDGE_MUTATING.has(kind) && kind !== 'poll' ? noteDirectOpStart(kind, directorId) : null;   // 53회차 N3: 주기 조회(poll)는 빼다 — 엣지 대기열 보기와 같게
+  try {
+    return await withDirector(directorId, (s) => op(s, args, { signal, ...(hooks || {}) }), { trigger, signal, demoOnly });
+  } finally { if (noteId) noteDirectOpEnd(noteId); }
 }
 
 /**
@@ -229,7 +235,7 @@ export function eligibility(vm, settings) {
  */
 export function prepareTarget({ vcenterId, vmId, level, schedule }, { snap = store.get(), settings = effectiveSettings() } = {}) {
   // 원장에 넣을 수 없는 상태면 Director 에 닿기 **전에** 거절한다(C3·P3).
-  if (registryLoadError()) throw fail('unavailable', '백업 대상 원장을 읽지 못한 상태라 새 대상을 추가하지 않습니다(손상본 보존 — 서비스 점검에서 확인).');
+  { const le = registryLoadError(); if (le) throw fail('unavailable', `백업 대상 원장을 읽지 못한 상태라 새 대상을 추가하지 않습니다(${unreadableNote(le, { short: true })} — 서비스 점검에서 확인).`); }
   if (jobCount() >= MAX_JOBS) throw fail('invalid', `백업 대상은 ${MAX_JOBS}개까지 등록할 수 있습니다.`);
   const vm = (snap?.vms || []).find((v) => v.id === vmId);
   if (!vm || String(vm.vcenterId) !== String(vcenterId)) throw fail('invalid', '선택한 VM 이 이 vCenter 의 인벤토리에 없습니다.');
@@ -330,6 +336,12 @@ export const SETTLE_WAIT_MS = 60_000;
  * @param {{ i, prep }[]} items @returns {Promise<Map<number, string>>} i → 사유
  */
 async function settleMidCommandAdds(directorId, items, demo) {
+  // 53회차 N8: `.jobs` 확인 창(최대 SETTLE_WAIT_MS — 읽기라 onDirector 가 대기 목록에 넣지 않는다) 동안 재시작하면 원장 밖 잡이 켜진 채 남는다
+  //   (확인 · 끄기를 잇는 경로가 없다) — 확인 · 끄기가 끝날 때까지 이 묶음을 자동 업그레이드 대기 목록에 둔다.
+  const noteId = noteDirectOpStart('addJobs-settle', directorId);
+  try { return await settleMidCommandAddsInner(directorId, items, demo); } finally { noteDirectOpEnd(noteId); }
+}
+async function settleMidCommandAddsInner(directorId, items, demo) {
   const out = new Map();
   let have = null;
   // 등록 응답을 오래 붙잡지 않게 상한(엣지 대행이면 인출 대기가 길다) — 넘으면 예전처럼 결과 모름

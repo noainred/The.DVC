@@ -1,13 +1,20 @@
 // 서비스 인벤토리 5차 검토 1차 반영 — docs/design/service-map/README.md §5차 검토(사용자 '권장안대로 전부 가고, 1차부터').
 //   R1 고정 파일은 설정 변경 감시 밖 · R8 '고정 유지' 는 그때의 자동 판정과 같은 드리프트만 가린다 · R2 등록 해제된 vCenter 법인 항목 ·
 //   R3 개명 시 옛 이름 별칭 · R4 별칭 ↔ 서비스명 충돌 · M1 백업은 법인 Director 기준 · M6 후보·CSV 503 · M3/R9 불필요한 고정 법인 필터.
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'svcinv-r5-'));
+// v3.18.8: 이 파일이 만든 임시 폴더는 시험이 끝나면 지운다(지우지 않아 전량 실행마다 /tmp 에 쌓였다 — tmpCleanup3188 이 고정).
+//   exit 에서 한 번 더 지운다 — 모듈의 종료 flush(util/exitFlush.js)가 뒤늦게 다시 만든 폴더(수 MB 실측)까지.
+const TMP_DIRS = [];
+const tmpDir = (prefix) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), prefix)); TMP_DIRS.push(d); return d; };
+const rmTmpDirs = () => { for (const d of TMP_DIRS) { try { fs.rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다(늦게 flush 되는 기록기와의 경합 — exit 에서 한 번 더) */ } } };
+after(() => { rmTmpDirs(); process.once('exit', () => { try { rmTmpDirs(); } catch { /* 종료 중 */ } }); });
+
+const tmp = tmpDir('svcinv-r5-');
 process.env.CONFIG_DIR = tmp;
 
 const { buildIndex, resolveMember, autoResolve } = await import('../src/servicemap/resolve.js');
@@ -127,7 +134,7 @@ test('R4: 별칭 ↔ 서비스명 충돌은 409 — 다른 서비스 이름과 �
 test('M1: 백업 칸 — 매핑 없는 법인 VM(undefined)은 해당 없음(na)으로 세고 잡 없음·모름과 섞지 않는다', () => {
   const map = mapOf({ A: { services: [S('s1', 'ERP')], folderRules: [{ prefix: '/ERP', serviceId: 's1' }] } });
   const inv = buildInventory({ members: [vm('v1', 'A', '/ERP', { backup: undefined }), vm('v2', 'A', '/ERP', { backup: 'none' }), vm('v3', 'A', '/ERP', { backup: null }), vm('v4', 'A', '/ERP', { backup: 'ok' })], map });
-  assert.deepEqual(inv.services[0].stat.backup, { ok: 1, fail: 0, none: 1, unknown: 1, na: 1 });
+  assert.deepEqual(inv.services[0].stat.backup, { ok: 1, fail: 0, never: 0, off: 0, cancel: 0, none: 1, unknown: 1, na: 1 });   // 8차 보강 D1: Bareos 분류(백업 전 · 잡 꺼짐 · 취소)를 따로 센다
 });
 
 test('M1: 범위 계정의 백업 메타는 자기 법인 기준 — 함대 전체 Bareos 매핑 법인 수를 싣지 않는다', () => {
@@ -178,7 +185,7 @@ test('R2: 법인 항목 정리(corp.purge) — 전체 범위 관리자 · 등록
     assert.equal((await call('POST /tools/svc-inventory/op', { body: { op: 'corp.purge', corp: 'vc-a' } })).statusCode, 409, '아직 등록된 vCenter 는 거부');
     assert.equal((await call('POST /tools/svc-inventory/op', { body: { op: 'corp.purge', corp: 'vc-none' } })).statusCode, 404);
     const dry = await call('POST /tools/svc-inventory/op', { body: { op: 'corp.purge', corp: 'vc-gone', dry: true } });
-    assert.deepEqual(dry.body.result.counts, { services: 2, folders: 1, folderRules: 1, aliases: 0, nameRules: 0, pins: 1 });
+    assert.deepEqual(dry.body.result.counts, { services: 2, folders: 1, folderRules: 1, aliases: 0, nameRules: 0, bmFolderRules: 0, pins: 1 });   // bmFolderRules: 8차 F6
     assert.ok(sm.getMap().corps['vc-gone'], 'dry 는 지우지 않는다');
     const wrong = await call('POST /tools/svc-inventory/op', { body: { op: 'corp.purge', corp: 'vc-gone', expect: { ...dry.body.result.counts, services: 1 } } });
     assert.equal(wrong.statusCode, 409, '미리보기 개수와 다르면 지우지 않는다(다른 법인 미리보기·그 사이 변경)');

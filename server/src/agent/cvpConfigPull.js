@@ -8,6 +8,8 @@
  *  - '지금 수집' 은 **기다리지 않는다**(한 CVP 가 수 분 걸릴 수 있다 — pull 을 붙잡으면 설정 반영이 밀린다). 수집 뒤 push 는 폴러가 한다.
  *  - 무음 실패 금지: 실패는 `_last` + 콘솔(같은 사유는 10분에 1줄). edgelog/spec.js 에 등재(pull.cvp).
  */
+import { lookupEndpointsNow } from '../cvp/endpointNow.js';   // v2.935(C-③)
+import { pushCvpNow } from '../cvp/push.js';
 import crypto from 'node:crypto';
 import { config, clampIntervalMs } from '../config.js';
 import { createChangeLogger } from '../util/logThrottle.js';
@@ -66,6 +68,12 @@ async function _pull() {
       if (removed.length) {
         try { await pruneDevices(LOCAL_AGENT, {}, { cvpIds: serversForThisNode().map((s) => s.id) }); }
         catch (e) { console.warn(`[cvp-config] 빠진 CVP 의 로컬 행 정리 실패: ${e.message}`); }
+        // v3.60(반증 C6): 설정 백업 로컬 판 · 상태도 — 남기면 중앙이 받지 않는 판이 쌓인다(빠진 CVP 만 · 명시 목록)
+        try { await (await import('../cvp/cfgbak/store.js')).dropCvpRows(removed); }
+        catch (e) { console.warn(`[cvp-config] 빠진 CVP 의 설정 백업 행 정리 실패: ${e.message}`); }
+        // v3.62 ⑭: 경로 표 줄도(남기면 중앙이 받지 않는 장비를 계속 보낸다)
+        try { await (await import('../cvp/l3/store.js')).dropL3Cvps(removed); }
+        catch (e) { console.warn(`[cvp-config] 빠진 CVP 의 경로 표 행 정리 실패: ${e.message}`); }
       }
       _lastSig = sig; applied = true;
       console.log(`[cvp-config] 중앙 배포 CVP 적용: agent=${config.agent.name} ${r.count}대${removed.length ? ` · 빠짐 ${removed.length}` : ''}`);
@@ -83,7 +91,35 @@ async function _pull() {
         .then((r) => { if (!r.ok) console.warn(`[cvp-config] 중앙 요청 수집을 지금 하지 못했습니다(${r.reason}) — 요청은 중앙에서 한 번 더 내려옵니다`); })
         .catch((e) => console.warn(`[cvp-config] 중앙 요청 수집 실패: ${e.message}`));
     }
-    _last = { at: Date.now(), ok: true, applied, count: servers.length, removed: removed.length, settingsApplied, ...(settingsUnreadable ? { settingsUnreadable: true } : {}), collectRequested: wants.length };
+    // v2.935(C-③): EndpointLocation '지금 조회' — 이 엣지 몫 CVP 만(등록부 대조) · MAC 12자만 · 64개 · 한 번에 하나씩(pull 을 기다리게 하지 않는다).
+    const epReqs = Array.isArray(body?.epNow) ? body.epNow.filter((x) => x && typeof x.cvpId === 'string' && Array.isArray(x.macs)).slice(0, 10) : [];
+    if (epReqs.length) runEndpointRequests(epReqs);
+    // v3.60 CVP 설정 백업 — 설정(중앙 값) · 비밀 줄 지문 키(메모리에만) · '지금 받기' 요청. 구버전 중앙은 이 칸이 없다(그대로 둔다).
+    const cfg = body?.cfgBackup && typeof body.cfgBackup === 'object' && !Array.isArray(body.cfgBackup) ? body.cfgBackup : null;
+    let cfgApplied = false; let cfgRequested = 0;
+    if (cfg) {
+      try {
+        const S = await import('../cvp/cfgbak/settings.js');
+        const K = await import('../cvp/cfgbak/key.js');
+        if (cfg.settings && !cfg.settingsUnreadable) cfgApplied = S.applyCentralCfgSettings(cfg.settings);
+        if (cfg.fp) K.setEdgeKey(cfg.fp);
+        const reqs = Array.isArray(cfg.now) ? cfg.now : [];
+        if (reqs.length) {
+          cfgRequested = reqs.length;
+          const W = await import('../cvp/cfgbak/worker.js');
+          W.runCfgRequests(reqs).catch((e) => console.warn(`[cvp-config] 설정 백업 지금 받기 실패: ${e.message}`));
+        }
+      } catch (e) { if (_log('cfgbak', e.message)) console.warn(`[cvp-config] 설정 백업 몫 적용 실패: ${e.message}`); }
+    }
+    // v3.62 ⑪ 트래픽 흐름 — 설정(중앙 값). 구버전 중앙은 이 칸이 없다(그대로 둔다). 못 읽었다고 알리면 현장 값을 지킨다.
+    const flow = body?.flow && typeof body.flow === 'object' && !Array.isArray(body.flow) ? body.flow : null;
+    let flowApplied = false;
+    if (flow?.settings && !flow.settingsUnreadable) {
+      try { flowApplied = (await import('../cvp/flow/settings.js')).applyCentralFlowSettings(flow.settings); }
+      catch (e) { if (_log('flow', e.message)) console.warn(`[cvp-config] 트래픽 흐름 설정 적용 실패: ${e.message}`); }
+    }
+    _last = { at: Date.now(), ok: true, applied, count: servers.length, removed: removed.length, settingsApplied, ...(settingsUnreadable ? { settingsUnreadable: true } : {}), collectRequested: wants.length,
+      ...(epReqs.length ? { epRequested: epReqs.length } : {}), ...(cfgApplied ? { cfgSettingsApplied: true } : {}), ...(cfgRequested ? { cfgRequested } : {}), ...(flowApplied ? { flowSettingsApplied: true } : {}) };
     return { ok: true, applied, unchanged: !applied, count: servers.length, removed: removed.length, settingsApplied, collectRequested: wants.length };
   } catch (e) {
     _last = { at: Date.now(), ok: false, error: e.message };
@@ -91,6 +127,53 @@ async function _pull() {
     return { ok: false, reason: e.message };
   }
 }
+
+let _epRun = null;
+const _epQueue = [];
+/**
+ * v2.935(C-③): 중앙이 내려보낸 EndpointLocation 요청을 차례로 처리하고 곧바로 push 한다(다음 push 주기를 기다리지 않게). 단일비행.
+ *   v2.935 반증 L-4: 실행 중에 온 요청은 버리지 않고 대기열에 붙여 같은 실행이 이어서 처리한다(중앙은 내려보낼 때 큐에서 지운다 —
+ *   버리면 로그 없이 사라졌다). 대기열은 CVP 마다 하나로 합친다(MAC 64개).
+ */
+export function runEndpointRequests(reqs) {
+  for (const r of Array.isArray(reqs) ? reqs : []) {
+    if (!r || typeof r.cvpId !== 'string' || !Array.isArray(r.macs)) continue;
+    const cur = _epQueue.find((x) => x.cvpId === r.cvpId);
+    if (cur) cur.macs = [...new Set([...cur.macs, ...r.macs])].slice(0, 64);
+    else if (_epQueue.length < 64) _epQueue.push({ cvpId: r.cvpId, macs: r.macs.slice(0, 64) });
+  }
+  if (_epRun) return _epRun;
+  /*
+   * 85회차 F6(재현 — 모듈 목): 예전에는 대기열을 비운 뒤 결과 push(고RTT 수 초)를 기다리는 동안 들어온 요청이 '실행 중' 을 보고 붙기만 하고
+   *   처리되지 않았다 — 실행은 push 뒤 그대로 끝났고(.finally 가 _epRun 을 비움) 그 요청은 다음 epNow 가 올 때까지 대기열에 남았다
+   *   (중앙은 내려보낼 때 큐에서 지우므로 다시 오지 않는다). 이제 push 뒤 대기열을 다시 보고, 비었을 때만 끝낸다 — 그 확인과 _epRun 비우기
+   *   사이에 await 가 없다(storage '지금 수집' 작업과 같은 규칙). 첫 await 전에 끝나 대입보다 먼저 비우지 않게 시작에서 한 번 양보한다.
+   */
+  const run = (async () => {
+    await null;
+    let done = 0;
+    try {
+      for (;;) {
+        let tried = 0;
+        while (_epQueue.length) {
+          const r = _epQueue.shift();
+          const mine = new Set(serversForThisNode().map((s) => s.id));
+          if (!mine.has(r.cvpId)) continue;   // 이 엣지 몫이 아닌 CVP — 등록부가 원천(중앙 요청을 그대로 믿지 않는다)
+          const macs = r.macs.filter((m) => typeof m === 'string' && /^[0-9a-f]{12}$/.test(m)).slice(0, 64);
+          tried += 1;
+          try { const x = await lookupEndpointsNow(r.cvpId, macs); if (x.ok) done += 1; else console.warn(`[cvp-config] EndpointLocation 지금 조회 실패(${r.cvpId}): ${x.reason}`); }
+          catch (e) { console.warn(`[cvp-config] EndpointLocation 지금 조회 실패(${r.cvpId}): ${e.message}`); }
+        }
+        // 실패도 MAC 마다 '오류' 로 저장된다(endpointNow) — 그 사실이 중앙에 닿도록 시도했으면 push 한다.
+        if (tried) { try { await pushCvpNow(); } catch (e) { console.warn(`[cvp-config] EndpointLocation 결과 push 실패(다음 주기에 다시 갑니다): ${e.message}`); } }
+        if (!_epQueue.length) return done;   // ⚠ 이 확인과 아래 finally 사이에 await 를 두지 말 것
+      }
+    } finally { if (_epRun === run) _epRun = null; }
+  })();
+  _epRun = run;
+  return run;
+}
+export function _epQueueForTest() { return _epQueue.map((x) => ({ ...x })); }
 
 export function startCvpConfigPull() {
   if (_timer || !config.agent.centralUrl || !config.agent.centralToken) return;

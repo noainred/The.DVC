@@ -16,6 +16,7 @@
  *   _n, _a, _ip[], _addr, _sn[], _m }  — `_` 로 시작하는 칸은 검색 키(소문자 · 정규화)이고 응답에 싣지 않는다.
  */
 import { store } from '../store.js';
+import { hasMac } from '../util/macShape.js';
 import { numOrNull } from '../util/numOrNull.js';
 import { hostLedgerIp, buildIpamRowsShared } from '../ipam/ledger.js';
 import { analysisServersWithRemote, invForServer, hostVcByTag } from '../insights/analysisServers.js';
@@ -39,6 +40,7 @@ import { localSnapshots as pduLocal } from '../pdu/poller.js';
 import { edgePduSnapshots } from '../central/pduEdge.js';
 import { listDatacenters } from '../datacenter/store.js';
 import { KIND_KEYS, normSerial } from './inventoryQuery.js';
+import { vmRefOf, vmTagsOf } from '../tags/analyze.js'; // v2.928 B3: VM 태그 · 사용자 지정 속성(스냅샷 vc.tagInv — vCenter 왕복 0)
 import { createYielder } from '../util/timeSlice.js';
 
 export const INDEX_TTL_MS = 30_000;    // 시리얼 색인과 같은 수명(env 로 열지 않는다 — TIM2605-04)
@@ -86,11 +88,36 @@ export function mkRow(kind, f) {
   row._m = `${row.model} ${row.sub}`.trim().toLowerCase();
   // 반증 M-1: 이름 · 보조 이름 · 모델 칸에 이 행의 주소가 들어 있는가 — 주소를 가리는 판본에서는 그 칸으로 찾지 않는다
   //   (SAN 등록 이름이 비면 스냅샷 이름이 관리 IP 로 떨어진다 — sanswitch/types.js). 판정은 inventoryQuery.matchTier.
-  const addrs = [row._addr, ...row._ip].filter(Boolean);
+  // v3.65: hide = 비관리자에게 주소처럼 가릴 값(시리얼 없는 CVP 장비의 MAC 키) — 응답에 싣지 않고, 주소를 가리는 판본에서는 그 값이 든 칸으로 찾지 않는다.
+  const hidden = uniq((f.hide || []).map((x) => str(x).trim().toLowerCase()).filter(Boolean));
+  if (hidden.length) row._hide = hidden;
+  const addrs = [row._addr, ...row._ip, ...hidden].filter(Boolean);
   row._nAddr = addrs.some((a) => row._n.includes(a));
   row._aAddr = addrs.some((a) => row._a.includes(a));
   row._mAddr = addrs.some((a) => row._m.includes(a));
+  row._snAddr = hidden.length > 0 && row._sn.some((x) => hidden.some((h) => { const hn = normSerial(h); return x.includes(hn) || hn.includes(x); }));   // v3.65 반증 6차 X2: 가린 값이 든 시리얼 — 가리는 판본에서는 그 시리얼로 찾지 않는다
+  // v2.928(B3): VM 메모 · 태그 — 응답에는 싣지 않고 찾는 칸으로만 쓴다(메모는 길 수 있다). 태그는 그 도구 권한이 있는 계정만 찾는다(inventoryAccess.tagsSearchable).
+  if (f.notes) row._notes = String(f.notes).slice(0, NOTES_MAX).toLowerCase();
+  if (Array.isArray(f.tags) && f.tags.length) { row.tags = f.tags.slice(0, TAGS_MAX).map((t) => str(t)); row._tags = row.tags.join('\n').toLowerCase(); }
   return row;
+}
+
+const NOTES_MAX = 300;  // 메모는 앞 300자만 찾는다(vCenter annotation 은 2000자까지 — 색인 메모리 · 요청당 비용 상한)
+const TAGS_MAX = 24;    // VM 하나의 태그 · 속성 문자열 상한
+
+/** VM 하나의 태그 · 속성 → 찾는 문자열('범주:태그' · '태그' · '속성=값'). 스냅샷 vm.tags(문자열 배열)도 함께. 못 읽었으면 빈 배열. */
+export function vmTagStrings(vm, inv) {
+  const out = [];
+  for (const t of Array.isArray(vm?.tags) ? vm.tags : []) if (typeof t === 'string' && t) out.push(t);
+  try {
+    const ref = vmRefOf(vm?.vcenterId, vm?.id);
+    if (inv && ref) {
+      const { tags, custom } = vmTagsOf(inv, ref);
+      for (const t of tags || []) out.push(t.category ? `${t.category}:${t.tag}` : t.tag);
+      for (const c of custom || []) if (c && c.value != null && c.value !== '') out.push(`${c.name}=${c.value}`);
+    }
+  } catch { /* 태그를 못 읽으면 태그 없이 */ }
+  return uniq(out.map((x) => String(x).slice(0, 120)));
 }
 
 function vmStatus(ps) {
@@ -129,11 +156,13 @@ async function fromSnapshot(snap, vcName, ctx) {
       ctx.mark(kind, n);
     } catch (e) { ctx.mark(kind, n, e); }
   };
+  const tagInvOf = new Map((snap.vcenters || []).map((vc) => [String(vc?.id), vc?.tagInv || null]));
   await run('vm', snap.vms, (v) => {
     if (v.template) return null;
     const [status, statusText] = vmStatus(v.powerState);
     const ips = Array.isArray(v.ipAddresses) && v.ipAddresses.length ? v.ipAddresses : (v.ipAddress ? [v.ipAddress] : []);
-    return mkRow('vm', { id: v.id, name: v.name, ips, sub: v.guestOS, status, statusText, vcenterId: v.vcenterId, corp: vcName(v.vcenterId), host: v.host });
+    return mkRow('vm', { id: v.id, name: v.name, ips, sub: v.guestOS, status, statusText, vcenterId: v.vcenterId, corp: vcName(v.vcenterId), host: v.host,
+      notes: v.notes, tags: vmTagStrings(v, tagInvOf.get(String(v.vcenterId))) });
   });
   await run('host', snap.hosts, (h) => {
     const [status, statusText] = hostStatus(h);
@@ -295,7 +324,9 @@ async function fromCvp(dcList, ctx) {
     const corpOf = corpResolver(servers, dcList);
     for (const d of rows) {
       if (!own(d)) continue;
+      // v3.65: 시리얼 없는 장비는 키 = 시스템 MAC — 비관리자 판본에서 주소처럼 가린다. MAC 모양 이름도(cvp/keyMask.js — 비관리자는 MAC 모양 글자를 보지 않는다).
       ctx.out.push(mkRow('netswitch', { id: `${d.cvpId}|${d.key}`, name: d.hostname || d.key, addr: d.mgmtIp, serials: [d.serial],
+        hide: [d.key, d.hostname, d.serial].filter((x) => hasMac(x)),   // 반증 6차 X2 — MAC 모양 시리얼도
         model: d.model, sub: d.eosVersion ? `EOS ${d.eosVersion}` : '', corp: corpOf(d.cvpId).corpName || '', agent: d.agent || '' }));
       n++;
       await ctx.tick();
@@ -364,19 +395,42 @@ export async function buildInventoryIndex() {
   const dcNames = new Map(dcList.map((d) => [String(d.id), String(d.name || d.id)]));
   const dcName = (id) => (id ? dcNames.get(String(id)) || '' : '');
 
-  await fromSnapshot(snap, vcName, ctx);
-  await fromServers(snap, dcName, vcName, ctx);
-  await fromList('gpu', ctx, gpuSource(vcName));
-  await fromList('storage', ctx, storageSource(dcName));
-  await fromList('sanswitch', ctx, sanSource(dcName));
-  await fromList('pdu', ctx, pduSource(dcName));
-  await fromCvp(dcList, ctx);
-  await fromIpam(snap, ctx);
+  // v2.928(D1): 출처별 소요(ms)를 함께 적는다 — 운영 규모(VM 5,850 · IP 1만+)에서 어느 출처가 무거운지 실측하려고(관리자 응답 · 느린 생성 로그).
+  const steps = [
+    ['snapshot', () => fromSnapshot(snap, vcName, ctx)],
+    ['server', () => fromServers(snap, dcName, vcName, ctx)],
+    ['gpu', () => fromList('gpu', ctx, gpuSource(vcName))],
+    ['storage', () => fromList('storage', ctx, storageSource(dcName))],
+    ['sanswitch', () => fromList('sanswitch', ctx, sanSource(dcName))],
+    ['pdu', () => fromList('pdu', ctx, pduSource(dcName))],
+    ['netswitch', () => fromCvp(dcList, ctx)],
+    ['ip', () => fromIpam(snap, ctx)],
+  ];
+  const stepMs = {};
+  for (const [name, run] of steps) { const s0 = Date.now(); await run(); stepMs[name] = Date.now() - s0; }
   for (const k of KIND_KEYS) if (!sources[k]) sources[k] = { rows: 0 };
-  return { rows: ctx.out, sources, builtAt: Date.now(), buildMs: Date.now() - t0, yields: y.count(), snapAt: snap.generatedAt || null };
+  const built = { rows: ctx.out, sources, builtAt: Date.now(), buildMs: Date.now() - t0, yields: y.count(), stepMs, snapAt: snap.generatedAt || null };
+  noteSlowBuild(built);
+  return built;
 }
 
-let _cache = null;     // { at, rows, sources, builtAt, buildMs }
+/**
+ * v2.928(D1): 느린 색인 생성은 콘솔에 남긴다(10분에 한 번 — 30초마다 다시 만들어도 로그를 덮지 않게). 기준 SLOW_BUILD_MS.
+ * 벽시계 시간이고 양보(createYielder) 사이 다른 일이 끼어든 시간도 들어간다 — 그래서 양보 횟수를 함께 적는다.
+ */
+export const SLOW_BUILD_MS = 1500;
+const SLOW_LOG_EVERY_MS = 10 * 60_000;
+let _lastSlowLog = 0;
+export function noteSlowBuild(b, now = Date.now(), log = console.warn) {
+  if (!b || !(b.buildMs >= SLOW_BUILD_MS) || now - _lastSlowLog < SLOW_LOG_EVERY_MS) return false;
+  _lastSlowLog = now;
+  const steps = Object.entries(b.stepMs || {}).sort((x, y) => y[1] - x[1]).slice(0, 4).map(([k, v]) => `${k} ${v}ms`).join(' · ');
+  try { log(`[inv-search] 장비 색인 생성 ${b.buildMs}ms · 행 ${b.rows?.length ?? 0} · 양보 ${b.yields ?? 0}회 — 출처: ${steps}`); } catch { /* 로그 실패 무시 */ }
+  return true;
+}
+export function _resetSlowLogForTest() { _lastSlowLog = 0; }
+
+let _cache = null;     // { at, rows, sources, builtAt, buildMs, yields, stepMs }
 let _inflight = null;
 
 /** 캐시된 색인. force 는 REFRESH_MIN_MS 로 스로틀(누구나 매 요청 재생성을 강제하지 못하게). */

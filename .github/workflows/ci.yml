@@ -70,6 +70,11 @@ jobs:
       - name: 웹 린트 (eslint — 훅 규칙 게이트)
         run: npm --prefix web run lint
 
+      # v3.52(디버깅 6회차 보안 축 제안 · 사용자 결정): 서버에는 린트가 없어 import 누락(secretScan safeLoadText — 손상 파일 하나로 평문 점검 500)이
+      #   21회차부터 숨어 있었다. 정의되지 않은 이름(no-undef)만 막는다 — 웹의 eslint 를 쓰므로 web 의존성 설치 뒤에 돈다.
+      - name: 서버 린트 (eslint — 정의되지 않은 이름 게이트)
+        run: npm --prefix server run lint
+
       - name: 웹 테스트 (vitest)
         run: npm --prefix web run test
 
@@ -105,6 +110,11 @@ jobs:
       - name: 문서 최신 여부 — docs/API.md
         continue-on-error: true
         run: node scripts/api-doc.mjs --check
+      # 공통 기능 목록(공용 모듈의 내보내는 이름·사용처·테스트 수)도 생성물이다 — 소스 파일 하나만 늘어도 숫자가 바뀐다.
+      # v3.10.1: 낡음은 **경고만** 한다(PR 마다 다시 만들게 하면 병렬 세션의 PR 이 서로 충돌한다). 배포본은 release.yml 이 패키징 직전에 다시 만든다.
+      - name: 문서 최신 여부 — docs/COMMON.md
+        continue-on-error: true
+        run: node scripts/common-doc.mjs --check
       # v2.613(TESTDOC2613-11): ARCHITECTURE.md 의 모듈 지도 절과 INDEX.md 의 전체 문서 목록 절도 생성물이다 —
       # 새 디렉터리·새 문서가 생기면 갱신해야 한다(손 목록은 v2.583 이후 디렉터리 42개를 놓쳤다).
       - name: 문서 최신 여부 — docs/ARCHITECTURE.md·INDEX.md(생성 절)
@@ -130,6 +140,69 @@ jobs:
           # v2.593(감사 DEPS-05): 루트(개발 도구 concurrently 등)는 예전엔 아예 보지 않았다 — v2.590 에 shell-quote critical 2 를
           # 아무도 모른 채 핀하고 있었다. 루트는 전부 개발 의존성이라 --omit=dev 없이 본다.
           echo '=== root (개발 도구) ==='; npm audit --audit-level=critical
+
+  # v3.64.2: 표 가로 넘침은 단위 시험(jsdom/SSR)이 재지 못한다 — v3.63.1 실제 OS 카드 표 작업에서 결함을 잡은 것은 모두 브라우저 측정이었다.
+  #   scripts/ui-fit/realOsTables.cjs 를 스크롤 막대가 보이는 Chromium 으로 돌린다(1280 이상 표 넘침 · 페이지 넘침 · 데모 · 현실 모양 값의 낱말 갈림 · 설명 줄 갈림 ·
+  #   표 수 · 응답 바꿔 끼우기 · 그려진 글꼴(Inter · WenQuanYi Zen Hei)이 어긋나면 실패 — 실패 화면과 서버 로그는 산출물로 올린다).
+  #   글꼴은 클라우드 세션과 같은 짝(Inter · WQY 정흑)을 깔아 측정값이 로컬과 맞게 한다 — 글꼴이 다르면 폭이 달라진다(반증 4 · 5회차 실측).
+  ui-fit:
+    timeout-minutes: 30
+    name: 실제 OS 카드 표 폭(Chromium · 스크롤 막대 보임)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.2'
+
+      - name: 의존성 설치 · 웹 빌드
+        run: |
+          npm --prefix server ci --no-audit --no-fund
+          npm --prefix web ci --no-audit --no-fund
+          npm --prefix web run build
+
+      - name: Playwright · Chromium · 글꼴 설치
+        run: |
+          # 반증 8회차 (C): 저장소 목록 받기가 한 번 실패하면 작업 전체가 실패했다 — 세 번까지 다시
+          for i in 1 2 3; do sudo apt-get update && sudo apt-get install -y fonts-inter fonts-wqy-zenhei && break; [ "$i" = 3 ] && exit 1; sleep 15; done
+          fc-match 'sans-serif:lang=ko'; fc-match Inter
+          npm install --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/pw" playwright@1.63.0
+          "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install --with-deps chromium
+
+      - name: 목 서버 기동
+        run: |
+          mkdir -p server/tmp
+          cd server
+          CONFIG_DIR=tmp DATA_SOURCE=mock AUTH_ENABLED=false PORT=4797 nohup node src/index.js > "$RUNNER_TEMP/mock.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/mock.pid"
+          for i in $(seq 1 60); do curl -sf http://127.0.0.1:4797/api/health >/dev/null && exit 0; sleep 2; done
+          tail -50 "$RUNNER_TEMP/mock.log"; exit 1
+
+      - name: 표 폭 측정
+        env:
+          UI_FIT_PLAYWRIGHT: ${{ runner.temp }}/pw/node_modules/playwright/package.json
+          # 측정 기준 글꼴로 실제 그려졌는지 확인한다(러너에 다른 한글 글꼴이 있어 폭이 달라지면 여기서 멈춘다 — 반증 8회차 (C))
+          UI_FIT_EXPECT_FONTS: Inter,WenQuanYi Zen Hei
+        run: |
+          mkdir -p "$RUNNER_TEMP/ui-fit-shots"
+          node scripts/ui-fit/realOsTables.cjs 4797 1280,1366,1369,1440,1548,1920,400 "$RUNNER_TEMP/ui-fit-shots"
+
+      - name: 실패 화면 · 서버 로그 올리기
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-fit-failure
+          path: |
+            ${{ runner.temp }}/ui-fit-shots
+            ${{ runner.temp }}/mock.log
+          retention-days: 7
+
+      - name: 목 서버 종료
+        if: always()
+        run: kill "$(cat "$RUNNER_TEMP/mock.pid")" 2>/dev/null || true
 
   pyportal:
     timeout-minutes: 20

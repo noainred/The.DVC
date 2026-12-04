@@ -9,9 +9,11 @@ import express from 'express';
 import os from 'node:os';
 import { config, currentVersion } from '../config.js';
 import { buildExport } from '../collector/agent.js';
-import { registryLoadError as idracRegistryLoadError } from '../idrac/registry.js'; // v2.743(감사 EDGE-01)
+import { registryLoadError as idracRegistryLoadError, loadRegistry as loadIdracRegistry } from '../idrac/registry.js'; // v2.743(감사 EDGE-01) · v3.50 하드웨어 이벤트 로그(등록부에서 서버 찾기)
+import { reqTimeoutMs } from '../util/envTimeout.js';   // v3.52 원격 전원 엣지 상한(BM_POWER_EDGE_MAX — 범위 닫힌 수 해석)
 import { summarizeRegistryError } from '../util/registryCore.js'; // v2.744(리드 후속 RY): 503 사유는 요약(원문 없음)
 import { upgradeManager } from '../upgrade/manager.js';
+import { holdPushIfBusy, clearPushHold } from '../upgrade/pushHold.js';   // 51회차 #3
 import { tokenMatches } from '../util/secureCompare.js';
 import { upgradeFromBundleBytes, restartProcess, bundleShaIssue } from '../upgrade/upgrade.js';
 import { decodeManifestHeader, MANIFEST_HEADER } from '../upgrade/signature.js'; // v2.730(검토 S-10): push 의 서명 manifest
@@ -24,6 +26,7 @@ import { checkpointConfigDbs } from '../upgrade/dbCheckpoint.js';
 import { wrapAsyncRouter } from '../util/asyncRoute.js';
 import { getCollectorDenyStats, _resetCollectorDenyStats, logCollectorDeny } from '../collector/denyLog.js'; // v2.579
 import { edgeIsiduNudge, edgeIsiduTest } from '../isidu/edgeOps.js'; // v2.736 — 정적 import(엣지 로그 표가 부팅 모듈만 읽는다)
+import { wakeFocusMon } from '../agent/focusMonWorker.js'; // v2.976 집중 모니터링 — 중앙이 수집 시작 때 한 번 깨운다
 
 export const collectorRouter = Router();
 // v2.574 BUG-03: express 4 는 async 핸들러의 throw 를 잡지 않아 그 요청이 **응답 없이
@@ -170,6 +173,335 @@ collectorRouter.get('/bm-usage', async (req, res) => {
     // 무음 실패 금지 — 중앙이 '왜 못 읽었는지' 를 화면에 적을 수 있어야 한다.
     res.status(500).json({ ok: false, reason: String(err?.message || err).slice(0, 300) });
   }
+});
+
+/**
+ * v2.922(3a) — 중앙의 엣지 대행 추이·장치 목록(`central/bmUsageEdgePull.js pullBmTrend`). 같은 url·같은 토큰(새 네트워크 허용 없음).
+ *   이 엣지가 수집한 서버만 답한다(대상 목록 밖 키는 404 — 중앙이 범위를 먼저 잘랐어도 엣지가 다시 본다). 계산은 trendQuery 하나.
+ */
+async function bmTrendCollector(req, res, mode) {
+  if (!config.collector.token) { logCollectorDeny(req, `bm-usage-${mode}`); return res.status(404).json({ ok: false, reason: 'collector 비활성화(COLLECTOR_TOKEN 미설정)' }); }
+  if (!checkToken(req)) { logCollectorDeny(req, `bm-usage-${mode}`); return res.status(403).json({ ok: false, reason: '토큰 불일치' }); }
+  try {
+    const key = String(req.query.key || '').trim().slice(0, 256);
+    const { currentTargets } = await import('../bmusage/poller.js');
+    const tg = await currentTargets();
+    if (!key || !(tg.targets || []).some((x) => x.key === key)) return res.status(404).json({ ok: false, reason: '이 엣지의 대상 서버가 아닙니다.' });
+    const q = await import('../bmusage/trendQuery.js');
+    const { loadBmUsageSettings } = await import('../bmusage/settings.js');
+    const agent = config.agent?.name || '';
+    const s = loadBmUsageSettings();
+    const r = mode === 'devices' ? await q.devicesFor({ agent, key, settings: s }) : mode === 'nics' ? await q.nicLatestFor({ agent, key, intervalMs: s.intervalMs })
+      : await q.trendFor({ agent, key, q: req.query || {}, settings: s });
+    if (r && r.__status) { const { __status, ...rest } = r; return res.status(__status).json(rest); }
+    res.json(r);
+  } catch (err) {
+    res.status(500).json({ ok: false, reason: String(err?.message || err).slice(0, 300) });
+  }
+}
+collectorRouter.get('/bm-usage/trend', (req, res) => bmTrendCollector(req, res, 'trend'));
+collectorRouter.get('/bm-usage/devices', (req, res) => bmTrendCollector(req, res, 'devices'));
+collectorRouter.get('/bm-usage/nics', (req, res) => bmTrendCollector(req, res, 'nics'));   // v2.922: CVP 대조 ⑤ 의 서버 쪽(NIC 최신 5분)
+
+/**
+ * v2.923(4단계) — 진단 스냅샷 엣지 대행(central/bmUsageEdgePull.js runEdgeSnapshot · pullEdgeSnapshots). 같은 url · 같은 토큰(새 포트 · 새 인증 없음).
+ *  · 이 엣지가 수집하는 서버만(대상 목록 밖 키는 not-found — 중앙이 범위를 먼저 잘랐어도 엣지가 다시 본다).
+ *  · 실행은 bmusage/snapshot/run.js 하나(상수 명령 · 읽기 전용 · 서버당 동시 1건 · 법인당 24시간 상한(이 엣지 설정) · 7일 보관 · 인증 가드).
+ *  · 업무 결과(busy · daily-cap · not-found …)는 200 + code 로 답한다 — 중앙이 code 를 HTTP 상태로 옮긴다. 본문 상한 4kb(사유 300자).
+ *  · 감사: 이 엣지의 감사 로그에 ‘중앙 대행 진단 스냅샷’ + 중앙이 보낸 실행자 · 사유(중앙도 자기 감사 로그에 남긴다).
+ */
+async function bmSnapTarget(key) {
+  const { currentTargets } = await import('../bmusage/poller.js');
+  const tg = await currentTargets();
+  const k = String(key || '').trim().slice(0, 256);
+  return k ? ((tg.targets || []).find((x) => x.key === k) || null) : null;
+}
+collectorRouter.post('/bm-usage/snapshot', tokenFirst('bm-usage-snapshot'), express.json({ limit: '4kb' }), async (req, res) => {
+  try {
+    const b = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+    const S = await import('../bmusage/snapshot/run.js');
+    const reason = S.cleanReason(b.reason);
+    if (!reason) return res.json({ ok: false, code: 'bad-reason', reason: '사유가 필요합니다.' });
+    const target = await bmSnapTarget(b.key);
+    if (!target) return res.json({ ok: false, code: 'not-found', reason: '이 엣지의 대상 서버가 아닙니다.' });
+    const by = `central-portal:${String(b.by || '').replace(/[^\w.@-]/g, '').slice(0, 48)}`;
+    const { loadBmUsageSettings } = await import('../bmusage/settings.js');
+    const r = await S.runSnapshotLocal({ target, reason, by, settings: loadBmUsageSettings() });
+    if (!['bad-reason', 'not-found'].includes(r.code)) {
+      logAudit({ user: 'central-portal', action: '중앙 대행 진단 스냅샷', target: target.key, detail: JSON.stringify({ by, code: r.code, id: r.id || null, reason: reason.slice(0, 120) }).slice(0, 300), ip: req.ip || '' });
+    }
+    res.json(r);
+  } catch (err) {
+    res.status(500).json({ ok: false, code: 'ssh-error', reason: String(err?.message || err).slice(0, 300) });
+  }
+});
+collectorRouter.get('/bm-usage/snapshots', tokenFirst('bm-usage-snapshots'), async (req, res) => {
+  try {
+    const target = await bmSnapTarget(req.query.key);
+    if (!target) return res.json({ ok: false, code: 'not-found', reason: '이 엣지의 대상 서버가 아닙니다.' });
+    const S = await import('../bmusage/snapshot/run.js');
+    const r = await S.listSnapshotsLocal({ key: target.key });
+    res.json({ ...r, code: r.code || 'ok' });
+  } catch (err) { res.status(500).json({ ok: false, code: 'ssh-error', reason: String(err?.message || err).slice(0, 300) }); }
+});
+collectorRouter.get('/bm-usage/snapshot', tokenFirst('bm-usage-snapshot-get'), async (req, res) => {
+  try {
+    const target = await bmSnapTarget(req.query.key);
+    if (!target) return res.json({ ok: false, code: 'not-found', reason: '이 엣지의 대상 서버가 아닙니다.' });
+    const S = await import('../bmusage/snapshot/run.js');
+    const r = await S.getSnapshotLocal({ key: target.key, id: String(req.query.id || '') });
+    res.json({ ...r, code: r.code || 'ok' });
+  } catch (err) { res.status(500).json({ ok: false, code: 'ssh-error', reason: String(err?.message || err).slice(0, 300) }); }
+});
+
+/**
+ * v2.929(리눅스 성능 5단계) — 집중 모니터링 · 변경 이벤트 · 베이스라인 띠 · 구간 비교 엣지 대행(central/bmPerfOpsPull.js). 같은 url · 같은 토큰(새 포트 · 새 인증 없음).
+ *  · 이 엣지가 수집하는 서버만(대상 목록 밖 키는 not-found — 중앙이 범위를 먼저 잘랐어도 엣지가 다시 본다).
+ *  · 시작 · 중지는 bmusage/focus/run.js 하나(사유 · 법인당 동시 상한(이 엣지 설정) · 대기열 · 인증 가드 · 30일 보관) — 업무 결과는 200 + code. 본문 상한 4kb.
+ *  · 감사: 이 엣지 감사 로그에 ‘중앙 대행 집중 모니터링’ + 중앙이 보낸 실행자 · 사유(중앙도 자기 감사 로그에 남긴다).
+ *  · 조회는 보관하지 않는 계산 응답이다(중앙은 복제 적재하지 않는다).
+ */
+/**
+ * v2.976 집중 모니터링 깨우기 — 중앙이 수집을 시작 · 시험 · 다시 연결할 때 한 번 부른다. 본문은 읽지 않는다(빈 객체 · 4kb).
+ * 엣지는 곧바로 중앙에 동기화해 지금 수집할 목록을 받는다(목록은 중앙 동기화 응답이 진실 — 이 요청은 신호일 뿐).
+ */
+collectorRouter.post('/focus-mon/wake', tokenFirst('focus-mon-wake'), express.json({ limit: '4kb' }), (req, res) => {
+  res.json({ ok: wakeFocusMon() === true });
+});
+
+collectorRouter.post('/bm-usage/focus', tokenFirst('bm-usage-focus'), express.json({ limit: '4kb' }), async (req, res) => {
+  try {
+    const b = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+    const S = await import('../bmusage/snapshot/run.js');
+    const reason = S.cleanReason(b.reason);
+    if (!reason) return res.json({ ok: false, code: 'bad-reason', reason: '사유가 필요합니다.' });
+    const target = await bmSnapTarget(b.key);
+    if (!target) return res.json({ ok: false, code: 'not-found', reason: '이 엣지의 대상 서버가 아닙니다.' });
+    const by = `central-portal:${String(b.by || '').replace(/[^\w.@-]/g, '').slice(0, 48)}`;
+    const F = await import('../bmusage/focus/run.js');
+    const r = await F.startFocusLocal({ target, reason, by, trigger: 'manual' });
+    if (!['bad-reason', 'not-found'].includes(r.code)) {
+      logAudit({ user: 'central-portal', action: '중앙 대행 집중 모니터링', target: target.key, detail: JSON.stringify({ by, code: r.code, id: r.id || null, reason: reason.slice(0, 120) }).slice(0, 300), ip: req.ip || '' });
+    }
+    res.json(r);
+  } catch (err) { res.status(500).json({ ok: false, code: 'store-unavailable', reason: String(err?.message || err).slice(0, 300) }); }
+});
+collectorRouter.post('/bm-usage/focus/stop', tokenFirst('bm-usage-focus-stop'), express.json({ limit: '4kb' }), async (req, res) => {
+  try {
+    const b = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+    const target = await bmSnapTarget(b.key);
+    if (!target) return res.json({ ok: false, code: 'not-found', reason: '이 엣지의 대상 서버가 아닙니다.' });
+    const F = await import('../bmusage/focus/run.js');
+    const r = await F.stopFocusLocal({ key: target.key, id: String(b.id || '').slice(0, 40) });
+    if (r.ok) logAudit({ user: 'central-portal', action: '중앙 대행 집중 모니터링 중지', target: target.key, detail: JSON.stringify({ by: String(b.by || '').replace(/[^\w.@-]/g, '').slice(0, 48), id: r.id }).slice(0, 300), ip: req.ip || '' });
+    res.json(r);
+  } catch (err) { res.status(500).json({ ok: false, code: 'store-unavailable', reason: String(err?.message || err).slice(0, 300) }); }
+});
+collectorRouter.get('/bm-usage/focus', tokenFirst('bm-usage-focus-get'), async (req, res) => {
+  try {
+    const target = await bmSnapTarget(req.query.key);
+    if (!target) return res.json({ ok: false, code: 'not-found', reason: '이 엣지의 대상 서버가 아닙니다.' });
+    const F = await import('../bmusage/focus/run.js');
+    const { loadPerfRules } = await import('../bmusage/perfRules.js');
+    const id = String(req.query.id || '').slice(0, 40);
+    res.json(id ? await F.getFocusLocal({ key: target.key, id }) : await F.listFocusLocal({ key: target.key, keepDays: loadPerfRules().focus?.keepDays ?? 30 }));
+  } catch (err) { res.status(500).json({ ok: false, code: 'store-unavailable', reason: String(err?.message || err).slice(0, 300) }); }
+});
+async function bmPerfOpsCollector(req, res, mode) {
+  try {
+    const target = await bmSnapTarget(req.query.key);
+    if (!target) return res.status(404).json({ ok: false, reason: '이 엣지의 대상 서버가 아닙니다.' });
+    const V = await import('../bmusage/perfOpsView.js');
+    const r = await V.localPerfOps(mode, { key: target.key, q: req.query || {} });
+    if (r && r.__status) { const { __status, ...rest } = r; return res.status(__status).json(rest); }
+    res.json(r);
+  } catch (err) { res.status(500).json({ ok: false, reason: String(err?.message || err).slice(0, 300) }); }
+}
+collectorRouter.get('/bm-usage/changes', tokenFirst('bm-usage-changes'), (req, res) => bmPerfOpsCollector(req, res, 'changes'));
+collectorRouter.get('/bm-usage/baseline', tokenFirst('bm-usage-baseline'), (req, res) => bmPerfOpsCollector(req, res, 'baseline'));
+collectorRouter.get('/bm-usage/compare', tokenFirst('bm-usage-compare'), (req, res) => bmPerfOpsCollector(req, res, 'compare'));
+// 6단계 서버 비교 — 엣지 위임 서버 1대의 지표 여러 개 계열 통계(요청 1개 · 보관 없음 · central/bmComparePull.js). 대상 목록 밖 키는 404.
+collectorRouter.get('/bm-usage/compare-series', tokenFirst('bm-usage-compare-series'), (req, res) => bmPerfOpsCollector(req, res, 'compare-series'));
+// v3.50 물리서버 ‘하드웨어 이벤트 로그’(SEL) — 이 엣지에 등록된 iDRAC 서버 한 대의 SEL 을 읽어 돌려준다(central/bmHwLogPull.js).
+//   읽기만(GET) · 장비 상태를 바꾸지 않는다 · 서버는 등록부 id(id) 또는 중앙이 아는 열쇠(k — 엣지가 함대 push 에 실은 fleetId = 태그 · 등록 id 소문자)로 찾는다.
+//   같은 서버는 60초에 한 번만 장비에 묻는다(진행 중이면 함께 기다린다 — 드로어를 빠르게 여닫아도 iDRAC 를 두드리지 않게). 계정 · 주소는 싣지 않는다.
+/**
+ * 엣지 등록부에서 중앙이 말한 서버를 찾는다(bm-hwlog · bm-power 공용 — 디버깅 1회차 엣지 #1 · #2).
+ *  · 꺼진 등록 · 주소 없는 등록은 후보에서 뺀다 · 등록부를 못 읽었으면 503(‘없다’ 고 단정하지 않는다).
+ *  · 열쇠 k 의 순위: 등록 id → **인벤토리 태그**(엣지 fleetId 가 이것을 먼저 쓴다) → 등록부 태그. 한 순위에 켜진 후보가 둘 이상이면 409(어느 장비인지 몰라 보내지 않는다).
+ */
+function findEdgeIdrac(id, k, getInventory) {
+  if (idracRegistryLoadError()) return { status: 503, body: { ok: false, error: 'registryUnreadable', code: 'registry-unreadable', reason: '이 엣지의 iDRAC 등록부를 읽지 못했습니다 — 등록부에 없다고 단정하지 않습니다.' } };
+  const lc = (v) => String(v ?? '').trim().toLowerCase();
+  const reg = loadIdracRegistry().filter((e) => e && e.enabled !== false && e.host);
+  const notFound = { status: 404, body: { ok: false, code: 'not-found', reason: '이 엣지에 등록된(켜진) iDRAC 서버가 아닙니다.' } };
+  if (id) { const e = reg.find((x) => String(x.id) === id); return e ? { entry: e } : notFound; }
+  const invTag = (e) => { try { return lc(getInventory(String(e.id))?.system?.serviceTag); } catch { return ''; } };
+  // 장비가 지금 말하는 태그(인벤토리)가 먼저 · 그다음 등록 id · 등록부 태그(디버깅 2회차 엣지 #3).
+  //   등록부 태그가 k 인데 장비는 다른 태그를 말하면 그 등록은 낡은 것(주소가 다른 장비로 재배정)이다 — id · 등록부 태그 단계에서 뺀다.
+  //   id 만 k 와 같은 등록은 빼지 않는다(id 가 태그가 아닐 수 있다 — 인벤토리 태그가 달라도 정상).
+  const stale = (e) => { const it = invTag(e); return !!it && it !== k && lc(e.serviceTag) === k; };
+  const live = reg.filter((e) => !stale(e));
+  for (const [pick, pool] of [[(e) => invTag(e) === k, reg], [(e) => lc(e.id) === k, live], [(e) => lc(e.serviceTag) === k, live]]) {
+    const hits = pool.filter(pick);
+    if (hits.length === 1) return { entry: hits[0] };
+    if (hits.length > 1) return { status: 409, body: { ok: false, code: 'ambiguous', reason: '이 열쇠에 맞는 켜진 등록이 둘 이상입니다(같은 서비스 태그) — 어느 장비인지 몰라 처리하지 않았습니다.' } };
+  }
+  return notFound;
+}
+const _hwlogMemo = new Map();
+collectorRouter.get('/bm-hwlog', tokenFirst('bm-hwlog'), async (req, res) => {
+  try {
+    const id = typeof req.query.id === 'string' ? req.query.id.trim().slice(0, 128) : '';
+    const k = typeof req.query.k === 'string' ? req.query.k.trim().slice(0, 128).toLowerCase() : '';
+    if (!id && !k) return res.status(400).json({ ok: false, reason: 'id 또는 k 가 필요합니다.' });
+    const L = await import('../idrac/hwLog.js');
+    const { isMockMode } = await import('../mock/demo/flags.js');
+    if (isMockMode()) return res.json(L.demoHwLog(id || k));
+    const { getInventory } = await import('../idrac/invCache.js');
+    const fx = findEdgeIdrac(id, k, getInventory);
+    if (!fx.entry) return res.status(fx.status).json(fx.body);
+    const entry = fx.entry;
+    const key = String(entry.id);
+    const hit = _hwlogMemo.get(key);
+    if (hit && (hit.pending || Date.now() - hit.at < 60_000)) return res.json(await hit.p);
+    if (L.hwLogBusy()) return res.status(429).json({ ok: false, code: 'busy', reason: '이 엣지에서 다른 이벤트 로그 읽기가 상한만큼 진행 중입니다 — 잠시 뒤 다시.' });   // 엣지 노드 동시 상한(성능 Q10)
+    const ent = { at: Date.now(), pending: true, p: null };
+    // 기한(60초)이 지나면 결과를 놓는다 — 개수(256)로만 밀어내면 묵은 결과를 붙잡고 있었다(v3.52 디버깅 1회차 성능 P9)
+    // 진행 중에 밀려난 항목 · 동시 상한 busy 는 해제 타이머 · 기억을 남기지 않는다(디버깅 3회차 성능 R3 · R4)
+    ent.p = L.readHwLogLimited(entry).then((r) => { ent.busy = r?.kind === 'busy'; return r; }).finally(() => {
+      ent.pending = false; ent.at = Date.now();
+      if (_hwlogMemo.get(key) !== ent) return;
+      if (ent.busy) { _hwlogMemo.delete(key); return; }
+      ent.timer = setTimeout(() => { if (_hwlogMemo.get(key) === ent) _hwlogMemo.delete(key); }, 60_000); ent.timer.unref?.();
+    });
+    // 밀려난 항목의 해제 타이머도 지운다(타이머가 결과를 60초 쥐고 있었다 — 디버깅 2회차 성능 Q6)
+    const drop = (k2) => { const old = _hwlogMemo.get(k2); if (old?.timer) clearTimeout(old.timer); _hwlogMemo.delete(k2); };
+    drop(key); _hwlogMemo.set(key, ent);
+    while (_hwlogMemo.size > 256) drop(_hwlogMemo.keys().next().value);
+    res.json(await ent.p);
+  } catch (err) { res.status(500).json({ ok: false, reason: String(err?.message || err).slice(0, 300) }); }
+});
+// v3.52 물리서버 원격 전원 조작 · 위치 LED(⑦ ⑥) — 중앙이 판단(권한 · OTP · 켜기 스위치 · 감사)해 보낸 한 건을 이 엣지가 자기 등록부의 iDRAC 에 보낸다(central/bmPowerPull.js).
+//   **상태를 바꾸는 요청** — 토큰이 먼저 · 다시 보내지 않는다 · 같은 서버 60초 간격(idrac/power.js).
+//   **엣지가 스스로 켜야 보낸다**(반증 A1): 토큰만으로는 장비를 끌 수 없게 — env BM_POWER_EDGE_ENABLE=true 가 없으면 403(code disabled) ·
+//   강제 재시작 · 강제 끄기는 BM_POWER_EDGE_FORCE=true 도 있어야(403 code force-off) · 이 엣지 전체로 10분에 BM_POWER_EDGE_MAX(기본 30)건까지(429 code rate).
+//   법인 엣지 운영자가 그 법인 장비에 대한 최종 결정을 갖는다(백업 · 수집과 같은 ‘법인 로컬’ 원칙). 옛 env BM_POWER_EDGE_DISABLE=true 도 막는다.
+//   엣지에도 감사 로그를 남긴다(받기 전 · 결과 — 중앙이 알려 준 사용자 이름 · 사유). 서버 찾기는 /bm-hwlog 와 같은 규칙(id 또는 열쇠 k · 꺼진 등록은 404).
+const EDGE_POWER_WINDOW_MS = 10 * 60_000;
+const _edgePowerHits = [];
+collectorRouter.post('/bm-power', tokenFirst('bm-power'), express.json({ limit: '4kb' }), async (req, res) => {
+  try {
+    if (process.env.BM_POWER_EDGE_ENABLE !== 'true' || process.env.BM_POWER_EDGE_DISABLE === 'true') return res.status(403).json({ ok: false, code: 'disabled', reason: '이 엣지는 원격 전원 · LED 요청을 켜지 않았습니다(엣지 env BM_POWER_EDGE_ENABLE=true 가 필요합니다).' });
+    const b = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+    const str = (v, n) => (typeof v === 'string' ? v.trim().slice(0, n) : '');
+    const id = str(b.id, 128); const k = str(b.k, 128).toLowerCase();
+    const kind = b.kind === 'led' ? 'led' : b.kind === 'power' ? 'power' : '';
+    const action = str(b.action, 32);
+    if ((!id && !k) || !kind || !action) return res.status(400).json({ ok: false, reason: 'id 또는 k · kind · action 이 필요합니다.' });
+    const P = await import('../idrac/power.js');
+    if (kind === 'power' && P.POWER_ACTIONS[action]?.force === true && process.env.BM_POWER_EDGE_FORCE !== 'true') return res.status(403).json({ ok: false, code: 'force-off', status: 'force-off', reason: '이 엣지는 강제 재시작 · 강제 끄기를 허용하지 않았습니다(엣지 env BM_POWER_EDGE_FORCE=true).' });
+    // 이 엣지 전체 상한(10분 창) — 토큰이 새도 한꺼번에 많은 장비를 끄지 못하게
+    const nowMs = Date.now(); while (_edgePowerHits.length && nowMs - _edgePowerHits[0] > EDGE_POWER_WINDOW_MS) _edgePowerHits.shift();
+    // 0 · 음수는 ‘막음’(기본값 30 으로 느슨해지지 않게 — 디버깅 1회차 엣지 #3)
+    const rawMax = String(process.env.BM_POWER_EDGE_MAX ?? '').trim();
+    const max = /^-|^0+(\.0*)?$/.test(rawMax) ? 0 : reqTimeoutMs(rawMax, 30, { min: 1, max: 500 });
+    if (_edgePowerHits.length >= max) return res.status(429).json({ ok: false, code: 'rate', status: 'rate', reason: `이 엣지는 10분에 ${max}건까지만 보냅니다 — 잠시 뒤 다시.` });
+    // 자리를 **검사할 때 먼저** 잡고, 장비에 닿지 않고 끝나면 돌려준다 — 장비 응답 뒤에 세면 동시 요청이 모두 검사를 통과했다(디버깅 2회차 보안 #2 · 엣지 #2 — 1회차 수정의 회귀).
+    //   장비를 조회한 뒤 보내지 않은 것(태그 다름 · 허용 안 함)은 돌려주지 않는다 — 조회 · 감사를 상한 없이 되풀이하지 못하게.
+    const slot = nowMs; _edgePowerHits.push(slot);
+    const release = () => { const i = _edgePowerHits.lastIndexOf(slot); if (i >= 0) _edgePowerHits.splice(i, 1); };
+    const { isMockMode } = await import('../mock/demo/flags.js');
+    if (isMockMode()) { release(); return res.json({ ok: true, status: 'accepted', http: 204, message: '데모 — 장비에 보내지 않았습니다.' }); }
+    const { getInventory } = await import('../idrac/invCache.js');
+    const fx = findEdgeIdrac(id, k, getInventory);
+    if (!fx.entry) { release(); return res.status(fx.status).json(fx.body); }
+    const entry = fx.entry;
+    // 모르는 동작 · 같은 서버 간격(진행 중)은 감사 줄을 남기기 전에 거르고 자리를 돌려준다 — 돌려준 자리로 감사 로그를 상한 없이 채우지 못하게(디버깅 3회차 보안 #2)
+    //   응답 꼴은 장비 동작 결과(runDeviceAction)와 같다 — 중앙이 지금처럼 status 로 가른다(계약 유지)
+    if (kind === 'power' ? !Object.hasOwn(P.POWER_ACTIONS, action) : !P.LED_WANTS.includes(action)) { release(); return res.json({ ok: false, status: 'bad-args', message: '모르는 동작입니다.', sent: false }); }
+    const gap = P.powerGapIssue(`${kind}|${String(entry.id ?? entry.host ?? '')}`);
+    if (gap) { release(); return res.json({ ok: false, status: 'busy', message: gap, sent: false }); }
+    const who = `중앙:${str(b.by, 80) || '?'}`; const tgt = String(entry.name || entry.id).slice(0, 120);
+    logAudit({ user: who, action: kind === 'power' ? '물리서버 원격 전원 조작 요청(중앙)' : '물리서버 위치 LED 요청(중앙)', target: tgt, detail: `${action}${str(b.reason, 200) ? ` · 사유 ${str(b.reason, 200)}` : ''}`.slice(0, 300), ip: req.ip });   // 보내기 전에도 남긴다(반증 A12)
+    const invTag = (() => { try { return String(getInventory(String(entry.id))?.system?.serviceTag || ''); } catch { return ''; } })();
+    const r = await P.runDeviceAction(entry, { kind, action, expectTag: entry.serviceTag || invTag });
+    if (kind === 'led' && r?.ok) { try { (await import('../idrac/invCache.js')).markInventoryStale(String(entry.id)); } catch { /* */ } }   // LED 상태 다시 읽기(판정 #9)
+    // 감사 줄을 남긴 뒤에는 돌려주지 않는다(인증 정지 · 사이에 끼어든 진행 중도 센다 — 3회차 보안 #2). 앞의 거르기가 흔한 경우를 감사 없이 돌려준다
+    logAudit({ user: who, action: kind === 'power' ? '물리서버 원격 전원 조작(중앙 요청)' : '물리서버 위치 LED(중앙 요청)', target: tgt,
+      detail: `${action} · ${r.status}${r.reset ? ` · ${r.reset}` : ''}${str(b.reason, 200) ? ` · 사유 ${str(b.reason, 200)}` : ''}`.slice(0, 300), ip: req.ip });
+    res.json(r);
+  } catch (err) { res.status(500).json({ ok: false, status: 'error', reason: String(err?.message || err).slice(0, 300) }); }
+});
+// v3.48 물리서버 ‘같은 묶음 대비’ — 이 엣지가 수집하는 서버 **여러 대**의 구간 평균(CPU · 메모리) · 지금 값(전력 · 흡기 온도)을 요청 1개로(central/bmPeerPull.js).
+//   읽기 요청이다(엣지 상태를 바꾸지 않는다) — 키 목록이 길어 POST 본문으로 받는다(키 80개 × 256자 — 한글 키도 들어가게 80KB 상한 · 반증 A13). 대상 목록 밖 키는 건너뛰고 수를 밝힌다(존재를 가르지 않는다). 보관 없음.
+collectorRouter.post('/bm-usage/peer-avg', tokenFirst('bm-usage-peer-avg'), express.json({ limit: '80kb' }), async (req, res) => {
+  try {
+    const b = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+    if (!Array.isArray(b.keys)) return res.status(400).json({ ok: false, reason: 'keys 는 목록이어야 합니다.' });
+    const P = await import('../bmusage/peerAvg.js');
+    const r = await P.peerAvgFor({ keys: b.keys, from: b.from, to: b.to });
+    if (r && r.__status) { const { __status, ...rest } = r; return res.status(__status).json(rest); }
+    res.json(r);
+  } catch (err) { res.status(500).json({ ok: false, reason: String(err?.message || err).slice(0, 300) }); }
+});
+/**
+ * 7a단계 — 로그 분석 엣지 대행(central/bmLogsPull.js pullEdgeLogs). 같은 url · 같은 토큰(새 포트 · 새 인증 없음) · 이 엣지가 수집하는 서버만(대상 밖 키는 404).
+ *   집계 · 가린 표본 · 보안 상위만 돌려준다(원문 전체는 보관하지 않으므로 내줄 것이 없다). 보안 상위의 IP · 계정 가림은 중앙 라우트가 사람(관리자 판본 판정)에 맞춰 한다.
+ */
+collectorRouter.get('/bm-usage/logs', tokenFirst('bm-usage-logs'), async (req, res) => {
+  try {
+    const target = await bmSnapTarget(req.query.key);
+    if (!target) return res.status(404).json({ ok: false, reason: '이 엣지의 대상 서버가 아닙니다.' });
+    const V = await import('../bmusage/logs/view.js');
+    const r = await V.logViewFor({ key: target.key, range: String(req.query.range || '24h').slice(0, 8) });
+    if (!r?.ok) return res.status(503).json(r || { ok: false, reason: '응답이 없습니다.' });
+    res.json(r);
+  } catch (err) { res.status(500).json({ ok: false, reason: String(err?.message || err).slice(0, 300) }); }
+});
+
+/**
+ * 8a단계 — 용량 소진 예측 서버 상세 엣지 대행(central/bmCapacityPull.js pullEdgeCapacity). 같은 url · 같은 토큰 · 이 엣지가 수집하는 서버만(대상 밖 키는 404).
+ *   그 서버 하나를 볼 때 계산한다(일 계열 · 맞춤선 · 이 엣지의 정비 창 제외 날짜) — 하루 계산 결과(함대 표)는 봉투로 간다.
+ */
+collectorRouter.get('/bm-usage/capacity', tokenFirst('bm-usage-capacity'), async (req, res) => {
+  try {
+    const target = await bmSnapTarget(req.query.key);
+    if (!target) return res.status(404).json({ ok: false, reason: '이 엣지의 대상 서버가 아닙니다.' });
+    const C = await import('../bmusage/capacity.js');
+    const rules = (await import('../bmusage/perfRules.js')).loadPerfRules();
+    const R = await import('../bmusage/maint/runtime.js');
+    const judge = await R.maintJudge({ now: Date.now() }).catch(() => null);
+    const r = await C.computeServer({ agent: config.agent?.name || '', target, cfg: { targetPct: rules.capacity?.targetPct, minDays: rules.capacity?.minDays }, judge, series: true });
+    res.json({ ...r, key: target.key });
+  } catch (err) { res.status(500).json({ ok: false, reason: String(err?.message || err).slice(0, 300) }); }
+});
+
+/**
+ * 8b단계 — 프로세스 Top-N 엣지 대행(central/bmTopPull.js pullEdgeTop · pullEdgeTopBand). 같은 url · 같은 토큰 · 이 엣지가 수집하는 서버만(대상 밖 키는 404).
+ *   ‘이 시점 프로세스’(가까운 표본 · 기준 표본 행 · 지속 · PID 재사용) · 시간 × 프로세스 띠(창 ≤ 26시간 5분 표본 · 넘으면 시간 집계). 보관 없음(볼 때 당긴다).
+ */
+collectorRouter.get('/bm-usage/top', tokenFirst('bm-usage-top'), async (req, res) => {
+  try {
+    const target = await bmSnapTarget(req.query.key);
+    if (!target) return res.status(404).json({ ok: false, reason: '이 엣지의 대상 서버가 아닙니다.' });
+    const ts = Number(req.query.ts);
+    if (!Number.isFinite(ts) || ts <= 0) return res.status(400).json({ ok: false, reason: 'ts 가 필요합니다.' });
+    const T = await import('../bmusage/topStore.js');
+    const { loadBmUsageSettings } = await import('../bmusage/settings.js');
+    const r = await T.topAt({ agent: config.agent?.name || '', key: target.key, ts, toleranceMs: (Number(loadBmUsageSettings().intervalMs) || 300_000) * 1.5 });
+    res.json({ ...r, key: target.key });
+  } catch (err) { res.status(500).json({ ok: false, reason: String(err?.message || err).slice(0, 300) }); }
+});
+collectorRouter.get('/bm-usage/top/band', tokenFirst('bm-usage-top-band'), async (req, res) => {
+  try {
+    const target = await bmSnapTarget(req.query.key);
+    if (!target) return res.status(404).json({ ok: false, reason: '이 엣지의 대상 서버가 아닙니다.' });
+    const T = await import('../bmusage/topStore.js');
+    const r = await T.topBand({ agent: config.agent?.name || '', key: target.key, from: Number(req.query.from), to: Number(req.query.to) });
+    if (!r.ok) return res.status(400).json(r);
+    res.json({ ...r, key: target.key });
+  } catch (err) { res.status(500).json({ ok: false, reason: String(err?.message || err).slice(0, 300) }); }
 });
 
 /**
@@ -348,6 +680,12 @@ collectorRouter.post('/upgrade',
     // without configuring UPGRADE_INSTALL_DIR explicitly.
     const installDir = upgradeManager.settings.installDir || config.appRoot;
     const force = String(req.query.force) === 'true';
+    // 51회차 #3(사용자 결정): 재시작 요청 push 는 자동 적용과 같은 진행 중 작업을 같은 상한까지 기다린다 — 설치 자체를 미룬다(upgrade/pushHold.js).
+    if (String(req.query.restart) === 'true') {
+      const held = holdPushIfBusy({ bytes: req.body, installDir, pkgName: upgradeManager.settings.packageName, allowSame: force,
+        manifestText: decodeManifestHeader(req.get(MANIFEST_HEADER)), where: 'push-collector', source: 'collector-push' });
+      if (held) { upgradeManager.lastResult = { at: Date.now(), source: 'collector-push', ...held }; return res.json(held); }
+    } else clearPushHold();
     // v2.730(검토 S-10): 배포자 서명 — 이 수집기가 가진 신뢰 공개키로 설치 전에 검증한다(force 재설치도 같다).
     const result = upgradeFromBundleBytes(req.body, installDir, currentVersion(), upgradeManager.settings.packageName,
       { allowSame: force, manifestText: decodeManifestHeader(req.get(MANIFEST_HEADER)), where: 'push-collector' });

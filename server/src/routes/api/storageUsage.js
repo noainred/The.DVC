@@ -16,7 +16,11 @@ import { renderUsageWorkbook, XLSX_MIME } from '../../storage/usageXlsx.js';
 import { acquireExport } from '../../util/exportBusy.js';
 import { localStamp } from '../../util/dayKey.js';
 import { MAIL_LIST_MAX, isEmail } from '../../isidu/mailRules.js';
-import { load as loadMailCfg } from '../../mail/settings.js';
+import { load as loadMailCfg, maskedMailList } from '../../mail/settings.js';
+import { store } from '../../store.js';
+import { codeOf503 } from '../../util/persistent503.js';
+import { unreadableNote } from '../../util/registryCore.js';
+import { isFullReadWriteScope } from '../../auth/scope.js';   // 반증 후속 ①: 수신자 주소 가림 기준(GET /admin/mail 과 같다)
 
 const adminOnly = requireRole('admin');
 const csvPerm = requirePerm('data.csv');
@@ -34,8 +38,9 @@ export function registerStorageUsage(api) {
     if (!r.ok) {
       // 등록부를 못 읽었으면 빈 표를 '장비 없음' 처럼 내려보내지 않는다(CLAUDE.md registryUnreadable 규약). 원문 조각은 관리자 상세에만.
       res.set('Retry-After', '60');
-      return res.status(503).json({ error: '스토리지 등록부를 읽지 못했습니다 — 손상 보존본(storage-devices.json.corrupt.*)을 확인하세요.',
-        registryUnreadable: true, storageRegistryError: storageRegistryErrorView(r.registryError, { detail: admin }) });
+      //   조치는 오류 종류로(16회차 P16-2 — 읽기 오류에는 보존본이 없다 · `unreadableNote`)
+      return res.status(503).json({ error: `스토리지 등록부를 읽지 못했습니다 — ${unreadableNote(r.registryError, { file: 'storage-devices.json' })}.`,
+        code: 'registryUnreadable', registryUnreadable: true, storageRegistryError: storageRegistryErrorView(r.registryError, { detail: admin }) });
     }
     res.json(r);
   });
@@ -54,7 +59,7 @@ export function registerStorageUsage(api) {
       const rep = await loadUsageReport({ gran: 'weekly', count: 'all', admin: isAdminReq(req) });
       if (!rep.ok) {
         res.set('Retry-After', '60');
-        return res.status(503).json({ error: '스토리지 등록부를 읽지 못했습니다 — 손상 보존본(storage-devices.json.corrupt.*)을 확인하세요.', registryUnreadable: true });
+        return res.status(503).json({ error: `스토리지 등록부를 읽지 못했습니다 — ${unreadableNote(rep.registryError, { file: 'storage-devices.json' })}.`, code: 'registryUnreadable', registryUnreadable: true });   // code — 지속 503 표지(랙 14회차 P14-1)
       }
       const includeResources = String(req.query.resources ?? '1') !== '0';
       const out = await renderUsageWorkbook(rep, { includeResources, stamp: localStamp(Date.now()), signal: ac.signal });
@@ -70,16 +75,18 @@ export function registerStorageUsage(api) {
   });
 
   /** 메일 설정·상태. 주소는 이 조회에만 싣는다(상태·기록에는 개수만). */
-  api.get('/tools/storage-usage/mail', adminOnly, fullScopeOnly, (_req, res) => {
+  api.get('/tools/storage-usage/mail', adminOnly, fullScopeOnly, (req, res) => {
     let adminTo = [];
     try { adminTo = (loadMailCfg().defaultTo || []).filter(isEmail).slice(0, MAIL_LIST_MAX); } catch { adminTo = []; }
-    res.json({ ok: true, mail: loadUsageMailSettings(), status: storageUsageMailStatus(), adminTo,
+    // 반증 후속 ①: 통합 관리자 주소는 메일 설정의 기본 받는 사람 원문이다 — 쓰기 범위만 제한된 관리자(조회 전체 — fullScopeOnly 통과)에게는 개수만.
+    const m = maskedMailList(adminTo, isFullReadWriteScope(req.user, store.get()));
+    res.json({ ok: true, mail: loadUsageMailSettings(), status: storageUsageMailStatus(), adminTo: m.list, ...(m.masked ? { adminToCount: m.count, adminToMasked: true } : {}),
       limits: { listMax: MAIL_LIST_MAX }, skipCodes: SKIP_CODES, viewPath: VIEW_PATH, rule: ACTION_RULE, attachDataWeeks: ATTACH_DATA_WEEKS });
   });
 
   api.put('/tools/storage-usage/mail', adminOnly, fullScopeOnly, requireSettingsOwner, (req, res) => {
     const r = saveUsageMailSettings(req.body?.mail ?? req.body);
-    if (!r.ok) return res.status(r.status).json({ error: r.error, field: r.field || null });
+    if (!r.ok) return res.status(r.status).json({ error: r.error, field: r.field || null, ...codeOf503(r) });
     logAudit({ user: req.user?.username, action: 'storage.usage.mail', target: 'storage-usage-mail.json',
       detail: `enabled=${r.mail.enabled} days=${r.mail.days.join(',')} time=${r.mail.time} gran=${r.mail.gran} to=${r.mail.to.length} admin=${r.mail.includeAdmin}`, ip: req.ip || '' });
     res.json({ ok: true, mail: r.mail, status: storageUsageMailStatus() });

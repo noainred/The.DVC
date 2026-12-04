@@ -4,6 +4,7 @@
  * snapshot overlay.
  */
 
+import { envPositive } from '../util/envNumber.js';   // 99회차: env 수치는 공용 해석기로(Infinity · 음수 · 숫자 아님 → 기본값)
 import { loadRegistry, matchKeys } from './registry.js';
 import { getDb } from './db.js';
 import { allOmeDevices, dbKey, clearOmeExcept } from './omeCache.js';
@@ -158,34 +159,57 @@ export async function latestPowerByHostName() {
  */
 // v2.733(C2-02): unread·hostReadable 을 주면 읽지 못한 vCenter·호스트의 vCenter 추정 전력을 넣지 않는다(vcPowerSkipReason).
 //   주지 않으면 예전 그대로다(호출부가 스냅샷으로 판정 입력을 넘긴다 — store.js·routes/insights.js·overviewCards·fleetInventory).
-export async function allMeasuredPower({ hosts = [], vcenterFirst = false, unread = null, hostReadable = null } = {}) {
+// v3.74.1 physicalOut(선택 — 객체를 넘기면 채운다): **물리 출처(iDRAC · OME · 원격)끼리만** 중복 제거한 '현재 전력' 대수 { idrac, ome, remote }
+//   + remoteFresh(Map 수집 서버 id → 신선한 원격 항목 수 · 중복 제거 전 — 아래 설명).
+//   (폴 대상 · 수집 서버 수는 여기서 세지 않는다 — health/powerEvidence.js 가 폴러 · puller 와 같은 판정 함수로 값보다 먼저 센다.)
+//   vcenterFirst 목록에서는 ESXi 를 받치는 물리 서버가 vCenter 추정 항목에 밀려 빠지므로(아래 dedup) 반환 목록의 source 로 세면
+//   물리 대수가 줄어든다 — 그래서 같은 후보 · 같은 순서를 별도 추적기로 한 번 더 판정한다(물리만 부른 결과와 같다 · 추가 I/O 없음).
+//   반환 목록은 이 인자와 무관하게 예전과 같다(test/healthPowerRow3741.test.js 가 대조). 소비처: store.overlayIdracPower → 서비스 점검 '전력 수집' 행.
+export async function allMeasuredPower({ hosts = [], vcenterFirst = false, unread = null, hostReadable = null, physicalOut = null } = {}) {
   const db = await getDb();
   const latest = db.latestAll(); // Map<serverId,{watts,ts}>
   const out = [];
-  const seen = new Set();        // serverId 중복 방지
-  const seenIdent = new Set();   // 같은 물리 서버(서비스태그/호스트)가 여러 소스(iDRAC/OME/원격)로
-                                 // 중복 집계되어 서버 수·전력 합이 부풀려지는 것을 방지.
   const identKeys = (serviceTag, hostNames) => {
     const keys = [];
     const st = norm(serviceTag); if (st) keys.push(`st:${st}`);
     for (const h of (hostNames || [])) { const n = norm(h); if (n) keys.push(`h:${n}`); }
     return keys;
   };
-  // entry를 추가하되, serverId 또는 물리 식별자(서비스태그/호스트)가 이미 집계됐으면 건너뛴다.
+  // serverId 또는 물리 식별자(서비스태그/호스트)가 이미 집계됐으면 false — 같은 물리 서버가 여러 소스(iDRAC/OME/원격)로
+  // 중복 집계되어 서버 수·전력 합이 부풀려지는 것을 방지.
+  const dedupTracker = () => {
+    const seen = new Set();        // serverId 중복 방지
+    const seenIdent = new Set();   // 물리 식별자 중복 방지
+    return (serverId, serviceTag, hostNames) => {
+      if (seen.has(serverId)) return false;
+      const keys = identKeys(serviceTag, hostNames);
+      if (keys.some((k) => seenIdent.has(k))) return false; // 다른 소스로 이미 집계된 동일 서버
+      seen.add(serverId);
+      keys.forEach((k) => seenIdent.add(k));
+      return true;
+    };
+  };
+  const mainTrack = dedupTracker();
+  const phys = physicalOut && typeof physicalOut === 'object' ? physicalOut : null;
+  const physTrack = phys ? dedupTracker() : null;
+  // remoteFresh(v3.74.1 반증 4회차): 수집 서버별 **신선한** 원격 전력 항목 수 — 물리 중복 제거 **전**(같은 서버를 중앙 iDRAC 으로도 폴하면 그 엣지 값은
+  //   위 dedup 으로 빠지지만, '그 엣지가 값을 보내는가' 는 참이다). 서비스 점검 '전력 수집' 행이 '보낸다던 수집기의 값이 신선한가' 를 수집기마다 본다.
+  if (phys) Object.assign(phys, { idrac: 0, ome: 0, remote: 0, remoteFresh: new Map() });
+  // entry를 추가하되, 이미 집계된 서버면 건너뛴다(mainTrack).
   const tryAdd = (entry, serviceTag, hostNames) => {
-    if (seen.has(entry.serverId)) return;
-    const keys = identKeys(serviceTag, hostNames);
-    if (keys.some((k) => seenIdent.has(k))) return; // 다른 소스로 이미 집계된 동일 서버
-    out.push(entry);
-    seen.add(entry.serverId);
-    keys.forEach((k) => seenIdent.add(k));
+    if (mainTrack(entry.serverId, serviceTag, hostNames)) out.push(entry);
+  };
+  // 물리 후보 — physicalOut 이 있으면 물리끼리만의 dedup 으로 먼저 센 뒤(반환 목록과 무관) 원래대로 tryAdd 한다.
+  const tryAddPhysical = (entry, serviceTag, hostNames) => {
+    if (physTrack && physTrack(entry.serverId, serviceTag, hostNames) && phys[entry.source] != null) phys[entry.source]++;
+    tryAdd(entry, serviceTag, hostNames);
   };
 
   // '현재 전력'으로 인정할 샘플의 신선도 컷오프(v2.287, 확정 버그 #13). 폴러(poller.js)는
   // enabled!==false 만 폴링하므로 비활성 서버의 마지막 샘플은 retention prune(기본 90일)까지
   // latest 에 남아 '현재값'으로 계속 합산됐다. 비활성 서버를 제외하고, 활성이라도 오래된(예: 폴
   // 주기 수십 배) 샘플은 '현재'가 아니므로 뺀다. 기본 2시간(POWER_CURRENT_STALE_MS 로 조정).
-  const POWER_STALE_MS = Number(process.env.POWER_CURRENT_STALE_MS) || 2 * 3_600_000;
+  const POWER_STALE_MS = envPositive(process.env.POWER_CURRENT_STALE_MS, 2 * 3_600_000);
   const nowTs = Date.now();
   // 물리 실측 소스(iDRAC 직접 + OME 장비 + 원격 수집기).
   const addPhysical = () => {
@@ -199,7 +223,7 @@ export async function allMeasuredPower({ hosts = [], vcenterFirst = false, unrea
       const hostNames = matchKeys(s);                  // 출력/귀속용(표시이름·태그 별칭 포함)
       // dedup 식별은 '실제 호스트명/IP'만 사용(표시 이름은 사용자가 임의 지정 가능 → 충돌로 오드롭 방지).
       const dedupHosts = [...(s.hostNames || []), s.host].filter(Boolean);
-      tryAdd({ serverId: s.id, serverName: s.name, watts: sample.watts, ts: sample.ts, host: norm(s.host || hostNames[0] || s.name), hostNames, model, serviceTag, vcenterId: s.vcenterId || '', datacenterId: s.datacenterId || '', source: 'idrac' }, serviceTag, dedupHosts);
+      tryAddPhysical({ serverId: s.id, serverName: s.name, watts: sample.watts, ts: sample.ts, host: norm(s.host || hostNames[0] || s.name), hostNames, model, serviceTag, vcenterId: s.vcenterId || '', datacenterId: s.datacenterId || '', source: 'idrac' }, serviceTag, dedupHosts);
     }
     // OME 연결의 소속 법인 → 그 연결이 발견한 디바이스가 상속(전력 귀속을 PowerMap/FinOps/플릿이 공유).
     const omeEntryVc = new Map(loadRegistry().filter((s) => s.type === 'ome' && s.vcenterId).map((s) => [s.id, s.vcenterId]));
@@ -219,7 +243,7 @@ export async function allMeasuredPower({ hosts = [], vcenterFirst = false, unrea
       const hostNames = [st, norm(device.name)].filter(Boolean);
       // OME 식별: 서비스태그 + 호스트명 모두 dedup 키로(서비스태그 없는 iDRAC과 같은 박스도 이름으로 dedup).
       const dedupHosts = [device.serviceTag, device.name].filter(Boolean);
-      tryAdd({ serverId: key, serverName: device.name, watts: sample.watts, ts: sample.ts, host: st || norm(device.name), hostNames, model: (device.model || '').trim(), serviceTag: device.serviceTag || '', vcenterId: omeEntryVc.get(entryId) || '', source: 'ome' }, device.serviceTag, dedupHosts);
+      tryAddPhysical({ serverId: key, serverName: device.name, watts: sample.watts, ts: sample.ts, host: st || norm(device.name), hostNames, model: (device.model || '').trim(), serviceTag: device.serviceTag || '', vcenterId: omeEntryVc.get(entryId) || '', source: 'ome' }, device.serviceTag, dedupHosts);
     }
     const seenRemoteOrigin = new Set(); // 같은 수집기의 동일 서버(여러 별칭 보고)를 한 번만 집계
     // v2.605(CEN2605-03): 법인별 항목을 전부 본다 — 같은 호스트명을 두 법인이 보고하면 **둘 다** 다른 서버다. 그 호스트는
@@ -237,9 +261,10 @@ export async function allMeasuredPower({ hosts = [], vcenterFirst = false, unrea
         if (seenRemoteOrigin.has(origin)) continue;
         seenRemoteOrigin.add(origin);
       }
+      if (phys) { const cid = String(r.collectorId ?? ''); phys.remoteFresh.set(cid, (phys.remoteFresh.get(cid) || 0) + 1); }
       const id = `remote:${r.collectorId}:${r.serverId != null ? r.serverId : host}`;
       const hostNames = [norm(host)];
-      tryAdd({ serverId: id, serverName: r.serverName || host, watts: r.watts, ts: r.ts, host: norm(host), hostNames, model: (r.model || '').trim(), serviceTag: r.serviceTag || '', vcenterId: r.vcenterId || '', datacenterId: r.datacenterId || '', collectorId: r.collectorId || '', datacenterLabel: r.datacenter || '', source: 'remote', dbKey: r.dbKey || `rmt:${norm(host)}`, ...(conflictHosts.has(host) ? { hostConflict: true } : {}) }, r.serviceTag, conflictHosts.has(host) ? [] : [host].filter(Boolean));
+      tryAddPhysical({ serverId: id, serverName: r.serverName || host, watts: r.watts, ts: r.ts, host: norm(host), hostNames, model: (r.model || '').trim(), serviceTag: r.serviceTag || '', vcenterId: r.vcenterId || '', datacenterId: r.datacenterId || '', collectorId: r.collectorId || '', datacenterLabel: r.datacenter || '', source: 'remote', dbKey: r.dbKey || `rmt:${norm(host)}`, ...(conflictHosts.has(host) ? { hostConflict: true } : {}) }, r.serviceTag, conflictHosts.has(host) ? [] : [host].filter(Boolean));
     }
   };
 

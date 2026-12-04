@@ -10,7 +10,7 @@ VMware Global Monitoring Portal — 전세계 분산 vCenter 인프라를 통합
 - 빌드 검증: `npm run verify` (= `npm test` 단위테스트 + `npm run build` 웹빌드). 서버 실행은 `node server/src/index.js`
   - 단위 테스트는 `server/test/*.test.js`(node:test). 핵심 로직 변경 시 테스트를 추가/갱신하고 커밋 전 `npm test` 통과 확인.
 - 오프라인 패키지: `packaging/offline/build-package.sh` (Rocky Linux 9)
-- 의존성: CI(`ci.yml`)의 `npm audit` 는 **critical 만 차단**(v2.478)이고 **`--omit=dev` 기준**이다. 잔여 수용 항목 — 웹 high `d3-color`(3d-force-graph·react-simple-maps·recharts 경유. v2.500 에서 색 문자열이 **전부 프론트 상수**임을 재확인했다: `Topology3D` COLOR 맵·`WorldMap` 상수·`sInfo.color` 계열, 서버 응답에 color 필드 없음 → 외부 입력 도달 불가. override 강제는 지도·차트 회귀 위험이 실익보다 크다), 서버 moderate `exceljs→uuid`(exceljs 는 `uuid.v4` 만 사용 — CVE 는 v3/v5/v6 의 `buf` 인자 경계검사). 개발·빌드 전용 잔여는 v2.500 의 비파괴 `npm audit fix` 로 11→6 건이 됐고, 남은 critical 은 **dev 전용 `vitest`**(Vitest UI 서버가 열려 있을 때만 성립 — `@vitest/ui` 미설치·`--ui` 미사용. 수정본은 4.1.11+ 로 2.1.9 에서 두 메이저 점프라 미적용). 새 critical 이 뜨면 PR 이 막히니 `npm audit --omit=dev` 로 먼저 확인.
+- 의존성: CI(`ci.yml`)의 `npm audit` 는 **critical 만 차단**(v2.478)이고 **`--omit=dev` 기준**이다. 잔여 수용 항목(웹 high `d3-color` · 서버 moderate `exceljs→uuid` · dev 전용 `vitest`)과 근거는 `docs/rules/security-api.md` '의존성 잔여 수용'. 새 critical 이 뜨면 PR 이 막히니 `npm audit --omit=dev` 로 먼저 확인.
 - 소스 NUL 바이트 탐지는 `tr -cd '\000' < 파일 | wc -c` 로(`grep -cP '\x00'` 은 0 을 돌려주는 오탐 — v2.478 문서 오판의 원인). `file` 이 JS 를 'data' 로 분류하면 의심할 것. 분석 에이전트는 `model` 을 지정하지 말고 기본 모델로, 결과를 scratchpad 파일에도 쓰게 하면 12분 안에 돌아온다(2026-09-11 2차 감사 실측).
 - **이 파일은 짧게 유지한다**(2026-10-20 사용자 요청 — 이 파일이 6,209줄·902KB(약 44만 토큰)까지 자라 매 턴·매 하위 에이전트에
   실려 컨텍스트가 자주 찼다). 영역별 규칙·버전별 기록은 아래 **영역별 규칙 문서**(`docs/rules/`)와 디렉터리 CLAUDE.md 에 있다.
@@ -20,8 +20,10 @@ VMware Global Monitoring Portal — 전세계 분산 vCenter 인프라를 통합
 ## 운영 환경 (성능 설계 시 반드시 고려)
 
 - vCenter: **현재 28개 vCenter(~658 호스트·~5,850 VM), 향후 30+까지 확장 예정**. 글로벌 분산.
-- **법인 · vCenter · Bareos 는 1:1:1**(2026-10-30 사용자 '기억해줘'): 법인 28곳마다 vCenter 1개 · Bareos 1대 — A 법인의 Bareos 는
-  A 법인의 vCenter 만 백업한다. 백업 화면·알림·스케줄은 '법인(= 그 vCenter = 그 Bareos)' 한 단위로 묶고, 다른 법인 Bareos 로 섞어 보내지 않는다.
+- **법인 1 : 데이터센터 N · 데이터센터 1 : 서비스 N · 서비스 1 = vCenter 1 + Bareos 1**(2026-11-13 정정 '기억해' + 2026-11-20 '규칙을 변경해줘' — 10-30 의 '1:1:1' 을 대체):
+  법인에 데이터센터가 2곳 이상, 데이터센터에 서비스가 여럿 → **데이터센터 하나에 vCenter · 백업이 여럿**. A 서비스의 Bareos 는 A 서비스의 vCenter 만 백업한다(다른 서비스 · 법인 Bareos 로 섞지 않는다).
+  코드 · 주석의 '1:1:1' · '법인 = vCenter' 는 옛 가정이다 — 코드의 `DataCenter`(`datacenter/store.js`)는 **법인 묶음**이고 물리 데이터센터는 랙 실장도 원장(`server/src/rack/`)이 따로 갖는다.
+  백업 실행 단위 = 서비스(vCenter↔Director). 코드 정리 범위는 사용자 결정을 따른다.
 - **백업은 법인 로컬, 통합 로그·현황은 중앙**(2026-11-01 사용자 '기억해줘'): A 법인 안에 vCenter·Veeam B&R·Bareos 가 함께 있다 — 백업 실행·조회·복원·
   설정(SSH)·보관 정리는 **그 법인 쪽(법인 엣지 → 로컬 Director·B&R)** 에서 돌고, 중앙은 결과·로그를 모아 통합해 보여 준다. 설계할 때 Director·B&R 호출이
   VM 수만큼 WAN(800ms+)을 왕복하게 만들지 말 것 — 작업 하나를 법인 쪽에 보내 로컬에서 묶어 돌리고 요약만 올린다(Bareos `ops.js` 작업 표·엣지 대행 v2.824 ·
@@ -46,6 +48,7 @@ VMware Global Monitoring Portal — 전세계 분산 vCenter 인프라를 통합
 - **'못 읽은 값' 은 0 이 아니다**: 판정은 `util/numOrNull.js`(웹 `web/src/numOrNull.js`). `Number('')===0`·`Number(null)===0` 함정이 열 번 넘게 재발했다.
   못 읽음·오래됨·부분 합은 정상에도 장애에도 넣지 않고 **따로 센다**. 부분 합은 추이에 적재하지 않는다. 값이 없으면 단위를 붙이지 않는다('—').
 - **판정 코어는 하나**: 같은 판정을 복제하지 말 것(웹·서버 두 벌이면 테스트가 같은 입력으로 대조). 결측을 null 로 바꿨으면 **소비처를 전수로** 따라간다.
+  새 헬퍼·공용 컴포넌트를 만들기 전에 **`docs/COMMON.md`(공통 기능 목록 — 생성물)** 에서 먼저 찾는다. 목록은 릴리스가 다시 만든다(PR 마다 재생성 불필요 — CI 는 경고만).
 - **가림·범위는 그 값이 실리는 응답 경로 전부에**: 관리자 판본 판정은 `auth/demoGuest.js isAdminDetailUser` 하나(`role === 'admin'` 직접 비교 금지 — 소스 스윕).
   범위 계정 쓰기 판정은 '조회 밖 404 → 쓰기 밖 403' · 전 법인 설정·동작은 `fullScopeOnly`/`fleetOnly`. 새 라우터 파일은 '범위 참조 0건' 인지 먼저 본다.
 - **엣지가 보낸 것은 정제한다**: 아는 필드만·객체만·상한·문자열 수치는 수로 · 이름은 인증된 agent · 엣지 시각은 수신 시각으로 자르고 원본은 따로.
@@ -56,33 +59,36 @@ VMware Global Monitoring Portal — 전세계 분산 vCenter 인프라를 통합
 - **화면**: `BoldText` 는 `**강조**` 만 해석한다 — 문구에 **백틱 금지**(값 인용은 ‘ ’) · `text-transform: uppercase` 금지 · 표는 `STable`(+ `minWidth`·`limit` 은 정렬 뒤) ·
   그리드·플렉스 자식 `min-width:0` · 버튼 여러 개 행은 `flexWrap` · React 훅은 조기 return 위 · 403 은 `ErrorBox` 가 권한 안내로. 화면이 바뀌면 **Chromium 1440/400 으로 직접 본다**.
 - **테스트**: 기준 시각은 실제 시각에서 정시 경계로 떨어뜨려 고정(`Date.now()` 직접·고정 epoch 둘 다 깨진다 — `docs/rules/common.md`) · 주석 제거는 `test/_stripComments.js` ·
-  ReDoS 회귀는 비율로 · push/pull 진입 함수는 실제로 호출하는 테스트를 둔다 · 변이 검증의 '수정 전' 판본은 감사 기준 커밋으로.
+  ReDoS 회귀는 비율로 · push/pull 진입 함수는 실제로 호출하는 테스트를 둔다 · 변이 검증의 '수정 전' 판본은 감사 기준 커밋으로 ·
+  설정에 쓰는 시험은 **첫 import** 로 `./_isolateConfig.js`(직접 돌려도 격리 · 없이 쓰면 전량이 실패 — `docs/rules/common.md`).
 - **정규식**: 외부 입력(장비 출력 포함)에 앵커 없는 무제한 반복·`/\s+$/`·`/\/+$/` 금지(O(n²)) — 길이를 먼저 자르고 선형으로.
 - **문서의 '남아 있다'·'별건' 은 다음 점검의 첫 후보**이고, 고친 뒤에는 그 줄을 반드시 정정한다. 반증 기록에는 근거를 적는다.
 
 ## 영역별 규칙 문서 — 그 영역을 고치기 전에 해당 파일을 읽을 것
 
 목록·목차는 `docs/rules/README.md`. 서버 모듈별 불변조건은 그 폴더의 CLAUDE.md 에도 있다(자동 로드):
-`server/src/{relaytopo,agent,rma,security,sanswitch,hostaccess,veeam/run,bareos,bareos/install,bareos/manage,servicemap}/CLAUDE.md`.
+`server/src/{relaytopo,agent,rma,security,sanswitch,hostaccess,veeam/run,bareos,bareos/install,bareos/manage,servicemap,svcmon,ping,focusmon,bmfolders,bmcheck,sshaccess,serverinfo,winrm,servercmd,rack,svcstatus}/CLAUDE.md`.
 
 | 파일 | 다루는 것 · 언제 읽나 |
 |---|---|
-| `docs/rules/perf-db.md` (24항목) | 성능·DB·폴러 규약 — 폴러·DB 모듈·캐시·대량 쓰기·응답 캐시를 새로 만들거나 고칠 때 |
-| `docs/rules/common.md` (12항목) | 공통 코드·테스트·문서 규약(numOrNull·주석 제거·TDZ·생성기·의존 방향·릴리스 워크플로) — 테스트·스윕·문서 생성기·릴리스 워크플로를 만질 때 |
-| `docs/rules/security-api.md` (19항목) | 보안·라우트·외부 API·감사 로그·라이선스 — server/src/routes/ · publicapi · auth · 압축 해제 · CSP |
-| `docs/rules/web.md` (47항목) | 웹 화면·메뉴·표·문구 규약 — web/src/ 전반(메뉴·사이드바·표·문구·드롭다운·게시판) |
-| `docs/rules/edge.md` (18항목) | 중앙↔엣지 통신·엣지 로그·통신 점검·토큰 점검·지도·전송 속도·스캔 재개·VM 백업 법인 위임 — server/src/{agent,central,collector,linkcheck,edgelog,portalcheck,commmap,dataflow,devflow,xferspeed,vmclone}/ |
-| `docs/rules/storage.md` (34항목) | 스토리지 모니터링·증가량·Unity/PowerMax·전력·시리얼 — server/src/storage/ · web/src/views/tools/Storage* · bmstor |
-| `docs/rules/sanswitch.md` (16항목) | SAN 스위치(수집·조닝·사용량·월간 점검) — server/src/sanswitch/ · web/src/views/tools/SanSwitch*·san* |
-| `docs/rules/idrac-server.md` (24항목) | iDRAC·베어메탈 사용률·파트 장애·서버 온도·전력·Overview 서버 수량 — server/src/{idrac,bmusage,partfault,corpusage,power}/ · Overview |
-| `docs/rules/vcenter.md` (30항목) | vCenter 점검 기능(VM 구성·호스트·DS·클러스터·라이선스·태그·이벤트·증분 수집·스파이크) — server/src/{vcenter,vcinfo,vmcfg,vmhygiene,hostcfg,dscfg,clustercfg,corelicense,tags,vmchanges,vmlife,contention,availability,cost,migration,vmseries,vmtrack}/ |
+| `docs/rules/perf-db.md` (27항목) | 성능·DB·폴러 규약 — 폴러·DB 모듈·캐시·대량 쓰기·응답 캐시를 새로 만들거나 고칠 때 |
+| `docs/rules/common.md` (14항목) | 공통 코드·테스트·문서 규약(numOrNull·주석 제거·TDZ·생성기·의존 방향·릴리스 워크플로) — 테스트·스윕·문서 생성기·릴리스 워크플로를 만질 때 |
+| `docs/rules/security-api.md` (25항목) | 보안·라우트·외부 API·감사 로그·라이선스 — server/src/routes/ · publicapi · auth · 압축 해제 · CSP |
+| `docs/rules/web.md` (53항목) | 웹 화면·메뉴·표·문구 규약 — web/src/ 전반(메뉴·사이드바·표·문구·드롭다운·게시판) |
+| `docs/rules/edge.md` (19항목) | 중앙↔엣지 통신·엣지 로그·통신 점검·토큰 점검·지도·전송 속도·스캔 재개·VM 백업 법인 위임 — server/src/{agent,central,collector,linkcheck,edgelog,portalcheck,commmap,dataflow,devflow,xferspeed,vmclone}/ |
+| `docs/rules/storage.md` (39항목) | 스토리지 모니터링·증가량·Unity/PowerMax·전력·시리얼 — server/src/storage/ · web/src/views/tools/Storage* · bmstor |
+| `docs/rules/sanswitch.md` (22항목) | SAN 스위치(수집·조닝·사용량·월간 점검) — server/src/sanswitch/ · web/src/views/tools/SanSwitch*·san* |
+| `docs/rules/idrac-server.md` (29항목) | iDRAC·베어메탈 사용률·파트 장애·서버 온도·전력·Overview 서버 수량 — server/src/{idrac,bmusage,partfault,corpusage,power}/ · Overview |
+| `docs/rules/vcenter.md` (33항목) | vCenter 점검 기능(VM 구성·호스트·DS·클러스터·라이선스·태그·이벤트·증분 수집·스파이크) — server/src/{vcenter,vcinfo,vmcfg,vmhygiene,hostcfg,dscfg,clustercfg,corelicense,tags,vmchanges,vmlife,contention,availability,cost,migration,vmseries,vmtrack}/ |
 | `docs/rules/gpu.md` (8항목) | GPU 모니터링(할당·메모리·온도·수집 점검) — server/src/gpu/ · web/src/views/tools/Gpu* |
-| `docs/rules/cvp.md` (11항목) | Arista CVP 수집·장애·GBIC·Overview — server/src/cvp/ · web/src/views/tools/Cvp*·cvp* |
+| `docs/rules/cvp.md` (26항목) | Arista CVP 수집·장애·GBIC·Overview — server/src/cvp/ · web/src/views/tools/Cvp*·cvp* |
 | `docs/rules/isilon.md` (7항목) | 아이실론 디렉터리 사용량·메일 — server/src/isidu/ · web/src/views/tools/Isidu*·isidu* |
-| `docs/rules/ipam.md` (11항목) | IP 관리(IPMS·대역·스캔·원장·VM DNS) — server/src/{ipam,vmdns}/ · web/src/views/tools/Ipam*·Ipms*·IpScan*·VmDns* |
+| `docs/rules/ipam.md` (20항목) | IP 관리(IPMS·대역·스캔·원장·VM DNS) — server/src/{ipam,vmdns}/ · web/src/views/tools/Ipam*·Ipms*·IpScan*·VmDns* |
 | `docs/rules/horizon-curuser.md` (6항목) | Horizon 세션·앱 사용·현재 사용자(Windows) — server/src/{horizon,curuser}/ · web/src/views/tools/Horizon*·CurrentUsers* |
-| `docs/rules/demo.md` (6항목) | 데모(mock) 모드·데모 계정 — server/src/mock/ · auth/demoGuest.js |
-| `docs/rules/audits.md` (82항목) | 회차별 점검(감사) 기록 v2.583~v2.785 — 같은 영역을 다시 점검할 때 — 확정분·남긴 것·작업 방식 교훈 |
+| `docs/rules/demo.md` (10항목) | 데모(mock) 모드·데모 계정 — server/src/mock/ · auth/demoGuest.js |
+| `docs/rules/audits.md` (83항목) | 회차별 점검(감사) 기록 v2.583~v3.34.2(전체 점검 1~135회차 · 새 코드 점검 136~145회차 · 결정 반영 146~151회차 · 전체 소스 점검(Fable) 152~162회차 · 결정 구현 163~165회차 포함 — 1MB · 통째로 읽지 말고 `grep -n` 으로 해당 절만) — 같은 영역을 다시 점검할 때 — 확정분·남긴 것·작업 방식 교훈 |
+| `docs/rules/focusmon.md` (15항목) | 서버 집중 모니터링 상세 기록(v2.976 반증 · v2.978 CSV · 일괄 시험 · 다시 연결 · v2.979 구간 평균 · v2.981 프로세스 세부 · v2.982 서버 그룹 · v2.983 수집 부하 · v2.992 카드 아래 줄 · v3.11.0 디스크 점검(배드 섹터 프로그램 · sudo 예외 · 묶어 보기) · v3.12.0 더할 지표 …) — server/src/focusmon/ · central/focusMonEdge.js · agent/focusMonWorker.js |
+| `docs/rules/rack.md` (17항목) | 랙 실장도 점검 기록(1~18회차 — 비관리자 가림 · 재료 기록 · 한 시점 · 지속 503 · 못 읽음 문구) — server/src/rack/ · routes/api/rack.js · RackTool.jsx·rackView.js |
 | `docs/rules/server-security-history.md` | 서버 보안 감사 조치 기록(2026-09-12 ~ 10-16 — SSRF lookup·큰 본문 게이트·비밀 가림·인증 정지·암호문 재사용·세션·장비 신뢰·관리자 판본) |
 
 ## 보안 불변조건 (회귀 방지 — 유지할 것)
@@ -105,7 +111,7 @@ pyportal/ 아래 파일을 만질 때 자동 로드된다. 되돌리면 안 되�
 - 위임(엣지) 수집 환경에서 중앙 화면이 비면 안 된다(`findRemoteServer`) · 값이 없는 이유를 단정하지 말 것 · 주기·상한 숫자를 화면에 박지 말 것(API 값).
 - 긴 작업의 '진행 중' 잠금은 그 대상만 · 무거운 API 는 15초 폴링 금지(마운트 1회 + 버튼) · 늦게 온 이전 응답은 버린다 · 조회 실패 상태로 저장 버튼을 열지 않는다.
 
-## 작업 규모 기본값 (2026-10-20 사용자 승인 — 시간·토큰 절감)
+## 작업 규모 기본값 (2026-11-27 — 절감 규칙 폐기 · 품질 우선)
 
 - **단계별 모델**(2026-10-27 사용자 지시 '기억해줘'): 시안 = **Fable**(`model: 'fable'`) · 구현·테스트·문서 수정·커밋·푸시 = **Opus**(메인) ·
   전량 verify · Chromium · 내보내기 파일 확인 · PR/CI/머지/릴리스 · `versions.json` 확인 = **Sonnet**. 작업 현황 표의 `실행` 열도 이대로 적는다.
@@ -125,12 +131,11 @@ pyportal/ 아래 파일을 만질 때 자동 로드된다. 되돌리면 안 되�
   하위 에이전트가 끝나면 메인이 **직접 재확인**한다 — PR 머지 상태·head CI·`versions.json` latest, 그리고 화면이 바뀐 작업은 스크린샷을 메인이 다시 본다
   (v2.780 실례: Sonnet 이 1440px 표 열 숨김을 '사소한 관찰' 로 분류 — 메인 재판독에서 결함으로 확정, v2.780.1 수정).
 
-- **변이 검증·적대적 재검토(반증 에이전트)는 위험한 수정에만** 쓴다: 보안·권한·범위·자격증명·데이터 손실/삭제·엣지 수신 계약·
-  동시성·업그레이드/설치 경로. 화면·문구·문서·단순 조회 수정은 **관련 테스트 + (화면이면) Chromium 1회**로 끝낸다.
-- **다중 에이전트 점검은 사용자가 요청할 때만**. 규모를 지정하지 않으면 5축 × 반증 1인으로 시작하고, 그 이상은 먼저 묻는다.
-  수정 그룹은 파일이 겹치지 않게 나누고 그룹 수는 꼭 필요한 만큼만.
+- **기능 작업의 기본 검증 = 반증 · 변이 검증 · 다중 에이전트 점검**(2026-11-27 사용자 결정 — 10-20 의 '위험한 수정에만' · '요청할 때만' 을 대체):
+  기능 · 결함 수정은 관련 테스트 + 변이 검증 + 반증 에이전트 + (화면이면) Chromium 을 거치고, 새 기능 · 큰 변경은 5축 점검 + 반증 1인이 기본이다.
+  반증을 거친 수정만 릴리스한다(못 거쳤으면 보고의 '타협한 것' 에). 회차마다 수정이 새 결함을 만들면 부분 수정을 멈추고 **구조를 다시 설계**한다(11-26 랙 가림 실례).
+  문서 · 문구만 바뀌면 해당 없음. 수정 그룹은 파일이 겹치지 않게 나눈다.
 - 전량 테스트는 커밋 직전 1회(또는 CI 에 맡기고 그 사실을 보고). 개발 중에는 바꾼 모듈의 테스트만.
-- 사용자가 '전체 검증'·'자세하게' 를 고르면 그것이 우선이다.
 
 ## 사용자 선호 (반드시 준수)
 
@@ -142,7 +147,12 @@ pyportal/ 아래 파일을 만질 때 자동 로드된다. 되돌리면 안 되�
   실패·한계·리스크는 축소 없이 그대로 보고한다.
   **틀린 것을 찾으면 보고하고 과감하게 고친다**(2026-11-01 사용자 '기억해줘' — "틀린 것은 괜찮지만, 숨기거나 왜곡하는 것은 나쁘다"): 내가 앞서 말한 수치·판단·
   보고가 틀렸으면 다음 응답에서 먼저 '정정' 으로 밝히고(무엇이·왜·근거) 코드·문서도 고친다. 틀린 것을 조용히 덮어쓰거나 작게 말하지 않는다.
+- ★★ **최고를 목표로 — 타협하지 않는다**(2026-11-27 사용자 '기억해줘'): 사용자와 Claude 는 세계 최고의 인프라/플랫폼 관리 솔루션을 함께 만드는 아키텍트 · 개발자다.
+  **시간 · 토큰을 아끼지 말고** 최고의 기술 · 안정성을 고른다 — 대충 하거나 쉬운 타협안을 고르지 않는다. 사용자가 타협하는 모습이 보이면 **바로 충고**하고(근거와 함께 · 돌려 말하지 않는다),
+  사용자도 Claude 에게 그렇게 한다. Claude 가 고른 타협(수용 · 보류 · '범위 밖')은 보고에 **'타협한 것'** 으로 따로 적는다.
 - **항상 한글로 응답**: 모든 답변/설명 메시지는 한국어로 작성한다.
+- **표시하는 글은 한글 또는 영어(한글)**(2026-11-18 사용자 지시 — "그래야 나도 실력이 증진"): 답변뿐 아니라 도구 실행 설명(Bash description) · 진행 메시지 · 표의 글자도
+  한글로 쓴다. 영어 용어를 써야 하면 `drawer(드로어)` 처럼 뜻을 괄호로 붙인다(코드 식별자 · 파일 경로 · 명령은 그대로).
 - **존댓말로 응답**(2026-10-01 사용자 지시 "존대말로 해줄래? 기억해줘"): 모든 답변은 합니다체(존댓말)로 쓴다.
   반말·평서체('~다', '~했다')로 사용자에게 말하지 않는다. 코드 주석·문서·커밋 메시지는 기존 문체를 따른다.
 - **새 작업 요청 시 작업 현황 표 표시**: 새로운 작업(명령) 요청을 받으면 응답 맨 앞에 "작업 현황" 표를 보여준다.
@@ -158,6 +168,9 @@ pyportal/ 아래 파일을 만질 때 자동 로드된다. 되돌리면 안 되�
   현재 진행 중인 작업 + 추가로 해야 할 작업(미릴리스 포함)을 모두 한 표에 정리한다.
 - **`.` 입력 시 작업 현황 표 응답**: 사용자가 `.` 하나만 입력하면 진행 중·대기 작업을 같은 형식의 표로 보여준다. 릴리스 폴링 등
   백그라운드 확인도 포함하고, 없으면 "모두 완료" 와 최근 완료 릴리스 버전을 알린다.
+- **`....` 입력 시 전체 세션 현황 표**(2026-11-13 사용자 지시): 이 세션만이 아니라 **Claude Code 에서 돌아가는 모든 작업**을 표로 정리한다 —
+  `list_sessions`(mine)·`get_session`(상태 문구)·`list_triggers`·열린 PR 을 조회해 ① 실행 중 ② CI·머지·예약 대기 ③ 사용자 응답 대기 ④ 예약 루틴 순으로,
+  열은 `세션(링크) | 최근 갱신(KST) | 상태 | 하는 일·필요한 조치 | 브랜치·PR`. 오늘 끝난 세션은 한 줄 요약. 상태 문구가 오래됐으면 추정임을 밝힌다.
 - **진행 메시지에 시각 표시**(2026-11-05 사용자 '기억해줘'): 작업 중 사용자에게 보내는 진행 메시지(지금 무엇을 하는지 · 중간 결과 · 기다리는 것)는
   맨 앞에 **KST 시각**을 붙인다 — 예 `[13:34] 반증 결과 반영 중입니다`. 시각은 그때 `TZ=Asia/Seoul date '+%H:%M'` 으로 뽑는다(지어내지 않는다).
 - **30분 이상 걸릴 것 같으면 착수 전에 방식을 물어볼 것**(2026-09-15 지시): 표의 `시간` 열에 예상 소요를 적고, 합이 30분을 넘길 것 같으면
@@ -171,12 +184,15 @@ pyportal/ 아래 파일을 만질 때 자동 로드된다. 되돌리면 안 되�
 - **PR 완료 보고 블록**(2026-10-29 사용자 지시 '기억해줘'): PR 까지 끝나면 보고 끝에 항상 다음을 표시한다 —
   `요청`(2026-10-30 추가 '기억해줘' — 사용자가 요청한 내용: 원문 인용 + 진행 중 질문에 고른 선택(범위·검증 수준 등)) · `총 수행시간`(위 규칙대로 큰 대기 항목 괄호 분리) · `시작 시각`·`완료 시각`(**KST**, 시작은 `task_start` epoch 를
   `TZ=Asia/Seoul date -d @<epoch> '+%Y-%m-%d %H:%M'` 로 변환) · `버전`(릴리스했으면 `versions.json` latest 확인값, 문서·개발 도구만이면
-  '릴리스 없음 — 다음 기능 릴리스에 포함') · `링크`(PR · 릴리스 실행 · main ZIP · 브랜치 ZIP).
+  '릴리스 없음 — 다음 기능 릴리스에 포함') · `링크`(PR · 릴리스 실행 · main ZIP · 브랜치 ZIP · 아래 '기능을 여는 포탈 링크').
 - **모든 표는 제목(헤더) 클릭 정렬**(사용자 요구 '기억해줘'): 새 표는 `<table>` 대신 공용 `components/STable.jsx` 를 쓴다(규칙 상세는
   `docs/rules/web.md`·`components/sortableText.js` — `data-sort`·`data-nosort`·`data-pin`, null·'—' 는 항상 뒤로).
 - **화면이 바뀌는 변경은 Chromium 으로 직접 보고 보고할 것**(v2.507 지시): 1440px·400px · 오류 0 · 가로 넘침 · 클릭 · **스크린샷 직접 판독** ·
   A/B 로 내 결함인지 확정 · 끝나면 목 서버 종료 확인. 실행 방법은 `.claude/skills/verify/SKILL.md` '화면 검증'. 생략했으면 생략 사실을 보고에 적는다.
 - **PR 자동 진행**: 작업 완료 시 별도 요청 없이 PR 을 생성/갱신한다.
+- **모든 작업 끝에 그 기능을 여는 포탈 링크**(2026-12-01 사용자 '기억해줘' · 12-02 정정 "실행중인 포탈에서 기능을 보는 링크 — # 뒤에 오는 링크" — 설치본 링크가 아니다):
+  만들거나 고친 화면의 `#` 경로를 `<포탈 주소>/#/tools/<k>` 꼴로 보인다(하위 보기 · 설정 탭 포함 — 예 `#/tools/svc-status/settings`). 경로는 코드
+  (`specialToolsList.js` k · 화면 `hashOf`)에서 읽고 지어내지 않는다 · 화면이 바뀐 작업은 Chromium 검증 때 그 주소로 연다 · 화면이 없으면 '화면 링크 없음' 과 이유.
 - **PR 완료 시 GitHub 다운로드 링크 자동 안내**: 브랜치 ZIP `https://github.com/noainred/The.DVC/archive/refs/heads/<branch>.zip`,
   머지됐으면 main ZIP `https://github.com/noainred/The.DVC/archive/refs/heads/main.zip`, 그리고 PR 링크.
 - **작업 완료 시 자동 업그레이드가 되도록 반드시 릴리스를 게시**(★사용자 강조): 기능 작업은 버전업·커밋·PR 로 끝내지 말고

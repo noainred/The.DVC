@@ -61,7 +61,11 @@ export function accessPlan(user, snap) {
     return !!row.vcenterId && allowed.has(row.vcenterId);
   };
   const addrSearchable = (row) => admin || !KIND_RULES[row?.kind]?.addr;
-  return { allowed, admin, kinds, visible, addrSearchable };
+  // v2.928(B3): VM 태그 · 사용자 지정 속성으로 찾기는 그 값이 보이는 화면(태그 · 속성 점검 'vm-tags' · VM 내보내기 — 둘 다 tools)을 쓸 수 있는 계정만.
+  //   메모는 가상머신 목록(inv.vms)의 '메모 포함' 검색과 같은 값이라 vm 종류를 볼 수 있으면 찾는다(판정 필요 없음).
+  let tagsSearchable = false;
+  try { tagsSearchable = kinds.vm === 'ok' && userHasPermission(user, 'tools') && userToolAllowed(user, 'vm-tags'); } catch { tagsSearchable = false; }
+  return { allowed, admin, kinds, visible, addrSearchable, tagsSearchable };
 }
 
 const LABEL = Object.fromEntries(KINDS.map((k) => [k.key, k.label]));
@@ -69,7 +73,7 @@ const LABEL = Object.fromEntries(KINDS.map((k) => [k.key, k.label]));
 /** 응답 행 — 검색 키(`_*`)를 떼고, 가림 대상이면 주소 · 주소가 든 이름 · id 를 비운다. */
 export function publicRow(row, plan) {
   const hide = !plan.admin && !!KIND_RULES[row.kind]?.addr;
-  const addrs = hide ? [row.addr, ...row.ips].filter(Boolean).map((x) => x.toLowerCase()) : [];
+  const addrs = hide ? [row.addr, ...row.ips, ...(row._hide || [])].filter(Boolean).map((x) => x.toLowerCase()) : [];   // v3.65 _hide: MAC 키(색인 mkRow)
   const leaks = (v) => hide && typeof v === 'string' && v !== '' && addrs.some((a) => v.toLowerCase().includes(a));
   const out = {
     kind: row.kind,
@@ -78,7 +82,7 @@ export function publicRow(row, plan) {
     alt: leaks(row.alt) ? '' : row.alt,
     ips: hide ? [] : row.ips,
     addr: hide ? '' : row.addr,
-    serials: row.serials.slice(0, 4),
+    serials: (hide ? row.serials.filter((x) => !leaks(x)) : row.serials).slice(0, 4),   // v3.65 반증 6차 X2 — 가린 값이 든 시리얼은 싣지 않는다
     model: row.model, sub: row.sub, status: row.status, statusText: row.statusText,
     vcenterId: row.vcenterId, corp: row.corp, agent: row.agent,
   };
