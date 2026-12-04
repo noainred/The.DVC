@@ -15,7 +15,7 @@ a{color:#93c5fd}a:hover{color:#bfdbfe}
 .card{background:#141b2d;border:1px solid #243049;border-radius:12px;min-width:0}
 .mono{font-family:"JetBrains Mono",ui-monospace,monospace}
 .sm{font-size:11.5px;color:#8b9bb4}
-.tab{min-height:44px;display:inline-flex;align-items:center;padding:0 16px;text-decoration:none;color:#8b9bb4;font-weight:600;font-size:14px;border-bottom:3px solid transparent}
+.tab{min-height:44px;display:inline-flex;align-items:center;padding:0 11px;text-decoration:none;color:#8b9bb4;font-weight:600;font-size:13.5px;white-space:nowrap;border-bottom:3px solid transparent}
 .tab.on{color:#e6edf6;font-weight:800;border-bottom-color:#3b82f6}
 .tab .n{margin-left:6px;font-size:11px;padding:1px 7px;border-radius:999px;background:#1f2a40;color:#aebbd0}
 .btn{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:0 13px;border-radius:8px;border:1px solid #243049;background:#1a2236;color:#e6edf6;font:inherit;font-size:12.5px;font-weight:600;cursor:pointer}
@@ -46,6 +46,24 @@ tr.sel td{background:rgba(59,130,246,.10)}
 .cat{display:grid;grid-template-columns:120px minmax(0,1fr) 78px;gap:7px 10px;align-items:center;font-size:12px}
 .cat .bar{height:10px;border-radius:5px;background:#1f2a40;overflow:hidden;display:flex}
 .cat .bar i{display:block;height:100%}
+.tabsep{align-self:center;width:1px;height:18px;background:#243049;margin:0 6px}
+.xev table{border-collapse:collapse;width:100%}
+.xev th{font-size:12px;font-weight:600;color:#8b9bb4;text-align:left;padding:9px 10px;background:#0c1220;border-bottom:1px solid #243049;white-space:nowrap}
+.xev td{padding:10px 10px;border-bottom:1px solid #1f2a40;vertical-align:top;font-size:12px}
+.xev td.nw{white-space:nowrap}
+.xline{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:11.5px;line-height:1.6;background:#0c1220;border:1px solid #243049;border-radius:8px;padding:10px 12px;white-space:pre-wrap;word-break:break-all;color:#c9d5e6}
+.xhl{background:rgba(245,158,11,.28);color:#fde68a;border-radius:3px;padding:0 2px}
+.xmut{color:#8b9bb4}
+.xgrid{display:grid;gap:3px;align-items:center;font-size:11.5px}
+.xc{height:22px;border-radius:4px;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:800}
+.xc.same{background:#1a2a3f;color:#5d7396}.xc.diff{background:rgba(239,68,68,.30);color:#fecaca}.xc.expl{background:rgba(59,130,246,.22);color:#bfdbfe}.xc.unk{background:repeating-linear-gradient(45deg,#1a2236,#1a2236 4px,#222c44 4px,#222c44 8px);color:#8b9bb4}
+.xbars{display:flex;align-items:flex-end;gap:3px;height:70px}
+.xbars i{flex:1;min-width:0;background:#3b82f6;border-radius:2px 2px 0 0;display:block}
+.xbars i.hi{background:#f87171}
+.xfld{display:flex;flex-direction:column;gap:4px;min-width:0}
+.xfld label{font-size:11.5px;color:#aebbd0;font-weight:600}
+.xin{min-height:34px;box-sizing:border-box;padding:6px 10px;border-radius:8px;border:1px solid #2f3d5c;background:#0c1220;color:#e6edf6;font-size:12.5px;display:flex;align-items:center;min-width:0}
+.tab .n.hot{background:rgba(239,68,68,.22);color:#fca5a5}
 </style>
 </helmet>
 <div style="min-height:100vh;box-sizing:border-box;padding:20px 24px 32px">
@@ -67,8 +85,15 @@ tr.sel td{background:rgba(59,130,246,.10)}
     <a class="tab" href="Main.dc.html">전체 현황</a>
     <a class="tab on" href="Hosts.dc.html">대상별<span class="n">6,062</span></a>
     <a class="tab" href="Checks.dc.html">항목별<span class="n">54</span></a>
-    <a class="tab" href="Intrusion.dc.html">침해 흔적<span class="n" style="background:rgba(239,68,68,.22);color:#fca5a5">3</span></a>
-    <a class="tab" href="Logins.dc.html">로그인 감시<span class="n" style="background:rgba(239,68,68,.22);color:#fca5a5">4</span></a>
+    <span class="tabsep" aria-hidden="true"></span>
+    <a class="tab" href="Intrusion.dc.html">침해 흔적<span class="n hot">3</span></a>
+    <a class="tab" href="Logins.dc.html">로그인 감시<span class="n hot">4</span></a>
+    <a class="tab" href="Files.dc.html">위변조 파일<span class="n hot">7</span></a>
+    <a class="tab" href="LogAnalysis.dc.html">로그 분석<span class="n">17</span></a>
+    <a class="tab" href="Cross.dc.html">교차 분석<span class="n">23</span></a>
+    <span class="tabsep" aria-hidden="true"></span>
+    <a class="tab" href="Patterns.dc.html">탐지 패턴<span class="n">46</span></a>
+    <a class="tab" href="Advisories.dc.html">보안 권고<span class="n hot">5</span></a>
     <a class="tab" href="Settings.dc.html">설정 · 예외<span class="n">12</span></a>
   </nav>
 

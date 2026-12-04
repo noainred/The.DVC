@@ -32,6 +32,23 @@ a{color:#93c5fd}a:hover{color:#bfdbfe}
 .code{display:block;padding:8px 10px;border-radius:8px;background:#0a0e17;border:1px solid #243049;font-family:"JetBrains Mono",ui-monospace,monospace;font-size:11.5px;white-space:pre-wrap;word-break:break-all;color:#cbd5e1}
 .step{display:flex;gap:10px;padding:10px 16px;border-bottom:1px solid #1f2a40;white-space:normal}
 .step .no{flex:0 0 22px;height:22px;border-radius:50%;background:#1f2a40;display:inline-flex;align-items:center;justify-content:center;font-size:11px;font-weight:800;color:#aebbd0}
+.tabsep{align-self:center;width:1px;height:18px;background:#243049;margin:0 6px}
+.xev table{border-collapse:collapse;width:100%}
+.xev th{font-size:12px;font-weight:600;color:#8b9bb4;text-align:left;padding:9px 10px;background:#0c1220;border-bottom:1px solid #243049;white-space:nowrap}
+.xev td{padding:10px 10px;border-bottom:1px solid #1f2a40;vertical-align:top;font-size:12px}
+.xev td.nw{white-space:nowrap}
+.xline{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:11.5px;line-height:1.6;background:#0c1220;border:1px solid #243049;border-radius:8px;padding:10px 12px;white-space:pre-wrap;word-break:break-all;color:#c9d5e6}
+.xhl{background:rgba(245,158,11,.28);color:#fde68a;border-radius:3px;padding:0 2px}
+.xmut{color:#8b9bb4}
+.xgrid{display:grid;gap:3px;align-items:center;font-size:11.5px}
+.xc{height:22px;border-radius:4px;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:800}
+.xc.same{background:#1a2a3f;color:#5d7396}.xc.diff{background:rgba(239,68,68,.30);color:#fecaca}.xc.expl{background:rgba(59,130,246,.22);color:#bfdbfe}.xc.unk{background:repeating-linear-gradient(45deg,#1a2236,#1a2236 4px,#222c44 4px,#222c44 8px);color:#8b9bb4}
+.xbars{display:flex;align-items:flex-end;gap:3px;height:70px}
+.xbars i{flex:1;min-width:0;background:#3b82f6;border-radius:2px 2px 0 0;display:block}
+.xbars i.hi{background:#f87171}
+.xfld{display:flex;flex-direction:column;gap:4px;min-width:0}
+.xfld label{font-size:11.5px;color:#aebbd0;font-weight:600}
+.xin{min-height:34px;box-sizing:border-box;padding:6px 10px;border-radius:8px;border:1px solid #2f3d5c;background:#0c1220;color:#e6edf6;font-size:12.5px;display:flex;align-items:center;min-width:0}
 </style>
 </helmet>
 <div style="min-height:100vh;box-sizing:border-box;padding:20px 24px 32px">
@@ -133,6 +150,26 @@ SHA-256  [파일 해시 — 64자]
       </div>
 
     </div>
+  </div>
+
+
+  <div class="card xev">
+    <div class="sect"><h2>근거 자료</h2><span class="sm">pl-file-01 의 판정이 무엇을 보고 나왔나</span><span style="flex:1"></span><button class="btn" type="button">근거 Excel</button></div>
+    <div style="overflow-x:auto">
+      <table style="min-width:900px">
+        <thead><tr><th>근거</th><th>어디서 · 어떻게 읽었나</th><th>읽은 시각</th><th>범위 · 건수</th><th>상태</th></tr></thead>
+        <tbody>
+          <tr><td style="font-weight:700">보안 이벤트 로그</td><td style="white-space:normal">게스트 안에서 이벤트 번호 4624 · 4625 · 4720 · 4732 · 1102 만 골라 읽음(VMware Tools 게스트 작업)</td><td class="nw">12-02 03:14</td><td style="white-space:normal">11-25 ~ 12-02 · 4625 2,140건 · 4624 1건 · 4720 1건 · 4732 1건</td><td class="nw"><span class="tag ok">읽음</span></td></tr>
+          <tr><td style="font-weight:700">시스템 이벤트 로그</td><td style="white-space:normal">이벤트 번호 7045(서비스 설치)</td><td class="nw">12-02 03:14</td><td style="white-space:normal">1건 — WinUpdateHelper</td><td class="nw"><span class="tag ok">읽음</span></td></tr>
+          <tr><td style="font-weight:700">백신 기록</td><td style="white-space:normal">Microsoft Defender 운영 로그의 5001 과 지금 상태</td><td class="nw">12-02 03:14</td><td style="white-space:normal">5001 1건 · 지금 꺼짐</td><td class="nw"><span class="tag ok">읽음</span></td></tr>
+          <tr><td style="font-weight:700">파일</td><td style="white-space:normal">C:\ProgramData\wuh.exe 의 SHA-256 · 서명 여부 · 만든 시각 — 본문은 읽지 않음</td><td class="nw">12-02 03:14</td><td style="white-space:normal">[파일 해시 — 64자] · 서명 없음</td><td class="nw"><span class="tag ok">읽음</span></td></tr>
+          <tr><td style="font-weight:700">이 계정의 지난 로그인</td><td style="white-space:normal">법인 쪽 저장소의 지난 90일 로그인 성공 기록</td><td class="nw">12-02 03:14</td><td style="white-space:normal">svc_backup 성공 212회 · 이 출발지 0회</td><td class="nw"><span class="tag ok">읽음</span></td></tr>
+          <tr><td style="font-weight:700">다른 대상 검색</td><td style="white-space:normal">저장된 결과에서 출발지 · 계정 · 해시로 검색 — 대상을 다시 건드리지 않음</td><td class="nw">12-02 03:15</td><td style="white-space:normal">5,096대 · 못 읽은 966대는 모름</td><td class="nw"><span class="tag warn">966대 못 봄</span></td></tr>
+          <tr><td style="font-weight:700">판정 규칙</td><td style="white-space:normal">규칙표 R-INTR 판 2026.12.02-1 — 실패 몰림 뒤 같은 출발지의 성공 + 지속성 + 방어 끄기</td><td class="nw">—</td><td style="white-space:normal">—</td><td class="nw"><span class="tag info">판 2026.12.02-1</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="sm" style="padding:10px 16px;white-space:normal">근거를 읽지 못한 대상은 판정에 넣지 않았습니다. 값의 원본(로그 줄 · 파일)은 대상 안에 그대로 있고, 포탈이 가진 것은 위 표의 요약과 걸린 줄의 발췌입니다 — ‘원본 열기’ 는 그 법인 엣지에 물어 보여 줍니다(관리자만).</div>
   </div>
 
 </div>
