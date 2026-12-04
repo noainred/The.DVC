@@ -77,7 +77,8 @@ async function open() {
       const { DatabaseSync } = await import('node:sqlite');
       const p = DB_PATH();
       fs.mkdirSync(path.dirname(p), { recursive: true, mode: 0o700 });
-      const db = openSqlite(new DatabaseSync(p));   // chmod 0600 · busy_timeout 먼저 · 잠금이면 닫고 던진다
+      // v3.79: 체크포인트 fsync 는 워커 스레드에서(util/walCheckpointer.js — 기동 33초 주 스레드 fsync 120ms 실측). 수명 중 지우지 않는 파일이다.
+      const db = openSqlite(new DatabaseSync(p), { walWorker: true });   // chmod 0600 · busy_timeout 먼저 · 잠금이면 닫고 던진다
       const st = prepare(db);
       try { fs.chmodSync(p, 0o600); } catch { /* best effort */ }
       lockRetry.ok();

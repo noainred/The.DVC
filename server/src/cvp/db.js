@@ -21,7 +21,7 @@
 import fs from 'node:fs';
 import crypto from 'node:crypto';   // v2.924(B-②): L2 내용 해시
 import zlib from 'node:zlib';       // v3.38 작업 전후 비교 스냅샷(장비마다 gzip JSON)
-import { createYielder } from '../util/timeSlice.js';
+import { createYielder, nextLoopTurn } from '../util/timeSlice.js';
 import { pushAll } from '../util/pushAll.js';
 import path from 'node:path';
 import { config } from '../config.js';
@@ -439,7 +439,8 @@ export async function saveDevices({ agent = LOCAL_AGENT, cvpId, devices = [], sa
   const per = Math.max(1, Math.floor(Number(txnDevices)) || SAVE_TXN_DEVICES);
   const list = Array.isArray(devices) ? devices : [];
   for (let i = 0; i < list.length; i += per) {
-    if (i > 0) await new Promise((r) => setImmediate(r));
+    // v3.79: setImmediate 한 번은 I/O 처리기 안에서 같은 바퀴의 check 단계로 이어져 타이머가 끼지 못한다(timeSlice.nextLoopTurn 머리말) — 조각 사이에 한 바퀴를 넘긴다.
+    if (i > 0) await nextLoopTurn();
     conn.exec('BEGIN');
     try {
       for (const d of list.slice(i, i + per)) {

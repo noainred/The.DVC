@@ -10,3 +10,12 @@
 - SSH 추적 로그(`proxy/sshExec.js trace/verbose`)에 비밀번호·개인키를 찍지 않는다. ssh2 debug 는 프로토콜 단계만 남긴다.
   구형 알고리즘 폴백은 협상 실패(`no matching …`)에만 1회이며 항상 추적 로그에 남긴다(조용한 하향 금지).
 
+
+## 스냅샷 파일(`store.js` · `sanswitch-latest.json`) — v3.79 멈춤 프로파일 확정분
+
+- 주기 끝 · 단건 · 엣지 재수집 묶음 · 안전 상한 타이머는 **`flushSnapshotsAsync`**(장비 단위 직렬화 + 양보 + `atomicWriteFileAsync`)로 쓴다 — 데모 162대에서 파일이 13.7MB 라
+  동기 flush(JSON.stringify 70ms + 동기 쓰기 · fsync)가 주기 끝마다 주 스레드를 멈췄다. 동기 `flushSnapshotsNow` 는 삭제(유령 방지)와 종료 flush 만.
+- 동기 쓰기는 **세대를 올리고 진행 중인 비동기 임시 파일을 먼저 지운다**(옛 본문이 새 본문을 덮지 않게) · 비동기가 dirty 를 가져간 동안에도 동기 · 종료 flush 는 쓴다 ·
+  동기 실패면 그 변경을 대기분으로 되돌린다. 회귀 `test/sanSnapAsync3790.test.js`(①~⑨).
+- 첫 읽기는 폴러 시작 때 `preloadSnapshots`(비동기 읽기) — 이미 생긴 맵은 덮지 않는다. 데모 조립은 한 줄(`demoBuildInTurn` — 한 대마다 루프 한 바퀴):
+  풀 일꾼마다 setImmediate 로 양보하면 네 일꾼이 같은 check 단계에서 잇달아 깨어나 네 대를 한 덩어리로 조립한다.

@@ -502,7 +502,11 @@ async function sampleOnceInner() {
   // 시간당 1줄 상태 로그(링 버퍼·journal)도 여기서 남긴다. 실패가 본 샘플링을 막지 않게 격리.
   try { pushAll(rows, memSampleRows()); maybeLogMem(ts); } catch { /* */ }
 
-  if (rows.length) { try { db.insertMany(rows, ts); } catch (e) { console.warn('[metrics] insert 실패:', e.message); } }
+  // v3.79: 조각 트랜잭션 판(insertManyAsync — 데모 1분 샘플 한 번이 한 트랜잭션으로 200~364ms 멈췄다 · 프로파일 확정). JSON 폴백 저장소는 동기 판만 있다.
+  if (rows.length) {
+    try { if (typeof db.insertManyAsync === 'function') await db.insertManyAsync(rows, ts); else db.insertMany(rows, ts); }
+    catch (e) { console.warn('[metrics] insert 실패:', e.message); }
+  }
 
   // VM 사용률 누적(인메모리) — 라이트사이징 리포트용. 행을 쌓지 않으므로(O(VM수) 메모리)
   // 5,850 VM 규모에서도 시계열 DB 폭증 없이 평균/피크를 관측한다.

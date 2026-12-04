@@ -9,6 +9,7 @@ import path from 'node:path';
 import { config } from '../config.js';
 import { atomicWriteFileSync, preserveCorrupt } from '../util/atomicWrite.js';
 import { registerStateFile } from '../util/stateFiles.js';
+import { registerExitFlush } from '../util/exitFlush.js';
 
 export const CURSOR_FILE = 'diskbad-cursors.json';
 registerStateFile(CURSOR_FILE);
@@ -33,8 +34,20 @@ export function cursorOf(serverId) {
   return c && Number.isFinite(c.created) ? c : null;
 }
 
-/** 여러 서버를 한 번에 적는다(서버마다 쓰지 않는다 — 수십 대를 읽은 뒤 한 번). null 이면 그 서버의 커서를 지운다. */
-export function saveCursors(map) {
+/**
+ * 여러 서버를 한 번에 적는다(서버마다 쓰지 않는다 — 수십 대를 읽은 뒤 한 번). null 이면 그 서버의 커서를 지운다.
+ * v3.79(2026-12-04 프로파일 확정): 스캔은 25대 묶음마다 이것을 불렀고 매번 **전 서버 파일**을 동기 원자 쓰기(fsync)했다 — 데모 1,200대 한 번에
+ *   48번 · 멈춤 304ms 의 37%(fsync · 직렬화). `defer: true` 면 메모리만 고치고 파일은 마지막 쓰기 뒤 WRITE_GAP_MS 가 지났을 때만 쓴다 —
+ *   스캔 끝(`flushCursors`) · 종료(registerExitFlush)에 나머지를 쓴다. 그 사이 강제 종료(SIGKILL · 정전)면 그 서버들은 다음에 다시 읽는다
+ *   (머리말 — 중앙이 중복을 거른다). cursorOf 는 메모리를 읽으므로 즉시 반영된다.
+ */
+export const WRITE_GAP_MS = 15_000;
+let _dirty = false; let _lastWrite = 0;
+function writeNow() {
+  _dirty = false; _lastWrite = Date.now();
+  try { atomicWriteFileSync(FILE(), JSON.stringify(load())); } catch (e) { console.warn(`[diskbad] 커서 파일 저장 실패: ${String(e?.message || e).slice(0, 160)}`); }
+}
+export function saveCursors(map, { defer = false } = {}) {
   const m = load();
   for (const [id, c] of Object.entries(map || {})) {
     if (!id) continue;
@@ -43,7 +56,11 @@ export function saveCursors(map) {
   }
   const keys = Object.keys(m);
   if (keys.length > MAX) for (const k of keys.sort((a, b) => (m[a].at || 0) - (m[b].at || 0)).slice(0, keys.length - MAX)) delete m[k];
-  try { atomicWriteFileSync(FILE(), JSON.stringify(m)); } catch (e) { console.warn(`[diskbad] 커서 파일 저장 실패: ${String(e?.message || e).slice(0, 160)}`); }
+  if (defer && Date.now() - _lastWrite < WRITE_GAP_MS) { _dirty = true; return; }
+  writeNow();
 }
+/** 미룬 쓰기를 지금 한다(스캔 끝 · 종료). 미룬 것이 없으면 아무것도 하지 않는다. */
+export function flushCursors() { if (_dirty) writeNow(); }
+registerExitFlush('diskbad-cursors', flushCursors);
 
-export function _resetCursorsForTest() { _mem = null; }
+export function _resetCursorsForTest() { _mem = null; _dirty = false; _lastWrite = 0; }

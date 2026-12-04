@@ -56,6 +56,44 @@ export function atomicWriteFileSync(file, data, { mode = 0o600 } = {}) {
 }
 
 /**
+ * atomicWriteFileSync 의 비동기판(v3.79 — 2026-12-04 멈춤 프로파일: SAN 스냅샷 13.7MB 를 주기 끝마다 동기로 쓰며 주 스레드가 멈췄다).
+ * 쓰기 · fsync · rename · 디렉터리 fsync 가 libuv 스레드 풀에서 돈다 — 주 스레드는 기다리지 않는다. 같은 정전 안전 순서(tmp → fsync → rename → 디렉터리 fsync).
+ *
+ * 같은 파일을 **동기로도** 쓰는 저장소(종료 flush · 삭제 즉시 쓰기)와 함께 쓸 때의 규약 — 옛 본문이 새 본문을 덮지 않게:
+ *   · `onTmp(tmp)` 로 임시 경로를 알린다. 동기 쪽은 자기 쓰기 **전에** 그 경로를 지운다(`fs.unlinkSync`) — rename 은 원자라 이 쓰기는
+ *     그 전에 끝났거나(그러면 동기 쪽이 뒤에 덮는다) ENOENT 로 실패한다.
+ *   · `stillWanted()` 를 매 await 뒤와 rename 직전에 본다 — false 면 임시 파일을 지우고 false 를 돌려준다(동기 쪽이 세대를 올렸다).
+ * @param {string} file
+ * @param {string|ArrayBufferView} data
+ * @param {{mode?:number, stillWanted?:() => boolean, onTmp?:(tmp:string|null) => void}} [opt]
+ * @returns {Promise<boolean>} 썼으면 true, stillWanted 가 거절해 그만뒀으면 false(오류는 던진다)
+ */
+export async function atomicWriteFileAsync(file, data, { mode = 0o600, stillWanted = () => true, onTmp = null } = {}) {
+  if (typeof data !== 'string' && !ArrayBuffer.isView(data)) {
+    const got = data === null ? 'null' : Array.isArray(data) ? 'array' : typeof data;
+    throw Object.assign(new TypeError(`atomicWrite: 본문은 문자열 · Buffer 여야 합니다(받은 것: ${got}) — ${path.basename(String(file))} 을 쓰지 않았습니다`), { code: 'ERR_INVALID_ARG_TYPE' });
+  }
+  const dir = path.dirname(file);
+  const tmp = path.join(dir, `.${path.basename(file)}.tmp-${process.pid}-${Date.now()}-t${threadId}-${++_tmpSeq}`);
+  const drop = async () => { try { await fs.promises.unlink(tmp); } catch { /* 없음 — 동기 쪽이 지웠다 */ } };
+  await fs.promises.mkdir(dir, { recursive: true });
+  if (!stillWanted()) return false;
+  onTmp?.(tmp);
+  try {
+    const fh = await fs.promises.open(tmp, 'w', mode);
+    try { await fh.writeFile(data); await fh.sync(); } finally { await fh.close(); }
+    try { await fs.promises.chmod(tmp, mode); } catch { /* */ }
+    if (!stillWanted()) { await drop(); return false; }
+    await fs.promises.rename(tmp, file);
+    try { const d = await fs.promises.open(dir, 'r'); try { await d.sync(); } finally { await d.close(); } } catch { /* */ }
+    return true;
+  } catch (e) {
+    await drop();
+    throw e;
+  } finally { onTmp?.(null); }
+}
+
+/**
  * v2.744(리드 후속 RY): 파일 로드 오류 사유를 **원문 글자 없이** 분류한다(순수 — 판정은 이 함수 하나).
  *   V8 의 JSON.parse 오류는 오류 위치 앞뒤 원문 약 10자를 싣는다(짧은 파일은 내용 **전부**) — 손상된 파일이 자격증명·토큰 파일이면 그 조각이
  *   평문 비밀번호 일부다(재현: `"password": SuperSecret123!` → `Unexpected token 'S', ..."assword": SuperSecre"... is not valid JSON`).

@@ -50,7 +50,7 @@ import { runBmUsageAlerts, alertStateInfo } from './notify.js';
 import { isMockMode } from '../mock/demo/flags.js'; // v2.708: 데모(mock)는 장비에 접속하지 않고 합성 행
 import { poolSettled } from '../util/pool.js'; // v2.579: 동시성 풀 단일 소스
 import { numOrNull } from '../util/numOrNull.js';
-import { createYielder } from '../util/timeSlice.js'; // 점검 반복 5회차 D4 — 대상 전수 정비 창 판정 사이 양보
+import { createYielder, nextLoopTurn } from '../util/timeSlice.js'; // 점검 반복 5회차 D4 — 대상 전수 정비 창 판정 사이 양보 · v3.79 주기 끝 단계 사이 루프 한 바퀴
 import { capStr } from '../util/capStr.js'; // v2.744(RV2744F-WEB-03): 상주 상세 문자열 평탄화
 import { idracAuthStopFor as mainIdracAuthStopFor, releaseIdracAuthStop } from '../idrac/poller.js'; // v2.590: 같은 iDRAC 계정을 쓰는 주 폴러의 인증 실패 정지
 import { withSlot, configureSlots, slotPeakReset } from './slots.js'; // v2.929(5단계): 전역 동시성 풀 — 집중 수집과 슬롯을 나눠 쓴다 · 6단계: 주기 최대 사용(수집 건강)
@@ -1146,6 +1146,9 @@ export async function pollBmUsageOnce({ trigger = 'auto', demoOnly = false } = {
     let cycleOps = null;
     try { cycleOps = await (await import('./cycleOps.js')).prepareCycleOps(results.filter((r) => r?.ok && r.built), { agent: agentName, rules: rulesNow || {}, now: Date.now() }); }
     catch (e) { cycleOps = { items: [], error: String(e?.message || e).slice(0, 200) }; }
+    // v3.79(2026-12-04 프로파일 — 데모 94.4초 233ms 멈춤): 주기 끝 단계(사실 비교 · 적재 · 변경 · Top-N · 로그 · 알림 · 건강)는 각자 동기 덩어리이고
+    //   사이의 await 는 이미 끝난 프라미스라 매크로태스크 경계가 없었다 — 여러 단계가 한 덩어리로 이어졌다. 단계 사이마다 루프 한 바퀴를 넘긴다.
+    await nextLoopTurn();
     // ⚠ `_perIf`·`_perFc` 는 화면 상세용 내부 배열이다 — DB 적재 경로로 넘기지 않는다(오염 방지).
     const rows = results.filter((r) => r?.ok && r.built)
       .map((r) => { const { _perIf: _a, _perFc: _b, ...row } = r.built.row; return row; });
@@ -1154,10 +1157,12 @@ export async function pollBmUsageOnce({ trigger = 'auto', demoOnly = false } = {
     const devices = okBuilt.flatMap((r) => r.built.devices || []);
     const mounts = okBuilt.flatMap((r) => r.built.mounts || []);
     const ins = await insertUsage(rows, config.agent?.name || '', { devices, mounts });
+    await nextLoopTurn();
     let changeRes = null;
     if (cycleOps?.items?.length) {
       try { changeRes = await (await import('./opsDb.js')).changeWriteBatch({ agent: agentName, items: cycleOps.items }); }
       catch (e) { changeRes = { ok: false, reason: String(e?.message || e).slice(0, 200) }; }
+      await nextLoopTurn();
     }
     // 8b단계 ⑳: 프로세스 Top-N — ##TOP 을 읽은 서버만(missing · 꺼짐은 적지 않는다 — ‘표본 없음’). 데모 대상은 합성 값(같은 저장 경로). 실패해도 수집은 실패가 아니다.
     let topRes = null;
@@ -1168,6 +1173,7 @@ export async function pollBmUsageOnce({ trigger = 'auto', demoOnly = false } = {
       if (topItems.length) topRes = await topWriteBatch({ agent: agentName, items: topItems });
     } catch (e) { topRes = { ok: false, errors: [String(e?.message || e).slice(0, 200)] }; }
     if (topRes && !topRes.ok && _srcErrLog('top', (topRes.errors || [])[0] || 'top-write')) console.warn(`[bmusage] 프로세스 Top-N 적재 실패(그 주기 표본만 없다): ${(topRes.errors || [])[0] || ''}`);
+    await nextLoopTurn();
     // 8b 반증 F5: 수집 세션의 접속 계정 · 대상이 본 출발 주소 — 저활용 ‘활동 흔적’ 이 포탈 자신의 SSH 로그인을 빼는 데 쓴다(인메모리 · 이 노드 · 계정 이름만 — 비밀 없음).
     try { const I = await import('./idle.js'); for (const r of results) if (r?.target?.key && r?.os?.ok && r.target.osHost) I.noteSelfLogin(r.target.key, r.target.osHost.username || 'root', r.os.perf?.changes?.value?.selfIp ?? null); } catch { /* 기록 실패는 활동 판정을 ‘계정만’ 으로 둔다 */ }
     // 7a단계: 로그 분석 — 파싱 · 분류 · 한 트랜잭션 쓰기(위치 비교 후 쓰기) · 함대 요약. 데모 대상은 합성 출력(같은 파서 · 분류 · 쓰기).
@@ -1177,6 +1183,7 @@ export async function pollBmUsageOnce({ trigger = 'auto', demoOnly = false } = {
       logRes = await L.finishLogCycle(results, logCtx, { demoStdout: DL ? (tg, nowT) => (demo.isDemoBmTarget(tg) ? DL.demoLogStdout(tg, nowT, logCtx?.cursors?.get(tg.key) || null) : null) : null });
     } catch (e) { logRes = { error: String(e?.message || e).slice(0, 200) }; }
     if (logRes?.error && _srcErrLog('logs', logRes.error)) console.warn(`[bmusage] 로그 분석 주기 실패(로그만 이번 주기에 없다 — 읽기 위치는 넘어가지 않는다): ${logRes.error}`);
+    await nextLoopTurn();
     /*
      * 임계 초과 알림(v2.551). ⚠ **적재 뒤에** 판정한다(알림은 저장된 값을 근거로 한다).
      * ⚠ 실패해도 수집을 실패로 만들지 않는다 — 알림은 부가 기능이고, 사유는 `_last` 에 남긴다.
@@ -1187,12 +1194,15 @@ export async function pollBmUsageOnce({ trigger = 'auto', demoOnly = false } = {
     const targetsByKey = new Map(targets.map((x) => [x.key, x]));
     try { alerts = await runBmUsageAlerts(rows, { ...settings, runMs: Date.now() - t0, ...(mj ? { maintJudge: mj } : {}), targetOf: (k) => targetsByKey.get(k) || null }); }
     catch (e) { alerts = { ok: false, error: String(e?.message || e).slice(0, 200) }; }
+    await nextLoopTurn();
     // 6단계 수집 건강 — 적재 뒤 · 알림 판정 앞(‘수집 건강’ 규칙이 이번 주기 값을 쓴다).
     await recordCycleHealth({ results, t0, intervalMs, peakPlan });
+    await nextLoopTurn();
     // v2.929(5단계): 리눅스 성능 알림 규칙(켠 규칙이 있을 때만 — 판정 입력은 이 노드가 이미 만든 값). 실패해도 수집은 실패가 아니다.
     let perfAlerts = null;
     try { perfAlerts = rulesNow ? await runCyclePerfAlerts(results, { settings, rules: rulesNow, agent: agentName, targets, cycleStartAt: t0 }) : null; }
     catch (e) { perfAlerts = { ok: false, error: String(e?.message || e).slice(0, 200) }; }
+    await nextLoopTurn();
     // 8a단계: ‘창 끝 뒤 억제 0’ 점검 — 이번 주기에 적용한 억제(수집 건너뜀 · 알림 보류 · 자동 집중)를 파일 기준으로 다시 만든 판정과 대조(수집 건강 행).
     let maintAudit = null;
     // 7회차 C1: 이 주기 묶음만 점검한다(파트 장애 보류 기록은 그 폴러가 — 먼저 부른 쪽이 통째로 비우던 것)

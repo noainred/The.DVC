@@ -31,6 +31,15 @@ fs.renameSync = function (from, to) {
   }
   return realRename.apply(this, arguments);
 };
+// v3.79: 주기 끝 · 단건 · 타이머 flush 는 비동기 원자 쓰기(fs.promises.rename)다 — 같은 횟수 계산에 넣는다.
+const realRenameP = fs.promises.rename;
+fs.promises.rename = async function (from, to) {
+  if (path.resolve(String(to)) === path.resolve(FILE)) {
+    if (failNext > 0) { failNext--; const e = new Error('ENOSPC: no space left on device (테스트)'); e.code = 'ENOSPC'; throw e; }
+    writes++;
+  }
+  return realRenameP.apply(this, arguments);
+};
 
 const { setDataSource } = await import('../src/runtime-settings.js');
 setDataSource('live');
@@ -50,7 +59,7 @@ test.before(() => {
     ids.push(d.id);
   }
 });
-test.after(() => { fs.renameSync = realRename; fs.rmSync(TMP, { recursive: true, force: true }); });
+test.after(() => { fs.renameSync = realRename; fs.promises.rename = realRenameP; fs.rmSync(TMP, { recursive: true, force: true }); });
 
 test('① 실제 폴러 한 주기(8대) — 파일 쓰기는 1회이고 내용은 맵과 같다', async () => {
   writes = 0;

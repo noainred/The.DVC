@@ -39,6 +39,7 @@ import { chunkedDelete } from '../util/chunkedPrune.js';
 import { PERF_COL_NAMES, PEAK_SQL_COLS, PEAK_META_COLS } from './perfCols.js';
 import * as month from './monthStore.js'; // v2.922: 5분 원시·롤업·장치별 이력은 시간 단위 파일(이 파일은 최신값·장치 목록·마이그레이션 상태)
 import { SNAPSHOT_RESULT_MAX } from './snapshot/command.js'; // v2.923 진단 스냅샷 보관 상한(반증 R4 — 단일 원천)
+import { nextLoopTurn } from '../util/timeSlice.js'; // v3.79: 적재 조각 사이 루프 한 바퀴
 const lockRetry = createLockRetry();
 export { DAY_OFFSET_MIN, dayKey };
 
@@ -448,7 +449,7 @@ export async function insertUsage(rows = [], agent = '', { devices = [], mounts 
   const acc = { wOk: true, inserted: 0, duplicates: 0, devInserted: 0, wErr: [], devErr: [], mntErr: [], latestErr: null };
   const chunks = chunkByServer(valid, devices, mounts, chunkRows);
   for (let ci = 0; ci < chunks.length; ci++) {
-    if (ci) await new Promise((r) => { setImmediate(r); });   // 조각 COMMIT 뒤 양보(v2.932 E1-03)
+    if (ci) await nextLoopTurn();   // 조각 COMMIT 뒤 양보(v2.932 E1-03) — v3.79: setImmediate 한 번은 check 단계에서 곧바로 이어질 수 있어 루프 한 바퀴로
     const c = chunks[ci];
     // ① 5분 원시 → 1시간 → 1일(시간 단위 파일). INSERT OR IGNORE + 새로 들어간 행만 롤업(이중 계수 금지 — monthStore).
     const w = await month.writeServerRows(c.rows, agent).catch((e) => ({ ok: false, inserted: 0, duplicates: 0, errors: [String(e?.message || e).slice(0, 200)] }));

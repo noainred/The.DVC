@@ -30,6 +30,7 @@ import { summarize, isBad, PART_STATE, COLLECTION_KINDS } from './types.js';
 import { extractIdracParts } from './extract/idrac.js';
 import { summarizeRegistryError } from '../util/registryCore.js'; // v2.744(리드 후속 RY): 등록부 오류 사유는 요약(원문 없음)
 import { extractStorageParts } from './extract/storage.js';
+import { drainGenerator, drainGeneratorSliced, nextLoopTurn } from '../util/timeSlice.js';
 
 const t = (v) => String(v ?? '').trim();
 export const devKeyOf = (agent, deviceId) => `${t(agent)}|${t(deviceId)}`;
@@ -40,7 +41,15 @@ export const REGISTRY_SCOPES = Object.freeze(['idrac', 'storage', 'sanswitch']);
  * @param {object} deps 주입(테스트 가능하게) — 실제 배선은 `runScan()` 이 한다.
  * @returns {{devices:Array, parts:Array, open:Array, scanned:object, deviceOk:Record<string,boolean>, kindFailed:Record<string,string[]>}}
  */
-export function scanFrom({
+export function scanFrom(deps = {}) { return drainGenerator(scanSteps(deps)); }
+
+/**
+ * v3.79(2026-12-04 멈춤 프로파일 — 데모 첫 점검 271ms): scanFrom 과 같은 판정(같은 코어 `scanSteps`)을 장비 사이에서 sliceMs 마다 양보하며 돈다.
+ *   운영 경로(`runScan`)는 이것을 쓴다 — 965대 × 부품 추출을 한 동기 덩어리로 하지 않게. 결과는 scanFrom 과 같다(test/partFaultSlice3790).
+ */
+export async function scanFromAsync(deps = {}, { sliceMs = 15 } = {}) { return drainGeneratorSliced(scanSteps(deps), sliceMs); }
+
+function* scanSteps({
   idracServers = [], invOf = () => null, invFresh = () => true,
   storageDevices = [], storageSnapOf = () => null,
   sanDevices = [], sanSnapOf = () => null, extractSan = null,
@@ -64,6 +73,7 @@ export function scanFrom({
 
   // ── 물리 서버(iDRAC) ────────────────────────────────────────────────────────
   for (const s of idracServers) {
+    yield;
     const id = t(s?.id);
     if (!id) continue;
     scanned.idrac.devices += 1;
@@ -98,6 +108,7 @@ export function scanFrom({
 
   // ── 스토리지 ────────────────────────────────────────────────────────────────
   for (const d of storageDevices) {
+    yield;
     const id = t(d?.id);
     if (!id) continue;
     scanned.storage.devices += 1;
@@ -116,6 +127,7 @@ export function scanFrom({
 
   // ── SAN 스위치(v2.548 F9) ─────────────────────────────────────────────────────
   for (const d of sanDevices) {
+    yield;
     const id = t(d?.id);
     if (!id) continue;
     scanned.sanswitch.devices += 1;
@@ -187,6 +199,8 @@ export async function runScan() {
   const servers = (() => { try { return idracReg.loadRegistry(); } catch { return []; } })();
   const snaps = new Map();
   try { for (const s of stStore.localSnapshots()) snaps.set(s.deviceId, s); } catch { /* 스냅샷 없음 */ }
+  // v3.79: SAN 스냅샷 파일(데모 13.7MB)을 처음 읽는 것이 이 점검이면 동기 읽기 대신 비동기로 — 폴러는 시차 기동이라 이 점검(22초)보다 늦게 뜬다.
+  try { if (typeof swStore.preloadSnapshots === 'function' && await swStore.preloadSnapshots()) await nextLoopTurn(); } catch { /* load() 가 정한다 */ }
   const swSnaps = new Map();
   try { for (const s of swStore.localSnapshots()) swSnaps.set(s.deviceId, s); } catch { /* 스냅샷 없음 */ }
   const devices = (() => { try { return stReg.devicesForThisNode(); } catch { return []; } })();
@@ -196,7 +210,7 @@ export async function runScan() {
   const loadErrOf = (m) => { try { return m.registryLoadError?.() || null; } catch (e) { return { at: Date.now(), reason: String(e?.message || e).slice(0, 200) }; } };
   const registryUnreadable = {};
   for (const [sc, m] of [['idrac', idracReg], ['storage', stReg], ['sanswitch', swReg]]) { const e = loadErrOf(m); if (e) registryUnreadable[sc] = e; }
-  return scanFrom({
+  return scanFromAsync({
     idracServers: servers.filter((s) => t(s?.type) !== 'ome'),   // 관리 콘솔 등록은 물리 서버가 아니다
     invOf: (id) => { try { return getInventory(id); } catch { return null; } },
     invFresh: (id) => { try { return !inventoryStale(id, MAX_AGE); } catch { return false; } },

@@ -84,7 +84,8 @@ test('③ SAN 단건 수집은 flush 인자를 받는다 — flush:false 면 스
   const m = code.match(/export async function collectDeviceNow\(([^)]*)\)\s*\{([\s\S]*?)\n\}/);
   assert.ok(m, 'collectDeviceNow 를 찾는다');
   assert.match(m[1], /flush\s*=\s*true/, 'flush 인자(기본 true)');
-  assert.match(m[2], /if\s*\(\s*flush\s*\)\s*flushSnapshotsNow\(\)/, 'flush 일 때만 쓴다');
+  // v3.79: SAN 은 비동기 판(flushSnapshotsAsync — 주 스레드를 멈추지 않는다)으로 쓴다 — 'flush 일 때만' 은 그대로.
+  assert.match(m[2], /if\s*\(\s*flush\s*\)\s*\{?\s*(?:try\s*\{\s*)?(?:await\s+)?flushSnapshots(?:Now|Async)\(\)/, 'flush 일 때만 쓴다');
   const pull = stripComments(fsMod.readFileSync(new URL('../src/agent/storageConfigPull.js', import.meta.url), 'utf8'));
   assert.match(pull, /collectDeviceNow\(String\(id\),\s*\{\s*flush:\s*false\s*\}\)/, '스토리지 재수집 묶음은 flush:false');
   assert.match(pull, /flushSnapshotsNow\(\)/, '묶음 끝에 한 번 쓴다');

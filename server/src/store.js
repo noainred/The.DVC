@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { snapCacheSweep } from './util/snapCache.js'; // v2.617
 import { config, loadVcenterConfig , secretsReady, clampIntervalMs } from './config.js';
 import { withJob } from './perf/monitor.js'; // v2.498: 스톨 발생 시 '진행 중 작업' 표시(계측 전용)
-import { generateSnapshot } from './mock/generator.js';
+import { generateSnapshot, generateSnapshotAsync } from './mock/generator.js';
 import { collectFromVCenter, vcAuthGuard, isVcAuthError } from './vcenter/restClient.js';
 import { describeError } from './util/errors.js';
 import { latestPowerByHostName, latestPowerByServiceTag, allMeasuredPower, vcPowerKey, vcPowerSkipReason, vcPowerSkippedOf } from './idrac/service.js';
@@ -17,7 +17,7 @@ import { applyMutes } from './alarm-mutes.js';
 import { getDataSource } from './runtime-settings.js';
 import { buildIpamRows, buildIpamRowsAsync, ipamRevKey } from './ipam/ledger.js';
 import { scanResultCount } from './ipam/scanStore.js'; // v2.731 A6-02: 원장 규모(동기/양보 경로 선택)
-import { createYielder } from './util/timeSlice.js';
+import { createYielder, nextLoopTurn } from './util/timeSlice.js';
 import { syncLedger } from './ipam/db.js';
 import { getInventory, pruneInventory } from './central/inventory.js';
 import { isStopped } from './security/emergencyStop.js';
@@ -335,7 +335,14 @@ class Store {
       if (isStopped()) return;
       const dataSource = getDataSource();
       if (dataSource === 'mock') {
-        this.snapshot = withRollups(applyAlarmMutes(await overlayIdracPower(generateSnapshot())));
+        // v3.79(2026-12-04 프로파일 — 데모 갱신이 다른 동기 작업과 이어져 201ms 멈춤): 합성(generateSnapshot — VM 5,991대 87~160ms 실측) ·
+        //   전력 덧씌우기 · 롤업은 각각 동기 덩어리다 — 사이에 루프 한 바퀴를 넘긴다(데모 전용 경로 · 결과는 같다).
+        // v3.79: 합성 자체도 vCenter 사이에서 양보한다(generateSnapshotAsync — 같은 코어 · 단독 실측 100~190ms).
+        const gen = await generateSnapshotAsync();
+        await nextLoopTurn();
+        const withPower = await overlayIdracPower(gen);
+        await nextLoopTurn();
+        this.snapshot = withRollups(applyAlarmMutes(withPower));
         this._merged = true;
         this.syncLedger();
         return;

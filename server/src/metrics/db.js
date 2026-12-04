@@ -17,7 +17,7 @@ import path from 'node:path';
 import { config } from '../config.js';
 import { openSqlite, retryOnLock } from '../util/sqliteOpen.js'; // v2.613 PERSIST2613-03: open 코어는 하나
 import { pushAll } from '../util/pushAll.js';
-import { createYielder } from '../util/timeSlice.js';
+import { createYielder, runSlicedTxn } from '../util/timeSlice.js';
 
 const DB_PATH = config.temp.dbPath; // reuse the temp/metrics DB path
 
@@ -32,7 +32,7 @@ function initSqlite() {
     // busy_timeout: 동시 접근 시 즉시 SQLITE_BUSY 실패 대신 대기 — journal_mode 보다 **먼저**(v2.597 L2597-02).
     // v2.613 PERSIST2613-03: chmod(DB2611-01) → busy_timeout → WAL/NORMAL 을 openSqlite 가 한다. 예전 손 사본은 busy_timeout 을
     //   두 번 걸고 journal_mode 의 잠금 오류를 삼켰다(규칙 2 위반 — 바로 뒤 CREATE 가 같은 잠금으로 던져 실효는 없었다).
-    const db = openSqlite(new DatabaseSync(DB_PATH));
+    const db = openSqlite(new DatabaseSync(DB_PATH), { walWorker: true });   // v3.79: 체크포인트 fsync 는 워커 스레드에서(util/walCheckpointer.js — 기동 15.6초 fsync 1.13초 실측)
     try { fs.chmodSync(DB_PATH, 0o600); } catch { /* best effort — openSqlite 가 이미 했다(secAudit2535 스윕 규약 유지) */ }
     try {
       db.exec(`
@@ -199,6 +199,15 @@ function initSqlite() {
       return bucket.all(bucketMs, bucketMs, metric, k, sinceTs, limit).reverse().map((r) => ({ ts: r.b, avg: round1(r.avg), min: round1(r.min), max: round1(r.max) }));
     };
     const implRecentAvg = (metric, sinceTs) => { const map = new Map(); for (const r of recentAvgAll.all(metric, sinceTs)) map.set(r.k, { avg: round1(r.avg), max: round1(r.max) }); return map; };
+    // 적재한 행 [a, b) 의 최신값(생략분 포함 — 위 insertMany 머리말) — 동기 · 조각 판이 같은 본문을 쓴다.
+    const noteLatest = (rows, a, b, ts) => {
+      for (let i = a; i < b; i++) {
+        const r = rows[i];
+        if (policyKeyFor(r.metric)) { const sk = `${r.metric} ${r.k}`; const cur = lastSeen.get(sk); if (!cur || ts >= cur.ts) lastSeen.set(sk, { v: r.v, ts }); }
+        const c = latestCache.get(r.metric);
+        if (c) { const cur = c.get(r.k); if (!cur || ts >= cur.ts) c.set(r.k, { v: r.v, ts }); }
+      }
+    };
     const deadbandPolicyOf = (metric) => { const pk = policyKeyFor(metric); const p = pk ? deadbandPolicy[pk] : null; return p && p.eps > 0 ? p : null; };
     return {
       kind: 'sqlite',
@@ -216,11 +225,27 @@ function initSqlite() {
           for (const r of rows) insHour.run(r.metric, r.k, h, r.v, r.v, r.v);  // 롤업은 전량
           db.exec('COMMIT');
         } catch (e) { try { db.exec('ROLLBACK'); } catch { /* */ } throw e; }
-        for (const r of rows) {
-          if (policyKeyFor(r.metric)) { const sk = `${r.metric} ${r.k}`; const cur = lastSeen.get(sk); if (!cur || ts >= cur.ts) lastSeen.set(sk, { v: r.v, ts }); }
-          const c = latestCache.get(r.metric);
-          if (c) { const cur = c.get(r.k); if (!cur || ts >= cur.ts) c.set(r.k, { v: r.v, ts }); }
-        }
+        noteLatest(rows, 0, rows.length, ts);
+      },
+      /**
+       * v3.79(2026-12-04 프로파일 확정 — 데모 1분 샘플 한 번이 insertMany 한 트랜잭션으로 200~364ms 멈췄다): insertMany 와 같은 결과를
+       * **조각 트랜잭션**(util/timeSlice.js runSlicedTxn — 행 사이에서만 자르고 COMMIT 뒤 양보)으로. 한 행의 원본 · 시간 롤업은 같은 조각에 든다
+       * (원본에만 있고 롤업에 없는 표본이 생기지 않게). 최신값 캐시는 COMMIT 된 조각의 행만. 조각이 실패하면 그 조각만 되돌리고 던진다
+       * (앞 조각은 이미 들어갔다 — 다음 샘플이 이어 적는다). 폴러(샘플러)는 이것을 쓴다 · 동기 insertMany 는 기동 시드 · 시험용으로 남긴다.
+       * @returns {Promise<{chunks:number}>}
+       */
+      insertManyAsync: async (rows, ts, { sliceMs = 15 } = {}) => {
+        const list = Array.isArray(rows) ? rows : [];
+        const { store, skipped } = splitByDeadband(list, ts, lastKept, deadbandPolicy);
+        _skippedTotal += skipped;
+        const keep = new Set(store);
+        const h = Math.floor(ts / HOUR) * HOUR;
+        const r = await runSlicedTxn(db, list, (x) => {
+          if (keep.has(x)) ins.run(x.metric, x.k, x.v, ts);
+          insHour.run(x.metric, x.k, h, x.v, x.v, x.v);  // 롤업은 전량
+        }, { sliceMs, onCommit: (a, b) => noteLatest(list, a, b, ts) });
+        if (!r.ok) throw r.error;
+        return { chunks: r.chunks };
       },
       /** 진단용 — dead-band 로 생략한 누적 행 수(설정 화면·로그에서 효과 확인). */
       deadbandSkipped: () => _skippedTotal,

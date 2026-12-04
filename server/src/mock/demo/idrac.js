@@ -16,6 +16,7 @@ import { isMockMode, demoHash, demoRand, demoIp } from './flags.js';
 import { mockServiceTag } from '../seed.js';
 import { parseThermalTemp, parseThermalFan, parseRedfishSensor } from '../../idrac/sensorDetail.js';
 import { pushAll } from '../../util/pushAll.js';
+import { createYielder, nextLoopTurn } from '../../util/timeSlice.js';
 import { BM_ONLY_SITES, mockSiteBareMetal } from '../generator.js';
 
 const MIN = 60_000;
@@ -511,20 +512,22 @@ export async function mockIdracDemoTick(snapshot, { now = Date.now() } = {}) {
     _sensorBackfilled = true;
     // 24시간 · 5분 간격 — 서버 상세 센서 탭·스파크라인이 기동 직후부터 그려지게(실장비 폴러는 1분마다 쌓는다).
     // v3.26.0: 시연 규모(789대 × 288시점 ≈ 23만 표본)에서 한 번에 돌면 기동 직후 이벤트 루프가 1초 넘게 멈췄다 — 시점 몇 개마다 양보.
-    let steps = 0;
+    // v3.79(2026-12-04 프로파일 — 기동 4.9초 353ms 멈춤): 12시점마다(1,200대면 약 1만 4천 표본) 양보하던 것을 시간 기준으로(시점마다 확인).
+    const yb = createYielder(15);
     for (let t = now - DAY; t < now - 4 * MIN; t += 5 * MIN) {
       for (const { server, profile } of list) {
         const r = demoSensorReadingAt(profile, t);
         pushSensorSample(server.id, { t, cpuUsagePct: r.cpuUsagePct, temps: r.temps, fans: r.fans });
       }
-      if (++steps % 12 === 0) await yieldNow();
+      await yb();
     }
   }
   let refreshed = 0;
-  let n = 0;
+  // v3.26.0: 시연 규모(1,200대)에서는 인벤토리가 30분마다 한꺼번에 낡아 한 틱에 전부 다시 만든다 — 양보(이벤트 루프를 길게 잡지 않게).
+  //   v3.79: 100대마다(개수 기준)는 인벤토리를 다시 만드는 서버가 몰리면 100대 사이가 길었다(기동 6.6초 185ms 실측) — 시간 기준으로.
+  const yi = createYielder(15);
   for (const { server, profile } of list) {
-    // v3.26.0: 시연 규모(1,200대)에서는 인벤토리가 30분마다 한꺼번에 낡아 한 틱에 전부 다시 만든다 — 100대마다 양보(이벤트 루프를 길게 잡지 않게).
-    if (++n % 100 === 0) await yieldNow();
+    await yi();
     const r = demoSensorReadingAt(profile, now);
     pushSensorSample(server.id, { t: now, cpuUsagePct: r.cpuUsagePct, temps: r.temps, fans: r.fans });
     setThermalDetail(server.id, demoThermalDetail(r), now);
@@ -547,19 +550,33 @@ export async function mockIdracDemoTick(snapshot, { now = Date.now() } = {}) {
     _metricsBackfill = backfillTrendMetrics(await demoServers(snapshot), { now }).catch((e) => { console.warn(`[mock] iDRAC 추이 백필 실패: ${e?.message || e}`); });
   }
   if (!_powerBackfill) _powerBackfill = backfillPower(list, { now }).catch((e) => { console.warn(`[mock] iDRAC 전력 백필 실패: ${e?.message || e}`); });
-  // v3.75.0: 게스트 조사 스케줄 데모 작업(guest-scans.json 이 없을 때 한 번 · 게스트 접속 0 — mock/demo/guestscan.js).
-  Promise.all([import('./guestscan.js'), import('../../security/guestScanScheduler.js')]).then(([m, gs]) => m.ensureGuestScanDemo(snapshot, { now, seed: gs.seedDemoGuestScans })).catch((e) => { console.warn(`[mock] 게스트 조사 스케줄 데모 실패: ${e?.message || e}`); });
-  // v3.75.0: 위키 · 게시판 · 이슈 샘플(각 저장소가 비었고 파일이 없을 때 한 번 · 작성자 demo-* · 알림 채널로 보내지 않음 — mock/demo/docs.js).
-  import('./docs.js').then((m) => m.ensureDocsDemo(snapshot, { now })).catch((e) => { console.warn(`[mock] 위키 · 게시판 · 이슈 데모 실패: ${e?.message || e}`); });
-  // v3.75.0: 엣지 토큰 맞추기 — 개별 토큰(평문 없음) · 자동 적용 기록(파일이 없을 때 한 번), 그 뒤 틱마다 데모 토큰의 마지막 사용 시각(mock/demo/edgetoken.js).
-  import('./edgetoken.js').then(async (m) => { await m.ensureEdgeTokenDemo({ now }); await m.touchEdgeTokenDemo(now); }).catch((e) => { console.warn(`[mock] 엣지 토큰 데모 실패: ${e?.message || e}`); });
-  // v3.75.0: 백업 실행 · 포탈 백업 VM 지난 기록(두 파일이 없을 때 한 번 · Veeam 접속 0 — mock/demo/backupRun.js).
-  import('./backupRun.js').then((m) => m.ensureBackupRunDemo(snapshot, { now })).catch((e) => { console.warn(`[mock] 백업 실행 데모 실패: ${e?.message || e}`); });
-  // v3.75.0: IP 스캔 — 데모 엣지 5곳의 대역 · 결과 · 실행 이력 · 로그 · IP 변화(스캔 파일이 없을 때 한 번), 그 뒤 틱마다 주기가 지난 데모 엣지를 보고(장비 접속 0 — mock/demo/ipscan.js).
-  import('./ipscan.js').then(async (m) => { await m.ensureIpScanDemo(snapshot, { now }); await m.tickIpScanDemo(snapshot, { now }); }).catch((e) => { console.warn(`[mock] IP 스캔 데모 실패: ${e?.message || e}`); });
+  // v3.79(2026-12-04 프로파일 — 기동 7.2초 241ms 멈춤): 아래 데모 다섯 가지를 예전에는 각자 import().then 으로 띄워 **같은 마이크로태스크 묶음에서**
+  //   잇달아 돌았다(IP 스캔 시드 · 틱 · 백업 실행 · 게스트 조사 · 문서 — 각자 수십 ms 동기). 한 줄로 세우고 사이마다 루프 한 바퀴를 넘긴다.
+  //   앞 줄이 아직 돌고 있으면 이번 틱은 건너뛴다(각 단계는 '파일이 없을 때 한 번' 이거나 틱마다 같은 일이라 다음 틱에 한다). 기다리지 않는다 — 폴 틱을 붙잡지 않게.
+  if (!_sideDemoRun) {
+    const steps = [
+      // v3.75.0: 게스트 조사 스케줄 데모 작업(guest-scans.json 이 없을 때 한 번 · 게스트 접속 0 — mock/demo/guestscan.js).
+      ['게스트 조사 스케줄 데모', async () => { const [m, gs] = await Promise.all([import('./guestscan.js'), import('../../security/guestScanScheduler.js')]); await m.ensureGuestScanDemo(snapshot, { now, seed: gs.seedDemoGuestScans }); }],
+      // v3.75.0: 위키 · 게시판 · 이슈 샘플(각 저장소가 비었고 파일이 없을 때 한 번 · 작성자 demo-* · 알림 채널로 보내지 않음 — mock/demo/docs.js).
+      ['위키 · 게시판 · 이슈 데모', async () => { const m = await import('./docs.js'); await m.ensureDocsDemo(snapshot, { now }); }],
+      // v3.75.0: 엣지 토큰 맞추기 — 개별 토큰(평문 없음) · 자동 적용 기록(파일이 없을 때 한 번), 그 뒤 틱마다 데모 토큰의 마지막 사용 시각(mock/demo/edgetoken.js).
+      ['엣지 토큰 데모', async () => { const m = await import('./edgetoken.js'); await m.ensureEdgeTokenDemo({ now }); await m.touchEdgeTokenDemo(now); }],
+      // v3.75.0: 백업 실행 · 포탈 백업 VM 지난 기록(두 파일이 없을 때 한 번 · Veeam 접속 0 — mock/demo/backupRun.js).
+      ['백업 실행 데모', async () => { const m = await import('./backupRun.js'); await m.ensureBackupRunDemo(snapshot, { now }); }],
+      // v3.75.0: IP 스캔 — 데모 엣지 5곳의 대역 · 결과 · 실행 이력 · 로그 · IP 변화(스캔 파일이 없을 때 한 번), 그 뒤 틱마다 주기가 지난 데모 엣지를 보고(장비 접속 0 — mock/demo/ipscan.js).
+      ['IP 스캔 데모', async () => { const m = await import('./ipscan.js'); await m.ensureIpScanDemo(snapshot, { now }); await nextLoopTurn(); await m.tickIpScanDemo(snapshot, { now }); }],
+    ];
+    _sideDemoRun = (async () => {
+      for (const [what, step] of steps) {
+        await nextLoopTurn();
+        try { await step(); } catch (e) { console.warn(`[mock] ${what} 실패: ${e?.message || e}`); }
+      }
+    })().finally(() => { _sideDemoRun = null; });
+  }
   return { servers: list.length, inventoryRefreshed: refreshed, demo: true };
 }
 
+let _sideDemoRun = null;   // v3.79: 데모 다섯 가지 한 줄(위 mockIdracDemoTick)
 const yieldNow = () => new Promise((r) => setImmediate(r));
 
 let _dcLinked = false;
@@ -672,9 +689,13 @@ export async function backfillPower(list, { now = Date.now() } = {}) {
   if (!isMockMode() || !list.length) return { skipped: 'empty' };
   const { getDb } = await import('../../idrac/db.js');
   const db = await getDb();
-  const need = list.filter(({ server }) => {
-    try { const st = db.hourlyStats ? db.hourlyStats(server.id, now - 14 * DAY, now - 2 * DAY) : []; return !(st && st.length >= 3); } catch { return true; }
-  });
+  // v3.79(2026-12-04 프로파일 — 기동 7.1초 590ms 멈춤): 서버마다 시간 롤업 조회(789~1,200대)를 한 덩어리로 돌았다 — 서버 사이 시간 기준 양보.
+  const need = [];
+  const yn = createYielder(15);
+  for (const x of list) {
+    await yn();
+    try { const st = db.hourlyStats ? db.hourlyStats(x.server.id, now - 14 * DAY, now - 2 * DAY) : []; if (!(st && st.length >= 3)) need.push(x); } catch { need.push(x); }
+  }
   if (!need.length) return { skipped: 'exists' };
   // v3.26.0: 시점 묶음마다 적재하고 양보한다 — 시연 규모(789대 × 456시점 ≈ 36만 표본)를 한 트랜잭션으로 넣으면 기동 직후 수 초 멈췄다.
   let total = 0; let batch = [];

@@ -29,7 +29,7 @@ function initSqlite() {
   // eslint-disable-next-line import/no-unresolved
   return import('node:sqlite').then(({ DatabaseSync }) => {
     fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
-    const db = openSqlite(new DatabaseSync(DB_PATH));   // busy_timeout 먼저 · 잠금이면 닫고 던진다
+    const db = openSqlite(new DatabaseSync(DB_PATH), { walWorker: true });   // busy_timeout 먼저 · 잠금이면 닫고 던진다 · v3.79 체크포인트는 워커 스레드(util/walCheckpointer.js)
     // WAL + synchronous=NORMAL: 커밋당 fsync 2회(DELETE 저널) → 배치화(단건 insert 5ms→0.01ms 실측).
     // busy_timeout: 동시 접근 시 즉시 SQLITE_BUSY 실패 대신 대기.
     db.exec(`

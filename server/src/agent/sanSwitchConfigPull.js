@@ -10,7 +10,7 @@ import { classifyCentral404 } from './central404.js';
 import { resilientFetch } from '../util/resilientFetch.js';
 import { applyPulledDevices, getDeviceWithSecret, registryLoadError } from '../sanswitch/registry.js';
 import { pullRecoveryNote } from '../util/registryCore.js'; // v2.744(감사 EDGE-03)
-import { dropSnapshot, flushSnapshotsNow } from '../sanswitch/store.js';
+import { dropSnapshot, flushSnapshotsAsync } from '../sanswitch/store.js';
 import { collectDeviceNow, testDeviceConnection } from '../sanswitch/poller.js';
 import { applyCentralPerfSettings } from '../sanswitch/perfSettings.js';
 import { buildFlowCommands } from '../sanswitch/flowCmd.js';
@@ -55,7 +55,7 @@ function recordCollectPush(r) {
  *    새 작업을 겹쳐 띄우지 않는다(동시 세션 상한 규약 — 예전과 같이 장비는 한 대씩).
  *  · 대기열이 빈 것을 확인하는 줄과 _collectRunning=false 사이에 await 가 없다(finally 가 같은 동기 구간) — 그 사이에 들어온 요청이
  *    '작업이 돈다' 고 믿고 버려지지 않게.
- *  · 장비 파일은 장비마다 쓰지 않고 한 묶음 끝에 한 번(flushSnapshotsNow) 쓴다 — collectDeviceNow 에 flush:false 를 넘긴다.
+ *  · 장비 파일은 장비마다 쓰지 않고 한 묶음 끝에 한 번(flushSnapshotsAsync — v3.79 비동기 판) 쓴다 — collectDeviceNow 에 flush:false 를 넘긴다.
  *  · 수집한 것이 있으면 묶음 끝에 push 한다(예전과 같다 — 중앙 claim→ack 의 결과 확인이 이 push 다).
  *  · 수집 도중 중앙이 그 장비를 이 엣지에서 뺐으면(설정 pull 이 이제 막히지 않으므로 생길 수 있다) 방금 넣은 스냅샷을 지운다.
  */
@@ -119,7 +119,7 @@ async function runCollectJob() {
         } catch (e) { failed++; console.warn(`[sanswitch-config] 재수집 실패 ${id}: ${e.message}`); }
         finally { _collectCurrent = null; }
       }
-      try { flushSnapshotsNow(); } catch { /* 실패는 store 가 콘솔·상태에 남긴다 */ }
+      try { await flushSnapshotsAsync(); } catch { /* 실패는 store 가 콘솔·상태에 남긴다 — v3.79 비동기 판(주 스레드를 멈추지 않는다) */ }
       if (batch) await pushAfterCollect(); // 결과를 push 주기까지 기다리지 않게(v2.601 EDGE2601-06: 진행 중이면 끝난 뒤 다시)
       if (!_collectQueue.length) return;   // ⚠ 이 확인과 finally 의 _collectRunning=false 사이에 await 를 두지 말 것
     }

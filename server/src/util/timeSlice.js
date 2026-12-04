@@ -36,3 +36,67 @@ export function createYielder(sliceMs = 15) {
 export function nextLoopTurn() {
   return new Promise((r) => { setImmediate(() => setImmediate(r)); });
 }
+
+/**
+ * 조각 트랜잭션(v3.79 — 2026-12-04 이벤트 루프 멈춤 프로파일 확정분): items 를 차례로 step(item, i) 하되 한 트랜잭션이 sliceMs 를 넘기면
+ * COMMIT → onCommit(from, to) → 루프 한 바퀴 양보 → 새 BEGIN. 수천 행을 한 트랜잭션으로 묶어 수백 ms~수 초 멈추던 쓰기(Top-N 날 · 월 파일 —
+ * 3.63.0 실측 2,290ms · 3.78.0 554ms)를 같은 결과로 잘게 나눈다. node:sqlite 는 동기 API 라 '사이' 에서만 양보할 수 있다.
+ *
+ * 규약 — 하나라도 빼면 회귀다(test/slicedTxn3790.test.js):
+ *   · 조각 경계는 **항목 사이뿐**(한 항목이 쓰는 행은 한 트랜잭션 — 서버 하나의 머리와 상위 행이 갈라지지 않게).
+ *   · 양보는 **COMMIT 뒤에만**(v2.611 — 연 채로 양보하면 같은 연결의 다른 BEGIN 이 실패한다). step 은 동기여야 한다(await 금지).
+ *   · 메모리 반영은 onCommit 에서만(반증 F3 류 — 되돌린 행을 기준으로 삼지 않게).
+ *   · 조각이 실패하면 **그 조각만 되돌리고 멈춘다** — 뒤 항목은 쓰지 않는다(뒤 항목이 앞 조각의 결과에 기댈 수 있다). 앞 조각은 이미 들어가 있다.
+ *   · 첫 항목은 시간과 무관하게 처리한다(sliceMs ≤ 0 이면 항목마다 한 조각 — 시험이 경계를 강제할 때).
+ * @param {{exec:(sql:string)=>void}} db
+ * @param {Array} items
+ * @param {(item:any, i:number) => void} step
+ * @param {{sliceMs?:number, onCommit?:(from:number,to:number)=>void, yieldFn?:() => Promise<void>, now?:() => number}} [opt]
+ * @returns {Promise<{ok:boolean, done:number, chunks:number, error?:any}>} done = COMMIT 된 항목 수
+ */
+export async function runSlicedTxn(db, items, step, { sliceMs = 15, onCommit = null, yieldFn = nextLoopTurn, now = () => performance.now() } = {}) {
+  const list = Array.isArray(items) ? items : [];
+  const ms = Number.isFinite(sliceMs) ? sliceMs : 15;
+  let from = 0; let chunks = 0;
+  while (from < list.length) {
+    const t0 = now();
+    let i = from;
+    db.exec('BEGIN');
+    try {
+      do { step(list[i], i); i++; } while (i < list.length && now() - t0 < ms);
+      db.exec('COMMIT');
+    } catch (error) {
+      try { db.exec('ROLLBACK'); } catch { /* 이미 닫혔다 */ }
+      return { ok: false, done: from, chunks, error };
+    }
+    chunks++;
+    if (onCommit) onCommit(from, i);
+    from = i;
+    if (from < list.length) await yieldFn();
+  }
+  return { ok: true, done: from, chunks };
+}
+
+/**
+ * 생성기 코어 구동(v3.79 — 2026-12-04 멈춤 프로파일: 파트 장애 부품 추출 · 전이 판정이 부품 약 5만 개를 한 동기 덩어리로 돌았다).
+ * 판정 코어를 `function*` 하나로 두고 항목 사이에 `yield;` 를 둔다 — 동기 판(시험 · 작은 입력)은 drainGenerator, 운영 경로는 drainGeneratorSliced.
+ * 같은 코어라 두 판의 결과가 갈리지 않는다(판정 복제 금지 규칙). yield 사이의 상태는 생성기 안에 있으므로 **코어는 바깥 상태를 읽지 않게**(양보 중 바뀔 수 있다)
+ * 입력을 처음에 받아 둔다.
+ * @param {Generator} g
+ */
+export function drainGenerator(g) {
+  let r = g.next();
+  while (!r.done) r = g.next();
+  return r.value;
+}
+/**
+ * @param {Generator} g
+ * @param {number} [sliceMs=15] 이만큼 연속으로 돌았으면 양보한다(yield 지점에서만)
+ * @param {{yieldFn?: () => Promise<boolean>}} [opt] 시험이 양보를 세거나 강제할 때
+ */
+export async function drainGeneratorSliced(g, sliceMs = 15, { yieldFn = null } = {}) {
+  const y = yieldFn || createYielder(sliceMs);
+  let r = g.next();
+  while (!r.done) { await y(); r = g.next(); }
+  return r.value;
+}
