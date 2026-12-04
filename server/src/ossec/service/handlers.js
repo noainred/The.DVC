@@ -79,6 +79,9 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
         prev_fails = excluded.prev_fails, ignored = excluded.ignored`),
     hist: db.prepare('INSERT INTO history (target_id, at, run_id, state, score, pass, fail, high_fail, fails) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'),
     runBegin: db.prepare('INSERT INTO runs (id, started, trigger, actor, planned, skipped) VALUES (?, ?, ?, ?, ?, ?)'),
+    // 회차는 한 번에 하나(포탈 실행기의 가드) — 새 회차가 시작될 때 끝 기록이 없는 회차는 중간에 멈춘 것이다(포탈 재시작 등).
+    // 끝 시각은 모르므로 비워 두고 사유만 적는다(지어낸 끝 시각을 넣지 않는다).
+    runAbandon: db.prepare("UPDATE runs SET note = '중단됨 — 끝 기록 없음(포탈이 회차 도중 멈춤)' WHERE finished IS NULL AND id <> ?"),
     runEnd: db.prepare('UPDATE runs SET finished = ?, done = ?, note = ? WHERE id = ? AND finished IS NULL'),
     runOne: db.prepare('SELECT * FROM runs WHERE id = ?'),
     runs: db.prepare('SELECT * FROM runs ORDER BY started DESC LIMIT 20'),
@@ -118,6 +121,7 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
       if (!TRIGGERS.includes(a.trigger)) throw bad('회차 종류가 틀렸습니다');
       const planned = Number.isSafeInteger(a.planned) && a.planned >= 0 ? a.planned : 0;
       const skipped = a.skipped && typeof a.skipped === 'object' ? Object.fromEntries(Object.entries(a.skipped).filter(([k, v]) => /^[a-zA-Z]{1,24}$/.test(k) && Number.isSafeInteger(v)).slice(0, 20)) : {};
+      st.runAbandon.run(id);
       st.runBegin.run(id, now(), a.trigger, cleanValue(a.actor).slice(0, 80), planned, JSON.stringify(skipped));
       return { ok: true };
     }

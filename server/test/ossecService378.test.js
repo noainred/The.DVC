@@ -245,6 +245,11 @@ test('④-2 다시 켠 뒤 — 마지막으로 받은 결과는 DB 의 최신 �
   const nc = SCR.newNonce();
   const out = [`OSSEC1 H nonce=${nc} pid=9 os=linux uid=0 v=1`, 'OSSEC1 V L-AC-01 count 0', 'OSSEC1 V L-AC-04 names root', 'OSSEC1 END'].join('\n');
   A.ingest({ runId: 'r9', target: { id: 'vm|vcA|u-9', vcenterId: 'vcA', name: 'x', os: 'linux', kind: 'vm' }, nonce: nc, output: { stdout: out, stderr: '' } });
+  // 끝 기록 없이 다음 회차가 시작되면 앞 회차는 '중단됨' — 끝 시각은 지어내지 않는다
+  A.run({ phase: 'begin', id: 'r10', trigger: 'schedule', actor: '주기 점검', planned: 0 });
+  const r9 = db.prepare("SELECT finished, note FROM runs WHERE id = 'r9'").get();
+  assert.equal(r9.finished, null); assert.match(r9.note, /중단됨/);
+  assert.equal(db.prepare("SELECT note FROM runs WHERE id = 'r10'").get().note, '', '새 회차는 건드리지 않는다');
   const B = createHandlers({ db, now: () => NOW + 60_000 });
   const h = B.health();
   assert.equal(h.latestCount, 1);

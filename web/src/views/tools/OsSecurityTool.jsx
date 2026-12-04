@@ -91,7 +91,8 @@ export default function OsSecurityTool() {
           <p className="oss-dim">Linux · Windows VM 의 계정 · 원격 접속 · 권한 · 서비스 · 패치 설정을 기준 항목에 맞춰 <b>읽기 전용</b>으로 점검합니다. 설정을 바꾸지 않습니다. 1차는 높음 항목 18개 · 이 포탈이 직접 수집하는 vCenter 의 VM 입니다.</p>
         </div>
         <div className="oss-actions">
-          {ov?.lastRun && <span className="oss-dim">마지막 점검 {fmtTime(ov.lastRun.started)} · {triggerText(ov.lastRun.trigger)}</span>}
+          {/* 도는 중인 회차를 '마지막 점검' 으로 부르지 않는다(Chromium 판독) · 끝 기록이 없으면 그렇게 적는다 */}
+          {ov?.lastRun && <span className="oss-dim">{running ? '지금 도는 회차 시작' : ov.lastRun.finished ? '마지막 점검' : '마지막 회차 시작(끝 기록 없음)'} {fmtTime(ov.lastRun.started)} · {triggerText(ov.lastRun.trigger)}</span>}
           <button type="button" className="btn" onClick={() => { load(); loadSvc(); }}>다시 읽기</button>
           {canWrite && <button type="button" className="btn primary" disabled={!!down || running} onClick={() => startRun()} title={down ? '보안 서비스가 응답하지 않습니다' : running ? '점검이 이미 돌고 있습니다' : '전 법인의 직접 수집 VM 을 지금 점검합니다'}>지금 점검</button>}
         </div>
