@@ -7,6 +7,7 @@
  *  - 글에 백틱을 쓰지 않는다(BoldText 는 **강조** 만 읽는다).
  */
 import { numOrNull } from '../../numOrNull.js';
+import { unitText } from '../unitText.js';
 
 export const RESULT_TEXT = Object.freeze({ pass: '통과', fail: '실패', na: '해당 없음', unread: '못 읽음', exception: '예외' });
 export const RESULT_TONE = Object.freeze({ pass: 'ok', fail: 'bad', na: 'muted', unread: 'warn', exception: 'muted' });
@@ -68,6 +69,8 @@ export function untilFromDays(days, now) {
   return now + d * 86_400_000;
 }
 export const unreadReasonsText = (list) => (Array.isArray(list) ? list.slice(0, 3).map((r) => `${r.reason} ${Number(r.n).toLocaleString('ko-KR')}`).join(' · ') : '');
+/** 수 + 단위 — 값이 없으면 단위 없이 '—'. 판정은 공용 unitText(Chromium 판독: 서비스가 멈췄을 때 '—대'). 수가 아닌 글은 값이 아니다. */
+export const withUnit = (v, unit) => unitText(numOrNull(v), unit, { fmt: (x) => x.toLocaleString('ko-KR') });
 /** 바이트 → 사람 단위(값이 없으면 '—'). */
 export function bytesText(n) {
   const b = numOrNull(n);

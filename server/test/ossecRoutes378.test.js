@@ -98,6 +98,10 @@ test('③ 설정 — 관리자 + 전체 범위 · rev 409 · 형식 400 · 감�
   assert.equal((await call('own', 'PUT', '/tools/os-security/settings', { req: { op: 'schedule', rev: rev + 5, enabled: true, schedule: { weekday: 2, hour: 2 }, concurrency: 4, targetTimeoutSec: 120 } })).s, 409);
   const p = await call('own', 'PUT', '/tools/os-security/settings', { req: { op: 'exclude-add', rev, targetId: `vm|vcA|${IU(3)}`, name: 'kr-app-3', vcenterId: 'vcA', reason: '운영 중단 기간', until: Date.now() + 86_400_000 } });
   assert.equal(p.s, 200, p.txt); assert.equal(p.j.config.exclusions.length, 1);
+  // 이름 · vCenter 는 화면이 보낸 값이 아니라 인벤토리 값(예외도 이름을 싣는다 — 목록이 내부 id 를 보이지 않게)
+  const e = await call('own', 'PUT', '/tools/os-security/settings', { req: { op: 'exception-add', rev: p.j.config.rev, targetId: `vm|vcA|${IU(5)}`, name: 'FAKE', vcenterId: 'vcB', checkId: 'L-SSH-01', reason: '점검 창 대기', until: Date.now() + 86_400_000 } });
+  assert.equal(e.s, 200, e.txt);
+  assert.deepEqual([e.j.config.exceptions[0].name, e.j.config.exceptions[0].vcenterId], ['kr-app-5', 'vcA']);
   const audit = fs.readFileSync(path.join(config.configDir, 'audit.ndjson'), 'utf8');
   assert.match(audit, /os-security\.settings\.exclude-add/);
 });

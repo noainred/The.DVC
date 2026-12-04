@@ -46,6 +46,9 @@ describe('osSecurityText', () => {
     expect(T.errorText({ status: 403, body: { reason: '관리자만' } })).toBe('관리자만');
     expect(T.errorText({ status: 409, body: {} })).toMatch(/겹쳤습니다/);
     expect(T.unreadReasonsText([{ reason: '게스트 계정 없음', n: 611 }])).toBe('게스트 계정 없음 611');
+    expect(T.withUnit(4797, '대')).toBe('4,797대');
+    expect(T.withUnit(0, '대')).toBe('0대');
+    for (const miss of [null, undefined, '', 'x']) expect(T.withUnit(miss, '대')).toBe('—', '값이 없으면 단위를 붙이지 않는다');
   });
   it('결과 어휘가 서버와 같다', () => {
     expect(Object.keys(T.RESULT_TEXT).sort()).toEqual(['exception', 'fail', 'na', 'pass', 'unread']);

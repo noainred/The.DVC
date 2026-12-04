@@ -110,6 +110,11 @@ export function registerOsSecurity(api) {
     const r = b.req && typeof b.req === 'object' && !Array.isArray(b.req) ? b.req : null;
     if (!r) return res.status(400).json({ ok: false, error: 'invalid', message: '설정 연산이 없습니다' });
     try {
+      // 빼기 · 예외의 이름 · vCenter 는 화면이 보낸 값이 아니라 인벤토리 값으로 채운다(인벤토리에 없으면 — 지운 VM — 보낸 값을 정제해 둔다).
+      if ((r.op === 'exclude-add' || r.op === 'exception-add') && typeof r.targetId === 'string') {
+        const c = buildCandidates().candidates.find((x) => x.id === r.targetId);
+        if (c) { r.name = c.name; r.vcenterId = c.vcenterId; }
+      }
       const cfg = await ossecCall('config', { op: 'set', actor: who(req), req: r });
       logAudit({ user: who(req), action: `os-security.settings.${str(r.op, 24)}`, target: str(r.targetId, 120) || str(r.vcenterId, 120) || '설정', ip: req.ip || '',
         detail: JSON.stringify({ rev: cfg.rev, op: str(r.op, 24), checkId: str(r.checkId, 16) || undefined, until: Number.isSafeInteger(r.until) ? r.until : undefined, reason: str(r.reason, 200) || undefined, enabled: typeof r.enabled === 'boolean' ? r.enabled : undefined }).slice(0, 400) });

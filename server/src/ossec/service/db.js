@@ -36,6 +36,7 @@ export async function openOssecDb(file) {
       items TEXT NOT NULL DEFAULT '[]', prev_score INTEGER, prev_at INTEGER, prev_fails TEXT NOT NULL DEFAULT '', ignored INTEGER NOT NULL DEFAULT 0
     );
     CREATE INDEX IF NOT EXISTS idx_latest_vc ON latest (vcenter_id);
+    CREATE INDEX IF NOT EXISTS idx_latest_at ON latest (at);
     CREATE TABLE IF NOT EXISTS history (
       target_id TEXT NOT NULL, at INTEGER NOT NULL, run_id TEXT NOT NULL, state TEXT NOT NULL,
       score INTEGER, pass INTEGER, fail INTEGER, high_fail INTEGER, fails TEXT NOT NULL DEFAULT ''

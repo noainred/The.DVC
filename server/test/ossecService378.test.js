@@ -158,6 +158,8 @@ test('③-3 남은 소켓 — 살아 있으면 두 번째 시작을 거부, 소�
 test('④ 끝에서 끝 — 설정 · 회차 · 결과 넣기 · 조회(범위 · 관리자 판본)', async () => {
   const h = await call('health');
   assert.equal(h.enabled, false); assert.equal(h.latestCount, 0);
+  assert.equal(h.lastIngestAt, null, '결과가 없으면 null — 0(1970년)이 아니다');
+  assert.equal(h.historyDays, 400, '보관일은 서비스 값 — 화면이 숫자를 박지 않는다');
   const cfg = await call('config', { op: 'get' });
   assert.equal(cfg.rev, 0);
   await assert.rejects(call('config', { op: 'set', actor: 'a', req: { op: 'schedule', rev: 9, enabled: true } }), (e) => e.status === 409);
@@ -231,6 +233,28 @@ test('④ 끝에서 끝 — 설정 · 회차 · 결과 넣기 · 조회(범위 �
   await call('ingest', { runId: 'r2', target: { ...t1, id: 'vm|vcA|u-2', name: 'kr-db-02' }, nonce: n8, output: { stdout: o7.replace(n7, n8), stderr: '' } });
   const td3 = await call('query', { view: 'target', scope: null, detail: true, params: { id: 'vm|vcA|u-2' } });
   assert.equal(td3.items.find((i) => i.id === 'L-AC-04').result, 'fail', '만료된 예외는 적용하지 않는다');
+});
+
+test('④-2 다시 켠 뒤 — 마지막으로 받은 결과는 DB 의 최신 시각(집계 함수는 한 문장에 하나)', async () => {
+  const { openOssecDb } = await import('../src/ossec/service/db.js');
+  const { createHandlers } = await import('../src/ossec/service/handlers.js');
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'ossec-restart-'));
+  const db = await openOssecDb(path.join(d, 'ossec.db'));
+  const A = createHandlers({ db, now: () => NOW });
+  A.run({ phase: 'begin', id: 'r9', trigger: 'manual', actor: 'admin', planned: 1 });
+  const nc = SCR.newNonce();
+  const out = [`OSSEC1 H nonce=${nc} pid=9 os=linux uid=0 v=1`, 'OSSEC1 V L-AC-01 count 0', 'OSSEC1 V L-AC-04 names root', 'OSSEC1 END'].join('\n');
+  A.ingest({ runId: 'r9', target: { id: 'vm|vcA|u-9', vcenterId: 'vcA', name: 'x', os: 'linux', kind: 'vm' }, nonce: nc, output: { stdout: out, stderr: '' } });
+  const B = createHandlers({ db, now: () => NOW + 60_000 });
+  const h = B.health();
+  assert.equal(h.latestCount, 1);
+  assert.equal(h.lastIngestAt, NOW, '다시 켠 뒤에도 DB 의 최신 시각');
+  const src = fs.readFileSync(path.join(SRC, 'ossec', 'service', 'handlers.js'), 'utf8');
+  for (const m of src.matchAll(/prepare\((['"`])([^'"`]*)\1/g)) {
+    const n = (m[2].match(/\b(COUNT|SUM|MAX|MIN|AVG)\(/gi) || []).length;
+    assert.ok(n <= 1, `집계 함수 둘 이상 한 문장: ${m[2]}`);
+  }
+  db.close();
 });
 
 test('⑤ 실제 자식 프로세스 — 띄우고 health · SIGTERM 으로 끝내면 소켓을 치운다', { skip: process.platform === 'win32' }, async () => {

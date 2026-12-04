@@ -15,7 +15,7 @@ import { CHECKS, checkById, AREAS } from '../catalog.js';
 import { normalizeConfig, applyConfigOp, exceptionsFor, TARGET_ID_RE } from '../config.js';
 import { NONCE_RE } from '../script.js';
 import { LIFECYCLE_SOURCE } from '../lifecycle.js';
-import { pruneHistory } from './db.js';
+import { pruneHistory, HISTORY_KEEP_DAYS } from './db.js';
 
 const RUN_ID_RE = /^[A-Za-z0-9_-]{1,40}$/;
 const VC_ID_RE = /^[A-Za-z0-9._:@-]{1,120}$/;
@@ -86,7 +86,9 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
     latestAll: db.prepare('SELECT * FROM latest'),
     latestOne: db.prepare('SELECT * FROM latest WHERE target_id = ?'),
     histOf: db.prepare('SELECT at, state, score, pass, fail, high_fail FROM history WHERE target_id = ? ORDER BY at DESC LIMIT 12'),
-    count: db.prepare('SELECT COUNT(*) AS n, MAX(at) AS last FROM latest'),
+    // 집계 함수는 한 문장에 하나(루트 CLAUDE.md 성능 규칙 — MIN · MAX 단독은 색인 한 번).
+    count: db.prepare('SELECT COUNT(*) AS n FROM latest'),
+    lastAt: db.prepare('SELECT MAX(at) AS last FROM latest'),
   };
   let lastIngestAt = null;
   let ingestTick = 0;
@@ -96,12 +98,13 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
 
   function health() {
     const c = st.count.get();
+    const la = st.lastAt.get();
     let bytes = null;
     try { bytes = dbBytes(); } catch { bytes = null; }
     const cfg = loadCfg();
     const lr = st.runs.all()[0] || null;
-    return { app, pid: process.pid, startedAt, uptimeMs: now() - startedAt, latestCount: Number(c?.n || 0), lastIngestAt: lastIngestAt ?? intOrNull(c?.last), dbBytes: Number.isSafeInteger(bytes) ? bytes : null,
-      configRev: cfg.rev, enabled: cfg.enabled, lastRun: lr ? runView(lr) : null };
+    return { app, pid: process.pid, startedAt, uptimeMs: now() - startedAt, latestCount: Number(c?.n || 0), lastIngestAt: lastIngestAt ?? intOrNull(la?.last), dbBytes: Number.isSafeInteger(bytes) ? bytes : null,
+      historyDays: HISTORY_KEEP_DAYS, configRev: cfg.rev, enabled: cfg.enabled, lastRun: lr ? runView(lr) : null };
   }
   function runView(r) {
     let skipped = {}; try { skipped = JSON.parse(r.skipped); } catch { skipped = {}; }

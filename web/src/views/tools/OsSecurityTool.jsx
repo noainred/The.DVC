@@ -18,7 +18,7 @@ import { toneVar } from './toneVar.js';
 import {
   RESULT_TEXT, RESULT_TONE, SEVERITY_TEXT, STATE_TEXT, WEEKDAYS, MODE_TEXT, SKIP_TEXT,
   scoreText, scoreSort, scoreTone, deltaText, avgDeltaText, skippedText, scheduleText, triggerText, untilState, untilFromDays,
-  unreadReasonsText, bytesText, uptimeText, errorText,
+  unreadReasonsText, bytesText, uptimeText, errorText, withUnit,
 } from './osSecurityText.js';
 import './osSecurity.css';
 
@@ -219,7 +219,7 @@ function TargetDetail({ id, vcName, disabled, canWrite, onClose, onRun, onChange
     const until = untilFromDays(form.days, Date.now());
     if (!until) { setNote({ tone: 'bad', text: '기한은 1 ~ 365일입니다' }); return; }
     const req = form.kind === 'exception'
-      ? { op: 'exception-add', rev: s.j.config.rev, targetId: id, checkId: form.checkId, reason: form.reason, until }
+      ? { op: 'exception-add', rev: s.j.config.rev, targetId: id, name: d?.name, vcenterId: d?.vcenterId, checkId: form.checkId, reason: form.reason, until }
       : { op: 'exclude-add', rev: s.j.config.rev, targetId: id, name: d?.name, vcenterId: d?.vcenterId, reason: form.reason, until };
     const r = await sendJsonStatus('/tools/os-security/settings', 'PUT', { req }).catch((e) => ({ status: 0, data: { message: String(e?.message || e) } }));
     if (r.status === 200) { setNote({ tone: 'ok', text: form.kind === 'exception' ? '예외를 등록했습니다 — 다음 점검부터 적용됩니다' : '점검에서 뺐습니다 — 기한이 지나도 저절로 다시 넣지 않습니다' }); setForm(null); load(); onChanged?.(); }
@@ -406,7 +406,8 @@ function Settings({ disabled, vcName }) {
             );
           })}</tbody>
         </STable>
-        <p className="oss-dim">엣지에 위임한 vCenter {n(s.delegated)}대분의 VM 은 1차에서 점검하지 않습니다(그 법인 엣지가 점검하는 길은 다음 판).</p>
+        {/* 0 일 때 '0대분의 VM 은 점검하지 않습니다' 는 읽는 사람을 헷갈리게 한다(Chromium 판독) — 있을 때만. */}
+        {s.delegated > 0 && <p className="oss-dim">엣지에 위임한 vCenter {n(s.delegated)}대분의 VM 은 1차에서 점검하지 않습니다(그 법인 엣지가 점검하는 길은 다음 판).</p>}
         {pickVc && (
           <div ref={pickBox} className="oss-form">
             <b>{vcName(pickVc)} — 고른 대상만 점검 ({n(picked.size)}대 고름)</b>
@@ -442,10 +443,10 @@ function Settings({ disabled, vcName }) {
       <section className="oss-card">
         <h3>예외(항목 단위 보류) <span className="oss-dim">{n(cfg.exceptions.length)}건</span></h3>
         {cfg.exceptions.length ? (
-          <STable minWidth={760} className="oss-t">
-            <thead><tr><th>대상</th><th>항목</th><th>사유</th><th>기한</th><th>등록</th><th data-nosort>바꾸기</th></tr></thead>
+          <STable minWidth={860} className="oss-t">
+            <thead><tr><th>대상</th><th>vCenter</th><th>항목</th><th>사유</th><th>기한</th><th>등록</th><th data-nosort>바꾸기</th></tr></thead>
             <tbody>{cfg.exceptions.map((x) => { const u = untilState(x.until, now); return (
-              <tr key={x.id}><td className="mono">{x.targetId}</td><td className="mono">{x.checkId}</td><td>{x.reason}</td><td data-sort={x.until}><span style={{ color: toneVar(u.tone) }}>{fmtTime(x.until)} · {u.expired ? '지남 — 원래 결과로' : u.text}</span></td><td>{x.by} · {fmtTime(x.at)}</td>
+              <tr key={x.id}><td>{x.name ? <b>{x.name}</b> : <span className="mono">{x.targetId}</span>}</td><td>{x.vcenterId ? vcName(x.vcenterId) : '—'}</td><td className="mono" style={{ whiteSpace: 'nowrap' }}>{x.checkId}</td><td>{x.reason}</td><td data-sort={x.until}><span style={{ color: toneVar(u.tone) }}>{fmtTime(x.until)} · {u.expired ? '지남 — 원래 결과로' : u.text}</span></td><td>{x.by} · {fmtTime(x.at)}</td>
                 <td><button type="button" className="btn" disabled={disabled} onClick={() => put({ op: 'exception-remove', id: x.id }, '예외를 풀었습니다')}>풀기</button></td></tr>
             ); })}</tbody>
           </STable>
@@ -464,8 +465,9 @@ function Service({ svc, down }) {
       <div className="oss-kpis">
         <div className="oss-kpi"><span className="l">이 서버의 보안 서비스</span><b style={{ color: toneVar(up ? 'ok' : 'bad') }}>{up ? '도는 중' : '응답 없음'}</b><span className="s">{up ? `켜진 지 ${uptimeText(h?.uptimeMs)} · pid ${h?.pid ?? '—'}` : (svc?.status?.okAt ? `마지막 응답 ${fmtTime(svc.status.okAt)}` : '이 포탈이 시작한 뒤 응답한 적 없음')}</span></div>
         <div className="oss-kpi"><span className="l">보안 서비스 판</span><b>{h?.app || '—'}</b><span className="s">포탈과 같은 꾸러미 — 통신 판이 다르면 호출을 받지 않습니다</span></div>
-        <div className="oss-kpi"><span className="l">보안 DB</span><b>{bytesText(h?.dbBytes)}</b><span className="s">점검한 대상 {n(h?.latestCount)}대 · 이력 400일</span></div>
-        <div className="oss-kpi"><span className="l">마지막으로 받은 결과</span><b>{h?.lastIngestAt ? fmtAgo(h.lastIngestAt) : '—'}</b><span className="s">{h?.lastIngestAt ? fmtTime(h.lastIngestAt) : '아직 없음'}</span></div>
+        {/* 응답이 없으면 값을 모른다 — '—' 에 단위를 붙이지 않고 '없음' 으로 단정하지 않는다(Chromium 판독: '—대' · '아직 없음'). 보관일은 서비스 값. */}
+        <div className="oss-kpi"><span className="l">보안 DB</span><b>{bytesText(h?.dbBytes)}</b><span className="s">{h ? `점검한 대상 ${withUnit(h.latestCount, '대')}${h.historyDays ? ` · 이력 ${withUnit(h.historyDays, '일')} 보관` : ''}` : '응답이 없어 알 수 없음'}</span></div>
+        <div className="oss-kpi"><span className="l">마지막으로 받은 결과</span><b>{h?.lastIngestAt ? fmtAgo(h.lastIngestAt) : '—'}</b><span className="s">{!h ? '응답이 없어 알 수 없음' : h.lastIngestAt ? fmtTime(h.lastIngestAt) : '아직 받은 결과 없음'}</span></div>
       </div>
       <section className="oss-card">
         <h3>이 구성이 막는 것 · 못 막는 것</h3>

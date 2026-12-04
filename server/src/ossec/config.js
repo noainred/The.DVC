@@ -50,7 +50,7 @@ export function normalizeConfig(doc) {
   d.exclusions = (Array.isArray(doc.exclusions) ? doc.exclusions : []).filter(keepRow).slice(0, LIMITS.exclusions)
     .map((r) => ({ id: r.id.slice(0, 40), targetId: r.targetId, name: cleanText(r.name, 200), vcenterId: VC_ID_RE.test(String(r.vcenterId || '')) ? r.vcenterId : '', reason: cleanText(r.reason, LIMITS.reason), until: r.until, by: cleanText(r.by, 80), at: Number.isSafeInteger(r.at) ? r.at : 0 }));
   d.exceptions = (Array.isArray(doc.exceptions) ? doc.exceptions : []).filter((r) => keepRow(r) && checkById.has(r.checkId)).slice(0, LIMITS.exceptions)
-    .map((r) => ({ id: r.id.slice(0, 40), targetId: r.targetId, checkId: r.checkId, reason: cleanText(r.reason, LIMITS.reason), until: r.until, by: cleanText(r.by, 80), at: Number.isSafeInteger(r.at) ? r.at : 0 }));
+    .map((r) => ({ id: r.id.slice(0, 40), targetId: r.targetId, name: cleanText(r.name, 200), vcenterId: VC_ID_RE.test(String(r.vcenterId || '')) ? r.vcenterId : '', checkId: r.checkId, reason: cleanText(r.reason, LIMITS.reason), until: r.until, by: cleanText(r.by, 80), at: Number.isSafeInteger(r.at) ? r.at : 0 }));
   d.updatedAt = Number.isSafeInteger(doc.updatedAt) ? doc.updatedAt : null;
   d.updatedBy = cleanText(doc.updatedBy, 80);
   return d;
@@ -129,7 +129,8 @@ export function applyConfigOp(cur, req, { now, actor, newId }) {
       if (!checkById.has(req.checkId)) throw bad('모르는 항목 번호입니다');
       if (next.exceptions.some((x) => x.targetId === targetId && x.checkId === req.checkId)) throw Object.assign(new Error('이미 예외가 있습니다'), { status: 409, code: 'exists' });
       if (next.exceptions.length >= LIMITS.exceptions) throw bad('예외가 너무 많습니다');
-      next.exceptions.push({ id: newId(), targetId, checkId: req.checkId, reason: reasonOf(req.reason), until: untilOf(req.until, now), by, at: now });
+      // 이름 · vCenter 도 싣는다 — 빼기 목록과 같이 화면이 내부 id 대신 이름을 보인다(Chromium 판독: 예외 목록에 'vm|vc…|uuid' 가 나왔다).
+      next.exceptions.push({ id: newId(), targetId, name: cleanText(req.name, 200), vcenterId: VC_ID_RE.test(String(req.vcenterId || '')) ? req.vcenterId : '', checkId: req.checkId, reason: reasonOf(req.reason), until: untilOf(req.until, now), by, at: now });
       break;
     }
     case 'exception-remove': {
