@@ -14,6 +14,7 @@
  *  ⑪ 확정 지점 하나(A3-02 ~ A3-07) — 상태 쓰기 실패면 아무것도 바뀌지 않음 · 고아 폴더 정리 · 상태 없음 + 판 폴더 → 멈춤 · 손으로 고친 보류 다시 읽기
  *  ⑫ 미래 판 · 오래된 꾸러미(A1-01 · A1-06) — 미래 판 거부 · 서명 14일 넘은 꾸러미는 자동으로 받지 않음(가져오기 + 확인) · 수리는 됨
  *  ⑬ 서비스 점검용 짧은 상태(health CENTRAL_ONLY_SPEC) · 오류 응답에 경로 원문이 없다(A4-03) · 복원이 보류를 되돌리지 않는다(A3-01)
+ *  ⑭ ~ ⑰ 반증 1 ~ 4회차 회귀(보관 기준 · 기동 때 올린 판 · 손상 보관 기준 보존 실패 · 보류 판을 기동 때 올리지 않음)
  */
 import './_isolateConfig.js';
 import { test, after, beforeEach } from 'node:test';
@@ -736,3 +737,52 @@ test('⑯ 반증 3회차 — 기동 때 올린 판과 앞 판으로 · 손상 �
   assert.deepEqual(lz.doc.sources.find((x) => x.id === 'lolrmm').knownNames, ['anydesk.exe', 'teamviewer.exe']);
 });
 
+
+test('⑰ 반증 4회차 — 손상 보관 기준을 옮기지 못하면 받지 않는다(멈춤을 먼저 적는다) · 기동 때 보류 판을 지금 판으로 올리지 않는다', async () => {
+  const GUARD = path.join(SFDIR, 'guard.json');
+  const restart = () => { STORE._resetSecfeedStoreForTest(); SVC._resetSecfeedServiceForTest(); SVC._setSecfeedServiceForTest({ fetch: FF.fn, now: () => NOW }); };
+  const V4 = '1.20261204.4';
+  // K2 — 손으로 고친 상태 파일(지금 V2 · 보류 [V3]) + 보관 기준의 지금 판 V3 → 재시작해도 V3 를 올리지 않고 상태 파일도 V3 로 굳히지 않는다
+  for (const v of [V1, V2, V3]) { FF.publish(releaseFiles(v, K)); await SVC.checkNow({ trigger: 'auto' }); }
+  const st = JSON.parse(fs.readFileSync(STATE, 'utf8'));
+  fs.writeFileSync(STATE, JSON.stringify({ ...st, current: st.previous, previous: null, held: [{ version: V3, at: NOW, by: 'hand' }] }));
+  assert.equal(STORE.readGuard().current.version, V3, '전제 — 보관 기준은 V3');
+  restart(); await SVC.loadCurrent();
+  assert.equal(ov().current.version, V2, '보류 판은 기동 때 올리지 않는다'); assert.equal(ov().stateCurrent.version, V2, '상태 파일을 보류 판으로 굳히지 않는다');
+  assert.equal((await SVC.checkNow({ trigger: 'auto' })).code, 'held', '포인터의 V3 는 보류');
+  // K1 — 손상 보관 기준 + 보존본으로 옮기기(이름 바꾸기)만 실패 → 멈춤은 먼저 적혔고, 받기는 '못 읽음' 과 같이 거절한다(보류했던 V4 를 받지 않는다)
+  reset();
+  for (const v of [V1, V2]) { FF.publish(releaseFiles(v, K)); await SVC.checkNow({ trigger: 'auto' }); }
+  const bk = fs.readFileSync(STATE, 'utf8');
+  for (const v of [V3, V4]) { FF.publish(releaseFiles(v, K)); await SVC.checkNow({ trigger: 'auto' }); }
+  await SVC.rollbackBundle({ by: 'own' });                     // 지금 V3 · 보류 [V4]
+  fs.writeFileSync(STATE, bk); fs.writeFileSync(GUARD, '{"v":2,"current":');   // 옛 상태 복원 + 보관 기준 손상
+  const orig = fs.renameSync;
+  fs.renameSync = function (a, b) { if (String(a) === GUARD) throw Object.assign(new Error('EACCES'), { code: 'EACCES' }); return orig.call(this, a, b); };
+  const warns = []; const ow = console.warn; console.warn = (m) => warns.push(String(m));
+  try {
+    restart(); SVC.startSecfeed(); await SVC._awaitLoadedForTest(); SVC.stopSecfeed();
+    assert.equal(ov().autoBlock?.code, 'guard-corrupt', '멈춤을 먼저 적었다');
+    assert.equal(fs.readFileSync(GUARD, 'utf8'), '{"v":2,"current":', '옮기지 못한 손상 파일은 그대로');
+    const r = await SVC.checkNow({ trigger: 'auto' });
+    assert.equal(r.code, 'guard-unreadable', '옮기지 못하면 받지 않는다'); assert.equal(r.status, 503);
+    assert.notEqual(ov().current?.version, V4, '보류했던 V4 를 적용하지 않았다');
+    { const r4 = releaseFiles(V4, K); assert.equal((await SVC.importBundle({ manifestText: r4.manifest, body: r4.body, by: 'own', confirm: true })).code, 'guard-unreadable', '가져오기도 거절'); }
+    assert.equal(warns.some((w) => /보존하고 자동 적용을 멈췄습니다/.test(w)), false, '실제로 옮기지 못했으면 옮겼다고 남기지 않는다');
+    assert.equal(warns.filter((w) => /옮기지\(또는 멈춤을 적지\) 못했습니다/.test(w)).length, 1, '콘솔은 실제 결과대로 한 번');
+  } finally { fs.renameSync = orig; console.warn = ow; }
+  // 권한이 풀리면 다음 동작이 보존하고, 멈춤은 그대로(관리자가 손으로 확인하기 전까지 자동으로 받지 않는다)
+  assert.equal((await SVC.checkNow({ trigger: 'auto' })).code, 'auto-blocked');
+  assert.ok(fs.readdirSync(SFDIR).some((n) => n.startsWith('guard.json.corrupt')), '손상본 보존');
+  // K1 의 다른 갈래 — 멈춤을 적지 못하면(상태 쓰기 실패) 옮기지도 않고 받지 않는다(옮긴 뒤 멈춤이 없으면 보류 목록을 잃은 채 받는다)
+  reset();
+  FF.publish(releaseFiles(V1, K)); await SVC.checkNow({ trigger: 'auto' });
+  fs.writeFileSync(GUARD, '{ broken');
+  failStateWrites(true);
+  try {
+    FF.publish(releaseFiles(V2, K));
+    assert.equal((await SVC.checkNow({ trigger: 'auto' })).code, 'guard-unreadable');
+    assert.equal(fs.readFileSync(GUARD, 'utf8'), '{ broken', '멈춤을 못 적었으면 옮기지 않는다');
+  } finally { failStateWrites(false); }
+  assert.notEqual(ov().current?.version, V2);
+});

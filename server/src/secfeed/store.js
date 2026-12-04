@@ -21,7 +21,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../config.js';
-import { atomicWriteFileSync } from '../util/atomicWrite.js';
+import { atomicWriteFileSync, corruptBackupPath } from '../util/atomicWrite.js';
 import { makeJsonFileReader } from '../util/jsonFileRead.js';
 import { registerStateFile } from '../util/stateFiles.js';
 import { getPackageDir } from '../upgrade/packageSettings.js';
@@ -245,10 +245,19 @@ export function guardInfo() {
   const g = readGuard();
   return { current: g?.current?.version || null, held: g?.held || [], present: !!g, error: g?.unreadable ? `unreadable:${g.code}` : g?.corrupt ? 'corrupt' : _guardErr };
 }
-/** 손상 보관 기준 — 보존본으로 옮기고 상태에 멈춤을 적는다(관리자가 손으로 확정하면 상태 파일에서 다시 만든다). */
+/**
+ * 손상 보관 기준 — 상태에 멈춤을 **먼저** 적고 보존본으로 옮긴다(관리자가 손으로 확정하면 상태 파일에서 다시 만든다).
+ * 멈춤을 못 적었거나 옮기지 못했으면 false — 부르는 쪽(service guardNow)이 '못 읽음' 과 같이 받기 · 바꾸기를 거절한다(반증 4회차 K1:
+ * 옮기기만 실패해도 '보존하고 멈췄다' 고 남긴 채 멈춤 없이 보류 판을 자동 적용했다).
+ */
 export function preserveCorruptGuard() {
-  try { fs.renameSync(guardFile(), `${guardFile()}.corrupt.${Date.now()}`); } catch { return false; }
-  try { updateState((st) => { st.autoBlock = { code: 'guard-corrupt', at: Date.now(), reason: '보관 기준 파일이 손상돼 보존했습니다 — 관리자가 지금 확인 · 파일로 가져오기 · 앞 판으로 중 하나를 하기 전까지 자동 적용을 멈춥니다' }; return st; }); } catch { /* 다음 읽기에서 */ }
+  try {
+    updateState((st) => {
+      if (st.autoBlock?.code !== 'guard-corrupt') st.autoBlock = { code: 'guard-corrupt', at: Date.now(), reason: '보관 기준 파일이 손상돼 보존했습니다 — 관리자가 지금 확인 · 파일로 가져오기 · 앞 판으로 중 하나를 하기 전까지 자동 적용을 멈춥니다' };
+      return st;
+    });
+  } catch { return false; }   // 멈춤을 못 적었으면 옮기지도 않는다(옮긴 뒤 멈춤이 없으면 보류 목록을 잃은 채 받는다)
+  try { fs.renameSync(guardFile(), corruptBackupPath(guardFile())); } catch { return false; }   // 같은 밀리초 보존본을 덮지 않게 공용 이름(v3.25.1)
   return true;
 }
 

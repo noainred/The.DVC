@@ -52,7 +52,8 @@ let _fetch = null;
 let _now = () => Date.now();
 /** 시험 주입. */
 export function _setSecfeedServiceForTest({ fetch = null, now = null } = {}) { _fetch = fetch; _now = now || (() => Date.now()); }
-export function _resetSecfeedServiceForTest() { Object.assign(mem, EMPTY_MEM); busy = null; _loaded = null; }
+let _unmovedWarned = false;   // 손상 보관 기준을 옮기지 못함 — 콘솔 한 번(guardNow)
+export function _resetSecfeedServiceForTest() { Object.assign(mem, EMPTY_MEM); busy = null; _loaded = null; _unmovedWarned = false; }
 const waitLoaded = async () => { if (_loaded) { try { await _loaded; } catch { /* 읽기 실패는 mem.loadError 에 */ } } };
 /** 시험 전용 — 기동 읽기(startSecfeed)가 끝나기를 기다린다. */
 export const _awaitLoadedForTest = () => waitLoaded();
@@ -109,7 +110,8 @@ export async function loadCurrent() {
   //   상태 파일의 지금 판은 관리자가 손으로 확정할 때(commitMemAsCurrent) 맞춰진다.
   let meta = rs.state.current;
   const g = readGuard();
-  if (g?.current?.sha256 && (!meta || cmpVersion(g.current.version, meta.version) > 0)) {
+  // 보류한 판(상태 파일 목록 ∪ 보관 기준 목록)은 올리지 않는다 — 손으로 고친 상태 파일이 보류 판을 지금 판으로 굳히지 않게(반증 4회차 K2)
+  if (g?.current?.sha256 && (!meta || cmpVersion(g.current.version, meta.version) > 0) && !heldBy(rs, g.current.version, g)) {
     const gm = { version: g.current.version, sha256: g.current.sha256, dir: slotDirName(g.current.version, g.current.sha256) };
     if (!readSlot(gm).error) meta = gm;
   }
@@ -172,8 +174,11 @@ async function ensureLoaded() {
  */
 function guardNow() {
   const g = readGuard();
-  if (g?.corrupt) { preserveCorruptGuard(); console.warn('[secfeed] 보관 기준 파일이 손상돼 보존하고 자동 적용을 멈췄습니다'); return readGuard(); }
-  return g;
+  if (!g?.corrupt) return g;
+  if (preserveCorruptGuard()) { _unmovedWarned = false; console.warn('[secfeed] 보관 기준 파일이 손상돼 보존하고 자동 적용을 멈췄습니다'); return readGuard(); }
+  // 멈춤을 못 적었거나 옮기지 못했다 — '못 읽음' 과 같이 다뤄 받기 · 바꾸기를 거절한다(반증 4회차 K1 · 콘솔은 실제 결과대로 한 번)
+  if (!_unmovedWarned) { _unmovedWarned = true; console.warn('[secfeed] 보관 기준 파일이 손상됐는데 보존본으로 옮기지(또는 멈춤을 적지) 못했습니다 — 받기 · 바꾸기를 멈춥니다. secfeed/guard.json 과 그 폴더의 권한을 확인하세요'); }
+  return { unreadable: true, code: 'corrupt-unmoved', current: null, held: [] };
 }
 const guardRefusal = (g, what) => (g?.unreadable ? err(503, 'guard-unreadable', `보관 기준 파일(업그레이드 패키지 폴더의 secfeed/guard.json)을 읽지 못해(${g.code}) ${what}하지 않습니다 — 기준 판 · 보류를 확인할 수 없습니다. 그 파일이 포탈 서비스 계정이 읽고 쓸 수 있는 일반 파일인지(소유자 · 권한 · 심링크 아님) 확인하세요`) : null);
 /**
