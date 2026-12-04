@@ -13,7 +13,7 @@
  */
 import { requireRole } from '../../auth/auth.js';
 import { isAdminDetailUser } from '../../auth/demoGuest.js';
-import { scopedVcenterIds } from '../../auth/scope.js';
+import { scopedVcenterIds, isFullReadWriteScope } from '../../auth/scope.js';
 import { logAudit } from '../../audit.js';
 import { store } from '../../store.js';
 import { directCollectSkipReason } from '../../vcenter/collectTarget.js';
@@ -44,7 +44,9 @@ export function registerOsSecurity(api) {
   // 전체 현황 + 항목 목록(글) + 서비스 · 실행 상태 — 화면이 처음 한 번 부른다(주기 조회 없음 · 버튼으로 다시)
   api.get('/tools/os-security', async (req, res) => {
     const detail = isAdminDetailUser(req.user);
-    const base = { catalog: CHECKS.map((c) => ({ id: c.id, os: c.os, area: c.area, areaLabel: AREAS[c.area], severity: c.severity, title: c.title })), detail, vcNames: vcNames(), runner: runnerStatus() };
+    // canWrite — 설정 · 지금 점검을 쓸 수 있는가(관리자 판본 ∧ 조회 · 쓰기 전체 범위). 화면이 버튼 · 탭을 잠그는 데만 쓴다(서버는 라우트마다 다시 본다).
+    let full = false; try { full = isFullReadWriteScope(req.user, store.get()); } catch { full = false; }
+    const base = { catalog: CHECKS.map((c) => ({ id: c.id, os: c.os, area: c.area, areaLabel: AREAS[c.area], severity: c.severity, title: c.title })), detail, canWrite: detail && full, vcNames: vcNames(), runner: runnerStatus() };
     try {
       const [overview, health] = await Promise.all([ossecCall('query', { view: 'overview', scope: scopeOf(req), detail }), ossecCall('health')]);
       res.json({ ok: true, ...base, overview, service: { up: true, health, status: serviceStatus() } });
@@ -97,7 +99,9 @@ export function registerOsSecurity(api) {
       const per = new Map();
       for (const c of candidates) { const v = per.get(c.vcenterId) || { vcenterId: c.vcenterId, vms: 0, poweredOn: 0, windows: 0 }; v.vms += 1; if (c.collectable) v.poweredOn += 1; if (c.os === 'windows') v.windows += 1; per.set(c.vcenterId, v); }
       const vcs = vcenterList().map((vc) => ({ vcenterId: vc.id, name: vcNames()[vc.id] || vc.name || vc.id, skip: directCollectSkipReason(vc), ...(per.get(vc.id) || { vms: 0, poweredOn: 0, windows: 0 }) }));
-      res.json({ ok: true, config: cfg, vcenters: vcs, delegated, notDirect, runner: runnerStatus() });
+      // '고른 대상만' 을 고를 후보(관리자 판본 · 이 화면만) — 이름 · id · OS · 켜짐 여부만(계정 · 주소 없음)
+      const cand = candidates.slice(0, 20_000).map((c) => ({ id: c.id, name: c.name, vcenterId: c.vcenterId, os: c.os, on: c.collectable, idStable: c.idStable }));
+      res.json({ ok: true, config: cfg, vcenters: vcs, delegated, notDirect, candidates: cand, candidatesTruncated: candidates.length > cand.length, runner: runnerStatus() });
     } catch (e) { fail(res, e); }
   });
   api.put('/tools/os-security/settings', adminOnly, fullScopeOnly, async (req, res) => {

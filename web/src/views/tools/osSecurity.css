@@ -1,0 +1,48 @@
+/* OS 보안 점검(v3.78) — 그리드 · 플렉스 자식 min-width:0 · 버튼 여러 개 행은 flex-wrap · 대문자 변환 없음(web.md) */
+.oss { display: grid; gap: 12px; min-width: 0; }
+.oss-head { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: flex-end; justify-content: space-between; min-width: 0; }
+.oss-title { display: grid; gap: 4px; min-width: 0; flex: 1 1 420px; }
+.oss-title h2, .oss-title h3 { margin: 0; }
+.oss-dim { color: var(--text-dim); font-size: 12.5px; overflow-wrap: anywhere; }
+.oss-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-width: 0; }
+.oss-actions.left { justify-content: flex-start; }
+.oss-down { display: grid; gap: 4px; padding: 10px 12px; border: 1px solid var(--red); border-radius: 10px; background: var(--panel); color: var(--text); }
+.oss-run, .oss-msg { padding: 8px 12px; border: 1px solid var(--border); border-left-width: 4px; border-radius: 8px; background: var(--panel); overflow-wrap: anywhere; }
+.oss-tabs { display: flex; flex-wrap: wrap; gap: 2px; border-bottom: 1px solid var(--border); min-width: 0; }
+.oss-tab { min-height: 40px; padding: 0 12px; border: 0; border-bottom: 3px solid transparent; background: none; color: var(--text-dim); font: inherit; font-weight: 600; cursor: pointer; }
+.oss-tab.on { color: var(--text); border-bottom-color: var(--accent); font-weight: 800; }
+.oss-grid { display: grid; gap: 12px; min-width: 0; }
+.oss-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; min-width: 0; }
+.oss-kpis.small { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+.oss-kpi { display: grid; gap: 4px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); min-width: 0; }
+.oss-kpi .l { font-size: 12px; color: var(--text-dim); }
+.oss-kpi b { font-size: 24px; line-height: 1.15; overflow-wrap: anywhere; }
+.oss-kpi b small { font-size: 12px; font-weight: 600; color: var(--text-dim); margin-left: 4px; }
+.oss-kpi .s { font-size: 11.5px; color: var(--text-dim); overflow-wrap: anywhere; }
+.oss-card { display: grid; gap: 10px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); min-width: 0; }
+.oss-card h3 { margin: 0; font-size: 15px; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+.oss-t tbody td { white-space: normal; vertical-align: top; }
+.oss-row { cursor: pointer; }
+.oss-row.on td { background: var(--hover); }
+.oss-filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; min-width: 0; }
+.oss-field { display: grid; gap: 4px; min-width: 0; flex: 0 1 180px; }
+.oss-field.grow { flex: 1 1 200px; }
+.oss-field > span { font-size: 12px; color: var(--text-dim); }
+.oss-field .input, .oss-field .select { min-width: 0; width: 100%; box-sizing: border-box; }
+.oss-detail { border-color: var(--accent); }
+.oss-detail-head { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: flex-start; justify-content: space-between; min-width: 0; }
+.oss-items { display: grid; gap: 6px; min-width: 0; }
+.oss-item { border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; background: var(--panel-deep, var(--panel)); min-width: 0; }
+.oss-item summary { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; cursor: pointer; min-height: 32px; }
+.oss-kv { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 6px 12px; margin: 8px 0; font-size: 13px; }
+.oss-kv dt { color: var(--text-dim); font-weight: 600; }
+.oss-kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 600px) { .oss-kv { grid-template-columns: minmax(0, 1fr); gap: 2px 0; } .oss-kv dd { margin-bottom: 6px; } }
+.oss-tag { display: inline-flex; align-items: center; min-height: 20px; padding: 0 8px; border: 1px solid; border-radius: 999px; font-size: 11.5px; font-weight: 700; white-space: nowrap; }
+.oss-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
+.oss-form { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: flex-end; padding: 10px 12px; border: 1px dashed var(--accent); border-radius: 10px; min-width: 0; }
+.oss-form > b { flex: 1 1 100%; }
+.oss-pick { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 2px 12px; max-height: 280px; overflow: auto; flex: 1 1 100%; min-width: 0; }
+.oss-check { display: flex; gap: 6px; align-items: center; min-height: 28px; min-width: 0; overflow-wrap: anywhere; }
+.oss-list { margin: 0; padding-left: 18px; display: grid; gap: 6px; }
+.oss .mono { font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }

@@ -1,0 +1,472 @@
+/**
+ * OsSecurityTool.jsx — 특수 기능 'OS 보안 점검'(v3.78 · 설계 docs/design/os-security · 시안 ① ② ③ ④ ㉔).
+ *
+ * 1차 범위(결정 35 · 6): 높음 항목 18개 · 이 포탈이 직접 수집하는 vCenter 의 VM · 읽기 전용. 판정 · 저장은 **별도 보안 서비스**(결정 42)가 한다.
+ * 화면 규칙(루트 CLAUDE.md):
+ *  - 처음 한 번 읽고 버튼으로 다시 읽는다(상시 폴링 없음). 점검이 도는 동안만 3초마다 진행을 본다.
+ *  - 보안 서비스가 응답하지 않으면 **값을 0 으로 바꾸지 않고** 그 사실과 마지막 응답 시각을 보인다 · 바꾸는 버튼을 잠근다.
+ *  - 대상 이름 · 읽은 값 · 설정은 관리자 판본(서버가 정한 detail)만. 그 밖의 계정은 수 · 점수만 본다.
+ *  - 늦게 온 이전 응답은 버린다 · 조회 실패 상태로 저장 버튼을 열지 않는다.
+ */
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { fetchJson, sendJsonStatus } from '../../api.js';
+import { Loading, ErrorBox } from '../../components/ui.jsx';
+import { STable } from '../../components/STable.jsx';
+import Select from '../../components/Select.jsx';
+import { fmtAgo, fmtTime } from '../../util/fmt.js';
+import { toneVar } from './toneVar.js';
+import {
+  RESULT_TEXT, RESULT_TONE, SEVERITY_TEXT, STATE_TEXT, WEEKDAYS, MODE_TEXT, SKIP_TEXT,
+  scoreText, scoreSort, scoreTone, deltaText, avgDeltaText, skippedText, scheduleText, triggerText, untilState, untilFromDays,
+  unreadReasonsText, bytesText, uptimeText, errorText,
+} from './osSecurityText.js';
+import './osSecurity.css';
+
+const TABS = [['overview', '전체 현황'], ['targets', '대상별'], ['checks', '항목별'], ['settings', '설정 · 예외'], ['service', '보안 서비스']];
+const n = (x) => (Number.isFinite(Number(x)) && x !== null && x !== '' ? Number(x).toLocaleString('ko-KR') : '—');
+const Dot = ({ tone }) => <span className="oss-dot" style={{ background: toneVar(tone) }} aria-hidden="true" />;
+const Tag = ({ tone, children }) => <span className="oss-tag" style={{ color: toneVar(tone), borderColor: toneVar(tone) }}>{children}</span>;
+
+/** 읽기 — 503(보안 서비스 응답 없음)도 본문을 돌려준다(그 본문에 마지막 응답 시각이 있다). */
+async function readJson(path, params) {
+  try { return { ok: true, j: await fetchJson(path, params || {}, undefined, { retries: 0 }) }; }
+  catch (e) { return { ok: false, s: e?.status, j: e?.body || null, e }; }
+}
+
+export default function OsSecurityTool() {
+  const [tab, setTab] = useState('overview');
+  const [base, setBase] = useState(null);       // GET /tools/os-security
+  const [down, setDown] = useState(null);       // 503 본문
+  const [err, setErr] = useState(null);
+  const [msg, setMsg] = useState(null);
+  const [svc, setSvc] = useState(null);         // GET /service — 점검 진행 · 서비스 상태
+  const seq = useRef(0);
+  const load = useCallback(async () => {
+    const my = ++seq.current;
+    const r = await readJson('/tools/os-security');
+    if (my !== seq.current) return;
+    if (r.ok) { setBase(r.j); setDown(null); setErr(null); }
+    else if (r.s === 503) { setDown(r.j); setBase(null); setErr(null); }
+    else setErr(r.e);
+  }, []);
+  useEffect(() => { load(); }, [load]);
+  const running = !!(svc?.runner?.running || base?.runner?.running);
+  const svcSeq = useRef(0);
+  const loadSvc = useCallback(async () => {
+    const my = ++svcSeq.current;
+    const r = await readJson('/tools/os-security/service');
+    if (my !== svcSeq.current) return;
+    if (r.ok) setSvc(r.j);
+  }, []);
+  useEffect(() => { loadSvc(); }, [loadSvc]);
+  // 점검이 도는 동안만 3초마다(끝나면 한 번 전체를 다시 읽고 멈춘다)
+  const wasRunning = useRef(false);
+  useEffect(() => {
+    if (!running) { if (wasRunning.current) { wasRunning.current = false; load(); } return undefined; }
+    wasRunning.current = true;
+    const id = setTimeout(loadSvc, 3000);
+    return () => clearTimeout(id);
+  }, [running, svc, loadSvc, load]);
+
+  const detail = !!base?.detail;
+  const canWrite = !!base?.canWrite;
+  const vcName = useCallback((id) => (base?.vcNames || down?.vcNames || {})[id] || id, [base, down]);
+  const startRun = useCallback(async (targetIds = null) => {
+    setMsg(null);
+    const r = await sendJsonStatus('/tools/os-security/run', 'POST', targetIds ? { targetIds } : {}).catch((e) => ({ status: 0, data: { message: String(e?.message || e) } }));
+    if (r.status === 202) { setMsg({ tone: 'ok', text: `점검을 시작했습니다 — 대상 ${n(r.data.planned)}대${skippedText(r.data.skipped) ? ` · 건너뜀: ${skippedText(r.data.skipped)}` : ''}` }); loadSvc(); }
+    else setMsg({ tone: 'bad', text: errorText({ status: r.status, body: r.data }) });
+  }, [loadSvc]);
+
+  if (err) return <ErrorBox error={err} onRetry={load} />;
+  if (!base && !down) return <Loading label="OS 보안 점검을 읽는 중" />;
+  const ov = base?.overview;
+  const runInfo = svc?.runner?.running || base?.runner?.running;
+  const tabs = TABS.filter(([k]) => (k === 'targets' ? detail : k === 'settings' ? canWrite : true));
+  return (
+    <div className="oss">
+      <div className="oss-head">
+        <div className="oss-title">
+          <h2>OS 보안 점검</h2>
+          <p className="oss-dim">Linux · Windows VM 의 계정 · 원격 접속 · 권한 · 서비스 · 패치 설정을 기준 항목에 맞춰 <b>읽기 전용</b>으로 점검합니다. 설정을 바꾸지 않습니다. 1차는 높음 항목 18개 · 이 포탈이 직접 수집하는 vCenter 의 VM 입니다.</p>
+        </div>
+        <div className="oss-actions">
+          {ov?.lastRun && <span className="oss-dim">마지막 점검 {fmtTime(ov.lastRun.started)} · {triggerText(ov.lastRun.trigger)}</span>}
+          <button type="button" className="btn" onClick={() => { load(); loadSvc(); }}>다시 읽기</button>
+          {canWrite && <button type="button" className="btn primary" disabled={!!down || running} onClick={() => startRun()} title={down ? '보안 서비스가 응답하지 않습니다' : running ? '점검이 이미 돌고 있습니다' : '전 법인의 직접 수집 VM 을 지금 점검합니다'}>지금 점검</button>}
+        </div>
+      </div>
+      {down && (
+        <div className="oss-down" role="alert">
+          <b>보안 서비스가 응답하지 않습니다.</b>
+          <span>{down.lastOkAt ? `마지막 응답 ${fmtTime(down.lastOkAt)}(${fmtAgo(down.lastOkAt)}). ` : ''}점검 결과는 보안 서비스에 있어 지금은 보이지 않습니다 — 값을 0 으로 채우지 않았습니다. 지금 점검 · 설정 저장은 잠겼습니다. 서버에서 vmware-portal-sec 서비스가 도는지 확인하세요.</span>
+        </div>
+      )}
+      {runInfo && <div className="oss-run" role="status"><Dot tone="warn" /> 점검 중 — {n(runInfo.done)} / {n(runInfo.planned)}대 · {triggerText(runInfo.trigger)} · 시작 {fmtTime(runInfo.started)}</div>}
+      {msg && <div className="oss-msg" style={{ borderColor: toneVar(msg.tone) }}>{msg.text}</div>}
+      <div className="oss-tabs" role="tablist">
+        {tabs.map(([k, label]) => <button key={k} type="button" role="tab" aria-selected={tab === k} className={`oss-tab${tab === k ? ' on' : ''}`} onClick={() => setTab(k)}>{label}</button>)}
+      </div>
+      {tab === 'overview' && (ov ? <Overview ov={ov} vcName={vcName} /> : <p className="oss-dim">보안 서비스가 응답하지 않아 전체 현황을 볼 수 없습니다.</p>)}
+      {tab === 'targets' && detail && <Targets vcName={vcName} disabled={!!down} canWrite={canWrite && !running} onRun={startRun} />}
+      {tab === 'checks' && <Checks detail={detail} catalog={base?.catalog || []} vcName={vcName} disabled={!!down} />}
+      {tab === 'settings' && canWrite && <Settings disabled={!!down} vcName={vcName} />}
+      {tab === 'service' && <Service svc={svc} down={down} />}
+    </div>
+  );
+}
+
+function Overview({ ov, vcName }) {
+  const t = ov.totals;
+  return (
+    <div className="oss-grid">
+      <div className="oss-kpis">
+        <div className="oss-kpi"><span className="l">점검한 대상</span><b>{n(t.ok)}<small>/ {n(t.targets)}대</small></b><span className="s">못 읽음 {n(t.unread)} · 겹침 {n(t.busy)}</span></div>
+        <div className="oss-kpi"><span className="l">평균 점수(통과 ÷ 판정)</span><b>{ov.avg.all == null ? '—' : ov.avg.all}{ov.avg.all == null ? null : <small>/ 100</small>}</b><span className="s">Linux {ov.avg.linux ?? '—'}({n(ov.avg.linuxN)}대) · Windows {ov.avg.windows ?? '—'}({n(ov.avg.windowsN)}대)</span></div>
+        <div className="oss-kpi"><span className="l">높음 항목 실패</span><b style={{ color: t.highFail ? toneVar('bad') : undefined }}>{n(t.highFail)}<small>건</small></b><span className="s">대상 {n(t.highFailTargets)}대</span></div>
+        <div className="oss-kpi"><span className="l">못 읽음</span><b>{n(t.unread)}<small>대</small></b><span className="s">{unreadReasonsText(ov.unreadReasons) || '없음'} — 통과로 치지 않습니다</span></div>
+        <div className="oss-kpi"><span className="l">판정 부족</span><b>{n(t.insufficient)}<small>대</small></b><span className="s">판정한 항목이 3분의 2 미만 — 점수를 내지 않음</span></div>
+        <div className="oss-kpi"><span className="l">지난 점검 대비</span><b>{avgDeltaText(ov.delta)}</b><span className="s">두 번 판정된 대상의 평균 변화</span></div>
+      </div>
+      {ov.lastRun && <p className="oss-dim">마지막 회차: {fmtTime(ov.lastRun.started)} · {triggerText(ov.lastRun.trigger)} · {n(ov.lastRun.done)} / {n(ov.lastRun.planned)}대{ov.lastRun.finished ? ` · 끝 ${fmtTime(ov.lastRun.finished)}` : ' · 진행 중이거나 끝 기록 없음'}{skippedText(ov.lastRun.skipped) ? ` · 건너뜀: ${skippedText(ov.lastRun.skipped)}` : ''}</p>}
+      <section className="oss-card">
+        <h3>vCenter 별 <span className="oss-dim">점수 낮은 순</span></h3>
+        {ov.byVcenter.length ? (
+          <STable minWidth={760} className="oss-t">
+            <thead><tr><th>vCenter</th><th>대상</th><th>점검함</th><th>못 읽음</th><th>판정 부족</th><th>평균 점수</th><th>높음 실패</th><th>높음 실패 대상</th></tr></thead>
+            <tbody>{ov.byVcenter.map((v) => (
+              <tr key={v.vcenterId}><td>{vcName(v.vcenterId)}</td><td data-sort={v.targets}>{n(v.targets)}</td><td data-sort={v.ok}>{n(v.ok)}</td><td data-sort={v.unread}>{n(v.unread)}</td><td data-sort={v.insufficient}>{n(v.insufficient)}</td>
+                <td data-sort={v.avg ?? ''}>{v.avg ?? '—'}</td><td data-sort={v.highFail}>{n(v.highFail)}</td><td data-sort={v.highFailTargets}>{n(v.highFailTargets)}</td></tr>
+            ))}</tbody>
+          </STable>
+        ) : <p className="oss-dim">아직 점검 결과가 없습니다. 관리자가 '지금 점검' 을 누르거나 설정에서 주기 점검을 켜면 채워집니다.</p>}
+      </section>
+      <p className="oss-dim">지원 종료 판정은 {ov.lifecycle?.label || '내장 표'}를 씁니다. 판정 · 저장은 별도 보안 서비스가 합니다 — 결과는 이 포탈의 다른 DB 와 섞이지 않습니다.</p>
+    </div>
+  );
+}
+
+function Targets({ vcName, disabled, canWrite, onRun }) {
+  const [vc, setVc] = useState('');
+  const [state, setState] = useState('');
+  const [q, setQ] = useState('');
+  const [data, setData] = useState(null);
+  const [err, setErr] = useState(null);
+  const [sel, setSel] = useState(null);
+  const seq = useRef(0);
+  const load = useCallback(async () => {
+    const my = ++seq.current;
+    const r = await readJson('/tools/os-security/targets', { vc, state, q, limit: 500 });
+    if (my !== seq.current) return;
+    if (r.ok) { setData(r.j); setErr(null); } else setErr(errorText(r));
+  }, [vc, state, q]);
+  useEffect(() => { const id = setTimeout(load, q ? 300 : 0); return () => clearTimeout(id); }, [load, q]);
+  const vcs = useMemo(() => Object.keys(data?.vcNames || {}), [data]);
+  return (
+    <div className="oss-grid">
+      <div className="oss-filters">
+        <label className="oss-field"><span>vCenter</span><Select className="select" value={vc} onChange={(e) => setVc(e.target.value)}><option value="">전체</option>{vcs.map((id) => <option key={id} value={id}>{vcName(id)}</option>)}</Select></label>
+        <label className="oss-field"><span>상태</span><Select className="select" value={state} sort={false} onChange={(e) => setState(e.target.value)}><option value="">전체</option><option value="highfail">높음 실패 있음</option><option value="unread">못 읽음</option><option value="insufficient">판정 부족</option><option value="ok">점검함</option><option value="busy">겹침</option></Select></label>
+        <label className="oss-field grow"><span>찾기(이름)</span><input className="input" value={q} onChange={(e) => setQ(e.target.value)} placeholder="대상 이름" /></label>
+      </div>
+      {err && <div className="oss-msg" style={{ borderColor: toneVar('bad') }}>{err}</div>}
+      {!data ? <Loading label="대상 목록" /> : (
+        <>
+          <p className="oss-dim">{n(data.total)}대{data.total > data.rows.length ? ` 중 점수 낮은 ${n(data.rows.length)}대 표시 — 찾기 · 거르기로 좁히세요` : ''}. 인증 실패한 계정은 계정 잠금을 피하려고 주기 점검에서 다시 시도하지 않습니다 — 계정을 고친 뒤 '이 대상만 다시 점검'.</p>
+          <STable minWidth={960} className="oss-t" limit={500}>
+            <thead><tr><th>대상</th><th>vCenter</th><th>OS</th><th>점수</th><th>높음 실패</th><th>실패</th><th>못 읽음</th><th>지난 대비</th><th>점검 시각</th><th>사유</th></tr></thead>
+            <tbody>{data.rows.map((r) => (
+              <tr key={r.targetId} className={`oss-row${sel === r.targetId ? ' on' : ''}`} onClick={() => setSel(r.targetId)} tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter') setSel(r.targetId); }}>
+                <td><b>{r.name}</b>{!r.idStable && <span className="oss-dim"> · id 바뀔 수 있음</span>}</td><td>{vcName(r.vcenterId)}</td><td>{r.os === 'windows' ? 'Windows' : 'Linux'}{r.guestOS ? <div className="oss-dim">{r.guestOS}</div> : null}</td>
+                <td data-sort={scoreSort(r)}><span style={{ color: toneVar(scoreTone(r)), fontWeight: 700 }}>{scoreText(r)}</span></td>
+                <td data-sort={r.highFail ?? ''}>{n(r.highFail)}</td><td data-sort={r.fail ?? ''}>{n(r.fail)}</td><td data-sort={r.unread ?? ''}>{n(r.unread)}</td>
+                <td>{deltaText(r.score, r.prevScore)}</td><td data-sort={r.at}>{fmtTime(r.at)}</td><td>{r.state === 'ok' ? (r.reason || '') : `${STATE_TEXT[r.state] || r.state} — ${r.reason}`}</td>
+              </tr>
+            ))}</tbody>
+          </STable>
+        </>
+      )}
+      {sel && <TargetDetail id={sel} vcName={vcName} disabled={disabled} canWrite={canWrite} onClose={() => setSel(null)} onRun={onRun} onChanged={load} />}
+    </div>
+  );
+}
+
+function TargetDetail({ id, vcName, disabled, canWrite, onClose, onRun, onChanged }) {
+  const [d, setD] = useState(null);
+  const [err, setErr] = useState(null);
+  const [form, setForm] = useState(null);   // { kind:'exception'|'exclude', checkId?, reason, days }
+  const [note, setNote] = useState(null);
+  const seq = useRef(0);
+  const load = useCallback(async () => {
+    const my = ++seq.current;
+    const r = await readJson('/tools/os-security/target', { id });
+    if (my !== seq.current) return;
+    if (r.ok) { setD(r.j); setErr(null); } else setErr(errorText(r));
+  }, [id]);
+  useEffect(() => { setD(null); load(); }, [load]);
+  const submit = useCallback(async () => {
+    if (!form) return;
+    const s = await readJson('/tools/os-security/settings');
+    if (!s.ok) { setNote({ tone: 'bad', text: errorText(s) }); return; }
+    const until = untilFromDays(form.days, Date.now());
+    if (!until) { setNote({ tone: 'bad', text: '기한은 1 ~ 365일입니다' }); return; }
+    const req = form.kind === 'exception'
+      ? { op: 'exception-add', rev: s.j.config.rev, targetId: id, checkId: form.checkId, reason: form.reason, until }
+      : { op: 'exclude-add', rev: s.j.config.rev, targetId: id, name: d?.name, vcenterId: d?.vcenterId, reason: form.reason, until };
+    const r = await sendJsonStatus('/tools/os-security/settings', 'PUT', { req }).catch((e) => ({ status: 0, data: { message: String(e?.message || e) } }));
+    if (r.status === 200) { setNote({ tone: 'ok', text: form.kind === 'exception' ? '예외를 등록했습니다 — 다음 점검부터 적용됩니다' : '점검에서 뺐습니다 — 기한이 지나도 저절로 다시 넣지 않습니다' }); setForm(null); load(); onChanged?.(); }
+    else setNote({ tone: 'bad', text: errorText({ status: r.status, body: r.data }) });
+  }, [form, id, d, load, onChanged]);
+  const items = useMemo(() => {
+    const order = { fail: 0, unread: 1, exception: 2, pass: 3, na: 4 };
+    return (d?.items || []).slice().sort((a, b) => (order[a.result] ?? 9) - (order[b.result] ?? 9));
+  }, [d]);
+  return (
+    <section className="oss-card oss-detail" aria-label="대상 상세">
+      <div className="oss-detail-head">
+        <div className="oss-title"><h3>{d?.name || '…'}</h3>{d && <span className="oss-dim">{vcName(d.vcenterId)} · {d.os === 'windows' ? 'Windows' : 'Linux'}{d.guestOS ? ` · ${d.guestOS}` : ''} · 점검 {fmtTime(d.at)}{d.ms != null ? ` (걸린 시간 ${Math.round(d.ms / 1000)}초)` : ''}{d.admin === false ? ' · 관리자 아닌 계정으로 읽음' : ''}</span>}</div>
+        <div className="oss-actions">
+          {canWrite && <button type="button" className="btn" disabled={disabled} onClick={() => onRun([id])}>이 대상만 다시 점검</button>}
+          {canWrite && !d?.exclusion && <button type="button" className="btn" disabled={disabled} onClick={() => setForm({ kind: 'exclude', reason: '', days: '30' })}>점검에서 빼기…</button>}
+          <button type="button" className="btn" onClick={onClose}>닫기</button>
+        </div>
+      </div>
+      {err && <div className="oss-msg" style={{ borderColor: toneVar('bad') }}>{err}</div>}
+      {note && <div className="oss-msg" style={{ borderColor: toneVar(note.tone) }}>{note.text}</div>}
+      {d?.exclusion && <div className="oss-msg" style={{ borderColor: toneVar('warn') }}>점검에서 뺀 대상입니다 — {d.exclusion.reason} · {untilState(d.exclusion.until, Date.now()).text}</div>}
+      {form && (
+        <div className="oss-form">
+          <b>{form.kind === 'exception' ? `예외 등록 — ${form.checkId}` : '점검에서 빼기'}</b>
+          <label className="oss-field grow"><span>사유(필수)</span><input className="input" value={form.reason} maxLength={200} onChange={(e) => setForm({ ...form, reason: e.target.value })} /></label>
+          <label className="oss-field"><span>기한(일 · 1 ~ 365)</span><input className="input" inputMode="numeric" value={form.days} onChange={(e) => setForm({ ...form, days: e.target.value })} /></label>
+          <div className="oss-actions"><button type="button" className="btn primary" disabled={disabled || form.reason.trim().length < 2 || !untilFromDays(form.days, Date.now())} onClick={submit}>저장</button><button type="button" className="btn" onClick={() => setForm(null)}>취소</button></div>
+          <span className="oss-dim">{form.kind === 'exclude' ? '빼면 어느 판정에도 넣지 않고 따로 셉니다. 기한이 지나면 알리고 날짜 지남으로 세지만 저절로 다시 넣지 않습니다.' : '예외는 점수의 분모에서 빠집니다. 기한이 지나면 원래 결과로 돌아갑니다.'}</span>
+        </div>
+      )}
+      {!d ? (!err && <Loading label="대상 상세" />) : (
+        <>
+          <div className="oss-kpis small">
+            <div className="oss-kpi"><span className="l">점수</span><b style={{ color: toneVar(scoreTone(d)) }}>{scoreText(d)}</b><span className="s">통과 {n(d.pass)} ÷ 판정 {n((d.pass ?? 0) + (d.fail ?? 0))}{d.prevScore != null ? ` · 지난 점검 ${d.prevScore}` : ''}</span></div>
+            <div className="oss-kpi"><span className="l">실패 · 못 읽음 · 해당 없음 · 예외</span><b>{n(d.fail)} · {n(d.unread)} · {n(d.na)} · {n(d.exception)}</b><span className="s">{d.state === 'ok' ? '' : `${STATE_TEXT[d.state] || d.state} — ${d.reason}`}</span></div>
+          </div>
+          <div className="oss-items">
+            {items.map((it) => (
+              <details key={it.id} className="oss-item" open={it.result === 'fail'}>
+                <summary><Tag tone={RESULT_TONE[it.result]}>{RESULT_TEXT[it.result] || it.result}</Tag><b>{it.title}</b><span className="oss-dim">{it.id} · {SEVERITY_TEXT[it.severity] || it.severity}{it.newFail ? ' · 새로 실패' : ''}</span></summary>
+                <dl className="oss-kv">
+                  <dt>읽은 값</dt><dd>{it.observed ?? (it.reason ? `— (${it.reason})` : '—')}</dd>
+                  <dt>기대 값</dt><dd>{it.expected}</dd>
+                  {it.result === 'exception' && <><dt>예외</dt><dd>원래 결과 {RESULT_TEXT[it.underlying] || it.underlying} · {untilState(it.exceptionUntil, Date.now()).text}</dd></>}
+                  <dt>왜</dt><dd>{it.why}</dd>
+                  <dt>조치 방법</dt><dd>{it.fix}</dd>
+                  <dt>읽는 방법</dt><dd>{it.readHow}</dd>
+                  <dt>기준</dt><dd>{(it.basis || []).join(' · ')}</dd>
+                </dl>
+                {canWrite && (it.result === 'fail' || it.result === 'pass') && <button type="button" className="btn" disabled={disabled} onClick={() => setForm({ kind: 'exception', checkId: it.id, reason: '', days: '90' })}>예외 등록(만료일 필수)…</button>}
+              </details>
+            ))}
+          </div>
+          <p className="oss-dim">읽은 값에는 설정 줄 · 개수 · 이름만 싣습니다 — 암호 해시 · 키 · 파일 본문은 대상 밖으로 가져오지 않습니다.{d.ignored ? ` 해석하지 못한 출력 줄 ${n(d.ignored)}개는 버렸습니다.` : ''}</p>
+          {d.history?.length > 1 && <p className="oss-dim">지난 점검: {d.history.slice(0, 6).map((h) => `${fmtTime(h.at)} ${h.state === 'ok' ? (h.score ?? '판정 부족') : STATE_TEXT[h.state] || h.state}`).join(' · ')}</p>}
+        </>
+      )}
+    </section>
+  );
+}
+
+function Checks({ detail, catalog, vcName, disabled }) {
+  const [os, setOs] = useState('linux');
+  const [data, setData] = useState(null);
+  const [err, setErr] = useState(null);
+  const [sel, setSel] = useState(null);
+  const [one, setOne] = useState(null);
+  useEffect(() => { let live = true; readJson('/tools/os-security/checks').then((r) => { if (!live) return; if (r.ok) setData(r.j); else setErr(errorText(r)); }); return () => { live = false; }; }, []);
+  const oneSeq = useRef(0);
+  useEffect(() => {
+    if (!sel || !detail) { setOne(null); return; }
+    const my = ++oneSeq.current;
+    readJson('/tools/os-security/check', { id: sel }).then((r) => { if (my === oneSeq.current) setOne(r.ok ? r.j : { error: errorText(r) }); });
+  }, [sel, detail]);
+  const rows = useMemo(() => (data?.checks || []).filter((c) => c.os === os), [data, os]);
+  const cat = useMemo(() => new Map(catalog.map((c) => [c.id, c])), [catalog]);
+  if (err) return <div className="oss-msg" style={{ borderColor: toneVar('bad') }}>{err}</div>;
+  if (!data) return disabled ? <p className="oss-dim">보안 서비스가 응답하지 않습니다.</p> : <Loading label="항목별" />;
+  return (
+    <div className="oss-grid">
+      <div className="oss-actions left">
+        {[['linux', 'Linux'], ['windows', 'Windows']].map(([k, l]) => <button key={k} type="button" className={`btn${os === k ? ' primary' : ''}`} onClick={() => { setOs(k); setSel(null); }}>{l} {n(data.checks.filter((c) => c.os === k).length)}</button>)}
+        <span className="oss-dim">점검한 대상 {n(data.targets)}대 기준 · 못 읽음이 많은 항목은 실패 수만 보고 판단하지 마세요</span>
+      </div>
+      <STable minWidth={860} className="oss-t">
+        <thead><tr><th>번호</th><th>항목</th><th>영역</th><th>심각도</th><th>통과</th><th>실패</th><th>못 읽음</th><th>해당 없음</th><th>예외</th><th>새로 실패</th></tr></thead>
+        <tbody>{rows.map((c) => (
+          <tr key={c.id} className={`oss-row${sel === c.id ? ' on' : ''}`} onClick={() => setSel(c.id)} tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter') setSel(c.id); }}>
+            <td className="mono">{c.id}</td><td><b>{c.title}</b></td><td>{c.areaLabel}</td><td>{SEVERITY_TEXT[c.severity]}</td>
+            <td data-sort={c.pass}>{n(c.pass)}</td><td data-sort={c.fail}><span style={{ color: c.fail ? toneVar('bad') : undefined, fontWeight: c.fail ? 700 : 400 }}>{n(c.fail)}</span></td>
+            <td data-sort={c.unread}>{n(c.unread)}</td><td data-sort={c.na}>{n(c.na)}</td><td data-sort={c.exception}>{n(c.exception)}</td><td data-sort={c.newFail}>{n(c.newFail)}</td>
+          </tr>
+        ))}</tbody>
+      </STable>
+      {sel && (
+        <section className="oss-card">
+          <div className="oss-detail-head"><div className="oss-title"><h3>{cat.get(sel)?.title || sel}</h3><span className="oss-dim">{sel}</span></div><div className="oss-actions"><button type="button" className="btn" onClick={() => setSel(null)}>닫기</button></div></div>
+          {!detail && <p className="oss-dim">실패한 대상 목록은 관리자만 볼 수 있습니다.</p>}
+          {detail && !one && <Loading label="항목 상세" />}
+          {one?.error && <div className="oss-msg" style={{ borderColor: toneVar('bad') }}>{one.error}</div>}
+          {one?.check && (
+            <>
+              <dl className="oss-kv"><dt>기대 값</dt><dd>{one.check.expected}</dd><dt>왜</dt><dd>{one.check.why}</dd><dt>조치 방법</dt><dd>{one.check.fix}</dd><dt>읽는 방법</dt><dd>{one.check.readHow}</dd><dt>기준</dt><dd>{one.check.basis.join(' · ')}</dd></dl>
+              {one.observedTop.length > 0 && <p className="oss-dim">실패한 대상의 읽은 값: {one.observedTop.map((o) => `${o.value || '—'} ${n(o.n)}`).join(' · ')}</p>}
+              <STable minWidth={640} className="oss-t" limit={500}>
+                <thead><tr><th>vCenter</th><th>실패</th></tr></thead>
+                <tbody>{one.byVcenter.map((v) => <tr key={v.vcenterId}><td>{vcName(v.vcenterId)}</td><td data-sort={v.fail}>{n(v.fail)}</td></tr>)}</tbody>
+              </STable>
+              <STable minWidth={720} className="oss-t" limit={500}>
+                <thead><tr><th>대상</th><th>vCenter</th><th>읽은 값</th><th>새로 실패</th><th>점검 시각</th></tr></thead>
+                <tbody>{one.failing.map((f) => <tr key={f.targetId}><td><b>{f.name}</b></td><td>{vcName(f.vcenterId)}</td><td>{f.observed ?? '—'}</td><td>{f.newFail ? '예' : ''}</td><td data-sort={f.at}>{fmtTime(f.at)}</td></tr>)}</tbody>
+              </STable>
+              {one.failingTruncated && <p className="oss-dim">실패한 대상이 많아 500대까지 보였습니다.</p>}
+            </>
+          )}
+        </section>
+      )}
+    </div>
+  );
+}
+
+function Settings({ disabled, vcName }) {
+  const [s, setS] = useState(null);
+  const [err, setErr] = useState(null);
+  const [note, setNote] = useState(null);
+  const [sched, setSched] = useState(null);
+  const [pickVc, setPickVc] = useState('');
+  const [picked, setPicked] = useState(() => new Set());
+  const [pickQ, setPickQ] = useState('');
+  const [ext, setExt] = useState(null);   // { id, reason, days }
+  const seq = useRef(0);
+  const load = useCallback(async () => {
+    const my = ++seq.current;
+    const r = await readJson('/tools/os-security/settings');
+    if (my !== seq.current) return;
+    if (r.ok) { setS(r.j); setErr(null); const c = r.j.config; setSched({ enabled: c.enabled, weekday: c.schedule.weekday, hour: c.schedule.hour, concurrency: c.concurrency, targetTimeoutSec: c.targetTimeoutSec }); }
+    else { setS(null); setErr(errorText(r)); }
+  }, []);
+  useEffect(() => { load(); }, [load]);
+  const put = useCallback(async (req, okText) => {
+    setNote(null);
+    const r = await sendJsonStatus('/tools/os-security/settings', 'PUT', { req: { ...req, rev: s.config.rev } }).catch((e) => ({ status: 0, data: { message: String(e?.message || e) } }));
+    if (r.status === 200) { setNote({ tone: 'ok', text: okText }); load(); return true; }
+    setNote({ tone: 'bad', text: errorText({ status: r.status, body: r.data }) });
+    if (r.status === 409) load();
+    return false;
+  }, [s, load]);
+  const now = Date.now();
+  const cands = useMemo(() => (s?.candidates || []).filter((c) => c.vcenterId === pickVc && (!pickQ || c.name.toLowerCase().includes(pickQ.toLowerCase()))), [s, pickVc, pickQ]);
+  if (err) return <div className="oss-msg" style={{ borderColor: toneVar('bad') }}>{err}</div>;
+  if (!s || !sched) return disabled ? <p className="oss-dim">보안 서비스가 응답하지 않아 설정을 읽지 못했습니다 — 저장할 수 없습니다.</p> : <Loading label="설정" />;
+  const cfg = s.config;
+  return (
+    <div className="oss-grid">
+      {note && <div className="oss-msg" style={{ borderColor: toneVar(note.tone) }}>{note.text}</div>}
+      <section className="oss-card">
+        <h3>주기 점검 <span className="oss-dim">{scheduleText(cfg)}</span></h3>
+        <div className="oss-filters">
+          <label className="oss-field"><span>자동 점검</span><Select className="select" value={sched.enabled ? 'on' : 'off'} sort={false} onChange={(e) => setSched({ ...sched, enabled: e.target.value === 'on' })}><option value="off">꺼짐(기본)</option><option value="on">켜짐</option></Select></label>
+          <label className="oss-field"><span>요일</span><Select className="select" value={String(sched.weekday)} sort={false} onChange={(e) => setSched({ ...sched, weekday: Number(e.target.value) })}>{WEEKDAYS.map((w, i) => <option key={w} value={String(i)}>{w}요일</option>)}</Select></label>
+          <label className="oss-field"><span>시각(포탈 시각)</span><Select className="select" value={String(sched.hour)} sort={false} onChange={(e) => setSched({ ...sched, hour: Number(e.target.value) })}>{Array.from({ length: 24 }, (_, h) => <option key={h} value={String(h)}>{String(h).padStart(2, '0')}시</option>)}</Select></label>
+          <label className="oss-field"><span>vCenter 마다 동시에 점검</span><input className="input" inputMode="numeric" value={String(sched.concurrency)} onChange={(e) => setSched({ ...sched, concurrency: Number(e.target.value) })} /></label>
+          <label className="oss-field"><span>대상 하나 시한(초)</span><input className="input" inputMode="numeric" value={String(sched.targetTimeoutSec)} onChange={(e) => setSched({ ...sched, targetTimeoutSec: Number(e.target.value) })} /></label>
+        </div>
+        <div className="oss-actions left"><button type="button" className="btn primary" disabled={disabled} onClick={() => put({ op: 'schedule', ...{ enabled: sched.enabled, schedule: { weekday: sched.weekday, hour: sched.hour }, concurrency: sched.concurrency, targetTimeoutSec: sched.targetTimeoutSec } }, '주기 점검 설정을 저장했습니다')}>저장</button>
+          <span className="oss-dim">점검은 대상 안에 읽기 전용 스크립트를 넣는 동작이라 켜는 것을 사람이 정합니다. 법인 현지 시각 · 백업 시간대를 피하는 시각 설정은 다음 판입니다. 저장 내용은 감사 로그에 남습니다.</span></div>
+      </section>
+      <section className="oss-card">
+        <h3>vCenter 별 대상 <span className="oss-dim">계정은 GPU 게스트 설정의 게스트 계정을 그대로 씁니다 — 여기서 암호를 받지 않습니다</span></h3>
+        <STable minWidth={820} className="oss-t">
+          <thead><tr><th>vCenter</th><th>수집</th><th>VM</th><th>켜진 VM</th><th>Windows</th><th>방식</th><th data-nosort>바꾸기</th></tr></thead>
+          <tbody>{s.vcenters.map((v) => {
+            const mode = cfg.vcenters[v.vcenterId]?.mode || 'all';
+            const direct = v.skip == null;
+            return (
+              <tr key={v.vcenterId}><td>{v.name || vcName(v.vcenterId)}</td><td>{SKIP_TEXT[String(v.skip)] || v.skip}</td><td data-sort={v.vms}>{n(v.vms)}</td><td data-sort={v.poweredOn}>{n(v.poweredOn)}</td><td data-sort={v.windows}>{n(v.windows)}</td>
+                <td>{MODE_TEXT[mode]}{mode === 'selected' ? ` ${n(cfg.vcenters[v.vcenterId]?.selected?.length || 0)}대` : ''}</td>
+                <td><div className="oss-actions left">{direct && Object.entries(MODE_TEXT).filter(([k]) => k !== mode && k !== 'selected').map(([k, l]) => <button key={k} type="button" className="btn" disabled={disabled} onClick={() => put({ op: 'vcenter-mode', vcenterId: v.vcenterId, mode: k }, `${v.name || v.vcenterId} — ${l}`)}>{l}</button>)}
+                  {direct && <button type="button" className="btn" disabled={disabled} onClick={() => { setPickVc(v.vcenterId); setPicked(new Set(cfg.vcenters[v.vcenterId]?.selected || [])); setPickQ(''); }}>고른 대상만…</button>}</div></td></tr>
+            );
+          })}</tbody>
+        </STable>
+        <p className="oss-dim">엣지에 위임한 vCenter {n(s.delegated)}대분의 VM 은 1차에서 점검하지 않습니다(그 법인 엣지가 점검하는 길은 다음 판).</p>
+        {pickVc && (
+          <div className="oss-form">
+            <b>{vcName(pickVc)} — 고른 대상만 점검 ({n(picked.size)}대 고름)</b>
+            <label className="oss-field grow"><span>찾기</span><input className="input" value={pickQ} onChange={(e) => setPickQ(e.target.value)} placeholder="VM 이름" /></label>
+            <div className="oss-pick">{cands.slice(0, 400).map((c) => (
+              <label key={c.id} className="oss-check"><input type="checkbox" checked={picked.has(c.id)} onChange={(e) => { const x = new Set(picked); if (e.target.checked) x.add(c.id); else x.delete(c.id); setPicked(x); }} />{c.name}<span className="oss-dim"> {c.os === 'windows' ? 'Windows' : 'Linux'}{c.on ? '' : ' · 꺼짐'}</span></label>
+            ))}</div>
+            {cands.length > 400 && <span className="oss-dim">{n(cands.length)}대 중 400대만 보입니다 — 찾기로 좁히세요.</span>}
+            <div className="oss-actions left"><button type="button" className="btn primary" disabled={disabled || picked.size === 0} onClick={async () => { if (await put({ op: 'vcenter-mode', vcenterId: pickVc, mode: 'selected', selected: [...picked] }, `${vcName(pickVc)} — 고른 ${picked.size}대만`)) setPickVc(''); }}>고른 대상만으로 저장</button><button type="button" className="btn" onClick={() => setPickVc('')}>취소</button></div>
+          </div>
+        )}
+      </section>
+      <section className="oss-card">
+        <h3>점검에서 뺀 대상 <span className="oss-dim">{n(cfg.exclusions.length)}대 · 기한이 지나도 저절로 다시 넣지 않습니다</span></h3>
+        {cfg.exclusions.length ? (
+          <STable minWidth={860} className="oss-t">
+            <thead><tr><th>대상</th><th>vCenter</th><th>사유</th><th>기한</th><th>상태</th><th>등록</th><th data-nosort>바꾸기</th></tr></thead>
+            <tbody>{cfg.exclusions.map((x) => { const u = untilState(x.until, now); return (
+              <tr key={x.id}><td><b>{x.name || x.targetId}</b></td><td>{vcName(x.vcenterId)}</td><td>{x.reason}</td><td data-sort={x.until}>{fmtTime(x.until)}</td><td><span style={{ color: toneVar(u.tone) }}>{u.text}</span></td><td>{x.by} · {fmtTime(x.at)}</td>
+                <td><div className="oss-actions left"><button type="button" className="btn" disabled={disabled} onClick={() => setExt({ id: x.id, reason: x.reason, days: '30' })}>연장…</button><button type="button" className="btn" disabled={disabled} onClick={() => put({ op: 'exclude-remove', id: x.id }, '빼기를 풀었습니다 — 다음 점검부터 다시 점검합니다')}>풀기</button></div></td></tr>
+            ); })}</tbody>
+          </STable>
+        ) : <p className="oss-dim">뺀 대상이 없습니다. 대상별 화면의 상세에서 뺄 수 있습니다(사유 · 기한 필수).</p>}
+        {ext && (
+          <div className="oss-form">
+            <b>연장</b>
+            <label className="oss-field grow"><span>사유</span><input className="input" value={ext.reason} maxLength={200} onChange={(e) => setExt({ ...ext, reason: e.target.value })} /></label>
+            <label className="oss-field"><span>오늘부터(일)</span><input className="input" inputMode="numeric" value={ext.days} onChange={(e) => setExt({ ...ext, days: e.target.value })} /></label>
+            <div className="oss-actions left"><button type="button" className="btn primary" disabled={disabled || ext.reason.trim().length < 2 || !untilFromDays(ext.days, now)} onClick={async () => { if (await put({ op: 'exclude-extend', id: ext.id, reason: ext.reason, until: untilFromDays(ext.days, Date.now()) }, '기한을 연장했습니다')) setExt(null); }}>저장</button><button type="button" className="btn" onClick={() => setExt(null)}>취소</button></div>
+          </div>
+        )}
+      </section>
+      <section className="oss-card">
+        <h3>예외(항목 단위 보류) <span className="oss-dim">{n(cfg.exceptions.length)}건</span></h3>
+        {cfg.exceptions.length ? (
+          <STable minWidth={760} className="oss-t">
+            <thead><tr><th>대상</th><th>항목</th><th>사유</th><th>기한</th><th>등록</th><th data-nosort>바꾸기</th></tr></thead>
+            <tbody>{cfg.exceptions.map((x) => { const u = untilState(x.until, now); return (
+              <tr key={x.id}><td className="mono">{x.targetId}</td><td className="mono">{x.checkId}</td><td>{x.reason}</td><td data-sort={x.until}><span style={{ color: toneVar(u.tone) }}>{fmtTime(x.until)} · {u.expired ? '지남 — 원래 결과로' : u.text}</span></td><td>{x.by} · {fmtTime(x.at)}</td>
+                <td><button type="button" className="btn" disabled={disabled} onClick={() => put({ op: 'exception-remove', id: x.id }, '예외를 풀었습니다')}>풀기</button></td></tr>
+            ); })}</tbody>
+          </STable>
+        ) : <p className="oss-dim">예외가 없습니다. 대상별 상세의 항목에서 등록합니다(만료일 필수).</p>}
+      </section>
+      <p className="oss-dim">설정 판 {cfg.rev}{cfg.updatedAt ? ` · 마지막 저장 ${fmtTime(cfg.updatedAt)} · ${cfg.updatedBy}` : ''} — 다른 사람이 먼저 저장했으면 저장이 거절되고 새로 읽습니다.</p>
+    </div>
+  );
+}
+
+function Service({ svc, down }) {
+  const h = svc?.health;
+  const up = !!svc?.up && !down;
+  return (
+    <div className="oss-grid">
+      <div className="oss-kpis">
+        <div className="oss-kpi"><span className="l">이 서버의 보안 서비스</span><b style={{ color: toneVar(up ? 'ok' : 'bad') }}>{up ? '도는 중' : '응답 없음'}</b><span className="s">{up ? `켜진 지 ${uptimeText(h?.uptimeMs)} · pid ${h?.pid ?? '—'}` : (svc?.status?.okAt ? `마지막 응답 ${fmtTime(svc.status.okAt)}` : '이 포탈이 시작한 뒤 응답한 적 없음')}</span></div>
+        <div className="oss-kpi"><span className="l">보안 서비스 판</span><b>{h?.app || '—'}</b><span className="s">포탈과 같은 꾸러미 — 통신 판이 다르면 호출을 받지 않습니다</span></div>
+        <div className="oss-kpi"><span className="l">보안 DB</span><b>{bytesText(h?.dbBytes)}</b><span className="s">점검한 대상 {n(h?.latestCount)}대 · 이력 400일</span></div>
+        <div className="oss-kpi"><span className="l">마지막으로 받은 결과</span><b>{h?.lastIngestAt ? fmtTime(h.lastIngestAt) : '—'}</b><span className="s">{h?.lastIngestAt ? fmtAgo(h.lastIngestAt) : '아직 없음'}</span></div>
+      </div>
+      <section className="oss-card">
+        <h3>이 구성이 막는 것 · 못 막는 것</h3>
+        <ul className="oss-list">
+          <li><Tag tone="ok">막는 것</Tag> 보안 분석이 포탈 화면을 느리게 하는 것 — 다른 프로세스 · 다른 DB 파일입니다.</li>
+          <li><Tag tone="ok">막는 것</Tag> 보안 서비스가 침해될 때 인프라 계정이 나가는 것 — vCenter · 게스트 계정은 포탈 프로세스에만 있습니다.</li>
+          <li><Tag tone="ok">막는 것</Tag> 보안 서비스를 거쳐 대상에 임의 명령이 가는 것 — 스크립트는 포탈 쪽 코드에 고정돼 있고 끼우는 값은 회차 표지 하나입니다.</li>
+          <li><Tag tone="bad">못 막는 것</Tag> 포탈 프로세스가 침해된 뒤 보안 기록 · 코드에 닿는 것 — 같은 서버 · 같은 계정입니다. 필요해지면 중앙 보안 서버로 옮깁니다.</li>
+          <li><Tag tone="bad">못 막는 것</Tag> 점검 대상이 침해돼 출력을 지어내는 것 — 읽은 값은 대상에서 옵니다.</li>
+        </ul>
+      </section>
+      {svc?.runner?.last && <p className="oss-dim">이 포탈이 마지막으로 돌린 회차: {fmtTime(svc.runner.last.started)} · {triggerText(svc.runner.last.trigger)} · {n(svc.runner.last.done)} / {n(svc.runner.last.planned)}대</p>}
+    </div>
+  );
+}
