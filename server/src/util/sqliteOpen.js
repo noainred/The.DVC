@@ -9,7 +9,7 @@
  * 규칙:
  *  1) `PRAGMA busy_timeout` 을 **먼저 단독으로** 건다 — journal_mode 전환·스키마 생성도 잠금을 기다리게.
  *     ⚠ v3.78.1 정정: WAL 전환이 **다른 연결의 전환과 겹치면** busy_timeout 이 기다려 주지 않는다(교착 회피로 즉시 SQLITE_BUSY) —
- *     `applyStdPragmas` 가 같은 시한 안에서 다시 한다(아래 주석).
+ *     `applyStdPragmas` 가 같은 시한(busy_timeout) 안에서 SQLite 의 잠금 대기로 기다렸다 다시 한다(아래 주석).
  *  2) journal_mode/synchronous 실패는 구버전 폴백으로 넘기되, **잠금 오류는 다시 던진다**(삼키면 뒤 CREATE 가 같은
  *     잠금으로 실패하는데 원인이 가려진다).
  *  3) 잠금 오류로 open 이 실패하면 호출부는 **핸들을 닫고 래치하지 않는다** — `createLockRetry` 가 재시도 시각을 쥔다.
@@ -32,40 +32,42 @@ export function isSqliteLockError(e) {
   return code === 5 || code === 6 || /database is (locked|busy)|SQLITE_(BUSY|LOCKED)/i.test(String(e?.message || ''));
 }
 
-const WAIT_CELL = new Int32Array(new SharedArrayBuffer(4));
-const sleepSync = (ms) => { if (ms > 0) Atomics.wait(WAIT_CELL, 0, 0, ms); };
-
 /**
  * 표준 PRAGMA 묶음(WAL + NORMAL + busy_timeout) — busy_timeout 을 먼저. 잠금 오류만 던진다.
  *
- * v3.78.1: 롤백 저널 파일을 WAL 로 바꾸는 순간이 겹치면(두 프로세스가 같은 순간 처음 연다) SQLite 는 교착을 피하려고 진 쪽에
- *   busy 처리기를 부르지 않고 곧바로 SQLITE_BUSY 를 준다 — busy_timeout 이 지켜 주지 않는다(실측 0~1ms 에 실패 · 120회 중 22회).
- *   진 쪽은 그 문장이 끝나며 잠금을 놓았으므로, 잠깐 뒤 다시 하면 이긴 쪽이 바꾼 WAL 을 그대로 본다. 그래서 짧게 쉬며 다시 한다 —
- *   v3.78.0 릴리스 실행과 v3.76.1 릴리스 실행이 이 경합(periodicBackup3590 ⑭)으로 실패했다.
- *   ⚠ 다시 하기의 예산은 **WAL_RACE_MS(1초)와 busy_timeout 중 작은 것**이고, 다시 하는 동안 busy_timeout 을 **남은 예산으로 줄였다가 되돌린다**
- *   (반증 16회차 K1 — 처음 판은 예산을 busy_timeout 전체로 두고 다시 하는 문장도 busy_timeout 을 통째로 기다려, 다른 연결이 롤백 저널 파일의
- *   쓰기 예약 잠금을 쥔 경우 예전 0ms(즉시 실패)가 3초 · 예약 뒤 공유 잠금이면 6초 동기 대기가 됐다 — retryOnLock 5회면 그만큼 곱해진다).
- *   경합의 진 쪽은 이긴 쪽이 전환을 끝내는 몇 ms 만 기다리면 되므로 1초면 넉넉하고, 넘으면 예전처럼 잠금 오류(호출부의 30초 재시도 · retryOnLock)로 간다.
- *   예전에 곧바로 실패하던 경우의 추가 동기 대기는 최대 이 예산(1초)이다. 시한 0 이면 다시 하지 않는다 · 잠금이 아닌 오류는 예전처럼 폴백.
+ * v3.78.1: 롤백 저널 파일을 WAL 로 바꾸는 순간이 겹치면(두 프로세스가 같은 순간 처음 연다 · 빈 새 파일 포함) SQLite 는 교착을 피하려고 진 쪽에
+ *   busy 처리기를 부르지 않고 곧바로 SQLITE_BUSY 를 준다 — busy_timeout 이 지켜 주지 않는다(실측 0~1ms 에 실패 · 120회 중 22회. 전환은 읽기
+ *   트랜잭션을 연 채 쓰기로 올리므로, 다른 연결이 쓰기 예약 잠금을 쥐고 있으면 기다리지 않는다). v3.76.1 · v3.78.0 릴리스 실행이 이 경합
+ *   (periodicBackup3590 ⑭)으로 실패했다.
+ *   고친 방법 — 그 잠금을 쥔 쪽(전환 중인 다른 프로세스 · 쓰는 연결)이 끝날 때까지 **SQLite 의 busy 처리기로** 기다린다: `BEGIN IMMEDIATE` 는 잠금 없이
+ *   시작하는 쓰기 트랜잭션이라 교착 회피 대상이 아니고 busy_timeout 만큼 기다린다. 얻으면 곧바로 ROLLBACK 으로 놓고 한 번 더 전환한다(이긴 쪽이 이미
+ *   바꿨으면 그대로 지나간다). 전체 대기는 **busy_timeout 한 번**이다 — 남은 시간으로 busy_timeout 을 줄였다가 끝나면 되돌린다. 못 얻으면 잠금 오류를
+ *   그대로 던져 예전처럼 호출부의 재시도(createLockRetry 30초 · retryOnLock)로 간다. 시한 0 이면 다시 하지 않는다 · 잠금이 아닌 오류는 예전처럼 폴백.
+ *   구조를 다시 짠 까닭(반증 16 · 17회차): 처음 판은 우리가 쉬며 다시 하면서 다시 하는 문장도 busy_timeout 을 통째로 기다려 최대 2배였고(K1 — 0ms → 3 · 6초),
+ *   예산을 1초로 줄인 판은 이긴 쪽의 전환이 느린 디스크(fsync 약 250ms 이상)에서 1초를 넘으면 원래 증상이 되살아났다(L1). 둘 다 '언제까지 다시 할지' 를
+ *   우리가 짐작한 탓이라 기다림을 SQLite 의 잠금 대기에 맡겼다.
+ *   달라진 대기: 다른 연결이 롤백 저널 파일의 쓰기 예약 잠금을 오래 쥔 경우 예전 0ms(즉시 실패) → 최대 busy_timeout 동기 대기. 쓰는 연결을 busy_timeout 만큼
+ *   기다리는 것은 다른 모든 쓰기의 약속과 같고, 그 최악(시도당 busy_timeout)은 main 에서 배타 · 공유 잠금을 쥔 연결이 있을 때와 같다.
  */
-const WAL_RACE_MS = 1_000;
+const WAL_MAX_ROUNDS = 8;   // 잠금이 곧바로 풀렸다 다시 잡히기를 되풀이하는 병적인 경우에도 헛돌지 않게
 export function applyStdPragmas(db, { busyMs = 3000, wal = true } = {}) {
   const ms = Math.max(0, Math.floor(Number(busyMs) || 0));
   db.exec(`PRAGMA busy_timeout=${ms};`);
   if (!wal) return;
-  const until = performance.now() + Math.min(ms, WAL_RACE_MS);   // 단조 시계 — 벽시계가 움직여도 예산이 늘거나 줄지 않게
+  const until = performance.now() + ms;   // 단조 시계 — 벽시계가 움직여도 시한이 늘거나 줄지 않게
   let shortened = false;
+  const busyTo = (v) => { db.exec(`PRAGMA busy_timeout=${Math.max(1, Math.floor(v))};`); shortened = true; };
   try {
-    for (let step = 5; ; step = Math.min(step * 2, 50)) {
+    for (let round = 1; ; round += 1) {
       try { db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;'); return; }
       catch (e) {
         if (!isSqliteLockError(e)) return;   // 구버전 폴백
-        const left = until - performance.now();
-        if (left <= 0) throw e;
-        sleepSync(Math.min(step, Math.ceil(left)));
-        // 다시 하는 문장의 busy 처리기도 남은 예산까지만 — 예산 밖으로 기다리지 않게(K1)
-        db.exec(`PRAGMA busy_timeout=${Math.max(1, Math.floor(until - performance.now()))};`);
-        shortened = true;
+        if (until - performance.now() < 1 || round >= WAL_MAX_ROUNDS) throw e;
+        busyTo(until - performance.now());
+        // 잠금을 쥔 쪽이 끝날 때까지 SQLite 가 기다린다(남은 시간까지) — 못 얻으면 그 잠금 오류를, 잠금이 아닌 오류면 원래 잠금 오류를 던진다
+        try { db.exec('BEGIN IMMEDIATE'); } catch (e2) { throw isSqliteLockError(e2) ? e2 : e; }
+        try { db.exec('ROLLBACK'); } catch { throw e; }   // 트랜잭션을 쥔 채 지나가지 않는다(던지면 openSqlite 가 핸들을 닫는다)
+        busyTo(until - performance.now());   // 얻었으면 시한이 막 지났어도 한 번은 더 전환한다(최소 1ms)
       }
     }
   } finally {
