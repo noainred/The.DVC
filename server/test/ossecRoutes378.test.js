@@ -1,0 +1,123 @@
+/**
+ * v3.78 OS 보안 점검 1차 — 라우트(실제 api 라우터 · 실제 보안 서비스 · 데모 실행기).
+ *
+ *  ① 조회 범위 — 범위 계정은 자기 vCenter 의 수만 · 범위 밖 대상은 404.
+ *  ② 관리자 판본 — 대상 이름 · 읽은 값 · 항목별 실패 대상 · 설정은 isAdminDetailUser 만(운영자 · 뷰어 · 데모 계정은 403 · 전체 현황에 이름 없음).
+ *  ③ 바꾸는 것(설정 · 지금 점검)은 관리자 + 전체 범위 · 감사 로그(읽은 값 없음) · rev 409 · 형식 400.
+ *  ④ 지금 점검은 202 · 동시에 두 번 누르면 하나만 시작(가드를 await 앞에서 — 처음 판의 틈).
+ *  ⑤ 보안 서비스가 내려가면 503(값을 0 으로 바꾸지 않는다) · 상태 보기는 200 + up:false.
+ *  ⑥ 도구 키 매핑 — /tools/os-security 의 모든 하위 경로가 os-security 로 집행된다.
+ */
+import './_isolateConfig.js';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+
+process.env.AUTH_ENABLED = 'true';
+const { config } = await import('../src/config.js');
+const SVC = await import('../src/ossec/service/main.js');
+const RUN = await import('../src/ossec/runner.js');
+const { store } = await import('../src/store.js');
+const { toolKeyForPath } = await import('../src/auth/toolAccess.js');
+
+let svc = await SVC.startService({ configDir: config.configDir, dbFile: path.join(config.configDir, 'ossec.db'), log: { log() {}, warn() {} } });
+const IU = (n) => `4200${String(n).padStart(4, '0')}-0000-0000-0000-00000000000${n % 10}`;
+const VMS = Array.from({ length: 40 }, (_, i) => ({ id: `${i < 20 ? 'vcA' : 'vcB'}:vm-${i}`, vcenterId: i < 20 ? 'vcA' : 'vcB', name: `${i < 20 ? 'kr' : 'us'}-app-${i}`, guestOS: i % 4 === 0 ? 'Microsoft Windows Server 2019' : 'Rocky Linux', powerState: 'POWERED_ON', toolsStatus: 'RUNNING', template: false, instanceUuid: IU(i) }));
+store.snapshot = { ...store.get(), vcenters: [{ id: 'vcA', name: 'KR-SEL' }, { id: 'vcB', name: 'US-EAST' }], vms: VMS, hosts: [] };
+RUN._setRunnerDepsForTest({ isMockMode: () => true, loadVcenterConfig: () => ({ vcenters: [{ id: 'vcA', host: 'a' }, { id: 'vcB', host: 'b' }] }), getSnapshot: () => store.get() });
+
+const express = (await import('express')).default;
+const { api: router } = await import('../src/routes/api.js');
+const USERS = {
+  own: { username: 'own', role: 'admin', scope: null },
+  sown: { username: 'sown', role: 'admin', scope: { vcenters: ['vcA'] } },
+  op: { username: 'op', role: 'operator', scope: null },
+  v: { username: 'v', role: 'viewer', scope: null },
+  demo: { username: 'thedvcdemp', role: 'admin', demoGuest: true, scope: null },
+};
+const app = express(); app.use(express.json());
+app.use((req, _r, next) => { req.user = USERS[req.headers['x-u']] || null; next(); });
+app.use('/api', router);
+const hs = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
+test.after(async () => { hs.close(); RUN._setRunnerDepsForTest(null); await svc.close().catch(() => {}); });
+const call = async (u, method, p, body) => {
+  const r = await fetch(`http://127.0.0.1:${hs.address().port}/api${p}`, { method, headers: { 'x-u': u, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+  const txt = await r.text(); let j = null; try { j = JSON.parse(txt); } catch { j = null; }
+  return { s: r.status, j, txt };
+};
+const waitIdle = async () => { for (let i = 0; i < 400 && RUN.runnerStatus().running; i++) await new Promise((r) => setTimeout(r, 25)); };
+
+test('③④ 지금 점검 — 관리자 + 전체 범위 · 202 · 동시에 두 번이면 하나만 · 감사', async () => {
+  for (const u of ['sown', 'op', 'v', 'demo']) assert.equal((await call(u, 'POST', '/tools/os-security/run', {})).s, 403, u);
+  assert.equal((await call('own', 'POST', '/tools/os-security/run', { targetIds: 'x' })).s, 400);
+  assert.equal((await call('own', 'POST', '/tools/os-security/run', { targetIds: [1] })).s, 400);
+  const [a, b] = await Promise.all([call('own', 'POST', '/tools/os-security/run', {}), call('own', 'POST', '/tools/os-security/run', {})]);
+  assert.deepEqual([a.s, b.s].sort(), [202, 409], '동시에 두 번 눌러도 회차는 하나');
+  const ok = a.s === 202 ? a : b;
+  assert.equal(ok.j.planned, 40);
+  await waitIdle();
+  const audit = fs.readFileSync(path.join(config.configDir, 'audit.ndjson'), 'utf8');
+  assert.match(audit, /os-security\.run/);
+});
+
+test('①② 조회 — 범위 · 관리자 판본', async () => {
+  const own = await call('own', 'GET', '/tools/os-security');
+  assert.equal(own.s, 200); assert.equal(own.j.detail, true); assert.equal(own.j.overview.totals.targets, 40);
+  assert.equal(own.j.catalog.length, 18); assert.equal(own.j.service.up, true);
+  const sown = await call('sown', 'GET', '/tools/os-security');
+  assert.equal(sown.j.overview.totals.targets, 20, '범위 계정은 자기 vCenter 만');
+  for (const u of ['op', 'v', 'demo']) {
+    const r = await call(u, 'GET', '/tools/os-security');
+    assert.equal(r.s, 200, u); assert.equal(r.j.detail, false, u);
+    assert.equal(/kr-app-|us-app-/.test(r.txt), false, `${u}: 전체 현황에 대상 이름이 없다`);
+    for (const p of ['/tools/os-security/targets', '/tools/os-security/target?id=x', '/tools/os-security/check?id=L-SSH-01', '/tools/os-security/settings']) {
+      assert.equal((await call(u, 'GET', p)).s, 403, `${u} ${p}`);
+    }
+    const ck = await call(u, 'GET', '/tools/os-security/checks');
+    assert.equal(ck.s, 200, `${u}: 항목별 분포(수)는 본다`); assert.equal(/kr-app-|us-app-/.test(ck.txt), false);
+  }
+  const tl = await call('sown', 'GET', '/tools/os-security/targets?limit=500');
+  assert.equal(tl.s, 200); assert.equal(tl.j.total, 20); assert.ok(tl.j.rows.every((r) => r.vcenterId === 'vcA'));
+  const usId = `vm|vcB|${IU(25)}`;
+  assert.equal((await call('sown', 'GET', `/tools/os-security/target?id=${encodeURIComponent(usId)}`)).s, 404, '범위 밖 대상은 404');
+  const td = await call('own', 'GET', `/tools/os-security/target?id=${encodeURIComponent(usId)}`);
+  assert.equal(td.s, 200); assert.equal(td.j.name, 'us-app-25');
+  const chk = await call('sown', 'GET', '/tools/os-security/check?id=L-PT-02');
+  assert.equal(chk.s, 200); assert.ok(chk.j.failing.every((f) => f.vcenterId === 'vcA'));
+  assert.equal((await call('own', 'GET', '/tools/os-security/check?id=NOPE')).s, 404);
+});
+
+test('③ 설정 — 관리자 + 전체 범위 · rev 409 · 형식 400 · 감사', async () => {
+  assert.equal((await call('sown', 'GET', '/tools/os-security/settings')).s, 403, '범위 관리자는 1차에서 설정을 보지 않는다(전 법인 설정)');
+  const g = await call('own', 'GET', '/tools/os-security/settings');
+  assert.equal(g.s, 200); assert.equal(g.j.config.enabled, false); assert.equal(g.j.vcenters.length, 2);
+  const rev = g.j.config.rev;
+  for (const u of ['sown', 'op', 'v', 'demo']) assert.equal((await call(u, 'PUT', '/tools/os-security/settings', { req: { op: 'schedule', rev, enabled: true, schedule: { weekday: 2, hour: 2 }, concurrency: 4, targetTimeoutSec: 120 } })).s, 403, u);
+  assert.equal((await call('own', 'PUT', '/tools/os-security/settings', {})).s, 400);
+  assert.equal((await call('own', 'PUT', '/tools/os-security/settings', { req: { op: 'schedule', rev: rev + 5, enabled: true, schedule: { weekday: 2, hour: 2 }, concurrency: 4, targetTimeoutSec: 120 } })).s, 409);
+  const p = await call('own', 'PUT', '/tools/os-security/settings', { req: { op: 'exclude-add', rev, targetId: `vm|vcA|${IU(3)}`, name: 'kr-app-3', vcenterId: 'vcA', reason: '운영 중단 기간', until: Date.now() + 86_400_000 } });
+  assert.equal(p.s, 200, p.txt); assert.equal(p.j.config.exclusions.length, 1);
+  const audit = fs.readFileSync(path.join(config.configDir, 'audit.ndjson'), 'utf8');
+  assert.match(audit, /os-security\.settings\.exclude-add/);
+});
+
+test('⑥ 도구 키 — 모든 하위 경로가 os-security 로 집행된다', () => {
+  // toolGate 는 /tools 아래 경로(앞의 /tools 를 뗀 것)로 판정한다
+  for (const p of ['/os-security', '/os-security/checks', '/os-security/check', '/os-security/targets', '/os-security/target', '/os-security/runs', '/os-security/service', '/os-security/settings', '/os-security/run']) {
+    assert.equal(toolKeyForPath(p), 'os-security', p);
+  }
+});
+
+test('⑤ 보안 서비스가 내려가면 503 · 상태 보기는 200 + up:false', async () => {
+  await svc.close();
+  const r = await call('own', 'GET', '/tools/os-security');
+  assert.equal(r.s, 503); assert.equal(r.j.error, 'ossec-unavailable'); assert.equal(r.j.service.up, false);
+  assert.equal(r.j.overview, undefined, '수를 0 으로 채우지 않는다');
+  assert.ok(Number.isSafeInteger(r.j.lastOkAt), '마지막으로 응답한 시각');
+  const s = await call('own', 'GET', '/tools/os-security/service');
+  assert.equal(s.s, 200); assert.equal(s.j.up, false);
+  assert.equal((await call('own', 'POST', '/tools/os-security/run', {})).s, 503);
+  svc = await SVC.startService({ configDir: config.configDir, dbFile: path.join(config.configDir, 'ossec.db'), log: { log() {}, warn() {} } });
+  assert.equal((await call('own', 'GET', '/tools/os-security')).s, 200, '다시 뜨면 이어서');
+});

@@ -63,7 +63,10 @@ export function buildCandidates(snap = deps.getSnapshot(), vcenters = deps.loadV
   return { candidates, delegated, notDirect };
 }
 
-const state = { running: null, last: null };
+/** 등록부의 vCenter 목록 — 라우트(설정 화면)도 이것을 쓴다(실행기와 같은 원천 · 시험이 같은 가짜로 바꾼다). */
+export const vcenterList = () => deps.loadVcenterConfig().vcenters || [];
+
+const state = { running: null, starting: false, last: null };
 /** 실행 상태(화면 · 라우트). */
 export function runnerStatus() {
   const r = state.running;
@@ -75,15 +78,20 @@ export function runnerStatus() {
  * @param {{ trigger:'manual'|'schedule', actor?:string, targetIds?:string[]|null, now?:()=>number }} o
  */
 export async function startRun({ trigger = 'manual', actor = '', targetIds = null, now = () => Date.now() } = {}) {
-  if (state.running) return { ok: false, reason: 'busy', runId: state.running.id };
-  const cfg = normalizeConfig(await ossecCall('config', { op: 'get' }));
-  const { candidates, delegated } = buildCandidates();
-  const sel = selectTargets(candidates, cfg, { now: now(), onlyIds: targetIds });
-  const id = `r${now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-  const skipped = { ...sel.skipped, delegated };
-  await ossecCall('run', { phase: 'begin', id, trigger, actor, planned: sel.targets.length, skipped });
-  const run = { id, trigger, actor, started: now(), planned: sel.targets.length, done: 0, deadline: now() + RUN_MAX_MS };
-  state.running = run;
+  // 가드는 **동기로 먼저** 세운다 — 아래 await(설정 읽기 · 회차 기록) 사이에 두 번째 요청이 끼어 둘 다 시작하던 틈(동시 클릭 · 주기와 수동이 겹침)
+  if (state.running || state.starting) return { ok: false, reason: 'busy', runId: state.running?.id ?? null };
+  state.starting = true;
+  let cfg; let sel; let id; let skipped; let run;
+  try {
+    cfg = normalizeConfig(await ossecCall('config', { op: 'get' }));
+    const { candidates, delegated } = buildCandidates();
+    sel = selectTargets(candidates, cfg, { now: now(), onlyIds: targetIds });
+    id = `r${now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    skipped = { ...sel.skipped, delegated };
+    await ossecCall('run', { phase: 'begin', id, trigger, actor, planned: sel.targets.length, skipped });
+    run = { id, trigger, actor, started: now(), planned: sel.targets.length, done: 0, deadline: now() + RUN_MAX_MS };
+    state.running = run;
+  } finally { state.starting = false; }
   const p = executeRun(run, sel.targets, cfg, { now }).catch((e) => { console.warn(`[ossec] 회차 ${id} 실패: ${String(e?.message || e).slice(0, 200)}`); return `실패: ${String(e?.message || e).slice(0, 120)}`; })
     .then(async (note) => {
       try { await ossecCall('run', { phase: 'end', id, done: run.done, note: typeof note === 'string' ? note : '' }); } catch { /* 서비스가 없으면 회차 끝 기록만 빠진다 */ }
@@ -182,7 +190,7 @@ let timer = null;
 let warnedDown = false;
 /** 한 틱 — 시험이 실제 경로를 부를 수 있게 떼어 냈다. 돌렸으면 회차 id. */
 export async function ossecTick(now = Date.now()) {
-  if (state.running) return null;
+  if (state.running || state.starting) return null;
   let cfg; let last;
   try {
     cfg = normalizeConfig(await ossecCall('config', { op: 'get' }));
@@ -204,4 +212,4 @@ export function startOssecScheduler() {
 }
 
 /** 시험 전용. */
-export function _resetRunnerForTest() { state.running = null; state.last = null; warnedDown = false; }
+export function _resetRunnerForTest() { state.running = null; state.starting = false; state.last = null; warnedDown = false; }
