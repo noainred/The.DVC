@@ -555,7 +555,7 @@ const withSyncFail = (why, targetId, failBy) => (failBy?.has(targetId) ? `${why}
  * @param {object[]} list 대기 항목(p)
  * @returns {Map<string,string>} 대상 id → 엣지 배정 실패 사유(그 대상의 시험 엣지 · 지금 담당 엣지 중 실패한 것 — 반증 재확인 R2-N4)
  */
-function revertUnverified(list, now = Date.now(), deps = {}) {
+function revertUnverified(list, now = Date.now(), deps = {}, actor = '') {
   const failBy = new Map();
   const byId = new Map((deps.targets || listTargets()).map((x) => [x.id, x]));
   const on = (list || []).filter((p) => byId.get(p.targetId) && byId.get(p.targetId).enabled !== false);
@@ -573,7 +573,7 @@ function revertUnverified(list, now = Date.now(), deps = {}) {
   }
   const agents = [...new Set([...on.map((p) => p.agent), ...(en?.agents || [])])].filter(Boolean);
   let fails = [];
-  try { fails = ((deps.sync || syncByAgentAssignments)(agents, 'system', { note: '시험 점검 — 멈춘 시험의 대상 중지' }) || []).filter((x) => !x.ok); }
+  try { fails = ((deps.sync || syncByAgentAssignments)(agents, t(actor) || 'system', { note: '시험 점검 — 멈춘 시험의 대상 중지' }) || []).filter((x) => !x.ok); }
   catch (e) {
     console.warn(`[svcmon] 멈춘 시험의 엣지 배정을 다시 굳히지 못했습니다: ${t(e?.message).slice(0, 160)}`);
     fails = agents.map((agent) => ({ agent, ok: false, reason: t(e?.message).slice(0, 160) || '배정 동기화 오류' }));
@@ -583,7 +583,7 @@ function revertUnverified(list, now = Date.now(), deps = {}) {
     const a = [p.agent, t(byId.get(p.targetId)?.agent)].find((x) => x && failOf.has(x));
     if (a) failBy.set(p.targetId, failOf.get(a));
   }
-  logAudit({ user: 'system', action: 'svcmon.trial.revert', target: on[0].targetId, detail: `멈춘 시험 ${on.length}건 중지로 되돌림 — ${on.slice(0, 10).map((p) => `${p.path}\\${p.name}`).join(', ')}${on.length > 10 ? ` 외 ${on.length - 10}` : ''}${fails.length ? ` · 배정 실패 ${fails.length}` : ''}`.slice(0, 900) });
+  logAudit({ user: t(actor) || 'system', action: 'svcmon.trial.revert', target: on[0].targetId, detail: `${t(actor) ? '사람의 수정으로 ' : ''}멈춘 시험 ${on.length}건 중지로 되돌림 — ${on.slice(0, 10).map((p) => `${p.path}\\${p.name}`).join(', ')}${on.length > 10 ? ` 외 ${on.length - 10}` : ''}${fails.length ? ` · 배정 실패 ${fails.length}` : ''}`.slice(0, 900) });
   return failBy;
 }
 
@@ -595,7 +595,7 @@ function revertUnverified(list, now = Date.now(), deps = {}) {
  *   주소 · 점검), 다시 읽힌 뒤 판정 틱이 그것과 대조한다. 반증 N10: 바뀐 이름(alt)의 억제도 푼다.
  * @returns {number} 취소한 수
  */
-export function cancelTrials(targetIds = [], reason = '사람이 사용/중지를 바꿔 시험을 멈췄습니다.', { revert = false, now = Date.now(), deps = {} } = {}) {
+export function cancelTrials(targetIds = [], reason = '사람이 사용/중지를 바꿔 시험을 멈췄습니다.', { revert = false, now = Date.now(), deps = {}, actor = '' } = {}) {
   loadPending();
   const ids = new Set((targetIds || []).map(t).filter(Boolean));
   if (!ids.size) return 0;
@@ -604,7 +604,7 @@ export function cancelTrials(targetIds = [], reason = '사람이 사용/중지�
   const gone = _pending.filter((p) => ids.has(p.targetId));
   if (!gone.length) return local;
   _pending = _pending.filter((p) => !ids.has(p.targetId));
-  const revFails = revert ? revertUnverified(gone, now, deps) : new Map();
+  const revFails = revert ? revertUnverified(gone, now, deps, actor) : new Map();
   for (const p of gone) {
     if (!revert) { unmuteTarget(p.path, p.name, p.kind); if (p.alt) unmuteTarget(p.alt.path, p.alt.name, p.kind); }
     const why = revert ? withSyncFail(`${reason} 대상은 시험 전처럼 중지로 되돌렸습니다 — 다시 시험하세요.`, p.targetId, revFails) : reason;
@@ -630,22 +630,43 @@ export function localKeyOf(x) {
   return JSON.stringify([t(x.host).toLowerCase(), kindOf(x), t(x.agent), testsSigOf(x.tests), x.enabled !== false, Number(x.humanToggleAt) || 0, Number(x.origin?.gone) || 0]);
 }
 /**
- * 반증 N12 · N11 · T1: 사람의 수정 **전 · 후 대상**으로 시험 대기를 정한다(라우트는 판정하지 않고 이것만 부른다 — 판정 코어는 하나).
+ * 반증 N12 · N11 · T1: 사람의 수정 **전 · 후 대상**으로 시험 대기를 정한다(라우트는 판정하지 않고 이것만 부른다 — 판정 코어는 하나). 순수.
  *  - 지워짐 → 멈춤. 사용/중지가 바뀜 → 멈추고 사람의 상태를 둔다.
  *  - 주소 · 구분 · 담당 엣지 · 켜진 점검 정의(testsSigOf)가 바뀜 → 멈추고 시험 전 상태(중지)로 되돌린다.
- *  - 경로 · 이름만 바뀜 · 판정과 무관한 칸(주기 · 임계) → 잇는다(판정 틱이 옛 · 새 이름 행을 모두 받는다).
- * @param {object|null} before 수정 전 대상(깊은 사본 — 점검 수정은 제자리에서 바뀐다)
- * @param {object|null} after 수정 뒤 대상(지웠으면 null)
- * @param {{reason?:string}} [opts] 사유 머리(설정 연동 적용처럼 조작 이름을 밝힐 때)
+ *  - 경로 · 이름만 바뀜 · 판정과 무관한 칸(주기 · 임계) → 잇는다(null — 판정 틱이 옛 · 새 이름 행을 모두 받는다).
+ * @returns {{revert:boolean, reason:string}|null}
  */
-export function noteHumanEdit(before, after, { reason = '' } = {}) {
-  if (!before?.id) return 0;
-  if (!after) return cancelTrials([before.id], reason || '대상을 지웠습니다.');
-  if ((before.enabled !== false) !== (after.enabled !== false)) return cancelTrials([before.id], reason || '시험 중 사람이 사용/중지를 바꿔 시험을 멈췄습니다.');
+export function humanEditVerdict(before, after, reason = '') {
+  if (!before?.id) return null;
+  if (!after) return { revert: false, reason: reason || '대상을 지웠습니다.' };
+  if ((before.enabled !== false) !== (after.enabled !== false)) return { revert: false, reason: reason || '시험 중 사람이 사용/중지를 바꿔 시험을 멈췄습니다.' };
   const keyChanged = t(before.host).toLowerCase() !== t(after.host).toLowerCase() || kindOf(before) !== kindOf(after)
     || t(before.agent) !== t(after.agent) || testsSigOf(before.tests) !== testsSigOf(after.tests);
-  return keyChanged ? cancelTrials([before.id], reason || '시험 중 사람이 대상의 주소 · 구분 · 담당 엣지 · 점검을 고쳐 시험을 멈췄습니다.', { revert: true }) : 0;
+  return keyChanged ? { revert: true, reason: reason || '시험 중 사람이 대상의 주소 · 구분 · 담당 엣지 · 점검을 고쳐 시험을 멈췄습니다.' } : null;
 }
+/**
+ * 2회차 A2-2(재현 — 성능): 사람 수정 여럿을 **판정별로 묶어** 취소는 묶음마다 한 번만 한다(대기 파일 쓰기 · 되돌림 · 엣지 배정 굳히기 · 감사가 묶음마다 1회).
+ *   예전에는 적용 라우트가 대상마다 cancelTrials([id]) 를 불러 겹친 대기 수만큼 대기 파일 · 배정을 다시 썼다 — 겹침 2,000건에 이벤트 루프 약 75초(실측).
+ *   2회차 A1-1(재현): 되돌림 감사 · 배정 굳히기에 조작한 사람(actor)을 싣는다(예전에는 시한 초과 되돌림과 같은 'system').
+ * @param {Array<[object|null, object|null]>} pairs [수정 전(깊은 사본), 수정 뒤(지웠으면 null)]
+ * @param {{reason?:string, actor?:string, deps?:object}} [opts] reason — 사유 머리(설정 연동 적용처럼 조작 이름을 밝힐 때) · deps — 시험 주입(cancelTrials 와 같음)
+ * @returns {number} 멈춘 수
+ */
+export function noteHumanEditMany(pairs = [], { reason = '', actor = '', deps = {} } = {}) {
+  const groups = new Map();
+  for (const [before, after] of pairs || []) {
+    const v = humanEditVerdict(before, after, reason);
+    if (!v) continue;
+    const k = `${v.revert ? 1 : 0}\u0000${v.reason}`;
+    if (!groups.has(k)) groups.set(k, { ...v, ids: [] });
+    groups.get(k).ids.push(before.id);
+  }
+  let n = 0;
+  for (const g of groups.values()) n += cancelTrials(g.ids, g.reason, { revert: g.revert, actor, deps });
+  return n;
+}
+/** 하나짜리(트리 수정 라우트). */
+export function noteHumanEdit(before, after, opts = {}) { return noteHumanEditMany([[before, after]], opts); }
 
 /** 엣지별 배정 ack 시각(배정 파일 — 한 판정에 한 번 읽는다). 못 읽으면 0(= 아직 적용 확인 안 됨 — 시한까지 기다린다). */
 /**

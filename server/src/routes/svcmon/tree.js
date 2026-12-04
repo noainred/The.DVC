@@ -107,7 +107,7 @@ svcmonRouter.put('/targets/:id', canEdit, fullScopeOnly, (req, res) => {
     const t = updateTarget(req.params.id, req.body || {});
     if (!t) return res.status(404).json({ error: '대상을 찾을 수 없습니다.' });
     // 설정 연동 1회차 T1 · 반증 N12: 시험 대기는 수정 전 · 후로 정한다(trial.noteHumanEdit 하나 — 판정 키가 바뀌면 멈추고 중지로 되돌림 · 경로 · 이름만이면 잇는다).
-    noteHumanEdit(before, t);
+    noteHumanEdit(before, t, { actor: req.user?.username });
     logAudit({ user: req.user?.username, action: 'svcmon.target.update', target: t.name });
     res.json({ target: t });
   } catch (e) { res.status(e?.status === 409 ? 409 : 400).json({ error: e.message }); }
@@ -116,7 +116,7 @@ svcmonRouter.put('/targets/:id', canEdit, fullScopeOnly, (req, res) => {
 svcmonRouter.delete('/targets/:id', canEdit, fullScopeOnly, (req, res) => {
   const before = snapOf(req.params.id);
   if (!deleteTarget(req.params.id)) return res.status(404).json({ error: '대상을 찾을 수 없습니다.' });
-  noteHumanEdit(before, null);
+  noteHumanEdit(before, null, { actor: req.user?.username });
   logAudit({ user: req.user?.username, action: 'svcmon.target.delete', target: req.params.id });
   res.json({ ok: true });
 });
@@ -126,7 +126,7 @@ svcmonRouter.post('/targets/:id/tests', canEdit, fullScopeOnly, (req, res) => {
     const before = snapOf(req.params.id);
     const t = addTest(req.params.id, req.body || {});
     if (!t) return res.status(404).json({ error: '대상을 찾을 수 없습니다.' });
-    noteHumanEdit(before, getTarget(req.params.id));   // 1회차 T1 · 반증 N11: 켜진 점검 정의(서명)가 바뀌면 멈추고 중지로 되돌림
+    noteHumanEdit(before, getTarget(req.params.id), { actor: req.user?.username });   // 1회차 T1 · 반증 N11: 켜진 점검 정의(서명)가 바뀌면 멈추고 중지로 되돌림
     logAudit({ user: req.user?.username, action: 'svcmon.test.add', target: t.name, detail: t.type });
     res.status(201).json({ test: t });
   } catch (e) { res.status(e?.status === 409 ? 409 : 400).json({ error: e.message }); }
@@ -137,7 +137,7 @@ svcmonRouter.put('/targets/:id/tests/:testId', canEdit, fullScopeOnly, (req, res
     const before = snapOf(req.params.id);
     const t = updateTest(req.params.id, req.params.testId, req.body || {});
     if (!t) return res.status(404).json({ error: '점검을 찾을 수 없습니다.' });
-    noteHumanEdit(before, getTarget(req.params.id));   // 1회차 T1 · 반증 N11: 이름 · 사용 · 유형 · 포트 · URL 이 판정 키(주기 · 임계만이면 잇는다)
+    noteHumanEdit(before, getTarget(req.params.id), { actor: req.user?.username });   // 1회차 T1 · 반증 N11: 이름 · 사용 · 유형 · 포트 · URL 이 판정 키(주기 · 임계만이면 잇는다)
     logAudit({ user: req.user?.username, action: 'svcmon.test.update', target: t.name });
     res.json({ test: t });
   } catch (e) { res.status(e?.status === 409 ? 409 : 400).json({ error: e.message }); }
@@ -146,7 +146,7 @@ svcmonRouter.put('/targets/:id/tests/:testId', canEdit, fullScopeOnly, (req, res
 svcmonRouter.delete('/targets/:id/tests/:testId', canEdit, fullScopeOnly, (req, res) => {
   const before = snapOf(req.params.id);
   if (!deleteTest(req.params.id, req.params.testId)) return res.status(404).json({ error: '점검을 찾을 수 없습니다.' });
-  noteHumanEdit(before, getTarget(req.params.id));   // 1회차 T1
+  noteHumanEdit(before, getTarget(req.params.id), { actor: req.user?.username });   // 1회차 T1
   logAudit({ user: req.user?.username, action: 'svcmon.test.delete', target: req.params.testId });
   res.json({ ok: true });
 });

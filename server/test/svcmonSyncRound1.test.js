@@ -272,7 +272,7 @@ test('P5 · T1 — 적용이 변경 · 사라짐 대상의 시험 대기를 수�
   //   (예전 시험은 indexOf 가 -1 이어도 통과했다 — 찾은 위치를 먼저 확인한다)
   const snap = r.indexOf('const before = new Map(touched.map(');
   const exec = r.indexOf('const out = executePlan(r.plan, { user });');
-  const note = r.indexOf('for (const [id, bf] of before) noteHumanEdit(bf, getTarget(id)');
+  const note = r.indexOf('const trialsStopped = noteHumanEditMany([...before].map(([id, bf]) => [bf, getTarget(id)])');   // 2회차 A2-2: 묶어 한 번에
   assert.ok(snap > 0 && exec > snap && note > exec, `${snap} < ${exec} < ${note}`);
   assert.match(r, /사라짐 \$\{out\.gone\.length\}\$\{goneDetail\(out\.gone\)\}/);
   assert.match(r, /coverageWritable: coverageWritable\(req\)/, 'P1 — 쓰기 범위가 일부인 관리자에게 버튼을 잠그게 싣는다');

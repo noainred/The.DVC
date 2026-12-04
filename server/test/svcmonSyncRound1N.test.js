@@ -254,7 +254,7 @@ test('N12 — 사람의 수정 전 · 후로 정한다: 판정 키 변경 = 멈�
   assert.deepEqual(TRI.pendingTrials().map((p) => p.targetId), [b.id]);
   // 라우트는 판정하지 않는다 — 설정 연동 적용도 전 · 후 대상으로 같은 판정(재확인 R2-N8)
   const route = SRC('routes/svcmon/settingsSync.js');
-  assert.match(route, /const out = executePlan\(r\.plan, \{ user \}\);\s*for \(const \[id, bf\] of before\) noteHumanEdit\(bf, getTarget\(id\)/);
+  assert.match(route, /const out = executePlan\(r\.plan, \{ user \}\);\s*const trialsStopped = noteHumanEditMany\(\[\.\.\.before\]\.map\(\(\[id, bf\]\) => \[bf, getTarget\(id\)\]\)/);
   assert.doesNotMatch(route, /cancelTrials\(/);
 });
 
@@ -268,7 +268,7 @@ test('재확인 R2-N1 — 점검 하나의 사용/중지(상세 패널)는 점�
   assert.equal(TRI.noteHumanEdit(bf, S.getTarget(x.id)), 1);
   assert.equal(S.getTarget(x.id).enabled, false, '검증 없이 켜진 채 남기지 않는다');
   const route = SRC('routes/svcmon/trial.js');
-  assert.match(route, /const r = setEnabledMany\(\{ targets, tests, enabled: b\.enabled, human: true \}\);\s*for \(const \[id, bf\] of before\) cancelled \+= noteHumanEdit\(bf, getTarget\(id\)\);/);
+  assert.match(route, /const r = setEnabledMany\(\{ targets, tests, enabled: b\.enabled, human: true \}\);\s*(\/\/[^\n]*\n\s*)*cancelled \+= noteHumanEditMany\(\[\.\.\.before\]\.map\(\(\[id, bf\]\) => \[bf, getTarget\(id\)\]\), \{ actor: user \}\);/);
 });
 
 test('재확인 R2-N8 — 설정 연동 적용에서 대상이 바뀌지 않은 행(사람이 정한 담당 유지만)은 시험을 잇는다', () => {

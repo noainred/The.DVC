@@ -81,7 +81,12 @@ function makeTarget(kind, { ref, name, address, port, agent, agentUnknown = fals
 }
 
 /** 중계 토폴로지(비밀 제거본) → 노드 목록(main · 사이트마다 edge · irs). ref 는 `<dc>:<역할>` — 노드에 id 가 없다(주소 ref 는 겹칠 수 있다). */
-export function relayNodesOf(topo) {
+/**
+ * @param {object} topo 토폴로지
+ * @param {Function} [relayOf] relaytopo/store.js irsRelayService — 2회차 D3(재현): IRS 는 중계 서비스가 있으면 **중계 엣지 주소:listenPort** 로 닿는다
+ *   (접속 ops.resolveNodeAccess · 비밀 이월 store.irsAccessHost 와 같은 함수 — 판정을 복제하지 않는다). 예전에는 IRS 자기 주소:22 로 실어 점검이 늘 실패했다.
+ */
+export function relayNodesOf(topo, relayOf = null) {
   const out = [];
   if (!topo || typeof topo !== 'object') return out;
   if (topo.main && (t(topo.main.publicIp) || t(topo.main.privateIp))) out.push({ ...topo.main, ref: 'main', role: 'main', dc: '', name: t(topo.main.name) || 'Main' });
@@ -89,7 +94,10 @@ export function relayNodesOf(topo) {
     for (const role of ['edge', 'irs']) {
       const n = s?.[role];
       if (!n || !(t(n.publicIp) || t(n.privateIp))) continue;
-      out.push({ ...n, ref: `${t(s.dc) || '-'}:${role}`, role, dc: t(s.dc), name: `${t(s.dc) || '사이트'} ${role === 'edge' ? 'Edge' : 'IRS'}` });
+      const relay = role === 'irs' && typeof relayOf === 'function' ? relayOf(topo.services, n) : null;
+      const edgeHost = t(s.edge?.publicIp) || t(s.edge?.privateIp);
+      const access = relay && edgeHost && Number(relay.listenPort) > 0 ? { host: edgeHost, port: Number(relay.listenPort), service: t(relay.key) } : null;
+      out.push({ ...n, ref: `${t(s.dc) || '-'}:${role}`, role, dc: t(s.dc), name: `${t(s.dc) || '사이트'} ${role === 'edge' ? 'Edge' : 'IRS'}`, ...(access ? { access } : {}) });
     }
   }
   return out;
@@ -240,12 +248,12 @@ export async function buildSettingsTargets(deps = {}) {
     }));
   }
   // 설정 연동 1회차 C2(재현): 토폴로지는 { main, services, sites:[{ dc, edge, irs }] } 모양이다 — 예전 로더는 있지도 않은 nodes 를 읽어 늘 0건이었다.
-  for (const nd of await load('relaytopo', '../relaytopo/store.js', ['loadTopology'], (m, n) => relayNodesOf(m[n]()))) {
-    const addr = t(nd.publicIp) || t(nd.privateIp);
+  for (const nd of await load('relaytopo', '../relaytopo/store.js', ['loadTopology'], (m, n) => relayNodesOf(m[n](), m.irsRelayService))) {
+    const addr = nd.access?.host || t(nd.publicIp) || t(nd.privateIp);
     if (!addr) continue;
     push(makeTarget('set:relaytopo', {
-      ref: nd.ref, name: nd.name, address: addr, port: Number(nd.ssh?.port) || 22,
-      facts: { role: nd.role, dc: nd.dc, privateIp: t(nd.privateIp), publicIp: t(nd.publicIp) },
+      ref: nd.ref, name: nd.name, address: addr, port: nd.access?.port || Number(nd.ssh?.port) || 22,
+      facts: { role: nd.role, dc: nd.dc, privateIp: t(nd.privateIp), publicIp: t(nd.publicIp), ...(nd.access ? { via: `중계 엣지 ${nd.access.host}:${nd.access.port} 경유(${nd.access.service || 'ssh'})` } : {}) },
     }));
   }
 

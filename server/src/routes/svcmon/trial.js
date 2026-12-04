@@ -9,7 +9,7 @@
 import { logAudit } from '../../audit.js';
 import { setEnabledMany, listTargets, getTarget, LIMITS, svcmonStoreWriteRefusal } from '../../svcmon/store.js';
 import { executesHere } from '../../svcmon/poller.js';
-import { startTrial, getTrial, cancelTrials, noteHumanEdit, runOnceTest, TRIAL_MAX_IDS } from '../../svcmon/trial.js';
+import { startTrial, getTrial, cancelTrials, noteHumanEditMany, runOnceTest, TRIAL_MAX_IDS } from '../../svcmon/trial.js';
 import { syncAvailableHere, requestDetect } from '../../svcmon/settingsSync.js';
 import { syncByAgentAssignments, edgeOfTarget } from '../../central/svcmonAssignSync.js';
 import { listAssignments, svcmonAssignLoadError } from '../../central/svcmonAssign.js';
@@ -39,10 +39,11 @@ svcmonRouter.post('/targets/enabled', canEdit, fullScopeOnly, (req, res) => {
   //   트리 점검 수정(PUT)과 같이 수정 전 · 후 대상으로 trial.noteHumanEdit 가 정한다(점검 서명이 바뀌면 멈추고 시험 전처럼 중지).
   const testOnly = [...new Set(tests.map((x) => String(x?.targetId ?? '').trim()).filter(Boolean))].filter((id) => !targetIds.includes(id));
   const before = new Map(testOnly.map((id) => { const x = getTarget(id); return [id, x ? structuredClone(x) : null]; }));
+  const user = req.user?.username || '';
   let cancelled = cancelTrials(targetIds);
   const r = setEnabledMany({ targets, tests, enabled: b.enabled, human: true });
-  for (const [id, bf] of before) cancelled += noteHumanEdit(bf, getTarget(id));
-  const user = req.user?.username || '';
+  // 2회차 A2-2: 판정별로 묶어 한 번에(대상마다 부르면 대기 파일 · 배정을 대상 수만큼 다시 쓴다) · A1-1: 되돌림 감사에 조작한 사람.
+  cancelled += noteHumanEditMany([...before].map(([id, bf]) => [bf, getTarget(id)]), { actor: user });
   const assign = r.agents.length ? syncByAgentAssignments(r.agents, user, { note: b.enabled ? '사용으로 전환' : '중지로 전환' }) : [];
   // 반증 L2: 담당 엣지가 없는 대상이라도 경로 기준 배정 엣지가 맡고 있으면 그 엣지는 다시 배포하기 전까지 예전대로 잰다 — 숨기지 않고 보고한다.
   if (r.changed && !svcmonAssignLoadError()) {
@@ -56,11 +57,19 @@ svcmonRouter.post('/targets/enabled', canEdit, fullScopeOnly, (req, res) => {
       if (e.mode === 'path' && !seen.has(e.agent)) { seen.add(e.agent); assign.push({ agent: e.agent, ok: false, skipped: true, reason: '경로 기준 배정 엣지가 맡는 대상입니다 — 엣지 배정 탭에서 다시 배포해야 엣지에 반영됩니다.' }); }
     }
   }
-  if (r.changed) {
+  if (r.changed || cancelled) {
     // 1회차 P5: 어느 대상인지 남긴다(예전에는 수만 — auditMiddleware 줄도 URL 뿐이었다).
-    const names = r.targetIds.slice(0, 10).map((id) => getTarget(id)?.name || id);
-    logAudit({ user, action: b.enabled ? 'svcmon.target.enable' : 'svcmon.target.disable', target: names[0] || '', detail: `바뀜 ${r.changed} · 그대로 ${r.unchanged} · 없음 ${r.missing.length}${assign.length ? ` · 배정 ${assign.filter((x) => x.ok).length}/${assign.length}` : ''} — ${names.join(', ')}${r.targetIds.length > 10 ? ` 외 ${r.targetIds.length - 10}` : ''}`.slice(0, 900) });
-    requestDetect();   // 개요 '감시 범위' 카드(설정 연동 감지 값)를 곧바로 맞춘다
+    //   2회차 A1-2(재현): 점검만 바꾼 요청은 점검으로 적는다(대상은 그대로 사용 중인데 'svcmon.target.disable' 로 남았다) ·
+    //   A1-3(재현): 바뀐 것이 없어도 시험을 멈췄으면 남긴다(시험이 켠 대상에 '사용' — 검증 없이 켜진 채 사람이 확정한 것).
+    const testsOnly = !targetIds.length;
+    const ids = r.targetIds.length ? r.targetIds : targetIds;
+    const names = testsOnly
+      ? tests.slice(0, 10).map((p) => { const tg = getTarget(String(p?.targetId ?? '').trim()); const x = tg?.tests.find((y) => y.id === String(p?.testId ?? '').trim()); return tg ? `${tg.name} › ${x?.name || p?.testId}` : String(p?.targetId ?? ''); })
+      : ids.slice(0, 10).map((id) => getTarget(id)?.name || id);
+    const more = (testsOnly ? tests.length : ids.length) - names.length;
+    const kind = testsOnly ? 'test' : 'target';
+    logAudit({ user, action: `svcmon.${kind}.${b.enabled ? 'enable' : 'disable'}`, target: names[0] || '', detail: `바뀜 ${r.changed} · 그대로 ${r.unchanged} · 없음 ${r.missing.length}${cancelled ? ` · 시험 멈춤 ${cancelled}` : ''}${assign.length ? ` · 배정 ${assign.filter((x) => x.ok).length}/${assign.length}` : ''} — ${names.join(', ')}${more > 0 ? ` 외 ${more}` : ''}`.slice(0, 900) });
+    if (r.changed) requestDetect();   // 개요 '감시 범위' 카드(설정 연동 감지 값)를 곧바로 맞춘다
   }
   res.json({ ok: true, changed: r.changed, unchanged: r.unchanged, missing: r.missing.slice(0, 50), assign, ...(cancelled ? { trialsCancelled: cancelled } : {}) });
 });

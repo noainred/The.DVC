@@ -560,7 +560,7 @@ export default function SvcMonitor() {
   //   검토 화면이 관리자(전체 범위) 전용이라 그 밖의 계정에는 띄우지 않는다.
   const drift = data?.settingsDrift;
   const driftN = drift ? (drift.new || 0) + (drift.changed || 0) + (drift.gone || 0) : 0;
-  const ackDrift = async () => { try { await postJson('/svcmon/settings-sync/ack', {}); setDriftHidden(true); refresh(); } catch (e) { window.alert(e.message); } };
+  const ackDrift = async () => { try { requireChanged(await postJson('/svcmon/settings-sync/ack', {})); setDriftHidden(true); refresh(); } catch (e) { window.alert(e.message); } };   // 설정 연동 2회차 A1-5(재현): 409(상태 파일 읽기 오류)는 본문으로 온다 — 성공으로 보고 배너를 숨겼다
   const isAdminFull = isFullScopeAdmin(me);   // 검토·확인 라우트가 adminOnly + fullScopeOnly(반증 H1) — v2.932(점검 D1-09): 판정은 svcmonAccess.js 하나
   const driftEvery = periodText(drift?.intervalMs);   // v2.932(점검 D1-08): 감지 주기는 서버 값(없으면 숫자 없이)
   // 설정 연동 1회차 P1 후속: 배너(읽기)는 조회 범위 전체 관리자에게 — 서버가 settingsDrift 를 주는 기준과 같다. 쓰기 버튼('새 항목 확인')만 쓰기 범위까지 본다.

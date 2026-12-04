@@ -15,11 +15,11 @@ import { listTargets, getTarget, storeRevision, planBulkTargets, svcmonStoreWrit
 import {
   readCatalog, planApply, previewOf, executePlan, detachTarget, getOptions, setOptions, kindMeta, driftRing, dailySummary, syncEvents,
   lastDetection, syncAvailableHere, ackDrift, syncStateReadError, MAX_ROWS, MAX_APPLY, GONE_ACTIONS, EXCLUDED_KINDS, SYNC_ROOT, detectTiming,
-  coverageSummary, requestDetect, planRepath, executeRepath,
+  coverageSummary, requestDetect, planRepath, executeRepath, cleanAutoKinds,
 } from '../../svcmon/settingsSync.js';
 import { edgeOfTarget } from '../../central/svcmonAssignSync.js';
 import { svcmonAssignLoadError } from '../../central/svcmonAssign.js';
-import { noteHumanEdit } from '../../svcmon/trial.js';
+import { noteHumanEditMany } from '../../svcmon/trial.js';
 import { isAdminDetailUser } from '../../auth/demoGuest.js';
 import { scopedVcenterIds, isFullReadWriteScope } from '../../auth/scope.js';
 import { store as _storeForScope } from '../../store.js';
@@ -179,7 +179,9 @@ svcmonRouter.post('/settings-sync/apply', adminOnly, fullScopeOnly, async (req, 
   const touched = [...new Set([...r.plan.change.map((c) => c.targetId), ...r.plan.gone.map((g) => g.targetId)].filter(Boolean))];
   const before = new Map(touched.map((id) => { const x = getTarget(id); return [id, x ? structuredClone(x) : null]; }));
   const out = executePlan(r.plan, { user });
-  for (const [id, bf] of before) noteHumanEdit(bf, getTarget(id), { reason: '설정 연동 적용(주소 반영 · 사라짐 처리)으로 시험을 멈췄습니다.' });
+  //   2회차 A2-2(재현 — 성능): 판정별로 묶어 한 번에(대상마다 부르면 겹친 대기 수만큼 대기 파일 · 배정을 다시 써 겹침 2,000건에 약 75초 멈췄다) ·
+  //   A1-1: 되돌림 감사에 조작한 사람을 싣는다.
+  const trialsStopped = noteHumanEditMany([...before].map(([id, bf]) => [bf, getTarget(id)]), { reason: '설정 연동 적용(주소 반영 · 사라짐 처리)으로 시험을 멈췄습니다.', actor: user });
   if (out.added) {   // 반증 N7: 파일 저장이 실패해도 메모리에는 추가됐다 — 원장도 남겨야 되돌리기가 된다
     recordBatch({ id: out.batch, createdBy: user, source: 'settings', kind: 'infra', path: SYNC_ROOT, targets: out.added, tests: out.newTests, note: `설정 연동 — ${r.plan.add.length}건 선택` });
   }
@@ -187,7 +189,7 @@ svcmonRouter.post('/settings-sync/apply', adminOnly, fullScopeOnly, async (req, 
   logAudit({
     user, action: 'svcmon.settings-sync.apply', target: out.batch,
     // 1회차 P5(재현): '사라짐 N' 만으로는 지웠는지 · 중지했는지 · 무엇인지 알 수 없었다 — 처리별 수와 대상 이름(앞 10개)을 남긴다.
-    detail: `추가 ${out.added}(점검 ${out.newTests}) · 주소 반영 ${out.changed.length} · 사라짐 ${out.gone.length}${goneDetail(out.gone)} · 건너뜀 ${r.plan.skip.length} · 실패 ${out.errors.length}${out.committed ? '' : ' · 추가 취소'}${out.saveFailed ? ' · 파일 저장 실패' : ''}${assign.length ? ` · 배정 ${assign.filter((x) => x.ok).length}/${assign.length}` : ''}`.slice(0, 1000),
+    detail: `추가 ${out.added}(점검 ${out.newTests}) · 주소 반영 ${out.changed.length} · 사라짐 ${out.gone.length}${goneDetail(out.gone)} · 건너뜀 ${r.plan.skip.length} · 실패 ${out.errors.length}${trialsStopped ? ` · 시험 멈춤 ${trialsStopped}` : ''}${out.committed ? '' : ' · 추가 취소'}${out.saveFailed ? ' · 파일 저장 실패' : ''}${assign.length ? ` · 배정 ${assign.filter((x) => x.ok).length}/${assign.length}` : ''}`.slice(0, 1000),
   });
   requestDetect();   // v2.960(B): 개요 '감시 범위' 카드를 곧바로 맞춘다(2초 묶음 · 감지 타이머가 돌 때만)
   // 추가가 취소돼도(오류 1건이면 0건 — 대량 등록 규약) 200 + ok:false 로 결과 본문을 그대로 돌려준다 — 화면이 어떤 행이 왜 막혔는지 보여 준다.
@@ -228,7 +230,9 @@ svcmonRouter.put('/settings-sync/options', adminOnly, fullScopeOnly, (req, res) 
   if (sre) return res.status(409).json({ ok: false, readError: true, code: sre, error: `설정 연동 상태 파일을 읽지 못했습니다(${sre}) — 파일 권한 · 디스크를 확인한 뒤 다시 저장하세요(읽힐 때까지 자동 등록을 멈춥니다).` });
   const before = getOptions();
   const next = setOptions(req.body || {});
-  logAudit({ user: req.user?.username, action: 'svcmon.settings-sync.options', detail: `자동 등록 ${before.autoKinds.join(',') || '없음'} → ${next.autoKinds.join(',') || '없음'}` });
+  // 설정 연동 2회차 A1-4(재현): 저장이 실패하면 값은 되돌린다(1회차 S8) — 감사가 '없음 → 없음' 만 남겨 무엇을 하려다 실패했는지 없었다. 시도한 값과 실패를 적는다.
+  const tried = cleanAutoKinds(req.body?.autoKinds);
+  logAudit({ user: req.user?.username, action: 'svcmon.settings-sync.options', detail: next.saved ? `자동 등록 ${before.autoKinds.join(',') || '없음'} → ${next.autoKinds.join(',') || '없음'}` : `자동 등록 ${before.autoKinds.join(',') || '없음'} → ${tried.join(',') || '없음'} 시도 · 저장 실패(그대로 둠)` });
   // v3.18.14(결함 D3): 새 종류를 켜면 다음 감지(최대 감지 주기)까지 아무 일도 없어 '안 된다' 로 보였다 — 저장 직후 한 번 감지한다(2초 묶음 · 감지 타이머가 도는 중앙에서만).
   const added = next.autoKinds.filter((k) => !before.autoKinds.includes(k));
   const detectQueued = !!(next.saved && added.length && requestDetect());
