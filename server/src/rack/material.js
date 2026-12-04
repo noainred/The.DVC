@@ -22,7 +22,7 @@ import { createYielder, nextLoopTurn } from '../util/timeSlice.js';
 import { HOST_MAX_LEN, registryLoadError as idracRegistryLoadError } from '../idrac/registry.js';
 import { loadCollectors, registryLoadError as collectorRegistryLoadError } from '../collector/registry.js';
 import { isPullTarget } from '../collector/pullTarget.js';
-import { hasCollectorServers } from '../collector/remoteInventory.js';
+import { hasCollectorServers, allRemoteServers, remoteDedupKey } from '../collector/remoteInventory.js';
 import { scanRangesLoadError } from '../idrac/scanRanges.js';
 import { datacentersLoadError } from '../datacenter/store.js';
 import { store } from '../store.js';
@@ -83,7 +83,7 @@ export function fleetAndMaterialServers() {
  * 사람에게 보이는 `what` 에는 수집 서버 이름 · 수를 싣지 않는다(조회 계정도 받는 응답 — 설정 정보).
  * ⚠ 등록부 읽기(`fleetAndMaterialServers`)와 **같은 동기 덩어리에서** 불러야 그 읽기의 판정이다(R20S-1 — 따로 부르면 그 사이 30초 다시 읽기가 끼었다).
  * ⚠ 개별 vCenter 수집 실패(그 vCenter 호스트가 스냅샷에 없음)는 보지 않는다 — 영구 장애 하나로 전 법인 판정이 '못 읽음' 에 묶인다(타협 · rack.md 20회차).
- * @returns {{ code: string, what: string, material: boolean, corps?: string[]|null, edges?: string[] }[]}
+ * @returns {{ code: string, what: string, material: boolean, corps?: string[]|null, edges?: string[], floating?: Set<string> }[]}
  */
 export function fleetSourceGaps() {
   const out = [];
@@ -97,14 +97,30 @@ export function fleetSourceGaps() {
     //   매칭된 엣지만이면 `corps` = 그 법인들(전산실 조회는 그 법인에만 — `gapAppliesTo`), 매칭 없는 엣지가 하나라도 있으면 null(엣지 태그 · 이름 맞춤 · vCenter 할당 중 무엇이 될지 모른다 — 전 법인).
     //   기록 관리(전 법인 공용 기록)는 어느 쪽이든 닫힌다 — `edges` 는 그 503 사유에 싣는 이름(기록 관리는 전체 범위 관리자 전용 — 조회 계정 응답에는 싣지 않는다).
     const what = '수집 서버(엣지)가 보고한 서버 목록(포탈이 켜진 뒤 아직 받지 못함)';
-    let pend = null; let manual = null;
+    let pend = null; let manual = null; let map = null;
     try { pend = loadCollectors().filter((c) => isPullTarget(c) && !hasCollectorServers(c.id)); } catch { pend = null; }
     if (pend === null) out.push({ code: 'remotePending', what, material: true, corps: null, edges: [] });
     else if (pend.length) {
-      try { ({ manual } = collectorDcMaps()); } catch { manual = null; }
+      try { ({ manual, map } = collectorDcMaps()); } catch { manual = null; }
       const corps = new Set(); let anyCorp = !manual;
       for (const c of pend) { const k = manual?.get(String(c.id)); if (k) corps.add(String(k)); else anyCorp = true; }
-      out.push({ code: 'remotePending', what, material: true, corps: anyCorp ? null : [...corps], edges: pend.map((c) => String(c.name || c.id || '')).filter(Boolean) });
+      // 22회차 R22S-1(재현 · 21회차 수정이 연 틈): 받지 못한 매칭 엣지가 들어오면 원격 합치기(`dedupRemoteServers` — 같은 물리 키면 법인이 있는 쪽으로 바꿔 넣는다)가
+      //   이미 받은 **법인 없는** 같은 서버(vCenter · 대역으로 다른 법인에 귀속돼 있던 것)를 그 엣지 판으로 바꿔 넣어 **그 다른 법인**의 연결 · 미배치도 바뀐다 —
+      //   `corps` 만으로는 그 법인이 공백 없이 단정했다. 그런 서버의 합치기 키(`floating`)를 싣고, 전산실 조회는 그 법인 서버 가운데 하나라도 그 키면 공백으로 본다
+      //   (`gapAppliesTo` 의 셋째 인자 — 어느 법인인지는 서버 법인 해석이 정한다. 여기서 따로 풀지 않는다). 법인 없는 받은 서버가 없으면(모든 엣지가 매칭 · 이름 맞춤 · 엣지 태그) 그대로.
+      //   법인은 `remoteServersResolvedAll` 과 같은 순서(매칭 → 엣지 태그 → 이름 맞춤)로 본다.
+      let floating = null;
+      if (!anyCorp) {
+        try {
+          for (const s of allRemoteServers()) {
+            const cid = String(s.collectorId);
+            if (manual.get(cid) || String(s.datacenterId || '') || map?.get(cid)) continue;
+            const key = remoteDedupKey(s);
+            if (key) (floating ||= new Set()).add(key);
+          }
+        } catch { anyCorp = true; }   // 받은 목록을 못 훑으면 어느 법인이 바뀔지 모른다 — 전 법인
+      }
+      out.push({ code: 'remotePending', what, material: true, corps: anyCorp ? null : [...corps], edges: pend.map((c) => String(c.name || c.id || '')).filter(Boolean), ...(floating && !anyCorp ? { floating } : {}) });
     }
   }
   if (bad(scanRangesLoadError)) out.push({ code: 'scanRanges', what: 'iDRAC 스캔 대역', material: false });
@@ -112,10 +128,29 @@ export function fleetSourceGaps() {
   if (bad(() => store.beforeFirstCollection())) out.push({ code: 'vcenterPending', what: 'vCenter 첫 수집(아직 끝나지 않음)', material: false });
   return out;
 }
-/** 그 법인의 서버 목록에 닿는 공백인가 — `corps` 가 없으면(법인을 모름) 모든 법인(21회차 R21S-1). 전산실 조회의 연결 · 미배치가 쓴다(기록 관리는 법인을 가리지 않는다). */
-export const gapAppliesTo = (g, corpId) => !Array.isArray(g?.corps) || g.corps.includes(String(corpId));
-/** 기록 관리용 — 가림 재료의 '지금 값' 을 바꾸는 재료만(`fleetSourceGaps` 의 material). 없으면 null. */
-export const materialGapOf = (gaps) => (gaps || []).find((g) => g.material) || null;
+/**
+ * 그 법인의 서버 목록에 닿는 공백인가 — `corps` 가 없으면(법인을 모름) 모든 법인(21회차 R21S-1). 전산실 조회의 연결 · 미배치가 쓴다(기록 관리는 법인을 가리지 않는다).
+ * `floating`(22회차 R22S-1 — 받지 못한 엣지가 들어오면 합치기가 다른 법인 판으로 바꿔 넣을 수 있는 받은 서버의 키)이 있으면 그 법인 서버(`servers` — 원격 서버만 본다)
+ *   가운데 하나라도 그 키일 때도 닿는다. `servers` 를 주지 않으면 닿는 것으로 본다(모르면 못 읽음 — 단정하지 않는다).
+ * @param {object} g 공백 · @param {string} corpId · @param {object[]} [servers] 그 법인 서버(등록부 항목 — `remote` · 합치기 키 칸)
+ */
+export function gapAppliesTo(g, corpId, servers) {
+  if (!Array.isArray(g?.corps) || g.corps.includes(String(corpId))) return true;
+  if (!(g.floating instanceof Set) || !g.floating.size) return false;
+  if (!Array.isArray(servers)) return true;
+  return servers.some((s) => s?.remote && g.floating.has(remoteDedupKey(s)));
+}
+/**
+ * 기록 관리용 — 가림 재료의 '지금 값' 을 바꾸는 재료만(`fleetSourceGaps` 의 material). 없으면 null.
+ * 22회차 R22S-2(재현 · 21회차부터): 첫 공백 하나만 돌려줘, 등록부와 엣지 목록을 함께 못 읽으면 503 사유에서 엣지 쪽 재료 · 받지 못한 수집 서버 이름이 빠졌다 —
+ *   material 공백을 모두 합친다(`what` 은 ' · ' 로 잇고 `edges` 는 합친다 · `code` 는 첫 공백).
+ */
+export function materialGapOf(gaps) {
+  const all = (gaps || []).filter((g) => g?.material);
+  if (all.length <= 1) return all[0] || null;
+  const edges = [...new Set(all.flatMap((g) => (Array.isArray(g.edges) ? g.edges : [])))];
+  return { ...all[0], what: all.map((g) => g.what).join(' · '), edges, corps: null };
+}
 /** 기록 관리가 '지금 값' 을 가를 수 없을 때(차례 안 판정) — 라우트가 503 `registryUnreadable` 로 바꾼다. */
 export class MaterialGap extends Error {
   constructor(gap) { super(`${gap?.what || '서버 목록 재료'} 을(를) 다 읽지 못했습니다`); this.name = 'MaterialGap'; this.gap = gap || null; }

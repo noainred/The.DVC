@@ -2,6 +2,8 @@
 // 핵심: (1) 경로에서 쿼리·식별자가 빠진다(검색어·id 유출 방지), (2) 로딩 문구가 단계별로 정직해지고
 // 대기 요청이 없으면 그 사실을 자백한다, (3) 쿨다운·시간당 상한으로 보고가 폭주하지 않는다.
 import { describe, it, expect } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
 import { normPath, normView, loadingText, allowReport, newReportState, stallPayload } from '../perfClientLogic.js';
 
 describe('경로·화면 정규화', () => {
@@ -26,6 +28,19 @@ describe('로딩 문구 — 단계별로 정직해진다(v2.501: 문턱 3초)', 
     expect(t.detail).toBe('');
     expect(t.tasks).toEqual([]);
     expect(t.suggestReload).toBe(false);
+  });
+  it('문턱 직전(2.5~3초 미만)은 반올림해도 문턱 전 — 대기 요청 목록을 받기 전에 \'응답은 모두 받았다\' 고 말하지 않는다(랙 22회차)', () => {
+    // 화면(Loading)은 경과 ≥ 문턱일 때만 대기 요청 목록을 떠서 넘긴다 — 그 전 구간에 빈 목록으로 '그리는 중' 이라고 하면 거짓이다.
+    for (const sec of [2.5, 2.74, 2.99]) {
+      const t = loadingText({ elapsedSec: sec, inflight: [] });
+      expect(t.text).toBe('불러오는 중…');
+      expect(t.detail).toBe('');
+    }
+    expect(loadingText({ elapsedSec: 59.6, inflight: [], stuckSec: 60 }).suggestReload).toBe(false);
+    expect(loadingText({ elapsedSec: 3, inflight: [] }).detail).toContain('화면을 그리는 중');
+    // 화면 쪽 문턱도 같은 꼴(반올림 전 경과 ≥ 문턱)인지 — 둘이 어긋나면 위 구간이 다시 생긴다
+    const prim = fs.readFileSync(path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'components', 'primitives.jsx'), 'utf8');
+    expect(prim).toMatch(/const rows = sec >= detailSec \? inflightSnapshot\(10\) : \[\];/);
   });
   it('3초부터 경과 초와 **무슨 작업인지**를 함께 보여준다', () => {
     const t = loadingText({ elapsedSec: 4, inflight: [{ path: '/tools/waste?vcenterId=vc-1', ms: 4_000 }] });

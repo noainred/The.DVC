@@ -466,11 +466,11 @@ async function treeView(req, v) {
   const corps = listDatacenters().filter((d) => canRead(acc, String(d.id)))
     .map((d) => ({ id: String(d.id), name: d.name || String(d.id), writable: canWrite(acc, String(d.id)) }));
   const ids = new Set(corps.map((c) => c.id));
-  let tree = await R.listTree(ids);
   // 범위 밖 법인의 원장(법인 목록에서 지워진 법인 포함)은 범위 계정에 주지 않는다 — 전체 범위면 '법인 목록에 없음' 으로 밝힌다.
+  //   22회차 R22L-1(재현 · 그 전부터): 전체 범위 계정도 범위 목록으로 한 번 훑고 그 결과를 버린 뒤 전체로 다시 훑었다(같은 동기 훑기 두 번 — 장비 18만에서 요청당 약 18~20ms 더) — 한 번만.
+  const tree = await R.listTree(acc.read ? ids : null);
   if (!acc.read) {
     const known = new Set(listDatacenters().map((d) => String(d.id)));
-    tree = await R.listTree(null);
     for (const s of tree.sites) if (!known.has(s.corpId) && !corps.some((c) => c.id === s.corpId)) corps.push({ id: s.corpId, name: `${s.corpId}(법인 목록에 없음)`, writable: canWrite(acc, s.corpId), orphan: true });
   }
   // 이름은 그 법인의 가림을 거쳐 칸 목록으로(전산실은 소속 데이터센터의 법인) — 예전엔 원장 행을 그대로 실어 데이터센터 · 전산실 이름이 원문으로 나갔다.
@@ -512,7 +512,8 @@ async function roomViewOf(req, roomId, corpId, acc, v) {
   //   20회차 R20S-1 · R20S-3(재현): 판정은 **그 목록을 읽은 덩어리의 것**(흡수가 함께 넘긴 `v.gaps` — 따로 부르면 그 사이 다시 읽기로 풀려 표지 없이 '찾지 못함' 이 났다) ·
   //   iDRAC 등록부만이 아니라 서버 목록 · 법인을 정하는 재료 전부(`rack/material.js fleetSourceGaps` — 수집 서버 목록 · 엣지 목록 미수신 · 스캔 대역 · 법인 할당 · vCenter 첫 수집 전).
   //   21회차 R21S-1(재현): 받지 못한 엣지가 법인에 매칭돼 있으면 그 법인에만(`gapAppliesTo` — 무관한 법인의 미배치 목록까지 비우지 않는다).
-  const gaps = (v.gaps ?? fleetSourceGaps()).filter((g) => gapAppliesTo(g, corpId));
+  //   22회차 R22S-1(재현): 다른 법인에 매칭된 엣지라도 들어오면 합치기가 이 법인 서버를 그 법인 판으로 바꿔 넣을 수 있으면(`floating`) 이 법인에도 닿는다 — 이 법인 서버 목록으로 본다.
+  const gaps = (v.gaps ?? fleetSourceGaps()).filter((g) => gapAppliesTo(g, corpId, list.map((r) => r.s)));
   const regBad = gaps.length > 0;
   const data = await R.getRoom(roomId, { maskRow: admin ? null : mask.row });   // 이력 글은 db 층이 그 행의 tags 와 함께 가림 함수에 넘긴다(tags 는 돌려주지 않는다)
   if (!data || data.site.corpId !== corpId) return null;

@@ -7,7 +7,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { fetchJson, postJson } from '../../api.js';
 import { Loading, ErrorBox, Modal } from '../../components/ui.jsx';
 import { STable } from '../../components/STable.jsx';
-import { CENSUS_FIELD_LABEL, censusRows, censusHitsText, SEEN_KIND_LABEL, seenKeyOf, forgetItemsOf, seenCapText, forgetResultText, saturationText, seenLoadOutcome } from './rackView.js';
+import { CENSUS_FIELD_LABEL, censusRows, censusHitsText, SEEN_KIND_LABEL, seenKeyOf, forgetItemsOf, seenCapText, forgetResultText, saturationText, seenLoadOutcome, forgetFlow } from './rackView.js';
 
 const btn = { height: 32, padding: '0 12px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--panel)', color: 'var(--text)', fontWeight: 600, fontSize: 12, cursor: 'pointer', whiteSpace: 'nowrap' };
 const tile = { flex: '1 1 170px', minWidth: 0, background: 'var(--panel)', border: '1px solid var(--border)', borderRadius: 10, padding: '10px 12px' };
@@ -118,36 +118,54 @@ function SeenRecords({ material, onChanged }) {
   const [sel, setSel] = useState(() => new Set());
   const [msg, setMsg] = useState('');
   const seq = useRef(0);
+  const alive = useRef(true);   // 22회차 R22W-3: 창이 닫힌 뒤 늦게 온 지우기 응답이 다시 읽기 · 집계 다시 세기를 보내지 않게
   const cap = seenCapText(material);
   const sat = saturationText(material);
+  const apply = (o) => { setList(o.list); setErr(o.err); setSel(o.sel); };
   // keepMsg = 지운 뒤 다시 읽을 때 결과 문구를 지우지 않는다(7회차 화면 U2 · 시험 F1: 문구를 쓴 바로 뒤 load 가 같은 틱에 '' 로 덮어 한 번도 보이지 않았다).
   //   21회차 R21W-3: 성공 · 실패 모두 `seenLoadOutcome` 으로 — 다시 읽기가 실패하면 옛 지울 후보 · 고른 것 · '고른 N건 지우기' 를 남기지 않는다(오류 상자와 옛 목록이 함께 보였다).
   const load = useCallback(async ({ keepMsg = false } = {}) => {
     const my = ++seq.current;
-    const apply = (o) => { setList(o.list); setErr(o.err); setSel(o.sel); };
+    const put = (o) => { setList(o.list); setErr(o.err); setSel(o.sel); };
     setBusy(true); if (!keepMsg) setMsg('');
-    try { const r = await fetchJson('/tools/rack/mask-seen'); if (my === seq.current) apply(seenLoadOutcome(r, null)); }
-    catch (e) { if (my === seq.current) apply(seenLoadOutcome(null, e)); }
+    try { const r = await fetchJson('/tools/rack/mask-seen'); if (my === seq.current) put(seenLoadOutcome(r, null)); }
+    catch (e) { if (my === seq.current) put(seenLoadOutcome(null, e)); }
     finally { if (my === seq.current) setBusy(false); }
   }, []);
-  useEffect(() => () => { seq.current += 1; }, []);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; seq.current += 1; }; }, []);
   const items = forgetItemsOf(list?.stale, sel);
   const forget = async () => {
     if (!items.length) return;
     if (!window.confirm(`고른 ${items.length}건을 가림 재료 기록에서 지울까요? 그 값이 든 이름은 조회 계정에 다시 원문으로 보입니다(감사 로그에 남습니다).`)) return;
     // 9회차 F2: 앞 지우기의 결과 문구를 먼저 지운다(실패해도 '1건을 지웠습니다.' 가 오류 상자 아래 남아 두 번째 지우기가 된 것처럼 읽혔다).
     setBusy(true); setErr(null); setMsg('');
-    try {
-      const r = await postJson('/tools/rack/op', { op: 'mask.forget', items });
-      setMsg(forgetResultText(r));
-      // 보낸 값은 목록에서 먼저 뺀다 — 다시 읽기가 실패해도 지운 행이 골라진 채 남아 같은 값을 또 지우게 되지 않게(9회차 F2)
-      const sent = new Set(items.map(seenKeyOf));
-      setList((l) => (l ? { ...l, stale: (l.stale || []).filter((x) => !sent.has(seenKeyOf(x))), staleTotal: Math.max(0, (l.staleTotal || 0) - sent.size) } : l));
-      setSel(new Set());
-      await load({ keepMsg: true }); onChanged?.();
-    } catch (e) { setErr(e); setBusy(false); }
+    // 22회차 R22W-1 · R22W-3: 흐름은 `forgetFlow` 하나 — 실패면 다시 읽기 실패와 같게 옛 후보 · 고른 것을 버리고, 창이 닫혔으면 아무것도 더 보내지 않는다.
+    await forgetFlow({
+      items,
+      post: (its) => postJson('/tools/rack/op', { op: 'mask.forget', items: its }),
+      alive: () => alive.current,
+      sent: (r) => {
+        setMsg(forgetResultText(r));
+        // 보낸 값은 목록에서 먼저 뺀다 — 다시 읽기가 실패해도 지운 행이 골라진 채 남아 같은 값을 또 지우게 되지 않게(9회차 F2)
+        const done = new Set(items.map(seenKeyOf));
+        setList((l) => (l ? { ...l, stale: (l.stale || []).filter((x) => !done.has(seenKeyOf(x))), staleTotal: Math.max(0, (l.staleTotal || 0) - done.size) } : l));
+        setSel(new Set());
+      },
+      fail: (e) => { apply(seenLoadOutcome(null, e)); setBusy(false); },
+      reload: () => load({ keepMsg: true }),
+      changed: onChanged,
+    });
   };
   const toggle = (k) => setSel((s0) => { const s1 = new Set(s0); if (s1.has(k)) s1.delete(k); else s1.add(k); return s1; });
+  return <SeenRecordsView cap={cap} sat={sat} busy={busy} err={err} msg={msg} list={list} sel={sel} items={items}
+    onLoad={() => load()} onPickAll={() => setSel(new Set((list?.stale || []).map(seenKeyOf)))} onForget={forget} onToggle={toggle} />;
+}
+
+/**
+ * 가림 재료 기록 절(그리기만 — 22회차 R22W-4: 오류 상자가 목록 유무와 무관하게 그려지는지를 렌더 시험으로 본다).
+ * 오류 사유에는 끊을 자리 없는 수집 서버 이름(16진 48자 · '_' 로만 이은 이름)이 실린다 — 좁은 화면에서도 줄을 바꾼다(R22W-2 — 400px 에서 잘렸다 · 9회차 F6 과 같은 꼴).
+ */
+export function SeenRecordsView({ cap, sat, busy, err, msg, list, sel, items, onLoad, onPickAll, onForget, onToggle }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8, borderTop: '1px solid var(--border-soft)', paddingTop: 10, minWidth: 0 }}>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
@@ -155,22 +173,22 @@ function SeenRecords({ material, onChanged }) {
         {/* 기본 폭을 준다 — 좁은 화면에서 글이 단추 옆 몇십 px 칸에 세로로 늘어서지 않고, 모자라면 단추가 다음 줄로 간다(7회차 화면 U4) */}
         <span style={{ flex: '1 1 220px', minWidth: 0, fontSize: 12, color: cap?.warn ? '#fcd34d' : 'var(--text-dim)' }}>{cap ? cap.text : '—'}{cap?.warn ? ' — 상한에 가깝습니다. 지금 등록부에 없는 기록을 정리하세요.' : ''}</span>
         {/* 단추 글은 바뀌지 않는다(바쁠 때 글을 바꾸면 폭이 줄었다 — 7회차 화면 U5) · 진행은 아래 상태 줄이 알린다 */}
-        <button type="button" aria-busy={busy} style={{ ...btn, opacity: busy ? 0.5 : 1, cursor: busy ? 'not-allowed' : 'pointer' }} disabled={busy} onClick={() => load()}>지금 등록부에 없는 기록 보기</button>
+        <button type="button" aria-busy={busy} style={{ ...btn, opacity: busy ? 0.5 : 1, cursor: busy ? 'not-allowed' : 'pointer' }} disabled={busy} onClick={onLoad}>지금 등록부에 없는 기록 보기</button>
       </div>
       {/* 끊을 자리 없는 수집 서버 id(16진 48자 · '_' 로만 이은 이름)도 좁은 화면에서 줄을 바꾼다(9회차 F6 — 400px 에서 넘쳐 잘렸다) */}
       {sat ? <div role="alert" style={{ fontSize: 12, color: 'var(--red)', lineHeight: 1.6, overflowWrap: 'anywhere' }}>{sat.text}</div> : null}
       <div style={{ fontSize: 12, color: 'var(--text-dim)', lineHeight: 1.6 }}>
         한 번 본 관리 주소 · 서비스 태그는 서버가 등록부에서 사라져도 기록에 남아 이름을 계속 가립니다. 잘못 들어간 값만 골라 지우세요.
       </div>
-      {err ? <ErrorBox error={err} /> : null}
+      {err ? <div data-seen-error="" style={{ overflowWrap: 'anywhere', minWidth: 0 }}><ErrorBox error={err} /></div> : null}
       {msg ? <div role="status" style={{ fontSize: 12 }}>{msg}</div> : null}
       {busy && !list ? <div role="status" style={{ fontSize: 12, color: 'var(--text-dim)' }}>불러오는 중…</div> : null}
       {list ? (
         <>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
             <span style={{ flex: '1 1 220px', minWidth: 0, fontSize: 12 }}>지금 등록부에 없는 기록 {num(list.staleTotal ?? null)}건{list.staleTotal > (list.stale || []).length ? ` — 오래된 순으로 앞 ${num((list.stale || []).length)}건만 보입니다` : ''}</span>
-            <button type="button" style={{ ...btn, opacity: busy || !(list.stale || []).length ? 0.5 : 1 }} disabled={busy || !(list.stale || []).length} onClick={() => setSel(new Set((list.stale || []).map(seenKeyOf)))}>보이는 것 모두 고르기</button>
-            <button type="button" style={{ ...btn, borderColor: items.length ? 'var(--red)' : 'var(--border)', opacity: busy || !items.length ? 0.5 : 1, cursor: busy || !items.length ? 'not-allowed' : 'pointer' }} disabled={busy || !items.length} onClick={forget}>고른 {items.length.toLocaleString()}건 지우기</button>
+            <button type="button" style={{ ...btn, opacity: busy || !(list.stale || []).length ? 0.5 : 1 }} disabled={busy || !(list.stale || []).length} onClick={onPickAll}>보이는 것 모두 고르기</button>
+            <button type="button" style={{ ...btn, borderColor: items.length ? 'var(--red)' : 'var(--border)', opacity: busy || !items.length ? 0.5 : 1, cursor: busy || !items.length ? 'not-allowed' : 'pointer' }} disabled={busy || !items.length} onClick={onForget}>고른 {items.length.toLocaleString()}건 지우기</button>
           </div>
           {(list.stale || []).length ? (
             <div style={{ overflowX: 'auto', maxHeight: 320, overflowY: 'auto', border: '1px solid var(--border-soft)', borderRadius: 8 }}>
@@ -180,7 +198,7 @@ function SeenRecords({ material, onChanged }) {
                   const k = seenKeyOf(x);
                   return (
                     <tr key={k}>
-                      <td><input type="checkbox" aria-label={`${SEEN_KIND_LABEL[x.kind] || x.kind} ${x.key} 고르기`} checked={sel.has(k)} onChange={() => toggle(k)} /></td>
+                      <td><input type="checkbox" aria-label={`${SEEN_KIND_LABEL[x.kind] || x.kind} ${x.key} 고르기`} checked={sel.has(k)} onChange={() => onToggle(k)} /></td>
                       <td style={{ whiteSpace: 'nowrap' }}>{SEEN_KIND_LABEL[x.kind] || x.kind}</td>
                       <td style={{ ...mono, whiteSpace: 'normal', overflowWrap: 'anywhere', minWidth: 220 }}>{x.key}</td>
                       <td style={{ whiteSpace: 'nowrap' }} data-sort={x.firstSeen || ''}>{x.firstSeen ? new Date(x.firstSeen).toLocaleString() : '—'}{x.pending ? ' · 파일에 쓰는 중' : ''}</td>

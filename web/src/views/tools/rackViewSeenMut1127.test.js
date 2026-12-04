@@ -33,16 +33,21 @@ describe('SeenRecords 배선', () => {
   });
   it('[c02 · c03] 늦게 온 응답(오류 포함) · 닫힌 뒤의 응답은 버린다', () => {
     // 21회차 R21W-3: 실패도 `seenLoadOutcome` 으로(옛 지울 후보 · 고른 것을 버린다)
-    expect(seen).toContain('catch (e) { if (my === seq.current) apply(seenLoadOutcome(null, e)); }');
+    expect(seen).toContain('catch (e) { if (my === seq.current) put(seenLoadOutcome(null, e)); }');
     expect(seen).toContain('finally { if (my === seq.current) setBusy(false); }');
-    expect(seen).toContain('useEffect(() => () => { seq.current += 1; }, []);');
+    // 22회차 R22W-3: 닫히면 늦은 응답을 버리고(seq) 지우기 흐름도 멈춘다(alive)
+    expect(seen).toContain('useEffect(() => { alive.current = true; return () => { alive.current = false; seq.current += 1; }; }, []);');
+    expect(seen).toContain('alive: () => alive.current,');
   });
   it('[c04 · c10] 지운 뒤 목록 · 집계를 다시 읽고(결과 문구는 남긴다), 실패하면 busy 를 푼다', () => {
-    expect(seen).toContain('await load({ keepMsg: true }); onChanged?.();');
-    expect(seen).toContain('} catch (e) { setErr(e); setBusy(false); }');
+    // 22회차: 흐름은 forgetFlow(다시 읽기 → 창이 살아 있으면 집계 다시 세기 · 실패는 다시 읽기 실패와 같게 — 동작은 rackViewR22fix1205)
+    expect(seen).toContain('reload: () => load({ keepMsg: true }),');
+    expect(seen).toContain('changed: onChanged,');
+    expect(seen).toContain('fail: (e) => { apply(seenLoadOutcome(null, e)); setBusy(false); },');
   });
   it('[c05] 고른 것이 없으면 지우기 버튼은 닫힌다', () => {
-    expect(seen).toContain('disabled={busy || !items.length} onClick={forget}');
+    expect(seen).toContain('disabled={busy || !items.length} onClick={onForget}');
+    expect(seen).toContain('onForget={forget}');
   });
   it('[c08] 기록 크기 안내는 seenCapText 로(못 읽으면 —)', () => {
     expect(seen).toContain('const cap = seenCapText(material);');
@@ -63,7 +68,8 @@ describe('7회차 화면 수정', () => {
     expect(seen).toContain("const load = useCallback(async ({ keepMsg = false } = {}) => {");
     expect(seen).toContain("setBusy(true); if (!keepMsg) setMsg('');");
     // 단추 onClick 은 이벤트를 load 에 넘기지 않는다(이벤트 객체가 keepMsg 자리에 들어가지 않게)
-    expect(seen).toContain('disabled={busy} onClick={() => load()}>지금 등록부에 없는 기록 보기</button>');
+    expect(seen).toContain('disabled={busy} onClick={onLoad}>지금 등록부에 없는 기록 보기</button>');
+    expect(seen).toContain('onLoad={() => load()}');   // 22회차: 그리기 컴포넌트로 나눴다 — 이벤트를 load 에 넘기지 않는 것은 그대로
     expect(count(seen, 'onClick={load}')).toBe(0);
   });
   it('U5: 목록 보기 단추의 글은 바쁠 때도 같다(폭이 줄지 않는다) · 진행은 상태 줄로', () => {

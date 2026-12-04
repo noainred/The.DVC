@@ -51,10 +51,13 @@ describe('10회차 R10U-3: 살아남은 변이를 잡는 배선 · 경계', () =
     expect(box).toContain("flexWrap: 'wrap'");
   });
   it('[X09] 보낸 값은 지우기 요청이 **성공한 뒤에** 목록에서 뺀다 · [X06] 전체 수도 줄인다', () => {
+    // 22회차: 흐름은 rackView.forgetFlow — `sent` 는 post 가 성공한 뒤에만 불린다(순서는 rackViewR22fix1205 가 동작으로 본다) · 목록 빼기는 `sent` 안에서
     const f = seen.slice(seen.indexOf('const forget = async'), seen.indexOf('const toggle ='));
-    expect(f.indexOf("await postJson('/tools/rack/op'")).toBeGreaterThan(0);
-    expect(f.indexOf('setList((l) =>')).toBeGreaterThan(f.indexOf("await postJson('/tools/rack/op'"));
-    expect(f).toContain('staleTotal: Math.max(0, (l.staleTotal || 0) - sent.size)');
+    const sentBody = f.slice(f.indexOf('sent: (r) => {'), f.indexOf('fail: (e) =>'));
+    expect(f.indexOf("post: (its) => postJson('/tools/rack/op'")).toBeGreaterThan(0);
+    expect(sentBody).toContain('setList((l) =>');
+    expect(f.indexOf('setList((l) =>')).toBeGreaterThan(f.indexOf('sent: (r) => {'));
+    expect(sentBody).toContain('staleTotal: Math.max(0, (l.staleTotal || 0) - done.size)');
   });
   it('[X07] 메모리 몫이 0 · 0 이면 글에 싣지 않는다', () => {
     expect(V.seenCapText({ hosts: 1, tags: 1, max: 200000, overflowBy: { h: 0, t: 0 }, overMax: 50000 }).text).toBe('본 적 있는 주소 1 · 태그 1(종류마다 상한 200,000)');

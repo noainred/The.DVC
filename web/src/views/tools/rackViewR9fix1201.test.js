@@ -68,9 +68,11 @@ describe('9회차 F2 · F6: 기록 관리 창 배선', () => {
   it('F2: 지우기 시작에서 앞 결과 문구를 지운다 · 보낸 값은 다시 읽기 전에 목록에서 빼고 고른 것을 비운다', () => {
     const f = seen.slice(seen.indexOf('const forget = async'), seen.indexOf('const toggle ='));
     expect(f).toContain("setBusy(true); setErr(null); setMsg('');");
-    const iSet = f.indexOf('setList((l) =>'); const iSel = f.indexOf('setSel(new Set());'); const iLoad = f.indexOf('await load({ keepMsg: true })');
-    expect(iSet > 0 && iSel > iSet && iLoad > iSel).toBe(true);
-    expect(f).toContain('stale: (l.stale || []).filter((x) => !sent.has(seenKeyOf(x)))');
+    // 22회차: 다시 읽기(reload)는 forgetFlow 가 `sent` 다음에 부른다(동작은 rackViewR22fix1205) — 여기서는 `sent` 안의 순서 · reload 가 keepMsg 인지
+    const iSent = f.indexOf('sent: (r) => {'); const iSet = f.indexOf('setList((l) =>'); const iSel = f.indexOf('setSel(new Set());', iSet); const iFail = f.indexOf('fail: (e) =>');
+    expect(iSent > 0 && iSet > iSent && iSel > iSet && iFail > iSel).toBe(true);
+    expect(f).toContain('reload: () => load({ keepMsg: true }),');
+    expect(f).toContain('stale: (l.stale || []).filter((x) => !done.has(seenKeyOf(x)))');
   });
   it('F6: 포화 안내 줄은 끊을 자리 없는 id 도 줄을 바꾼다', () => {
     expect(seen).toContain("<div role=\"alert\" style={{ fontSize: 12, color: 'var(--red)', lineHeight: 1.6, overflowWrap: 'anywhere' }}>{sat.text}</div>");

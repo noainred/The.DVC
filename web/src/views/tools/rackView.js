@@ -518,6 +518,24 @@ export function seenLoadOutcome(r, e) {
   return e ? { list: null, err: e, sel: new Set() } : { list: r ?? null, err: null, sel: new Set() };
 }
 /**
+ * 기록 지우기 흐름(부작용은 받은 함수로 — 22회차 R22W-1 · R22W-3).
+ *  · 지우기가 실패하면 `fail(e)` — 화면은 다시 읽기 실패와 같게 옛 지울 후보 · 고른 것을 버린다(`seenLoadOutcome(null, e)` — 예전엔 503 오류 상자 아래
+ *    옛 후보 · 체크 · 열린 '고른 N건 지우기' 가 남아 같은 지우기를 또 보낼 수 있었다).
+ *  · 창이 닫혔으면(`alive()` 가 false) 결과를 쓰지 않고 다시 읽기 · 집계 다시 세기(`changed` — 무거운 동시 1건 집계)를 보내지 않는다
+ *    (예전엔 닫힌 창이 둘 다 보내 다시 연 창 · 다른 관리자의 집계가 409 를 받았다).
+ * @returns {Promise<'failed'|'closed'|'done'>}
+ */
+export async function forgetFlow({ items, post, alive, sent, fail, reload, changed }) {
+  let r;
+  try { r = await post(items); } catch (e) { if (alive()) fail(e); return 'failed'; }
+  if (!alive()) return 'closed';
+  sent(r);
+  await reload();
+  if (!alive()) return 'closed';
+  changed?.();
+  return 'done';
+}
+/**
  * 기록 크기 안내(순수) — 상한에 가까우면 경고. 값을 못 읽었으면 null(‘—’).
  * 상한은 **종류마다**(파일 `max` · 메모리 몫 `overMax`) — 종류별 수(`overflowBy`)로 견준다(9회차 F4: 주소 + 태그 합을 종류별 상한과 견줘 각 50% · 40% 에도 경고했다).
  * @returns {{ text: string, warn: boolean } | null}

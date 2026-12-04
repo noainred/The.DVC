@@ -50,14 +50,18 @@ export const normView = (hash) => String(hash || '').split('?')[0].slice(0, 120)
 export function loadingText({
   elapsedSec = 0, inflight = [], detailSec = 3, stuckSec = 60, taskLimit = 3, label = '',
 } = {}) {
-  const s = Math.max(0, Math.round(elapsedSec));
+  // 문턱은 **반올림 전 경과**로 가른다 — 화면(Loading)은 대기 요청 목록을 '경과 ≥ 문턱' 일 때만 떠서 넘긴다.
+  // 반올림한 값으로 가르면 2.5~3초 사이에 '3초째' 로 넘어가면서 빈 목록을 받아, 요청이 아직 대기 중인데
+  // '서버 응답은 모두 받았고 화면을 그리는 중' 이라고 말했다(랙 22회차 Chromium 판독 — 다시 연 가림 집계 창).
+  const e = Math.max(0, Number(elapsedSec) || 0);
+  const s = Math.round(e);
   const head = label ? `${label}…` : '불러오는 중…';
-  if (s < detailSec) return { text: head, detail: '', tasks: [], suggestReload: false };
+  if (e < detailSec) return { text: head, detail: '', tasks: [], suggestReload: false };
   const text = label ? `${label}… (${s}초째)` : `불러오는 중… (${s}초째)`;
   const rows = (inflight || []).filter((x) => x && x.path);
   if (!rows.length) {
     // 오래 걸리면 자백한다. 그 전까지는 사실만: 서버 응답은 끝났고 화면을 그리는 중이다.
-    if (s >= stuckSec) {
+    if (e >= stuckSec) {
       return {
         text,
         detail: '대기 중인 요청이 없습니다 — 서버 응답은 끝났는데 화면이 갱신되지 않은 상태일 수 있습니다.',

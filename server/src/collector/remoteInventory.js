@@ -415,12 +415,19 @@ export function allRemoteServers() {
  * 2배로 부풀던 것을 방지한다. 중복 시 datacenterId가 채워진 쪽을 우선 보존(귀속 손실 방지).
  * 서로 다른 엣지는 태그/id가 달라 합쳐지지 않는다.
  */
-export function dedupRemoteServers(list = []) {
+/**
+ * `dedupRemoteServers` 의 물리 식별키(서비스태그 > id > 주소 · 소문자) — 판정은 이것 하나. 빈 글자면 합치지 않는다.
+ * 랙 실장도 재료 공백(`rack/material.js fleetSourceGaps` — 받지 못한 엣지가 들어오면 합치기가 바꿔 넣을 수 있는 서버, 22회차 R22S-1)이 같은 키를 쓴다.
+ */
+export function remoteDedupKey(s) {
   const norm = (v) => String(v || '').trim().toLowerCase();
+  return norm(s?.serviceTag) || norm(s?.id) || norm(String(s?.host || '').replace(/^https?:\/\//, ''));
+}
+export function dedupRemoteServers(list = []) {
   const byKey = new Map();
   const out = [];
   for (const s of list) {
-    const key = norm(s.serviceTag) || norm(s.id) || norm(String(s.host || '').replace(/^https?:\/\//, ''));
+    const key = remoteDedupKey(s);
     if (!key) { out.push(s); continue; } // 키 없으면 합치지 않고 그대로
     const idx = byKey.get(key);
     if (idx === undefined) { byKey.set(key, out.length); out.push(s); continue; }
