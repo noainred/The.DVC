@@ -88,7 +88,8 @@ const STOP_RUN = (e) => UNAVAILABLE_CODES.includes(e?.code) || e?.code === NOT_I
  * 회차 일꾼 감싸기 — 멈춘 회차면 새 일을 잡지 않고, 일이 던져도 **다시 던지지 않는다**(풀 — poolRun · runWithBreakerWarmup — 이 첫 거부에서 끝난 것으로
  * 처리하지 않고 지금 돌고 있는 일꾼이 다 빠질 때까지 기다리게 · executeRun 끝에서 run.halt 를 던진다).
  *  · 멈춤 사유(STOP_RUN)면 멈춤 표지를 세운다.
- *  · 뜻밖의 오류(멈춤 사유가 아님 — TypeError 등)는 **그 일 하나의 실패**로 기록하고(onError — 대상은 'error' 결과 · vCenter 는 다음 회차에 앞으로) 회차는 계속한다.
+ *  · 뜻밖의 오류(멈춤 사유가 아님 — TypeError 등)는 **그 일 하나의 실패**로 기록하고 회차는 계속한다(onError — 대상 일꾼이면 그 대상에 'error' 결과,
+ *    vCenter 일꾼이면 그 vCenter 의 남은 대상을 돌지 못한 것으로 세어 회차 노트에 따로 적고 다음 회차에 앞으로).
  *    처음 판은 이것도 멈춤으로 삼아 전 법인 회차를 멈추고 돌던 결과를 버렸다(반증 3c-3 재현). 뜻밖의 오류는 회차마다 5건까지 스택과 함께 남긴다(3c-4 — 첫 사유만 남았다).
  */
 const guarded = (run, fn, onError = null) => async (item, i) => {
@@ -165,7 +166,7 @@ export async function startRun({ trigger = 'manual', actor = '', targetIds = nul
     console.warn(`[ossec] 회차 ${id} 실패: ${String(e?.message || e).slice(0, 200)}`); return `실패: ${String(e?.message || e).slice(0, 120)}`;
   })
     .then((note) => (run.failed ? `${note ? `${note} · ` : ''}보안 서비스가 받지 않은 결과 ${run.failed}건(포탈 로그 [ossec])` : note))
-    .then((note) => (run.unexpected ? `${note ? `${note} · ` : ''}뜻밖의 오류 ${run.unexpected}건(그 대상만 실패 — 포탈 로그 [ossec])` : note))
+    .then((note) => (run.unexpected ? `${note ? `${note} · ` : ''}뜻밖의 오류 ${run.unexpected}건(포탈 로그 [ossec])` : note))
     .then(async (note) => {
       // 길이 바뀌었으면 범위 알림을 보내지 않는다(지금 인벤토리는 다른 길의 것 — 데모 vCenter 목록으로 운영 대상을 '범위 밖' 으로 만들지 않게).
       // 끝 기록은 **시작한 서비스**로 보낸다(pinMode — 5축 N2: 보내지 않으면 운영 DB 에 '끝 기록 없음 · done 0' 으로 남았다). 멈춘 다른 사유(응답 없음 · 설치 필요)는 예전처럼.
@@ -340,7 +341,8 @@ async function executeRun(run, targets, cfg, { now }) {
   // vCenter 끼리도 병렬(루트 CLAUDE.md '병렬 + per-vCenter' — 800ms 법인 하나가 회차 전체를 늘어뜨리지 않게) · 동시 VC_PARALLEL.
   // 지난 회차에 상한으로 다 못 돈 vCenter 를 앞에 — 순서가 늘 같으면 뒤쪽 vCenter 는 매번 점검되지 않는다(5축 점검 3-1).
   const order = [...byVc.keys()].sort((a, b) => Number(state.unfinishedVc.has(b)) - Number(state.unfinishedVc.has(a)));
-  const unfinished = new Set();
+  const unfinished = new Set();   // 회차 상한(6시간)에 걸려 남은 대상을 시작하지 못한 vCenter
+  const broken = new Set();       // 뜻밖의 오류로 그 vCenter 의 남은 대상을 돌지 못한 곳(상한과 문구를 나눈다 — 반증 3d-1: 상한이라고 적었다)
   // 동시성 풀은 util/pool.js 하나(arch2579 ③). vCenter 하나가 멈춤 · 뜻밖의 오류를 내면 회차에 멈춤 표지(run.halt)를 세우고 **남은 일꾼이 다 빠진 뒤**
   // 그 오류로 끝낸다 — 예전에는 첫 거부에서 회차가 끝난 것으로 처리돼(state.running 비움) 다른 일꾼이 계속 게스트에 스크립트를 넣고, 그사이 새 회차가
   // 겹쳐 시작될 수 있었다(5축 N1 · 반증 3b-1 재현).
@@ -348,10 +350,13 @@ async function executeRun(run, targets, cfg, { now }) {
     if (now() > run.deadline) { unfinished.add(vcId); return; }
     const all = await runVc(vcId, byVc.get(vcId));
     if (!all) unfinished.add(vcId);
-  }, (vcId) => { unfinished.add(vcId); }));   // vCenter 하나의 뜻밖의 오류 — 그 vCenter 만 다음 회차 앞으로(다른 vCenter 는 계속)
+  }, (vcId) => { broken.add(vcId); }));   // vCenter 하나의 뜻밖의 오류 — 그 vCenter 만 멈추고(다음 회차 앞으로) 다른 vCenter 는 계속
   if (run.halt) throw run.halt;
-  state.unfinishedVc = unfinished;
-  return unfinished.size ? `회차 상한(6시간)에 걸려 vCenter ${unfinished.size}곳의 남은 대상을 시작하지 않았습니다 — 다음 회차에 그 vCenter 부터 돕니다` : '';
+  state.unfinishedVc = new Set([...unfinished, ...broken]);   // 둘 다 다음 회차에 앞으로
+  const notes = [];
+  if (unfinished.size) notes.push(`회차 상한(6시간)에 걸려 vCenter ${unfinished.size}곳의 남은 대상을 시작하지 않았습니다 — 다음 회차에 그 vCenter 부터 돕니다`);
+  if (broken.size) notes.push(`뜻밖의 오류로 vCenter ${broken.size}곳의 남은 대상을 돌지 못했습니다(포탈 로그 [ossec]) — 다음 회차에 그 vCenter 부터 돕니다`);
+  return notes.join(' · ');
 }
 
 /* ── 주기 점검 ─────────────────────────────────────────────────────────────────────── */

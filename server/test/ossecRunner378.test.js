@@ -368,4 +368,23 @@ test('⑪ 멈춘 회차에서도 게스트 계정 거부는 기록한다 · 뜻�
   assert.ok(warns.some((m) => /뜻밖의 오류\(1번째/.test(m) && /TypeError/.test(m)), warns.join('\n'));
   const runs = (await CLI.ossecCall('query', { view: 'runs', scope: { vcenters: null } })).runs;
   assert.match(runs.find((x) => x.id === r2.runId).note, /뜻밖의 오류 1건/);
+
+  // ⓒ vCenter 단위의 뜻밖의 오류 — 그 vCenter 만 멈추고 다른 vCenter 는 계속 · 노트는 '6시간 상한' 이 아니라 뜻밖의 오류로(반증 3d-1)
+  RUN._setRunnerDepsForTest(fakeDeps({
+    loadVcenterConfig: () => ({ vcenters: ids2.map((id) => ({ id, host: `${id}.example`, enabled: true })) }),
+    getSnapshot: () => ({ hosts: [], vms: vms2 }),
+    loadGpuGuestSettings: () => ({ vcenters: Object.fromEntries(ids2.map((id) => [id, { username: 'root', password: `pw-${id}` }])) }),
+    VimSoapClient: class { constructor(vc) { if (vc.id === 'vcU2') throw new TypeError('클라이언트 생성 실패(시험)'); this.vc = vc; } async login() {} async logout() {} },
+    async runGuestScript() { throw new Error('Tools 응답 없음 GuestOperations'); },
+  }));
+  const w3 = []; console.warn = (m) => w3.push(String(m));
+  let r3;
+  try {
+    r3 = await RUN.startRun({ trigger: 'manual', targetIds: vms2.map((v) => `vm|${v.vcenterId}|${v.instanceUuid.toLowerCase()}`) });
+    await r3.done;
+  } finally { console.warn = ow; }
+  assert.equal(RUN.runnerStatus().last.done, 2, 'vcU1 의 대상은 결과가 들어갔다(다른 vCenter 는 계속)');
+  const n3 = (await CLI.ossecCall('query', { view: 'runs', scope: { vcenters: null } })).runs.find((x) => x.id === r3.runId).note;
+  assert.match(n3, /뜻밖의 오류로 vCenter 1곳의 남은 대상을 돌지 못했습니다/);
+  assert.doesNotMatch(n3, /6시간/, '상한이라고 적지 않는다');
 });
