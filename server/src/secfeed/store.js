@@ -245,6 +245,8 @@ export function guardInfo() {
   const g = readGuard();
   return { current: g?.current?.version || null, held: g?.held || [], present: !!g, error: g?.unreadable ? `unreadable:${g.code}` : g?.corrupt ? 'corrupt' : _guardErr };
 }
+const GUARD_CORRUPT_REASON = '보관 기준 파일(secfeed/guard.json)이 손상돼 자동 적용을 멈췄습니다 — 관리자가 지금 확인 · 파일로 가져오기 · 앞 판으로 중 하나를 하기 전까지 멈춥니다';
+const GUARD_CORRUPT_TAIL = '보관 기준 파일(secfeed/guard.json)도 손상됐습니다';
 /**
  * 손상 보관 기준 — 상태에 멈춤을 **먼저** 적고 보존본으로 옮긴다(관리자가 손으로 확정하면 상태 파일에서 다시 만든다).
  * 멈춤을 못 적었거나 옮기지 못했으면 false — 부르는 쪽(service guardNow)이 '못 읽음' 과 같이 받기 · 바꾸기를 거절한다(반증 4회차 K1:
@@ -253,7 +255,10 @@ export function guardInfo() {
 export function preserveCorruptGuard() {
   try {
     updateState((st) => {
-      if (st.autoBlock?.code !== 'guard-corrupt') st.autoBlock = { code: 'guard-corrupt', at: Date.now(), reason: '보관 기준 파일이 손상돼 보존했습니다 — 관리자가 지금 확인 · 파일로 가져오기 · 앞 판으로 중 하나를 하기 전까지 자동 적용을 멈춥니다' };
+      // 사유는 옮기기 결과와 무관하게 참인 말만(반증 5회차 L1 — 옮기기 전에 '보존했습니다' 라 적지 않는다 · 옮겼는지는 guard 오류 · 콘솔이 말한다).
+      // 이미 다른 멈춤(상태 파일 없음 · 손상)이 있으면 그 코드 · 사유를 지우지 않고 앞에 덧붙인다(L2).
+      if (!st.autoBlock) st.autoBlock = { code: 'guard-corrupt', at: Date.now(), reason: GUARD_CORRUPT_REASON };
+      else if (st.autoBlock.code !== 'guard-corrupt' && !String(st.autoBlock.reason || '').includes(GUARD_CORRUPT_TAIL)) st.autoBlock = { ...st.autoBlock, reason: `${GUARD_CORRUPT_TAIL} · ${st.autoBlock.reason || ''}` };   // 앞에 — 300자로 잘려도 남게
       return st;
     });
   } catch { return false; }   // 멈춤을 못 적었으면 옮기지도 않는다(옮긴 뒤 멈춤이 없으면 보류 목록을 잃은 채 받는다)

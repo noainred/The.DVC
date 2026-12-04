@@ -763,6 +763,7 @@ test('⑰ 반증 4회차 — 손상 보관 기준을 옮기지 못하면 받지 
   try {
     restart(); SVC.startSecfeed(); await SVC._awaitLoadedForTest(); SVC.stopSecfeed();
     assert.equal(ov().autoBlock?.code, 'guard-corrupt', '멈춤을 먼저 적었다');
+    assert.doesNotMatch(ov().autoBlock.reason, /보존했습니다/, '옮기기 전에 옮겼다고 적지 않는다(반증 5회차 L1)');
     assert.equal(fs.readFileSync(GUARD, 'utf8'), '{"v":2,"current":', '옮기지 못한 손상 파일은 그대로');
     const r = await SVC.checkNow({ trigger: 'auto' });
     assert.equal(r.code, 'guard-unreadable', '옮기지 못하면 받지 않는다'); assert.equal(r.status, 503);
@@ -785,4 +786,14 @@ test('⑰ 반증 4회차 — 손상 보관 기준을 옮기지 못하면 받지 
     assert.equal(fs.readFileSync(GUARD, 'utf8'), '{ broken', '멈춤을 못 적었으면 옮기지 않는다');
   } finally { failStateWrites(false); }
   assert.notEqual(ov().current?.version, V2);
+  // L2 — 새 프로세스에서 '상태 파일 없음' 과 손상 보관 기준이 겹치면 앞 멈춤의 코드 · 사유를 지우지 않고 앞에 덧붙인다(한 번만)
+  reset();
+  FF.publish(releaseFiles(V1, K)); await SVC.checkNow({ trigger: 'auto' });
+  fs.rmSync(STATE); fs.writeFileSync(GUARD, '{ broken');
+  restart(); SVC.startSecfeed(); await SVC._awaitLoadedForTest(); SVC.stopSecfeed();
+  const ab = ov().autoBlock;
+  assert.equal(ab.code, 'state-missing', '앞 멈춤의 코드는 그대로'); assert.match(ab.reason, /^보관 기준 파일\(secfeed\/guard\.json\)도 손상됐습니다 · 상태 파일/);
+  STORE.updateState((st) => st);   // 같은 기록을 다시 해도 덧붙인 글이 겹치지 않는다
+  fs.writeFileSync(GUARD, '{ broken'); restart(); SVC.startSecfeed(); await SVC._awaitLoadedForTest(); SVC.stopSecfeed();
+  assert.equal((ov().autoBlock.reason.match(/도 손상됐습니다/g) || []).length, 1);
 });
