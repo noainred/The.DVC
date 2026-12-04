@@ -75,6 +75,7 @@ svcmonRouter.get('/state', (req, res) => {
 
   const inScope = all.filter((t) => (!kind || t.kind === kind)
     && (!scope || t.path === scope || t.path.startsWith(`${scope}\\`)));
+  const showDrift = fullAddr(req);
   const targets = inScope.slice(0, limit).map((t) => ({
     ...t,
     // v2.960(쉬운 등록 A): 최근 시험 점검 결과(24시간 · 엣지 대기 포함) — 트리 표지('시험 중' · '시험 실패' 사유). 메모리 값이라 재시작하면 대기만 남는다.
@@ -108,7 +109,8 @@ svcmonRouter.get('/state', (req, res) => {
     centralNode: syncAvailableHere(),
     // v2.915: 설정 연동 감지 요약(수만 — 이름·주소 없음). 화면 상단 '설정이 바뀌었습니다' 배너. 감지 전이면 null.
     // v2.932(점검 D1-08): 감지 주기를 함께 싣는다 — 배너가 '5분 주기' 를 박지 않게(driftSummary 자체의 키는 그대로).
-    settingsDrift: (() => { const d = driftSummary(); return d ? { ...d, intervalMs: DETECT_INTERVAL_MS } : null; })(),
+    // 1회차 P2(재현): 전 법인 설정의 수(미등록 · 변경 · 사라짐)라 '감시 범위' 와 같은 기준(admin + 전체 범위)에게만 — 화면 배너도 그 계정에게만 뜬다(§11.3).
+    settingsDrift: showDrift ? (() => { const d = driftSummary(); return d ? { ...d, intervalMs: DETECT_INTERVAL_MS } : null; })() : null,
   });
 });
 

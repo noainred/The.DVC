@@ -349,9 +349,13 @@ test('반증 M2 — 사람이 대기 중 대상을 바꾸면 시험 대기를 �
   assert.equal(TRI.startTrial([w.id], { now: t0 + 61_000, deps: edgeDeps }).job.items[0].reason, '이미 시험 중입니다(엣지 보고 대기).');
   // 라우트 소스 — 사용/중지 · 대상 수정(주소 · 사용) · 삭제가 대기를 멈춘다
   const route = stripComments(fs.readFileSync(path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'src', 'routes', 'svcmon', 'trial.js'), 'utf8'));
-  assert.match(route, /const cancelled = cancelTrials\(touchedIds\);\s*const r = setEnabledMany/);
+  // 반증 재확인 R2-N1: 대상의 사용/중지는 멈추고 사람 상태(human:true — 고른 시각을 대상에 남김) · 점검만 바꾼 대상은 수정 전 · 후로 noteHumanEdit
+  assert.match(route, /let cancelled = cancelTrials\(targetIds\);\s*const r = setEnabledMany\(\{ targets, tests, enabled: b\.enabled, human: true \}\);/);
   const tree = stripComments(fs.readFileSync(path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'src', 'routes', 'svcmon', 'tree.js'), 'utf8'));
-  assert.equal((tree.match(/cancelTrials\(/g) || []).length, 2, 'PUT /targets/:id · DELETE /targets/:id');
+  // 설정 연동 1회차 T1 · 반증 N12: 점검 더하기 · 고치기 · 지우기도 판정 키를 바꾼다 — 5곳(대상 PUT · DELETE · 점검 POST · PUT · DELETE)이
+  //   수정 전 · 후 대상으로 trial.noteHumanEdit 하나를 부른다(라우트는 판정하지 않는다).
+  assert.equal((tree.match(/noteHumanEdit\(/g) || []).length, 5, 'PUT/DELETE /targets/:id · POST/PUT/DELETE /targets/:id/tests');
+  assert.equal((tree.match(/cancelTrials\(/g) || []).length, 0, '라우트가 따로 멈추지 않는다(판정 코어 하나)');
 });
 
 test('반증 M3 — 엣지 판정은 이번 시험의 행만(지금 주소 · 기대 점검 이름 · 점검마다 최근 하나)', () => {
