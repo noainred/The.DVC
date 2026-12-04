@@ -155,8 +155,7 @@ export const JUDGES = Object.freeze({
  */
 export function judgeTarget(parsed, ctx) {
   const now = Number(ctx.now);
-  const ex = ctx.exceptions || new Map();
-  return checksFor(ctx.os).map((c) => {
+  const raw = checksFor(ctx.os).map((c) => {
     const it = parsed?.items?.[c.id];
     let r;
     if (!it) r = U('출력에 없음');
@@ -165,11 +164,29 @@ export function judgeTarget(parsed, ctx) {
     else {
       try { r = JUDGES[c.id](it.fields, { ...ctx, now }); } catch { r = U('판정 실패'); }
     }
-    const e = ex.get(c.id);
-    if (e && Number(e.until) > now && (r.result === 'fail' || r.result === 'pass')) {
-      return { id: c.id, result: 'exception', observed: r.observed, underlying: r.result, exceptionUntil: Number(e.until), exceptionReason: String(e.reason || '').slice(0, 200) };
-    }
     return { id: c.id, ...r };
+  });
+  return ctx.exceptions ? applyExceptions(raw, ctx.exceptions, now) : raw;
+}
+
+/**
+ * 예외 얹기 — **판정 코어 하나**(보안 서비스가 조회할 때마다 부른다). 원래 결과(통과 · 실패)에 지금 걸린 예외를 얹는다.
+ * v3.78(5축 점검 1-1 — 재현): 예전에는 결과를 넣을 때 한 번만 얹어 저장했다 — 예외를 풀거나 만료돼도 다음 점검(주기는 기본 꺼짐)까지
+ * 실패를 계속 가렸고, 새로 건 예외도 다음 점검까지 보이지 않았다. 이제 원래 결과를 저장하고 지금 시각 · 지금 설정으로 얹는다.
+ * 이미 얹힌 항목(underlying 이 있는 옛 저장분)은 원래 결과로 되돌린 뒤 다시 얹는다.
+ * @param {Array<{id:string,result:string,observed?:*,reason?:string,underlying?:string}>} items
+ * @param {Map<string,{until:number,reason?:string}>} exceptions
+ */
+export function applyExceptions(items, exceptions, now) {
+  const ex = exceptions || new Map();
+  const t = Number(now);
+  return items.map((it0) => {
+    const it = it0.underlying ? { id: it0.id, result: it0.underlying, observed: it0.observed, ...(it0.reason ? { reason: it0.reason } : {}) } : it0;
+    const e = ex.get(it.id);
+    if (e && Number(e.until) > t && (it.result === 'fail' || it.result === 'pass')) {
+      return { id: it.id, result: 'exception', observed: it.observed, underlying: it.result, exceptionUntil: Number(e.until), exceptionReason: String(e.reason || '').slice(0, 200) };
+    }
+    return it;
   });
 }
 

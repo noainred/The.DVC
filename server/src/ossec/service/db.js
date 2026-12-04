@@ -33,21 +33,31 @@ export async function openOssecDb(file) {
       run_id TEXT NOT NULL, at INTEGER NOT NULL, ms INTEGER, state TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '', admin INTEGER,
       score INTEGER, score_state TEXT NOT NULL DEFAULT 'none',
       pass INTEGER, fail INTEGER, na INTEGER, unread INTEGER, exception INTEGER, high_fail INTEGER,
-      items TEXT NOT NULL DEFAULT '[]', prev_score INTEGER, prev_at INTEGER, prev_fails TEXT NOT NULL DEFAULT '', ignored INTEGER NOT NULL DEFAULT 0
+      items TEXT NOT NULL DEFAULT '[]', prev_score INTEGER, prev_at INTEGER, prev_fails TEXT NOT NULL DEFAULT '', ignored INTEGER NOT NULL DEFAULT 0,
+      prev_items TEXT NOT NULL DEFAULT '[]', gone_at INTEGER
     );
     CREATE INDEX IF NOT EXISTS idx_latest_vc ON latest (vcenter_id);
     CREATE INDEX IF NOT EXISTS idx_latest_at ON latest (at);
     CREATE TABLE IF NOT EXISTS history (
       target_id TEXT NOT NULL, at INTEGER NOT NULL, run_id TEXT NOT NULL, state TEXT NOT NULL,
-      score INTEGER, pass INTEGER, fail INTEGER, high_fail INTEGER, fails TEXT NOT NULL DEFAULT ''
+      score INTEGER, pass INTEGER, fail INTEGER, high_fail INTEGER, fails TEXT NOT NULL DEFAULT '', score_state TEXT NOT NULL DEFAULT ''
     );
     CREATE INDEX IF NOT EXISTS idx_hist_at ON history (at);
     CREATE INDEX IF NOT EXISTS idx_hist_target ON history (target_id, at);
     CREATE TABLE IF NOT EXISTS kv ( k TEXT PRIMARY KEY, v TEXT NOT NULL, at INTEGER NOT NULL );
   `);
+  // 칸을 더한 판(v3.78 5축 점검 반영) — 먼저 만든 DB 에도 칸을 더한다(없을 때만 · 값은 기본값)
+  ensureColumn(db, 'latest', 'prev_items', "TEXT NOT NULL DEFAULT '[]'");
+  ensureColumn(db, 'latest', 'gone_at', 'INTEGER');
+  ensureColumn(db, 'history', 'score_state', "TEXT NOT NULL DEFAULT ''");
   try { fs.chmodSync(file, 0o600); } catch { /* best effort */ }   // 0600(v2.503 S-5 — 보안 기록) · -wal/-shm 도 chmodDbFiles 가
   chmodDbFiles(file);
   return db;
+}
+
+function ensureColumn(db, table, col, decl) {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
+  if (!cols.includes(col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${decl}`);
 }
 
 /** 400일 넘은 이력 — 한 번에 최대 n 행(스로틀은 부르는 쪽). 지운 수. */

@@ -101,11 +101,44 @@ export async function startRun({ trigger = 'manual', actor = '', targetIds = nul
   } finally { state.starting = false; }
   const p = executeRun(run, sel.targets, cfg, { now }).catch((e) => { console.warn(`[ossec] 회차 ${id} 실패: ${String(e?.message || e).slice(0, 200)}`); return `실패: ${String(e?.message || e).slice(0, 120)}`; })
     .then(async (note) => {
+      try { await reportPresence(id); } catch (e) { console.warn(`[ossec] 점검 범위 알림 실패(다음 회차에 다시): ${String(e?.message || e).slice(0, 200)}`); }
       try { await ossecCall('run', { phase: 'end', id, done: run.done, note: typeof note === 'string' ? note : '' }); } catch { /* 서비스가 없으면 회차 끝 기록만 빠진다 */ }
       state.last = { id, trigger, started: run.started, finished: now(), planned: run.planned, done: run.done };
       state.running = null;
     });
   return { ok: true, runId: id, planned: sel.targets.length, skipped, done: p };
+}
+
+/** 수집이 온전한 vCenter 인가 — 실패 · 대기 · 점검중 · 오래된 스냅샷이면 모른다(그 vCenter 의 대상을 범위 밖으로 표시하지 않는다). */
+const UNSURE_STATUS = new Set(['unreachable', 'pending', 'maintenance', 'disabled']);
+/**
+ * 회차 끝에 점검 범위를 보안 서비스에 알린다(5축 1-7 — 지운 VM · 끈/위임 vCenter 의 옛 결과가 집계에 영원히 남던 것).
+ * 고른 대상만 돈 회차여도 범위는 인벤토리 기준이다. 모르는 것은 보내지 않는다 — 수집이 실패한 vCenter 의 대상을 '사라짐' 으로 만들지 않게.
+ */
+export async function reportPresence(runId) {
+  const snap = deps.getSnapshot();
+  // 등록부를 못 읽었거나(readError) vCenter 가 하나도 없으면 모른다 — 빈 목록으로 '전부 범위 밖' 을 만들지 않는다(루트 '못 읽었으면 빈 목록을 내려보내지 않는다')
+  if (!deps.isMockMode() && deps.loadVcenterConfig().readError) return 0;
+  const vcs = vcenterList();
+  if (!vcs.length) return 0;
+  const { candidates } = buildCandidates(snap, vcs);
+  const byVc = new Map();
+  for (const c of candidates) { if (!byVc.has(c.vcenterId)) byVc.set(c.vcenterId, []); byVc.get(c.vcenterId).push(c.id); }
+  const snapVc = new Map((snap.vcenters || []).map((v) => [v.id, v]));
+  let sent = 0;
+  for (const vc of vcs) {
+    const why = directCollectSkipReason(vc);
+    let ids = null;
+    if (why === 'site' || why === 'disabled') ids = [];   // 이 포탈이 직접 점검하지 않는다 — 그 vCenter 의 옛 결과는 범위 밖
+    else if (why == null) {
+      const sv = snapVc.get(vc.id);
+      const list = byVc.get(vc.id) || [];
+      if (sv && !sv.stale && !UNSURE_STATUS.has(sv.status) && list.length) ids = list;
+    }
+    if (ids) { await ossecCall('run', { phase: 'present', id: runId, vcenterId: vc.id, ids }); sent += 1; }
+  }
+  await ossecCall('run', { phase: 'present', id: runId, known: vcs.map((v) => v.id) });
+  return sent;
 }
 
 async function ingest(run, t, body) {

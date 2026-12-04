@@ -10,14 +10,18 @@
  * 자르고, detail 이 아니면 대상 이름이 든 목록을 내지 않는다(결정 3 — 이름 · 읽은 값은 관리자만).
  */
 import { parseOutput, classifyNoOutput, runAsAdmin, cleanValue } from '../parse.js';
-import { judgeTarget, summarize } from '../judge.js';
+import { judgeTarget, summarize, applyExceptions, SCORE_MIN_RATIO } from '../judge.js';
 import { CHECKS, checkById, AREAS } from '../catalog.js';
-import { normalizeConfig, applyConfigOp, exceptionsFor, TARGET_ID_RE } from '../config.js';
+import { normalizeConfig, applyConfigOp, TARGET_ID_RE, MAX_DAYS, LIMITS } from '../config.js';
 import { NONCE_RE } from '../script.js';
 import { LIFECYCLE_SOURCE } from '../lifecycle.js';
 import { pruneHistory, HISTORY_KEEP_DAYS } from './db.js';
 
 const RUN_ID_RE = /^[A-Za-z0-9_-]{1,40}$/;
+const FAILING_MAX = 500;        // 항목 상세의 실패 대상 목록 상한
+const TARGETS_PAGE_MAX = 500;   // 대상별 목록 한 쪽 상한
+/** 화면이 글로 쓰는 상수 — 화면에 숫자를 박지 않는다(루트 CLAUDE.md · 5축 4-3). */
+const LIMITS_VIEW = Object.freeze({ checks: CHECKS.length, scoreMinRatio: SCORE_MIN_RATIO, targetsPageMax: TARGETS_PAGE_MAX, failingMax: FAILING_MAX, maxDays: MAX_DAYS, reasonMax: LIMITS.reason });
 const VC_ID_RE = /^[A-Za-z0-9._:@-]{1,120}$/;
 export const TRIGGERS = Object.freeze(['manual', 'schedule']);
 /** 포탈 쪽 실행기가 보내는 실패 코드 → 화면 글. 모르는 코드는 '실행 실패'. */
@@ -68,16 +72,20 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
   const st = {
     getCfg: db.prepare("SELECT v FROM kv WHERE k = 'config'"),
     putCfg: db.prepare("INSERT INTO kv (k, v, at) VALUES ('config', ?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v, at = excluded.at"),
-    prev: db.prepare('SELECT score, at, items, state, prev_score, prev_at, prev_fails FROM latest WHERE target_id = ?'),
+    prev: db.prepare('SELECT score, at, items, state, prev_score, prev_at, prev_fails, prev_items FROM latest WHERE target_id = ?'),
     upLatest: db.prepare(`INSERT INTO latest (target_id, vcenter_id, name, os, kind, guest_os, id_stable, run_id, at, ms, state, reason, admin, score, score_state,
-        pass, fail, na, unread, exception, high_fail, items, prev_score, prev_at, prev_fails, ignored)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        pass, fail, na, unread, exception, high_fail, items, prev_score, prev_at, prev_fails, ignored, prev_items, gone_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
       ON CONFLICT(target_id) DO UPDATE SET vcenter_id = excluded.vcenter_id, name = excluded.name, os = excluded.os, kind = excluded.kind, guest_os = excluded.guest_os,
         id_stable = excluded.id_stable, run_id = excluded.run_id, at = excluded.at, ms = excluded.ms, state = excluded.state, reason = excluded.reason, admin = excluded.admin,
         score = excluded.score, score_state = excluded.score_state, pass = excluded.pass, fail = excluded.fail, na = excluded.na, unread = excluded.unread,
         exception = excluded.exception, high_fail = excluded.high_fail, items = excluded.items, prev_score = excluded.prev_score, prev_at = excluded.prev_at,
-        prev_fails = excluded.prev_fails, ignored = excluded.ignored`),
-    hist: db.prepare('INSERT INTO history (target_id, at, run_id, state, score, pass, fail, high_fail, fails) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'),
+        prev_fails = excluded.prev_fails, ignored = excluded.ignored, prev_items = excluded.prev_items, gone_at = NULL`),
+    hist: db.prepare('INSERT INTO history (target_id, at, run_id, state, score, pass, fail, high_fail, fails, score_state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'),
+    idsOfVc: db.prepare('SELECT target_id, gone_at FROM latest WHERE vcenter_id = ?'),
+    vcIds: db.prepare('SELECT DISTINCT vcenter_id FROM latest'),
+    setGone: db.prepare('UPDATE latest SET gone_at = ? WHERE target_id = ? AND gone_at IS NULL'),
+    clearGone: db.prepare('UPDATE latest SET gone_at = NULL WHERE target_id = ? AND gone_at IS NOT NULL'),
     runBegin: db.prepare('INSERT INTO runs (id, started, trigger, actor, planned, skipped) VALUES (?, ?, ?, ?, ?, ?)'),
     // 회차는 한 번에 하나(포탈 실행기의 가드) — 새 회차가 시작될 때 끝 기록이 없는 회차는 중간에 멈춘 것이다(포탈 재시작 등).
     // 끝 시각은 모르므로 비워 두고 사유만 적는다(지어낸 끝 시각을 넣지 않는다).
@@ -88,7 +96,7 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
     lastSched: db.prepare("SELECT started FROM runs WHERE trigger = 'schedule' ORDER BY started DESC LIMIT 1"),
     latestAll: db.prepare('SELECT * FROM latest'),
     latestOne: db.prepare('SELECT * FROM latest WHERE target_id = ?'),
-    histOf: db.prepare('SELECT at, state, score, pass, fail, high_fail FROM history WHERE target_id = ? ORDER BY at DESC LIMIT 12'),
+    histOf: db.prepare('SELECT at, state, score, pass, fail, high_fail, score_state FROM history WHERE target_id = ? ORDER BY at DESC LIMIT 12'),
     // 집계 함수는 한 문장에 하나(루트 CLAUDE.md 성능 규칙 — MIN · MAX 단독은 색인 한 번).
     count: db.prepare('SELECT COUNT(*) AS n FROM latest'),
     lastAt: db.prepare('SELECT MAX(at) AS last FROM latest'),
@@ -98,6 +106,38 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
 
   const loadCfg = () => { const r = st.getCfg.get(); let d = null; try { d = r ? JSON.parse(r.v) : null; } catch { d = null; } return normalizeConfig(d); };
   const rowsInScope = (scope) => st.latestAll.all().filter((r) => !scope || scope.has(r.vcenter_id));
+
+  /*
+   * ── 조회 때의 판정(5축 점검 1-1 · 1-7 · 1-8 · 1-9) ──────────────────────────────────────────────
+   * 저장은 **원래 결과**(예외를 얹기 전)다. 조회마다 지금 설정의 예외를 지금 시각으로 얹는다(judge.js applyExceptions — 코어 하나).
+   * 예외가 없는 대상은 저장된 요약 칸을 그대로 쓰고(대부분), 예외가 걸린 대상만 항목을 풀어 다시 센다.
+   * 뺀 대상(설정 exclusions — 기한이 지나도 계속 뺌) · 점검 범위 밖(gone_at — 인벤토리에 없음 · 끈 · 위임 vCenter)은 집계에 넣지 않고 따로 센다.
+   */
+  const toRaw = (json) => parseItems(json).map((it) => ({ id: it.id, result: it.u || it.r, observed: it.o ?? null, ...(it.why ? { reason: it.why } : {}) }));
+  function viewCtx() {
+    const cfg = loadCfg();
+    const ex = new Map();
+    for (const e of cfg.exceptions) { if (!ex.has(e.targetId)) ex.set(e.targetId, new Map()); ex.get(e.targetId).set(e.checkId, { until: e.until, reason: e.reason }); }
+    return { cfg, ex, excl: new Set(cfg.exclusions.map((x) => x.targetId)), now: now() };
+  }
+  /** 행 하나의 지금 판정 — 요약 칸 · 지난 판정 대비를 예외를 얹어 다시 낸다. */
+  function eff(r, c) {
+    const exm = c.ex.get(r.target_id);
+    const out = { ...r, excluded: c.excl.has(r.target_id), gone: Number.isSafeInteger(r.gone_at) };
+    if (r.state === 'ok' && (exm || r.exception > 0)) {
+      const s = summarize(applyExceptions(toRaw(r.items), exm, c.now));
+      Object.assign(out, { score: s.score, score_state: s.scoreState, pass: s.pass, fail: s.fail, na: s.na, unread: s.unread, exception: s.exception, high_fail: s.highFail });
+    }
+    if (exm && r.prev_items && r.prev_items !== '[]') {
+      const ps = summarize(applyExceptions(toRaw(r.prev_items), exm, c.now));
+      out.prev_score = ps.scoreState === 'ok' ? ps.score : null;
+    }
+    return out;
+  }
+  const itemsOf = (r, c) => applyExceptions(toRaw(r.items), c.ex.get(r.target_id), c.now);
+  /** 지난 판정의 항목별 결과(예외를 같은 기준으로 얹어) — '새로 실패' 는 지난번 **통과** 였던 항목만(5축 1-9). */
+  const prevResOf = (r, c) => new Map(applyExceptions(toRaw(r.prev_items), c.ex.get(r.target_id), c.now).map((i) => [i.id, i.result]));
+  const counted = (r) => !r.excluded && !r.gone;
 
   function health() {
     const c = st.count.get();
@@ -131,7 +171,42 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
       return r ? runView(r) : null;
     }
     if (a.phase === 'last-schedule') return { started: intOrNull(st.lastSched.get()?.started) };
+    if (a.phase === 'present') return present(a);
     throw bad('회차 단계가 틀렸습니다');
+  }
+
+  /**
+   * 점검 범위 표시(5축 1-7) — 지우지 않는다(지우기 호출 없음). 포탈이 회차 끝에 알린다:
+   *  · { vcenterId, ids } — 그 vCenter 를 지금 직접 점검하며 인벤토리가 온전할 때의 대상 전부. 그 vCenter 의 행 중 목록에 없는 것은 '범위 밖'(gone_at), 있으면 푼다.
+   *    끈 · 위임된 vCenter 는 ids 가 빈 목록(전부 범위 밖). 수집이 실패 · 오래된 vCenter 는 포탈이 보내지 않는다(모르는 것을 지우지 않게).
+   *  · { known } — 등록부에 있는 vCenter 전부. 그 밖 vCenter 의 행은 범위 밖(등록부에서 지운 vCenter).
+   * 다시 점검 결과가 들어오면(ingest) 범위 밖 표시는 풀린다.
+   */
+  function present(a) {
+    const at = now();
+    let marked = 0; let cleared = 0;
+    db.exec('BEGIN');
+    try {
+      if (Array.isArray(a.known)) {
+        if (a.known.length > LIMITS.vcenters * 5 || !a.known.every((v) => typeof v === 'string' && VC_ID_RE.test(v))) throw bad('vCenter 목록 형식이 아닙니다');
+        const known = new Set(a.known);
+        for (const { vcenter_id: vc } of st.vcIds.all()) {
+          if (known.has(vc)) continue;
+          for (const r of st.idsOfVc.all(vc)) if (r.gone_at == null) { st.setGone.run(at, r.target_id); marked += 1; }
+        }
+      } else {
+        const vc = String(a.vcenterId ?? '');
+        if (!VC_ID_RE.test(vc)) throw bad('vCenter id 형식이 아닙니다');
+        if (!Array.isArray(a.ids) || a.ids.length > LIMITS.selected || !a.ids.every((x) => typeof x === 'string' && TARGET_ID_RE.test(x))) throw bad('대상 목록 형식이 아닙니다');
+        const ids = new Set(a.ids);
+        for (const r of st.idsOfVc.all(vc)) {
+          if (ids.has(r.target_id)) { if (r.gone_at != null) { st.clearGone.run(r.target_id); cleared += 1; } }
+          else if (r.gone_at == null) { st.setGone.run(at, r.target_id); marked += 1; }
+        }
+      }
+      db.exec('COMMIT');
+    } catch (e) { try { db.exec('ROLLBACK'); } catch { /* 이미 끝남 */ } throw e; }
+    return { marked, cleared };
   }
 
   function ingest(a) {
@@ -153,7 +228,7 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
         else reason = p.reason === 'no-header' ? PARSE_TEXT[classifyNoOutput(a.output?.stderr)] : (PARSE_TEXT[p.reason] || PARSE_TEXT.unknown);
       } else {
         admin = runAsAdmin(p.header);
-        items = judgeTarget(p, { os: t.os, now: at, exceptions: exceptionsFor(loadCfg(), t.id) });
+        items = judgeTarget(p, { os: t.os, now: at });   // 원래 결과 — 예외는 조회 때 얹는다(5축 1-1)
         sum = summarize(items);
         state = 'ok';
         if (!p.end) reason = p.truncated ? '출력이 길어 잘림(일부 항목 못 읽음)' : '출력이 중간에 끊김(일부 항목 못 읽음)';
@@ -164,13 +239,15 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
     const prevScore = prevOk ? prev.score : (prev?.prev_score ?? null);
     const prevAt = prevOk ? prev.at : (prev?.prev_at ?? null);
     const prevFails = prevOk ? storedFailsOf(parseItems(prev.items)) : (prev?.prev_fails || '');
-    const itemsJson = JSON.stringify(items.map((i) => ({ id: i.id, r: i.result, o: i.observed ?? null, ...(i.reason ? { why: i.reason } : {}), ...(i.underlying ? { u: i.underlying, until: i.exceptionUntil } : {}) })));
+    // 지난 판정의 항목(원래 결과) — '새로 실패' · 예외를 얹은 지난 점수 · 못 읽은 대상의 지난 판정(5축 1-8)에 쓴다
+    const prevItems = prevOk ? JSON.stringify(toRaw(prev.items).map((i) => ({ id: i.id, r: i.result, o: i.observed ?? null, ...(i.reason ? { why: i.reason } : {}) }))) : (prev?.prev_items || '[]');
+    const itemsJson = JSON.stringify(items.map((i) => ({ id: i.id, r: i.result, o: i.observed ?? null, ...(i.reason ? { why: i.reason } : {}) })));
     db.exec('BEGIN');
     try {
       st.upLatest.run(t.id, t.vcenterId, t.name, t.os, t.kind, t.guestOS, t.idStable ? 1 : 0, runId, at, ms, state, reason, admin == null ? null : (admin ? 1 : 0),
         sum?.score ?? null, sum?.scoreState ?? 'none', sum?.pass ?? null, sum?.fail ?? null, sum?.na ?? null, sum?.unread ?? null, sum?.exception ?? null, sum?.highFail ?? null,
-        itemsJson, prevScore, prevAt, prevFails, ignored);
-      st.hist.run(t.id, at, runId, state, sum?.score ?? null, sum?.pass ?? null, sum?.fail ?? null, sum?.highFail ?? null, failsOf(items));
+        itemsJson, prevScore, prevAt, prevFails, ignored, prevItems);
+      st.hist.run(t.id, at, runId, state, sum?.score ?? null, sum?.pass ?? null, sum?.fail ?? null, sum?.highFail ?? null, failsOf(items), sum?.scoreState ?? '');
       db.exec('COMMIT');
     } catch (e) { try { db.exec('ROLLBACK'); } catch { /* 이미 끝남 */ } throw e; }
     lastIngestAt = at;
@@ -180,19 +257,27 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
 
   /* ── 조회 ───────────────────────────────────────────────────────────────────────── */
   function overview(scope) {
-    const rows = rowsInScope(scope);
+    const c = viewCtx();
+    const all = rowsInScope(scope).map((r) => eff(r, c));
     const by = new Map();
-    const tot = { targets: 0, ok: 0, unread: 0, busy: 0, scored: 0, insufficient: 0, highFail: 0, highFailTargets: 0 };
+    const tot = { targets: 0, ok: 0, unread: 0, busy: 0, scored: 0, insufficient: 0, highFail: 0, highFailTargets: 0, excluded: 0, gone: 0, unreadKnownHighFail: 0 };
     const reasons = {};
     const avg = { all: [0, 0], linux: [0, 0], windows: [0, 0] };
     const delta = [0, 0];
-    for (const r of rows) {
+    for (const r of all) {
+      // 뺀 대상 · 점검 범위 밖은 어느 판정에도 넣지 않고 따로 센다(화면 글 '빼면 어느 판정에도 넣지 않고 따로 셉니다' 와 같은 규칙 — 5축 1-7)
+      if (r.excluded) { tot.excluded += 1; continue; }
+      if (r.gone) { tot.gone += 1; continue; }
       const v = by.get(r.vcenter_id) || { vcenterId: r.vcenter_id, targets: 0, ok: 0, unread: 0, scored: 0, insufficient: 0, sum: 0, highFail: 0, highFailTargets: 0 };
       by.set(r.vcenter_id, v);
       tot.targets += 1; v.targets += 1;
       if (r.state === 'ok') { tot.ok += 1; v.ok += 1; }
       else if (r.state === 'busy') tot.busy += 1;
-      else { tot.unread += 1; v.unread += 1; reasons[r.reason || '모름'] = (reasons[r.reason || '모름'] || 0) + 1; }
+      else {
+        tot.unread += 1; v.unread += 1; reasons[r.reason || '모름'] = (reasons[r.reason || '모름'] || 0) + 1;
+        // 못 읽은 회차가 지난 판정의 높음 실패를 가리지 않게 — 따로 센다(5축 1-8)
+        if (r.prev_items && r.prev_items !== '[]' && [...prevResOf(r, c)].some(([id, res]) => res === 'fail' && checkById.get(id)?.severity === 'high')) tot.unreadKnownHighFail += 1;
+      }
       if (r.state === 'ok' && r.score_state === 'ok' && Number.isSafeInteger(r.score)) {
         tot.scored += 1; v.scored += 1; v.sum += r.score;
         avg.all[0] += r.score; avg.all[1] += 1; avg[r.os][0] += r.score; avg[r.os][1] += 1;
@@ -201,90 +286,102 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
       if (r.state === 'ok' && r.score_state === 'insufficient') { tot.insufficient += 1; v.insufficient += 1; }
       if (r.state === 'ok' && r.high_fail > 0) { tot.highFail += r.high_fail; tot.highFailTargets += 1; v.highFail += r.high_fail; v.highFailTargets += 1; }
     }
-    const mean = ([s, n]) => (n ? Math.round(s / n) : null);
+    const mean = ([sum, n]) => (n ? Math.round(sum / n) : null);
     return {
       totals: tot,
-      unreadReasons: Object.entries(reasons).sort((a, b) => b[1] - a[1]).slice(0, 20).map(([reason, n]) => ({ reason, n })),
+      unreadReasons: Object.entries(reasons).sort((x, y) => y[1] - x[1]).slice(0, 20).map(([reason, n]) => ({ reason, n })),
       avg: { all: mean(avg.all), linux: mean(avg.linux), windows: mean(avg.windows), linuxN: avg.linux[1], windowsN: avg.windows[1] },
       delta: delta[1] ? Math.round((delta[0] / delta[1]) * 10) / 10 : null,
       byVcenter: [...by.values()].map((v) => ({ vcenterId: v.vcenterId, targets: v.targets, ok: v.ok, unread: v.unread, scored: v.scored, insufficient: v.insufficient,
         avg: v.scored ? Math.round(v.sum / v.scored) : null, highFail: v.highFail, highFailTargets: v.highFailTargets }))
-        .sort((a, b) => (a.avg ?? 101) - (b.avg ?? 101) || a.vcenterId.localeCompare(b.vcenterId)),
+        .sort((x, y) => (x.avg ?? 101) - (y.avg ?? 101) || x.vcenterId.localeCompare(y.vcenterId)),
       lastRun: (() => { const r = st.runs.all()[0]; return r ? runView(r) : null; })(),
       lifecycle: LIFECYCLE_SOURCE,
-      generatedAt: now(),
+      limits: LIMITS_VIEW,
+      generatedAt: c.now,
     };
   }
   function checks(scope) {
-    const rows = rowsInScope(scope).filter((r) => r.state === 'ok');
-    const agg = new Map(CHECKS.map((c) => [c.id, { pass: 0, fail: 0, na: 0, unread: 0, exception: 0, newFail: 0 }]));
+    const c = viewCtx();
+    const rows = rowsInScope(scope).map((r) => eff(r, c)).filter((r) => r.state === 'ok' && counted(r));
+    const agg = new Map(CHECKS.map((k) => [k.id, { pass: 0, fail: 0, na: 0, unread: 0, exception: 0, newFail: 0 }]));
     for (const r of rows) {
-      const prevFails = new Set(String(r.prev_fails || '').split(',').filter(Boolean));
-      const hadPrev = Number.isSafeInteger(r.prev_at);
-      for (const it of parseItems(r.items)) {
-        const a = agg.get(it.id);
-        if (!a || !Object.hasOwn(a, it.r)) continue;
-        a[it.r] += 1;
-        if (it.r === 'fail' && hadPrev && !prevFails.has(it.id)) a.newFail += 1;
+      const prev = prevResOf(r, c);
+      for (const it of itemsOf(r, c)) {
+        const x = agg.get(it.id);
+        if (!x || !Object.hasOwn(x, it.result)) continue;
+        x[it.result] += 1;
+        if (it.result === 'fail' && prev.get(it.id) === 'pass') x.newFail += 1;
       }
     }
-    return { checks: CHECKS.map((c) => ({ id: c.id, os: c.os, area: c.area, areaLabel: AREAS[c.area], severity: c.severity, title: c.title, ...agg.get(c.id) })), targets: rows.length };
+    return { checks: CHECKS.map((k) => ({ id: k.id, os: k.os, area: k.area, areaLabel: AREAS[k.area], severity: k.severity, title: k.title, ...agg.get(k.id) })), targets: rows.length };
   }
   function catalogOf(id) {
-    const c = checkById.get(id);
-    return c ? { id: c.id, os: c.os, area: c.area, areaLabel: AREAS[c.area], severity: c.severity, title: c.title, expected: c.expected, why: c.why, fix: c.fix, readHow: c.readHow, basis: c.basis } : null;
+    const k = checkById.get(id);
+    return k ? { id: k.id, os: k.os, area: k.area, areaLabel: AREAS[k.area], severity: k.severity, title: k.title, expected: k.expected, why: k.why, fix: k.fix, readHow: k.readHow, basis: k.basis } : null;
   }
   function check(scope, id) {
     const cat = catalogOf(id);
     if (!cat) throw bad('모르는 항목입니다', 404, 'not-found');
+    const c = viewCtx();
     const failing = []; const byVc = new Map(); const observed = new Map();
-    for (const r of rowsInScope(scope)) {
-      if (r.state !== 'ok') continue;
-      const it = parseItems(r.items).find((x) => x.id === id);
-      if (!it || it.r !== 'fail') continue;
-      const prevFails = new Set(String(r.prev_fails || '').split(',').filter(Boolean));
+    for (const r0 of rowsInScope(scope)) {
+      if (r0.state !== 'ok') continue;
+      const r = eff(r0, c);
+      if (!counted(r)) continue;
+      const it = itemsOf(r, c).find((x) => x.id === id);
+      if (!it || it.result !== 'fail') continue;
       const v = byVc.get(r.vcenter_id) || { vcenterId: r.vcenter_id, fail: 0 };
       v.fail += 1; byVc.set(r.vcenter_id, v);
-      const o = String(it.o ?? '').slice(0, 120);
+      const o = String(it.observed ?? '').slice(0, 120);
       observed.set(o, (observed.get(o) || 0) + 1);
-      if (failing.length < 500) failing.push({ targetId: r.target_id, name: r.name, vcenterId: r.vcenter_id, observed: it.o ?? null, newFail: Number.isSafeInteger(r.prev_at) && !prevFails.has(id), at: r.at });
+      if (failing.length < FAILING_MAX) failing.push({ targetId: r.target_id, name: r.name, vcenterId: r.vcenter_id, observed: it.observed ?? null, newFail: prevResOf(r, c).get(id) === 'pass', at: r.at });
     }
-    return { check: cat, byVcenter: [...byVc.values()].sort((a, b) => b.fail - a.fail), observedTop: [...observed.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10).map(([value, n]) => ({ value, n })), failing, failingTruncated: failing.length >= 500 };
+    return { check: cat, byVcenter: [...byVc.values()].sort((x, y) => y.fail - x.fail), observedTop: [...observed.entries()].sort((x, y) => y[1] - x[1]).slice(0, 10).map(([value, n]) => ({ value, n })), failing, failingTruncated: failing.length >= FAILING_MAX };
   }
   function targets(scope, p = {}) {
+    const c = viewCtx();
     const vc = p.vcenterId ? String(p.vcenterId) : null;
     const q = p.q ? cleanValue(p.q).slice(0, 80).toLowerCase() : '';
-    const stateF = ['ok', 'unread', 'busy', 'highfail', 'insufficient'].includes(p.state) ? p.state : null;
+    const stateF = ['ok', 'unread', 'busy', 'highfail', 'insufficient', 'excluded', 'gone'].includes(p.state) ? p.state : null;
     let rows = rowsInScope(scope);
     if (vc) rows = rows.filter((r) => r.vcenter_id === vc);
     if (q) rows = rows.filter((r) => r.name.toLowerCase().includes(q));
-    if (stateF === 'highfail') rows = rows.filter((r) => r.state === 'ok' && r.high_fail > 0);
-    else if (stateF === 'insufficient') rows = rows.filter((r) => r.state === 'ok' && r.score_state === 'insufficient');
-    else if (stateF) rows = rows.filter((r) => r.state === stateF);
-    rows.sort((a, b) => (a.score ?? 1000) - (b.score ?? 1000) || a.name.localeCompare(b.name));
-    const limit = Math.min(500, Math.max(1, Number.isSafeInteger(p.limit) ? p.limit : 200));
+    rows = rows.map((r) => eff(r, c));
+    if (stateF === 'excluded') rows = rows.filter((r) => r.excluded);
+    else if (stateF === 'gone') rows = rows.filter((r) => r.gone && !r.excluded);
+    else {
+      rows = rows.filter(counted);   // 기본 목록은 집계와 같은 대상(뺀 대상 · 범위 밖은 그 거르기로 본다)
+      if (stateF === 'highfail') rows = rows.filter((r) => r.state === 'ok' && r.high_fail > 0);
+      else if (stateF === 'insufficient') rows = rows.filter((r) => r.state === 'ok' && r.score_state === 'insufficient');
+      else if (stateF) rows = rows.filter((r) => r.state === stateF);
+    }
+    rows.sort((x, y) => (x.score ?? 1000) - (y.score ?? 1000) || x.name.localeCompare(y.name));
+    const limit = Math.min(TARGETS_PAGE_MAX, Math.max(1, Number.isSafeInteger(p.limit) ? p.limit : 200));
     const offset = Math.max(0, Number.isSafeInteger(p.offset) ? p.offset : 0);
-    return {
-      total: rows.length, offset, limit,
-      rows: rows.slice(offset, offset + limit).map(rowView),
-    };
+    return { total: rows.length, offset, limit, rows: rows.slice(offset, offset + limit).map(rowView) };
   }
   function rowView(r) {
     return { targetId: r.target_id, name: r.name, vcenterId: r.vcenter_id, os: r.os, kind: r.kind, guestOS: r.guest_os, idStable: !!r.id_stable,
       at: r.at, ms: r.ms, state: r.state, reason: r.reason, admin: r.admin == null ? null : !!r.admin, score: r.score, scoreState: r.score_state,
-      pass: r.pass, fail: r.fail, na: r.na, unread: r.unread, exception: r.exception, highFail: r.high_fail, prevScore: r.prev_score };
+      pass: r.pass, fail: r.fail, na: r.na, unread: r.unread, exception: r.exception, highFail: r.high_fail, prevScore: r.prev_score,
+      excluded: !!r.excluded, gone: !!r.gone, goneAt: Number.isSafeInteger(r.gone_at) ? r.gone_at : null };
   }
   function target(scope, id) {
-    const r = st.latestOne.get(String(id ?? ''));
-    if (!r || (scope && !scope.has(r.vcenter_id))) throw bad('대상이 없습니다', 404, 'not-found');
-    const cfg = loadCfg();
-    const prevFails = new Set(String(r.prev_fails || '').split(',').filter(Boolean));
-    const items = parseItems(r.items).map((it) => ({ ...catalogOf(it.id), result: it.r, observed: it.o ?? null, reason: it.why || null, underlying: it.u || null, exceptionUntil: it.until || null,
-      newFail: it.r === 'fail' && Number.isSafeInteger(r.prev_at) && !prevFails.has(it.id) }));
-    // 목록 조회(정렬 · 200개 자름)를 거치지 않고 그 행을 바로 — 예전 판은 목록 첫 200개 밖의 대상에서 머리 칸이 비었다
-    return { ...rowView(r), items, ignored: r.ignored,
-      exceptions: cfg.exceptions.filter((e) => e.targetId === r.target_id), exclusion: cfg.exclusions.find((e) => e.targetId === r.target_id) || null,
-      history: st.histOf.all(r.target_id).map((h) => ({ at: h.at, state: h.state, score: h.score, pass: h.pass, fail: h.fail, highFail: h.high_fail })) };
+    const r0 = st.latestOne.get(String(id ?? ''));
+    if (!r0 || (scope && !scope.has(r0.vcenter_id))) throw bad('대상이 없습니다', 404, 'not-found');
+    const c = viewCtx();
+    const r = eff(r0, c);
+    const prev = prevResOf(r, c);
+    const items = itemsOf(r, c).map((it) => ({ ...catalogOf(it.id), result: it.result, observed: it.observed ?? null, reason: it.reason || null, underlying: it.underlying || null,
+      exceptionUntil: it.exceptionUntil || null, newFail: it.result === 'fail' && prev.get(it.id) === 'pass' }));
+    // 못 읽은 · 겹친 회차면 지난 판정을 함께 — 알려진 실패가 '못 읽음' 뒤로 숨지 않게(5축 1-8)
+    const lastJudged = r.state !== 'ok' && r.prev_items && r.prev_items !== '[]'
+      ? { at: r.prev_at ?? null, items: applyExceptions(toRaw(r.prev_items), c.ex.get(r.target_id), c.now).filter((i) => i.result === 'fail').map((i) => ({ id: i.id, title: checkById.get(i.id)?.title || i.id, severity: checkById.get(i.id)?.severity || null, observed: i.observed ?? null })) }
+      : null;
+    return { ...rowView(r), items, ignored: r.ignored, lastJudged, rev: c.cfg.rev,
+      exceptions: c.cfg.exceptions.filter((e) => e.targetId === r.target_id), exclusion: c.cfg.exclusions.find((e) => e.targetId === r.target_id) || null,
+      history: st.histOf.all(r.target_id).map((h) => ({ at: h.at, state: h.state, score: h.score, scoreState: h.score_state || null, pass: h.pass, fail: h.fail, highFail: h.high_fail })) };
   }
 
   function query(a) {

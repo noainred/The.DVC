@@ -162,13 +162,56 @@ test('④ 회로 차단기 — 같은 계정 거부 3회 뒤 남은 대상은 �
   assert.equal(rows.filter((r) => /이어져/.test(r.reason)).length, 5);
 });
 
+test('⑧ vCenter 끼리 병렬 — 느린 vCenter 하나가 다른 vCenter 를 기다리게 하지 않는다(루트 \'병렬 + per-vCenter\' · 5축 3-1)', async () => {
+  const ids = ['vcP1', 'vcP2', 'vcP3', 'vcP4', 'vcP5'];
+  const vcs = ids.map((id) => ({ id, host: `${id}.example`, enabled: true }));
+  const vms = ids.flatMap((id, k) => [0, 1].map((j) => ({ ...vm(60 + k * 2 + j), id: `${id}:vm-${60 + k * 2 + j}`, vcenterId: id, name: `par-${id}-${j}`, host: 'esx9' })));
+  let active = 0; let peak = 0; const order = [];
+  RUN._setRunnerDepsForTest(fakeDeps({
+    loadVcenterConfig: () => ({ vcenters: vcs }),
+    getSnapshot: () => ({ hosts: [], vms }),
+    loadGpuGuestSettings: () => ({ vcenters: Object.fromEntries(ids.map((id) => [id, { username: 'root', password: 'pw' }])) }),
+    VimSoapClient: class { constructor(vc) { this.vc = vc; } async login() { active += 1; peak = Math.max(peak, active); order.push(this.vc.id); } async logout() { active -= 1; } },
+    async runGuestScript(c) { await new Promise((r) => setTimeout(r, c.vc.id === 'vcP1' ? 400 : 50)); throw new Error('Tools 응답 없음 GuestOperations'); },
+  }));
+  const r = await RUN.startRun({ trigger: 'manual', targetIds: vms.map((v) => `vm|${v.vcenterId}|${v.instanceUuid.toLowerCase()}`) });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  await r.done;
+  assert.equal(RUN.VC_PARALLEL, 4);
+  assert.ok(peak >= 2 && peak <= RUN.VC_PARALLEL, `동시 vCenter ${peak}`);
+  assert.equal(order.length, ids.length, '모든 vCenter 에 한 번씩 로그인');
+  assert.equal(RUN.runnerStatus().last.done, vms.length, '모든 대상의 결과가 들어갔다');
+});
+
+test('⑨ 점검 범위 알림 — 온전한 vCenter 만 · 등록부를 못 읽었거나 목록이 비면 보내지 않는다(전부 범위 밖으로 만들지 않게)', async () => {
+  const snapOf = (status, extra = {}) => ({ ...SNAP, vcenters: [{ id: 'vcA', status, ...extra }, { id: 'vcS', status: 'ok' }, { id: 'vcOff', status: 'disabled' }] });
+  const goneN = async () => (await q('targets', { state: 'gone', limit: 500 })).total;
+  // 이 시험만 돌려도 판정할 행이 있게 — vcA 대상 하나를 넣는다(못 읽음이어도 행이다)
+  await CLI.ossecCall('run', { phase: 'begin', id: 'rp-seed', trigger: 'manual', actor: 't', planned: 1 });
+  await CLI.ossecCall('ingest', { runId: 'rp-seed', target: { id: 'vm|vcA|seed-1', vcenterId: 'vcA', name: 'seed-1', os: 'linux', kind: 'vm' }, failure: { code: 'tools' } });
+  const g0 = await goneN();
+  // 등록부 읽기 오류 — 마지막으로 읽은 목록이 있어도(로더가 readError 와 함께 준다) 모른다
+  RUN._setRunnerDepsForTest(fakeDeps({ loadVcenterConfig: () => ({ vcenters: [{ id: 'vcZ', host: 'z.example' }], readError: 'EACCES' }) }));
+  assert.equal(await RUN.reportPresence('rp0'), 0, '등록부 읽기 오류 — 모른다');
+  assert.equal(await goneN(), g0, '읽기 오류 중에 범위 밖으로 표시하지 않는다');
+  RUN._setRunnerDepsForTest(fakeDeps({ loadVcenterConfig: () => ({ vcenters: [] }) }));
+  assert.equal(await RUN.reportPresence('rp0'), 0, '등록된 vCenter 가 없으면 known 도 보내지 않는다');
+  assert.equal(await goneN(), g0, '빈 목록으로 전부를 범위 밖으로 만들지 않는다');
+  RUN._setRunnerDepsForTest(fakeDeps({ getSnapshot: () => snapOf('unreachable', { stale: true }) }));
+  assert.equal(await RUN.reportPresence('rp1'), 2, '수집 실패 vCenter(vcA)는 건너뛰고 위임(vcS) · 끈(vcOff)만');
+  RUN._setRunnerDepsForTest(fakeDeps({ getSnapshot: () => snapOf('connected') }));
+  assert.equal(await RUN.reportPresence('rp2'), 3);
+  const t = (await q('targets', { state: 'gone', limit: 500 })).rows;
+  assert.ok(t.every((r) => r.vcenterId !== 'vcA' || !SNAP.vms.some((v) => `vm|vcA|${String(v.instanceUuid).toLowerCase()}` === r.targetId)), '인벤토리에 있는 vcA 대상은 범위 밖이 아니다');
+});
+
 test('⑦ 데모 — 게스트에 접속하지 않고 같은 길로 채운다', async () => {
   calls.length = 0;
   RUN._setRunnerDepsForTest(fakeDeps({ isMockMode: () => true }));
   await (await RUN.startRun({ trigger: 'manual' })).done;
   assert.equal(calls.length, 0, '로그인 · 실행 없음');
   const ov = await CLI.ossecCall('query', { view: 'overview', scope: null });
-  assert.ok(ov.totals.targets >= 5);
+  assert.ok(ov.totals.targets >= 5, JSON.stringify(ov.totals));
 });
 
 test('⑦ 주기 슬롯은 포탈 시각(PORTAL_TZ_OFFSET_MIN) — 540 을 박지 않는다', async () => {
