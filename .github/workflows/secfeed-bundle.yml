@@ -1,0 +1,134 @@
+name: secfeed-bundle
+
+# 보안 자료 꾸러미(v3.79 · 설계 docs/design/secfeed-bundle/README.md) — 공개 출처(CISA KEV · endoflife.date · LOLRMM)를 받아 꾸러미 하나로 만들고,
+# **전용 키**(SECFEED_SIGNING_KEY — 포탈 릴리스 키가 아니다)로 manifest 에 서명해 릴리스 태그 'secfeed-bundle' 에 올린다.
+# 포탈(중앙)은 형식 판별 포인터 secfeed-v1.json 을 읽고 서명 · 해시 · 형식이 맞는 판만 받는다(파일로 가져오기도 같은 검증).
+#
+# 잡을 나눈다(§9 S-01 — 되돌리지 말 것):
+#   build   : 인터넷에서 받기 · 해석 — 비밀 값 없음 · 저장소 읽기만 · 의존성 설치 없음(node 내장만). 산출물(자료 파일)만 넘긴다.
+#   publish : 새로 체크아웃한 코드로 그 자료를 **받는 쪽 검증기로 다시 읽은 뒤** 서명 · 게시. 이 잡만 키와 쓰기 권한을 갖는다.
+# 실행:
+#   schedule(하루 1회) · workflow_dispatch(main): build + publish
+#   pull_request(이 파일 · 만들기 · 검증 코드가 바뀔 때): build 만(게시하지 않는다 — 출처에 닿는지 · 형식이 맞는지 확인)
+
+on:
+  schedule:
+    - cron: '17 21 * * *'   # 매일 21:17 UTC = 06:17 KST
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'packaging/secfeed-bundle/**'
+      - 'scripts/secfeed-bundle-sign.mjs'
+      - 'server/src/secfeed/bundleDoc.js'
+      - 'server/src/secfeed/trust.js'
+      - 'server/src/secfeed/secfeed-signing-keys.json'
+      - '.github/workflows/secfeed-bundle.yml'
+
+permissions: {}
+
+env:
+  NODE_VERSION: '22.23.2'
+  BUNDLE_TAG: secfeed-bundle
+  KEEP: '14'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node ${{ env.NODE_VERSION }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Build bundle (fetch only — no secrets)
+        run: |
+          node packaging/secfeed-bundle/build.mjs --out dist-secfeed --run "${{ github.run_number }}" \
+            --prev-base "https://github.com/${{ github.repository }}/releases/download/${BUNDLE_TAG}"
+          ls -l dist-secfeed
+
+      - name: Upload bundle data
+        uses: actions/upload-artifact@v4
+        with:
+          name: secfeed-data
+          path: |
+            dist-secfeed/secfeed-*.json.gz
+            dist-secfeed/secfeed-NOTICE.txt
+            dist-secfeed/build-report.json
+          retention-days: 3
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    # 게시는 이벤트와 무관하게 하나씩 — 예약 실행과 수동 실행이 겹쳐 늦게 끝난 낮은 판이 포인터를 덮지 않게(§9 S-10)
+    concurrency:
+      group: secfeed-bundle-publish
+      cancel-in-progress: false
+    steps:
+      - name: Checkout (fresh — build 잡의 작업 폴더를 쓰지 않는다)
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node ${{ env.NODE_VERSION }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Download bundle data
+        uses: actions/download-artifact@v4
+        with:
+          name: secfeed-data
+          path: dist-secfeed
+
+      - name: Sign (dedicated key — not the portal release key)
+        env:
+          SECFEED_SIGNING_KEY: ${{ secrets.SECFEED_SIGNING_KEY }}
+        run: node scripts/secfeed-bundle-sign.mjs --dist dist-secfeed
+
+      - name: Publish to release '${{ env.BUNDLE_TAG }}'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          ptr=dist-secfeed/secfeed-v1.json
+          v=$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).version)' "$ptr")
+          gh release view "$BUNDLE_TAG" >/dev/null 2>&1 \
+            || gh release create "$BUNDLE_TAG" --title "Security data bundle (secfeed)" --latest=false \
+                 --notes "포탈이 쓰는 보안 자료 꾸러미(CISA KEV · endoflife.date · LOLRMM). secfeed-v1.json 이 최신 판을 가리킵니다. 서명: 꾸러미 전용 키. 출처 · 이용 조건: secfeed-NOTICE.txt."
+          # 지금 포인터보다 높은 판만 올린다(늦게 끝난 낮은 판이 포인터를 덮지 않게 — §9 S-10)
+          cur=""
+          if gh release download "$BUNDLE_TAG" -p secfeed-v1.json -O cur-pointer.json --clobber 2>/dev/null; then
+            cur=$(node -e 'try{console.log(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).version||"")}catch{console.log("")}' cur-pointer.json)
+          fi
+          if [ -n "$cur" ]; then
+            higher=$(node -e 'const [a,b]=process.argv.slice(1).map(s=>s.split(".").map(Number));for(let i=0;i<3;i++){if(a[i]!==b[i]){console.log(a[i]>b[i]?"yes":"no");process.exit(0)}}console.log("no")' "$v" "$cur")
+            if [ "$higher" != "yes" ]; then echo "::error::새 판($v)이 지금 포인터($cur)보다 높지 않습니다 — 게시하지 않습니다"; exit 1; fi
+          fi
+          # 본체 → manifest → 고지를 먼저, 포인터는 마지막에(포인터가 아직 없는 판을 가리키지 않게)
+          for f in "dist-secfeed/secfeed-$v.json.gz" "dist-secfeed/secfeed-$v.manifest.json" "dist-secfeed/secfeed-NOTICE.txt"; do
+            ok=0; for i in 1 2 3; do if gh release upload "$BUNDLE_TAG" "$f" --clobber; then ok=1; break; fi; sleep $((i*5)); done
+            [ "$ok" = 1 ] || { echo "::error::업로드 실패: $f"; exit 1; }
+          done
+          gh release upload "$BUNDLE_TAG" "$ptr" --clobber
+          # 오래된 판 정리(최근 $KEEP 개 판만)
+          gh release view "$BUNDLE_TAG" --json assets -q '.assets[].name' > assets.txt
+          grep -E '^secfeed-[0-9]+\.[0-9]+\.[0-9]+\.json\.gz$' assets.txt | sed -E 's/^secfeed-(.*)\.json\.gz$/\1/' | sort -t. -k1,1nr -k2,2nr -k3,3nr | tail -n +$((KEEP+1)) > old.txt || true
+          while read -r ov; do
+            [ -n "$ov" ] || continue
+            for n in "secfeed-$ov.json.gz" "secfeed-$ov.manifest.json"; do gh release delete-asset "$BUNDLE_TAG" "$n" -y || true; done
+          done < old.txt
+          echo "게시: secfeed $v (정리: $(wc -l < old.txt)개 판)"

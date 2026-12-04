@@ -8,6 +8,7 @@
  *
  * 날짜는 그날까지 지원(YYYY-MM-DD, 그날 끝까지). 지원 종료일 = 일반 · 보안 수정 지원이 끝나는 날(유료 연장 지원은 넣지 않는다).
  */
+import crypto from 'node:crypto';
 
 export const LIFECYCLE_SOURCE = Object.freeze({ kind: 'builtin', verified: 'memory', label: '내장 표(기억 기준 — 제조사 문서와 대조하지 않음)' });
 
@@ -70,4 +71,89 @@ export function eolEndMs(eol) {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(eol || ''));
   if (!m) return null;
   return Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + 1);
+}
+
+/* ───────── 보안 자료 꾸러미(secfeed)의 수명 표 — v3.79 ─────────
+ * 포탈이 검증한 꾸러미(서명 · 해시 · 형식)의 endoflife.date 값을 보안 서비스의 `config` 호출(op 'lifecycle')로 넘긴다 — 호출 수는 다섯 그대로.
+ * 받는 쪽(보안 서비스)이 이 함수로 **다시 검사**한다(아는 칸만 · 상한 · 타입 — 하나라도 틀리면 전체 거부 · 이전 표 유지).
+ * 판정은 꾸러미 표를 먼저 보고, 없는 판만 내장 표로 — 근거 글에 어느 표인지 밝힌다(꾸러미 · 내장 표(기억 기준)).
+ */
+export const BUNDLE_LIFE_LIMITS = Object.freeze({ linuxIds: 32, keysPerId: 100, windows: 300, nameLen: 80, labelLen: 160 });
+const LIN_KEY_RE = /^(?:\d{1,3}|\d{2}\.\d{2})$/;
+const BUILD_RE = /^\d{3,6}$/;
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const BUNDLE_VER_RE = /^\d{1,9}\.\d{1,9}\.\d{1,9}$/;
+const ISO_AT_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
+const CTRL = /[\u0000-\u001f\u007f]/;
+const isPlainObj = (o) => !!o && typeof o === 'object' && !Array.isArray(o) && Object.getPrototypeOf(o) === Object.prototype;
+const isDay = (s) => typeof s === 'string' && DAY_RE.test(s) && eolEndMs(s) != null && new Date(eolEndMs(s) - 86_400_000).toISOString().slice(0, 10) === s;
+
+/** 키를 정렬한 JSON — 같은 표면 같은 해시(포탈 · 보안 서비스가 같은 값을 낸다). */
+function canon(v) {
+  if (Array.isArray(v)) return `[${v.map(canon).join(',')}]`;
+  if (v && typeof v === 'object') return `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canon(v[k])}`).join(',')}}`;
+  return JSON.stringify(v);
+}
+export const lifecycleHash = (norm) => crypto.createHash('sha256').update(canon({ table: norm.table, meta: norm.meta })).digest('hex');
+
+/**
+ * 꾸러미 수명 표 검사 · 정규화(순수). table = { linux: { id: { 판: 'YYYY-MM-DD' } }, windows: { 빌드: [이름, 'YYYY-MM-DD'] } } · meta = { version, builtAt, label }.
+ * @returns {{ ok:true, table, meta, hash } | { ok:false, reason }}
+ */
+export function normLifecycleTable(table, meta) {
+  const L = BUNDLE_LIFE_LIMITS;
+  if (!isPlainObj(table)) return { ok: false, reason: '수명 표가 객체가 아닙니다' };
+  if (!isPlainObj(meta)) return { ok: false, reason: '수명 표 출처(meta)가 객체가 아닙니다' };
+  const linIn = table.linux ?? {}; const winIn = table.windows ?? {};
+  if (!isPlainObj(linIn) || !isPlainObj(winIn)) return { ok: false, reason: '수명 표의 linux · windows 가 객체가 아닙니다' };
+  const linIds = Object.keys(linIn);
+  if (linIds.length > L.linuxIds) return { ok: false, reason: 'Linux 배포판 수가 상한보다 많습니다' };
+  const linux = {};
+  for (const id of linIds) {
+    if (!ID_RE.test(id)) return { ok: false, reason: `Linux 배포판 id 형식이 아닙니다(${id.slice(0, 32)})` };
+    const row = linIn[id];
+    if (!isPlainObj(row) || Object.keys(row).length > L.keysPerId) return { ok: false, reason: `Linux ${id} 의 판 목록이 틀렸거나 너무 깁니다` };
+    const out = {};
+    for (const [k, v] of Object.entries(row)) {
+      if (!LIN_KEY_RE.test(k) || !isDay(v)) return { ok: false, reason: `Linux ${id} ${k.slice(0, 16)} 의 판 · 날짜 형식이 틀렸습니다` };
+      out[k] = v;
+    }
+    linux[id] = out;
+  }
+  const winKeys = Object.keys(winIn);
+  if (winKeys.length > L.windows) return { ok: false, reason: 'Windows 빌드 수가 상한보다 많습니다' };
+  const windows = {};
+  for (const b of winKeys) {
+    const v = winIn[b];
+    if (!BUILD_RE.test(b) || !Array.isArray(v) || v.length !== 2) return { ok: false, reason: `Windows 빌드 ${b.slice(0, 16)} 항목이 틀렸습니다` };
+    const [name, day] = v;
+    if (typeof name !== 'string' || !name.trim() || name.length > L.nameLen || CTRL.test(name) || !isDay(day)) return { ok: false, reason: `Windows 빌드 ${b} 의 이름 · 날짜 형식이 틀렸습니다` };
+    windows[b] = [name, day];
+  }
+  const version = String(meta.version ?? ''); const builtAt = String(meta.builtAt ?? ''); const label = String(meta.label ?? '');
+  if (!BUNDLE_VER_RE.test(version) || version.length > 32) return { ok: false, reason: '수명 표 출처의 꾸러미 판 형식이 틀렸습니다' };
+  if (!ISO_AT_RE.test(builtAt)) return { ok: false, reason: '수명 표 출처의 만든 시각 형식이 틀렸습니다' };
+  if (!label.trim() || label.length > L.labelLen || CTRL.test(label)) return { ok: false, reason: '수명 표 출처 이름이 틀렸습니다' };
+  const norm = { table: { linux, windows }, meta: { version, builtAt, label } };
+  return { ok: true, ...norm, hash: lifecycleHash(norm) };
+}
+
+/** 지금 쓰는 수명 표 출처(화면 · health). stored = normLifecycleTable 결과(ok) 또는 null. */
+export function lifecycleSourceOf(stored) {
+  if (!stored?.ok) return { ...LIFECYCLE_SOURCE, hash: null };
+  return { kind: 'bundle', verified: 'source', label: `${stored.meta.label} — 꾸러미에 없는 판은 내장 표(기억 기준)`, version: stored.meta.version, builtAt: stored.meta.builtAt, hash: stored.hash };
+}
+
+/** 판정용 — 꾸러미 표를 먼저 보고 없으면 내장 표. src 로 어느 표인지 돌려준다. */
+export function linuxEolSourced(id, version, life = null, builtin = LINUX) {
+  const b = life?.ok ? linuxEol(id, version, life.table.linux) : null;
+  if (b) return { ...b, src: 'bundle' };
+  const m = linuxEol(id, version, builtin);
+  return m ? { ...m, src: 'builtin' } : null;
+}
+export function windowsEolSourced(build, productType, life = null, builtin = WINDOWS_SERVER) {
+  const b = life?.ok ? windowsEol(build, productType, life.table.windows) : null;
+  if (b) return { ...b, src: 'bundle' };
+  const m = windowsEol(build, productType, builtin);
+  return m ? { ...m, src: 'builtin' } : null;
 }

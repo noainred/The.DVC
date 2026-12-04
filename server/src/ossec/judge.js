@@ -10,7 +10,7 @@
  *    지원 종료일은 포탈 시각(now)으로 견준다.
  */
 import { CHECKS, checkById, checksFor } from './catalog.js';
-import { linuxEol, windowsEol, eolEndMs, LIFECYCLE_SOURCE } from './lifecycle.js';
+import { linuxEolSourced, windowsEolSourced, eolEndMs, LIFECYCLE_SOURCE } from './lifecycle.js';
 import { numOrNull } from '../util/numOrNull.js';
 
 export const RESULTS = Object.freeze(['pass', 'fail', 'na', 'unread', 'exception']);
@@ -36,10 +36,15 @@ function ageJudge(f, labelWhat) {
   const days = Math.floor((now - last) / 86_400);
   return days <= PATCH_MAX_DAYS ? P(`${days}일 전(대상 시계)`) : F(`${days}일 전(대상 시계) · 기준 ${PATCH_MAX_DAYS}일`);
 }
-function eolJudge(found, label, now) {
+/**
+ * v3.79: ctx.lifecycle = 보안 자료 꾸러미의 수명 표(lifecycle.js normLifecycleTable 결과 — 보안 서비스가 다시 검사한 것). 있으면 그 표를 먼저,
+ *   없는 판만 내장 표로 본다 — 근거 글에 어느 표인지 밝힌다(꾸러미가 없을 때의 글은 예전 그대로 — 내장 표 출처는 화면이 health · 현황으로 밝힌다).
+ */
+function eolJudge(found, label, now, life = null) {
   if (!found) return U(`수명 표에 없는 판(${label || '모름'})`);
   const end = eolEndMs(found.eol);
-  const txt = `${found.name} · 지원 종료 ${found.eol}`;
+  let txt = `${found.name} · 지원 종료 ${found.eol}`;
+  if (life?.ok) txt += found.src === 'bundle' ? ` · 출처 ${life.meta.label}` : ' · 내장 표(기억 기준 — 꾸러미에 없는 판)';
   return now < end ? P(txt) : F(`${txt}(지남)`);
 }
 
@@ -96,7 +101,7 @@ export const JUDGES = Object.freeze({
     return bad.length ? F(`듣는 포트: ${bad.join(', ')}`) : P('23 · 21 · 512 · 513 · 514 듣지 않음');
   },
   'L-PT-01': (f) => ageJudge(f, '마지막 갱신 시각'),
-  'L-PT-02': (f, ctx) => eolJudge(linuxEol(f.id, f.version, ctx.linuxTable), `${f.id || '?'} ${f.version || '?'}`, ctx.now),
+  'L-PT-02': (f, ctx) => eolJudge(linuxEolSourced(f.id, f.version, ctx.lifecycle, ctx.linuxTable), `${f.id || '?'} ${f.version || '?'}`, ctx.now, ctx.lifecycle),
 
   'W-AC-01': (f) => {
     const d = intOf(f.disabled);
@@ -140,7 +145,7 @@ export const JUDGES = Object.freeze({
   'W-PT-01': (f) => (String(f.last || '').trim() === '' && intOf(f.now) != null ? U('설치일이 있는 업데이트가 없음') : ageJudge(f, '최근 업데이트 설치일')),
   'W-PT-02': (f, ctx) => {
     if (intOf(f.producttype) === 1) return U('클라이언트 판 — 수명 표에 없음');
-    return eolJudge(windowsEol(f.build, f.producttype, ctx.windowsTable), `빌드 ${f.build || '?'}`, ctx.now);
+    return eolJudge(windowsEolSourced(f.build, f.producttype, ctx.lifecycle, ctx.windowsTable), `빌드 ${f.build || '?'}`, ctx.now, ctx.lifecycle);
   },
   'W-AV-01': (f) => {
     const mode = String(f.mode || '').trim();
@@ -154,7 +159,7 @@ export const JUDGES = Object.freeze({
 /**
  * 해석된 출력(parse.js) → 항목 판정 목록. 출력에 없는 항목은 '못 읽음 · 출력에 없음'.
  * @param {ReturnType<import('./parse.js').parseOutput>} parsed  ok 인 것만
- * @param {{ os:'linux'|'windows', now:number, exceptions?:Map<string,{until:number, reason:string}>, linuxTable?, windowsTable? }} ctx
+ * @param {{ os:'linux'|'windows', now:number, exceptions?:Map<string,{until:number, reason:string}>, linuxTable?, windowsTable?, lifecycle? }} ctx  lifecycle = 꾸러미 수명 표(v3.79)
  */
 export function judgeTarget(parsed, ctx) {
   const now = Number(ctx.now);

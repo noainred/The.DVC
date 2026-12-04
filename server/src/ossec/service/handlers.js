@@ -14,7 +14,7 @@ import { judgeTarget, summarize, applyExceptions, SCORE_MIN_RATIO } from '../jud
 import { CHECKS, checkById, AREAS } from '../catalog.js';
 import { normalizeConfig, applyConfigOp, TARGET_ID_RE, VC_ID_RE, MAX_DAYS, LIMITS } from '../config.js';
 import { NONCE_RE } from '../script.js';
-import { LIFECYCLE_SOURCE } from '../lifecycle.js';
+import { normLifecycleTable, lifecycleSourceOf } from '../lifecycle.js';
 import { pruneHistory, HISTORY_KEEP_DAYS } from './db.js';
 
 const RUN_ID_RE = /^[A-Za-z0-9_-]{1,40}$/;
@@ -71,6 +71,9 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
   const st = {
     getCfg: db.prepare("SELECT v FROM kv WHERE k = 'config'"),
     putCfg: db.prepare("INSERT INTO kv (k, v, at) VALUES ('config', ?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v, at = excluded.at"),
+    // v3.79 보안 자료 꾸러미의 수명 표(config 호출 op 'lifecycle') — 지우지 않고 바꾼다(빈 표 = { table: null } · 내장 표로)
+    getLife: db.prepare("SELECT v FROM kv WHERE k = 'lifecycle'"),
+    putLife: db.prepare("INSERT INTO kv (k, v, at) VALUES ('lifecycle', ?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v, at = excluded.at"),
     prev: db.prepare('SELECT score, at, items, state, prev_score, prev_at, prev_fails, prev_items FROM latest WHERE target_id = ?'),
     upLatest: db.prepare(`INSERT INTO latest (target_id, vcenter_id, name, os, kind, guest_os, id_stable, run_id, at, ms, state, reason, admin, score, score_state,
         pass, fail, na, unread, exception, high_fail, items, prev_score, prev_at, prev_fails, ignored, prev_items, gone_at)
@@ -120,6 +123,18 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
   };
 
   const loadCfg = () => { const r = st.getCfg.get(); let d = null; try { d = r ? JSON.parse(r.v) : null; } catch { d = null; } return normalizeConfig(d); };
+  /*
+   * v3.79 꾸러미 수명 표 — 저장된 값도 읽을 때 다시 검사한다(손으로 고친 DB · 옛 판 형식이 판정에 들어가지 않게 — 틀리면 내장 표).
+   * 판정(ingest)마다 DB 를 읽지 않게 기억한다 — 바꾸는 길은 config op 'lifecycle' 하나라 그때 갈아 끼운다.
+   */
+  const loadLife = () => {
+    const r = st.getLife.get(); let d = null;
+    try { d = r ? JSON.parse(r.v) : null; } catch { d = null; }
+    if (!d || d.table == null) return null;
+    const n = normLifecycleTable(d.table, d.meta);
+    return n.ok ? n : null;
+  };
+  let life = loadLife();
   const rowsInScope = (scope) => st.latestAll.all().filter((r) => !scope || scope.has(r.vcenter_id));
 
   /*
@@ -162,7 +177,7 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
     const cfg = loadCfg();
     const lr = st.runs.all()[0] || null;
     return { app, pid: process.pid, startedAt, uptimeMs: now() - startedAt, latestCount: Number(c?.n || 0), lastIngestAt: lastIngestAt ?? intOrNull(la?.last), dbBytes: Number.isSafeInteger(bytes) ? bytes : null,
-      historyDays: HISTORY_KEEP_DAYS, configRev: cfg.rev, enabled: cfg.enabled, lastRun: lr ? runView(lr) : null };
+      historyDays: HISTORY_KEEP_DAYS, configRev: cfg.rev, enabled: cfg.enabled, lastRun: lr ? runView(lr) : null, lifecycle: lifecycleSourceOf(life) };
   }
   function runView(r) {
     let skipped = {}; try { skipped = JSON.parse(r.skipped); } catch { skipped = {}; }
@@ -246,7 +261,7 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
         else reason = p.reason === 'no-header' ? PARSE_TEXT[classifyNoOutput(a.output?.stderr)] : (PARSE_TEXT[p.reason] || PARSE_TEXT.unknown);
       } else {
         admin = runAsAdmin(p.header);
-        items = judgeTarget(p, { os: t.os, now: at });   // 원래 결과 — 예외는 조회 때 얹는다(5축 1-1)
+        items = judgeTarget(p, { os: t.os, now: at, lifecycle: life });   // 원래 결과 — 예외는 조회 때 얹는다(5축 1-1) · v3.79 꾸러미 수명 표가 있으면 먼저
         sum = summarize(items, { admin });
         state = 'ok';
         if (!p.end) reason = p.truncated ? '출력이 길어 잘림(일부 항목 못 읽음)' : '출력이 중간에 끊김(일부 항목 못 읽음)';
@@ -314,7 +329,7 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
         avg: v.scored ? Math.round(v.sum / v.scored) : null, highFail: v.highFail, highFailTargets: v.highFailTargets }))
         .sort((x, y) => (x.avg ?? 101) - (y.avg ?? 101) || x.vcenterId.localeCompare(y.vcenterId)),
       lastRun: (() => { const r = st.runs.all()[0]; return r ? runView(r) : null; })(),
-      lifecycle: LIFECYCLE_SOURCE,
+      lifecycle: lifecycleSourceOf(life),
       limits: LIMITS_VIEW,
       generatedAt: c.now,
     };
@@ -428,6 +443,25 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
       st.putCfg.run(JSON.stringify(next), now());
       bump();
       return next;
+    }
+    /*
+     * v3.79 보안 자료 꾸러미의 수명 표 — 포탈이 서명 · 해시 · 형식을 확인한 꾸러미에서 뽑아 넘긴다. **여기서 다시 검사**한다(아는 칸 · 상한 · 타입 —
+     * 하나라도 틀리면 거부하고 지금 표를 그대로 둔다). table 이 null 이면 내장 표로 돌아간다(꾸러미를 되돌렸거나 없을 때). 보안 기록을 지우지 않는다.
+     * 이미 판정한 결과는 다시 계산하지 않는다 — 다음 점검부터 새 표로 판정한다.
+     */
+    if (a.op === 'lifecycle') {
+      if (!Object.hasOwn(a, 'table')) throw bad('수명 표(table)가 없습니다 — 내장 표로 돌릴 때는 table: null 을 보냅니다');
+      if (a.table === null) {
+        st.putLife.run(JSON.stringify({ table: null }), now());
+        life = null;
+      } else {
+        const n = normLifecycleTable(a.table, a.meta);
+        if (!n.ok) throw bad(`수명 표를 받지 않았습니다 — ${n.reason}`);
+        st.putLife.run(JSON.stringify({ table: n.table, meta: n.meta }), now());
+        life = n;
+      }
+      bump();
+      return { lifecycle: lifecycleSourceOf(life) };
     }
     throw bad('설정 연산이 틀렸습니다');
   }
