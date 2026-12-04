@@ -5,7 +5,7 @@
  */
 
 import { envPositive } from '../util/envNumber.js';   // 99회차: env 수치는 공용 해석기로(Infinity · 음수 · 숫자 아님 → 기본값)
-import { loadRegistry, matchKeys } from './registry.js';
+import { loadRegistry, loadRegistryShared, matchKeys } from './registry.js';
 import { getDb } from './db.js';
 import { allOmeDevices, dbKey, clearOmeExcept } from './omeCache.js';
 import { getInventory } from './invCache.js';
@@ -111,7 +111,7 @@ export async function localPowerByHostName() {
   const out = new Map();
 
   // iDRAC-direct entries: match by registry keys. (serviceTag/model을 함께 실어 중앙 dedup·표시에 사용)
-  for (const s of loadRegistry()) {
+  for (const s of loadRegistryShared()) {   // v3.79: 읽기만 한다 — 얼린 공유본(복사 없음)
     if (s.type === 'ome') continue;
     // v2.583 감사 #30: 엣지 export 도 중앙 직접 경로와 같은 기준 — 비활성 서버의 마지막 샘플은 '현재 전력' 이 아니다.
     if (s.enabled === false) continue;
@@ -212,8 +212,10 @@ export async function allMeasuredPower({ hosts = [], vcenterFirst = false, unrea
   const POWER_STALE_MS = envPositive(process.env.POWER_CURRENT_STALE_MS, 2 * 3_600_000);
   const nowTs = Date.now();
   // 물리 실측 소스(iDRAC 직접 + OME 장비 + 원격 수집기).
+  // v3.79(2026-12-04 멈춤 프로파일 기동 94~96초): 등록부를 세 번 통째로 복사했다(데모 한 번 약 20~35ms) — 이 함수는 항목을 읽기만 하므로 얼린 공유본 하나.
+  const reg = loadRegistryShared();
   const addPhysical = () => {
-    for (const s of loadRegistry()) {
+    for (const s of reg) {
       if (s.type === 'ome') continue;
       if (s.enabled === false) continue; // 비활성 서버는 폴링 대상이 아니라 '현재 전력'에서 제외
       const sample = latest.get(s.id);
@@ -226,11 +228,11 @@ export async function allMeasuredPower({ hosts = [], vcenterFirst = false, unrea
       tryAddPhysical({ serverId: s.id, serverName: s.name, watts: sample.watts, ts: sample.ts, host: norm(s.host || hostNames[0] || s.name), hostNames, model, serviceTag, vcenterId: s.vcenterId || '', datacenterId: s.datacenterId || '', source: 'idrac' }, serviceTag, dedupHosts);
     }
     // OME 연결의 소속 법인 → 그 연결이 발견한 디바이스가 상속(전력 귀속을 PowerMap/FinOps/플릿이 공유).
-    const omeEntryVc = new Map(loadRegistry().filter((s) => s.type === 'ome' && s.vcenterId).map((s) => [s.id, s.vcenterId]));
+    const omeEntryVc = new Map(reg.filter((s) => s.type === 'ome' && s.vcenterId).map((s) => [s.id, s.vcenterId]));
     // v2.622(감사 DATA-01): OME 도 iDRAC·원격과 같은 두 규칙을 따른다 — ① 비활성(enabled:false) OME 연결의 디바이스는 제외
     //   ② 신선도 컷(POWER_STALE_MS). 폴러는 비활성·실패 OME 를 다시 읽지 않아 omeCache 에 옛 디바이스·at 이 남는데, 이 루프만
     //   두 검사가 없어 며칠 전 값이 FinOps·PowerMap·플릿의 '현재 W' 로 계속 합산됐다(v2.287 #13·v2.583 #30 의 형제 누락).
-    const omeDisabled = new Set(loadRegistry().filter((s) => s.type === 'ome' && s.enabled === false).map((s) => s.id));
+    const omeDisabled = new Set(reg.filter((s) => s.type === 'ome' && s.enabled === false).map((s) => s.id));
     for (const { entryId, at, device } of allOmeDevices()) {
       if (device.watts == null) continue;
       if (omeDisabled.has(entryId)) continue;

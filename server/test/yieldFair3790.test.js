@@ -208,3 +208,38 @@ test('⑤ CVP 엔드포인트 MAC 고르기 — 법인 판정이 항목(호스�
   assert.ok(Array.isArray(out) && out.length === want.size, `고른 MAC ${out?.length} — 법인 몫 ${want.size}`);
   assert.ok(out.every((m) => want.has(String(m).replace(/[:.-]/g, '').toLowerCase())), '다른 법인 MAC 이 섞이지 않는다');
 });
+
+/* ───────────── ⑥ iDRAC 등록부 — 읽기만 하는 경로는 복사하지 않는다 ───────────── */
+
+test('⑥ iDRAC 등록부 — 공유본은 깊게 얼어 있고 복사본은 고쳐도 캐시가 그대로 · 전력 합계 · 귀속 색인은 복사하지 않는다', async () => {
+  const R = await import('../src/idrac/registry.js');
+  const S = await import('../src/idrac/service.js');
+  const CA = await import('../src/idrac/corpAttribution.js');
+  for (let i = 0; i < 5; i++) {
+    const r = R.addServer({ id: `bm-y${i}`, name: `bm-y${i}`, host: `10.9.0.${i + 1}`, username: 'root', password: `pw${i}`, hostNames: [`esx-y${i}.lab`], serviceTag: `TAG${i}` });
+    assert.ok(r?.ok !== false, JSON.stringify(r));
+  }
+  const shared = R.loadRegistryShared();
+  assert.equal(shared.length, 5);
+  assert.ok(Object.isFrozen(shared) && Object.isFrozen(shared[0]) && Object.isFrozen(shared[0].hostNames), '공유본은 깊게 얼었다');
+  assert.throws(() => { shared[0].name = 'x'; }, TypeError, '공유본을 고치면 그 자리에서 던진다(조용히 캐시를 더럽히지 않는다)');
+  const copy = R.loadRegistry();
+  assert.ok(!Object.isFrozen(copy[0]), '복사본은 얼지 않았다');
+  copy[0].name = '바뀐 이름'; copy[0].hostNames.push('x');
+  assert.equal(R.loadRegistryShared()[0].name, 'bm-y0', '복사본을 고쳐도 캐시는 그대로');
+  assert.equal(R.loadRegistry()[0].hostNames.length, 1);
+  // 읽기만 하는 경로 — structuredClone 을 부르지 않는다(예전에는 전력 합계 한 번에 세 번 · 귀속 색인 한 번)
+  const real = globalThis.structuredClone; let clones = 0;
+  globalThis.structuredClone = (v, o) => { clones += 1; return real(v, o); };
+  try {
+    await S.allMeasuredPower({ hosts: [] });
+    const lp = await S.localPowerByHostName();
+    assert.ok(lp instanceof Map);
+    CA.attributeBareMetalFromSnap([], { vcenters: [], hosts: [] });
+    CA.vcIndexFromSnap({ vcenters: [], hosts: [] });
+  } finally { globalThis.structuredClone = real; }
+  assert.equal(clones, 0, `읽기 전용 경로가 등록부를 ${clones}번 복사했다`);
+  assert.ok(Object.isFrozen(R.loadRegistryShared()[0]), '저장 뒤 캐시도 언다');
+  // 바깥으로 돌려주는 목록은 여전히 복사본(호출부가 고칠 수 있다)
+  assert.ok(!Object.isFrozen(CA.allPhysicalServers()[0]), 'allPhysicalServers 는 복사본');
+});

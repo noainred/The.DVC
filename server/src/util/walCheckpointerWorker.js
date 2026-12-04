@@ -36,6 +36,8 @@ function onMessage(m) {
     if (fileMissing(m.file)) { parentPort.postMessage({ op: 'added', file: m.file, ok: false, reason: 'missing', seq: m.seq }); return; }
     try {
       const db = new DatabaseSync(m.file);
+      // S-5(v2.503 — DB 파일 0600): 위 확인과 열기 사이에 지워져 새로 만들어졌어도 권한이 열리지 않게(이미 있던 파일이면 주 스레드가 맞춘 값 그대로).
+      try { fs.chmodSync(m.file, 0o600); } catch { /* best effort */ }
       db.exec('PRAGMA busy_timeout=0; PRAGMA synchronous=NORMAL;');
       const lock = m.lock instanceof SharedArrayBuffer ? new Int32Array(m.lock) : null;
       conns.set(m.file, { db, lastMtime: null, lastAt: -Infinity, dirtySince: 0, lock, ck: db.prepare('PRAGMA wal_checkpoint(PASSIVE)'), uv: db.prepare('PRAGMA user_version') });
