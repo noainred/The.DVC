@@ -24,7 +24,7 @@ import { supervisorStatus, supervisorInstallHint } from '../../ossec/supervisor.
 import { CHECKS, AREAS } from '../../ossec/catalog.js';
 import { DAY_OFFSET_MIN } from '../../util/dayKey.js';
 import { numOrNull } from '../../util/numOrNull.js';
-import { normalizeConfig, nextScheduledAt, CATCHUP_MS, TARGET_ID_RE, VC_ID_RE } from '../../ossec/config.js';
+import { normalizeConfig, nextScheduledAt, CATCHUP_MS, TARGET_ID_RE, VC_ID_RE, CONFIG_RANGES } from '../../ossec/config.js';
 import { REQUEST_PLAIN_MAX_BYTES } from '../../ossec/rpc.js';
 import { START_BLOCKED } from '../../ossec/runner.js';
 
@@ -157,7 +157,8 @@ export function registerOsSecurity(api) {
     } catch (e) {
       const h = httpOf(e);
       const v = forViewer(detail, isScoped(req), { runner: runnerStatus(), supervisor: supervisorStatus(), canInstall: canWriteOf(req) });
-      res.status(h.status === 503 ? 200 : h.status).json({ ok: h.status === 503, up: false, error: h.body.error, message: h.body.message, status: statusFor(detail), runner: v.runner, supervisor: v.supervisor });
+      // code — 화면이 서비스 탭에서도 '판이 다름(version-mismatch)' · 설치 필요 등을 가를 수 있게(후속 F-C · W 묶음 요청)
+      res.status(h.status === 503 ? 200 : h.status).json({ ok: h.status === 503, up: false, error: h.body.error, code: h.body.code ?? (typeof e?.code === 'string' ? e.code.slice(0, 40) : null), message: h.body.message, status: statusFor(detail), runner: v.runner, supervisor: v.supervisor });
     }
   });
 
@@ -176,7 +177,9 @@ export function registerOsSecurity(api) {
       // 다음 주기 회차 예정(5축 1-2) — 실행기와 같은 판정(config.js nextScheduledAt · 포탈 시각)
       let lastSched = null; try { lastSched = (await ossecCall('run', { phase: 'last-schedule', id: 'view' }))?.started ?? null; } catch { lastSched = null; }
       const nextAt = nextScheduledAt(normalizeConfig(cfg), { now: Date.now(), lastScheduledAt: lastSched, tzOffsetMin: DAY_OFFSET_MIN });
-      res.json({ ok: true, config: cfg, vcenters: vcs, delegated, notDirect, candidates: cand, candidatesTruncated: candidates.length > cand.length, runner: runnerStatus(), offsetMin: DAY_OFFSET_MIN, nextScheduledAt: nextAt, catchupMs: CATCHUP_MS });
+      res.json({ ok: true, config: cfg, vcenters: vcs, delegated, notDirect, candidates: cand, candidatesTruncated: candidates.length > cand.length, runner: runnerStatus(), offsetMin: DAY_OFFSET_MIN, nextScheduledAt: nextAt, catchupMs: CATCHUP_MS,
+        // 수 칸의 범위(후속 F-B) — 화면은 숫자를 박지 않고 이것을 쓴다(OsSecurityTool Settings 의 s.limits?.concurrency · targetTimeoutSec)
+        limits: { concurrency: CONFIG_RANGES.concurrency, targetTimeoutSec: CONFIG_RANGES.targetTimeoutSec } });
     } catch (e) { fail(res, e); }
   });
   api.put('/tools/os-security/settings', adminOnly, fullScopeOnly, async (req, res) => {

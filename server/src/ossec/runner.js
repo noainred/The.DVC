@@ -99,7 +99,8 @@ const state = { running: null, starting: false, last: null, unfinishedVc: new Se
 /** 회차 밖의 호출(주기 확인 등). */
 const ossecCall = (call, args, o) => rawOssecCall(call, args, o);
 /** 회차를 멈추게 하는 오류 — 응답 없음 · 설치 필요 · 길 바뀜(회차 도중 데이터 원천이 바뀜). 대상 하나의 실패로 세지 않는다. */
-const STOP_RUN = (e) => UNAVAILABLE_CODES.includes(e?.code) || e?.code === NOT_INSTALLED || e?.code === MODE_CHANGED;
+// 서비스가 답한 오류(answered — 요청 실수 · 시각 폭)는 응답 없음이 아니다: 그 일 하나의 실패로 센다(후속 F-C)
+const STOP_RUN = (e) => (UNAVAILABLE_CODES.includes(e?.code) && !e?.answered) || e?.code === NOT_INSTALLED || e?.code === MODE_CHANGED;
 /**
  * 회차 일꾼 감싸기 — 멈춘 회차면 새 일을 잡지 않고, 일이 던져도 **다시 던지지 않는다**(풀 — poolRun · runWithBreakerWarmup — 이 첫 거부에서 끝난 것으로
  * 처리하지 않고 지금 돌고 있는 일꾼이 다 빠질 때까지 기다리게 · executeRun 끝에서 run.halt 를 던진다).
@@ -533,7 +534,7 @@ export async function ossecTick(now = Date.now()) {
     warnedDown = false;
   } catch (e) {
     // 설치 필요 · 꺼짐(NOT_INSTALLED)은 알리지 않는다 — 기동 때 supervisor 가 한 번 알렸고, 연결도 하지 않았다(mode.js)
-    if (!warnedDown && e?.code !== NOT_INSTALLED && UNAVAILABLE_CODES.includes(e?.code)) { warnedDown = true; console.warn(`[ossec] 보안 서비스 응답 없음 — 주기 점검을 건너뜁니다(${e.code})`); }
+    if (!warnedDown && e?.code !== NOT_INSTALLED && UNAVAILABLE_CODES.includes(e?.code) && !e?.answered) { warnedDown = true; console.warn(`[ossec] 보안 서비스 응답 없음 — 주기 점검을 건너뜁니다(${e.code})`); }
     return null;
   }
   // 슬롯은 포탈 시각(PORTAL_TZ_OFFSET_MIN — 기본 한국 시각) — 다른 예약 기능과 같은 시계(util/dayKey.js). 540 을 박지 않는다.

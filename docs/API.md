@@ -1471,11 +1471,11 @@ Prometheus/OTel 익스포터(선택 토큰).
 | GET | `/tools/os-security` | — | [server/src/routes/api/osSecurity.js:97](../server/src/routes/api/osSecurity.js#L97) |
 | GET | `/tools/os-security/check` | — | [server/src/routes/api/osSecurity.js:119](../server/src/routes/api/osSecurity.js#L119) |
 | GET | `/tools/os-security/checks` | — | [server/src/routes/api/osSecurity.js:115](../server/src/routes/api/osSecurity.js#L115) |
-| POST | `/tools/os-security/run` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/osSecurity.js:209](../server/src/routes/api/osSecurity.js#L209) |
+| POST | `/tools/os-security/run` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/osSecurity.js:212](../server/src/routes/api/osSecurity.js#L212) |
 | GET | `/tools/os-security/runs` | — | [server/src/routes/api/osSecurity.js:141](../server/src/routes/api/osSecurity.js#L141) |
 | GET | `/tools/os-security/service` | — | [server/src/routes/api/osSecurity.js:151](../server/src/routes/api/osSecurity.js#L151) |
-| GET | `/tools/os-security/settings` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/osSecurity.js:166](../server/src/routes/api/osSecurity.js#L166) |
-| PUT | `/tools/os-security/settings` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/osSecurity.js:182](../server/src/routes/api/osSecurity.js#L182) |
+| GET | `/tools/os-security/settings` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/osSecurity.js:167](../server/src/routes/api/osSecurity.js#L167) |
+| PUT | `/tools/os-security/settings` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/osSecurity.js:185](../server/src/routes/api/osSecurity.js#L185) |
 | GET | `/tools/os-security/target` | — | [server/src/routes/api/osSecurity.js:135](../server/src/routes/api/osSecurity.js#L135) |
 | GET | `/tools/os-security/targets` | — | [server/src/routes/api/osSecurity.js:124](../server/src/routes/api/osSecurity.js#L124) |
 | GET | `/tools/part-faults` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/partFaults.js:366](../server/src/routes/api/partFaults.js#L366) |

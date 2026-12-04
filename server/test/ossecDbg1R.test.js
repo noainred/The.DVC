@@ -173,6 +173,8 @@ async function guestHarness({ plant = false } = {}) {
     retrieveObjectProps: async () => [{ props: { processManager: 'pm', fileManager: 'fm', authManager: 'am' } }],
     callRaw: async (xml) => {
       if (xml.includes('<InitiateFileTransferToGuest')) return `<returnval>${base}/up?p=${encodeURIComponent(unxml(/<guestFilePath>([^<]*)</.exec(xml)[1]))}</returnval>`;
+      // 후속 F-A: 이 하네스는 MakeDirectoryInGuest 를 모르는 도구 흉내 — 실행 줄 mkdir 로 내려가는 길(이 시험이 처음부터 본 길)을 본다. 먼저 만드는 길은 ossecDbg2R
+      if (xml.includes('<MakeDirectoryInGuest')) throw Object.assign(new Error('SOAP 500: Method not found'), { fault: 'MethodNotFound' });
       if (xml.includes('<StartProgramInGuest')) {
         const prog = unxml(/<programPath>([^<]*)</.exec(xml)[1]); const args = unxml(/<arguments>([^<]*)</.exec(xml)[1]);
         const inner = /^-c "([\s\S]*)"$/.exec(args)[1];

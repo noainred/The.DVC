@@ -252,6 +252,8 @@ function deleteGuestDir(c, fileManager, vmRef, auth, dirPath) {
  * 명령 자신이 이 값으로 끝나도 같은 길이다(쓰는 명령 없음).
  */
 export const OUT_BLOCKED_EXIT = 113;
+/** 시험 전용 — 내려간 길의 '로그 한 번' 표지를 지운다. */
+export function _resetGuestopsForTest() { warnedMkdirFallback = false; }
 const OUT_DIR_RE = /^\/tmp\/[a-z][a-z-]{0,30}-[0-9a-f]{24}$/;
 /** 출력 폴더 이름 — /tmp/<접두>-<무작위 96비트>. 이름은 StartProgramInGuest 인자로 게스트의 /proc/<pid>/cmdline 에 보이므로 **비밀이 아니다**(방어는 아래 mkdir). */
 export const guestOutDir = (prefix) => `/tmp/${prefix}-${crypto.randomBytes(12).toString('hex')}`;
@@ -264,13 +266,30 @@ export const guestOutDir = (prefix) => `/tmp/${prefix}-${crypto.randomBytes(12).
  * 이제 출력은 /tmp 에 직접 두지 않는다: `mkdir -m 700 DIR` 이 먼저 **전용 폴더**를 만든다. mkdir(2) 는 그 이름에 무엇이든(파일 · 폴더 · 링크 —
  * 매달린 링크 포함 · FIFO) 있으면 실패하고 마지막 이름의 링크를 따라가지 않는다. 만든 뒤에는 0700 · 우리 계정 소유라 다른 계정이 그 **안**에
  * 아무것도 만들거나 바꾸지 못하고, /tmp 는 sticky 라 폴더 자체를 지우거나 바꿔치지도 못한다. 못 만들면 명령을 돌리지 않고 OUT_BLOCKED_EXIT.
- * @param {{ dir: string, cmd: string }} o  dir = guestOutDir(...) · cmd = 코드가 만든 명령(바깥 입력 아님 · `{ cmd; }` 로 묶어 명령 전체의 출력이 폴더로 간다)
+ *
+ * 후속 F-A(메인 판독 — 위 방식의 남은 길): 이름이 명령줄에 실린 **뒤** mkdir 이 돌아, 게스트의 다른 계정이 먼저 그 이름을 차지하면 그 VM 은 매번 113 이었다
+ * (위조는 0 · 실측 20회 중 거의 매번 — 로컬 계정 하나로 점검을 계속 막는다). runGuestScript 는 이제 이름이 어디에도 보이기 전에
+ * MakeDirectoryInGuest 로 폴더를 먼저 만들고(made: true), 실행 줄은 **확인만** 한다:
+ *   진짜 폴더 · 링크 아님 · 실행 계정 소유(`[ -O ]` — dash · bash --posix 실측, busybox 는 이 기계에 없어 미확인)가 아니면 113 ·
+ *   맞으면 chmod 700(도구가 0755 · 0777 로 만들었어도 닫는다) · 그 틈에 남이 넣었을 수 있는 cmd.out · cmd.err 를 지운다(rm -f — 폴더면 실패 → 113) ·
+ *   실패하면 113. 쓰는 따옴표 · $() 없이(인자 문자열이 이미 "…" 안이다).
+ * made: false 는 MakeDirectoryInGuest 가 안 될 때 내려가는 길(위의 mkdir 꼴 그대로).
+ * @param {{ dir: string, cmd: string, made?: boolean }} o  dir = guestOutDir(...) · cmd = 코드가 만든 명령(바깥 입력 아님 · `{ cmd; }` 로 묶어 명령 전체의 출력이 폴더로 간다)
  */
-export function linuxRunLine({ dir, cmd }) {
+export function linuxRunLine({ dir, cmd, made = false }) {
   if (!OUT_DIR_RE.test(String(dir))) throw new Error('게스트 출력 폴더 이름이 형식이 아닙니다');
   const o = outPathsOf(dir);
-  return `umask 077; mkdir -m 700 ${dir} || exit ${OUT_BLOCKED_EXIT}; { ${cmd}; } 1>${o.out} 2>${o.err}`;
+  const prep = made
+    ? `[ -d ${dir} ] && [ ! -L ${dir} ] && [ -O ${dir} ] && chmod 700 ${dir} && rm -f ${o.out} ${o.err} || exit ${OUT_BLOCKED_EXIT}`
+    : `mkdir -m 700 ${dir} || exit ${OUT_BLOCKED_EXIT}`;
+  return `umask 077; ${prep}; { ${cmd}; } 1>${o.out} 2>${o.err}`;
 }
+/** 출력 폴더를 이름이 보이기 전에 만든다(후속 F-A · **실기 미검증** — 가짜 SOAP 으로만 봤다. 그래서 안 되면 실행 줄 mkdir 로 내려가는 길을 둔다). */
+function makeGuestDir(c, fileManager, vmRef, auth, dirPath) {
+  return c.callRaw(`<MakeDirectoryInGuest xmlns="urn:vim25"><_this type="GuestFileManager">${fileManager}</_this>${vmRef}${auth}` +
+    `<directoryPath>${esc(dirPath)}</directoryPath><createParentDirectories>false</createParentDirectories></MakeDirectoryInGuest>`);
+}
+let warnedMkdirFallback = false;
 /** 출력 폴더 안의 표준 출력 · 오류 파일 경로. */
 export const outPathsOf = (dir) => ({ out: `${dir}/cmd.out`, err: `${dir}/cmd.err` });
 /**
@@ -289,7 +308,7 @@ function procState(listXml, pid) {
  * stdout은 outFile, stderr는 errFile로 분리 캡처해, 결과가 비면 stderr/다운로드
  * 사유를 담아 Error를 던진다(테스트에서 정확한 원인 표시). 폴러는 .catch(()=>null).
  */
-export async function collectVmGpu(c, vmMoref, creds, { isWindows, timeoutMs = 20_000, dlHosts = [], trace = null } = {}) {
+export async function collectVmGpu(c, vmMoref, creds, { isWindows, timeoutMs = 20_000, dlHosts = [], trace = null, pollMs = 1200 } = {}) {
   const tr = trace;
   const { processManager, fileManager } = await guestManagers(c);
   const auth = authXml(creds);
@@ -334,8 +353,9 @@ export async function collectVmGpu(c, vmMoref, creds, { isWindows, timeoutMs = 2
   const waitStart = Date.now();
   const deadline = waitStart + timeoutMs;
   let ended = false, polls = 0, exitCode = null, sawRunning = false;
+  const poll = Math.max(50, Number(pollMs) || 1200);   // 시험이 줄인다(후속 F-E) — 기본 1.2초 그대로
   while (Date.now() < deadline) {
-    await sleep(1200);
+    await sleep(poll);
     polls++;
     const listXml = await c.callRaw(
       `<ListProcessesInGuest xmlns="urn:vim25"><_this type="GuestProcessManager">${processManager}</_this>${vmRef}${auth}<pids>${pid}</pids></ListProcessesInGuest>`
@@ -534,7 +554,7 @@ async function writeGuestFile(c, fileManager, vmRef, auth, guestPath, content, {
  *   남기고 최신 실패를 조용히 버렸다. `outMax`(기본 2000 — 기존 호출부 동작 그대로)로 호출부가 넓힐 수 있고, 잘렸으면
  *   `stdoutTruncated` 로 밝힌다(조용한 상한 금지).
  */
-export async function runGuestScript(c, vmMoref, creds, scriptText, { isWindows = false, dlHosts = [], timeoutMs = 30_000, files = [], outMax = 2000 } = {}) {
+export async function runGuestScript(c, vmMoref, creds, scriptText, { isWindows = false, dlHosts = [], timeoutMs = 30_000, files = [], outMax = 2000, pollMs = 1000 } = {}) {
   const cap = Math.min(256_000, Math.max(256, Number.isFinite(Number(outMax)) ? Math.floor(Number(outMax)) : 2000));
   const { processManager, fileManager } = await guestManagers(c);
   const auth = authXml(creds);
@@ -566,6 +586,20 @@ export async function runGuestScript(c, vmMoref, creds, scriptText, { isWindows 
     cleanup.push(scriptPath);
     const ws = await writeGuestFile(c, fileManager, vmRef, auth, scriptPath, scriptText, { posixPerm: 0o600, isWindows, preferHosts: dlHosts });
     if (!ws.ok) throw upErr(`스크립트 업로드 실패: ${ws.error}`, ws);
+    // 후속 F-A: Linux 출력 폴더를 시작 **전에** 만든다 — 이 순간까지 이름은 포탈이 방금 고른 무작위 값이라 어디에도 보이지 않는다.
+    //  ① 게스트 계정 거부 → 업로드와 같은 표시(호출부의 정지 · 차단기가 그대로 돈다) ② 이미 있음(FileAlreadyExists) → 스크립트를 돌리지 않고 outputBlocked
+    //  ③ 그 밖(도구가 호출을 모름 · 알 수 없는 오류) → 실행 줄 mkdir 로 내려간다(outDirFallback · 로그 한 번 — 그 길의 소유 판정은 끝 코드 · 실행 중)
+    let made = false; let fallback = false;
+    if (!isWindows) {
+      try { await makeGuestDir(c, fileManager, vmRef, auth, outDir); made = true; ownDir = true; }
+      catch (e) {
+        if (isGuestLoginFault(e)) throw upErr(`출력 폴더 만들기 실패: ${cleanGuestError(e.message)}`, { authFailed: true });
+        if (/FileAlreadyExists/.test(`${e?.fault || ''} ${e?.message || ''}`)) return { ok: false, exitCode: null, ended: false, stdout: '', stdoutTruncated: false, stderr: '', outputBlocked: true };
+        fallback = true;
+        if (!warnedMkdirFallback) { warnedMkdirFallback = true; console.warn(`[gpu-guest] MakeDirectoryInGuest 가 되지 않아 실행 줄의 mkdir 로 내려갑니다(한 번만 알림): ${cleanGuestError(e?.message || e)}`); }
+      }
+    }
+    const fb = fallback ? { outDirFallback: true } : {};
     const prog = isWindows
       // v3.78(점검 F1 · 실기 미검증): Microsoft Learn 'cmd' 문서 Remarks — /c 뒤 따옴표가 그대로 남는 것은 '/s 없음 · 따옴표 정확히 한 쌍 ·
       // 그 안에 특수 문자 없음 · 공백 있음 · 실행 파일 이름' 을 모두 만족할 때뿐이고, 아니면 첫 글자가 따옴표일 때 그것과 **마지막** 따옴표를 뗀다.
@@ -574,7 +608,7 @@ export async function runGuestScript(c, vmMoref, creds, scriptText, { isWindows 
       ? { path: 'C:\\Windows\\System32\\cmd.exe', args: `/s /c ""${scriptPath}" 1>"${outFile}" 2>"${errFile}""` }
       // v3.78(5축 점검 2-4): umask 077 — 출력 폴더 · 파일을 0700/0600 으로(vmtoolsd 의 umask 022 면 돌아가는 동안 다른 사용자가 읽는다).
       // 2회차 R2-H1: 출력은 배타적으로 만든 전용 폴더 안에 — 못 만들면 스크립트를 돌리지 않고 OUT_BLOCKED_EXIT(linuxRunLine 머리말 · 옛 set -C 줄은 FIFO 를 막지 못했다)
-      : { path: '/bin/sh', args: `-c "${linuxRunLine({ dir: outDir, cmd: `sh ${scriptPath}` })}"` };
+      : { path: '/bin/sh', args: `-c "${linuxRunLine({ dir: outDir, cmd: `sh ${scriptPath}`, made })}"` };
     if (isWindows) cleanup.push(outFile, errFile);   // 시작 요청 이후 — 셸이 리다이렉트로 만들었을 수 있다(Linux 는 폴더째 — 아래 ownDir)
     const startXml = await c.callRaw(`<StartProgramInGuest xmlns="urn:vim25"><_this type="GuestProcessManager">${processManager}</_this>${vmRef}${auth}` +
       `<spec xsi:type="GuestProgramSpec"><programPath>${esc(prog.path)}</programPath><arguments>${esc(prog.args)}</arguments></spec></StartProgramInGuest>`)
@@ -582,24 +616,27 @@ export async function runGuestScript(c, vmMoref, creds, scriptText, { isWindows 
     const pid = /<returnval>(\d+)<\/returnval>/.exec(startXml)?.[1];
     if (!pid) { const fault = /<faultstring>([^<]*)<\/faultstring>/.exec(startXml)?.[1] || startXml.slice(0, 160); throw new Error(`StartProgramInGuest 실패: ${cleanGuestError(fault)}`); }
     const deadline = Date.now() + timeoutMs; let exitCode = null, ended = false, sawRunning = false;
+    // pollMs — 상태를 묻는 간격(기본 1초 · 시험이 줄인다 — 후속 F-E). 50ms 아래로는 내리지 않는다(게스트 작업 호출 폭주 방지)
+    const poll = Math.max(50, Number(pollMs) || 1000);
     while (Date.now() < deadline) {
-      await sleep(1000);
+      await sleep(poll);
       const listXml = await c.callRaw(`<ListProcessesInGuest xmlns="urn:vim25"><_this type="GuestProcessManager">${processManager}</_this>${vmRef}${auth}<pids>${pid}</pids></ListProcessesInGuest>`).catch(() => '');
       const ps = procState(listXml, pid);
       if (ps.running) sawRunning = true;
       if (ps.ended) { ended = true; exitCode = ps.exitCode; break; }
     }
     if (!isWindows) {
-      // 출력 폴더 자리를 다른 계정이 먼저 차지했다 — 그 자리는 남의 것이라 읽지도(심은 내용을 결과로 쓰지 않게) 지우지도 않는다
-      if (ended && exitCode === OUT_BLOCKED_EXIT) return { ok: false, exitCode, ended, stdout: '', stdoutTruncated: false, stderr: '', outputBlocked: true };
-      // 끝 코드도 모르고 돌고 있는 것도 못 봤으면 폴더가 우리 것인지 모른다 — 읽되(예전과 같다) 지우지 않는다(procState 머리말)
-      ownDir = ended ? exitCode != null : sawRunning;
+      // 113 — 출력 자리가 남의 것이었다(내려간 길: 그 이름을 먼저 차지함 · 만든 길: 확인 실패). 읽지 않는다.
+      // 만든 길이면 폴더는 호출 성공으로 우리 것이 확정이라 지운다(ownDir 그대로) · 내려간 길이면 남의 것이라 지우지 않는다.
+      if (ended && exitCode === OUT_BLOCKED_EXIT) { if (!made) ownDir = false; return { ok: false, exitCode, ended, stdout: '', stdoutTruncated: false, stderr: '', outputBlocked: true, ...fb }; }
+      // 내려간 길 — 끝 코드도 모르고 돌고 있는 것도 못 봤으면 폴더가 우리 것인지 모른다: 읽되(예전과 같다) 지우지 않는다(procState 머리말)
+      if (!made) ownDir = ended ? exitCode != null : sawRunning;
     }
     const dl = Math.min(timeoutMs, 8000);
     const out = await readGuestFile(c, fileManager, vmRef, auth, outFile, dl, dlHosts, vmMoref);
     const err = await readGuestFile(c, fileManager, vmRef, auth, errFile, dl, dlHosts, `${vmMoref}.err`);
     const rawOut = (out.text || '').trim();
-    return { ok: exitCode === 0 || (exitCode == null && ended), exitCode, ended, stdout: rawOut.slice(0, cap), stdoutTruncated: rawOut.length > cap, stderr: (err.text || '').trim().slice(0, 2000) };
+    return { ok: exitCode === 0 || (exitCode == null && ended), exitCode, ended, stdout: rawOut.slice(0, cap), stdoutTruncated: rawOut.length > cap, stderr: (err.text || '').trim().slice(0, 2000), ...fb };
   } catch (e) {
     if (e?.guestAuth || e?.authFailed) authRejected = true;
     throw e;

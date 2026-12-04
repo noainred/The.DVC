@@ -34,7 +34,7 @@ export const FAILURE_TEXT = Object.freeze({
   timeout: '시한 초과',
   'vc-login': 'vCenter 로그인 실패',
   'vc-auth-stopped': 'vCenter 인증 실패로 정지 중',
-  'out-blocked': '출력 파일 자리를 다른 계정이 먼저 차지함(게스트 임시 폴더 확인)',
+  'out-blocked': '출력 폴더 자리를 다른 계정이 먼저 차지함(게스트 임시 폴더 확인)',
   error: '실행 실패',
 });
 const PARSE_TEXT = Object.freeze({

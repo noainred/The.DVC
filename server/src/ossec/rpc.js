@@ -190,7 +190,8 @@ export function callService({ socketPath, token, call, args = {}, timeoutMs = 10
         try { r = JSON.parse(plain); } catch { fin(bad('bad-frame', '응답 본문이 JSON 이 아닙니다')); return; }
         if (!r || r.nonce !== nonce) { fin(bad('unauthorized', '다른 요청의 응답입니다')); return; }
         if (r.ok) fin(null, r.result);
-        else fin(Object.assign(new Error(String(r.error?.message || '보안 서비스 오류').slice(0, 300)), { code: String(r.error?.code || 'error').slice(0, 40), status: Number.isSafeInteger(r.error?.status) ? r.error.status : undefined }));
+        // answered — 봉인이 풀리고 이 요청의 표지로 온 오류: 서비스는 살아서 답했다(후속 F-C — client.js 가 '응답 없음' 으로 세지 않는다)
+        else fin(Object.assign(new Error(String(r.error?.message || '보안 서비스 오류').slice(0, 300)), { code: String(r.error?.code || 'error').slice(0, 40), status: Number.isSafeInteger(r.error?.status) ? r.error.status : undefined, answered: true }));
       }, (e) => fin(e?.code === 'closed' ? bad('unavailable', '보안 서비스가 답하기 전에 연결을 닫았습니다') : e));
     });
   });

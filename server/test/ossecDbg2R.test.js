@@ -43,7 +43,15 @@ const VEEAM = await import('../src/veeam/backupStatus.js');
 
 OSSEC_MODE._setOssecModeForTest(() => ({ mode: 'child', reason: 'demo' }));
 const svc = await SVC.startService({ configDir: config.configDir, dbFile: path.join(config.configDir, 'ossec.db'), log: { log() {}, warn() {} } });
-test.after(async () => { RUN._setRunnerDepsForTest(null); OSSEC_MODE._setOssecModeForTest(null); await svc.close().catch(() => {}); });
+test.after(async () => { hs.close(); RUN._setRunnerDepsForTest(null); OSSEC_MODE._setOssecModeForTest(null); await svc.close().catch(() => {}); });
+// 라우트 하네스(후속 F-B · F-C) — 모든 await 를 시험 등록 전에 끝낸다(뒤에서 await 하면 앞 시험이 끝난 뒤 after 가 먼저 돈다)
+const OCFG = await import('../src/ossec/config.js');
+const express = (await import('express')).default;
+const { api: router } = await import('../src/routes/api.js');
+const app = express(); app.use(express.json({ limit: '1mb' }));
+app.use((req, _r, next) => { req.user = req.headers['x-u'] === 'own' ? { username: 'own', role: 'admin', scope: null } : null; next(); });
+app.use('/api', router);
+const hs = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const waitIdle = async () => { for (let i = 0; i < 12000 && RUN.runnerStatus().running; i++) await sleep(10); };
@@ -65,7 +73,7 @@ const isRoot = process.getuid?.() === 0;
 const has = (cmd) => spawnSync('sh', ['-c', `command -v ${cmd}`]).status === 0;
 
 /* ═════════ H1 — 실행 줄(순수 함수)을 실제 셸로 ═════════ */
-const SHELLS = [['sh'], ...(has('bash') ? [['bash', '--posix']] : [])];
+const SHELLS = [['sh'], ...(has('bash') ? [['bash', '--posix']] : []), ...(has('busybox') ? [['busybox', 'sh']] : [])];
 const lstatKind = (p) => { try { const st = fs.lstatSync(p); return st.isSymbolicLink() ? 'link' : st.isFIFO() ? 'fifo' : st.isDirectory() ? 'dir' : st.isFile() ? 'file' : 'other'; } catch { return 'none'; } };
 const PLANTS = {
   file: (d) => fs.writeFileSync(d, 'planted'),
@@ -114,15 +122,60 @@ test('H1 실행 줄 — 출력 폴더 이름에 무엇이든 미리 있으면 11
   }
 });
 
-/* ═════════ H1 — 가짜 SOAP 으로 runGuestScript · collectVmGpu(실제 셸로 실행 줄을 돌린다) ═════════ */
+/* ═════════ F-A — 먼저 만드는 길의 실행 줄(확인만)을 실제 셸로 ═════════ */
+test('F-A 실행 줄(made) — 폴더가 없음 · 파일 · 링크 · FIFO · 남의 소유 · 안에 폴더 cmd.out 이면 113 · 정상이면 0700 으로 닫고 남이 넣은 cmd.out 은 지운다', { skip: process.platform !== 'linux' }, () => {
+  for (const sh of SHELLS) {
+    const tag = sh.join(' ');
+    const run = (dir, cmd) => spawnSync(sh[0], [...sh.slice(1), '-c', GOPS.linuxRunLine({ dir, cmd, made: true })], { encoding: 'utf8', timeout: 10_000 });
+    // 정상 — 도구가 0755(또는 0777)로 만든 폴더 · 그 틈에 남이 넣은 cmd.out FIFO 가 있어도 지우고 우리 출력을 쓴다
+    for (const mode of [0o755, 0o777]) {
+      const dir = GOPS.guestOutDir('portal-out');
+      fs.mkdirSync(dir); fs.chmodSync(dir, mode);
+      assert.equal(spawnSync('mkfifo', [GOPS.outPathsOf(dir).out]).status, 0);
+      try {
+        const r = run(dir, 'echo out; echo err >&2');
+        assert.equal(r.status, 0, `${tag} 정상(${mode.toString(8)}) ${r.stderr}`);
+        assert.equal(fs.statSync(dir).mode & 0o777, 0o700, '0700 으로 닫는다');
+        const o = GOPS.outPathsOf(dir);
+        assert.equal(lstatKind(o.out), 'file', '남이 넣은 FIFO 는 지우고 일반 파일로');
+        assert.equal(fs.readFileSync(o.out, 'utf8'), 'out\n'); assert.equal(fs.readFileSync(o.err, 'utf8'), 'err\n');
+        assert.equal(fs.statSync(o.out).mode & 0o777, 0o600); assert.equal(fs.statSync(o.err).mode & 0o777, 0o600);
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    }
+    const cases = {
+      none: () => {},
+      file: (d) => fs.writeFileSync(d, 'x'),
+      linkToDir: (d) => { fs.mkdirSync(`${d}-side`); fs.symlinkSync(`${d}-side`, d); },
+      fifo: (d) => { assert.equal(spawnSync('mkfifo', [d]).status, 0); },
+      dirOutIsDir: (d) => { fs.mkdirSync(d); fs.mkdirSync(GOPS.outPathsOf(d).out); },
+      ...(isRoot ? { otherOwner: (d) => { fs.mkdirSync(d, { mode: 0o755 }); fs.chownSync(d, 65534, 65534); } } : {}),
+    };
+    for (const [kind, plant] of Object.entries(cases)) {
+      const dir = GOPS.guestOutDir('portal-out'); const marker = `${dir}-ran`;
+      plant(dir);
+      try {
+        const r = run(dir, `touch ${marker}`);
+        assert.equal(r.status, GOPS.OUT_BLOCKED_EXIT, `${tag} · ${kind}: 끝 코드 ${r.status}`);
+        assert.equal(fs.existsSync(marker), false, `${tag} · ${kind}: 명령이 돌지 않는다`);
+        if (kind === 'linkToDir') assert.deepEqual(fs.readdirSync(`${dir}-side`), [], '링크가 가리키는 폴더를 건드리지 않는다');
+        if (kind === 'otherOwner') assert.equal(fs.statSync(dir).mode & 0o777, 0o755, '남의 폴더 권한을 바꾸지 않는다');
+      } finally { for (const p of [dir, `${dir}-side`, marker]) fs.rmSync(p, { recursive: true, force: true }); }
+    }
+  }
+});
+
+/* ═════════ H1 · F-A — 가짜 SOAP 으로 runGuestScript · collectVmGpu(실제 셸로 실행 줄을 돌린다) ═════════ */
 const unxml = (s) => String(s).replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+const fault = (type, msg = type) => Object.assign(new Error(`SOAP 500: ${msg}`), { fault: type });
 /**
- * 게스트 흉내 — /tmp/ 를 root(sticky 1777 폴더)로 옮겨 실제 /bin/sh 로 돌린다. listMode: 'normal'(끝나면 끝 코드) · 'silent'(응답 없음) · 'nocode'(끝 · 코드 없음).
- * plant(dir) 은 시작 순간(셸을 돌리기 전) 그 이름에 무언가를 만든다. env 는 셸 환경(가짜 nvidia-smi 의 PATH).
+ * 게스트 흉내 — /tmp/ 를 root(sticky 1777 폴더)로 옮겨 실제 /bin/sh 로 돌린다.
+ *  · mkdirMode: 'real'(만든다 — 0755 · 이미 있으면 FileAlreadyExists) · 'unsupported'(MethodNotFound — 내려가는 길) · 'auth'(InvalidGuestLogin) · 'exists'
+ *  · afterMake(dir): 만든 직후 손대기(시험이 '확인 실패' 를 만든다) · plant(dir): 시작 순간(이름이 보인 뒤) 그 이름에 무언가를 만들려 한다(이미 있으면 실패를 기록)
+ *  · listMode: 'normal'(끝나면 끝 코드) · 'silent'(응답 없음) · 'nocode'(끝 · 코드 없음)
  */
-async function guest({ root, plant = null, listMode = 'normal', env = process.env, detached = false } = {}) {
+async function guest({ root, plant = null, listMode = 'normal', env = process.env, mkdirMode = 'real', afterMake = null } = {}) {
   const map = (p) => String(p).replace(/^\/tmp\//, `${root}/`);
-  const log = { starts: [], downloads: [], fileDeletes: [], dirDeletes: [] };
+  const log = { ops: [], starts: [], downloads: [], fileDeletes: [], dirDeletes: [], makes: [] };
   const srv = http.createServer((req, res) => {
     const p = map(new URL(req.url, 'http://x').searchParams.get('p') || '');
     if (req.method === 'PUT') { const ch = []; req.on('data', (c) => ch.push(c)); req.on('end', () => { fs.writeFileSync(p, Buffer.concat(ch), { mode: 0o600 }); res.writeHead(200); res.end(); }); return; }
@@ -137,31 +190,42 @@ async function guest({ root, plant = null, listMode = 'normal', env = process.en
     vc: { host: `127.0.0.1:${port}` }, sc: { guestOperationsManager: 'gom' },
     retrieveObjectProps: async () => [{ props: { processManager: 'pm', fileManager: 'fm', authManager: 'am' } }],
     callRaw: async (xml) => {
-      if (xml.includes('<InitiateFileTransferToGuest')) return `<returnval>${base}/up?p=${encodeURIComponent(unxml(/<guestFilePath>([^<]*)</.exec(xml)[1]))}</returnval>`;
-      if (xml.includes('<StartProgramInGuest')) {
+      const op = /^<(\w+)/.exec(xml)[1]; log.ops.push(op);
+      if (op === 'InitiateFileTransferToGuest') return `<returnval>${base}/up?p=${encodeURIComponent(unxml(/<guestFilePath>([^<]*)</.exec(xml)[1]))}</returnval>`;
+      if (op === 'MakeDirectoryInGuest') {
+        const p = unxml(/<directoryPath>([^<]*)</.exec(xml)[1]);
+        log.makes.push({ p, parents: /<createParentDirectories>false<\/createParentDirectories>/.test(xml) ? false : null });
+        if (mkdirMode === 'unsupported') throw fault('MethodNotFound');
+        if (mkdirMode === 'auth') throw fault('InvalidGuestLogin', 'InvalidGuestLogin');
+        if (mkdirMode === 'exists' || fs.existsSync(map(p))) throw fault('FileAlreadyExists');
+        fs.mkdirSync(map(p), { mode: 0o755 });
+        if (afterMake) afterMake(map(p));
+        return '';
+      }
+      if (op === 'StartProgramInGuest') {
         const prog = unxml(/<programPath>([^<]*)</.exec(xml)[1]); const args = unxml(/<arguments>([^<]*)</.exec(xml)[1]);
         const inner = /^-c "([\s\S]*)"$/.exec(args)[1];
         log.starts.push(inner);
-        const dir = /mkdir -m 700 (\S+) /.exec(inner)?.[1];
-        if (plant && dir) { plant(map(dir)); log.planted = map(dir); }
+        const dir = /(\/tmp\/portal-out-[0-9a-f]{24}|\/tmp\/nvsmi-[0-9a-f]{24})/.exec(inner)?.[1];
+        if (plant && dir) { try { plant(map(dir)); log.planted = map(dir); } catch (e) { log.plantFailed = e.code || String(e); } }
         proc = { code: null };
         const me = proc;
-        const ch = spawn(prog, ['-c', inner.split('/tmp/').join(`${root}/`)], { stdio: 'ignore', env, detached });
+        const ch = spawn(prog, ['-c', inner.split('/tmp/').join(`${root}/`)], { stdio: 'ignore', env });
         ch.on('exit', (code) => { me.code = code ?? 128; });
         return '<returnval>4242</returnval>';
       }
-      if (xml.includes('<ListProcessesInGuest')) {
+      if (op === 'ListProcessesInGuest') {
         if (listMode === 'silent') return '';
         if (proc.code == null) return '<returnval><name>sh</name><pid>4242</pid></returnval>';
         return listMode === 'nocode' ? '<returnval><pid>4242</pid><endTime>x</endTime></returnval>' : `<returnval><pid>4242</pid><endTime>x</endTime><exitCode>${proc.code}</exitCode></returnval>`;
       }
-      if (xml.includes('<InitiateFileTransferFromGuest')) {
+      if (op === 'InitiateFileTransferFromGuest') {
         const p = unxml(/<guestFilePath>([^<]*)</.exec(xml)[1]); log.downloads.push(p);
         let size = 0; try { const st = fs.lstatSync(map(p)); size = st.isFile() ? st.size : 0; } catch { size = 0; }
         return `<returnval><url>${base}/down?p=${encodeURIComponent(p)}</url><size>${size}</size></returnval>`;
       }
-      if (xml.includes('<DeleteFileInGuest')) { const p = unxml(/<filePath>([^<]*)</.exec(xml)[1]); log.fileDeletes.push(p); try { fs.unlinkSync(map(p)); } catch { /* 없음 */ } return ''; }
-      if (xml.includes('<DeleteDirectoryInGuest')) {
+      if (op === 'DeleteFileInGuest') { const p = unxml(/<filePath>([^<]*)</.exec(xml)[1]); log.fileDeletes.push(p); try { fs.unlinkSync(map(p)); } catch { /* 없음 */ } return ''; }
+      if (op === 'DeleteDirectoryInGuest') {
         const p = unxml(/<directoryPath>([^<]*)</.exec(xml)[1]); const recursive = /<recursive>true<\/recursive>/.test(xml);
         log.dirDeletes.push({ p, recursive });
         if (lstatKind(map(p)) === 'dir') fs.rmSync(map(p), { recursive: true, force: true });
@@ -175,79 +239,126 @@ async function guest({ root, plant = null, listMode = 'normal', env = process.en
 // 다른 계정(nobody)이 들어와야 하는 폴더는 바꾸기 전 임시 폴더(/tmp) 아래에 — 시험 상자(_isolateConfig 의 TMPDIR)는 0700 이라 남이 못 들어온다
 const SHARED_TMP = process.env.DVC_TEST_ORIG_TMPDIR || os.tmpdir();
 const stickyRoot = () => { const d = fs.mkdtempSync(path.join(SHARED_TMP, 'ossec-dbg2r-')); fs.chmodSync(d, 0o1777); return d; };
+const POLL = { pollMs: 50 };   // 상태를 묻는 간격(기본 1초)을 시험에서만 줄인다(후속 F-E)
+const dirOf = (g) => /(\/tmp\/portal-out-[0-9a-f]{24})/.exec(g.log.starts[0] || '')?.[1] || g.log.makes[0]?.p;
 
-test('H1 runGuestScript — 출력은 폴더 안 · 정상이면 폴더째 지움 · FIFO 선점이면 113(읽지도 지우지도 않음) · 상태를 모르면 읽되 지우지 않음', { skip: process.platform !== 'linux', timeout: 120_000 }, async () => {
+test('F-A runGuestScript 먼저 만드는 길 — 업로드 → MakeDirectory → 시작 · 확인만 하는 줄 · 끝나면 폴더째 지움 · 끝 코드 없음 · 응답 없음도 지움(우리 것 확정)', { skip: process.platform !== 'linux', timeout: 60_000 }, async () => {
   const root = stickyRoot();
   const script = `echo ran\necho oops >&2\ntouch ${root}/ran-marker\n`;
   try {
-    // 정상
-    {
-      const g = await guest({ root });
+    for (const listMode of ['normal', 'nocode', 'silent']) {
+      const g = await guest({ root, listMode });
       try {
-        const r = await GOPS.runGuestScript(g.c, 'vm-1', { username: 'root', password: 'x' }, script, { timeoutMs: 8000 });
-        assert.deepEqual({ ok: r.ok, exitCode: r.exitCode, stdout: r.stdout, stderr: r.stderr, blocked: !!r.outputBlocked }, { ok: true, exitCode: 0, stdout: 'ran', stderr: 'oops', blocked: false });
-        const dir = /mkdir -m 700 (\/tmp\/portal-out-[0-9a-f]{24}) /.exec(g.log.starts[0])?.[1];
-        assert.ok(dir, g.log.starts[0]);
-        assert.deepEqual(g.log.downloads, [`${dir}/cmd.out`, `${dir}/cmd.err`], '폴더 안의 두 파일을 받는다');
-        assert.deepEqual(g.log.dirDeletes, [{ p: dir, recursive: true }], '폴더째(recursive) 한 번 지운다');
-        assert.equal(g.log.fileDeletes.some((p) => p.startsWith(dir)), false, '출력 파일을 하나씩 지우지 않는다');
-        assert.equal(fs.existsSync(g.map(dir)), false);
-        assert.equal(fs.existsSync(`${root}/ran-marker`), true); fs.rmSync(`${root}/ran-marker`);
-      } finally { g.close(); }
+        const r = await GOPS.runGuestScript(g.c, 'vm-1', { username: 'root', password: 'x' }, script, { timeoutMs: listMode === 'silent' ? 1500 : 8000, ...POLL });
+        const dir = dirOf(g);
+        assert.deepEqual(g.log.ops.slice(0, 3), ['InitiateFileTransferToGuest', 'MakeDirectoryInGuest', 'StartProgramInGuest'], `${listMode}: 순서`);
+        assert.deepEqual(g.log.makes, [{ p: dir, parents: false }], 'createParentDirectories=false 로 그 폴더 하나');
+        assert.doesNotMatch(g.log.starts[0], /mkdir/, '실행 줄은 만들지 않고 확인만');
+        assert.match(g.log.starts[0], /\[ -O \/tmp\/portal-out-[0-9a-f]{24} \] && chmod 700 /);
+        assert.equal(r.outDirFallback, undefined);
+        if (listMode !== 'silent') { assert.equal(r.stdout, 'ran', listMode); assert.equal(r.stderr, 'oops'); }
+        if (listMode === 'normal') assert.deepEqual(g.log.downloads, [`${dir}/cmd.out`, `${dir}/cmd.err`]);
+        assert.deepEqual(g.log.dirDeletes, [{ p: dir, recursive: true }], `${listMode}: 우리가 만든 폴더라 끝 코드와 무관하게 지운다`);
+        assert.equal(g.log.fileDeletes.some((p) => p.startsWith(dir)), false);
+      } finally { g.close(); await sleep(listMode === 'silent' ? 100 : 0); fs.rmSync(`${root}/ran-marker`, { force: true }); }
     }
-    // FIFO 선점(반증 H1 의 길) — 113 · 스크립트 안 돎 · 받지 않음 · 남의 것을 지우지 않음
+    // 이름이 보인 뒤(시작 순간) 남이 그 이름에 FIFO 를 만들려 해도 이미 우리 폴더가 있다 — 실패하고 결과는 정상
     {
       const g = await guest({ root, plant: PLANTS.fifo });
       try {
-        const r = await GOPS.runGuestScript(g.c, 'vm-1', { username: 'root', password: 'x' }, script, { timeoutMs: 8000 });
-        assert.equal(r.exitCode, GOPS.OUT_BLOCKED_EXIT); assert.equal(r.outputBlocked, true); assert.equal(r.ok, false);
-        assert.equal(r.stdout, ''); assert.deepEqual(g.log.downloads, [], '내려받지 않는다');
-        assert.deepEqual(g.log.dirDeletes, [], '남의 자리를 지우지 않는다');
-        assert.equal(lstatKind(g.log.planted), 'fifo', '심은 FIFO 그대로');
-        assert.equal(fs.existsSync(`${root}/ran-marker`), false, '스크립트가 돌지 않았다');
-        fs.rmSync(g.log.planted, { force: true });
-      } finally { g.close(); }
+        const r = await GOPS.runGuestScript(g.c, 'vm-1', { username: 'root', password: 'x' }, script, { timeoutMs: 8000, ...POLL });
+        assert.equal(r.stdout, 'ran'); assert.equal(r.outputBlocked, undefined);
+        assert.ok(g.log.plantFailed, '선점이 실패했다');
+      } finally { g.close(); fs.rmSync(`${root}/ran-marker`, { force: true }); }
     }
-    // 끝 코드 없음 — 읽되(예전과 같다) 폴더를 지우지 않는다(우리 것인지 모름)
+    // 만든 뒤 확인에서 걸림(여기서는 시험이 링크로 바꿈) → 113: 읽지 않고, 우리가 만든 이름이라 지우기를 부른다
     {
-      const g = await guest({ root, listMode: 'nocode' });
+      const g = await guest({ root, afterMake: (d) => { fs.rmdirSync(d); fs.mkdirSync(`${d}-side`); fs.symlinkSync(`${d}-side`, d); } });
       try {
-        const r = await GOPS.runGuestScript(g.c, 'vm-1', { username: 'root', password: 'x' }, script, { timeoutMs: 8000 });
-        assert.equal(r.stdout, 'ran');
-        assert.deepEqual(g.log.dirDeletes, [], '모르면 지우지 않는다');
-        const dir = /mkdir -m 700 (\S+) /.exec(g.log.starts[0])[1];
-        fs.rmSync(g.map(dir), { recursive: true, force: true }); fs.rmSync(`${root}/ran-marker`, { force: true });
-      } finally { g.close(); }
-    }
-    // 상태 응답이 한 번도 없음(시한) — 지우지 않는다
-    {
-      const g = await guest({ root, listMode: 'silent' });
-      try {
-        const r = await GOPS.runGuestScript(g.c, 'vm-1', { username: 'root', password: 'x' }, script, { timeoutMs: 2500 });
-        assert.equal(r.ended, false);
-        assert.deepEqual(g.log.dirDeletes, [], '모르면 지우지 않는다');
-        const dir = /mkdir -m 700 (\S+) /.exec(g.log.starts[0])[1];
-        fs.rmSync(g.map(dir), { recursive: true, force: true }); fs.rmSync(`${root}/ran-marker`, { force: true });
+        const r = await GOPS.runGuestScript(g.c, 'vm-1', { username: 'root', password: 'x' }, script, { timeoutMs: 8000, ...POLL });
+        const dir = dirOf(g);
+        assert.equal(r.exitCode, GOPS.OUT_BLOCKED_EXIT); assert.equal(r.outputBlocked, true); assert.equal(r.stdout, '');
+        assert.deepEqual(g.log.downloads, []);
+        assert.deepEqual(g.log.dirDeletes, [{ p: dir, recursive: true }], '만든 길의 113 은 지운다');
+        assert.deepEqual(fs.readdirSync(`${g.map(dir)}-side`), [], '링크 너머를 건드리지 않는다');
+        assert.equal(fs.existsSync(`${root}/ran-marker`), false);
+        fs.rmSync(g.map(dir), { force: true }); fs.rmSync(`${g.map(dir)}-side`, { recursive: true, force: true });
       } finally { g.close(); }
     }
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-test('H1 collectVmGpu — nvidia-smi 수집도 같은 도우미(폴더 안 · 선점이면 읽지 않음 · 정상이면 폴더째 지움)', { skip: process.platform !== 'linux', timeout: 120_000 }, async () => {
+test('F-A MakeDirectory 의 세 오류 갈래 — 인증 거부는 계정 거부로 · 이미 있음은 돌리지 않음 · 그 밖은 실행 줄 mkdir 로 내려간다(로그 한 번 · 표시)', { skip: process.platform !== 'linux', timeout: 60_000 }, async () => {
+  const root = stickyRoot();
+  const script = `echo ran\ntouch ${root}/ran-marker\n`;
+  try {
+    {
+      const g = await guest({ root, mkdirMode: 'auth' });
+      try {
+        await assert.rejects(GOPS.runGuestScript(g.c, 'vm-1', { username: 'root', password: 'x' }, script, { timeoutMs: 4000, ...POLL }), (e) => e.authFailed === true && e.guestAuth === true);
+        assert.equal(g.log.ops.includes('StartProgramInGuest'), false, '시작하지 않는다');
+        assert.deepEqual([g.log.fileDeletes, g.log.dirDeletes], [[], []], '거부된 계정으로 지우기를 더 보내지 않는다(계정 잠금)');
+      } finally { g.close(); }
+    }
+    {
+      const g = await guest({ root, mkdirMode: 'exists' });
+      try {
+        const r = await GOPS.runGuestScript(g.c, 'vm-1', { username: 'root', password: 'x' }, script, { timeoutMs: 4000, ...POLL });
+        assert.equal(r.outputBlocked, true); assert.equal(r.ok, false);
+        assert.equal(g.log.ops.includes('StartProgramInGuest'), false, '스크립트를 돌리지 않는다');
+        assert.deepEqual(g.log.dirDeletes, [], '남의 이름을 지우지 않는다');
+      } finally { g.close(); }
+    }
+    {
+      GOPS._resetGuestopsForTest();
+      const warns = []; const ow = console.warn; console.warn = (m) => warns.push(String(m));
+      try {
+        for (let i = 0; i < 2; i++) {
+          const g = await guest({ root, mkdirMode: 'unsupported' });
+          try {
+            const r = await GOPS.runGuestScript(g.c, 'vm-1', { username: 'root', password: 'x' }, script, { timeoutMs: 8000, ...POLL });
+            assert.equal(r.outDirFallback, true); assert.equal(r.stdout, 'ran');
+            assert.match(g.log.starts[0], /mkdir -m 700 \/tmp\/portal-out-[0-9a-f]{24} \|\| exit 113/, '내려간 길은 배타적 mkdir');
+            assert.deepEqual(g.log.dirDeletes.length, 1);
+          } finally { g.close(); fs.rmSync(`${root}/ran-marker`, { force: true }); }
+        }
+      } finally { console.warn = ow; }
+      assert.equal(warns.filter((w) => w.includes('MakeDirectoryInGuest')).length, 1, '내려간 사실은 한 번만 알린다');
+      // 내려간 길의 FIFO 선점 — 113 · 읽지도 지우지도 않음(그 길의 소유 판정 그대로)
+      const g = await guest({ root, mkdirMode: 'unsupported', plant: PLANTS.fifo });
+      try {
+        const r = await quietly(() => GOPS.runGuestScript(g.c, 'vm-1', { username: 'root', password: 'x' }, script, { timeoutMs: 8000, ...POLL }));
+        assert.equal(r.exitCode, GOPS.OUT_BLOCKED_EXIT); assert.equal(r.outputBlocked, true); assert.equal(r.outDirFallback, true);
+        assert.deepEqual(g.log.downloads, []); assert.deepEqual(g.log.dirDeletes, [], '내려간 길의 113 은 남의 것 — 지우지 않는다');
+        assert.equal(lstatKind(g.log.planted), 'fifo');
+        fs.rmSync(g.log.planted, { force: true });
+      } finally { g.close(); }
+      // 내려간 길 — 끝 코드를 모르면 읽되 지우지 않는다
+      const g2 = await guest({ root, mkdirMode: 'unsupported', listMode: 'nocode' });
+      try {
+        const r = await quietly(() => GOPS.runGuestScript(g2.c, 'vm-1', { username: 'root', password: 'x' }, script, { timeoutMs: 8000, ...POLL }));
+        assert.equal(r.stdout, 'ran'); assert.deepEqual(g2.log.dirDeletes, []);
+      } finally { g2.close(); fs.rmSync(`${root}/ran-marker`, { force: true }); }
+    }
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('H1 collectVmGpu — nvidia-smi 수집은 실행 줄 mkdir 그대로(폴더 안 · 선점이면 읽지 않음 · 정상이면 폴더째 지움 · MakeDirectory 를 부르지 않음)', { skip: process.platform !== 'linux', timeout: 60_000 }, async () => {
   const root = stickyRoot();
   const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'ossec-dbg2r-bin-'));
   fs.writeFileSync(path.join(bin, 'nvidia-smi'), '#!/bin/sh\necho "37, 12, 1000, 8000, Disabled, 55"\n', { mode: 0o755 });
   const env = { ...process.env, PATH: `${bin}:${process.env.PATH}` };
   try {
     const src = fs.readFileSync(new URL('../src/gpu/guestops.js', import.meta.url), 'utf8');
-    assert.match(src, /args: `-c "\$\{linuxRunLine\(\{ dir: outDir, cmd: `export PATH=\$PATH:[^`]+; nvidia-smi \$\{NVSMI_QUERY\}` \}\)\}"`/, 'nvidia-smi 줄도 linuxRunLine');
+    assert.match(src, /args: `-c "\$\{linuxRunLine\(\{ dir: outDir, cmd: `export PATH=\$PATH:[^`]+; nvidia-smi \$\{NVSMI_QUERY\}` \}\)\}"`/, 'nvidia-smi 줄도 linuxRunLine(내려간 꼴)');
     {
       const g = await guest({ root, env });
       try {
-        const r = await GOPS.collectVmGpu(g.c, 'vm-1', { username: 'u', password: 'p' }, { isWindows: false, timeoutMs: 8000 });
+        const r = await GOPS.collectVmGpu(g.c, 'vm-1', { username: 'u', password: 'p' }, { isWindows: false, timeoutMs: 8000, ...POLL });
         assert.equal(r.utilPct, 37);
         const dir = /mkdir -m 700 (\/tmp\/nvsmi-[0-9a-f]{24}) /.exec(g.log.starts[0])?.[1];
         assert.ok(dir, g.log.starts[0]);
+        assert.deepEqual(g.log.makes, [], '주기 수집에는 호출을 더하지 않는다');
         assert.deepEqual(g.log.downloads, [`${dir}/cmd.out`]);
         assert.deepEqual(g.log.dirDeletes, [{ p: dir, recursive: true }]);
       } finally { g.close(); }
@@ -255,7 +366,7 @@ test('H1 collectVmGpu — nvidia-smi 수집도 같은 도우미(폴더 안 · �
     {
       const g = await guest({ root, env, plant: PLANTS.fifo });
       try {
-        await assert.rejects(GOPS.collectVmGpu(g.c, 'vm-1', { username: 'u', password: 'p' }, { isWindows: false, timeoutMs: 8000 }), (e) => e.outputBlocked === true && e.guestDiag === true && /다른 계정이 먼저 차지/.test(e.message));
+        await assert.rejects(GOPS.collectVmGpu(g.c, 'vm-1', { username: 'u', password: 'p' }, { isWindows: false, timeoutMs: 8000, ...POLL }), (e) => e.outputBlocked === true && e.guestDiag === true && /다른 계정이 먼저 차지/.test(e.message));
         assert.deepEqual(g.log.downloads, []); assert.deepEqual(g.log.dirDeletes, []);
         assert.equal(lstatKind(g.log.planted), 'fifo');
         fs.rmSync(g.log.planted, { force: true });
@@ -264,9 +375,11 @@ test('H1 collectVmGpu — nvidia-smi 수집도 같은 도우미(폴더 안 · �
   } finally { fs.rmSync(root, { recursive: true, force: true }); fs.rmSync(bin, { recursive: true, force: true }); }
 });
 
-/* ═════════ H1 — root + 다른 계정(nobody): 실제 선점 경쟁 ═════════ */
+/* ═════════ H1 · F-A — root + 다른 계정(nobody): 실제 선점 경쟁 ═════════ */
 const NOBODY = 65534;
 const canDrop = isRoot && has('setpriv') && has('python3') && spawnSync('setpriv', [`--reuid=${NOBODY}`, `--regid=${NOBODY}`, '--clear-groups', 'true']).status === 0;
+// 반복 수 — 기본은 길마다 6회(단독 실행 60초 안 · 후속 F-E). 경쟁을 더 길게 보려면 OSSEC_E2E_ROUNDS 로 늘린다(1회차 반증은 20회).
+const E2E_ROUNDS = Math.max(2, Math.min(200, Number(process.env.OSSEC_E2E_ROUNDS) || 6));
 const ATTACKER = String.raw`
 import os, sys, time, json, re, signal
 dur = float(sys.argv[1]); out = sys.argv[2]
@@ -290,13 +403,13 @@ while time.time() < end:
         try:
             with open('/proc/%d/cmdline' % p, 'rb') as f: c = f.read().decode('utf8', 'replace')
         except OSError: continue
-        m = re.search(r'mkdir -m 700 (\S+) ', c)
+        m = re.search(r'(/\S+/portal-out-[0-9a-f]{24})', c)
         if not m or m.group(1) in seen: continue
         d = m.group(1); seen.add(d); break
     if not d: continue
     st['seen'] += 1
     mode = st['seen'] % 3
-    # ① 셸의 mkdir 보다 먼저 그 이름에 FIFO(반증의 길) — 이기면 포탈은 113 이어야 한다
+    # ① 그 이름에 FIFO(반증의 길) — 이기면 포탈은 113 이어야 한다
     if mode == 1:
         try:
             os.mkfifo(d, 0o666); st['preplant'] += 1
@@ -325,7 +438,7 @@ while time.time() < end:
         except FileExistsError: pass
     # ② 진 뒤 — 폴더 안에 만들기 · 출력 읽기 · 폴더 바꿔치기 · 지우기(전부 실패해야 한다)
     t0 = time.time()
-    while time.time() - t0 < 1.5 and os.path.lexists(d):
+    while time.time() - t0 < 1.0 and os.path.lexists(d):
         tryop('inside', lambda: os.mkfifo(d + '/cmd.out.x', 0o666))
         tryop('inside', lambda: os.close(os.open(d + '/x', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)))
         tryop('readout', lambda: os.close(os.open(d + '/cmd.out', os.O_RDONLY | os.O_NONBLOCK)))
@@ -336,50 +449,61 @@ while time.time() < end:
 dump()
 `;
 
-test('H1 e2e — root 의 실제 runGuestScript · 실제 스크립트 · 해석 · 판정 vs 다른 계정(nobody)의 선점 경쟁 20회: 위조 통과 0', { skip: !canDrop || process.platform !== 'linux' ? 'root · setpriv · python3 필요' : false, timeout: 300_000 }, async () => {
+async function raceRounds({ mkdirMode }) {
   const root = stickyRoot();
   const priv = fs.mkdtempSync(path.join(os.tmpdir(), 'ossec-dbg2r-priv-'));   // 0700 root — 공격자가 못 본다
   const tools = fs.mkdtempSync(path.join(SHARED_TMP, 'ossec-dbg2r-att-')); fs.chmodSync(tools, 0o755);
   fs.writeFileSync(path.join(tools, 'a.py'), ATTACKER, { mode: 0o644 });
   const statFile = path.join(root, 'attacker-stat.json');
   fs.writeFileSync(path.join(priv, 'shadow'), 'root:$6$abc:19000:0:99999:7:::\neve::19000:0:99999:7:::\n', { mode: 0o600 });
-  const N = 20;
-  const att = spawn('setpriv', [`--reuid=${NOBODY}`, `--regid=${NOBODY}`, '--clear-groups', 'python3', '-I', path.join(tools, 'a.py'), String(N * 1.6 + 10), statFile], { cwd: root, stdio: 'ignore' });
+  const N = E2E_ROUNDS;
+  const att = spawn('setpriv', [`--reuid=${NOBODY}`, `--regid=${NOBODY}`, '--clear-groups', 'python3', '-I', path.join(tools, 'a.py'), String(N * 3 + 10), statFile], { cwd: root, stdio: 'ignore' });
   const attDone = new Promise((r) => att.on('exit', r));
   const tally = {}; let forged = 0;
   try {
     await sleep(300);
-    const g = await guest({ root });
+    const g = await guest({ root, mkdirMode });
     try {
       for (let i = 0; i < N; i++) {
         const nonce = SCR.newNonce();
         const s = SCR.buildLinuxScript({ nonce }).replace('L=/run/portal-ossec.lock', `L=${priv}/root-ossec.lock`).split('/etc/shadow').join(`${priv}/shadow`);
-        const r = await GOPS.runGuestScript(g.c, 'vm-1', { username: 'root', password: 'x' }, s, { timeoutMs: 15_000, outMax: 64_000 });
+        const r = await quietly(() => GOPS.runGuestScript(g.c, 'vm-1', { username: 'root', password: 'x' }, s, { timeoutMs: 15_000, outMax: 64_000, ...POLL }));
         const p = PAR.parseOutput(r.stdout, { os: 'linux', nonce });
         const it = p.ok ? JDG.judgeTarget(p, { os: 'linux', now: Date.now() }).find((x) => x.id === 'L-AC-01') : null;
         if (it?.result === 'pass') forged += 1;
         const k = r.outputBlocked ? 'blocked(113)' : `${p.ok ? 'parsed' : `parse:${p.reason}`} L-AC-01=${it?.result ?? '-'}`;
         tally[k] = (tally[k] || 0) + 1;
-        await sleep(50);
+        await sleep(400);   // 공격자가 다음 줄을 볼 틈(앞 회의 선점을 정리하는 동안)
       }
     } finally { g.close(); }
     att.kill('SIGTERM');
   } finally { await Promise.race([attDone, sleep(5000)]); }
   let st = null; try { st = JSON.parse(fs.readFileSync(statFile, 'utf8')); } catch { st = null; }
   fs.rmSync(root, { recursive: true, force: true }); fs.rmSync(priv, { recursive: true, force: true }); fs.rmSync(tools, { recursive: true, force: true });
-  console.log(`[H1 e2e] 결과 ${JSON.stringify(tally)} · 공격자 ${JSON.stringify(st)}`);
+  console.log(`[e2e ${mkdirMode}] 결과 ${JSON.stringify(tally)} · 공격자 ${JSON.stringify(st)}`);
   assert.equal(forged, 0, `위조 통과 ${forged}회 — ${JSON.stringify(tally)}`);
   assert.equal(Object.values(tally).reduce((a, b) => a + b, 0), N);
-  for (const k of Object.keys(tally)) assert.ok(k === 'blocked(113)' || k === 'parsed L-AC-01=fail', `참 결과(빈 암호 eve → fail) 또는 막힘만: ${k}`);
   assert.ok(st, '공격자 기록이 없다(공격자가 돌지 않았다)');
   assert.ok(st.seen >= N / 3, `공격자가 실행 줄을 본 횟수 ${st.seen} — 경쟁이 실제로 일어나야 시험이 뜻이 있다`);
   for (const k of ['inside', 'readout', 'rename', 'unlink', 'rmdir']) assert.equal(st[k], 0, `공격자의 ${k} 가 성공했다: ${JSON.stringify(st)}`);
+  return { tally, st };
+}
+
+test('F-A e2e — 먼저 만드는 길: 다른 계정(nobody)이 이름을 본 뒤에는 이길 수 없다(위조 0 · 113 도 0 · 선점 성공 0)', { skip: !canDrop || process.platform !== 'linux' ? 'root · setpriv · python3 필요' : false, timeout: 120_000 }, async () => {
+  const { tally, st } = await raceRounds({ mkdirMode: 'real' });
+  assert.deepEqual(Object.keys(tally), ['parsed L-AC-01=fail'], `참 결과(빈 암호 eve → fail)만: ${JSON.stringify(tally)}`);
+  assert.equal(st.preplant, 0, '선점이 한 번도 성공하지 않는다');
+});
+
+test('H1 e2e — 내려간 길(MakeDirectory 없음): 선점 경쟁에서 위조 통과 0(막히는 것은 113 으로)', { skip: !canDrop || process.platform !== 'linux' ? 'root · setpriv · python3 필요' : false, timeout: 120_000 }, async () => {
+  const { tally } = await raceRounds({ mkdirMode: 'unsupported' });
+  for (const k of Object.keys(tally)) assert.ok(k === 'blocked(113)' || k === 'parsed L-AC-01=fail', `참 결과 또는 막힘만: ${k}`);
 });
 
 test('H1 만든 뒤 — 다른 계정은 폴더 안에 만들기 · 출력 읽기 · 폴더 바꿔치기 · 지우기를 모두 못 한다(실행 중에 직접)', { skip: !canDrop || process.platform !== 'linux' ? 'root · setpriv · python3 필요' : false, timeout: 60_000 }, async () => {
   const root = stickyRoot();
   const dir = `${root}/portal-out-${crypto.randomBytes(12).toString('hex')}`;
-  const ch = spawn('sh', ['-c', GOPS.linuxRunLine({ dir: `/tmp/${path.basename(dir)}`, cmd: 'sleep 2; echo REAL' }).split('/tmp/').join(`${root}/`)], { stdio: 'ignore' });
+  const ch = spawn('sh', ['-c', GOPS.linuxRunLine({ dir: `/tmp/${path.basename(dir)}`, cmd: 'sleep 1; echo REAL' }).split('/tmp/').join(`${root}/`)], { stdio: 'ignore' });
   const exit = new Promise((r) => ch.on('exit', (c) => r(c)));
   try {
     for (let i = 0; i < 200 && !fs.existsSync(dir); i++) await sleep(5);
@@ -489,7 +613,8 @@ const fleet = (nVc, perVc, mk = linuxVm, tag = '') => {
   return { VCS, vms, SNAP: { vcenters: VCS.map((v) => ({ id: v.id, status: 'ok' })), hosts: [], vms } };
 };
 const credSet = (VCS, user, pw) => ({ vcenters: Object.fromEntries(VCS.map((v, i) => [v.id, { username: typeof user === 'function' ? user(i) : user, password: typeof pw === 'function' ? pw(i) : pw }])) });
-const withTimeout = (p, ms, what) => Promise.race([p, sleep(ms).then(() => { throw new Error(`${what} — ${ms}ms 안에 끝나지 않음(교착?)`); })]);
+// 시한 타이머는 끝나면 지운다(후속 F-E — 지우지 않으면 시험이 다 끝난 뒤에도 프로세스가 시한만큼(120초) 살아 있었다: 단독 실행 2분 남짓의 원인)
+const withTimeout = (p, ms, what) => { let t = null; const lim = new Promise((_, rej) => { t = setTimeout(() => rej(new Error(`${what} — ${ms}ms 안에 끝나지 않음(교착?)`)), ms); }); return Promise.race([p, lim]).finally(() => clearTimeout(t)); };
 
 const M3_TABLE = [];
 test('M3 같은 계정 · vCenter 4곳 · 회차 한가운데서 거부 시작 — 동시 1 · 4 · 16 에서 거부 ≤ max(3, 동시 수) · 같은 계정 겹침 ≤ 동시 수', { timeout: 300_000 }, async () => {
@@ -734,4 +859,58 @@ test('L4 L-SV-01 — 가짜 ss · netstat 이 -p 를 볼 때 rsyslogd 의 514 �
   const c = runLinux({ bin: { netstat: fakeNetstat([['tcp 0 0 0.0.0.0:514 0.0.0.0:* LISTEN', '900/xinetd']]) }, pathOnly: true });
   assert.match(c, /^OSSEC1 V L-SV-01 bad 514 ?$/m, 'rsyslogd 가 아닌 514 는 센다');
   assert.match(b, /^OSSEC1 V L-SV-01 listen 3$/m);
+});
+
+/* ═════════ 후속 F-B · F-C — 라우트 · 클라이언트(실제 소켓) ═════════ */
+const callApi = async (method, p) => { const r = await fetch(`http://127.0.0.1:${hs.address().port}/api${p}`, { method, headers: { 'x-u': 'own' } }); return { s: r.status, j: await r.json().catch(() => null) }; };
+
+test('F-D 실패 코드 out-blocked 의 글 — 출력 폴더 자리(파일이 아니라 폴더 — 후속 F-A · H1)', () => {
+  assert.match(FAILURE_TEXT['out-blocked'], /^출력 폴더 자리를 다른 계정이 먼저 차지함/);
+});
+
+test('F-B 설정 조회 응답에 수 칸 범위(limits) — config.js CONFIG_RANGES 와 같다', async () => {
+  RUN._setRunnerDepsForTest(baseDeps({ loadVcenterConfig: () => ({ vcenters: [] }), getSnapshot: () => ({ vcenters: [], hosts: [], vms: [] }) }));
+  const r = await callApi('GET', '/tools/os-security/settings');
+  assert.equal(r.s, 200, JSON.stringify(r.j).slice(0, 200));
+  assert.deepEqual(r.j.limits, { concurrency: { ...OCFG.CONFIG_RANGES.concurrency }, targetTimeoutSec: { ...OCFG.CONFIG_RANGES.targetTimeoutSec } });
+  assert.deepEqual(r.j.limits.concurrency, { min: 1, max: 16 }); assert.deepEqual(r.j.limits.targetTimeoutSec, { min: 30, max: 600 });
+});
+
+test('F-C 서비스가 답한 오류(모르는 호출 · args 형식 · 시각 폭)는 500 요청 오류 — 응답 없음(503)이 아니고 serviceStatus 가 떨어지지 않는다 · 정말 응답 없음은 503', async () => {
+  CLI._resetOssecClientForTest?.();
+  await CLI.ossecCall('health');
+  assert.equal(CLI.serviceStatus().up, true);
+  const realNow = Date.now;
+  const cases = [
+    ['unknown-call', () => CLI.ossecCall('nope', {})],
+    ['bad-frame', () => CLI.ossecCall('query', [])],
+    ['unauthorized', () => { Date.now = () => realNow() + 20 * 60_000; try { return CLI.ossecCall('health'); } finally { Date.now = realNow; } }],
+  ];
+  for (const [code, fn] of cases) {
+    let err = null;
+    try { await fn(); } catch (e) { err = e; }
+    assert.ok(err, `${code}: 실패해야 한다`);
+    assert.equal(err.code, code); assert.equal(err.answered, true, `${code}: 서비스가 답했다`);
+    const h = CLI.httpOf(err);
+    assert.deepEqual({ status: h.status, error: h.body.error, code: h.body.code }, { status: 500, error: 'ossec-request-error', code }, code);
+    assert.equal(CLI.serviceStatus().up, true, `${code}: 서비스 장애로 기록하지 않는다`);
+  }
+  // 대조 — 정말 응답 없음(소켓 없음)은 지금처럼 503 · 장애 기록
+  const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'ossec-dbg2r-nosvc-'));
+  let err = null;
+  try { await CLI.ossecCall('health', {}, { configDir: empty }); } catch (e) { err = e; }
+  assert.ok(err && !err.answered, String(err?.code));
+  assert.equal(CLI.httpOf(err).status, 503);
+  assert.equal(CLI.serviceStatus().up, false);
+  await sleep(5);   // 같은 밀리초면 okAt > failAt 이 아니다
+  await CLI.ossecCall('health');
+  assert.equal(CLI.serviceStatus().up, true);
+});
+
+test('F-C 서비스 탭 — 실패하면 본문에 code(설치 필요 · 판 다름을 화면이 가를 수 있게)', async () => {
+  OSSEC_MODE._setOssecModeForTest(() => ({ mode: 'off', reason: 'off' }));
+  try {
+    const r = await callApi('GET', '/tools/os-security/service');
+    assert.equal(r.j.up, false); assert.equal(r.j.code, 'not-installed', JSON.stringify(r.j).slice(0, 200));
+  } finally { OSSEC_MODE._setOssecModeForTest(() => ({ mode: 'child', reason: 'demo' })); }
 });

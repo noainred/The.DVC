@@ -47,7 +47,9 @@ export async function ossecCall(call, args = {}, { timeoutMs, configDir = config
     if (call === 'health') last.health = r;
     return r;
   } catch (e) {
-    if (UNAVAILABLE_CODES.includes(e?.code)) { last.failAt = Date.now(); last.error = String(e.message || e).slice(0, 300); last.code = e.code; }
+    // 서비스가 봉인을 풀고 이 요청의 표지로 답한 오류(answered)는 장애가 아니다 — 살아 있다는 신호로 센다(후속 F-C: 포탈 쪽 요청 실수 · 시각 폭이 '응답 없음' 으로 기록됐다)
+    if (e?.answered) { last.okAt = Date.now(); last.error = null; last.code = null; }
+    else if (UNAVAILABLE_CODES.includes(e?.code)) { last.failAt = Date.now(); last.error = String(e.message || e).slice(0, 300); last.code = e.code; }
     throw e;
   }
 }
@@ -58,8 +60,20 @@ export function serviceStatus() {
 }
 
 /** 라우트용 — 보안 서비스 오류를 HTTP 로. 응답 없음은 503, 서비스가 정한 400 · 403 · 404 · 409 는 그대로. */
+/**
+ * 후속 F-C — 오류가 어디로 가는가(위에서부터 먼저 맞는 것):
+ *  | 오류 | HTTP | error |
+ *  | not-installed | 503 | ossec-not-installed |
+ *  | 서비스가 답한(answered) unknown-call · bad-frame · unauthorized(시각 폭 · 되보내기) | 500 | ossec-request-error(code · 사유) |
+ *  | 답하지 못함: unavailable · no-token · timeout · closed · version-mismatch · unauthorized(봉인 못 풂 · 다른 요청의 응답) · bad-frame(응답이 JSON 아님) | 503 | ossec-unavailable |
+ *  | too-large(요청 쪽) | 400 | too-large |
+ *  | 서비스가 정한 400 · 403 · 404 · 409 | 그대로 | code(403 은 forbidden) |
+ *  | 그 밖 | 500 | code |
+ */
+export const REQUEST_ERROR_CODES = Object.freeze(['unknown-call', 'bad-frame', 'unauthorized']);
 export function httpOf(e) {
   if (e?.code === NOT_INSTALLED) return { status: 503, body: { ok: false, error: 'ossec-not-installed', code: NOT_INSTALLED, reason: e.reason || 'no-unit', message: notInstalledText(e.reason) } };
+  if (e?.answered && REQUEST_ERROR_CODES.includes(e?.code)) return { status: 500, body: { ok: false, error: 'ossec-request-error', code: e.code, message: `보안 서비스 요청 오류(${e.code}) — ${String(e?.message || '').slice(0, 160)}` } };
   if (UNAVAILABLE_CODES.includes(e?.code)) {
     const s = serviceStatus();
     return { status: 503, body: { ok: false, error: 'ossec-unavailable', code: e.code, message: e.code === 'version-mismatch' ? '포탈과 보안 서비스의 판이 다릅니다 — 둘 다 다시 시작하세요' : '보안 서비스가 응답하지 않습니다', lastOkAt: s.okAt } };

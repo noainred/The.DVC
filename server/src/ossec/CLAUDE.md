@@ -48,8 +48,9 @@
 - 후보에서 뺌: 꺼진 VM · 뺀 대상 · 끈 vCenter · 고른 대상 밖 · 위임 · vCLS 시스템 VM(`isSystemVm` → `skipped.system`).
 - 주기: 켠 시각 뒤의 슬롯만 · 놓친 슬롯은 3시간(CATCHUP_MS) 안 · 슬롯은 포탈 시각(`util/dayKey.js DAY_OFFSET_MIN`).
 - id: vCenter id 는 등록부와 같은 규칙(`VC_ID_RE` — 1~128자 · 제어 문자만 거부) · 대상 id `vm|<idPart(vCenter id)>|<instanceUuid>`(안전 글자 밖 %XX · 짝 없는 대리 문자 %uXXXX).
-- 게스트 출력(`gpu/guestops.js linuxRunLine`): /tmp 에 파일을 직접 두지 않고 전용 폴더(`mkdir -m 700` · umask 077) 안에 · 이미 있으면 113(`OUT_BLOCKED_EXIT`) — 읽지도 지우지도 않고 `out-blocked` ·
-  소유가 확인된 폴더만 통째로 지움. 옛 `set -C` 는 FIFO 를 막지 못했다(위조 통과 재현). Windows 줄은 `/s /c "…"`(선점 방지 없음 · 실기 미검증).
+- 게스트 출력(`gpu/guestops.js`): /tmp 에 파일을 직접 두지 않고 전용 폴더 안에 — 이름이 명령줄(`/proc/<pid>/cmdline`)에 보이기 **전에** `MakeDirectoryInGuest` 로 먼저 만들고
+  실행 줄은 확인만(`linuxRunLine made` — 진짜 폴더 · 링크 아님 · 우리 소유 · chmod 700 · 아니면 113) · 그 호출이 안 되면 실행 줄의 `mkdir -m 700` 으로 내려감(`outDirFallback` · 이름을 먼저 차지하면 113) ·
+  113(`OUT_BLOCKED_EXIT`)이면 읽지 않고 `out-blocked` · 우리 것이 확인된 폴더만 통째로 지움. 옛 `set -C` 는 FIFO 를 막지 못했다(위조 통과 재현). `MakeDirectoryInGuest` · Windows 줄(`/s /c "…"`)은 실기 미검증.
 - 스크립트(`script.js`)는 고정 — 끼우는 값은 회차 표지 하나 · 읽기 전용 · 파일 본문 · 암호 해시 · 키를 내보내지 않음 · 줄마다 `timeout 20` · 잠금은 남이 먼저 못 만드는 곳에만(root /run · 자기 HOME) ·
   rpm 은 끝났을 때만 · 포트 칸은 '-' 로 늘 · POSIX sh · ASCII · os-release 를 source 하지 않음. /etc/shadow 빈 줄은 계정 아님 ·
   faillock.conf 는 등호 없는 꼴 · 마지막 줄 · 꼬리 주석 · CR 을 받고 해석 못 하면 못 읽음 · rsyslogd · syslog-ng 가 듣는 514 는 r-서비스 아님(`-ltnp`) · awk 정규식 리터럴 안에 `[/]` 금지.
@@ -76,4 +77,5 @@
 - 빼기는 기한이 지나도 저절로 다시 넣지 않는다(결정 24) · 예외는 기한이 지나면 원래 결과.
 - 응답 없음은 503 `ossec-unavailable`(화면은 0 으로 채우지 않음) · 설치 필요는 503 `ossec-not-installed`(+ `reason` — 할 일은 사유마다) · 설치 방법은 '보안 서비스' 탭 한 곳.
 
-2회차 후속(진행 중 — 끝나면 채운다): 게스트 출력 폴더를 `MakeDirectoryInGuest` 로 먼저 만들기 · 설정 조회 `limits` · 서비스가 답한 오류의 HTTP 분류.
+- 서비스가 봉인을 풀고 요청 표지로 **답한** 오류(`answered`)는 응답 없음이 아니다 — 장애로 기록하지 않고 회차를 멈추지 않으며, 요청 실수(unknown-call · bad-frame · unauthorized)는 500 `ossec-request-error`(`client.js httpOf`).
+- 설정 조회는 수 칸 범위 `limits`(`CONFIG_RANGES`)를 싣는다 — 화면에 숫자를 박지 않는다.
