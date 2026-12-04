@@ -1,6 +1,6 @@
 import './_isolateConfig.js';
 /**
- * v3.78.2 — 롤백 저널 파일을 두 프로세스가 같은 순간 처음 열 때 WAL 전환 경합(util/sqliteOpen.js applyStdPragmas).
+ * v3.79.1 — 롤백 저널 파일을 두 프로세스가 같은 순간 처음 열 때 WAL 전환 경합(util/sqliteOpen.js applyStdPragmas).
  *
  * 무엇이 깨졌나: `PRAGMA journal_mode=WAL` 은 읽기 트랜잭션을 연 채 쓰기 잠금으로 올린다. 그때 다른 연결이 쓰기 예약 잠금을 쥐고 있으면
  *   SQLite 는 교착을 피하려고 busy 처리기 없이 곧바로 SQLITE_BUSY 를 준다 — busy_timeout 이 지켜 주지 않는다(장벽으로 맞춘 재현 120회 중
@@ -32,7 +32,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 const SQ = await import('../src/util/sqliteOpen.js');
 const SQ_URL = new URL('../src/util/sqliteOpen.js', import.meta.url).href;
-const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'walrace3782-'));
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'walrace3791-'));
 after(() => { try { fs.rmSync(TMP, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다 */ } });
 
 const lockErr = () => Object.assign(new Error('database is locked'), { errcode: 5 });

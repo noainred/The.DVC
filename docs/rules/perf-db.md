@@ -108,7 +108,7 @@
 - **시계열 prune 스로틀 + ts 인덱스**: 매 샘플 DELETE 스캔 금지 — N틱마다 1회(store 10틱·metrics 20틱·idrac.poller 10틱). `DELETE WHERE ts<?`는 `ts` 단독 인덱스가 있어야 풀스캔을 피한다(복합 `(server_id,ts)`로는 못 탐).
 - **ETag/304**(`util/compress.js`): res.json 래퍼가 본문 SHA-1로 약한 ETag를 발급하고 If-None-Match 일치 시 304(본문 0바이트). 이 래퍼는 res.end로 직접 종료해 Express 기본 ETag가 동작하지 않으므로, 응답 경로 수정 시 ETag 발급을 없애면 프론트 `pollFetch`의 304 지원이 통째로 죽는다(과거 실제 그 상태였음 — 15초 폴 × 30초 스냅샷이면 절반이 무변동 재전송).
 - **SQLite PRAGMA**: idrac/metrics/logs DB는 `WAL + synchronous=NORMAL + busy_timeout=3000`(단건 insert 5ms→0.01ms 실측). **ipam.db만 예외** — 외부 프로그램이 직접 읽는 공유 파일이라 저널 기본(DELETE) 유지 + busy_timeout만. WAL 전환 금지(외부 리더의 -wal/-shm 호환 미확인).
-  ⚠ v3.78.2(`util/sqliteOpen.js applyStdPragmas`): **WAL 전환 경합은 busy_timeout 이 지켜 주지 않는다** — 롤백 저널 파일(옛 판 · 외부 도구가 만든 파일)을 두 프로세스가 같은 순간 처음 열면
+  ⚠ v3.79.1(`util/sqliteOpen.js applyStdPragmas`): **WAL 전환 경합은 busy_timeout 이 지켜 주지 않는다** — 롤백 저널 파일(옛 판 · 외부 도구가 만든 파일)을 두 프로세스가 같은 순간 처음 열면
   진 쪽이 교착 회피로 busy 처리기 없이 곧바로 SQLITE_BUSY 를 받았다(장벽으로 맞춘 재현 120회 중 22회 · 0~1ms · 그 모듈은 30초 뒤 다시 열 뿐이라 그동안 저장이 꺼졌다 —
   `periodicBackup3590` ⑭ 가 v3.76.1 · v3.78.0 릴리스 실행을 막았다). 원인: 전환은 읽기 트랜잭션을 연 채 쓰기 잠금으로 올리고, 다른 연결이 쓰기 예약 잠금(RESERVED)을 쥐고 있으면
   SQLite 는 그 단계에서 busy 처리기를 부르지 않는다. **고친 방법 — '전환할 수 있는가' 는 전환 자체로만 확인하고, 그 사이는 잠금을 아는 짧은 조각으로 기다린다**:
@@ -128,7 +128,7 @@
   롤백 K=4 160/160 · 빈 파일 K=8 320/320 · 실제 periodic 모듈 동시 첫 열기 0/100 실패(수정 전 15/60).
   **달라진 대기**: 다른 연결이 롤백 저널 파일의 RESERVED 를 오래 쥔 경우 예전 0ms(즉시 실패) → 최대 busy_timeout 동기 대기(retryOnLock 5회면 시도마다). 그 크기는 main 에서
   배타 · 공유 잠금을 만난 경우와 같은 최악이고, 쓰는 연결을 busy_timeout 만큼 기다리는 것은 다른 모든 쓰기의 약속과 같다.
-  회귀 `sqliteWalRace3782`(흉내 연결 — 교착 회피 즉시 BUSY · busy 처리기 대기 · K1 · L1 · D1 · D2 · 시한 끝 무렵 풀림 · 반 조각씩 기다리는 회차 · 헛돌기 상한 ·
+  회귀 `sqliteWalRace3791`(흉내 연결 — 교착 회피 즉시 BUSY · busy 처리기 대기 · K1 · L1 · D1 · D2 · 시한 끝 무렵 풀림 · 반 조각씩 기다리는 회차 · 헛돌기 상한 ·
   **모든 잠금 대기 문장의 busy_timeout ≤ 그 순간 남은 시간** / 실제 SQLite 잠금 보유 프로세스(1.5초 보유 · 시한 초과 · 놓고 곧바로 WAL 로 길게 쓰기) / 실제 두 프로세스 16판) —
   변이 22종 중 21종 잡힘(수정 전 main · 1315100b1 · b31c8b069 판 통째 · ROLLBACK 없음 · 조각 없음 · 조각이 남은 시간을 넘음 · 첫 대기 시간 빼지 않음 · 상한 없음 · 상한 상수 20 ·
   상한 계수 1 · BEGIN 의 잠금 아닌 오류 삼킴 · 시한 확인 없음 · 조각 끝에 던짐 · 시한 2배 · 조각 1초 등). 남은 하나는 'ROLLBACK 실패를 삼킴' — 새 연결엔 진행 중인 문장이 없어 닿지 않는

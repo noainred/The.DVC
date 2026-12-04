@@ -93,6 +93,7 @@ const KEEP_CURSOR = '읽은 위치 · 기준선 — 되돌리면 이미 처리�
 const KEEP_KEY = 'CVP 설정 백업 비밀 줄 지문 키 — 되돌리면 지문 세대가 바뀌어 비밀 줄 비교가 한 번 끊긴다(지금 파일이 없을 때만 백업에서 — 재해 복구 · v3.60)';
 const KEEP_OBSERVED = '마지막으로 본 수집 대상의 상태 — 되돌리면 백업 뒤 바뀐 대상을 옛 값으로 판정한다(지금 파일이 없을 때만 백업에서 — 재해 복구 · v3.74.1)';
 const KEEP_SWITCH = '본인 OTP 로 켜는 장비 조작 스위치 · 장비에 건 받는 주소 비밀 — 되돌리면 OTP 없이 원격 전원이 다시 켜지거나 장비 구독의 비밀과 어긋난다(v3.56)';
+const KEEP_HOLD = '보안 자료 꾸러미의 보류 목록 · 지금 판 — 되돌리면 앞 판으로 되돌려 보류한 판을 다음 확인이 다시 적용한다(지금 파일이 없을 때만 백업에서 — v3.79 점검 A3-01)';
 export const RESTORE_KEEP_CURRENT = new Map([
   // 메일 · 알림 발송 기록
   ...['alerts-state.json', 'backup-stale-alert-state.json', 'bareos-digest-state.json', 'bareos-health-state.json', 'bareos-mail-state.json',
@@ -115,6 +116,8 @@ export const RESTORE_KEEP_CURRENT = new Map([
   ['collector-power-state.json', KEEP_OBSERVED],
   // v3.52 물리서버 원격 전원 · LED 켜기(⑦ ⑥) · 이벤트 구독(⑬)
   ...['bm-power.json', 'bm-events.json'].map((n) => [n, KEEP_SWITCH]),
+  // v3.79 보안 자료 꾸러미 — 보류(held)는 '되돌린 판을 다시 적용하지 않는다' 의 근거다(설계 §9 S-02)
+  ['secfeed-state.json', KEEP_HOLD],
 ]);
 /** v3.52 지금 파일이 없어도 백업에서 되살리지 않는 것(KEEP_SWITCH — 재해 복구의 ‘없으면 백업 그대로’ 예외 · 시험이 고정). */
 export const RESTORE_NEVER_FROM_BACKUP = new Set([...RESTORE_KEEP_CURRENT].filter(([, why]) => why === KEEP_SWITCH).map(([n]) => n));

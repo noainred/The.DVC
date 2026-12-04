@@ -72,6 +72,7 @@ describe('IMP-07 — edgelog/spec.js 표가 실재하고 빠짐이 없다', () =
       ['isidu/digest.js', '중앙 전용(v2.742 종합 메일 — 엣지는 틱을 돌리지 않는다. 상태는 설정 › 수집 › 아이실론 › 종합 메일이 말한다)'],
       ['cvp/faultScan.js', '중앙 전용(CVP 장애 전이·DB·알림, v2.640) — health/services.js CENTRAL_ONLY_SPEC 에 등재'],
       ['svcstatus/poller.js', '중앙 전용(포탈 서비스 상태 — 중앙이 재는 대상 · 엣지 측정은 agent/svcStatusWorker.js 가 spec 에 따로 등재, v3.54) — health/services.js CENTRAL_ONLY_SPEC 에 등재'],
+      ['secfeed/service.js', '중앙 전용(보안 자료 꾸러미 — 중앙만 릴리스에서 받는다 · 엣지는 받지 않는다, v3.79) — health/services.js CENTRAL_ONLY_SPEC 에 등재'],
       ['inventory/osRecorder.js', '중앙 전용(실제 OS 기록 — 엣지가 올린 vm.gos 를 중앙 스냅샷에서 기록 · 엣지는 기동하지 않는다, v3.69) — health/services.js CENTRAL_ONLY_SPEC 에 등재'],
       ['xferspeed/poller.js', '중앙 전용(법인 간 전송 속도 측정 — 중앙이 엣지와 10MB 를 주고받는다, v2.735) — health/services.js CENTRAL_ONLY_SPEC 에 등재'],
       ['central/svcmonSilence.js', '중앙 전용(엣지 무보고 감시) — 엣지에서 읽으면 늘 비어 있다'],
