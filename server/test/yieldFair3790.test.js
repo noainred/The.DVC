@@ -181,3 +181,30 @@ test('④ ISL 단서 — 스위치 사이에 양보한다(portSeries 는 마이�
   assert.equal(out.size, 19);
   assert.ok(spent >= 15, `스위치 19대 — 루프 ${spent}바퀴(스위치 사이에 양보)`);
 });
+
+/* ───────────── ⑤ CVP 엔드포인트 MAC — 법인 판정은 vCenter 별 한 번 ───────────── */
+
+test('⑤ CVP 엔드포인트 MAC 고르기 — 법인 판정이 항목(호스트 · VM)마다 datacenters.json 을 stat 하지 않는다', async (t) => {
+  if (!sqlite) return t.skip('node:sqlite 없음');
+  const P = await import('../src/cvp/poller.js');
+  const DC = await import('../src/datacenter/store.js');
+  const { config } = await import('../src/config.js');
+  assert.ok(!config.agent?.centralUrl, '중앙(법인 판정이 도는 쪽)으로 돈다');
+  DC.addDatacenter({ id: 'corp-y', name: 'Y 법인' });
+  DC.setVcenterDatacenter('vc-y0', 'corp-y');
+  const mac = (i) => `00:50:56:${(i >> 16 & 255).toString(16).padStart(2, '0')}:${(i >> 8 & 255).toString(16).padStart(2, '0')}:${(i & 255).toString(16).padStart(2, '0')}`;
+  const hosts = Array.from({ length: 60 }, (_, i) => ({ id: `h${i}`, vcenterId: `vc-y${i % 3}`, nics: [{ mac: mac(i) }] }));
+  const vms = Array.from({ length: 900 }, (_, i) => ({ id: `vm${i}`, vcenterId: `vc-y${i % 3}`, host: `h${i % 60}`, dev: { nics: [{ mac: mac(10_000 + i) }] } }));
+  const file = path.join(config.configDir, 'datacenters.json');
+  const real = fs.statSync; let stats = 0;
+  fs.statSync = function (p, ...a) { if (String(p) === file) stats += 1; return real.call(this, p, ...a); };
+  let out;
+  try { out = await P.endpointMacsFor({ id: 'cvp-y', datacenterId: 'corp-y' }, { endpointPerCycle: 5000 }, { now: NOW, snap: { hosts, vms } }); }
+  finally { fs.statSync = real; }
+  assert.ok(stats <= 6, `호스트 60 · VM 900 → datacenters.json stat ${stats}번 — vCenter(3개) 별 한 번이어야 한다`);
+  // 판정은 그대로 — 법인(corp-y = vc-y0)의 호스트 · VM MAC 만 고른다
+  const want = new Set([...hosts.filter((h) => h.vcenterId === 'vc-y0').map((h) => h.nics[0].mac), ...vms.filter((v) => v.vcenterId === 'vc-y0').map((v) => v.dev.nics[0].mac)]
+    .map((m) => m.replace(/:/g, '').toLowerCase()));
+  assert.ok(Array.isArray(out) && out.length === want.size, `고른 MAC ${out?.length} — 법인 몫 ${want.size}`);
+  assert.ok(out.every((m) => want.has(String(m).replace(/[:.-]/g, '').toLowerCase())), '다른 법인 MAC 이 섞이지 않는다');
+});
