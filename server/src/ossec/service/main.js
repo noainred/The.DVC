@@ -21,15 +21,14 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { config } from '../../config.js';
+import { resolveConfigDir } from '../../util/configDir.js';   // config.js 를 불러오지 않는다 — 그 모듈이 secretVault 를 동적으로 불러온다(5축 2-2)
 import { atomicWriteFileSync } from '../../util/atomicWrite.js';
 import { socketPathFor, ensureToken, parseRequest, readLine, PROTOCOL_V, REQUEST_MAX_BYTES, ossecDirOf } from '../rpc.js';
 import { openOssecDb } from './db.js';
+import { readAppVersion } from '../appVersion.js';
 import { createHandlers } from './handlers.js';
 
-const PKG_URL = new URL('../../../package.json', import.meta.url);
-/** 디스크의 판 — 못 읽으면 null(판이 바뀐 것으로 치지 않는다: 업그레이드가 폴더를 바꾸는 순간 잠깐 없을 수 있다). */
-export function readAppVersion(url = PKG_URL) { try { const v = JSON.parse(fs.readFileSync(url, 'utf8')).version; return typeof v === 'string' && v ? v : null; } catch { return null; } }
+export { readAppVersion };
 const APP = readAppVersion() || '';
 const MAX_CONN = 32;
 export const EXIT_ALREADY_RUNNING = 3;
@@ -57,7 +56,7 @@ export function watchAppVersion({ started = APP, read = readAppVersion, onChange
  * 서비스 하나를 띄운다(시험도 같은 함수를 쓴다). 소켓이 남아 있으면 — 아무도 듣지 않을 때만 지운다(살아 있는 서비스를 가로채지 않게).
  * @returns {Promise<{ server: net.Server, socketPath: string, close: () => Promise<void> }>}
  */
-export async function startService({ configDir = config.configDir, dir = ossecDirOf(configDir), dbFile = path.join(dir, 'ossec.db'), now = () => Date.now(), log = console } = {}) {
+export async function startService({ configDir = resolveConfigDir(), dir = ossecDirOf(configDir), dbFile = path.join(dir, 'ossec.db'), now = () => Date.now(), log = console } = {}) {
   // 보안 서비스의 것은 한 폴더에(0700) — systemd 단위가 설정 폴더를 가리고 이 폴더만 보이게 한다.
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   if (process.platform !== 'win32') { try { fs.chmodSync(dir, 0o700); } catch { /* 이미 있는 폴더 — 소켓 · 토큰 0600 이 다음 방어 */ } }

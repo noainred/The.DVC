@@ -22,12 +22,12 @@
 
 | 항목 | 값 |
 |---|---|
-| 엔드포인트 | **1708개** |
+| 엔드포인트 | **1718개** |
 | 마운트 그룹 | 15개 |
-| 라우트 파일 | 170개 |
-| GET | 907개 |
-| POST | 543개 |
-| PUT | 168개 |
+| 라우트 파일 | 171개 |
+| GET | 915개 |
+| POST | 544개 |
+| PUT | 169개 |
 | PATCH | 3개 |
 | DELETE | 87개 |
 
@@ -46,7 +46,7 @@
 | [`/api/ping`](#apiping) | 16 | 네트워크 Ping 모니터링(조회=인증, 대상 관리=관리자). |
 | [`/metrics`](#metrics) | 1 | Prometheus/OTel 익스포터(선택 토큰). |
 | [`/api/v1`](#apiv1) | 21 | **외부 포탈용 공개 조회 API**(v2.562). 전용 API 키(`X-Api-Key`)로 인증하고 조회 전용이다. 상세는 [API-PUBLIC.md](API-PUBLIC.md). |
-| [`/api`](#api) | 1028 | 포탈 화면이 쓰는 **주 조회·작업 API**. `authMiddleware + requireEnrolled` 뒤이고, `/tools/*` 는 `toolGate` 가 사용자별 도구 권한을 집행한다. |
+| [`/api`](#api) | 1038 | 포탈 화면이 쓰는 **주 조회·작업 API**. `authMiddleware + requireEnrolled` 뒤이고, `/tools/*` 는 `toolGate` 가 사용자별 도구 권한을 집행한다. |
 | [`/dl`](#dl) | 2 | 중앙 업그레이드 소스(`versions.json` + 번들). **공개**다. |
 
 ---
@@ -1468,6 +1468,16 @@ Prometheus/OTel 익스포터(선택 토큰).
 | GET | `/tools/network-check` | 권한 `tools` | [server/src/routes/api/checksLogs.js:257](../server/src/routes/api/checksLogs.js#L257) |
 | GET | `/tools/orphan-vmdk` | 권한 `tools` | [server/src/routes/api/toolsCapacity.js:2003](../server/src/routes/api/toolsCapacity.js#L2003) |
 | GET | `/tools/orphan-vmdk/datastores` | 권한 `tools` | [server/src/routes/api/toolsCapacity.js:1967](../server/src/routes/api/toolsCapacity.js#L1967) |
+| GET | `/tools/os-security` | — | [server/src/routes/api/osSecurity.js:82](../server/src/routes/api/osSecurity.js#L82) |
+| GET | `/tools/os-security/check` | — | [server/src/routes/api/osSecurity.js:104](../server/src/routes/api/osSecurity.js#L104) |
+| GET | `/tools/os-security/checks` | — | [server/src/routes/api/osSecurity.js:100](../server/src/routes/api/osSecurity.js#L100) |
+| POST | `/tools/os-security/run` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/osSecurity.js:179](../server/src/routes/api/osSecurity.js#L179) |
+| GET | `/tools/os-security/runs` | — | [server/src/routes/api/osSecurity.js:122](../server/src/routes/api/osSecurity.js#L122) |
+| GET | `/tools/os-security/service` | — | [server/src/routes/api/osSecurity.js:132](../server/src/routes/api/osSecurity.js#L132) |
+| GET | `/tools/os-security/settings` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/osSecurity.js:147](../server/src/routes/api/osSecurity.js#L147) |
+| PUT | `/tools/os-security/settings` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/osSecurity.js:160](../server/src/routes/api/osSecurity.js#L160) |
+| GET | `/tools/os-security/target` | — | [server/src/routes/api/osSecurity.js:117](../server/src/routes/api/osSecurity.js#L117) |
+| GET | `/tools/os-security/targets` | — | [server/src/routes/api/osSecurity.js:109](../server/src/routes/api/osSecurity.js#L109) |
 | GET | `/tools/part-faults` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/partFaults.js:366](../server/src/routes/api/partFaults.js#L366) |
 | POST | `/tools/part-faults/ack` | 역할 `admin/operator` · 권한 `tools` · `fullScopeOnly` · `textFields` | [server/src/routes/api/partFaults.js:532](../server/src/routes/api/partFaults.js#L532) |
 | POST | `/tools/part-faults/close` | 역할 `admin` · `fullScopeOnly` · `textFields` | [server/src/routes/api/partFaults.js:514](../server/src/routes/api/partFaults.js#L514) |
@@ -1886,7 +1896,7 @@ Prometheus/OTel 익스포터(선택 토큰).
 
 | 이름 | 붙은 라우트 | 뜻 |
 |---|---:|---|
-| `fullScopeOnly` | 383 | **전체 범위 계정만**. vCenter 범위를 지정한 계정은 403 — 그 자원에 법인 축이 없어 교집합할 수 없기 때문이다(빈 목록을 주면 '장비 0대' 라는 거짓이 된다). |
+| `fullScopeOnly` | 386 | **전체 범위 계정만**. vCenter 범위를 지정한 계정은 403 — 그 자원에 법인 축이 없어 교집합할 수 없기 때문이다(빈 목록을 주면 '장비 0대' 라는 거짓이 된다). |
 | `fleetOnly` | 227 | **전체 범위 계정만**(v2.607 AUTHZ2607-04·07 — 중앙 IPAM 스캔·중앙 인벤토리·감사 로그처럼 전 법인에 걸친 데이터·동작). 범위 제한 계정은 403. |
 | `textFields` | 132 | 본문 모양 검사(163회차 — `util/coercionTrap.js`): 이름을 준 칸이 객체 · 배열이면 **400**(code `not-text`) — `String()` · `Number()` · `.trim()` 이 던져 500 이던 자리. 권한 게이트가 아니다(빠진 값 · 글자 · 수 · 불리언은 그대로 통과). |
 | `requireSettingsOwner` | 90 | **설정 소유 계정**(`settings-owners.txt`·`SETTINGS_OWNERS`·중앙 배포 admin). admin 이라도 소유자가 아니면 403. 그리고 **소유자이면서 전체 범위(vCenter 제한 없음) 계정만** 통과한다 — 범위가 지정된 소유자는 403(v2.744 AUTHZ-02). 백업 아카이브·중앙 토큰 배달 등 **비밀을 다루는 경로**에 붙는다. |

@@ -87,6 +87,8 @@ export const JUDGES = Object.freeze({
   },
   'L-SV-01': (f) => {
     if (!f.tool) return U('포트 목록을 읽지 못함');
+    // 스크립트는 '없음' 을 '-' 로 낸다 — 칸이 없거나 비면 파이프가 깨진 것이라 통과로 치지 않는다(5축 점검 1-4)
+    if (f.bad == null || String(f.bad).trim() === '') return U('포트 목록을 다 읽지 못함');
     const bad = words(f.bad).filter((p) => /^\d{1,5}$/.test(p));
     return bad.length ? F(`듣는 포트: ${bad.join(', ')}`) : P('23 · 21 · 512 · 513 · 514 듣지 않음');
   },

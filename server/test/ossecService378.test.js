@@ -304,6 +304,23 @@ test('⑦ 판 바뀜 감시 — 디스크의 판이 바뀌면 한 번만 끝내�
   assert.match(SVC.readAppVersion(), /^\d+\.\d+\.\d+/);
 });
 
+test('⑥-2 실제 모듈 그래프 — 보안 서비스 프로세스가 평가 중에 불러오는 모듈(동적 import 포함)에 계정 · 인벤토리 · 서버 설정 모듈이 없다', { skip: process.platform === 'win32' }, () => {
+  // 5축 점검 2-2: 정적 import 만 보던 ⑥ 은 config.js 가 평가 때 secretVault.js 를 동적으로 불러오는 것을 놓쳤다 — 해석 훅으로 실제로 센다
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'ossec-graph-'));
+  const out = path.join(d, 'loaded.txt');
+  fs.writeFileSync(path.join(d, 'hooks.mjs'), `import fs from 'node:fs';\nexport async function resolve(s, c, n) { const r = await n(s, c); if (r.url.startsWith('file:')) fs.appendFileSync(${JSON.stringify(out)}, r.url + '\\n'); return r; }\n`);
+  fs.writeFileSync(path.join(d, 'reg.mjs'), `import { register } from 'node:module';\nregister(${JSON.stringify(`file://${path.join(d, 'hooks.mjs')}`)});\n`);
+  const main = path.join(SRC, 'ossec', 'service', 'main.js');
+  const r = spawnSync(process.execPath, ['--experimental-sqlite', '--import', `file://${path.join(d, 'reg.mjs')}`, '--input-type=module', '-e',
+    `await import(${JSON.stringify(`file://${main}`)}); await new Promise((r) => setTimeout(r, 300));`], { encoding: 'utf8', env: { PATH: process.env.PATH, CONFIG_DIR: d }, timeout: 30_000 });
+  assert.equal(r.status, 0, r.stderr.slice(0, 400));
+  const loaded = fs.readFileSync(out, 'utf8').split('\n').filter(Boolean).map((u) => path.relative(SRC, fileURLToPath(u)));
+  assert.ok(loaded.includes(path.join('ossec', 'service', 'handlers.js')), '훅이 그래프를 센다');
+  const BAD = /^(config\.js|store\.js|security\/|auth\/|vcenter\/|gpu\/|bmstor\/|sshaccess\/|winrm\/|serverinfo\/)/;
+  assert.deepEqual(loaded.filter((f) => BAD.test(f.split(path.sep).join('/'))), [], '보안 서비스가 불러오면 안 되는 모듈');
+  fs.rmSync(d, { recursive: true, force: true });
+});
+
 test('⑥ 소스 경계 — 보안 서비스는 계정 저장소를 모르고, 포탈 코드는 보안 DB 를 열지 않는다', () => {
   const svcDir = path.join(SRC, 'ossec', 'service');
   const FORBID = /from\s+['"][^'"]*(credentialStore|secretVault|gpu\/settings|gpu\/guestops|vcenter\/|store\.js|bmstor\/|sshaccess\/|winrm\/|auth\/)[^'"]*['"]/;

@@ -45,6 +45,7 @@ export async function openOssecDb(file) {
     CREATE INDEX IF NOT EXISTS idx_hist_target ON history (target_id, at);
     CREATE TABLE IF NOT EXISTS kv ( k TEXT PRIMARY KEY, v TEXT NOT NULL, at INTEGER NOT NULL );
   `);
+  try { fs.chmodSync(file, 0o600); } catch { /* best effort */ }   // 0600(v2.503 S-5 — 보안 기록) · -wal/-shm 도 chmodDbFiles 가
   chmodDbFiles(file);
   return db;
 }

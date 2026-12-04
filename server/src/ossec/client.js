@@ -9,8 +9,9 @@
 import fs from 'node:fs';
 import { config } from '../config.js';
 import { callService, socketPathFor, readToken, ossecDirOf } from './rpc.js';
+import { readAppVersion } from './appVersion.js';
 
-const APP = (() => { try { return JSON.parse(fs.readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version || ''; } catch { return ''; } })();
+const APP = readAppVersion() || '';
 export const UNAVAILABLE_CODES = Object.freeze(['unavailable', 'no-token', 'timeout', 'closed', 'version-mismatch', 'unauthorized', 'bad-frame']);
 const TIMEOUTS = Object.freeze({ health: 5_000, run: 10_000, ingest: 30_000, query: 30_000, config: 10_000 });
 

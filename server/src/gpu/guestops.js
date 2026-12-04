@@ -502,7 +502,8 @@ export async function runGuestScript(c, vmMoref, creds, scriptText, { isWindows 
     if (!ws.ok) throw upErr(`스크립트 업로드 실패: ${ws.error}`, ws);
     const prog = isWindows
       ? { path: 'C:\\Windows\\System32\\cmd.exe', args: `/c "${scriptPath}" 1>"${outFile}" 2>"${errFile}"` }
-      : { path: '/bin/sh', args: `-c "sh ${scriptPath} 1>${outFile} 2>${errFile}"` };
+      // v3.78(5축 점검 2-4): 리다이렉트가 만드는 출력 파일을 0600 으로 — vmtoolsd 의 umask(보통 022)면 0644 라 돌아가는 동안 게스트의 다른 사용자가 읽는다.
+      : { path: '/bin/sh', args: `-c "umask 077; sh ${scriptPath} 1>${outFile} 2>${errFile}"` };
     cleanup.push(outFile, errFile);   // 시작 요청 이후 — 셸이 리다이렉트로 만들었을 수 있다
     const startXml = await c.callRaw(`<StartProgramInGuest xmlns="urn:vim25"><_this type="GuestProcessManager">${processManager}</_this>${vmRef}${auth}` +
       `<spec xsi:type="GuestProgramSpec"><programPath>${esc(prog.path)}</programPath><arguments>${esc(prog.args)}</arguments></spec></StartProgramInGuest>`)

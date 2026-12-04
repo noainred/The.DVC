@@ -33,12 +33,15 @@ PATH=/usr/sbin:/usr/bin:/sbin:/bin:$PATH
 LC_ALL=C
 export PATH LC_ALL
 U=$(id -u 2>/dev/null)
-if [ "$U" = "0" ] && [ -d /run ]; then L=/run/portal-ossec.lock; else L="$HOME/.portal-ossec.lock"; fi
+if [ "$U" = "0" ] && [ -d /run ]; then L=/run/portal-ossec.lock
+elif [ -n "$HOME" ] && [ -d "$HOME" ] && [ -w "$HOME" ]; then L="$HOME/.portal-ossec.lock"
+else L="/tmp/.portal-ossec-$U.lock"; fi
 o() { printf 'OSSEC1 %s\n' "$*"; }
-if ! mkdir "$L" 2>/dev/null; then
-  if [ -n "$(find "$L" -maxdepth 0 -mmin +30 2>/dev/null)" ] && rmdir "$L" 2>/dev/null && mkdir "$L" 2>/dev/null; then :; else o "H nonce=$N busy=1"; exit 0; fi
+# busy only when another check really holds the lock (the directory exists); if the lock cannot be made at all, run without it
+if mkdir "$L" 2>/dev/null; then trap 'rmdir "$L" 2>/dev/null' EXIT
+elif [ -d "$L" ]; then
+  if [ -n "$(find "$L" -maxdepth 0 -mmin +30 2>/dev/null)" ] && rmdir "$L" 2>/dev/null && mkdir "$L" 2>/dev/null; then trap 'rmdir "$L" 2>/dev/null' EXIT; else o "H nonce=$N busy=1"; exit 0; fi
 fi
-trap 'rmdir "$L" 2>/dev/null' EXIT
 trap 'exit 1' HUP INT TERM PIPE
 renice -n 19 -p $$ >/dev/null 2>&1
 if command -v ionice >/dev/null 2>&1; then ionice -c 3 -p $$ >/dev/null 2>&1; fi
@@ -89,16 +92,28 @@ if command -v ss >/dev/null 2>&1; then P=$($T ss -ltn 2>/dev/null); R=$?; TL=ss
 elif command -v netstat >/dev/null 2>&1; then P=$($T netstat -ltn 2>/dev/null); R=$?; TL=netstat; fi
 if [ -z "$TL" ]; then o "E L-SV-01 nocmd"
 elif [ "$R" != "0" ]; then o "E L-SV-01 fail"
+elif ! command -v awk >/dev/null 2>&1; then o "E L-SV-01 nocmd"
 else
   o "V L-SV-01 tool $TL"
-  o "V L-SV-01 bad $(printf '%s\n' "$P" | awk '{for(i=1;i<=NF;i++) if ($i ~ /[:.][0-9]+$/) {print $i; break}}' | sed 's/.*[:.]//' | grep -xE '21|23|512|513|514' | sort -un | tr '\n' ' ')"
+  # '-' = none of the five; the judge treats a missing bad field as unread (a broken pipe must not read as pass)
+  B=$(printf '%s\n' "$P" | awk '{for(i=1;i<=NF;i++) if ($i ~ /[:.][0-9]+$/) {print $i; break}}' | sed 's/.*[:.]//' | grep -xE '21|23|512|513|514' | sort -un | tr '\n' ' ')
+  if [ -z "$B" ]; then B=-; fi
+  o "V L-SV-01 bad $B"
 fi
 
 # L-PT-01 last package install time (target clock)
 LT=""; SRC=""
-if command -v rpm >/dev/null 2>&1; then LT=$($T rpm -qa --qf '%{INSTALLTIME}\n' 2>/dev/null | sort -n | tail -n 1); SRC=rpm; fi
+RQ=""; RR=0
+if command -v rpm >/dev/null 2>&1; then
+  # take the list only when rpm finished (a timed-out partial list would give an old date - false fail)
+  RQ=$($T rpm -qa --qf '%{INSTALLTIME}\n' 2>/dev/null); RR=$?
+  if [ "$RR" = "0" ]; then LT=$(printf '%s\n' "$RQ" | sort -n | tail -n 1); SRC=rpm; fi
+fi
 if [ -z "$LT" ] && [ -f /var/lib/dpkg/status ]; then LT=$(stat -c %Y /var/lib/dpkg/status 2>/dev/null); SRC=dpkg; fi
-if [ -n "$LT" ]; then o "V L-PT-01 last $LT"; o "V L-PT-01 now $(date +%s 2>/dev/null)"; o "V L-PT-01 source $SRC"; else o "E L-PT-01 nocmd"; fi
+if [ -n "$LT" ]; then o "V L-PT-01 last $LT"; o "V L-PT-01 now $(date +%s 2>/dev/null)"; o "V L-PT-01 source $SRC"
+elif [ "$RR" = "124" ]; then o "E L-PT-01 timeout"
+elif [ "$RR" != "0" ]; then o "E L-PT-01 fail"
+else o "E L-PT-01 nocmd"; fi
 
 # L-PT-02 distribution id and version (parsed, never sourced)
 if [ -r /etc/os-release ]; then
@@ -132,13 +147,17 @@ function Q([string]$cls, [string]$flt) {
 }
 function RV([string]$path, [string]$name) {
   try { $k = Get-ItemProperty -LiteralPath $path -ErrorAction Stop } catch { return 'nokey' }
-  if ($k.PSObject.Properties.Name -contains $name) { return [string]$k.$name } else { return 'absent' }
+  if ($k.PSObject.Properties[$name]) { return [string]$k.$name } else { return 'absent' }
 }
 function EP($d) { return [int64](($d.ToUniversalTime()) - (New-Object DateTime 1970, 1, 1, 0, 0, 0, ([DateTimeKind]::Utc))).TotalSeconds }
 
 $mx = $null; $got = $false
 try { $mx = New-Object System.Threading.Mutex($false, 'Global\PortalOssecCheck'); try { $got = $mx.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $got = $true } } catch { $got = $true }
 if (-not $got) { O ('H nonce=' + $N + ' busy=1'); exit 0 }
+# self-deadline: a hung WMI / secedit call must not hold the global mutex forever (next runs would all be busy).
+# a hidden helper ends this process after 300 s; the mutex is then abandoned and the next run takes it (AbandonedMutexException above).
+$wd = $null
+try { $wd = Start-Process -FilePath 'powershell.exe' -ArgumentList ('-NoProfile -NonInteractive -Command "Start-Sleep -Seconds 300; Stop-Process -Id ' + $PID + ' -Force"') -WindowStyle Hidden -PassThru } catch {}
 try {
   try { (Get-Process -Id $PID).PriorityClass = 'BelowNormal' } catch {}
   $adm = $false
@@ -198,7 +217,7 @@ try {
   } catch { E 'W-AV-01' 'fail' }
 
   O 'END'
-} finally { if ($mx) { try { $mx.ReleaseMutex() } catch {} } }
+} finally { if ($wd) { try { Stop-Process -Id $wd.Id -Force } catch {} }; if ($mx) { try { $mx.ReleaseMutex() } catch {} } }
 `;
 
 /**

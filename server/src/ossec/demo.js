@@ -60,7 +60,7 @@ export function demoOutputFor(t, nonce, now) {
     if (root) { V('L-SSH-01', 'permitrootlogin', pick(h >>> 11, ['no', 'yes', 'prohibit-password', 'without-password', 'yes'])); V('L-SSH-02', 'permitemptypasswords', 'no'); }
     else lines.push('OSSEC1 E L-SSH-01 fail', 'OSSEC1 E L-SSH-02 fail');
     V('L-FS-02', 'stat', `root shadow ${pick(h >>> 14, ['0', '640', '600', '644', '640'])}`);
-    V('L-SV-01', 'tool', 'ss'); V('L-SV-01', 'bad', bit(16) && bit(17) && bit(18) ? '21' : '');
+    V('L-SV-01', 'tool', 'ss'); V('L-SV-01', 'bad', bit(16) && bit(17) && bit(18) ? '21' : '-');
     V('L-PT-01', 'last', nowSec - (5 + (h % 200)) * 86_400); V('L-PT-01', 'now', nowSec); V('L-PT-01', 'source', 'rpm');
     const known = demoOsOf(t.guestOS);
     const os = known?.id ? [known.id, known.version] : pick(h >>> 19, [['rocky', '9.4'], ['rhel', '8.8'], ['centos', '7'], ['ubuntu', '22.04'], ['rocky', '8.10'], ['ubuntu', '20.04']]);

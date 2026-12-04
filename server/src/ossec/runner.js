@@ -34,6 +34,8 @@ let deps = REAL_DEPS;
 /** 시험 전용. */
 export function _setRunnerDepsForTest(over = null) { deps = over ? { ...REAL_DEPS, ...over } : REAL_DEPS; }
 export const OUT_MAX = 64_000;
+/** vCenter 끼리 동시에 도는 수 — vCenter 안 동시(cfg.concurrency, 기본 4)와 곱해 게스트 작업이 최대 16개 겹친다. */
+export const VC_PARALLEL = 4;
 const isWin = (v) => /windows/i.test(String(v?.guestOS || ''));
 
 /** 대상 id — 바뀌지 않는 식별자(instanceUuid)가 있으면 그것(설계 §10 D-22), 없으면 VM id(재등록 · 이동 때 바뀔 수 있다 — idStable:false). */
@@ -71,7 +73,7 @@ export function buildCandidates(snap = deps.getSnapshot(), vcenters = vcenterLis
   return { candidates, delegated, notDirect };
 }
 
-const state = { running: null, starting: false, last: null };
+const state = { running: null, starting: false, last: null, unfinishedVc: new Set() };
 /** 실행 상태(화면 · 라우트). */
 export function runnerStatus() {
   const r = state.running;
@@ -130,11 +132,12 @@ async function executeRun(run, targets, cfg, { now }) {
   }
   const gset = deps.loadGpuGuestSettings();
   const snap = deps.getSnapshot();
-  for (const [vcId, list] of byVc) {
-    if (now() > run.deadline) return '회차 상한(6시간)을 넘어 남은 대상을 시작하지 않았습니다';
+  /** vCenter 하나 — 로그인 한 번 · 회로 차단기 · 대상 시한 · vCenter 안 동시 cfg.concurrency. 시작하지 못한 대상이 있으면 false. */
+  const runVc = async (vcId, list) => {
+    let started = 0;
     const vc = vcs.get(vcId);
-    if (!vc) { for (const t of list) await ingest(run, t, { failure: { code: 'vc-login' } }); continue; }
-    if (!manual && vcAuthGuard.peekAuthStop(vc)) { for (const t of list) await ingest(run, t, { failure: { code: 'vc-auth-stopped' } }); continue; }
+    if (!vc) { for (const t of list) await ingest(run, t, { failure: { code: 'vc-login' } }); return true; }
+    if (!manual && vcAuthGuard.peekAuthStop(vc)) { for (const t of list) await ingest(run, t, { failure: { code: 'vc-auth-stopped' } }); return true; }
     const hostByName = new Map((snap.hosts || []).filter((h) => h.vcenterId === vcId).map((h) => [h.name, h]));
     const c = new deps.VimSoapClient(vc);
     try {
@@ -142,11 +145,12 @@ async function executeRun(run, targets, cfg, { now }) {
       catch (e) {
         if (isVcAuthError(e)) vcAuthGuard.markAuthStopped(vc.id, vc, e.message);
         for (const t of list) await ingest(run, t, { failure: { code: 'vc-login' } });
-        continue;
+        return true;
       }
       const breaker = createAuthBreaker({ threshold: 3 });
       await runWithBreakerWarmup(list, cfg.concurrency, breaker, async (t) => {
         if (now() > run.deadline) return;
+        started += 1;
         if (t.toolsStatus !== 'RUNNING') { await ingest(run, t, { failure: { code: 'tools' } }); return; }
         const isWindows = t.os === 'windows';
         const creds = deps.resolveVmCreds(gset, vcId, t.vmId, isWindows);
@@ -186,8 +190,24 @@ async function executeRun(run, targets, cfg, { now }) {
         }
       });
     } finally { await c.logout().catch(() => {}); }
-  }
-  return '';
+    return started >= list.length;
+  };
+  // vCenter 끼리도 병렬(루트 CLAUDE.md '병렬 + per-vCenter' — 800ms 법인 하나가 회차 전체를 늘어뜨리지 않게) · 동시 VC_PARALLEL.
+  // 지난 회차에 상한으로 다 못 돈 vCenter 를 앞에 — 순서가 늘 같으면 뒤쪽 vCenter 는 매번 점검되지 않는다(5축 점검 3-1).
+  const order = [...byVc.keys()].sort((a, b) => Number(state.unfinishedVc.has(b)) - Number(state.unfinishedVc.has(a)));
+  const unfinished = new Set();
+  let next = 0;
+  const lane = async () => {
+    while (next < order.length) {
+      const vcId = order[next++];
+      if (now() > run.deadline) { unfinished.add(vcId); continue; }
+      const all = await runVc(vcId, byVc.get(vcId));
+      if (!all) unfinished.add(vcId);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(VC_PARALLEL, order.length) }, lane));
+  state.unfinishedVc = unfinished;
+  return unfinished.size ? `회차 상한(6시간)에 걸려 vCenter ${unfinished.size}곳의 남은 대상을 시작하지 않았습니다 — 다음 회차에 그 vCenter 부터 돕니다` : '';
 }
 
 /* ── 주기 점검 ─────────────────────────────────────────────────────────────────────── */

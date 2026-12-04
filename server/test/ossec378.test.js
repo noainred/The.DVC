@@ -122,6 +122,60 @@ test('③ Linux 스크립트를 실제 sh 로 — 머리 · END · 항목마다 
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+test('③-2 스크립트 결함 수정(5축 점검) — rpm 이 끝나지 않으면 부분 목록을 쓰지 않음 · 잠금을 만들 수 없으면 겹침이 아님 · Windows 시한 · PS 2.0 · 출력 파일 0600', { skip: process.platform !== 'linux' }, () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ossec378b-'));
+  const f = path.join(dir, 's.sh');
+  fs.writeFileSync(f, lockForTest(SCR.buildLinuxScript({ nonce: NONCE }), dir));
+  // 1-3: 옛 시각 한 줄을 내고 실패하는 rpm — 예전에는 그 줄을 '마지막 갱신' 으로 써 거짓 실패였다
+  const has = spawnSync('sh', ['-c', 'PATH=/usr/sbin:/usr/bin:/sbin:/bin command -v rpm'], { encoding: 'utf8' });
+  if (has.status !== 0) {
+    const bin = path.join(dir, 'bin'); fs.mkdirSync(bin);
+    fs.writeFileSync(path.join(bin, 'rpm'), '#!/bin/sh\necho 1500000000\nexit 1\n', { mode: 0o755 });
+    const r = spawnSync('sh', [f], { encoding: 'utf8', env: { ...process.env, HOME: dir, PATH: `${process.env.PATH}:${bin}` }, timeout: 120_000 });
+    assert.doesNotMatch(r.stdout, /V L-PT-01 last 1500000000/, '끝나지 않은 rpm 의 부분 목록을 쓰지 않는다');
+    assert.match(r.stdout, /OSSEC1 (E L-PT-01 fail|V L-PT-01 source dpkg)/);
+  }
+  // 1-4: 포트 칸은 늘 낸다('-' = 없음) — 이 기계에 ss 가 없을 수 있어 가짜 ss 로 그 길을 반드시 탄다
+  const hasSs = spawnSync('sh', ['-c', 'PATH=/usr/sbin:/usr/bin:/sbin:/bin command -v ss || command -v netstat'], { encoding: 'utf8' }).status === 0;
+  if (!hasSs) {
+    const sb = path.join(dir, 'ssbin'); fs.mkdirSync(sb);
+    const ssOut = (ports) => `#!/bin/sh\necho 'State Recv-Q Send-Q Local Address:Port Peer Address:Port'\n${ports.map((p) => `echo 'LISTEN 0 128 0.0.0.0:${p} 0.0.0.0:*'`).join('\n')}\n`;
+    fs.writeFileSync(path.join(sb, 'ss'), ssOut([22, 443]), { mode: 0o755 });
+    const a = spawnSync('sh', [f], { encoding: 'utf8', env: { ...process.env, HOME: dir, PATH: `${process.env.PATH}:${sb}` }, timeout: 120_000 });
+    assert.match(a.stdout, /^OSSEC1 V L-SV-01 bad -$/m, '다섯 포트가 없으면 - 를 낸다');
+    fs.writeFileSync(path.join(sb, 'ss'), ssOut([22, 23, 514]), { mode: 0o755 });
+    const b = spawnSync('sh', [f], { encoding: 'utf8', env: { ...process.env, HOME: dir, PATH: `${process.env.PATH}:${sb}` }, timeout: 120_000 });
+    assert.match(b.stdout, /^OSSEC1 V L-SV-01 bad 23 514 ?$/m);
+  } else {
+    const r0 = spawnSync('sh', [f], { encoding: 'utf8', env: { ...process.env, HOME: dir }, timeout: 120_000 });
+    assert.match(r0.stdout, /^OSSEC1 (V L-SV-01 bad \S|E L-SV-01 )/m);
+  }
+  // 쓸 수 있는 HOME 이 없는 계정은 /tmp 의 계정별 표지(잠금이 있어야 두 회차가 겹치지 않는다)
+  assert.match(SCR.buildLinuxScript({ nonce: NONCE }), /\nelse L="\/tmp\/\.portal-ossec-\$U\.lock"; fi\n/);
+  // 1-10: root 가 아니고 쓸 수 있는 HOME 이 없으면 /tmp 의 계정별 표지 — 표지를 못 만들어도 '겹침' 으로 끝내지 않는다
+  if (process.getuid?.() === 0) {
+    const g = path.join(dir, 'nobody.sh');
+    fs.writeFileSync(g, SCR.buildLinuxScript({ nonce: NONCE }), { mode: 0o644 });
+    fs.chmodSync(dir, 0o755);
+    const r = spawnSync('runuser', ['-u', 'nobody', '--', 'sh', g], { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: '/nonexistent' }, timeout: 120_000 });
+    if (r.status === 0 || r.stdout) {
+      const p = PAR.parseOutput(r.stdout, { os: 'linux', nonce: NONCE });
+      assert.equal(p.ok, true, `쓸 수 있는 HOME 이 없어도 점검한다: ${p.reason} ${r.stderr.slice(0, 200)}`);
+      assert.equal(fs.existsSync('/tmp/.portal-ossec-65534.lock'), false, '끝나면 표지를 지운다');
+    }
+  }
+  fs.rmSync(dir, { recursive: true, force: true });
+  // 1-5 · 1-6: Windows — PS 2.0 에 없는 멤버 열거를 쓰지 않는다 · 걸린 호출이 잠금을 영원히 쥐지 않게 스스로 끝내는 도우미
+  const w = SCR.buildWindowsScript({ nonce: NONCE }).ps1;
+  assert.doesNotMatch(w, /\.Properties\.Name/);
+  assert.match(w, /\$k\.PSObject\.Properties\[\$name\]/);
+  assert.match(w, /Start-Sleep -Seconds 300; Stop-Process -Id ' \+ \$PID \+ ' -Force/);
+  assert.match(w, /finally \{ if \(\$wd\) \{ try \{ Stop-Process -Id \$wd\.Id -Force \} catch \{\} \}/);
+  // 2-4: 게스트 도우미가 출력 파일을 0600 으로 만든다(돌아가는 동안 다른 사용자가 빈 암호 계정 이름을 읽지 않게)
+  const go = fs.readFileSync(new URL('../src/gpu/guestops.js', import.meta.url), 'utf8');
+  assert.match(go, /args: `-c "umask 077; sh \$\{scriptPath\} 1>\$\{outFile\} 2>\$\{errFile\}"`/);
+});
+
 test('④ 해석기 — 다른 회차 · 겹침 · OS 불일치 · 모르는 줄 · 둘째 머리 · 길이 상한 · 제어 문자', () => {
   const ok = PAR.parseOutput(out(['OSSEC1 V L-AC-04 names root ', 'OSSEC1 V L-AC-04 names evil', 'OSSEC1 V X-ZZ-99 a b', 'OSSEC1 V L-AC-04 Bad b', 'OSSEC1 E L-AC-01 perm', 'OSSEC1 E L-AC-03 weird', 'OSSEC1 N L-SSH-01', 'OSSEC1 H nonce=ffffffffffffffff os=linux uid=0', 'junk']), { os: 'linux', nonce: NONCE });
   assert.equal(ok.ok, true);
@@ -192,7 +246,9 @@ test('⑤ 판정 — 항목마다 통과 · 실패 · 못 읽음 경계', () => 
   for (const m of ['644', '660', '606', '777']) assert.equal(R('L-FS-02', { stat: `root shadow ${m}` }), 'fail', m);
   assert.equal(R('L-FS-02', { stat: 'bob shadow 600' }), 'fail', '소유자 root 아님');
   assert.equal(R('L-FS-02', { stat: 'root shadow 9z' }), 'unread');
-  assert.equal(R('L-SV-01', { tool: 'ss', bad: '' }), 'pass');
+  assert.equal(R('L-SV-01', { tool: 'ss', bad: '-' }), 'pass', "'-' = 다섯 포트 중 듣는 것 없음");
+  assert.equal(R('L-SV-01', { tool: 'ss', bad: '' }), 'unread', '빈 칸은 파이프가 깨진 것 — 통과가 아니다(5축 1-4)');
+  assert.equal(R('L-SV-01', { tool: 'ss' }), 'unread', '칸이 없으면 못 읽음');
   assert.equal(R('L-SV-01', { tool: 'ss', bad: '21 23' }), 'fail');
   assert.equal(R('L-SV-01', { bad: '' }), 'unread', '도구를 못 읽었으면 통과가 아니다');
   const t = (d) => String(Math.floor(NOW / 1000) - d * 86_400);
