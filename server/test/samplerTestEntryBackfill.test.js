@@ -59,8 +59,8 @@ test('시험용 진입점은 데모 과거분 백필을 기본으로 띄우지 �
     assert.ok(f1 != null && f1 >= t0 - 60_000, `기본 호출이 과거분을 만들었다(첫 표본 ${f1 == null ? '없음' : new Date(f1).toISOString()})`);
 
     // ② 대조군 — 켜면 과거 90일이 채워진다. 샘플러는 기다리지 않고 띄우므로 채우는 중인 vCenter 가 0 이 될 때까지 여기서 기다린다(두 벌 · 로컬 1~2초)
+    //   ('떴는가' 를 여기서 채우는 중인 수 > 0 으로 단언하지 않는다 — 샘플러의 나머지 일이 길어지면 백필이 먼저 끝나 있을 수 있다(경합). 떴다는 증거는 아래 첫 표본 시각이다.)
     await S._sampleOnceForTest({ demoBackfill: true });
-    assert.ok(_vmperfDemoRunningForTest() > 0, 'demoBackfill:true 인데 백필이 뜨지 않았다');
     const until = Date.now() + 100_000;   // 파일 시한(120초) 안 — 넘기면 아래 단언이 사유를 말한다
     while (_vmperfDemoRunningForTest() > 0 && Date.now() < until) await new Promise((r) => setTimeout(r, 50));
     assert.equal(_vmperfDemoRunningForTest(), 0, '대조군 백필이 100초 안에 끝나지 않았다');
