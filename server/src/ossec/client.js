@@ -33,8 +33,11 @@ const last = { okAt: null, failAt: null, error: null, code: null, health: null }
 
 /** 호출 하나. 실패는 code 가 붙은 Error — UNAVAILABLE_CODES 면 '보안 서비스 응답 없음'. */
 export async function ossecCall(call, args = {}, { timeoutMs, configDir = config.configDir, expectMode = null, pinMode = null } = {}) {
-  // pinMode — 회차가 시작한 서비스로만 보내는 호출(길이 바뀐 회차의 끝 기록). 쓸 수 있는 길(systemd · child)이어야 하고, 지금 판정은 보지 않는다.
-  const m = pinMode && (pinMode.mode === 'systemd' || pinMode.mode === 'child') ? pinMode : ossecMode();
+  // pinMode — 회차가 시작한 서비스로만 보내는 호출(길이 바뀐 회차의 끝 기록). 시작한 길과 **지금의 길이 둘 다** 쓸 수 있는 길(systemd · child)일 때만 —
+  // 지금이 설치 필요 · 꺼짐이면 어디에도 연결하지 않는다는 규칙을 pin 으로도 깨지 않는다(반증 3c-2 재현: 데모 → live(단위 없음) 뒤 데모 자식 폴더로 연결했다).
+  const usable = (x) => x?.mode === 'systemd' || x?.mode === 'child';
+  const cur = ossecMode();
+  const m = pinMode && usable(pinMode) && usable(cur) ? pinMode : cur;
   if (!pinMode && expectMode && m.mode !== expectMode) throw Object.assign(new Error(`데이터 원천이 바뀌어 보안 서비스의 길이 달라졌습니다(${expectMode} → ${m.mode}) — 이 회차를 멈춥니다`), { code: MODE_CHANGED, mode: m.mode });
   const dir = ossecDirFor(m, configDir);
   if (!dir) throw Object.assign(new Error(notInstalledText(m.reason)), { code: NOT_INSTALLED, reason: m.reason, mode: m.mode });

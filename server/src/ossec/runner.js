@@ -85,12 +85,23 @@ const ossecCall = (call, args, o) => rawOssecCall(call, args, o);
 /** 회차를 멈추게 하는 오류 — 응답 없음 · 설치 필요 · 길 바뀜(회차 도중 데이터 원천이 바뀜). 대상 하나의 실패로 세지 않는다. */
 const STOP_RUN = (e) => UNAVAILABLE_CODES.includes(e?.code) || e?.code === NOT_INSTALLED || e?.code === MODE_CHANGED;
 /**
- * 회차 일꾼 감싸기 — 멈춘 회차면 새 일을 잡지 않고, 일이 던지면(멈춤이든 뜻밖의 오류든) 회차에 멈춤 표지를 세운 뒤 **던지지 않고** 돌아온다.
- * 그래야 풀(poolRun · runWithBreakerWarmup)이 첫 거부에서 끝난 것으로 처리하지 않고 지금 돌고 있는 일꾼이 다 빠질 때까지 기다린다(executeRun 끝에서 run.halt 를 던진다).
+ * 회차 일꾼 감싸기 — 멈춘 회차면 새 일을 잡지 않고, 일이 던져도 **다시 던지지 않는다**(풀 — poolRun · runWithBreakerWarmup — 이 첫 거부에서 끝난 것으로
+ * 처리하지 않고 지금 돌고 있는 일꾼이 다 빠질 때까지 기다리게 · executeRun 끝에서 run.halt 를 던진다).
+ *  · 멈춤 사유(STOP_RUN)면 멈춤 표지를 세운다.
+ *  · 뜻밖의 오류(멈춤 사유가 아님 — TypeError 등)는 **그 일 하나의 실패**로 기록하고(onError — 대상은 'error' 결과 · vCenter 는 다음 회차에 앞으로) 회차는 계속한다.
+ *    처음 판은 이것도 멈춤으로 삼아 전 법인 회차를 멈추고 돌던 결과를 버렸다(반증 3c-3 재현). 뜻밖의 오류는 회차마다 5건까지 스택과 함께 남긴다(3c-4 — 첫 사유만 남았다).
  */
-const guarded = (run, fn) => async (item, i) => {
+const guarded = (run, fn, onError = null) => async (item, i) => {
   if (!stillBound(run)) return;
-  try { await fn(item, i); } catch (e) { run.halt = run.halt || e; }
+  try { await fn(item, i); }
+  catch (e) {
+    if (STOP_RUN(e)) { run.halt = run.halt || e; return; }
+    if (e === run.halt) return;   // 멈춘 회차의 ingest 가 되던진 멈춤 사유
+    run.unexpected = (run.unexpected || 0) + 1;
+    if (run.unexpected <= 5) console.warn(`[ossec] 회차 ${run.id} 뜻밖의 오류(${run.unexpected}번째 — 그 일만 실패로 두고 계속): ${String(e?.stack || e?.message || e).slice(0, 600)}`);
+    if (run.halt || !onError) return;
+    try { await onError(item, e); } catch (e2) { if (STOP_RUN(e2)) run.halt = run.halt || e2; }
+  }
 };
 /**
  * 회차가 아직 시작한 길에 묶여 있는가 — 아니면 멈춤 표지(MODE_CHANGED)를 세운다. 일꾼 시작마다 · **게스트 실행 바로 앞에서** 본다:
@@ -154,6 +165,7 @@ export async function startRun({ trigger = 'manual', actor = '', targetIds = nul
     console.warn(`[ossec] 회차 ${id} 실패: ${String(e?.message || e).slice(0, 200)}`); return `실패: ${String(e?.message || e).slice(0, 120)}`;
   })
     .then((note) => (run.failed ? `${note ? `${note} · ` : ''}보안 서비스가 받지 않은 결과 ${run.failed}건(포탈 로그 [ossec])` : note))
+    .then((note) => (run.unexpected ? `${note ? `${note} · ` : ''}뜻밖의 오류 ${run.unexpected}건(그 대상만 실패 — 포탈 로그 [ossec])` : note))
     .then(async (note) => {
       // 길이 바뀌었으면 범위 알림을 보내지 않는다(지금 인벤토리는 다른 길의 것 — 데모 vCenter 목록으로 운영 대상을 '범위 밖' 으로 만들지 않게).
       // 끝 기록은 **시작한 서비스**로 보낸다(pinMode — 5축 N2: 보내지 않으면 운영 DB 에 '끝 기록 없음 · done 0' 으로 남았다). 멈춘 다른 사유(응답 없음 · 설치 필요)는 예전처럼.
@@ -305,18 +317,23 @@ async function executeRun(run, targets, cfg, { now }) {
             if (!r.ended && !stdout.includes('OSSEC1 H ')) { await ingest(run, t, { failure: { code: 'timeout' } }); return; }
             await ingest(run, t, { nonce, output: { stdout, stderr: String(r.stderr || ''), ms: Math.max(0, now() - t0) } });
           } catch (e) {
-            if (STOP_RUN(e) || run.halt) throw e;   // 결과 저장이 멈춤으로 실패했다 — 게스트 오류로 삼켜 'error' 로 다시 넣지 않는다(반증 3b-1)
             if (isGpuAuthError(e)) {
+              // 계정 거부 기록(VM 정지 · 차단기 · 30분 식힘 · 계정 정지)은 **회차가 멈췄어도 남긴다** — 결과 저장만 건너뛴다
+              // (반증 3c-1 재현: 멈춤 확인을 앞에 두어 기록이 빠졌다 → 다음 주기 회차가 방금 거부된 계정으로 다시 시도 — 계정 잠금 규칙 회귀)
               gpuAuthGuard.markAuthStopped(stopId, dev, e.message);
               if (breaker.fail(dev)) { credTrips.set(gate.k, now()); const ad = guestAccountStopDev(vcId, creds); gpuAuthGuard.markAuthStopped(ad.id, ad, `게스트 계정 거부 연속 ${breaker.summary().threshold}회 — ${e.message}`); }
+              if (run.halt) throw run.halt;
               await ingest(run, t, { failure: { code: 'guest-auth' } });
             } else {
+              // 멈춘 회차 · 결과 저장이 멈춤으로 실패 — 게스트 오류로 삼켜 'error' 로 다시 넣지 않는다(반증 3b-1). 멈춤 사유를 던진다(뜻밖의 오류로 세지 않게)
+              if (run.halt) throw run.halt;
+              if (STOP_RUN(e)) throw e;
               breaker.neutral();
               await ingest(run, t, { failure: { code: /tools|guest operations|GuestOperations/i.test(String(e?.message || '')) ? 'tools' : 'error' } });
             }
           }
         } finally { release?.(); }
-      }));
+      }, (t) => ingest(run, t, { failure: { code: 'error' } })));
     } finally { await c.logout().catch(() => {}); }
     return started >= list.length;
   };
@@ -331,7 +348,7 @@ async function executeRun(run, targets, cfg, { now }) {
     if (now() > run.deadline) { unfinished.add(vcId); return; }
     const all = await runVc(vcId, byVc.get(vcId));
     if (!all) unfinished.add(vcId);
-  }));
+  }, (vcId) => { unfinished.add(vcId); }));   // vCenter 하나의 뜻밖의 오류 — 그 vCenter 만 다음 회차 앞으로(다른 vCenter 는 계속)
   if (run.halt) throw run.halt;
   state.unfinishedVc = unfinished;
   return unfinished.size ? `회차 상한(6시간)에 걸려 vCenter ${unfinished.size}곳의 남은 대상을 시작하지 않았습니다 — 다음 회차에 그 vCenter 부터 돕니다` : '';

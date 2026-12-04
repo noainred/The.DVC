@@ -147,7 +147,10 @@ test('②-3 클라이언트 — 설치 필요면 아무 데도 연결하지 않�
     }
     MODE._setOssecModeForTest(() => ({ mode: 'off', reason: 'off' }));
     await assert.rejects(CLI.ossecCall('health', {}, { configDir: config.configDir }), (e) => e.code === CLI.NOT_INSTALLED);
-    assert.equal(dialed, 0, '연결을 시도하지 않는다(남이 만든 소켓 · 자식에 말을 걸지 않는다)');
+    // 끝 기록의 pin 도 지금이 설치 필요면 연결하지 않는다(반증 3c-2)
+    MODE._setOssecModeForTest(() => ({ mode: 'not-installed', reason: 'no-unit' }));
+    await assert.rejects(CLI.ossecCall('run', { phase: 'end', id: 'x' }, { configDir: config.configDir, pinMode: { mode: 'child', reason: 'demo' } }), (e) => e.code === CLI.NOT_INSTALLED);
+    assert.equal(dialed, 0, '연결을 시도하지 않는다(남이 만든 소켓 · 자식에 말을 걸지 않는다 · pin 포함)');
     assert.equal(CLI.serviceStatus().failAt, null, "설치 필요는 '응답 없음' 실패로 세지 않는다");
   } finally { net.default.createConnection = orig; MODE._setOssecModeForTest(null); }
 });

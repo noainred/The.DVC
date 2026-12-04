@@ -294,9 +294,11 @@ test('⑩ 운영 길 회차 도중 길이 바뀌면 — 게스트 스크립트�
   assert.equal(RUN.runnerStatus().running, null);
   assert.equal(RUN.runnerStatus().last.done, 0, '멈춘 뒤의 결과는 넣지 않았다(길이 되돌아와도)');
   assert.ok(warns.some((m) => /데이터 원천이 바뀌어 멈췄습니다/.test(m)), warns.join('\n'));
+  assert.equal(warns.filter((m) => /뜻밖의 오류/.test(m)).length, 0, '멈춘 뒤 끝난 게스트 오류를 뜻밖의 오류로 세지 않는다');
   const runs = (await CLI.ossecCall('query', { view: 'runs', scope: { vcenters: null } })).runs;
   const mine = runs.find((x) => x.id === r.runId);
   assert.ok(mine?.finished && /데이터 원천이 바뀌어/.test(mine.note), '끝 기록은 시작한 서비스에');
+  assert.doesNotMatch(mine.note, /뜻밖의 오류/);
 });
 
 test('⑦ 데모 — 게스트에 접속하지 않고 같은 길로 채운다', async () => {
@@ -317,4 +319,53 @@ test('⑦ 주기 슬롯은 포탈 시각(PORTAL_TZ_OFFSET_MIN) — 540 을 박�
   assert.equal(CFGM.scheduleDue(cfg, { now: tueUtc2, lastScheduledAt: null, tzOffsetMin: 0 }), true);
   assert.equal(CFGM.scheduleDue(cfg, { now: tueUtc2, lastScheduledAt: Date.UTC(2026, 11, 8, 2, 0), tzOffsetMin: 0 }), false, 'UTC 현장은 UTC 02시 슬롯');
   assert.equal(CFGM.scheduleDue(cfg, { now: Date.UTC(2026, 11, 7, 17, 5), lastScheduledAt: Date.UTC(2026, 11, 1, 17, 0), tzOffsetMin: 540 }), true, '한국 화요일 02:05 = UTC 월요일 17:05');
+});
+
+// 끝에 둔다 — 회차 끝의 점검 범위 알림이 다른 시험의 대상을 범위 밖으로 바꾼다(전체 현황 수를 보는 ⑦ 데모 시험보다 뒤)
+test('⑪ 멈춘 회차에서도 게스트 계정 거부는 기록한다 · 뜻밖의 오류는 그 대상만 실패로 두고 계속 · 로그에 남긴다(반증 3c-1 · 3c-3 · 3c-4)', async () => {
+  // ⓐ 멈춘 뒤 도착한 계정 거부 — VM 정지 기록이 남아야 다음 주기 회차가 그 계정으로 다시 시도하지 않는다(계정 잠금 규칙)
+  const ids = ['vcR1', 'vcR2'];
+  const vcs = ids.map((id) => ({ id, host: `${id}.example`, enabled: true }));
+  const vms = [{ ...vm(120), id: 'vcR1:vm-120', vcenterId: 'vcR1', name: 'r-1', host: 'esx9' }, { ...vm(121), id: 'vcR2:vm-121', vcenterId: 'vcR2', name: 'r-2', host: 'esx9' }];
+  RUN._setRunnerDepsForTest(fakeDeps({
+    loadVcenterConfig: () => ({ vcenters: vcs }),
+    getSnapshot: () => ({ hosts: [], vms }),
+    loadGpuGuestSettings: () => ({ vcenters: { vcR1: { username: 'root', password: 'pw-r1' }, vcR2: { username: 'root', password: 'pw-r2' } } }),
+    VimSoapClient: class { constructor(vc) { this.vc = vc; } async login() { if (this.vc.id === 'vcR2') await new Promise((r) => setTimeout(r, 40)); } async logout() {} },
+    async runGuestScript() {
+      setTimeout(() => { OSSEC_MODE._setOssecModeForTest(() => ({ mode: 'systemd', reason: '' })); }, 20);   // vcR2 의 늦은 로그인 뒤 확인이 멈춤 표지를 세운다
+      await new Promise((r) => setTimeout(r, 100));
+      const e = new Error('게스트 로그인 실패: InvalidGuestLogin'); e.guestAuth = true; e.authFailed = true; throw e;
+    },
+  }));
+  const stopDev = { id: 'vm|vcR1|vcR1:vm-120', username: 'root', password: 'pw-r1' };
+  gpuAuthGuard.clearAuthStop(stopDev.id);
+  try {
+    const r = await RUN.startRun({ trigger: 'manual', targetIds: vms.map((v) => `vm|${v.vcenterId}|${v.instanceUuid.toLowerCase()}`) });
+    await r.done;
+  } finally { OSSEC_MODE._setOssecModeForTest(PIN_CHILD); }
+  assert.ok(gpuAuthGuard.peekAuthStop(stopDev), '멈춘 회차에서도 거부된 VM 의 정지 기록이 남는다');
+  gpuAuthGuard.clearAuthStop(stopDev.id);
+
+  // ⓑ 대상 하나의 뜻밖의 오류(TypeError) — 회차를 멈추지 않고 그 대상만 'error', 나머지는 결과가 들어간다 · 로그에 스택
+  const ids2 = ['vcU1', 'vcU2'];
+  const vms2 = ids2.flatMap((id, k) => [0, 1].map((j) => ({ ...vm(130 + k * 2 + j), id: `${id}:vm-${130 + k * 2 + j}`, vcenterId: id, name: `u-${id}-${j}`, host: 'esx9' })));
+  const bad = vms2[0].id;
+  RUN._setRunnerDepsForTest(fakeDeps({
+    loadVcenterConfig: () => ({ vcenters: ids2.map((id) => ({ id, host: `${id}.example`, enabled: true })) }),
+    getSnapshot: () => ({ hosts: [], vms: vms2 }),
+    loadGpuGuestSettings: () => ({ vcenters: Object.fromEntries(ids2.map((id) => [id, { username: 'root', password: `pw-${id}` }])) }),
+    resolveVmCreds: (g, vcId, vmId, isWin) => { if (vmId === bad) throw new TypeError('뜻밖의 오류(시험)'); return resolveVmCreds(g, vcId, vmId, isWin); },
+    async runGuestScript() { throw new Error('Tools 응답 없음 GuestOperations'); },
+  }));
+  const warns = []; const ow = console.warn; console.warn = (m) => warns.push(String(m));
+  let r2;
+  try {
+    r2 = await RUN.startRun({ trigger: 'manual', targetIds: vms2.map((v) => `vm|${v.vcenterId}|${v.instanceUuid.toLowerCase()}`) });
+    await r2.done;
+  } finally { console.warn = ow; }
+  assert.equal(RUN.runnerStatus().last.done, vms2.length, '모든 대상의 결과가 들어갔다(뜻밖의 오류 대상은 error)');
+  assert.ok(warns.some((m) => /뜻밖의 오류\(1번째/.test(m) && /TypeError/.test(m)), warns.join('\n'));
+  const runs = (await CLI.ossecCall('query', { view: 'runs', scope: { vcenters: null } })).runs;
+  assert.match(runs.find((x) => x.id === r2.runId).note, /뜻밖의 오류 1건/);
 });
