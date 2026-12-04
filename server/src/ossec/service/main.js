@@ -34,6 +34,12 @@ import { createHandlers } from './handlers.js';
 export { readAppVersion };
 const APP = readAppVersion() || '';
 const MAX_CONN = 32;
+const NONCE32_RE = /^[0-9a-f]{32}$/;   // 통신 요청 표지(rpc.js callService — 16바이트 hex)
+/** 오류 응답에 되돌릴 요청 표지 — 요청을 다 읽었으면 그 표지, 검사 단계 오류면 오류에 붙은 표지(e.nonce · 32hex), 그 밖은 빈 표지. */
+export function replyNonceOf(reqNonce, err) {
+  if (reqNonce) return reqNonce;
+  return typeof err?.nonce === 'string' && NONCE32_RE.test(err.nonce) ? err.nonce : '';
+}
 export const EXIT_ALREADY_RUNNING = 3;
 
 /**
@@ -107,6 +113,9 @@ export async function startService({ configDir = resolveConfigDir(), dir = ossec
         nonce = req.nonce;
         res = { ok: true, result: h[req.call](req.args) ?? null };
       } catch (e) {
+        // 본문을 푼 뒤의 검사 오류(모르는 호출 · args 형식 · 되보내기 · 시각 폭)는 rpc.js 가 요청 표지(e.nonce)를 붙인다 — 그것으로 답해야
+        // 포탈이 원래 코드로 받는다(빈 표지면 '다른 요청의 응답' → 503 응답 없음으로 보였다 — dbg1 f1-5). 표지 형식이 아니면 지금처럼 빈 표지.
+        nonce = replyNonceOf(nonce, e);
         const code = String(e?.code || 'error').slice(0, 40);
         if (code === 'unauthorized' || code === 'unknown-call') log.warn?.(`[ossec] 거부한 요청: ${code}`);
         res = { ok: false, error: { code, message: String(e?.message || e).slice(0, 300), ...(Number.isSafeInteger(e?.status) ? { status: e.status } : {}) } };
@@ -121,12 +130,30 @@ export async function startService({ configDir = resolveConfigDir(), dir = ossec
   });
   await new Promise((resolve, reject) => {
     server.once('error', (e) => { try { db.close(); } catch { /* 이미 닫힘 */ } reject(e?.code === 'EADDRINUSE' ? Object.assign(new Error(`보안 서비스가 이미 돌고 있습니다(${socketPath})`), { code: 'already-running' }) : e); });
-    server.listen(socketPath, () => { server.removeAllListeners('error'); resolve(); });
+    server.listen(socketPath, () => {
+      server.removeAllListeners('error');
+      // 듣기 시작한 뒤의 오류(accept 의 EMFILE 등)에 수신기가 없으면 처리되지 않은 'error' 로 프로세스가 끝난다(dbg1 f2-5) — 남기고 계속 듣는다
+      server.on('error', (e) => { log.error?.(`[ossec] 소켓 오류: ${String(e?.code || e?.message || e).slice(0, 120)}`); });
+      resolve();
+    });
   });
   if (process.platform !== 'win32') { try { fs.chmodSync(socketPath, shared ? 0o660 : 0o600); } catch { /* 폴더 권한이 1차 방어 */ } }
+  // 이 서비스가 만든 소켓 파일의 표지(dev · ino) — 끝날 때 **그 파일일 때만** 지운다(dbg1 a6: close 는 열린 연결이 끝나야 콜백이 오는데,
+  // 그 사이 새 서비스가 남은 소켓을 치우고 같은 경로로 들으면 옛 서비스가 새 소켓을 지워 아무도 닿지 못했다).
+  // ⚠ 소켓 경로는 **bigint 로만** stat 한다: Node 의 fs.realpathSync 는 숫자형 stat 이 함께 쓰는 공유 statValues 를 보고 소켓 · FIFO 면
+  // 멈춘다 — 마지막 숫자형 stat 대상이 소켓이면 그 뒤 모듈 경로 풀기가 링크를 풀지 않아(node_modules · 설치 폴더가 링크일 때)
+  // 같은 모듈이 둘로 갈렸다(ossecRoutes378 에서 express Router undefined 실측 · Node v22.23.5). bigint 는 다른 배열이라 영향이 없다.
+  let mine = null;
+  if (process.platform !== 'win32') { try { const s0 = fs.lstatSync(socketPath, { bigint: true }); mine = { dev: s0.dev, ino: s0.ino }; } catch { mine = null; } }
   log.log?.(`[ossec] 보안 서비스 시작 — 소켓 ${socketPath} · DB ${dbFile} · pid ${process.pid}`);
   const close = () => new Promise((resolve) => {
-    server.close(() => { try { db.close(); } catch { /* 이미 닫힘 */ } if (process.platform !== 'win32') { try { fs.unlinkSync(socketPath); } catch { /* 없음 */ } } resolve(); });
+    server.close(() => {
+      try { db.close(); } catch { /* 이미 닫힘 */ }
+      if (process.platform !== 'win32' && mine) {
+        try { const s1 = fs.lstatSync(socketPath, { bigint: true }); if (s1.isSocket() && s1.dev === mine.dev && s1.ino === mine.ino) fs.unlinkSync(socketPath); } catch { /* 없음 */ }
+      }
+      resolve();
+    });
   });
   return { server, socketPath, close };
 }
@@ -134,14 +161,22 @@ export async function startService({ configDir = resolveConfigDir(), dir = ossec
 /** 소켓 파일이 남아 있으면 — 연결해 보고 아무도 듣지 않을 때만 지운다. 소켓이 아닌 파일이면 지우지 않고 멈춘다. */
 async function clearStaleSocket(p) {
   let st;
-  try { st = fs.lstatSync(p); } catch (e) { if (e.code === 'ENOENT') return; throw e; }
+  try { st = fs.lstatSync(p, { bigint: true }); } catch (e) { if (e.code === 'ENOENT') return; throw e; }   // bigint 만 — startService 의 주석(realpathSync 공유 statValues)
   if (!st.isSocket()) throw new Error(`${p} 가 소켓이 아닙니다 — 지우지 않고 멈춥니다(확인 후 직접 옮기세요)`);
   const alive = await new Promise((resolve) => { const s = net.createConnection(p); s.once('connect', () => { s.destroy(); resolve(true); }); s.once('error', () => resolve(false)); });
   if (alive) throw Object.assign(new Error(`보안 서비스가 이미 돌고 있습니다(${p})`), { code: 'already-running' });
   fs.unlinkSync(p);
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+/*
+ * 진입 판정은 **실제 경로(realpath)로** 비교한다(dbg1 a1 — 재현): Node 는 진입 모듈의 import.meta.url 을 실제 경로로 풀지만 argv[1] 은 풀지 않는다.
+ * 설치 폴더(또는 그 위)가 심볼릭 링크면 경로 문자열이 달라 startService 를 부르지 않고 **출력 없이 끝 코드 0** 으로 끝났다 —
+ * 단위는 Restart=always 라 5초마다 뜨고 끝나기를 되풀이했다. upgrade/verifyCli.js 와 같은 방식.
+ */
+const realOf = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
+export const isMainModule = (argv1, selfUrl = import.meta.url) => !!argv1 && realOf(argv1) === realOf(fileURLToPath(selfUrl));
+
+if (isMainModule(process.argv[1])) {
   startService().then((svc) => {
     let stopping = false;
     const stop = () => { if (stopping) return; stopping = true; svc.close().then(() => process.exit(0)); setTimeout(() => process.exit(0), 5000).unref(); };

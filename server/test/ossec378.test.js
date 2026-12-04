@@ -326,7 +326,7 @@ test('⑤-2 출력에 없음 · 오류 코드 · 해당 없음 · 예외(만료)
   assert.equal(i2.find((i) => i.id === 'L-SSH-01').result, 'na', '해당 없음에는 예외를 씌우지 않는다');
 });
 
-test('⑤-3 점수 — 통과 ÷ (통과 + 실패), 판정 비율 2/3 미만이면 판정 부족, 판정 0 이면 없음', () => {
+test('⑤-3 점수 — 통과 ÷ (통과 + 실패), 판정 비율 2/3 미만(판정 0 포함)이면 판정 부족, 해당 없음뿐이면 없음', () => {
   const mk = (arr) => arr.map((r, i) => ({ id: CAT.checksFor('linux')[i % 9].id, result: r }));
   const a = JDG.summarize(mk(['pass', 'pass', 'pass', 'fail', 'na', 'unread', 'pass', 'pass', 'fail']));
   assert.equal(a.applicable, 8); assert.equal(a.judged, 7);
@@ -335,7 +335,10 @@ test('⑤-3 점수 — 통과 ÷ (통과 + 실패), 판정 비율 2/3 미만이�
   assert.equal(b.score, null, '판정 3 ÷ 해당 6 = 0.5 < 2/3');
   assert.equal(b.scoreState, 'insufficient');
   const c = JDG.summarize(mk(['unread', 'unread', 'na']));
-  assert.equal(c.score, null); assert.equal(c.scoreState, 'none', '못 읽음만 있으면 0 점이 아니라 점수 없음');
+  // dbg1 f1-8: 해당 항목이 있는데 판정 0건이면 '판정 부족'(예전 'none' 은 현황 어느 칸에도 세어지지 않았다) · 전부 해당 없음이면 'none'
+  assert.equal(c.score, null); assert.equal(c.scoreState, 'insufficient', '못 읽음만 있으면 0 점이 아니라 판정 부족');
+  const c2 = JDG.summarize(mk(['na', 'na']));
+  assert.equal(c2.score, null); assert.equal(c2.scoreState, 'none', '전부 해당 없음 — 판정할 것이 없음');
   const d = JDG.summarize(mk(['pass', 'exception', 'pass', 'pass']));
   assert.equal(d.applicable, 3, '예외는 분모에서 뺀다'); assert.equal(d.score, 100);
   // 2/3 정확히는 점수를 낸다

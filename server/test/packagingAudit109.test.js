@@ -189,7 +189,10 @@ test('A-2 install: 지난 실행이 남긴 임시 폴더(node.new · app.new.ins
   const iStageApp = code.indexOf('vp_stage_tree "$SCRIPT_DIR/app"');
   assert.ok(iStageApp > 0 && code.indexOf('vp_stage_tree "$SCRIPT_DIR/runtime/node"') < iStageApp);
   assert.ok(iStageApp < code.indexOf('rm -rf "$PREFIX/runtime/node"'), '런타임을 지우는 것은 두 복사 뒤');
-  assert.ok(iStageApp < code.indexOf('mv "$APP_DST" "$BAK"'), '앱을 백업으로 옮기는 것은 두 복사 뒤');
+  // dbg1 I2(v3.78.1): 백업 옮기기는 `mv -T --` 가 됐고 런타임 교체 **앞**으로 왔다(실패하면 아무것도 바뀌지 않은 채 멈춘다) — 두 복사 뒤라는 불변식은 그대로.
+  const iBak = code.indexOf('mv -T -- "$APP_DST" "$BAK"');
+  assert.ok(iBak > 0 && iStageApp < iBak, '앱을 백업으로 옮기는 것은 두 복사 뒤');
+  assert.ok(iBak < code.indexOf('rm -rf "$PREFIX/runtime/node"'), '백업 옮기기가 실패하면 런타임도 그대로 — 런타임을 지우는 것은 그 뒤');
   assert.doesNotMatch(code, /cp -a "\$SCRIPT_DIR\/(app|runtime\/node)" "\$(APP_DST|PREFIX\/runtime\/node)"/, '제자리에 직접 복사하지 않는다');
 });
 
