@@ -67,7 +67,7 @@ export function untilFromDays(days, now) {
   if (!Number.isSafeInteger(d) || d < 1 || d > 365) return null;
   return now + d * 86_400_000;
 }
-export const unreadReasonsText = (list) => (Array.isArray(list) ? list.slice(0, 4).map((r) => `${r.reason} ${Number(r.n).toLocaleString('ko-KR')}`).join(' · ') : '');
+export const unreadReasonsText = (list) => (Array.isArray(list) ? list.slice(0, 3).map((r) => `${r.reason} ${Number(r.n).toLocaleString('ko-KR')}`).join(' · ') : '');
 /** 바이트 → 사람 단위(값이 없으면 '—'). */
 export function bytesText(n) {
   const b = numOrNull(n);

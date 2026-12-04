@@ -170,6 +170,7 @@ function Targets({ vcName, disabled, canWrite, onRun }) {
         <label className="oss-field grow"><span>찾기(이름)</span><input className="input" value={q} onChange={(e) => setQ(e.target.value)} placeholder="대상 이름" /></label>
       </div>
       {err && <div className="oss-msg" style={{ borderColor: toneVar('bad') }}>{err}</div>}
+      {sel && <TargetDetail id={sel} vcName={vcName} disabled={disabled} canWrite={canWrite} onClose={() => setSel(null)} onRun={onRun} onChanged={load} />}
       {!data ? <Loading label="대상 목록" /> : (
         <>
           <p className="oss-dim">{n(data.total)}대{data.total > data.rows.length ? ` 중 점수 낮은 ${n(data.rows.length)}대 표시 — 찾기 · 거르기로 좁히세요` : ''}. 인증 실패한 계정은 계정 잠금을 피하려고 주기 점검에서 다시 시도하지 않습니다 — 계정을 고친 뒤 '이 대상만 다시 점검'.</p>
@@ -186,9 +187,15 @@ function Targets({ vcName, disabled, canWrite, onRun }) {
           </STable>
         </>
       )}
-      {sel && <TargetDetail id={sel} vcName={vcName} disabled={disabled} canWrite={canWrite} onClose={() => setSel(null)} onRun={onRun} onChanged={load} />}
     </div>
   );
+}
+
+/** 열리면 그 칸으로 스크롤 — 표가 길면(500줄) 상세 · 고르기 칸이 화면 밖에 열려 누른 사람이 보지 못했다(Chromium 판독). */
+function useScrollIntoView(dep) {
+  const ref = useRef(null);
+  useEffect(() => { if (dep && ref.current?.scrollIntoView) ref.current.scrollIntoView({ block: 'start', behavior: 'smooth' }); }, [dep]);
+  return ref;
 }
 
 function TargetDetail({ id, vcName, disabled, canWrite, onClose, onRun, onChanged }) {
@@ -197,6 +204,7 @@ function TargetDetail({ id, vcName, disabled, canWrite, onClose, onRun, onChange
   const [form, setForm] = useState(null);   // { kind:'exception'|'exclude', checkId?, reason, days }
   const [note, setNote] = useState(null);
   const seq = useRef(0);
+  const box = useScrollIntoView(id);
   const load = useCallback(async () => {
     const my = ++seq.current;
     const r = await readJson('/tools/os-security/target', { id });
@@ -222,7 +230,7 @@ function TargetDetail({ id, vcName, disabled, canWrite, onClose, onRun, onChange
     return (d?.items || []).slice().sort((a, b) => (order[a.result] ?? 9) - (order[b.result] ?? 9));
   }, [d]);
   return (
-    <section className="oss-card oss-detail" aria-label="대상 상세">
+    <section ref={box} className="oss-card oss-detail" aria-label="대상 상세">
       <div className="oss-detail-head">
         <div className="oss-title"><h3>{d?.name || '…'}</h3>{d && <span className="oss-dim">{vcName(d.vcenterId)} · {d.os === 'windows' ? 'Windows' : 'Linux'}{d.guestOS ? ` · ${d.guestOS}` : ''} · 점검 {fmtTime(d.at)}{d.ms != null ? ` (걸린 시간 ${Math.round(d.ms / 1000)}초)` : ''}{d.admin === false ? ' · 관리자 아닌 계정으로 읽음' : ''}</span>}</div>
         <div className="oss-actions">
@@ -288,6 +296,7 @@ function Checks({ detail, catalog, vcName, disabled }) {
     readJson('/tools/os-security/check', { id: sel }).then((r) => { if (my === oneSeq.current) setOne(r.ok ? r.j : { error: errorText(r) }); });
   }, [sel, detail]);
   const rows = useMemo(() => (data?.checks || []).filter((c) => c.os === os), [data, os]);
+  const checkBox = useScrollIntoView(sel);
   const cat = useMemo(() => new Map(catalog.map((c) => [c.id, c])), [catalog]);
   if (err) return <div className="oss-msg" style={{ borderColor: toneVar('bad') }}>{err}</div>;
   if (!data) return disabled ? <p className="oss-dim">보안 서비스가 응답하지 않습니다.</p> : <Loading label="항목별" />;
@@ -308,7 +317,7 @@ function Checks({ detail, catalog, vcName, disabled }) {
         ))}</tbody>
       </STable>
       {sel && (
-        <section className="oss-card">
+        <section ref={checkBox} className="oss-card">
           <div className="oss-detail-head"><div className="oss-title"><h3>{cat.get(sel)?.title || sel}</h3><span className="oss-dim">{sel}</span></div><div className="oss-actions"><button type="button" className="btn" onClick={() => setSel(null)}>닫기</button></div></div>
           {!detail && <p className="oss-dim">실패한 대상 목록은 관리자만 볼 수 있습니다.</p>}
           {detail && !one && <Loading label="항목 상세" />}
@@ -362,6 +371,8 @@ function Settings({ disabled, vcName }) {
   }, [s, load]);
   const now = Date.now();
   const cands = useMemo(() => (s?.candidates || []).filter((c) => c.vcenterId === pickVc && (!pickQ || c.name.toLowerCase().includes(pickQ.toLowerCase()))), [s, pickVc, pickQ]);
+  const pickBox = useScrollIntoView(pickVc);
+  const extBox = useScrollIntoView(ext?.id);
   if (err) return <div className="oss-msg" style={{ borderColor: toneVar('bad') }}>{err}</div>;
   if (!s || !sched) return disabled ? <p className="oss-dim">보안 서비스가 응답하지 않아 설정을 읽지 못했습니다 — 저장할 수 없습니다.</p> : <Loading label="설정" />;
   const cfg = s.config;
@@ -397,7 +408,7 @@ function Settings({ disabled, vcName }) {
         </STable>
         <p className="oss-dim">엣지에 위임한 vCenter {n(s.delegated)}대분의 VM 은 1차에서 점검하지 않습니다(그 법인 엣지가 점검하는 길은 다음 판).</p>
         {pickVc && (
-          <div className="oss-form">
+          <div ref={pickBox} className="oss-form">
             <b>{vcName(pickVc)} — 고른 대상만 점검 ({n(picked.size)}대 고름)</b>
             <label className="oss-field grow"><span>찾기</span><input className="input" value={pickQ} onChange={(e) => setPickQ(e.target.value)} placeholder="VM 이름" /></label>
             <div className="oss-pick">{cands.slice(0, 400).map((c) => (
@@ -420,7 +431,7 @@ function Settings({ disabled, vcName }) {
           </STable>
         ) : <p className="oss-dim">뺀 대상이 없습니다. 대상별 화면의 상세에서 뺄 수 있습니다(사유 · 기한 필수).</p>}
         {ext && (
-          <div className="oss-form">
+          <div ref={extBox} className="oss-form">
             <b>연장</b>
             <label className="oss-field grow"><span>사유</span><input className="input" value={ext.reason} maxLength={200} onChange={(e) => setExt({ ...ext, reason: e.target.value })} /></label>
             <label className="oss-field"><span>오늘부터(일)</span><input className="input" inputMode="numeric" value={ext.days} onChange={(e) => setExt({ ...ext, days: e.target.value })} /></label>
@@ -454,7 +465,7 @@ function Service({ svc, down }) {
         <div className="oss-kpi"><span className="l">이 서버의 보안 서비스</span><b style={{ color: toneVar(up ? 'ok' : 'bad') }}>{up ? '도는 중' : '응답 없음'}</b><span className="s">{up ? `켜진 지 ${uptimeText(h?.uptimeMs)} · pid ${h?.pid ?? '—'}` : (svc?.status?.okAt ? `마지막 응답 ${fmtTime(svc.status.okAt)}` : '이 포탈이 시작한 뒤 응답한 적 없음')}</span></div>
         <div className="oss-kpi"><span className="l">보안 서비스 판</span><b>{h?.app || '—'}</b><span className="s">포탈과 같은 꾸러미 — 통신 판이 다르면 호출을 받지 않습니다</span></div>
         <div className="oss-kpi"><span className="l">보안 DB</span><b>{bytesText(h?.dbBytes)}</b><span className="s">점검한 대상 {n(h?.latestCount)}대 · 이력 400일</span></div>
-        <div className="oss-kpi"><span className="l">마지막으로 받은 결과</span><b>{h?.lastIngestAt ? fmtTime(h.lastIngestAt) : '—'}</b><span className="s">{h?.lastIngestAt ? fmtAgo(h.lastIngestAt) : '아직 없음'}</span></div>
+        <div className="oss-kpi"><span className="l">마지막으로 받은 결과</span><b>{h?.lastIngestAt ? fmtAgo(h.lastIngestAt) : '—'}</b><span className="s">{h?.lastIngestAt ? fmtTime(h.lastIngestAt) : '아직 없음'}</span></div>
       </div>
       <section className="oss-card">
         <h3>이 구성이 막는 것 · 못 막는 것</h3>

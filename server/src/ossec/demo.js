@@ -10,6 +10,23 @@ import { demoHash } from '../mock/demo/flags.js';
 
 const pick = (h, arr) => arr[h % arr.length];
 
+/** 인벤토리의 게스트 OS 글 → 출력에 실을 배포판 · 빌드(데모가 인벤토리와 다른 OS 를 말하지 않게 — Chromium 판독: Debian 12 VM 이 'CentOS 7' 로 나왔다). */
+export function demoOsOf(guestOS) {
+  const g = String(guestOS || '').slice(0, 200).toLowerCase();
+  const m = (re) => re.exec(g);
+  let x;
+  if ((x = m(/windows server (2025|2022|2019|2016|2012 r2|2012|2008 r2)/))) return { build: { 2025: '26100', 2022: '20348', 2019: '17763', 2016: '14393', '2012 r2': '9600', 2012: '9200', '2008 r2': '7601' }[x[1]] };
+  if ((x = m(/ubuntu[^0-9]*(\d{2}\.\d{2})/))) return { id: 'ubuntu', version: x[1] };
+  if ((x = m(/debian[^0-9]*(\d+)/))) return { id: 'debian', version: x[1] };
+  if ((x = m(/centos stream[^0-9]*(\d+)/))) return { id: 'centos', version: x[1] };
+  if ((x = m(/centos[^0-9]*(\d+)/))) return { id: 'centos', version: x[1] };
+  if ((x = m(/red hat[^0-9]*(\d+(?:\.\d+)?)/))) return { id: 'rhel', version: x[1] };
+  if ((x = m(/rocky[^0-9]*(\d+(?:\.\d+)?)/))) return { id: 'rocky', version: x[1] };
+  if ((x = m(/alma[^0-9]*(\d+(?:\.\d+)?)/))) return { id: 'almalinux', version: x[1] };
+  if ((x = m(/suse[^0-9]*(\d+)/))) return { id: 'sles', version: x[1] };
+  return null;
+}
+
 /** @returns {{ stdout?:string, stderr?:string, ms?:number, failure?:{code:string} }} */
 export function demoOutputFor(t, nonce, now) {
   const h = demoHash(`ossec:${t.id}`);
@@ -32,7 +49,7 @@ export function demoOutputFor(t, nonce, now) {
     V('W-RD-01', 'deny', bit(8) ? 1 : 0); V('W-RD-01', 'deny_policy', 'nokey'); V('W-RD-01', 'nla', bit(9) && bit(10) ? 0 : 1); V('W-RD-01', 'nla_policy', 'nokey');
     V('W-SV-01', 'smb1', bit(11) && bit(12) ? 1 : 0); V('W-SV-01', 'source', 'cmdlet');
     V('W-PT-01', 'last', nowSec - (10 + (h % 160)) * 86_400); V('W-PT-01', 'kb', `KB50${(h % 90000) + 10000}`); V('W-PT-01', 'now', nowSec);
-    V('W-PT-02', 'build', pick(h >>> 13, ['17763', '20348', '14393', '9600', '17763'])); V('W-PT-02', 'producttype', '3');
+    V('W-PT-02', 'build', demoOsOf(t.guestOS)?.build || pick(h >>> 13, ['17763', '20348', '14393', '9600', '17763'])); V('W-PT-02', 'producttype', '3');
     if (bit(15) && bit(16)) { V('W-AV-01', 'mode', 'Passive Mode'); V('W-AV-01', 'rtp', 0); } else { V('W-AV-01', 'mode', 'Normal'); V('W-AV-01', 'rtp', bit(17) && bit(18) && bit(19) ? 0 : 1); }
   } else {
     const root = roll >= 13;
@@ -45,7 +62,8 @@ export function demoOutputFor(t, nonce, now) {
     V('L-FS-02', 'stat', `root shadow ${pick(h >>> 14, ['0', '640', '600', '644', '640'])}`);
     V('L-SV-01', 'tool', 'ss'); V('L-SV-01', 'bad', bit(16) && bit(17) && bit(18) ? '21' : '');
     V('L-PT-01', 'last', nowSec - (5 + (h % 200)) * 86_400); V('L-PT-01', 'now', nowSec); V('L-PT-01', 'source', 'rpm');
-    const os = pick(h >>> 19, [['rocky', '9.4'], ['rhel', '8.8'], ['centos', '7'], ['ubuntu', '22.04'], ['rocky', '8.10'], ['ubuntu', '20.04']]);
+    const known = demoOsOf(t.guestOS);
+    const os = known?.id ? [known.id, known.version] : pick(h >>> 19, [['rocky', '9.4'], ['rhel', '8.8'], ['centos', '7'], ['ubuntu', '22.04'], ['rocky', '8.10'], ['ubuntu', '20.04']]);
     V('L-PT-02', 'id', os[0]); V('L-PT-02', 'version', os[1]);
   }
   lines.push('OSSEC1 END');

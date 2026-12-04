@@ -38,15 +38,22 @@ const isWin = (v) => /windows/i.test(String(v?.guestOS || ''));
 /** 대상 id — 바뀌지 않는 식별자(instanceUuid)가 있으면 그것(설계 §10 D-22), 없으면 VM id(재등록 · 이동 때 바뀔 수 있다 — idStable:false). */
 export function targetIdOf(v) {
   const iu = String(v?.instanceUuid || '');
-  if (/^[0-9A-Fa-f-]{8,64}$/.test(iu)) return { id: `vm|${v.vcenterId}|${iu.toLowerCase()}`, idStable: true };
+  // instanceUuid 는 vCenter 가 정하는 불투명 값이다 — 실제는 16진 UUID, 목(mock)은 사이트 글자가 섞인다. 글자 범위만 좁게 본다(구분자 | · 공백 · 따옴표 불가).
+  if (/^[A-Za-z0-9-]{8,64}$/.test(iu)) return { id: `vm|${v.vcenterId}|${iu.toLowerCase()}`, idStable: true };
   return { id: `vmid|${String(v?.id || '').slice(0, 180)}`, idStable: false };
 }
+
+/** 등록부의 vCenter 목록 — 라우트(설정 화면)도 이것을 쓴다(실행기와 같은 원천 · 시험이 같은 가짜로 바꾼다). */
+// 데모(mock)는 등록부(vcenters.json)가 비어 있다 — 스냅샷의 목 vCenter 를 직접 수집 대상으로 본다(게스트에는 접속하지 않는다 — executeRun 의 데모 길).
+export const vcenterList = () => (deps.isMockMode()
+  ? (deps.getSnapshot().vcenters || []).map((v) => ({ id: v.id, name: v.name, collectMode: v.collectMode === 'site' ? 'site' : undefined }))
+  : (deps.loadVcenterConfig().vcenters || []));
 
 /**
  * 후보 — 이 포탈이 직접 수집하는 vCenter 의 VM(템플릿 제외). 위임 · 끈 vCenter 의 VM 은 수만 센다.
  * @returns {{ candidates: object[], delegated: number, notDirect: number }}
  */
-export function buildCandidates(snap = deps.getSnapshot(), vcenters = deps.loadVcenterConfig().vcenters || []) {
+export function buildCandidates(snap = deps.getSnapshot(), vcenters = vcenterList()) {
   const reasonOf = new Map(vcenters.map((vc) => [vc.id, directCollectSkipReason(vc)]));
   let delegated = 0; let notDirect = 0;
   const candidates = [];
@@ -62,9 +69,6 @@ export function buildCandidates(snap = deps.getSnapshot(), vcenters = deps.loadV
   }
   return { candidates, delegated, notDirect };
 }
-
-/** 등록부의 vCenter 목록 — 라우트(설정 화면)도 이것을 쓴다(실행기와 같은 원천 · 시험이 같은 가짜로 바꾼다). */
-export const vcenterList = () => deps.loadVcenterConfig().vcenters || [];
 
 const state = { running: null, starting: false, last: null };
 /** 실행 상태(화면 · 라우트). */
