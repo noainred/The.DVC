@@ -65,8 +65,30 @@ test('①② 조회 — 범위 · 관리자 판본', async () => {
   const own = await call('own', 'GET', '/tools/os-security');
   assert.equal(own.s, 200); assert.equal(own.j.detail, true); assert.equal(own.j.overview.totals.targets, 40);
   assert.equal(own.j.catalog.length, 18); assert.equal(own.j.service.up, true);
+  assert.equal(own.j.service.health.lastRun.actor, 'own'); assert.equal(own.j.runner.last.planned, 40);
+  assert.ok(Number.isSafeInteger(own.j.service.health.pid)); assert.equal(own.j.service.health.latestCount, 40);
+  assert.deepEqual(Object.keys(own.j.vcNames).sort(), ['vcA', 'vcB']);
   const sown = await call('sown', 'GET', '/tools/os-security');
   assert.equal(sown.j.overview.totals.targets, 20, '범위 계정은 자기 vCenter 만');
+  // 범위 계정 — 범위 밖 vCenter 이름 · 전 법인 수(회차 대상 수 · 서비스의 점검한 대상 수 · DB 크기)를 싣지 않는다
+  assert.deepEqual(Object.keys(sown.j.vcNames), ['vcA'], '범위 밖 vCenter 이름 없음');
+  assert.equal(sown.j.runner.last.planned, undefined); assert.equal(sown.j.runner.last.done, undefined);
+  assert.equal(sown.j.service.health.latestCount, undefined); assert.equal(sown.j.service.health.dbBytes, undefined);
+  if (sown.j.overview.lastRun) assert.equal(sown.j.overview.lastRun.planned, undefined);
+  assert.equal(/"planned":40|"latestCount":40/.test(sown.txt), false, `전 법인 수가 어디에도 없다: ${(sown.txt.match(/.{80}"(planned|latestCount)":40.{40}/) || [''])[0]}`);
+  const sruns = await call('sown', 'GET', '/tools/os-security/runs');
+  assert.equal(sruns.s, 200); assert.ok(sruns.j.runs.length >= 1); assert.equal(sruns.j.runs[0].planned, undefined);
+  // 관리자 판본이 아니면 회차를 돌린 계정 이름 · pid · 끝난 코드가 없다
+  for (const u of ['v', 'op']) {
+    const r = await call(u, 'GET', '/tools/os-security');
+    assert.equal(r.j.runner.last.actor, undefined, u); assert.equal(r.j.service.health.pid, undefined, u);
+    assert.equal(r.j.service.health.lastRun?.actor, undefined, u);
+    const sv = await call(u, 'GET', '/tools/os-security/service');
+    assert.equal(sv.j.health.pid, undefined, u); assert.deepEqual(Object.keys(sv.j.supervisor || {}).sort(), ['external', 'mode'], u);
+    const rr = await call(u, 'GET', '/tools/os-security/runs');
+    assert.equal(rr.j.runs[0].actor, undefined, u);
+    assert.equal(/"actor":"own"/.test(r.txt + sv.txt + rr.txt), false, `${u}: 계정 이름 없음`);
+  }
   for (const u of ['op', 'v', 'demo']) {
     const r = await call(u, 'GET', '/tools/os-security');
     assert.equal(r.s, 200, u); assert.equal(r.j.detail, false, u);

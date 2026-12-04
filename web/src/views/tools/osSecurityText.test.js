@@ -50,6 +50,23 @@ describe('osSecurityText', () => {
     expect(T.withUnit(0, '대')).toBe('0대');
     for (const miss of [null, undefined, '', 'x']) expect(T.withUnit(miss, '대')).toBe('—', '값이 없으면 단위를 붙이지 않는다');
   });
+  it('회차 수 — 범위 계정(수 없음)이면 붙이지 않는다', () => {
+    expect(T.runCountText({ done: 5, planned: 4926 })).toBe(' · 5 / 4,926대');
+    expect(T.runCountText({ done: undefined, planned: undefined })).toBe('');
+    expect(T.runCountText(null)).toBe('');
+    expect(T.runCountText({ done: null, planned: 10 })).toBe(' · — / 10대');
+  });
+  it('누가 띄우나 · 응답 없을 때 안내 — 길마다', () => {
+    expect(T.supervisorText({ mode: 'systemd' })).toMatch(/systemd 단위/);
+    expect(T.supervisorText({ mode: 'child' })).toMatch(/자식 프로세스.*격리 없음/);
+    expect(T.supervisorText({ mode: 'child', external: true })).toMatch(/이미 돌던/);
+    expect(T.supervisorText(null)).toBe('—');
+    expect(T.supervisorHint({ mode: 'systemd' })).toMatch(/systemctl status vmware-portal-sec/);
+    expect(T.supervisorHint({ mode: 'child', starts: 4, lastExit: { code: 1, signal: null } })).toMatch(/띄운 횟수 4.*코드 1/);
+    expect(T.supervisorHint({ mode: 'child', starts: 1, lastExit: null })).not.toMatch(/코드/);
+    expect(T.supervisorHint(undefined)).toMatch(/\[ossec\]/);
+    for (const m of ['systemd', 'child', 'off']) { expect(T.supervisorHint({ mode: m }).includes('`')).toBe(false); expect(T.supervisorText({ mode: m }).includes('`')).toBe(false); }
+  });
   it('결과 어휘가 서버와 같다', () => {
     expect(Object.keys(T.RESULT_TEXT).sort()).toEqual(['exception', 'fail', 'na', 'pass', 'unread']);
     for (const v of Object.values({ ...T.RESULT_TEXT, ...T.STATE_TEXT, ...T.MODE_TEXT, ...T.SKIP_TEXT })) expect(v.includes('`')).toBe(false);

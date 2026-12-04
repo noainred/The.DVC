@@ -88,6 +88,30 @@ export function uptimeText(ms) {
   if (h < 48) return `${h}시간 ${m % 60}분`;
   return `${Math.floor(h / 24)}일 ${h % 24}시간`;
 }
+/** 회차의 ' · 한 수 / 대상 수' — 범위 계정은 전 법인 수를 받지 않으므로(서버가 뺀다) 그때는 붙이지 않는다. */
+export function runCountText(r) {
+  if (!r || numOrNull(r.planned) == null) return '';
+  return ` · ${withUnit(r.done, '')} / ${withUnit(r.planned, '대')}`;
+}
+/** 보안 서비스를 누가 띄우나(서버 ossec/supervisor.js 의 mode) → 화면 글. */
+export function supervisorText(sup) {
+  if (!sup || !sup.mode) return '—';
+  if (sup.mode === 'systemd') return 'systemd 단위(격리 — 설정 폴더를 가리고 읽기 전용 · 네트워크 없음)';
+  if (sup.mode === 'off') return '띄우지 않음(OSSEC_SERVICE=off)';
+  if (sup.external) return '포탈의 자식 대신 이미 돌던 보안 서비스를 씀';
+  return '포탈의 자식 프로세스(OS 격리 없음 — 설치 스크립트를 다시 돌리면 systemd 단위로 옮깁니다)';
+}
+/** 응답이 없을 때 어디를 보라고 할지 — 길마다 다르다(지어내지 않는다: 모르면 일반 안내). */
+export function supervisorHint(sup) {
+  if (sup?.mode === 'systemd') return "서버에서 'systemctl status vmware-portal-sec' 로 확인하세요.";
+  if (sup?.mode === 'off') return 'OSSEC_SERVICE=off 라 포탈이 보안 서비스를 띄우지 않습니다 — portal.env 에서 그 줄을 지우고 포탈을 다시 시작하세요.';
+  if (sup?.mode === 'child') {
+    const ex = sup.lastExit;
+    const why = ex ? ` 마지막으로 끝난 코드 ${ex.code ?? '—'}${ex.signal ? `(${ex.signal})` : ''}.` : '';
+    return `포탈이 보안 서비스를 자식 프로세스로 다시 띄우는 중일 수 있습니다(띄운 횟수 ${Number.isSafeInteger(sup.starts) ? sup.starts : '—'}).${why} 포탈 로그의 [ossec] 줄을 보세요.`;
+  }
+  return '포탈 로그의 [ossec] 줄을 보세요.';
+}
 /** 서버 오류 → 화면 글. 503 은 '보안 서비스 응답 없음'. */
 export function errorText(e) {
   const st = e?.status ?? e?.s;

@@ -20,6 +20,7 @@ import { directCollectSkipReason } from '../../vcenter/collectTarget.js';
 import { fullScopeOnlyWith } from '../admin/shared.js';
 import { ossecCall, httpOf, serviceStatus } from '../../ossec/client.js';
 import { startRun, runnerStatus, buildCandidates, vcenterList } from '../../ossec/runner.js';
+import { supervisorStatus } from '../../ossec/supervisor.js';
 import { CHECKS, AREAS } from '../../ossec/catalog.js';
 
 const adminOnly = requireRole('admin');
@@ -32,7 +33,42 @@ function scopeOf(req) {
   const s = scopedVcenterIds(req.user, store.get());
   return { vcenters: s ? [...s] : null };
 }
-const vcNames = () => Object.fromEntries((store.get().vcenters || []).map((v) => [v.id, String(v.name || v.id).slice(0, 120)]));
+/** vCenter 이름표 — 범위 계정에는 범위 안 vCenter 만(범위 밖 이름도 싣지 않는다 — 루트 CLAUDE.md '가림 · 범위는 응답 경로 전부에'). */
+const vcNames = (req) => {
+  const s = scopedVcenterIds(req.user, store.get());
+  return Object.fromEntries((store.get().vcenters || []).filter((v) => !s || s.has(v.id)).map((v) => [v.id, String(v.name || v.id).slice(0, 120)]));
+};
+/**
+ * 보는 사람에 맞춰 자른다.
+ *  · 관리자 판본이 아니면 사람 · 프로세스 단서를 뺀다 — 회차를 돌린 계정 이름(actor) · pid · 끝난 코드.
+ *  · 범위 계정이면 **전 법인 수**를 뺀다 — 회차의 대상 수 · 한 수 · 건너뛴 수, 서비스의 점검한 대상 수 · DB 크기(vCenter 에 귀속되지 않는
+ *    전 법인 집계 — 범위 계정에 싣지 않는다). 시각 · 종류 · 상태만 남긴다(화면이 '점검 중 · 마지막 점검' 을 보인다).
+ */
+function forViewer(detail, scoped, { runner, health, supervisor, runs } = {}) {
+  if (detail && !scoped) return { runner, health, supervisor, runs };
+  const run = (r) => {
+    if (!r || typeof r !== 'object') return r;
+    const o = { ...r };
+    if (!detail) o.actor = undefined;
+    if (scoped) { o.planned = undefined; o.done = undefined; o.skipped = undefined; o.note = undefined; }
+    return o;
+  };
+  const h = health && { ...health, lastRun: run(health.lastRun) };
+  if (h && !detail) h.pid = undefined;
+  if (h && scoped) { h.latestCount = undefined; h.dbBytes = undefined; }
+  return {
+    runner: runner && { running: run(runner.running), last: run(runner.last) },
+    health: h,
+    supervisor: supervisor && (detail ? supervisor : { mode: supervisor.mode, external: supervisor.external }),
+    runs: Array.isArray(runs) ? runs.map(run) : runs,
+  };
+}
+const isScoped = (req) => scopedVcenterIds(req.user, store.get()) != null;
+/** 서비스 연결 상태 — 화면에 필요한 칸만. client 의 serviceStatus() 는 마지막 health(pid · 전 법인 수)를 함께 들고 있어 통째로 싣지 않는다. 오류 원문(소켓 경로)은 관리자 판본만. */
+function statusFor(detail) {
+  const s = serviceStatus();
+  return { okAt: s.okAt, failAt: s.failAt, code: s.code, up: s.up, ...(detail ? { error: s.error } : {}) };
+}
 const fail = (res, e) => { const h = httpOf(e); res.status(h.status).json(h.body); };
 const detailOnly = (req, res) => {
   if (isAdminDetailUser(req.user)) return false;
@@ -46,13 +82,16 @@ export function registerOsSecurity(api) {
     const detail = isAdminDetailUser(req.user);
     // canWrite — 설정 · 지금 점검을 쓸 수 있는가(관리자 판본 ∧ 조회 · 쓰기 전체 범위). 화면이 버튼 · 탭을 잠그는 데만 쓴다(서버는 라우트마다 다시 본다).
     let full = false; try { full = isFullReadWriteScope(req.user, store.get()); } catch { full = false; }
-    const base = { catalog: CHECKS.map((c) => ({ id: c.id, os: c.os, area: c.area, areaLabel: AREAS[c.area], severity: c.severity, title: c.title })), detail, canWrite: detail && full, vcNames: vcNames(), runner: runnerStatus() };
+    const scoped = isScoped(req);
+    const v = forViewer(detail, scoped, { runner: runnerStatus(), supervisor: supervisorStatus() });
+    const base = { catalog: CHECKS.map((c) => ({ id: c.id, os: c.os, area: c.area, areaLabel: AREAS[c.area], severity: c.severity, title: c.title })), detail, canWrite: detail && full, vcNames: vcNames(req), runner: v.runner, supervisor: v.supervisor };
     try {
       const [overview, health] = await Promise.all([ossecCall('query', { view: 'overview', scope: scopeOf(req), detail }), ossecCall('health')]);
-      res.json({ ok: true, ...base, overview, service: { up: true, health, status: serviceStatus() } });
+      if (overview && typeof overview === 'object' && overview.lastRun) overview.lastRun = forViewer(detail, scoped, { runner: { last: overview.lastRun } }).runner.last;
+      res.json({ ok: true, ...base, overview, service: { up: true, health: forViewer(detail, scoped, { health }).health, status: statusFor(detail) } });
     } catch (e) {
       const h = httpOf(e);
-      if (h.status === 503) return res.status(503).json({ ...h.body, ...base, service: { up: false, status: serviceStatus() } });
+      if (h.status === 503) return res.status(503).json({ ...h.body, ...base, service: { up: false, status: statusFor(detail) } });
       fail(res, e);
     }
   });
@@ -63,7 +102,7 @@ export function registerOsSecurity(api) {
   });
   api.get('/tools/os-security/check', async (req, res) => {
     if (detailOnly(req, res)) return;
-    try { res.json({ ok: true, ...(await ossecCall('query', { view: 'check', scope: scopeOf(req), detail: true, params: { id: str(req.query.id, 16) } })), vcNames: vcNames() }); }
+    try { res.json({ ok: true, ...(await ossecCall('query', { view: 'check', scope: scopeOf(req), detail: true, params: { id: str(req.query.id, 16) } })), vcNames: vcNames(req) }); }
     catch (e) { fail(res, e); }
   });
   api.get('/tools/os-security/targets', async (req, res) => {
@@ -71,22 +110,35 @@ export function registerOsSecurity(api) {
     const n = (v) => { const x = Number(String(v ?? '')); return Number.isSafeInteger(x) ? x : undefined; };
     try {
       res.json({ ok: true, ...(await ossecCall('query', { view: 'targets', scope: scopeOf(req), detail: true,
-        params: { vcenterId: str(req.query.vc, 120) || null, q: str(req.query.q, 80), state: str(req.query.state, 16) || null, limit: n(req.query.limit), offset: n(req.query.offset) } })), vcNames: vcNames() });
+        params: { vcenterId: str(req.query.vc, 120) || null, q: str(req.query.q, 80), state: str(req.query.state, 16) || null, limit: n(req.query.limit), offset: n(req.query.offset) } })), vcNames: vcNames(req) });
     } catch (e) { fail(res, e); }
   });
   api.get('/tools/os-security/target', async (req, res) => {
     if (detailOnly(req, res)) return;
-    try { res.json({ ok: true, ...(await ossecCall('query', { view: 'target', scope: scopeOf(req), detail: true, params: { id: str(req.query.id, 200) } })), vcNames: vcNames() }); }
+    try { res.json({ ok: true, ...(await ossecCall('query', { view: 'target', scope: scopeOf(req), detail: true, params: { id: str(req.query.id, 200) } })), vcNames: vcNames(req) }); }
     catch (e) { fail(res, e); }
   });
   api.get('/tools/os-security/runs', async (req, res) => {
-    try { res.json({ ok: true, ...(await ossecCall('query', { view: 'runs', scope: scopeOf(req) })), runner: runnerStatus() }); }
+    try {
+      const detail = isAdminDetailUser(req.user);
+      const q = await ossecCall('query', { view: 'runs', scope: scopeOf(req) });
+      const v = forViewer(detail, isScoped(req), { runner: runnerStatus(), runs: q?.runs });
+      res.json({ ok: true, ...q, runs: v.runs, runner: v.runner });
+    }
     catch (e) { fail(res, e); }
   });
   // 서비스 상태(목업 ㉔) — 살아 있는지 묻고, 실패면 마지막으로 응답한 시각과 함께
-  api.get('/tools/os-security/service', async (_req, res) => {
-    try { const health = await ossecCall('health'); res.json({ ok: true, up: true, health, status: serviceStatus(), runner: runnerStatus() }); }
-    catch (e) { const h = httpOf(e); res.status(h.status === 503 ? 200 : h.status).json({ ok: h.status === 503, up: false, error: h.body.error, message: h.body.message, status: serviceStatus(), runner: runnerStatus() }); }
+  api.get('/tools/os-security/service', async (req, res) => {
+    const detail = isAdminDetailUser(req.user);
+    try {
+      const health = await ossecCall('health');
+      const v = forViewer(detail, isScoped(req), { health, runner: runnerStatus(), supervisor: supervisorStatus() });
+      res.json({ ok: true, up: true, health: v.health, status: statusFor(detail), runner: v.runner, supervisor: v.supervisor });
+    } catch (e) {
+      const h = httpOf(e);
+      const v = forViewer(detail, isScoped(req), { runner: runnerStatus(), supervisor: supervisorStatus() });
+      res.status(h.status === 503 ? 200 : h.status).json({ ok: h.status === 503, up: false, error: h.body.error, message: h.body.message, status: statusFor(detail), runner: v.runner, supervisor: v.supervisor });
+    }
   });
 
   // 설정 — 보기 · 바꾸기 모두 관리자 + 전체 범위
@@ -98,7 +150,7 @@ export function registerOsSecurity(api) {
       const { candidates, delegated, notDirect } = buildCandidates();
       const per = new Map();
       for (const c of candidates) { const v = per.get(c.vcenterId) || { vcenterId: c.vcenterId, vms: 0, poweredOn: 0, windows: 0 }; v.vms += 1; if (c.collectable) v.poweredOn += 1; if (c.os === 'windows') v.windows += 1; per.set(c.vcenterId, v); }
-      const vcs = vcenterList().map((vc) => ({ vcenterId: vc.id, name: vcNames()[vc.id] || vc.name || vc.id, skip: directCollectSkipReason(vc), ...(per.get(vc.id) || { vms: 0, poweredOn: 0, windows: 0 }) }));
+      const vcs = vcenterList().map((vc) => ({ vcenterId: vc.id, name: vcNames(req)[vc.id] || vc.name || vc.id, skip: directCollectSkipReason(vc), ...(per.get(vc.id) || { vms: 0, poweredOn: 0, windows: 0 }) }));
       // '고른 대상만' 을 고를 후보(관리자 판본 · 이 화면만) — 이름 · id · OS · 켜짐 여부만(계정 · 주소 없음)
       const cand = candidates.slice(0, 20_000).map((c) => ({ id: c.id, name: c.name, vcenterId: c.vcenterId, os: c.os, on: c.collectable, idStable: c.idStable }));
       res.json({ ok: true, config: cfg, vcenters: vcs, delegated, notDirect, candidates: cand, candidatesTruncated: candidates.length > cand.length, runner: runnerStatus() });

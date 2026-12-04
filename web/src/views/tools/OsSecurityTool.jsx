@@ -18,7 +18,7 @@ import { toneVar } from './toneVar.js';
 import {
   RESULT_TEXT, RESULT_TONE, SEVERITY_TEXT, STATE_TEXT, WEEKDAYS, MODE_TEXT, SKIP_TEXT,
   scoreText, scoreSort, scoreTone, deltaText, avgDeltaText, skippedText, scheduleText, triggerText, untilState, untilFromDays,
-  unreadReasonsText, bytesText, uptimeText, errorText, withUnit,
+  unreadReasonsText, bytesText, uptimeText, errorText, withUnit, runCountText, supervisorText, supervisorHint,
 } from './osSecurityText.js';
 import './osSecurity.css';
 
@@ -100,10 +100,10 @@ export default function OsSecurityTool() {
       {down && (
         <div className="oss-down" role="alert">
           <b>보안 서비스가 응답하지 않습니다.</b>
-          <span>{down.lastOkAt ? `마지막 응답 ${fmtTime(down.lastOkAt)}(${fmtAgo(down.lastOkAt)}). ` : ''}점검 결과는 보안 서비스에 있어 지금은 보이지 않습니다 — 값을 0 으로 채우지 않았습니다. 지금 점검 · 설정 저장은 잠겼습니다. 서버에서 vmware-portal-sec 서비스가 도는지 확인하세요.</span>
+          <span>{down.lastOkAt ? `마지막 응답 ${fmtTime(down.lastOkAt)}(${fmtAgo(down.lastOkAt)}). ` : ''}점검 결과는 보안 서비스에 있어 지금은 보이지 않습니다 — 값을 0 으로 채우지 않았습니다. 지금 점검 · 설정 저장은 잠겼습니다. {supervisorHint(down.supervisor || svc?.supervisor)}</span>
         </div>
       )}
-      {runInfo && <div className="oss-run" role="status"><Dot tone="warn" /> 점검 중 — {n(runInfo.done)} / {n(runInfo.planned)}대 · {triggerText(runInfo.trigger)} · 시작 {fmtTime(runInfo.started)}</div>}
+      {runInfo && <div className="oss-run" role="status"><Dot tone="warn" /> 점검 중 · {triggerText(runInfo.trigger)} · 시작 {fmtTime(runInfo.started)}{runCountText(runInfo)}</div>}
       {msg && <div className="oss-msg" style={{ borderColor: toneVar(msg.tone) }}>{msg.text}</div>}
       <div className="oss-tabs" role="tablist">
         {tabs.map(([k, label]) => <button key={k} type="button" role="tab" aria-selected={tab === k} className={`oss-tab${tab === k ? ' on' : ''}`} onClick={() => setTab(k)}>{label}</button>)}
@@ -129,7 +129,7 @@ function Overview({ ov, vcName }) {
         <div className="oss-kpi"><span className="l">판정 부족</span><b>{n(t.insufficient)}<small>대</small></b><span className="s">판정한 항목이 3분의 2 미만 — 점수를 내지 않음</span></div>
         <div className="oss-kpi"><span className="l">지난 점검 대비</span><b>{avgDeltaText(ov.delta)}</b><span className="s">두 번 판정된 대상의 평균 변화</span></div>
       </div>
-      {ov.lastRun && <p className="oss-dim">마지막 회차: {fmtTime(ov.lastRun.started)} · {triggerText(ov.lastRun.trigger)} · {n(ov.lastRun.done)} / {n(ov.lastRun.planned)}대{ov.lastRun.finished ? ` · 끝 ${fmtTime(ov.lastRun.finished)}` : ' · 진행 중이거나 끝 기록 없음'}{skippedText(ov.lastRun.skipped) ? ` · 건너뜀: ${skippedText(ov.lastRun.skipped)}` : ''}</p>}
+      {ov.lastRun && <p className="oss-dim">마지막 회차: {fmtTime(ov.lastRun.started)} · {triggerText(ov.lastRun.trigger)}{runCountText(ov.lastRun)}{ov.lastRun.finished ? ` · 끝 ${fmtTime(ov.lastRun.finished)}` : ' · 진행 중이거나 끝 기록 없음'}{skippedText(ov.lastRun.skipped) ? ` · 건너뜀: ${skippedText(ov.lastRun.skipped)}` : ''}</p>}
       <section className="oss-card">
         <h3>vCenter 별 <span className="oss-dim">점수 낮은 순</span></h3>
         {ov.byVcenter.length ? (
@@ -460,27 +460,33 @@ function Settings({ disabled, vcName }) {
 
 function Service({ svc, down }) {
   const h = svc?.health;
+  const sup = svc?.supervisor || down?.supervisor || null;
+  const sandboxed = sup?.mode === 'systemd';
   const up = !!svc?.up && !down;
   return (
     <div className="oss-grid">
       <div className="oss-kpis">
-        <div className="oss-kpi"><span className="l">이 서버의 보안 서비스</span><b style={{ color: toneVar(up ? 'ok' : 'bad') }}>{up ? '도는 중' : '응답 없음'}</b><span className="s">{up ? `켜진 지 ${uptimeText(h?.uptimeMs)} · pid ${h?.pid ?? '—'}` : (svc?.status?.okAt ? `마지막 응답 ${fmtTime(svc.status.okAt)}` : '이 포탈이 시작한 뒤 응답한 적 없음')}</span></div>
+        <div className="oss-kpi"><span className="l">이 서버의 보안 서비스</span><b style={{ color: toneVar(up ? 'ok' : 'bad') }}>{up ? '도는 중' : '응답 없음'}</b><span className="s">{up ? `켜진 지 ${uptimeText(h?.uptimeMs)}${h?.pid ? ` · pid ${h.pid}` : ''}` : (svc?.status?.okAt ? `마지막 응답 ${fmtTime(svc.status.okAt)}` : '이 포탈이 시작한 뒤 응답한 적 없음')}</span></div>
         <div className="oss-kpi"><span className="l">보안 서비스 판</span><b>{h?.app || '—'}</b><span className="s">포탈과 같은 꾸러미 — 통신 판이 다르면 호출을 받지 않습니다</span></div>
         {/* 응답이 없으면 값을 모른다 — '—' 에 단위를 붙이지 않고 '없음' 으로 단정하지 않는다(Chromium 판독: '—대' · '아직 없음'). 보관일은 서비스 값. */}
         <div className="oss-kpi"><span className="l">보안 DB</span><b>{bytesText(h?.dbBytes)}</b><span className="s">{h ? `점검한 대상 ${withUnit(h.latestCount, '대')}${h.historyDays ? ` · 이력 ${withUnit(h.historyDays, '일')} 보관` : ''}` : '응답이 없어 알 수 없음'}</span></div>
         <div className="oss-kpi"><span className="l">마지막으로 받은 결과</span><b>{h?.lastIngestAt ? fmtAgo(h.lastIngestAt) : '—'}</b><span className="s">{!h ? '응답이 없어 알 수 없음' : h.lastIngestAt ? fmtTime(h.lastIngestAt) : '아직 받은 결과 없음'}</span></div>
       </div>
       <section className="oss-card">
-        <h3>이 구성이 막는 것 · 못 막는 것</h3>
+        <h3>이 구성이 막는 것 · 못 막는 것 <span className="oss-dim">띄우는 방식: {supervisorText(sup)}</span></h3>
         <ul className="oss-list">
           <li><Tag tone="ok">막는 것</Tag> 보안 분석이 포탈 화면을 느리게 하는 것 — 다른 프로세스 · 다른 DB 파일입니다.</li>
-          <li><Tag tone="ok">막는 것</Tag> 보안 서비스가 침해될 때 인프라 계정이 나가는 것 — vCenter · 게스트 계정은 포탈 프로세스에만 있습니다.</li>
+          <li><Tag tone="ok">막는 것</Tag> 보안 서비스 프로세스에 계정 · 비밀이 실리는 것 — vCenter · 게스트 계정과 portal.env 의 비밀은 포탈 프로세스에만 있습니다(보안 서비스는 계정 저장소를 불러오지 않고, 환경에 비밀을 받지 않습니다).</li>
+          {/* 정정(구현 중 발견): 예전 글 '보안 서비스가 침해될 때 인프라 계정이 나가는 것' 은 같은 OS 계정으로 돌면 참이 아니다 — 격리된 단위일 때만 '막는 것' */}
+          {sandboxed
+            ? <li><Tag tone="ok">막는 것</Tag> 보안 서비스가 침해돼 설정 폴더의 계정 파일을 읽거나 포탈 코드를 바꾸는 것 — systemd 단위가 설정 폴더를 가리고(보안 폴더만 보임) 파일 시스템을 읽기 전용으로, 네트워크 없이 돌립니다.</li>
+            : <li><Tag tone="bad">못 막는 것</Tag> 보안 서비스가 코드 실행까지 침해되면 같은 OS 계정의 파일(설정 폴더의 계정 파일 · 포탈 코드)에 닿는 것 — 지금은 OS 격리가 없습니다. Linux 설치본은 설치 스크립트(install.sh)를 다시 돌리면 격리된 systemd 단위로 옮깁니다.</li>}
           <li><Tag tone="ok">막는 것</Tag> 보안 서비스를 거쳐 대상에 임의 명령이 가는 것 — 스크립트는 포탈 쪽 코드에 고정돼 있고 끼우는 값은 회차 표지 하나입니다.</li>
           <li><Tag tone="bad">못 막는 것</Tag> 포탈 프로세스가 침해된 뒤 보안 기록 · 코드에 닿는 것 — 같은 서버 · 같은 계정입니다. 필요해지면 중앙 보안 서버로 옮깁니다.</li>
           <li><Tag tone="bad">못 막는 것</Tag> 점검 대상이 침해돼 출력을 지어내는 것 — 읽은 값은 대상에서 옵니다.</li>
         </ul>
       </section>
-      {svc?.runner?.last && <p className="oss-dim">이 포탈이 마지막으로 돌린 회차: {fmtTime(svc.runner.last.started)} · {triggerText(svc.runner.last.trigger)} · {n(svc.runner.last.done)} / {n(svc.runner.last.planned)}대</p>}
+      {svc?.runner?.last && <p className="oss-dim">이 포탈이 마지막으로 돌린 회차: {fmtTime(svc.runner.last.started)} · {triggerText(svc.runner.last.trigger)}{runCountText(svc.runner.last)}</p>}
     </div>
   );
 }
