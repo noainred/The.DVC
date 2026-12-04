@@ -58,3 +58,8 @@
 .oss .mono { font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
 /* 열면 그 자리로 스크롤할 때 위쪽 고정 막대(400px 에서는 두 줄)에 머리(이름 · 버튼)가 가리지 않게(Chromium 판독) */
 .oss-detail, .oss-card, .oss-form { scroll-margin-top: 110px; }
+/* 한 번 연 탭은 숨겨 둔다(반증 R14) — 다른 규칙이 display 를 덮어 숨긴 탭이 보이지 않게 */
+.oss-pane { min-width: 0; }
+.oss-pane[hidden] { display: none !important; }
+.oss-stale { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; min-width: 0; }
+.oss-stale > span { min-width: 0; flex: 1 1 260px; }

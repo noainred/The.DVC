@@ -81,10 +81,17 @@ export function avgDeltaText(d) {
   if (n == null) return '—';
   return n === 0 ? '변화 없음' : `${n > 0 ? '+' : ''}${n}점`;
 }
-/** 회차의 건너뛴 수 — 0 은 싣지 않는다. */
+/** 회차의 건너뛴 수 — 0 은 싣지 않는다. 모르는 칸(새 서버 칸)은 칸 이름 그대로가 아니라 '기타 N' 으로 합친다(반증 R15). */
 export function skippedText(sk) {
   if (!sk || typeof sk !== 'object') return '';
-  return Object.entries(sk).filter(([, n]) => Number.isSafeInteger(n) && n > 0).map(([k, n]) => `${SKIPPED_LABEL[k] || k} ${n.toLocaleString('ko-KR')}`).join(' · ');
+  const parts = []; let other = 0;
+  for (const [k, n] of Object.entries(sk)) {
+    if (!Number.isSafeInteger(n) || n <= 0) continue;
+    if (Object.prototype.hasOwnProperty.call(SKIPPED_LABEL, k)) parts.push(`${SKIPPED_LABEL[k]} ${n.toLocaleString('ko-KR')}`);
+    else other += n;
+  }
+  if (other > 0) parts.push(`기타 ${other.toLocaleString('ko-KR')}`);
+  return parts.join(' · ');
 }
 /** 주기 문구 — 시각은 포탈 시각(서버 PORTAL_TZ_OFFSET_MIN — offsetMin). 이름은 공용 portalTimeLabel('한국 시각' · 'UTC±h'). */
 export const scheduleText = (cfg, offsetMin) => (cfg?.enabled ? `매주 ${WEEKDAYS[cfg.schedule?.weekday] ?? '?'}요일 ${String(cfg.schedule?.hour ?? '?').padStart(2, '0')}시(${portalTimeLabel(offsetMin)})` : '꺼짐 — 주기 점검을 돌리지 않습니다');
@@ -222,10 +229,29 @@ export function notInstalledAction(reason) {
  * kpi: 상태 칸 · unknown: 값을 모르는 이유 · card: '막는 것' 카드 제목 · head: 할 일 카드 제목.
  */
 export function missingTexts(reason) {
-  if (reason === 'off') return { kpi: '꺼짐', unknown: '꺼져 있음', card: '켜면 이 구성이 막는 것 · 못 막는 것', head: '꺼짐' };
-  if (reason === 'windows') return { kpi: '쓸 수 없음', unknown: '이 서버에서는 쓸 수 없음', card: 'Linux 격리 단위에서 이 구성이 막는 것 · 못 막는 것', head: '이 서버에서는 쓸 수 없음' };
-  if (reason === 'unit-env') return { kpi: '설치가 반쪽', unknown: '설치가 반쪽이라 알 수 없음', card: '다시 설치하면 이 구성이 막는 것 · 못 막는 것', head: '다시 설치' };
-  return { kpi: '설치 필요', unknown: '설치되지 않음', card: '설치하면 이 구성이 막는 것 · 못 막는 것', head: '설치' };
+  // overview: 전체 현황 탭 · 읽는 중 글(반증 R9 — 꺼 둔 것을 '없어' · '응답하지 않습니다' 로 불렀다)
+  if (reason === 'off') return { kpi: '꺼짐', unknown: '꺼져 있음', card: '켜면 이 구성이 막는 것 · 못 막는 것', head: '꺼짐', overview: '보안 서비스를 꺼 두어 점검 결과를 볼 수 없습니다.' };
+  if (reason === 'windows') return { kpi: '쓸 수 없음', unknown: '이 서버에서는 쓸 수 없음', card: 'Linux 격리 단위에서 이 구성이 막는 것 · 못 막는 것', head: '이 서버에서는 쓸 수 없음', overview: '이 Windows 서버에서는 보안 서비스를 쓸 수 없어 점검 결과를 볼 수 없습니다.' };
+  if (reason === 'unit-env') return { kpi: '설치가 반쪽', unknown: '설치가 반쪽이라 알 수 없음', card: '다시 설치하면 이 구성이 막는 것 · 못 막는 것', head: '다시 설치', overview: '보안 서비스 설치가 반쪽이라 점검 결과를 볼 수 없습니다.' };
+  return { kpi: '설치 필요', unknown: '설치되지 않음', card: '설치하면 이 구성이 막는 것 · 못 막는 것', head: '설치', overview: '보안 서비스가 설치되지 않아 점검 결과를 볼 수 없습니다.' };
+}
+export const VERSION_MISMATCH_TEXT = '포탈과 보안 서비스의 판이 다릅니다 — 둘 다 다시 시작하세요';
+/** 503 본문이 판 다름인가(서버 ossec/client.js — ossec-unavailable + code 'version-mismatch'). */
+export const isVersionMismatch = (down) => down?.error === 'ossec-unavailable' && down?.code === 'version-mismatch';
+/**
+ * 보안 서비스를 쓸 수 없을 때(503 본문) 한 줄 — 사유마다(반증 R8 · R9). 설치 필요 · 꺼짐 · Windows · 반쪽 단위는 missingTexts,
+ * 판 다름은 서버 글(없으면 기본 글), 그 밖은 '응답하지 않습니다'. 마침표로 끝난다.
+ */
+export function downText(down) {
+  if (!down) return '';
+  if (isNotInstalled(down)) return missingTexts(down.reason).overview;
+  if (isVersionMismatch(down)) { const m = typeof down.message === 'string' && down.message.trim() ? down.message.trim() : VERSION_MISMATCH_TEXT; return m.endsWith('.') ? m : `${m}.`; }
+  return '보안 서비스가 응답하지 않습니다.';
+}
+/** '판정 부족' 카드의 덧붙임 — 판정할 항목이 없는 대상(전부 해당 없음 · 전부 예외 — 서버 totals.noScore). 0 · 없는 옛 응답이면 ''(0 으로 채우지 않는다). */
+export function noScoreText(v) {
+  const x = numOrNull(v);
+  return x != null && x > 0 ? ` · 판정할 항목 없음 ${withUnit(x, '대')}(예외 · 해당 없음뿐)` : '';
 }
 /** 응답이 없을 때 어디를 보라고 할지 — 길마다 다르다(지어내지 않는다: 모르면 일반 안내). */
 export function supervisorHint(sup) {
@@ -254,12 +280,13 @@ export function errorText(e) {
   const bmsg = typeof body?.message === 'string' && body.message.trim() ? body.message : '';
   if (isNotInstalled(body)) return bmsg || notInstalledText(body?.reason);
   // 503 이라도 보안 서비스 문제가 아닌 것(계정 저장소 · 등록부를 못 읽음 — X3)은 서버 글 그대로. 상태 코드가 아니라 error 칸으로 가른다.
-  if (body?.error === 'ossec-unavailable' || (st === 503 && !body?.error)) return bmsg || '보안 서비스가 응답하지 않습니다';
-  if (st === 503) return bmsg || `포탈이 점검에 필요한 설정을 읽지 못했습니다(${String(body.error).slice(0, 40)})`;
+  // 503 이라도 본문의 error 가 보안 서비스 사유가 아니면(포탈 재시작 · 앞단 프록시 · 본문 없음) '보안 서비스 응답 없음' 으로 단정하지 않는다(반증 R16).
+  if (body?.error === 'ossec-unavailable') return bmsg || '보안 서비스가 응답하지 않습니다';
+  if (st === 503) return bmsg || `요청을 처리하지 못했습니다(HTTP 503${body?.error ? ` · ${String(body.error).slice(0, 40)}` : ''}) — 포탈이 다시 시작하는 중일 수 있습니다. 잠시 뒤 다시 읽기로 다시 해 보세요.`;
   if (st === 403) return body?.reason || bmsg || '권한이 없습니다';
   if (st === 409) return bmsg || '다른 작업과 겹쳤습니다 — 새로 읽고 다시 하세요';
   if (bmsg) return bmsg;
   if (st == null || st === 0 || st === 502 || st === 504 || st === 408) return NETWORK_ERROR_TEXT;
-  const m = inner?.message ?? (e instanceof Error ? e.message : (typeof e === 'string' ? e : ''));
-  return typeof m === 'string' && m.trim() ? m : `오류(HTTP ${st})`;
+  // 본문 없는 실패의 Error 글은 api.js 의 '<경로> -> <상태>' 라 사람이 읽는 글이 아니다(반증 R10) — 상태 코드만 괄호로
+  return `서버가 요청을 처리하지 못했습니다(HTTP ${st}) — 잠시 뒤 다시 읽기로 다시 해 보세요.`;
 }

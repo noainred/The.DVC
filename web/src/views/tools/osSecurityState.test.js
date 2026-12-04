@@ -70,4 +70,152 @@ describe('osSecurityState', () => {
     expect(S.rerunAllowed({ d, err: null, disabled: false, busy: false, running: true })).toBe(false);
     expect(S.rerunAllowed({ d: { exclusion: { reason: 'x' } }, err: null, disabled: false, busy: false, running: false })).toBe(false);
   });
+  it('반증 R1 회차 끝 — 회차 id 로 판정(빨리 끝나 첫 /service 가 이미 안 돎이어도)', () => {
+    // 내가 시작: 202 의 runId 를 기억 → 첫 /service 가 이미 끝(running null · last 가 그 회차)
+    let t = S.startedTrack('r9');
+    expect(t).toBe('r9');
+    expect(S.nextRunTrack(t, { running: null, last: { id: 'r9' } })).toEqual({ ended: true, track: null });
+    // 아직 도는 중이면 끝이 아니고 계속 지켜본다
+    expect(S.nextRunTrack(t, { running: { id: 'r9' } })).toEqual({ ended: false, track: 'r9' });
+    // 남이 시작한 회차 · 주기 회차 — 지켜보는 것이 없다가 도는 것을 본 순간부터
+    let r = S.nextRunTrack(null, { running: { id: 'x1' } });
+    expect(r).toEqual({ ended: false, track: 'x1' });
+    r = S.nextRunTrack(r.track, { running: { id: 'x1' } });
+    expect(r.ended).toBe(false);
+    r = S.nextRunTrack(r.track, { running: null, last: { id: 'x1' } });
+    expect(r).toEqual({ ended: true, track: null });
+    // 두 폴링 사이에 앞 회차가 끝나고 새 회차가 시작 — 앞 회차의 끝을 놓치지 않고 새 회차를 지켜본다
+    expect(S.nextRunTrack('x1', { running: { id: 'x2' } })).toEqual({ ended: true, track: 'x2' });
+    // 아무것도 지켜보지 않고 돌지도 않으면 끝이 아니다(화면을 연 채 가만히 — 다시 읽기만 번지지 않게)
+    expect(S.nextRunTrack(null, { running: null, last: { id: 'x0' } })).toEqual({ ended: false, track: null });
+    expect(S.nextRunTrack(null, null)).toEqual({ ended: false, track: null });
+    // 202 에 id 가 없는 옛 응답: 다음에 보는 회차가 그것 · 이미 안 돎이면 끝
+    expect(S.startedTrack(undefined)).toBe('*');
+    expect(S.startedTrack('')).toBe('*');
+    expect(S.nextRunTrack('*', { running: null })).toEqual({ ended: true, track: null });
+    expect(S.nextRunTrack('*', { running: { id: 'r3' } })).toEqual({ ended: false, track: 'r3' });
+    // id 없는 실행 상태(옛 응답)도 '도는 중' 으로 본다
+    expect(S.nextRunTrack(null, { running: { done: 1 } })).toEqual({ ended: false, track: '?' });
+    expect(S.nextRunTrack('?', { running: null })).toEqual({ ended: true, track: null });
+    // 전체 현황은 지켜보기 시작만 — 이미 지켜보는 회차를 바꾸지 않는다(늦게 온 옛 현황이 끝을 만들지 않게)
+    expect(S.seedRunTrack(null, { running: { id: 'b1' } })).toBe('b1');
+    expect(S.seedRunTrack('r9', { running: { id: 'b1' } })).toBe('r9');
+    expect(S.seedRunTrack('r9', { running: null })).toBe('r9');
+    expect(S.seedRunTrack(null, { running: null })).toBeNull();
+    // 흐름 한 벌: 202(r5) → 첫 /service 실패(끝 판정 없음 · 계속 지켜봄) → 다음 /service 가 끝
+    t = S.startedTrack('r5');
+    expect(S.svcPollPlan({ running: false, watching: t != null, status: 0, fails: 1 }).poll).toBe(true);
+    expect(S.nextRunTrack(t, { running: null, last: { id: 'r5' } }).ended).toBe(true);
+  });
+  it('반증 R6 진행 폴링 · 오래된 /service — 늦게 받은 쪽 · 403 이면 멈춤 · 실패가 이어지면 넓힘', () => {
+    const svcRun = { runner: { running: { id: 'r1', done: 100, planned: 4935 } } };
+    const baseIdle = { runner: { running: null } };
+    expect(S.runningOf(svcRun, baseIdle, 1000, 5000)).toBeNull();
+    expect(S.runningOf(svcRun, baseIdle, 5000, 1000)).toEqual({ id: 'r1', done: 100, planned: 4935 });
+    expect(S.runningOf(svcRun, baseIdle, 5000, 5000)).toEqual({ id: 'r1', done: 100, planned: 4935 }, '같은 시각이면 /service');
+    expect(S.runningOf(svcRun, baseIdle, null, 5000)).toEqual({ id: 'r1', done: 100, planned: 4935 }, '받은 시각이 없으면 /service');
+    expect(S.runningOf(null, { runner: { running: { id: 'b' } } }, null, 1)).toEqual({ id: 'b' });
+    expect(S.runningOf({ runner: { running: null } }, { runner: { running: { id: 'b' } } }, 1, 2)).toEqual({ id: 'b' });
+    // 폴링 계획
+    expect(S.svcPollPlan({ running: true, watching: false, status: 200, fails: 0 })).toEqual({ poll: true, delay: S.SVC_POLL_MS, why: '' });
+    expect(S.svcPollPlan({ running: true, watching: false, status: 0, fails: 1 }).delay).toBe(S.SVC_POLL_MS);
+    expect(S.svcPollPlan({ running: true, watching: false, status: 0, fails: 2 }).delay).toBe(2 * S.SVC_POLL_MS);
+    expect(S.svcPollPlan({ running: true, watching: false, status: 0, fails: 3 }).delay).toBe(4 * S.SVC_POLL_MS);
+    expect(S.svcPollPlan({ running: true, watching: false, status: 0, fails: 50 }).delay).toBe(4 * S.SVC_POLL_MS, '상한');
+    expect(S.svcPollPlan({ running: true, watching: true, status: 403, fails: 3 })).toEqual({ poll: false, delay: 0, why: 'denied' });
+    expect(S.svcPollPlan({ running: true, watching: false, status: 401, fails: 1 }).poll).toBe(false);
+    expect(S.svcPollPlan({ running: false, watching: false, status: 200, fails: 0 })).toEqual({ poll: false, delay: 0, why: 'idle' });
+    expect(S.svcPollPlan({ running: false, watching: true, status: 200, fails: 0 }).poll).toBe(true);
+    // '진행 상태를 읽지 못함' — 연속 실패가 상수 이상 · 권한 거절
+    expect(S.svcStale({ fails: S.SVC_STALE_FAILS - 1, status: 500 })).toBe(false);
+    expect(S.svcStale({ fails: S.SVC_STALE_FAILS, status: 500 })).toBe(true);
+    expect(S.svcStale({ fails: 0, status: 200 })).toBe(false);
+    expect(S.svcStale({ fails: 1, status: 403 })).toBe(true);
+    // 보안 서비스 탭: /service 를 읽었어도 새로 읽지 못하면 failed(옛 값을 '지금' 으로 보이지 않게)
+    expect(S.serviceSource({ up: true }, true, null, true)).toMatchObject({ src: { up: true }, fromBase: false, failed: true });
+    expect(S.serviceSource({ up: true }, true, null, false)).toMatchObject({ failed: false });
+  });
+  it('반증 R2 · R16 전체 현황 읽기 결과 — 이미 보이면 stale · 보안 서비스 사유 503 만 down', () => {
+    expect(S.loadOutcome({ ok: true, j: {} }, false)).toBe('ok');
+    expect(S.loadOutcome({ ok: false, s: 503, j: { error: 'ossec-unavailable' } }, true)).toBe('down');
+    expect(S.loadOutcome({ ok: false, s: 503, j: { error: 'ossec-not-installed' } }, false)).toBe('down');
+    expect(S.loadOutcome({ ok: false, s: 503, j: { error: 'upstream' } }, false)).toBe('error');
+    expect(S.loadOutcome({ ok: false, s: 503, j: { error: 'upstream' } }, true)).toBe('stale');
+    expect(S.loadOutcome({ ok: false, s: 503, j: null }, true)).toBe('stale');
+    expect(S.loadOutcome({ ok: false, s: undefined, j: null }, true)).toBe('stale');
+    expect(S.loadOutcome({ ok: false, s: 500, j: null }, false)).toBe('error');
+    expect(S.loadOutcome({ ok: false, s: 200, j: { error: 'ossec-unavailable' } }, false)).toBe('error', '503 이 아니면 down 이 아니다');
+    expect(S.isOssecDownBody(null)).toBe(false);
+  });
+  it('반증 R14 · R3 · R5 · R10 · R13 — 탭 유지 · 결과 글 자리 · 새 판 · 거르기 선택지 · 연장 폼', () => {
+    const k0 = { overview: 0 };
+    expect(S.syncTabKeys(k0, 'overview', 0)).toBe(k0, '바뀌지 않으면 같은 객체(다시 그리기 없음)');
+    expect(S.syncTabKeys(k0, 'settings', 3)).toEqual({ overview: 0, settings: 3 });
+    expect(S.syncTabKeys(undefined, 'checks', 1)).toEqual({ checks: 1 });
+    const v0 = new Set(['overview']);
+    expect(S.markVisited(v0, 'overview')).toBe(v0);
+    expect([...S.markVisited(v0, 'settings')]).toEqual(['overview', 'settings']);
+    expect(v0.size).toBe(1, '원본을 바꾸지 않는다');
+    // 결과 글 — 누른 상세가 열려 있으면 그 안에만
+    const m = { tone: 'bad', text: 'x', from: 't1' };
+    expect(S.msgPlace(m, { tab: 'targets', targetSel: 't1' })).toBe('detail');
+    expect(S.msgPlace(m, { tab: 'targets', targetSel: 't2' })).toBe('main');
+    expect(S.msgPlace(m, { tab: 'overview', targetSel: 't1' })).toBe('main');
+    expect(S.msgPlace({ tone: 'ok', text: 'y' }, { tab: 'targets', targetSel: null })).toBe('main');
+    expect(S.msgPlace(null, { tab: 'targets', targetSel: 't1' })).toBeNull();
+    // 새 판
+    expect(S.withSavedRev({ name: 'a', rev: 3 }, { config: { rev: 4 } })).toEqual({ name: 'a', rev: 4 });
+    expect(S.withSavedRev({ name: 'a', rev: 3 }, { config: {} })).toEqual({ name: 'a', rev: 3 });
+    expect(S.withSavedRev(null, { config: { rev: 4 } })).toBeNull();
+    // 거르기 선택지 — 마지막 성공 목록 + 지금 고른 값
+    expect(S.vcOptions({ a: 'A', b: 'B' }, '')).toEqual(['a', 'b']);
+    expect(S.vcOptions({}, 'vc-x')).toEqual(['vc-x']);
+    expect(S.vcOptions(null, 'a')).toEqual(['a']);
+    expect(S.vcOptions({ a: 'A' }, 'a')).toEqual(['a']);
+    // 연장 폼 — 그 빼기 항목이 남아 있을 때만
+    expect(S.extStillValid({ id: 'x2' }, [{ id: 'x1' }, { id: 'x2' }])).toBe(true);
+    expect(S.extStillValid({ id: 'x2' }, [{ id: 'x1' }])).toBe(false);
+    expect(S.extStillValid(null, [{ id: 'x1' }])).toBe(false);
+  });
+  it('반증 R17 · 생존 변이(S3 · S6 · S10 · S11 · S14 · S19~S22) — 다시 점검 잠금 · 탭 · 수 칸 · 대상 수 글', () => {
+    const d = { name: 'a' };
+    const ok = { d, err: null, disabled: false, busy: false, running: false };
+    expect(S.rerunAllowed(ok)).toBe(true);
+    expect(S.rerunAllowed({ ...ok, busy: true })).toBe(false);
+    expect(S.rerunAllowed({ ...ok, err: '오류' })).toBe(false);
+    expect(S.rerunAllowed({ ...ok, disabled: true })).toBe(false);
+    for (const goneReason of ['off', 'notSelected', 'inventory', null, undefined]) {
+      const g = { name: 'a', gone: true, goneReason };
+      expect(S.rerunAllowed({ ...ok, d: g })).toBe(false);
+      expect(S.rerunBlockedText(g)).toMatch(/건너뜁니다/);
+    }
+    expect(S.rerunBlockedText({ gone: true, goneReason: 'off' })).toMatch(/끈 vCenter/);
+    expect(S.rerunBlockedText({ gone: true, goneReason: 'notSelected' })).toMatch(/고르지 않은/);
+    expect(S.rerunBlockedText({ gone: true, goneReason: 'inventory' })).toMatch(/범위 밖/);
+    expect(S.rerunBlockedText(d)).toBe('');
+    expect(S.rerunBlockedText(null)).toBe('');
+    expect(S.rerunBlockedText({ exclusion: { reason: 'x' } })).toMatch(/뺀 대상/);
+    for (const g of ['off', 'notSelected', 'inventory']) expect(S.rerunBlockedText({ gone: true, goneReason: g }).includes('`')).toBe(false);
+    // S3: 범위 관리자(detail 참 · canWrite 거짓)는 설정 탭이 없다
+    expect(S.visibleTabs(TABS, { detail: true, canWrite: false }).map(([k]) => k)).toEqual(['overview', 'targets', 'checks', 'service']);
+    // S6: 자릿수 상한(범위가 없어도 8자리는 받지 않는다)
+    expect(S.intField('12345678', undefined).ok).toBe(false);
+    expect(S.intField('1234567', undefined).ok).toBe(true);
+    // S10 · S11: 경계 값 자체는 범위 안
+    expect(S.intField('1', { min: 1, max: 16 }).ok).toBe(true);
+    expect(S.intField('16', { min: 1, max: 16 }).ok).toBe(true);
+    expect(S.intField('30', { min: 30, max: 600 }).value).toBe(30);
+    expect(S.intField('600', { min: 30, max: 600 }).value).toBe(600);
+    expect(S.intField('29', { min: 30, max: 600 }).ok).toBe(false);
+    expect(S.intField('601', { min: 30, max: 600 }).ok).toBe(false);
+    // S22: 한쪽만 있으면 라벨을 달지 않는다
+    expect(S.rangeLabel({ min: 1 })).toBe('');
+    expect(S.rangeLabel({ max: 16 })).toBe('');
+    // S14 · R12: 점수 없는 거르기는 이름순
+    for (const st of ['unread', 'busy', 'insufficient', 'noadmin']) {
+      expect(S.targetsCountText(600, 500, st)).toMatch(/이름순으로 500대/);
+      expect(S.targetsCountText(600, 500, st)).not.toMatch(/점수 낮은/);
+    }
+    for (const st of ['', 'highfail', 'ok']) expect(S.targetsCountText(600, 500, st)).toMatch(/점수 낮은 순/);
+  });
 });
