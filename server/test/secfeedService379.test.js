@@ -796,4 +796,11 @@ test('⑰ 반증 4회차 — 손상 보관 기준을 옮기지 못하면 받지 
   STORE.updateState((st) => st);   // 같은 기록을 다시 해도 덧붙인 글이 겹치지 않는다
   fs.writeFileSync(GUARD, '{ broken'); restart(); SVC.startSecfeed(); await SVC._awaitLoadedForTest(); SVC.stopSecfeed();
   assert.equal((ov().autoBlock.reason.match(/도 손상됐습니다/g) || []).length, 1);
+  // 손으로 넣은 모르는 멈춤 코드는 guard-corrupt 로 덮는다(정리를 멈추는 판정이 아는 코드 — 옮긴 뒤에도 판 폴더를 지우지 않게) · 사유 없는 멈춤에는 꼬리만
+  STORE.updateState((st) => { st.autoBlock = { code: 'foo', at: 1, reason: 'x' }; return st; });
+  fs.writeFileSync(GUARD, '{ broken'); restart(); SVC.startSecfeed(); await SVC._awaitLoadedForTest(); SVC.stopSecfeed();
+  assert.equal(ov().autoBlock.code, 'guard-corrupt');
+  STORE.updateState((st) => { st.autoBlock = { code: 'state-missing', at: 1, reason: null }; return st; });
+  fs.writeFileSync(GUARD, '{ broken'); restart(); SVC.startSecfeed(); await SVC._awaitLoadedForTest(); SVC.stopSecfeed();
+  assert.equal(ov().autoBlock.reason, '보관 기준 파일(secfeed/guard.json)도 손상됐습니다');
 });
