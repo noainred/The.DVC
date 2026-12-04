@@ -745,10 +745,29 @@ fi
 
 # 6) systemd service ---------------------------------------------------------
 echo "==> systemd 서비스 설치: $SERVICE_NAME"
+# v3.78: 보안 서비스 단위 파일이 꾸러미에 없으면 포탈 단위에서 OSSEC_SERVICE=systemd 줄을 뺀다 — 그 줄이 있으면 포탈은 보안 서비스를 띄우지 않고
+#   기다리기만 하므로(아무도 띄우지 않는다), 없을 때는 포탈이 자식 프로세스로 띄우게 둔다(server/src/ossec/supervisor.js).
+VP_SEC_UNIT=0; [[ -f "$SCRIPT_DIR/vmware-portal-sec.service" ]] && VP_SEC_UNIT=1
 sed -e "s|@PREFIX@|$PREFIX|g" \
     -e "s|@USER@|$SERVICE_USER|g" \
     -e "s|@CONFIG_DIR@|$CONFIG_DIR|g" \
-    "$SCRIPT_DIR/vmware-portal.service" > "/etc/systemd/system/${SERVICE_NAME}.service"
+    "$SCRIPT_DIR/vmware-portal.service" \
+  | if [[ $VP_SEC_UNIT -eq 1 ]]; then cat; else sed -e '/^Environment=OSSEC_SERVICE=systemd$/d' -e '/^Wants=vmware-portal-sec\.service$/d'; fi \
+  > "/etc/systemd/system/${SERVICE_NAME}.service"
+
+# 6-00) 보안 서비스(v3.78 OS 보안 점검 — 설계 docs/design/os-security §5-14 · 결정 42) — 격리된 별도 단위.
+#   단위는 설정 폴더를 가리고 보안 서비스 폴더(CONFIG_DIR/ossec)만 보이게 한다 — 그 폴더가 없으면 단위가 뜨지 않으므로 여기서 만든다.
+#   폴더는 **서비스 계정으로** 만든다: 설정 폴더는 서비스 계정 소유라 root 가 'install -d -o …' 로 만들면 서비스 계정이 미리 심어 둔
+#   링크(ossec → /etc 등)를 따라가 그 대상의 소유자 · 권한을 바꾼다(INJPKG 계열). 포탈도 기동 때 같은 폴더를 만든다(지워져도 되살아난다).
+if [[ $VP_SEC_UNIT -eq 1 ]]; then
+  sed -e "s|@PREFIX@|$PREFIX|g" \
+      -e "s|@USER@|$SERVICE_USER|g" \
+      -e "s|@CONFIG_DIR@|$CONFIG_DIR|g" \
+      "$SCRIPT_DIR/vmware-portal-sec.service" > "/etc/systemd/system/vmware-portal-sec.service"
+  if ! runuser -u "$SERVICE_USER" -- mkdir -p -m 0700 -- "$CONFIG_DIR/ossec" 2>/dev/null; then
+    echo "⚠ 보안 서비스 폴더($CONFIG_DIR/ossec)를 서비스 계정으로 만들지 못했습니다 — 포탈이 기동하며 다시 만듭니다(그때까지 vmware-portal-sec 는 다시 시도합니다)."
+  fi
+fi
 
 # 6-0) RMA(원격 명령 에이전트, v2.416) 템플릿 유닛 — 항상 설치하되 인스턴스는 portal.env 의
 # RMA_ENABLED=true 일 때만 기동한다(기본 off — 각 법인 담당자가 명시적으로 켠다).
@@ -785,6 +804,8 @@ fi
 
 systemctl daemon-reload
 systemctl enable "$SERVICE_NAME" >/dev/null 2>&1 || true
+# v3.78: 보안 서비스 — 부팅 때도 뜨게 켜 둔다. 다시 시작은 포탈 재시작이 함께 한다(PartOf · Wants).
+if [[ $VP_SEC_UNIT -eq 1 ]]; then systemctl enable vmware-portal-sec >/dev/null 2>&1 || true; fi
 systemctl restart "$SERVICE_NAME"
 
 # 6-0-1) RMA 인스턴스 기동(RMA_ENABLED=true 인 경우)

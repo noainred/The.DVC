@@ -13,10 +13,12 @@
  * 자식의 환경은 **PATH · CONFIG_DIR · 시간대 · 언어 · (Windows 필수 몇 개)** 뿐이다 — portal.env 의 AUTH_SECRET · 토큰 · 계정이 실리지 않게
  * (process.env 를 넘기지 않는다 — 시험이 본다).
  */
+import fs from 'node:fs';
 import { spawn as nodeSpawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { config } from '../config.js';
 import { ossecCall } from './client.js';
+import { ossecDirOf } from './rpc.js';
 
 export const MAIN_PATH = fileURLToPath(new URL('./service/main.js', import.meta.url));
 export const EXIT_ALREADY_RUNNING = 3;   // service/main.js 와 같은 값(그 파일을 불러오지 않는다 — DB 코드를 포탈에 싣지 않게)
@@ -106,7 +108,11 @@ export function startOssecService() {
   if (st.mode) return supervisorStatus();
   st.mode = modeOf(deps.env);
   st.stopping = false;
-  if (st.mode === 'systemd') deps.log.log?.('[ossec] 보안 서비스는 systemd 단위(vmware-portal-sec)가 띄웁니다 — 포탈은 부르기만 합니다');
+  if (st.mode === 'systemd') {
+    // 단위는 설정 폴더를 가리고 이 폴더만 보이게 한다 — 없으면 단위가 뜨지 못하므로(다시 시도만 한다) 서비스 계정인 포탈이 만든다(지워져도 되살린다).
+    try { fs.mkdirSync(ossecDirOf(config.configDir), { recursive: true, mode: 0o700 }); } catch (e) { deps.log.warn?.(`[ossec] 보안 서비스 폴더를 만들지 못했습니다: ${String(e?.message || e).slice(0, 200)}`); }
+    deps.log.log?.('[ossec] 보안 서비스는 systemd 단위(vmware-portal-sec)가 띄웁니다 — 포탈은 부르기만 합니다');
+  }
   else if (st.mode === 'off') deps.log.log?.('[ossec] OSSEC_SERVICE=off — 보안 서비스를 띄우지 않습니다');
   else spawnChild();
   return supervisorStatus();

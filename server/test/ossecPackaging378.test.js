@@ -1,0 +1,125 @@
+/**
+ * v3.78 OS 보안 점검 — 보안 서비스의 설치 단위(packaging/offline/vmware-portal-sec.service · install.sh 6-00 · uninstall.sh · build-package.sh).
+ *
+ * 고정하는 것:
+ *  ① 단위 격리 — 설정 폴더를 가리고(TemporaryFileSystem :ro) 보안 서비스 폴더만 다시 보이게(BindPaths) · 파일 시스템 읽기 전용(strict) ·
+ *     네트워크 없음 · portal.env 를 읽지 않음(EnvironmentFile 없음) · 끝 코드 3 은 다시 띄우지 않음 · 포탈과 함께(PartOf).
+ *     이 성질은 2026-12-04 이 컨테이너의 systemd 255 에서 단위를 실제로 돌려 확인했다(서비스 안에서 portal.env · users.json 이 안 보임 ·
+ *     설정 폴더 · 앱 코드 쓰기 거부 · 보안 폴더만 쓰기 · 네트워크 장치 lo 하나 · 판 바뀜 → 스스로 끝내고 새 판으로 응답 · 폴더가 없으면
+ *     다시 시도하다 폴더가 생기면 회복). 이 시험은 그 줄들이 빠지지 않게 글로 고정한다.
+ *  ② 포탈 단위 — Wants= 로 함께 띄우고 OSSEC_SERVICE=systemd(포탈이 자식을 띄우지 않음).
+ *  ③ install.sh 6-00 을 꺼내 임시 폴더에서 돌린다 — 두 단위의 자리표시가 다 바뀐다 · 폴더는 **서비스 계정으로** 만든다(root install -d 금지) ·
+ *     보안 서비스 단위 파일이 꾸러미에 없으면 포탈 단위에서 OSSEC_SERVICE · Wants 줄을 뺀다(아무도 띄우지 않는 상태 방지).
+ *  ④ uninstall.sh 가 멈추고 지운다 · build-package.sh 가 꾸러미에 넣는다.
+ *  ⑤ (있으면) systemd-analyze verify 로 렌더한 단위의 문법.
+ *
+ * ⚠ install.sh 는 통째로 실행하지 않는다(시스템 서비스를 바꾼다) — 해당 구간만 꺼내 경로를 임시 폴더로 바꿔 돌린다(packagingAudit109 와 같은 방식).
+ */
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const rd = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
+const SEC = rd('packaging/offline/vmware-portal-sec.service');
+const PORTAL = rd('packaging/offline/vmware-portal.service');
+const INSTALL = rd('packaging/offline/install.sh');
+const cleanup = [];
+after(() => { for (const d of cleanup) { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* */ } } });
+const lines = (t) => t.split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
+
+test('① 보안 서비스 단위 — 격리 줄 · portal.env 없음 · 끝 코드 3 · 포탈과 함께', () => {
+  const L = lines(SEC);
+  for (const want of [
+    'TemporaryFileSystem=@CONFIG_DIR@:ro', 'BindPaths=@CONFIG_DIR@/ossec', 'ProtectSystem=strict', 'ProtectHome=true',
+    'PrivateNetwork=true', 'RestrictAddressFamilies=AF_UNIX', 'IPAddressDeny=any', 'NoNewPrivileges=true', 'CapabilityBoundingSet=',
+    'PrivateTmp=true', 'PrivateDevices=true', 'RestartPreventExitStatus=3', 'SuccessExitStatus=3', 'Restart=always',
+    'PartOf=vmware-portal.service', 'User=@USER@', 'Environment=CONFIG_DIR=@CONFIG_DIR@', 'WantedBy=multi-user.target',
+  ]) assert.ok(L.includes(want), `빠짐: ${want}`);
+  assert.equal(L.some((l) => l.startsWith('EnvironmentFile=')), false, 'portal.env 를 읽지 않는다(비밀이 환경에 실리지 않게)');
+  assert.equal(L.some((l) => /^ReadWritePaths=/.test(l)), false, '쓸 수 있는 곳은 BindPaths 의 보안 폴더뿐');
+  assert.equal(L.some((l) => /^MemoryDenyWriteExecute=true/.test(l)), false, 'Node JIT 는 W+X 가 필요하다 — 켜면 뜨지 않는다');
+  const exec = L.find((l) => l.startsWith('ExecStart='));
+  assert.match(exec, /--experimental-sqlite .*@PREFIX@\/app\/server\/src\/ossec\/service\/main\.js$/);
+  assert.ok(fs.existsSync(path.join(ROOT, 'server/src/ossec/service/main.js')), 'ExecStart 의 파일이 있다');
+  assert.equal(/^[\x00-\x7F]*$/.test(L.join('\n')), true, '지시 줄은 ASCII(주석만 한글)');
+});
+
+test('② 포탈 단위 — 보안 서비스를 함께 띄우고 자식은 띄우지 않는다', () => {
+  const L = lines(PORTAL);
+  assert.ok(L.includes('Wants=vmware-portal-sec.service'));
+  assert.ok(L.includes('Environment=OSSEC_SERVICE=systemd'));
+});
+
+/** install.sh 의 '# 6) systemd service' ~ '# 6-0) RMA' 구간 + 끝의 enable 줄 판정. */
+function installSection() {
+  const a = INSTALL.indexOf('# 6) systemd service');
+  const b = INSTALL.indexOf('# 6-0) RMA');
+  assert.ok(a > 0 && b > a, 'install.sh 구간을 찾지 못함');
+  return INSTALL.slice(a, b);
+}
+function runSection({ withSecUnit }) {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'ossec-pkg-')); cleanup.push(d);
+  const pkg = path.join(d, 'pkg'); const unitDir = path.join(d, 'units'); const cfg = path.join(d, 'etc');
+  fs.mkdirSync(pkg); fs.mkdirSync(unitDir); fs.mkdirSync(cfg);
+  fs.copyFileSync(path.join(ROOT, 'packaging/offline/vmware-portal.service'), path.join(pkg, 'vmware-portal.service'));
+  if (withSecUnit) fs.copyFileSync(path.join(ROOT, 'packaging/offline/vmware-portal-sec.service'), path.join(pkg, 'vmware-portal-sec.service'));
+  const body = installSection().replaceAll('/etc/systemd/system', unitDir);
+  const script = [
+    'set -euo pipefail',
+    `SCRIPT_DIR=${JSON.stringify(pkg)}; PREFIX=/opt/vmware-portal; SERVICE_USER=vmportal; CONFIG_DIR=${JSON.stringify(cfg)}; SERVICE_NAME=vmware-portal`,
+    // runuser 흉내 — 받은 계정 · 명령을 적고 명령만 돈다(계정 전환은 하지 않는다)
+    `runuser() { echo "runuser $*" >> ${JSON.stringify(path.join(d, 'calls'))}; [[ "$1" == "-u" ]] || return 9; shift 2; [[ "$1" == "--" ]] && shift; "$@"; }`,
+    body,
+  ].join('\n');
+  const r = spawnSync('bash', ['-c', script], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  const calls = fs.existsSync(path.join(d, 'calls')) ? fs.readFileSync(path.join(d, 'calls'), 'utf8') : '';
+  const read = (f) => (fs.existsSync(path.join(unitDir, f)) ? fs.readFileSync(path.join(unitDir, f), 'utf8') : null);
+  return { portal: read('vmware-portal.service'), sec: read('vmware-portal-sec.service'), calls, cfg, unitDir };
+}
+
+test('③ install.sh 6-00 — 자리표시 · 서비스 계정으로 폴더 · 단위 파일이 없으면 포탈 단위에서 두 줄을 뺀다', () => {
+  const a = runSection({ withSecUnit: true });
+  assert.ok(a.sec, '보안 서비스 단위를 깐다');
+  assert.equal(/@[A-Z_]+@/.test(a.sec + a.portal), false, '남은 자리표시 없음');
+  assert.match(a.sec, new RegExp(`^TemporaryFileSystem=${a.cfg.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}:ro$`, 'm'));
+  assert.match(a.portal, /^Environment=OSSEC_SERVICE=systemd$/m);
+  assert.match(a.calls, /^runuser -u vmportal -- mkdir -p -m 0700 -- .*\/etc\/ossec$/m, '폴더는 서비스 계정으로');
+  assert.equal(fs.statSync(path.join(a.cfg, 'ossec')).mode & 0o777, 0o700);
+  const b = runSection({ withSecUnit: false });
+  assert.equal(b.sec, null);
+  assert.doesNotMatch(lines(b.portal).join('\n'), /OSSEC_SERVICE|vmware-portal-sec/, '단위가 없으면 포탈이 자식으로 띄우게 둔다(주석 밖 줄)');
+  assert.match(lines(a.portal).join('\n'), /^Wants=vmware-portal-sec\.service$/m);
+  assert.equal(b.calls, '');
+  // root 로 보안 폴더를 만들지 않는다(서비스 계정 소유 폴더에서 링크를 따라간다)
+  const sec = installSection();
+  assert.doesNotMatch(sec, /install -d[^\n]*ossec/, 'root 의 install -d 로 만들지 않는다');
+  for (const l of sec.split('\n').filter((x) => /mkdir[^\n]*ossec/.test(x) && !x.trim().startsWith('#'))) assert.match(l, /runuser -u "\$SERVICE_USER" --/, l);
+  assert.match(INSTALL, /if \[\[ \$VP_SEC_UNIT -eq 1 \]\]; then systemctl enable vmware-portal-sec/);
+});
+
+test('④ uninstall.sh 가 멈추고 지우고 · build-package.sh 가 꾸러미에 넣는다', () => {
+  const un = rd('packaging/offline/uninstall.sh');
+  assert.match(un, /systemctl disable --now vmware-portal-sec/);
+  assert.match(un, /rm -f \/etc\/systemd\/system\/vmware-portal-sec\.service/);
+  assert.match(rd('packaging/offline/build-package.sh'), /cp "\$SCRIPT_DIR\/vmware-portal-sec\.service" "\$STAGE\/"/);
+});
+
+test('⑤ 렌더한 단위 문법(systemd-analyze 가 있으면)', (t) => {
+  const has = spawnSync('systemd-analyze', ['--version'], { encoding: 'utf8' });
+  if (has.status !== 0) { t.skip('systemd-analyze 없음'); return; }
+  const a = runSection({ withSecUnit: true });
+  // 렌더한 경로가 실제로 있어야 verify 가 ExecStart 를 본다 — 노드 · main.js 를 가리키게 바꾼다
+  const f = path.join(a.unitDir, 'vmware-portal-sec.service');
+  const txt = fs.readFileSync(f, 'utf8').replace(/^ExecStart=\S+ /m, `ExecStart=${process.execPath} `).replace(/\/opt\/vmware-portal\/app\/server\/src\/ossec\/service\/main\.js/, path.join(ROOT, 'server/src/ossec/service/main.js')).replace(/^User=.*$/m, 'User=root').replace(/^Group=.*$/m, 'Group=root');
+  fs.writeFileSync(f, txt);
+  const r = spawnSync('systemd-analyze', ['verify', '--man=no', f], { encoding: 'utf8' });
+  const bad = `${r.stdout}\n${r.stderr}`.split('\n').filter((l) => l.trim() && !/Special user|is not executable|WorkingDirectory/.test(l));
+  assert.equal(r.status, 0, bad.join('\n'));
+  assert.deepEqual(bad, [], bad.join('\n'));
+});

@@ -3,6 +3,9 @@ Description=VMware Global Monitoring Portal
 Documentation=https://github.com/noainred/The.DVC
 After=network-online.target
 Wants=network-online.target
+# v3.78 OS 보안 점검의 보안 서비스(격리된 별도 단위) — 포탈을 띄우면 함께 뜬다. 그 단위는 PartOf= 로 포탈과 함께 멈추고 다시 시작한다.
+# 단위 파일이 없으면(옛 설치 · 이 줄만 남은 경우) Wants 는 무시된다 — install.sh 가 아래 OSSEC_SERVICE 줄도 함께 뺀다.
+Wants=vmware-portal-sec.service
 
 [Service]
 Type=simple
@@ -20,6 +23,9 @@ Environment=NODE_OPTIONS="--experimental-sqlite --report-on-fatalerror --report-
 # 처리되지 않은 예외의 스택 트레이스를 HTTP 응답 본문에 그대로 싣는다(경로/모듈 노출).
 # 서버에는 전역 에러 핸들러(server/src/index.js 끝)도 있으나 이중 방어로 함께 둔다.
 Environment=NODE_ENV=production
+# v3.78: 보안 서비스는 위 단위가 띄운다 — 포탈은 자식으로 띄우지 않고 부르기만 한다(server/src/ossec/supervisor.js).
+#   이 줄이 없는 설치본(자동 업그레이드만 받은 서버 · Windows · 개발 실행)은 포탈이 자식 프로세스로 띄운다(격리 없음).
+Environment=OSSEC_SERVICE=systemd
 ExecStart=@PREFIX@/runtime/node/bin/node @PREFIX@/app/server/src/index.js
 # Auto-restart on exit — this is also how the in-app upgrade "재시작" works
 # (the process exits under systemd and is restarted with the new code).

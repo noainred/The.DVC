@@ -55,8 +55,12 @@ test('② 길 — systemd 면 띄우지 않고, off 면 아무것도, 그 밖은
   assert.equal(SUP.modeOf({ OSSEC_SERVICE: 'OFF' }), 'off');
   assert.equal(SUP.modeOf({}), 'child');
   assert.equal(SUP.modeOf({ OSSEC_SERVICE: 'weird' }), 'child');
+  const odir = path.join(config.configDir, 'ossec');
+  fs.rmSync(odir, { recursive: true, force: true });
   let h = harness({ env: { OSSEC_SERVICE: 'systemd' } });
   assert.equal(SUP.startOssecService().mode, 'systemd'); assert.equal(h.spawned.length, 0);
+  assert.ok(fs.statSync(odir).isDirectory(), 'systemd 길이면 포탈이 보안 서비스 폴더를 만든다(없으면 단위가 뜨지 못한다)');
+  if (process.platform !== 'win32') assert.equal(fs.statSync(odir).mode & 0o777, 0o700);
   h = harness({ env: { OSSEC_SERVICE: 'off' } });
   SUP.startOssecService(); assert.equal(h.spawned.length, 0);
   h = harness({ env: { PATH: '/bin', AUTH_SECRET: 'zz' } });
