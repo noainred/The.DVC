@@ -1,0 +1,187 @@
+/**
+ * ossec/config.js — OS 보안 점검 설정 문서 · 변경 연산 · 대상 고르기(v3.78 안). **순수**.
+ *
+ * 설정은 보안 서비스의 DB 에 한 문서로 산다(rev 로 겹친 저장을 막는다 — 다른 사람의 저장을 조용히 덮지 않는다).
+ * 포탈은 저장 · 조회를 정해 둔 호출(`config`)로만 한다. 판정 규칙은 설계 §5-10 · 결정 4 · 23 · 24 · 25 · 36.
+ *
+ *  - **기본 꺼짐**(결정 4): 켜지 않으면 주기 점검이 돌지 않는다. 수동 '지금 점검' 은 켜짐과 무관하게 관리자가 누를 수 있다.
+ *  - 주기(1차): 주 1회 · 요일 · 시각(포탈 시각 KST). 법인 현지 시각 · 백업 시간대 피하기는 2차(타협 — 설계 결정 4 의 일부).
+ *  - vCenter 마다 'all'(전부) · 'selected'(고른 대상만) · 'off'(끔). 기본 'all'.
+ *  - 빼기(제외)는 **바뀌지 않는 대상 id** 로 · 사유 필수 · 기한 필수(최장 365일) · **기한이 지나도 저절로 다시 넣지 않는다**
+ *    (결정 24 — '날짜 지남' 으로 따로 센다). 빼기를 풀어야 다시 들어간다.
+ *  - 예외(항목 단위 보류): (대상, 항목) · 사유 · 기한 필수(최장 365일). 기한이 지나면 판정이 원래 결과로 돌아간다(judge.js).
+ */
+import { checkById } from './catalog.js';
+
+export const CONFIG_V = 1;
+export const MAX_DAYS = 365;
+export const LIMITS = Object.freeze({ exclusions: 5000, exceptions: 5000, selected: 20_000, reason: 200, vcenters: 200 });
+const DAY = 86_400_000;
+// 대상 id — VM 은 `vm|<vCenter id>|<instanceUuid>`(재등록 · 이름 변경에도 같다 — 설계 §10 D-22), instanceUuid 가 없으면 `vmid|<VM id>`(runner.js targetIdOf).
+export const TARGET_ID_RE = /^[A-Za-z0-9._:@/|-]{1,200}$/;
+const VC_ID_RE = /^[A-Za-z0-9._:@-]{1,120}$/;
+const MODES = Object.freeze(['all', 'selected', 'off']);
+
+export function defaultConfig() {
+  return { v: CONFIG_V, rev: 0, enabled: false, schedule: { weekday: 2, hour: 2 }, concurrency: 4, targetTimeoutSec: 120, vcenters: {}, exclusions: [], exceptions: [], updatedAt: null, updatedBy: '' };
+}
+
+const clampInt = (v, lo, hi, def) => (Number.isSafeInteger(v) && v >= lo && v <= hi ? v : def);
+const cleanText = (s, max) => String(s ?? '').replace(/[\u0000-\u001f\u007f‪-‮⁦-⁩]/g, ' ').trim().slice(0, max);
+
+/** 저장된 문서를 읽을 때의 정규화 — 모르는 칸은 버리고, 틀린 항목은 뺀다(읽기는 관대하게, 쓰기는 엄격하게). */
+export function normalizeConfig(doc) {
+  const d = defaultConfig();
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return d;
+  d.rev = clampInt(doc.rev, 0, Number.MAX_SAFE_INTEGER, 0);
+  d.enabled = doc.enabled === true;
+  d.schedule = { weekday: clampInt(doc.schedule?.weekday, 0, 6, 2), hour: clampInt(doc.schedule?.hour, 0, 23, 2) };
+  d.concurrency = clampInt(doc.concurrency, 1, 16, 4);
+  d.targetTimeoutSec = clampInt(doc.targetTimeoutSec, 30, 600, 120);
+  if (doc.vcenters && typeof doc.vcenters === 'object' && !Array.isArray(doc.vcenters)) {
+    for (const [vc, row] of Object.entries(doc.vcenters).slice(0, LIMITS.vcenters)) {
+      if (!VC_ID_RE.test(vc) || !row || typeof row !== 'object') continue;
+      const mode = MODES.includes(row.mode) ? row.mode : 'all';
+      const selected = Array.isArray(row.selected) ? [...new Set(row.selected.filter((t) => typeof t === 'string' && TARGET_ID_RE.test(t)))].slice(0, LIMITS.selected) : [];
+      d.vcenters[vc] = { mode, selected };
+    }
+  }
+  const keepRow = (r) => r && typeof r === 'object' && typeof r.id === 'string' && TARGET_ID_RE.test(String(r.targetId || '')) && Number.isSafeInteger(r.until);
+  d.exclusions = (Array.isArray(doc.exclusions) ? doc.exclusions : []).filter(keepRow).slice(0, LIMITS.exclusions)
+    .map((r) => ({ id: r.id.slice(0, 40), targetId: r.targetId, name: cleanText(r.name, 200), vcenterId: VC_ID_RE.test(String(r.vcenterId || '')) ? r.vcenterId : '', reason: cleanText(r.reason, LIMITS.reason), until: r.until, by: cleanText(r.by, 80), at: Number.isSafeInteger(r.at) ? r.at : 0 }));
+  d.exceptions = (Array.isArray(doc.exceptions) ? doc.exceptions : []).filter((r) => keepRow(r) && checkById.has(r.checkId)).slice(0, LIMITS.exceptions)
+    .map((r) => ({ id: r.id.slice(0, 40), targetId: r.targetId, checkId: r.checkId, reason: cleanText(r.reason, LIMITS.reason), until: r.until, by: cleanText(r.by, 80), at: Number.isSafeInteger(r.at) ? r.at : 0 }));
+  d.updatedAt = Number.isSafeInteger(doc.updatedAt) ? doc.updatedAt : null;
+  d.updatedBy = cleanText(doc.updatedBy, 80);
+  return d;
+}
+
+const bad = (msg) => Object.assign(new Error(msg), { status: 400, code: 'invalid' });
+function untilOf(v, now) {
+  const u = Number(v);
+  if (!Number.isSafeInteger(u)) throw bad('기한(날짜)이 필요합니다');
+  if (u <= now) throw bad('기한은 지금보다 뒤여야 합니다');
+  if (u > now + MAX_DAYS * DAY) throw bad(`기한은 최장 ${MAX_DAYS}일입니다`);
+  return u;
+}
+function reasonOf(v) {
+  const r = cleanText(v, LIMITS.reason + 1);
+  if (r.length < 2) throw bad('사유를 적어 주세요(2자 이상)');
+  if (r.length > LIMITS.reason) throw bad(`사유는 ${LIMITS.reason}자까지입니다`);
+  return r;
+}
+const targetOf = (v) => { const t = String(v ?? ''); if (!TARGET_ID_RE.test(t)) throw bad('대상 id 형식이 아닙니다'); return t; };
+
+/**
+ * 변경 연산 하나를 적용한 **새 문서**를 돌려준다(입력은 바꾸지 않는다). rev 가 다르면 409.
+ * @param {object} cur normalizeConfig 결과
+ * @param {{ op:string, rev:number, ... }} req
+ * @param {{ now:number, actor:string, newId:()=>string }} ctx
+ */
+export function applyConfigOp(cur, req, { now, actor, newId }) {
+  if (!req || typeof req !== 'object') throw bad('요청 형식이 아닙니다');
+  if (req.rev !== cur.rev) throw Object.assign(new Error('다른 사람이 먼저 설정을 바꿨습니다 — 화면을 새로 읽고 다시 저장하세요'), { status: 409, code: 'rev-mismatch', rev: cur.rev });
+  const next = structuredClone(cur);
+  const by = cleanText(actor, 80);
+  switch (req.op) {
+    case 'schedule': {
+      const s = req.schedule || {};
+      if (typeof req.enabled !== 'boolean') throw bad('켜짐 여부가 필요합니다');
+      next.enabled = req.enabled;
+      next.schedule = { weekday: clampInt(s.weekday, 0, 6, NaN), hour: clampInt(s.hour, 0, 23, NaN) };
+      if (Number.isNaN(next.schedule.weekday) || Number.isNaN(next.schedule.hour)) throw bad('요일(0~6) · 시각(0~23)이 틀렸습니다');
+      next.concurrency = clampInt(req.concurrency, 1, 16, NaN);
+      next.targetTimeoutSec = clampInt(req.targetTimeoutSec, 30, 600, NaN);
+      if (Number.isNaN(next.concurrency) || Number.isNaN(next.targetTimeoutSec)) throw bad('동시 점검 수(1~16) · 대상 시한(30~600초)이 틀렸습니다');
+      break;
+    }
+    case 'vcenter-mode': {
+      const vc = String(req.vcenterId ?? '');
+      if (!VC_ID_RE.test(vc)) throw bad('vCenter id 형식이 아닙니다');
+      if (!MODES.includes(req.mode)) throw bad('방식은 전부 · 고른 대상만 · 끔 중 하나입니다');
+      const sel = req.selected == null ? (next.vcenters[vc]?.selected || []) : req.selected;
+      if (!Array.isArray(sel) || sel.length > LIMITS.selected) throw bad('고른 대상 목록이 틀렸습니다');
+      next.vcenters[vc] = { mode: req.mode, selected: [...new Set(sel.map(targetOf))] };
+      if (Object.keys(next.vcenters).length > LIMITS.vcenters) throw bad('vCenter 가 너무 많습니다');
+      break;
+    }
+    case 'exclude-add': {
+      const targetId = targetOf(req.targetId);
+      if (next.exclusions.some((x) => x.targetId === targetId)) throw Object.assign(new Error('이미 뺀 대상입니다 — 기한을 바꾸려면 연장하세요'), { status: 409, code: 'exists' });
+      if (next.exclusions.length >= LIMITS.exclusions) throw bad('뺀 대상이 너무 많습니다');
+      next.exclusions.push({ id: newId(), targetId, name: cleanText(req.name, 200), vcenterId: VC_ID_RE.test(String(req.vcenterId || '')) ? req.vcenterId : '', reason: reasonOf(req.reason), until: untilOf(req.until, now), by, at: now });
+      break;
+    }
+    case 'exclude-extend': {
+      const x = next.exclusions.find((e) => e.id === req.id);
+      if (!x) throw Object.assign(new Error('그 빼기 항목이 없습니다'), { status: 404, code: 'not-found' });
+      x.until = untilOf(req.until, now); x.reason = reasonOf(req.reason); x.by = by; x.at = now;
+      break;
+    }
+    case 'exclude-remove': {
+      const before = next.exclusions.length;
+      next.exclusions = next.exclusions.filter((e) => e.id !== req.id);
+      if (next.exclusions.length === before) throw Object.assign(new Error('그 빼기 항목이 없습니다'), { status: 404, code: 'not-found' });
+      break;
+    }
+    case 'exception-add': {
+      const targetId = targetOf(req.targetId);
+      if (!checkById.has(req.checkId)) throw bad('모르는 항목 번호입니다');
+      if (next.exceptions.some((x) => x.targetId === targetId && x.checkId === req.checkId)) throw Object.assign(new Error('이미 예외가 있습니다'), { status: 409, code: 'exists' });
+      if (next.exceptions.length >= LIMITS.exceptions) throw bad('예외가 너무 많습니다');
+      next.exceptions.push({ id: newId(), targetId, checkId: req.checkId, reason: reasonOf(req.reason), until: untilOf(req.until, now), by, at: now });
+      break;
+    }
+    case 'exception-remove': {
+      const before = next.exceptions.length;
+      next.exceptions = next.exceptions.filter((e) => e.id !== req.id);
+      if (next.exceptions.length === before) throw Object.assign(new Error('그 예외가 없습니다'), { status: 404, code: 'not-found' });
+      break;
+    }
+    default: throw bad('모르는 설정 연산입니다');
+  }
+  next.rev = cur.rev + 1;
+  next.updatedAt = now;
+  next.updatedBy = by;
+  return normalizeConfig(next);
+}
+
+/** 대상 하나에 걸린 예외 → judge.js 가 받는 Map(checkId → { until, reason }). 기한 지난 것도 넘긴다(judge 가 거른다). */
+export function exceptionsFor(cfg, targetId) {
+  const m = new Map();
+  for (const e of cfg.exceptions) if (e.targetId === targetId) m.set(e.checkId, { until: e.until, reason: e.reason });
+  return m;
+}
+
+/**
+ * 이번 회차에 점검할 대상을 고른다. 후보는 포탈이 인벤토리에서 만든다({ id, vcenterId, name, os, collectable, why }).
+ * @returns {{ targets: object[], skipped: Object<string, number> }}
+ */
+export function selectTargets(candidates, cfg, { now, onlyIds = null } = {}) {
+  const skipped = { off: 0, notSelected: 0, excluded: 0, excludedExpired: 0, notCollectable: 0, notRequested: 0 };
+  const excl = new Map(cfg.exclusions.map((e) => [e.targetId, e]));
+  const only = onlyIds ? new Set(onlyIds) : null;
+  const targets = [];
+  for (const c of candidates) {
+    if (only && !only.has(c.id)) { skipped.notRequested += 1; continue; }
+    const vc = cfg.vcenters[c.vcenterId] || { mode: 'all', selected: [] };
+    if (vc.mode === 'off') { skipped.off += 1; continue; }
+    if (vc.mode === 'selected' && !vc.selected.includes(c.id)) { skipped.notSelected += 1; continue; }
+    const x = excl.get(c.id);
+    if (x) { if (x.until <= now) skipped.excludedExpired += 1; else skipped.excluded += 1; continue; }   // 결정 24 — 기한이 지나도 저절로 넣지 않는다
+    if (c.collectable === false) { skipped.notCollectable += 1; continue; }
+    targets.push(c);
+  }
+  return { targets, skipped };
+}
+
+/** 주기 점검을 돌릴 때인가 — 이번 주의 정한 요일 · 시각이 지났고 그 뒤로 주기 점검이 없었으면. now · lastScheduledAt 은 ms, tzOffsetMin 은 포탈 시각의 UTC 차(분). */
+export function scheduleDue(cfg, { now, lastScheduledAt, tzOffsetMin = 540 }) {
+  if (!cfg.enabled) return false;
+  const local = new Date(now + tzOffsetMin * 60_000);
+  const dow = local.getUTCDay();
+  const slotLocal = Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate() - ((dow - cfg.schedule.weekday + 7) % 7), cfg.schedule.hour);
+  let slot = slotLocal - tzOffsetMin * 60_000;
+  if (slot > now) slot -= 7 * DAY;
+  return !(Number.isFinite(lastScheduledAt) && lastScheduledAt >= slot);
+}

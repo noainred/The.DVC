@@ -1,0 +1,268 @@
+/**
+ * v3.78 OS 보안 점검 1차 — 별도 보안 서비스(결정 42 '나') · 설정 문서 · 대상 고르기 · 통신.
+ * 설계 docs/design/os-security/README.md §5-10 · §5-14 · 목업 ㉔.
+ *
+ * 고정하는 것:
+ *  ① 설정 연산 — rev 가 다르면 409(남의 저장을 덮지 않음) · 빼기는 사유 · 기한(최장 365일) 필수 · 기한이 지나도 저절로 다시 넣지 않음(결정 24) · 예외는 아는 항목만.
+ *  ② 대상 고르기 · 주기 판정(기본 꺼짐 · 주 1회 슬롯).
+ *  ③ 통신 — 판 · 토큰 · 정해 둔 호출 다섯 가지만 · 줄 길이 상한을 읽는 중에 · 소켓 · 토큰 파일 0600 · 남은 소켓은 아무도 듣지 않을 때만 지움.
+ *  ④ 끝에서 끝 — 실제 Linux 스크립트 출력을 넣어 판정 · 저장 · 조회(범위로 자름 · 관리자 판본만 이름 목록) · 실패 · 겹침 · 다른 회차.
+ *  ⑤ 실제 자식 프로세스로 띄우고 SIGTERM 으로 끝내면 소켓을 치운다.
+ *  ⑥ 소스 경계 — 보안 서비스는 계정 저장소를 불러오지 않고, 포탈 코드는 보안 DB 를 열지 않는다.
+ */
+import './_isolateConfig.js';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import net from 'node:net';
+import path from 'node:path';
+import { spawn, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const SRC = path.join(HERE, '..', 'src');
+const CFG = await import('../src/ossec/config.js');
+const RPC = await import('../src/ossec/rpc.js');
+const SCR = await import('../src/ossec/script.js');
+const SVC = await import('../src/ossec/service/main.js');
+const CLI = await import('../src/ossec/client.js');
+
+const NOW = Date.UTC(2026, 11, 4, 12, 30);
+const DAY = 86_400_000;
+let seq = 0;
+const ctx = (extra = {}) => ({ now: NOW, actor: 'admin', newId: () => `id${++seq}`, ...extra });
+
+test('① 설정 연산 — rev · 사유 · 기한 · 겹침 · 모르는 연산', () => {
+  const c0 = CFG.normalizeConfig(null);
+  assert.equal(c0.enabled, false, '기본 꺼짐(결정 4)');
+  assert.throws(() => CFG.applyConfigOp(c0, { op: 'schedule', rev: 5, enabled: true }, ctx()), (e) => e.status === 409 && e.code === 'rev-mismatch');
+  const c1 = CFG.applyConfigOp(c0, { op: 'schedule', rev: 0, enabled: true, schedule: { weekday: 3, hour: 1 }, concurrency: 2, targetTimeoutSec: 90 }, ctx());
+  assert.equal(c1.rev, 1); assert.equal(c1.enabled, true); assert.deepEqual(c1.schedule, { weekday: 3, hour: 1 });
+  assert.equal(c0.rev, 0, '입력 문서를 바꾸지 않는다');
+  for (const bad of [{ schedule: { weekday: 7, hour: 1 } }, { schedule: { weekday: 1, hour: 24 } }, { concurrency: 0 }, { targetTimeoutSec: 5000 }]) {
+    assert.throws(() => CFG.applyConfigOp(c1, { op: 'schedule', rev: 1, enabled: true, schedule: { weekday: 1, hour: 1 }, concurrency: 2, targetTimeoutSec: 90, ...bad }, ctx()), (e) => e.status === 400);
+  }
+  assert.throws(() => CFG.applyConfigOp(c1, { op: 'schedule', rev: 1, enabled: 'yes', schedule: { weekday: 1, hour: 1 }, concurrency: 2, targetTimeoutSec: 90 }, ctx()), /켜짐 여부/);
+  const tid = 'vm|vcA|4200aaaa-0000-0000-0000-000000000001';
+  assert.throws(() => CFG.applyConfigOp(c1, { op: 'exclude-add', rev: 1, targetId: tid, reason: '', until: NOW + DAY }, ctx()), /사유/);
+  assert.throws(() => CFG.applyConfigOp(c1, { op: 'exclude-add', rev: 1, targetId: tid, reason: '운영 중단 기간' }, ctx()), /기한/);
+  assert.throws(() => CFG.applyConfigOp(c1, { op: 'exclude-add', rev: 1, targetId: tid, reason: '운영 중단 기간', until: NOW - 1 }, ctx()), /뒤여야/);
+  assert.throws(() => CFG.applyConfigOp(c1, { op: 'exclude-add', rev: 1, targetId: tid, reason: '운영 중단 기간', until: NOW + 366 * DAY }, ctx()), /최장 365일/);
+  assert.throws(() => CFG.applyConfigOp(c1, { op: 'exclude-add', rev: 1, targetId: 'bad id;rm', reason: '운영 중단 기간', until: NOW + DAY }, ctx()), /대상 id/);
+  const c2 = CFG.applyConfigOp(c1, { op: 'exclude-add', rev: 1, targetId: tid, name: 'kr-db-01', vcenterId: 'vcA', reason: '운영 중단 기간', until: NOW + 30 * DAY }, ctx());
+  assert.equal(c2.exclusions.length, 1); assert.equal(c2.exclusions[0].by, 'admin');
+  assert.throws(() => CFG.applyConfigOp(c2, { op: 'exclude-add', rev: 2, targetId: tid, reason: '두 번째', until: NOW + DAY }, ctx()), (e) => e.status === 409);
+  const xid = c2.exclusions[0].id;
+  const c3 = CFG.applyConfigOp(c2, { op: 'exclude-extend', rev: 2, id: xid, reason: '연장 사유', until: NOW + 60 * DAY }, ctx());
+  assert.equal(c3.exclusions[0].until, NOW + 60 * DAY);
+  assert.throws(() => CFG.applyConfigOp(c3, { op: 'exclude-remove', rev: 3, id: 'nope' }, ctx()), (e) => e.status === 404);
+  const c4 = CFG.applyConfigOp(c3, { op: 'exception-add', rev: 3, targetId: tid, checkId: 'L-SSH-01', reason: '이전 계획 있음', until: NOW + 10 * DAY }, ctx());
+  assert.equal(c4.exceptions.length, 1);
+  assert.throws(() => CFG.applyConfigOp(c4, { op: 'exception-add', rev: 4, targetId: tid, checkId: 'L-XX-99', reason: '모름', until: NOW + DAY }, ctx()), /모르는 항목/);
+  assert.throws(() => CFG.applyConfigOp(c4, { op: 'delete-all', rev: 4 }, ctx()), /모르는 설정 연산/);
+  assert.deepEqual([...CFG.exceptionsFor(c4, tid).keys()], ['L-SSH-01']);
+  // 읽기는 관대하게 — 틀린 줄은 버리고, 모르는 칸은 버린다
+  const n = CFG.normalizeConfig({ rev: 3, enabled: true, evil: 1, exclusions: [{ id: 'a', targetId: 'ok|x', until: 5 }, { id: 'b', targetId: 'bad id', until: 5 }], exceptions: [{ id: 'c', targetId: 'ok|x', checkId: 'NOPE', until: 5 }] });
+  assert.equal(n.exclusions.length, 1); assert.equal(n.exceptions.length, 0); assert.equal(n.evil, undefined);
+});
+
+test('② 대상 고르기 · 주기 판정', () => {
+  const cand = [
+    { id: 'vm|vcA|1', vcenterId: 'vcA', collectable: true }, { id: 'vm|vcA|2', vcenterId: 'vcA', collectable: true },
+    { id: 'vm|vcB|3', vcenterId: 'vcB', collectable: true }, { id: 'vm|vcC|4', vcenterId: 'vcC', collectable: false },
+    { id: 'vm|vcD|5', vcenterId: 'vcD', collectable: true }, { id: 'vm|vcD|6', vcenterId: 'vcD', collectable: true },
+  ];
+  const cfg = CFG.normalizeConfig({ vcenters: { vcB: { mode: 'off' }, vcD: { mode: 'selected', selected: ['vm|vcD|5'] } },
+    exclusions: [{ id: 'e1', targetId: 'vm|vcA|2', until: NOW - 1 }] });
+  const r = CFG.selectTargets(cand, cfg, { now: NOW });
+  assert.deepEqual(r.targets.map((t) => t.id), ['vm|vcA|1', 'vm|vcD|5']);
+  assert.equal(r.skipped.excludedExpired, 1, '기한이 지난 빼기도 여전히 뺀다(결정 24) — 따로 센다');
+  assert.equal(r.skipped.off, 1); assert.equal(r.skipped.notSelected, 1); assert.equal(r.skipped.notCollectable, 1);
+  assert.deepEqual(CFG.selectTargets(cand, cfg, { now: NOW, onlyIds: ['vm|vcA|1', 'vm|vcB|3'] }).targets.map((t) => t.id), ['vm|vcA|1'], '고른 대상도 끈 vCenter 는 돌지 않는다');
+  // 주기: 화요일(2) 02시 KST
+  const on = CFG.normalizeConfig({ enabled: true, schedule: { weekday: 2, hour: 2 } });
+  const tue0230 = Date.UTC(2026, 11, 7, 17, 30);   // 12-08(화) 02:30 KST
+  assert.equal(CFG.scheduleDue(on, { now: tue0230, lastScheduledAt: null }), true);
+  assert.equal(CFG.scheduleDue(on, { now: tue0230, lastScheduledAt: tue0230 - 10 * 60_000 }), false, '이번 슬롯에 이미 돌았다');
+  assert.equal(CFG.scheduleDue(on, { now: tue0230, lastScheduledAt: tue0230 - 2 * DAY }), true, '지난주 실행 뒤 처음');
+  assert.equal(CFG.scheduleDue(on, { now: Date.UTC(2026, 11, 7, 16, 30), lastScheduledAt: Date.UTC(2026, 11, 1, 17, 5) }), false, '슬롯 전(01:30)에는 지난주 실행으로 충분');
+  assert.equal(CFG.scheduleDue(CFG.normalizeConfig({ enabled: false }), { now: tue0230, lastScheduledAt: null }), false, '꺼져 있으면 돌지 않는다');
+});
+
+test('③ 통신 — 경로 · 토큰 · 요청 검사', () => {
+  assert.match(RPC.socketPathFor('/x/cfg', 'linux'), /\/x\/cfg\/ossec\.sock$/);
+  assert.match(RPC.socketPathFor('/x/cfg', 'win32'), /^\\\\\.\\pipe\\vmware-portal-ossec-[0-9a-f]{16}$/);
+  assert.notEqual(RPC.socketPathFor('/a', 'win32'), RPC.socketPathFor('/b', 'win32'), '설치마다 다른 파이프');
+  const tok = 'a'.repeat(64);
+  const ok = (o) => JSON.stringify({ v: RPC.PROTOCOL_V, token: tok, call: 'health', args: {}, ...o });
+  assert.equal(RPC.parseRequest(ok(), { token: tok }).call, 'health');
+  assert.throws(() => RPC.parseRequest(ok({ v: 2 }), { token: tok }), (e) => e.code === 'version-mismatch');
+  assert.throws(() => RPC.parseRequest(ok({ token: 'b'.repeat(64) }), { token: tok }), (e) => e.code === 'unauthorized');
+  assert.throws(() => RPC.parseRequest(ok({ token: undefined }), { token: tok }), (e) => e.code === 'unauthorized');
+  for (const call of ['purge', 'delete', 'exec', 'constructor', '__proto__', 'toString']) assert.throws(() => RPC.parseRequest(ok({ call }), { token: tok }), (e) => e.code === 'unknown-call', call);
+  assert.throws(() => RPC.parseRequest('{', { token: tok }), (e) => e.code === 'bad-frame');
+  assert.throws(() => RPC.parseRequest(ok({ args: [] }), { token: tok }), (e) => e.code === 'bad-frame');
+  assert.deepEqual([...RPC.CALLS], ['health', 'run', 'ingest', 'query', 'config'], '호출은 다섯 가지 — 지우기 호출 없음');
+  assert.equal(RPC.tokenEqual(tok, tok), true); assert.equal(RPC.tokenEqual(tok, 'a'), false);
+});
+
+/* ── 끝에서 끝(같은 프로세스 안에서 서비스를 띄움) ── */
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ossec-svc-'));
+const cfgDir = path.join(dir, 'cfg');
+let clock = NOW;
+const svc = await SVC.startService({ configDir: cfgDir, dbFile: path.join(dir, 'db', 'ossec.db'), now: () => clock, log: { log() {}, warn() {} } });
+test.after(async () => { await svc.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+const call = (c, a, o = {}) => CLI.ossecCall(c, a, { configDir: cfgDir, ...o });
+
+/** 실제 Linux 스크립트를 이 기계의 sh 로 돌린 출력(Linux 가 아니면 손으로 만든 출력). */
+function realLinuxOutput(nonce) {
+  if (process.platform !== 'linux') return { stdout: `OSSEC1 H nonce=${nonce} pid=1 os=linux uid=0 v=1\nOSSEC1 V L-AC-04 names root\nOSSEC1 END`, stderr: '' };
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'ossec-run-'));
+  const f = path.join(d, 's.sh');
+  fs.writeFileSync(f, SCR.buildLinuxScript({ nonce }));
+  const r = spawnSync('sh', [f], { encoding: 'utf8', env: { ...process.env, HOME: d }, timeout: 60_000 });
+  fs.rmSync(d, { recursive: true, force: true });
+  return { stdout: r.stdout, stderr: r.stderr };
+}
+
+test('③-2 소켓 · 토큰 파일 0600 · 토큰이 틀리면 거부 · 모르는 호출 거부 · 큰 요청은 읽는 중에 끊음', { skip: process.platform === 'win32' }, async () => {
+  assert.equal(fs.statSync(svc.socketPath).mode & 0o777, 0o600, '소켓 0600');
+  assert.equal(fs.statSync(RPC.tokenPathFor(cfgDir)).mode & 0o777, 0o600, '토큰 0600');
+  const raw = (line) => new Promise((resolve) => { const s = net.createConnection(svc.socketPath, () => s.write(line)); let b = ''; s.on('data', (d) => { b += d; }); s.on('close', () => resolve(b)); s.on('error', () => resolve(b)); });
+  const bad = JSON.parse(await raw(`${JSON.stringify({ v: 1, token: 'f'.repeat(64), call: 'health' })}\n`));
+  assert.equal(bad.ok, false); assert.equal(bad.error.code, 'unauthorized');
+  const tok = RPC.readToken(cfgDir);
+  const unk = JSON.parse(await raw(`${JSON.stringify({ v: 1, token: tok, call: 'purge' })}\n`));
+  assert.equal(unk.error.code, 'unknown-call');
+  const t0 = Date.now();
+  const big = await raw(`{"v":1,"x":"${'a'.repeat(RPC.REQUEST_MAX_BYTES + 10)}`);
+  assert.equal(big, '', '상한을 넘으면 답 없이 끊는다');
+  assert.ok(Date.now() - t0 < 10_000);
+  // 토큰이 없으면 포탈 쪽은 '응답 없음' 으로 본다(지어내지 않는다)
+  await assert.rejects(CLI.ossecCall('health', {}, { configDir: path.join(dir, 'empty') }), (e) => e.code === 'no-token');
+  const h = CLI.httpOf(Object.assign(new Error('x'), { code: 'unavailable' }));
+  assert.equal(h.status, 503); assert.equal(h.body.error, 'ossec-unavailable');
+});
+
+test('③-3 남은 소켓 — 살아 있으면 두 번째 시작을 거부, 소켓이 아닌 파일은 지우지 않음', { skip: process.platform === 'win32' }, async () => {
+  await assert.rejects(SVC.startService({ configDir: cfgDir, dbFile: path.join(dir, 'db2', 'ossec.db'), log: { log() {} } }), /이미 돌고/);
+  const d2 = path.join(dir, 'cfg2'); fs.mkdirSync(d2);
+  fs.writeFileSync(path.join(d2, 'ossec.sock'), 'not a socket');
+  await assert.rejects(SVC.startService({ configDir: d2, dbFile: path.join(dir, 'db3', 'ossec.db'), log: { log() {} } }), /소켓이 아닙니다/);
+  assert.equal(fs.readFileSync(path.join(d2, 'ossec.sock'), 'utf8'), 'not a socket');
+});
+
+test('④ 끝에서 끝 — 설정 · 회차 · 결과 넣기 · 조회(범위 · 관리자 판본)', async () => {
+  const h = await call('health');
+  assert.equal(h.enabled, false); assert.equal(h.latestCount, 0);
+  const cfg = await call('config', { op: 'get' });
+  assert.equal(cfg.rev, 0);
+  await assert.rejects(call('config', { op: 'set', actor: 'a', req: { op: 'schedule', rev: 9, enabled: true } }), (e) => e.status === 409);
+  const c1 = await call('config', { op: 'set', actor: 'admin', req: { op: 'exception-add', rev: 0, targetId: 'vm|vcA|u-2', checkId: 'L-AC-04', reason: '계정 정리 예정', until: NOW + 5 * DAY } });
+  assert.equal(c1.rev, 1);
+  await call('run', { phase: 'begin', id: 'r1', trigger: 'manual', actor: 'admin', planned: 4, skipped: { off: 1 } });
+  const n1 = SCR.newNonce();
+  const o1 = realLinuxOutput(n1);
+  const t1 = { id: 'vm|vcA|u-1', vcenterId: 'vcA', name: 'kr-web-01', os: 'linux', kind: 'vm', guestOS: 'Ubuntu' };
+  const r1 = await call('ingest', { runId: 'r1', target: t1, nonce: n1, output: { ...o1, ms: 1200 } });
+  assert.equal(r1.state, 'ok', JSON.stringify(r1));
+  // 손으로 만든 출력 — UID 0 둘(예외 있음) · root SSH 허용
+  const n2 = SCR.newNonce();
+  const o2 = [`OSSEC1 H nonce=${n2} pid=9 os=linux uid=0 v=1`, 'OSSEC1 V L-AC-01 count 0', 'OSSEC1 V L-AC-04 names root toor', 'OSSEC1 V L-SSH-01 permitrootlogin yes', 'OSSEC1 V L-SSH-02 permitemptypasswords no', 'OSSEC1 END'].join('\n');
+  const r2 = await call('ingest', { runId: 'r1', target: { ...t1, id: 'vm|vcA|u-2', name: 'kr-db-02' }, nonce: n2, output: { stdout: o2, stderr: '' } });
+  assert.equal(r2.state, 'ok');
+  assert.equal(r2.scoreState, 'insufficient', '판정 3 ÷ 해당 8 — 판정 부족');
+  const r3 = await call('ingest', { runId: 'r1', target: { ...t1, id: 'vm|vcB|u-3', vcenterId: 'vcB', name: 'us-app-03' }, failure: { code: 'no-creds' } });
+  assert.equal(r3.state, 'unread');
+  const n4 = SCR.newNonce();
+  const r4 = await call('ingest', { runId: 'r1', target: { ...t1, id: 'vm|vcB|u-4', vcenterId: 'vcB', name: 'us-app-04', os: 'windows' }, nonce: n4, output: { stdout: '', stderr: 'File C:\\x.ps1 cannot be loaded because running scripts is disabled on this system.' } });
+  assert.equal(r4.state, 'unread');
+  const r5 = await call('ingest', { runId: 'r1', target: { ...t1, id: 'vm|vcB|u-5', vcenterId: 'vcB', name: 'us-app-05' }, nonce: n4, output: { stdout: `OSSEC1 H nonce=${n4} busy=1`, stderr: '' } });
+  assert.equal(r5.state, 'busy');
+  const r6 = await call('ingest', { runId: 'r1', target: { ...t1, id: 'vm|vcB|u-6', vcenterId: 'vcB', name: 'us-app-06' }, nonce: SCR.newNonce(), output: { stdout: o2, stderr: '' } });
+  assert.equal(r6.state, 'unread', '다른 회차 표지의 출력은 버린다');
+  await assert.rejects(call('ingest', { runId: 'r1', target: { ...t1, id: 'bad id' }, nonce: n1, output: o1 }), (e) => e.status === 400);
+  await assert.rejects(call('ingest', { runId: 'r1', target: t1, nonce: "'; rm -rf /", output: o1 }), (e) => e.status === 400);
+  const end = await call('run', { phase: 'end', id: 'r1', done: 6, note: '' });
+  assert.equal(end.done, 6); assert.equal(end.skipped.off, 1);
+
+  const ov = await call('query', { view: 'overview', scope: { vcenters: null } });
+  assert.equal(ov.totals.targets, 6); assert.equal(ov.totals.ok, 2); assert.equal(ov.totals.unread, 3); assert.equal(ov.totals.busy, 1);
+  assert.ok(ov.unreadReasons.some((x) => x.reason === 'Windows 실행 정책이 점검 스크립트를 막음'));
+  assert.ok(ov.unreadReasons.some((x) => x.reason === '게스트 계정 없음'));
+  assert.equal(ov.totals.insufficient, 1);
+  const ovA = await call('query', { view: 'overview', scope: { vcenters: ['vcA'] } });
+  assert.equal(ovA.totals.targets, 2, '범위로 자른다');
+  assert.deepEqual(ovA.byVcenter.map((v) => v.vcenterId), ['vcA']);
+  assert.equal(JSON.stringify(ov).includes('kr-web-01'), false, '전체 현황에는 대상 이름이 없다(관리자 판본만)');
+  await assert.rejects(call('query', { view: 'targets', scope: { vcenters: null }, detail: false }), (e) => e.status === 403);
+  await assert.rejects(call('query', { view: 'check', scope: { vcenters: null }, detail: false, params: { id: 'L-SSH-01' } }), (e) => e.status === 403);
+  const tl = await call('query', { view: 'targets', scope: { vcenters: ['vcB'] }, detail: true, params: {} });
+  assert.equal(tl.total, 4); assert.ok(tl.rows.every((r) => r.vcenterId === 'vcB'));
+  await assert.rejects(call('query', { view: 'target', scope: { vcenters: ['vcB'] }, detail: true, params: { id: 'vm|vcA|u-2' } }), (e) => e.status === 404, '범위 밖 대상은 404');
+  const td = await call('query', { view: 'target', scope: { vcenters: null }, detail: true, params: { id: 'vm|vcA|u-2' } });
+  const ac04 = td.items.find((i) => i.id === 'L-AC-04');
+  assert.equal(ac04.result, 'exception'); assert.equal(ac04.underlying, 'fail');
+  assert.equal(td.items.find((i) => i.id === 'L-SSH-01').result, 'fail');
+  assert.ok(td.items.find((i) => i.id === 'L-SSH-01').fix.length > 10, '조치 안내문이 실린다');
+  const ck = await call('query', { view: 'checks', scope: { vcenters: null } });
+  assert.equal(ck.checks.find((c) => c.id === 'L-SSH-01').fail >= 1, true);
+  const one = await call('query', { view: 'check', scope: { vcenters: null }, detail: true, params: { id: 'L-SSH-01' } });
+  assert.ok(one.failing.some((f) => f.name === 'kr-db-02'));
+  assert.equal((await call('query', { view: 'runs', scope: null })).runs[0].id, 'r1');
+  // 두 번째 회차 — '지난 점검 대비' 와 새로 실패
+  clock = NOW + 7 * DAY;
+  await call('run', { phase: 'begin', id: 'r2', trigger: 'schedule', planned: 1 });
+  const n7 = SCR.newNonce();
+  const o7 = [`OSSEC1 H nonce=${n7} pid=9 os=linux uid=0 v=1`, 'OSSEC1 V L-AC-01 count 1', 'OSSEC1 V L-AC-01 names test', 'OSSEC1 V L-AC-04 names root toor', 'OSSEC1 V L-SSH-01 permitrootlogin yes', 'OSSEC1 V L-SSH-02 permitemptypasswords no', 'OSSEC1 END'].join('\n');
+  await call('ingest', { runId: 'r2', target: { ...t1, id: 'vm|vcA|u-2', name: 'kr-db-02' }, nonce: n7, output: { stdout: o7, stderr: '' } });
+  const td2 = await call('query', { view: 'target', scope: null, detail: true, params: { id: 'vm|vcA|u-2' } });
+  assert.equal(td2.items.find((i) => i.id === 'L-AC-01').newFail, true, '지난번 통과 → 이번 실패');
+  assert.equal(td2.items.find((i) => i.id === 'L-SSH-01').newFail, false, '지난번에도 실패');
+  assert.equal(td2.history.length, 2);
+  assert.equal(td2.name, 'kr-db-02'); assert.equal(td2.state, 'ok', '상세의 머리 칸(목록을 거치지 않음)');
+  assert.equal((await call('run', { phase: 'last-schedule', id: 'x' })).started, NOW + 7 * DAY);
+  // 예외 기한이 지나면 원래 결과
+  clock = NOW + 9 * DAY;
+  const n8 = SCR.newNonce();
+  await call('ingest', { runId: 'r2', target: { ...t1, id: 'vm|vcA|u-2', name: 'kr-db-02' }, nonce: n8, output: { stdout: o7.replace(n7, n8), stderr: '' } });
+  const td3 = await call('query', { view: 'target', scope: null, detail: true, params: { id: 'vm|vcA|u-2' } });
+  assert.equal(td3.items.find((i) => i.id === 'L-AC-04').result, 'fail', '만료된 예외는 적용하지 않는다');
+});
+
+test('⑤ 실제 자식 프로세스 — 띄우고 health · SIGTERM 으로 끝내면 소켓을 치운다', { skip: process.platform === 'win32' }, async () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'ossec-child-'));
+  const child = spawn(process.execPath, ['--experimental-sqlite', path.join(SRC, 'ossec', 'service', 'main.js')], { env: { ...process.env, CONFIG_DIR: d, DB_DIR: d }, stdio: ['ignore', 'pipe', 'pipe'] });
+  let errOut = ''; child.stderr.on('data', (b) => { errOut += b; });
+  const sock = RPC.socketPathFor(d);
+  for (let i = 0; i < 100 && !fs.existsSync(sock); i++) await new Promise((r) => setTimeout(r, 100));
+  assert.ok(fs.existsSync(sock), `소켓이 생겨야 함 — ${errOut.slice(0, 300)}`);
+  const h = await CLI.ossecCall('health', {}, { configDir: d });
+  assert.equal(h.pid, child.pid, '다른 프로세스가 답한다');
+  const exited = new Promise((r) => child.once('exit', (code) => r(code)));
+  child.kill('SIGTERM');
+  assert.equal(await exited, 0);
+  assert.equal(fs.existsSync(sock), false, '끝날 때 소켓을 치운다');
+  await assert.rejects(CLI.ossecCall('health', {}, { configDir: d }), (e) => e.code === 'unavailable');
+  fs.rmSync(d, { recursive: true, force: true });
+});
+
+test('⑥ 소스 경계 — 보안 서비스는 계정 저장소를 모르고, 포탈 코드는 보안 DB 를 열지 않는다', () => {
+  const svcDir = path.join(SRC, 'ossec', 'service');
+  const FORBID = /from\s+['"][^'"]*(credentialStore|secretVault|gpu\/settings|gpu\/guestops|vcenter\/|store\.js|bmstor\/|sshaccess\/|winrm\/|auth\/)[^'"]*['"]/;
+  const seen = new Set();
+  const walk = (f) => {
+    if (seen.has(f)) return; seen.add(f);
+    const t = fs.readFileSync(f, 'utf8');
+    assert.ok(!FORBID.test(t), `${path.relative(SRC, f)} 가 계정 · 인벤토리 모듈을 불러온다`);
+    for (const m of t.matchAll(/from\s+['"](\.{1,2}\/[^'"]+)['"]/g)) walk(path.resolve(path.dirname(f), m[1]));
+  };
+  for (const f of fs.readdirSync(svcDir)) walk(path.join(svcDir, f));
+  // 포탈 쪽(서비스 폴더 밖)은 service/db.js · ossec.db 를 열지 않는다
+  const portalSide = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? (e.name === 'service' && d.endsWith('ossec') ? [] : portalSide(path.join(d, e.name))) : e.name.endsWith('.js') ? [path.join(d, e.name)] : []));
+  for (const f of portalSide(SRC)) {
+    const t = fs.readFileSync(f, 'utf8');
+    assert.ok(!/ossec\/service\/db\.js|['"]ossec\.db['"]/.test(t), `${path.relative(SRC, f)} 가 보안 DB 를 직접 연다`);
+  }
+});
