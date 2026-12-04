@@ -133,6 +133,11 @@ const OLD_PRUNE_SQL = {
 };
 const rowidsOf = (x, t) => x.db.prepare(`SELECT rowid AS rid FROM ${t} ORDER BY rowid`).all().map((r) => r.rid);
 const DAYS = 30;
+// 소요는 **이 프로세스가 쓴 CPU 시간**으로 잰다(2026-12-04 main CI 실패 조사) — 벽시계(performance.now)는 러너가 프로세스를 세워 둔 시간 · 디스크 대기까지 센다.
+//   실측: CI 4회 중 3회는 새 정리 252~332ms · 최장 정지 36~52ms 였는데, 1회는 이벤트 루프 한 바퀴가 1,996ms 멈춰 총 2,322ms 로 상한(905ms)을 넘겼다
+//   (같은 실행에서 다른 파일 둘이 파일 시한을 넘긴 느린 러너). 이 시험이 보는 것은 '후보 행마다 묶음을 다시 훑는가'(알고리즘 비용)와 '한 번에 얼마나 붙잡는가' 이고
+//   둘 다 CPU 시간에 그대로 드러난다(변이 — 묶음 기준을 후보 행마다 다시 구하면 CPU 시간으로도 상한을 넘는다). 벽시계 값은 진단용으로 로그에만 남긴다.
+const cpuMs = () => { const u = process.cpuUsage(); return (u.user + u.system) / 1000; };
 let FIX = null;   // GA-R1 픽스처 — 첫 테스트가 만들고 정리한다(뒤 테스트가 그 결과를 쓴다)
 
 async function buildFixture() {
@@ -167,28 +172,38 @@ async function buildFixture() {
   x.db.exec('COMMIT');
   // 옛 한 방 정리 결과·시간(트랜잭션 안에서 돌리고 되돌린다)
   x.db.exec('BEGIN');
-  const t0 = performance.now();
+  const t0 = performance.now(); const c0 = cpuMs();
   x.db.prepare(OLD_PRUNE_SQL.changes).run(C, C);
   x.db.prepare(OLD_PRUNE_SQL.ds_series).run(C, C);
+  const oneShotCpu = cpuMs() - c0;
   const oneShotMs = performance.now() - t0;
   const want = { changes: rowidsOf(x, 'changes'), ds_series: rowidsOf(x, 'ds_series') };
   x.db.exec('ROLLBACK');
   const beforeN = { changes: rowidsOf(x, 'changes').length, ds_series: rowidsOf(x, 'ds_series').length };
-  return { db, x, C, want, oneShotMs, beforeN };
+  return { db, x, C, want, oneShotMs, oneShotCpu, beforeN };
 }
 
 test('GA-R1 ① 남기는 행 표 방식의 정리는 옛 한 방 정리와 지우는 행이 같다(묶음당 1,200행)', { skip: SKIP }, async () => {
   FIX = await buildFixture();
   const { db, x, C, want, beforeN } = FIX;
-  let maxGap = 0; let last = performance.now(); let stop = false;
-  const probe = () => { const n = performance.now(); maxGap = Math.max(maxGap, n - last); last = n; if (!stop) setImmediate(probe); };
+  // 이벤트 루프 한 바퀴 사이에 흐른 벽시계(maxGap — 진단용)와 그 사이에 쓴 CPU 시간(maxGapCpu — 판정용)
+  //   turns = 정리가 도는 동안 이벤트 루프가 돈 횟수. 예전 판은 '한 바퀴 사이' 만 쟀고 마지막 구간(마지막 바퀴 → 정리 끝)을 재지 않아, 정리가 한 번도 양보하지 않으면
+  //   탐침이 한 번도 돌지 않고 최장 정지 0ms 로 통과했다(변이 — 청크 사이 양보를 지워도 통과). 마지막 구간을 더하고, 돈 횟수를 ③ 이 청크 수와 맞춰 본다.
+  let maxGap = 0; let last = performance.now(); let maxGapCpu = 0; let lastCpu = cpuMs(); let stop = false; let turns = 0;
+  const mark = () => {
+    const n = performance.now(); maxGap = Math.max(maxGap, n - last); last = n;
+    const c = cpuMs(); maxGapCpu = Math.max(maxGapCpu, c - lastCpu); lastCpu = c;
+  };
+  const probe = () => { if (stop) return; turns += 1; mark(); setImmediate(probe); };
   setImmediate(probe);
-  const t0 = performance.now();
+  const t0 = performance.now(); const c0 = cpuMs();
   const r = await db.pruneVmtrack(DAYS);
+  FIX.newCpu = cpuMs() - c0;
   FIX.newMs = performance.now() - t0;
-  stop = true;
-  FIX.maxGap = maxGap;
-  console.log(`[GA-R1] 옛 한 방 ${Math.round(FIX.oneShotMs)}ms · 새 정리 총 ${Math.round(FIX.newMs)}ms · 최장 정지 ${Math.round(maxGap)}ms · 청크 ${JSON.stringify(r.chunks)} · 묶음 기준 조회 ${JSON.stringify(r.keepLookups)}`);
+  stop = true; mark();
+  FIX.maxGap = maxGap; FIX.maxGapCpu = maxGapCpu; FIX.turns = turns;
+  FIX.yields = Object.values(r.chunks || {}).reduce((a, n) => a + Math.max(0, Number(n) - 1), 0);   // 표마다 청크 사이(마지막 청크 뒤에는 양보하지 않는다)
+  console.log(`[GA-R1] CPU 시간 — 옛 한 방 ${Math.round(FIX.oneShotCpu)}ms · 새 정리 총 ${Math.round(FIX.newCpu)}ms · 한 번에 최장 ${Math.round(maxGapCpu)}ms · 이벤트 루프 ${turns}바퀴(청크 사이 ${FIX.yields}곳) | 벽시계 — 옛 한 방 ${Math.round(FIX.oneShotMs)}ms · 새 정리 총 ${Math.round(FIX.newMs)}ms · 최장 정지 ${Math.round(maxGap)}ms · 청크 ${JSON.stringify(r.chunks)} · 묶음 기준 조회 ${JSON.stringify(r.keepLookups)}`);
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.ok(Math.abs(r.cut - C) < 10 * 60_000);
   for (const t of ['changes', 'ds_series']) {
@@ -225,10 +240,16 @@ test('GA-R1 ② 후보 선택 문에 상관 서브쿼리가 없고, 남기는 �
 });
 
 test('GA-R1 ③ 총 소요가 묶음 크기의 제곱으로 늘지 않는다 — 옛 한 방 정리의 상수배 안이다(비율로 본다)', { skip: SKIP }, () => {
-  assert.ok(FIX && FIX.newMs > 0, '① 이 먼저 돌아야 한다');
+  assert.ok(FIX && FIX.newCpu > 0, '① 이 먼저 돌아야 한다');
   // 처음 판(상관 서브쿼리)은 이 픽스처에서 후보 한 행마다 묶음 1,200행을 훑었다 — 측정: 옛 한 방 192ms · 처음 판 2,916ms(15배) · 최장 273ms,
   //   이 판 384ms(2.3배) · 최장 53ms. 상한은 두 값 사이(절대 시간이 아니라 같은 데이터의 한 방 정리와의 비율 + 여유 — 부하에 함께 흔들린다).
-  const limit = FIX.oneShotMs * 6 + 500;
-  assert.ok(FIX.newMs < limit, `새 정리 ${Math.round(FIX.newMs)}ms < 옛 한 방 ${Math.round(FIX.oneShotMs)}ms × 6 + 0.5초(${Math.round(limit)}ms)`);
-  assert.ok(FIX.maxGap < 1000, `최장 정지 ${Math.round(FIX.maxGap)}ms < 1초(청크마다 양보한다)`);
+  //   2026-12-04: 재는 시계를 벽시계에서 CPU 시간으로 바꿨다(위 cpuMs 주석 — 상한 식 · 값은 그대로). 러너가 프로세스를 세워 둔 시간은 CPU 시간에 들지 않는다.
+  const limit = FIX.oneShotCpu * 6 + 500;
+  const wall = `벽시계 ${Math.round(FIX.newMs)}ms · 최장 정지 ${Math.round(FIX.maxGap)}ms`;
+  assert.ok(FIX.newCpu < limit, `새 정리 CPU ${Math.round(FIX.newCpu)}ms < 옛 한 방 CPU ${Math.round(FIX.oneShotCpu)}ms × 6 + 0.5초(${Math.round(limit)}ms) — ${wall}`);
+  assert.ok(FIX.maxGapCpu < 1000, `한 번에 붙잡은 CPU ${Math.round(FIX.maxGapCpu)}ms < 1초(청크마다 양보한다) — ${wall}`);
+  // 양보는 횟수로 본다 — 이 픽스처의 정리는 통째로 돌아도 0.2초라 위 1초 상한은 '양보를 지운' 판을 가르지 못한다(실측: 양보 없이 총 163~172ms).
+  //   청크 수는 시간 기준 적응이라 기계마다 다르다(로컬 청크 사이 10~12곳 · 양보하면 바퀴 수가 그와 같았다) — 전제는 넉넉히(3곳), 판정은 절반 이상으로 둔다.
+  assert.ok(FIX.yields >= 3, `시험 전제 — 청크가 여러 개다(청크 사이 ${FIX.yields}곳)`);
+  assert.ok(FIX.turns >= Math.ceil(FIX.yields / 2), `청크 사이에 이벤트 루프가 돈다: ${FIX.turns}바퀴 ≥ 청크 사이 ${FIX.yields}곳의 절반`);
 });

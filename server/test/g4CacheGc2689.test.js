@@ -25,6 +25,10 @@ after(() => { rmTmpDirs(); process.once('exit', () => { try { rmTmpDirs(); } cat
 // 실제 폴러를 한 번 돌리는 테스트가 있으므로 빈 CONFIG_DIR 로 격리한다(개발 호스트의 등록 장비에 접속하지 않게).
 // 모든 모듈은 아래에서 동적 import 하므로 이 대입이 먼저다.
 process.env.CONFIG_DIR = tmpDir('g4cache2689-');
+// 데이터 소스는 live 로 고정한다(2026-12-04 main CI 실패 조사) — 기본값 mock 이면 pollStorageOnce 가 데모 장비 시드 + 용량 · 베어메탈 · VM 추적 이력 백필
+//   (v2.708 — 이 시험보다 뒤에 생겼다)을 먼저 돌려, 캐시 정리 한 줄을 보는 시험이 로컬 18초 · CI 평소 45초였고 러너가 느린 실행에서 파일 시한(120초)을 넘겼다.
+//   이 파일이 보는 것은 '등록부에 없는 키가 다음 주기에 사라진다' 이고 빈 등록부(live)에서 같은 줄을 지난다. 데모 시드 자체는 demo2708storage 가 본다.
+process.env.DATA_SOURCE = 'live';
 
 const NOW = 1_800_000_000_000;
 const MIN = 60_000;

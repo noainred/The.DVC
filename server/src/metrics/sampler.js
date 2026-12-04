@@ -36,6 +36,8 @@ let sampling = false; // 재진입 방지
 
 const avg = (arr) => (arr.length ? arr.reduce((a, x) => a + x, 0) / arr.length : null);
 
+let _noDemoBackfill = false;   // 시험용 진입점만 켠다(_sampleOnceForTest) — 운영 경로(타이머)는 언제나 false
+
 async function sampleOnce() {
   if (sampling) return; // 이전 샘플이 아직 진행 중이면 이번 틱 건너뜀
   sampling = true;
@@ -459,7 +461,9 @@ async function sampleOnceInner() {
         await new Promise((r) => setImmediate(r));
       }
       // v2.718: 데모(mock)는 과거 이력이 없으면 한 번 채운다(기다리지 않는다 — 샘플러 주기를 붙잡지 않게). mock 이 아니면 즉시 끝난다.
-      demoVmperfBackfill(vmperfByVc, ts).catch((e) => console.warn(`[vmperf] 데모 백필 실패: ${e?.message || e}`));
+      //   시험용 진입점(_sampleOnceForTest)은 기본으로 띄우지 않는다 — 기다리지 않는 백필(목 인벤토리 전체면 vCenter 21개 · 49만 행)이 시험이 끝난 뒤에도
+      //   프로세스를 붙잡아, 시험 3초짜리 파일이 느린 CI 러너에서 파일 시한(120초)을 넘겼다(2026-12-04 main CI — full158 · idracTrend2666 이 그 꼴).
+      if (!_noDemoBackfill) demoVmperfBackfill(vmperfByVc, ts).catch((e) => console.warn(`[vmperf] 데모 백필 실패: ${e?.message || e}`));
       // 보존기간 prune — DB 개수만큼 DELETE 가 돌므로 공용(20틱)보다 더 드물게(120틱 ≈ 2시간@1분).
       // v2.583: `% 120 === 1` 은 **기동 첫 샘플에서 즉시 참**이었다(v2.453 규약 위반 — 보존일을 줄이고 재시작하면
       //   첫 틱이 그 차액을 한 번에 지운다). `(++t % N) === 0` 으로 쓴다.
@@ -551,8 +555,15 @@ async function sampleOnceInner() {
 
 const round1 = (x) => (x == null ? null : Number(x.toFixed(1)));
 
-/** 테스트 전용 — 타이머 없이 한 번 샘플한다(v2.621 감사 RECENT-03 회귀가 실제 적재 경로를 부른다). */
-export function _sampleOnceForTest() { return sampleOnce(); }
+/**
+ * 테스트 전용 — 타이머 없이 한 번 샘플한다(v2.621 감사 RECENT-03 회귀가 실제 적재 경로를 부른다).
+ * 데모(mock) 과거분 백필은 기본으로 띄우지 않는다(위 호출부 주석) — 그 백필을 보려는 시험만 `{ demoBackfill: true }` 로 부른다
+ * (백필 자체는 demoData2716 · audit2719c 가 demoVmperfBackfill 을 직접 불러 본다).
+ */
+export async function _sampleOnceForTest({ demoBackfill = false } = {}) {
+  _noDemoBackfill = !demoBackfill;
+  try { return await sampleOnce(); } finally { _noDemoBackfill = false; }
+}
 
 /**
  * v2.628(감사 LEFT2628-01): 가장 최근 샘플이 적재에서 뺀 것(개수만). v2.620·v2.622 가 lastRun 에 싣고 **어느 화면도 읽지 않던**
