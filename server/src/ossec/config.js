@@ -23,7 +23,7 @@ const VC_ID_RE = /^[A-Za-z0-9._:@-]{1,120}$/;
 const MODES = Object.freeze(['all', 'selected', 'off']);
 
 export function defaultConfig() {
-  return { v: CONFIG_V, rev: 0, enabled: false, schedule: { weekday: 2, hour: 2 }, concurrency: 4, targetTimeoutSec: 120, vcenters: {}, exclusions: [], exceptions: [], updatedAt: null, updatedBy: '' };
+  return { v: CONFIG_V, rev: 0, enabled: false, schedule: { weekday: 2, hour: 2 }, scheduleSetAt: null, concurrency: 4, targetTimeoutSec: 120, vcenters: {}, exclusions: [], exceptions: [], updatedAt: null, updatedBy: '' };
 }
 
 const clampInt = (v, lo, hi, def) => (Number.isSafeInteger(v) && v >= lo && v <= hi ? v : def);
@@ -36,6 +36,7 @@ export function normalizeConfig(doc) {
   d.rev = clampInt(doc.rev, 0, Number.MAX_SAFE_INTEGER, 0);
   d.enabled = doc.enabled === true;
   d.schedule = { weekday: clampInt(doc.schedule?.weekday, 0, 6, 2), hour: clampInt(doc.schedule?.hour, 0, 23, 2) };
+  d.scheduleSetAt = Number.isSafeInteger(doc.scheduleSetAt) && doc.scheduleSetAt > 0 ? doc.scheduleSetAt : null;
   d.concurrency = clampInt(doc.concurrency, 1, 16, 4);
   d.targetTimeoutSec = clampInt(doc.targetTimeoutSec, 30, 600, 120);
   if (doc.vcenters && typeof doc.vcenters === 'object' && !Array.isArray(doc.vcenters)) {
@@ -93,6 +94,8 @@ export function applyConfigOp(cur, req, { now, actor, newId }) {
       next.concurrency = clampInt(req.concurrency, 1, 16, NaN);
       next.targetTimeoutSec = clampInt(req.targetTimeoutSec, 30, 600, NaN);
       if (Number.isNaN(next.concurrency) || Number.isNaN(next.targetTimeoutSec)) throw bad('동시 점검 수(1~16) · 대상 시한(30~600초)이 틀렸습니다');
+      // 켜거나 요일 · 시각을 바꾼 순간 — 그 뒤의 슬롯부터 돈다(켜자마자 지난 슬롯을 '놓친 것' 으로 보고 업무 시간에 돌지 않게 — 5축 1-2)
+      if (next.enabled && (!cur.enabled || cur.schedule.weekday !== next.schedule.weekday || cur.schedule.hour !== next.schedule.hour || !cur.scheduleSetAt)) next.scheduleSetAt = now;
       break;
     }
     case 'vcenter-mode': {
@@ -177,12 +180,32 @@ export function selectTargets(candidates, cfg, { now, onlyIds = null } = {}) {
 }
 
 /** 주기 점검을 돌릴 때인가 — 이번 주의 정한 요일 · 시각이 지났고 그 뒤로 주기 점검이 없었으면. now · lastScheduledAt 은 ms, tzOffsetMin 은 포탈 시각의 UTC 차(분). */
-export function scheduleDue(cfg, { now, lastScheduledAt, tzOffsetMin = 540 }) {
-  if (!cfg.enabled) return false;
+/** 놓친 슬롯을 따라잡는 창 — 포탈이 슬롯 시각에 꺼져 있었으면 이 안에서만 돈다(그 뒤는 다음 주 — 백업 시간대를 피해 정한 시각이 업무 시간으로 밀리지 않게). */
+export const CATCHUP_MS = 3 * 3_600_000;
+/** now 이하의 가장 가까운 슬롯(epoch ms) — 포탈 시각(tzOffsetMin) 기준. */
+function lastSlotAt(cfg, now, tzOffsetMin) {
   const local = new Date(now + tzOffsetMin * 60_000);
   const dow = local.getUTCDay();
   const slotLocal = Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate() - ((dow - cfg.schedule.weekday + 7) % 7), cfg.schedule.hour);
   let slot = slotLocal - tzOffsetMin * 60_000;
   if (slot > now) slot -= 7 * DAY;
+  return slot;
+}
+/**
+ * 주기 회차를 지금 시작할까. 셋 다 맞을 때만:
+ *  ① 슬롯이 켠(또는 요일 · 시각을 바꾼) 시각 **뒤** ② 슬롯에서 CATCHUP_MS 안 ③ 그 슬롯에 아직 주기 회차가 없다.
+ * 5축 점검 1-2(재현): 예전에는 지난 주기 회차가 없으면 바로 '돌 때' 였다 — 화 02시로 켜도 목 14:00 에 켜면 5분 안에 전 대상에 스크립트가 들어갔다.
+ */
+export function scheduleDue(cfg, { now, lastScheduledAt, tzOffsetMin = 540 }) {
+  if (!cfg.enabled) return false;
+  const slot = lastSlotAt(cfg, now, tzOffsetMin);
+  if (Number.isSafeInteger(cfg.scheduleSetAt) && slot <= cfg.scheduleSetAt) return false;
+  if (now - slot > CATCHUP_MS) return false;
   return !(Number.isFinite(lastScheduledAt) && lastScheduledAt >= slot);
+}
+/** 다음 주기 회차 예정 시각(화면) — 꺼져 있으면 null. 지금 슬롯이 아직 돌 수 있으면(따라잡기 창 안) 그 슬롯. */
+export function nextScheduledAt(cfg, { now, lastScheduledAt, tzOffsetMin = 540 }) {
+  if (!cfg.enabled) return null;
+  if (scheduleDue(cfg, { now, lastScheduledAt, tzOffsetMin })) return lastSlotAt(cfg, now, tzOffsetMin);
+  return lastSlotAt(cfg, now, tzOffsetMin) + 7 * DAY;
 }

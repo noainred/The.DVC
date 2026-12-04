@@ -23,6 +23,7 @@ import { startRun, runnerStatus, buildCandidates, vcenterList } from '../../osse
 import { supervisorStatus } from '../../ossec/supervisor.js';
 import { CHECKS, AREAS } from '../../ossec/catalog.js';
 import { DAY_OFFSET_MIN } from '../../util/dayKey.js';
+import { normalizeConfig, nextScheduledAt, CATCHUP_MS } from '../../ossec/config.js';
 
 const adminOnly = requireRole('admin');
 const fullScopeOnly = fullScopeOnlyWith('OS 보안 점검의 설정 · 지금 점검은 전 법인에 걸리는 동작이라 전체 범위(vCenter 제한 없는) 관리자만 할 수 있습니다.');
@@ -154,7 +155,10 @@ export function registerOsSecurity(api) {
       const vcs = vcenterList().map((vc) => ({ vcenterId: vc.id, name: vcNames(req)[vc.id] || vc.name || vc.id, skip: directCollectSkipReason(vc), ...(per.get(vc.id) || { vms: 0, poweredOn: 0, windows: 0 }) }));
       // '고른 대상만' 을 고를 후보(관리자 판본 · 이 화면만) — 이름 · id · OS · 켜짐 여부만(계정 · 주소 없음)
       const cand = candidates.slice(0, 20_000).map((c) => ({ id: c.id, name: c.name, vcenterId: c.vcenterId, os: c.os, on: c.collectable, idStable: c.idStable }));
-      res.json({ ok: true, config: cfg, vcenters: vcs, delegated, notDirect, candidates: cand, candidatesTruncated: candidates.length > cand.length, runner: runnerStatus(), offsetMin: DAY_OFFSET_MIN });
+      // 다음 주기 회차 예정(5축 1-2) — 실행기와 같은 판정(config.js nextScheduledAt · 포탈 시각)
+      let lastSched = null; try { lastSched = (await ossecCall('run', { phase: 'last-schedule', id: 'view' }))?.started ?? null; } catch { lastSched = null; }
+      const nextAt = nextScheduledAt(normalizeConfig(cfg), { now: Date.now(), lastScheduledAt: lastSched, tzOffsetMin: DAY_OFFSET_MIN });
+      res.json({ ok: true, config: cfg, vcenters: vcs, delegated, notDirect, candidates: cand, candidatesTruncated: candidates.length > cand.length, runner: runnerStatus(), offsetMin: DAY_OFFSET_MIN, nextScheduledAt: nextAt, catchupMs: CATCHUP_MS });
     } catch (e) { fail(res, e); }
   });
   api.put('/tools/os-security/settings', adminOnly, fullScopeOnly, async (req, res) => {

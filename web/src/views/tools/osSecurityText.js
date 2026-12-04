@@ -64,11 +64,40 @@ export function untilState(until, now) {
   const days = Math.ceil((u - now) / 86_400_000);
   return { text: `${days}일 남음`, tone: days <= 7 ? 'warn' : 'ok', expired: false };
 }
-/** 'N일 뒤' 입력 → 기한(ms). 1 ~ 365 만. */
-export function untilFromDays(days, now) {
+/** 'N일 뒤' 입력 → 기한(ms). 1 ~ maxDays(서버 값 — 기본 365)만. */
+export function untilFromDays(days, now, maxDays = 365) {
   const d = Number(String(days ?? '').trim());
-  if (!Number.isSafeInteger(d) || d < 1 || d > 365) return null;
+  const max = Number.isSafeInteger(maxDays) && maxDays > 0 ? maxDays : 365;
+  if (!Number.isSafeInteger(d) || d < 1 || d > max) return null;
   return now + d * 86_400_000;
+}
+/** 예외의 기한 — 빼기('계속 뺌')와 달리 기한이 지나면 원래 결과로 돌아간다(5축 4-2). */
+export function exceptionUntilText(until, now) {
+  const u = untilState(until, now);
+  return u.expired ? '기한 지남 — 원래 결과로 돌아감' : u.text;
+}
+/** 비율 → 글('3분의 2' · '50%'). 값이 없으면 '기준'. */
+export function ratioText(r) {
+  const x = numOrNull(r);
+  if (x == null || x <= 0 || x > 1) return '기준';
+  if (Math.abs(x - 2 / 3) < 1e-9) return '3분의 2';
+  return `${Math.round(x * 100)}%`;
+}
+/** 상세의 '통과 ÷ 판정' — 둘 다 못 읽었으면 '—'(null 을 0 으로 더하지 않는다 — 5축 4-1). */
+export function judgedText(d) {
+  const p = numOrNull(d?.pass); const f = numOrNull(d?.fail);
+  if (p == null && f == null) return '—';
+  return `통과 ${withUnit(p ?? 0, '')} ÷ 판정 ${withUnit((p ?? 0) + (f ?? 0), '')}`;
+}
+/** 이력 한 칸 — 점수가 없으면 그 이유(판정 부족 · 판정 없음)를 서버의 점수 상태로(5축 4-4). */
+export function historyScoreText(h) {
+  if (!h) return '—';
+  if (h.state !== 'ok') return STATE_TEXT[h.state] || h.state || '—';
+  const n = numOrNull(h.score);
+  if (n != null) return String(n);
+  if (h.scoreState === 'insufficient') return '판정 부족';
+  if (h.scoreState === 'none') return '판정 없음';
+  return '—';
 }
 export const unreadReasonsText = (list) => (Array.isArray(list) ? list.slice(0, 3).map((r) => `${r.reason} ${Number(r.n).toLocaleString('ko-KR')}`).join(' · ') : '');
 /** 수 + 단위 — 값이 없으면 단위 없이 '—'. 판정은 공용 unitText(Chromium 판독: 서비스가 멈췄을 때 '—대'). 수가 아닌 글은 값이 아니다. */

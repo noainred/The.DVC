@@ -95,11 +95,13 @@ test('⑥ 주기(주기 회차가 아직 없을 때 — 다른 시험보다 먼�
   const now = new Date();
   const kst = new Date(now.getTime() + 9 * 3_600_000);
   await CLI.ossecCall('config', { op: 'set', actor: 'admin', req: { op: 'schedule', rev: cfg.rev, enabled: true, schedule: { weekday: kst.getUTCDay(), hour: Math.max(0, kst.getUTCHours() - 1) }, concurrency: 2, targetTimeoutSec: 60 } });
-  const id = await RUN.ossecTick(Date.now());
-  if (kst.getUTCHours() === 0) { assert.equal(id, null); return; }   // KST 0시대에는 '한 시간 전' 슬롯이 어제다 — 그 경우만 다음 슬롯을 기다린다
-  assert.ok(id, '슬롯이 지났고 이번 슬롯에 돈 적 없음');
+  // 5축 1-2(재현): 예전에는 켜자마자 '지난 슬롯을 놓쳤다' 로 보고 바로 돌았다 — 켠 시각 앞의 슬롯은 돌지 않는다
+  assert.equal(await RUN.ossecTick(Date.now()), null, '켜자마자(켠 시각 앞의 슬롯) 돌지 않는다');
+  const nextWeek = Date.now() + 7 * 86_400_000;   // 다음 주 같은 슬롯에서 1시간 안
+  const id = await RUN.ossecTick(nextWeek);
+  assert.ok(id, '켠 뒤의 슬롯 — 이번 슬롯에 돈 적 없음');
   while (RUN.runnerStatus().running) await new Promise((r) => setTimeout(r, 50));
-  assert.equal(await RUN.ossecTick(Date.now()), null, '같은 슬롯에 두 번 돌지 않는다');
+  // '같은 슬롯에 두 번 돌지 않는다' 는 scheduleDue 단위 시험(ossecService378 ②)이 고정한다 — 회차 시작 시각은 보안 서비스의 실제 시계라 여기서 미래 시각으로 흉내 낼 수 없다
   assert.equal(calls.filter((c) => c.kind === 'run').length > 0, true);
 });
 

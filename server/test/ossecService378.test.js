@@ -88,6 +88,25 @@ test('② 대상 고르기 · 주기 판정', () => {
   assert.equal(CFG.scheduleDue(on, { now: tue0230, lastScheduledAt: tue0230 - 2 * DAY }), true, '지난주 실행 뒤 처음');
   assert.equal(CFG.scheduleDue(on, { now: Date.UTC(2026, 11, 7, 16, 30), lastScheduledAt: Date.UTC(2026, 11, 1, 17, 5) }), false, '슬롯 전(01:30)에는 지난주 실행으로 충분');
   assert.equal(CFG.scheduleDue(CFG.normalizeConfig({ enabled: false }), { now: tue0230, lastScheduledAt: null }), false, '꺼져 있으면 돌지 않는다');
+  // 5축 1-2(재현): 화 02시로 목 14:00 에 켜면 — 예전에는 5분 안에 돌았다(지난 주기 회차가 없으니 '놓친 슬롯')
+  const thu1400 = Date.UTC(2026, 11, 10, 5, 0);   // 목 14:00 KST
+  const c0 = CFG.normalizeConfig(null);
+  const en = CFG.applyConfigOp(c0, { op: 'schedule', rev: 0, enabled: true, schedule: { weekday: 2, hour: 2 }, concurrency: 4, targetTimeoutSec: 120 }, ctx({ now: thu1400 }));
+  assert.equal(en.scheduleSetAt, thu1400);
+  assert.equal(CFG.scheduleDue(en, { now: thu1400 + 5 * 60_000, lastScheduledAt: null }), false, '켜자마자 돌지 않는다');
+  const nextTue = Date.UTC(2026, 11, 14, 17, 10);   // 다음 화 02:10 KST
+  assert.equal(CFG.scheduleDue(en, { now: nextTue, lastScheduledAt: null }), true, '켠 뒤의 첫 슬롯');
+  assert.equal(CFG.nextScheduledAt(en, { now: thu1400, lastScheduledAt: null }), Date.UTC(2026, 11, 14, 17, 0), '화면의 다음 점검 예정');
+  // 포탈이 슬롯 시각에 꺼져 있었다 — 3시간 안이면 따라잡고, 넘으면 다음 주(업무 시간에 돌지 않게)
+  assert.equal(CFG.scheduleDue(en, { now: Date.UTC(2026, 11, 14, 19, 30), lastScheduledAt: null }), true, '04:30 — 따라잡기 창 안');
+  assert.equal(CFG.scheduleDue(en, { now: Date.UTC(2026, 11, 15, 0, 0), lastScheduledAt: null }), false, '09:00 — 창 밖');
+  assert.equal(CFG.nextScheduledAt(en, { now: Date.UTC(2026, 11, 15, 0, 0), lastScheduledAt: null }), Date.UTC(2026, 11, 21, 17, 0));
+  // 이미 켜진 채 요일 · 시각만 바꾸면 그 순간부터 다시 센다 · 같은 값 저장은 켠 시각을 바꾸지 않는다
+  const same = CFG.applyConfigOp(en, { op: 'schedule', rev: en.rev, enabled: true, schedule: { weekday: 2, hour: 2 }, concurrency: 8, targetTimeoutSec: 120 }, ctx({ now: thu1400 + DAY }));
+  assert.equal(same.scheduleSetAt, thu1400);
+  const moved = CFG.applyConfigOp(en, { op: 'schedule', rev: en.rev, enabled: true, schedule: { weekday: 3, hour: 1 }, concurrency: 4, targetTimeoutSec: 120 }, ctx({ now: thu1400 + DAY }));
+  assert.equal(moved.scheduleSetAt, thu1400 + DAY);
+  assert.equal(CFG.normalizeConfig({ scheduleSetAt: 'x' }).scheduleSetAt, null);
 });
 
 test('③ 통신 — 경로 · 토큰 · 요청 검사', () => {

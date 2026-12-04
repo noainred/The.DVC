@@ -57,6 +57,21 @@ describe('osSecurityText', () => {
     expect(T.runCountText(null)).toBe('');
     expect(T.runCountText({ done: null, planned: 10 })).toBe(' · — / 10대');
   });
+  it('5축 점검 화면 글 — 예외 기한 · 비율 · 통과 ÷ 판정 · 이력 점수 상태 · 기한 상한', () => {
+    expect(T.exceptionUntilText(NOW - 1, NOW)).toBe('기한 지남 — 원래 결과로 돌아감');
+    expect(T.exceptionUntilText(NOW + 2 * 86_400_000, NOW)).toBe('2일 남음');
+    expect(T.ratioText(2 / 3)).toBe('3분의 2');
+    expect(T.ratioText(0.5)).toBe('50%');
+    expect(T.ratioText(undefined)).toBe('기준');
+    expect(T.judgedText({ pass: null, fail: null })).toBe('—', '못 읽은 대상에 통과 — ÷ 판정 0 을 쓰지 않는다');
+    expect(T.judgedText({ pass: 7, fail: 3 })).toBe('통과 7 ÷ 판정 10');
+    expect(T.historyScoreText({ state: 'ok', score: null, scoreState: 'none' })).toBe('판정 없음');
+    expect(T.historyScoreText({ state: 'ok', score: null, scoreState: 'insufficient' })).toBe('판정 부족');
+    expect(T.historyScoreText({ state: 'ok', score: 0, scoreState: 'ok' })).toBe('0');
+    expect(T.historyScoreText({ state: 'unread' })).toBe('못 읽음');
+    expect(T.untilFromDays('400', NOW, 500)).toBe(NOW + 400 * 86_400_000);
+    expect(T.untilFromDays('400', NOW)).toBeNull();
+  });
   it('누가 띄우나 · 응답 없을 때 안내 — 길마다', () => {
     expect(T.supervisorText({ mode: 'systemd' })).toMatch(/systemd 단위/);
     expect(T.supervisorText({ mode: 'child' })).toMatch(/자식 프로세스.*격리 없음/);
