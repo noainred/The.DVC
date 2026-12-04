@@ -1,0 +1,195 @@
+/**
+ * ossec/judge.js — 읽은 값 → 항목 판정 · 대상 점수(v3.78 안). **순수 · 판정 코어는 이것 하나**(루트 CLAUDE.md '판정 코어는 하나').
+ *
+ * 설계 `docs/design/os-security/README.md` §5:
+ *  - 결과 5종: pass(통과) · fail(실패) · na(해당 없음) · unread(못 읽음 — 권한 부족 · 명령 없음 · 시한 · 해석 실패) · exception(예외 — 만료일이 있는 보류).
+ *  - **못 읽음은 0 이 아니다**: 통과에도 실패에도 넣지 않고 따로 센다. 값이 없으면 '—'(화면) — 여기서는 null.
+ *  - 점수 = 통과 ÷ (통과 + 실패) × 100. 해당 없음 · 못 읽음 · 예외는 분모에서 뺀다.
+ *  - **판정 비율(판정 ÷ 해당) 이 3분의 2 미만이면 점수를 내지 않고 '판정 부족'**(§10 D-11 · 결정 38) — 권한이 낮은 계정의 점수가 올라가지 않게.
+ *  - 시각은 대상의 시계 둘(마지막 갱신 · 지금)의 차로 센다 — 대상과 포탈의 시계가 달라도 나이가 틀리지 않게(§10 D-33).
+ *    지원 종료일은 포탈 시각(now)으로 견준다.
+ */
+import { CHECKS, checkById, checksFor } from './catalog.js';
+import { linuxEol, windowsEol, eolEndMs, LIFECYCLE_SOURCE } from './lifecycle.js';
+import { numOrNull } from '../util/numOrNull.js';
+
+export const RESULTS = Object.freeze(['pass', 'fail', 'na', 'unread', 'exception']);
+export const SCORE_MIN_RATIO = 2 / 3;
+export const PATCH_MAX_DAYS = 90;
+export const LOCKOUT_MAX = 5;
+const DAY = 86_400_000;
+
+const ERROR_TEXT = Object.freeze({ perm: '권한 부족', nocmd: '읽을 명령 · 파일 없음', fail: '명령 실패', timeout: '시한 초과' });
+const P = (observed) => ({ result: 'pass', observed });
+const F = (observed) => ({ result: 'fail', observed });
+const NA = (observed) => ({ result: 'na', observed });
+const U = (reason) => ({ result: 'unread', observed: null, reason });
+// 10진 정수만(대상이 준 '0x10' · '1e3' 같은 글자를 수로 받지 않는다) — 빈 값은 null(못 읽음이지 0 이 아니다).
+const intOf = (s) => { const t = String(s ?? '').trim(); return /^-?\d{1,15}$/.test(t) ? numOrNull(t) : null; };
+const words = (s) => String(s ?? '').split(' ').map((x) => x.trim()).filter(Boolean);
+const regOf = (s) => { const t = String(s ?? '').trim(); return t === 'absent' || t === 'nokey' ? null : intOf(t); };
+
+function ageJudge(f, labelWhat) {
+  const last = intOf(f.last); const now = intOf(f.now);
+  if (last == null || now == null) return U(`${labelWhat}을 읽지 못함`);
+  if (last > now + 86_400) return U('대상의 시계가 마지막 기록보다 이릅니다(시계 확인 필요)');
+  const days = Math.floor((now - last) / 86_400);
+  return days <= PATCH_MAX_DAYS ? P(`${days}일 전(대상 시계)`) : F(`${days}일 전(대상 시계) · 기준 ${PATCH_MAX_DAYS}일`);
+}
+function eolJudge(found, label, now) {
+  if (!found) return U(`수명 표에 없는 판(${label || '모름'})`);
+  const end = eolEndMs(found.eol);
+  const txt = `${found.name} · 지원 종료 ${found.eol}`;
+  return now < end ? P(txt) : F(`${txt}(지남)`);
+}
+
+/** 항목별 판정 함수 — 키는 catalog 의 항목 번호와 같아야 한다(시험이 대조). */
+export const JUDGES = Object.freeze({
+  'L-AC-01': (f) => {
+    const n = intOf(f.count);
+    if (n == null) return U('개수를 읽지 못함');
+    return n === 0 ? P('빈 암호 계정 없음') : F(`빈 암호 계정 ${n}개: ${words(f.names).join(', ') || '이름 못 읽음'}`);
+  },
+  'L-AC-03': (f) => {
+    const mod = String(f.module || '').trim();
+    if (!mod) return U('잠금 모듈을 읽지 못함');
+    if (mod === 'none') return F('잠금 모듈 없음(pam_faillock · pam_tally)');
+    const pam = intOf(f.pam_deny); const conf = intOf(f.conf_deny);
+    // pam 줄의 deny 가 설정 파일보다 앞선다. pam_faillock 은 둘 다 없으면 기본 3회, pam_tally(2) 는 기본값이 잠그지 않는다.
+    const eff = pam ?? (mod === 'pam_faillock' ? (conf ?? 3) : null);
+    const where = pam != null ? 'PAM 줄' : (conf != null ? 'faillock.conf' : '기본값');
+    if (eff == null) return F(`${mod} 에 잠금 횟수(deny)가 없음 — 잠그지 않음`);
+    if (eff === 0) return F(`${mod} deny=0(${where}) — 잠그지 않음`);
+    return eff <= LOCKOUT_MAX ? P(`${mod} deny=${eff}(${where})`) : F(`${mod} deny=${eff}(${where}) · 기준 ${LOCKOUT_MAX} 이하`);
+  },
+  'L-AC-04': (f) => {
+    const names = words(f.names);
+    if (!names.length) return U('UID 0 계정을 읽지 못함');
+    return names.length === 1 && names[0] === 'root' ? P('root') : F(`UID 0: ${names.join(', ')}`);
+  },
+  'L-SSH-01': (f) => {
+    const v = String(f.permitrootlogin || '').trim().toLowerCase();
+    if (!v) return U('설정 값을 읽지 못함');
+    return ['no', 'prohibit-password', 'without-password', 'forced-commands-only'].includes(v) ? P(`PermitRootLogin ${v}`) : F(`PermitRootLogin ${v}`);
+  },
+  'L-SSH-02': (f) => {
+    const v = String(f.permitemptypasswords || '').trim().toLowerCase();
+    if (v === 'no') return P('PermitEmptyPasswords no');
+    if (v === 'yes') return F('PermitEmptyPasswords yes');
+    return U('설정 값을 읽지 못함');
+  },
+  'L-FS-02': (f) => {
+    const [owner, group, mode] = words(f.stat);
+    if (!owner || !/^[0-7]{1,4}$/.test(mode || '')) return U('권한을 읽지 못함');
+    const m = parseInt(mode, 8);
+    const txt = `${owner}:${group} ${mode}`;
+    return owner === 'root' && (m & 0o027) === 0 ? P(txt) : F(txt);
+  },
+  'L-SV-01': (f) => {
+    if (!f.tool) return U('포트 목록을 읽지 못함');
+    const bad = words(f.bad).filter((p) => /^\d{1,5}$/.test(p));
+    return bad.length ? F(`듣는 포트: ${bad.join(', ')}`) : P('23 · 21 · 512 · 513 · 514 듣지 않음');
+  },
+  'L-PT-01': (f) => ageJudge(f, '마지막 갱신 시각'),
+  'L-PT-02': (f, ctx) => eolJudge(linuxEol(f.id, f.version, ctx.linuxTable), `${f.id || '?'} ${f.version || '?'}`, ctx.now),
+
+  'W-AC-01': (f) => {
+    const d = intOf(f.disabled);
+    if (d == null) return U('상태를 읽지 못함');
+    return d === 1 ? P('사용 안 함') : F('사용 중');
+  },
+  'W-AC-03': (f) => {
+    const n = intOf(f.lockout);
+    if (n == null) return U('잠금 임계값을 읽지 못함');
+    if (n === 0) return F('잠금 안 함(0)');
+    return n <= LOCKOUT_MAX ? P(`${n}회`) : F(`${n}회 · 기준 ${LOCKOUT_MAX} 이하`);
+  },
+  'W-AC-04': (f) => {
+    const raw = String(f.value || '').trim();
+    if (raw === 'nokey' || raw === '') return U('레지스트리 값을 읽지 못함');
+    if (raw === 'absent') return P('값 없음 — 기본값(1)');
+    const n = intOf(raw);
+    if (n == null) return U('값 형식을 모름');
+    return n === 1 ? P('1') : F(String(n));
+  },
+  'W-AC-05': (f) => {
+    const n = intOf(f.complexity);
+    if (n == null) return U('복잡도 설정을 읽지 못함');
+    return n === 1 ? P('사용') : F('사용 안 함');
+  },
+  'W-RD-01': (f) => {
+    const deny = regOf(f.deny_policy) ?? regOf(f.deny);
+    if (deny === 1) return NA('원격 데스크톱 꺼짐');
+    const nla = regOf(f.nla_policy) ?? regOf(f.nla);
+    const src = regOf(f.nla_policy) != null ? '그룹 정책' : '로컬 설정';
+    if (nla == null) return U('NLA 값을 읽지 못함');
+    return nla === 1 ? P(`NLA 사용(${src})`) : F(`NLA 사용 안 함(${src})`);
+  },
+  'W-SV-01': (f) => {
+    const raw = String(f.smb1 || '').trim();
+    if (f.source === 'registry' && raw === 'absent') return F('값 없음 — 이 판의 기본값은 켜짐');
+    const n = regOf(raw);
+    if (n == null) return U('SMBv1 설정을 읽지 못함');
+    return n === 0 ? P('꺼짐') : F('켜짐');
+  },
+  'W-PT-01': (f) => (String(f.last || '').trim() === '' && intOf(f.now) != null ? U('설치일이 있는 업데이트가 없음') : ageJudge(f, '최근 업데이트 설치일')),
+  'W-PT-02': (f, ctx) => {
+    if (intOf(f.producttype) === 1) return U('클라이언트 판 — 수명 표에 없음');
+    return eolJudge(windowsEol(f.build, f.producttype, ctx.windowsTable), `빌드 ${f.build || '?'}`, ctx.now);
+  },
+  'W-AV-01': (f) => {
+    const mode = String(f.mode || '').trim();
+    if (/passive|edr/i.test(mode)) return NA(`다른 백신이 주 백신(Defender ${mode})`);
+    const rtp = intOf(f.rtp);
+    if (rtp == null) return U('실시간 보호 상태를 읽지 못함');
+    return rtp === 1 ? P(`실시간 보호 켜짐${mode ? `(${mode})` : ''}`) : F('실시간 보호 꺼짐');
+  },
+});
+
+/**
+ * 해석된 출력(parse.js) → 항목 판정 목록. 출력에 없는 항목은 '못 읽음 · 출력에 없음'.
+ * @param {ReturnType<import('./parse.js').parseOutput>} parsed  ok 인 것만
+ * @param {{ os:'linux'|'windows', now:number, exceptions?:Map<string,{until:number, reason:string}>, linuxTable?, windowsTable? }} ctx
+ */
+export function judgeTarget(parsed, ctx) {
+  const now = Number(ctx.now);
+  const ex = ctx.exceptions || new Map();
+  return checksFor(ctx.os).map((c) => {
+    const it = parsed?.items?.[c.id];
+    let r;
+    if (!it) r = U('출력에 없음');
+    else if (it.na) r = NA('해당 없음');
+    else if (it.error) r = U(ERROR_TEXT[it.error] || '못 읽음');
+    else {
+      try { r = JUDGES[c.id](it.fields, { ...ctx, now }); } catch { r = U('판정 실패'); }
+    }
+    const e = ex.get(c.id);
+    if (e && Number(e.until) > now && (r.result === 'fail' || r.result === 'pass')) {
+      return { id: c.id, result: 'exception', observed: r.observed, underlying: r.result, exceptionUntil: Number(e.until), exceptionReason: String(e.reason || '').slice(0, 200) };
+    }
+    return { id: c.id, ...r };
+  });
+}
+
+/**
+ * 대상 하나의 점수 요약. 점수를 내지 못하면 score null + 이유(insufficient · none).
+ */
+export function summarize(items) {
+  const n = { pass: 0, fail: 0, na: 0, unread: 0, exception: 0 };
+  let highFail = 0;
+  for (const it of items) {
+    if (Object.hasOwn(n, it.result)) n[it.result] += 1;
+    if (it.result === 'fail' && checkById.get(it.id)?.severity === 'high') highFail += 1;
+  }
+  const applicable = items.length - n.na - n.exception;
+  const judged = n.pass + n.fail;
+  let score = null; let scoreState = 'ok';
+  if (judged === 0) scoreState = 'none';
+  else if (applicable > 0 && judged / applicable < SCORE_MIN_RATIO) scoreState = 'insufficient';
+  else score = Math.round((n.pass / judged) * 100);
+  return { ...n, total: items.length, applicable, judged, score, scoreState, highFail };
+}
+
+/** 판정 근거에 싣는 수명 표 출처 — 화면이 '내장 표(기억 기준)' 를 밝힌다. */
+export const lifecycleSource = () => LIFECYCLE_SOURCE;
+export const ALL_CHECK_IDS = Object.freeze(CHECKS.map((c) => c.id));
