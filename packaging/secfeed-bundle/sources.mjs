@@ -321,11 +321,11 @@ export function sourceIdOf(kind, item) {
 export function sanityIssue(src, count, baseCount, { filled = null, baseFilled = null, accepted = false } = {}) {
   if (!Number.isFinite(count) || count < 0) return '항목 수를 세지 못했습니다';
   const label = FILLED_LABEL[src.kind] || '핵심 칸';
-  if (!accepted && Number.isFinite(baseCount) && baseCount >= 20) {
+  if (!accepted && Number.isFinite(baseCount) && baseCount >= RATIO_MIN_BASE) {
     if (count < baseCount * 0.5) return `항목 수가 기준(마지막 정상 판)의 절반 아래로 줄었습니다(${baseCount} → ${count}) — 출처 형식이 바뀌었을 수 있습니다(받아들이려면 workflow_dispatch accept_sources)`;
     if (count > baseCount * 3) return `항목 수가 기준(마지막 정상 판)의 3배를 넘었습니다(${baseCount} → ${count}) — 확인 전에는 싣지 않습니다(받아들이려면 workflow_dispatch accept_sources)`;
   }
-  if (!accepted && Number.isFinite(filled) && Number.isFinite(baseFilled) && baseFilled >= 20 && filled < baseFilled * 0.5) {
+  if (!accepted && Number.isFinite(filled) && Number.isFinite(baseFilled) && baseFilled >= RATIO_MIN_BASE && filled < baseFilled * 0.5) {
     return `핵심 칸(${label})이 채워진 수가 기준의 절반 아래로 줄었습니다(${baseFilled} → ${filled}) — 출처 칸 이름이 바뀌었을 수 있습니다(받아들이려면 workflow_dispatch accept_sources)`;
   }
   const floor = src.floor || 1;
@@ -334,12 +334,18 @@ export function sanityIssue(src, count, baseCount, { filled = null, baseFilled =
   return '';
 }
 
-/** 핵심 칸 채움(filled)의 뜻 — 출처 항목의 filled · baseFilled 가 세는 것. */
-export const FILLED_LABEL = Object.freeze({ kev: '기한 · 랜섬웨어 칸', eol: '종료일', rmm: '실행 파일 이름' });
+/**
+ * 비율 규칙(절반 미만 · 3배 초과)을 적용하는 가장 작은 기준(반증 P4 — 예전 20 은 배포판 수명 표 대부분(rhel 7 · centos 4 · debian 18 …)을 비교 밖에 두었다).
+ * 4 이상이면 '절반 미만' 은 기준의 반 넘게(4 → 1) 잃은 것이고 '3배 초과' 는 4 → 13 이다 — 제조사 판이 한두 개 늘거나 주는 정상 변화로는 닿지 않는다.
+ * 4 미만(1 ~ 3 — rocky-linux · almalinux 3)은 판 하나만 바뀌어도 비율이 크게 흔들려(3 → 1 은 정상 정리일 수 있다) 최소 수(floor)만 본다.
+ */
+export const RATIO_MIN_BASE = 4;
+/** 핵심 칸 채움(filled)의 뜻 — 출처 항목의 filled · baseFilled 가 세는 것. eol 은 **날짜인** 종료일만(참/거짓은 보안 서비스 수명 대조가 쓰지 않는다 — 반증 P4). */
+export const FILLED_LABEL = Object.freeze({ kev: '기한 · 랜섬웨어 칸', eol: '날짜인 종료일', rmm: '실행 파일 이름' });
 /** 핵심 칸 채움 수(정규화된 항목 기준). kev 는 해석기가 알아본 랜섬웨어 칸 목록(recognized)이 필요하다. */
 export function filledOf(kind, items, parsed = {}) {
   if (kind === 'kev') { const rec = parsed.recognized instanceof Set ? parsed.recognized : new Set(); let n = 0; for (const x of items) if (x.due && rec.has(x.cve)) n++; return n; }
-  if (kind === 'eol') { let n = 0; for (const x of items) if (x.eol !== null && x.eol !== undefined) n++; return n; }
+  if (kind === 'eol') { let n = 0; for (const x of items) if (typeof x.eol === 'string') n++; return n; }
   if (kind === 'rmm') { let n = 0; for (const x of items) n += Array.isArray(x.files) ? x.files.length : 0; return n; }
   return 0;
 }

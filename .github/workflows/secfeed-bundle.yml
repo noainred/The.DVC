@@ -11,7 +11,10 @@ name: secfeed-bundle
 #             서명 스크립트가 판(이 실행 번호 · 오늘/어제)과 만든 시각 · 거부 목록을 다시 대조한다(A1-01 · A2-07).
 # 수동 실행 입력(workflow_dispatch — run 안에 `${{ }}` 로 넣지 않고 env 로 넘긴다 · build.mjs readCiInputs 가 앵커 정규식으로 검사):
 #   allow_no_prev  : 직전 판을 못 읽어도(404 가 아닌 실패 · 검증 실패) 만든다 — 기준 비교 · 물려받기 · 새 이름 확인이 꺼진 판이 된다(A1-04).
-#   accept_sources : 쉼표로 이은 출처 id — 그 출처의 큰 변화(급증 · 급감 · 핵심 칸 결측)와 새 실행 파일 이름을 받아들인다(A2-02 · A2-03 · A2-05).
+#   accept_sources : 쉼표로 이은 출처 id — 그 출처의 큰 변화(급증 · 급감 · 핵심 칸 결측)만 받아들인다(A2-03 · A2-05).
+#                    새 실행 파일 이름은 받아들이지 않는다 — packaging/secfeed-bundle/allow-names.txt(PR)로만(반증 P3).
+# 두 잡 모두 릴리스 자산 목록을 먼저 읽는다 — 포인터가 없는데 지난 판 자산이 있으면 '첫 게시' 가 아니다(반증 P1).
+# 서명 잡은 직전 판을 스스로 받아 새 이름 · 수량 · 기준값을 다시 대조한다(반증 P3 — 받기 잡만 집행하면 신뢰 경계 밖).
 # 실행:
 #   schedule(하루 1회) · workflow_dispatch(main): build + publish
 #   pull_request(이 파일 · 만들기 · 검증 코드가 바뀔 때): build 만(게시하지 않는다 — 출처에 닿는지 · 형식이 맞는지 확인)
@@ -64,11 +67,29 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
 
+      - name: List release assets (read only — pointer-loss check)
+        id: assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -u
+          # 릴리스 자산 목록 — 포인터 404 가 '첫 게시' 인지 '포인터가 지워짐(--clobber 중 실패)' 인지 가른다(반증 P1). 못 읽음 ≠ 없음.
+          if gh api "repos/$GITHUB_REPOSITORY/releases/tags/$BUNDLE_TAG" --jq '.assets[].name' > release-assets.txt 2> assets-err.txt; then
+            echo "state=listed" >> "$GITHUB_OUTPUT"
+          elif grep -q 'HTTP 404' assets-err.txt; then
+            : > release-assets.txt; echo "state=no-release" >> "$GITHUB_OUTPUT"
+          else
+            : > release-assets.txt; echo "state=error" >> "$GITHUB_OUTPUT"
+            echo "::warning::릴리스 자산 목록을 읽지 못했습니다 — 포인터가 없으면 첫 게시로 보지 않습니다"
+          fi
+
       - name: Build bundle (fetch only — no secrets)
         env:
           # 수동 실행 입력은 env 로만(스크립트 주입 방지) — 예약 · PR 실행에서는 빈 값
           SECFEED_ALLOW_NO_PREV: ${{ inputs.allow_no_prev }}
           SECFEED_ACCEPT_SOURCES: ${{ inputs.accept_sources }}
+          SECFEED_RELEASE_ASSETS_STATE: ${{ steps.assets.outputs.state }}
+          SECFEED_RELEASE_ASSETS_FILE: release-assets.txt
         run: |
           node packaging/secfeed-bundle/build.mjs --out dist-secfeed --run "$GITHUB_RUN_NUMBER" \
             --prev-base "https://github.com/$GITHUB_REPOSITORY/releases/download/${BUNDLE_TAG}"
@@ -115,16 +136,37 @@ jobs:
           name: secfeed-data
           path: dist-secfeed
 
+      - name: List release assets (read only — pointer-loss check)
+        id: assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -u
+          # 릴리스 자산 목록 — 포인터 404 가 '첫 게시' 인지 '포인터가 지워짐(--clobber 중 실패)' 인지 가른다(반증 P1). 못 읽음 ≠ 없음.
+          if gh api "repos/$GITHUB_REPOSITORY/releases/tags/$BUNDLE_TAG" --jq '.assets[].name' > release-assets.txt 2> assets-err.txt; then
+            echo "state=listed" >> "$GITHUB_OUTPUT"
+          elif grep -q 'HTTP 404' assets-err.txt; then
+            : > release-assets.txt; echo "state=no-release" >> "$GITHUB_OUTPUT"
+          else
+            : > release-assets.txt; echo "state=error" >> "$GITHUB_OUTPUT"
+            echo "::warning::릴리스 자산 목록을 읽지 못했습니다 — 포인터가 없으면 첫 게시로 보지 않습니다"
+          fi
+
       - name: Sign (dedicated key — not the portal release key)
         env:
           SECFEED_SIGNING_KEY: ${{ secrets.SECFEED_SIGNING_KEY }}
-        # 판 대조에 GITHUB_RUN_NUMBER(러너 기본 env)를 쓴다 — 받기 잡과 같은 실행이다
-        run: node scripts/secfeed-bundle-sign.mjs --dist dist-secfeed
+          SECFEED_ALLOW_NO_PREV: ${{ inputs.allow_no_prev }}
+          SECFEED_ACCEPT_SOURCES: ${{ inputs.accept_sources }}
+          SECFEED_RELEASE_ASSETS_STATE: ${{ steps.assets.outputs.state }}
+          SECFEED_RELEASE_ASSETS_FILE: release-assets.txt
+        # 판 대조에 GITHUB_RUN_NUMBER(러너 기본 env)를 쓴다 — 받기 잡과 같은 실행이다. 직전 판도 스스로 받아 대조한다(반증 P3).
+        run: node scripts/secfeed-bundle-sign.mjs --dist dist-secfeed --prev-base "https://github.com/$GITHUB_REPOSITORY/releases/download/${BUNDLE_TAG}"
 
       - name: Publish to release '${{ env.BUNDLE_TAG }}'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          SECFEED_ALLOW_NO_PREV: ${{ inputs.allow_no_prev }}
         run: |
           set -euo pipefail
           ptr=dist-secfeed/secfeed-v1.json
@@ -141,6 +183,13 @@ jobs:
             [ "$ok" = 1 ] || { echo "::error::지금 포인터가 있는데 받지 못했습니다 — 판 높이를 확인할 수 없어 게시하지 않습니다"; exit 1; }
             cur=$(node -e 'const v=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).version;if(typeof v!=="string"||!/^[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}$/.test(v))process.exit(3);console.log(v)' cur-pointer.json) \
               || { echo "::error::지금 포인터의 판을 읽지 못했습니다 — 게시하지 않습니다"; exit 1; }
+          elif grep -qE '^secfeed-[0-9]+\.[0-9]+\.[0-9]+\.(json\.gz|manifest\.json)$' cur-assets.txt; then
+            # 포인터는 없는데 지난 판 자산이 있다 — 포인터가 지워진 것(첫 게시가 아니다 · 반증 P1). 높이를 확인할 수 없다.
+            if [ "${SECFEED_ALLOW_NO_PREV:-}" = "true" ]; then
+              echo "::warning::포인터가 없는데 지난 판 자산이 있습니다 — allow_no_prev 로 높이 확인 없이 게시합니다"
+            else
+              echo "::error::포인터가 없는데 지난 판 자산이 있습니다(포인터가 지워졌을 수 있음) — 첫 게시로 보지 않고 멈춥니다(확인 뒤 allow_no_prev)"; exit 1
+            fi
           fi
           if [ -n "$cur" ]; then
             higher=$(node -e 'const [a,b]=process.argv.slice(1).map(s=>s.split(".").map(Number));for(let i=0;i<3;i++){if(a[i]!==b[i]){console.log(a[i]>b[i]?"yes":"no");process.exit(0)}}console.log("no")' "$v" "$cur")
