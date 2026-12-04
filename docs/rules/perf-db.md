@@ -403,4 +403,8 @@
       주기 전체가 양보기 하나를 나눠 쓰고(`finishLogCycle` 루프 맨 앞 · `classifyItems({ yielder })`), 적재 커밋 뒤는 `nextLoopTurn`. · **await 해도 양보가 아닌 함수**(SAN `portSeries` — 기억 · 줄을
       마이크로태스크로만 건너 데모 합성을 돈다)를 루프에서 부르면 그 루프에 시간 양보를 둔다(`islCluesFor`). · 캐시를 채우는 큰 동기 계산(SAN 데모 배치 약 45ms + 그 할당이 부른 GC)은
       생성기 코어 + 양보판(`sanDemoLayoutsAsync` — 같은 캐시 · 진행 중 합류 · 먼저 채운 Map 을 쓴다)을 두고 동기 판을 부르는 폴러 · 시드가 **먼저 양보판을 기다린다**.
+    · **항목마다 부르는 '캐시된' 조회도 공짜가 아니다**: CVP 엔드포인트 MAC 고르기가 VM · 호스트마다 `datacenterOfVcenter` 를 불러 부를 때마다 `datacenters.json` 을 statSync 했다
+      (주기마다 약 6,500번 · 21ms) — 호출 안에서 vCenter 별로 한 번만 묻는다. · **복사해 돌려주는 캐시**(iDRAC `loadRegistry` — structuredClone)를 읽기만 하는 주기 경로가
+      여러 번 부르면 그때마다 통째로 복사한다(데모 한 번 20~35ms · 전력 합계 한 번에 세 번): 캐시를 깊게 얼리고 **읽기만 하는** 호출부는 `loadRegistryShared()`(복사 없음 —
+      고치면 TypeError 로 드러난다), 고칠 수 있는 호출부 · 바깥으로 돌려주는 목록(`allPhysicalServers`)은 예전처럼 복사본. 회귀 `yieldFair3790` ⑤ ⑥.
   - **남은 것**: listen 전 약 1.5초 정지(모듈 로드 · 설정 읽기)는 이번 기준 밖이다 — 다음 점검 후보. 150~200ms 사이 멈춤(스토리지 쓰기 등)도 기준 아래라 손대지 않았다.
