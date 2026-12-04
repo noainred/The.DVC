@@ -15,6 +15,7 @@
 import { isMockMode, demoHash, demoRand, demoIp } from './flags.js';
 import { demoCorps } from './pdu.js';
 import { dayIndex } from '../../util/dayKey.js';
+import { yieldTurn } from '../../util/timeSlice.js';
 
 const HOUR = 3_600_000;
 const r2 = (v) => Math.round(v * 100) / 100;
@@ -478,7 +479,7 @@ async function backfillCvp(servers, now = Date.now()) {
     const specs = demoSwitchSpecs(srv).filter((s) => s.streaming);
     const rows = []; const sysRows = [];
     for (const sw of specs) {
-      await new Promise((r) => setImmediate(r));   // 장비마다 양보 — 백필 배열을 만드는 동안 이벤트 루프를 오래 잡지 않게
+      await yieldTurn();   // 장비마다 양보 — 백필 배열을 만드는 동안 이벤트 루프를 오래 잡지 않게
       const all = portNames(sw.layout).map((p, k) => ({ p, k }));
       const pick = [...all.filter((x) => x.p.speedBps >= 100e9).slice(0, 6), ...all.filter((x) => x.p.speedBps < 100e9).slice(0, 8)];
       for (const t of times) {
@@ -525,7 +526,7 @@ async function demoNetHistory(servers, db, P, optics, now) {
   const devPort = []; const xcvr = []; const flap = []; const lastLink = []; const firstDay = []; const util = []; const portFirst = [];
   for (const srv of servers) {
     for (const sw of demoSwitchSpecs(srv)) {
-      await new Promise((r) => setImmediate(r));
+      await yieldTurn();
       const d = demoCvpDevice(sw, now, { optics, P });
       const ports = d.ports || [];
       const total = ports.length;

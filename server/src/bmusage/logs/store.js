@@ -5,7 +5,7 @@
  *   (`rowid IN (SELECT rowid … LIMIT)` — 한 방 DELETE 금지 · util/chunkedPrune.js chunkedDelete — 청크 사이 양보) · 시각 단독 인덱스(log_hour.hour · log_sec.hour · log_pattern.last) · 원문 없음.
  *   v2.954(점검 C-1): 예전에는 주기의 서버 **전부**를 한 동기 트랜잭션으로 써서 1,000대 첫 읽기에서 이벤트 루프가 1.2~1.4초 멈췄다(실측).
  *   지금은 서버 단위(원자 단위 — 커서 비교 후 쓰기 · 패턴 · 시간 · 보안이 한 서버 안에서 같이 들어가거나 같이 빠진다)로 묶어,
- *   묶음이 sliceMs 를 넘으면 COMMIT → 양보(createYielder) → 다음 묶음 BEGIN. ⚠ 양보 동안 트랜잭션을 열어 두지 않는다
+ *   묶음이 sliceMs 를 넘으면 COMMIT → 루프 한 바퀴 양보(nextLoopTurn — v3.79) → 다음 묶음 BEGIN. ⚠ 양보 동안 트랜잭션을 열어 두지 않는다
  *   (같은 연결을 쓰는 다른 모듈의 BEGIN 이 ‘트랜잭션 안의 트랜잭션’ 으로 깨진다). 묶음 하나가 실패하면 그 묶음만 되돌리고
  *   앞 묶음(이미 커밋)은 writtenKeys 로 알린다(호출부가 그 서버들의 알림 입력만 남긴다).
  * ⚠⚠ 읽기 위치(log_cursor)는 패턴 · 시간 집계와 **같은 트랜잭션**에서 **비교 후 쓰기**(rev — 읽을 때 본 rev 와 같을 때만):

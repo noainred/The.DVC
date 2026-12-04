@@ -41,6 +41,7 @@ export async function islCluesFor(switches = [], { hours = ISL_WINDOW_HOURS, sig
     const id = String(sw?.id ?? sw ?? '');
     if (!id || out.has(id)) continue;
     await maybeYield();
+    if (signal?.aborted) break;   // 반증 R3 L-2: 양보 뒤 중단 재확인(중단 뒤에는 조회 · 오류 행을 만들지 않는다)
     try {
       const r = await portSeries(id, { hours, points: hours, signal });
       out.set(id, { deviceId: id, name: sw.name || id, unavailable: !!r?.unavailable, ...islSummaryOf(r?.series || []) });

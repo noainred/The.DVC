@@ -10,6 +10,7 @@
 import * as db from './db.js';
 import { decodeBlock } from './codec.js';
 import { summarizeBlock, mergeSums, encodeSum, decodeSum, SUM_VERSION } from './summary.js';
+import { yieldTurn } from '../util/timeSlice.js';
 
 export const BACKFILL_SLICE_MS = 60;
 export const BACKFILL_GAP_MS = 500;
@@ -46,7 +47,7 @@ export async function rollupTick(now = Date.now(), maxHours = 200, sliceMs = ROL
     const m = mergeSums(sums);
     dirty.delete(`${x.target}|${x.hour}`);
     if (m) rows.push({ kind: 's60', target: x.target, hour: x.hour, data: encodeSum({ ...m, h: x.hour }) });
-    await new Promise((r) => setImmediate(r));
+    await yieldTurn();
   }
   if (rows.length) { const w = await db.writeBlocks(rows); if (!w.ok) for (const r of rows) dirty.set(`${r.target}|${r.hour}`, { target: r.target, hour: r.hour }); }
   return rows.length;
@@ -69,7 +70,7 @@ export async function seedDirty(now = Date.now(), sliceMs = BACKFILL_SLICE_MS) {
     if (list == null) return n;
     for (const x of list) if (dirty.size < DIRTY_MAX) { dirty.set(`${x.target}|${x.hour}`, x); n += 1; }
     seed.cursor = to;
-    await new Promise((r) => setImmediate(r));
+    await yieldTurn();
   }
   seed.found += n;
   return n;
@@ -88,7 +89,7 @@ export async function backfillSlice(now = Date.now(), sliceMs = BACKFILL_SLICE_M
     const sliceEnd = Math.min(before, bf.cursor + 1 + SCAN_SLICE_MIN);
     const rows = await db.metricsWithoutSum(bf.cursor, sliceEnd, BACKFILL_BATCH);
     if (rows == null) return n; // DB 없음 — 다음에
-    if (!rows.length) { bf.cursor = sliceEnd - 1; await new Promise((r) => setImmediate(r)); continue; }
+    if (!rows.length) { bf.cursor = sliceEnd - 1; await yieldTurn(); continue; }
     const out = [];
     for (const r of rows) {
       let sm = null;
@@ -102,7 +103,7 @@ export async function backfillSlice(now = Date.now(), sliceMs = BACKFILL_SLICE_M
     n += out.length; bf.processed += out.length;
     // 같은 분에 대상이 더 있을 수 있다 — 꽉 찬 묶음이면 마지막 분을 다시 본다(이미 쓴 것은 NOT EXISTS 가 거른다)
     bf.cursor = rows.length >= BACKFILL_BATCH ? rows[rows.length - 1].minute - 1 : sliceEnd - 1;
-    await new Promise((r) => setImmediate(r));
+    await yieldTurn();
   }
   bf.lastAt = now;
   return n;

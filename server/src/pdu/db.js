@@ -19,7 +19,7 @@ import { config } from '../config.js';
 import { numOrNull } from '../util/numOrNull.js';
 import { openSqlite, createLockRetry } from '../util/sqliteOpen.js';
 import { chunkedDelete } from '../util/chunkedPrune.js';
-import { createYielder } from '../util/timeSlice.js';
+import { createYielder, yieldTurn } from '../util/timeSlice.js';
 const lockRetry = createLockRetry();
 
 // DB 저장 경로 설정(v2.379)을 따른다 — config.dbDir 이 있으면 그 아래. env 가 최우선.
@@ -145,7 +145,7 @@ export async function recordSnapshots(list = [], { chunk = 200 } = {}) {
   if (!db || !Array.isArray(list) || !list.length) return 0;
   let n = 0;
   for (let i = 0; i < list.length; i += chunk) {
-    if (i > 0) await new Promise((r) => setImmediate(r));
+    if (i > 0) await yieldTurn();
     db.conn.exec('BEGIN');
     try {
       for (const snap of list.slice(i, i + chunk)) {

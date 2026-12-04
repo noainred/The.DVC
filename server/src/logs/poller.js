@@ -23,6 +23,7 @@ import { ingestSnapRows } from '../veeam/snapDb.js';   // v2.759: 스냅샷 행�
 import { loadLogSettings, logSettingsUnknown, logSettingsRefusal } from './settings.js';
 import { demoLoginFailEvents } from '../mock/demo/users.js'; // v2.708 로그인 실패 분석 데모(mock 에서만)
 import { demoBackupEvents } from '../mock/demo/backup.js'; // v2.711 미보호 VM 데모(mock 에서만)
+import { yieldTurn } from '../util/timeSlice.js';
 
 const SEV_RANK = { info: 0, warning: 1, error: 2 };
 // 동시 수집 상한 — 28개를 한꺼번에 열면 매 주기 SOAP 파싱이 몰린다(store.collectPool 과 같은 취지).
@@ -707,7 +708,7 @@ export async function pollLogsOnce({ manual = false, budgetMs: budgetOverride = 
         }
         // 'aborted' 로 끝난 마지막 묶음은 아니다 — 시한이 읽기를 끊었다(하나도 못 읽었으면 예전처럼 실패 · 읽은 만큼은 vcLogWithDeadline 이 부분 결과로 돌려준다).
         if (final && ended !== 'aborted') finalDone = true;
-        await new Promise((r) => setImmediate(r));   // 적재 뒤 양보 — 다른 vCenter 워커·요청이 끼어든다
+        await yieldTurn();   // 적재 뒤 양보 — 다른 vCenter 워커·요청이 끼어든다
       };
       try {
         // v2.782(점검 K1 F-I1): 시작점 후보는 **지금 + 여유 이하** 의 마지막 저장 시각 — DB 에 남은 미래 행 1건(prune 은 ts < ? 라 지우지 않는다)이
@@ -830,7 +831,7 @@ export async function pollLogsOnce({ manual = false, budgetMs: budgetOverride = 
             const k = db.pruneOldest(want - n);
             if (!k) break;
             n += k;
-            await new Promise((res) => setImmediate(res));
+            await yieldTurn();
             if (Date.now() >= capUntil) { cut = true; break; }   // v2.772(Z2-2): 시간 예산 — 청크마다(단계의 마지막 청크 포함) 본다 · 청크 하나는 지운 뒤에(진척 보장)
           }
           if (!n) break;

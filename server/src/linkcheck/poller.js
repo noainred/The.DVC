@@ -29,6 +29,7 @@ import { judge, summaryText } from './phases.js';
 import { isMockMode } from '../mock/demo/flags.js';
 // v2.708: 데모(mock) 모드 — 접속하지 않고 합성 측정값을 적재한다(판정·DB 는 그대로). mock 이 아니면 아무것도 바꾸지 않는다.
 import { demoLinkInputs, demoLinkResult, demoSettingsResult, isDemoCollector } from '../mock/demo/edge.js';
+import { yieldTurn } from '../util/timeSlice.js';
 
 /*
  * **측정자 이름은 지어내지 않는다.** 이 폴러는 중앙에서도 엣지에서도 돈다(중계 엣지는 자기
@@ -234,7 +235,7 @@ async function demoBackfill({ mine, node }) {
     const byFrom = new Map();
     for (const l of all) if (l.by === 'edge' && l.enabled !== false) { if (!byFrom.has(l.from)) byFrom.set(l.from, []); byFrom.get(l.from).push(l); }
     for (const [from, links] of byFrom) await putEdgeLinkReport(from, { results: links.map((l) => demoLinkResult(l, { ts, byNode: from, judge, summaryText })) });
-    await new Promise((r) => setImmediate(r));   // 기동 1회 백필이 이벤트 루프를 오래 막지 않게 회차마다 양보
+    await yieldTurn();   // 기동 1회 백필이 이벤트 루프를 오래 막지 않게 회차마다 양보
   }
   console.log(`[mock] 통신 점검 데모 이력 백필: ${Math.round(span / step)}회 × 링크 ${all.length}개`);
 }

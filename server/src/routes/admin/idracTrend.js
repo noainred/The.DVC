@@ -46,6 +46,7 @@ import { snapMemo, sendCached } from '../../util/snapCache.js';
 import { scopedVcenterIds } from '../../auth/scope.js';
 import { addLineCharts, sheetRef, colLetter } from '../../util/xlsxChart.js';
 import { scopeSig } from '../../util/scopeSig.js';
+import { yieldTurn } from '../../util/timeSlice.js';
 
 const csvPerm = requirePerm('data.csv');
 const hiddenByScope = (req, s) => { const sc = idracScopeOf(req); return !!sc && !idracInScope(sc, s); };
@@ -756,7 +757,7 @@ export function registerIdracTrend(adminRouter) {
         for (const p of points) {
           lines.push(csvLine([s.corpName, s.site, s.name, s.serviceTag, s.kind === 'esxi' ? 'ESXi' : '베어메탈', localStamp(p.t), ...cols.map((c) => (p[c] == null ? '' : p[c]))]));
         }
-        await new Promise((r) => setImmediate(r)); // 서버 사이 이벤트 루프 양보(v2.503 대량 export 규약)
+        await yieldTurn(); // 서버 사이 이벤트 루프 양보(v2.503 대량 export 규약)
       }
       sendFile(res, names, 'csv', 'text/csv; charset=utf-8', CSV_BOM + lines.join('\r\n') + '\r\n', omitted);
     } finally { lock.release(); }
@@ -815,7 +816,7 @@ export function registerIdracTrend(adminRouter) {
         }
         const st = (k) => { const v = points.map((p) => p[k]).filter((x) => typeof x === 'number'); return v.length ? [Math.round((v.reduce((a, b) => a + b, 0) / v.length) * 10) / 10, Math.max(...v)] : [null, null]; };
         sum.addRow([s.corpName, s.site, s.name, s.serviceTag, s.kind === 'esxi' ? 'ESXi' : '베어메탈', ...cols.flatMap((c) => st(c)), cpuSourceText(cpuSources), name]);
-        await new Promise((r) => setImmediate(r));
+        await yieldTurn();
       }
       sum.columns.forEach((c, i) => { c.width = i < 3 ? 18 : 14; });
       const raw = Buffer.from(await wb.xlsx.writeBuffer());

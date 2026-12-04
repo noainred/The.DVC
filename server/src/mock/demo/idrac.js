@@ -16,7 +16,7 @@ import { isMockMode, demoHash, demoRand, demoIp } from './flags.js';
 import { mockServiceTag } from '../seed.js';
 import { parseThermalTemp, parseThermalFan, parseRedfishSensor } from '../../idrac/sensorDetail.js';
 import { pushAll } from '../../util/pushAll.js';
-import { createYielder, nextLoopTurn } from '../../util/timeSlice.js';
+import { createYielder, nextLoopTurn, yieldTurn } from '../../util/timeSlice.js';
 import { BM_ONLY_SITES, mockSiteBareMetal } from '../generator.js';
 
 const MIN = 60_000;
@@ -577,7 +577,7 @@ export async function mockIdracDemoTick(snapshot, { now = Date.now() } = {}) {
 }
 
 let _sideDemoRun = null;   // v3.79: 데모 다섯 가지 한 줄(위 mockIdracDemoTick)
-const yieldNow = () => new Promise((r) => setImmediate(r));
+const yieldNow = () => yieldTurn();
 
 let _dcLinked = false;
 /**

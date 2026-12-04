@@ -21,7 +21,7 @@
 import fs from 'node:fs';
 import crypto from 'node:crypto';   // v2.924(B-②): L2 내용 해시
 import zlib from 'node:zlib';       // v3.38 작업 전후 비교 스냅샷(장비마다 gzip JSON)
-import { createYielder, runSlicedTxn } from '../util/timeSlice.js';
+import { createYielder, runSlicedTxn, yieldTurn } from '../util/timeSlice.js';
 import { pushAll } from '../util/pushAll.js';
 import path from 'node:path';
 import { config } from '../config.js';
@@ -641,7 +641,7 @@ export async function importSamples(agent, rows = []) {
    *   같은 하위 트랜잭션 안이라 재전송 이중 계수 방지(INSERT OR IGNORE + changes — v2.550.3)는 그대로다.
    */
   for (let i = 0; i < rows.length; i += IMPORT_TXN_ROWS) {
-    if (i > 0) await new Promise((r) => setImmediate(r));
+    if (i > 0) await yieldTurn();
     const part = rows.slice(i, i + IMPORT_TXN_ROWS);
     db.conn.exec('BEGIN');
     try {
@@ -845,7 +845,7 @@ async function adoptTable(db, t, key, variant, chunkRows) {
       dropRest.run(variant, j);                                        // 남은 것은 합쳤거나(일 롤업) 저장 키 쪽이 새것·같은 측정이다
       db.conn.exec('COMMIT');
     } catch (e) { try { db.conn.exec('ROLLBACK'); } catch { /* */ } throw e; }
-    await new Promise((r) => setImmediate(r)); // COMMIT 뒤에만 양보(v2.611 DB2611-04)
+    await yieldTurn(); // COMMIT 뒤에만 양보(v2.611 DB2611-04)
   }
   return { moved, merged };
 }
@@ -1629,7 +1629,7 @@ export async function saveL2(agent, cvpId, items = [], { requireDevice = false }
     if (requireDevice && !st.hasDev.get(agent, cvpId, key)) { skipped = (skipped || 0) + 1; continue; }
     // v2.924(반증 M-3): 종류마다 읽은 시각을 따로(엣지가 보낸 fdbAt/lldpAt — 없으면 ts). 예전에는 둘 중 늦은 시각 하나로 둘 다 덮어 오래된 LLDP 가 새것처럼 보였다.
     const fdbAt = numOrNull(it.fdbAt) ?? ts; const lldpAt = numOrNull(it.lldpAt) ?? ts;
-    if (nd > 0) await new Promise((r) => setImmediate(r));
+    if (nd > 0) await yieldTurn();
     c.exec('BEGIN');
     try {
       st.upMeta.run(agent, cvpId, key);
@@ -1852,7 +1852,7 @@ export async function saveEndpoints(agent, cvpId, results = []) {
     }
     c.exec('COMMIT');
   } catch (e) { try { c.exec('ROLLBACK'); } catch { /* */ } throw e; }
-  await new Promise((r) => setImmediate(r));
+  await yieldTurn();
   return { saved };
 }
 /** 그 CVP 의 MAC → 마지막으로 물어본 시각(주기 선택 · 엣지 push 의 변경분). */
@@ -2187,7 +2187,7 @@ export async function importNetHistory(agent, { devPort = [], xcvr = [], flap = 
   for (let i = 0; i < jobs.length; i += 2000) {
     conn.exec('BEGIN');
     try { for (const j of jobs.slice(i, i + 2000)) j(); conn.exec('COMMIT'); } catch (e) { try { conn.exec('ROLLBACK'); } catch { /* */ } throw e; }
-    await new Promise((r) => setImmediate(r));
+    await yieldTurn();
   }
   return { rows: jobs.length };
 }
@@ -2217,7 +2217,7 @@ export async function createSnap({ by = '', label = '', cvpId = null, bodies = [
         for (const b of part) { ins.run(id, String(b.agent ?? ''), String(b.cvpId), String(b.key), b.z); bytes += b.z.length; n++; }
         db.conn.exec('COMMIT');
       } catch (e) { try { db.conn.exec('ROLLBACK'); } catch { /* */ } throw e; }
-      await new Promise((r) => setImmediate(r));
+      await yieldTurn();
     }
     // v3.42(A3-F4 · A4-F7): 저장 중에 지워졌으면(머리 행 없음) 성공으로 돌려주지 않는다 — 감사 로그 '저장' 과 실제가 어긋났다.
     //   deleteSnap 은 먼저 done=2(지우는 중)로 표시한다 — 장비 행을 조각으로 지우는 동안 여기 UPDATE 가 끼어들어 성공으로 끝나던 틈을 막는다.

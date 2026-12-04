@@ -19,6 +19,7 @@ import { createYielder } from '../util/timeSlice.js';   // v2.731(A6-03): 서버
 import { openSqlite, retryOnLock } from '../util/sqliteOpen.js';   // v2.599 DB2599-02: 첫 open 잠금 → 기다렸다 재시도(NDJSON 폴백 래치 금지)
 import { walWriteTurn } from '../util/walCheckpointer.js';   // v3.79 2차: 쓰기 차례(워커가 WAL 을 다시 시작하는 동안 비동기로 기다린다)
 import { envPositive } from '../util/envNumber.js'; // v3.17.6: 양수 env 는 하나로(음수 · Infinity 를 통과시키지 않는다)
+import { yieldTurn } from '../util/timeSlice.js';
 
 const DB_PATH = config.idrac.dbPath;
 const deadbandPolicy = policyFromEnv();
@@ -205,7 +206,7 @@ function initSqlite() {
           const done = await walWriteTurn(db);
           try { delOneHourlyStmt.run(id); } finally { done(); }
           lastKeptW.delete(id);
-          await new Promise((res) => setImmediate(res));
+          await yieldTurn();
         }
         return n;
       },

@@ -22,6 +22,7 @@ import { config } from '../config.js';
 import { getMetricsDb } from './db.js';
 import { loadMetricsSettings } from './settings.js';
 import { numOrNull } from '../util/numOrNull.js';
+import { yieldTurn } from '../util/timeSlice.js';
 
 const HOUR = 3_600_000;
 const DAY = 86_400_000;
@@ -94,7 +95,7 @@ export function runRollupBackfill(opts = {}) {
     let windowStart = performance.now();
     const throttle = async () => {
       if (performance.now() - windowStart < workMs) return;
-      if (restMs > 0) await sleep(restMs); else await new Promise((r) => { setImmediate(r); });
+      if (restMs > 0) await sleep(restMs); else await yieldTurn();
       windowStart = performance.now();
     };
     try {

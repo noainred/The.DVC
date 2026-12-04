@@ -18,6 +18,7 @@
  * '언젠가 정리되게 하면서 그동안 포탈이 살아있게' 하는 것이지 즉시 회수가 아니다.
  * 즉시 디스크를 회수하려면 경로 이동 + VACUUM 이 필요하다(docs/SETTINGS.md 부록 A-2).
  */
+import { yieldTurn } from './timeSlice.js';
 
 const num = (v, d) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : d; };
 
@@ -101,7 +102,7 @@ export async function chunkedDelete(stmt, args = [], opt = {}) {
       return { deleted, done: !(n >= want), chunks };
     }
     // ★ 이벤트 루프 양보 — 이 한 줄이 없으면 위 루프가 곧 동기 DELETE 한 방과 같아진다.
-    await new Promise((res) => setImmediate(res));
+    await yieldTurn();
   }
   return { deleted, done: false, chunks };
 }

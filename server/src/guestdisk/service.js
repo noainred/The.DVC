@@ -18,6 +18,7 @@ import { datacenterOfVcenter, listDatacenters } from '../datacenter/store.js';
 import { csvLine } from '../util/csv.js';
 import { reqTimeoutMs } from '../agent/envTimeout.js';
 import { demoGuestDiskVms } from '../mock/demo/users.js'; // v2.708 데모(mock 에서만)
+import { yieldTurn } from '../util/timeSlice.js';
 
 /** vCenterId → { corpId, corpName, region } 매핑(법인=DataCenter 할당 + 스냅샷 region). */
 function buildVcMeta() {
@@ -104,7 +105,7 @@ async function demoBackfill(vcenterId, changeThresholdGB) {
     const r = demoCollect(vcenterId, vcName, snap, ts);
     const c = await commitCollection(vcenterId, vcName, r.vms, { ts, changeThresholdGB });
     if (c?.ok) n++;
-    await new Promise((res) => setImmediate(res));   // 하루치마다 양보(데모 백필이 이벤트 루프를 길게 막지 않게)
+    await yieldTurn();   // 하루치마다 양보(데모 백필이 이벤트 루프를 길게 막지 않게)
   }
   return n;
 }

@@ -18,6 +18,7 @@ import { runXlsxWorker } from '../util/xlsxWorkerRun.js';
 import { localStamp } from '../util/dayKey.js';
 import { BORDER, PAL, fill, kindOf, cellLook, applyLook, styleDataRow, styleHeadRow, depthTint, folderLabel, barText, numFmtOf } from './vmXlsxStyle.js';
 import { sumText, pctOf } from './vmExportSummary.js';
+import { yieldTurn } from '../util/timeSlice.js';
 
 /** 130회차: 수집이 멈춘 vCenter 의 인벤토리는 마지막으로 읽은 값이다 — ‘기준 <만든 시각>’ 옆에 그 사실과 읽은 시각을 적는다(정상이면 ''). */
 export function invNotCurrentText(meta) {
@@ -54,7 +55,7 @@ export const SUM_KEYS = Object.freeze(new Set([
 /** 폴더 트리에 싣지 않는 열 — 첫 칸(폴더 / VM)이 대신한다. */
 const TREE_SKIP = (key) => key === 'name' || key === 'vcenter' || key === 'vcenterId' || key === 'folder' || String(key).startsWith('folderLevel');
 const codeCmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
-const yieldLoop = () => new Promise((r) => setImmediate(r));
+const yieldLoop = () => yieldTurn();
 /** '스냅샷 흔적만(Veeam 대상 아님)' → '스냅샷 흔적만'(괄호 앞까지 — 정규식 없이). */
 const shortVerdict = (t) => { const s = String(t); const k = s.indexOf('('); return k > 0 ? s.slice(0, k) : s; };
 /** 숫자 칸 글자 길이(천 단위 쉼표 포함) — toLocaleString 은 칸마다 부르면 느리다(6,000대 × 60열 실측 5.6초 — v2.801 프로파일). */

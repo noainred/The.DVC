@@ -14,8 +14,7 @@
  * 장비에 접속하지 않는다. 값은 이름 해시(demoHash)로 결정적이고 시간에 따라 조금 흔들린다.
  */
 import { isMockMode, demoHash, demoRand, demoIp } from './flags.js';
-import { drainGenerator, drainGeneratorSliced } from '../../util/timeSlice.js';
-
+import { drainGenerator, drainGeneratorSliced, yieldTurn } from '../../util/timeSlice.js';
 export const SAN_DEMO_PREFIX = 'mock-san-';
 export const isSanDemoId = (id) => String(id || '').startsWith(SAN_DEMO_PREFIX);
 
@@ -523,6 +522,7 @@ export function sanDemoBackfillTimes(now = Date.now()) {
 let _layouts = null;   // Map(id → layout)
 let _planSig = '';
 let _planning = null;  // { sig, promise } — 진행 중인 양보판(같은 스냅샷이면 합류)
+let _planGen = 0;      // 반증 R3-2: 캐시를 채울 권리의 세대 — 나중에 시작한 배치(동기 판 포함)가 이기고, 늦게 끝난 옛 배치는 캐시를 덮지 않는다
 const planSigOf = (snapshot) => `${(snapshot?.vcenters || []).map((v) => v?.id).join(',')}|${(snapshot?.hosts || []).length}`;
 
 /** 메인 스냅샷에서 배치를 만들고 캐시한다(vCenter·호스트 수가 바뀌면 다시 만든다). */
@@ -531,6 +531,7 @@ export function sanDemoLayouts(snapshot) {
   if (_layouts && sig === _planSig) return _layouts;
   _layouts = new Map(planSanDemo(snapshot || {}).map((l) => [l.id, l]));
   _planSig = sig;
+  _planGen += 1;   // 진행 중인 옛 비동기 배치가 이 캐시를 덮지 않게
   return _layouts;
 }
 
@@ -542,9 +543,11 @@ export async function sanDemoLayoutsAsync(snapshot, { sliceMs = 15 } = {}) {
   const sig = planSigOf(snapshot);
   if (_layouts && sig === _planSig) return _layouts;
   if (_planning && _planning.sig === sig) return _planning.promise;
+  const gen = ++_planGen;
   const promise = (async () => {
     const list = await drainGeneratorSliced(planSanDemoGen(snapshot || {}), sliceMs);
     if (_layouts && _planSig === sig) return _layouts;
+    if (gen !== _planGen) return new Map(list.map((l) => [l.id, l]));   // 그 사이 다른 배치가 시작했다 — 자기 결과만 돌려준다(캐시는 그대로)
     _layouts = new Map(list.map((l) => [l.id, l]));
     _planSig = sig;
     return _layouts;
@@ -567,7 +570,7 @@ export function sanDemoLayoutFor(device, snapshot) {
 }
 
 /** 데모 상태(테스트용 초기화). */
-export function _resetSanDemoForTest() { _layouts = null; _planSig = ''; _planning = null; _primed.clear(); _seed = null; _seedDone = null; _backfill = null; }
+export function _resetSanDemoForTest() { _layouts = null; _planSig = ''; _planning = null; _planGen += 1; _primed.clear(); _seed = null; _seedDone = null; _backfill = null; }
 
 /* ───────────────────────── 스냅샷 조립 ───────────────────────── */
 
@@ -620,7 +623,7 @@ export function ensureSanDemo(deps = {}) {
   if (_seed) return _seed;
   _seed = (async () => {
     const { snapshot, registry, putSnapshot, recordActivity, buildSnapshot, importSamples, recordRun, checkDevice, checkPorts, dcOf = (id) => id,
-      retentionDays = 90, yieldFn = () => new Promise((r) => setImmediate(r)), now = Date.now() } = deps;
+      retentionDays = 90, yieldFn = () => yieldTurn(), now = Date.now() } = deps;
     if (!(snapshot?.vcenters || []).length) return { waiting: true };
     const layouts = [...(await sanDemoLayoutsAsync(snapshot)).values()];   // v3.79: 양보하며 채운다 — 아래 동기 조회는 같은 캐시를 맞힌다
     let devices = sanDemoDevices(layouts, { dcOf, now });

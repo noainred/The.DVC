@@ -29,6 +29,7 @@ import { pushAll } from '../util/pushAll.js';
 import { unreadVcenterReasons } from './unreadVcenters.js'; // v2.733(C2-02): 판정 본체(순수 leaf) — 아래에서 재수출
 import { demoVmperfBackfill } from '../mock/demo/vmperf.js'; // v2.718: 데모(mock) 과거 90일 백필(한 번)
 import { isStopped, getEmergencyStatus } from '../security/emergencyStop.js'; // 158회차: 긴급중단 동안 스냅샷은 얼어 있다(아래 samplingUnreadReasons) · 162회차: 푼 직후도
+import { yieldTurn } from '../util/timeSlice.js';
 let lastRun = null;
 let _pruneTicks = 0; // retention prune 주기 카운터(매 샘플 DELETE 스캔 방지)
 let _vmperfPruneTicks = 0; // vmperf(vCenter별 DB) prune 카운터 — DB 개수만큼 DELETE 라 더 드물게
@@ -458,7 +459,7 @@ async function sampleOnceInner({ demoBackfill = true } = {}) {
         try { await insertVmperf(vcId, vcRows, ts); } catch (e) { console.warn(`[vmperf] ${vcId || '(전체)'} insert 실패: ${e.message}`); }
         // v2.618(PERF-2): vCenter 사이에 한 번 양보한다 — 기동 첫 샘플은 vCenter 마다 DB 파일을 처음 열어(PRAGMA 포함)
         //   33곳 연속이면 84ms 멈췄다(실측). 파일 하나당 약 3ms 조각으로 나뉜다.
-        await new Promise((r) => setImmediate(r));
+        await yieldTurn();
       }
       // v2.718: 데모(mock)는 과거 이력이 없으면 한 번 채운다(기다리지 않는다 — 샘플러 주기를 붙잡지 않게). mock 이 아니면 즉시 끝난다.
       //   시험용 진입점(_sampleOnceForTest)은 기본으로 띄우지 않는다 — 기다리지 않는 백필(목 인벤토리 전체면 vCenter 20개 + 전체 합계 · 약 50만 행)이

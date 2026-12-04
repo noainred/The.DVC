@@ -36,7 +36,7 @@ import { projectSite, projectRoom, projectType, projectRack, projectPlace, proje
 import * as R from '../../rack/db.js';
 import { VERSION_KEEP } from '../../rack/versions.js';
 import { acquireExport } from '../../util/exportBusy.js';
-import { createYielder } from '../../util/timeSlice.js';
+import { createYielder, yieldTurn } from '../../util/timeSlice.js';
 import { hostVariants, maskedIdToken, MASK_TOKEN_PREFIX } from '../../auth/addressMask.js';
 import { tagIndexOf, stripTags, needleIndexOfAsync, replaceNeedles, needleHit, charKind } from '../../rack/textMask.js';
 import { cleanTag, realTags, usableTag, fleetServers, absorbFleet, forgetMaterial, currentMaterialSets, materialIndex, corpTagIndexOfAsync, corpSerialIndex, scopedSerialHostHit, materialSources } from '../../rack/material.js';
@@ -573,7 +573,6 @@ export function sheetNamesOf(roomName, rackCount, per = RACKS_PER_SHEET) {
   }
   return out;
 }
-const yieldTurn = () => new Promise((r) => setImmediate(r));
 
 export async function buildRoomXlsx(view) {
   const wb = new ExcelJS.Workbook();

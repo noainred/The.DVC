@@ -15,22 +15,66 @@
  * 그래서 양보한 작업은 한 줄에 서고 **루프 한 바퀴에 하나만** 깨운다(같은 실험: 8개여도 23ms · 총 소요 같음). 줄은 선 순서라 긴 배경 작업이
  * 짧은 요청 작업을 굶기지 않는다(실험: 짧은 작업 소요 106ms — 예전과 같다). 다음 펌프는 깨우기 **전에** 건다(check 단계 안에서 건 setImmediate 는 다음 바퀴).
  */
+/*
+ * 반증 R3(2026-12-04): 줄은 **모든 양보**가 함께 선다 — 직접 `new Promise((r) => setImmediate(r))` 양보(92곳)와 nextLoopTurn 도 yieldTurn 으로 옮겼다.
+ *   줄 밖 양보가 매 바퀴 끼어들면 줄에 선 작업(요청 포함)은 K 바퀴에 한 조각인데 줄 밖 작업은 바퀴마다 한 조각이라, 줄 밖 작업 수만큼 몫이 줄었다
+ *   (반증 손계산 K=7 · 줄 밖 2개 → 요청 소요 약 2배). 남긴 직접 setImmediate 는 '양보' 가 아니라 구독자 미루기 · 루프 응답성 측정뿐이다(소스 스윕 — yieldQueueAll3790).
+ *   펌프는 세대를 단다 — 건 setImmediate 가 끝내 돌지 않으면(가짜 타이머 · 시험) 표지가 굳어 **모든 양보가 멈췄다**(R3-3). 펌프를 건 지 PUMP_STALE_MS 가
+ *   지났는데 아직 돌지 않았으면 감시 타이머(줄에 선 것이 있을 때만 돈다)가 새 세대로 다시 건다(옛 펌프가 늦게 돌면 세대가 달라 아무것도 하지 않는다 — 한 바퀴에 둘을 깨우지 않는다).
+ *   운영에서 펌프가 늦는 것은 루프가 그만큼 막혔을 때뿐이고, 그때 다시 걸어도 한 바퀴 늦어질 뿐이다.
+ */
 const _turnQ = [];
-let _turnScheduled = false;
-function _turnPump() {
-  _turnScheduled = false;
+let _armedGen = 0;   // 걸어 둔 펌프의 세대(0 = 걸린 펌프 없음)
+let _genSeq = 0;
+let _armedAt = 0;
+let _wakes = 0;
+const PUMP_STALE_DEFAULT_MS = 500;
+let _pumpStaleMs = PUMP_STALE_DEFAULT_MS;
+// 줄에 선 작업이 있는 동안만 도는 감시 — 뒤이은 양보가 없어도(줄에 선 것이 마지막 하나) 굳은 펌프를 다시 건다. 줄이 비면 스스로 멈춘다(unref).
+let _watch = null;
+function _ensureWatch() {
+  if (_watch) return;
+  _watch = setInterval(() => {
+    if (!_turnQ.length) { clearInterval(_watch); _watch = null; return; }
+    if (!_armedGen || performance.now() - _armedAt > _pumpStaleMs) _armPump();
+  }, _pumpStaleMs);
+  _watch.unref?.();
+}
+function _armPump() {
+  const g = ++_genSeq;
+  _armedGen = g;
+  _armedAt = performance.now();
+  setImmediate(() => { _turnPump(g); });
+}
+function _turnPump(g) {
+  if (g !== _armedGen) return;   // 다시 건 펌프가 대신한다
+  _armedGen = 0;
   const wake = _turnQ.shift();
-  if (_turnQ.length) { _turnScheduled = true; setImmediate(_turnPump); }
-  if (wake) wake();
+  if (_turnQ.length) _armPump();   // 다음 펌프는 깨우기 **전에** 건다(check 단계 안에서 건 setImmediate 는 다음 바퀴)
+  if (wake) { _wakes++; wake(); }
 }
 function _awaitTurn() {
   return new Promise((r) => {
     _turnQ.push(r);
-    if (!_turnScheduled) { _turnScheduled = true; setImmediate(_turnPump); }
+    if (!_armedGen) _armPump();
+    _ensureWatch();   // 굳은 펌프는 감시가 다시 건다(위 주석)
   });
 }
+/**
+ * 이벤트 루프에 양보한다 — 공용 차례 줄에 서서 **루프 한 바퀴에 하나씩** 선 순서대로 깨어난다.
+ * 직접 `new Promise((r) => setImmediate(r))` 대신 이것을 쓴다(줄 밖 양보는 줄에 선 작업의 몫을 빼앗는다 — 위 주석).
+ * @returns {Promise<void>}
+ */
+export function yieldTurn() { return _awaitTurn(); }
 /** 시험용 — 줄에 선 작업 수. */
 export function _turnQueueLength() { return _turnQ.length; }
+/** 시험용 — 줄 상태(깨운 수는 누적 — 양보 횟수를 세는 창구). */
+export function _turnStats() { return { queued: _turnQ.length, wakes: _wakes }; }
+/** 시험용 — 펌프 다시 걸기 기준(null 이면 기본값). */
+export function _setPumpStaleMsForTest(ms) {
+  _pumpStaleMs = Number.isFinite(ms) && ms > 0 ? ms : PUMP_STALE_DEFAULT_MS;
+  if (_watch) { clearInterval(_watch); _watch = null; }   // 다음 줄 서기 때 새 주기로
+}
 
 /**
  * @param {number} [sliceMs=15] 이만큼 연속으로 돌았으면 양보한다
@@ -55,9 +99,10 @@ export function createYielder(sliceMs = 15) {
  * 이벤트 루프 한 바퀴를 넘기는 양보 — 타이머 · 새 I/O 차례가 반드시 한 번 돈다.
  * `setImmediate` 한 번은 I/O(폴 단계) 처리기 안에서 부르면 **같은 바퀴의** check 단계에서 곧바로 이어져 그 사이에 타이머 · I/O 가 끼지 못한다
  * (2026-12-01 랙 10회차 P10-4 실측: 등록부 읽기 60ms 뒤 setImmediate 로 양보해도 타이머는 다음 양보 뒤에야 돌았다). 긴 동기 블록 바로 뒤에 쓴다.
+ * 반증 R3: 두 번째 단계는 공용 차례 줄이다 — 첫 setImmediate 로 check 단계에 들어간 뒤 줄에 서므로 펌프는 다음 바퀴 이후에 돈다(타이머 차례가 반드시 낀다).
  */
 export function nextLoopTurn() {
-  return new Promise((r) => { setImmediate(() => setImmediate(r)); });
+  return new Promise((r) => { setImmediate(() => { _awaitTurn().then(r); }); });
 }
 
 /**

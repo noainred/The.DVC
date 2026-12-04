@@ -27,6 +27,7 @@ import { sanAuthGuard, isSanAuthError } from './poller.js'; // v2.590: 기본 �
 import { isMockMode, demoOn } from '../mock/demo/flags.js';   // v2.708 데모(mock)
 import { isSanDemoId, sanDemoLayoutFor, sanDemoLayoutsAsync, sanDemoPortBps } from '../mock/demo/sanswitch.js';
 import { poolRun as pool } from '../util/pool.js'; // v2.579(ARCH-01): 동시성 풀 단일 소스 — 손으로 쓴 사본 제거(첫 rejection 전파 = 예전과 같은 의미)
+import { yieldTurn } from '../util/timeSlice.js';
 
 const CONCURRENCY = Math.max(1, Math.min(8, Number(process.env.SANSW_PERF_CONCURRENCY) || 2));
 /**
@@ -77,7 +78,7 @@ async function collectOne(dev) {
       // v2.732(감사 B6-06): 장비마다 매크로태스크 양보 — 데모 분기에는 I/O 가 없어(perfDb 핸들도 이미 열려 있다) 풀 전체가
       //   마이크로태스크로만 이어졌고, 작업 로그(activityLog)의 묶음 해제도 그 체인 안에서 돌아 260대가 한 덩어리 436ms 였다.
       //   기본 수집 폴러(poller.js — v2.731 A6-07)와 같은 방식이다. live 경로는 SSH I/O 가 이미 양보한다.
-      await new Promise((r) => { setImmediate(r); });
+      await yieldTurn();
       await sanDemoLayoutsAsync(store.get());   // v3.79: 배치 캐시를 양보하며 채운다(poller.js 와 같다)
       const ports = sanDemoPortBps(sanDemoLayoutFor(full, store.get()), Date.now());
       const total = Object.values(ports).reduce((a, b) => a + b, 0);

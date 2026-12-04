@@ -21,6 +21,7 @@ import path from 'node:path';
 import { config } from '../config.js';
 import { openSqlite, retryOnLock } from '../util/sqliteOpen.js';
 import { chunkedDelete, createPruneFlight } from '../util/chunkedPrune.js';   // v2.599 DB2599-02: 첫 open 잠금 → 기다렸다 재시도(NDJSON 폴백 래치 금지)
+import { yieldTurn } from '../util/timeSlice.js';
 
 const DB_PATH = config.ping.dbPath;
 
@@ -111,7 +112,7 @@ function initSqlite() {
           try { seedChunk.run(at, next); metaSet.run('rollup_v1_progress', String(next)); db.exec('COMMIT'); }
           catch (e) { try { db.exec('ROLLBACK'); } catch { /* */ } throw e; }
           at = next;
-          await new Promise((r) => setImmediate(r));   // 청크 사이 양보 — 시드도 루프를 막지 않는다
+          await yieldTurn();   // 청크 사이 양보 — 시드도 루프를 막지 않는다
         }
         metaSet.run('rollup_v1', 'done');
         rollupReady = true;

@@ -25,6 +25,7 @@ export const LOG_EXEC_TIMEOUT_MS = 30_000;
 
 let _last = null;
 let _alertIn = new Map();
+let _alertGen = 0;   // 반증 R3 L-1: 알림 입력을 실을 권리 — 마지막에 시작한 주기만(상한으로 버려진 옛 주기가 늦게 끝나도 덮거나 지우지 않는다)
 export function logCycleStatus() { return _last; }
 /** 알림 규칙(perfAlerts 'logs') 입력 — 이번 주기에 로그를 읽은 서버만. */
 export function logAlertInputs() { return _alertIn; }
@@ -88,6 +89,8 @@ export async function buildLogWrite({ key, stdout, prev = null, now = Date.now()
 export async function finishLogCycle(results = [], ctx = null, { now = Date.now(), demoStdout = null } = {}) {
   const t0 = Date.now();
   _alertIn = new Map();
+  const gen = ++_alertGen;
+  const alertIn = new Map();   // 지역 — 끝에 한 번 싣는다(양보 사이에 반쯤 채운 것이 보이지 않게)
   if (!ctx?.on) { _last = { at: now, on: false }; return _last; }
   if (!ctx.cursors) { _last = { at: now, on: true, error: ctx.error || 'db-unavailable', written: 0 }; return _last; }
   const items = []; const counts = { servers: 0, read: 0, skipped: 0, failed: 0, notLinux: 0, cut: 0 };
@@ -108,7 +111,7 @@ export async function finishLogCycle(results = [], ctx = null, { now = Date.now(
       const b = await buildLogWrite({ key, stdout: ex.stdout, prev: ctx.cursors.get(key) || null, now, cfg: ctx.cfg, yielder: maybeYield });
       if (!b.write.status.ended) counts.cut += 1;
       items.push(b.write);
-      if (b.alert.read) { _alertIn.set(key, b.alert); counts.read += 1; }
+      if (b.alert.read) { alertIn.set(key, b.alert); counts.read += 1; }
     } catch { counts.failed += 1; }
   }
   let w = { ok: true, written: 0, conflicts: 0, overflow: 0 };
@@ -118,7 +121,8 @@ export async function finishLogCycle(results = [], ctx = null, { now = Date.now(
     // 못 쓴 서버도 알림 입력을 버린다(다음 주기에 같은 줄을 다시 읽어 그때 센다 — 두 번 알리지 않게).
     //   v2.954(점검 C-1): 쓰기가 묶음 트랜잭션이라 ok:false 여도 앞 묶음은 커밋됐다 — 그 서버(writtenKeys)의 줄은 다시 읽지 않으므로 알림 입력을 남긴다.
     const wrote = new Set(Array.isArray(w.writtenKeys) ? w.writtenKeys : []);
-    for (const k of [..._alertIn.keys()]) if (!wrote.has(k)) _alertIn.delete(k);
+    for (const k of [...alertIn.keys()]) if (!wrote.has(k)) alertIn.delete(k);
+    if (gen === _alertGen) _alertIn = alertIn;
   }
   try { await refreshLogSummary({ agent: ctx.agent, now }); } catch { /* 요약 실패는 다음 주기에 */ }
   _last = { at: now, on: true, ms: Date.now() - t0, ...counts, written: w.written ?? 0, conflicts: w.conflicts ?? 0, overflow: w.overflow ?? 0, ...(w.ok ? {} : { error: w.reason || 'write-failed' }) };

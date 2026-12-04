@@ -7,7 +7,7 @@
  */
 import { getPeriodicDb } from './db.js';
 import { chunkedDelete, createPruneFlight } from '../util/chunkedPrune.js';
-import { createYielder } from '../util/timeSlice.js';
+import { createYielder, yieldTurn } from '../util/timeSlice.js';
 import { dayIndex, dayStartMs } from '../util/dayKey.js';
 import { coverSegments, sealStatus, sealCounts, refillable, failStreak, SEAL_LAG_MS, REFILL_DAYS, RAW_KEEP_DAYS, PRODUCTS } from './backupLedger.js';
 
@@ -106,7 +106,7 @@ export async function recordCapture({ obs = [], seen = [], now = Date.now() }) {
       const part = obs.slice(i, i + OBS_TX_MAX);
       inserted += tx(db, () => insertObs(st, part, now, dirty));
       i += OBS_TX_MAX;
-      await new Promise((r) => setImmediate(r));
+      await yieldTurn();
     }
     const rest = i ? obs.slice(i) : obs;
     const sigs = [];   // 커밋한 뒤에만 기억한다(되돌린 트랜잭션이 '썼다' 로 남지 않게)

@@ -18,8 +18,7 @@ import { config } from '../config.js';
 import { openSqlite, retryOnLock } from '../util/sqliteOpen.js'; // v2.613 PERSIST2613-03: open 코어는 하나
 import { walWriteTurn } from '../util/walCheckpointer.js';        // v3.79 2차: 쓰기 차례(워커가 WAL 을 다시 시작하는 동안 비동기로 기다린다)
 import { pushAll } from '../util/pushAll.js';
-import { createYielder, runSlicedTxn } from '../util/timeSlice.js';
-
+import { createYielder, runSlicedTxn, yieldTurn } from '../util/timeSlice.js';
 const DB_PATH = config.temp.dbPath; // reuse the temp/metrics DB path
 
 let impl = null;
@@ -304,7 +303,7 @@ function initSqlite() {
        */
       historyRangeAsync: async (metric, k, startTs, endTs, bucketMs, offsetMs = 0, opts = {}) => {
         const off = Number.isFinite(offsetMs) && offsetMs % HOUR === 0 ? offsetMs : 0;
-        const turn = typeof opts.yieldFn === 'function' ? opts.yieldFn : () => new Promise((r) => { setImmediate(r); });
+        const turn = typeof opts.yieldFn === 'function' ? opts.yieldFn : () => yieldTurn();
         const mapRow = (r) => ({ ts: r.b, avg: round1(r.avg), min: round1(r.min), max: round1(r.max) });
         if (bucketMs >= HOUR && bucketMs % HOUR === 0) {
           const mn = hourlyMin.get(metric, k)?.mn;
