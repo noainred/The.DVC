@@ -31,6 +31,8 @@ const NONCE = '0123456789abcdef';
 // 기준 시각 — 실제 시각이 아니라 고정(경계에서 떨어진 2026-12-04 12:30 UTC · docs/rules/common.md)
 const NOW = Date.UTC(2026, 11, 4, 12, 30);
 
+/** root 로 돌 때 시험 파일끼리 대상용 잠금 표지(/run)를 함께 쓰지 않게 — 시험 폴더로 바꾼 사본을 돌린다(병렬 시험이 서로 '겹침' 으로 본 간헐 실패). */
+const lockForTest = (script, dir) => (process.getuid?.() === 0 ? script.replace('L=/run/portal-ossec.lock', `L=${dir}/root-ossec.lock`) : script);
 const out = (lines, { nonce = NONCE, os: o = 'linux', extra = '' } = {}) => [`OSSEC1 H nonce=${nonce} pid=42 os=${o} ${o === 'linux' ? 'uid=0' : 'admin=1'} v=1${extra}`, ...lines, 'OSSEC1 END'].join('\n');
 
 test('① 항목 번호 — catalog · script · judge 가 같다, 1차는 높음만', () => {
@@ -91,7 +93,7 @@ test('② 스크립트 — ASCII · nonce 형식 검사 · 상태를 바꾸는 �
 test('③ Linux 스크립트를 실제 sh 로 — 머리 · END · 항목마다 결과 · 잠금 표지 정리', { skip: process.platform !== 'linux' }, () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ossec378-'));
   const f = path.join(dir, 's.sh');
-  fs.writeFileSync(f, SCR.buildLinuxScript({ nonce: NONCE }));
+  fs.writeFileSync(f, lockForTest(SCR.buildLinuxScript({ nonce: NONCE }), dir));
   const r = spawnSync('sh', [f], { encoding: 'utf8', env: { ...process.env, HOME: dir }, timeout: 120_000 });
   assert.equal(r.status, 0, r.stderr);
   const p = PAR.parseOutput(r.stdout, { os: 'linux', nonce: NONCE });
@@ -103,15 +105,15 @@ test('③ Linux 스크립트를 실제 sh 로 — 머리 · END · 항목마다 
   for (const it of items) assert.ok(JDG.RESULTS.includes(it.result), `${it.id}: ${it.result}`);
   // 출력에 그 항목의 줄이 없어서 '못 읽음' 인 항목은 없어야 한다(스크립트가 모든 항목에 V · E · N 중 하나를 낸다)
   assert.deepEqual(items.filter((i) => i.reason === '출력에 없음').map((i) => i.id), []);
-  const lock = process.getuid?.() === 0 ? '/run/portal-ossec.lock' : path.join(dir, '.portal-ossec.lock');
+  const lock = process.getuid?.() === 0 ? path.join(dir, 'root-ossec.lock') : path.join(dir, '.portal-ossec.lock');
   assert.equal(fs.existsSync(lock), false, '끝나면 잠금 표지를 지운다');
   // 출력이 중간에 끊겨(SIGPIPE) 죽어도 잠금 표지를 남기지 않는다 — 처음 판은 EXIT · INT · TERM 만 잡아 30분 동안 busy 였다(이 작업 중 실측)
   const r3 = spawnSync('sh', ['-c', `sh '${f}' | head -n 1`], { encoding: 'utf8', env: { ...process.env, HOME: dir }, timeout: 60_000 });
   assert.match(r3.stdout, /^OSSEC1 H /);
   assert.equal(fs.existsSync(lock), false, '파이프가 끊겨도 잠금 표지를 지운다');
   assert.ok(SCR.buildLinuxScript({ nonce: NONCE }).includes("trap 'exit 1' HUP INT TERM PIPE"));
-  // 겹침: 잠금 표지가 있으면 바로 끝난다(busy) — root 가 아닐 때만(시험이 /run 에 만들지 않게)
-  if (process.getuid?.() !== 0) {
+  // 겹침: 잠금 표지가 있으면 바로 끝난다(busy)
+  {
     fs.mkdirSync(lock);
     const r2 = spawnSync('sh', [f], { encoding: 'utf8', env: { ...process.env, HOME: dir }, timeout: 60_000 });
     assert.equal(PAR.parseOutput(r2.stdout, { os: 'linux', nonce: NONCE }).reason, 'busy');

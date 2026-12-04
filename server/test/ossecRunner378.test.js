@@ -41,9 +41,11 @@ const SNAP = {
 };
 const GSET = { vcenters: { vcA: { username: 'root', password: 'pw-linux', vms: { 'vcA:vm-3': { username: 'Administrator', password: 'pw-win' } } } } };
 
+/** root 로 돌 때 시험 파일끼리 대상용 잠금 표지(/run)를 함께 쓰지 않게 — 시험 폴더로 바꾼 사본을 돌린다(병렬 시험이 서로 '겹침' 으로 본 간헐 실패). */
+const lockForTest = (script, dir) => (process.getuid?.() === 0 ? script.replace('L=/run/portal-ossec.lock', `L=${dir}/root-ossec.lock`) : script);
 function realLinux(script) {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'ossec-runner-'));
-  const f = path.join(d, 's.sh'); fs.writeFileSync(f, script);
+  const f = path.join(d, 's.sh'); fs.writeFileSync(f, lockForTest(script, d));
   const r = spawnSync('sh', [f], { encoding: 'utf8', env: { ...process.env, HOME: d }, timeout: 60_000 });
   fs.rmSync(d, { recursive: true, force: true });
   return r.stdout;

@@ -115,12 +115,14 @@ const svc = await SVC.startService({ configDir: cfgDir, dbFile: path.join(dir, '
 test.after(async () => { await svc.close(); fs.rmSync(dir, { recursive: true, force: true }); });
 const call = (c, a, o = {}) => CLI.ossecCall(c, a, { configDir: cfgDir, ...o });
 
+/** root 로 돌 때 시험 파일끼리 대상용 잠금 표지(/run)를 함께 쓰지 않게 — 시험 폴더로 바꾼 사본을 돌린다(병렬 시험이 서로 '겹침' 으로 본 간헐 실패). */
+const lockForTest = (script, dir) => (process.getuid?.() === 0 ? script.replace('L=/run/portal-ossec.lock', `L=${dir}/root-ossec.lock`) : script);
 /** 실제 Linux 스크립트를 이 기계의 sh 로 돌린 출력(Linux 가 아니면 손으로 만든 출력). */
 function realLinuxOutput(nonce) {
   if (process.platform !== 'linux') return { stdout: `OSSEC1 H nonce=${nonce} pid=1 os=linux uid=0 v=1\nOSSEC1 V L-AC-04 names root\nOSSEC1 END`, stderr: '' };
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'ossec-run-'));
   const f = path.join(d, 's.sh');
-  fs.writeFileSync(f, SCR.buildLinuxScript({ nonce }));
+  fs.writeFileSync(f, lockForTest(SCR.buildLinuxScript({ nonce }), d));
   const r = spawnSync('sh', [f], { encoding: 'utf8', env: { ...process.env, HOME: d }, timeout: 60_000 });
   fs.rmSync(d, { recursive: true, force: true });
   return { stdout: r.stdout, stderr: r.stderr };
