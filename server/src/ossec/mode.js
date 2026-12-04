@@ -59,6 +59,29 @@ export function ossecDirFor(m, configDir, env = process.env) {
 const INSTALL_DEFAULT = Object.freeze({ prefix: '/opt/vmware-portal', user: 'vmportal', configDir: '/etc/vmware-portal', port: 4000 });
 /** install.sh vp_check_user 와 같은 규칙 — 이 규칙 밖의 이름이면 명령을 만들지 않는다(install.sh 가 거부할 명령을 보이지 않게 · 5축 D10). */
 const INSTALL_USER_RE = /^[a-z_][a-z0-9_-]{0,31}$/;
+/** 보안 서비스 계정 이름(install.sh · vmware-portal-sec.service) — 포탈 계정이 이 이름이면 install.sh 가 보안 단위를 깔지 않는다(포탈과 다른 계정이어야 한다 · 점검 F4). */
+export const SEC_USER = 'vmportal-sec';
+/**
+ * install.sh `vp_check_prefix` 와 같은 규칙(점검 R15 — 어긋나면 install.sh 가 거부할 명령을 보였다): 영문 · 숫자 · . _ - / 만 쓴 절대 경로 · '..' · '.' 조각 불가 ·
+ * 시스템 최상위 폴더 자체 불가 · bin/boot/dev/etc/lib…/proc/root/run/sbin/sys/snap/lost+found 아래 불가 · usr/var/home 바로 아래(공용 폴더) 불가.
+ * 시험(`ossecDbg1R`)이 install.sh 의 함수를 같은 입력으로 돌려 대조한다.
+ */
+const PREFIX_TOP_SYS = new Set(['', 'bin', 'boot', 'dev', 'etc', 'lib', 'lib32', 'lib64', 'libx32', 'proc', 'root', 'run', 'sbin', 'sys', 'usr', 'var', 'home', 'opt', 'srv', 'tmp', 'mnt', 'media', 'snap', 'lost+found']);
+const PREFIX_TOP_DENY = new Set(['bin', 'boot', 'dev', 'etc', 'lib', 'lib32', 'lib64', 'libx32', 'proc', 'root', 'run', 'sbin', 'sys', 'snap', 'lost+found']);
+export function installPrefixOk(v) {
+  const raw = String(v ?? '');
+  if (!/^\/[A-Za-z0-9._/-]+$/.test(raw) || /(^|\/)\.\.(\/|$)/.test(raw)) return false;
+  let p = raw.replace(/\/{2,}/g, '/');
+  while (p.endsWith('/') && p !== '/') p = p.slice(0, -1);
+  if (/(^|\/)\.(\/|$)/.test(p)) return false;
+  const top = p.slice(1).split('/')[0];
+  const rest = p.slice(1 + top.length);
+  if (!PREFIX_TOP_SYS.has(top)) return true;
+  if (!rest) return false;
+  if (PREFIX_TOP_DENY.has(top)) return false;
+  if ((top === 'usr' || top === 'var' || top === 'home') && !rest.slice(1).includes('/')) return false;
+  return true;
+}
 /** 셸에 그대로 붙여도 되게 — 안전 글자 밖이면 작은따옴표로 감싼다(보이기만 한다 · 실행하지 않는다). */
 export const shellArg = (v) => (/^[A-Za-z0-9._/@%+=:,-]+$/.test(v) ? v : `'${String(v).replace(/'/g, `'\\''`)}'`);
 /**
@@ -75,8 +98,10 @@ export function installHint({ configDir, here = fileURLToPath(import.meta.url), 
   const p = /^\d{1,5}$/.test(String(port ?? '')) && Number(port) >= 1 && Number(port) <= 65535 ? Number(port) : null;
   let why = '';
   if (!prefix) why = 'layout';
+  else if (!installPrefixOk(prefix)) why = 'prefix';
   else if (!configDir || path.resolve(configDir) !== INSTALL_DEFAULT.configDir) why = 'config-dir';
   else if (!u || !INSTALL_USER_RE.test(u)) why = 'user';
+  else if (u === SEC_USER) why = 'sec-user';   // 돌려도 보안 단위가 깔리지 않는 명령을 보이지 않는다
   else if (port != null && String(port).trim() !== '' && p == null) why = 'port';
   const standard = !why;
   const args = [];

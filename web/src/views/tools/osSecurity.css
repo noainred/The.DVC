@@ -3,6 +3,8 @@
 .oss-head { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: flex-end; justify-content: space-between; min-width: 0; }
 .oss-title { display: grid; gap: 4px; min-width: 0; flex: 1 1 420px; }
 .oss-title h2, .oss-title h3 { margin: 0; }
+/* 끊을 곳 없는 긴 이름(vSphere VM 이름 상한 80자)이 상세 머리에서 넘쳤다(점검 f12 — 400px 가로 넘침 485px) */
+.oss-title h3 { overflow-wrap: anywhere; min-width: 0; }
 .oss-dim { color: var(--text-dim); font-size: 12.5px; overflow-wrap: anywhere; }
 .oss-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-width: 0; }
 .oss-actions.left { justify-content: flex-start; }
@@ -26,6 +28,10 @@
 .oss-card { display: grid; gap: 10px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); min-width: 0; }
 .oss-card h3 { margin: 0; font-size: 15px; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
 .oss-t tbody td { white-space: normal; vertical-align: top; }
+/* 끊을 곳 없는 긴 사유(120자) · 이름이 표를 2,078px 로 늘렸다(점검 f19) — 칸 안에서 줄바꿈 */
+.oss-t td.oss-wrap { overflow-wrap: anywhere; word-break: break-word; min-width: 120px; }
+.oss-t td.oss-name { overflow-wrap: anywhere; min-width: 140px; }
+.oss-bad { color: var(--red); font-size: 12px; overflow-wrap: anywhere; }
 .oss-row { cursor: pointer; }
 .oss-row.on td { background: var(--hover); }
 .oss-filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; min-width: 0; }

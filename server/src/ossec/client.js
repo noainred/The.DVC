@@ -64,6 +64,8 @@ export function httpOf(e) {
     const s = serviceStatus();
     return { status: 503, body: { ok: false, error: 'ossec-unavailable', code: e.code, message: e.code === 'version-mismatch' ? '포탈과 보안 서비스의 판이 다릅니다 — 둘 다 다시 시작하세요' : '보안 서비스가 응답하지 않습니다', lastOkAt: s.okAt } };
   }
+  // 포탈 쪽에서 봉인한 요청이 통신 상한(1MB)을 넘음 — 서버 오류가 아니라 요청이 큰 것(점검 R5 — 예전에는 500 '처리 중 오류')
+  if (e?.code === 'too-large' && e.request === true) return { status: 400, body: { ok: false, error: 'too-large', message: '요청이 너무 큽니다 — 고른 대상 수를 줄이세요' } };
   const status = [400, 403, 404, 409].includes(e?.status) ? e.status : 500;
   return { status, body: { ok: false, error: status === 403 ? 'forbidden' : (e?.code || 'error'), message: status === 500 ? '보안 서비스 처리 중 오류' : String(e?.message || '').slice(0, 300) } };
 }

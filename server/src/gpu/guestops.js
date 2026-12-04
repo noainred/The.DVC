@@ -468,6 +468,11 @@ async function writeGuestFile(c, fileManager, vmRef, auth, guestPath, content, {
   return { ok: false, error: `업로드 실패: ${tries.join(' | ')}` };
 }
 
+/**
+ * v3.78(점검 R2): Linux 셸이 출력 · 오류 파일을 배타적으로 만들지 못했을 때(이미 있음 — 다른 계정이 먼저 만듦)의 끝 코드.
+ * 이 값이면 runGuestScript 는 파일을 읽지 않고 `outputBlocked: true` 를 돌려준다. 스크립트 자신이 이 값으로 끝나도 같은 길이다(쓰는 스크립트 없음).
+ */
+export const OUT_BLOCKED_EXIT = 113;
 /** 게스트에 스크립트(+부가 파일)를 올려 실행하고 stdout/stderr/exitCode를 회수. */
 /*
  * v2.621(감사 A 관찰 → 리드 확인): stdout 을 앞 2000자로 잘랐다 — 로그인 실패 조사(`tail -80`, 줄당 약 150자)는 **오래된 줄만**
@@ -481,8 +486,11 @@ export async function runGuestScript(c, vmMoref, creds, scriptText, { isWindows 
   const vmRef = `<vm type="VirtualMachine">${vmMoref}</vm>`;
   const ts = tmpId();
   const scriptPath = isWindows ? `C:\\Windows\\Temp\\portal-acct-${ts}.bat` : `/tmp/portal-acct-${ts}.sh`;
-  const outFile = isWindows ? `C:\\Windows\\Temp\\portal-acct-${ts}.out` : `/tmp/portal-acct-${ts}.out`;
-  const errFile = isWindows ? `C:\\Windows\\Temp\\portal-acct-${ts}.err` : `/tmp/portal-acct-${ts}.err`;
+  // v3.78(점검 R2): 출력 · 오류 파일 이름은 스크립트 이름과 **무관한 새 무작위 값** — 업로드된 스크립트 이름(/tmp 목록으로 보인다)에서
+  // 결과 파일 이름을 알아내 미리 만들어 두지 못하게(예전에는 같은 ts 라 다른 계정이 심은 파일을 결과로 읽었다).
+  const ots = crypto.randomBytes(12).toString('hex');
+  const outFile = isWindows ? `C:\\Windows\\Temp\\portal-out-${ots}.out` : `/tmp/portal-out-${ots}.out`;
+  const errFile = isWindows ? `C:\\Windows\\Temp\\portal-out-${ots}.err` : `/tmp/portal-out-${ots}.err`;
   // v2.591: 업로드 요청이 게스트 계정 거부면 그 표시를 오류에 싣는다(호출부가 VM 단위 정지·회로 차단기를 건다).
   const upErr = (msg, w) => { const e = new Error(msg); if (w?.authFailed) { e.authFailed = true; e.guestAuth = true; } return e; };
   /*
@@ -501,10 +509,17 @@ export async function runGuestScript(c, vmMoref, creds, scriptText, { isWindows 
     const ws = await writeGuestFile(c, fileManager, vmRef, auth, scriptPath, scriptText, { posixPerm: 0o600, isWindows, preferHosts: dlHosts });
     if (!ws.ok) throw upErr(`스크립트 업로드 실패: ${ws.error}`, ws);
     const prog = isWindows
-      ? { path: 'C:\\Windows\\System32\\cmd.exe', args: `/c "${scriptPath}" 1>"${outFile}" 2>"${errFile}"` }
+      // v3.78(점검 F1 · 실기 미검증): Microsoft Learn 'cmd' 문서 Remarks — /c 뒤 따옴표가 그대로 남는 것은 '/s 없음 · 따옴표 정확히 한 쌍 ·
+      // 그 안에 특수 문자 없음 · 공백 있음 · 실행 파일 이름' 을 모두 만족할 때뿐이고, 아니면 첫 글자가 따옴표일 때 그것과 **마지막** 따옴표를 뗀다.
+      // 예전 줄 /c "S" 1>"O" 2>"E" 는 따옴표가 세 쌍이라 'S" 1>"O" 2>"E' 가 되어 리다이렉트가 따옴표 안으로 들어간다(추정).
+      // /s 는 첫 · 마지막 따옴표만 떼고 나머지를 그대로 둔다 → 안쪽 "S" 1>"O" 2>"E" 가 정확히 남는다(두 해석 모두에서 같은 꼴).
+      ? { path: 'C:\\Windows\\System32\\cmd.exe', args: `/s /c ""${scriptPath}" 1>"${outFile}" 2>"${errFile}""` }
       // v3.78(5축 점검 2-4): 리다이렉트가 만드는 출력 파일을 0600 으로 — vmtoolsd 의 umask(보통 022)면 0644 라 돌아가는 동안 게스트의 다른 사용자가 읽는다.
       // set -C: 리다이렉트가 이미 있는 파일을 열지 않는다(O_EXCL — 게스트의 다른 계정이 이름을 먼저 만들어 결과를 바꿔치지 못하게 · 반증 5ⓐ. 이름은 무작위 48비트라 미리 알기도 어렵다)
-      : { path: '/bin/sh', args: `-c "umask 077; set -C; sh ${scriptPath} 1>${outFile} 2>${errFile}"` };
+      // v3.78(점검 R2): 두 파일을 스크립트를 돌리기 **전에** 배타적으로 먼저 만든다(set -C = O_EXCL). 이미 있으면(다른 계정이 먼저 만듦) 스크립트를 돌리지 않고
+      // OUT_BLOCKED_EXIT 로 끝낸다 — 포탈은 그 파일을 읽지 않는다. ':' 는 POSIX 특수 내장이라 리다이렉트가 실패하면 셸이 그 자리에서 끝나
+      // '|| exit' 가 돌지 않는다(dash 실측 — 끝 코드 2) → 일반 명령 true 를 쓴다. 만든 뒤에는 이어 쓰기(>>)라 남이 바꿔치지 못한다(/tmp sticky).
+      : { path: '/bin/sh', args: `-c "umask 077; set -C; true >${outFile} || exit ${OUT_BLOCKED_EXIT}; true >${errFile} || exit ${OUT_BLOCKED_EXIT}; sh ${scriptPath} 1>>${outFile} 2>>${errFile}"` };
     cleanup.push(outFile, errFile);   // 시작 요청 이후 — 셸이 리다이렉트로 만들었을 수 있다
     const startXml = await c.callRaw(`<StartProgramInGuest xmlns="urn:vim25"><_this type="GuestProcessManager">${processManager}</_this>${vmRef}${auth}` +
       `<spec xsi:type="GuestProgramSpec"><programPath>${esc(prog.path)}</programPath><arguments>${esc(prog.args)}</arguments></spec></StartProgramInGuest>`)
@@ -516,6 +531,11 @@ export async function runGuestScript(c, vmMoref, creds, scriptText, { isWindows 
       await sleep(1000);
       const listXml = await c.callRaw(`<ListProcessesInGuest xmlns="urn:vim25"><_this type="GuestProcessManager">${processManager}</_this>${vmRef}${auth}<pids>${pid}</pids></ListProcessesInGuest>`).catch(() => '');
       if (/<endTime>/.test(listXml)) { ended = true; const ec = /<exitCode>(-?\d+)<\/exitCode>/.exec(listXml); exitCode = ec ? Number(ec[1]) : null; break; }
+    }
+    // 출력 파일 자리를 다른 계정이 먼저 차지했다 — 그 파일은 남의 것이라 읽지도(심은 내용을 결과로 쓰지 않게) 지우지도 않는다
+    if (!isWindows && ended && exitCode === OUT_BLOCKED_EXIT) {
+      cleanup.splice(cleanup.indexOf(outFile), 2);
+      return { ok: false, exitCode, ended, stdout: '', stdoutTruncated: false, stderr: '', outputBlocked: true };
     }
     const dl = Math.min(timeoutMs, 8000);
     const out = await readGuestFile(c, fileManager, vmRef, auth, outFile, dl, dlHosts, vmMoref);

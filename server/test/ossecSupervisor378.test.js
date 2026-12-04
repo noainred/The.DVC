@@ -161,8 +161,12 @@ test('②-4 설치 안내 — 이 서버의 배치로만 명령을 만든다(포
   assert.equal(H().package, 'vmware-portal-offline-3.78.0-el9-x64.tar.gz'); assert.equal(H().manifest, 'vmware-portal-3.78.0.manifest.json');
   assert.equal(H({ port: 8443 }).command, 'sudo ./install.sh --port 8443', '포트가 4000 이 아니면 --port(빠지면 firewalld 에 4000/tcp 를 새로 열었다 — 반증 3-7)');
   assert.equal(H({ port: '8443' }).command, 'sudo ./install.sh --port 8443');
-  assert.equal(H({ here: '/data/vmware portal/app/server/src/ossec/mode.js', user: 'ops' }).command, "sudo ./install.sh --prefix '/data/vmware portal' --user ops", '공백 경로는 인용');
-  assert.equal(H({ here: "/srv/it's/app/server/src/ossec/mode.js" }).command, "sudo ./install.sh --prefix '/srv/it'\\''s'");
+  assert.equal(H({ here: '/data/vmware-portal/app/server/src/ossec/mode.js', user: 'ops' }).command, 'sudo ./install.sh --prefix /data/vmware-portal --user ops');
+  // 점검 R15: 공백 · 따옴표가 든 설치 경로는 install.sh vp_check_prefix 가 거부한다 — 인용해 보이던 명령을 만들지 않는다(규칙 대조는 ossecDbg1R R15)
+  for (const here of ['/data/vmware portal/app/server/src/ossec/mode.js', "/srv/it's/app/server/src/ossec/mode.js", '/usr/local/app/server/src/ossec/mode.js']) {
+    const x = H({ here });
+    assert.equal(x.command, null, here); assert.equal(x.why, 'prefix');
+  }
   for (const [o, why] of [[{ user: 'svc portal' }, 'user'], [{ user: 'Admin' }, 'user'], [{ user: null }, 'user'], [{ port: 'abc' }, 'port'], [{ port: 70000 }, 'port'],
     [{ configDir: '/srv/cfg' }, 'config-dir'], [{ configDir: null }, 'config-dir'], [{ here: '/home/u/The.DVC/server/src/ossec/mode.js' }, 'layout']]) {
     const x = H(o);
