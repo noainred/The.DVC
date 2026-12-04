@@ -252,6 +252,53 @@ test('④-2 같은 게스트 계정이 vCenter 여러 곳에 있어도 회차 �
   authFailFor = new Set();
 });
 
+test('⑩ 운영 길 회차 도중 길이 바뀌면 — 게스트 스크립트를 새로 넣지 않고, 돌던 일꾼이 다 끝난 뒤 회차가 끝난다(5축 N1 · 반증 3b-1)', async () => {
+  const ids = ['vcQ1', 'vcQ2', 'vcQ3', 'vcQ4', 'vcQ5'];
+  const vcs = ids.map((id) => ({ id, host: `${id}.example`, enabled: true }));
+  const vms = ids.flatMap((id, k) => [0, 1, 2].map((j) => ({ ...vm(80 + k * 3 + j), id: `${id}:vm-${80 + k * 3 + j}`, vcenterId: id, name: `q-${id}-${j}`, host: 'esx9' })));
+  let inflight = 0; let switched = false; let startedAfter = 0; let total = 0; let loggedOutWhileBusy = 0;
+  const busy = new Map();
+  RUN._setRunnerDepsForTest(fakeDeps({
+    loadVcenterConfig: () => ({ vcenters: vcs }),
+    getSnapshot: () => ({ hosts: [], vms }),
+    // vCenter 마다 다른 계정 — 같은 계정은 첫 성공 전까지 vCenter 를 통틀어 한 번에 하나라(계정 문) 병렬 일꾼이 생기지 않는다
+    loadGpuGuestSettings: () => ({ vcenters: Object.fromEntries(ids.map((id) => [id, { username: 'root', password: `pw-${id}` }])) }),
+    // vcQ2 는 로그인이 느리다(고RTT) — 로그인 중에 길이 바뀌면 그 vCenter 의 첫 대상은 결과 저장 전이라 '게스트 실행 바로 앞' 확인만이 막는다
+    VimSoapClient: class { constructor(vc) { this.vc = vc; } async login() { if (this.vc.id === 'vcQ2') await new Promise((r) => setTimeout(r, 40)); } async logout() { if (busy.get(this.vc.id)) loggedOutWhileBusy += 1; } },
+    async runGuestScript(c) {
+      total += 1; if (switched) startedAfter += 1;
+      inflight += 1; busy.set(c.vc.id, (busy.get(c.vc.id) || 0) + 1);
+      try {
+        const first = total === 1;
+        if (first) {
+          // 다른 vCenter 의 일꾼들이 게스트 실행에 들어간 뒤(20ms) 데이터 원천이 바뀌고, 100ms 에 되돌아온다 — 멈춘 회차는 그래도 결과를 넣지 않아야 한다
+          setTimeout(() => { OSSEC_MODE._setOssecModeForTest(() => ({ mode: 'systemd', reason: '' })); switched = true; }, 20);
+          setTimeout(() => { OSSEC_MODE._setOssecModeForTest(PIN_CHILD); }, 100);
+        }
+        await new Promise((r) => setTimeout(r, first ? 60 : 150));
+        throw new Error('Tools 응답 없음 GuestOperations');
+      } finally { inflight -= 1; busy.set(c.vc.id, busy.get(c.vc.id) - 1); }
+    },
+  }));
+  let r; const warns = []; const ow = console.warn; console.warn = (m) => warns.push(String(m));
+  try {
+    r = await RUN.startRun({ trigger: 'manual', targetIds: vms.map((v) => `vm|${v.vcenterId}|${v.instanceUuid.toLowerCase()}`) });
+    assert.equal(r.ok, true, JSON.stringify(r));
+    await r.done;
+    assert.equal(inflight, 0, '회차가 끝났다고 할 때 돌던 게스트 실행이 남아 있지 않다');
+  } finally { console.warn = ow; OSSEC_MODE._setOssecModeForTest(PIN_CHILD); }
+  assert.equal(startedAfter, 0, `길이 바뀐 뒤 게스트 스크립트를 새로 넣지 않는다(바뀐 뒤 ${startedAfter}번)`);
+  assert.ok(total >= 2, `시험이 뜻대로 — 바뀌기 전에 돌던 일꾼이 여럿(${total})`);
+  assert.ok(total < vms.length, `남은 대상을 돌지 않았다(${total}/${vms.length})`);
+  assert.equal(loggedOutWhileBusy, 0, '게스트 실행 중인 vCenter 세션을 로그아웃하지 않는다');
+  assert.equal(RUN.runnerStatus().running, null);
+  assert.equal(RUN.runnerStatus().last.done, 0, '멈춘 뒤의 결과는 넣지 않았다(길이 되돌아와도)');
+  assert.ok(warns.some((m) => /데이터 원천이 바뀌어 멈췄습니다/.test(m)), warns.join('\n'));
+  const runs = (await CLI.ossecCall('query', { view: 'runs', scope: { vcenters: null } })).runs;
+  const mine = runs.find((x) => x.id === r.runId);
+  assert.ok(mine?.finished && /데이터 원천이 바뀌어/.test(mine.note), '끝 기록은 시작한 서비스에');
+});
+
 test('⑦ 데모 — 게스트에 접속하지 않고 같은 길로 채운다', async () => {
   calls.length = 0;
   RUN._setRunnerDepsForTest(fakeDeps({ isMockMode: () => true }));

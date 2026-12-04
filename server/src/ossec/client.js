@@ -23,7 +23,7 @@ export const MODE_CHANGED = 'mode-changed';
 const NOT_INSTALLED_TEXT = Object.freeze({
   'no-unit': '이 서버에는 보안 서비스가 설치되지 않았습니다 — 오프라인 설치 패키지의 install.sh 를 root 로 한 번 실행하세요.',
   windows: 'Windows 서버에서는 보안 서비스를 쓸 수 없습니다(이 판은 Linux 의 격리 단위만) — Linux 포탈에서 점검하세요.',
-  'unit-env': '포탈 단위에 보안 서비스 줄이 반쪽만 있습니다(OSSEC_DIR 없음) — 이 판의 install.sh 를 root 로 다시 실행하세요.',
+  'unit-env': '포탈 단위에 보안 서비스 줄이 반쪽만 있습니다(OSSEC_DIR 이 없거나 절대 경로가 아님) — 이 판의 install.sh 를 root 로 다시 실행하세요.',
   off: '보안 서비스를 꺼 두었습니다(OSSEC_SERVICE=off).',
 });
 export const notInstalledText = (reason) => NOT_INSTALLED_TEXT[reason] || NOT_INSTALLED_TEXT['no-unit'];
@@ -32,9 +32,10 @@ const TIMEOUTS = Object.freeze({ health: 5_000, run: 10_000, ingest: 30_000, que
 const last = { okAt: null, failAt: null, error: null, code: null, health: null };
 
 /** 호출 하나. 실패는 code 가 붙은 Error — UNAVAILABLE_CODES 면 '보안 서비스 응답 없음'. */
-export async function ossecCall(call, args = {}, { timeoutMs, configDir = config.configDir, expectMode = null } = {}) {
-  const m = ossecMode();
-  if (expectMode && m.mode !== expectMode) throw Object.assign(new Error(`데이터 원천이 바뀌어 보안 서비스의 길이 달라졌습니다(${expectMode} → ${m.mode}) — 이 회차를 멈춥니다`), { code: MODE_CHANGED, mode: m.mode });
+export async function ossecCall(call, args = {}, { timeoutMs, configDir = config.configDir, expectMode = null, pinMode = null } = {}) {
+  // pinMode — 회차가 시작한 서비스로만 보내는 호출(길이 바뀐 회차의 끝 기록). 쓸 수 있는 길(systemd · child)이어야 하고, 지금 판정은 보지 않는다.
+  const m = pinMode && (pinMode.mode === 'systemd' || pinMode.mode === 'child') ? pinMode : ossecMode();
+  if (!pinMode && expectMode && m.mode !== expectMode) throw Object.assign(new Error(`데이터 원천이 바뀌어 보안 서비스의 길이 달라졌습니다(${expectMode} → ${m.mode}) — 이 회차를 멈춥니다`), { code: MODE_CHANGED, mode: m.mode });
   const dir = ossecDirFor(m, configDir);
   if (!dir) throw Object.assign(new Error(notInstalledText(m.reason)), { code: NOT_INSTALLED, reason: m.reason, mode: m.mode });
   try {

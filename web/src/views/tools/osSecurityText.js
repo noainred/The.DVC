@@ -138,7 +138,7 @@ export function supervisorText(sup) {
 /** 설치가 필요한 이유 — 서버 판정(mode.js reason)마다. 운영에서 보안 서비스는 격리 단위 하나뿐이다(2026-12-04 사용자 결정). */
 export function notInstalledText(reason) {
   if (reason === 'windows') return 'Windows 서버에서는 보안 서비스를 쓸 수 없습니다(이 판은 Linux 의 격리 단위만) — Linux 포탈에서 점검하세요.';
-  if (reason === 'unit-env') return '포탈 단위에 보안 서비스 줄이 반쪽만 있습니다(OSSEC_DIR 없음) — 이 판의 install.sh 를 root 로 다시 실행하세요.';
+  if (reason === 'unit-env') return '포탈 단위에 보안 서비스 줄이 반쪽만 있습니다(OSSEC_DIR 이 없거나 절대 경로가 아님) — 이 판의 install.sh 를 root 로 다시 실행하세요.';
   if (reason === 'off') return '보안 서비스를 꺼 두었습니다(OSSEC_SERVICE=off).';
   return '이 서버에는 보안 서비스가 설치되지 않았습니다 — 오프라인 설치 패키지의 install.sh 를 root 로 한 번 실행하면 격리 단위로 설치됩니다(자동 업그레이드는 root 가 아니라 단위를 깔 수 없습니다).';
 }
@@ -151,9 +151,9 @@ export function notInstalledTitle(reason) {
 }
 /** 그 알림에서 할 일 한 줄 — 굵은 줄과 같은 말을 되풀이하지 않는다(Chromium 판독: 같은 문장이 두 번). */
 export function notInstalledAction(reason) {
-  if (reason === 'off') return 'portal.env 에서 OSSEC_SERVICE=off 줄을 지우고 포탈을 다시 시작하면 씁니다.';
+  if (reason === 'off') return 'portal.env 에서 OSSEC_SERVICE=off 줄을 지우고 포탈을 다시 시작하면 씁니다 — 격리 단위가 설치된 서버만이고, 없으면 설치 필요로 바뀝니다.';
   if (reason === 'windows') return '이 판의 보안 서비스는 Linux 의 격리 단위만 지원합니다 — Linux 포탈에서 점검하세요.';
-  if (reason === 'unit-env') return '포탈 단위에 OSSEC_DIR 줄이 없습니다(직접 고친 단위 · portal.env 의 OSSEC_ 줄 확인) — 이 판의 install.sh 를 root 로 다시 실행하세요.';
+  if (reason === 'unit-env') return '포탈 단위의 OSSEC_DIR 이 없거나 절대 경로가 아닙니다(직접 고친 단위 · portal.env 의 OSSEC_ 줄 확인) — 이 판의 install.sh 를 root 로 다시 실행하세요.';
   return '오프라인 설치 패키지의 install.sh 를 root 로 한 번 실행하면 격리 단위(포탈과 다른 OS 계정)로 설치됩니다 — 자동 업그레이드는 root 가 아니라 단위를 깔 수 없습니다.';
 }
 /** 응답이 없을 때 어디를 보라고 할지 — 길마다 다르다(지어내지 않는다: 모르면 일반 안내). */

@@ -85,6 +85,25 @@ const ossecCall = (call, args, o) => rawOssecCall(call, args, o);
 /** 회차를 멈추게 하는 오류 — 응답 없음 · 설치 필요 · 길 바뀜(회차 도중 데이터 원천이 바뀜). 대상 하나의 실패로 세지 않는다. */
 const STOP_RUN = (e) => UNAVAILABLE_CODES.includes(e?.code) || e?.code === NOT_INSTALLED || e?.code === MODE_CHANGED;
 /**
+ * 회차 일꾼 감싸기 — 멈춘 회차면 새 일을 잡지 않고, 일이 던지면(멈춤이든 뜻밖의 오류든) 회차에 멈춤 표지를 세운 뒤 **던지지 않고** 돌아온다.
+ * 그래야 풀(poolRun · runWithBreakerWarmup)이 첫 거부에서 끝난 것으로 처리하지 않고 지금 돌고 있는 일꾼이 다 빠질 때까지 기다린다(executeRun 끝에서 run.halt 를 던진다).
+ */
+const guarded = (run, fn) => async (item, i) => {
+  if (!stillBound(run)) return;
+  try { await fn(item, i); } catch (e) { run.halt = run.halt || e; }
+};
+/**
+ * 회차가 아직 시작한 길에 묶여 있는가 — 아니면 멈춤 표지(MODE_CHANGED)를 세운다. 일꾼 시작마다 · **게스트 실행 바로 앞에서** 본다:
+ * 데이터 원천이 바뀐 뒤에는 실제 게스트 스크립트를 새로 넣지 않는다(결과 저장에서야 알아채면 그사이 다른 일꾼이 스크립트를 더 넣었다).
+ */
+function stillBound(run) {
+  if (run.halt) return false;
+  const m = ossecMode().mode;
+  if (m === run.mode) return true;
+  run.halt = Object.assign(new Error(`데이터 원천이 바뀌어 보안 서비스의 길이 달라졌습니다(${run.mode} → ${m}) — 이 회차를 멈춥니다`), { code: MODE_CHANGED, mode: m });
+  return false;
+}
+/**
  * 계정 거부 식힘 — 같은 계정(자격 증명 지문)이 한 회차에서 3번 거부돼 끊겼으면, 30분 동안 다음 회차(수동 포함)도 그 계정으로 시도하지 않는다.
  * 반증 2차: 정지 키에 vCenter id 가 들어 있어 다음 회차가 다른 vCenter 의 VM 으로 3번을 더 시도했다(회차를 잇달아 누르면 30분 안에 6번 — AD 잠금 문턱 5).
  * 계정을 고치면(암호가 바뀌면) 지문이 달라 바로 시도한다.
@@ -101,36 +120,46 @@ export function runnerStatus() {
  * 회차 하나를 시작한다(백그라운드). 이미 돌고 있으면 409 성격의 { ok:false, reason:'busy' }.
  * @param {{ trigger:'manual'|'schedule', actor?:string, targetIds?:string[]|null, now?:()=>number }} o
  */
-export async function startRun({ trigger = 'manual', actor = '', targetIds = null, now = () => Date.now() } = {}) {
+export async function startRun({ trigger = 'manual', actor = '', targetIds = null, now = () => Date.now(), expectMode = null } = {}) {
   // 가드는 **동기로 먼저** 세운다 — 아래 await(설정 읽기 · 회차 기록) 사이에 두 번째 요청이 끼어 둘 다 시작하던 틈(동시 클릭 · 주기와 수동이 겹침)
   if (state.running || state.starting) return { ok: false, reason: 'busy', runId: state.running?.id ?? null };
+  // 주기 확인(ossecTick)이 본 길과 지금의 길이 다르면 시작하지 않는다 — 다른 서비스의 주기 설정으로 이 서비스에 회차를 만들지 않게(반증 3b-2).
+  // starting 을 세우기 **전에** 본다(세운 뒤 돌아가면 가드가 영원히 남는다 — 시험이 잡았다).
+  if (expectMode && expectMode !== ossecMode().mode) return { ok: false, reason: 'mode-changed', runId: null };
   state.starting = true;
   // 회차는 **시작한 순간의 길 · 데모 여부에 묶는다**(반증 3-5 · 5축 D1/D2 — 데이터 원천이 회차 도중 바뀌면 데모 결과가 운영 보안 DB 로,
   // 실제 게스트 출력이 격리 없는 데모 자식으로 갈 수 있었다). 둘 다 await 전에 같은 순간에 읽고, 회차 안의 모든 호출은 expectMode 로
-  // 길이 그대로인지 확인한다 — 달라지면 MODE_CHANGED 로 회차를 멈춘다(끝 기록 · 범위 알림도 보내지 않는다 — 그 서비스는 이제 다른 쪽이다).
-  const mode = ossecMode().mode;
+  // 길이 그대로인지 확인한다 — 달라지면 MODE_CHANGED 로 회차를 멈춘다(범위 알림은 보내지 않고, 끝 기록은 시작한 서비스로만 — pinMode).
+  const startMode = ossecMode();
+  const mode = startMode.mode;
   const demo = !!deps.isMockMode();
   const call = (c, a) => rawOssecCall(c, a, { expectMode: mode });
   let cfg; let sel; let id; let skipped; let run;
   try {
     cfg = normalizeConfig(await call('config', { op: 'get' }));
+    // 주기 회차는 묶인 길의 설정이 지금도 켜짐일 때만(반증 3b-2 — 확인과 시작 사이에 길이 바뀌면 꺼짐인 쪽에 회차가 생겼다)
+    if (trigger === 'schedule' && !cfg.enabled) return { ok: false, reason: 'disabled', runId: null };
     const { candidates, delegated } = buildCandidates(deps.getSnapshot(), vcenterList(demo));
     sel = selectTargets(candidates, cfg, { now: now(), onlyIds: targetIds });
     id = `r${now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
     skipped = { ...sel.skipped, delegated };
     await call('run', { phase: 'begin', id, trigger, actor, planned: sel.targets.length, skipped });
-    run = { id, trigger, actor, started: now(), planned: sel.targets.length, done: 0, deadline: now() + RUN_MAX_MS, mode, demo, call, stopped: null };
+    run = { id, trigger, actor, started: now(), planned: sel.targets.length, done: 0, deadline: now() + RUN_MAX_MS, mode, demo, call, stopped: null, halt: null };
     state.running = run;
   } finally { state.starting = false; }
   const p = executeRun(run, sel.targets, cfg, { now }).catch((e) => {
     run.stopped = e?.code || 'error';
+    run.halt = run.halt || e;
     if (e?.code === MODE_CHANGED) { console.warn(`[ossec] 회차 ${id} — 데이터 원천이 바뀌어 멈췄습니다(${String(e?.message || '').slice(0, 160)})`); return '데이터 원천이 바뀌어 회차를 멈췄습니다'; }
     console.warn(`[ossec] 회차 ${id} 실패: ${String(e?.message || e).slice(0, 200)}`); return `실패: ${String(e?.message || e).slice(0, 120)}`;
   })
     .then((note) => (run.failed ? `${note ? `${note} · ` : ''}보안 서비스가 받지 않은 결과 ${run.failed}건(포탈 로그 [ossec])` : note))
     .then(async (note) => {
-      // 길이 바뀌었으면 범위 알림 · 끝 기록을 보내지 않는다(받는 쪽이 이제 다른 서비스 — 데모 vCenter 목록으로 운영 대상을 '범위 밖' 으로 만들지 않게)
-      if (run.stopped !== MODE_CHANGED) {
+      // 길이 바뀌었으면 범위 알림을 보내지 않는다(지금 인벤토리는 다른 길의 것 — 데모 vCenter 목록으로 운영 대상을 '범위 밖' 으로 만들지 않게).
+      // 끝 기록은 **시작한 서비스**로 보낸다(pinMode — 5축 N2: 보내지 않으면 운영 DB 에 '끝 기록 없음 · done 0' 으로 남았다). 멈춘 다른 사유(응답 없음 · 설치 필요)는 예전처럼.
+      if (run.stopped === MODE_CHANGED) {
+        try { await rawOssecCall('run', { phase: 'end', id, done: run.done, note: typeof note === 'string' ? note : '' }, { pinMode: startMode }); } catch { /* 시작한 서비스가 이미 내려갔다(데모 자식) — 끝 기록만 빠진다 */ }
+      } else {
         try { await reportPresence(id, { call, demo }); } catch (e) { console.warn(`[ossec] 점검 범위 알림 실패(다음 회차에 다시): ${String(e?.message || e).slice(0, 200)}`); }
         try { await call('run', { phase: 'end', id, done: run.done, note: typeof note === 'string' ? note : '' }); } catch { /* 서비스가 없으면 회차 끝 기록만 빠진다 */ }
       }
@@ -176,10 +205,12 @@ export async function reportPresence(runId, { call = ossecCall, demo = !!deps.is
 }
 
 async function ingest(run, t, body) {
+  // 멈춘 회차는 어떤 결과도 더 넣지 않는다 — 길이 되돌아와 expectMode 를 다시 통과하더라도(반증 3b-1 재현: 남은 일꾼의 결과가 끝나지 않은 회차로 들어갔다)
+  if (run.halt) throw run.halt;
   try { await run.call('ingest', { runId: run.id, target: { id: t.id, vcenterId: t.vcenterId, name: t.name, os: t.os, kind: 'vm', guestOS: t.guestOS, idStable: t.idStable }, ...body }); }
   catch (e) {
     // 응답 없음 · 설치 필요 · 길 바뀜은 회차를 멈춘다 — 남은 대상을 모두 돌며 '받지 않음' 으로 세지 않는다(반증 3-5 · 5축 D2)
-    if (STOP_RUN(e)) throw e;
+    if (STOP_RUN(e)) { run.halt = run.halt || e; throw e; }
     // 그 대상 하나를 보안 서비스가 받지 않았다 — 회차는 계속하되 '한 수' 로 세지 않고 따로 센다(반증 2 — 예전에는 삼키고 완료로 셌다)
     run.failed = (run.failed || 0) + 1;
     if (run.failed <= 3) console.warn(`[ossec] 결과를 넣지 못했습니다(${String(t.name).slice(0, 60)} · ${String(e?.code || '')}): ${String(e?.message || e).slice(0, 160)}`);
@@ -197,6 +228,7 @@ async function executeRun(run, targets, cfg, { now }) {
   const manual = run.trigger === 'manual';
   if (run.demo) {
     for (const t of targets) {
+      if (!stillBound(run)) throw run.halt;
       if (now() > run.deadline) return '회차 상한(6시간)을 넘어 남은 대상을 시작하지 않았습니다';
       const nonce = newNonce();
       const d = demoOutputFor(t, nonce, now());
@@ -235,7 +267,7 @@ async function executeRun(run, targets, cfg, { now }) {
         for (const t of list) await ingest(run, t, { failure: { code: 'vc-login' } });
         return true;
       }
-      await runWithBreakerWarmup(list, cfg.concurrency, breaker, async (t) => {
+      await runWithBreakerWarmup(list, cfg.concurrency, breaker, guarded(run, async (t) => {
         if (now() > run.deadline) return;
         started += 1;
         if (t.toolsStatus !== 'RUNNING') { await ingest(run, t, { failure: { code: 'tools' } }); return; }
@@ -251,6 +283,7 @@ async function executeRun(run, targets, cfg, { now }) {
         const release = gate.ok ? null : await gate.acquire();
         try {
           if (!breaker.allow(dev) || cooling(gate)) { await ingest(run, t, { failure: { code: 'breaker' } }); return; }
+          if (!stillBound(run)) return;   // 게스트 실행 바로 앞 — 길이 바뀌었으면 넣지 않는다
           const moref = morefOf(t.vmId, vcId);
           const h = hostByName.get(t.host); const dlHosts = h ? [h.mgmtIp, h.name].filter(Boolean) : [];
           const nonce = newNonce();
@@ -272,6 +305,7 @@ async function executeRun(run, targets, cfg, { now }) {
             if (!r.ended && !stdout.includes('OSSEC1 H ')) { await ingest(run, t, { failure: { code: 'timeout' } }); return; }
             await ingest(run, t, { nonce, output: { stdout, stderr: String(r.stderr || ''), ms: Math.max(0, now() - t0) } });
           } catch (e) {
+            if (STOP_RUN(e) || run.halt) throw e;   // 결과 저장이 멈춤으로 실패했다 — 게스트 오류로 삼켜 'error' 로 다시 넣지 않는다(반증 3b-1)
             if (isGpuAuthError(e)) {
               gpuAuthGuard.markAuthStopped(stopId, dev, e.message);
               if (breaker.fail(dev)) { credTrips.set(gate.k, now()); const ad = guestAccountStopDev(vcId, creds); gpuAuthGuard.markAuthStopped(ad.id, ad, `게스트 계정 거부 연속 ${breaker.summary().threshold}회 — ${e.message}`); }
@@ -282,7 +316,7 @@ async function executeRun(run, targets, cfg, { now }) {
             }
           }
         } finally { release?.(); }
-      });
+      }));
     } finally { await c.logout().catch(() => {}); }
     return started >= list.length;
   };
@@ -290,12 +324,15 @@ async function executeRun(run, targets, cfg, { now }) {
   // 지난 회차에 상한으로 다 못 돈 vCenter 를 앞에 — 순서가 늘 같으면 뒤쪽 vCenter 는 매번 점검되지 않는다(5축 점검 3-1).
   const order = [...byVc.keys()].sort((a, b) => Number(state.unfinishedVc.has(b)) - Number(state.unfinishedVc.has(a)));
   const unfinished = new Set();
-  // 동시성 풀은 util/pool.js 하나(arch2579 ③). runVc 가 던지면 그대로 올라간다(예전 손 풀과 같다 — 회차 실패로 기록된다).
-  await poolRun(order, VC_PARALLEL, async (vcId) => {
+  // 동시성 풀은 util/pool.js 하나(arch2579 ③). vCenter 하나가 멈춤 · 뜻밖의 오류를 내면 회차에 멈춤 표지(run.halt)를 세우고 **남은 일꾼이 다 빠진 뒤**
+  // 그 오류로 끝낸다 — 예전에는 첫 거부에서 회차가 끝난 것으로 처리돼(state.running 비움) 다른 일꾼이 계속 게스트에 스크립트를 넣고, 그사이 새 회차가
+  // 겹쳐 시작될 수 있었다(5축 N1 · 반증 3b-1 재현).
+  await poolRun(order, VC_PARALLEL, guarded(run, async (vcId) => {
     if (now() > run.deadline) { unfinished.add(vcId); return; }
     const all = await runVc(vcId, byVc.get(vcId));
     if (!all) unfinished.add(vcId);
-  });
+  }));
+  if (run.halt) throw run.halt;
   state.unfinishedVc = unfinished;
   return unfinished.size ? `회차 상한(6시간)에 걸려 vCenter ${unfinished.size}곳의 남은 대상을 시작하지 않았습니다 — 다음 회차에 그 vCenter 부터 돕니다` : '';
 }
@@ -306,11 +343,14 @@ let warnedDown = false;
 /** 한 틱 — 시험이 실제 경로를 부를 수 있게 떼어 냈다. 돌렸으면 회차 id. */
 export async function ossecTick(now = Date.now()) {
   if (state.running || state.starting) return null;
+  // 주기 확인도 한 길에 묶는다 — 확인한 서비스와 회차를 시작하는 서비스가 같아야 한다(반증 3b-2)
+  const mode = ossecMode().mode;
+  const bound = { expectMode: mode };
   let cfg; let last;
   try {
-    cfg = normalizeConfig(await ossecCall('config', { op: 'get' }));
+    cfg = normalizeConfig(await ossecCall('config', { op: 'get' }, bound));
     if (!cfg.enabled) return null;
-    last = await ossecCall('run', { phase: 'last-schedule', id: 'tick' });
+    last = await ossecCall('run', { phase: 'last-schedule', id: 'tick' }, bound);
     warnedDown = false;
   } catch (e) {
     // 설치 필요 · 꺼짐(NOT_INSTALLED)은 알리지 않는다 — 기동 때 supervisor 가 한 번 알렸고, 연결도 하지 않았다(mode.js)
@@ -319,7 +359,7 @@ export async function ossecTick(now = Date.now()) {
   }
   // 슬롯은 포탈 시각(PORTAL_TZ_OFFSET_MIN — 기본 한국 시각) — 다른 예약 기능과 같은 시계(util/dayKey.js). 540 을 박지 않는다.
   if (!scheduleDue(cfg, { now, lastScheduledAt: last?.started ?? null, tzOffsetMin: DAY_OFFSET_MIN })) return null;
-  const r = await startRun({ trigger: 'schedule', actor: '주기 점검' });
+  const r = await startRun({ trigger: 'schedule', actor: '주기 점검', expectMode: mode });
   return r.ok ? r.runId : null;
 }
 export function startOssecScheduler() {

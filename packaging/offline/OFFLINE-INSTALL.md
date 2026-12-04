@@ -131,7 +131,7 @@ root 소유일 때만 이 파일의 키 추가를 받고, 서비스 계정 소�
 `vmware-portal-sec.service` 는 특수 기능 'OS 보안 점검' 의 결과를 해석 · 판정 · 저장하는 **별도 프로세스**다(DB `/var/lib/vmware-portal-sec/ossec.db`).
 install.sh 가 계정 `vmportal-sec` 를 만들고 유닛을 설치 · 활성화하며, 포탈 유닛이 함께 띄운다(`Wants=` · 포탈을 멈추거나 다시 시작하면 함께 — `PartOf=`).
 - **데모(데이터 원천 mock)** 에서는 이 유닛이 있어도 쓰지 않는다 — 포탈이 데모 전용 보안 서비스(자식 프로세스 · 설정 폴더 안의 별도 DB)를 띄워 데모 결과가 운영 보안 기록에 섞이지 않는다.
-- `uninstall.sh --purge` 는 계정 `vmportal-sec` 를 이 설치가 만든 것(설명 'VMware Portal security service' · 로그인 셸 없음)일 때만 지운다.
+- `uninstall.sh --purge` 는 계정 `vmportal-sec` 를 이 설치가 만든 것(설명 'VMware Portal security service' · 셸 `/sbin/nologin` 또는 `/usr/sbin/nologin`)일 때만 지운다.
 - **격리**: 포탈과 **다른 OS 계정**으로 돌고 포탈 프로세스를 보지 못한다(같은 계정이면 침해된 보안 서비스가 포탈 프로세스의 비밀을 읽을 수 있었다).
   설정 폴더를 가리고 파일 시스템을 읽기 전용 · 네트워크 없이 돌린다 — portal.env · 계정 파일을 읽지 못한다. 포탈은 그 계정의 그룹에만 들어가(`SupplementaryGroups=`)
   `/var/lib/vmware-portal-sec`(systemd 가 만든다 · 0750)의 소켓 · 토큰에 닿는다. 보안 기록과 계정은 `uninstall.sh --purge` 일 때만 지운다.
@@ -144,7 +144,8 @@ install.sh 가 계정 `vmportal-sec` 를 만들고 유닛을 설치 · 활성화
 - install.sh 가 보안 서비스 단위를 **깔지 않는 경우**(포탈은 그대로 설치되고 화면이 '설치 필요'): ① 계정 `vmportal-sec` 를 만들지 못함 ② 같은 이름의 계정이 이미 있는데
   시스템 계정이 아니거나 · 로그인 셸이 있거나 · 같은 이름의 그룹에 구성원이 있음(그 사람이 보안 서비스의 토큰 · 소켓에 닿는다 — 남의 계정을 고치지 않는다)
   ③ 그 계정이 설치 폴더의 런타임 · 앱에 닿지 못함(이미 있는 `$PREFIX` · `runtime` · `app` 을 0750 등으로 좁혀 둔 경우 — 예전 판을 umask 027 서버에 설치했으면 그렇다.
-  install.sh 는 이미 있는 폴더의 권한을 바꾸지 않는다: `chmod o+x` 로 통과만 연 뒤 다시 실행한다). 이때 지난 설치가 깐 보안 단위가 있으면 끄고 지운다
+  install.sh 는 이미 있는 폴더의 권한을 바꾸지 않는다: `chmod o+x` 로 통과만 연 뒤 다시 실행한다 · 설치 패키지를 일반 계정이 umask 027 로 풀었으면 앱 안쪽
+  파일까지 닫혀 있다 — root 로 `umask 022` 에서 다시 푼 뒤 실행한다). 이때 지난 설치가 깐 보안 단위가 있으면 끄고 지운다
   (보안 기록 `/var/lib/vmware-portal-sec` 은 그대로). 사유는 install.sh 출력의 ⚠ 줄에 있다.
 
 ## 운영 명령

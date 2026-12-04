@@ -88,7 +88,7 @@ describe('osSecurityText', () => {
     expect(T.supervisorText({ mode: 'not-installed', reason: 'no-unit' })).toMatch(/설치 필요/);
     expect(T.supervisorHint({ mode: 'not-installed', reason: 'no-unit' })).toMatch(/install\.sh 를 root 로/);
     expect(T.supervisorHint({ mode: 'not-installed', reason: 'windows' })).toMatch(/Windows .*Linux 포탈/);
-    expect(T.supervisorHint({ mode: 'not-installed', reason: 'unit-env' })).toMatch(/OSSEC_DIR 없음/);
+    expect(T.supervisorHint({ mode: 'not-installed', reason: 'unit-env' })).toMatch(/OSSEC_DIR 이 없거나 절대 경로가 아님/);
     for (const r of ['no-unit', 'windows', 'unit-env', 'off', undefined]) expect(T.notInstalledText(r).includes('`')).toBe(false);
     expect(T.isNotInstalled({ error: 'ossec-not-installed' })).toBe(true);
     expect(T.isNotInstalled({ error: 'ossec-unavailable' })).toBe(false);

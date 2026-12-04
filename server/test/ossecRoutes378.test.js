@@ -192,7 +192,7 @@ test('⑦ 설치 필요(not-installed) — 503 ossec-not-installed · 설치 안
 
 // 반증 3-5 · 5축 D1/D2 — 회차는 시작 때의 길에 묶인다. 도중에 데이터 원천이 바뀌면(길이 달라지면) 회차를 멈추고, 남은 결과 · 범위 알림 · 끝 기록을
 // 새 길(다른 서비스)로 보내지 않는다 — 데모 결과가 운영 보안 DB 로 가거나 진짜 대상이 '범위 밖' 이 되지 않게.
-test('⑧ 회차 도중 길이 바뀌면 멈춘다 — 남은 결과 · 범위 알림 · 끝 기록을 보내지 않는다', async () => {
+test('⑧ 회차 도중 길이 바뀌면 멈춘다 — 남은 결과 · 범위 알림을 보내지 않고, 끝 기록은 시작한 서비스에만', async () => {
   const MODE = OSSEC_MODE;
   await waitIdle();
   const before = (await call('own', 'GET', '/tools/os-security/runs')).j.runs.length;
@@ -212,5 +212,13 @@ test('⑧ 회차 도중 길이 바뀌면 멈춘다 — 남은 결과 · 범위 �
   const runs = (await call('own', 'GET', '/tools/os-security/runs')).j.runs;
   assert.equal(runs.length, before + 1, '시작 기록은 남는다(시작 때의 서비스)');
   const mine = runs.find((x) => x.id === r.runId);
-  assert.ok(mine && !mine.finished, '끝 기록은 새 길로 보내지 않는다(끝 기록 없음으로 보인다)');
+  // 끝 기록은 시작한 서비스(여기서는 데모 자식)로 — 보내지 않으면 '끝 기록 없음 · done 0' 으로 남았다(5축 N2)
+  assert.ok(mine && mine.finished, '끝 기록이 시작한 서비스에 남는다');
+  assert.match(mine.note, /데이터 원천이 바뀌어 회차를 멈췄습니다/);
+  assert.equal(mine.done, last.done);
+  // 주기 확인이 본 길과 지금의 길이 다르면 시작하지 않는다 · 주기 회차는 묶인 길의 설정이 꺼짐이면 시작하지 않는다(반증 3b-2)
+  assert.deepEqual(await RUN.startRun({ trigger: 'schedule', actor: '주기 점검', expectMode: 'systemd' }), { ok: false, reason: 'mode-changed', runId: null });
+  const off = await RUN.startRun({ trigger: 'schedule', actor: '주기 점검', expectMode: 'child' });
+  assert.deepEqual(off, { ok: false, reason: 'disabled', runId: null }, '주기 꺼짐(기본)이면 주기 회차를 만들지 않는다');
+  assert.equal(RUN.runnerStatus().running, null);
 });

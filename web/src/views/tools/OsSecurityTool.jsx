@@ -511,9 +511,11 @@ function Service({ svc, down }) {
   const missing = sup?.mode === 'not-installed' || sup?.mode === 'off' || isNotInstalled(down) || svc?.error === 'ossec-not-installed';
   const reason = sup?.reason || down?.reason || '';
   // 설치되지 않았으면 '설치하면' 의 구성(격리 단위)을 설명한다 — 지금 돌지 않는 서비스가 '막고 있다' 로 읽히지 않게(Chromium 판독)
-  const sandboxed = sup?.mode === 'systemd' || (missing && reason !== 'windows' && reason !== 'off');
+  const sandboxed = sup?.mode === 'systemd' || (missing && reason !== 'off');   // Windows 도 'Linux 격리 단위에서' 의 구성을 설명한다(카드 제목)
   const up = !!svc?.up && !down;
-  const unknown = missing ? '설치되지 않음' : '응답이 없어 알 수 없음';
+  // 값을 모르는 이유 — 꺼짐 · Windows 를 '설치되지 않음' 으로 부르지 않는다(5축 N3 · Chromium 판독)
+  const unknown = !missing ? '응답이 없어 알 수 없음' : reason === 'off' ? '꺼져 있음' : reason === 'windows' ? '이 서버에서는 쓸 수 없음' : '설치되지 않음';
+  const cardTitle = !missing ? '이 구성이 막는 것 · 못 막는 것' : reason === 'off' ? '켜면 이 구성이 막는 것 · 못 막는 것' : reason === 'windows' ? 'Linux 격리 단위에서 이 구성이 막는 것 · 못 막는 것' : '설치하면 이 구성이 막는 것 · 못 막는 것';
   return (
     <div className="oss-grid">
       <div className="oss-kpis">
@@ -532,7 +534,7 @@ function Service({ svc, down }) {
         </section>
       )}
       <section className="oss-card">
-        <h3>{missing ? '설치하면 이 구성이 막는 것 · 못 막는 것' : '이 구성이 막는 것 · 못 막는 것'} <span className="oss-dim">띄우는 방식: {supervisorText(sup)}</span></h3>
+        <h3>{cardTitle} <span className="oss-dim">띄우는 방식: {supervisorText(sup)}</span></h3>
         <ul className="oss-list">
           <li><Tag tone="ok">막는 것</Tag> 보안 분석이 포탈 화면을 느리게 하는 것 — 다른 프로세스 · 다른 DB 파일입니다.</li>
           <li><Tag tone="ok">막는 것</Tag> 보안 서비스 프로세스에 계정 · 비밀이 실리는 것 — vCenter · 게스트 계정과 portal.env 의 비밀은 포탈 프로세스에만 있습니다(보안 서비스는 계정 저장소를 불러오지 않고, 환경에 비밀을 받지 않습니다).</li>
@@ -541,7 +543,7 @@ function Service({ svc, down }) {
           <li><Tag tone="ok">막는 것</Tag> 보안 서비스를 거쳐 대상에 임의 명령이 가는 것 — 스크립트는 포탈 쪽 코드에 고정돼 있고 끼우는 값은 회차 표지 하나입니다.</li>
           {sup?.mode === 'child' && <li><Tag tone="bad">못 막는 것</Tag> 데모 · 개발 실행의 자식 프로세스는 OS 격리가 없습니다 — 데이터 원천이 mock(데모 자료)일 때만 이 길을 씁니다. 운영(live)에서는 격리 단위만 쓰고, 없으면 점검을 돌리지 않습니다.</li>}
           {/* 정정(5축 D6): 격리 단위면 '같은 계정' 이 아니다 — 포탈 계정이 설치 폴더(보안 서비스 코드)를 바꿀 수 있고 소켓 그룹에 들어 있어서 닿는다 */}
-          <li><Tag tone="bad">못 막는 것</Tag> 포탈 프로세스가 침해된 뒤 보안 기록 · 코드에 닿는 것 — {sup?.mode === 'child' ? '같은 서버 · 같은 계정입니다.' : '같은 서버에서 포탈 계정이 설치 폴더(보안 서비스 코드)를 바꿀 수 있고 보안 서비스 그룹에 들어 있습니다.'} 필요해지면 중앙 보안 서버로 옮깁니다.</li>
+          <li><Tag tone="bad">못 막는 것</Tag> 포탈 프로세스가 침해된 뒤 보안 기록 · 코드에 닿는 것 — {sup?.mode === 'child' ? '같은 서버 · 같은 계정입니다.' : reason === 'off' ? '같은 서버입니다(켠 뒤의 길에 따라 — 격리 단위면 포탈 계정이 설치 폴더를 바꿀 수 있고 보안 서비스 그룹에 들어 있습니다).' : '같은 서버에서 포탈 계정이 설치 폴더(보안 서비스 코드)를 바꿀 수 있고 보안 서비스 그룹에 들어 있습니다.'} 필요해지면 중앙 보안 서버로 옮깁니다.</li>
           <li><Tag tone="bad">못 막는 것</Tag> 점검 대상이 침해돼 출력을 지어내는 것 — 읽은 값은 대상에서 옵니다.</li>
         </ul>
       </section>

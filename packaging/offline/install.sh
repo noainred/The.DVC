@@ -811,7 +811,9 @@ if [[ -f "$SCRIPT_DIR/vmware-portal-sec.service" ]]; then
   if [[ $VP_SEC_UNIT -eq 1 ]] && ! vp_sec_can_run "$VP_SEC_USER"; then
     VP_SEC_UNIT=0
     echo "⚠ 보안 서비스 계정($VP_SEC_USER)이 $PREFIX 의 런타임 · 앱을 실행 · 읽지 못합니다(설치 폴더의 '기타 사용자' 읽기 · 실행 권한) — 보안 서비스 단위를 깔지 않습니다."
-    echo "  권한을 확인한 뒤(예: chmod o+rx $PREFIX $PREFIX/app $PREFIX/runtime) install.sh 를 다시 실행하세요. 포탈 화면은 '설치 필요' 를 보입니다."
+    echo "  ① 설치 폴더를 좁혀 두었으면 통과만 여세요: chmod o+x $PREFIX $PREFIX/app $PREFIX/runtime"
+    echo "  ② 설치 패키지를 일반 계정이 umask 027 등으로 풀었으면 앱 안쪽 파일까지 닫혀 있습니다(cp -a 가 그 권한을 옮긴다 — 반증 3b-4) —"
+    echo "     root 로 'umask 022' 에서 패키지를 다시 푼 뒤 install.sh 를 다시 실행하세요. 그때까지 포탈 화면은 '설치 필요' 를 보입니다."
   fi
 fi
 # 재점검 N5: 이번에 깔지 않는데 지난 설치의 단위가 남아 있으면 끄고 지운다 — 남겨 두면 포탈 단위(네 줄을 뺀)와 어긋난 단위가 부팅마다 뜬다

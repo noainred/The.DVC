@@ -80,7 +80,7 @@ test('② 길 — systemd 면 띄우지 않고, 데모(mock)만 자식, 그 밖�
   assert.ok(h.logs.some((m) => /\/var\/lib\/vmware-portal-sec/.test(m)), '단위의 폴더(StateDirectory)를 부른다 — 포탈이 만들지 않는다');
   h = harness({ env: { OSSEC_SERVICE: 'systemd' }, mock: false });
   assert.equal(SUP.startOssecService().reason, 'unit-env'); assert.equal(h.spawned.length, 0, '반쪽 단위는 자식으로 메우지 않는다');
-  assert.ok(h.logs.some((m) => /OSSEC_DIR 없음/.test(m)), '반쪽 단위를 알린다');
+  assert.ok(h.logs.some((m) => /OSSEC_DIR 이 없거나 절대 경로가 아님/.test(m)), '반쪽 단위를 알린다');
   h = harness({ env: { OSSEC_SERVICE: 'off' } });
   SUP.startOssecService(); assert.equal(h.spawned.length, 0);
   h = harness({ env: { PATH: '/bin', AUTH_SECRET: 'zz' }, mock: false });
@@ -310,4 +310,16 @@ test('⑥ 포탈 기동 · 종료 경로가 부른다', () => {
   assert.match(sup, /env: childEnv\(deps\.env, config\.configDir\)/, '자식 환경은 childEnv 로만');
   assert.doesNotMatch(sup, /\.\.\.process\.env|\.\.\.deps\.env/, '자식에 환경을 통째로 펼치지 않는다');
   assert.doesNotMatch(sup, /from '\.\/service\//, '포탈 쪽은 보안 서비스 코드(DB)를 불러오지 않는다');
+  // 데이터 원천을 바꾸는 관리자 라우트가 setDataSource 뒤에 길을 바로 다시 본다(5축 D13 · N4)
+  const vc = fs.readFileSync(path.join(HERE, '..', 'src', 'routes', 'admin', 'vcenters.js'), 'utf8');
+  const put0 = vc.indexOf("adminRouter.put('/data-source'");
+  const put = vc.slice(put0, vc.indexOf('adminRouter.', put0 + 10));
+  assert.ok(put.indexOf('setDataSource(') >= 0 && put.indexOf('ossecReconcileNow()') > put.indexOf('setDataSource('), 'PUT /data-source 가 setDataSource 뒤에 ossecReconcileNow 를 부른다');
+  // 화면의 설치 명령 계정 규칙 = install.sh vp_check_user 규칙(한쪽만 바뀌면 install.sh 가 거부할 명령을 보인다 — 5축 N4)
+  const inst = fs.readFileSync(path.join(HERE, '..', '..', 'packaging', 'offline', 'install.sh'), 'utf8');
+  const shRe = /\[\[ "\$1" =~ (\^[^ ]+\$) \]\]/.exec(inst.slice(inst.indexOf('vp_check_user()')))?.[1];
+  const modeSrc = fs.readFileSync(path.join(HERE, '..', 'src', 'ossec', 'mode.js'), 'utf8');
+  const jsRe = /const INSTALL_USER_RE = \/(.+)\/;/.exec(modeSrc)?.[1];
+  assert.ok(shRe && jsRe, `규칙을 찾지 못함 sh=${shRe} js=${jsRe}`);
+  assert.equal(jsRe, shRe, 'mode.js INSTALL_USER_RE 와 install.sh vp_check_user 의 규칙이 같다');
 });
