@@ -67,3 +67,5 @@ async function backfillPending(pending, ts, days) {
 }
 
 export function _resetVmperfDemoForTest() { _doneVc.clear(); _runningVc.clear(); }
+/** 테스트 전용 — 지금 채우는 중인 vCenter 수(샘플러가 기다리지 않고 띄운 백필이 끝났는지 시험이 본다). */
+export function _vmperfDemoRunningForTest() { return _runningVc.size; }
