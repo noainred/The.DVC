@@ -39,6 +39,7 @@ tr.hot td{background:rgba(239,68,68,.05)}
 .kpi .sub{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:11.5px;color:#8b9bb4}
 .kv{display:grid;grid-template-columns:96px minmax(0,1fr);gap:8px 12px;font-size:12.5px;padding:12px 16px}
 .kv dt{color:#aebbd0;font-weight:600;margin:0}.kv dd{margin:0;white-space:normal;min-width:0}
+.tab .n.hot{background:rgba(239,68,68,.22);color:#fca5a5}
 .tabsep{align-self:center;width:1px;height:18px;background:#243049;margin:0 6px}
 .xev table{border-collapse:collapse;width:100%}
 .xev th{font-size:12px;font-weight:600;color:#8b9bb4;text-align:left;padding:9px 10px;background:#0c1220;border-bottom:1px solid #243049;white-space:nowrap}
@@ -74,6 +75,8 @@ tr.hot td{background:rgba(239,68,68,.05)}
   </div>
 
   <nav style="display:flex;flex-wrap:wrap;border-bottom:1px solid #243049" aria-label="OS 보안 점검 탭">
+    <a class="tab" href="Summary.dc.html">종합 분석<span class="n hot">12</span></a>
+    <span class="tabsep" aria-hidden="true"></span>
     <a class="tab" href="Main.dc.html">전체 현황</a>
     <a class="tab" href="Hosts.dc.html">대상별<span class="n">6,062</span></a>
     <a class="tab" href="Checks.dc.html">항목별<span class="n">54</span></a>
