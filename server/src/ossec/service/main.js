@@ -53,6 +53,24 @@ export function watchAppVersion({ started = APP, read = readAppVersion, onChange
 }
 
 /**
+ * 부모 감시 — 포탈의 자식으로 떴을 때(OSSEC_PARENT_PID) 부모가 사라지면 onGone 한 번(반증 7 — 포탈이 SIGKILL 로 죽으면 고아로 남았다).
+ * kill(pid, 0) 이 ESRCH 면 없음 · EPERM 이면 있음(다른 계정 — 같은 계정이라 보통 없다).
+ */
+export function watchParent({ pid, kill = (p, sig) => process.kill(p, sig), onGone, intervalMs = 5_000, timers = { setInterval, clearInterval } }) {
+  if (!Number.isSafeInteger(pid) || pid <= 1) return { check: () => false, stop() {} };
+  let fired = false;
+  const check = () => {
+    if (fired) return false;
+    try { kill(pid, 0); return false; } catch (e) { if (e?.code !== 'ESRCH') return false; }
+    fired = true; onGone?.();
+    return true;
+  };
+  const t = timers.setInterval(check, intervalMs);
+  t?.unref?.();
+  return { check, stop: () => timers.clearInterval(t) };
+}
+
+/**
  * 서비스 하나를 띄운다(시험도 같은 함수를 쓴다). 소켓이 남아 있으면 — 아무도 듣지 않을 때만 지운다(살아 있는 서비스를 가로채지 않게).
  * @returns {Promise<{ server: net.Server, socketPath: string, close: () => Promise<void> }>}
  */
@@ -123,6 +141,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     process.on('SIGTERM', stop);
     process.on('SIGINT', stop);
     watchAppVersion({ onChange: (v) => { console.log(`[ossec] 판이 바뀌었습니다(${APP} → ${v}) — 새 코드로 다시 뜨도록 끝냅니다`); stop(); } });
+    const ppid = Number(process.env.OSSEC_PARENT_PID);
+    if (Number.isSafeInteger(ppid)) watchParent({ pid: ppid, onGone: () => { console.log(`[ossec] 부모 포탈(pid ${ppid})이 없어 끝냅니다 — 새 포탈이 다시 띄웁니다`); stop(); } });
   }, (e) => {
     console.error(`[ossec] 보안 서비스를 시작하지 못했습니다: ${String(e?.message || e).slice(0, 300)}`);
     process.exit(e?.code === 'already-running' ? EXIT_ALREADY_RUNNING : 1);

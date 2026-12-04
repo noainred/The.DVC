@@ -150,8 +150,8 @@ test('③-2 스크립트 결함 수정(5축 점검) — rpm 이 끝나지 않으
     const r0 = spawnSync('sh', [f], { encoding: 'utf8', env: { ...process.env, HOME: dir }, timeout: 120_000 });
     assert.match(r0.stdout, /^OSSEC1 (V L-SV-01 bad \S|E L-SV-01 )/m);
   }
-  // 쓸 수 있는 HOME 이 없는 계정은 /tmp 의 계정별 표지(잠금이 있어야 두 회차가 겹치지 않는다)
-  assert.match(SCR.buildLinuxScript({ nonce: NONCE }), /\nelse L="\/tmp\/\.portal-ossec-\$U\.lock"; fi\n/);
+  // 잠금 표지는 다른 계정이 먼저 만들 수 없는 곳에만(root /run · 자기 HOME) — /tmp 의 미리 아는 이름은 남이 만들어 두면 매 회차 겹침이었다(반증 5ⓑ — 앞 수정이 만든 결함)
+  assert.doesNotMatch(SCR.buildLinuxScript({ nonce: NONCE }), /\/tmp\//);
   // 1-10: root 가 아니고 쓸 수 있는 HOME 이 없으면 /tmp 의 계정별 표지 — 표지를 못 만들어도 '겹침' 으로 끝내지 않는다
   if (process.getuid?.() === 0) {
     const g = path.join(dir, 'nobody.sh');
@@ -161,7 +161,7 @@ test('③-2 스크립트 결함 수정(5축 점검) — rpm 이 끝나지 않으
     if (r.status === 0 || r.stdout) {
       const p = PAR.parseOutput(r.stdout, { os: 'linux', nonce: NONCE });
       assert.equal(p.ok, true, `쓸 수 있는 HOME 이 없어도 점검한다: ${p.reason} ${r.stderr.slice(0, 200)}`);
-      assert.equal(fs.existsSync('/tmp/.portal-ossec-65534.lock'), false, '끝나면 표지를 지운다');
+      assert.equal(fs.existsSync('/tmp/.portal-ossec-65534.lock'), false, '/tmp 에 표지를 만들지 않는다');
     }
   }
   fs.rmSync(dir, { recursive: true, force: true });
@@ -173,7 +173,7 @@ test('③-2 스크립트 결함 수정(5축 점검) — rpm 이 끝나지 않으
   assert.match(w, /finally \{ if \(\$wd\) \{ try \{ Stop-Process -Id \$wd\.Id -Force \} catch \{\} \}/);
   // 2-4: 게스트 도우미가 출력 파일을 0600 으로 만든다(돌아가는 동안 다른 사용자가 빈 암호 계정 이름을 읽지 않게)
   const go = fs.readFileSync(new URL('../src/gpu/guestops.js', import.meta.url), 'utf8');
-  assert.match(go, /args: `-c "umask 077; sh \$\{scriptPath\} 1>\$\{outFile\} 2>\$\{errFile\}"`/);
+  assert.match(go, /args: `-c "umask 077; set -C; sh \$\{scriptPath\} 1>\$\{outFile\} 2>\$\{errFile\}"`/, '0600 · 이미 있는 파일을 열지 않는다(반증 5ⓐ)');
 });
 
 test('④ 해석기 — 다른 회차 · 겹침 · OS 불일치 · 모르는 줄 · 둘째 머리 · 길이 상한 · 제어 문자', () => {

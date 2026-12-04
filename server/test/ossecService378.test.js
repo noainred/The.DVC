@@ -49,7 +49,14 @@ test('① 설정 연산 — rev · 사유 · 기한 · 겹침 · 모르는 연�
   const tid = 'vm|vcA|4200aaaa-0000-0000-0000-000000000001';
   assert.throws(() => CFG.applyConfigOp(c1, { op: 'exclude-add', rev: 1, targetId: tid, reason: '', until: NOW + DAY }, ctx()), /사유/);
   assert.throws(() => CFG.applyConfigOp(c1, { op: 'exclude-add', rev: 1, targetId: tid, reason: '운영 중단 기간' }, ctx()), /기한/);
-  assert.throws(() => CFG.applyConfigOp(c1, { op: 'exclude-add', rev: 1, targetId: tid, reason: '운영 중단 기간', until: NOW - 1 }, ctx()), /뒤여야/);
+  assert.throws(() => CFG.applyConfigOp(c1, { op: 'exclude-add', rev: 1, targetId: tid, reason: '운영 중단 기간', until: NOW - 1 }, ctx()), /하루 뒤/);
+  // 반증 6 — 이상한 형 · 보이지 않는 사유 · 0일 기한을 받았다
+  for (const bad of [{ until: NOW + 1 }, { until: String(NOW + 2 * DAY) }, { until: `0x${(NOW + 2 * DAY).toString(16)}` }, { until: [NOW + 2 * DAY] }]) {
+    assert.throws(() => CFG.applyConfigOp(c1, { op: 'exclude-add', rev: 1, targetId: tid, reason: '운영 중단 기간', ...bad }, ctx()), /기한/, JSON.stringify(bad));
+  }
+  for (const reason of ['\u200b\u200b\u200b', '\u202e\u2066', {}, ['ab'], 12]) {
+    assert.throws(() => CFG.applyConfigOp(c1, { op: 'exclude-add', rev: 1, targetId: tid, reason, until: NOW + 2 * DAY }, ctx()), /사유/, JSON.stringify(reason));
+  }
   assert.throws(() => CFG.applyConfigOp(c1, { op: 'exclude-add', rev: 1, targetId: tid, reason: '운영 중단 기간', until: NOW + 366 * DAY }, ctx()), /최장 365일/);
   assert.throws(() => CFG.applyConfigOp(c1, { op: 'exclude-add', rev: 1, targetId: 'bad id;rm', reason: '운영 중단 기간', until: NOW + DAY }, ctx()), /대상 id/);
   const c2 = CFG.applyConfigOp(c1, { op: 'exclude-add', rev: 1, targetId: tid, name: 'kr-db-01', vcenterId: 'vcA', reason: '운영 중단 기간', until: NOW + 30 * DAY }, ctx());
@@ -390,6 +397,26 @@ test('⑥-2 실제 모듈 그래프 — 보안 서비스 프로세스가 평가 
   assert.ok(loaded.includes(path.join('ossec', 'service', 'handlers.js')), '훅이 그래프를 센다');
   const BAD = /^(config\.js|store\.js|security\/|auth\/|vcenter\/|gpu\/|bmstor\/|sshaccess\/|winrm\/|serverinfo\/)/;
   assert.deepEqual(loaded.filter((f) => BAD.test(f.split(path.sep).join('/'))), [], '보안 서비스가 불러오면 안 되는 모듈');
+  fs.rmSync(d, { recursive: true, force: true });
+});
+
+test('⑦-2 부모 감시 — 포탈이 사라지면 자식이 스스로 끝난다(반증 7 — SIGKILL 된 포탈의 자식이 고아로 남았다)', async () => {
+  const timers = { setInterval: () => ({ unref() {} }), clearInterval: () => {} };
+  let gone = 0; let alive = true;
+  const w = SVC.watchParent({ pid: 4242, kill: () => { if (!alive) throw Object.assign(new Error('x'), { code: 'ESRCH' }); }, onGone: () => { gone += 1; }, timers });
+  assert.equal(w.check(), false);
+  const wp = SVC.watchParent({ pid: 4243, kill: () => { throw Object.assign(new Error('x'), { code: 'EPERM' }); }, onGone: () => { gone += 10; }, timers });
+  assert.equal(wp.check(), false, 'EPERM 은 살아 있다');
+  alive = false;
+  assert.equal(w.check(), true); assert.equal(w.check(), false); assert.equal(gone, 1, '한 번만');
+  assert.equal(SVC.watchParent({ pid: 1, onGone: () => { gone += 100; }, timers }).check(), false, 'pid 1 · 틀린 값은 보지 않는다');
+  if (process.platform === 'win32') return;
+  // 실제 — 이미 끝난 프로세스의 pid 를 부모로 주면 5초 남짓 안에 끝난다
+  const dead = spawnSync(process.execPath, ['-e', '0']).pid;
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'ossec-orphan-'));
+  const child = spawn(process.execPath, ['--experimental-sqlite', path.join(SRC, 'ossec', 'service', 'main.js')], { env: { PATH: process.env.PATH, CONFIG_DIR: d, OSSEC_PARENT_PID: String(dead) }, stdio: 'ignore' });
+  const code = await new Promise((r) => { const t = setTimeout(() => { child.kill('SIGKILL'); r('timeout'); }, 15_000); child.once('exit', (c) => { clearTimeout(t); r(c); }); });
+  assert.equal(code, 0, '부모가 없으면 정상 종료');
   fs.rmSync(d, { recursive: true, force: true });
 });
 

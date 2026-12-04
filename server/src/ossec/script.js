@@ -33,14 +33,18 @@ PATH=/usr/sbin:/usr/bin:/sbin:/bin:$PATH
 LC_ALL=C
 export PATH LC_ALL
 U=$(id -u 2>/dev/null)
+L=""
 if [ "$U" = "0" ] && [ -d /run ]; then L=/run/portal-ossec.lock
-elif [ -n "$HOME" ] && [ -d "$HOME" ] && [ -w "$HOME" ]; then L="$HOME/.portal-ossec.lock"
-else L="/tmp/.portal-ossec-$U.lock"; fi
+elif [ -n "$HOME" ] && [ -d "$HOME" ] && [ -w "$HOME" ]; then L="$HOME/.portal-ossec.lock"; fi
 o() { printf 'OSSEC1 %s\n' "$*"; }
-# busy only when another check really holds the lock (the directory exists); if the lock cannot be made at all, run without it
-if mkdir "$L" 2>/dev/null; then trap 'rmdir "$L" 2>/dev/null' EXIT
-elif [ -d "$L" ]; then
-  if [ -n "$(find "$L" -maxdepth 0 -mmin +30 2>/dev/null)" ] && rmdir "$L" 2>/dev/null && mkdir "$L" 2>/dev/null; then trap 'rmdir "$L" 2>/dev/null' EXIT; else o "H nonce=$N busy=1"; exit 0; fi
+# the lock lives only where other accounts cannot create it first (root: /run, others: own HOME). no shared /tmp name:
+# another account could create it in advance and keep every run busy. without a usable place, run without the lock.
+# busy only when another check really holds the lock (the directory exists).
+if [ -n "$L" ]; then
+  if mkdir "$L" 2>/dev/null; then trap 'rmdir "$L" 2>/dev/null' EXIT
+  elif [ -d "$L" ]; then
+    if [ -n "$(find "$L" -maxdepth 0 -mmin +30 2>/dev/null)" ] && rmdir "$L" 2>/dev/null && mkdir "$L" 2>/dev/null; then trap 'rmdir "$L" 2>/dev/null' EXIT; else o "H nonce=$N busy=1"; exit 0; fi
+  fi
 fi
 trap 'exit 1' HUP INT TERM PIPE
 renice -n 19 -p $$ >/dev/null 2>&1

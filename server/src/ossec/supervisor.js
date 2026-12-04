@@ -31,11 +31,13 @@ const WATCHDOG_MISSES = 3;      // 3번 연속 응답이 없으면 끝내고 다
 const ENV_KEEP = Object.freeze(['PATH', 'TZ', 'LANG', 'LC_ALL', 'SystemRoot', 'SYSTEMROOT', 'windir', 'TEMP', 'TMP', 'ComSpec', 'PATHEXT']);
 
 /** 자식에 넘길 환경 — 고른 이름만. */
-export function childEnv(env = process.env, configDir = config.configDir) {
+export function childEnv(env = process.env, configDir = config.configDir, parentPid = process.pid) {
   const out = {};
   for (const k of ENV_KEEP) if (typeof env[k] === 'string' && env[k]) out[k] = env[k];
   out.CONFIG_DIR = configDir;
   out.NODE_ENV = 'production';
+  // 부모(포탈)가 SIGKILL 로 죽으면 자식이 고아로 남았다(반증 7) — 자식이 이 pid 가 살아 있는지 보고 스스로 끝낸다(main.js watchParent)
+  out.OSSEC_PARENT_PID = String(parentPid);
   return out;
 }
 /** OSSEC_SERVICE → 길. 모르는 값은 'child'(기본). */

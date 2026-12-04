@@ -15,7 +15,8 @@ import { checkById } from './catalog.js';
 
 export const CONFIG_V = 1;
 export const MAX_DAYS = 365;
-export const LIMITS = Object.freeze({ exclusions: 5000, exceptions: 5000, selected: 20_000, reason: 200, vcenters: 200 });
+// selected 는 통신 요청 상한(1MB)에 들어가게(대상 id 약 60자 × 1만 ≈ 0.6MB — 반증 6: 2만이면 상한을 넘어 400 안내 대신 500 이었다)
+export const LIMITS = Object.freeze({ exclusions: 5000, exceptions: 5000, selected: 10_000, reason: 200, vcenters: 200 });
 const DAY = 86_400_000;
 // 대상 id — VM 은 `vm|<vCenter id>|<instanceUuid>`(재등록 · 이름 변경에도 같다 — 설계 §10 D-22), instanceUuid 가 없으면 `vmid|<VM id>`(runner.js targetIdOf).
 // 대상 id — `vm|<encodeURIComponent(vCenter id)>|<instanceUuid>` · `vmid|<encodeURIComponent(VM id)>`(runner.js targetIdOf).
@@ -61,16 +62,21 @@ export function normalizeConfig(doc) {
 }
 
 const bad = (msg) => Object.assign(new Error(msg), { status: 400, code: 'invalid' });
+/** 기한 하한 — 화면은 '1일' 부터 받는다. 시계 차이를 위해 하루에서 한 시간을 뺀다(반증 6 — 지금 + 1ms 같은 0일 기한을 받았다). */
+const UNTIL_MIN_MS = DAY - 3_600_000;
 function untilOf(v, now) {
-  const u = Number(v);
-  if (!Number.isSafeInteger(u)) throw bad('기한(날짜)이 필요합니다');
-  if (u <= now) throw bad('기한은 지금보다 뒤여야 합니다');
-  if (u > now + MAX_DAYS * DAY) throw bad(`기한은 최장 ${MAX_DAYS}일입니다`);
-  return u;
+  // 수만(배열 · 16진 글자 · '1e15' 같은 글자를 Number() 로 바꿔 받지 않는다 — 반증 6)
+  if (typeof v !== 'number' || !Number.isSafeInteger(v)) throw bad('기한(날짜)이 필요합니다');
+  if (v < now + UNTIL_MIN_MS) throw bad('기한은 하루 뒤부터입니다');
+  if (v > now + MAX_DAYS * DAY) throw bad(`기한은 최장 ${MAX_DAYS}일입니다`);
+  return v;
 }
+/** 보이지 않는 글자(폭 없는 공백 · 방향 표시 · BOM) — 사유의 길이를 셀 때 뺀다(반증 6 — 그 글자만으로 된 사유를 받았다). */
+const INVISIBLE_RE = /[\u200b-\u200f\u2028-\u202f\u2060-\u206f\ufeff\u00ad\u034f\u180e]/g;
 function reasonOf(v) {
+  if (typeof v !== 'string') throw bad('사유는 글자여야 합니다');   // 객체가 '[object Object]' 로 저장됐다(반증 6)
   const r = cleanText(v, LIMITS.reason + 1);
-  if (r.length < 2) throw bad('사유를 적어 주세요(2자 이상)');
+  if (r.replace(INVISIBLE_RE, '').trim().length < 2) throw bad('사유를 적어 주세요(보이는 글자 2자 이상)');
   if (r.length > LIMITS.reason) throw bad(`사유는 ${LIMITS.reason}자까지입니다`);
   return r;
 }

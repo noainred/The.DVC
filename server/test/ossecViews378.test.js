@@ -57,13 +57,13 @@ test('① 예외는 조회 때 — 새 예외는 바로 · 만료 · 풀기는 �
   assert.equal(ingest(t, { sshRoot: 'yes' }).state, 'ok');
   assert.equal(item(t.id, 'L-SSH-01').result, 'fail');
   const before = q('target', { id: t.id });
-  const c = cfg({ op: 'exception-add', targetId: t.id, checkId: 'L-SSH-01', reason: '점검 창 대기', until: clock + 1 * H });
+  const c = cfg({ op: 'exception-add', targetId: t.id, checkId: 'L-SSH-01', reason: '점검 창 대기', until: clock + DAY });
   assert.equal(item(t.id, 'L-SSH-01').result, 'exception', '건 즉시(다시 점검하지 않아도)');
   const after = q('target', { id: t.id });
   assert.equal(after.fail, before.fail - 1); assert.equal(after.exception, 1);
   assert.ok(after.score > before.score, '분모에서 빠져 점수가 오른다');
   assert.equal(after.rev, c.rev, '상세가 설정 판을 싣는다(예외 · 빼기를 저장할 때 설정 전체를 다시 읽지 않게)');
-  clock += 2 * H;   // 만료
+  clock += DAY + H;   // 만료
   assert.equal(item(t.id, 'L-SSH-01').result, 'fail', '만료되면 다음 점검 전에도 원래 결과(재현된 결함: 계속 exception · 점수 100)');
   assert.equal(q('overview').totals.highFail >= 1, true);
   cfg({ op: 'exception-add', targetId: `vm|vcA|u-1`, checkId: 'L-AC-04', reason: '다른 항목', until: clock + DAY });
@@ -161,4 +161,21 @@ test('⑥ 관리자가 아닌 계정으로 읽은 대상은 점수를 내지 않
   assert.ok(o.noAdmin >= 1);
   ingest(t, {});   // 같은 대상을 root 로 다시 — 점수가 난다
   assert.equal(q('target', { id: t.id }).scoreState, 'ok');
+});
+
+test('⑦ 조회 캐시 — 같은 세대 · 10초 안이면 다시 세지 않고, 결과 · 설정이 바뀌거나 시간이 지나면 다시 센다(반증 4ⓒ)', () => {
+  const o1 = q('overview').totals.targets;
+  // 세대를 건드리지 않고 DB 만 바꾼다(캐시가 실제로 쓰이는지 보려고) — 10초 안에는 그대로
+  db.prepare("UPDATE latest SET gone_at = ? WHERE target_id = ?").run(clock, T(2).id);
+  assert.equal(q('overview').totals.targets, o1, '10초 안 · 같은 세대 — 캐시');
+  clock += 11_000;
+  assert.equal(q('overview').totals.targets, o1 - 1, '시간이 지나면 다시 센다(예외 만료도 이렇게 따라간다)');
+  // 결과 넣기 하나만으로(회차 시작 없이) 세대가 바뀌는지 — 회차 시작도 세대를 바꾸므로 따로 본다
+  const runId = `r${++runSeq}`; h.run({ phase: 'begin', id: runId, trigger: 'manual', actor: 'admin', planned: 2 });
+  const o2 = q('overview').totals.targets;
+  const nonce = SCR.newNonce();
+  h.ingest({ runId, target: T(50), nonce, output: { stdout: out(nonce, {}), stderr: '' } });
+  assert.equal(q('overview').totals.targets, o2 + 1, '결과가 들어오면(세대) 바로 다시 센다');
+  assert.ok(q('overview').totals.targets > 0);
+  assert.equal(h.query({ view: 'overview', scope: { vcenters: ['vcZ'] }, detail: true }).totals.targets, 0, '범위마다 따로(전체 범위의 캐시가 범위 계정에 새지 않는다)');
 });

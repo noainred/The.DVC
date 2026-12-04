@@ -45,8 +45,9 @@ function harness({ env = {}, health = async () => ({ ok: true }), watchdog = 0 }
 
 test('① 자식 환경 — 고른 이름만, 비밀 없음', () => {
   const env = { PATH: '/usr/bin', TZ: 'Asia/Seoul', AUTH_SECRET: 's3cret', CENTRAL_TOKEN: 'tok', VCENTER_PASSWORD: 'pw', SMTP_PASS: 'x', NODE_OPTIONS: '--require /evil.js', SystemRoot: 'C:\\Windows' };
-  const e = SUP.childEnv(env, '/etc/vmware-portal');
-  assert.deepEqual(Object.keys(e).sort(), ['CONFIG_DIR', 'NODE_ENV', 'PATH', 'SystemRoot', 'TZ']);
+  const e = SUP.childEnv(env, '/etc/vmware-portal', 4242);
+  assert.deepEqual(Object.keys(e).sort(), ['CONFIG_DIR', 'NODE_ENV', 'OSSEC_PARENT_PID', 'PATH', 'SystemRoot', 'TZ']);
+  assert.equal(e.OSSEC_PARENT_PID, '4242', '자식이 부모가 살아 있는지 본다(반증 7)');
   assert.equal(e.CONFIG_DIR, '/etc/vmware-portal');
   for (const v of Object.values(e)) assert.ok(!/s3cret|tok|pw|evil/.test(v), v);
 });

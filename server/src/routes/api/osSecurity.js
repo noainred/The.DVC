@@ -166,6 +166,8 @@ export function registerOsSecurity(api) {
     const b = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
     const r = b.req && typeof b.req === 'object' && !Array.isArray(b.req) ? b.req : null;
     if (!r) return res.status(400).json({ ok: false, error: 'invalid', message: '설정 연산이 없습니다' });
+    // 보안 서비스 통신 상한(1MB) 안으로 — 넘으면 500 이 아니라 400 으로 안내(반증 6)
+    if (JSON.stringify(r).length > 900_000) return res.status(400).json({ ok: false, error: 'invalid', message: '설정 요청이 너무 큽니다 — 고른 대상을 줄여 주세요' });
     try {
       // 빼기 · 예외의 이름 · vCenter 는 화면이 보낸 값이 아니라 인벤토리 값으로 채운다(인벤토리에 없으면 — 지운 VM — 보낸 값을 정제해 둔다).
       if ((r.op === 'exclude-add' || r.op === 'exception-add') && typeof r.targetId === 'string') {

@@ -102,6 +102,22 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
   };
   let lastIngestAt = null;
   let ingestTick = 0;
+  /*
+   * 조회 캐시(반증 4ⓒ — 6천 대면 현황 · 항목별 한 번에 70ms 안팎 · 뷰어가 잇달아 부르면 health 가 시한을 넘겨 감시가 자식을 끝냈다).
+   * 세대(gen)가 바뀌면(결과 · 회차 · 설정 · 범위 알림) 버린다 · 예외 만료처럼 시각만으로 바뀌는 것은 MEMO_MS 로 따라간다.
+   */
+  const MEMO_MS = 10_000;
+  let gen = 0;
+  const memo = new Map();
+  const bump = () => { gen += 1; memo.clear(); };
+  const memoized = (key, fn) => {
+    const t = now(); const m = memo.get(key);
+    if (m && m.gen === gen && t - m.at >= 0 && t - m.at < MEMO_MS) return m.v;
+    const v = fn();
+    if (memo.size > 200) memo.clear();
+    memo.set(key, { v, gen, at: t });
+    return v;
+  };
 
   const loadCfg = () => { const r = st.getCfg.get(); let d = null; try { d = r ? JSON.parse(r.v) : null; } catch { d = null; } return normalizeConfig(d); };
   const rowsInScope = (scope) => st.latestAll.all().filter((r) => !scope || scope.has(r.vcenter_id));
@@ -162,10 +178,12 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
       const skipped = a.skipped && typeof a.skipped === 'object' ? Object.fromEntries(Object.entries(a.skipped).filter(([k, v]) => /^[a-zA-Z]{1,24}$/.test(k) && Number.isSafeInteger(v)).slice(0, 20)) : {};
       st.runAbandon.run(id);
       st.runBegin.run(id, now(), a.trigger, cleanValue(a.actor).slice(0, 80), planned, JSON.stringify(skipped));
+      bump();
       return { ok: true };
     }
     if (a.phase === 'end') {
       st.runEnd.run(now(), Number.isSafeInteger(a.done) ? a.done : 0, cleanValue(a.note).slice(0, 300), id);
+      bump();
       const r = st.runOne.get(id);
       return r ? runView(r) : null;
     }
@@ -205,6 +223,7 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
       }
       db.exec('COMMIT');
     } catch (e) { try { db.exec('ROLLBACK'); } catch { /* 이미 끝남 */ } throw e; }
+    if (marked || cleared) bump();
     return { marked, cleared };
   }
 
@@ -250,6 +269,7 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
       db.exec('COMMIT');
     } catch (e) { try { db.exec('ROLLBACK'); } catch { /* 이미 끝남 */ } throw e; }
     lastIngestAt = at;
+    bump();
     if ((++ingestTick % 500) === 0) { try { pruneHistory(db, at); } catch { /* 다음 차례에 */ } }
     return { state, reason, score: sum?.score ?? null, scoreState: sum?.scoreState ?? 'none', highFail: sum?.highFail ?? 0 };
   }
@@ -390,8 +410,8 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
     const detail = a.detail === true;
     const needDetail = () => { if (!detail) throw bad('관리자만 볼 수 있는 내용입니다', 403, 'forbidden'); };
     switch (a.view) {
-      case 'overview': return overview(scope);
-      case 'checks': return checks(scope);
+      case 'overview': return memoized(`ov|${scope ? [...scope].sort().join('\u0000') : '*'}`, () => overview(scope));
+      case 'checks': return memoized(`ck|${scope ? [...scope].sort().join('\u0000') : '*'}`, () => checks(scope));
       case 'check': needDetail(); return check(scope, a.params?.id);
       case 'targets': needDetail(); return targets(scope, a.params || {});
       case 'target': needDetail(); return target(scope, a.params?.id);
@@ -407,6 +427,7 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
       const cur = loadCfg();
       const next = applyConfigOp(cur, a.req, { now: now(), actor: String(a.actor || ''), newId: () => `x${now().toString(36)}${(++idSeq).toString(36)}` });
       st.putCfg.run(JSON.stringify(next), now());
+      bump();
       return next;
     }
     throw bad('설정 연산이 틀렸습니다');
