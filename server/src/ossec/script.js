@@ -68,9 +68,10 @@ if [ -d /etc/pam.d ]; then
   PD=$(printf '%s\n' "$PF" | grep -oE 'deny=[0-9]+' | head -n 1 | cut -d= -f2)
   o "V L-AC-03 pam_deny $PD"
   if [ -r /etc/security/faillock.conf ]; then
-    # drop a trailing comment ('deny = 10 # note'). a value that is there but not a number is unread, not the default 3
+    # pam_faillock reads 'name = value' and 'name value' (the '=' is optional), drops a trailing comment ('deny = 10 # note'),
+    # and the last line wins - read the same way. a value that is there but not a number is unread, not the default 3
     # (only when the pam line has no deny - the pam line wins over the file)
-    CD=$(grep -E '^[[:space:]]*deny[[:space:]]*=' /etc/security/faillock.conf 2>/dev/null | tail -n 1 | cut -d= -f2- | sed 's/#.*//' | tr -d ' \t\r')
+    CD=$(grep -E '^[[:space:]]*deny([[:space:]]|=|$)' /etc/security/faillock.conf 2>/dev/null | tail -n 1 | tr -d '\r' | sed -e 's/#.*//' -e 's/^[[:space:]]*deny[[:space:]=]*//' -e 's/[[:space:]]*$//')
     if [ -z "$CD" ] || printf '%s\n' "$CD" | grep -qxE '[0-9]+'; then o "V L-AC-03 conf_deny $CD"
     elif [ -z "$PD" ]; then o "E L-AC-03 fail"; fi
   fi

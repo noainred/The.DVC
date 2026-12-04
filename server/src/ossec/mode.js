@@ -65,6 +65,8 @@ export const SEC_USER = 'vmportal-sec';
  * install.sh `vp_check_prefix` 와 같은 규칙(점검 R15 — 어긋나면 install.sh 가 거부할 명령을 보였다): 영문 · 숫자 · . _ - / 만 쓴 절대 경로 · '..' · '.' 조각 불가 ·
  * 시스템 최상위 폴더 자체 불가 · bin/boot/dev/etc/lib…/proc/root/run/sbin/sys/snap/lost+found 아래 불가 · usr/var/home 바로 아래(공용 폴더) 불가.
  * 시험(`ossecDbg1R`)이 install.sh 의 함수를 같은 입력으로 돌려 대조한다.
+ * 두 표의 'lost+found' 는 닿지 않는 항목이다 — '+' 가 앞의 글자 규칙에서 먼저 거부된다(2회차 D3). install.sh 의 case 문에도 같은 항목이 있어
+ * 줄마다 대조하기 쉽게 그대로 둔다(지워도 결과는 같다 — 대조 시험이 '/lost+found/x' 를 둘 다 거부함을 고정).
  */
 const PREFIX_TOP_SYS = new Set(['', 'bin', 'boot', 'dev', 'etc', 'lib', 'lib32', 'lib64', 'libx32', 'proc', 'root', 'run', 'sbin', 'sys', 'usr', 'var', 'home', 'opt', 'srv', 'tmp', 'mnt', 'media', 'snap', 'lost+found']);
 const PREFIX_TOP_DENY = new Set(['bin', 'boot', 'dev', 'etc', 'lib', 'lib32', 'lib64', 'libx32', 'proc', 'root', 'run', 'sbin', 'sys', 'snap', 'lost+found']);

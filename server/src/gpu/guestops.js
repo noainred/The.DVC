@@ -240,6 +240,49 @@ function deleteGuestFile(c, fileManager, vmRef, auth, guestPath) {
   c.callRaw(`<DeleteFileInGuest xmlns="urn:vim25"><_this type="GuestFileManager">${fileManager}</_this>${vmRef}${auth}` +
     `<filePath>${esc(guestPath)}</filePath></DeleteFileInGuest>`).catch(() => {});
 }
+/** 게스트 폴더를 안의 파일째 지운다(DeleteDirectoryInGuest recursive) — 실패해도 조용히(파일 삭제와 같다). 우리가 만든 것이 확인된 출력 폴더에만 쓴다. */
+function deleteGuestDir(c, fileManager, vmRef, auth, dirPath) {
+  c.callRaw(`<DeleteDirectoryInGuest xmlns="urn:vim25"><_this type="GuestFileManager">${fileManager}</_this>${vmRef}${auth}` +
+    `<directoryPath>${esc(dirPath)}</directoryPath><recursive>true</recursive></DeleteDirectoryInGuest>`).catch(() => {});
+}
+
+/**
+ * v3.78(점검 R2 → 2회차 R2-H1): Linux 게스트에서 출력을 받는 **전용 폴더**의 끝 코드 — 폴더를 배타적으로 만들지 못했으면(그 이름에 무엇이든 이미 있음 —
+ * 다른 계정이 먼저 만듦) 명령을 돌리지 않고 이 값으로 끝난다. 이 값이면 그 자리는 남의 것이라 읽지도 지우지도 않는다(`outputBlocked`).
+ * 명령 자신이 이 값으로 끝나도 같은 길이다(쓰는 명령 없음).
+ */
+export const OUT_BLOCKED_EXIT = 113;
+const OUT_DIR_RE = /^\/tmp\/[a-z][a-z-]{0,30}-[0-9a-f]{24}$/;
+/** 출력 폴더 이름 — /tmp/<접두>-<무작위 96비트>. 이름은 StartProgramInGuest 인자로 게스트의 /proc/<pid>/cmdline 에 보이므로 **비밀이 아니다**(방어는 아래 mkdir). */
+export const guestOutDir = (prefix) => `/tmp/${prefix}-${crypto.randomBytes(12).toString('hex')}`;
+/**
+ * Linux `sh -c` 실행 줄(순수 함수 — 시험이 실제 sh · bash --posix 로 돌린다).
+ * 2회차 R2-H1(반증 재현 20회 중 17회 위조 통과): 예전 줄 `set -C; true >OUT || exit 113` 은 **일반 파일** 선점만 막았다 — set -C(noclobber)는
+ * 이미 있는 일반 파일이 아닌 것(FIFO · /dev/null 로 가는 링크 · bash 에서 FIFO 로 가는 링크)을 그대로 연다. 출력 이름은 명령줄로 보이니, 다른 계정이
+ * 그 이름에 FIFO 를 먼저 만들면 진짜 출력(회차 표지 nonce 포함)을 읽고, 끝난 뒤 그 nonce 를 담은 위조 결과 파일로 바꿔 둘 수 있었다.
+ * ('O_EXCL 로 바꿔치지 못하게' 라던 옛 주석은 틀린 주장이었다 — 정정.)
+ * 이제 출력은 /tmp 에 직접 두지 않는다: `mkdir -m 700 DIR` 이 먼저 **전용 폴더**를 만든다. mkdir(2) 는 그 이름에 무엇이든(파일 · 폴더 · 링크 —
+ * 매달린 링크 포함 · FIFO) 있으면 실패하고 마지막 이름의 링크를 따라가지 않는다. 만든 뒤에는 0700 · 우리 계정 소유라 다른 계정이 그 **안**에
+ * 아무것도 만들거나 바꾸지 못하고, /tmp 는 sticky 라 폴더 자체를 지우거나 바꿔치지도 못한다. 못 만들면 명령을 돌리지 않고 OUT_BLOCKED_EXIT.
+ * @param {{ dir: string, cmd: string }} o  dir = guestOutDir(...) · cmd = 코드가 만든 명령(바깥 입력 아님 · `{ cmd; }` 로 묶어 명령 전체의 출력이 폴더로 간다)
+ */
+export function linuxRunLine({ dir, cmd }) {
+  if (!OUT_DIR_RE.test(String(dir))) throw new Error('게스트 출력 폴더 이름이 형식이 아닙니다');
+  const o = outPathsOf(dir);
+  return `umask 077; mkdir -m 700 ${dir} || exit ${OUT_BLOCKED_EXIT}; { ${cmd}; } 1>${o.out} 2>${o.err}`;
+}
+/** 출력 폴더 안의 표준 출력 · 오류 파일 경로. */
+export const outPathsOf = (dir) => ({ out: `${dir}/cmd.out`, err: `${dir}/cmd.err` });
+/**
+ * ListProcessesInGuest 응답 하나를 읽는다 — 끝났나 · 끝 코드 · (끝나지 않았으면) 그 pid 가 돌고 있음을 봤나.
+ * 출력 폴더가 우리 것인지는 '끝 코드가 있고 113 이 아님' 또는 '돌고 있는 것을 봄'(mkdir 은 첫 명령이다)으로만 안다.
+ * 둘 다 모르면(끝났는데 끝 코드 없음 · 응답을 한 번도 못 받음 — vSphere 는 끝난 뒤 5분 안에 물으면 끝 코드를 준다) 예전처럼 읽되
+ * **지우지는 않는다**(남의 폴더 — 링크일 수도 있다 — 를 통째로 지우지 않게). 113 이 확인되면 읽지도 지우지도 않는다.
+ */
+function procState(listXml, pid) {
+  if (/<endTime>/.test(listXml)) { const ec = /<exitCode>(-?\d+)<\/exitCode>/.exec(listXml); return { ended: true, exitCode: ec ? Number(ec[1]) : null, running: false }; }
+  return { ended: false, exitCode: null, running: new RegExp(`<pid>${pid}</pid>`).test(listXml) };
+}
 
 /**
  * Run nvidia-smi in one guest and return parsed GPU rows.
@@ -253,12 +296,20 @@ export async function collectVmGpu(c, vmMoref, creds, { isWindows, timeoutMs = 2
   const vmRef = `<vm type="VirtualMachine">${vmMoref}</vm>`;
   // stdout/stderr 분리 캡처(쉘 리다이렉트). stderr를 버리지 않아야 원인 진단 가능.
   const ts = tmpId();
-  const outFile = isWindows ? `C:\\Windows\\Temp\\nvsmi_${ts}.out` : `/tmp/nvsmi_${ts}.out`;
-  const errFile = isWindows ? `C:\\Windows\\Temp\\nvsmi_${ts}.err` : `/tmp/nvsmi_${ts}.err`;
+  // 2회차 R2-H1: Linux 는 /tmp 에 출력 파일을 직접 두지 않고 배타적으로 만든 전용 폴더(0700) 안에 — linuxRunLine 머리말(같은 선점 결함 · Windows 는 그대로)
+  const outDir = isWindows ? null : guestOutDir('nvsmi');
+  const outFile = isWindows ? `C:\\Windows\\Temp\\nvsmi_${ts}.out` : outPathsOf(outDir).out;
+  const errFile = isWindows ? `C:\\Windows\\Temp\\nvsmi_${ts}.err` : outPathsOf(outDir).err;
   // 비대화형 게스트 작업 셸은 PATH가 비어있을 수 있어 /usr/bin 등을 보강(절대경로 지정 X, 이름 그대로 실행).
   const prog = isWindows
     ? { path: 'C:\\Windows\\System32\\cmd.exe', args: `/c nvidia-smi ${NVSMI_QUERY} 1>"${outFile}" 2>"${errFile}"` }
-    : { path: '/bin/sh', args: `-c "export PATH=$PATH:/usr/bin:/usr/local/bin:/usr/local/sbin:/usr/local/nvidia/bin; nvidia-smi ${NVSMI_QUERY} 1>${outFile} 2>${errFile}"` };
+    : { path: '/bin/sh', args: `-c "${linuxRunLine({ dir: outDir, cmd: `export PATH=$PATH:/usr/bin:/usr/local/bin:/usr/local/sbin:/usr/local/nvidia/bin; nvidia-smi ${NVSMI_QUERY}` })}"` };
+  // 정리 — Windows 는 두 파일, Linux 는 **우리가 만든 것이 확인된** 출력 폴더만 통째로(113 · 확인 못 함이면 남의 것일 수 있어 건드리지 않는다)
+  let ownDir = false;
+  const cleanupOut = () => {
+    if (isWindows) { deleteGuestFile(c, fileManager, vmRef, auth, outFile); deleteGuestFile(c, fileManager, vmRef, auth, errFile); }
+    else if (ownDir) deleteGuestDir(c, fileManager, vmRef, auth, outDir);
+  };
 
   // 3) StartProgramInGuest — 게스트에서 nvidia-smi 실행
   tlog(tr, `명령: ${prog.path} ${prog.args}`);
@@ -282,14 +333,26 @@ export async function collectVmGpu(c, vmMoref, creds, { isWindows, timeoutMs = 2
   tlog(tr, `프로세스 종료 대기(ListProcessesInGuest, 최대 ${Math.round(timeoutMs / 1000)}s)`);
   const waitStart = Date.now();
   const deadline = waitStart + timeoutMs;
-  let ended = false, polls = 0;
+  let ended = false, polls = 0, exitCode = null, sawRunning = false;
   while (Date.now() < deadline) {
     await sleep(1200);
     polls++;
     const listXml = await c.callRaw(
       `<ListProcessesInGuest xmlns="urn:vim25"><_this type="GuestProcessManager">${processManager}</_this>${vmRef}${auth}<pids>${pid}</pids></ListProcessesInGuest>`
     ).catch((e) => { console.warn(`[gpu-guest]     [${vmMoref}] ListProcesses 오류: ${e.message}`); tlog(tr, `  ! ListProcesses 오류: ${cleanGuestError(e.message)}`); return ''; });
-    if (/<endTime>/.test(listXml)) { ended = true; break; } // 종료됨
+    const ps = procState(listXml, pid);
+    if (ps.running) sawRunning = true;
+    if (ps.ended) { ended = true; exitCode = ps.exitCode; break; } // 종료됨
+  }
+  if (!isWindows) {
+    // 2회차 R2-H1: 출력 폴더를 못 만들었으면(113 — 그 이름을 다른 계정이 먼저 차지) 그 자리는 남의 것 — 읽지도 지우지도 않는다.
+    // 끝 코드도 모르고 돌고 있는 것도 못 봤으면 폴더가 우리 것인지 모른다 — 읽되 지우지 않는다(procState 머리말).
+    if (ended && exitCode === OUT_BLOCKED_EXIT) {
+      tlog(tr, `✗ 출력 폴더 자리를 다른 계정이 먼저 차지함(끝 코드 ${OUT_BLOCKED_EXIT}) — 읽지 않음`);
+      const e = new Error(`출력 폴더 자리(${outDir})를 게스트의 다른 계정이 먼저 차지해 nvidia-smi 를 돌리지 않았습니다 — 읽지 않음`); e.guestDiag = true; e.outputBlocked = true; throw e;
+    }
+    ownDir = ended ? exitCode != null : sawRunning;
+    if (!ownDir) tlog(tr, `! 끝 코드 · 실행 중을 모두 확인하지 못함 — 출력 폴더를 읽되 지우지 않음(우리 것인지 모름)`);
   }
   const waitS = ((Date.now() - waitStart) / 1000).toFixed(1);
   if (!ended) { console.warn(`[gpu-guest]     [${vmMoref}] 프로세스 종료 대기 타임아웃(${Math.round(timeoutMs / 1000)}s) — 그래도 파일 회수 시도`); tlog(tr, `! 종료 대기 타임아웃(${waitS}s, ${polls}회 폴링) — 그래도 회수 시도`); }
@@ -304,8 +367,7 @@ export async function collectVmGpu(c, vmMoref, creds, { isWindows, timeoutMs = 2
   const outRes = await readGuestFile(c, fileManager, vmRef, auth, outFile, dlTimeout, dlHosts, vmMoref, tr);
   const parsed = parseNvidiaSmiCsv(outRes.text);
   if (parsed) {
-    deleteGuestFile(c, fileManager, vmRef, auth, outFile);
-    deleteGuestFile(c, fileManager, vmRef, auth, errFile);
+    cleanupOut();
     const lost = gpuLostError(parsed);
     if (lost) throw lost;
     return parsed;
@@ -314,8 +376,7 @@ export async function collectVmGpu(c, vmMoref, creds, { isWindows, timeoutMs = 2
   // 단, "도달은 됨(HTTP 4xx/5xx 응답)"이면 stderr를 읽어 진짜 원인(드라이버/PATH/빈 출력)을 규명.
   const reachable = outRes.error && /HTTP\d/.test(outRes.error);
   if (outRes.error && !reachable) {
-    deleteGuestFile(c, fileManager, vmRef, auth, outFile);
-    deleteGuestFile(c, fileManager, vmRef, auth, errFile);
+    cleanupOut();
     const e = new Error(outRes.error); e.guestDiag = true; throw e;
   }
 
@@ -323,8 +384,7 @@ export async function collectVmGpu(c, vmMoref, creds, { isWindows, timeoutMs = 2
   //    stderr를 읽어 원인 규명(빈 .out이 ESXi에서 404날 수 있음).
   tlog(tr, `stdout 비어있음/실패 → stderr 회수로 원인 규명: ${errFile}`);
   const errRes = await readGuestFile(c, fileManager, vmRef, auth, errFile, dlTimeout, dlHosts, `${vmMoref}.err`, tr);
-  deleteGuestFile(c, fileManager, vmRef, auth, outFile);
-  deleteGuestFile(c, fileManager, vmRef, auth, errFile);
+  cleanupOut();
   const stderrLine = (errRes.text || '').trim().split(/\r?\n/)[0];
   /*
    * v2.741(감사 DEV-04): stdout 을 **받았는데** CSV 가 아니면(드라이버 실패 문장 — 'NVIDIA-SMI has failed …'·
@@ -468,11 +528,6 @@ async function writeGuestFile(c, fileManager, vmRef, auth, guestPath, content, {
   return { ok: false, error: `업로드 실패: ${tries.join(' | ')}` };
 }
 
-/**
- * v3.78(점검 R2): Linux 셸이 출력 · 오류 파일을 배타적으로 만들지 못했을 때(이미 있음 — 다른 계정이 먼저 만듦)의 끝 코드.
- * 이 값이면 runGuestScript 는 파일을 읽지 않고 `outputBlocked: true` 를 돌려준다. 스크립트 자신이 이 값으로 끝나도 같은 길이다(쓰는 스크립트 없음).
- */
-export const OUT_BLOCKED_EXIT = 113;
 /** 게스트에 스크립트(+부가 파일)를 올려 실행하고 stdout/stderr/exitCode를 회수. */
 /*
  * v2.621(감사 A 관찰 → 리드 확인): stdout 을 앞 2000자로 잘랐다 — 로그인 실패 조사(`tail -80`, 줄당 약 150자)는 **오래된 줄만**
@@ -486,11 +541,13 @@ export async function runGuestScript(c, vmMoref, creds, scriptText, { isWindows 
   const vmRef = `<vm type="VirtualMachine">${vmMoref}</vm>`;
   const ts = tmpId();
   const scriptPath = isWindows ? `C:\\Windows\\Temp\\portal-acct-${ts}.bat` : `/tmp/portal-acct-${ts}.sh`;
-  // v3.78(점검 R2): 출력 · 오류 파일 이름은 스크립트 이름과 **무관한 새 무작위 값** — 업로드된 스크립트 이름(/tmp 목록으로 보인다)에서
-  // 결과 파일 이름을 알아내 미리 만들어 두지 못하게(예전에는 같은 ts 라 다른 계정이 심은 파일을 결과로 읽었다).
+  // v3.78(점검 R2): 출력 · 오류 이름은 스크립트 이름과 **무관한 새 무작위 값**(예전에는 같은 ts 라 스크립트 이름에서 알아내 심은 파일을 결과로 읽었다).
+  // 2회차 R2-H1: 이름은 시작 뒤 명령줄로 보여 비밀이 아니다 — Linux 는 배타적으로 만든 전용 폴더(0700) 안에 둔다(linuxRunLine 머리말).
+  // Windows 는 이름만 무작위다(cmd 줄에 선점 방지 없음 — 실기 검증 불가로 손대지 않음).
   const ots = crypto.randomBytes(12).toString('hex');
-  const outFile = isWindows ? `C:\\Windows\\Temp\\portal-out-${ots}.out` : `/tmp/portal-out-${ots}.out`;
-  const errFile = isWindows ? `C:\\Windows\\Temp\\portal-out-${ots}.err` : `/tmp/portal-out-${ots}.err`;
+  const outDir = isWindows ? null : guestOutDir('portal-out');
+  const outFile = isWindows ? `C:\\Windows\\Temp\\portal-out-${ots}.out` : outPathsOf(outDir).out;
+  const errFile = isWindows ? `C:\\Windows\\Temp\\portal-out-${ots}.err` : outPathsOf(outDir).err;
   // v2.591: 업로드 요청이 게스트 계정 거부면 그 표시를 오류에 싣는다(호출부가 VM 단위 정지·회로 차단기를 건다).
   const upErr = (msg, w) => { const e = new Error(msg); if (w?.authFailed) { e.authFailed = true; e.guestAuth = true; } return e; };
   /*
@@ -503,6 +560,7 @@ export async function runGuestScript(c, vmMoref, creds, scriptText, { isWindows 
    */
   const cleanup = [];
   let authRejected = false;
+  let ownDir = false;   // Linux 출력 폴더를 우리가 만든 것이 확인됐나(그때만 통째로 지운다 — 113 · 모름이면 남의 것일 수 있다)
   try {
     for (const f of files) { cleanup.push(f.path); const w = await writeGuestFile(c, fileManager, vmRef, auth, f.path, f.content, { posixPerm: f.perm ?? 0o600, isWindows, preferHosts: dlHosts }); if (!w.ok) throw upErr(`파일 업로드 실패(${f.path}): ${w.error}`, w); }
     cleanup.push(scriptPath);
@@ -514,28 +572,28 @@ export async function runGuestScript(c, vmMoref, creds, scriptText, { isWindows 
       // 예전 줄 /c "S" 1>"O" 2>"E" 는 따옴표가 세 쌍이라 'S" 1>"O" 2>"E' 가 되어 리다이렉트가 따옴표 안으로 들어간다(추정).
       // /s 는 첫 · 마지막 따옴표만 떼고 나머지를 그대로 둔다 → 안쪽 "S" 1>"O" 2>"E" 가 정확히 남는다(두 해석 모두에서 같은 꼴).
       ? { path: 'C:\\Windows\\System32\\cmd.exe', args: `/s /c ""${scriptPath}" 1>"${outFile}" 2>"${errFile}""` }
-      // v3.78(5축 점검 2-4): 리다이렉트가 만드는 출력 파일을 0600 으로 — vmtoolsd 의 umask(보통 022)면 0644 라 돌아가는 동안 게스트의 다른 사용자가 읽는다.
-      // set -C: 리다이렉트가 이미 있는 파일을 열지 않는다(O_EXCL — 게스트의 다른 계정이 이름을 먼저 만들어 결과를 바꿔치지 못하게 · 반증 5ⓐ. 이름은 무작위 48비트라 미리 알기도 어렵다)
-      // v3.78(점검 R2): 두 파일을 스크립트를 돌리기 **전에** 배타적으로 먼저 만든다(set -C = O_EXCL). 이미 있으면(다른 계정이 먼저 만듦) 스크립트를 돌리지 않고
-      // OUT_BLOCKED_EXIT 로 끝낸다 — 포탈은 그 파일을 읽지 않는다. ':' 는 POSIX 특수 내장이라 리다이렉트가 실패하면 셸이 그 자리에서 끝나
-      // '|| exit' 가 돌지 않는다(dash 실측 — 끝 코드 2) → 일반 명령 true 를 쓴다. 만든 뒤에는 이어 쓰기(>>)라 남이 바꿔치지 못한다(/tmp sticky).
-      : { path: '/bin/sh', args: `-c "umask 077; set -C; true >${outFile} || exit ${OUT_BLOCKED_EXIT}; true >${errFile} || exit ${OUT_BLOCKED_EXIT}; sh ${scriptPath} 1>>${outFile} 2>>${errFile}"` };
-    cleanup.push(outFile, errFile);   // 시작 요청 이후 — 셸이 리다이렉트로 만들었을 수 있다
+      // v3.78(5축 점검 2-4): umask 077 — 출력 폴더 · 파일을 0700/0600 으로(vmtoolsd 의 umask 022 면 돌아가는 동안 다른 사용자가 읽는다).
+      // 2회차 R2-H1: 출력은 배타적으로 만든 전용 폴더 안에 — 못 만들면 스크립트를 돌리지 않고 OUT_BLOCKED_EXIT(linuxRunLine 머리말 · 옛 set -C 줄은 FIFO 를 막지 못했다)
+      : { path: '/bin/sh', args: `-c "${linuxRunLine({ dir: outDir, cmd: `sh ${scriptPath}` })}"` };
+    if (isWindows) cleanup.push(outFile, errFile);   // 시작 요청 이후 — 셸이 리다이렉트로 만들었을 수 있다(Linux 는 폴더째 — 아래 ownDir)
     const startXml = await c.callRaw(`<StartProgramInGuest xmlns="urn:vim25"><_this type="GuestProcessManager">${processManager}</_this>${vmRef}${auth}` +
       `<spec xsi:type="GuestProgramSpec"><programPath>${esc(prog.path)}</programPath><arguments>${esc(prog.args)}</arguments></spec></StartProgramInGuest>`)
       .catch((e) => { throw tagGuestAuth(e, e); });
     const pid = /<returnval>(\d+)<\/returnval>/.exec(startXml)?.[1];
     if (!pid) { const fault = /<faultstring>([^<]*)<\/faultstring>/.exec(startXml)?.[1] || startXml.slice(0, 160); throw new Error(`StartProgramInGuest 실패: ${cleanGuestError(fault)}`); }
-    const deadline = Date.now() + timeoutMs; let exitCode = null, ended = false;
+    const deadline = Date.now() + timeoutMs; let exitCode = null, ended = false, sawRunning = false;
     while (Date.now() < deadline) {
       await sleep(1000);
       const listXml = await c.callRaw(`<ListProcessesInGuest xmlns="urn:vim25"><_this type="GuestProcessManager">${processManager}</_this>${vmRef}${auth}<pids>${pid}</pids></ListProcessesInGuest>`).catch(() => '');
-      if (/<endTime>/.test(listXml)) { ended = true; const ec = /<exitCode>(-?\d+)<\/exitCode>/.exec(listXml); exitCode = ec ? Number(ec[1]) : null; break; }
+      const ps = procState(listXml, pid);
+      if (ps.running) sawRunning = true;
+      if (ps.ended) { ended = true; exitCode = ps.exitCode; break; }
     }
-    // 출력 파일 자리를 다른 계정이 먼저 차지했다 — 그 파일은 남의 것이라 읽지도(심은 내용을 결과로 쓰지 않게) 지우지도 않는다
-    if (!isWindows && ended && exitCode === OUT_BLOCKED_EXIT) {
-      cleanup.splice(cleanup.indexOf(outFile), 2);
-      return { ok: false, exitCode, ended, stdout: '', stdoutTruncated: false, stderr: '', outputBlocked: true };
+    if (!isWindows) {
+      // 출력 폴더 자리를 다른 계정이 먼저 차지했다 — 그 자리는 남의 것이라 읽지도(심은 내용을 결과로 쓰지 않게) 지우지도 않는다
+      if (ended && exitCode === OUT_BLOCKED_EXIT) return { ok: false, exitCode, ended, stdout: '', stdoutTruncated: false, stderr: '', outputBlocked: true };
+      // 끝 코드도 모르고 돌고 있는 것도 못 봤으면 폴더가 우리 것인지 모른다 — 읽되(예전과 같다) 지우지 않는다(procState 머리말)
+      ownDir = ended ? exitCode != null : sawRunning;
     }
     const dl = Math.min(timeoutMs, 8000);
     const out = await readGuestFile(c, fileManager, vmRef, auth, outFile, dl, dlHosts, vmMoref);
@@ -546,7 +604,10 @@ export async function runGuestScript(c, vmMoref, creds, scriptText, { isWindows 
     if (e?.guestAuth || e?.authFailed) authRejected = true;
     throw e;
   } finally {
-    if (!authRejected) for (const p of cleanup) deleteGuestFile(c, fileManager, vmRef, auth, p);
+    if (!authRejected) {
+      for (const p of cleanup) deleteGuestFile(c, fileManager, vmRef, auth, p);
+      if (ownDir) deleteGuestDir(c, fileManager, vmRef, auth, outDir);
+    }
   }
 }
 

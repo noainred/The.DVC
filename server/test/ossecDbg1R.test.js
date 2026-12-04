@@ -177,7 +177,7 @@ async function guestHarness({ plant = false } = {}) {
         const prog = unxml(/<programPath>([^<]*)</.exec(xml)[1]); const args = unxml(/<arguments>([^<]*)</.exec(xml)[1]);
         const inner = /^-c "([\s\S]*)"$/.exec(args)[1];
         log.starts.push({ prog, args, inner });
-        if (plant) { const out = /(\/tmp\/portal-[^\s;"]+\.out)/.exec(inner)[1]; fs.writeFileSync(out, 'OSSEC1 H planted-by-other-account\n'); log.planted = out; }
+        if (plant) { const dir = /mkdir -m 700 (\/tmp\/portal-out-[0-9a-f]+) /.exec(inner)[1]; fs.writeFileSync(dir, 'OSSEC1 H planted-by-other-account\n'); log.planted = dir; }
         status = spawnSync(prog, ['-c', inner], { encoding: 'utf8', timeout: 30_000 }).status;
         return '<returnval>4242</returnval>';
       }
@@ -188,6 +188,7 @@ async function guestHarness({ plant = false } = {}) {
         return `<returnval><url>${base}/down?p=${encodeURIComponent(p)}</url><size>${size}</size></returnval>`;
       }
       if (xml.includes('<DeleteFileInGuest')) { const p = unxml(/<filePath>([^<]*)</.exec(xml)[1]); log.deletes.push(p); if (p.startsWith('/tmp/portal-')) fs.rmSync(p, { force: true }); return ''; }
+      if (xml.includes('<DeleteDirectoryInGuest')) { const p = unxml(/<directoryPath>([^<]*)</.exec(xml)[1]); log.deletes.push(p); log.dirDeletes = (log.dirDeletes || []).concat({ p, recursive: /<recursive>true<\/recursive>/.test(xml) }); if (/^\/tmp\/portal-out-[0-9a-f]+$/.test(p)) fs.rmSync(p, { recursive: true, force: true }); return ''; }
       return '';
     },
   };
@@ -207,7 +208,7 @@ test('R2 게스트 출력 파일 — 이름은 스크립트와 무관한 무작�
       assert.ok(!r.outputBlocked);
       const st = h.log.starts[0];
       const sId = /portal-acct-([^ ]+)\.sh/.exec(st.inner)[1];
-      const oId = /\/tmp\/portal-out-([0-9a-f]+)\.out/.exec(st.inner)?.[1];
+      const oId = /\/tmp\/portal-out-([0-9a-f]+)\/cmd\.out/.exec(st.inner)?.[1];
       assert.ok(oId && oId.length >= 24, `출력 파일 이름의 무작위 값: ${st.inner}`);
       assert.equal(sId.includes(oId) || oId.includes(sId.split('-').pop()), false, '출력 파일 이름이 스크립트 이름에서 나오지 않는다');
       assert.equal(fs.existsSync(marker), true); fs.rmSync(marker, { force: true });
@@ -218,12 +219,12 @@ test('R2 게스트 출력 파일 — 이름은 스크립트와 무관한 무작�
         const sc = `/tmp/portal-acct-r2b-${crypto.randomBytes(4).toString('hex')}.sh`; fs.writeFileSync(sc, 'echo b\n');
         const line = st.inner.split(/\/tmp\/portal-out-[0-9a-f]+/).join(tmpOut).split(/\/tmp\/portal-acct-[^ ]+\.sh/).join(sc);
         assert.equal(spawnSync('bash', ['--posix', '-c', line]).status, 0, 'bash --posix 정상');
-        assert.equal(fs.readFileSync(`${tmpOut}.out`, 'utf8'), 'b\n');
-        fs.rmSync(`${tmpOut}.out`); fs.rmSync(`${tmpOut}.err`);
-        fs.writeFileSync(`${tmpOut}.out`, 'planted');
+        assert.equal(fs.readFileSync(`${tmpOut}/cmd.out`, 'utf8'), 'b\n');
+        fs.rmSync(tmpOut, { recursive: true });
+        fs.writeFileSync(tmpOut, 'planted');
         assert.equal(spawnSync('bash', ['--posix', '-c', line]).status, GOPS.OUT_BLOCKED_EXIT, 'bash --posix 미리 있음 → 113');
-        assert.equal(fs.readFileSync(`${tmpOut}.out`, 'utf8'), 'planted', '스크립트가 돌지 않았다');
-        for (const f of [`${tmpOut}.out`, `${tmpOut}.err`, sc]) fs.rmSync(f, { force: true });
+        assert.equal(fs.readFileSync(tmpOut, 'utf8'), 'planted', '스크립트가 돌지 않았다');
+        for (const f of [tmpOut, sc]) fs.rmSync(f, { force: true });
       }
     } finally { h.close(); }
   }
@@ -240,7 +241,7 @@ test('R2 게스트 출력 파일 — 이름은 스크립트와 무관한 무작�
       assert.equal(fs.existsSync(marker), false, '스크립트가 돌지 않았다');
       assert.equal(h.log.deletes.includes(h.log.planted), false, '남이 만든 파일을 지우지 않는다');
       assert.equal(fs.existsSync(h.log.planted), true);
-    } finally { h.close(); fs.rmSync(h.log.planted, { force: true }); fs.rmSync(h.log.planted.replace(/\.out$/, '.err'), { force: true }); fs.rmSync(marker, { force: true }); }
+    } finally { h.close(); fs.rmSync(h.log.planted, { force: true }); fs.rmSync(marker, { force: true }); }
   }
 });
 
@@ -437,7 +438,8 @@ test("R9 faillock.conf — 'deny = 10 # 설명' 은 10 · 수가 아닌 값은 �
 });
 
 test('R16 514/tcp — rsyslogd · syslog-ng 가 들으면 r-서비스로 세지 않는다 · 프로세스 이름을 못 읽으면 예전처럼', { skip: process.platform !== 'linux' }, () => {
-  const ss = (lines) => `#!/bin/sh\necho 'State Recv-Q Send-Q Local Address:Port Peer Address:Port Process'\n${lines.map((l) => `echo '${l}'`).join('\n')}\n`;
+  // 가짜 ss 는 실제처럼 -p 가 있을 때만 프로세스 칸(users:(…))을 낸다(2회차 L4 — 인자를 무시하면 스크립트가 -p 를 잃어도 시험이 통과했다)
+  const ss = (lines) => `#!/bin/sh\nP=0\nfor a in "$@"; do case "$a" in --processes) P=1 ;; --*) ;; -*p*) P=1 ;; esac; done\necho 'State Recv-Q Send-Q Local Address:Port Peer Address:Port Process'\n${lines.map((l) => `if [ "$P" = 1 ]; then echo '${l}'; else echo '${l.replace(/ users:\(\(.*$/, '')}'; fi`).join('\n')}\n`;
   const a = runLinux({ bin: { ss: ss(['LISTEN 0 25 0.0.0.0:514 0.0.0.0:* users:(("rsyslogd",pid=812,fd=6))', 'LISTEN 0 25 [::]:514 [::]:* users:(("rsyslogd",pid=812,fd=7))', 'LISTEN 0 128 0.0.0.0:22 0.0.0.0:* users:(("sshd",pid=1,fd=3))']) } });
   assert.match(a, /^OSSEC1 V L-SV-01 tool ss$/m, a.slice(0, 600));
   assert.match(a, /^OSSEC1 V L-SV-01 bad -$/m);

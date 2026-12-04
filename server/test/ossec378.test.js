@@ -18,6 +18,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { stripComments } from './_stripComments.js';
 
 const CAT = await import('../src/ossec/catalog.js');
 const SCR = await import('../src/ossec/script.js');
@@ -176,8 +177,10 @@ test('③-2 스크립트 결함 수정(5축 점검) — rpm 이 끝나지 않으
   assert.match(w, /finally \{ if \(\$wd\) \{ try \{ \$wd\.Kill\(\) \} catch \{\} \}/);
   // 2-4: 게스트 도우미가 출력 파일을 0600 으로 만든다(돌아가는 동안 다른 사용자가 빈 암호 계정 이름을 읽지 않게)
   const go = fs.readFileSync(new URL('../src/gpu/guestops.js', import.meta.url), 'utf8');
-  // 점검 R2: 두 파일을 스크립트 전에 배타적으로 먼저 만들고(':' 가 아니라 true — 특수 내장은 리다이렉트 실패에 셸을 끝낸다) 이미 있으면 OUT_BLOCKED_EXIT
-  assert.match(go, /args: `-c "umask 077; set -C; true >\$\{outFile\} \|\| exit \$\{OUT_BLOCKED_EXIT\}; true >\$\{errFile\} \|\| exit \$\{OUT_BLOCKED_EXIT\}; sh \$\{scriptPath\} 1>>\$\{outFile\} 2>>\$\{errFile\}"`/, '0600 · 이미 있는 파일을 열지 않는다(반증 5ⓐ · 점검 R2)');
+  // 2회차 R2-H1: 출력은 배타적으로 만든 전용 폴더(mkdir · 0700) 안에 — 못 만들면 OUT_BLOCKED_EXIT(옛 set -C 줄은 FIFO 를 막지 못했다 · 실제 sh 시험은 ossecDbg2R)
+  assert.match(go, /return `umask 077; mkdir -m 700 \$\{dir\} \|\| exit \$\{OUT_BLOCKED_EXIT\}; \{ \$\{cmd\}; \} 1>\$\{o\.out\} 2>\$\{o\.err\}`;/, '0600 · 출력 폴더를 배타적으로(반증 5ⓐ · 점검 R2 · 2회차 R2-H1)');
+  assert.match(go, /args: `-c "\$\{linuxRunLine\(\{ dir: outDir, cmd: `sh \$\{scriptPath\}` \}\)\}"`/);
+  assert.doesNotMatch(stripComments(go), /set -C/, '옛 noclobber 줄이 남지 않는다');
 });
 
 test('④ 해석기 — 다른 회차 · 겹침 · OS 불일치 · 모르는 줄 · 둘째 머리 · 길이 상한 · 제어 문자', () => {
