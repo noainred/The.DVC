@@ -6,6 +6,10 @@
  * BEGIN 이 busy_timeout 만큼 동기로 기다릴 수 있으므로 쓰지 않는다). busy_timeout 은 0 — 이 스레드도 기다리지 않는다(다음 틱에 다시).
  * 페이지 복사 · fsync(WAL · 본체)가 모두 이 스레드에서 일어난다.
  *
+ * 다 옮겼으면 **WAL 다시 시작도 이 스레드가 한다**(walCheckpointer.js 머리말 'WAL 다시 시작도 워커가 한다'): 다 옮긴 WAL 에 처음 쓰는 연결이 헤더를 fsync 하므로,
+ *   같은 차례 안에서 값이 그대로인 `PRAGMA user_version` 을 써 그 fsync 를 여기서 치른다(내용 변화 없음 · 프레임 하나). 차례(잠금 낱말)를 주 스레드가 쥐고 있으면
+ *   그 파일은 이번 틱을 건너뛴다 — 주 스레드를 기다리게 하지 않는다. 다시 시작 쓰기가 실패하면(주 스레드가 차례 없이 쓰는 중) 그대로 둔다 — 주 연결이 예전처럼 다시 시작한다.
+ *
  * openSqlite 를 쓰지 않는다(audit2613f 예외): 주 스레드가 openSqlite 로 이미 연 WAL 파일에 붙는 체크포인트 전용 연결이다 — 권한 · 저널 모드는
  *   주 연결이 정했고, busy_timeout 은 0 이어야 한다(openSqlite 는 기다린다). 워커 스레드가 아닐 때(import 만 했을 때)는 아무것도 하지 않는다
  *   (공용 유틸 전수 import 시험 · 실수로 주 스레드에서 불러도 타이머를 띄우지 않게).
@@ -17,22 +21,26 @@ import { fileMissing } from './fileMissing.js';
 
 const TICK_MS = Math.max(50, Number(workerData?.tickMs) || 2_000);
 const GAP_MS = Math.max(0, Number(workerData?.gapMs ?? 10_000));
-const conns = new Map();   // file → { db, lastMtime, lastAt }
+const STALL_MS = Math.max(100, Number(workerData?.stallMs) || 5 * 60_000);
+const mono = () => performance.now();   // ⚠ 간격은 단조 시계로 — 벽시계가 뒤로 가면 Date.now 차가 음수라 그만큼 체크포인트를 건너뛰었다(반증 F1 재현)
+const conns = new Map();   // file → { db, lastMtime, lastAt, dirtySince, lock:Int32Array|null, ck, uv }
+const FREE = 0; const WORKER = 2;
 
 function mtimeOf(file) { try { return fs.statSync(`${file}-wal`).mtimeMs; } catch { return null; } }
 
 function onMessage(m) {
   if (!m || typeof m.file !== 'string') return;
   if (m.op === 'add') {
-    if (conns.has(m.file)) { parentPort.postMessage({ op: 'added', file: m.file, ok: true }); return; }
+    if (conns.has(m.file)) { parentPort.postMessage({ op: 'added', file: m.file, ok: true, seq: m.seq }); return; }
     // 주 스레드가 이미 연 파일만 온다 — 없으면(그 사이 지워짐) 만들지 않는다(DatabaseSync 는 없는 파일을 새로 만든다).
-    if (fileMissing(m.file)) { parentPort.postMessage({ op: 'added', file: m.file, ok: false, reason: 'missing' }); return; }
+    if (fileMissing(m.file)) { parentPort.postMessage({ op: 'added', file: m.file, ok: false, reason: 'missing', seq: m.seq }); return; }
     try {
       const db = new DatabaseSync(m.file);
-      db.exec('PRAGMA busy_timeout=0;');
-      conns.set(m.file, { db, lastMtime: null, lastAt: 0 });
-      parentPort.postMessage({ op: 'added', file: m.file, ok: true });
-    } catch (e) { parentPort.postMessage({ op: 'added', file: m.file, ok: false, reason: String(e?.message || e).slice(0, 160) }); }
+      db.exec('PRAGMA busy_timeout=0; PRAGMA synchronous=NORMAL;');
+      const lock = m.lock instanceof SharedArrayBuffer ? new Int32Array(m.lock) : null;
+      conns.set(m.file, { db, lastMtime: null, lastAt: -Infinity, dirtySince: 0, lock, ck: db.prepare('PRAGMA wal_checkpoint(PASSIVE)'), uv: db.prepare('PRAGMA user_version') });
+      parentPort.postMessage({ op: 'added', file: m.file, ok: true, seq: m.seq });
+    } catch (e) { parentPort.postMessage({ op: 'added', file: m.file, ok: false, reason: String(e?.message || e).slice(0, 160), seq: m.seq }); }
     return;
   }
   if (m.op === 'remove') {
@@ -44,22 +52,44 @@ function onMessage(m) {
   }
 }
 
+/** 다 옮긴 WAL 을 이 스레드에서 다시 시작한다 — 값이 그대로인 user_version 쓰기(쓰기 잠금 · 헤더 fsync 가 여기서). 실패하면 false(주 연결이 다시 시작한다). */
+function restart(c) {
+  try { c.db.exec('BEGIN IMMEDIATE'); } catch { return false; }   // 주 스레드가 차례 없이 쓰는 중 — 기다리지 않는다
+  try {
+    const v = Number(Object.values(c.uv.get() || {})[0]);
+    if (!Number.isInteger(v)) throw new Error('user_version 을 읽지 못함');
+    c.db.exec(`PRAGMA user_version=${v}`);
+    c.db.exec('COMMIT');
+    return true;
+  } catch { try { c.db.exec('ROLLBACK'); } catch { /* */ } return false; }
+}
+
 function tick() {
-  const now = Date.now();
-  let done = 0; let errors = 0;
+  const now = mono();
+  let done = 0; let errors = 0; let restarts = 0; let restartMiss = 0; let busySkips = 0; let stuck = 0;
   for (const [file, c] of conns) {
     const mt = mtimeOf(file);
-    if (mt == null || mt === c.lastMtime) continue;          // WAL 이 없거나 지난 체크포인트 뒤 바뀌지 않았다
+    if (mt == null || mt === c.lastMtime) { c.dirtySince = 0; continue; }   // WAL 이 없거나 지난 체크포인트 뒤 바뀌지 않았다
+    if (!c.dirtySince) c.dirtySince = now;
+    if (now - c.dirtySince > STALL_MS) stuck++;              // 바뀐 WAL 을 STALL_MS 넘게 다 옮기지 못했다 — 주 스레드가 되돌린다(반증 F3 · 파일별)
     if (now - c.lastAt < GAP_MS) continue;                   // 너무 잦은 fsync 를 피한다(쓰기 몰림은 다음 틱에 한 번에)
+    // 차례 — 주 스레드가 쓰는 중이면 이 파일은 다음 틱에(기다리지 않는다). 체크포인트부터 다시 시작까지 한 차례다(사이에 주 연결이 쓰면 그쪽이 다시 시작한다).
+    if (c.lock && Atomics.compareExchange(c.lock, 0, FREE, WORKER) !== FREE) { busySkips++; continue; }
     try {
-      const r = c.db.prepare('PRAGMA wal_checkpoint(PASSIVE)').get();
+      const r = c.ck.get();
       c.lastAt = now;
-      // 다 옮겼을 때만 '처리한 시각' 으로 기억한다 — 읽는 쪽 때문에 일부만 옮겼으면 다음 틱에 다시 본다.
-      if (r && Number(r.busy) === 0 && Number(r.log) === Number(r.checkpointed)) c.lastMtime = mt;
+      const log = Number(r?.log); const ckd = Number(r?.checkpointed);
+      // 다 옮겼다 = 읽는 쪽에 막히지 않고 WAL 의 모든 프레임을 본체로 옮겼다(log 0 = 빈 WAL — 그다음 쓰기도 헤더를 쓴다).
+      if (r && Number(r.busy) === 0 && log >= 0 && log === ckd) {
+        if (c.lock) { if (restart(c)) restarts++; else restartMiss++; }
+        // 다 옮겼을 때만 '처리한 WAL' 로 기억한다 — 다시 시작 쓰기로 바뀐 mtime 을 기억해야 그 프레임 하나로 다시 돌지 않는다.
+        c.lastMtime = mtimeOf(file); c.dirtySince = 0;
+      }
       done++;
     } catch { errors++; c.lastAt = now; }
+    finally { if (c.lock) { Atomics.store(c.lock, 0, FREE); Atomics.notify(c.lock, 0); } }
   }
-  parentPort.postMessage({ op: 'beat', at: now, files: conns.size, done, errors });
+  parentPort.postMessage({ op: 'beat', at: Date.now(), files: conns.size, done, errors, restarts, restartMiss, busySkips, stuck });
 }
 if (parentPort) {
   parentPort.on('message', onMessage);

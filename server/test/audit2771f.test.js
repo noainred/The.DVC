@@ -95,11 +95,13 @@ test('F4-1: pull 한 번이 상한 안에서만 적재한다(insertMany 표본 �
   const idb = await (await import('../src/idrac/db.js')).getDb();
   const seen = [];
   const orig = idb.insertMany;
+  const origA = idb.insertManyAsync;   // v3.79 2차: puller 는 쓰기 차례를 기다리는 비동기판을 먼저 쓴다 — 두 판 모두 센다
   idb.insertMany = (s) => { seen.push(s.length); return orig.call(idb, s); };
+  if (origA) idb.insertManyAsync = async (s) => { seen.push(s.length); return origA.call(idb, s); };
   try {
     const ok = await puller.pullCollectorByAgent('edge-x');
     assert.ok(ok, 'pull 성공');
-  } finally { idb.insertMany = orig; }
+  } finally { idb.insertMany = orig; if (origA) idb.insertManyAsync = origA; }
   assert.equal(seen.length, 1);
   assert.ok(seen[0] <= MAX, `insertMany 표본 ${seen[0]} ≤ 상한 ${MAX}`);
   const mine = state.remotePowerEntries().filter((v) => v.collectorId === 'edge-x');

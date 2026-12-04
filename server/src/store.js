@@ -188,7 +188,8 @@ async function persistVcenterPower(snap, skip = {}) {
     }
     if (!samples.length) return;
     const db = await getPowerDb();
-    if (db.insertMany) db.insertMany(samples);
+    // v3.79 2차: 쓰기 차례를 기다리는 비동기판(idrac/db.js insertManyAsync — 워커가 WAL 을 다시 시작하는 동안 주 스레드가 fsync 를 치르지 않게).
+    if (db.insertManyAsync) await db.insertManyAsync(samples); else if (db.insertMany) db.insertMany(samples);
     // 보존기간 prune은 매 폴이 아니라 가끔(약 10주기)만 — DELETE 스캔 비용 절감.
     if (config.idrac.retentionDays > 0 && (++_vcPersistTicks % 10 === 0)) {
       // v2.453: db.prune 은 청크 삭제라 **비동기**다 — await 를 빼면 부동 프로미스가 되어

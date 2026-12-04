@@ -6,6 +6,8 @@ import './_isolateConfig.js';
  *   ③ 워커가 죽으면 모든 주 연결의 자동 체크포인트를 1,000 으로 되돌린다(WAL 이 끝없이 자라지 않게) · 그 뒤에는 옮기지 않는다
  *   ④ walWorker 를 주지 않은 연결 · SQLITE_WAL_WORKER=0 · 메모리 DB 는 예전 그대로
  *   ⑤ 운영 배선: 오래 사는 DB(metrics · iDRAC 전력 · bmstor 12시간 이력 — 2026-12-04 strace 로 주 스레드 fsync 가 컸던 셋)만 walWorker — 기간 파일(monthStore)은 켜지 않는다(머리말 ⚠ — 지우고 다시 만드는 파일)
+ *   ⑧ WAL 다시 시작도 워커가 한다 — 다 옮긴 뒤 주 연결의 첫 쓰기가 WAL 을 다시 시작(헤더 fsync)하지 않는다(WAL 머리의 체크포인트 순번으로 확인) · user_version · 내용 그대로
+ *   ⑨ 쓰기 차례 — 주 스레드가 쥐면 워커는 그 틱을 건너뛴다 · 워커가 쥐면 주 스레드는 이벤트 루프를 막지 않고 기다린다 · 너무 오래면 되돌린다
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -139,13 +141,93 @@ test('⑦ 워커가 프로세스 종료를 막지 않는다(unref 는 리스너 
   if (!sqlite) return t.skip('node:sqlite 없음');
   const { spawnSync } = await import('node:child_process');
   const mod = new URL('../src/util/sqliteOpen.js', import.meta.url).href;
-  const code = `import { openSqlite } from ${JSON.stringify(mod)}; import { DatabaseSync } from 'node:sqlite';
+  const wmod = new URL('../src/util/walCheckpointer.js', import.meta.url).href;
+  // ⚠ 자식은 파일로 띄운다 — '--input-type=module -e' 로 띄우면 워커가 그 플래그를 물려받아 만들어지지 못하고(곧바로 되돌림) 이 시험이 워커 없이 통과했다
+  //   (변이 검증에서 unref 를 지워도 살아남아 확인 — 2026-12-04). 워커가 실제로 떴는지(on 1 · dead 없음)도 함께 본다.
+  const child = path.join(DIR, 'exitchild.mjs');
+  fs.writeFileSync(child, `import { openSqlite } from ${JSON.stringify(mod)}; import { DatabaseSync } from 'node:sqlite';
+    const W = await import(${JSON.stringify(wmod)});
     const db = openSqlite(new DatabaseSync(${JSON.stringify(path.join(DIR, 'exit.db'))}), { walWorker: true });
-    db.exec('CREATE TABLE IF NOT EXISTS t (a)'); setTimeout(() => { console.log('done'); }, 300);`;
+    db.exec('CREATE TABLE IF NOT EXISTS t (a)');
+    setTimeout(() => { const s = W.walOffloadStatus(); console.log('done', JSON.stringify({ on: s.files.on, dead: s.dead })); }, 300);`);
   const t0 = Date.now();
-  const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8', timeout: 15_000, env: { ...process.env, NODE_NO_WARNINGS: '1' } });
+  const r = spawnSync(process.execPath, [child], { encoding: 'utf8', timeout: 15_000, env: { ...process.env, NODE_NO_WARNINGS: '1' } });
   assert.equal(r.signal, null, `시한(15초)에 죽였다 — 워커가 종료를 막는다 · stderr: ${String(r.stderr).slice(0, 300)}`);
   assert.equal(r.status, 0, String(r.stderr).slice(0, 300));
-  assert.match(r.stdout, /done/);
+  assert.match(r.stdout, /done \{"on":1,"dead":null\}/, `워커가 실제로 떠 있었다 — ${r.stdout}`);
   assert.ok(Date.now() - t0 < 10_000, `종료까지 ${Date.now() - t0}ms`);
+});
+
+/** WAL 머리(32바이트)의 체크포인트 순번 — WAL 을 처음부터 다시 쓸 때마다 하나 오른다(그 쓰기를 한 연결이 헤더를 fsync 한다). */
+const walSeq = (file) => { const h = Buffer.alloc(32); const fd = fs.openSync(`${file}-wal`, 'r'); try { fs.readSync(fd, h, 0, 32, 0); } finally { fs.closeSync(fd); } return h.readUInt32BE(12); };
+
+test('⑧ 다 옮긴 WAL 의 다시 시작은 워커가 한다 — 주 연결의 다음 쓰기는 덧붙일 뿐(헤더 fsync 없음)', async (t) => {
+  if (!sqlite) return t.skip('node:sqlite 없음');
+  await W._resetWalCheckpointerForTest({ tickMs: 50, gapMs: 0 });
+  const file = path.join(DIR, 'e.db');
+  const db = await openDb('e.db', { walWorker: true });
+  db.exec('PRAGMA user_version=42');
+  assert.ok(await until(() => W.walOffloadStatus().files.on === 1));
+  for (let round = 0; round < 3; round++) {
+    const done = await W.walWriteTurn(db);
+    try { burst(db, 3_000, round * 3_000); } finally { done(); }
+    const before = W.walOffloadStatus().restarts;
+    assert.ok(await until(() => W.walOffloadStatus().restarts > before), `워커가 다시 시작했다(회차 ${round})`);
+    const s1 = walSeq(file);
+    const d2 = await W.walWriteTurn(db);
+    try { burst(db, 10, 900_000 + round * 10); } finally { d2(); }
+    assert.equal(walSeq(file), s1, `주 연결의 쓰기는 WAL 을 다시 시작하지 않았다(회차 ${round} — 순번 그대로)`);
+  }
+  assert.equal(Number(Object.values(db.prepare('PRAGMA user_version').get())[0]), 42, 'user_version 그대로');
+  assert.equal(Number(db.prepare('SELECT COUNT(*) c FROM t').get().c), 9_030);
+  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');
+  assert.equal(W.walOffloadStatus().restartMiss, 0);
+  db.close();
+});
+
+test('⑨ 쓰기 차례 — 주 스레드가 쥐면 워커가 건너뛰고 · 워커가 쥐면 주 스레드는 막히지 않고 기다리고 · 너무 오래면 되돌린다', async (t) => {
+  if (!sqlite) return t.skip('node:sqlite 없음');
+  await W._resetWalCheckpointerForTest({ tickMs: 30, gapMs: 0, gateWaitMs: 60_000 });
+  const db = await openDb('f.db', { walWorker: true });
+  assert.ok(await until(() => W.walOffloadStatus().files.on === 1));
+  // (가) 주 스레드가 쥔 동안 워커는 체크포인트하지 않는다
+  const hold = await W.walWriteTurn(db);
+  burst(db, 2_000);
+  const ck0 = W.walOffloadStatus().checkpoints;
+  assert.ok(await until(() => W.walOffloadStatus().busySkips >= 2), '워커가 건너뛴다');
+  assert.equal(W.walOffloadStatus().checkpoints, ck0, '쥔 동안 체크포인트 없음');
+  hold();
+  assert.ok(await until(() => W.walOffloadStatus().checkpoints > ck0), '놓으면 옮긴다');
+  // (나) 워커가 쥔 것처럼(잠금 낱말 2) — 기다리는 동안 타이머가 돈다(이벤트 루프를 막지 않는다) · 풀리면 차례를 받는다
+  const L = W._walGateForTest(db);
+  Atomics.store(L, 0, 2);
+  let ticks = 0; const iv = setInterval(() => { ticks++; }, 5);
+  let got = false;
+  const p = W.walWriteTurn(db).then((d) => { got = true; return d; });
+  await new Promise((r) => setTimeout(r, 120));
+  assert.equal(got, false, '워커가 쥔 동안 차례를 받지 않는다');
+  assert.ok(ticks >= 5, `기다리는 동안 이벤트 루프가 돈다(틱 ${ticks})`);
+  Atomics.store(L, 0, 0); Atomics.notify(L, 0);
+  const d = await p; clearInterval(iv);
+  assert.equal(Atomics.load(L, 0), 1, '주 스레드 차례');
+  d(); d();
+  assert.equal(Atomics.load(L, 0), 0, '해제(두 번 불러도 한 번)');
+  db.close();
+  // (다) 너무 오래 쥐고 있으면 되돌린다 — 자동 체크포인트 1,000 · 차례 없이 간다
+  const warn = console.warn; const seen = []; console.warn = (m) => seen.push(String(m));
+  try {
+    await W._resetWalCheckpointerForTest({ tickMs: 60_000, gapMs: 0, gateWaitMs: 200 });
+    const g = await openDb('g.db', { walWorker: true });
+    assert.ok(await until(() => W.walOffloadStatus().files.on === 1));
+    Atomics.store(W._walGateForTest(g), 0, 2);
+    const t0 = Date.now();
+    const dn = await W.walWriteTurn(g);
+    assert.ok(Date.now() - t0 >= 150, '시한까지 기다렸다');
+    assert.match(String(W.walOffloadStatus().dead?.reason), /쓰기 차례/);
+    assert.equal(auto(g), 1000, '되돌림');
+    assert.equal(Atomics.load(W._walGateForTest(g), 0), 0, '잠금을 풀었다');
+    dn();
+    g.close();
+  } finally { console.warn = warn; }
+  assert.ok(seen.some((m) => /쓰기 차례/.test(m)));
 });

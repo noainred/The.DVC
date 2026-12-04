@@ -209,6 +209,7 @@ export async function scanServers(servers, { mode = 'incremental', manual = fals
   await poolSettled(list, CONCURRENCY(), async (s) => {
     if (shouldStop()) return;   // 중단 — 진행 중인 서버는 끝내고 다음 서버부터 멈춘다
     await yScan();
+    if (shouldStop()) return;   // 반증 F6: 양보 사이에 온 중단도 본다(아니면 일꾼마다 서버 한 대씩 새 스캔을 시작했다)
     const r = await scanOne(s, { mode, manual, invOf, authStoppedByPoller, mock });
     if (r._cursor !== undefined) { if (r._cursor) pending.set(r, r._cursor); delete r._cursor; }
     stat.done += 1;

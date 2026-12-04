@@ -12,9 +12,23 @@
  *   · 워커가 그 파일에 연결을 하나 더 열었다고 답하면(ack) 주 연결의 `wal_autocheckpoint` 를 0 으로 끈다 — 답이 오기 전 · 실패면 예전 그대로.
  *   · 워커는 WAL 이 바뀐 파일만 간격을 두고 PASSIVE 체크포인트를 한다(쓰기 잠금을 잡지 않는다 — 워커 머리말).
  *   · 주 연결을 닫으면(db.close 를 감싼다) 워커도 그 파일 연결을 닫는다 — 마지막 연결이면 닫을 때의 체크포인트도 워커에서 일어난다.
- *   · **되돌림**: 워커가 오류 · 종료되거나 박동(beat)이 STALL_MS 넘게 없거나 체크포인트가 STALL_MS 넘게 실패만 하면 모든 주 연결의 자동 체크포인트를 1,000쪽으로 되돌린다
+ *   · **되돌림**: 워커가 오류 · 종료되거나 박동(beat)이 STALL_MS 넘게 없거나 체크포인트가 STALL_MS 넘게 실패만 하거나 **WAL 이 바뀐 파일을 STALL_MS 넘게
+ *     다 옮기지 못하면**(파일별 — 워커가 박동에 `stuck` 으로 싣는다 · 반증 F3) 모든 주 연결의 자동 체크포인트를 1,000쪽으로 되돌린다
  *     (WAL 이 끝없이 자라지 않게 — 체크포인트가 다시 주 스레드에서 돌 뿐 예전과 같다). 되돌린 뒤에는 이 프로세스에서 다시 옮기지 않는다.
+ *   · ⚠ 시간 비교는 **단조 시계**(performance.now)로 — 벽시계가 뒤로 가면(NTP 계단 보정 · VMware Tools 시간 동기) 간격 판정이 그만큼 멈춰 체크포인트도 되돌림도 없이
+ *     WAL 이 자랐다(반증 F1 재현: 1시간 역행 → 1.1MB → 8.6MB · dead 없음).
  *   · 끄기: env `SQLITE_WAL_WORKER=0`(예전 동작).
+ *
+ * **WAL 다시 시작도 워커가 한다 — 쓰기 차례(walWriteTurn)** (v3.79 2차 — 같은 날 재측정 · strace 재현): 체크포인트가 WAL 을 다 옮기면 **그다음 쓰는 연결**이
+ *   WAL 을 처음부터 다시 쓰며 헤더를 fsync 한다(synchronous=NORMAL 이어도 — 전원 사고 때 옛 프레임이 되살아나지 않게 하는 SQLite 의 장치라 끌 수 없다:
+ *   OFF 는 손상 위험). 워커가 다 옮긴 뒤 주 연결이 먼저 쓰면 그 fsync 를 주 스레드가 치렀다(기동 31초 iDRAC 전력 적재 197ms 표본 없음 — 디스크 대기).
+ *   그래서 워커가 **체크포인트와 다시 시작(값이 그대로인 `PRAGMA user_version` 쓰기 — 내용 변화 없음)을 한 차례 안에서** 하고, 주 스레드의 쓰기는
+ *   그 차례가 끝날 때까지 **비동기로** 기다린다(SharedArrayBuffer 잠금 낱말 — 0 비어 있음 · 1 주 스레드 · 2 워커). 다 옮긴 WAL 을 남기고 차례를
+ *   놓지 않으므로 주 연결은 다시 시작하지 않는다(덧붙여 쓸 뿐 — fsync 없음).
+ *   · 주 스레드 쓰기 경로는 `const done = await walWriteTurn(db)` → 동기 BEGIN … COMMIT → `done()`(같은 동기 구간 — await 너머로 쥐지 않는다).
+ *     조각 쓰기는 runSlicedTxn · chunkedDelete 의 `turn` 옵션. 차례를 거치지 않은 쓰기도 **올바르다**(SQLite 잠금이 지킨다) — 드물게 예전처럼 fsync 를 치를 뿐.
+ *   · 워커는 주 스레드가 차례를 쥐고 있으면 그 틱을 건너뛴다(주 스레드를 기다리게 하지 않는다). 주 스레드는 워커 차례를 GATE_WAIT_MS 넘게 기다리면 되돌린다.
+ *   · 되돌린 뒤(fail)에는 잠금을 풀고 차례는 바로 돌려준다(예전 동작).
  *
  * ⚠ 수명 중 **지우거나 다시 만드는 파일**(monthStore 기간 파일 · 보존 정리로 unlink 하는 파일)에는 쓰지 말 것: 워커 연결이 지워진 inode 를 쥐고 있다가
  *   마지막으로 닫힐 때 SQLite 가 `<파일>-wal` 을 **경로로** 지운다 — 그 사이 같은 이름으로 새 DB 가 생겼다면 새 WAL(커밋된 내용)을 지운다.
@@ -24,9 +38,16 @@ import { Worker, isMainThread } from 'node:worker_threads';
 
 const AUTO_PAGES = 1_000;                  // SQLite 기본값 — 되돌릴 때
 export const STALL_MS = 5 * 60_000;        // 박동이 이만큼 없으면 워커가 멈춘 것으로 본다
-const _files = new Map();                   // file → { conns:Set<db>, state:'pending'|'on'|'off' }
-let _w = null; let _dead = null; let _lastBeat = 0; let _errSince = 0; let _watch = null; let _stallMs = STALL_MS; let _opts = { tickMs: 2_000, gapMs: 10_000 };
-const _stat = { checkpoints: 0, errors: 0, refused: 0 };
+export const GATE_WAIT_MS = 60_000;        // 주 스레드 쓰기가 워커 차례를 이만큼 넘게 기다리면 워커가 멈춘 것으로 본다(체크포인트 · fsync 가 이보다 길면 디스크가 죽어 간다)
+const _files = new Map();                   // file → { conns:Set<db>, state:'pending'|'on'|'off', lock:Int32Array }
+const _byDb = new WeakMap();                // 주 연결 → 위 항목(쓰기 차례 찾기)
+let _w = null; let _dead = null; let _lastBeat = 0; let _lastBeatWall = 0; let _errSince = 0; let _watch = null; let _stallMs = STALL_MS; let _gateWaitMs = GATE_WAIT_MS; let _opts = { tickMs: 2_000, gapMs: 10_000 };
+let _seq = 0;                               // 'add' 순번 — 닫았다 다시 연 파일에 늦게 온 옛 답을 적용하지 않는다(반증 F4)
+const mono = () => performance.now();       // 간격 · 시한은 단조 시계로(반증 F1)
+const _stat = { checkpoints: 0, errors: 0, refused: 0, restarts: 0, restartMiss: 0, busySkips: 0, gateWaits: 0 };
+const NOOP = () => {};
+const FREE = 0; const MAIN = 1;
+function unlock(e) { try { Atomics.store(e.lock, 0, FREE); Atomics.notify(e.lock, 0); } catch { /* */ } }
 
 const enabled = () => isMainThread && process.env.SQLITE_WAL_WORKER !== '0';
 function setAuto(db, pages) { try { db.exec(`PRAGMA wal_autocheckpoint=${pages};`); return true; } catch { return false; } }
@@ -36,7 +57,7 @@ function fail(reason) {
   _dead = { at: Date.now(), reason: String(reason).slice(0, 200) };
   const w = _w; _w = null;
   if (_watch) { clearInterval(_watch); _watch = null; }
-  for (const e of _files.values()) { e.state = 'off'; for (const db of e.conns) setAuto(db, AUTO_PAGES); }
+  for (const e of _files.values()) { e.state = 'off'; for (const db of e.conns) setAuto(db, AUTO_PAGES); unlock(e); }
   try { w?.terminate(); } catch { /* 이미 끝남 */ }
   console.warn(`[sqlite] WAL 체크포인트 워커를 쓸 수 없어(${_dead.reason}) 주 스레드 자동 체크포인트로 되돌립니다 — 대량 쓰기 뒤 COMMIT 이 다시 디스크를 기다릴 수 있습니다`);
 }
@@ -44,26 +65,29 @@ function fail(reason) {
 function onMessage(m) {
   if (!m || typeof m !== 'object') return;
   if (m.op === 'beat') {
-    const now = Date.now(); const done = Number(m.done) || 0; const errors = Number(m.errors) || 0;
-    _lastBeat = now; _stat.checkpoints += done; _stat.errors += errors;
+    const now = mono(); const done = Number(m.done) || 0; const errors = Number(m.errors) || 0;
+    _lastBeat = now; _lastBeatWall = Date.now(); _stat.checkpoints += done; _stat.errors += errors;
+    _stat.restarts += Number(m.restarts) || 0; _stat.restartMiss += Number(m.restartMiss) || 0; _stat.busySkips += Number(m.busySkips) || 0;
     // 체크포인트가 STALL_MS 넘게 **실패만** 하면(오류는 나고 성공은 없음) 되돌린다 — 박동은 와도 WAL 은 옮겨지지 않아 끝없이 자란다.
     if (errors > 0 && done === 0) { if (!_errSince) _errSince = now; else if (now - _errSince > _stallMs) fail(`체크포인트가 ${Math.round(_stallMs / 1000)}초 넘게 실패만 함`); }
     else if (done > 0) _errSince = 0;
+    // 파일별 — WAL 이 바뀐 뒤 STALL_MS 넘게 다 옮기지 못한 파일(실패 · 읽는 쪽 · 차례 못 얻음 무엇이든). 다른 파일의 성공이 이것을 지우지 않는다(반증 F3).
+    if (Number(m.stuck) > 0) fail(`WAL 이 바뀐 파일 ${Number(m.stuck)}개를 ${Math.round(_stallMs / 1000)}초 넘게 다 옮기지 못함`);
     return;
   }
-  if (m.op === 'ready') { _lastBeat = Date.now(); return; }
+  if (m.op === 'ready') { _lastBeat = mono(); return; }
   if (m.op === 'added') {
     const e = _files.get(m.file);
-    if (!e || _dead) return;
+    if (!e || _dead || e.seq !== m.seq) return;   // 닫았다 다시 연 파일에 늦게 온 옛 답(반증 F4)
     if (m.ok) { e.state = 'on'; for (const db of e.conns) setAuto(db, 0); }
-    else { e.state = 'off'; _stat.refused++; }
+    else { e.state = 'off'; _stat.refused++; for (const db of e.conns) setAuto(db, AUTO_PAGES); }
   }
 }
 
 function worker() {
   if (_w || _dead) return _w;
   try {
-    const me = new Worker(new URL('./walCheckpointerWorker.js', import.meta.url), { workerData: _opts });
+    const me = new Worker(new URL('./walCheckpointerWorker.js', import.meta.url), { workerData: { ..._opts, stallMs: _stallMs } });
     _w = me;
     me.on('message', onMessage);
     // ⚠ unref 는 리스너를 붙인 **뒤에** — 'message' 리스너를 붙이면 내부 포트가 다시 ref 되어 프로세스가 끝나지 않았다(시험 파일이 시한까지 멈춤 — 재현).
@@ -71,8 +95,8 @@ function worker() {
     // 이 워커가 아직 현역일 때만 되돌린다(fail · 시험 초기화가 먼저 _w 를 비우고 끝낸 워커의 종료는 무시).
     me.on('error', (e) => { if (_w === me) fail(`워커 오류: ${e?.message || e}`); });
     me.on('exit', (code) => { if (_w === me) fail(`워커 종료(code ${code})`); });
-    _lastBeat = Date.now();
-    _watch = setInterval(() => { if (Date.now() - _lastBeat > _stallMs) fail(`박동이 ${Math.round(_stallMs / 1000)}초 넘게 없음`); }, Math.min(60_000, _stallMs));
+    _lastBeat = mono();
+    _watch = setInterval(() => { if (mono() - _lastBeat > _stallMs) fail(`박동이 ${Math.round(_stallMs / 1000)}초 넘게 없음`); }, Math.min(60_000, _stallMs));
     _watch.unref();
   } catch (e) { _w = null; fail(`워커를 만들지 못함: ${e?.message || e}`); }
   return _w;
@@ -83,6 +107,7 @@ function release(file, db) {
   if (!e || !e.conns.delete(db)) return;
   if (e.conns.size) return;
   _files.delete(file);
+  e.closed = true; try { Atomics.notify(e.lock, 0); } catch { /* */ }   // 기다리던 쓰기는 차례 없이 간다(잠금 값은 쥔 쪽이 푼다)
   try { _w?.postMessage({ op: 'remove', file }); } catch { /* 워커 없음 */ }
 }
 
@@ -96,32 +121,72 @@ export function offloadWal(db, file) {
   const w = worker();
   if (!w) return false;
   let e = _files.get(file);
-  if (!e) { e = { conns: new Set(), state: 'pending' }; _files.set(file, e); w.postMessage({ op: 'add', file }); }
+  if (!e) {
+    e = { conns: new Set(), state: 'pending', lock: new Int32Array(new SharedArrayBuffer(4)), seq: ++_seq };
+    _files.set(file, e);
+    w.postMessage({ op: 'add', file, lock: e.lock.buffer, seq: e.seq });
+  }
   e.conns.add(db);
+  _byDb.set(db, e);
   if (e.state === 'on') setAuto(db, 0);
   const close0 = db.close.bind(db);
   db.close = () => { release(file, db); return close0(); };
   return true;
 }
 
+/**
+ * 쓰기 차례 — 이 연결로 쓰기 트랜잭션을 열기 전에 기다린다(머리말 'WAL 다시 시작도 워커가 한다'). 해제 함수를 돌려준다:
+ *   `const done = await walWriteTurn(db); try { BEGIN … COMMIT } finally { done(); }` — 해제는 같은 동기 구간에서(await 너머로 쥐지 않는다).
+ * 워커로 옮기지 않은 연결 · 되돌린 뒤 · 메모리 DB 는 기다리지 않는다(바로 빈 해제 함수).
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @returns {Promise<() => void>}
+ */
+export async function walWriteTurn(db) {
+  const e = db ? _byDb.get(db) : null;
+  if (!e) return NOOP;
+  let t0 = 0;
+  for (;;) {
+    if (_dead || e.state === 'off' || e.closed) return NOOP;
+    if (Atomics.compareExchange(e.lock, 0, FREE, MAIN) === FREE) {
+      let once = false;
+      return () => { if (once) return; once = true; unlock(e); };
+    }
+    if (!t0) { t0 = mono(); _stat.gateWaits++; }
+    const left = _gateWaitMs - (mono() - t0);
+    if (left <= 0) { fail(`쓰기 차례를 ${Math.round(_gateWaitMs / 1000)}초 넘게 기다림`); return NOOP; }
+    const cur = Atomics.load(e.lock, 0);
+    if (cur === FREE) continue;
+    const slice = Math.min(left, 1_000);
+    // ⚠ Atomics.waitAsync 의 대기는 이벤트 루프를 살려 두지 않는다 — 다른 타이머가 없는 프로세스(시험 · 콘솔 도구)는 쓰기를 마치지 못한 채 끝났다(재현).
+    //   기다리는 동안만 ref 된 타이머로 붙잡는다.
+    const keep = setTimeout(NOOP, slice + 5);
+    try { const r = Atomics.waitAsync(e.lock, 0, cur, slice); if (r.async) await r.value; } finally { clearTimeout(keep); }
+  }
+}
+
 /** 진단 — 화면 · 시험용(경로는 싣지 않는다). */
 export function walOffloadStatus() {
   let on = 0; let pending = 0; let off = 0;
   for (const e of _files.values()) { if (e.state === 'on') on++; else if (e.state === 'pending') pending++; else off++; }
-  return { enabled: enabled(), running: !!_w, dead: _dead, files: { on, pending, off }, lastBeatAt: _lastBeat || null, ..._stat };
+  return { enabled: enabled(), running: !!_w, dead: _dead, files: { on, pending, off }, lastBeatAt: _lastBeatWall || null, ..._stat };
 }
 
 /** 시험 전용 — 워커 · 상태를 처음으로(간격을 짧게 주어 체크포인트를 기다리지 않게). */
 export async function _resetWalCheckpointerForTest(opts = {}) {
   const w = _w; _w = null;
   if (_watch) { clearInterval(_watch); _watch = null; }
-  _files.clear(); _dead = null; _lastBeat = 0; _errSince = 0; _stat.checkpoints = 0; _stat.errors = 0; _stat.refused = 0;
+  for (const e of _files.values()) unlock(e);
+  _files.clear(); _dead = null; _lastBeat = 0; _lastBeatWall = 0; _errSince = 0;
+  for (const k of Object.keys(_stat)) _stat[k] = 0;
   _opts = { tickMs: opts.tickMs ?? 2_000, gapMs: opts.gapMs ?? 10_000 };
   _stallMs = opts.stallMs ?? STALL_MS;
+  _gateWaitMs = opts.gateWaitMs ?? GATE_WAIT_MS;
   if (w) await w.terminate().catch(() => {});
 }
 /** 시험 전용 — 워커가 죽은 것처럼(되돌림 경로). */
 export function _failWalCheckpointerForTest(reason = 'test') { fail(reason); }
 export function _walWorkerForTest() { return _w; }
+/** 시험 전용 — 연결의 쓰기 차례 잠금 낱말(워커가 쥔 것처럼 만들 때). */
+export function _walGateForTest(db) { return _byDb.get(db)?.lock || null; }
 /** 시험 전용 — 워커가 보낸 것처럼 메시지를 넣는다(박동 · 실패 연속). */
 export function _onMessageForTest(m) { onMessage(m); }

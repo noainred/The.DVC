@@ -16,6 +16,7 @@ import path from 'node:path';
 import { config } from '../config.js';
 import { openSqlite, withOpenCleanup, createLockRetry } from '../util/sqliteOpen.js';
 import { chunkedDelete, createPruneFlight } from '../util/chunkedPrune.js';
+import { walWriteTurn } from '../util/walCheckpointer.js';   // v3.79 2차: 쓰기 차례(워커가 WAL 을 다시 시작하는 동안 비동기로 기다린다)
 
 const DB_PATH = () => process.env.BMSTOR_HISTORY_DB_PATH
   || path.join(config.dbDir || config.configDir, 'bmstor-history.db');
@@ -96,8 +97,9 @@ export async function commitBmHistory({ slot, ts, rows = [] }) {
   const h = await open();
   if (!h) return { ok: false, reason: initError ? String(initError.message || initError).slice(0, 200) : (lockRetry.note() || 'node:sqlite 없음') };
   let written = 0;
-  h.db.exec('BEGIN');
+  const done = await walWriteTurn(h.db);
   try {
+    h.db.exec('BEGIN');
     for (const r of rows) {
       const res = h.st.up.run(String(r.kind), String(r.key ?? ''), int(slot), int(ts), String(r.name || '').slice(0, 200),
         int(r.totalBytes), int(r.usedBytes), int(r.availBytes), int(r.servers), int(r.read), r.partial ? 1 : 0);
@@ -107,7 +109,7 @@ export async function commitBmHistory({ slot, ts, rows = [] }) {
   } catch (e) {
     try { h.db.exec('ROLLBACK'); } catch { /* */ }
     return { ok: false, reason: String(e.message || e).slice(0, 200) };
-  }
+  } finally { done(); }
   return { ok: true, written, rows: rows.length };
 }
 
@@ -158,7 +160,7 @@ export async function pruneBmHistory(retentionDays, { every = 12 } = {}) {
   return _pruneFlight.run(days, async () => {
     const before = Date.now() - days * 86_400_000;
     try {
-      const r = await chunkedDelete(h.st.prune, [before], { label: 'bmstor.history' });
+      const r = await chunkedDelete(h.st.prune, [before], { label: 'bmstor.history', turn: () => walWriteTurn(h.db) });
       return { skipped: false, deleted: r.deleted, before, done: r.done };
     } catch (e) {
       console.warn(`[bmstor-history] prune 실패: ${e?.message || e}`);

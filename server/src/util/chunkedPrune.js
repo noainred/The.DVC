@@ -85,8 +85,12 @@ export async function chunkedDelete(stmt, args = [], opt = {}) {
     // 상한에 가까우면 남은 만큼만 요청해 초과 삭제를 막는다.
     const want = maxRows > 0 ? Math.min(chunk, maxRows - deleted) : chunk;
     if (want <= 0) break;
+    // v3.79: 쓰기 차례(util/walCheckpointer.js walWriteTurn — 워커가 WAL 을 옮기고 다시 시작하는 동안은 비동기로 기다린다) · 해제는 같은 동기 구간에서.
+    //   조각 시간(t0)은 차례를 얻은 **뒤부터** 잰다 — 기다림은 루프를 막지 않으니 조각 크기를 줄일 이유가 아니다.
+    const turnDone = typeof opt.turn === 'function' ? await opt.turn() : null;
     const t0 = targetMs ? clock() : 0;
-    const r = stmt.run(...args, want);
+    let r;
+    try { r = stmt.run(...args, want); } finally { if (turnDone) turnDone(); }
     if (targetMs) chunk = nextAdaptiveChunk(chunk, want, clock() - t0, { targetMs, minChunk, maxChunk });
     const n = Number(r?.changes ?? 0);
     deleted += n;

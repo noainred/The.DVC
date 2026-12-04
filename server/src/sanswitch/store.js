@@ -12,14 +12,18 @@ import { config } from '../config.js';
 import { atomicWriteFileSync } from '../util/atomicWrite.js';
 import { getDataSource } from '../runtime-settings.js';   // v2.708: mock 판정(flags.js 와 같은 판정 — 이 파일은 순환을 피해 직접 읽는다)
 import { registerExitFlush } from '../util/exitFlush.js';
-import { atomicWriteFileAsync } from '../util/atomicWrite.js';
+import { atomicWriteFileAsync, sweepStaleAsyncTmp } from '../util/atomicWrite.js';
 import { createYielder } from '../util/timeSlice.js';
 
 const FILE = path.join(config.configDir, 'sanswitch-latest.json');
 let _map = null;
 
+// 반증 F5: 앞 프로세스가 비동기 쓰기 도중 끝나 남긴 임시 파일('.atmp-' — 이 프로세스 것은 건드리지 않는다)을 처음 읽을 때 한 번 치운다.
+let _swept = false;
+function sweepOnce() { if (_swept) return; _swept = true; try { sweepStaleAsyncTmp(FILE); } catch { /* */ } }
 function load() {
   if (_map) return _map;
+  sweepOnce();
   try { _map = new Map(Object.entries(JSON.parse(fs.readFileSync(FILE, 'utf8')))); }
   catch { _map = new Map(); } // 캐시 성격 — 손상 시 다음 폴링이 재구축
   return _map;
@@ -33,6 +37,7 @@ let _preload = null;
 export function preloadSnapshots() {
   if (_map) return Promise.resolve(false);
   if (_preload) return _preload;
+  sweepOnce();
   _preload = (async () => {
     let txt = null;
     try { txt = await fs.promises.readFile(FILE, 'utf8'); } catch { /* 없음 · 못 읽음 — load() 가 정한다 */ }
@@ -115,13 +120,17 @@ export async function flushSnapshotsAsync({ sliceMs = 15 } = {}) {
     const wanted = () => gen === _gen;
     try {
       const y = createYielder(sliceMs);
+      // 장비마다 Buffer 조각 — 하나로 join 하면 join · UTF-8 변환이 파일 크기에 비례해 한 덩어리로 돈다(반증 F2 재현 20MB 43ms). 파일 내용은 예전과 같다.
       const parts = [];
+      let first = true;
       for (const [k, v] of load()) {
         await y();
         if (!wanted()) return { ok: true, wrote: false, superseded: true };
-        parts.push(`${JSON.stringify(k)}:${JSON.stringify(v)}`);
+        parts.push(Buffer.from(`${first ? '{' : ','}${JSON.stringify(k)}:${JSON.stringify(v)}`));
+        first = false;
       }
-      const wrote = await atomicWriteFileAsync(FILE, `{${parts.join(',')}}`, { mode: 0o600, stillWanted: wanted, onTmp: (t) => { _asyncTmp = t; } });
+      parts.push(Buffer.from(first ? '{}' : '}'));
+      const wrote = await atomicWriteFileAsync(FILE, parts, { mode: 0o600, stillWanted: wanted, onTmp: (t) => { _asyncTmp = t; } });
       if (!wrote) return { ok: true, wrote: false, superseded: true };
       _save = { ..._save, writes: _save.writes + 1, lastFlushAt: Date.now() };
       return { ok: true, wrote: true };
@@ -155,6 +164,6 @@ export function dropSnapshot(deviceId) {
 }
 export function _resetForTest() {
   if (_flushTimer) { clearTimeout(_flushTimer); _flushTimer = null; }
-  _map = null; _dirty = false; _preload = null; _asyncRun = null; _asyncTmp = null; _gen++;
+  _map = null; _dirty = false; _preload = null; _asyncRun = null; _asyncTmp = null; _gen++; _swept = false;
   _save = { writes: 0, failures: 0, lastFlushAt: null, lastErrorAt: null, lastErrorCode: null };
 }

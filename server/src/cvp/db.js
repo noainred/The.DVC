@@ -21,7 +21,7 @@
 import fs from 'node:fs';
 import crypto from 'node:crypto';   // v2.924(B-②): L2 내용 해시
 import zlib from 'node:zlib';       // v3.38 작업 전후 비교 스냅샷(장비마다 gzip JSON)
-import { createYielder, nextLoopTurn } from '../util/timeSlice.js';
+import { createYielder, runSlicedTxn } from '../util/timeSlice.js';
 import { pushAll } from '../util/pushAll.js';
 import path from 'node:path';
 import { config } from '../config.js';
@@ -431,6 +431,7 @@ export const sampleWorthy = (p) => !!p && p.oper === 'up' && ['inBps', 'outBps',
  *   delPortsOld 는 같은 트랜잭션 안에 남으므로 재전송 이중 계수 방지는 그대로다.
  */
 export const SAVE_TXN_DEVICES = 30;
+const SAVE_SLICE_MS = 15;   // v3.79 2차: 한 조각(트랜잭션)의 시간 상한 — 대수 상한(SAVE_TXN_DEVICES)과 함께 건다
 export async function saveDevices({ agent = LOCAL_AGENT, cvpId, devices = [], samples = false, txnDevices = SAVE_TXN_DEVICES }) {
   const db = await open();
   if (!db) return { devices: 0, ports: 0, samples: 0, duplicates: 0, unavailable: true };
@@ -438,73 +439,69 @@ export async function saveDevices({ agent = LOCAL_AGENT, cvpId, devices = [], sa
   let nd = 0; let np = 0; let ns = 0; let dup = 0; let stalePorts = 0;
   const per = Math.max(1, Math.floor(Number(txnDevices)) || SAVE_TXN_DEVICES);
   const list = Array.isArray(devices) ? devices : [];
-  for (let i = 0; i < list.length; i += per) {
-    // v3.79: setImmediate 한 번은 I/O 처리기 안에서 같은 바퀴의 check 단계로 이어져 타이머가 끼지 못한다(timeSlice.nextLoopTurn 머리말) — 조각 사이에 한 바퀴를 넘긴다.
-    if (i > 0) await nextLoopTurn();
-    conn.exec('BEGIN');
-    try {
-      for (const d of list.slice(i, i + per)) {
-        const ts = numOrNull(d.ts);
-        const key = txt(d.key, 128);
-        if (!key || ts == null) continue;
-        // v2.612 DB2612-01: 이미 같거나 더 새 레코드가 있으면 포트 목록을 건드리지 않는다 — 늦게 온 옛 레코드의 upPort INSERT 가
-        //   그 사이 지워진 포트를 되살리고 delPortsOld 가 새 포트를 지울 수 있었다(장비 행은 upsert 의 ts 가드가 막는다).
-        const prevTs = numOrNull(st.selDevTs.get(agent, cvpId, key)?.ts);
-        const olderRecord = prevTs != null && ts <= prevTs;
-        const partsAt = d.parts === undefined ? null : (numOrNull(d.partsAt) ?? ts);
-        const extra = d.partsMissingKinds || d.cvpVersion ? { partsMissingKinds: Array.isArray(d.partsMissingKinds) ? d.partsMissingKinds.slice(0, 8) : undefined } : null;
-        st.upDevice.run(agent, cvpId, key, ts, txt(d.hostname), txt(d.model), txt(d.serial), txt(d.mgmtIp, 64), txt(d.eosVersion, 64),
-          boolInt(d.streaming), txt(d.telemetry, 32), d.parts === undefined ? null : jsonOrNull(d.parts), partsAt,
-          jsonOrNull(d.bgp), Array.isArray(d.ports) ? 1 : 0, jsonOrNull(extra),
-          jsonOrNull(infoOf(d), 64 * 1024), numOrNull(d.sysAt), pctOrNull(d.cpuPct), pctOrNull(d.memPct), numOrNull(d.memTotal));
-        nd++;
-        // v2.641 ③: CPU·메모리 원시 표본(로컬 수집만 — 엣지 push 는 devSamples 로 따로 온다).
-        if (samples && numOrNull(d.sysAt) != null && (pctOrNull(d.cpuPct) != null || pctOrNull(d.memPct) != null)) {
-          const r = st.insDevSample.run(agent, cvpId, key, numOrNull(d.sysAt), pctOrNull(d.cpuPct), pctOrNull(d.memPct));
-          if (Number(r.changes)) ns++;
+  // v3.79 2차(2026-12-04 재측정 — 데모 74.8초 166~208ms): 장비 N 대씩 자르면 포트가 많은 장비 30대가 한 조각에 160ms 넘게 걸렸다 —
+  //   시간 기준 조각(runSlicedTxn — 장비 사이에서만 자르고 COMMIT 뒤 루프 한 바퀴)에 대수 상한(txnDevices)을 함께 건다. 한 장비의 포트 · 표본 · delPortsOld 는
+  //   여전히 한 트랜잭션이다(재전송 이중 계수 방지 — v2.612). 실패하면 그 조각만 되돌리고 멈춘다(예전과 같이 던진다 — 앞 조각은 들어가 있다).
+  const r = await runSlicedTxn(conn, list, (d) => {
+    const ts = numOrNull(d.ts);
+    const key = txt(d.key, 128);
+    if (!key || ts == null) return;
+    // v2.612 DB2612-01: 이미 같거나 더 새 레코드가 있으면 포트 목록을 건드리지 않는다 — 늦게 온 옛 레코드의 upPort INSERT 가
+    //   그 사이 지워진 포트를 되살리고 delPortsOld 가 새 포트를 지울 수 있었다(장비 행은 upsert 의 ts 가드가 막는다).
+    const prevTs = numOrNull(st.selDevTs.get(agent, cvpId, key)?.ts);
+    const olderRecord = prevTs != null && ts <= prevTs;
+    const partsAt = d.parts === undefined ? null : (numOrNull(d.partsAt) ?? ts);
+    const extra = d.partsMissingKinds || d.cvpVersion ? { partsMissingKinds: Array.isArray(d.partsMissingKinds) ? d.partsMissingKinds.slice(0, 8) : undefined } : null;
+    st.upDevice.run(agent, cvpId, key, ts, txt(d.hostname), txt(d.model), txt(d.serial), txt(d.mgmtIp, 64), txt(d.eosVersion, 64),
+      boolInt(d.streaming), txt(d.telemetry, 32), d.parts === undefined ? null : jsonOrNull(d.parts), partsAt,
+      jsonOrNull(d.bgp), Array.isArray(d.ports) ? 1 : 0, jsonOrNull(extra),
+      jsonOrNull(infoOf(d), 64 * 1024), numOrNull(d.sysAt), pctOrNull(d.cpuPct), pctOrNull(d.memPct), numOrNull(d.memTotal));
+    nd++;
+    // v2.641 ③: CPU·메모리 원시 표본(로컬 수집만 — 엣지 push 는 devSamples 로 따로 온다).
+    if (samples && numOrNull(d.sysAt) != null && (pctOrNull(d.cpuPct) != null || pctOrNull(d.memPct) != null)) {
+      const r = st.insDevSample.run(agent, cvpId, key, numOrNull(d.sysAt), pctOrNull(d.cpuPct), pctOrNull(d.memPct));
+      if (Number(r.changes)) ns++;
+    }
+    // v3.38 ⑮: 트랜시버 일 최저 광량(링크가 올라온 것만 — 링크 없는 날은 행을 만들지 않는다).
+    if (Array.isArray(d.parts) && !olderRecord) recordXcvrDay(st, agent, cvpId, key, partsAt ?? ts, d.parts);
+    if (Array.isArray(d.ports)) {
+      if (olderRecord) stalePorts++;
+      // v3.38 ⑩ · ⑨: 직전 oper(플랩 — up → down/nolink 만 센다) · 장비 포트 수 일 기록. 옛 레코드는 건너뛴다(순서 뒤바뀜을 플랩으로 세지 않게).
+      const prevRows = !olderRecord && prevTs != null ? st.selPortOper.all(agent, cvpId, key) : null;
+      const prevOper = prevRows ? new Map(prevRows.map((r) => [r.port, r.oper])) : null;
+      const prevRate = prevRows ? new Map(prevRows.map((r) => [r.port, r.rate_ts])) : null;   // '모름' 행의 rate_ts = 모름이 된 시각
+      if (!olderRecord) recordDevPorts(st, agent, cvpId, key, ts, d.ports, prevOper, d.portsPartial === true, prevRate);
+      for (const p of d.ports) {
+        const name = txt(p?.name, 64);
+        if (!name) continue;
+        if (!olderRecord) {
+          st.upPort.run(agent, cvpId, key, name, ts, descOf(p.desc), numOrNull(p.speedBps), txt(p.oper, 16), txt(p.admin, 16), txt(p.vlan, 32), txt(p.lag, 64),
+            numOrNull(p.inBps), numOrNull(p.outBps), numOrNull(p.inUtil), numOrNull(p.outUtil), numOrNull(p.inErr), numOrNull(p.outErr), ts,
+            txt(p.duplex, 48), txt(p.fwdModel, 48), txt(p.mac, 32), mtuOf(p.mtu), txt(p.operRaw, 48), numOrNull(p.inDrop), numOrNull(p.outDrop));
+          np++;
         }
-        // v3.38 ⑮: 트랜시버 일 최저 광량(링크가 올라온 것만 — 링크 없는 날은 행을 만들지 않는다).
-        if (Array.isArray(d.parts) && !olderRecord) recordXcvrDay(st, agent, cvpId, key, partsAt ?? ts, d.parts);
-        if (Array.isArray(d.ports)) {
-          if (olderRecord) stalePorts++;
-          // v3.38 ⑩ · ⑨: 직전 oper(플랩 — up → down/nolink 만 센다) · 장비 포트 수 일 기록. 옛 레코드는 건너뛴다(순서 뒤바뀜을 플랩으로 세지 않게).
-          const prevRows = !olderRecord && prevTs != null ? st.selPortOper.all(agent, cvpId, key) : null;
-          const prevOper = prevRows ? new Map(prevRows.map((r) => [r.port, r.oper])) : null;
-          const prevRate = prevRows ? new Map(prevRows.map((r) => [r.port, r.rate_ts])) : null;   // '모름' 행의 rate_ts = 모름이 된 시각
-          if (!olderRecord) recordDevPorts(st, agent, cvpId, key, ts, d.ports, prevOper, d.portsPartial === true, prevRate);
-          for (const p of d.ports) {
-            const name = txt(p?.name, 64);
-            if (!name) continue;
-            if (!olderRecord) {
-              st.upPort.run(agent, cvpId, key, name, ts, descOf(p.desc), numOrNull(p.speedBps), txt(p.oper, 16), txt(p.admin, 16), txt(p.vlan, 32), txt(p.lag, 64),
-                numOrNull(p.inBps), numOrNull(p.outBps), numOrNull(p.inUtil), numOrNull(p.outUtil), numOrNull(p.inErr), numOrNull(p.outErr), ts,
-                txt(p.duplex, 48), txt(p.fwdModel, 48), txt(p.mac, 32), mtuOf(p.mtu), txt(p.operRaw, 48), numOrNull(p.inDrop), numOrNull(p.outDrop));
-              np++;
-            }
-            if (samples && sampleWorthy(p)) {
-              const r = insertSample(st, [agent, cvpId, key, name, ts, p.inBps, p.outBps, p.inUtil, p.outUtil, p.inErr, p.outErr, p.inDrop, p.outDrop]);
-              if (r) ns++; else dup++;
-            }
-          }
-          // 이번 목록에 없는 포트(장비에서 사라진 것)는 지운다 — 목록을 읽었을 때만, 그리고 이 레코드가 최신일 때만(DB2612-01).
-          //   v3.42(반증 A2-P1): 목록이 일부(portsPartial — 포인터 추종 · 상한에 잘림)면 지우지 않는다 — 빠진 포트는 장비에서 사라진 것이 아니다.
-          //   일부 목록이면: 빠진 행을 '모름' 으로 적고, PARTIAL_STALE_KEEP_MS 넘게 목록에 없던 행은 지운다(보류에는 시한 — 늘 잘리는 장비에서 실제로 사라진 포트가 영원히 남았다).
-          if (!olderRecord) {
-            if (d.portsPartial === true) {
-              // 먼저 시한 지난 '모름' 행(모름이 된 지 PARTIAL_STALE_KEEP_MS 넘음)을 지우고, 이번에 빠진 행을 '모름' 으로 적는다 — 순서가 반대면 방금 표시한 행이
-              //   마지막으로 본 때(ts)가 오래됐다는 이유로 바로 지워진다(3회차 반증 R6: 8일 넘게 조용하던 장비의 첫 목록이 일부면 192 → 160행).
-              st.stampNativeUnknown.run(ts, agent, cvpId, key, ts);
-              if (Number(st.delPortsStaleOld.run(agent, cvpId, key, ts, ts - PARTIAL_STALE_KEEP_MS).changes)) dropPortFirstGone(st, agent, cvpId, key);
-              for (const r of st.selPortsGoingStale.all(agent, cvpId, key, ts)) noteStaleWasUp(agent, cvpId, key, r.port, ts);
-              st.markPortsStale.run(ts, agent, cvpId, key, ts);
-            }
-            else if (Number(st.delPortsOld.run(agent, cvpId, key, ts).changes)) dropPortFirstGone(st, agent, cvpId, key);
-          }
+        if (samples && sampleWorthy(p)) {
+          const r = insertSample(st, [agent, cvpId, key, name, ts, p.inBps, p.outBps, p.inUtil, p.outUtil, p.inErr, p.outErr, p.inDrop, p.outDrop]);
+          if (r) ns++; else dup++;
         }
       }
-      conn.exec('COMMIT');
-    } catch (e) { resetLinkDayMemo(); try { conn.exec('ROLLBACK'); } catch { /* */ } throw e; }
-  }
+      // 이번 목록에 없는 포트(장비에서 사라진 것)는 지운다 — 목록을 읽었을 때만, 그리고 이 레코드가 최신일 때만(DB2612-01).
+      //   v3.42(반증 A2-P1): 목록이 일부(portsPartial — 포인터 추종 · 상한에 잘림)면 지우지 않는다 — 빠진 포트는 장비에서 사라진 것이 아니다.
+      //   일부 목록이면: 빠진 행을 '모름' 으로 적고, PARTIAL_STALE_KEEP_MS 넘게 목록에 없던 행은 지운다(보류에는 시한 — 늘 잘리는 장비에서 실제로 사라진 포트가 영원히 남았다).
+      if (!olderRecord) {
+        if (d.portsPartial === true) {
+          // 먼저 시한 지난 '모름' 행(모름이 된 지 PARTIAL_STALE_KEEP_MS 넘음)을 지우고, 이번에 빠진 행을 '모름' 으로 적는다 — 순서가 반대면 방금 표시한 행이
+          //   마지막으로 본 때(ts)가 오래됐다는 이유로 바로 지워진다(3회차 반증 R6: 8일 넘게 조용하던 장비의 첫 목록이 일부면 192 → 160행).
+          st.stampNativeUnknown.run(ts, agent, cvpId, key, ts);
+          if (Number(st.delPortsStaleOld.run(agent, cvpId, key, ts, ts - PARTIAL_STALE_KEEP_MS).changes)) dropPortFirstGone(st, agent, cvpId, key);
+          for (const r of st.selPortsGoingStale.all(agent, cvpId, key, ts)) noteStaleWasUp(agent, cvpId, key, r.port, ts);
+          st.markPortsStale.run(ts, agent, cvpId, key, ts);
+        }
+        else if (Number(st.delPortsOld.run(agent, cvpId, key, ts).changes)) dropPortFirstGone(st, agent, cvpId, key);
+      }
+    }
+  }, { sliceMs: SAVE_SLICE_MS, maxItems: per });
+  if (!r.ok) { resetLinkDayMemo(); throw r.error; }
   if (nd || ns) _counts = null;
   return { devices: nd, ports: np, samples: ns, duplicates: dup, ...(stalePorts ? { stalePorts } : {}) };
 }

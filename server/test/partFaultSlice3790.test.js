@@ -54,7 +54,7 @@ const noAt = (r) => ({ ...r, scanned: { ...r.scanned, at: 0 } });
 test('① scanFromAsync 결과 = scanFrom 결과', async () => {
   const deps = fleet(400);
   const a = scanFrom(deps);
-  const b = await scanFromAsync(deps, { sliceMs: 0 });   // 0 — 시계와 무관하게 yield 지점마다 양보
+  const b = await scanFromAsync(deps, { sliceMs: 1e-6 });   // 아주 작은 값 — yield 지점마다 양보(⚠ 0 은 createYielder 가 기본 15ms 로 읽는다)
   assert.ok(a.parts.length > 5_000, `부품 ${a.parts.length}개`);
   assert.deepEqual(noAt(b), noAt(a));
   assert.ok(a.devices.some((d) => !d.ok) && a.open.length > 0, '실패 · 열린 장애가 섞여 있다');
@@ -71,7 +71,7 @@ test('② transitionAsync 결과 = transition 결과', async () => {
   for (const p of okParts) open.push({ ...p, state: 'fault', firstSeenAt: 1 });   // 닫힐 것
   const scan = { deviceOk: sc.deviceOk, kindFailed: sc.kindFailed, agentsReported: new Set(['', 'edge-a']), deviceReason: {}, scopeUnreadable: {}, maintHold: new Set(['edge-a|10.0.0.5']) };
   const a = transition({ open, observed: sc.parts, scan, now: 1234 });
-  const b = await transitionAsync({ open, observed: sc.parts, scan, now: 1234 }, { sliceMs: 0 });
+  const b = await transitionAsync({ open, observed: sc.parts, scan, now: 1234 }, { sliceMs: 1e-6 });
   assert.deepEqual(b, a);
   assert.ok(a.opened.length && a.closed.length && a.held.length && a.updated.length, JSON.stringify(a.stats));
 });

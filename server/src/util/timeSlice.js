@@ -48,27 +48,34 @@ export function nextLoopTurn() {
  *   · 메모리 반영은 onCommit 에서만(반증 F3 류 — 되돌린 행을 기준으로 삼지 않게).
  *   · 조각이 실패하면 **그 조각만 되돌리고 멈춘다** — 뒤 항목은 쓰지 않는다(뒤 항목이 앞 조각의 결과에 기댈 수 있다). 앞 조각은 이미 들어가 있다.
  *   · 첫 항목은 시간과 무관하게 처리한다(sliceMs ≤ 0 이면 항목마다 한 조각 — 시험이 경계를 강제할 때).
+ *   · `maxItems` 는 시간과 함께 거는 조각 크기 상한(예전 '장비 N 대씩' 조각을 유지할 때).
+ *   · `turn` 은 조각마다 BEGIN 전에 기다리는 쓰기 차례(util/walCheckpointer.js walWriteTurn — 워커가 WAL 을 옮기고 다시 시작하는 동안 비동기로 기다린다).
+ *     받은 해제 함수는 COMMIT · ROLLBACK 직후 같은 동기 구간에서 부른다(차례를 await 너머로 쥐고 있지 않는다).
  * @param {{exec:(sql:string)=>void}} db
  * @param {Array} items
  * @param {(item:any, i:number) => void} step
- * @param {{sliceMs?:number, onCommit?:(from:number,to:number)=>void, yieldFn?:() => Promise<void>, now?:() => number}} [opt]
+ * @param {{sliceMs?:number, maxItems?:number, onCommit?:(from:number,to:number)=>void, yieldFn?:() => Promise<void>, now?:() => number, turn?:(() => Promise<() => void>)|null}} [opt]
  * @returns {Promise<{ok:boolean, done:number, chunks:number, error?:any}>} done = COMMIT 된 항목 수
  */
-export async function runSlicedTxn(db, items, step, { sliceMs = 15, onCommit = null, yieldFn = nextLoopTurn, now = () => performance.now() } = {}) {
+export async function runSlicedTxn(db, items, step, { sliceMs = 15, maxItems = Infinity, onCommit = null, yieldFn = nextLoopTurn, now = () => performance.now(), turn = null } = {}) {
   const list = Array.isArray(items) ? items : [];
   const ms = Number.isFinite(sliceMs) ? sliceMs : 15;
+  const cap = Number.isFinite(maxItems) && maxItems >= 1 ? Math.floor(maxItems) : Infinity;
   let from = 0; let chunks = 0;
   while (from < list.length) {
+    const done = turn ? await turn() : null;
     const t0 = now();
     let i = from;
-    db.exec('BEGIN');
     try {
-      do { step(list[i], i); i++; } while (i < list.length && now() - t0 < ms);
-      db.exec('COMMIT');
-    } catch (error) {
-      try { db.exec('ROLLBACK'); } catch { /* 이미 닫혔다 */ }
-      return { ok: false, done: from, chunks, error };
-    }
+      db.exec('BEGIN');
+      try {
+        do { step(list[i], i); i++; } while (i < list.length && i - from < cap && now() - t0 < ms);
+        db.exec('COMMIT');
+      } catch (error) {
+        try { db.exec('ROLLBACK'); } catch { /* 이미 닫혔다 */ }
+        return { ok: false, done: from, chunks, error };
+      }
+    } finally { if (done) done(); }
     chunks++;
     if (onCommit) onCommit(from, i);
     from = i;

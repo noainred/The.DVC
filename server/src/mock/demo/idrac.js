@@ -673,7 +673,8 @@ export async function backfillTrendMetrics(list, { now = Date.now() } = {}) {
     };
     for (const g of rep.groups || []) { push(g.id, 'inlet', g.inlet); push(g.id, 'exhaust', g.exhaust); push(g.id, 'cpu', g.cpu); }
     push('', 'inlet', rep.totals?.inlet); push('', 'exhaust', rep.totals?.exhaust); push('', 'cpu', rep.totals?.cpu);
-    if (rows.length) { db.insertMany(rows, t); rowsN += rows.length; }
+    // v3.79 2차: 쓰기 차례(metrics db.writeTurn — 워커가 WAL 을 다시 시작하는 동안 기다린다) · 해제는 같은 동기 구간에서.
+    if (rows.length) { const done = typeof db.writeTurn === 'function' ? await db.writeTurn() : null; try { db.insertMany(rows, t); } finally { if (done) done(); } rowsN += rows.length; }
     steps += 1;
     // v3.26.0: 시점마다 수천 행 — 서버가 많으면 매 시점 양보(예전 4시점마다는 시연 규모에서 한 번에 1만 행 넘게 붙잡았다).
     if (list.length > 300 || steps % 4 === 0) await yieldNow();
@@ -699,13 +700,14 @@ export async function backfillPower(list, { now = Date.now() } = {}) {
   if (!need.length) return { skipped: 'exists' };
   // v3.26.0: 시점 묶음마다 적재하고 양보한다 — 시연 규모(789대 × 456시점 ≈ 36만 표본)를 한 트랜잭션으로 넣으면 기동 직후 수 초 멈췄다.
   let total = 0; let batch = [];
-  const flush = () => { if (batch.length) { db.insertMany(batch); total += batch.length; batch = []; } };
+  // v3.79 2차: 쓰기 차례를 기다리는 비동기판(idrac/db.js insertManyAsync) 먼저.
+  const flush = async () => { if (batch.length) { const b = batch; batch = []; if (db.insertManyAsync) await db.insertManyAsync(b); else db.insertMany(b); total += b.length; } };
   try {
     for (const t of backfillTimes(now, { recentStepMs: 10 * MIN })) {
       for (const { server, profile } of need) batch.push({ serverId: server.id, watts: Math.round(demoWatts(profile, demoLoadAt(profile, t))), ts: t });
-      if (batch.length >= 5_000) { flush(); await yieldNow(); }
+      if (batch.length >= 5_000) { await flush(); await yieldNow(); }
     }
-    flush();
+    await flush();
   } catch (e) { return { error: String(e?.message || e) }; }
   console.log(`[mock] iDRAC 전력 데모 백필: ${need.length}대 · ${total}표본(14일)`);
   return { samples: total, servers: need.length };

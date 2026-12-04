@@ -17,6 +17,7 @@ import { config } from '../config.js';
 import { chunkedDelete } from '../util/chunkedPrune.js';
 import { createYielder } from '../util/timeSlice.js';   // v2.731(A6-03): 서버 표 전력 요약 — 서버 사이 시간 기준 양보
 import { openSqlite, retryOnLock } from '../util/sqliteOpen.js';   // v2.599 DB2599-02: 첫 open 잠금 → 기다렸다 재시도(NDJSON 폴백 래치 금지)
+import { walWriteTurn } from '../util/walCheckpointer.js';   // v3.79 2차: 쓰기 차례(워커가 WAL 을 다시 시작하는 동안 비동기로 기다린다)
 import { envPositive } from '../util/envNumber.js'; // v3.17.6: 양수 env 는 하나로(음수 · Infinity 를 통과시키지 않는다)
 
 const DB_PATH = config.idrac.dbPath;
@@ -146,12 +147,9 @@ function initSqlite() {
     // 재시작하면 서버당 1행이 한 번 더 저장될 뿐이다. 크기는 등록 서버 수로 유계.
     const lastKeptW = new Map();
     let _skippedW = 0;
-    return {
-      kind: 'sqlite',
-      insert: (serverId, watts, ts) => { const r = insertStmt.run(serverId, watts, ts); rollupOne(serverId, watts, ts); return r; },
-      // 다수 샘플을 한 트랜잭션으로 적재(매 폴 590+ 호스트 기록이 이벤트 루프를 막지 않게).
-      // 원시 + 시간당 롤업을 같은 트랜잭션에서 갱신해 항상 정합(원시와 집계가 어긋나지 않음).
-      insertMany: (samples) => {
+    // 다수 샘플을 한 트랜잭션으로 적재(매 폴 590+ 호스트 기록이 이벤트 루프를 막지 않게).
+    // 원시 + 시간당 롤업을 같은 트랜잭션에서 갱신해 항상 정합(원시와 집계가 어긋나지 않음).
+    const insertMany = (samples) => {
         if (!samples || !samples.length) return 0;
         // v2.451 — **변화분만 원본에 저장**(dead-band, metrics/deadband.js 와 같은 규약).
         // 유휴 서버의 소비전력은 몇 W 안에서만 진동하는데 매 폴마다 전량 적재돼
@@ -171,6 +169,19 @@ function initSqlite() {
           db.exec('COMMIT');
         } catch (e) { try { db.exec('ROLLBACK'); } catch { /* */ } throw e; }
         return samples.length;
+    };
+    return {
+      kind: 'sqlite',
+      insert: (serverId, watts, ts) => { const r = insertStmt.run(serverId, watts, ts); rollupOne(serverId, watts, ts); return r; },
+      insertMany,
+      /**
+       * v3.79 2차: 쓰기 차례를 기다린 뒤 insertMany(util/walCheckpointer.js — 워커가 WAL 을 옮기고 다시 시작하는 동안 주 스레드는 비동기로 기다린다.
+       *   차례 없이 쓰면 다 옮긴 WAL 을 주 스레드가 다시 시작하며 헤더를 fsync 했다 — 기동 31초 197ms). 주기 경로(폴러 · 중앙 pull · 주 폴러 전력)는 이것을 쓴다.
+       */
+      insertManyAsync: async (samples) => {
+        if (!samples || !samples.length) return 0;
+        const done = await walWriteTurn(db);
+        try { return insertMany(samples); } finally { done(); }
       },
       /** 진단용 — dead-band 로 생략한 누적 샘플 수. */
       deadbandSkipped: () => _skippedW,
@@ -189,9 +200,10 @@ function initSqlite() {
       deleteServers: async (ids) => {
         let n = 0;
         for (const id of ids || []) {
-          const r = await chunkedDelete(delChunkStmt, [id], { maxRows: 0, label: 'idrac.deleteServers' });
+          const r = await chunkedDelete(delChunkStmt, [id], { maxRows: 0, label: 'idrac.deleteServers', turn: () => walWriteTurn(db) });
           n += r.deleted;
-          delOneHourlyStmt.run(id);
+          const done = await walWriteTurn(db);
+          try { delOneHourlyStmt.run(id); } finally { done(); }
           lastKeptW.delete(id);
           await new Promise((res) => setImmediate(res));
         }
@@ -280,10 +292,10 @@ function initSqlite() {
       // v2.451: 원본과 롤업의 보존기간 분리(metrics/db.js 와 같은 규약).
       // rollupBeforeTs 생략 시 기존 동작(둘 다 같은 기준).
       prune: async (beforeTs, rollupBeforeTs = null) => {
-        const r = await chunkedDelete(pruneStmt, [beforeTs], { label: 'idrac.power_samples' });
+        const r = await chunkedDelete(pruneStmt, [beforeTs], { label: 'idrac.power_samples', turn: () => walWriteTurn(db) });
         if (r.deleted > 0) console.log(`[idrac] 전력 원본 prune ${r.deleted.toLocaleString()}행 삭제(${r.chunks}청크)${r.done ? '' : ' — 상한 도달, 다음 주기에 계속'}`);
         const rb = rollupBeforeTs == null ? beforeTs : rollupBeforeTs;
-        try { await chunkedDelete(pruneHourlyStmt, [Math.floor(rb / HOUR_MS)], { label: 'idrac.power_hourly' }); }
+        try { await chunkedDelete(pruneHourlyStmt, [Math.floor(rb / HOUR_MS)], { label: 'idrac.power_hourly', turn: () => walWriteTurn(db) }); }
         catch (e) { console.warn(`[idrac] 롤업 prune 실패: ${e.message}`); }
         return r.deleted;
       },
@@ -430,6 +442,14 @@ function withLatestCache(db) {
       for (const s of samples || []) bump(s.serverId, s.watts, s.ts);
       return n;
     },
+    // ⚠ v3.79 2차: `...db` 로 넘어온 insertManyAsync 를 그대로 두면 최신값 캐시(bump)를 건너뛴다 — 여기서 감싼다.
+    ...(typeof db.insertManyAsync === 'function' ? {
+      insertManyAsync: async (samples) => {
+        const n = await db.insertManyAsync(samples);
+        for (const s of samples || []) bump(s.serverId, s.watts, s.ts);
+        return n;
+      },
+    } : {}),
     deleteServers: async (ids) => { const n = await db.deleteServers(ids); for (const id of ids) cache.delete(id); return n; },
     // prune으로 beforeTs 이전 행이 전부 지워진 서버(죽은 서버)는 캐시에서도 축출한다.
     // 안 그러면 latest/latestAll이 사라진 서버의 낡은 최신값을 영원히 반환한다.
