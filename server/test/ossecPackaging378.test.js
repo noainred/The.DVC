@@ -177,10 +177,12 @@ test('③-2 이미 있는 계정 · 읽기 권한 · 지난 단위(재점검 N3 
   // 포탈 계정의 uid 가 보안 계정과 다르면 그 갈래를 지나 쓴다
   assert.ok(runSection({ withSecUnit: true, existing: GOOD, group: GRP, portalUid: '1500' }).sec);
   // umask 027 서버 — install.sh 가 새로 만드는 $PREFIX · runtime 은 0755(반증 3-3: 0750 이라 보안 계정이 들어가지 못해 단위가 영영 안 깔렸다)
-  assert.match(INSTALL, /^\( umask 022; mkdir -p "\$PREFIX\/runtime" \)$/m);
+  //   dbg2: runtime 은 root 전용 작업 폴더 안에서 만들어(umask 022 · 옛 runtime 권한 승계) rename 으로 놓는다 — 끝 상태는 ossecDbg2I '정상 첫 설치'(umask 027 → 0755)가 실제 줄로 본다.
+  assert.match(INSTALL, /^\( umask 022; mkdir -p -- "\$PREFIX" \)$/m);
+  assert.match(INSTALL, /\( umask 022; mkdir -- \.\/runtime \)/);
   {
     const d = fs.mkdtempSync(path.join(os.tmpdir(), 'ossec-umask-')); cleanup.push(d);
-    const r = spawnSync('bash', ['-c', `umask 027; PREFIX=${JSON.stringify(path.join(d, 'p'))}; ( umask 022; mkdir -p "$PREFIX/runtime" ); stat -c %a "$PREFIX" "$PREFIX/runtime"`], { encoding: 'utf8' });
+    const r = spawnSync('bash', ['-c', `umask 027; PREFIX=${JSON.stringify(path.join(d, 'p'))}; ( umask 022; mkdir -p -- "$PREFIX" ); cd "$PREFIX"; ( umask 022; mkdir -- ./runtime ); stat -c %a "$PREFIX" "$PREFIX/runtime"`], { encoding: 'utf8' });
     assert.deepEqual(r.stdout.trim().split('\n'), ['755', '755']);
   }
   // 지난 설치의 단위가 남아 있는데 이번에 못 깔면 — 끄고 지운다(N5)

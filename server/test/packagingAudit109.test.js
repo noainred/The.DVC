@@ -174,26 +174,27 @@ for (const [what, failOn] of [['앱', '/app'], ['런타임', '/runtime/node']]) 
   });
 }
 
-test('A-2 install: 지난 실행이 남긴 임시 폴더(node.new · app.new.install)는 다음 실행이 치운다', () => {
+test('A-2 install: 지난 실행이 남긴 임시 폴더(node.new · app.new.install)는 다음 실행이 치운다 · 두 복사가 끝난 뒤에만 기존 것을 건드린다', () => {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'pkg109-swap-'));
   cleanup.push(d);
-  const fn = shellFn(INSTALL, 'vp_stage_tree');
-  assert.ok(fn, 'install.sh vp_stage_tree');
-  const src = mk(path.join(d, 'src'), ['a.txt']);
-  const dst = mk(path.join(d, 'dst.new'), ['stale/old.txt']);
-  const r = spawnSync('bash', ['-c', `set -euo pipefail\nPREFIX="$3"\n${fn}\nvp_stage_tree "$1" "$2" 테스트`, '_', src, dst, d], { encoding: 'utf8' });
+  const pkg = mk(path.join(d, 'pkg'), ['runtime/node/bin/node', 'app/package.json']);
+  const prefix = mk(path.join(d, 'prefix'), ['runtime/node/bin/node', 'runtime/node.new/stale/old.txt', 'app/package.json', 'app.new.install/stale/old.txt']);
+  const r = spawnSync('bash', ['-c', `set -euo pipefail\nSCRIPT_DIR="$1"; PREFIX="$2"\n${SWAP_REGION}`, '_', pkg, prefix], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
-  assert.deepEqual(fs.readdirSync(dst), ['a.txt'], '찌꺼기 위에 겹쳐 복사하지 않는다(원본 폴더가 그 안에 들어가지 않는다)');
-  // 구간의 순서 — 두 복사가 모두 끝난 뒤에야 기존 것을 치운다
+  assert.deepEqual(fs.readdirSync(path.join(prefix, 'runtime')), ['node'], '런타임 찌꺼기(node.new)를 남기지 않는다');
+  assert.deepEqual(fs.readdirSync(path.join(prefix, 'runtime/node')).sort(), ['bin'], '찌꺼기 위에 겹쳐 복사하지 않는다(원본 폴더가 그 안에 들어가지 않는다)');
+  assert.equal(fs.existsSync(path.join(prefix, 'app.new.install')), false, '앱 찌꺼기(app.new.install)를 치운다');
+  // 구간의 순서 — 두 복사가 모두 끝난 뒤에야 기존 것을 옮긴다(dbg2: 복사는 root 전용 작업 폴더 안 · 교체는 rename 만)
   const code = SWAP_REGION.replace(/^\s*#.*$/gm, '');
-  const iStageApp = code.indexOf('vp_stage_tree "$SCRIPT_DIR/app"');
-  assert.ok(iStageApp > 0 && code.indexOf('vp_stage_tree "$SCRIPT_DIR/runtime/node"') < iStageApp);
-  assert.ok(iStageApp < code.indexOf('rm -rf "$PREFIX/runtime/node"'), '런타임을 지우는 것은 두 복사 뒤');
-  // dbg1 I2(v3.78.1): 백업 옮기기는 `mv -T --` 가 됐고 런타임 교체 **앞**으로 왔다(실패하면 아무것도 바뀌지 않은 채 멈춘다) — 두 복사 뒤라는 불변식은 그대로.
+  const iStageRt = code.indexOf('vp_stage_tree "$SCRIPT_DIR/runtime/node" ./runtime/node');
+  const iStageApp = code.indexOf('vp_stage_tree "$SCRIPT_DIR/app" ./app');
+  assert.ok(iStageRt > 0 && iStageRt < iStageApp, '런타임 → 앱 순서로 복사');
   const iBak = code.indexOf('mv -T -- "$APP_DST" "$BAK"');
+  const iOldRt = code.indexOf('mv -T -- "$PREFIX/runtime" ./runtime.old');
   assert.ok(iBak > 0 && iStageApp < iBak, '앱을 백업으로 옮기는 것은 두 복사 뒤');
-  assert.ok(iBak < code.indexOf('rm -rf "$PREFIX/runtime/node"'), '백업 옮기기가 실패하면 런타임도 그대로 — 런타임을 지우는 것은 그 뒤');
-  assert.doesNotMatch(code, /cp -a "\$SCRIPT_DIR\/(app|runtime\/node)" "\$(APP_DST|PREFIX\/runtime\/node)"/, '제자리에 직접 복사하지 않는다');
+  assert.ok(iOldRt > 0 && iBak < iOldRt, '백업 옮기기가 실패하면 런타임도 그대로 — 옛 런타임을 옮기는 것은 그 뒤');
+  assert.doesNotMatch(code, /rm -rf "\$PREFIX\/runtime\/node"/, '옛 런타임을 경로로 지우지 않는다(작업 폴더 안에서 지운다)');
+  assert.doesNotMatch(code, /cp -a[^\n]*"\$(APP_DST|PREFIX\/runtime)/, '제자리(설치 폴더 경로)로 직접 복사하지 않는다');
 });
 
 /* ── A-3 설치 문서 ↔ 스크립트 ───────────────────────────────────────────────────────────────────────── */

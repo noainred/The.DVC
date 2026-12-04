@@ -1,8 +1,8 @@
 /**
  * dbg1 점검(설치 · 제거 · 단위) — install.sh 2) 3) 5) 6) 와 보안 서비스 단위의 결함 I1 ~ I9.
  *
- *  I1 $PREFIX/runtime(· app)이 링크면 root 가 링크 대상의 node 를 지우고 바꿨다 → 건드리기 전에 멈춘다 · 임시 이름은 -T 로(링크 안으로 복사하지 않음) ·
- *     런타임을 지우기 직전에 한 번 더 본다.
+ *  I1 $PREFIX/runtime(· app)이 링크면 root 가 링크 대상의 node 를 지우고 바꿨다 → 처음부터 링크면 멈춘다(조기 안내) · 도는 동안의 맞바꾸기는
+ *     dbg2 구조(root 전용 작업 폴더 · rename 교체)가 막는다 — 세부 시험은 ossecDbg2I.
  *  I2 앱 백업 이름(app.bak.<초>)을 미리 알아 링크를 심어 둘 수 있었다(폴더 링크면 옛 앱이 그 안으로 · 매달린 링크면 런타임만 바뀐 채 끝남) →
  *     이름은 런타임을 바꾸기 전에 겹치지 않게 고르고 · 백업 mv 는 -T 로 런타임 교체 **앞에**(실패하면 아무것도 바뀌지 않음).
  *  I3 같은 gid 의 다른 그룹 구성원 · 같은 uid 의 다른 계정을 보지 않았다.  I4 구성원이 계정 자신뿐이면 받는다 · 그 밖은 사유에 맞는 안내(gpasswd -d).
@@ -106,28 +106,28 @@ test('I1 app 이 링크 · runtime 이 파일이면 — 멈춘다(링크 대상 
   unchanged(b, 'runtime 파일');
 });
 
-test('I1 임시 이름(node.new)이 확인과 복사 사이에 폴더 링크로 생겨도 그 안으로 복사하지 않는다(cp -a -T)', () => {
+test('I1 지난 판의 임시 이름(node.new)을 폴더 링크로 심어 두어도 그 안으로 복사하지 않는다(dbg2: 복사는 root 전용 작업 폴더 안 — 세부는 ossecDbg2I)', () => {
   const env = swapEnv();
-  // vp_stage_tree 의 확인 뒤 · cp 직전에 서비스 계정이 링크를 심는 것을 흉내 낸다
-  const shim = 'cp() { local d="${*: -1}"; if [[ "$d" == *node.new ]]; then ln -s "$VICTIM" "$d"; fi; command cp "$@"; }';
-  const r = runSwap(env, shim);
-  assert.notEqual(r.status, 0, '복사 실패로 멈춘다');
+  fs.symlinkSync(env.victim, path.join(env.prefix, 'runtime/node.new'));
+  const r = runSwap(env);
+  assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(fs.readdirSync(env.victim), [], '링크 대상에 아무것도 쓰지 않는다(예전 cp -a 는 victim/node 를 만들었다)');
-  assert.equal(read(path.join(env.prefix, 'runtime/node/bin/node')), 'OLD-NODE');
-  unchanged(env, 'node.new 링크');
+  assert.equal(read(path.join(env.prefix, 'runtime/node/bin/node')), 'NEW-NODE');
+  assert.deepEqual(fs.readdirSync(path.join(env.prefix, 'runtime')), ['node'], '찌꺼기 링크는 옛 런타임과 함께 치운다');
 });
 
-test('I1 복사하는 동안 runtime 이 링크로 바뀌면 — 지우기 직전에 다시 보고 멈추며 앱을 되돌린다', () => {
+test('I1 복사하는 동안 runtime 이 링크로 바뀌어도 — 링크를 따라가지 않는다(dbg2: rename 이 링크 자체만 옮긴다 · 1회차의 재확인은 경합으로 뚫렸다)', () => {
   const env = swapEnv();
   fs.writeFileSync(path.join(env.victim, 'node'), 'VICTIM-NODE');
   // 앱 백업(mv) 직후에 runtime 을 링크로 바꾼다
   const shim = `mv() { command mv "$@"; local rc=$?; if [[ "$*" == *"/app.bak."* && ! -e "$PREFIX/.swapped" ]]; then touch "$PREFIX/.swapped"; command mv "$PREFIX/runtime" "$PREFIX/runtime.real"; ln -s "$VICTIM" "$PREFIX/runtime"; fi; return $rc; }`;
   const r = runSwap(env, shim);
-  assert.notEqual(r.status, 0);
-  assert.match(r.stderr, /런타임 폴더.*심볼릭 링크입니다/);
+  assert.equal(r.status, 0, r.stderr);
   assert.equal(read(path.join(env.victim, 'node')), 'VICTIM-NODE', '링크 대상의 node 를 지우지 않는다');
-  assert.match(r.stderr, /기존 앱을 되돌렸습니다/);
-  assert.equal(read(path.join(env.prefix, 'app/package.json')), 'OLD-APP');
+  assert.deepEqual(fs.readdirSync(env.victim), ['node']);
+  assert.equal(isLink(path.join(env.prefix, 'runtime')), false, '링크는 치우고 새 런타임 폴더를 놓는다');
+  assert.equal(read(path.join(env.prefix, 'runtime/node/bin/node')), 'NEW-NODE');
+  assert.equal(read(path.join(env.prefix, 'app/package.json')), 'NEW-APP');
 });
 
 test('I2 app.bak.<초> 에 폴더 링크를 심어 두어도 — 겹치지 않는 이름을 골라 옛 앱을 링크 대상 안으로 옮기지 않는다', () => {
@@ -289,6 +289,10 @@ test('I3 숫자가 겹치는 다른 이름 — 같은 gid 의 다른 그룹에 �
   // 구성원 없는 같은 gid 그룹 · 같은 gid 그룹의 구성원이 계정 자신뿐이면 받는다(노출이 늘지 않는다)
   const ok = runSec({ existing: GOOD, group: GRP, groups: ['legacy:x:991:', 'legacy2:x:991:vmportal-sec', 'other:x:992:alice'] });
   assert.ok(ok.sec, ok.out);
+  // dbg2 R-4(A05): 같은 uid 비교는 10진 — 앞자리 0 이 붙은 uid(0991)도 같은 uid 로 본다(글자 비교면 놓친다)
+  const z = runSec({ existing: GOOD, group: GRP, more: ['mallory:x:0991:1002::/home/mallory:/bin/bash'] });
+  assert.equal(z.sec, null);
+  assert.match(z.out, /같은 uid\(991\)를 쓰는 다른 계정이 있음\(mallory\)/);
 });
 
 test('I4 그룹 구성원 — 계정 자신뿐이면 받고, 포탈 계정 · 남은 거부하되 gpasswd -d 를 안내한다(userdel 아님)', () => {
@@ -304,6 +308,11 @@ test('I4 그룹 구성원 — 계정 자신뿐이면 받고, 포탈 계정 · �
   assert.equal(both.sec, null);
   assert.match(both.out, /그룹에 구성원이 있음\(alice\)/);
   assert.match(both.out, /gpasswd -d alice vmportal-sec/);
+  // dbg2 R-3: 구성원 칸의 글로브 문자(* ? [)를 현재 폴더의 파일 이름으로 펼치지 않는다(예전 for gm in ${mem//,/ })
+  const glob = runSec({ existing: GOOD, group: 'vmportal-sec:x:991:*,a?' });
+  assert.equal(glob.sec, null);
+  assert.match(glob.out, /gpasswd -d \* vmportal-sec ; gpasswd -d a\? vmportal-sec/);
+  assert.doesNotMatch(glob.out, /gpasswd -d (package\.json|test|src) /, '현재 폴더 파일 이름이 들어가지 않는다');
   // 남의 계정(사람 계정)에는 여전히 userdel 안내
   const human = runSec({ existing: 'vmportal-sec:x:1001:1001::/home/x:/bin/bash', group: 'vmportal-sec:x:1001:' });
   assert.match(human.out, /userdel vmportal-sec/);
@@ -339,6 +348,10 @@ test('I7 UID_MIN 의 앞자리 0 · 이상한 형식 — 10진으로 읽고 형�
   assert.match(odd.out, /UID_MIN 을 읽지 못함/);
   // 없는 login.defs · CRLF 줄은 예전처럼 1000 / 그 값
   assert.ok(runSec({ existing: GOOD, group: GRP, loginDefs: null }).sec);
+  // dbg2 R-4(A04): login.defs 가 없으면 UID_MIN 기본 1000 — uid 5000 은 시스템 계정이 아니다
+  const nodefs = runSec({ existing: human, group: hg, loginDefs: null });
+  assert.equal(nodefs.sec, null);
+  assert.match(nodefs.out, /시스템 계정이 아님\(uid 5000\)/);
   assert.ok(runSec({ existing: GOOD, group: GRP, loginDefs: 'UID_MIN\t1000\r\n' }).sec);
   // passwd 의 uid 가 앞자리 0(0991)이어도 10진
   assert.ok(runSec({ existing: 'vmportal-sec:x:0991:991::/nonexistent:/sbin/nologin', group: GRP }).sec);
