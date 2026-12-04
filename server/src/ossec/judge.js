@@ -193,7 +193,7 @@ export function applyExceptions(items, exceptions, now) {
 /**
  * 대상 하나의 점수 요약. 점수를 내지 못하면 score null + 이유(insufficient · none).
  */
-export function summarize(items) {
+export function summarize(items, { admin = null } = {}) {
   const n = { pass: 0, fail: 0, na: 0, unread: 0, exception: 0 };
   let highFail = 0;
   for (const it of items) {
@@ -203,7 +203,10 @@ export function summarize(items) {
   const applicable = items.length - n.na - n.exception;
   const judged = n.pass + n.fail;
   let score = null; let scoreState = 'ok';
-  if (judged === 0) scoreState = 'none';
+  // 관리자가 아닌 계정으로 읽었으면 점수를 내지 않는다(반증 1 — 재현): root 전용 항목(빈 암호 · sshd 설정 · 계정 정책)을 못 읽고도
+  // 판정 비율이 정확히 3분의 2 라 문턱을 넘었고, 실패가 많은 그 항목들이 빠져 오히려 점수가 높았다(비 root 83 · 같은 서버 root 78).
+  if (admin === false) scoreState = 'noadmin';
+  else if (judged === 0) scoreState = 'none';
   else if (applicable > 0 && judged / applicable < SCORE_MIN_RATIO) scoreState = 'insufficient';
   else score = Math.round((n.pass / judged) * 100);
   return { ...n, total: items.length, applicable, judged, score, scoreState, highFail };

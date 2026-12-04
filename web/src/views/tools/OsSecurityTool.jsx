@@ -21,7 +21,7 @@ import {
   unreadReasonsText, bytesText, uptimeText, errorText, withUnit, runCountText, supervisorText, supervisorHint,
   exceptionUntilText, ratioText, judgedText, historyScoreText,
 } from './osSecurityText.js';
-import { portalTimeLabel } from './isiduText.js';
+import { portalTimeLabel, mailSlotShort } from './isiduText.js';   // 포탈 시각 표기(브라우저 시간대가 아니라 서버 오프셋으로 — 다음 점검 예정)
 import './osSecurity.css';
 
 const TABS = [['overview', '전체 현황'], ['targets', '대상별'], ['checks', '항목별'], ['settings', '설정 · 예외'], ['service', '보안 서비스']];
@@ -128,10 +128,10 @@ function Overview({ ov, vcName }) {
         <div className="oss-kpi"><span className="l">평균 점수(통과 ÷ 판정)</span><b>{ov.avg.all == null ? '—' : ov.avg.all}{ov.avg.all == null ? null : <small>/ 100</small>}</b><span className="s">Linux {ov.avg.linux ?? '—'}({n(ov.avg.linuxN)}대) · Windows {ov.avg.windows ?? '—'}({n(ov.avg.windowsN)}대)</span></div>
         <div className="oss-kpi"><span className="l">높음 항목 실패</span><b style={{ color: t.highFail ? toneVar('bad') : undefined }}>{n(t.highFail)}<small>건</small></b><span className="s">대상 {n(t.highFailTargets)}대</span></div>
         <div className="oss-kpi"><span className="l">못 읽음</span><b>{n(t.unread)}<small>대</small></b><span className="s">{unreadReasonsText(ov.unreadReasons) || '없음'} — 통과로 치지 않습니다{t.unreadKnownHighFail ? ` · 그중 지난 판정에서 높음 실패 ${n(t.unreadKnownHighFail)}대` : ''}</span></div>
-        <div className="oss-kpi"><span className="l">판정 부족</span><b>{n(t.insufficient)}<small>대</small></b><span className="s">판정한 항목이 {ratioText(ov.limits?.scoreMinRatio)} 미만 — 점수를 내지 않음</span></div>
+        <div className="oss-kpi"><span className="l">판정 부족</span><b>{withUnit((t.insufficient ?? 0) + (t.noAdmin ?? 0), '')}<small>대</small></b><span className="s">판정한 항목이 {ratioText(ov.limits?.scoreMinRatio)} 미만 {n(t.insufficient)} · 관리자 아닌 계정으로 읽음 {n(t.noAdmin)} — 점수를 내지 않음</span></div>
         <div className="oss-kpi"><span className="l">지난 점검 대비</span><b>{avgDeltaText(ov.delta)}</b><span className="s">두 번 판정된 대상의 평균 변화</span></div>
       </div>
-      {(t.excluded > 0 || t.gone > 0) && <p className="oss-dim">위 수에는 점검에서 뺀 대상 {n(t.excluded)}대와 지금 점검 범위 밖(인벤토리에 없음 · 끈 · 위임 vCenter) {n(t.gone)}대를 넣지 않았습니다 — 대상별 화면의 상태 거르기로 볼 수 있습니다.</p>}
+      {(t.excluded > 0 || t.gone > 0) && <p className="oss-dim">위 수에는 {[t.excluded > 0 ? `점검에서 뺀 대상 ${n(t.excluded)}대` : null, t.gone > 0 ? `지금 점검 범위 밖(인벤토리에 없음 · 끈 · 위임 vCenter) ${n(t.gone)}대` : null].filter(Boolean).join('와 ')}를 넣지 않았습니다 — 대상별 화면의 상태 거르기로 볼 수 있습니다.</p>}
       {ov.lastRun && <p className="oss-dim">마지막 회차: {fmtTime(ov.lastRun.started)} · {triggerText(ov.lastRun.trigger)}{runCountText(ov.lastRun)}{ov.lastRun.finished ? ` · 끝 ${fmtTime(ov.lastRun.finished)}` : ' · 진행 중이거나 끝 기록 없음'}{skippedText(ov.lastRun.skipped) ? ` · 건너뜀: ${skippedText(ov.lastRun.skipped)}` : ''}</p>}
       <section className="oss-card">
         <h3>vCenter 별 <span className="oss-dim">점수 낮은 순</span></h3>
@@ -170,7 +170,7 @@ function Targets({ vcName, disabled, canWrite, onRun, limits }) {
     <div className="oss-grid">
       <div className="oss-filters">
         <label className="oss-field"><span>vCenter</span><Select className="select" value={vc} onChange={(e) => setVc(e.target.value)}><option value="">전체</option>{vcs.map((id) => <option key={id} value={id}>{vcName(id)}</option>)}</Select></label>
-        <label className="oss-field"><span>상태</span><Select className="select" value={state} sort={false} onChange={(e) => setState(e.target.value)}><option value="">전체</option><option value="highfail">높음 실패 있음</option><option value="unread">못 읽음</option><option value="insufficient">판정 부족</option><option value="ok">점검함</option><option value="busy">겹침</option><option value="excluded">점검에서 뺀 대상</option><option value="gone">점검 범위 밖</option></Select></label>
+        <label className="oss-field"><span>상태</span><Select className="select" value={state} sort={false} onChange={(e) => setState(e.target.value)}><option value="">전체</option><option value="highfail">높음 실패 있음</option><option value="unread">못 읽음</option><option value="insufficient">판정 부족</option><option value="noadmin">관리자 아닌 계정</option><option value="ok">점검함</option><option value="busy">겹침</option><option value="excluded">점검에서 뺀 대상</option><option value="gone">점검 범위 밖</option></Select></label>
         <label className="oss-field grow"><span>찾기(이름)</span><input className="input" value={q} onChange={(e) => setQ(e.target.value)} placeholder="대상 이름" /></label>
       </div>
       {err && <div className="oss-msg" style={{ borderColor: toneVar('bad') }}>{err}</div>}
@@ -388,7 +388,7 @@ function Settings({ disabled, vcName }) {
     <div className="oss-grid">
       {note && <div className="oss-msg" style={{ borderColor: toneVar(note.tone) }}>{note.text}</div>}
       <section className="oss-card">
-        <h3>주기 점검 <span className="oss-dim">{scheduleText(cfg, s.offsetMin)}{s.nextScheduledAt ? ` · 다음 ${fmtTime(s.nextScheduledAt)}` : ''}</span></h3>
+        <h3>주기 점검 <span className="oss-dim">{scheduleText(cfg, s.offsetMin)}{s.nextScheduledAt ? ` · 다음 ${mailSlotShort(s.nextScheduledAt, s.offsetMin)}` : ''}</span></h3>
         <div className="oss-filters">
           <label className="oss-field"><span>자동 점검</span><Select className="select" value={sched.enabled ? 'on' : 'off'} sort={false} onChange={(e) => setSched({ ...sched, enabled: e.target.value === 'on' })}><option value="off">꺼짐(기본)</option><option value="on">켜짐</option></Select></label>
           <label className="oss-field"><span>요일</span><Select className="select" value={String(sched.weekday)} sort={false} onChange={(e) => setSched({ ...sched, weekday: Number(e.target.value) })}>{WEEKDAYS.map((w, i) => <option key={w} value={String(i)}>{w}요일</option>)}</Select></label>

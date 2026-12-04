@@ -25,6 +25,7 @@ export function scoreText(row) {
   if (row.state === 'unread') return '못 읽음';
   if (row.state === 'busy') return '겹침';
   if (row.scoreState === 'insufficient') return '판정 부족';
+  if (row.scoreState === 'noadmin') return '관리자 아님';
   const n = numOrNull(row.score);
   return n == null ? '—' : String(n);
 }
@@ -96,6 +97,7 @@ export function historyScoreText(h) {
   const n = numOrNull(h.score);
   if (n != null) return String(n);
   if (h.scoreState === 'insufficient') return '판정 부족';
+  if (h.scoreState === 'noadmin') return '관리자 아님';
   if (h.scoreState === 'none') return '판정 없음';
   return '—';
 }

@@ -18,6 +18,8 @@ import os from 'node:os';
 import net from 'node:net';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
+import crypto from 'node:crypto';
+const require32 = () => crypto.randomBytes(16).toString('hex');
 import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -114,14 +116,29 @@ test('③ 통신 — 경로 · 토큰 · 요청 검사', () => {
   assert.match(RPC.socketPathFor('/x/cfg', 'win32'), /^\\\\\.\\pipe\\vmware-portal-ossec-[0-9a-f]{16}$/);
   assert.notEqual(RPC.socketPathFor('/a', 'win32'), RPC.socketPathFor('/b', 'win32'), '설치마다 다른 파이프');
   const tok = 'a'.repeat(64);
-  const ok = (o) => JSON.stringify({ v: RPC.PROTOCOL_V, token: tok, call: 'health', args: {}, ...o });
-  assert.equal(RPC.parseRequest(ok(), { token: tok }).call, 'health');
-  assert.throws(() => RPC.parseRequest(ok({ v: 2 }), { token: tok }), (e) => e.code === 'version-mismatch');
-  assert.throws(() => RPC.parseRequest(ok({ token: 'b'.repeat(64) }), { token: tok }), (e) => e.code === 'unauthorized');
-  assert.throws(() => RPC.parseRequest(ok({ token: undefined }), { token: tok }), (e) => e.code === 'unauthorized');
-  for (const call of ['purge', 'delete', 'exec', 'constructor', '__proto__', 'toString']) assert.throws(() => RPC.parseRequest(ok({ call }), { token: tok }), (e) => e.code === 'unknown-call', call);
-  assert.throws(() => RPC.parseRequest('{', { token: tok }), (e) => e.code === 'bad-frame');
-  assert.throws(() => RPC.parseRequest(ok({ args: [] }), { token: tok }), (e) => e.code === 'bad-frame');
+  // 판 2: 토큰을 싣지 않는다 — 본문 + HMAC(토큰, 'req' 본문) · 표지 · 시각 · 되보내기 거부
+  const T0 = Date.UTC(2026, 11, 4, 3, 0);
+  let nseq = 0;
+  const mk = (bo = {}, o = {}, key = tok) => { const body = JSON.stringify({ call: 'health', args: {}, nonce: (++nseq).toString(16).padStart(32, '0'), ts: T0, ...bo }); return JSON.stringify({ v: RPC.PROTOCOL_V, body, mac: RPC.macOf(key, 'req', body), ...o }); };
+  assert.equal(RPC.parseRequest(mk(), { token: tok, now: T0 }).call, 'health');
+  assert.equal(RPC.PROTOCOL_V, 2);
+  assert.throws(() => RPC.parseRequest(mk({}, { v: 1 }), { token: tok, now: T0 }), (e) => e.code === 'version-mismatch');
+  assert.throws(() => RPC.parseRequest(mk({}, {}, 'b'.repeat(64)), { token: tok, now: T0 }), (e) => e.code === 'unauthorized', '다른 키로 만든 확인 값');
+  assert.throws(() => RPC.parseRequest(mk({}, { mac: undefined }), { token: tok, now: T0 }), (e) => e.code === 'unauthorized');
+  { const line = JSON.parse(mk()); line.body = line.body.replace('health', 'query'); assert.throws(() => RPC.parseRequest(JSON.stringify(line), { token: tok, now: T0 }), (e) => e.code === 'unauthorized', '본문을 바꾸면 확인 값이 맞지 않는다'); }
+  { const line = mk(); const body = JSON.parse(line).body; assert.throws(() => RPC.parseRequest(JSON.stringify({ v: 2, body, mac: RPC.macOf(tok, 'res', body) }), { token: tok, now: T0 }), (e) => e.code === 'unauthorized', '응답 머리글로 만든 값은 요청으로 통하지 않는다'); }
+  assert.throws(() => RPC.parseRequest(mk({ ts: T0 - RPC.SKEW_MS - 1 }), { token: tok, now: T0 }), (e) => e.code === 'unauthorized', '오래된 요청');
+  const seen = new Map(); const once = mk();
+  RPC.parseRequest(once, { token: tok, now: T0, seen });
+  assert.throws(() => RPC.parseRequest(once, { token: tok, now: T0, seen }), (e) => /되보내기/.test(e.message), '같은 요청을 다시 보내면 거부');
+  assert.equal(JSON.stringify(mk()).includes(tok), false, '요청에 토큰이 실리지 않는다');
+  for (const call of ['purge', 'delete', 'exec', 'constructor', '__proto__', 'toString']) assert.throws(() => RPC.parseRequest(mk({ call }), { token: tok, now: T0 }), (e) => e.code === 'unknown-call', call);
+  assert.throws(() => RPC.parseRequest('{', { token: tok, now: T0 }), (e) => e.code === 'bad-frame');
+  assert.throws(() => RPC.parseRequest(mk({ args: [] }), { token: tok, now: T0 }), (e) => e.code === 'bad-frame');
+  assert.throws(() => RPC.parseRequest(mk({ nonce: 'x' }), { token: tok, now: T0 }), (e) => e.code === 'bad-frame');
+  // 응답 — 표지를 되돌리고 'res' 로 서명한다
+  const res = JSON.parse(RPC.responseLine(tok, 'f'.repeat(32), { ok: true, result: 1 }));
+  assert.equal(res.mac, RPC.macOf(tok, 'res', res.body)); assert.equal(JSON.parse(res.body).nonce, 'f'.repeat(32));
   assert.deepEqual([...RPC.CALLS], ['health', 'run', 'ingest', 'query', 'config'], '호출은 다섯 가지 — 지우기 호출 없음');
   assert.equal(RPC.tokenEqual(tok, tok), true); assert.equal(RPC.tokenEqual(tok, 'a'), false);
 });
@@ -155,11 +172,22 @@ test('③-2 소켓 · 토큰 파일 0600 · 토큰이 틀리면 거부 · 모르
   assert.equal(fs.statSync(RPC.tokenPathFor(odir)).mode & 0o777, 0o600, '토큰 0600');
   assert.equal(fs.existsSync(RPC.tokenPathFor(cfgDir)), false, '설정 폴더 바로 아래에는 토큰이 없다');
   const raw = (line) => new Promise((resolve) => { const s = net.createConnection(svc.socketPath, () => s.write(line)); let b = ''; s.on('data', (d) => { b += d; }); s.on('close', () => resolve(b)); s.on('error', () => resolve(b)); });
-  const bad = JSON.parse(await raw(`${JSON.stringify({ v: 1, token: 'f'.repeat(64), call: 'health' })}\n`));
-  assert.equal(bad.ok, false); assert.equal(bad.error.code, 'unauthorized');
   const tok = RPC.readToken(RPC.ossecDirOf(cfgDir));
-  const unk = JSON.parse(await raw(`${JSON.stringify({ v: 1, token: tok, call: 'purge' })}\n`));
+  const req = (bo, key = tok) => { const body = JSON.stringify({ call: 'health', args: {}, nonce: require32(), ts: Date.now(), ...bo }); return `${JSON.stringify({ v: RPC.PROTOCOL_V, body, mac: RPC.macOf(key, 'req', body) })}\n`; };
+  const body = (line) => JSON.parse(JSON.parse(line).body);
+  const bad = body(await raw(req({}, 'f'.repeat(64))));
+  assert.equal(bad.ok, false); assert.equal(bad.error.code, 'unauthorized');
+  const unk = body(await raw(req({ call: 'purge' })));
   assert.equal(unk.error.code, 'unknown-call');
+  // 응답을 받고도 닫지 않는 연결 32개(자리 상한)가 자리를 무기한 차지하지 않는다 — 서비스가 응답 뒤 2초 안에 자기 쪽을 닫는다(반증 4ⓐ)
+  const holders = await Promise.all(Array.from({ length: 32 }, () => new Promise((resolve) => {
+    const s = net.createConnection({ path: svc.socketPath, allowHalfOpen: true }, () => s.write(req({})));
+    s.on('error', () => {}); s.on('data', () => resolve(s)); s.on('end', () => {});
+  })));
+  await new Promise((r) => setTimeout(r, 2_600));
+  const after = await CLI.ossecCall('health', {}, { configDir: cfgDir }).catch((e) => ({ err: e.code }));
+  assert.ok(after && !after.err, `붙잡힌 연결 32개 뒤에도 호출이 통한다: ${JSON.stringify(after).slice(0, 80)}`);
+  for (const h of holders) h.destroy();
   const t0 = Date.now();
   const big = await raw(`{"v":1,"x":"${'a'.repeat(RPC.REQUEST_MAX_BYTES + 10)}`);
   assert.equal(big, '', '상한을 넘으면 답 없이 끊는다');
@@ -168,6 +196,31 @@ test('③-2 소켓 · 토큰 파일 0600 · 토큰이 틀리면 거부 · 모르
   await assert.rejects(CLI.ossecCall('health', {}, { configDir: path.join(dir, 'empty') }), (e) => e.code === 'no-token');
   const h = CLI.httpOf(Object.assign(new Error('x'), { code: 'unavailable' }));
   assert.equal(h.status, 503); assert.equal(h.body.error, 'ossec-unavailable');
+});
+
+test('③-4 통로를 가로챈 쪽 — 토큰을 받지 못하고 응답을 위조하지 못한다 · 끊긴 연결은 응답 없음(503)', { skip: process.platform === 'win32' }, async () => {
+  const d2 = fs.mkdtempSync(path.join(os.tmpdir(), 'ossec-imp-'));
+  const sockPath = path.join(d2, 'imp.sock');
+  const tok = 'c'.repeat(64);
+  let got = '';
+  const mode = { v: 'forge' };
+  const srv = net.createServer((s) => {
+    s.on('data', (b) => {
+      got += b;
+      if (!got.includes('\n')) return;
+      if (mode.v === 'drop') { s.destroy(); return; }
+      const body = JSON.stringify({ ok: true, result: { pwned: true }, nonce: JSON.parse(JSON.parse(got.split('\n')[0]).body).nonce });
+      s.end(`${JSON.stringify({ v: RPC.PROTOCOL_V, body, mac: RPC.macOf('d'.repeat(64), 'res', body) })}\n`);
+    });
+  });
+  await new Promise((r) => srv.listen(sockPath, r));
+  await assert.rejects(RPC.callService({ socketPath: sockPath, token: tok, call: 'health' }), (e) => e.code === 'unauthorized', '토큰을 모르는 쪽의 응답은 받지 않는다');
+  assert.equal(got.includes(tok), false, '가로챈 쪽은 토큰을 받지 못한다');
+  assert.ok(CLI.UNAVAILABLE_CODES.includes('unauthorized'), '화면은 응답 없음(503)으로 본다');
+  mode.v = 'drop'; got = '';
+  await assert.rejects(RPC.callService({ socketPath: sockPath, token: tok, call: 'health' }), (e) => CLI.UNAVAILABLE_CODES.includes(e.code), '받기 전에 끊기면 응답 없음 — 500 으로 새지 않는다(반증 4ⓑ)');
+  await new Promise((r) => srv.close(r));
+  fs.rmSync(d2, { recursive: true, force: true });
 });
 
 test('③-3 남은 소켓 — 살아 있으면 두 번째 시작을 거부, 소켓이 아닌 파일은 지우지 않음', { skip: process.platform === 'win32' }, async () => {

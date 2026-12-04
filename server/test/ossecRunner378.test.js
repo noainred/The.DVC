@@ -87,6 +87,22 @@ test('① 후보 — 위임 · 끈 vCenter · 템플릿 · 대상 id', () => {
   assert.equal(RUN.targetIdOf({ vcenterId: 'v', instanceUuid: "x'; rm", id: 'v:vm-1' }).id, 'vmid|v:vm-1', '형식이 틀린 uuid 는 쓰지 않는다');
 });
 
+test('①-2 등록부가 받는 vCenter id(/ · 공백 · 한글) — 대상 id 가 형식에 맞고 보안 서비스가 받는다(반증 2 — 예전에는 400 을 삼켜 조용히 빠졌다)', async () => {
+  const { TARGET_ID_RE, VC_ID_RE } = await import('../src/ossec/config.js');
+  let k = 0;
+  for (const vcId of ['corp/kr dc1', '서울 센터', 'a|b', 'x'.repeat(128)]) {
+    const rid = `rvc${++k}`;
+    assert.ok(VC_ID_RE.test(vcId), vcId);
+    const t = RUN.targetIdOf({ vcenterId: vcId, instanceUuid: IU(1), id: `${vcId}:vm-1` });
+    assert.ok(TARGET_ID_RE.test(t.id), t.id);
+    assert.equal(t.id.split('|').length, 3, '구분자 | 와 섞이지 않는다');
+    const r = await CLI.ossecCall('run', { phase: 'begin', id: rid, trigger: 'manual', actor: 't', planned: 1 }).then(() => CLI.ossecCall('ingest', { runId: rid, target: { id: t.id, vcenterId: vcId, name: 'x', os: 'linux', kind: 'vm' }, failure: { code: 'tools' } }));
+    assert.equal(r.state, 'unread', '받았다');
+    assert.ok(TARGET_ID_RE.test(RUN.targetIdOf({ vcenterId: vcId, instanceUuid: '', id: `${vcId}:vm-1` }).id));
+  }
+  assert.equal(VC_ID_RE.test('a\nb'), false, '제어 문자는 등록부도 받지 않는다');
+});
+
 test('⑥ 주기(주기 회차가 아직 없을 때 — 다른 시험보다 먼저) — 꺼짐이면 안 돎 · 슬롯이 오면 한 번 · 같은 슬롯 두 번 없음', async () => {
   authFailFor = new Set(); calls.length = 0;
   RUN._setRunnerDepsForTest(fakeDeps());
@@ -205,6 +221,24 @@ test('⑨ 점검 범위 알림 — 온전한 vCenter 만 · 등록부를 못 읽
   assert.equal(await RUN.reportPresence('rp2'), 3);
   const t = (await q('targets', { state: 'gone', limit: 500 })).rows;
   assert.ok(t.every((r) => r.vcenterId !== 'vcA' || !SNAP.vms.some((v) => `vm|vcA|${String(v.instanceUuid).toLowerCase()}` === r.targetId)), '인벤토리에 있는 vcA 대상은 범위 밖이 아니다');
+});
+
+test('④-2 같은 게스트 계정이 vCenter 여러 곳에 있어도 회차 하나의 거부는 3번까지(반증 3 — 예전에는 vCenter 마다 3번 · 6곳이면 18번)', async () => {
+  const ids = ['vcL1', 'vcL2', 'vcL3', 'vcL4', 'vcL5', 'vcL6'];
+  const vcs = ids.map((id) => ({ id, host: `${id}.example`, enabled: true }));
+  const vms = ids.flatMap((id, k) => [0, 1, 2].map((j) => ({ ...vm(80 + k * 3 + j), id: `${id}:vm-${80 + k * 3 + j}`, vcenterId: id, name: `lock-${id}-${j}`, host: 'esx9' })));
+  authFailFor = new Set(vms.map((v) => v.id.split(':')[1])); calls.length = 0;
+  RUN._setRunnerDepsForTest(fakeDeps({
+    loadVcenterConfig: () => ({ vcenters: vcs }), getSnapshot: () => ({ hosts: [], vms }),
+    loadGpuGuestSettings: () => ({ vcenters: Object.fromEntries(ids.map((id) => [id, { username: 'svc-guest', password: 'same-pw' }])) }),
+  }));
+  const r = await RUN.startRun({ trigger: 'manual', targetIds: vms.map((v) => `vm|${v.vcenterId}|${v.instanceUuid.toLowerCase()}`) });
+  await r.done;
+  assert.equal(calls.filter((c) => c.kind === 'run').length, 3, '계정 하나에 회차 하나의 로그온 거부는 3번');
+  const rows = (await q('targets', { q: 'lock-', limit: 500 })).rows;
+  assert.equal(rows.length, vms.length, '시도하지 않은 대상도 사유와 함께 남는다');
+  assert.equal(rows.filter((x) => /이어져/.test(x.reason)).length, vms.length - 3);
+  authFailFor = new Set();
 });
 
 test('⑦ 데모 — 게스트에 접속하지 않고 같은 길로 채운다', async () => {

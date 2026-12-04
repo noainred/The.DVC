@@ -18,8 +18,11 @@ export const MAX_DAYS = 365;
 export const LIMITS = Object.freeze({ exclusions: 5000, exceptions: 5000, selected: 20_000, reason: 200, vcenters: 200 });
 const DAY = 86_400_000;
 // 대상 id — VM 은 `vm|<vCenter id>|<instanceUuid>`(재등록 · 이름 변경에도 같다 — 설계 §10 D-22), instanceUuid 가 없으면 `vmid|<VM id>`(runner.js targetIdOf).
-export const TARGET_ID_RE = /^[A-Za-z0-9._:@/|-]{1,200}$/;
-const VC_ID_RE = /^[A-Za-z0-9._:@-]{1,120}$/;
+// 대상 id — `vm|<encodeURIComponent(vCenter id)>|<instanceUuid>` · `vmid|<encodeURIComponent(VM id)>`(runner.js targetIdOf).
+// vCenter id 를 인코딩해 넣으므로 % · encodeURIComponent 가 남기는 글자를 받는다(반증 2 — 등록부 id 에 '/' · 공백이 있으면 대상이 조용히 빠졌다).
+export const TARGET_ID_RE = /^[A-Za-z0-9._:@/|%!~*'()-]{1,600}$/;
+// vCenter id — 등록부(vcenter/registry.js)와 같은 규칙: 1~128자 · 제어 문자 없음(그 밖은 등록부가 받는다 — 여기서 좁히면 그 vCenter 의 대상이 빠진다)
+export const VC_ID_RE = /^[^\u0000-\u001f\u007f]{1,128}$/u;
 const MODES = Object.freeze(['all', 'selected', 'off']);
 
 export function defaultConfig() {

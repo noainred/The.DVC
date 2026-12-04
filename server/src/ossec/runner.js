@@ -11,6 +11,7 @@
  *  - 회차는 하나씩(재진입 가드). 회차에 상한(6시간) — 넘으면 남은 대상을 시작하지 않는다(가드를 영원히 붙잡지 않게).
  *  - 데모(mock): 게스트에 접속하지 않고 `demo.js` 의 합성 출력으로 같은 길(보안 서비스의 해석 · 판정)을 탄다.
  */
+import crypto from 'node:crypto';
 import { loadVcenterConfig } from '../config.js';
 import { store } from '../store.js';
 import { morefOf } from '../vcenter/registry.js';
@@ -39,11 +40,14 @@ export const VC_PARALLEL = 4;
 const isWin = (v) => /windows/i.test(String(v?.guestOS || ''));
 
 /** 대상 id — 바뀌지 않는 식별자(instanceUuid)가 있으면 그것(설계 §10 D-22), 없으면 VM id(재등록 · 이동 때 바뀔 수 있다 — idStable:false). */
+/** 대상 id 조각 — 안전 글자([A-Za-z0-9._:@-])는 그대로, 나머지는 코드 포인트마다 %XX(대리 쌍도 온전히). */
+export const idPart = (s) => Array.from(String(s ?? ''), (ch) => (/^[A-Za-z0-9._:@-]$/.test(ch) ? ch : encodeURIComponent(ch))).join('');
 export function targetIdOf(v) {
   const iu = String(v?.instanceUuid || '');
   // instanceUuid 는 vCenter 가 정하는 불투명 값이다 — 실제는 16진 UUID, 목(mock)은 사이트 글자가 섞인다. 글자 범위만 좁게 본다(구분자 | · 공백 · 따옴표 불가).
-  if (/^[A-Za-z0-9-]{8,64}$/.test(iu)) return { id: `vm|${v.vcenterId}|${iu.toLowerCase()}`, idStable: true };
-  return { id: `vmid|${String(v?.id || '').slice(0, 180)}`, idStable: false };
+  // vCenter id 는 등록부가 '/' · 공백까지 받는다 — 안전 글자 밖만 %XX 로(구분자 | 와 섞이지 않게 · 흔한 id 는 그대로 · 반증 2)
+  if (/^[A-Za-z0-9-]{8,64}$/.test(iu)) return { id: `vm|${idPart(v.vcenterId)}|${iu.toLowerCase()}`, idStable: true };
+  return { id: `vmid|${idPart(String(v?.id || '').slice(0, 160))}`, idStable: false };
 }
 
 /** 등록부의 vCenter 목록 — 라우트(설정 화면)도 이것을 쓴다(실행기와 같은 원천 · 시험이 같은 가짜로 바꾼다). */
@@ -100,6 +104,7 @@ export async function startRun({ trigger = 'manual', actor = '', targetIds = nul
     state.running = run;
   } finally { state.starting = false; }
   const p = executeRun(run, sel.targets, cfg, { now }).catch((e) => { console.warn(`[ossec] 회차 ${id} 실패: ${String(e?.message || e).slice(0, 200)}`); return `실패: ${String(e?.message || e).slice(0, 120)}`; })
+    .then((note) => (run.failed ? `${note ? `${note} · ` : ''}보안 서비스가 받지 않은 결과 ${run.failed}건(포탈 로그 [ossec])` : note))
     .then(async (note) => {
       try { await reportPresence(id); } catch (e) { console.warn(`[ossec] 점검 범위 알림 실패(다음 회차에 다시): ${String(e?.message || e).slice(0, 200)}`); }
       try { await ossecCall('run', { phase: 'end', id, done: run.done, note: typeof note === 'string' ? note : '' }); } catch { /* 서비스가 없으면 회차 끝 기록만 빠진다 */ }
@@ -135,7 +140,10 @@ export async function reportPresence(runId) {
       const list = byVc.get(vc.id) || [];
       if (sv && !sv.stale && !UNSURE_STATUS.has(sv.status) && list.length) ids = list;
     }
-    if (ids) { await ossecCall('run', { phase: 'present', id: runId, vcenterId: vc.id, ids }); sent += 1; }
+    if (!ids) continue;
+    // vCenter 하나가 거부돼도 나머지는 알린다(반증 2 — 예전에는 첫 거부에서 멈춰 뒤쪽 vCenter 의 지운 VM 이 계속 남았다)
+    try { await ossecCall('run', { phase: 'present', id: runId, vcenterId: vc.id, ids }); sent += 1; }
+    catch (e) { if (UNAVAILABLE_CODES.includes(e?.code)) throw e; console.warn(`[ossec] 점검 범위 알림 거부(${String(vc.id).slice(0, 60)}): ${String(e?.message || e).slice(0, 160)}`); }
   }
   await ossecCall('run', { phase: 'present', id: runId, known: vcs.map((v) => v.id) });
   return sent;
@@ -143,7 +151,13 @@ export async function reportPresence(runId) {
 
 async function ingest(run, t, body) {
   try { await ossecCall('ingest', { runId: run.id, target: { id: t.id, vcenterId: t.vcenterId, name: t.name, os: t.os, kind: 'vm', guestOS: t.guestOS, idStable: t.idStable }, ...body }); }
-  catch (e) { if (UNAVAILABLE_CODES.includes(e?.code)) throw e; /* 그 대상 하나의 형식 오류 — 회차는 계속 */ }
+  catch (e) {
+    if (UNAVAILABLE_CODES.includes(e?.code)) throw e;
+    // 그 대상 하나를 보안 서비스가 받지 않았다 — 회차는 계속하되 '한 수' 로 세지 않고 따로 센다(반증 2 — 예전에는 삼키고 완료로 셌다)
+    run.failed = (run.failed || 0) + 1;
+    if (run.failed <= 3) console.warn(`[ossec] 결과를 넣지 못했습니다(${String(t.name).slice(0, 60)} · ${String(e?.code || '')}): ${String(e?.message || e).slice(0, 160)}`);
+    return;
+  }
   run.done += 1;
 }
 
@@ -165,6 +179,19 @@ async function executeRun(run, targets, cfg, { now }) {
   }
   const gset = deps.loadGpuGuestSettings();
   const snap = deps.getSnapshot();
+  // 회로 차단기 · 계정 문 — 회차 하나에 하나(vCenter 를 가로질러 같은 계정을 같은 것으로 센다)
+  const breaker = createAuthBreaker({ threshold: 3 });
+  const gates = new Map();
+  const gateOf = (creds) => {
+    const k = crypto.createHash('sha256').update(`${creds.username}\u0000${creds.password ?? ''}`).digest('hex');
+    let g = gates.get(k);
+    if (!g) {
+      let tail = Promise.resolve();
+      g = { ok: false, acquire: async () => { let rel; const mine = new Promise((r) => { rel = r; }); const prev = tail; tail = tail.then(() => mine); await prev; return rel; } };
+      gates.set(k, g);
+    }
+    return g;
+  };
   /** vCenter 하나 — 로그인 한 번 · 회로 차단기 · 대상 시한 · vCenter 안 동시 cfg.concurrency. 시작하지 못한 대상이 있으면 false. */
   const runVc = async (vcId, list) => {
     let started = 0;
@@ -180,7 +207,6 @@ async function executeRun(run, targets, cfg, { now }) {
         for (const t of list) await ingest(run, t, { failure: { code: 'vc-login' } });
         return true;
       }
-      const breaker = createAuthBreaker({ threshold: 3 });
       await runWithBreakerWarmup(list, cfg.concurrency, breaker, async (t) => {
         if (now() > run.deadline) return;
         started += 1;
@@ -192,35 +218,41 @@ async function executeRun(run, targets, cfg, { now }) {
         const stopId = `vm|${vcId}|${t.vmId}`;
         const dev = { id: stopId, username: creds.username, password: creds.password };
         if (!manual && (gpuAuthGuard.peekAuthStop(dev) || gpuAuthGuard.authStopFor(guestAccountStopDev(vcId, creds)))) { await ingest(run, t, { failure: { code: 'auth-stopped' } }); return; }
-        if (!breaker.allow(dev)) { await ingest(run, t, { failure: { code: 'breaker' } }); return; }
-        const moref = morefOf(t.vmId, vcId);
-        const h = hostByName.get(t.host); const dlHosts = h ? [h.mgmtIp, h.name].filter(Boolean) : [];
-        const nonce = newNonce();
-        const t0 = now();
+        // 같은 계정은 첫 성공 전까지 모든 vCenter 를 통틀어 한 번에 하나씩(반증 3 — vCenter 마다 차단기를 새로 만들어 3 × N 번 거부가 쌓였다)
+        const gate = gateOf(creds);
+        const release = gate.ok ? null : await gate.acquire();
         try {
-          let r;
-          if (isWindows) {
-            const w = buildWindowsScript({ nonce });
-            r = await deps.runGuestScript(c, moref, creds, w.bat, { isWindows: true, dlHosts, timeoutMs, outMax: OUT_MAX, files: [{ path: w.ps1Path, content: w.ps1 }] });
-          } else {
-            r = await deps.runGuestScript(c, moref, creds, buildLinuxScript({ nonce }), { isWindows: false, dlHosts, timeoutMs, outMax: OUT_MAX });
+          if (!breaker.allow(dev)) { await ingest(run, t, { failure: { code: 'breaker' } }); return; }
+          const moref = morefOf(t.vmId, vcId);
+          const h = hostByName.get(t.host); const dlHosts = h ? [h.mgmtIp, h.name].filter(Boolean) : [];
+          const nonce = newNonce();
+          const t0 = now();
+          try {
+            let r;
+            if (isWindows) {
+              const w = buildWindowsScript({ nonce });
+              r = await deps.runGuestScript(c, moref, creds, w.bat, { isWindows: true, dlHosts, timeoutMs, outMax: OUT_MAX, files: [{ path: w.ps1Path, content: w.ps1 }] });
+            } else {
+              r = await deps.runGuestScript(c, moref, creds, buildLinuxScript({ nonce }), { isWindows: false, dlHosts, timeoutMs, outMax: OUT_MAX });
+            }
+            breaker.ok(dev);
+            gate.ok = true;
+            gpuAuthGuard.clearAuthStop(stopId);
+            gpuAuthGuard.clearAuthStop(guestAccountStopDev(vcId, creds).id);
+            const stdout = String(r.stdout || '');
+            if (!r.ended && !stdout.includes('OSSEC1 H ')) { await ingest(run, t, { failure: { code: 'timeout' } }); return; }
+            await ingest(run, t, { nonce, output: { stdout, stderr: String(r.stderr || ''), ms: Math.max(0, now() - t0) } });
+          } catch (e) {
+            if (isGpuAuthError(e)) {
+              gpuAuthGuard.markAuthStopped(stopId, dev, e.message);
+              if (breaker.fail(dev)) { const ad = guestAccountStopDev(vcId, creds); gpuAuthGuard.markAuthStopped(ad.id, ad, `게스트 계정 거부 연속 ${breaker.summary().threshold}회 — ${e.message}`); }
+              await ingest(run, t, { failure: { code: 'guest-auth' } });
+            } else {
+              breaker.neutral();
+              await ingest(run, t, { failure: { code: /tools|guest operations|GuestOperations/i.test(String(e?.message || '')) ? 'tools' : 'error' } });
+            }
           }
-          breaker.ok(dev);
-          gpuAuthGuard.clearAuthStop(stopId);
-          gpuAuthGuard.clearAuthStop(guestAccountStopDev(vcId, creds).id);
-          const stdout = String(r.stdout || '');
-          if (!r.ended && !stdout.includes('OSSEC1 H ')) { await ingest(run, t, { failure: { code: 'timeout' } }); return; }
-          await ingest(run, t, { nonce, output: { stdout, stderr: String(r.stderr || ''), ms: Math.max(0, now() - t0) } });
-        } catch (e) {
-          if (isGpuAuthError(e)) {
-            gpuAuthGuard.markAuthStopped(stopId, dev, e.message);
-            if (breaker.fail(dev)) { const ad = guestAccountStopDev(vcId, creds); gpuAuthGuard.markAuthStopped(ad.id, ad, `게스트 계정 거부 연속 ${breaker.summary().threshold}회 — ${e.message}`); }
-            await ingest(run, t, { failure: { code: 'guest-auth' } });
-          } else {
-            breaker.neutral();
-            await ingest(run, t, { failure: { code: /tools|guest operations|GuestOperations/i.test(String(e?.message || '')) ? 'tools' : 'error' } });
-          }
-        }
+        } finally { release?.(); }
       });
     } finally { await c.logout().catch(() => {}); }
     return started >= list.length;

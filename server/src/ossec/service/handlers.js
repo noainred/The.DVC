@@ -12,7 +12,7 @@
 import { parseOutput, classifyNoOutput, runAsAdmin, cleanValue } from '../parse.js';
 import { judgeTarget, summarize, applyExceptions, SCORE_MIN_RATIO } from '../judge.js';
 import { CHECKS, checkById, AREAS } from '../catalog.js';
-import { normalizeConfig, applyConfigOp, TARGET_ID_RE, MAX_DAYS, LIMITS } from '../config.js';
+import { normalizeConfig, applyConfigOp, TARGET_ID_RE, VC_ID_RE, MAX_DAYS, LIMITS } from '../config.js';
 import { NONCE_RE } from '../script.js';
 import { LIFECYCLE_SOURCE } from '../lifecycle.js';
 import { pruneHistory, HISTORY_KEEP_DAYS } from './db.js';
@@ -22,7 +22,6 @@ const FAILING_MAX = 500;        // 항목 상세의 실패 대상 목록 상한
 const TARGETS_PAGE_MAX = 500;   // 대상별 목록 한 쪽 상한
 /** 화면이 글로 쓰는 상수 — 화면에 숫자를 박지 않는다(루트 CLAUDE.md · 5축 4-3). */
 const LIMITS_VIEW = Object.freeze({ checks: CHECKS.length, scoreMinRatio: SCORE_MIN_RATIO, targetsPageMax: TARGETS_PAGE_MAX, failingMax: FAILING_MAX, maxDays: MAX_DAYS, reasonMax: LIMITS.reason });
-const VC_ID_RE = /^[A-Za-z0-9._:@-]{1,120}$/;
 export const TRIGGERS = Object.freeze(['manual', 'schedule']);
 /** 포탈 쪽 실행기가 보내는 실패 코드 → 화면 글. 모르는 코드는 '실행 실패'. */
 export const FAILURE_TEXT = Object.freeze({
@@ -125,11 +124,11 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
     const exm = c.ex.get(r.target_id);
     const out = { ...r, excluded: c.excl.has(r.target_id), gone: Number.isSafeInteger(r.gone_at) };
     if (r.state === 'ok' && (exm || r.exception > 0)) {
-      const s = summarize(applyExceptions(toRaw(r.items), exm, c.now));
+      const s = summarize(applyExceptions(toRaw(r.items), exm, c.now), { admin: r.admin == null ? null : !!r.admin });
       Object.assign(out, { score: s.score, score_state: s.scoreState, pass: s.pass, fail: s.fail, na: s.na, unread: s.unread, exception: s.exception, high_fail: s.highFail });
     }
     if (exm && r.prev_items && r.prev_items !== '[]') {
-      const ps = summarize(applyExceptions(toRaw(r.prev_items), exm, c.now));
+      const ps = summarize(applyExceptions(toRaw(r.prev_items), exm, c.now), { admin: r.admin == null ? null : !!r.admin });
       out.prev_score = ps.scoreState === 'ok' ? ps.score : null;
     }
     return out;
@@ -229,7 +228,7 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
       } else {
         admin = runAsAdmin(p.header);
         items = judgeTarget(p, { os: t.os, now: at });   // 원래 결과 — 예외는 조회 때 얹는다(5축 1-1)
-        sum = summarize(items);
+        sum = summarize(items, { admin });
         state = 'ok';
         if (!p.end) reason = p.truncated ? '출력이 길어 잘림(일부 항목 못 읽음)' : '출력이 중간에 끊김(일부 항목 못 읽음)';
       }
@@ -260,7 +259,7 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
     const c = viewCtx();
     const all = rowsInScope(scope).map((r) => eff(r, c));
     const by = new Map();
-    const tot = { targets: 0, ok: 0, unread: 0, busy: 0, scored: 0, insufficient: 0, highFail: 0, highFailTargets: 0, excluded: 0, gone: 0, unreadKnownHighFail: 0 };
+    const tot = { targets: 0, ok: 0, unread: 0, busy: 0, scored: 0, insufficient: 0, noAdmin: 0, highFail: 0, highFailTargets: 0, excluded: 0, gone: 0, unreadKnownHighFail: 0 };
     const reasons = {};
     const avg = { all: [0, 0], linux: [0, 0], windows: [0, 0] };
     const delta = [0, 0];
@@ -284,6 +283,7 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
         if (Number.isSafeInteger(r.prev_score)) { delta[0] += r.score - r.prev_score; delta[1] += 1; }
       }
       if (r.state === 'ok' && r.score_state === 'insufficient') { tot.insufficient += 1; v.insufficient += 1; }
+      if (r.state === 'ok' && r.score_state === 'noadmin') { tot.noAdmin += 1; v.insufficient += 1; }
       if (r.state === 'ok' && r.high_fail > 0) { tot.highFail += r.high_fail; tot.highFailTargets += 1; v.highFail += r.high_fail; v.highFailTargets += 1; }
     }
     const mean = ([sum, n]) => (n ? Math.round(sum / n) : null);
@@ -343,7 +343,7 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
     const c = viewCtx();
     const vc = p.vcenterId ? String(p.vcenterId) : null;
     const q = p.q ? cleanValue(p.q).slice(0, 80).toLowerCase() : '';
-    const stateF = ['ok', 'unread', 'busy', 'highfail', 'insufficient', 'excluded', 'gone'].includes(p.state) ? p.state : null;
+    const stateF = ['ok', 'unread', 'busy', 'highfail', 'insufficient', 'noadmin', 'excluded', 'gone'].includes(p.state) ? p.state : null;
     let rows = rowsInScope(scope);
     if (vc) rows = rows.filter((r) => r.vcenter_id === vc);
     if (q) rows = rows.filter((r) => r.name.toLowerCase().includes(q));
@@ -354,6 +354,7 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
       rows = rows.filter(counted);   // 기본 목록은 집계와 같은 대상(뺀 대상 · 범위 밖은 그 거르기로 본다)
       if (stateF === 'highfail') rows = rows.filter((r) => r.state === 'ok' && r.high_fail > 0);
       else if (stateF === 'insufficient') rows = rows.filter((r) => r.state === 'ok' && r.score_state === 'insufficient');
+      else if (stateF === 'noadmin') rows = rows.filter((r) => r.state === 'ok' && r.score_state === 'noadmin');
       else if (stateF) rows = rows.filter((r) => r.state === stateF);
     }
     rows.sort((x, y) => (x.score ?? 1000) - (y.score ?? 1000) || x.name.localeCompare(y.name));

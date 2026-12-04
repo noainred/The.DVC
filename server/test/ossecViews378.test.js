@@ -31,8 +31,8 @@ test.after(() => { db.close(); fs.rmSync(d, { recursive: true, force: true }); }
 let runSeq = 0;
 const T = (n, vc = 'vcA') => ({ id: `vm|${vc}|u-${n}`, vcenterId: vc, name: `vm-${vc}-${n}`, os: 'linux', kind: 'vm' });
 /** 손으로 만든 Linux 출력 — 판정 가능한 항목이 충분하게(판정 부족이 되지 않게). sshRoot: 'yes' 면 L-SSH-01 실패. */
-function out(nonce, { sshRoot = 'no', emptyPw = 0, uid0 = 'root' } = {}) {
-  return [`OSSEC1 H nonce=${nonce} pid=9 os=linux uid=0 v=1`,
+function out(nonce, { sshRoot = 'no', emptyPw = 0, uid0 = 'root', uid = 0 } = {}) {
+  return [`OSSEC1 H nonce=${nonce} pid=9 os=linux uid=${uid} v=1`,
     `OSSEC1 V L-AC-01 count ${emptyPw}`, `OSSEC1 V L-AC-01 names ${emptyPw ? 'test' : ''}`,
     'OSSEC1 V L-AC-03 module pam_faillock', 'OSSEC1 V L-AC-03 pam_deny 3', 'OSSEC1 V L-AC-03 conf_deny ',
     `OSSEC1 V L-AC-04 names ${uid0}`, `OSSEC1 V L-SSH-01 permitrootlogin ${sshRoot}`, 'OSSEC1 V L-SSH-02 permitemptypasswords no',
@@ -144,4 +144,21 @@ test('⑤ 이력의 점수 상태 · 옛 저장분(예외를 얹어 저장한 �
   const it = item(t.id, 'L-SSH-01');
   assert.equal(it.result, 'fail', '옛 저장분의 만료된 예외도 원래 결과로');
   assert.equal(q('target', { id: t.id }).fail, 1);
+});
+
+test('⑥ 관리자가 아닌 계정으로 읽은 대상은 점수를 내지 않는다(반증 1 — 비 root 가 root 전용 항목을 못 읽고도 문턱을 넘어 점수가 더 높았다)', () => {
+  const t = T(40);
+  // 비 root: root 전용 세 항목을 못 읽는다(실제 스크립트가 내는 모양) — 판정 비율은 정확히 3분의 2
+  const nonce = SCR.newNonce();
+  const lines = out(nonce, { uid: 1001 }).split('\n').filter((l) => !/ L-AC-01 | L-SSH-0[12] /.test(l));
+  lines.splice(1, 0, 'OSSEC1 E L-AC-01 perm', 'OSSEC1 E L-SSH-01 fail', 'OSSEC1 E L-SSH-02 fail');
+  const runId = `r${++runSeq}`; h.run({ phase: 'begin', id: runId, trigger: 'manual', actor: 'admin', planned: 1 });
+  const r = h.ingest({ runId, target: t, nonce, output: { stdout: lines.join('\n'), stderr: '' } });
+  assert.equal(r.state, 'ok'); assert.equal(r.score, null); assert.equal(r.scoreState, 'noadmin');
+  const row = q('targets', { state: 'noadmin' }).rows.find((x) => x.targetId === t.id);
+  assert.ok(row); assert.equal(row.admin, false);
+  const o = q('overview').totals;
+  assert.ok(o.noAdmin >= 1);
+  ingest(t, {});   // 같은 대상을 root 로 다시 — 점수가 난다
+  assert.equal(q('target', { id: t.id }).scoreState, 'ok');
 });

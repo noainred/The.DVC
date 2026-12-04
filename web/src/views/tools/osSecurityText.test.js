@@ -11,6 +11,7 @@ describe('osSecurityText', () => {
     expect(T.scoreText({ state: 'ok', scoreState: 'ok', score: 71 })).toBe('71');
     expect(T.scoreText({ state: 'ok', scoreState: 'ok', score: 0 })).toBe('0');
     expect(T.scoreText({ state: 'ok', scoreState: 'insufficient', score: null })).toBe('판정 부족');
+    expect(T.scoreText({ state: 'ok', scoreState: 'noadmin', score: null })).toBe('관리자 아님', '관리자 아닌 계정으로 읽은 대상은 점수를 내지 않는다(반증 1)');
     expect(T.scoreText({ state: 'unread', reason: 'x' })).toBe('못 읽음');
     expect(T.scoreText({ state: 'busy' })).toBe('겹침');
     expect(T.scoreText({ state: 'ok', scoreState: 'none', score: null })).toBe('—');

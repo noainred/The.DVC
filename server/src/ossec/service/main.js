@@ -23,7 +23,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveConfigDir } from '../../util/configDir.js';   // config.js 를 불러오지 않는다 — 그 모듈이 secretVault 를 동적으로 불러온다(5축 2-2)
 import { atomicWriteFileSync } from '../../util/atomicWrite.js';
-import { socketPathFor, ensureToken, parseRequest, readLine, PROTOCOL_V, REQUEST_MAX_BYTES, ossecDirOf } from '../rpc.js';
+import { socketPathFor, ensureToken, parseRequest, readLine, responseLine, REQUEST_MAX_BYTES, ossecDirOf } from '../rpc.js';
 import { openOssecDb } from './db.js';
 import { readAppVersion } from '../appVersion.js';
 import { createHandlers } from './handlers.js';
@@ -70,22 +70,28 @@ export async function startService({ configDir = resolveConfigDir(), dir = ossec
   }
 
   let open = 0;
+  const seen = new Map();   // 받은 요청 표지(되보내기 거부 — rpc.js parseRequest)
   const server = net.createServer((sock) => {
     if (open >= MAX_CONN) { sock.destroy(); return; }
     open += 1;
     sock.once('close', () => { open -= 1; });
     sock.on('error', () => {});
     readLine(sock, { maxBytes: REQUEST_MAX_BYTES, timeoutMs: 15_000 }).then((line) => {
-      let res;
+      let res; let nonce = '';
       try {
-        const req = parseRequest(line, { token });
-        res = { v: PROTOCOL_V, ok: true, result: h[req.call](req.args) ?? null };
+        const req = parseRequest(line, { token, now: Date.now(), seen });   // 통신 시각 검사는 실제 시계(판정 시계 now 는 시험이 바꾼다)
+        nonce = req.nonce;
+        res = { ok: true, result: h[req.call](req.args) ?? null };
       } catch (e) {
         const code = String(e?.code || 'error').slice(0, 40);
         if (code === 'unauthorized' || code === 'unknown-call') log.warn?.(`[ossec] 거부한 요청: ${code}`);
-        res = { v: PROTOCOL_V, ok: false, error: { code, message: String(e?.message || e).slice(0, 300), ...(Number.isSafeInteger(e?.status) ? { status: e.status } : {}) } };
+        res = { ok: false, error: { code, message: String(e?.message || e).slice(0, 300), ...(Number.isSafeInteger(e?.status) ? { status: e.status } : {}) } };
       }
-      if (!sock.destroyed) sock.end(`${JSON.stringify(res)}\n`);
+      if (!sock.destroyed) {
+        sock.end(responseLine(token, nonce, res));
+        // 응답을 받고도 닫지 않는 연결이 자리(MAX_CONN)를 무기한 차지하지 않게(반증 4ⓐ) — 보낸 뒤 2초 안에 닫힌다
+        setTimeout(() => sock.destroy(), 2_000).unref();
+      }
     }, () => { sock.destroy(); });
   });
   await new Promise((resolve, reject) => {
