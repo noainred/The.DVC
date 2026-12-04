@@ -563,7 +563,6 @@ const TABLE = {
   'storage/inspect/runner.js': [['cache', 1, '미전송 고리']],
   'storage/nodeLoadPoller.js': [['cache', 1, '미전송 표본']],
   'svcmon/csvlog.js': [['artifact', 3, 'CSV 로그 파일(머리말 · 내려받기)']],
-  'svcmon/settingsSync.js': [['cache', 1, '동기 상태']],
   'tool-usage.js': [['cleanup', 1, '옛 파일 지우기']],
   'upgrade/bundleSource.js': [['artifact', 2, '번들 파일']],
   'upgrade/dbCheckpoint.js': [['db', 1, '-wal 유무']],
@@ -623,11 +622,11 @@ test('스윕: existsSync 가 남은 곳은 전부 분류표에 있다(새 exists
     }
     assert.equal(found[rel], sum, `${rel}: existsSync ${found[rel]}곳인데 분류표는 ${sum}곳 — 새로 들어왔으면 분류해 넣을 것`);
   }
-  assert.deepEqual(totals, { 'loader-safe': 11, cache: 22, guard: 5, probe: 12, db: 10, dir: 1, artifact: 40, cleanup: 11, left: 3 });   // 합 115(67파일) · 135회차: secretVault 봉인 흔적 찾기 loader-safe → left(재현)
+  assert.deepEqual(totals, { 'loader-safe': 11, cache: 21, guard: 5, probe: 12, db: 10, dir: 1, artifact: 40, cleanup: 11, left: 3 });   // 합 114(66파일) · 135회차: secretVault 봉인 흔적 찾기 loader-safe → left(재현) · 설정 연동 1회차 S5: svcmon/settingsSync.js 동기 상태 existsSync 제거(읽기 오류 ≠ 없음)
   // 고친 로더(이 회차) — existsSync 로 되돌리면 실패
   for (const rel of ['auth/permissions.js', 'auth/sessionState.js', 'sshaccess/state.js', 'upgrade/signature.js', 'collector/registry.js', 'central/agentTokens.js', 'central/token.js',
     'ipam/subnetNotes.js', 'ipam/rangeStore.js', 'sanswitch/directorMap.js', 'sanswitch/storageCheckSettings.js', 'horizon/horizon.js', 'gpu/settings.js', 'svcmon/alertSettings.js',
-    'curuser/settings.js', 'bmusage/portMap.js', 'guestdisk/service.js', 'inventory/osScanner.js', 'routes/central.js', 'routes/central/opsRoutes.js', 'ipam/vcRangeMigrate.js', 'config.js']) {
+    'curuser/settings.js', 'bmusage/portMap.js', 'guestdisk/service.js', 'inventory/osScanner.js', 'routes/central.js', 'routes/central/opsRoutes.js', 'ipam/vcRangeMigrate.js', 'config.js', 'svcmon/settingsSync.js']) {
     assert.doesNotMatch(stripComments(fs.readFileSync(path.join(HEAD_SRC, rel), 'utf8')), /\bexistsSync\(/, `${rel}: existsSync 로 파일 유무를 가르지 말 것(stat 실패도 false 다)`);
   }
   // 같은 꼴(statSync catch)의 표본 — 파일이 있는지만 고정
