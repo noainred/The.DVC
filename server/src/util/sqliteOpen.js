@@ -8,6 +8,8 @@
  *
  * 규칙:
  *  1) `PRAGMA busy_timeout` 을 **먼저 단독으로** 건다 — journal_mode 전환·스키마 생성도 잠금을 기다리게.
+ *     ⚠ v3.78.1 정정: WAL 전환이 **다른 연결의 전환과 겹치면** busy_timeout 이 기다려 주지 않는다(교착 회피로 즉시 SQLITE_BUSY) —
+ *     `applyStdPragmas` 가 같은 시한 안에서 다시 한다(아래 주석).
  *  2) journal_mode/synchronous 실패는 구버전 폴백으로 넘기되, **잠금 오류는 다시 던진다**(삼키면 뒤 CREATE 가 같은
  *     잠금으로 실패하는데 원인이 가려진다).
  *  3) 잠금 오류로 open 이 실패하면 호출부는 **핸들을 닫고 래치하지 않는다** — `createLockRetry` 가 재시도 시각을 쥔다.
@@ -30,12 +32,32 @@ export function isSqliteLockError(e) {
   return code === 5 || code === 6 || /database is (locked|busy)|SQLITE_(BUSY|LOCKED)/i.test(String(e?.message || ''));
 }
 
-/** 표준 PRAGMA 묶음(WAL + NORMAL + busy_timeout) — busy_timeout 을 먼저. 잠금 오류만 던진다. */
+const WAIT_CELL = new Int32Array(new SharedArrayBuffer(4));
+const sleepSync = (ms) => { if (ms > 0) Atomics.wait(WAIT_CELL, 0, 0, ms); };
+
+/**
+ * 표준 PRAGMA 묶음(WAL + NORMAL + busy_timeout) — busy_timeout 을 먼저. 잠금 오류만 던진다.
+ *
+ * v3.78.1: 롤백 저널 파일을 WAL 로 바꾸는 순간이 겹치면(두 프로세스가 같은 순간 처음 연다) SQLite 는 교착을 피하려고 진 쪽에
+ *   busy 처리기를 부르지 않고 곧바로 SQLITE_BUSY 를 준다 — busy_timeout 이 지켜 주지 않는다(실측 0~1ms 에 실패 · 120회 중 22회).
+ *   진 쪽은 그 문장이 끝나며 잠금을 놓았으므로, 잠깐 뒤 다시 하면 이긴 쪽이 바꾼 WAL 을 그대로 본다. 그래서 **busy_timeout 과 같은 시한 안에서만**
+ *   짧게 쉬며 다시 한다(그 시한까지의 동기 대기는 busy_timeout 이 원래 허용한 것과 같다 · 시한이 0 이면 다시 하지 않는다 · 넘으면 잠금 오류를 그대로 던진다).
+ *   v3.78.0 릴리스 실행과 v3.76.1 릴리스 실행이 이 경합(periodicBackup3590 ⑭)으로 실패했다.
+ */
 export function applyStdPragmas(db, { busyMs = 3000, wal = true } = {}) {
-  db.exec(`PRAGMA busy_timeout=${Math.max(0, Math.floor(Number(busyMs) || 0))};`);
+  const ms = Math.max(0, Math.floor(Number(busyMs) || 0));
+  db.exec(`PRAGMA busy_timeout=${ms};`);
   if (!wal) return;
-  try { db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;'); }
-  catch (e) { if (isSqliteLockError(e)) throw e; /* 구버전 폴백 */ }
+  const until = performance.now() + ms;   // 단조 시계 — 벽시계가 움직여도 시한이 늘거나 줄지 않게
+  for (let step = 5; ; step = Math.min(step * 2, 50)) {
+    try { db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;'); return; }
+    catch (e) {
+      if (!isSqliteLockError(e)) return;   // 구버전 폴백
+      const left = until - performance.now();
+      if (left <= 0) throw e;
+      sleepSync(Math.min(step, Math.ceil(left)));
+    }
+  }
 }
 
 /**

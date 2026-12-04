@@ -108,6 +108,11 @@
 - **시계열 prune 스로틀 + ts 인덱스**: 매 샘플 DELETE 스캔 금지 — N틱마다 1회(store 10틱·metrics 20틱·idrac.poller 10틱). `DELETE WHERE ts<?`는 `ts` 단독 인덱스가 있어야 풀스캔을 피한다(복합 `(server_id,ts)`로는 못 탐).
 - **ETag/304**(`util/compress.js`): res.json 래퍼가 본문 SHA-1로 약한 ETag를 발급하고 If-None-Match 일치 시 304(본문 0바이트). 이 래퍼는 res.end로 직접 종료해 Express 기본 ETag가 동작하지 않으므로, 응답 경로 수정 시 ETag 발급을 없애면 프론트 `pollFetch`의 304 지원이 통째로 죽는다(과거 실제 그 상태였음 — 15초 폴 × 30초 스냅샷이면 절반이 무변동 재전송).
 - **SQLite PRAGMA**: idrac/metrics/logs DB는 `WAL + synchronous=NORMAL + busy_timeout=3000`(단건 insert 5ms→0.01ms 실측). **ipam.db만 예외** — 외부 프로그램이 직접 읽는 공유 파일이라 저널 기본(DELETE) 유지 + busy_timeout만. WAL 전환 금지(외부 리더의 -wal/-shm 호환 미확인).
+  ⚠ v3.78.1(`util/sqliteOpen.js applyStdPragmas`): **WAL 전환 경합은 busy_timeout 이 지켜 주지 않는다** — 롤백 저널 파일(옛 판 · 외부 도구가 만든 파일)을 두 프로세스가 같은 순간 처음 열면
+  진 쪽이 교착 회피로 busy 처리기 없이 곧바로 SQLITE_BUSY 를 받았다(장벽으로 맞춘 재현 120회 중 22회 · 0~1ms · 그 모듈은 30초 뒤 다시 열 뿐이라 그동안 저장이 꺼졌다 —
+  `periodicBackup3590` ⑭ 가 v3.76.1 · v3.78.0 릴리스 실행을 막았다). 이제 **busy_timeout 과 같은 시한 안에서만** 짧게(5 → 50ms) 쉬며 다시 하고, 넘으면 잠금 오류를 그대로 던진다
+  (시한 0 이면 다시 하지 않음 · 잠금이 아닌 오류는 예전처럼 폴백). 그 동기 대기는 busy_timeout 이 원래 허용한 것과 같은 상한이다. 회귀 `sqliteWalRace3781`(흉내 연결 + 실제 두 프로세스 16판 —
+  수정 전 판본 5/5 실패 · 변이 8종 중 7종 잡힘 · 남은 하나는 쉬는 시간이 시한을 최대 50ms 넘는 것).
 - **대량 export 청크 패턴**(`routes/api/hardwareGpu.js gpuSeriesExport`): 대량 시계열 조회는 5만 행 ts 윈도우 청크 + 청크 사이 `setImmediate` 양보 + 행 상한(`GPU_EXPORT_MAX_ROWS` 기본 30만). 1M행 동기 dump는 이벤트 루프 ~10초 정지 실측 — 새 export 추가 시 동일 패턴 필수.
 - **대량 SQLite 쓰기 오프로딩**(`ipam/writeWorker.js`, v2.215): 레저 동기화는 DELETE+수천 행
   INSERT 다. 트랜잭션으로 fsync 는 1회지만 **바인딩·INSERT 자체가 동기 CPU** 라 5,850 VM 규모에서
