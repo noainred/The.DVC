@@ -84,7 +84,7 @@ test('codeOf503 — 503 상태 객체의 글자 code 만 옮긴다(4xx · 빈 �
 test('P16-1: 보류 걸기 PUT · 풀기 · 서비스 지도 전역 · 법인 연산 · 수집 서버 법인 매칭 · VM 목록 저장값 — 지속 503 에 code 와 머리', async () => {
   const cases = [
     ['보류 걸기(읽기 오류 — 사전 검사 없는 경로)', 'PUT', '/api/tools/snapshots/holds', { vcenterId: 'vc-1', vmId: 'vc-1:a', days: 7, reason: '시험' }, 'holdsUnreadable'],
-    ['보류 여러 건 풀기(사전 검사)', 'POST', '/api/tools/snapshots/holds/release', { keys: [{ vcenterId: 'vc-1', vmId: 'vc-1:a' }] }, 'holdsUnreadable'],
+    ['보류 여러 건 풀기(사전 검사)', 'POST', '/api/tools/snapshots/holds/release', { keys: [{ vcenterId: 'vc-1', vmId: 'vc-1:a', at: null }] }, 'holdsUnreadable'],   // v3.77.0: 키마다 판(at) 필수 — 없으면 모양 400 이 503 보다 먼저
     ['서비스 지도 전역 연산(mutateMap 소비처)', 'POST', '/api/tools/svc-inventory/op', { op: 'global.add', name: '시험전역' }, 'registryUnreadable'],
     ['수집 서버 법인 매칭(code → 깃발이었다)', 'PUT', '/api/admin/collectors/c1/datacenter', { datacenterId: '' }, 'registryUnreadable'],
     ['Veeam VM 목록 저장값(깃발이었다)', 'PUT', '/api/veeam/vm-list/prefs', { slot: 1, value: { cols: ['name'] } }, 'prefsUnreadable'],

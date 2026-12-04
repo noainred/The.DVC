@@ -143,8 +143,9 @@ function corpNamer(vcById, dcOf, dcNames) {
  * @param {number} o.now
  * @param {(vcId:string)=>string} [o.dcOf]          vCenter → DataCenter id('' = 배정 없음)
  * @param {Map<string,string>} [o.dcNames]          DataCenter id → 이름
+ * @param {Set<string>|null} [o.writable]          v3.77.0(보류 결정 3): 쓰기 범위(writeScopedVcenterIds · null = 제한 없음) — 줄마다 writable(화면이 보류 단추를 잠근다)
  */
-export function snapshotToolView(snap, { allowed = null, pick = null, hygiene = null, now = Date.now(), dcOf = () => '', dcNames = new Map() } = {}) {
+export function snapshotToolView(snap, { allowed = null, writable = null, pick = null, hygiene = null, now = Date.now(), dcOf = () => '', dcNames = new Map() } = {}) {
   const inScope = (id) => (!allowed || allowed.has(id)) && (!pick || pick.has(id));
   const vcs = (snap?.vcenters || []).filter((vc) => vc && vc.id != null && inScope(String(vc.id)));
   const vcById = new Map(vcs.map((vc) => [String(vc.id), vc]));
@@ -187,7 +188,8 @@ export function snapshotToolView(snap, { allowed = null, pick = null, hygiene = 
       oldestName: oldest?.name ?? (names[0] || null), oldestDesc: oldest?.desc ?? null,
       names, tree, depth: chainDepth(tree), treeCut: tree != null && cnt > tree.length,
       judged, skip: template ? 'template' : f.excepted ? 'exception' : f.held ? 'hold' : !hygiene ? 'no-settings' : null, exceptedBy: f.excepted || null,
-      hold: f.held ? { until: f.held.until, reason: f.held.reason } : null,   // 건 계정(by)은 보류 목록 라우트가 관리자 판본에만 싣는다
+      hold: f.held ? { until: f.held.until, reason: f.held.reason, at: numOrNull(f.held.at) } : null,   // 건 계정(by)은 보류 목록 라우트가 관리자 판본에만 싣는다 · at = 판(v3.77.0 결정 1 — 바꿀 때 전제로 보낸다)
+      writable: !writable || writable.has(vcId),   // v3.77.0(결정 3): 쓰기 범위 밖이면 화면이 보류 단추를 잠근다(서버는 예전부터 403)
       band: bandOf(days, judged, ageDays),
       sig: {
         age: codes.has('snap-age'), count: codes.has('snap-count'), size: codes.has('snap-size'),

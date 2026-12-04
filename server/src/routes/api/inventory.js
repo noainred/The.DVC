@@ -21,7 +21,7 @@ import { buildOsActual, pickMemoFor } from '../../inventory/osActual.js';   // v
 import { osLatestBatch } from '../../inventory/osRecorder.js';   // 〃 — 살아 있는 보고가 없거나 확실하지 않을 때 저장소 기준점(osRowKeyOf 규칙)
 import { guestOsOf } from '../../inventory/osStore.js';   // v3.73 실제 OS 5단계 — Tools 로 확인되지 않은 VM 의 보완 출처(게스트 조회 결과)
 import { vmByVcenter } from '../../inventory/vmByVcenter.js';
-import { loadVmHygieneSettings } from '../../vmhygiene/settings.js';
+import { loadVmHygieneSettings, vmHygieneJudgeRev } from '../../vmhygiene/settings.js';
 import { vmInsightOf } from '../../inventory/vmInsight.js'; // v3.21.0 VM 탭 '분석' 보기
 import { createYielder } from '../../util/timeSlice.js';
 import { codeOf503 } from '../../util/persistent503.js';
@@ -157,10 +157,11 @@ function matchVmsFacet(snap, q, user, sel, { sort = null, signal = null, ctx = n
   return { pre: pre.vms, gpuCounts: pre.gpuCounts, kpiVms, items: filterVmsBySignal(filterVmsByFacets(kpiVms, sel), signal, ctx) };
 }
 
-/** v2.909: 신호 판정 문맥 — 'VM 구성 점검' 설정(스냅샷 기준 일수·예외). 캐시 키에는 설정 개정(rev)을 넣는다(설정을 바꾸면 다음 요청부터 새 판정). */
+/** v2.909: 신호 판정 문맥 — 'VM 구성 점검' 설정(스냅샷 기준 일수·예외 · 보류). 캐시 키에는 판정 개정(설정 rev + 보류 세대)을 넣는다(설정 · 보류를 바꾸면 다음 요청부터 새 판정 —
+ *   재반증 r3770q: rev 만이면 보류를 바꾼 뒤 TTL 동안 ‘오래된 스냅샷’ 신호가 옛 판정). */
 function vmSignalCtx() {
   const s = loadVmHygieneSettings();
-  return { ctx: signalContext(s, Date.now()), rev: s?.rev ?? '-' };
+  return { ctx: signalContext(s, Date.now()), rev: vmHygieneJudgeRev(s) };
 }
 
 export function registerInventory(api) {
@@ -463,6 +464,10 @@ api.get('/vms', invVms, (req, res) => {
   if (!sp.ok) return res.status(400).json({ ok: false, error: 'bad-facet', reason: 'bad-facet', field: sp.field });
   const useSig = !!(sp.signal || sp.want);
   const sig = useSig ? vmSignalCtx() : { ctx: null, rev: '' };
+  // 재반증 r3770s G1 · r3770t E1: 판정 개정은 세대 조각(genKey)에 — 신호를 쓰는 요청만 판정에 기대므로 캐시 이름을 나눈다('inv:vms-sig').
+  //   한 이름에 두면 조각이 다른 두 꼴이 서로의 칸을 세대 축출로 지우고(r3770s), 같은 조각을 주면 판정과 무관한 신호 없는 요청이
+  //   보류를 쓸 때마다 다시 계산하며 보류 파일 stat · 설정 로드에 묶인다(r3770t — VM 5,850대 11~16ms). 이름이 다르면 칸 묶음도 따로다(snapCache).
+  const memoName = useSig ? 'inv:vms-sig' : 'inv:vms';
   const paged = isPagedRequest(req.query);
   if (paged) {
     const snapNow = store.get();
@@ -471,7 +476,7 @@ api.get('/vms', invVms, (req, res) => {
     if (!chk.ok) return res.status(chk.status).json({ ok: false, error: chk.code, reason: chk.code, ...(chk.why ? { why: chk.why } : {}) });
   }
   const wantDist = req.query.dist === '1' || req.query.dist === 'true';
-  return memoJson(req, res, 'inv:vms', (snap) => {
+  return memoJson(req, res, memoName, (snap) => {
   const q = req.query;
   // 페이지 순회는 vmPaging 이 전순서(정렬 값 → VM id)로 정렬한다 — 예전 정렬(동률은 스냅샷 순서)은 경계에서 누락·중복이 난다.
   const matched = matchVmsFacet(snap, q, req.user, sel, { sort: q.sortBy && !paged ? (arr) => sortBy(arr, q.sortBy, q.order) : null, signal: sp.signal, ctx: sig.ctx });
@@ -503,7 +508,7 @@ api.get('/vms', invVms, (req, res) => {
   const items = list.slice(0, limit);
   // 예전 응답에는 이어 받는 방법이 없다(nextCursor:null) — 나머지는 paged=1 로 다시 요청한다.
   return { total: list.length, items: withSig(items), totals, returned: items.length, hasMore: list.length > items.length, nextCursor: null, snapshotAt, ...extra };
-}, { extraKey: `${scopeKey(req.user, store.get())}|${vcenterPickKey(req.query, store.get())}${useSig ? `|h${sig.rev}` : ''}|mac${isAdminReq(req) ? 'a' : 'h'}` });
+}, { genKey: useSig ? `h${sig.rev}` : '', extraKey: `${scopeKey(req.user, store.get())}|${vcenterPickKey(req.query, store.get())}|mac${isAdminReq(req) ? 'a' : 'h'}` });
 });
 
 // v2.909(가상화 서버 허브 · 시안 ③): 법인(vCenter)별 VM 집계. /vms 와 같은 범위·필터(matchVms — 패널·GPU·신호 선택은 빼고).
@@ -526,7 +531,7 @@ api.get('/vms/by-vcenter', invVms, (req, res) => {
     const narrowed = !!(req.query.q || req.query.powerState || req.query.os || req.query.host || req.query.toolsStatus);
     const r = vmByVcenter({ vcenters, vms, ctx: sig.ctx, dropEmpty: narrowed });
     return { ok: true, ...r, snapAgeDays: sig.ctx?.hygiene?.snapAgeDays ?? null, snapshotAt: snap.generatedAt ?? null, initial: snap.initial === true };
-  }, { ttlMs: 30_000, extraKey: `${scopeKey(req.user, store.get())}|${vcenterPickKey(req.query, store.get())}|h${sig.rev}` });
+  }, { ttlMs: 30_000, genKey: `h${sig.rev}`, extraKey: `${scopeKey(req.user, store.get())}|${vcenterPickKey(req.query, store.get())}` });
 });
 
 // v3.21.0 VM 탭 '분석' 보기(설계 docs/design/vm-insight · 집계 inventory/vmInsight.js) — 법인(vCenter)마다 한 줄 + 법인마다 상위 N.
@@ -545,7 +550,7 @@ api.get('/vms/insight', invVms, (req, res) => {
     const vms = (snap.vms || []).filter((v) => v && (!allowed || allowed.has(v.vcenterId)) && (!regionIds || regionIds.has(v.vcenterId)));
     const r = await vmInsightOf({ vcenters, vms, ctx: sig.ctx, unlisted: !region, yielder: createYielder(15) });
     return { ok: true, generatedAt: snap.generatedAt ?? null, initial: snap.initial === true, region, ...r };
-  }, { ttlMs: 30_000, extraKey: `${scopeKey(req.user, store.get())}|h${sig.rev}` });
+  }, { ttlMs: 30_000, genKey: `h${sig.rev}`, extraKey: scopeKey(req.user, store.get()) });
 });
 
 // VM 단건 조회 — 이름/IP/호스트명으로 스냅샷에서 찾아 상세 팝업에 쓴다(모든 화면 공용).
@@ -608,7 +613,7 @@ api.get('/platform/summary', (req, res) => {
     const vms = canVms ? (snap.vms || []).filter((v) => ids.has(v.vcenterId)) : null;
     const r = platformSummaryOf({ vcenters, hosts, vms, ctx: sig.ctx, readable: usageReadable, staleOf: siteInventoryStale, pick });
     return { ok: true, ...r, generatedAt: snap.generatedAt ?? null, initial: snap.initial === true, snapAgeDays: sig.ctx?.hygiene?.snapAgeDays ?? null };
-  }, { ttlMs: 30_000, extraKey: `${scopeKey(req.user, store.get())}|${vcenterPickKey(req.query, store.get())}|h${sig.rev}|p${canHosts ? 1 : 0}${canVms ? 1 : 0}` });
+  }, { ttlMs: 30_000, genKey: `h${sig.rev}`, extraKey: `${scopeKey(req.user, store.get())}|${vcenterPickKey(req.query, store.get())}|p${canHosts ? 1 : 0}${canVms ? 1 : 0}` });
 });
 
 api.get('/datastores', invDs, (req, res) => memoJson(req, res, 'inv:datastores', (snap) => {
