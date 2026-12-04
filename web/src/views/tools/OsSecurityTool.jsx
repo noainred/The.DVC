@@ -20,6 +20,7 @@ import {
   scoreText, scoreSort, scoreTone, deltaText, avgDeltaText, skippedText, scheduleText, triggerText, untilState, untilFromDays,
   unreadReasonsText, bytesText, uptimeText, errorText, withUnit, runCountText, supervisorText, supervisorHint,
 } from './osSecurityText.js';
+import { portalTimeLabel } from './isiduText.js';
 import './osSecurity.css';
 
 const TABS = [['overview', '전체 현황'], ['targets', '대상별'], ['checks', '항목별'], ['settings', '설정 · 예외'], ['service', '보안 서비스']];
@@ -381,11 +382,11 @@ function Settings({ disabled, vcName }) {
     <div className="oss-grid">
       {note && <div className="oss-msg" style={{ borderColor: toneVar(note.tone) }}>{note.text}</div>}
       <section className="oss-card">
-        <h3>주기 점검 <span className="oss-dim">{scheduleText(cfg)}</span></h3>
+        <h3>주기 점검 <span className="oss-dim">{scheduleText(cfg, s.offsetMin)}</span></h3>
         <div className="oss-filters">
           <label className="oss-field"><span>자동 점검</span><Select className="select" value={sched.enabled ? 'on' : 'off'} sort={false} onChange={(e) => setSched({ ...sched, enabled: e.target.value === 'on' })}><option value="off">꺼짐(기본)</option><option value="on">켜짐</option></Select></label>
           <label className="oss-field"><span>요일</span><Select className="select" value={String(sched.weekday)} sort={false} onChange={(e) => setSched({ ...sched, weekday: Number(e.target.value) })}>{WEEKDAYS.map((w, i) => <option key={w} value={String(i)}>{w}요일</option>)}</Select></label>
-          <label className="oss-field"><span>시각(포탈 시각)</span><Select className="select" value={String(sched.hour)} sort={false} onChange={(e) => setSched({ ...sched, hour: Number(e.target.value) })}>{Array.from({ length: 24 }, (_, h) => <option key={h} value={String(h)}>{String(h).padStart(2, '0')}시</option>)}</Select></label>
+          <label className="oss-field"><span>시각({portalTimeLabel(s.offsetMin)})</span><Select className="select" value={String(sched.hour)} sort={false} onChange={(e) => setSched({ ...sched, hour: Number(e.target.value) })}>{Array.from({ length: 24 }, (_, h) => <option key={h} value={String(h)}>{String(h).padStart(2, '0')}시</option>)}</Select></label>
           <label className="oss-field"><span>vCenter 마다 동시에 점검</span><input className="input" inputMode="numeric" value={String(sched.concurrency)} onChange={(e) => setSched({ ...sched, concurrency: Number(e.target.value) })} /></label>
           <label className="oss-field"><span>대상 하나 시한(초)</span><input className="input" inputMode="numeric" value={String(sched.targetTimeoutSec)} onChange={(e) => setSched({ ...sched, targetTimeoutSec: Number(e.target.value) })} /></label>
         </div>

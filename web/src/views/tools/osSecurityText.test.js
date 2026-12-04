@@ -30,7 +30,8 @@ describe('osSecurityText', () => {
     expect(T.skippedText({ delegated: 3, off: 0, excludedExpired: 2 })).toBe('엣지 위임 vCenter(2차) 3 · 뺀 대상(날짜 지남) 2');
     expect(T.skippedText(null)).toBe('');
     expect(T.scheduleText({ enabled: false })).toMatch(/꺼짐/);
-    expect(T.scheduleText({ enabled: true, schedule: { weekday: 2, hour: 2 } })).toBe('매주 화요일 02시(포탈 시각)');
+    expect(T.scheduleText({ enabled: true, schedule: { weekday: 2, hour: 2 } }, 540)).toBe('매주 화요일 02시(한국 시각)');
+    expect(T.scheduleText({ enabled: true, schedule: { weekday: 2, hour: 2 } }, 0)).toBe('매주 화요일 02시(포탈 시각 UTC+0)', 'PORTAL_TZ_OFFSET_MIN 을 바꾼 현장');
     expect(T.untilState(NOW - 1, NOW)).toEqual({ text: '날짜 지남 — 계속 뺌', tone: 'warn', expired: true });
     expect(T.untilState(NOW + 3 * 86_400_000, NOW).text).toBe('3일 남음');
     expect(T.untilState(null, NOW).text).toBe('—');

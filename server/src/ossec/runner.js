@@ -25,6 +25,7 @@ import { normalizeConfig, selectTargets, scheduleDue } from './config.js';
 import { buildLinuxScript, buildWindowsScript, newNonce } from './script.js';
 import { ossecCall, UNAVAILABLE_CODES } from './client.js';
 import { demoOutputFor } from './demo.js';
+import { DAY_OFFSET_MIN } from '../util/dayKey.js';   // 포탈 시각(주기 점검 슬롯)
 
 export const RUN_MAX_MS = 6 * 3_600_000;
 /** 바깥 의존(게스트 작업 · 계정 · 인벤토리) — 시험이 가짜로 바꿔 실제 경로(계정 고르기 · 정지 · 차단기 · 분류)를 본다. */
@@ -205,7 +206,8 @@ export async function ossecTick(now = Date.now()) {
     if (!warnedDown && UNAVAILABLE_CODES.includes(e?.code)) { warnedDown = true; console.warn(`[ossec] 보안 서비스 응답 없음 — 주기 점검을 건너뜁니다(${e.code})`); }
     return null;
   }
-  if (!scheduleDue(cfg, { now, lastScheduledAt: last?.started ?? null })) return null;
+  // 슬롯은 포탈 시각(PORTAL_TZ_OFFSET_MIN — 기본 한국 시각) — 다른 예약 기능과 같은 시계(util/dayKey.js). 540 을 박지 않는다.
+  if (!scheduleDue(cfg, { now, lastScheduledAt: last?.started ?? null, tzOffsetMin: DAY_OFFSET_MIN })) return null;
   const r = await startRun({ trigger: 'schedule', actor: '주기 점검' });
   return r.ok ? r.runId : null;
 }

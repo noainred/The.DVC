@@ -170,3 +170,14 @@ test('⑦ 데모 — 게스트에 접속하지 않고 같은 길로 채운다', 
   const ov = await CLI.ossecCall('query', { view: 'overview', scope: null });
   assert.ok(ov.totals.targets >= 5);
 });
+
+test('⑦ 주기 슬롯은 포탈 시각(PORTAL_TZ_OFFSET_MIN) — 540 을 박지 않는다', async () => {
+  const src = fs.readFileSync(new URL('../src/ossec/runner.js', import.meta.url), 'utf8');
+  assert.match(src, /scheduleDue\(cfg, \{[^}]*tzOffsetMin: DAY_OFFSET_MIN \}\)/);
+  const CFGM = await import('../src/ossec/config.js');
+  const cfg = CFGM.normalizeConfig({ enabled: true, schedule: { weekday: 2, hour: 2 } });
+  const tueUtc2 = Date.UTC(2026, 11, 8, 2, 5);   // 화요일 02:05 UTC
+  assert.equal(CFGM.scheduleDue(cfg, { now: tueUtc2, lastScheduledAt: null, tzOffsetMin: 0 }), true);
+  assert.equal(CFGM.scheduleDue(cfg, { now: tueUtc2, lastScheduledAt: Date.UTC(2026, 11, 8, 2, 0), tzOffsetMin: 0 }), false, 'UTC 현장은 UTC 02시 슬롯');
+  assert.equal(CFGM.scheduleDue(cfg, { now: Date.UTC(2026, 11, 7, 17, 5), lastScheduledAt: Date.UTC(2026, 11, 1, 17, 0), tzOffsetMin: 540 }), true, '한국 화요일 02:05 = UTC 월요일 17:05');
+});

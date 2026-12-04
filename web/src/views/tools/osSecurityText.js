@@ -8,6 +8,7 @@
  */
 import { numOrNull } from '../../numOrNull.js';
 import { unitText } from '../unitText.js';
+import { portalTimeLabel } from './isiduText.js';
 
 export const RESULT_TEXT = Object.freeze({ pass: '통과', fail: '실패', na: '해당 없음', unread: '못 읽음', exception: '예외' });
 export const RESULT_TONE = Object.freeze({ pass: 'ok', fail: 'bad', na: 'muted', unread: 'warn', exception: 'muted' });
@@ -52,7 +53,8 @@ export function skippedText(sk) {
   if (!sk || typeof sk !== 'object') return '';
   return Object.entries(sk).filter(([, n]) => Number.isSafeInteger(n) && n > 0).map(([k, n]) => `${SKIPPED_LABEL[k] || k} ${n.toLocaleString('ko-KR')}`).join(' · ');
 }
-export const scheduleText = (cfg) => (cfg?.enabled ? `매주 ${WEEKDAYS[cfg.schedule?.weekday] ?? '?'}요일 ${String(cfg.schedule?.hour ?? '?').padStart(2, '0')}시(포탈 시각)` : '꺼짐 — 주기 점검을 돌리지 않습니다');
+/** 주기 문구 — 시각은 포탈 시각(서버 PORTAL_TZ_OFFSET_MIN — offsetMin). 이름은 공용 portalTimeLabel('한국 시각' · 'UTC±h'). */
+export const scheduleText = (cfg, offsetMin) => (cfg?.enabled ? `매주 ${WEEKDAYS[cfg.schedule?.weekday] ?? '?'}요일 ${String(cfg.schedule?.hour ?? '?').padStart(2, '0')}시(${portalTimeLabel(offsetMin)})` : '꺼짐 — 주기 점검을 돌리지 않습니다');
 export const triggerText = (t) => (t === 'schedule' ? '주기' : t === 'manual' ? '수동' : '—');
 /** 빼기 · 예외의 기한 상태 — 날짜가 지나도 저절로 다시 넣지 않는다(결정 24). */
 export function untilState(until, now) {
