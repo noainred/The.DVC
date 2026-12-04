@@ -40,23 +40,36 @@ const sleepSync = (ms) => { if (ms > 0) Atomics.wait(WAIT_CELL, 0, 0, ms); };
  *
  * v3.78.1: 롤백 저널 파일을 WAL 로 바꾸는 순간이 겹치면(두 프로세스가 같은 순간 처음 연다) SQLite 는 교착을 피하려고 진 쪽에
  *   busy 처리기를 부르지 않고 곧바로 SQLITE_BUSY 를 준다 — busy_timeout 이 지켜 주지 않는다(실측 0~1ms 에 실패 · 120회 중 22회).
- *   진 쪽은 그 문장이 끝나며 잠금을 놓았으므로, 잠깐 뒤 다시 하면 이긴 쪽이 바꾼 WAL 을 그대로 본다. 그래서 **busy_timeout 과 같은 시한 안에서만**
- *   짧게 쉬며 다시 한다(그 시한까지의 동기 대기는 busy_timeout 이 원래 허용한 것과 같다 · 시한이 0 이면 다시 하지 않는다 · 넘으면 잠금 오류를 그대로 던진다).
+ *   진 쪽은 그 문장이 끝나며 잠금을 놓았으므로, 잠깐 뒤 다시 하면 이긴 쪽이 바꾼 WAL 을 그대로 본다. 그래서 짧게 쉬며 다시 한다 —
  *   v3.78.0 릴리스 실행과 v3.76.1 릴리스 실행이 이 경합(periodicBackup3590 ⑭)으로 실패했다.
+ *   ⚠ 다시 하기의 예산은 **WAL_RACE_MS(1초)와 busy_timeout 중 작은 것**이고, 다시 하는 동안 busy_timeout 을 **남은 예산으로 줄였다가 되돌린다**
+ *   (반증 16회차 K1 — 처음 판은 예산을 busy_timeout 전체로 두고 다시 하는 문장도 busy_timeout 을 통째로 기다려, 다른 연결이 롤백 저널 파일의
+ *   쓰기 예약 잠금을 쥔 경우 예전 0ms(즉시 실패)가 3초 · 예약 뒤 공유 잠금이면 6초 동기 대기가 됐다 — retryOnLock 5회면 그만큼 곱해진다).
+ *   경합의 진 쪽은 이긴 쪽이 전환을 끝내는 몇 ms 만 기다리면 되므로 1초면 넉넉하고, 넘으면 예전처럼 잠금 오류(호출부의 30초 재시도 · retryOnLock)로 간다.
+ *   예전에 곧바로 실패하던 경우의 추가 동기 대기는 최대 이 예산(1초)이다. 시한 0 이면 다시 하지 않는다 · 잠금이 아닌 오류는 예전처럼 폴백.
  */
+const WAL_RACE_MS = 1_000;
 export function applyStdPragmas(db, { busyMs = 3000, wal = true } = {}) {
   const ms = Math.max(0, Math.floor(Number(busyMs) || 0));
   db.exec(`PRAGMA busy_timeout=${ms};`);
   if (!wal) return;
-  const until = performance.now() + ms;   // 단조 시계 — 벽시계가 움직여도 시한이 늘거나 줄지 않게
-  for (let step = 5; ; step = Math.min(step * 2, 50)) {
-    try { db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;'); return; }
-    catch (e) {
-      if (!isSqliteLockError(e)) return;   // 구버전 폴백
-      const left = until - performance.now();
-      if (left <= 0) throw e;
-      sleepSync(Math.min(step, Math.ceil(left)));
+  const until = performance.now() + Math.min(ms, WAL_RACE_MS);   // 단조 시계 — 벽시계가 움직여도 예산이 늘거나 줄지 않게
+  let shortened = false;
+  try {
+    for (let step = 5; ; step = Math.min(step * 2, 50)) {
+      try { db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;'); return; }
+      catch (e) {
+        if (!isSqliteLockError(e)) return;   // 구버전 폴백
+        const left = until - performance.now();
+        if (left <= 0) throw e;
+        sleepSync(Math.min(step, Math.ceil(left)));
+        // 다시 하는 문장의 busy 처리기도 남은 예산까지만 — 예산 밖으로 기다리지 않게(K1)
+        db.exec(`PRAGMA busy_timeout=${Math.max(1, Math.floor(until - performance.now()))};`);
+        shortened = true;
+      }
     }
+  } finally {
+    if (shortened) { try { db.exec(`PRAGMA busy_timeout=${ms};`); } catch { /* busy_timeout 은 잠금을 잡지 않는다 — 원래 오류를 가리지 않게 */ } }
   }
 }
 

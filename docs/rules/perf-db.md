@@ -110,9 +110,13 @@
 - **SQLite PRAGMA**: idrac/metrics/logs DB는 `WAL + synchronous=NORMAL + busy_timeout=3000`(단건 insert 5ms→0.01ms 실측). **ipam.db만 예외** — 외부 프로그램이 직접 읽는 공유 파일이라 저널 기본(DELETE) 유지 + busy_timeout만. WAL 전환 금지(외부 리더의 -wal/-shm 호환 미확인).
   ⚠ v3.78.1(`util/sqliteOpen.js applyStdPragmas`): **WAL 전환 경합은 busy_timeout 이 지켜 주지 않는다** — 롤백 저널 파일(옛 판 · 외부 도구가 만든 파일)을 두 프로세스가 같은 순간 처음 열면
   진 쪽이 교착 회피로 busy 처리기 없이 곧바로 SQLITE_BUSY 를 받았다(장벽으로 맞춘 재현 120회 중 22회 · 0~1ms · 그 모듈은 30초 뒤 다시 열 뿐이라 그동안 저장이 꺼졌다 —
-  `periodicBackup3590` ⑭ 가 v3.76.1 · v3.78.0 릴리스 실행을 막았다). 이제 **busy_timeout 과 같은 시한 안에서만** 짧게(5 → 50ms) 쉬며 다시 하고, 넘으면 잠금 오류를 그대로 던진다
-  (시한 0 이면 다시 하지 않음 · 잠금이 아닌 오류는 예전처럼 폴백). 그 동기 대기는 busy_timeout 이 원래 허용한 것과 같은 상한이다. 회귀 `sqliteWalRace3781`(흉내 연결 + 실제 두 프로세스 16판 —
-  수정 전 판본 5/5 실패 · 변이 8종 중 7종 잡힘 · 남은 하나는 쉬는 시간이 시한을 최대 50ms 넘는 것).
+  `periodicBackup3590` ⑭ 가 v3.76.1 · v3.78.0 릴리스 실행을 막았다). 이제 **예산(1초와 busy_timeout 중 작은 것) 안에서만** 짧게(5 → 50ms) 쉬며 다시 하고,
+  다시 하는 동안 busy_timeout 을 **남은 예산으로 줄였다가 되돌린다** · 넘으면 잠금 오류를 그대로 던진다(시한 0 이면 다시 하지 않음 · 잠금이 아닌 오류는 예전처럼 폴백).
+  ⚠ 정정(반증 16회차 K1): 처음 판은 예산을 busy_timeout 전체로 두고 '그 동기 대기는 busy_timeout 이 원래 허용한 것과 같은 상한' 이라 적었으나 틀렸다 — 다시 하는 문장도
+  busy_timeout 을 통째로 기다려, 다른 연결이 롤백 저널 파일의 쓰기 예약 잠금(RESERVED)을 쥔 경우 예전 0ms(즉시 실패)가 3초, 예약 뒤 공유 잠금이면 6초 동기 대기였다
+  (retryOnLock 5회면 곱해진다). 지금 그 경우는 최대 약 1초(실측 1001ms) · 배타 · 공유 잠금 보유는 예전과 같다(약 3초 — busy 처리기가 원래 기다리던 것).
+  회귀 `sqliteWalRace3781`(흉내 연결 + busy 처리기 흉내 + 실제 두 프로세스 16판 — 수정 전 판본 5/5 실패 · 변이 12종 중 11종 잡힘 · 남은 하나는 쉬는 시간이 예산을 최대 50ms 넘는 것 ·
+  부하 아래에서는 수정 전 판본도 ③ 을 가끔 통과하므로 확정적으로 막는 것은 흉내 연결 쪽 ① · ④).
 - **대량 export 청크 패턴**(`routes/api/hardwareGpu.js gpuSeriesExport`): 대량 시계열 조회는 5만 행 ts 윈도우 청크 + 청크 사이 `setImmediate` 양보 + 행 상한(`GPU_EXPORT_MAX_ROWS` 기본 30만). 1M행 동기 dump는 이벤트 루프 ~10초 정지 실측 — 새 export 추가 시 동일 패턴 필수.
 - **대량 SQLite 쓰기 오프로딩**(`ipam/writeWorker.js`, v2.215): 레저 동기화는 DELETE+수천 행
   INSERT 다. 트랜잭션으로 fsync 는 1회지만 **바인딩·INSERT 자체가 동기 CPU** 라 5,850 VM 규모에서
