@@ -2,22 +2,29 @@
 
 설계 `docs/design/os-security/README.md`(§5-7 초기 항목 · §5-13 · §5-14 · §8 결정 2~42 — 2026-12-04 사용자 '권장대로 진행해줘').
 1차 범위(결정 35): **높음 항목 18개 · 이 포탈이 직접 수집하는 vCenter 의 VM**. 엣지 위임 vCenter · 베어메탈 · 메일 · 엑셀 · 침해 흔적 수집은 다음 판.
-회귀: `server/test/ossec{378,Service378,Runner378,Routes378,Supervisor378,Packaging378}.test.js` · `web/src/views/tools/osSecurityText.test.js`.
+회귀: `server/test/ossec{378,Service378,Runner378,Routes378,Supervisor378,Packaging378,Views378}.test.js` · `web/src/views/tools/osSecurityText.test.js`.
 
 ## 두 프로세스(결정 42 '나')
 - **해석 · 판정 · 저장 · 집계는 보안 서비스(`service/`)만** 한다. 포탈은 출력 원문을 `ingest` 로 넘길 뿐 해석하지 않는다(1차는 실행 시점을 포탈 스케줄러가 정한다 — 목업 ㉔ 과 다른 점, README §5-14 '1차 구현에서 달라진 것').
 - 보안 서비스는 **계정 저장소를 불러오지 않는다**(credentialStore · secretVault · gpu/settings · vcenter · store · auth … — 시험 ⑥ 이 import 를 본다). 포탈 코드는 `ossec.db` 를 열지 않는다(client.js 를 거친다).
-- 통신(판 2): `CONFIG_DIR/ossec/`(0700) 의 소켓(0600) + 토큰(0600) · **토큰을 선 위로 보내지 않는다** — 요청 · 응답 모두 본문 + HMAC(토큰, 'req'/'res' 본문) · 요청 표지 되돌림 ·
-  시각 ±5분 · 되보내기 거부(Windows 파이프를 가로챈 쪽이 토큰을 얻거나 응답을 위조하지 못하게 — 반증) · **호출 다섯 가지뿐**(지우기 호출을 더하지 말 것) · 요청 1MB 상한은 읽는 중에 ·
-  연결 32 · 응답 뒤 2초에 서비스 쪽을 닫는다(붙잡힌 연결이 자리를 차지하지 않게) · 끊김(ECONNRESET · EPIPE · 답 전 닫힘)은 '응답 없음'(503).
-- 보안 서비스의 것(소켓 · 토큰 · DB)은 **`ossecDirOf(configDir)` 한 폴더**. 환경변수로 바꾸지 않는다(단위 파일은 portal.env 를 읽지 않아 두 프로세스가 어긋난다).
-- **누가 띄우나**(`supervisor.js`): `OSSEC_SERVICE=systemd`(install.sh 의 포탈 단위) 면 격리 단위 `vmware-portal-sec.service` 가 띄우고 포탈은 폴더만 만든다.
-  그 밖(자동 업그레이드만 받은 서버 · Windows · 엣지 원격 배포 · 개발)은 **포탈의 자식** — 자체 업그레이드는 root 가 아니라 단위 파일을 깔 수 없다.
-  자식 환경은 `childEnv` 의 고른 이름만(process.env 를 펼치지 말 것 — portal.env 의 AUTH_SECRET · 토큰) · 끝 코드 3(이미 돈다)이면 그것을 쓰고 1분마다 확인 · 포탈 종료 때 SIGTERM → 1.5초 → SIGKILL ·
-  **살아 있는데 걸린 자식**은 1분마다 health 를 물어 3번 연속 응답이 없으면 SIGKILL 후 다시 띄운다(끝날 때만 다시 띄우면 걸린 자식이 영원히 남는다 — SIGSTOP 으로 재현) ·
-  자식은 `OSSEC_PARENT_PID` 로 부모가 살아 있는지 보고 없으면 끝난다(포탈이 SIGKILL 로 죽어도 고아로 남지 않게).
+- 통신(판 2): 보안 서비스 폴더의 소켓 + 토큰 · **토큰을 선 위로 보내지 않는다** — 요청 · 응답 본문을 토큰에서 뽑은 방향별 키로 **AES-256-GCM 봉인**(`rpc.js sealBody`) ·
+  요청 표지(nonce) 되돌림 · 시각 ±5분 · 되보내기 거부(파이프 · 소켓을 가로챈 쪽이 토큰 · 점검 출력을 얻거나 응답을 위조하지 못하게 — 반증 2차: HMAC 만으로는 요청 본문이 평문이었다) ·
+  **호출 다섯 가지뿐**(지우기 호출을 더하지 말 것) · 요청 1MB 상한은 읽는 중에 · 연결 32 · 응답 뒤 2초에 서비스 쪽을 닫는다(붙잡힌 연결이 자리를 차지하지 않게) ·
+  끊김(ECONNRESET · EPIPE · 답 전 닫힘)은 '응답 없음'(503).
+- **길은 `mode.js ossecMode` 하나**(2026-12-04 사용자 결정 '격리 단위 하나' — 두 길을 함께 두던 안은 폴더 · 계정 · 옮기기가 엇갈리는 결함이 회차마다 새로 나와 구조를 바꿨다):
+  운영은 install.sh 가 깐 격리 단위 **하나뿐**(`OSSEC_SERVICE=systemd` + 절대 `OSSEC_DIR` — 두 단위 파일에 같은 값) · 포탈의 자식은 **데이터 원천이 지금 mock 일 때만**(개발 · 데모) ·
+  그 밖(자동 업그레이드만 받은 서버 · Windows · 반쪽 단위 · off)은 **설치 필요** — `client.js` 가 **아무 데도 연결하지 않고** `not-installed` 를 던지고(503 `ossec-not-installed`),
+  주기 · 지금 점검 · 설정이 돌지 않으며 화면이 사유와 설치 명령(전체 범위 관리자 판본만 — `installHint`, install.sh 배치가 아니면 명령을 지어내지 않는다)을 보인다.
+  환경변수 `OSSEC_SERVICE=child` 같은 것으로 운영에 자식 길을 열지 말 것(시험 ② 가 막는다). 판정은 **매 호출** — 데이터 원천은 실행 중에 바뀐다.
+- 보안 서비스 폴더(소켓 · 토큰 · DB)도 길이 정한다(`mode.js ossecDirFor`): 단위는 `OSSEC_DIR`(systemd StateDirectory `/var/lib/vmware-portal-sec`), 자식은 `CONFIG_DIR/ossec`.
+  자식에는 OSSEC_DIR 을 넘기지 않는다(`childEnv`) — 포탈과 자식이 같은 폴더를 본다.
+- **누가 띄우나**(`supervisor.js`): 단위면 띄우지 않고 부르기만 한다. 데모면 자식 — 환경은 `childEnv` 의 고른 이름만(process.env 를 펼치지 말 것 — portal.env 의 AUTH_SECRET · 토큰) ·
+  끝 코드 3(이미 돈다)이면 그것을 쓰고 1분마다 확인 · 포탈 종료 때 SIGTERM → 1.5초 → SIGKILL · **살아 있는데 걸린 자식**은 1분마다 health 3번 연속 무응답에 SIGKILL 후 다시 띄운다 ·
+  자식은 `OSSEC_PARENT_PID` 로 부모가 살아 있는지 본다(고아 방지) · **1분마다 길을 다시 보고**(`reconcile`) mock 이 아니게 되면 자식을 끝내고 다시 띄우지 않는다(대기 중인 다시 띄우기 타이머도 지금 판정을 본다).
 - 업그레이드: 보안 서비스는 디스크의 `server/package.json` 판을 1분마다 보고 바뀌면 스스로 끝낸다(`watchAppVersion` — 못 읽음은 바뀜 아님 · 시작 판을 못 읽었으면 감시 안 함). PartOf 가 자동 재시작에 퍼지는지에 기대지 않는다.
-- 단위 격리(`packaging/offline/vmware-portal-sec.service`): **포탈과 다른 OS 계정 `vmportal-sec`**(install.sh 가 만든다 · 못 만들면 단위를 깔지 않고 포탈 단위의 네 줄을 뺀다) ·
+- 단위 격리(`packaging/offline/vmware-portal-sec.service`): **포탈과 다른 OS 계정 `vmportal-sec`**(install.sh 가 만든다 · 이미 있으면 시스템 계정 · 로그인 셸 없음 · 같은 이름의 빈 그룹 ·
+  그 그룹을 기본으로 쓰는 다른 계정 없음일 때만 쓴다(`vp_sec_account_ok` — 남의 계정이면 그 사람이 토큰 · 소켓에 닿는다) · 그 계정으로 `node --check` 가 돌아야 깐다(`vp_sec_can_run` — 설치 폴더를 좁혀 두면 단위가 매번 실패) ·
+  못 깔면 포탈 단위의 네 줄을 빼고 **지난 설치의 단위를 끄고 지운다**(화면 '설치 필요') — `test/ossecPackaging378` ③-2) ·
   보안 폴더는 systemd StateDirectory `/var/lib/vmware-portal-sec`(0750 · 소켓 0660 · 토큰 0640 · DB 0600 — `OSSEC_SHARE_GROUP=1`) · 포탈 단위는 `SupplementaryGroups=vmportal-sec` ·
   두 단위가 같은 `OSSEC_DIR` 을 단위 파일에 싣는다 · ProtectProc=invisible · ProcSubset=pid · 설정 폴더를 빈 읽기 전용 tmpfs 로 가림 · ProtectSystem=strict · PrivateNetwork · AF_UNIX · 권한 0 · EnvironmentFile 없음.
   2026-12-04 systemd 255 시험장에서 실측: 같은 계정이면 보안 서비스가 `/proc/<포탈 pid>/environ` 으로 AUTH_SECRET 을 읽었다(5축 2-1) → 다른 계정 + ProtectProc 로 포탈 프로세스가 보이지 않음 ·
@@ -52,3 +59,4 @@
 - 설정 · 지금 점검은 관리자 + 전체 범위(`fullScopeOnlyWith`) + 관리자 판본(데모 계정 제외) · 설정은 rev 409 · 빼기 · 예외의 이름 · vCenter 는 **인벤토리 값**(화면이 보낸 값이 아님).
 - 빼기는 기한이 지나도 **저절로 다시 넣지 않는다**(결정 24 — '날짜 지남 — 계속 뺌'). 예외는 기한이 지나면 원래 결과.
 - 보안 서비스가 응답하지 않으면 503 `ossec-unavailable` — 화면은 값을 0 으로 채우지 않고 띄우는 방식에 맞는 안내(`supervisorHint`).
+  설치 필요는 503 `ossec-not-installed`(+ `reason`) — '응답 없음' 과 다른 알림 · 설치 안내(`supervisor.install`)는 전체 범위 관리자 판본에만(`forViewer` — 범위 계정 · 비관리자는 길 · 사유만).

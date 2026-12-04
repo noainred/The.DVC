@@ -84,7 +84,7 @@ test('①② 조회 — 범위 · 관리자 판본', async () => {
     assert.equal(r.j.runner.last.actor, undefined, u); assert.equal(r.j.service.health.pid, undefined, u);
     assert.equal(r.j.service.health.lastRun?.actor, undefined, u);
     const sv = await call(u, 'GET', '/tools/os-security/service');
-    assert.equal(sv.j.health.pid, undefined, u); assert.deepEqual(Object.keys(sv.j.supervisor || {}).sort(), ['external', 'mode'], u);
+    assert.equal(sv.j.health.pid, undefined, u); assert.deepEqual(Object.keys(sv.j.supervisor || {}).sort(), ['external', 'mode', 'reason'], u);
     const rr = await call(u, 'GET', '/tools/os-security/runs');
     assert.equal(rr.j.runs[0].actor, undefined, u);
     assert.equal(/"actor":"own"/.test(r.txt + sv.txt + rr.txt), false, `${u}: 계정 이름 없음`);
@@ -146,4 +146,35 @@ test('⑤ 보안 서비스가 내려가면 503 · 상태 보기는 200 + up:fals
   assert.equal((await call('own', 'POST', '/tools/os-security/run', {})).s, 503);
   svc = await SVC.startService({ configDir: config.configDir, dbFile: path.join(config.configDir, 'ossec.db'), log: { log() {}, warn() {} } });
   assert.equal((await call('own', 'GET', '/tools/os-security')).s, 200, '다시 뜨면 이어서');
+});
+
+// 2026-12-04 사용자 결정 '격리 단위 하나' — 운영(live)에 격리 단위가 없으면 설치 필요: 연결하지 않고 503 ossec-not-installed ·
+// 설치 명령(경로 · 계정)은 관리자 판본에만 · 지금 점검 · 설정은 잠김(서비스가 살아 있어도 말을 걸지 않는다).
+test('⑦ 설치 필요(not-installed) — 503 ossec-not-installed · 설치 안내는 관리자만 · 점검 · 설정 잠김', async () => {
+  const MODE = await import('../src/ossec/mode.js');
+  const before = (await call('own', 'GET', '/tools/os-security/runs')).j.runs.length;
+  MODE._setOssecModeForTest(() => ({ mode: 'not-installed', reason: 'no-unit' }));
+  try {
+    const r = await call('own', 'GET', '/tools/os-security');
+    assert.equal(r.s, 503); assert.equal(r.j.error, 'ossec-not-installed'); assert.equal(r.j.reason, 'no-unit');
+    assert.match(r.j.message, /install\.sh 를 root 로/);
+    assert.equal(r.j.overview, undefined, '보안 서비스가 살아 있어도 말을 걸지 않는다(결과를 보이지 않는다)');
+    assert.equal(r.j.supervisor.mode, 'not-installed');
+    assert.ok(r.j.supervisor.install && 'command' in r.j.supervisor.install, '관리자 판본에 설치 안내');
+    assert.equal(r.j.detail, true);
+    for (const u of ['v', 'op', 'demo', 'sown']) {
+      const x = await call(u, 'GET', '/tools/os-security');
+      assert.equal(x.s, 503, u); assert.equal(x.j.error, 'ossec-not-installed', u);
+      assert.equal(x.j.supervisor.install, undefined, `${u} — 경로 · 계정 이름(설치 안내)은 관리자 판본만`);
+      assert.equal(x.j.supervisor.reason, 'no-unit', u);
+    }
+    const s = await call('own', 'GET', '/tools/os-security/service');
+    assert.equal(s.s, 200); assert.equal(s.j.up, false); assert.equal(s.j.error, 'ossec-not-installed');
+    const run = await call('own', 'POST', '/tools/os-security/run', {});
+    assert.equal(run.s, 503); assert.equal(run.j.error, 'ossec-not-installed');
+    assert.equal((await call('own', 'GET', '/tools/os-security/settings')).s, 503);
+    assert.equal((await call('own', 'GET', '/tools/os-security/checks')).s, 503);
+    assert.equal(await RUN.ossecTick(Date.now()), null, '주기 점검도 돌지 않는다');
+  } finally { MODE._setOssecModeForTest(null); }
+  assert.equal((await call('own', 'GET', '/tools/os-security/runs')).j.runs.length, before, '설치 필요 동안 회차가 생기지 않았다');
 });

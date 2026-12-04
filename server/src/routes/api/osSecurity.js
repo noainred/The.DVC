@@ -20,7 +20,7 @@ import { directCollectSkipReason } from '../../vcenter/collectTarget.js';
 import { fullScopeOnlyWith } from '../admin/shared.js';
 import { ossecCall, httpOf, serviceStatus } from '../../ossec/client.js';
 import { startRun, runnerStatus, buildCandidates, vcenterList } from '../../ossec/runner.js';
-import { supervisorStatus } from '../../ossec/supervisor.js';
+import { supervisorStatus, supervisorInstallHint } from '../../ossec/supervisor.js';
 import { CHECKS, AREAS } from '../../ossec/catalog.js';
 import { DAY_OFFSET_MIN } from '../../util/dayKey.js';
 import { normalizeConfig, nextScheduledAt, CATCHUP_MS } from '../../ossec/config.js';
@@ -47,7 +47,8 @@ const vcNames = (req) => {
  *    전 법인 집계 — 범위 계정에 싣지 않는다). 시각 · 종류 · 상태만 남긴다(화면이 '점검 중 · 마지막 점검' 을 보인다).
  */
 function forViewer(detail, scoped, { runner, health, supervisor, runs } = {}) {
-  if (detail && !scoped) return { runner, health, supervisor, runs };
+  // 설치 안내(이 서버의 경로 · 서비스 계정)는 설정 · 지금 점검을 할 수 있는 전체 범위 관리자 판본에만(범위 계정은 설치 대상이 아니다)
+  if (detail && !scoped) return { runner, health, supervisor: supervisor && { ...supervisor, install: supervisorInstallHint() }, runs };
   const run = (r) => {
     if (!r || typeof r !== 'object') return r;
     const o = { ...r };
@@ -61,7 +62,7 @@ function forViewer(detail, scoped, { runner, health, supervisor, runs } = {}) {
   return {
     runner: runner && { running: run(runner.running), last: run(runner.last) },
     health: h,
-    supervisor: supervisor && (detail ? supervisor : { mode: supervisor.mode, external: supervisor.external }),
+    supervisor: supervisor && (detail ? supervisor : { mode: supervisor.mode, reason: supervisor.reason, external: supervisor.external }),
     runs: Array.isArray(runs) ? runs.map(run) : runs,
   };
 }

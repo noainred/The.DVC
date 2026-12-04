@@ -24,7 +24,8 @@ import { gpuAuthGuard, isGpuAuthError, guestAccountStopDev } from '../gpu/sshCol
 import { isMockMode } from '../mock/demo/flags.js';
 import { normalizeConfig, selectTargets, scheduleDue } from './config.js';
 import { buildLinuxScript, buildWindowsScript, newNonce } from './script.js';
-import { ossecCall, UNAVAILABLE_CODES } from './client.js';
+import { ossecCall, UNAVAILABLE_CODES, NOT_INSTALLED } from './client.js';
+import { poolRun } from '../util/pool.js';
 import { demoOutputFor } from './demo.js';
 import { DAY_OFFSET_MIN } from '../util/dayKey.js';   // 포탈 시각(주기 점검 슬롯)
 
@@ -270,16 +271,12 @@ async function executeRun(run, targets, cfg, { now }) {
   // 지난 회차에 상한으로 다 못 돈 vCenter 를 앞에 — 순서가 늘 같으면 뒤쪽 vCenter 는 매번 점검되지 않는다(5축 점검 3-1).
   const order = [...byVc.keys()].sort((a, b) => Number(state.unfinishedVc.has(b)) - Number(state.unfinishedVc.has(a)));
   const unfinished = new Set();
-  let next = 0;
-  const lane = async () => {
-    while (next < order.length) {
-      const vcId = order[next++];
-      if (now() > run.deadline) { unfinished.add(vcId); continue; }
-      const all = await runVc(vcId, byVc.get(vcId));
-      if (!all) unfinished.add(vcId);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(VC_PARALLEL, order.length) }, lane));
+  // 동시성 풀은 util/pool.js 하나(arch2579 ③). runVc 가 던지면 그대로 올라간다(예전 손 풀과 같다 — 회차 실패로 기록된다).
+  await poolRun(order, VC_PARALLEL, async (vcId) => {
+    if (now() > run.deadline) { unfinished.add(vcId); return; }
+    const all = await runVc(vcId, byVc.get(vcId));
+    if (!all) unfinished.add(vcId);
+  });
   state.unfinishedVc = unfinished;
   return unfinished.size ? `회차 상한(6시간)에 걸려 vCenter ${unfinished.size}곳의 남은 대상을 시작하지 않았습니다 — 다음 회차에 그 vCenter 부터 돕니다` : '';
 }
@@ -297,7 +294,8 @@ export async function ossecTick(now = Date.now()) {
     last = await ossecCall('run', { phase: 'last-schedule', id: 'tick' });
     warnedDown = false;
   } catch (e) {
-    if (!warnedDown && UNAVAILABLE_CODES.includes(e?.code)) { warnedDown = true; console.warn(`[ossec] 보안 서비스 응답 없음 — 주기 점검을 건너뜁니다(${e.code})`); }
+    // 설치 필요 · 꺼짐(NOT_INSTALLED)은 알리지 않는다 — 기동 때 supervisor 가 한 번 알렸고, 연결도 하지 않았다(mode.js)
+    if (!warnedDown && e?.code !== NOT_INSTALLED && UNAVAILABLE_CODES.includes(e?.code)) { warnedDown = true; console.warn(`[ossec] 보안 서비스 응답 없음 — 주기 점검을 건너뜁니다(${e.code})`); }
     return null;
   }
   // 슬롯은 포탈 시각(PORTAL_TZ_OFFSET_MIN — 기본 한국 시각) — 다른 예약 기능과 같은 시계(util/dayKey.js). 540 을 박지 않는다.

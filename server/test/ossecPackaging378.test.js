@@ -69,28 +69,40 @@ function installSection() {
   assert.ok(a > 0 && b > a, 'install.sh 구간을 찾지 못함');
   return INSTALL.slice(a, b);
 }
-function runSection({ withSecUnit, useraddFails = false }) {
+const q = (v) => `'${String(v).replace(/'/g, `'\\''`)}'`;
+/**
+ * install.sh 6-00 구간을 임시 폴더에서 — 계정 · systemctl · runuser 는 흉내(이 기계를 바꾸지 않는다).
+ *  existing: 이미 있는 vmportal-sec 의 passwd 줄(null 이면 없음 → useradd) · group: 그 그룹 줄 · more: 다른 passwd 줄 · runRc: 보안 계정으로 node --check 의 결과 ·
+ *  oldUnit: 지난 설치가 깐 보안 단위 파일이 있다.
+ */
+function runSection({ withSecUnit, useraddFails = false, existing = null, group = null, more = [], runRc = 0, oldUnit = false }) {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'ossec-pkg-')); cleanup.push(d);
   const pkg = path.join(d, 'pkg'); const unitDir = path.join(d, 'units'); const cfg = path.join(d, 'etc');
   fs.mkdirSync(pkg); fs.mkdirSync(unitDir); fs.mkdirSync(cfg);
   fs.copyFileSync(path.join(ROOT, 'packaging/offline/vmware-portal.service'), path.join(pkg, 'vmware-portal.service'));
   if (withSecUnit) fs.copyFileSync(path.join(ROOT, 'packaging/offline/vmware-portal-sec.service'), path.join(pkg, 'vmware-portal-sec.service'));
+  if (oldUnit) fs.writeFileSync(path.join(unitDir, 'vmware-portal-sec.service'), '[Service]\nUser=old-install\n');
   const body = installSection().replaceAll('/etc/systemd/system', unitDir);
+  const calls = JSON.stringify(path.join(d, 'calls'));
+  const pw = existing ? [existing, ...more] : more;
   const script = [
     'set -euo pipefail',
     `SCRIPT_DIR=${JSON.stringify(pkg)}; PREFIX=/opt/vmware-portal; SERVICE_USER=vmportal; CONFIG_DIR=${JSON.stringify(cfg)}; SERVICE_NAME=vmware-portal`,
-    // 계정 흉내 — useradd · id 를 적기만 한다(이 기계의 계정을 만들지 않는다)
-    `useradd() { echo "useradd $*" >> ${JSON.stringify(path.join(d, 'calls'))}; return ${useraddFails ? 1 : 0}; }`,
-    `id() { [[ "$1" == "vmportal-sec" ]] && return 1; command id "$@"; }`,
-    `runuser() { echo "runuser $*" >> ${JSON.stringify(path.join(d, 'calls'))}; return 9; }`,
+    // 계정 흉내 — useradd · id · getent 를 적기만 한다(이 기계의 계정을 만들지 않는다)
+    `useradd() { echo "useradd $*" >> ${calls}; return ${useraddFails ? 1 : 0}; }`,
+    `id() { if [[ "$1" == "vmportal-sec" ]]; then return ${existing ? 0 : 1}; fi; command id "$@"; }`,
+    `getent() { case "$1:\${2-}" in passwd:vmportal-sec) ${existing ? `echo ${q(existing)}` : 'return 2'} ;; group:vmportal-sec) ${group ? `echo ${q(group)}` : 'return 2'} ;; passwd:) printf '%s\\n' ${pw.map(q).join(' ') || "''"} ;; *) return 2 ;; esac; }`,
+    `runuser() { echo "runuser $*" >> ${calls}; return ${runRc}; }`,
+    `systemctl() { echo "systemctl $*" >> ${calls}; return 0; }`,
     body,
   ].join('\n');
   const r = spawnSync('bash', ['-c', script], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
-  const calls = fs.existsSync(path.join(d, 'calls')) ? fs.readFileSync(path.join(d, 'calls'), 'utf8') : '';
+  const callsTxt = fs.existsSync(path.join(d, 'calls')) ? fs.readFileSync(path.join(d, 'calls'), 'utf8') : '';
   const read = (f) => (fs.existsSync(path.join(unitDir, f)) ? fs.readFileSync(path.join(unitDir, f), 'utf8') : null);
-  return { portal: read('vmware-portal.service'), sec: read('vmware-portal-sec.service'), calls, cfg, unitDir };
+  return { portal: read('vmware-portal.service'), sec: read('vmware-portal-sec.service'), calls: callsTxt, out: r.stdout, cfg, unitDir };
 }
+const NO_SEC_LINES = /OSSEC_SERVICE|OSSEC_DIR|SupplementaryGroups|vmware-portal-sec/;
 
 test('③ install.sh 6-00 — 자리표시 · 서비스 계정으로 폴더 · 단위 파일이 없으면 포탈 단위에서 두 줄을 뺀다', () => {
   const a = runSection({ withSecUnit: true });
@@ -101,10 +113,11 @@ test('③ install.sh 6-00 — 자리표시 · 서비스 계정으로 폴더 · �
   assert.match(a.calls, /^useradd --system --no-create-home --home-dir \/nonexistent --shell \/sbin\/nologin --user-group .* vmportal-sec$/m, '보안 서비스 계정을 만든다');
   assert.match(a.sec, /^User=vmportal-sec$/m); assert.match(a.portal, /^SupplementaryGroups=vmportal-sec$/m);
   assert.equal(fs.existsSync(path.join(a.cfg, 'ossec')), false, 'root 가 설정 폴더 안에 보안 폴더를 만들지 않는다(StateDirectory)');
-  assert.doesNotMatch(a.calls, /runuser/);
+  assert.match(a.calls, /^runuser -u vmportal-sec -- \/opt\/vmware-portal\/runtime\/node\/bin\/node --check \/opt\/vmware-portal\/app\/server\/src\/ossec\/service\/main\.js$/m, '보안 서비스 계정으로만 확인한다(root 로 $PREFIX 의 것을 실행하지 않는다)');
+  assert.equal((a.calls.match(/^runuser /gm) || []).length, 1);
   const b = runSection({ withSecUnit: false });
   assert.equal(b.sec, null);
-  assert.doesNotMatch(lines(b.portal).join('\n'), /OSSEC_SERVICE|OSSEC_DIR|SupplementaryGroups|vmware-portal-sec/, '단위가 없으면 포탈이 자식으로 띄우게 둔다(주석 밖 줄)');
+  assert.doesNotMatch(lines(b.portal).join('\n'), NO_SEC_LINES, '단위가 없으면 포탈 단위에서 보안 서비스 줄을 뺀다(주석 밖 줄 — 화면은 설치 필요)');
   assert.match(lines(a.portal).join('\n'), /^Wants=vmware-portal-sec\.service$/m);
   assert.equal(b.calls, '');
   // 계정을 만들지 못하면 — 단위를 깔지 않고 포탈 단위에서 네 줄을 뺀다(없는 그룹을 SupplementaryGroups 에 두면 포탈이 뜨지 않는다)
@@ -114,6 +127,42 @@ test('③ install.sh 6-00 — 자리표시 · 서비스 계정으로 폴더 · �
   const sec = installSection();
   assert.doesNotMatch(sec, /install -d[^\n]*ossec|mkdir[^\n]*ossec/, 'root 가 보안 폴더를 만들지 않는다');
   assert.match(INSTALL, /if \[\[ \$VP_SEC_UNIT -eq 1 \]\]; then systemctl enable vmware-portal-sec/);
+});
+
+test('③-2 이미 있는 계정 · 읽기 권한 · 지난 단위(재점검 N3 · N9 · N5) — 못 쓰면 깔지 않고 네 줄을 빼고 지난 단위를 끈다', () => {
+  const GOOD = 'vmportal-sec:x:991:991:VMware Portal security service:/nonexistent:/sbin/nologin';
+  const GRP = 'vmportal-sec:x:991:';
+  // 이 설치가 만든 계정(시스템 · 로그인 없음 · 같은 이름의 빈 그룹) — 그대로 쓴다(useradd 없음)
+  const ok = runSection({ withSecUnit: true, existing: GOOD, group: GRP });
+  assert.ok(ok.sec, '조건에 맞는 기존 계정은 쓴다'); assert.doesNotMatch(ok.calls, /useradd/);
+  assert.match(lines(ok.portal).join('\n'), /^SupplementaryGroups=vmportal-sec$/m);
+  const refused = [
+    [{ existing: 'vmportal-sec:x:1001:1001::/home/vmportal-sec:/bin/bash', group: 'vmportal-sec:x:1001:' }, /시스템 계정이 아님\(uid 1001\)/, '사람 계정(uid ≥ UID_MIN)'],
+    [{ existing: 'vmportal-sec:x:0:0::/root:/sbin/nologin', group: 'vmportal-sec:x:0:' }, /시스템 계정이 아님\(uid 0\)/, 'root uid'],
+    [{ existing: 'vmportal-sec:x:991:991::/nonexistent:/bin/bash', group: GRP }, /로그인 셸이 있음\(\/bin\/bash\)/, '로그인 셸'],
+    [{ existing: GOOD, group: null }, /같은 이름의 그룹이 없음/, '그룹 없음'],
+    [{ existing: GOOD, group: 'vmportal-sec:x:991:alice,bob' }, /그룹에 구성원이 있음\(alice,bob\)/, '그룹 구성원 — 그 사람이 토큰 · 소켓에 닿는다'],
+    [{ existing: GOOD, group: GRP, more: ['carol:x:1005:991::/home/carol:/bin/bash'] }, /기본 그룹으로 쓰는 다른 계정이 있음\(carol\)/, '그룹을 기본 그룹으로 쓰는 다른 계정'],
+    [{ existing: 'vmportal-sec:x:991:990::/nonexistent:/sbin/nologin', group: GRP }, /기본 그룹이 같은 이름의 그룹이 아님/, '기본 그룹 불일치'],
+    [{ runRc: 1 }, /런타임 · 앱을 실행 · 읽지 못합니다/, '보안 계정이 앱을 읽지 못함(설치 폴더 0750 등)'],
+  ];
+  for (const [opt, why, label] of refused) {
+    const r = runSection({ withSecUnit: true, ...opt });
+    assert.equal(r.sec, null, `${label} — 단위를 깔지 않는다`);
+    assert.doesNotMatch(lines(r.portal).join('\n'), NO_SEC_LINES, `${label} — 포탈 단위에서 네 줄을 뺀다(없는 그룹 · 못 뜨는 단위를 기다리지 않게)`);
+    assert.match(r.out, why, label);
+    if (opt.existing) assert.doesNotMatch(r.calls, /useradd/, `${label} — 남의 계정을 고치지 않는다`);
+  }
+  // 지난 설치의 단위가 남아 있는데 이번에 못 깔면 — 끄고 지운다(N5)
+  const stale = runSection({ withSecUnit: true, useraddFails: true, oldUnit: true });
+  assert.equal(stale.sec, null, '지난 단위 파일을 지웠다');
+  assert.match(stale.calls, /^systemctl disable --now vmware-portal-sec\.service$/m);
+  assert.match(stale.out, /지난 설치가 깐 보안 서비스 단위를 끄고 지웠습니다/);
+  const stale2 = runSection({ withSecUnit: false, oldUnit: true });
+  assert.equal(stale2.sec, null, '꾸러미에 단위가 없어도 지난 단위를 남기지 않는다');
+  // 깔 수 있으면 지난 단위는 새 것으로 바꾸고 끄지 않는다
+  const fresh = runSection({ withSecUnit: true, oldUnit: true });
+  assert.match(fresh.sec, /^User=vmportal-sec$/m); assert.doesNotMatch(fresh.calls, /systemctl disable/);
 });
 
 test('④ uninstall.sh 가 멈추고 지우고 · build-package.sh 가 꾸러미에 넣는다', () => {

@@ -29,7 +29,8 @@ export const RESPONSE_MAX_BYTES = 16 * 1024 * 1024;
 const TOKEN_RE = /^[0-9a-f]{64}$/;
 
 /**
- * 보안 서비스 폴더 — 두 프로세스가 같은 식으로 셈한다. 기본은 `CONFIG_DIR/ossec`(포탈의 자식 · 개발).
+ * 보안 서비스 폴더 — 보안 서비스(main.js)가 쓰는 셈. 단위는 절대 `OSSEC_DIR`, 데모 · 개발의 자식은 `CONFIG_DIR/ossec`(OSSEC_DIR 을 받지 않는다).
+ * 포탈 쪽은 길에 맞춰 `mode.js ossecDirFor` 로 같은 폴더를 고른다.
  * install.sh 의 격리 단위는 다른 OS 계정이라 systemd StateDirectory(`/var/lib/vmware-portal-sec`)를 쓰고, **두 단위 파일이 같은 OSSEC_DIR 을 직접 싣는다**
  * (portal.env 에 두지 않는다 — 보안 서비스 단위는 portal.env 를 읽지 않아 어긋난다). 절대 경로만 받는다.
  */

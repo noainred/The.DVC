@@ -1468,16 +1468,16 @@ Prometheus/OTel 익스포터(선택 토큰).
 | GET | `/tools/network-check` | 권한 `tools` | [server/src/routes/api/checksLogs.js:257](../server/src/routes/api/checksLogs.js#L257) |
 | GET | `/tools/orphan-vmdk` | 권한 `tools` | [server/src/routes/api/toolsCapacity.js:2003](../server/src/routes/api/toolsCapacity.js#L2003) |
 | GET | `/tools/orphan-vmdk/datastores` | 권한 `tools` | [server/src/routes/api/toolsCapacity.js:1967](../server/src/routes/api/toolsCapacity.js#L1967) |
-| GET | `/tools/os-security` | — | [server/src/routes/api/osSecurity.js:82](../server/src/routes/api/osSecurity.js#L82) |
-| GET | `/tools/os-security/check` | — | [server/src/routes/api/osSecurity.js:104](../server/src/routes/api/osSecurity.js#L104) |
-| GET | `/tools/os-security/checks` | — | [server/src/routes/api/osSecurity.js:100](../server/src/routes/api/osSecurity.js#L100) |
-| POST | `/tools/os-security/run` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/osSecurity.js:179](../server/src/routes/api/osSecurity.js#L179) |
-| GET | `/tools/os-security/runs` | — | [server/src/routes/api/osSecurity.js:122](../server/src/routes/api/osSecurity.js#L122) |
-| GET | `/tools/os-security/service` | — | [server/src/routes/api/osSecurity.js:132](../server/src/routes/api/osSecurity.js#L132) |
-| GET | `/tools/os-security/settings` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/osSecurity.js:147](../server/src/routes/api/osSecurity.js#L147) |
-| PUT | `/tools/os-security/settings` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/osSecurity.js:160](../server/src/routes/api/osSecurity.js#L160) |
-| GET | `/tools/os-security/target` | — | [server/src/routes/api/osSecurity.js:117](../server/src/routes/api/osSecurity.js#L117) |
-| GET | `/tools/os-security/targets` | — | [server/src/routes/api/osSecurity.js:109](../server/src/routes/api/osSecurity.js#L109) |
+| GET | `/tools/os-security` | — | [server/src/routes/api/osSecurity.js:84](../server/src/routes/api/osSecurity.js#L84) |
+| GET | `/tools/os-security/check` | — | [server/src/routes/api/osSecurity.js:106](../server/src/routes/api/osSecurity.js#L106) |
+| GET | `/tools/os-security/checks` | — | [server/src/routes/api/osSecurity.js:102](../server/src/routes/api/osSecurity.js#L102) |
+| POST | `/tools/os-security/run` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/osSecurity.js:186](../server/src/routes/api/osSecurity.js#L186) |
+| GET | `/tools/os-security/runs` | — | [server/src/routes/api/osSecurity.js:124](../server/src/routes/api/osSecurity.js#L124) |
+| GET | `/tools/os-security/service` | — | [server/src/routes/api/osSecurity.js:134](../server/src/routes/api/osSecurity.js#L134) |
+| GET | `/tools/os-security/settings` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/osSecurity.js:149](../server/src/routes/api/osSecurity.js#L149) |
+| PUT | `/tools/os-security/settings` | 역할 `admin` · `fullScopeOnly` | [server/src/routes/api/osSecurity.js:165](../server/src/routes/api/osSecurity.js#L165) |
+| GET | `/tools/os-security/target` | — | [server/src/routes/api/osSecurity.js:119](../server/src/routes/api/osSecurity.js#L119) |
+| GET | `/tools/os-security/targets` | — | [server/src/routes/api/osSecurity.js:111](../server/src/routes/api/osSecurity.js#L111) |
 | GET | `/tools/part-faults` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/partFaults.js:366](../server/src/routes/api/partFaults.js#L366) |
 | POST | `/tools/part-faults/ack` | 역할 `admin/operator` · 권한 `tools` · `fullScopeOnly` · `textFields` | [server/src/routes/api/partFaults.js:532](../server/src/routes/api/partFaults.js#L532) |
 | POST | `/tools/part-faults/close` | 역할 `admin` · `fullScopeOnly` · `textFields` | [server/src/routes/api/partFaults.js:514](../server/src/routes/api/partFaults.js#L514) |

@@ -131,24 +131,36 @@ export function supervisorText(sup) {
   if (!sup || !sup.mode) return '—';
   if (sup.mode === 'systemd') return 'systemd 단위(격리 — 다른 OS 계정 · 포탈 프로세스를 보지 못함 · 설정 폴더를 가림 · 읽기 전용 · 네트워크 없음)';
   if (sup.mode === 'off') return '띄우지 않음(OSSEC_SERVICE=off)';
-  if (sup.external) return '포탈의 자식 대신 이미 돌던 보안 서비스를 씀';
-  return '포탈의 자식 프로세스(OS 격리 없음)';
+  if (sup.mode === 'not-installed') return '설치 필요 — 이 서버에 격리 단위가 없습니다';
+  if (sup.external) return '데모용 자식 대신 이미 돌던 보안 서비스를 씀';
+  return '데모 · 개발용 자식 프로세스(OS 격리 없음 — 데이터 원천이 mock 일 때만)';
+}
+/** 설치가 필요한 이유 — 서버 판정(mode.js reason)마다. 운영에서 보안 서비스는 격리 단위 하나뿐이다(2026-12-04 사용자 결정). */
+export function notInstalledText(reason) {
+  if (reason === 'windows') return 'Windows 서버에서는 보안 서비스를 쓸 수 없습니다(이 판은 Linux 의 격리 단위만) — Linux 포탈에서 점검하세요.';
+  if (reason === 'unit-env') return '포탈 단위에 보안 서비스 줄이 반쪽만 있습니다(OSSEC_DIR 없음) — 이 판의 install.sh 를 root 로 다시 실행하세요.';
+  if (reason === 'off') return '보안 서비스를 꺼 두었습니다(OSSEC_SERVICE=off).';
+  return '이 서버에는 보안 서비스가 설치되지 않았습니다 — 오프라인 설치 패키지의 install.sh 를 root 로 한 번 실행하면 격리 단위로 설치됩니다(자동 업그레이드는 root 가 아니라 단위를 깔 수 없습니다).';
 }
 /** 응답이 없을 때 어디를 보라고 할지 — 길마다 다르다(지어내지 않는다: 모르면 일반 안내). */
 export function supervisorHint(sup) {
   if (sup?.mode === 'systemd') return "서버에서 'systemctl status vmware-portal-sec' 로 확인하세요.";
-  if (sup?.mode === 'off') return 'OSSEC_SERVICE=off 라 포탈이 보안 서비스를 띄우지 않습니다 — portal.env 에서 그 줄을 지우고 포탈을 다시 시작하세요.';
+  if (sup?.mode === 'off') return 'OSSEC_SERVICE=off 라 보안 서비스를 쓰지 않습니다 — portal.env 에서 그 줄을 지우고 포탈을 다시 시작하세요.';
+  if (sup?.mode === 'not-installed') return notInstalledText(sup.reason);
   if (sup?.mode === 'child') {
     const ex = sup.lastExit;
     const why = ex ? ` 마지막으로 끝난 코드 ${ex.code ?? '—'}${ex.signal ? `(${ex.signal})` : ''}.` : '';
-    return `포탈이 보안 서비스를 자식 프로세스로 다시 띄우는 중일 수 있습니다(띄운 횟수 ${Number.isSafeInteger(sup.starts) ? sup.starts : '—'}).${why} 포탈 로그의 [ossec] 줄을 보세요.`;
+    return `데모 · 개발 실행 — 포탈이 보안 서비스를 자식 프로세스로 다시 띄우는 중일 수 있습니다(띄운 횟수 ${Number.isSafeInteger(sup.starts) ? sup.starts : '—'}).${why} 포탈 로그의 [ossec] 줄을 보세요.`;
   }
   return '포탈 로그의 [ossec] 줄을 보세요.';
 }
+/** 503 본문이 '설치 필요' 인가 — '응답 없음' 과 다르게 보인다(서비스가 죽은 것이 아니라 이 서버에 없다). */
+export const isNotInstalled = (body) => body?.error === 'ossec-not-installed';
 /** 서버 오류 → 화면 글. 503 은 '보안 서비스 응답 없음'. */
 export function errorText(e) {
   const st = e?.status ?? e?.s;
   const body = e?.body ?? e?.j;
+  if (isNotInstalled(body)) return body?.message || notInstalledText(body?.reason);
   if (st === 503 || body?.error === 'ossec-unavailable') return body?.message || '보안 서비스가 응답하지 않습니다';
   if (st === 403) return body?.reason || body?.message || '권한이 없습니다';
   if (st === 409) return body?.message || '다른 작업과 겹쳤습니다 — 새로 읽고 다시 하세요';

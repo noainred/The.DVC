@@ -7,6 +7,10 @@
 .oss-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-width: 0; }
 .oss-actions.left { justify-content: flex-start; }
 .oss-down { display: grid; gap: 4px; padding: 10px 12px; border: 1px solid var(--red); border-radius: 10px; background: var(--panel); color: var(--text); }
+.oss-down.warn { border-color: var(--amber); }
+.oss-install { display: grid; gap: 6px; min-width: 0; margin-top: 6px; overflow-wrap: anywhere; }
+.oss-install ol { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
+.oss-cmd { margin: 6px 0 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--hover); font-family: var(--mono); font-size: 12.5px; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 100%; }
 .oss-run, .oss-msg { padding: 8px 12px; border: 1px solid var(--border); border-left-width: 4px; border-radius: 8px; background: var(--panel); overflow-wrap: anywhere; }
 .oss-tabs { display: flex; flex-wrap: wrap; gap: 2px; border-bottom: 1px solid var(--border); min-width: 0; }
 .oss-tab { min-height: 40px; padding: 0 12px; border: 0; border-bottom: 3px solid transparent; background: none; color: var(--text-dim); font: inherit; font-weight: 600; cursor: pointer; }

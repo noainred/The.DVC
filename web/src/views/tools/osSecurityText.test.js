@@ -82,7 +82,19 @@ describe('osSecurityText', () => {
     expect(T.supervisorHint({ mode: 'child', starts: 4, lastExit: { code: 1, signal: null } })).toMatch(/띄운 횟수 4.*코드 1/);
     expect(T.supervisorHint({ mode: 'child', starts: 1, lastExit: null })).not.toMatch(/코드/);
     expect(T.supervisorHint(undefined)).toMatch(/\[ossec\]/);
-    for (const m of ['systemd', 'child', 'off']) { expect(T.supervisorHint({ mode: m }).includes('`')).toBe(false); expect(T.supervisorText({ mode: m }).includes('`')).toBe(false); }
+    for (const m of ['systemd', 'child', 'off', 'not-installed']) { expect(T.supervisorHint({ mode: m }).includes('`')).toBe(false); expect(T.supervisorText({ mode: m }).includes('`')).toBe(false); }
+    // 격리 단위 하나(2026-12-04 사용자 결정) — 자식은 데모 · 개발 전용 · 단위가 없으면 '설치 필요'(응답 없음과 다르다)
+    expect(T.supervisorText({ mode: 'child' })).toMatch(/데모 · 개발용/);
+    expect(T.supervisorText({ mode: 'not-installed', reason: 'no-unit' })).toMatch(/설치 필요/);
+    expect(T.supervisorHint({ mode: 'not-installed', reason: 'no-unit' })).toMatch(/install\.sh 를 root 로/);
+    expect(T.supervisorHint({ mode: 'not-installed', reason: 'windows' })).toMatch(/Windows .*Linux 포탈/);
+    expect(T.supervisorHint({ mode: 'not-installed', reason: 'unit-env' })).toMatch(/OSSEC_DIR 없음/);
+    for (const r of ['no-unit', 'windows', 'unit-env', 'off', undefined]) expect(T.notInstalledText(r).includes('`')).toBe(false);
+    expect(T.isNotInstalled({ error: 'ossec-not-installed' })).toBe(true);
+    expect(T.isNotInstalled({ error: 'ossec-unavailable' })).toBe(false);
+    expect(T.isNotInstalled(null)).toBe(false);
+    expect(T.errorText({ status: 503, body: { error: 'ossec-not-installed', reason: 'windows' } })).toMatch(/Windows/);
+    expect(T.errorText({ status: 503, body: { error: 'ossec-not-installed', message: '서버 문구' } })).toBe('서버 문구');
   });
   it('결과 어휘가 서버와 같다', () => {
     expect(Object.keys(T.RESULT_TEXT).sort()).toEqual(['exception', 'fail', 'na', 'pass', 'unread']);

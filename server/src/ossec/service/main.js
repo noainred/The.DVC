@@ -23,6 +23,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveConfigDir } from '../../util/configDir.js';   // config.js 를 불러오지 않는다 — 그 모듈이 secretVault 를 동적으로 불러온다(5축 2-2)
 import { atomicWriteFileSync } from '../../util/atomicWrite.js';
+import { envPositive, ENV_INT_MAX } from '../../util/envNumber.js';
 import { socketPathFor, ensureToken, parseRequest, readLine, responseLine, REQUEST_MAX_BYTES, ossecDirOf } from '../rpc.js';
 import { openOssecDb } from './db.js';
 import { readAppVersion } from '../appVersion.js';
@@ -145,8 +146,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     process.on('SIGTERM', stop);
     process.on('SIGINT', stop);
     watchAppVersion({ onChange: (v) => { console.log(`[ossec] 판이 바뀌었습니다(${APP} → ${v}) — 새 코드로 다시 뜨도록 끝냅니다`); stop(); } });
-    const ppid = Number(process.env.OSSEC_PARENT_PID);
-    if (Number.isSafeInteger(ppid)) watchParent({ pid: ppid, onGone: () => { console.log(`[ossec] 부모 포탈(pid ${ppid})이 없어 끝냅니다 — 새 포탈이 다시 띄웁니다`); stop(); } });
+    // pid 는 양의 정수만(envNumberSweep99 — Number('') 0 · 음수 · Infinity 를 pid 로 쓰지 않는다). 단위로 뜨면 없다(부모 감시 없음).
+    const ppid = envPositive(process.env.OSSEC_PARENT_PID, 0, { max: ENV_INT_MAX });
+    if (ppid > 0) watchParent({ pid: ppid, onGone: () => { console.log(`[ossec] 부모 포탈(pid ${ppid})이 없어 끝냅니다 — 새 포탈이 다시 띄웁니다`); stop(); } });
   }, (e) => {
     console.error(`[ossec] 보안 서비스를 시작하지 못했습니다: ${String(e?.message || e).slice(0, 300)}`);
     process.exit(e?.code === 'already-running' ? EXIT_ALREADY_RUNNING : 1);

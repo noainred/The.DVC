@@ -1,26 +1,40 @@
 /**
  * ossec/client.js — **포탈 프로세스 쪽** 보안 서비스 호출(v3.78 안). 라우트 · 실행기는 이 파일만 부른다.
  *
- *  - 보안 서비스가 없거나(설치 전 · 꺼짐) 응답하지 않으면 `unavailable` 을 던진다. 라우트는 503 으로, 화면은 **값을 0 으로 바꾸지 않고**
+ *  - **쓸 수 있는 길이 아니면(설치 필요 · 꺼짐) 아무 데도 연결하지 않고** `not-installed` 를 던진다(`mode.js ossecMode` — 매 호출 판정).
+ *    운영은 install.sh 가 깐 격리 단위 하나뿐이다 — 데모(mock)가 아닌데 자식 프로세스 · 남이 만든 소켓에 말을 걸지 않는다(2026-12-04 사용자 결정 '격리 단위 하나').
+ *  - 보안 서비스가 응답하지 않으면 `unavailable` 을 던진다. 라우트는 503 으로, 화면은 **값을 0 으로 바꾸지 않고**
  *    '보안 서비스 응답 없음' + 마지막 응답 시각으로 보인다(목업 ㉔).
  *  - 마지막 상태(`serviceStatus`)를 기억한다 — 상태 칸 · 알림이 쓴다.
  *  - 포탈 코드는 보안 서비스의 DB 를 직접 열지 않는다(이 파일을 거친다 — 시험이 소스를 본다).
  */
 import fs from 'node:fs';
 import { config } from '../config.js';
-import { callService, socketPathFor, readToken, ossecDirOf } from './rpc.js';
+import { callService, socketPathFor, readToken } from './rpc.js';
+import { ossecMode, ossecDirFor } from './mode.js';
 import { readAppVersion } from './appVersion.js';
 
 const APP = readAppVersion() || '';
 export const UNAVAILABLE_CODES = Object.freeze(['unavailable', 'no-token', 'timeout', 'closed', 'version-mismatch', 'unauthorized', 'bad-frame']);
+/** 쓸 수 있는 길이 아님(설치 필요 · 꺼짐) — '응답 없음' 과 다르다: 서비스가 죽은 것이 아니라 이 서버에 없다. */
+export const NOT_INSTALLED = 'not-installed';
+const NOT_INSTALLED_TEXT = Object.freeze({
+  'no-unit': '이 서버에는 보안 서비스가 설치되지 않았습니다 — 오프라인 꾸러미의 install.sh 를 root 로 한 번 실행하세요',
+  windows: 'Windows 서버에서는 보안 서비스를 쓸 수 없습니다(이 판은 Linux 의 격리 단위만) — Linux 포탈에서 점검하세요',
+  'unit-env': '포탈 단위에 보안 서비스 줄이 반쪽만 있습니다(OSSEC_DIR 없음) — 이 판의 install.sh 를 root 로 다시 실행하세요',
+  off: '보안 서비스를 꺼 두었습니다(OSSEC_SERVICE=off)',
+});
+export const notInstalledText = (reason) => NOT_INSTALLED_TEXT[reason] || NOT_INSTALLED_TEXT['no-unit'];
 const TIMEOUTS = Object.freeze({ health: 5_000, run: 10_000, ingest: 30_000, query: 30_000, config: 10_000 });
 
 const last = { okAt: null, failAt: null, error: null, code: null, health: null };
 
 /** 호출 하나. 실패는 code 가 붙은 Error — UNAVAILABLE_CODES 면 '보안 서비스 응답 없음'. */
 export async function ossecCall(call, args = {}, { timeoutMs, configDir = config.configDir } = {}) {
+  const m = ossecMode();
+  const dir = ossecDirFor(m, configDir);
+  if (!dir) throw Object.assign(new Error(notInstalledText(m.reason)), { code: NOT_INSTALLED, reason: m.reason, mode: m.mode });
   try {
-    const dir = ossecDirOf(configDir);
     const r = await callService({ socketPath: socketPathFor(dir), token: readToken(dir), call, args, timeoutMs: timeoutMs ?? TIMEOUTS[call] ?? 10_000, app: APP });
     last.okAt = Date.now(); last.error = null; last.code = null;
     if (call === 'health') last.health = r;
@@ -38,6 +52,7 @@ export function serviceStatus() {
 
 /** 라우트용 — 보안 서비스 오류를 HTTP 로. 응답 없음은 503, 서비스가 정한 400 · 403 · 404 · 409 는 그대로. */
 export function httpOf(e) {
+  if (e?.code === NOT_INSTALLED) return { status: 503, body: { ok: false, error: 'ossec-not-installed', code: NOT_INSTALLED, reason: e.reason || 'no-unit', message: notInstalledText(e.reason) } };
   if (UNAVAILABLE_CODES.includes(e?.code)) {
     const s = serviceStatus();
     return { status: 503, body: { ok: false, error: 'ossec-unavailable', code: e.code, message: e.code === 'version-mismatch' ? '포탈과 보안 서비스의 판이 다릅니다 — 둘 다 다시 시작하세요' : '보안 서비스가 응답하지 않습니다', lastOkAt: s.okAt } };
