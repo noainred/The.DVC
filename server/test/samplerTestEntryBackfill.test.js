@@ -2,12 +2,14 @@
  * 지표 샘플러의 시험용 진입점(_sampleOnceForTest)은 데모(mock) 과거분 백필을 기본으로 띄우지 않는다(2026-12-04 main CI 실패 조사).
  *
  * 무엇이 있었나: 샘플러는 mock 모드에서 VM 할당 · 사용 추이의 과거 90일을 **기다리지 않고** 채운다(mock/demo/vmperf.js — 운영에서는 맞는 동작).
- *   시험이 목 인벤토리 전체(vCenter 21개)로 `_sampleOnceForTest()` 를 부르면 그 백필(49만 행 · 약 66MB)이 시험이 다 끝난 뒤에도 프로세스를 붙잡았다 —
- *   full158(시험 합계 3초)이 로컬 15초 · CI 평소 수십 초였고, 러너가 평소의 약 2.5배 느렸던 실행에서 파일 시한(120초)을 넘겼다. idracTrend2666 도 같은 꼴(로컬 17초).
+ *   시험이 목 인벤토리 전체(vCenter 20개 + 전체 합계)로 `_sampleOnceForTest()` 를 부르면 그 백필(약 50만 행 · DB 약 115MB)이 시험이 다 끝난 뒤에도 프로세스를 붙잡았다 —
+ *   full158(시험 합계 3초)이 로컬 15초였고, SQLite 쓰기 위주 시험만 3~5배 느렸던 CI 실행(그 밖의 시험은 평소와 같았다)에서 파일 시한(120초)을 넘겼다.
+ *   idracTrend2666 도 같은 꼴(로컬 17초 — 그 실행에서는 15.6초로 통과).
  * 무엇을 고정하나:
- *   ① 기본 호출은 과거분을 만들지 않는다(그 vCenter 의 첫 표본이 방금 시각 그대로).
- *   ② `{ demoBackfill: true }` 는 예전처럼 띄운다(대조군 — 이 시험이 '아무것도 안 해서' 통과하는 것이 아님을 보인다).
- *   ③ 끄는 표지는 시험용 진입점 안에서만 바뀐다(운영 타이머 경로가 실수로 백필을 잃지 않게 — 소스).
+ *   ① 기본 호출은 과거분을 만들지 않는다(그 vCenter 의 첫 표본이 방금 시각 그대로 · 채우는 중인 vCenter 0).
+ *   ② `{ demoBackfill: true }` 는 예전처럼 띄운다(대조군 — 이 시험이 '아무것도 안 해서' 통과하는 것이 아님을 보인다). **끝날 때까지 기다린다** —
+ *      기다리지 않으면 이 시험이 고치려던 꼴(끝난 뒤에도 도는 백필 · 쓰는 중인 폴더 지우기)을 작게 다시 만든다(반증 E-1).
+ *   ③ 운영 경로(타이머)는 인자 없이 불러 예전 그대로 띄운다 — 끄는 것은 시험용 진입점이 넘기는 인자뿐이다(소스).
  */
 import './_isolateConfig.js';
 import { test, after } from 'node:test';
@@ -26,17 +28,17 @@ Object.assign(process.env, { CONFIG_DIR: TMP, TEMP_DB_PATH: path.join(TMP, 'host
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DAY = 86_400_000;
 
-test('시험용 진입점은 데모 과거분 백필을 기본으로 띄우지 않는다 · demoBackfill:true 는 띄운다(대조군) · 표지는 진입점 안에서만 바뀐다', async () => {
+test('시험용 진입점은 데모 과거분 백필을 기본으로 띄우지 않는다 · demoBackfill:true 는 띄운다(대조군) · 운영 경로는 인자 없이 부른다', async () => {
   const { store } = await import('../src/store.js');
   const S = await import('../src/metrics/sampler.js');
   const { vmperfMeta } = await import('../src/metrics/vmperfDb.js');
   const { loadVmperfSettings } = await import('../src/metrics/vmperfSettings.js');
-  const { _resetVmperfDemoForTest } = await import('../src/mock/demo/vmperf.js');
+  const { _resetVmperfDemoForTest, _vmperfDemoRunningForTest } = await import('../src/mock/demo/vmperf.js');
   const prev = store.snapshot;
   try {
     await store.refresh();
     const snap0 = store.get();
-    // vCenter 하나로 줄인다 — 대조군(②)의 백필이 2,160시간 한 벌로 끝나게(목 인벤토리 전체면 21벌)
+    // vCenter 하나로 줄인다 — 대조군(②)의 백필이 2,160시간 두 벌(그 vCenter + 전체 합계)로 끝나게(목 인벤토리 전체면 21벌)
     const vc = snap0.vcenters[0];
     const mine = (x) => String(x.vcenterId) === String(vc.id);
     store.snapshot = { ...snap0, vcenters: [vc], hosts: snap0.hosts.filter(mine), vms: snap0.vms.filter(mine), datastores: (snap0.datastores || []).filter(mine) };
@@ -45,27 +47,34 @@ test('시험용 진입점은 데모 과거분 백필을 기본으로 띄우지 �
     assert.ok(entry, '시험 전제 — 그 vCenter 의 VM 할당 행이 있다');
     const [vcId, rows] = entry;
     const first = async () => (await vmperfMeta(vcId, rows[0].metric)).firstTs;
-    const settle = () => new Promise((r) => setTimeout(r, 150));   // 기다리지 않는 백필이 떴다면 첫 묶음(240시간)을 쓰고도 남는 시간
+    const settle = () => new Promise((r) => setTimeout(r, 150));   // 백필이 떴다면 첫 과거 행은 타이머가 돌기 전에(마이크로태스크만으로) 쓰인다 — 넉넉한 여유
     _resetVmperfDemoForTest();
 
     // ① 기본 — 과거분 없음
     const t0 = Date.now();
     await S._sampleOnceForTest();
+    assert.equal(_vmperfDemoRunningForTest(), 0, '기본 호출이 백필을 띄웠다(채우는 중인 vCenter 가 있다)');
     await settle();
     const f1 = await first();
     assert.ok(f1 != null && f1 >= t0 - 60_000, `기본 호출이 과거분을 만들었다(첫 표본 ${f1 == null ? '없음' : new Date(f1).toISOString()})`);
 
-    // ② 대조군 — 켜면 과거 90일이 채워진다(끝날 때까지 기다린다: 한 vCenter · 수 초 안)
+    // ② 대조군 — 켜면 과거 90일이 채워진다. 샘플러는 기다리지 않고 띄우므로 채우는 중인 vCenter 가 0 이 될 때까지 여기서 기다린다(두 벌 · 로컬 1~2초)
     await S._sampleOnceForTest({ demoBackfill: true });
-    const until = Date.now() + 60_000;
-    let f2 = await first();
-    while (!(f2 < t0 - 80 * DAY) && Date.now() < until) { await new Promise((r) => setTimeout(r, 100)); f2 = await first(); }
+    assert.ok(_vmperfDemoRunningForTest() > 0, 'demoBackfill:true 인데 백필이 뜨지 않았다');
+    const until = Date.now() + 100_000;   // 파일 시한(120초) 안 — 넘기면 아래 단언이 사유를 말한다
+    while (_vmperfDemoRunningForTest() > 0 && Date.now() < until) await new Promise((r) => setTimeout(r, 50));
+    assert.equal(_vmperfDemoRunningForTest(), 0, '대조군 백필이 100초 안에 끝나지 않았다');
+    const f2 = await first();
     assert.ok(f2 < t0 - 80 * DAY, `demoBackfill:true 인데 과거분이 없다(첫 표본 ${new Date(f2).toISOString()})`);
 
-    // 표지는 호출이 끝나면 풀린다 — 뒤이은 기본 호출이 앞 호출의 '켜짐' 을 물려받지 않고, 운영 경로(표지 false)도 그대로다
+    // ③ 운영 경로 — 타이머는 인자 없이 부르고(기본 true) 끄는 것은 시험용 진입점의 인자뿐이다
     const src = stripComments(fs.readFileSync(path.join(HERE, '../src/metrics/sampler.js'), 'utf8'));
-    assert.equal((src.match(/_noDemoBackfill\s*=(?!=)/g) || []).length, 3, '표지 대입은 선언 · 진입점의 켜기 · 끄기 셋뿐이다');
-    assert.match(src, /export async function _sampleOnceForTest\(\{ demoBackfill = false \} = \{\}\) \{\s*_noDemoBackfill = !demoBackfill;\s*try \{ return await sampleOnce\(\); \} finally \{ _noDemoBackfill = false; \}\s*\}/);
-    assert.match(src, /if \(!_noDemoBackfill\) demoVmperfBackfill\(vmperfByVc, ts\)/, '운영 경로는 표지가 꺼져 있을 때 예전 그대로 백필을 띄운다');
+    assert.match(src, /async function sampleOnceInner\(\{ demoBackfill = true \} = \{\}\) \{/, '기본값은 띄운다');
+    assert.match(src, /if \(demoBackfill\) demoVmperfBackfill\(vmperfByVc, ts\)/);
+    assert.match(src, /withJob\('metrics\.sample', \(\) => sampleOnceInner\(opts\)\)/);
+    assert.match(src, /export function _sampleOnceForTest\(\{ demoBackfill = false \} = \{\}\) \{ return sampleOnce\(\{ demoBackfill: demoBackfill === true \}\); \}/);
+    const calls = [...src.matchAll(/\bsampleOnce\(([^)]*)\)/g)].map((m) => m[1].trim()).filter((a) => a !== 'opts');   // 선언(opts) 제외
+    assert.ok(calls.length >= 4, `sampleOnce 호출부를 찾았다(${calls.length}곳)`);
+    assert.deepEqual(calls.filter((a) => a !== '' && !a.startsWith('{ demoBackfill: demoBackfill === true')), [], '시험용 진입점 밖에서 sampleOnce 에 인자를 넘기는 곳이 없다(타이머는 언제나 기본값)');
   } finally { store.snapshot = prev; }
 });
