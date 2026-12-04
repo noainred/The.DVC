@@ -54,6 +54,8 @@ let _now = () => Date.now();
 export function _setSecfeedServiceForTest({ fetch = null, now = null } = {}) { _fetch = fetch; _now = now || (() => Date.now()); }
 export function _resetSecfeedServiceForTest() { Object.assign(mem, EMPTY_MEM); busy = null; _loaded = null; }
 const waitLoaded = async () => { if (_loaded) { try { await _loaded; } catch { /* 읽기 실패는 mem.loadError 에 */ } } };
+/** 시험 전용 — 기동 읽기(startSecfeed)가 끝나기를 기다린다. */
+export const _awaitLoadedForTest = () => waitLoaded();
 const doFetch = (url, opts) => (_fetch ? _fetch(url, opts) : resilientFetch(url, { dispatcher: upgradeAgent, ...opts }));
 
 const err = (status, code, reason, extra = {}) => ({ ok: false, status, code, reason, ...extra });
@@ -121,6 +123,20 @@ export async function loadCurrent() {
   if (!v.ok) { clearMem(`보관한 꾸러미(${meta.version})가 검증되지 않습니다(${v.code}) — ${v.reason}`); return { ok: false, reason: v.reason }; }
   if (meta.sha256 && v.sha256 !== meta.sha256) { clearMem(`보관한 꾸러미(${meta.version})가 상태 파일의 해시와 다릅니다 — 쓰지 않습니다`); return { ok: false, reason: 'sha' }; }
   setMem(v);
+  // 보관 기준의 판을 올렸으면 상태 파일의 지금 판도 그 판으로 맞춘다 — 화면 · '앞 판으로' 가 보는 지금 판이 갈라지지 않게(반증 3회차 H1)
+  if (meta !== rs.state.current) {
+    try {
+      updateState((st) => {
+        if (!st.current || cmpVersion(v.version, st.current.version) > 0) {
+          // 앞 판 = 폴더가 실제로 남아 있는 옛 지금 판 · 옛 앞 판 가운데 더 낮은 판(정리된 폴더를 가리키면 '앞 판으로' 를 쓸 수 없다)
+          const avail = (m) => (m && cmpVersion(m.version, v.version) < 0 && !readSlot(m).error ? m : null);
+          st.previous = avail(st.current) || avail(st.previous) || null;
+          st.current = { version: v.version, sha256: v.sha256, size: v.size, keyId: v.keyId, createdAt: v.createdAt, appliedAt: _now(), how: null, by: 'guard' };
+        }
+        return st;
+      });
+    } catch { /* 못 맞춰도 '앞 판으로' 는 메모리 · 보관 기준까지 보고 지금 판을 정한다 */ }
+  }
   return { ok: true, version: v.version };
 }
 /**
@@ -159,7 +175,7 @@ function guardNow() {
   if (g?.corrupt) { preserveCorruptGuard(); console.warn('[secfeed] 보관 기준 파일이 손상돼 보존하고 자동 적용을 멈췄습니다'); return readGuard(); }
   return g;
 }
-const guardRefusal = (g, what) => (g?.unreadable ? err(503, 'guard-unreadable', `보관 기준 파일을 읽지 못해(${g.code}) ${what}하지 않습니다 — 기준 판 · 보류를 확인할 수 없습니다`) : null);
+const guardRefusal = (g, what) => (g?.unreadable ? err(503, 'guard-unreadable', `보관 기준 파일(업그레이드 패키지 폴더의 secfeed/guard.json)을 읽지 못해(${g.code}) ${what}하지 않습니다 — 기준 판 · 보류를 확인할 수 없습니다. 그 파일이 포탈 서비스 계정이 읽고 쓸 수 있는 일반 파일인지(소유자 · 권한 · 심링크 아님) 확인하세요`) : null);
 /**
  * 기준 판 — max(메모리의 검증된 판 · 상태 파일의 지금 판 · 보관 기준). 같은 판이면 메모리(검증됨)를 고른다.
  * 보류 = 상태 파일 목록 ∪ 보관 기준 목록(목록을 잃거나 옛 판으로 복원돼도 남는다) — heldList · heldFloor(가장 높은 보류 판).
@@ -395,7 +411,8 @@ export async function rollbackBundle({ by = '', confirm = false } = {}) {
     const v = await verifyBundle({ manifestText: p.manifestText, body: p.body, expectVersion: prev.version }, t.trust, { yielder: createYielder(15) });
     if (!v.ok) return err(422, v.code, `앞 판이 검증되지 않습니다 — ${v.reason}`);
     if (prev.sha256 && v.sha256 !== prev.sha256) return err(422, 'sha-mismatch', '앞 판 파일이 상태 파일의 해시와 다릅니다 — 쓰지 않습니다');
-    const from = rs.state.current?.version || mem.version || null;   // 검증되지 않은 지금 판도 보류한다(다음 확인이 다시 올리지 않게)
+    // 보류할 지금 판 = 상태 파일 · 메모리 · 보관 기준 중 가장 높은 판(화면이 보는 판 · 검증되지 않은 판도 — 다음 확인이 다시 올리지 않게 · 반증 3회차 H1)
+    const from = [rs.state.current?.version, mem.version, g?.current?.version].filter(Boolean).reduce((m, x) => (!m || cmpVersion(x, m) > 0 ? x : m), null);
     if (from && cmpVersion(from, v.version) === 0) return err(409, 'same-version', '앞 판이 지금 판과 같은 판입니다 — 되돌릴 것이 없습니다');
     const higher = from && cmpVersion(v.version, from) > 0;
     const held = heldBy(rs, v.version, g);
@@ -535,6 +552,7 @@ export function secfeedData(kind, { q = '', limit = 100, offset = 0 } = {}) {
 let _timer = null; let _ossecTimer = null;
 async function tick() {
   if (isEdgeNode()) return;   // 실행 중에 엣지가 되면(중앙 주소 적용) 받지 않는다 — 매 주기 다시 본다
+  guardNow();   // 손상 보관 기준은 다른 기록 · 정리보다 먼저 보존 · 멈춤(반증 3회차 H2)
   await ensureLoaded();
   revalidateMem();
   const s = getSecfeedSettings();
@@ -557,6 +575,7 @@ async function tick() {
 export function startSecfeed() {
   if (_timer) return;
   if (!isEdgeNode()) {
+    try { guardNow(); } catch { /* */ }   // 손상 보관 기준은 기동 정리보다 먼저 보존 · 멈춤(반증 3회차 H2)
     try { gcSlots(); } catch { /* */ }
     _loaded = loadCurrent().catch((e) => { clearMem(`보관한 꾸러미를 읽지 못했습니다(${codeOf(e)})`, { known: false }); });
   }

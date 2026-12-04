@@ -204,9 +204,14 @@ function readGuardText() {
  * @returns {null | { current: {version, sha256}|null, held: string[] } | { unreadable: true, code } | { corrupt: true }}
  *   null = 없음(ENOENT 만). unreadable = 읽기 오류 · 심링크 · 일반 파일 아님 · 너무 큼(덮어쓰지 않는다). corrupt = JSON 이 아니거나 모양이 틀림.
  */
+let _guardReadWarned = false;
 export function readGuard() {
   let text;
-  try { text = readGuardText(); } catch (e) { return { unreadable: true, code: e?.code || 'error', current: null, held: [] }; }
+  try { text = readGuardText(); } catch (e) {
+    if (!_guardReadWarned) { _guardReadWarned = true; console.warn(`[secfeed] 보관 기준 파일 ${guardFile()} 을 읽지 못했습니다(${e?.code || 'error'}) — 받기 · 바꾸기를 멈춥니다. 포탈 서비스 계정이 읽고 쓸 수 있는 일반 파일인지(소유자 · 권한 · 심링크 아님) 확인하세요`); }
+    return { unreadable: true, code: e?.code || 'error', current: null, held: [] };
+  }
+  if (_guardReadWarned) { _guardReadWarned = false; console.warn('[secfeed] 보관 기준 파일을 다시 읽었습니다(읽기 오류 풀림)'); }
   if (text == null) return null;
   let o; try { o = JSON.parse(text); } catch { return { corrupt: true, current: null, held: [] }; }
   return normGuard(o) || { corrupt: true, current: null, held: [] };
@@ -226,7 +231,7 @@ function writeGuard(target) {
 }
 /** 확정 뒤 — 올리기만(지금 판은 높은 쪽 · 보류는 합집합). 바뀔 것이 없으면 쓰지 않는다. 실패는 콘솔 한 줄 + guardError(상태 파일이 있는 동안 기준은 그대로다). */
 function raiseGuard(g, next) {
-  if (g?.unreadable) return;   // 못 읽은 기준을 덮지 않는다
+  if (g?.unreadable || g?.corrupt) return;   // 못 읽은 · 손상 기준을 덮지 않는다(손상은 service guardNow 가 보존 · 멈춤 — 반증 3회차 H2)
   const target = guardTarget(g, next);
   if (!g && !target.current && !target.held.length) return;   // 새 설치 · 아무것도 확정하지 않음
   if (g && !g.corrupt && JSON.stringify({ current: g.current, held: g.held }) === JSON.stringify(target)) return;
@@ -356,7 +361,8 @@ export function gcSlots() {
   const rs = readState();
   let names = [];
   try { names = fs.readdirSync(secfeedDir()); } catch { return 0; }
-  const keepDirs = !rs.unreadable && !BLOCK_CODES.has(rs.state.autoBlock?.code) && !readGuard()?.unreadable;
+  const gNow = readGuard();
+  const keepDirs = !rs.unreadable && !BLOCK_CODES.has(rs.state.autoBlock?.code) && !gNow?.unreadable && !gNow?.corrupt;
   const g = readGuard();
   const live = new Set([rs.state.current?.dir, rs.state.previous?.dir, g?.current?.sha256 ? slotDirName(g.current.version, g.current.sha256) : null].filter(Boolean));
   let n = 0;
@@ -370,4 +376,4 @@ export function gcSlots() {
 }
 
 /** 시험 전용. */
-export function _resetSecfeedStoreForTest() { _state = null; _sig = null; _readErr = ''; _lastGood = null; _guardErr = null; _guardWarned = false; _reader.reset(); }
+export function _resetSecfeedStoreForTest() { _state = null; _sig = null; _readErr = ''; _lastGood = null; _guardErr = null; _guardWarned = false; _guardReadWarned = false; _reader.reset(); }

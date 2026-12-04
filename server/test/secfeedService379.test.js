@@ -527,7 +527,7 @@ test('⑭ 반증 1회차 — 보관 기준(guard)이 상태 파일을 잃거나 
   FF.publish(releaseFiles(V3, K)); await SVC.checkNow({ trigger: 'auto' });
   await SVC.rollbackBundle({ by: 'own' });   // 지금 V2 · 보류 V3
   fs.writeFileSync(STATE, backup); restart(); await SVC.loadCurrent();
-  assert.equal(ov().stateCurrent.version, V1, '복원된 옛 상태'); assert.deepEqual(ov().guard.current, V2); assert.deepEqual(ov().guard.held, [V3]);
+  assert.equal(ov().stateCurrent.version, V2, '기동 읽기가 보관 기준의 판(V2)을 올리고 상태 파일의 지금 판도 맞췄다(반증 3회차 H1)'); assert.deepEqual(ov().guard.current, V2); assert.deepEqual(ov().guard.held, [V3]);
   STORE.gcSlots();
   assert.ok(STORE.listSlotDirs().some((d) => d.version === V2), '보관 기준이 가리키는 판 폴더는 지우지 않는다');
   FF.files.clear(); FF.publish(releaseFiles(V3, K));
@@ -605,7 +605,7 @@ test('⑮ 반증 2회차 — 보관 기준의 실패 모드(보류 목록 · 못
   const saved = fs.readFileSync(GUARD, 'utf8');
   fs.rmSync(GUARD); fs.mkdirSync(GUARD);
   const g2 = await SVC.checkNow({ trigger: 'manual', by: 'own' });
-  assert.equal(g2.code, 'guard-unreadable'); assert.equal(g2.status, 503);
+  assert.equal(g2.code, 'guard-unreadable'); assert.equal(g2.status, 503); assert.match(g2.reason, /secfeed\/guard\.json/, '바로잡을 파일을 밝힌다(반증 3회차 H3)');
   assert.equal((await SVC.rollbackBundle({ by: 'own', confirm: true })).code, 'guard-unreadable');
   assert.equal(SVC.releaseHold({ version: V4, by: 'own' }).code, 'guard-unreadable');
   assert.ok(fs.statSync(GUARD).isDirectory(), '덮어쓰지 않았다'); assert.match(SVC.secfeedStatus().warnText, /보관 기준 파일 문제/);
@@ -644,10 +644,9 @@ test('⑮ 반증 2회차 — 보관 기준의 실패 모드(보류 목록 · 못
   FF.publish(releaseFiles(V2, K)); await SVC.checkNow({ trigger: 'auto' });
   fs.writeFileSync(STATE, back2); restart();
   await SVC.loadCurrent();
-  assert.equal(ov().current.version, V2, '보관 기준의 판'); assert.equal(ov().stateCurrent.version, V1);
+  assert.equal(ov().current.version, V2, '보관 기준의 판'); assert.equal(ov().stateCurrent.version, V2, '상태 파일의 지금 판도 맞춘다(H1)');
   FF.files.clear(); FF.publish(releaseFiles(V2, K));
   assert.equal((await SVC.checkNow({ trigger: 'auto' })).code, 'up-to-date');
-  assert.equal(ov().stateCurrent.version, V2, '같은 판 확인이 상태 파일의 지금 판을 맞춘다');
   // G4 — 신뢰 목록의 일시 오류(fatal)로는 지금 판을 내리지 않는다(경고만) · 회수일 때만 내린다
   _setSecfeedTrustForTest(buildSecfeedTrust(keysDoc(K.entry), { format: 'x', keys: 'no' }));
   assert.equal(SVC.revalidateMem(), false); assert.equal(ov().current.version, V2);
@@ -664,5 +663,76 @@ test('⑮ 반증 2회차 — 보관 기준의 실패 모드(보류 목록 · 못
     const ut = loadTrust({ repoFile: repo, hostFile: path.join(tmp, 'none.conf'), rootOwnedOnly: false });
     assert.equal(ut.byId.size, 0); assert.equal(trustUnconfigured(ut, { hostPresent: false }), true);
   } finally { _setSecfeedKeysFileForTest(null); fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test('⑯ 반증 3회차 — 기동 때 올린 판과 앞 판으로 · 손상 보관 기준을 다른 경로보다 먼저 보존 · 못 읽음 콘솔 · 목록 칸 관대 읽기', async () => {
+  const GUARD = path.join(SFDIR, 'guard.json');
+  const restart = () => { STORE._resetSecfeedStoreForTest(); SVC._resetSecfeedServiceForTest(); SVC._setSecfeedServiceForTest({ fetch: FF.fn, now: () => NOW }); };
+  const V4 = '1.20261204.4'; const V5 = '1.20261205.5';
+  // H1 — 복원된 옛 상태 파일 + 보관 기준의 더 높은 판(V5)을 기동 때 올렸으면 '앞 판으로' 는 V5 를 보류한다 → 다음 자동 확인이 V5 를 다시 적용하지 않는다
+  FF.publish(releaseFiles(V3, K)); await SVC.checkNow({ trigger: 'auto' });
+  FF.publish(releaseFiles(V4, K)); await SVC.checkNow({ trigger: 'auto' });
+  const backup = fs.readFileSync(STATE, 'utf8');            // 지금 V4 · 앞 판 V3
+  await SVC.rollbackBundle({ by: 'own' });                   // 지금 V3 · 보류 [V4]
+  FF.publish(releaseFiles(V5, K)); await SVC.checkNow({ trigger: 'auto' });   // 지금 V5
+  fs.writeFileSync(STATE, backup); restart(); await SVC.loadCurrent();
+  assert.equal(ov().current.version, V5); assert.equal(ov().stateCurrent.version, V5, '화면과 상태 파일의 지금 판이 같다');
+  const rb = await SVC.rollbackBundle({ by: 'own', confirm: true });
+  assert.equal(rb.ok, true, rb.reason); assert.equal(rb.held, V5, '화면에 보이던 V5 를 보류한다');
+  FF.files.clear(); FF.publish(releaseFiles(V5, K));
+  assert.equal((await SVC.checkNow({ trigger: 'auto' })).code, 'held');
+  // H1 의 두 번째 방어 — 기동 때 상태 파일 맞추기가 실패해도(디스크 부족) '앞 판으로' 는 상태 · 메모리 · 보관 기준 중 가장 높은 판(V5)을 보류한다
+  {
+    reset();
+    FF.publish(releaseFiles(V3, K)); await SVC.checkNow({ trigger: 'auto' });
+    FF.publish(releaseFiles(V4, K)); await SVC.checkNow({ trigger: 'auto' });
+    const bk = fs.readFileSync(STATE, 'utf8');                  // 지금 V4 · 앞 판 V3
+    await SVC.rollbackBundle({ by: 'own' });
+    FF.publish(releaseFiles(V5, K)); await SVC.checkNow({ trigger: 'auto' });
+    fs.writeFileSync(STATE, bk); restart();
+    failStateWrites(true);   // 운영처럼 기동(startSecfeed)으로 읽는다 — 그 뒤의 동작은 기동 읽기를 다시 돌리지 않는다
+    try { SVC.startSecfeed(); await SVC._awaitLoadedForTest(); } finally { failStateWrites(false); SVC.stopSecfeed(); }
+    assert.equal(ov().current.version, V5); assert.equal(ov().stateCurrent.version, V4, '맞추기 실패 — 상태 파일은 옛 판');
+    const r = await SVC.rollbackBundle({ by: 'own', confirm: true });
+    assert.equal(r.ok, true, r.reason); assert.equal(r.held, V5, '화면의 판(V5)을 보류');
+    FF.files.clear(); FF.publish(releaseFiles(V5, K));
+    assert.equal((await SVC.checkNow({ trigger: 'auto' })).code, 'held');
+  }
+  // H2 — 정리 자체도 손상 보관 기준 동안에는 판 폴더를 지우지 않는다(보존 · 멈춤 전에 불려도)
+  {
+    reset();
+    FF.publish(releaseFiles(V1, K)); await SVC.checkNow({ trigger: 'auto' });
+    const bk = fs.readFileSync(STATE, 'utf8');
+    FF.publish(releaseFiles(V2, K)); await SVC.checkNow({ trigger: 'auto' });
+    fs.writeFileSync(STATE, bk); fs.writeFileSync(GUARD, '{ broken'); STORE._resetSecfeedStoreForTest();
+    STORE.gcSlots();
+    assert.ok(STORE.listSlotDirs().some((d) => d.version === V2), '보관 기준이 손상이면 그 기준이 가리켰을 판 폴더를 지우지 않는다');
+  }
+  // H2 — 손상 보관 기준: 기동이 정리보다 먼저 보존 · 멈춤을 걸고(판 폴더를 지우지 않는다), 다른 기록은 손상 파일을 덮지 않는다
+  reset();
+  FF.publish(releaseFiles(V1, K)); await SVC.checkNow({ trigger: 'auto' });
+  FF.publish(releaseFiles(V2, K)); await SVC.checkNow({ trigger: 'auto' });
+  fs.writeFileSync(GUARD, '{ broken');
+  STORE.updateState((st) => { st.lastCheck = { at: 1, trigger: 'auto', ok: false, code: 'no-trust', reason: null, pointerVersion: null, applied: null }; return st; });
+  assert.equal(fs.readFileSync(GUARD, 'utf8'), '{ broken', '올리기 경로는 손상 파일을 덮지 않는다');
+  const dirsBefore = STORE.listSlotDirs().length;
+  restart(); SVC.startSecfeed(); SVC.stopSecfeed();
+  assert.ok(fs.readdirSync(SFDIR).some((n) => n.startsWith('guard.json.corrupt')), '손상본 보존'); assert.equal(ov().autoBlock.code, 'guard-corrupt');
+  assert.equal(STORE.listSlotDirs().length, dirsBefore, '멈춘 동안 판 폴더를 지우지 않는다');
+  // H3 — 못 읽음은 처음 한 번 콘솔에 파일 위치와 고칠 방법을 남긴다(같은 상태 반복은 다시 찍지 않는다)
+  reset();
+  fs.mkdirSync(SFDIR, { recursive: true }); fs.mkdirSync(GUARD);
+  const warns = []; const ow = console.warn; console.warn = (m) => warns.push(String(m));
+  try { STORE.readGuard(); STORE.readGuard(); } finally { console.warn = ow; }
+  assert.equal(warns.filter((w) => /guard\.json/.test(w)).length, 1); assert.match(warns[0], /소유자 · 권한/);
+  fs.rmdirSync(GUARD);
+  // 관대한 읽기(만드는 쪽 직전 판) — 목록 칸의 틀린 항목만 버린다(알던 이름 목록 전체를 비우지 않게)
+  const { parseBody, encodeBody, gzipBody } = await import('../src/secfeed/bundleDoc.js');
+  const doc = sampleDoc(V1);
+  const lol = doc.sources.find((x) => x.id === 'lolrmm'); lol.knownNames = ['anydesk.exe', 'BAD*NAME', 'teamviewer.exe'];
+  const gz = gzipBody(encodeBody(doc));
+  assert.equal((await parseBody(gz, { version: V1 })).ok, false, '받는 쪽은 엄격');
+  const lz = await parseBody(gz, { version: V1, lenient: true });
+  assert.deepEqual(lz.doc.sources.find((x) => x.id === 'lolrmm').knownNames, ['anydesk.exe', 'teamviewer.exe']);
 });
 

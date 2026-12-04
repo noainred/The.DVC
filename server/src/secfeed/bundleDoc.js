@@ -176,13 +176,14 @@ function pick(o, spec, where, errs, { lenient = false } = {}) {
       case 'enum': ok = opt.values.includes(v); break;
       case 'dateOrBool': ok = typeof v === 'boolean' || isCalendarDate(v); break;
       case 'list': {
-        if (!Array.isArray(v) || v.length > opt.max) { ok = false; break; }
-        const seen = new Set();
+        if (!Array.isArray(v) || (v.length > opt.max && !lenient)) { ok = false; break; }
+        const seen = new Set(); const keep = [];
         for (const x of v) {
-          if (!opt.item(x) || seen.has(x)) { ok = false; break; }
-          seen.add(x);
+          if (!opt.item(x) || seen.has(x)) { if (lenient) continue; ok = false; break; }   // 관대한 읽기: 틀린 항목만 버린다(목록 전체를 비우지 않게 — 반증 3회차 참고)
+          seen.add(x); keep.push(x);
+          if (keep.length >= opt.max) break;
         }
-        val = [...v];
+        val = keep;
         break;
       }
       default: ok = false;
