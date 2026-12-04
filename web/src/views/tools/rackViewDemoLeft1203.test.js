@@ -62,8 +62,8 @@ describe('demoLeftText — 남은 데모 자료 안내', () => {
   it('화면 배선: 목록 응답의 demoLeft 를 지금 법인과 함께 넘겨 안내 줄로 그린다', () => {
     const tool = fs.readFileSync(path.join(here, 'RackTool.jsx'), 'utf8');
     expect(tool).toMatch(/const demoNotice = demoNoticeOf\(tree\.demoLeft, corps, corpId\);/);
-    expect(tool).toMatch(/\{demoNotice \? \(\s*<div role="status"/);
-    expect(tool).toContain('{demoNotice.accept ? <button type="button"');
+    // 21회차 R21W-2: 안내 줄은 `DemoNoticeBar` 로 떼었다 — 그린 결과는 rackViewR21fix1205.test.jsx 가 본다
+    expect(tool).toContain('<DemoNoticeBar notice={demoNotice} busy={busy} onAccept={acceptDemo} />');
   });
   it('화면 배선: 장비 버튼 배지 · 읽기 이름 · 상세 칸 안내(권한별) · 랙 · 데이터센터 · 전산실 표시(랙 종류는 없음)', () => {
     const tool = fs.readFileSync(path.join(here, 'RackTool.jsx'), 'utf8');

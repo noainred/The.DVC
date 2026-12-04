@@ -32,7 +32,8 @@ describe('SeenRecords 배선', () => {
     expect(seen).toMatch(/\n\s*if \(!window\.confirm\(`[^`]*`\)\) return;\n/);
   });
   it('[c02 · c03] 늦게 온 응답(오류 포함) · 닫힌 뒤의 응답은 버린다', () => {
-    expect(seen).toContain('catch (e) { if (my === seq.current) setErr(e); }');
+    // 21회차 R21W-3: 실패도 `seenLoadOutcome` 으로(옛 지울 후보 · 고른 것을 버린다)
+    expect(seen).toContain('catch (e) { if (my === seq.current) apply(seenLoadOutcome(null, e)); }');
     expect(seen).toContain('finally { if (my === seq.current) setBusy(false); }');
     expect(seen).toContain('useEffect(() => () => { seq.current += 1; }, []);');
   });

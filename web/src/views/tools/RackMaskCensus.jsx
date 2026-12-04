@@ -7,7 +7,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { fetchJson, postJson } from '../../api.js';
 import { Loading, ErrorBox, Modal } from '../../components/ui.jsx';
 import { STable } from '../../components/STable.jsx';
-import { CENSUS_FIELD_LABEL, censusRows, censusHitsText, SEEN_KIND_LABEL, seenKeyOf, forgetItemsOf, seenCapText, forgetResultText, saturationText } from './rackView.js';
+import { CENSUS_FIELD_LABEL, censusRows, censusHitsText, SEEN_KIND_LABEL, seenKeyOf, forgetItemsOf, seenCapText, forgetResultText, saturationText, seenLoadOutcome } from './rackView.js';
 
 const btn = { height: 32, padding: '0 12px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--panel)', color: 'var(--text)', fontWeight: 600, fontSize: 12, cursor: 'pointer', whiteSpace: 'nowrap' };
 const tile = { flex: '1 1 170px', minWidth: 0, background: 'var(--panel)', border: '1px solid var(--border)', borderRadius: 10, padding: '10px 12px' };
@@ -121,11 +121,13 @@ function SeenRecords({ material, onChanged }) {
   const cap = seenCapText(material);
   const sat = saturationText(material);
   // keepMsg = 지운 뒤 다시 읽을 때 결과 문구를 지우지 않는다(7회차 화면 U2 · 시험 F1: 문구를 쓴 바로 뒤 load 가 같은 틱에 '' 로 덮어 한 번도 보이지 않았다).
+  //   21회차 R21W-3: 성공 · 실패 모두 `seenLoadOutcome` 으로 — 다시 읽기가 실패하면 옛 지울 후보 · 고른 것 · '고른 N건 지우기' 를 남기지 않는다(오류 상자와 옛 목록이 함께 보였다).
   const load = useCallback(async ({ keepMsg = false } = {}) => {
     const my = ++seq.current;
+    const apply = (o) => { setList(o.list); setErr(o.err); setSel(o.sel); };
     setBusy(true); if (!keepMsg) setMsg('');
-    try { const r = await fetchJson('/tools/rack/mask-seen'); if (my === seq.current) { setList(r); setErr(null); setSel(new Set()); } }
-    catch (e) { if (my === seq.current) setErr(e); }
+    try { const r = await fetchJson('/tools/rack/mask-seen'); if (my === seq.current) apply(seenLoadOutcome(r, null)); }
+    catch (e) { if (my === seq.current) apply(seenLoadOutcome(null, e)); }
     finally { if (my === seq.current) setBusy(false); }
   }, []);
   useEffect(() => () => { seq.current += 1; }, []);

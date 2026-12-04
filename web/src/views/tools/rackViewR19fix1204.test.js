@@ -35,7 +35,9 @@ describe('19회차 S19-1: iDRAC 등록부를 못 읽었을 때', () => {
     expect(TOOL).toContain("n={sum.unplaced ?? '—'}");
     expect(TOOL).toContain("{view.unplacedTotal == null ? '—' : q.trim()");
     expect(TOOL).toMatch(/\{p\.linkState === 'unknown' \? <div[^>]*>\{LINK_UNKNOWN_TEXT\}/);   // 20회차: 글은 rackView.js 상수(재료 못 읽음 — iDRAC 등록부만이 아니다)
-    expect(TOOL).toMatch(/\{view\.registryUnreadable \? <div role="status" data-registry-unreadable=""[^>]*>\{registryUnreadableText\(view\)\}/);
+    // 21회차 R21W-2: 안내 줄은 `RegistryGapNote` · 타일은 `RoomTiles` 로 떼었다(그린 결과 — rackViewR21fix1205.test.jsx · `hidden` 을 붙여도 정규식이 통과했다)
+    expect(TOOL).toContain('<RegistryGapNote view={view} />');
+    expect(TOOL).toContain('<RoomTiles sum={sum} />');
   });
 });
 

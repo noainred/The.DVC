@@ -57,9 +57,11 @@ describe('R20W-1 · R20W-6: 남은 데모 안내 — 법인마다 그 법인 권
     expect(t).toContain('되돌릴 수 없습니다');
   });
   it('배선: 단추는 지금 법인 accept 일 때만 · 확인 뒤 demo.accept · 끝나면 목록 · 전산실을 다시', () => {
-    expect(TOOL).toContain('{demoNotice.accept ? <button type="button" style={off({ ...btn, height: 28 }, busy)} disabled={busy} onClick={() => acceptDemo(demoNotice.accept)}>실제 자료로 받아들이기</button> : null}');
+    // 21회차 R21W-2: 단추는 `DemoNoticeBar` 가 그린다(그린 결과 · 누르면 넘기는 대상 — rackViewR21fix1205.test.jsx)
+    expect(TOOL).toContain('<DemoNoticeBar notice={demoNotice} busy={busy} onAccept={acceptDemo} />');
     expect(TOOL).toContain('if (!window.confirm(demoAcceptConfirmText(a.name))) return;');
-    expect(TOOL).toContain("const r = await run({ op: 'demo.accept', corpId: a.corpId }");
+    // 21회차 R21W-2(WM1 이 살아남았다): 옵션 전체 — 알림 대상 법인(corpId)이 빠지면 요청 중 다른 법인으로 옮겨도 그 화면에 성공 알림이 떴다
+    expect(TOOL).toContain("const r = await run({ op: 'demo.accept', corpId: a.corpId }, { okText: `‘${a.name}’ 법인의 데모 표시를 지웠습니다 — 실제 자료로 받아들였습니다.`, closeModal: false, corpId: a.corpId });");
     expect(TOOL).toContain('if (r) await Promise.all([loadTree(), loadRoom(roomIdRef.current)]);');
   });
 });

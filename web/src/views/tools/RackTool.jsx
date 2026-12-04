@@ -75,6 +75,36 @@ function Tile({ k, n, s, color }) {
   );
 }
 
+// 21회차 R21W-2(재현 — 변이가 살아남았다): 아래 셋은 예전엔 본문에 박혀 소스 글자 대조로만 시험됐다(`hidden` 을 붙이거나 '못 읽음' 을 '연결 안 됨' 에 합쳐도 통과).
+//   떼어 내 렌더 시험(`rackViewR21fix1205.test.jsx` — renderToStaticMarkup)이 그린 결과를 본다. 본문은 이것들을 부르기만 한다.
+/** 서버 목록 재료를 다 읽지 못했을 때의 안내 줄(19회차 S19-1 · 20회차 R20S-3 — 무엇을 못 읽었나 · 0 · '연결 안 됨' 으로 단정하지 않는 이유). */
+export function RegistryGapNote({ view }) {
+  if (!view?.registryUnreadable) return null;
+  return <div role="status" data-registry-unreadable="" style={{ padding: '8px 12px', borderRadius: 8, fontSize: 12, border: '1px solid var(--amber)', background: 'rgba(245,158,11,.12)', minWidth: 0, overflowWrap: 'anywhere' }}>{registryUnreadableText(view)}</div>;
+}
+/** 전산실 머리 타일 줄 — `sum` = `roomSummary`. 상태를 못 읽은 서버('못 읽음')와 잇지 못한 서버('연결 안 됨')는 따로 센다(19회차 S19-1). */
+export function RoomTiles({ sum }) {
+  return (
+    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(150px,1fr))', gap: 10 }}>
+      <Tile k="랙" n={sum.racks} s={sum.heightsText || '—'} />
+      <Tile k="사용 U" n={sum.usedStale ? `— / ${sum.totalU}U` : `${sum.usedU} / ${sum.totalU}U`} s={sum.usedStale ? '다시 불러오는 중…' : sum.usePct == null ? '—' : `${sum.usePct}% · 빈 자리 ${sum.freeU}U`} />
+      <Tile k="배치된 장비" n={sum.devices} s={`서버 ${sum.servers} · 그 밖 ${sum.manual}`} />
+      <Tile k="미배치 서버" n={sum.unplaced ?? '—'} s={sum.unplaced == null ? UNPLACED_UNKNOWN_SUB : 'iDRAC 등록 · 원장에 없음'} color={sum.unplaced ? '#fcd34d' : undefined} />
+      <Tile k="서버 장애 · 경고" n={`${sum.crit} · ${sum.warn}`} s={`못 읽음 ${sum.unknown} · 연결 안 됨 ${sum.nolink}`} color={sum.crit ? '#fca5a5' : undefined} />
+    </div>
+  );
+}
+/** 실서비스 원장에 남은 데모(mock) 안내 줄 — `notice` = `demoNoticeOf` · 지금 법인을 고칠 수 있으면 '실제 자료로 받아들이기'(20회차 R20W-1 · 저장 중이면 잠금). */
+export function DemoNoticeBar({ notice, busy, onAccept }) {
+  if (!notice) return null;
+  return (
+    <div role="status" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', padding: '8px 12px', borderRadius: 8, fontSize: 12, border: '1px solid var(--amber)', background: 'rgba(245,158,11,.12)', minWidth: 0 }}>
+      <span style={{ flex: '1 1 240px', minWidth: 0, overflowWrap: 'anywhere' }}>{notice.text}</span>
+      {notice.accept ? <button type="button" style={off({ ...btn, height: 28 }, busy)} disabled={busy} onClick={() => onAccept(notice.accept)}>실제 자료로 받아들이기</button> : null}
+    </div>
+  );
+}
+
 /** 랙 하나(정면도). 편집 모드면 끌어 놓기 대상. */
 function RackColumn({ rack, places, mode, face, q, selId, onPick, edit, drag, onDragOverRack, onDropRack, onDragLeaveRack, preview }) {
   const H = rack.heightU;
@@ -828,12 +858,7 @@ export default function RackTool() {
       {treeErr && tree ? <StaleBanner what="목록을" error={treeErr} onRetry={() => { loadTree(); loadRoom(roomIdRef.current); }} /> : null}
       {/* 실서비스 원장에 남은 데모(mock) 장비(반증 D5 — 사람 손이 닿아 자동 정리에서 남긴 법인) */}
       {/*   20회차 R20W-1: 데모 값과 실제 값이 같으면 고쳐서 표시를 풀 길이 없다 — 지금 법인을 고칠 수 있으면 '실제 자료로 받아들이기'(법인 표시를 한 번에 지운다 · 확인 · 감사) */}
-      {demoNotice ? (
-        <div role="status" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', padding: '8px 12px', borderRadius: 8, fontSize: 12, border: '1px solid var(--amber)', background: 'rgba(245,158,11,.12)', minWidth: 0 }}>
-          <span style={{ flex: '1 1 240px', minWidth: 0, overflowWrap: 'anywhere' }}>{demoNotice.text}</span>
-          {demoNotice.accept ? <button type="button" style={off({ ...btn, height: 28 }, busy)} disabled={busy} onClick={() => acceptDemo(demoNotice.accept)}>실제 자료로 받아들이기</button> : null}
-        </div>
-      ) : null}
+      <DemoNoticeBar notice={demoNotice} busy={busy} onAccept={acceptDemo} />
       {/* 저장 중 창을 닫았거나 끌어 놓은 직후 — 저장이 아직 가고 있음을 밝힌다(응답이 늦으면 다른 저장이 막히는 이유가 화면에 없었다 — 3회차 점검 화면 제안 1) */}
       {busy && slowSave && !modal ? <div role="status" style={{ fontSize: 12, color: 'var(--text-dim)', padding: '0 2px' }}>변경을 저장하는 중입니다… 끝날 때까지 다른 저장은 기다립니다.</div> : null}
       {note ? (
@@ -857,14 +882,8 @@ export default function RackTool() {
         <>
           {/* 19회차 S19-1: iDRAC 등록부를 못 읽으면 서버는 '못 읽음' · 미배치는 '—' — 0 · '연결 안 됨' 으로 단정하지 않는다(값이 없는 이유를 밝힌다) */}
           {/*   20회차 R20S-3: iDRAC 등록부만이 아니다 — 서버가 다 읽지 못한 재료를 `registryGaps` 로 싣는다(수집 서버 목록 · 엣지 서버 목록 · 스캔 대역 · 법인 할당 · vCenter 첫 수집) */}
-          {view.registryUnreadable ? <div role="status" data-registry-unreadable="" style={{ padding: '8px 12px', borderRadius: 8, fontSize: 12, border: '1px solid var(--amber)', background: 'rgba(245,158,11,.12)', minWidth: 0, overflowWrap: 'anywhere' }}>{registryUnreadableText(view)}</div> : null}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(150px,1fr))', gap: 10 }}>
-            <Tile k="랙" n={sum.racks} s={sum.heightsText || '—'} />
-            <Tile k="사용 U" n={sum.usedStale ? `— / ${sum.totalU}U` : `${sum.usedU} / ${sum.totalU}U`} s={sum.usedStale ? '다시 불러오는 중…' : sum.usePct == null ? '—' : `${sum.usePct}% · 빈 자리 ${sum.freeU}U`} />
-            <Tile k="배치된 장비" n={sum.devices} s={`서버 ${sum.servers} · 그 밖 ${sum.manual}`} />
-            <Tile k="미배치 서버" n={sum.unplaced ?? '—'} s={sum.unplaced == null ? UNPLACED_UNKNOWN_SUB : 'iDRAC 등록 · 원장에 없음'} color={sum.unplaced ? '#fcd34d' : undefined} />
-            <Tile k="서버 장애 · 경고" n={`${sum.crit} · ${sum.warn}`} s={`못 읽음 ${sum.unknown} · 연결 안 됨 ${sum.nolink}`} color={sum.crit ? '#fca5a5' : undefined} />
-          </div>
+          <RegistryGapNote view={view} />
+          <RoomTiles sum={sum} />
 
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 14, alignItems: 'flex-start' }}>
             <div style={{ ...card, flex: '999 1 560px' }}>

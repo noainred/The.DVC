@@ -121,7 +121,8 @@ describe('2026-11-27 6회차 수정 — 되돌리기 미리 보기 자리 · 랙
     expect(CENSUS).toContain("postJson('/tools/rack/op', { op: 'mask.forget', items })");
     expect(CENSUS).toContain('window.confirm(');
     expect(CENSUS).toContain('const items = forgetItemsOf(list?.stale, sel);');
-    expect(CENSUS).toContain("if (my === seq.current) { setList(r); setErr(null); setSel(new Set()); }");
+    expect(CENSUS).toContain('if (my === seq.current) apply(seenLoadOutcome(r, null));');   // 21회차 R21W-3 — 성공 · 실패 같은 함수
+    expect(CENSUS).toContain('const apply = (o) => { setList(o.list); setErr(o.err); setSel(o.sel); };');
     expect(CENSUS).toContain('<SeenRecords material={data.material} onChanged={load} />');
     expect(CENSUS).not.toMatch(/setInterval|usePolling/);
   });

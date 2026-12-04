@@ -509,6 +509,15 @@ export function forgetItemsOf(stale, selected) {
   return (stale || []).filter((x) => sel.has(seenKeyOf(x))).map((x) => ({ kind: x.kind, key: x.key }));
 }
 /**
+ * 기록 목록을 불러온 결과 → 화면 상태(순수 — 21회차 R21W-3). 읽지 못했으면(오류) 옛 지울 후보 · 고른 것을 버린다:
+ * 예전엔 오류 상자('지금은 지울 후보를 보여 주지 않습니다') 바로 아래 옛 목록 · '지금 등록부에 없는 기록 N건' · 열린 '고른 N건 지우기' 가 함께 남아 같은 절이 서로 다른 말을 했다
+ * (조회 실패 상태로 쓰기 단추를 열지 않는다 — 서버도 재료 공백이면 지우기를 503 으로 막지만 화면이 먼저 닫는다). 성공이든 실패든 고른 것은 새로 시작한다.
+ * @returns {{ list: object|null, err: unknown, sel: Set<string> }}
+ */
+export function seenLoadOutcome(r, e) {
+  return e ? { list: null, err: e, sel: new Set() } : { list: r ?? null, err: null, sel: new Set() };
+}
+/**
  * 기록 크기 안내(순수) — 상한에 가까우면 경고. 값을 못 읽었으면 null(‘—’).
  * 상한은 **종류마다**(파일 `max` · 메모리 몫 `overMax`) — 종류별 수(`overflowBy`)로 견준다(9회차 F4: 주소 + 태그 합을 종류별 상한과 견줘 각 50% · 40% 에도 경고했다).
  * @returns {{ text: string, warn: boolean } | null}
