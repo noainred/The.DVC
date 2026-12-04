@@ -170,6 +170,8 @@ export const CENTRAL_ONLY_SPEC = Object.freeze([
   { key: 'collect.svcStatus', label: '포탈 서비스 상태 측정', group: 'collect', mod: '../svcstatus/poller.js', fn: 'svcStatusPollerStatus', centralOnly: true },
   // v3.69: 실제 OS 기록 — 중앙 스냅샷(엣지가 올린 vm.gos 포함)의 Tools 보고를 os-inventory.db 에 남긴다(엣지는 기동하지 않는다).
   { key: 'collect.osRecord', label: '실제 OS 기록(Tools 보고)', group: 'collect', mod: '../inventory/osRecorder.js', fn: 'osRecorderStatus', centralOnly: true },
+  // v3.79: 보안 자료 꾸러미 — 중앙만 릴리스에서 받는다(엣지는 받지 않는다). 신뢰 키가 없거나 주기 확인을 껐으면 꺼짐 · 오래됨 · 멈춤 · 실패는 warnText.
+  { key: 'collect.secfeed', label: '보안 자료 꾸러미 받기', group: 'collect', mod: '../secfeed/service.js', fn: 'secfeedStatus', centralOnly: true },
 ]);
 
 /** 고정 항목이 이미 다루는 spec 키 — 같은 폴러를 두 줄로 그리지 않는다(고정 항목 쪽에 `specKey` 를 단다). */

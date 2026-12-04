@@ -16,7 +16,11 @@
  *  - 압축 해제는 `maxOutputLength`(docs/rules/security-api.md '압축 해제에는 예외 없이') · 비동기(스레드 풀 — 이벤트 루프를 막지 않는다) · 깨진 UTF-8 거부.
  *  - 줄 해석 사이에 시간 기준 양보(호출부가 `yielder` 를 넘긴다 — 루트 CLAUDE.md '요청 경로의 큰 집계는 조각 + 시간 기준 양보').
  *  - 외부 입력에 앵커 없는 무제한 반복 정규식 금지 — 아래 정규식은 전부 앵커 + 길이 상한(길이를 먼저 본다).
- *  - 모르는 줄 종류(`t`)는 **세고 버린다**(같은 형식 판에서 새 묶음을 더해도 옛 포탈이 거부하지 않게) — 형식이 바뀌면 FORMAT_V 를 올린다.
+ *  - 모르는 줄 종류(`t`)는 **세고 버린다** — 같은 형식 판에서 새 묶음을 더해도 옛 포탈이 거부하지 않게. 단 **모르는 줄 LIMITS.unknownLines ·
+ *    전체 LIMITS.lines · 풀린 LIMITS.bodyBytes 안에서만** 참이다(넘으면 옛 포탈이 전체를 거부 — 점검 A2-04).
+ *  - **칸 규칙 · 상한 · 정규식을 넓히는 것도 형식 변경**이다 — CI 는 main 의 규칙으로 만들고 법인 포탈은 설치된 판의 규칙으로 읽는다. 넓히면 FORMAT_V 를
+ *    올리고 포탈 릴리스를 먼저 낸다(좁히기만 했으면 지문만 갱신). `formatFingerprint()` 를 시험이 고정한다(server/test/secfeedBundle379.test.js).
+ *  - manifest 의 용도(product)는 `SECFEED_PRODUCT` — 포탈 릴리스 · Bareos 검증('vmware-portal')을 지나지 못하고 그 반대도 같다(점검 A1-03).
  */
 import zlib from 'node:zlib';
 import crypto from 'node:crypto';
@@ -35,36 +39,70 @@ export const bodyName = (v) => `secfeed-${v}.json.gz`;
 export const manifestName = (v) => `secfeed-${v}.manifest.json`;
 export const NOTICE_NAME = 'secfeed-NOTICE.txt';
 export const BODY_NAME_RE = /^secfeed-(\d{1,9}\.\d{1,9}\.\d{1,9})\.json\.gz$/;
+/** 서명 manifest 의 용도 — upgrade/signatureCore.js PRODUCT('vmware-portal')와 다르다(키가 섞여도 교차 통과 불가 · 점검 A1-03). */
+export const SECFEED_PRODUCT = 'vmware-portal-secfeed';
 
-/** 받는 쪽 상한 — 실측 근거(2026-12-04): KEV 전량 원본 1,907,769 바이트 · gzip 204,695 바이트 · 1,810건. */
+/**
+ * 받는 쪽 상한 — 실측 근거(2026-12-04): KEV 전량 원본 1,907,769 바이트 · gzip 204,695 바이트 · 1,810건 · 꾸러미 전체 2,317줄 · 풀면 1,343,802 바이트.
+ * KEV 는 2023~2026 에 해마다 186~326건 늘었다 — 20,000 은 수십 년 여유(5,000 이면 7~10년 뒤 'KEV 를 빼거나 옛 포탈이 전부 거부' 의 갈림길 · 점검 A2-04).
+ * 머리 줄은 출처마다 사유 · 기준 칸이 붙어 길다(출처 하나 최악 약 1.3KB) — headChars 는 sources × 1.3KB 보다 크게(점검 A2-11).
+ */
 export const LIMITS = Object.freeze({
   pointerBytes: 8192,
   manifestBytes: MANIFEST_MAX_BYTES,
   bodyGzBytes: 8 * 1024 * 1024,
   bodyBytes: 32 * 1024 * 1024,
   lineChars: 16_384,
-  lines: 12_000,
-  kev: 5000,
+  headChars: 65_536,
+  lines: 40_000,
+  kev: 20_000,
   eol: 2000,
   rmm: 2000,
   rmmFiles: 40,
   refs: 8,
-  sources: 64,
+  sources: 40,
   notices: 16,
-  unknownLines: 2000,
+  unknownLines: 20_000,
   errors: 20,
 });
 const STR = Object.freeze({ id: 64, name: 300, text: 2000, url: 500, short: 120, notice: 600 });
 
 /* ───────── 판 ───────── */
 
-/** 이 형식의 꾸러미 판인가(x.y.z · 첫 조각 = FORMAT_V · 둘째 = 달력에 있는 YYYYMMDD). */
+/**
+ * 이 형식의 꾸러미 판인가(x.y.z · 첫 조각 = FORMAT_V · 둘째 = 달력에 있는 YYYYMMDD · **정규형** — 앞자리 0 없음).
+ * 정규형만 받는 이유: `1.20261204.05` 와 `1.20261204.5` 는 숫자로 같은 판인데 글자로는 달라 보류 판정이 갈린다(점검 A1-05).
+ */
 export function isBundleVersion(v) {
   const s = String(v ?? '');
   if (s.length > 32 || !VERSION_RE.test(s)) return false;
-  const [f, d] = s.split('.');
+  const parts = s.split('.');
+  if (parts.some((x) => String(Number(x)) !== x)) return false;
+  const [f, d] = parts;
   if (Number(f) !== FORMAT_V || !/^\d{8}$/.test(d)) return false;
   return isCalendarDate(`${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}`);
+}
+/** 판의 날짜 조각(UTC 자정 ms) — 판이 아니면 NaN. */
+export function versionDateMs(v) {
+  if (!isBundleVersion(v)) return NaN;
+  const d = String(v).split('.')[1];
+  return Date.UTC(Number(d.slice(0, 4)), Number(d.slice(4, 6)) - 1, Number(d.slice(6, 8)));
+}
+/** 미래로 허용하는 여유 — 시계 어긋남(하루). 넘으면 '미래 판'(점검 A1-01). */
+export const FUTURE_SLACK_MS = 86_400_000;
+/**
+ * 미래 판 · 미래 시각 판정(순수) — 받기 · 가져오기가 쓴다. 판의 날짜 · 만든 시각 · 서명 시각 중 하나라도 지금 + 여유보다 뒤면 사유 글.
+ * 이유: 먼 미래 판 하나가 적용되면 이후 정상 판이 전부 '낮은 판' 이 되어 전 포탈이 굳는다(키를 회수해도 상태 파일의 판이 바닥으로 남는다).
+ */
+export function futureIssue({ version, builtAt = null, createdAt = null }, now) {
+  const lim = now + FUTURE_SLACK_MS;
+  const vd = versionDateMs(version);
+  if (Number.isFinite(vd) && vd > lim) return `판의 날짜(${version})가 지금보다 미래입니다`;
+  for (const [k, label] of [[builtAt, '만든 시각'], [createdAt, '서명 시각']]) {
+    const t = typeof k === 'string' ? Date.parse(k) : NaN;
+    if (Number.isFinite(t) && t > lim) return `${label}(${k})이 지금보다 미래입니다`;
+  }
+  return '';
 }
 /** 판 비교(숫자 조각) — a > b 면 양수. 형식이 아니면 NaN. */
 export function cmpVersion(a, b) {
@@ -154,6 +192,11 @@ function pick(o, spec, where, errs) {
   return out;
 }
 
+/**
+ * 출처 항목. 기준 칸(base*)은 '마지막으로 정상이던 판' 의 값이다 — 급증 · 급감 · 칸 결측 판정이 물려받기 기한(14일)과 함께 풀리지 않게
+ * 빌드가 이것과 견준다(점검 A2-03 · A2-05). filled = 핵심 칸이 채워진 수(eol: 종료일 있는 항목 · rmm: 실행 파일 이름 합 · kev: 항목 수).
+ * droppedParts = 항목은 실었지만 그 안에서 버린 조각(http 링크 · 거부 · 와일드카드 이름 — 설계 §9 S-13). withheld = 확인 전이라 싣지 않은 새 이름 수(A2-02).
+ */
 const SOURCE_SPEC = Object.freeze({
   id: ['re', { re: SRC_ID_RE, max: 48, req: true }],
   name: ['text', { max: STR.short, req: true }],
@@ -164,6 +207,12 @@ const SOURCE_SPEC = Object.freeze({
   lastOkAt: ['iso'],
   count: ['int', { req: true, max: 100_000 }],
   dropped: ['int', { max: 1_000_000 }],
+  droppedParts: ['int', { max: 1_000_000 }],
+  filled: ['int', { max: 1_000_000 }],
+  baseCount: ['int', { max: 100_000 }],
+  baseFilled: ['int', { max: 1_000_000 }],
+  baseAt: ['iso'],
+  withheld: ['int', { max: 100_000 }],
   upstream: ['re', { re: UPSTREAM_RE, max: 64 }],
   stale: ['bool'],
   reason: ['text', { max: 300 }],
@@ -192,6 +241,7 @@ const EOL_SPEC = Object.freeze({
   released: ['date'],
   activeEnd: ['dateOrBool'],
   eol: ['dateOrBool'],
+  lts: ['bool'],
   latest: ['re', { re: LATEST_RE, max: 64 }],
   ref: ['url'],
 });
@@ -225,7 +275,7 @@ export function normHead(o, version) {
       if (!r) return;
       if (ids.has(r.id)) errs.push(`출처[${i}]: 같은 id(${r.id})가 두 번 있습니다`);
       ids.add(r.id);
-      sources.push({ ...r, dropped: r.dropped ?? 0, stale: r.stale === true });
+      sources.push({ ...r, dropped: r.dropped ?? 0, droppedParts: r.droppedParts ?? 0, stale: r.stale === true });
     });
   }
   if (o.notices != null) {
@@ -278,15 +328,21 @@ export async function parseBody(gz, { version, yielder = null } = {}) {
       ? fail('too-big', `푼 본체가 상한(${LIMITS.bodyBytes}바이트)보다 큽니다`)
       : fail('body', '본체를 풀지 못했습니다(gzip 아님 · 손상)');
   }
+  // 줄 수는 풀린 바이트에서 먼저 센다 — 글로 바꾸고 split 한 뒤에 보면 줄바꿈만 32MiB 인 본체가 3천만 요소 배열을 만든다(점검 A2-06)
+  if (raw.length === 0 || raw[raw.length - 1] !== 0x0a) return fail('body', '본체가 줄바꿈으로 끝나지 않습니다(잘린 파일)');
+  for (let i = 0, n = 0; ; i++) {
+    i = raw.indexOf(0x0a, i);
+    if (i < 0) break;
+    if (++n > LIMITS.lines + 1) return fail('too-big', `줄 수가 상한(${LIMITS.lines})보다 많습니다`);
+  }
   let text;
   try { text = new TextDecoder('utf-8', { fatal: true }).decode(raw); } catch { return fail('body', '본체가 UTF-8 이 아닙니다'); }
   raw = null;
-  if (!text.endsWith('\n')) return fail('body', '본체가 줄바꿈으로 끝나지 않습니다(잘린 파일)');
   const lines = text.slice(0, -1).split('\n');
   text = null;
-  if (lines.length > LIMITS.lines + 1) return fail('too-big', `줄 수가 상한(${LIMITS.lines})보다 많습니다`);
   const parseLine = (s, i) => {
-    if (s.length > LIMITS.lineChars) return { err: `${i + 1}째 줄이 상한(${LIMITS.lineChars}자)보다 깁니다` };
+    const max = i === 0 ? LIMITS.headChars : LIMITS.lineChars;
+    if (s.length > max) return { err: `${i + 1}째 줄이 상한(${max}자)보다 깁니다` };
     try { return { v: JSON.parse(s) }; } catch { return { err: `${i + 1}째 줄이 JSON 이 아닙니다` }; }
   };
   const h = parseLine(lines[0] || '', 0);
@@ -303,7 +359,7 @@ export async function parseBody(gz, { version, yielder = null } = {}) {
     if (p.err) { errors.push(p.err); break; }
     const n = normItem(p.v, `${i + 1}째 줄`);
     if (n.unknown) { if (++unknown > LIMITS.unknownLines) { errors.push('모르는 줄이 너무 많습니다'); break; } continue; }
-    if (n.errors) { errors.push(...n.errors); if (errors.length >= LIMITS.errors) break; continue; }
+    if (n.errors) { for (const e of n.errors) errors.push(e); if (errors.length >= LIMITS.errors) break; continue; }
     const list = doc[n.kind];
     if (list.length >= KINDS[n.kind].max) { errors.push(`${n.kind} 항목이 상한(${KINDS[n.kind].max})보다 많습니다`); break; }
     const key = KINDS[n.kind].key(n.item);
@@ -345,21 +401,23 @@ export const sha256Of = (buf) => crypto.createHash('sha256').update(buf).digest(
 export function verifyManifestFor(manifestText, trust, { name, size, sha256, expectVersion = null } = {}) {
   if (typeof manifestText !== 'string' && !Buffer.isBuffer(manifestText)) return fail('manifest-missing', '서명 manifest 가 없습니다');
   if (Buffer.byteLength(manifestText) > LIMITS.manifestBytes) return fail('manifest', '서명 manifest 가 상한보다 큽니다');
-  const v = verifyEnvelopeText(manifestText, trust);
+  const v = verifyEnvelopeText(manifestText, trust, { product: SECFEED_PRODUCT });
   if (!v.ok) return fail(v.code, `꾸러미 서명을 확인하지 못했습니다 — ${v.reason}`);
   const version = v.manifest.version;
+  const createdAt = v.manifest.createdAt;
+  if (typeof createdAt !== 'string' || !ISO_RE.test(createdAt) || Number.isNaN(Date.parse(createdAt))) return fail('manifest', '서명 시각(createdAt) 형식이 틀렸습니다');
   if (!isBundleVersion(version)) return fail('not-secfeed', `이 꾸러미 형식의 판이 아닙니다(${String(version).slice(0, 32)}) — 다른 제품의 manifest 입니다`);
   if (expectVersion != null && expectVersion !== version) return fail('version-mismatch', `manifest 판(${version})이 기대한 판(${String(expectVersion).slice(0, 32)})과 다릅니다`);
   const m = matchArtifact(v.manifest, { name: name || bodyName(version), kind: 'other', size, sha256, expectVersion: version });
   if (!m.ok) return fail(m.code, `꾸러미 대조 실패 — ${m.reason}`);
-  return { ok: true, version, keyId: v.keyId };
+  return { ok: true, version, keyId: v.keyId, createdAt };
 }
 
 /**
  * 받은 두 파일(본체 gzip · manifest 글)을 대조한다 — 서명 · 판 · 본체 이름 · 크기 · sha256 · 형식. 하나라도 틀리면 거부(경고 폴백 없음).
  * @param {{ manifestText: string|Buffer, body: Buffer, expectVersion?: string|null }} got
  * @param trust signatureCore mergeTrust 결과(전용 신뢰 키 — secfeed/trust.js)
- * @returns {Promise<{ ok:true, version, keyId, sha256, size, doc, stats } | { ok:false, code, reason }>}
+ * @returns {Promise<{ ok:true, version, keyId, createdAt, sha256, size, doc, stats } | { ok:false, code, reason }>}
  */
 export async function verifyBundle({ manifestText, body, expectVersion = null }, trust, { yielder = null } = {}) {
   if (!Buffer.isBuffer(body)) return fail('body', '본체가 없습니다');
@@ -370,5 +428,22 @@ export async function verifyBundle({ manifestText, body, expectVersion = null },
   if (!m.ok) return m;
   const p = await parseBody(body, { version: m.version, yielder });
   if (!p.ok) return p;
-  return { ok: true, version: m.version, keyId: m.keyId, sha256, size: body.length, doc: p.doc, stats: p.stats };
+  return { ok: true, version: m.version, keyId: m.keyId, createdAt: m.createdAt, sha256, size: body.length, doc: p.doc, stats: p.stats };
+}
+
+/* ───────── 형식 지문(점검 A2-04) ───────── */
+
+const specShape = (spec) => Object.entries(spec).map(([k, [kind, o = {}]]) => [k, kind, o.req === true, o.max ?? null, o.re ? o.re.source : null, o.values || null, o.item ? (o.item === isHttpsUrl ? 'url' : 'file') : null]);
+/**
+ * 받는 쪽 규칙의 지문 — 칸 규칙 · 상한 · 글 길이 · 정규식 · enum. 시험이 FORMAT_V 와 함께 고정한다.
+ * 바뀌면 '넓혔는가(→ FORMAT_V 올리기 · 포탈 릴리스 먼저)' 와 '좁히기만 했는가(→ 지문 갱신)' 를 사람이 가른다.
+ */
+export function formatFingerprint() {
+  const shape = {
+    FORMAT_V, HEAD_FORMAT, POINTER_FORMAT, SECFEED_PRODUCT, LIMITS, STR,
+    re: [CTRL_RE, DATE_RE, ISO_RE, SHA_RE, CVE_RE, SRC_ID_RE, PRODUCT_RE, CYCLE_RE, LATEST_RE, LICENSE_RE, UPSTREAM_RE, FILE_NAME_RE, URL_RE, BODY_NAME_RE].map((r) => r.source),
+    source: specShape(SOURCE_SPEC), notice: specShape(NOTICE_SPEC),
+    kinds: Object.fromEntries(Object.entries(KINDS).map(([k, v]) => [k, { max: v.max, spec: specShape(v.spec) }])),
+  };
+  return crypto.createHash('sha256').update(JSON.stringify(shape)).digest('hex').slice(0, 16);
 }

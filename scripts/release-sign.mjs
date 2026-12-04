@@ -29,6 +29,19 @@ import {
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const DEFAULT_KEYS_FILE = path.join(ROOT, 'server/src/upgrade/release-signing-keys.json');
+/** 보안 자료 꾸러미 전용 키 목록 — 릴리스 서명 키가 여기 있으면 거부한다(용도 분리 · v3.79 점검 A1-03 — 꾸러미 쪽 사전 점검의 대칭). */
+export const SECFEED_KEYS_FILE = path.join(ROOT, 'server/src/secfeed/secfeed-signing-keys.json');
+
+/** 꾸러미 키 목록에 이 keyId 가 있는가 — 파일이 없으면(ENOENT) 겹침 없음, 그 밖의 읽기 · 형식 오류는 '확인 못 함' 사유(못 읽음 ≠ 없음). */
+export function secfeedOverlapIssue(keyId, file = SECFEED_KEYS_FILE) {
+  let doc;
+  try { doc = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) {
+    if (e?.code === 'ENOENT') return '';
+    return `보안 자료 꾸러미 키 목록(${path.basename(file)})을 읽지 못해 키 겹침을 확인하지 못했습니다(${e?.code || 'JSON 아님'})`;
+  }
+  const ids = new Set([...(Array.isArray(doc?.keys) ? doc.keys.map((x) => x?.keyId) : []), ...(Array.isArray(doc?.revoked) ? doc.revoked : [])]);
+  return ids.has(keyId) ? `RELEASE_SIGNING_KEY(${keyId})가 보안 자료 꾸러미 전용 키 목록에 있습니다 — 포탈 릴리스 키와 꾸러미 키는 다른 키여야 합니다(용도 분리)` : '';
+}
 const DOC = 'docs/RELEASE-SIGNING.md';
 
 /** 산출물 이름 → kind·platform(update-versions.mjs 의 이름 규칙과 같다). */
@@ -76,7 +89,7 @@ export function unsignedAllowed({ env = process.env, keysFile = DEFAULT_KEYS_FIL
 }
 
 /** 사전 점검 — 게시 전에 실패해야 할 조건을 모두 본다. */
-export function preflight({ env = process.env, keysFile = DEFAULT_KEYS_FILE } = {}) {
+export function preflight({ env = process.env, keysFile = DEFAULT_KEYS_FILE, secfeedKeysFile = SECFEED_KEYS_FILE } = {}) {
   const { trust, errors } = loadRepoTrust(keysFile);
   const problems = [...errors];
   if (!trust.activeCount) {
@@ -89,6 +102,8 @@ export function preflight({ env = process.env, keysFile = DEFAULT_KEYS_FILE } = 
     const k = trust.byId.get(keyId);
     if (!k || !k.publicKey) problems.push(`서명 개인키의 keyId(${keyId})가 저장소 공개키 목록에 없습니다 — 공개키를 목록에 추가하거나 비밀을 맞는 키로 바꾸세요`);
     else if (k.revoked) problems.push(`서명 개인키의 keyId(${keyId})가 회수(revoked)된 키입니다 — 새 키로 서명하세요`);
+    const ov = secfeedOverlapIssue(keyId, secfeedKeysFile);
+    if (ov) problems.push(ov);
   } catch (e) { problems.push(e.message); }
   return { ok: problems.length === 0, problems, keyId, activeKeys: trust.activeCount };
 }

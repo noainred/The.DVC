@@ -14,6 +14,9 @@
  *  - 실행 파일 이름은 소문자 고정 문자열만(와일드카드 · 경로 버림) + **거부 목록**(deny-names.txt — OS 기본 · 너무 일반적인 이름. 2026-12-04 실측:
  *    LOLRMM 묶음에 'svchost.exe' 가 실려 있었다 — 그대로 쓰면 전 법인 오탐이다 · §9 S-09).
  *  - YAML 은 해석기 라이브러리 없이 **releases 목록의 'key: 값' 줄만** 읽는다(앵커 · 별칭 · 여러 줄 값은 읽지 않는다 — §9 S-14). 파일 크기는 받을 때 자른다.
+ *    줄 끝 CR 은 하나 떼고, 목록 들여쓰기는 releases 아래 첫 '- ' 에서 잰다(0 · 2 · 4칸 모두 유효한 YAML — 점검 A2-10).
+ *  - 첫 글자 BOM 은 뗀다(JSON.parse 는 BOM 을 건너뛰지 않는다 — 점검 A2-01).
+ *  - 해석기는 항목 말고도 **버린 조각 수(droppedParts — http 링크 · 거부 · 와일드카드 · 경로 이름)** 와 핵심 칸 판정 재료를 돌려준다(점검 A2-05 · A2-09).
  */
 import { isCalendarDate, isHttpsUrl, FILE_NAME_RE } from '../../server/src/secfeed/bundleDoc.js';
 
@@ -59,6 +62,28 @@ export const LICENSE_FILES = Object.freeze([
 
 /* ───────── 글 다듬기 ───────── */
 
+/** 첫 글자 BOM(U+FEFF) 하나를 뗀다 — 정규식 없이. */
+export const stripBom = (t) => { const s = String(t ?? ''); return s.charCodeAt(0) === 0xfeff ? s.slice(1) : s; };
+
+/**
+ * 주소 끝의 문장부호(`) , . ; " ' >`)를 뗀다 — 반복문(끝 문장부호 반복 정규식 금지 · 루트 규칙). 괄호가 짝이 맞는 ')' 는 남긴다(위키 주소 등).
+ * 2026-12-04 실측: KEV 메모에 `…/CVE-2026-41940"` 처럼 끝 따옴표가 붙은 주소가 2개 있었다.
+ */
+export function trimUrlTail(u) {
+  let s = String(u ?? '');
+  for (let guard = 0; guard < 16 && s.length; guard++) {
+    const c = s[s.length - 1];
+    if (c === ',' || c === '.' || c === ';' || c === '"' || c === "'" || c === '>') { s = s.slice(0, -1); continue; }
+    if (c === ')') {
+      let open = 0; let close = 0;
+      for (const ch of s) { if (ch === '(') open++; else if (ch === ')') close++; }
+      if (close > open) { s = s.slice(0, -1); continue; }
+    }
+    break;
+  }
+  return s;
+}
+
 /** 글 — 제어 문자 · 공백 묶음을 한 칸으로 · 앞뒤 공백 제거 · 상한에서 자름(넘치면 '…'). 비면 null. */
 export function cleanText(v, max) {
   if (typeof v !== 'string') return null;
@@ -70,13 +95,34 @@ export function cleanText(v, max) {
 
 /* ───────── ① KEV ───────── */
 
+/** 조각 하나에서 https 주소를 모두 꺼낸다 — 공백 · 다음 주소 시작에서 끊고 끝 문장부호를 뗀다(점검 A2-08). */
+function urlsInPart(part) {
+  const lower = part.toLowerCase();
+  const out = [];
+  let pos = 0;
+  for (let guard = 0; guard < 64; guard++) {
+    const hs = lower.indexOf('https://', pos);
+    if (hs < 0) break;
+    let end = part.length;
+    for (let i = hs + 8; i < part.length; i++) {
+      const ch = part.charCodeAt(i);
+      if (ch <= 0x20 || ch === 0x7f) { end = i; break; }
+      if (lower.startsWith('https://', i) || lower.startsWith('http://', i)) { end = i; break; }
+    }
+    out.push(trimUrlTail(part.slice(hs, end)));
+    pos = end;
+  }
+  return out;
+}
+
 /**
- * @returns {{ items: object[], dropped: number, upstream: string|null, notes: object }}
+ * @returns {{ items: object[], dropped: number, droppedParts: number, upstream: string|null, notes: object, recognized: Set<string> }}
+ *   recognized = 랜섬웨어 칸을 알아본(Known · Unknown 글) 항목의 CVE — 핵심 칸 판정(filled)에 쓴다(칸 타입이 바뀌면 조용히 전부 'unknown' 이 되던 것 — 점검 A2-05).
  */
 export function parseKev(text) {
-  const doc = JSON.parse(text);
+  const doc = JSON.parse(stripBom(text));
   if (!doc || typeof doc !== 'object' || !Array.isArray(doc.vulnerabilities)) throw new Error('KEV 형식이 아닙니다(vulnerabilities 배열 없음)');
-  const items = []; let dropped = 0; let httpRefs = 0; const seen = new Set();
+  const items = []; let dropped = 0; let httpRefs = 0; let refsOver = 0; let badRefs = 0; const seen = new Set(); const recognized = new Set();
   for (const v of doc.vulnerabilities) {
     if (!v || typeof v !== 'object') { dropped++; continue; }
     const cve = typeof v.cveID === 'string' ? v.cveID.trim().toUpperCase() : '';
@@ -86,23 +132,26 @@ export function parseKev(text) {
     seen.add(cve);
     const due = typeof v.dueDate === 'string' && isCalendarDate(v.dueDate.trim()) ? v.dueDate.trim() : null;
     const refs = [];
-    // 메모 = ' ; ' 로 이은 조각 — 조각에 이름표가 붙기도 한다('BOD 26-04: https://…'). 조각마다 첫 주소만 꺼낸다.
+    // 메모 = ' ; ' 로 이은 조각 — 조각에 이름표가 붙기도 하고('BOD 26-04: https://…') 쉼표 · 괄호로 주소 여럿을 잇기도 한다. 조각 안의 https 주소를 모두 꺼낸다.
     for (const part of String(typeof v.notes === 'string' ? v.notes : '').slice(0, 8000).split(';')) {
-      const lower = part.toLowerCase();
-      httpRefs += lower.split('http://').length - 1;   // http 링크는 버리고 센다(§9 S-13)
-      const hs = lower.indexOf('https://');
-      if (hs < 0) continue;
-      const u = part.slice(hs).trim().split(/\s/)[0];
-      if (isHttpsUrl(u) && !refs.includes(u) && refs.length < 8) refs.push(u);
+      httpRefs += part.toLowerCase().split('http://').length - 1;   // http 링크는 버리고 센다(§9 S-13)
+      for (const u of urlsInPart(part)) {
+        if (!isHttpsUrl(u)) { badRefs++; continue; }
+        if (refs.includes(u)) continue;
+        if (refs.length >= 8) { refsOver++; continue; }
+        refs.push(u);
+      }
     }
+    const rw = typeof v.knownRansomwareCampaignUse === 'string' ? v.knownRansomwareCampaignUse.trim().toLowerCase() : '';
+    if (rw === 'known' || rw === 'unknown') recognized.add(cve);
     items.push({
       cve, vendor, product, name, added, due,
-      ransomware: String(v.knownRansomwareCampaignUse || '').trim().toLowerCase() === 'known' ? 'known' : 'unknown',
+      ransomware: rw === 'known' ? 'known' : 'unknown',
       desc: cleanText(v.shortDescription, 2000), action: cleanText(v.requiredAction, 2000), refs,
     });
   }
   const up = typeof doc.catalogVersion === 'string' && /^[A-Za-z0-9][A-Za-z0-9 ._:+-]{0,63}$/.test(doc.catalogVersion) ? doc.catalogVersion : null;
-  return { items, dropped, upstream: up, notes: { httpRefsDropped: httpRefs } };
+  return { items, dropped, droppedParts: httpRefs + badRefs + refsOver, upstream: up, recognized, notes: { httpRefsDropped: httpRefs, badRefsDropped: badRefs, refsOverLimit: refsOver, ransomUnrecognized: items.length - recognized.size } };
 }
 
 /* ───────── ② endoflife.date ───────── */
@@ -121,7 +170,16 @@ export function yamlScalar(raw) {
     // 이스케이프가 든 글은 읽지 않는다(endoflife 파일은 단순 글이다 — 못 읽으면 버림)
     return q.includes('\\') ? null : q;
   }
-  if (s[0] === "'") { const end = s.indexOf("'", 1); return end > 0 ? s.slice(1, end) : null; }
+  if (s[0] === "'") {
+    // 홑따옴표 글 — '' 는 ' 하나(YAML 규칙 · 점검 A2-10)
+    let out = '';
+    for (let i = 1; i < s.length; i++) {
+      if (s[i] !== "'") { out += s[i]; continue; }
+      if (s[i + 1] === "'") { out += "'"; i++; continue; }
+      return out;
+    }
+    return null;   // 닫는 따옴표 없음
+  }
   if (/^[&*|>[{!]/.test(s)) return null;   // 앵커 · 별칭 · 여러 줄 · 흐름 목록 — 읽지 않는다
   if (hash >= 0) s = s.slice(0, hash).trim();
   if (s === 'true') return true;
@@ -134,27 +192,38 @@ export function yamlScalar(raw) {
  * @returns {{ items: object[], dropped: number, upstream: null }}
  */
 export function parseEolMd(text, product) {
-  const lines = String(text).split('\n');
+  // 줄 끝 CR 하나를 뗀다(CRLF 파일 — 점검 A2-10)
+  const lines = stripBom(text).split('\n').map((l) => (l.endsWith('\r') ? l.slice(0, -1) : l));
   if (lines[0].trim() !== '---') throw new Error('머리(---)가 없습니다');
   let end = lines.indexOf('---', 1);
   if (end < 0) end = lines.findIndex((l, i) => i > 0 && l.trim() === '---');
   if (end < 0) throw new Error('머리 끝(---)이 없습니다');
   const head = lines.slice(1, end);
-  const top = {}; const rels = []; let inRel = false; let cur = null;
+  const top = {}; const rels = []; let inRel = false; let cur = null; let listIndent = -1; let tabLines = 0;
   for (const line of head) {
     if (line.length > 1000 || !line.trim() || /^\s*#/.test(line)) continue;   // 긴 줄은 읽지 않는다(아래 정규식에 넘기기 전에)
-    if (/^\S/.test(line)) {
-      inRel = /^releases:\s*$/.test(line);
-      const m = /^([A-Za-z][A-Za-z0-9_]{0,40}):\s*(.*)$/.exec(line);
-      if (m && !inRel) top[m[1]] = yamlScalar(m[2]);
-      cur = null;
+    let indent = 0;
+    while (indent < line.length && line[indent] === ' ') indent++;
+    if (line[indent] === '\t') { tabLines++; continue; }   // YAML 은 탭 들여쓰기를 허용하지 않는다 — 읽지 않고 센다
+    const body = line.slice(indent);
+    // releases 목록 항목 — 들여쓰기는 첫 '- ' 에서 잰다(0 · 2 · 4칸)
+    if (inRel && body.startsWith('- ') && (listIndent < 0 || indent === listIndent)) {
+      if (listIndent < 0) listIndent = indent;
+      const item = /^- ([A-Za-z][A-Za-z0-9_]{0,40}):[ ]*(.*)$/.exec(body);
+      cur = item ? { [item[1]]: yamlScalar(item[2]) } : null;
+      if (cur) rels.push(cur);
       continue;
     }
-    if (!inRel) continue;
-    const item = /^ {2}- ([A-Za-z][A-Za-z0-9_]{0,40}):\s*(.*)$/.exec(line);
-    if (item) { cur = { [item[1]]: yamlScalar(item[2]) }; rels.push(cur); continue; }
-    const kv = /^ {4}([A-Za-z][A-Za-z0-9_]{0,40}):\s*(.*)$/.exec(line);
-    if (kv && cur && !Object.hasOwn(cur, kv[1])) cur[kv[1]] = yamlScalar(kv[2]);
+    if (indent === 0) {
+      inRel = /^releases:[ ]*$/.test(line);
+      const m = /^([A-Za-z][A-Za-z0-9_]{0,40}):[ ]*(.*)$/.exec(line);
+      if (m && !inRel) top[m[1]] = yamlScalar(m[2]);
+      cur = null; listIndent = -1;
+      continue;
+    }
+    if (!inRel || !cur || indent !== listIndent + 2) continue;   // 더 깊은 칸(중첩)은 읽지 않는다
+    const kv = /^([A-Za-z][A-Za-z0-9_]{0,40}):[ ]*(.*)$/.exec(body);
+    if (kv && !Object.hasOwn(cur, kv[1])) cur[kv[1]] = yamlScalar(kv[2]);
   }
   if (!rels.length) throw new Error('releases 목록이 없습니다');
   const items = []; let dropped = 0; const seen = new Set();
@@ -173,32 +242,35 @@ export function parseEolMd(text, product) {
       product, cycle, label: label || null,
       released: typeof r.releaseDate === 'string' && isCalendarDate(r.releaseDate) ? r.releaseDate : null,
       activeEnd: dateOrBool(r.eoas), eol: dateOrBool(r.eol),
+      lts: typeof r.lts === 'boolean' ? r.lts : null,
       latest: latest && /^[A-Za-z0-9][A-Za-z0-9 ._+()-]{0,63}$/.test(latest) ? latest : null,
       ref: isHttpsUrl(r.link) ? r.link : null,
     });
   }
-  return { items, dropped, upstream: null };
+  return { items, dropped, droppedParts: 0, upstream: null, notes: tabLines ? { tabLines } : undefined };
 }
 
 /* ───────── ③ LOLRMM ───────── */
 
-/** 거부 목록 글(한 줄 한 이름 · # 주석) → Set(소문자). */
+/** 이름 목록 글(한 줄 한 이름 · # 주석 — 거부 목록 deny-names.txt · 허용 목록 allow-names.txt) → Set(소문자). */
 export function parseDenyList(text) {
   const out = new Set();
   for (const l of String(text).split('\n')) {
-    const s = l.replace(/#.*$/, '').trim().toLowerCase();
+    const h = l.indexOf('#');
+    const s = (h >= 0 ? l.slice(0, h) : l).trim().toLowerCase();
     if (s) out.add(s);
   }
   return out;
 }
+export const parseNameList = parseDenyList;
 
 /**
- * @returns {{ items: object[], dropped: number, upstream: null, notes: { deniedNames: string[], badNames: number } }}
+ * @returns {{ items: object[], dropped: number, droppedParts: number, upstream: null, notes: { deniedNames: string[], badNames: number } }}
  */
 export function parseRmm(text, deny = new Set()) {
-  const doc = JSON.parse(text);
+  const doc = JSON.parse(stripBom(text));
   if (!Array.isArray(doc)) throw new Error('LOLRMM 형식이 아닙니다(배열 아님)');
-  const items = []; let dropped = 0; let badNames = 0; const denied = new Set(); const seen = new Set();
+  const items = []; let dropped = 0; let badNames = 0; let deniedCount = 0; const denied = new Set(); const seen = new Set();
   for (const t of doc) {
     if (!t || typeof t !== 'object') { dropped++; continue; }
     const name = cleanText(t.Name, 120);
@@ -214,13 +286,13 @@ export function parseRmm(text, deny = new Set()) {
         const raw = typeof m[k] === 'string' ? m[k].trim().toLowerCase() : '';
         if (!raw) continue;
         if (raw.length > 100 || !FILE_NAME_RE.test(raw)) { badNames++; continue; }   // 와일드카드 · 경로 · 이상한 글자
-        if (deny.has(raw)) { denied.add(raw); continue; }
+        if (deny.has(raw)) { denied.add(raw); deniedCount++; continue; }
         if (!files.includes(raw) && files.length < 40) files.push(raw);
       }
     }
     items.push({ name, category, files });
   }
-  return { items, dropped, upstream: null, notes: { deniedNames: [...denied].sort(), badNames } };
+  return { items, dropped, droppedParts: badNames + deniedCount, upstream: null, notes: { deniedNames: [...denied].sort(), badNames } };
 }
 
 /** 출처 하나를 해석한다(종류에 맞는 해석기). */
@@ -240,14 +312,34 @@ export function sourceIdOf(kind, item) {
 }
 
 /**
- * 직전 판과 견준 항목 수 판정(급감 · 급증 — §9 S-09). 직전 판이 없으면 최소 수(floor)만 본다.
+ * 기준과 견준 판정(급감 · 급증 · 핵심 칸 결측 — §9 S-09 · 점검 A2-03 · A2-05).
+ * 기준(baseCount · baseFilled)은 **마지막으로 정상이던 판의 값**이다(실패 · 물려받기가 이어져도 그대로 — 14일이 지나도 풀리지 않는다).
+ * 기준이 없으면(첫 게시) 최소 수(floor)와 '핵심 칸이 하나라도 있는가' 만 본다. accepted 면 기준 비교를 건너뛴다(사람이 workflow_dispatch 로 받아들임).
+ * @param {{ filled?: number|null, baseFilled?: number|null, accepted?: boolean }} [o]
  * @returns {string} 실패 사유(빈 글이면 통과)
  */
-export function sanityIssue(src, count, prevCount) {
+export function sanityIssue(src, count, baseCount, { filled = null, baseFilled = null, accepted = false } = {}) {
   if (!Number.isFinite(count) || count < 0) return '항목 수를 세지 못했습니다';
-  if (prevCount == null || !Number.isFinite(prevCount)) return count < (src.floor || 1) ? `항목 수(${count})가 최소(${src.floor || 1})보다 적습니다 — 출처 형식이 바뀌었을 수 있습니다` : '';
-  if (prevCount >= 20 && count < prevCount * 0.5) return `항목 수가 직전 판의 절반 아래로 줄었습니다(${prevCount} → ${count}) — 출처 형식이 바뀌었을 수 있습니다`;
-  if (prevCount >= 20 && count > prevCount * 3) return `항목 수가 직전 판의 3배를 넘었습니다(${prevCount} → ${count}) — 확인 전에는 싣지 않습니다`;
-  if (count < (src.floor || 1)) return `항목 수(${count})가 최소(${src.floor || 1})보다 적습니다`;
+  const label = FILLED_LABEL[src.kind] || '핵심 칸';
+  if (!accepted && Number.isFinite(baseCount) && baseCount >= 20) {
+    if (count < baseCount * 0.5) return `항목 수가 기준(마지막 정상 판)의 절반 아래로 줄었습니다(${baseCount} → ${count}) — 출처 형식이 바뀌었을 수 있습니다(받아들이려면 workflow_dispatch accept_sources)`;
+    if (count > baseCount * 3) return `항목 수가 기준(마지막 정상 판)의 3배를 넘었습니다(${baseCount} → ${count}) — 확인 전에는 싣지 않습니다(받아들이려면 workflow_dispatch accept_sources)`;
+  }
+  if (!accepted && Number.isFinite(filled) && Number.isFinite(baseFilled) && baseFilled >= 20 && filled < baseFilled * 0.5) {
+    return `핵심 칸(${label})이 채워진 수가 기준의 절반 아래로 줄었습니다(${baseFilled} → ${filled}) — 출처 칸 이름이 바뀌었을 수 있습니다(받아들이려면 workflow_dispatch accept_sources)`;
+  }
+  const floor = src.floor || 1;
+  if (count < floor) return `항목 수(${count})가 최소(${floor})보다 적습니다 — 출처 형식이 바뀌었을 수 있습니다`;
+  if (Number.isFinite(filled) && count > 0 && filled < 1) return `핵심 칸(${label})이 채워진 항목이 없습니다 — 출처 형식이 바뀌었을 수 있습니다`;
   return '';
+}
+
+/** 핵심 칸 채움(filled)의 뜻 — 출처 항목의 filled · baseFilled 가 세는 것. */
+export const FILLED_LABEL = Object.freeze({ kev: '기한 · 랜섬웨어 칸', eol: '종료일', rmm: '실행 파일 이름' });
+/** 핵심 칸 채움 수(정규화된 항목 기준). kev 는 해석기가 알아본 랜섬웨어 칸 목록(recognized)이 필요하다. */
+export function filledOf(kind, items, parsed = {}) {
+  if (kind === 'kev') { const rec = parsed.recognized instanceof Set ? parsed.recognized : new Set(); let n = 0; for (const x of items) if (x.due && rec.has(x.cve)) n++; return n; }
+  if (kind === 'eol') { let n = 0; for (const x of items) if (x.eol !== null && x.eol !== undefined) n++; return n; }
+  if (kind === 'rmm') { let n = 0; for (const x of items) n += Array.isArray(x.files) ? x.files.length : 0; return n; }
+  return 0;
 }

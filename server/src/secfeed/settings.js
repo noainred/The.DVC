@@ -7,6 +7,9 @@
  *                    (bareos/install/bundleSource.js normBundleUrl — http/https · 계정 정보 · ?# 금지 · 차단 대역 거부)
  *  - rev           : 저장 대조(다른 창의 저장을 덮지 않게 — 409)
  * 비밀 없음. 저장은 원자적 · 손상이면 보존하고 기본값 · 읽기 오류는 기본값으로 돌되 저장을 거절(503 settingsUnreadable).
+ * ⚠ 못 읽음 · 손상 동안에는 **주기 확인을 끈 것으로 본다**(auto=false) — 자동 확인을 꺼 둔 설치가 설정을 못 읽었다고 네트워크로 나가지 않게(점검 A3-14).
+ *   저장된 값을 다시 읽거나 관리자가 저장하면 돌아온다.
+ * 받는 주소는 어느 출처(화면 · env · 패키지 주소에서 유도)든 **같은 주소 판정**을 지난다 — 유도한 주소도(계정 정보 · 루프백 거부 · 점검 A4-02).
  */
 import path from 'node:path';
 import { config } from '../config.js';
@@ -38,10 +41,10 @@ function fromRaw(raw) {
 function load() {
   if (_cache) return _cache;
   const r = _reader.read();
-  if (r.kind === 'read-error') { _readErr = String(r.error?.code || 'read-error').slice(0, 32); _loadNote = '설정 파일을 읽지 못해 기본값으로 둡니다(읽기 오류 — 원본은 그대로 · 30초마다 다시 읽음)'; return { ...DEFAULTS }; }
+  if (r.kind === 'read-error') { _readErr = String(r.error?.code || 'read-error').slice(0, 32); _loadNote = '설정 파일을 읽지 못해 주기 확인을 멈추고 나머지는 기본값으로 둡니다(읽기 오류 — 원본은 그대로 · 30초마다 다시 읽음)'; return { ...DEFAULTS, auto: false }; }
   _readErr = '';
-  _loadNote = r.kind === 'corrupt' ? '설정 파일이 손상돼 보존하고 기본값으로 둡니다' : '';
-  _cache = r.kind === 'ok' ? fromRaw(r.value) : { ...DEFAULTS };
+  _loadNote = r.kind === 'corrupt' ? '설정 파일이 손상돼 보존했습니다 — 주기 확인을 멈추고 나머지는 기본값으로 둡니다(다시 저장하면 돌아옵니다)' : '';
+  _cache = r.kind === 'ok' ? fromRaw(r.value) : r.kind === 'corrupt' ? { ...DEFAULTS, auto: false } : { ...DEFAULTS };
   return _cache;
 }
 
@@ -82,6 +85,8 @@ export function saveSecfeedSettings(patch, { rev } = {}) {
 /**
  * 받는 주소와 그 출처 — 화면 저장값(ui) > env SECFEED_BASE_URL(env) > 업그레이드 패키지 주소에서 유도(package).
  *   …/releases/download/<태그> → …/releases/download/secfeed-bundle · 그 밖은 <주소>/secfeed-bundle(Bareos 번들과 같은 규칙).
+ *   유도한 주소도 normBundleUrl 을 지난다 — 못 지나면 url 은 비우고 issue 에 사유(주소 원문은 싣지 않는다).
+ * @returns {{ url: string, from: ''|'ui'|'env'|'package', issue?: string }}
  */
 export function secfeedSourceInfo(env = process.env, pkgBase = getPackageBaseUrl(), saved = getSecfeedSettings().baseUrl) {
   if (saved) return { url: saved, from: 'ui' };
@@ -91,7 +96,10 @@ export function secfeedSourceInfo(env = process.env, pkgBase = getPackageBaseUrl
   let b = String(pkgBase || '').trim().slice(0, 600);
   while (b.endsWith('/')) b = b.slice(0, -1);   // 끝 / 제거 — 정규식(/\/+$/)을 쓰지 않는다(루트 CLAUDE.md 정규식 규칙)
   if (!b) return { url: '', from: '' };
-  return { url: /\/releases\/download\/[^/]+$/.test(b) ? b.replace(/\/releases\/download\/[^/]+$/, `/releases/download/${BUNDLE_TAG}`) : `${b}/${BUNDLE_TAG}`, from: 'package' };
+  const derived = /\/releases\/download\/[^/]+$/.test(b) ? b.replace(/\/releases\/download\/[^/]+$/, `/releases/download/${BUNDLE_TAG}`) : `${b}/${BUNDLE_TAG}`;
+  try { return { url: normBundleUrl(derived), from: 'package' }; } catch (e) {
+    return { url: '', from: 'package', issue: `업그레이드 패키지 주소에서 유도한 주소가 주소 판정을 지나지 못했습니다(${String(e?.message || e).split(' — ')[0].slice(0, 120)}) — 설정에서 받는 주소를 따로 적으세요` };
+  }
 }
 
 /** 시험 전용. */

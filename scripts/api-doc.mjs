@@ -349,6 +349,9 @@ const GROUP_NOTE = {
  *   그 사실을 밝히도록 생성 시 목록으로 남긴다(조용히 넘어가지 않는다).
  */
 const GUARD_NOTE = {
+  SECFEED_READ_GATES: '보안 자료 꾸러미 조회 게이트(v3.79 — `routes/admin/secfeed.js`): **관리자 + 조회 범위 전체 + 관리자 판본**(`adminOnly` · `fullScopeOnlyWith` · `isAdminDetailUser`). 상태에 사내 미러 주소 · 관리자 계정명 · 신뢰 키 ID 가 실려 데모 계정도 막는다(점검 A4-01 · `auth/demoGuest.js` READ_DENY 와 두 겹).',
+  SECFEED_WRITE_GATES: '보안 자료 꾸러미 바꾸기 게이트(v3.79 — `routes/admin/secfeed.js`): **관리자 + 조회 ∧ 쓰기 전체 + 관리자 판본** — 지금 확인 · 파일로 가져오기 · 앞 판으로 · 보류 풀기 · 설정 저장. 서명 검증을 약하게 하는 길은 없다(신뢰 키는 저장소 파일 하나).',
+  importPrecheck: '보안 자료 꾸러미 가져오기 본문 사전 검사(v3.79 — `routes/admin/secfeed.js`): 게이트 **뒤에서만** 본문을 읽는다 — Content-Length 없음 **411** · 상한(8MiB + 1KiB) 초과 **413**(읽지 않음) · application/octet-stream 이 아니면 **415**. 본문은 보낸 바이트 그대로(inflate:false — 서명 대조).',
   powerBodyOk: '물리서버 원격 전원 · LED 켜기 스위치 저장 본문 검사(v3.52 — `routes/admin/bmAssets.js`): enabled · allowForce 가 참/거짓이 아니면 **400** — 본인 OTP 를 쓰기 **전에** 거절한다(틀린 본문으로 OTP 를 헛쓰지 않게 · 디버깅 1회차 보안 #2).',
   syncBodyOk: '이벤트 구독 걸기 · 지우기 본문 검사 + 진행 중 · 꺼짐 판정(v3.52 — `routes/admin/bmAssets.js` · `idrac/eventSub.js syncPrecheck`): 본인 OTP 를 쓰기 **전에** 400 · 409 로 거절한다(디버깅 1회차 보안 #2).',
   widenGate: '**넓히는 저장이면 소유자 등급 + 본인 OTP**(v3.62 ⑪ — `routes/api/cvpFlow.js`): 흐름 설정 저장이 수신 켜기 · 켜진 채 포트를 새로 열거나 바꾸기 · 받을 주소 바꾸기(`widensFlow` — UDP 포트를 중앙과 위임 엣지가 함께 연다)면 `requireSettingsOwner` → `ownOtpGate`, 끄기 · 보관 · 상한 · 비율 같은 좁히는 저장은 그대로 통과(관리자 쓰기).',

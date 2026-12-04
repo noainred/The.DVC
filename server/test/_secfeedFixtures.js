@@ -4,7 +4,7 @@
  */
 import crypto from 'node:crypto';
 import { keyIdOf, spkiBase64Of, buildManifest, signManifest, serializeEnvelope, KEYS_FORMAT } from '../src/upgrade/signatureCore.js';
-import { bodyName, encodeBody, gzipBody, sha256Of, buildPointer, pointerName, manifestName } from '../src/secfeed/bundleDoc.js';
+import { bodyName, encodeBody, gzipBody, sha256Of, buildPointer, pointerName, manifestName, SECFEED_PRODUCT } from '../src/secfeed/bundleDoc.js';
 
 export function mkKey() {
   const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
@@ -13,9 +13,9 @@ export function mkKey() {
 }
 export const keysDoc = (...entries) => ({ format: KEYS_FORMAT, schema: 1, keys: entries, revoked: [] });
 
-/** 서명 manifest 글(꾸러미 전용 형식 — 본체 한 파일). name 을 바꿔 다른 제품 흉내를 낼 수 있다. */
-export function signFor(version, body, key, { name = bodyName(version), files = null } = {}) {
-  const m = buildManifest({ version, keyId: key.keyId, createdAt: '2026-12-04T00:00:00.000Z', files: files || [{ name, kind: 'other', platform: 'any', size: body.length, sha256: sha256Of(body) }] });
+/** 서명 manifest 글(꾸러미 전용 형식 — 본체 한 파일 · 용도 SECFEED_PRODUCT). name · product 를 바꿔 다른 제품 흉내를 낼 수 있다. */
+export function signFor(version, body, key, { name = bodyName(version), files = null, product = SECFEED_PRODUCT, createdAt = '2026-12-04T00:00:00.000Z' } = {}) {
+  const m = buildManifest({ version, keyId: key.keyId, createdAt, product, files: files || [{ name, kind: 'other', platform: 'any', size: body.length, sha256: sha256Of(body) }] });
   return serializeEnvelope(signManifest(m, key.privateKey));
 }
 
@@ -125,7 +125,7 @@ export function rmmJson() {
 
 /** 바닥 수(KEV 500 · LOLRMM 50)를 넘는 합성 표본. */
 export function kevJsonN(n) {
-  return JSON.stringify({ catalogVersion: '2026.11.30', vulnerabilities: Array.from({ length: n }, (_, i) => ({ cveID: `CVE-2026-${String(10000 + i)}`, vendorProject: 'V', product: `P${i}`, vulnerabilityName: `N${i}`, dateAdded: '2026-11-30', knownRansomwareCampaignUse: 'Unknown', notes: '' })) });
+  return JSON.stringify({ catalogVersion: '2026.11.30', vulnerabilities: Array.from({ length: n }, (_, i) => ({ cveID: `CVE-2026-${String(10000 + i)}`, vendorProject: 'V', product: `P${i}`, vulnerabilityName: `N${i}`, dateAdded: '2026-11-30', dueDate: '2026-12-21', knownRansomwareCampaignUse: 'Unknown', notes: '' })) });
 }
 export function rmmJsonN(n) {
   return JSON.stringify(Array.from({ length: n }, (_, i) => ({ Name: `Tool ${i}`, Category: i % 5 ? 'RMM' : 'RAT', Details: { PEMetadata: { Filename: `tool${i}.exe` } } })));

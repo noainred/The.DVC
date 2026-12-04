@@ -1,14 +1,22 @@
 /**
- * secfeed/store.js — 보안 자료 꾸러미의 **보관(디스크)과 상태 파일**(v3.79).
+ * secfeed/store.js — 보안 자료 꾸러미의 **보관(디스크)과 상태 파일**(v3.79 — 점검 A3 구조 제안 반영).
  *
- * 디스크: <업그레이드 패키지 폴더>/secfeed/{current,previous}/ — 칸마다 본체(secfeed-<판>.json.gz) + manifest 두 파일(CONFIG_DIR 이 아니다 — 설정 백업에 싣지 않는다).
- *   새 판은 `.incoming-*` 에 쓴 뒤 previous ← current ← incoming 순서로 이름을 바꾼다. 앞 판으로: current 를 지우고 previous 를 current 로.
- *   믿는 것은 파일의 **서명 · 해시 · 형식**이다(읽을 때마다 bundleDoc.verifyBundle — 상태 파일의 판 번호만 보고 쓰지 않는다). 심링크 · 일반 파일이 아닌 것은 쓰지 않는다.
- * 상태: CONFIG_DIR/secfeed-state.json — 지금 · 앞 판의 메타 · **보류 목록(held)** · 마지막 확인 · 자동 적용 멈춤(autoBlock).
- *   상태 파일이다(설정 아님 — registerStateFile · backup RUNTIME_STATE_NAMES).
+ * 구조 — **상태 파일 하나가 확정 지점**이다(디스크 칸과 상태 파일이 따로 진실 노릇을 하지 않게 · 점검 A3-02 ~ A3-07):
+ *   디스크: <업그레이드 패키지 폴더>/secfeed/v-<판>-<sha 앞 8자>/ — 판마다 폴더 하나(본체 secfeed-<판>.json.gz + manifest). CONFIG_DIR 이 아니다(설정 백업에 싣지 않는다).
+ *     새 판은 `.incoming-*` 에 쓰고 fsync 한 뒤 판 폴더 이름으로 바꾼다 — **이것만으로는 아무것도 바뀌지 않는다**(상태 파일이 가리키지 않는 폴더는 쓰이지 않는다).
+ *   상태: CONFIG_DIR/secfeed-state.json — { current, previous }(판 메타 + 폴더 이름) · **보류 목록(held)** · 마지막 확인 · 자동 적용 멈춤(autoBlock).
+ *     지금 판 · 앞 판 · 보류를 바꾸는 것은 **상태 파일 한 번의 원자적 쓰기**다 — 실패 결과는 '확정 전' 과 '확정 후' 둘뿐이다.
+ *     확정 뒤에 상태 파일이 가리키지 않는 판 폴더를 지운다(gcSlots — 기동 때도).
+ *   믿는 것은 파일의 **서명 · 해시 · 형식**이다(읽을 때마다 bundleDoc.verifyBundle). 심링크 · 일반 파일이 아닌 것은 쓰지 않는다.
+ *
+ * 상태 파일(설정 아님 — registerStateFile · backup RUNTIME_STATE_NAMES · 복원은 '지금 것 유지' RESTORE_KEEP_CURRENT):
  *   ⚠ 보류 목록은 '되돌린 판을 자동으로 다시 적용하지 않는다' 의 근거다(§9 S-02) — 그래서
  *     · 읽기 오류면 **쓰기 · 자동 적용을 거절**한다(원본 유지 · 30초마다 다시 읽음 — 빈 보류 목록으로 보지 않는다).
- *     · 손상이면 보존하고 새로 시작하되 **autoBlock('state-corrupt')** — 관리자가 손으로 확인 · 가져오기 · 앞 판으로 를 하기 전까지 자동 적용하지 않는다.
+ *     · 손상이면 보존하고 새로 시작하되 **autoBlock('state-corrupt')** — 관리자가 손으로 확인하기 전까지 자동 적용하지 않는다.
+ *     · **없는데** 디스크에 판 폴더나 손상 보존본이 있으면(지웠거나 · 설정 폴더를 새로 만들었거나 · 손상 보존 뒤 autoBlock 을 못 쓴 채 재시작)
+ *       새 설치로 보지 않고 autoBlock('state-missing') — 기준 판은 디스크의 판 폴더에서(점검 A3-06).
+ *     · 파일이 바뀌면(크기 · 시각 · inode) 다시 읽는다 — 손으로 고친 보류가 다음 쓰기에 덮이지 않게(점검 A3-09).
+ *     · 보류는 판이 높은 순으로 HELD_MAX 개 — 넘치면 **낮은 판부터** 버린다(가장 높은 보류가 밀려나 기준이 내려가지 않게 · 점검 A3-08).
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -17,7 +25,7 @@ import { atomicWriteFileSync } from '../util/atomicWrite.js';
 import { makeJsonFileReader } from '../util/jsonFileRead.js';
 import { registerStateFile } from '../util/stateFiles.js';
 import { getPackageDir } from '../upgrade/packageSettings.js';
-import { BODY_NAME_RE, bodyName, manifestName, isBundleVersion, cmpVersion, LIMITS } from './bundleDoc.js';
+import { bodyName, manifestName, isBundleVersion, cmpVersion, LIMITS } from './bundleDoc.js';
 
 export const STATE_NAME = registerStateFile('secfeed-state.json');
 const STATE_FILE = () => path.join(config.configDir, 'secfeed-state.json');   // ⚠ 리터럴 형태 유지 — scripts/config-doc.mjs 가 이 모양으로 찾는다
@@ -25,13 +33,16 @@ export const HELD_MAX = 50;
 let _dirForTest = null;
 export function _setSecfeedDirForTest(d) { _dirForTest = d; }
 export const secfeedDir = () => _dirForTest || path.join(getPackageDir(), 'secfeed');
-export const SLOTS = Object.freeze(['current', 'previous']);
+/** 판 폴더 이름 — `v-<판>-<sha256 앞 8자>`. */
+export const SLOT_DIR_RE = /^v-(\d{1,9}\.\d{1,9}\.\d{1,9})-([0-9a-f]{8})$/;
+export const slotDirName = (version, sha256) => `v-${version}-${String(sha256).slice(0, 8)}`;
 
 /* ───────── 상태 파일 ───────── */
 
-const EMPTY = Object.freeze({ v: 1, current: null, previous: null, held: [], lastCheck: null, autoBlock: null });
-const META_KEYS = ['version', 'sha256', 'size', 'keyId', 'appliedAt', 'how', 'by'];
+const EMPTY = Object.freeze({ v: 2, current: null, previous: null, held: [], lastCheck: null, autoBlock: null });
+const META_KEYS = ['version', 'sha256', 'size', 'keyId', 'createdAt', 'appliedAt', 'how', 'by', 'dir'];
 const HOWS = ['fetch', 'import', 'rollback'];
+const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
 
 function normMeta(m) {
   if (!m || typeof m !== 'object' || !isBundleVersion(m.version)) return null;
@@ -39,23 +50,32 @@ function normMeta(m) {
   o.sha256 = /^[0-9a-f]{64}$/.test(String(o.sha256 || '')) ? o.sha256 : null;
   o.size = Number.isSafeInteger(o.size) && o.size > 0 ? o.size : null;
   o.keyId = typeof o.keyId === 'string' ? o.keyId.slice(0, 40) : null;
+  o.createdAt = typeof o.createdAt === 'string' && o.createdAt.length <= 40 && ISO_RE.test(o.createdAt) ? o.createdAt : null;
   o.appliedAt = Number.isSafeInteger(o.appliedAt) ? o.appliedAt : null;
   o.how = HOWS.includes(o.how) ? o.how : null;
   o.by = typeof o.by === 'string' ? o.by.slice(0, 64) : null;
+  // 폴더 이름은 판 · 해시에서 다시 만든다(파일에 적힌 이름으로 다른 폴더를 가리키게 하지 못한다)
+  o.dir = o.sha256 ? slotDirName(o.version, o.sha256) : null;
   return o;
+}
+/** 보류를 판이 높은 순으로 정리(겹침 제거 · 상한 — 낮은 판부터 버린다). */
+function normHeld(list) {
+  const seen = new Set(); const out = [];
+  for (const h of Array.isArray(list) ? list : []) {
+    if (!h || !isBundleVersion(h.version) || seen.has(h.version)) continue;
+    seen.add(h.version);
+    out.push({ version: h.version, at: Number.isSafeInteger(h.at) ? h.at : null, by: typeof h.by === 'string' ? h.by.slice(0, 64) : null });
+  }
+  out.sort((a, b) => cmpVersion(b.version, a.version));
+  return out.slice(0, HELD_MAX);
 }
 export function normState(raw) {
   const s = { ...EMPTY, held: [] };
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return s;
   s.current = normMeta(raw.current);
   s.previous = normMeta(raw.previous);
-  const seen = new Set();
-  for (const h of Array.isArray(raw.held) ? raw.held : []) {
-    if (!h || !isBundleVersion(h.version) || seen.has(h.version)) continue;
-    seen.add(h.version);
-    s.held.push({ version: h.version, at: Number.isSafeInteger(h.at) ? h.at : null, by: typeof h.by === 'string' ? h.by.slice(0, 64) : null });
-  }
-  s.held = s.held.slice(-HELD_MAX);
+  if (s.previous && s.current && s.previous.version === s.current.version) s.previous = null;   // 앞 판이 지금 판과 같은 판일 수 없다(점검 A3-04)
+  s.held = normHeld(raw.held);
   if (raw.lastCheck && typeof raw.lastCheck === 'object') {
     const c = raw.lastCheck;
     s.lastCheck = {
@@ -71,65 +91,109 @@ export function normState(raw) {
 }
 
 const _reader = makeJsonFileReader(() => STATE_FILE(), { tag: 'secfeed-state' });
-let _state = null; let _readErr = '';
+let _state = null; let _sig = null; let _readErr = ''; let _diskFloor = null;
 
-/** @returns {{ state, unreadable: boolean, readError: string }} */
+/** 파일 서명(inode · 크기 · 수정 시각) — 바뀌면 다시 읽는다. ENOENT 만 '없음'. */
+function fileSig() {
+  try { const st = fs.statSync(STATE_FILE()); return `${st.ino}:${st.size}:${st.mtimeMs}`; } catch (e) { return e?.code === 'ENOENT' ? 'missing' : `err:${e?.code || '?'}`; }
+}
+function writeStateFile(next) {
+  atomicWriteFileSync(STATE_FILE(), `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
+  _state = next; _sig = fileSig(); _reader.reset();
+}
+/** 손상 보존본(<상태 파일>.corrupt.*)이 남아 있는가. */
+function hasCorruptCopies() {
+  const base = path.basename(STATE_FILE());
+  try { return fs.readdirSync(path.dirname(STATE_FILE())).some((n) => n.startsWith(`${base}.corrupt`)); } catch { return false; }
+}
+/** 디스크를 기준 판으로 삼는 멈춤 코드(상태 파일을 잃었다). */
+export const BLOCK_CODES = new Set(['state-missing', 'state-corrupt']);
+const maxDiskVersion = (disk) => disk.reduce((m, d) => (m == null || cmpVersion(d.version, m) > 0 ? d.version : m), null);
+const blockMissing = () => ({ code: 'state-missing', at: Date.now(), reason: '상태 파일(보류 목록 포함)이 없는데 보관한 꾸러미가 남아 있습니다 — 되돌렸던 판을 다시 적용하지 않도록, 관리자가 지금 확인 · 파일로 가져오기 · 앞 판으로 중 하나를 하기 전까지 자동 적용을 멈춥니다' });
+const blockCorrupt = () => ({ code: 'state-corrupt', at: Date.now(), reason: '상태 파일(보류 목록 포함)이 손상돼 보존하고 새로 시작했습니다 — 되돌렸던 판을 다시 적용하지 않도록, 관리자가 지금 확인 · 파일로 가져오기 · 앞 판으로 중 하나를 하기 전까지 자동 적용을 멈춥니다' });
+
+/**
+ * @returns {{ state, unreadable: boolean, readError: string, diskFloor: string|null }}
+ *   diskFloor — 상태 파일이 없거나 손상이라 새로 시작했을 때 디스크 판 폴더 가운데 가장 높은 판(자동으로 그보다 낮은 판을 받지 않게). 정상이면 null.
+ */
 export function readState() {
-  if (_state) return { state: _state, unreadable: false, readError: '' };
+  const sig = fileSig();
+  if (_state && sig === _sig) return { state: _state, unreadable: false, readError: '', diskFloor: _diskFloor };
+  if (sig.startsWith('err:') && !_reader.due()) return { state: _state || normState(null), unreadable: true, readError: _readErr || sig.slice(4), diskFloor: _diskFloor };
   const r = _reader.read();
-  if (r.kind === 'read-error') { _readErr = String(r.error?.code || 'read-error').slice(0, 32); return { state: normState(null), unreadable: true, readError: _readErr }; }
+  if (r.kind === 'read-error') { _readErr = String(r.error?.code || 'read-error').slice(0, 32); return { state: _state || normState(null), unreadable: true, readError: _readErr, diskFloor: _diskFloor }; }
   _readErr = '';
-  if (r.kind === 'corrupt') {
-    // 보류 목록을 잃었을 수 있다 — 관리자가 손으로 확인하기 전까지 자동 적용하지 않는다
-    _state = { ...normState(null), autoBlock: { code: 'state-corrupt', at: Date.now(), reason: '상태 파일(보류 목록 포함)이 손상돼 보존하고 새로 시작했습니다 — 되돌렸던 판을 다시 적용하지 않도록, 관리자가 지금 확인 · 가져오기 · 앞 판으로 중 하나를 하기 전까지 자동 적용을 멈춥니다' } };
-    try { atomicWriteFileSync(STATE_FILE(), `${JSON.stringify(_state, null, 2)}\n`, { mode: 0o600 }); } catch { /* 다음 쓰기에서 */ }
-    return { state: _state, unreadable: false, readError: '' };
+  if (r.kind === 'ok') {
+    _state = normState(r.value); _sig = sig;
+    // 손상 · 없음으로 멈춘 뒤 다시 쓴 상태 파일이면(재시작 포함) 기준 판은 계속 디스크 판 폴더에서 — 관리자가 손으로 확인할 때까지
+    _diskFloor = BLOCK_CODES.has(_state.autoBlock?.code) ? maxDiskVersion(listSlotDirs()) : null;
+    return { state: _state, unreadable: false, readError: '', diskFloor: _diskFloor };
   }
-  _state = r.kind === 'ok' ? normState(r.value) : normState(null);
-  return { state: _state, unreadable: false, readError: '' };
+  // 손상 · 없음 — 새로 시작한다. 단 디스크에 판 폴더(또는 손상 보존본)가 있으면 새 설치가 아니다
+  const disk = listSlotDirs();
+  _diskFloor = maxDiskVersion(disk);
+  const block = r.kind === 'corrupt' ? blockCorrupt() : (disk.length || hasCorruptCopies() ? blockMissing() : null);
+  _state = { ...normState(null), autoBlock: block };
+  _sig = sig;
+  if (block) { try { writeStateFile(_state); } catch { /* 메모리에는 멈춤이 있다 — 다음 기동도 보존본 · 판 폴더로 다시 멈춘다 */ } }
+  return { state: _state, unreadable: false, readError: '', diskFloor: _diskFloor };
 }
 
-/** 상태를 고친다(읽기 오류면 거절 — 원본을 덮지 않는다). fn(state) → 새 state. */
+/** 상태를 고친다(확정 지점). 읽기 오류면 거절(원본을 덮지 않는다). 쓰기 직전에 파일이 바뀌었으면 다시 읽은 것 위에 고친다. fn(state) → 새 state. */
 export function updateState(fn) {
   const r = readState();
   if (r.unreadable) throw Object.assign(new Error(`상태 파일(${STATE_NAME})을 읽지 못해(${r.readError}) 바꾸지 않았습니다 — 원본은 그대로 있습니다`), { code: 'state-unreadable', status: 503 });
   const next = normState(fn(structuredClone(r.state)));
-  atomicWriteFileSync(STATE_FILE(), `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
-  _state = next; _reader.reset();
+  writeStateFile(next);
   return next;
 }
 
 export const maxHeld = (state) => state.held.reduce((m, h) => (m == null || cmpVersion(h.version, m) > 0 ? h.version : m), null);
-export const isHeld = (state, version) => state.held.some((h) => h.version === version);
+/** 보류 판정은 숫자로(글자 비교 아님 — 점검 A1-05). */
+export const isHeld = (state, version) => state.held.some((h) => cmpVersion(h.version, version) === 0);
+/** 보류에 더한다(이미 있으면 그대로 · 정렬과 상한은 normState 가). */
+export function addHeld(state, version, at, by) {
+  if (version && !isHeld(state, version)) state.held.push({ version, at, by });
+  return state;
+}
 
-/* ───────── 디스크 칸 ───────── */
+/* ───────── 디스크 판 폴더 ───────── */
 
 function lstatKind(p) {
   try { const st = fs.lstatSync(p); return st.isSymbolicLink() ? 'symlink' : st.isDirectory() ? 'dir' : st.isFile() ? 'file' : 'other'; } catch (e) { return e?.code === 'ENOENT' ? 'missing' : 'error'; }
 }
 
+/** 디스크의 판 폴더 목록(이름 형식이 맞고 진짜 폴더인 것만). */
+export function listSlotDirs() {
+  let names = [];
+  try { names = fs.readdirSync(secfeedDir()); } catch { return []; }
+  const out = [];
+  for (const n of names) {
+    const m = SLOT_DIR_RE.exec(n);
+    if (!m || !isBundleVersion(m[1])) continue;
+    if (lstatKind(path.join(secfeedDir(), n)) !== 'dir') continue;
+    out.push({ dir: n, version: m[1], sha8: m[2] });
+  }
+  return out;
+}
+
 /**
- * 칸 하나를 읽는다(검증은 부르는 쪽 — bundleDoc.verifyBundle).
- * @returns {{ empty: true } | { version, body: Buffer, manifestText: string } | { error: string }}
+ * 상태 메타가 가리키는 판 폴더를 읽는다(검증은 부르는 쪽 — bundleDoc.verifyBundle).
+ * @returns {{ empty: true } | { version, body: Buffer, manifestText: string } | { error: string, missing?: true }}
  */
-export function readSlot(slot) {
-  if (!SLOTS.includes(slot)) return { error: '모르는 칸' };
-  const dir = path.join(secfeedDir(), slot);
+export function readSlot(meta) {
+  if (!meta) return { empty: true };
+  if (!meta.dir || !SLOT_DIR_RE.test(meta.dir)) return { error: '보관 폴더 이름이 틀렸습니다' };
+  const dir = path.join(secfeedDir(), meta.dir);
   const k = lstatKind(dir);
-  if (k === 'missing') return { empty: true };
-  if (k !== 'dir') return { error: `${slot} 칸이 폴더가 아닙니다(${k}) — 쓰지 않습니다` };
-  let names;
-  try { names = fs.readdirSync(dir); } catch (e) { return { error: `${slot} 칸을 읽지 못했습니다(${e?.code || '오류'})` }; }
-  const bodies = names.filter((n) => BODY_NAME_RE.test(n));
-  if (!bodies.length) return { empty: true };
-  if (bodies.length > 1) return { error: `${slot} 칸에 본체가 둘 이상 있습니다` };
-  const version = BODY_NAME_RE.exec(bodies[0])[1];
-  const bp = path.join(dir, bodyName(version)); const mp = path.join(dir, manifestName(version));
+  if (k === 'missing') return { error: `보관한 꾸러미 폴더(${meta.dir})가 없습니다 — 패키지 폴더가 바뀌었거나 지워졌습니다`, missing: true };
+  if (k !== 'dir') return { error: `보관 폴더가 폴더가 아닙니다(${k}) — 쓰지 않습니다` };
+  const bp = path.join(dir, bodyName(meta.version)); const mp = path.join(dir, manifestName(meta.version));
   for (const p of [bp, mp]) { const kk = lstatKind(p); if (kk !== 'file') return { error: `${path.basename(p)} 가 일반 파일이 아닙니다(${kk})` }; }
   try {
-    if (fs.statSync(bp).size > LIMITS.bodyGzBytes || fs.statSync(mp).size > LIMITS.manifestBytes) return { error: `${slot} 칸의 파일이 상한보다 큽니다` };
-    return { version, body: fs.readFileSync(bp), manifestText: fs.readFileSync(mp, 'utf8') };
-  } catch (e) { return { error: `${slot} 칸 파일을 읽지 못했습니다(${e?.code || '오류'})` }; }
+    if (fs.statSync(bp).size > LIMITS.bodyGzBytes || fs.statSync(mp).size > LIMITS.manifestBytes) return { error: '보관 파일이 상한보다 큽니다' };
+    return { version: meta.version, body: fs.readFileSync(bp), manifestText: fs.readFileSync(mp, 'utf8') };
+  } catch (e) { return { error: `보관 파일을 읽지 못했습니다(${e?.code || '오류'})` }; }
 }
 
 function ensureBase() {
@@ -139,49 +203,71 @@ function ensureBase() {
   if (k !== 'dir') throw Object.assign(new Error(`꾸러미 폴더가 폴더가 아닙니다(${k})`), { code: 'store' });
   return base;
 }
-function rmSlot(base, slot) {
-  const p = path.join(base, slot);
+function rmEntry(base, name) {
+  const p = path.join(base, name);
   const k = lstatKind(p);
   if (k === 'missing') return;
   if (k === 'symlink' || k === 'file' || k === 'other') { fs.unlinkSync(p); return; }   // 링크는 따라가지 않고 링크만 지운다
   fs.rmSync(p, { recursive: true, force: true });
 }
+function writeSynced(file, data) {
+  const fd = fs.openSync(file, 'wx', 0o640);
+  try { fs.writeSync(fd, data); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+}
+function fsyncDir(dir) {
+  let fd = null;
+  try { fd = fs.openSync(dir, 'r'); fs.fsyncSync(fd); } catch { /* 폴더 fsync 를 못 하는 파일 시스템 — 파일 fsync 는 했다 */ } finally { if (fd != null) try { fs.closeSync(fd); } catch { /* */ } }
+}
 
-/** 새 판을 current 로(옛 current → previous · 옛 previous 는 지운다). 검증은 부르는 쪽이 이미 했다. */
-export function installNew({ version, body, manifestText }) {
-  if (!isBundleVersion(version)) throw new Error('꾸러미 판 형식이 아닙니다');
+/**
+ * 검증된 판을 판 폴더에 쓴다 — **확정이 아니다**(상태 파일이 가리킬 때 쓰인다). 같은 이름 폴더가 있으면(같은 판 · 같은 해시 — 수리) 새로 쓴 것으로 바꾼다.
+ * @returns {string} 폴더 이름
+ */
+export function writeSlotDir({ version, sha256, body, manifestText }) {
+  if (!isBundleVersion(version) || !/^[0-9a-f]{64}$/.test(String(sha256 || ''))) throw new Error('꾸러미 판 · 해시 형식이 아닙니다');
   const base = ensureBase();
-  const inc = path.join(base, `.incoming-${process.pid}-${Date.now().toString(36)}`);
+  const name = slotDirName(version, sha256);
+  const inc = path.join(base, `.incoming-${process.pid}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`);
   fs.mkdirSync(inc, { mode: 0o750 });
   try {
-    fs.writeFileSync(path.join(inc, bodyName(version)), body, { mode: 0o640, flag: 'wx' });
-    fs.writeFileSync(path.join(inc, manifestName(version)), manifestText, { mode: 0o640, flag: 'wx' });
-    rmSlot(base, 'previous');
-    if (lstatKind(path.join(base, 'current')) === 'dir') fs.renameSync(path.join(base, 'current'), path.join(base, 'previous'));
-    else rmSlot(base, 'current');
-    fs.renameSync(inc, path.join(base, 'current'));
+    writeSynced(path.join(inc, bodyName(version)), body);
+    writeSynced(path.join(inc, manifestName(version)), manifestText);
+    fsyncDir(inc);
+    const target = path.join(base, name);
+    if (lstatKind(target) !== 'missing') {
+      // 같은 판 다시 받기(수리) — 옛 폴더를 옆으로 치운 뒤 바꾼다(되돌릴 수 있게 · 기동 때 .old-* 는 정리)
+      const old = path.join(base, `.old-${process.pid}-${Date.now().toString(36)}`);
+      fs.renameSync(target, old);
+      try { fs.renameSync(inc, target); } catch (e) { try { fs.renameSync(old, target); } catch { /* */ } throw e; }
+      try { fs.rmSync(old, { recursive: true, force: true }); } catch { /* 기동 때 정리 */ }
+    } else fs.renameSync(inc, target);
+    fsyncDir(base);
+    return name;
   } catch (e) {
     try { fs.rmSync(inc, { recursive: true, force: true }); } catch { /* */ }
     throw e;
   }
 }
 
-/** 앞 판으로 — current 를 지우고 previous 를 current 로. */
-export function swapToPrevious() {
-  const base = ensureBase();
-  if (lstatKind(path.join(base, 'previous')) !== 'dir') throw Object.assign(new Error('앞 판이 없습니다'), { code: 'no-previous' });
-  rmSlot(base, 'current');
-  fs.renameSync(path.join(base, 'previous'), path.join(base, 'current'));
-}
-
-/** 남은 .incoming-* 정리(기동 때 — 지난 실행이 쓰다 멈춘 것). */
-export function cleanIncoming() {
+/**
+ * 상태 파일이 가리키지 않는 판 폴더 · 남은 `.incoming-*` · `.old-*` 를 지운다. 상태를 못 읽었거나 상태가 없어 멈춘 동안에는 판 폴더를 지우지 않는다
+ * (그 폴더가 기준 판의 근거다). @returns {number} 지운 수
+ */
+export function gcSlots() {
+  const rs = readState();
   let names = [];
   try { names = fs.readdirSync(secfeedDir()); } catch { return 0; }
+  const keepDirs = !rs.unreadable && !BLOCK_CODES.has(rs.state.autoBlock?.code);
+  const live = new Set([rs.state.current?.dir, rs.state.previous?.dir].filter(Boolean));
   let n = 0;
-  for (const nm of names) if (nm.startsWith('.incoming-')) { try { rmSlot(secfeedDir(), nm); n++; } catch { /* */ } }
+  for (const nm of names) {
+    const tmp = nm.startsWith('.incoming-') || nm.startsWith('.old-');
+    const orphan = keepDirs && SLOT_DIR_RE.test(nm) && !live.has(nm);
+    if (!tmp && !orphan) continue;
+    try { rmEntry(secfeedDir(), nm); n++; } catch { /* 다음 정리에서 */ }
+  }
   return n;
 }
 
 /** 시험 전용. */
-export function _resetSecfeedStoreForTest() { _state = null; _readErr = ''; _reader.reset(); }
+export function _resetSecfeedStoreForTest() { _state = null; _sig = null; _readErr = ''; _diskFloor = null; _reader.reset(); }

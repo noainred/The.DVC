@@ -14,7 +14,10 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { keyIdOf, spkiBase64Of } from '../server/src/upgrade/signatureCore.js';
-import { insideGitTree, addPublicKeyEntry } from './release-keygen.mjs';
+import { insideGitTree, addPublicKeyEntry, addToIssue } from './release-keygen.mjs';
+
+/** 서명 비밀을 두는 GitHub Environment — 배포 브랜치 규칙 = main 만(점검 A1-02 · 워크플로 publish 잡의 environment 와 같다). */
+export const SECFEED_ENVIRONMENT = 'secfeed-publish';
 
 export const DEFAULT_OUT_DIR = path.join(os.homedir(), '.vmware-portal-secfeed-keys');
 
@@ -34,6 +37,9 @@ function main() {
     process.exit(o.unknown ? 1 : 0);
   }
   const outDir = path.resolve(o['out-dir'] || DEFAULT_OUT_DIR);
+  // 생성 **전에** 대상을 검사한다 — 릴리스 키 목록 등 다른 파일이면 키를 만들지 않는다(점검 A1-03)
+  const addIssue = addToIssue(o['add-to'], 'secfeed');
+  if (addIssue) { console.error(addIssue); process.exit(1); }
   const repo = insideGitTree(outDir);
   if (repo) { console.error(`개인키를 git 작업 트리(${repo}) 안에 쓰지 않습니다 — 저장소 밖 폴더를 --out-dir 로 지정하세요.`); process.exit(1); }
   fs.mkdirSync(outDir, { recursive: true, mode: 0o700 });
@@ -49,9 +55,11 @@ function main() {
   if (o['add-to']) { addPublicKeyEntry(path.resolve(o['add-to']), entry); console.log(`  → ${o['add-to']} 에 공개키를 추가했습니다(커밋 · PR 하세요 — 포탈 릴리스로 나가야 포탈이 믿습니다).`); }
   console.log('\n다음 할 일:');
   console.log('  1) 공개키 항목을 server/src/secfeed/secfeed-signing-keys.json 에 넣어 PR → 포탈 릴리스(설치된 포탈이 그 판으로 올라간 뒤부터 꾸러미를 받는다).');
-  console.log('  2) GitHub › Settings › Secrets and variables › Actions 에 SECFEED_SIGNING_KEY 로 개인키 파일 내용을 등록');
-  console.log(`     (gh CLI: gh secret set SECFEED_SIGNING_KEY < "${file}"). ⚠ RELEASE_SIGNING_KEY 와 다른 비밀이다.`);
-  console.log('  3) 개인키 파일을 오프라인 매체에 백업하고, 등록 · 백업이 끝나면 이 PC 에서 지우는 것을 권장합니다.');
+  console.log(`  2) GitHub › Settings › Environments 에 '${SECFEED_ENVIRONMENT}' 를 만들고 Deployment branches 를 'Selected branches' → main 하나로 제한`);
+  console.log(`     (저장소 비밀은 어느 브랜치의 워크플로든 읽을 수 있다 — Environment 비밀은 그 브랜치 규칙을 지난 잡만 읽는다).`);
+  console.log(`  3) 그 Environment 의 비밀 SECFEED_SIGNING_KEY 로 개인키 파일 내용을 등록`);
+  console.log(`     (gh CLI: gh secret set SECFEED_SIGNING_KEY --env ${SECFEED_ENVIRONMENT} < "${file}"). ⚠ RELEASE_SIGNING_KEY 와 다른 비밀이다 · 저장소 비밀(Actions)에는 두지 않는다.`);
+  console.log('  4) 개인키 파일을 오프라인 매체에 백업하고, 등록 · 백업이 끝나면 이 PC 에서 지우는 것을 권장합니다.');
 }
 
 const realOf = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };

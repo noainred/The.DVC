@@ -9,16 +9,60 @@
  * - 키는 **전용 키**(env SECFEED_SIGNING_KEY — 포탈 릴리스 키 RELEASE_SIGNING_KEY 가 아니다). 그 keyId 가 꾸러미 신뢰 목록에 있고 회수되지 않았고,
  *   **포탈 릴리스 키 목록에는 없어야** 한다(겹치면 거부 — 받는 쪽 trust.js 와 같은 판정).
  * - 서명 뒤 받는 쪽과 같은 코드(verifyBundle)로 다시 검증하고 포인터(secfeed-v<형식 판>.json)를 쓴다. 개인키는 출력 · 저장하지 않는다.
+ * - **판 · 시각은 받기 잡이 정한 값을 그대로 믿지 않는다**(점검 A1-01): 판은 이 실행 번호(GITHUB_RUN_NUMBER) · 오늘 또는 어제(UTC)로 다시 계산한 값과 같아야 하고,
+ *   머리의 만든 시각은 [지금 − 6시간, 지금 + 10분], 출처의 fetchedAt · lastOkAt · baseAt 은 만든 시각을 넘지 않아야 한다 — 먼 미래 판 하나가 전 포탈과
+ *   게시 단계를 굳히는 길(이후 정상 판이 전부 '낮은 판')을 서명 단계에서 막는다.
+ * - 거부 목록(packaging/secfeed-bundle/deny-names.txt — 새 체크아웃의 파일)으로 원격 접속 도구 이름을 다시 거른다(점검 A2-07 — 받기 잡만 거르면 신뢰 경계 밖 집행).
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { buildManifest, signManifest, serializeEnvelope, keyIdOf } from '../server/src/upgrade/signatureCore.js';
-import { bodyName, manifestName, pointerName, buildPointer, verifyBundle, parseBody, BODY_NAME_RE, isBundleVersion, sha256Of } from '../server/src/secfeed/bundleDoc.js';
+import { bodyName, manifestName, pointerName, buildPointer, verifyBundle, parseBody, BODY_NAME_RE, isBundleVersion, sha256Of, SECFEED_PRODUCT, versionFor } from '../server/src/secfeed/bundleDoc.js';
 import { buildSecfeedTrust, SECFEED_KEYS_FILE, RELEASE_KEYS_FILE } from '../server/src/secfeed/trust.js';
+import { parseDenyList } from '../packaging/secfeed-bundle/sources.mjs';
 
 const DOC = 'docs/design/secfeed-bundle/README.md';
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+export const DENY_FILE = path.join(ROOT, 'packaging/secfeed-bundle/deny-names.txt');
+const DAY = 86_400_000;
+/** 만든 시각 허용 창 — 받기 잡(최대 20분) 뒤 곧바로 서명한다. 실패한 잡만 며칠 뒤 다시 돌리면 거부된다(전체를 다시 돌릴 것). */
+export const BUILT_WINDOW = Object.freeze({ pastMs: 6 * 3_600_000, futureMs: 10 * 60_000 });
+const RUN_RE = /^[0-9]{1,9}$/;
+
+/**
+ * 받기 잡이 남긴 본체의 판 · 시각 · 이름이 이 서명 실행과 맞는가(순수 — 점검 A1-01 · A2-07).
+ * @returns {string[]} 문제 목록(비면 통과)
+ */
+export function consistencyIssues({ version, doc, env = process.env, now = new Date(), deny = new Set() }) {
+  const problems = [];
+  const run = String(env.GITHUB_RUN_NUMBER ?? '');
+  if (!RUN_RE.test(run)) problems.push('실행 번호(GITHUB_RUN_NUMBER)가 없거나 형식이 아니어서 판을 대조할 수 없습니다 — 서명하지 않습니다');
+  else {
+    const want = [versionFor({ date: now, run }), versionFor({ date: new Date(now.getTime() - DAY), run })];
+    if (!want.includes(version)) problems.push(`판(${version})이 이 실행으로 계산한 판(${want.join(' 또는 ')})과 다릅니다 — 받기 잡이 정한 판을 그대로 서명하지 않습니다`);
+  }
+  const nowMs = now.getTime();
+  const built = typeof doc?.builtAt === 'string' ? Date.parse(doc.builtAt) : NaN;
+  if (!Number.isFinite(built) || built < nowMs - BUILT_WINDOW.pastMs || built > nowMs + BUILT_WINDOW.futureMs) {
+    problems.push(`만든 시각(${String(doc?.builtAt).slice(0, 40)})이 허용 창(지금 − 6시간 ~ 지금 + 10분) 밖입니다`);
+  } else {
+    const d = new Date(built);
+    const ymd = `${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, '0')}${String(d.getUTCDate()).padStart(2, '0')}`;
+    if (String(version).split('.')[1] !== ymd) problems.push(`판의 날짜(${version})가 만든 시각(${doc.builtAt})의 UTC 날짜와 다릅니다`);
+    for (const x of doc.sources || []) {
+      for (const k of ['fetchedAt', 'lastOkAt', 'baseAt']) {
+        const t = typeof x[k] === 'string' ? Date.parse(x[k]) : NaN;
+        if (Number.isFinite(t) && t > built) problems.push(`출처 ${x.id} 의 ${k}(${x[k]})가 만든 시각보다 뒤입니다`);
+      }
+    }
+  }
+  const hit = new Set();
+  for (const it of doc?.rmm || []) for (const f of it.files || []) if (deny.has(f)) hit.add(f);
+  if (hit.size) problems.push(`거부 목록(deny-names.txt)의 실행 파일 이름이 실려 있습니다: ${[...hit].sort().slice(0, 10).join(', ')}`);
+  return problems;
+}
 
 /** env 값 → Ed25519 개인키. 실패 사유에 키 내용을 싣지 않는다. */
 export function secfeedKeyFromEnv(raw) {
@@ -42,7 +86,7 @@ export function preflightSecfeed({ env = process.env, keysFile = SECFEED_KEYS_FI
   const problems = [];
   let trust = null;
   try { trust = readTrust(keysFile, releaseKeysFile); } catch (e) { problems.push(e.message); }
-  if (trust?.fatal) problems.push(...trust.errors);
+  if (trust?.fatal) for (const e of trust.errors) problems.push(e);
   else if (trust && !trust.activeCount) problems.push(`꾸러미 신뢰 키 목록(server/src/secfeed/secfeed-signing-keys.json)에 쓸 수 있는 키가 없습니다 — 이 상태로 게시하면 포탈이 받지 않습니다(${DOC} '키 준비')`);
   let keyId = null; let key = null;
   try {
@@ -72,7 +116,7 @@ export function findBody(dist) {
   return { version, file: path.join(dist, names[0]) };
 }
 
-export async function signSecfeed({ dist, env = process.env, keysFile = SECFEED_KEYS_FILE, releaseKeysFile = RELEASE_KEYS_FILE, now = new Date() }) {
+export async function signSecfeed({ dist, env = process.env, keysFile = SECFEED_KEYS_FILE, releaseKeysFile = RELEASE_KEYS_FILE, now = new Date(), denyFile = DENY_FILE }) {
   const pre = preflightSecfeed({ env, keysFile, releaseKeysFile });
   if (!pre.ok) throw new Error(`서명 사전 점검 실패:\n  - ${pre.problems.join('\n  - ')}`);
   const { version, file } = findBody(dist);
@@ -80,8 +124,13 @@ export async function signSecfeed({ dist, env = process.env, keysFile = SECFEED_
   // 받기 잡이 남긴 자료를 받는 쪽 검증기로 먼저 읽는다 — 형식이 틀리면 서명하지 않는다
   const parsed = await parseBody(body, { version });
   if (!parsed.ok) throw new Error(`꾸러미 본체가 받는 쪽 검사를 지나지 못해 서명하지 않습니다(${parsed.code}) — ${parsed.reason}`);
+  // 판 · 시각 · 이름 대조(서명 잡 = 믿는 쪽이 다시 본다)
+  let deny;
+  try { deny = parseDenyList(fs.readFileSync(denyFile, 'utf8')); } catch (e) { throw new Error(`거부 목록(${path.basename(denyFile)})을 읽지 못해 서명하지 않습니다(${e.code || e.message})`); }
+  const issues = consistencyIssues({ version, doc: parsed.doc, env, now, deny });
+  if (issues.length) throw new Error(`꾸러미 대조 실패 — 서명하지 않습니다:\n  - ${issues.join('\n  - ')}`);
   const meta = { size: body.length, sha256: sha256Of(body) };
-  const manifest = buildManifest({ version, keyId: pre.keyId, createdAt: now.toISOString(), files: [{ name: bodyName(version), kind: 'other', platform: 'any', ...meta }] });
+  const manifest = buildManifest({ version, keyId: pre.keyId, createdAt: now.toISOString(), product: SECFEED_PRODUCT, files: [{ name: bodyName(version), kind: 'other', platform: 'any', ...meta }] });
   const text = serializeEnvelope(signManifest(manifest, pre.key));
   // 자기 검증 — 받는 쪽(포탈)과 같은 코드 · 같은 신뢰 판정으로
   const v = await verifyBundle({ manifestText: text, body, expectVersion: version }, pre.trust);

@@ -64,7 +64,8 @@
 - 설정 검증: 기한은 수(number)만 · 하루 뒤 ~ 365일 · 사유는 글자 · 보이는 글자 2자 이상 · 고른 대상 1만(통신 상한 안).
 - 수명표(`lifecycle.js`)는 **기억 기반**(`LIFECYCLE_SOURCE.verified='memory'`) — 판매사 공지로 확인하기 전까지 화면 · 보고에 그 사실을 밝힌다.
   v3.79: 보안 자료 꾸러미(`secfeed/` · 서명 검증된 endoflife.date 값)가 `config` 호출 op 'lifecycle' 로 표를 넘긴다(호출 수 다섯 그대로 · 지우기 아님 — table: null 은 내장 표로 바꿈).
-  보안 서비스가 `normLifecycleTable` 로 **다시 검사**(넘길 때 · DB 에서 읽을 때) · 판정은 꾸러미 표 먼저 → 없는 판만 내장 표 · 근거 글에 출처(`eolJudge` — 꾸러미가 없으면 글은 예전 그대로) · health · 현황의 `lifecycle` 은 지금 출처(`lifecycleSourceOf`) — 상세 `secfeed/CLAUDE.md`.
+  보안 서비스가 `normLifecycleTable` 로 **다시 검사**(넘길 때 · DB 에서 읽을 때) · 판정은 꾸러미 표 먼저 → 없는 판만 내장 표 · 현황 `lifecycle` 은 지금 출처.
+  읽은 값에 출처 · 판 번호 금지(출처는 `life` → '읽는 방법' 끝) · 읽은 칸(`f`) 저장 · **표가 바뀌면 다시 판정**(`scheduleRejudge`) — 상세 `secfeed/CLAUDE.md`.
 - 패턴(`patterns.js` · `builtin-patterns.json`)은 선언형 자료(자유 정규식 없음 · 오류 하나면 문서 전체 거부). 1차는 엔진만 — 수집한 자료에 적용하는 것은 침해 흔적 수집(다음 판).
 
 ## 라우트(`routes/api/osSecurity.js`)
