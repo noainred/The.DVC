@@ -11,6 +11,7 @@
  *   저장된 값을 다시 읽거나 관리자가 저장하면 돌아온다.
  * 받는 주소는 어느 출처(화면 · env · 패키지 주소에서 유도)든 **같은 주소 판정**을 지난다 — 유도한 주소도(계정 정보 · 루프백 거부 · 점검 A4-02).
  */
+import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../config.js';
 import { atomicWriteFileSync } from '../util/atomicWrite.js';
@@ -38,13 +39,20 @@ function fromRaw(raw) {
   return out;
 }
 
+function hasCorruptCopy() {
+  const base = path.basename(FILE());
+  try { return fs.readdirSync(path.dirname(FILE())).some((n) => n.startsWith(`${base}.corrupt`)); } catch { return false; }
+}
+
 function load() {
   if (_cache) return _cache;
   const r = _reader.read();
   if (r.kind === 'read-error') { _readErr = String(r.error?.code || 'read-error').slice(0, 32); _loadNote = '설정 파일을 읽지 못해 주기 확인을 멈추고 나머지는 기본값으로 둡니다(읽기 오류 — 원본은 그대로 · 30초마다 다시 읽음)'; return { ...DEFAULTS, auto: false }; }
   _readErr = '';
-  _loadNote = r.kind === 'corrupt' ? '설정 파일이 손상돼 보존했습니다 — 주기 확인을 멈추고 나머지는 기본값으로 둡니다(다시 저장하면 돌아옵니다)' : '';
-  _cache = r.kind === 'ok' ? fromRaw(r.value) : r.kind === 'corrupt' ? { ...DEFAULTS, auto: false } : { ...DEFAULTS };
+  // 손상이면 보존본으로 옮겨져 다음 기동은 '없음' 으로 본다 — 없음 + 손상 보존본이 있으면 손상과 같이(재시작 한 번으로 주기 확인이 켜지지 않게 · 반증 F6)
+  const corrupt = r.kind === 'corrupt' || (r.kind === 'missing' && hasCorruptCopy());
+  _loadNote = corrupt ? '설정 파일이 손상돼 보존했습니다 — 주기 확인을 멈추고 나머지는 기본값으로 둡니다(설정을 다시 저장하면 돌아옵니다)' : '';
+  _cache = r.kind === 'ok' ? fromRaw(r.value) : corrupt ? { ...DEFAULTS, auto: false } : { ...DEFAULTS };
   return _cache;
 }
 

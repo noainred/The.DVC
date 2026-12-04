@@ -99,7 +99,13 @@ function canon(v) {
   if (v && typeof v === 'object') return `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canon(v[k])}`).join(',')}}`;
   return JSON.stringify(v);
 }
+/**
+ * 해시 둘(반증 1회차 O1 — 매일 새 꾸러미가 같은 수명 자료여도 판 · 시각 · 라벨이 바뀌어 전 대상 행을 다시 썼다):
+ *  - 전체 해시(hash = table + meta): **대조 · 보내기** 기준 — 판 · 라벨이 바뀌면 보안 서비스에 넘긴다(화면의 '지금 표' 가 새 판을 말하게).
+ *  - 표 해시(tableHash = table 만): **다시 판정 · 항목 life.hash** 기준 — 표가 같으면 다시 판정하지 않고 행도 바뀌지 않는다.
+ */
 export const lifecycleHash = (norm) => crypto.createHash('sha256').update(canon({ table: norm.table, meta: norm.meta })).digest('hex');
+export const lifecycleTableHash = (table) => crypto.createHash('sha256').update(canon(table)).digest('hex');
 
 /**
  * 꾸러미 수명 표 검사 · 정규화(순수). table = { linux: { id: { 판: 'YYYY-MM-DD' } }, windows: { 빌드: [이름, 'YYYY-MM-DD'] } } · meta = { version, builtAt, label }.
@@ -142,22 +148,23 @@ export function normLifecycleTable(table, meta) {
   if (!ISO_AT_RE.test(builtAt)) return { ok: false, reason: '수명 표 출처의 만든 시각 형식이 틀렸습니다' };
   if (!label.trim() || label.length > L.labelLen || CTRL.test(label)) return { ok: false, reason: '수명 표 출처 이름이 틀렸습니다' };
   const norm = { table: { linux, windows }, meta: { version, builtAt, label } };
-  return { ok: true, ...norm, hash: lifecycleHash(norm) };
+  return { ok: true, ...norm, hash: lifecycleHash(norm), tableHash: lifecycleTableHash(norm.table) };
 }
 
 /** 지금 쓰는 수명 표 출처(화면 · health). stored = normLifecycleTable 결과(ok) 또는 null. */
 export function lifecycleSourceOf(stored) {
-  if (!stored?.ok) return { ...LIFECYCLE_SOURCE, hash: null };
-  return { kind: 'bundle', verified: 'source', label: `${stored.meta.label} — 꾸러미에 없는 판은 내장 표(기억 기준)`, version: stored.meta.version, builtAt: stored.meta.builtAt, hash: stored.hash };
+  if (!stored?.ok) return { ...LIFECYCLE_SOURCE, hash: null, tableHash: null };
+  return { kind: 'bundle', verified: 'source', label: `${stored.meta.label} — 꾸러미에 없는 판은 내장 표(기억 기준)`, version: stored.meta.version, builtAt: stored.meta.builtAt, hash: stored.hash, tableHash: stored.tableHash };
 }
 
 /**
  * 판정 항목 하나가 **어느 수명 표로** 판정됐는지의 글(보안 서비스가 target · check 보기의 '읽는 방법' 줄 끝에 붙인다 — 화면은 그 칸을 이미 보인다).
- * basis = 항목의 life({ src, hash }) — 없으면 v3.78 저장분(그때는 내장 표뿐)으로 본다. life = 지금 표(normLifecycleTable 결과 또는 null).
+ * basis = 항목의 life({ src, hash = 그때의 **표 해시** }) — 없으면 v3.78 저장분(그때는 내장 표뿐)으로 본다. life = 지금 표(normLifecycleTable 결과 또는 null).
+ * 판 · 라벨만 바뀌고 표가 같으면 같은 표로 본다(라벨은 지금 판을 말한다 — 표 자료가 같다).
  * 그때의 표 해시가 지금 표와 다르면 그 사실을 밝힌다(다시 판정하지 못한 항목 — 읽은 칸이 저장되지 않은 옛 판정 · 다시 판정이 도는 중 — hasFields 로 가른다).
  */
 export function lifeBasisText(basis, life, { hasFields = false } = {}) {
-  const cur = life?.ok ? life.hash : null;
+  const cur = life?.ok ? life.tableHash : null;
   const src = basis ? (basis.src ?? null) : 'builtin';
   const hash = basis ? (basis.hash ?? null) : null;
   let what;

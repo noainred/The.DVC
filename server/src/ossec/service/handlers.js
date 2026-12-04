@@ -57,8 +57,14 @@ const parseItems = (s) => { try { const a = JSON.parse(s); return Array.isArray(
 const storeItem = (i) => ({ id: i.id, r: i.result, o: i.observed ?? null, ...(i.reason ? { why: i.reason } : {}),
   ...(i.fields && Object.hasOwn(LIFE_CHECKS, i.id) ? { f: i.fields } : {}), ...(i.life ? { ls: i.life.src ?? null, lh: i.life.hash ?? null } : {}) });
 const isPlain = (o) => !!o && typeof o === 'object' && !Array.isArray(o);
-/** 수명 표를 바꾼 뒤 다시 판정 — 한 조각의 시간(ms). 조각 사이에 이벤트 루프를 내준다(health 가 시한을 넘기지 않게). */
+/**
+ * 수명 표를 바꾼 뒤 다시 판정 — 한 조각의 예산(ms · **커밋 포함**)과 조각당 행 상한. 조각 사이에 이벤트 루프를 내준다(health 가 시한을 넘기지 않게).
+ * 이 DB 는 PRAGMA 를 바꾸지 않아(기본 저널 · synchronous FULL) 커밋마다 fsync 가 든다 — 반증 O1 실측: 작업 예산 15ms 에 커밋이 더해져 루프 지연 28~34ms.
+ * 그래서 다음 조각의 작업 예산 = 예산 − 직전 커밋 시간(최소 REJUDGE_MIN_WORK_MS) · 행 상한으로 커밋 크기를 묶는다.
+ */
 const REJUDGE_SLICE_MS = 15;
+const REJUDGE_MIN_WORK_MS = 2;
+const REJUDGE_MAX_ROWS = 400;
 
 function validTarget(t) {
   if (!t || typeof t !== 'object') throw bad('대상이 없습니다');
@@ -153,7 +159,7 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
    * ── 수명 표가 바뀐 뒤 다시 판정(v3.79 점검 A5-02) ────────────────────────────────────────────────
    * 저장된 수명 항목(L-PT-02 · W-PT-02)에 읽은 칸(f)이 있으면 지금 표로 다시 판정하고 요약 칸을 고친다(judge.js rejudgeLifecycle — 판정 코어 하나).
    * 시각은 그 행의 수집 시각(표만 바꾼 재판정) · 기록(history) · 지난 판정(prev_*)은 고치지 않는다 · 읽은 칸이 없는 옛 저장분은 다음 점검 때.
-   * 시간 조각(REJUDGE_SLICE_MS)마다 트랜잭션 하나 + setImmediate 양보 — 6천 대여도 health 가 막히지 않게. 조각 안에서 행을 새로 읽고 바로 쓰므로(동기)
+   * 시간 조각(REJUDGE_SLICE_MS — 커밋 포함 · 행 상한)마다 트랜잭션 하나 + setImmediate 양보 — 6천 대여도 health 가 막히지 않게. 조각 안에서 행을 새로 읽고 바로 쓰므로(동기)
    * 그 사이 들어온 수집 결과를 덮지 않는다(at 도 대조). 새 표가 오면 도는 일을 버리고 처음부터(세대).
    */
   const rejudge = { state: 'idle', gen: 0, total: 0, done: 0, changed: 0, at: null, error: null };
@@ -163,23 +169,26 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
     try { ids = st.okIds.all().map((r) => r.target_id); } catch (e) { Object.assign(rejudge, { state: 'failed', error: String(e?.code || 'error').slice(0, 40) }); return; }
     Object.assign(rejudge, { state: ids.length ? 'running' : 'idle', total: ids.length, done: 0, changed: 0, at: now(), error: null });
     if (!ids.length) return;
-    let i = 0;
+    let i = 0; let commitMs = REJUDGE_SLICE_MS / 2;   // 첫 조각은 커밋 시간을 모른다 — 예산의 절반으로 어림하고 재서 고친다
     const step = () => {
       if (g !== rejudge.gen) return;   // 더 새 표가 왔다 — 그쪽이 처음부터 돈다
       const t0 = performance.now();
-      let wrote = 0;
+      const budget = Math.max(REJUDGE_MIN_WORK_MS, REJUDGE_SLICE_MS - commitMs);
+      let wrote = 0; let n = 0;
       try {
         db.exec('BEGIN');
         try {
-          while (i < ids.length && performance.now() - t0 < REJUDGE_SLICE_MS) {
-            const r = st.latestOne.get(ids[i]); i += 1;
+          while (i < ids.length && n < REJUDGE_MAX_ROWS && performance.now() - t0 < budget) {
+            const r = st.latestOne.get(ids[i]); i += 1; n += 1;
             if (!r || r.state !== 'ok') continue;
             const res = rejudgeLifecycle(toRaw(r.items), { now: r.at, lifecycle: life });
             if (!res.changed) continue;
             const sum = summarize(res.items, { admin: r.admin == null ? null : !!r.admin });
             wrote += Number(st.rejudgeUp.run(JSON.stringify(res.items.map(storeItem)), sum.score ?? null, sum.scoreState, sum.pass, sum.fail, sum.na, sum.unread, sum.exception, sum.highFail, r.target_id, r.at).changes || 0);
           }
+          const c0 = performance.now();
           db.exec('COMMIT');
+          commitMs = wrote ? performance.now() - c0 : 0;   // 쓴 것이 없으면 fsync 도 없다
         } catch (e) { try { db.exec('ROLLBACK'); } catch { /* 이미 끝남 */ } throw e; }
       } catch (e) {
         Object.assign(rejudge, { state: 'failed', error: String(e?.code || 'error').slice(0, 40) });
@@ -521,7 +530,7 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
      */
     if (a.op === 'lifecycle') {
       if (!Object.hasOwn(a, 'table')) throw bad('수명 표(table)가 없습니다 — 내장 표로 돌릴 때는 table: null 을 보냅니다');
-      const before = life?.ok ? life.hash : null;
+      const before = life?.ok ? life.tableHash : null;   // 다시 판정은 표 해시로(판 · 라벨만 바뀌면 행을 다시 쓰지 않는다 — 반증 O1)
       if (a.table === null) {
         st.putLife.run(JSON.stringify({ table: null }), now());
         life = null;
@@ -532,7 +541,7 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
         life = n;
       }
       bump();
-      if ((life?.ok ? life.hash : null) !== before) scheduleRejudge();
+      if ((life?.ok ? life.tableHash : null) !== before) scheduleRejudge();
       return { lifecycle: lifecycleSourceOf(life) };
     }
     throw bad('설정 연산이 틀렸습니다');

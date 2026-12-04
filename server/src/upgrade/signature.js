@@ -228,8 +228,26 @@ export function loadTrust({ repoFile = _repoKeysFile, hostFile = hostKeysFile(),
       }
     }
   }
+  // v3.79(반증 1회차 F3): 보안 자료 꾸러미 전용 키는 업그레이드에서 **회수된 키로 본다** — 호스트 파일(release-signing-keys.conf)에 꾸러미 공개키가
+  //   들어가도(오조작) 예약 실행이 쥔 키로 포탈 업그레이드를 서명할 수 없게(양방향 분리 — 꾸러미 쪽은 secfeed/trust.js 가 겹침을 fatal 로 본다).
+  //   저장소 두 목록이 겹치지 않음은 server/test/secfeedBundle379.test.js ⑤ 가 고정한다. 꾸러미 목록이 없거나 못 읽으면 건너뛴다(업그레이드를 막지 않는다 — 상태에 밝힘).
+  const sf = secfeedKeyIds(_secfeedKeysFile);
+  sources.secfeed = { file: path.basename(_secfeedKeysFile), excluded: sf.ids.length, error: sf.error };
+  if (sf.ids.length) parsed.push({ keys: [], revokedIds: new Set(sf.ids), errors: [] });
   const t = mergeTrust(parsed);
   return { ...t, sources, fatal };
+}
+/** 꾸러미 전용 키 목록의 keyId(키 · 회수 모두). 없으면 빈 목록 · 못 읽으면 빈 목록 + 오류 글. */
+const SECFEED_KEYS_FILE_DEFAULT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'secfeed', 'secfeed-signing-keys.json');
+let _secfeedKeysFile = SECFEED_KEYS_FILE_DEFAULT;
+export function _setSecfeedKeysFileForTest(file) { _secfeedKeysFile = file || SECFEED_KEYS_FILE_DEFAULT; }
+function secfeedKeyIds(file) {
+  let doc;
+  try { const st = fs.statSync(file); if (!st.isFile() || st.size > 262_144) return { ids: [], error: '꾸러미 키 목록이 일반 파일이 아니거나 너무 큽니다' }; doc = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) {
+    return e?.code === 'ENOENT' ? { ids: [], error: null } : { ids: [], error: `꾸러미 키 목록을 읽지 못했습니다(${String(e?.code || 'JSON 아님').slice(0, 32)})` };
+  }
+  const p = parseKeysDoc(doc, 'secfeed');
+  return { ids: [...new Set([...p.keys.map((k) => k.keyId), ...p.revokedIds])], error: p.errors.length ? String(p.errors[0]).slice(0, 120) : null };
 }
 
 /* ── 검증 기록(v2.736.1) ─────────────────────────────────────────────────────────────────────────────────

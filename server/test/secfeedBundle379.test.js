@@ -118,6 +118,13 @@ test('③ 본체 거부 — 틀린 칸 · http · 제어 문자 · 겹침 · 판
   assert.ok(longHead(39).length > LIMITS.lineChars);
   assert.equal((await parseBody(gzipBody(longHead(39)), { version: V })).ok, true, '출처 39개 · 사유 300자 머리도 받는다');
   assert.equal((await parseBody(gzipBody(longHead(LIMITS.sources + 1)), { version: V })).ok, false);
+  // 관대한 읽기(만드는 쪽의 직전 판 읽기 전용 — 반증 P2): 틀린 줄 · 항목 · 겹침은 버리고 세며, 머리 틀 · 압축 · 줄 수는 그대로 엄격
+  const headOnly = encodeBody(sampleDoc(V, { kev: [], eol: [], rmm: [] }));
+  const mixed = headOnly + JSON.stringify({ t: 'kev', ...kev(1) }) + '\n' + JSON.stringify({ t: 'kev', ...kev(2, { desc: 'x'.repeat(2001) }) }) + '\n' + 'not-json\n' + JSON.stringify({ t: 'kev', ...kev(1) }) + '\n';
+  assert.equal((await parseBody(gzipBody(mixed), { version: V })).ok, false, '받는 쪽은 엄격');
+  const lz = await parseBody(gzipBody(mixed), { version: V, lenient: true });
+  assert.equal(lz.ok, true); assert.equal(lz.doc.kev.length, 1); assert.equal(lz.stats.lenientDropped, 3);
+  assert.equal((await parseBody(gzipBody('{"t":"x"}\n'), { version: V, lenient: true })).ok, false, '머리 틀은 관대하게 읽지 않는다');
   // 줄 수는 글로 바꾸기 전에 센다 — 줄바꿈만 가득한 본체를 split 하지 않는다(점검 A2-06)
   const nl = Buffer.alloc(LIMITS.lines + 5, 0x0a);
   const tn = Date.now(); const rn = await parseBody(zlib.gzipSync(nl), { version: V });

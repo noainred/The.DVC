@@ -68,6 +68,7 @@ const NOT_CONFIG = {
   'package.json': '설치본의 package.json',
   'release-signing-keys.json': '저장소에 든 서명 공개키 파일(server/src/upgrade/)',
   'secfeed-signing-keys.json': '저장소에 든 보안 자료 꾸러미 서명 공개키 파일(server/src/secfeed/ — v3.79)',
+  'guard.json': '보안 자료 꾸러미 보관 기준(<패키지 폴더>/secfeed/guard.json — CONFIG_DIR 밖 · 설정 백업 · 복원 대상이 아니다. 복원이 상태 파일을 옛 판으로 되돌려도 기준 판 · 보류를 지키려고 일부러 밖에 둔다 — v3.79 반증 F5)',
   'special-tools.json': 'web/dist 의 특수 기능 카탈로그',
   'vcenters.example.json': '번들 예제 템플릿',
   'versions.json': '원격 버전 목록',

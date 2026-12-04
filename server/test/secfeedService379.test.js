@@ -371,21 +371,22 @@ test('⑪ 확정 지점 하나 — 상태 쓰기 실패면 아무것도 바뀌�
   assert.equal(ap.ok, false); assert.equal(ap.code, 'store');
   STORE._resetSecfeedStoreForTest();
   assert.equal(ov().current.version, V1); assert.equal(ov().previous, null);
-  assert.equal(STORE.gcSlots(), 1, '고아 판 폴더 하나'); assert.deepEqual(STORE.listSlotDirs().map((d) => d.version), [V1]);
+  assert.deepEqual(STORE.listSlotDirs().map((d) => d.version), [V1], '확정이 실패하면 방금 쓴 판 폴더를 바로 지운다(재시작 뒤 거짓 멈춤 없음 · 반증 F7)');
+  assert.equal(STORE.readGuard().current.version, V1, '보관 기준은 확정 뒤에만 바뀐다');
   // 다음 주기에 정상 적용 — 앞 판은 V1(예전: 재시도가 V2 를 앞 판 자리에 두고 V1 을 지웠다)
   assert.equal((await SVC.checkNow({ trigger: 'auto' })).code, 'applied');
   assert.equal(ov().current.version, V2); assert.equal(ov().previous.version, V1);
-  // (c) 상태 파일이 없는데 판 폴더가 남아 있으면 새 설치가 아니다 — 멈춤 + 기준 판은 디스크에서(점검 A3-06)
+  // (c) 새 프로세스에서 상태 파일이 없는데 보관 기준 · 판 폴더가 남아 있으면 새 설치가 아니다 — 멈춤 + 기준 판은 보관 기준에서(점검 A3-06)
   fs.rmSync(STATE, { force: true });
   STORE._resetSecfeedStoreForTest(); SVC._resetSecfeedServiceForTest(); SVC._setSecfeedServiceForTest({ fetch: FF.fn, now: () => NOW });
   const rs = STORE.readState();
-  assert.equal(rs.state.autoBlock.code, 'state-missing'); assert.equal(rs.diskFloor, V2);
+  assert.equal(rs.state.autoBlock.code, 'state-missing'); assert.equal(STORE.readGuard().current.version, V2);
   FF.files.clear(); FF.publish(releaseFiles(V1, K));
   assert.equal((await SVC.checkNow({ trigger: 'auto' })).code, 'auto-blocked');
-  assert.equal((await SVC.checkNow({ trigger: 'manual' })).code, 'older', '손으로 확인해도 디스크의 판보다 낮은 판은 받지 않는다');
-  // 재시작 뒤에도(멈춤을 적은 상태 파일을 다시 읽어도) 디스크 기준이 남는다
+  assert.equal((await SVC.checkNow({ trigger: 'manual' })).code, 'older', '손으로 확인해도 보관 기준의 판보다 낮은 판은 받지 않는다');
+  // 재시작 뒤에도(멈춤을 적은 상태 파일을 다시 읽어도) 보관 기준이 남는다
   STORE._resetSecfeedStoreForTest();
-  assert.equal(STORE.readState().diskFloor, V2);
+  assert.equal(STORE.readGuard().current.version, V2);
   assert.equal(STORE.gcSlots(), 0, '멈춘 동안에는 판 폴더를 지우지 않는다');
   // (d) 실행 중에 손으로 보류를 더하면 다음 확인이 그것을 본다(점검 A3-09)
   reset();
@@ -467,4 +468,115 @@ test('⑬ 서비스 점검용 짧은 상태 · 복원이 보류를 되돌리지 
   assert.equal(rb.ok, true); assert.deepEqual(ov().held.map((h) => h.version), [V2]);
   const backup = JSON.stringify({ v: 2, current: null, previous: null, held: [] });
   assert.ok(reconcileForApply('secfeed-state.json', backup, config.configDir).keep, '지금 파일을 그대로 둔다');
+});
+
+test('⑭ 반증 1회차 — 보관 기준(guard)이 상태 파일을 잃거나 옛 판으로 복원돼도 기준 판 · 보류를 지킨다 · 실행 중 회수 · 설정 손상 재시작', async () => {
+  const GUARD = path.join(SFDIR, 'guard.json');
+  const restart = () => { STORE._resetSecfeedStoreForTest(); SVC._resetSecfeedServiceForTest(); SVC._setSecfeedServiceForTest({ fetch: FF.fn, now: () => NOW }); };
+  // F1 — 상태 파일을 잃은 뒤 '지금 확인'(up-to-date)으로 멈춤을 풀면 지금 판을 함께 확정한다 → 재시작 뒤에도 기준이 남아 낮은 판을 받지 않는다
+  FF.publish(releaseFiles(V1, K)); await SVC.checkNow({ trigger: 'auto' });
+  FF.publish(releaseFiles(V2, K)); await SVC.checkNow({ trigger: 'auto' });
+  fs.rmSync(STATE, { force: true }); STORE._resetSecfeedStoreForTest();
+  const m = await SVC.checkNow({ trigger: 'manual', by: 'own' });
+  assert.equal(m.code, 'up-to-date'); assert.equal(ov().autoBlock, null);
+  assert.equal(ov().stateCurrent.version, V2, '멈춤만 풀고 지금 판을 비워 두지 않는다');
+  restart(); STORE.gcSlots();
+  FF.files.clear(); FF.publish(releaseFiles(V1, K));
+  assert.equal((await SVC.checkNow({ trigger: 'auto' })).code, 'older');
+  // F2 — 실행 중에 상태 파일을 잃으면 메모리의 마지막 정상 상태(보류 포함)를 이어 쓴다 → 되돌린 판을 다시 적용하지 않는다
+  reset();
+  FF.publish(releaseFiles(V1, K)); await SVC.checkNow({ trigger: 'auto' });
+  FF.publish(releaseFiles(V2, K)); await SVC.checkNow({ trigger: 'auto' });
+  await SVC.rollbackBundle({ by: 'own' });
+  assert.deepEqual(ov().held.map((h) => h.version), [V2]);
+  fs.rmSync(STATE, { force: true });
+  assert.deepEqual(ov().held.map((h) => h.version), [V2], '이어 쓴 상태에 보류가 남는다'); assert.equal(ov().autoBlock.code, 'state-missing');
+  assert.equal((await SVC.checkNow({ trigger: 'manual', by: 'own' })).code, 'held');
+  fs.writeFileSync(STATE, '{ broken');
+  assert.deepEqual(ov().held.map((h) => h.version), [V2], '손상도 이어 쓴다'); assert.equal(ov().autoBlock.code, 'state-corrupt');
+  // 새 프로세스(메모리 없음) + 상태 파일 없음 — 보류 목록은 없어도 보관 기준의 가장 높은 보류 판이 자동 적용을 막는다
+  fs.rmSync(STATE, { force: true }); restart();
+  assert.equal(STORE.readGuard().held, V2);
+  assert.equal((await SVC.checkNow({ trigger: 'manual', by: 'own' })).code, 'held');
+  // 지금 판과 가장 높은 보류 판 사이의 판도(V1 < V2 < 보류 V3) — 목록을 잃어도 보관 기준의 보류 판보다 낮거나 같으면 자동으로 받지 않는다
+  {
+    reset();
+    const a = releaseFiles(V1, K); const c3 = releaseFiles(V3, K);
+    await SVC.importBundle({ body: a.body, manifestText: a.manifest });
+    await SVC.importBundle({ body: c3.body, manifestText: c3.manifest });
+    assert.equal((await SVC.importBundle({ body: a.body, manifestText: a.manifest, confirm: true, by: 'own' })).ok, true);   // 지금 V1 · 보류 V3
+    assert.equal(STORE.readGuard().held, V3);
+    fs.rmSync(STATE, { force: true }); restart();
+    FF.files.clear(); FF.publish(releaseFiles(V2, K));
+    assert.equal((await SVC.checkNow({ trigger: 'manual', by: 'own' })).code, 'held', '보관 기준의 가장 높은 보류 판(V3) 아래 판');
+    assert.equal(SVC.releaseHold({ version: V3, by: 'own' }).ok, true);
+    // 아래 검사를 이어 가려고 앞 상황(보류 V2)을 다시 만든다
+    reset();
+    FF.publish(releaseFiles(V1, K)); await SVC.checkNow({ trigger: 'auto' });
+    FF.publish(releaseFiles(V2, K)); await SVC.checkNow({ trigger: 'auto' });
+    await SVC.rollbackBundle({ by: 'own' });
+    fs.rmSync(STATE, { force: true }); restart();
+  }
+  // 보관 기준에만 남은 보류도 '보류 풀기' 로 푼다(관리자가 명시로)
+  assert.equal(SVC.releaseHold({ version: V2, by: 'own' }).ok, true); assert.equal(STORE.readGuard().held, null);
+  // F5 — 옛 상태 파일이 복원돼도(지금 파일이 없을 때 백업본) 보관 기준이 더 높은 판 · 보류를 지킨다 · 그 판 폴더를 지우지 않는다
+  reset();
+  FF.publish(releaseFiles(V1, K)); await SVC.checkNow({ trigger: 'auto' });
+  const backup = fs.readFileSync(STATE, 'utf8');
+  FF.publish(releaseFiles(V2, K)); await SVC.checkNow({ trigger: 'auto' });
+  FF.publish(releaseFiles(V3, K)); await SVC.checkNow({ trigger: 'auto' });
+  await SVC.rollbackBundle({ by: 'own' });   // 지금 V2 · 보류 V3
+  fs.writeFileSync(STATE, backup); restart(); await SVC.loadCurrent();
+  assert.equal(ov().stateCurrent.version, V1, '복원된 옛 상태'); assert.deepEqual(ov().guard.current, V2); assert.equal(ov().guard.held, V3);
+  STORE.gcSlots();
+  assert.ok(STORE.listSlotDirs().some((d) => d.version === V2), '보관 기준이 가리키는 판 폴더는 지우지 않는다');
+  FF.files.clear(); FF.publish(releaseFiles(V3, K));
+  assert.equal((await SVC.checkNow({ trigger: 'auto' })).code, 'held', '복원으로 잃은 보류(V3)를 다시 적용하지 않는다');
+  FF.files.clear(); FF.publish(releaseFiles(V1, K));
+  assert.equal((await SVC.checkNow({ trigger: 'auto' })).code, 'older', '복원된 옛 지금 판과 같은 판이라도 보관 기준(V2 확정)보다 낮다 — 경고로 드러난다');
+  assert.match(SVC.secfeedStatus().warnText, /older/);
+  FF.files.clear(); FF.publish(releaseFiles('1.20261130.1', K));
+  assert.equal((await SVC.checkNow({ trigger: 'auto' })).code, 'older');
+  // F8 — 멈춤이 풀린 뒤 이미 지운 판 폴더를 근거로 낮은 판 가져오기를 거부하지 않는다(디스크 기준 판을 쓰지 않는다 — 보관 기준은 낮은 판 확인 가져오기가 내린다)
+  reset();
+  const r1 = releaseFiles(V1, K); const r2 = releaseFiles(V2, K);
+  await SVC.importBundle({ body: r2.body, manifestText: r2.manifest });
+  const low = await SVC.importBundle({ body: r1.body, manifestText: r1.manifest, confirm: true, by: 'own' });
+  assert.equal(low.ok, true); assert.equal(STORE.readGuard().current.version, V1, '관리자가 명시로 내린 판은 보관 기준도 내린다'); assert.equal(STORE.readGuard().held, V2);
+  // 보관 기준 파일이 손상이면 상태 파일 기준으로 계속하고 상태에 밝힌다
+  fs.writeFileSync(GUARD, '{ x'); assert.equal(ov().guard.error, 'corrupt');
+  // F4 — 실행 중에 지금 판을 서명한 키가 회수되면 메모리 판을 내리고 경고한다
+  reset();
+  FF.publish(releaseFiles(V1, K)); await SVC.checkNow({ trigger: 'auto' });
+  assert.equal(SVC.revalidateMem(), false);
+  _setSecfeedTrustForTest(buildSecfeedTrust({ ...keysDoc(K.entry), revoked: [K.keyId] }, keysDoc()));
+  assert.equal(SVC.revalidateMem(), true);
+  assert.equal(ov().current, null); assert.match(ov().loadError, /회수/); assert.equal(SVC.secfeedData('kev').code, 'no-bundle');
+  assert.match(SVC.secfeedStatus().warnText, /보관한 꾸러미를 쓰지 못함/);
+  // F3 — 신뢰 목록 오류(겹침)는 '꺼짐' 이 아니라 경고
+  _setSecfeedTrustForTest(buildSecfeedTrust(keysDoc(K.entry), keysDoc(), keysDoc(K.entry)));
+  const st3 = SVC.secfeedStatus();
+  assert.equal(st3.enabled, true); assert.match(st3.warnText, /신뢰 키 목록 오류/);
+  _setSecfeedTrustForTest(TRUST);
+  // F3 양방향 — 호스트 업그레이드 키 파일에 꾸러미 공개키가 들어가도 업그레이드 신뢰는 그 키를 회수된 키로 본다(꾸러미 키로 포탈 업그레이드를 서명할 수 없다)
+  const { loadTrust, _setSecfeedKeysFileForTest } = await import('../src/upgrade/signature.js');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'secfeedF3-'));
+  const sfList = path.join(tmp, 'secfeed-signing-keys.json'); const host = path.join(tmp, 'release-signing-keys.conf'); const repo = path.join(tmp, 'release-signing-keys.json');
+  const R = mkKey();
+  fs.writeFileSync(sfList, JSON.stringify(keysDoc(K.entry))); fs.writeFileSync(host, JSON.stringify(keysDoc(K.entry)), { mode: 0o644 }); fs.writeFileSync(repo, JSON.stringify(keysDoc(R.entry)));
+  _setSecfeedKeysFileForTest(sfList);
+  try {
+    const ut = loadTrust({ repoFile: repo, hostFile: host, rootOwnedOnly: false });
+    assert.equal(ut.byId.get(K.keyId)?.revoked, true, '꾸러미 키는 업그레이드에서 회수된 키'); assert.equal(ut.byId.get(R.keyId)?.revoked, false);
+    assert.equal(ut.sources.secfeed.excluded, 1);
+  } finally { _setSecfeedKeysFileForTest(null); fs.rmSync(tmp, { recursive: true, force: true }); }
+  // F6 — 설정 손상 뒤 재시작(손상본은 보존본으로 옮겨져 '없음')해도 주기 확인은 꺼진 채 · 저장하면 돌아온다
+  const SF = path.join(config.configDir, 'secfeed-settings.json');
+  fs.writeFileSync(SF, '{ broken'); SET._resetSecfeedSettingsForTest();
+  assert.equal(SET.getSecfeedSettings().auto, false);
+  SET._resetSecfeedSettingsForTest();
+  assert.equal(fs.existsSync(SF), false); assert.equal(SET.getSecfeedSettings().auto, false, '재시작 한 번으로 켜지지 않는다');
+  assert.equal(SET.saveSecfeedSettings({ auto: true }, { rev: 0 }).ok, true); assert.equal(SET.getSecfeedSettings().auto, true);
+  for (const n of fs.readdirSync(config.configDir)) if (n.startsWith('secfeed-settings.json')) fs.rmSync(path.join(config.configDir, n), { force: true });
+  SET._resetSecfeedSettingsForTest();
 });

@@ -258,8 +258,12 @@ const KINDS = Object.freeze({
 });
 export const ITEM_KINDS = Object.freeze(Object.keys(KINDS));
 
-/** 머리 줄 정규화. @returns {{ head } | { errors }} */
-export function normHead(o, version) {
+/**
+ * 머리 줄 정규화. @returns {{ head } | { errors }}
+ * lenient — **만드는 쪽의 직전 판 읽기 전용**(서명 · 해시를 확인한 자기 판): 칸 규칙을 지나지 못한 출처 · 고지 항목은 버리고 센다(규칙을 좁힌 뒤에도 CI 가 멈추지 않게 · 반증 P2).
+ *   머리의 틀(t · format · v · 판 · builtAt)은 그대로 엄격하다. 포탈(받는 쪽)은 쓰지 않는다.
+ */
+export function normHead(o, version, { lenient = false } = {}) {
   const errs = [];
   if (!o || typeof o !== 'object' || Array.isArray(o)) return { errors: ['머리: 객체가 아닙니다'] };
   if (o.t !== 'head') errs.push('머리: 첫 줄이 머리(t=head)가 아닙니다');
@@ -271,7 +275,9 @@ export function normHead(o, version) {
   else {
     const ids = new Set();
     o.sources.forEach((s, i) => {
-      const r = pick(s, SOURCE_SPEC, `출처[${i}]`, errs);
+      const e1 = [];
+      const r = pick(s, SOURCE_SPEC, `출처[${i}]`, e1);
+      if (e1.length) { if (!lenient) for (const e of e1) errs.push(e); return; }
       if (!r) return;
       if (ids.has(r.id)) errs.push(`출처[${i}]: 같은 id(${r.id})가 두 번 있습니다`);
       ids.add(r.id);
@@ -280,7 +286,7 @@ export function normHead(o, version) {
   }
   if (o.notices != null) {
     if (!Array.isArray(o.notices) || o.notices.length > LIMITS.notices) errs.push('머리: 고지 목록(notices)이 너무 깁니다');
-    else o.notices.forEach((n, i) => { const r = pick(n, NOTICE_SPEC, `고지[${i}]`, errs); if (r) notices.push(r); });
+    else o.notices.forEach((n, i) => { const e1 = []; const r = pick(n, NOTICE_SPEC, `고지[${i}]`, e1); if (e1.length) { if (!lenient) for (const e of e1) errs.push(e); return; } if (r) notices.push(r); });
   }
   if (errs.length) return { errors: errs };
   return { head: { format: HEAD_FORMAT, v: FORMAT_V, version, builtAt: o.builtAt, sources, notices } };
@@ -315,10 +321,11 @@ const fail = (code, reason, extra = {}) => ({ ok: false, code, reason, ...extra 
 /**
  * 본체(gzip 바이트)를 풀고 줄마다 정규화한다. 선언한 칸이 하나라도 틀리면 전체 거부.
  * @param {Buffer} gz
- * @param {{ version: string, yielder?: () => Promise<any> }} o
+ * @param {{ version: string, yielder?: () => Promise<any>, lenient?: boolean }} o
+ *   lenient — 만드는 쪽의 직전 판 읽기 전용(normHead 머리말): 틀린 줄 · 항목 · 겹침 · 상한 초과는 버리고 stats.lenientDropped 에 센다. 압축 · UTF-8 · 줄 수 · 머리 틀은 그대로 엄격.
  * @returns {Promise<{ ok:true, doc, stats } | { ok:false, code, reason, errors? }>}
  */
-export async function parseBody(gz, { version, yielder = null } = {}) {
+export async function parseBody(gz, { version, yielder = null, lenient = false } = {}) {
   if (!Buffer.isBuffer(gz)) return fail('body', '본체가 바이트가 아닙니다');
   if (!isBundleVersion(version)) return fail('version', '꾸러미 판 형식이 아닙니다');
   if (gz.length > LIMITS.bodyGzBytes) return fail('too-big', `본체가 상한(${LIMITS.bodyGzBytes}바이트)보다 큽니다`);
@@ -347,28 +354,28 @@ export async function parseBody(gz, { version, yielder = null } = {}) {
   };
   const h = parseLine(lines[0] || '', 0);
   if (h.err) return fail('format', h.err);
-  const nh = normHead(h.v, version);
+  const nh = normHead(h.v, version, { lenient });
   if (nh.errors) return fail('format', nh.errors[0], { errors: nh.errors.slice(0, LIMITS.errors) });
   const doc = { ...nh.head };
   for (const kind of ITEM_KINDS) doc[kind] = [];
   const keys = Object.fromEntries(ITEM_KINDS.map((k) => [k, new Set()]));
-  const errors = []; let unknown = 0;
+  const errors = []; let unknown = 0; let lenientDropped = 0;
   for (let i = 1; i < lines.length; i++) {
     if (yielder) await yielder();
     const p = parseLine(lines[i], i);
-    if (p.err) { errors.push(p.err); break; }
+    if (p.err) { if (lenient) { lenientDropped++; continue; } errors.push(p.err); break; }
     const n = normItem(p.v, `${i + 1}째 줄`);
     if (n.unknown) { if (++unknown > LIMITS.unknownLines) { errors.push('모르는 줄이 너무 많습니다'); break; } continue; }
-    if (n.errors) { for (const e of n.errors) errors.push(e); if (errors.length >= LIMITS.errors) break; continue; }
+    if (n.errors) { if (lenient) { lenientDropped++; continue; } for (const e of n.errors) errors.push(e); if (errors.length >= LIMITS.errors) break; continue; }
     const list = doc[n.kind];
-    if (list.length >= KINDS[n.kind].max) { errors.push(`${n.kind} 항목이 상한(${KINDS[n.kind].max})보다 많습니다`); break; }
+    if (list.length >= KINDS[n.kind].max) { if (lenient) { lenientDropped++; continue; } errors.push(`${n.kind} 항목이 상한(${KINDS[n.kind].max})보다 많습니다`); break; }
     const key = KINDS[n.kind].key(n.item);
-    if (keys[n.kind].has(key)) { errors.push(`${i + 1}째 줄: 같은 ${n.kind} 항목이 두 번 있습니다`); if (errors.length >= LIMITS.errors) break; continue; }
+    if (keys[n.kind].has(key)) { if (lenient) { lenientDropped++; continue; } errors.push(`${i + 1}째 줄: 같은 ${n.kind} 항목이 두 번 있습니다`); if (errors.length >= LIMITS.errors) break; continue; }
     keys[n.kind].add(key);
     list.push(n.item);
   }
   if (errors.length) return fail('format', errors[0], { errors: errors.slice(0, LIMITS.errors) });
-  const stats = { ...Object.fromEntries(ITEM_KINDS.map((k) => [k, doc[k].length])), unknown };
+  const stats = { ...Object.fromEntries(ITEM_KINDS.map((k) => [k, doc[k].length])), unknown, ...(lenient ? { lenientDropped } : {}) };
   return { ok: true, doc, stats };
 }
 
@@ -419,14 +426,14 @@ export function verifyManifestFor(manifestText, trust, { name, size, sha256, exp
  * @param trust signatureCore mergeTrust 결과(전용 신뢰 키 — secfeed/trust.js)
  * @returns {Promise<{ ok:true, version, keyId, createdAt, sha256, size, doc, stats } | { ok:false, code, reason }>}
  */
-export async function verifyBundle({ manifestText, body, expectVersion = null }, trust, { yielder = null } = {}) {
+export async function verifyBundle({ manifestText, body, expectVersion = null }, trust, { yielder = null, lenient = false } = {}) {
   if (!Buffer.isBuffer(body)) return fail('body', '본체가 없습니다');
   if (body.length > LIMITS.bodyGzBytes) return fail('too-big', `본체가 상한(${LIMITS.bodyGzBytes}바이트)보다 큽니다`);
   const sha256 = sha256Of(body);
   // 판은 manifest 에서 읽는다 — 본체 이름은 그 판으로 만든다(파일로 올린 이름을 믿지 않는다)
   const m = verifyManifestFor(manifestText, trust, { size: body.length, sha256, expectVersion });
   if (!m.ok) return m;
-  const p = await parseBody(body, { version: m.version, yielder });
+  const p = await parseBody(body, { version: m.version, yielder, lenient });
   if (!p.ok) return p;
   return { ok: true, version: m.version, keyId: m.keyId, createdAt: m.createdAt, sha256, size: body.length, doc: p.doc, stats: p.stats };
 }

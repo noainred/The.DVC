@@ -49,6 +49,10 @@ test('① 받는 쪽 재검사 — 아는 칸 · 달력 날짜 · 상한 · 원�
   assert.equal(a.hash, b.hash);
   assert.notEqual(a.hash, normLifecycleTable({ linux: { rocky: { 9: '2032-05-30', 8: '2029-05-31' } }, windows: {} }, META).hash);
   assert.equal(lifecycleHash(a), a.hash);
+  // 표 해시 — 판 · 라벨만 바뀌면 같고(다시 판정 기준) 전체 해시는 달라진다(대조 · 보내기 기준 · 반증 O1)
+  const a2 = normLifecycleTable(a.table, { ...META, version: '1.20261205.8', label: '보안 자료 꾸러미 1.20261205.8(endoflife.date)' });
+  assert.equal(a2.tableHash, a.tableHash); assert.notEqual(a2.hash, a.hash);
+  assert.notEqual(normLifecycleTable({ linux: { rocky: { 9: '2032-05-30', 8: '2029-05-31' } }, windows: {} }, META).tableHash, a.tableHash);
   assert.equal(lifecycleSourceOf(null).kind, 'builtin'); assert.equal(lifecycleSourceOf(a).kind, 'bundle'); assert.equal(lifecycleSourceOf(a).hash, a.hash);
 });
 
@@ -84,7 +88,7 @@ test('③ 판정 — 꾸러미 표가 먼저 · 없는 판은 내장 표 · 출�
   // 내장 표(기억 기준)는 AlmaLinux 8 = 2029-03-01 — 꾸러미 값(2029-05-31)이 이긴다
   const a = pick(judgeTarget(linuxParsed('almalinux', '8.10'), { os: 'linux', now: NOW, lifecycle: life }), 'L-PT-02');
   assert.equal(a.result, 'pass'); assert.equal(a.observed, 'AlmaLinux 8 · 지원 종료 2029-05-31');
-  assert.deepEqual(a.life, { src: 'bundle', hash: life.hash });
+  assert.deepEqual(a.life, { src: 'bundle', hash: life.tableHash });
   assert.deepEqual(a.fields, { id: 'almalinux', version: '8.10' }, '다시 판정하려고 읽은 칸을 함께 둔다');
   // 읽은 값에 꾸러미 판 번호 · 출처 글이 없다 — 판이 바뀌어도 '실패한 대상의 읽은 값' 이 쪼개지지 않게(A5-04)
   const a2 = pick(judgeTarget(linuxParsed('almalinux', '8.10'), { os: 'linux', now: NOW, lifecycle: normLifecycleTable(life.table, { ...META, version: '1.20261205.1' }) }), 'L-PT-02');
@@ -92,7 +96,7 @@ test('③ 판정 — 꾸러미 표가 먼저 · 없는 판은 내장 표 · 출�
   assert.equal(/출처|꾸러미|내장 표/.test(a.observed), false);
   // 꾸러미에 없는 판(rocky 9) → 내장 표 · life.src builtin(그때 꾸러미 표가 있었음 — hash)
   const b = pick(judgeTarget(linuxParsed('rocky', '9.4'), { os: 'linux', now: NOW, lifecycle: life }), 'L-PT-02');
-  assert.match(b.observed, /2032-05-31/); assert.deepEqual(b.life, { src: 'builtin', hash: life.hash });
+  assert.match(b.observed, /2032-05-31/); assert.deepEqual(b.life, { src: 'builtin', hash: life.tableHash });
   // 꾸러미가 없으면 내장 표 · hash null
   const c = pick(judgeTarget(linuxParsed('almalinux', '8.10'), { os: 'linux', now: NOW }), 'L-PT-02');
   assert.match(c.observed, /2029-03-01/); assert.deepEqual(c.life, { src: 'builtin', hash: null });
@@ -248,7 +252,7 @@ test('⑦ 표가 바뀌면 저장된 수명 판정을 다시 판정 — 요약 �
   const life = normLifecycleTable({ linux: { almalinux: { 8: '2026-01-01' }, centos: { 8: '2030-01-01' } }, windows: {} }, META);
   const rowOf = (id) => db.prepare('SELECT * FROM latest WHERE target_id = ?').get(`vm|vcA|${id}`);
   const ptOf = (id) => JSON.parse(rowOf(id).items).find((i) => i.id === 'L-PT-02');
-  assert.equal(ptOf('alma').r, 'fail'); assert.equal(ptOf('alma').o, 'AlmaLinux 8 · 지원 종료 2026-01-01(지남)'); assert.equal(ptOf('alma').ls, 'bundle'); assert.equal(ptOf('alma').lh, life.hash);
+  assert.equal(ptOf('alma').r, 'fail'); assert.equal(ptOf('alma').o, 'AlmaLinux 8 · 지원 종료 2026-01-01(지남)'); assert.equal(ptOf('alma').ls, 'bundle'); assert.equal(ptOf('alma').lh, life.tableHash);
   assert.equal(ptOf('cent').r, 'pass');
   assert.equal(rowOf('cent').fail, failBefore - 1, '요약 칸도 다시 센다');
   assert.equal(rowOf('alma').high_fail, 1);
@@ -268,6 +272,19 @@ test('⑦ 표가 바뀌면 저장된 수명 판정을 다시 판정 — 요약 �
   // 같은 표를 다시 보내면 다시 판정하지 않는다 · 내장 표로 돌리면 다시 판정
   h.config({ op: 'lifecycle', table: life.table, meta: META });
   assert.equal(h.health().lifecycleRejudge.state, 'idle', '같은 표면 다시 판정을 시작하지 않는다');
+  // 판 · 라벨만 바뀐 새 꾸러미(같은 수명 자료) — 다시 판정 0행 · 화면 라벨은 새 판 · '다른 표' 라고 하지 않는다(반증 O1)
+  const META2 = { ...META, version: '1.20261205.8', builtAt: '2026-12-05T00:00:00.000Z', label: '보안 자료 꾸러미 1.20261205.8(endoflife.date)' };
+  const snap = () => JSON.stringify(db.prepare('SELECT target_id, items, score, fail, high_fail FROM latest ORDER BY target_id').all());
+  const before = snap(); const ch0 = db.prepare('SELECT total_changes() AS n').get().n;
+  h.config({ op: 'lifecycle', table: life.table, meta: META2 });
+  assert.equal(h.health().lifecycleRejudge.state, 'idle', '판만 바뀌면 다시 판정을 시작하지 않는다');
+  await until(() => false, 20);
+  assert.equal(snap(), before, '행이 그대로');
+  assert.equal(db.prepare('SELECT total_changes() AS n').get().n - ch0, 1, '바뀐 것은 저장된 표 한 행(kv)뿐');
+  assert.equal(h.health().lifecycle.version, '1.20261205.8', '지금 표는 새 판을 말한다');
+  assert.notEqual(h.health().lifecycle.hash, normLifecycleTable(life.table, META).hash, '전체 해시는 새 판 — 대조가 다시 보내지 않게');
+  assert.match(view('alma').readHow, /이 판정: 보안 자료 꾸러미 1\.20261205\.8\(endoflife\.date\)\.$/);
+  assert.equal(/다른 표/.test(view('alma').readHow), false);
   h.config({ op: 'lifecycle', table: null });
   assert.ok(await until(() => h.health().lifecycleRejudge.state === 'idle'));
   assert.equal(ptOf('alma').r, 'pass'); assert.equal(ptOf('alma').ls, 'builtin'); assert.equal(ptOf('alma').lh, null);
@@ -299,6 +316,12 @@ test('⑧ 대조 — 도는 중의 새 판을 버리지 않음 · 바뀔 때만 
   release();
   await p1; const r2 = await p2;
   assert.deepEqual(pushed, ['1.20261204.7', '1.20261205.1'], '새 판도 넘긴다');
+  // 같은 수명 자료 · 판만 바뀐 꾸러미도 보낸다(전체 해시 기준 — 화면의 '지금 표' 가 새 판을 말하게 · 다시 판정은 보안 서비스가 표 해시로 거른다)
+  const B2 = { ...B, version: '1.20261206.3' };
+  assert.equal(lifecycleForOssec(B2).tableHash, lifecycleForOssec(B).tableHash);
+  const rB2 = await syncOssecLifecycle(B2);
+  assert.equal(rB2.code, 'pushed'); assert.equal(pushed.at(-1), '1.20261206.3');
+  await syncOssecLifecycle(B);
   assert.equal(r2.hash, hB); assert.equal(r2.serviceHash, hB); assert.equal(ossecSyncStatus().hash, hB);
   assert.notEqual(hA, hB);
   // 같은 결과 반복은 콘솔에 다시 찍지 않는다

@@ -29,7 +29,9 @@ import {
 import { loadSecfeedTrust, trustSummary, configureSecfeedTrust } from './trust.js';
 import { hostKeysFile } from '../upgrade/signature.js';
 import { getSecfeedSettings, secfeedSourceInfo, onSecfeedSettingsChange, secfeedSettingsNote } from './settings.js';
-import { readState, updateState, readSlot, writeSlotDir, gcSlots, maxHeld, isHeld, addHeld, HELD_MAX } from './store.js';
+import { readState, updateState, readSlot, writeSlotDir, gcSlots, maxHeld, isHeld, addHeld, readGuard, guardInfo, slotDirName, secfeedDir, HELD_MAX } from './store.js';
+import fs from 'node:fs';
+import path from 'node:path';
 import { syncOssecLifecycle, ossecSyncStatus } from './ossecSync.js';
 
 // 호스트 업그레이드 키 파일과의 겹침 · 회수도 본다(점검 A1-03 — trust.js 머리말)
@@ -44,6 +46,7 @@ export const isEdgeNode = () => !!config.agent?.centralUrl;
 const EMPTY_MEM = Object.freeze({ doc: null, version: null, keyId: null, sha256: null, size: null, createdAt: null, stats: null, loadedAt: null, loadError: null, known: false });
 const mem = { ...EMPTY_MEM };
 let busy = null;
+let memGen = 0;       // 메모리 판의 세대 — 늦게 끝난 기동 읽기가 그 사이 적용한 새 판을 옛 판으로 덮지 않게
 let _loaded = null;   // 기동 때 보관한 판 읽기 — 끝나기 전에 받기 · 가져오기가 '지금 판 없음' 으로 보고 낮은 판을 받지 않게 기다린다
 let _fetch = null;
 let _now = () => Date.now();
@@ -83,17 +86,20 @@ function trustOrError() {
 }
 
 function setMem(v) {
+  memGen++;
   Object.assign(mem, { doc: v.doc, version: v.version, keyId: v.keyId, sha256: v.sha256, size: v.size, createdAt: v.createdAt, stats: v.stats, loadedAt: _now(), loadError: null, known: true });
   syncOssecLifecycle(mem.doc).catch(() => {});
 }
 /** known=false 면 '모름'(상태 파일을 못 읽음) — 보안 서비스의 표를 지우지 않는다(다음 주기에 다시 읽는다). */
 function clearMem(loadError, { known = true } = {}) {
+  memGen++;
   Object.assign(mem, { ...EMPTY_MEM, loadedAt: _now(), loadError, known });
   if (known) syncOssecLifecycle(null).catch(() => {});
 }
 
 /** 상태 파일이 가리키는 지금 판을 읽고 검증해 메모리에 올린다(기동 · 다시 읽기). 신뢰가 바뀌었으면(회수) 여기서 걸러진다. */
 export async function loadCurrent() {
+  const gen = memGen;
   const rs = readState();
   if (rs.unreadable) { clearMem(`상태 파일을 읽지 못해(${rs.readError}) 보관한 꾸러미를 아직 올리지 않았습니다`, { known: false }); return { ok: false, reason: 'state-unreadable' }; }
   const meta = rs.state.current;
@@ -103,10 +109,26 @@ export async function loadCurrent() {
   const t = trustOrError();
   if (t.error) { clearMem(t.error.reason); return { ok: false, reason: t.error.reason }; }
   const v = await verifyBundle({ manifestText: s.manifestText, body: s.body, expectVersion: meta.version }, t.trust, { yielder: createYielder(15) });
+  if (gen !== memGen) return { ok: false, reason: 'superseded' };   // 검증하는 사이 다른 동작이 메모리 판을 바꿨다 — 그것이 더 새롭다
   if (!v.ok) { clearMem(`보관한 꾸러미(${meta.version})가 검증되지 않습니다(${v.code}) — ${v.reason}`); return { ok: false, reason: v.reason }; }
   if (meta.sha256 && v.sha256 !== meta.sha256) { clearMem(`보관한 꾸러미(${meta.version})가 상태 파일의 해시와 다릅니다 — 쓰지 않습니다`); return { ok: false, reason: 'sha' }; }
   setMem(v);
   return { ok: true, version: v.version };
+}
+/**
+ * 실행 중 신뢰 다시 보기(반증 F4) — 지금 메모리 판을 서명한 키를 더 이상 믿지 않으면(회수 · 목록 오류 · 키 없음) 메모리 판과 보안 서비스의 수명 표를 내린다.
+ * 기동 때만 보던 것을 주기마다 본다(신뢰는 60초 기억 — 회수가 1분 안에 들어온다).
+ */
+export function revalidateMem() {
+  if (!mem.doc || !mem.keyId) return false;
+  let t;
+  try { t = loadSecfeedTrust(); } catch { return false; }
+  const k = t?.byId?.get(mem.keyId);
+  if (!t.fatal && k && !k.revoked && k.publicKey) return false;
+  const why = t.fatal ? '꾸러미 신뢰 키 목록에 문제가 있어' : (k?.revoked ? '지금 판을 서명한 키가 회수돼' : '지금 판을 서명한 키를 더 이상 믿지 않아');
+  console.warn(`[secfeed] ${why} 지금 판(${mem.version})을 내렸습니다 — OS 보안 점검은 내장 수명 표로 돌아갑니다`);
+  clearMem(`${why} 지금 판(${mem.version})을 쓰지 않습니다 — 새 키로 서명한 판을 받거나 가져오세요`);
+  return true;
 }
 /** 기동 읽기를 아직 안 했거나 상태 파일을 못 읽어 미뤘으면 다시 한다. */
 async function ensureLoaded() {
@@ -122,9 +144,18 @@ function floorOf(rs) {
   const cands = [];
   if (mem.version) cands.push({ version: mem.version, sha256: mem.sha256, loaded: true });
   if (rs.state.current?.version) cands.push({ version: rs.state.current.version, sha256: rs.state.current.sha256, loaded: false });
-  if (rs.diskFloor) cands.push({ version: rs.diskFloor, sha256: null, loaded: false });
-  return cands.reduce((m, c) => (!m || cmpVersion(c.version, m.version) > 0 ? c : m), null) || { version: null, sha256: null, loaded: false };
+  const g = readGuard();
+  if (g?.current?.version) cands.push({ version: g.current.version, sha256: g.current.sha256 || null, loaded: false });   // 보관 기준(상태를 잃거나 옛 판으로 복원돼도)
+  const f = cands.reduce((m, c) => (!m || cmpVersion(c.version, m.version) > 0 ? c : m), null) || { version: null, sha256: null, loaded: false };
+  // 가장 높은 보류 판 — 상태 파일의 보류 목록 · 보관 기준 중 높은 쪽(목록을 잃어도 자동 적용 기준은 남는다)
+  const sh = maxHeld(rs.state); const gh = g?.held || null;
+  f.heldFloor = !sh ? gh : !gh ? sh : (cmpVersion(sh, gh) >= 0 ? sh : gh);
+  return f;
 }
+/** 보류한 판인가 — 상태 파일의 목록 또는 보관 기준의 가장 높은 보류 판과 같은 판. */
+const heldBy = (rs, version) => isHeld(rs.state, version) || (!!readGuard()?.held && cmpVersion(readGuard().held, version) === 0);
+/** 메모리 판의 상태 메타(지금 판 확정용). */
+const memMeta = (how, by) => ({ version: mem.version, sha256: mem.sha256, size: mem.size, keyId: mem.keyId, createdAt: mem.createdAt, appliedAt: _now(), how, by });
 /** 서명 시각 기준 나이(ms 단위로 비교 — 점검 A3-13). 미래면 clockSkew. */
 function ageOf(createdAt, now = _now()) {
   const c = typeof createdAt === 'string' ? Date.parse(createdAt) : NaN;
@@ -144,19 +175,39 @@ function begin(what) {
  * (쓴 폴더는 가리키는 곳이 없어 다음 정리에서 지워진다). 같은 판(수리)이면 앞 판을 그대로 둔다.
  */
 function applyVerified(v, { body, manifestText, how, by, extraHold = null, unhold = null, clearBlock = false }) {
-  writeSlotDir({ version: v.version, sha256: v.sha256, body, manifestText });
+  const dir = writeSlotDir({ version: v.version, sha256: v.sha256, body, manifestText });
   const at = _now();
+  try {
+    updateState((st) => {
+      const same = st.current && cmpVersion(st.current.version, v.version) === 0;
+      if (!same) st.previous = st.current;
+      st.current = { version: v.version, sha256: v.sha256, size: v.size, keyId: v.keyId, createdAt: v.createdAt, appliedAt: at, how, by };
+      if (unhold) st.held = st.held.filter((h) => cmpVersion(h.version, unhold) !== 0);
+      if (extraHold) addHeld(st, extraHold, at, by);
+      if (clearBlock) st.autoBlock = null;
+      return st;
+    }, { lowerCurrent: !!extraHold, lowerHeld: !!unhold });   // 보관 기준을 내리는 것은 관리자가 명시로 한 동작뿐(낮은 판 확인 · 보류 판 확인)
+  } catch (e) {
+    // 확정 실패 — 방금 쓴 판 폴더가 가리키는 곳이 없으면 지운다(재시작 뒤 거짓 '상태 없음' 멈춤 · 반증 F7). 수리(같은 이름 폴더)는 지우지 않는다.
+    try {
+      const st = readState().state; const g = readGuard();
+      const live = new Set([st.current?.dir, st.previous?.dir, g?.current?.sha256 ? slotDirName(g.current.version, g.current.sha256) : null]);
+      if (!live.has(dir)) fs.rmSync(path.join(secfeedDir(), dir), { recursive: true, force: true });
+    } catch { /* 다음 정리에서 */ }
+    throw e;
+  }
+  setMem(v);
+  try { gcSlots(); } catch { /* 다음 정리에서 */ }
+}
+/** 손으로 확인한 지금 판을 확정해 둔다(상태 파일의 지금 판이 비었거나 다를 때 — 멈춤만 풀고 지금 판을 비워 두지 않게 · 반증 F1). */
+function commitMemAsCurrent(rs, { how, by, clearBlock }) {
+  const need = mem.version && (!rs.state.current || cmpVersion(rs.state.current.version, mem.version) !== 0 || rs.state.current.sha256 !== mem.sha256);
+  if (!need && !(clearBlock && rs.state.autoBlock)) return;
   updateState((st) => {
-    const same = st.current && cmpVersion(st.current.version, v.version) === 0;
-    if (!same) st.previous = st.current;
-    st.current = { version: v.version, sha256: v.sha256, size: v.size, keyId: v.keyId, createdAt: v.createdAt, appliedAt: at, how, by };
-    if (unhold) st.held = st.held.filter((h) => cmpVersion(h.version, unhold) !== 0);
-    if (extraHold) addHeld(st, extraHold, at, by);
+    if (need) { if (st.current && cmpVersion(st.current.version, mem.version) !== 0) st.previous = st.current; st.current = memMeta(how, by); }
     if (clearBlock) st.autoBlock = null;
     return st;
   });
-  setMem(v);
-  try { gcSlots(); } catch { /* 다음 정리에서 */ }
 }
 
 /**
@@ -201,12 +252,15 @@ export async function checkNow({ trigger = 'manual', by = '' } = {}) {
     if (cur.version) {
       const c = cmpVersion(pointer.version, cur.version);
       if (c === 0 && cur.sha256 && pointer.body.sha256 !== cur.sha256) return record(err(409, 'conflict', `같은 판(${cur.version})인데 내용이 다릅니다 — 받지 않습니다`));
-      if (c === 0 && cur.loaded) return record({ ok: true, code: 'up-to-date', version: cur.version });
+      if (c === 0 && cur.loaded) {
+        try { commitMemAsCurrent(rs, { how: 'fetch', by: trigger === 'auto' ? 'auto' : by, clearBlock: trigger === 'manual' }); } catch (e) { return record(storeError('확인', e)); }
+        return record({ ok: true, code: 'up-to-date', version: cur.version });
+      }
       if (c < 0) return record(err(409, 'older', `포인터의 판(${pointer.version})이 지금 판(${cur.version})보다 낮습니다 — 자동으로 내리지 않습니다`));
       repair = c === 0 && !!cur.sha256 && st.current?.sha256 === pointer.body.sha256;   // 이미 받아들인 판 · 같은 해시 — 폴더를 잃어 다시 받는다
     }
-    const mh = maxHeld(st);
-    if (isHeld(st, pointer.version) || (mh && cmpVersion(pointer.version, mh) <= 0)) return record(err(409, 'held', `보류한 판(${mh})보다 높은 판만 자동으로 받습니다(포인터 ${pointer.version}) — 쓰려면 파일로 가져오기에서 확인하세요`));
+    const mh = cur.heldFloor;
+    if (heldBy(rs, pointer.version) || (mh && cmpVersion(pointer.version, mh) <= 0)) return record(err(409, 'held', `보류한 판(${mh})보다 높은 판만 자동으로 받습니다(포인터 ${pointer.version}) — 쓰려면 파일로 가져오기에서 확인하세요`));
     const mr = await doFetch(`${base}/${manifestName(pointer.version)}`, { timeoutMs: 30_000, retries: 2 });
     if (!mr.ok) return record(err(502, 'manifest', `서명 manifest 를 받지 못했습니다(HTTP ${mr.status})`));
     const manifestText = (await readCapped(mr, LIMITS.manifestBytes)).toString('utf8');
@@ -260,8 +314,8 @@ export async function importBundle({ body, manifestText, confirm = false, by = '
       const c = cmpVersion(v.version, cur.version);
       if (c === 0 && cur.sha256 && v.sha256 !== cur.sha256) return err(409, 'conflict', `같은 판(${cur.version})인데 내용이 다릅니다 — 받지 않습니다`);
       if (c === 0 && cur.loaded) {
-        // 관리자가 손으로 한 일이다 — 상태 파일 손상 · 없음 뒤 멈춤을 푼다(점검 A3-11)
-        if (rs.state.autoBlock) { try { updateState((st) => { st.autoBlock = null; return st; }); } catch (e) { return storeError('가져오기', e); } }
+        // 관리자가 손으로 한 일이다 — 상태 파일 손상 · 없음 뒤 멈춤을 풀되, 지금 판이 비어 있으면 함께 확정한다(점검 A3-11 · 반증 F1)
+        try { commitMemAsCurrent(rs, { how: 'import', by, clearBlock: true }); } catch (e) { return storeError('가져오기', e); }
         return { ok: true, code: 'already', version: v.version };
       }
       if (c < 0) {
@@ -269,7 +323,7 @@ export async function importBundle({ body, manifestText, confirm = false, by = '
         extraHold = cur.version;
       }
     }
-    if (isHeld(rs.state, v.version)) {
+    if (heldBy(rs, v.version)) {
       if (!confirm) return err(409, 'held', `보류한 판(${v.version})입니다 — 다시 쓰려면 확인이 필요합니다(보류가 풀립니다)`, { needConfirm: true, version: v.version });
       notes.push('보류를 풀었습니다');
     }
@@ -279,7 +333,7 @@ export async function importBundle({ body, manifestText, confirm = false, by = '
       notes.push(`서명한 지 ${age.ageDays}일 지난 꾸러미`);
     }
     try {
-      applyVerified(v, { body, manifestText, how: 'import', by, extraHold, unhold: v.version, clearBlock: true });
+      applyVerified(v, { body, manifestText, how: 'import', by, extraHold, unhold: heldBy(rs, v.version) ? v.version : null, clearBlock: true });
     } catch (e) { return storeError('가져오기', e); }
     return { ok: true, code: 'applied', version: v.version, held: extraHold, notes };
   } catch (e) {
@@ -311,8 +365,9 @@ export async function rollbackBundle({ by = '', confirm = false } = {}) {
     const from = rs.state.current?.version || mem.version || null;   // 검증되지 않은 지금 판도 보류한다(다음 확인이 다시 올리지 않게)
     if (from && cmpVersion(from, v.version) === 0) return err(409, 'same-version', '앞 판이 지금 판과 같은 판입니다 — 되돌릴 것이 없습니다');
     const higher = from && cmpVersion(v.version, from) > 0;
-    if ((isHeld(rs.state, v.version) || higher) && !confirm) {
-      return err(409, isHeld(rs.state, v.version) ? 'held' : 'newer', `앞 판(${v.version})은 ${isHeld(rs.state, v.version) ? '보류한 판' : '지금 판보다 높은 판'}입니다 — 되살리려면 확인이 필요합니다`, { needConfirm: true, version: v.version });
+    const held = heldBy(rs, v.version);
+    if ((held || higher) && !confirm) {
+      return err(409, held ? 'held' : 'newer', `앞 판(${v.version})은 ${held ? '보류한 판' : '지금 판보다 높은 판'}입니다 — 되살리려면 확인이 필요합니다`, { needConfirm: true, version: v.version });
     }
     const at = _now();
     try {
@@ -323,7 +378,7 @@ export async function rollbackBundle({ by = '', confirm = false } = {}) {
         st.held = st.held.filter((h) => cmpVersion(h.version, v.version) !== 0);
         st.autoBlock = null;
         return st;
-      });
+      }, { lowerCurrent: true, lowerHeld: isHeld(rs.state, v.version) });
     } catch (e) { return storeError('되돌리기', e); }
     setMem(v);
     try { gcSlots(); } catch { /* 다음 정리에서 */ }
@@ -340,8 +395,9 @@ export function releaseHold({ version, by = '' }) {
   try {
     const rs = readState();
     if (rs.unreadable) return err(503, 'state-unreadable', `상태 파일을 읽지 못해(${rs.readError}) 바꾸지 않았습니다`);
-    if (!isHeld(rs.state, version)) return err(404, 'not-held', '보류 목록에 없는 판입니다');
-    updateState((st) => { st.held = st.held.filter((h) => cmpVersion(h.version, version) !== 0); return st; });
+    if (!heldBy(rs, version)) return err(404, 'not-held', '보류 목록에 없는 판입니다');
+    // 목록에서 빼고 보관 기준의 보류 판도 목록에 맞춰 내린다(관리자가 명시로 푼다 — 목록을 잃어 기준에만 남은 보류도 이것으로 푼다)
+    updateState((st) => { st.held = st.held.filter((h) => cmpVersion(h.version, version) !== 0); return st; }, { lowerHeld: true });
     return { ok: true, code: 'released', version, by };
   } catch (e) {
     return storeError('보류 풀기', e);
@@ -376,6 +432,7 @@ export function secfeedOverview() {
     lastCheck: st.lastCheck,
     autoBlock: st.autoBlock,
     stateUnreadable: rs.unreadable,
+    guard: guardInfo(),
     busy: busy ? { what: busy.what, since: busy.since } : null,
     trust: trustSummary(),
     settings: { auto: s.auto, intervalHours: s.intervalHours, baseUrl: s.baseUrl, rev: s.rev, note: secfeedSettingsNote() || null },
@@ -399,6 +456,7 @@ export function secfeedStatus() {
   const lc = rs.state.lastCheck;
   const age = ageOf(mem.createdAt);
   const warns = [];
+  if (t?.fatal) warns.push('꾸러미 신뢰 키 목록 오류(업그레이드 키와 겹침 · 읽기 오류 — 받지 않음)');
   if (rs.unreadable) warns.push('상태 파일을 읽지 못함');
   if (rs.state.autoBlock) warns.push('자동 적용 멈춤 — 관리자 확인 필요');
   if (lc && !lc.ok && !QUIET_CODES.has(lc.code)) warns.push(`마지막 확인 실패(${lc.code})`);
@@ -406,7 +464,8 @@ export function secfeedStatus() {
   if (age.clockSkew) warns.push('꾸러미 서명 시각이 지금보다 미래(포탈 시계 확인)');
   if (mem.loadError) warns.push('보관한 꾸러미를 쓰지 못함');
   return {
-    enabled: !isEdgeNode() && s.auto === true && !!t && !t.fatal && t.activeCount > 0,
+    // 꺼짐 = 엣지 · 주기 끔 · 신뢰 키가 아직 없음(준비 전). 신뢰 목록 오류(fatal)는 꺼짐이 아니라 경고다(반증 F3 — 조용히 꺼져 보이면 안 된다)
+    enabled: !isEdgeNode() && s.auto === true && !!t && (t.fatal || t.activeCount > 0),
     intervalMs: s.intervalHours * 3_600_000,
     lastRunAt: lc?.at ?? null,
     running: !!busy,
@@ -441,6 +500,7 @@ let _timer = null; let _ossecTimer = null;
 async function tick() {
   if (isEdgeNode()) return;   // 실행 중에 엣지가 되면(중앙 주소 적용) 받지 않는다 — 매 주기 다시 본다
   await ensureLoaded();
+  revalidateMem();
   const s = getSecfeedSettings();
   if (!s.auto) return;
   const t = loadSecfeedTrust();
@@ -467,7 +527,7 @@ export function startSecfeed() {
   _timer = startAdaptiveTimer(() => getSecfeedSettings().intervalHours * 3_600_000, tick, { firstDelayMs: 5 * 60_000, name: 'secfeed', subscribe: (fn) => onSecfeedSettingsChange(fn) });
   _ossecTimer = setInterval(() => {
     if (isEdgeNode()) return;   // 엣지의 OS 보안 점검은 내장 표를 쓴다(이 포탈이 표를 넘기지 않는다)
-    (async () => { if (!mem.known) await ensureLoaded(); if (mem.known) await syncOssecLifecycle(mem.doc); })().catch(() => {});
+    (async () => { if (!mem.known) await ensureLoaded(); revalidateMem(); if (mem.known) await syncOssecLifecycle(mem.doc); })().catch(() => {});
   }, 5 * 60_000);
   _ossecTimer.unref?.();
 }

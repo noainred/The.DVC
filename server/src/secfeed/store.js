@@ -91,7 +91,7 @@ export function normState(raw) {
 }
 
 const _reader = makeJsonFileReader(() => STATE_FILE(), { tag: 'secfeed-state' });
-let _state = null; let _sig = null; let _readErr = ''; let _diskFloor = null;
+let _state = null; let _sig = null; let _readErr = ''; let _lastGood = null;
 
 /** 파일 서명(inode · 크기 · 수정 시각) — 바뀌면 다시 읽는다. ENOENT 만 '없음'. */
 function fileSig() {
@@ -106,47 +106,94 @@ function hasCorruptCopies() {
   const base = path.basename(STATE_FILE());
   try { return fs.readdirSync(path.dirname(STATE_FILE())).some((n) => n.startsWith(`${base}.corrupt`)); } catch { return false; }
 }
-/** 디스크를 기준 판으로 삼는 멈춤 코드(상태 파일을 잃었다). */
+/** 상태 파일을 잃어 멈춘 코드. */
 export const BLOCK_CODES = new Set(['state-missing', 'state-corrupt']);
-const maxDiskVersion = (disk) => disk.reduce((m, d) => (m == null || cmpVersion(d.version, m) > 0 ? d.version : m), null);
-const blockMissing = () => ({ code: 'state-missing', at: Date.now(), reason: '상태 파일(보류 목록 포함)이 없는데 보관한 꾸러미가 남아 있습니다 — 되돌렸던 판을 다시 적용하지 않도록, 관리자가 지금 확인 · 파일로 가져오기 · 앞 판으로 중 하나를 하기 전까지 자동 적용을 멈춥니다' });
-const blockCorrupt = () => ({ code: 'state-corrupt', at: Date.now(), reason: '상태 파일(보류 목록 포함)이 손상돼 보존하고 새로 시작했습니다 — 되돌렸던 판을 다시 적용하지 않도록, 관리자가 지금 확인 · 파일로 가져오기 · 앞 판으로 중 하나를 하기 전까지 자동 적용을 멈춥니다' });
+const blockMissing = () => ({ code: 'state-missing', at: Date.now(), reason: '상태 파일(보류 목록 포함)이 없는데 보관 기준 · 보관한 꾸러미가 남아 있습니다 — 관리자가 지금 확인 · 파일로 가져오기 · 앞 판으로 중 하나를 하기 전까지 자동 적용을 멈춥니다(기준 판 · 가장 높은 보류 판은 보관 기준 파일로 지킵니다)' });
+const blockCorrupt = () => ({ code: 'state-corrupt', at: Date.now(), reason: '상태 파일(보류 목록 포함)이 손상돼 보존하고 다시 썼습니다 — 관리자가 지금 확인 · 파일로 가져오기 · 앞 판으로 중 하나를 하기 전까지 자동 적용을 멈춥니다(기준 판 · 가장 높은 보류 판은 보관 기준 파일로 지킵니다)' });
 
 /**
- * @returns {{ state, unreadable: boolean, readError: string, diskFloor: string|null }}
- *   diskFloor — 상태 파일이 없거나 손상이라 새로 시작했을 때 디스크 판 폴더 가운데 가장 높은 판(자동으로 그보다 낮은 판을 받지 않게). 정상이면 null.
+ * @returns {{ state, unreadable: boolean, readError: string }}
+ * 손상 · 없음: 실행 중이면 **메모리의 마지막 정상 상태를 이어 쓴다**(보류 · 지금 판 · 앞 판을 잃지 않게 — 반증 F2) + 멈춤.
+ *   새로 뜬 프로세스면 빈 상태 + (보관 기준 파일 · 판 폴더 · 손상 보존본 중 하나라도 있으면) 멈춤 — 기준 판은 보관 기준 파일(readGuard)이 지킨다.
  */
 export function readState() {
   const sig = fileSig();
-  if (_state && sig === _sig) return { state: _state, unreadable: false, readError: '', diskFloor: _diskFloor };
-  if (sig.startsWith('err:') && !_reader.due()) return { state: _state || normState(null), unreadable: true, readError: _readErr || sig.slice(4), diskFloor: _diskFloor };
+  if (_state && sig === _sig) return { state: _state, unreadable: false, readError: '' };
+  if (sig.startsWith('err:') && !_reader.due()) return { state: _state || normState(null), unreadable: true, readError: _readErr || sig.slice(4) };
   const r = _reader.read();
-  if (r.kind === 'read-error') { _readErr = String(r.error?.code || 'read-error').slice(0, 32); return { state: _state || normState(null), unreadable: true, readError: _readErr, diskFloor: _diskFloor }; }
+  if (r.kind === 'read-error') { _readErr = String(r.error?.code || 'read-error').slice(0, 32); return { state: _state || normState(null), unreadable: true, readError: _readErr }; }
   _readErr = '';
   if (r.kind === 'ok') {
     _state = normState(r.value); _sig = sig;
-    // 손상 · 없음으로 멈춘 뒤 다시 쓴 상태 파일이면(재시작 포함) 기준 판은 계속 디스크 판 폴더에서 — 관리자가 손으로 확인할 때까지
-    _diskFloor = BLOCK_CODES.has(_state.autoBlock?.code) ? maxDiskVersion(listSlotDirs()) : null;
-    return { state: _state, unreadable: false, readError: '', diskFloor: _diskFloor };
+    if (!_state.autoBlock) _lastGood = _state;
+    return { state: _state, unreadable: false, readError: '' };
   }
-  // 손상 · 없음 — 새로 시작한다. 단 디스크에 판 폴더(또는 손상 보존본)가 있으면 새 설치가 아니다
-  const disk = listSlotDirs();
-  _diskFloor = maxDiskVersion(disk);
-  const block = r.kind === 'corrupt' ? blockCorrupt() : (disk.length || hasCorruptCopies() ? blockMissing() : null);
-  _state = { ...normState(null), autoBlock: block };
+  // 손상 · 없음 — 실행 중이면 마지막 정상 상태를 이어 쓰고, 새 프로세스면 흔적(보관 기준 · 판 폴더 · 손상 보존본)이 있을 때만 멈춘다
+  const carry = _lastGood ? structuredClone(_lastGood) : null;
+  const traces = carry || readGuard() || listSlotDirs().length || hasCorruptCopies();
+  const block = r.kind === 'corrupt' ? blockCorrupt() : (traces ? blockMissing() : null);
+  _state = { ...(carry || normState(null)), autoBlock: block };
   _sig = sig;
-  if (block) { try { writeStateFile(_state); } catch { /* 메모리에는 멈춤이 있다 — 다음 기동도 보존본 · 판 폴더로 다시 멈춘다 */ } }
-  return { state: _state, unreadable: false, readError: '', diskFloor: _diskFloor };
+  if (block) { try { writeStateFile(_state); } catch { /* 메모리에는 멈춤이 있다 — 다음 기동도 보관 기준 · 손상 보존본으로 다시 멈춘다 */ } }
+  return { state: _state, unreadable: false, readError: '' };
 }
 
 /** 상태를 고친다(확정 지점). 읽기 오류면 거절(원본을 덮지 않는다). 쓰기 직전에 파일이 바뀌었으면 다시 읽은 것 위에 고친다. fn(state) → 새 state. */
-export function updateState(fn) {
+export function updateState(fn, guardOpts = {}) {
   const r = readState();
   if (r.unreadable) throw Object.assign(new Error(`상태 파일(${STATE_NAME})을 읽지 못해(${r.readError}) 바꾸지 않았습니다 — 원본은 그대로 있습니다`), { code: 'state-unreadable', status: 503 });
   const next = normState(fn(structuredClone(r.state)));
   writeStateFile(next);
+  if (!next.autoBlock) _lastGood = next;
+  syncGuard(next, guardOpts);
   return next;
 }
+
+/* ───────── 보관 기준 파일(guard.json — 반증 1회차 F1 · F2 · F5 · F7 · F8 구조) ─────────
+ * <패키지 폴더>/secfeed/guard.json = 마지막으로 확정한 상태의 { 지금 판(판 · 해시), 가장 높은 보류 판 }. 설정 폴더(CONFIG_DIR)와 따로 있고 설정 백업 · 복원 밖이다.
+ * 기준 판 = max(메모리 · 상태 파일 · 보관 기준) — 상태 파일을 잃거나 옛 판으로 복원되거나(멈춤을 손으로 풀어도) 기준이 내려가지 않는다.
+ * **확정한 뒤에 쓴다**(확정이 실패하면 바뀌지 않는다 — 거짓 멈춤 없음). 값을 **내리는** 것은 관리자가 명시로 한 동작뿐이다(lowerCurrent: 앞 판으로 · 낮은 판 확인 가져오기 /
+ * lowerHeld: 보류 풀기 · 보류 판 확인 가져오기) — 그 밖의 확정은 올리기만 한다. 쓰기 실패는 콘솔 한 줄 + 상태의 guardError(더 높은 쪽으로 남거나 늦을 뿐 — 기준이 내려가지 않는다).
+ */
+const GUARD_NAME = 'guard.json';
+const guardFile = () => path.join(secfeedDir(), GUARD_NAME);
+let _guardErr = null; let _guardWarned = false;
+function normGuard(o) {
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return { current: null, held: null, bad: true };
+  const c = o.current && typeof o.current === 'object' && isBundleVersion(o.current.version) ? { version: o.current.version, sha256: /^[0-9a-f]{64}$/.test(String(o.current.sha256 || '')) ? o.current.sha256 : null } : null;
+  return { current: c, held: isBundleVersion(o.held) ? o.held : null };
+}
+/** @returns {null | { current: {version, sha256}|null, held: string|null, bad?: true, unreadable?: true }} 없으면 null(ENOENT 만). */
+export function readGuard() {
+  let text;
+  try { text = fs.readFileSync(guardFile(), 'utf8'); } catch (e) { return e?.code === 'ENOENT' ? null : { current: null, held: null, unreadable: true }; }
+  if (text.length > 4096) return { current: null, held: null, bad: true };
+  try { return normGuard(JSON.parse(text)); } catch { return { current: null, held: null, bad: true }; }
+}
+const maxV = (a, b) => (!a ? b : !b ? a : (cmpVersion(a, b) >= 0 ? a : b));
+function syncGuard(state, { lowerCurrent = false, lowerHeld = false } = {}) {
+  const g = readGuard();
+  const want = {
+    current: state.current ? { version: state.current.version, sha256: state.current.sha256 } : null,
+    held: maxHeld(state),
+  };
+  if (g && !g.bad && !g.unreadable) {
+    if (!lowerCurrent && g.current && (!want.current || cmpVersion(g.current.version, want.current.version) > 0)) want.current = g.current;
+    if (!lowerHeld) want.held = maxV(g.held, want.held);
+  }
+  if (!g && !want.current && !want.held) return;   // 새 설치 · 아무것도 확정하지 않음 — 기준 파일을 만들지 않는다
+  if (g && !g.bad && !g.unreadable && JSON.stringify({ current: g.current, held: g.held }) === JSON.stringify(want)) { _guardErr = null; return; }
+  try {
+    fs.mkdirSync(secfeedDir(), { recursive: true, mode: 0o750 });
+    atomicWriteFileSync(guardFile(), `${JSON.stringify({ v: 1, ...want, at: Date.now() })}\n`, { mode: 0o640 });
+    _guardErr = null; _guardWarned = false;
+  } catch (e) {
+    _guardErr = String(e?.code || 'error').slice(0, 32);
+    if (!_guardWarned) { _guardWarned = true; console.warn(`[secfeed] 보관 기준 파일(${GUARD_NAME})을 쓰지 못했습니다(${_guardErr}) — 상태 파일 기준으로 계속합니다`); }
+  }
+}
+/** 상태 · 화면용 — 보관 기준과 그 쓰기 오류. */
+export function guardInfo() { const g = readGuard(); return { current: g?.current?.version || null, held: g?.held || null, present: !!g, error: _guardErr || (g?.unreadable ? 'unreadable' : g?.bad ? 'corrupt' : null) }; }
 
 export const maxHeld = (state) => state.held.reduce((m, h) => (m == null || cmpVersion(h.version, m) > 0 ? h.version : m), null);
 /** 보류 판정은 숫자로(글자 비교 아님 — 점검 A1-05). */
@@ -258,10 +305,11 @@ export function gcSlots() {
   let names = [];
   try { names = fs.readdirSync(secfeedDir()); } catch { return 0; }
   const keepDirs = !rs.unreadable && !BLOCK_CODES.has(rs.state.autoBlock?.code);
-  const live = new Set([rs.state.current?.dir, rs.state.previous?.dir].filter(Boolean));
+  const g = readGuard();
+  const live = new Set([rs.state.current?.dir, rs.state.previous?.dir, g?.current?.sha256 ? slotDirName(g.current.version, g.current.sha256) : null].filter(Boolean));
   let n = 0;
   for (const nm of names) {
-    const tmp = nm.startsWith('.incoming-') || nm.startsWith('.old-');
+    const tmp = nm.startsWith('.incoming-') || nm.startsWith('.old-') || nm.startsWith(`.${GUARD_NAME}.tmp`);
     const orphan = keepDirs && SLOT_DIR_RE.test(nm) && !live.has(nm);
     if (!tmp && !orphan) continue;
     try { rmEntry(secfeedDir(), nm); n++; } catch { /* 다음 정리에서 */ }
@@ -270,4 +318,4 @@ export function gcSlots() {
 }
 
 /** 시험 전용. */
-export function _resetSecfeedStoreForTest() { _state = null; _sig = null; _readErr = ''; _diskFloor = null; _reader.reset(); }
+export function _resetSecfeedStoreForTest() { _state = null; _sig = null; _readErr = ''; _lastGood = null; _guardErr = null; _guardWarned = false; _reader.reset(); }

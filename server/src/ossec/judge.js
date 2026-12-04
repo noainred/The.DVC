@@ -38,13 +38,13 @@ function ageJudge(f, labelWhat) {
 }
 /**
  * v3.79: ctx.lifecycle = 보안 자료 꾸러미의 수명 표(lifecycle.js normLifecycleTable 결과 — 보안 서비스가 다시 검사한 것). 있으면 그 표를 먼저,
- *   없는 판만 내장 표로 본다. **어느 표로 판정했는지는 `life`({ src: 'bundle'|'builtin'|null, hash: 그때 꾸러미 표의 해시|null })** 에 남긴다 —
+ *   없는 판만 내장 표로 본다. **어느 표로 판정했는지는 `life`({ src: 'bundle'|'builtin'|null, hash: 그때 꾸러미 표의 표 해시(tableHash — 판 · 라벨 제외)|null })** 에 남긴다 —
  *   읽은 값(observed)에 꾸러미 판 번호를 넣지 않는다(판이 매일 바뀌어 '실패한 대상의 읽은 값' 이 판마다 쪼개졌다 · 점검 A5-04).
  *   화면은 '읽는 방법' 줄에 표를 밝힌다(lifecycle.js lifeBasisText — 보안 서비스 target · check 보기).
  * 같은 빌드의 판이 여럿(eolMax — 점검 A5-03)이면 후보가 모두 같은 쪽일 때만 판정한다: 모두 지원 중 → 통과 · 모두 끝남 → 실패 · 그 밖 → 못 읽음.
  */
 function eolJudge(found, label, now, life = null) {
-  const basis = { src: found ? found.src : null, hash: life?.ok ? life.hash : null };
+  const basis = { src: found ? found.src : null, hash: life?.ok ? life.tableHash : null };   // 표 해시 — 판만 바뀐 꾸러미로 행을 다시 쓰지 않게(반증 O1)
   if (!found) return { ...U(`수명 표에 없는 판(${label || '모름'})`), life: basis };
   if (found.eolMax) {
     const txt = `${found.name} · 지원 종료 ${found.eol}~${found.eolMax}(같은 빌드의 판 여럿)`;
