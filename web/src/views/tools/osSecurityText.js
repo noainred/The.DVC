@@ -131,7 +131,7 @@ export function supervisorText(sup) {
   if (!sup || !sup.mode) return '—';
   if (sup.mode === 'systemd') return 'systemd 단위(격리 — 다른 OS 계정 · 포탈 프로세스를 보지 못함 · 설정 폴더를 가림 · 읽기 전용 · 네트워크 없음)';
   if (sup.mode === 'off') return '띄우지 않음(OSSEC_SERVICE=off)';
-  if (sup.mode === 'not-installed') return '설치 필요 — 이 서버에 격리 단위가 없습니다';
+  if (sup.mode === 'not-installed') return sup.reason === 'windows' ? '쓸 수 없음 — 이 판은 Linux 의 격리 단위만(Windows 서버)' : '설치 필요 — 이 서버에 격리 단위가 없습니다';
   if (sup.external) return '데모용 자식 대신 이미 돌던 보안 서비스를 씀';
   return '데모 · 개발용 자식 프로세스(OS 격리 없음 — 데이터 원천이 mock 일 때만)';
 }
@@ -141,6 +141,20 @@ export function notInstalledText(reason) {
   if (reason === 'unit-env') return '포탈 단위에 보안 서비스 줄이 반쪽만 있습니다(OSSEC_DIR 없음) — 이 판의 install.sh 를 root 로 다시 실행하세요.';
   if (reason === 'off') return '보안 서비스를 꺼 두었습니다(OSSEC_SERVICE=off).';
   return '이 서버에는 보안 서비스가 설치되지 않았습니다 — 오프라인 설치 패키지의 install.sh 를 root 로 한 번 실행하면 격리 단위로 설치됩니다(자동 업그레이드는 root 가 아니라 단위를 깔 수 없습니다).';
+}
+/** 설치 필요 알림의 굵은 줄 — 사유마다(꺼짐 · Windows 를 '설치되지 않았습니다' 로 부르지 않는다 — 5축 D4 · 반증 3-8). */
+export function notInstalledTitle(reason) {
+  if (reason === 'off') return '보안 서비스를 꺼 두었습니다 — OS 보안 점검을 돌리지 않습니다.';
+  if (reason === 'windows') return '이 Windows 서버에서는 OS 보안 점검을 돌리지 않습니다.';
+  if (reason === 'unit-env') return '보안 서비스 설치가 반쪽입니다 — OS 보안 점검을 돌리지 않습니다.';
+  return '이 서버에는 보안 서비스가 설치되지 않았습니다 — OS 보안 점검을 돌리지 않습니다.';
+}
+/** 그 알림에서 할 일 한 줄 — 굵은 줄과 같은 말을 되풀이하지 않는다(Chromium 판독: 같은 문장이 두 번). */
+export function notInstalledAction(reason) {
+  if (reason === 'off') return 'portal.env 에서 OSSEC_SERVICE=off 줄을 지우고 포탈을 다시 시작하면 씁니다.';
+  if (reason === 'windows') return '이 판의 보안 서비스는 Linux 의 격리 단위만 지원합니다 — Linux 포탈에서 점검하세요.';
+  if (reason === 'unit-env') return '포탈 단위에 OSSEC_DIR 줄이 없습니다(직접 고친 단위 · portal.env 의 OSSEC_ 줄 확인) — 이 판의 install.sh 를 root 로 다시 실행하세요.';
+  return '오프라인 설치 패키지의 install.sh 를 root 로 한 번 실행하면 격리 단위(포탈과 다른 OS 계정)로 설치됩니다 — 자동 업그레이드는 root 가 아니라 단위를 깔 수 없습니다.';
 }
 /** 응답이 없을 때 어디를 보라고 할지 — 길마다 다르다(지어내지 않는다: 모르면 일반 안내). */
 export function supervisorHint(sup) {

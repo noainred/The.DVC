@@ -24,7 +24,8 @@ import { gpuAuthGuard, isGpuAuthError, guestAccountStopDev } from '../gpu/sshCol
 import { isMockMode } from '../mock/demo/flags.js';
 import { normalizeConfig, selectTargets, scheduleDue } from './config.js';
 import { buildLinuxScript, buildWindowsScript, newNonce } from './script.js';
-import { ossecCall, UNAVAILABLE_CODES, NOT_INSTALLED } from './client.js';
+import { ossecCall as rawOssecCall, UNAVAILABLE_CODES, NOT_INSTALLED, MODE_CHANGED } from './client.js';
+import { ossecMode } from './mode.js';
 import { poolRun } from '../util/pool.js';
 import { demoOutputFor } from './demo.js';
 import { DAY_OFFSET_MIN } from '../util/dayKey.js';   // 포탈 시각(주기 점검 슬롯)
@@ -53,7 +54,7 @@ export function targetIdOf(v) {
 
 /** 등록부의 vCenter 목록 — 라우트(설정 화면)도 이것을 쓴다(실행기와 같은 원천 · 시험이 같은 가짜로 바꾼다). */
 // 데모(mock)는 등록부(vcenters.json)가 비어 있다 — 스냅샷의 목 vCenter 를 직접 수집 대상으로 본다(게스트에는 접속하지 않는다 — executeRun 의 데모 길).
-export const vcenterList = () => (deps.isMockMode()
+export const vcenterList = (demo = deps.isMockMode()) => (demo
   ? (deps.getSnapshot().vcenters || []).map((v) => ({ id: v.id, name: v.name, collectMode: v.collectMode === 'site' ? 'site' : undefined }))
   : (deps.loadVcenterConfig().vcenters || []));
 
@@ -79,6 +80,10 @@ export function buildCandidates(snap = deps.getSnapshot(), vcenters = vcenterLis
 }
 
 const state = { running: null, starting: false, last: null, unfinishedVc: new Set() };
+/** 회차 밖의 호출(주기 확인 등). */
+const ossecCall = (call, args, o) => rawOssecCall(call, args, o);
+/** 회차를 멈추게 하는 오류 — 응답 없음 · 설치 필요 · 길 바뀜(회차 도중 데이터 원천이 바뀜). 대상 하나의 실패로 세지 않는다. */
+const STOP_RUN = (e) => UNAVAILABLE_CODES.includes(e?.code) || e?.code === NOT_INSTALLED || e?.code === MODE_CHANGED;
 /**
  * 계정 거부 식힘 — 같은 계정(자격 증명 지문)이 한 회차에서 3번 거부돼 끊겼으면, 30분 동안 다음 회차(수동 포함)도 그 계정으로 시도하지 않는다.
  * 반증 2차: 정지 키에 vCenter id 가 들어 있어 다음 회차가 다른 vCenter 의 VM 으로 3번을 더 시도했다(회차를 잇달아 누르면 30분 안에 6번 — AD 잠금 문턱 5).
@@ -100,22 +105,35 @@ export async function startRun({ trigger = 'manual', actor = '', targetIds = nul
   // 가드는 **동기로 먼저** 세운다 — 아래 await(설정 읽기 · 회차 기록) 사이에 두 번째 요청이 끼어 둘 다 시작하던 틈(동시 클릭 · 주기와 수동이 겹침)
   if (state.running || state.starting) return { ok: false, reason: 'busy', runId: state.running?.id ?? null };
   state.starting = true;
+  // 회차는 **시작한 순간의 길 · 데모 여부에 묶는다**(반증 3-5 · 5축 D1/D2 — 데이터 원천이 회차 도중 바뀌면 데모 결과가 운영 보안 DB 로,
+  // 실제 게스트 출력이 격리 없는 데모 자식으로 갈 수 있었다). 둘 다 await 전에 같은 순간에 읽고, 회차 안의 모든 호출은 expectMode 로
+  // 길이 그대로인지 확인한다 — 달라지면 MODE_CHANGED 로 회차를 멈춘다(끝 기록 · 범위 알림도 보내지 않는다 — 그 서비스는 이제 다른 쪽이다).
+  const mode = ossecMode().mode;
+  const demo = !!deps.isMockMode();
+  const call = (c, a) => rawOssecCall(c, a, { expectMode: mode });
   let cfg; let sel; let id; let skipped; let run;
   try {
-    cfg = normalizeConfig(await ossecCall('config', { op: 'get' }));
-    const { candidates, delegated } = buildCandidates();
+    cfg = normalizeConfig(await call('config', { op: 'get' }));
+    const { candidates, delegated } = buildCandidates(deps.getSnapshot(), vcenterList(demo));
     sel = selectTargets(candidates, cfg, { now: now(), onlyIds: targetIds });
     id = `r${now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
     skipped = { ...sel.skipped, delegated };
-    await ossecCall('run', { phase: 'begin', id, trigger, actor, planned: sel.targets.length, skipped });
-    run = { id, trigger, actor, started: now(), planned: sel.targets.length, done: 0, deadline: now() + RUN_MAX_MS };
+    await call('run', { phase: 'begin', id, trigger, actor, planned: sel.targets.length, skipped });
+    run = { id, trigger, actor, started: now(), planned: sel.targets.length, done: 0, deadline: now() + RUN_MAX_MS, mode, demo, call, stopped: null };
     state.running = run;
   } finally { state.starting = false; }
-  const p = executeRun(run, sel.targets, cfg, { now }).catch((e) => { console.warn(`[ossec] 회차 ${id} 실패: ${String(e?.message || e).slice(0, 200)}`); return `실패: ${String(e?.message || e).slice(0, 120)}`; })
+  const p = executeRun(run, sel.targets, cfg, { now }).catch((e) => {
+    run.stopped = e?.code || 'error';
+    if (e?.code === MODE_CHANGED) { console.warn(`[ossec] 회차 ${id} — 데이터 원천이 바뀌어 멈췄습니다(${String(e?.message || '').slice(0, 160)})`); return '데이터 원천이 바뀌어 회차를 멈췄습니다'; }
+    console.warn(`[ossec] 회차 ${id} 실패: ${String(e?.message || e).slice(0, 200)}`); return `실패: ${String(e?.message || e).slice(0, 120)}`;
+  })
     .then((note) => (run.failed ? `${note ? `${note} · ` : ''}보안 서비스가 받지 않은 결과 ${run.failed}건(포탈 로그 [ossec])` : note))
     .then(async (note) => {
-      try { await reportPresence(id); } catch (e) { console.warn(`[ossec] 점검 범위 알림 실패(다음 회차에 다시): ${String(e?.message || e).slice(0, 200)}`); }
-      try { await ossecCall('run', { phase: 'end', id, done: run.done, note: typeof note === 'string' ? note : '' }); } catch { /* 서비스가 없으면 회차 끝 기록만 빠진다 */ }
+      // 길이 바뀌었으면 범위 알림 · 끝 기록을 보내지 않는다(받는 쪽이 이제 다른 서비스 — 데모 vCenter 목록으로 운영 대상을 '범위 밖' 으로 만들지 않게)
+      if (run.stopped !== MODE_CHANGED) {
+        try { await reportPresence(id, { call, demo }); } catch (e) { console.warn(`[ossec] 점검 범위 알림 실패(다음 회차에 다시): ${String(e?.message || e).slice(0, 200)}`); }
+        try { await call('run', { phase: 'end', id, done: run.done, note: typeof note === 'string' ? note : '' }); } catch { /* 서비스가 없으면 회차 끝 기록만 빠진다 */ }
+      }
       state.last = { id, trigger, started: run.started, finished: now(), planned: run.planned, done: run.done };
       state.running = null;
     });
@@ -128,11 +146,11 @@ const UNSURE_STATUS = new Set(['unreachable', 'pending', 'maintenance', 'disable
  * 회차 끝에 점검 범위를 보안 서비스에 알린다(5축 1-7 — 지운 VM · 끈/위임 vCenter 의 옛 결과가 집계에 영원히 남던 것).
  * 고른 대상만 돈 회차여도 범위는 인벤토리 기준이다. 모르는 것은 보내지 않는다 — 수집이 실패한 vCenter 의 대상을 '사라짐' 으로 만들지 않게.
  */
-export async function reportPresence(runId) {
+export async function reportPresence(runId, { call = ossecCall, demo = !!deps.isMockMode() } = {}) {
   const snap = deps.getSnapshot();
   // 등록부를 못 읽었거나(readError) vCenter 가 하나도 없으면 모른다 — 빈 목록으로 '전부 범위 밖' 을 만들지 않는다(루트 '못 읽었으면 빈 목록을 내려보내지 않는다')
-  if (!deps.isMockMode() && deps.loadVcenterConfig().readError) return 0;
-  const vcs = vcenterList();
+  if (!demo && deps.loadVcenterConfig().readError) return 0;
+  const vcs = vcenterList(demo);
   if (!vcs.length) return 0;
   const { candidates } = buildCandidates(snap, vcs);
   const byVc = new Map();
@@ -150,17 +168,18 @@ export async function reportPresence(runId) {
     }
     if (!ids) continue;
     // vCenter 하나가 거부돼도 나머지는 알린다(반증 2 — 예전에는 첫 거부에서 멈춰 뒤쪽 vCenter 의 지운 VM 이 계속 남았다)
-    try { await ossecCall('run', { phase: 'present', id: runId, vcenterId: vc.id, ids }); sent += 1; }
-    catch (e) { if (UNAVAILABLE_CODES.includes(e?.code)) throw e; console.warn(`[ossec] 점검 범위 알림 거부(${String(vc.id).slice(0, 60)}): ${String(e?.message || e).slice(0, 160)}`); }
+    try { await call('run', { phase: 'present', id: runId, vcenterId: vc.id, ids }); sent += 1; }
+    catch (e) { if (STOP_RUN(e)) throw e; console.warn(`[ossec] 점검 범위 알림 거부(${String(vc.id).slice(0, 60)}): ${String(e?.message || e).slice(0, 160)}`); }
   }
-  await ossecCall('run', { phase: 'present', id: runId, known: vcs.map((v) => v.id) });
+  await call('run', { phase: 'present', id: runId, known: vcs.map((v) => v.id) });
   return sent;
 }
 
 async function ingest(run, t, body) {
-  try { await ossecCall('ingest', { runId: run.id, target: { id: t.id, vcenterId: t.vcenterId, name: t.name, os: t.os, kind: 'vm', guestOS: t.guestOS, idStable: t.idStable }, ...body }); }
+  try { await run.call('ingest', { runId: run.id, target: { id: t.id, vcenterId: t.vcenterId, name: t.name, os: t.os, kind: 'vm', guestOS: t.guestOS, idStable: t.idStable }, ...body }); }
   catch (e) {
-    if (UNAVAILABLE_CODES.includes(e?.code)) throw e;
+    // 응답 없음 · 설치 필요 · 길 바뀜은 회차를 멈춘다 — 남은 대상을 모두 돌며 '받지 않음' 으로 세지 않는다(반증 3-5 · 5축 D2)
+    if (STOP_RUN(e)) throw e;
     // 그 대상 하나를 보안 서비스가 받지 않았다 — 회차는 계속하되 '한 수' 로 세지 않고 따로 센다(반증 2 — 예전에는 삼키고 완료로 셌다)
     run.failed = (run.failed || 0) + 1;
     if (run.failed <= 3) console.warn(`[ossec] 결과를 넣지 못했습니다(${String(t.name).slice(0, 60)} · ${String(e?.code || '')}): ${String(e?.message || e).slice(0, 160)}`);
@@ -176,7 +195,7 @@ async function executeRun(run, targets, cfg, { now }) {
   const vcs = new Map((deps.loadVcenterConfig().vcenters || []).map((v) => [v.id, v]));
   const timeoutMs = cfg.targetTimeoutSec * 1000;
   const manual = run.trigger === 'manual';
-  if (deps.isMockMode()) {
+  if (run.demo) {
     for (const t of targets) {
       if (now() > run.deadline) return '회차 상한(6시간)을 넘어 남은 대상을 시작하지 않았습니다';
       const nonce = newNonce();

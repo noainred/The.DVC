@@ -46,9 +46,10 @@ const vcNames = (req) => {
  *  · 범위 계정이면 **전 법인 수**를 뺀다 — 회차의 대상 수 · 한 수 · 건너뛴 수, 서비스의 점검한 대상 수 · DB 크기(vCenter 에 귀속되지 않는
  *    전 법인 집계 — 범위 계정에 싣지 않는다). 시각 · 종류 · 상태만 남긴다(화면이 '점검 중 · 마지막 점검' 을 보인다).
  */
-function forViewer(detail, scoped, { runner, health, supervisor, runs } = {}) {
-  // 설치 안내(이 서버의 경로 · 서비스 계정)는 설정 · 지금 점검을 할 수 있는 전체 범위 관리자 판본에만(범위 계정은 설치 대상이 아니다)
-  if (detail && !scoped) return { runner, health, supervisor: supervisor && { ...supervisor, install: supervisorInstallHint() }, runs };
+function forViewer(detail, scoped, { runner, health, supervisor, runs, canInstall = false } = {}) {
+  // 설치 안내(이 서버의 경로 · 서비스 계정)는 설정 · 지금 점검을 할 수 있는 관리자 판본(조회 · 쓰기 전체 범위 — canWriteOf)에만.
+  // 조회 범위만 보면 '조회 전체 · 쓰기 일부' 관리자에게도 갔다(반증 3-4 · 5축 D9 재현).
+  if (detail && !scoped) return { runner, health, supervisor: supervisor && { ...supervisor, ...(canInstall ? { install: supervisorInstallHint() } : {}) }, runs };
   const run = (r) => {
     if (!r || typeof r !== 'object') return r;
     const o = { ...r };
@@ -67,6 +68,8 @@ function forViewer(detail, scoped, { runner, health, supervisor, runs } = {}) {
   };
 }
 const isScoped = (req) => scopedVcenterIds(req.user, store.get()) != null;
+/** 설정 · 지금 점검을 쓸 수 있는가(관리자 판본 ∧ 조회 · 쓰기 전체 범위) — 화면의 canWrite 와 설치 안내가 같은 판정을 쓴다. 던지면 아니다. */
+const canWriteOf = (req) => { if (!isAdminDetailUser(req.user)) return false; try { return isFullReadWriteScope(req.user, store.get()); } catch { return false; } };
 /** 서비스 연결 상태 — 화면에 필요한 칸만. client 의 serviceStatus() 는 마지막 health(pid · 전 법인 수)를 함께 들고 있어 통째로 싣지 않는다. 오류 원문(소켓 경로)은 관리자 판본만. */
 function statusFor(detail) {
   const s = serviceStatus();
@@ -84,10 +87,10 @@ export function registerOsSecurity(api) {
   api.get('/tools/os-security', async (req, res) => {
     const detail = isAdminDetailUser(req.user);
     // canWrite — 설정 · 지금 점검을 쓸 수 있는가(관리자 판본 ∧ 조회 · 쓰기 전체 범위). 화면이 버튼 · 탭을 잠그는 데만 쓴다(서버는 라우트마다 다시 본다).
-    let full = false; try { full = isFullReadWriteScope(req.user, store.get()); } catch { full = false; }
+    const canWrite = canWriteOf(req);
     const scoped = isScoped(req);
-    const v = forViewer(detail, scoped, { runner: runnerStatus(), supervisor: supervisorStatus() });
-    const base = { catalog: CHECKS.map((c) => ({ id: c.id, os: c.os, area: c.area, areaLabel: AREAS[c.area], severity: c.severity, title: c.title })), detail, canWrite: detail && full, vcNames: vcNames(req), runner: v.runner, supervisor: v.supervisor };
+    const v = forViewer(detail, scoped, { runner: runnerStatus(), supervisor: supervisorStatus(), canInstall: canWrite });
+    const base = { catalog: CHECKS.map((c) => ({ id: c.id, os: c.os, area: c.area, areaLabel: AREAS[c.area], severity: c.severity, title: c.title })), detail, canWrite, vcNames: vcNames(req), runner: v.runner, supervisor: v.supervisor };
     try {
       const [overview, health] = await Promise.all([ossecCall('query', { view: 'overview', scope: scopeOf(req), detail }), ossecCall('health')]);
       if (overview && typeof overview === 'object' && overview.lastRun) overview.lastRun = forViewer(detail, scoped, { runner: { last: overview.lastRun } }).runner.last;
@@ -135,11 +138,11 @@ export function registerOsSecurity(api) {
     const detail = isAdminDetailUser(req.user);
     try {
       const health = await ossecCall('health');
-      const v = forViewer(detail, isScoped(req), { health, runner: runnerStatus(), supervisor: supervisorStatus() });
+      const v = forViewer(detail, isScoped(req), { health, runner: runnerStatus(), supervisor: supervisorStatus(), canInstall: canWriteOf(req) });
       res.json({ ok: true, up: true, health: v.health, status: statusFor(detail), runner: v.runner, supervisor: v.supervisor });
     } catch (e) {
       const h = httpOf(e);
-      const v = forViewer(detail, isScoped(req), { runner: runnerStatus(), supervisor: supervisorStatus() });
+      const v = forViewer(detail, isScoped(req), { runner: runnerStatus(), supervisor: supervisorStatus(), canInstall: canWriteOf(req) });
       res.status(h.status === 503 ? 200 : h.status).json({ ok: h.status === 503, up: false, error: h.body.error, message: h.body.message, status: statusFor(detail), runner: v.runner, supervisor: v.supervisor });
     }
   });

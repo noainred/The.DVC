@@ -24,7 +24,7 @@ Environment=NODE_OPTIONS="--experimental-sqlite --report-on-fatalerror --report-
 # 서버에는 전역 에러 핸들러(server/src/index.js 끝)도 있으나 이중 방어로 함께 둔다.
 Environment=NODE_ENV=production
 # v3.78: 보안 서비스는 위 단위가 띄운다(다른 OS 계정 @SEC_USER@) — 포탈은 부르기만 한다(server/src/ossec/mode.js · supervisor.js).
-#   포탈은 그 계정의 그룹에만 들어가 소켓 · 토큰이 있는 폴더(OSSEC_DIR)에 닿는다. 세 줄은 install.sh 가 보안 서비스 단위를 깔 때만 남긴다.
+#   포탈은 그 계정의 그룹에만 들어가 소켓 · 토큰이 있는 폴더(OSSEC_DIR)에 닿는다. 아래 세 줄과 위 Wants= 줄(네 줄)은 install.sh 가 보안 서비스 단위를 깔 때만 남긴다.
 #   이 줄이 없는 설치본(자동 업그레이드만 받은 서버 · Windows)은 OS 보안 점검을 돌리지 않고 화면이 '설치 필요' 를 보인다
 #   (2026-12-04 사용자 결정 '격리 단위 하나' — 포탈의 자식으로 띄우는 길은 개발 · 데모(mock)에만).
 Environment=OSSEC_SERVICE=systemd

@@ -18,7 +18,8 @@ import { toneVar } from './toneVar.js';
 import {
   RESULT_TEXT, RESULT_TONE, SEVERITY_TEXT, STATE_TEXT, WEEKDAYS, MODE_TEXT, SKIP_TEXT,
   scoreText, scoreSort, scoreTone, deltaText, avgDeltaText, skippedText, scheduleText, triggerText, untilState, untilFromDays,
-  unreadReasonsText, bytesText, uptimeText, errorText, withUnit, runCountText, supervisorText, supervisorHint, isNotInstalled, notInstalledText,
+  unreadReasonsText, bytesText, uptimeText, errorText, withUnit, runCountText, supervisorText, supervisorHint, isNotInstalled,
+  notInstalledTitle, notInstalledAction,
   exceptionUntilText, ratioText, judgedText, historyScoreText,
 } from './osSecurityText.js';
 import { portalTimeLabel, mailSlotShort } from './isiduText.js';   // 포탈 시각 표기(브라우저 시간대가 아니라 서버 오프셋으로 — 다음 점검 예정)
@@ -91,20 +92,21 @@ export default function OsSecurityTool() {
       <div className="oss-head">
         <div className="oss-title">
           <h2>OS 보안 점검</h2>
-          <p className="oss-dim">Linux · Windows VM 의 계정 · 원격 접속 · 권한 · 서비스 · 패치 설정을 기준 항목에 맞춰 <b>읽기 전용</b>으로 점검합니다. 설정을 바꾸지 않습니다. 1차는 높음 항목 {withUnit(base?.catalog?.length, '개')} · 이 포탈이 직접 수집하는 vCenter 의 VM 입니다.</p>
+          <p className="oss-dim">Linux · Windows VM 의 계정 · 원격 접속 · 권한 · 서비스 · 패치 설정을 기준 항목에 맞춰 <b>읽기 전용</b>으로 점검합니다. 설정을 바꾸지 않습니다. 1차는 높음 항목 {withUnit((base || down)?.catalog?.length, '개')} · 이 포탈이 직접 수집하는 vCenter 의 VM 입니다.</p>
         </div>
         <div className="oss-actions">
           {/* 도는 중인 회차를 '마지막 점검' 으로 부르지 않는다(Chromium 판독) · 끝 기록이 없으면 그렇게 적는다 */}
           {ov?.lastRun && <span className="oss-dim">{running ? '지금 도는 회차 시작' : ov.lastRun.finished ? '마지막 점검' : '마지막 회차 시작(끝 기록 없음)'} {fmtTime(ov.lastRun.started)} · {triggerText(ov.lastRun.trigger)}</span>}
           <button type="button" className="btn" onClick={() => { load(); loadSvc(); }}>다시 읽기</button>
-          {canWrite && <button type="button" className="btn primary" disabled={!!down || running} onClick={() => startRun()} title={notInst ? '이 서버에는 보안 서비스가 설치되지 않았습니다' : down ? '보안 서비스가 응답하지 않습니다' : running ? '점검이 이미 돌고 있습니다' : '전 법인의 직접 수집 VM 을 지금 점검합니다'}>지금 점검</button>}
+          {canWrite && <button type="button" className="btn primary" disabled={!!down || running} onClick={() => startRun()} title={down ? '보안 서비스가 응답하지 않습니다' : running ? '점검이 이미 돌고 있습니다' : '전 법인의 직접 수집 VM 을 지금 점검합니다'}>지금 점검</button>}
         </div>
       </div>
       {notInst && (
         <div className="oss-down warn" role="alert">
-          <b>이 서버에는 보안 서비스가 설치되지 않았습니다 — OS 보안 점검을 돌리지 않습니다.</b>
-          <span>{down.message || notInstalledText(down.reason)} 지금 점검 · 설정 저장은 잠겼습니다. 운영에서 보안 서비스는 격리된 systemd 단위(포탈과 다른 OS 계정) 하나로만 돕니다.</span>
-          {down.detail && <InstallGuide sup={down.supervisor} />}
+          <b>{notInstalledTitle(down.reason)}</b>
+          <span>{notInstalledAction(down.reason)} 지금 점검 · 설정 저장은 잠겼습니다.</span>
+          {/* 설치 방법은 '보안 서비스' 탭 한 곳에만(Chromium 판독: 알림과 탭에 같은 안내가 두 번) — 여기서는 그리로 보낸다 */}
+          {down.supervisor?.install && tab !== 'service' && <span><button type="button" className="btn" onClick={() => setTab('service')}>설치 방법 보기</button></span>}
         </div>
       )}
       {down && !notInst && (
@@ -118,7 +120,7 @@ export default function OsSecurityTool() {
       <div className="oss-tabs" role="tablist">
         {tabs.map(([k, label]) => <button key={k} type="button" role="tab" aria-selected={tab === k} className={`oss-tab${tab === k ? ' on' : ''}`} onClick={() => setTab(k)}>{label}</button>)}
       </div>
-      {tab === 'overview' && (ov ? <Overview ov={ov} vcName={vcName} /> : <p className="oss-dim">{notInst ? '보안 서비스가 설치되지 않아 점검 결과가 없습니다.' : '보안 서비스가 응답하지 않아 전체 현황을 볼 수 없습니다.'}</p>)}
+      {tab === 'overview' && (ov ? <Overview ov={ov} vcName={vcName} /> : <p className="oss-dim">{notInst ? '보안 서비스가 없어 점검 결과를 볼 수 없습니다.' : '보안 서비스가 응답하지 않아 전체 현황을 볼 수 없습니다.'}</p>)}
       {tab === 'targets' && detail && <Targets vcName={vcName} disabled={!!down} canWrite={canWrite && !running} onRun={startRun} limits={ov?.limits} />}
       {tab === 'checks' && <Checks detail={detail} catalog={base?.catalog || []} vcName={vcName} disabled={!!down} />}
       {tab === 'settings' && canWrite && <Settings disabled={!!down} vcName={vcName} />}
@@ -474,25 +476,30 @@ function Settings({ disabled, vcName }) {
 }
 
 /**
- * 설치 안내(관리자 판본 — 서버가 install 을 관리자에게만 싣는다). 명령은 서버가 이 서버의 배치(앱 · 설정 폴더 · 계정)로 만든 것만 보인다 —
- * install.sh 배치가 아니면 명령을 지어내지 않고 문서를 가리킨다. Windows 는 설치 방법이 없다(이 판).
+ * 설치 안내(설정을 바꿀 수 있는 관리자 판본 — 서버가 install 을 그때만 싣는다). 명령은 서버가 이 서버의 배치(앱 · 설정 폴더 · 계정 · 포트)로 만든 것만 보인다 —
+ * install.sh 가 받지 않을 배치면 명령을 지어내지 않고 이유와 문서를 가리킨다. Windows 는 설치 방법이 없다(이 판).
  */
+const INSTALL_WHY = {
+  user: (ins) => `서비스 계정 이름(${ins.user || '—'})이 install.sh 의 계정 규칙(영문 소문자 · 숫자 · _ · -)에 맞지 않아`,
+  port: () => '포탈 포트를 읽지 못해',
+  'config-dir': (ins) => `설정 폴더가 install.sh 의 고정 위치(/etc/vmware-portal)가 아니어서${ins.configDir ? `(지금 ${ins.configDir})` : ''}`,
+  layout: () => '이 서버는 install.sh 로 설치한 배치(앱 <설치 폴더>/app)가 아니어서',
+};
 function InstallGuide({ sup }) {
-  if (sup?.reason === 'windows') return null;
   const ins = sup?.install;
-  if (!ins) return null;
+  if (!ins || sup?.reason === 'windows') return null;
   if (!ins.command) {
-    return <p className="oss-dim">이 서버는 install.sh 로 설치한 배치(앱 &lt;설치 폴더&gt;/app · 설정 /etc/vmware-portal)가 아니어서 안내할 명령이 없습니다{ins.configDir ? `(지금 설정 폴더 ${ins.configDir})` : ''}. 보안 서비스는 install.sh 배치에서만 씁니다 — 설치 문서(OFFLINE-INSTALL.md)의 '보안 서비스' 절을 보세요.</p>;
+    return <p className="oss-dim">{(INSTALL_WHY[ins.why] || INSTALL_WHY.layout)(ins)} 안내할 명령을 만들지 않았습니다. 보안 서비스는 install.sh 배치에서만 씁니다 — 설치 문서(OFFLINE-INSTALL.md)의 '보안 서비스' 절을 보세요.</p>;
   }
   return (
     <div className="oss-install">
       <b>설치 방법 — 이 서버의 root 로 한 번(포탈이 다시 시작됩니다 · 설정 · 점검 기록 · 다른 데이터는 그대로)</b>
       <ol>
-        <li>이 포탈과 같은 판{ins.version ? `(v${ins.version})` : ''}의 오프라인 설치 패키지{ins.package ? `(${ins.package})` : ''}와 같은 판의 서명 파일(manifest)을 서버에 올리고 풉니다.</li>
-        <li>푼 폴더에서 아래 명령을 실행합니다. 설치 패키지의 서명을 먼저 확인하고, 보안 서비스 계정(vmportal-sec)과 격리 단위(vmware-portal-sec.service)를 만듭니다.
+        <li>이 포탈과 같은 판{ins.version ? `(v${ins.version})` : ''}의 오프라인 설치 패키지{ins.package ? `(${ins.package})` : ''}와 서명 파일{ins.manifest ? `(${ins.manifest})` : ''}을 서버의 같은 폴더에 올리고 그 폴더에서 패키지를 풉니다 — install.sh 가 그 폴더에서 서명 파일을 찾습니다.</li>
+        <li>풀린 폴더로 들어가 아래 명령을 실행합니다. 설치 패키지의 서명을 먼저 확인하고, 보안 서비스 계정(vmportal-sec)과 격리 단위(vmware-portal-sec.service)를 만듭니다.
           <pre className="oss-cmd">{ins.command}</pre>
         </li>
-        <li>포탈이 다시 뜬 뒤 이 화면의 '보안 서비스' 탭이 'systemd 단위(격리 …)' 로 보이면 끝입니다.</li>
+        <li>포탈이 다시 뜬 뒤 이 탭이 'systemd 단위(격리 …)' 로 보이면 끝입니다. 여전히 '설치 필요' 면 install.sh 출력의 ⚠ 줄에 단위를 깔지 않은 사유(계정 · 설치 폴더 권한)가 있습니다.</li>
       </ol>
     </div>
   );
@@ -501,20 +508,31 @@ function InstallGuide({ sup }) {
 function Service({ svc, down }) {
   const h = svc?.health;
   const sup = svc?.supervisor || down?.supervisor || null;
-  const sandboxed = sup?.mode === 'systemd';
   const missing = sup?.mode === 'not-installed' || sup?.mode === 'off' || isNotInstalled(down) || svc?.error === 'ossec-not-installed';
+  const reason = sup?.reason || down?.reason || '';
+  // 설치되지 않았으면 '설치하면' 의 구성(격리 단위)을 설명한다 — 지금 돌지 않는 서비스가 '막고 있다' 로 읽히지 않게(Chromium 판독)
+  const sandboxed = sup?.mode === 'systemd' || (missing && reason !== 'windows' && reason !== 'off');
   const up = !!svc?.up && !down;
+  const unknown = missing ? '설치되지 않음' : '응답이 없어 알 수 없음';
   return (
     <div className="oss-grid">
       <div className="oss-kpis">
-        <div className="oss-kpi"><span className="l">이 서버의 보안 서비스</span><b style={{ color: toneVar(up ? 'ok' : missing ? 'warn' : 'bad') }}>{up ? '도는 중' : missing ? (sup?.mode === 'off' ? '꺼짐' : '설치 필요') : '응답 없음'}</b><span className="s">{up ? `켜진 지 ${uptimeText(h?.uptimeMs)}${h?.pid ? ` · pid ${h.pid}` : ''}` : missing ? '점검을 돌리지 않습니다' : (svc?.status?.okAt ? `마지막 응답 ${fmtTime(svc.status.okAt)}` : '이 포탈이 시작한 뒤 응답한 적 없음')}</span></div>
-        <div className="oss-kpi"><span className="l">보안 서비스 판</span><b>{h?.app || '—'}</b><span className="s">포탈과 같은 꾸러미 — 통신 판이 다르면 호출을 받지 않습니다</span></div>
+        <div className="oss-kpi"><span className="l">이 서버의 보안 서비스</span><b style={{ color: toneVar(up ? 'ok' : missing ? 'warn' : 'bad') }}>{up ? '도는 중' : missing ? (sup?.mode === 'off' || reason === 'off' ? '꺼짐' : reason === 'windows' ? '쓸 수 없음' : '설치 필요') : '응답 없음'}</b><span className="s">{up ? `켜진 지 ${uptimeText(h?.uptimeMs)}${h?.pid ? ` · pid ${h.pid}` : ''}` : missing ? '점검을 돌리지 않습니다' : (svc?.status?.okAt ? `마지막 응답 ${fmtTime(svc.status.okAt)}` : '이 포탈이 시작한 뒤 응답한 적 없음')}</span></div>
+        <div className="oss-kpi"><span className="l">보안 서비스 판</span><b>{h?.app || '—'}</b><span className="s">{missing ? unknown : '포탈과 같은 꾸러미 — 통신 판이 다르면 호출을 받지 않습니다'}</span></div>
         {/* 응답이 없으면 값을 모른다 — '—' 에 단위를 붙이지 않고 '없음' 으로 단정하지 않는다(Chromium 판독: '—대' · '아직 없음'). 보관일은 서비스 값. */}
-        <div className="oss-kpi"><span className="l">보안 DB</span><b>{bytesText(h?.dbBytes)}</b><span className="s">{h ? `점검한 대상 ${withUnit(h.latestCount, '대')}${h.historyDays ? ` · 이력 ${withUnit(h.historyDays, '일')} 보관` : ''}` : '응답이 없어 알 수 없음'}</span></div>
-        <div className="oss-kpi"><span className="l">마지막으로 받은 결과</span><b>{h?.lastIngestAt ? fmtAgo(h.lastIngestAt) : '—'}</b><span className="s">{!h ? '응답이 없어 알 수 없음' : h.lastIngestAt ? fmtTime(h.lastIngestAt) : '아직 받은 결과 없음'}</span></div>
+        <div className="oss-kpi"><span className="l">보안 DB</span><b>{bytesText(h?.dbBytes)}</b><span className="s">{h ? `점검한 대상 ${withUnit(h.latestCount, '대')}${h.historyDays ? ` · 이력 ${withUnit(h.historyDays, '일')} 보관` : ''}` : unknown}</span></div>
+        <div className="oss-kpi"><span className="l">마지막으로 받은 결과</span><b>{h?.lastIngestAt ? fmtAgo(h.lastIngestAt) : '—'}</b><span className="s">{!h ? unknown : h.lastIngestAt ? fmtTime(h.lastIngestAt) : '아직 받은 결과 없음'}</span></div>
       </div>
+      {/* 설치가 필요하면 할 일을 먼저(Chromium 판독: 설치 카드가 맨 아래였다) */}
+      {missing && (
+        <section className="oss-card">
+          <h3>{reason === 'off' ? '꺼짐' : reason === 'windows' ? '이 서버에서는 쓸 수 없음' : '설치'}</h3>
+          <p>{notInstalledAction(reason)}</p>
+          {reason === 'off' || reason === 'windows' ? null : sup?.install !== undefined ? <InstallGuide sup={sup} /> : <p className="oss-dim">설치 명령(이 서버의 경로 · 계정)은 설정을 바꿀 수 있는 관리자(전체 범위)에게만 보입니다.</p>}
+        </section>
+      )}
       <section className="oss-card">
-        <h3>이 구성이 막는 것 · 못 막는 것 <span className="oss-dim">띄우는 방식: {supervisorText(sup)}</span></h3>
+        <h3>{missing ? '설치하면 이 구성이 막는 것 · 못 막는 것' : '이 구성이 막는 것 · 못 막는 것'} <span className="oss-dim">띄우는 방식: {supervisorText(sup)}</span></h3>
         <ul className="oss-list">
           <li><Tag tone="ok">막는 것</Tag> 보안 분석이 포탈 화면을 느리게 하는 것 — 다른 프로세스 · 다른 DB 파일입니다.</li>
           <li><Tag tone="ok">막는 것</Tag> 보안 서비스 프로세스에 계정 · 비밀이 실리는 것 — vCenter · 게스트 계정과 portal.env 의 비밀은 포탈 프로세스에만 있습니다(보안 서비스는 계정 저장소를 불러오지 않고, 환경에 비밀을 받지 않습니다).</li>
@@ -522,17 +540,11 @@ function Service({ svc, down }) {
           {sandboxed && <li><Tag tone="ok">막는 것</Tag> 보안 서비스가 침해돼 설정 폴더의 계정 파일 · 포탈 프로세스의 비밀(환경 · 메모리)에 닿거나 포탈 코드를 바꾸는 것 — systemd 단위가 포탈과 다른 OS 계정으로, 포탈 프로세스를 보지 못하게 · 설정 폴더를 가리고 · 파일 시스템을 읽기 전용으로 · 네트워크 없이 돌립니다.</li>}
           <li><Tag tone="ok">막는 것</Tag> 보안 서비스를 거쳐 대상에 임의 명령이 가는 것 — 스크립트는 포탈 쪽 코드에 고정돼 있고 끼우는 값은 회차 표지 하나입니다.</li>
           {sup?.mode === 'child' && <li><Tag tone="bad">못 막는 것</Tag> 데모 · 개발 실행의 자식 프로세스는 OS 격리가 없습니다 — 데이터 원천이 mock(데모 자료)일 때만 이 길을 씁니다. 운영(live)에서는 격리 단위만 쓰고, 없으면 점검을 돌리지 않습니다.</li>}
-          <li><Tag tone="bad">못 막는 것</Tag> 포탈 프로세스가 침해된 뒤 보안 기록 · 코드에 닿는 것 — 같은 서버 · 같은 계정입니다. 필요해지면 중앙 보안 서버로 옮깁니다.</li>
+          {/* 정정(5축 D6): 격리 단위면 '같은 계정' 이 아니다 — 포탈 계정이 설치 폴더(보안 서비스 코드)를 바꿀 수 있고 소켓 그룹에 들어 있어서 닿는다 */}
+          <li><Tag tone="bad">못 막는 것</Tag> 포탈 프로세스가 침해된 뒤 보안 기록 · 코드에 닿는 것 — {sup?.mode === 'child' ? '같은 서버 · 같은 계정입니다.' : '같은 서버에서 포탈 계정이 설치 폴더(보안 서비스 코드)를 바꿀 수 있고 보안 서비스 그룹에 들어 있습니다.'} 필요해지면 중앙 보안 서버로 옮깁니다.</li>
           <li><Tag tone="bad">못 막는 것</Tag> 점검 대상이 침해돼 출력을 지어내는 것 — 읽은 값은 대상에서 옵니다.</li>
         </ul>
       </section>
-      {missing && sup?.mode !== 'off' && (
-        <section className="oss-card">
-          <h3>설치</h3>
-          <p>{notInstalledText(sup?.reason)}</p>
-          {sup?.install !== undefined ? <InstallGuide sup={sup} /> : <p className="oss-dim">설치 명령(이 서버의 경로 · 계정)은 전체 범위 관리자에게만 보입니다.</p>}
-        </section>
-      )}
       {svc?.runner?.last && <p className="oss-dim">이 포탈이 마지막으로 돌린 회차: {fmtTime(svc.runner.last.started)} · {triggerText(svc.runner.last.trigger)}{runCountText(svc.runner.last)}</p>}
     </div>
   );

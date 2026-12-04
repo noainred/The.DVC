@@ -75,7 +75,7 @@ const q = (v) => `'${String(v).replace(/'/g, `'\\''`)}'`;
  *  existing: 이미 있는 vmportal-sec 의 passwd 줄(null 이면 없음 → useradd) · group: 그 그룹 줄 · more: 다른 passwd 줄 · runRc: 보안 계정으로 node --check 의 결과 ·
  *  oldUnit: 지난 설치가 깐 보안 단위 파일이 있다.
  */
-function runSection({ withSecUnit, useraddFails = false, existing = null, group = null, more = [], runRc = 0, oldUnit = false }) {
+function runSection({ withSecUnit, useraddFails = false, existing = null, group = null, more = [], runRc = 0, oldUnit = false, noRunuser = false }) {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'ossec-pkg-')); cleanup.push(d);
   const pkg = path.join(d, 'pkg'); const unitDir = path.join(d, 'units'); const cfg = path.join(d, 'etc');
   fs.mkdirSync(pkg); fs.mkdirSync(unitDir); fs.mkdirSync(cfg);
@@ -92,7 +92,7 @@ function runSection({ withSecUnit, useraddFails = false, existing = null, group 
     `useradd() { echo "useradd $*" >> ${calls}; return ${useraddFails ? 1 : 0}; }`,
     `id() { if [[ "$1" == "vmportal-sec" ]]; then return ${existing ? 0 : 1}; fi; command id "$@"; }`,
     `getent() { case "$1:\${2-}" in passwd:vmportal-sec) ${existing ? `echo ${q(existing)}` : 'return 2'} ;; group:vmportal-sec) ${group ? `echo ${q(group)}` : 'return 2'} ;; passwd:) printf '%s\\n' ${pw.map(q).join(' ') || "''"} ;; *) return 2 ;; esac; }`,
-    `runuser() { echo "runuser $*" >> ${calls}; return ${runRc}; }`,
+    noRunuser ? 'PATH=/bin:/usr/bin; hash -r' : `runuser() { echo "runuser $*" >> ${calls}; return ${runRc}; }`,
     `systemctl() { echo "systemctl $*" >> ${calls}; return 0; }`,
     body,
   ].join('\n');
@@ -113,8 +113,15 @@ test('③ install.sh 6-00 — 자리표시 · 서비스 계정으로 폴더 · �
   assert.match(a.calls, /^useradd --system --no-create-home --home-dir \/nonexistent --shell \/sbin\/nologin --user-group .* vmportal-sec$/m, '보안 서비스 계정을 만든다');
   assert.match(a.sec, /^User=vmportal-sec$/m); assert.match(a.portal, /^SupplementaryGroups=vmportal-sec$/m);
   assert.equal(fs.existsSync(path.join(a.cfg, 'ossec')), false, 'root 가 설정 폴더 안에 보안 폴더를 만들지 않는다(StateDirectory)');
-  assert.match(a.calls, /^runuser -u vmportal-sec -- \/opt\/vmware-portal\/runtime\/node\/bin\/node --check \/opt\/vmware-portal\/app\/server\/src\/ossec\/service\/main\.js$/m, '보안 서비스 계정으로만 확인한다(root 로 $PREFIX 의 것을 실행하지 않는다)');
-  assert.equal((a.calls.match(/^runuser /gm) || []).length, 1);
+  // 보안 서비스 계정으로 root 소유 /usr/bin/test 만 돌려 권한을 본다 — $PREFIX 의 파일은 실행하지 않는다(반증 3-2 · audit2744va PKG-01)
+  assert.deepEqual(a.calls.split('\n').filter((l) => l.startsWith('runuser ')), [
+    'runuser -u vmportal-sec -- /usr/bin/test -x /opt/vmware-portal/runtime/node/bin/node',
+    'runuser -u vmportal-sec -- /usr/bin/test -r /opt/vmware-portal/app/server/src/ossec/service/main.js',
+    'runuser -u vmportal-sec -- /usr/bin/test -r /opt/vmware-portal/app/server/package.json',
+  ]);
+  const canRun = INSTALL.slice(INSTALL.indexOf('vp_sec_can_run() {'), INSTALL.indexOf('\n}\n', INSTALL.indexOf('vp_sec_can_run() {')));
+  assert.doesNotMatch(canRun, /runuser[^\n]*--\s+"\$PREFIX/, 'runuser 뒤 명령 자리에 $PREFIX 의 파일이 오지 않는다');
+  assert.match(canRun, /<\/dev\/null/, '입력을 넘기지 않는다');
   const b = runSection({ withSecUnit: false });
   assert.equal(b.sec, null);
   assert.doesNotMatch(lines(b.portal).join('\n'), NO_SEC_LINES, '단위가 없으면 포탈 단위에서 보안 서비스 줄을 뺀다(주석 밖 줄 — 화면은 설치 필요)');
@@ -153,6 +160,16 @@ test('③-2 이미 있는 계정 · 읽기 권한 · 지난 단위(재점검 N3 
     assert.match(r.out, why, label);
     if (opt.existing) assert.doesNotMatch(r.calls, /useradd/, `${label} — 남의 계정을 고치지 않는다`);
   }
+  // runuser 가 없으면 확인하지 못했다고 알리고 깐다(단위가 실패하면 화면이 systemctl status 를 안내)
+  const nr = runSection({ withSecUnit: true, noRunuser: true });
+  assert.ok(nr.sec); assert.match(nr.out, /확인하지 못했습니다/);
+  // umask 027 서버 — install.sh 가 새로 만드는 $PREFIX · runtime 은 0755(반증 3-3: 0750 이라 보안 계정이 들어가지 못해 단위가 영영 안 깔렸다)
+  assert.match(INSTALL, /^\( umask 022; mkdir -p "\$PREFIX\/runtime" \)$/m);
+  {
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), 'ossec-umask-')); cleanup.push(d);
+    const r = spawnSync('bash', ['-c', `umask 027; PREFIX=${JSON.stringify(path.join(d, 'p'))}; ( umask 022; mkdir -p "$PREFIX/runtime" ); stat -c %a "$PREFIX" "$PREFIX/runtime"`], { encoding: 'utf8' });
+    assert.deepEqual(r.stdout.trim().split('\n'), ['755', '755']);
+  }
   // 지난 설치의 단위가 남아 있는데 이번에 못 깔면 — 끄고 지운다(N5)
   const stale = runSection({ withSecUnit: true, useraddFails: true, oldUnit: true });
   assert.equal(stale.sec, null, '지난 단위 파일을 지웠다');
@@ -169,7 +186,19 @@ test('④ uninstall.sh 가 멈추고 지우고 · build-package.sh 가 꾸러미
   const un = rd('packaging/offline/uninstall.sh');
   assert.match(un, /systemctl disable --now vmware-portal-sec/);
   assert.match(un, /rm -f \/etc\/systemd\/system\/vmware-portal-sec\.service/);
-  assert.match(un, /rm -rf \/var\/lib\/vmware-portal-sec\n  vp_purge_user vmportal-sec/, '보안 기록 · 계정은 --purge 일 때만');
+  assert.match(un, /rm -rf \/var\/lib\/vmware-portal-sec\n  vp_purge_sec_user/, '보안 기록 · 계정은 --purge 일 때만');
+  // 이 설치가 만든 계정(설명 · nologin)만 지운다 — install.sh 가 남의 것이라 쓰지 않은 같은 이름의 계정을 지우지 않는다(반증 3-9)
+  const fn = un.slice(un.indexOf('vp_purge_sec_user() {'), un.indexOf('\n}\n', un.indexOf('vp_purge_sec_user() {')) + 2);
+  const purge = (pw) => spawnSync('bash', ['-c', [
+    'set -euo pipefail',
+    `getent() { ${pw ? `echo ${JSON.stringify(pw)}` : 'return 2'}; }`,
+    'vp_purge_user() { echo "DEL $1"; }',
+    fn, 'vp_purge_sec_user',
+  ].join('\n')], { encoding: 'utf8' });
+  assert.match(purge('vmportal-sec:x:991:991:VMware Portal security service:/nonexistent:/sbin/nologin').stdout, /^DEL vmportal-sec$/m);
+  assert.doesNotMatch(purge('vmportal-sec:x:1001:1001:Alice:/home/a:/bin/bash').stdout, /DEL/);
+  assert.doesNotMatch(purge('vmportal-sec:x:991:991:someone else:/nonexistent:/sbin/nologin').stdout, /DEL/);
+  assert.equal(purge(null).status, 0, '계정이 없으면 조용히');
   assert.match(rd('packaging/offline/build-package.sh'), /cp "\$SCRIPT_DIR\/vmware-portal-sec\.service" "\$STAGE\/"/);
 });
 

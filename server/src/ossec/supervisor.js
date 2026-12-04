@@ -70,7 +70,7 @@ export function supervisorStatus() {
  */
 export function supervisorInstallHint() {
   const m = deps.mode();
-  return m.mode === 'not-installed' && m.reason !== 'windows' ? installHint({ configDir: config.configDir }) : null;
+  return m.mode === 'not-installed' && m.reason !== 'windows' ? installHint({ configDir: config.configDir, port: config.port }) : null;
 }
 
 function schedule(fn, ms) {
@@ -100,24 +100,36 @@ function spawnChild() {
   }
   st.child = child; st.pid = child.pid ?? null; st.starts += 1; st.lastStartAt = deps.now(); st.external = false; st.misses = 0;
   armWatchdog(child);
-  child.once('error', (e) => { deps.log.warn?.(`[ossec] 보안 서비스 프로세스 오류: ${String(e?.message || e).slice(0, 200)}`); });
-  child.once('exit', (code, signal) => {
-    const ranMs = deps.now() - (st.lastStartAt || 0);
-    if (st.child === child) { st.child = null; st.pid = null; }
-    if (st.leaving?.child === child) { deps.clearTimeout(st.leaving.t); st.leaving = null; }
-    st.lastExit = { at: deps.now(), code: code ?? null, signal: signal ?? null };
-    if (st.stopping || !wantChild()) return;   // 끝내는 중 · 길이 바뀜(mock 이 아님) — 다시 띄우지 않는다
-    if (code === EXIT_ALREADY_RUNNING) {
-      // 다른 보안 서비스(남은 프로세스)가 같은 폴더를 듣고 있다 — 그것을 쓰고, 죽으면 다시 띄운다.
-      st.external = true; st.backoff = 0;
-      deps.log.log?.('[ossec] 다른 보안 서비스가 이미 돌고 있어 그것을 씁니다 — 1분마다 살아 있는지 봅니다');
-      schedule(watchExternal, EXTERNAL_POLL_MS);
-      return;
-    }
-    st.backoff = ranMs >= STABLE_MS ? BACKOFF_MIN_MS : nextBackoff(st.backoff);
-    deps.log.warn?.(`[ossec] 보안 서비스가 끝났습니다(코드 ${code ?? '—'}${signal ? ` · ${signal}` : ''}) — ${Math.round(st.backoff / 1000)}초 뒤 다시 띄웁니다`);
-    schedule(spawnChild, st.backoff);
+  // 끝남은 한 번만 처리한다 — 'exit' 가 오지 않는 끝남이 있다: 실행 자체가 비동기로 실패하면(ENOENT · EAGAIN) Node 는 'error' 와 'close' 만 낸다
+  // (반증 3-6 재현 — 'exit' 만 들어 죽은 자식을 붙든 채 다시 띄우지 않았다). 'close' 는 'exit' 뒤에도 오므로 한 번만 처리.
+  let ended = false;
+  const onEnd = (code, signal) => { if (ended) return; ended = true; onChildEnd(child, code, signal); };
+  child.once('error', (e) => {
+    deps.log.warn?.(`[ossec] 보안 서비스 프로세스 오류: ${String(e?.message || e).slice(0, 200)}`);
+    if (child.pid == null) onEnd(null, null);   // 실행되지 못했다(pid 없음) — 'exit' 가 오지 않는다
   });
+  child.once('exit', (code, signal) => onEnd(code, signal));
+  child.once('close', (code, signal) => onEnd(code, signal));
+}
+
+/** 자식 하나가 끝났을 때(한 번). */
+function onChildEnd(child, code, signal) {
+  const ranMs = deps.now() - (st.lastStartAt || 0);
+  const current = st.child === child;
+  if (current) { st.child = null; st.pid = null; }
+  if (st.leaving?.child === child) { deps.clearTimeout(st.leaving.t); st.leaving = null; }
+  st.lastExit = { at: deps.now(), code: code ?? null, signal: signal ?? null };
+  if (!current || st.stopping || !wantChild()) return;   // 지난 자식 · 끝내는 중 · 길이 바뀜(mock 이 아님) — 다시 띄우지 않는다
+  if (code === EXIT_ALREADY_RUNNING) {
+    // 다른 보안 서비스(남은 프로세스)가 같은 폴더를 듣고 있다 — 그것을 쓰고, 죽으면 다시 띄운다.
+    st.external = true; st.backoff = 0;
+    deps.log.log?.('[ossec] 다른 보안 서비스가 이미 돌고 있어 그것을 씁니다 — 1분마다 살아 있는지 봅니다');
+    schedule(watchExternal, EXTERNAL_POLL_MS);
+    return;
+  }
+  st.backoff = ranMs >= STABLE_MS ? BACKOFF_MIN_MS : nextBackoff(st.backoff);
+  deps.log.warn?.(`[ossec] 보안 서비스가 끝났습니다(코드 ${code ?? '—'}${signal ? ` · ${signal}` : ''}) — ${Math.round(st.backoff / 1000)}초 뒤 다시 띄웁니다`);
+  schedule(spawnChild, st.backoff);
 }
 
 /** 걸린 자식 감시 — 그 자식이 살아 있는 동안만. 끝나면(exit) 다음 자식이 새로 건다. */
@@ -145,8 +157,12 @@ function armWatchdog(child) {
 
 async function watchExternal() {
   if (st.stopping || st.child || !wantChild()) { st.external = false; return; }
-  try { await deps.health(); schedule(watchExternal, EXTERNAL_POLL_MS); }
-  catch { st.external = false; spawnChild(); }
+  let alive = true;
+  try { await deps.health(); } catch { alive = false; }
+  // 기다리는 사이 길이 바뀌었거나(데모 → live) 끝내는 중이면 — 남의 것을 계속 보지 않는다(5축 D12 — external 이 남았다)
+  if (st.stopping || !wantChild()) { st.external = false; return; }
+  if (alive) schedule(watchExternal, EXTERNAL_POLL_MS);
+  else { st.external = false; spawnChild(); }
 }
 
 /** 길이 child 가 아니게 됐을 때 — 자식을 끝낸다(SIGTERM → LEAVE_KILL_MS → SIGKILL). 다시 띄우지 않는다(exit 처리기가 wantChild 를 본다). */
@@ -182,6 +198,13 @@ function armReconcile() {
   if (!(deps.reconcileMs > 0) || st.stopping) return;
   st.rc = deps.setTimeout(() => { st.rc = null; reconcile(); armReconcile(); }, deps.reconcileMs);
   st.rc?.unref?.();
+}
+
+/** 데이터 원천을 바꾼 직후 — 1분을 기다리지 않고 길을 다시 본다(5축 D13 · 관리자 PUT /data-source). 기동 전이면 아무것도 하지 않는다. */
+export function ossecReconcileNow() {
+  if (!st.started || st.stopping) return supervisorStatus();
+  reconcile();
+  return supervisorStatus();
 }
 
 /** 포탈 기동 때 한 번. 길을 정하고(데모면) 띄운다. */

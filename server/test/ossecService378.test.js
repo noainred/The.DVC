@@ -29,6 +29,10 @@ const RPC = await import('../src/ossec/rpc.js');
 const SCR = await import('../src/ossec/script.js');
 const SVC = await import('../src/ossec/service/main.js');
 const CLI = await import('../src/ossec/client.js');
+// 길을 데모 자식으로 고정한다 — 데이터 원천 기본값(mock)에 숨어 기대지 않게(5축 D3: DATA_SOURCE=live 로 돌리면 실패했다)
+const OSSEC_MODE = await import('../src/ossec/mode.js');
+const PIN_CHILD = () => ({ mode: 'child', reason: 'demo' });
+OSSEC_MODE._setOssecModeForTest(PIN_CHILD);
 
 const NOW = Date.UTC(2026, 11, 4, 12, 30);
 const DAY = 86_400_000;

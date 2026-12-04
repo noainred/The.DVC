@@ -605,7 +605,9 @@ vp_stage_tree() {
   return 0
 }
 echo "==> Node.js 런타임 설치: $PREFIX/runtime/node"
-mkdir -p "$PREFIX/runtime"
+# v3.78(반증 3-3): umask 027(CIS 강화) 서버에서 이 mkdir 가 $PREFIX · runtime 을 0750 으로 만들어 보안 서비스 계정(기타 사용자)이 들어가지 못했다 —
+#   새로 만드는 폴더만 0755 로(이미 있는 폴더의 권한은 바꾸지 않는다 — 좁혀 둔 곳이면 6) 의 vp_sec_can_run 이 알리고 단위를 깔지 않는다).
+( umask 022; mkdir -p "$PREFIX/runtime" )
 APP_DST="$PREFIX/app"
 RT_NEW="$PREFIX/runtime/node.new"
 APP_NEW="$APP_DST.new.install"
@@ -755,7 +757,7 @@ VP_SEC_UNIT=0; VP_SEC_USER="vmportal-sec"; VP_SEC_WHY=""
 #   쓰면 그 사람이 보안 서비스의 토큰(0640) · 소켓(0660)에 닿는다. 시스템 계정(0 < uid < UID_MIN) · 포탈 계정과 다른 uid · 로그인 셸 없음 ·
 #   같은 이름의 기본 그룹 · 그 그룹에 다른 구성원(보조 · 기본 그룹 모두) 없음. 0 = 써도 됨 · 1 = 안 됨(VP_SEC_WHY 에 사유).
 vp_sec_account_ok() {
-  local name="$1" portal="$2" ent grp uid gid shell ggid gmem others uidmin
+  local name="$1" portal="$2" ent grp uid gid shell ggid gmem others uidmin ou og
   VP_SEC_WHY=""
   if ! ent="$(getent passwd "$name")"; then VP_SEC_WHY="계정 정보를 읽지 못함"; return 1; fi
   IFS=: read -r _ _ uid gid _ _ shell <<<"$ent"
@@ -768,19 +770,30 @@ vp_sec_account_ok() {
   IFS=: read -r _ _ ggid gmem <<<"$grp"
   if [[ "$ggid" != "$gid" ]]; then VP_SEC_WHY="기본 그룹이 같은 이름의 그룹이 아님"; return 1; fi
   if [[ -n "$gmem" ]]; then VP_SEC_WHY="그룹에 구성원이 있음(${gmem})"; return 1; fi
-  others="$(getent passwd | awk -F: -v g="$gid" -v n="$name" '$4==g && $1!=n {printf "%s ", $1}' || true)"
+  # 그 그룹을 기본 그룹으로 쓰는 다른 계정 — 셸 read 로 센다(awk 의 필드 번호를 이 함수의 위치 인자로 읽는 스윕 rebut113 R2 를 피한다)
+  others=""
+  while IFS=: read -r ou _ _ og _; do
+    if [[ "$og" == "$gid" && "$ou" != "$name" ]]; then others+="$ou "; fi
+  done < <(getent passwd || true)
   if [[ -n "$others" ]]; then VP_SEC_WHY="그 그룹을 기본 그룹으로 쓰는 다른 계정이 있음(${others% })"; return 1; fi
   return 0
 }
 # vp_sec_can_run <계정> — 보안 서비스 계정(포탈 트리에서는 '기타 사용자')이 런타임을 실행하고 보안 서비스 코드를 읽을 수 있는가(재점검 N9 —
-#   설치 폴더를 0750 등으로 좁혀 두었으면 단위가 매번 실패한다). 그 계정으로 node --check 를 돌려 본다(root 로 $PREFIX 의 것을 실행하지 않는다).
-#   runuser 가 없으면 확인하지 못했다고 알리고 깐다(단위가 실패하면 포탈 화면 '보안 서비스' 탭이 systemctl status 를 안내한다).
+#   설치 폴더를 0750 등으로 좁혀 두었으면 단위가 매번 실패한다). **root 소유 /usr/bin/test 만** 그 계정으로 돌려 권한을 본다(입력 /dev/null).
+#   서비스 계정이 바꿀 수 있는 $PREFIX 의 파일은 실행하지 않는다(반증 3-2 · audit2744va PKG-01 — 처음 판은 그 계정으로 node --check 를 돌렸다:
+#   바꿔 놓은 프로그램이 root 관리자의 터미널 세션에 입력을 밀어 넣거나(TIOCSTI — runuser 는 새 세션을 만들지 않는다) 끝나지 않을 수 있었다).
+#   runuser · /usr/bin/test 가 없으면 확인하지 못했다고 알리고 깐다(단위가 실패하면 포탈 화면 '보안 서비스' 탭이 systemctl status 를 안내한다).
 vp_sec_can_run() {
-  if ! command -v runuser >/dev/null 2>&1; then
-    echo "⚠ runuser 가 없어 보안 서비스 계정($1)이 앱 · 런타임을 읽을 수 있는지 확인하지 못했습니다."
+  local u="$1" f
+  if ! command -v runuser >/dev/null 2>&1 || [[ ! -x /usr/bin/test ]]; then
+    echo "⚠ runuser 또는 /usr/bin/test 가 없어 보안 서비스 계정($u)이 앱 · 런타임을 읽을 수 있는지 확인하지 못했습니다."
     return 0
   fi
-  runuser -u "$1" -- "$PREFIX/runtime/node/bin/node" --check "$PREFIX/app/server/src/ossec/service/main.js" >/dev/null 2>&1
+  runuser -u "$u" -- /usr/bin/test -x "$PREFIX/runtime/node/bin/node" </dev/null || return 1
+  for f in "$PREFIX/app/server/src/ossec/service/main.js" "$PREFIX/app/server/package.json"; do
+    runuser -u "$u" -- /usr/bin/test -r "$f" </dev/null || return 1
+  done
+  return 0
 }
 if [[ -f "$SCRIPT_DIR/vmware-portal-sec.service" ]]; then
   if id "$VP_SEC_USER" &>/dev/null; then

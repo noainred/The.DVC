@@ -20,6 +20,10 @@ const SVC = await import('../src/ossec/service/main.js');
 const RUN = await import('../src/ossec/runner.js');
 const { store } = await import('../src/store.js');
 const { toolKeyForPath } = await import('../src/auth/toolAccess.js');
+// 길을 데모 자식으로 고정한다 — 데이터 원천 기본값(mock)에 숨어 기대지 않게(5축 D3: DATA_SOURCE=live 로 돌리면 실패했다)
+const OSSEC_MODE = await import('../src/ossec/mode.js');
+const PIN_CHILD = () => ({ mode: 'child', reason: 'demo' });
+OSSEC_MODE._setOssecModeForTest(PIN_CHILD);
 
 let svc = await SVC.startService({ configDir: config.configDir, dbFile: path.join(config.configDir, 'ossec.db'), log: { log() {}, warn() {} } });
 const IU = (n) => `4200${String(n).padStart(4, '0')}-0000-0000-0000-00000000000${n % 10}`;
@@ -151,7 +155,7 @@ test('⑤ 보안 서비스가 내려가면 503 · 상태 보기는 200 + up:fals
 // 2026-12-04 사용자 결정 '격리 단위 하나' — 운영(live)에 격리 단위가 없으면 설치 필요: 연결하지 않고 503 ossec-not-installed ·
 // 설치 명령(경로 · 계정)은 관리자 판본에만 · 지금 점검 · 설정은 잠김(서비스가 살아 있어도 말을 걸지 않는다).
 test('⑦ 설치 필요(not-installed) — 503 ossec-not-installed · 설치 안내는 관리자만 · 점검 · 설정 잠김', async () => {
-  const MODE = await import('../src/ossec/mode.js');
+  const MODE = OSSEC_MODE;
   const before = (await call('own', 'GET', '/tools/os-security/runs')).j.runs.length;
   MODE._setOssecModeForTest(() => ({ mode: 'not-installed', reason: 'no-unit' }));
   try {
@@ -162,6 +166,13 @@ test('⑦ 설치 필요(not-installed) — 503 ossec-not-installed · 설치 안
     assert.equal(r.j.supervisor.mode, 'not-installed');
     assert.ok(r.j.supervisor.install && 'command' in r.j.supervisor.install, '관리자 판본에 설치 안내');
     assert.equal(r.j.detail, true);
+    // 조회는 전체 · 쓰기는 일부인 관리자 — 설정 · 지금 점검을 못 하므로 설치 안내도 받지 않는다(반증 3-4 · 5축 D9 재현)
+    USERS.wown = { username: 'wown', role: 'admin', scope: { writeVcenters: ['vcA'] } };
+    const w = await call('wown', 'GET', '/tools/os-security');
+    assert.equal(w.s, 503); assert.equal(w.j.canWrite, false); assert.equal(w.j.supervisor.install, undefined, '쓰기 일부 관리자에게 설치 안내 없음');
+    const wsv = await call('wown', 'GET', '/tools/os-security/service');
+    assert.equal(wsv.j.supervisor.install, undefined);
+    assert.ok((await call('own', 'GET', '/tools/os-security/service')).j.supervisor.install, '전체 범위 관리자는 /service 에서도 받는다');
     for (const u of ['v', 'op', 'demo', 'sown']) {
       const x = await call(u, 'GET', '/tools/os-security');
       assert.equal(x.s, 503, u); assert.equal(x.j.error, 'ossec-not-installed', u);
@@ -175,6 +186,31 @@ test('⑦ 설치 필요(not-installed) — 503 ossec-not-installed · 설치 안
     assert.equal((await call('own', 'GET', '/tools/os-security/settings')).s, 503);
     assert.equal((await call('own', 'GET', '/tools/os-security/checks')).s, 503);
     assert.equal(await RUN.ossecTick(Date.now()), null, '주기 점검도 돌지 않는다');
-  } finally { MODE._setOssecModeForTest(null); }
+  } finally { MODE._setOssecModeForTest(PIN_CHILD); }
   assert.equal((await call('own', 'GET', '/tools/os-security/runs')).j.runs.length, before, '설치 필요 동안 회차가 생기지 않았다');
+});
+
+// 반증 3-5 · 5축 D1/D2 — 회차는 시작 때의 길에 묶인다. 도중에 데이터 원천이 바뀌면(길이 달라지면) 회차를 멈추고, 남은 결과 · 범위 알림 · 끝 기록을
+// 새 길(다른 서비스)로 보내지 않는다 — 데모 결과가 운영 보안 DB 로 가거나 진짜 대상이 '범위 밖' 이 되지 않게.
+test('⑧ 회차 도중 길이 바뀌면 멈춘다 — 남은 결과 · 범위 알림 · 끝 기록을 보내지 않는다', async () => {
+  const MODE = OSSEC_MODE;
+  await waitIdle();
+  const before = (await call('own', 'GET', '/tools/os-security/runs')).j.runs.length;
+  const warns = []; const ow = console.warn; console.warn = (m) => warns.push(String(m));
+  let r;
+  try {
+    r = await RUN.startRun({ trigger: 'manual', actor: 'own' });
+    assert.equal(r.ok, true);
+    // 첫 결과는 이미 나갔다(시작 순간의 길) — 이제 길을 바꾼다(데모 → 운영 단위)
+    MODE._setOssecModeForTest(() => ({ mode: 'systemd', reason: '' }));
+    await r.done;
+  } finally { console.warn = ow; MODE._setOssecModeForTest(PIN_CHILD); }
+  const last = RUN.runnerStatus().last;
+  assert.ok(last.done <= 1, `남은 대상을 돌지 않는다(넣은 결과 ${last.done}/40)`);
+  assert.ok(warns.some((m) => /데이터 원천이 바뀌어 멈췄습니다/.test(m)), warns.join('\n'));
+  assert.equal(warns.filter((m) => /결과를 넣지 못했습니다|점검 범위 알림/.test(m)).length, 0, "대상마다 '받지 않음' 으로 세거나 범위 알림을 보내지 않는다");
+  const runs = (await call('own', 'GET', '/tools/os-security/runs')).j.runs;
+  assert.equal(runs.length, before + 1, '시작 기록은 남는다(시작 때의 서비스)');
+  const mine = runs.find((x) => x.id === r.runId);
+  assert.ok(mine && !mine.finished, '끝 기록은 새 길로 보내지 않는다(끝 기록 없음으로 보인다)');
 });

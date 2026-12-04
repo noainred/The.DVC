@@ -95,6 +95,19 @@ describe('osSecurityText', () => {
     expect(T.isNotInstalled(null)).toBe(false);
     expect(T.errorText({ status: 503, body: { error: 'ossec-not-installed', reason: 'windows' } })).toMatch(/Windows/);
     expect(T.errorText({ status: 503, body: { error: 'ossec-not-installed', message: '서버 문구' } })).toBe('서버 문구');
+    // 굵은 줄 · 할 일은 사유마다 — 꺼짐 · Windows 를 '설치되지 않았습니다' 로 부르지 않고(5축 D4 · 반증 3-8), 두 줄이 같은 말을 되풀이하지 않는다(Chromium 판독)
+    expect(T.notInstalledTitle('off')).toMatch(/꺼 두었습니다/);
+    expect(T.notInstalledTitle('windows')).toMatch(/Windows 서버/);
+    expect(T.notInstalledTitle('unit-env')).toMatch(/반쪽/);
+    expect(T.notInstalledTitle('no-unit')).toMatch(/설치되지 않았습니다/);
+    for (const r of ['off', 'windows', 'unit-env', 'no-unit', undefined]) {
+      const t = T.notInstalledTitle(r); const a = T.notInstalledAction(r);
+      expect(t.includes('`') || a.includes('`')).toBe(false);
+      expect(a.includes('설치되지 않았습니다')).toBe(false);
+      expect(t.endsWith('.') && a.endsWith('.')).toBe(true);
+    }
+    expect(T.notInstalledTitle('off')).not.toMatch(/설치되지 않았습니다/);
+    expect(T.supervisorText({ mode: 'not-installed', reason: 'windows' })).toMatch(/쓸 수 없음/);
   });
   it('결과 어휘가 서버와 같다', () => {
     expect(Object.keys(T.RESULT_TEXT).sort()).toEqual(['exception', 'fail', 'na', 'pass', 'unread']);

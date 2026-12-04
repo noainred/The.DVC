@@ -63,21 +63,23 @@ test('② 길 — systemd 면 띄우지 않고, 데모(mock)만 자식, 그 밖�
   assert.deepEqual(M({ OSSEC_SERVICE: 'systemd', OSSEC_DIR: '/var/lib/vmware-portal-sec' }), { mode: 'systemd', reason: '' });
   assert.deepEqual(M({ OSSEC_SERVICE: 'systemd' }), { mode: 'not-installed', reason: 'unit-env' }, '반쪽 단위(폴더 없음)는 설치 필요');
   assert.deepEqual(M({ OSSEC_SERVICE: 'systemd', OSSEC_DIR: 'rel/dir' }), { mode: 'not-installed', reason: 'unit-env' }, '상대 경로는 받지 않는다');
-  assert.deepEqual(M({ OSSEC_SERVICE: 'systemd', OSSEC_DIR: 'C:\\x' }, false, 'win32'), { mode: 'not-installed', reason: 'unit-env' });
+  assert.deepEqual(M({ OSSEC_SERVICE: 'systemd', OSSEC_DIR: 'C:\\x' }, false, 'win32'), { mode: 'not-installed', reason: 'windows' }, 'Windows 는 단위 줄이 있어도 Windows 사유(반증 3-10)');
   assert.deepEqual(M({ OSSEC_SERVICE: 'OFF' }, true), { mode: 'off', reason: 'off' });
   assert.deepEqual(M({}), { mode: 'not-installed', reason: 'no-unit' }, '자동 업그레이드만 받은 Linux 서버 — 자식으로 띄우지 않는다');
   assert.deepEqual(M({}, false, 'win32'), { mode: 'not-installed', reason: 'windows' });
   assert.deepEqual(M({ OSSEC_SERVICE: 'child' }), { mode: 'not-installed', reason: 'no-unit' }, '환경변수로 운영에 자식 길을 열 수 없다');
   assert.deepEqual(M({}, true), { mode: 'child', reason: 'demo' }, '데모(mock)만 자식');
-  assert.deepEqual(M({ OSSEC_SERVICE: 'systemd', OSSEC_DIR: '/var/lib/vmware-portal-sec' }, true).mode, 'systemd', '단위가 있으면 데모여도 단위');
+  assert.deepEqual(M({ OSSEC_SERVICE: 'systemd', OSSEC_DIR: '/var/lib/vmware-portal-sec' }, true), { mode: 'child', reason: 'demo' }, '데모면 단위가 있어도 데모 자식 — 운영 보안 DB 에 데모 결과를 쓰지 않는다(반증 3-1 · 5축 D1)');
+  assert.deepEqual(M({}, true, 'win32'), { mode: 'child', reason: 'demo' }, '데모는 Windows 에서도 자식');
+  assert.deepEqual(M({ OSSEC_SERVICE: 'off' }, true), { mode: 'off', reason: 'off' }, '꺼짐은 데모보다 먼저');
   assert.equal(MODE.ossecDirFor({ mode: 'systemd' }, '/etc/vmware-portal', { OSSEC_DIR: '/var/lib/vmware-portal-sec' }), '/var/lib/vmware-portal-sec');
   assert.equal(MODE.ossecDirFor({ mode: 'child' }, '/etc/vmware-portal', { OSSEC_DIR: '/var/lib/vmware-portal-sec' }), path.join('/etc/vmware-portal', 'ossec'), '자식은 OSSEC_DIR 을 받지 않는다 — 포탈도 같은 폴더');
   assert.equal(MODE.ossecDirFor({ mode: 'not-installed' }, '/etc/vmware-portal', {}), null);
-  let h = harness({ env: { OSSEC_SERVICE: 'systemd', OSSEC_DIR: '/var/lib/vmware-portal-sec' } });
+  let h = harness({ env: { OSSEC_SERVICE: 'systemd', OSSEC_DIR: '/var/lib/vmware-portal-sec' }, mock: false });
   assert.equal(SUP.startOssecService().mode, 'systemd'); assert.equal(h.spawned.length, 0);
   assert.ok(h.logs.some((m) => /\/var\/lib\/vmware-portal-sec/.test(m)), '단위의 폴더(StateDirectory)를 부른다 — 포탈이 만들지 않는다');
-  h = harness({ env: { OSSEC_SERVICE: 'systemd' }, mock: true });
-  assert.equal(SUP.startOssecService().reason, 'unit-env'); assert.equal(h.spawned.length, 0, '반쪽 단위는 데모여도 자식으로 메우지 않는다');
+  h = harness({ env: { OSSEC_SERVICE: 'systemd' }, mock: false });
+  assert.equal(SUP.startOssecService().reason, 'unit-env'); assert.equal(h.spawned.length, 0, '반쪽 단위는 자식으로 메우지 않는다');
   assert.ok(h.logs.some((m) => /OSSEC_DIR 없음/.test(m)), '반쪽 단위를 알린다');
   h = harness({ env: { OSSEC_SERVICE: 'off' } });
   SUP.startOssecService(); assert.equal(h.spawned.length, 0);
@@ -150,6 +152,66 @@ test('②-3 클라이언트 — 설치 필요면 아무 데도 연결하지 않�
   } finally { net.default.createConnection = orig; MODE._setOssecModeForTest(null); }
 });
 
+test('②-4 설치 안내 — 이 서버의 배치로만 명령을 만든다(포트 · 계정 규칙 · 인용 · 지어내지 않음)', () => {
+  const H = (o = {}) => MODE.installHint({ configDir: '/etc/vmware-portal', here: '/opt/vmware-portal/app/server/src/ossec/mode.js', user: 'vmportal', version: '3.78.0', port: 4000, ...o });
+  assert.equal(H().command, 'sudo ./install.sh', '기본 배치는 옵션 없이');
+  assert.equal(H().package, 'vmware-portal-offline-3.78.0-el9-x64.tar.gz'); assert.equal(H().manifest, 'vmware-portal-3.78.0.manifest.json');
+  assert.equal(H({ port: 8443 }).command, 'sudo ./install.sh --port 8443', '포트가 4000 이 아니면 --port(빠지면 firewalld 에 4000/tcp 를 새로 열었다 — 반증 3-7)');
+  assert.equal(H({ port: '8443' }).command, 'sudo ./install.sh --port 8443');
+  assert.equal(H({ here: '/data/vmware portal/app/server/src/ossec/mode.js', user: 'ops' }).command, "sudo ./install.sh --prefix '/data/vmware portal' --user ops", '공백 경로는 인용');
+  assert.equal(H({ here: "/srv/it's/app/server/src/ossec/mode.js" }).command, "sudo ./install.sh --prefix '/srv/it'\\''s'");
+  for (const [o, why] of [[{ user: 'svc portal' }, 'user'], [{ user: 'Admin' }, 'user'], [{ user: null }, 'user'], [{ port: 'abc' }, 'port'], [{ port: 70000 }, 'port'],
+    [{ configDir: '/srv/cfg' }, 'config-dir'], [{ configDir: null }, 'config-dir'], [{ here: '/home/u/The.DVC/server/src/ossec/mode.js' }, 'layout']]) {
+    const x = H(o);
+    assert.equal(x.command, null, `${JSON.stringify(o)} — install.sh 가 받지 않을 명령을 만들지 않는다`); assert.equal(x.why, why); assert.equal(x.standard, false);
+  }
+  assert.equal(MODE.shellArg('/opt/x'), '/opt/x'); assert.equal(MODE.shellArg('a b'), "'a b'"); assert.equal(MODE.shellArg("a'b"), "'a'\\''b'");
+});
+
+test('②-5 실행 실패(exit 없이 error · close) — 다시 띄운다 · 끝남은 한 번만', async () => {
+  const h = harness();
+  SUP.startOssecService();
+  const c = h.spawned[0].c;
+  c.pid = undefined;   // 실행 자체가 비동기로 실패한 자식(ENOENT) — Node 는 'error' 와 'close' 만 낸다
+  c.emit('error', Object.assign(new Error('spawn ENOENT'), { code: 'ENOENT' }));
+  c.emit('close', -2, null);
+  assert.equal(h.pending().filter((t) => t.ms === 2_000).length, 1, '다시 띄우는 타이머가 하나(끝남을 한 번만 처리)');
+  assert.equal(SUP.supervisorStatus().pid, null);
+  await h.fire(); assert.equal(h.spawned.length, 2, '다시 띄운다(반증 3-6 — 예전에는 죽은 자식을 붙든 채 멈췄다)');
+  // 정상 자식은 exit 뒤 close 가 와도 한 번만
+  const c2 = h.spawned[1].c;
+  c2.emit('exit', 1, null); c2.emit('close', 1, null);
+  assert.equal(h.pending().filter((t) => t.ms === 4_000).length, 1, 'exit · close 둘 다 와도 다시 띄우기는 하나');
+  await SUP.stopOssecService({ waitMs: 10 });
+  SUP._setSupervisorDepsForTest(null);
+});
+
+test('②-6 남의 서비스를 보는 중 길이 바뀌면 그만 본다 · 데이터 원천을 바꾸면 바로 맞춘다(ossecReconcileNow)', async () => {
+  let release; const gate = new Promise((r) => { release = r; });
+  const h = harness({ health: async () => { await gate; return {}; } });
+  SUP.startOssecService();
+  h.spawned[0].c.emit('exit', SUP.EXIT_ALREADY_RUNNING, null);
+  assert.equal(SUP.supervisorStatus().external, true);
+  const t = h.pending().at(-1); t.fired = true; t.fn();   // 감시 한 번 — health 를 기다리는 중
+  h.box.mock = false; release();
+  for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));   // health 응답 뒤 처리까지
+  assert.equal(SUP.supervisorStatus().external, false, '기다리는 사이 데모가 끝났으면 남의 것을 계속 보지 않는다(5축 D12)');
+  assert.equal(h.pending().filter((x) => x.ms === 60_000).length, 0);
+  // 바로 맞추기 — 데모로 돌아오면 1분을 기다리지 않고 띄운다
+  h.box.mock = true;
+  SUP.ossecReconcileNow();
+  assert.equal(h.spawned.length, 2, '바로 띄운다');
+  h.box.mock = false;
+  SUP.ossecReconcileNow();
+  assert.deepEqual(h.spawned[1].c.killed, ['SIGTERM'], '바로 끝낸다');
+  const k = h.pending().find((x) => x.ms === SUP._forTest.LEAVE_KILL_MS); k.fired = true; k.fn();
+  assert.deepEqual(h.spawned[1].c.killed, ['SIGTERM', 'SIGKILL'], 'SIGTERM 뒤 시한에 SIGKILL');
+  h.spawned[1].c.emit('exit', null, 'SIGKILL');
+  assert.equal(h.spawned.length, 2, '끝나도 다시 띄우지 않는다(데모가 아님)');
+  assert.equal(await SUP.stopOssecService({ waitMs: 10 }), false);
+  SUP._setSupervisorDepsForTest(null);
+});
+
 test('③ 다시 띄우기 — 두 배 · 상한 · 오래 돌았으면 처음부터 · 끝 코드 3 이면 남의 것을 쓴다', async () => {
   let up = true;
   const h = harness({ env: {}, health: async () => { if (!up) throw new Error('down'); return {}; } });
@@ -194,7 +256,7 @@ test('④ 포탈이 끝날 때 — SIGTERM · 다시 띄우지 않음 · 시한�
   c2.emit('exit', null, 'SIGKILL');
   assert.equal(h.spawned.length, 1, '끝낸 뒤에는 다시 띄우지 않는다');
   SUP._setSupervisorDepsForTest(null);
-  h = harness({ env: { OSSEC_SERVICE: 'systemd', OSSEC_DIR: '/var/lib/vmware-portal-sec' } });
+  h = harness({ env: { OSSEC_SERVICE: 'systemd', OSSEC_DIR: '/var/lib/vmware-portal-sec' }, mock: false });
   SUP.startOssecService();
   assert.equal(await SUP.stopOssecService(), false, 'systemd 길은 할 일 없음');
   SUP._setSupervisorDepsForTest(null);

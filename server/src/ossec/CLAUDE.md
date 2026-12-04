@@ -12,18 +12,29 @@
   **호출 다섯 가지뿐**(지우기 호출을 더하지 말 것) · 요청 1MB 상한은 읽는 중에 · 연결 32 · 응답 뒤 2초에 서비스 쪽을 닫는다(붙잡힌 연결이 자리를 차지하지 않게) ·
   끊김(ECONNRESET · EPIPE · 답 전 닫힘)은 '응답 없음'(503).
 - **길은 `mode.js ossecMode` 하나**(2026-12-04 사용자 결정 '격리 단위 하나' — 두 길을 함께 두던 안은 폴더 · 계정 · 옮기기가 엇갈리는 결함이 회차마다 새로 나와 구조를 바꿨다):
-  운영은 install.sh 가 깐 격리 단위 **하나뿐**(`OSSEC_SERVICE=systemd` + 절대 `OSSEC_DIR` — 두 단위 파일에 같은 값) · 포탈의 자식은 **데이터 원천이 지금 mock 일 때만**(개발 · 데모) ·
-  그 밖(자동 업그레이드만 받은 서버 · Windows · 반쪽 단위 · off)은 **설치 필요** — `client.js` 가 **아무 데도 연결하지 않고** `not-installed` 를 던지고(503 `ossec-not-installed`),
-  주기 · 지금 점검 · 설정이 돌지 않으며 화면이 사유와 설치 명령(전체 범위 관리자 판본만 — `installHint`, install.sh 배치가 아니면 명령을 지어내지 않는다)을 보인다.
+  운영은 install.sh 가 깐 격리 단위 **하나뿐**(`OSSEC_SERVICE=systemd` + 절대 `OSSEC_DIR` — 두 단위 파일에 같은 값) · 포탈의 자식은 **데이터 원천이 지금 mock 일 때만**(개발 · 데모) —
+  **단위가 있어도 데모면 자식**(CONFIG_DIR/ossec 의 데모 전용 DB — 단위 우선이던 처음 판은 데모 회차가 운영 보안 DB 에 합성 결과를 쓰고 진짜 대상을 '범위 밖' 으로 바꿨다 · 반증 3-1 재현) ·
+  그 밖(자동 업그레이드만 받은 서버 · Windows(단위 줄이 있어도 'windows') · 반쪽 단위 · off)은 **설치 필요** — `client.js` 가 **아무 데도 연결하지 않고** `not-installed` 를 던지고(503 `ossec-not-installed`),
+  주기 · 지금 점검 · 설정이 돌지 않으며 화면이 사유와 설치 명령을 보인다.
   환경변수 `OSSEC_SERVICE=child` 같은 것으로 운영에 자식 길을 열지 말 것(시험 ② 가 막는다). 판정은 **매 호출** — 데이터 원천은 실행 중에 바뀐다.
+- **회차는 시작 순간의 길 · 데모 여부에 묶는다**(`runner.js startRun` — await 전에 같은 순간에 읽는다): 회차 안의 호출은 모두 `expectMode` 를 싣고,
+  길이 달라지면 `client.js` 가 `mode-changed` 를 던져 회차를 멈춘다 — 남은 결과 · 범위 알림 · 끝 기록을 **새 길(다른 서비스)로 보내지 않는다**
+  (데모 결과가 운영 DB 로 · 실제 출력이 데모 자식으로 가지 않게 · 반증 3-5). 응답 없음 · 설치 필요 · 길 바뀜은 대상 하나의 '받지 않음' 으로 세지 않고 회차를 멈춘다(`STOP_RUN`).
+- 설치 안내(`mode.js installHint` · `supervisorInstallHint`): **설정을 바꿀 수 있는 관리자 판본(조회 · 쓰기 전체 범위 — `canWriteOf`)에만**(조회 범위만 보면 쓰기 일부 관리자에게도 갔다 · 반증 3-4) ·
+  `supervisorStatus`(엣지 로그 · 상태 칸)에 싣지 않는다 · install.sh 가 받지 않을 배치(앱 자리 · 설정 폴더 · 계정 규칙 · 포트)면 명령을 만들지 않고 `why` 만 ·
+  명령에 `--port`(4000 이 아니면 — 빠지면 install.sh 가 firewalld 에 4000/tcp 를 새로 열었다) · 경로는 `shellArg` 로 인용.
 - 보안 서비스 폴더(소켓 · 토큰 · DB)도 길이 정한다(`mode.js ossecDirFor`): 단위는 `OSSEC_DIR`(systemd StateDirectory `/var/lib/vmware-portal-sec`), 자식은 `CONFIG_DIR/ossec`.
   자식에는 OSSEC_DIR 을 넘기지 않는다(`childEnv`) — 포탈과 자식이 같은 폴더를 본다.
 - **누가 띄우나**(`supervisor.js`): 단위면 띄우지 않고 부르기만 한다. 데모면 자식 — 환경은 `childEnv` 의 고른 이름만(process.env 를 펼치지 말 것 — portal.env 의 AUTH_SECRET · 토큰) ·
   끝 코드 3(이미 돈다)이면 그것을 쓰고 1분마다 확인 · 포탈 종료 때 SIGTERM → 1.5초 → SIGKILL · **살아 있는데 걸린 자식**은 1분마다 health 3번 연속 무응답에 SIGKILL 후 다시 띄운다 ·
-  자식은 `OSSEC_PARENT_PID` 로 부모가 살아 있는지 본다(고아 방지) · **1분마다 길을 다시 보고**(`reconcile`) mock 이 아니게 되면 자식을 끝내고 다시 띄우지 않는다(대기 중인 다시 띄우기 타이머도 지금 판정을 본다).
+  자식은 `OSSEC_PARENT_PID` 로 부모가 살아 있는지 본다(고아 방지) · **1분마다 길을 다시 보고**(`reconcile` — 관리자가 데이터 원천을 바꾸면 `ossecReconcileNow` 로 바로)
+  mock 이 아니게 되면 자식을 끝내고 다시 띄우지 않는다(대기 중인 다시 띄우기 · 남의 서비스 감시 타이머도 지금 판정을 본다) ·
+  자식의 끝남은 'exit' · 'close' · (pid 없는) 'error' 중 처음 하나로 한 번만 처리한다(실행 자체가 실패하면 'exit' 가 오지 않는다 — 반증 3-6).
 - 업그레이드: 보안 서비스는 디스크의 `server/package.json` 판을 1분마다 보고 바뀌면 스스로 끝낸다(`watchAppVersion` — 못 읽음은 바뀜 아님 · 시작 판을 못 읽었으면 감시 안 함). PartOf 가 자동 재시작에 퍼지는지에 기대지 않는다.
 - 단위 격리(`packaging/offline/vmware-portal-sec.service`): **포탈과 다른 OS 계정 `vmportal-sec`**(install.sh 가 만든다 · 이미 있으면 시스템 계정 · 로그인 셸 없음 · 같은 이름의 빈 그룹 ·
-  그 그룹을 기본으로 쓰는 다른 계정 없음일 때만 쓴다(`vp_sec_account_ok` — 남의 계정이면 그 사람이 토큰 · 소켓에 닿는다) · 그 계정으로 `node --check` 가 돌아야 깐다(`vp_sec_can_run` — 설치 폴더를 좁혀 두면 단위가 매번 실패) ·
+  그 그룹을 기본으로 쓰는 다른 계정 없음일 때만 쓴다(`vp_sec_account_ok` — 남의 계정이면 그 사람이 토큰 · 소켓에 닿는다) · 그 계정이 런타임 · 코드에 닿아야 깐다
+  (`vp_sec_can_run` — **root 소유 /usr/bin/test 만** 그 계정으로 돌린다: 서비스 계정이 바꿀 수 있는 `$PREFIX` 의 파일을 root 세션에서 실행하지 않는다 · audit2744va PKG-01 ·
+  새로 만드는 `$PREFIX` · runtime 은 umask 022 로 — umask 027 서버에서 0750 이라 영영 안 깔렸다 · 반증 3-3) · `uninstall.sh --purge` 는 이 설치가 만든 계정(설명 · nologin)만 지운다 ·
   못 깔면 포탈 단위의 네 줄을 빼고 **지난 설치의 단위를 끄고 지운다**(화면 '설치 필요') — `test/ossecPackaging378` ③-2) ·
   보안 폴더는 systemd StateDirectory `/var/lib/vmware-portal-sec`(0750 · 소켓 0660 · 토큰 0640 · DB 0600 — `OSSEC_SHARE_GROUP=1`) · 포탈 단위는 `SupplementaryGroups=vmportal-sec` ·
   두 단위가 같은 `OSSEC_DIR` 을 단위 파일에 싣는다 · ProtectProc=invisible · ProcSubset=pid · 설정 폴더를 빈 읽기 전용 tmpfs 로 가림 · ProtectSystem=strict · PrivateNetwork · AF_UNIX · 권한 0 · EnvironmentFile 없음.
@@ -59,4 +70,5 @@
 - 설정 · 지금 점검은 관리자 + 전체 범위(`fullScopeOnlyWith`) + 관리자 판본(데모 계정 제외) · 설정은 rev 409 · 빼기 · 예외의 이름 · vCenter 는 **인벤토리 값**(화면이 보낸 값이 아님).
 - 빼기는 기한이 지나도 **저절로 다시 넣지 않는다**(결정 24 — '날짜 지남 — 계속 뺌'). 예외는 기한이 지나면 원래 결과.
 - 보안 서비스가 응답하지 않으면 503 `ossec-unavailable` — 화면은 값을 0 으로 채우지 않고 띄우는 방식에 맞는 안내(`supervisorHint`).
-  설치 필요는 503 `ossec-not-installed`(+ `reason`) — '응답 없음' 과 다른 알림 · 설치 안내(`supervisor.install`)는 전체 범위 관리자 판본에만(`forViewer` — 범위 계정 · 비관리자는 길 · 사유만).
+  설치 필요는 503 `ossec-not-installed`(+ `reason`) — '응답 없음' 과 다른 알림(굵은 줄 · 할 일은 사유마다 — 꺼짐 · Windows 를 '설치되지 않았습니다' 로 부르지 않는다) ·
+  설치 안내(`supervisor.install`)는 `canWriteOf` 판본에만(`forViewer` — 범위 계정 · 쓰기 일부 · 비관리자는 길 · 사유만) · 설치 방법은 '보안 서비스' 탭 한 곳에만(알림은 그리로 보낸다).
