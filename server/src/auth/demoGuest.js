@@ -60,6 +60,8 @@ export const READ_DENY = [
   '/api/tools/bareos-backup/settings',   // v2.823: 카탈로그·매핑 제안·자동 설정도 /settings/directors/… 아래(옛 /catalog 경로는 없앴다 — 검토 I5)
   // v2.932(점검 D1-02): Monitoring 설정 연동 — 통신 점검(/api/tools/link-check)과 같은 카탈로그(전 시스템 이름·호스트·포트·담당 엣지)를 싣는다.
   '/api/svcmon/settings-sync',
+  // v3.79(점검 A4-01): 보안 자료 꾸러미 — 상태에 사내 미러 주소 · 가져오기 · 되돌린 관리자 계정명 · 신뢰 키 ID 가 실린다(라우트 detailOnly 와 두 겹)
+  '/api/admin/secfeed',
 ];
 
 /** v2.720(감사 R1-03·R1-06): 데모 계정이 사람이 등록한(비-mock) 장비를 수집하려 할 때 라우트·폴러가 함께 쓰는 문구. */
