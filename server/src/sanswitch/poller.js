@@ -23,7 +23,7 @@ import { classifyFailure, makeTracer } from './testDiag.js';
 import { precheckTarget } from './precheck.js';
 import { isMockMode } from '../mock/demo/flags.js';   // v2.708 데모(mock) — live 동작은 바꾸지 않는다
 import { DEMO_ONLY_REASON } from '../auth/demoGuest.js'; // v2.720(감사 B2-01)
-import { isSanDemoId, sanDemoLayoutFor, buildSanDemoSnapshot, ensureSanDemo, sanDemoDone } from '../mock/demo/sanswitch.js';
+import { isSanDemoId, sanDemoLayoutFor, sanDemoLayoutsAsync, buildSanDemoSnapshot, ensureSanDemo, sanDemoDone } from '../mock/demo/sanswitch.js';
 import { setRateCadence, lastRateResult } from './rates.js';   // v2.742 DEV-06: 처리량 간격 상한을 주기에 맞춘다
 import { nextLoopTurn } from '../util/timeSlice.js';
 import { poolRun as pool } from '../util/pool.js'; // v2.579(ARCH-01): 동시성 풀 단일 소스 — 손으로 쓴 사본 제거(첫 rejection 전파 = 예전과 같은 의미)
@@ -156,6 +156,7 @@ async function collectOne(dev, { periodic = false } = {}) {
       //   live 경로는 SSH I/O 가 이미 양보하므로 해당 없다.
       // v3.79(2026-12-04 프로파일 — 데모 50.8초 224ms): setImmediate 양보는 풀 일꾼(CONCURRENCY=4)마다 따로라 네 일꾼이 **같은 check 단계에서**
       //   잇달아 깨어나 네 대를 한 덩어리로 조립했다(그 사이 타이머 · I/O 차례가 없다). 조립을 한 줄로 세우고 한 대마다 루프 한 바퀴를 넘긴다.
+      await sanDemoLayoutsAsync(store.get());   // v3.79: 배치 캐시가 비었거나 스냅샷이 바뀌었으면 양보하며 채운다(아래 동기 조회가 한 덩어리로 만들지 않게)
       snap = await demoBuildInTurn(() => buildSanDemoSnapshot(full, sanDemoLayoutFor(full, store.get()), fosSsh.buildSnapshot, Date.now()));
     } else {
       try {

@@ -18,7 +18,7 @@ import { pushAll } from '../../util/pushAll.js';
 import { mainDb } from '../db.js';
 import { SAMPLES_MAX, SEC_ITEMS_MAX } from './classify.js';
 import { SEVERITY_RANK } from '../../loganalysis/rules.js';
-import { createYielder } from '../../util/timeSlice.js';
+import { createYielder, nextLoopTurn } from '../../util/timeSlice.js';
 import { chunkedDelete } from '../../util/chunkedPrune.js';
 
 export const PATTERN_MAX = 500;          // 서버당 서명 수 상한 — 넘치면 분류별 ‘서명 상한 초과’ 한 행으로 묶는다(센다)
@@ -85,7 +85,6 @@ export function logWriteBatch({ agent = '', items = [], sliceMs = 15 } = {}) {
     let written = 0; let conflicts = 0; let overflow = 0; const writtenKeys = [];
     // 묶음 단위 집계 — COMMIT 이 성공한 뒤에만 바깥 합계로 옮긴다(되돌린 묶음은 세지 않는다)
     let bWritten = 0; let bConflicts = 0; let bOverflow = 0; let bKeys = [];
-    const maybeYield = createYielder(sliceMs);
     let batches = 0; let txAt = 0;
     const settle = () => { written += bWritten; conflicts += bConflicts; overflow += bOverflow; pushAll(writtenKeys, bKeys); bWritten = 0; bConflicts = 0; bOverflow = 0; bKeys = []; };
     let open = false;
@@ -140,7 +139,8 @@ export function logWriteBatch({ agent = '', items = [], sliceMs = 15 } = {}) {
         }
         bWritten += 1; bKeys.push(key);
         // 묶음이 길어졌으면 여기(서버 경계)에서 커밋하고 양보한다 — 트랜잭션을 연 채로 양보하지 않는다
-        if (performance.now() - txAt >= sliceMs) { db.exec('COMMIT'); open = false; settle(); await maybeYield(); }
+        // v3.79: 커밋 뒤 양보는 루프 한 바퀴(nextLoopTurn) — 시간 판정은 이미 위에서 했다(양보기의 두 번째 판정은 BEGIN 시각이 아니라 마지막 양보 기준이라 건너뛸 수 있었다)
+        if (performance.now() - txAt >= sliceMs) { db.exec('COMMIT'); open = false; settle(); await nextLoopTurn(); }
       }
       if (open) { db.exec('COMMIT'); open = false; settle(); }
     } catch (e) {

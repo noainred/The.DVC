@@ -11,6 +11,7 @@
  */
 import { config } from '../../config.js';
 import { numOrNull } from '../../util/numOrNull.js';
+import { createYielder } from '../../util/timeSlice.js';
 import { logCommand, OUTPUT_MAX, LINE_CAP_DEFAULT, LOG_INNER_MARGIN_MS } from './command.js';
 import { parseLogOutput } from './parse.js';
 import { classifyItems, HOUR, BURST_DEFAULTS } from './classify.js';
@@ -53,11 +54,11 @@ export function logExtraFor(target, ctx) {
 }
 
 /** 한 서버의 출력 → 쓰기 항목(순수에 가깝다 — 분류만 비동기). */
-export async function buildLogWrite({ key, stdout, prev = null, now = Date.now(), cfg = LOG_DEFAULTS }) {
+export async function buildLogWrite({ key, stdout, prev = null, now = Date.now(), cfg = LOG_DEFAULTS, yielder = null }) {
   const prevPos = prev && !prev.corrupt ? prev.state?.pos || {} : {};
   const carry = prev && !prev.corrupt ? prev.state?.carry || null : null;
   const parsed = parseLogOutput(stdout, { prev: prevPos, now });
-  const cls = await classifyItems(parsed.items, { now, burst: { count: cfg.burstCount, windowMin: cfg.burstWindowMin }, carry, authSrc: parsed.authSrc });
+  const cls = await classifyItems(parsed.items, { now, burst: { count: cfg.burstCount, windowMin: cfg.burstWindowMin }, carry, authSrc: parsed.authSrc, yielder });
   const hourNow = Math.floor(now / HOUR) * HOUR;
   const hours = [...cls.hours.values()];
   const readNow = new Set(Object.entries(parsed.sources).filter(([, x]) => x?.status === 'ok').map(([k]) => k));
@@ -90,9 +91,13 @@ export async function finishLogCycle(results = [], ctx = null, { now = Date.now(
   if (!ctx?.on) { _last = { at: now, on: false }; return _last; }
   if (!ctx.cursors) { _last = { at: now, on: true, error: ctx.error || 'db-unavailable', written: 0 }; return _last; }
   const items = []; const counts = { servers: 0, read: 0, skipped: 0, failed: 0, notLinux: 0, cut: 0 };
+  // v3.79(2026-12-04 멈춤 프로파일 기동 95초 187ms 확정): 서버마다 분류기가 양보기를 새로 만들어 서버 하나가 15ms 를 넘지 않으면 한 번도 양보하지 않았다 —
+  //   550대의 (데모 합성 ·) 파싱 · 분류가 await 사슬 하나(마이크로태스크)로 이어져 한 덩어리였다. 이제 주기 전체가 양보기 하나를 나눠 쓴다(서버 사이 · 분류 안).
+  const maybeYield = createYielder(15);
   for (const r of results) {
     const key = r?.target?.key;
     if (!key) continue;
+    await maybeYield();
     const demo = typeof demoStdout === 'function' ? demoStdout(r.target, now) : null;
     const ex = demo != null ? { stdout: demo } : r?.os?.extra?.logs;
     if (!ex) { if (r?.os?.ok && r.os.osKind === 'windows') counts.notLinux += 1; continue; }
@@ -100,7 +105,7 @@ export async function finishLogCycle(results = [], ctx = null, { now = Date.now(
     if (ex.skipped) { counts.skipped += 1; continue; }
     if (typeof ex.stdout !== 'string') { counts.failed += 1; continue; }
     try {
-      const b = await buildLogWrite({ key, stdout: ex.stdout, prev: ctx.cursors.get(key) || null, now, cfg: ctx.cfg });
+      const b = await buildLogWrite({ key, stdout: ex.stdout, prev: ctx.cursors.get(key) || null, now, cfg: ctx.cfg, yielder: maybeYield });
       if (!b.write.status.ended) counts.cut += 1;
       items.push(b.write);
       if (b.alert.read) { _alertIn.set(key, b.alert); counts.read += 1; }

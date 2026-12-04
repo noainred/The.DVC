@@ -9,6 +9,29 @@
  * 그래서 이 도구는 한 건의 비용을 줄이는 수정(롤업 전용 조회 등)과 함께 쓴다.
  */
 
+/*
+ * 공용 차례 줄(v3.79 — 2026-12-04 멈춤 프로파일 기동 178초 183ms 확정분): 양보한 작업들이 저마다 setImmediate 로 깨어나면 **같은 check 단계에서 잇달아**
+ * 깨어나 저마다 sliceMs 씩 돌았다 — 동시 N개면 N × 15ms 가 타이머 · I/O 없이 한 덩어리였다(실험 scratchpad: 동시 8개 → 타이머 간격 121ms).
+ * 그래서 양보한 작업은 한 줄에 서고 **루프 한 바퀴에 하나만** 깨운다(같은 실험: 8개여도 23ms · 총 소요 같음). 줄은 선 순서라 긴 배경 작업이
+ * 짧은 요청 작업을 굶기지 않는다(실험: 짧은 작업 소요 106ms — 예전과 같다). 다음 펌프는 깨우기 **전에** 건다(check 단계 안에서 건 setImmediate 는 다음 바퀴).
+ */
+const _turnQ = [];
+let _turnScheduled = false;
+function _turnPump() {
+  _turnScheduled = false;
+  const wake = _turnQ.shift();
+  if (_turnQ.length) { _turnScheduled = true; setImmediate(_turnPump); }
+  if (wake) wake();
+}
+function _awaitTurn() {
+  return new Promise((r) => {
+    _turnQ.push(r);
+    if (!_turnScheduled) { _turnScheduled = true; setImmediate(_turnPump); }
+  });
+}
+/** 시험용 — 줄에 선 작업 수. */
+export function _turnQueueLength() { return _turnQ.length; }
+
 /**
  * @param {number} [sliceMs=15] 이만큼 연속으로 돌았으면 양보한다
  * @returns {() => Promise<boolean>} 양보했으면 true
@@ -19,7 +42,7 @@ export function createYielder(sliceMs = 15) {
   let yields = 0;
   const maybeYield = async () => {
     if (performance.now() - last < ms) return false;
-    await new Promise((r) => { setImmediate(r); });
+    await _awaitTurn();   // 공용 차례 줄 — 한 바퀴에 하나만 깨어난다(위 주석)
     last = performance.now();
     yields++;
     return true;
