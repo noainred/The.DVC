@@ -1,0 +1,207 @@
+/**
+ * ossec/runner.js — **포탈 프로세스 쪽** VM 점검 실행기(v3.78 안 · 1차: 이 포탈이 직접 수집하는 vCenter 의 VM).
+ *
+ * 설계 `docs/design/os-security/README.md` §4 · §5-10 · 결정 4 · 11 · 35 · 36. 틀은 기존 '게스트 조사'(`security/guestScanScheduler.js`)와 같다:
+ *  - **계정은 이 프로세스에만**: GPU 게스트 설정의 계정(`gpu/settings.js resolveVmCreds`)으로 게스트 작업을 한다. 보안 서비스에는 출력 원문만 넘긴다.
+ *  - **Windows VM 에 Linux 공용 계정을 쓰지 않는다**(설계 6차 점검 — `resolveVmCreds` 는 Windows 공용 계정이 없으면 Linux 계정으로 넘어간다.
+ *    그 계정으로 Windows 에 로그온을 시도하면 실패 로그온만 쌓인다). Windows 계정이 없으면 '게스트 계정 없음' 으로 센다.
+ *  - **인증 실패는 주기 점검을 멈춘다**(GPU 폴러와 같은 VM 단위 기록 `vm|<vc>|<vm>` · 계정 단위 기록 — 두 도구가 같은 VM · 계정을 따로 다루지 않게).
+ *    수동 '지금 점검' 은 정지를 무시하고 한 번 시도한다(고친 뒤 확인할 길 — authGuard 규칙 3). 한 회차 안의 회로 차단기(연속 거부 3회)는 둘 다.
+ *  - **엣지에 위임한 vCenter · 끈 · 점검중 vCenter 에는 로그인하지 않는다**(`vcenter/collectTarget.js` 하나). 위임분은 2차 — 건너뛴 수로 센다.
+ *  - 회차는 하나씩(재진입 가드). 회차에 상한(6시간) — 넘으면 남은 대상을 시작하지 않는다(가드를 영원히 붙잡지 않게).
+ *  - 데모(mock): 게스트에 접속하지 않고 `demo.js` 의 합성 출력으로 같은 길(보안 서비스의 해석 · 판정)을 탄다.
+ */
+import { loadVcenterConfig } from '../config.js';
+import { store } from '../store.js';
+import { morefOf } from '../vcenter/registry.js';
+import { directCollectSkipReason } from '../vcenter/collectTarget.js';
+import { VimSoapClient, runGuestScript } from '../gpu/guestops.js';
+import { loadGpuGuestSettings, resolveVmCreds } from '../gpu/settings.js';
+import { createAuthBreaker, runWithBreakerWarmup } from '../util/authGuard.js';
+import { vcAuthGuard, isVcAuthError } from '../vcenter/restClient.js';
+import { gpuAuthGuard, isGpuAuthError, guestAccountStopDev } from '../gpu/sshCollect.js';
+import { isMockMode } from '../mock/demo/flags.js';
+import { normalizeConfig, selectTargets, scheduleDue } from './config.js';
+import { buildLinuxScript, buildWindowsScript, newNonce } from './script.js';
+import { ossecCall, UNAVAILABLE_CODES } from './client.js';
+import { demoOutputFor } from './demo.js';
+
+export const RUN_MAX_MS = 6 * 3_600_000;
+/** 바깥 의존(게스트 작업 · 계정 · 인벤토리) — 시험이 가짜로 바꿔 실제 경로(계정 고르기 · 정지 · 차단기 · 분류)를 본다. */
+const REAL_DEPS = Object.freeze({ VimSoapClient, runGuestScript, loadGpuGuestSettings, resolveVmCreds, loadVcenterConfig, getSnapshot: () => store.get(), isMockMode });
+let deps = REAL_DEPS;
+/** 시험 전용. */
+export function _setRunnerDepsForTest(over = null) { deps = over ? { ...REAL_DEPS, ...over } : REAL_DEPS; }
+export const OUT_MAX = 64_000;
+const isWin = (v) => /windows/i.test(String(v?.guestOS || ''));
+
+/** 대상 id — 바뀌지 않는 식별자(instanceUuid)가 있으면 그것(설계 §10 D-22), 없으면 VM id(재등록 · 이동 때 바뀔 수 있다 — idStable:false). */
+export function targetIdOf(v) {
+  const iu = String(v?.instanceUuid || '');
+  if (/^[0-9A-Fa-f-]{8,64}$/.test(iu)) return { id: `vm|${v.vcenterId}|${iu.toLowerCase()}`, idStable: true };
+  return { id: `vmid|${String(v?.id || '').slice(0, 180)}`, idStable: false };
+}
+
+/**
+ * 후보 — 이 포탈이 직접 수집하는 vCenter 의 VM(템플릿 제외). 위임 · 끈 vCenter 의 VM 은 수만 센다.
+ * @returns {{ candidates: object[], delegated: number, notDirect: number }}
+ */
+export function buildCandidates(snap = deps.getSnapshot(), vcenters = deps.loadVcenterConfig().vcenters || []) {
+  const reasonOf = new Map(vcenters.map((vc) => [vc.id, directCollectSkipReason(vc)]));
+  let delegated = 0; let notDirect = 0;
+  const candidates = [];
+  for (const v of snap.vms || []) {
+    if (v.template) continue;
+    if (!reasonOf.has(v.vcenterId)) { notDirect += 1; continue; }
+    const why = reasonOf.get(v.vcenterId);
+    if (why === 'site') { delegated += 1; continue; }
+    if (why) { notDirect += 1; continue; }
+    const { id, idStable } = targetIdOf(v);
+    candidates.push({ id, idStable, vmId: v.id, vcenterId: v.vcenterId, name: String(v.name || v.id), os: isWin(v) ? 'windows' : 'linux', guestOS: String(v.guestOS || ''),
+      host: v.host || '', powerState: v.powerState, toolsStatus: v.toolsStatus, collectable: v.powerState === 'POWERED_ON' });
+  }
+  return { candidates, delegated, notDirect };
+}
+
+const state = { running: null, last: null };
+/** 실행 상태(화면 · 라우트). */
+export function runnerStatus() {
+  const r = state.running;
+  return { running: r ? { id: r.id, trigger: r.trigger, actor: r.actor, started: r.started, planned: r.planned, done: r.done } : null, last: state.last };
+}
+
+/**
+ * 회차 하나를 시작한다(백그라운드). 이미 돌고 있으면 409 성격의 { ok:false, reason:'busy' }.
+ * @param {{ trigger:'manual'|'schedule', actor?:string, targetIds?:string[]|null, now?:()=>number }} o
+ */
+export async function startRun({ trigger = 'manual', actor = '', targetIds = null, now = () => Date.now() } = {}) {
+  if (state.running) return { ok: false, reason: 'busy', runId: state.running.id };
+  const cfg = normalizeConfig(await ossecCall('config', { op: 'get' }));
+  const { candidates, delegated } = buildCandidates();
+  const sel = selectTargets(candidates, cfg, { now: now(), onlyIds: targetIds });
+  const id = `r${now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  const skipped = { ...sel.skipped, delegated };
+  await ossecCall('run', { phase: 'begin', id, trigger, actor, planned: sel.targets.length, skipped });
+  const run = { id, trigger, actor, started: now(), planned: sel.targets.length, done: 0, deadline: now() + RUN_MAX_MS };
+  state.running = run;
+  const p = executeRun(run, sel.targets, cfg, { now }).catch((e) => { console.warn(`[ossec] 회차 ${id} 실패: ${String(e?.message || e).slice(0, 200)}`); return `실패: ${String(e?.message || e).slice(0, 120)}`; })
+    .then(async (note) => {
+      try { await ossecCall('run', { phase: 'end', id, done: run.done, note: typeof note === 'string' ? note : '' }); } catch { /* 서비스가 없으면 회차 끝 기록만 빠진다 */ }
+      state.last = { id, trigger, started: run.started, finished: now(), planned: run.planned, done: run.done };
+      state.running = null;
+    });
+  return { ok: true, runId: id, planned: sel.targets.length, skipped, done: p };
+}
+
+async function ingest(run, t, body) {
+  try { await ossecCall('ingest', { runId: run.id, target: { id: t.id, vcenterId: t.vcenterId, name: t.name, os: t.os, kind: 'vm', guestOS: t.guestOS, idStable: t.idStable }, ...body }); }
+  catch (e) { if (UNAVAILABLE_CODES.includes(e?.code)) throw e; /* 그 대상 하나의 형식 오류 — 회차는 계속 */ }
+  run.done += 1;
+}
+
+/** 회차 본체 — vCenter 마다 로그인 한 번 · 회로 차단기 · 대상 시한. */
+async function executeRun(run, targets, cfg, { now }) {
+  const byVc = new Map();
+  for (const t of targets) { if (!byVc.has(t.vcenterId)) byVc.set(t.vcenterId, []); byVc.get(t.vcenterId).push(t); }
+  const vcs = new Map((deps.loadVcenterConfig().vcenters || []).map((v) => [v.id, v]));
+  const timeoutMs = cfg.targetTimeoutSec * 1000;
+  const manual = run.trigger === 'manual';
+  if (deps.isMockMode()) {
+    for (const t of targets) {
+      if (now() > run.deadline) return '회차 상한(6시간)을 넘어 남은 대상을 시작하지 않았습니다';
+      const nonce = newNonce();
+      const d = demoOutputFor(t, nonce, now());
+      await ingest(run, t, d.failure ? { failure: d.failure } : { nonce, output: { stdout: d.stdout, stderr: d.stderr || '', ms: d.ms } });
+    }
+    return '데모 — 게스트에 접속하지 않음(합성 출력)';
+  }
+  const gset = deps.loadGpuGuestSettings();
+  const snap = deps.getSnapshot();
+  for (const [vcId, list] of byVc) {
+    if (now() > run.deadline) return '회차 상한(6시간)을 넘어 남은 대상을 시작하지 않았습니다';
+    const vc = vcs.get(vcId);
+    if (!vc) { for (const t of list) await ingest(run, t, { failure: { code: 'vc-login' } }); continue; }
+    if (!manual && vcAuthGuard.peekAuthStop(vc)) { for (const t of list) await ingest(run, t, { failure: { code: 'vc-auth-stopped' } }); continue; }
+    const hostByName = new Map((snap.hosts || []).filter((h) => h.vcenterId === vcId).map((h) => [h.name, h]));
+    const c = new deps.VimSoapClient(vc);
+    try {
+      try { await c.login(); }
+      catch (e) {
+        if (isVcAuthError(e)) vcAuthGuard.markAuthStopped(vc.id, vc, e.message);
+        for (const t of list) await ingest(run, t, { failure: { code: 'vc-login' } });
+        continue;
+      }
+      const breaker = createAuthBreaker({ threshold: 3 });
+      await runWithBreakerWarmup(list, cfg.concurrency, breaker, async (t) => {
+        if (now() > run.deadline) return;
+        if (t.toolsStatus !== 'RUNNING') { await ingest(run, t, { failure: { code: 'tools' } }); return; }
+        const isWindows = t.os === 'windows';
+        const creds = deps.resolveVmCreds(gset, vcId, t.vmId, isWindows);
+        // Windows 에 Linux 공용 계정으로 넘어간 것은 쓰지 않는다(머리말)
+        if (!creds?.username || (isWindows && creds.source === 'vc')) { await ingest(run, t, { failure: { code: 'no-creds' } }); return; }
+        const stopId = `vm|${vcId}|${t.vmId}`;
+        const dev = { id: stopId, username: creds.username, password: creds.password };
+        if (!manual && (gpuAuthGuard.peekAuthStop(dev) || gpuAuthGuard.authStopFor(guestAccountStopDev(vcId, creds)))) { await ingest(run, t, { failure: { code: 'auth-stopped' } }); return; }
+        if (!breaker.allow(dev)) { await ingest(run, t, { failure: { code: 'breaker' } }); return; }
+        const moref = morefOf(t.vmId, vcId);
+        const h = hostByName.get(t.host); const dlHosts = h ? [h.mgmtIp, h.name].filter(Boolean) : [];
+        const nonce = newNonce();
+        const t0 = now();
+        try {
+          let r;
+          if (isWindows) {
+            const w = buildWindowsScript({ nonce });
+            r = await deps.runGuestScript(c, moref, creds, w.bat, { isWindows: true, dlHosts, timeoutMs, outMax: OUT_MAX, files: [{ path: w.ps1Path, content: w.ps1 }] });
+          } else {
+            r = await deps.runGuestScript(c, moref, creds, buildLinuxScript({ nonce }), { isWindows: false, dlHosts, timeoutMs, outMax: OUT_MAX });
+          }
+          breaker.ok(dev);
+          gpuAuthGuard.clearAuthStop(stopId);
+          gpuAuthGuard.clearAuthStop(guestAccountStopDev(vcId, creds).id);
+          const stdout = String(r.stdout || '');
+          if (!r.ended && !stdout.includes('OSSEC1 H ')) { await ingest(run, t, { failure: { code: 'timeout' } }); return; }
+          await ingest(run, t, { nonce, output: { stdout, stderr: String(r.stderr || ''), ms: Math.max(0, now() - t0) } });
+        } catch (e) {
+          if (isGpuAuthError(e)) {
+            gpuAuthGuard.markAuthStopped(stopId, dev, e.message);
+            if (breaker.fail(dev)) { const ad = guestAccountStopDev(vcId, creds); gpuAuthGuard.markAuthStopped(ad.id, ad, `게스트 계정 거부 연속 ${breaker.summary().threshold}회 — ${e.message}`); }
+            await ingest(run, t, { failure: { code: 'guest-auth' } });
+          } else {
+            breaker.neutral();
+            await ingest(run, t, { failure: { code: /tools|guest operations|GuestOperations/i.test(String(e?.message || '')) ? 'tools' : 'error' } });
+          }
+        }
+      });
+    } finally { await c.logout().catch(() => {}); }
+  }
+  return '';
+}
+
+/* ── 주기 점검 ─────────────────────────────────────────────────────────────────────── */
+let timer = null;
+let warnedDown = false;
+/** 한 틱 — 시험이 실제 경로를 부를 수 있게 떼어 냈다. 돌렸으면 회차 id. */
+export async function ossecTick(now = Date.now()) {
+  if (state.running) return null;
+  let cfg; let last;
+  try {
+    cfg = normalizeConfig(await ossecCall('config', { op: 'get' }));
+    if (!cfg.enabled) return null;
+    last = await ossecCall('run', { phase: 'last-schedule', id: 'tick' });
+    warnedDown = false;
+  } catch (e) {
+    if (!warnedDown && UNAVAILABLE_CODES.includes(e?.code)) { warnedDown = true; console.warn(`[ossec] 보안 서비스 응답 없음 — 주기 점검을 건너뜁니다(${e.code})`); }
+    return null;
+  }
+  if (!scheduleDue(cfg, { now, lastScheduledAt: last?.started ?? null })) return null;
+  const r = await startRun({ trigger: 'schedule', actor: '주기 점검' });
+  return r.ok ? r.runId : null;
+}
+export function startOssecScheduler() {
+  if (timer) return;
+  timer = setInterval(() => { ossecTick().catch(() => {}); }, 5 * 60_000);
+  timer.unref?.();
+}
+
+/** 시험 전용. */
+export function _resetRunnerForTest() { state.running = null; state.last = null; warnedDown = false; }

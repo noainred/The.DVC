@@ -1,0 +1,170 @@
+/**
+ * v3.78 OS 보안 점검 1차 — 포탈 쪽 VM 점검 실행기(runner.js). 설계 §4 · §5-10 · 결정 4 · 11 · 35 · 36.
+ *
+ * 가짜 게스트 작업(VimSoapClient · runGuestScript)으로 **실제 실행 경로**를 본다 — 계정 해석 · 인증 정지 · 회로 차단기는 진짜 모듈.
+ *  ① 후보: 엣지 위임(site) vCenter 는 로그인하지 않고 센다 · 끈 vCenter 제외 · 템플릿 제외 · 꺼진 VM 은 건너뜀 · 대상 id 는 instanceUuid.
+ *  ② Windows VM 에 Linux 공용 계정을 쓰지 않는다(게스트 계정 없음으로) · Tools 가 안 도는 VM 은 접속 없이 못 읽음.
+ *  ③ 게스트 인증 거부 → VM 정지 기록 · 수동은 정지를 무시하고 다시 시도 · 주기는 정지된 VM 에 로그온하지 않는다.
+ *  ④ 회로 차단기 — 같은 계정 거부 3회면 남은 대상은 시도하지 않는다.
+ *  ⑤ 실제 Linux 스크립트 출력(이 기계의 sh)이 보안 서비스에서 판정된다 · Windows 는 파워셸 파일을 함께 올린다.
+ *  ⑥ 주기: 꺼져 있으면 돌지 않음 · 슬롯이 오면 한 번 · 같은 슬롯에 두 번 돌지 않음 · 회차는 하나씩.
+ *  ⑦ 데모: 게스트에 접속하지 않고 같은 길로 결과를 채운다.
+ */
+import './_isolateConfig.js';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+
+const { config } = await import('../src/config.js');
+const SVC = await import('../src/ossec/service/main.js');
+const RUN = await import('../src/ossec/runner.js');
+const CLI = await import('../src/ossec/client.js');
+const { gpuAuthGuard } = await import('../src/gpu/sshCollect.js');
+const { resolveVmCreds } = await import('../src/gpu/settings.js');
+
+const svc = await SVC.startService({ configDir: config.configDir, dbFile: path.join(config.configDir, 'ossec.db'), log: { log() {}, warn() {} } });
+test.after(async () => { RUN._setRunnerDepsForTest(null); await svc.close(); });
+
+const IU = (n) => `4200${String(n).padStart(4, '0')}-0000-0000-0000-00000000000${n}`;
+const VCS = [{ id: 'vcA', host: 'a.example', enabled: true }, { id: 'vcS', host: 's.example', collectMode: 'site' }, { id: 'vcOff', host: 'o.example', enabled: false }];
+const vm = (n, o) => ({ id: `vcA:vm-${n}`, vcenterId: 'vcA', name: `kr-vm-${n}`, guestOS: 'Rocky Linux', powerState: 'POWERED_ON', toolsStatus: 'RUNNING', template: false, host: 'esx1', instanceUuid: IU(n), ...o });
+const SNAP = {
+  hosts: [{ name: 'esx1', vcenterId: 'vcA', mgmtIp: '192.0.2.10' }],
+  vms: [
+    vm(1), vm(2, { guestOS: 'Microsoft Windows Server 2019' }), vm(3, { guestOS: 'Microsoft Windows Server 2022' }), vm(4, { toolsStatus: 'NOT_RUNNING' }),
+    vm(5, { powerState: 'POWERED_OFF' }), vm(6, { template: true }), vm(7, { instanceUuid: '' }),
+    { ...vm(8), id: 'vcS:vm-8', vcenterId: 'vcS' }, { ...vm(9), id: 'vcOff:vm-9', vcenterId: 'vcOff' },
+  ],
+};
+const GSET = { vcenters: { vcA: { username: 'root', password: 'pw-linux', vms: { 'vcA:vm-3': { username: 'Administrator', password: 'pw-win' } } } } };
+
+function realLinux(script) {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'ossec-runner-'));
+  const f = path.join(d, 's.sh'); fs.writeFileSync(f, script);
+  const r = spawnSync('sh', [f], { encoding: 'utf8', env: { ...process.env, HOME: d }, timeout: 60_000 });
+  fs.rmSync(d, { recursive: true, force: true });
+  return r.stdout;
+}
+const calls = [];
+let authFailFor = new Set();
+function fakeDeps(extra = {}) {
+  return {
+    loadVcenterConfig: () => ({ vcenters: VCS }),
+    getSnapshot: () => SNAP,
+    loadGpuGuestSettings: () => GSET,
+    resolveVmCreds,
+    isMockMode: () => false,
+    VimSoapClient: class { constructor(vc) { this.vc = vc; } async login() { calls.push({ kind: 'login', vc: this.vc.id }); } async logout() {} },
+    async runGuestScript(c, moref, creds, text, o) {
+      calls.push({ kind: 'run', vc: c.vc.id, moref, user: creds.username, isWindows: o.isWindows, files: (o.files || []).map((f) => f.path), outMax: o.outMax, timeoutMs: o.timeoutMs });
+      if (authFailFor.has(moref)) { const e = new Error('게스트 로그인 실패: InvalidGuestLogin'); e.guestAuth = true; e.authFailed = true; throw e; }
+      if (o.isWindows) {
+        const nonce = /\$N = '([0-9a-f]{16})'/.exec(o.files[0].content)[1];
+        return { ok: true, ended: true, exitCode: 0, stdout: [`OSSEC1 H nonce=${nonce} pid=7 os=windows admin=1 v=1`, 'OSSEC1 V W-AC-01 disabled 1', 'OSSEC1 V W-SV-01 smb1 1', 'OSSEC1 V W-SV-01 source cmdlet', 'OSSEC1 END'].join('\n'), stderr: '' };
+      }
+      return { ok: true, ended: true, exitCode: 0, stdout: realLinux(text), stderr: '' };
+    },
+    ...extra,
+  };
+}
+const q = (view, params, detail = true) => CLI.ossecCall('query', { view, scope: { vcenters: null }, detail, params });
+const rowOf = async (n) => (await q('targets', { limit: 500 })).rows.find((r) => r.name === `kr-vm-${n}`);
+
+test('① 후보 — 위임 · 끈 vCenter · 템플릿 · 대상 id', () => {
+  RUN._setRunnerDepsForTest(fakeDeps());
+  const b = RUN.buildCandidates();
+  assert.deepEqual(b.candidates.map((c) => c.name), ['kr-vm-1', 'kr-vm-2', 'kr-vm-3', 'kr-vm-4', 'kr-vm-5', 'kr-vm-7']);
+  assert.equal(b.delegated, 1); assert.equal(b.notDirect, 1);
+  assert.equal(b.candidates[0].id, `vm|vcA|${IU(1)}`); assert.equal(b.candidates[0].idStable, true);
+  assert.equal(b.candidates.find((c) => c.name === 'kr-vm-7').id, 'vmid|vcA:vm-7', 'instanceUuid 가 없으면 VM id(바뀔 수 있음 표시)');
+  assert.equal(b.candidates.find((c) => c.name === 'kr-vm-7').idStable, false);
+  assert.equal(b.candidates.find((c) => c.name === 'kr-vm-5').collectable, false);
+  assert.equal(RUN.targetIdOf({ vcenterId: 'v', instanceUuid: "x'; rm", id: 'v:vm-1' }).id, 'vmid|v:vm-1', '형식이 틀린 uuid 는 쓰지 않는다');
+});
+
+test('⑥ 주기(주기 회차가 아직 없을 때 — 다른 시험보다 먼저) — 꺼짐이면 안 돎 · 슬롯이 오면 한 번 · 같은 슬롯 두 번 없음', async () => {
+  authFailFor = new Set(); calls.length = 0;
+  RUN._setRunnerDepsForTest(fakeDeps());
+  assert.equal(await RUN.ossecTick(Date.now()), null, '기본 꺼짐');
+  const cfg = await CLI.ossecCall('config', { op: 'get' });
+  const now = new Date();
+  const kst = new Date(now.getTime() + 9 * 3_600_000);
+  await CLI.ossecCall('config', { op: 'set', actor: 'admin', req: { op: 'schedule', rev: cfg.rev, enabled: true, schedule: { weekday: kst.getUTCDay(), hour: Math.max(0, kst.getUTCHours() - 1) }, concurrency: 2, targetTimeoutSec: 60 } });
+  const id = await RUN.ossecTick(Date.now());
+  if (kst.getUTCHours() === 0) { assert.equal(id, null); return; }   // KST 0시대에는 '한 시간 전' 슬롯이 어제다 — 그 경우만 다음 슬롯을 기다린다
+  assert.ok(id, '슬롯이 지났고 이번 슬롯에 돈 적 없음');
+  while (RUN.runnerStatus().running) await new Promise((r) => setTimeout(r, 50));
+  assert.equal(await RUN.ossecTick(Date.now()), null, '같은 슬롯에 두 번 돌지 않는다');
+  assert.equal(calls.filter((c) => c.kind === 'run').length > 0, true);
+});
+
+test('②③⑤ 수동 회차 — 계정 · Tools · 인증 거부 · 실제 출력 판정 · 위임 vCenter 미접속', async () => {
+  calls.length = 0; authFailFor = new Set(['vm-3']);
+  RUN._setRunnerDepsForTest(fakeDeps());
+  const r = await RUN.startRun({ trigger: 'manual', actor: 'admin' });
+  assert.equal(r.ok, true);
+  assert.equal(r.planned, 5, '꺼진 VM 은 대상이 아니다');
+  assert.equal(r.skipped.delegated, 1); assert.equal(r.skipped.notCollectable, 1);
+  const again = await RUN.startRun({ trigger: 'manual' });
+  assert.equal(again.ok, false); assert.equal(again.reason, 'busy', '회차는 하나씩');
+  await r.done;
+  assert.equal(RUN.runnerStatus().running, null);
+  assert.ok(!calls.some((c) => c.vc === 'vcS' || c.vc === 'vcOff'), '위임 · 끈 vCenter 에는 로그인하지 않는다');
+  const runs = calls.filter((c) => c.kind === 'run');
+  assert.ok(!runs.some((c) => c.moref === 'vm-2'), 'Windows VM 에 Linux 공용 계정으로 로그온하지 않는다');
+  assert.ok(!runs.some((c) => c.moref === 'vm-4'), 'Tools 가 안 도는 VM 에 시도하지 않는다');
+  const w = runs.find((c) => c.moref === 'vm-3');
+  assert.equal(w.user, 'Administrator'); assert.equal(w.isWindows, true);
+  assert.match(w.files[0], /^C:\\Windows\\Temp\\portal-ossec-[0-9a-f]{16}\.ps1$/, 'Windows 는 파워셸 파일을 함께 올린다');
+  assert.equal(runs.find((c) => c.moref === 'vm-1').outMax, RUN.OUT_MAX);
+  assert.equal((await rowOf(1)).state, 'ok', '실제 Linux 스크립트 출력이 판정됐다');
+  assert.equal((await rowOf(2)).reason, '게스트 계정 없음');
+  assert.equal((await rowOf(3)).reason, '게스트 계정 인증 실패');
+  assert.equal((await rowOf(4)).reason, 'VMware Tools 응답 없음');
+  assert.equal((await rowOf(7)).idStable, false);
+  assert.ok(gpuAuthGuard.peekAuthStop({ id: 'vm|vcA|vcA:vm-3', username: 'Administrator', password: 'pw-win' }), '거부는 GPU 폴러와 같은 VM 정지 기록에');
+  const last = (await CLI.ossecCall('query', { view: 'runs', scope: null })).runs[0];
+  assert.equal(last.done, 5); assert.equal(last.skipped.delegated, 1);
+
+  // 수동은 정지를 무시하고 한 번 다시 시도 — 이번엔 통과
+  authFailFor = new Set(); calls.length = 0;
+  const r2 = await RUN.startRun({ trigger: 'manual', targetIds: [`vm|vcA|${IU(3)}`] });
+  await r2.done;
+  assert.equal(calls.filter((c) => c.kind === 'run').length, 1);
+  assert.equal((await rowOf(3)).state, 'ok');
+  const t3 = await q('target', { id: `vm|vcA|${IU(3)}` });
+  assert.equal(t3.items.find((i) => i.id === 'W-SV-01').result, 'fail');
+  assert.equal(gpuAuthGuard.peekAuthStop({ id: 'vm|vcA|vcA:vm-3', username: 'Administrator', password: 'pw-win' }), null, '통하면 정지를 푼다');
+});
+
+test('③-2 주기 회차는 인증 정지된 VM 에 로그온하지 않는다', async () => {
+  authFailFor = new Set(['vm-3']); calls.length = 0;
+  RUN._setRunnerDepsForTest(fakeDeps());
+  await (await RUN.startRun({ trigger: 'manual', targetIds: [`vm|vcA|${IU(3)}`] })).done;   // 정지 기록을 만든다
+  calls.length = 0;
+  await (await RUN.startRun({ trigger: 'schedule', targetIds: [`vm|vcA|${IU(3)}`] })).done;
+  assert.equal(calls.filter((c) => c.kind === 'run').length, 0, '정지된 VM 은 주기에 시도하지 않는다');
+  assert.match((await rowOf(3)).reason, /재시도 멈춤/);
+});
+
+test('④ 회로 차단기 — 같은 계정 거부 3회 뒤 남은 대상은 시도하지 않음', async () => {
+  const many = { hosts: [], vms: Array.from({ length: 8 }, (_, i) => ({ ...vm(20 + i), name: `kr-bulk-${i}` })) };
+  authFailFor = new Set(many.vms.map((v) => v.id.split(':')[1])); calls.length = 0;
+  RUN._setRunnerDepsForTest(fakeDeps({ getSnapshot: () => many }));
+  await (await RUN.startRun({ trigger: 'manual' })).done;
+  assert.equal(calls.filter((c) => c.kind === 'run').length, 3, '워밍업 중 하나씩 — 3회에서 끊는다');
+  const rows = (await q('targets', { q: 'kr-bulk', limit: 500 })).rows;
+  assert.equal(rows.filter((r) => /이어져/.test(r.reason)).length, 5);
+});
+
+test('⑦ 데모 — 게스트에 접속하지 않고 같은 길로 채운다', async () => {
+  calls.length = 0;
+  RUN._setRunnerDepsForTest(fakeDeps({ isMockMode: () => true }));
+  await (await RUN.startRun({ trigger: 'manual' })).done;
+  assert.equal(calls.length, 0, '로그인 · 실행 없음');
+  const ov = await CLI.ossecCall('query', { view: 'overview', scope: null });
+  assert.ok(ov.totals.targets >= 5);
+});
