@@ -292,11 +292,9 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
       tot.targets += 1; v.targets += 1;
       if (r.state === 'ok') { tot.ok += 1; v.ok += 1; }
       else if (r.state === 'busy') tot.busy += 1;
-      else {
-        tot.unread += 1; v.unread += 1; reasons[r.reason || '모름'] = (reasons[r.reason || '모름'] || 0) + 1;
-        // 못 읽은 회차가 지난 판정의 높음 실패를 가리지 않게 — 따로 센다(5축 1-8)
-        if (r.prev_items && r.prev_items !== '[]' && [...prevResOf(r, c)].some(([id, res]) => res === 'fail' && checkById.get(id)?.severity === 'high')) tot.unreadKnownHighFail += 1;
-      }
+      else { tot.unread += 1; v.unread += 1; reasons[r.reason || '모름'] = (reasons[r.reason || '모름'] || 0) + 1; }
+      // 못 읽은 · 겹친 회차가 지난 판정의 높음 실패를 가리지 않게 — 따로 센다(5축 1-8 · 재확인 N10: 겹침도)
+      if (r.state !== 'ok' && r.prev_items && r.prev_items !== '[]' && [...prevResOf(r, c)].some(([id, res]) => res === 'fail' && checkById.get(id)?.severity === 'high')) tot.unreadKnownHighFail += 1;
       if (r.state === 'ok' && r.score_state === 'ok' && Number.isSafeInteger(r.score)) {
         tot.scored += 1; v.scored += 1; v.sum += r.score;
         avg.all[0] += r.score; avg.all[1] += 1; avg[r.os][0] += r.score; avg[r.os][1] += 1;
@@ -412,8 +410,9 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
     switch (a.view) {
       case 'overview': return memoized(`ov|${scope ? [...scope].sort().join('\u0000') : '*'}`, () => overview(scope));
       case 'checks': return memoized(`ck|${scope ? [...scope].sort().join('\u0000') : '*'}`, () => checks(scope));
-      case 'check': needDetail(); return check(scope, a.params?.id);
-      case 'targets': needDetail(); return targets(scope, a.params || {});
+      // 관리자 보기도 캐시(반증 2차 — check 100ms · targets 52ms 를 잇달아 부르면 health 가 시한을 넘겼다) · 키에 범위 · 인자
+      case 'check': needDetail(); return memoized(`c1|${scope ? [...scope].sort().join('\u0000') : '*'}|${String(a.params?.id ?? '').slice(0, 20)}`, () => check(scope, a.params?.id));
+      case 'targets': needDetail(); return memoized(`tl|${scope ? [...scope].sort().join('\u0000') : '*'}|${JSON.stringify(a.params || {}).slice(0, 400)}`, () => targets(scope, a.params || {}));
       case 'target': needDetail(); return target(scope, a.params?.id);
       case 'runs': return { runs: st.runs.all().map(runView) };
       default: throw bad('모르는 보기입니다');

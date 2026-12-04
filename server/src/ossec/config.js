@@ -21,7 +21,7 @@ const DAY = 86_400_000;
 // 대상 id — VM 은 `vm|<vCenter id>|<instanceUuid>`(재등록 · 이름 변경에도 같다 — 설계 §10 D-22), instanceUuid 가 없으면 `vmid|<VM id>`(runner.js targetIdOf).
 // 대상 id — `vm|<encodeURIComponent(vCenter id)>|<instanceUuid>` · `vmid|<encodeURIComponent(VM id)>`(runner.js targetIdOf).
 // vCenter id 를 인코딩해 넣으므로 % · encodeURIComponent 가 남기는 글자를 받는다(반증 2 — 등록부 id 에 '/' · 공백이 있으면 대상이 조용히 빠졌다).
-export const TARGET_ID_RE = /^[A-Za-z0-9._:@/|%!~*'()-]{1,600}$/;
+export const TARGET_ID_RE = /^[A-Za-z0-9._:@/|%!~*'()-]{1,1400}$/;   // 한글 128자 vCenter id 는 %XX 로 1,152자(반증 2차 — 600 이면 그 vCenter 의 대상이 빠졌다)
 // vCenter id — 등록부(vcenter/registry.js)와 같은 규칙: 1~128자 · 제어 문자 없음(그 밖은 등록부가 받는다 — 여기서 좁히면 그 vCenter 의 대상이 빠진다)
 export const VC_ID_RE = /^[^\u0000-\u001f\u007f]{1,128}$/u;
 const MODES = Object.freeze(['all', 'selected', 'off']);
@@ -72,7 +72,8 @@ function untilOf(v, now) {
   return v;
 }
 /** 보이지 않는 글자(폭 없는 공백 · 방향 표시 · BOM) — 사유의 길이를 셀 때 뺀다(반증 6 — 그 글자만으로 된 사유를 받았다). */
-const INVISIBLE_RE = /[\u200b-\u200f\u2028-\u202f\u2060-\u206f\ufeff\u00ad\u034f\u180e]/g;
+// 서식 문자(Cf) · 공백(Z) · 제어(Cc) · 채움 글자(한글 채움 U+3164 · U+FFA0 · U+115F/1160 · 점자 빈칸 U+2800 · U+17B4/17B5) — 반증 2차에서 남은 것까지
+const INVISIBLE_RE = /[\p{Cf}\p{Z}\p{Cc}\u3164\uFFA0\u115F\u1160\u2800\u17B4\u17B5\u034F]/gu;
 function reasonOf(v) {
   if (typeof v !== 'string') throw bad('사유는 글자여야 합니다');   // 객체가 '[object Object]' 로 저장됐다(반증 6)
   const r = cleanText(v, LIMITS.reason + 1);
@@ -174,12 +175,15 @@ export function selectTargets(candidates, cfg, { now, onlyIds = null } = {}) {
   const skipped = { off: 0, notSelected: 0, excluded: 0, excludedExpired: 0, notCollectable: 0, notRequested: 0 };
   const excl = new Map(cfg.exclusions.map((e) => [e.targetId, e]));
   const only = onlyIds ? new Set(onlyIds) : null;
+  // vCenter 마다 Set 하나(includes 는 대상 × 고른 수 — 5축 3-2)
+  const sets = new Map();
+  const selSet = (vcId, vc) => { let x = sets.get(vcId); if (!x) { x = new Set(vc.selected); sets.set(vcId, x); } return x; };
   const targets = [];
   for (const c of candidates) {
     if (only && !only.has(c.id)) { skipped.notRequested += 1; continue; }
     const vc = cfg.vcenters[c.vcenterId] || { mode: 'all', selected: [] };
     if (vc.mode === 'off') { skipped.off += 1; continue; }
-    if (vc.mode === 'selected' && !vc.selected.includes(c.id)) { skipped.notSelected += 1; continue; }
+    if (vc.mode === 'selected' && !selSet(c.vcenterId, vc).has(c.id)) { skipped.notSelected += 1; continue; }
     const x = excl.get(c.id);
     if (x) { if (x.until <= now) skipped.excludedExpired += 1; else skipped.excluded += 1; continue; }   // 결정 24 — 기한이 지나도 저절로 넣지 않는다
     if (c.collectable === false) { skipped.notCollectable += 1; continue; }

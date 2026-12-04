@@ -109,9 +109,10 @@ export async function startService({ configDir = resolveConfigDir(), dir = ossec
         res = { ok: false, error: { code, message: String(e?.message || e).slice(0, 300), ...(Number.isSafeInteger(e?.status) ? { status: e.status } : {}) } };
       }
       if (!sock.destroyed) {
-        sock.end(responseLine(token, nonce, res));
-        // 응답을 받고도 닫지 않는 연결이 자리(MAX_CONN)를 무기한 차지하지 않게(반증 4ⓐ) — 보낸 뒤 2초 안에 닫힌다
-        setTimeout(() => sock.destroy(), 2_000).unref();
+        // 응답을 받고도 닫지 않는 연결이 자리(MAX_CONN)를 무기한 차지하지 않게(반증 4ⓐ) — **다 보낸 뒤** 2초에 닫는다
+        // (보내기 시작부터 세면 큰 응답이 잘려 거짓 503 이었다 — 반증 2차) · 받는 쪽이 읽지 않아 다 보내지 못하면 30초에 닫는다.
+        sock.end(responseLine(token, nonce, res), () => { setTimeout(() => sock.destroy(), 2_000).unref(); });
+        setTimeout(() => sock.destroy(), 30_000).unref();
       }
     }, () => { sock.destroy(); });
   });

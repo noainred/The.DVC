@@ -143,6 +143,7 @@ test('③-2 스크립트 결함 수정(5축 점검) — rpm 이 끝나지 않으
     fs.writeFileSync(path.join(sb, 'ss'), ssOut([22, 443]), { mode: 0o755 });
     const a = spawnSync('sh', [f], { encoding: 'utf8', env: { ...process.env, HOME: dir, PATH: `${process.env.PATH}:${sb}` }, timeout: 120_000 });
     assert.match(a.stdout, /^OSSEC1 V L-SV-01 bad -$/m, '다섯 포트가 없으면 - 를 낸다');
+    assert.match(a.stdout, /^OSSEC1 V L-SV-01 listen 2$/m, '읽은 듣는 소켓 수(머리 줄은 세지 않는다)');
     fs.writeFileSync(path.join(sb, 'ss'), ssOut([22, 23, 514]), { mode: 0o755 });
     const b = spawnSync('sh', [f], { encoding: 'utf8', env: { ...process.env, HOME: dir, PATH: `${process.env.PATH}:${sb}` }, timeout: 120_000 });
     assert.match(b.stdout, /^OSSEC1 V L-SV-01 bad 23 514 ?$/m);
@@ -169,8 +170,10 @@ test('③-2 스크립트 결함 수정(5축 점검) — rpm 이 끝나지 않으
   const w = SCR.buildWindowsScript({ nonce: NONCE }).ps1;
   assert.doesNotMatch(w, /\.Properties\.Name/);
   assert.match(w, /\$k\.PSObject\.Properties\[\$name\]/);
-  assert.match(w, /Start-Sleep -Seconds 300; Stop-Process -Id ' \+ \$PID \+ ' -Force/);
-  assert.match(w, /finally \{ if \(\$wd\) \{ try \{ Stop-Process -Id \$wd\.Id -Force \} catch \{\} \}/);
+  // 도우미는 시작하자마자 핸들을 쥐고 기다린다 — 나중에 PID 번호로 끝내지 않는다(번호가 재사용되면 무관한 프로세스를 끝낸다 — 5축 재확인 N1)
+  assert.match(w, /\$p = Get-Process -Id ' \+ \$PID \+ ' -ErrorAction SilentlyContinue; if \(\$p -and -not \$p\.WaitForExit\(300000\)\) \{ \$p\.Kill\(\) \}/);
+  assert.doesNotMatch(w, /Stop-Process -Id/);
+  assert.match(w, /finally \{ if \(\$wd\) \{ try \{ \$wd\.Kill\(\) \} catch \{\} \}/);
   // 2-4: 게스트 도우미가 출력 파일을 0600 으로 만든다(돌아가는 동안 다른 사용자가 빈 암호 계정 이름을 읽지 않게)
   const go = fs.readFileSync(new URL('../src/gpu/guestops.js', import.meta.url), 'utf8');
   assert.match(go, /args: `-c "umask 077; set -C; sh \$\{scriptPath\} 1>\$\{outFile\} 2>\$\{errFile\}"`/, '0600 · 이미 있는 파일을 열지 않는다(반증 5ⓐ)');
@@ -246,10 +249,13 @@ test('⑤ 판정 — 항목마다 통과 · 실패 · 못 읽음 경계', () => 
   for (const m of ['644', '660', '606', '777']) assert.equal(R('L-FS-02', { stat: `root shadow ${m}` }), 'fail', m);
   assert.equal(R('L-FS-02', { stat: 'bob shadow 600' }), 'fail', '소유자 root 아님');
   assert.equal(R('L-FS-02', { stat: 'root shadow 9z' }), 'unread');
-  assert.equal(R('L-SV-01', { tool: 'ss', bad: '-' }), 'pass', "'-' = 다섯 포트 중 듣는 것 없음");
+  assert.equal(R('L-SV-01', { tool: 'ss', listen: '4', bad: '-' }), 'pass', "'-' = 다섯 포트 중 듣는 것 없음(듣는 소켓을 읽었을 때)");
+  assert.equal(R('L-SV-01', { tool: 'ss', bad: '-' }), 'unread', '듣는 소켓 수가 없으면 목록을 이해하지 못한 것(5축 재확인 N7)');
+  assert.equal(R('L-SV-01', { tool: 'ss', listen: '0', bad: '-' }), 'unread', '0 이면 파이프가 깨졌거나 모양이 다르다');
+  assert.equal(R('L-SV-01', { tool: 'ss', listen: '5', bad: '21 23' }), 'fail');
   assert.equal(R('L-SV-01', { tool: 'ss', bad: '' }), 'unread', '빈 칸은 파이프가 깨진 것 — 통과가 아니다(5축 1-4)');
   assert.equal(R('L-SV-01', { tool: 'ss' }), 'unread', '칸이 없으면 못 읽음');
-  assert.equal(R('L-SV-01', { tool: 'ss', bad: '21 23' }), 'fail');
+  assert.equal(R('L-SV-01', { tool: 'ss', listen: '2', bad: '21 23' }), 'fail');
   assert.equal(R('L-SV-01', { bad: '' }), 'unread', '도구를 못 읽었으면 통과가 아니다');
   const t = (d) => String(Math.floor(NOW / 1000) - d * 86_400);
   const now = String(Math.floor(NOW / 1000));

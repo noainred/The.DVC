@@ -126,14 +126,16 @@ test('③ 통신 — 경로 · 토큰 · 요청 검사', () => {
   // 판 2: 토큰을 싣지 않는다 — 본문 + HMAC(토큰, 'req' 본문) · 표지 · 시각 · 되보내기 거부
   const T0 = Date.UTC(2026, 11, 4, 3, 0);
   let nseq = 0;
-  const mk = (bo = {}, o = {}, key = tok) => { const body = JSON.stringify({ call: 'health', args: {}, nonce: (++nseq).toString(16).padStart(32, '0'), ts: T0, ...bo }); return JSON.stringify({ v: RPC.PROTOCOL_V, body, mac: RPC.macOf(key, 'req', body), ...o }); };
+  const plainOf = (bo = {}) => JSON.stringify({ call: 'health', args: {}, nonce: (++nseq).toString(16).padStart(32, '0'), ts: T0, ...bo });
+  const mk = (bo = {}, o = {}, key = tok) => JSON.stringify({ v: RPC.PROTOCOL_V, body: RPC.sealBody(key, 'req', plainOf(bo)), ...o });
   assert.equal(RPC.parseRequest(mk(), { token: tok, now: T0 }).call, 'health');
   assert.equal(RPC.PROTOCOL_V, 2);
   assert.throws(() => RPC.parseRequest(mk({}, { v: 1 }), { token: tok, now: T0 }), (e) => e.code === 'version-mismatch');
   assert.throws(() => RPC.parseRequest(mk({}, {}, 'b'.repeat(64)), { token: tok, now: T0 }), (e) => e.code === 'unauthorized', '다른 키로 만든 확인 값');
-  assert.throws(() => RPC.parseRequest(mk({}, { mac: undefined }), { token: tok, now: T0 }), (e) => e.code === 'unauthorized');
-  { const line = JSON.parse(mk()); line.body = line.body.replace('health', 'query'); assert.throws(() => RPC.parseRequest(JSON.stringify(line), { token: tok, now: T0 }), (e) => e.code === 'unauthorized', '본문을 바꾸면 확인 값이 맞지 않는다'); }
-  { const line = mk(); const body = JSON.parse(line).body; assert.throws(() => RPC.parseRequest(JSON.stringify({ v: 2, body, mac: RPC.macOf(tok, 'res', body) }), { token: tok, now: T0 }), (e) => e.code === 'unauthorized', '응답 머리글로 만든 값은 요청으로 통하지 않는다'); }
+  assert.throws(() => RPC.parseRequest(mk({}, { body: plainOf() }), { token: tok, now: T0 }), (e) => e.code === 'unauthorized', '봉인하지 않은 평문 본문은 받지 않는다');
+  { const line = JSON.parse(mk()); const [iv, ct, tag] = line.body.split('.'); const b = Buffer.from(ct, 'base64'); b[0] ^= 1; line.body = [iv, b.toString('base64'), tag].join('.'); assert.throws(() => RPC.parseRequest(JSON.stringify(line), { token: tok, now: T0 }), (e) => e.code === 'unauthorized', '봉인을 한 비트만 바꿔도 받지 않는다(GCM 태그)'); }
+  { const body = RPC.sealBody(tok, 'res', plainOf()); assert.throws(() => RPC.parseRequest(JSON.stringify({ v: 2, body }), { token: tok, now: T0 }), (e) => e.code === 'unauthorized', '응답 방향 키로 봉인한 것은 요청으로 통하지 않는다'); }
+  assert.equal(JSON.parse(mk()).body.includes('health'), false, '본문은 봉인돼 선 위에서 읽히지 않는다(가로챈 쪽이 점검 출력을 읽지 못하게)');
   assert.throws(() => RPC.parseRequest(mk({ ts: T0 - RPC.SKEW_MS - 1 }), { token: tok, now: T0 }), (e) => e.code === 'unauthorized', '오래된 요청');
   const seen = new Map(); const once = mk();
   RPC.parseRequest(once, { token: tok, now: T0, seen });
@@ -145,7 +147,7 @@ test('③ 통신 — 경로 · 토큰 · 요청 검사', () => {
   assert.throws(() => RPC.parseRequest(mk({ nonce: 'x' }), { token: tok, now: T0 }), (e) => e.code === 'bad-frame');
   // 응답 — 표지를 되돌리고 'res' 로 서명한다
   const res = JSON.parse(RPC.responseLine(tok, 'f'.repeat(32), { ok: true, result: 1 }));
-  assert.equal(res.mac, RPC.macOf(tok, 'res', res.body)); assert.equal(JSON.parse(res.body).nonce, 'f'.repeat(32));
+  assert.equal(JSON.parse(RPC.openBody(tok, 'res', res.body)).nonce, 'f'.repeat(32));
   assert.deepEqual([...RPC.CALLS], ['health', 'run', 'ingest', 'query', 'config'], '호출은 다섯 가지 — 지우기 호출 없음');
   assert.equal(RPC.tokenEqual(tok, tok), true); assert.equal(RPC.tokenEqual(tok, 'a'), false);
 });
@@ -180,8 +182,8 @@ test('③-2 소켓 · 토큰 파일 0600 · 토큰이 틀리면 거부 · 모르
   assert.equal(fs.existsSync(RPC.tokenPathFor(cfgDir)), false, '설정 폴더 바로 아래에는 토큰이 없다');
   const raw = (line) => new Promise((resolve) => { const s = net.createConnection(svc.socketPath, () => s.write(line)); let b = ''; s.on('data', (d) => { b += d; }); s.on('close', () => resolve(b)); s.on('error', () => resolve(b)); });
   const tok = RPC.readToken(RPC.ossecDirOf(cfgDir));
-  const req = (bo, key = tok) => { const body = JSON.stringify({ call: 'health', args: {}, nonce: require32(), ts: Date.now(), ...bo }); return `${JSON.stringify({ v: RPC.PROTOCOL_V, body, mac: RPC.macOf(key, 'req', body) })}\n`; };
-  const body = (line) => JSON.parse(JSON.parse(line).body);
+  const req = (bo, key = tok) => `${JSON.stringify({ v: RPC.PROTOCOL_V, body: RPC.sealBody(key, 'req', JSON.stringify({ call: 'health', args: {}, nonce: require32(), ts: Date.now(), ...bo })) })}\n`;
+  const body = (line) => JSON.parse(RPC.openBody(tok, 'res', JSON.parse(line).body));
   const bad = body(await raw(req({}, 'f'.repeat(64))));
   assert.equal(bad.ok, false); assert.equal(bad.error.code, 'unauthorized');
   const unk = body(await raw(req({ call: 'purge' })));
@@ -216,13 +218,18 @@ test('③-4 통로를 가로챈 쪽 — 토큰을 받지 못하고 응답을 위
       got += b;
       if (!got.includes('\n')) return;
       if (mode.v === 'drop') { s.destroy(); return; }
-      const body = JSON.stringify({ ok: true, result: { pwned: true }, nonce: JSON.parse(JSON.parse(got.split('\n')[0]).body).nonce });
-      s.end(`${JSON.stringify({ v: RPC.PROTOCOL_V, body, mac: RPC.macOf('d'.repeat(64), 'res', body) })}\n`);
+      // 가로챈 쪽은 요청을 풀지 못한다 — 아무 표지로나 다른 키로 봉인해 답해 본다
+      let readable = true; try { RPC.openBody('d'.repeat(64), 'req', JSON.parse(got.split('\n')[0]).body); } catch { readable = false; }
+      mode.readable = readable;
+      const body = RPC.sealBody('d'.repeat(64), 'res', JSON.stringify({ ok: true, result: { pwned: true }, nonce: '0'.repeat(32) }));
+      s.end(`${JSON.stringify({ v: RPC.PROTOCOL_V, body })}\n`);
     });
   });
   await new Promise((r) => srv.listen(sockPath, r));
   await assert.rejects(RPC.callService({ socketPath: sockPath, token: tok, call: 'health' }), (e) => e.code === 'unauthorized', '토큰을 모르는 쪽의 응답은 받지 않는다');
   assert.equal(got.includes(tok), false, '가로챈 쪽은 토큰을 받지 못한다');
+  assert.equal(mode.readable, false, '가로챈 쪽은 요청 본문을 풀지 못한다');
+  assert.equal(got.includes('health'), false, '호출 이름도 평문으로 가지 않는다');
   assert.ok(CLI.UNAVAILABLE_CODES.includes('unauthorized'), '화면은 응답 없음(503)으로 본다');
   mode.v = 'drop'; got = '';
   await assert.rejects(RPC.callService({ socketPath: sockPath, token: tok, call: 'health' }), (e) => CLI.UNAVAILABLE_CODES.includes(e.code), '받기 전에 끊기면 응답 없음 — 500 으로 새지 않는다(반증 4ⓑ)');

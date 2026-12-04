@@ -100,8 +100,11 @@ elif ! command -v awk >/dev/null 2>&1; then o "E L-SV-01 nocmd"
 else
   o "V L-SV-01 tool $TL"
   # '-' = none of the five; the judge treats a missing bad field as unread (a broken pipe must not read as pass)
+  # count the listening sockets that were parsed - zero means the listing was not understood (not 'no cleartext ports')
+  LC=$(printf '%s\n' "$P" | awk '{for(i=1;i<=NF;i++) if ($i ~ /[:.][0-9]+$/) {n++; break}} END {print n+0}')
   B=$(printf '%s\n' "$P" | awk '{for(i=1;i<=NF;i++) if ($i ~ /[:.][0-9]+$/) {print $i; break}}' | sed 's/.*[:.]//' | grep -xE '21|23|512|513|514' | sort -un | tr '\n' ' ')
   if [ -z "$B" ]; then B=-; fi
+  o "V L-SV-01 listen $LC"
   o "V L-SV-01 bad $B"
 fi
 
@@ -161,7 +164,8 @@ if (-not $got) { O ('H nonce=' + $N + ' busy=1'); exit 0 }
 # self-deadline: a hung WMI / secedit call must not hold the global mutex forever (next runs would all be busy).
 # a hidden helper ends this process after 300 s; the mutex is then abandoned and the next run takes it (AbandonedMutexException above).
 $wd = $null
-try { $wd = Start-Process -FilePath 'powershell.exe' -ArgumentList ('-NoProfile -NonInteractive -Command "Start-Sleep -Seconds 300; Stop-Process -Id ' + $PID + ' -Force"') -WindowStyle Hidden -PassThru } catch {}
+# the helper takes a handle to this process right away and waits on it (no kill by PID number later - the number could be reused)
+try { $wd = Start-Process -FilePath 'powershell.exe' -ArgumentList ('-NoProfile -NonInteractive -Command "$p = Get-Process -Id ' + $PID + ' -ErrorAction SilentlyContinue; if ($p -and -not $p.WaitForExit(300000)) { $p.Kill() }"') -WindowStyle Hidden -PassThru } catch {}
 try {
   try { (Get-Process -Id $PID).PriorityClass = 'BelowNormal' } catch {}
   $adm = $false
@@ -221,7 +225,7 @@ try {
   } catch { E 'W-AV-01' 'fail' }
 
   O 'END'
-} finally { if ($wd) { try { Stop-Process -Id $wd.Id -Force } catch {} }; if ($mx) { try { $mx.ReleaseMutex() } catch {} } }
+} finally { if ($wd) { try { $wd.Kill() } catch {} }; if ($mx) { try { $mx.ReleaseMutex() } catch {} } }
 `;
 
 /**

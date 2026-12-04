@@ -36,7 +36,7 @@ function out(nonce, { sshRoot = 'no', emptyPw = 0, uid0 = 'root', uid = 0 } = {}
     `OSSEC1 V L-AC-01 count ${emptyPw}`, `OSSEC1 V L-AC-01 names ${emptyPw ? 'test' : ''}`,
     'OSSEC1 V L-AC-03 module pam_faillock', 'OSSEC1 V L-AC-03 pam_deny 3', 'OSSEC1 V L-AC-03 conf_deny ',
     `OSSEC1 V L-AC-04 names ${uid0}`, `OSSEC1 V L-SSH-01 permitrootlogin ${sshRoot}`, 'OSSEC1 V L-SSH-02 permitemptypasswords no',
-    'OSSEC1 V L-FS-02 stat root shadow 0', 'OSSEC1 V L-SV-01 tool ss', 'OSSEC1 V L-SV-01 bad -',
+    'OSSEC1 V L-FS-02 stat root shadow 0', 'OSSEC1 V L-SV-01 tool ss', 'OSSEC1 V L-SV-01 listen 4', 'OSSEC1 V L-SV-01 bad -',
     `OSSEC1 V L-PT-01 last ${Math.floor(clock / 1000) - 5 * 86400}`, `OSSEC1 V L-PT-01 now ${Math.floor(clock / 1000)}`, 'OSSEC1 V L-PT-01 source rpm',
     'OSSEC1 V L-PT-02 id rocky', 'OSSEC1 V L-PT-02 version 9.4', 'OSSEC1 END'].join('\n');
 }

@@ -6,7 +6,8 @@
  *    이 폴더만 보이게 한다(packaging/offline/vmware-portal-sec.service — 서비스가 portal.env · 계정 파일을 읽지 못하게).
  *  - 통로: Linux · macOS 는 그 폴더의 유닉스 소켓(`ossec.sock` · 0600), Windows 는 이름 있는 파이프.
  *  - **토큰**: 보안 서비스가 처음 뜰 때 그 폴더에 `ossec-token`(0600 · 32바이트)을 만들고 포탈이 읽는다. **토큰은 선 위로 보내지 않는다**(판 2):
- *    요청 · 응답 모두 본문(JSON 글) + HMAC-SHA256(토큰, 본문). 요청은 회차 표지(nonce) · 시각을 싣고 응답은 그 표지를 되돌린다.
+ *    요청 · 응답 본문을 토큰에서 뽑은 키(방향마다 다름)로 **AES-256-GCM 봉인**한다 — 기밀(가로챈 쪽이 점검 출력을 읽지 못함) + 인증(GCM 태그 — 위조 불가).
+ *    요청은 표지(nonce) · 시각을 싣고 응답은 그 표지를 되돌린다(반증 2차 — HMAC 만으로는 가로챈 쪽이 이미 보낸 요청 본문을 평문으로 받았다).
  *    반증(2026-12-04): Windows 이름 있는 파이프는 이름을 미리 알 수 있어, 진짜 서비스가 다시 뜨는 틈에 다른 계정이 먼저 만들면
  *    예전 판은 포탈이 매 요청에 토큰을 그쪽에 보냈다. 이제 가로챈 쪽은 토큰을 얻지 못하고 응답도 위조하지 못한다(포탈은 '응답 없음' 으로 본다).
  *    소켓 파일 권한이 1차 방어이고 상호 확인이 2차다.
@@ -65,12 +66,28 @@ export function tokenEqual(a, b) {
 
 const bad = (code, message) => Object.assign(new Error(message), { code });
 const NONCE_RE = /^[0-9a-f]{32}$/;
-const MAC_RE = /^[0-9a-f]{64}$/;
 /** 요청 시각 허용 폭 — 두 프로세스는 같은 서버라 시계가 같다(넉넉히 5분). */
 export const SKEW_MS = 5 * 60_000;
-/** 본문의 HMAC — 요청과 응답은 다른 머리글(같은 본문을 되돌려 보내 통과시키지 못하게). */
-export function macOf(token, kind, body) { return crypto.createHmac('sha256', Buffer.from(String(token), 'utf8')).update(`${kind}\n${body}`).digest('hex'); }
-function macEqual(a, b) { return typeof a === 'string' && typeof b === 'string' && MAC_RE.test(a) && MAC_RE.test(b) && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b)); }
+/** 방향별 키 — 요청과 응답은 다른 키(같은 봉인을 되돌려 보내 통과시키지 못하게). */
+const keyOf = (token, kind) => crypto.createHmac('sha256', Buffer.from(String(token), 'utf8')).update(`ossec-v2-${kind}`).digest();
+const SEALED_RE = /^[A-Za-z0-9+/]{16}\.[A-Za-z0-9+/=]*\.[A-Za-z0-9+/]{22}==$/;
+/** 본문 봉인(AES-256-GCM) — '<iv>.<암호문>.<태그>'(base64). */
+export function sealBody(token, kind, plain) {
+  const iv = crypto.randomBytes(12);
+  const c = crypto.createCipheriv('aes-256-gcm', keyOf(token, kind), iv);
+  const ct = Buffer.concat([c.update(String(plain), 'utf8'), c.final()]);
+  return `${iv.toString('base64')}.${ct.toString('base64')}.${c.getAuthTag().toString('base64')}`;
+}
+/** 봉인 풀기 — 키가 다르거나 바뀌었으면 unauthorized. */
+export function openBody(token, kind, sealed) {
+  if (typeof sealed !== 'string' || !SEALED_RE.test(sealed)) throw bad('unauthorized', '봉인 형식이 아닙니다');
+  const [iv, ct, tag] = sealed.split('.').map((x) => Buffer.from(x, 'base64'));
+  try {
+    const d = crypto.createDecipheriv('aes-256-gcm', keyOf(token, kind), iv);
+    d.setAuthTag(tag);
+    return Buffer.concat([d.update(ct), d.final()]).toString('utf8');
+  } catch { throw bad('unauthorized', '봉인을 풀지 못했습니다(키가 다르거나 바뀐 본문)'); }
+}
 
 /**
  * 요청 한 줄 검사(보안 서비스 쪽). 같은 표지를 다시 보낸 요청은 거부한다(seen — 부르는 쪽이 넘기는 Map: nonce → 시각).
@@ -81,9 +98,9 @@ export function parseRequest(line, { token, now = Date.now(), seen = null }) {
   try { m = JSON.parse(line); } catch { throw bad('bad-frame', '요청이 JSON 이 아닙니다'); }
   if (!m || typeof m !== 'object' || Array.isArray(m)) throw bad('bad-frame', '요청이 객체가 아닙니다');
   if (m.v !== PROTOCOL_V) throw bad('version-mismatch', `통신 판이 다릅니다(받은 ${String(m.v).slice(0, 8)} · 이 서비스 ${PROTOCOL_V}) — 포탈과 보안 서비스를 같은 판으로 다시 시작하세요`);
-  if (typeof m.body !== 'string' || !macEqual(m.mac, macOf(token, 'req', m.body))) throw bad('unauthorized', '요청 확인 값(HMAC)이 맞지 않습니다');
+  const plain = openBody(token, 'req', m.body);
   let b;
-  try { b = JSON.parse(m.body); } catch { throw bad('bad-frame', '본문이 JSON 이 아닙니다'); }
+  try { b = JSON.parse(plain); } catch { throw bad('bad-frame', '본문이 JSON 이 아닙니다'); }
   if (!b || typeof b !== 'object' || Array.isArray(b)) throw bad('bad-frame', '본문이 객체가 아닙니다');
   if (typeof b.nonce !== 'string' || !NONCE_RE.test(b.nonce)) throw bad('bad-frame', '요청 표지 형식이 아닙니다');
   if (!Number.isSafeInteger(b.ts) || Math.abs(now - b.ts) > SKEW_MS) throw bad('unauthorized', '요청 시각이 허용 폭 밖입니다');
@@ -99,8 +116,8 @@ export function parseRequest(line, { token, now = Date.now(), seen = null }) {
 }
 /** 응답 한 줄(보안 서비스 쪽) — 요청 표지를 되돌리고 서명한다. 표지를 모르면(요청을 못 읽음) 빈 표지. */
 export function responseLine(token, nonce, payload) {
-  const body = JSON.stringify({ ...payload, nonce: NONCE_RE.test(String(nonce || '')) ? nonce : '' });
-  return `${JSON.stringify({ v: PROTOCOL_V, body, mac: macOf(token, 'res', body) })}\n`;
+  const plain = JSON.stringify({ ...payload, nonce: NONCE_RE.test(String(nonce || '')) ? nonce : '' });
+  return `${JSON.stringify({ v: PROTOCOL_V, body: sealBody(token, 'res', plain) })}\n`;
 }
 /** 연결이 끊겨 답을 받지 못한 것 — '응답 없음' 으로 센다(예전 판은 500 으로 새고 화면이 '도는 중' 으로 남았다 — 반증 4ⓑ). */
 export const DROP_CODES = Object.freeze(['ENOENT', 'ECONNREFUSED', 'EACCES', 'EPERM', 'ECONNRESET', 'EPIPE', 'ECONNABORTED', 'ETIMEDOUT']);
@@ -142,8 +159,7 @@ export function callService({ socketPath, token, call, args = {}, timeoutMs = 10
   return new Promise((resolve, reject) => {
     if (!token) { reject(bad('no-token', '보안 서비스 토큰이 없습니다 — 보안 서비스가 한 번도 뜨지 않았습니다')); return; }
     const nonce = crypto.randomBytes(16).toString('hex');
-    const reqBody = JSON.stringify({ call, args, app, nonce, ts: Date.now() });
-    const line = `${JSON.stringify({ v: PROTOCOL_V, body: reqBody, mac: macOf(token, 'req', reqBody) })}\n`;
+    const line = `${JSON.stringify({ v: PROTOCOL_V, body: sealBody(token, 'req', JSON.stringify({ call, args, app, nonce, ts: Date.now() })) })}\n`;
     if (Buffer.byteLength(line) > REQUEST_MAX_BYTES) { reject(bad('too-large', '요청이 상한보다 큽니다')); return; }
     const sock = net.createConnection(socketPath);
     let settled = false;
@@ -155,10 +171,11 @@ export function callService({ socketPath, token, call, args = {}, timeoutMs = 10
         let m;
         try { m = JSON.parse(resLine); } catch { fin(bad('bad-frame', '응답이 JSON 이 아닙니다')); return; }
         if (!m || m.v !== PROTOCOL_V) { fin(bad('version-mismatch', '보안 서비스의 통신 판이 다릅니다 — 같은 판으로 다시 시작하세요')); return; }
-        // 응답이 진짜 보안 서비스의 것인가(토큰을 아는 쪽만 만든다) · 이 요청의 응답인가
-        if (typeof m.body !== 'string' || !macEqual(m.mac, macOf(token, 'res', m.body))) { fin(bad('unauthorized', '응답 확인 값(HMAC)이 맞지 않습니다 — 다른 프로세스가 통로를 차지했을 수 있습니다')); return; }
+        // 응답이 진짜 보안 서비스의 것인가(토큰을 아는 쪽만 봉인한다) · 이 요청의 응답인가
+        let plain;
+        try { plain = openBody(token, 'res', m.body); } catch { fin(bad('unauthorized', '응답 봉인을 풀지 못했습니다 — 다른 프로세스가 통로를 차지했을 수 있습니다')); return; }
         let r;
-        try { r = JSON.parse(m.body); } catch { fin(bad('bad-frame', '응답 본문이 JSON 이 아닙니다')); return; }
+        try { r = JSON.parse(plain); } catch { fin(bad('bad-frame', '응답 본문이 JSON 이 아닙니다')); return; }
         if (!r || r.nonce !== nonce) { fin(bad('unauthorized', '다른 요청의 응답입니다')); return; }
         if (r.ok) fin(null, r.result);
         else fin(Object.assign(new Error(String(r.error?.message || '보안 서비스 오류').slice(0, 300)), { code: String(r.error?.code || 'error').slice(0, 40), status: Number.isSafeInteger(r.error?.status) ? r.error.status : undefined }));

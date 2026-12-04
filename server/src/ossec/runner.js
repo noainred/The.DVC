@@ -33,7 +33,7 @@ export const RUN_MAX_MS = 6 * 3_600_000;
 const REAL_DEPS = Object.freeze({ VimSoapClient, runGuestScript, loadGpuGuestSettings, resolveVmCreds, loadVcenterConfig, getSnapshot: () => store.get(), isMockMode });
 let deps = REAL_DEPS;
 /** 시험 전용. */
-export function _setRunnerDepsForTest(over = null) { deps = over ? { ...REAL_DEPS, ...over } : REAL_DEPS; }
+export function _setRunnerDepsForTest(over = null) { deps = over ? { ...REAL_DEPS, ...over } : REAL_DEPS; credTrips.clear(); }
 export const OUT_MAX = 64_000;
 /** vCenter 끼리 동시에 도는 수 — vCenter 안 동시(cfg.concurrency, 기본 4)와 곱해 게스트 작업이 최대 16개 겹친다. */
 export const VC_PARALLEL = 4;
@@ -78,6 +78,13 @@ export function buildCandidates(snap = deps.getSnapshot(), vcenters = vcenterLis
 }
 
 const state = { running: null, starting: false, last: null, unfinishedVc: new Set() };
+/**
+ * 계정 거부 식힘 — 같은 계정(자격 증명 지문)이 한 회차에서 3번 거부돼 끊겼으면, 30분 동안 다음 회차(수동 포함)도 그 계정으로 시도하지 않는다.
+ * 반증 2차: 정지 키에 vCenter id 가 들어 있어 다음 회차가 다른 vCenter 의 VM 으로 3번을 더 시도했다(회차를 잇달아 누르면 30분 안에 6번 — AD 잠금 문턱 5).
+ * 계정을 고치면(암호가 바뀌면) 지문이 달라 바로 시도한다.
+ */
+const CRED_COOLDOWN_MS = 30 * 60_000;
+const credTrips = new Map();   // 지문 → 끊긴 시각
 /** 실행 상태(화면 · 라우트). */
 export function runnerStatus() {
   const r = state.running;
@@ -187,11 +194,12 @@ async function executeRun(run, targets, cfg, { now }) {
     let g = gates.get(k);
     if (!g) {
       let tail = Promise.resolve();
-      g = { ok: false, acquire: async () => { let rel; const mine = new Promise((r) => { rel = r; }); const prev = tail; tail = tail.then(() => mine); await prev; return rel; } };
+      g = { k, ok: false, acquire: async () => { let rel; const mine = new Promise((r) => { rel = r; }); const prev = tail; tail = tail.then(() => mine); await prev; return rel; } };
       gates.set(k, g);
     }
     return g;
   };
+  const cooling = (g) => { const at = credTrips.get(g.k); return at != null && now() - at < CRED_COOLDOWN_MS; };
   /** vCenter 하나 — 로그인 한 번 · 회로 차단기 · 대상 시한 · vCenter 안 동시 cfg.concurrency. 시작하지 못한 대상이 있으면 false. */
   const runVc = async (vcId, list) => {
     let started = 0;
@@ -222,7 +230,7 @@ async function executeRun(run, targets, cfg, { now }) {
         const gate = gateOf(creds);
         const release = gate.ok ? null : await gate.acquire();
         try {
-          if (!breaker.allow(dev)) { await ingest(run, t, { failure: { code: 'breaker' } }); return; }
+          if (!breaker.allow(dev) || cooling(gate)) { await ingest(run, t, { failure: { code: 'breaker' } }); return; }
           const moref = morefOf(t.vmId, vcId);
           const h = hostByName.get(t.host); const dlHosts = h ? [h.mgmtIp, h.name].filter(Boolean) : [];
           const nonce = newNonce();
@@ -237,6 +245,7 @@ async function executeRun(run, targets, cfg, { now }) {
             }
             breaker.ok(dev);
             gate.ok = true;
+            credTrips.delete(gate.k);
             gpuAuthGuard.clearAuthStop(stopId);
             gpuAuthGuard.clearAuthStop(guestAccountStopDev(vcId, creds).id);
             const stdout = String(r.stdout || '');
@@ -245,7 +254,7 @@ async function executeRun(run, targets, cfg, { now }) {
           } catch (e) {
             if (isGpuAuthError(e)) {
               gpuAuthGuard.markAuthStopped(stopId, dev, e.message);
-              if (breaker.fail(dev)) { const ad = guestAccountStopDev(vcId, creds); gpuAuthGuard.markAuthStopped(ad.id, ad, `게스트 계정 거부 연속 ${breaker.summary().threshold}회 — ${e.message}`); }
+              if (breaker.fail(dev)) { credTrips.set(gate.k, now()); const ad = guestAccountStopDev(vcId, creds); gpuAuthGuard.markAuthStopped(ad.id, ad, `게스트 계정 거부 연속 ${breaker.summary().threshold}회 — ${e.message}`); }
               await ingest(run, t, { failure: { code: 'guest-auth' } });
             } else {
               breaker.neutral();

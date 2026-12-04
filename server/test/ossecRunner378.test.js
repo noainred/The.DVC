@@ -238,6 +238,13 @@ test('④-2 같은 게스트 계정이 vCenter 여러 곳에 있어도 회차 �
   const rows = (await q('targets', { q: 'lock-', limit: 500 })).rows;
   assert.equal(rows.length, vms.length, '시도하지 않은 대상도 사유와 함께 남는다');
   assert.equal(rows.filter((x) => /이어져/.test(x.reason)).length, vms.length - 3);
+  // 다음 회차(수동이어도)는 30분 동안 그 계정으로 시도하지 않는다 — 회차를 잇달아 눌러도 30분 안 거부는 3번(반증 2차 — 예전에는 회차마다 3번)
+  calls.length = 0;
+  await (await RUN.startRun({ trigger: 'manual', targetIds: vms.map((v) => `vm|${v.vcenterId}|${v.instanceUuid.toLowerCase()}`) })).done;
+  assert.equal(calls.filter((c) => c.kind === 'run').length, 0, '식힘 중');
+  calls.length = 0;
+  await (await RUN.startRun({ trigger: 'manual', now: () => Date.now() + 31 * 60_000, targetIds: vms.map((v) => `vm|${v.vcenterId}|${v.instanceUuid.toLowerCase()}`) })).done;
+  assert.equal(calls.filter((c) => c.kind === 'run').length, 3, '30분 뒤에는 다시 3번까지');
   authFailFor = new Set();
 });
 
