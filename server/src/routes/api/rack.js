@@ -40,7 +40,7 @@ import { acquireExport } from '../../util/exportBusy.js';
 import { createYielder } from '../../util/timeSlice.js';
 import { hostVariants, maskedIdToken, MASK_TOKEN_PREFIX } from '../../auth/addressMask.js';
 import { tagIndexOf, stripTags, needleIndexOfAsync, replaceNeedles, needleHit, charKind } from '../../rack/textMask.js';
-import { cleanTag, realTags, usableTag, fleetServers, absorbFleet, forgetMaterial, currentMaterialSets, materialIndex, ledgerSerialIndex, scopedSerialHostHit, materialSources, fleetSourceGaps, materialGapOf, MaterialGap } from '../../rack/material.js';
+import { cleanTag, realTags, usableTag, fleetServers, absorbFleet, forgetMaterial, currentMaterialSets, materialIndex, ledgerSerialIndex, scopedSerialHostHit, materialSources, fleetSourceGaps, gapAppliesTo, materialGapOf, MaterialGap } from '../../rack/material.js';
 import { todayStamp } from '../../util/dayKey.js';
 import { isIPv6 } from 'node:net';
 import { ensureRackDemo, purgeRackDemoIfLive } from '../../mock/demo/rack.js';   // 데모(mock 전용 · 빈 원장에만 · 2026-12-03)
@@ -111,7 +111,10 @@ function corpListUnreadable() {
  * 코드는 19회차 그대로 `registryUnreadable`(화면 · 시험이 보는 값) · 사유에 어느 재료인지.
  */
 function materialGapBody(gap, tail) {
-  return { ok: false, code: 'registryUnreadable', reason: `${gap?.what || '서버 목록 재료'} 을(를) 다 읽지 못해 지금 등록부에 있는 값인지 가를 수 없습니다 — ${tail}` };
+  // 21회차 R21S-1: 받지 못한 엣지면 어느 수집 서버인지 밝힌다(기록 관리는 전체 범위 관리자 전용 — 설정에서 보는 이름) · 꺼진 엣지가 기록 관리를 붙잡고 있을 때 할 일.
+  const edges = Array.isArray(gap?.edges) ? gap.edges.slice(0, 10) : [];
+  const who = edges.length ? ` 받지 못한 수집 서버: ${edges.join(', ')}${gap.edges.length > edges.length ? ` 외 ${gap.edges.length - edges.length}곳` : ''} — 응답하지 않으면 설정의 수집 서버 상태를 확인하고, 쓰지 않는 수집 서버면 끄세요(꺼진 수집 서버는 기다리지 않습니다).` : '';
+  return { ok: false, code: 'registryUnreadable', reason: `${gap?.what || '서버 목록 재료'} 을(를) 다 읽지 못해 지금 등록부에 있는 값인지 가를 수 없습니다 — ${tail}${who}` };
 }
 
 function sendErr(res, e) {
@@ -402,6 +405,9 @@ export function _setDupIdsSpanForTest(fn = null) { _dupIdsSpanForTest = fn; }
 export function _setBeforeDupTotalsForTest(fn = null) { _beforeDupTotalsForTest = fn; }
 /** 시험 전용 — 흡수(가림 색인)와 원장 읽기 사이에 끼울 일(끼어드는 쓰기의 순서를 고정한다). 없으면 null. */
 export function _setAfterViewerForTest(fn = null) { _afterViewerForTest = fn; }
+let _beforeDemoMarksForTest = null;
+/** 시험 전용 — 전산실 · 목록 응답의 데모 표시를 읽기 직전(21회차: 표시도 한 시점 읽기 안에서 읽는다 · 목록이면 인자 'tree', 전산실이면 그 응답). */
+export function _setBeforeDemoMarksForTest(fn = null) { _beforeDemoMarksForTest = fn; }
 /**
  * 받는 쪽이 이미 끊은 요청인가(17회차 K17-1 — 재현: 화면은 쓰기 뒤 다시 불러오기마다 새 GET 을 보내고 앞 응답은 버리는데, 서버는 그 앞 GET 도 끝까지 다시 읽어
  *   병적 원장의 이어 끌어 놓기에서 읽기가 2.1~2.4배 · 마지막 화면이 약 4배 늦었다). 끊긴 요청은 다시 읽지 않는다 — 실측: 클라이언트가 끊으면 `res.destroyed` ·
@@ -493,7 +499,8 @@ async function roomView(req, roomId) {
   const acc = accessOf(req);
   const corpId = await readableRoomCorp(req, roomId, acc);
   if (!corpId) return null;
-  return stableRead(req, (v) => roomViewOf(req, roomId, corpId, acc, v), [corpId]);
+  // 데모 표시도 같은 한 시점 안에서(21회차 — 원장 번호 확인 뒤에 따로 읽으면 그 사이 쓰기로 장비 내용과 표시가 다른 시점일 수 있었다 · 반증 추정 → 구조로 닫음)
+  return stableRead(req, async (v) => { const out = await roomViewOf(req, roomId, corpId, acc, v); return out ? withDemoMarks(out) : out; }, [corpId]);
 }
 async function roomViewOf(req, roomId, corpId, acc, v) {
   const { admin, showSerial } = v;
@@ -504,7 +511,8 @@ async function roomViewOf(req, roomId, corpId, acc, v) {
   // 19회차 반증 S19-1: 못 읽었으면 찾지 못한 서버는 '판정 불가'(unknown) · 미배치 수는 null(부분 목록을 전체처럼 말하지 않는다).
   //   20회차 R20S-1 · R20S-3(재현): 판정은 **그 목록을 읽은 덩어리의 것**(흡수가 함께 넘긴 `v.gaps` — 따로 부르면 그 사이 다시 읽기로 풀려 표지 없이 '찾지 못함' 이 났다) ·
   //   iDRAC 등록부만이 아니라 서버 목록 · 법인을 정하는 재료 전부(`rack/material.js fleetSourceGaps` — 수집 서버 목록 · 엣지 목록 미수신 · 스캔 대역 · 법인 할당 · vCenter 첫 수집 전).
-  const gaps = v.gaps ?? fleetSourceGaps();
+  //   21회차 R21S-1(재현): 받지 못한 엣지가 법인에 매칭돼 있으면 그 법인에만(`gapAppliesTo` — 무관한 법인의 미배치 목록까지 비우지 않는다).
+  const gaps = (v.gaps ?? fleetSourceGaps()).filter((g) => gapAppliesTo(g, corpId));
   const regBad = gaps.length > 0;
   const data = await R.getRoom(roomId, { maskRow: admin ? null : mask.row });   // 이력 글은 db 층이 그 행의 tags 와 함께 가림 함수에 넘긴다(tags 는 돌려주지 않는다)
   if (!data || data.site.corpId !== corpId) return null;
@@ -804,9 +812,12 @@ async function runOp(req, res) {
         //   mock 모드에서는 하지 않는다(원장 전부가 데모 — 표시를 싣지 않고, 지우면 실서비스 정리가 그 법인을 남긴다).
         const corpId = cleanText(b.corpId, 64);
         const acc = accessOf(req);
-        // 법인 목록에 있거나 원장이 남은 법인만(site.add 와 같은 판정 — 모르는 법인에 200 '지울 것 없음' 으로 답하지 않는다)
-        const known = !!corpId && (listDatacenters().some((d) => String(d.id) === corpId) || (await R.listTree(new Set([corpId]))).sites.length > 0);
-        if (!corpId || !canRead(acc, corpId) || !known) return res.status(404).json({ ok: false, reason: '법인을 찾지 못했습니다.' });
+        // 법인 목록에 있거나 원장이 남은 법인만(site.add 와 같은 판정 — 모르는 법인에 200 '지울 것 없음' 으로 답하지 않는다).
+        //   21회차 R21S-2(재현 · 20회차 수정이 만든 것): 조회 범위를 먼저 보고, 원장 훑기(listTree)는 전체 조회 범위 계정에만 — 범위 계정이 모르는 id 에만 원장 훑기가 돌아
+        //   404 가 걸리는 시간으로 '법인 목록에 있는 id 인가' 를 알 수 있었다(site.add 와 같은 순서).
+        if (!corpId || !canRead(acc, corpId)) return res.status(404).json({ ok: false, reason: '법인을 찾지 못했습니다.' });
+        const known = listDatacenters().some((d) => String(d.id) === corpId) || (!acc.read && (await R.listTree(new Set([corpId]))).sites.length > 0);
+        if (!known) return res.status(404).json({ ok: false, reason: '법인을 찾지 못했습니다.' });
         if (!canWrite(acc, corpId)) return res.status(403).json({ ok: false, error: 'forbidden', reason: '이 법인의 랙 실장도를 고칠 권한이 없습니다(관리자 · 그 법인 쓰기 범위만).' });
         if (isMockMode()) return res.status(409).json({ ok: false, reason: '데모(mock) 모드에서는 원장 전부가 데모라 받아들일 표시가 없습니다.' });
         const r = await R.demoAccept(corpId, user);
@@ -969,10 +980,14 @@ async function maskCensus(req, corpIds) {
  * 관리자가 '실제 자료로 받아들이기'(`demo.accept`)를 하면 그 법인 표시가 없어진다).
  * mock 이면 표시 없음(원장 전부가 데모다) · 못 읽으면 표시 없음(목록 조회를 막지 않는다). 응답 객체는 새로 만든다.
  */
-async function withTreeDemo(body) {
-  if (isMockMode()) return { ...body, demoLeft: [] };
-  let m;
-  try { m = await R.demoMarks(); } catch (e) { console.warn(`[rack] 남은 데모 자료를 세지 못했습니다: ${e?.message || e}`); return { ...body, demoLeft: [] }; }
+async function treeDemoMarks() {
+  if (isMockMode()) return null;
+  if (_beforeDemoMarksForTest) await _beforeDemoMarksForTest('tree');
+  try { return await R.demoMarks(); } catch (e) { console.warn(`[rack] 남은 데모 자료를 세지 못했습니다: ${e?.message || e}`); return null; }
+}
+/** `m` = `treeDemoMarks()`(목록과 같은 한 시점 읽기 안에서 읽은 것 — 21회차) · null 이면 표시 없음. */
+function withTreeDemo(body, m) {
+  if (!m) return { ...body, demoLeft: [] };
   const demoLeft = [];
   for (const c of body.corps || []) {
     const x = m.byCorp.get(String(c.id));
@@ -988,6 +1003,7 @@ async function withTreeDemo(body) {
  */
 async function withDemoMarks(v) {
   if (isMockMode()) return v;
+  if (_beforeDemoMarksForTest) await _beforeDemoMarksForTest(v);
   let m;
   try { m = await R.demoMarksInRoom(v.room?.id); } catch (e) { console.warn(`[rack] 데모 표시를 읽지 못했습니다: ${e?.message || e}`); return v; }
   if (!m.places.size && !m.racks.size && !m.room && !m.site) return v;
@@ -1008,20 +1024,21 @@ export function registerRack(api) {
     try {
       const ce = corpListUnreadable(); if (ce) return sendErr(res, ce);
       const acc = accessOf(req);
-      const { t, types } = await stableRead(req, async (v) => {
+      const { t, types, marks } = await stableRead(req, async (v) => {
         const ledgerCorps = await R.ledgerCorpIds();
         v.keepAll(ledgerCorps);   // 15회차 X15-2 — 읽을 법인 전부를 첫 색인 만들기 앞에
         const t = await treeView(req, v);
         // 랙 종류는 전 법인 공용 목록 — 이름은 **전 법인** 원장의 시리얼까지 재료로 가린다(2026-11-27 반증 P1: 원문으로 나갔다 ·
         //   6회차 보안 5 · 테스트 F1: 보이는 법인의 시리얼만 쓰면 다른 법인 원장에만 있는 시리얼이 범위 계정에게 보였다).
         const typeMask = await v.forCorps(ledgerCorps);
-        return { t, types: (await R.listTypes()).map((x) => projectType(x, typeMask)) };
+        // 데모 표시도 같은 한 시점 안에서 읽는다(21회차 — 원장 번호 확인 뒤에 읽으면 그 사이 쓰기로 내용과 표시가 다른 시점일 수 있었다 · 반증 추정 → 구조로 닫음)
+        return { t, types: (await R.listTypes()).map((x) => projectType(x, typeMask)), marks: await treeDemoMarks() };
       });
-      res.json(await withTreeDemo({
+      res.json(withTreeDemo({
         ok: true, corps: t.corps, sites: t.sites, rooms: t.rooms, types,
         canEditTypes: isAdminDetailUser(req.user) && isFullReadWriteScope(req.user, store.get()),
         isAdmin: acc.isAdmin, kinds: KIND_LABEL, limits: LIMITS,
-      }));
+      }, marks));
     } catch (e) { return sendErr(res, e); }
   });
   // 가림 집계(관리자 · 읽기 전용) — 전 법인 등록부의 주소 · 태그를 재료로 '이 글이 걸리는가' 를 답하므로 **조회 ∧ 쓰기 전체 범위 관리자만**
@@ -1117,7 +1134,7 @@ export function registerRack(api) {
       const ce = corpListUnreadable(); if (ce) return sendErr(res, ce);
       const v = await roomView(req, req.params.id);
       if (!v) return res.status(404).json({ ok: false, reason: '전산실을 찾지 못했습니다.' });
-      return res.json(await withDemoMarks(v));
+      return res.json(v);   // 데모 표시는 roomView 가 한 시점 안에서 붙였다
     } catch (e) { return sendErr(res, e); }
   });
   api.get('/tools/rack/room/:id/xlsx', toolsPerm, csvPerm, async (req, res) => {
@@ -1131,8 +1148,7 @@ export function registerRack(api) {
       if (!lock.ok) return res.status(lock.status).json(lock.body);
       let v; let buf;
       try {
-        v = await roomView(req, req.params.id);
-        if (v) v = await withDemoMarks(v);   // 19회차 W19-1 — 화면과 같은 데모 표시
+        v = await roomView(req, req.params.id);   // 데모 표시 포함(19회차 W19-1 — 화면과 같은 표시 · roomView 가 한 시점 안에서 붙인다)
         if (v) buf = await buildRoomXlsx(v);
       } finally { lock.release(); }
       if (!v) return res.status(404).json({ ok: false, reason: '전산실을 찾지 못했습니다.' });

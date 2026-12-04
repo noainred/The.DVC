@@ -198,7 +198,9 @@ test('X12-2 배선: 조회 경로(목록 · 전산실 · 엑셀 · 판 목록 ·
   assert.equal(reg.split('viewerOf(').length - 1, 0, 'registerRack 안에서 viewerOf 직접 호출 없음');
   assert.equal(reg.split('stableRead(req').length - 1, 3, '목록 · 판 목록 · 판 상세');
   const room = src.slice(src.indexOf('async function roomView('), src.indexOf('async function roomViewOf('));
-  assert.ok(room.includes('return stableRead(req, (v) => roomViewOf('), room);
+  // 21회차: 데모 표시도 같은 한 시점 읽기 안에서(roomViewOf 결과에 withDemoMarks 를 콜백 안에서 붙인다 — 라우트 밖에서 따로 읽지 않는다)
+  assert.ok(room.includes('return stableRead(req, async (v) => { const out = await roomViewOf(req, roomId, corpId, acc, v); return out ? withDemoMarks(out) : out; }, [corpId]);'), room);
+  assert.equal(reg.split('withDemoMarks(').length - 1, 0, '21회차: 라우트가 데모 표시를 stableRead 밖에서 따로 읽지 않는다');
   const sr = src.slice(src.indexOf('async function stableRead('), src.indexOf('async function stableRead(') + 900);
   // 13회차 L13-1: 표식은 흡수 차례가 등록부를 읽기 바로 앞에서(v.ledger) · 없으면 차례를 기다리기 전(pre) · 읽은 법인만 비교
   //   16회차 K16-1: 관리자 판본도 비교한다 — 표식은 흡수 뒤 · 읽기 바로 앞(행동은 rackR16fix1202 K16-1 · rackR15fix1202 X15-1)

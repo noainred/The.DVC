@@ -15,7 +15,7 @@
  */
 import fs from 'node:fs';
 import { isIP } from 'node:net';
-import { analysisServersWithRemote, analysisServersWithRemoteAndDropped, invForServer } from '../insights/analysisServers.js';
+import { analysisServersWithRemote, analysisServersWithRemoteAndDropped, invForServer, collectorDcMaps } from '../insights/analysisServers.js';
 import { isPlaceholderTag, KNOWN_COMMON_TAGS } from '../bmusage/commonTag.js';
 import { hostVariants } from '../auth/addressMask.js';
 import { createYielder, nextLoopTurn } from '../util/timeSlice.js';
@@ -83,7 +83,7 @@ export function fleetAndMaterialServers() {
  * 사람에게 보이는 `what` 에는 수집 서버 이름 · 수를 싣지 않는다(조회 계정도 받는 응답 — 설정 정보).
  * ⚠ 등록부 읽기(`fleetAndMaterialServers`)와 **같은 동기 덩어리에서** 불러야 그 읽기의 판정이다(R20S-1 — 따로 부르면 그 사이 30초 다시 읽기가 끼었다).
  * ⚠ 개별 vCenter 수집 실패(그 vCenter 호스트가 스냅샷에 없음)는 보지 않는다 — 영구 장애 하나로 전 법인 판정이 '못 읽음' 에 묶인다(타협 · rack.md 20회차).
- * @returns {{ code: string, what: string, material: boolean }[]}
+ * @returns {{ code: string, what: string, material: boolean, corps?: string[]|null, edges?: string[] }[]}
  */
 export function fleetSourceGaps() {
   const out = [];
@@ -92,15 +92,28 @@ export function fleetSourceGaps() {
   const colBad = bad(collectorRegistryLoadError);
   if (colBad) out.push({ code: 'collectors', what: '수집 서버(엣지) 목록', material: true });
   else {
-    let pending = false;
-    try { pending = loadCollectors().some((c) => isPullTarget(c) && !hasCollectorServers(c.id)); } catch { pending = true; }
-    if (pending) out.push({ code: 'remotePending', what: '수집 서버(엣지)가 보고한 서버 목록(포탈이 켜진 뒤 아직 받지 못함)', material: true });
+    // 21회차 R21S-1(재현 · 20회차 수정이 만든 것): 받지 못한 엣지 **하나**가 모든 법인의 연결 · 미배치를 '못 읽음' 으로 묶었다(꺼진 엣지면 끌어오기가 실패해도 · 재시작마다).
+    //   그 엣지가 올릴 서버의 법인은 사용자가 그 수집 서버를 법인에 매칭했을 때만 정해진다(`analysisServers.collectorDcMaps` manual — 서버 법인 해석과 같은 표 · 매칭이 이긴다).
+    //   매칭된 엣지만이면 `corps` = 그 법인들(전산실 조회는 그 법인에만 — `gapAppliesTo`), 매칭 없는 엣지가 하나라도 있으면 null(엣지 태그 · 이름 맞춤 · vCenter 할당 중 무엇이 될지 모른다 — 전 법인).
+    //   기록 관리(전 법인 공용 기록)는 어느 쪽이든 닫힌다 — `edges` 는 그 503 사유에 싣는 이름(기록 관리는 전체 범위 관리자 전용 — 조회 계정 응답에는 싣지 않는다).
+    const what = '수집 서버(엣지)가 보고한 서버 목록(포탈이 켜진 뒤 아직 받지 못함)';
+    let pend = null; let manual = null;
+    try { pend = loadCollectors().filter((c) => isPullTarget(c) && !hasCollectorServers(c.id)); } catch { pend = null; }
+    if (pend === null) out.push({ code: 'remotePending', what, material: true, corps: null, edges: [] });
+    else if (pend.length) {
+      try { ({ manual } = collectorDcMaps()); } catch { manual = null; }
+      const corps = new Set(); let anyCorp = !manual;
+      for (const c of pend) { const k = manual?.get(String(c.id)); if (k) corps.add(String(k)); else anyCorp = true; }
+      out.push({ code: 'remotePending', what, material: true, corps: anyCorp ? null : [...corps], edges: pend.map((c) => String(c.name || c.id || '')).filter(Boolean) });
+    }
   }
   if (bad(scanRangesLoadError)) out.push({ code: 'scanRanges', what: 'iDRAC 스캔 대역', material: false });
   if (bad(datacentersLoadError)) out.push({ code: 'datacenters', what: '법인 목록 · vCenter 할당', material: false });
   if (bad(() => store.beforeFirstCollection())) out.push({ code: 'vcenterPending', what: 'vCenter 첫 수집(아직 끝나지 않음)', material: false });
   return out;
 }
+/** 그 법인의 서버 목록에 닿는 공백인가 — `corps` 가 없으면(법인을 모름) 모든 법인(21회차 R21S-1). 전산실 조회의 연결 · 미배치가 쓴다(기록 관리는 법인을 가리지 않는다). */
+export const gapAppliesTo = (g, corpId) => !Array.isArray(g?.corps) || g.corps.includes(String(corpId));
 /** 기록 관리용 — 가림 재료의 '지금 값' 을 바꾸는 재료만(`fleetSourceGaps` 의 material). 없으면 null. */
 export const materialGapOf = (gaps) => (gaps || []).find((g) => g.material) || null;
 /** 기록 관리가 '지금 값' 을 가를 수 없을 때(차례 안 판정) — 라우트가 503 `registryUnreadable` 로 바꾼다. */
