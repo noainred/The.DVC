@@ -211,7 +211,10 @@ test('⑤ 렌더한 단위 문법(systemd-analyze 가 있으면)', (t) => {
   const txt = fs.readFileSync(f, 'utf8').replace(/^ExecStart=\S+ /m, `ExecStart=${process.execPath} `).replace(/\/opt\/vmware-portal\/app\/server\/src\/ossec\/service\/main\.js/, path.join(ROOT, 'server/src/ossec/service/main.js')).replace(/^User=.*$/m, 'User=root').replace(/^Group=.*$/m, 'Group=root');
   fs.writeFileSync(f, txt);
   const r = spawnSync('systemd-analyze', ['verify', '--man=no', f], { encoding: 'utf8' });
-  const bad = `${r.stdout}\n${r.stderr}`.split('\n').filter((l) => l.trim() && !/Special user|is not executable|WorkingDirectory/.test(l));
+  // 러너 OS 의 **다른 단위 파일** 경고는 이 단위의 결함이 아니다 — 다른 경로의 '<파일>:<줄>:' 줄은 뺀다
+  // (2026-12-04 CI 실측: 새 판 systemd 가 /usr/lib/systemd/system/xfs_scrub_all.service 등의 'CPUAccounting= has been removed' 를 같이 냈다 · 렌더한 단위는 깨끗).
+  const foreign = (l) => /^\/\S+?:\d+:/.test(l) && !l.startsWith(`${f}:`);
+  const bad = `${r.stdout}\n${r.stderr}`.split('\n').filter((l) => l.trim() && !/Special user|is not executable|WorkingDirectory/.test(l) && !foreign(l));
   assert.equal(r.status, 0, bad.join('\n'));
   assert.deepEqual(bad, [], bad.join('\n'));
 });
