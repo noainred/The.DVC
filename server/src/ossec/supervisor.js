@@ -26,6 +26,8 @@ const BACKOFF_MIN_MS = 2_000;
 const BACKOFF_MAX_MS = 60_000;
 const STABLE_MS = 5 * 60_000;
 const EXTERNAL_POLL_MS = 60_000;
+const WATCHDOG_MS = 60_000;     // 자식이 살아 있는데 응답하지 않으면(걸림) — 1분마다 묻고
+const WATCHDOG_MISSES = 3;      // 3번 연속 응답이 없으면 끝내고 다시 띄운다(끝날 때만 다시 띄우면 걸린 자식은 영원히 남는다 — Chromium 판독 중 SIGSTOP 으로 재현)
 const ENV_KEEP = Object.freeze(['PATH', 'TZ', 'LANG', 'LC_ALL', 'SystemRoot', 'SYSTEMROOT', 'windir', 'TEMP', 'TMP', 'ComSpec', 'PATHEXT']);
 
 /** 자식에 넘길 환경 — 고른 이름만. */
@@ -43,17 +45,18 @@ export function modeOf(env = process.env) {
 }
 export function nextBackoff(prev) { return Math.min(BACKOFF_MAX_MS, Math.max(BACKOFF_MIN_MS, prev ? prev * 2 : BACKOFF_MIN_MS)); }
 
-const st = { mode: null, child: null, pid: null, starts: 0, lastExit: null, lastStartAt: null, external: false, stopping: false, timer: null, backoff: 0 };
-let deps = { spawn: nodeSpawn, health: () => ossecCall('health', {}, { timeoutMs: 5_000 }), now: () => Date.now(), setTimeout, clearTimeout, log: console, execPath: process.execPath, env: process.env };
+const st = { mode: null, child: null, pid: null, starts: 0, lastExit: null, lastStartAt: null, external: false, stopping: false, timer: null, backoff: 0, wd: null, misses: 0, hungKills: 0 };
+const REAL_DEPS = () => ({ spawn: nodeSpawn, health: () => ossecCall('health', {}, { timeoutMs: 5_000 }), now: () => Date.now(), setTimeout, clearTimeout, log: console, execPath: process.execPath, env: process.env, watchdogMs: WATCHDOG_MS });
+let deps = REAL_DEPS();
 /** 시험용 — 자식 실행 · 시계 · 타이머를 바꾼다. null 이면 원래대로(상태도 비운다). */
 export function _setSupervisorDepsForTest(over = null) {
-  deps = over ? { ...deps, ...over } : { spawn: nodeSpawn, health: () => ossecCall('health', {}, { timeoutMs: 5_000 }), now: () => Date.now(), setTimeout, clearTimeout, log: console, execPath: process.execPath, env: process.env };
-  Object.assign(st, { mode: null, child: null, pid: null, starts: 0, lastExit: null, lastStartAt: null, external: false, stopping: false, timer: null, backoff: 0 });
+  deps = over ? { ...deps, ...over } : REAL_DEPS();
+  Object.assign(st, { mode: null, child: null, pid: null, starts: 0, lastExit: null, lastStartAt: null, external: false, stopping: false, timer: null, backoff: 0, wd: null, misses: 0, hungKills: 0 });
 }
 
 /** 화면 · /service 용(부르지 않는다). */
 export function supervisorStatus() {
-  return { mode: st.mode, pid: st.pid, starts: st.starts, lastExit: st.lastExit, lastStartAt: st.lastStartAt, external: st.external, backoffMs: st.child ? 0 : st.backoff };
+  return { mode: st.mode, pid: st.pid, starts: st.starts, lastExit: st.lastExit, lastStartAt: st.lastStartAt, external: st.external, backoffMs: st.child ? 0 : st.backoff, hungKills: st.hungKills };
 }
 
 function schedule(fn, ms) {
@@ -77,7 +80,8 @@ function spawnChild() {
     schedule(spawnChild, st.backoff);
     return;
   }
-  st.child = child; st.pid = child.pid ?? null; st.starts += 1; st.lastStartAt = deps.now(); st.external = false;
+  st.child = child; st.pid = child.pid ?? null; st.starts += 1; st.lastStartAt = deps.now(); st.external = false; st.misses = 0;
+  armWatchdog(child);
   child.once('error', (e) => { deps.log.warn?.(`[ossec] 보안 서비스 프로세스 오류: ${String(e?.message || e).slice(0, 200)}`); });
   child.once('exit', (code, signal) => {
     const ranMs = deps.now() - (st.lastStartAt || 0);
@@ -95,6 +99,29 @@ function spawnChild() {
     deps.log.warn?.(`[ossec] 보안 서비스가 끝났습니다(코드 ${code ?? '—'}${signal ? ` · ${signal}` : ''}) — ${Math.round(st.backoff / 1000)}초 뒤 다시 띄웁니다`);
     schedule(spawnChild, st.backoff);
   });
+}
+
+/** 걸린 자식 감시 — 그 자식이 살아 있는 동안만. 끝나면(exit) 다음 자식이 새로 건다. */
+function armWatchdog(child) {
+  if (!(deps.watchdogMs > 0)) return;
+  const tick = async () => {
+    st.wd = null;
+    if (st.stopping || st.child !== child) return;
+    try { await deps.health(); st.misses = 0; }
+    catch {
+      if (st.child !== child) return;
+      st.misses += 1;
+      if (st.misses >= WATCHDOG_MISSES) {
+        st.hungKills += 1; st.misses = 0;
+        deps.log.warn?.(`[ossec] 보안 서비스가 ${WATCHDOG_MISSES}번 연속 응답하지 않아(살아 있으나 걸림) 끝내고 다시 띄웁니다`);
+        try { child.kill('SIGKILL'); } catch { /* 이미 끝남 */ }
+        return;   // exit 처리기가 다시 띄운다
+      }
+    }
+    if (!st.stopping && st.child === child) { st.wd = deps.setTimeout(tick, deps.watchdogMs); st.wd?.unref?.(); }
+  };
+  st.wd = deps.setTimeout(tick, deps.watchdogMs);
+  st.wd?.unref?.();
 }
 
 async function watchExternal() {
@@ -122,6 +149,7 @@ export function startOssecService() {
 export function stopOssecService({ waitMs = 1_500 } = {}) {
   st.stopping = true;
   if (st.timer) { deps.clearTimeout(st.timer); st.timer = null; }
+  if (st.wd) { deps.clearTimeout(st.wd); st.wd = null; }
   const c = st.child;
   if (!c) return Promise.resolve(false);
   return new Promise((resolve) => {
@@ -134,4 +162,4 @@ export function stopOssecService({ waitMs = 1_500 } = {}) {
   });
 }
 
-export const _forTest = { st, BACKOFF_MIN_MS, BACKOFF_MAX_MS, STABLE_MS, EXTERNAL_POLL_MS };
+export const _forTest = { st, WATCHDOG_MS, WATCHDOG_MISSES, BACKOFF_MIN_MS, BACKOFF_MAX_MS, STABLE_MS, EXTERNAL_POLL_MS };

@@ -99,7 +99,7 @@ export function supervisorText(sup) {
   if (sup.mode === 'systemd') return 'systemd 단위(격리 — 설정 폴더를 가리고 읽기 전용 · 네트워크 없음)';
   if (sup.mode === 'off') return '띄우지 않음(OSSEC_SERVICE=off)';
   if (sup.external) return '포탈의 자식 대신 이미 돌던 보안 서비스를 씀';
-  return '포탈의 자식 프로세스(OS 격리 없음 — 설치 스크립트를 다시 돌리면 systemd 단위로 옮깁니다)';
+  return '포탈의 자식 프로세스(OS 격리 없음)';
 }
 /** 응답이 없을 때 어디를 보라고 할지 — 길마다 다르다(지어내지 않는다: 모르면 일반 안내). */
 export function supervisorHint(sup) {

@@ -22,7 +22,7 @@ const SUP = await import('../src/ossec/supervisor.js');
 const CLI = await import('../src/ossec/client.js');
 const { config } = await import('../src/config.js');
 
-function harness({ env = {}, health = async () => ({ ok: true }) } = {}) {
+function harness({ env = {}, health = async () => ({ ok: true }), watchdog = 0 } = {}) {
   let clock = 1_000_000;
   const timers = [];
   const spawned = [];
@@ -36,6 +36,7 @@ function harness({ env = {}, health = async () => ({ ok: true }) } = {}) {
     clearTimeout: (t) => { if (t) t.cleared = true; },
     log: { log: (m) => logs.push(m), warn: (m) => logs.push(m) },
     execPath: '/x/node',
+    watchdogMs: watchdog,
   });
   const pending = () => timers.filter((t) => !t.cleared && !t.fired);
   const fire = async () => { const t = pending().at(-1); t.fired = true; await t.fn(); };
@@ -120,6 +121,30 @@ test('④ 포탈이 끝날 때 — SIGTERM · 다시 띄우지 않음 · 시한�
   h = harness({ env: { OSSEC_SERVICE: 'systemd' } });
   SUP.startOssecService();
   assert.equal(await SUP.stopOssecService(), false, 'systemd 길은 할 일 없음');
+  SUP._setSupervisorDepsForTest(null);
+});
+
+test('④-2 걸린 자식 — 살아 있는데 3번 연속 응답이 없으면 SIGKILL 후 다시 띄운다 · 응답하면 셈을 비운다', async () => {
+  let ok = false;
+  const h = harness({ health: async () => { if (!ok) throw new Error('timeout'); return {}; }, watchdog: 60_000 });
+  SUP.startOssecService();
+  const c = h.spawned[0].c;
+  const wd = () => h.pending().find((t) => t.ms === 60_000);
+  const fireWd = async () => { const t = wd(); t.fired = true; await t.fn(); };
+  await fireWd(); await fireWd();
+  ok = true; await fireWd();
+  ok = false; await fireWd(); await fireWd();
+  assert.deepEqual(c.killed, [], '연속이 아니면(중간에 응답) 끝내지 않는다');
+  await fireWd();
+  assert.deepEqual(c.killed, ['SIGKILL'], '3번 연속이면 끝낸다');
+  assert.equal(SUP.supervisorStatus().hungKills, 1);
+  c.emit('exit', null, 'SIGKILL');
+  const re = h.pending().find((t) => t.ms === 2_000); re.fired = true; await re.fn();
+  assert.equal(h.spawned.length, 2, '다시 띄운다');
+  assert.ok(wd(), '새 자식에 감시를 다시 건다');
+  const p = SUP.stopOssecService({ waitMs: 1000 });
+  assert.equal(h.pending().filter((t) => t.ms === 60_000).length, 0, '끝낼 때 감시를 치운다');
+  h.spawned[1].c.emit('exit', 0, null); await p;
   SUP._setSupervisorDepsForTest(null);
 });
 

@@ -15,6 +15,7 @@ vmware-portal-offline-<버전>-el9-x64/
 ├── release-verify-lib.sh   # install.sh 가 쓰는 패키지 서명 확인
 ├── vmware-portal.service   # systemd 유닛 템플릿
 ├── vmware-portal-rma@.service  # RMA(원격 명령 에이전트) 유닛 템플릿
+├── vmware-portal-sec.service   # 보안 서비스(OS 보안 점검 — 해석 · 판정 · 저장) 격리 유닛(v3.78)
 ├── portal.env.example      # 환경설정 예시
 ├── VERSION
 └── README.md               # (이 문서)
@@ -125,12 +126,24 @@ sudo ./install.sh --port 4000      # 이 실행이 sudoers 를 넓힌 뒤 portal
 root 소유일 때만 이 파일의 키 추가를 받고, 서비스 계정 소유면 회수 항목만 합친다. install.sh 는 root 소유 파일의 사본을
 `/usr/local/libexec/vmware-portal<설치경로>/trust/` 에 남긴다. 절차는 `docs/RELEASE-SIGNING.md` 8절.
 
+### 보안 서비스 (v3.78 OS 보안 점검)
+
+`vmware-portal-sec.service` 는 특수 기능 'OS 보안 점검' 의 결과를 해석 · 판정 · 저장하는 **별도 프로세스**다(DB `/etc/vmware-portal/ossec/ossec.db`).
+install.sh 가 설치 · 활성화하고 포탈 유닛이 함께 띄운다(`Wants=` · 포탈을 멈추거나 다시 시작하면 함께 — `PartOf=`).
+- **격리**: 이 유닛은 설정 폴더를 가리고 `ossec/` 하위 폴더만 보이게 하며, 파일 시스템을 읽기 전용 · 네트워크 없이 돌린다 — portal.env · 계정 파일을 읽지 못한다.
+  `ossec/` 폴더는 서비스 계정으로 만든다(install.sh · 포탈 기동). 폴더가 없으면 이 유닛은 다시 시도만 하다가 폴더가 생기면 뜬다.
+- **업그레이드**: 관리자 UI · 자동 업그레이드는 포탈만 다시 시작한다 — 보안 서비스는 새 판을 1분 안에 알아채고 스스로 다시 뜬다.
+- **이 유닛이 없는 설치본**(예전 install.sh 로 설치한 뒤 자동 업그레이드만 받은 서버)은 포탈이 보안 서비스를 **자식 프로세스**로 띄운다 — 동작은 같고 위 격리는 없다.
+  격리를 원하면 이 판의 꾸러미로 `install.sh` 를 다시 실행한다(설정 · 데이터는 그대로 둔다).
+
 ## 운영 명령
 
 ```bash
 systemctl status vmware-portal       # 상태
 journalctl -u vmware-portal -f       # 실시간 로그
-systemctl restart vmware-portal      # 재시작
+systemctl restart vmware-portal      # 재시작(보안 서비스도 함께)
+systemctl status vmware-portal-sec   # 보안 서비스(OS 보안 점검) 상태
+journalctl -u vmware-portal-sec -f   # 보안 서비스 로그
 ```
 
 ## 업그레이드 (오프라인)
