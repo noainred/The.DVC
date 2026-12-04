@@ -44,9 +44,10 @@ const sleep = (ms) => { if (ms > 0) Atomics.wait(CELL, 0, 0, Math.ceil(ms)); };
  *    기다리고(배타 잠금 대기) 그래도 남아 있으면 잠금 오류. immediate 번째 시도까지는 잠금이 곧바로 다시 잡힌 것처럼 늘 곧바로 err().
  *    firstWaitMs 면 첫 시도는 그만큼(최대 지금 busy_timeout) busy 처리기로 기다린 뒤 곧바로 err()(배타 잠금이 풀리자마자 다른 연결이 쓰기 예약 — D2).
  *  · BEGIN IMMEDIATE: 잠금 없이 시작 — busy 처리기처럼 쓰기 잠금이 풀릴 때까지(최대 지금 busy_timeout) 기다린다 · beginErr 면 그 오류.
+ *    beginWaitMs 면 매번 그만큼 기다린 뒤 얻는다(여러 연결이 짧게 쓰기를 되풀이 — immediate 와 함께).
  *    beginMs(기본 reservedMs)는 그 쓰기 잠금이 풀리는 때 — reservedMs 보다 크면 '이긴 쪽이 WAL 로 바꾼 뒤 곧바로 길게 쓴다'(D1: 전환은 되지만 BEGIN 은 기다린다).
  */
-function fakeDb({ reservedMs = 0, sharedMs = 0, immediate = 0, err = lockErr, beginErr = null, beginMs = reservedMs, firstWaitMs = 0 } = {}) {
+function fakeDb({ reservedMs = 0, sharedMs = 0, immediate = 0, err = lockErr, beginErr = null, beginMs = reservedMs, firstWaitMs = 0, beginWaitMs = 0 } = {}) {
   const calls = [];
   const waits = [];   // 잠금을 기다릴 수 있는 문장마다 그때의 busy_timeout · 시각(만든 때부터)
   const t0 = performance.now();
@@ -69,6 +70,7 @@ function fakeDb({ reservedMs = 0, sharedMs = 0, immediate = 0, err = lockErr, be
       }
       if (sql === 'BEGIN IMMEDIATE') {
         if (beginErr) throw beginErr();
+        if (beginWaitMs > 0) sleep(Math.min(busy, beginWaitMs));   // 다른 연결들이 잠깐씩 쓰기 예약을 쥐었다 놓기를 되풀이(얻기까지 매번 이만큼)
         if (now() < beginMs) { sleep(Math.min(busy, beginMs - now())); if (now() < beginMs) throw lockErr(); }
         db.inTx = true; return;
       }
@@ -97,6 +99,17 @@ test('① 쥔 쪽이 시한 안에 놓으면 연다(반증 17회차 L1 포함) �
   assert.equal(a.calls.at(-1), 'PRAGMA busy_timeout=3000;', '줄인 busy_timeout 을 원래 값으로 되돌린다');
   assert.ok(busyVals(a).slice(1, -1).every((v) => v >= 1 && v <= 100), `기다리는 동안의 busy_timeout 은 한 조각(≤ 100ms) — ${busyVals(a)}`);
   assert.ok(ra.ms >= 280 && ra.ms < 2500, `쥔 쪽이 놓을 때까지만 — ${ra.ms.toFixed(1)}ms`);
+
+  // 반증 19회차 A3: 시한 끝 무렵(2.85초)에 놓아도 연다 — 시도 횟수 상한이 정당한 대기를 먼저 끊지 않는다(조각 약 29번)
+  const late = fakeDb({ reservedMs: 2850 });
+  const rlate = timed(() => SQ.applyStdPragmas(late, { busyMs: 3000 }));
+  assert.equal(rlate.e, null, `시한 안이면 상한에 걸리지 않고 연다 — ${rlate.e?.message} · 전환 ${jm(late)}회 · ${rlate.ms.toFixed(0)}ms`);
+  assert.equal(late.inTx, false);
+  // 같은 까닭 — 쓰기가 잦아 회차마다 반 조각(50ms)씩만 기다리고 전환은 곧바로 다시 막혀도, 시한(3초) 전 2.5초에 풀리면 연다(상한은 헛돌기만 끊는다)
+  const churn = fakeDb({ immediate: 50, beginWaitMs: 50 });
+  const rch = timed(() => SQ.applyStdPragmas(churn, { busyMs: 3000 }));
+  assert.equal(rch.e, null, `반 조각씩 기다리는 회차는 시한 전에 상한에 걸리지 않는다 — ${rch.e?.message} · 전환 ${jm(churn)}회 · ${rch.ms.toFixed(0)}ms`);
+  assert.equal(churn.inTx, false);
 
   // L1: 이긴 쪽의 전환이 느린 디스크에서 1.5초 걸렸다 — 1초 예산 판(1315100b1)은 여기서 실패했다
   const l1 = fakeDb({ reservedMs: 1500 });
@@ -183,6 +196,7 @@ test('④ 잠금이 아닌 오류는 구버전 폴백 · BEGIN IMMEDIATE 의 잠
 
   const ro = fakeDb({ reservedMs: Infinity, beginErr: () => Object.assign(new Error('attempt to write a readonly database'), { errcode: 8 }) });
   assert.throws(() => SQ.applyStdPragmas(ro, { busyMs: 3000 }), (e) => SQ.isSqliteLockError(e), '원래의 잠금 오류를 던진다(호출부의 잠금 재시도로)');
+  assert.equal(begins(ro), 1, '잠금이 아닌 BEGIN 오류는 삼키고 돌지 않는다 — 곧바로(반증 19회차 A5)');
   assert.equal(ro.inTx, false);
   assert.equal(ro.calls.at(-1), 'PRAGMA busy_timeout=3000;');
 
@@ -201,18 +215,25 @@ function rollbackDb(dir) {
   return { d, f };
 }
 // 다른 프로세스가 쓰기 예약 잠금을 holdMs 쥐었다가 놓는다('H' 를 알린 뒤). thenWalWriteMs 면 놓은 뒤 곧바로 WAL 로 바꾸고 그만큼 길게 쓴다(D1)
+// 반증 19회차 T1: 보유 쪽도 busy_timeout 을 건다 — 0 이면(node:sqlite 기본) 여는 쪽이 공유 잠금을 잠깐 쥔 순간의 COMMIT(배타 잠금 필요)이 곧바로 SQLITE_BUSY 로
+//   죽어 종료 코드 1(약 2,900 커밋에 1번). T2: 쓰기 전에 정말 WAL 인지 확인한다 — 전환이 여는 쪽과 겹쳐 실패한 채 롤백 모드로 쓰면 D1 의 전제가 아니다(종료 코드 7).
 function holder(file, holdMs, thenWalWriteMs = 0) {
   const code = `import { DatabaseSync } from 'node:sqlite';
     const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
     const db = new DatabaseSync(${JSON.stringify(file)});
+    db.exec('PRAGMA busy_timeout=3000;');
     db.exec('BEGIN IMMEDIATE; INSERT INTO t VALUES (2);');
     process.stdout.write('H\\n');
     sleep(${Number(holdMs)});
     db.exec('COMMIT');
     if (${Number(thenWalWriteMs)} > 0) {
-      db.exec('PRAGMA busy_timeout=3000;');
-      try { db.exec('PRAGMA journal_mode=WAL;'); } catch { /* 진 쪽이 먼저 바꿨으면 — 그래도 아래 쓰기는 WAL 에서 */ }
+      let mode = '';
+      for (let i = 0; i < 200 && mode !== 'wal'; i += 1) {   // 전환이 여는 쪽의 탐침과 겹치면 곧바로 BUSY — 될 때까지(진 쪽이 먼저 바꿨으면 그대로 'wal')
+        try { mode = db.prepare('PRAGMA journal_mode=WAL').get().journal_mode; } catch { sleep(5); }
+      }
+      if (mode !== 'wal') process.exit(7);
       db.exec('BEGIN IMMEDIATE; INSERT INTO t VALUES (3);');
+      if (db.prepare('PRAGMA journal_mode').get().journal_mode !== 'wal') process.exit(7);
       sleep(${Number(thenWalWriteMs)});
       db.exec('COMMIT');
     }
