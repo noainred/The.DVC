@@ -51,9 +51,6 @@ export async function openOssecDb(file) {
   ensureColumn(db, 'latest', 'prev_items', "TEXT NOT NULL DEFAULT '[]'");
   ensureColumn(db, 'latest', 'gone_at', 'INTEGER');
   ensureColumn(db, 'history', 'score_state', "TEXT NOT NULL DEFAULT ''");
-  // 지난 판정 회차의 관리자 여부(dbg1 a2 — 예외가 걸린 대상의 지난 점수를 이번 회차의 관리자 여부로 다시 셌다).
-  // 1 관리자 · 0 관리자 아님 · -1 그 회차가 말하지 않음 · NULL 기록 없음(이 칸 전의 행 — '모름').
-  ensureColumn(db, 'latest', 'prev_admin', 'INTEGER');
   // 범위 밖 행을 조회에서 SQL 로 거르고(항목 JSON 을 읽지 않게) 오래된 것을 정리한다(dbg1 f1-3) — 칸을 더한 뒤에 만든다(옛 DB 에도).
   db.exec('CREATE INDEX IF NOT EXISTS idx_latest_gone ON latest (gone_at, vcenter_id, target_id)');
   try { fs.chmodSync(file, 0o600); } catch { /* best effort */ }   // 0600(v2.503 S-5 — 보안 기록) · -wal/-shm 도 chmodDbFiles 가
@@ -78,7 +75,12 @@ export function pruneHistory(db, now, { limit = 5000 } = {}) {
   return Number(r.changes || 0);
 }
 
-/** 범위 밖이 된 지 보관일(이력과 같은 400일)이 지난 latest 행 — 한 번에 최대 n 행(스로틀은 부르는 쪽 · idx_latest_gone). 지운 수. */
+/**
+ * 범위 밖이 된 지 보관일이 지난 latest 행 — 한 번에 최대 n 행(스로틀 · 이어 지우기는 부르는 쪽 · idx_latest_gone). 지운 수.
+ * 보관일은 **이력과 같은 상수**(따로 놀지 않게 — 시험이 같음을 본다). 기준은 범위 밖이 된 시각(gone_at)이지 마지막 점검 시각(at)이 아니다.
+ * 지우는 것은 DB 가 범위 밖으로 표시한 행(gone_at — 포탈의 범위 알림)뿐 — gone_at 이 없는 행(범위 안 · 조회 때 설정으로만 범위 밖인
+ * 끈 vCenter · 고르지 않은 대상)은 아무리 오래돼도 지우지 않는다(설정을 되돌리면 바로 다시 보여야 한다). 그 대상의 이력(history)은 이력 보관 규칙(pruneHistory)으로만 지운다.
+ */
 export const GONE_KEEP_DAYS = HISTORY_KEEP_DAYS;
 export function pruneGone(db, now, { limit = 5000 } = {}) {
   const cutoff = now - GONE_KEEP_DAYS * DAY;

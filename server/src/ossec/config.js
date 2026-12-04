@@ -18,6 +18,14 @@ export const MAX_DAYS = 365;
 // selected 1만은 개수 상한이다 — 통신 크기를 보장하지 않는다: 요청 본문은 봉인(base64) 뒤 약 4/3 배라 대상 id 가 길면(약 75자 이상 × 1만)
 // 통신 상한(1MB)을 넘는다. 크기는 라우트가 바이트로 막는다(dbg1 a5 · f1-6 — 예전 주석 '1만 ≈ 0.6MB 라 상한 안' 은 봉인 팽창을 빼고 셈한 것).
 export const LIMITS = Object.freeze({ exclusions: 5000, exceptions: 5000, selected: 10_000, reason: 200, vcenters: 200 });
+/**
+ * 설정 수 칸의 범위 — 정규화(normalizeConfig) · 저장 검사(applyConfigOp) · 오류 문구가 이 상수 하나를 쓴다.
+ * 화면은 숫자를 박지 않고 이 값을 받는다(라우트가 설정 조회 응답에 싣는다 — 루트 CLAUDE.md '주기 · 상한 숫자를 화면에 박지 말 것').
+ */
+export const CONFIG_RANGES = Object.freeze({
+  concurrency: Object.freeze({ min: 1, max: 16 }),
+  targetTimeoutSec: Object.freeze({ min: 30, max: 600 }),
+});
 const DAY = 86_400_000;
 // 대상 id — VM 은 `vm|<vCenter id>|<instanceUuid>`(재등록 · 이름 변경에도 같다 — 설계 §10 D-22), instanceUuid 가 없으면 `vmid|<VM id>`(runner.js targetIdOf).
 // 대상 id — `vm|<encodeURIComponent(vCenter id)>|<instanceUuid>` · `vmid|<encodeURIComponent(VM id)>`(runner.js targetIdOf).
@@ -43,8 +51,8 @@ export function normalizeConfig(doc) {
   d.enabled = doc.enabled === true;
   d.schedule = { weekday: clampInt(doc.schedule?.weekday, 0, 6, 2), hour: clampInt(doc.schedule?.hour, 0, 23, 2) };
   d.scheduleSetAt = Number.isSafeInteger(doc.scheduleSetAt) && doc.scheduleSetAt > 0 ? doc.scheduleSetAt : null;
-  d.concurrency = clampInt(doc.concurrency, 1, 16, 4);
-  d.targetTimeoutSec = clampInt(doc.targetTimeoutSec, 30, 600, 120);
+  d.concurrency = clampInt(doc.concurrency, CONFIG_RANGES.concurrency.min, CONFIG_RANGES.concurrency.max, 4);
+  d.targetTimeoutSec = clampInt(doc.targetTimeoutSec, CONFIG_RANGES.targetTimeoutSec.min, CONFIG_RANGES.targetTimeoutSec.max, 120);
   // 원형 없는 객체 — vCenter id '__proto__' 가 원형을 바꾸고 조용히 사라지지 않게 · 'constructor' 같은 이름이 Object 의 것을 돌려주지 않게(dbg1 a10 · f1-14)
   d.vcenters = Object.create(null);
   if (doc.vcenters && typeof doc.vcenters === 'object' && !Array.isArray(doc.vcenters)) {
@@ -111,9 +119,10 @@ export function applyConfigOp(cur, req, { now, actor, newId, osOf = null }) {
       next.enabled = req.enabled;
       next.schedule = { weekday: clampInt(s.weekday, 0, 6, NaN), hour: clampInt(s.hour, 0, 23, NaN) };
       if (Number.isNaN(next.schedule.weekday) || Number.isNaN(next.schedule.hour)) throw bad('요일(0~6) · 시각(0~23)이 틀렸습니다');
-      next.concurrency = clampInt(req.concurrency, 1, 16, NaN);
-      next.targetTimeoutSec = clampInt(req.targetTimeoutSec, 30, 600, NaN);
-      if (Number.isNaN(next.concurrency) || Number.isNaN(next.targetTimeoutSec)) throw bad('동시 점검 수(1~16) · 대상 시한(30~600초)이 틀렸습니다');
+      const { concurrency: cr, targetTimeoutSec: tr } = CONFIG_RANGES;
+      next.concurrency = clampInt(req.concurrency, cr.min, cr.max, NaN);
+      next.targetTimeoutSec = clampInt(req.targetTimeoutSec, tr.min, tr.max, NaN);
+      if (Number.isNaN(next.concurrency) || Number.isNaN(next.targetTimeoutSec)) throw bad(`동시 점검 수(${cr.min}~${cr.max}) · 대상 시한(${tr.min}~${tr.max}초)이 틀렸습니다`);
       // 켜거나 요일 · 시각을 바꾼 순간 — 그 뒤의 슬롯부터 돈다(켜자마자 지난 슬롯을 '놓친 것' 으로 보고 업무 시간에 돌지 않게 — 5축 1-2)
       if (next.enabled && (!cur.enabled || cur.schedule.weekday !== next.schedule.weekday || cur.schedule.hour !== next.schedule.hour || !cur.scheduleSetAt)) next.scheduleSetAt = now;
       break;

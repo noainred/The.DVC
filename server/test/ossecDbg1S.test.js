@@ -86,7 +86,7 @@ test('S1 설치 경로에 심볼릭 링크가 끼어도 보안 서비스가 뜬�
   }
 });
 
-test('S2 예외가 걸린 대상의 지난 점수는 지난 회차의 관리자 여부로 센다 · 옛 행(기록 없음)은 지난 점수를 만들어 내지 않는다', async () => {
+test('S2 예외가 걸린 대상의 지난 점수 — 저장된 지난 점수가 없으면(관리자 아님 등) 만들어 내지 않는다 · 있으면 예외를 얹어 다시 센다', async () => {
   const x = await mk();
   try {
     const T = x.T(1, 'vcA', 'windows');
@@ -100,13 +100,13 @@ test('S2 예외가 걸린 대상의 지난 점수는 지난 회차의 관리자 
     x.clock.t += 11_000;
     assert.equal(x.q('target', { id: T.id }).prevScore, null, '지난 회차는 관리자 아님 — 예외를 걸어도 지난 점수가 생기지 않는다');
     assert.equal(x.q('overview').delta, null);
-    // 옛 행(prev_admin 기록 없음): 저장된 지난 점수가 없으면 만들어 내지 않는다 · 있으면 예외를 얹어 다시 센다
-    x.db.prepare('UPDATE latest SET prev_admin = NULL, prev_score = NULL WHERE target_id = ?').run(T.id);
+    // 저장된 지난 점수가 없으면 만들어 내지 않는다 · 있으면 예외를 얹어 다시 센다(2회차 — prev_admin 칸 없이 · ossecDbg2S S2-1)
+    x.db.prepare('UPDATE latest SET prev_score = NULL WHERE target_id = ?').run(T.id);
     x.cfg({ op: 'exception-add', targetId: T.id, checkId: 'W-AC-01', reason: '점검 창 대기', until: x.clock.t + 30 * DAY });
-    assert.equal(x.q('target', { id: T.id }).prevScore, null, '모름 + 저장된 지난 점수 없음 → null');
+    assert.equal(x.q('target', { id: T.id }).prevScore, null, '저장된 지난 점수 없음 → null');
     x.db.prepare('UPDATE latest SET prev_score = 77 WHERE target_id = ?').run(T.id);
     x.cfg({ op: 'exception-remove', id: x.h.config({ op: 'get' }).exceptions.find((e) => e.checkId === 'W-AC-01').id });
-    assert.equal(typeof x.q('target', { id: T.id }).prevScore, 'number', '모름 + 저장된 지난 점수 있음 → 예외를 얹어 다시 센다');
+    assert.equal(typeof x.q('target', { id: T.id }).prevScore, 'number', '저장된 지난 점수 있음 → 예외를 얹어 다시 센다');
     // 관리자였던 지난 회차는 예외를 얹은 점수가 나온다
     const T2 = x.T(2, 'vcA', 'windows');
     n = SCR.newNonce(); x.ingestRaw(T2, winOut(n, 1, ['OSSEC1 V W-AC-03 lockout 3', 'OSSEC1 V W-AC-05 complexity 1']), n);
@@ -241,7 +241,7 @@ test('S7 · S8 조회 캐시 키 — 범위 없음과 범위 {*} 가 겹치지 �
   } finally { x.close(); }
 });
 
-test('S9 끝나는 서비스는 자기가 만든 소켓만 지운다(새 서비스의 소켓을 지우지 않는다)', { skip: process.platform === 'win32' }, async () => {
+test('S9 끝나는 서비스가 새 서비스의 소켓을 지우지 않는다(끝날 때 지우지 않는다 — Node close() 가 지운다 · ossecDbg2S S2-5)', { skip: process.platform === 'win32' }, async () => {
   const d = tmp();
   const dir = path.join(d, 'sec');
   const quiet = { log() {}, warn() {}, error() {} };
@@ -414,7 +414,8 @@ test('S25 칸 더하기 — 다른 프로세스가 먼저 더한 duplicate colum
 test('S9-2 소켓 경로에 거는 stat 은 bigint 만(소스 스윕) — Node realpathSync 의 공유 statValues 함정', () => {
   const src = fs.readFileSync(path.join(SERVER, 'src', 'ossec', 'service', 'main.js'), 'utf8');
   const calls = [...src.matchAll(/\b(?:l?statSync)\(\s*(socketPath|p)\b[^)]*\)/g)].map((m) => m[0]);
-  assert.ok(calls.length >= 3, `소켓 경로 stat 호출을 찾지 못함: ${calls}`);
+  // 2회차(반증 R6) — 끝날 때의 표지 stat 을 없애 남은 것은 clearStaleSocket 의 lstat 하나
+  assert.ok(calls.length >= 1, `소켓 경로 stat 호출을 찾지 못함: ${calls}`);
   for (const c of calls) assert.match(c, /bigint:\s*true/, c);
 });
 

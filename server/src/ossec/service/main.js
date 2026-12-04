@@ -138,20 +138,13 @@ export async function startService({ configDir = resolveConfigDir(), dir = ossec
     });
   });
   if (process.platform !== 'win32') { try { fs.chmodSync(socketPath, shared ? 0o660 : 0o600); } catch { /* 폴더 권한이 1차 방어 */ } }
-  // 이 서비스가 만든 소켓 파일의 표지(dev · ino) — 끝날 때 **그 파일일 때만** 지운다(dbg1 a6: close 는 열린 연결이 끝나야 콜백이 오는데,
-  // 그 사이 새 서비스가 남은 소켓을 치우고 같은 경로로 들으면 옛 서비스가 새 소켓을 지워 아무도 닿지 못했다).
-  // ⚠ 소켓 경로는 **bigint 로만** stat 한다: Node 의 fs.realpathSync 는 숫자형 stat 이 함께 쓰는 공유 statValues 를 보고 소켓 · FIFO 면
-  // 멈춘다 — 마지막 숫자형 stat 대상이 소켓이면 그 뒤 모듈 경로 풀기가 링크를 풀지 않아(node_modules · 설치 폴더가 링크일 때)
-  // 같은 모듈이 둘로 갈렸다(ossecRoutes378 에서 express Router undefined 실측 · Node v22.23.5). bigint 는 다른 배열이라 영향이 없다.
-  let mine = null;
-  if (process.platform !== 'win32') { try { const s0 = fs.lstatSync(socketPath, { bigint: true }); mine = { dev: s0.dev, ino: s0.ino }; } catch { mine = null; } }
+  // 끝날 때 소켓 파일을 지우지 않는다 — Node 의 server.close() 가 **부른 순간** 유닉스 소켓 파일을 스스로 지운다(연결이 열려 있어도 ·
+  // 콜백은 연결이 다 끝나야 온다 · v22.23.5 실측 — 시험 S2-5). 콜백에서 경로로 지우면 그 사이 같은 경로로 뜬 새 서비스의 소켓을 지웠고
+  // (dbg1 a6), dev · ino 표지는 같은 경로에 새로 만든 소켓이 같은 ino 를 받을 수 있어(반증 R6 의 ext4 실측) 그것을 막지 못했다.
   log.log?.(`[ossec] 보안 서비스 시작 — 소켓 ${socketPath} · DB ${dbFile} · pid ${process.pid}`);
   const close = () => new Promise((resolve) => {
     server.close(() => {
       try { db.close(); } catch { /* 이미 닫힘 */ }
-      if (process.platform !== 'win32' && mine) {
-        try { const s1 = fs.lstatSync(socketPath, { bigint: true }); if (s1.isSocket() && s1.dev === mine.dev && s1.ino === mine.ino) fs.unlinkSync(socketPath); } catch { /* 없음 */ }
-      }
       resolve();
     });
   });
@@ -161,7 +154,10 @@ export async function startService({ configDir = resolveConfigDir(), dir = ossec
 /** 소켓 파일이 남아 있으면 — 연결해 보고 아무도 듣지 않을 때만 지운다. 소켓이 아닌 파일이면 지우지 않고 멈춘다. */
 async function clearStaleSocket(p) {
   let st;
-  try { st = fs.lstatSync(p, { bigint: true }); } catch (e) { if (e.code === 'ENOENT') return; throw e; }   // bigint 만 — startService 의 주석(realpathSync 공유 statValues)
+  // ⚠ 소켓 경로는 **bigint 로만** stat 한다: Node 의 fs.realpathSync 는 숫자형 stat 이 함께 쓰는 공유 statValues 를 보고 소켓 · FIFO 면
+  // 멈춘다 — 마지막 숫자형 stat 대상이 소켓이면 그 뒤 모듈 경로 풀기가 링크를 풀지 않아(node_modules · 설치 폴더가 링크일 때)
+  // 같은 모듈이 둘로 갈렸다(ossecRoutes378 에서 express Router undefined 실측 · Node v22.23.5). bigint 는 다른 배열이라 영향이 없다(시험 S9-2 · S9-3).
+  try { st = fs.lstatSync(p, { bigint: true }); } catch (e) { if (e.code === 'ENOENT') return; throw e; }
   if (!st.isSocket()) throw new Error(`${p} 가 소켓이 아닙니다 — 지우지 않고 멈춥니다(확인 후 직접 옮기세요)`);
   const alive = await new Promise((resolve) => { const s = net.createConnection(p); s.once('connect', () => { s.destroy(); resolve(true); }); s.once('error', () => resolve(false)); });
   if (alive) throw Object.assign(new Error(`보안 서비스가 이미 돌고 있습니다(${p})`), { code: 'already-running' });
@@ -173,8 +169,18 @@ async function clearStaleSocket(p) {
  * 설치 폴더(또는 그 위)가 심볼릭 링크면 경로 문자열이 달라 startService 를 부르지 않고 **출력 없이 끝 코드 0** 으로 끝났다 —
  * 단위는 Restart=always 라 5초마다 뜨고 끝나기를 되풀이했다. upgrade/verifyCli.js 와 같은 방식.
  */
-const realOf = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
-export const isMainModule = (argv1, selfUrl = import.meta.url) => !!argv1 && realOf(argv1) === realOf(fileURLToPath(selfUrl));
+const realOrNull = (p) => { try { return fs.realpathSync(p); } catch { return null; } };
+const realOf = (p) => realOrNull(p) ?? path.resolve(p);
+export function isMainModule(argv1, selfUrl = import.meta.url) {
+  if (!argv1) return false;
+  const self = realOf(fileURLToPath(selfUrl));
+  const got = realOrNull(argv1);
+  if (got != null) return got === self;
+  // 확장자 없이 부른 진입(`node …/service/main`) — Node 는 main.js 를 돌리지만 argv[1] 에는 확장자가 없다(반증 R4: 출력 없이 끝 코드 0).
+  // 그 이름의 파일이 없을 때만 '.js' 를 붙인 실제 경로를 견준다(정확히 이 파일일 때만 — 다른 파일을 진입으로 보지 않는다).
+  const withJs = realOrNull(`${argv1}.js`);
+  return withJs != null ? withJs === self : path.resolve(argv1) === self;
+}
 
 if (isMainModule(process.argv[1])) {
   startService().then((svc) => {

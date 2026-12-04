@@ -59,9 +59,6 @@ const DAY_MS = 86_400_000;
 export const PRUNE_EVERY_INGESTS = 500;
 export const PRUNE_MIN_UPTIME_MS = 10 * 60_000;
 const PRUNE_KV = 'prunedAt';
-/** 관리자 여부(true · false · null) ↔ prev_admin 칸(1 · 0 · -1 · NULL=기록 없음). */
-const adminCode = (v) => (v === 1 || v === true ? 1 : (v === 0 || v === false ? 0 : -1));
-const adminOfCode = (c) => (c === 1 ? true : (c === 0 ? false : null));
 /** 조회 캐시 키 — 범위 · 인자 전체를 해시(dbg1 a3: '범위 없음' 의 '*' 와 범위 {'*'} 가 같은 키였다 · a4: 400자에서 잘라 다른 요청이 같은 키였다). */
 const memoKey = (view, scope, params) => `${view}|${createHash('sha256').update(JSON.stringify([scope ? [...scope].sort() : null, params ?? null])).digest('hex')}`;
 
@@ -85,15 +82,15 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
   const st = {
     getCfg: db.prepare("SELECT v FROM kv WHERE k = 'config'"),
     putCfg: db.prepare("INSERT INTO kv (k, v, at) VALUES ('config', ?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v, at = excluded.at"),
-    prev: db.prepare('SELECT score, at, items, state, admin, prev_score, prev_at, prev_fails, prev_items, prev_admin FROM latest WHERE target_id = ?'),
+    prev: db.prepare('SELECT score, at, items, state, admin, prev_score, prev_at, prev_fails, prev_items FROM latest WHERE target_id = ?'),
     upLatest: db.prepare(`INSERT INTO latest (target_id, vcenter_id, name, os, kind, guest_os, id_stable, run_id, at, ms, state, reason, admin, score, score_state,
-        pass, fail, na, unread, exception, high_fail, items, prev_score, prev_at, prev_fails, ignored, prev_items, prev_admin, gone_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+        pass, fail, na, unread, exception, high_fail, items, prev_score, prev_at, prev_fails, ignored, prev_items, gone_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
       ON CONFLICT(target_id) DO UPDATE SET vcenter_id = excluded.vcenter_id, name = excluded.name, os = excluded.os, kind = excluded.kind, guest_os = excluded.guest_os,
         id_stable = excluded.id_stable, run_id = excluded.run_id, at = excluded.at, ms = excluded.ms, state = excluded.state, reason = excluded.reason, admin = excluded.admin,
         score = excluded.score, score_state = excluded.score_state, pass = excluded.pass, fail = excluded.fail, na = excluded.na, unread = excluded.unread,
         exception = excluded.exception, high_fail = excluded.high_fail, items = excluded.items, prev_score = excluded.prev_score, prev_at = excluded.prev_at,
-        prev_fails = excluded.prev_fails, ignored = excluded.ignored, prev_items = excluded.prev_items, prev_admin = excluded.prev_admin, gone_at = NULL`),
+        prev_fails = excluded.prev_fails, ignored = excluded.ignored, prev_items = excluded.prev_items, gone_at = NULL`),
     hist: db.prepare('INSERT INTO history (target_id, at, run_id, state, score, pass, fail, high_fail, fails, score_state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'),
     idsOfVc: db.prepare('SELECT target_id, gone_at FROM latest WHERE vcenter_id = ?'),
     vcIds: db.prepare('SELECT DISTINCT vcenter_id FROM latest'),
@@ -107,7 +104,10 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
     runOne: db.prepare('SELECT * FROM runs WHERE id = ?'),
     runs: db.prepare('SELECT * FROM runs ORDER BY started DESC LIMIT 20'),
     lastSched: db.prepare("SELECT started FROM runs WHERE trigger = 'schedule' ORDER BY started DESC LIMIT 1"),
-    latestAll: db.prepare('SELECT * FROM latest'),
+    latestGoneAll: db.prepare('SELECT * FROM latest WHERE gone_at IS NOT NULL'),
+    liveOfVc: db.prepare('SELECT * FROM latest WHERE gone_at IS NULL AND vcenter_id = ?'),
+    // 범위 안 행의 id 만(항목 JSON 없이 — idx_latest_gone 이 덮는다) — health 의 점검한 대상 수
+    liveIds: db.prepare('SELECT target_id, vcenter_id FROM latest WHERE gone_at IS NULL'),
     // 범위 안 행만(dbg1 f1-3 — 범위 밖 행이 쌓여도 조회가 그 항목 JSON 을 읽지 않게 · idx_latest_gone) · 범위 밖은 이름 없이 수만 센다
     latestLive: db.prepare('SELECT * FROM latest WHERE gone_at IS NULL'),
     goneIds: db.prepare('SELECT target_id, vcenter_id FROM latest WHERE gone_at IS NOT NULL'),
@@ -117,7 +117,6 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
     latestOne: db.prepare('SELECT * FROM latest WHERE target_id = ?'),
     histOf: db.prepare('SELECT at, state, score, pass, fail, high_fail, score_state FROM history WHERE target_id = ? ORDER BY at DESC LIMIT 12'),
     // 집계 함수는 한 문장에 하나(루트 CLAUDE.md 성능 규칙 — MIN · MAX 단독은 색인 한 번).
-    count: db.prepare('SELECT COUNT(*) AS n FROM latest WHERE gone_at IS NULL'),
     lastAt: db.prepare('SELECT MAX(at) AS last FROM latest'),
   };
   let lastIngestAt = null;
@@ -143,8 +142,22 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
   const inScope = (scope) => (r) => !scope || scope.has(r.vcenter_id);
   /** 범위 안(gone_at 없음) 행 — 집계 · 항목별 · 기본 목록. */
   const rowsLive = (scope) => st.latestLive.all().filter(inScope(scope));
-  /** 범위 밖 · 뺀 대상을 보는 목록 거르기만 전부를 읽는다(관리자 · 드묾). */
-  const rowsAll = (scope) => st.latestAll.all().filter(inScope(scope));
+  /*
+   * 범위 밖 · 뺀 대상 목록 거르기 — 그 행만 읽는다(반증 R7: 모든 행을 읽어 범위 밖 3만에서 488ms).
+   *  · 'gone'    : DB 범위 밖(gone_at — SQL) + 설정이 범위를 좁힌 vCenter(끔 · 고른 대상만)의 범위 안 행(vCenter 로 SQL). 고른 대상 · 뺀 대상 판정은 부르는 쪽(eff).
+   *  · 'excluded': 설정의 뺀 대상 id 로 한 행씩(기본 키 · 최대 LIMITS.exclusions).
+   * 어느 쪽이든 부르는 쪽이 eff 로 같은 판정(gone · excluded)을 다시 걸러 — 결과는 모든 행을 읽고 거르는 것과 같다(시험이 무작위로 대조).
+   */
+  function rowsFor(stateF, scope, c) {
+    if (stateF === 'gone') {
+      const out = st.latestGoneAll.all();
+      for (const [vc, row] of Object.entries(c.cfg.vcenters)) if (row && row.mode !== 'all') out.push(...st.liveOfVc.all(vc));
+      return out.filter(inScope(scope));
+    }
+    const out = [];
+    for (const id of c.excl) { const r = st.latestOne.get(id); if (r) out.push(r); }
+    return out.filter(inScope(scope));
+  }
 
   /*
    * ── 조회 때의 판정(5축 점검 1-1 · 1-7 · 1-8 · 1-9) ──────────────────────────────────────────────
@@ -170,13 +183,14 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
       const s = summarize(applyExceptions(toRaw(r.items), exm, c.now), { admin: r.admin == null ? null : !!r.admin });
       Object.assign(out, { score: s.score, score_state: s.scoreState, pass: s.pass, fail: s.fail, na: s.na, unread: s.unread, exception: s.exception, high_fail: s.highFail });
     }
-    if (exm && r.prev_items && r.prev_items !== '[]') {
-      // 지난 판정은 **그 회차의** 관리자 여부로 센다(dbg1 a2 — 이번 회차의 값을 쓰면 관리자 아님이던 지난 회차에 점수가 생겼다).
-      // 기록이 없는 옛 행(prev_admin NULL)은 '모름' — 저장된 지난 점수가 없으면 점수를 만들어 내지 않는다.
-      const known = r.prev_admin === 1 || r.prev_admin === 0 || r.prev_admin === -1;
-      const ps = summarize(applyExceptions(toRaw(r.prev_items), exm, c.now), { admin: adminOfCode(r.prev_admin) });
-      const v = ps.scoreState === 'ok' ? ps.score : null;
-      out.prev_score = known || Number.isSafeInteger(r.prev_score) ? v : null;
+    // 지난 점수는 **저장된 지난 점수가 있을 때만** 예외를 얹어 다시 센다 · 없으면 null 그대로(dbg1 a2 · 반증 R2).
+    // 이번 회차의 관리자 여부로 다시 세면 관리자 아님이던 지난 회차에 점수가 생겼다. 예외는 원래 결과가 통과 · 실패인 항목에만 얹히고
+    // 판정 비율에서 판정으로 세므로(judge.js summarize) 판정 부족 · 관리자 아님 · 판정 없음을 점수로 바꾸지 못한다 — 저장된 지난 점수가
+    // 없던 회차는 예외를 얹어도 점수가 없다. 그래서 그 회차의 관리자 여부를 따로 적어 둘 필요가 없다(칸을 두면 옛 판으로 내려 깔았다
+    // 다시 올릴 때 낡은 값이 남아 같은 증상이 났다). 저장된 지난 점수가 있으면 그 회차는 관리자 아님이 아니었다(admin 모름으로 셈).
+    if (exm && r.prev_items && r.prev_items !== '[]' && Number.isSafeInteger(r.prev_score)) {
+      const ps = summarize(applyExceptions(toRaw(r.prev_items), exm, c.now), { admin: null });
+      out.prev_score = ps.scoreState === 'ok' ? ps.score : null;
     }
     return out;
   }
@@ -185,15 +199,24 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
   const prevResOf = (r, c) => new Map(applyExceptions(toRaw(r.prev_items), c.ex.get(r.target_id), c.now).map((i) => [i.id, i.result]));
   const counted = (r) => !r.excluded && !r.gone;
 
+  /*
+   * 점검한 대상 수(health.latestCount — 화면 '보안 서비스' 탭의 '점검한 대상 N대') — 현황 totals.targets(범위 없음)와 **같은 뜻**:
+   * DB 범위 안(gone_at 없음) · 설정 범위 안(끈 vCenter · 고르지 않은 대상 아님) · 뺀 대상 아님. 전 법인 수라 범위 계정에는 라우트가 가린다.
+   * (반증 R8: 주석은 '범위 안만' 인데 설정으로 범위 밖인 대상 · 뺀 대상까지 셌다.) id 두 칸만 읽고(항목 JSON 없음) 조회 캐시를 쓴다.
+   */
+  const targetCount = () => memoized('health-count', () => {
+    const c = viewCtx();
+    let n = 0;
+    for (const r of st.liveIds.all()) if (!c.excl.has(r.target_id) && !c.outOf(r.vcenter_id, r.target_id)) n += 1;
+    return n;
+  });
   function health() {
-    const c = st.count.get();
     const la = st.lastAt.get();
     let bytes = null;
     try { bytes = dbBytes(); } catch { bytes = null; }
     const cfg = loadCfg();
     const lr = st.runs.all()[0] || null;
-    // latestCount 는 범위 안 행만(범위 밖은 정리 전까지 남는다 — dbg1 f1-3)
-    return { app, pid: process.pid, startedAt, uptimeMs: now() - startedAt, latestCount: Number(c?.n || 0), lastIngestAt: lastIngestAt ?? intOrNull(la?.last), dbBytes: Number.isSafeInteger(bytes) ? bytes : null,
+    return { app, pid: process.pid, startedAt, uptimeMs: now() - startedAt, latestCount: targetCount(), lastIngestAt: lastIngestAt ?? intOrNull(la?.last), dbBytes: Number.isSafeInteger(bytes) ? bytes : null,
       historyDays: HISTORY_KEEP_DAYS, configRev: cfg.rev, enabled: cfg.enabled, lastRun: lr ? runView(lr) : null };
   }
   function runView(r) {
@@ -296,14 +319,12 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
     const prevFails = prevOk ? storedFailsOf(parseItems(prev.items)) : (prev?.prev_fails || '');
     // 지난 판정의 항목(원래 결과) — '새로 실패' · 예외를 얹은 지난 점수 · 못 읽은 대상의 지난 판정(5축 1-8)에 쓴다
     const prevItems = prevOk ? JSON.stringify(toRaw(prev.items).map((i) => ({ id: i.id, r: i.result, o: i.observed ?? null, ...(i.reason ? { why: i.reason } : {}) }))) : (prev?.prev_items || '[]');
-    // 그 지난 판정 회차의 관리자 여부(dbg1 a2) — 못 읽은 회차가 끼면 지난 판정의 것을 이어 간다 · 기록 없는 옛 행은 NULL(모름)
-    const prevAdmin = prevOk ? adminCode(prev.admin) : (Number.isSafeInteger(prev?.prev_admin) ? prev.prev_admin : null);
     const itemsJson = JSON.stringify(items.map((i) => ({ id: i.id, r: i.result, o: i.observed ?? null, ...(i.reason ? { why: i.reason } : {}) })));
     db.exec('BEGIN');
     try {
       st.upLatest.run(t.id, t.vcenterId, t.name, t.os, t.kind, t.guestOS, t.idStable ? 1 : 0, runId, at, ms, state, reason, admin == null ? null : (admin ? 1 : 0),
         sum?.score ?? null, sum?.scoreState ?? 'none', sum?.pass ?? null, sum?.fail ?? null, sum?.na ?? null, sum?.unread ?? null, sum?.exception ?? null, sum?.highFail ?? null,
-        itemsJson, prevScore, prevAt, prevFails, ignored, prevItems, prevAdmin);
+        itemsJson, prevScore, prevAt, prevFails, ignored, prevItems);
       st.hist.run(t.id, at, runId, state, sum?.score ?? null, sum?.pass ?? null, sum?.fail ?? null, sum?.highFail ?? null, failsOf(items), sum?.scoreState ?? '');
       db.exec('COMMIT');
     } catch (e) { try { db.exec('ROLLBACK'); } catch { /* 이미 끝남 */ } throw e; }
@@ -341,7 +362,8 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
     const c = viewCtx();
     const all = rowsLive(scope).map((r) => eff(r, c));
     const by = new Map();
-    const tot = { targets: 0, ok: 0, unread: 0, busy: 0, scored: 0, insufficient: 0, noAdmin: 0, highFail: 0, highFailTargets: 0, excluded: 0, gone: 0, unreadKnownHighFail: 0 };
+    // 읽은 대상(ok)은 점수 · 판정 부족 · 관리자 아님 · 점수 없음 넷 중 하나로만 센다 — ok = scored + insufficient + noAdmin + noScore(반증 R3 · 시험이 등식을 본다)
+    const tot = { targets: 0, ok: 0, unread: 0, busy: 0, scored: 0, insufficient: 0, noAdmin: 0, noScore: 0, highFail: 0, highFailTargets: 0, excluded: 0, gone: 0, unreadKnownHighFail: 0 };
     const reasons = {};
     const avg = { all: [0, 0], linux: [0, 0], windows: [0, 0] };
     const delta = [0, 0];
@@ -349,7 +371,7 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
       // 뺀 대상 · 점검 범위 밖은 어느 판정에도 넣지 않고 따로 센다(화면 글 '빼면 어느 판정에도 넣지 않고 따로 셉니다' 와 같은 규칙 — 5축 1-7)
       if (r.excluded) { tot.excluded += 1; continue; }
       if (r.gone) { tot.gone += 1; continue; }
-      const v = by.get(r.vcenter_id) || { vcenterId: r.vcenter_id, targets: 0, ok: 0, unread: 0, scored: 0, insufficient: 0, sum: 0, highFail: 0, highFailTargets: 0 };
+      const v = by.get(r.vcenter_id) || { vcenterId: r.vcenter_id, targets: 0, ok: 0, unread: 0, scored: 0, insufficient: 0, noScore: 0, sum: 0, highFail: 0, highFailTargets: 0 };
       by.set(r.vcenter_id, v);
       tot.targets += 1; v.targets += 1;
       if (r.state === 'ok') { tot.ok += 1; v.ok += 1; }
@@ -364,6 +386,8 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
       }
       if (r.state === 'ok' && r.score_state === 'insufficient') { tot.insufficient += 1; v.insufficient += 1; }
       if (r.state === 'ok' && r.score_state === 'noadmin') { tot.noAdmin += 1; v.insufficient += 1; }
+      // 점수 없음 — 판정할 항목이 없다(전부 해당 없음 · 판정한 항목이 전부 예외). 어느 칸에도 세어지지 않던 것(반증 R3)
+      if (r.state === 'ok' && r.score_state === 'none') { tot.noScore += 1; v.noScore += 1; }
       if (r.state === 'ok' && r.high_fail > 0) { tot.highFail += r.high_fail; tot.highFailTargets += 1; v.highFail += r.high_fail; v.highFailTargets += 1; }
     }
     // 범위 밖 행 — 항목 JSON 없이 수만(뺀 대상이면 뺀 대상으로 — 예전과 같은 순서)
@@ -377,7 +401,7 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
       unreadReasons: Object.entries(reasons).sort((x, y) => y[1] - x[1]).slice(0, 20).map(([reason, n]) => ({ reason, n })),
       avg: { all: mean(avg.all), linux: mean(avg.linux), windows: mean(avg.windows), linuxN: avg.linux[1], windowsN: avg.windows[1] },
       delta: delta[1] ? Math.round((delta[0] / delta[1]) * 10) / 10 : null,
-      byVcenter: [...by.values()].map((v) => ({ vcenterId: v.vcenterId, targets: v.targets, ok: v.ok, unread: v.unread, scored: v.scored, insufficient: v.insufficient,
+      byVcenter: [...by.values()].map((v) => ({ vcenterId: v.vcenterId, targets: v.targets, ok: v.ok, unread: v.unread, scored: v.scored, insufficient: v.insufficient, noScore: v.noScore,
         avg: v.scored ? Math.round(v.sum / v.scored) : null, highFail: v.highFail, highFailTargets: v.highFailTargets }))
         .sort((x, y) => (x.avg ?? 101) - (y.avg ?? 101) || x.vcenterId.localeCompare(y.vcenterId)),
       lastRun: (() => { const r = st.runs.all()[0]; return r ? runView(r) : null; })(),
@@ -430,7 +454,7 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
     const vc = p.vcenterId ? String(p.vcenterId) : null;
     const q = p.q ? cleanValue(p.q).slice(0, 80).toLowerCase() : '';
     const stateF = ['ok', 'unread', 'busy', 'highfail', 'insufficient', 'noadmin', 'excluded', 'gone'].includes(p.state) ? p.state : null;
-    let rows = stateF === 'excluded' || stateF === 'gone' ? rowsAll(scope) : rowsLive(scope);
+    let rows = stateF === 'excluded' || stateF === 'gone' ? rowsFor(stateF, scope, c) : rowsLive(scope);
     if (vc) rows = rows.filter((r) => r.vcenter_id === vc);
     if (q) rows = rows.filter((r) => r.name.toLowerCase().includes(q));
     rows = rows.map((r) => eff(r, c));
