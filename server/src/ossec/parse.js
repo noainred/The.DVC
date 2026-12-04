@@ -37,7 +37,9 @@ export function parseOutput(stdout, { os, nonce }) {
     return out.items[id];
   };
   for (const full of lines.slice(0, LINES_MAX)) {
-    const line = full.slice(0, LINE_MAX_CHARS);
+    // 줄 머리의 BOM(U+FEFF)을 뗀다 — Windows PowerShell 이 리디렉션 출력 맨 앞에 붙이면 머리 줄을 못 찾아 Windows 대상 전부가 못 읽음이 된다
+    // (붙는지는 실기로 확인하지 못함 — 방어 · dbg1 f1-11). 길이를 자른 뒤 앵커 있는 짧은 반복만.
+    const line = full.slice(0, LINE_MAX_CHARS).replace(/^\uFEFF{1,4}/, '');
     if (!line.startsWith('OSSEC1 ')) { if (line.trim()) out.ignored += 1; continue; }
     const rest = line.slice(7);
     const kind = rest.slice(0, 2);

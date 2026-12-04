@@ -514,7 +514,9 @@ test('S-10 ⑧ 오프라인 — verifyCli(같은 판정) 종료 코드 0/1/2 와
   // install.sh 가 실제로 이 함수를 부르고, 런타임을 지우기 전에 부른다
   const sh = fs.readFileSync(path.join(ROOT, 'packaging/offline/install.sh'), 'utf8');
   assert.ok(sh.indexOf('verify_release_package "$PREFIX"') > 0);
-  assert.ok(sh.indexOf('verify_release_package "$PREFIX"') < sh.indexOf('rm -rf "$PREFIX/runtime/node"'), '기존 런타임(신뢰 기준)을 지우기 전에 확인한다');
+  // dbg2: 옛 런타임은 rename 으로 작업 폴더로 옮긴 뒤 지운다 — 그 첫 동작보다 앞
+  assert.ok(sh.indexOf('mv -T -- "$PREFIX/runtime" ./runtime.old') > 0);
+  assert.ok(sh.indexOf('verify_release_package "$PREFIX"') < sh.indexOf('mv -T -- "$PREFIX/runtime" ./runtime.old'), '기존 런타임(신뢰 기준)을 옮기기 전에 확인한다');
   const bp = fs.readFileSync(path.join(ROOT, 'packaging/offline/build-package.sh'), 'utf8');
   assert.match(bp, /release-verify-lib\.sh/);
   assert.match(bp, /release-verify\.sh" "\$APP\/release-verify\.sh"/);

@@ -53,10 +53,10 @@ T=""
 if command -v timeout >/dev/null 2>&1; then T="timeout 20"; fi
 o "H nonce=$N pid=$$ os=linux uid=$U v=1"
 
-# L-AC-01 empty password accounts: names and count only (no hashes)
+# L-AC-01 empty password accounts: names and count only (no hashes). only lines with a name (a blank line is not an account)
 if [ -r /etc/shadow ]; then
-  o "V L-AC-01 count $(awk -F: '$2==""{c++} END{print c+0}' /etc/shadow 2>/dev/null)"
-  o "V L-AC-01 names $(awk -F: '$2==""{print $1}' /etc/shadow 2>/dev/null | head -n 20 | tr '\n' ' ')"
+  o "V L-AC-01 count $(awk -F: '$1!="" && $2==""{c++} END{print c+0}' /etc/shadow 2>/dev/null)"
+  o "V L-AC-01 names $(awk -F: '$1!="" && $2==""{print $1}' /etc/shadow 2>/dev/null | head -n 20 | tr '\n' ' ')"
 else o "E L-AC-01 perm"; fi
 
 # L-AC-03 lockout module and deny
@@ -65,9 +65,15 @@ if [ -d /etc/pam.d ]; then
   MOD=$(printf '%s\n' "$PF" | grep -oE 'pam_(faillock|tally2|tally)' | head -n 1)
   if [ -z "$MOD" ]; then MOD=none; fi
   o "V L-AC-03 module $MOD"
-  o "V L-AC-03 pam_deny $(printf '%s\n' "$PF" | grep -oE 'deny=[0-9]+' | head -n 1 | cut -d= -f2)"
+  PD=$(printf '%s\n' "$PF" | grep -oE 'deny=[0-9]+' | head -n 1 | cut -d= -f2)
+  o "V L-AC-03 pam_deny $PD"
   if [ -r /etc/security/faillock.conf ]; then
-    o "V L-AC-03 conf_deny $(grep -E '^[[:space:]]*deny[[:space:]]*=' /etc/security/faillock.conf 2>/dev/null | tail -n 1 | cut -d= -f2 | tr -d ' \t')"
+    # pam_faillock reads 'name = value' and 'name value' (the '=' is optional), drops a trailing comment ('deny = 10 # note'),
+    # and the last line wins - read the same way. a value that is there but not a number is unread, not the default 3
+    # (only when the pam line has no deny - the pam line wins over the file)
+    CD=$(grep -E '^[[:space:]]*deny([[:space:]]|=|$)' /etc/security/faillock.conf 2>/dev/null | tail -n 1 | tr -d '\r' | sed -e 's/#.*//' -e 's/^[[:space:]]*deny[[:space:]=]*//' -e 's/[[:space:]]*$//')
+    if [ -z "$CD" ] || printf '%s\n' "$CD" | grep -qxE '[0-9]+'; then o "V L-AC-03 conf_deny $CD"
+    elif [ -z "$PD" ]; then o "E L-AC-03 fail"; fi
   fi
 else o "E L-AC-03 nocmd"; fi
 
@@ -92,8 +98,9 @@ if [ -e /etc/shadow ]; then o "V L-FS-02 stat $(stat -c '%U %G %a' /etc/shadow 2
 
 # L-SV-01 cleartext remote service ports (only these five are reported)
 TL=""
-if command -v ss >/dev/null 2>&1; then P=$($T ss -ltn 2>/dev/null); R=$?; TL=ss
-elif command -v netstat >/dev/null 2>&1; then P=$($T netstat -ltn 2>/dev/null); R=$?; TL=netstat; fi
+# -p adds the listening process name when it can be read (root); without it the listing is the same as before
+if command -v ss >/dev/null 2>&1; then P=$($T ss -ltnp 2>/dev/null); R=$?; TL=ss
+elif command -v netstat >/dev/null 2>&1; then P=$($T netstat -ltnp 2>/dev/null); R=$?; TL=netstat; fi
 if [ -z "$TL" ]; then o "E L-SV-01 nocmd"
 elif [ "$R" != "0" ]; then o "E L-SV-01 fail"
 elif ! command -v awk >/dev/null 2>&1; then o "E L-SV-01 nocmd"
@@ -102,7 +109,9 @@ else
   # '-' = none of the five; the judge treats a missing bad field as unread (a broken pipe must not read as pass)
   # count the listening sockets that were parsed - zero means the listing was not understood (not 'no cleartext ports')
   LC=$(printf '%s\n' "$P" | awk '{for(i=1;i<=NF;i++) if ($i ~ /[:.][0-9]+$/) {n++; break}} END {print n+0}')
-  B=$(printf '%s\n' "$P" | awk '{for(i=1;i<=NF;i++) if ($i ~ /[:.][0-9]+$/) {print $i; break}}' | sed 's/.*[:.]//' | grep -xE '21|23|512|513|514' | sort -un | tr '\n' ' ')
+  # 514/tcp is also syslog over tcp: when the listener is known to be rsyslogd / syslog-ng it is not the rsh service.
+  # when the process name cannot be read the port is reported as before
+  B=$(printf '%s\n' "$P" | awk '{a=""; for(i=1;i<=NF;i++) if ($i ~ /[:.][0-9]+$/) {a=$i; break}; if (a=="") next; sub(/.*[:.]/, "", a); if (a=="514" && ($0 ~ /users:[(][(]"(rsyslogd|syslog-ng)"/ || $0 ~ "[0-9]+/(rsyslogd|syslog-ng)")) next; print a}' | grep -xE '21|23|512|513|514' | sort -un | tr '\n' ' ')
   if [ -z "$B" ]; then B=-; fi
   o "V L-SV-01 listen $LC"
   o "V L-SV-01 bad $B"
@@ -140,27 +149,29 @@ export function buildLinuxScript({ nonce }) {
 }
 
 /* ── Windows(PowerShell 파일 + 그것을 부르는 .bat) ───────────────────────────────────────── */
+// 도우미 함수 이름은 모두 'Ossec' 접두 — PowerShell 의 명령 우선순위는 별칭 > 함수 > cmdlet 이고 이름은 대소문자를 가리지 않는다.
+// 예전 이름 RV 는 기본 별칭 rv(Remove-Variable)에 가려져 레지스트리 항목이 늘 '못 읽음' 이었다(점검 R1). 시험이 기본 별칭 표와 대조한다.
 const WIN_PS1_BODY = String.raw`$ErrorActionPreference = 'Stop'
 try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch {}
-function O([string]$s) { [Console]::Out.WriteLine('OSSEC1 ' + $s) }
-function V([string]$id, [string]$k, $v) { $t = [string]$v; $t = $t -replace '[\r\n\t]', ' '; if ($t.Length -gt 300) { $t = $t.Substring(0, 300) }; O ('V ' + $id + ' ' + $k + ' ' + $t) }
-function E([string]$id, [string]$code) { O ('E ' + $id + ' ' + $code) }
-function NA([string]$id) { O ('N ' + $id) }
-function Q([string]$cls, [string]$flt) {
+function OssecOut([string]$s) { [Console]::Out.WriteLine('OSSEC1 ' + $s) }
+function OssecVal([string]$id, [string]$k, $v) { $t = [string]$v; $t = $t -replace '[\r\n\t]', ' '; if ($t.Length -gt 300) { $t = $t.Substring(0, 300) }; OssecOut ('V ' + $id + ' ' + $k + ' ' + $t) }
+function OssecErr([string]$id, [string]$code) { OssecOut ('E ' + $id + ' ' + $code) }
+function OssecNA([string]$id) { OssecOut ('N ' + $id) }
+function OssecQuery([string]$cls, [string]$flt) {
   if (Get-Command Get-CimInstance -ErrorAction SilentlyContinue) {
     if ($flt) { return Get-CimInstance -ClassName $cls -Filter $flt } else { return Get-CimInstance -ClassName $cls }
   }
   if ($flt) { return Get-WmiObject -Class $cls -Filter $flt } else { return Get-WmiObject -Class $cls }
 }
-function RV([string]$path, [string]$name) {
+function OssecReg([string]$path, [string]$name) {
   try { $k = Get-ItemProperty -LiteralPath $path -ErrorAction Stop } catch { return 'nokey' }
   if ($k.PSObject.Properties[$name]) { return [string]$k.$name } else { return 'absent' }
 }
-function EP($d) { return [int64](($d.ToUniversalTime()) - (New-Object DateTime 1970, 1, 1, 0, 0, 0, ([DateTimeKind]::Utc))).TotalSeconds }
+function OssecEpoch($d) { return [int64](($d.ToUniversalTime()) - (New-Object DateTime 1970, 1, 1, 0, 0, 0, ([DateTimeKind]::Utc))).TotalSeconds }
 
 $mx = $null; $got = $false
 try { $mx = New-Object System.Threading.Mutex($false, 'Global\PortalOssecCheck'); try { $got = $mx.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $got = $true } } catch { $got = $true }
-if (-not $got) { O ('H nonce=' + $N + ' busy=1'); exit 0 }
+if (-not $got) { OssecOut ('H nonce=' + $N + ' busy=1'); exit 0 }
 # self-deadline: a hung WMI / secedit call must not hold the global mutex forever (next runs would all be busy).
 # a hidden helper ends this process after 300 s; the mutex is then abandoned and the next run takes it (AbandonedMutexException above).
 $wd = $null
@@ -170,10 +181,10 @@ try {
   try { (Get-Process -Id $PID).PriorityClass = 'BelowNormal' } catch {}
   $adm = $false
   try { $adm = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) } catch {}
-  O ('H nonce=' + $N + ' pid=' + $PID + ' os=windows admin=' + [int]$adm + ' v=1')
+  OssecOut ('H nonce=' + $N + ' pid=' + $PID + ' os=windows admin=' + [int]$adm + ' v=1')
 
   # W-AC-01 built-in guest (SID ...-501)
-  try { $g = @(Q 'Win32_UserAccount' "LocalAccount=True AND SID LIKE '%-501'"); if ($g.Count -gt 0) { V 'W-AC-01' 'disabled' ([int][bool]$g[0].Disabled) } else { NA 'W-AC-01' } } catch { E 'W-AC-01' 'fail' }
+  try { $g = @(OssecQuery 'Win32_UserAccount' "LocalAccount=True AND SID LIKE '%-501'"); if ($g.Count -gt 0) { OssecVal 'W-AC-01' 'disabled' ([int][bool]$g[0].Disabled) } else { OssecNA 'W-AC-01' } } catch { OssecErr 'W-AC-01' 'fail' }
 
   # W-AC-03/05 local security policy (export to a temp file, read two lines, delete)
   $inf = Join-Path $env:windir ('Temp\portal-ossec-' + $N + '.inf')
@@ -183,48 +194,48 @@ try {
       $lines = @(Get-Content -LiteralPath $inf)
       $lc = $lines | Where-Object { $_ -match '^\s*LockoutBadCount\s*=' } | Select-Object -First 1
       $pc = $lines | Where-Object { $_ -match '^\s*PasswordComplexity\s*=' } | Select-Object -First 1
-      if ($lc) { V 'W-AC-03' 'lockout' (($lc -split '=', 2)[1].Trim()) } else { V 'W-AC-03' 'lockout' '' }
-      if ($pc) { V 'W-AC-05' 'complexity' (($pc -split '=', 2)[1].Trim()) } else { V 'W-AC-05' 'complexity' '' }
-    } else { E 'W-AC-03' 'perm'; E 'W-AC-05' 'perm' }
-  } catch { E 'W-AC-03' 'fail'; E 'W-AC-05' 'fail' }
+      if ($lc) { OssecVal 'W-AC-03' 'lockout' (($lc -split '=', 2)[1].Trim()) } else { OssecVal 'W-AC-03' 'lockout' '' }
+      if ($pc) { OssecVal 'W-AC-05' 'complexity' (($pc -split '=', 2)[1].Trim()) } else { OssecVal 'W-AC-05' 'complexity' '' }
+    } else { OssecErr 'W-AC-03' 'perm'; OssecErr 'W-AC-05' 'perm' }
+  } catch { OssecErr 'W-AC-03' 'fail'; OssecErr 'W-AC-05' 'fail' }
   finally { Remove-Item -LiteralPath $inf -Force -ErrorAction SilentlyContinue }
 
   # W-AC-04 blank password use limited to console
-  try { V 'W-AC-04' 'value' (RV 'HKLM:\SYSTEM\CurrentControlSet\Control\Lsa' 'LimitBlankPasswordUse') } catch { E 'W-AC-04' 'fail' }
+  try { OssecVal 'W-AC-04' 'value' (OssecReg 'HKLM:\SYSTEM\CurrentControlSet\Control\Lsa' 'LimitBlankPasswordUse') } catch { OssecErr 'W-AC-04' 'fail' }
 
   # W-RD-01 remote desktop allowed and NLA (local and policy)
   try {
     $ts = 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server'
     $pol = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services'
-    V 'W-RD-01' 'deny' (RV $ts 'fDenyTSConnections')
-    V 'W-RD-01' 'deny_policy' (RV $pol 'fDenyTSConnections')
-    V 'W-RD-01' 'nla' (RV ($ts + '\WinStations\RDP-Tcp') 'UserAuthentication')
-    V 'W-RD-01' 'nla_policy' (RV $pol 'UserAuthentication')
-  } catch { E 'W-RD-01' 'fail' }
+    OssecVal 'W-RD-01' 'deny' (OssecReg $ts 'fDenyTSConnections')
+    OssecVal 'W-RD-01' 'deny_policy' (OssecReg $pol 'fDenyTSConnections')
+    OssecVal 'W-RD-01' 'nla' (OssecReg ($ts + '\WinStations\RDP-Tcp') 'UserAuthentication')
+    OssecVal 'W-RD-01' 'nla_policy' (OssecReg $pol 'UserAuthentication')
+  } catch { OssecErr 'W-RD-01' 'fail' }
 
   # W-SV-01 SMBv1
   try {
-    if (Get-Command Get-SmbServerConfiguration -ErrorAction SilentlyContinue) { V 'W-SV-01' 'smb1' ([int][bool](Get-SmbServerConfiguration).EnableSMB1Protocol); V 'W-SV-01' 'source' 'cmdlet' }
-    else { V 'W-SV-01' 'smb1' (RV 'HKLM:\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters' 'SMB1'); V 'W-SV-01' 'source' 'registry' }
-  } catch { E 'W-SV-01' 'fail' }
+    if (Get-Command Get-SmbServerConfiguration -ErrorAction SilentlyContinue) { OssecVal 'W-SV-01' 'smb1' ([int][bool](Get-SmbServerConfiguration).EnableSMB1Protocol); OssecVal 'W-SV-01' 'source' 'cmdlet' }
+    else { OssecVal 'W-SV-01' 'smb1' (OssecReg 'HKLM:\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters' 'SMB1'); OssecVal 'W-SV-01' 'source' 'registry' }
+  } catch { OssecErr 'W-SV-01' 'fail' }
 
   # W-PT-01 latest update install date (target clock)
   try {
     $h = Get-HotFix | Where-Object { $_.InstalledOn } | Sort-Object InstalledOn -Descending | Select-Object -First 1
-    if ($h) { V 'W-PT-01' 'last' (EP $h.InstalledOn); V 'W-PT-01' 'kb' $h.HotFixID } else { V 'W-PT-01' 'last' '' }
-    V 'W-PT-01' 'now' (EP (Get-Date))
-  } catch { E 'W-PT-01' 'fail' }
+    if ($h) { OssecVal 'W-PT-01' 'last' (OssecEpoch $h.InstalledOn); OssecVal 'W-PT-01' 'kb' $h.HotFixID } else { OssecVal 'W-PT-01' 'last' '' }
+    OssecVal 'W-PT-01' 'now' (OssecEpoch (Get-Date))
+  } catch { OssecErr 'W-PT-01' 'fail' }
 
   # W-PT-02 build number and product type
-  try { $os = @(Q 'Win32_OperatingSystem' '')[0]; V 'W-PT-02' 'build' $os.BuildNumber; V 'W-PT-02' 'producttype' $os.ProductType } catch { E 'W-PT-02' 'fail' }
+  try { $os = @(OssecQuery 'Win32_OperatingSystem' '')[0]; OssecVal 'W-PT-02' 'build' $os.BuildNumber; OssecVal 'W-PT-02' 'producttype' $os.ProductType } catch { OssecErr 'W-PT-02' 'fail' }
 
   # W-AV-01 Defender running mode and real-time protection
   try {
-    if (Get-Command Get-MpComputerStatus -ErrorAction SilentlyContinue) { $s = Get-MpComputerStatus; V 'W-AV-01' 'mode' $s.AMRunningMode; V 'W-AV-01' 'rtp' ([int][bool]$s.RealTimeProtectionEnabled) }
-    else { E 'W-AV-01' 'nocmd' }
-  } catch { E 'W-AV-01' 'fail' }
+    if (Get-Command Get-MpComputerStatus -ErrorAction SilentlyContinue) { $s = Get-MpComputerStatus; OssecVal 'W-AV-01' 'mode' $s.AMRunningMode; OssecVal 'W-AV-01' 'rtp' ([int][bool]$s.RealTimeProtectionEnabled) }
+    else { OssecErr 'W-AV-01' 'nocmd' }
+  } catch { OssecErr 'W-AV-01' 'fail' }
 
-  O 'END'
+  OssecOut 'END'
 } finally { if ($wd) { try { $wd.Kill() } catch {} }; if ($mx) { try { $mx.ReleaseMutex() } catch {} } }
 `;
 

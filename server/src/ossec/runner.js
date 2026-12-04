@@ -17,12 +17,12 @@ import { store } from '../store.js';
 import { morefOf } from '../vcenter/registry.js';
 import { directCollectSkipReason } from '../vcenter/collectTarget.js';
 import { VimSoapClient, runGuestScript } from '../gpu/guestops.js';
-import { loadGpuGuestSettings, resolveVmCreds } from '../gpu/settings.js';
-import { createAuthBreaker, runWithBreakerWarmup } from '../util/authGuard.js';
+import { loadGpuGuestSettings, resolveVmCreds, gpuGuestSettingsLoadError } from '../gpu/settings.js';
+import { createAuthBreaker, runWithBreakerWarmup, isUnreadStop } from '../util/authGuard.js';
 import { vcAuthGuard, isVcAuthError } from '../vcenter/restClient.js';
 import { gpuAuthGuard, isGpuAuthError, guestAccountStopDev } from '../gpu/sshCollect.js';
 import { isMockMode } from '../mock/demo/flags.js';
-import { normalizeConfig, selectTargets, scheduleDue } from './config.js';
+import { normalizeConfig, selectTargets, scheduleDue, nextScheduledAt } from './config.js';
 import { buildLinuxScript, buildWindowsScript, newNonce } from './script.js';
 import { ossecCall as rawOssecCall, UNAVAILABLE_CODES, NOT_INSTALLED, MODE_CHANGED } from './client.js';
 import { ossecMode } from './mode.js';
@@ -32,7 +32,7 @@ import { DAY_OFFSET_MIN } from '../util/dayKey.js';   // 포탈 시각(주기 �
 
 export const RUN_MAX_MS = 6 * 3_600_000;
 /** 바깥 의존(게스트 작업 · 계정 · 인벤토리) — 시험이 가짜로 바꿔 실제 경로(계정 고르기 · 정지 · 차단기 · 분류)를 본다. */
-const REAL_DEPS = Object.freeze({ VimSoapClient, runGuestScript, loadGpuGuestSettings, resolveVmCreds, loadVcenterConfig, getSnapshot: () => store.get(), isMockMode });
+const REAL_DEPS = Object.freeze({ VimSoapClient, runGuestScript, loadGpuGuestSettings, gpuGuestSettingsLoadError, resolveVmCreds, loadVcenterConfig, getSnapshot: () => store.get(), isMockMode });
 let deps = REAL_DEPS;
 /** 시험 전용. */
 export function _setRunnerDepsForTest(over = null) { deps = over ? { ...REAL_DEPS, ...over } : REAL_DEPS; credTrips.clear(); }
@@ -42,8 +42,17 @@ export const VC_PARALLEL = 4;
 const isWin = (v) => /windows/i.test(String(v?.guestOS || ''));
 
 /** 대상 id — 바뀌지 않는 식별자(instanceUuid)가 있으면 그것(설계 §10 D-22), 없으면 VM id(재등록 · 이동 때 바뀔 수 있다 — idStable:false). */
-/** 대상 id 조각 — 안전 글자([A-Za-z0-9._:@-])는 그대로, 나머지는 코드 포인트마다 %XX(대리 쌍도 온전히). */
-export const idPart = (s) => Array.from(String(s ?? ''), (ch) => (/^[A-Za-z0-9._:@-]$/.test(ch) ? ch : encodeURIComponent(ch))).join('');
+/**
+ * 대상 id 조각 — 안전 글자([A-Za-z0-9._:@-])는 그대로, 나머지는 코드 포인트마다 %XX(대리 쌍도 온전히).
+ * 짝 없는 대리 문자(U+D800~DFFF 하나)는 encodeURIComponent 가 URIError 를 던진다(점검 R7 — 그 vCenter 하나 때문에 후보 만들기 전체가 던져
+ * 정상 vCenter 의 대상까지 사라졌다) → `%uXXXX`. 정상 인코딩은 %XX(16진 두 자리)뿐이고 글자 '%' 자신은 %25 가 되므로 다른 id 와 겹치지 않는다.
+ */
+const loneSurrogate = (ch) => ch.length === 1 && ch.charCodeAt(0) >= 0xd800 && ch.charCodeAt(0) <= 0xdfff;
+export const idPart = (s) => Array.from(String(s ?? ''), (ch) => {
+  if (/^[A-Za-z0-9._:@-]$/.test(ch)) return ch;
+  if (loneSurrogate(ch)) return `%u${ch.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}`;
+  return encodeURIComponent(ch);
+}).join('');
 export function targetIdOf(v) {
   const iu = String(v?.instanceUuid || '');
   // instanceUuid 는 vCenter 가 정하는 불투명 값이다 — 실제는 16진 UUID, 목(mock)은 사이트 글자가 섞인다. 글자 범위만 좁게 본다(구분자 | · 공백 · 따옴표 불가).
@@ -59,12 +68,18 @@ export const vcenterList = (demo = deps.isMockMode()) => (demo
   : (deps.loadVcenterConfig().vcenters || []));
 
 /**
- * 후보 — 이 포탈이 직접 수집하는 vCenter 의 VM(템플릿 제외). 위임 · 끈 vCenter 의 VM 은 수만 센다.
- * @returns {{ candidates: object[], delegated: number, notDirect: number }}
+ * vSphere 가 관리하는 시스템 VM(vCLS — 고객이 로그온할 수 없다)인가. 판정은 `veeam/backupStatus.js isSystemVm` 의 이름 규칙과 같다(이름이 vCLS 로 시작 · 대소문자 무시).
+ * 점검 R11: 후보에 넣으면 공용 계정이 거부되고, 이름이 이어진 vCLS 셋이 연속 거부 3번으로 회로 차단기를 끊어 그 계정의 남은 대상이 전부 건너뛰고
+ * 계정 정지 · 30분 식힘이 됐다. 스냅샷 VM 에는 managedBy 칸이 없다(vmcfg 캐시에만 — 그래서 이름으로만 본다).
+ */
+export const isSystemVm = (v) => /^vcls/i.test(String(v?.name || ''));
+/**
+ * 후보 — 이 포탈이 직접 수집하는 vCenter 의 VM(템플릿 · vCLS 시스템 VM 제외). 위임 · 끈 vCenter 의 VM 은 수만 센다.
+ * @returns {{ candidates: object[], delegated: number, notDirect: number, system: number }}
  */
 export function buildCandidates(snap = deps.getSnapshot(), vcenters = vcenterList()) {
   const reasonOf = new Map(vcenters.map((vc) => [vc.id, directCollectSkipReason(vc)]));
-  let delegated = 0; let notDirect = 0;
+  let delegated = 0; let notDirect = 0; let system = 0;
   const candidates = [];
   for (const v of snap.vms || []) {
     if (v.template) continue;
@@ -72,11 +87,12 @@ export function buildCandidates(snap = deps.getSnapshot(), vcenters = vcenterLis
     const why = reasonOf.get(v.vcenterId);
     if (why === 'site') { delegated += 1; continue; }
     if (why) { notDirect += 1; continue; }
+    if (isSystemVm(v)) { system += 1; continue; }
     const { id, idStable } = targetIdOf(v);
     candidates.push({ id, idStable, vmId: v.id, vcenterId: v.vcenterId, name: String(v.name || v.id), os: isWin(v) ? 'windows' : 'linux', guestOS: String(v.guestOS || ''),
       host: v.host || '', powerState: v.powerState, toolsStatus: v.toolsStatus, collectable: v.powerState === 'POWERED_ON' });
   }
-  return { candidates, delegated, notDirect };
+  return { candidates, delegated, notDirect, system };
 }
 
 const state = { running: null, starting: false, last: null, unfinishedVc: new Set() };
@@ -121,7 +137,40 @@ function stillBound(run) {
  * 계정을 고치면(암호가 바뀌면) 지문이 달라 바로 시도한다.
  */
 const CRED_COOLDOWN_MS = 30 * 60_000;
-const credTrips = new Map();   // 지문 → 끊긴 시각
+const credTrips = new Map();   // 지문 → 끊긴 시각(이 프로세스)
+/**
+ * 점검 R14: 식힘을 프로세스 메모리에만 두면 포탈 재시작 뒤 수동 회차가 같은 계정으로 다시 3번을 시도했다. 차단기가 끊길 때 이미 디스크에 남기는
+ * 계정 단위 정지 기록(`gpuAuthGuard` · id `acct|<vCenter>|<계정>` — 자격 지문은 authGuard 가 저장한다 · 여기서 새로 저장하지 않는다)을 읽어,
+ * 같은 자격(지문 일치 — 암호가 바뀌면 null)이 30분 안에 끊긴 적이 있으면 식힘으로 본다. 계정 단위 기록은 차단기가 끊길 때만 쓰인다
+ * (이 실행기 · 게스트 조사 · OS 판별 — 모두 '연속 거부 N회'). 기록 파일을 못 읽는 동안의 '모름'(unread)은 끊김으로 세지 않는다.
+ */
+function diskTripAt(creds, vcIds) {
+  let at = null;
+  for (const vcId of vcIds) {
+    let rec = null;
+    try { rec = gpuAuthGuard.peekAuthStop(guestAccountStopDev(vcId, creds)); } catch { rec = null; }
+    if (!rec || isUnreadStop(rec) || !Number.isFinite(rec.at)) continue;
+    if (at == null || rec.at > at) at = rec.at;
+  }
+  return at;
+}
+/**
+ * 2회차 R2-M4: 계정 문 · 회로 차단기 · 식힘(메모리)의 **계정 키** — 같은 AD 계정을 vCenter 마다 다른 표기로 넣어도(`CORP\svc` · `corp\svc` · `svc@corp.local`)
+ * 한 계정으로 센다(예전에는 표기마다 차단기 예산 3번이 따로라 한 회차에 3 × 표기 수 번 거부가 쌓였다 — 반증 재현 9번).
+ * 소문자 · `도메인\이름` 과 `이름@도메인` 은 이름 부분만(NetBIOS · DNS 도메인 표기는 서로 맞출 수 없다 — 이름 + 암호가 같으면 같은 문으로 묶는 것은
+ * 보수적이다: 다른 계정이 묶이면 직렬화가 늘 뿐 거부는 늘지 않는다). **게스트에 보내는 계정 · 디스크의 정지 기록 id(`guestAccountStopDev`)는 원래 표기 그대로**다.
+ */
+export function acctKeyUser(u) {
+  let s = String(u ?? '').trim().toLowerCase();
+  const bs = s.lastIndexOf('\\');
+  if (bs >= 0) s = s.slice(bs + 1);
+  const at = s.lastIndexOf('@');
+  if (at > 0) s = s.slice(0, at);
+  return s;
+}
+const acctKeyOf = (creds) => crypto.createHash('sha256').update(`${acctKeyUser(creds?.username)}\u0000${creds?.password ?? ''}`).digest('hex');
+/** 게스트 계정 설정을 회차 도중 다시 읽는 간격(2회차 R2-M2) — vCenter 시작 · 계정 거부 때는 바로 다시 읽는다. 읽기는 동기 파일 읽기 + 복호라 대상마다 하지 않는다. */
+export const GSET_REFRESH_MS = 60_000;
 /** 실행 상태(화면 · 라우트). */
 export function runnerStatus() {
   const r = state.running;
@@ -132,12 +181,23 @@ export function runnerStatus() {
  * 회차 하나를 시작한다(백그라운드). 이미 돌고 있으면 409 성격의 { ok:false, reason:'busy' }.
  * @param {{ trigger:'manual'|'schedule', actor?:string, targetIds?:string[]|null, now?:()=>number }} o
  */
-export async function startRun({ trigger = 'manual', actor = '', targetIds = null, now = () => Date.now(), expectMode = null } = {}) {
+export async function startRun({ trigger = 'manual', actor = '', targetIds = null, now = () => Date.now(), expectMode = null, sendPresence = true } = {}) {
   // 가드는 **동기로 먼저** 세운다 — 아래 await(설정 읽기 · 회차 기록) 사이에 두 번째 요청이 끼어 둘 다 시작하던 틈(동시 클릭 · 주기와 수동이 겹침)
   if (state.running || state.starting) return { ok: false, reason: 'busy', runId: state.running?.id ?? null };
   // 주기 확인(ossecTick)이 본 길과 지금의 길이 다르면 시작하지 않는다 — 다른 서비스의 주기 설정으로 이 서비스에 회차를 만들지 않게(반증 3b-2).
   // starting 을 세우기 **전에** 본다(세운 뒤 돌아가면 가드가 영원히 남는다 — 시험이 잡았다).
   if (expectMode && expectMode !== ossecMode().mode) return { ok: false, reason: 'mode-changed', runId: null };
+  // 점검 R13 · R6: 등록부 · 게스트 계정 설정을 못 읽었으면 회차를 시작하지 않는다(데모는 둘 다 쓰지 않는다).
+  //  · 등록부: 대상 0 인 주기 회차가 기록돼 그 주 슬롯이 소진됐다.
+  //  · 계정 설정(손상 · 읽기 오류 · 손상 보존본만 — gpuGuestSettingsLoadError): 빈 설정으로 읽혀 전 대상에 '게스트 계정 없음' 을 새로 넣어 지난 판정을 덮었다.
+  if (!deps.isMockMode()) {
+    let regErr = false;
+    try { regErr = !!deps.loadVcenterConfig().readError; } catch { regErr = true; }
+    if (regErr) return { ok: false, reason: 'registry-unreadable', runId: null };
+    let credErr = false;
+    try { credErr = !!deps.gpuGuestSettingsLoadError(); } catch { credErr = true; }
+    if (credErr) return { ok: false, reason: 'creds-unreadable', runId: null };
+  }
   state.starting = true;
   // 회차는 **시작한 순간의 길 · 데모 여부에 묶는다**(반증 3-5 · 5축 D1/D2 — 데이터 원천이 회차 도중 바뀌면 데모 결과가 운영 보안 DB 로,
   // 실제 게스트 출력이 격리 없는 데모 자식으로 갈 수 있었다). 둘 다 await 전에 같은 순간에 읽고, 회차 안의 모든 호출은 expectMode 로
@@ -151,10 +211,23 @@ export async function startRun({ trigger = 'manual', actor = '', targetIds = nul
     cfg = normalizeConfig(await call('config', { op: 'get' }));
     // 주기 회차는 묶인 길의 설정이 지금도 켜짐일 때만(반증 3b-2 — 확인과 시작 사이에 길이 바뀌면 꺼짐인 쪽에 회차가 생겼다)
     if (trigger === 'schedule' && !cfg.enabled) return { ok: false, reason: 'disabled', runId: null };
-    const { candidates, delegated } = buildCandidates(deps.getSnapshot(), vcenterList(demo));
+    const { candidates, delegated, system } = buildCandidates(deps.getSnapshot(), vcenterList(demo));
     sel = selectTargets(candidates, cfg, { now: now(), onlyIds: targetIds });
     id = `r${now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-    skipped = { ...sel.skipped, delegated };
+    skipped = { ...sel.skipped, delegated, system };   // system — vCLS 시스템 VM(점검 R11)
+    // 점검 R19: 고른 대상이 0대면 회차를 만들지 않는다 — 0대 회차가 시작 · 끝 기록으로 남아 '마지막 점검' 을 바꾸고(뺀 대상만 다시 점검)
+    // 주기 슬롯을 '돈 것' 으로 만들었다. 수동은 라우트가 409 와 건너뜀 수 · 주기는 조용히 넘어간다(다음 확인에서 다시 본다).
+    if (!sel.targets.length) {
+      // 2회차 R2-M1: 회차는 만들지 않아도(begin · end 없음 — '마지막 점검' 을 바꾸지 않는다) **범위 알림은 보낸다** — 전 대상이 범위 밖(위임 · 끔 · 지움)이 되면
+      // 회차가 영영 돌지 않아 옛 결과가 '범위 안' 으로 남았다(R19 의 회귀 · 반증 A/B). 묶인 호출 · 데모 여부 그대로. 길 바뀜 · 설치 필요 · 응답 없음이면 조용히 그만(다음 확인에서 다시),
+      // 그 밖의 실패는 경고만. 주기 확인은 같은 슬롯에서 한 번만 보낸다(ossecTick — 5분마다 vCenter 수 + 1 번을 되풀이하지 않게).
+      let presence = 'skipped';
+      if (sendPresence) {
+        try { await reportPresence(id, { call, demo }); presence = 'sent'; }
+        catch (e) { presence = 'failed'; if (!STOP_RUN(e)) console.warn(`[ossec] 점검 범위 알림 실패(대상 0대 — 다음 확인에 다시): ${String(e?.message || e).slice(0, 200)}`); }
+      }
+      return { ok: false, reason: 'no-targets', runId: null, skipped, presence };
+    }
     await call('run', { phase: 'begin', id, trigger, actor, planned: sel.targets.length, skipped });
     run = { id, trigger, actor, started: now(), planned: sel.targets.length, done: 0, deadline: now() + RUN_MAX_MS, mode, demo, call, stopped: null, halt: null };
     state.running = run;
@@ -174,7 +247,13 @@ export async function startRun({ trigger = 'manual', actor = '', targetIds = nul
         try { await rawOssecCall('run', { phase: 'end', id, done: run.done, note: typeof note === 'string' ? note : '' }, { pinMode: startMode }); } catch { /* 시작한 서비스가 이미 내려갔다(데모 자식) — 끝 기록만 빠진다 */ }
       } else {
         try { await reportPresence(id, { call, demo }); } catch (e) { console.warn(`[ossec] 점검 범위 알림 실패(다음 회차에 다시): ${String(e?.message || e).slice(0, 200)}`); }
-        try { await call('run', { phase: 'end', id, done: run.done, note: typeof note === 'string' ? note : '' }); } catch { /* 서비스가 없으면 회차 끝 기록만 빠진다 */ }
+        const end = { phase: 'end', id, done: run.done, note: typeof note === 'string' ? note : '' };
+        try { await call('run', end); }
+        catch (e) {
+          // 점검 R10: 회차 본체가 끝난 직후 길이 바뀌면 묶인 호출이 mode-changed 로 실패해 끝 기록이 빠졌다 — 시작한 서비스로 한 번 더(pinMode)
+          if (e?.code === MODE_CHANGED) { try { await rawOssecCall('run', end, { pinMode: startMode }); } catch { /* 시작한 서비스가 이미 내려갔다 */ } }
+          /* 그 밖: 서비스가 없으면 회차 끝 기록만 빠진다 */
+        }
       }
       state.last = { id, trigger, started: run.started, finished: now(), planned: run.planned, done: run.done };
       state.running = null;
@@ -236,7 +315,6 @@ async function ingest(run, t, body) {
 async function executeRun(run, targets, cfg, { now }) {
   const byVc = new Map();
   for (const t of targets) { if (!byVc.has(t.vcenterId)) byVc.set(t.vcenterId, []); byVc.get(t.vcenterId).push(t); }
-  const vcs = new Map((deps.loadVcenterConfig().vcenters || []).map((v) => [v.id, v]));
   const timeoutMs = cfg.targetTimeoutSec * 1000;
   const manual = run.trigger === 'manual';
   if (run.demo) {
@@ -249,28 +327,72 @@ async function executeRun(run, targets, cfg, { now }) {
     }
     return '데모 — 게스트에 접속하지 않음(합성 출력)';
   }
-  const gset = deps.loadGpuGuestSettings();
+  /*
+   * 2회차 R2-M2: 게스트 계정 설정은 회차 시작에 한 번만 읽었다 — 회차는 여러 시간 걸리고, 관리자가 그사이 암호를 고쳐도 옛 암호로 계속 거부됐다(반증 재현: 읽기 1번 ·
+   * 옛 암호 거부 10~16번 · 새 암호 0번). 이제 **vCenter 를 시작할 때 · 그 계정이 거부됐을 때 바로**, 그 밖에는 GSET_REFRESH_MS 마다 다시 읽는다
+   * (gpu/settings.js 는 캐시 없이 매번 파일을 읽고 비밀을 복호한다 — 대상마다 읽지 않는다). 암호가 바뀌면 계정 키가 달라 새 문(첫 성공 전 한 번에 하나)에서 시작한다.
+   * 점검 R6: 읽기 오류(gpuGuestSettingsLoadError)면 지난 값으로 계속하지 않고 빈 설정 — 계정이 없는 대상은 '계정 없음' 을 넣지 않고 credsUnread 로 센다(지난 결과 유지).
+   */
+  const cred = { gset: {}, unread: false, at: -Infinity };
+  const credsNow = (force = false) => {
+    if (!force && now() - cred.at < GSET_REFRESH_MS) return cred;
+    let g = {}; let unread = false;
+    try { g = deps.loadGpuGuestSettings() || {}; } catch { unread = true; }
+    if (!unread) { try { unread = !!deps.gpuGuestSettingsLoadError(); } catch { unread = true; } }
+    cred.gset = unread ? {} : g; cred.unread = unread; cred.at = now();
+    return cred;
+  };
+  credsNow(true);
   const snap = deps.getSnapshot();
-  // 회로 차단기 · 계정 문 — 회차 하나에 하나(vCenter 를 가로질러 같은 계정을 같은 것으로 센다)
+  // 계정 단위 정지 기록은 vCenter 마다 따로다 — 이 회차의 vCenter 뿐 아니라 등록부 전체를 본다(고른 대상만 도는 회차에서도 다른 vCenter 에서 끊긴 것을 보게)
+  let regIds = [...byVc.keys()];
+  try { regIds = [...new Set([...regIds, ...(deps.loadVcenterConfig()?.vcenters || []).map((v) => v?.id).filter((x) => typeof x === 'string')])]; } catch { /* 이 회차의 vCenter 만 */ }
+  // 회로 차단기 · 계정 문 — 회차 하나에 하나(vCenter 를 가로질러 같은 계정을 같은 것으로 센다 · 키는 표기와 무관한 acctKeyOf — R2-M4)
   const breaker = createAuthBreaker({ threshold: 3 });
+  /*
+   * 2회차 R2-M3: 계정 문은 **세는 문(세마포어)** 이다 — 같은 계정은 모든 vCenter 를 통틀어 동시에 cfg.concurrency 개까지(첫 성공 전 · 거부 뒤에는 1).
+   * 예전 문은 첫 성공 뒤 무제한이라(vCenter 4곳 × vCenter 안 동시 cfg.concurrency) 회차 한가운데서 거부가 시작되면 이미 돌던 일꾼이 모두 거부됐다
+   * (반증 실측 동시 4 → 16번 · 동시 16 → 56번). 이제 한 회차 · 한 계정의 거부는 그 순간 안에 있던 수(≤ cfg.concurrency)와 차단기 문턱(연속 3)으로 묶인다 —
+   * 대략 max(3, cfg.concurrency). 대가: 전 법인 공용 계정 하나면 전체 동시 수가 vCenter 병렬 × 동시 수에서 동시 수로 준다(회차가 길어진다 — 의도).
+   * 차례는 먼저 온 순(FIFO) — 기다리는 일꾼은 반드시 자리를 얻는다. 자리를 쥔 일꾼은 게스트 작업 하나만 하고 놓으므로(다른 자리를 기다리지 않는다) 교착이 없다.
+   * 자리를 기다리는 일꾼은 vCenter 안 동시 자리를 쥐고 있다 — 계정이 섞인 vCenter 에서 다른 계정의 대상은 그 순서가 올 때까지 늦어질 뿐 굶지 않는다.
+   */
   const gates = new Map();
+  const limitOf = (g) => (g.ok ? Math.max(1, Number(cfg.concurrency) || 1) : 1);
+  const pump = (g) => { while (g.waiters.length && g.active < limitOf(g)) { g.active += 1; g.waiters.shift()(); } };
   const gateOf = (creds) => {
-    const k = crypto.createHash('sha256').update(`${creds.username}\u0000${creds.password ?? ''}`).digest('hex');
+    const k = acctKeyOf(creds);
     let g = gates.get(k);
-    if (!g) {
-      let tail = Promise.resolve();
-      g = { k, ok: false, acquire: async () => { let rel; const mine = new Promise((r) => { rel = r; }); const prev = tail; tail = tail.then(() => mine); await prev; return rel; } };
-      gates.set(k, g);
-    }
+    if (!g) { g = { k, ok: false, active: 0, waiters: [], disk: new Map() }; gates.set(k, g); }
     return g;
   };
-  const cooling = (g) => { const at = credTrips.get(g.k); return at != null && now() - at < CRED_COOLDOWN_MS; };
+  const acquire = (g) => new Promise((resolve) => { g.waiters.push(resolve); pump(g); })
+    .then(() => { let done = false; return () => { if (done) return; done = true; g.active -= 1; pump(g); }; });
+  const setOk = (g, ok) => { g.ok = ok; if (ok) pump(g); };
+  const cooling = (g, creds) => {
+    const at = credTrips.get(g.k);
+    if (at != null && now() - at < CRED_COOLDOWN_MS) return true;
+    // 디스크의 계정 단위 정지 기록은 id 에 원래 표기가 들어 있다(다른 도구와 공유 — 바꾸지 않는다) — 이 회차에서 본 표기마다 한 번씩 본다
+    const u = String(creds?.username || '');
+    if (!g.disk.has(u)) g.disk.set(u, diskTripAt(creds, regIds));
+    for (const dat of g.disk.values()) if (dat != null && now() - dat < CRED_COOLDOWN_MS) return true;
+    return false;
+  };
   /** vCenter 하나 — 로그인 한 번 · 회로 차단기 · 대상 시한 · vCenter 안 동시 cfg.concurrency. 시작하지 못한 대상이 있으면 false. */
   const runVc = async (vcId, list) => {
     let started = 0;
-    const vc = vcs.get(vcId);
-    if (!vc) { for (const t of list) await ingest(run, t, { failure: { code: 'vc-login' } }); return true; }
+    // 점검 R3: vCenter 를 시작할 때 등록부를 **다시 읽는다** — 회차는 여러 시간 걸린다. 그사이 없어졌거나 끔 · 위임 · 점검중이 됐으면 로그인하지 않고
+    // 그 vCenter 의 대상에는 결과를 넣지 않는다(지난 결과 유지) · vCenter 접속 정보는 지금 값(vCenter 암호를 바꿨으면 옛 암호로 vCenter 에 붙지 않게 —
+    // 게스트 계정은 아래 credsNow 가 따로 다시 읽는다 · R2-M2) · 못 읽었으면 로그인하지 않는다.
+    // 남긴 것(반증 L2): 확인은 vCenter 를 **시작할 때**만이다 — 이미 도는 vCenter 가 도중에 점검중 · 위임이 되면 그 vCenter 는 끝까지 돈다.
+    let vc = null;
+    try {
+      const reg = deps.loadVcenterConfig();
+      if (!reg?.readError) vc = (reg?.vcenters || []).find((v) => v?.id === vcId) || null;
+    } catch { vc = null; }
+    if (!vc || directCollectSkipReason(vc)) { run.vcChanged = (run.vcChanged || 0) + 1; return true; }
     if (!manual && vcAuthGuard.peekAuthStop(vc)) { for (const t of list) await ingest(run, t, { failure: { code: 'vc-auth-stopped' } }); return true; }
+    credsNow(true);   // R2-M2: vCenter 를 시작할 때 게스트 계정 설정도 지금 값으로
     const hostByName = new Map((snap.hosts || []).filter((h) => h.vcenterId === vcId).map((h) => [h.name, h]));
     const c = new deps.VimSoapClient(vc);
     try {
@@ -285,18 +407,37 @@ async function executeRun(run, targets, cfg, { now }) {
         started += 1;
         if (t.toolsStatus !== 'RUNNING') { await ingest(run, t, { failure: { code: 'tools' } }); return; }
         const isWindows = t.os === 'windows';
-        const creds = deps.resolveVmCreds(gset, vcId, t.vmId, isWindows);
-        // Windows 에 Linux 공용 계정으로 넘어간 것은 쓰지 않는다(머리말)
-        if (!creds?.username || (isWindows && creds.source === 'vc')) { await ingest(run, t, { failure: { code: 'no-creds' } }); return; }
-        const stopId = `vm|${vcId}|${t.vmId}`;
-        const dev = { id: stopId, username: creds.username, password: creds.password };
-        if (!manual && (gpuAuthGuard.peekAuthStop(dev) || gpuAuthGuard.authStopFor(guestAccountStopDev(vcId, creds)))) { await ingest(run, t, { failure: { code: 'auth-stopped' } }); return; }
-        // 같은 계정은 첫 성공 전까지 모든 vCenter 를 통틀어 한 번에 하나씩(반증 3 — vCenter 마다 차단기를 새로 만들어 3 × N 번 거부가 쌓였다)
-        const gate = gateOf(creds);
-        const release = gate.ok ? null : await gate.acquire();
+        // 이 대상의 계정 — 없으면 null(Windows 에 Linux 공용 계정으로 넘어간 것은 쓰지 않는다 — 머리말)
+        const credsOf = (cs) => { const cr = deps.resolveVmCreds(cs.gset, vcId, t.vmId, isWindows); return !cr?.username || (isWindows && cr.source === 'vc') ? null : cr; };
+        const noCreds = async (cs) => {
+          if (cs.unread) { run.credsUnread = (run.credsUnread || 0) + 1; return; }   // 못 읽은 설정을 '계정 없음' 으로 넣지 않는다(점검 R6)
+          await ingest(run, t, { failure: { code: 'no-creds' } });
+        };
+        let cs = credsNow();
+        let creds = credsOf(cs);
+        if (!creds) { await noCreds(cs); return; }
+        // 같은 계정은 모든 vCenter 를 통틀어 첫 성공 전 · 거부 뒤에는 한 번에 하나, 그 밖에는 cfg.concurrency 개까지(R2-M3 — 위 gates 머리말)
+        let gate = gateOf(creds);
+        let release = await acquire(gate);
         try {
-          if (!breaker.allow(dev) || cooling(gate)) { await ingest(run, t, { failure: { code: 'breaker' } }); return; }
+          // R2-M2: 자리를 기다리는 사이 계정 설정을 다시 읽었으면(그 계정이 거부됨 · 주기) **지금 값**으로 — 바뀌었으면 새 계정의 줄에 다시 선다(옛 암호로 시도하지 않게).
+          // 줄을 옮기는 것은 세 번까지(설정이 잇달아 바뀌어도 맴돌지 않게 — 그 뒤에는 쥔 자리의 계정으로)
+          for (let hop = 0; hop < 3; hop += 1) {
+            cs = credsNow();
+            const fresh = credsOf(cs);
+            if (!fresh) { await noCreds(cs); return; }
+            if (acctKeyOf(fresh) === gate.k) { creds = fresh; break; }
+            release(); creds = fresh; gate = gateOf(creds); release = await acquire(gate);
+          }
+          const stopId = `vm|${vcId}|${t.vmId}`;
+          // dev — 디스크의 정지 기록(다른 도구와 공유)용: 원래 표기. bdev — 이 회차의 차단기(메모리)용: 표기와 무관한 계정 키(R2-M4)
+          const dev = { id: stopId, username: creds.username, password: creds.password };
+          const bdev = { id: stopId, username: acctKeyUser(creds.username), password: creds.password };
+          // 자리를 기다리는 사이 회차 상한 · 멈춤 · 차단기 · 식힘이 바뀌었을 수 있다 — **자리를 얻은 뒤 다시** 본다(끊겼으면 시도하지 않는다)
+          if (now() > run.deadline) { started -= 1; return; }   // 시작하지 못한 대상 — 그 vCenter 는 다음 회차에 앞으로
           if (!stillBound(run)) return;   // 게스트 실행 바로 앞 — 길이 바뀌었으면 넣지 않는다
+          if (!manual && (gpuAuthGuard.peekAuthStop(dev) || gpuAuthGuard.authStopFor(guestAccountStopDev(vcId, creds)))) { await ingest(run, t, { failure: { code: 'auth-stopped' } }); return; }
+          if (!breaker.allow(bdev) || cooling(gate, creds)) { await ingest(run, t, { failure: { code: 'breaker' } }); return; }
           const moref = morefOf(t.vmId, vcId);
           const h = hostByName.get(t.host); const dlHosts = h ? [h.mgmtIp, h.name].filter(Boolean) : [];
           const nonce = newNonce();
@@ -309,20 +450,26 @@ async function executeRun(run, targets, cfg, { now }) {
             } else {
               r = await deps.runGuestScript(c, moref, creds, buildLinuxScript({ nonce }), { isWindows: false, dlHosts, timeoutMs, outMax: OUT_MAX });
             }
-            breaker.ok(dev);
-            gate.ok = true;
+            breaker.ok(bdev);
+            setOk(gate, true);
             credTrips.delete(gate.k);
             gpuAuthGuard.clearAuthStop(stopId);
             gpuAuthGuard.clearAuthStop(guestAccountStopDev(vcId, creds).id);
+            // 점검 R2: 출력 파일 자리를 다른 계정이 먼저 차지했다 — 스크립트는 돌지 않았고 포탈은 그 파일을 읽지 않았다
+            if (r?.outputBlocked) { await ingest(run, t, { failure: { code: 'out-blocked' } }); return; }
             const stdout = String(r.stdout || '');
             if (!r.ended && !stdout.includes('OSSEC1 H ')) { await ingest(run, t, { failure: { code: 'timeout' } }); return; }
             await ingest(run, t, { nonce, output: { stdout, stderr: String(r.stderr || ''), ms: Math.max(0, now() - t0) } });
           } catch (e) {
             if (isGpuAuthError(e)) {
+              // 점검 R12: 거부를 한 번이라도 받으면 그 계정의 문을 다시 닫는다(첫 성공 전과 같이 한 번에 하나) — 첫 성공 뒤 거부가 시작되면(회차 도중 암호 변경 · 잠금)
+              // 새 일꾼이 계속 들어와 한 회차의 거부가 3번을 넘었다. 이미 안에 있던 일꾼은 되돌릴 수 없다 — 그 수는 R2-M3 의 세는 문이 cfg.concurrency 로 묶는다.
+              setOk(gate, false);
+              cred.at = -Infinity;   // R2-M2: 거부되면 다음 대상은 게스트 계정 설정을 다시 읽는다(관리자가 고친 암호를 바로 쓰게)
               // 계정 거부 기록(VM 정지 · 차단기 · 30분 식힘 · 계정 정지)은 **회차가 멈췄어도 남긴다** — 결과 저장만 건너뛴다
               // (반증 3c-1 재현: 멈춤 확인을 앞에 두어 기록이 빠졌다 → 다음 주기 회차가 방금 거부된 계정으로 다시 시도 — 계정 잠금 규칙 회귀)
               gpuAuthGuard.markAuthStopped(stopId, dev, e.message);
-              if (breaker.fail(dev)) { credTrips.set(gate.k, now()); const ad = guestAccountStopDev(vcId, creds); gpuAuthGuard.markAuthStopped(ad.id, ad, `게스트 계정 거부 연속 ${breaker.summary().threshold}회 — ${e.message}`); }
+              if (breaker.fail(bdev)) { credTrips.set(gate.k, now()); const ad = guestAccountStopDev(vcId, creds); gpuAuthGuard.markAuthStopped(ad.id, ad, `게스트 계정 거부 연속 ${breaker.summary().threshold}회 — ${e.message}`); }
               if (run.halt) throw run.halt;
               await ingest(run, t, { failure: { code: 'guest-auth' } });
             } else {
@@ -333,7 +480,7 @@ async function executeRun(run, targets, cfg, { now }) {
               await ingest(run, t, { failure: { code: /tools|guest operations|GuestOperations/i.test(String(e?.message || '')) ? 'tools' : 'error' } });
             }
           }
-        } finally { release?.(); }
+        } finally { release(); }
       }, (t) => ingest(run, t, { failure: { code: 'error' } })));
     } finally { await c.logout().catch(() => {}); }
     return started >= list.length;
@@ -356,12 +503,22 @@ async function executeRun(run, targets, cfg, { now }) {
   const notes = [];
   if (unfinished.size) notes.push(`회차 상한(6시간)에 걸려 vCenter ${unfinished.size}곳의 남은 대상을 시작하지 않았습니다 — 다음 회차에 그 vCenter 부터 돕니다`);
   if (broken.size) notes.push(`뜻밖의 오류로 vCenter ${broken.size}곳의 남은 대상을 돌지 못했습니다(포탈 로그 [ossec]) — 다음 회차에 그 vCenter 부터 돕니다`);
+  if (run.vcChanged) notes.push(`회차 도중 설정이 바뀌어(또는 등록부를 못 읽어) 건너뛴 vCenter ${run.vcChanged}곳`);
+  if (run.credsUnread) notes.push(`게스트 계정 설정을 읽지 못해 결과를 넣지 않은 대상 ${run.credsUnread}개(지난 결과 유지)`);
   return notes.join(' · ');
 }
 
 /* ── 주기 점검 ─────────────────────────────────────────────────────────────────────── */
 let timer = null;
 let warnedDown = false;
+let warnedStart = null;
+/** 2회차 R2-M1: 대상 0대로 넘어간 주기 슬롯에서 범위 알림을 이미 보냈는가(길 · 슬롯 시각) — 같은 슬롯의 5분 확인마다 vCenter 수 + 1 번을 되풀이하지 않는다. */
+let presenceSlot = null;
+/** 회차를 시작하지 않은 사유(읽기 오류) → 안내 문구. 라우트(지금 점검 503)도 쓴다. */
+export const START_BLOCKED = Object.freeze({
+  'registry-unreadable': 'vCenter 등록부를 읽지 못했습니다 — 등록부 파일 권한 · 손상을 확인하세요(서비스 점검 화면)',
+  'creds-unreadable': '게스트 계정 설정(GPU 게스트 수집 설정)을 읽지 못했습니다 — 설정 파일 권한 · 손상을 확인하세요(서비스 점검 화면)',
+});
 /** 한 틱 — 시험이 실제 경로를 부를 수 있게 떼어 냈다. 돌렸으면 회차 id. */
 export async function ossecTick(now = Date.now()) {
   if (state.running || state.starting) return null;
@@ -381,7 +538,14 @@ export async function ossecTick(now = Date.now()) {
   }
   // 슬롯은 포탈 시각(PORTAL_TZ_OFFSET_MIN — 기본 한국 시각) — 다른 예약 기능과 같은 시계(util/dayKey.js). 540 을 박지 않는다.
   if (!scheduleDue(cfg, { now, lastScheduledAt: last?.started ?? null, tzOffsetMin: DAY_OFFSET_MIN })) return null;
-  const r = await startRun({ trigger: 'schedule', actor: '주기 점검', expectMode: mode });
+  // 돌 때인 슬롯의 시각(scheduleDue 가 참이면 nextScheduledAt 은 지금 슬롯) — 대상 0대로 넘어가도 범위 알림은 슬롯마다 한 번(R2-M1)
+  const slotKey = `${mode}|${nextScheduledAt(cfg, { now, lastScheduledAt: last?.started ?? null, tzOffsetMin: DAY_OFFSET_MIN })}`;
+  const r = await startRun({ trigger: 'schedule', actor: '주기 점검', expectMode: mode, sendPresence: presenceSlot !== slotKey });
+  if (!r.ok && r.reason === 'no-targets' && r.presence === 'sent') presenceSlot = slotKey;
+  // 등록부 · 게스트 계정 설정을 못 읽어 시작하지 않았으면 로그 한 번(사유가 바뀔 때만 — 5분마다 같은 줄을 쌓지 않는다)
+  const why = !r.ok && START_BLOCKED[r.reason] ? r.reason : null;
+  if (why && warnedStart !== why) console.warn(`[ossec] 주기 점검을 시작하지 않았습니다 — ${START_BLOCKED[why]}`);
+  warnedStart = why;
   return r.ok ? r.runId : null;
 }
 export function startOssecScheduler() {
@@ -391,4 +555,4 @@ export function startOssecScheduler() {
 }
 
 /** 시험 전용. */
-export function _resetRunnerForTest() { state.running = null; state.starting = false; state.last = null; warnedDown = false; }
+export function _resetRunnerForTest() { state.running = null; state.starting = false; state.last = null; warnedDown = false; warnedStart = null; presenceSlot = null; }

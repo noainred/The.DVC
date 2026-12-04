@@ -26,6 +26,12 @@ export const PROTOCOL_V = 2;
 /** 정해 둔 호출 — 늘릴 때는 handlers.js · client.js · 시험을 함께. 지우기(delete · purge) 호출을 더하지 말 것. */
 export const CALLS = Object.freeze(['health', 'run', 'ingest', 'query', 'config']);
 export const REQUEST_MAX_BYTES = 1024 * 1024;
+/**
+ * 봉인 전 평문 요청이 가질 수 있는 최대 바이트(점검 R5). 한 줄 = `{"v":2,"body":"<iv 16>.<암호문 base64>.<태그 24>"}\n` 이고 base64 는 3바이트 → 4글자라
+ * 평문이 약 4/3 배가 된다. 줄의 고정 부분(머리 · 꼬리 · 구분점 — 60바이트, 여유 둬 64)을 빼고 3/4 를 곱한 뒤, 호출 봉투(call · app · nonce · ts — 약 130바이트)
+ * 여유 512 를 더 뺀다. 라우트는 보내려는 args 의 JSON 바이트를 이 값과 견준다(넘으면 400 — 시험이 실제 봉인으로 1MB 안인지 본다).
+ */
+export const REQUEST_PLAIN_MAX_BYTES = Math.floor((REQUEST_MAX_BYTES - 64) / 4) * 3 - 512;
 export const RESPONSE_MAX_BYTES = 16 * 1024 * 1024;
 const TOKEN_RE = /^[0-9a-f]{64}$/;
 
@@ -105,15 +111,18 @@ export function parseRequest(line, { token, now = Date.now(), seen = null }) {
   try { b = JSON.parse(plain); } catch { throw bad('bad-frame', '본문이 JSON 이 아닙니다'); }
   if (!b || typeof b !== 'object' || Array.isArray(b)) throw bad('bad-frame', '본문이 객체가 아닙니다');
   if (typeof b.nonce !== 'string' || !NONCE_RE.test(b.nonce)) throw bad('bad-frame', '요청 표지 형식이 아닙니다');
-  if (!Number.isSafeInteger(b.ts) || Math.abs(now - b.ts) > SKEW_MS) throw bad('unauthorized', '요청 시각이 허용 폭 밖입니다');
+  // 점검 R17: 여기부터 던지는 오류는 요청 표지를 안다 — 오류에 nonce 를 실어 서비스가 그 표지로 답하게 한다(예전에는 빈 표지 응답을 포탈이
+  // '다른 요청의 응답'(unauthorized → 503 '응답 없음')으로 바꿨다 — 모르는 호출 · args 형식 · 되보내기 · 시각 폭이 다 '응답 없음' 으로 보였다)
+  const badN = (code, message) => Object.assign(bad(code, message), { nonce: b.nonce });
+  if (!Number.isSafeInteger(b.ts) || Math.abs(now - b.ts) > SKEW_MS) throw badN('unauthorized', '요청 시각이 허용 폭 밖입니다');
   if (seen) {
-    if (seen.has(b.nonce)) throw bad('unauthorized', '이미 받은 요청입니다(되보내기)');
+    if (seen.has(b.nonce)) throw badN('unauthorized', '이미 받은 요청입니다(되보내기)');
     seen.set(b.nonce, b.ts);
     if (seen.size > 20_000) for (const [k, t] of seen) { if (now - t > SKEW_MS) seen.delete(k); if (seen.size <= 10_000) break; }
   }
-  if (!CALLS.includes(b.call)) throw bad('unknown-call', `정해 두지 않은 호출입니다(${String(b.call).slice(0, 40)})`);
+  if (!CALLS.includes(b.call)) throw badN('unknown-call', `정해 두지 않은 호출입니다(${String(b.call).slice(0, 40)})`);
   const args = b.args == null ? {} : b.args;
-  if (typeof args !== 'object' || Array.isArray(args)) throw bad('bad-frame', 'args 가 객체가 아닙니다');
+  if (typeof args !== 'object' || Array.isArray(args)) throw badN('bad-frame', 'args 가 객체가 아닙니다');
   return { call: b.call, args, nonce: b.nonce, app: typeof b.app === 'string' ? b.app.slice(0, 32) : '' };
 }
 /** 응답 한 줄(보안 서비스 쪽) — 요청 표지를 되돌리고 서명한다. 표지를 모르면(요청을 못 읽음) 빈 표지. */
@@ -162,7 +171,8 @@ export function callService({ socketPath, token, call, args = {}, timeoutMs = 10
     if (!token) { reject(bad('no-token', '보안 서비스 토큰이 없습니다 — 보안 서비스가 한 번도 뜨지 않았습니다')); return; }
     const nonce = crypto.randomBytes(16).toString('hex');
     const line = `${JSON.stringify({ v: PROTOCOL_V, body: sealBody(token, 'req', JSON.stringify({ call, args, app, nonce, ts: Date.now() })) })}\n`;
-    if (Buffer.byteLength(line) > REQUEST_MAX_BYTES) { reject(bad('too-large', '요청이 상한보다 큽니다')); return; }
+    // request:true — 포탈이 보내려던 요청이 큰 것(응답이 큰 것과 가른다 — client.js httpOf 가 400 으로)
+    if (Buffer.byteLength(line) > REQUEST_MAX_BYTES) { reject(Object.assign(bad('too-large', '요청이 상한보다 큽니다'), { request: true })); return; }
     const sock = net.createConnection(socketPath);
     let settled = false;
     const fin = (err, val) => { if (settled) return; settled = true; sock.destroy(); if (err) reject(err); else resolve(val); };

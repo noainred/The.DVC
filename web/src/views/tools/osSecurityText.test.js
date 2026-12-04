@@ -109,8 +109,148 @@ describe('osSecurityText', () => {
     expect(T.notInstalledTitle('off')).not.toMatch(/설치되지 않았습니다/);
     expect(T.supervisorText({ mode: 'not-installed', reason: 'windows' })).toMatch(/쓸 수 없음/);
   });
+  it('점검 수정 — 오류 글 · 정렬 값 · 기한 입력 · 회차 글 · 사유별 글', () => {
+    // W6: readJson 이 감싼 { ok, s, j, e } — 본문 없이 실패(시한 · 연결 끊김)면 '[object Object]' 가 아니다
+    expect(T.errorText({ ok: false, s: undefined, j: null, e: new Error('x') })).toBe(T.NETWORK_ERROR_TEXT);
+    expect(T.errorText({ ok: false, s: 502, j: null, e: new Error('HTTP 502') })).toBe(T.NETWORK_ERROR_TEXT);
+    expect(T.errorText({ ok: false, s: 504, j: {}, e: new Error('x') })).toBe(T.NETWORK_ERROR_TEXT);
+    expect(T.errorText({ ok: false, s: 500, j: { message: '보안 서비스 처리 중 오류' }, e: new Error('x') })).toBe('보안 서비스 처리 중 오류');
+    // 반증 R10: 본문 없는 실패의 Error 글은 api.js 의 '<경로> -> <상태>' — 경로를 보이지 않고 상태 코드만 괄호로
+    expect(T.errorText({ ok: false, s: 500, j: null, e: new Error('/tools/os-security/targets -> 500') })).toBe('서버가 요청을 처리하지 못했습니다(HTTP 500) — 잠시 뒤 다시 읽기로 다시 해 보세요.');
+    expect(T.errorText({ ok: false, s: 500, j: null, e: new Error('/tools/os-security/targets -> 500') })).not.toMatch(/->|\/tools/);
+    expect(T.errorText({ ok: false, s: 503, j: { error: 'ossec-unavailable' }, e: new Error('x') })).toBe('보안 서비스가 응답하지 않습니다');
+    expect(T.errorText({ status: 0, body: { message: 'Failed to fetch' } })).toBe('Failed to fetch');
+    for (const x of [{ ok: false, s: undefined, j: null, e: {} }, {}, null, undefined]) expect(T.errorText(x)).not.toMatch(/object Object/);
+    // W15: 지난 대비 정렬 — 0 은 0 자리 · 값이 없으면 '' (뒤로)
+    expect(T.deltaSort(41, 41)).toBe('0');
+    expect(T.deltaSort(38, 41)).toBe('-3');
+    expect(T.deltaSort(46, 41)).toBe('5');
+    expect(T.deltaSort(null, 41)).toBe('');
+    expect(T.deltaSort(41, '')).toBe('', '빈 글자는 0 이 아니다');
+    // W12: 10진 정수 글자만
+    for (const bad of ['1e2', '0x10', '1_0', '+5', '５', ' ', '3.0']) expect(T.untilFromDays(bad, NOW)).toBeNull();
+    expect(T.untilFromDays(' 30 ', NOW)).toBe(NOW + 30 * 86_400_000);
+    expect(T.untilFromDays('365', NOW, 365)).toBe(NOW + 365 * 86_400_000);
+    // W18: 끝나지 않은 회차의 한 수는 0 이 아니다 — 같은 회차가 돌고 있으면 띠의 값, 아니면 수 없이
+    expect(T.lastRunTail({ id: 'r1', finished: null, done: 0, planned: 4927 }, { id: 'r1', done: 191, planned: 4927 })).toBe(' · 191 / 4,927대 · 진행 중');
+    expect(T.lastRunTail({ id: 'r1', finished: null, done: 0, planned: 4927 }, null)).not.toMatch(/\b0 \//);
+    expect(T.lastRunTail({ id: 'r1', finished: null, done: 0, planned: 4927 }, null)).toMatch(/끝 기록 없음/);
+    expect(T.lastRunTail({ id: 'r0', finished: 5, done: 4927, planned: 4927 }, { id: 'r1', done: 1, planned: 3 })).toBe(' · 4,927 / 4,927대');
+    expect(T.lastRunTail(null, null)).toBe('');
+    // W9 · W19: 머리줄 — 도는 중이면 지금 회차 · 끝난 회차는 '마지막 회차' + 대상 수
+    const now1 = { id: 'r2', started: 200, trigger: 'manual' };
+    expect(T.headRun({ id: 'r1', started: 100, finished: 150, planned: 1 }, now1)).toEqual({ label: '지금 도는 회차 시작', run: now1, tail: '' });
+    expect(T.headRun({ id: 'r1', started: 100, finished: 150, planned: 1 }, null)).toMatchObject({ label: '마지막 회차', tail: ' · 대상 1대' });
+    expect(T.headRun({ id: 'r1', started: 100, finished: 150 }, null).tail).toBe('', '범위 계정은 대상 수를 받지 않는다');
+    expect(T.headRun({ id: 'r1', started: 100, finished: null, planned: 5 }, null).label).toMatch(/끝 기록 없음/);
+    expect(T.headRun(null, null)).toBeNull();
+    for (const l of [T.headRun({ finished: 1 }, null).label, T.headRun({ finished: null }, null).label]) expect(l).not.toMatch(/마지막 점검/);
+    // W20: 반쪽 단위는 '설치되지 않음' · '설치 필요 — 격리 단위가 없습니다' 가 아니다 · 건너뜀 system · 범위 밖 두 경우
+    expect(T.supervisorText({ mode: 'not-installed', reason: 'unit-env' })).toMatch(/반쪽/);
+    expect(T.supervisorText({ mode: 'not-installed', reason: 'unit-env' })).not.toMatch(/격리 단위가 없습니다/);
+    expect(T.missingTexts('unit-env').unknown).not.toBe('설치되지 않음');
+    expect(T.missingTexts('unit-env').kpi).not.toBe('설치 필요');
+    expect(T.missingTexts('off').kpi).toBe('꺼짐');
+    expect(T.missingTexts('windows').kpi).toBe('쓸 수 없음');
+    expect(T.missingTexts('no-unit')).toMatchObject({ kpi: '설치 필요', unknown: '설치되지 않음' });
+    for (const r of ['off', 'windows', 'unit-env', 'no-unit']) for (const v of Object.values(T.missingTexts(r))) expect(v.includes('`')).toBe(false);
+    expect(T.skippedText({ system: 3 })).toBe('시스템 VM(vCLS) 3');
+    expect(T.skippedText({ system: 0, off: 2 })).toBe('끈 vCenter 2', '0 은 싣지 않는다');
+    expect(T.GONE_TEXT).toMatch(/점검 설정에서 끈 vCenter/);
+    expect(T.GONE_TEXT).toMatch(/고른 대상만 방식에서 고르지 않은/);
+  });
+  it('추가(다른 묶음 연동) X1 · X3 · X4 — 범위 밖 사유 · 지금 점검 새 응답 · 설치 사유', () => {
+    // X1: 사유마다 · 설정이 정한 것은 시각이 없다 — '—' · 빈 괄호를 보이지 않는다
+    expect(T.goneText('inventory', '2026. 12. 4. 오후 11:00:00')).toBe('지금 점검 범위 밖입니다 — 인벤토리에 없거나(지움 · 이동) 이 포탈이 직접 점검하지 않는 vCenter 입니다(확인 2026. 12. 4. 오후 11:00:00)');
+    expect(T.goneText('inventory', '')).toBe('지금 점검 범위 밖입니다 — 인벤토리에 없거나(지움 · 이동) 이 포탈이 직접 점검하지 않는 vCenter 입니다');
+    expect(T.goneText('inventory', '—')).not.toMatch(/확인|—\)/);
+    expect(T.goneText(null, '시각')).toBe(T.goneText('inventory', '시각'), '옛 응답(사유 없음)은 inventory 와 같은 글');
+    expect(T.goneText(undefined, '')).toBe(T.goneText('inventory', ''));
+    expect(T.goneText('off', '시각')).toBe('지금 점검 범위 밖입니다 — 설정에서 이 vCenter 의 점검을 껐습니다(설정 탭에서 다시 켜면 돌아옵니다)');
+    expect(T.goneText('notSelected', null)).toBe('지금 점검 범위 밖입니다 — 설정이 ‘고른 대상만’ 인데 이 대상을 고르지 않았습니다');
+    expect(T.goneShort('off')).toBe('범위 밖(끈 vCenter)');
+    expect(T.goneShort('notSelected')).toBe('범위 밖(고르지 않음)');
+    expect(T.goneShort(null)).toBe('범위 밖');
+    for (const r of ['inventory', 'off', 'notSelected', null]) expect(T.goneText(r, 'x').includes('`')).toBe(false);
+    // X3: 지금 점검의 새 응답 — 상태 코드가 아니라 error 칸으로
+    expect(T.errorText({ status: 503, body: { error: 'creds-unreadable', message: '계정 저장소를 읽지 못했습니다' } })).toBe('계정 저장소를 읽지 못했습니다');
+    expect(T.errorText({ status: 503, body: { error: 'registry-unreadable' } })).not.toMatch(/보안 서비스가 응답하지/);
+    expect(T.errorText({ status: 503, body: { error: 'registry-unreadable' } })).toMatch(/registry-unreadable/);
+    // 반증 R16: 보안 서비스 사유가 아닌 503(본문 없음 · 다른 error)은 '보안 서비스 응답 없음' 으로 단정하지 않는다
+    expect(T.errorText({ status: 503, body: {} })).not.toMatch(/보안 서비스/);
+    expect(T.errorText({ status: 503, body: {} })).toMatch(/HTTP 503/);
+    expect(T.errorText({ ok: false, s: 503, j: { error: 'upstream' }, e: new Error('x') })).toMatch(/HTTP 503 · upstream/);
+    expect(T.errorText({ ok: false, s: 503, j: { error: 'upstream' }, e: new Error('x') })).not.toMatch(/보안 서비스/);
+    expect(T.errorText({ status: 409, body: { error: 'no-targets', message: '점검할 대상이 없습니다 — 건너뜀: 뺀 대상 1', skipped: { excluded: 1 } } })).toBe('점검할 대상이 없습니다 — 건너뜀: 뺀 대상 1');
+    expect(T.errorText({ status: 409, body: { error: 'busy', message: '점검이 이미 돌고 있습니다' } })).toBe('점검이 이미 돌고 있습니다');
+    // X4: 설치 명령을 만들지 않은 이유 — 새 사유 두 가지 · 모르는 사유도 빈 글 · undefined 없음
+    expect(T.installWhyText({ why: 'prefix' })).toMatch(/^설치 경로가 install\.sh 가 받는 경로\(영문 · 숫자 · \. _ - \/ 만 · 시스템 폴더 밖\)가 아니어서 명령을 만들지 않았습니다/);
+    expect(T.installWhyText({ why: 'sec-user' })).toBe('포탈이 보안 서비스 계정(vmportal-sec)으로 돌고 있어 명령을 만들지 않았습니다 — 보안 서비스는 포탈과 다른 계정으로만 돕니다(포탈을 다른 --user 로 설치).');
+    expect(T.installWhyText({ why: 'user', user: 'Bad User' })).toMatch(/Bad User/);
+    expect(T.installWhyText({ why: 'config-dir', configDir: '/opt/x' })).toMatch(/지금 \/opt\/x/);
+    for (const w of ['zzz', undefined, null, 'layout', 'port', 'prefix', 'sec-user', 'user', 'config-dir']) {
+      const t = T.installWhyText({ why: w });
+      expect(t.length > 10 && !/undefined|null|`/.test(t)).toBe(true);
+    }
+    expect(T.installWhyText(undefined)).toMatch(/install\.sh 로 설치한 배치/);
+  });
   it('결과 어휘가 서버와 같다', () => {
     expect(Object.keys(T.RESULT_TEXT).sort()).toEqual(['exception', 'fail', 'na', 'pass', 'unread']);
     for (const v of Object.values({ ...T.RESULT_TEXT, ...T.STATE_TEXT, ...T.MODE_TEXT, ...T.SKIP_TEXT })) expect(v.includes('`')).toBe(false);
+  });
+  it('반증 2회차 — 생존 변이를 잡는 갈래(회차 꼬리 · 사유별 글 · 오류 글 · 건너뜀)', () => {
+    // T11: 다른 회차가 돌고 있으면 그 수를 끝나지 않은 마지막 회차에 붙이지 않는다
+    expect(T.lastRunTail({ id: 'r1', finished: null, done: 0, planned: 9 }, { id: 'r2', done: 3, planned: 7 })).toBe(' · 끝 기록 없음(중단됐거나 진행 중)');
+    expect(T.lastRunTail({ id: 'r1', finished: null }, { id: null, done: 3, planned: 7 })).toMatch(/끝 기록 없음/);
+    // T35: 끝 기록 없는 회차도 대상 수는 붙인다(계획한 수는 시작 때 안다)
+    expect(T.headRun({ id: 'r1', started: 1, finished: null, planned: 12 }, null)).toEqual({ label: '마지막 회차 시작(끝 기록 없음)', run: { id: 'r1', started: 1, finished: null, planned: 12 }, tail: ' · 대상 12대' });
+    // T18a · T18b · T18c · W20: 사유별 글 — 꺼짐 · Windows · 반쪽을 '설치' 로 부르지 않는다
+    expect(T.missingTexts('windows').unknown).toBe('이 서버에서는 쓸 수 없음');
+    expect(T.missingTexts('off').unknown).toBe('꺼져 있음');
+    expect(T.missingTexts('off').head).toBe('꺼짐');
+    expect(T.missingTexts('unit-env').kpi).toBe('설치가 반쪽');
+    for (const r of ['off', 'windows', 'unit-env']) {
+      const m = T.missingTexts(r);
+      for (const v of Object.values(m)) expect(v).not.toMatch(/설치되지 않/);
+      expect(m.head).not.toBe('설치');
+    }
+    // R9: 전체 현황 · 읽는 중 글도 사유마다
+    expect(T.missingTexts('off').overview).toMatch(/꺼 두어/);
+    expect(T.missingTexts('windows').overview).toMatch(/Windows/);
+    expect(T.missingTexts('unit-env').overview).toMatch(/반쪽/);
+    expect(T.missingTexts('no-unit').overview).toMatch(/설치되지 않아/);
+    for (const r of ['off', 'windows', 'unit-env']) expect(T.missingTexts(r).overview).not.toMatch(/서비스가 없어|응답하지/);
+    // T16 · T39: 사유 갈래
+    expect(T.installWhyText({ why: 'port' })).toMatch(/포탈 포트를 읽지 못해/);
+    expect(T.notInstalledAction('unit-env')).toMatch(/OSSEC_DIR/);
+    expect(T.notInstalledAction('unit-env')).not.toBe(T.notInstalledAction('no-unit'));
+    // T3a · T3b: 시한(408) · 상태 0(연결 끊김) 은 연결 문제
+    expect(T.errorText({ ok: false, s: 408, j: null, e: new Error('x') })).toBe(T.NETWORK_ERROR_TEXT);
+    expect(T.errorText({ ok: false, s: 0, j: null, e: new Error('x') })).toBe(T.NETWORK_ERROR_TEXT);
+    // T34: 모르는 범위 밖 사유는 '설정에서 껐습니다' 가 아니라 인벤토리 글
+    expect(T.goneText('zzz', '')).toMatch(/인벤토리에 없거나/);
+    expect(T.goneText('zzz', '')).not.toMatch(/설정에서/);
+    expect(T.goneText('inventory', '—')).not.toMatch(/\(확인/);
+    // T38 · R15: 모르는 건너뜀 칸은 칸 이름 그대로가 아니라 '기타 N' 으로 합친다
+    expect(T.skippedText({ system: 42, excluded: 3, zzzNewKey: 7, yyy: 2 })).toBe('시스템 VM(vCLS) 42 · 뺀 대상 3 · 기타 9');
+    expect(T.skippedText({ zzzNewKey: 7 })).not.toMatch(/zzz/);
+    expect(T.skippedText({ zzzNewKey: 0, off: 1 })).toBe('끈 vCenter 1');
+    expect(T.skippedText({ toString: 5 })).toBe('기타 5', '원형의 이름도 모르는 칸');
+  });
+  it('반증 R8 · R9 · 새 응답 칸 — 판 다름 · 쓸 수 없는 사유 한 줄 · 점수 없음', () => {
+    const vm = { error: 'ossec-unavailable', code: 'version-mismatch', message: '포탈과 보안 서비스의 판이 다릅니다 — 둘 다 다시 시작하세요' };
+    expect(T.isVersionMismatch(vm)).toBe(true);
+    expect(T.isVersionMismatch({ error: 'ossec-unavailable', code: 'timeout' })).toBe(false);
+    expect(T.isVersionMismatch(null)).toBe(false);
+    expect(T.downText(vm)).toBe('포탈과 보안 서비스의 판이 다릅니다 — 둘 다 다시 시작하세요.');
+    expect(T.downText({ error: 'ossec-unavailable', code: 'version-mismatch' })).toBe(`${T.VERSION_MISMATCH_TEXT}.`);
+    expect(T.downText({ error: 'ossec-unavailable', code: 'timeout', message: 'x' })).toBe('보안 서비스가 응답하지 않습니다.');
+    expect(T.downText({ error: 'ossec-not-installed', reason: 'off' })).toBe(T.missingTexts('off').overview);
+    expect(T.downText({ error: 'ossec-not-installed', reason: 'unit-env' })).toMatch(/반쪽/);
+    expect(T.downText(null)).toBe('');
+    for (const d of [vm, { error: 'ossec-not-installed', reason: 'windows' }, { error: 'ossec-unavailable' }]) expect(T.downText(d).includes('`')).toBe(false);
+    // 새 칸 noScore — 0 보다 클 때만 · 없는 옛 응답이면 아무것도 더하지 않는다(0 으로 채우지 않는다)
+    expect(T.noScoreText(3)).toBe(' · 판정할 항목 없음 3대(예외 · 해당 없음뿐)');
+    for (const v of [0, undefined, null, '', 'x', -1]) expect(T.noScoreText(v)).toBe('');
   });
 });

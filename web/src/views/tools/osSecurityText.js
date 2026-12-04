@@ -17,8 +17,35 @@ export const STATE_TEXT = Object.freeze({ ok: '점검함', unread: '못 읽음',
 export const WEEKDAYS = Object.freeze(['일', '월', '화', '수', '목', '금', '토']);
 export const MODE_TEXT = Object.freeze({ all: '전부', selected: '고른 대상만', off: '끔' });
 export const SKIP_TEXT = Object.freeze({ null: '직접 수집', site: '엣지 위임 — 2차', disabled: '꺼진 vCenter', maintenance: '점검중', invalid: '설정 오류' });
-const SKIPPED_LABEL = Object.freeze({ off: '끈 vCenter', notSelected: '고르지 않음', excluded: '뺀 대상', excludedExpired: '뺀 대상(날짜 지남)', notCollectable: '꺼진 VM', notRequested: '고르지 않음(이번 점검)', delegated: '엣지 위임 vCenter(2차)' });
+const SKIPPED_LABEL = Object.freeze({ off: '끈 vCenter', notSelected: '고르지 않음', excluded: '뺀 대상', excludedExpired: '뺀 대상(날짜 지남)', notCollectable: '꺼진 VM', notRequested: '고르지 않음(이번 점검)', delegated: '엣지 위임 vCenter(2차)', system: '시스템 VM(vCLS)' });
+/** '점검 범위 밖' 이 무엇인가 — 서버 실행기가 범위 밖으로 세는 경우(인벤토리에 없음 · 등록부에서 끈 · 위임 vCenter · 점검 설정에서 끈 vCenter · 고른 대상만 방식에서 고르지 않음). */
+export const GONE_TEXT = '인벤토리에 없음 · 끈 · 위임 vCenter · 점검 설정에서 끈 vCenter · 고른 대상만 방식에서 고르지 않은 대상';
 
+/**
+ * 대상 상세의 '범위 밖' 한 줄 — 서버 goneReason 마다(X1). 'off' · 'notSelected' 는 설정이 정한 것이라 goneAt 이 null 이다 — 시각 자리에 '—' 를 두지 않는다.
+ * goneReason 이 없는 옛 응답은 inventory 와 같은 글. at 은 화면이 표기한 시각 글(없으면 괄호째 생략).
+ */
+export function goneText(reason, atText) {
+  if (reason === 'off') return '지금 점검 범위 밖입니다 — 설정에서 이 vCenter 의 점검을 껐습니다(설정 탭에서 다시 켜면 돌아옵니다)';
+  if (reason === 'notSelected') return '지금 점검 범위 밖입니다 — 설정이 ‘고른 대상만’ 인데 이 대상을 고르지 않았습니다';
+  const at = typeof atText === 'string' && atText.trim() && atText.trim() !== '—' ? `(확인 ${atText.trim()})` : '';
+  return `지금 점검 범위 밖입니다 — 인벤토리에 없거나(지움 · 이동) 이 포탈이 직접 점검하지 않는 vCenter 입니다${at}`;
+}
+/** 대상 목록 행의 짧은 '범위 밖' 표지 — 사유가 설정이면 그것을 짧게. */
+export const goneShort = (reason) => (reason === 'off' ? '범위 밖(끈 vCenter)' : reason === 'notSelected' ? '범위 밖(고르지 않음)' : '범위 밖');
+/**
+ * 설치 명령을 만들지 않은 이유(서버 supervisorInstallHint 의 why) — 문장 전체. 모르는 why 도 빈 글 · undefined 가 보이지 않게 기본 문구(X4).
+ */
+export function installWhyText(ins) {
+  const why = ins?.why;
+  const tail = ' 보안 서비스는 install.sh 배치에서만 씁니다 — 설치 문서(OFFLINE-INSTALL.md)의 ‘보안 서비스’ 절을 보세요.';
+  if (why === 'prefix') return `설치 경로가 install.sh 가 받는 경로(영문 · 숫자 · . _ - / 만 · 시스템 폴더 밖)가 아니어서 명령을 만들지 않았습니다.${tail}`;
+  if (why === 'sec-user') return '포탈이 보안 서비스 계정(vmportal-sec)으로 돌고 있어 명령을 만들지 않았습니다 — 보안 서비스는 포탈과 다른 계정으로만 돕니다(포탈을 다른 --user 로 설치).';
+  if (why === 'user') return `서비스 계정 이름(${ins?.user || '—'})이 install.sh 의 계정 규칙(영문 소문자 · 숫자 · _ · -)에 맞지 않아 안내할 명령을 만들지 않았습니다.${tail}`;
+  if (why === 'port') return `포탈 포트를 읽지 못해 안내할 명령을 만들지 않았습니다.${tail}`;
+  if (why === 'config-dir') return `설정 폴더가 install.sh 의 고정 위치(/etc/vmware-portal)가 아니어서${ins?.configDir ? `(지금 ${ins.configDir})` : ''} 안내할 명령을 만들지 않았습니다.${tail}`;
+  return `이 서버는 install.sh 로 설치한 배치(앱 <설치 폴더>/app)가 아니어서 안내할 명령을 만들지 않았습니다.${tail}`;
+}
 /** 점수 칸 — 숫자 또는 왜 숫자가 없는지. */
 export function scoreText(row) {
   if (!row) return '—';
@@ -44,15 +71,27 @@ export function deltaText(cur, prev) {
   const d = a - b;
   return d === 0 ? '변화 없음' : `${d > 0 ? '+' : ''}${d}`;
 }
+/** '지난 대비' 정렬 값 — 차이 수(0 은 0 자리 · 값이 없으면 '' 라 늘 뒤로). '변화 없음' 글로 정렬하면 수 뒤로 갔다(점검 f16). */
+export function deltaSort(cur, prev) {
+  const a = numOrNull(cur); const b = numOrNull(prev);
+  return a == null || b == null ? '' : String(a - b);
+}
 export function avgDeltaText(d) {
   const n = numOrNull(d);
   if (n == null) return '—';
   return n === 0 ? '변화 없음' : `${n > 0 ? '+' : ''}${n}점`;
 }
-/** 회차의 건너뛴 수 — 0 은 싣지 않는다. */
+/** 회차의 건너뛴 수 — 0 은 싣지 않는다. 모르는 칸(새 서버 칸)은 칸 이름 그대로가 아니라 '기타 N' 으로 합친다(반증 R15). */
 export function skippedText(sk) {
   if (!sk || typeof sk !== 'object') return '';
-  return Object.entries(sk).filter(([, n]) => Number.isSafeInteger(n) && n > 0).map(([k, n]) => `${SKIPPED_LABEL[k] || k} ${n.toLocaleString('ko-KR')}`).join(' · ');
+  const parts = []; let other = 0;
+  for (const [k, n] of Object.entries(sk)) {
+    if (!Number.isSafeInteger(n) || n <= 0) continue;
+    if (Object.prototype.hasOwnProperty.call(SKIPPED_LABEL, k)) parts.push(`${SKIPPED_LABEL[k]} ${n.toLocaleString('ko-KR')}`);
+    else other += n;
+  }
+  if (other > 0) parts.push(`기타 ${other.toLocaleString('ko-KR')}`);
+  return parts.join(' · ');
 }
 /** 주기 문구 — 시각은 포탈 시각(서버 PORTAL_TZ_OFFSET_MIN — offsetMin). 이름은 공용 portalTimeLabel('한국 시각' · 'UTC±h'). */
 export const scheduleText = (cfg, offsetMin) => (cfg?.enabled ? `매주 ${WEEKDAYS[cfg.schedule?.weekday] ?? '?'}요일 ${String(cfg.schedule?.hour ?? '?').padStart(2, '0')}시(${portalTimeLabel(offsetMin)})` : '꺼짐 — 주기 점검을 돌리지 않습니다');
@@ -67,9 +106,12 @@ export function untilState(until, now) {
 }
 /** 'N일 뒤' 입력 → 기한(ms). 1 ~ maxDays(서버 값 — 기본 365)만. */
 export function untilFromDays(days, now, maxDays = 365) {
-  const d = Number(String(days ?? '').trim());
+  // 10진 정수 글자만 — Number() 는 '1e2'(100) · '0x10'(16) · ' 3 ' 도 받았다(점검 f13)
+  const t = String(days ?? '').trim();
+  if (!/^\d{1,6}$/.test(t)) return null;
+  const d = Number(t);
   const max = Number.isSafeInteger(maxDays) && maxDays > 0 ? maxDays : 365;
-  if (!Number.isSafeInteger(d) || d < 1 || d > max) return null;
+  if (d < 1 || d > max) return null;
   return now + d * 86_400_000;
 }
 /** 예외의 기한 — 빼기('계속 뺌')와 달리 기한이 지나면 원래 결과로 돌아간다(5축 4-2). */
@@ -126,12 +168,38 @@ export function runCountText(r) {
   if (!r || numOrNull(r.planned) == null) return '';
   return ` · ${withUnit(r.done, '')} / ${withUnit(r.planned, '대')}`;
 }
+/**
+ * 전체 현황 '마지막 회차' 의 수와 끝 — 끝나지 않은 회차의 한 수(회차 표의 done 은 끝날 때만 쓴다 — 그 전에는 0)는 **모르는 값**이다(점검 o6).
+ * 지금 도는 회차(실행기 — 진행 띠와 같은 값)와 같은 회차면 그 수를, 아니면 수 없이 '끝 기록 없음'.
+ */
+export function lastRunTail(lastRun, running) {
+  if (!lastRun) return '';
+  if (lastRun.finished) return runCountText(lastRun);
+  if (running && running.id != null && running.id === lastRun.id) return `${runCountText(running)} · 진행 중`;
+  return ' · 끝 기록 없음(중단됐거나 진행 중)';
+}
+/**
+ * 머리줄의 회차 글 — 도는 중이면 **지금 회차**(진행 띠와 같은 값 — 점검 o5: 전에 읽은 현황의 지난 회차 시각을 '지금' 으로 불렀다).
+ * 끝난 회차는 '마지막 회차' 로 부르고 대상 수를 붙인다 — 한 대상만 다시 점검한 회차가 '마지막 점검' 으로 읽혀 전 대상을 그때 본 것처럼 보였다(점검 f18).
+ * 범위 계정은 대상 수를 받지 않는다(그때는 붙이지 않음). 돌려주는 것: { label, run } — 시각 표기는 화면이(fmtTime).
+ */
+export function headRun(lastRun, running) {
+  if (running) return { label: '지금 도는 회차 시작', run: running, tail: '' };
+  if (!lastRun) return null;
+  const planned = numOrNull(lastRun.planned);
+  const tail = planned == null ? '' : ` · 대상 ${withUnit(planned, '대')}`;
+  return { label: lastRun.finished ? '마지막 회차' : '마지막 회차 시작(끝 기록 없음)', run: lastRun, tail };
+}
 /** 보안 서비스를 누가 띄우나(서버 ossec/supervisor.js 의 mode) → 화면 글. */
 export function supervisorText(sup) {
   if (!sup || !sup.mode) return '—';
   if (sup.mode === 'systemd') return 'systemd 단위(격리 — 다른 OS 계정 · 포탈 프로세스를 보지 못함 · 설정 폴더를 가림 · 읽기 전용 · 네트워크 없음)';
   if (sup.mode === 'off') return '띄우지 않음(OSSEC_SERVICE=off)';
-  if (sup.mode === 'not-installed') return sup.reason === 'windows' ? '쓸 수 없음 — 이 판은 Linux 의 격리 단위만(Windows 서버)' : '설치 필요 — 이 서버에 격리 단위가 없습니다';
+  if (sup.mode === 'not-installed') {
+    if (sup.reason === 'windows') return '쓸 수 없음 — 이 판은 Linux 의 격리 단위만(Windows 서버)';
+    if (sup.reason === 'unit-env') return '설치가 반쪽 — 포탈 단위의 보안 서비스 줄(OSSEC_DIR)이 없거나 틀림';
+    return '설치 필요 — 이 서버에 격리 단위가 없습니다';
+  }
   if (sup.external) return '데모용 자식 대신 이미 돌던 보안 서비스를 씀';
   return '데모 · 개발용 자식 프로세스(OS 격리 없음 — 데이터 원천이 mock 일 때만)';
 }
@@ -156,6 +224,35 @@ export function notInstalledAction(reason) {
   if (reason === 'unit-env') return '포탈 단위의 OSSEC_DIR 이 없거나 절대 경로가 아닙니다(직접 고친 단위 · portal.env 의 OSSEC_ 줄 확인) — 이 판의 install.sh 를 root 로 다시 실행하세요.';
   return '오프라인 설치 패키지의 install.sh 를 root 로 한 번 실행하면 격리 단위(포탈과 다른 OS 계정)로 설치됩니다 — 자동 업그레이드는 root 가 아니라 단위를 깔 수 없습니다.';
 }
+/**
+ * 보안 서비스가 없을 때(설치 필요 · 꺼짐 · Windows · 반쪽 단위) 보안 서비스 탭의 글 — 사유마다(점검 f19: 반쪽 단위를 '설치되지 않음' 으로 불렀다).
+ * kpi: 상태 칸 · unknown: 값을 모르는 이유 · card: '막는 것' 카드 제목 · head: 할 일 카드 제목.
+ */
+export function missingTexts(reason) {
+  // overview: 전체 현황 탭 · 읽는 중 글(반증 R9 — 꺼 둔 것을 '없어' · '응답하지 않습니다' 로 불렀다)
+  if (reason === 'off') return { kpi: '꺼짐', unknown: '꺼져 있음', card: '켜면 이 구성이 막는 것 · 못 막는 것', head: '꺼짐', overview: '보안 서비스를 꺼 두어 점검 결과를 볼 수 없습니다.' };
+  if (reason === 'windows') return { kpi: '쓸 수 없음', unknown: '이 서버에서는 쓸 수 없음', card: 'Linux 격리 단위에서 이 구성이 막는 것 · 못 막는 것', head: '이 서버에서는 쓸 수 없음', overview: '이 Windows 서버에서는 보안 서비스를 쓸 수 없어 점검 결과를 볼 수 없습니다.' };
+  if (reason === 'unit-env') return { kpi: '설치가 반쪽', unknown: '설치가 반쪽이라 알 수 없음', card: '다시 설치하면 이 구성이 막는 것 · 못 막는 것', head: '다시 설치', overview: '보안 서비스 설치가 반쪽이라 점검 결과를 볼 수 없습니다.' };
+  return { kpi: '설치 필요', unknown: '설치되지 않음', card: '설치하면 이 구성이 막는 것 · 못 막는 것', head: '설치', overview: '보안 서비스가 설치되지 않아 점검 결과를 볼 수 없습니다.' };
+}
+export const VERSION_MISMATCH_TEXT = '포탈과 보안 서비스의 판이 다릅니다 — 둘 다 다시 시작하세요';
+/** 503 본문이 판 다름인가(서버 ossec/client.js — ossec-unavailable + code 'version-mismatch'). */
+export const isVersionMismatch = (down) => down?.error === 'ossec-unavailable' && down?.code === 'version-mismatch';
+/**
+ * 보안 서비스를 쓸 수 없을 때(503 본문) 한 줄 — 사유마다(반증 R8 · R9). 설치 필요 · 꺼짐 · Windows · 반쪽 단위는 missingTexts,
+ * 판 다름은 서버 글(없으면 기본 글), 그 밖은 '응답하지 않습니다'. 마침표로 끝난다.
+ */
+export function downText(down) {
+  if (!down) return '';
+  if (isNotInstalled(down)) return missingTexts(down.reason).overview;
+  if (isVersionMismatch(down)) { const m = typeof down.message === 'string' && down.message.trim() ? down.message.trim() : VERSION_MISMATCH_TEXT; return m.endsWith('.') ? m : `${m}.`; }
+  return '보안 서비스가 응답하지 않습니다.';
+}
+/** '판정 부족' 카드의 덧붙임 — 판정할 항목이 없는 대상(전부 해당 없음 · 전부 예외 — 서버 totals.noScore). 0 · 없는 옛 응답이면 ''(0 으로 채우지 않는다). */
+export function noScoreText(v) {
+  const x = numOrNull(v);
+  return x != null && x > 0 ? ` · 판정할 항목 없음 ${withUnit(x, '대')}(예외 · 해당 없음뿐)` : '';
+}
 /** 응답이 없을 때 어디를 보라고 할지 — 길마다 다르다(지어내지 않는다: 모르면 일반 안내). */
 export function supervisorHint(sup) {
   if (sup?.mode === 'systemd') return "서버에서 'systemctl status vmware-portal-sec' 로 확인하세요.";
@@ -170,13 +267,26 @@ export function supervisorHint(sup) {
 }
 /** 503 본문이 '설치 필요' 인가 — '응답 없음' 과 다르게 보인다(서비스가 죽은 것이 아니라 이 서버에 없다). */
 export const isNotInstalled = (body) => body?.error === 'ossec-not-installed';
-/** 서버 오류 → 화면 글. 503 은 '보안 서비스 응답 없음'. */
+export const NETWORK_ERROR_TEXT = '응답이 늦거나 연결이 끊겼습니다 — 잠시 뒤 다시 읽기로 다시 해 보세요.';
+/**
+ * 서버 오류 → 화면 글. 503 은 '보안 서비스 응답 없음'.
+ * 받는 모양: { status, body }(쓰기) · readJson 이 감싼 { ok, s, j, e }(읽기) · Error. 본문 없이 실패한 읽기(시한 · 연결 끊김 · 502 · 504)를
+ * '[object Object]' 로 쓰던 것(점검 f6 — 감싼 객체를 글로 바꿨다)을 막는다.
+ */
 export function errorText(e) {
-  const st = e?.status ?? e?.s;
-  const body = e?.body ?? e?.j;
-  if (isNotInstalled(body)) return body?.message || notInstalledText(body?.reason);
-  if (st === 503 || body?.error === 'ossec-unavailable') return body?.message || '보안 서비스가 응답하지 않습니다';
-  if (st === 403) return body?.reason || body?.message || '권한이 없습니다';
-  if (st === 409) return body?.message || '다른 작업과 겹쳤습니다 — 새로 읽고 다시 하세요';
-  return body?.message || String(e?.message || e || '오류');
+  const inner = e && typeof e === 'object' && 'e' in e ? e.e : null;
+  const st = e?.status ?? e?.s ?? inner?.status;
+  const body = e?.body ?? e?.j ?? inner?.body ?? null;
+  const bmsg = typeof body?.message === 'string' && body.message.trim() ? body.message : '';
+  if (isNotInstalled(body)) return bmsg || notInstalledText(body?.reason);
+  // 503 이라도 보안 서비스 문제가 아닌 것(계정 저장소 · 등록부를 못 읽음 — X3)은 서버 글 그대로. 상태 코드가 아니라 error 칸으로 가른다.
+  // 503 이라도 본문의 error 가 보안 서비스 사유가 아니면(포탈 재시작 · 앞단 프록시 · 본문 없음) '보안 서비스 응답 없음' 으로 단정하지 않는다(반증 R16).
+  if (body?.error === 'ossec-unavailable') return bmsg || '보안 서비스가 응답하지 않습니다';
+  if (st === 503) return bmsg || `요청을 처리하지 못했습니다(HTTP 503${body?.error ? ` · ${String(body.error).slice(0, 40)}` : ''}) — 포탈이 다시 시작하는 중일 수 있습니다. 잠시 뒤 다시 읽기로 다시 해 보세요.`;
+  if (st === 403) return body?.reason || bmsg || '권한이 없습니다';
+  if (st === 409) return bmsg || '다른 작업과 겹쳤습니다 — 새로 읽고 다시 하세요';
+  if (bmsg) return bmsg;
+  if (st == null || st === 0 || st === 502 || st === 504 || st === 408) return NETWORK_ERROR_TEXT;
+  // 본문 없는 실패의 Error 글은 api.js 의 '<경로> -> <상태>' 라 사람이 읽는 글이 아니다(반증 R10) — 상태 코드만 괄호로
+  return `서버가 요청을 처리하지 못했습니다(HTTP ${st}) — 잠시 뒤 다시 읽기로 다시 해 보세요.`;
 }
