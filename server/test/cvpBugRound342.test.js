@@ -32,6 +32,8 @@ const E = await import('../src/central/cvpEdge.js');
 const DAY = 86_400_000;
 // 기준 시각: 실제 시각을 UTC 자정으로 떨어뜨려 고정(docs/rules/common.md)
 const NOW = Math.floor(Date.now() / DAY) * DAY + 12 * 3_600_000;
+// DB 시험의 '방금' — 하루 경계에서 떨어뜨린 기준(./_dayAnchor.js 머리말: 자정 뒤 첫 1분에 '1분 전' 이 어제 칸으로 들어가 { days: 1 } 조회에 안 잡혔다)
+const { recentAwayFromDayStart } = await import('./_dayAnchor.js');
 
 const D = (key, hostname, cvpId = 'c1', agent = '') => ({ agent, cvpId, key, hostname });
 const L = (key, port, sysName, portId = '', cvpId = 'c1', agent = '') => ({ agent, cvpId, key, port, sysName, portId });
@@ -185,7 +187,8 @@ after(() => { try { srv?.close(); } catch { /* */ } try { fs.rmSync(tmp, { recur
 
 test('⑥ DB', async () => {
   if (!(await cdb.available())) return;
-  const t0 = Date.now() - 60_000;
+  const RECENT = recentAwayFromDayStart();   // 날 단위 조회의 기준 — 아래 { days: 1 } 조회에 now 로 넘긴다
+  const t0 = RECENT - 60_000;
   const port = (name, oper = 'up') => ({ name, oper, admin: 'up', desc: '', speedBps: 25e9 });
   await cdb.saveDevices({ agent: '', cvpId: 'dz', devices: [{ key: 'P1', ts: t0, hostname: 'p1', ports: [port('Ethernet1'), port('Ethernet2'), port('Ethernet3'), port('Management1')] }] });
   // 일부 목록(portsPartial)이면 목록에 없는 포트를 지우지 않는다
@@ -199,7 +202,7 @@ test('⑥ DB', async () => {
   pr = await cdb.portRowsOf([{ agent: '', cvpId: 'dz', key: 'P1', portsRead: false }]);
   assert.deepEqual([pr.rows.length, pr.unread], [0, 1]);
   // 관리 포트는 포트 수(고갈 예측)에 넣지 않는다
-  const dp = await cdb.devPortSeries({ days: 1 });
+  const dp = await cdb.devPortSeries({ days: 1, now: RECENT });
   assert.equal(dp.map.get('\u0000dz\u0000P1').at(-1)[1], 1, '전체 = 데이터 포트만');
   // 스냅샷 저장 중에 지우면 성공으로 돌려주지 않는다
   const body = SD.snapshotBody({ device: { hostname: 'x', portsRead: true }, ports: [] });
@@ -495,11 +498,12 @@ test('⑩ 2회차 DB — 이름 변형 합치기 · 일부 목록 · 링크 날 
   const fl = await cdb.flapWindow({ days: 1, now: NOW });
   assert.equal(fl.map.get('edge-z\u0000cz\u0000sw1\u0000Ethernet5')?.downs, 4, '같은 날 플랩은 합');
   // A2-F2 · F3: 일부 목록이면 포트 수를 적지 않고, 남긴 옛 행은 '모름' · 엣지 레코드는 일부 표지
-  const t0 = Date.now() - 60_000;
+  const RECENT = recentAwayFromDayStart();   // 날 단위 조회의 기준 — 아래 { days: 1 } 조회에 now 로 넘긴다
+  const t0 = RECENT - 60_000;
   const port = (name, oper = 'up') => ({ name, oper, admin: 'up', desc: '', speedBps: 25e9 });
   await cdb.saveDevices({ agent: '', cvpId: 'dq', devices: [{ key: 'Q', ts: t0, hostname: 'q', ports: [port('Ethernet1'), port('Ethernet2'), port('Ethernet3')] }] });
   await cdb.saveDevices({ agent: '', cvpId: 'dq', devices: [{ key: 'Q', ts: t0 + 1000, hostname: 'q', portsPartial: true, ports: [port('Ethernet1')] }] });
-  const dp = await cdb.devPortSeries({ days: 1 });
+  const dp = await cdb.devPortSeries({ days: 1, now: RECENT });
   assert.equal(dp.map.get('\u0000dq\u0000Q').at(-1)[1], 3, '일부 목록(1개)으로 포트 수를 덮어쓰지 않는다');
   const pr = await cdb.portRowsOf([{ agent: '', cvpId: 'dq', key: 'Q', portsRead: true }]);
   assert.deepEqual(pr.rows.map((r) => [r.port, r.oper]).sort(), [['Ethernet1', 'up'], ['Ethernet2', 'unknown'], ['Ethernet3', 'unknown']]);
@@ -630,9 +634,10 @@ test('⑮ 3회차 DB — 저장할 때 표시(엣지 → 중앙) · 일 기록 �
   assert.equal(raw.prepare("SELECT COUNT(*) AS n FROM port_latest WHERE agent='' AND cvp_id='de'").get().n, 1);
   // A4-F3: 일 기록은 쪽 단위로 읽는다 — 한 쪽(4,000행)을 넘는 날도 빠짐 · 중복 없이
   const { dayIndex } = await import('../src/util/dayKey.js');
-  const today = dayIndex(Date.now());
+  const dayNow = Date.now();   // 적재한 날과 조회하는 날을 같은 시각에서 구한다 — 9,001행을 넣는 사이 날이 바뀌면 { days: 1 } 이 빈 칸을 읽는다(자정 2초 전 시작에서 1회 실측)
+  const today = dayIndex(dayNow);
   await cdb.importNetHistory('', { flap: Array.from({ length: 9001 }, (_, i) => ['dp', 'P', `Ethernet${i}`, today, 1]) });
-  const fl = await cdb.flapWindow({ days: 1 });
+  const fl = await cdb.flapWindow({ days: 1, now: dayNow });
   assert.equal([...fl.map.keys()].filter((k) => k.startsWith('\u0000dp\u0000P\u0000')).length, 9001);
   // A2-F4 · A4-F6: 지운 장비가 없으면 링크 날 기억을 비우지 않는다(주기마다 전 포트를 다시 쓰지 않는다) — 기억이 살아 있으면 같은 날 다시 적재해도 행이 그대로
   raw.prepare("DELETE FROM port_lastlink WHERE cvp_id='de'").run();
