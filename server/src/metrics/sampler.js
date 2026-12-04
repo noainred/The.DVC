@@ -462,7 +462,7 @@ async function sampleOnceInner({ demoBackfill = true } = {}) {
       }
       // v2.718: 데모(mock)는 과거 이력이 없으면 한 번 채운다(기다리지 않는다 — 샘플러 주기를 붙잡지 않게). mock 이 아니면 즉시 끝난다.
       //   시험용 진입점(_sampleOnceForTest)은 기본으로 띄우지 않는다 — 기다리지 않는 백필(목 인벤토리 전체면 vCenter 20개 + 전체 합계 · 약 50만 행)이
-      //   시험이 끝난 뒤에도 프로세스를 붙잡아, 시험 합계 3초짜리 full158 이 쓰기가 느렸던 CI 실행에서 파일 시한(120초)을 넘겼다(2026-12-04 main CI.
+      //   시험이 끝난 뒤에도 프로세스를 붙잡아, 시험 합계 3초짜리 full158 이 일부 시험만 3~10배 느렸던 CI 실행에서 파일 시한(120초)을 넘겼다(2026-12-04 main CI.
       //   idracTrend2666 도 같은 꼴 — 로컬 17초 · 그 실행에서는 통과).
       if (demoBackfill) demoVmperfBackfill(vmperfByVc, ts).catch((e) => console.warn(`[vmperf] 데모 백필 실패: ${e?.message || e}`));
       // 보존기간 prune — DB 개수만큼 DELETE 가 돌므로 공용(20틱)보다 더 드물게(120틱 ≈ 2시간@1분).

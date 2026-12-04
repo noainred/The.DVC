@@ -31,6 +31,8 @@ const DAY = 86_400_000;
 // 기준 시각: 실제 시각을 UTC 자정으로 떨어뜨려 고정(docs/rules/common.md — Date.now() 직접 · 고정 epoch 둘 다 깨진다)
 const NOW = Math.floor(Date.now() / DAY) * DAY + 12 * 3_600_000;
 const series = (n, f) => Array.from({ length: n }, (_, i) => [NOW - (n - 1 - i) * DAY, f(i)]);
+// DB 시험의 '방금' — 하루 경계에서 떨어뜨린 기준(./_dayAnchor.js 머리말: 자정 뒤 첫 1분에 '1분 전' 이 어제 칸으로 들어가 { days: 1 } 조회에 안 잡혔다)
+const { recentAwayFromDayStart } = await import('./_dayAnchor.js');
 
 test('① 추세', () => {
   const f = T.linFit(series(10, (i) => 2 * i + 1));
@@ -199,7 +201,8 @@ after(() => { try { srv?.close(); } catch { /* */ } try { fs.rmSync(tmp, { recur
 
 test('⑦ DB 기록 — 플랩 · 포트 수 · GBIC 일 최저 · 마지막 링크 날 · 백필', async () => {
   if (!(await cdb.available())) return;
-  const t0 = Date.now() - 60_000;
+  const RECENT = recentAwayFromDayStart();   // 날 단위 조회의 기준 — 아래 { days: 1 } 조회에 now 로 넘긴다
+  const t0 = RECENT - 60_000;
   const port = (name, oper, admin = 'up') => ({ name, oper, admin, desc: '', speedBps: 25e9, inBps: oper === 'up' ? 1 : null, inErr: oper === 'up' ? 0 : null });
   const xc = (rx, linked = true) => [{ kind: 'xcvr', name: 'xcvr › Ethernet1', state: 'ok', media: 'SR', optic: { intf: 'Ethernet1', rx, linked } }];
   const save = (ts, ports, parts) => cdb.saveDevices({ agent: '', cvpId: 'cx', devices: [{ key: 'D1', ts, hostname: 'd1', ports, ...(parts ? { parts, partsAt: ts } : {}) }], samples: true });
@@ -207,20 +210,20 @@ test('⑦ DB 기록 — 플랩 · 포트 수 · GBIC 일 최저 · 마지막 링
   await save(t0 + 1000, [port('Ethernet1', 'nolink'), port('Ethernet2', 'up', 'down'), port('Ethernet3', 'up')], xc(-7));
   await save(t0 + 500, [port('Ethernet1', 'up'), port('Ethernet2', 'up'), port('Ethernet3', 'down')], xc(-99));   // 옛 레코드 — 무시
   await save(t0 + 2000, [port('Ethernet1', 'up'), port('Ethernet2', 'up'), port('Ethernet3', 'up')], xc(-8, false));
-  const fl = await cdb.flapWindow({ days: 1 });
+  const fl = await cdb.flapWindow({ days: 1, now: RECENT });
   assert.equal(fl.map.get('\u0000cx\u0000D1\u0000Ethernet1')?.downs, 1, 'up → nolink 한 번');
   assert.equal(fl.map.has('\u0000cx\u0000D1\u0000Ethernet2'), false, '관리상 꺼짐은 플랩이 아니다');
   assert.equal(fl.map.has('\u0000cx\u0000D1\u0000Ethernet3'), false, '늦게 온 옛 레코드는 세지 않는다');
-  const dp = await cdb.devPortSeries({ days: 1 });
+  const dp = await cdb.devPortSeries({ days: 1, now: RECENT });
   assert.deepEqual(dp.map.get('\u0000cx\u0000D1').map((x) => [x[1], x[2]]), [[3, 3]], '전체 3 · 사용 최대 3');
-  const xs = await cdb.xcvrSeries({ days: 1 });
+  const xs = await cdb.xcvrSeries({ days: 1, now: RECENT });
   assert.equal(xs.map.get('\u0000cx\u0000D1\u0000Ethernet1')[0][1], -7, '링크 있는 날 최저(-99 는 옛 레코드 · 링크 없는 -8 은 제외)');
   const ll = await cdb.lastLinkAll();
   assert.ok(ll.last.get('\u0000cx\u0000D1\u0000Ethernet1') != null); assert.ok(ll.first.get('\u0000cx\u0000D1') != null);
   const bf = await cdb.backfillLastLink();
   assert.equal(bf.done, true);
   assert.equal(await cdb.lastLinkBackfilled(), true);
-  const e = await cdb.errWindow({ days: 1 });
+  const e = await cdb.errWindow({ days: 1, now: RECENT });
   assert.equal(e.map.get('\u0000cx\u0000D1\u0000Ethernet1')?.inErr, 0, '읽은 0 은 0');
 });
 

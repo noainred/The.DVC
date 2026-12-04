@@ -26,7 +26,7 @@ after(() => { rmTmpDirs(); process.once('exit', () => { try { rmTmpDirs(); } cat
 // 모든 모듈은 아래에서 동적 import 하므로 이 대입이 먼저다.
 process.env.CONFIG_DIR = tmpDir('g4cache2689-');
 // 데이터 소스는 live 로 고정한다(2026-12-04 main CI 실패 조사) — 기본값 mock 이면 pollStorageOnce 가 데모 장비 시드 + 용량 · 베어메탈 · VM 추적 이력 백필
-//   (v2.708 — 이 시험보다 뒤에 생겼다)을 먼저 돌려, 캐시 정리 한 줄을 보는 시험이 로컬 18초 · CI 평소 45초였고 SQLite 쓰기가 느렸던 실행에서 파일 시한(120초)을 넘겼다.
+//   (v2.708 — 이 시험보다 뒤에 생겼다)을 먼저 돌려, 캐시 정리 한 줄을 보는 시험이 로컬 18초 · CI 36~46초였고 디스크 쓰기가 느렸던 실행에서 파일 시한(120초)을 넘겼다.
 //   이 파일이 보는 것은 '등록부에 없는 키가 다음 주기에 사라진다' 이고 빈 등록부(live)에서 같은 줄을 지난다. 데모 시드 자체는 demo2708storage 가 본다.
 process.env.DATA_SOURCE = 'live';
 
