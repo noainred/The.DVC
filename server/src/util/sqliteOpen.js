@@ -39,35 +39,41 @@ export function isSqliteLockError(e) {
  *   busy 처리기를 부르지 않고 곧바로 SQLITE_BUSY 를 준다 — busy_timeout 이 지켜 주지 않는다(실측 0~1ms 에 실패 · 120회 중 22회. 전환은 읽기
  *   트랜잭션을 연 채 쓰기로 올리므로, 다른 연결이 쓰기 예약 잠금을 쥐고 있으면 기다리지 않는다). v3.76.1 · v3.78.0 릴리스 실행이 이 경합
  *   (periodicBackup3590 ⑭)으로 실패했다.
- *   고친 방법 — 그 잠금을 쥔 쪽(전환 중인 다른 프로세스 · 쓰는 연결)이 끝날 때까지 **SQLite 의 busy 처리기로** 기다린다: `BEGIN IMMEDIATE` 는 잠금 없이
- *   시작하는 쓰기 트랜잭션이라 교착 회피 대상이 아니고 busy_timeout 만큼 기다린다. 얻으면 곧바로 ROLLBACK 으로 놓고 한 번 더 전환한다(이긴 쪽이 이미
- *   바꿨으면 그대로 지나간다). 전체 대기는 **busy_timeout 한 번**이다 — 남은 시간으로 busy_timeout 을 줄였다가 끝나면 되돌린다. 못 얻으면 잠금 오류를
- *   그대로 던져 예전처럼 호출부의 재시도(createLockRetry 30초 · retryOnLock)로 간다. 시한 0 이면 다시 하지 않는다 · 잠금이 아닌 오류는 예전처럼 폴백.
- *   구조를 다시 짠 까닭(반증 16 · 17회차): 처음 판은 우리가 쉬며 다시 하면서 다시 하는 문장도 busy_timeout 을 통째로 기다려 최대 2배였고(K1 — 0ms → 3 · 6초),
- *   예산을 1초로 줄인 판은 이긴 쪽의 전환이 느린 디스크(fsync 약 250ms 이상)에서 1초를 넘으면 원래 증상이 되살아났다(L1). 둘 다 '언제까지 다시 할지' 를
- *   우리가 짐작한 탓이라 기다림을 SQLite 의 잠금 대기에 맡겼다.
- *   달라진 대기: 다른 연결이 롤백 저널 파일의 쓰기 예약 잠금을 오래 쥔 경우 예전 0ms(즉시 실패) → 최대 busy_timeout 동기 대기. 쓰는 연결을 busy_timeout 만큼
- *   기다리는 것은 다른 모든 쓰기의 약속과 같고, 그 최악(시도당 busy_timeout)은 main 에서 배타 · 공유 잠금을 쥔 연결이 있을 때와 같다.
+ *   고친 방법 — **'전환할 수 있는가' 는 전환 자체로만 확인하고, 그 사이는 잠금을 아는 짧은 조각으로 기다린다**: 곧바로 BUSY 면 `BEGIN IMMEDIATE`
+ *   (잠금 없이 시작하는 쓰기 트랜잭션 — 교착 회피 대상이 아니라 busy 처리기가 기다린다)로 최대 한 조각(WAL_SLICE_MS) 기다리고, 얻었으면 곧바로
+ *   ROLLBACK 하고, 얻었든 못 얻었든 전환을 다시 한다. 모든 문장의 busy_timeout 은 min(조각, 남은 시간) 이고 전체 시한은 **busy_timeout 한 번**이다
+ *   (끝나면 원래 값으로 되돌린다). 시한까지 못 바꾸면 잠금 오류를 그대로 던져 예전처럼 호출부의 재시도(createLockRetry 30초 · retryOnLock)로 간다.
+ *   시한 0 이면 다시 하지 않는다 · 잠금이 아닌 오류는 예전처럼 폴백 · BEGIN 의 잠금이 아닌 오류(읽기 전용 등)는 원래 잠금 오류로.
+ *   세 번 다시 짠 까닭(반증 16 · 17 · 18회차) — 셋 다 '무엇을 · 언제까지 기다릴지' 를 우리가 짐작한 탓이었다:
+ *    · 우리가 쉬며 다시 하기(예산 = busy_timeout): 다시 하는 문장도 busy_timeout 을 통째로 기다려 최대 2배(K1 — 0ms → 3 · 6초).
+ *    · 예산 1초: 이긴 쪽의 전환이 느린 디스크(fsync 약 250ms 이상)에서 1초를 넘으면 원래 증상(L1).
+ *    · 쓰기 예약 잠금이 풀릴 때까지 BEGIN IMMEDIATE 한 번(시한 전체): 이긴 쪽이 전환을 끝내 파일이 WAL 이 되면 그 BEGIN 은 이긴 쪽의 **WAL 쓰기**를
+ *      기다린다 — 전환은 쓰기 잠금 없이 끝나는데도(D1 — 이긴 쪽이 곧바로 5초 쓰면 3초 뒤 잠금 오류 · 이미 'wal'). 또 첫 전환이 busy 대기로 쓴 시간을
+ *      빼지 않는 변이를 시험이 못 잡았다(D2).
+ *   달라진 대기: 다른 연결이 롤백 저널 파일의 쓰기 예약 잠금을 오래 쥔 경우 예전 0ms(즉시 실패) → 최대 busy_timeout 동기 대기. 쓰는 연결을 busy_timeout
+ *   만큼 기다리는 것은 다른 모든 쓰기의 약속과 같고, 그 최악(시도당 busy_timeout)은 main 에서 배타 · 공유 잠금을 쥔 연결이 있을 때와 같다.
  */
-const WAL_MAX_ROUNDS = 8;   // 잠금이 곧바로 풀렸다 다시 잡히기를 되풀이하는 병적인 경우에도 헛돌지 않게
+const WAL_SLICE_MS = 100;   // 한 조각 — 파일이 다른 쪽 손에 WAL 로 바뀐 것을 이 안에 알아챈다(전환을 다시 해 본다)
 export function applyStdPragmas(db, { busyMs = 3000, wal = true } = {}) {
   const ms = Math.max(0, Math.floor(Number(busyMs) || 0));
   db.exec(`PRAGMA busy_timeout=${ms};`);
   if (!wal) return;
-  const until = performance.now() + ms;   // 단조 시계 — 벽시계가 움직여도 시한이 늘거나 줄지 않게
+  const until = performance.now() + ms;   // 단조 시계 — 벽시계가 움직여도 시한이 늘거나 줄지 않게 · 첫 전환이 기다린 시간도 여기서 빠진다
+  const maxRounds = 8 + 2 * Math.ceil(ms / WAL_SLICE_MS);   // 잠금이 곧바로 풀렸다 다시 잡히기를 되풀이하는 병적인 경우에도 헛돌지 않게
   let shortened = false;
-  const busyTo = (v) => { db.exec(`PRAGMA busy_timeout=${Math.max(1, Math.floor(v))};`); shortened = true; };
+  const slice = () => { db.exec(`PRAGMA busy_timeout=${Math.max(1, Math.floor(Math.min(WAL_SLICE_MS, until - performance.now())))};`); shortened = true; };
   try {
     for (let round = 1; ; round += 1) {
       try { db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;'); return; }
       catch (e) {
         if (!isSqliteLockError(e)) return;   // 구버전 폴백
-        if (until - performance.now() < 1 || round >= WAL_MAX_ROUNDS) throw e;
-        busyTo(until - performance.now());
-        // 잠금을 쥔 쪽이 끝날 때까지 SQLite 가 기다린다(남은 시간까지) — 못 얻으면 그 잠금 오류를, 잠금이 아닌 오류면 원래 잠금 오류를 던진다
-        try { db.exec('BEGIN IMMEDIATE'); } catch (e2) { throw isSqliteLockError(e2) ? e2 : e; }
-        try { db.exec('ROLLBACK'); } catch { throw e; }   // 트랜잭션을 쥔 채 지나가지 않는다(던지면 openSqlite 가 핸들을 닫는다)
-        busyTo(until - performance.now());   // 얻었으면 시한이 막 지났어도 한 번은 더 전환한다(최소 1ms)
+        if (until - performance.now() < 1 || round >= maxRounds) throw e;
+        slice();
+        // 쥔 쪽이 놓을 때까지 SQLite 가 최대 한 조각 기다린다. 못 얻어도(조각 끝 · 파일이 WAL 이 되어 이긴 쪽의 쓰기를 기다리는 중) 전환을 다시 해 본다
+        let got = false;
+        try { db.exec('BEGIN IMMEDIATE'); got = true; } catch (e2) { if (!isSqliteLockError(e2)) throw e; }
+        if (got) { try { db.exec('ROLLBACK'); } catch { throw e; } }   // 트랜잭션을 쥔 채 지나가지 않는다(던지면 openSqlite 가 핸들을 닫는다)
+        slice();   // 다시 하는 전환도 한 조각 · 남은 시간까지만(최소 1ms)
       }
     }
   } finally {
