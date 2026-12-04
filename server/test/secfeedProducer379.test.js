@@ -54,6 +54,11 @@ const TRUST = buildSecfeedTrust(keysDoc(K.entry), keysDoc());
 /** 서명 단계의 '첫 게시' 맥락 — 포인터 404 + 릴리스 없음(반증 P3 뒤로 서명은 직전 판과 대조한다). */
 const PREV_BASE = 'https://dl.example.com/secfeed-bundle';
 const FIRST = { prevBase: PREV_BASE, get: async () => ({ status: 404, buf: null }), assets: { state: 'no-release', names: [] } };
+/** 서명이 받아들이는 자체 일관된 문서(실제 빌드로 만든다 — 출처 전부 · 수 · 핵심 칸 · 기준 · 아는 이름이 맞는 판 · 반증 2회차 Q2). */
+async function goodDoc({ run = 7, at = '2026-12-04T00:00:00.000Z' } = {}) {
+  const r = await BUILD.buildBundle({ run, now: new Date(at), get: sourceGetter() });
+  return (await parseBody(r.gz, { version: r.version })).doc;
+}
 
 test('⑥ 해석기 — KEV · endoflife YAML · LOLRMM · 급감 · 급증', () => {
   const k = SOURCES.parseKev(kevJson());
@@ -179,7 +184,7 @@ test('⑨ 서명 스크립트 — 전용 키만 · 릴리스 키와 같으면 �
   const dir = (n) => { const d = path.join(TMP, n); fs.mkdirSync(d, { recursive: true }); return d; };
   const kf = path.join(TMP, 'sf-keys.json'); fs.writeFileSync(kf, JSON.stringify(keysDoc(K.entry)));
   const rf = path.join(TMP, 'rel-keys.json'); fs.writeFileSync(rf, JSON.stringify(keysDoc(mkKey().entry)));
-  const d1 = dir('ok'); fs.writeFileSync(path.join(d1, bodyName(V)), gzOf(sampleDoc(V)));
+  const d1 = dir('ok'); fs.writeFileSync(path.join(d1, bodyName(V)), gzOf(await goodDoc()));
   // 서명 실행 = 같은 실행 번호(7) · 만든 시각(AT) 30분 뒤
   const NOW = new Date('2026-12-04T00:30:00Z');
   const ENV = { SECFEED_SIGNING_KEY: K.pem, GITHUB_RUN_NUMBER: '7' };
@@ -381,7 +386,7 @@ test('⑪ 서명 대조(A1-01 · A2-07) — 판 = 이 실행 · 오늘/어제 ·
   const NOW = new Date('2026-12-04T00:30:00Z');
   const sign = (d, over = {}) => SIGN.signSecfeed({ dist: d, env: ENVK, keysFile: kf, releaseKeysFile: rf, denyFile: df, now: NOW, ...FIRST, ...over });
   // 정상
-  assert.equal((await sign(distWith('ok', V, sampleDoc(V)))).version, V);
+  assert.equal((await sign(distWith('ok', V, await goodDoc()))).version, V);
   // 실행 번호가 없거나 다름
   await assert.rejects(() => sign(distWith('norun', V, sampleDoc(V)), { env: { SECFEED_SIGNING_KEY: K.pem } }), /실행 번호/);
   await assert.rejects(() => sign(distWith('run8', V, sampleDoc(V)), { env: { ...ENVK, GITHUB_RUN_NUMBER: '8' } }), /이 실행으로 계산한 판/);
@@ -394,7 +399,7 @@ test('⑪ 서명 대조(A1-01 · A2-07) — 판 = 이 실행 · 오늘/어제 ·
   await assert.rejects(() => sign(distWith('bold', V, sampleDoc(V)), { now: new Date('2026-12-04T07:00:00Z') }), /허용 창/);
   // 자정을 넘긴 서명(어제 판) — 받아들인다
   const YV = '1.20261203.7';
-  const yd = sampleDoc(YV, { builtAt: '2026-12-03T23:55:00.000Z', sources: sampleDoc(YV).sources.map((x) => ({ ...x, fetchedAt: '2026-12-03T23:55:00.000Z', lastOkAt: '2026-12-03T23:55:00.000Z' })) });
+  const yd = await goodDoc({ at: '2026-12-03T23:55:00.000Z' });
   assert.equal((await sign(distWith('yday', YV, yd), { now: new Date('2026-12-04T00:05:00Z') })).version, YV);
   // 출처 시각이 만든 시각보다 뒤(미래 lastOkAt 세탁)
   const lot = sampleDoc(V); lot.sources[0] = { ...lot.sources[0], lastOkAt: '2099-01-01T00:00:00.000Z' };
@@ -555,9 +560,12 @@ test('⑯ 기준(A2-03 · A2-05) — 14일이 지나도 풀리지 않는 급증 
   const l16 = await lol(last);
   assert.equal(l16.ok, false); assert.match(l16.reason, /3배/); assert.equal(l16.baseCount, 60, '기준은 그대로');
   assert.equal(l16.count, 0, '14일이 지나 물려받지는 않는다');
-  // 14일이 지나 물려받은 이름도 사라졌다 — accept_sources 만으로는 이름이 모두 '새 이름' 이라 실리지 않는다(핵심 칸 0 — 반증 P3)
-  const ac0 = await lol(await BUILD.buildBundle({ run: 20, now: day(17), get: sourceGetter(inflated), prev, accept: new Set(['lolrmm']) }));
-  assert.equal(ac0.ok, false); assert.match(ac0.reason, /실행 파일 이름/);
+  // 14일이 지나 물려받은 항목은 사라졌지만 아는 이름(knownNames)은 남는다 — accept_sources 로 수량을 받아들이면 실린다(반증 2회차 Q1).
+  // 새 이름(tool60 ~ tool199)은 여전히 허용 목록(PR)으로만
+  assert.equal(l16.knownNames.length, 60, '실패가 이어져도 아는 이름은 기한 없이 이어 싣는다');
+  const ac0r = await BUILD.buildBundle({ run: 20, now: day(17), get: sourceGetter(inflated), prev, accept: new Set(['lolrmm']) });
+  const ac0 = await lol(ac0r);
+  assert.equal(ac0.ok, true, ac0.reason); assert.equal(ac0.withheld, 140); assert.equal(ac0.filled, 60);
   // 이름을 허용 목록(PR)에 넣고 + 수량을 받아들이면(accept_sources) 싣고 기준이 바뀐다. 허용 목록만으로는 수량(3배)에서 막힌다
   const allowAll = new Set(Array.from({ length: 200 }, (_, i) => `tool${i}.exe`));
   const noAcc = await lol(await BUILD.buildBundle({ run: 20, now: day(17), get: sourceGetter(inflated), prev, allow: allowAll }));
@@ -685,7 +693,7 @@ test('⑳ 서명 잡의 직전 판 대조(P3) — 새 이름 · 수량 · 기준
   const clone = () => structuredClone(doc1);
   // ① 받기 잡이 보류를 건너뛰고 새 이름을 실음 → 서명 안 함 · 허용 목록에 있으면 서명 · accept_sources 로는 안 됨
   const n1 = clone(); n1.rmm.find((x) => x.name === 'Tool 61').files = ['tool61.exe'];
-  for (const it of n1.sources) if (it.id === 'lolrmm') { it.filled += 1; it.baseFilled += 1; }
+  for (const it of n1.sources) if (it.id === 'lolrmm') { it.filled += 1; it.baseFilled += 1; it.knownNames = SOURCES.nextKnownNames(SOURCES.knownNamesOf(prev.doc), SOURCES.filesOf(n1.rmm)); }
   await assert.rejects(() => sign('p3-name', n1), /허용 목록.*tool61\.exe/);
   await assert.rejects(() => sign('p3-name-acc', n1, { env: { ...ENV2, SECFEED_ACCEPT_SOURCES: 'lolrmm' } }), /tool61\.exe/);
   fs.writeFileSync(af, 'tool61.exe\n');
@@ -742,4 +750,89 @@ test('㉑ 작은 기준 · 날짜만 세기(P4)', async () => {
   const r1 = await BUILD.buildBundle({ run: 2, now: new Date('2026-12-05T21:20:00Z'), get: sourceGetter({ [URL_OF('eol-rhel')]: boolMd }), prev });
   const rh = (await parseBody(r1.gz, { version: r1.version })).doc.sources.find((x) => x.id === 'eol-rhel');
   assert.equal(rh.ok, false); assert.match(rh.reason, /날짜인 종료일/); assert.equal(rh.stale, true);
+});
+
+/* ───────── 반증 2회차(만드는 쪽 Q1 · Q2 · Q4) ───────── */
+
+test('㉒ 아는 이름(Q1) — 20일 실패 뒤 첫 정상 받기에서 보류 0 · 통과 · 서명 잡도 같은 집합 · 보류 때문이면 사유가 허용 목록을 가리킴', async () => {
+  const day = (n) => new Date(Date.parse('2026-12-01T21:20:00Z') + n * 86_400_000);
+  const prevOf = async (r) => ({ doc: (await parseBody(r.gz, { version: r.version })).doc, version: r.version, note: '', status: 'ok' });
+  const lol = async (r) => (await parseBody(r.gz, { version: r.version })).doc.sources.find((x) => x.id === 'lolrmm');
+  const r0 = await BUILD.buildBundle({ run: 1, now: day(0), get: sourceGetter() });
+  const l0 = await lol(r0);
+  assert.equal(l0.knownNames.length, 60, '첫 판의 아는 이름 = 실린 이름'); assert.deepEqual(l0.knownNames, [...l0.knownNames].sort());
+  // 20일 동안 LOLRMM 받기 실패(물려받기는 14일에서 끝난다)
+  let prev = await prevOf(r0); let last;
+  for (let n = 1; n <= 20; n++) { last = await BUILD.buildBundle({ run: n + 1, now: day(n), get: sourceGetter({ [URL_OF('lolrmm')]: null }), prev }); prev = await prevOf(last); }
+  const l20 = await lol(last);
+  assert.equal(l20.ok, false); assert.equal(l20.count, 0); assert.equal(prev.doc.rmm.length, 0, '물려받은 항목은 사라졌다');
+  assert.equal(l20.knownNames.length, 60, '아는 이름은 기한 없이 남는다');
+  // 21일째 상류가 돌아옴 → 보류 0 · 통과(예전: 60개 전부 보류 · 핵심 칸 0 · accept 로도 못 풂)
+  const rec = await BUILD.buildBundle({ run: 22, now: day(21), get: sourceGetter(), prev });
+  const l21 = await lol(rec);
+  assert.equal(l21.ok, true, l21.reason); assert.equal(l21.withheld, 0); assert.equal(l21.filled, 60);
+  assert.deepEqual(rec.report.withheldNames, {});
+  // 서명 잡도 같은 집합(직전 판 knownNames)으로 대조해 통과한다
+  const { kf, rf, df } = signFiles('q1');
+  const af = path.join(TMP, 'q1-allow.txt'); fs.writeFileSync(af, '');
+  const recDoc = (await parseBody(rec.gz, { version: rec.version })).doc;
+  const signed = await SIGN.signSecfeed({ dist: distWith('q1-rec', rec.version, recDoc), env: { SECFEED_SIGNING_KEY: K.pem, GITHUB_RUN_NUMBER: '22' }, keysFile: kf, releaseKeysFile: rf, denyFile: df, allowFile: af, now: new Date(day(21).getTime() + 600_000), prevBase: PREV_BASE, get: publishedGetter(PREV_BASE, last), assets: { state: 'listed', names: [] } });
+  assert.equal(signed.prev.status, 'ok');
+  // 받기 잡이 knownNames 에 이름을 끼워 넣으면(다음 판의 새 이름 판정을 비켜 가려고) 서명 잡이 거부한다
+  const forged = structuredClone(recDoc); for (const x of forged.sources) if (x.id === 'lolrmm') x.knownNames = [...x.knownNames, 'evil.exe'].sort();
+  await assert.rejects(() => SIGN.signSecfeed({ dist: distWith('q1-forged', rec.version, forged), env: { SECFEED_SIGNING_KEY: K.pem, GITHUB_RUN_NUMBER: '22' }, keysFile: kf, releaseKeysFile: rf, denyFile: df, allowFile: af, now: new Date(day(21).getTime() + 600_000), prevBase: PREV_BASE, get: publishedGetter(PREV_BASE, last), assets: { state: 'listed', names: [] } }), /아는 이름/);
+  // 상류가 실행 파일 이름을 모두 바꿈(수는 그대로) → 보류 때문에 핵심 칸이 줄면 사유가 허용 목록 PR 을 가리킨다(accept_sources 헛길 안내 없음)
+  const renamed = JSON.stringify(Array.from({ length: 60 }, (_, i) => ({ Name: `Tool ${i}`, Category: i % 5 ? 'RMM' : 'RAT', Details: { PEMetadata: { Filename: `renamed${i}.exe` } } })));
+  const rn = await lol(await BUILD.buildBundle({ run: 23, now: day(22), get: sourceGetter({ [URL_OF('lolrmm')]: renamed }), prev: await prevOf(rec) }));
+  assert.equal(rn.ok, false); assert.match(rn.reason, /allow-names\.txt 에 PR/); assert.equal(/accept_sources 로는 풀리지 않습니다/.test(rn.reason), true);
+  // 순수 함수 — 합집합 · 정렬 · 상한(이번에 실린 이름 먼저)
+  assert.deepEqual(SOURCES.nextKnownNames(new Set(['b.exe']), new Set(['a.exe'])), ['a.exe', 'b.exe']);
+  assert.deepEqual(SOURCES.nextKnownNames(new Set(['a.exe', 'b.exe', 'c.exe']), new Set(['z.exe']), 2), ['a.exe', 'z.exe']);
+  assert.deepEqual([...SOURCES.knownNamesOf({ rmm: [{ files: ['x.exe'] }], sources: [{ knownNames: ['y.exe'] }] })].sort(), ['x.exe', 'y.exe']);
+});
+
+test('㉓ 서명 잡 대조 보강(Q2) — 출처가 빠지면 거부 · KEV 핵심 칸은 정확히 다시 셈 · 정상 출처 시각 · 실패 출처의 마지막 정상 시각', async () => {
+  const { kf, rf, df } = signFiles('q2');
+  const af = path.join(TMP, 'q2-allow.txt'); fs.writeFileSync(af, '');
+  const d0 = new Date('2026-12-04T21:20:00Z'); const d1 = new Date('2026-12-05T21:20:00Z'); const N1 = new Date('2026-12-05T21:30:00Z');
+  const r0 = await BUILD.buildBundle({ run: 1, now: d0, get: sourceGetter() });
+  const prevGet = publishedGetter(PREV_BASE, r0);
+  const prev = { doc: (await parseBody(r0.gz, { version: r0.version })).doc, version: r0.version, note: '', status: 'ok' };
+  const r1 = await BUILD.buildBundle({ run: 2, now: d1, get: sourceGetter(), prev });
+  const doc1 = (await parseBody(r1.gz, { version: r1.version })).doc;
+  const sign = (name, doc, over = {}) => SIGN.signSecfeed({ dist: distWith(name, doc.version, doc), env: { SECFEED_SIGNING_KEY: K.pem, GITHUB_RUN_NUMBER: '2' }, keysFile: kf, releaseKeysFile: rf, denyFile: df, allowFile: af, now: N1, prevBase: PREV_BASE, get: prevGet, assets: { state: 'listed', names: [] }, ...over });
+  assert.equal((await sign('q2-ok', doc1)).version, r1.version);
+  // ① 받기 잡이 KEV 출처를 통째로 뺌(다음 판의 기준을 없애려고) → 거부. 첫 게시(직전 판 없음)여도 같다
+  const noKev = structuredClone(doc1); noKev.sources = noKev.sources.filter((x) => x.id !== 'cisa-kev'); noKev.kev = [];
+  await assert.rejects(() => sign('q2-nokev', noKev), /출처 cisa-kev 가 빠졌습니다/);
+  await assert.rejects(() => sign('q2-nokev-first', noKev, FIRST), /출처 cisa-kev 가 빠졌습니다/);
+  assert.match(SIGN.selfIssues({ doc: noKev }).join(' / '), /cisa-kev 가 빠졌습니다/);
+  // ② KEV 핵심 칸을 낮춰 신고(기준을 하루에 절반씩 낮추려고) — 이제 '≤' 가 아니라 정확히 같아야 한다
+  const low = structuredClone(doc1); for (const x of low.sources) if (x.id === 'cisa-kev') { x.filled = Math.floor(x.filled * 0.6); x.baseFilled = x.filled; }
+  await assert.rejects(() => sign('q2-kevlow', low), /핵심 칸 수/);
+  // ③ 정상 출처의 받은 시각을 꾸밈 · 실패 출처의 마지막 정상 시각을 늘림(물려받기 기한 연장)
+  const t1 = structuredClone(doc1); for (const x of t1.sources) if (x.id === 'eol-rhel') x.lastOkAt = '2026-12-05T00:00:00.000Z';
+  await assert.rejects(() => sign('q2-time', t1), /받은 시각/);
+  const r2 = await BUILD.buildBundle({ run: 2, now: d1, get: sourceGetter({ [URL_OF('cisa-kev')]: null }), prev });
+  const doc2 = (await parseBody(r2.gz, { version: r2.version })).doc;
+  assert.equal((await sign('q2-stale-ok', doc2)).version, r2.version);
+  const t2 = structuredClone(doc2); for (const x of t2.sources) if (x.id === 'cisa-kev') x.lastOkAt = '2026-12-05T21:00:00.000Z';
+  await assert.rejects(() => sign('q2-lastok', t2), /마지막 정상 시각/);
+  // KEV 핵심 칸의 뜻 = 기한 있는 항목 수(받기 · 서명이 같은 함수) · 랜섬웨어 칸 형식은 받기 잡이 따로 본다
+  assert.equal(SOURCES.filledOf('kev', [{ due: '2026-01-01' }, { due: null }]), 1);
+  assert.match(SOURCES.ransomIssue(Array.from({ length: 30 }, (_, i) => ({ cve: `C${i}` })), new Set(['C0'])), /랜섬웨어 칸/);
+  assert.equal(SOURCES.ransomIssue(Array.from({ length: 30 }, (_, i) => ({ cve: `C${i}` })), new Set(Array.from({ length: 30 }, (_, i) => `C${i}`))), '');
+});
+
+test('㉔ 형식 판(Q4) — 다른 형식 판의 지난 자산은 포인터 분실로 보지 않는다(빌드 · 게시 단계)', async () => {
+  assert.equal(BUILD.hasBundleAssets([`secfeed-${FORMAT_V}.20261204.1.json.gz`]), true);
+  assert.equal(BUILD.hasBundleAssets([`secfeed-${FORMAT_V}.20261204.1.manifest.json`]), true);
+  assert.equal(BUILD.hasBundleAssets([`secfeed-${FORMAT_V + 1}.20261204.1.json.gz`, `secfeed-${FORMAT_V + 1}.20261204.1.manifest.json`, 'secfeed-3.78.0.manifest.json']), false);
+  const base = 'https://dl.example.com/secfeed-bundle';
+  const p = await BUILD.loadPrev({ base, trust: TRUST, get: async () => ({ status: 404, buf: null }), assets: { state: 'listed', names: [`secfeed-${FORMAT_V + 1}.20261204.1.json.gz`] } });
+  assert.equal(p.status, 'none', '다른 형식 판 자산만 있으면 이 형식의 첫 게시');
+  // 게시 단계의 grep 도 이 형식 판만(포인터 이름 secfeed-v<형식 판>.json 과 같은 판)
+  const pub = stepRun('publish', 'Publish to release');
+  assert.ok(pub.includes(`grep -qx 'secfeed-v${FORMAT_V}.json'`));
+  assert.ok(pub.includes(`grep -qE '^secfeed-${FORMAT_V}\\.[0-9]+\\.[0-9]+\\.(json\\.gz|manifest\\.json)$'`), '게시 단계 패턴이 형식 판을 고정');
 });

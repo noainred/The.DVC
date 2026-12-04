@@ -27,7 +27,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { buildManifest, signManifest, serializeEnvelope, keyIdOf } from '../server/src/upgrade/signatureCore.js';
 import { bodyName, manifestName, pointerName, buildPointer, verifyBundle, parseBody, BODY_NAME_RE, isBundleVersion, sha256Of, SECFEED_PRODUCT, versionFor } from '../server/src/secfeed/bundleDoc.js';
 import { buildSecfeedTrust, SECFEED_KEYS_FILE, RELEASE_KEYS_FILE } from '../server/src/secfeed/trust.js';
-import { parseDenyList, SOURCES, sanityIssue, filledOf, sourceIdOf } from '../packaging/secfeed-bundle/sources.mjs';
+import { parseDenyList, SOURCES, sanityIssue, filledOf, sourceIdOf, knownNamesOf, nextKnownNames, filesOf } from '../packaging/secfeed-bundle/sources.mjs';
 import { loadPrev, fetchBytes, readCiInputs, readAssetsInput, trimSlashes, ALLOW_FILE } from '../packaging/secfeed-bundle/build.mjs';
 
 const DOC = 'docs/design/secfeed-bundle/README.md';
@@ -130,35 +130,65 @@ const baseOf = (ps) => ({
 });
 
 /**
- * 직전 판과의 대조(순수 — 반증 P3). prev.doc 이 없으면(첫 게시) 문제 없음.
+ * 꾸러미 자체 일관성(직전 판 유무와 무관 — 반증 2회차 Q2). 받기 잡이 정한 값 중 **다시 셀 수 있는 것은 다시 센다**.
+ *  · 출처가 다 있는가(sources.mjs 의 출처가 빠지면 거부 — 출처를 없애는 것은 sources.mjs PR 이다. 직전 판에만 있고 sources.mjs 에서 지운 출처는 괜찮다)
+ *  · 정상 출처: 핵심 칸 수 = 실린 항목에서 센 값(filledOf — 받기 잡과 같은 함수) · 기준 = 그 판의 수 · 받은 시각 = 만든 시각
+ *  · rmm 출처의 knownNames = nextKnownNames(직전 판이 알던 이름, 정상이면 이번에 실린 이름)(받기 잡과 같은 함수 — 이름을 끼워 넣어 다음 판의 새 이름 판정을 비켜 가지 못하게)
+ * @returns {string[]} 문제 목록(비면 통과)
+ */
+export function selfIssues({ doc, prevDoc = null }) {
+  const problems = [];
+  const ids = new Set((doc.sources || []).map((x) => x.id));
+  for (const d of SOURCES) if (!ids.has(d.id)) problems.push(`출처 ${d.id} 가 빠졌습니다 — 출처를 없애려면 packaging/secfeed-bundle/sources.mjs 를 PR 로 바꿉니다`);
+  const prevKnown = prevDoc ? knownNamesOf(prevDoc) : new Set();
+  for (const s of doc.sources || []) {
+    const def = SOURCES.find((x) => x.id === s.id);
+    if (!def) { problems.push(`모르는 출처(${s.id})가 실려 있습니다`); continue; }
+    const items = (doc[def.kind] || []).filter((it) => sourceIdOf(def.kind, it) === s.id);
+    if (items.length !== s.count) { problems.push(`출처 ${s.id} 의 수(${s.count})가 실린 항목 수(${items.length})와 다릅니다`); continue; }
+    if (s.ok) {
+      const f = filledOf(def.kind, items);
+      if (s.filled !== f) problems.push(`출처 ${s.id} 의 핵심 칸 수(${s.filled})가 실린 항목에서 센 값(${f})과 맞지 않습니다`);
+      if (s.baseCount !== s.count || s.baseFilled !== s.filled) problems.push(`정상 출처 ${s.id} 의 기준(${s.baseCount}/${s.baseFilled})이 그 판의 수(${s.count}/${s.filled})가 아닙니다`);
+      if (s.lastOkAt !== doc.builtAt || s.fetchedAt !== doc.builtAt || s.baseAt !== doc.builtAt) problems.push(`정상 출처 ${s.id} 의 받은 시각 · 기준 시각이 만든 시각(${doc.builtAt})이 아닙니다`);
+    }
+    if (def.kind === 'rmm') {
+      const want = nextKnownNames(prevKnown, s.ok ? filesOf(items) : []);
+      const got = Array.isArray(s.knownNames) ? s.knownNames : [];
+      if (JSON.stringify(got) !== JSON.stringify(want)) problems.push(`출처 ${s.id} 의 아는 이름(knownNames ${got.length}개)이 직전 판과 이번 판에서 정해진 값(${want.length}개)과 다릅니다`);
+    }
+  }
+  return problems;
+}
+
+/**
+ * 직전 판과의 대조(순수 — 반증 P3 · 2회차 Q1 · Q2). prev.doc 이 없으면(첫 게시) 문제 없음.
+ *  · 새 실행 파일 이름 ⊆ 직전 판이 아는 이름(실린 이름 ∪ knownNames) ∪ 허용 목록(accept_sources 와 무관)
+ *  · 정상 출처: 수량 · 핵심 칸을 직전 판의 기준과 견준다(accept_sources 의 출처만 면제)
+ *  · 실패 출처: 기준 · 마지막 정상 시각이 직전 판 그대로 · 실린 항목이 직전 판 항목 그대로(물려받기로 꾸민 항목 방지)
  * @returns {string[]} 문제 목록(비면 통과)
  */
 export function prevIssues({ doc, prev, accept = new Set(), allow = new Set() }) {
   const problems = [];
   const pdoc = prev?.doc;
   if (!pdoc) return problems;
-  // ① 새 실행 파일 이름 ⊆ 직전 판 이름 ∪ 허용 목록
-  const known = new Set();
-  for (const it of pdoc.rmm || []) for (const f of it.files || []) known.add(f);
+  const known = knownNamesOf(pdoc);
   const fresh = new Set();
   for (const it of doc.rmm || []) for (const f of it.files || []) if (!known.has(f) && !allow.has(f)) fresh.add(f);
-  if (fresh.size) problems.push(`직전 판에 없고 허용 목록(allow-names.txt)에도 없는 실행 파일 이름 ${fresh.size}개: ${[...fresh].sort().slice(0, 10).join(', ')}`);
-  // ② 출처별 — 실린 수 · 기준 · 물려받은 항목
+  if (fresh.size) problems.push(`직전 판이 알던 이름에도 허용 목록(allow-names.txt)에도 없는 실행 파일 이름 ${fresh.size}개: ${[...fresh].sort().slice(0, 10).join(', ')}`);
   const pmap = new Map((pdoc.sources || []).map((x) => [x.id, x]));
   for (const s of doc.sources || []) {
     const def = SOURCES.find((x) => x.id === s.id);
-    if (!def) { problems.push(`모르는 출처(${s.id})가 실려 있습니다`); continue; }
+    if (!def) continue;   // selfIssues 가 잡는다
     const items = (doc[def.kind] || []).filter((it) => sourceIdOf(def.kind, it) === s.id);
-    if (items.length !== s.count) { problems.push(`출처 ${s.id} 의 수(${s.count})가 실린 항목 수(${items.length})와 다릅니다`); continue; }
-    const base = baseOf(pmap.get(s.id));
+    const ps = pmap.get(s.id);
+    const base = baseOf(ps);
     if (s.ok) {
-      const f = def.kind === 'kev' ? items.filter((x) => x.due).length : filledOf(def.kind, items);
-      if (!Number.isSafeInteger(s.filled) || (def.kind === 'kev' ? s.filled > f : s.filled !== f)) problems.push(`출처 ${s.id} 의 핵심 칸 수(${s.filled})가 실린 항목에서 센 값(${f})과 맞지 않습니다`);
-      if (s.baseCount !== s.count || s.baseFilled !== s.filled) problems.push(`정상 출처 ${s.id} 의 기준(${s.baseCount}/${s.baseFilled})이 그 판의 수(${s.count}/${s.filled})가 아닙니다`);
       const why = sanityIssue(def, s.count, base.count, { filled: s.filled, baseFilled: base.filled, accepted: accept.has(s.id) });
       if (why) problems.push(`출처 ${s.id}: ${why}`);
     } else {
       if ((s.baseCount ?? null) !== base.count || (s.baseFilled ?? null) !== base.filled) problems.push(`실패 출처 ${s.id} 의 기준(${s.baseCount}/${s.baseFilled})이 직전 판의 기준(${base.count}/${base.filled})과 다릅니다`);
+      if (s.lastOkAt != null && s.lastOkAt !== (ps?.lastOkAt ?? null)) problems.push(`실패 출처 ${s.id} 의 마지막 정상 시각(${s.lastOkAt})이 직전 판(${ps?.lastOkAt ?? '없음'})과 다릅니다 — 물려받기 기한을 늘리지 않습니다`);
       const prevItems = new Map();
       for (const it of pdoc[def.kind] || []) if (sourceIdOf(def.kind, it) === s.id) prevItems.set(keyOf(def.kind, it), JSON.stringify(it));
       if (items.some((it) => prevItems.get(keyOf(def.kind, it)) !== JSON.stringify(it))) problems.push(`실패 출처 ${s.id} 는 직전 값을 물려받아야 하는데 직전 판과 다른 항목이 실려 있습니다`);
@@ -197,6 +227,9 @@ export async function signSecfeed({
     const pi = prevIssues({ doc: parsed.doc, prev, accept: ci.accept, allow });
     if (pi.length) throw new Error(`직전 판(${prev.version})과 대조 실패 — 서명하지 않습니다:\n  - ${pi.join('\n  - ')}`);
   }
+  // 자체 일관성은 직전 판 유무와 무관하게 본다(반증 2회차 Q2)
+  const si = selfIssues({ doc: parsed.doc, prevDoc: prev.doc });
+  if (si.length) throw new Error(`꾸러미 자체 대조 실패 — 서명하지 않습니다:\n  - ${si.join('\n  - ')}`);
   const meta = { size: body.length, sha256: sha256Of(body) };
   const manifest = buildManifest({ version, keyId: pre.keyId, createdAt: now.toISOString(), product: SECFEED_PRODUCT, files: [{ name: bodyName(version), kind: 'other', platform: 'any', ...meta }] });
   const text = serializeEnvelope(signManifest(manifest, pre.key));

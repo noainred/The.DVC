@@ -183,8 +183,9 @@ jobs:
             [ "$ok" = 1 ] || { echo "::error::지금 포인터가 있는데 받지 못했습니다 — 판 높이를 확인할 수 없어 게시하지 않습니다"; exit 1; }
             cur=$(node -e 'const v=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).version;if(typeof v!=="string"||!/^[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}$/.test(v))process.exit(3);console.log(v)' cur-pointer.json) \
               || { echo "::error::지금 포인터의 판을 읽지 못했습니다 — 게시하지 않습니다"; exit 1; }
-          elif grep -qE '^secfeed-[0-9]+\.[0-9]+\.[0-9]+\.(json\.gz|manifest\.json)$' cur-assets.txt; then
-            # 포인터는 없는데 지난 판 자산이 있다 — 포인터가 지워진 것(첫 게시가 아니다 · 반증 P1). 높이를 확인할 수 없다.
+          elif grep -qE '^secfeed-1\.[0-9]+\.[0-9]+\.(json\.gz|manifest\.json)$' cur-assets.txt; then
+            # 포인터는 없는데 이 형식 판(1 — 포인터 secfeed-v1.json 과 같은 판)의 지난 판 자산이 있다 — 포인터가 지워진 것(첫 게시가 아니다 · 반증 P1).
+            # 다른 형식 판의 자산은 세지 않는다(형식 판을 올린 첫 게시가 막히지 않게 · 반증 2회차 Q4). 높이를 확인할 수 없다.
             if [ "${SECFEED_ALLOW_NO_PREV:-}" = "true" ]; then
               echo "::warning::포인터가 없는데 지난 판 자산이 있습니다 — allow_no_prev 로 높이 확인 없이 게시합니다"
             else

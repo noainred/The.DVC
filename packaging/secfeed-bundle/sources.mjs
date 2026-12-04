@@ -18,7 +18,7 @@
  *  - 첫 글자 BOM 은 뗀다(JSON.parse 는 BOM 을 건너뛰지 않는다 — 점검 A2-01).
  *  - 해석기는 항목 말고도 **버린 조각 수(droppedParts — http 링크 · 거부 · 와일드카드 · 경로 이름)** 와 핵심 칸 판정 재료를 돌려준다(점검 A2-05 · A2-09).
  */
-import { isCalendarDate, isHttpsUrl, FILE_NAME_RE } from '../../server/src/secfeed/bundleDoc.js';
+import { isCalendarDate, isHttpsUrl, FILE_NAME_RE, LIMITS } from '../../server/src/secfeed/bundleDoc.js';
 
 const RAW = 'https://raw.githubusercontent.com';
 export const UA = 'secfeed-bundle-builder';
@@ -117,7 +117,7 @@ function urlsInPart(part) {
 
 /**
  * @returns {{ items: object[], dropped: number, droppedParts: number, upstream: string|null, notes: object, recognized: Set<string> }}
- *   recognized = 랜섬웨어 칸을 알아본(Known · Unknown 글) 항목의 CVE — 핵심 칸 판정(filled)에 쓴다(칸 타입이 바뀌면 조용히 전부 'unknown' 이 되던 것 — 점검 A2-05).
+ *   recognized = 랜섬웨어 칸을 알아본(Known · Unknown 글) 항목의 CVE — ransomIssue 가 쓴다(칸 타입이 바뀌면 조용히 전부 'unknown' 이 되던 것 — 점검 A2-05).
  */
 export function parseKev(text) {
   const doc = JSON.parse(stripBom(text));
@@ -340,12 +340,49 @@ export function sanityIssue(src, count, baseCount, { filled = null, baseFilled =
  * 4 미만(1 ~ 3 — rocky-linux · almalinux 3)은 판 하나만 바뀌어도 비율이 크게 흔들려(3 → 1 은 정상 정리일 수 있다) 최소 수(floor)만 본다.
  */
 export const RATIO_MIN_BASE = 4;
-/** 핵심 칸 채움(filled)의 뜻 — 출처 항목의 filled · baseFilled 가 세는 것. eol 은 **날짜인** 종료일만(참/거짓은 보안 서비스 수명 대조가 쓰지 않는다 — 반증 P4). */
-export const FILLED_LABEL = Object.freeze({ kev: '기한 · 랜섬웨어 칸', eol: '날짜인 종료일', rmm: '실행 파일 이름' });
-/** 핵심 칸 채움 수(정규화된 항목 기준). kev 는 해석기가 알아본 랜섬웨어 칸 목록(recognized)이 필요하다. */
-export function filledOf(kind, items, parsed = {}) {
-  if (kind === 'kev') { const rec = parsed.recognized instanceof Set ? parsed.recognized : new Set(); let n = 0; for (const x of items) if (x.due && rec.has(x.cve)) n++; return n; }
+/**
+ * 핵심 칸 채움(filled)의 뜻 — 출처 항목의 filled · baseFilled 가 세는 것. **꾸러미에 실린 항목만으로 다시 셀 수 있는 값**이어야 한다
+ * (서명 잡이 정확히 대조해 기준을 낮춰 세탁하지 못하게 — 반증 2회차 Q2). eol 은 **날짜인** 종료일만(참/거짓은 보안 서비스 수명 대조가 쓰지 않는다 — 반증 P4).
+ * kev 의 랜섬웨어 칸 형식 변화는 꾸러미에 남지 않아(알아보지 못한 값은 'unknown' 으로 실린다) 받기 잡의 ransomIssue 가 따로 본다.
+ */
+export const FILLED_LABEL = Object.freeze({ kev: '기한', eol: '날짜인 종료일', rmm: '실행 파일 이름' });
+/** 핵심 칸 채움 수(정규화된 항목 기준 — 받기 · 서명 잡이 같은 함수로 센다). */
+export function filledOf(kind, items) {
+  if (kind === 'kev') { let n = 0; for (const x of items) if (x.due) n++; return n; }
   if (kind === 'eol') { let n = 0; for (const x of items) if (typeof x.eol === 'string') n++; return n; }
   if (kind === 'rmm') { let n = 0; for (const x of items) n += Array.isArray(x.files) ? x.files.length : 0; return n; }
   return 0;
 }
+
+/**
+ * KEV 랜섬웨어 칸 형식 판정(받기 잡만 — 해석기가 알아본 값 목록이 필요하다). 20건 이상에서 절반 넘게 알아보지 못하면 형식이 바뀐 것으로 본다(점검 A2-05).
+ * @returns {string} 실패 사유(빈 글이면 통과)
+ */
+export function ransomIssue(items, recognized) {
+  if (!(recognized instanceof Set) || items.length < 20) return '';
+  let un = 0;
+  for (const x of items) if (!recognized.has(x.cve)) un++;
+  return un > items.length * 0.5 ? `랜섬웨어 칸을 알아보지 못한 항목이 절반을 넘습니다(${un}/${items.length}) — 출처 칸 형식이 바뀌었을 수 있습니다(받아들이려면 workflow_dispatch accept_sources)` : '';
+}
+
+/** 서명된 직전 판이 '아는' 실행 파일 이름 — 실린 rmm 이름 ∪ 출처 항목의 knownNames(기한 없이 이어 싣는 합집합 — 반증 2회차 Q1). */
+export function knownNamesOf(prevDoc) {
+  const out = new Set();
+  for (const it of prevDoc?.rmm || []) for (const f of it.files || []) out.add(f);
+  for (const x of prevDoc?.sources || []) for (const f of Array.isArray(x.knownNames) ? x.knownNames : []) out.add(f);
+  return out;
+}
+/**
+ * 다음 판에 실을 knownNames(순수 · 받기 · 서명 잡이 같은 함수) — 직전에 알던 이름 ∪ 이번에 실린 이름, 정렬.
+ * 상한(LIMITS.knownNames)을 넘으면 이번에 실린 이름을 먼저 남기고 나머지는 글자 순으로 채운다(결정적 — 서명 잡이 같은 값을 다시 만든다).
+ */
+export function nextKnownNames(prevKnown, shipped, limit = LIMITS.knownNames) {
+  const ship = [...new Set(shipped)].sort();
+  const all = new Set([...(prevKnown || []), ...ship]);
+  if (all.size <= limit) return [...all].sort();
+  const keep = new Set(ship.slice(0, limit));
+  for (const n of [...all].sort()) { if (keep.size >= limit) break; keep.add(n); }
+  return [...keep].sort();
+}
+/** 항목들의 실행 파일 이름 집합. */
+export function filesOf(items) { const out = new Set(); for (const it of items || []) for (const f of it.files || []) out.add(f); return out; }

@@ -40,10 +40,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
-  versionFor, encodeBody, gzipBody, parseBody, normItem, pointerName, pointerIssue, manifestName, verifyBundle, LIMITS, ITEM_KINDS, BODY_NAME_RE,
+  versionFor, encodeBody, gzipBody, parseBody, normItem, pointerName, pointerIssue, manifestName, verifyBundle, LIMITS, ITEM_KINDS, BODY_NAME_RE, isBundleVersion,
 } from '../../server/src/secfeed/bundleDoc.js';
 import { buildSecfeedTrust, SECFEED_KEYS_FILE, RELEASE_KEYS_FILE } from '../../server/src/secfeed/trust.js';
-import { SOURCES, NOTICES, LICENSE_FILES, ALLOWED_HOSTS, UA, parseSource, parseDenyList, sourceIdOf, sanityIssue, filledOf, cleanText } from './sources.mjs';
+import {
+  SOURCES, NOTICES, LICENSE_FILES, ALLOWED_HOSTS, UA, parseSource, parseDenyList, sourceIdOf, sanityIssue, filledOf, cleanText,
+  ransomIssue, knownNamesOf, nextKnownNames, filesOf,
+} from './sources.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const DENY_FILE = path.join(HERE, 'deny-names.txt');
@@ -76,9 +79,15 @@ export function readCiInputs(env = process.env) {
 
 /** 릴리스 자산 이름 — 앵커 · 길이 상한(GitHub 자산 이름 모양). */
 const ASSET_RE = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,199}$/;
-const MANIFEST_ASSET_RE = /^secfeed-\d{1,9}\.\d{1,9}\.\d{1,9}\.manifest\.json$/;
-/** 지난 판 자산(본체 · manifest)이 있는가 — 포인터가 없는데 이것이 있으면 '포인터가 지워짐' 이다. */
-export const hasBundleAssets = (names) => (names || []).some((n) => BODY_NAME_RE.test(n) || MANIFEST_ASSET_RE.test(n));
+const MANIFEST_ASSET_RE = /^secfeed-(\d{1,9}\.\d{1,9}\.\d{1,9})\.manifest\.json$/;
+/**
+ * **이 형식 판(FORMAT_V)의** 지난 판 자산(본체 · manifest)이 있는가 — 포인터가 없는데 이것이 있으면 '포인터가 지워짐' 이다.
+ * 다른 형식 판의 자산(형식 판을 올릴 때 남는 옛 판)은 세지 않는다 — 새 형식의 첫 게시가 막히지 않게(반증 2회차 Q4).
+ */
+export const hasBundleAssets = (names) => (names || []).some((n) => {
+  const m = BODY_NAME_RE.exec(n) || MANIFEST_ASSET_RE.exec(n);
+  return !!m && isBundleVersion(m[1]);
+});
 
 /**
  * 워크플로가 넘긴 릴리스 자산 목록(env · 파일)을 엄격하게 읽는다(반증 P1).
@@ -222,9 +231,9 @@ export async function buildBundle({ run, now = new Date(), get, prev = { doc: nu
   const sources = []; const notes = {}; const withheldAll = {}; const accepted = [];
   const prevSrc = new Map((prev.doc?.sources || []).map((s) => [s.id, s]));
   const prevItems = (srcId, kind) => (prev.doc?.[kind] || []).filter((it) => sourceIdOf(kind, it) === srcId);
-  // 직전 판의 원격 접속 도구 이름(물려받은 것 포함) — 새 이름 판정의 기준. 직전 판이 없으면(첫 게시 · 주소 없음) null = 전부 받음
-  let knownNames = null;
-  if (prev.doc) { knownNames = new Set(); for (const it of prev.doc.rmm || []) for (const f of it.files || []) knownNames.add(f); }
+  // 직전 판이 '아는' 원격 접속 도구 이름(실린 이름 ∪ 출처의 knownNames — 기한 없이 이어 싣는다 · 반증 2회차 Q1) — 새 이름 판정의 기준.
+  // 직전 판이 없으면(첫 게시 · 주소 없음) null = 전부 받음
+  const knownNames = prev.doc ? knownNamesOf(prev.doc) : null;
   const pushAll = (kind, items) => { for (const it of items) byKind[kind].push(it); };
   for (const src of SOURCES) {
     let parsed = null; let reason = '';
@@ -248,14 +257,22 @@ export async function buildBundle({ run, now = new Date(), get, prev = { doc: nu
       if (parsed.notes) notes[src.id] = { ...parsed.notes, ...(n.long ? { longItems: n.long } : {}) };
       else if (n.long) notes[src.id] = { longItems: n.long };
       // 새 이름은 허용 목록(PR)으로만 — accept_sources 는 수량 · 결측만 면제한다(반증 P3)
+      const filledRaw = filledOf(src.kind, items);
       if (src.kind === 'rmm') {
         const w = withholdNewNames(items, knownNames, allow);
         items = w.items; withheld = w.withheld;
       }
-      filled = filledOf(src.kind, items, parsed);
+      filled = filledOf(src.kind, items);
       if (items.length > KIND_MAX[src.kind]) reason = `항목 수(${items.length})가 받는 쪽 상한(${KIND_MAX[src.kind]})을 넘습니다`;
       else if (byKind[src.kind].length + items.length > KIND_MAX[src.kind]) reason = `${src.kind} 묶음 합계(${byKind[src.kind].length + items.length})가 받는 쪽 상한(${KIND_MAX[src.kind]})을 넘습니다`;
-      else reason = sanityIssue(src, items.length, baseCount, { filled, baseFilled, accepted: isAccepted });
+      else {
+        reason = sanityIssue(src, items.length, baseCount, { filled, baseFilled, accepted: isAccepted });
+        // 핵심 칸 실패가 **보류 때문**이면(보류 전 수로는 통과) 사유는 허용 목록 PR 을 가리킨다 — accept_sources 로는 풀리지 않는다(반증 2회차 Q1)
+        if (reason && withheld.length && !sanityIssue(src, items.length, baseCount, { filled: filledRaw, baseFilled, accepted: isAccepted })) {
+          reason = `새 실행 파일 이름 ${withheld.length}개를 허용 목록에 없어 보류했더니 핵심 칸(실행 파일 이름)이 기준보다 줄었습니다(${baseFilled ?? '—'} → ${filled}) — 이름을 확인해 packaging/secfeed-bundle/allow-names.txt 에 PR 로 넣으세요(accept_sources 로는 풀리지 않습니다)`;
+        }
+        if (!reason && src.kind === 'kev' && !isAccepted) reason = ransomIssue(items, parsed.recognized);
+      }
       if (isAccepted && !reason) accepted.push(src.id);
     }
     if (withheld.length) withheldAll[src.id] = withheld;
@@ -263,7 +280,9 @@ export async function buildBundle({ run, now = new Date(), get, prev = { doc: nu
     if (!reason) {
       sources.push({
         ...base, ok: true, fetchedAt: at, lastOkAt: at, count: items.length, dropped, droppedParts, filled,
-        baseCount: items.length, baseFilled: filled, baseAt: at, withheld: withheld.length, upstream: parsed.upstream || null, stale: false, reason: null,
+        baseCount: items.length, baseFilled: filled, baseAt: at, withheld: withheld.length,
+        ...(src.kind === 'rmm' ? { knownNames: nextKnownNames(knownNames, filesOf(items)) } : {}),
+        upstream: parsed.upstream || null, stale: false, reason: null,
       });
       pushAll(src.kind, items);
       continue;
@@ -278,8 +297,10 @@ export async function buildBundle({ run, now = new Date(), get, prev = { doc: nu
     }
     sources.push({
       ...base, ok: false, fetchedAt: at, lastOkAt: fresh || !Number.isFinite(lastOk) || lastOk <= nowMs ? (ps?.lastOkAt || null) : null,
-      count: inherited.length, dropped, droppedParts, filled: inherited.length ? filledOf(src.kind, inherited, { recognized: new Set(inherited.map((x) => x.cve)) }) : null,
+      count: inherited.length, dropped, droppedParts, filled: inherited.length ? filledOf(src.kind, inherited) : null,
       baseCount, baseFilled, baseAt: baseCount == null && baseFilled == null ? null : baseAt, withheld: withheld.length,
+      // 아는 이름은 실패해도 기한 없이 이어 싣는다(물려받은 항목의 이름은 이미 직전 판의 이름이다)
+      ...(src.kind === 'rmm' ? { knownNames: nextKnownNames(knownNames, []) } : {}),
       upstream: inherited.length ? (ps?.upstream || null) : null, stale: inherited.length > 0, reason: reasonLine(reason),
     });
     pushAll(src.kind, inherited);
