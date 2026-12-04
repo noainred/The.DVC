@@ -158,16 +158,20 @@ test('L13-1: 법인 시리얼 색인은 원장 표로 캐시 — 다른 법인 �
   assert.ok(s0.corps.includes('kr'), JSON.stringify(s0));
   assert.equal((await roomOf(OP_A, W.room)).statusCode, 200);
   assert.equal(M._corpIdxStateForTest().builds, s0.builds, '같은 원장 — 다시 만들지 않는다');
+  // 19회차 반증 S19-2(2026-12-04): 조회 계정 판본은 모든 원장 글을 **전 법인** 원장 시리얼로 가린다(`ledgerSerialIndex`) — 다른 법인의 쓰기는 **그 법인 색인만 한 번** 새로 만든다
+  //   (L13-1 이 막은 것은 '쓰기마다 · 요청마다 모든 법인을 다시' 였다 — 그 뒤 요청은 다시 만들지 않는다). 이 전산실 법인(kr)의 색인은 그대로다.
   await okOp({ op: 'room.rename', id: W.usRoom, name: 'US-R9' });
   assert.equal((await roomOf(OP_A, W.room)).statusCode, 200);
-  assert.equal(M._corpIdxStateForTest().builds, s0.builds, '다른 법인 쓰기 — 다시 만들지 않는다');
+  assert.equal(M._corpIdxStateForTest().builds, s0.builds + 1, '다른 법인 쓰기 — 그 법인 하나만 한 번 새로');
+  assert.equal((await roomOf(OP_A, W.room)).statusCode, 200);
+  assert.equal(M._corpIdxStateForTest().builds, s0.builds + 1, '그 뒤 같은 원장 — 다시 만들지 않는다');
   await addPlace('k2', { serial: 'KRSER002' });
   const r = await roomOf(OP_A, W.room);
   assert.equal(r.statusCode, 200);
-  assert.equal(M._corpIdxStateForTest().builds, s0.builds + 1, '같은 법인 쓰기 — 한 번 새로');
+  assert.equal(M._corpIdxStateForTest().builds, s0.builds + 2, '같은 법인 쓰기 — 한 번 새로');
   R._closeForTest(); await R.openRackDb();
   assert.equal((await roomOf(OP_A, W.room)).statusCode, 200);
-  assert.equal(M._corpIdxStateForTest().builds, s0.builds + 2, '핸들이 바뀌면 새로');
+  assert.equal(M._corpIdxStateForTest().builds, s0.builds + 2 + M._corpIdxStateForTest().corps.length, '핸들이 바뀌면 원장 법인 전부 새로');
   await okOp({ op: 'room.rename', id: W.usRoom, name: 'US-R' });
 });
 

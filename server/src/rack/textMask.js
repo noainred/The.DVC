@@ -131,6 +131,29 @@ export async function tagIndexOfAsync(tags, pause) {
   const { lens, heads, headLen } = await lensHeadsAsync(set, pause);
   return { set, lens, shapes, heads, headLen };
 }
+/**
+ * 태그 색인 여럿을 하나로(19회차 반증 S19-2 — 전 법인 원장 시리얼). 결과는 원문 목록 전부로 `tagIndexOf` 한 것과 같다(키 · 구분자 자리 모양 · 길이 · 앞머리 — 시험이 대조).
+ *   색인 여럿을 `stripTags` 에 그대로 넘기면 위치마다 색인 수만큼 훑는다(법인 30개 · 글 2만 개에 1.8~3.8초 — 하나면 0.16초 · 실측). `pause` 가 있으면 4,096개마다 양보.
+ */
+export async function mergeTagIndexes(idxs, pause = null) {
+  const set = new Set(); const shapes = new Map();
+  let i = 0;
+  for (const x of idxs || []) {
+    if (!x || !x.set) continue;
+    for (const k of x.set) { set.add(k); if (pause && (++i & 4095) === 0) await pause(); }
+    if (x.shapes) {
+      for (const [k, g0] of x.shapes) {
+        let g = shapes.get(k); if (!g) { g = new Set(); shapes.set(k, g); }
+        for (const sh of g0) g.add(sh);
+        if (pause && (++i & 4095) === 0) await pause();
+      }
+    }
+  }
+  if (!pause) return { set, lens: lensOf(set), shapes, ...headsOf(set) };
+  await pause();
+  const { lens, heads, headLen } = await lensHeadsAsync(set, pause);
+  return { set, lens, shapes, heads, headLen };
+}
 
 /**
  * 사영 `proj` 에서 색인들의 키가 맞는 구간을 **전부** 찾아 합친다([시작, 끝) — 사영 위치 · 겹치거나 맞닿으면 하나로).

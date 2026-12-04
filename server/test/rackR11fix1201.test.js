@@ -68,7 +68,7 @@ test('구조: 읽기 번호 · 지운 값 표가 없다 · 기록을 바꾸는 �
   assert.deepEqual(callers.map((f) => path.relative(new URL('../src', import.meta.url).pathname, f)).sort(), ['rack/db.js', 'rack/material.js'], '기록을 바꾸는 함수는 재료 차례(material.js)만 부른다');
   const mat = stripComments(fs.readFileSync(new URL('../src/rack/material.js', import.meta.url), 'utf8'));
   assert.equal(mat.split('R.maskAbsorb(').length - 1, 1); assert.equal(mat.split('R.maskForget(').length - 1, 1);
-  assert.ok(mat.includes('complete: { h: true, t: inv }, alive });') && mat.includes('await R.maskForget(forget, { alive })'), '차례의 시한(alive)을 넘긴다');
+  assert.ok(mat.includes('const complete = { h: !partial, t: inv && !partial };') && mat.includes('R.maskAbsorb(m.hosts, m.tags, { out: res, complete, alive });') && mat.includes('await R.maskForget(forget, { alive })'), '차례의 시한(alive)을 넘긴다');   // 20회차 R20S-3: complete 는 먼저 묶어 시험 훅(_lastAbsorbCompleteForTest)에 남긴다
   const route = stripComments(fs.readFileSync(new URL('../src/routes/api/rack.js', import.meta.url), 'utf8'));
   const absorbCalls = route.match(/absorbFleet\([^)]*/g) || [];
   assert.ok(absorbCalls.length >= 5 && absorbCalls.every((c) => c.startsWith('absorbFleet(null,')), absorbCalls.join(' | '));

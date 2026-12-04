@@ -12,12 +12,14 @@ import { Loading, ErrorBox, SearchBox, Modal } from '../../components/ui.jsx';
 import { STable } from '../../components/STable.jsx';
 import Select from '../../components/Select.jsx';
 import { downloadFailText } from '../downloadFailText.js';
+import { idracLinks } from './bmFolders/hwText.js';
 import RackMaskCensus from './RackMaskCensus.jsx';
 import {
   U_PX, KIND_LABEL, FACE_LABEL, colorOf, legendOf, fmtU, placesForFace, placementIssue, dropStartU, boxOf, wattText,
   roomSummary, matchPlace, ACTION_LABEL, partChips, chipColor, statusKeyOf,
   diffCountText, DIFF_OP_LABEL, DIFF_TYPE_LABEL, fieldsText, matchUnplaced, UNPLACED_PAGE, defaultLabelOf, changedFields, unplacedMode, linkNameText, rackRowRoleText, restoreMissingText, restoreConfirmText, serialDupList,
-  viewAfterLoadFail, sameSpot, viewAfterMove, spotVisible, lostViewReason, modalWithRoom, conflictHint, nameTarget, xlsxRetrying, roomRequests, demoLeftText, DEMO_PLACE_NOTE,
+  viewAfterLoadFail, sameSpot, viewAfterMove, spotVisible, lostViewReason, modalWithRoom, conflictHint, nameTarget, xlsxRetrying, roomRequests, demoNoticeOf, demoAcceptConfirmText, demoFixable, DEMO_PLACE_NOTE, DEMO_PLACE_NOTE_RO,
+  registryUnreadableText, UNPLACED_UNKNOWN_SUB, UNPLACED_UNKNOWN_TEXT, LINK_UNKNOWN_TEXT,
 } from './rackView.js';
 
 const card = { background: 'var(--panel)', border: '1px solid var(--border)', borderRadius: 12, minWidth: 0 };
@@ -37,10 +39,17 @@ const grp = { display: 'inline-flex', alignItems: 'center', gap: 8, minWidth: 0,
 const segBtn = (on) => ({ height: 30, padding: '0 12px', border: 0, background: on ? 'rgba(59,130,246,.22)' : 'transparent', color: on ? 'var(--text)' : '#aebbd0', fontWeight: 600, fontSize: 12, cursor: 'pointer' });
 const seg = { display: 'inline-flex', border: '1px solid var(--border)', borderRadius: 8, overflow: 'hidden', background: 'var(--panel-deep)' };
 
-function Seg({ items, value, onChange, label, wrap = false }) {
+export function Seg({ items, value, onChange, label, wrap = false }) {
   return (
     <div style={wrap ? { ...seg, flexWrap: 'wrap', maxWidth: '100%' } : seg} role="group" aria-label={label}>
-      {items.map(([k, t]) => <button key={k} type="button" style={{ ...segBtn(value === k), whiteSpace: 'nowrap' }} aria-pressed={value === k} onClick={() => onChange(k)}>{t}</button>)}
+      {/* 19회차 W19-4: 줄바꿈 묶음(전산실)의 긴 이름은 400px 에서 묶음 밖으로 잘려 나갔다(overflow:hidden) — 버튼을 줄 폭에서 줄이고 전체는 title 로.
+          20회차 R20W-8: 줄이는 것은 이름(t)만 — 꼬리(tail · '(데모) · 랙 N')는 말줄임 밖에 둔다(터치 화면에는 title 이 없다). 꼬리의 앞 공백은 pre 로 지킨다(플렉스 항목 줄 머리 공백은 접힌다). */}
+      {items.map(([k, t, tail = '']) => (
+        <button key={k} type="button" title={wrap ? `${t}${tail}` : undefined} aria-pressed={value === k} onClick={() => onChange(k)}
+          style={{ ...segBtn(value === k), whiteSpace: 'nowrap', ...(wrap ? { maxWidth: '100%', minWidth: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' } : null) }}>
+          {wrap ? <><span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{t}</span>{tail ? <span style={{ flex: '0 0 auto', whiteSpace: 'pre' }}>{tail}</span> : null}</> : `${t}${tail}`}
+        </button>
+      ))}
     </div>
   );
 }
@@ -82,6 +91,7 @@ function RackColumn({ rack, places, mode, face, q, selId, onPick, edit, drag, on
             줄 · 용도는 머리글에 두지 않고 아래 줄에 따로(줄바꿈) — 7회차 U1 은 긴 용도가 짧은 이름을 밀어냈고, 그 수정(남는 폭만)은 9회차 F1: 가린 이름 · 긴 이름 랙에서
             줄 · 용도가 0px 로 사라졌다(조회 계정에게 줄 · 용도는 이 자리에만 나온다). */}
         <strong title={rack.name} style={{ ...mono, fontSize: 14, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', flex: '0 1 auto' }}>{rack.name}</strong>
+        {rack.demo ? <span title="데모(mock) 때 넣은 랙" aria-label="데모 랙" style={{ ...DEMO_TAG, alignSelf: 'center' }}>데모</span> : null}
         <span style={{ fontSize: 11, color: 'var(--text-dim)', flexShrink: 0, marginLeft: 'auto' }}>{rack.totalsStale ? `— / ${H}U` : `${t.usedU ?? 0} / ${H}U${t.usePct != null ? ` · ${t.usePct}%` : ''}`}</span>
       </div>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '2px 8px', fontSize: 10.5, color: 'var(--text-dim)', padding: '0 2px 6px' }}>
@@ -155,7 +165,7 @@ function RackColumn({ rack, places, mode, face, q, selId, onPick, edit, drag, on
   );
 }
 
-function Detail({ p, rack, onEdit, edit }) {
+export function Detail({ p, rack, onEdit, edit, canFix }) {
   if (!p) return <div style={{ padding: '12px 14px', fontSize: 12, color: 'var(--text-dim)' }}>랙에서 장비를 누르면 여기에 정보가 나옵니다.</div>;
   const l = p.link;
   const dl = { display: 'grid', gridTemplateColumns: '84px minmax(0,1fr)', gap: '6px 10px', fontSize: 12, margin: 0 };
@@ -171,7 +181,7 @@ function Detail({ p, rack, onEdit, edit }) {
         {p.demo ? <span style={{ ...DEMO_TAG, fontSize: 10, padding: '1px 6px' }}>데모</span> : null}
         {edit ? <button type="button" style={{ ...btn, marginLeft: 'auto' }} onClick={onEdit}>고치기</button> : null}
       </div>
-      {p.demo ? <div role="note" style={{ fontSize: 12, color: '#fde68a', overflowWrap: 'anywhere' }}>{DEMO_PLACE_NOTE}</div> : null}
+      {p.demo ? <div role="note" style={{ fontSize: 12, color: '#fde68a', overflowWrap: 'anywhere' }}>{canFix ? DEMO_PLACE_NOTE : DEMO_PLACE_NOTE_RO}</div> : null}
       <dl style={dl}>
         <dt style={dt}>위치</dt><dd style={{ ...dd, ...mono }}>{rack?.name} · {fmtU(p)} ({p.uSize}U) · {FACE_LABEL[p.face]}</dd>
         <dt style={dt}>모델</dt><dd style={dd}>{p.model || '—'}</dd>
@@ -188,6 +198,7 @@ function Detail({ p, rack, onEdit, edit }) {
             {l?.collectedAt ? <span style={{ fontSize: 11, color: 'var(--text-dim)', marginLeft: 'auto' }}>{new Date(l.collectedAt).toLocaleString()} 수집{l.remote ? ' · 엣지' : ''}</span> : null}
           </div>
           {p.linkState === 'no-serial' ? <div style={{ fontSize: 12, color: 'var(--text-dim)' }}>서비스 태그가 비어 있어 iDRAC 등록 서버와 잇지 못했습니다 — 고치기에서 서비스 태그를 넣으세요.</div> : null}
+          {p.linkState === 'unknown' ? <div style={{ fontSize: 12, color: '#fde68a' }}>{LINK_UNKNOWN_TEXT}</div> : null}
           {p.linkState === 'not-found' ? <div style={{ fontSize: 12, color: '#fde68a' }}>이 서비스 태그의 서버를 iDRAC 등록 서버(이 계정이 볼 수 있는 범위)에서 찾지 못했습니다.</div> : null}
           {p.linkState === 'dup' ? <div style={{ fontSize: 12, color: '#fde68a' }}>같은 서비스 태그가 이 법인 원장의 다른 서버에도 적혀 있어 어느 쪽이 맞는지 알 수 없습니다 — 잇지 않았습니다. 관리자가 한 곳만 남기세요(전각 · 보이지 않는 글자만 다른 옛 값일 수 있습니다).</div> : null}
           {l ? (
@@ -206,7 +217,8 @@ function Detail({ p, rack, onEdit, edit }) {
                 {partChips(l.parts).map((c) => { const k = chipColor(c.state); return <span key={c.k} style={{ display: 'inline-flex', alignItems: 'center', height: 22, padding: '0 8px', borderRadius: 999, fontSize: 11, fontWeight: 600, background: k[0], border: `1px solid ${k[1]}`, color: k[2] }}>{c.text}</span>; })}
                 {!l.parts ? <span style={{ fontSize: 11, color: 'var(--text-dim)' }}>부품 정보를 아직 수집하지 않았습니다.</span> : null}
               </div>
-              {l.mgmtHost ? <a href={`https://${l.mgmtHost}`} target="_blank" rel="noopener noreferrer" style={{ fontSize: 12, color: '#93c5fd' }}>iDRAC 웹 콘솔 열기 ↗</a> : null}
+              {/* 19회차 W19-6: 주소는 공용 idracLinks 로 — IPv6 는 괄호로 감싸고, 형식이 아니면 링크를 만들지 않는다(괄호 없는 IPv6 를 그대로 붙인 주소는 열리지 않았다) */}
+              {idracLinks(l.mgmtHost)?.web ? <a href={idracLinks(l.mgmtHost).web} target="_blank" rel="noopener noreferrer" style={{ fontSize: 12, color: '#93c5fd' }}>iDRAC 웹 콘솔 열기 ↗</a> : null}
             </>
           ) : null}
         </div>
@@ -737,10 +749,19 @@ export default function RackTool() {
     afterRoomWrite(r);
   };
 
+  // 20회차 R20W-1: 법인의 데모(mock) 표시를 지운다(원장 내용은 그대로 · 서버 `demo.accept`) — 확인 뒤 · 끝나면 목록 · 전산실을 다시 불러 표시를 걷는다.
+  const acceptDemo = async (a) => {
+    if (!a || busy) return;
+    if (!window.confirm(demoAcceptConfirmText(a.name))) return;
+    const r = await run({ op: 'demo.accept', corpId: a.corpId }, { okText: `‘${a.name}’ 법인의 데모 표시를 지웠습니다 — 실제 자료로 받아들였습니다.`, closeModal: false, corpId: a.corpId });
+    if (r) await Promise.all([loadTree(), loadRoom(roomIdRef.current)]);
+  };
+
   const exportXlsx = async () => {
     if (exporting || !view?.room?.id) return;
     setExporting(true);   // 내보내기는 서버에서 동시 1건 — 끝날 때까지 이 버튼만 잠근다
-    try { await xlsxRetrying(downloadFile, `/tools/rack/room/${encodeURIComponent(view.room.id)}/xlsx`, `rack-${view.room.name || 'room'}.xlsx`, { waitMs: retryWaitMs }); }
+    // 19회차 W19-5: 파일 이름은 서버가 정한다(Content-Disposition — 데이터센터 · 전산실 이름 · 위험 글자 치환). 화면이 이름을 주면 그것이 이겨 데이터센터가 빠지고 치환도 없었다.
+    try { await xlsxRetrying(downloadFile, `/tools/rack/room/${encodeURIComponent(view.room.id)}/xlsx`, '', { waitMs: retryWaitMs }); }
     catch (e) { say('err', downloadFailText ? downloadFailText(e) : (e?.message || '내려받지 못했습니다.')); }
     finally { setExporting(false); }
   };
@@ -752,7 +773,7 @@ export default function RackTool() {
   const types = tree.types || [];
   const racks = view?.racks || [];
   const legend = legendOf(mode);
-  const demoNote = demoLeftText(tree.demoLeft, corps, corpId);
+  const demoNotice = demoNoticeOf(tree.demoLeft, corps, corpId);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
@@ -768,12 +789,12 @@ export default function RackTool() {
           <label style={lab} htmlFor="rk-site">데이터센터</label>
           <Select id="rk-site" style={sel} value={siteId} onChange={(e) => { setNote(null); setSiteId(e.target.value); }}>
             {!sites.length ? <option value="">등록된 데이터센터 없음</option> : null}
-            {sites.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+            {sites.map((s) => <option key={s.id} value={s.id}>{s.name}{s.demo ? ' (데모)' : ''}</option>)}
           </Select>
         </span>
         <span style={{ ...grp, flexWrap: 'wrap' }}>
           <span style={lab}>전산실</span>
-          {rooms.length ? <Seg label="전산실" wrap items={rooms.map((r) => [r.id, `${r.name} · 랙 ${r.racks}`])} value={roomId} onChange={(id) => { setNote(null); setRoomId(id); }} /> : <span style={{ fontSize: 12, color: 'var(--text-dim)' }}>없음</span>}
+          {rooms.length ? <Seg label="전산실" wrap items={rooms.map((r) => [r.id, r.name, `${r.demo ? ' (데모)' : ''} · 랙 ${r.racks}`])} value={roomId} onChange={(id) => { setNote(null); setRoomId(id); }} /> : <span style={{ fontSize: 12, color: 'var(--text-dim)' }}>없음</span>}
         </span>
         <span style={grp}>
           <span style={lab}>겹쳐 보기</span>
@@ -806,14 +827,20 @@ export default function RackTool() {
 
       {treeErr && tree ? <StaleBanner what="목록을" error={treeErr} onRetry={() => { loadTree(); loadRoom(roomIdRef.current); }} /> : null}
       {/* 실서비스 원장에 남은 데모(mock) 장비(반증 D5 — 사람 손이 닿아 자동 정리에서 남긴 법인) */}
-      {demoNote ? <div role="status" style={{ padding: '8px 12px', borderRadius: 8, fontSize: 12, border: '1px solid var(--amber)', background: 'rgba(245,158,11,.12)', minWidth: 0, overflowWrap: 'anywhere' }}>{demoNote}</div> : null}
+      {/*   20회차 R20W-1: 데모 값과 실제 값이 같으면 고쳐서 표시를 풀 길이 없다 — 지금 법인을 고칠 수 있으면 '실제 자료로 받아들이기'(법인 표시를 한 번에 지운다 · 확인 · 감사) */}
+      {demoNotice ? (
+        <div role="status" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', padding: '8px 12px', borderRadius: 8, fontSize: 12, border: '1px solid var(--amber)', background: 'rgba(245,158,11,.12)', minWidth: 0 }}>
+          <span style={{ flex: '1 1 240px', minWidth: 0, overflowWrap: 'anywhere' }}>{demoNotice.text}</span>
+          {demoNotice.accept ? <button type="button" style={off({ ...btn, height: 28 }, busy)} disabled={busy} onClick={() => acceptDemo(demoNotice.accept)}>실제 자료로 받아들이기</button> : null}
+        </div>
+      ) : null}
       {/* 저장 중 창을 닫았거나 끌어 놓은 직후 — 저장이 아직 가고 있음을 밝힌다(응답이 늦으면 다른 저장이 막히는 이유가 화면에 없었다 — 3회차 점검 화면 제안 1) */}
       {busy && slowSave && !modal ? <div role="status" style={{ fontSize: 12, color: 'var(--text-dim)', padding: '0 2px' }}>변경을 저장하는 중입니다… 끝날 때까지 다른 저장은 기다립니다.</div> : null}
       {note ? (
-        <div role={note.tone === 'err' ? 'alert' : 'status'} style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '8px 12px', borderRadius: 8, fontSize: 12,
+        <div role={note.tone === 'err' ? 'alert' : 'status'} style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', padding: '8px 12px', borderRadius: 8, fontSize: 12, minWidth: 0,
           border: `1px solid ${note.tone === 'ok' ? 'var(--green)' : note.tone === 'warn' ? 'var(--amber)' : 'var(--red)'}`,
           background: note.tone === 'ok' ? 'rgba(34,197,94,.10)' : note.tone === 'warn' ? 'rgba(245,158,11,.12)' : 'rgba(239,68,68,.12)' }}>
-          <span style={{ flex: 1, minWidth: 0 }}>{note.text}</span>
+          <span style={{ flex: '1 1 200px', minWidth: 0, overflowWrap: 'anywhere' }}>{note.text}</span>
           <button type="button" style={{ ...btn, height: 26 }} onClick={() => setNote(null)}>닫기</button>
         </div>
       ) : null}
@@ -828,11 +855,14 @@ export default function RackTool() {
         </div>
       ) : viewErr && !view ? <ErrorBox error={viewErr} /> : !view ? <Loading label="전산실" /> : (
         <>
+          {/* 19회차 S19-1: iDRAC 등록부를 못 읽으면 서버는 '못 읽음' · 미배치는 '—' — 0 · '연결 안 됨' 으로 단정하지 않는다(값이 없는 이유를 밝힌다) */}
+          {/*   20회차 R20S-3: iDRAC 등록부만이 아니다 — 서버가 다 읽지 못한 재료를 `registryGaps` 로 싣는다(수집 서버 목록 · 엣지 서버 목록 · 스캔 대역 · 법인 할당 · vCenter 첫 수집) */}
+          {view.registryUnreadable ? <div role="status" data-registry-unreadable="" style={{ padding: '8px 12px', borderRadius: 8, fontSize: 12, border: '1px solid var(--amber)', background: 'rgba(245,158,11,.12)', minWidth: 0, overflowWrap: 'anywhere' }}>{registryUnreadableText(view)}</div> : null}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(150px,1fr))', gap: 10 }}>
             <Tile k="랙" n={sum.racks} s={sum.heightsText || '—'} />
             <Tile k="사용 U" n={sum.usedStale ? `— / ${sum.totalU}U` : `${sum.usedU} / ${sum.totalU}U`} s={sum.usedStale ? '다시 불러오는 중…' : sum.usePct == null ? '—' : `${sum.usePct}% · 빈 자리 ${sum.freeU}U`} />
             <Tile k="배치된 장비" n={sum.devices} s={`서버 ${sum.servers} · 그 밖 ${sum.manual}`} />
-            <Tile k="미배치 서버" n={sum.unplaced} s="iDRAC 등록 · 원장에 없음" color={sum.unplaced ? '#fcd34d' : undefined} />
+            <Tile k="미배치 서버" n={sum.unplaced ?? '—'} s={sum.unplaced == null ? UNPLACED_UNKNOWN_SUB : 'iDRAC 등록 · 원장에 없음'} color={sum.unplaced ? '#fcd34d' : undefined} />
             <Tile k="서버 장애 · 경고" n={`${sum.crit} · ${sum.warn}`} s={`못 읽음 ${sum.unknown} · 연결 안 됨 ${sum.nolink}`} color={sum.crit ? '#fca5a5' : undefined} />
           </div>
 
@@ -861,14 +891,14 @@ export default function RackTool() {
 
             <div style={{ flex: '1 1 300px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 12 }}>
               <div style={card}>
-                <Detail p={selected} rack={selRack} edit={edit && canEdit} onEdit={() => { setModalErr(''); setModal({ kind: 'place', init: { ...selected } }); }} />
+                <Detail p={selected} rack={selRack} edit={edit && canEdit} canFix={demoFixable(corps, view.corp?.id ?? corpId)} onEdit={() => { setModalErr(''); setModal({ kind: 'place', init: { ...selected } }); }} />
               </div>
               <div style={card}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px' }}>
-                  <strong>미배치 서버</strong><span style={{ color: 'var(--text-dim)' }}>{q.trim() && unplacedMode(view) === 'list' ? `${unplacedHit.length} / ${view.unplacedTotal}` : view.unplacedTotal}</span>
-                  <span style={{ marginLeft: 'auto', fontSize: 11, color: 'var(--text-dim)' }}>{edit && canEdit ? '랙으로 끌어 놓기' : 'iDRAC 등록 · 원장에 없음'}</span>
+                  <strong>미배치 서버</strong><span style={{ color: 'var(--text-dim)' }}>{view.unplacedTotal == null ? '—' : q.trim() && unplacedMode(view) === 'list' ? `${unplacedHit.length} / ${view.unplacedTotal}` : view.unplacedTotal}</span>
+                  <span style={{ marginLeft: 'auto', fontSize: 11, color: 'var(--text-dim)' }}>{unplacedMode(view) === 'unknown' ? UNPLACED_UNKNOWN_SUB : edit && canEdit ? '랙으로 끌어 놓기' : 'iDRAC 등록 · 원장에 없음'}</span>
                 </div>
-                {unplacedMode(view) === 'list' ? (<>
+                {unplacedMode(view) === 'unknown' ? <div role="status" style={{ padding: '8px 14px', fontSize: 12, color: '#fde68a', borderTop: '1px solid var(--border-soft)' }}>{UNPLACED_UNKNOWN_TEXT}</div> : unplacedMode(view) === 'list' ? (<>
                 <div style={{ maxHeight: 360, overflowY: 'auto' }}>
                 {unplacedHit.slice(0, unplacedShow).map((u) => (
                   <div key={u.serverId}
@@ -978,7 +1008,8 @@ export default function RackTool() {
           onRemove={async () => { const { id } = nameTarget(modal); if (!window.confirm(`전산실 ‘${modal.name || ''}’ 을(를) 지울까요? 판 기록에서 되돌릴 수 있습니다.`)) return; if (await run({ op: 'room.remove', id }, { okText: '전산실을 지웠습니다.', roomId: id })) await loadTree(); }} removeLabel="전산실 지우기(랙이 없을 때만)" />
       ) : null}
       {modal?.kind === 'versions' ? (
-        <VersionsModal corpId={corpId} corpName={corp?.name || corpId} isAdmin={!!tree.isAdmin} onClose={closeModal}
+        // 20회차: 판 번호는 법인별 순번(19회차 S19-3)이라 창이 열린 채 법인이 바뀌면 고른 번호가 다른 법인의 같은 번호 판을 가리킨다 — 법인마다 창 상태를 새로(key)
+        <VersionsModal key={corpId} corpId={corpId} corpName={corp?.name || corpId} isAdmin={!!tree.isAdmin} onClose={closeModal}
           onRestored={async (text, forCorp) => {
             // 되돌리는 동안 창을 닫았거나 법인을 바꿨을 수 있다 — 그 창이 아직 열려 있을 때만 닫고, 그 법인을 보고 있을 때만 알린다.
             if (modalRef.current === modal) setModal(null);

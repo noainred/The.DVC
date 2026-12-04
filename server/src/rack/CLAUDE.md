@@ -1,6 +1,6 @@
 # 랙 실장도(`server/src/rack/` · 라우트 `routes/api/rack.js` · 화면 `web/src/views/tools/RackTool.jsx`) 불변조건
 
-설계: `docs/design/rack-elevation/README.md` · 조회 계정 가림 재설계 `docs/design/rack-mask-redesign/README.md`(2026-11-27 컨펌 — 안 B′ · 지금은 1단계 '닫기' 까지). 회귀: `test/rackLedger.test.js` · `test/rackRoutes.test.js` · `test/rackVersions.test.js` · `test/rackAudit1124.test.js`(2026-11-24 점검) · `test/rackPerf1126.test.js`(개선 1 · 2) · `test/rackGaps{Pure,Db,Routes,Head,Leak,R2x,R2sec,Refute,R3x,R3fix}1126.test.js` · `test/demoRack1203.test.js` · `test/rackMaskMatrix1126.test.js`(가림 표기 행렬 × 응답 경로 — **가림 판정을 고치면 이 표에 표기를 더할 것**)(2026-11-26 점검 1~3회차) · `web/src/views/tools/{rackView,rackViewGaps1126}.test.js`.
+설계: `docs/design/rack-elevation/README.md` · 조회 계정 가림 재설계 `docs/design/rack-mask-redesign/README.md`(2026-11-27 컨펌 — 안 B′ · 1단계 '닫기' 까지). 회귀: `test/rack*.test.js`(회차 기록 `docs/rules/rack.md`) · `test/demoRack1203.test.js` · `test/rackMaskMatrix1126.test.js`(가림 표기 행렬 × 응답 경로 — **가림 판정을 고치면 이 표에 표기를 더할 것**) · `web/src/views/tools/rackView*.test.js(x)`.
 
 - **원장은 중앙 한 곳**(2026-11-20 사용자 결정). 사람이 정한 위치만 저장한다 — 상태 · 온도 · 전력 측정값은 넣지 않고 화면을 그릴 때 수집 모듈에서 잇는다.
   계층은 법인(`datacenter/store.js` DataCenter = 법인 묶음) → 데이터센터(site · 물리) → 전산실 → 랙 → 배치. 법인 하나에 데이터센터가 여럿일 수 있다.
@@ -11,18 +11,19 @@
 - **전산실 단위 쓰기는 rev 대조**(다르면 409 `revConflict` — 조용히 덮어쓰지 않는다) + 한 트랜잭션에 이력까지. 아래 자료가 남은 상위(데이터센터 · 전산실 · 랙 · 쓰는 랙이 있는 종류)는 지우지 않는다.
   랙 높이를 줄여 장비가 넘치면 거절한다. 옮기기는 같은 전산실 안에서만(다른 전산실 랙 id 는 404).
 - **못 읽은 값은 0 이 아니다**: 높이를 모르면 1U 로 가정하지 않는다(입력 필수) · 비운 전력 · 무게는 null 이고 합계는 '몇 대 중 몇 대' 와 함께.
+  서버 목록 재료 못 읽음은 `material.js fleetSourceGaps` 하나 — 등록부 읽기와 **같은 동기 덩어리**에서(연결 'unknown' · 미배치 null · `registryGaps` · 기록 관리 503 · 20회차).
 - **법인별 판(최근 30개 · 2026-11-20 사용자 선택 '판 30개 + 되돌리기' · 오래된 판은 지움)**: 변경마다 법인 원장 전체를 같은 트랜잭션에 판으로(판 저장이 실패하면 변경도 취소) ·
   판이 없는 법인은 열 때 기준 판 · 되돌리기 = 관리자 ∧ 법인 쓰기 범위 · 최신 판 id 대조(다르면 409) · 다른 법인 자료와 id 가 겹치면 거절 · 손상 판 거절 ·
-  전산실 rev 는 새 값 = 전역 바닥값(`rack_meta.revFloor` — 지운 전산실의 rev) · 전 전산실 최댓값 중 큰 것 + 1(시각 아님 — 지웠다 되살린 전산실이 옛 rev 를 받지 않게) ·
+  판 번호 = 법인별 순번(seq) · 되살린 전산실 rev = 그 전산실 바닥값(`rack_room_floor`) + 1(전역 값 금지 — 다른 법인 활동이 샌다 · 19회차 S19-3) ·
   되돌리기도 새 판(되돌리기를 되돌릴 수 있다) · 되돌리기는 이력(rack_log)을 지우지 않는다 · 판이 없는 법인은 **첫 변경 전에도** 기준 판(`ensureBaseline`) ·
   판 압축 해제는 `SNAP_MAX_BYTES` 상한 + 실패 경고(내용 없이) · 차이 결과 캐시는 (법인, 판, 최신 판) 키 + 사본 반환 · 차이에는 시리얼 값을 싣지 않는다(필드 이름만). 판정은 `rack/versions.js`.
-  회귀 `test/rackVersions.test.js`(변이 13건 전부 잡힘).
 - **데모 원장(mock — `docs/rules/demo.md` v3.75.0)**: 쓴 적 없는 원장에만 · 법인마다 트랜잭션 하나 · 실서비스 정리는 최신 판이 넣은 판 그대로인 법인만 — **새 원장 쓰기 경로는 판을 남길 것**(정리가 판으로 사람 손을 본다).
+  표시 = 넣을 때 내용 서명이 지금과 같을 때만 데모(`demoHeld` · 서명 빈 옛 표시는 데모) · 지우는 길은 정리 · '받아들이기'(`demoAccept`) · 랙 종류는 표시 없음.
 - 겹침 판정은 서버 `layout.js placementIssue` 가 진실 — 웹 `rackView.js` 는 끌어 놓는 동안 미리 보기만 하고, 두 판정은 `rackView.test.js` 가 같은 입력으로 대조한다.
 - **2026-11-24 점검(5축 + 반증 1인 · 확정 25건)에서 고정한 것**: 랙 합계에는 **후면 전용 장비도** 든다(`rackTotals` 가 앞 · 뒤 같은 U 를 한 번만 센다 — 라우트에서 거르지 말 것) ·
   비관리자 판본은 IP 로 등록한 서버의 id · 이름을 `addressMatcher` 로 가리고(토큰 · '이름 가림') OS 호스트 이름은 관리자만 · 시리얼을 가리는 판본은 이름 속 서비스 태그도 `stripTag` ·
   법인 원장 개수 상한 = 판 검사 상한(`versions.js SNAP_CAPS` — 넘는 변경은 `saveVersion` 에서 409 `corpCap`) · 되돌리기 미리 보기와 실제는 같은 `restorableSnapshot` ·
-  전산실 삭제도 이력을 지우지 않는다 · 전산실 없는 이력도 법인마다 2,000건 · 엑셀은 랙 `RACKS_PER_SHEET` 대씩 시트를 나누고 랙마다 양보(ExcelJS 병합이 시트마다 제곱 — 300랙 21초 정지 실측) ·
+  전산실 삭제도 이력을 지우지 않는다 · 전산실 없는 이력도 법인마다 2,000건 · 엑셀은 랙 `RACKS_PER_SHEET` 대씩 시트를 나누고 랙마다 양보(ExcelJS 병합이 시트마다 제곱 — 실측 rack.md) ·
   감사 상세는 서버가 만든 id. 화면: 보이는 전산실 = **지금 고른 전산실의 응답만**(늦은 응답으로 보이지 않는 원장에 쓰지 않게) · 성공한 쓰기의 rev 즉시 반영 + 저장 중 놓기 거절 ·
   rev 충돌이면 창을 닫지 않는다 · 지우기는 확인 · 데이터가 있으면 새로 고침 실패는 배너.
 - **판 저장 조각 캐시 · 시리얼 키 색인(2026-11-26 사용자 요청 '개선 제안 1, 2, 3')**: 판 재료는 `(전산실 id, rev)` 조각 캐시에서 — **랙 · 장비를 바꾸는 쓰기는 반드시 그 전산실 rev 를 올린다**
@@ -30,7 +31,7 @@
   핸들을 열 때 · 닫을 때 비운다 · 판 모양은 여전히 `buildSnapshot` 하나. 시리얼 중복 · 놓인 키 집합은 `rack_place_key(key, place_id)` 색인에서 — 장비 행을 쓰는 곳
   (놓기 · 고치기 · 빼기 · 되돌리기)이 같은 트랜잭션에서 `setPlaceKeys` 로 맞추고, 색인이 없던 원장은 열 때 한 번 채운다(`rack_meta placeKeys`). 새 장비 쓰기 경로(엑셀 가져오기 등)도 `setPlaceKeys` 를 부를 것.
   자기 점검 `RACK_SELF_CHECK=1`(랙 테스트 전부가 켠다)은 캐시로 만든 판 · 색인 판정을 원장 훑기와 매번 대조해 다르면 던진다 — SQL 로 원장을 직접 고친 테스트는 `_resyncForTest()`.
-  실측은 `docs/rules/rack.md` '개선 1 · 2 실측'(전산실 1곳에 다 있으면 이득이 작다). 미배치 서버 목록은 법인당 `UNPLACED_MAX` 대까지 싣고 화면이 검색어로 거른다(`rackView.js matchUnplaced`).
+  실측은 `docs/rules/rack.md`. 미배치 서버 목록은 법인당 `UNPLACED_MAX` 대까지 싣고 화면이 검색어로 거른다(`rackView.js matchUnplaced`).
 - **조회 계정 응답은 칸 목록 투영 · 가림 재료는 줄지 않는다(2026-11-27 · 사용자 컨펌 '안 B′ · 메모는 관리자 전용' · 6 · 7회차 점검 반영 — 상세 `docs/rules/rack.md` 2026-11-27 · 11-28 절)**:
   응답은 **적어 둔 칸만** 싣는다 — `rack/project.js`(데이터센터 · 전산실 · 랙 종류 · 랙 · 장비 · hw · 연결 정보 `projectLink` · 판 차이)와 라우트(전산실 응답 머리 · 이력 줄 · 판 머리). 행을 펼쳐 싣지 않는다.
   관리자만: 메모 · 등록부 서버 이름 · OS 호스트 이름 · 관리 주소 · 미배치 목록(그 밖에는 대수 + `unplacedListed:false`) · 되돌리기 미리 보기 · 작업자.
@@ -50,7 +51,7 @@
   ⚠ 판정 방식은 아직 '찾아 지우기' 다 — 표기를 바꾼 식별자(등록 주소의 첫 마디 · 구분자를 바꾼 IP)는 그대로 보인다(가림 집계 `mask-census` 가 센다). 통째 판정 + 사람의 결정은 다음 단계.
 - **비관리자 판본의 가림 · 화면의 늦은 응답(2026-11-26 점검 1~4회차 — 상세 · 근거 · 대가는 `docs/rules/rack.md`, 고치기 전에 읽을 것)**:
   표시 이름(label)은 관리자가 공개한 이름이다 — 주소와 (시리얼을 가리는 판본에서) 시리얼 · 태그만 가린다. **가림은 `routes/api/rack.js textMaskOf` 하나가 정한다**(주소 먼저 → 태그 나중 · 재료는 범위로 자르기 전 등록부 전체 +
-  인벤토리 태그 + 그 법인의 시리얼 기록 `rack_serial_seen`). 같은 가림이 표시 이름 · 모델 · 랙/전산실/데이터센터/랙 종류 이름 · 이력 · 판 목록 · 판 글 · 판 차이(이름 · 위치 글)에 닿는다(등록부 서버 이름은 2026-11-27 부터 조회 계정에 싣지 않는다 — 아래). 이력 · 판 행의 `tags` 와 판 차이의 `_tags` 는 응답으로 나가지 않는다(`versionDetail` 이 유일한 출구).
+  인벤토리 태그 + 원장 전 법인의 시리얼 기록 `rack_serial_seen` — 19회차 S19-2). 같은 가림이 표시 이름 · 모델 · 랙/전산실/데이터센터/랙 종류 이름 · 이력 · 판 목록 · 판 글 · 판 차이(이름 · 위치 글)에 닿는다(등록부 서버 이름은 2026-11-27 부터 조회 계정에 싣지 않는다 — 아래). 이력 · 판 행의 `tags` 와 판 차이의 `_tags` 는 응답으로 나가지 않는다(`versionDetail` 이 유일한 출구).
   경계 규칙은 `rack/textMask.js` 머리말: 낱말 경계 = 글자 갈래(라틴 글자 · 숫자 / 그 밖)가 바뀌는 자리 · 6자 미만 키는 낱말 통째(원문에 구분자가 있으면 같은 모양도) · 점 없는 등록 주소는 호스트 이름 낱말 통째.
   글 속 IP 는 라우트의 `hasIpv4` · `hasIpv6`(마디 묶음 · MAC 포함)로 — 다른 화면의 `addressMatcher`(식별자 칸용)를 글에 쓰지 않는다. **자리표시 태그는 가림 재료도 연결 키도 아니다**(`usableTag` — 비 ASCII 값은 예외).
   이름 정리(`layout.js cleanText`)는 유니코드 속성으로 지우고 가림 판정도 같은 글자를 지운 글로 본다(`dropInvisible`). 바뀐 것이 없는 저장은 rev · 판 · 이력 · 감사를 만들지 않는다(`unchanged: true`).

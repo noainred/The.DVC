@@ -138,18 +138,29 @@ test('X15-2: 세 법인을 보는 범위 계정 — 다른 계정이 담긴 법�
   assert.ok(size.d4 <= Math.min(size.kr, size.us, size.c3), `전제: d4 가 가장 작다(하나만 밀어내면 담긴다) ${JSON.stringify(size)}`);
   M._setCorpIdxMaxForTest(cap);
   try {
+    // 19회차 반증 S19-2(2026-12-04): 조회 계정 판본은 범위와 무관하게 **원장 법인 전부**(kr · us · c3 · d4)의 시리얼로 가린다 — 상한이 셋만 담으면
+    //   요청마다 담지 못한 하나만 다시 만든다(연쇄 없음 · 담긴 셋은 같은 요청이 밀어내지 않는다 — 14회차 R14L-2). 계정이 달라도(d4 범위) 같다.
     restart(); bumpSnap(); await R.openRackDb();
+    const b0 = M._corpIdxStateForTest().builds;
     await call('GET /tools/rack', { user: OP_ABC });
     const s1 = M._corpIdxStateForTest();
-    assert.deepEqual([...s1.corps].sort(), ['c3', 'kr', 'us'], `첫 목록이 범위 셋을 담는다 — ${JSON.stringify(s1)}`);
-    await roomOf(OP_D, W.d4.room);   // 다른 계정 — d4 를 담으려고 오래된 것 하나를 밀어낸다
+    assert.equal(s1.builds - b0, 4, `첫 목록은 원장 법인 넷을 만든다 — ${JSON.stringify(s1)}`);
+    assert.equal(s1.corps.length, 3, `셋만 담긴다 — ${JSON.stringify(s1)}`);
+    await roomOf(OP_D, W.d4.room);   // 다른 계정 — 같은 재료(원장 법인 전부)
     const s2 = M._corpIdxStateForTest();
-    assert.ok(s2.corps.includes('d4') && s2.corps.length === 3, JSON.stringify(s2));
+    // 20회차 R20L-1: 같은 원장 법인 묶음 · 같은 쓰기 번호면 합친 색인 캐시가 답한다(19회차 판: 담지 못한 하나만 다시)
+    assert.equal(s2.builds - s1.builds, 0, `계정이 달라도 합친 캐시 — ${JSON.stringify(s2)}`);
+    assert.equal(s2.corps.length, 3, JSON.stringify(s2));
     await call('GET /tools/rack', { user: OP_ABC });
     const s3 = M._corpIdxStateForTest();
-    assert.equal(s3.builds - s2.builds, 1, `밀려난 법인 하나만 다시 만든다(14회차 판: 범위 법인 수만큼 연쇄) — ${JSON.stringify(s3)}`);
+    // 20회차 R20L-1: 원장이 그대로면 합친 색인 캐시가 답한다 — 담지 못한 하나도 다시 만들지 않는다(19회차 판: 하나 · 14회차 판: 범위 법인 수만큼 연쇄)
+    assert.equal(s3.builds - s2.builds, 0, `다음 목록은 다시 만들지 않는다 — ${JSON.stringify(s3)}`);
     await call('GET /tools/rack', { user: OP_ABC });
-    assert.equal(M._corpIdxStateForTest().builds - s3.builds, 1, '그다음 목록도 담지 못한 하나만');
+    assert.equal(M._corpIdxStateForTest().builds - s3.builds, 0, '그다음 목록도');
+    M._dropAllIdxForTest();   // 합친 캐시가 빠져도 연쇄 없음(15회차 검사 유지)
+    const s4 = M._corpIdxStateForTest();
+    await call('GET /tools/rack', { user: OP_ABC });
+    assert.equal(M._corpIdxStateForTest().builds - s4.builds, 1, '합친 캐시 없이도 담지 못한 하나만(14회차 판: 범위 법인 수만큼 연쇄)');
   } finally { M._setCorpIdxMaxForTest(null); }
 });
 

@@ -229,7 +229,8 @@ export function cleanRackInput(body = {}, { partial = false } = {}) {
   if (!partial || has('row')) out.row = cleanText(b.row, LIMITS.name);
   if (!partial || has('role')) out.role = cleanText(b.role, LIMITS.role);
   // 랙 종류를 고르면 높이는 종류에서 온다(저장소가 채운다) — 그때는 높이 칸이 없어도 된다(화면은 종류를 고르면 높이를 보내지 않는다).
-  const typed = typeof b.typeId === 'string' && b.typeId.trim() !== '';
+  // 19회차 반증 S19-4: 'trim()' 은 보이지 않는 글자(ZWSP · SHY)를 남겨 '종류를 골랐다' 로 판정했고, 저장값(cleanText)은 빈 종류라 높이 없이 INSERT → 500 이었다 — 저장할 값과 같은 정리로 판정한다.
+  const typed = cleanText(b.typeId, 40) !== '';
   if ((!partial && !typed) || has('heightU')) {
     const h = intIn(b.heightU, LIMITS.minHeightU, LIMITS.maxHeightU);
     if (h == null) return { error: `랙 높이는 ${LIMITS.minHeightU}~${LIMITS.maxHeightU}U 정수입니다.` };

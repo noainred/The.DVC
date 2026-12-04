@@ -141,8 +141,13 @@ test('R14L-2: 캐시 상한 — 목록은 같은 요청에서 만든 법인을 �
     assert.deepEqual(s1.corps, ['kr'], '먼저 담긴 법인(kr)을 같은 요청의 us 가 밀어내지 않는다 — us 는 담지 않는다');
     await call('GET /tools/rack', { user: OP_A });
     const s2 = M._corpIdxStateForTest();
-    assert.equal(s2.builds - s1.builds, 1, '다음 목록은 담지 못한 법인 하나만 다시 만든다(13회차 판: 둘 다)');
+    // 20회차 R20L-1: 원장이 그대로면 합친 색인 캐시(법인 쓰기 번호 묶음 키)가 답한다 — 담지 못한 법인도 다시 만들지 않는다(19회차 판: 하나 · 13회차 판: 둘 다)
+    assert.equal(s2.builds - s1.builds, 0, '원장이 그대로인 다음 목록은 법인 색인을 다시 만들지 않는다');
     assert.deepEqual(s2.corps, ['kr']);
+    M._dropAllIdxForTest();   // 합친 캐시가 빠져도(다른 법인 목록 묶음 등) 담지 못한 법인 하나만 다시(14회차 검사 유지)
+    await call('GET /tools/rack', { user: OP_A });
+    assert.equal(M._corpIdxStateForTest().builds - s2.builds, 1, '합친 캐시 없이도 담지 못한 법인 하나만 다시 만든다(13회차 판: 둘 다)');
+    assert.deepEqual(M._corpIdxStateForTest().corps, ['kr']);
     // 혼자 상한을 넘는 법인은 담지 않는다
     M._setCorpIdxMaxForTest(Math.min(kr, us) - 1);
     restart(); bumpSnap(); await R.openRackDb();
@@ -165,7 +170,11 @@ test('R14L-2: 두 법인을 보는 범위 계정 — 한 요청이 법인 하나
     assert.equal(s1.builds - b0, 2, '요청 안에서 법인마다 한 번(담지 못한 us 도)');
     assert.deepEqual(s1.corps, ['kr'], '먼저 담긴 kr 을 같은 요청의 us 호출이 밀어내지 않는다');
     await call('GET /tools/rack', { user: OP_AB });
-    assert.equal(M._corpIdxStateForTest().builds - s1.builds, 1, '다음 목록은 담지 못한 us 하나만');
+    assert.equal(M._corpIdxStateForTest().builds - s1.builds, 0, '다음 목록은 합친 색인 캐시가 답한다(20회차 R20L-1 — 19회차 판: 담지 못한 us 하나)');
+    const s2 = M._corpIdxStateForTest();
+    M._dropAllIdxForTest();
+    await call('GET /tools/rack', { user: OP_AB });
+    assert.equal(M._corpIdxStateForTest().builds - s2.builds, 1, '합친 캐시 없이도 담지 못한 us 하나만');
   } finally { M._setCorpIdxMaxForTest(null); }
 });
 

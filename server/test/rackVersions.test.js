@@ -133,14 +133,14 @@ test('되돌리기: 지워진 랙 종류는 직접 높이로 · 판에 없는 �
   assert.equal(await R.getRoom(room2), null, '판에 없던 전산실 B 는 지워진다');
   // 손상 판
   const db = await R.openRackDb();
-  db.prepare('UPDATE rack_version SET data = ? WHERE id = ?').run(Buffer.from('not gzip'), withType.id);
+  db.prepare("UPDATE rack_version SET data = ? WHERE seq = ? AND corp_id = 'kr'").run(Buffer.from('not gzip'), withType.id);   // 판 번호 = 법인별 순번(19회차 S19-3)
   latest = (await R.listVersions('kr'))[0].id;
   await assert.rejects(R.restoreVersion({ corpId: 'kr', versionId: withType.id, expectLatestId: latest, user: 'admin' }), (e) => e.extra.code === 'versionUnreadable');
   assert.equal((await R.versionDetail('kr', withType.id)).readable, false);
   // 다른 법인 자료와 id 가 겹치는 판(조작된 판) — 폴란드 데이터센터 id 를 넣는다
   const plSite = (await R.listTree(new Set(['pl']))).sites[0];
   const forged = V.buildSnapshot('kr', { sites: [{ id: plSite.id, name: 'X', sort: 0 }], rooms: [], racks: [], places: [] });
-  db.prepare('UPDATE rack_version SET data = ? WHERE id = ?').run(zlib.gzipSync(Buffer.from(JSON.stringify(forged))), withType.id);
+  db.prepare("UPDATE rack_version SET data = ? WHERE seq = ? AND corp_id = 'kr'").run(zlib.gzipSync(Buffer.from(JSON.stringify(forged))), withType.id);
   await assert.rejects(R.restoreVersion({ corpId: 'kr', versionId: withType.id, expectLatestId: latest, user: 'admin' }), (e) => e.extra.code === 'versionIdClash');
   assert.equal((await R.listTree(new Set(['pl']))).sites[0].name, 'PL-WAW', '실패한 되돌리기는 아무것도 바꾸지 않는다');
   assert.ok((await R.getRoom(roomId)), '한국 법인 원장도 그대로(롤백)');
@@ -224,7 +224,7 @@ test('반증 L-1 · M-1: 압축 해제 상한을 넘는 판은 읽지 못함 · 
   assert.notEqual(d2.version.user, 'tampered', '캐시된 결과를 호출자가 바꿔도 다음 응답은 그대로');
   assert.equal(await R.versionDetail('pl', l[1].id), null, '다른 법인의 판 id 로는 차이를 볼 수 없다');
   const bomb = zlib.gzipSync(Buffer.alloc(R.SNAP_MAX_BYTES + 1024, 0x20), { level: 9 });
-  db.prepare('UPDATE rack_version SET data = ? WHERE id = ?').run(bomb, l[2].id);
+  db.prepare("UPDATE rack_version SET data = ? WHERE seq = ? AND corp_id = 'kr'").run(bomb, l[2].id);
   const warn = console.warn; const seen = []; console.warn = (m) => seen.push(String(m));
   try { assert.equal((await R.versionDetail('kr', l[2].id)).readable, false); } finally { console.warn = warn; }
   assert.ok(seen.some((m) => m.includes('판을 풀지 못했습니다')), '실패를 조용히 삼키지 않는다');

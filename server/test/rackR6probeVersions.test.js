@@ -81,7 +81,7 @@ test('빠진 시험: 손상된 판 — 비관리자 판 상세는 readable:false
   const vs = await versions(ADMIN);
   const mid = vs[2]; const next = vs[1];
   const db = await R.openRackDb();
-  db.prepare("UPDATE rack_version SET data = X'00' WHERE id = ?").run(mid.id);
+  db.prepare("UPDATE rack_version SET data = X'00' WHERE seq = ? AND corp_id = 'kr'").run(mid.id);   // 판 번호 = 법인별 순번(19회차 S19-3)
   R._closeForTest();   // 판 차이 캐시(최신 판 id 가 키)를 비운다 — 앞 시험이 그 판을 이미 읽었다
   const d = await detail(OP_A, mid.id);
   assert.equal(d.statusCode, 200, JSON.stringify(d.body));

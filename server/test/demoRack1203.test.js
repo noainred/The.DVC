@@ -328,12 +328,22 @@ test('⑪ 실서비스 정리: 사람 손이 닿은 법인 · 그 법인이 쓰�
   // 반증 D5: 남긴 법인에는 데모 장비가 섞여 있다 — 몇 대인지 화면이 밝힌다(넣은 장비 − 사람이 뺀 1대). 장비 표시는 그 법인 것만 남는다.
   const keptPlaces = keptBefore.rooms.reduce((a, m) => a + m.places.length, 0);
   assert.deepEqual([...(await R.demoLeftByCorp())], [[kept, keptPlaces]], '남긴 법인의 데모 장비 = 지금 그 법인 장비(전부 데모가 넣은 것)');
-  assert.deepEqual(await demoRows(DB1), { place: keptPlaces + 1 }, '정리한 법인의 장비 표시는 지운다(남긴 법인 것만 — 뺀 장비의 표시 1행은 세지 않을 뿐 남는다)');
+  // 19회차 L19-1: 표시는 데이터센터 · 전산실 · 랙 · 장비 모두(서명과 함께) — 정리한 법인 것은 모두 지우고, 남긴 법인 것만 남는다.
+  //   20회차(R20 데모 재설계): 랙 종류는 전 법인 공용이라 데모 표시를 두지 않는다 — 정리는 쓰는 랙이 남아도 종류 표시를 지운다('type-kept' 없음).
+  const keptRacks = keptBefore.rooms.reduce((a, m) => a + m.racks.length, 0);
+  const keptSites = new Set((await R.listTree(new Set([kept]))).rooms.map((m) => m.siteId)).size;
+  assert.deepEqual(await demoRows(DB1), { place: keptPlaces + 1, rack: keptRacks, room: keptBefore.rooms.length, site: keptSites },
+    '정리한 법인의 표시는 지운다(남긴 법인 것만 — 뺀 장비의 표시 1행은 세지 않을 뿐 남는다)');
+  const LEFT = (places) => [{ corpId: kept, places, racks: keptRacks, rooms: keptBefore.rooms.length, sites: keptSites }];
   setDataSource('live');
   try {
     const tr = await call('GET /tools/rack', { user: OP });
     assert.equal(tr.statusCode, 200);
-    assert.deepEqual(tr.body.demoLeft, [{ corpId: kept, places: keptPlaces }], '실서비스 목록 조회가 남은 데모 장비를 법인별 대수로 알린다');
+    assert.deepEqual(tr.body.demoLeft, LEFT(keptPlaces), '실서비스 목록 조회가 남은 데모 자료(장비 · 랙 · 전산실 · 데이터센터)를 법인별 대수로 알린다');
+    // 19회차 L19-1: 데모인 데이터센터 · 전산실 · 랙 종류에 표시(목록에 든 것만)
+    assert.equal(tr.body.sites.filter((x) => x.demo === true).length, keptSites, '데모 데이터센터 표시');
+    assert.equal(tr.body.rooms.filter((x) => x.demo === true).length, keptBefore.rooms.length, '데모 전산실 표시');
+    assert.equal(tr.body.types.filter((x) => x.demo === true).length, 0, '랙 종류는 데모 표시가 없다(20회차 — 전 법인 공용)');
     assert.ok(!JSON.stringify(tr.body.demoLeft).includes(gone.serial), '대수만(시리얼 · 이름을 싣지 않는다)');
     // 범위 계정: 남긴 법인이 범위 밖이면 그 법인의 대수도 싣지 않는다(보이는 법인만)
     const assign = dcs.getDatacenterAssign() || {};
@@ -343,6 +353,7 @@ test('⑪ 실서비스 정리: 사람 손이 닿은 법인 · 그 법인이 쓰�
     assert.equal(ts.statusCode, 200);
     assert.ok(ts.body.corps.length >= 1 && !ts.body.corps.some((c) => c.id === kept), '전제: 범위 계정에는 남긴 법인이 안 보인다');
     assert.deepEqual(ts.body.demoLeft, [], '범위 밖 법인의 남은 데모 장비는 알리지 않는다');
+    assert.ok(!ts.body.sites.some((x) => x.demo) && !ts.body.rooms.some((x) => x.demo), '범위 밖 데이터센터 · 전산실은 목록에 없다(표시도 없다)');
   } finally { setDataSource('mock'); }
   assert.deepEqual((await call('GET /tools/rack', { user: ADMIN })).body.demoLeft, [], 'mock 이면 알리지 않는다(원장 전부가 데모)');
   const usedTypes = new Set((await allRooms()).flatMap((r) => r.body.racks.map((k) => k.typeId)).filter(Boolean));
@@ -364,6 +375,7 @@ test('⑪ 실서비스 정리: 사람 손이 닿은 법인 · 그 법인이 쓰�
       let v = await room();
       assert.ok(v.places.length >= 5, `전제: 장비 5대 이상(${v.places.length})`);
       assert.ok(v.places.every((x) => x.demo === true), '남긴 법인 장비는 전부 데모 표시');
+      assert.ok(v.racks.every((x) => x.demo === true) && v.room.demo === true && v.site.demo === true, '랙 · 전산실 · 데이터센터도 데모 표시(19회차 L19-1)');
       // 원장 함수 계약: 그 전산실 장비만(다른 전산실 · 법인의 표시 id 를 섞지 않는다 — 조회마다 원장 전체 표시를 싣는 비용을 막는다)
       assert.deepEqual([...(await R.demoPlaceIdsInRoom(rid))].sort(), v.places.map((x) => x.id).sort());
       assert.equal((await R.demoPlaceIdsInRoom('no-such-room')).size, 0);
@@ -392,20 +404,24 @@ test('⑪ 실서비스 정리: 사람 손이 닿은 법인 · 그 법인이 쓰�
       await op(mv.id, { uStart: mv.uStart });
       v = await room();
       const demoOf = new Map(v.places.map((x) => [x.id, x.demo === true]));
-      assert.deepEqual([pl.id, ps.id, pm.id].map((id) => demoOf.get(id)), [false, false, false], '이름 · 시리얼 · 모델을 고친 장비는 표시가 지워진다');
+      assert.deepEqual([pl.id, ps.id, pm.id].map((id) => demoOf.get(id)), [false, false, false], '이름 · 시리얼 · 모델을 고친 장비는 데모가 아니다(서명이 다르다)');
       assert.deepEqual([pn.id, mv.id].map((id) => demoOf.get(id)), [true, true], '메모 · 옮기기만 한 장비는 데모 그대로');
       assert.equal(v.places.find((x) => x.id === mv.id).uStart, mv.uStart, '전제: 옮겨졌다');
       assert.equal((await R.demoLeftByCorp()).get(kept), keptPlaces - 3, '고친 3대는 남은 데모 대수에서 빠진다');
-      assert.deepEqual((await call('GET /tools/rack', { user: OP })).body.demoLeft, [{ corpId: kept, places: keptPlaces - 3 }]);
+      assert.deepEqual((await call('GET /tools/rack', { user: OP })).body.demoLeft, LEFT(keptPlaces - 3));
     } finally { setDataSource('mock'); }
   }
-  // 사람이 남긴 법인의 데모 장비를 다 빼면 남은 데모 장비가 0 — 안내가 사라진다(랙 · 전산실은 남아도 장비로 센다)
+  // 사람이 남긴 법인의 데모 장비를 다 빼면 남은 데모 장비가 0 — 19회차 L19-1: 안내는 사라지지 않는다(데모 랙 · 전산실 · 데이터센터가 남았다 — 예전엔 장비만 세어 안내가 사라졌다)
   for (const m of (await R.listTree(new Set([kept]))).rooms) {
     let rev = (await call('GET /tools/rack/room/:id', { user: ADMIN, params: { id: m.id } })).body.rev;
     const ids = (await call('GET /tools/rack/room/:id', { user: ADMIN, params: { id: m.id } })).body.places.map((x) => x.id);
     for (const id of ids) rev = (await R.removePlace({ roomId: m.id, rev, user: 'admin', id })).rev;
   }
-  assert.deepEqual([...(await R.demoLeftByCorp())], [], '데모 장비를 다 빼면 법인이 빠진다');
+  assert.deepEqual([...(await R.demoLeftByCorp())], [], '데모 장비 대수에서는 법인이 빠진다');
+  setDataSource('live');
+  try {
+    assert.deepEqual((await call('GET /tools/rack', { user: OP })).body.demoLeft, LEFT(0), '남은 데모 랙 · 전산실 · 데이터센터는 계속 알린다');
+  } finally { setDataSource('mock'); }
 });
 
 test('⑫ 실서비스 정리에서 닿은 법인이 없으면 상태를 지워 — 다시 mock 이면 다시 넣는다', async () => {

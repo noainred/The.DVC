@@ -62,6 +62,7 @@ const STATUS_COLOR = {
 /** 장비의 상태 키 — 서버만 iDRAC 상태가 있다. 연결 못 한 서버 · 상태를 못 읽은 서버는 정상으로 세지 않는다. */
 export function statusKeyOf(p) {
   if (p?.kind !== 'server') return 'na';
+  if (p.linkState === 'unknown') return 'unknown';   // iDRAC 등록부를 못 읽어 연결 여부를 가를 수 없다(19회차 S19-1) — '연결 안 됨' 으로 단정하지 않는다
   if (p.linkState !== 'linked' || !p.link) return 'nolink';
   const h = p.link.health;
   return h === 'ok' || h === 'warn' || h === 'crit' ? h : 'unknown';
@@ -150,7 +151,7 @@ export function roomSummary(view) {
     manual: places.filter((p) => p.kind !== 'server').length,
     servers: servers.length,
     crit: by('crit'), warn: by('warn'), unknown: by('unknown'), nolink: by('nolink'),
-    unplaced: view?.unplacedTotal ?? 0,
+    unplaced: view?.unplacedTotal === null ? null : (view?.unplacedTotal ?? 0),   // null = iDRAC 등록부를 못 읽어 셀 수 없음(19회차 S19-1 — 0 으로 쓰지 않는다)
   };
 }
 
@@ -315,30 +316,78 @@ export const ACTION_LABEL = Object.freeze({
   'rack.add': '랙 추가', 'rack.update': '랙 수정', 'rack.remove': '랙 삭제',
   'place.add': '장비 놓기', 'place.move': '장비 옮기기', 'place.update': '장비 정보 수정', 'place.remove': '장비 빼기',
   'version.restore': '판 되돌리기', 'version.baseline': '기준 판(판 기록 시작)',
-  'demo.seed': '데모(mock) 자료 넣기',
+  'demo.seed': '데모(mock) 자료 넣기', 'demo.accept': '데모 표시 지우기(실제 자료로 받아들임)',
 });
 
+/** 데모(mock) 때 넣고 아직 사람이 고치지 않은 것의 묶음별 개수 → 글('장비 3대 · 랙 1개 …' — 0 은 뺀다). 없으면 ''. */
+const DEMO_PARTS = [['places', '장비', '대'], ['racks', '랙', '개'], ['rooms', '전산실', '곳'], ['sites', '데이터센터', '곳']];
+const demoCountOf = (x) => DEMO_PARTS.filter(([k]) => Number(x?.[k]) > 0).map(([k, label, unit]) => `${label} ${Number(x[k])}${unit}`).join(' · ');
 /**
- * 실서비스 원장에 데모(mock) 때 넣은 장비가 남은 법인 안내(2026-12-03 반증 D5 — 서버 `demoLeft`: 보이는 법인 · 대수만).
- * 실서비스 정리는 사람 손이 닿은 법인을 통째로 남긴다(사람 자료를 지우지 않는다) — 그 법인에 데모 자료가 섞여 있음을 밝힌다. 지금 법인을 앞에, 나머지는 이름 · 대수로(5곳까지). 없으면 ''.
+ * 실서비스 원장에 데모(mock) 때 넣은 자료가 남은 법인 안내(순수 — 2026-12-03 반증 D5 · 2026-12-04 19회차 W19-2 · W19-7 · 20회차 R20W-1 · R20W-6 — 서버 `demoLeft`:
+ * 보이는 법인 · 묶음별 개수만 { corpId, places, racks, rooms, sites }).
+ * 실서비스 정리는 사람 손이 닿은 법인을 통째로 남긴다(사람 자료를 지우지 않는다) — 그 법인에 데모 자료가 섞여 있음을 밝힌다. 지금 법인을 앞에, 나머지는 이름 · 개수로(5곳까지).
+ * 정리 방법은 **법인마다 그 법인 쓰기 권한(`corps[].writable`)으로** 말한다 — 지금 법인은 '이 법인', 다른 법인은 이름으로(20회차 R20W-6: 지금 법인에 없을 때도 '이 법인' 이라 했고,
+ * 지금 법인이 읽기 전용이면 고칠 수 있는 다른 법인이 있어도 '고칠 수 없습니다' 로 끝났다).
+ * `accept` = '실제 자료로 받아들이기' 단추를 둘 법인(지금 법인이 남은 법인이고 쓰기 가능할 때만 — 다른 법인은 그 법인을 고른 뒤).
+ * @returns {{text:string, accept:{corpId:string,name:string}|null}|null}
  */
-export function demoLeftText(demoLeft, corps, corpId = '') {
-  const list = (Array.isArray(demoLeft) ? demoLeft : []).filter((x) => x && x.corpId && Number(x.places) > 0);
-  if (!list.length) return '';
-  const name = (id) => (corps || []).find((c) => c.id === id)?.name || id;
-  const mine = list.find((x) => x.corpId === corpId);
+export function demoNoticeOf(demoLeft, corps, corpId = '') {
+  const list = (Array.isArray(demoLeft) ? demoLeft : []).filter((x) => x && x.corpId && demoCountOf(x));
+  if (!list.length) return null;
+  const corpOf = (id) => (corps || []).find((c) => c.id === id);
+  const name = (id) => corpOf(id)?.name || id;
+  const writable = (id) => !!corpOf(id)?.writable;
+  const names = (xs) => `${xs.slice(0, 5).map((x) => name(x.corpId)).join(' · ')}${xs.length > 5 ? ` 외 ${xs.length - 5}곳` : ''}`;
+  const mine = list.find((x) => x.corpId === corpId) || null;
   const others = list.filter((x) => x !== mine);
   const parts = [];
-  if (mine) parts.push(`이 법인(${name(mine.corpId)}) 원장에 데모(mock) 때 넣은 장비 ${mine.places}대가 남아 있습니다.`);
+  if (mine) parts.push(`이 법인(${name(mine.corpId)}) 원장에 데모(mock) 때 넣은 자료가 남아 있습니다: ${demoCountOf(mine)}.`);
   if (others.length) {
-    const shown = others.slice(0, 5).map((x) => `${name(x.corpId)} ${x.places}대`).join(' · ');
-    parts.push(`${mine ? '다른 법인에도 남아 있습니다' : '데모(mock) 때 넣은 장비가 남은 법인'}: ${shown}${others.length > 5 ? ` 외 ${others.length - 5}곳` : ''}.`);
+    const shown = others.slice(0, 5).map((x) => `${name(x.corpId)}(${demoCountOf(x)})`).join(' · ');
+    parts.push(`${mine ? '다른 법인에도 남아 있습니다' : '데모(mock) 때 넣은 자료가 남은 법인'}: ${shown}${others.length > 5 ? ` 외 ${others.length - 5}곳` : ''}.`);
   }
-  parts.push('실서비스로 바뀔 때 사람이 고친 법인은 사람 자료를 지우지 않으려고 자동으로 걷어 내지 않았습니다. 랙에서 ‘데모’ 표시가 붙은 장비입니다 — 쓰지 않으면 빼고, 실제 장비면 이름 · 시리얼 · 모델 · 종류를 실제 값으로 고치면 표시와 이 안내가 사라집니다.');
-  return parts.join(' ');
+  parts.push('실서비스로 바뀔 때 사람이 고친 법인은 사람 자료를 지우지 않으려고 자동으로 걷어 내지 않았습니다. 화면에서 ‘데모’ 표시가 붙은 것입니다.');
+  const mineRw = !!mine && writable(mine.corpId);
+  const otherRw = others.filter((x) => writable(x.corpId));
+  const otherRo = others.filter((x) => !writable(x.corpId));
+  // 이 법인을 못 고치면 그 말을 먼저 — 고치는 방법은 그 뒤에 고칠 수 있는 다른 법인 몫으로 읽히게(20회차 Chromium: 방법이 앞에 오면 이 법인에 하라는 말로 읽혔다)
+  if (mine && !mineRw) parts.push('이 계정은 이 법인 원장을 고칠 수 없습니다 — 정리는 이 법인 원장을 고칠 수 있는 관리자에게 요청하세요.');
+  if (mineRw || otherRw.length) {
+    parts.push('쓰지 않는 것은 지우고, 실제 것이면 실제 값으로 고치면(장비는 이름 · 시리얼 · 모델 · 종류 · 추가 시리얼, 랙 · 전산실 · 데이터센터는 이름) 표시가 빠집니다.'
+      + ' 값이 이미 실제와 같으면 ‘실제 자료로 받아들이기’ 로 그 법인의 표시를 한 번에 지웁니다(원장 내용은 바뀌지 않습니다).');
+  }
+  if (otherRw.length) parts.push(`${names(otherRw)} 은(는) 그 법인을 고른 뒤 정리하거나 받아들이세요.`);
+  if (otherRo.length) parts.push(`${names(otherRo)} 은(는) 이 계정이 고칠 수 없습니다 — 그 법인 원장을 고칠 수 있는 관리자에게 요청하세요.`);
+  return { text: parts.join(' '), accept: mineRw ? { corpId: mine.corpId, name: name(mine.corpId) } : null };
 }
-/** 상세 칸의 데모 장비 안내(장비 하나 — 반증 2차 N1). */
-export const DEMO_PLACE_NOTE = '데모(mock) 때 자동으로 넣은 장비입니다. 실제 장비가 아니면 빼고, 실제 장비면 이름 · 시리얼 · 모델 · 종류를 실제 값으로 고치세요 — 고치면 이 표시가 사라집니다(옮기기 · 메모만으로는 남습니다).';
+/** 안내 글만(`demoNoticeOf(...).text` — 없으면 ''). */
+export const demoLeftText = (demoLeft, corps, corpId = '') => demoNoticeOf(demoLeft, corps, corpId)?.text || '';
+/** '실제 자료로 받아들이기' 확인 글(순수). */
+export const demoAcceptConfirmText = (name) => `‘${name}’ 법인 원장의 데모(mock) 표시를 모두 지울까요? 원장 내용(이름 · 시리얼 · 배치)은 바뀌지 않고, 그 법인 자료는 실제 자료로 남습니다(실서비스 정리 대상에서도 빠집니다). 되돌릴 수 없습니다.`;
+/**
+ * 상세 칸 데모 장비 안내를 '고치는 법' 으로 쓸까(순수 — 20회차 R20W-3: 화면은 `view.canEdit`(낡은 화면이면 꺼짐)를, 위 안내 줄은 `corps[].writable` 을 봐
+ * 같은 계정 · 같은 법인에 서로 다른 말을 했다). 그 장비의 법인 쓰기 권한 하나로 — 낡은 화면은 편집 잠금이 따로 밝힌다.
+ */
+export const demoFixable = (corps, corpId) => !!(corps || []).find((c) => c.id === corpId)?.writable;
+/** 상세 칸의 데모 장비 안내(장비 하나 — 반증 2차 N1 · 20회차 R20W-10: 표시는 영구로 지워지지 않는다 — 되돌리면 다시 붙는다). */
+export const DEMO_PLACE_NOTE = '데모(mock) 때 자동으로 넣은 장비입니다. 실제 장비가 아니면 빼세요. 실제 장비면 이름 · 시리얼 · 모델 · 종류 · 추가 시리얼(있으면)을 실제 값으로 고치면 표시가 빠집니다'
+  + '(자리 · 높이 · 면 · 메모 · 전력 · 무게만 바꾸면 남고, 넣은 값으로 되돌리거나 판을 되돌리면 다시 붙습니다). 값이 이미 실제와 같으면 위 안내 줄의 ‘실제 자료로 받아들이기’ 를 쓰세요.';
+export const DEMO_PLACE_NOTE_RO = '데모(mock) 때 자동으로 넣은 장비입니다(실제 장비가 아닐 수 있습니다). 이 계정은 이 법인 원장을 고칠 수 없습니다 — 정리는 이 법인 원장을 고칠 수 있는 관리자에게 요청하세요.';
+
+/**
+ * 서버 목록 재료를 다 읽지 못한 이유(순수 — 20회차 R20S-3: iDRAC 등록부만이 아니다 — 수집 서버 목록 · 엣지가 보낸 서버 목록(포탈이 켜진 뒤 아직 받지 못함) ·
+ * 스캔 대역 · 법인 할당 · vCenter 첫 수집). 서버가 `registryGaps`(글 배열)를 싣는다 — 없으면(옛 서버) iDRAC 등록부.
+ */
+export function registryGapsText(view) {
+  const g = (Array.isArray(view?.registryGaps) ? view.registryGaps : []).filter((x) => typeof x === 'string' && x);
+  return g.length ? g.join(' · ') : 'iDRAC 등록부';
+}
+/** 등록부(서버 목록 재료) 못 읽음 안내 줄. */
+export const registryUnreadableText = (view) => `서버 목록 재료(${registryGapsText(view)})를 다 읽지 못해 서버의 iDRAC 연결 · 상태와 미배치 서버를 가를 수 없습니다 — 이어지지 않은 서버는 ‘못 읽음’, 미배치 수는 ‘—’ 로 보입니다. 원장(랙 · 장비 배치)은 그대로입니다.`;
+/** 미배치 타일 부제 · 미배치 칸 · 상세 칸(연결 여부를 가를 수 없음) 글. */
+export const UNPLACED_UNKNOWN_SUB = '서버 목록 재료를 다 읽지 못함';
+export const UNPLACED_UNKNOWN_TEXT = '서버 목록 재료를 다 읽지 못해 미배치 서버를 셀 수 없습니다 — 위 안내 줄의 이유가 풀리면 새로 고침 하세요.';
+export const LINK_UNKNOWN_TEXT = '서버 목록 재료(iDRAC 등록부 등)를 다 읽지 못해 이 서비스 태그의 서버와 이어졌는지 가를 수 없습니다(‘연결 안 됨’ 이 아닙니다) — 다시 읽을 수 있게 되면 새로 고침 하세요.';
 
 const DIFF_PARTS = [
   ['site', '데이터센터'], ['room', '전산실'], ['rack', '랙'], ['place', '장비'],
@@ -391,9 +440,12 @@ export function forgetResultText(r) {
 /**
  * 미배치 서버 패널에 무엇을 그릴까(순수) — 목록(등록부 서버 이름 · 태그)은 관리자 응답에만 실린다(서버 `unplacedListed`).
  * 'count' 면 대수만 그린다 — 목록 · 검색 결과 · '앞 N대만 받았습니다' 안내를 그리지 않는다(받지 않은 것을 '받다 말았다' 로 읽히게 하지 않는다).
- * @returns {'list'|'count'}
+ * 'unknown' = 서버 목록 재료를 다 읽지 못해 셀 수 없다(`unplacedTotal === null` — 20회차 R20W-9: 조회 계정에는 '대수만 보입니다', 관리자에게는 빈 목록과
+ *   '랙으로 끌어 놓기' 가 보였다 — 셀 수 없음을 밝힌다).
+ * @returns {'list'|'count'|'unknown'}
  */
 export function unplacedMode(view) {
+  if (view && view.unplacedTotal === null) return 'unknown';
   return view && view.unplacedListed === false ? 'count' : 'list';
 }
 

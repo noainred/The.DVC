@@ -38,7 +38,8 @@ describe('censusRows — 못 읽은 값', () => {
 
 describe('배선(문자열이 아니라 그 식이 쓰이는 자리)', () => {
   it('W15: 미배치 대수 머리 — 목록 모드일 때만 “찾은 수 / 전체”', () => {
-    expect(TOOL).toContain("{q.trim() && unplacedMode(view) === 'list' ? `${unplacedHit.length} / ${view.unplacedTotal}` : view.unplacedTotal}");
+    // 19회차 S19-1: 등록부를 못 읽어 전체 수가 null 이면 대시가 앞에 선다(뒤 갈래는 그대로)
+    expect(TOOL).toContain("{view.unplacedTotal == null ? '—' : q.trim() && unplacedMode(view) === 'list' ? `${unplacedHit.length} / ${view.unplacedTotal}` : view.unplacedTotal}");
   });
   it('W16: 집계 창 — 성공 · 실패 · 끝 세 갈래가 모두 요청 순번을 본다(늦은 응답을 버린다)', () => {
     expect(CENSUS).toContain('if (my === seq.current) { setData(r); setErr(null); }');

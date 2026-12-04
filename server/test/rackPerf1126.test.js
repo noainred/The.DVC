@@ -129,7 +129,7 @@ test('개선 1: 판은 gzip 으로 풀리고 예전 6단계 판도 그대로 읽
   const snap = await latestSnap('kr');
   assert.equal(snap.format, V.SNAPSHOT_FORMAT);
   // 예전 판(6단계 압축)을 흉내 — 읽기 · 되돌리기 미리 보기가 된다
-  db.prepare('UPDATE rack_version SET data = ? WHERE id = ?').run(zlib.gzipSync(Buffer.from(JSON.stringify(snap)), { level: 6 }), l[0].id);
+  db.prepare("UPDATE rack_version SET data = ? WHERE seq = ? AND corp_id = 'kr'").run(zlib.gzipSync(Buffer.from(JSON.stringify(snap)), { level: 6 }), l[0].id);   // 판 번호 = 법인별 순번(19회차 S19-3)
   const d = await R.versionDetail('kr', l[0].id);
   assert.equal(d.readable, true);
   assert.equal(d.restore.items.length, 0, '지금 원장과 같은 판');

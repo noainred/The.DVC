@@ -384,6 +384,14 @@ export function setCollectorServers(collectorId, datacenter, servers, { sdCursor
   return { kept, missing };
 }
 
+/**
+ * 이 프로세스가 기동 뒤 서버 목록을 한 번이라도 받은 수집 서버인가(목록은 메모리뿐 — 재시작 직후 · 첫 pull 이 성공하기 전에는 없다).
+ * 랙 실장도가 '아직 받지 못한 목록' 을 '그 서버 없음' 으로 단정하지 않으려고 본다(20회차 반증 R20S-3 · R20S-4 — `rack/material.js fleetSourceGaps`).
+ */
+export function hasCollectorServers(collectorId) {
+  return byCollector.has(String(collectorId || '').trim());
+}
+
 /** Drop a collector's remote servers (e.g. collector removed/disabled). */
 export function clearCollectorServers(collectorId) {
   byCollector.delete(String(collectorId || '').trim());
