@@ -73,6 +73,7 @@ test('④ 라우트(정적) — 관리자 판본만 저장 · 응답 세 곳이 
   const vt = stripComments(fs.readFileSync(path.join(HERE, '../src/routes/api/vcTools.js'), 'utf8'));
   const cr = vt.slice(vt.indexOf("api.get('/tools/snapshots/creators'"), vt.indexOf("api.get('/tools/snapshots/holds'"));
   assert.match(cr, /snapshotCreators\(\{ snap, vcIds, exclude \}\)/);
-  assert.match(cr, /\|s\$\{loadVmHygieneSettings\(\)\.rev\}/, '목록을 바꾸면 5분 캐시가 바로 갈린다');
+  // 재반증 r3770t R1: 설정 개정은 세대 조각(genKey) — extraKey 끝 조각이면 설정을 저장할 때마다 옛 칸이 세대가 바뀔 때까지 남는다(동작 시험 snapHoldsGen3770r)
+  assert.match(cr, /genKey: `s\$\{vmHygieneSettingsRev\(\)\}`/, '목록을 바꾸면 5분 캐시가 바로 갈린다');
   assert.match(cr, /user: admin \? c\.user : null/);
 });

@@ -62,7 +62,7 @@ function send(user, method, url, body, extraHeaders = {}) {
     const data = body === undefined ? undefined : JSON.stringify(body);
     const req = http.request({ host: '127.0.0.1', port: PORT, path: url, method, headers: { ...(user ? { 'x-u': user } : {}), ...extraHeaders, ...(data ? { 'content-type': 'application/json', 'content-length': Buffer.byteLength(data) } : {}) } }, (res) => {
       let t = ''; res.setEncoding('utf8'); res.on('data', (c) => { t += c; });
-      res.on('end', () => { let j = null; try { j = JSON.parse(t); } catch { /* */ } resolve({ status: res.statusCode, body: j, etag: res.headers.etag ?? null }); });
+      res.on('end', () => { let j = null; try { j = JSON.parse(t); } catch { /* */ } resolve({ status: res.statusCode, body: j, etag: res.headers.etag ?? null, text: t }); });
     });
     req.setTimeout(20_000, () => req.destroy(new Error('timeout')));
     req.on('error', reject);
@@ -351,16 +351,105 @@ test('VM 분석(/api/vms/insight) · 플랫폼 요약(/api/platform/summary — 
   } finally { _setHoldsRacyMsForTest(); clear(); snapCacheClear(); }
 });
 
-test('소스 계약(재반증 r3770s G1 · r3770t R1): 판정 개정 · 설정 개정 · 보류 세대는 응답 캐시 열쇠의 끝 조각(extraKey)에 두지 않는다 — 세대 조각(genKey · 공개 API 첫 조각)에만', () => {
+/**
+ * extraKey: 뒤의 식 한 개(최상위 쉼표 · 닫는 중괄호까지) — 템플릿 안 ${ … } · 안쪽 템플릿 · 괄호를 짝 맞춰 건넌다.
+ *   재반증 r3770u K2: 정규식 /extraKey:\s*`[^`]*`/ 는 안쪽 백틱에서 멈춰 extraKey 안 삼항 템플릿(835a7ebd inventory.js 꼴)의 sig.rev 를 못 봤다.
+ */
+function exprsAfter(src, label) {
+  const out = [];
+  for (let at = src.indexOf(label); at >= 0; at = src.indexOf(label, at + 1)) {
+    const st = []; let i = at + label.length;
+    for (; i < src.length; i++) {
+      const c = src[i]; const top = st[st.length - 1];
+      if (top === '`') {
+        if (c === '\\') { i += 1; continue; }
+        if (c === '`') st.pop(); else if (c === '$' && src[i + 1] === '{') { st.push('${'); i += 1; }
+        continue;
+      }
+      if (top === "'" || top === '"') { if (c === '\\') i += 1; else if (c === top) st.pop(); continue; }
+      if (c === '`' || c === "'" || c === '"' || c === '(' || c === '[' || c === '{') { st.push(c); continue; }
+      if (c === ')' || c === ']') { st.pop(); continue; }
+      if (c === '}') { if (!st.length) break; st.pop(); continue; }
+      if (c === ',' && !st.length) break;
+    }
+    out.push(src.slice(at + label.length, i).trim());
+  }
+  return out;
+}
+
+test('소스 계약(재반증 r3770s G1 · r3770t R1 · r3770u K2): 판정 개정 · 설정 개정 · 보류 세대는 응답 캐시 열쇠의 끝 조각(extraKey)에 두지 않는다 — 세대 조각(genKey · 공개 API 첫 조각)에만', () => {
+  const JUDGE = /vmHygieneJudgeRev|vmHygieneSettingsRev|loadVmHygieneSettings|holdsGeneration|sig\.rev|jrev/;
+  // 자기 점검: 안쪽 템플릿 · 삼항 · 괄호를 건너 식 끝까지 읽는다(835a7ebd inventory.js 의 extraKey 꼴 — 예전 정규식은 여기서 sig.rev 를 놓쳤다)
+  const probe = "memoJson(a, b, 'x', f, { extraKey: `${scopeKey(req.user, store.get())}|${useSig ? `h${sig.rev}` : ''}|mac${isAdminReq(req) ? 'a' : 'h'}`, ttlMs: 30_000 }); g({ extraKey: scopeKey(u, s) });";
+  const pk = exprsAfter(probe, 'extraKey:');
+  assert.equal(pk.length, 2);
+  assert.match(pk[0], /sig\.rev/, '안쪽 템플릿의 sig.rev 를 본다');
+  assert.match(pk[0], /\|mac\$\{isAdminReq\(req\) \? 'a' : 'h'\}`$/, '식 끝(바깥 백틱)까지');
+  assert.equal(pk[1], 'scopeKey(u, s)', '템플릿이 아닌 식도');
   const SRC = path.join(path.dirname(new URL(import.meta.url).pathname), '../src');
   const read = (f) => stripComments(fs.readFileSync(path.join(SRC, f), 'utf8'));
   for (const f of ['routes/api/inventory.js', 'routes/api/vcTools.js', 'routes/api/vmHygiene.js']) {
-    const keys = read(f).match(/extraKey:\s*`[^`]*`/g) || [];
+    const keys = exprsAfter(read(f), 'extraKey:');
     assert.ok(keys.length > 0, f);
-    for (const k of keys) assert.doesNotMatch(k, /vmHygieneJudgeRev|vmHygieneSettingsRev|loadVmHygieneSettings|holdsGeneration|sig\.rev|jrev/, `${f}: ${k}`);
+    for (const k of keys) assert.doesNotMatch(k, JUDGE, `${f}: ${k}`);
   }
   const pub = read('routes/publicApiRows.js');
   assert.match(pub, /const key = `\$\{snap\?\.generatedAt \?\? ''\}\.j\$\{vmHygieneJudgeRev\(\)\}\|/, '공개 API 는 첫 조각');
+});
+
+/** 응답이 판정(보류 · 설정)을 썼는가 — 그 흔적(신호 개수 · 신호 선택 · 항목별 신호). */
+const usesJudge = (b) => !!b && (b.signalCounts !== undefined || b.signal !== undefined || (b.items || []).some((v) => v && v.signals !== undefined));
+const vmsStats = () => ({ plain: _snapCacheStats('inv:vms'), sig: _snapCacheStats('inv:vms-sig') });
+
+test('VM 목록 이름 가름(재반증 r3770u U1): 신호 없는 꼴은 모두 inv:vms(보류 파일 stat · 읽기 0 · 판정을 바꿔도 본문 = 새로 계산한 본문) · 신호 꼴은 모두 inv:vms-sig · 형식 오류는 캐시 앞 400', async () => {
+  clear(); _setHoldsRacyMsForTest(0); snapCacheClear();
+  const PLAIN = [
+    '/api/vms', '/api/vms?signal=', '/api/vms?signals=0', '/api/vms?signals=false', '/api/vms?signals=', '/api/vms?signals=TRUE', '/api/vms?signals=yes',
+    '/api/vms?signals=1&signals=0', '/api/vms?dist=1', '/api/vms?paged=1&limit=1', '/api/vms?sortBy=cpuUsagePct&order=desc&limit=200', '/api/vms?vcenterId=vc-1&q=erp',
+    '/api/vms?power=on', '/api/vms?signal=&dist=1&paged=1&limit=1',
+  ];
+  const SIG = [
+    '/api/vms?signals=1', '/api/vms?signals=true', '/api/vms?signal=snapOld', '/api/vms?signal=&signals=1', '/api/vms?signals=0&signals=1',
+    '/api/vms?paged=1&limit=1&signal=snapOld', '/api/vms?signal=snapOld&signals=0', '/api/vms?signal=overload&dist=1',
+  ];
+  const BAD = ['/api/vms?signal=bogus', '/api/vms?signal=snapOld&signal=overload', '/api/vms?signal[x]=1', '/api/vms?signal=SNAPOLD'];
+  try {
+    store.snapshot = snapOf();
+    const plain = new Map();
+    for (const u of [...PLAIN, ...SIG]) {
+      const s0 = vmsStats(); zero();
+      const r = await send('fadm', 'GET', u);
+      const io = { ...cnt }; const s1 = vmsStats();
+      assert.equal(r.status, 200, `${u} ${r.text.slice(0, 200)}`);
+      const toPlain = s1.plain.entries - s0.plain.entries; const toSig = s1.sig.entries - s0.sig.entries;
+      assert.equal(toPlain + toSig, 1, `${u}: 한 이름에 한 칸`);
+      assert.equal(toSig === 1, usesJudge(r.body), `${u}: 이름(${toSig ? 'sig' : 'plain'}) ↔ 계산이 판정을 썼는가`);
+      assert.equal(toPlain === 1, PLAIN.includes(u), `${u}: 신호 없는 꼴 목록과 이름이 맞는다`);
+      if (toPlain) { assert.deepEqual(io, { stat: 0, read: 0 }, `${u}: 신호 없는 꼴은 보류 파일을 보지 않는다`); plain.set(u, r); }
+      else assert.ok(io.stat + io.read >= 1, `${u}: 대조 — 신호 꼴은 보류 세대를 본다(계수기가 살아 있다)`);
+    }
+    for (const u of BAD) {
+      const s0 = vmsStats();
+      const r = await send('fadm', 'GET', u);
+      assert.equal(r.status, 400, `${u} ${r.text.slice(0, 120)}`);
+      assert.deepEqual(vmsStats(), s0, `${u}: 캐시 앞 400`);
+    }
+    const sigBefore = (await send('fadm', 'GET', '/api/vms?signals=1')).body;
+    holdA(); saveVmHygieneSettings({ snapAgeDays: 30, creatorExclude: ['svc-x'] }, 'kim');
+    const sigAfter = (await send('fadm', 'GET', '/api/vms?signals=1')).body;
+    assert.notDeepEqual(sigAfter.signalCounts, sigBefore.signalCounts, '대조 — 판정은 실제로 바뀌었다');
+    const sBefore = vmsStats();
+    for (const u of PLAIN) {
+      zero();
+      const r = await send('fadm', 'GET', u);
+      assert.deepEqual({ ...cnt }, { stat: 0, read: 0 }, u);
+      assert.equal(r.etag, plain.get(u).etag, `${u}: 같은 열쇠`);
+      assert.equal(r.text, plain.get(u).text, `${u}: 같은 본문`);
+    }
+    assert.deepEqual(vmsStats().plain, sBefore.plain, '신호 없는 칸은 그대로(다시 계산 없음)');
+    snapCacheClear('inv:vms');
+    for (const u of PLAIN) assert.equal((await send('fadm', 'GET', u)).text, plain.get(u).text, `${u}: 판정을 바꾼 뒤 새로 계산한 본문 = 캐시 본문(판정과 무관)`);
+  } finally { _setHoldsRacyMsForTest(); try { saveVmHygieneSettings({ snapAgeDays: 7, creatorExclude: [] }, 'kim'); } catch { /* */ } clear(); snapCacheClear(); }
 });
 
 test('공개 API 스냅샷 행(/api/v1/compliance/snapshots): 보류를 걸고 풀거나 기준 설정을 바꾸면 곧바로 새 판정 — 예전에는 20초 메모가 옛 판정을 냈다', async () => {
