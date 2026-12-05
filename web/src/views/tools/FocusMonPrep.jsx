@@ -150,11 +150,14 @@ export function PrepPanel({ setMsg, onDone }) {
           <div className="fm-row"><h3 className="fm-h3">되돌리기 확인 — {uRow.name}</h3><span className="fm-badge warn">되돌리기 1대</span></div>
           <dl className="fm-kv">
             <dt>거두는 것</dt><dd>수집 계정 <span className="fm-mono">{uRow.username}</span> 의 authorized_keys 에서 <b>이 노드 키 줄만</b>(지문 <span className="fm-mono">{uRow.keyFp || '모름'}</span>) — 다른 키 · 주석은 그대로입니다(바꾼 파일의 줄 수가 맞지 않으면 원본을 그대로 둡니다). 그 계정 권한으로 고칩니다.</dd>
-            <dt>계정 지우기</dt><dd><label className="fm-row"><input type="checkbox" checked={undoAcct} onChange={(e) => setUndoAcct(e.target.checked)} /><span>포탈이 만든 계정이면 지우기(userdel -r)</span></label>
+            <dt>계정도 지우기</dt><dd><label className="fm-row"><input type="checkbox" checked={undoAcct} onChange={(e) => setUndoAcct(e.target.checked)} /><span>포탈이 만든 계정이면 지우기(userdel -r)</span></label>
+              {/* 조건 목록은 고를 때만 편다(전량 검증 화면 확인 — 400px 에서 창이 약 2000px 였다 · 키만 거두는 기본 선택에는 쓰이지 않는 글) */}
+              {undoAcct ? (<>
               <span className="fm-dim">서버에서 다시 봅니다 — 포탈 표지(‘{d.accountMark || 'dvc-focusmon'}’ · v3.59.0 부터 만든 계정)가 있는 계정만 지웁니다. 다음 가운데 하나라도 해당하거나 모르면 계정은 두고 까닭을 알립니다(키는 그대로 거둡니다).</span>
               {/* 반증 3차 unprep3-8: 목록은 서버 까닭 이름과 1:1 인 UNPREP_KEEP_TEXT 에서 만든다(손으로 적은 목록이 2차에 더한 조건을 싣지 않았다) */}
               <ul className="fm-list fm-dim">{unprepKeepConditions().map((x) => <li key={x.key}>{x.text}</li>)}</ul>
-              <span className="fm-dim">수집 중인 서버는 수집기가 그 계정으로 세션을 열어 두어 ‘프로세스가 돌고 있음’ 으로 계정을 둡니다 — 수집 중이면 그 서버의 수집을 끝낸 뒤 다시 되돌리세요.</span></dd>
+              <span className="fm-dim">수집 중인 서버는 수집기가 그 계정으로 세션을 열어 두어 ‘프로세스가 돌고 있음’ 으로 계정을 둡니다 — 수집 중이면 그 서버의 수집을 끝낸 뒤 다시 되돌리세요.</span>
+              </>) : <span className="fm-dim">고르지 않으면 계정은 그대로 두고 키 줄만 거둡니다 — 고르면 계정을 두는 경우({unprepKeepConditions().length}가지)를 여기 보입니다.</span>}</dd>
             <dt>되돌리기에 쓸 계정</dt><dd>{uRow.cred?.state === 'ambig' ? (
               <Select sort={false} className="fm-input fm-sel-sm" aria-label={`${uRow.name} 되돌리기 계정 고르기`} value={picks[uRow.id] || ''} onChange={(e) => setPicks({ ...picks, [uRow.id]: e.target.value })}>
                 <option value="">계정 고르기</option>

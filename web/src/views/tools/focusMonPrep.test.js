@@ -131,8 +131,17 @@ describe('되돌리기 확인 창의 계정 두는 경우(반증 3차 unprep3-8 
   it('확인 창이 목록을 손으로 적지 않는다 · 수집 중이면 할 일을 알린다', () => {
     const jsx = read('./FocusMonPrep.jsx');
     expect(jsx).toMatch(/unprepKeepConditions\(\)\.map\(/);
+    // 조건 목록은 ‘계정도 지우기’ 를 골랐을 때만 편다(400px 창 길이) — 고르지 않으면 한 줄 안내
+    expect(jsx).toMatch(/\{undoAcct \? \(<>[\s\S]{0,900}unprepKeepConditions\(\)\.map\([\s\S]{0,600}<\/>\) : <span className="fm-dim">고르지 않으면 계정은 그대로 두고 키 줄만 거둡니다/);
     expect(jsx).not.toMatch(/예약 작업\(crontab\) 없음 · 그 계정의 프로세스 없음/);
     expect(jsx).toMatch(/수집 중이면 그 서버의 수집을 끝낸 뒤 다시 되돌리세요/);
     expect(UNPREP_KEEP_TEXT.busy).toMatch(/수집 중이면 그 서버의 수집을 끝낸 뒤 다시 되돌리세요/);
+  });
+  it('서버 거절 문구가 가리키는 선택 이름이 창의 항목 이름과 같다(전량 검증 화면 확인 — 창은 ‘계정 지우기’ · 서버는 ‘계정도 지우기’ 였다)', () => {
+    const jsx = read('./FocusMonPrep.jsx');
+    const svc = read('../../../../server/src/focusmon/audit/service.js');
+    const named = [...svc.matchAll(/'(계정[^']{0,12}지우기)' 를 끄세요/g)].map((x) => x[1]);
+    expect(named.length).toBeGreaterThan(0);
+    for (const n of named) expect(jsx).toContain(`<dt>${n}</dt>`);
   });
 });
