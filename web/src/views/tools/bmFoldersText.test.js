@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { rowsOf, aggregate, filterRows, parseQuery, highlight, previewAssign, resultNote, foldersByName, trimPath, pathText, ageText, INTRO } from './bmFoldersText.js';
+import { rowsOf, aggregate, filterRows, parseQuery, highlight, previewAssign, resultNote, foldersByName, trimPath, pathText, ageText, INTRO, assignNote, ruleSaveIssue, ancestorsOf } from './bmFoldersText.js';
 
 const R = (key, corp, path, place, extra = {}) => ({ key, corp, path, place, name: key, kind: 'bm', ...extra });
 
@@ -48,7 +48,7 @@ describe('bmFoldersText', () => {
     const corps = [{ vcenterId: 'A', writable: true, folders: [{ path: 'DB' }] }, { vcenterId: 'B', writable: true, folders: [] }, { vcenterId: 'C', writable: false, folders: [] }];
     const picked = [R('x1', 'A', '', null), R('x2', 'A', 'WEB', 'manual'), R('x3', 'B', '', null), R('x4', 'C', '', null), R('a1', 'A', 'DB', 'manual')];
     const p = previewAssign(picked, 'DB', corps, servers);
-    expect(p.list).toEqual([{ corp: 'A', before: 1, add: 1, newFolder: false }, { corp: 'B', before: 1, add: 1, newFolder: true }]);
+    expect(p.list).toEqual([{ corp: 'A', before: 1, add: 1, newFolder: false, created: 0 }, { corp: 'B', before: 1, add: 1, newFolder: true, created: 1 }]);
     expect(p.skipped).toEqual({ readOnly: 1, inOther: 1, same: 1 });
     expect(previewAssign(picked, 'DB', corps, servers, { moveExisting: true }).total).toBe(3);
   });
@@ -134,5 +134,36 @@ describe('bmFoldersText v2.987 — 이름 바꾸기 · 지우기 알림은 응�
     expect(removeNote('DB', { removed: 0, svcRules: 0 })).toEqual({ ok: true, text: '폴더 ‘DB’ 을(를) 지웠습니다.' });
     expect(removeNote('DB', { removed: 2, svcRules: 1 }).text).toBe('폴더 ‘DB’ 을(를) 지웠습니다 — 2대가 (미분류)로 돌아갔습니다. 서비스 인벤토리의 물리서버 폴더 규칙 1개가 아직 이 경로를 가리킵니다 — 서비스 인벤토리 › 소속 규칙에서 정리하십시오.');
     expect([renameNote({}).text, removeNote('x', {}).text].some((s) => s.includes('`'))).toBe(false);
+  });
+});
+
+describe('디버깅(v3.79.1) — 일괄 등록 알림 · 새 폴더 수 · 규칙 저장 조건 · 경로 칸 공백', () => {
+  it('새 폴더 수는 조상 폴더까지 센다(서버가 함께 만든다) — 이미 있는 조상은 세지 않는다', () => {
+    expect(ancestorsOf('A\\B\\C')).toEqual(['A', 'A\\B']);
+    const corps = [{ vcenterId: 'A', writable: true, folders: [] }, { vcenterId: 'B', writable: true, folders: [{ path: 'APP' }] }, { vcenterId: 'C', writable: true, folders: [{ path: 'APP' }, { path: 'APP\\Web' }] }];
+    const picked = [{ key: 'a', corp: 'A', place: null }, { key: 'b', corp: 'B', place: null }, { key: 'c', corp: 'C', place: null }];
+    const p = previewAssign(picked, 'APP\\Web', corps, []);
+    expect(p.list.map((x) => [x.corp, x.newFolder, x.created])).toEqual([['A', true, 2], ['B', true, 1], ['C', false, 0]]);
+    expect(p.newFolders).toBe(3);
+  });
+
+  it('등록 알림은 응답 값으로 — 미리본 수가 아니라 서버가 넣은 수 · 만든 폴더 수 · 건너뜀', () => {
+    expect(assignNote('APP\\Web', { added: 3, newFolders: 2, skipped: { inOther: 1 } })).toEqual({ ok: true, text: '3대를 각 법인의 ‘APP › Web’ 에 등록했습니다 · 새 폴더 2개. (건너뜀: 이미 다른 폴더 1)' });
+    expect(assignNote('APP', { added: 0, skipped: { inOther: 2 } })).toEqual({ ok: false, warn: true, text: '바뀐 서버가 없습니다 — 건너뜀: 이미 다른 폴더 2.' });
+    expect(assignNote('APP', {}).warn).toBe(true);
+  });
+
+  it('자동 규칙 저장 — 제외 글자 · 이름 밖 찾기는 담을 수 없어 막는다(조용히 줄여 저장하지 않는다)', () => {
+    expect(ruleSaveIssue({ include: ['db'], exclude: [] }, { name: true })).toBe('');
+    expect(ruleSaveIssue({ include: ['db'], exclude: ['bak'] }, { name: true })).toContain('-bak');
+    expect(ruleSaveIssue({ include: ['r650'], exclude: [] }, { name: false, model: true })).toContain('이름');
+    expect(ruleSaveIssue({ include: [], exclude: [] }, { name: true })).not.toBe('');
+  });
+
+  it('경로 칸마다 앞뒤 공백을 걷는다(서버 저장 꼴과 같게) — 빈 칸은 남겨 서버가 밝힌다', () => {
+    expect(trimPath(' DB \\ Oracle RAC ')).toBe('DB\\Oracle RAC');
+    expect(trimPath('DB\\  \\X')).toBe('DB\\\\X');
+    const corps = [{ vcenterId: 'A', writable: true, folders: [{ path: 'DB' }, { path: 'DB\\Oracle' }] }];
+    expect(previewAssign([{ key: 'a', corp: 'A', place: null }], trimPath('DB \\ Oracle'), corps, []).newFolders).toBe(0);
   });
 });
