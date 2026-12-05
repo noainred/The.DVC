@@ -6,6 +6,15 @@ import { STable } from '../components/STable.jsx';
 import Select from '../components/Select.jsx';
 import { requireChanged } from './changeResult.js';   // 105회차 A8: 409(설정 파일 읽기 오류)는 던지지 않고 본문으로 온다
 
+/**
+ * 보안 잔여 11-27 후속(반증 2회차 [11]): 포탈 백업에는 비밀 키가 없다 — 수집은 .json · .env 만(server/src/backup/service.js ALLOW_EXT —
+ * secrets-key · auth-secret 은 확장자가 없어 빠진다)이고 .env 의 키 · 토큰 값은 가린다(util/envRedact.js). 예전 문서가 '들어 있다' 고 적어
+ * 운영자가 키를 따로 보관하지 않을 수 있었다. 사실은 늘 참이라 조건 없이 보인다(권고는 '암호화이면' 을 스스로 말한다 — 정책을 따로 조회하지 않는다).
+ */
+export const BACKUP_KEY_NOTE = '이 백업에는 비밀 키(secrets-key · auth-secret 파일, portal.env 의 SECRETS_KEY 값)가 들어 있지 않습니다 — '
+  + '자격증명 저장 방식이 암호화이면 키를 백업과 따로 보관하세요. 키 없이 다른 호스트로 복원하면 봉인된 장비 비밀번호를 다시 넣고 OTP 를 다시 등록해야 합니다'
+  + '(auth-secret 은 없으면 새로 만들어지고 모두 다시 로그인할 뿐입니다).';
+
 /** v2.590 D5: 크기 상한으로 번들에서 뺀 설정 파일 — '백업 완료' 가 전부를 담았다고 말하지 않게 한다. */
 export function skippedText(r) {
   const list = Array.isArray(r?.skipped) ? r.skipped : [];
@@ -164,6 +173,7 @@ export default function PortalBackup() {
         중앙 포탈 + 엣지 포탈(에이전트)의 <b>모든 설정을 통합</b>해 백업합니다(수집 데이터/대용량 DB는 제외).
         정기 백업과 설정 변경 시 자동 백업을 지원합니다. <b>백업에는 자격증명이 포함</b>되므로 안전하게 보관하세요. 단 <code>.env</code> 의 서명 키·봉인 키·토큰(<code>AUTH_SECRET</code>·<code>SECRETS_KEY</code>·<code>*_TOKEN</code>)은 번들에 싣지 않고 복원 시 현재 값을 이어 씁니다(v2.538).
       </p>
+      <p style={{ fontSize: 12.5, marginTop: 0, color: 'var(--amber)', minWidth: 0 }}>🔑 {BACKUP_KEY_NOTE}</p>
 
       {(rs.pending || rs.last || rs.interrupted) && (
         <div className="card" style={{ padding: 12, marginBottom: 14, borderLeft: `3px solid var(${rs.warn ? '--amber' : '--green'})` }}>

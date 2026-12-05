@@ -1,0 +1,150 @@
+/**
+ * 보안 잔여 11-27 후속(반증 2회차 [11]) — 포탈 백업 화면의 '이 백업에는 비밀 키가 없다' 표지.
+ * 백업(server/src/backup/service.js)은 .json · .env 만 담고(secrets-key · auth-secret 은 확장자가 없어 빠진다) .env 의 키 · 토큰 값은 가린다.
+ * 예전 문서가 반대로 적어 운영자가 키를 따로 보관하지 않을 수 있었다 — 화면이 늘 같은 사실을 말한다(조건 없음: 사실은 늘 참이고, 권고가 '암호화이면' 을 스스로 말한다).
+ * 실행기는 audit2733k · secResidual1127Installer 와 같은 아주 작은 훅 실행기다(node 환경 · DOM 없음 — 레이아웃은 Chromium 몫).
+ */
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import fs from 'node:fs';
+
+const H = vi.hoisted(() => {
+  const H = { rt: null, api: {} };
+  const same = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((x, i) => Object.is(x, b[i]));
+  const slot = (init) => {
+    const rt = H.rt; const i = rt.i++;
+    if (!(i in rt.slots)) rt.slots[i] = init();
+    return [rt, i, rt.slots[i]];
+  };
+  const schedule = (rt) => {
+    if (rt.queued || rt.dead) return;
+    rt.queued = true;
+    queueMicrotask(() => { rt.queued = false; H.render(rt); });
+  };
+  H.hooks = {
+    useState(init) {
+      const [rt, , s] = slot(() => ({ v: typeof init === 'function' ? init() : init }));
+      if (!s.set) s.set = (u) => { const nv = typeof u === 'function' ? u(s.v) : u; if (Object.is(nv, s.v)) return; s.v = nv; schedule(rt); };
+      return [s.v, s.set];
+    },
+    useRef(init) { const [, , s] = slot(() => ({ current: init })); return s; },
+    useMemo(fn, deps) {
+      const [, , s] = slot(() => ({ fresh: true }));
+      if (s.fresh || !deps || !same(deps, s.deps)) { s.v = fn(); s.deps = deps; s.fresh = false; }
+      return s.v;
+    },
+    useCallback(fn, deps) { return H.hooks.useMemo(() => fn, deps); },
+    useEffect(fn, deps) {
+      const [rt, i, s] = slot(() => ({ fresh: true }));
+      if (s.fresh || !deps || !same(deps, s.deps)) { s.fresh = false; s.deps = deps; rt.pending.push({ i, fn }); }
+    },
+    useLayoutEffect(fn, deps) { return H.hooks.useEffect(fn, deps); },
+    useContext(ctx) { return ctx?._currentValue; },
+  };
+  H.render = (rt) => {
+    if (rt.dead) return;
+    if (++rt.renders > 400) throw new Error('렌더가 끝나지 않는다(무한 갱신)');
+    rt.i = 0; rt.pending = [];
+    H.rt = rt;
+    try { rt.out = rt.Comp(rt.props); } finally { H.rt = null; }
+    for (const e of rt.pending) {
+      const s = rt.slots[e.i];
+      if (typeof s.cleanup === 'function') { try { s.cleanup(); } catch { /* 정리 실패는 시험 대상이 아니다 */ } }
+      const c = e.fn();
+      s.cleanup = typeof c === 'function' ? c : null;
+    }
+  };
+  return H;
+});
+
+vi.mock('react', async (orig) => {
+  const real = await orig();
+  const base = real.default || real;
+  const wrap = (name) => (...a) => (H.rt ? H.hooks[name](...a) : base[name](...a));
+  const hooks = Object.fromEntries(['useState', 'useRef', 'useMemo', 'useCallback', 'useEffect', 'useLayoutEffect', 'useContext'].map((n) => [n, wrap(n)]));
+  return { ...real, ...hooks, default: { ...base, ...hooks } };
+});
+
+vi.mock('../api.js', async (orig) => {
+  const real = await orig();
+  const call = (name) => (...a) => (H.api[name] ? H.api[name](...a) : real[name](...a));
+  return { ...real, fetchJson: call('fetchJson'), postJson: call('postJson'), putJson: call('putJson'), delJson: call('delJson'), downloadFile: call('downloadFile') };
+});
+
+const { default: PortalBackup, BACKUP_KEY_NOTE } = await import('./PortalBackup.jsx');
+
+function mount(Comp, props = {}) {
+  const rt = { Comp, props, slots: [], i: 0, out: null, pending: [], queued: false, renders: 0, dead: false };
+  H.render(rt);
+  return rt;
+}
+function unmount(rt) {
+  rt.dead = true;
+  for (const s of rt.slots) if (s && typeof s.cleanup === 'function') { try { s.cleanup(); } catch { /* */ } }
+}
+const realSetImmediate = globalThis.setImmediate;
+async function flush(n = 30) { for (let k = 0; k < n; k++) await new Promise((r) => realSetImmediate(r)); }
+const isEl = (n) => !!n && typeof n === 'object' && '$$typeof' in n && 'props' in n;
+const textOf = (n) => {
+  if (n == null || typeof n === 'boolean') return '';
+  if (typeof n === 'string' || typeof n === 'number') return String(n);
+  if (Array.isArray(n)) return n.map(textOf).join('');
+  if (isEl(n)) return textOf(n.props?.children);
+  return '';
+};
+
+const STATUS = {
+  settings: { scheduleEnabled: false, every: 1, unit: 'day', retention: 7, autoOnChange: false },
+  backups: [], edges: [], lastRun: null, restore: null, scheduleActive: false, watching: false,
+};
+
+beforeEach(() => {
+  H.api = { fetchJson: (p) => (String(p).startsWith('/admin/backup/status') ? Promise.resolve(STATUS) : Promise.resolve({})) };
+});
+
+describe('포탈 백업 — 비밀 키 없음 표지', () => {
+  it('문구는 사실(키 파일 · SECRETS_KEY 값이 없다)과 할 일(따로 보관 · 잃으면 재입력 · OTP 재등록)을 말한다', () => {
+    expect(BACKUP_KEY_NOTE).toMatch(/secrets-key/);
+    expect(BACKUP_KEY_NOTE).toMatch(/auth-secret/);
+    expect(BACKUP_KEY_NOTE).toMatch(/SECRETS_KEY 값/);
+    expect(BACKUP_KEY_NOTE).toMatch(/들어 있지 않습니다/);
+    expect(BACKUP_KEY_NOTE).toMatch(/따로 보관/);
+    expect(BACKUP_KEY_NOTE).toMatch(/OTP 를 다시 등록/);
+    expect(BACKUP_KEY_NOTE).toMatch(/암호화이면/);   // 평문 설치에 키 보관을 강요하지 않는다 — 조건을 문구가 말한다
+    // 화면 문구 규칙: BoldText 는 ** 만 해석 · 백틱 금지
+    expect(BACKUP_KEY_NOTE).not.toMatch(/`/);
+    expect(BACKUP_KEY_NOTE).not.toMatch(/\*\*/);
+  });
+
+  it('실제 렌더 — 상태를 받은 뒤 화면에 표지가 보인다(정책 조회 없이 늘)', async () => {
+    const rt = mount(PortalBackup);
+    await flush();
+    const txt = textOf(rt.out);
+    expect(txt).toContain('포탈 백업');
+    expect(txt).toContain(BACKUP_KEY_NOTE);
+    // 표지는 소개 문단 바로 뒤 · '백업 정책' 카드 앞에 있다 — 스크롤하지 않고 보인다.
+    expect(txt.indexOf('백업 정책')).toBeGreaterThan(0);
+    expect(txt.indexOf(BACKUP_KEY_NOTE)).toBeLessThan(txt.indexOf('백업 정책'));
+    expect(txt.indexOf(BACKUP_KEY_NOTE)).toBeGreaterThan(txt.indexOf('모든 설정을 통합'));
+    unmount(rt);
+  });
+
+  it('설정 메뉴의 포탈 백업 설명도 같은 사실 — "설정 폴더 전체와 DB" 가 아니라 설정 파일 · 비밀 키 제외', () => {
+    const src = fs.readFileSync(new URL('./Settings.jsx', import.meta.url), 'utf8');
+    const row = /\{ k: 'backup', [^\n]*\}/.exec(src)?.[0] || '';
+    expect(row).toMatch(/label: '포탈 백업'/);
+    expect(row).not.toMatch(/전체와 DB/);
+    expect(row).toMatch(/비밀 키 파일은 제외/);
+    expect(row).not.toMatch(/`/);
+  });
+
+  it('표지가 말하는 사실을 서버 코드가 지금도 지킨다 — 수집 확장자 .json · .env 만 · SECRETS_KEY · AUTH_SECRET 은 가림', () => {
+    const svc = fs.readFileSync(new URL('../../../server/src/backup/service.js', import.meta.url), 'utf8');
+    expect(svc).toMatch(/const ALLOW_EXT = new Set\(\['\.json', '\.env'\]\);/);
+    const red = fs.readFileSync(new URL('../../../server/src/util/envRedact.js', import.meta.url), 'utf8');
+    const m = /const SECRET_KEY_RE = (\/.*\/[a-z]*);/.exec(red);
+    expect(m).toBeTruthy();
+    const re = new Function(`return ${m[1]};`)();
+    expect(re.test('SECRETS_KEY')).toBe(true);
+    expect(re.test('AUTH_SECRET')).toBe(true);
+  });
+});
