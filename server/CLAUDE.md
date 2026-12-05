@@ -244,7 +244,7 @@
   `openSecretsDeep` 는 비밀 칸만 연다(복호 오라클) · 저장은 쓰기 성공 뒤에 메모리 반영 · SSH 키 KDF rounds 상한(`util/sshKeyKdf.js`).
 - **보안 잔여 11-27 M3(users.json OTP 시드 봉인)**: 시드(`USER_SECRET_FIELDS`)는 레코드 단위 봉인(`openRecordFields`/`sealRecordFields` — 일반 경로 금지) ·
   복호 실패는 암호문 보존(비밀번호로 내려가지 않음) · 콘솔 도구는 `disallowKeyCreation` + `secrets-keycheck`(같은 키일 때만 새 봉인 — **키를 쓰는 새 독립 실행 스크립트도 부를 것**) ·
-  흔적 판정은 시드 칸만(표시 이름 한 줄이 평문 설치를 잠갔다). 상세 `src/security/CLAUDE.md` · `docs/rules/security-api.md`. 회귀 `secResidual1127TotpSeal`.
+  흔적 판정은 모든 SECRET_FILES 에서 봉인 칸 값만(`fileTextHasSealed` 하나 — 표시 이름 · 매핑 이름 한 줄이 평문 설치를 잠갔다 · G2 후속 `secResidual1127G2Evidence`). 상세 `src/security/CLAUDE.md` · `docs/rules/security-api.md`. 회귀 `secResidual1127TotpSeal`.
 - **134회차**: 설정 · 비밀 · 등록부 파일 유무를 `fs.existsSync` 로 가르지 말 것(stat 실패도 false — 권한 · 계정 · 폐기 목록 · 키가 '없음' 으로 열렸다). 곧바로 읽어 ENOENT 만 없음 · `util/fileMissing.js` · 분류표 `existsSyncSweep134`.
 
 ## 옮긴 절 (2026-10-20 — 이 파일을 짧게 유지하려고)

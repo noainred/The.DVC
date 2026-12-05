@@ -119,7 +119,7 @@ export const SECRET_FILES = [
 /** 보안 잔여 11-27 M3: users.json 의 OTP 시드 칸 — 전역 SECRET_FIELDS 에 넣지 않는다(다른 파일의 같은 이름 · 일반 경로의 키 없음 저장 거절 · 복호 실패 '' 소거). */
 export const USER_SECRET_FIELDS = new Set(['totpSecret', 'totpPendingSecret']);
 export const FILE_EXTRA_SECRET_FIELDS = Object.freeze({ 'alerts.json': new Set(['url']), 'bm-events.json': new Set(['secret', 'ctxKey', 'prevCtxKey']), 'cvp-cfgbak-key.json': new Set(['key']), 'users.json': USER_SECRET_FIELDS });
-/** 보안 잔여 11-27 M3: 레코드 단위 봉인 파일 — 흔적 판정이 원문이 아니라 { users: [...] } 의 그 칸 값만 본다(아래 recordTextHasSealed). */
+/** 보안 잔여 11-27 M3: 레코드 단위 봉인 파일 — 봉인 칸이 { users: [...] } 레코드의 그 칸뿐이다(흔적 판정 · 아래 sealedFieldsOf · fileTextHasSealed). */
 const RECORD_SEALED_FILES = Object.freeze({ 'users.json': USER_SECRET_FIELDS });
 
 /* ── 정책(모드·레벨·알고리즘) ─────────────────────────────────────────────── */
@@ -193,8 +193,8 @@ function encryptionEvidence() {
       // 22회차 반증 D-9: 원문에 'enc$1$' 글자가 있는지만 보면 평문 설치의 이름 등에 그 글자가 있을 때 '봉인 흔적' 이 됐다 — JSON 문자열 값의 시작 + 알고리즘 · 레벨 모양까지.
       // 보안 잔여 11-27 M3(반증 1회차 M-1 — 재현): users.json 은 원문이 아니라 **시드 칸 값만** 본다 — 표시 이름(name)은 범위 admin 이 자기 레코드에,
       //   중앙이 배포 사용자 이름으로 모든 엣지에 쓸 수 있어, 'enc$1$aes-256-gcm$15$…' 이름 한 줄이 평문 설치를 정책 잠금(전 법인 비밀 저장 정지)으로 만들었다.
-      const fields = RECORD_SEALED_FILES[name];
-      if (fields ? recordTextHasSealed(text, fields) : SEALED_VALUE_RE.test(text)) { ev.push('sealed-values'); break; }
+      // G2 후속 [7](재현): 같은 일이 다른 파일에서도 났다(operator 의 quick-connect 매핑 이름 → remote-access.json) — **모든 SECRET_FILES** 를 봉인 칸 값만 본다(판정 코어 fileTextHasSealed).
+      if (fileTextHasSealed(name, text)) { ev.push('sealed-values'); break; }
     } catch { /* 읽지 못한 파일은 건너뛴다 */ }
   }
   _evidence = ev; _evidenceAt = now;
@@ -358,16 +358,55 @@ const PREFIX = 'enc$1$';
 const SEALED_VALUE_RE = /"enc\$1\$[a-z0-9-]{3,40}\$\d{1,2}\$/;   // 22회차 반증 D-9: JSON 문자열 값으로 들어 있는 봉인(알고리즘 · 레벨 모양까지)
 const SEALED_ONE_RE = /^enc\$1\$[a-z0-9-]{3,40}\$\d{1,2}\$/;      // 같은 모양 — 값 하나(앵커 · 고정 길이 반복이라 선형)
 /*
- * 보안 잔여 11-27 M3(반증 1회차 M-1): 레코드 단위 봉인 파일의 흔적 — 파싱해 records[*][fields] 값만 본다. 파싱하지 못하면(손상) 예전처럼 원문 정규식으로
- *   본다(보수 쪽 — 손상본은 표시 이름 쓰기로 만들 수 없다). 반환 true = 봉인 모양 값이 있다.
+ * 봉인 흔적의 판정 코어(encryptionEvidence) — **그 파일의 저장 경로가 봉인하는 칸의 값만** 본다(모든 SECRET_FILES · 판정은 이것 하나).
+ *   보안 잔여 11-27 M3(반증 1회차 M-1): users.json 은 레코드의 시드 칸만 — 표시 이름 한 줄이 평문 설치를 정책 잠금으로 만들었다.
+ *   G2 후속 [7](통합 점검 2차 — 재현): 나머지 파일은 원문 정규식이라 operator(remote.access 기본 권한)의 quick-connect 매핑 이름 'enc$1$aes-256-gcm$15$x'
+ *     (remote-access.json)가 정책 파일 없는 평문 설치를 unavailable · locked(장비 비밀 저장 · 매핑 삭제 저장 · OTP 새 키 발급 정지)로 만들었다 — 같은 꼴로 일반화.
+ *   칸 = 일반 파일은 SECRET_FIELDS ∪ FILE_EXTRA_SECRET_FIELDS[파일](sealSecretsDeep · migrateSecretFiles 와 같은 집합 — 어느 깊이든 **객체의 키**만 · 배열 원소는
+ *     봉인하지 않으므로 보지 않는다) · 레코드 파일(users.json)은 { users: [...] } 레코드의 그 칸(sealRecordFields). 진짜 봉인 값이 봉인 칸에 있으면 그대로 흔적이다.
+ *   ⚠ 원문에 봉인 모양(SEALED_VALUE_RE)이 없으면 파싱하지 않는다 — 평문 설치의 비용은 예전과 같다(저장 경로는 JSON.stringify 라 '$' 를 \u 로 쓰지 않는다).
+ *     파싱하지 못한 원문은 원문 정규식 그대로(보수 쪽 — 손상본은 이름 쓰기로 만들 수 없다). 순회는 재귀 없이(깊은 중첩에도 스택을 쓰지 않는다).
+ *   새 봉인 칸(파일 한정 칸 · sealSecret 직접 호출)은 FILE_EXTRA_SECRET_FIELDS 에 — test/secResidual1127G2Evidence.test.js G8 · G8b 가 소스 · 실제 저장본과 대조한다.
  */
-function recordTextHasSealed(text, fields) {
+const _sealedSpecs = new Map();
+function sealedFieldSpec(name) {
+  let s = _sealedSpecs.get(name);
+  if (!s) {
+    const rec = RECORD_SEALED_FILES[name];
+    s = rec ? { records: true, fields: rec } : { records: false, fields: new Set([...SECRET_FIELDS, ...(FILE_EXTRA_SECRET_FIELDS[name] || [])]) };
+    _sealedSpecs.set(name, s);
+  }
+  return s;
+}
+/** 파일 이름 → 흔적 판정 칸(복사본 — 바꿔도 판정에 영향 없다). records = { users: [...] } 레코드의 칸만 본다. */
+export function sealedFieldsOf(name) {
+  const s = sealedFieldSpec(String(name));
+  return { records: s.records, fields: new Set(s.fields) };
+}
+/** 판정 코어 — 이 파일 원문(text)의 봉인 칸에 봉인 값이 있는가. 부작용 없음(키를 만들지 않는다). */
+export function fileTextHasSealed(name, text) {
+  const t = String(text ?? '');
+  if (!SEALED_VALUE_RE.test(t)) return false;
   let data;
-  try { data = JSON.parse(text); } catch { return SEALED_VALUE_RE.test(text); }
-  const list = Array.isArray(data?.users) ? data.users : [];
-  for (const r of list) {
-    if (!r || typeof r !== 'object') continue;
-    for (const f of fields) if (typeof r[f] === 'string' && SEALED_ONE_RE.test(r[f])) return true;
+  try { data = JSON.parse(t); } catch { return true; }   // 손상 — 원문 정규식(위에서 이미 맞았다)
+  const { records, fields } = sealedFieldSpec(String(name));
+  if (records) {
+    const list = Array.isArray(data?.users) ? data.users : [];
+    for (const r of list) {
+      if (!r || typeof r !== 'object') continue;
+      for (const f of fields) if (typeof r[f] === 'string' && SEALED_ONE_RE.test(r[f])) return true;
+    }
+    return false;
+  }
+  const stack = [data];
+  while (stack.length) {
+    const v = stack.pop();
+    if (Array.isArray(v)) { for (const x of v) if (x && typeof x === 'object') stack.push(x); continue; }
+    if (!v || typeof v !== 'object') continue;
+    for (const k of Object.keys(v)) {
+      const x = v[k];
+      if (typeof x === 'string') { if (fields.has(k) && SEALED_ONE_RE.test(x)) return true; } else if (x && typeof x === 'object') stack.push(x);
+    }
   }
   return false;
 }

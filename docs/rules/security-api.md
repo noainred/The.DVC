@@ -838,12 +838,13 @@
     root:root portal.env 의 SECRETS_KEY 를 **환경으로** 넘긴다(명령줄 금지 · 권한 내림은 runuser → setpriv `vp_as_user` — git 소스 래퍼도 같은 사본 · 해석 사본 `vp_env_key_value` 3벌은 글자 동일 + JS `parseSecretsKey` 와 같은 입력 대조).
     ⚠ 정정(G2 후속 — 아래 절): 이 줄은 원래 'git 소스 래퍼는 `sudo --preserve-env=SECRETS_KEY`' 를 규칙으로 적었다 — sudo 기록에 키가 평문으로 남는 방식이었다.
     M-3 봉인 흔적이 있는데 키가 없으면 포탈 · 도구 · 복원 예약 경고 · 자가 점검 · 콘솔 메뉴가 `KEY_LOST_GUIDE`(SECRETS_KEY_LOST=true 로 한 번 재시작)를 싣고, 복호 실패 안내는 프로세스 · 키 상태별로 갈린다(`seedOpenFailureHint`).
-  - **22회차 D-9 의 '원문 정규식 흔적' 은 사용자가 쓸 수 있는 칸이 있는 파일에서는 권한 경계 문제다**(범위 admin → 전 법인 잠금). users.json 은 파싱으로 고쳤다.
+  - **22회차 D-9 의 '원문 정규식 흔적' 은 사용자가 쓸 수 있는 칸이 있는 파일에서는 권한 경계 문제다**(범위 admin → 전 법인 잠금). users.json 은 파싱으로 고쳤고, G2 후속 [7] 에서 **모든 SECRET_FILES** 로 일반화했다(아래 절 — 판정 코어 `fileTextHasSealed` 하나).
   - 정정: (a) 감사 · 설계 단계의 'openSecretsDeep 는 키 이름과 무관하게 복호한다' 는 틀렸다 — 21회차 M-2 이후 비밀 칸만 연다. (b) 구현 보고의 'portal.env 를 못 읽어도 키 확인 값이 맞으면 진행' 은
     키 파일 설치에서만 참이었다(env 키 설치는 도구에 키가 없어 등록 0 — 반증 재현). (c) 1차 거절 문구 '기존 OTP 로그인은 그대로 됩니다' 는 키 분실 계정에는 거짓이었다(이제 그 계정 시드를 열 수 있을 때만 붙인다).
     (d) 설계의 '기동 경로라 요청 경로 정지 아님' 은 틀렸다 — warnIfNoOtpAdmin 조건이 아니면 첫 요청이 salt 마다 scryptSync 를 돈다(서로 다른 salt 가 4개를 넘으면 다음 저장에서 세션 키로 재봉인 — `sealRecordFields`).
     (e) 설계의 'migrate 가 세션 키 하나로 정리' 도 틀렸다(migrate 는 재사용한다 — 정리는 (d) 의 갈래가 한다).
-  - **남긴 것**: 다른 SECRET_FILES 의 흔적 판정은 여전히 원문 정규식(범위 계정이 쓸 수 있는 이름 칸이 있는지는 미확인 — 다음 점검 첫 후보) · 평문(기본) 정책과 중앙이 받은 엣지 사본(`central/agentConfig.js`)의
+  - **남긴 것**: ~~다른 SECRET_FILES 의 흔적 판정은 여전히 원문 정규식(범위 계정이 쓸 수 있는 이름 칸이 있는지는 미확인 — 다음 점검 첫 후보)~~ → **확인 · 수정(G2 후속 [7])**: 있었다 —
+    operator 의 quick-connect 매핑 이름(remote-access.json)으로 같은 잠금이 재현됐고, 이제 모든 SECRET_FILES 가 봉인 칸 값만 본다(아래 절) · 평문(기본) 정책과 중앙이 받은 엣지 사본(`central/agentConfig.js`)의
     평문 시드(반증 S-3 · S-7 — 메인 판단) · 웹 사용자 관리에 `otpUnreadable` 표시 없음 · Windows 패키지의 SECRETS_KEY · SECRETS_KEY_LOST 전달 미확인 · 반증 2회차 should 5건(S-A 키 파일 읽기 오류 갈래에
     KEY_LOST_GUIDE 를 싣지 않는다는 시험 없음 · S-B git 소스 래퍼의 링크 portal.env 검사 시험 없음 · S-C Windows 에서 쓸 수 있는 OTP 복구 명령 안내가 사라짐 · S-D 도구가 portal.env 를 못 읽은 상태에도 '키가 없습니다' ·
     S-E 실행 중인 포탈의 실제 환경에서 키를 얻는 설계 제안).
@@ -857,6 +858,15 @@
       setpriv 는 환경을 그대로 넘기고 아무것도 기록하지 않는다(HOME 은 root 것 그대로 — 정리 대상). 키는 어느 조상 프로세스 명령줄에도 없다. `--pty`(터미널) 경로는 이 컨테이너가 pty 를
       만들지 못해 실측하지 못했다(코드 경로는 같다 — 추정). 규칙: **키를 다루는 권한 내림에 sudo 를 쓰지 않는다**(`--preserve-env=…SECRETS_KEY` · sudo 줄의 `SECRETS_KEY=` · `env … SECRETS_KEY=` 는
       소스 스윕이 막는다). 회귀 `server/test/secResidual1127G2Sudo.test.js`(스윕 · 사본 대조 · 실제 래퍼 실행 · 가짜 /dev/log 기록 — root 전용 두 건은 CI 일반 계정에서 건너뜀 · 변이 10/10).
+    - **[7] 봉인 흔적 판정은 모든 SECRET_FILES 에서 봉인 칸 값만**(재현): users.json 밖의 파일은 원문 정규식이라 operator(`remote.access` 기본 권한)의 quick-connect 매핑 이름
+      'enc$1$aes-256-gcm$15$x' 한 줄(remote-access.json)이 정책 파일 없는 평문 설치를 unavailable · locked 로 만들었다 — 장비 비밀 저장 · 기존 평문 비밀이 든 파일 재저장 · 매핑 삭제 저장 ·
+      OTP 새 키 발급이 전부 SECRETS_POLICY_UNAVAILABLE(재시작 뒤 — 흔적 판정은 정책 파일 · 신뢰 사본이 없을 때, 암호화 정책인데 키가 없을 때(새 키를 만들지 않음), 콘솔 도구의 키 없음 안내에서 돈다). 판정 코어를 `secretVault.js fileTextHasSealed(name, text)` 하나로 일반화했다:
+      칸 = `sealedFieldsOf(name)` — 일반 파일은 SECRET_FIELDS ∪ FILE_EXTRA_SECRET_FIELDS[파일](sealSecretsDeep · migrateSecretFiles 와 같은 집합 · 어느 깊이든 **객체의 키**만 · 배열 원소는
+      봉인하지 않으므로 보지 않는다), users.json 은 레코드 칸(M3 반증 1회차 그대로). 원문에 봉인 모양이 없으면 파싱하지 않고(평문 설치 비용 불변), 파싱 실패는 원문 정규식(보수 쪽),
+      순회는 재귀 없이. 진짜 봉인 값이 봉인 칸에 있으면 그대로 잠근다(키 분실 · 정책 유실 — 시험이 파일별로 고정). **새 봉인 칸(파일 한정 칸 · `sealSecret` 직접 호출)은 FILE_EXTRA_SECRET_FIELDS 에**
+      넣을 것 — 회귀 `server/test/secResidual1127G2Evidence.test.js` G8 이 소스(봉인 호출이 넘기는 칸 · `sealSecret` 직접 호출처 등록표)와, G8b 가 실제 암호화 저장본과 판정 칸을 대조한다
+      (변이 13 중 12 잡힘 — 남은 1건은 원문 사전 거름 제거로 판정이 같은 동치 변이). 한계: 관리자가 **진짜 비밀 칸**(예: 장비 비밀번호)에 봉인 모양 글자를 넣으면 여전히 흔적이다(설계 —
+      그 칸은 봉인 대상이라 진짜 봉인과 구별할 수 없다) · JSON 을 손으로 고쳐 '$' 를 \u0024 로 쓴 봉인은 사전 거름이 보지 않는다(저장 경로는 그렇게 쓰지 않는다).
 
 - **root 로 넘기는 sudo 는 인자 무제한 명령을 허용하지 않는다 — root 소유 인자 검사 래퍼**(보안 잔여 11-27 M-5 — 2026-09-12 감사 M-5 · 2026-11-08 OLD-1 · 사용자 결정 '래퍼로 제한' ·
   `packaging/offline/vmware-portal-firewall-cmd` → `/usr/local/libexec/vmware-portal-firewall-cmd` · 상세 `server/src/hostaccess/CLAUDE.md` '실행 경계' · 회귀 `server/test/secResidual1127FwWrapper.test.js` 16개 · 변이 45 중 44):
