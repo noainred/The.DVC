@@ -24,6 +24,7 @@ import { atomicWriteFileSync, preserveCorrupt, safeLoadText } from '../util/atom
 import { makeJsonFileReader } from '../util/jsonFileRead.js';   // 107회차: 읽기 오류 ≠ 손상(공용 읽기 — 30초 간격 재읽기)
 import { registerStateFile } from '../util/stateFiles.js';
 import { listJobsOf, getJob, addRestore, inBatch, restoreOpen, restoreHeld, restoreUnknownHeld, restoreFinishing, registryLoadError } from './registry.js';
+import { unreadableNote } from '../util/registryCore.js';
 import { jobDirectorId, directorById, directorConn, directorCred } from './settings.js';
 import { bulkRestorePlan, reservedRestoreNames, inventoryAtOf, BULK_RESTORE_MAX } from './restore.js';
 import { onDirector, effectiveSettings, isEdgeNode, isDemoActive, bareosAuthGuard } from './service.js';
@@ -277,7 +278,7 @@ async function step(run, now) {
   const wave = run.waves[run.cur];
   if (!wave) { Object.assign(run, { state: 'done', updatedAt: now }); save(); return; }
   // 원장을 못 읽으면 갱신도 보내기도 하지 않는다(반증 F8 — 보낸 항목이 '원장에서 사라짐' 실패로 굳었다)
-  if (registryLoadError()) { Object.assign(run, { state: 'paused', reason: '백업 대상 원장을 읽지 못해 멈췄습니다(손상본 보존 · 서비스 점검에서 확인)', updatedAt: now }); save(); return; }
+  { const le = registryLoadError(); if (le) { Object.assign(run, { state: 'paused', reason: `백업 대상 원장을 읽지 못해 멈췄습니다(${unreadableNote(le, { short: true })} · 서비스 점검에서 확인)`, updatedAt: now }); save(); return; } }
   if (run.waves.some((w) => w.items.some((it) => it.state === 'sending'))) {
     const { lost } = recoverSending(run, now);
     if (lost) Object.assign(run, { state: 'paused', reason: `보내던 ${lost}대의 결과를 모릅니다(재시작 · 끊김) — Director 에서 확인한 뒤 계속을 누르세요(그 VM 은 다시 보내지 않습니다)`, updatedAt: now });

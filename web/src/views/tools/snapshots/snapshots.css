@@ -159,7 +159,17 @@
    창 폭을 화면에 맞추고 표를 옆으로 밀어도 왼쪽에 붙여 둔다(넓은 화면은 그대로 · 표 칸의 줄바꿈 금지를 풀어 안내 글이 접힌다).
    161회차(Chromium 400px — 표를 옆으로 밀지 않은 상태): 창은 고르기 칸(36px) + 칸 여백(8px) 뒤에서 시작한다 — 폭을 100vw - 84px 로 잡으면 그 44px 만큼
    표 상자 오른쪽 밖으로 나가 사유 칸 31px · 저장 실패 사유의 줄 끝 12px 가 잘렸다(156 은 자동 스크롤로 밀린 뒤의 화면만 쟀다) → 그 44px 을 뺀다. */
-@media (max-width: 720px) { .snp-hold { position: sticky; left: 0; max-width: calc(100vw - 128px); box-sizing: border-box; white-space: normal; } }
+/* v3.77.0 화면 3차 판독(400px): VM 줄 안의 보류 실패 사유(.snp-rownote — 판이 바뀐 409 등)도 같은 표 상자 안이라, 표를 옆으로 밀면 글 앞부분이
+   스크롤 왼쪽 밖에 놓였다 — 보류 창과 같이 왼쪽에 붙이고 폭을 표 상자에 맞춘다(글이 접힌다).
+   4차 실측(400px · 표를 밀지 않음): 화면 폭(vw)으로 어림한 폭은 오른쪽이 표 상자 밖으로 13px 나갔다(상자 41~344 · 글 85~357 — 쪽 여백 · 세로 스크롤 막대에
+   따라 달라진다) → 폭은 **표 상자(가로 스크롤 감싸개) 폭 기준**(container-type · cqw — focusMon.css 와 같은 길). 52px = 고르기 칸 36 + 칸 여백 8 + 오른쪽 여유 8.
+   cqw 를 모르는 브라우저는 앞 줄의 vw 값을 쓴다. 보류 창(.snp-hold)도 같은 값.
+   5차 실측(1280 · 1024 — 표가 상자 안에서 밀리는 폭): 이 규칙이 720px 이하에만 있어 창 · 안내가 표 폭(약 1,047px) 그대로 상자 오른쪽 밖으로 나갔고
+   끝까지 밀면 왼쪽 밖이었다(보류 창은 156회차부터 그랬다) → **표 안에서는 모든 폭에** 건다(1440 처럼 표 = 상자면 폭이 예전과 같다). */
+div:has(> table.snp-tbl) { container-type: inline-size; }
+.snp-rownote { margin-top: 8px; }
+/* r3770f 화면 9차(400px): 펼친 줄의 바닥 줄(데이터스토어 · VM 상세 · 보류 단추 · 잠긴 이유 글)과 이력 줄도 표 폭 그대로라 상자 오른쪽 밖에 놓였다 — 같은 규칙에 넣는다 */
+.snp-tbl .snp-hold, .snp-tbl .snp-rownote, .snp-tbl .snp-foot, .snp-tbl .snp-stick { position: sticky; left: 0; max-width: calc(100vw - 160px); max-width: calc(100cqw - 52px); box-sizing: border-box; white-space: normal; }
 .snp-sum { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; font-size: 12px; color: var(--text-dim); }
 
 /* v3.35.0 보류 탭(HoldList.jsx · 시안 docs/design/snapshot-holds ⑫ ⑬) */
@@ -169,6 +179,15 @@
 .snp-hwarn { border: 1px solid #78350f; background: #2a1f0d; color: #fde68a; border-radius: 10px; padding: 9px 12px; font-size: 12.5px; line-height: 1.55; }
 .snp-hask, .snp-hext { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; border: 1px solid var(--accent); background: rgba(59, 130, 246, .12); border-radius: 10px; padding: 8px 12px; font-size: 12.5px; min-width: 0; }
 .snp-hext .snp-hold { margin-top: 0; flex: 1 1 100%; position: static; max-width: none; }
+/* 보류 저장 결과 한 줄(HoldNote — 구조 재설계): 글 + ‘지우기’. 연장 창 안에서는 창 아래 한 줄을 다 쓴다 */
+.snp-hnote { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.snp-hnote > span { flex: 1 1 220px; min-width: 0; }
+.snp-hext .snp-hnote { flex: 1 1 100%; }
+/* 표에 안 보이는 VM 의 보류 결과(‘지금 있는 것’ · ‘정리된 것’ 탭 표 위 — r3770d D2) */
+.snp-hnotes { display: grid; gap: 8px; margin: 0 0 12px; min-width: 0; }
+/* 접힌 VM 줄의 보류 결과 표시 — VM 이름 칸(r3770e N7) */
+/* 9차 판독: inline-block 이면 호스트 글 바로 뒤(같은 줄 · 간격 없음)에 붙었다 → 이름 아래 제 줄로 */
+.snp-hfail { display: block; width: fit-content; margin-top: 4px; background: transparent; font-family: inherit; line-height: inherit; cursor: pointer; }   /* r3770f F5: 누르면 줄을 펼친다 */
 .snp-hvm { display: block; font-weight: 700; max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .snp-holds .snp-tbl .snp-sub { max-width: 190px; }
 /* Chromium 1440 판독: 사유 칸이 다른 칸(줄바꿈 금지)에 밀려 약 70px 로 좁아져 120자 사유 한 줄이 340px 높이가 됐다 — 사유 칸에 바닥 폭을 준다.

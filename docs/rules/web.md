@@ -579,6 +579,15 @@
   그리는 컴포넌트가 기준 시각을 인자(`now`)로 받게 하고 시험이 넣는다.
   ⚠ 소스 스윕으로 ‘A 가 B 보다 앞’ 을 볼 때는 두 위치를 **찾은 뒤에** 견준다 — 못 찾은 −1 은 ‘앞’ 으로 읽혀 헛통과한다(이번 반증이 찾음).
 
+- (v3.63.1) **표 가로 넘침은 스크롤 막대를 보이게 하고 잰다 · 넘침을 고칠 때는 '칸 최소 폭 합 = 표 최소 폭' 으로**: Playwright 의 Chromium 은 기본으로 `--hide-scrollbars` 라 세로 막대(Windows 15px)가 빠진 폭으로 잰다 —
+  '1280 에서 맞음' 이 Windows 에서는 12px 넘쳤다(실제 OS 카드 1차 수정 · 반증 재현). 측정은 `chromium.launch({ ..., ignoreDefaultArgs: ['--hide-scrollbars'] })`. 그리고 전역 `tbody td` · `thead th` 는 nowrap 이라
+  **칸 글자 · 머리글 길이가 곧 표 폭**이다 — 칸 최소 폭만 줄이면 긴 값(네 자리 수 · 공백 없는 이름 · 긴 버전)이 다시 표를 넓힌다. 글자 칸은 `white-space: normal; word-break: keep-all; overflow-wrap: anywhere` + 최소 폭
+  (한글 음절 사이에서 끊지 않고, 칸보다 긴 낱말만 끊는다 → 최소 내용 폭 = 최소 폭 합). **정렬 머리글에 줄바꿈 스타일을 걸지 말 것** — STable 이 붙이는 화살표(↕)와 한글 낱말 사이에서 줄이 바뀌어 화살표만 다음 줄로 떨어진다. 긴 정렬 머리글은 `<br />` 로 줄 자리를 정한다.
+  날짜(YYYY-MM-DD)는 하이픈에서 쪼개지므로 날짜만 nowrap(문구 조각 통째 nowrap 은 그 조각이 칸 최소 폭이 된다). **판 · 수가 섞인 글은 anywhere 금지** — ‘8.0.3.00300’ 이 ‘8.0.3.0030’ ⏎ ‘0’ 으로 갈려 다른 판으로 읽힌다:
+  `overflow-wrap: break-word`(최소 내용 폭에 안 들어감) + 줄바꿈 자리를 한 곳에서(`breakChunks` — 구분 글자 뒤 · 8자마다 `<wbr>`). break-word 만 두면 구분 글자 없는 긴 값이 칸을 통째로 넓힌다.
+  기준 구현 `web/src/views/tools/realOsProbeText.js WRAP_CELL · WRAP_NUM · WRAP_HEAD · breakChunks · dateRuns` · `realOsCells.jsx BreakText · DateText` · 시험 `realOsTableFit.test.jsx`(카드 본문을 그려 허용 목록으로 —
+  상수 · 표 하나 · 첫 행 · 'nowrap' 글자만 보는 시험은 변이를 놓쳤다) · 측정 `scripts/ui-fit/realOsTables.cjs`. 표 자리는 레이아웃 상수에서 계산한다(격자 최소 칸 − 안쪽 여백 — 실측 상수를 박으면 더 좁은 폭을 놓친다).
+
 ## 원래 루트 「프론트엔드 회귀 방지」 절
 
 

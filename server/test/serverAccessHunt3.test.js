@@ -211,5 +211,5 @@ test('R4S-3 스토리지 중앙 수집은 장비 시한 안에서(세션을 끊�
   assert.ok(C.collectDeadlineMs(env) > 15_000 + 60_000 + (5 + 20) * 1000, String(C.collectDeadlineMs(env)));
   assert.ok(C.collectDeadlineMs({ ...env, BMSTOR_IO_SAMPLE_SEC: '0' }) > 15_000 + 60_000);
   const src = fs.readFileSync(new URL('../src/bmstor/poller.js', import.meta.url), 'utf8');
-  assert.match(src, /const gatedCollect = \(s\) => gateAccountLogin\(s, \(\) => \{[\s\S]{0,400}withDeadline\(collectDeadlineMs\(\), \(signal\) => collectServer\(s, \{ signal,/);
+  assert.match(src, /const gatedCollect = \(s(?:, \{ onLoggedIn: gateLoggedIn = null \} = \{\})?\) => gateAccountLogin\(s, \(\) => \{[\s\S]{0,400}withDeadline\(collectDeadlineMs\(\), \(signal\) => collectServer\(s, \{ signal,/);
 });

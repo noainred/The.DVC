@@ -214,6 +214,7 @@ cp "$SCRIPT_DIR/release-verify-lib.sh" "$STAGE/"   # v2.730(S-10): install.sh �
 cp "$SCRIPT_DIR/vmware-portal.service" "$STAGE/"
 cp "$SCRIPT_DIR/vmware-portal-rma@.service" "$STAGE/"
 cp "$SCRIPT_DIR/vmware-portal-firewall-cmd" "$STAGE/"   # 보안 잔여 11-27 M-5: install.sh 가 root 소유로 두는 firewall-cmd 인자 검사 래퍼
+cp "$SCRIPT_DIR/vmware-portal-sec.service" "$STAGE/"   # v3.78 OS 보안 점검의 보안 서비스(격리 단위 — install.sh 6-00)
 cp "$SCRIPT_DIR/portal.env.example" "$STAGE/"
 cp "$SCRIPT_DIR/OFFLINE-INSTALL.md" "$STAGE/README.md"
 chmod +x "$STAGE/install.sh" "$STAGE/uninstall.sh"

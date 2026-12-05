@@ -1,9 +1,9 @@
 # 설정·데이터 파일 레퍼런스 (자동 생성)
 
-포탈이 `CONFIG_DIR`(설치본 기본 `/etc/vmware-portal`) 아래에 만드는 파일 **349개**의 목록이다.
+포탈이 `CONFIG_DIR`(설치본 기본 `/etc/vmware-portal`) 아래에 만드는 파일 **362개**의 목록이다.
 시계열 DB 는 `db-location.json` 이 가리키는 `dbDir` 로 옮길 수 있다.
 
-- 생성: `node scripts/config-doc.mjs` (마지막 갱신 2026-11-27)
+- 생성: `node scripts/config-doc.mjs` (마지막 갱신 2026-12-04)
 - **이 파일을 직접 고치지 말 것** — 코드가 진실의 원천이다. 설명 보완은 `scripts/config-doc.mjs` 의 `NOTES` 에 추가한다.
 - 열 의미: **원자적** = 쓰기 도중 크래시에도 파일이 깨지지 않음(`atomicWriteFileSync`) · **손상보존** = 읽기 실패 시 원본을 `.corrupt.<ts>` 로 보존 · **0600** = 소유자만 읽기
 
@@ -108,6 +108,7 @@
 | `central-pdu.json` | 설정 | 엣지가 push 한 PDU 스냅샷의 중앙 보관소(v2.424). |  | ✅ |  | central/pduEdge.js |
 | `central-svcmon-assign.json` | 설정 | 성능점검 배정 — 중앙이 관리하는 '어느 엣지가 어느 대상을 점검하는가'. | ✅ | ✅ |  | central/svcmonAssign.js |
 | `central-unsupported-servers.json` | 설정 | iDRAC 스캔이 발견한 **비-Dell(미지원) 서버**의 중앙 보관소(v2.495). | ✅ | ✅ | ✅ | central/unsupportedServers.js |
+| `collector-power-state.json` | 설정 | 수집 서버별 '전력 호스트를 보내는가' 기록(v3.74.1 반증 4회차 F · 상태 파일 collector-power-state.json). |  |  |  | collector/powerSenders.js |
 | `collectors.json` | 설정 | 원격 수집 서버(엣지) 목록과 토큰 | ✅ | ✅ | ✅ | collector/registry.js |
 | `cost-rates.json` | 설정 | 비용 배분(쇼백) 단가 설정(`cost-rates.json`, v2.707 — C11). 사람이 정하는 **설정** 파일이다 | ✅ |  |  | cost/settings.js |
 | `credentials-usage.json` | 설정 | 통합 계정 관리 저장소(v2.419) — RMA 가 엣지 망 안의 서버에 SSH 로 점검·명령을 실행할 때 쓰는 | ✅ | ✅ | ✅ | security/credentialStore.js |
@@ -116,6 +117,12 @@
 | `curuser-settings.json` | 설정 | '현재 사용자' 수집 설정(v2.520). | ✅ | ✅ | ✅ | curuser/settings.js |
 | `curuser.db` | DB | '현재 사용자' 전용 시계열 DB(v2.520). |  |  | ✅ | curuser/db.js |
 | `cvp-auth-stops.json` | 설정 | 인증 실패(자격증명 거부) 주기 수집 정지 기록 — util/authGuard.js | ✅ |  | ✅ | cvp/poller.js |
+| `cvp-cfgbak-key.json` | 설정 | 설정 백업 비밀 줄 지문(HMAC) 키(v3.60 — 사용자 결정 2026-11-29 '중앙이 내려 줌'). | ✅ |  | ✅ | cvp/cfgbak/key.js |
+| `cvp-cfgbak.db` | DB | CVP 설정 백업 저장소(v3.60). 파일: <dbDir|configDir>/cvp-cfgbak.db — 0600 · WAL(util/sqliteOpen) · dbLocation MIGRATABL |  |  | ✅ | cvp/cfgbak/store.js |
+| `cvp-cfgbak.json` | 설정 | CVP 설정 백업 설정(v3.60). 파일: CONFIG_DIR/cvp-cfgbak.json(비밀 없음). | ✅ | ✅ | ✅ | cvp/cfgbak/settings.js |
+| `cvp-flow.db` | DB | ⑪ 트래픽 흐름 요약 저장소(v3.62). 파일: <dbDir|configDir>/cvp-flow.db — 0600 · WAL(util/sqliteOpen) · dbLocation MIGRATABL |  |  | ✅ | cvp/flow/store.js |
+| `cvp-flow.json` | 설정 | ⑪ 트래픽 흐름(sFlow · IPFIX · NetFlow v9) 설정(v3.62). 파일: CONFIG_DIR/cvp-flow.json(비밀 없음). | ✅ | ✅ | ✅ | cvp/flow/settings.js |
+| `cvp-l3.db` | DB | ⑭ 경로 추적용 L3 자료 저장소(v3.62 · 점검 반영 재설계). 파일: <dbDir|configDir>/cvp-l3.db — 0600 · WAL · dbLocation MIGRATABLE 등재 |  |  | ✅ | cvp/l3/store.js |
 | `cvp-servers.json` | 설정 | Arista CloudVision(CVP) 서버 등록부(v2.608). | ✅ | ✅ | ✅ | cvp/registry.js |
 | `cvp-settings.json` | 설정 | CloudVision(CVP) 수집 설정(v2.608). 파일: CONFIG_DIR/cvp-settings.json(비밀 없음). | ✅ | ✅ | ✅ | cvp/settings.js |
 | `cvp.db` | DB | CloudVision(CVP) 수집 전용 DB(v2.608, 사용자 요청 "데이터 용량이 많으니까 별도의 DB 로"). |  |  | ✅ | cvp/db.js |
@@ -178,7 +185,7 @@
 | `ipam-settings.json` | 설정 | IPMS settings — IP ranges to hide from the IP ledger. Supports a global | ✅ | ✅ |  | ipam/settings.js |
 | `ipam-subnet-notes.json` | 설정 | /24 대역 단위 용도 · 설명(v3.5.0 재설계 묶음 나 · 설계 docs/design/ipam-redesign §4 '대역 용도'). | ✅ | ✅ | ✅ | ipam/subnetNotes.js |
 | `ipam-vcenter-ranges.json` | 설정 | vCenter별 IP 스캔 대역 저장소 — 각 vCenter(법인/사이트)에 귀속된 스캔 대역을 저장하고, | ✅ | ✅ | ✅ | ipam/rangeStore.js, ipam/vcRangeMigrate.js |
-| `ipam.db` | DB | IPAM IP 관리대장(외부 프로그램이 직접 읽는 공유 파일) |  |  |  | config.js |
+| `ipam.db` | DB | IPAM IP 관리대장(외부 프로그램이 직접 읽는 공유 파일) |  |  |  | (외부/설치 스크립트) |
 | `ipscan-agent-state.json` | 설정 | 엣지 IP 스캔 워커의 마지막 스캔 시각(상태, v2.741 — 재시작 뒤에도 주기를 이어 센다) | ✅ | ✅ | ✅ | agent/ipScanWorker.js |
 | `isidu-auth-stops.json` | 설정 | 인증 실패(자격증명 거부) 주기 수집 정지 기록 — util/authGuard.js | ✅ |  | ✅ | isidu/collect.js |
 | `isidu-digest-state.json` | 설정 | 아이실론 디렉터리 사용량 **종합 메일** 발송·일정·기록(v2.742). 규칙은 `digestRules.js`(순수), 본문은 `mailHtml.js`. | ✅ | ✅ | ✅ | isidu/digest.js |
@@ -219,9 +226,14 @@
 | `nsx-auth-stops.json` | 설정 | 인증 실패(자격증명 거부) 주기 수집 정지 기록 — util/authGuard.js | ✅ |  | ✅ | nsx/client.js |
 | `nsx.json` | 설정 | NSX Manager registry — read/write the managed list in CONFIG_DIR/nsx.json, | ✅ |  | ✅ | nsx/registry.js |
 | `onboard-prev` | 디렉터리 | 서버 등록(온보딩) 분석 → 적용(7b단계 · 설계 PROFILES §18 '연결 시험 → 적용 → 엣지 배포'). | ✅ |  | ✅ | bmusage/onboard/onboardRun.js |
-| `os-inventory.json` | 설정 | 실제 OS 인벤토리 저장소(별도 DB) — VM별 1행, vmId 키로 upsert. | ✅ |  | ✅ | inventory/osStore.js |
+| `os-inventory.db` | DB | 실제 설치 OS 저장소(실제 OS 3단계 · docs/design/real-os/README.md §4 '저장'). 파일: `os-inventory.db`(dbDir 또는 configDir). |  |  |  | inventory/osDb.js |
+| `os-inventory.json` | 설정 | 게스트 조회 실제 OS 저장소 — DB(os-inventory.db)를 열지 못할 때의 저장소이자 DB 의 내보내기본(VM 별 1행 — 게스트에서 읽은 실제 OS · ESXi 보고 guestOS 와의 불일치 · 쓰기 순서 표지) | ✅ |  | ✅ | inventory/osStore.js |
 | `os-scan.json` | 설정 | 실제 OS 인벤토리 스캐너 — 주기적으로 'DB에 없는(또는 오래된) VM'을 찾아 게스트에서 실제 OS를 읽어 저장. | ✅ |  | ✅ | inventory/osScanner.js |
-| `packages` | 디렉터리 | 디렉터리 — 내려받은 설치/업그레이드 패키지 보관(PACKAGE_DIR) |  |  |  | config.js |
+| `ossec` | 디렉터리 | 보안 서비스를 **어떤 길로 쓰나**(v3.78 · 2026-12-04 사용자 결정 '격리 단위 하나'). |  |  | ✅ | ossec/mode.js, ossec/rpc.js |
+| `ossec-token` | 디렉터리 | 포탈 프로세스 ↔ 보안 서비스 프로세스의 **정해 둔 호출**(v3.78 안 · 결정 42). |  |  | ✅ | ossec/rpc.js |
+| `ossec.db` | DB |  | ✅ |  | ✅ | ossec/service/main.js |
+| `ossec.sock` | 기타 | 포탈 프로세스 ↔ 보안 서비스 프로세스의 **정해 둔 호출**(v3.78 안 · 결정 42). |  |  | ✅ | ossec/rpc.js |
+| `packages` | 디렉터리 | 디렉터리 — 내려받은 설치/업그레이드 패키지 보관(PACKAGE_DIR) |  |  |  | (외부/설치 스크립트) |
 | `packages.json` | 설정 | Web-editable package source settings — lets an admin change the package | ✅ |  | ✅ | upgrade/packageSettings.js |
 | `part-faults.db` | DB | 파트 장애 이력 DB(v2.547, 스키마 v2 는 v2.548). 파일 `part-faults.db`. |  |  | ✅ | partfault/db.js |
 | `partfault-escalation-state.json` | 설정 | 부품 장애 알림 단계 올리기 진행 기록(v3.51 — 장애마다 보낸 단계 · 확인한 사람 · 시각. 상태 파일) | ✅ |  |  | partfault/escalation.js |
@@ -277,6 +289,8 @@
 | `sanswitch-perf-settings.json` | 설정 | 포트 사용량(portperfshow) 수집 설정(v2.411, 사용자 요구 | ✅ | ✅ | ✅ | sanswitch/perfSettings.js |
 | `sanswitch-perf.db` | DB | SAN 스위치 포트 처리량(누적 카운터 델타) |  |  | ✅ | sanswitch/perfDb.js |
 | `scan-journal.json` | 설정 | 실행 중 스캔 기록 + 재시작 뒤 자동 재개(상태, v2.737) | ✅ | ✅ | ✅ | util/scanJournal.js |
+| `secfeed-settings.json` | 설정 | 보안 자료 꾸러미 받기 설정(v3.79). | ✅ |  | ✅ | secfeed/settings.js |
+| `secfeed-state.json` | 설정 | 보안 자료 꾸러미의 **보관(디스크)과 상태 파일**(v3.79 — 점검 A3 구조 제안 반영). | ✅ | ✅ | ✅ | secfeed/store.js |
 | `secrets-key` | 디렉터리 | 자격증명 봉인 키(암호화 모드) | ✅ | ✅ | ✅ | security/secretVault.js |
 | `secrets-keycheck` | 디렉터리 | 포탈이 쓰는 키 확인 값(포탈 키로 봉인한 상수 — 보안 잔여 11-27 M3) | ✅ | ✅ | ✅ | security/secretVault.js |
 | `secrets-policy.json` | 설정 | 설정 파일 자격증명(비밀번호·SSH 키·토큰)의 저장 방식(평문/암호화) 중앙 모듈(v2.296). | ✅ | ✅ | ✅ | security/secretVault.js |
@@ -337,7 +351,7 @@
 | `vcenter-logs.db` | DB | vCenter 이벤트/태스크 로그 수집 캐시 | ✅ |  | ✅ | logs/db.js |
 | `vcenter-logs.json` | 설정 | vCenter 로그 보관 설정 — CONFIG_DIR/vcenter-logs.json. 보관 기간(retentionDays)을 여기서 지정. | ✅ | ✅ | ✅ | logs/settings.js |
 | `vcenter-order.json` | 설정 | vCenter display order — a user-defined ordering applied to every "vCenter | ✅ |  | ✅ | vcenter/order.js |
-| `vcenters.json` | 설정 | vCenter 등록(주소·계정·수집 옵션) | ✅ | ✅ | ✅ | config.js, guestdisk/service.js 외 6 |
+| `vcenters.json` | 설정 | vCenter 등록(주소·계정·수집 옵션) | ✅ | ✅ | ✅ | guestdisk/service.js, inventory/osStore.js 외 5 |
 | `veeam-auth-stops.json` | 설정 | 인증 실패(자격증명 거부) 주기 수집 정지 기록 — util/authGuard.js | ✅ |  | ✅ | veeam/poller.js |
 | `veeam-backup-run.json` | 설정 | 백업 실행 설정(v2.818, `veeam-backup-run.json` — 비밀 없음). | ✅ | ✅ | ✅ | veeam/run/settings.js |
 | `veeam-em-auth-stops.json` | 설정 | 인증 실패(자격증명 거부) 주기 수집 정지 기록 — util/authGuard.js | ✅ |  | ✅ | veeam/em/poller.js |
@@ -451,6 +465,7 @@
 - **`vm-track.db`** — 슬롯 기반(하루 2회)이라 증가가 완만하다
 - **`sanswitch-perf.db`** — 첫 수집·카운터 리셋은 값이 없다(null) — 0 으로 채우지 않는다
 - **`rma-tests.db`** — 상태 변화 + 1시간 단위만 저장(diff-저장)
+- **`os-inventory.json`** — 옆에 `os-inventory.json.floor`(v3.76.1 — 이 파일을 쓴 포탈이 아는 가장 늦은 쓰기 순서 표지 한 줄 · 비밀 없음 · 0600)를 함께 둔다. 지우면 바닥 근거가 JSON 첫 기록의 칸 · 파일 수정 시각만 남아, 시계가 앞서 있던 때 쓴 VM 을 지운 뒤 DB 없이 다시 조회한 결과가 다음 기동에서 걸러질 수 있다 — JSON 을 옛 사본으로 되돌릴 때도 옆 파일은 그대로 둔다(이 기계가 아는 바닥이 남아야 한다). 저장소를 처음부터 다시 만들 때(JSON · os-inventory.db 를 지울 때)는 옆 파일도 함께 지운다(남으면 그 바닥이 이어진다). 두 파일 다 일반 파일이 아니면(폴더 · 이름 있는 파이프) 읽지 않는다
 - **`ipam.db`** — ⚠ WAL 로 전환하지 말 것(외부 리더의 -wal/-shm 호환 미확인). **DB 경로 이관 대상에서도 제외**된다 — 외부 연동이 경로를 고정으로 알고 있기 때문
 - **`vcenter-logs-cursor.json`** — 상태 파일(백업 감시 제외). 지우면 다음 수집이 마지막 저장 시각부터 다시 읽는다(중복 저장은 없음 — 번호@시각 키)
 - **`vcenter-logs.db`** — 보존일수(설정 › vCenter 로그 보관)로 통제한다. 경로 이관 대상 아님

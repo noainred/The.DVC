@@ -8,6 +8,8 @@
  */
 
 import { markLoggedIn, markPasswordSent, wasLoggedIn } from '../sshaccess/loginMark.js';   // 점검 2회차 Q1(b) · B1
+import { makeCredGate, credKey, usesOwnPassword, makeProbeOrder, PROBE_MISS_MAX, SAME_CRED_TEXT } from '../sshaccess/credGate.js';   // 점검 3회차 R3S-2 · 반증 F8: 세 경로(중앙 · 엣지 잡 · 중앙 PUSH)가 같은 일괄 문
+import { isPeerRejectText } from '../util/authGuard.js';
 import { envPositive } from '../util/envNumber.js';   // 99회차: env 수치는 공용 해석기로(Infinity · 음수 · 숫자 아님 → 기본값)
 import { withSsh, isSshAuthError } from '../proxy/sshExec.js';
 import { reqTimeoutMs } from '../agent/envTimeout.js';
@@ -171,16 +173,38 @@ export async function collectServer(server, { signal, onLoggedIn = null, onPassw
   }
 }
 
-/** 소규모 동시성 풀 — 서버 수십 대를 한꺼번에 SSH 하지 않게 제한(기본 4). */
-export async function collectMany(servers, { concurrency = envPositive(process.env.BMSTOR_CONCURRENCY, 4), collect = collectServer } = {}) {
+/*
+ * 점검 3회차 R3S-2 · 반증 F8(코드 확정): **서버 단독 비밀번호**(공통 계정 · 키 아님)는 이 호출 하나(= 중앙 주기 · 엣지 위임 잡 · 중앙 PUSH 한 번)의 일괄 문을 지난다
+ *   (sshaccess/credGate.js — 같은 계정명 · 비밀번호는 탐침 하나의 결과를 본 뒤에 · 거부 · 보낸 뒤 모름이면 나머지를 보내지 않음 · 연결 실패 PROBE_MISS_MAX 연속이면 이번엔 보류).
+ *   엣지 위임 잡에는 키 · 공통 계정 서버를 싣지 않으므로(bmstor/poller.js) 엣지 경로는 전부 서버 단독 비밀번호다 — 예전에는 폴러만 문을 씌워 그 법인은 주기 한 번에 N번 받았다.
+ *   탐침은 로그인되는 순간 대기자를 푼다(onLoggedIn — 반증 F5) · 실행 순서만 탐침 순서(bmOwnPwOrder — 최근 닿은 서버부터 · 거부 · 보낸 뒤 모름은 맨 뒤)이고 결과는 입력 자리 그대로.
+ *   보내지 않은 결과는 authErrorCode(same-cred-*) — 문구는 인증 실패로 읽히지 않는다(엣지 회신은 이 칸을 빼고 문구만 보낸다 · 중앙 서버별 정지가 문구를 본다 — 시험이 고정).
+ */
+const bmRejected = (r) => r?.authFailed === true;
+const bmPeerRefused = (r) => isPeerRejectText(String(r?.error || ''));   // 호스트키 · 인증서 불신은 비밀번호 전에 끊긴다 — 연결 실패 연속으로 세지 않는다
+/** 문이 보내지 않은 결과(스토리지 결과 모양). */
+export const sameCredHeld = (code) => ({ ok: false, mounts: [], error: SAME_CRED_TEXT[code] || SAME_CRED_TEXT['same-cred-rejected'], authErrorCode: code });
+/** 탐침 순서 — 프로세스 하나에 하나(중앙 폴러 · 엣지 워커가 각자 · 주기를 넘어 남는다 · 상한). */
+export const bmOwnPwOrder = makeProbeOrder();
+
+/** 일괄 문 하나(스토리지 판정 표지 · 결과 모양) — collectMany 가 호출마다 하나 만들고, 엣지 워커는 한 번 인출한 잡 여럿이 하나를 나눠 쓴다(재반증 R4 — 밀린 잡을 한꺼번에 받으면 잡마다 1번씩 더 갔다). */
+export const makeBmstorCredGate = ({ held = sameCredHeld } = {}) => makeCredGate({ rejected: bmRejected, skip: bmPeerRefused, missMax: PROBE_MISS_MAX, held, recheck: true });
+
+/** 소규모 동시성 풀 — 서버 수십 대를 한꺼번에 SSH 하지 않게 제한(기본 4). collect(s, { onLoggedIn }) — 서버 단독 비밀번호면 두 번째 인자로 탐침의 로그인 순간을 받는다. */
+export async function collectMany(servers, { concurrency = envPositive(process.env.BMSTOR_CONCURRENCY, 4), collect = collectServer, held = sameCredHeld, order = bmOwnPwOrder, credGate = makeBmstorCredGate({ held }) } = {}) {
   const list = [...servers];
   const results = new Array(list.length);
+  const seq = order.order(list.map((s, i) => ({ s, i })), (x) => x.s?.id);
   let idx = 0;
   const worker = async () => {
-    while (idx < list.length) {
-      const i = idx++;
-      const out = await collect(list[i]);
-      results[i] = wasLoggedIn(out) ? markLoggedIn({ id: list[i].id, ...out }) : { id: list[i].id, ...out };   // 3회차 F4: 펼쳐도 로그인 표시를 잇는다   // v3.24: 폴러가 계정 탐침(sshaccess/accountGate)으로 감싼 함수를 넘긴다
+    while (idx < seq.length) {
+      const { s, i } = seq[idx++];
+      let out;
+      if (usesOwnPassword(s)) {
+        out = await credGate(credKey(s), (hooks) => collect(s, { onLoggedIn: hooks.loggedIn }));
+        order.note(s.id, out, bmRejected, bmPeerRefused);
+      } else out = await collect(s);
+      results[i] = wasLoggedIn(out) ? markLoggedIn({ id: s.id, ...out }) : { id: s.id, ...out };   // 3회차 F4: 펼쳐도 로그인 표시를 잇는다   // v3.24: 폴러가 계정 탐침(sshaccess/accountGate)으로 감싼 함수를 넘긴다
     }
   };
   await Promise.all(Array.from({ length: Math.max(1, Math.min(concurrency, list.length)) }, worker));

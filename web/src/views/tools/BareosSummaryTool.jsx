@@ -7,6 +7,7 @@
  * ⚠ 못 읽은 값은 '—'(0 이 아니다) · 부분 합에는 '*' · 훅은 조기 return 위 · 늦게 온 이전 응답은 버린다 · 마운트 1회 + 새로고침 + 60초.
  */
 import React, { useRef, useState } from 'react';
+import { keptNote } from '../loadErrorText.js';
 import { usePolling, downloadFile, canCsv } from '../../api.js';
 import { Loading, ErrorBox, SearchBox } from '../../components/ui.jsx';
 import { STable } from '../../components/STable.jsx';
@@ -120,7 +121,7 @@ function BareosSummaryView() {
       {head}
       {data.demo && <Note>데모 Director 입니다 — 실제 Bareos 에 접속하지 않은 합성 결과입니다(백업 방식 표시는 실제 파일).</Note>}
       {data.marksUnreadable && <Note tone="bad">백업 표시 파일(backup-marks.json)을 읽지 못해 Bareos 방식 VM·미등록·방식 불일치 수를 모릅니다(—).</Note>}
-      {data.registryUnreadable && <Note tone="bad">Bareos 백업 대상 원장(bareos-jobs.json)을 읽지 못해 잡·결과 수를 모릅니다(—) — 손상본은 설정 폴더에 보존돼 있습니다.</Note>}
+      {data.registryUnreadable && <Note tone="bad">Bareos 백업 대상 원장(bareos-jobs.json)을 읽지 못해 잡·결과 수를 모릅니다(—) — {data.registryReadError ? keptNote(null, true) : '손상본은 설정 폴더에 보존돼 있습니다'}.</Note>}
       {csvErr && <Note tone="bad">CSV 내보내기 실패 — {csvErr?.status === 403 ? 'CSV 권한이 없습니다.' : String(csvErr.message || csvErr)}</Note>}
 
       {hShow && <HealthBand corps={[...hmap.values()].filter((c) => rows.some((r) => r.id === c.vcenterId))} nameOf={(id) => rows.find((r) => r.id === id)?.name || id} onOpen={openBareosDetail} />}

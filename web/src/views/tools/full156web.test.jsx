@@ -23,35 +23,43 @@ describe('A1 스냅샷 보류 — 서버가 거절한 저장(400 본문)을 ‘�
   const form = { key: 'va\nvm-1', vcenterId: 'va', vmId: 'vm-1', days: '30', reason: '이관 중' };
   it('거절 본문({ ok:false, reason })이면 그 사유로 던진다 — 성공 안내 글을 만들지 않는다', async () => {
     // 서버 vmhygiene/holds.js setHold: 보류 상한 · 사유 없음 · 일수 밖 → routes/api/vcTools.js 가 400 + { ok:false, reason }
-    await expect(saveHold(form, async () => ({ ok: false, reason: '보류는 2000건까지입니다.' }))).rejects.toThrow('보류는 2000건까지입니다.');
-    await expect(saveHold({ ...form, days: 0 }, async () => ({ ok: false, reason: '보류 일수는 0(풀기) ~ 90일 정수입니다.' }))).rejects.toThrow(/보류 일수/);
+    //   v3.77.0(r3770j): 쓰기는 상태를 버리지 않는 api.sendJsonStatus({ status, data }) — 판정은 snapText.holdWrite 하나
+    await expect(saveHold(form, async () => ({ status: 400, data: { ok: false, reason: '보류는 2000건까지입니다.' } }))).rejects.toThrow('보류는 2000건까지입니다.');
+    await expect(saveHold({ ...form, days: 0 }, async () => ({ status: 400, data: { ok: false, reason: '보류 일수는 0(풀기) ~ 90일 정수입니다.' } }))).rejects.toThrow(/보류 일수/);
+    // r3770j J4: 앞단이 JSON 이 아닌 400 · 200 을 주면(api.js 예전 판은 {} 로 바꿔 ‘성공’ 으로 읽혔다) 성공이 아니다
+    await expect(saveHold(form, async () => ({ status: 400, data: null }))).rejects.toThrow('요청이 거절되었습니다(HTTP 400)');
+    await expect(saveHold(form, async () => ({ status: 200, data: null }))).rejects.toThrow('응답 본문을 읽지 못했습니다(HTTP 200)');
   });
   it('성공이면 안내 글 — 일수는 수로 보낸다(0 = 풀기)', async () => {
     const sent = [];
-    const put = async (p, b) => { sent.push([p, b]); return { ok: true, hold: null }; };
+    const put = async (p, m, b) => { sent.push([p, b, m]); return { status: 200, data: { ok: true, hold: null } }; };
     expect(await saveHold(form, put)).toMatch(/^30일 보류했습니다/);
     expect(await saveHold({ ...form, days: '0' }, put)).toBe('보류를 풀었습니다.');
-    expect(sent[0]).toEqual(['/tools/snapshots/holds', { vcenterId: 'va', vmId: 'vm-1', days: 30, reason: '이관 중' }]);
+    expect(sent[0]).toEqual(['/tools/snapshots/holds', { vcenterId: 'va', vmId: 'vm-1', days: 30, reason: '이관 중' }, 'PUT']);
     expect(sent[1][1].days).toBe(0);
   });
-  it('요청이 던진 오류(403 · 404 · 503)는 그대로 지나간다', async () => {
-    await expect(saveHold(form, async () => { throw new Error('이 vCenter 는 쓰기 범위 밖입니다.'); })).rejects.toThrow('쓰기 범위 밖');
+  it('거절 응답(403 · 404)은 그 사유로 · 답을 받지 못하면(던짐) 그렇다고 던진다', async () => {
+    await expect(saveHold(form, async () => ({ status: 403, data: { ok: false, reason: '이 vCenter 는 쓰기 범위 밖입니다.' } }))).rejects.toThrow('쓰기 범위 밖');
+    await expect(saveHold(form, async () => ({ status: 404, data: { ok: false, reason: '찾을 수 없습니다.' } }))).rejects.toThrow('찾을 수 없습니다.');
+    await expect(saveHold(form, async () => { throw new Error('Failed to fetch'); })).rejects.toThrow('응답을 받지 못했습니다(Failed to fetch)');
   });
   it('보류 창은 saveHold 를 지나 저장한다(창 안에서 putJson 을 직접 부르지 않는다)', () => {
     const s = src('./snapshots/SnapshotTool.jsx');
     const at = s.indexOf('function HoldForm(');
     expect(at).toBeGreaterThan(0);
     const body = s.slice(at);
-    expect(body).toMatch(/saveHold\(form\)\.then\(onDone\)\.catch\(/);
+    // v3.77.0: 화면의 요청 하나씩(run = runHold)을 지나도 saveHold 하나로 저장한다
+    expect(body).toMatch(/\(run \? run\(form\.key, \(\) => saveHold\(form\), \{ owner: form, release: Number\(form\.days\) === 0 \}\) : saveHold\(form\)\)\.then\(onDone\)\.catch\(/);
     expect(body).not.toMatch(/putJson\(/);
   });
   it('좁은 화면 — 보류 창(저장 실패 사유 포함)이 표의 가로 스크롤 밖으로 밀리지 않게 폭을 화면에 맞추고 왼쪽에 붙인다', () => {
     // Chromium 400px 판독: 표 상자(최소 폭 1180px) 안이라 ‘보류’ 를 누르면 사유 줄이 스크롤 왼쪽 화면 밖에 놓였다(창 폭 1128px)
     const css = stripComments(fs.readFileSync(path.join(here, './snapshots/snapshots.css'), 'utf8'));
-    const m = /@media \(max-width: 720px\) \{ \.snp-hold \{([^}]*)\} \}/.exec(css);
+    // v3.77.0 화면 5차: 표가 상자 안에서 밀리는 폭(1280 · 1024)도 같은 일이라 720px 아래만이 아니라 표 안에서는 모든 폭에 — 폭은 표 상자 기준(cqw)
+    const m = /\.snp-tbl \.snp-hold, \.snp-tbl \.snp-rownote(?:, [^{]*)? \{([^}]*)\}/.exec(css);
     expect(m).not.toBeNull();
     expect(m[1]).toMatch(/position: sticky; left: 0;/);
-    expect(m[1]).toMatch(/max-width: calc\(100vw - \d+px\);/);
+    expect(m[1]).toMatch(/max-width: calc\(100vw - \d+px\); max-width: calc\(100cqw - \d+px\);/);
     expect(m[1]).toMatch(/white-space: normal;/);
   });
 });

@@ -83,7 +83,7 @@ export function matchTier(row, pq, { addrSearchable = true, tagsOk = false } = {
   if (!n || pq.tooShort || pq.tooLong) return null;
   const sn = pq.snNeedle ?? normSerial(n);
   if (pq.mode === 'ip') return ipTier(row, n, addrSearchable);
-  if (pq.mode === 'sn') return snTier(row, sn);
+  if (pq.mode === 'sn') return addrSearchable || !row._snAddr ? snTier(row, sn) : null;   // v3.65 반증 6차 X2
   const whole = textTier(row, n, sn, addrSearchable, tagsOk);
   if (whole != null || !pq.words) return whole;
   // 여러 낱말: 낱말마다 어느 칸에든 있어야 한다(AND). 통째 일치보다 뒤.
@@ -99,7 +99,7 @@ export function matchTier(row, pq, { addrSearchable = true, tagsOk = false } = {
  */
 function textTier(row, n, sn, addrSearchable, tagsOk = false) {
   const nameOk = addrSearchable || !row._nAddr;
-  const snOk = sn.length >= MIN_FIELD;
+  const snOk = sn.length >= MIN_FIELD && (addrSearchable || !row._snAddr);   // v3.65 반증 6차 X2: 가린 시리얼로는 찾지 않는다
   if ((nameOk && row._n === n) || row._ip.includes(n) || (addrSearchable && row._addr && row._addr === n)
     || (snOk && row._sn.includes(sn))) return 1;
   if (nameOk && row._n.startsWith(n)) return 2;

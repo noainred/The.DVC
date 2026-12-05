@@ -162,8 +162,12 @@ test('③ mock 폴 틱 — 센서·센서 상세·인벤토리를 실제 저장�
   assert.ok(pw.get(id) > 300, `전력 ${pw.get(id)}`);
 });
 
-test('④ live 폴러는 mock- 항목을 건너뛴다(소스 고정)', () => {
+test('④ live 폴러는 mock- 항목을 건너뛴다(소스 고정)', async () => {
   const src = fs.readFileSync(new URL('../src/idrac/poller.js', import.meta.url), 'utf8');
-  assert.match(src, /!String\(s\.id\)\.startsWith\('mock-'\)/);
+  // v3.74.1: 폴 대상 판정은 registry.isIdracPollTarget 하나(폴러 · 서비스 점검 '전력 수집' 행) — 그 안에서 mock- 항목을 뺀다
+  assert.match(src, /registry\.filter\(\(s\) => isIdracPollTarget\(s\)/);
+  const reg = await import('../src/idrac/registry.js');
+  assert.equal(reg.isIdracPollTarget({ id: 'mock-1', host: 'h', username: 'u', password: 'p' }), false, 'mock 데모 잔존 항목');
+  assert.equal(reg.isIdracPollTarget({ id: 'r1', host: 'h', username: 'u', password: 'p' }), true);
   assert.match(src, /if \(isMockMode\(\)\) \{[\s\S]{0,1500}mockIdracDemoTick[\s\S]{0,400}return;/);
 });

@@ -17,6 +17,7 @@ import { enqueueEdgeOp, EDGE_MUTATING } from './edgeOps.js';
 import { noteDirectOpStart, noteDirectOpEnd } from './inflight.js';   // 52회차 F1
 import { config } from '../config.js';
 import { addJob as registryAddJob, addJobs as registryAddJobs, listJobs, findByVm, registryLoadError, jobCount, retireName, retiredNames, jobDigests, MAX_JOBS } from './registry.js';
+import { unreadableNote } from '../util/registryCore.js';
 import { backupPluginOptions, jobNameFor, normLevel } from './names.js';
 import { createAuthGuard } from '../util/authGuard.js';
 import { isMockMode } from '../mock/demo/flags.js';
@@ -234,7 +235,7 @@ export function eligibility(vm, settings) {
  */
 export function prepareTarget({ vcenterId, vmId, level, schedule }, { snap = store.get(), settings = effectiveSettings() } = {}) {
   // 원장에 넣을 수 없는 상태면 Director 에 닿기 **전에** 거절한다(C3·P3).
-  if (registryLoadError()) throw fail('unavailable', '백업 대상 원장을 읽지 못한 상태라 새 대상을 추가하지 않습니다(손상본 보존 — 서비스 점검에서 확인).');
+  { const le = registryLoadError(); if (le) throw fail('unavailable', `백업 대상 원장을 읽지 못한 상태라 새 대상을 추가하지 않습니다(${unreadableNote(le, { short: true })} — 서비스 점검에서 확인).`); }
   if (jobCount() >= MAX_JOBS) throw fail('invalid', `백업 대상은 ${MAX_JOBS}개까지 등록할 수 있습니다.`);
   const vm = (snap?.vms || []).find((v) => v.id === vmId);
   if (!vm || String(vm.vcenterId) !== String(vcenterId)) throw fail('invalid', '선택한 VM 이 이 vCenter 의 인벤토리에 없습니다.');

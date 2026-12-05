@@ -8,10 +8,12 @@ import { stripComments } from '../../../test/_stripComments.js';
 
 const SRC = stripComments(fs.readFileSync(new URL('./SnapshotTool.jsx', import.meta.url), 'utf8'));
 
-describe('161 E1 — 스냅샷 표 최소 폭은 1440 화면의 표 상자(1,122px) 안', () => {
-  it('본표(snp-tbl 첫 표)의 minWidth 가 1,122 이하다', () => {
+// v3.77.0 화면 4차 실측: 1,122 는 세로 스크롤 막대가 없을 때다 — 막대(15px · Windows Chrome 17px)가 있으면 표 상자는 1,107(~1,105)px 이라
+//   1,120 이 13px 넘쳐 신호 칸이 가로 스크롤 뒤로 들어갔다 → 1,100(막대 17px 에서도 상자 안).
+describe('161 E1 — 스냅샷 표 최소 폭은 1440 화면의 표 상자(세로 스크롤 막대 포함 1,105px) 안', () => {
+  it('본표(snp-tbl 첫 표)의 minWidth 가 1,105 이하다', () => {
     const all = [...SRC.matchAll(/<STable className="snp-tbl" minWidth=\{(\d+)\}>/g)].map((m) => Number(m[1]));
     expect(all.length).toBeGreaterThanOrEqual(2);   // 본표 · ‘정리된 것’ 표
-    for (const w of all) expect(w).toBeLessThanOrEqual(1122);
+    for (const w of all) expect(w).toBeLessThanOrEqual(1105);
   });
 });

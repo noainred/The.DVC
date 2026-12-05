@@ -7,6 +7,7 @@ import { STable } from '../../components/STable.jsx';
 import { Card, Note } from './VcdParts.jsx';
 import { locRows, locSummary } from './vmCvpLocText.js';
 import { epLocateText } from '../hostNetText.js';
+import { MAC_HIDDEN_TITLE } from '../../nicMacText.js';   // v3.65
 
 export default function VmCvpLocation({ vmId }) {
   const [st, setSt] = useState({ d: null, error: null });
@@ -49,7 +50,7 @@ export default function VmCvpLocation({ vmId }) {
                         <td data-sort={r.where}>{r.where}</td>
                         <td>{r.vlan}</td>
                         <td className="muted">{r.learned}</td>
-                        <td className="mono muted" style={{ fontSize: 11 }}>{r.mac}</td>
+                        <td className="mono muted" style={{ fontSize: 11 }} title={r.macHidden ? MAC_HIDDEN_TITLE : undefined}>{r.mac}</td>
                       </tr>
                     ))}
                   </tbody>

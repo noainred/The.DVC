@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { keptNote } from '../loadErrorText.js';
 import { fetchJson, postJson, patchJson, delJson, usePolling, getCurrentUser } from '../../api.js';
 import { Loading, ErrorBox, SearchBox } from '../../components/ui.jsx';
 import { STable } from '../../components/STable.jsx';
@@ -120,8 +121,8 @@ export default function BareosBackupTool() {
         <span style={{ marginTop: 5 }}><Dot color={dirTone === 'ok' ? '#4ade80' : dirTone === 'warn' ? '#fbbf24' : '#f87171'} /></span>
         <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}><BoldText text={directorLine(data)} /></span>
       </div>}
-      {data.settingsLoadError && <Note tone="bad">설정 파일을 읽지 못했습니다(손상본 보존) — {data.settingsLoadError.reason}</Note>}
-      {data.registryLoadError && <Note tone="bad">백업 대상 원장을 읽지 못했습니다(손상본 보존 — 새 대상 추가를 막았습니다) — {data.registryLoadError.reason}</Note>}
+      {data.settingsLoadError && <Note tone="bad">설정 파일을 읽지 못했습니다({keptNote(data.settingsLoadError)}) — {data.settingsLoadError.reason}</Note>}
+      {data.registryLoadError && <Note tone="bad">백업 대상 원장을 읽지 못했습니다({keptNote(data.registryLoadError)} — 새 대상 추가를 막았습니다) — {data.registryLoadError.reason}</Note>}
       {tab !== 'settings' && demoOmitNote(data, 'jobs') && <Note>{demoOmitNote(data, 'jobs')}</Note>}
       <div>
       {tab === 'targets' && <TargetsTab d={data} reload={reload} handoff={handoff} focus={focus} goRuns={() => setTab('runs')} goRestore={(id) => { setRestorePre(id); setTab('restore'); }} />}

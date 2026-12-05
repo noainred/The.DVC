@@ -195,6 +195,7 @@ export function vmNicRows(vm, networks = []) {
       netRef: x.netRef || null,
       vlan: numOrNull(n?.vlanId),
       mac: x.mac || null,
+      macHidden: x.macHidden === true,   // v3.65 비관리자 판본 — 서버가 MAC 을 지웠다(nicMacText.js)
       connected: x.connected === true ? true : x.connected === false ? false : null,
       startConnected: x.startConnected === true ? true : x.startConnected === false ? false : null,
     };

@@ -657,7 +657,9 @@ vp_stage_tree() {
   return 0
 }
 echo "==> Node.js 런타임 설치: $PREFIX/runtime/node"
-mkdir -p "$PREFIX/runtime"
+# v3.78(반증 3-3): umask 027(CIS 강화) 서버에서 이 mkdir 가 $PREFIX · runtime 을 0750 으로 만들어 보안 서비스 계정(기타 사용자)이 들어가지 못했다 —
+#   새로 만드는 폴더만 0755 로(이미 있는 폴더의 권한은 바꾸지 않는다 — 좁혀 둔 곳이면 6) 의 vp_sec_can_run 이 알리고 단위를 깔지 않는다).
+( umask 022; mkdir -p "$PREFIX/runtime" )
 APP_DST="$PREFIX/app"
 RT_NEW="$PREFIX/runtime/node.new"
 APP_NEW="$APP_DST.new.install"
@@ -797,10 +799,100 @@ fi
 
 # 6) systemd service ---------------------------------------------------------
 echo "==> systemd 서비스 설치: $SERVICE_NAME"
+# v3.78: OS 보안 점검의 보안 서비스는 **이 격리 단위 하나로만** 돈다(2026-12-04 사용자 결정 '격리 단위 하나' — 포탈의 자식으로 띄우는 길은
+#   개발 · 데모(mock)에만 남겼다: server/src/ossec/mode.js). 단위를 깔지 못하면 포탈 단위에서 보안 서비스 네 줄을 빼고, 포탈 화면이
+#   '설치 필요' 와 사유를 보인다(점검을 돌리지 않는다).
+# 보안 서비스는 **포탈과 다른 OS 계정**(vmportal-sec)으로 돈다 — 같은 계정이면 침해된 보안 서비스가 /proc/<포탈 pid>/environ 으로
+#   포탈의 비밀을 읽었다(5축 점검 2-1 · 재현).
+VP_SEC_UNIT=0; VP_SEC_USER="vmportal-sec"; VP_SEC_WHY=""
+# vp_sec_account_ok <계정> <포탈 계정> — **이미 있는** 계정을 보안 서비스에 써도 되는가(재점검 N3). 남이 만든 사람 계정 · 구성원이 있는 그룹을
+#   쓰면 그 사람이 보안 서비스의 토큰(0640) · 소켓(0660)에 닿는다. 시스템 계정(0 < uid < UID_MIN) · 포탈 계정과 다른 uid · 로그인 셸 없음 ·
+#   같은 이름의 기본 그룹 · 그 그룹에 다른 구성원(보조 · 기본 그룹 모두) 없음. 0 = 써도 됨 · 1 = 안 됨(VP_SEC_WHY 에 사유).
+vp_sec_account_ok() {
+  local name="$1" portal="$2" ent grp uid gid shell ggid gmem others uidmin ou og
+  VP_SEC_WHY=""
+  if ! ent="$(getent passwd "$name")"; then VP_SEC_WHY="계정 정보를 읽지 못함"; return 1; fi
+  IFS=: read -r _ _ uid gid _ _ shell <<<"$ent"
+  uidmin="$(awk '$1=="UID_MIN"{print $2; exit}' /etc/login.defs 2>/dev/null || true)"
+  [[ "$uidmin" =~ ^[0-9]+$ ]] || uidmin=1000
+  if ! [[ "$uid" =~ ^[0-9]+$ ]] || (( uid == 0 || uid >= uidmin )); then VP_SEC_WHY="시스템 계정이 아님(uid ${uid})"; return 1; fi
+  if [[ "$(id -u "$portal" 2>/dev/null || true)" == "$uid" ]]; then VP_SEC_WHY="포탈 계정($portal)과 uid 가 같음"; return 1; fi
+  case "$shell" in /sbin/nologin|/usr/sbin/nologin|/bin/false|/usr/bin/false) ;; *) VP_SEC_WHY="로그인 셸이 있음(${shell:-없음})"; return 1 ;; esac
+  if ! grp="$(getent group "$name")"; then VP_SEC_WHY="같은 이름의 그룹이 없음"; return 1; fi
+  IFS=: read -r _ _ ggid gmem <<<"$grp"
+  if [[ "$ggid" != "$gid" ]]; then VP_SEC_WHY="기본 그룹이 같은 이름의 그룹이 아님"; return 1; fi
+  if [[ -n "$gmem" ]]; then VP_SEC_WHY="그룹에 구성원이 있음(${gmem})"; return 1; fi
+  # 그 그룹을 기본 그룹으로 쓰는 다른 계정 — 셸 read 로 센다(awk 의 필드 번호를 이 함수의 위치 인자로 읽는 스윕 rebut113 R2 를 피한다)
+  others=""
+  while IFS=: read -r ou _ _ og _; do
+    if [[ "$og" == "$gid" && "$ou" != "$name" ]]; then others+="$ou "; fi
+  done < <(getent passwd || true)
+  if [[ -n "$others" ]]; then VP_SEC_WHY="그 그룹을 기본 그룹으로 쓰는 다른 계정이 있음(${others% })"; return 1; fi
+  return 0
+}
+# vp_sec_can_run <계정> — 보안 서비스 계정(포탈 트리에서는 '기타 사용자')이 런타임을 실행하고 보안 서비스 코드를 읽을 수 있는가(재점검 N9 —
+#   설치 폴더를 0750 등으로 좁혀 두었으면 단위가 매번 실패한다). **root 소유 /usr/bin/test 만** 그 계정으로 돌려 권한을 본다(입력 /dev/null).
+#   서비스 계정이 바꿀 수 있는 $PREFIX 의 파일은 실행하지 않는다(반증 3-2 · audit2744va PKG-01 — 처음 판은 그 계정으로 node --check 를 돌렸다:
+#   바꿔 놓은 프로그램이 root 관리자의 터미널 세션에 입력을 밀어 넣거나(TIOCSTI — runuser 는 새 세션을 만들지 않는다) 끝나지 않을 수 있었다).
+#   runuser · /usr/bin/test 가 없으면 확인하지 못했다고 알리고 깐다(단위가 실패하면 포탈 화면 '보안 서비스' 탭이 systemctl status 를 안내한다).
+vp_sec_can_run() {
+  local u="$1" f
+  if ! command -v runuser >/dev/null 2>&1 || [[ ! -x /usr/bin/test ]]; then
+    echo "⚠ runuser 또는 /usr/bin/test 가 없어 보안 서비스 계정($u)이 앱 · 런타임을 읽을 수 있는지 확인하지 못했습니다."
+    return 0
+  fi
+  runuser -u "$u" -- /usr/bin/test -x "$PREFIX/runtime/node/bin/node" </dev/null || return 1
+  for f in "$PREFIX/app/server/src/ossec/service/main.js" "$PREFIX/app/server/package.json"; do
+    runuser -u "$u" -- /usr/bin/test -r "$f" </dev/null || return 1
+  done
+  return 0
+}
+if [[ -f "$SCRIPT_DIR/vmware-portal-sec.service" ]]; then
+  if id "$VP_SEC_USER" &>/dev/null; then
+    if vp_sec_account_ok "$VP_SEC_USER" "$SERVICE_USER"; then
+      VP_SEC_UNIT=1
+    else
+      echo "⚠ 이미 있는 계정 $VP_SEC_USER 를 보안 서비스에 쓰지 않습니다 — ${VP_SEC_WHY}. 보안 서비스 단위를 깔지 않습니다(포탈 화면 '설치 필요')."
+      echo "  이 설치가 만든 계정이 아니면 이름을 확인하고, 지워도 되는 계정이면 userdel $VP_SEC_USER 후 install.sh 를 다시 실행하세요."
+    fi
+  elif useradd --system --no-create-home --home-dir /nonexistent --shell /sbin/nologin --user-group --comment "VMware Portal security service" "$VP_SEC_USER"; then
+    VP_SEC_UNIT=1
+  else
+    echo "⚠ 보안 서비스 계정($VP_SEC_USER)을 만들지 못했습니다 — 보안 서비스 단위를 깔지 않습니다(포탈 화면 '설치 필요' · OS 보안 점검을 돌리지 않음)."
+  fi
+  if [[ $VP_SEC_UNIT -eq 1 ]] && ! vp_sec_can_run "$VP_SEC_USER"; then
+    VP_SEC_UNIT=0
+    echo "⚠ 보안 서비스 계정($VP_SEC_USER)이 $PREFIX 의 런타임 · 앱을 실행 · 읽지 못합니다(설치 폴더의 '기타 사용자' 읽기 · 실행 권한) — 보안 서비스 단위를 깔지 않습니다."
+    echo "  ① 설치 폴더를 좁혀 두었으면 통과만 여세요: chmod o+x $PREFIX $PREFIX/app $PREFIX/runtime"
+    echo "  ② 설치 패키지를 일반 계정이 umask 027 등으로 풀었으면 앱 안쪽 파일까지 닫혀 있습니다(cp -a 가 그 권한을 옮긴다 — 반증 3b-4) —"
+    echo "     root 로 'umask 022' 에서 패키지를 다시 푼 뒤 install.sh 를 다시 실행하세요. 그때까지 포탈 화면은 '설치 필요' 를 보입니다."
+  fi
+fi
+# 재점검 N5: 이번에 깔지 않는데 지난 설치의 단위가 남아 있으면 끄고 지운다 — 남겨 두면 포탈 단위(네 줄을 뺀)와 어긋난 단위가 부팅마다 뜬다
+#   (거부된 계정 · 읽지 못하는 앱으로). 보안 기록(/var/lib/vmware-portal-sec)은 그대로 둔다(uninstall.sh --purge 만 지운다).
+if [[ $VP_SEC_UNIT -eq 0 ]] && [[ -e /etc/systemd/system/vmware-portal-sec.service || -L /etc/systemd/system/vmware-portal-sec.service ]]; then
+  systemctl disable --now vmware-portal-sec.service >/dev/null 2>&1 || true
+  rm -f /etc/systemd/system/vmware-portal-sec.service
+  echo "⚠ 지난 설치가 깐 보안 서비스 단위를 끄고 지웠습니다(이번에 깔지 않음 — 위 사유). 보안 기록 /var/lib/vmware-portal-sec 은 그대로 둡니다."
+fi
 sed -e "s|@PREFIX@|$PREFIX|g" \
     -e "s|@USER@|$SERVICE_USER|g" \
+    -e "s|@SEC_USER@|$VP_SEC_USER|g" \
     -e "s|@CONFIG_DIR@|$CONFIG_DIR|g" \
-    "$SCRIPT_DIR/vmware-portal.service" > "/etc/systemd/system/${SERVICE_NAME}.service"
+    "$SCRIPT_DIR/vmware-portal.service" \
+  | if [[ $VP_SEC_UNIT -eq 1 ]]; then cat; else sed -e '/^Environment=OSSEC_SERVICE=systemd$/d' -e '/^Environment=OSSEC_DIR=/d' -e '/^SupplementaryGroups=/d' -e '/^Wants=vmware-portal-sec\.service$/d'; fi \
+  > "/etc/systemd/system/${SERVICE_NAME}.service"
+
+# 6-00) 보안 서비스(v3.78 OS 보안 점검 — 설계 docs/design/os-security §5-14 · 결정 42) — 격리된 별도 단위(다른 OS 계정).
+#   보안 서비스의 폴더는 systemd 가 StateDirectory 로 만든다(/var/lib/vmware-portal-sec · 0750 · 그 계정 소유) — root 가 서비스 계정 소유
+#   폴더 안에 만들지 않는다(서비스 계정이 미리 심어 둔 링크를 따라가는 INJPKG 계열을 피한다).
+if [[ $VP_SEC_UNIT -eq 1 ]]; then
+  sed -e "s|@PREFIX@|$PREFIX|g" \
+      -e "s|@USER@|$SERVICE_USER|g" \
+      -e "s|@SEC_USER@|$VP_SEC_USER|g" \
+      -e "s|@CONFIG_DIR@|$CONFIG_DIR|g" \
+      "$SCRIPT_DIR/vmware-portal-sec.service" > "/etc/systemd/system/vmware-portal-sec.service"
+fi
 
 # 6-0) RMA(원격 명령 에이전트, v2.416) 템플릿 유닛 — 항상 설치하되 인스턴스는 portal.env 의
 # RMA_ENABLED=true 일 때만 기동한다(기본 off — 각 법인 담당자가 명시적으로 켠다).
@@ -861,6 +953,8 @@ fi
 
 systemctl daemon-reload
 systemctl enable "$SERVICE_NAME" >/dev/null 2>&1 || true
+# v3.78: 보안 서비스 — 부팅 때도 뜨게 켜 둔다. 다시 시작은 포탈 재시작이 함께 한다(PartOf · Wants).
+if [[ $VP_SEC_UNIT -eq 1 ]]; then systemctl enable vmware-portal-sec >/dev/null 2>&1 || true; fi
 systemctl restart "$SERVICE_NAME"
 
 # 6-0-1) RMA 인스턴스 기동(RMA_ENABLED=true 인 경우)

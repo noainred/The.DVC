@@ -14,6 +14,7 @@ export const TOOLS = [
   { k: 'insights-hub', icon: '📊', label: '인사이트', desc: 'FinOps · 이상탐지 · 용량예측 · 보안 · 토폴로지 · 인시던트 · ChatOps — 예전 상단 메뉴의 인사이트', perm: 'insights', aka: ['insights', 'finops', '이상탐지', '용량예측', '인시던트', 'chatops', '상단 인사이트'] },
   { k: 'explore', icon: '🏆', label: '탐색·랭킹', desc: '자원 최다 사용 Top 랭킹(CPU·메모리·디스크·전력) + 상세 스펙 VM 검색 — 리전/vCenter 범위 선택', perm: 'dashboard' },
   { k: 'threats', icon: '🛡️', label: '위협 탐지', desc: '마이닝 의심 · 위험 포트 노출 · EOL OS · 신규 rogue IP · NSX IDS' },
+  { k: 'os-security', icon: '🧷', label: 'OS 보안 점검', desc: 'Linux · Windows VM 의 계정 · 원격 접속 · 권한 · 서비스 · 패치 설정을 읽기 전용으로 점검해 점수 · 항목별 실패를 보인다(1차: 높음 항목 · 직접 수집 vCenter) — 별도 보안 서비스가 판정 · 저장', aka: ['보안 점검', '취약점 점검', '설정 점검', 'CIS', 'KISA'] },
   { k: 'secret-scan', icon: '🔐', label: '평문 자격증명 점검', desc: '설정 파일·portal.env·로그·소스에 평문으로 남은 계정정보/토큰/키 탐지(값은 마스킹) · 암호화 저장 전환 안내', adminOnly: true },
   { k: 'codex-check', icon: '🛡️', label: '보안점검', desc: '프로그램 보안·완성도 점검 리포트 — 외부 전수 점검 결과 + 실시간 지표 · Markdown 저장/다운로드', adminOnly: true },
   { k: 'vm-clone', icon: '🧬', label: 'VM 복제(백업)', desc: 'VM 백업 센터 — 스냅샷 시점 복제(무중단) · 법인(엣지)별 실행 · 복원 지점 · 부팅 검증 · 새 VM 으로 복구 · 법인 저장소(ESXi NFS 데이터스토어·엣지 NFS) · 최근 N개 보존', adminOnly: true },

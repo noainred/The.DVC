@@ -102,5 +102,5 @@ test('⑤ 라우트(정적) — 관리자 쓰기 · 404 → 403 순서 · 감사
   const cr = body("api.get('/tools/snapshots/creators'", "api.get('/tools/snapshots/holds'");
   assert.match(cr, /scopedVcenterIds\(req\.user/); assert.match(cr, /user: admin \? c\.user : null/); assert.match(cr, /isAdminDetailUser\(req\.user\) \? 'a' : 'u'/);
   const list = body("api.get('/tools/snapshots'", "api.get('/tools/snapshots/history'");
-  assert.match(list, /holdsGeneration\(\)/);
+  assert.match(list, /vmHygieneJudgeRev\(\)/);   // 판정 개정 = 설정 rev + 보류 세대(r3770r — 예전 열쇠는 보류 세대만)
 });

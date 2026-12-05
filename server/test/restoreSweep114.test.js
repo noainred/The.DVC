@@ -67,6 +67,8 @@ const NOT_CONFIG = {
   'manifest.json': 'NFS 백업 폴더 안의 완료 표지',
   'package.json': '설치본의 package.json',
   'release-signing-keys.json': '저장소에 든 서명 공개키 파일(server/src/upgrade/)',
+  'secfeed-signing-keys.json': '저장소에 든 보안 자료 꾸러미 서명 공개키 파일(server/src/secfeed/ — v3.79)',
+  'guard.json': '보안 자료 꾸러미 보관 기준(<패키지 폴더>/secfeed/guard.json — CONFIG_DIR 밖 · 설정 백업 · 복원 대상이 아니다. 복원이 상태 파일을 옛 판으로 되돌려도 기준 판 · 보류를 지키려고 일부러 밖에 둔다 — v3.79 반증 F5)',
   'special-tools.json': 'web/dist 의 특수 기능 카탈로그',
   'vcenters.example.json': '번들 예제 템플릿',
   'versions.json': '원격 버전 목록',
@@ -88,6 +90,8 @@ const MERGE = {
   'host-access.json': '호스트 접근 제어 — 이 호스트의 적용 기록 · 확정 대기는 지금 것(114회차 F6)',
   'rma-schedules.json': '원격 명령 점검 스케줄 — 셸 점검은 지금 같은 내용으로 켜져 있을 때만 켠 채(114회차 · 110 결정 ①)',
   'credentials.json': '통합 계정 — 지운 계정은 되살리지 않고 범위는 좁은 쪽(114회차 · 110 결정 ②)',
+  'cvp-cfgbak.json': 'CVP 설정 백업 — 가림 낱말은 지금 것과 백업 것의 합(낱말 빼기는 소유자 등급 + 본인 OTP · v3.60)',
+  'cvp-flow.json': 'CVP 흐름 — 허용 송신원은 지금 것과 백업 것의 (노드, 송신원) 교집합 · 수신 켜기는 지금도 켜져 있을 때만 · 포트 · 받을 주소는 지금 값(넓히는 저장은 소유자 등급 + 본인 OTP · v3.62 반증 W1)',
   'bareos-rehearsal.json': 'Bareos 복원 검증 정책 — 복원으로 켜지 않고 대수를 늘리지 않는다(120회차 — 114 가 남긴 OPEN 을 재현해 닫음)',
   // 마지막 실행 시각으로 다음 실행을 정하는 스토어 — 실행 필드(last* · useCount)는 지금 것(114회차 F4)
   'capture-monitors.json': '연속 캡처 — lastRun 은 지금 것',
@@ -95,6 +99,7 @@ const MERGE = {
   'guest-scans.json': '게스트 조사 — lastRun 은 지금 것',
   'daily-report.json': '일일 보고 — lastRunTs 는 지금 것',
   'idrac-scan-ranges.json': 'iDRAC 대역 — lastRun 은 지금 것',
+  // v3.76.0(재반증 4차 S1 — 재현): 데모 정리 상태는 복원하면 '다시 정리 필요' 로 — 옛 live 백업의 '끝냄' 이 새 설치의 데모(번들에 없는 스캔 결과 · SQLite)를 영영 남겼다
 };
 /** ⓑ 제외 — 복원하지 않는다(RESTORE_EXCLUDE) · 백업에 담지도 않는다(DATA_FILE_NAMES). */
 const EXCLUDE = ['session-state.json', 'upgrade-signature-override.json', 'bareos-dr-runs.json', 'ssh-access-state.json', 'emergency-stop.json', 'security-session.trusted.json',
@@ -103,6 +108,7 @@ const EXCLUDE = ['session-state.json', 'upgrade-signature-override.json', 'bareo
 /** ⓒ 그대로 — 백업 판본을 그대로 써도 지금보다 약해지지 않고 실행이 꼬이지 않는다(까닭마다 묶음). */
 const ASIS = {
   '설정 — 사람이 고치는 값(되돌리는 것이 복원의 목적 · 본인 OTP 로만 바꾸는 값이 아니다)': [
+    'secfeed-settings.json',   // v3.79 보안 자료 꾸러미 받기 설정(주기 · 주소 — 비밀 없음)
     'agent-assignments.json', 'alarm-mutes.json', 'alerts.json', 'attach-settings.json', 'backup-stale-alert.json', 'backup.json', 'bareos-bundle-source.json', 'bareos-digest.json',
     'bareos-health.json', 'bm-advisories.json', 'bm-assets.json', 'bm-capacity.json', 'bm-cases.json', 'bm-folders.json', 'bm-fw-baseline.json', 'bm-idle.json', 'bm-key-decisions.json', 'bm-perf-compare-sets.json', 'bm-perf-rules.json', 'bm-perf-slo.json',
     'bmusage-distribute.json', 'bmusage-portmap.json', 'bmusage-settings.json', 'bmusage-tuning.json', 'cost-rates.json', 'curuser-settings.json', 'cvp-settings.json', 'datacenters.json',
@@ -136,7 +142,10 @@ const ASIS = {
     'idrac-scan-log.json', 'ipam-scan-log.json', 'log-analysis-stats.json', 'tool-usage.json', 'credentials-usage.json', 'ssh-key-usage.json', 'portal-db-size-history.json', 'svcmon-batches.json',
     'ssh-access-installed.json'],
   '함께 복원되는 설정과 한 벌인 상태 — 백업 판본끼리가 맞다(지금 것을 두면 짝이 깨진다)': [
-    'svcmon-trial.json', 'svcmon-settings-sync.json', 'ipam-vcrange-migration.json', 'bm-onboard-applied.json', 'central-svcmon-assign.json'],
+    'svcmon-trial.json', 'svcmon-settings-sync.json', 'ipam-vcrange-migration.json', 'bm-onboard-applied.json', 'central-svcmon-assign.json',
+    // v3.76.0 데모 샘플 기록 — 넣은 이슈 · 문서 · 글의 id(issues · wiki · board.json 과 한 벌 · 알림 억제는 id 일치(이벤트는 키 + 보고자 demo-)이고 담당이 비었거나 demo- 일 때만이라 어긋나도 사람 이슈를 가리지 않는다)
+    //   · Ping 데모를 넣었다는 표지(ping-targets.json 과 한 벌)
+    'demo-docs-seed.json', 'demo-ping-seed.json'],
   '설정 + 실행 필드가 섞였지만 그대로 — 실행 필드가 다음 실행을 정하지 않는다(대기는 Director 가 모르면 내려가고 · 마무리는 꺼진 VM 에만 · 플로우 기록은 장비와 어긋나면 드러난다)': [
     'bareos-jobs.json', 'san-flows.json'],
 };
@@ -241,7 +250,16 @@ test('분류표 ↔ 코드 — 제외 · 지금 것 유지 · 합침이 실제 �
 test('기동 순서 — 적용 모듈이 새로 싣는 두 판정 모듈도 config 를 싣지 않는 leaf 다', () => {
   const importsOf = (rel) => [...fs.readFileSync(path.join(SRC, rel), 'utf8').matchAll(/^import\s[^;]*?from\s+'([^']+)'|^import\s+'([^']+)'/gm)].map((x) => x[1] || x[2]);
   assert.deepEqual(importsOf('backup/stagedRestore.js').filter((s) => !s.startsWith('node:')),
-    ['../util/atomicWrite.js', '../bmusage/onboard/keyBundle.js', '../rma/signing.js', '../bareos/groupRetention.js']);
+    ['../util/atomicWrite.js', '../bmusage/onboard/keyBundle.js', '../rma/signing.js', '../bareos/groupRetention.js', '../cvp/cfgbak/restoreRule.js', '../cvp/flow/restoreRule.js', '../central/agentClaims.js']);
+  // v3.76.0: 엣지 토큰 병합의 '인증한 이름' 판정 — 아무것도 싣지 않는다(시드 이름 판정은 부르는 쪽이 넘긴다)
+  assert.deepEqual(importsOf('central/agentClaims.js'), []);
+  // v3.60: CVP 설정 백업 가림 낱말 맞춤 — restoreRule → core(순수 · node: 만)
+  assert.deepEqual(importsOf('cvp/cfgbak/restoreRule.js'), ['./core.js']);
+  assert.deepEqual(importsOf('cvp/cfgbak/core.js').filter((s) => !s.startsWith('node:')), []);
+  // v3.62: CVP 흐름 허용 송신원 맞춤 — restoreRule → sources → util/ipv4(가져오는 것 없음)
+  assert.deepEqual(importsOf('cvp/flow/restoreRule.js'), ['./sources.js']);
+  assert.deepEqual(importsOf('cvp/flow/sources.js'), ['../../util/ipv4.js']);
+  assert.deepEqual(importsOf('util/ipv4.js'), []);
   assert.deepEqual(importsOf('rma/signing.js').filter((s) => !s.startsWith('node:')), [], 'rma/signing.js 가 다른 모듈을 싣습니다 — 예약 복원이 config 보다 먼저 돌지 못합니다');
   assert.deepEqual(importsOf('bareos/groupRetention.js'), ['./names.js']);
   assert.deepEqual(importsOf('bareos/names.js'), []);

@@ -22,6 +22,7 @@
 import crypto from 'node:crypto';
 import { requirePerm, requireRole } from '../../auth/auth.js';
 import { scopedVcenterIds, inUserScope, inUserWriteScope, writeScopedVcenterIds } from '../../auth/scope.js';
+import { userToolAllowed } from '../../auth/permissions.js';
 import { isDemoGuest, isAdminDetailUser } from '../../auth/demoGuest.js';
 import { todayStamp } from '../../util/dayKey.js';   // 파일명 날짜 = 설정 오프셋의 '오늘'(UTC 날짜 금지 — v2.582 BUG-3)
 import { addressMatcher, maskedAddressName, maskedIdToken, MASK_TOKEN_PREFIX } from '../../auth/addressMask.js';
@@ -36,26 +37,28 @@ import { buildCorpUsage } from '../../corpusage/build.js';
 import { idOf } from '../../bmusage/targets.js';
 import { loadBmUsageSettings } from '../../bmusage/settings.js';
 import { latestUsage } from '../../bmusage/db.js';
-import { vmRefOf, vmTagsOf, tagsPartialOf } from '../../tags/analyze.js';
-import { buildInventory, hostKeyOf } from '../../servicemap/build.js';
+import { vmRefOf, vmTagsOf, tagsPartialOf, tagVmKnown } from '../../tags/analyze.js';
+import { bareosClass, bareosVmView } from '../../bareos/vmView.js';   // 8차 보강 D1: 백업 칸 판정 코어 하나(Bareos 화면과 같은 분류)
+import { buildInventoryAsync, buildCoreAsync, hostKeyOf } from '../../servicemap/build.js';
+import { createYielder } from '../../util/timeSlice.js';   // 8차 보강 C5: 판정 · 집계는 15ms 조각으로 양보
 import { bmFolderMatches } from '../../servicemap/resolve.js';
 import { CORP_OPS, FLEET_OPS } from '../../servicemap/ops.js';
-import { getMap, getPins, peekMap, peekPins, storeRev, storeLoadError, mutateMap, mutatePins, flushStore, resetCorrupt, LIMITS, cleanFolderPath } from '../../servicemap/store.js';
+import { getMap, getPins, peekMap, peekPins, storeRev, storeLoadError, storeSaveError, unsafeCorpId, mutateMap, mutatePins, flushStore, resetCorrupt, LIMITS, cleanFolderPath, pinFor, pinEntries, withPin, withoutPin, setPinRec } from '../../servicemap/store.js';
 import { mergeLatestRows, rowsByAgentKeyOf, makeCapOf, clampEdgeTs } from './corpUsage.js';
 // v2.987 물리서버 폴더 규칙 — 배치 판정은 물리서버 폴더의 것 하나를 부른다(도메인 모듈 — routes 를 import 하지 않는다)
 import { peekMain as bmfPeekMain, peekAssign as bmfPeekAssign, storeRev as bmfStoreRev, storeLoadError as bmfStoreError } from '../../bmfolders/store.js';
 import { placeMember as bmfPlaceMember, sortRules as bmfSortRules, aliasGuardOf as bmfAliasGuardOf } from '../../bmfolders/build.js';
 import { lowSameLen, TAG_MASK_MIN } from '../../util/ruleName.js';
 import { scopeSig } from '../../util/scopeSig.js';
-import { ensureSvcInvDemo } from '../../mock/demo/svcinv.js';   // v3.31.0 데모(mock 전용 · 빈 저장소에만)
-import { textFields } from '../../util/coercionTrap.js';   // 163회차: 본문 값이 객체 · 배열이면 String()/Number()/.trim() 이 던져 500 이었다 — 400
+import { codeOf503 } from '../../util/persistent503.js';
+import { ensureSvcInvDemo, purgeSvcInvDemoIfLive } from '../../mock/demo/svcinv.js';   // v3.31.0 데모(mock 전용 · 빈 저장소에만)
+import { textFields, stripCoercionTraps } from '../../util/coercionTrap.js';   // 163회차: 본문 값이 객체 · 배열이면 String()/Number()/.trim() 이 던져 500 이었다 — 400
 
 const toolsPerm = requirePerm('tools');
 const csvPerm = requirePerm('data.csv');
 const writeRole = requireRole('admin', 'operator');
 const t = (v) => String(v ?? '').trim();
 const lc = (v) => t(v).toLowerCase();
-const DAY = 86_400_000;
 
 // ───────── 구성원 키 ─────────
 /** VM 키 — instanceUuid 가 있으면 `iu:<vcenterId>:<uuid>`(vCenter 안에서만 유일 — 4차 반증 17), 없으면 `vm:<vm.id>`(moref). */
@@ -143,14 +146,26 @@ export function collectorHeldKeys({ remoteServers = [], statusOf = () => null, c
   }
   return out;
 }
-/** Bareos 원장 → VM 백업 칸(순수). undefined = Bareos 미사용 · null = 원장 못 읽음 · 'ok' 24h 내 성공 · 'fail' 실패/지연 · 'none' 잡 없음. */
-export function backupOf(view, now) {
+/**
+ * Bareos 원장 → VM 백업 칸(순수). 판정은 Bareos 코어 하나 — `bareosClass` · Director 상태(`directorState` 의 resultsKnown · partial)를 그대로 쓴다
+ * (8차 보강 D1: 예전에는 따로 판정해 사람이 멈춘 실행 · 꺼 둔 잡 · 막 등록한 잡 · Director 를 못 읽는 법인을 모두 '실패·지연' 으로 셌다).
+ *   undefined = Bareos 미사용 · null = 모름(원장을 못 읽음 · Director 결과를 믿을 수 없음 · 잘린 조회의 진행 중 VM) · 'none' 잡 없음 ·
+ *   'fail' 마지막 실행 오류 또는 켜진 잡이 24시간 넘게 성공 없음(Bareos old) · 'never' 켜진 잡이 아직 한 번도 성공 없음(첫 실행 중 포함) ·
+ *   'off' 잡을 꺼 둠 · 'cancel' 마지막 실행을 사람이 멈춤(24시간 안 성공은 있음) · 'ok' 24시간 안 성공(경고 포함).
+ * 순서는 Bareos 우선 확인(priorityKind: 실패 → 오래됨 → 백업 전)과 같다. 잡 유무 · 켜짐은 원장만 보면 알아 결과를 몰라도 센다(corpCounts 와 같음).
+ */
+export function backupOf(view, now, dir = null) {
   if (view === null) return null;
   if (!view || view.job === false) return 'none';
-  if (view.st === 'error' || view.st === 'canceled') return 'fail';
-  const okAt = numOrNull(view.ok) ?? (view.st === 'ok' || view.st === 'warning' ? numOrNull(view.at) : null);
-  if (okAt != null && now - okAt <= DAY) return 'ok';
-  return view.job ? 'fail' : 'none';
+  const k = bareosClass(view, { rpoDays: 1, now });
+  const known = dir?.resultsKnown !== false && !(dir?.partial === true && k.run);
+  if (known && k.fail) return 'fail';
+  if (k.off) return 'off';
+  if (!known) return null;
+  if (k.old) return 'fail';
+  if (k.never) return 'never';
+  if (k.cancel) return 'cancel';
+  return 'ok';
 }
 
 /**
@@ -161,7 +176,7 @@ export function backupOf(view, now) {
  * 수집 서버 경로가 엔트리 id 를 주지 않으면(null·undefined) **같은 서비스 태그의 엣지 push 값**을 쓴다(2차 반증 5 — 혼합 버전 기간에
  * 2.887~2.892 엣지가 이미 보낸 id 를 버리지 않게). 태그가 둘 이상의 엣지 기록에서 다른 값이면 쓰지 않는다(edgeScanByTag 에 넣지 않는다).
  */
-export function scanInfoOf(b, { edgeScan = new Map(), remoteScan = new Map(), regById = new Map(), scanEntries = new Map(), edgeScanByTag = new Map(), dcOfServer = null } = {}) {
+export function scanInfoOf(b, { edgeScan = new Map(), remoteScan = new Map(), regById = new Map(), scanEntries = new Map(), edgeScanByTag = new Map(), dcOfServer = null, entriesUnread = false } = {}) {
   const sid = t(b?.serverId);
   const viaEdge = b?.source === 'edge' || b?.source === 'remote';
   let reported = b?.source === 'edge' ? edgeScan.get(sid) : b?.source === 'remote' ? remoteScan.get(sid) : t(regById.get(sid)?.scanRangeId);
@@ -176,9 +191,11 @@ export function scanInfoOf(b, { edgeScan = new Map(), remoteScan = new Map(), re
   const entryId = typeof reported === 'string' ? reported : '';
   const e = entryId ? scanEntries.get(entryId) : null;
   if (e) return { scan: { entryId, label: e.service }, scanWhy: undefined };
-  if (entryId) return { scan: null, scanWhy: 'unknown-entry' };
+  if (entryId) return { scan: null, scanWhy: entriesUnread ? 'entries-unread' : 'unknown-entry' };   // 8차 보강 A1: 표를 못 읽었으면 '모르는 엔트리' 가 아니다
   if (viaEdge && reported === null) return { scan: null, scanWhy: 'old-source' };
   if (viaEdge && reported === undefined) return { scan: null, scanWhy: 'not-reported' };
+  // 8차 보강 D5: iDRAC 등록부 밖 중앙 출처(OME 장치 · 베어메탈로 정한 vCenter 호스트)는 스캔 엔트리 정보가 없다 — '수동 등록' 이 아니다(엣지 쪽은 v2.901 E4)
+  if (!viaEdge && t(b?.source) && t(b.source) !== 'idrac') return { scan: null, scanWhy: 'outside-registry' };
   return { scan: null, scanWhy: undefined };
 }
 /**
@@ -260,14 +277,15 @@ async function gatherNowInner(snap, tagCategory) {
   const sourceErrors = [];
   const now = Date.now();
   const [{ getFleetInventory, fleetKeySources }, { loadRegistry }, { getInventory }, { allRemoteServers }, edgeUsage, { attributeBareMetalFromSnap },
-    { unreadVcenterReasons }, { getEdgeFleetServers, UNREADABLE_HOLD_MS }, { listScanRanges }, pf, bareosReg, { bareosVmView }, { datacenterOfVcenter }, { getCollectorStatus, remotePowerEntries, REMOTE_FRESH_MS }, { loadCollectors }, { loadFleetTags }] = await Promise.all([
+    { unreadVcenterReasons }, { getEdgeFleetServers, UNREADABLE_HOLD_MS }, { listScanRanges, scanRangesLoadError }, pf, bareosReg, { datacenterOfVcenter }, { getCollectorStatus, remotePowerEntries, REMOTE_FRESH_MS }, { loadCollectors }, { loadFleetTags, fleetTagsLoadError }, { fleetAssignLoadError }] = await Promise.all([
     import('../../insights/fleetInventory.js'), import('../../idrac/registry.js'), import('../../idrac/invCache.js'),
     import('../../collector/remoteInventory.js'), import('../../central/bmUsageEdgePull.js'), import('../../idrac/corpAttribution.js'),
     import('../../metrics/unreadVcenters.js'), import('../../central/fleet.js'), import('../../idrac/scanRanges.js'),
-    Promise.all([import('../../partfault/db.js'), import('../../partfault/settings.js')]), import('../../bareos/registry.js'), import('../../bareos/vmView.js'),
+    Promise.all([import('../../partfault/db.js'), import('../../partfault/settings.js')]), import('../../bareos/registry.js'),
     import('../../datacenter/store.js'), import('../../collector/state.js'), import('../../collector/registry.js'), import('../../insights/fleetTags.js'),
+    import('../../insights/fleetAssign.js'),
   ]);
-  const bareosSet = await import('../../bareos/settings.js');
+  const [bareosSet, bareosSvc, bareosPoller, bareosViewsMod] = await Promise.all([import('../../bareos/settings.js'), import('../../bareos/service.js'), import('../../bareos/poller.js'), import('./bareosViews.js')]);
   const vcenters = snap?.vcenters || [];
   const corpNames = new Map(vcenters.filter((v) => v && t(v.id)).map((v) => [t(v.id), t(v.name) || t(v.id)]));
   const unread = (() => { try { return unreadVcenterReasons(snap); } catch { return new Map(); } })();
@@ -306,7 +324,8 @@ async function gatherNowInner(snap, tagCategory) {
   // ⚠ loadSettings 는 손상이어도 던지지 않고 빈 설정을 준다 — 손상은 settingsLoadError 로만 안다(5차 1차 반증 2: 손상이 '해당 없음' 으로 보였다).
   try {
     if (bareosSet.settingsLoadError()) throw new Error('Bareos 설정 파일을 읽지 못했습니다');
-    bareosCorps = new Set((bareosSet.loadSettings().sites || []).map((s) => t(s?.vcenterId)).filter(Boolean));
+    // 8차 보강 반증 4: 어느 법인이 Bareos 를 쓰는지도 Director 판정과 같은 설정(데모면 메모리 데모 설정 — Bareos 화면과 같은 출처)으로 본다
+    bareosCorps = new Set((bareosSvc.effectiveSettings().sites || []).map((s) => t(s?.vcenterId)).filter(Boolean));
   } catch (e) { bareosSettingsUnreadable = true; sourceErrors.push(`Bareos 설정: ${String(e?.message || e).slice(0, 160)}`); }
   try {
     if (bareosSettingsUnreadable) backupMeta = { used: true, unreadable: true };
@@ -319,19 +338,42 @@ async function gatherNowInner(snap, tagCategory) {
       backupMeta = bareosCorps.size ? { used: true, corps: bareosCorps.size } : { used: false };
     }
   } catch (e) { backupMeta = { used: true, unreadable: true }; sourceErrors.push(`Bareos 원장: ${String(e?.message || e).slice(0, 160)}`); }
+  // 8차 보강 D1: 그 법인 Director 의 결과를 믿을 수 있나 — Bareos 화면 · 그룹 · Summary 와 같은 판정(directorInfo → vmView.directorState).
+  //   조회 정지 · 실패 · 미설정 법인의 결과는 모름이다(예전에는 원장의 옛 성공 시각으로 그 법인 VM 이 전부 '실패·지연' 이었다).
+  //   판정을 못 하면(던짐) 모름 — 안다고 보지 않는다. 입력은 수집 한 번에 한 벌(설정 · 폴러 상태).
+  const dirMemo = new Map();
+  let dirInputs = null;
+  let dirFailed = false;
+  const dirOf = (vc) => {
+    if (dirMemo.has(vc)) return dirMemo.get(vc);
+    let v;
+    try {
+      dirInputs ||= { s: bareosSvc.effectiveSettings(), p: bareosPoller.pollerStatus(), demo: bareosSvc.isDemoActive() };
+      const d = bareosViewsMod.directorInfo(vc, dirInputs.s, dirInputs.p, dirInputs.demo);
+      v = { resultsKnown: d?.resultsKnown === true, partial: d?.partial === true };
+    } catch (e) {
+      v = { resultsKnown: false, partial: false };
+      if (!dirFailed) { dirFailed = true; sourceErrors.push(`Bareos Director 상태: ${String(e?.message || e).slice(0, 160)}`); }
+    }
+    dirMemo.set(vc, v);
+    return v;
+  };
   const backupOfVm = (vm) => {
     if (!backupMeta.used) return undefined;
     if (bareosSettingsUnreadable) return null;   // 어느 법인이 Bareos 를 쓰는지 모른다 — 모름
     if (!bareosCorps.has(t(vm.vcenterId))) return undefined;
     if (backupMeta.unreadable) return null;
     const j = bareosBy?.get(`${t(vm.vcenterId)}|${t(vm.id)}`) || null;
-    return backupOf(j ? bareosVmView(j, '') : { job: false }, now);
+    return backupOf(j ? bareosVmView(j, '') : { job: false }, now, j ? dirOf(t(vm.vcenterId)) : null);
   };
 
   // ── VM 구성원 ──
   const tagInvOf = new Map(vcenters.map((v) => [t(v.id), v.tagInv || null]));
   const members = [];
+  const gy = createYielder(15);   // 8차 보강 C9(4축 F8): 입력 수집도 15ms 조각으로 양보(새 세대마다 45~55ms · 콜드 190~275ms 단일 블록이었다)
+  let gTick = 0;
   for (const vm of snap?.vms || []) {
+    if ((++gTick & 511) === 0) await gy();
     if (!vm || vm.template) continue;
     const vc = t(vm.vcenterId);
     const { key, keyKind } = vmKeyOf(vm);
@@ -344,6 +386,8 @@ async function gatherNowInner(snap, tagCategory) {
       const mine = Array.isArray(got) ? got.filter((x) => lc(x.category) === lc(tagCategory)).map((x) => x.tag) : null;
       // 못 읽었거나(태그 null) 일부만 읽었는데 이 VM 태그가 없으면 '확인 안 됨'(미지정과 다르다)
       tags = mine == null ? null : (mine.length || !tagsPartialOf(inv) ? mine : null);
+      // 8차 보강 D9: 태그 연결을 읽을 때 없던 VM(그 뒤에 생김 — 수집기 tagVms 에 없음)의 빈 태그는 '태그 없음' 이 아니라 모름
+      if (Array.isArray(tags) && !tags.length && tagVmKnown(inv, ref) === false) tags = null;
     }
     const cpu = numOrNull(vm.cpuUsagePct); const mem = numOrNull(vm.memUsagePct);
     const usage = powered === false ? { state: 'unread' }
@@ -351,14 +395,17 @@ async function gatherNowInner(snap, tagCategory) {
         : (cpu == null && mem == null) ? { state: 'unread', cpuPct: null, memPct: null, src: null }
           : { state: 'ok', cpuPct: cpu, memPct: mem, src: 'vcenter' };
     members.push({
-      key, keyKind, aliasKeys: vmAliasKeys(vm, keyKind), kind: 'vm', corp: vc, name: t(vm.name), folderPath: typeof vm.folderPath === 'string' ? vm.folderPath : null, tags,
+      key, keyKind, aliasKeys: vmAliasKeys(vm, keyKind), kind: 'vm', corp: vc, name: t(vm.name), folderPath: typeof vm.folderPath === 'string' ? vm.folderPath : vm.vmParentless === true ? null : undefined, tags,   // null = 위치 없음(vApp 안 — 부모 폴더 없음) · 그 밖(필드 없음 · 따라가지 못함)은 undefined = 모름(8차 보강 A4 · 반증 N4 · B4)
       host: t(vm.host), powered, cores: numOrNull(vm.cpuCount), memGB: numOrNull(vm.memMB) != null ? Math.round((vm.memMB / 1024) * 10) / 10 : null,
       storageGB: numOrNull(vm.storageGB), usage, backup: backupOfVm(vm), ip: t(vm.ipAddress), vmId: t(vm.id),
     });
   }
 
   // ── 베어메탈 구성원(통합 서버 인벤토리 분류 + 법인 귀속 규칙 — 4차 반증 2) + 사용률(법인별 사용량과 같은 판정) ──
-  const fleet = await getFleetInventory(snap).catch((e) => { sourceErrors.push(`분류: ${String(e?.message || e).slice(0, 200)}`); return { bareMetal: [], virtualizationHosts: [] }; });
+  // 8차 보강 A3: 분류가 던지면 베어메탈 목록이 통째로 빈다 — 그 동안 베어메탈 고정 · 등록은 '없어짐' 이 아니라 판정 보류(아래 bmBlocked · fail-closed)
+  await gy();
+  let fleetFailed = '';
+  const fleet = await getFleetInventory(snap).catch((e) => { fleetFailed = String(e?.message || e).slice(0, 200); sourceErrors.push(`분류: ${fleetFailed}`); return { bareMetal: [], virtualizationHosts: [] }; });
   const attr = attributeBareMetalFromSnap(fleet.bareMetal || [], snap);
   if (attr.error) sourceErrors.push(`법인 귀속: ${attr.error}`);
   const central = await latestUsage().catch((e) => { sourceErrors.push(`사용률 DB: ${String(e?.message || e).slice(0, 200)}`); return []; });
@@ -385,13 +432,20 @@ async function gatherNowInner(snap, tagCategory) {
   const edgeScan = edgeScanOf(edgeServers);
   const remoteScan = new Map(remoteServers.map((s) => [`remote:${t(s.collectorId)}:${t(s.id)}`, typeof s.scanRangeId === 'string' ? t(s.scanRangeId) : null]));
   const edgeScanByTag = edgeScanByTagOf(edgeServers);
-  const entries = (() => { try { return listScanRanges(); } catch (e) { sourceErrors.push(`스캔 대역: ${String(e?.message || e).slice(0, 160)}`); return []; } })();
+  // 8차 보강 A1: listScanRanges 는 손상 · 읽기 오류에도 던지지 않고 빈 표를 준다 — 오류 표지를 따로 본다. 못 읽으면 엔트리 id 가 있는 서버의 스캔 라벨 순위를
+  //   확인하지 못한 것이다('모르는 엔트리' 가 아니다 · scanWhy 'entries-unread' → resolve.js 가 아래 순위 판정에 'unchecked').
+  const scanUnread = (() => { try { const e = scanRangesLoadError(); return e ? String(e.reason || e.code || '읽기 오류').slice(0, 160) : ''; } catch (e) { return String(e?.message || e).slice(0, 160); } })();
+  if (scanUnread) sourceErrors.push(`스캔 대역: ${scanUnread}`);
+  const entries = scanUnread ? [] : (() => { try { return listScanRanges(); } catch (e) { sourceErrors.push(`스캔 대역: ${String(e?.message || e).slice(0, 160)}`); return []; } })();
   const scanEntries = new Map(entries.map((e) => [t(e.id), { service: t(e.service), datacenterId: t(e.datacenterId), range: (e.ranges || []).slice(0, 4).join(', ') }]));
   const isAddr = addressMatcher(registry.map((r) => r.host).filter(Boolean));
   // 서버 법인의 DataCenter(E5 — 수집 서버가 준 값 우선, 없으면 귀속 vCenter 의 매핑). 매핑을 못 읽으면 '' = 폴백을 쓰지 않는다
   const dcOfServer = (b) => { if (t(b?.datacenterId)) return t(b.datacenterId); try { return t(datacenterOfVcenter(t(b?.vcenterId))); } catch { return ''; } };
   const seenBm = new Set();
+  const assignUnread = (() => { try { return !!fleetAssignLoadError(); } catch { return true; } })();   // 8차 보강 D8
+  await gy();
   for (const b of attr.bareMetal || []) {
+    if ((++gTick & 255) === 0) await gy();
     if (!b || typeof b !== 'object') continue;
     const vc = t(b.vcenterId);
     const { key, keyKind } = bmKeyOf(b);
@@ -400,9 +454,10 @@ async function gatherNowInner(snap, tagCategory) {
     const id = idOf(b);
     const x = judged.get(`${vc}|bm|${id.key}`) || null;
     const sid = t(b.serverId);
-    const { scan, scanWhy } = scanInfoOf(b, { edgeScan, remoteScan, regById, scanEntries, edgeScanByTag, dcOfServer });
+    const { scan, scanWhy } = scanInfoOf(b, { edgeScan, remoteScan, regById, scanEntries, edgeScanByTag, dcOfServer, entriesUnread: !!scanUnread });
     // 법인 귀속이 없는 이유(5차 R18 둘째 절): 귀속 판정 자체가 실패 · 같은 서비스 태그가 두 법인에 걸려 보류 · 어느 규칙에도 맞지 않음
-    const corpWhy = vc ? undefined : attr.error ? 'attr-error' : attr.conflictTags?.has(lc(b.serviceTag)) ? 'tag-conflict' : undefined;
+    // 8차 보강 D8: 수동 소속(fleet-assign)을 못 읽는 동안 귀속이 비면 '어느 규칙에도 맞지 않음' 이 아니다 — 사람이 정한 소속을 지금 모른다
+    const corpWhy = vc ? undefined : attr.error ? 'attr-error' : attr.conflictTags?.has(lc(b.serviceTag)) ? 'tag-conflict' : assignUnread ? 'assign-unread' : undefined;
     let powered = null;
     try { const inv = b.source === 'edge' ? null : getInventory(sid); const ps = lc(inv?.powerState); powered = ps === 'on' ? true : ps === 'off' ? false : null; } catch { powered = null; }
     members.push({
@@ -429,6 +484,13 @@ async function gatherNowInner(snap, tagCategory) {
   try {
     const fk = fleetKeySources(snap);
     bmBlockedSources = (fk.unreadable || []).filter((u) => u.source !== 'vcenter').slice(0, 20).map((u) => ({ source: t(u.source), reason: t(u.reason).slice(0, 200) }));
+    // 8차 보강 A2 · A3: 분류의 입력인 수동 분류(fleet-tags) · 수동 소속(fleet-assign)을 못 읽거나 분류가 던졌으면 베어메탈 목록을 믿을 수 없다 —
+    //   fleet-tags 를 못 읽으면 '베어메탈' 로 정한 서버가 가상화 호스트로 되돌아가 목록에서 빠졌다(재현: 그 고정이 유령 → 정리로 지워짐).
+    const extra = [];
+    try { const m = fleetTagsLoadError(); if (m) extra.push({ source: 'fleet-tags', reason: `통합 서버 인벤토리 수동 분류를 읽지 못함(${t(m.reason).slice(0, 120)})` }); } catch (e) { extra.push({ source: 'fleet-tags', reason: String(e?.message || e).slice(0, 120) }); }
+    try { const m = fleetAssignLoadError(); if (m) extra.push({ source: 'fleet-assign', reason: `통합 서버 인벤토리 수동 소속을 읽지 못함(${t(m.reason).slice(0, 120)})` }); } catch (e) { extra.push({ source: 'fleet-assign', reason: String(e?.message || e).slice(0, 120) }); }
+    if (fleetFailed) extra.push({ source: 'fleet-classify', reason: `서버 분류가 실패함(${fleetFailed.slice(0, 120)})` });
+    bmBlockedSources = [...extra, ...bmBlockedSources].slice(0, 20);
     bmBlocked = bmBlockedSources.length > 0;
   } catch (e) { bmBlocked = true; bmBlockedSources = [{ source: 'fleet-keys', reason: `베어메탈 출처 목록을 만들지 못했습니다(${String(e?.message || e).slice(0, 120)})` }]; }
   // v2.989(③-나): 수집 서버(pull)가 지금 보고하는데 분류 목록에서 빠진 베어메탈 키 — 그 키의 고정 · 물리서버 폴더 등록은 '없어짐' 이 아니라 보류.
@@ -447,7 +509,8 @@ async function gatherNowInner(snap, tagCategory) {
   const corpHold = new Map();
   for (const v of vcenters) { const id = t(v?.id); if (!id) continue; if (v.status === 'pending') corpHold.set(id, 'corp-pending'); else if (v.status === 'disabled') corpHold.set(id, 'corp-disabled'); }
   const snapInitial = !snap || snap.initial === true;
-  return { members, hostByKey, unreadCorps, bmBlocked, bmBlockedSources, bmHeldKeys, uuidUnreadCorps, corpHold, snapInitial, corpNames, scanEntries, faultsMeta, backupMeta, bareosCorps, sourceErrors, at: now };
+  const bareosDirUnknown = new Set([...dirMemo].filter(([, v]) => !v.resultsKnown).map(([vc]) => vc));   // 8차 보강 D1: 결과를 모르는 법인(화면 안내)
+  return { members, hostByKey, unreadCorps, bmBlocked, bmBlockedSources, bmHeldKeys, uuidUnreadCorps, corpHold, snapInitial, corpNames, scanEntries, faultsMeta, backupMeta, bareosCorps, bareosDirUnknown, sourceErrors, at: now };
 }
 
 // ───────── 권한 ─────────
@@ -495,6 +558,8 @@ const fleetAdmin = (user, snap) => {
 function loadState() {
   // v3.31.0: 데모(mock) 모드 · 비어 있는 저장소에만 한 번 데모 트리 · 규칙 · 고정을 넣는다(키 규칙은 이 파일의 vmKeyOf 를 넘긴다 — 복제 금지).
   try { ensureSvcInvDemo(store.get?.(), { vmKeyOf }); } catch (e) { console.warn(`[mock] 서비스 인벤토리 데모 실패: ${e?.message || e}`); }
+  // 8차 F2: mock 이 아니면(live · auto) 데모 항목을 걷어 낸다 — 운영 판정 · 응답에 데모 서비스 · 전역 · 고정이 섞이지 않게(저장소 세대마다 한 번 확인)
+  try { purgeSvcInvDemoIfLive(); } catch (e) { console.warn(`[svcinv] 데모 항목 정리 실패: ${e?.message || e}`); }
   return { map: peekMap(), pins: peekPins(), rev: storeRev(), err: storeLoadError(), bmRev: bmfRevSafe() };
 }
 /** 물리서버 폴더 저장소 세대(v2.987 — 물리서버 폴더 규칙이 그 배치를 읽는다. 판정 memo · 응답 캐시 열쇠에 넣는다). 손상이면 'x'. */
@@ -535,32 +600,61 @@ export function bmFolderMapOf(members = []) {
  * 판정·집계 결과 memo(5차 검토 M10/R5 — 실측: 6,500 구성원 buildInventory 중앙값 77ms 를 구성원·큐·후보·CSV 요청마다 되풀이했고,
  * 쓰기 한 번에 화면이 3요청을 보냈다). 키 = 스냅샷 세대 · 저장소 rev · 입력 세대(gather 시각 · inputRev) · 알려진 법인 · 범위 · 관리자 판본.
  * '세대가 바뀌면 무엇이 지워지는가': 키의 어느 값이 바뀌어도 새 키다 — 쓰기(rev) · 새 스냅샷 · 입력 다시 읽기 · 라벨 변경 · vCenter 등록부 변경.
- * TTL 12초 · 최대 4개(범위가 다른 계정 몇 명). 결과는 동결 참조를 품으므로 호출부는 고치지 않는다.
+ * 결과는 동결 참조를 품으므로 호출부는 고치지 않는다.
+ * 8차 보강 C1 · C4 · C5(5축 4축 F1 — 실측: 판본마다 판정을 다시 해 80~300ms 단일 블록 · 4개 FIFO 라 판본 6개가 번갈아 오면 18/18 miss):
+ *   ① 판정 core(색인 · resolveMember — 판본과 무관)는 판본 밖 키로 한 번(`_coreMemo`) ② 판본 memo 는 최근 사용 순(LRU) 8개
+ *   ③ 진행 중인 계산을 같은 키의 요청이 함께 기다린다(양보가 생겨 동시 요청이 두 번 계산하지 않게) ④ 계산은 15ms 조각으로 양보한다(createYielder).
  */
 const INV_MEMO_MS = 12_000;
-const INV_MEMO_MAX = 4;
-const _invMemo = new Map();
-const _invStats = { hits: 0, misses: 0 };
-export function _invMemoStats() { return { ..._invStats, size: _invMemo.size }; }
+const QUEUE_SHOW = 500;   // 8차 보강 C6: 드리프트 · 불일치 큐에 싣는 앞 N건(전체 수는 따로)
+const _queueOrder = new WeakMap();   // inv(판본 memo 결과) → 보이는 키 순 유령 · 보류(판본마다 한 번)
+const _queueOrderStats = { sorts: 0 };
+export function _queueOrderStatsForTest() { return { ..._queueOrderStats }; }
+const INV_MEMO_MAX = 8;
+const CORE_MEMO_MAX = 2;   // 백스톱 — 세대 축출(gen = core 키)로 실제로는 지금 세대 한 칸만 남는다
+const _invMemo = new Map();    // key → { at, p(Promise<{inv, members, bmUnread}>) } — 최근 사용이 뒤
+const _coreMemo = new Map();   // coreKey → { at, p(Promise<{idx, resolved, bmf}>) }
+const _invStats = { hits: 0, misses: 0, coreHits: 0, coreMisses: 0 };
+export function _invMemoStats() { return { ..._invStats, size: _invMemo.size, coreSize: _coreMemo.size }; }
+/**
+ * 최근 사용 순 memo 한 칸(진행 중 약속을 같이 기다린다 · 실패하면 지운다 · TTL · 상한).
+ * gen — 키의 세대(판정 core 키 = 스냅샷 세대 · 저장소 rev · 입력 세대): 새 세대를 넣을 때 다른 세대 항목을 버린다(쓰기 뒤 옛 rev 판정 —
+ *   전형 규모 한 칸 약 12MB — 이 상한 8개까지 남아 힙이 +92MB 였다. 진행 중인 계산은 그 약속을 기다리는 요청이 그대로 받는다).
+ */
+function memoTake(map, key, max, now, make, stats, hitName, missName, gen = null) {
+  for (const [k, v] of map) if (now - v.at >= INV_MEMO_MS || (gen != null && v.gen !== gen)) map.delete(k);
+  const hit = map.get(key);
+  if (hit) { map.delete(key); map.set(key, hit); stats[hitName] += 1; return hit.p; }   // 최근 사용으로 옮긴다
+  stats[missName] += 1;
+  const p = make();
+  map.set(key, { at: now, p, gen });
+  p.catch(() => { if (map.get(key)?.p === p) map.delete(key); });
+  while (map.size > max) map.delete(map.keys().next().value);
+  return p;
+}
 async function inventoryFor(req, snap) {
   const st = loadState();
   const g = await gather(snap, st.map.settings.tagCategory || '');
   const allowed = scopedVcenterIds(req.user, snap);
   const admin = isAdminDetailUser(req.user);
   const known = knownCorpsOf(snap);
-  const key = [snap?.generatedAt || 0, st.rev, st.bmRev, g.at, _inputRev, known ? `k${scopeSig(known)}` : '-', scopeSig(allowed), admin ? 'a' : 'u'].join('|');
+  const coreKey = [snap?.generatedAt || 0, st.rev, st.bmRev, g.at, _inputRev].join('|');
+  const key = [coreKey, known ? `k${scopeSig(known)}` : '-', scopeSig(allowed), admin ? 'a' : 'u'].join('|');
   const now = Date.now();
-  const hit = _invMemo.get(key);
-  if (hit && now - hit.at < INV_MEMO_MS) { _invStats.hits += 1; return { st, g, inv: hit.inv, members: hit.members, allowed, admin }; }
-  _invStats.misses += 1;
-  // v2.990: 목록 · 큐에 싣는 순서 — 가린 판본은 보이는 이름 → 보이는 키(`visibleOrder`), 전체 범위 관리자는 수집 순서 그대로.
-  // 판정(resolved · 집계)은 **수집 순서 그대로** 돌린다(판본마다 판정이 달라지지 않게) — 큐를 채우는 순회만 이 순서를 쓴다(`queueMembers`).
-  const members = visibleOrder(g.members, admin, !!allowed);
-  const inv = buildInventory({ members: g.members, queueMembers: members, map: st.map, pins: st.pins, bmFolderOf: bmFolderMapOf(g.members), hostByKey: g.hostByKey, allowed, unreadCorps: g.unreadCorps, bmBlocked: g.bmBlocked, bmHeldKeys: g.bmHeldKeys, uuidUnreadCorps: g.uuidUnreadCorps, corpHold: g.corpHold, snapInitial: g.snapInitial, corpNames: g.corpNames, scanEntries: g.scanEntries, adminView: admin, knownCorps: known });
-  for (const [k, v] of _invMemo) if (now - v.at >= INV_MEMO_MS) _invMemo.delete(k);
-  while (_invMemo.size >= INV_MEMO_MAX) _invMemo.delete(_invMemo.keys().next().value);
-  _invMemo.set(key, { at: now, inv, members });
-  return { st, g, inv, members, allowed, admin };
+  const r = await memoTake(_invMemo, key, INV_MEMO_MAX, now, async () => {
+    // 판정 core — 판본과 무관(같은 세대 · rev 의 관리자 · 운영자 · 범위 계정이 같이 쓴다)
+    const core = await memoTake(_coreMemo, coreKey, CORE_MEMO_MAX, now, async () => {
+      const bmf = bmFolderMapOf(g.members);   // null = 물리서버 폴더 저장소를 못 읽음 — 그 규칙이 있는 법인의 베어메탈 판정은 '확인 안 됨'(8차 F1)
+      const c = await buildCoreAsync({ members: g.members, map: st.map, pins: st.pins, bmFolderOf: bmf, bmFolderUnread: bmf === null }, createYielder(15));
+      return { ...c, bmf };
+    }, _invStats, 'coreHits', 'coreMisses', coreKey);
+    // v2.990: 목록 · 큐에 싣는 순서 — 가린 판본은 보이는 이름 → 보이는 키(`visibleOrder`), 전체 범위 관리자는 수집 순서 그대로.
+    // 판정(resolved · 집계)은 **수집 순서 그대로** 돌린다(판본마다 판정이 달라지지 않게) — 큐를 채우는 순회만 이 순서를 쓴다(`queueMembers`).
+    const members = visibleOrder(g.members, admin, !!allowed);
+    const inv = await buildInventoryAsync({ members: g.members, queueMembers: members, map: st.map, pins: st.pins, core, hostByKey: g.hostByKey, allowed, unreadCorps: g.unreadCorps, bmBlocked: g.bmBlocked, bmHeldKeys: g.bmHeldKeys, uuidUnreadCorps: g.uuidUnreadCorps, corpHold: g.corpHold, snapInitial: g.snapInitial, corpNames: g.corpNames, scanEntries: g.scanEntries, adminView: admin, knownCorps: known }, createYielder(15));
+    return { inv, members, bmUnread: core.bmf === null };
+  }, _invStats, 'hits', 'misses', coreKey);
+  return { st, g, inv: r.inv, members: r.members, allowed, admin, bmUnread: r.bmUnread };
 }
 
 /**
@@ -579,7 +673,10 @@ function forceFresh(now = Date.now()) {
 }
 /** 백업 메타를 범위로 자른다 — 범위 계정에 함대 전체의 Bareos 매핑 법인 수를 싣지 않는다(5차 1차 Chromium 확인). */
 export function backupMetaFor(g, allowed) {
-  const m = g.backupMeta || { used: false };
+  const m0 = g.backupMeta || { used: false };
+  // 8차 보강 D1: Director 결과를 믿을 수 없는 법인 수(범위 안만) — 화면이 '모름' 의 이유를 말한다
+  const unk = m0.used ? [...(g.bareosDirUnknown || [])].filter((vc) => !allowed || allowed.has(vc)).length : 0;
+  const m = unk ? { ...m0, resultsUnknown: unk } : m0;
   if (!allowed || !m.used || m.corps == null) return m;
   const n = [...(g.bareosCorps || [])].filter((vc) => allowed.has(vc)).length;
   return n ? { ...m, corps: n } : { used: false };
@@ -595,12 +692,13 @@ export function _resetHeldSinceForTest() { _heldSince.clear(); }
 export function heldWithSince(list, full, now = Date.now()) {
   const seen = new Set();
   const out = (list || []).map((x) => {
-    seen.add(x.key);
-    if (!_heldSince.has(x.key)) {
+    const hk = `${x.key}|${x.corp || ''}`;   // 반증 B6: 법인별 고정 — 같은 키의 다른 법인 보류는 따로 센다
+    seen.add(hk);
+    if (!_heldSince.has(hk)) {
       if (_heldSince.size >= HELD_SINCE_MAX) _heldSince.delete(_heldSince.keys().next().value);   // 가장 오래 넣은 것부터 버린다(새 보류가 null 이 되지 않게 — 3차 반증 6)
-      _heldSince.set(x.key, now);
+      _heldSince.set(hk, now);
     }
-    return { ...x, heldSince: _heldSince.get(x.key) ?? null };
+    return { ...x, heldSince: _heldSince.get(hk) ?? null };
   });
   if (full) for (const k of [..._heldSince.keys()]) if (!seen.has(k)) _heldSince.delete(k);
   return out;
@@ -612,21 +710,51 @@ export function heldWithSince(list, full, now = Date.now()) {
  * 쓰기 연산은 토큰을 원래 키로 되돌린다(`keyResolverFor`) — 범위 계정이 **원문 베어메탈 키를 보내면 받지 않는다**(태그를 맞혀 보는 길을 막는다).
  * VM 키(iu:·vm:)는 그대로다(instanceUuid·moref 는 서비스태그 기준 밖).
  */
+/**
+ * 8차 보강 A11: 지우거나 덮어쓴 고정의 **이전 값**(되돌릴 근거) — 서비스별 개수 + 앞 15건(키 → 서비스 · 쓴 사람). 고정 파일은 설정 변경 백업 밖이라(R1)
+ * 잘못 누른 대량 정리를 되살릴 근거가 감사 기록뿐이다. 감사 상세 상한(900자) 안에 들게 짧게 만든다.
+ */
+export function prevPinsText(list = [], budget = 480) {
+  if (!list.length) return '';
+  const bySvc = new Map(); for (const [, p] of list) { const k = p?.serviceId || '?'; bySvc.set(k, (bySvc.get(k) || 0) + 1); }
+  const svc = [...bySvc].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([k, n]) => `${String(k).slice(0, 40)} ${n}`).join(', ');
+  // 반증 B1: 감사 상세 상한(900자) 안에 들게 글자 수로 자른다 — 키 목록 뒤에 붙이면 대량 쓰기에서 통째로 잘려 사라졌다(이전 값을 먼저 싣는다)
+  let head = ''; let n = 0;
+  for (const [k, p] of list) {
+    const one = `${k}→${p?.serviceId || '?'}${p?.by ? `(${String(p.by).slice(0, 24)})` : ''}`;
+    if (head.length + one.length + 2 > budget) break;
+    head += (head ? ', ' : '') + one; n += 1;
+  }
+  return ` · 이전 값(서비스별: ${svc}) ${head}${list.length > n ? ` 외 ${list.length - n}건` : ''}`;
+}
+/** 시험 전용(8차 보강 A10): 고정 쓰기의 판정과 쓰기 사이에 끼어들 함수 — 지금은 그 사이에 양보가 없어 경합을 만들 수 없다. 운영에서는 늘 null. */
+let _beforePinsWrite = null;
+export function _setBeforePinsWriteForTest(fn) { _beforePinsWrite = typeof fn === 'function' ? fn : null; }
 const GHOST_SHOW = 500;          // 검토 화면에 싣는 유령·보류 행 상한(6차 8)
 const GHOST_PRUNE_MAX = 5000;    // 유령 정리 한 번에 받는·미리 보여 주는 키 상한
 const isBmKey = (k) => typeof k === 'string' && (k.startsWith('st:') || k.startsWith('fl:'));
-export const pubKey = (k, hide) => (hide && isBmKey(k) ? maskedIdToken(k) : k);
-/** 범위 계정이 보낸 키 → 원래 키(모르면 ''). 후보는 그 계정 범위 안 구성원·고정 키만. */
+/**
+ * 8차 F5 — 가린 판본의 키 가림 방식(판정 하나): 범위 계정(hide)은 베어메탈 키(st: · fl:) 전부, **비관리자(전체 범위)는 fl: 만**.
+ * fl: 은 fleetId 의 sha1 이고 태그를 아직 못 읽은 서버의 fleetId 는 관리 주소다 — 이름은 '이름 가림' 인데 키로 대역을 전수하면 주소가 되돌아왔다
+ * (재현: 10.20/16 전수 16ms). 서비스태그(st:)는 비관리자 전체 범위 판본에 원래 실린다(R7 은 범위 계정 기준) — 그대로 둔다.
+ * 값: 'bm' · 'fl' · ''(가리지 않음 — 전체 범위 관리자). 예전 호출의 불리언 hide 는 true = 'bm' 으로 읽는다.
+ */
+export const keyMask = (admin, hide) => (hide ? 'bm' : admin ? '' : 'fl');
+const maskModeOf = (v) => (v === true ? 'bm' : v === 'bm' || v === 'fl' ? v : '');
+const keyMasked = (k, mode) => (mode === 'bm' ? isBmKey(k) : mode === 'fl' ? typeof k === 'string' && k.startsWith('fl:') : false);
+export const pubKey = (k, hide) => (keyMasked(k, maskModeOf(hide)) ? maskedIdToken(k) : k);
+/** 가린 판본이 보낸 키 → 원래 키(모르면 ''). 후보는 그 계정 범위 안 구성원·고정 키만. 가리는 종류의 원문 키는 받지 않는다(맞혀 보는 길을 막는다). */
 export function keyResolverFor(hide, candidates = []) {
-  if (!hide) return (k) => k;
+  const mode = maskModeOf(hide);
+  if (!mode) return (k) => k;
   let byToken = null;
   return (k) => {
     if (typeof k !== 'string' || !k) return '';
     if (k.startsWith(MASK_TOKEN_PREFIX)) {
-      if (!byToken) { byToken = new Map(); for (const c of candidates) if (isBmKey(c)) byToken.set(maskedIdToken(c), c); }
+      if (!byToken) { byToken = new Map(); for (const c of candidates) if (keyMasked(c, mode)) byToken.set(maskedIdToken(c), c); }
       return byToken.get(k) || '';
     }
-    return isBmKey(k) ? '' : k;
+    return keyMasked(k, mode) ? '' : k;
   };
 }
 export const maskName = (m, admin, hide = false) => {
@@ -659,19 +787,23 @@ export function stripTag(name, tag) {
  */
 const VISIBLE_COLLATOR = new Intl.Collator('ko');   // localeCompare(…, 'ko') 와 같은 비교 — 요청마다 만들지 않는다(실측: 6,500건 15ms → 5.5ms)
 export const isMaskedView = (admin, hide) => !!hide || !admin;
-export function visibleOrder(list, admin, hide, { nameOf = (x) => maskName(x, admin, hide), keyOf = (x) => pubKey(x.key, hide), always = false } = {}) {
+export function visibleOrder(list, admin, hide, { nameOf = (x) => maskName(x, admin, hide), keyOf = (x) => pubKey(x.key, keyMask(admin, hide)), always = false } = {}) {
   if (!always && !isMaskedView(admin, hide)) return list;
   const deco = list.map((x) => ({ x, n: String(nameOf(x) ?? ''), k: String(keyOf(x) ?? '') }));
   deco.sort((a, b) => VISIBLE_COLLATOR.compare(a.n, b.n) || (a.k < b.k ? -1 : a.k > b.k ? 1 : 0));
   return deco.map((d) => d.x);
 }
 /** 이름이 실리지 않는 키 목록(유령 · 정리 미리보기 · 불일치) — 보이는 키 순. */
-export const visibleKeyOrder = (keys, admin, hide, keyOf = (k) => pubKey(k, hide)) => visibleOrder(keys, admin, hide, { nameOf: () => '', keyOf });
+export const visibleKeyOrder = (keys, admin, hide, keyOf = (k) => pubKey(k, keyMask(admin, hide))) => visibleOrder(keys, admin, hide, { nameOf: () => '', keyOf });
 
-function memberRow(m, r, admin, hide = false) {
+function memberRow(m, r, admin, hide = false, allowed = null) {
   return {
-    key: pubKey(m.key, hide), keyKind: m.keyKind, kind: m.kind, corp: m.corp, name: maskName(m, admin, hide), serviceId: r.serviceId, src: r.src, via: r.src === 'folder' || r.src === 'bmfolder' || r.src === 'scan' || r.src === 'tag' || r.src === 'rule' ? r.via : '',
-    reason: r.reason || '', drift: !!r.drift, unchecked: !!r.unchecked, pinMismatch: r.pinMismatch ? true : undefined,
+    key: pubKey(m.key, keyMask(admin, hide)), keyKind: m.keyKind, kind: m.kind, corp: m.corp, name: maskName(m, admin, hide), serviceId: r.serviceId, src: r.src, via: r.src === 'folder' || r.src === 'bmfolder' || r.src === 'scan' || r.src === 'tag' || r.src === 'rule' ? r.via : '',
+    reason: r.reason || '', drift: !!r.drift, unchecked: !!r.unchecked, ...(r.uncheckedBy ? { uncheckedBy: r.uncheckedBy } : {}),
+    // 반증 C1: 범위 계정에는 범위 밖 법인의 잠든 고정을 알리지 않는다(큐 · 개수에서 뺀 것과 같은 기준 — B7)
+    pinMismatch: r.pinMismatch && (!allowed || (r.pinMismatch.corps || [r.pinMismatch.corp]).some((c) => allowed.has(c))) ? true : undefined,
+    // 반증 N7: 고정한 구성원도 자동 판정을 확인하지 못했으면 알린다(판정은 auto 에 있다 — unchecked 는 고정 행에서 늘 false 였다)
+    ...(r.src === 'pin' && r.auto?.unchecked ? { autoUnchecked: true, uncheckedBy: r.auto.uncheckedBy || '' } : {}),
     autoServiceId: r.src === 'pin' ? (r.auto?.serviceId || null) : undefined,
     powered: m.powered, cores: m.cores, memGB: m.memGB, storageGB: m.kind === 'vm' ? m.storageGB : undefined,
     usage: m.usage ? { state: m.usage.state, cpu: m.usage.cpuPct ?? null, mem: m.usage.memPct ?? null, src: m.usage.src || null } : null,
@@ -695,22 +827,31 @@ export function registerSvcInventory(api) {
     }
     const err = storeLoadError();
     if (err) return res.status(503).json({ ok: false, error: 'registryUnreadable', reason: `서비스 인벤토리 저장소를 읽지 못했습니다 — ${err.map || err.pins}. 빈 트리로 시작하지 않습니다(백업 복원 또는 전체 범위 관리자의 초기화).`, corrupt: err, canReset: fleetAdmin(req.user, snap) });
-    const extraKey = `${scopeKey(req.user, snap)}|w${writeKeyOf(req.user, snap)}|${isAdminDetailUser(req.user) ? 'a' : 'u'}|r${storeRev()}|b${bmfRevSafe()}|i${_inputRev}`;
+    // 8차 F3: 물리서버 폴더 경로 목록은 그 도구(bm-folders) 접근이 있는 계정에만 — 물리서버 폴더 쪽이 svcLinks 를 svc-inventory 접근으로 거르는 것과 짝. 캐시 열쇠에도 넣는다
+    const bmfOk = userToolAllowed(req.user, 'bm-folders');
+    const extraKey = `${scopeKey(req.user, snap)}|w${writeKeyOf(req.user, snap)}|${isAdminDetailUser(req.user) ? 'a' : 'u'}|f${bmfOk ? 1 : 0}|r${storeRev()}|b${bmfRevSafe()}|i${_inputRev}|s${storeSaveError() ? 1 : 0}`;   // s: 디스크 저장 실패 표지(8차 보강 A7 — 세대가 그대로여도 띠가 바뀐다)
+    const genKey = `r${storeRev()}.b${bmfRevSafe()}.i${_inputRev}`;   // 8차 보강 C7: 쓰기 · 입력 다시 읽기마다 옛 응답을 캐시에서 버린다(같은 세대 안에서도)
+    const compact = req.query.compact === '1';   // 8차 보강 C10 · 반증 4: 빈 집계 압축은 새 화면이 청할 때만
     await memoJson(req, res, 'svc-inventory', async (s) => {
-      const { st, g, inv, allowed } = await inventoryFor(req, s);
+      const { st, g, inv, allowed, bmUnread } = await inventoryFor(req, s);
       const q = inv.queues;
+      const mm = allowed ? q.mismatch.filter((x) => allowed.has(x.pinCorp)) : q.mismatch;   // 반증 B7: 범위 밖 법인의 잠든 고정은 세지 않는다
       return {
         ok: true, at: g.at, rev: st.rev, scoped: !!allowed,
         settings: { tagCategory: st.map.settings.tagCategory || '' },
         canFleet: fleetAdmin(req.user, s), canWrite: writerOk(req.user),
         corps: (() => {
           // v2.987: 법인마다 물리서버 폴더 경로(명시 폴더 ∪ 서버가 놓인 경로 · 조상 포함) — 소속 규칙 탭의 '물리서버 폴더 규칙' 고르기 목록
-          const bmf = bmFolderPathsOf(g.members);
-          return inv.corps.map((c) => ({ ...c, writable: writableOf(req.user, s, c.vcenterId), bmFolders: bmf.get(c.vcenterId) || [] }));
+          const bmf = bmfOk ? bmFolderPathsOf(g.members) : new Map();
+          return inv.corps.map((c) => ({ ...c, writable: writableOf(req.user, s, c.vcenterId), bmFolders: bmf.get(c.vcenterId) || [], ...(bmfOk ? {} : { bmFoldersDenied: true }) }));
         })(),
-        services: inv.services, noCorp: inv.noCorp,
-        global: inv.global,
-        queues: { unassigned: q.unassigned.reduce((a, x) => a + x.n, 0), unassignedGroups: q.unassigned.length, unmapped: q.unmapped.length, drift: q.drift.length, mismatch: new Set(q.mismatch.map((x) => x.key)).size, redundant: q.redundant.length, ghosts: q.ghosts.length, ghostsHeld: q.ghostsHeld.length, orphaned: q.orphaned.length, tagAmbiguous: q.tagAmbiguous.length, ruleOverlap: q.ruleOverlap.length, aliasPins: q.aliasPins.length, dangling: q.dangling.length },
+        // 8차 보강 C10(4축 F4 — 응답 3.4MB 현실 / 9.8MB 전형, 대부분 빈 서비스의 같은 집계): 구성원이 없는 서비스 · 전역의 집계는 null 로 싣고
+        //   그 한 벌을 emptyStat 으로 한 번만 보낸다 — 화면이 받자마자 채운다(svcInventoryText.js withEmptyStats).
+        //   반증 4: 새 화면이 ?compact=1 을 보낼 때만 — 업그레이드 전에 열어 둔 탭(옛 번들)은 stat 을 가드 없이 읽어 깨졌다(응답 캐시 열쇠에 주소가 들어가 둘이 섞이지 않는다).
+        ...(compact ? { emptyStat: inv.emptyStat } : {}),
+        services: compact ? inv.services.map((x) => (x.stat === inv.emptyStat ? { ...x, stat: null } : x)) : inv.services, noCorp: inv.noCorp,
+        global: compact ? { ...inv.global, globals: inv.global.globals.map((x) => (x.stat === inv.emptyStat ? { ...x, stat: null } : x)) } : inv.global,
+        queues: { unassigned: q.unassigned.reduce((a, x) => a + x.n, 0), unassignedGroups: q.unassigned.length, unmapped: q.unmapped.length, drift: q.drift.length, mismatch: new Set(mm.map((x) => x.key)).size, redundant: q.redundant.length, ghosts: q.ghosts.length, ghostsHeld: q.ghostsHeld.length, orphaned: q.orphaned.length, tagAmbiguous: q.tagAmbiguous.length, ruleOverlap: q.ruleOverlap.length, aliasPins: q.aliasPins.length, dangling: q.dangling.length },
         // 법인을 고른 화면의 탭 숫자가 KPI 와 같은 기준이 되도록 법인별로도 센다(전 법인 숫자를 법인 화면에 쓰지 않는다).
         queuesByCorp: (() => {
           const o = {};
@@ -721,7 +862,7 @@ export function registerSvcInventory(api) {
           for (const x of q.ghosts) bump(x.corp, 'ghosts');
           for (const x of q.ghostsHeld) bump(x.corp, 'ghostsHeld');
           // 구성원 수로 센다 — 한 구성원이 새 키·옛 키 불일치를 함께 가지면 행이 둘이다(6차 반증 2회차 R1)
-          { const seen = new Set(); for (const x of q.mismatch) { if (seen.has(x.key)) continue; seen.add(x.key); bump(x.corp, 'mismatch'); } }
+          { const seen = new Set(); for (const x of mm) { if (seen.has(x.key)) continue; seen.add(x.key); bump(x.corp, 'mismatch'); } }
           for (const x of q.redundant) bump(x.corp, 'redundant');
           for (const x of q.tagAmbiguous) bump(x.corp, 'tagAmbiguous');
           for (const x of q.ruleOverlap) bump(x.corp, 'ruleOverlap');
@@ -730,9 +871,14 @@ export function registerSvcInventory(api) {
           for (const x of q.orphaned) bump(x.corp, 'orphaned');
           return o;
         })(),
-        meta: { faults: g.faultsMeta, backup: backupMetaFor(g, allowed), unreadCorps: [...g.unreadCorps].filter((v) => !allowed || allowed.has(v)), bmBlocked: g.bmBlocked, sourceErrors: allowed ? [] : g.sourceErrors, limits: { ...LIMITS, freshMinMs: FRESH_MIN_MS }, snapAt: s?.generatedAt || null, inputsAt: g.at },
+        // bmFoldersUnread(8차 F1): 물리서버 폴더 저장소를 못 읽는 동안 그 규칙을 판정에 쓰지 못한다 — 화면이 띄운다(불필요한 고정 · 드리프트는 그 동안 보류)
+        meta: { bmFoldersUnread: !!bmUnread, faults: g.faultsMeta, backup: backupMetaFor(g, allowed), unreadCorps: [...g.unreadCorps].filter((v) => !allowed || allowed.has(v)), bmBlocked: g.bmBlocked, sourceErrors: fleetAdmin(req.user, s) ? g.sourceErrors : [],   // 8차 보강 A18: 오류 원문은 전체 범위 관리자만(비관리자 · 쓰기 범위 관리자에게 싣지 않는다)
+          storeUnsaved: !!storeSaveError(), limits: { ...LIMITS, freshMinMs: FRESH_MIN_MS }, snapAt: s?.generatedAt || null, inputsAt: g.at,
+          // 8차 보강 D2 · D7: 첫 수집 전 · 꺼진 법인(범위 안) · '확인 안 됨' 원인별 수 — 원문 없이 이유를 밝힌다(합계가 부분 합인 까닭 · 판정 보류 까닭)
+          heldCorps: [...(g.corpHold || new Map())].filter(([v]) => !allowed || allowed.has(v)).map(([vc, why]) => ({ vc, why })),
+          uncheckedBy: inv.uncheckedBy || {} },
       };
-    }, { ttlMs: 12_000, extraKey });
+    }, { ttlMs: 12_000, extraKey, genKey, dropSuperseded: true });
   });
 
   // ── 구성원 + 파생 호스트 ──
@@ -760,7 +906,7 @@ export function registerSvcInventory(api) {
       };
       const list = members.filter(pick);   // 가린 판본은 보이는 순서(v2.990) — 자르기(CAP)보다 먼저
       const CAP = 5000;
-      const rows = list.slice(0, CAP).map((m) => memberRow(m, inv.resolved.get(m.key), admin, !!allowed));
+      const rows = list.slice(0, CAP).map((m) => memberRow(m, inv.resolved.get(m.key), admin, !!allowed, allowed));
       // 영향 호스트 — 호스트별 VM 을 한 번만 묶는다(전 법인 보기에서 호스트 수 × 구성원 수로 돌지 않게).
       const hostOf = (m) => hostKeyOf(m.corp, m.host);
       const listByHost = new Map();
@@ -801,37 +947,46 @@ export function registerSvcInventory(api) {
       const inCorp = (x) => (nocorp ? !x.corp : !corp || x.corp === corp);
       const byKey = new Map(g.members.map((m) => [m.key, m]));
       const hide = !!allowed;   // R7 — 범위 계정 판본은 베어메탈 키를 토큰으로
-      const mask = (list) => list.map((x) => ({ ...x, key: pubKey(x.key, hide), name: byKey.get(x.key) ? maskName(byKey.get(x.key), admin, hide) : x.name }));
-      const maskKeyOnly = (list) => list.map((x) => ({ ...x, key: pubKey(x.key, hide) }));
+      const km = keyMask(admin, hide);   // 8차 F5 — 비관리자는 fl: 키도 토큰으로
+      const mask = (list) => list.map((x) => ({ ...x, key: pubKey(x.key, km), name: byKey.get(x.key) ? maskName(byKey.get(x.key), admin, hide) : x.name }));
+      const maskKeyOnly = (list) => list.map((x) => ({ ...x, key: pubKey(x.key, km) }));
       res.json({
         ok: true, rev: st.rev,
-        unassigned: q.unassigned.filter(inCorp).map((x) => ({ ...x, names: mask(x.names), keys: x.keys.map((k) => pubKey(k, hide)) })),
-        unmapped: q.unmapped.filter(inCorp), drift: mask(q.drift.filter(inCorp)),
+        unassigned: q.unassigned.filter(inCorp).map((x) => ({ ...x, names: mask(x.names), keys: x.keys.map((k) => pubKey(k, km)) })),
+        // 8차 보강 C6(4축 F6): 드리프트 · 불일치도 다른 큐처럼 '전체 수 + 앞 QUEUE_SHOW 건'(예전: 상한 없이 2,500행 — 응답 830KB)
+        unmapped: q.unmapped.filter(inCorp), ...(() => { const l = q.drift.filter(inCorp); return { drift: mask(l.slice(0, QUEUE_SHOW)), driftN: l.length }; })(),
         // 고정이 가리키는 법인이 이 계정 범위 밖이면 그 법인 id·서비스 id 를 싣지 않는다(6차 5 — '어딘가 다른 법인에 고정돼 있다' 만)
         // 옛 키(별칭) 불일치 행의 aliasKey 도 베어메탈이면 토큰으로(R7 — fl:·st: 원문을 범위 계정에 싣지 않는다)
-        mismatch: mask(q.mismatch.filter(inCorp)).map((x) => ({ ...x, ...(x.aliasKey ? { aliasKey: pubKey(x.aliasKey, hide) } : {}) }))
-          .map((x) => (allowed && !allowed.has(x.pinCorp) ? { ...x, pinCorp: '', serviceId: '', pinCorpHidden: true } : x)),
+        // 반증 B7(법인별 고정): 범위 밖 법인의 잠든 고정은 이 법인 판정과 무관하다 — 범위 계정에는 싣지 않는다(예전: '범위 밖 법인' 행으로 법인 수가 드러났고 처리할 수 없는 행이 검토 수에 남았다)
+        ...(() => {
+          const l = q.mismatch.filter(inCorp).filter((x) => !allowed || allowed.has(x.pinCorp));
+          return { mismatchN: l.length, mismatch: mask(l.slice(0, QUEUE_SHOW)).map((x) => ({ ...x, ...(x.aliasKey ? { aliasKey: pubKey(x.aliasKey, km) } : {}) }))
+            .map((x) => (allowed && !allowed.has(x.pinCorp) ? { ...x, pinCorp: '', serviceId: '', pinCorpHidden: true } : x)) };
+        })(),
         // 불필요한 고정 — 고른 법인 것만(5차 반증 R9: 예전에는 법인을 골라도 전 범위 합계였다) · 정리 버튼이 키를 쓰므로 500건까지 싣는다.
         redundant: (() => { const l = q.redundant.filter(inCorp); return { n: l.length, items: mask(l.slice(0, LIMITS.pinBatch)) }; })(),
         tagAmbiguous: (() => { const l = q.tagAmbiguous.filter(inCorp); return { n: l.length, items: mask(l.slice(0, 200)) }; })(),
         ruleOverlap: (() => { const l = q.ruleOverlap.filter(inCorp); return { n: l.length, items: mask(l.slice(0, 200)) }; })(),
         // 옛 키로 저장된 고정(R15) — 옛 키(aliasKey)도 베어메탈이면 토큰으로
         // movable = '새 키로 옮기기' 가 실제로 무언가 할 법인(옛 키만 있음·중복) — 충돌만 남은 법인에는 버튼을 열지 않는다(6차 남긴 것 ③)
-        aliasPins: (() => { const l = q.aliasPins.filter(inCorp); return { n: l.length, corps: [...new Set(l.map((x) => x.corp))], movable: [...new Set(l.filter((x) => x.state === 'alias' || x.state === 'dup').map((x) => x.corp))], items: mask(l.slice(0, 200)).map((x) => ({ ...x, aliasKey: pubKey(x.aliasKey, hide) })) }; })(),
+        aliasPins: (() => { const l = q.aliasPins.filter(inCorp); return { n: l.length, corps: [...new Set(l.map((x) => x.corp))], movable: [...new Set(l.filter((x) => x.state === 'alias' || x.state === 'dup').map((x) => x.corp))], items: mask(l.slice(0, 200)).map((x) => ({ ...x, aliasKey: pubKey(x.aliasKey, km) })) }; })(),
         // 판정 보류(5차 R10): 언제부터(이 포탈 프로세스가 처음 본 시각 — 재시작하면 다시 센다) · 무엇이 막혔는지. 출처 문구는 관리자 판본만(장비·수집 서버 이름).
         // 유령·보류는 앞 GHOST_SHOW 건만 싣고 전체 개수·법인별 개수를 따로 준다(6차 8 — 실측: 상한 없이 고정 5만 건이면 응답 4.8MB). 정리 버튼은 법인별 개수로 연다.
         ...(() => {
           // 유령 · 보류는 고정 저장 순서(= 누군가 고정을 건 순서 — 관리자가 함대 순서 목록에서 한꺼번에 걸었으면 원문 순서)다 — 가린 판본은 보이는 키 순(v2.990), 자르기보다 먼저
-          const byKeyOrder = (l) => visibleKeyOrder(l, admin, hide, (x) => pubKey(x.key, hide));
-          const gl = byKeyOrder(q.ghosts.filter(inCorp)); const hl = byKeyOrder(heldWithSince(q.ghostsHeld, !allowed).filter(inCorp));
+          // 8차 보강 C6: 보이는 키 순 정렬은 판본(inv)마다 한 번(유령 5만 건을 요청마다 정렬 · 토큰 계산하던 것 — 운영자 판본 43~75ms) · 법인 거르기는 순서를 지킨다
+          let ord = _queueOrder.get(inv);
+          if (!ord) { const byKeyOrder = (l) => visibleKeyOrder(l, admin, hide, (x) => pubKey(x.key, km)); ord = { ghosts: byKeyOrder(q.ghosts), held: byKeyOrder(q.ghostsHeld) }; _queueOrder.set(inv, ord); _queueOrderStats.sorts += 1; }
+          const gl = ord.ghosts.filter(inCorp); const hl = heldWithSince(ord.held, !allowed).filter(inCorp);
           const byCorp = {}; for (const x of gl) byCorp[x.corp] = (byCorp[x.corp] || 0) + 1;
           return { ghosts: maskKeyOnly(gl.slice(0, GHOST_SHOW)), ghostsN: gl.length, ghostsByCorp: byCorp, ghostsHeld: maskKeyOnly(hl.slice(0, GHOST_SHOW)), ghostsHeldN: hl.length };
         })(),
         orphaned: q.orphaned.filter(inCorp).length, bmBlocked: g.bmBlocked,
         // 없는 서비스를 가리키는 고정(7차 반증 5) — 판정은 자동으로 돌아가 있다. 행의 '고정 지우기' 로 지운다
-        dangling: mask(q.dangling.filter(inCorp).slice(0, 200)).map((x) => ({ ...x, ...(x.aliasKey ? { aliasKey: pubKey(x.aliasKey, hide) } : {}) })),
+        dangling: mask(q.dangling.filter(inCorp).slice(0, 200)).map((x) => ({ ...x, ...(x.aliasKey ? { aliasKey: pubKey(x.aliasKey, km) } : {}) })),
         // 문구(장비·수집 서버 이름)는 **전체 범위** 관리자만 — 범위가 지정된 관리자에게 다른 법인 출처 이름을 싣지 않는다(3차 반증 2 · sourceErrors 와 같은 기준)
-        bmBlockedSources: g.bmBlocked ? (g.bmBlockedSources || []).map((u) => (admin && !allowed ? u : { source: u.source })) : [],
+        // 8차 보강 A16: 범위 계정에는 함대 전체의 못 읽은 출처 수 · 종류를 싣지 않는다(물리서버 폴더의 { any } 와 같은 기준 — bmBlocked 불리언만)
+        bmBlockedSources: g.bmBlocked && !allowed ? (g.bmBlockedSources || []).map((u) => (admin ? u : { source: u.source })) : [],
       });
     } catch (e) { if (!res.headersSent) res.status(500).json({ ok: false, reason: String(e?.message || e).slice(0, 300) }); }
   });
@@ -846,13 +1001,14 @@ export function registerSvcInventory(api) {
       const kind = req.query.kind === 'vm' ? 'vm' : 'bm';
       const corp = t(req.query.corp); const qq = lc(req.query.q).slice(0, 64); const onlyUn = req.query.unassignedOnly !== '0';
       const hide = !!allowed;   // R7 — 범위 계정은 서비스태그로 찾지 않는다(찾기가 태그를 맞혀 보는 길이 되지 않게)
+      const km = keyMask(admin, hide);   // 8차 F5
       if (corp && allowed && !allowed.has(corp)) return res.status(404).json({ ok: false, reason: '법인(vCenter)을 찾지 못했습니다.' });
       // 가린 판본은 보이는 순서(v2.990 — `inventoryFor` 의 members) · 자르기(CAP)보다 먼저
       const list = members.filter((m) => m.kind === kind && m.corp && (!allowed || allowed.has(m.corp)) && (!corp || m.corp === corp)
         && (!onlyUn || !inv.resolved.get(m.key)?.serviceId)
         && (!qq || lc(maskName(m, admin, hide)).includes(qq) || (!hide && lc(m.serviceTag).includes(qq)) || lc(m.folderPath).includes(qq) || lc(m.ip).includes(qq)));
       const CAP = 2000;
-      res.json({ ok: true, items: list.slice(0, CAP).map((m) => ({ key: pubKey(m.key, hide), name: maskName(m, admin, hide), kind: m.kind, corp: m.corp, serviceTag: hide ? '' : (m.serviceTag || ''), folderPath: m.folderPath ?? null, source: m.source || '', scanEntry: m.scan?.entryId || '', serviceId: inv.resolved.get(m.key)?.serviceId || null, src: inv.resolved.get(m.key)?.src || 'none' })), omitted: Math.max(0, list.length - CAP) });
+      res.json({ ok: true, items: list.slice(0, CAP).map((m) => ({ key: pubKey(m.key, km), name: maskName(m, admin, hide), kind: m.kind, corp: m.corp, serviceTag: hide ? '' : (m.serviceTag || ''), folderPath: m.folderPath ?? null, source: m.source || '', scanEntry: m.scan?.entryId || '', serviceId: inv.resolved.get(m.key)?.serviceId || null, src: inv.resolved.get(m.key)?.src || 'none' })), omitted: Math.max(0, list.length - CAP) });
     } catch (e) { if (!res.headersSent) res.status(500).json({ ok: false, reason: String(e?.message || e).slice(0, 300) }); }
   });
 
@@ -867,7 +1023,7 @@ export function registerSvcInventory(api) {
       const svcById = new Map(inv.services.map((s) => [s.id, s]));
       const SRC = { pin: '고정', folder: 'vCenter 폴더 규칙', bmfolder: '물리서버 폴더 규칙', scan: '스캔 엔트리', tag: '태그', rule: '이름 규칙', none: '미지정' };
       // 5차 M11·R19: 전역 서비스·등급·담당자 · 드리프트 · 키 종류 · 백업은 화면과 같은 말(영문 코드 금지)
-      const BACKUP = { ok: '성공', fail: '실패·지연', none: '잡 없음' };
+      const BACKUP = { ok: '성공', fail: '실패·지연', never: '백업 전', off: '잡 꺼짐', cancel: '취소', none: '잡 없음' };   // 8차 보강 D1(Bareos 분류)
       const KEY_KIND = { instanceUuid: 'instanceUuid', moref: 'moref(임시)', serviceTag: '서비스태그', fleetId: 'fleetId(임시)' };
       const globalById = new Map((inv.global?.globals || []).map((x) => [x.id, x]));
       const lines = [CSV_BOM + csvLine(['법인', '폴더', '서비스', '전역 서비스', '등급', '담당자', '종류', '이름', '키', '키 종류', '소속 근거', '근거 값', '드리프트', '전원', 'CPU%', '메모리%', 'vCPU/코어', '메모리GB', '스토리지GB', '부품 장애', '백업 24h', '호스트', 'IP'])];
@@ -878,11 +1034,14 @@ export function registerSvcInventory(api) {
         const gl = s?.globalId ? globalById.get(s.globalId) : null;
         // 드리프트 칸 — 고정한 구성원만 뜻이 있다. 자동 판정을 모르면(태그 못 읽음) '없음' 과 구별해 적는다(3차 반증 9)
         const drift = r.src !== 'pin' ? '' : r.drift ? `고정과 다름(자동: ${svcById.get(r.auto?.serviceId)?.name || r.auto?.serviceId || '—'})`
-          : r.auto?.unchecked && !r.auto?.serviceId ? '모름(태그를 못 읽어 자동 판정 확인 안 됨)' : r.auto?.serviceId ? '같음' : '자동 판정 없음';
+          : r.auto?.unchecked ? '모름(윗 순위 입력을 못 읽어 자동 판정 확인 안 됨)'
+          // 8차 보강 D3: '고정 유지' 로 검토한 드리프트(drift false)는 '같음' 이 아니다 — 자동 판정이 여전히 다르다
+          : r.auto?.serviceId && r.auto.serviceId !== r.serviceId ? `다름 — 고정 유지 검토함(자동: ${svcById.get(r.auto.serviceId)?.name || r.auto.serviceId})`
+          : r.auto?.serviceId ? '같음' : '자동 판정 없음';
         lines.push(csvLine([g.corpNames.get(m.corp) || m.corp || '(법인 미지정)', s?.path || '', s?.name || '(미지정)', gl?.name || '', s ? (s.tier ?? '') : '', s?.owner || '',
-          m.kind === 'vm' ? 'VM' : '베어메탈', maskName(m, admin, !!allowed), pubKey(m.key, !!allowed), KEY_KIND[m.keyKind] || m.keyKind || '', SRC[r.src] || r.src, r.via || r.reason || '', drift,
+          m.kind === 'vm' ? 'VM' : '베어메탈', maskName(m, admin, !!allowed), pubKey(m.key, keyMask(admin, !!allowed)), KEY_KIND[m.keyKind] || m.keyKind || '', SRC[r.src] || r.src, r.via || r.reason || '', drift,
           m.powered === true ? '켜짐' : m.powered === false ? '꺼짐' : '모름', m.usage?.cpuPct ?? '', m.usage?.memPct ?? '', m.cores ?? '', m.memGB ?? '', m.kind === 'vm' ? (m.storageGB ?? '') : '',
-          m.faults == null ? '' : m.faults, m.kind !== 'vm' ? '' : m.backup === undefined ? '해당 없음' : (m.backup === null ? '모름' : (BACKUP[m.backup] || m.backup)), m.host || '', m.kind === 'vm' ? m.ip : '']));
+          m.faults == null ? '' : m.faults, m.kind !== 'vm' ? '' : m.backup === undefined ? '해당 없음' : (m.backup === null ? '모름' : (Object.hasOwn(BACKUP, m.backup) ? BACKUP[m.backup] : '모름')), m.host || '', m.kind === 'vm' ? m.ip : '']));
       }
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');
       res.setHeader('Content-Disposition', `attachment; filename="svc-inventory-${todayStamp()}.csv"`);
@@ -892,7 +1051,9 @@ export function registerSvcInventory(api) {
   });
 
   // ── 쓰기 연산 하나로 ──
-  api.post('/tools/svc-inventory/op', writeRole, toolsPerm, textFields('op', 'corp'), async (req, res) => {
+  // 8차 F4: 글자로 받는 칸 전부 — 객체 · 배열이면 '[object Object]' · 'DB,X' 규칙으로 저장되거나 500 이었다(재현). 웹 본문은 이 칸을 모두 글자로 보낸다.
+  // 8차 보강 A9: 목록 밖 칸(keys 원소 · key · expect · expectAuto …)의 `{"toString":1}` 이 String() · Number() 에서 던져 500 이었다 — 자기 속성 함정을 지운다(그 뒤 각 검사가 거른다)
+  api.post('/tools/svc-inventory/op', writeRole, toolsPerm, textFields('op', 'corp', 'prefix', 'path', 'name', 'value', 'id', 'serviceId', 'entryId', 'label', 'kind', 'match', 'globalId', 'owner', 'note'), (req, _res, next) => { stripCoercionTraps(req.body); next(); }, async (req, res) => {
     try {
       const snap = store.get();
       const user = req.user;
@@ -901,10 +1062,16 @@ export function registerSvcInventory(api) {
       const op = t(b.op);
       const who = user?.username || 'unknown';
       const audit = (target, detail) => logAudit({ user: who, action: `svc-inventory.${op}`, target: String(target || '').slice(0, 200), detail: String(detail || '').slice(0, 900) });
+      // 8차 보강 A7: 디스크 쓰기가 실패해도 변경은 메모리에 반영돼 있다(메모리가 진실 · 저장소가 점점 늘려 다시 저장한다) — '다시 시도하십시오' 라고 하면
+      //   다시 누른 쓰기가 '이미 있습니다' 409 였다. 있는 그대로 알리고 감사에도 남긴다.
       const done = (result) => {
-        if (!flushStore()) return res.status(500).json({ ok: false, reason: '저장에 실패했습니다(디스크 쓰기) — 다시 시도하십시오.' });
+        if (!flushStore()) {
+          try { logAudit({ user: who, action: 'svc-inventory.save-failed', target: op, detail: '변경은 반영됐지만 디스크에 저장하지 못함 — 자동으로 다시 저장을 시도' }); } catch { /* 감사 실패는 응답을 바꾸지 않는다 */ }
+          return res.status(500).json({ ok: false, applied: true, error: 'saveFailed', reason: '변경은 반영됐지만 디스크에 저장하지 못했습니다 — 자동으로 다시 저장을 시도합니다. 그 전에 포탈이 재시작되면 이 변경은 사라집니다(다시 누르지 마십시오).', rev: storeRev(), result });
+        }
         return res.json({ ok: true, rev: storeRev(), result });
       };
+      if (unsafeCorpId(t(b.corp))) return res.status(400).json({ ok: false, reason: '쓸 수 없는 법인 id 입니다.' });   // 8차 보강 A8
 
       // 전체 범위 관리자 연산
       // 158회차(재현 — 153회차 N153-3 과 같은 꼴): 연산 표는 **자기 키만**. `FLEET_OPS['constructor']` · 'toString' · 'valueOf' 는 상속된 함수라 참이어서
@@ -923,27 +1090,33 @@ export function registerSvcInventory(api) {
           if (!known) return res.status(409).json({ ok: false, reason: '인벤토리 스냅샷이나 vCenter 등록부를 읽지 못해 등록 해제 여부를 판단할 수 없습니다 — 수집 뒤 다시 시도하십시오.' });
           if (known.has(corp)) return res.status(409).json({ ok: false, reason: '이 vCenter 는 아직 등록돼 있습니다(등록부 또는 인벤토리) — 법인 항목 정리는 등록 해제된 vCenter 에만 씁니다.' });
           const c = getMap().corps[corp] || null;
-          const pinKeys = Object.entries(getPins().pins).filter(([, p]) => p.corp === corp).map(([k]) => k);
+          const pinKeys = Object.entries(peekPins()).filter(([, rec]) => pinFor(rec, corp)).map(([k]) => k);   // 법인별 고정 — 그 법인 고정이 있는 키
           if (!c && !pinKeys.length) return res.status(404).json({ ok: false, reason: '그 법인 항목이 없습니다.' });
-          const counts = { services: c?.services.length || 0, folders: c?.folders.length || 0, folderRules: c?.folderRules.length || 0, aliases: c?.aliases.length || 0, nameRules: c?.nameRules.length || 0, pins: pinKeys.length };
+          const counts = { services: c?.services.length || 0, folders: c?.folders.length || 0, folderRules: c?.folderRules.length || 0, aliases: c?.aliases.length || 0, nameRules: c?.nameRules.length || 0, bmFolderRules: c?.bmFolderRules?.length || 0, pins: pinKeys.length };   // bmFolderRules: 8차 F6(지우면서 확인창에 안 보였다)
           if (b.dry === true) return res.json({ ok: true, result: { corp, counts } });
           // 화면이 본 개수와 지금 개수가 다르면 지우지 않는다(미리보기 뒤 다른 법인을 골랐거나 그 사이 바뀜 — 반증 7)
+          // 8차 보강 A12: 미리보기 개수(expect) 없이는 지우지 않는다 — 예전에는 빠지면(API 직접 호출) 대조 없이 지웠다
+          if (!b.expect || typeof b.expect !== 'object' || Array.isArray(b.expect)) return res.status(400).json({ ok: false, reason: '먼저 미리보기(dry)로 지울 개수를 확인하고 그 개수(expect)를 보내십시오.', result: { counts } });
           if (b.expect && typeof b.expect === 'object' && Object.keys(counts).some((k) => Number(b.expect[k]) !== counts[k])) return res.status(409).json({ ok: false, reason: '지울 개수가 미리보기와 다릅니다 — 다시 확인하십시오.', result: { counts } });
-          if (c) { const r1 = mutateMap((d) => { delete d.corps[corp]; return { result: {} }; }); if (!r1.ok) return res.status(r1.status).json({ ok: false, reason: r1.error }); }
+          if (c) { const r1 = mutateMap((d) => { delete d.corps[corp]; return { result: {} }; }); if (!r1.ok) return res.status(r1.status).json({ ok: false, reason: r1.error, ...codeOf503(r1) }); }
+          const purgedPins = pinKeys.map((k) => [k, pinFor(peekPins()[k], corp)]);   // 8차 보강 A11
           if (pinKeys.length) {
-            const r2 = mutatePins((d) => { for (const k of pinKeys) delete d.pins[k]; return { result: {} }; });
-            if (!r2.ok) return res.status(r2.status).json({ ok: false, reason: `법인 항목은 지웠지만 고정 정리에 실패했습니다 — ${r2.error}` });
+            const r2 = mutatePins((d) => { for (const k of pinKeys) setPinRec(d, k, withoutPin(d.pins[k], corp)); return { result: {} }; });   // 다른 법인 고정은 남긴다
+            if (!r2.ok) return res.status(r2.status).json({ ok: false, reason: `법인 항목은 지웠지만 고정 정리에 실패했습니다 — ${r2.error}`, ...codeOf503(r2) });
           }
-          audit(corp, `등록 해제된 vCenter 의 법인 항목 정리 ${JSON.stringify(counts)}`);
+          audit(corp, `등록 해제된 vCenter 의 법인 항목 정리 ${JSON.stringify(counts)}${prevPinsText(purgedPins)}`);
           return done({ corp, counts });
         }
         if (op === 'store.reset') {
           if (!storeLoadError()) return res.status(409).json({ ok: false, reason: '저장소가 정상입니다 — 초기화할 것이 없습니다.' });
-          const r = resetCorrupt(); audit('service-map', `손상본 보존: ${r.moved.join(', ') || '(없음)'}`);
-          return res.json({ ok: r.ok, rev: storeRev(), result: r });
+          const r = resetCorrupt(); audit('service-map', `손상본 보존: ${r.moved.join(', ') || '(없음)'}${r.notMoved ? ` · 옮기지 못해 초기화하지 않음: ${r.notMoved.join(', ')}` : ''}${!r.ok && !r.notMoved ? ' · 빈 저장소를 디스크에 쓰지 못함(자동 재시도)' : ''}`);
+          // 반증 N3: 문구는 실제로 한 일(moved · notMoved)대로 — 옮기지 못한 손상본은 그대로 두고 초기화하지 않는다
+          if (r.notMoved) return res.status(500).json({ ok: false, error: 'preserveFailed', reason: `손상본(${r.notMoved.join(', ')})을 옮기지 못해 그 파일은 초기화하지 않았습니다 — 파일 권한 · 디스크를 확인한 뒤 다시 하십시오.`, rev: storeRev(), result: r });
+          if (!r.ok) return res.status(500).json({ ok: false, applied: true, error: 'saveFailed', reason: `손상본을 보존했고(${r.moved.join(', ') || '없음'}) 빈 저장소로 바꿨지만 디스크에 쓰지 못했습니다 — 자동으로 다시 저장을 시도합니다.`, rev: storeRev(), result: r });
+          return res.json({ ok: true, rev: storeRev(), result: r });
         }
         const r = mutateMap((d) => fleetOp(d, b));
-        if (!r.ok) return res.status(r.status).json({ ok: false, reason: r.error });
+        if (!r.ok) return res.status(r.status).json({ ok: false, reason: r.error, ...codeOf503(r) });
         // 되돌릴 근거를 남긴다(7차 반증 6): 수정은 바꾸기 전 값(before) · 삭제는 지운 이름과 연결이 풀린 법인 서비스 수
         audit(b.id || b.name || op, JSON.stringify({ name: b.name, tier: b.tier, owner: b.owner, value: b.value,
           ...(r.result?.before ? { before: r.result.before } : {}), ...(op === 'global.remove' ? { removedName: r.result?.name, unlinked: r.result?.unlinked } : {}) }).slice(0, 600));
@@ -952,17 +1125,23 @@ export function registerSvcInventory(api) {
 
       // 이하 법인 연산 — 쓰기 범위 확인('조회 밖 404 → 쓰기 밖 403')
       const deny = corpWriteAccess(user, snap, b.corp);
-      if (deny) return res.status(deny.status).json({ ok: false, error: deny.status === 403 ? 'forbidden' : 'not_found', reason: deny.reason });
+      if (deny) return res.status(deny.status).json({ ok: false, error: deny.status === 403 ? 'forbidden' : 'not_found', reason: deny.reason, ...codeOf503(deny) });
       const corp = t(b.corp);
       if (storeLoadError()) return res.status(503).json({ ok: false, error: 'registryUnreadable', reason: '저장소를 읽지 못해 쓰기를 막았습니다.' });
 
+      // 8차 F3: 물리서버 폴더 규칙을 만들고 바꾸는 것(미리보기 포함 — 임의 경로의 서버 수 · 분포)은 물리서버 폴더 도구 접근이 있는 계정만. 지우기는 막지 않는다(정리는 늘 가능하게).
+      if ((op === 'bmrule.add' || op === 'bmrule.update') && !userToolAllowed(user, 'bm-folders')) return res.status(403).json({ ok: false, error: 'forbidden', reason: '물리서버 폴더(Bare Metal Server) 도구 권한이 없어 물리서버 폴더 규칙을 만들거나 바꿀 수 없습니다.' });
       // v2.987 물리서버 폴더 규칙 미리보기 — 만들기 전에 그 폴더(하위 포함) 베어메탈이 지금 어느 서비스에 있는지 센다(만들면 옮겨 갈 구성원을 사람이 보고 누르게).
-      if (op === 'bmrule.add' && b.dry === true) {
+      // 8차 보강 A12: 추가는 화면이 미리 본 개수(expect: { members, kept })와 지금 개수를 대조한다 — 미리 본 뒤 그 폴더의 서버가 바뀌었으면 409
+      let bmRuleJudgedRev = '';
+      const wantExpect = op === 'bmrule.add' && b.dry !== true && b.expect && typeof b.expect === 'object' && !Array.isArray(b.expect);
+      if ((op === 'bmrule.add' && b.dry === true) || wantExpect) {
         // 저장과 같은 정리(cleanFolderPath)를 거친 경로로 센다 — 끝의 '\\' · 공백이 다른 미리보기를 만들지 않게(2차 반증 4)
         const cp = cleanFolderPath(b.prefix);
         if (cp.error || !cp.value) return res.status(400).json({ ok: false, reason: cp.error || '물리서버 폴더를 지정하십시오.' });
         const p = cp.value;
-        const { g, inv } = await inventoryFor(req, snap);
+        const { g, inv, st: previewSt } = await inventoryFor(req, snap);
+        bmRuleJudgedRev = previewSt.rev;   // 반증 N5: 미리보기를 낸 세대 — 추가가 그 세대에서 쓰이는지 대조한다
         const placed = bmFolderMapOf(g.members);
         if (!placed) return res.status(503).json({ ok: false, error: 'registryUnreadable', reason: '물리서버 폴더 저장소를 읽지 못해 배치를 모릅니다.' });
         const from = new Map(); let n = 0; let kept = 0;
@@ -974,18 +1153,20 @@ export function registerSvcInventory(api) {
           const k = r?.src === 'pin' ? `pin:${r.serviceId}` : (r?.serviceId || '');
           from.set(k, (from.get(k) || 0) + 1);
         }
-        return res.json({ ok: true, result: { prefix: p, members: n, kept, from: [...from].map(([k, c]) => (k.startsWith('pin:') ? { serviceId: k.slice(4), pinned: true, n: c } : { serviceId: k || null, n: c })) } });
+        if (b.dry === true) return res.json({ ok: true, result: { prefix: p, members: n, kept, from: [...from].map(([k, c]) => (k.startsWith('pin:') ? { serviceId: k.slice(4), pinned: true, n: c } : { serviceId: k || null, n: c })) } });
+        if (Number(b.expect.members) !== n || Number(b.expect.kept) !== kept) return res.status(409).json({ ok: false, reason: `미리 본 뒤 그 폴더의 서버가 바뀌었습니다(미리 본 ${Number(b.expect.members) || 0}대 · 지금 ${n}대) — 다시 확인하십시오.`, result: { members: n, kept } });
       }
       if (corpOp) {
-        const r = mutateMap((d) => corpOp(d, { ...b, corp }));
-        if (!r.ok) return res.status(r.status).json({ ok: false, reason: r.error });
+        if (bmRuleJudgedRev && _beforePinsWrite) await _beforePinsWrite();
+        const r = mutateMap((d) => (bmRuleJudgedRev && storeRev() !== bmRuleJudgedRev ? { error: '그 사이 서비스 인벤토리가 바뀌었습니다 — 다시 확인하십시오.', status: 409 } : corpOp(d, { ...b, corp })));
+        if (!r.ok) return res.status(r.status).json({ ok: false, reason: r.error, ...codeOf503(r) });
         // 서비스를 지우면 그 서비스를 가리키는 고정도 지운다(구성원은 미지정으로 — 자동 규칙이 있으면 그쪽으로).
-        let pinsRemoved = 0;
+        let pinsRemoved = 0; const prevList = [];
         if (op === 'service.remove') {
-          const rp = mutatePins((d) => { for (const [k, p] of Object.entries(d.pins)) if (p.corp === corp && p.serviceId === r.result.removed) { delete d.pins[k]; pinsRemoved += 1; } return { result: {} }; });
-          if (!rp.ok) return res.status(rp.status).json({ ok: false, reason: `서비스는 지웠지만 고정 정리에 실패했습니다 — ${rp.error}` });
+          const rp = mutatePins((d) => { for (const k of Object.keys(d.pins)) { const p = pinFor(d.pins[k], corp); if (p && p.serviceId === r.result.removed) { prevList.push([k, p]); setPinRec(d, k, withoutPin(d.pins[k], corp)); pinsRemoved += 1; } } return pinsRemoved ? { result: {} } : { noop: true }; });
+          if (!rp.ok) return res.status(rp.status).json({ ok: false, reason: `서비스는 지웠지만 고정 정리에 실패했습니다 — ${rp.error}`, ...codeOf503(rp) });
         }
-        audit(corp, `${op} ${JSON.stringify({ id: b.id, name: b.name, path: b.path, prefix: b.prefix, kind: b.kind, match: b.match, value: b.value, serviceId: b.serviceId, globalId: b.globalId, enabled: b.enabled, moveUp: b.moveUp === true || undefined, keepAlias: Array.isArray(b.keepAlias) ? b.keepAlias.slice(0, 2) : undefined, from: r.result?.from }).slice(0, 600)}${pinsRemoved ? ` · 고정 ${pinsRemoved}건 정리` : ''}`);
+        audit(corp, `${op} ${JSON.stringify({ id: b.id, name: b.name, path: b.path, prefix: b.prefix, kind: b.kind, match: b.match, value: b.value, serviceId: b.serviceId, globalId: b.globalId, enabled: b.enabled, moveUp: b.moveUp === true || undefined, keepAlias: Array.isArray(b.keepAlias) ? b.keepAlias.slice(0, 2) : undefined, from: r.result?.from }).slice(0, 600)}${pinsRemoved ? ` · 고정 ${pinsRemoved}건 정리${prevPinsText(prevList)}` : ''}`);
         return done({ ...r.result, ...(pinsRemoved ? { pinsRemoved } : {}) });
       }
 
@@ -999,7 +1180,7 @@ export function registerSvcInventory(api) {
         const g = await gather(snap, map.settings.tagCategory || '');
         const corpOfKey = new Map(g.members.map((m) => [m.key, m.corp]));
         // 범위 계정은 베어메탈 키를 토큰으로 받았다 — 이 법인 구성원·고정 키 안에서만 되돌린다(R7). 되돌리지 못한 키는 건너뛴다.
-        const resolveKey = keyResolverFor(!!scopedVcenterIds(user, snap), [...g.members.filter((m) => m.corp === corp).map((m) => m.key), ...Object.entries(peekPins()).filter(([, p]) => p?.corp === corp).map(([k]) => k)]);
+        const resolveKey = keyResolverFor(keyMask(isAdminDetailUser(user), !!scopedVcenterIds(user, snap)), [...g.members.filter((m) => m.corp === corp).map((m) => m.key), ...Object.entries(peekPins()).filter(([, rec]) => pinFor(rec, corp)).map(([k]) => k)]);
         const keys = rawKeys.map(resolveKey).filter(Boolean);
         const unresolved = rawKeys.length - keys.length;
         // '고정 유지' 는 지금의 자동 판정을 함께 적는다 — 자동 판정이 다른 서비스로 바뀌면 다시 드리프트로 묻는다(5차 반증 R8).
@@ -1009,64 +1190,86 @@ export function registerSvcInventory(api) {
         //   지우기가 다른 구성원이 쓰는 고정을 지웠다. 화면 판정이 틀려도 서버가 마지막에 막는다).
         const onlyIfUnused = op === 'pins.clear' && b.onlyIfUnused === true;
         const needNow = op === 'pins.review' || (op === 'pins.clear' && (b.onlyIfRedundant === true || onlyIfUnused));
-        const invNow = needNow ? (await inventoryFor(req, snap)).inv : null;
+        const invRes = needNow ? await inventoryFor(req, snap) : null;
+        const invNow = invRes ? invRes.inv : null;
+        const judgedRev = invRes ? invRes.st.rev : '';   // 8차 보강 A10: 이 세대의 판정으로 정했다 — 쓰는 순간 세대가 다르면 409(입력 수집에 양보가 들어오면 경합이 된다)
         const autoNow = invNow ? invNow.resolved : null;
         const usedPinKeys = new Set();
-        if (onlyIfUnused) for (const m of g.members) { const rr = autoNow.get(m.key); if (rr?.src === 'pin') usedPinKeys.add(rr.pinKey || m.key); }
+        // 법인별 고정: 이 법인 구성원이 이 법인 고정으로 쓰는 키만(다른 법인 구성원이 같은 키의 자기 법인 고정을 쓰는 것은 이 법인 고정과 무관하다)
+        if (onlyIfUnused) for (const m of g.members) { if (m.corp !== corp) continue; const rr = autoNow.get(m.key); if (rr?.src === 'pin') usedPinKeys.add(rr.pinKey || m.key); }
         const expectAuto = op === 'pins.review' && b.expectAuto && typeof b.expectAuto === 'object' && !Array.isArray(b.expectAuto)
           ? Object.fromEntries(Object.entries(b.expectAuto).slice(0, LIMITS.pinBatch).map(([k, v]) => [resolveKey(t(k)), v]).filter(([k]) => k)) : null;
-        let changed = 0; let skipped = unresolved; let stale = 0; let aliasRemoved = 0;
+        let changed = 0; let skipped = unresolved; let stale = 0; let aliasRemoved = 0; let unknown = 0;   // unknown: 자동 판정 확인 안 됨(8차 F1)
+        const prevList = [];   // 8차 보강 A11: 지우거나 덮어쓴 고정의 이전 값
         // 키 등급이 오른 구성원은 고정이 낮은 등급 키(별칭)에 있을 수 있다(5차 R15) — 쓰는 김에 새 키로 옮긴다(읽기 경로는 쓰지 않는다).
         const aliasOf = new Map(g.members.filter((m) => m.corp === corp && m.aliasKeys?.length).map((m) => [m.key, m.aliasKeys]));
         // 새 키에 고정이 없으면 옛 키 고정을 새 키로 옮긴다(소속 그대로). 새 키에 고정이 있을 때 옛 키 고정을 지우는 범위는 연산이 정한다(7차 반증 3):
         //   'all' — 고정 지정·지우기(사람이 이 구성원의 소속을 새로 정했다 · 지우기는 옛 키가 되살아나지 않게) · 'dup' — 고정 유지(같은 서비스인 중복만 —
         //   서비스가 다른 충돌은 '옛 키로 저장된 고정' 카드에서 사람이 고른다). 지운 개수는 결과·감사에 남긴다.
+        // 법인별 고정: 이 법인 고정만 옮기고 지운다(같은 키의 다른 법인 고정은 그대로 — pinFor · withPin · withoutPin)
+        // 반증 C3: withPin 이 상한(16)을 넘어 뺀 잠든 다른 법인 고정도 이전 값으로 감사에 남긴다
+        const putPin = (d, k, e) => { const before = pinEntries(d.pins[k]); d.pins[k] = withPin(d.pins[k], corp, e); const keep = new Set(pinEntries(d.pins[k]).map(([c]) => c)); for (const [c, p] of before) if (c !== corp && !keep.has(c)) prevList.push([k, p]); };
         const moveAlias = (d, k, mode) => {
           for (const a of aliasOf.get(k) || []) {
-            const pa = d.pins[a]; if (pa?.corp !== corp) continue;
-            if (!d.pins[k]) { d.pins[k] = { ...pa }; delete d.pins[a]; continue; }
-            if (mode === 'all' || pa.serviceId === d.pins[k].serviceId) { delete d.pins[a]; aliasRemoved += 1; }
+            const pa = pinFor(d.pins[a], corp); if (!pa) continue;
+            const cur = pinFor(d.pins[k], corp);
+            if (!cur) { putPin(d, k, pa); setPinRec(d, a, withoutPin(d.pins[a], corp)); continue; }
+            if (mode === 'all' || pa.serviceId === cur.serviceId) { prevList.push([a, pa]); setPinRec(d, a, withoutPin(d.pins[a], corp)); aliasRemoved += 1; }
           }
         };
-        const aliasPinOf = (d, k) => { for (const a of aliasOf.get(k) || []) if (d.pins[a]?.corp === corp) return d.pins[a]; return null; };
+        const aliasPinOf = (d, k) => { for (const a of aliasOf.get(k) || []) { const pa = pinFor(d.pins[a], corp); if (pa) return pa; } return null; };
+        if (_beforePinsWrite) await _beforePinsWrite();
         const r = mutatePins((d) => {
           // 서비스 존재는 쓰는 순간 다시 본다 — 위의 확인과 이 쓰기 사이(입력 수집 await)에 서비스가 지워지면 없는 서비스를 가리키는 고정이 남았다(7차 반증 5)
+          if (judgedRev && storeRev() !== judgedRev) return { error: '그 사이 서비스 인벤토리가 바뀌었습니다 — 새로 고쳐 다시 확인하십시오.', status: 409 };
           if (op === 'pins.set' && !(peekMap().corps[corp]?.services || []).some((x) => x.id === serviceId)) return { error: '대상 서비스가 그 사이 지워졌습니다 — 새로 고쳐 다시 고르십시오.', status: 409 };
           for (const k of keys) {
             if (op === 'pins.set') {
               // 살아 있는 구성원이고 그 법인 것이어야 한다(법인을 넘는 지정 금지 — 법인 귀속이 없는 서버는 통합 서버 인벤토리에서 먼저 정한다).
               if (corpOfKey.get(k) !== corp) { skipped += 1; continue; }
+              // 8차 보강(법인별 고정 — A6 을 대체): 이 법인 고정만 넣거나 바꾼다. 같은 키의 다른 법인 고정은 잠든 채 남는다(예전: 덮어써서 귀속이 돌아오면 그 법인의
+              //   지정이 사라졌다 · 막으면 범위 계정끼리 풀 수 없었다). 바꾼 이 법인 고정의 이전 값은 감사에 남긴다.
+              const was = pinFor(d.pins[k], corp);
+              if (was) prevList.push([k, was]);
               moveAlias(d, k, 'all');
-              d.pins[k] = { serviceId, corp, by: who, at: Date.now(), reviewed: false }; changed += 1;
+              putPin(d, k, { serviceId, by: who, at: Date.now(), reviewed: false }); changed += 1;
             } else {
               // 고칠지 먼저 정하고(건너뛰는 키는 옛 키도 건드리지 않는다 — 7차 반증 3 둘째 절) 그다음 옮기거나 지운다
               // onlyIfUnused 는 그 키의 고정만 본다(옛 키로 되짚어 가면 그 구성원이 지금 쓰는 옛 키 고정을 지울 수 있다)
-              const p0 = d.pins[k] || (onlyIfUnused ? null : aliasPinOf(d, k));
-              if (!p0 || p0.corp !== corp) { skipped += 1; continue; }
+              const p0 = pinFor(d.pins[k], corp) || (onlyIfUnused ? null : aliasPinOf(d, k));
+              if (!p0) { skipped += 1; continue; }
               const cur = autoNow?.get(k);
               if (op === 'pins.clear') {
-                if (b.onlyIfRedundant === true && !(cur?.src === 'pin' && cur.redundant)) { stale += 1; continue; }
+                if (b.onlyIfRedundant === true && !(cur?.src === 'pin' && cur.redundant)) { stale += 1; if (cur?.auto?.unchecked) unknown += 1; continue; }
                 if (onlyIfUnused && usedPinKeys.has(k)) { stale += 1; continue; }
                 moveAlias(d, k, 'all');
-                delete d.pins[k]; changed += 1;
+                { const cur = pinFor(d.pins[k], corp); if (cur) prevList.push([k, cur]); }
+                setPinRec(d, k, withoutPin(d.pins[k], corp)); changed += 1;
               } else {
+                // 자동 판정을 확인하지 못했으면(태그 · 물리서버 폴더를 못 읽음) '고정 유지' 를 적지 않는다 — 모르는 판정을 검토한 값으로 남기지 않게(8차 F1)
+                if (cur?.auto?.unchecked) { stale += 1; unknown += 1; continue; }
                 const now = cur?.auto?.serviceId ?? null;
                 if (expectAuto && Object.prototype.hasOwnProperty.call(expectAuto, k) && (expectAuto[k] ?? null) !== now) { stale += 1; continue; }
                 moveAlias(d, k, 'dup');
                 // 항목은 동결된 지금 값이다 — 고치지 않고 새 객체로 바꿔 넣는다(6차 8 — mutatePins 는 바뀐 키만 정리한다)
-                d.pins[k] = { ...d.pins[k], reviewed: true, reviewedAuto: now }; changed += 1;
+                // 반증 N2: 이 법인 고정만 고친다(예전 꼴 `{ ...d.pins[k] }` 는 다른 법인 대표 고정을 고칠 수 있었다)
+                d.pins[k] = withPin(d.pins[k], corp, { ...pinFor(d.pins[k], corp), reviewed: true, reviewedAuto: now }); changed += 1;
               }
             }
           }
+          if (!changed && stale && unknown === stale) return { error: '자동 판정을 확인하지 못했습니다(태그 · 물리서버 폴더 · 스캔 대역 · vCenter 폴더 경로 가운데 윗 순위 입력을 읽지 못함) — 읽힌 뒤 새로 고쳐 다시 하십시오.', status: 409 };
           if (!changed && stale) {
             return { error: op === 'pins.review' ? '자동 판정이 화면과 달라졌습니다 — 새로 고쳐 다시 확인하십시오.'
               : onlyIfUnused ? '지금 판정에 쓰는 고정이라 지우지 않았습니다 — 다른 구성원의 소속입니다(새로 고쳐 다시 확인하십시오).'
                 : '지금은 불필요한 고정이 아닙니다(자동 판정이 바뀜) — 새로 고쳐 다시 확인하십시오.', status: 409 };
           }
-          return { result: { changed, skipped, ...(stale ? { stale } : {}), ...(aliasRemoved ? { aliasRemoved } : {}) } };
+          const result = { changed, skipped, ...(stale ? { stale } : {}), ...(unknown ? { unknown } : {}), ...(aliasRemoved ? { aliasRemoved } : {}) };
+          if (!changed && !aliasRemoved) return { noop: true, result };   // 8차 보강 A15: 바꾼 것이 없으면 세대를 올리지 않는다
+          return { result };
         });
-        if (!r.ok) return res.status(r.status).json({ ok: false, reason: r.error });
-        audit(corp, `${op} ${changed}건${serviceId ? ` → ${serviceId}` : ''}${skipped ? ` · 건너뜀 ${skipped}(다른 법인·없는 키)` : ''}${stale ? ` · 그대로 둠 ${stale}` : ''}${aliasRemoved ? ` · 옛 키 고정 ${aliasRemoved}건 함께 지움` : ''} · ${keys.slice(0, 20).join(',')}`);
+        if (!r.ok) return res.status(r.status).json({ ok: false, reason: r.error, ...codeOf503(r) });
+        if (r.noop) return res.json({ ok: true, rev: storeRev(), result: r.result });
+        audit(corp, `${op} ${changed}건${serviceId ? ` → ${serviceId}` : ''}${skipped ? ` · 건너뜀 ${skipped}(다른 법인·없는 키)` : ''}${stale ? ` · 그대로 둠 ${stale}` : ''}${aliasRemoved ? ` · 옛 키 고정 ${aliasRemoved}건 함께 지움` : ''}${prevPinsText(prevList)} · 키 ${keys.slice(0, 20).join(',')}${keys.length > 20 ? ` 외 ${keys.length - 20}` : ''}`);   // 반증 N6 · B1: 이전 값을 먼저(상한에 잘리지 않게) · 그다음 바뀐 키 목록
         return done(r.result);
       }
 
@@ -1076,7 +1279,7 @@ export function registerSvcInventory(api) {
       // (옛 키 서비스를 남기려면 화면이 그 서비스로 pins.set 을 보낸다 — 그때 moveAlias 가 옛 키를 정리한다).
       if (op === 'pins.rekey') {
         const g = await gather(snap, getMap().settings.tagCategory || '');
-        const hideKeys = !!scopedVcenterIds(user, snap);
+        const hideKeys = keyMask(isAdminDetailUser(user), !!scopedVcenterIds(user, snap));   // 8차 F5 — 'bm' · 'fl' · ''
         const corpMembers = g.members.filter((m) => m.corp === corp && m.aliasKeys?.length);
         let only = null;
         if (Array.isArray(b.keys)) {
@@ -1086,34 +1289,39 @@ export function registerSvcInventory(api) {
           if (!only.size) return res.status(400).json({ ok: false, reason: '대상이 없습니다(새로 고쳐 다시 고르십시오).' });
         }
         const keepNew = only && b.keepNew === true;
-        let moved = 0; let dropped = 0; let conflicts = 0; let otherCorp = 0;
+        let moved = 0; let dropped = 0; let conflicts = 0; const prevList = [];
         const r = mutatePins((d) => {
           for (const m of corpMembers) {
             if (only && !only.has(m.key)) continue;
             for (const a of m.aliasKeys) {
-              const p = d.pins[a]; if (!p || p.corp !== corp) continue;
-              const cur = d.pins[m.key];
-              // 새 키 고정이 다른 법인 것(법인 불일치 — 판정이 쓰지 않는다)이면 '이미 있음' 으로 보고 이 법인 고정을 지우지 않는다(6차 반증 F6)
-              if (cur && cur.corp !== corp) { otherCorp += 1; continue; }
+              // 법인별 고정: 이 법인 고정만 옮긴다(같은 키의 다른 법인 고정은 그대로 · 6차 반증 F6 의 '다른 법인 새 키 고정' 은 이제 막히지 않는다 — 나란히 둔다)
+              const p = pinFor(d.pins[a], corp); if (!p) continue;
+              const cur = pinFor(d.pins[m.key], corp);
               if (cur && cur.serviceId !== p.serviceId && !keepNew) { conflicts += 1; continue; }
-              if (cur) dropped += 1; else { d.pins[m.key] = { ...p }; moved += 1; }
-              delete d.pins[a];
+              if (cur) { dropped += 1; prevList.push([a, p]); } else {
+                // 반증 4회차(C3 와 같은 꼴): 상한을 넘어 빠지는 잠든 다른 법인 고정도 감사에
+                const before = pinEntries(d.pins[m.key]); d.pins[m.key] = withPin(d.pins[m.key], corp, p); moved += 1;
+                const keep = new Set(pinEntries(d.pins[m.key]).map(([c]) => c)); for (const [c, x] of before) if (c !== corp && !keep.has(c)) prevList.push([m.key, x]);
+              }
+              setPinRec(d, a, withoutPin(d.pins[a], corp));
             }
           }
-          return { result: { moved, dropped, ...(conflicts ? { conflicts } : {}), ...(otherCorp ? { otherCorp } : {}) } };
+          const result = { moved, dropped, ...(conflicts ? { conflicts } : {}) };
+          return !moved && !dropped ? { noop: true, result } : { result };   // 8차 보강 A15
         });
-        if (!r.ok) return res.status(r.status).json({ ok: false, reason: r.error });
-        audit(corp, `옛 키 고정 ${moved}건을 새 키로 옮김${dropped ? ` · 새 키에 이미 있던 ${dropped}건은 옛 키만 지움${keepNew ? '(충돌 — 새 키 유지 선택)' : ''}` : ''}${conflicts ? ` · 서비스가 다른 ${conflicts}건은 건너뜀` : ''}${otherCorp ? ` · 새 키가 다른 법인에 고정된 ${otherCorp}건은 건너뜀` : ''}`);
+        if (!r.ok) return res.status(r.status).json({ ok: false, reason: r.error, ...codeOf503(r) });
+        if (r.noop) return res.json({ ok: true, rev: storeRev(), result: r.result });
+        audit(corp, `옛 키 고정 ${moved}건을 새 키로 옮김${dropped ? ` · 새 키에 이미 있던 ${dropped}건은 옛 키만 지움${keepNew ? '(충돌 — 새 키 유지 선택)' : ''}` : ''}${conflicts ? ` · 서비스가 다른 ${conflicts}건은 건너뜀` : ''}${prevPinsText(prevList)}`);
         return done(r.result);
       }
 
       if (op === 'ghosts.prune') {
-        const { inv } = await inventoryFor(req, snap);
+        const { inv, st: judgedSt } = await inventoryFor(req, snap);
         const ghostKeys = new Set(inv.queues.ghosts.filter((x) => x.corp === corp).map((x) => x.key));
-        const hideKeys = !!scopedVcenterIds(user, snap);   // R7 — 범위 계정에는 토큰으로 보이고 토큰으로 받는다
+        const hideKeys = keyMask(isAdminDetailUser(user), !!scopedVcenterIds(user, snap));   // R7 — 범위 계정에는 토큰으로 보이고 토큰으로 받는다 · 비관리자는 fl: 만(8차 F5)
         // dry 는 앞 GHOST_PRUNE_MAX 건의 키만 준다(6차 8 — 받는 쪽 상한과 같다). 그보다 많으면 total 로 알리고 화면이 '다시 누르면 다음' 을 안내한다.
         // 가린 판본은 보이는 키 순으로 자른다(v2.990 — 고정 저장 순서를 싣지 않는다)
-        if (b.dry === true) return res.json({ ok: true, result: { keys: visibleKeyOrder([...ghostKeys], isAdminDetailUser(user), hideKeys).slice(0, GHOST_PRUNE_MAX).map((k) => pubKey(k, hideKeys)), total: ghostKeys.size, max: GHOST_PRUNE_MAX, held: inv.queues.ghostsHeld.filter((x) => x.corp === corp).length } });
+        if (b.dry === true) return res.json({ ok: true, result: { keys: visibleKeyOrder([...ghostKeys], isAdminDetailUser(user), hideKeys === 'bm', (k) => pubKey(k, hideKeys)).slice(0, GHOST_PRUNE_MAX).map((k) => pubKey(k, hideKeys)), total: ghostKeys.size, max: GHOST_PRUNE_MAX, held: inv.queues.ghostsHeld.filter((x) => x.corp === corp).length } });
         const resolveGhost = keyResolverFor(hideKeys, [...ghostKeys]);
         // 화면이 미리 본 **키**와 지금 유령의 교집합만 지운다(5차 R11 · 3차 반증 3 — 개수만 비교하면 확인창에 없던 키가 끼어 지워졌다. insights fleet/prune 과 같은 방식).
         // 옛 화면(키 없이 개수만 · 아무것도 없이)도 받는다: expect 는 정수만, 다르면 409.
@@ -1128,10 +1336,16 @@ export function registerSvcInventory(api) {
           if (!Number.isInteger(b.expect)) return res.status(400).json({ ok: false, reason: 'expect 는 정수여야 합니다.' });
           if (b.expect !== ghostKeys.size) return res.status(409).json({ ok: false, reason: `유령 고정 수가 미리 본 것(${b.expect})과 지금(${ghostKeys.size})이 다릅니다 — 새로 고쳐 다시 확인하십시오.` });
         }
-        let removed = 0;
-        const r = mutatePins((d) => { for (const k of targets) if (d.pins[k]) { delete d.pins[k]; removed += 1; } return { result: { removed, skipped } }; });
-        if (!r.ok) return res.status(r.status).json({ ok: false, reason: r.error });
-        audit(corp, `유령 고정 ${removed}건 정리(판정 보류 제외)${skipped ? ` · 미리 본 뒤 유령이 아니게 된 ${skipped}건 건너뜀` : ''}`);
+        let removed = 0; const prevList = [];
+        if (_beforePinsWrite) await _beforePinsWrite();
+        const r = mutatePins((d) => {
+          if (storeRev() !== judgedSt.rev) return { error: '그 사이 서비스 인벤토리가 바뀌었습니다 — 새로 고쳐 다시 확인하십시오.', status: 409 };   // 반증 N5: 판정 세대 대조
+          for (const k of targets) { const p = pinFor(d.pins[k], corp); if (p) { prevList.push([k, p]); setPinRec(d, k, withoutPin(d.pins[k], corp)); removed += 1; } }   // 이 법인 고정만
+          return removed ? { result: { removed, skipped } } : { noop: true, result: { removed, skipped } };   // 8차 보강 A15
+        });
+        if (!r.ok) return res.status(r.status).json({ ok: false, reason: r.error, ...codeOf503(r) });
+        if (r.noop) return res.json({ ok: true, rev: storeRev(), result: r.result });
+        audit(corp, `유령 고정 ${removed}건 정리(판정 보류 제외)${skipped ? ` · 미리 본 뒤 유령이 아니게 된 ${skipped}건 건너뜀` : ''}${prevPinsText(prevList)}`);
         return done(r.result);
       }
 
@@ -1148,10 +1362,11 @@ export function registerSvcInventory(api) {
           // 라벨은 그 DataCenter 의 모든 vCenter 에 걸린다 — 그 vCenter 전부에 쓰기 범위가 있어야 한다.
           const vcsOfDc = Object.entries(getDatacenterAssign() || {}).filter(([, d]) => t(d) === dc).map(([v]) => t(v));
           const outside = vcsOfDc.filter((v) => !inUserWriteScope(user, snap, v));
-          if (outside.length) return res.status(403).json({ ok: false, error: 'forbidden', reason: `이 DataCenter 의 다른 법인 ${outside.length}곳에 쓰기 범위가 없어 라벨을 정할 수 없습니다(라벨은 DataCenter 공용).` });
+          // 8차 보강 A17: 개수를 싣지 않는다 — 조회 밖 법인 수(같은 DataCenter)를 알려 줬다
+          if (outside.length) return res.status(403).json({ ok: false, error: 'forbidden', reason: '이 DataCenter 의 다른 법인 가운데 쓰기 범위가 없는 곳이 있어 라벨을 정할 수 없습니다(라벨은 DataCenter 공용).' });
         }
         const r = setScanRangeLabel(entry.id, b.label, { datacenterId: t(entry.datacenterId) });
-        if (!r.ok) return res.status(r.status).json({ ok: false, reason: r.reason });
+        if (!r.ok) return res.status(r.status).json({ ok: false, reason: r.reason, ...codeOf503(r) });
         audit(corp, `스캔 엔트리 ${entry.id} 라벨 '${t(b.label).slice(0, 128)}'`);
         _inputRev += 1;   // 라벨은 입력이다 — 다음 조회가 (진행 중 수집 뒤에) 새로 모은다
         return res.json({ ok: true, rev: storeRev(), result: { entryId: entry.id } });

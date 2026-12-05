@@ -109,24 +109,43 @@ export function logAudit(opts = {}, ...rest) {
       ip: opts.ip || '',
     };
   }
+  try { appendLines(auditLine(opts, new Date().toISOString()), 1); } catch { /* best effort */ }
+}
+
+/** 감사 한 줄(정제 · 칸 상한 — logAudit · logAuditMany 공용). */
+function auditLine(opts, at) {
   const { user = 'unknown', action, target = '', detail = '', ip = '', xff = '' } = opts || {};
-  try {
-    // `xff`(선택): 로그인 경로가 남기는 X-Forwarded-For 원문(판정에 쓰지 않는 참고값). 비어 있으면 키를 싣지 않는다.
-    const xffStr = auditIpClip(auditStr(xff));
-    const line = JSON.stringify({
-      at: new Date().toISOString(),
-      user: auditStr(user) || 'unknown',
-      action: auditStr(action),
-      target: auditClip(auditStr(target)),
-      detail: auditClip(auditStr(detail)),
-      ip: auditIpClip(auditStr(ip)),
-      ...(xffStr ? { xff: xffStr } : {}),
-    }) + '\n';
-    fs.mkdirSync(path.dirname(FILE), { recursive: true });
-    fs.appendFileSync(FILE, line, { mode: 0o600 });
-    ensurePerms();
-    maybeTrim();
-  } catch { /* best effort */ }
+  // `xff`(선택): 로그인 경로가 남기는 X-Forwarded-For 원문(판정에 쓰지 않는 참고값). 비어 있으면 키를 싣지 않는다.
+  const xffStr = auditIpClip(auditStr(xff));
+  return JSON.stringify({
+    at,
+    user: auditStr(user) || 'unknown',
+    action: auditStr(action),
+    target: auditClip(auditStr(target)),
+    detail: auditClip(auditStr(detail)),
+    ip: auditIpClip(auditStr(ip)),
+    ...(xffStr ? { xff: xffStr } : {}),
+  }) + '\n';
+}
+function appendLines(text, n) {
+  fs.mkdirSync(path.dirname(FILE), { recursive: true });
+  fs.appendFileSync(FILE, text, { mode: 0o600 });
+  ensurePerms();
+  maybeTrim(n);
+}
+
+/**
+ * v3.77.0(스냅샷 보류 결정 2 — 사용자 '결정 1 2 3 권장안대로 구현해줘'): 한 요청이 여러 건을 바꿀 때 **건마다 한 줄**을 남긴다 —
+ *   줄마다 logAudit 을 부르면 줄마다 동기 append(+ 500줄마다 파일 전체를 읽는 정리)라 2,000건이면 이벤트 루프를 막는다.
+ *   여기서는 줄을 모아 **한 번에** 쓰고 정리 셈은 줄 수만큼 올린다(정리는 많아야 한 번). 같은 시각(at)을 찍어 한 요청의 줄임을 밝힌다.
+ *   오용 감지(req 를 넘김)는 logAudit 하나에만 있다 — 여기는 옵션 객체 배열만 받는다(아니면 그 줄을 건너뛴다).
+ * @param {object[]} list logAudit 과 같은 옵션 객체들
+ */
+export function logAuditMany(list) {
+  const xs = Array.isArray(list) ? list.filter((o) => o && typeof o === 'object' && !(o.headers && o.method)) : [];
+  if (!xs.length) return;
+  const at = new Date().toISOString();
+  try { appendLines(xs.map((o) => auditLine(o, at)).join(''), xs.length); } catch { /* best effort */ }
 }
 
 // mode 옵션은 신규 생성 시에만 적용되므로, 프로세스당 1회 0600을 보장한다(append 핫패스 보호).
@@ -140,8 +159,9 @@ function ensurePerms() {
 // 카운터는 프로세스 메모리라, 자동 업그레이드로 재시작이 잦은 환경에서 재시작 사이 500건 미만이면
 // 트림이 영영 안 돌아 파일이 MAX를 넘어 계속 자란다 — 첫 append 시 1회는 무조건 트림을 시도한다.
 let appendsSinceTrim = 499;
-function maybeTrim() {
-  if (++appendsSinceTrim < 500) return;
+function maybeTrim(n = 1) {
+  appendsSinceTrim += n;
+  if (appendsSinceTrim < 500) return;
   appendsSinceTrim = 0;
   try {
     const lines = fs.readFileSync(FILE, 'utf8').split('\n').filter(Boolean);

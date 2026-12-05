@@ -45,6 +45,8 @@
 - (보안 잔여 11-27 추가) 번들 런타임 해시는 두 채널 대조 · 런타임 보안 하한은 별도 필드 · 자동 업그레이드는 런타임을 바꾸지 않는다(G4)
 - (보안 잔여 11-27 추가) pyportal 허브 인바운드 수신 — 단계마다 전체 시한 · 자리는 스레드 전에 · 되찾기는 연결 단위 누계(L12)
 - (server/CLAUDE.md 에서 옮김 2026-11-27) 7b · 8a · 8b 서버 불변조건 요약 원문
+- (2026-12-01 루트 CLAUDE.md 에서 이동) 의존성 잔여 수용 — CI `npm audit --omit=dev` 는 critical 만 차단 · d3-color · exceljs→uuid · vitest 수용 근거
+- (2026-12-04 server/src/svcmon/CLAUDE.md 에서 이동) XLSX 사전 점검 — JSZip 이 읽는 항목 집합 그대로 · 병합 표기 문법 · 유효성 검사 안 읽음 · 시트 이름 로컬 머리말 · 로드 하나
 
 ## 본문
 
@@ -884,3 +886,8 @@
   미인증 큰 본문(`HUB_PREAUTH_MAX_BODY`)은 읽기 전에 거절하고 연결을 닫는다('본문 일괄 drain' 의 예외 — 연결을 닫으므로 desync 없음).
   남긴 것: 빠른 실제 요청을 reclaim_after 보다 자주 보내는 연결(운영 환산 64칸 ≈ 11 req/s 이상 — 추정) · 로그인 내부자(계정 여럿) · 여러 출발지 동시 공격 — 앞단 프록시 · 출발지 상한의 일 ·
   stdlib 헤더 상한(연결당 약 6.5MB — 1회차 N-4, 범위 밖) · 운영 비율(10 · 10 · 5초 · 64칸) · 800ms RTT 정상 클라이언트 오인율 실측 없음(시험은 1/10 축소 비율).
+
+- **의존성 잔여 수용**(2026-12-01 루트 CLAUDE.md 에서 원문 그대로 이동 — 크기 상한): CI(`ci.yml`)의 `npm audit` 는 **critical 만 차단**(v2.478)이고 **`--omit=dev` 기준**이다. 잔여 수용 항목 — 웹 high `d3-color`(3d-force-graph·react-simple-maps·recharts 경유. v2.500 에서 색 문자열이 **전부 프론트 상수**임을 재확인했다: `Topology3D` COLOR 맵·`WorldMap` 상수·`sInfo.color` 계열, 서버 응답에 color 필드 없음 → 외부 입력 도달 불가. override 강제는 지도·차트 회귀 위험이 실익보다 크다), 서버 moderate `exceljs→uuid`(exceljs 는 `uuid.v4` 만 사용 — CVE 는 v3/v5/v6 의 `buf` 인자 경계검사). 개발·빌드 전용 잔여는 v2.500 의 비파괴 `npm audit fix` 로 11→6 건이 됐고, 남은 critical 은 **dev 전용 `vitest`**(Vitest UI 서버가 열려 있을 때만 성립 — `@vitest/ui` 미설치·`--ui` 미사용. 수정본은 4.1.11+ 로 2.1.9 에서 두 메이저 점프라 미적용). 새 critical 이 뜨면 PR 이 막히니 `npm audit --omit=dev` 로 먼저 확인.
+
+- **XLSX 사전 점검**(2026-12-04 `server/src/svcmon/CLAUDE.md` 에서 원문 그대로 이동 — 크기 상한 · 154회차 `full154`): 점검은 JSZip 이 읽는 항목 집합 그대로(`formats.js zipCentral` — 선언 개수 불일치 · 밀린 offset 은 거부) · 병합 표기는 XML 문법대로 읽고 못 읽으면 거부 · 유효성 검사는 `ignoreNodes` 로 읽지 않는다(exceljs 가 병합 · 유효성 범위를 칸마다 전개 — 6KB 파일로 OOM 재현).
+  159회차(`full159`): 시트 이름은 **로컬 머리말 · Unicode Path** 로도 본다(JSZip 의 이름) · 로드는 `loadXlsxValues` 하나(이름 정의 · `cols` 안 읽음 · 행 번호 확인).

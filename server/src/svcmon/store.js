@@ -16,6 +16,7 @@
  * 보안: 원자적 쓰기 + 로드 손상 보존, host/url SSRF 가드, 경로/호스트 화이트리스트.
  */
 
+import { isIP } from 'node:net';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { config } from '../config.js';
@@ -192,7 +193,8 @@ export function validateEndpoint({ host, url }) {
     return reason ? `URL 차단: ${reason}` : null;
   }
   if (!host || !SAFE_HOST.test(host) || host.startsWith('-')) return '호스트 형식이 올바르지 않습니다.';
-  const reason = ssrfBlockReason(`http://${host}/`);
+  // 설정 연동 1회차 C11(재현): IPv6 리터럴을 대괄호 없이 URL 에 넣어 형식 오류 → '호스트 차단' 으로 잘못 말했다.
+  const reason = ssrfBlockReason(isIP(host) === 6 ? `http://[${host}]/` : `http://${host}/`);
   return reason ? `호스트 차단: ${reason}` : null;
 }
 
@@ -275,6 +277,9 @@ function cleanTest(data, existing = null, { endpoints = true } = {}) {
  * 수정 경로(updateTarget)는 기존 값을 **승계**한다 — 손으로 호스트를 고쳐도 출처가 남아야 다음 감지가 '주소 변경' 으로 다시 묻는다.
  * 화이트리스트·길이 상한은 여기 하나다(키를 늘리면 이 함수만 고친다 — 저장 후 재로드 키 집합이 같아야 한다).
  */
+/** goneOff(설정 연동이 끈 표지)만 지운 출처 사본. */
+function clearGoneOff(o) { const n = { ...o }; delete n.goneOff; return n; }
+
 export function cleanOrigin(o) {
   if (!o || typeof o !== 'object' || Array.isArray(o)) return undefined;
   const key = text(o.key, 200);
@@ -287,6 +292,10 @@ export function cleanOrigin(o) {
     host: text(o.host, 253) || undefined,
     port,
     corp: text(o.corp, 80) || undefined,
+    // 설정 연동 1회차 C1 · C13: 등록 때 주소의 스킴 · 경로 접두사와 담당 엣지(via — 중앙 직접이면 '-')도 남긴다 — 그것만 바뀐 설정을 '연동' 으로 놓쳤다.
+    scheme: /^[a-z][a-z0-9+.-]{0,9}$/.test(text(o.scheme, 10).toLowerCase()) ? text(o.scheme, 10).toLowerCase() : undefined,
+    basePath: typeof o.basePath === 'string' ? text(o.basePath, 200) : undefined,
+    via: typeof o.via === 'string' && text(o.via, 64) ? text(o.via, 64) : undefined,
     syncedAt: num(o.syncedAt, 0, Number.MAX_SAFE_INTEGER, undefined),
     gone: num(o.gone, 0, Number.MAX_SAFE_INTEGER, undefined),
     // 사라짐 처리 때 설정 연동이 **켜져 있던 대상을 중지**했으면 1 — 다시 나타나 적용하면 다시 켠다(사람이 꺼 둔 것은 켜지 않는다).
@@ -538,6 +547,15 @@ export function updateTarget(id, data, opts = {}) {
   if (i < 0) return null;
   // opts.origin 은 설정 연동(svcmon/settingsSync.js)만 넘긴다 — 라우트(/targets/:id)는 data 만 넘기므로 출처를 바꿀 수 없다.
   const next = cleanTarget(data, dbx.targets[i], Object.prototype.hasOwnProperty.call(opts, 'origin') ? { origin: opts.origin } : {});
+  // 반증 N3: text('') 는 이전 값을 돌려줘 담당 엣지를 비울 수 없었다 — 설정 연동 적용(담당 → 중앙)만 opts.clearAgent 로 지운다(라우트 data 로는 못 연다).
+  if (opts.clearAgent === true) delete next.agent;
+  // 반증 재확인 R2-N5~N7: 사람이 사용/중지를 고른 시각(humanToggleAt) — **대상에** 남긴다(시험 판정 trialTick 이 읽는다). 메모리에 미뤄 둔 취소는
+  //   재시작에 사라지고 · 상한에 밀리고 · 뒤의 조작을 덮었다. 라우트 호출(opts.origin 없음)에서 사용 여부가 **실제로** 바뀔 때만(수정 창은 enabled 를 늘 싣는다).
+  const prevT = dbx.targets[i];
+  if (prevT.humanToggleAt) next.humanToggleAt = prevT.humanToggleAt;
+  if (!Object.prototype.hasOwnProperty.call(opts, 'origin') && data && Object.prototype.hasOwnProperty.call(data, 'enabled') && (next.enabled !== false) !== (prevT.enabled !== false)) next.humanToggleAt = Math.max(Date.now(), (Number(prevT.humanToggleAt) || 0) + 1);
+  // 설정 연동 1회차 S9(재현): 사라짐 처리가 남긴 '다시 나타나면 켠다'(goneOff)는 사람이 사용/중지를 바꾸면 끝난다(사람이 마지막).
+  if (!Object.prototype.hasOwnProperty.call(opts, 'origin') && data && Object.prototype.hasOwnProperty.call(data, 'enabled') && next.origin?.goneOff) next.origin = clearGoneOff(next.origin);
   // 26회차 F4 · 27회차 D-6 교훈: 수정은 **키(구분 · 경로 · 이름)를 바꿀 때만** 견준다(이미 있던 중복 두 대가 사용/중지 · 주소 수정까지 잠기지 않게)
   if (dupKey(next) !== dupKey(dbx.targets[i])) dupTargetCheck(dbx, next, dbx.targets[i]);
   ensureFolderPath(dbx, next.kind, next.path);   // 실패 시 기존 대상을 덮어쓰지 않는다
@@ -585,17 +603,23 @@ export function updateTest(targetId, testId, data) {
  * @returns {{changed:number, unchanged:number, missing:string[], agents:string[], targetIds:string[]}}
  *   agents = 바뀐 대상의 담당 엣지(배정 동기화 대상) · targetIds = 실제로 바뀐 대상(점검만 바뀐 대상 포함)
  */
-export function setEnabledMany({ targets = [], tests = [], enabled } = {}) {
+export function setEnabledMany({ targets = [], tests = [], enabled, human = false, now = Date.now() } = {}) {
   const on = enabled === true;
   const dbx = load();
   const byId = new Map(dbx.targets.map((x) => [x.id, x]));
   const out = { changed: 0, unchanged: 0, missing: [], agents: [], targetIds: [] };
   const touched = new Set();
+  let marked = 0;
   for (const id of new Set((Array.isArray(targets) ? targets : []).map((v) => String(v ?? '').trim()).filter(Boolean))) {
     const tg = byId.get(id);
     if (!tg) { out.missing.push(id); continue; }
+    // 반증 재확인 R2-N5~N7: 사람(라우트 · human:true)이 대상의 사용/중지를 고르면 — 바뀌지 않았어도(이미 켜진 대상에 '사용') 고른 것이다 — 시각을 대상에 남긴다.
+    //   시험(system)이 켜고 끄는 호출은 남기지 않는다. 시험 판정은 이 시각이 시험 시작 뒤면 사람이 고른 상태를 두고 멈춘다(trial.trialTick).
+    //   반증 재확인 R3-N2: 대상마다 **늘 커지게**(벽시계가 뒤로 가도 앞 값보다 1ms 뒤) — 시험은 시작 때 값과 '바뀌었나' 로 견준다.
+    if (human) { tg.humanToggleAt = Math.max(Number(now) || Date.now(), (Number(tg.humanToggleAt) || 0) + 1); marked += 1; }
     if ((tg.enabled !== false) === on) { out.unchanged += 1; continue; }
     tg.enabled = on; out.changed += 1; touched.add(tg);
+    if (tg.origin?.goneOff) tg.origin = clearGoneOff(tg.origin);   // 1회차 S9
   }
   for (const p of (Array.isArray(tests) ? tests : [])) {
     const tg = byId.get(String(p?.targetId ?? '').trim());
@@ -606,7 +630,7 @@ export function setEnabledMany({ targets = [], tests = [], enabled } = {}) {
   }
   for (const tg of touched) { out.targetIds.push(tg.id); if (String(tg.agent || '').trim()) out.agents.push(String(tg.agent).trim()); }
   out.agents = [...new Set(out.agents)];
-  if (out.changed) save();
+  if (out.changed || marked) save();
   return out;
 }
 
@@ -622,7 +646,8 @@ export function deleteTest(targetId, testId) {
 }
 
 /** 대상 동일성 — 한 폴더 안에서는 이름이 식별자다(CSV 행 그룹핑과 같은 키). */
-const dupKey = (t) => `${t.kind} ${t.path} ${t.name.toLowerCase()}`;
+// 설정 연동 1회차 S12(재현): 구분자가 공백이라 '…\\서울 법인'+'idrac-01' 과 '…\\서울'+'법인 idrac-01' 이 같은 키였다 — 이름 · 경로에 못 쓰는 제어 문자로.
+const dupKey = (t) => `${t.kind}\u0001${t.path}\u0001${t.name.toLowerCase()}`;
 /** 단건 추가 · 수정의 중복 검사(26회차 F4) — 자기 자신(self)은 뺀다. 대량 등록(planBulkTargets)과 같은 키. */
 function dupTargetCheck(dbx, t, self) {
   const k = dupKey(t);

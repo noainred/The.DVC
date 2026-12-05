@@ -24,6 +24,8 @@ import { getRunSettings, saveRunSettings, settingsLoadError, serverRunSettings }
 import { startRun, listRuns, getRun, activeRunFor, closeRun, serverBusy, runsLoadError } from '../../veeam/run/runs.js';
 import { dispatchOp, authStopOf } from '../../veeam/run/dispatch.js';
 import { pendingView } from '../../veeam/run/edgeOps.js';
+import { codeOf503 } from '../../util/persistent503.js';
+import { demoRunServers, demoRunMatch, isDemoVbrId, DEMO_NO_SEND } from '../../mock/demo/backupRun.js';   // v3.75.0 데모 B&R(mock · 등록 서버 없는 vCenter)
 
 const adminOnly = requireRole('admin');
 const toolsPerm = requirePerm('tools');
@@ -77,8 +79,14 @@ export function runShownTo(req, run, allowed) {
 export const portalRecordShownTo = (req, rec) => !!rec && (!isDemoGuest(req?.user) || isDemoVeeamServerId(rec.serverId));
 
 export function vcRunState(vc, vms, req) {
-  const servers = serversFor(req, vc.id);   // enabled · 등록 순서 · 비밀 없음 · 데모 계정은 데모 서버만
-  const m = servers.length ? veeamMatchFor(vc, vms, req) : { known: false, match: null };
+  const all = serversForVcenter(vc.id);   // enabled · 등록 순서 · 비밀 없음
+  // v3.75.0 데모(mock): 사람이 등록한 B&R 이 없는 목 vCenter 는 데모 서버('데모 Veeam') + 배지와 같은 데모 대조(mock/demo/backupRun.js) — 보내기는 planFor 가 막는다.
+  //   데모 서버를 낼지는 **전체 등록부**로 판정한다(사람 서버가 있는 vCenter 를 데모로 꾸미지 않는다).
+  const demo = demoRunServers(all, vc);
+  // 보안 잔여 11-27 L7: 데모 계정은 사람이 등록한 서버를 받지 않는다(serversFor 와 같은 판정 — 통합 v3.79 병합).
+  const registered = isDemoGuest(req?.user) ? all.filter((d) => isDemoVeeamServerId(d.id)) : all;
+  const servers = registered.length ? registered : demo;
+  const m = demo.length ? demoRunMatch(vc, vms) : servers.length ? veeamMatchFor(vc, vms, req) : { known: false, match: null };
   const st = getRunSettings();
   const hostName = veeamHostFor(vc, { manual: st.hosts[vc.id] || '', aliasHosts: m.match?.aliasHosts || [] });
   const rows = new Map();
@@ -98,8 +106,9 @@ export function planFor(req) {
   if (ids.length > MAX_BACKUP_VMS) return { error: `한 번에 ${MAX_BACKUP_VMS}대까지 요청할 수 있습니다.`, status: 400 };
   const mode = b.mode === 'portal' ? 'portal' : 'quick';
   const unprotected = b.unprotected === 'skip' ? 'skip' : 'portal';
-  if (registryLoadError()) return { error: 'Veeam 서버 등록부를 읽지 못해 보낼 곳을 정할 수 없습니다 — 설정 › Veeam 백업 서버에서 확인하세요.', status: 503 };
-  if (settingsLoadError()) return { error: '백업 실행 설정 파일을 읽지 못했습니다 — 백업 실행 설정을 다시 저장하세요.', status: 503 };
+  // code — 지속 503 표지(랙 15회차 P15-1)
+  if (registryLoadError()) return { error: 'Veeam 서버 등록부를 읽지 못해 보낼 곳을 정할 수 없습니다 — 설정 › Veeam 백업 서버에서 확인하세요.', status: 503, code: 'registryUnreadable' };
+  if (settingsLoadError()) return { error: '백업 실행 설정 파일을 읽지 못했습니다 — 백업 실행 설정을 다시 저장하세요.', status: 503, code: 'settingsUnreadable' };
   const snap = store.get();
   const byId = new Map((snap?.vms || []).map((v) => [v.id, v]));
   const picked = [];
@@ -122,6 +131,7 @@ export function planFor(req) {
   const plan = planBackup(items, { mode, unprotected });
   if (!plan.groups.length) return { plan, vcs, mode, error: '보낼 VM 이 없습니다 — 고른 VM 이 전부 건너뜀입니다(아래 사유).', status: 400 };
   for (const g of plan.groups) {
+    if (isDemoVbrId(g.serverId)) return { plan, vcs, mode, error: DEMO_NO_SEND, status: 409 };   // v3.75.0 데모 서버 — 미리보기까지만(실행은 보내지 않는다)
     const busy = serverBusy(g.serverId);   // 실행 기록 + 관리 작업(빼기·삭제 — v2.819)
     if (busy) return { plan, vcs, mode, error: busy.reason || `Veeam 서버 '${g.serverName}' 로 진행 중인 요청이 있습니다(${busy.id}) — 끝난 뒤 다시 요청하세요.`, status: 409, ...(busy.id ? { runId: busy.id } : {}) };
     const srv = getServerWithSecret(g.serverId);
@@ -155,7 +165,7 @@ api.get('/tools/backup-run/vms', toolsPerm, adminOnly, (req, res) => {
   const vcs = vcentersOf(snap);
   const allowed = scopedVcenterIds(req.user, snap);
   const shown = [...vcs.values()].filter((v) => !allowed || allowed.has(v.id));
-  const list = shown.map((v) => ({ id: v.id, name: v.name, linked: serversFor(req, v.id).length > 0 }));
+  const list = shown.map((v) => ({ id: v.id, name: v.name, linked: serversFor(req, v.id).length > 0 || demoRunServers(serversForVcenter(v.id), v).length > 0 }));
   // 데모 판본에서 뺀 서버 수(그 vCenter — 목록이면 보이는 vCenter 전체의 서로 다른 서버). 뺀 것이 없으면 싣지 않는다.
   const demoMaskedOf = (ids) => {
     if (!isDemoGuest(req.user)) return {};
@@ -181,7 +191,7 @@ api.get('/tools/backup-run/vms', toolsPerm, adminOnly, (req, res) => {
     const full = getServerWithSecret(d.id);
     const stop = authStopOf(full);
     return { id: d.id, name: d.name, via: d.agent ? 'edge' : 'central', ...(admin ? { agent: d.agent || '' } : {}), authStopped: !!stop, ...busyFlags(serverBusy(d.id)),
-      repositorySet: !!serverRunSettings(d.id).repositoryId };
+      repositorySet: !!serverRunSettings(d.id).repositoryId, ...(d.demo ? { demo: true } : {}) };
   });
   res.json({ ok: true, vcenters: list, vcenter: { id: vcId, name: s.vc.name }, known: s.known, hostName: s.hostName, jobName: portalJobName(getRunSettings().jobPrefix, s.vc),
     servers, rows, counts, writable, maxVms: MAX_BACKUP_VMS, ...demoMaskedOf([vcId]), ...(registryLoadError() ? { registryUnreadable: true } : {}), ...(settingsLoadError() ? { settingsUnreadable: true } : {}) });
@@ -190,7 +200,7 @@ api.get('/tools/backup-run/vms', toolsPerm, adminOnly, (req, res) => {
 /** 실행 전 미리보기(읽기성 POST — 아무것도 보내지 않는다). 실행과 같은 판정(planFor). 막히는 사유도 미리 말한다. */
 api.post('/tools/backup-run/plan', toolsPerm, adminOnly, (req, res) => {
   const p = planFor(req);
-  if (p.error && !p.plan) return res.status(p.status).json({ ok: false, reason: p.error });
+  if (p.error && !p.plan) return res.status(p.status).json({ ok: false, reason: p.error, ...(p.code ? { code: p.code } : {}) });
   res.json({ ok: true, vms: p.plan.vms, groups: p.plan.groups.map((g) => ({ serverId: g.serverId, serverName: g.serverName, kind: g.kind, vcenterId: g.vcenterId || '', count: g.refs.length,
     jobName: g.kind === 'portal' ? portalJobName(getRunSettings().jobPrefix, p.vcs.get(g.vcenterId) || { id: g.vcenterId }) : '' })), ...sizeTotal(p.plan.vms), ...(p.error ? { blocked: p.error } : {}) });
 });
@@ -198,7 +208,7 @@ api.post('/tools/backup-run/plan', toolsPerm, adminOnly, (req, res) => {
 /** 실행 — 재인증(OTP) + 감사. */
 api.post('/tools/backup-run/backup', toolsPerm, adminOnly, reauth, (req, res) => {
   const p = planFor(req);
-  if (p.error) return res.status(p.status).json({ ok: false, reason: p.error, ...(p.runId ? { runId: p.runId } : {}) });
+  if (p.error) return res.status(p.status).json({ ok: false, reason: p.error, ...(p.code ? { code: p.code } : {}), ...(p.runId ? { runId: p.runId } : {}) });
   const run = startRun(p.plan, { user: req.user?.username || '', vcById: p.vcs, mode: p.mode });
   const n = (h) => p.plan.vms.filter((v) => v.how === h).length;
   logAudit({ user: req.user?.username, action: 'Veeam 백업 실행 요청', target: run.id, detail: `Quick ${n('quick')} · 포탈 전용 잡 ${n('portal')} · 건너뜀 ${n('skip')} — ${p.plan.vms.slice(0, 20).map((v) => v.name).join(', ')}${p.plan.vms.length > 20 ? ` 외 ${p.plan.vms.length - 20}` : ''}`, ip: req.ip });
@@ -235,7 +245,7 @@ api.post('/tools/backup-run/runs/:id/close', toolsPerm, adminOnly, reauth, (req,
   if (!run || !runShownTo(req, run, allowed)) return res.status(404).json({ ok: false, reason: '실행 기록을 찾을 수 없습니다.' });
   if (run.vms.some((v) => !inUserWriteScope(req.user, snap, v.vcenterId))) return res.status(403).json({ ok: false, reason: '조회 전용 범위의 VM 이 들어 있는 실행은 닫을 수 없습니다.' });
   const r = closeRun(run.id, { user: req.user?.username || '' });
-  if (!r.ok) return res.status(r.status).json({ ok: false, reason: r.reason || '닫지 못했습니다.' });
+  if (!r.ok) return res.status(r.status).json({ ok: false, reason: r.reason || '닫지 못했습니다.', ...codeOf503(r) });
   logAudit({ user: req.user?.username, action: 'Veeam 백업 실행 기록 닫기', target: run.id, detail: `VM ${run.vms.length} — 확인 불가 ${r.run.summary?.unknown ?? 0}`, ip: req.ip });
   res.json({ ok: true, run: r.run });
 });

@@ -20,6 +20,7 @@ import { listRegistry } from '../../idrac/registry.js';
 import { allRemoteServers } from '../../collector/remoteInventory.js';
 import { veeamVmViews } from '../../veeam/vmViewProvider.js';
 import { hostChecksOf, vmsByHostOf } from '../../vcenter/hostChecks.js';
+import { maskHostNicMacs } from '../../inventory/nicMacMask.js';   // v3.65 NIC MAC 가림
 
 const invHosts = requirePerm('inv.hosts');
 const READ_MAX = 20_000;   // 재부팅 근거 이벤트 읽기 상한(hostHygiene.js /reboots 와 같다)
@@ -83,10 +84,12 @@ export function registerHostChecks(api) {
     const h = id ? (snap.hosts || []).find((x) => x.id === id) : null;
     if (!h || !inUserScope(req.user, snap, h.vcenterId)) return res.status(404).json({ ok: false, error: '호스트를 찾을 수 없습니다.', reason: '호스트를 찾을 수 없습니다.' });
     const vc = (snap.vcenters || []).find((v) => v.id === h.vcenterId) || null;
+    // v3.65(사용자 2026-12-02 "그 세 곳도 MAC 가려줘"): 비관리자 판본은 물리 NIC MAC 을 싣지 않는다(판정 inventory/nicMacMask.js 하나)
+    const admin = isAdminDetailUser(req.user);
     res.set('Cache-Control', 'no-store').json({
-      ok: true, item: h, generatedAt: snap.generatedAt || null,
+      ok: true, item: admin ? h : maskHostNicMacs(h), generatedAt: snap.generatedAt || null,
       vcenter: vc ? { id: vc.id, name: vc.name || vc.id, version: vc.version || '', location: vc.location || null } : null,
-      admin: isAdminDetailUser(req.user),
+      admin, ...(admin ? {} : { macHidden: true }),
     });
   });
 }

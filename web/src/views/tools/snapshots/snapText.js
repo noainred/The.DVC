@@ -483,3 +483,225 @@ export function holdPlaceText(h, withCluster = true) {
   if (h?.state === 'gone' && h.heldName) parts.push('걸 때의 이름');
   return parts.filter(Boolean).join(' · ');
 }
+
+/**
+ * v3.77.0(보류 결정 3): VM 줄의 보류 단추 상태 — null(단추 없음: 관리자 아님 · 템플릿 · 예외 목록) · 'locked'(쓰기 범위 밖 — 서버 writable:false · 단추 대신 사유) ·
+ *   'change'(보류 중 — 바꾸기 · 풀기) · 'new'(보류 걸기). 쓰기 판정은 서버(snapshotToolView writable — writeScopedVcenterIds)가 한다.
+ */
+export function holdAction(x, isAdmin) {
+  if (!isAdmin || !x || x.skip === 'template' || x.skip === 'exception') return null;
+  if (x.writable === false) return 'locked';
+  return x.hold ? 'change' : 'new';
+}
+
+/**
+ * 반증 r3770b: 보류 창 상태 갱신기 — 지금 열린 창이 **같은 키**일 때만 바꾼다(아니면 그대로).
+ *   저장 중(A 줄)에 다른 줄(B)의 창을 열면, A 의 응답(성공 닫기 · 409 사유 · 거절 사유)이 B 창을 덮어 B 에 적던 것이 사라졌다.
+ *   next 는 값 또는 (지금 창) => 값.
+ */
+export function sameHoldForm(key, next) {
+  return (f) => (f && f.key === key ? (typeof next === 'function' ? next(f) : next) : f);
+}
+
+/**
+ * v3.77.0 보류 쓰기 결과 · 진행 — **구조 재설계**(r3770 ④ · r3770b · 화면 2차 · r3770c · r3770d 가 부분 수정마다 새 결함을 냈다):
+ *   ① 결과(실패 사유)는 **VM 키마다 하나**(여러 건 풀기는 키 ‘*’), 스냅샷 화면(부모)이 갖는다. 창(VM 줄 · 보류 탭 연장)이나 보류 탭의 지역 상태에 두면
+ *      창은 펼친 줄 · 탭 · 다른 줄 창에 따라 안 보이거나 버려지고, 보류 탭은 탭을 옮기면 언마운트돼 사유가 어디에도 남지 않았다(옛 holdFailPlace · 풀기 err).
+ *   ② 보류를 바꾸는 요청은 **화면에 하나씩**(부모의 runHold — 진행 중이면 보류 단추 · 저장 · 풀기를 모두 잠근다 · 탭을 옮겨도 잠김이 남는다).
+ *      동시에 둘을 허용하면 같은 키 창을 닫았다 다시 연 뒤 앞 요청 응답이 새 창을 바꾸고(r3770d D3), 풀기 응답이 다른 확인 줄에 붙었다(D8b).
+ *   보이는 곳: VM 줄(펼치면 창 아래 · 접혀 있어도 신호 칸 ‘보류 저장 실패’) · 보류 탭 목록 위(VM 이름 · vCenter) · 그 밖의 탭에서 표에 안 보이는 VM 은 표 위 한 줄.
+ *   지우는 때: 그 VM 의 창을 열거나 닫음 · 그 키의 요청 시작 · 그 VM 저장 성공 · 그 VM 이 든 풀기 성공 · ‘지우기’(다른 VM 의 동작은 지우지 않는다 — r3770d D5 · D7).
+ */
+/**
+ * 창 밖에 남기는 보류 실패 글 — 409(판이 바뀜)는 서버 사유 그대로(이미 ‘아무것도 바꾸지 않았습니다’ 를 말한다), 그 밖은 무엇이 실패했는지 붙인다(반증 r3770c).
+ *   unsure(재반증 r3770i I3): 결과를 모르면(답을 못 받음 · 5xx — holdStaleAfter) ‘못했습니다’ 라 단정하지 않는다 — 서버가 했을 수 있다.
+ */
+export function holdNoteText(m, code, { release = false, unsure = false } = {}) {
+  if (code === 'hold-changed') return m;
+  if (unsure) return `${release ? '보류를 풀었는지' : '보류를 저장했는지'} 확인하지 못했습니다 — ${m} · 다시 받은 목록에서 지금 상태를 확인해 주세요`;
+  return `${release ? '보류를 풀지 못했습니다' : '보류를 저장하지 못했습니다'} — ${m}`;
+}
+/** 진행 중인 보류 요청이 있을 때 단추 title · 겹친 요청의 거절 사유. */
+export const HOLD_BUSY_TEXT = '다른 보류 요청을 처리하는 중입니다 — 끝난 뒤 다시 눌러 주세요.';
+/**
+ * 진행 중인 보류 요청을 말하는 글 — 부모(SnapshotTool)의 holdBusy 하나에서만 만든다(재반증 r3770f F1~F3).
+ *   r3770e 는 잠긴 이유 글을 ‘이 탭의 확인 줄 · 연장 창이 진행 중인가’(HoldList 지역 상태 ask · ext)로 가렸는데, 그 상태는 탭을 오가면 버려져
+ *   풀기 중에는 아무 글도 없었고(F1) 제가 시작한 연장을 ‘다른 요청’ 이라 했다(F2 · F3 — VM 줄). 무엇이 진행 중인지는 부모만 안다.
+ * @param {{ key: string, name?: string } | null} busy  진행 중인 요청(key ‘*’ = 풀기)
+ * @param {string | null} here  이 글을 보이는 VM 의 키(보류 탭이면 null)
+ */
+export function holdBusyText(busy, here = null) {
+  if (!busy) return '';
+  // r3770g G2 · G3: 풀기는 대상 키(keys)로 ‘이 VM’ 을 가리고, 대상은 이름 · vCenter 로(같은 이름 VM 이 vCenter 마다 있다 — 목 데이터 lb-us-0067 실례)
+  const rel = busy.key === '*';
+  const act = rel || busy.release ? '보류를 푸는 중입니다' : '보류를 저장하는 중입니다';   // r3770k K2: 창에서 0일(풀기)을 보내는 중도 ‘푸는 중’
+  if (here != null && (rel ? (busy.keys || []).includes(here) : busy.key === here)) return `이 VM 의 ${act}`;
+  const who = [busy.name, busy.where].filter(Boolean).join(' · ');   // r3770h H6: 이름이 비어도 vCenter 는 남긴다
+  return who ? `${act}(${who})` : rel ? act : '다른 보류 요청을 처리하는 중입니다';
+}
+/**
+ * 보류 쓰기가 끝난 뒤 그 판을 읽는 목록을 다시 받는 동안의 글(r3770g G1 · r3770h H2 — 받기 전에 다시 열면 옛 판으로 보내 409 가 났다).
+ *   r3770i: ‘보류가 바뀌어’ 는 결과를 모를 때(답 없음) 단정이었다 — 중립으로.
+ */
+export const HOLD_RESYNC_TEXT = '최신 보류 상태를 다시 받는 중입니다';
+/**
+ * 접힌 줄의 결과 표시 글 · 색 — 무엇을 했는지(저장 · 풀기 — 창에서 0일을 고르면 풀기)와 결과(실패 · 확인 필요)를 함께(재반증 r3770j J2).
+ *   결과를 모르면 ‘실패’ 라 하지 않고(r3770i) 빨강이 아닌 노랑으로 — 서버가 했을 수 있다.
+ */
+export const holdChip = (n) => `${n?.release ? '보류 풀기' : '보류 저장'} ${n?.unsure ? '확인 필요' : '실패'}`;
+export const holdChipCls = (n) => (n?.unsure ? 'a' : 'r');
+/**
+ * 보류 쓰기 응답의 뜻 — **판정은 이것 하나**(재반증 r3770j · 구조 재설계). HTTP 상태가 먼저, 본문은 그 안에서만 본다:
+ *   'ok'       2xx + { ok:true }
+ *   'changed'  409 + code 'hold-changed'(판이 바뀜 — 아무것도 바꾸지 않았다 · 우리가 본 판이 옛것)
+ *   'gone'     404(대상이 없음 — 아무것도 바꾸지 않았다 · 우리가 본 목록이 옛것)
+ *   'refused'  그 밖의 4xx(서버 · 앞단이 받지 않았다 — 400 · 403 · 413 · 429 · OTP 등록 403 · 다른 409 …) · 2xx + { ok:false } ·
+ *              503 + code 'holdsUnreadable'(보류 파일을 못 읽어 쓰기 전에 거절 — 라우트 · setHold · releaseHolds 모두 쓰기 앞)
+ *   'unknown'  그 밖 — 5xx(처리 도중 예외는 쓰기 뒤일 수 있다) · 앞단 502 · 504 · JSON 이 아닌 2xx · 답 없음 · 상태 없음
+ *   r3770i 는 본문 모양(ok:false + 사유 글자)으로 ‘안 바뀜’ 을 골라, 사유 칸이 다른 거절(429 { error } · 413 · OTP 403)을 ‘모름’ 으로 읽어 창을 닫고 입력을 버렸고(J1),
+ *   api.js 는 JSON 이 아닌 400 · 409 를 {} 로 돌려줘 changeResult.requireChanged 가 ‘성공’ 으로 읽었다(J4). 상태는 api.sendJsonStatus 가 버리지 않는다.
+ */
+export function holdOutcome(status, data, redirected = false) {
+  if (redirected) return 'unknown';   // r3770k K1: 앞단이 넘긴(3xx) 응답은 이 쓰기의 답이 아니다 — 303 이면 같은 주소의 GET 목록 { ok:true } 이 성공으로 읽혔다
+  const st = Number(status) || 0;
+  const b = data && typeof data === 'object' && !Array.isArray(data) ? data : null;
+  if (st >= 200 && st < 300) return b?.ok === true ? 'ok' : b?.ok === false ? 'refused' : 'unknown';
+  if (st === 409) return b?.code === 'hold-changed' ? 'changed' : 'refused';
+  if (st === 404) return 'gone';
+  if (st >= 400 && st < 500) return 'refused';
+  if (st === 503 && b?.code === 'holdsUnreadable') return 'refused';
+  return 'unknown';
+}
+const HOLD_HTTP_TEXT = Object.freeze({ 403: '권한이 없습니다', 404: '대상을 찾을 수 없습니다', 413: '요청 본문이 너무 큽니다', 429: '요청이 너무 많습니다 — 잠시 뒤 다시 시도해 주세요' });
+const hangul = (v) => (typeof v === 'string' && /[가-힣]/.test(v) ? v.trim().slice(0, 300) : '');
+/** 실패 사유 글 — 사람이 읽을 서버 사유(한글)가 먼저, 없으면 상태로(영문 코드는 괄호에 — ‘forbidden’ 만 보이지 않게). */
+function holdFailMessage(st, b, o) {
+  const said = hangul(b?.reason) || hangul(b?.error);
+  if (said) return said;
+  const code = [b?.code, b?.error, b?.reason].find((v) => typeof v === 'string' && v.trim());
+  const base = HOLD_HTTP_TEXT[st] || (o !== 'unknown' ? '요청이 거절되었습니다' : st >= 200 && st < 300 ? '응답 본문을 읽지 못했습니다' : '서버 · 앞단 오류');
+  return `${base}(HTTP ${st}${code ? ` · ${String(code).trim().slice(0, 60)}` : ''})`;
+}
+/**
+ * 보류 쓰기 하나 — call() 은 api.sendJsonStatus 의 약속({ status, data, redirected }). 성공('ok')이면 본문, 아니면 holdOutcome · status · body 를 단 오류를 던진다.
+ *   답을 받지 못했으면(연결 · 시한 — call 이 던짐) 'unknown', 401(세션 끝 — 인증에서 거절)은 'refused'.
+ *   okShape(본문) — 그 라우트의 성공 모양(재반증 r3770k K1): 2xx + ok:true 라도 모양이 다르면(다른 라우트의 응답) 결과를 모른다.
+ */
+export function holdWrite(call, okShape = () => true) {
+  return Promise.resolve().then(call).then((r) => {
+    const st = Number(r?.status) || 0;
+    let o = holdOutcome(st, r?.data, !!r?.redirected);
+    const odd = o === 'ok' && !okShape(r.data);
+    if (odd) o = 'unknown';
+    if (o === 'ok') return r.data;
+    const b = r?.data && typeof r.data === 'object' && !Array.isArray(r.data) ? r.data : {};
+    const m = r?.redirected ? `요청이 다른 주소로 넘겨졌습니다(HTTP ${st})` : odd ? `예상하지 못한 응답입니다(HTTP ${st})` : holdFailMessage(st, b, o);
+    throw Object.assign(new Error(m), { holdOutcome: o, status: st, body: b });
+  }, (e) => {
+    if (e?.holdOutcome) throw e;
+    const st = Number(e?.status) || 0;
+    const raw = String(e?.message || '').trim().slice(0, 120);
+    throw Object.assign(new Error(st === 401 ? (raw || '세션이 만료되었습니다.') : `응답을 받지 못했습니다${raw ? `(${raw})` : ''}`), { holdOutcome: st === 401 ? 'refused' : 'unknown', status: st, body: {} });
+  });
+}
+/**
+ * 쓰기 실패 뒤에도 우리가 본 판이 옛것일 수 있는가 — 서버가 받지 않았다고 확실한 것('refused')과 겹친 누름('busy' — 보내지 않았다)만 아니다.
+ *   그러면(changed · gone · unknown) 그 키를 다시 받기까지 잠그고 · 열린 창(옛 판)을 닫는다(r3770h H2 · r3770i I2 · I3).
+ *   holdOutcome 이 없는 오류(쓰기 길 밖의 예외)는 모른다 — 다시 받는 쪽이 안전하다.
+ */
+export function holdStaleAfter(e) {
+  const o = e?.holdOutcome || 'unknown';
+  return o !== 'refused' && o !== 'busy';
+}
+/**
+ * 받지 않은 거절이지만 우리가 본 목록의 **표지**가 옛것일 수 있는가(재반증 r3770k K3) — 잠그지도 창을 닫지도 않고 목록만 다시 받는다:
+ *   503 holdsUnreadable(보류 파일을 못 읽음 — 다시 받으면 목록이 ‘못 읽음’ 표지를 보인다) · 403(쓰기 범위 · 역할이 바뀌었을 수 있다 — 다시 받으면 줄의 쓰기 표지가 맞춰진다).
+ *   다시 받은 표지는 줄의 단추와 **열린 창**을 함께 잠근다(holdBlockText — 재반증 r3770l L1: 줄만 잠그면 창의 ‘보류’ 가 같은 거절을 되풀이했다).
+ *   429 · 413 · 400 은 넣지 않는다(목록과 무관 — 429 에 요청을 더 보내지 않게).
+ */
+export function holdRefreshAfter(e) {
+  return e?.holdOutcome === 'refused' && (e.status === 403 || e.status === 503);
+}
+/**
+ * 보류 파일을 못 읽는 동안 보류 목록만 다시 확인하는 간격(재반증 r3770m M1) — 서버는 못 읽은 파일을 주기적으로 다시 읽는데(jsonFileRead READ_RETRY_MS)
+ *   화면은 들어올 때 · ‘다시 받기’ · 보류를 바꾼 뒤에만 목록을 받아, 잠긴 단추가 스스로 풀리지 않았다. 가벼운 조회(보류 목록)만 · 못 읽음인 동안만 다시 받는다.
+ */
+export const HOLD_RECHECK_MS = 30_000;
+const HOLD_BLOCK = Object.freeze({
+  unreadable: '보류 목록 파일을 읽지 못해 지금은 보류를 바꿀 수 없습니다 — 서버가 다시 읽으면 저절로 풀립니다',
+  scope: '쓰기 범위 밖이라 이 VM 의 보류를 바꿀 수 없습니다',
+  off: '지금 받은 목록으로는 이 VM 의 보류를 바꿀 수 없습니다',
+});
+/**
+ * 지금 받은 목록으로는 이 보류를 바꿀 수 없는 이유('' = 바꿀 수 있음) — 재반증 r3770l L1 · L1c.
+ *   보류 파일을 못 읽음(holds.unreadable — 서버가 503 으로 거절) · 쓰기 범위 밖(서버 writable:false — 403) · 이제 바꿀 수 없는 줄(관리자 아님 · 템플릿 · 예외 목록).
+ *   진행 중 잠금(holdBusyText — 끝나면 풀린다)과 다르다: 다시 받은 목록이 바뀌어야 풀린다. 열린 창은 닫지 않고(적던 사유를 지킨다) 이 글로 잠근다.
+ *   VM 줄(‘지금 있는 것’)은 holdAction 과 이것으로 줄 단추 · 창을 함께 판정하고, 보류 탭은 holdRowBlock(이것을 쓴다)으로 줄 · 고르기 · 연장 창 · 풀기 확인 줄을 함께 판정한다.
+ * @param {{ unreadable?: boolean, outOfScope?: boolean, off?: boolean }} s
+ */
+export function holdBlockText({ unreadable = false, outOfScope = false, off = false } = {}) {
+  if (unreadable) return HOLD_BLOCK.unreadable;
+  if (outOfScope) return HOLD_BLOCK.scope;
+  if (off) return HOLD_BLOCK.off;
+  return '';
+}
+/**
+ * 보류 탭 줄 하나로 지금 할 수 있는 것 — 줄 단추(연장… · 풀기) · 고르기 · 연장 창 · 풀기 확인 줄이 **모두 이것 하나로** 판정한다(재반증 r3770m M2 · M3:
+ *   줄은 canWrite · rowWrite · state 로, 창 · 확인 줄은 따로 봐서 다시 받은 줄이 바뀌면 창 · 확인 줄이 줄이 주지 않는 요청을 보냈다 — 스냅샷이 없는 보류의 연장 · 못 읽음 중 풀기).
+ *   연장은 스냅샷이 있는 보류만(줄이 예전부터 그랬다 — 스냅샷 없음 · VM 없음 · 확인 못 함은 풀기만).
+ * @param {object} h  보류 목록 줄(서버 holdRows — state · writable)
+ * @param {{ admin?: boolean, unreadable?: boolean }} o
+ * @returns {{ release: string, extend: string }} 막는 이유('' = 할 수 있음)
+ */
+export function holdRowBlock(h, { admin = false, unreadable = false } = {}) {
+  const base = holdBlockText({ unreadable, outOfScope: h?.writable === false, off: !admin || !h });
+  if (base) return { release: base, extend: base };
+  return { release: '', extend: h.state === 'has' ? '' : `지금 받은 목록에서 이 보류는 ‘${holdStateText(h)}’ 이라 연장하지 않습니다(풀기는 됩니다)` };
+}
+/**
+ * 실패 결과 하나 — 글 · 확인 필요(unknown) · 다시 받기(stale) · 풀기였는가. VM 줄 창 · 보류 탭 연장 · 고른 것 풀기가 모두 이것으로 결과 표에 싣는다(판정 하나).
+ * @param {Error} e  holdWrite 가 던진 오류
+ * @param {{ release?: boolean }} o  풀기(보류 탭 풀기 · 창에서 0일)
+ */
+export function holdFailNote(e, { release = false } = {}) {
+  const o = e?.holdOutcome || 'unknown';
+  const unsure = o === 'unknown';
+  return { text: holdNoteText(String(e?.message || ''), o === 'changed' ? 'hold-changed' : '', { release, unsure }), unsure, stale: holdStaleAfter(e), release: !!release };
+}
+/**
+ * 다시 받기 표: { [VM 키]: { data, holds } } — 값은 ‘이 번호보다 뒤에 시작한 받기가 와야 풀린다’ 는 받기 번호(null = 기다리지 않음).
+ *   data = 스냅샷 목록(VM 줄의 x.hold — 받기 번호 seq) · holds = 보류 목록(보류 탭의 h.at — 받기 번호 hgen).
+ *   r3770h H1: 참 · 거짓으로 두면, 표시한 뒤 · 새 받기가 시작되기 전에 도착한 **앞서 나간 받기**(옛 판)가 표시를 내렸다 — 번호로 가린다.
+ * mark(키들, 지금 번호) 는 둘 다 세우고, done(part, 받기 번호) 는 그 번호가 표시보다 뒤면(성공 · 실패 모두 — 실패면 더 기다려도 오지 않는다) 그 칸을 내린다.
+ */
+export function holdResyncMark(s, keys, at = { data: 0, holds: 0 }) { const o = { ...(s || {}) }; for (const k of keys || []) o[k] = { data: at.data, holds: at.holds }; return o; }
+export function holdResyncDone(s, part, my) {
+  const es = Object.entries(s || {}); if (!es.some(([, v]) => v[part] != null && my > v[part])) return s;
+  const o = {};
+  for (const [k, v] of es) { const n = v[part] != null && my > v[part] ? { ...v, [part]: null } : v; if (n.data != null || n.holds != null) o[k] = n; }
+  return o;
+}
+/** 그 키가 그 목록을 기다리는가. */
+export const holdResyncWaits = (s, key, part) => s?.[key]?.[part] != null;
+/**
+ * 재반증 r3770n N1: 다시 받기 표의 ‘모든 VM 줄’ 칸 — 보류 파일을 못 읽다가 다시 확인으로 읽힌 것을 알면, VM 줄의 보류 표시 · 판(x.hold)은 못 읽던 때 받은
+ *   스냅샷 목록이라(못 읽는 채 서버가 다시 시작하면 보류가 모두 빠져 있다) 그 목록을 새로 받을 때까지 VM 줄 보류를 모두 잠근다. 값은 holdResyncMark 와 같은 받기 번호.
+ */
+export const HOLD_RESYNC_ALL = '*all';
+export function holdResyncMarkAll(s, dataAt) { return { ...(s || {}), [HOLD_RESYNC_ALL]: { data: dataAt, holds: null } }; }
+/** VM 줄(스냅샷 목록의 x.hold)이 그 키의 보류를 다시 받기를 기다리는가 — 그 키의 쓰기 뒤(holdResyncMark) 또는 못 읽음에서 풀린 뒤(holdResyncMarkAll). */
+export const holdDataWaits = (s, key) => holdResyncWaits(s, key, 'data') || holdResyncWaits(s, HOLD_RESYNC_ALL, 'data');
+/** 결과 표 갱신(순수) — note 가 null 이면 그 키를 지운다(없으면 같은 객체 — 상태가 바뀌지 않게). */
+export function holdNotesSet(notes, key, note) {
+  const n = notes || {};
+  if (note == null) { if (!Object.hasOwn(n, key)) return n; const o = { ...n }; delete o[key]; return o; }
+  return { ...n, [key]: note };
+}
+/** 결과 줄 — 여러 건 풀기(‘*’)가 먼저, 그 뒤 VM 마다 ‘이름 · vCenter — 사유’(이름만으로는 다른 vCenter 의 같은 이름 VM 을 가르지 못한다 — r3770d E1). label = ‘지우기’ 의 읽는 이름. */
+export function holdNoteLines(notes) {
+  const es = Object.entries(notes || {});
+  return [...es.filter(([k]) => k === '*'), ...es.filter(([k]) => k !== '*')].map(([k, v]) => {
+    const who = v?.name ? `${v.name}${v.where ? ` · ${v.where}` : ''}` : '';
+    return { key: k, text: who ? `${who} — ${v.text}` : String(v?.text || ''), label: `${who || (k === '*' ? '보류 풀기' : '보류')} 안내 지우기` };
+  });
+}

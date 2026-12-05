@@ -30,6 +30,7 @@ import { registerVeeam } from './admin/veeam.js'; // v2.751: 설정 › 백업 �
 import { registerVeeamEm } from './admin/veeamEm.js'; // v2.788: 설정 › Veeam 백업 서버 › Enterprise Manager
 import { registerUsageAdmin } from './admin/usage.js'; // v2.913: 설정 › 사용자 › 기능 사용 현황
 import { registerSettingsStatus } from './admin/settingsStatus.js'; // v2.916: 설정 메뉴 상태 배지(미설정 · 꺼짐 · 주의 · 새 버전)
+import { registerSecfeed } from './admin/secfeed.js'; // v3.79: 보안 자료 꾸러미(받기 · 가져오기 · 앞 판으로 — 관리자 + 전체 범위)
 
 // 관리자 API 집계 라우터 — v2.285.0 대형 파일 분할.
 // 도메인 구현은 ./admin/*.js 로 이동. ⚠️ register 호출 순서 = 라우트 등록 순서(Express 매칭 순서).
@@ -70,3 +71,4 @@ registerVeeamEm(adminRouter);       // v2.788: Veeam Enterprise Manager 등록·
 registerUsageAdmin(adminRouter);   // v2.913: 기능 사용 현황(조회 · 설정 · 지우기 — 설정 소유자)
 registerSettingsStatus(adminRouter); // v2.916: 설정 메뉴 상태 배지(설정 소유자 · 파일·메모리 값만)
 registerBmAssets(adminRouter);     // v3.45: 물리서버 자산 원장(보증 · 계약) CSV · 펌웨어 기준 지정(관리자 · 전체 범위)
+registerSecfeed(adminRouter);      // v3.79: 보안 자료 꾸러미(설계 docs/design/secfeed-bundle)

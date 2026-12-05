@@ -70,7 +70,7 @@ function touch(b, key, entry) {
  * @param ttlMs   값 유효시간(백스톱)
  * @param compute async () => value
  */
-export async function snapMemo(name, key, ttlMs, compute) {
+export async function snapMemo(name, key, ttlMs, compute, { dropSuperseded = false } = {}) {
   const now = Date.now();
   const b = bucket(name);
   const cur = b.get(key);
@@ -86,11 +86,19 @@ export async function snapMemo(name, key, ttlMs, compute) {
     // 이 계산이 끝났을 때 이미 다른 계산이 이 key 를 차지했으면 덮어쓰지 않는다 — 덮어쓰면
     // 그쪽 in-flight promise 가 사라져 후속 요청이 다시 재계산한다(single-flight 붕괴).
     const s = b.get(key);
+    // 서비스 인벤토리 8차 보강 C단계 반증 1: 계산하는 동안 새 세대가 들어왔으면(쓰기 · 새 스냅샷) 끝난 옛 세대 값은 남기지 않는다 —
+    //   들어올 때는 진행 중이라 축출을 비켜 갔고, 그 뒤 새 세대는 캐시 적중이라 축출이 다시 돌지 않아 옛 응답 한 벌이 남았다(전형 규모 약 6.9MB).
+    //   기다리던 요청은 이 값을 그대로 받는다(약속으로).
+    // ⚠ 재확인 1: '마지막에 시작한 세대' 는 세대가 늘 순서대로 시작한다고 볼 때만 맞다 — 앞서 잡은 스냅샷으로 await 뒤에 부르는 호출부
+    //   (insights fleet-corp 등)는 옛 세대가 뒤에 시작해 새 세대 값을 버렸다. 그래서 **키를 요청 시작에 동기로 만드는 호출부만** 켠다(opt-in).
+    const g = generationOf(key);
+    if (dropSuperseded && g != null && b.latestGen != null && g !== b.latestGen) { if (s && s.promise === promise) b.delete(key); return value; }
     if (!s || s.promise === promise) touch(b, key, { at: Date.now(), value, has: true, promise: null });
     return value;
   })();
   // 진행 중 표시(같은 key 동시 요청이 위에서 promise 에 합류). 이전 값은 있으면 임시 보존.
   evictOtherGenerations(b, key); // v2.580(TUNE-C)
+  if (dropSuperseded && generationOf(key) != null) b.latestGen = generationOf(key);   // 가장 최근에 계산을 시작한 세대(위 완료 처리가 본다 — opt-in 호출부만)
   touch(b, key, { at: now, value: cur ? cur.value : undefined, has: !!cur?.has, promise });
   try {
     return await promise;

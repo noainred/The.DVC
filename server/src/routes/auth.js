@@ -177,7 +177,8 @@ authRouter.post('/login', async (req, res) => {
     ...usageTrackField(user),
     // 서비스 허브 주소는 인증 후에만 — 미인증 응답에 내부 호스트를 노출하지 않는다.
     serviceHubUrl: config.serviceHubUrl || '',
-    scope: (local && local.scope) ? { vcenters: local.scope.vcenters || [], regions: local.scope.regions || [] } : { vcenters: [], regions: [] },
+    // 설정 연동 1회차 P1: 쓰기 범위(writeVcenters)도 — /auth/me(normalizedScope)와 같은 모양. 화면의 '전체 범위' 판정(svcmonAccess)이 로그인 직후에도 쓰기 범위를 본다.
+    scope: (local && local.scope) ? { vcenters: local.scope.vcenters || [], regions: local.scope.regions || [], writeVcenters: Array.isArray(local.scope.writeVcenters) ? local.scope.writeVcenters : [] } : { vcenters: [], regions: [], writeVcenters: [] },
   };
   res.json({ token, user: enriched });
 });

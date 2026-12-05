@@ -7,13 +7,14 @@
 
 import { config } from '../config.js';
 import { withJob } from '../perf/monitor.js'; // v2.498: 스톨 발생 시 '진행 중 작업' 표시(계측 전용)
-import { loadRegistry, correctHpeServiceTag } from './registry.js';
+import { loadRegistry, correctHpeServiceTag, isIdracPollTarget } from './registry.js';
 import { fetchPower, fetchInventory, fetchSensors, fetchSensorCollection, pruneSensorPaths, sensorPathKeyOf } from './redfish.js';
 import { setThermalDetail, setSensorCollection, sensorCollectionStale } from './sensorDetailCache.js'; // v2.659 센서 상세
 import { pushSensorSample, setSensorPollCycle, markSensorPollStart } from './sensorStore.js';
 import { fetchOmeDevices } from './ome.js';
 import { poolSettled } from '../util/pool.js'; // v2.579: 동시성 풀 단일 소스(예전 ome.eachLimited 와 같은 격리 의미)
 import { setOmeDevices, dbKey } from './omeCache.js';
+import { noteIdracPollCycle } from './pollCycle.js'; // v3.74.1: 끝난 정규 주기 요약(leaf — store 가 읽는다)
 import { setInventory, getInventory, inventoryStale, isForcedStale, staleMarkOf } from './invCache.js';
 import { getDb } from './db.js';
 import { describeError } from '../util/errors.js';
@@ -177,7 +178,10 @@ async function pollOnce({ manual = false, only = null, onRefreshed = null, onSer
   if (running) return BUSY; // 고RTT iDRAC 다수에서 한 주기가 간격을 넘겨 폴이 중첩되는 것 방지
   running = true;
   try {
-    return await withJob('idrac.poll', () => pollOnceInner({ manual, only }));
+    const r = await withJob('idrac.poll', () => pollOnceInner({ manual, only }));
+    // v3.74.1(반증 4회차 B): 끝난 정규 주기를 판정 증거로 남긴다(서비스 점검 '전력 수집' 행 — 이 기동에서 폴한 대상만 기대 출처). 던진 주기는 남기지 않는다.
+    noteIdracPollCycle(lastRun);
+    return r;
   } finally {
     running = false;
     // 주기가 도중에 던졌으면 끝을 알리지 못했다 — 경과를 소요로 남겨 '영원히 도는 주기' 로 보이지 않게 한다.
@@ -226,7 +230,7 @@ async function pollOnceInner({ manual = false, only = null, onRefreshed = null, 
     _sensorPathPruneAt = Date.now();
     try { pruneSensorPathCache(registry); } catch { /* 캐시 정리 실패가 폴을 막지 않는다 */ }
   }
-  const servers = registry.filter((s) => s.enabled !== false && s.host && s.username && s.password && !String(s.id).startsWith('mock-')
+  const servers = registry.filter((s) => isIdracPollTarget(s)   // v3.74.1: 판정 하나(서비스 점검 '전력 수집' 행과 같다)
     && (!only || (only.has(String(s.id)) && s.type !== 'ome')));
   // v2.493: 폴 대상에서 제외된 서버를 **이유와 함께** 기록한다. 이전에는 조용히 빠져 lastRun 에
   // 흔적조차 없었다 — 비밀번호 미저장·비활성 서버가 '수집이 멈춘 것' 으로 오해되고, 화면·로그

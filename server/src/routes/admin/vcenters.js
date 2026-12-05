@@ -12,6 +12,8 @@ import { probeRelayPath } from '../../vcenter/relayProbe.js';
 import { adminOnly, fullScopeOnlyWith } from './shared.js';
 import { scopedVcenterIds, writeScopedVcenterIds, isFullReadWriteScope, WRITE_SCOPE_PARTIAL_REASON } from '../../auth/scope.js';
 import { textFields } from '../../util/coercionTrap.js';   // 163회차: 본문 값이 객체 · 배열이면 String()/Number()/.trim() 이 던져 500 이었다 — 400
+import { purgeDemoSeedsIfLive } from '../../mock/demo/purge.js';   // v3.76.0 live 전환 시 데모 시드 정리
+import { ossecReconcileNow } from '../../ossec/supervisor.js';   // v3.78 데이터 원천을 바꾸면 보안 서비스의 길을 바로 다시 본다
 
 /*
  * v2.607 AUTHZ2607-03 — vCenter 등록부는 법인 축이 있다. 예전에는 adminOnly 뿐이라 범위 제한 admin 이 범위 밖
@@ -65,6 +67,10 @@ adminRouter.get('/data-source', adminOnly, (_req, res) => {
 adminRouter.put('/data-source', adminOnly, fleetWideOnly, async (req, res) => {
   const result = setDataSource((req.body || {}).dataSource);
   if (!result.ok) return res.status(result.status === 503 ? 503 : 400).json(result);   // 107회차: 설정 파일 읽기 오류는 503 settingsUnreadable
+  // v3.76.0: live 로 바꿨으면 데모 시드를 바로 걷어 낸다(기다리지 않는다 — 기동 감시가 60초마다 다시 본다 · mock 이면 아무것도 안 함).
+  purgeDemoSeedsIfLive().catch((e) => { console.warn(`[mock] 데모 시드 정리 오류: ${String(e?.message || e).slice(0, 160)}`); });
+  // v3.78: OS 보안 점검 — 데모(mock)면 데모 전용 보안 서비스(자식), live 면 격리 단위 · 설치 필요. 1분을 기다리지 않고 바로 맞춘다(자식 끄기 · 띄우기).
+  try { ossecReconcileNow(); } catch (e) { console.warn(`[ossec] 길 다시 보기 오류: ${String(e?.message || e).slice(0, 160)}`); }
   await store.refresh().catch(() => {});
   res.json({ ...result, overridden: isDataSourceOverridden() });
 });

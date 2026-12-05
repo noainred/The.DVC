@@ -4,7 +4,7 @@
  * 하는 일: 등록된 서버(bm-storage 등록부 — 서버 접속 화면과 같은 목록)에서 **기본 구성 + 디스크**를 읽어 보관하고 보여 준다.
  *  · 읽기는 사람이 누를 때만(한 번에 최대 READ_BATCH_MAX 대 · 동시 READ_CONCURRENCY 대 · **일괄은 하나씩** — 반증 F3) — 주기 수집은 하지 않는다(다음 단계에서 정한다).
  *    일괄은 시작만 하고 돌려준다(라우트 202 — 응답 없는 서버가 섞이면 수 분이 걸린다 · 반증 F4). 진행은 화면 조회(job)로 본다.
- *    서버 단독 비밀번호는 일괄 문(readServer.makeCredGate)을 지난다 — 같은 계정명 · 비밀번호의 N대가 틀린 비밀번호를 N번 보내지 않게(반증 F2).
+ *    서버 단독 비밀번호는 일괄 문(sshaccess/credGate.js makeCredGate — readServer 가 다시 내보낸다)을 지난다 — 같은 계정명 · 비밀번호의 N대가 틀린 비밀번호를 N번 보내지 않게(반증 F2).
  *  · 접속 · 계정 · 비밀은 코어(`sshaccess/readServer.js`)가 한다 — 이 모듈은 명령 묶음(profiles)과 해석 · 보관 · 화면 모양만.
  *  · 엣지가 수집하는 서버는 중앙에서 읽지 않는다(그 엣지 포탈의 같은 화면 — 비밀은 법인 밖으로 나가지 않는다).
  *  · 데모(mock) 서버(mock- id)는 합성 값(데모 화면이 비지 않게) — 사람이 등록한 서버는 mock 모드에서도 실제로 읽는다(bm-storage 와 같은 규칙).
@@ -34,7 +34,7 @@ export function buildView() {
   SI.pruneTo(servers.map((s) => s.id));
   const rows = servers.map((s) => {
     const ef = effectiveAccountOf(s);
-    const r = SI.getResult(s.id);
+    const r = SI.getResult(s.id) || demoResultOf(s);
     return {
       id: s.id, name: s.name || s.host, host: s.host, port: Number(s.port) || 22, corp: t(s.vcenterId, 128), os: s.os === 'windows' ? 'windows' : (s.os === 'linux' ? 'linux' : ''),
       agent: t(s.agent, 64), enabled: s.enabled !== false, demo: isDemoId(s.id), reading: BATCH.has(s.id),
@@ -44,6 +44,18 @@ export function buildView() {
   });
   return { ok: true, servers: rows, limits: { batch: READ_BATCH_MAX, concurrency: READ_CONCURRENCY }, storeError: SI.storeLoadError() || '',
     job: BATCH.view() };
+}
+
+/**
+ * v3.75.0 데모(mock) 서버의 '읽은 적 없음' 대신 보이는 합성 결과 — 그전에는 데모 설치본이 '아직 안 읽음 24' 로 비었고, 데모 계정은 관리자 게이트에 막혀
+ * 읽기 단추를 누를 수도 없었다. 값은 읽기(readOne)가 넣는 것과 같은 합성(demoServerInfo)이고 **보관하지 않는다**(GET 이 파일을 쓰지 않게) —
+ * 사람이 읽기를 누르면 그 결과가 보관돼 이것을 대신한다. 읽은 때는 프로세스 시작 시각에서 서버마다 조금씩 앞(누를 때마다 바뀌지 않게).
+ */
+const DEMO_READ_BASE = Date.now();
+function demoResultOf(s) {
+  if (!isMockMode() || !isDemoId(s.id)) return null;
+  const back = (parseInt(String(s.id).replace(/[^0-9a-f]/gi, '').slice(-4) || '0', 16) % 360) * 60_000;
+  return { ...demoServerInfo(s), at: DEMO_READ_BASE - back, by: 'demo' };
 }
 
 /** 한 대 읽고 보관한다(결과 행을 돌려준다 — 비밀 · 원문 없음). */

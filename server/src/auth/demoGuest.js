@@ -82,6 +82,8 @@ export const READ_DENY = [
   // 반증 1회차 M-1(재현): 백업 실행 '설정' 탭 — B&R 서버 주소 · 담당 엣지 · vCenter 접속 주소(/api/admin/veeam 의 형제 우회로 · v2.743 CVP 선례).
   //   같은 도구의 VM 목록 · 실행 기록은 막지 않고 데모(mock-) 서버만 싣는다(routes/api/backupRun.js serversFor · runShownTo).
   '/api/tools/backup-run/settings',
+  // v3.79(점검 A4-01): 보안 자료 꾸러미 — 상태에 사내 미러 주소 · 가져오기 · 되돌린 관리자 계정명 · 신뢰 키 ID 가 실린다(라우트 detailOnly 와 두 겹)
+  '/api/admin/secfeed',
 ];
 
 /** v2.720(감사 R1-03·R1-06): 데모 계정이 사람이 등록한(비-mock) 장비를 수집하려 할 때 라우트·폴러가 함께 쓰는 문구. */

@@ -264,6 +264,7 @@ export async function demoCvpCollect(srv, { now = Date.now(), optics = {} } = {}
   const specs = demoSwitchSpecs(srv);
   const devices = specs.map((sw) => demoCvpDevice(sw, now, { optics, P }));
   await demoL2(srv, devices, now);   // v2.924(SAN·CVP 설계 B-②) — LLDP 이웃 · MAC 테이블(데모 호스트 이름 · VM MAC)
+  await demoL3(srv, devices, now);   // v3.62 ⑭ — 인터페이스 IP · 경로 표 · ARP(경로 추적 데모)
   const idx = Number(String(srv?.id || '').replace(/\D+/g, '')) || 1;
   return {
     ok: true, error: null, demo: true, devices,
@@ -271,6 +272,19 @@ export async function demoCvpCollect(srv, { now = Date.now(), optics = {} } = {}
     cvpVersion: CVP_VERSIONS[(idx - 1) % CVP_VERSIONS.length],
     events: demoCvpEvents(srv, specs, now), inventoryComplete: true,
   };
+}
+
+/** v3.62 ⑭ 데모 L3 — 이 CVP 법인의 VM 주소로 SVI 대역을 만든다(mock/demo/cvpL3.js). 스냅샷 · 법인 지정이 없으면 싣지 않는다. */
+async function demoL3(srv, devices, now) {
+  try {
+    const { store } = await import('../../store.js');
+    const { datacenterOfVcenter } = await import('../../datacenter/store.js');
+    const snap = store.get();
+    const vcs = new Set((snap?.vcenters || []).filter((v) => String(datacenterOfVcenter(v.id) || '') === String(srv?.datacenterId || '')).map((v) => v.id));
+    if (!vcs.size) return;
+    const vms = (snap.vms || []).filter((v) => vcs.has(v.vcenterId));
+    (await import('./cvpL3.js')).attachDemoL3(srv, devices, vms, now);
+  } catch { /* 데모 L3 는 덧붙임 — 실패해도 수집은 그대로 */ }
 }
 
 /**
@@ -302,7 +316,10 @@ async function demoL2(srv, devices, now) {
   const leaves = devices.filter((d) => d.telemetry === 'ok' && /-leaf-/.test(String(d.hostname || '')));
   if (!leaves.length) return;
   for (const d of leaves) { d.lldp = []; d.fdb = []; d.fdbMeta = { truncated: 0, portsOverCap: [], total: 0 }; d.l2At = now; }
-  demoFabricLinks(devices, leaves, now);   // v3.38 토폴로지 — leaf 업링크 ↔ spine(LLDP 양쪽)
+  // v3.62(⑭ 경로 추적 데모): 경계 장비(border)도 스파인에 잇는다 — 인터넷 쪽 경로가 리프 → 스파인 → 경계 → 방화벽(CVP 밖)으로 이어지게(가상)
+  const borders = devices.filter((d) => d.telemetry === 'ok' && /-border-/.test(String(d.hostname || '')));
+  for (const d of borders) { d.lldp = []; d.l2At = now; }
+  demoFabricLinks(devices, [...leaves, ...borders], now);   // v3.38 토폴로지 — leaf 업링크 ↔ spine(LLDP 양쪽)
   const slots = [];
   for (const d of leaves) for (const p of d.ports || []) if (p.oper === 'up' && !/\/1$/.test(p.name)) slots.push({ d, p });
   if (slots.length < 2) return;

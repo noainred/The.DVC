@@ -44,6 +44,7 @@ import { config, currentVersion } from '../../config.js';
 import { envPositive } from '../../util/envNumber.js';
 import { isAdminReq, addressMatcher, maskedIdToken, maskedAddressName, scrubberFor } from '../../auth/addressMask.js';
 import { summarizeRegistryError, REGISTRY_ERROR_LABEL } from '../../util/registryCore.js';
+import { codeOf503 } from '../../util/persistent503.js';
 
 const toolsPerm = requirePerm('tools');
 const writeRole = requireRole('admin', 'operator');
@@ -551,7 +552,7 @@ api.put('/tools/part-faults/escalation', adminOnly, fullScopeOnly, async (req, r
   if (config.agent.centralUrl) return res.status(409).json({ ok: false, reason: '엣지에서는 알림 단계 · 당직을 저장하지 않습니다 — 단계 알림은 중앙이 보냅니다(중앙 포탈에서 설정).' });   // 디버깅 1회차 엣지 #6
   const b = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
   const r = escalationStore.save(b, { by: req.user?.username || '' });
-  if (!r.ok) return res.status(r.status || 400).json({ ok: false, reason: r.reason });
+  if (!r.ok) return res.status(r.status || 400).json({ ok: false, reason: r.reason, ...codeOf503(r) });
   logAudit({ user: req.user?.username, action: '파트 장애 알림 단계 · 당직 설정 저장', detail: `${r.value.enabled ? '켜짐' : '꺼짐'} · 정책 ${r.value.policies.length} · 당직표 ${Object.keys(r.value.oncall).length}${r.turnedOn ? ' · 이번에 켬' : r.turnedOff ? ' · 이번에 끔' : ''}`, ip: req.ip });
   res.json({ ok: true, settings: r.value });
 });

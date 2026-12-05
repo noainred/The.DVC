@@ -6,6 +6,7 @@ import { generateSnapshot } from './mock/generator.js';
 import { collectFromVCenter, vcAuthGuard, isVcAuthError } from './vcenter/restClient.js';
 import { describeError } from './util/errors.js';
 import { latestPowerByHostName, latestPowerByServiceTag, allMeasuredPower, vcPowerKey, vcPowerSkipReason, vcPowerSkippedOf } from './idrac/service.js';
+import { capturePowerEvidence, settlePowerEvidence } from './health/powerEvidence.js'; // v3.74.1: 서비스 점검 '전력 수집' 행의 판정 증거(값보다 먼저 찍는다)
 import { unreadVcenterReasons } from './metrics/unreadVcenters.js'; // v2.733(C2-02): 지표 샘플러와 같은 판정(순수 leaf — sampler 는 store 를 import 해 여기서 쓸 수 없다)
 import { filterMeasuredByMapping, loadPowerSettings } from './idrac/powerSettings.js';
 import { applyFleetAssign } from './insights/fleetAssign.js';
@@ -226,22 +227,33 @@ export async function overlayIdracPower(snap) {
     // 우선순위: 서버에 명시 지정된 vcenterId → 호스트명 → 서비스태그 → (미매핑).
     // 설정 시 vCenter 미매핑(귀속 안 됨) 측정 전력을 총합/보고/롤업에서 제외.
     // vcenterFirst: 매칭된 Dell 호스트는 vCenter 추정 전력으로, iDRAC은 베어메탈만 — 호스트 전력에 iDRAC을 섞지 않는다.
-    const measured = filterMeasuredByMapping(applyFleetAssign(await allMeasuredPower({ hosts: snap.hosts, vcenterFirst: true, ...vcSkip })), snap);
+    // v3.74.1: physical = 물리 출처(iDRAC · OME · 원격)끼리만 중복 제거한 현재 전력 대수 { idrac, ome, remote } — 서비스 점검 '전력 수집' 행의 판정 근거.
+    //   아래 servers(관제 콘솔 '전력 보고 N대')는 vCenter 추정 호스트를 먼저 넣어 물리 대수를 가리므로 그 행이 쓰면 iDRAC/OME 가 0대여도 '정상' 이 된다(반증 2회차 F1).
+    //   매핑 필터(filterMeasuredByMapping) 밖의 수다 — '값이 들어오는가' 를 보는 것이지 귀속이 아니다.
+    //   v3.74.1(반증 4회차 재설계): 판정 증거(기대 출처 — 폴러 · 수집기가 이 기동에서 시도한 대상 · 전력을 보내던 수집기)는 **값을 읽기 전에** 찍는다
+    //   (health/powerEvidence.js — 같은 시점 규칙). 증거 수집이 던져도 전력 집계는 계속한다(evidence 만 null → 그 행은 '모름').
+    let evidence = null;
+    try { evidence = capturePowerEvidence(); } catch (e) { console.warn(`[store] 전력 판정 증거 수집 실패: ${e?.message || e}`); }
+    const physOut = {};
+    const measured = filterMeasuredByMapping(applyFleetAssign(await allMeasuredPower({ hosts: snap.hosts, vcenterFirst: true, ...vcSkip, physicalOut: physOut })), snap);
+    const physical = { idrac: physOut.idrac, ome: physOut.ome, remote: physOut.remote };   // 수집기별 수(remoteFresh)는 스냅샷에 싣지 않는다(id 가 들어 있다)
+    try { evidence = evidence ? settlePowerEvidence(evidence, physOut.remoteFresh) : null; } catch (e) { evidence = null; console.warn(`[store] 전력 판정 증거 셈 실패: ${e?.message || e}`); }
     const idx = buildHostIndex(snap.hosts);
     const validVcIds = new Set(snap.vcenters.map((v) => v.id));
     const byVc = new Map();
     const countByVc = new Map(); // v2.583: 범위 계정 KPI 용(vCenter 별 보고 서버 수 — scopedRollups)
-    let totalW = 0, count = 0;
+    let totalW = 0, count = 0, vcEst = 0;
     for (const mm of measured) {
       const w = Number(mm.watts);
       if (!Number.isFinite(w)) continue;
       count++; totalW += w;
+      if (mm.source === 'vcenter') vcEst++;
       const hit = resolveServerVcenter(mm, idx, validVcIds);
       const vcId = hit ? hit.vcenterId : '(미매핑)';
       byVc.set(vcId, (byVc.get(vcId) || 0) + w);
       countByVc.set(vcId, (countByVc.get(vcId) || 0) + 1);
     }
-    snap.measuredPower = { totalWatts: Math.round(totalW), servers: count, byVc: Object.fromEntries(byVc), countByVc: Object.fromEntries(countByVc),
+    snap.measuredPower = { totalWatts: Math.round(totalW), servers: count, byVc: Object.fromEntries(byVc), countByVc: Object.fromEntries(countByVc), physical, evidence, vcenterEstimated: vcEst,
       vcPowerSkipped: loadPowerSettings().includeVcenterPower === false ? null : vcPowerSkippedOf(snap.hosts, vcSkip) }; // v2.733(C2-02): 합산에서 뺀 vCenter 추정 전력(대수·사유)
   } catch { /* power overlay is best-effort */ }
   return snap;
@@ -429,7 +441,11 @@ class Store {
         }
         // 점검중: 수집 중단. 직전 수집 데이터가 있으면 유지(숫자 사라지지 않게)하되 상태는 '점검중'.
         if (vc.maintenance) {
-          const c = this.vcCache.get(vc.id);
+          // 실제 OS 점검 33 · 35회차(재현): 위임(site) vCenter 의 vcCache 는 갱신되지 않는다(직접 수집 대상에서 빠진다) — 직접 수집하던 때 남은 몇 주 전 캐시를
+          //   stale 표지 없이 '지금 값' 으로 싣지 않는다. 위임 vCenter 는 캐시가 없는 것과 같은 최소 항목이 된다(이 분기의 예전 모양 — 공용 소비처가 '점검중 = 수집 중단' 으로 읽는 모양).
+          //   ⚠ 33회차에 최소 항목에 collectSource:'site' 를 붙였다가(정기 보고 신선도 · 파트 장애 귀속), 34회차에 엣지 인벤토리를 싣고 status 만 덧씌웠다가(공개 API · 내보내기 ·
+          //   정기 보고가 방금 받은 값을 '수집 중단 · 시각 모름' 으로 말함) 둘 다 되돌렸다(35회차). 공용 스냅샷의 모양을 한 화면 때문에 바꾸지 말 것.
+          const c = vc.collectMode === 'site' ? null : this.vcCache.get(vc.id);
           // v2.771(점검 R6-F3-4): 수집 실패로 lastGood 을 이월하던 vCenter(장애라서 점검중으로 돌리는 흔한 순서)도 그 값을 유지한다.
           //   예전에는 c.ok 일 때만 실어 점검 전환 순간 호스트·VM 이 스냅샷에서 사라졌다(v2.279 가 막은 소실 플랩 — ipam.db 재기록·합계 하락).
           //   lastGood 은 실패 분기와 같은 보존 창(LASTGOOD_HOLD_MS)을 따르고 stale·staleSince 를 함께 싣는다(낡은 값임을 숨기지 않는다).
@@ -1020,7 +1036,15 @@ function rollupsOf(snap, { scoped = false } = {}) {
   // 한 번만 계산해 Map으로 조회한다.
   const vcRollup = byKey('vcenter');
   const vcMetrics = new Map(vcRollup.map((x) => [x.key, x]));
-  const sites = snap.vcenters.map((vc) => ({ ...vc, metrics: vcMetrics.get(vc.id) }));
+  // 서비스 인벤토리 8차 보강 후속: 태그 인벤토리(tagInv)는 통째로 sites 에 싣지 않는다 — 상시 폴링 응답(/vcenters App 60초 · vCenter 화면 15초 ·
+  //   /overview 15초)이 이 sites 를 그대로 내보낸다. 목 20 vCenter · 5,991 VM 실측 /vcenters 476,434B 중 tagInv 396,888B(83%).
+  //   sites 의 tagInv 를 읽는 곳은 0건(웹 · 공개 API 투사 · /platform/summary · 엣지 · pyportal 전수 확인). 판정은 전부 원본 snap.vcenters[].tagInv 에서
+  //   읽는다(태그 점검 · 서비스 인벤토리 · 검색 색인 · VM 내보내기 · 비용 · Veeam · 현장 점검) — 원본은 건드리지 않는다(v3.70.0 의 tagVms 만 빼기를 넓혔다).
+  const sites = snap.vcenters.map((vc) => {
+    const { tagInv: _drop, ...rest } = vc;
+    rest.metrics = vcMetrics.get(vc.id);
+    return rest;
+  });
 
   return { global, byRegion: byKey('region'), sites };
 }

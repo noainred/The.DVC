@@ -39,6 +39,7 @@
 - (다음 작업 2026-11-19 ⑤) 베어메탈 사용률 봉투 정제 — 대상 · 행은 아는 필드 표(엣지 export 와 같은 표 · export ⟺ 표 시험) · 행 시각은 수신 시각으로(원본 atRaw) · 수신 상한 초과는 kind too-large(공용 사다리)
 - (보안 잔여 11-27 추가) 옛 방식 엣지(UPGRADE_EDGES · upgrade.json edges)의 평문 HTTP — S-09 판정 재사용 · 동기화 · 적용 직후 push · 싱크 세 곳 · 뺀 엣지가 있으면 결과에 reason(L2 — 엣지 자동 업그레이드 절 안)
 - (보안 잔여 11-27 추가) 본문 파싱 전 판정 · 오류 처리기는 기록하지 않는다 — lastUsedAt 은 centralRouter 인증 미들웨어 한 곳(L4)
+- (v3.73.0) 실제 OS 게스트 조회 엣지 로컬 실행 — 설정 pull(범위 밖 엣지는 꺼짐) · 결과 push(세대 · 1시간 · 0건도 상태) · 중앙 정제(미래 시각 · 스냅샷의 그 vCenter VM 만) · 병합(교체 아님) · 보고 없는 엣지 — 상세 vcenter.md
 
 ## 본문
 
@@ -1027,3 +1028,8 @@
     라우터에 닿지 못한 요청은 더는 lastUsedAt 을 찍지 않는다(토큰 적용 확인은 health-probe — 라우터 경로라 영향 없음). 직접 호출하는 시험은 `{ record: true }` 를 넘긴다.
   - 남긴 것: 세션 판정기(resolveTokenUser → sessionState.lastActivity)의 '처음 본 활동 시각' 기록은 그대로(auth/ 범위 밖 — 주석만 정확히) · 기록 위치를 바인딩 대조 뒤로 옮기는 개선은 뜻 변경이라 하지 않았다 ·
     `central/tokenApplyJob.js:128` 주석의 '(resolveAgentByToken)' 는 찍는 곳이 이제 centralRouter 인증 미들웨어다 — 다음에 그 파일을 만질 때 고칠 것.
+
+- **(v3.73.0) 실제 OS 게스트 조회 — 엣지 로컬 실행**(상세 `docs/rules/vcenter.md` '(v3.73.0 추가) 실제 설치 OS 5단계'): 중앙 `GET /api/central/os-scan-config`(범위가 다른 엣지의 vCenter 면 꺼짐 · 못 읽으면 503) →
+  엣지 `agent/osScanConfigPull.js` → 엣지 osScanner(자기 vCenter) → `agent/osScanPush.js`(gzip · 청크 · 세대가 바뀌었거나 1시간마다 · 0건도 상태 청크) → 중앙 `POST /api/central/os-scan`(BIG_JSON · `central/osScanEdge.js`).
+  새 엣지 레코드 칸은 `slimOsRecord`(엣지) · `sanitizeOsScanRecord`(중앙) **둘 다**에 넣는다. 소유는 **중앙 인벤토리 소유**(listInventory) 하나 — 등록부에는 remoteAgent 칸이 없다(저장 시 버려진다 · v3.73 반증 2회차 A1). 받는 쪽은 교체가 아니라 칸 묶음별 병합이라 청크 실패가 '부분 목록' 을 만들지 않는다 —
+  이 성질을 바꾸려면(교체로) curuser 의 '앞 청크가 반영된 실패면 전체 재전송' 규약을 함께 가져올 것. 회귀 `realOs373edge`(실제 centralRouter · 가짜 중앙).

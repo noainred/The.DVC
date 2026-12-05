@@ -2,8 +2,8 @@
 import { scopedVcenterIds, inUserScope, inUserWriteScope, writeScopedVcenterIds } from '../../auth/scope.js';
 import { requirePerm, requireRole } from '../../auth/auth.js'; // v2.479(감사 S-4)
 import { isAdminDetailUser } from '../../auth/demoGuest.js';
-import { logAudit } from '../../audit.js';
-import { loadHolds, setHold, releaseHolds, activeHold, holdKey, HOLD_DAYS_MAX, HOLDS_MAX, holdsGeneration } from '../../vmhygiene/holds.js';
+import { logAudit, logAuditMany } from '../../audit.js';
+import { loadHolds, setHold, releaseHolds, activeHold, holdKey, HOLD_DAYS_MAX, HOLDS_MAX } from '../../vmhygiene/holds.js';
 import { snapshotCreators } from '../../snaphist/creators.js';
 import { kickSnapBackfill } from '../../veeam/snapWarm.js';   // 153회차: 이벤트 DB 가 31일을 덮지 못한 vCenter 가 있으면 백필을 시작한다(Veeam 화면과 같은 경로)
 import { store } from '../../store.js';
@@ -17,26 +17,41 @@ import { vmToolsDistribution, TOOLS_IDS_MAX } from '../../inventory/vmToolsDist.
 import { snapshotToolView, readableVcenterIds, holdRows } from '../../snaphist/view.js';
 import { historyStatus, historySeries, goneList, vmHistory, dayAgo, clampDays } from '../../snaphist/history.js';
 import { snapHistGeneration } from '../../snaphist/db.js';
-import { loadVmHygieneSettings } from '../../vmhygiene/settings.js';
+import { loadVmHygieneSettings, vmHygieneJudgeRev, vmHygieneSettingsRev } from '../../vmhygiene/settings.js';
 import { loadVcenterConfig } from '../../config.js';
 import { numOrNull } from '../../util/numOrNull.js';
 import { memoJson, scopeKey, vcenterPickOf, vcenterPickKey } from './shared.js';
+import { codeOf503 } from '../../util/persistent503.js';
+import { scopeSig } from '../../util/scopeSig.js';
 
 /**
- * 반증 r3350: 여러 건 풀기 감사 줄의 내용 — 이름을 **이름 경계에서** 자르고 남은 수를 밝힌다. 예전 `.slice(0, 500)` 은 이름 가운데를 표시 없이 잘라
- *   (audit.js ‘조용한 절단 금지’) 잘린 조각이 실제 VM 이름처럼 남았고, 몇 건이 빠졌는지 detail 만으로는 알 수 없었다.
+ * v3.77.0(스냅샷 보류 결정 1 — 사용자 '결정 1 2 3 권장안대로 구현해줘'): **보는 사이 바뀐 보류는 고치지 않는다**(낙관적 동시성).
+ *   보류의 판 = 건 시각(at — 걸 때 · 연장할 때 새로 찍힌다). 화면이 목록에서 본 판을 들고 와 지금 판과 다르면 409 'hold-changed' 로 아무것도 바꾸지 않는다.
+ *   예전에는 목록을 받은 뒤 다른 관리자가 같은 보류를 연장하거나 다시 걸어도 ‘고른 것 풀기’ 가 그 새 보류를 지웠다(반증 r3350 D1).
+ *   판 비교는 수 그대로(at 이 없는 옛 보류는 null — 화면도 null 을 보낸다).
  */
-const RELEASE_AUDIT_MAX = 500;
-function releaseAuditDetail(released) {
-  const names = (released || []).map((h) => `${h.vcenterId}/${h.vmName || h.vmId}`);
-  let out = '보류 풀기(여러 건) — ';
-  let i = 0;
-  for (; i < names.length; i += 1) {
-    const add = (i ? ', ' : '') + names[i];
-    if (i && out.length + add.length > RELEASE_AUDIT_MAX - 16) break;   // 첫 이름은 늘 싣는다(holds.js 가 id · 이름을 200자로 자른다)
-    out += add;
-  }
-  return i < names.length ? `${out} … 외 ${names.length - i}건` : out;
+const holdRev = (h) => (h ? numOrNull(h.at) : null);
+const isRev = (v) => v === null || (typeof v === 'number' && Number.isFinite(v));
+const HOLD_CHANGED = (n) => ({ ok: false, code: 'hold-changed', changed: n,
+  reason: n > 1 ? `목록을 받은 뒤 다른 관리자가 바꾼 보류가 ${n}건 있어 아무것도 바꾸지 않았습니다 — 목록을 다시 받아 확인해 주십시오.`
+    : '목록을 받은 뒤 다른 관리자가 이 보류를 바꿨습니다 — 아무것도 바꾸지 않았습니다. 다시 받아 확인해 주십시오.' });
+// 반증 r3770 ②: 본 보류가 지금 목록에 없으면 원인을 단정하지 않는다(기한이 지나도 이 길이다 — ‘다른 관리자가 바꿨다’ 가 아니다)
+const HOLD_GONE = { ok: false, code: 'hold-changed', changed: 1,
+  reason: '목록을 받은 뒤 이 보류가 풀렸거나 기한이 지났습니다 — 아무것도 바꾸지 않았습니다. 다시 받아 확인해 주십시오.' };
+
+// 반증 r3770 ③: 날짜로 못 바꾸는 시각(Date 범위 밖 — normHold 는 until 의 위 끝을 보지 않는다)이면 '—' — toISOString 이 던지면 파일을 고쳐 쓴 **뒤** 500 이라
+//   보류는 풀렸는데 감사 줄이 없었다.
+const auditDay = (ts) => { const n = numOrNull(ts); const d = n != null ? new Date(n) : null; return d && Number.isFinite(d.getTime()) ? d.toISOString().slice(0, 10) : '—'; };
+/**
+ * v3.77.0(결정 2): 여러 건 풀기의 감사는 **건마다 한 줄**(무엇을 · 어떤 사유로 걸려 있던 것을 풀었는지). 예전 요약 한 줄은 500자에서 이름이 잘려
+ *   10~15건까지만 남았다(반증 r3350 D3). 줄은 logAuditMany 로 한 번에 쓴다(2,000건이어도 append 한 번).
+ */
+function releaseAuditLines(released, { user, ip }) {
+  const n = released.length;
+  return released.map((h, i) => ({
+    user, ip, action: 'snapshot.hold', target: `${h.vcenterId}/${h.vmName || h.vmId}`,
+    detail: `보류 풀기(여러 건 ${n}건 중 ${i + 1}) — 걸었던 사유: ${h.reason || '—'} · 건 사람 ${h.by || '—'} · 끝날 예정 ${auditDay(h.until)}`,
+  }));
 }
 
 export function registerVcTools(api) {
@@ -182,10 +197,11 @@ api.get('/tools/snapshots', requirePerm('tools'), (req, res) => memoJson(req, re
     let hygiene = null;
     try { hygiene = loadVmHygieneSettings(); } catch { hygiene = null; }
     return snapshotToolView(snap, {
-      allowed: scopedVcenterIds(req.user, snap), pick: vcenterPickOf(req.query, snap), hygiene, now: Date.now(),
+      allowed: scopedVcenterIds(req.user, snap), writable: writeScopedVcenterIds(req.user, snap), pick: vcenterPickOf(req.query, snap), hygiene, now: Date.now(),
       dcOf: (id) => datacenterOfVcenter(id), dcNames,
     });
-  }, { extraKey: `${scopeKey(req.user, store.get())}|${vcenterPickKey(req.query, store.get())}|h${holdsGeneration()}`, ttlMs: 20_000 }));   // 보류를 바꾸면 곧바로 다시 계산
+    // v3.77.0(보류 결정 3): 줄마다 writable(쓰기 범위)을 싣는다 — 캐시 열쇠에 쓰기 범위 서명도(조회 범위가 같고 쓰기 범위가 다른 두 계정이 같은 응답을 받지 않게)
+  }, { extraKey: `${scopeKey(req.user, store.get())}|w${scopeSig(writeScopedVcenterIds(req.user, store.get()))}|${vcenterPickKey(req.query, store.get())}`, genKey: `j${vmHygieneJudgeRev()}`, ttlMs: 20_000 }));   // 판정 개정(설정 rev + 보류 세대) — 보류 · 기준 설정을 바꾸면 곧바로 다시 계산(r3770r: 예전에는 보류 세대만이라 기준 설정은 20초 뒤) · 세대 조각에(r3770s G1 — 옛 판 응답을 남기지 않는다)
 
 // v3.26.0 스냅샷 이력(snaphist — 하루 1번 기록). 범위 → 고른 법인 순으로 vCenter 를 고른 뒤 그 vCenter 의 기록만 읽는다.
 //   부분 합은 추이에 넣지 않는다(빠진 vCenter 가 있는 날은 null + missing — snaphist/history.js aggregateDays).
@@ -231,7 +247,7 @@ api.get('/tools/snapshots/creators', requirePerm('tools'), (req, res) => memoJso
   for (const [k, c] of Object.entries(r.byVm)) byVm[k] = { user: admin ? c.user : null, ts: c.ts };
   // 153회차: coveredFrom — 이벤트 DB 가 31일을 다 덮지 못한 vCenter('partial')의 '빠짐없이 가진 가장 이른 시각'(모르면 null)
   return { ok: true, byVm, vcenters: r.vcenters, coveredFrom: r.coveredFrom, ambiguous: r.ambiguous, listed: r.listed, excludeCount: exclude.length, ...(admin ? {} : { userMasked: Object.keys(byVm).length > 0 }), windowDays: 31 };
-}, { extraKey: `${scopeKey(req.user, store.get())}|${vcenterPickKey(req.query, store.get())}|${isAdminDetailUser(req.user) ? 'a' : 'u'}|s${loadVmHygieneSettings().rev}`, ttlMs: 300_000 }));
+}, { genKey: `s${vmHygieneSettingsRev()}`, extraKey: `${scopeKey(req.user, store.get())}|${vcenterPickKey(req.query, store.get())}|${isAdminDetailUser(req.user) ? 'a' : 'u'}`, ttlMs: 300_000 }));
 
 // v3.28.0 스냅샷 보류(기한 있는 예외 — vmhygiene/holds.js). 조회는 범위 안 보류만 · 건 계정은 관리자 판본만.
 //   쓰기는 관리자(requireRole) · 조회 범위 밖 vCenter 는 404 → 쓰기 범위 밖은 403(server/CLAUDE.md writeVcenters 규약) · 감사 기록.
@@ -262,15 +278,30 @@ api.put('/tools/snapshots/holds', requireRole('admin'), requirePerm('tools'), (r
   const held = !vm && vcenterId && vmId && numOrNull(b.days) === 0 ? activeHold(vcenterId, vmId) : null;
   if ((!vm && !held) || !inUserScope(req.user, snap, vcenterId)) return res.status(404).json({ ok: false, reason: '찾을 수 없습니다.' });
   if (!inUserWriteScope(req.user, snap, vcenterId)) return res.status(403).json({ ok: false, reason: '이 vCenter 는 쓰기 범위 밖입니다.' });
+  // v3.77.0(결정 1): 판 전제(선택) — expect = { held: 불리언, at: 수|null }(화면이 그 VM 줄 · 보류 목록에서 본 것). 조회 밖 404 · 쓰기 밖 403 **뒤**에 모양(400) → 판(409)
+  //   (165회차 규칙 — 권한 판정이 모양 검사보다 먼저). 화면은 늘 보낸다 · 없으면 예전처럼 판을 보지 않는다(외부 호출 호환 — 한 건 걸기 · 연장 · 풀기).
+  const expect = Object.hasOwn(b, 'expect') ? b.expect : undefined;
+  if (expect !== undefined && (!expect || typeof expect !== 'object' || Array.isArray(expect) || typeof expect.held !== 'boolean' || !isRev(expect.at))) {
+    return res.status(400).json({ ok: false, reason: '‘expect’ 는 { held: 참/거짓, at: 수 또는 null } 이어야 합니다.', field: 'expect', code: 'not-text' });
+  }
+  if (expect !== undefined) {
+    // 반증 r3770 ①: 못 읽은 보류 파일은 ‘보류 없음’ 이 아니다 — 못 읽은 동안의 목록(기동 직후면 빈 목록)과 판을 견주면 거짓 409 였다(503 표지도 잃었다). 여러 건 풀기와 같이 503 이 먼저.
+    const all = loadHolds();
+    if (all.unreadable) return res.status(503).json({ ok: false, code: 'holdsUnreadable', reason: '보류 목록 파일을 읽지 못해 저장하지 않습니다 — 파일을 확인한 뒤 다시 시도하세요.' });
+    const cur = all.holds.find((h) => holdKey(h.vcenterId, h.vmId) === holdKey(vcenterId, vmId)) || null;
+    if (expect.held && !cur) return res.status(409).json(HOLD_GONE);
+    if (expect.held !== !!cur || (cur && holdRev(cur) !== expect.at)) return res.status(409).json(HOLD_CHANGED(1));
+  }
   const r = setHold({ vcenterId, vmId, vmName: vm?.name || held?.vmName || '', days: b.days, reason: typeof b.reason === 'string' ? b.reason : '' }, req.user?.username);
-  if (!r.ok) return res.status(r.status).json({ ok: false, reason: r.reason });
+  if (!r.ok) return res.status(r.status).json({ ok: false, reason: r.reason, ...codeOf503(r) });
   logAudit({ user: req.user?.username, action: 'snapshot.hold', target: `${vcenterId}/${vm?.name || held?.vmName || vmId}`,
     detail: r.hold ? `${b.days}일 보류 — ${r.hold.reason}` : vm ? '보류 풀기' : '보류 풀기(VM 이 인벤토리에 없음)', ip: req.ip });
   res.json({ ok: true, hold: r.hold });
 });
 
 // v3.35.0(시안 ⑫ 보류 목록 — ‘고른 것 풀기’): 여러 건을 한 번에 푼다(파일은 한 번만 쓴다). 관리자 · 보류마다 조회 밖 또는 목록에 없음 404 → 쓰기 밖 403 —
-//   하나라도 걸리면 **아무것도 풀지 않는다**(일부만 풀린 상태를 만들지 않는다). VM 이 인벤토리에 없어도 풀 수 있다(위 PUT 의 풀기와 같다) · 감사 기록 한 줄.
+//   하나라도 걸리면 **아무것도 풀지 않는다**(일부만 풀린 상태를 만들지 않는다). VM 이 인벤토리에 없어도 풀 수 있다(위 PUT 의 풀기와 같다).
+//   v3.77.0: 키마다 본 판(at) 필수 → 바뀐 보류가 있으면 409(결정 1) · 감사는 건마다 한 줄(결정 2).
 api.post('/tools/snapshots/holds/release', requireRole('admin'), requirePerm('tools'), (req, res) => {
   const snap = store.get();
   const list = req.body && typeof req.body === 'object' ? req.body.keys : null;
@@ -279,24 +310,30 @@ api.post('/tools/snapshots/holds/release', requireRole('admin'), requirePerm('to
   }
   const seen = new Set(); const keys = [];
   for (const k of list) {
-    if (!k || typeof k !== 'object' || typeof k.vcenterId !== 'string' || typeof k.vmId !== 'string' || !k.vcenterId || !k.vmId) {
-      return res.status(400).json({ ok: false, reason: '‘keys’ 는 { vcenterId, vmId }(글자) 목록이어야 합니다.', field: 'keys', code: 'not-text' });
+    // v3.77.0(결정 1): 키마다 화면이 본 판(at — 수 또는 null)이 **반드시** 있어야 한다 — 없으면 400(판 없이 푸는 길을 두지 않는다).
+    if (!k || typeof k !== 'object' || typeof k.vcenterId !== 'string' || typeof k.vmId !== 'string' || !k.vcenterId || !k.vmId || !Object.hasOwn(k, 'at') || !isRev(k.at)) {
+      return res.status(400).json({ ok: false, reason: '‘keys’ 는 { vcenterId, vmId(글자), at(목록에서 본 건 시각 — 수 또는 null) } 목록이어야 합니다.', field: 'keys', code: 'not-text' });
     }
     const hk = holdKey(k.vcenterId, k.vmId);
-    if (!seen.has(hk)) { seen.add(hk); keys.push({ vcenterId: k.vcenterId, vmId: k.vmId }); }
+    if (seen.has(hk)) {   // 같은 보류를 두 번 — 판이 다르면 모순이라 400(어느 판으로 볼지 고르지 않는다)
+      if (keys.find((x) => holdKey(x.vcenterId, x.vmId) === hk).at !== k.at) return res.status(400).json({ ok: false, reason: '같은 보류가 다른 판으로 두 번 왔습니다.', field: 'keys', code: 'not-text' });
+      continue;
+    }
+    seen.add(hk); keys.push({ vcenterId: k.vcenterId, vmId: k.vmId, at: k.at });
   }
   const cur = loadHolds();
-  if (cur.unreadable) return res.status(503).json({ ok: false, reason: '보류 목록 파일을 읽지 못해 저장하지 않습니다 — 파일을 확인한 뒤 다시 시도하세요.' });
-  const active = new Set(cur.holds.map((h) => holdKey(h.vcenterId, h.vmId)));
+  if (cur.unreadable) return res.status(503).json({ ok: false, code: 'holdsUnreadable', reason: '보류 목록 파일을 읽지 못해 저장하지 않습니다 — 파일을 확인한 뒤 다시 시도하세요.' });   // code — 지속 503 표지(랙 14회차 P14-1)
+  const active = new Map(cur.holds.map((h) => [holdKey(h.vcenterId, h.vmId), h]));
   const miss = keys.filter((k) => !inUserScope(req.user, snap, k.vcenterId) || !active.has(holdKey(k.vcenterId, k.vmId))).length;
   if (miss) return res.status(404).json({ ok: false, reason: `찾을 수 없는 보류가 ${miss}건 있어 아무것도 풀지 않았습니다 — 이미 풀렸거나 기한이 지났을 수 있습니다(목록을 다시 받아 주세요).`, missing: miss });
   const ro = keys.filter((k) => !inUserWriteScope(req.user, snap, k.vcenterId)).length;
   if (ro) return res.status(403).json({ ok: false, reason: `쓰기 범위 밖 vCenter 의 보류가 ${ro}건 있어 아무것도 풀지 않았습니다.` });
-  const r = releaseHolds(keys);
-  if (!r.ok) return res.status(r.status).json({ ok: false, reason: r.reason });
-  if (r.released.length) {
-    logAudit({ user: req.user?.username, action: 'snapshot.hold', target: `${r.released.length}건`, detail: releaseAuditDetail(r.released), ip: req.ip });
-  }
+  // 결정 1: 판이 다른 보류가 하나라도 있으면 409 · 아무것도 풀지 않는다(조회 밖 404 · 쓰기 밖 403 뒤 — 존재 · 권한 판정이 먼저)
+  const changed = keys.filter((k) => holdRev(active.get(holdKey(k.vcenterId, k.vmId))) !== k.at).length;
+  if (changed) return res.status(409).json(HOLD_CHANGED(changed));
+  const r = releaseHolds(keys);   // 위 판정과 같은 동기 구간(await 없음) — 그 사이 다른 쓰기가 끼지 않는다
+  if (!r.ok) return res.status(r.status).json({ ok: false, reason: r.reason, ...codeOf503(r) });
+  if (r.released.length) logAuditMany(releaseAuditLines(r.released, { user: req.user?.username, ip: req.ip }));
   res.json({ ok: true, released: r.released.length });
 });
 

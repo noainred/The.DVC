@@ -90,6 +90,7 @@ const PURPOSES = {
   'vmperf.json': 'VM 성능 트래킹 설정(보존기간·대상 vCenter)',
   'vm-track.db': 'VM 수량·데이터스토어 사용량 추이(하루 2회 슬롯 스냅샷 + 변경분)',
   'snap-history.db': 'VM 별 스냅샷 이력(하루 1번 — 스냅샷이 있는 VM · 스냅샷 하나의 생김/없어짐) 400일 — 특수 기능 › 스냅샷 있는 VM(v3.26.0)',
+  'os-inventory.db': '실제 설치 OS — VMware Tools 보고 VM 별 최신값 · OS 변경 이력(3년) · 게스트 조회 결과(예전 os-inventory.json) — 특수 기능 › 실제 OS 확인(v3.69)',
   'capacity.db': '포탈 서버 자신의 리소스(CPU·메모리·디스크·네트워크) 샘플 — 리소스 적정성 진단용',
   'veeam-snap.db': 'Veeam 스냅샷 이벤트(생성·제거만 · 최근 31일) — vCenter 카드 백업 수량·VM 화면 Veeam 백업 시도를 바로 계산',
   'veeam-history.db': 'Veeam 일 단위 이력(라이선스 사용·만료 · 저장소 용량) 400일 — EM 탭 추이·소진 예측(v2.788)',
@@ -115,6 +116,9 @@ const PURPOSES = {
   'bm-usage.db': '베어메탈 사용률(CPU·메모리·디스크·네트워크·HBA) 원시 90일 + 일 롤업(v2.550)',
   'link-check.db': '통신 점검 이력(중앙↔엣지·vCenter 링크 표본·이벤트·일 롤업, v2.552)',
   'cvp.db': 'Arista CloudVision(CVP) 네트워크 스위치 — 장비·포트 최신값·포트 사용량 이력(v2.608)',
+  'cvp-cfgbak.db': 'CVP 설정 백업 — 비밀 줄을 가린 장비 설정 판(바뀐 판만) · 장비 상태 · 기준 판(v3.60)',
+  'cvp-flow.db': 'CVP 흐름(sFlow · IPFIX) — 5분 · 시간 · 하루 구간 상위 대화 요약(원 패킷 없음) · 보낸 장비 · 엣지 수신기 상태(v3.62)',
+  'cvp-l3.db': 'CVP 경로 표 — 장비별 인터페이스 IP · 경로 표 · ARP 최신 한 벌(경로 추적 · v3.62)',
   'log-analysis-stats.json': '로그 분석 누적 통계(로그 줄 종류별 개수 — 최근 7일, 시간 단위)',
   'portal-db-size-history.json': '포탈 DB 크기 표본(이 화면의 증가량·용량 예측용 — 10분 표본 + 일 표본 400일, v2.674)',
   'bmstor-history.db': '베어메탈 스토리지 디스크 사용량 12시간 이력 — 서버·그룹·합계(v2.635)',
@@ -162,6 +166,9 @@ const PURPOSES = {
   'veeam-em-auth-stops.json': 'Veeam Enterprise Manager 인증 실패 정지 기록(상태 — 자격증명이 바뀌면 자동 재개, v2.788)',
   'veeam-license-alert-state.json': 'Veeam 라이선스·지원 만료 알림 단계(상태 — 재시작 뒤 같은 알림을 다시 보내지 않게, v2.788)',
   'cvp-settings.json': 'CVP 수집 설정(켜짐·주기·보존일·동시성·장비 시한, v2.608)',
+  'cvp-cfgbak.json': 'CVP 설정 백업 설정(켜짐 · 받는 시각 · 보존 · 더한 가림 낱말 · 메일 요약, v3.60)',
+  'cvp-flow.json': 'CVP 흐름 수신 설정(켜짐 · 포트 · 상한 · 표본 비율 · 보관 · 더한 허용 송신원, v3.62)',
+  'cvp-cfgbak-key.json': 'CVP 설정 백업 비밀 줄 지문(HMAC) 키 — 봉인 · 엣지에 내려보냄(v3.60)',
   'bareos-edge-directors.json': '엣지가 받은 Bareos 법인 Director 대행 사본(상태 — 원본은 중앙 bareos.json · 콘솔 비밀번호 봉인, v2.824)',
   'bareos.json': 'Bareos 연동 설정(Director 주소·콘솔 계정 — 비밀번호 봉인 · 기본 JobDefs·FileSet · vCenter 별 사이트 FD·SD 매핑, v2.820)',
   'bareos-jobs.json': 'Bareos VM 백업 대상 원장(vCenter·VM·Director 잡 이름·최근 실행·복원 이력 — 자격증명 없음, v2.820)',
@@ -201,6 +208,9 @@ const PURPOSES = {
   'active-sessions.json': "'단일 세션 강제(ID 공유 금지)' 용 계정별 마지막 로그인 세션 ID(손상이면 재로그인)",
   'sanswitch-perf-push.json': '엣지 SAN 포트 사용량 push 커서(마지막으로 보낸 rowid)',
   'cvp-push.json': '엣지 CVP 포트 사용량 push 커서(마지막으로 보낸 rowid, v2.608)',
+  'cvp-cfgbak-state.json': 'CVP 설정 백업 실행 기록(오늘 받았는가 · 메일 보낸 날, v3.60)',
+  'secfeed-state.json': '보안 자료 꾸러미 상태(지금 · 앞 판 · 보류한 판 · 마지막 확인 · 자동 적용 멈춤, v3.79)',
+  'secfeed-settings.json': '보안 자료 꾸러미 받기 설정(주기 확인 켬/끔 · 주기 · 받는 주소, v3.79)',
 };
 /** v2.613 PERSIST2613-02: 카탈로그 대조 테스트용 — MIGRATABLE·RUNTIME_STATE_NAMES 가 전부 설명을 갖는지 본다. */
 export { PURPOSES };
@@ -240,6 +250,12 @@ const DETAILS = {
     writer: 'vmtrack 폴러(하루 2회 슬롯 00시·12시 + 수동 스냅샷)',
     retention: 'prune 용 ts 인덱스 유지 — 슬롯 기반이라 증가가 완만',
     note: '전량 로스터를 매 슬롯 적재하지 않고 변경분만 저장한다(5,850 VM·1,100 DS 규모에서 연 수백만 행을 피하기 위함).',
+  },
+  'os-inventory.db': {
+    keeps: 'VMware Tools 가 보고한 실제 설치 OS 의 VM 별 최신 1행(vm_os_latest — 원문 칸 · 처음 본 시각 · 마지막 관측 시각) · OS 가 바뀐 때만 1행(vm_os_change) · 게스트 조회 결과(vm_os_guest — 예전 os-inventory.json).',
+    writer: 'OS 기록기(60초 틱 — 수집 결과만 읽고 보고 시각이 앞으로 간 VM 만 · vCenter 왕복 없음 · 중앙 전용) · 게스트 조회(osScanner — 바뀐 행만 2초 묶음)',
+    retention: '최신값은 VM 이 지워질 때까지(온전히 읽은 vCenter 에서 사라진 VM · 등록에서 지운 vCenter) · 변경 이력 3년(청크 정리)',
+    note: '종류 · 버전 판정은 저장하지 않는다(읽을 때 판정 코어가 한다 — 코어를 고쳐도 옛 판정이 남지 않게). 게스트 조회 결과는 os-inventory.json 으로도 내보낸다(백업 · 이전 판) — 다른 판이 고친 것은 그 뒤 바뀐 레코드만 합친다.',
   },
   'snap-history.db': {
     keeps: 'vCenter 별 그날 합계(snap_vcday — 못 읽은 날은 사유만) · 그날 스냅샷이 있던 VM(snap_day) · 스냅샷 하나의 생애(snap_item — 처음 본 날 · 마지막으로 본 날 · 없어진 날).',

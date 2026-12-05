@@ -9,7 +9,7 @@
  * 접속 · 계정 · 비밀 · 엣지 · 수집 끔 판정은 코어가 한다 — 이 모듈은 고르기 · 동시성 · 진행만.
  */
 import { listBmServersRaw, registryLoadError } from '../bmstor/registry.js';
-import { makeCredGate } from './readServer.js';
+import { makeCredGate } from './credGate.js';   // 점검 3회차 R3S-2: 무의존 leaf(두 폴러와 같은 문)
 import { poolRun } from '../util/pool.js';   // 동시성 풀은 공용 하나(arch2579)
 
 const t = (v, n = 256) => String(v ?? '').trim().slice(0, n);

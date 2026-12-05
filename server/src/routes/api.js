@@ -46,9 +46,13 @@ import { registerSanStorage } from './api/sanStorage.js'; // v2.948 SAN 스토�
 import { registerPsInspect } from './api/psInspect.js'; // v2.965 PowerScale 장비 점검(독립 도구 ps-inspect — 법인별 주간 점검 · 보고서 · Top 10 노드 편중)
 import { registerPeriodicReport } from './api/periodicReport.js'; // v3.32 정기 점검 보고(도구 periodic-report — 일일 · 주간 · 월간 · 분기 · 설계 docs/design/periodic-report)
 import { registerSanFlow } from './api/sanFlow.js';       // v2.935(C-②) Brocade Flow Vision 플로우 모니터(포탈이 dvc_ 플로우를 만들고 읽는다)       // v2.920 호스트 ↔ SAN 조닝·트래픽 귀속 + CVP 업링크 매칭
-import { registerCvp } from './api/cvp.js';               // Arista CloudVision(CVP) 네트워크 스위치(v2.608)
+import { registerCvp } from './api/cvp.js';
+import { cvpKeyMaskMiddleware } from './api/cvpKeyMask.js';   // v3.65 CVP 장비 키 가림(비관리자 · 응답 · 요청 토큰)               // Arista CloudVision(CVP) 네트워크 스위치(v2.608)
 import { registerCvpNet } from './api/cvpNet.js';         // v3.38 CVP 네트워크 기능(링크 품질 · 회수 · 예측 · 토폴로지 · 위치 찾기 · 전후 비교 · GBIC 추세)
 import { registerCvpBulk } from './api/cvpBulk.js';       // CVP 서버 CSV·자유텍스트 대량 등록(v2.641)
+import { registerCvpCfg } from './api/cvpCfg.js';         // v3.60 CVP 설정 백업(관리자 전용 — 가린 판 · 비교 · 변경 흐름 · 찾기)
+import { registerCvpFlow } from './api/cvpFlow.js';       // v3.62 ⑪ CVP 트래픽 흐름(sFlow · IPFIX 상위 N · 수신 점검 · 설정 문구)
+import { registerCvpPath } from './api/cvpPath.js';       // v3.62 ⑭ CVP 경로 추적(위치 찾기 + 토폴로지 + 경로 표)
 import { registerPartFaults } from './api/partFaults.js'; // 파트 장애(물리 부품 장애 기록·알림, v2.547)
 import { registerDiskBad } from './api/diskBad.js'; // 디스크 배드 섹터 분석(v3.8.0)
 import { registerEdgeLog } from './api/edgeLog.js'; // 엣지 로그·진행상태(중앙이 당긴다 + 폴백, v2.549)
@@ -92,7 +96,8 @@ import { registerRelayCheck } from './api/relaycheck.js';     // HAProxy 경로 
 import { registerRelayTopo } from './api/relaytopo.js';       // 중계 토폴로지·HAProxy 구성(v2.431)
 import { registerBmStorage } from './api/bmstor.js'; // 베어메탈 스토리지(SSH df 마운트 합산, v2.340)
 import { registerServerInfo } from './api/serverInfo.js'; // v3.25 서버 정보(서버 접속 2단계 — 기본 구성 + 디스크 · 누를 때만)
-import { registerServerCmd } from './api/serverCmd.js'; // v3.30 서버 명령 실행(프리셋 · 누를 때만 · 출력은 메모리 30분)
+import { registerServerCmd } from './api/serverCmd.js';
+import { registerOsSecurity } from './api/osSecurity.js'; // v3.78 OS 보안 점검(1차 — 설정 점검 높음 항목 · 별도 보안 서비스) // v3.30 서버 명령 실행(프리셋 · 누를 때만 · 출력은 메모리 30분)
 import { registerCompareMatrix } from './api/compareMatrix.js';   // v2.499: 비교 매트릭스(가로 vCenter × 세로 클러스터/스토리지)
 import { registerPerfClient } from './api/perfClient.js'; // v2.498: 브라우저 장기 로딩(hang) 보고 수신
 import { registerVmTrack } from './api/vmtrack.js'; // VM 수량 추이(00/12시 스냅샷 + 증감 상세, v2.345)
@@ -191,9 +196,17 @@ registerSanSwitch(api);
 registerSanStorage(api);   // v2.948 — /tools/san-storage*(조회 tools+전체 범위 · 매핑 · 임계값 PUT 은 전체 범위 관리자)
 registerHostSan(api);
 registerSanFlow(api);   // v2.935 — /tools/san-flow*(전체 범위 관리자 · 만들기 · 지우기는 OTP 재인증)   // v2.920 — /hosts/:id/san-attribution · /hosts/:id/net-uplinks · /tools/sanswitch/attribution
+// v3.65(사용자 2026-12-02 "그 세 곳도 MAC 가려줘"): CVP 응답의 MAC 가림 — 시리얼 없는 장비는 키 = 시스템 MAC. 비관리자 판본은 CVP 라우트
+//   전부를 이 한 곳에서 가리고(응답 res.json · MAC 모양 글자 전부 — 키 칸은 토큰 · 이름 없는 장비 · 그 밖 '(MAC 가림)'), 요청 키 칸의 토큰은 원래 키로 되돌린다
+//   (cvp/keyMask.js — 색인 없이 모양으로). 관리자는 지나간다.
+//   ⚠ CVP 라우트 등록보다 **먼저** 있어야 한다(아래로 옮기면 res.json 을 감싸지 못한다).
+api.use('/tools/cvp', cvpKeyMaskMiddleware);
 registerCvp(api);
 registerCvpNet(api);
 registerCvpBulk(api);
+registerCvpCfg(api);
+registerCvpFlow(api);
+registerCvpPath(api);
 registerPartFaults(api);
 registerDiskBad(api);
 registerEdgeLog(api);
@@ -240,6 +253,7 @@ registerRelayTopo(api);
 registerBmStorage(api);
 registerServerInfo(api);
 registerServerCmd(api);
+registerOsSecurity(api);
 registerVmTrack(api);
 registerVmHygiene(api);
 registerHostHygiene(api);

@@ -239,6 +239,21 @@ function expireSession(sent) {
 const GET_TIMEOUT_MS = 20_000;
 const MUT_TIMEOUT_MS = 180_000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/** 재시도 간격(시도 번호 0 · 1 · 2 … → 300 · 600 · 1,200ms). */
+export const retryWaitMs = (attempt) => 300 * 2 ** attempt;
+/**
+ * 503 이 '다시 시도해도 같은 상태'(못 읽음 · 가림 재료 포화 — 화면 안내의 `persistent503Body` 와 같은 규칙)인가 — **서버가 응답 머리로 밝힌다**
+ * (`X-Portal-Retry: no` — server/src/util/persistent503.js · 모든 라우터 앞의 미들웨어). fetchJson · pollFetch 공용(11회차 O11-1).
+ * 랙 13회차 W13-2 · W13-3(구조 재설계): 10~12회차는 본문을 시한 안에서 엿봐 정했다 — 본문이 늦으면 요청 수 · 대기가 본문 도착 시각에 따라 흔들렸고
+ *   (11회차 A11-1 시한 없음 · 12회차 LW12-6 간격과 따로 둔 시한 · 13회차 W13-2 늦은 지속 본문 3번 요청 · W13-3 남은 간격을 쉬는지 시험이 못 잡음), 고칠 때마다 다른 틈이 나왔다.
+ *   머리는 상태 줄과 함께 오므로 기다릴 것이 없다: 지속 503 은 한 번만 요청하고 본문(사유)을 요청 시한 안에서 읽는다 · 그 밖의 503 은 본문을 읽지 않고 간격 뒤 다시.
+ *   머리 없는 지속 본문(머리를 달지 않는 응답 — 프록시 · 미들웨어 앞의 응답)은 일시 오류로 다시 시도한다(엿보지 않는다 — 화면 안내는 마지막 본문으로 그대로).
+ */
+const persistent503 = (res) => res.status === 503 && String(res.headers?.get?.('x-portal-retry') || '').trim().toLowerCase() === 'no';
+/** 읽지 않을 본문은 버린다(다시 시도하는 동안 연결을 요청 시한까지 붙잡지 않게). */
+function discardBody(res) {
+  try { const p = res.body?.cancel?.(); if (p && typeof p.catch === 'function') p.catch(() => {}); } catch { /* 이미 읽었거나 본문 없음 */ }
+}
 const isTransientFront = (err, status) => {
   if (status) return [408, 425, 429, 500, 502, 503, 504].includes(status);
   const m = `${err?.name || ''} ${err?.message || ''}`;
@@ -299,12 +314,13 @@ export async function fetchJson(path, params = {}, signal, opts = {}) {
     } catch (err) {
       lastErr = err;
       if (signal?.aborted) throw err;                 // 사용자가 취소(언마운트) → 재시도 안 함
-      if (attempt < retries && isTransientFront(err)) { await sleep(300 * 2 ** attempt); continue; }
+      if (attempt < retries && isTransientFront(err)) { await sleep(retryWaitMs(attempt)); continue; }
       throw err;
     }
     if (res.status === 401) { expireSession(sent); throw new Error('세션이 만료되었습니다. 다시 로그인하세요.'); }
     if (!res.ok) {
-      if (attempt < retries && isTransientFront(null, res.status)) { await sleep(300 * 2 ** attempt); continue; }
+      // 지속 503(서버가 머리로 밝힘 — `persistent503` · 랙 10회차 R10U-5 · 13회차 W13-2)은 다시 보내지 않는다 · 그 밖의 일시 상태는 본문을 버리고 간격 뒤 다시.
+      if (attempt < retries && !persistent503(res) && isTransientFront(null, res.status)) { discardBody(res); await sleep(retryWaitMs(attempt)); continue; }
       // 서버가 준 사유(reason/error)를 우선 노출 — 불투명한 'path -> 404' 대신 원인을 보여준다.
       // 403 은 권한 정보를 함께 보존해 화면이 '접근 제어 안내'로 렌더할 수 있게 한다(HttpError).
       const data = await res.json().catch(() => null);
@@ -354,6 +370,29 @@ export async function sendJson(path, method, body = {}, opts = {}) {
     const data = await res.json().catch(() => ({}));
     if (!res.ok && res.status !== 409 && res.status !== 400) throw httpFail(path, res, data);
     return data;
+  } finally { endReq(perfId); }
+}
+/**
+ * v3.77.0(스냅샷 보류 재반증 r3770j — 구조 재설계): **상태를 버리지 않는 쓰기** — { status, data, redirected } 를 그대로 돌려준다(data = JSON 이 아니면 null).
+ *   sendJson 은 2xx · 400 · 409 의 본문만 돌려주고 그 밖은 던져, 부르는 쪽이 ‘서버가 바꾸지 않았다’ 와 ‘결과를 모른다’ 를 본문 모양으로 추측해야 했다
+ *   (r3770h · r3770i · r3770j 가 추측마다 새 틈을 냈다 — JSON 이 아닌 400 · 409 본문은 {} 로 바뀌어 ‘성공’ 으로까지 읽혔다).
+ *   상태로 가르는 판정은 부르는 쪽 하나(예: snapshots/snapText.js holdOutcome). 던지는 것은 답을 받지 못했을 때(연결 · 시한)와
+ *   401(세션 끝 — sendJson 과 같이 expireSession 뒤 status 401 을 단 오류)뿐이다.
+ */
+export async function sendJsonStatus(path, method, body = {}, opts = {}) {
+  const perfId = startReq(path, method);
+  const sent = {};
+  try {
+    const res = await fetch(`${BASE}${path}`, {
+      method,
+      headers: authHeaders(ridHeader(perfId, { 'Content-Type': 'application/json' }), sent),
+      body: JSON.stringify(body),
+      signal: timeoutSignal(mutTimeout(opts)),
+    });
+    if (res.status === 401) { expireSession(sent); throw Object.assign(new Error('세션이 만료되었습니다.'), { status: 401 }); }
+    const data = await res.json().catch(() => null);
+    // redirected: 앞단이 3xx 로 넘기면 fetch 는 PUT · POST 를 GET 으로 바꿔 따라간다(303) — 받은 것은 다른 요청의 응답이다(재반증 r3770k K1)
+    return { status: res.status, data, redirected: !!res.redirected };
   } finally { endReq(perfId); }
 }
 export const putJson = (path, body, opts) => sendJson(path, 'PUT', body, opts);
@@ -500,6 +539,7 @@ export async function fetchMe() {
 // 폴링용 조건부 fetch — ETag(If-None-Match) 지원. 서버가 캐시 헤더(ETag)를 주는 무거운
 // 엔드포인트는 변동 없으면 304(본문 없음)를 받아 대역폭/직렬화를 아낀다. ETag 미지원 응답은
 // 기존과 동일하게 전체 본문을 받는다(하위호환). 반환 { notModified, data, etag }.
+export { pollFetch as _pollFetchForTest };
 async function pollFetch(path, params, signal, etag, opts = {}) {
   const qs = new URLSearchParams(
     Object.entries(params).filter(([, v]) => v !== undefined && v !== '' && v !== null)
@@ -523,13 +563,14 @@ async function pollFetch(path, params, signal, etag, opts = {}) {
     } catch (err) {
       lastErr = err;
       if (signal?.aborted) throw err;
-      if (attempt < retries && isTransientFront(err)) { await sleep(300 * 2 ** attempt); continue; }
+      if (attempt < retries && isTransientFront(err)) { await sleep(retryWaitMs(attempt)); continue; }
       throw err;
     }
     if (res.status === 401) { expireSession(sent); throw new Error('세션이 만료되었습니다. 다시 로그인하세요.'); }
     if (res.status === 304) return { notModified: true, etag: res.headers.get('ETag') || etag };
     if (!res.ok) {
-      if (attempt < retries && isTransientFront(null, res.status)) { await sleep(300 * 2 ** attempt); continue; }
+      // 지속 503 은 다시 요청하지 않는다(fetchJson 과 같은 판정 — 응답 머리 · 11회차 O11-1 · 13회차 W13-2)
+      if (attempt < retries && !persistent503(res) && isTransientFront(null, res.status)) { discardBody(res); await sleep(retryWaitMs(attempt)); continue; }
       // v2.425: 평문 Error 면 err.status 가 없어 usePolling 의 403 중단·AccessDenied 안내가 전부 무력했다(리뷰 #5) → HttpError.
       throw httpFail(path, res, await res.json().catch(() => null));
     }

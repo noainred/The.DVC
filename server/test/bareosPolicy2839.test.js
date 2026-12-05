@@ -89,10 +89,17 @@ test('① Run 줄 — 레벨 · 시각 · 풀 · 못 뽑으면 원문만 · ReDo
   assert.deepEqual(PP.parseRunLine('Incremental mon-sat at 2:05'), { text: 'Incremental mon-sat at 2:05', level: 'Incremental', at: '02:05', pool: null });
   assert.deepEqual(PP.parseRunLine('weird text'), { text: 'weird text', level: null, at: null, pool: null });
   assert.equal(PP.parseRunLine('Full at 25:00').at, null, '없는 시각');
-  const t = (n) => { const s = `${'a'.repeat(n)} at ${' '.repeat(n)}`; const t0 = process.hrtime.bigint(); for (let i = 0; i < 200; i++) PP.parseRunLine(s); return Number(process.hrtime.bigint() - t0); };
-  t(1000);
-  const small = t(2000); const big = t(20000);
-  assert.ok(big / small < 6, `입력을 먼저 자른다(비율 ${(big / small).toFixed(1)})`);
+  // 비율 시험 틀(docs/rules/common.md — 작은 쪽이 1ms 아래면 그 한 번의 GC · JIT 에 흔들린다): 예전 판은 200번 · 벽시계 · 한 번씩이라 작은 쪽이 약 0.25ms 였고
+  //   CI 에서 8.4 · 7.4배로 실패했다(PR #1217 의 두 CI · 로컬 0.5~2.2배 · 이 시험과 무관한 변경). 일은 반복(REPS — 작은 쪽 약 4.5ms) · 데우기 ·
+  //   작은 쪽과 큰 쪽을 번갈아 5회 재 각각 최솟값 · 이 프로세스의 CPU 시간. 잰 값: 지금 코드 0.95~1.04배 · 자르기를 없앤 변이(str(line, 1e9)) 8.9~9.7배.
+  const REPS = 4000;
+  const line = (n) => `${'a'.repeat(n)} at ${' '.repeat(n)}`;
+  const cpu = (s) => { const c0 = process.cpuUsage(); for (let i = 0; i < REPS; i += 1) PP.parseRunLine(s); const d = process.cpuUsage(c0); return (d.user + d.system) / 1000; };
+  const small = line(2000); const big = line(20000);
+  cpu(small); cpu(big);   // 데우기
+  let a = Infinity; let b = Infinity;
+  for (let i = 0; i < 5; i += 1) { a = Math.min(a, cpu(small)); b = Math.min(b, cpu(big)); }
+  assert.ok(b / Math.max(a, 0.2) < 4, `입력을 먼저 자른다(10배 길이에 ${(b / a).toFixed(1)}배 — 자르지 않으면 약 9배 · CPU ${a.toFixed(2)} → ${b.toFixed(2)}ms)`);
 });
 
 test('② 판정 — 풀 가득 참 · 사용 %(실측 Full 풀 100/100)', () => {

@@ -28,6 +28,8 @@ import { headerSafeText } from './util/smtp.js'; // v2.743(INJPKG-03): 메일 �
 import { registerExitFlush } from './util/exitFlush.js';
 import { unreadVcenterReasons } from './metrics/unreadVcenters.js';
 import { getScanResults, macIpCount, getAgentReports, listScanAgents, loadScanSettings, LOCAL } from './ipam/scanStore.js';   // v3.1.0: IP 충돌 의심 규칙(스캔이 본 ARP MAC)
+import { isSeededDemoEdge } from './mock/demo/edge.js';
+import { humanClaimedAgentNames } from './central/agentTokens.js';   // v3.76.0(재반증 3차 C3): 사람이 토큰으로 가져간 시드 이름은 데모가 아니다   // v3.75.0: 데모 엣지 스캔 배정은 '보고 끊김' 판정에서 뺀다(v3.76.0 재반증 N2 — 시드가 쓴 이름만)
 import { findConflicts } from './ipam/conflict.js';
 import { duplicateAlerts, subnetFullAlerts, scanStaleAlerts, DUP_MANY_KEY, dupBundleEndTitle, dupBundledExpiredTitle, DUP_BUNDLED_EXPIRED_DETAIL } from './ipam/instantAlerts.js'; // v3.7.0 바로 알림 3가지 · 결정 62 묶음 문구
 import { peekIpamRows, listSubnets } from './ipam/ledger.js';
@@ -165,6 +167,19 @@ export function alertConfigWriteRefusal() {
   return { ok: false, status: 409, code: 'settings-unreadable', readError: true,
     reason: `알림 설정 파일(${path.basename(FILE)})을 읽지 못한 상태라 저장하지 않았습니다 — 읽기 오류(${_cfgReadErr.code})이고 원본(웹훅 주소 포함)은 그대로 있습니다. 파일 권한 · 소유자 · 디스크를 확인하세요(30초마다 다시 읽고, 읽히면 저장이 다시 열립니다).` };
 }
+/**
+ * '스캔 보고 끊김' 판정 대상 — 스캔 배정이 있는 에이전트 + 이 포탈. v3.75.0: 데모 엣지(mock- — mock/demo/ipscan.js 의 배정)는 뺀다 —
+ *   live 로 바꾸면 데모 보고가 멈춰 '끊김' 이 실제 메일 · 채팅으로 나간다. v3.76.0(재반증 N2): 'mock-' 접두가 아니라 시드가 쓴 이름만 뺀다 — 사람이 'mock-lab' 으로 지은 엣지는 끊김을 알린다.
+ */
+export function scanStaleTargets() {
+  // 재반증 3차 C3: 시드 이름이어도 사람이 개별 토큰을 발급했으면 사람 엣지다(끊김을 알린다). 토큰 목록을 못 읽으면 시드 이름은 모두 뺀다(데모 경보가 실제 채널로 가지 않게).
+  const claimed = humanClaimedAgentNames();
+  const demo = (n) => isSeededDemoEdge(n) && !(claimed && claimed.has(String(n ?? '').trim().toLowerCase()));
+  const agents = listScanAgents().filter((a) => !demo(a.name));
+  if (!agents.some((a) => a.name === LOCAL)) agents.unshift({ name: LOCAL, ...loadScanSettings(LOCAL) });
+  return agents;
+}
+
 export function loadAlertConfig() {
   if (cache) return cache;
   const rr = _cfgReader.read();
@@ -418,8 +433,7 @@ export function evaluate(snap, cfg = loadAlertConfig()) {
   }
   if (R.ipamScanStale?.enabled) {
     try {
-      const agents = listScanAgents();
-      if (!agents.some((a) => a.name === LOCAL)) agents.unshift({ name: LOCAL, ...loadScanSettings(LOCAL) });
+      const agents = scanStaleTargets();
       const st = scanStaleAlerts(agents, getAgentReports() || {}, { threshold: R.ipamScanStale.threshold, label: (a) => (a === LOCAL ? '이 포탈' : a) });
       for (const k of st.held) held.add(k);
       for (const x of st.alerts) out.push(x);

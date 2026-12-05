@@ -19,7 +19,7 @@ import { requireRole, requirePerm } from '../../auth/auth.js';
 import { logAudit } from '../../audit.js';
 import { fullScopeOnlyWith, fullReadWriteScopeOnlyWith } from '../admin/shared.js';
 import { isDemoGuest, demoAccountView } from '../../auth/demoGuest.js';
-import { summarizeRegistryError } from '../../util/registryCore.js';
+import { summarizeRegistryError, unreadableNote } from '../../util/registryCore.js';
 import * as registry from '../../focusmon/registry.js';
 import { allTargets, isMockMode, focusKeys } from '../../focusmon/service.js';
 import { wakeEdge } from '../../central/focusMonEdge.js';
@@ -51,7 +51,7 @@ const hash12 = (s) => crypto.createHash('sha1').update(String(s)).digest('hex').
 function registryUnreadable(res) {
   const e = registry.registryLoadError();
   if (!e) return false;
-  res.status(503).json({ ok: false, reason: 'registryUnreadable', detail: `서버 집중 모니터링 등록부(focusmon-targets.json)를 읽지 못했습니다(${summarizeRegistryError(e)?.text || '손상'}) — 손상 보존본을 확인하세요.` });
+  res.status(503).json({ ok: false, reason: 'registryUnreadable', detail: `서버 집중 모니터링 등록부(focusmon-targets.json)를 읽지 못했습니다(${summarizeRegistryError(e)?.text || '손상'}) — ${unreadableNote(e, { file: 'focusmon-targets.json' })}.` });   // 조치는 오류 종류로(랙 17회차 F1)
   return true;
 }
 function visibleTargets(req) { const all = allTargets(); return isDemoGuest(req.user) ? all.filter((t) => t.demo) : all; }
@@ -63,7 +63,7 @@ const installGate = [adminOnly, requireSettingsOwner, fullRwOnly, demoBlockWrite
 function installSettingsUnreadable(res) {
   const e = installSettingsError();
   if (!e) return false;
-  res.status(503).json({ ok: false, reason: 'installSettingsUnreadable', detail: '설치 디렉터리 설정(focusmon-audit-settings.json)을 읽지 못했습니다 — 손상 보존본을 확인하세요.' });
+  res.status(503).json({ ok: false, reason: 'installSettingsUnreadable', detail: `설치 디렉터리 설정(focusmon-audit-settings.json)을 읽지 못했습니다 — ${unreadableNote(e, { file: 'focusmon-audit-settings.json' })}.` });
   return true;
 }
 /** 대상의 법인(DataCenter) → 그 법인의 vCenter 들(공통 계정 법인과 맞춘다 — v3.16.0 maintMatch 와 같은 풀이). */

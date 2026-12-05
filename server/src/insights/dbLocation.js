@@ -39,6 +39,7 @@ export const MIGRATABLE = [
   { file: 'gpu-alloc.db', label: 'GPU 할당율 일 단위 이력(법인별 용량 · 할당 · 800일 — v2.939)' },
   { file: 'vm-track.db', label: 'VM 수량·스토리지 추이' },
   { file: 'snap-history.db', label: 'VM 별 스냅샷 이력' },   // v3.26.0 snaphist/db.js
+  { file: 'os-inventory.db', label: '실제 설치 OS(Tools 보고 최신값 · OS 변경 이력 · 게스트 조회 결과)' },   // v3.69 inventory/osDb.js
   { file: 'storage-history.db', label: '스토리지 장비 이력' },
   // ▼ v2.379 이후 추가된 DB — 등재가 누락돼 있었다(v2.451 수정).
   //   이 파일들은 config.dbDir 을 **이미 따르므로**(rma/historyDb.js·rma/testResults.js·
@@ -62,6 +63,9 @@ export const MIGRATABLE = [
   { file: 'bmstor-history.db', label: '베어메탈 스토리지 디스크 사용량 12시간 이력(서버·그룹·합계, v2.635)' },
   { file: 'bmstor-io.db', label: '베어메탈 스토리지 디스크 I/O 시계열(원시·15분·1시간 집계, v3.8.0)' },
   { file: 'cvp.db', label: 'Arista CloudVision(CVP) 네트워크 스위치 — 장비·포트 최신값·포트 사용량 이력(v2.608)' },
+  { file: 'cvp-cfgbak.db', label: 'CVP 설정 백업 — 비밀 줄을 가린 장비 설정 판 · 장비 상태 · 기준 판(v3.60)' },
+  { file: 'cvp-flow.db', label: 'CVP 흐름 — 5분 · 시간 · 하루 구간 상위 대화 요약 · 보낸 장비 상태(v3.62)' },
+  { file: 'cvp-l3.db', label: 'CVP 경로 표 — 장비별 인터페이스 IP · 경로 표 · ARP 최신 한 벌(v3.62)' },
   { file: 'vm-dns.db', label: 'VM DNS 서버 설정 변경 이력(바뀐 것만 — v2.696)' },
   { file: 'svc-status.db', label: '포탈 서비스 상태 모니터링 측정 이력(등록부 주소:포트 TCP 연결 — 원시 8일 + 30분 칸 + 최신값 · 상태 변화, v3.54)' },
   { file: 'xfer-speed.db', label: '법인 간 전송 속도 측정 이력(중앙↔엣지 10MB 왕복 — 원시 + 일 요약, v2.735)' },
