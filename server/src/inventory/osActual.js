@@ -274,7 +274,7 @@ export function buildOsActualVms(vms, vcenters = [], { now = Date.now(), latestO
       ...(nv.manual ? { manual: nv.manual, auto: nv.auto, autoProduct: nv.autoProduct, manualRev: natureRevOf(nv.entry), manualAt: nv.entry.at,
         ...(manualDetail ? { manualBy: nv.entry.by || null, manualReason: nv.entry.reason || '' } : {}) } : {}),
       // 지정 열쇠(고유 ID) — 관리자 판본에만 싣는다: 화면이 본 VM 과 저장되는 VM 이 같은지 서버가 대조한다(반증 E B2 — moref 를 다시 받은 VM 에 지정이 붙었다)
-      ...(!vi.rest && natureUuidOf(vm) && !(dupKeys && dupKeys.has(natureKey(String(vm.vcenterId), natureUuidOf(vm)))) ? (manualDetail ? { uuid: natureUuidOf(vm) } : {}) : { noKey: true }),
+      ...(vi.rest || !natureUuidOf(vm) ? { noKey: true } : dupKeys && dupKeys.has(natureKey(String(vm.vcenterId), natureUuidOf(vm))) ? { dupKey: true } : manualDetail ? { uuid: natureUuidOf(vm) } : {}),   // 겹친 고유 ID 는 dupKey(이유 글이 다르다 — 5축 2회차 N4)
       source: p.src, observedAt: p.at, uncertain: p.uncertain, liveUnsure: p.liveUnsure, newerUnsure: p.newerUnsure,
       reason: id ? null : (vi.rest ? 'restFallback' : noDetailReason(vm)),
     });

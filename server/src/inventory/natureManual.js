@@ -4,8 +4,9 @@
  *   os-inventory.db 에 두지 않는다: 그 파일은 다시 모을 수 있는 수집 데이터라 백업(backup/service.js ALLOW_EXT — *.json · *.env)에 없고,
  *   지정은 다시 모을 수 없는 사람의 결정이다(복원 · 이전 때 사라지면 안 된다).
  *
- *   · 항목 = { vcenterId, uuid(instanceUuid — vmNature.natureUuidOf), nature('appliance'|'general'), product, reason, by, at, reviewedAt, reviewedBy, vmId, vmName }.
- *     판(rev) = max(at, reviewedAt) — 화면이 본 판과 다르면 쓰기를 거절한다(409 'nature-changed'). 같은 밀리초에 두 번 쓰여도 판이 겹치지 않게 늘 앞 판보다 크게 적는다.
+ *   · 항목 = { vcenterId, uuid(instanceUuid — vmNature.natureUuidOf), nature('appliance'|'general'), product, reason, by, at, reviewedAt, reviewedBy, rev, vmId, vmName }.
+ *     at · reviewedAt 은 **실제 시각**(화면 날짜 · 기한 · OS 바뀜 판정), rev 는 쓰기마다 오르는 **판**(화면이 본 판과 다르면 409 'nature-changed').
+ *     둘을 나눈 까닭 — 반증 E 2회차 N3: 한 칸이던 때 파일의 lastRev 가 미래면 새 지정의 시각이 하루 미래로 적혔다. 같은 밀리초에 두 번 쓰여도 판은 겹치지 않는다.
  *   · 기한이 없다(결정 ③) — 성격은 사실 기록이라 기한이 지나 저절로 풀리면 같은 경고가 되살아나 재지정만 반복된다. 대신 낡았을 수 있는 지정을
  *     '다시 확인' 으로 알린다(natureView.js — 지정 뒤 OS 종류 · 주 버전이 바뀜 · 1년 넘음). 루트 규칙 '보류에는 시한' 과의 관계는 docs/rules/vcenter.md v3.80 절.
  *   · 읽기 · 세대 · 쓰기 규칙은 util/watchedJsonFile.js 하나(스냅샷 보류와 같은 판정) — 못 읽은 파일은 **지정 없음이 아니다**(직전 목록을 이어 쓰고 쓰기는 503).
@@ -15,7 +16,7 @@ import path from 'node:path';
 import { config } from '../config.js';
 import { makeWatchedJsonFile } from '../util/watchedJsonFile.js';
 import { numOrNull } from '../util/numOrNull.js';
-import { MANUAL_NATURES, natureKey, natureRevOf } from './vmNature.js';
+import { MANUAL_NATURES, natureKey, natureRevOf, natureRevNum } from './vmNature.js';
 
 export const NATURE_FILE_NAME = 'vm-nature-manual.json';
 const FILE = () => path.join(config.configDir, NATURE_FILE_NAME);
@@ -43,6 +44,7 @@ export function normNature(raw) {
     product: raw.nature === 'appliance' ? (txt(raw.product, NATURE_PRODUCT_MAX) || null) : null,
     reason: txt(raw.reason, NATURE_REASON_MAX), by: txt(raw.by, 128) || null, at,
     reviewedAt: reviewedAt != null && reviewedAt >= at ? reviewedAt : null, reviewedBy: reviewedAt != null && reviewedAt >= at ? (txt(raw.reviewedBy, 128) || null) : null,
+    rev: natureRevNum(raw.rev),   // 판(없으면 null — 손으로 적은 항목은 기준 시각이 판 · vmNature.natureRevOf)
     vmId: txt(raw.vmId, 200) || null, vmName: txt(raw.vmName, 200),
   };
 }
@@ -55,7 +57,7 @@ export function normNature(raw) {
 let _overLimit = 0; let _fileLastRev = 0;
 function normalizeList(v) {
   _overLimit = 0;
-  _fileLastRev = v && Number.isFinite(Number(v.lastRev)) && Number(v.lastRev) > 0 ? Math.trunc(Number(v.lastRev)) : 0;
+  _fileLastRev = (v && natureRevNum(v.lastRev)) || 0;
   if (!v) return [];
   const seen = new Set(); const out = [];
   for (const raw of v.items) {
@@ -75,16 +77,10 @@ const _file = makeWatchedJsonFile(FILE, {
   tag: 'vm-nature',
 });
 
-/** 지금 목록 · 못 읽음 · 세대(같은 읽기). */
-export function loadNatures() {
-  const r = _file.load();
-  return { items: r.value, unreadable: r.unreadable, gen: r.gen };
-}
 /** 세대 — 응답 캐시 열쇠(genKey)에 넣는다(저장 즉시 반영 · 파일이 밖에서 바뀐 것도 따라간다 — util/watchedJsonFile.js). */
 export function natureGeneration() { return _file.generation(); }
-export function natureUnreadable() { return _file.unreadable(); }
 /** 손상 파일을 보존하고 빈 목록으로 시작했는가 · 상한을 넘는 지정 수(쓰기 거절) — 화면이 알린다(반증 E C2 · B3). */
-export function natureFileState() { const g = _file.generation(); return { gen: g, unreadable: _file.unreadable(), corrupt: _file.corrupt(), overLimit: _overLimit }; }
+export function natureFileState() { const g = _file.generation(); return { gen: g, unreadable: _file.unreadable(), neverRead: !_file.everRead(), corrupt: _file.corrupt(), overLimit: _overLimit }; }
 /**
  * 응답 캐시 세대 조각 — 지정 세대 + 못 읽음(5축 M1: 읽힘 ↔ 못 읽음 전이는 세대를 올리지 않아 표지가 캐시에 남았다). 세대를 먼저 물어야 못 읽음이 지금 상태다.
  */
@@ -110,18 +106,17 @@ const OVER_LIMIT = () => ({ ok: false, status: 409, code: 'nature-over-limit', r
 const CHANGED = (n) => ({ ok: false, status: 409, code: 'nature-changed', reason: `그 사이 다른 사람이 ${n}대의 지정을 바꿨습니다 — 목록을 다시 받은 뒤 다시 시도하세요.` });
 const isRevLike = (v) => v === null || (typeof v === 'number' && Number.isFinite(v) && v >= 0);
 /**
- * 이 쓰기의 시각(= 새 판). 판이 겹치면 옛 화면의 판 전제가 새 지정을 통과한다(같은 밀리초에 지우고 다시 지정 — ABA) — 그래서
- *   ① 이 프로세스가 마지막으로 낸 판보다 크게(같은 밀리초 두 번 · 벽시계가 뒤로 감) ② 대상 VM 의 지금 판보다 크게(손으로 고친 파일의 앞선 시각).
- *   목록 전체의 최댓값을 보지 않는다 — 손으로 고친 파일에 미래 시각이 하나 있으면 모든 새 지정의 시각이 그 미래로 밀린다(시험 N2c).
+ * 이 쓰기의 판(시각이 아니다 — 지정 시각은 늘 지금). 판이 겹치면 옛 화면의 판 전제가 새 지정을 통과한다(같은 밀리초에 지우고 다시 지정 — ABA) — 그래서
+ *   ① 이 프로세스가 마지막으로 낸 판보다 크게(같은 밀리초 두 번 · 벽시계가 뒤로 감) ② 파일의 lastRev 보다 크게(재시작 뒤 — 반증 E B4)
+ *   ③ 대상 VM 의 지금 판보다 크게(손으로 고친 파일의 앞선 값). 판은 화면 · 기한에 쓰지 않으므로 lastRev 가 미래여도 그 값을 그대로 잇는다(반증 E 2회차 N3 — 시각과 나눔).
+ *   판은 2^52 미만만 받으므로(natureRevNum) 손으로 적은 큰 값에서도 +1 이 같은 수가 되지 않는다.
  */
 let _lastIssued = 0;
-function issueAt(now, prevRevs) {
-  // 파일의 lastRev 도 본다(재시작 뒤 벽시계가 뒤로 가도 지운 지정의 판과 겹치지 않게 — 반증 E B4). 손으로 먼 미래를 적었으면 하루 뒤까지만 믿는다
-  const fileRev = Math.min(_fileLastRev, Math.trunc(now) + 86_400_000);
-  let at = Math.max(Math.trunc(now), _lastIssued + 1, fileRev + 1);
-  for (const r of prevRevs) if (r != null && r >= at) at = r + 1;
-  _lastIssued = at;
-  return at;
+function issueRev(now, prevRevs) {
+  let rev = Math.max(Math.trunc(now), _lastIssued + 1, _fileLastRev + 1);
+  for (const r of prevRevs) if (r != null && r >= rev) rev = r + 1;
+  _lastIssued = rev;
+  return rev;
 }
 
 /** 대상 묶음 모양(순수 — 라우트가 범위 판정 전에 부른다). 같은 VM 이 두 번이면 400(어느 판을 믿을지 모른다). */
@@ -164,14 +159,15 @@ export function setNatures(targets, what, user, now = Date.now()) {
   const byKey = new Map(cur.value.map((e) => [natureKey(e.vcenterId, e.uuid), e]));
   const n = changedCount(byKey, targets);
   if (n) return CHANGED(n);
-  const at = issueAt(now, targets.map((t) => natureRev(byKey.get(natureKey(t.vcenterId, t.uuid)))));
+  const rev = issueRev(now, targets.map((t) => natureRev(byKey.get(natureKey(t.vcenterId, t.uuid)))));
+  const at = Math.trunc(now);   // 지정 시각 = 지금(판과 나눔 — 반증 E 2회차 N3)
   const changed = [];
   for (const t of targets) {
     const key = natureKey(t.vcenterId, t.uuid);
     const before = byKey.get(key) || null;
     let after = null;
     if (nature !== 'auto') {
-      after = normNature({ vcenterId: t.vcenterId, uuid: t.uuid, nature, product: what?.product, reason, by: user || null, at, vmId: t.vmId || null, vmName: t.vmName || '' });
+      after = normNature({ vcenterId: t.vcenterId, uuid: t.uuid, nature, product: what?.product, reason, by: user || null, at, rev, vmId: t.vmId || null, vmName: t.vmName || '' });
       if (!after) return { ok: false, status: 400, reason: 'VM 을 알 수 없습니다.' };
       byKey.set(key, after);
     } else if (before) byKey.delete(key);
@@ -183,8 +179,8 @@ export function setNatures(targets, what, user, now = Date.now()) {
   const list = [];
   for (const e of cur.value) { const k = natureKey(e.vcenterId, e.uuid); if (byKey.has(k)) list.push(byKey.get(k)); byKey.delete(k); }
   for (const e of byKey.values()) list.push(e);
-  _file.commit(JSON.stringify({ items: list, lastRev: at }, null, 2), list);
-  _fileLastRev = at;
+  _file.commit(JSON.stringify({ items: list, lastRev: rev }, null, 2), list);
+  _fileLastRev = rev;
   return { ok: true, changed };
 }
 
@@ -202,17 +198,18 @@ export function reviewNatures(targets, user, now = Date.now()) {
   // 지금 목록에 없거나(그 사이 되돌려짐) 판이 다르면 거절 — '없음' 을 본 화면(expectRev null)의 확인도 거절이다(확인할 지정이 없다)
   const n = targets.filter((t) => { const cur0 = byKey.get(natureKey(t.vcenterId, t.uuid)); return !cur0 || natureRev(cur0) !== t.expectRev; }).length;
   if (n) return CHANGED(n);
-  const at = issueAt(now, targets.map((t) => natureRev(byKey.get(natureKey(t.vcenterId, t.uuid)))));
+  const rev = issueRev(now, targets.map((t) => natureRev(byKey.get(natureKey(t.vcenterId, t.uuid)))));
   const changed = [];
   for (const t of targets) {
     const key = natureKey(t.vcenterId, t.uuid);
     const before = byKey.get(key);
-    const after = { ...before, reviewedAt: at, reviewedBy: user || null };
+    // 확인 시각 = 지금 — 벽시계가 지정 시각보다 뒤면 지정 시각(확인이 지정보다 앞설 수 없다 · normNature 가 버린다)
+    const after = { ...before, rev, reviewedAt: Math.max(Math.trunc(now), Number(before.at) || 0), reviewedBy: user || null };
     byKey.set(key, after); changed.push({ key, before, after, target: t });
   }
   const list = cur.value.map((e) => byKey.get(natureKey(e.vcenterId, e.uuid)));
-  _file.commit(JSON.stringify({ items: list, lastRev: at }, null, 2), list);
-  _fileLastRev = at;
+  _file.commit(JSON.stringify({ items: list, lastRev: rev }, null, 2), list);
+  _fileLastRev = rev;
   return { ok: true, changed };
 }
 

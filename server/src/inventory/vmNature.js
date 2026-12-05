@@ -39,8 +39,17 @@ export function decideNature(product, manual) {
   const named = m === 'appliance' && typeof manual.product === 'string' && manual.product.trim() ? { name: manual.product.trim(), vendor: null, version: null, manual: true } : null;
   return { appliance, auto, manual: m, same: m != null && m === auto, product: appliance ? (named || autoProduct) : null, autoProduct, entry: m ? manual : null };
 }
-/** 지정의 판 — max(지정 시각, 다시 확인한 시각). 화면이 본 판과 다르면 쓰기를 거절한다(natureManual.js). */
-export const natureRevOf = (e) => (e ? Math.max(Number(e.at) || 0, Number(e.reviewedAt) || 0) : null);
+/** 판으로 받을 수 있는 수(안전한 정수 · 2^52 미만 — 손으로 적은 큰 값에 +1 을 거듭해도 같은 수가 되지 않게). */
+export const NATURE_REV_MAX = 2 ** 52;
+export const natureRevNum = (v) => { const n = typeof v === 'number' ? v : Number.NaN; return Number.isSafeInteger(n) && n > 0 && n < NATURE_REV_MAX ? n : null; };
+/** 지정이 마지막으로 정해진 시각 — max(지정 시각, 다시 확인한 시각)(벽시계). '1년 넘음' · '지정 뒤 OS 가 바뀜' 판정의 기준(natureView · Summary). */
+export const natureBaseOf = (e) => (e ? Math.max(Number(e.at) || 0, Number(e.reviewedAt) || 0) : null);
+/**
+ * 지정의 판 — 쓰기마다 오르는 번호(rev · natureManual.js 가 낸다). 화면이 본 판과 다르면 쓰기를 거절한다.
+ *   판은 **시각이 아니다**(반증 E 2회차 N3: 판과 지정 시각이 한 칸이라 파일의 lastRev 가 미래면 새 지정의 시각이 하루 미래로 적혔다) — 화면 날짜 · 기한에 쓰지 않는다.
+ *   판이 없는 항목(손으로 적은 파일)은 기준 시각을 판으로 본다.
+ */
+export const natureRevOf = (e) => (e ? (natureRevNum(e.rev) ?? natureBaseOf(e)) : null);
 
 /**
  * 스냅샷 VM 하나의 성격 — natures(Map: natureKey → 지정)에서 그 VM 의 지정을 찾아 decideNature 에 넘긴다.

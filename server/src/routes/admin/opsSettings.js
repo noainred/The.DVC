@@ -8,7 +8,8 @@ import { getOsResults, osSummary, registryVcIds } from '../../inventory/osStore.
 import { osScanEdgeList, osScanEdgeMissing } from '../../central/osScanEdge.js';   // v3.73 실제 OS 5단계 — 엣지별 게스트 조회 수신 상태
 import { buildOsProbe } from '../../inventory/osProbe.js';   // v3.54(실제 OS 1단계 실측)
 import { natureLookup, natureFileState } from '../../inventory/natureManual.js';   // v3.80 VM 성격 수동 지정
-const natureFlags = () => { const f = natureFileState(); return { ...(f.unreadable ? { natureUnreadable: true } : {}), ...(f.corrupt ? { natureCorrupt: true } : {}) }; };
+// 기동 뒤 한 번도 못 읽음이면 수동 지정 수를 모른다(0 이 아니다 · 3회차 화면 확인) — buildOsProbe 의 natureManual 을 null 로 덮는다(카드가 칸을 그리지 않는다)
+const natureFlags = () => { const f = natureFileState(); return { ...(f.unreadable ? { natureUnreadable: true, ...(f.neverRead ? { natureNeverRead: true, natureManual: null } : {}) } : {}), ...(f.corrupt ? { natureCorrupt: true } : {}) }; };
 import { osUnreadableRetryMs } from '../../inventory/guestDetail.js';
 import { listRegistry } from '../../vcenter/registry.js';
 import { statusOf as vmCfgStatusOf } from '../../vmcfg/cache.js';

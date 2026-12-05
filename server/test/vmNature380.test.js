@@ -362,6 +362,7 @@ test('N2c 판 — 손으로 고친 파일의 미래 시각 하나가 다른 지�
   const fut = revOf(natureKey('vc-1', 'uu-future'));
   assert.equal(NM.setNatures([{ vcenterId: 'vc-1', uuid: 'uu-future', expectRev: fut }], { nature: 'general', reason: 'r' }, 'fadm', NOW + 1).ok, true);
   assert.ok(revOf(natureKey('vc-1', 'uu-future')) > fut, '그 VM 의 지금 판보다는 크다(옛 판 전제가 통과하지 않게)');
+  assert.equal(NM.natureLookup().map.get(natureKey('vc-1', 'uu-future')).at, NOW + 1, '지정 시각은 지금 — 판을 따라 미래로 가지 않는다(반증 E 2회차 N3)');
   // 같은 밀리초에 지우고 다시 지정 — 판이 겹치지 않는다(ABA)
   const r0 = revOf(KEY_A);
   assert.equal(NM.setNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1a', expectRev: r0 }], { nature: 'auto' }, 'fadm', r0).ok, true);
@@ -413,14 +414,34 @@ test('F3(5축 M1 · 반증 A3 · C2) 지정 파일을 못 읽음 · 손상 — S
   fs.rmSync(FILE); fs.mkdirSync(FILE); NM._resetNaturesForTest();
   s = await send('fadm', 'GET', '/api/summary/os-actual');
   assert.equal(s.body.natureUnreadable, true, '못 읽음 표지 — 같은 스냅샷의 캐시가 옛 응답을 주지 않는다');
-  assert.equal((await send('fadm', 'GET', '/api/tools/guest-os/actual-vms')).body.natureUnreadable, true);
-  assert.equal(scopedOsProbe(USERS.fadm, store.get(), { now: NOW }).natureUnreadable, true);
+  const av = (await send('fadm', 'GET', '/api/tools/guest-os/actual-vms')).body;
+  assert.deepEqual([av.natureUnreadable, av.natureNeverRead], [true, true]);
+  const pr = scopedOsProbe(USERS.fadm, store.get(), { now: NOW });
+  assert.deepEqual([pr.natureUnreadable, pr.natureNeverRead], [true, true]);
   const gl = await send('fadm', 'GET', URL);
-  assert.equal(gl.body.unreadable, true);
+  assert.deepEqual([gl.body.unreadable, gl.body.neverRead], [true, true], '지정 목록도 — 빈 목록을 마지막으로 읽은 지정이라 하지 않는다');
+  // 처음부터 못 읽음 — 지정 수는 모른다(0 이 아니다 · 3회차 화면 확인): 수를 싣지 않는다
+  assert.deepEqual([s.body.natureReview, s.body.support.manual], [undefined, null], 'Summary — 다시 확인 줄 · 수동 지정 수 없음');
+  assert.equal(av.natureTotal, undefined, 'VM 목록 칩 수 없음');
+  assert.equal(pr.natureManual, null, '점검 카드 수 없음');
+  assert.equal(gl.body.total, null, '지정 목록 전체 수 없음');
+  assert.equal(s.body.natureNeverRead, true, '기동 뒤 한 번도 못 읽음 — 서버가 안다(5축 2회차 N6)');
+  fs.rmSync(FILE, { recursive: true }); NM._resetNaturesForTest();   // 리더의 재읽기 간격(못 읽은 뒤 30초)이 지난 것으로 — 그 안의 쓰기는 503 이 맞다
+  assert.equal(NM.setNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1b', expectRev: null }], { nature: 'appliance', reason: 'r' }, 'fadm', NOW + 2).ok, true);
+  fs.rmSync(FILE); fs.mkdirSync(FILE);
+  s = await send('fadm', 'GET', '/api/summary/os-actual');
+  assert.deepEqual([s.body.natureUnreadable, s.body.natureNeverRead], [true, undefined], '읽은 적이 있으면 마지막으로 읽은 지정으로 센다');
+  const av2 = (await send('fadm', 'GET', '/api/tools/guest-os/actual-vms')).body;
+  assert.deepEqual([av2.natureUnreadable, av2.natureNeverRead, av2.natureTotal], [true, undefined, 1], '읽은 적이 있으면 마지막 목록의 수');
+  assert.deepEqual(s.body.natureReview, { total: 1, old: 0, afterDays: 365 });
+  assert.deepEqual([(await send('fadm', 'GET', URL)).body.unreadable, (await send('fadm', 'GET', URL)).body.neverRead], [true, undefined]);
+  assert.equal(scopedOsProbe(USERS.fadm, store.get(), { now: NOW }).natureNeverRead, undefined);
   fs.rmSync(FILE, { recursive: true });
   fs.writeFileSync(FILE, '{ 깨짐'); NM._resetNaturesForTest();
   assert.equal((await send('fadm', 'GET', '/api/summary/os-actual')).body.natureCorrupt, true, '손상 표지');
   assert.equal((await send('fadm', 'GET', URL)).body.corrupt, true);
+  NM._resetNaturesForTest();   // 재시작 — 원본은 .corrupt.* 로 옮겨져 이제 '없음' 이다
+  assert.equal((await send('fadm', 'GET', '/api/summary/os-actual')).body.natureCorrupt, true, '재시작 뒤에도 보존 파일이 있으면 손상 표지(5축 2회차 N3)');
   assert.equal(NM.setNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1a', expectRev: null }], { nature: 'appliance', reason: 'r' }, 'fadm', NOW + 5).ok, true);
   assert.equal((await send('fadm', 'GET', '/api/summary/os-actual')).body.natureCorrupt, undefined, '저장하면 풀린다');
 });
@@ -466,11 +487,22 @@ test('F7(반증 B1 · 5축 L7) 같은 vCenter 에 고유 ID 가 겹친 VM — �
   store.snapshot = { ...SNAP(), vms: [...SNAP().vms, vm('vc-1:z', 'vc-1', 'clone-of-a', C7, { instanceUuid: 'uu-vc1a' })] };
   const l = await send('fadm', 'GET', '/api/tools/guest-os/actual-vms');
   const two = l.body.items.filter((x) => x.name === 'sec-proxy-01' || x.name === 'clone-of-a');
-  assert.deepEqual(two.map((x) => [x.nature, x.manual ?? null, x.noKey ?? false]), [['general', null, true], ['general', null, true]]);
+  assert.deepEqual(two.map((x) => [x.nature, x.manual ?? null, x.dupKey ?? false, x.noKey ?? false]), [['general', null, true, false], ['general', null, true, false]], '겹침은 dupKey(이유가 다르다 — 5축 2회차 N4)');
+  const lr = (await send('fadm', 'GET', URL)).body.rows.find((x) => x.uuid === 'uu-vc1a');
+  assert.deepEqual([lr.state, lr.present, lr.why], ['unknown', null, ['dupKey']], '지정 목록도 정상이라 하지 않는다(5축 2회차 N2)');
   const s = await send('fadm', 'GET', '/api/summary/os-actual');
   assert.equal(s.body.support.manual.appliance, 0);
   const r = await send('fadm', 'PUT', URL, { nature: 'general', reason: 'r', targets: [{ vcenterId: 'vc-1', vmId: 'vc-1:z', expectRev: null }] });
   assert.deepEqual([r.status, r.body.code], [400, 'dup-key']);
+  assert.deepEqual((await send('fadm', 'PUT', URL, { nature: 'appliance', reason: 'r', targets: [{ vcenterId: 'vc-1', uuid: 'uu-vc1a', expectRev: lr.rev }] })).body.code, 'dup-key', '고유 ID 로 보내도 지정은 막는다');
+  // 반증 E 2회차 N1: 다시 확인 · 지우기는 VM 이 아니라 지정(열쇠)에 하는 쓰기 — 받는다(지정한 뒤 겹친 지정을 치울 길이 있어야 한다)
+  const rv = await send('fadm', 'POST', `${URL}/review`, { targets: [{ vcenterId: 'vc-1', uuid: 'uu-vc1a', expectRev: lr.rev }] });
+  assert.equal(rv.status, 200, JSON.stringify(rv.body));
+  const lr2 = (await send('fadm', 'GET', URL)).body.rows.find((x) => x.uuid === 'uu-vc1a');
+  assert.equal((await send('fadm', 'POST', `${URL}/preview`, { nature: 'auto', targets: [{ vcenterId: 'vc-1', uuid: 'uu-vc1a' }] })).status, 200, '지우기 미리 보기도');
+  const del = await send('fadm', 'PUT', URL, { nature: 'auto', targets: [{ vcenterId: 'vc-1', uuid: 'uu-vc1a', expectRev: lr2.rev }] });
+  assert.equal(del.status, 200, JSON.stringify(del.body));
+  assert.equal(NM.natureLookup().map.has('vc-1\nuu-vc1a'), false, '지워졌다');
   store.snapshot = SNAP();
 });
 
@@ -496,4 +528,57 @@ test('F8(반증 B3 · B4 · 5축 L1) 상한 넘침은 쓰기 거절 · 판은 �
   const row = g.body.rows.find((x) => x.uuid === 'uu-vc1a');
   assert.deepEqual([row.state, row.present, row.why], ['unknown', null, ['uuidUnread']]);
   store.snapshot = SNAP();
+});
+
+test('F9(5축 2회차) 미리 보기는 감사에 남지 않는다 · Summary 에 지정 수와 기한을 넘긴 지정 수(메모리 — DB 조회 없음)', async () => {
+  reset();
+  const { auditSkipped } = await import('../src/audit.js');
+  assert.equal(auditSkipped('POST', '/api/tools/guest-os/nature/preview'), true, '읽기성 POST(5축 2회차 N1)');
+  assert.equal(auditSkipped('PUT', '/api/tools/guest-os/nature'), false, '지정은 감사 대상');
+  // 오래전에 지정했어도 최근에 '다시 확인함' 이면 기한 안이다(기준 = 지정 · 확인 가운데 나중 시각 — natureBaseOf · 판이 아니다)
+  assert.equal(NM.setNatures([{ vcenterId: 'vc-1', uuid: 'uu-rev', expectRev: null }], { nature: 'general', reason: 'r' }, 'kim', NOW - 500 * DAY).ok, true);
+  const at0 = NM.natureLookup().map.get('vc-1\nuu-rev').at;
+  assert.equal(at0, NOW - 500 * DAY, '지정 시각은 기한 밖');
+  assert.equal(NM.setNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1a', expectRev: null }], { nature: 'appliance', reason: 'r' }, 'kim', NOW - 400 * DAY).ok, true);
+  assert.equal(NM.setNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1b', expectRev: null }, { vcenterId: 'vc-2', uuid: 'uu-vc2e', expectRev: null }], { nature: 'appliance', reason: 'r' }, 'kim', NOW - DAY).ok, true);
+  assert.equal(NM.reviewNatures([{ vcenterId: 'vc-1', uuid: 'uu-rev', expectRev: revOf('vc-1\nuu-rev') }], 'kim', NOW - 2 * DAY).ok, true);
+  assert.deepEqual([NM.natureLookup().map.get('vc-1\nuu-rev').at, NM.natureLookup().map.get('vc-1\nuu-rev').reviewedAt], [at0, NOW - 2 * DAY], '다시 확인은 지정 시각을 바꾸지 않는다 · 확인 시각은 지금');
+  const s = await send('fadm', 'GET', '/api/summary/os-actual');
+  assert.deepEqual(s.body.natureReview, { total: 4, old: 1, afterDays: 365 });
+  assert.deepEqual((await send('sadm', 'GET', '/api/summary/os-actual')).body.natureReview, { total: 3, old: 1, afterDays: 365 }, '범위 안만');
+});
+
+test('F10(반증 E 2회차 N3) 판과 지정 시각은 다르다 — 파일의 lastRev 가 미래여도 지정 · 확인 시각은 지금 · 그 사이 OS 가 바뀌면 다시 확인', async () => {
+  reset();
+  const FUT = NOW + 365 * DAY;
+  fs.writeFileSync(FILE, JSON.stringify({ items: [], lastRev: FUT })); NM._resetNaturesForTest();
+  assert.equal(NM.setNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1a', vmId: 'vc-1:a', expectRev: null }], { nature: 'appliance', reason: 'r' }, 'fadm', NOW).ok, true);
+  const e = NM.natureLookup().map.get(KEY_A);
+  assert.equal(e.at, NOW, '지정 시각은 지금(하루 미래로 적히지 않는다)');
+  assert.ok(e.rev > FUT && NM.natureRev(e) === e.rev, '판은 파일의 lastRev 보다 크다(재시작 뒤 ABA 없음 — 반증 E B4 그대로)');
+  assert.equal(JSON.parse(fs.readFileSync(FILE, 'utf8')).lastRev, e.rev);
+  // 지정 한 시간 뒤 OS 주 버전이 바뀜 — 판(미래)과 비교했으면 놓쳤다
+  const { natureRows } = await import('../src/inventory/natureView.js');
+  const rowOf = (ent, changes, now = NOW + 2 * H) => natureRows([ent], { vmByKey: new Map([[KEY_A, { id: 'vc-1:a', name: 'a' }]]), rowsByVm: new Map(), scope: null, restVc: new Set(),
+    latestOf: () => null, changesOf: () => changes, now, admin: true, writable: null, vcNames: new Map() })[0];
+  const ch = [{ at: NOW + H, from_label: 'centos|7|', to_label: 'rocky|9|', from_text: 'CentOS 7', to_text: 'Rocky Linux 9' }];
+  assert.deepEqual([rowOf(e, ch).state, rowOf(e, ch).why], ['review', ['osChanged']]);
+  assert.equal(rowOf(e, []).state, 'ok', '기한도 판이 아니라 시각으로 — 1년 미래 판이 기한을 늦추지 않는다');
+  assert.deepEqual(rowOf(e, [], NOW + 366 * DAY).why, ['old']);
+  // 다시 확인 — 벽시계가 지정 시각보다 뒤면 지정 시각으로(확인이 지정보다 앞서 버려지지 않게)
+  assert.equal(NM.reviewNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1a', expectRev: e.rev }], 'kim', NOW - 5 * DAY).ok, true);
+  const e2 = NM.natureLookup().map.get(KEY_A);
+  assert.deepEqual([e2.at, e2.reviewedAt, e2.reviewedBy], [NOW, NOW, 'kim']);
+  assert.ok(e2.rev > e.rev);
+  // Summary 의 '다시 확인' 수도 시각으로 — 판이 미래여도 400일 전 지정은 기한을 넘었다
+  assert.equal(NM.setNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1c', expectRev: null }], { nature: 'general', reason: 'r' }, 'fadm', NOW - 400 * DAY).ok, true);
+  assert.ok(revOf(KEY_C) > FUT);
+  assert.deepEqual((await send('fadm', 'GET', '/api/summary/os-actual')).body.natureReview, { total: 2, old: 1, afterDays: 365 });
+  // 판 상한 — 손으로 적은 거대한 lastRev 는 판으로 받지 않는다(+1 이 같은 수가 되지 않게)
+  fs.writeFileSync(FILE, JSON.stringify({ items: [], lastRev: Number.MAX_SAFE_INTEGER })); NM._resetNaturesForTest();
+  assert.equal(NM.setNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1a', expectRev: null }], { nature: 'appliance', reason: 'r' }, 'fadm', NOW).ok, true);
+  const e3 = NM.natureLookup().map.get(KEY_A);
+  assert.ok(Number.isSafeInteger(e3.rev) && e3.rev < 2 ** 52);
+  assert.ok(NM.setNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1a', expectRev: e3.rev }], { nature: 'general', reason: 'r' }, 'fadm', NOW).ok);
+  assert.notEqual(revOf(KEY_A), e3.rev);
 });

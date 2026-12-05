@@ -7,15 +7,18 @@ import { Loading, ErrorBox } from '../../components/ui.jsx';
 import Select from '../../components/Select.jsx';
 import { WRAP_CELL, WRAP_NUM, versionSortKey } from './realOsProbeText.js';
 import { BreakText, NameText } from './realOsCells.jsx';
-import { actualChips, statusBadge, natureText, osCellText, kernelText, observedText, rowKey, pickBlock } from './guestOsActualText.js';
+import { actualChips, statusBadge, natureText, osCellText, kernelText, observedText, rowKey, pickBlock, natureUnreadText, NATURE_CORRUPT_TEXT } from './guestOsActualText.js';
 import { NaturePanel, NatureList } from './GuestOsNature.jsx';   // v3.80 VM 성격 수동 지정
 
 /** 표 최소 폭 — 칸 최소 폭 합(VM 150 · vCenter 90 · OS 130 · 커널 190 · 상태 130 · 설정값 170 · 성격 110). 넘으면 표 안 가로 스크롤. */
 export const ACTUAL_VM_TABLE_MIN = 970;
 const VIEW_LIMIT = 300;
 
-export function GuestOsActual({ scope }) {
-  const [chip, setChip] = useState('all');
+export function GuestOsActual({ scope, chip0 = 'all', onChip }) {
+  const [chip, setChip0] = useState(chip0);
+  // 칩을 주소와 맞춘다(지정 목록은 #/tools/guestos/manual — 보기 단추 · 뒤로가기 · Summary 링크)
+  const setChip = (c) => { setChip0(c); if (onChip) onChip(c); };
+  useEffect(() => { setChip0((cur) => (chip0 === 'manual' ? 'manual' : cur === 'manual' ? 'all' : cur)); }, [chip0]);
   const [kind, setKind] = useState('');
   const [nature, setNature] = useState('all');
   const [qIn, setQIn] = useState('');   // 입력칸 값(글자마다) — 요청은 멈춘 뒤 300ms(v3.71 반증 E: 글자마다 요청 · 화면 전체가 로딩으로 내려가 입력칸이 사라졌다)
@@ -56,7 +59,7 @@ export function GuestOsActual({ scope }) {
       <div className="flex gap wrap" style={{ marginBottom: 8, alignItems: 'center' }}>
         {chips.map((c) => (
           <button key={c.key} type="button" aria-pressed={chip === c.key} className={chip === c.key ? 'login-btn' : 'tab'} style={{ flex: 'none', padding: '6px 11px', fontSize: 12 }} onClick={() => setChip(c.key)}>
-            {c.label} {c.count.toLocaleString('en-US')}
+            {c.label} {Number.isFinite(c.count) ? c.count.toLocaleString('en-US') : '—'}
           </button>
         ))}
       </div>
@@ -81,8 +84,8 @@ export function GuestOsActual({ scope }) {
           </span>
         )}
       </div>
-      {data.natureUnreadable && <div className="banner warn" style={{ marginBottom: 8, whiteSpace: 'normal' }}>VM 성격 지정 파일(vm-nature-manual.json)을 지금 읽지 못해 마지막으로 읽은 지정으로 판정합니다 — 포탈을 다시 시작한 뒤 한 번도 읽지 못했으면 수동 지정이 빠진 판정입니다(서버가 다시 읽으면 돌아옵니다).</div>}
-      {data.natureCorrupt && <div className="banner warn" style={{ marginBottom: 8, whiteSpace: 'normal' }}>VM 성격 지정 파일이 손상돼 원본을 옆에 보존하고 빈 목록으로 시작했습니다 — 그 전의 수동 지정이 판정에 들어 있지 않습니다(관리자가 보존한 파일을 확인해야 합니다).</div>}
+      {data.natureUnreadable && <div className="banner warn" style={{ marginBottom: 8, whiteSpace: 'normal' }}>{natureUnreadText(data)}</div>}
+      {data.natureCorrupt && <div className="banner warn" style={{ marginBottom: 8, whiteSpace: 'normal' }}>{NATURE_CORRUPT_TEXT}</div>}
       {data.natureOverLimit > 0 && <div className="banner warn" style={{ marginBottom: 8, whiteSpace: 'normal' }}>VM 성격 지정 파일에 상한보다 많은 지정이 있어 앞의 것만 판정에 쓰고 저장을 막았습니다(넘친 {data.natureOverLimit.toLocaleString('en-US')}건).</div>}
       {notice && <div className={`banner ${notice.ok ? '' : 'warn'}`} role={notice.ok ? 'status' : 'alert'} style={{ marginBottom: 8, whiteSpace: 'normal' }}>{notice.text}</div>}
       {canPick && panel && picked.length > 0 && (
@@ -134,7 +137,7 @@ export function GuestOsActual({ scope }) {
                   )}
                   <span className={nt.badge ? 'muted' : ''} style={{ fontSize: 12 }}>{nt.text}</span>
                   {nt.sub && <div className="muted" style={{ fontSize: 11 }}>{nt.sub}</div>}
-                  {canPick && r.noKey ? <div className="muted" style={{ fontSize: 11 }}>VM 고유 ID 를 읽지 못해 지정할 수 없음</div> : null}
+                  {canPick && (r.noKey || r.dupKey) ? <div className="muted" style={{ fontSize: 11 }}>{pickBlock(r)}</div> : null}
                 </td>
               </tr>
             );

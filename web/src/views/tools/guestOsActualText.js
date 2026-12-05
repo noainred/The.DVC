@@ -13,8 +13,13 @@ export function actualChips(d) {
     ['configDiff', '설정값과 다름'], ['unconfirmed', '확인 안 됨'], ['manual', '수동 지정'],   // v3.80 수동 지정 — 누르면 지정 목록
   ];
   // v3.80 'manual' 칩 수는 지정 수(natureTotal — 지정한 VM 이 지금 인벤토리에 없어도 센다 · 반증 E A4: VM 이 모두 사라지면 칩이 숨어 지정 목록에 갈 길이 없었다)
-  const countOf = (key) => (key === 'manual' && Number.isFinite(d?.natureTotal) ? d.natureTotal : n(c[key]));
-  return list.map(([key, label]) => ({ key, label, count: countOf(key) })).filter((x) => x.key === 'all' || x.key === 'unconfirmed' || x.count > 0 || x.key === d?.chip);
+  //   지정 파일을 기동 뒤 한 번도 못 읽었으면 지정 수를 모른다 — null('—' · 칩은 보인다: 지정 목록에서 이유를 본다 · 3회차 화면 확인)
+  const countOf = (key) => {
+    if (key !== 'manual') return n(c[key]);
+    if (Number.isFinite(d?.natureTotal)) return d.natureTotal;
+    return d?.natureNeverRead ? null : n(c[key]);
+  };
+  return list.map(([key, label]) => ({ key, label, count: countOf(key) })).filter((x) => x.key === 'all' || x.key === 'unconfirmed' || x.count > 0 || x.count === null || x.key === d?.chip);
 }
 
 /** 지원 상태 칸 — 배지(판정) · 어플라이언스 '제조사 관리' · 확인 안 됨 '판정 안 함' + 사유. sort 는 정렬 열쇠. */
@@ -59,6 +64,7 @@ export const rowKey = (r) => `${r?.vcenterId}\n${r?.id}`;
 /** 이 줄을 고를 수 없는 이유('' = 고를 수 있음) — 서버가 같은 이유로 전부 거절한다(고유 ID 없음 400 · 쓰기 범위 밖 403). */
 export function pickBlock(r) {
   if (r?.noKey) return 'VM 고유 ID 를 읽지 못해 지정할 수 없음';
+  if (r?.dupKey) return '같은 vCenter 에 고유 ID 가 겹친 VM 이 있어 지정할 수 없음';   // 5축 2회차 N4 — 서버 400 'dup-key' 와 같은 이유
   if (r?.ro) return '쓰기 범위 밖';
   return '';
 }
@@ -104,12 +110,30 @@ export function defaultNature(rows) {
   return xs.length && xs.every((r) => r?.nature === 'appliance') ? 'general' : 'appliance';
 }
 
+/**
+ * 지정 파일 못 읽음 · 손상 배너 글(VM 목록 · Summary · 점검 카드 한 벌). 처음부터 못 읽었는지는 서버가 안다(natureNeverRead — 5축 2회차 N6: 추정으로 말하지 않는다).
+ */
+export function natureUnreadText(d) {
+  return d?.natureNeverRead
+    ? 'VM 성격 지정 파일(vm-nature-manual.json)을 포탈이 시작한 뒤 한 번도 읽지 못했습니다 — 수동 지정이 빠진 판정입니다(서버가 다시 읽으면 돌아옵니다).'
+    : 'VM 성격 지정 파일(vm-nature-manual.json)을 지금 읽지 못해 마지막으로 읽은 지정으로 판정합니다(서버가 다시 읽으면 돌아옵니다).';
+}
+/** 지정 목록이 지정을 하나도 모르는 상태인가(기동 뒤 한 번도 못 읽음) — 수 칸은 '—' · 빈 목록 글은 '없음' 이 아니라 '못 읽음'(못 읽은 값은 0 이 아니다). */
+export const natureListBlind = (d) => !!(d?.unreadable && d?.neverRead);
+export const NATURE_BLIND_EMPTY = '지정 파일을 읽지 못해 지정을 보여 줄 수 없습니다 — 위 알림을 보세요.';
+/** 지정 목록 화면의 못 읽음 배너 — 처음부터 못 읽었으면 목록이 비어 보인다(마지막으로 읽은 지정이 없다 · 서버 neverRead). */
+export function natureListUnreadText(d) {
+  return d?.neverRead
+    ? '지정 파일(vm-nature-manual.json)을 포탈이 시작한 뒤 한 번도 읽지 못해 지정이 하나도 보이지 않습니다 — 그동안 바꿀 수 없습니다(서버가 다시 읽으면 풀립니다).'
+    : '지정 파일(vm-nature-manual.json)을 읽지 못해 마지막으로 읽은 지정을 보여 줍니다 — 그동안 바꿀 수 없습니다(서버가 다시 읽으면 풀립니다).';
+}
+export const NATURE_CORRUPT_TEXT = 'VM 성격 지정 파일이 손상돼 원본을 옆에 보존(vm-nature-manual.json.corrupt.*)하고 빈 목록으로 시작했습니다 — 그 전의 수동 지정이 판정에 들어 있지 않습니다(관리자가 보존한 파일을 확인하거나 지우고 새로 저장하면 이 알림이 사라집니다).';
 /** 지정 목록 상태 글(서버 inventory/natureView.js state). */
 export const NATURE_STATE_TEXT = Object.freeze({ review: '다시 확인', cleanup: '정리 대상', unknown: '확인 못 함', ok: '정상' });
 export const NATURE_STATE_TONE = Object.freeze({ review: 'amber', cleanup: 'gray', unknown: 'gray', ok: '' });
-/** 지정 목록 줄의 상태 설명(사유마다 한 줄). */
 /** 기한 글 — 서버 reviewAfterDays(일) → '1년' · '180일'(화면에 숫자를 박지 않는다 · 5축 L6). */
 export const reviewAfterText = (days) => (Number.isFinite(days) && days > 0 ? (days % 365 === 0 ? `${days / 365}년` : `${days}일`) : '기한');
+/** 지정 목록 줄의 상태 설명(사유마다 한 줄). 모르는 이유가 사유에 있으면(고유 ID 못 읽음 · 겹침) 'vCenter 를 다 읽지 못해' 를 덧붙이지 않는다(그 이유가 아니다). */
 export function natureWhyText(row, reviewAfterDays) {
   const out = [];
   for (const w of Array.isArray(row?.why) ? row.why : []) {
@@ -119,11 +143,13 @@ export function natureWhyText(row, reviewAfterDays) {
       out.push(`지정한 뒤 OS 가 바뀜${c.from || c.to ? ` — ${c.from || '—'} → ${c.to || '—'}` : ''}${d ? ` (${d})` : ''}`);
     } else if (w === 'old') out.push(row.reviewedAt ? `마지막으로 확인한 지 ${reviewAfterText(reviewAfterDays)}이 넘음` : `지정한 지 ${reviewAfterText(reviewAfterDays)}이 넘음`);
     else if (w === 'uuidUnread') out.push('이번 수집에서 VM 고유 ID 를 읽지 못해 같은 VM 인지 모름');
+    else if (w === 'dupKey') out.push('같은 vCenter 에 고유 ID 가 겹친 VM 이 있어 이 지정을 판정에 쓰지 않음');
     else if (w === 'sameAsAuto') out.push('자동 판정과 같아짐 — 지워도 판정이 같습니다');
     else if (w === 'missing') out.push(`VM 이 인벤토리에 없음${Number.isFinite(row.lastSeenAt) ? ` — 마지막으로 본 날 ${dayStamp(row.lastSeenAt)}` : ''}`);
     else if (w === 'vcRemoved') out.push('vCenter 가 등록에서 빠짐');
   }
-  if (row?.present === null) out.push('vCenter 를 다 읽지 못해 VM 이 있는지 모름');
+  const whyUnknown = Array.isArray(row?.why) && row.why.some((w) => w === 'uuidUnread' || w === 'dupKey');
+  if (row?.present === null && !whyUnknown) out.push('vCenter 를 다 읽지 못해 VM 이 있는지 모름');
   if (row?.osChangeUnread) out.push('OS 저장소를 읽지 못해 지정 뒤 OS 가 바뀌었는지 확인하지 못함');
   return out;
 }

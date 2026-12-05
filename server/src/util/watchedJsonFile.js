@@ -15,6 +15,7 @@
  * ⚠ util/ 규약(arch2579): 도메인 모듈을 import 하지 않는다 — fs · atomicWrite · jsonFileRead 만.
  */
 import fs from 'node:fs';
+import path from 'node:path';
 import { atomicWriteFileSync } from './atomicWrite.js';
 import { makeJsonFileReader } from './jsonFileRead.js';
 
@@ -42,6 +43,12 @@ export function makeWatchedJsonFile(fileOf, { parse, normalize, tag, emptyWarn =
   //   쓰기(commit) · 정상 읽기(ok — 파일을 되살림)가 와야 푼다(풀리면 화면이 '지정이 사라졌다' 는 것을 알릴 길이 없다).
   let corruptSeen = false;
 
+  function hasCorruptSibling() {
+    try {
+      const f = fileOf(); const base = `${path.basename(f)}.corrupt`;
+      return fs.readdirSync(path.dirname(f)).some((n) => n.startsWith(base));
+    } catch { return false; }
+  }
   function statSig(now = Date.now()) {
     try {
       const st = fs.statSync(fileOf());
@@ -58,6 +65,8 @@ export function makeWatchedJsonFile(fileOf, { parse, normalize, tag, emptyWarn =
     const t0 = mono();   // 읽기 **전** 시각(읽는 사이 바뀐 것은 다음 간격에)
     const r = reader.read();
     if (r.kind === 'corrupt') corruptSeen = true; else if (r.kind === 'ok') corruptSeen = false;
+    // 재시작 뒤 첫 읽기는 '없음' 이다(보존이 원본을 옮겼다) — 옆에 보존 파일(<이름>.corrupt.*)이 있으면 손상으로 본다(5축 2회차 N3 — 재시작이 표지를 지웠다)
+    else if (r.kind === 'missing' && !corruptSeen) corruptSeen = hasCorruptSibling();
     if (r.kind === 'read-error') unreadable = true;   // 직전 목록을 이어 쓴다 — 세대 그대로(판이 바뀐 것이 아니다)
     else {
       if (r.kind === 'ok') last = normalize(r.value);
@@ -83,6 +92,8 @@ export function makeWatchedJsonFile(fileOf, { parse, normalize, tag, emptyWarn =
     unreadable: () => unreadable,
     /** 지금 적용한 목록이 손상 파일을 보존하고 시작한 빈 목록인가(쓰기 · 정상 읽기가 오면 풀린다). */
     corrupt: () => corruptSeen,
+    /** 이 프로세스가 내용을 한 번이라도 적용했는가(못 읽음이 기동 뒤 처음부터인지 — 직전 목록이 빈 목록인지 가른다 · 5축 2회차 N6). */
+    everRead: () => sig !== null,
     /** 쓰기 — 원자적으로 쓰고 곧바로 적용한다(세대 +1 · 바뀜 알림). 못 읽은 파일 위에 쓰지 않는 판정은 부르는 쪽이 먼저 한다. */
     commit(text, value) {
       atomicWriteFileSync(fileOf(), text);

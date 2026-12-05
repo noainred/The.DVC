@@ -5,6 +5,7 @@
 import React, { useState } from 'react';
 import { STable } from '../../components/STable.jsx';
 import { Card } from './shared.jsx';
+import { natureUnreadText, NATURE_CORRUPT_TEXT } from './guestOsActualText.js';   // v3.80 지정 파일 배너 글 한 벌
 import {
   n, versionSortKey, topText, lifeBadges, lifeDateParts, lifeSortKey, configDiffText, DIM_TEXT, dimValueText, missRateText, gradeText, sumOrNull, GRADE_NOTE,
   WRAP_CELL, WRAP_HEAD, WRAP_NUM, objRows,
@@ -106,7 +107,7 @@ export function ClassifyResult({ data }) {
         최신 마이너는 기준 표 값이고, 이 화면의 정식판 일반 VM 이 더 높은 마이너를 보고하면(표보다 2 이하로 앞선 것만) 그 값입니다.
         어플라이언스(제품 정보가 있는 VM · 관리자가 어플라이언스로 지정한 VM — 일반 VM 으로 지정한 VM 은 빼고)는 제조사 업데이트로만 OS 가 올라가므로 지원 상태 수에 넣지 않고 따로 셉니다. ‘설정값과 다름’ 은 vCenter 에 설정된 게스트 OS 유형이 실제 OS 와 종류 또는 버전이 다른 VM 수입니다.
       </p>
-      {(data?.natureUnreadable || data?.natureCorrupt) && <div className="banner warn" style={{ marginBottom: 8, fontSize: 12, whiteSpace: 'normal' }}>{data.natureCorrupt ? 'VM 성격 지정 파일이 손상돼 빈 목록으로 시작했습니다 — 수동 지정이 아래 수에 들어 있지 않습니다.' : 'VM 성격 지정 파일을 지금 읽지 못해 마지막으로 읽은 지정으로 셉니다 — 다시 시작한 뒤 한 번도 읽지 못했으면 수동 지정이 빠진 수입니다.'}</div>}
+      {(data?.natureUnreadable || data?.natureCorrupt) && <div className="banner warn" style={{ marginBottom: 8, fontSize: 12, whiteSpace: 'normal' }}>{data.natureCorrupt ? NATURE_CORRUPT_TEXT : natureUnreadText(data)}</div>}
       <div className="kpis" style={{ marginBottom: 10 }}>
         <Card label="지원 종료" value={n(s.ended)} accent={s.ended > 0 ? 'var(--red)' : undefined} meta="기준 표로 판정한 일반 VM" />
         <Card label="표준 지원 종료 · 유료 연장 별도" value={n(s.standardEnded)} accent={s.standardEnded > 0 ? 'var(--amber)' : undefined} meta="ESM · ESU · LTSS · ELS 등 가입 여부는 알 수 없음" />

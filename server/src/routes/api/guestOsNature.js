@@ -55,7 +55,7 @@ function vmIndex(snap) {
  * 조회 밖 · 없는 VM 은 404, 쓰기 밖은 403 — 하나라도 걸리면 그 상태로 거절(일부만 바꾸지 않는다). 고유 ID 없는 VM 은 400 'no-key'.
  * @returns {{ ok:true, targets:object[] } | { ok:false, status:number, body:object }}
  */
-function resolveTargets(req, snap, raw, { allowMissing, forWrite = true }) {
+function resolveTargets(req, snap, raw, { allowMissing, forWrite = true, allowDup = false }) {
   const idx = vmIndex(snap);
   const { map } = natureLookup();
   const out = [];
@@ -80,8 +80,9 @@ function resolveTargets(req, snap, raw, { allowMissing, forWrite = true }) {
     }
     if (forWrite && !inUserWriteScope(req.user, snap, vcenterId)) outOfWrite = true;
     if (!uuid) { noKey += 1; continue; }
-    // 5축 L7: 같은 vCenter 에 같은 고유 ID 의 VM 이 둘이면(정상이면 없다 — 기록기도 그 열쇠를 쓰지 않는다) 어느 VM 의 지정인지 모른다 — 지정하지 않는다
-    if (idx.dup.has(natureKey(vcenterId, uuid))) { dupKey += 1; continue; }
+    // 5축 L7: 같은 vCenter 에 같은 고유 ID 의 VM 이 둘이면(정상이면 없다 — 기록기도 그 열쇠를 쓰지 않는다) 어느 VM 의 지정인지 모른다 — 지정하지 않는다.
+    //   지우기(auto) · 다시 확인은 VM 이 아니라 지정(열쇠)에 하는 쓰기라 받는다 — 지정한 뒤 겹친 지정을 화면에서 치울 길이 없었다(반증 E 2회차 N1)
+    if (!allowDup && idx.dup.has(natureKey(vcenterId, uuid))) { dupKey += 1; continue; }
     out.push({ vcenterId, uuid, vmId: vm ? String(vm.id) : (map.get(natureKey(vcenterId, uuid))?.vmId || null), vmName: vm ? (vm.name || '') : (map.get(natureKey(vcenterId, uuid))?.vmName || ''),
       expectRev: Object.hasOwn(t, 'expectRev') ? t.expectRev : undefined });
   }
@@ -138,11 +139,12 @@ export function registerGuestOsNature(api) {
     const idx = vmIndex(snap);
     let scope = null;
     try { scope = pruneScopeOf(snap, { registryIds: registryVcIds(), unread: samplingUnreadReasons(snap) }); } catch { scope = null; }
-    const rows = natureRows(entries, { vmByKey: idx.byKey, vmById: idx.byId, rowsByVm, scope, restVc: idx.rest, latestOf: osLatestByKey, changesOf: osChangesByKey, now: Date.now(), admin,
+    const rows = natureRows(entries, { vmByKey: idx.byKey, vmById: idx.byId, dupKeys: idx.dup, rowsByVm, scope, restVc: idx.rest, latestOf: osLatestByKey, changesOf: osChangesByKey, now: Date.now(), admin,
       writable: admin ? writable : new Set(), vcNames });
     return { ok: true, rows, unreadable, canDesignate: admin && !osOnEdge(), detail: admin, central: !osOnEdge(), max: NATURE_MAX, batchMax: NATURE_BATCH_MAX, reasonMax: NATURE_REASON_MAX,
       productMax: NATURE_PRODUCT_MAX, reviewAfterDays: Math.round(NATURE_REVIEW_AFTER_MS / 86_400_000),   // 화면이 '1년' 을 박지 않게(API 값 — 5축 L6)
-      total: allowed ? null : map.size, ...(fs0.corrupt ? { corrupt: true } : {}), ...(fs0.overLimit ? { overLimit: fs0.overLimit } : {}),
+      // 처음부터 못 읽음(neverRead) — 지정 수를 모른다(0 이 아니다 · 3회차 화면 확인)
+      total: allowed || (unreadable && fs0.neverRead) ? null : map.size, ...(unreadable && fs0.neverRead ? { neverRead: true } : {}), ...(fs0.corrupt ? { corrupt: true } : {}), ...(fs0.overLimit ? { overLimit: fs0.overLimit } : {}),
       ...(latestOf ? {} : { storeUnavailable: true, __noStore: true }) };
   }, { extraKey: `${scopeKey(req.user, store.get())}|${isAdminDetailUser(req.user) ? `a${scopeSig(writeScopedVcenterIds(req.user, store.get()))}` : 'u'}|${osOnEdge() ? 'e' : 'c'}`,
     genKey: natureGenKey() }));
@@ -159,7 +161,7 @@ export function registerGuestOsNature(api) {
     const nature = b.nature;
     if (nature !== 'auto' && !MANUAL_NATURES.includes(nature)) return res.status(400).json({ ok: false, reason: '성격은 어플라이언스 · 일반 VM · 자동 판정 중 하나입니다.', field: 'nature' });
     const snap = store.get();
-    const r = resolveTargets(req, snap, rt.raw, { allowMissing: nature === 'auto', forWrite: false });
+    const r = resolveTargets(req, snap, rt.raw, { allowMissing: nature === 'auto', forWrite: false, allowDup: nature === 'auto' });
     if (!r.ok) return res.status(r.status).json(r.body);
     const allowed = scopedVcenterIds(req.user, snap);
     const vcs = allowed ? snap.vcenters.filter((v) => allowed.has(v.id)) : snap.vcenters;
@@ -186,7 +188,7 @@ export function registerGuestOsNature(api) {
     const snap = store.get();
     const nature = b.nature;
     // 범위 판정이 먼저(165회차) — 되돌리기는 VM 이 지워진 지정도(지정 목록 · 고유 ID)
-    const r = resolveTargets(req, snap, rt.raw, { allowMissing: nature === 'auto' });
+    const r = resolveTargets(req, snap, rt.raw, { allowMissing: nature === 'auto', allowDup: nature === 'auto' });
     if (!r.ok) return res.status(r.status).json(r.body);
     if (nature !== 'auto' && !MANUAL_NATURES.includes(nature)) return res.status(400).json({ ok: false, reason: '성격은 어플라이언스 · 일반 VM · 자동 판정 중 하나입니다.', field: 'nature' });
     if (r.targets.some((t) => t.expectRev === undefined)) return res.status(400).json({ ok: false, reason: '‘expectRev’(화면이 본 판 — 지정이 없었으면 null)가 필요합니다.', field: 'expectRev' });
@@ -206,7 +208,7 @@ export function registerGuestOsNature(api) {
     if (rt.error) return res.status(400).json({ ok: false, reason: rt.error });
     if (rt.raw.some((t) => typeof t.uuid !== 'string')) return res.status(400).json({ ok: false, reason: '다시 확인은 지정 목록의 VM(고유 ID)으로 보냅니다.' });
     const snap = store.get();
-    const r = resolveTargets(req, snap, rt.raw, { allowMissing: true });
+    const r = resolveTargets(req, snap, rt.raw, { allowMissing: true, allowDup: true });
     if (!r.ok) return res.status(r.status).json(r.body);
     if (r.targets.some((t) => t.expectRev === undefined || t.expectRev === null)) return res.status(400).json({ ok: false, reason: '‘expectRev’(화면이 본 판)가 필요합니다.', field: 'expectRev' });
     const out = reviewNatures(r.targets, req.user?.username);

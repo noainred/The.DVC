@@ -13,7 +13,7 @@ import { WRAP_CELL } from './realOsProbeText.js';
 import { NameText } from './realOsCells.jsx';
 import { statusBadge, osCellText } from './guestOsActualText.js';
 import {
-  NATURE_CODES, previewText, defaultNature, natureKpis, natureWhyText, natureCsv, NATURE_STATE_TEXT, NATURE_STATE_TONE, natureBody, natureListTargets, NATURE_TO, naturePreviewBody, reviewAfterText,
+  NATURE_CODES, previewText, defaultNature, natureKpis, natureWhyText, natureCsv, NATURE_STATE_TEXT, NATURE_STATE_TONE, natureBody, natureListTargets, NATURE_TO, naturePreviewBody, reviewAfterText, NATURE_CORRUPT_TEXT, natureListUnreadText, natureListBlind, NATURE_BLIND_EMPTY,
 } from './guestOsActualText.js';
 
 const n = (v) => (Number.isFinite(v) ? v.toLocaleString('en-US') : '—');
@@ -51,7 +51,8 @@ export function NaturePanel({ rows, limits, unreadable, resync, onDone, onStale,
   const [err, setErr] = useState('');
   const [pv, setPv] = useState({ state: 'idle', lead: '', tail: '' });
   const count = rows.length;
-  const rowsKey = rows.map((r) => `${r.vcenterId}\n${r.id}`).join('|');
+  // 판(manualRev)도 열쇠에 — 409 · 403 뒤 목록을 다시 받아 지정이 바뀌면 미리 보기도 다시 계산한다(5축 2회차 N5)
+  const rowsKey = rows.map((r) => `${r.vcenterId}\n${r.id}\n${r.manualRev ?? ''}`).join('|');
   // 미리 보기는 서버가 계산한다(지정 전후 Summary 지원 상태 칸 — 다른 VM 의 판정 변화까지 · 5축 M2). 고른 줄 · 성격이 바뀌면 잠시 뒤 한 번 · 늦게 온 옛 응답은 버린다
   useEffect(() => {
     if (!count) return undefined;
@@ -61,8 +62,8 @@ export function NaturePanel({ rows, limits, unreadable, resync, onDone, onStale,
       sendJsonStatus('/tools/guest-os/nature/preview', 'POST', naturePreviewBody(rows, nature)).then((r) => {
         if (!live) return;
         if (r?.status === 200 && r.data?.ok) { const tx = previewText(r.data); setPv({ state: 'ok', ...tx }); }
-        else setPv({ state: 'err', lead: '', tail: String(r?.data?.reason || `HTTP ${r?.status || '—'}`) });
-      }, (e) => { if (live) setPv({ state: 'err', lead: '', tail: String(e?.message || e) }); });
+        else setPv({ state: 'err', lead: '', tail: String(r?.data?.reason || `HTTP ${r?.status || '—'}`), canSave: !(r?.status >= 400 && r?.status < 500) });
+      }, (e) => { if (live) setPv({ state: 'err', lead: '', tail: String(e?.message || e), canSave: true }); });
     }, 250);
     return () => { live = false; clearTimeout(t); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -112,7 +113,7 @@ export function NaturePanel({ rows, limits, unreadable, resync, onDone, onStale,
         <span style={{ fontSize: 12.5, lineHeight: 1.6, whiteSpace: 'normal', minWidth: 0, flex: '1 1 320px' }}>
           {pv.state === 'loading' ? <span className="muted">바뀌는 지원 상태 수를 계산하는 중…</span> : null}
           {pv.state === 'ok' && pv.lead ? <><b>{pv.lead}</b>{pv.tail ? ` — ${pv.tail}` : ''}<span className="muted"> (Summary 기준 · 범위 전체)</span></> : null}
-          {pv.state === 'err' ? <span className="muted">바뀌는 수를 계산하지 못했습니다({pv.tail}) — 저장은 할 수 있습니다</span> : null}
+          {pv.state === 'err' ? <span className="muted">바뀌는 수를 계산하지 못했습니다({pv.tail}){pv.canSave ? ' — 저장은 할 수 있습니다' : ''}</span> : null}
           {over ? <span style={{ color: 'var(--amber)' }}> · 한 번에 {n(limits.batchMax)}대까지 바꿀 수 있습니다</span> : null}
           {unreadable ? <span style={{ color: 'var(--amber)' }}> · 지정 파일을 읽지 못해 지금은 저장할 수 없습니다(서버가 다시 읽으면 풀립니다)</span> : null}
           {resync ? <span className="muted"> · 최신 목록을 다시 받는 중입니다</span> : null}
@@ -147,7 +148,9 @@ export function NatureList({ scope, onChanged }) {
   if (error && !data) return <ErrorBox message={error} />;
   if (!data) return null;
   const all = (Array.isArray(data.rows) ? data.rows : []).filter((r) => !scope || String(r.vcenterId) === String(scope));
-  const k = natureKpis(all);
+  const blind = natureListBlind(data);   // 기동 뒤 한 번도 못 읽음 — 수를 모른다('—')
+  const k0 = natureKpis(all);
+  const k = blind ? Object.fromEntries(Object.keys(k0).map((x) => [x, null])) : k0;
   const rows = filter === 'all' ? all : all.filter((r) => r.state === filter);
   const canWrite = !!data.canDesignate && !data.unreadable;
   const keyOf = (r) => `${r.vcenterId}\n${r.uuid}`;
@@ -170,7 +173,7 @@ export function NatureList({ scope, onChanged }) {
       else if (refreshAfter(e)) reload();
     } finally { setBusy(''); }
   };
-  const chips = [['all', '전체', all.length], ['review', '다시 확인', k.review], ['cleanup', '정리 대상', k.cleanup], ['unknown', '확인 못 함', all.filter((r) => r.state === 'unknown').length]]
+  const chips = [['all', '전체', blind ? null : all.length], ['review', '다시 확인', k.review], ['cleanup', '정리 대상', k.cleanup], ['unknown', '확인 못 함', all.filter((r) => r.state === 'unknown').length]]
     .filter(([key, , c]) => key === 'all' || c > 0 || key === filter);
   return (
     <div>
@@ -199,8 +202,8 @@ export function NatureList({ scope, onChanged }) {
         </div>
       )}
       {msg && <div className={`banner ${msg.ok ? '' : 'warn'}`} role={msg.ok ? 'status' : 'alert'} style={{ marginBottom: 8, whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{msg.text}</div>}
-      {data.unreadable && <div className="banner warn" style={{ marginBottom: 8 }}>지정 파일(vm-nature-manual.json)을 읽지 못해 마지막으로 읽은 지정을 보여 줍니다 — 그동안 바꿀 수 없습니다(서버가 다시 읽으면 풀립니다).</div>}
-      {data.corrupt && <div className="banner warn" style={{ marginBottom: 8 }}>지정 파일이 손상돼 원본을 옆에 보존(vm-nature-manual.json.corrupt.*)하고 빈 목록으로 시작했습니다 — 그 전의 지정은 지금 판정에 들어 있지 않습니다. 보존한 파일을 확인하세요(새로 저장하면 이 알림이 사라집니다).</div>}
+      {data.unreadable && <div className="banner warn" style={{ marginBottom: 8, whiteSpace: 'normal' }}>{natureListUnreadText(data)}</div>}
+      {data.corrupt && <div className="banner warn" style={{ marginBottom: 8, whiteSpace: 'normal' }}>{NATURE_CORRUPT_TEXT}</div>}
       {data.overLimit > 0 && <div className="banner warn" style={{ marginBottom: 8 }}>지정 파일에 상한({n(data.max)}건)보다 많은 지정이 있어 앞의 {n(data.max)}건만 쓰고 저장은 막았습니다(넘친 {n(data.overLimit)}건이 지워지지 않게) — 파일을 줄이세요.</div>}
       {error && <div className="banner warn" style={{ marginBottom: 8 }}>목록을 다시 읽지 못했습니다: {String(error)} — 아래는 직전에 받은 목록입니다.</div>}
       <STable className="v3-table" minWidth={980}>
@@ -236,7 +239,7 @@ export function NatureList({ scope, onChanged }) {
               </tr>
             );
           })}
-          {!rows.length && <tr><td colSpan={7 + (canWrite ? 1 : 0) + (data.detail ? 1 : 0)} className="center muted" style={{ padding: 16 }}>{all.length ? '이 조건에 맞는 지정이 없습니다.' : '수동 지정이 없습니다 — VM 목록에서 줄을 골라 ‘선택한 VM 성격 지정’ 으로 지정합니다.'}</td></tr>}
+          {!rows.length && <tr><td colSpan={7 + (canWrite ? 1 : 0) + (data.detail ? 1 : 0)} className="center muted" style={{ padding: 16 }}>{blind ? NATURE_BLIND_EMPTY : all.length ? '이 조건에 맞는 지정이 없습니다.' : '수동 지정이 없습니다 — VM 목록에서 줄을 골라 ‘선택한 VM 성격 지정’ 으로 지정합니다.'}</td></tr>}
         </tbody>
       </STable>
       <p className="muted" style={{ fontSize: 12, margin: '8px 0 0', lineHeight: 1.6, whiteSpace: 'normal' }}>

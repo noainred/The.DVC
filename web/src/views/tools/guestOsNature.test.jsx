@@ -7,7 +7,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 vi.mock('../../api.js', async (orig) => ({ ...(await orig()), fetchJson: () => new Promise(() => {}), sendJsonStatus: vi.fn() }));
 const T = await import('./guestOsActualText.js');
 const { writeOutcome, statusWrite } = await import('../../writeOutcome.js');
-const { applianceDetail } = await import('../summaryOsActualText.js');
+const { applianceDetail, natureReviewLine } = await import('../summaryOsActualText.js');
 const { NaturePanel } = await import('./GuestOsNature.jsx');
 
 const H = 3_600_000;
@@ -57,6 +57,7 @@ describe('성격 칸 · 고르기 · 보내는 본문', () => {
   it('고를 수 없는 이유 — 고유 ID 없음 · 쓰기 범위 밖(서버가 같은 이유로 전부 거절)', () => {
     expect(T.pickBlock({ noKey: true, ro: true })).toBe('VM 고유 ID 를 읽지 못해 지정할 수 없음');
     expect(T.pickBlock({ ro: true })).toBe('쓰기 범위 밖');
+    expect(T.pickBlock({ dupKey: true, ro: true })).toBe('같은 vCenter 에 고유 ID 가 겹친 VM 이 있어 지정할 수 없음', '서버 400 dup-key 와 같은 이유(5축 2회차 N4)');
     expect(T.pickBlock({})).toBe('');
     expect(T.rowKey({ vcenterId: 'vc-1', id: 'vc-1:a' })).toBe('vc-1\nvc-1:a');
   });
@@ -76,6 +77,14 @@ describe('성격 칸 · 고르기 · 보내는 본문', () => {
     expect(m({ counts: { all: 3, manual: 2 } }).count).toBe(2, '옛 서버(natureTotal 없음)');
     expect(m({ counts: { all: 3, manual: 0 }, natureTotal: 0 })).toBeUndefined();
     expect(m({ counts: { all: 3, manual: 0 }, natureTotal: 0, chip: 'manual' })).toBeDefined();
+    // 기동 뒤 한 번도 못 읽음 — 지정 수를 모른다: '—'(null) · 칩은 보인다(지정 목록에서 이유를 본다 · 3회차 화면 확인)
+    expect(m({ counts: { all: 3, manual: 0 }, natureUnreadable: true, natureNeverRead: true })).toEqual({ key: 'manual', label: '수동 지정', count: null });
+  });
+  it('지정 목록 — 처음부터 못 읽음이면 수를 모른다(0 이 아니다) · 빈 목록 글은 없음이 아니라 못 읽음', () => {
+    expect(T.natureListBlind({ unreadable: true, neverRead: true })).toBe(true);
+    expect(T.natureListBlind({ unreadable: true })).toBe(false, '읽은 적이 있으면 마지막 목록');
+    expect(T.natureListBlind({ neverRead: true })).toBe(false);
+    expect(T.NATURE_BLIND_EMPTY).toMatch(/읽지 못해 지정을 보여 줄 수 없습니다/);
   });
 });
 
@@ -115,13 +124,34 @@ describe('지정 칸(정적 그림) · 지정 목록 글 · Summary 칸', () => 
     ];
     expect(T.natureWhyText(rows[0], 365)).toEqual(['지정한 뒤 OS 가 바뀜 — CentOS 7 → Rocky Linux 9.4 (2026-10-02)', '지정한 지 1년이 넘음']);
     expect(T.natureWhyText({ ...rows[0], why: ['old'], reviewedAt: 1 }, 180)).toEqual(['마지막으로 확인한 지 180일이 넘음'], '기한은 서버 값(화면에 박지 않는다)');
-    expect(T.natureWhyText({ why: ['uuidUnread'], present: null }, 365)).toEqual(['이번 수집에서 VM 고유 ID 를 읽지 못해 같은 VM 인지 모름', 'vCenter 를 다 읽지 못해 VM 이 있는지 모름']);
+    // 모르는 이유가 사유에 있으면 'vCenter 를 다 읽지 못해' 를 덧붙이지 않는다 — 그 이유가 아니다(3회차 정정: 2회차 시험이 틀린 글을 고정했다)
+    expect(T.natureWhyText({ why: ['uuidUnread'], present: null }, 365)).toEqual(['이번 수집에서 VM 고유 ID 를 읽지 못해 같은 VM 인지 모름']);
+    expect(T.natureWhyText({ why: ['dupKey'], present: null }, 365)).toEqual(['같은 vCenter 에 고유 ID 가 겹친 VM 이 있어 이 지정을 판정에 쓰지 않음']);
+    expect(T.natureWhyText({ why: ['old', 'dupKey'], present: null, at: 1 }, 365)).toEqual(['지정한 지 1년이 넘음', '같은 vCenter 에 고유 ID 가 겹친 VM 이 있어 이 지정을 판정에 쓰지 않음']);
     expect(T.natureWhyText(rows[1])).toEqual(['VM 이 인벤토리에 없음 — 마지막으로 본 날 2026-10-30']);
     expect(T.natureWhyText(rows[2])).toEqual(['vCenter 를 다 읽지 못해 VM 이 있는지 모름', 'OS 저장소를 읽지 못해 지정 뒤 OS 가 바뀌었는지 확인하지 못함']);
     expect(T.natureKpis(rows)).toEqual({ appliance: 2, general: 1, review: 1, osChanged: 1, old: 1, cleanup: 1, sameAsAuto: 0, missing: 1 });
     const csv = T.natureCsv(rows);
     expect(csv.startsWith('﻿vm,vcenter,uuid,')).toBe(true);
     expect(csv).toMatch(/\r\n'=cmd\|x,vc-1,u1,/);
+  });
+  it('지정 파일 배너 글 — 처음부터 못 읽었는지는 서버가 안다(5축 2회차 N6) · 손상 글 한 벌', () => {
+    expect(T.natureUnreadText({ natureUnreadable: true, natureNeverRead: true })).toMatch(/포탈이 시작한 뒤 한 번도 읽지 못했습니다 — 수동 지정이 빠진 판정입니다/);
+    const last = T.natureUnreadText({ natureUnreadable: true });
+    expect(last).toMatch(/마지막으로 읽은 지정으로 판정합니다/);
+    expect(last).not.toMatch(/한 번도/);
+    expect(T.natureListUnreadText({ unreadable: true, neverRead: true })).toMatch(/한 번도 읽지 못해 지정이 하나도 보이지 않습니다/);
+    expect(T.natureListUnreadText({ unreadable: true })).toMatch(/마지막으로 읽은 지정을 보여 줍니다/);
+    expect(T.NATURE_CORRUPT_TEXT).toMatch(/vm-nature-manual\.json\.corrupt\.\*/);
+  });
+  it('Summary 어플라이언스 칸 아래 줄 — 지정 수 · 기한 넘은 수(서버 natureReview · 기한은 서버 값)', () => {
+    expect(natureReviewLine({ natureReview: { total: 12, old: 3, afterDays: 365 } })).toBe('수동 지정 12건 · 다시 확인 3건(지정하거나 확인한 지 1년 넘음)');
+    expect(natureReviewLine({ natureReview: { total: 1200, old: 0, afterDays: 365 } })).toBe('수동 지정 1,200건');
+    expect(natureReviewLine({ natureReview: { total: 2, old: 1, afterDays: 180 } })).toBe('수동 지정 2건 · 다시 확인 1건(지정하거나 확인한 지 180일 넘음)');
+    expect(natureReviewLine({ natureReview: { total: 2, old: 1 } })).toBe('수동 지정 2건 · 다시 확인 1건(지정하거나 확인한 지 기한 넘음)', '기한 못 받음 — 숫자를 지어내지 않는다');
+    expect(natureReviewLine({ natureReview: { total: 0, old: 0, afterDays: 365 } })).toBe('', '지정 없음 — 줄을 그리지 않는다');
+    expect(natureReviewLine({ natureReview: { total: '', old: '' } })).toBe('', '못 읽은 값은 0 이 아니다 — 그리지 않는다');
+    expect(natureReviewLine({})).toBe('', '옛 서버');
   });
   it('Summary 어플라이언스 칸 — 수동 지정이 있을 때만 나눠 말한다', () => {
     expect(applianceDetail({ appliance: 436, manual: { appliance: 12, general: 5 } })).toBe('제품 정보로 판정 424 · 수동 지정 12 · 일반 VM 으로 수동 지정 5대는 지원 상태 판정에 포함 · 제품 업데이트로 올라가는 VM — OS 지원 상태를 경고로 세지 않음');

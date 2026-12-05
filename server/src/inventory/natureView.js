@@ -10,7 +10,7 @@
  * '다 읽은 vCenter' 는 기록기 정리와 같은 판정(osStore.pruneScopeOf — 라우트가 넘긴다) · REST 로 받는 vCenter 는 VM 고유 ID 가 없어 '없음' 을 판정하지 않는다.
  * 못 읽은 값(저장소를 못 여는 중 — latestOf · changesOf 가 undefined)은 '바뀌지 않음' 이 아니다 — osChangeUnread 로 따로 알린다.
  */
-import { natureKey, natureRevOf, natureUuidOf } from './vmNature.js';
+import { natureKey, natureRevOf, natureBaseOf, natureUuidOf } from './vmNature.js';
 
 export const NATURE_REVIEW_AFTER_MS = 365 * 86_400_000;
 
@@ -36,25 +36,28 @@ export function majorChanged(fromLabel, toLabel) {
  *   writable:Set<string>|null, vcNames:Map<string,string> }} o
  *   rowsByVm — 같은 범위의 VM 목록 줄(osActual.buildOsActualVms chip 'manual' — 열쇠 'vcenterId\nvmId') · writable null = 쓰기 무제한
  */
-export function natureRows(entries, { vmByKey, vmById = new Map(), rowsByVm, scope, restVc, latestOf, changesOf, now, admin, writable, vcNames }) {
+export function natureRows(entries, { vmByKey, vmById = new Map(), dupKeys = null, rowsByVm, scope, restVc, latestOf, changesOf, now, admin, writable, vcNames }) {
   const out = [];
   for (const e of Array.isArray(entries) ? entries : []) {
     const key = natureKey(e.vcenterId, e.uuid);
     const vm = vmByKey.get(key) || null;
     const row = vm ? rowsByVm.get(`${e.vcenterId}\n${vm.id}`) || null : null;
-    const rev = natureRevOf(e);
+    const rev = natureRevOf(e);   // 판(쓰기 전제 — 화면이 돌려보낸다)
+    const base = natureBaseOf(e);   // 지정 · 다시 확인 시각(벽시계) — 기한 · OS 바뀜 판정은 이것으로(판은 시각이 아니다 · 반증 E 2회차 N3)
     const why = [];
     let osChange = null; let osChangeUnread = false; let lastSeenAt = null;
-    // 지정 뒤 OS 종류 · 주 버전이 바뀜 — 판(지정 · 다시 확인) 뒤의 이력만
+    // 지정 뒤 OS 종류 · 주 버전이 바뀜 — 지정 · 다시 확인 시각 뒤의 이력만
     const ch = changesOf(e.vcenterId, e.uuid);
     if (ch === undefined) osChangeUnread = true;
     else {
-      const hit = (ch || []).find((c) => Number(c.at) > rev && majorChanged(c.from_label, c.to_label));
+      const hit = (ch || []).find((c) => Number(c.at) > base && majorChanged(c.from_label, c.to_label));
       if (hit) { why.push('osChanged'); osChange = { from: hit.from_text || null, to: hit.to_text || null, at: Number(hit.at) || null }; }
     }
-    if (now - rev > NATURE_REVIEW_AFTER_MS) why.push('old');
+    if (now - base > NATURE_REVIEW_AFTER_MS) why.push('old');
     let present = true;
-    if (!vm) {
+    // 5축 2회차 N2: 같은 vCenter 에 같은 고유 ID 의 VM 이 둘이면 판정에 이 지정을 쓰지 않는다(vmNature.natureOfVm) — 목록도 '정상' 이라 하지 않고 모른다고 말한다
+    if (dupKeys && dupKeys.has(key)) { present = null; why.push('dupKey'); }
+    else if (!vm) {
       const vc = String(e.vcenterId);
       // 5축 L1: 지정에 적힌 VM id 의 VM 이 있는데 이번 수집에서 고유 ID 를 읽지 못했으면(접근 불가 등) '없음' 이 아니다 — 모른다.
       //   그 VM 이 **다른** 고유 ID 를 말하면 moref 를 다시 받은 다른 VM 이다(그때는 아래 판정 그대로).

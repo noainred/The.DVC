@@ -2,6 +2,7 @@
 // 판정은 서버(inventory/osActual.js)가 한다 — 여기는 응답을 줄 · 막대 · 칸 글로 바꿀 뿐이다(사유 글은 realOsProbeText.REASON_TEXT 한 벌).
 import { REASON_TEXT, lifeBadges } from './tools/realOsProbeText.js';
 import { numOrNull } from '../numOrNull.js';
+import { reviewAfterText } from './tools/guestOsActualText.js';   // v3.80 기한 글 한 벌(지정 목록과 같은 말)
 
 const n = (v) => (Number.isFinite(v) ? v.toLocaleString('en-US') : '—');
 const num = (v) => { const x = numOrNull(v); return x == null ? 0 : x; };
@@ -65,6 +66,17 @@ export function supportCards(d) {
     { key: 'notLatestMinor', title: '최신 마이너 · 서비스 팩 아님', count: numOrNull(s.notLatestMinor), tone: 'amber', detail: top('notLatestMinor') || '없음' },
     { key: 'appliance', title: '어플라이언스 — 제조사 관리', count: numOrNull(s.appliance), tone: 'gray', detail: applianceDetail(s) },
   ];
+}
+/**
+ * v3.80(5축 2회차 — 결정 ③ 의 통제를 첫 화면에도): 어플라이언스 칸 아래 줄 — 이 범위의 수동 지정 수 · 지정(확인)한 지 기한을 넘긴 수(서버 natureReview).
+ *   지정이 없거나 옛 서버면 ''(줄을 그리지 않는다). 'OS 가 바뀜' 은 지정 목록에만 있다(15초 폴링 경로에 이력 조회를 더하지 않는다).
+ */
+export function natureReviewLine(d) {
+  const r = d?.natureReview;
+  const total = numOrNull(r?.total); const old = numOrNull(r?.old);
+  if (!(total > 0)) return '';
+  // 기한은 마지막 판(지정 또는 '다시 확인함') 기준이다(서버 natureRevOf) — '지정한 지' 로만 말하지 않는다
+  return `수동 지정 ${n(total)}건${old > 0 ? ` · 다시 확인 ${n(old)}건(지정하거나 확인한 지 ${reviewAfterText(numOrNull(r?.afterDays))} 넘음)` : ''}`;
 }
 /**
  * v3.80 어플라이언스 칸 설명 — 수동 지정이 있으면 '자동 판정 N · 수동 지정 M'(서버 support.manual — 확인된 VM 가운데 지정 수) · 일반 VM 으로 지정한 수는 경고 수에 든다.
