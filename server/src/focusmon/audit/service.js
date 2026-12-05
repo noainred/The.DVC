@@ -24,8 +24,7 @@ import * as db from '../db.js';
 import { createAuditRunner } from './runner.js';
 import { parseReady, readyState, splitRun, parseReport, parseDisks, summarize, evidenceKey, cleanLine } from './parse.js';
 import { programSha, wrapperSha, AUDIT_DEADLINE_MS, pathsFor, dirIssue, dirsToCheck, INSTALL_FAILS } from './bundle.js';
-import { installDir, installSettingsError } from './settings.js'; // v3.17.0 설치 디렉터리
-import { unreadableNote } from '../../util/registryCore.js';
+import { installDir, installSettingsNote } from './settings.js'; // v3.17.0 설치 디렉터리
 import { installExec, NODE_INSTALL_CONCURRENCY, INSTALL_CODES, INSTALL_TIMEOUT_MS } from './install.js'; // v3.17.0 자동 설치
 import { uninstallExec, UNINSTALL_CODES, UNINSTALL_KEEPS, UNINSTALL_ROLES, UNINSTALL_KEEPDIR } from './uninstall.js'; // v3.59.0 묶음 C ⑨ 제거
 import { unprepExec, UNPREP_CODES, UNPREP_FAILS, UNPREP_KEEPS } from './unprep.js'; // v3.59.0 묶음 C ⑨ 접속 준비 되돌리기
@@ -109,7 +108,8 @@ function load() {
     for (const x of stale) {
       const rec = S.ready[x.tid] || {};
       // v3.54.0 ⑥: 설치 · 준비 작업은 그 카드의 마지막 결과 칸에(디스크 점검 카드의 오류 칸이 아니다)
-      if (x.mode === 'install' || x.mode === 'prep') markLost(rec, x, Date.now(), 'restart');
+      //   통합 반증 integ-2: 제거 · 되돌리기도 그 카드의 칸에(sweep 과 같은 네 모드 — 예전엔 디스크 점검 카드의 오류 칸에 갔다)
+      if (['install', 'prep', 'uninstall', 'unprep'].includes(x.mode)) markLost(rec, x, Date.now(), 'restart');
       else rec.lastError = { at: Date.now(), kind: 'lost', error: '포탈이 다시 시작돼 진행 중이던 점검의 결과를 받지 못했습니다.' };
       S.ready[x.tid] = rec;
     }
@@ -200,7 +200,11 @@ export const OLD_KEEP_WHY = Object.freeze(['changed', 'link', 'rmfail']);
 export function keepWhyOf(v) {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
   const out = {}; let any = false;
-  for (const k of OLD_KEEP_WHY) { const n = Number.isInteger(v[k]) && v[k] >= 0 && v[k] <= 10 ? v[k] : 0; out[k] = n; if (n) any = true; }
+  for (const k of OLD_KEEP_WHY) {
+    const x = Object.hasOwn(v, k) ? v[k] : 0;
+    if (!(Number.isInteger(x) && x >= 0 && x <= 10)) return null;   // 통합 반증 integ-4: 범위 밖 · 글자는 0 이 아니라 모름(전체 null — 되돌리기 정제와 같은 규칙)
+    out[k] = x; if (x) any = true;
+  }
   return any ? out : null;
 }
 
@@ -329,8 +333,11 @@ export async function ingestResult(job, r, { node = '', now = Date.now() } = {})
     // 설치는 됐는데 준비 줄이 없다(수집 계정 로그인 거부 등) — 설치한 곳은 안다. 상태(state)는 설치 전 확인 그대로라 위치의 근거를 'install' 로 따로 적는다
     //   (반증 4차 uninstall4-1: 예전엔 앞 확인의 '설치 안 됨' 과 이 위치가 한 칸에 겹쳐 화면이 '두 파일 가운데 하나만 남음' 이라 단정했다)
     if (rec.lastInstall.ok && (!readyLines.length || rdir === null)) { rec.dir = job.dir ?? ''; rec.dirBy = 'install'; }
-    // 반증 3차 uninstall3-1: 설치한 곳은 ok · check 일 때만 기억한다 — 실패한 설치(아무것도 바꾸지 않음)는 앞서 본 위치를 덮지 않는다
-    if (rec.lastInstall.ok) rec.lastDir = { dir: job.dir ?? '', at: now, from: 'install' };
+    // 반증 3차 uninstall3-1: 설치한 곳은 ok · check 일 때 기억한다. 통합 반증 integ-6(정정): 실패한 설치도 파일 단계(step 4 files · 5 sudoers)까지 갔으면
+    //   그 디렉터리에 포탈 파일이 남았을 수 있다(set -eu — sudoers 단계 실패는 두 파일을 놓은 채 끝난다) → 기억한다(제거 · 준비 확인이 그곳을 본다 ·
+    //   아무것도 없으면 제거가 '두 파일 없음' 으로 끝나 잊는다). 그 앞 단계(접속 · 권한 · 디렉터리)에서 멈춘 실패는 앞서 본 위치를 덮지 않는다.
+    const placed = !rec.lastInstall.ok && rec.lastInstall.step >= 4 && rec.lastInstall.step <= 6;
+    if (rec.lastInstall.ok || placed) rec.lastDir = { dir: job.dir ?? '', at: now, from: 'install' };
   }
   else if (job.mode === 'unprep') {
     // v3.59.0 ⑨ 접속 준비 되돌리기 — 노드가 정제해 올린 까닭 이름 · 수 · 참거짓만(원격 글 없음). 키를 거뒀으면 키 로그인 칸은 다음 시험이 채운다.
@@ -525,6 +532,7 @@ export function dirCandidates(rec) {
   const out = [];
   const add = (d) => { if (typeof d === 'string' && !dirIssue(d) && !out.includes(d)) out.push(d); };
   if (rec && typeof rec.dir === 'string') add(rec.dir);
+  else { const ld = lastDirOf(rec); if (ld) add(ld.dir); }   // 통합 반증 integ-6: 지금 위치를 모르면 마지막으로 본 위치(파일 단계에서 멈춘 설치 · 손으로 지운 뒤) — 후보 3개 상한(옛 엣지)은 그대로
   const sd = installDir(); if (sd !== null) add(sd);
   add('');
   return out.slice(0, 3);
@@ -602,7 +610,7 @@ export function requestInstall(t, { by = '', pick = null, corpVcs = [], now = Da
   const st = load();
   sweep(now);
   const dir = installDir();
-  if (dir === null) return { ok: false, code: 'settings-unreadable', reason: `설치 디렉터리 설정을 읽지 못해 설치하지 않습니다 — ${unreadableNote(installSettingsError(), { file: 'focusmon-audit-settings.json' })}.` };   // 조치는 오류 종류로(랙 17회차 F1)
+  if (dir === null) return { ok: false, code: 'settings-unreadable', reason: `설치 디렉터리 설정을 읽지 못해 설치하지 않습니다 — ${installSettingsNote()}.` };   // 조치는 오류 종류로(랙 17회차 F1)
   if (st.jobs.some((x) => x.tid === t.id)) return { ok: false, code: 'busy', reason: '이 서버는 이미 점검 · 확인 · 설치 작업이 진행 중이거나 차례를 기다리고 있습니다.' };
   // v3.54.0 ⑤: 같은 서버 = 같은 주소 + (machine 이 있으면) 같은 노드의 인벤토리 같은 VM · 같은 호스트 이름 — 넓게 잡는 쪽이 안전하다(자동 설치를 하지 않을 뿐)
   const same = sameMachinePeers(t, peers, machine);
@@ -645,7 +653,7 @@ export function requestUninstall(t, { by = '', pick = null, corpVcs = [], now = 
   // 반증 3차 uninstall3-1 · 3-3: 마지막으로 본 위치 → 준비 상태의 위치 → 설정(판정 코어 하나 — 2차의 '마지막 설치(제거보다 새)' 조건은 실패 · lost 제거 한 번으로 꺼졌다)
   const tg = uninstallTargetOf(rec, installDir());
   const dir = tg.dir;
-  if (dir === null) return { ok: false, code: 'settings-unreadable', reason: `설치 디렉터리 설정을 읽지 못했고 이 서버의 설치 위치도 모릅니다 — 제거하지 않습니다. ${unreadableNote(installSettingsError(), { file: 'focusmon-audit-settings.json' })}.` };   // 조치는 오류 종류로(main 랙 17회차 F1 과 같은 틀)
+  if (dir === null) return { ok: false, code: 'settings-unreadable', reason: `설치 디렉터리 설정을 읽지 못했고 이 서버의 설치 위치도 모릅니다 — 제거하지 않습니다. ${installSettingsNote()}.` };   // 조치는 오류 종류로(main 랙 17회차 F1 과 같은 틀 · 규칙 밖 값은 따로 — 통합 반증 integ-3)
   // 묶음 C 통합 정리: 화면이 확인 창에 보인 '지울 곳' 과 지금 겨눌 곳이 다르면(그 사이 준비 확인 · 설치 결과가 위치를 바꿈) 시작하지 않는다 — 화면이 기대를 보내지 않으면(옛 화면) 묻지 않는다
   if (typeof expectDir === 'string' && expectDir !== dir) return { ok: false, code: 'moved', dir, basis: tg.basis, reason: `확인 창에서 본 지울 곳(${expectDir.slice(0, 200) || '기본 경로'})과 지금 겨눌 곳(${dir || '기본 경로'})이 다릅니다 — 그 사이 위치가 바뀌었습니다. 표를 다시 읽고 확인한 뒤 누르세요.` };
   const same = sameMachinePeers(t, peers, machine);

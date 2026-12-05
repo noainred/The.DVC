@@ -41,6 +41,10 @@ describe('단추 연결(소스 스윕)', () => {
     expect(src).toMatch(/sessions\.map\(\(s\) => \([\s\S]{0,900}onClick=\{\(\) => stopSession\(s, s\.mode === 'record'\)\}>종료<\/button>/);
     expect(src).toMatch(/sessions\.length > 1 \? <button type="button" className="fm-btn danger" disabled=\{!mine\.length\}[^>]{0,300}onClick=\{stopAll\}>모두 종료 · \{mine\.length\}건/);
     expect(src).toMatch(/const mine = sessions\.filter\(sessOk\);/);
+    // 통합 반증 integ-5: 수집 단위 쓰기 잠금 배선까지 고정(sessOk 정의 · 수집별 연장 · 종료 단추)
+    expect(src).toMatch(/const sessOk = \(s\) => sessionWritable\(s, blockedAll\);/);
+    expect(src).toMatch(/disabled=\{!sessOk\(s\)\} title=\{sessOk\(s\) \? undefined : ACL_NO_WRITE\} onClick=\{\(\) => postJson\(`\/tools\/focus-mon\/sessions\/\$\{encodeURIComponent\(s\.id\)\}\/extend`/);
+    expect(src).toMatch(/disabled=\{!sessOk\(s\)\} title=\{sessOk\(s\) \? undefined : ACL_NO_WRITE\} onClick=\{\(\) => stopSession\(s, s\.mode === 'record'\)\}>종료<\/button>/);
     expect(src).toMatch(/Promise\.allSettled\(mine\.map\(\(s\) => delJson\(`\/tools\/focus-mon\/sessions\/\$\{encodeURIComponent\(s\.id\)\}`\)\)\)/);
   });
   it('대상 표 — 수집 중인 서버에 표시와 서버별 수집 종료(DELETE …/targets/:tid)', () => {

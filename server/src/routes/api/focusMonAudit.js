@@ -29,7 +29,7 @@ import { corpResolver } from '../../focusmon/audit/corp.js';
 import { groupRows, byDiskModel, crossCorpModel, auditKpis, NO_CORP, NO_MODEL, NO_GROUP, RATE_MIN_DISKS } from '../../focusmon/audit/aggregate.js';
 import { splitRun, parseReport, parseDisks, evidenceKey, ERROR_KINDS, SHAPE_TEXT } from '../../focusmon/audit/parse.js';
 import { installScript, programSha, wrapperSha, PROGRAM_PATH, WRAPPER_PATH, SUDOERS_PATH, pathsFor, DIR_ISSUE_TEXT, DIR_DENY, DIR_MAX, DIR_DEPTH_MIN, DIR_DEPTH_MAX, runCommandFor, sudoersLine } from '../../focusmon/audit/bundle.js';
-import { installSettingsView, installSettingsError, installDir, saveInstallDir } from '../../focusmon/audit/settings.js'; // v3.17.0 설치 디렉터리
+import { installSettingsView, installSettingsError, installSettingsNote, installDir, saveInstallDir } from '../../focusmon/audit/settings.js'; // v3.17.0 설치 디렉터리
 import { INSTALL_CODES, INSTALL_STEPS } from '../../focusmon/audit/install.js';
 import { UNINSTALL_CODES } from '../../focusmon/audit/uninstall.js'; // v3.59.0 ⑨ 제거
 import { UNPREP_CODES, UNPREP_KEEPS } from '../../focusmon/audit/unprep.js'; // v3.59.0 ⑨ 되돌리기
@@ -65,7 +65,7 @@ const installGate = [adminOnly, requireSettingsOwner, fullRwOnly, demoBlockWrite
 function installSettingsUnreadable(res) {
   const e = installSettingsError();
   if (!e) return false;
-  res.status(503).json({ ok: false, reason: 'installSettingsUnreadable', detail: `설치 디렉터리 설정(focusmon-audit-settings.json)을 읽지 못했습니다 — ${unreadableNote(e, { file: 'focusmon-audit-settings.json' })}.` });
+  res.status(503).json({ ok: false, reason: 'installSettingsUnreadable', detail: `설치 디렉터리 설정(focusmon-audit-settings.json)을 읽지 못했습니다 — ${installSettingsNote(e)}.` });
   return true;
 }
 /** 대상의 법인(DataCenter) → 그 법인의 vCenter 들(공통 계정 법인과 맞춘다 — v3.16.0 maintMatch 와 같은 풀이). */
@@ -163,7 +163,7 @@ api.put('/tools/focus-mon/audit/install-dir', ...installGate, (req, res) => {
   const b = req.body && typeof req.body === 'object' ? req.body : {};
   const r = saveInstallDir(typeof b.dir === 'string' ? b.dir : null, { by: req.user?.username || '' });
   if (!r.ok) return res.status(r.code === 'settings-unreadable' ? 503 : 400).json({ ok: false, code: r.code, reason: r.reason || DIR_ISSUE_TEXT[r.code] || '디렉터리가 규칙에 맞지 않습니다.' });
-  logAudit({ user: req.user?.username, action: 'focus-mon.audit.install-dir', target: r.dir || '(기본 경로)', detail: `이전 ${r.prev || '(기본 경로)'}`, ip: req.ip });
+  logAudit({ user: req.user?.username, action: 'focus-mon.audit.install-dir', target: r.dir || '(기본 경로)', detail: `이전 ${r.prev === null ? '(규칙 밖 값 — 고침)' : r.prev || '(기본 경로)'}`, ip: req.ip });
   res.json({ ok: true, dir: r.dir });
 });
 

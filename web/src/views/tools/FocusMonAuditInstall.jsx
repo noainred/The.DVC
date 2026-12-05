@@ -12,7 +12,7 @@ import { STable } from '../../components/STable.jsx';
 import Select from '../../components/Select.jsx';
 import { Seg } from './FocusMonBulk.jsx';
 import { DASH, nodeText, corpText, rowStatus, whenText } from './focusMonAuditText.js';
-import { dirIssue, DIR_ISSUE_TEXT, pathsPreview, dirLabel, credText, SRC_TEXT, installRowState, installAtText, skipReason, lastActionOf, uninstallRowState, uninstallTargetText } from './focusMonAuditInstallText.js';
+import { dirIssue, DIR_ISSUE_TEXT, pathsPreview, dirLabel, credText, SRC_TEXT, installRowState, installAtText, skipReason, lastActionOf, uninstallRowState, uninstallTargetText, uninstallTargetDrift } from './focusMonAuditInstallText.js';
 
 const errText = (e) => e?.body?.reason || e?.body?.detail || e?.message || '요청 실패';
 
@@ -39,7 +39,7 @@ function DirCard({ ins, onSaved, setMsg }) {
   return (
     <div className="fm-card fm-pad fm-col">
       <div className="fm-row fm-between"><h3 className="fm-h3">설치 디렉터리 — 설치하기 전에 정해 둡니다</h3><span className="fm-dim">포탈 전체에 하나</span></div>
-      {ins.settings?.error ? <div className="fm-ban w">설치 디렉터리 설정을 읽지 못했습니다({ins.settings.error}) — 자동 설치 · 설치 파일 받기를 막아 두었습니다. {ins.settings.errorRead ? '읽기 오류라 보존본은 없습니다 — 원본은 그대로 있으니 파일 권한 · 소유자 · 디스크를 확인하세요.' : '손상 보존본을 확인하세요.'}</div> : null}
+      {ins.settings?.error ? <div className="fm-ban w">설치 디렉터리 설정을 읽지 못했습니다({ins.settings.error}) — 자동 설치 · 설치 파일 받기를 막아 두었습니다. {ins.settings.errorRead ? '읽기 오류라 보존본은 없습니다 — 원본은 그대로 있으니 파일 권한 · 소유자 · 디스크를 확인하세요.' : ins.settings.errorInvalid ? '파일은 읽혔지만 디렉터리 값이 규칙에 맞지 않습니다(파일은 그대로 · 손상 아님) — 아래에서 설치 디렉터리를 다시 저장하세요.' : '손상 보존본을 확인하세요.'}</div> : null}
       <div className="fm-row"><Seg label="설치 디렉터리" value={mode} onChange={setMode} options={[['default', '기본 경로'], ['custom', '직접 지정']]} /><span className="fm-dim">지금: <span className="fm-mono">{dirLabel(cur)}</span></span></div>
       {mode === 'custom' ? (
         <label className="fm-col"><span className="fm-lbl">설치 디렉터리(절대 경로)</span>
@@ -54,7 +54,7 @@ function DirCard({ ins, onSaved, setMsg }) {
       </dl>
       <div className="fm-row">
         <label className="fm-row"><span className="fm-lbl">본인 OTP</span><input className="fm-input fm-mono" style={{ width: 110 }} inputMode="numeric" maxLength={8} autoComplete="one-time-code" value={otp} onChange={(e) => setOtp(e.target.value)} /></label>
-        <button type="button" className="fm-btn pri" disabled={busy || !!issue || same || !!ins.settings?.error} onClick={save}>저장</button>
+        <button type="button" className="fm-btn pri" disabled={busy || !!issue || same || (!!ins.settings?.error && !ins.settings?.errorInvalid)} onClick={save}>저장</button>
         {same ? <span className="fm-dim">지금 설정과 같습니다.</span> : null}
       </div>
       <ul className="fm-list">
@@ -76,7 +76,7 @@ export function InstallPanel({ d, rows, now, setMsg, reload }) {
   const [confirm, setConfirm] = useState(false);
   const [otp, setOtp] = useState('');
   const [busy, setBusy] = useState(false);
-  const [unPick, setUnPick] = useState(null);   // v3.59.0 ⑨ 제거 확인 창(서버 하나)
+  const [unPick, setUnPick] = useState(null);   // v3.59.0 ⑨ 제거 확인 창 { id, target } — target 은 창을 연 때 본 지울 곳(통합 반증 integ-1: 다시 읽기가 글과 보내는 값을 조용히 바꿨다)
   const [unOtp, setUnOtp] = useState('');
   const credOf = (r) => ins?.cred?.[r.id] || { state: 'error' };
   const info = useMemo(() => new Map(rows.map((r) => [r.id, installRowState(r, credOf(r), dir)])), [rows, ins, dir]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -99,16 +99,17 @@ export function InstallPanel({ d, rows, now, setMsg, reload }) {
       reload?.();
     } catch (e) { setMsg?.({ tone: 'bad', text: errText(e) }); } finally { setBusy(false); }
   };
-  const unRow = unPick ? rows.find((r) => r.id === unPick) || null : null;
+  const unRow = unPick ? rows.find((r) => r.id === unPick.id) || null : null;
   const unCred = unRow ? credOf(unRow) : null;
   const unNeedPick = unCred?.state === 'ambig' && !(picks[unRow?.id] && unCred.choices?.some((c) => c.id === picks[unRow.id]));
-  const unAt = unRow ? uninstallTargetText(unRow.unTarget, dir, now) : null;   // 반증 3차 uninstall3-3: 서버가 겨눌 곳(행의 unTarget) 그대로
+  const unAt = unRow ? uninstallTargetText(unPick.target, dir, now) : null;   // 반증 3차 uninstall3-3: 서버가 겨눌 곳(행의 unTarget — 창을 연 때 값)
+  const unDrift = unRow ? uninstallTargetDrift(unPick.target, unRow.unTarget) : null;   // 연 뒤 다시 읽은 값이 다르면 시작하지 않는다(서버도 moved 로 막는다)
   const startUninstall = async () => {
     if (!unRow) return;
     setBusy(true);
     try {
       const accounts = picks[unRow.id] ? { [unRow.id]: picks[unRow.id] } : {};
-      const expect = typeof unRow.unTarget?.dir === 'string' ? { [unRow.id]: unRow.unTarget.dir } : {};   // 확인 창이 보인 지울 곳 — 서버가 겨눌 곳과 다르면 'moved' 로 시작하지 않는다
+      const expect = typeof unPick.target?.dir === 'string' ? { [unRow.id]: unPick.target.dir } : {};   // 확인 창이 보인 지울 곳 — 서버가 겨눌 곳과 다르면 'moved' 로 시작하지 않는다
       const r = await postJson('/tools/focus-mon/audit/uninstall', { ids: [unRow.id], accounts, otp: unOtp, expect });
       const bad = (r?.results || []).filter((x) => !x.ok);
       const good = (r?.results || []).find((x) => x.ok) || null;
@@ -164,7 +165,7 @@ export function InstallPanel({ d, rows, now, setMsg, reload }) {
                 <td data-sort={la?.at || ''} title={li?.sub || ''}>{li ? <span className="fm-st"><span className={`fm-badge ${li.tone}`}>{la.kind === 'uninstall' ? '제거 — ' : ''}{li.label}</span><small>{whenText(la.at, now)}{la.acct ? ` · ${la.acct}` : ''}</small></span> : <span className="fm-dim">{DASH}</span>}</td>
                 <td data-nosort className="fm-r"><span className="fm-row" style={{ gap: 4, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
                   <button type="button" className={`fm-btn sm ${s.can ? 'pri' : ''}`} disabled={!s.can || busy} onClick={() => { setPicked([r.id]); setConfirm(true); setUnPick(null); }}>{s.settled ? '준비됨' : s.at === null ? '설치' : '다시 설치'}</button>
-                  <button type="button" className="fm-btn sm" disabled={!un.can || busy} title={un.gone ? '설치 안 됨으로 보입니다(두 파일 가운데 하나라도 없으면 그렇게 판정) — 남은 실행 파일 · sudoers 규칙이 있으면 지웁니다' : ''} onClick={() => { setUnPick(r.id); setConfirm(false); }}>제거</button>
+                  <button type="button" className="fm-btn sm" disabled={!un.can || busy} title={un.gone ? '설치 안 됨으로 보입니다(두 파일 가운데 하나라도 없으면 그렇게 판정) — 남은 실행 파일 · sudoers 규칙이 있으면 지웁니다' : ''} onClick={() => { setUnPick({ id: r.id, target: r.unTarget || null }); setConfirm(false); }}>제거</button>
                 </span></td>
               </tr>
             );
@@ -200,7 +201,7 @@ export function InstallPanel({ d, rows, now, setMsg, reload }) {
           <div className="fm-pad fm-col fm-confirm">
             <div className="fm-row"><h3 className="fm-h3">제거 확인 — {unRow.name}</h3><span className="fm-badge warn">제거 1대</span></div>
             <dl className="fm-kv">
-              <dt>지울 곳</dt><dd className="fm-mono fm-brk">{unAt.text}</dd>
+              <dt>지울 곳</dt><dd className="fm-mono fm-brk">{unAt.text}{unDrift ? <div className="fm-ban w">{unDrift}</div> : null}</dd>
               <dt>지우는 것</dt><dd>실행 파일 · 점검 프로그램(<b>포탈 판본과 같을 때만</b>) · sudoers 한 줄(<span className="fm-mono">{ins.sudoers}</span> — <b>포탈이 쓴 꼴일 때만</b>) · 비게 된 디렉터리. 손댄 파일 · 사람이 더한 sudoers 줄은 두고 알립니다.</dd>
               <dt>지우지 않는 것</dt><dd>수집 계정 · 집중 모니터링 키 · 지난 점검 기록(포탈 DB). 패키지 · 서비스는 원래 건드리지 않습니다.</dd>
               <dt>제거에 쓸 계정</dt><dd>{unCred?.state === 'ambig' ? (
@@ -211,7 +212,7 @@ export function InstallPanel({ d, rows, now, setMsg, reload }) {
             </dl>
             <div className="fm-row">
               <label className="fm-row"><span className="fm-lbl">본인 OTP</span><input className="fm-input fm-mono" style={{ width: 110 }} inputMode="numeric" maxLength={8} autoComplete="one-time-code" value={unOtp} onChange={(e) => setUnOtp(e.target.value)} /></label>
-              <button type="button" className="fm-btn pri" disabled={busy || unNeedPick || !unAt.ok} onClick={startUninstall}>제거 시작</button>
+              <button type="button" className="fm-btn pri" disabled={busy || unNeedPick || !unAt.ok || !!unDrift} title={unDrift || undefined} onClick={startUninstall}>제거 시작</button>
               <button type="button" className="fm-btn" onClick={() => { setUnPick(null); setUnOtp(''); }}>취소</button>
               <span className="fm-dim">설치와 같은 계정 · 같은 절차(비밀번호 없는 sudo · 파일을 잠깐 올려 root 로 한 번 · 올린 파일 지움 · 수집 계정으로 확인)입니다. 감사 기록에 남고, 실패해도 자동으로 다시 하지 않습니다.</span>
             </div>

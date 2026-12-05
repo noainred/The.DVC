@@ -121,7 +121,7 @@ describe('화면 소스 규칙', () => {
     expect(/>[^<]*`[^<]*</.test(text)).toBe(false);
     expect(src).not.toMatch(/uppercase/);
     // 반증 3차 uninstall3-3: 확인 창은 행의 unTarget 으로 그리고(ready.dir 로 '모름 — 설정' 을 만들지 않는다) · 시작 메시지에 서버가 겨눈 디렉터리
-    expect(src).toMatch(/uninstallTargetText\(unRow\.unTarget, dir, now\)/);
+    expect(src).toMatch(/uninstallTargetText\(unPick\.target, dir, now\)/);   // 통합 반증 integ-1: 창을 연 때 본 값
     expect(src).not.toMatch(/모름 — 설정의 \$\{dirLabel\(dir\)\} 로 봅니다/);
     expect(src).toMatch(/제거를 시작했습니다\(디렉터리 \$\{/);
   });

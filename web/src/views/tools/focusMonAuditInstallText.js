@@ -126,16 +126,20 @@ export const INSTALL_FIX_TEXT = Object.freeze({
 });
 /** 옛 위치 정리에서 남긴 까닭(서버 OLD_KEEP_WHY 와 1:1 — 시험 대조). 까닭을 보내지 않은 옛 노드 · 옛 기록은 묶음 글(단정하지 않는다). */
 export const OLD_KEEP_WHY_TEXT = Object.freeze({ changed: '판본이 다름', link: '심링크', rmfail: '지우지 못함' });
-export function oldKeepWhyText(w) {
-  const parts = w && typeof w === 'object' ? Object.keys(OLD_KEEP_WHY_TEXT).filter((k) => Number.isInteger(w[k]) && w[k] > 0).map((k) => `${OLD_KEEP_WHY_TEXT[k]} ${w[k]}개`) : [];
-  return parts.length ? parts.join(' · ') : '판본이 다름 · 심링크 · 지우지 못함 가운데';
+export function oldKeepWhyText(w, total = null) {
+  const ks = Object.keys(OLD_KEEP_WHY_TEXT).filter((k) => w && typeof w === 'object' && Number.isInteger(w[k]) && w[k] > 0);
+  const sum = ks.reduce((a, k) => a + w[k], 0);
+  // 통합 반증 integ-4: 합이 맞지 않으면(더 새 노드의 모르는 까닭) 나머지를 '까닭 모름' 으로 · 합이 더 크면(어긋난 값) 단정하지 않는다
+  if (!ks.length || (Number.isInteger(total) && sum > total)) return '판본이 다름 · 심링크 · 지우지 못함 가운데';
+  const rest = Number.isInteger(total) && total > sum ? [`까닭 모름 ${total - sum}개`] : [];
+  return [...ks.map((k) => `${OLD_KEEP_WHY_TEXT[k]} ${w[k]}개`), ...rest].join(' · ');
 }
 export function installResultText(li) {
   if (!li) return null;
   const base = INSTALL_CODE_TEXT[li.code] || li.code;
   const why = li.code === 'script' && li.fail ? ` — ${INSTALL_FAIL_TEXT[li.fail] || li.fail}` : li.code === 'cred' && li.cred ? ` — ${credText({ state: li.cred }).label.replace(/^(못 함|모름|고르면 됨) — /, '')}` : '';
   const extra = [li.code === 'lost' ? [INSTALL_LOST_TEXT[li.why] || INSTALL_LOST_TEXT['no-result'], li.node ? `맡은 노드 ${li.node}` : ''].filter(Boolean).join(' · ') : '',
-    li.nopy ? 'python3 없음(설치는 됨)' : '', li.oldRm ? `옛 파일 ${li.oldRm}개 지움` : '', li.oldKeep ? `옛 파일 ${li.oldKeep}개는 둠(${oldKeepWhyText(li.oldKeepWhy)} — 설치는 계속함)` : ''].filter(Boolean).join(' · ');
+    li.nopy ? 'python3 없음(설치는 됨)' : '', li.oldRm ? `옛 파일 ${li.oldRm}개 지움` : '', li.oldKeep ? `옛 파일 ${li.oldKeep}개는 둠(${oldKeepWhyText(li.oldKeepWhy, li.oldKeep)} — 설치는 계속함)` : ''].filter(Boolean).join(' · ');
   return { tone: li.code === 'ok' ? 'ok' : li.code === 'check' || li.code === 'not-ready' || li.code === 'lost' ? 'warn' : 'bad', label: `${base}${why}`, sub: [extra, INSTALL_FIX_TEXT[li.code] || ''].filter(Boolean).join(' · ') };
 }
 
@@ -261,6 +265,12 @@ const FROM_TEXT = Object.freeze({ install: '설치 결과', ready: '준비 확�
  *  화면이 순서를 다시 고르지 않는다(예전엔 ready.dir 만 보고 '모름 — 설정' 이라 보였는데 서버는 마지막 설치 위치를 겨눴다).
  * @param {{dir:string|null, basis:string|null, at?:number|null, from?:string|null}|null} t  @param {string|null} settingsDir  지금 설정(null = 못 읽음)
  */
+/** 제거 확인 창을 연 뒤 다시 읽은 지울 곳이 달라졌나(통합 반증 integ-1) — 같거나 비교할 값이 없으면 null. */
+export function uninstallTargetDrift(seen, cur) {
+  const a = typeof seen?.dir === 'string' ? seen.dir : null; const b = typeof cur?.dir === 'string' ? cur.dir : null;
+  if (a === null || a === b) return null;
+  return `창을 연 뒤 지울 곳이 바뀌었습니다(지금은 ${b === null ? '모름' : dirLabel(b)}) — 취소하고 다시 여세요.`;
+}
 export function uninstallTargetText(t, settingsDir, now = Date.now()) {
   const dir = typeof t?.dir === 'string' ? t.dir : null;
   if (t && t.dir === null && t.basis === null) return { ok: false, text: '모름 — 이 서버의 설치 위치를 모르고 설치 디렉터리 설정도 읽지 못해 제거하지 않습니다' };
