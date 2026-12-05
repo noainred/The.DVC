@@ -150,6 +150,10 @@ export async function pruneOrphanGuestDisk(snap = store.get()) {
 export async function collectAndStore(vcenterId, { changeThresholdGB = 1 } = {}) {
   if (store.get()?.source === 'mock') { try { await demoBackfill(vcenterId, changeThresholdGB); } catch (e) { console.warn(`[guestdisk] 데모 백필 실패(${vcenterId}): ${e.message}`); } }
   const r = await collectVcenterGuestDisk(vcenterId);
+  // v3.80(2026-12-05 7분 측정 g1 — 기동 100초 249ms 멈춤 귀속): 데모 수집(demoCollect)은 동기이고 getDb 도 캐시라, 폴러 pool(동시 4)의
+  //   여러 vCenter 가 '합성 → 커밋' 을 마이크로태스크로만 이어 **한 덩어리**로 돌았다. 커밋(트랜잭션 하나) 앞에서 루프 한 바퀴를 양보해
+  //   vCenter 하나의 수집 · 커밋이 따로 돈다(운영 수집은 SOAP 왕복 뒤라 원래 갈라져 있다 — 양보 한 번이 더해질 뿐).
+  await yieldTurn();
   const ts = Date.now();
   const commit = await commitCollection(r.vcenterId, r.vcenterName, r.vms, { ts, changeThresholdGB });
   return { ...r, commit };

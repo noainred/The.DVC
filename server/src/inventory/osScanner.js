@@ -26,6 +26,7 @@ import { gpuAuthGuard, isGpuAuthError, guestAccountStopDev } from '../gpu/sshCol
 import { authStopView, authStopText, createAuthBreaker, runWithBreakerWarmup } from '../util/authGuard.js';
 import { demoOn, isMockMode } from '../mock/demo/flags.js';
 import { demoRealOs } from '../mock/demo/users.js'; // v2.708 데모(mock 에서만)
+import { yieldTurn, createYielder } from '../util/timeSlice.js';   // v3.80: vCenter 마다 · 데모 합성 사이 양보(아래 runDemoOsScan · runOsScanNowInner)
 
 const FILE = path.join(config.configDir, 'os-scan.json');
 const DEFAULTS = { enabled: false, intervalMin: 720, scope: 'all', maxVms: 200, rescanDays: 30, concurrency: 4 };
@@ -285,13 +286,21 @@ export async function runOsScanNow(scopeVcId, { trigger = 'manual' } = {}) {
  * v2.708 데모(mock) — 게스트에 로그인하지 않고 스냅샷 VM 에서 '읽은 OS' 를 합성한다(일부 불일치·실패 포함).
  * 대상 선별은 실스캔과 같은 pickTargets(수동 규칙 — 계정 정지 판정 없음).
  */
-function runDemoOsScan(scope, s) {
+let _demoSliceMs = 15;
+/** 시험용 — 데모 합성 사이 양보 간격(ms). 0 에 가까우면 VM 마다 양보한다(경계를 강제할 때). */
+export function _setDemoScanSliceMsForTest(ms) { _demoSliceMs = Number.isFinite(ms) && ms > 0 ? ms : 15; }
+async function runDemoOsScan(scope, s) {
   const vcIds = (store.get().vcenters || []).map((v) => v.id).filter((id) => !scope || id === scope);
   let total = 0; let failed = 0; let toolsCovered = 0;
+  // v3.80(2026-12-05 7분 측정 p1 — 기동 74초 271ms 멈춤 귀속): 전 vCenter 의 대상 선별(VM 마다 Tools 보고 판정) · 합성 · 저장이 **동기 한 덩어리**였다.
+  //   vCenter 마다 루프 한 바퀴 양보하고, 한 vCenter 안의 합성 · 저장도 15ms 마다 양보한다(같은 결과 — 저장 순서는 그대로).
+  const y = createYielder(_demoSliceMs);
   for (const id of vcIds) {
+    await yieldTurn();
     const { targets, toolsCovered: tc } = pickTargets(id, s, { manual: true });
     toolsCovered += tc || 0;
     for (const v of targets) {
+      await y();
       const r = demoRealOs(v);
       upsertOs(v, r.detected, r.error);
       if (r.detected) total++; else failed++;
@@ -326,6 +335,9 @@ async function runOsScanNowInner(scopeVcId, manual) {
   const lastAuth = { at: Date.now(), manual, vcStopped: [], vmStopped: 0, vmSkipped: 0, breakerTripped: [], breakerSkipped: 0 };
   let toolsCovered = 0;
   for (const vc of vcs) {
+    // v3.80(2026-12-05 7분 측정 p1): 대상이 없는 vCenter(Tools 보고로 다 확인됨)는 scanVcenter 를 건너뛰어 await 가 없었다 — 그런 vCenter 가
+    //   이어지면 VM 수천 대의 대상 선별이 동기 한 덩어리였다. vCenter 마다 루프 한 바퀴 양보한다.
+    await yieldTurn();
     const { targets, authStopped, toolsCovered: tc } = pickTargets(vc.id, s, { manual });
     toolsCovered += tc || 0;
     lastAuth.vmSkipped += authStopped;

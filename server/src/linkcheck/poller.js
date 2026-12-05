@@ -221,6 +221,9 @@ async function demoEdgeReports({ ts = Date.now() } = {}) {
     const name = String(c.name || c.id);
     const links = byFrom.get(name) || [];
     await putEdgeLinkReport(name, { version: ver, results: links.map((l) => demoLinkResult(l, { ts, byNode: name, judge, summaryText })), note: links.length ? '' : '잴 링크가 없습니다(데모)' });
+    // v3.80(2026-12-05 7분 측정 p1 — 기동 95초 170ms 멈춤 귀속): 데모 엣지 보고는 DB 가 캐시라 await 가 마이크로태스크뿐이어서 엣지 수십 곳의
+    //   합성 · 적재가 한 덩어리였다. 엣지마다 루프 한 바퀴 양보(운영 엣지 보고는 HTTP 로 따로 온다).
+    await yieldTurn();
   }
 }
 async function demoBackfill({ mine, node }) {
