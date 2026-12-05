@@ -148,8 +148,11 @@ export function auditStateError() { load(); return loadErr; }
  *   2차의 '마지막 설치(제거보다 새)' 는 실패 · lost 제거 한 번으로 꺼지고(다시 누른 제거가 설정을 겨눴다) 실패한 설치가 칸을 덮었으며,
  *   그 뒤 준비 확인이 다른 곳에서 본 파일(손 설치)을 몰랐다.
  *   갱신: 설치 결과 ok · check(그 작업의 디렉터리 — from 'install') · 준비 줄에서 두 파일 가운데 하나라도 보인 디렉터리(from 'ready'). 더 새 관측이 덮는다.
- *   실패 · lost 설치나 실패 · lost 제거로는 바꾸지 않는다. 지움: 그 디렉터리에서 돈 제거가 두 파일 없음(gone)으로 끝났을 때만(null).
+ *   실패 · lost 설치나 실패 · lost 제거로는 바꾸지 않는다. 지움: 그 디렉터리에서 돈 제거가 두 파일 없음(gone)으로 끝났을 때만(null) —
+ *   반증 4차 uninstall4-2: 그 제거가 지우려다 못 지운 것(kept rmfail — 대개 sudoers)을 남겼으면 지우지 않는다(다시 누르면 같은 곳).
  *   rec.dir(지금 준비 상태의 위치)은 그대로 둔다 — 준비 확인 후보 · 옛 위치 정리 · 화면의 '설치된 곳' 이 쓴다.
+ *   rec.dirBy(반증 4차 uninstall4-1): rec.dir 을 어디서 알았나 — 'ready'(준비 확인이 그 위치에서 state 를 같이 봄) · 'install'(설치 결과 — 준비 줄이 없어
+ *   state 는 설치 전 확인) · null(위치 없음 또는 이 칸이 생기기 전 기록). 화면은 'ready' 일 때만 state 와 위치를 묶어 말한다.
  */
 export const LAST_DIR_FROM = Object.freeze(['install', 'ready']);
 /** 상태 칸 lastDir 를 검사해 읽는다(상태 파일은 손으로 고칠 수 있다 — 규칙 밖 디렉터리 · 모르는 근거는 없는 것으로). */
@@ -262,7 +265,9 @@ export async function ingestResult(job, r, { node = '', now = Date.now() } = {})
     rsState = rs.state;
     // 묶음 C 반증 2차 uninstall2-1: '설치 안 됨' 은 두 파일 가운데 하나만 없어도 나온다 — 남은 파일이 있으면 설치 위치를 잊지 않는다(제거가 다른 디렉터리를 겨누지 않게)
     const left = !!(rd.files[P.program]?.present || rd.files[P.wrapper]?.present);
-    Object.assign(rec, { at: now, state: rs.state, reason: rs.reason, dmi: rd.dmi, py: rd.pyVer ? rd.pyVer.join('.') : null, node, dir: rs.state === 'notinstalled' && !left ? null : rdir });
+    const seenDir = rs.state === 'notinstalled' && !left ? null : rdir;
+    // 반증 4차 uninstall4-1: 위치를 어디서 알았나(dirBy) — 'ready' = 이 준비 확인이 그 위치에서 상태를 같이 봄('설치 안 됨' 이면 두 파일 가운데 하나만 본 것)
+    Object.assign(rec, { at: now, state: rs.state, reason: rs.reason, dmi: rd.dmi, py: rd.pyVer ? rd.pyVer.join('.') : null, node, dir: seenDir, dirBy: seenDir === null ? null : 'ready' });
     if (left) rec.lastDir = { dir: rdir, at: now, from: 'ready' };   // 반증 3차 uninstall3-2: 파일을 본 곳(손 설치로 옮긴 곳 포함)이 더 새 관측
   }
   if (job.mode === 'prep') {
@@ -285,7 +290,9 @@ export async function ingestResult(job, r, { node = '', now = Date.now() } = {})
     if (code === 'ok') code = rsState === null ? 'check' : rsState === 'ready' ? 'ok' : 'not-ready';
     rec.lastInstall = { at: now, by: job.by || '', ok: code === 'ok' || code === 'check', code, ready: code === 'not-ready' ? rsState : null, fail: ins.fail || null, step: Number.isInteger(ins.step) ? ins.step : 0,
       rc: Number.isInteger(ins.rc) ? ins.rc : null, acct: ins.acct || '', key: ins.key || '', src: ins.src || null, cred: ins.cred || null, dir: job.dir ?? '', nopy: !!ins.nopy, oldRm: ins.oldRm || 0, oldKeep: ins.oldKeep || 0, priv: ins.priv || null };
-    if (rec.lastInstall.ok && (!readyLines.length || rdir === null)) rec.dir = job.dir ?? ''; // 설치는 됐는데 준비 줄이 없다(수집 계정 로그인 거부 등) — 설치한 곳은 안다
+    // 설치는 됐는데 준비 줄이 없다(수집 계정 로그인 거부 등) — 설치한 곳은 안다. 상태(state)는 설치 전 확인 그대로라 위치의 근거를 'install' 로 따로 적는다
+    //   (반증 4차 uninstall4-1: 예전엔 앞 확인의 '설치 안 됨' 과 이 위치가 한 칸에 겹쳐 화면이 '두 파일 가운데 하나만 남음' 이라 단정했다)
+    if (rec.lastInstall.ok && (!readyLines.length || rdir === null)) { rec.dir = job.dir ?? ''; rec.dirBy = 'install'; }
     // 반증 3차 uninstall3-1: 설치한 곳은 ok · check 일 때만 기억한다 — 실패한 설치(아무것도 바꾸지 않음)는 앞서 본 위치를 덮지 않는다
     if (rec.lastInstall.ok) rec.lastDir = { dir: job.dir ?? '', at: now, from: 'install' };
   }
@@ -311,13 +318,16 @@ export async function ingestResult(job, r, { node = '', now = Date.now() } = {})
       if (rd.begun && rd.ended && pf && wf) gone = !pf.present && !wf.present;
     }
     if (code === 'ok') code = gone === null ? 'check' : gone ? 'ok' : 'partial';
-    if (gone === true) { rec.state = 'notinstalled'; rec.reason = null; rec.dir = null; }
+    if (gone === true) { rec.state = 'notinstalled'; rec.reason = null; rec.dir = null; rec.dirBy = null; }
+    const kept = Object.fromEntries(UNINSTALL_ROLES.filter((k) => UNINSTALL_KEEPS.includes(u.kept?.[k])).map((k) => [k, u.kept[k]]));
     // 반증 3차 uninstall3-1: 마지막으로 본 위치는 **그 디렉터리에서** 두 파일 없음을 확인한 제거로만 지운다(실패 · lost · 확인 못 한 제거는 그대로 — 다시 누르면 같은 곳)
-    if (gone === true && lastDirOf(rec)?.dir === (job.dir ?? '')) rec.lastDir = null;
+    // 반증 4차 uninstall4-2(재현): 두 파일은 없어도 지우려다 못 지운 것(rmfail — 대개 그 위치의 실행 파일을 가리키는 sudoers)이 남았으면 잊지 않는다 —
+    //   다시 누른 제거가 설정을 겨누면 그 sudoers 를 '손댐(changed)' 으로 보고 둔다(지우는 판정이 실행 파일 경로를 본다)
+    if (gone === true && !Object.values(kept).includes('rmfail') && lastDirOf(rec)?.dir === (job.dir ?? '')) rec.lastDir = null;
     const roles = (v) => Object.fromEntries(UNINSTALL_ROLES.filter((k) => v && v[k] === true).map((k) => [k, true]));
     rec.lastUninstall = { at: now, by: job.by || '', ok: ['ok', 'partial', 'check'].includes(code), code, fail: u.fail || null, step: Number.isInteger(u.step) ? u.step : 0, rc: Number.isInteger(u.rc) ? u.rc : null,
       acct: u.acct || '', key: u.key || '', src: u.src || null, cred: u.cred || null, priv: u.priv || null, dir: job.dir ?? '', ready: rsState,
-      removed: roles(u.removed), absent: roles(u.absent), kept: Object.fromEntries(UNINSTALL_ROLES.filter((k) => UNINSTALL_KEEPS.includes(u.kept?.[k])).map((k) => [k, u.kept[k]])), rmdir: u.rmdir === true,
+      removed: roles(u.removed), absent: roles(u.absent), kept, rmdir: u.rmdir === true,
       keepdir: UNINSTALL_KEEPDIR.includes(u.keepdir) ? u.keepdir : null };
   }
   else if (job.mode !== 'prep' && job.mode !== 'unprep') rec.lastError = r.ok && (r.kind === 'done' || r.kind === 'not-ready') ? null : { at: now, kind: KINDS.includes(r.kind) ? r.kind : 'unreachable', error: cleanLine(r.error || '', 240) };

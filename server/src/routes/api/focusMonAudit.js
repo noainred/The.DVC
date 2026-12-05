@@ -110,7 +110,8 @@ function rowsOf(targets, latest, cr, demo = false) {
     return {
       id: t.id, name: t.name, host: t.host, username: t.username || '', agent: t.demo ? (t.agent || '') : (t.agent || ''), group: t.group || '', demo: !!t.demo,
       corp: cr.of(t), smodel: ready?.dmi?.product || null, svendor: ready?.dmi?.vendor || null,
-      ready: ready ? { state: ready.state || null, reason: ready.reason || '', at: ready.at || null, py: ready.py || null, node: ready.node ?? null, lastExecAt: ready.lastExecAt || null, dir: typeof ready.dir === 'string' ? ready.dir : null } : null,
+      ready: ready ? { state: ready.state || null, reason: ready.reason || '', at: ready.at || null, py: ready.py || null, node: ready.node ?? null, lastExecAt: ready.lastExecAt || null, dir: typeof ready.dir === 'string' ? ready.dir : null,
+        dirBy: typeof ready.dir === 'string' && (ready.dirBy === 'ready' || ready.dirBy === 'install') ? ready.dirBy : null } : null,   // 반증 4차 uninstall4-1: 위치의 근거(화면이 state 와 묶어 말할지)
       lastInstall: ready?.lastInstall ? (demo ? { ...ready.lastInstall, by: '' } : ready.lastInstall) : null,
       lastUninstall: ready?.lastUninstall ? (demo ? { ...ready.lastUninstall, by: '' } : ready.lastUninstall) : null,   // v3.59.0 ⑨ 제거(데모 계정에는 실행자 이름 없음)
       unTarget: A.uninstallTargetOf(ready, sd),

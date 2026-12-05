@@ -176,7 +176,7 @@ export function InstallPanel({ d, rows, now, setMsg, reload }) {
               <STable className="fm-table" minWidth={760}>
                 <thead><tr><th>서버</th><th>담당 노드</th><th>하는 일</th><th>설치에 쓸 계정</th><th>수집 계정</th></tr></thead>
                 <tbody>{todo.map((r) => { const c = credOf(r); const ch = c.state === 'ambig' ? (c.choices || []).find((x) => x.id === picks[r.id]) : null; const s = info.get(r.id); return (
-                  <tr key={r.id}><td className="fm-mono">{r.name}</td><td>{nodeText(r.agent)}</td><td><span className="fm-st"><span>{s.act}</span>{s.old || (s.left !== null && s.left !== dir) ? <small>옛 파일은 포탈 판본과 같을 때만 지웁니다</small> : null}</span></td>
+                  <tr key={r.id}><td className="fm-mono">{r.name}</td><td>{nodeText(r.agent)}</td><td><span className="fm-st"><span>{s.act}</span>{s.moves ? <small>옛 파일은 포탈 판본과 같을 때만 지웁니다</small> : null}</span></td>
                     <td>{ch ? `${ch.acct} · 키 ${ch.key}` : c.acct ? `${c.acct}${c.key ? ` · 키 ${c.key}` : ''}` : r.agent ? '엣지가 고름' : DASH}</td><td className="fm-mono">{r.username || DASH}</td></tr>
                 ); })}</tbody>
               </STable>

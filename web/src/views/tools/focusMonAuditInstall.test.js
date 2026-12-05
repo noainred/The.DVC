@@ -1,7 +1,7 @@
 // v3.17.0 디스크 점검 프로그램 자동 설치 · 설치 디렉터리 — 화면 판정(순수) · 소스 규칙(시안 ⑱ · 사용자 "자동으로 설치하는 기능 추가" · "설치 디렉터리를 사전에 사용자가 지정").
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
-import { dirIssue, pathsPreview, dirLabel, installRowState, installAtText, skipReason, installResultText, credText, CRED_TEXT, uninstallTargetText, UNINSTALL_BASIS_TEXT } from './focusMonAuditInstallText.js';
+import { dirIssue, pathsPreview, dirLabel, installRowState, installAtText, skipReason, installResultText, credText, CRED_TEXT, uninstallTargetText, UNINSTALL_BASIS_TEXT, uninstallRowState } from './focusMonAuditInstallText.js';
 
 const read = (p) => fs.readFileSync(new URL(p, import.meta.url), 'utf8');
 
@@ -31,17 +31,51 @@ describe('서버 줄 판단', () => {
     expect(installRowState(r, ok, null).can).toBe(false, '설정을 못 읽으면 설치하지 않는다');
   });
   it('반증 3차 uninstall3-4 — 반쯤 지운 서버(설치 안 됨 + 위치 있음)는 옛 디렉터리 · 그대로 동작이 아니라 남은 파일 위치', () => {
-    const half = installRowState({ ready: { state: 'notinstalled', dir: '/opt/dvc/disk-audit' } }, ok, '/opt/dvc/other');
+    const half = installRowState({ ready: { state: 'notinstalled', dir: '/opt/dvc/disk-audit', dirBy: 'ready' } }, ok, '/opt/dvc/other');
     expect(half.old).toBe(false); expect(half.left).toBe('/opt/dvc/disk-audit'); expect(half.act).toBe('새로 설치'); expect(half.can).toBe(true);
     const ht = installAtText(half);
     expect(ht.title).toMatch(/남은 파일 위치: \/opt\/dvc\/disk-audit\(/); expect(ht.title).toMatch(/제거하거나 다시 설치하면/); expect(ht.title).not.toMatch(/그대로 동작/);
     expect(ht.path).toBe('남은 파일: /opt/dvc/disk-audit');
     // 같은 곳이어도 '설치 안 됨' 이면 남은 파일 위치(설치됨으로 보이지 않게)
-    expect(installRowState({ ready: { state: 'notinstalled', dir: '' } }, ok, '').left).toBe('');
+    expect(installRowState({ ready: { state: 'notinstalled', dir: '', dirBy: 'ready' } }, ok, '').left).toBe('');
     // 설치 안 됨이 아닌 옛 디렉터리는 예전 그대로(그대로 동작)
     const o = installRowState({ ready: { state: 'ready', dir: '' } }, ok, '/opt/dvc/disk-audit');
     expect(o.old).toBe(true); expect(o.left).toBe(null); expect(installAtText(o).title).toMatch(/그대로 동작합니다/);
     expect(installAtText(installRowState({ ready: { state: 'notinstalled', dir: null } }, ok, '')).path).toBe('설치된 곳 모름');
+  });
+  it('반증 4차 uninstall4-1 — 설치 결과로만 안 위치(설치 뒤 확인 못 함) + 설치 전의 설치 안 됨은 남은 파일이 아니다 · 근거 없는 옛 기록은 단정하지 않는다', () => {
+    // 재현: 설치 안 됨을 본 서버에 설치 → 설치함 · 확인 못 함(check · 준비 줄 없음) → 위치는 설치 결과(dirBy install) · state 는 앞 확인의 notinstalled
+    const chk = installRowState({ ready: { state: 'notinstalled', dir: '/opt/dvc/disk-audit', dirBy: 'install' } }, ok, '/opt/dvc/disk-audit');
+    expect(chk.left).toBe(null, '수정 전: left 로 보고 남은 파일이라 단정했다'); expect(chk.old).toBe(false); expect(chk.moves).toBe(false);
+    expect(chk.state).toBe(null, '설치 전 상태는 판단에 쓰지 않는다'); expect(chk.act).toBe('다시 설치'); expect(chk.can).toBe(true);
+    const ct = installAtText(chk);
+    expect(ct.path).toBe('/opt/dvc/disk-audit'); expect(ct.title).not.toMatch(/하나만|남은 파일/); expect(ct.title).toMatch(/설치 결과로 안 위치 — 설치 뒤 준비 확인을 하지 못했습니다/);
+    // 설정이 그 뒤 바뀌었으면 옛 디렉터리로 옮기는 줄(설치 결과로 안 곳이라 동작한다고 말하지 않는다)
+    const chk2 = installRowState({ ready: { state: 'notinstalled', dir: '/opt/dvc/disk-audit', dirBy: 'install' } }, ok, '/opt/dvc/other');
+    expect([chk2.old, chk2.moves, chk2.act]).toEqual([true, true, '새 디렉터리로 옮김']);
+    expect(installAtText(chk2).title).toMatch(/^지금 설정과 다른 디렉터리 — 설치 결과로 안 위치/); expect(installAtText(chk2).title).not.toMatch(/그대로 동작/);
+    // 설치 결과로 안 위치의 준비됨(설치 전 다른 곳에서 본 것)은 '이미 준비됨' 으로 닫지 않는다
+    expect(installRowState({ ready: { state: 'ready', dir: '', dirBy: 'install' } }, ok, '').settled).toBe(false);
+    expect(installRowState({ ready: { state: 'ready', dir: '', dirBy: 'ready' } }, ok, '').settled).toBe(true);
+    // 근거 칸이 없는 옛 기록(v3.58.0 까지 — 설치 안 됨 + 위치는 설치 결과 경로로만 생겼다): 남은 파일이라 단정하지 않는다
+    const legacy = installRowState({ ready: { state: 'notinstalled', dir: '/opt/dvc/disk-audit' } }, ok, '/opt/dvc/other');
+    expect([legacy.left, legacy.old, legacy.moves]).toEqual([null, false, true]);
+    expect(installAtText(legacy).title).toMatch(/같은 확인에서 본 것인지 모릅니다/); expect(installAtText(legacy).title).not.toMatch(/하나만/);
+    // 제거 단추 안내도 설치 전의 '설치 안 됨' 을 쓰지 않는다
+    expect(uninstallRowState({ ready: { state: 'notinstalled', dir: '/opt/dvc/disk-audit', dirBy: 'install' } }, ok).gone).toBe(false);
+    expect(uninstallRowState({ ready: { state: 'notinstalled', dir: null } }, ok).gone).toBe(true);
+  });
+  it('반증 4차 uninstall4-3 — 그대로 동작합니다는 그 위치에서 준비됨을 본 줄만 · 다른 준비 안 됨 · 확인한 적 없음은 동작한다고 말하지 않는다', () => {
+    for (const st of ['nosudo', 'version', 'owner', 'unreadable', 'nopy', 'pyold', 'bad-output']) {
+      const o = installRowState({ ready: { state: st, dir: '/opt/dvc/disk-audit', dirBy: 'ready' } }, ok, '/opt/dvc/other');
+      expect(o.old).toBe(true);
+      const tt = installAtText(o).title;
+      expect(tt).not.toMatch(/그대로 동작/, `수정 전: ${st} 에도 그대로 동작합니다`); expect(tt).toMatch(/준비 안 됨이라 포탈이 점검을 돌리지 않습니다/); expect(tt).toMatch(/새 디렉터리로 옮깁니다/);
+    }
+    const never = installRowState({ ready: { state: null, dir: '/opt/dvc/disk-audit' } }, ok, '/opt/dvc/other');
+    expect(installAtText(never).title).toMatch(/준비 상태를 확인한 적 없음/); expect(installAtText(never).title).not.toMatch(/그대로 동작/);
+    expect(installAtText(installRowState({ ready: { state: 'ready', dir: '/opt/dvc/disk-audit', dirBy: 'ready' } }, ok, '/opt/dvc/other')).title).toBe('지금 설정과 다른 디렉터리 — 그대로 동작합니다(다시 설치하면 옮깁니다)');
+    expect(installAtText(installRowState({ ready: { state: 'nosudo', dir: '/opt/dvc/other', dirBy: 'ready' } }, ok, '/opt/dvc/other')).title).toBe('', '지금 디렉터리의 준비 안 됨은 상태 칸이 말한다');
   });
   it('반증 3차 uninstall3-3 — 제거 확인 창의 지울 곳은 서버가 행에 실은 값 그대로(근거와 함께)', () => {
     expect(Object.keys(UNINSTALL_BASIS_TEXT).sort()).toEqual(['here', 'last', 'settings']);

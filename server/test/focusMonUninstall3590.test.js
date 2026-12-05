@@ -637,3 +637,105 @@ test('⑦-3 반증 3차 uninstall3-3 — 행 응답의 unTarget = 접수가 겨�
   } finally { svc.stopFocusMon(); srv.close(); }
   SET.saveInstallDir('', { by: 'own' });
 });
+
+/* ── 묶음 C 반증 4차(uninstall4-1 · 4-2) — 위치의 근거(rec.dirBy) · 지우지 못한 sudoers 가 남은 제거는 마지막으로 본 위치를 잊지 않는다 ── */
+test('⑧-1 반증 4차 uninstall4-2 — 두 파일은 없지만 sudoers 를 지우지 못한(rmfail) 제거 뒤 다시 누른 제거도 A(설정 B 아님) · 다 지운 제거로만 잊는다', async () => {
+  A._resetForTest(); SET._resetForTest();
+  const t = r3T(8); const t0 = r3Base; await r3Setup(t, t0);
+  r3Sync(t, t0 + 200_000);
+  const u = A.requestUninstall(t, { by: 'own', now: t0 + 200_010 });
+  assert.deepEqual([u.dir, u.basis], [R3A, 'last'], JSON.stringify(u));
+  await r3Done(t, u.runId, { mode: 'uninstall', ok: true, kind: 'done', dir: R3A, ready: r3Lines(R3A, { prog: false, wrap: false }), uninstall: { code: 'partial', step: 4, kept: { sudoers: 'rmfail' } } }, t0 + 200_100);
+  const rec = A.readinessOf(t.id);
+  assert.equal(rec.lastUninstall.code, 'partial'); assert.deepEqual(rec.lastUninstall.kept, { sudoers: 'rmfail' });
+  assert.equal(rec.state, 'notinstalled'); assert.equal(rec.dir, null, '두 파일은 없다(준비 상태의 위치는 모름)');
+  assert.equal(rec.lastDir?.dir, R3A, '수정 전: 두 파일 없음(gone)만 보고 기억을 지웠다');
+  r3Sync(t, t0 + 300_000);
+  const u2 = A.requestUninstall(t, { by: 'own', now: t0 + 300_010 });
+  assert.deepEqual([u2.dir, u2.basis], [R3A, 'last'], '수정 전: 설정 B 를 겨눠 A 를 가리키는 포탈 sudoers 를 손댄 것(changed)으로 남겼다');
+  // 막힌 원인을 푼 뒤 같은 곳에서 다 지움 → 그때 잊는다
+  await r3Done(t, u2.runId, { mode: 'uninstall', ok: true, kind: 'done', dir: R3A, ready: r3Lines(R3A, { prog: false, wrap: false }), uninstall: { code: 'ok', step: 4, removed: { sudoers: true } } }, t0 + 300_100);
+  assert.equal(A.readinessOf(t.id).lastDir, null);
+  // 손댄 것(changed) · 심링크(link)는 다시 눌러도 같은 판정이라 기억을 붙잡지 않는다(규칙 경계 — rmfail 만)
+  SET.saveInstallDir(R3A, { by: 'own' });
+  const t2 = r3T(9); await r3Setup(t2, t0);
+  r3Sync(t2, t0 + 200_000);
+  const v = A.requestUninstall(t2, { by: 'own', now: t0 + 200_010 });
+  await r3Done(t2, v.runId, { mode: 'uninstall', ok: true, kind: 'done', dir: R3A, ready: r3Lines(R3A, { prog: false, wrap: false }), uninstall: { code: 'partial', step: 4, kept: { sudoers: 'changed' } } }, t0 + 200_100);
+  assert.equal(A.readinessOf(t2.id).lastDir, null);
+  SET.saveInstallDir('', { by: 'own' });
+});
+
+test('⑧-2 반증 4차 uninstall4-1 — 설치 안 됨을 본 서버에 설치 → 설치함 · 확인 못 함(준비 줄 없음): 행 응답이 위치의 근거(install)를 싣고 화면은 남은 파일이라 단정하지 않는다', async () => {
+  A._resetForTest(); SET._resetForTest();
+  SET.saveInstallDir(R3A, { by: 'own' });
+  const t = r3T(10); const t0 = r3Base;
+  r3Sync(t, t0);
+  const c = A.requestAudit(t, { mode: 'check', by: 'own', now: t0 + 10 });
+  assert.equal(c.ok, true, JSON.stringify(c));
+  await r3Done(t, c.runId, { mode: 'check', ok: true, kind: 'done', dir: R3A, ready: r3Lines(R3A, { prog: false, wrap: false }) }, t0 + 20);
+  assert.deepEqual([A.readinessOf(t.id).state, A.readinessOf(t.id).dir], ['notinstalled', null]);
+  const ri = A.requestInstall(t, { by: 'own', now: t0 + 100_000 });
+  await r3Done(t, ri.runId, { mode: 'install', ok: true, kind: 'done', dir: R3A, ready: [], install: { code: 'ok', step: 7, acct: 'ops' } }, t0 + 100_100);
+  const rec = A.readinessOf(t.id);
+  assert.deepEqual([rec.lastInstall.code, rec.state, rec.dir], ['check', 'notinstalled', R3A], '전제: 상태는 설치 전 확인 그대로 · 위치는 설치 결과');
+  // 행 응답(데모 대상 — 장비에 닿지 않는다)
+  const DID = 'fm-d0000000';
+  r3WriteState({ [DID]: rec, 'fm-d0000001': { ...rec, dirBy: 'evil' } });
+  const express = (await import('express')).default;
+  const { api } = await import('../src/routes/api.js');
+  const svc = await import('../src/focusmon/service.js');
+  const app = express(); app.use(express.json());
+  app.use((req, _res, next) => { req.user = { username: 'own', role: 'admin', scope: null }; next(); });
+  app.use('/api', api);
+  const srv = await new Promise((r) => { const x = app.listen(0, '127.0.0.1', () => r(x)); });
+  const url = `http://127.0.0.1:${srv.address().port}`;
+  try {
+    const g = await fetch(`${url}/api/tools/focus-mon/audit`).then((x) => x.json());
+    const row = g.rows.find((x) => x.id === DID);
+    assert.ok(row, '데모 대상 행');
+    const s = W.installRowState(row, { state: 'ok' }, g.install.settings.dir);
+    assert.equal(s.left ?? null, null, '수정 전: 남은 파일 위치로 보였다');
+    const at = W.installAtText(s);
+    assert.doesNotMatch(at.title, /하나만|남은 파일/, '수정 전: 두 파일 가운데 하나만 있어 동작하지 않습니다');
+    assert.match(at.title, /설치 결과로 안 위치/);
+    assert.deepEqual([row.ready.state, row.ready.dir, row.ready.dirBy], ['notinstalled', R3A, 'install']);
+    assert.equal(g.rows.find((x) => x.id === 'fm-d0000001')?.ready?.dirBy, null, '모르는 근거 값은 싣지 않는다');
+  } finally { svc.stopFocusMon(); srv.close(); }
+  SET.saveInstallDir('', { by: 'own' });
+});
+
+test('⑧-3 반증 4차 uninstall4-1 — 위치의 근거(dirBy): 설치 결과 install · 준비 확인이 그 위치에서 봄 ready · 두 파일 없음 · 지움 확인은 없음(null)', async () => {
+  A._resetForTest(); SET._resetForTest();
+  SET.saveInstallDir(R3A, { by: 'own' });
+  const t = r3T(11); const t0 = r3Base;
+  const st = () => { const r = A.readinessOf(t.id); return [r.state, r.dir, r.dirBy ?? null]; };
+  r3Sync(t, t0);
+  const ri = A.requestInstall(t, { by: 'own', now: t0 + 10 });
+  await r3Done(t, ri.runId, { mode: 'install', ok: true, kind: 'done', dir: R3A, ready: [], install: { code: 'ok', step: 7, acct: 'ops' } }, t0 + 20);
+  assert.deepEqual(st(), [undefined, R3A, 'install'], '확인한 적 없는 서버에 설치 · 준비 줄 없음');
+  const check = async (k, lines) => { const c = A.requestAudit(t, { mode: 'check', by: 'own', now: t0 + k * 100_000 }); assert.equal(c.ok, true, JSON.stringify(c)); await r3Done(t, c.runId, { mode: 'check', ok: true, kind: 'done', dir: R3A, ready: lines }, t0 + k * 100_000 + 100); };
+  await check(1, r3Lines(R3A, { prog: false }));
+  assert.deepEqual(st(), ['notinstalled', R3A, 'ready'], '두 파일 가운데 하나만 봄(남은 파일 — 근거 있음)');
+  await check(2, r3Lines(R3A));
+  assert.deepEqual(st(), ['ready', R3A, 'ready']);
+  await check(3, r3Lines(R3A, { prog: false, wrap: false }));
+  assert.deepEqual(st(), ['notinstalled', null, null], '두 파일 없음 — 위치도 근거도 없음');
+  // 설치 결과(준비 줄 있음)는 준비 확인과 같다 · 그 뒤 같은 곳 지움 확인 → 없음
+  const r2 = A.requestInstall(t, { by: 'own', now: t0 + 500_000 });
+  await r3Done(t, r2.runId, { mode: 'install', ok: true, kind: 'done', dir: R3A, ready: r3Lines(R3A), install: { code: 'ok', step: 7, acct: 'ops' } }, t0 + 500_100);
+  assert.deepEqual(st(), ['ready', R3A, 'ready']);
+  r3Sync(t, t0 + 600_000);
+  const u = A.requestUninstall(t, { by: 'own', now: t0 + 600_010 });
+  await r3Done(t, u.runId, { mode: 'uninstall', ok: true, kind: 'done', dir: R3A, ready: r3Lines(R3A, { prog: false, wrap: false }), uninstall: { code: 'ok', step: 4 } }, t0 + 600_100);
+  assert.deepEqual(st(), ['notinstalled', null, null]);
+  // 파이썬이 없으면 준비 판정은 nopy(파일 판정보다 앞)라 준비 줄 반영이 위치 · 근거 ready 를 적는다 — 지움 확인(gone)이 둘 다 지운다
+  const r3 = A.requestInstall(t, { by: 'own', now: t0 + 700_000 });
+  await r3Done(t, r3.runId, { mode: 'install', ok: true, kind: 'done', dir: R3A, ready: r3Lines(R3A), install: { code: 'ok', step: 7, acct: 'ops' } }, t0 + 700_100);
+  r3Sync(t, t0 + 800_000);
+  const u2 = A.requestUninstall(t, { by: 'own', now: t0 + 800_010 });
+  await r3Done(t, u2.runId, { mode: 'uninstall', ok: true, kind: 'done', dir: R3A, ready: r3Lines(R3A, { prog: false, wrap: false }).map((l) => (l.startsWith('##DR py') ? '##DR py -' : l)), uninstall: { code: 'ok', step: 4 } }, t0 + 800_100);
+  assert.equal(A.readinessOf(t.id).lastUninstall.code, 'ok');
+  assert.deepEqual(st(), ['notinstalled', null, null], '위치 없이 근거만 남지 않는다');
+  SET.saveInstallDir('', { by: 'own' });
+});
