@@ -7,7 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../config.js';
-import { atomicWriteFileSync } from '../util/atomicWrite.js';
+import { writeFileQueued, writeFileNowSync } from '../util/queuedWrite.js';   // v3.79 3차: 주기 끝 · 묶음 끝 · 안전 타이머는 대기열 원자 쓰기(스레드 풀) — 삭제 · 종료 · flushSnapshotsNow 는 동기
 import { getDataSource } from '../runtime-settings.js';   // mock 판정(sanswitch/store.js 와 같은 판정 — 순환을 피해 직접 읽는다)
 import { registerExitFlush } from '../util/exitFlush.js';
 
@@ -20,7 +20,7 @@ function load() {
   catch { _map = new Map(); } // 캐시 성격 — 손상 시 다음 폴링이 재구축(preserveCorrupt 불필요)
   return _map;
 }
-function writeFile() { atomicWriteFileSync(FILE, JSON.stringify(Object.fromEntries(load())), { mode: 0o600 }); }
+function writeFile() { writeFileNowSync(FILE, JSON.stringify(Object.fromEntries(load()))); }   // 동기 — 대기열의 옛 본문을 무르고 지금 쓴다
 
 /*
  * v2.733(감사 C4-03): **장비마다 파일 전체를 다시 쓰지 않는다** — 주기 끝 1회 flush + 안전 상한 타이머 + 종료 flush.
@@ -53,7 +53,7 @@ const isMock = () => { try { return getDataSource() === 'mock'; } catch { return
 
 function armFlush() {
   if (_flushTimer) return;
-  _flushTimer = setTimeout(() => { _flushTimer = null; flushSnapshotsNow(); }, isMock() ? MOCK_FLUSH_MS : SNAPSHOT_FLUSH_MAX_MS);
+  _flushTimer = setTimeout(() => { _flushTimer = null; flushSnapshotsQueued(); }, isMock() ? MOCK_FLUSH_MS : SNAPSHOT_FLUSH_MAX_MS);
   _flushTimer.unref?.();
 }
 
@@ -75,18 +75,38 @@ export function flushSnapshotsNow() {
     }
     return { ok: true, wrote: true };
   } catch (e) {
-    const now = Date.now();
-    const code = String(e?.code || 'error');
-    _save = { ..._save, failures: _save.failures + 1, lastErrorAt: now, lastErrorCode: code };
-    _streak += 1;
-    if (_streak === 1 || code !== _warnedCode || now - _warnedAt >= WARN_REPEAT_MS) {
-      _warnedAt = now; _warnedCode = code;
-      console.warn(`[storage] 스냅샷 저장 실패(${code}): ${e?.message || e} — 수집은 계속하고 다음 저장 때 다시 씁니다`
-        + `(연속 실패 ${_streak}회 · 같은 사유는 10분에 한 번만 적습니다)`);
-    }
-    armFlush();
+    noteFailure(e);
     return { ok: false, wrote: false, error: e?.message || String(e) };
   }
+}
+function noteFailure(e) {
+  const now = Date.now();
+  const code = String(e?.code || 'error');
+  _save = { ..._save, failures: _save.failures + 1, lastErrorAt: now, lastErrorCode: code };
+  _streak += 1;
+  if (_streak === 1 || code !== _warnedCode || now - _warnedAt >= WARN_REPEAT_MS) {
+    _warnedAt = now; _warnedCode = code;
+    console.warn(`[storage] 스냅샷 저장 실패(${code}): ${e?.message || e} — 수집은 계속하고 다음 저장 때 다시 씁니다`
+      + `(연속 실패 ${_streak}회 · 같은 사유는 10분에 한 번만 적습니다)`);
+  }
+  armFlush();
+}
+/**
+ * v3.79 3차: 주기 끝 · 묶음 끝 · 안전 상한 타이머는 이것으로 — 대기열 원자 쓰기(util/queuedWrite.js — tmp · fsync · rename 을 스레드 풀에서).
+ *   2026-12-04 주 스레드 fsync 전수 측정: 동기 원자 쓰기의 fsync 는 그 순간 디스크 저널에 쌓인 다른 쓰기와 함께 커밋을 기다려 작은 파일도 수백 ms 멈췄다.
+ *   결과(성공 · 실패)는 대기열이 알려 준다 — 실패면 같은 규칙(상태 · 콘솔 · 대기분 유지 · 타이머 재시도). 던지지 않는다.
+ * @returns {{ok:boolean, wrote:boolean, queued?:boolean}}
+ */
+export function flushSnapshotsQueued() {
+  if (_flushTimer) { clearTimeout(_flushTimer); _flushTimer = null; }
+  if (!_dirty) return { ok: true, wrote: false };
+  _dirty = false;
+  writeFileQueued(FILE, JSON.stringify(Object.fromEntries(load())), { tag: 'storage-latest', onResult: (err) => {
+    if (err) { _dirty = true; noteFailure(err); return; }
+    _save = { ..._save, writes: _save.writes + 1, lastFlushAt: Date.now() };
+    if (_streak > 0) { console.log(`[storage] 스냅샷 저장 복구 — 실패 ${_streak}회 뒤 파일에 기록했습니다`); _streak = 0; _warnedCode = null; _warnedAt = 0; }
+  } });
+  return { ok: true, wrote: true, queued: true };
 }
 /** 저장 상태(파일 경로·오류 원문은 싣지 않는다 — 오류 코드만). */
 export function snapshotStoreStatus() { return { pending: _dirty, ..._save }; }

@@ -10,7 +10,7 @@ import { config } from '../config.js';
 import { isAuthFailure, markAuthStopped, clearAuthStop, authStopFor } from './authGuard.js';
 import { credFingerprintParts } from '../util/credFingerprint.js';
 import { devicesForThisNode, getDeviceWithSecret, registryLoadError } from './registry.js';
-import { putSnapshot, flushSnapshotsNow, snapshotStoreStatus } from './store.js';
+import { putSnapshot, flushSnapshotsQueued, snapshotStoreStatus } from './store.js';
 import { emptySnapshot } from './types.js';
 import * as isilon from './collectors/isilon.js';
 import * as powerstore from './collectors/powerstore.js'; // v2.309
@@ -275,8 +275,8 @@ export async function pollStorageOnce({ demoOnly = false } = {}) {
     return { ok, fail, authStopped, ...extra, ...(demoOnly ? { demoOnly: true, skippedNonDemo } : {}) };
   } finally {
     // v2.733(감사 C4-03): 장비마다 파일 전체를 다시 쓰지 않고 **주기 끝에 한 번** 쓴다(store.js 머리말 — SAN v2.732 B6-02 와 같은 구조).
-    //   flushSnapshotsNow 는 던지지 않는다 — 쓰기 실패는 store 가 콘솔·상태(snapshotSave)에 남기고 다음 기회에 다시 쓴다.
-    flushSnapshotsNow();
+    //   던지지 않는다 — 쓰기 실패는 store 가 콘솔·상태(snapshotSave)에 남기고 다음 기회에 다시 쓴다. v3.79 3차: 대기열 원자 쓰기(주 스레드는 fsync 를 기다리지 않는다).
+    flushSnapshotsQueued();
     _busy = false;
   }
 }
@@ -307,8 +307,8 @@ export async function collectDeviceNow(id, { flush = true } = {}) {
   if (!dev) throw new Error('장비를 찾을 수 없습니다.');
   if (_inFlight.has(dev.id)) return false;
   // v2.733(감사 C4-03): 단건은 끝나면 바로 쓴다(주기 끝 flush 를 기다리지 않게 — SAN v2.732 와 같다).
-  //   `flush:false` 는 여러 장비를 차례로 수집하는 호출부(엣지 재수집 요청 묶음)가 묶음 끝에 flushSnapshotsNow 를 한 번 부를 때 쓴다.
-  try { await collectOne(dev); } finally { if (flush) flushSnapshotsNow(); }
+  //   `flush:false` 는 여러 장비를 차례로 수집하는 호출부(엣지 재수집 요청 묶음)가 묶음 끝에 flushSnapshotsQueued 를 한 번 부를 때 쓴다.
+  try { await collectOne(dev); } finally { if (flush) flushSnapshotsQueued(); }
   return true;
 }
 

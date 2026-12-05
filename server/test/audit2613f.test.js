@@ -274,7 +274,7 @@ test('TESTDOC2613-13 — MIXED_STATE_FILES 스윕: 항목마다 last*/useCount �
   const RUN_WRITE = /\.(?:last[A-Z]\w*|useCount)\s*=[^=]/;   // 저장 레코드의 실행 필드에 대한 **점 대입**(모듈 변수 lastRun = … 은 제외)
   // ① 항목마다 근거(파일명 리터럴 + 원자 쓰기 + 실행 필드 기록)가 있는 모듈이 있다 — 죽은 항목 0.
   for (const n of backup.MIXED_STATE_FILES) {
-    const owners = mods.filter(([, s]) => s.includes(`'${n}'`) && /atomicWriteFileSync\(/.test(s) && /\b(?:last[A-Z]\w*|useCount)\b/.test(s)).map(([r]) => r);
+    const owners = mods.filter(([, s]) => s.includes(`'${n}'`) && /atomicWriteFileSync\(|writeFileQueued\(|writeFileNowSync\(/.test(s) && /\b(?:last[A-Z]\w*|useCount)\b/.test(s)).map(([r]) => r);
     assert.ok(owners.length >= 1, `${n}: 실행 필드(last*/useCount)를 기록하는 저장 모듈이 없다 — 목록에서 뺄 것`);
     assert.equal(backup.isRuntimeStateFile(n), false, `${n}: 혼합 파일은 상태가 아니다(편집이 백업돼야 한다)`);
   }
@@ -283,7 +283,7 @@ test('TESTDOC2613-13 — MIXED_STATE_FILES 스윕: 항목마다 last*/useCount �
   //   목록에 있으면 통과한다(정직 기록 — 파일 단위 판정은 실행 필드의 저장 위치를 코드가 선언해야 가능하다).
   const gaps = [];
   for (const [r, s] of mods) {
-    if (!/atomicWriteFileSync\(/.test(s) || !RUN_WRITE.test(s)) continue;
+    if (!/atomicWriteFileSync\(|writeFileQueued\(|writeFileNowSync\(/.test(s) || !RUN_WRITE.test(s)) continue;
     const lits = [...s.matchAll(/configDir(?:\(\))?,\s*'([^']+\.json)'\)/g)].map((m) => m[1]);
     if (!lits.length) continue; // 파일명을 변수로 조립하는 모듈은 이 스윕이 못 본다(정직 기록)
     // v2.727(B-07): 변경 감시에서 통째로 빠진 사용자 데이터 파일(board.json·notices.json)도 'change 백업이 생기지 않는' 쪽이다 —

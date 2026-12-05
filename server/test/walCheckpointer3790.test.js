@@ -8,6 +8,7 @@ import './_isolateConfig.js';
  *   ⑤ 운영 배선: 오래 사는 DB(metrics · iDRAC 전력 · bmstor 12시간 이력 — 2026-12-04 strace 로 주 스레드 fsync 가 컸던 셋)만 walWorker — 기간 파일(monthStore)은 켜지 않는다(머리말 ⚠ — 지우고 다시 만드는 파일)
  *   ⑧ WAL 다시 시작도 워커가 한다 — 다 옮긴 뒤 주 연결의 첫 쓰기가 WAL 을 다시 시작(헤더 fsync)하지 않는다(WAL 머리의 체크포인트 순번으로 확인) · user_version · 내용 그대로
  *   ⑨ 쓰기 차례 — 주 스레드가 쥐면 워커는 그 틱을 건너뛴다 · 워커가 쥐면 주 스레드는 이벤트 루프를 막지 않고 기다린다 · 너무 오래면 되돌린다
+ *   ⑩ 3차(strace 확정) — 등록 답(ack)이 오기 전에도 주 연결의 자동 체크포인트는 꺼져 있다(연 직후 첫 저장이 주 스레드에서 체크포인트하던 것) · 거절이면 1,000쪽
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -98,10 +99,10 @@ test('④ 옵션 없음 · 꺼짐 · 메모리 DB 는 예전 그대로', async (
 
 test('⑤ 운영 배선 — 오래 사는 DB 만 walWorker · 기간 파일은 아니다', () => {
   const src = (f) => stripComments(fs.readFileSync(path.join(SRC, f), 'utf8'));
-  for (const f of ['metrics/db.js', 'idrac/db.js', 'bmstor/historyDb.js']) assert.match(src(f), /walWorker:\s*true/, `${f} 는 워커로 옮긴다`);
+  for (const f of ['metrics/db.js', 'idrac/db.js', 'bmstor/historyDb.js', 'storage/db.js', 'cvp/db.js']) assert.match(src(f), /walWorker:\s*true/, `${f} 는 워커로 옮긴다`);
   assert.doesNotMatch(src('bmusage/monthStore.js'), /walWorker/, '기간 파일(지우고 다시 만든다)은 옮기지 않는다');
   // 시험 파일 전체에서 walWorker 를 켜는 곳 = 허용 목록(새로 켤 때는 그 파일이 수명 중 지워지지 않는지 확인하고 여기에 더한다)
-  const ALLOWED = new Set(['metrics/db.js', 'idrac/db.js', 'bmstor/historyDb.js']);
+  const ALLOWED = new Set(['metrics/db.js', 'idrac/db.js', 'bmstor/historyDb.js', 'storage/db.js', 'cvp/db.js']);   // 3차: 스토리지 이력 · CVP(깨끗한 측정 2/2)
   const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : e.name.endsWith('.js') ? [path.join(d, e.name)] : []));
   const users = walk(SRC).map((f) => path.relative(SRC, f).split(path.sep).join('/')).filter((f) => f !== 'util/sqliteOpen.js' && /walWorker:\s*true/.test(src(f)));
   assert.deepEqual(users.sort(), [...ALLOWED].sort());
@@ -230,4 +231,32 @@ test('⑨ 쓰기 차례 — 주 스레드가 쥐면 워커가 건너뛰고 · �
     g.close();
   } finally { console.warn = warn; }
   assert.ok(seen.some((m) => /쓰기 차례/.test(m)));
+});
+
+test('⑩ 등록 답이 오기 전에도 자동 체크포인트는 꺼져 있다 · 워커가 거절하면 1,000쪽으로 돌린다', async (t) => {
+  if (!sqlite) return t.skip('node:sqlite 없음');
+  await W._resetWalCheckpointerForTest({ tickMs: 60_000, gapMs: 60_000 });
+  const { DatabaseSync } = await import('node:sqlite');
+  // (가) 연 바로 그 동기 구간(답이 올 수 없다) — 이미 0
+  const a = openSqlite(new DatabaseSync(path.join(DIR, 'pre-ack.db')), { walWorker: true });
+  assert.equal(W.walOffloadStatus().files.pending, 1, '아직 답 전');
+  assert.equal(auto(a), 0, '답 전에도 주 연결은 체크포인트하지 않는다(예전: 1,000 — 첫 저장이 주 스레드에서 옮겼다)');
+  a.exec('CREATE TABLE IF NOT EXISTS t (k INTEGER PRIMARY KEY, v TEXT)');
+  burst(a, 8_000);   // 약 2MB — 1,000쪽이었다면 이 COMMIT 안에서 주 스레드가 본체로 옮겼다(본체 파일이 MB 단위로 커진다)
+  const mainSize = fs.statSync(path.join(DIR, 'pre-ack.db')).size;   // 같은 동기 구간 — 답이 끼어들 수 없다
+  assert.ok(mainSize < 512 * 1024, `주 스레드가 체크포인트하지 않았다(본체 ${mainSize}B · WAL ${fs.statSync(path.join(DIR, 'pre-ack.db-wal')).size}B)`);
+  assert.ok(await until(() => W.walOffloadStatus().files.on === 1), '답이 오면 on');
+  assert.equal(auto(a), 0);
+  a.close();
+  // (나) 워커가 거절(그 사이 파일이 사라짐 — 워커는 없는 파일을 새로 만들지 않는다) → 1,000쪽
+  //     워커 스레드는 주 스레드와 동시에 돈다 — 등록 뒤에 지우면 경합이다. 연 연결의 파일을 **등록 전에** 지운다(열린 fd 로는 계속 쓴다).
+  const f = path.join(DIR, 'refuse.db');
+  const raw = new DatabaseSync(f);
+  fs.rmSync(f);
+  const b = openSqlite(raw, { walWorker: true });
+  assert.equal(auto(b), 0, '보내는 순간 끈다');
+  assert.ok(await until(() => W.walOffloadStatus().files.off === 1), '거절');
+  assert.equal(auto(b), 1000, '거절이면 주 연결이 다시 체크포인트한다(WAL 이 끝없이 자라지 않게)');
+  assert.equal(W.walOffloadStatus().refused, 1);
+  b.close();
 });

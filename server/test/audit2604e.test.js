@@ -115,7 +115,7 @@ test('DB2604-01: 구버전 DB(롤업 없음)는 열 때 rowid 경계로 시드�
 test('DB2604-01: 개요는 대상 사이에 양보하고 같은 요청을 공유하며 source 를 밝힌다', async () => {
   const svc = stripComments(fs.readFileSync(path.join(SRC, 'ping/service.js'), 'utf8'));
   assert.match(svc, /snapMemo\('ping-overview'/);
-  assert.match(svc, /setImmediate/);
+  assert.match(svc, /await yieldTurn\(\)/);   // v3.79: 직접 setImmediate 양보는 공용 차례 줄(util/timeSlice.js yieldTurn)로 옮겼다 — 대상 사이에 양보하는 것은 같다
   const { overviewGrouped } = await import('../src/ping/service.js');
   const o = await overviewGrouped('edge', 'datacenterId', { rangeMs: 365 * 86_400_000, points: 300 });
   assert.equal(o.bucketMs, 30 * HOUR);

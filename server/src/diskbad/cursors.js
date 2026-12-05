@@ -7,7 +7,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../config.js';
-import { atomicWriteFileSync, preserveCorrupt } from '../util/atomicWrite.js';
+import { preserveCorrupt } from '../util/atomicWrite.js';
+import { writeFileQueued, writeFileNowSync, flushQueuedSync } from '../util/queuedWrite.js';   // v3.79 3차: 스캔 중 쓰기는 대기열 원자 쓰기(스레드 풀) — 종료 flush 만 동기
 import { registerStateFile } from '../util/stateFiles.js';
 import { registerExitFlush } from '../util/exitFlush.js';
 
@@ -43,9 +44,12 @@ export function cursorOf(serverId) {
  */
 export const WRITE_GAP_MS = 15_000;
 let _dirty = false; let _lastWrite = 0;
-function writeNow() {
+function writeNow({ sync = false } = {}) {
   _dirty = false; _lastWrite = Date.now();
-  try { atomicWriteFileSync(FILE(), JSON.stringify(load())); } catch (e) { console.warn(`[diskbad] 커서 파일 저장 실패: ${String(e?.message || e).slice(0, 160)}`); }
+  const body = JSON.stringify(load());
+  if (sync) { try { writeFileNowSync(FILE(), body); } catch (e) { console.warn(`[diskbad] 커서 파일 저장 실패: ${String(e?.message || e).slice(0, 160)}`); } return; }
+  // 커서는 메모리가 진실(cursorOf) · 파일은 재시작용 — 실패는 대기열이 10분에 한 번 경고하고 표지를 되살려 다음 쓰기 · 종료 flush 가 다시
+  writeFileQueued(FILE(), body, { tag: 'diskbad-cursors', onResult: (e) => { if (e) _dirty = true; } });
 }
 export function saveCursors(map, { defer = false } = {}) {
   const m = load();
@@ -61,6 +65,6 @@ export function saveCursors(map, { defer = false } = {}) {
 }
 /** 미룬 쓰기를 지금 한다(스캔 끝 · 종료). 미룬 것이 없으면 아무것도 하지 않는다. */
 export function flushCursors() { if (_dirty) writeNow(); }
-registerExitFlush('diskbad-cursors', flushCursors);
+registerExitFlush('diskbad-cursors', () => { if (_dirty) writeNow({ sync: true }); });
 
-export function _resetCursorsForTest() { _mem = null; _dirty = false; _lastWrite = 0; }
+export function _resetCursorsForTest() { flushQueuedSync(FILE()); _mem = null; _dirty = false; _lastWrite = 0; }   // 재시작 흉내 — 대기열 본문은 종료 flush 가 쓴다

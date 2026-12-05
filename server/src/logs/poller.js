@@ -13,7 +13,8 @@ import { collectVCenterEvents, CLEANUP_TIMEOUT_MS, EVENT_BATCH_ROWS as COLLECTOR
 import { vcAuthGuard, isVcAuthError } from '../vcenter/restClient.js';
 import { splitDirectCollectTargets } from '../vcenter/collectTarget.js'; // v2.732(B4-01): 직접 수집 대상 판정(store.js 주 폴러와 같은 조건)
 import { capStr } from '../util/capStr.js';
-import { atomicWriteFileSync, preserveCorrupt } from '../util/atomicWrite.js';   // v2.765: 수집 커서 영속(상태 파일)
+import { preserveCorrupt } from '../util/atomicWrite.js';   // v2.765: 수집 커서 영속(상태 파일)
+import { writeFileQueued, flushQueuedSync } from '../util/queuedWrite.js';   // v3.79 3차: 커서 저장은 대기열 원자 쓰기(스레드 풀)
 import { readJsonFile } from '../util/jsonFileRead.js';   // 96회차 ⓑ: 커서 파일 읽기 오류 ≠ 손상(공용 판정)
 import { numOrNull } from '../util/numOrNull.js';
 import { registerStateFile } from '../util/stateFiles.js';
@@ -180,16 +181,18 @@ export function saveCursorFile({ force = false, knownIds = null, dbKey = null } 
     const ok = _collectOk.get(id);
     vcenters[id] = { readTs: _readCursor.get(id) ?? null, readAt: _readCursor.has(id) ? (_readAt.get(id) ?? null) : null, okAt: ok?.at ?? null, capped: ok?.capped === true, events: ok?.events ?? 0, ended: ok?.ended ?? null, consecutiveCapped: _capStreak.get(id) || 0 };
   }
-  try {
-    atomicWriteFileSync(CURSOR_FILE, JSON.stringify({ savedAt: Date.now(), ...(dbKey ? { db: dbKey } : {}), vcenters }, null, 1), { mode: 0o600 });
-    _cursorDirty = false;
-    _cursorSaveAt = Date.now();
-    return true;
-  } catch (e) {
+  // v3.79 3차: 대기열 원자 쓰기(스레드 풀) — 주 스레드가 fsync 를 기다리지 않는다. 커서는 메모리가 진실이고 파일은 재시작용이다 — 파일이 늦게 닿는 쪽은
+  //   '같은 구간을 다시 읽는다'(앞서지 않는다 — 수집 DB 가 중복을 거른다). 실패는 표지를 되살려 다음 주기에 다시(시간당 1줄 경고).
+  const body = JSON.stringify({ savedAt: Date.now(), ...(dbKey ? { db: dbKey } : {}), vcenters }, null, 1);
+  _cursorDirty = false;
+  _cursorSaveAt = Date.now();
+  writeFileQueued(CURSOR_FILE, body, { tag: 'vclogs-cursor', onResult: (e) => {
+    if (!e) return;
+    _cursorDirty = true;
     const t = Date.now();
     if (t - _cursorWarnAt > 3_600_000) { _cursorWarnAt = t; console.warn(`[vclogs] 수집 커서 저장 실패(시간당 1줄 — 매 주기 다시 시도): ${e?.message || e}`); }
-    return false;
-  }
+  } });
+  return true;
 }
 /*
  * v2.766(점검 R1-A2-01 — 재현): 3-b 의 DB 키 비교는 **커서 파일을 읽을 때(기동 뒤 1회)** 만 돌았다. 실행 중에 저장 경로를 바꾸면
@@ -222,7 +225,7 @@ export function cursorSaveDue({ dirty, lastAt, now = Date.now(), everyMs = CURSO
   return last > now || now - last >= Math.max(0, Number(everyMs) || 0);
 }
 /** 테스트 전용 — 인메모리 기록을 비우고 다음 수집이 파일을 다시 읽게 한다. */
-export function _resetCursorsForTest() { _readCursor.clear(); _readAt.clear(); _collectOk.clear(); _capStreak.clear(); _lastPoll.clear(); _lagLog.clear(); _inflight.clear(); _clockLog.clear(); _cursorLoaded = false; _cursorDirty = false; _cursorWarnAt = 0; _cursorSaveAt = 0; _activeDbKey = null; }
+export function _resetCursorsForTest() { flushQueuedSync(CURSOR_FILE); _readCursor.clear(); _readAt.clear(); _collectOk.clear(); _capStreak.clear(); _lastPoll.clear(); _lagLog.clear(); _inflight.clear(); _clockLog.clear(); _cursorLoaded = false; _cursorDirty = false; _cursorWarnAt = 0; _cursorSaveAt = 0; _activeDbKey = null; }
 /** v2.783(점검 Q3 L-B2): 테스트 전용 — 기동 시각(readAt 이 없을 때의 대체 경계)을 바꾼다(재시작 흉내). 인자가 없으면 지금. */
 export function _setProcessStartForTest(ms) { _processStartMs = Number.isFinite(Number(ms)) && Number(ms) > 0 ? Number(ms) : Date.now(); }
 /** v2.772(Z2-2): 테스트 전용 — 정리 스로틀 틱을 처음(기동 직후)으로 되돌린다. 용량 확인은 둘째 주기부터라 테스트가 순서에 기대지 않게. */

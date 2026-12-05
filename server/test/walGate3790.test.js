@@ -4,13 +4,14 @@ import './_isolateConfig.js';
  * 데모 74초 CVP 저장 조각 160~208ms).
  *   ① runSlicedTxn — 대수 상한(maxItems) · 조각마다 차례를 얻고 COMMIT/ROLLBACK 뒤 같은 동기 구간에서 놓는다(실패해도)
  *   ② chunkedDelete — 조각마다 차례 · 던져도 놓는다 · 조각 시간은 차례를 얻은 뒤부터
- *   ③ 운영 배선(소스) — 워커 체크포인트 DB 3개의 주 스레드 쓰기 경로가 모두 차례를 거친다
+ *   ③ 운영 배선(소스) — 워커 체크포인트 DB 5개의 주 스레드 쓰기 경로가 모두 차례를 거친다(3차: 스토리지 이력 · CVP 추가)
  *   ④ iDRAC 비동기 적재 — 차례를 거치고 최신값 캐시도 갱신한다(`...db` 펼침만으로는 캐시를 건너뛴다)
  *   ⑤ CVP saveDevices — 시간 조각 + 대수 상한 · 조각 크기와 무관하게 같은 결과
  *   ⑥ 원자적 비동기 쓰기 — 조각 배열(반증 F2) · '.atmp-' 표지와 다른 pid 임시 파일 청소(반증 F5) · SAN 스냅샷이 기동 때 치운다
  *   ⑦ 체크포인트 워커 — 벽시계가 뒤로 가도 멈추지 않는다(반증 F1 — 자식 프로세스에서 워커의 Date.now 를 되감는다)
  *   ⑧ 파일별 멈춤 신호(반증 F3) · 늦게 온 옛 등록 답 무시(반증 F4)
  *   ⑨ 디스크 점검 — 양보 뒤 멈춤 재확인(반증 F6)
+ *   ⑩ 3차(2026-12-04 깨끗한 측정 — CVP 저장 COMMIT 211~223ms 2/2) — 스토리지 이력 · CVP 쓰기는 워커가 쥔 동안 기다리고 놓으면 적재한다(동작)
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -93,16 +94,52 @@ test('② chunkedDelete — 조각마다 차례 · 던져도 놓는다 · 조각
 });
 
 test('③ 운영 배선 — 워커 체크포인트 DB 의 주 스레드 쓰기는 모두 차례를 거친다', () => {
-  // 워커 체크포인트를 쓰는 DB 는 이 셋이다(늘면 아래 표에도 넣을 것)
+  // 워커 체크포인트를 쓰는 DB 는 이 다섯이다(늘면 아래 표에도 넣을 것)
   const users = [];
   const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else if (e.name.endsWith('.js') && /walWorker:\s*true/.test(stripComments(fs.readFileSync(p, 'utf8')))) users.push(path.relative(SRC, p)); } };
   walk(SRC);
-  assert.deepEqual(users.filter((f) => f !== 'util/sqliteOpen.js').sort(), ['bmstor/historyDb.js', 'idrac/db.js', 'metrics/db.js']);
+  assert.deepEqual(users.filter((f) => f !== 'util/sqliteOpen.js').sort(), ['bmstor/historyDb.js', 'cvp/db.js', 'idrac/db.js', 'metrics/db.js', 'storage/db.js']);
   for (const f of ['metrics/db.js', 'idrac/db.js', 'bmstor/historyDb.js']) {
     const s = src(f);
     const dels = s.split('\n').filter((l) => l.includes('chunkedDelete('));
     assert.ok(dels.length >= 1, f);
     for (const d of dels) assert.match(d, /turn: \(\) => walWriteTurn\(/, `${f}: ${d.trim().slice(0, 90)} — 정리 조각도 차례를 거친다`);
+  }
+  // 3차 — 스토리지 이력 · CVP: 트랜잭션(BEGIN)은 전부 차례 안에서 열고, 정리 조각 · 시간 조각 트랜잭션도 차례를 받는다
+  for (const f of ['storage/db.js', 'cvp/db.js']) {
+    const L = src(f).split('\n');
+    let begins = 0;
+    // 같은 함수(맨 앞 칸의 function 선언부터) 안에서 BEGIN 수 ≤ 쓰기 차례 수 — 30줄 되짚기는 옆 블록의 차례를 세어 빠진 차례를 놓쳤다(변이 검증)
+    //   내보내지 않는 동기 도우미(function x(…) — 차례 안에서만 부른다)는 그 도우미를 부르는 자리마다 같은 판정을 한다.
+    const fnStart = (i) => { let j = i; while (j > 0 && !/^(export\s+)?(async\s+)?function\b/.test(L[j])) j--; return j; };
+    const turned = (i, re, depth = 0) => {
+      const j = fnStart(i);
+      const body = L.slice(j, i + 1).join('\n');
+      const turns = (body.match(/(walWriteTurn|inWriteTurn)\(/g) || []).length;
+      const hits = (body.match(re) || []).length;
+      if (turns >= hits) return true;
+      const helper = /^function\s+(\w+)\(/.exec(L[j]);
+      if (!helper || depth > 2) return false;
+      const call = new RegExp(`\\b${helper[1]}\\(`);
+      const sites = L.map((x, k) => (k !== j && call.test(x) ? k : -1)).filter((k) => k >= 0);
+      return sites.length > 0 && sites.every((k) => turned(k, call, depth + 1));
+    };
+    L.forEach((l, i) => {
+      if (!/exec\('BEGIN'\)/.test(l)) return;
+      begins++;
+      assert.ok(turned(i, /exec\('BEGIN'\)/g), `${f}:${i + 1} BEGIN 앞에 쓰기 차례가 없다(함수 ${L[fnStart(i)].trim().slice(0, 60)})`);
+    });
+    assert.ok(begins >= 6, `${f} BEGIN ${begins}`);
+    for (const l of L.filter((x) => x.includes('chunkedDelete(') && !/import/.test(x))) assert.match(l, /turn(: \(\) => walWriteTurn\(| \})/, `${f}: ${l.trim().slice(0, 90)} — 정리 조각도 차례를 거친다`);
+    for (const m of src(f).matchAll(/runSlicedTxn\(conn[\s\S]{0,4000}?\}, \{([^}]*)\}\);/g)) assert.match(m[1], /turn: \(\) => walWriteTurn\(/, `${f} runSlicedTxn 조각도 차례`);
+  }
+  const sd = src('storage/db.js');
+  assert.match(sd, /const turn = \(\) => walWriteTurn\(db\.conn\);/, '스토리지 정리 — 차례 함수');
+  const cd = src('cvp/db.js');
+  for (const re of [/inWriteTurn\(db\.conn, \(\) => \(agent == null/, /inWriteTurn\(db\.conn, \(\) => db\.conn\.prepare\('INSERT INTO cvp_snap /,
+    /inWriteTurn\(db\.conn, \(\) => db\.conn\.prepare\('UPDATE cvp_snap SET n_dev/, /inWriteTurn\(db\.conn, \(\) => db\.conn\.prepare\('UPDATE cvp_snap SET done=2/,
+    /inWriteTurn\(db\.conn, \(\) => db\.conn\.prepare\('DELETE FROM cvp_snap WHERE id=\?'\)/, /inWriteTurn\(db\.conn, \(\) => kvSet\(db\.conn, LASTLINK_BACKFILL_KEY/]) {
+    assert.match(cd, re, `CVP 단건 쓰기 차례 ${re}`);
   }
   const m = src('metrics/db.js');
   assert.match(m, /insertManyAsync:[\s\S]{0,900}?turn: \(\) => walWriteTurn\(db\)/, '샘플 적재 조각');
@@ -138,7 +175,7 @@ test('⑤ CVP saveDevices — 시간 조각 + 대수 상한 · 조각 크기와 
   const s = src('cvp/db.js');
   const body = s.slice(s.indexOf('export async function saveDevices'), s.indexOf('export async function saveDevices') + 6000);
   assert.match(body, /await runSlicedTxn\(conn, list,/, '시간 기준 조각');
-  assert.match(body, /\{ sliceMs: SAVE_SLICE_MS, maxItems: per \}/, '대수 상한을 함께');
+  assert.match(body, /\{ sliceMs: SAVE_SLICE_MS, maxItems: per, turn: \(\) => walWriteTurn\(conn\) \}/, '대수 상한을 함께 · 조각마다 쓰기 차례(3차)');
   assert.match(body, /if \(!r\.ok\) \{ resetLinkDayMemo\(\); throw r\.error; \}/, '실패는 예전처럼 던진다');
   const D = await import('../src/cvp/db.js');
   const ts = Math.floor(Date.now() / 300_000) * 300_000 - 600_000;
@@ -284,4 +321,43 @@ test('⑧ 반증 F3 파일별 멈춤 신호 · F4 늦게 온 옛 등록 답', as
 test('⑨ 반증 F6 — 디스크 점검은 양보 뒤 멈춤을 다시 본다', () => {
   const s = src('diskbad/scan.js');
   assert.match(s, /await yScan\(\);\s*if \(shouldStop\(\)\) return;/);
+});
+
+test('⑩ 3차 — 스토리지 이력 · CVP 쓰기는 워커가 쥔 동안 기다리고, 놓으면 적재한다', async (t) => {
+  if (!sqlite) return t.skip('node:sqlite 없음');
+  await W._resetWalCheckpointerForTest({ tickMs: 60_000, gapMs: 60_000 });
+  const { config } = await import('../src/config.js');
+  const dbDir = config.dbDir || config.configDir;
+  const S = await import('../src/storage/db.js');
+  const C = await import('../src/cvp/db.js');
+  S._resetForTest(); C._resetForTest();
+  const now = Math.floor(Date.now() / 300_000) * 300_000 - 600_000;
+  // 먼저 한 번씩 써서 파일을 만든다(연 연결이 워커에 등록된다)
+  const units = (v) => [{ name: `gate-unit-${v}` }];   // 이름마다 다른 id — 새 행
+  assert.equal((await S.saveNodeUnits('gate-dev', units(11), now)).saved, 1);
+  assert.equal((await C.saveEvents('', 'gate-cvp', [{ key: 'k1', ts: now, severity: 'info', title: 'a', desc: 'd', type: 't' }], { now })).saved, 1);
+  const { DatabaseSync: DatabaseSyncCtor } = await import('node:sqlite');
+  const probe = (file) => openSqlite(new DatabaseSyncCtor(path.join(dbDir, file)), { walWorker: true });   // 같은 파일 → 같은 잠금 낱말
+  for (const [file, write, count] of [
+    ['storage-history.db', () => S.saveNodeUnits('gate-dev', units(22), now + 300_000), (d) => Number(Object.values(d.prepare('SELECT COUNT(*) FROM node_unit').get())[0])],
+    ['cvp.db', () => C.saveEvents('', 'gate-cvp', [{ key: 'k2', ts: now + 1, severity: 'info', title: 'b', desc: 'd', type: 't' }], { now }), (d) => Number(Object.values(d.prepare('SELECT COUNT(*) FROM cvp_event').get())[0])],
+  ]) {
+    const p = probe(file);
+    const L = W._walGateForTest(p);
+    assert.ok(L, `${file} 워커 등록`);
+    const before = count(p);
+    Atomics.store(L, 0, 2);   // 워커가 쥔 것처럼
+    let done = false;
+    const pr = write().then((r) => { done = true; return r; });
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(done, false, `${file}: 워커가 쥔 동안 쓰지 않는다`);
+    assert.equal(count(p), before, `${file}: 아직 적재 없음`);
+    Atomics.store(L, 0, 0); Atomics.notify(L, 0);
+    await pr;
+    assert.equal(done, true);
+    assert.equal(Atomics.load(L, 0), 0, `${file}: 쓴 뒤 차례를 놓았다`);
+    assert.equal(count(p), before + 1, `${file}: 놓은 뒤 적재`);
+    p.close();
+  }
+  S._resetForTest(); C._resetForTest();
 });

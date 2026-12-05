@@ -4,11 +4,14 @@
  *  · 장비마다 최근 RUNS_MAX 회(실행 = { at, ms, method, source, agent?, facts, why, errors }). facts · why 는 저장 · 되살릴 때 sanitizeFacts 로 다시 자른다.
  *  · 원본 출력은 저장하지 않는다(크기 · 장비 응답에 들 수 있는 이름 · 주소 — 중앙에 싣지 않는다). 실패한 단계의 사유(160자)만.
  *  · 쓰기는 2초 디바운스 + 종료 시 동기 flush · 원자적 쓰기. 손상이면 원본을 `.corrupt.*` 로 보존하고 빈 이력으로 간다(무음 금지 — 콘솔 · 상태).
+ *    v3.79 3차: 디바운스 쓰기는 대기열 원자 쓰기(util/queuedWrite.js — 스레드 풀)로 — 2026-12-04 측정에서 이 파일(76KB)의 동기 원자 쓰기가 주 스레드를 699ms 멈췄다
+ *    (fsync 가 그 순간의 다른 쓰기와 함께 저널 커밋을 기다렸다). 종료 flush · 시험 flush 만 동기로 쓴다.
  *  · 같은 (장비, at) 실행은 한 번만(엣지 재전송 — duplicate).
  */
 import path from 'node:path';
 import { config } from '../../config.js';
-import { atomicWriteFileSync, preserveCorrupt, safeLoadText } from '../../util/atomicWrite.js';
+import { preserveCorrupt, safeLoadText } from '../../util/atomicWrite.js';
+import { writeFileQueued, writeFileNowSync, flushQueuedSync } from '../../util/queuedWrite.js';
 import { makeJsonFileReader } from '../../util/jsonFileRead.js';   // 107회차: 읽기 오류 ≠ 손상(공용 읽기 — 30초 간격 재읽기)
 import { registerExitFlush } from '../../util/exitFlush.js';
 import { registerStateFile } from '../../util/stateFiles.js';
@@ -59,7 +62,7 @@ function load() {
   if (_readErr) { _readErr = ''; _loadErr = null; }
   _map = new Map();
   registerStateFile(file);
-  registerExitFlush('storage-inspect-runs', flushSync);
+  registerExitFlush('storage-inspect-runs', () => flushSync());
   try {
     if (rr.kind !== 'ok') return _map;
     const j = JSON.parse(rr.value);
@@ -77,25 +80,26 @@ function load() {
   }
   return _map;
 }
-function flushSync() {
+// 57회차 I2: 쓰기가 실패하면 '저장할 것 있음' 을 되살린다 — 예전에는 표지를 먼저 내려 다음 기록이 없으면 종료 flush 도 건너뛰어
+//   메모리에만 있던 점검 이력이 재시작 때 사라졌다(스냅샷 저장소 store.js 의 '대기분 유지' 와 같은 규칙). 재시도는 다음 기록 · 종료 flush 가 한다.
+function onWriteResult(err) {
+  if (!err) { _persist.saved += 1; _persist.error = null; return; }
+  _dirty = true; _persist.error = capErr(err);
+}
+/** 동기 flush(종료 · 시험) — queued 면 대기열로(디바운스 타이머). */
+function flushSync({ queued = false } = {}) {
   if (_timer) { clearTimeout(_timer); _timer = null; }
   if (!_dirty) return;
   if (!_map) { load(); if (!_map) return; }   // 107회차: 이력을 못 읽은 동안에는 쓰지 않는다(빈 이력으로 원본을 덮지 않게 — '저장할 것 있음' 은 남긴다)
   _dirty = false;
-  try {
-    atomicWriteFileSync(FILE(), JSON.stringify({ version: 1, at: Date.now(), devices: Object.fromEntries(load()) }), { mode: 0o600 });
-    _persist.saved += 1; _persist.error = null;
-  } catch (e) {
-    // 57회차 I2: 쓰기가 실패하면 '저장할 것 있음' 을 되살린다 — 예전에는 표지를 먼저 내려 다음 기록이 없으면 종료 flush 도 건너뛰어
-    //   메모리에만 있던 점검 이력이 재시작 때 사라졌다(스냅샷 저장소 store.js 의 '대기분 유지' 와 같은 규칙). 재시도는 다음 기록 · 종료 flush 가 한다.
-    _dirty = true;
-    _persist.error = capErr(e); console.warn(`[storage-inspect] 점검 이력 저장 실패: ${capErr(e)}`);
-  }
+  const body = JSON.stringify({ version: 1, at: Date.now(), devices: Object.fromEntries(load()) });
+  if (queued) { writeFileQueued(FILE(), body, { tag: 'storage-inspect', onResult: onWriteResult }); return; }   // 실패 경고는 대기열이 10분에 한 번
+  try { writeFileNowSync(FILE(), body); onWriteResult(null); } catch (e) { onWriteResult(e); console.warn(`[storage-inspect] 점검 이력 저장 실패: ${capErr(e)}`); }
 }
 function save() {
   _dirty = true;
   if (_timer) return;
-  _timer = setTimeout(() => { _timer = null; flushSync(); }, 2_000);
+  _timer = setTimeout(() => { _timer = null; flushSync({ queued: true }); }, 2_000);
   _timer.unref?.();
 }
 
@@ -135,7 +139,9 @@ export const inspectStoreLoadError = () => { load(); return _loadErr; };
 export function _resetStoreForTest({ reload = false } = {}) {
   if (_timer) { clearTimeout(_timer); _timer = null; }
   _reader.reset(); _readErr = '';
-  if (reload) { _map = null; _loadErr = null; _dirty = false; return; }
+  if (reload) { flushQueuedSync(FILE()); _map = null; _loadErr = null; _dirty = false; return; }   // 재시작 흉내 — 대기열 본문은 종료 flush 가 쓴다
   _map = new Map(); _loadErr = null; _dirty = false; _persist.saved = 0; _persist.error = null;
 }
 export function _flushStoreForTest() { _dirty = true; flushSync(); return FILE(); }
+/** 시험 전용 — 디바운스 타이머가 도는 경로(대기열)를 지금. */
+export function _flushStoreQueuedForTest() { _dirty = true; flushSync({ queued: true }); return FILE(); }

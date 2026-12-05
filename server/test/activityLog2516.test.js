@@ -67,7 +67,7 @@ test('오류 문구는 300자에서 자른다(로그 비대 방지)', () => {
   assert.equal(log.listActivity()[0].error.length, 300);
 });
 
-test('링버퍼 상한 — 오래된 것부터 폐기하고 파일도 상한을 넘지 않는다', () => {
+test('링버퍼 상한 — 오래된 것부터 폐기하고 파일도 상한을 넘지 않는다', async () => {
   // ⚠ 팩토리에 **하한 50** 이 있다(`Math.max(50, …)`) — 너무 작은 버퍼는 진단에 쓸모가 없어
   //   원본 스토리지 모듈이 의도적으로 둔 가드다. 그래서 상한 검증은 50 초과 값으로 한다
   //   (max:5 로 테스트하면 50 이 적용돼 '상한이 안 먹는다' 고 오판한다 — 실제로 그랬다).
@@ -78,13 +78,15 @@ test('링버퍼 상한 — 오래된 것부터 폐기하고 파일도 상한을 
   assert.equal(list.length, N, `상한 ${N} 을 넘겼다 — 실제 ${list.length}`);
   assert.equal(list[0].deviceId, `d${N + 6}`, '최신이 앞');
   assert.equal(list[N - 1].deviceId, 'd7', '오래된 것부터 폐기');
+  assert.equal(await (await import('../src/util/queuedWrite.js')).queuedIdle(), true);   // v3.79 3차: 대기열 원자 쓰기(스레드 풀) — 줄이 빈 뒤 파일을 본다
   const onDisk = JSON.parse(fs.readFileSync(path.join(dir, 'ring.json'), 'utf8'));
   assert.equal(onDisk.length, N, '파일도 상한 안이어야 한다(무한 증가 방지)');
 });
 
-test('파일 권한 0600 — 오류 문구에 내부 host/경로가 들어간다', () => {
+test('파일 권한 0600 — 오류 문구에 내부 host/경로가 들어간다', async () => {
   const log = mk({ fileName: 'perm.json' }); log._resetForTest();
   log.recordActivity({ deviceId: 'a', ok: true });
+  assert.equal(await (await import('../src/util/queuedWrite.js')).queuedIdle(), true);
   const mode = fs.statSync(path.join(dir, 'perm.json')).mode & 0o777;
   assert.equal(mode, 0o600, `모드 ${mode.toString(8)}`);
 });

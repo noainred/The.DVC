@@ -14,7 +14,7 @@ import { applyPulledDevices, getDeviceWithSecret, registryLoadError } from '../s
 import { pullRecoveryNote } from '../util/registryCore.js'; // v2.744(감사 EDGE-03)
 import { dropSnapshot } from '../storage/store.js';
 import { collectDeviceNow } from '../storage/poller.js';
-import { flushSnapshotsNow } from '../storage/store.js'; // v2.733(C4-03): 재수집 묶음 끝에 한 번 쓴다
+import { flushSnapshotsQueued } from '../storage/store.js'; // v2.733(C4-03): 재수집 묶음 끝에 한 번 쓴다 · v3.79 3차: 대기열 원자 쓰기
 import { pushStorageNow } from '../storage/push.js';
 import { runtimeIntervals, applyCentralIntervals, startAdaptiveTimer } from '../storage/intervals.js';
 import { markFirstConfigPullSettled } from '../storage/firstPullGate.js';
@@ -86,8 +86,8 @@ async function runCollectJob() {
         } catch (e) { failed++; console.warn(`[storage-config] 재수집 실패(${id}): ${e.message}`); } // 실패 스냅샷도 push 로 전달됨
         finally { _collectCurrent = null; }
       }
-      // v2.733(C4-03): 묶음 끝에 스냅샷 파일을 한 번 쓴다 — flushSnapshotsNow 는 던지지 않는다(실패는 store 가 콘솔·상태에 남긴다).
-      try { flushSnapshotsNow(); } catch { /* store 가 남긴다 */ }
+      // v2.733(C4-03): 묶음 끝에 스냅샷 파일을 한 번 쓴다 — 던지지 않는다(실패는 store 가 콘솔·상태에 남긴다). v3.79 3차: 대기열 원자 쓰기.
+      try { flushSnapshotsQueued(); } catch { /* store 가 남긴다 */ }
       if (batch) {
         // v2.612 EDGE2612-02: 반환값을 본다 — pushStorageNow 는 실패를 {ok:false} 로 돌려주고(던지지 않는다) 상태 전용 push 실패는
         //   statusSent:false 다. withheld(보류)는 실패가 아니다. 결과를 push 주기(≤5분)까지 기다리지 않게 바로 보낸다.

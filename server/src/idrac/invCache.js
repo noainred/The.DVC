@@ -7,8 +7,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../config.js';
-import { atomicWriteFileSync } from '../util/atomicWrite.js'; // v2.582 ARCH-3: 상태 파일도 원자 쓰기(절단본 → 로드 실패 → 다음 저장이 빈 값으로 덮어쓰는 왕복 손상 차단)
 import { registerExitFlush } from '../util/exitFlush.js'; // v2.582 ARCH-4: 디바운스 저장은 종료 시 동기 flush 를 등록한다
+// v3.79 3차(2026-12-04 주 스레드 fsync 전수 측정): 파일(운영 사본 9.87MB · 1,200대)을 주 스레드에서 통째로 직렬화(75~201ms) · 동기 원자 쓰기(205ms 멈춤 실측)하던 것을
+//   서버별 조각 직렬화(양보 — 조각 최대 약 6ms) + 대기열 원자 쓰기(스레드 풀 — 같은 tmp → fsync → rename 순서)로. 종료 flush 만 동기로 쓴다.
+import { writeFileQueued, writeFileNowSync, flushQueuedSync } from '../util/queuedWrite.js';
+import { createYielder } from '../util/timeSlice.js';
 
 const FILE = path.join(config.configDir, 'idrac-inventory.json');
 
@@ -23,18 +26,57 @@ try {
   }
 } catch { /* ignore */ }
 
+// 바뀐 순번 · 대기열에 넘긴 순번 — 종료 flush 는 둘이 다를 때만(타이머 대기 · 조각 직렬화 중) 지금 상태를 동기로 쓴다. 넘긴 본문은 queuedWrite 의 종료 flush 가 쓴다.
+let _changeSeq = 0; let _queuedSeq = 0;
+let _serGen = 0;   // 조각 직렬화 세대 — 종료 flush(동기)가 쓴 뒤 늦게 끝난 직렬화가 옛 상태를 대기열에 넣지 않게
+const SER_SLICE_MS = 15;
+
+/** 통째 직렬화(종료 flush · 동기). 키는 글자로 — 조각판과 같은 본문. */
+function serializeSync() { return JSON.stringify(Object.fromEntries(cache)); }
+/**
+ * 조각 직렬화 — 서버 한 대씩 문자열로 만들고 sliceMs 마다 양보한다. 시작할 때 항목 목록을 떠 둔다(그사이 바뀐 것은 다음 저장이 쓴다).
+ * 키 · 값 판정은 통째판과 같다: 키는 글자(숫자 키도 따옴표) · JSON 으로 못 쓰는 값(undefined · 함수)은 뺀다 · 같은 키가 둘이면 뒤의 것(JSON.parse 도 뒤의 것).
+ */
+export async function serializeSliced(entries, { sliceMs = SER_SLICE_MS } = {}) {
+  const y = createYielder(sliceMs);
+  const parts = ['{'];
+  let n = 0;
+  for (const [k, v] of entries) {
+    const body = JSON.stringify(v);
+    if (body !== undefined) parts.push(`${n++ ? ',' : ''}${JSON.stringify(String(k))}:${body}`);
+    await y();
+  }
+  parts.push('}');
+  return parts.join('');
+}
+async function persistQueued() {
+  const seq = _changeSeq; const gen = ++_serGen;
+  let body;
+  try { body = await serializeSliced([...cache]); } catch (e) { console.warn(`[idrac/invCache] 인벤토리 직렬화 실패(${e?.name || 'Error'}) — 다음 변경 · 종료 때 다시 씁니다`); return; }
+  if (gen !== _serGen) return;   // 종료 flush 가 이미 지금 상태를 썼다 · 더 새 직렬화가 돈다
+  writeFileQueued(FILE, body, { tag: 'idrac/invCache' });
+  _queuedSeq = seq;
+}
 function persistSoon() {
+  _changeSeq++;
   if (persistTimer) return;
-  persistTimer = setTimeout(() => {
-    persistTimer = null;
-    try {
-      fs.mkdirSync(path.dirname(FILE), { recursive: true });
-      atomicWriteFileSync(FILE, JSON.stringify(Object.fromEntries(cache)), { mode: 0o600 });
-    } catch { /* best effort */ }
-  }, 10_000);
+  persistTimer = setTimeout(() => { persistTimer = null; void persistQueued(); }, 10_000);
   persistTimer.unref?.();
 }
-registerExitFlush('idrac/invCache', () => { if (!persistTimer) return; clearTimeout(persistTimer); persistTimer = null; atomicWriteFileSync(FILE, JSON.stringify(Object.fromEntries(cache)), { mode: 0o600 }); });
+function flushInventorySync() {
+  if (persistTimer) { clearTimeout(persistTimer); persistTimer = null; }
+  if (_changeSeq === _queuedSeq) return false;   // 넘긴 본문은 queuedWrite 종료 flush 가 쓴다(그쪽이 먼저 등록돼 먼저 돈다 — 순서가 바뀌어도 writeFileNowSync 가 대기분을 무른다)
+  _serGen++;
+  writeFileNowSync(FILE, serializeSync());
+  _queuedSeq = _changeSeq;
+  return true;
+}
+registerExitFlush('idrac/invCache', flushInventorySync);
+/** 시험 전용 — 대기 중인 저장을 지금 끝낸다(타이머 · 조각 직렬화 · 대기열 모두 — 재시작 흉내). */
+export function _flushInventoryForTest() { flushQueuedSync(FILE); return flushInventorySync(); }
+/** 시험 전용 — 타이머를 기다리지 않고 조각 직렬화 → 대기열(돌려주는 프라미스는 대기열에 넘긴 뒤 풀린다). */
+export function _persistNowForTest() { if (persistTimer) { clearTimeout(persistTimer); persistTimer = null; } return persistQueued(); }
+export const _inventoryFileForTest = () => FILE;
 
 // 강제 재읽기 표지(서버 → 순번). 읽기를 **시작하기 전**의 순번만 지운다 — 읽는 도중에 다시 선 표지(이벤트 · LED)는 남아 다음 읽기가 그 뒤 상태를 읽는다(디버깅 5회차 엣지 #1)
 const _forceStale = new Map();   // v3.52 ⑬ — 이벤트를 받은 서버는 다음 폴링에서 인벤토리를 다시 읽는다(메모리만 · 상한)

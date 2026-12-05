@@ -32,6 +32,8 @@ const CURSOR = path.join(TMP, 'vcenter-logs-cursor.json');
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DB_SRC = path.join(HERE, '../src/logs/db.js');
 const P = await import('../src/logs/poller.js');
+// v3.79 3차: 커서 파일은 대기열 원자 쓰기(스레드 풀) — 파일을 읽거나 손대기 전에 줄이 빌 때까지 기다린다(디스크에 실제로 닿은 본문을 본다).
+const { queuedIdle } = await import('../src/util/queuedWrite.js');
 const D = await import('../src/logs/db.js');
 const { saveLogSettings } = await import('../src/logs/settings.js');
 
@@ -40,7 +42,7 @@ function fakeVcenter() {
   const state = { events: [], view: [], served: 0, begins: [], snaps: [] };
   const srv = http.createServer((req, res) => {
     let b = ''; req.on('data', (d) => { b += d; });
-    req.on('end', () => {
+    req.on('end', async () => {
       const op = (/<(\w+) xmlns="urn:vim25"/.exec(b) || [])[1] || '?';
       const send = (x) => { res.setHeader('Content-Type', 'text/xml'); res.end(`<soapenv:Envelope><soapenv:Body>${x}</soapenv:Body></soapenv:Envelope>`); };
       if (op === 'RetrieveServiceContent') return send('<RetrieveServiceContentResponse><returnval><propertyCollector>pc</propertyCollector><rootFolder>rf</rootFolder><viewManager>vm</viewManager><sessionManager>sm</sessionManager><eventManager>em</eventManager><about><version>8.0</version></about></returnval></RetrieveServiceContentResponse>');
@@ -54,6 +56,7 @@ function fakeVcenter() {
       }
       if (op === 'ReadNextEvents') {
         let snap = null;
+        await queuedIdle();   // 직전 묶음 뒤 넘긴 중간 저장이 디스크에 닿은 뒤의 파일
         try { snap = JSON.parse(fs.readFileSync(CURSOR, 'utf8')); } catch { /* 아직 없다 */ }
         state.snaps.push(snap);
         const n = Number((/<maxCount>(\d+)<\/maxCount>/.exec(b) || [])[1] || 0);
@@ -77,13 +80,14 @@ const freshDb = async (name, minSeverity = 'info') => {
   const dir = path.join(TMP, name); fs.mkdirSync(dir, { recursive: true });
   saveLogSettings({ enabled: true, minSeverity, pollIntervalMin: 10, storagePath: dir });
   D.resetLogsDb();
+  await queuedIdle();   // 앞 시험의 대기 본문이 지운 파일을 되살리지 않게
   try { fs.rmSync(CURSOR, { force: true }); } catch { /* */ }
   P._resetCursorsForTest();
   return D.getLogsDb();
 };
 const clockWarns = (w) => w.mock.calls.map((c) => String(c.arguments[0])).filter((s) => /시계/.test(s));
 const diagOf = async (id) => (await P.logStatus()).collect.find((x) => x.vcenterId === id);
-const fileStreak = (id) => JSON.parse(fs.readFileSync(CURSOR, 'utf8')).vcenters?.[id]?.consecutiveCapped;
+const fileStreak = async (id) => { assert.equal(await queuedIdle(), true); return JSON.parse(fs.readFileSync(CURSOR, 'utf8')).vcenters?.[id]?.consecutiveCapped; };
 /** 가짜 vCenter 가 내는 이벤트와 같은 키(eventRowKey = 번호@시각)의 행 — 미리 DB 에 넣어 두는 용도. */
 const row = (vcenterId, key, ts) => ({ vcenterId, key: `${key}@${ts}`, ts, severity: 'info', type: 'VmPoweredOffEvent', user: 'u', entity: `vm-${key}`, message: `off ${key}` });
 
@@ -101,13 +105,13 @@ test('F-B1 — 마지막 묶음 뒤 중간 저장이 dirty 를 비워도 주기 
     // 예산 1ms → 첫 쪽 뒤 'budget' 으로 끝(상한) · 저장 간격 0 → 마지막(=유일한) 묶음 뒤 중간 저장이 dirty 를 비운다
     await P.pollLogsOnce({ manual: true, budgetMs: 1, cursorSaveEveryMs: 0 });
     assert.equal((await diagOf('oc2')).consecutiveCapped, 1, '전제: 메모리 연속 상한 1');
-    assert.equal(fileStreak('oc2'), 1, '주기 1 — 파일도 1(예전 0: 한 주기 늦음)');
+    assert.equal(await fileStreak('oc2'), 1, '주기 1 — 파일도 1(예전 0: 한 주기 늦음)');
     await P.pollLogsOnce({ manual: true, budgetMs: 1, cursorSaveEveryMs: 0 });
     assert.equal((await diagOf('oc2')).consecutiveCapped, 2);
-    assert.equal(fileStreak('oc2'), 2, '주기 2 — 파일도 2');
+    assert.equal(await fileStreak('oc2'), 2, '주기 2 — 파일도 2');
     await P.pollLogsOnce({ manual: true, cursorSaveEveryMs: 0 });   // 끝까지 읽음 → 0(지움)
     assert.equal((await diagOf('oc2')).consecutiveCapped, 0);
-    assert.equal(fileStreak('oc2'), 0, '주기 3(끝까지 읽음) — 파일도 0(예전 2)');
+    assert.equal(await fileStreak('oc2'), 0, '주기 3(끝까지 읽음) — 파일도 0(예전 2)');
     // 재시작 흉내 — 이미 따라잡은 vCenter 에 '연속 상한' 이 되살아나지 않는다
     P._resetCursorsForTest();
     P.loadCursorFile({ force: true, dbKey: P.logsDbKey(db) });

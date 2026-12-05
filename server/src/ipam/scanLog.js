@@ -26,7 +26,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../config.js';
-import { atomicWriteFileSync, preserveCorrupt } from '../util/atomicWrite.js';
+import { preserveCorrupt } from '../util/atomicWrite.js';
+import { writeFileQueued, writeFileNowSync, flushQueuedSync } from '../util/queuedWrite.js';   // v3.79 3차: 주기 쓰기는 대기열 원자 쓰기(스레드 풀) — 종료 flush 만 동기
 import { registerStateFile } from '../util/stateFiles.js';
 import { registerExitFlush } from '../util/exitFlush.js';
 import { numOrNull } from '../util/numOrNull.js';
@@ -65,13 +66,15 @@ function load() {
   }
   return buf;
 }
-function writeNow() {
+function writeNow({ sync = false } = {}) {
   if (!buf) return;
   dirty = false;
-  try { atomicWriteFileSync(FILE(), JSON.stringify(buf), { mode: 0o600 }); } catch { dirty = true; }
+  const body = JSON.stringify(buf);
+  if (sync) { try { writeFileNowSync(FILE(), body); } catch { dirty = true; } return; }
+  writeFileQueued(FILE(), body, { tag: 'ipam/scan-log', onResult: (err) => { if (err) dirty = true; } });
 }
-function flush() { if (dirty) writeNow(); }
-registerExitFlush(`ipam/${SCAN_LOG_FILE_NAME}`, flush);
+function flush({ sync = false } = {}) { if (dirty) writeNow({ sync }); }
+registerExitFlush(`ipam/${SCAN_LOG_FILE_NAME}`, () => flush({ sync: true }));
 
 const str = (v, max = 300) => (v == null ? '' : String(v).slice(0, max));
 const strList = (v, n = 8) => (Array.isArray(v) ? v.map((x) => str(x, 64)).filter(Boolean).slice(0, n) : []);
@@ -187,4 +190,4 @@ export function purgeDemoScanLog({ isDemo = isSeededDemoEdge } = {}) {   // isDe
   return n;
 }
 
-export function _resetScanLogForTest() { flush(); buf = null; tickOpen = false; dirty = false; }
+export function _resetScanLogForTest() { flushQueuedSync(FILE()); flush({ sync: true }); buf = null; tickOpen = false; dirty = false; }   // 다음 load 가 파일을 다시 읽는다 — 진행 중 쓰기를 무르고 동기로(늦은 스레드 풀 쓰기가 시험이 손으로 쓴 파일을 덮지 않게)

@@ -27,6 +27,9 @@ import path from 'node:path';
 import { config } from '../config.js';
 import { openSqlite, createLockRetry } from '../util/sqliteOpen.js';
 import { chunkedDelete, createPruneFlight } from '../util/chunkedPrune.js';
+import { walWriteTurn } from '../util/walCheckpointer.js';   // v3.79 3차: 쓰기 차례(체크포인트 · WAL 다시 시작은 워커 스레드)
+/** 쓰기 차례 안에서 동기 쓰기 fn(await 금지 — 차례를 await 너머로 쥐지 않는다). 트랜잭션 밖 단건 쓰기(autocommit)용. */
+async function inWriteTurn(conn, fn) { const done = await walWriteTurn(conn); try { return fn(); } finally { done(); } }
 import { dayIndex, dayStartMs, DAY_MS } from '../util/dayKey.js';
 import { numOrNull } from '../util/numOrNull.js';
 import { capStr } from '../util/capStr.js';
@@ -53,7 +56,10 @@ async function openInner() {
   try {
     const { DatabaseSync } = await import('node:sqlite');
     fs.mkdirSync(path.dirname(FILE()), { recursive: true });
-    conn = openSqlite(new DatabaseSync(FILE()));
+    // v3.79 3차(2026-12-04 깨끗한 측정 2/2 — 데모 75.2초 장비 저장 COMMIT 211~223ms): 자동 체크포인트(fsync)가 주 스레드 COMMIT 안에서 돌았다 —
+    //   워커 스레드로(util/walCheckpointer.js). 이 파일은 수명 중 지우거나 다시 만들지 않는다(DB 위치 이동은 재시작 뒤).
+    //   ⚠ 이 연결의 쓰기는 전부 쓰기 차례 안에서(BEGIN 블록 · runSlicedTxn/chunkedDelete 의 turn · inWriteTurn) — test/walGate3790 ③ 이 스윕한다.
+    conn = openSqlite(new DatabaseSync(FILE()), { walWorker: true });
     try { fs.chmodSync(FILE(), 0o600); } catch { /* best effort */ }
     conn.exec(`CREATE TABLE IF NOT EXISTS device_latest (
         agent TEXT NOT NULL, cvp_id TEXT NOT NULL, device_key TEXT NOT NULL, ts INTEGER NOT NULL,
@@ -500,7 +506,7 @@ export async function saveDevices({ agent = LOCAL_AGENT, cvpId, devices = [], sa
         else if (Number(st.delPortsOld.run(agent, cvpId, key, ts).changes)) dropPortFirstGone(st, agent, cvpId, key);
       }
     }
-  }, { sliceMs: SAVE_SLICE_MS, maxItems: per });
+  }, { sliceMs: SAVE_SLICE_MS, maxItems: per, turn: () => walWriteTurn(conn) });
   if (!r.ok) { resetLinkDayMemo(); throw r.error; }
   if (nd || ns) _counts = null;
   return { devices: nd, ports: np, samples: ns, duplicates: dup, ...(stalePorts ? { stalePorts } : {}) };
@@ -643,17 +649,20 @@ export async function importSamples(agent, rows = []) {
   for (let i = 0; i < rows.length; i += IMPORT_TXN_ROWS) {
     if (i > 0) await yieldTurn();
     const part = rows.slice(i, i + IMPORT_TXN_ROWS);
-    db.conn.exec('BEGIN');
+    const turnDone = await walWriteTurn(db.conn);   // v3.79 3차: 쓰기 차례(체크포인트 · WAL 다시 시작은 워커 — util/walCheckpointer.js)
     try {
-      for (const r of part) {
-        if (insertSample(db.st, [agent, r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8], r[9], r[10], r[11]])) {
-          ins++;
-          if (r.length >= 12) db.st.rateFromSample.run(...[r[4], r[5], r[6], r[7], r[8], r[9], r[10], r[11]].map(numOrNull), r[3], agent, r[0], r[1], r[2], r[3]);
-          else db.st.rateFromSampleNoDrop.run(...[r[4], r[5], r[6], r[7], r[8], r[9]].map(numOrNull), r[3], agent, r[0], r[1], r[2], r[3]);
-        } else dup++;
-      }
-      db.conn.exec('COMMIT');
-    } catch (e) { resetLinkDayMemo(); try { db.conn.exec('ROLLBACK'); } catch { /* */ } throw e; }
+      db.conn.exec('BEGIN');
+      try {
+        for (const r of part) {
+          if (insertSample(db.st, [agent, r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8], r[9], r[10], r[11]])) {
+            ins++;
+            if (r.length >= 12) db.st.rateFromSample.run(...[r[4], r[5], r[6], r[7], r[8], r[9], r[10], r[11]].map(numOrNull), r[3], agent, r[0], r[1], r[2], r[3]);
+            else db.st.rateFromSampleNoDrop.run(...[r[4], r[5], r[6], r[7], r[8], r[9]].map(numOrNull), r[3], agent, r[0], r[1], r[2], r[3]);
+          } else dup++;
+        }
+        db.conn.exec('COMMIT');
+      } catch (e) { resetLinkDayMemo(); try { db.conn.exec('ROLLBACK'); } catch { /* */ } throw e; }
+    } finally { turnDone(); }
   }
   if (ins) _counts = null;
   return { inserted: ins, duplicates: dup };
@@ -668,11 +677,14 @@ export async function touchDevices(agent, touch = []) {
   const db = await open();
   if (!db) return { touched: 0, unavailable: true };
   let n = 0;
-  db.conn.exec('BEGIN');
+  const turnDone = await walWriteTurn(db.conn);   // v3.79 3차: 쓰기 차례(체크포인트 · WAL 다시 시작은 워커 — util/walCheckpointer.js)
   try {
-    for (const [cvpId, key, ts] of touch) n += Number(db.st.touchDevice.run(ts, agent, cvpId, key).changes);
-    db.conn.exec('COMMIT');
-  } catch (e) { try { db.conn.exec('ROLLBACK'); } catch { /* */ } throw e; }
+    db.conn.exec('BEGIN');
+    try {
+      for (const [cvpId, key, ts] of touch) n += Number(db.st.touchDevice.run(ts, agent, cvpId, key).changes);
+      db.conn.exec('COMMIT');
+    } catch (e) { try { db.conn.exec('ROLLBACK'); } catch { /* */ } throw e; }
+  } finally { turnDone(); }
   return { touched: n };
 }
 
@@ -685,36 +697,39 @@ export async function pruneDevices(agent, keepByCvp = {}, { cvpIds = null } = {}
   if (!db) return { removed: 0 };
   let removed = 0;
   const dropCvps = [];
-  db.conn.exec('BEGIN');
+  const turnDone = await walWriteTurn(db.conn);   // v3.79 3차: 쓰기 차례(체크포인트 · WAL 다시 시작은 워커 — util/walCheckpointer.js)
   try {
-    if (Array.isArray(cvpIds)) {
-      const keep = new Set(cvpIds.map(String));
-      const have = db.conn.prepare('SELECT DISTINCT cvp_id AS c FROM device_latest WHERE agent=?').all(agent).map((r) => r.c);
-      for (const c of have) if (!keep.has(c)) {
-        removed += Number(db.conn.prepare('DELETE FROM device_latest WHERE agent=? AND cvp_id=?').run(agent, c).changes);
-        db.conn.prepare('DELETE FROM port_latest WHERE agent=? AND cvp_id=?').run(agent, c);
-        db.conn.prepare('DELETE FROM port_lastlink WHERE agent=? AND cvp_id=?').run(agent, c);   // v3.38 최신 표(장비 수 × 포트)
-        db.conn.prepare('DELETE FROM dev_linkhist WHERE agent=? AND cvp_id=?').run(agent, c);
-        db.conn.prepare('DELETE FROM port_firstseen WHERE agent=? AND cvp_id=?').run(agent, c);   // v3.47 D-5
-        dropCvps.push(c);   // v2.924(B-② · 반증 L-2): L2 는 COMMIT 뒤 조각으로
+    db.conn.exec('BEGIN');
+    try {
+      if (Array.isArray(cvpIds)) {
+        const keep = new Set(cvpIds.map(String));
+        const have = db.conn.prepare('SELECT DISTINCT cvp_id AS c FROM device_latest WHERE agent=?').all(agent).map((r) => r.c);
+        for (const c of have) if (!keep.has(c)) {
+          removed += Number(db.conn.prepare('DELETE FROM device_latest WHERE agent=? AND cvp_id=?').run(agent, c).changes);
+          db.conn.prepare('DELETE FROM port_latest WHERE agent=? AND cvp_id=?').run(agent, c);
+          db.conn.prepare('DELETE FROM port_lastlink WHERE agent=? AND cvp_id=?').run(agent, c);   // v3.38 최신 표(장비 수 × 포트)
+          db.conn.prepare('DELETE FROM dev_linkhist WHERE agent=? AND cvp_id=?').run(agent, c);
+          db.conn.prepare('DELETE FROM port_firstseen WHERE agent=? AND cvp_id=?').run(agent, c);   // v3.47 D-5
+          dropCvps.push(c);   // v2.924(B-② · 반증 L-2): L2 는 COMMIT 뒤 조각으로
+        }
       }
-    }
-    for (const [cvpId, keys] of Object.entries(keepByCvp)) {
-      if (!Array.isArray(keys)) continue;
-      const keep = new Set(keys.map(String));
-      const have = db.conn.prepare('SELECT device_key AS k FROM device_latest WHERE agent=? AND cvp_id=?').all(agent, cvpId).map((r) => r.k);
-      for (const k of have) if (!keep.has(k)) {
-        removed += Number(db.conn.prepare('DELETE FROM device_latest WHERE agent=? AND cvp_id=? AND device_key=?').run(agent, cvpId, k).changes);
-        db.conn.prepare('DELETE FROM port_latest WHERE agent=? AND cvp_id=? AND device_key=?').run(agent, cvpId, k);
-        db.conn.prepare('DELETE FROM port_lastlink WHERE agent=? AND cvp_id=? AND device_key=?').run(agent, cvpId, k);   // v3.38
-        db.conn.prepare('DELETE FROM dev_linkhist WHERE agent=? AND cvp_id=? AND device_key=?').run(agent, cvpId, k);
-        db.conn.prepare('DELETE FROM port_firstseen WHERE agent=? AND cvp_id=? AND device_key=?').run(agent, cvpId, k);   // v3.47 D-5
-        dropL2(db.conn, agent, cvpId, k);   // v2.924(B-②)
+      for (const [cvpId, keys] of Object.entries(keepByCvp)) {
+        if (!Array.isArray(keys)) continue;
+        const keep = new Set(keys.map(String));
+        const have = db.conn.prepare('SELECT device_key AS k FROM device_latest WHERE agent=? AND cvp_id=?').all(agent, cvpId).map((r) => r.k);
+        for (const k of have) if (!keep.has(k)) {
+          removed += Number(db.conn.prepare('DELETE FROM device_latest WHERE agent=? AND cvp_id=? AND device_key=?').run(agent, cvpId, k).changes);
+          db.conn.prepare('DELETE FROM port_latest WHERE agent=? AND cvp_id=? AND device_key=?').run(agent, cvpId, k);
+          db.conn.prepare('DELETE FROM port_lastlink WHERE agent=? AND cvp_id=? AND device_key=?').run(agent, cvpId, k);   // v3.38
+          db.conn.prepare('DELETE FROM dev_linkhist WHERE agent=? AND cvp_id=? AND device_key=?').run(agent, cvpId, k);
+          db.conn.prepare('DELETE FROM port_firstseen WHERE agent=? AND cvp_id=? AND device_key=?').run(agent, cvpId, k);   // v3.47 D-5
+          dropL2(db.conn, agent, cvpId, k);   // v2.924(B-②)
+        }
       }
-    }
-    db.conn.exec('COMMIT');
-    if (removed) resetLinkDayMemo();   // v3.42(2회차 A2-F4 · 3회차 A2-F4): 링크 날 행을 **지웠을 때만** 메모를 비운다(늘 비우면 주기마다 전 포트를 다시 upsert 했다)
-  } catch (e) { try { db.conn.exec('ROLLBACK'); } catch { /* */ } throw e; }
+      db.conn.exec('COMMIT');
+      if (removed) resetLinkDayMemo();   // v3.42(2회차 A2-F4 · 3회차 A2-F4): 링크 날 행을 **지웠을 때만** 메모를 비운다(늘 비우면 주기마다 전 포트를 다시 upsert 했다)
+    } catch (e) { try { db.conn.exec('ROLLBACK'); } catch { /* */ } throw e; }
+  } finally { turnDone(); }
   if (removed) _counts = null;
   // v2.924(B-② · 반증 L-2·L-6): 위임에서 빠진 CVP 의 L2 전체 · 목록을 받은 CVP 의 고아 L2(장비 행이 없는 키) — 조각으로 지운다.
   try {
@@ -836,15 +851,18 @@ async function adoptTable(db, t, key, variant, chunkRows) {
     const ids = sel.all(variant, chunkRows).map((x) => x.r);
     if (!ids.length) break;
     const j = JSON.stringify(ids);
-    db.conn.exec('BEGIN');
+    const turnDone = await walWriteTurn(db.conn);   // v3.79 3차: 쓰기 차례(체크포인트 · WAL 다시 시작은 워커 — util/walCheckpointer.js)
     try {
-      if (keepFirstSeen) { keepFirstSeen.run(j, key); keepFirstSeenVariant.run(key, j); }
-      if (newerVariant) newerVariant.run(key, j, variant);          // 변형 쪽이 더 새 최신 행이면 저장 키 행을 비운다
-      if (mergeDaily) merged += Number(mergeDaily.run(j, key).changes); // 같은 날 일 롤업은 합친다
-      moved += Number(move.run(key, variant, j).changes);
-      dropRest.run(variant, j);                                        // 남은 것은 합쳤거나(일 롤업) 저장 키 쪽이 새것·같은 측정이다
-      db.conn.exec('COMMIT');
-    } catch (e) { try { db.conn.exec('ROLLBACK'); } catch { /* */ } throw e; }
+      db.conn.exec('BEGIN');
+      try {
+        if (keepFirstSeen) { keepFirstSeen.run(j, key); keepFirstSeenVariant.run(key, j); }
+        if (newerVariant) newerVariant.run(key, j, variant);          // 변형 쪽이 더 새 최신 행이면 저장 키 행을 비운다
+        if (mergeDaily) merged += Number(mergeDaily.run(j, key).changes); // 같은 날 일 롤업은 합친다
+        moved += Number(move.run(key, variant, j).changes);
+        dropRest.run(variant, j);                                        // 남은 것은 합쳤거나(일 롤업) 저장 키 쪽이 새것·같은 측정이다
+        db.conn.exec('COMMIT');
+      } catch (e) { try { db.conn.exec('ROLLBACK'); } catch { /* */ } throw e; }
+    } finally { turnDone(); }
     await yieldTurn(); // COMMIT 뒤에만 양보(v2.611 DB2611-04)
   }
   return { moved, merged };
@@ -1221,25 +1239,28 @@ export async function applyFaultTransition(tr, { now = Date.now() } = {}) {
     st.fEvent.run(now, ...fArgs(f), T(f.deviceName, 128), T(f.kind, 16), T(f.label, 128), event, state, prevState, T(detail, 400), closeReason);
   };
   let opened = 0; let updated = 0; let closed = 0; let held = 0; let events = 0;
-  conn.exec('BEGIN');
+  const turnDone = await walWriteTurn(conn);   // v3.79 3차: 쓰기 차례(체크포인트 · WAL 다시 시작은 워커 — util/walCheckpointer.js)
   try {
-    for (const f of tr?.opened || []) {
-      st.fOpen.run(...fArgs(f), T(f.kind, 16), T(f.label, 128), T(f.detail, 400), stateOf(f.state), numOrNull(f.firstSeen) ?? now, numOrNull(f.lastSeen) ?? now, T(f.deviceName, 128));
-      ev(f, 'open'); opened++; events++;
-    }
-    for (const f of tr?.updated || []) {
-      if (f.sameState) { st.fSustain.run(T(f.detail, 400), numOrNull(f.lastSeen) ?? now, ...fArgs(f)); continue; }
-      st.fChange.run(stateOf(f.state), T(f.detail, 400), T(f.label, 128), numOrNull(f.lastSeen) ?? now, T(f.deviceName, 128), ...fArgs(f));
-      ev(f, 'change', { prevState: f.prevState ?? null }); updated++; events++;
-    }
-    for (const f of tr?.held || []) { st.fHold.run(T(f.holdReason, 32) || null, ...fArgs(f)); held++; }
-    for (const f of tr?.closed || []) {
-      st.fDel.run(...fArgs(f));
-      ev(f, 'close', { state: null, prevState: f.state ?? null, closeReason: T(f.closeReason, 64) || 'ok', detail: f.closeDetail ?? f.detail });
-      closed++; events++;
-    }
-    conn.exec('COMMIT');
-  } catch (e) { try { conn.exec('ROLLBACK'); } catch { /* */ } throw e; }
+    conn.exec('BEGIN');
+    try {
+      for (const f of tr?.opened || []) {
+        st.fOpen.run(...fArgs(f), T(f.kind, 16), T(f.label, 128), T(f.detail, 400), stateOf(f.state), numOrNull(f.firstSeen) ?? now, numOrNull(f.lastSeen) ?? now, T(f.deviceName, 128));
+        ev(f, 'open'); opened++; events++;
+      }
+      for (const f of tr?.updated || []) {
+        if (f.sameState) { st.fSustain.run(T(f.detail, 400), numOrNull(f.lastSeen) ?? now, ...fArgs(f)); continue; }
+        st.fChange.run(stateOf(f.state), T(f.detail, 400), T(f.label, 128), numOrNull(f.lastSeen) ?? now, T(f.deviceName, 128), ...fArgs(f));
+        ev(f, 'change', { prevState: f.prevState ?? null }); updated++; events++;
+      }
+      for (const f of tr?.held || []) { st.fHold.run(T(f.holdReason, 32) || null, ...fArgs(f)); held++; }
+      for (const f of tr?.closed || []) {
+        st.fDel.run(...fArgs(f));
+        ev(f, 'close', { state: null, prevState: f.state ?? null, closeReason: T(f.closeReason, 64) || 'ok', detail: f.closeDetail ?? f.detail });
+        closed++; events++;
+      }
+      conn.exec('COMMIT');
+    } catch (e) { try { conn.exec('ROLLBACK'); } catch { /* */ } throw e; }
+  } finally { turnDone(); }
   return { opened, updated, closed, held, events };
 }
 
@@ -1248,11 +1269,14 @@ export async function markFaultNotified(items, { now = Date.now() } = {}) {
   const db = await open();
   if (!db || !Array.isArray(items) || !items.length) return 0;
   let n = 0;
-  db.conn.exec('BEGIN');
+  const turnDone = await walWriteTurn(db.conn);   // v3.79 3차: 쓰기 차례(체크포인트 · WAL 다시 시작은 워커 — util/walCheckpointer.js)
   try {
-    for (const it of items) { if (it && it.faultKey) n += Number(db.st.fNotified.run(now, ...fArgs(it)).changes || 0); }
-    db.conn.exec('COMMIT');
-  } catch (e) { try { db.conn.exec('ROLLBACK'); } catch { /* */ } throw e; }
+    db.conn.exec('BEGIN');
+    try {
+      for (const it of items) { if (it && it.faultKey) n += Number(db.st.fNotified.run(now, ...fArgs(it)).changes || 0); }
+      db.conn.exec('COMMIT');
+    } catch (e) { try { db.conn.exec('ROLLBACK'); } catch { /* */ } throw e; }
+  } finally { turnDone(); }
   return n;
 }
 
@@ -1281,13 +1305,16 @@ export async function closeFaultManual({ agent = '', cvpId, deviceKey, faultKey,
   const row = db.st.fGet.get(...fArgs(key));
   if (!row) return { ok: true, closed: 0 };
   const f = rowToFault(row);
-  db.conn.exec('BEGIN');
+  const turnDone = await walWriteTurn(db.conn);   // v3.79 3차: 쓰기 차례(체크포인트 · WAL 다시 시작은 워커 — util/walCheckpointer.js)
   try {
-    db.st.fDel.run(...fArgs(f));
-    db.st.fEvent.run(now, ...fArgs(f), capStr(f.deviceName, 128), capStr(f.kind, 16), capStr(f.label, 128), 'close', null, f.state,
-      capStr(reason, 400), `manual:${capStr(user, 64)}`);
-    db.conn.exec('COMMIT');
-  } catch (e) { try { db.conn.exec('ROLLBACK'); } catch { /* */ } throw e; }
+    db.conn.exec('BEGIN');
+    try {
+      db.st.fDel.run(...fArgs(f));
+      db.st.fEvent.run(now, ...fArgs(f), capStr(f.deviceName, 128), capStr(f.kind, 16), capStr(f.label, 128), 'close', null, f.state,
+        capStr(reason, 400), `manual:${capStr(user, 64)}`);
+      db.conn.exec('COMMIT');
+    } catch (e) { try { db.conn.exec('ROLLBACK'); } catch { /* */ } throw e; }
+  } finally { turnDone(); }
   return { ok: true, closed: 1 };
 }
 
@@ -1296,9 +1323,9 @@ export async function deleteFaultsFor(agent, cvpId) {
   const db = await open();
   if (!db) return { removed: 0, unavailable: true };
   const id = String(cvpId ?? '');
-  const r = agent == null
+  const r = await inWriteTurn(db.conn, () => (agent == null
     ? db.conn.prepare('DELETE FROM cvp_fault_state WHERE cvp_id=?').run(id)
-    : db.conn.prepare('DELETE FROM cvp_fault_state WHERE agent=? AND cvp_id=?').run(String(agent), id);
+    : db.conn.prepare('DELETE FROM cvp_fault_state WHERE agent=? AND cvp_id=?').run(String(agent), id)));
   return { removed: Number(r.changes || 0) };
 }
 
@@ -1339,18 +1366,21 @@ export async function importDevSamples(agent, rows = []) {
   const db = await open();
   if (!db) return { samples: 0, unavailable: true };
   let n = 0;
-  db.conn.exec('BEGIN');
+  const turnDone = await walWriteTurn(db.conn);   // v3.79 3차: 쓰기 차례(체크포인트 · WAL 다시 시작은 워커 — util/walCheckpointer.js)
   try {
-    for (const r of Array.isArray(rows) ? rows : []) {
-      if (!Array.isArray(r)) continue;
-      const [cvpId, key, ts0, cpu0, mem0, tot0] = r;
-      const ts = numOrNull(ts0); const cpu = pctOrNull(cpu0); const mem = pctOrNull(mem0);
-      if (typeof cvpId !== 'string' || typeof key !== 'string' || ts == null || (cpu == null && mem == null)) continue;
-      if (Number(db.st.insDevSample.run(agent, cvpId, key, ts, cpu, mem).changes)) n++;
-      db.st.sysLatest.run(ts, cpu, mem, numOrNull(tot0), agent, cvpId, key, ts);
-    }
-    db.conn.exec('COMMIT');
-  } catch (e) { try { db.conn.exec('ROLLBACK'); } catch { /* */ } throw e; }
+    db.conn.exec('BEGIN');
+    try {
+      for (const r of Array.isArray(rows) ? rows : []) {
+        if (!Array.isArray(r)) continue;
+        const [cvpId, key, ts0, cpu0, mem0, tot0] = r;
+        const ts = numOrNull(ts0); const cpu = pctOrNull(cpu0); const mem = pctOrNull(mem0);
+        if (typeof cvpId !== 'string' || typeof key !== 'string' || ts == null || (cpu == null && mem == null)) continue;
+        if (Number(db.st.insDevSample.run(agent, cvpId, key, ts, cpu, mem).changes)) n++;
+        db.st.sysLatest.run(ts, cpu, mem, numOrNull(tot0), agent, cvpId, key, ts);
+      }
+      db.conn.exec('COMMIT');
+    } catch (e) { try { db.conn.exec('ROLLBACK'); } catch { /* */ } throw e; }
+  } finally { turnDone(); }
   return { samples: n };
 }
 
@@ -1374,17 +1404,20 @@ export async function saveEvents(agent, cvpId, events = [], { now = Date.now() }
   if (!db) return { saved: 0, unavailable: true };
   const list = (Array.isArray(events) ? events : []).slice(0, EVENT_SAVE_MAX);
   let n = 0;
-  db.conn.exec('BEGIN');
+  const turnDone = await walWriteTurn(db.conn);   // v3.79 3차: 쓰기 차례(체크포인트 · WAL 다시 시작은 워커 — util/walCheckpointer.js)
   try {
-    for (const e of list) {
-      const key = txt(e?.key, 256); const ts = numOrNull(e?.ts);
-      if (!key || ts == null) continue;
-      db.st.upEvent.run(agent, cvpId, key, ts, txt(e.severity, 16) || 'unknown', txt(e.title, 256), txt(e.desc, 1000), txt(e.type, 128),
-        jsonOrNull(Array.isArray(e.devices) ? e.devices.slice(0, 32) : []), boolInt(e.ack), numOrNull(e.updatedAt), e.deleted ? 1 : 0, now);
-      n++;
-    }
-    db.conn.exec('COMMIT');
-  } catch (err) { try { db.conn.exec('ROLLBACK'); } catch { /* */ } throw err; }
+    db.conn.exec('BEGIN');
+    try {
+      for (const e of list) {
+        const key = txt(e?.key, 256); const ts = numOrNull(e?.ts);
+        if (!key || ts == null) continue;
+        db.st.upEvent.run(agent, cvpId, key, ts, txt(e.severity, 16) || 'unknown', txt(e.title, 256), txt(e.desc, 1000), txt(e.type, 128),
+          jsonOrNull(Array.isArray(e.devices) ? e.devices.slice(0, 32) : []), boolInt(e.ack), numOrNull(e.updatedAt), e.deleted ? 1 : 0, now);
+        n++;
+      }
+      db.conn.exec('COMMIT');
+    } catch (err) { try { db.conn.exec('ROLLBACK'); } catch { /* */ } throw err; }
+  } finally { turnDone(); }
   return { saved: n, ...(Array.isArray(events) && events.length > EVENT_SAVE_MAX ? { capped: events.length - EVENT_SAVE_MAX } : {}) };
 }
 
@@ -1494,23 +1527,23 @@ export async function prune({ rawRetentionDays = 7, dailyRetentionDays = 730, no
       try { lost = Number(db.conn.prepare("SELECT COUNT(*) AS n FROM port_sample WHERE rowid > ? AND ts < ? AND +agent = ''").get(cur, rawCut)?.n || 0); } catch { lost = 0; }
     }
     // 청크 5,000(기본 2만) — 청크마다 동기 정지가 선형으로 줄어든다(DB2611-04).
-    const a = await chunkedDelete(db.conn.prepare('DELETE FROM port_sample WHERE rowid IN (SELECT rowid FROM port_sample WHERE ts < ? LIMIT ?)'), [rawCut], { chunk: PRUNE_CHUNK });
-    const b = await chunkedDelete(db.conn.prepare('DELETE FROM port_daily WHERE rowid IN (SELECT rowid FROM port_daily WHERE day < ? LIMIT ?)'), [dayCut], { chunk: PRUNE_CHUNK });
-    const c = await chunkedDelete(db.conn.prepare('DELETE FROM cvp_fault_event WHERE rowid IN (SELECT rowid FROM cvp_fault_event WHERE at < ? LIMIT ?)'), [evCut], { chunk: PRUNE_CHUNK });
+    const a = await chunkedDelete(db.conn.prepare('DELETE FROM port_sample WHERE rowid IN (SELECT rowid FROM port_sample WHERE ts < ? LIMIT ?)'), [rawCut], { chunk: PRUNE_CHUNK, turn: () => walWriteTurn(db.conn) });
+    const b = await chunkedDelete(db.conn.prepare('DELETE FROM port_daily WHERE rowid IN (SELECT rowid FROM port_daily WHERE day < ? LIMIT ?)'), [dayCut], { chunk: PRUNE_CHUNK, turn: () => walWriteTurn(db.conn) });
+    const c = await chunkedDelete(db.conn.prepare('DELETE FROM cvp_fault_event WHERE rowid IN (SELECT rowid FROM cvp_fault_event WHERE at < ? LIMIT ?)'), [evCut], { chunk: PRUNE_CHUNK, turn: () => walWriteTurn(db.conn) });
     // v2.641: CPU·메모리 원시는 포트 원시와 같은 보존 · CVP 이벤트는 처음 받은 시각 기준 EVENT_RETENTION_DAYS.
-    const d2 = await chunkedDelete(db.conn.prepare('DELETE FROM device_sample WHERE rowid IN (SELECT rowid FROM device_sample WHERE ts < ? LIMIT ?)'), [rawCut], { chunk: PRUNE_CHUNK });
-    const e2 = await chunkedDelete(db.conn.prepare('DELETE FROM cvp_event WHERE rowid IN (SELECT rowid FROM cvp_event WHERE seen_at < ? LIMIT ?)'), [now - EVENT_RETENTION_DAYS * DAY_MS], { chunk: PRUNE_CHUNK });
+    const d2 = await chunkedDelete(db.conn.prepare('DELETE FROM device_sample WHERE rowid IN (SELECT rowid FROM device_sample WHERE ts < ? LIMIT ?)'), [rawCut], { chunk: PRUNE_CHUNK, turn: () => walWriteTurn(db.conn) });
+    const e2 = await chunkedDelete(db.conn.prepare('DELETE FROM cvp_event WHERE rowid IN (SELECT rowid FROM cvp_event WHERE seen_at < ? LIMIT ?)'), [now - EVENT_RETENTION_DAYS * DAY_MS], { chunk: PRUNE_CHUNK, turn: () => walWriteTurn(db.conn) });
     // v3.38: 네트워크 기능 일 기록은 일 롤업과 같은 보존일(마지막 링크 날 · 기록 시작 날은 최신 표라 지우지 않는다 — 장비가 사라지면 pruneDevices 가).
     for (const t of ['port_flap_daily', 'dev_port_daily']) {
-      await chunkedDelete(db.conn.prepare(`DELETE FROM ${t} WHERE rowid IN (SELECT rowid FROM ${t} WHERE day < ? LIMIT ?)`), [dayCut], { chunk: PRUNE_CHUNK });
+      await chunkedDelete(db.conn.prepare(`DELETE FROM ${t} WHERE rowid IN (SELECT rowid FROM ${t} WHERE day < ? LIMIT ?)`), [dayCut], { chunk: PRUNE_CHUNK, turn: () => walWriteTurn(db.conn) });
     }
     // v3.47(결정 D-3 — 사용자 선택): GBIC 일 최저 Rx 는 XCVR_KEEP_DAYS(120일)만 둔다 — 읽는 곳(GBIC 추세)은 최근 TREND_DAYS + 7일뿐인데
     //   일 롤업 보존(기본 730 · 최대 3650일)을 따라 트랜시버 × 날 행이 쌓였다(용량 추정은 docs/rules/cvp.md). 일 롤업 보존이 더 짧으면 그쪽을 따른다.
     const xcvrCut = dayIndex(now) - Math.max(1, Math.min(dailyRetentionDays, XCVR_KEEP_DAYS));
-    const x2 = await chunkedDelete(db.conn.prepare('DELETE FROM xcvr_daily WHERE rowid IN (SELECT rowid FROM xcvr_daily WHERE day < ? LIMIT ?)'), [xcvrCut], { chunk: PRUNE_CHUNK });
+    const x2 = await chunkedDelete(db.conn.prepare('DELETE FROM xcvr_daily WHERE rowid IN (SELECT rowid FROM xcvr_daily WHERE day < ? LIMIT ?)'), [xcvrCut], { chunk: PRUNE_CHUNK, turn: () => walWriteTurn(db.conn) });
     // v2.935(C-③): EndpointLocation — 물어본 지 EP_RETENTION_DAYS 가 넘은 MAC(사라진 VM 등)은 지운다.
-    await chunkedDelete(db.conn.prepare('DELETE FROM ep_loc WHERE rowid IN (SELECT rowid FROM ep_loc WHERE at < ? LIMIT ?)'), [now - EP_RETENTION_DAYS * DAY_MS], { chunk: PRUNE_CHUNK });
-    await chunkedDelete(db.conn.prepare('DELETE FROM ep_meta WHERE rowid IN (SELECT rowid FROM ep_meta WHERE at < ? LIMIT ?)'), [now - EP_RETENTION_DAYS * DAY_MS], { chunk: PRUNE_CHUNK });
+    await chunkedDelete(db.conn.prepare('DELETE FROM ep_loc WHERE rowid IN (SELECT rowid FROM ep_loc WHERE at < ? LIMIT ?)'), [now - EP_RETENTION_DAYS * DAY_MS], { chunk: PRUNE_CHUNK, turn: () => walWriteTurn(db.conn) });
+    await chunkedDelete(db.conn.prepare('DELETE FROM ep_meta WHERE rowid IN (SELECT rowid FROM ep_meta WHERE at < ? LIMIT ?)'), [now - EP_RETENTION_DAYS * DAY_MS], { chunk: PRUNE_CHUNK, turn: () => walWriteTurn(db.conn) });
     if (lost > 0) {
       _lostUnsent = { total: _lostUnsent.total + lost, last: lost, at: Date.now() };
       console.warn(`[cvp-db] 중앙에 보내지 못한 표본 ${lost}행이 보존일(${rawRetentionDays}일)을 넘어 지워졌습니다 — 중앙 수신·push 상태를 확인하세요`);
@@ -1630,36 +1663,39 @@ export async function saveL2(agent, cvpId, items = [], { requireDevice = false }
     // v2.924(반증 M-3): 종류마다 읽은 시각을 따로(엣지가 보낸 fdbAt/lldpAt — 없으면 ts). 예전에는 둘 중 늦은 시각 하나로 둘 다 덮어 오래된 LLDP 가 새것처럼 보였다.
     const fdbAt = numOrNull(it.fdbAt) ?? ts; const lldpAt = numOrNull(it.lldpAt) ?? ts;
     if (nd > 0) await yieldTurn();
-    c.exec('BEGIN');
+    const turnDone = await walWriteTurn(c);   // v3.79 3차: 쓰기 차례(체크포인트 · WAL 다시 시작은 워커 — util/walCheckpointer.js)
     try {
-      st.upMeta.run(agent, cvpId, key);
-      const m = st.meta.get(agent, cvpId, key) || {};
-      if (Array.isArray(it.fdb)) {
-        const rows = fdbRowsOf(it.fdb); const h = l2Hash(rows);
-        if (h !== m.fdb_hash) { st.delFdb.run(agent, cvpId, key); for (const r of rows) st.insFdb.run(agent, cvpId, key, r[0], r[1], r[2], fdbAt); nf += rows.length; }
-        const meta = it.fdbMeta && typeof it.fdbMeta === 'object' ? it.fdbMeta : {};
-        const over = Array.isArray(meta.portsOverCap) ? meta.portsOverCap.slice(0, 64).map((x) => ({ port: txt(x?.port, 64) || '', macs: numOrNull(x?.macs) })) : [];
-        st.fdbMeta.run(fdbAt, rows.length, numOrNull(meta.truncated) ?? 0, over.length ? JSON.stringify(over) : null, h, agent, cvpId, key);
-      } else if (it.fdb === null) st.fdbFail.run(fdbAt, agent, cvpId, key);
-      if (Array.isArray(it.lldp)) {
-        const rows = lldpRowsOf(it.lldp);
-        const ins = (r) => { const lc = r[2].toLowerCase(); st.insLldp.run(agent, cvpId, key, r[0], r[1], r[2] || null, lc || null, lc ? lc.split('.')[0] : null, r[3] || null, r[4] || null, r[5] || null, lldpAt); };
-        if (it.lldpPartial === true) {
-          // v2.924(반증 M-2): 포인터 추종이 잘린 부분 읽기 — 읽은 포트만 바꾸고 못 읽은 포트의 이전 이웃은 둔다(목록 전체를 바꾸면 잘린 포트의 이웃이 사라진다).
-          for (const port of new Set(rows.map((r) => r[0]))) st.delLldpPort.run(agent, cvpId, key, port);
-          for (const r of rows) ins(r);
-          const merged = st.allLldp.all(agent, cvpId, key).map((r) => [r.port, r.idx, r.sys_name || '', r.port_id || '', r.port_desc || '', r.chassis_id || '']);
-          st.lldpMeta.run(lldpAt, merged.length, numOrNull(it.lldpTruncated) ?? 0, l2Hash(merged), agent, cvpId, key);
-          nl += rows.length;
-        } else {
-          const h = l2Hash(rows);
-          if (h !== m.lldp_hash) { st.delLldp.run(agent, cvpId, key); for (const r of rows) ins(r); nl += rows.length; }
-          st.lldpMeta.run(lldpAt, rows.length, numOrNull(it.lldpTruncated) ?? 0, h, agent, cvpId, key);
-        }
-      } else if (it.lldp === null) st.lldpFail.run(lldpAt, agent, cvpId, key);
-      c.exec('COMMIT');
-      nd++;
-    } catch (e) { try { c.exec('ROLLBACK'); } catch { /* */ } throw e; }
+      c.exec('BEGIN');
+      try {
+        st.upMeta.run(agent, cvpId, key);
+        const m = st.meta.get(agent, cvpId, key) || {};
+        if (Array.isArray(it.fdb)) {
+          const rows = fdbRowsOf(it.fdb); const h = l2Hash(rows);
+          if (h !== m.fdb_hash) { st.delFdb.run(agent, cvpId, key); for (const r of rows) st.insFdb.run(agent, cvpId, key, r[0], r[1], r[2], fdbAt); nf += rows.length; }
+          const meta = it.fdbMeta && typeof it.fdbMeta === 'object' ? it.fdbMeta : {};
+          const over = Array.isArray(meta.portsOverCap) ? meta.portsOverCap.slice(0, 64).map((x) => ({ port: txt(x?.port, 64) || '', macs: numOrNull(x?.macs) })) : [];
+          st.fdbMeta.run(fdbAt, rows.length, numOrNull(meta.truncated) ?? 0, over.length ? JSON.stringify(over) : null, h, agent, cvpId, key);
+        } else if (it.fdb === null) st.fdbFail.run(fdbAt, agent, cvpId, key);
+        if (Array.isArray(it.lldp)) {
+          const rows = lldpRowsOf(it.lldp);
+          const ins = (r) => { const lc = r[2].toLowerCase(); st.insLldp.run(agent, cvpId, key, r[0], r[1], r[2] || null, lc || null, lc ? lc.split('.')[0] : null, r[3] || null, r[4] || null, r[5] || null, lldpAt); };
+          if (it.lldpPartial === true) {
+            // v2.924(반증 M-2): 포인터 추종이 잘린 부분 읽기 — 읽은 포트만 바꾸고 못 읽은 포트의 이전 이웃은 둔다(목록 전체를 바꾸면 잘린 포트의 이웃이 사라진다).
+            for (const port of new Set(rows.map((r) => r[0]))) st.delLldpPort.run(agent, cvpId, key, port);
+            for (const r of rows) ins(r);
+            const merged = st.allLldp.all(agent, cvpId, key).map((r) => [r.port, r.idx, r.sys_name || '', r.port_id || '', r.port_desc || '', r.chassis_id || '']);
+            st.lldpMeta.run(lldpAt, merged.length, numOrNull(it.lldpTruncated) ?? 0, l2Hash(merged), agent, cvpId, key);
+            nl += rows.length;
+          } else {
+            const h = l2Hash(rows);
+            if (h !== m.lldp_hash) { st.delLldp.run(agent, cvpId, key); for (const r of rows) ins(r); nl += rows.length; }
+            st.lldpMeta.run(lldpAt, rows.length, numOrNull(it.lldpTruncated) ?? 0, h, agent, cvpId, key);
+          }
+        } else if (it.lldp === null) st.lldpFail.run(lldpAt, agent, cvpId, key);
+        c.exec('COMMIT');
+        nd++;
+      } catch (e) { try { c.exec('ROLLBACK'); } catch { /* */ } throw e; }
+    } finally { turnDone(); }
   }
   return { devices: nd, fdb: nf, lldp: nl, ...(skipped ? { skipped } : {}) };
 }
@@ -1797,7 +1833,7 @@ async function dropL2Where(conn, where, args) {
   let n = 0;
   for (const t of ['l2_fdb', 'l2_lldp', 'l2_meta']) {
     const stmt = conn.prepare(`DELETE FROM ${t} WHERE rowid IN (SELECT rowid FROM ${t} WHERE ${where} LIMIT ?)`);
-    n += (await chunkedDelete(stmt, args, { chunk: 2000, maxRows: 0 })).deleted;
+    n += (await chunkedDelete(stmt, args, { chunk: 2000, maxRows: 0, turn: () => walWriteTurn(conn) })).deleted;
   }
   return n;
 }
@@ -1811,7 +1847,7 @@ async function dropEpWhere(conn, where, args) {
   let n = 0;
   for (const t of ['ep_loc', 'ep_meta']) {
     const stmt = conn.prepare(`DELETE FROM ${t} WHERE rowid IN (SELECT rowid FROM ${t} WHERE ${where} LIMIT ?)`);
-    n += (await chunkedDelete(stmt, args, { chunk: 2000, maxRows: 0 })).deleted;
+    n += (await chunkedDelete(stmt, args, { chunk: 2000, maxRows: 0, turn: () => walWriteTurn(conn) })).deleted;
   }
   return n;
 }
@@ -1828,30 +1864,33 @@ export async function saveEndpoints(agent, cvpId, results = []) {
   const meta = c.prepare(`INSERT INTO ep_meta (agent,cvp_id,mac,at,status,n,reason,seq,edge_at) VALUES (?,?,?,?,?,?,?,?,?)
     ON CONFLICT(agent,cvp_id,mac) DO UPDATE SET at=excluded.at, status=excluded.status, n=excluded.n, reason=excluded.reason, seq=excluded.seq, edge_at=excluded.edge_at`);
   let saved = 0;
-  c.exec('BEGIN');
+  const turnDone = await walWriteTurn(c);   // v3.79 3차: 쓰기 차례(체크포인트 · WAL 다시 시작은 워커 — util/walCheckpointer.js)
   try {
-    let seq = Number(c.prepare('SELECT MAX(seq) AS s FROM ep_meta').get()?.s) || 0;   // 트랜잭션 안 — 쓰기 순서 = 순번 순서
-    for (const r of (Array.isArray(results) ? results : []).slice(0, 2000)) {
-      const mac = String(r?.mac || '');
-      if (!/^[0-9a-f]{12}$/.test(mac) || !Number.isFinite(Number(r.at))) continue;
-      const st = ['ok', 'none', 'error', 'unsupported'].includes(r.status) ? r.status : 'error';
-      if (st === 'ok' || st === 'none') {
-        del.run(a, id, mac);
-        for (const l of (Array.isArray(r.locations) ? r.locations : []).slice(0, EP_LOC_MAX)) {
-          if (!l?.device || !l?.port) continue;
-          const vl = Number.isInteger(l.vlan) && l.vlan >= 0 && l.vlan <= 4095 ? l.vlan : -1;
-          ins.run(a, id, mac, String(l.device).slice(0, 64), String(l.port).slice(0, 64), vl, l.learnedAt == null ? null : String(l.learnedAt).slice(0, 40),
-            l.macType == null ? null : String(l.macType).slice(0, 40), l.likelihood == null ? null : String(l.likelihood).slice(0, 40), Math.trunc(Number(r.at)));
+    c.exec('BEGIN');
+    try {
+      let seq = Number(c.prepare('SELECT MAX(seq) AS s FROM ep_meta').get()?.s) || 0;   // 트랜잭션 안 — 쓰기 순서 = 순번 순서
+      for (const r of (Array.isArray(results) ? results : []).slice(0, 2000)) {
+        const mac = String(r?.mac || '');
+        if (!/^[0-9a-f]{12}$/.test(mac) || !Number.isFinite(Number(r.at))) continue;
+        const st = ['ok', 'none', 'error', 'unsupported'].includes(r.status) ? r.status : 'error';
+        if (st === 'ok' || st === 'none') {
+          del.run(a, id, mac);
+          for (const l of (Array.isArray(r.locations) ? r.locations : []).slice(0, EP_LOC_MAX)) {
+            if (!l?.device || !l?.port) continue;
+            const vl = Number.isInteger(l.vlan) && l.vlan >= 0 && l.vlan <= 4095 ? l.vlan : -1;
+            ins.run(a, id, mac, String(l.device).slice(0, 64), String(l.port).slice(0, 64), vl, l.learnedAt == null ? null : String(l.learnedAt).slice(0, 40),
+              l.macType == null ? null : String(l.macType).slice(0, 40), l.likelihood == null ? null : String(l.likelihood).slice(0, 40), Math.trunc(Number(r.at)));
+          }
         }
+        // 오류 · 미지원은 위치를 지우지 않는다(직전 값이 '없음' 이 되지 않게) — 메타만 그 사실을 적는다.
+        seq += 1;
+        const edgeAt = Number.isFinite(Number(r.edgeAt)) && Number(r.edgeAt) > Number(r.at) ? Math.trunc(Number(r.edgeAt)) : null;   // 원본은 잘린 시각보다 뒤일 때만
+        meta.run(a, id, mac, Math.trunc(Number(r.at)), st, st === 'ok' ? Math.min(EP_LOC_MAX, (r.locations || []).length) : st === 'none' ? 0 : null, r.reason ? String(r.reason).slice(0, 200) : null, seq, edgeAt);
+        saved += 1;
       }
-      // 오류 · 미지원은 위치를 지우지 않는다(직전 값이 '없음' 이 되지 않게) — 메타만 그 사실을 적는다.
-      seq += 1;
-      const edgeAt = Number.isFinite(Number(r.edgeAt)) && Number(r.edgeAt) > Number(r.at) ? Math.trunc(Number(r.edgeAt)) : null;   // 원본은 잘린 시각보다 뒤일 때만
-      meta.run(a, id, mac, Math.trunc(Number(r.at)), st, st === 'ok' ? Math.min(EP_LOC_MAX, (r.locations || []).length) : st === 'none' ? 0 : null, r.reason ? String(r.reason).slice(0, 200) : null, seq, edgeAt);
-      saved += 1;
-    }
-    c.exec('COMMIT');
-  } catch (e) { try { c.exec('ROLLBACK'); } catch { /* */ } throw e; }
+      c.exec('COMMIT');
+    } catch (e) { try { c.exec('ROLLBACK'); } catch { /* */ } throw e; }
+  } finally { turnDone(); }
   await yieldTurn();
   return { saved };
 }
@@ -1970,17 +2009,20 @@ export function backfillLastLink() {
     const y = createYielder(15);
     let n = 0;
     for (const d of devs) {
-      db.conn.exec('BEGIN');
+      const turnDone = await walWriteTurn(db.conn);   // v3.79 3차: 쓰기 차례(체크포인트 · WAL 다시 시작은 워커 — util/walCheckpointer.js)
       try {
-        insLast.run(d.agent, d.cvp_id, d.device_key);
-        const f = minDay.get(d.agent, d.cvp_id, d.device_key);
-        if (f && f.d != null) db.st.upFirstDay.run(d.agent, d.cvp_id, d.device_key, Number(f.d));
-        db.conn.exec('COMMIT');
-      } catch (e) { try { db.conn.exec('ROLLBACK'); } catch { /* */ } throw e; }
+        db.conn.exec('BEGIN');
+        try {
+          insLast.run(d.agent, d.cvp_id, d.device_key);
+          const f = minDay.get(d.agent, d.cvp_id, d.device_key);
+          if (f && f.d != null) db.st.upFirstDay.run(d.agent, d.cvp_id, d.device_key, Number(f.d));
+          db.conn.exec('COMMIT');
+        } catch (e) { try { db.conn.exec('ROLLBACK'); } catch { /* */ } throw e; }
+      } finally { turnDone(); }
       n++;
       await y();
     }
-    kvSet(db.conn, LASTLINK_BACKFILL_KEY, 'done');
+    await inWriteTurn(db.conn, () => kvSet(db.conn, LASTLINK_BACKFILL_KEY, 'done'));
     return { done: true, devices: n };
   })().catch((e) => { console.warn(`[cvp-db] 마지막 링크 날 백필 실패(다음 조회 때 다시): ${e.message}`); return { done: false, error: true }; })
     .finally(() => { setTimeout(() => { _backfill = null; }, 0); });
@@ -2185,8 +2227,11 @@ export async function importNetHistory(agent, { devPort = [], xcvr = [], flap = 
     ...util.map((r) => () => qUtil.run(agent, r[0], r[1], r[2], r[3], r[4], r[4], r[4] * 0.6, r[4] * 0.6)),
   ];
   for (let i = 0; i < jobs.length; i += 2000) {
-    conn.exec('BEGIN');
-    try { for (const j of jobs.slice(i, i + 2000)) j(); conn.exec('COMMIT'); } catch (e) { try { conn.exec('ROLLBACK'); } catch { /* */ } throw e; }
+    const turnDone = await walWriteTurn(conn);   // v3.79 3차: 쓰기 차례(체크포인트 · WAL 다시 시작은 워커 — util/walCheckpointer.js)
+    try {
+      conn.exec('BEGIN');
+      try { for (const j of jobs.slice(i, i + 2000)) j(); conn.exec('COMMIT'); } catch (e) { try { conn.exec('ROLLBACK'); } catch { /* */ } throw e; }
+    } finally { turnDone(); }
     await yieldTurn();
   }
   return { rows: jobs.length };
@@ -2205,23 +2250,26 @@ export async function createSnap({ by = '', label = '', cvpId = null, bodies = [
   const db = await open();
   if (!db) return { unavailable: true };
   const list = (Array.isArray(bodies) ? bodies : []).slice(0, SNAP_DEV_MAX);
-  const id = Number(db.conn.prepare('INSERT INTO cvp_snap (at, by_user, label, cvp_id, n_dev, bytes, done) VALUES (?,?,?,?,0,0,0)')
-    .run(now, capStr(by, 64), capStr(label, 120), cvpId == null ? null : capStr(cvpId, 128)).lastInsertRowid);
+  const id = Number(await inWriteTurn(db.conn, () => db.conn.prepare('INSERT INTO cvp_snap (at, by_user, label, cvp_id, n_dev, bytes, done) VALUES (?,?,?,?,0,0,0)')
+    .run(now, capStr(by, 64), capStr(label, 120), cvpId == null ? null : capStr(cvpId, 128)).lastInsertRowid));
   const ins = db.conn.prepare('INSERT OR REPLACE INTO cvp_snap_dev (snap_id, agent, cvp_id, device_key, body) VALUES (?,?,?,?,?)');
   let bytes = 0; let n = 0;
   try {
     for (let i = 0; i < list.length; i += SNAP_TXN_DEVICES) {
       const part = list.slice(i, i + SNAP_TXN_DEVICES).map((b) => ({ ...b, z: zlib.gzipSync(Buffer.from(JSON.stringify(b.body))) }));
-      db.conn.exec('BEGIN');
+      const turnDone = await walWriteTurn(db.conn);   // v3.79 3차: 쓰기 차례(체크포인트 · WAL 다시 시작은 워커 — util/walCheckpointer.js)
       try {
-        for (const b of part) { ins.run(id, String(b.agent ?? ''), String(b.cvpId), String(b.key), b.z); bytes += b.z.length; n++; }
-        db.conn.exec('COMMIT');
-      } catch (e) { try { db.conn.exec('ROLLBACK'); } catch { /* */ } throw e; }
+        db.conn.exec('BEGIN');
+        try {
+          for (const b of part) { ins.run(id, String(b.agent ?? ''), String(b.cvpId), String(b.key), b.z); bytes += b.z.length; n++; }
+          db.conn.exec('COMMIT');
+        } catch (e) { try { db.conn.exec('ROLLBACK'); } catch { /* */ } throw e; }
+      } finally { turnDone(); }
       await yieldTurn();
     }
     // v3.42(A3-F4 · A4-F7): 저장 중에 지워졌으면(머리 행 없음) 성공으로 돌려주지 않는다 — 감사 로그 '저장' 과 실제가 어긋났다.
     //   deleteSnap 은 먼저 done=2(지우는 중)로 표시한다 — 장비 행을 조각으로 지우는 동안 여기 UPDATE 가 끼어들어 성공으로 끝나던 틈을 막는다.
-    const ch = Number(db.conn.prepare('UPDATE cvp_snap SET n_dev=?, bytes=?, done=1 WHERE id=? AND done=0').run(n, bytes, id).changes);
+    const ch = Number(await inWriteTurn(db.conn, () => db.conn.prepare('UPDATE cvp_snap SET n_dev=?, bytes=?, done=1 WHERE id=? AND done=0').run(n, bytes, id).changes));
     if (ch !== 1) { const e = new Error('저장 중에 스냅샷이 지워졌습니다'); e.code = 'SNAP_GONE'; throw e; }
   } catch (e) {
     // 반쪽 스냅샷은 남기지 않는다(비교가 '사라진 장비' 를 지어내지 않게).
@@ -2261,9 +2309,9 @@ export async function deleteSnap(id) {
   if (!db) return { deleted: 0, unavailable: true };
   // v3.42(반증 C16): 머리 행을 먼저 '지우는 중'(done=2)으로 — 조각 삭제 사이에 저장(createSnap)이 끝나거나 비교(readSnap)가 읽어도 성공 · 일부로 쓰지 않게.
   //   3회차 A2-F8: 지운 것으로 답하는 기준은 **시작할 때 머리 행이 있었는가**(조각 삭제 사이에 다른 정리가 마지막 행을 먼저 지워도 지운 것이다).
-  const had = Number(db.conn.prepare('UPDATE cvp_snap SET done=2 WHERE id=?').run(Number(id)).changes) > 0;
-  await chunkedDelete(db.conn.prepare('DELETE FROM cvp_snap_dev WHERE rowid IN (SELECT rowid FROM cvp_snap_dev WHERE snap_id = ? LIMIT ?)'), [Number(id)], { chunk: PRUNE_CHUNK });
-  db.conn.prepare('DELETE FROM cvp_snap WHERE id=?').run(Number(id));
+  const had = Number(await inWriteTurn(db.conn, () => db.conn.prepare('UPDATE cvp_snap SET done=2 WHERE id=?').run(Number(id)).changes)) > 0;
+  await chunkedDelete(db.conn.prepare('DELETE FROM cvp_snap_dev WHERE rowid IN (SELECT rowid FROM cvp_snap_dev WHERE snap_id = ? LIMIT ?)'), [Number(id)], { chunk: PRUNE_CHUNK, turn: () => walWriteTurn(db.conn) });
+  await inWriteTurn(db.conn, () => db.conn.prepare('DELETE FROM cvp_snap WHERE id=?').run(Number(id)));
   return { deleted: had ? 1 : 0 };
 }
 /** 개수(SNAP_MAX) · 보존일(SNAP_RETENTION_DAYS) 밖 스냅샷과, 1시간 넘게 끝나지 않은 것을 지운다. */

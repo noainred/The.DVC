@@ -21,7 +21,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../config.js';
-import { atomicWriteFileSync } from '../util/atomicWrite.js';
+import { writeFileDurable, writeFileNowSync } from '../util/queuedWrite.js';
 import { makeJsonFileReader } from '../util/jsonFileLoad.js';
 import { numOrNull } from '../util/numOrNull.js';
 import { dayKey, DAY_MS, DAY_OFFSET_MIN } from '../util/dayKey.js';
@@ -263,7 +263,10 @@ export async function computeIdleServer({ agent = '', target, now = Date.now(), 
 }
 
 /** 저장(원자 쓰기) · 읽기(손상 보존). */
-export function saveIdle(obj) { atomicWriteFileSync(FILE(), JSON.stringify(obj), { mode: 0o600 }); _cache = null; _reader.reset(); }
+export function saveIdle(obj) { writeFileNowSync(FILE(), JSON.stringify(obj)); _cache = null; _reader.reset(); }
+/** 다시 계산 경로(v3.79 3차) — 대기열 원자 쓰기(스레드 풀)로 쓰고 디스크에 닿을 때까지 이 계산만 기다린다(주 스레드는 fsync 를 기다리지 않는다). 읽는 쪽은 파일 stat 캐시라
+ *   닿은 뒤에 캐시를 비운다(그 전에는 지난 결과 — 예전 동기 쓰기 직전과 같다). 실패는 던진다(계산 실패 — 지난 결과 유지 · 예전과 같다). */
+async function saveIdleDurable(obj) { await writeFileDurable(FILE(), JSON.stringify(obj), { tag: 'bmusage-idle' }); _cache = null; _reader.reset(); }
 let _cache = null;
 const parseIdle = (text) => {
   const o = JSON.parse(text);
@@ -360,7 +363,7 @@ export async function recomputeIdle({ targets = null, now = Date.now(), force = 
       const firstDay = cur && !cur.unreadable && typeof cur.firstDay === 'string' && cur.firstDay < day ? cur.firstDay : day;
       const out = { v: 1, at: Date.now(), day, firstDay, cfg, rows, history, servers: tg.length, truncated: tg.length > IDLE_ROWS_MAX ? tg.length - IDLE_ROWS_MAX : 0, ms: Date.now() - t0 };
       const trans = idleTransitions(cur && !cur.unreadable ? cur.rows : [], rows, { now });
-      saveIdle(out);
+      await saveIdleDurable(out);
       let events = 0;
       if (trans.length) {
         try { const O = deps.opsDb || await import('./opsDb.js'); const w = await O.changeWriteBatch({ agent, items: trans, latest: false }); events = w?.events ?? 0; } catch { events = 0; }

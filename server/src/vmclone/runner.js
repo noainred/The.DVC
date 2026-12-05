@@ -35,7 +35,7 @@ import { store } from '../store.js';
 import { getDataSource } from '../runtime-settings.js';
 import { logAudit } from '../audit.js';
 import {
-  getJob, recordRun, pruneList, setRunning, patchRunning, clearRunning, interruptedRunOf,
+  getJob, recordRun, pruneList, setRunning, patchRunning, clearRunning, interruptedRunOf, jobsDurable,
   RECOVER_RETRY_MS, RECOVER_GIVE_UP_MS, RESUME_LIMIT, RESUME_EXPIRE_MS, patchClone, recordJobEvent, appendBackupPhases, clampKeepDays,
   setJobVmUuid, lastVerifiedRef,
 } from './store.js';
@@ -472,9 +472,11 @@ async function runJobBody(jobId, trigger) {
       }
 
       setPhase(`스냅샷 생성${job.quiesce ? '(정지점)' : ''}`);
-      // v2.741(TIMING-01): 스냅샷을 요청하기 **전에** 실행 중 기록을 동기로 남긴다 — 곧바로 재시작이 와도 다음 기동이 이 스냅샷을 찾아 지운다.
+      // v2.741(TIMING-01): 스냅샷을 요청하기 **전에** 실행 중 기록을 디스크에 남긴다 — 곧바로 재시작이 와도 다음 기동이 이 스냅샷을 찾아 지운다.
+      //   v3.79 3차: 기록은 대기열 원자 쓰기(스레드 풀) — 디스크에 닿을 때까지 이 실행만 기다린다(jobsDurable — 주 스레드는 fsync 를 기다리지 않는다).
       const snapName = `portal-clone-${stamp()}`;
       setRunning(jobId, { trigger, vmRef, snapName, phase: 'snapshot', resumes: trigger === 'resume' && stale ? (Number(stale.resumes) || 0) + 1 : 0 });
+      await jobsDurable();
       try { snapRef = await createSnapshot(c, vmRef, { name: snapName, quiesce: job.quiesce }); }
       catch (e) {
         // v2.795: 정지점(VSS/freeze)이 **태스크 오류**로 끝났으면 일반 스냅샷으로 한 번 다시 시도한다(잡 옵션 quiesceFallback — 기본 켬, Veeam 기본과 같다).
@@ -485,9 +487,11 @@ async function runJobBody(jobId, trigger) {
         setPhase('스냅샷 재시도(일반)');
         const snapName2 = `portal-clone-${stamp()}`;
         patchRunning(jobId, { snapName: snapName2 });
+        await jobsDurable();
         snapRef = await createSnapshot(c, vmRef, { name: snapName2, quiesce: false });
       }
       patchRunning(jobId, { snapRef });
+      await jobsDurable();
 
       if (job.dest.type === 'datastore') {
         // 대상 데이터스토어 MoRef — 수집 스냅샷에서 이름으로 해석(provision 과 동일 방식). v2.795: 사전 확인에서 이미 찾았다.
@@ -498,6 +502,7 @@ async function runJobBody(jobId, trigger) {
         const clonePhase = `클론 → ${job.dest.datastoreName}`;
         setPhase(clonePhase);
         patchRunning(jobId, { phase: 'clone', cloneName });
+        await jobsDurable();
         // v2.795: 진행률은 실행 상태 문구에만 싣는다(단계 기록은 '클론 → …' 한 줄로 합쳐진다 — setPhase 를 부르지 않는다).
         const onProgress = (pct) => { if (_running.jobId === jobId) _running.phase = `${clonePhase} · ${pct}%`; };
         const newRef = await cloneFromSnapshot(c, { vmRef, folderRef: folder, name: cloneName, dsRef: morefOf(ds.id, job.vcenterId), snapshotRef: snapRef, onProgress });
@@ -538,6 +543,7 @@ async function runJobBody(jobId, trigger) {
         nfsDestDir = destDir;
 
         patchRunning(jobId, { phase: 'download', destDir });
+        await jobsDurable();
         setPhase('파일 목록 조회');
         const { vmx, files } = await vmFilePaths(c, vmRef);
         const wanted = [...new Set([vmx, ...files])].filter(Boolean).filter(backupFileFilter);
@@ -572,6 +578,7 @@ async function runJobBody(jobId, trigger) {
       if (snapRef) {
         setPhase('스냅샷 삭제(병합)');
         patchRunning(jobId, { phase: 'remove-snapshot' });
+        await jobsDurable();
         try { await removeSnapshot(c, snapRef); }
         catch (e) { snapCleanupErr = ` ⚠ 스냅샷 삭제 실패(${e.message}) — vCenter 에서 수동 삭제 필요('스냅샷 나이 감시' 도구에도 표시됨)`; }
       }

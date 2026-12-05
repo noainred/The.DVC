@@ -13,6 +13,7 @@
 import path from 'node:path';
 import { config } from './config.js';
 import { atomicWriteFileSync, preserveCorrupt, safeLoadText } from './util/atomicWrite.js';
+import { writeFileQueued, writeFileNowSync } from './util/queuedWrite.js';   // v3.79 3차: 경보 상태(비밀 없음)의 3초 디바운스 쓰기는 대기열(스레드 풀) — 설정(alerts.json · 봉인 비밀)은 동기 그대로
 import { makeJsonFileReader, readJsonFile } from './util/jsonFileRead.js';   // 103회차 F12: 읽기 오류 ≠ 손상
 import { store, SITE_STALE_MS, hostCapacityKnown } from './store.js';
 import { logAudit } from './audit.js';
@@ -874,7 +875,7 @@ function persistedNotified(key, ln) {
   const p = _pendingSend.get(key);
   return p && p.mark === ln ? p.prev : ln;
 }
-function writeAlertStateNow() {
+function writeAlertStateNow({ queued = false } = {}) {
   clearTimeout(_stateTimer); _stateTimer = null;
   const out = {};
   let n = 0;
@@ -883,11 +884,13 @@ function writeAlertStateNow() {
     if (n++ >= STATE_MAX) break;
     if (!out[k]) out[k] = { since: r.since, lastNotified: persistedNotified(k, r.lastNotified || 0), ...(Number.isFinite(r.resolvedAt) ? { resolvedAt: r.resolvedAt } : {}) };
   }
-  try { atomicWriteFileSync(STATE_FILE, JSON.stringify({ version: 1, at: Date.now(), firing: out })); } catch (e) { console.warn(`[alerts] 상태 저장 실패: ${e.message}`); }
+  const body = JSON.stringify({ version: 1, at: Date.now(), firing: out });
+  if (queued) { writeFileQueued(STATE_FILE, body, { tag: 'alerts-state' }); return; }   // 실패는 대기열이 10분에 한 번 경고 · 다음 저장 · 종료 flush 가 다시
+  try { writeFileNowSync(STATE_FILE, body); } catch (e) { console.warn(`[alerts] 상태 저장 실패: ${e.message}`); }
 }
 function saveAlertStateSoon() {
   if (_stateTimer) return;
-  _stateTimer = setTimeout(writeAlertStateNow, 3_000);
+  _stateTimer = setTimeout(() => writeAlertStateNow({ queued: true }), 3_000);
   _stateTimer.unref?.();
 }
 registerExitFlush('alerts-state', () => { if (_stateTimer) writeAlertStateNow(); });

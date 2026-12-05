@@ -9,7 +9,8 @@
  *
  * 어떻게:
  *   · `openSqlite(db, { walWorker: true })` 로 연 **오래 사는 DB 파일**만 대상이다(프로세스 수명 동안 지우지 않는 파일 — 아래 ⚠).
- *   · 워커가 그 파일에 연결을 하나 더 열었다고 답하면(ack) 주 연결의 `wal_autocheckpoint` 를 0 으로 끈다 — 답이 오기 전 · 실패면 예전 그대로.
+ *   · 등록을 워커에 보내는 순간 주 연결의 `wal_autocheckpoint` 를 0 으로 끈다(3차 — 답(ack)을 기다리면 연 직후의 첫 저장이 주 스레드에서 체크포인트했다).
+ *     워커가 그 파일을 열지 못했다고 답하거나(거절) 되돌리면(fail) 1,000쪽으로 돌린다.
  *   · 워커는 WAL 이 바뀐 파일만 간격을 두고 PASSIVE 체크포인트를 한다(쓰기 잠금을 잡지 않는다 — 워커 머리말).
  *   · 주 연결을 닫으면(db.close 를 감싼다) 워커도 그 파일 연결을 닫는다 — 마지막 연결이면 닫을 때의 체크포인트도 워커에서 일어난다.
  *   · **되돌림**: 워커가 오류 · 종료되거나 박동(beat)이 STALL_MS 넘게 없거나 체크포인트가 STALL_MS 넘게 실패만 하거나 **WAL 이 바뀐 파일을 STALL_MS 넘게
@@ -128,7 +129,11 @@ export function offloadWal(db, file) {
   }
   e.conns.add(db);
   _byDb.set(db, e);
-  if (e.state === 'on') setAuto(db, 0);
+  // v3.79 3차(2026-12-04 strace 확정 — CVP DB 는 첫 수집 75초에 처음 열린다): 예전에는 워커의 등록 답(ack)이 온 뒤에야 자동 체크포인트를 껐다.
+  //   연 직후의 첫 저장(장비 수십 대 · WAL 수천 쪽)이 답보다 먼저 COMMIT 해 **주 스레드가** 남은 WAL 을 체크포인트(본체 쓰기 1,000여 회 + fsync)하고
+  //   이어 WAL 다시 시작 fsync 까지 치렀다(110~230ms · 답은 그 멈춤이 끝난 뒤 도착). 등록을 보내는 순간부터 끈다 — 거절 · 되돌림(fail)이면 1,000쪽으로 돌린다.
+  //   답이 늦어도 WAL 은 그동안만 자란다(워커가 멈추면 박동 감시가 되돌린다).
+  if (e.state !== 'off') setAuto(db, 0);
   const close0 = db.close.bind(db);
   db.close = () => { release(file, db); return close0(); };
   return true;

@@ -12,6 +12,7 @@ import { getInventory } from './invCache.js';
 import { remotePowerByHost, remotePowerEntries, remoteHostConflicts, clearStaleRemote } from '../collector/state.js';
 import { loadCollectors } from '../collector/registry.js';
 import { loadPowerSettings } from './powerSettings.js';
+import { createYielder } from '../util/timeSlice.js';   // v3.79 3차: 전력 합계 루프 사이 양보
 
 /** vCenter 호스트 전력 샘플의 안정적 DB/측정 키(현재값·시계열이 같은 키를 쓰도록). */
 export function vcPowerKey(vcenterId, hostName) {
@@ -214,8 +215,13 @@ export async function allMeasuredPower({ hosts = [], vcenterFirst = false, unrea
   // 물리 실측 소스(iDRAC 직접 + OME 장비 + 원격 수집기).
   // v3.79(2026-12-04 멈춤 프로파일 기동 94~96초): 등록부를 세 번 통째로 복사했다(데모 한 번 약 20~35ms) — 이 함수는 항목을 읽기만 하므로 얼린 공유본 하나.
   const reg = loadRegistryShared();
-  const addPhysical = () => {
+  // v3.79 3차(2026-12-04 멈춤 표본 — 데모 31.8초 identKeys · tryAddPhysical 안에서 209~251ms): 등록부 · OME 디바이스 · 원격 항목 · vCenter 호스트를
+  //   한 동기 덩어리로 돌았다. 항목 사이에 시간 기준으로 양보한다 — 입력은 모두 이 호출이 잡은 사본(얼린 등록부 · latestAll 새 Map · allOmeDevices 배열 ·
+  //   remotePowerEntries 배열 · 충돌 목록)이라 양보 중 바뀌어도 결과는 같다(중복 제거 순서도 그대로).
+  const y = createYielder(15);
+  const addPhysical = async () => {
     for (const s of reg) {
+      await y();
       if (s.type === 'ome') continue;
       if (s.enabled === false) continue; // 비활성 서버는 폴링 대상이 아니라 '현재 전력'에서 제외
       const sample = latest.get(s.id);
@@ -234,6 +240,7 @@ export async function allMeasuredPower({ hosts = [], vcenterFirst = false, unrea
     //   두 검사가 없어 며칠 전 값이 FinOps·PowerMap·플릿의 '현재 W' 로 계속 합산됐다(v2.287 #13·v2.583 #30 의 형제 누락).
     const omeDisabled = new Set(reg.filter((s) => s.type === 'ome' && s.enabled === false).map((s) => s.id));
     for (const { entryId, at, device } of allOmeDevices()) {
+      await y();
       if (device.watts == null) continue;
       if (omeDisabled.has(entryId)) continue;
       const key = dbKey(entryId, device);
@@ -252,6 +259,7 @@ export async function allMeasuredPower({ hosts = [], vcenterFirst = false, unrea
     //   호스트명으로 중복 제거하지 않는다(h:esx01 로 묶으면 한 법인 서버가 다시 빠진다) — 서비스태그로만 묶는다.
     const conflictHosts = new Set(remoteHostConflicts({ now: nowTs, staleMs: POWER_STALE_MS }).map((x) => x.host)); // v2.606 RECENT2606-02: 신선한 항목끼리만
     for (const r of remotePowerEntries()) {
+      await y();
       const host = r.host;
       if (r.watts == null || !Number.isFinite(r.watts)) continue;
       // v2.583 감사 #30: 위임(엣지) 전력도 v2.287 #13 의 신선도 컷을 따른다. 엣지가 죽으면 puller 는 직전 값을
@@ -271,10 +279,11 @@ export async function allMeasuredPower({ hosts = [], vcenterFirst = false, unrea
   };
 
   // vCenter PerformanceManager로 수집한 ESXi 호스트 전력(host.powerWatts).
-  const addVcenter = () => {
+  const addVcenter = async () => {
     if (loadPowerSettings().includeVcenterPower === false) return;
     const now = Date.now();
-    for (const h of (hosts || [])) {
+    for (const h of [...(hosts || [])]) {   // 사본 — 양보하는 동안 호출부 배열이 바뀌어도 이 합계는 한 시점
+      await y();
       const w = Number(h.powerWatts);
       if (!Number.isFinite(w) || w <= 0) continue;
       if (vcPowerSkipReason(h, { unread, hostReadable })) continue; // v2.733(C2-02): 지금 값이 아니다(위 함수 주석)
@@ -289,8 +298,8 @@ export async function allMeasuredPower({ hosts = [], vcenterFirst = false, unrea
   //  - 기본(iDRAC 우선): 물리 실측을 먼저 → 같은 박스의 vCenter 추정은 dedup으로 스킵. iDRAC 메뉴/물리 집계용.
   //  - vcenterFirst(호스트=vCenter 추정): vCenter 호스트를 먼저 → 매칭된 Dell 호스트는 vCenter 값으로,
   //    iDRAC은 매칭 안 되는 '베어메탈'만 채운다. Overview/FinOps 등 메인 전력이 iDRAC을 호스트에 섞지 않게.
-  if (vcenterFirst) { addVcenter(); addPhysical(); }
-  else { addPhysical(); addVcenter(); }
+  if (vcenterFirst) { await addVcenter(); await addPhysical(); }
+  else { await addPhysical(); await addVcenter(); }
   return out;
 }
 

@@ -21,7 +21,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../config.js';
-import { atomicWriteFileSync, preserveCorrupt } from '../util/atomicWrite.js';
+import { preserveCorrupt } from '../util/atomicWrite.js';
+import { writeFileQueued, writeFileNowSync, flushQueuedSync } from '../util/queuedWrite.js';
 import { fileStamp, dayKey } from '../util/dayKey.js';
 import { SETTING_KINDS, SETTINGS_PATHS, GROUP_ORDER, DEPTH_LABEL } from '../linkcheck/settingsKinds.js';
 import {
@@ -414,8 +415,13 @@ function loadState() {
   _state = emptyState();
   return _state;
 }
-function saveState() {
-  try { atomicWriteFileSync(FILE(), JSON.stringify(loadState())); return true; }
+/**
+ * 상태 저장. 사용자 동작(옵션 · 확인)은 동기로 써서 저장 여부를 돌려준다. 주기 감지 · 자동 등록(queued)은 대기열 원자 쓰기(v3.79 3차 — 스레드 풀:
+ *   주 스레드가 fsync 로 디스크 저널 커밋을 기다리지 않는다) — 읽기는 메모리 상태(_state)가 진실이고 실패는 대기열이 10분에 한 번 경고 · 다음 저장 · 종료 flush 가 다시 쓴다.
+ */
+function saveState({ queued = false } = {}) {
+  if (queued) { writeFileQueued(FILE(), JSON.stringify(loadState()), { tag: 'svcmon-settings-sync' }); return true; }
+  try { writeFileNowSync(FILE(), JSON.stringify(loadState())); return true; }
   catch (e) { console.warn('[svcmon] 설정 연동 상태 저장 실패:', e?.message); return false; }
 }
 /** 자동 등록 종류 — 카탈로그에 있고 제외 목록이 아닌 것만. */
@@ -531,12 +537,12 @@ export function noteDetection(result, { at = Date.now(), ms = 0, sourceErrors = 
     else st.daily.push(entry);
     if (st.daily.length > DAILY_KEEP) st.daily.splice(0, st.daily.length - DAILY_KEEP);
   }
-  if (!same || seenDirty) saveState();
+  if (!same || seenDirty) saveState({ queued: true });
   return fresh;
 }
 
 /** 테스트 전용 — 메모리 이력·캐시 초기화. */
-export function _resetSettingsSyncForTest() { _state = null; _ring = []; _events = []; _last = null; _prevKeys = null; _lastNewKeys = []; _lastAutoSummary = ''; }
+export function _resetSettingsSyncForTest() { flushQueuedSync(FILE()); _state = null; _ring = []; _events = []; _last = null; _prevKeys = null; _lastNewKeys = []; _lastAutoSummary = ''; }
 
 /* ───────────────────────────── 카탈로그 읽기(입출력) ───────────────────────────── */
 
@@ -748,7 +754,7 @@ export function executePlan(plan, { user = '', now = Date.now(), batchPrefix = '
   const auto = batchPrefix === 'settings-auto';
   const nothing = !out.added && !out.changed.length && !out.gone.length && !out.errors.length;
   if (auto && nothing && out.committed) return out;
-  if (!auto || out.added || out.changed.length || out.gone.length) saveState();
+  if (!auto || out.added || out.changed.length || out.gone.length) saveState({ queued: auto });
   const parts = [];
   if (out.added) parts.push(`추가 ${out.added}(점검 ${out.newTests})`);
   if (out.changed.length) parts.push(`주소 반영 ${out.changed.length}`);
