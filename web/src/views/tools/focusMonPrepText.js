@@ -4,6 +4,7 @@
  *  · 판정은 응답 `/tools/focus-mon/prep` 의 행 값만 쓴다 — 키 로그인(login) · 준비 계정(cred) · 설치 계정(credInstall) · 같은 주소(hostShared) · 진행 중 작업(job).
  */
 import { TEST_TEXT } from './focusMonText.js';
+import { numOrNull } from '../../numOrNull.js';
 
 export const DASH = '—';
 
@@ -128,15 +129,14 @@ export function sharedWhy(list) {
 }
 
 /**
- * 반증 3차 unprep3-4: 되돌린(u) 뒤의 준비(p)가 키를 다시 넣었거나 확인했나 — 서버 audit/service.js ingestResult 의 lastPrep 칸으로 본다.
- *   'ok'(넣음 · 이미 있음 · 다른 옵션으로 있음 + 연결 시험 통과) · 'login'(넣음 · 이미 있음 — 연결 시험만 실패)만. 그 밖의 까닭(시한 · 멈춤 포함 — 끝까지 확인하지 않음)은
- *   세지 않는다 — 다시 준비할 수 있게 두는 쪽(다시 준비는 같은 키를 다시 넣지 않는다 · 'have').
+ * 반증 3차 unprep3-4 · 4차 unprep4-2: 되돌린(u) 뒤에 키를 다시 넣었거나 확인한 준비(p)가 있었나 — **서버가 이어 적은 두 시각만** 견준다(판정 코어는 서버
+ *   audit/service.js unprepGoneAt · prepKeyAt 하나 — 무엇을 '넣음 · 확인' · '없음 확인' 으로 세는지는 그쪽 주석).
+ *   lastPrep.keyAt(키를 넣었거나 확인한 준비의 접수 시각) > lastUnprep.goneAt(키가 없음을 확인한 되돌리기의 접수 시각)일 때만 참.
+ *   두 칸은 실패 · lost 결과가 덮어도 앞 값을 잇는다 — 마지막 결과 한 건만 보면 실패한 준비 · 두 번째 되돌리기 한 번으로 판정이 바뀌었다.
  */
 export function prepRestored(p, u) {
-  if (!p || !u || !(Number(p.at) > Number(u.at))) return false;
-  if (p.code === 'ok') return p.added === true || p.have === true || p.differs === true;
-  if (p.code === 'login') return p.added === true || p.have === true;
-  return false;
+  const k = numOrNull(p?.keyAt); const g = numOrNull(u?.goneAt);
+  return k !== null && g !== null && k > g;
 }
 
 /**
@@ -148,8 +148,10 @@ export function prepRowState(r, pick = null) {
   //   로그인 근거 시각과 견주면 엣지 상태 시각이 동기화마다 앞으로 옮겨져(10분 넘으면 지금 − 10분) 되돌린 뒤 다시 잠겼다.
   // 반증 3차 unprep3-4(재현): '새 준비' 는 **키를 다시 넣었거나 확인한 준비**만 센다(prepRestored) — 실패한 준비(접속 못 함 · sudo 비밀번호 · lost · busy 등)도
   //   lastPrep 에 남아 그 뒤 낡은 '연결됨'(열린 수집 세션 · 원래 준비의 연결 시험)으로 다시 잠겼다.
+  // 반증 4차 unprep4-2(재현): 마지막 되돌리기 한 건의 '거둔 수' 로 보면 두 번째 되돌리기(이미 없음 — absent) · 실패 · lost 한 번으로 다시 잠겼다 —
+  //   서버가 이어 적는 '키가 없음을 확인한 시각'(goneAt — 거둠 · 원래 없음 · 계정 지움)으로 본다.
   const u = r?.lastUnprep;
-  const undone = !!(u && (u.code === 'ok' || u.code === 'partial') && (u.removed > 0 || u.deleted) && !prepRestored(r?.lastPrep, u));
+  const undone = numOrNull(u?.goneAt) !== null && !prepRestored(r?.lastPrep, u);
   const settled = loginOk(r?.login) && !undone;
   const c = r?.cred || { state: 'error' };
   let why = null;
@@ -217,7 +219,8 @@ export const UNPREP_KEEP_TEXT = Object.freeze({
   'audit-sudoers': '디스크 점검 sudoers 에 그 계정이 있음 — 디스크 점검을 먼저 제거하세요', 'home-files': '홈에 다른 파일이 있음(대화형 기록 파일 포함)', userdel: '계정을 지우지 못함',
   'ssh-files': '.ssh 에 다른 파일이 있음(개인키 · authorized_keys2 · config 등)', password: '비밀번호가 걸린 계정(사람이 쓰는 계정)', crontab: '예약 작업(crontab · /etc/cron.d · at)이 있는 계정',
   'other-auth': '홈 밖의 키 · 인증서 경로(AuthorizedKeysCommand · 인증서 CA)를 sshd 가 쓰는 계정', 'home-unreadable': '홈을 읽지 못해 남은 것이 있는지 모름(NFS 등)',
-  'sshd-unknown': 'sshd 설정을 읽지 못해(설정 · Include 파일 · 이 접속의 주소 · 포트 · 모르는 % 토큰) 다른 키가 있는지 모름',
+  // 반증 4차 unprep4-1: 따옴표 · 맨 앞 = 같은 낯선 키워드 줄도 여기(sshd 는 받아들이지만 포탈은 흉내 내지 않는다)
+  'sshd-unknown': 'sshd 설정을 읽지 못해(설정 · Include 파일 · 따옴표 등 낯선 줄 꼴 · 이 접속의 주소 · 포트 · 모르는 % 토큰) 다른 키가 있는지 모름',
   // 반증 3차 unprep3-2: 다른 출발지(사람 · 배스천)에만 맞는 Match 블록의 키 소스는 이 노드의 접속으로 본 sshd 설정에 보이지 않는다
   'sshd-match': 'sshd 설정의 Match 블록 안에 키 소스(AuthorizedKeysFile · AuthorizedKeysCommand · 인증서 CA 등)가 있음 — 다른 접속 경로로 그 계정에 키가 있을 수 있음',
 });

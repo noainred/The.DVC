@@ -286,12 +286,13 @@ test('⑤ 라우트 문 · 감사 · 데모 · 웹 글 1:1', async () => {
   assert.match(W.unprepResultText({ code: 'ok', deleted: true, asked: true, homeLeft: true }).sub, /홈 폴더는 남았을 수 있음/);
   const login = { kind: 'ok', at: 1000 };
   assert.equal(W.prepRowState({ login, cred: { state: 'ok' } }).settled, true);
-  assert.equal(W.prepRowState({ login, cred: { state: 'ok' }, lastUnprep: { code: 'ok', removed: 1, at: 2000 } }).settled, false, '되돌린 뒤에는 다시 준비할 수 있다(반증 unprep-6)');
-  assert.equal(W.prepRowState({ login: { kind: 'ok', at: 3000 }, cred: { state: 'ok' }, lastUnprep: { code: 'ok', removed: 1, at: 2000 } }).settled, false, '반증 2차 unprep2-2: 로그인 시각이 밀려도(엣지 상태 시각) 새 준비 전까지는 다시 준비할 수 있다');
-  assert.equal(W.prepRowState({ login: { kind: 'ok', at: 3000 }, cred: { state: 'ok' }, lastUnprep: { code: 'ok', removed: 1, at: 2000 }, lastPrep: { at: 2500, code: 'ok', added: true } }).settled, true, '그 뒤에 다시 준비했으면(키를 넣고 확인) 준비됨');
+  // 반증 4차 unprep4-2: 판정은 서버가 이어 적은 두 시각(lastUnprep.goneAt · lastPrep.keyAt)으로 — 아래 입력은 서버 모양 그대로(⑧ 이 실제 반영 경로로 본다)
+  assert.equal(W.prepRowState({ login, cred: { state: 'ok' }, lastUnprep: { code: 'ok', removed: 1, at: 2000, goneAt: 2000 } }).settled, false, '되돌린 뒤에는 다시 준비할 수 있다(반증 unprep-6)');
+  assert.equal(W.prepRowState({ login: { kind: 'ok', at: 3000 }, cred: { state: 'ok' }, lastUnprep: { code: 'ok', removed: 1, at: 2000, goneAt: 2000 } }).settled, false, '반증 2차 unprep2-2: 로그인 시각이 밀려도(엣지 상태 시각) 새 준비 전까지는 다시 준비할 수 있다');
+  assert.equal(W.prepRowState({ login: { kind: 'ok', at: 3000 }, cred: { state: 'ok' }, lastUnprep: { code: 'ok', removed: 1, at: 2000, goneAt: 2000 }, lastPrep: { at: 2500, code: 'ok', added: true, keyAt: 2500 } }).settled, true, '그 뒤에 다시 준비했으면(키를 넣고 확인) 준비됨');
   // 반증 3차 unprep3-4: 실패한 준비는 '새 준비' 가 아니다 — 낡은 '연결됨' 으로 다시 잠그지 않는다(웹 시험이 코드마다 본다)
   for (const code of ['unreachable', 'sudo-password', 'lost', 'busy', 'queue-full', 'not-mine']) {
-    assert.equal(W.prepRowState({ login, cred: { state: 'ok' }, lastUnprep: { code: 'ok', removed: 1, at: 2000 }, lastPrep: { at: 3000, code } }).can, true, code);
+    assert.equal(W.prepRowState({ login, cred: { state: 'ok' }, lastUnprep: { code: 'ok', removed: 1, at: 2000, goneAt: 2000 }, lastPrep: { at: 3000, code, keyAt: null } }).can, true, code);
   }
   // 반증 3차 unprep3-8: 확인 창 목록(조건) + 결과만인 까닭 = 서버 UNPREP_KEEPS(1:1)
   assert.deepEqual([...W.unprepKeepConditions().map((x) => x.key), ...W.UNPREP_KEEP_RESULT_ONLY].sort(), [...UP.UNPREP_KEEPS].sort());
@@ -403,6 +404,24 @@ test('⑥-5 반증 3차 unprep3-1 — 실행: 접속 준비와 같은 권한 확
   assert.throws(() => UP.unprepScript({ blob: BLOB }, { conn: { caddr: '1.2.3.4\n##DP conn 1.1.1.1 1 2.2.2.2 22', laddr: '2.2.2.2', lport: 22 } }), /규칙/);
 });
 
+test('⑥-6 반증 4차 unprep4-1 — sshd 가 받아들이는 낯선 키워드 낱말(따옴표 · 맨 앞 = · 낱말 사이 CR)은 모름 · CRLF 파일은 그대로 읽는다', () => {
+  const keepCfg = (tree) => { const x = runUnprep(sandbox({ keys: MINE, cfgTree: tree }), 'dvcmon', { removeAccount: true }); return x.p.keep ?? (x.p.deleted ? 'deleted' : `?${x.out}`); };
+  const KF = '  AuthorizedKeysFile .ssh/authorized_keys /etc/ssh/keys/%u\n';
+  // 수정 전(3차): 키워드를 '"match"' · '' · 'match\raddress' 로 읽어 Match 로 보지 않고 뒤 줄을 전역으로 여겨 지웠다(실제 sshd 9.6 은 모두 Match 블록 — ⑦-3)
+  for (const [why, head] of [['따옴표 키워드', '"Match" Address 192.168.0.0/16\n'], ['맨 앞 =', '=Match Address 192.168.0.0/16\n'], ['공백 = 공백', ' = Match Address 192.168.0.0/16\n'],
+    ['낱말 가운데 따옴표', 'Mat"ch" Address 192.168.0.0/16\n'], ['낱말 사이 CR', 'Match\rAddress 192.168.0.0/16\n']]) {
+    assert.equal(keepCfg({ sshd_config: head + KF }), 'sshd-unknown', why);
+  }
+  assert.equal(keepCfg({ sshd_config: `Match Address 192.168.0.0/16\n  "AuthorizedKeysFile" .ssh/authorized_keys /etc/ssh/keys/%u\n` }), 'sshd-unknown', 'Match 안의 따옴표 키 파일 지시어');
+  assert.equal(keepCfg({ sshd_config: 'Match Address 192.168.0.0/16\n  "AuthorizedKeysCommand" /bin/cat /etc/ssh/keys/%u\n' }), 'sshd-unknown', 'Match 안의 따옴표 키 명령 지시어');
+  assert.equal(keepCfg({ sshd_config: '"Include" m.conf\n', 'm.conf': 'Match Address 192.168.0.0/16\n' + KF }), 'sshd-unknown', '따옴표 Include — 그 파일을 훑지 못한다');
+  // CRLF 파일(sshd 도 줄 끝 CR 을 지운다) — 빈 줄 · 주석 · 숫자가 든 키워드(X11Forwarding)를 모름으로 보지 않는다 · Include 를 따라간다
+  assert.equal(keepCfg({ sshd_config: '# site\r\n\r\nPubkeyAuthentication yes\r\nX11Forwarding no\r\nMatch User ops\r\n  X11Forwarding yes\r\n' }), 'deleted', 'CRLF 이고 Match 안에 키 소스 없음');
+  assert.equal(keepCfg({ sshd_config: 'Match User ops\r\n  AuthorizedKeysFile /etc/ssh/keys/%u\r\n' }), 'sshd-match', 'CRLF Match 안의 키 소스');
+  assert.equal(keepCfg({ sshd_config: 'Include m.conf\r\n', 'm.conf': 'Match User a\n  AuthorizedKeysCommand /x\n' }), 'sshd-match', 'CRLF Include 도 따라간다(줄 끝 CR 을 인자로 읽지 않는다)');
+  assert.equal(keepCfg({ sshd_config: 'AuthorizedKeysFile=.ssh/authorized_keys\nMatch User ops\n  X11Forwarding no\n' }), 'deleted', '키워드=값 꼴은 그대로');
+});
+
 // 반증 3차 unprep3-1 · 3-2: 실제 sshd(-f 로 감싼 하네스 — 실제 /etc/ssh 를 읽지도 바꾸지도 않는다). 없으면 건너뛴다(건너뜀 표시).
 const HAVE_SSHD = fs.existsSync(REAL_SSHD) && spawnSync('sh', ['-c', 'command -v ssh-keygen']).status === 0;
 const realHarness = () => {
@@ -434,4 +453,97 @@ test('⑦-2 반증 3차 unprep3-2 · 3-3 — 실제 sshd 로: Match Address · H
   assert.equal(r.p.keep, 'other-keys', `전역 %U 중앙 파일(실제 sshd -T 는 %U 를 글자 그대로 낸다) — ${r.out}`);
   r = real(`AuthorizedKeysFile .ssh/authorized_keys ${kd}/none-%u\n`);
   assert.equal(r.p.deleted, true, `대조: 중앙 파일이 없으면 지운다 — ${r.out}`);
+});
+
+test('⑦-3 반증 4차 unprep4-1 — 실제 sshd 로: 따옴표 · 맨 앞 = 의 Match 블록은 sshd 가 적용한다 → 모름으로 둔다 · CRLF 는 그대로', { skip: SKIP_REAL }, () => {
+  const { hk, real } = realHarness();
+  const kd = fs.mkdtempSync(path.join(DIR, 'rk4-')); fs.writeFileSync(path.join(kd, 'dvcmon'), `ssh-ed25519 ${OTHER} ops\n`);
+  for (const head of ['"Match" Address 192.168.0.0/16', '=Match Address 192.168.0.0/16']) {
+    const cfg = `${head}\n  AuthorizedKeysFile .ssh/authorized_keys ${kd}/%u\n`;
+    // 먼저 sshd 의 해석: 배스천(192.168.3.4)에는 그 블록을 적용하고, 이 노드(10.0.0.5)에는 아니다 — 이 노드의 sshd -T 로는 보이지 않는 키 소스
+    const f = path.join(DIR, 'q4.cfg'); fs.writeFileSync(f, `HostKey ${hk}\n${cfg}`);
+    const at = (a) => spawnSync(REAL_SSHD, ['-f', f, '-T', '-C', `user=dvcmon,host=${a},addr=${a},laddr=10.1.0.9,lport=22`], { encoding: 'utf8' });
+    assert.match(at('192.168.3.4').stdout, new RegExp(`^authorizedkeysfile \\.ssh/authorized_keys ${kd.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/%u$`, 'm'), head);
+    assert.doesNotMatch(at('10.0.0.5').stdout, new RegExp(kd.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), head);
+    const r = real(cfg);
+    assert.equal(r.p.keep, 'sshd-unknown', `${head}(수정 전: 계정을 지웠다) — ${r.out}`); assert.equal(r.acctGone, false); assert.equal(r.p.removed, 1, '키는 거둔다');
+  }
+  const r = real('PubkeyAuthentication yes\r\n\r\nMatch User ops\r\n  X11Forwarding no\r\n');
+  assert.equal(r.p.deleted, true, `CRLF 설정(sshd 가 받아들임)은 모름이 아니다 — ${r.out}`);
+});
+
+test('⑧ 반증 4차 unprep4-2 — 되돌림 상태는 확인한 시각(goneAt · keyAt)으로 — 두 번째 되돌리기 · 실패 · lost 가 다시 잠그지 않는다 · 늦게 온 결과는 접수 순서로', async () => {
+  const A = await import('../src/focusmon/audit/service.js');
+  const W = await import('../../web/src/views/tools/focusMonPrepText.js');
+  A._resetForTest();
+  const te = { id: 'fm-eeeeeeee21', name: 'pl-db-21', host: '10.48.0.21', port: 22, username: 'dvcmon', agent: 'edge-pl' };
+  const mine = new Map([[te.id, te]]);
+  let T = Date.now();
+  // 엣지가 알려 온 준비 계정(cred 블록과 함께 와야 받는다 · 시한이 있어 묻기 전마다 다시 알린다)
+  const sync = (body = {}) => A.handleEdgeAudit('edge-pl', mine, { caps: ['prep', 'unprep'], cred: { [te.id]: { state: 'ok', acct: 'pl-ops' } }, credPrep: { [te.id]: { state: 'ok', src: 'corp', acct: 'root', key: 'pl-root' } }, ...body }, (T += 1000));
+  /** 접수(접수 시각 at 을 함께 돌려준다 — goneAt · keyAt 의 기준) */
+  const ask = (mode) => { sync(); const at = (T += 1000); const r = mode === 'unprep' ? A.requestUnprep(te, { by: 'own', removeAccount: true, now: at }) : A.requestPrep(te, { by: 'own', now: at }); assert.equal(r.ok, true, JSON.stringify(r)); return { ...r, at }; };
+  const answer = async (mode, runId, payload) => {
+    sync({ results: [{ runId, result: { mode, ok: ['ok', 'partial'].includes(payload.code), kind: 'done', [mode]: payload, ...(mode === 'prep' ? { login: { ok: payload.code === 'ok', kind: payload.code === 'ok' ? 'ok' : 'unreachable' } } : {}) } }] });
+    await new Promise((x) => setTimeout(x, 30));
+  };
+  const run = async (mode, payload) => { const r = ask(mode); assert.ok(sync().jobs.some((j) => j.runId === r.runId), '배달'); await answer(mode, r.runId, payload); return r; };
+  const lose = (mode) => { const r = ask(mode); A.sweep((T += A.DELIVER_TTL_MS + 60_000)); assert.equal(A.readinessOf(te.id)[mode === 'unprep' ? 'lastUnprep' : 'lastPrep'].code, 'lost'); return r; };
+  // 키 로그인 근거는 원래 준비의 연결 시험 'ok'(메모리 — routes loginOf 는 시험 결과를 'auth' 상태보다 먼저 본다)로 고정 — 낡은 '연결됨'
+  const st = () => {
+    const rec = A.readinessOf(te.id) || {};
+    const s = W.prepRowState({ id: te.id, name: te.name, username: 'dvcmon', login: { kind: 'ok', at: 1000 }, cred: { state: 'ok', key: 'k1', acct: 'root' }, credInstall: { state: 'ok', key: 'k1' }, hostShared: false, job: null, lastPrep: rec.lastPrep || null, lastUnprep: rec.lastUnprep || null });
+    return { can: s.can, settled: s.settled, goneAt: rec.lastUnprep?.goneAt ?? null, keyAt: rec.lastPrep?.keyAt ?? null };
+  };
+  let u = await run('unprep', { code: 'partial', step: 4, removed: 1, keys: 0, keep: 'busy' });
+  assert.deepEqual(st(), { can: true, settled: false, goneAt: u.at, keyAt: null }, '첫 되돌리기(거둠 · 수집 중이라 계정 둠)');
+  // r4 재현: 안내대로 수집을 끝내고 다시 되돌림 — 키는 이미 없다(removed 0 · absent) · 계정은 다른 까닭으로 둠(수정 전: settled · can false 로 잠김)
+  for (const keep of ['home-files', 'sshd-match', 'audit-sudoers', 'busy']) {
+    u = await run('unprep', { code: 'partial', step: 4, removed: 0, absent: true, keys: 0, keep });
+    assert.deepEqual({ keep, ...st() }, { keep, can: true, settled: false, goneAt: u.at, keyAt: null });
+  }
+  u = await run('unprep', { code: 'ok', step: 4, removed: 0, absent: true, keys: 0 });
+  assert.deepEqual([st().can, st().goneAt], [true, u.at], '계정 지우기 없이 다시 되돌림(absent)');
+  const gone = u.at;
+  // 실패 · lost 되돌리기는 키가 있는지 모른다 — 앞서 확인한 시각을 잇는다(수정 전: 마지막 한 건이 덮어 잠김)
+  for (const code of ['unreachable', 'sudo-password', 'auth', 'timeout', 'script']) {
+    await run('unprep', { code, step: 1 });
+    assert.deepEqual({ code, can: st().can, goneAt: st().goneAt }, { code, can: true, goneAt: gone });
+  }
+  lose('unprep'); assert.deepEqual([st().can, st().goneAt], [true, gone], 'lost 되돌리기');
+  // 계정을 찾지 못함(noacct)은 없음과 이름 서비스 장애를 가를 수 없다 — 세지 않고 앞 값을 잇는다
+  await run('unprep', { code: 'ok', step: 4, noacct: true }); assert.equal(st().goneAt, gone);
+  // 실패 · lost · 넣은 표지 없는 준비는 키를 넣지 않았다 — 여전히 다시 준비할 수 있다
+  await run('prep', { code: 'unreachable', step: 1 }); assert.deepEqual([st().can, st().keyAt], [true, null]);
+  lose('prep'); assert.deepEqual([st().can, st().keyAt], [true, null]);
+  await run('prep', { code: 'timeout', step: 5, added: true }); assert.deepEqual([st().can, st().keyAt], [true, null], '시한 — 끝까지 확인하지 않음');
+  await run('prep', { code: 'login', step: 6, differs: true }); assert.deepEqual([st().can, st().keyAt], [true, null], 'login · 다른 옵션으로만 있음');
+  // 키를 넣은 준비 → 준비됨 · 그 뒤 실패 · lost 준비가 덮어도 그대로(keyAt 을 잇는다)
+  const p = await run('prep', { code: 'ok', step: 7, added: true });
+  assert.deepEqual(st(), { can: false, settled: true, goneAt: gone, keyAt: p.at });
+  await run('prep', { code: 'unreachable', step: 1 }); assert.deepEqual([st().settled, st().keyAt], [true, p.at], '실패한 준비가 덮어도 넣은 시각을 잇는다');
+  lose('prep'); assert.deepEqual([st().settled, st().keyAt], [true, p.at], 'lost 준비');
+  await run('unprep', { code: 'ok', step: 4, noacct: true }); assert.equal(st().settled, true, '계정 못 찾음은 키 없음 확인이 아니다');
+  // 시한에 끊겼어도 이미 거둔 되돌리기(반증 3차 unprep3-5 — 흘린 줄)는 없음 확인이다 · 계정 지움도
+  u = await run('unprep', { code: 'timeout', step: 3, rc: 124, removed: 1, keys: 1 }); assert.deepEqual([st().can, st().goneAt], [true, u.at], '시한 · 거둠');
+  const p2 = await run('prep', { code: 'login', step: 6, have: true }); assert.deepEqual([st().settled, st().keyAt], [true, p2.at], 'login · 이미 있음');
+  u = await run('unprep', { code: 'ok', step: 4, removed: 0, absent: true, deleted: true, keys: 0 }); assert.deepEqual([st().can, st().goneAt], [true, u.at], '계정 지움');
+  await run('prep', { code: 'ok', step: 7, added: true }); assert.equal(st().settled, true);
+  // 늦게 온 결과 — 결과를 받지 못해 lost 로 정리된 되돌리기(접수 U) 뒤에 다시 준비(접수 P > U)가 키를 넣었다. 그 뒤 도착한 되돌리기 결과(거둠)는
+  //   실제로는 준비보다 먼저 돌았다(한 서버에 작업은 하나씩 — 엣지가 겹친 작업은 busy 로 돌려보낸다). 접수 시각으로 견주어 준비됨을 지킨다(반영 시각이면 다시 잠금이 풀린다)
+  const ul = ask('unprep'); assert.ok(sync().jobs.some((j) => j.runId === ul.runId));
+  A.sweep((T += A.SEEN_TTL_MS + 120_000)); assert.equal(A.readinessOf(te.id).lastUnprep.code, 'lost');
+  const pl = await run('prep', { code: 'ok', step: 7, added: true }); assert.equal(st().settled, true);
+  await answer('unprep', ul.runId, { code: 'partial', step: 4, removed: 1, keys: 0, keep: 'busy' });
+  assert.equal(A.readinessOf(te.id).lastUnprep.code, 'partial', '늦은 결과도 반영한다');
+  assert.deepEqual(st(), { can: false, settled: true, goneAt: ul.at, keyAt: pl.at }, '늦게 온 되돌리기 결과가 그 뒤의 준비를 무르지 않는다');
+  // 접수 시각이 없는 작업(옛 상태)은 반영 시각
+  assert.equal(A.unprepGoneAt(null, { removed: 1 }, {}, 777), 777); assert.equal(A.prepKeyAt(null, 'ok', { have: true }, { requestedAt: 'x' }, 778), 778);
+  assert.equal(A.unprepGoneAt({ goneAt: 5 }, { removed: 0, noacct: true }, { requestedAt: 9 }, 10), 5); assert.equal(A.prepKeyAt({ keyAt: 6 }, 'script', { added: true }, { requestedAt: 9 }, 10), 6);
+  assert.equal(A.unprepGoneAt({ goneAt: null }, null, { requestedAt: 9 }, 10), null); assert.equal(A.prepKeyAt(undefined, 'lost', null, { requestedAt: 9 }, 10), null);
+  // 표지 하나씩 — 계정 지움만으로도 없음 확인(되돌리기 파일은 지금 거둠 · 없음을 먼저 찍지만 그 순서에 기대지 않는다) · 읽지 못한 거둔 수(null)는 0 과 같이 세지 않는다
+  assert.equal(A.unprepGoneAt({ goneAt: 3 }, { removed: 0, deleted: true }, { requestedAt: 9 }, 10), 9); assert.equal(A.unprepGoneAt({ goneAt: 3 }, { removed: null }, { requestedAt: 9 }, 10), 3);
+  for (const [code, p, want] of [['ok', { added: true }, 9], ['ok', { have: true }, 9], ['ok', { differs: true }, 9], ['ok', {}, 4], ['login', { added: true }, 9], ['login', { have: true }, 9], ['login', { differs: true }, 4], ['timeout', { added: true }, 4], ['script', { have: true }, 4]]) {
+    assert.equal(A.prepKeyAt({ keyAt: 4 }, code, p, { requestedAt: 9 }, 10), want, `${code} ${JSON.stringify(p)}`);
+  }
 });

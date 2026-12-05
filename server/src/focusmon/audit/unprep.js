@@ -45,13 +45,19 @@ export const SSHD_SCAN_FILES = 64;
 export const MATCH_KEY_DIRECTIVES = Object.freeze(['authorizedkeysfile', 'authorizedkeyscommand', 'authorizedprincipalsfile', 'authorizedprincipalscommand', 'trustedusercakeys']);
 /**
  * 설정 파일 하나를 읽는 awk(값 m = 1 이면 그 파일 전체가 Match 안 — Match 안의 Include). 출력은 낱말 하나씩:
- *   K = Match 뒤 키 소스 지시어(값이 none 이 아님) · I<0|1>:<경로> = Include 인자(1 = Match 안) · X = 모르는 글자가 든 Include 인자(모름).
+ *   K = Match 뒤 키 소스 지시어(값이 none 이 아님) · I<0|1>:<경로> = Include 인자(1 = Match 안) · X = 모르는 글자가 든 Include 인자 · 영숫자가 아닌 키워드 낱말(모름).
  *   Include 인자 글자는 영숫자 · . _ / @ + - 와 글롭 * ? 만(대괄호 글롭 · 따옴표 · # 은 모름 — 따옴표 안 공백을 낱말로 나눠 다른 파일로 읽지 않게 두는 쪽).
  *   sshd 처럼 키워드 뒤 = 를 허용 · # 줄 · 빈 줄은 건너뛴다. 실제 sshd 9.6 으로 확인: Include 한 파일 안의 Match 는 Include 가 끝나면 부모 파일로 번지지 않는다.
+ *   반증 4차 unprep4-1(재현): sshd 는 키워드 낱말을 strdelim 으로 얻는다 — 따옴표를 벗기고('"Match"' · 'Mat"ch"' 도 Match) 맨 앞 '=' · 낱말 사이 CR 도 가름으로 본다
+ *   (실제 sshd 9.6: '"Match" Address …' · '=Match …' · 'Match<CR>Address …' 모두 Match 블록). 그런 줄을 키워드로 못 보면 Match 블록을 전역으로 읽어 계정을 지웠다 —
+ *   sshd 의 낱말 규칙을 흉내 내지 않고, **키워드 낱말이 영숫자만이 아니면 모름**(X — 계정을 둔다)으로 둔다(sshd 키워드는 모두 영숫자 · 맞는 줄은 sshd 와 같은 곳에서 끊긴다).
+ *   줄 끝 CR 하나(CRLF 파일)는 sshd 도 줄 끝 공백으로 지운다 — 먼저 떼어 CRLF 파일의 빈 줄을 모름으로 보지 않는다.
  */
 const MATCH_AWK = String.raw`BEGIN { inm = (m == 1) }
-{ l = $0; sub(/^[ \t]+/, "", l); if (l == "" || substr(l, 1, 1) == "#") next
-  k = l; sub(/[ \t=].*$/, "", k); k = tolower(k); v = substr(l, length(k) + 1); sub(/^[ \t]*=?[ \t]*/, "", v)
+{ l = $0; if (substr(l, length(l), 1) == "\r") l = substr(l, 1, length(l) - 1)
+  sub(/^[ \t]+/, "", l); if (l == "" || substr(l, 1, 1) == "#") next
+  k = l; sub(/[ \t=].*$/, "", k); if (k !~ /^[A-Za-z0-9]+$/) { print "X"; exit }
+  k = tolower(k); v = substr(l, length(k) + 1); sub(/^[ \t]*=?[ \t]*/, "", v)
   if (k == "match") { inm = 1; next }
   if (k == "include") { n = split(v, a, /[ \t]+/); for (i = 1; i <= n; i++) { p = a[i]; if (p == "") continue; if (p ~ "[^A-Za-z0-9._/@+*?-]") { print "X"; exit } print "I" inm ":" p } next }
   if (inm && (${MATCH_KEY_DIRECTIVES.map((d) => `k == "${d}"`).join(' || ')})) { gsub(/"/, "", v); n = split(v, a, /[ \t]+/); for (i = 1; i <= n; i++) if (a[i] != "" && tolower(a[i]) != "none") { print "K"; exit } }
