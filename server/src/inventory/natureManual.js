@@ -34,20 +34,38 @@ const tms = (v) => { const n = numOrNull(v); return n != null && n > 0 && n < NA
 export const natureRev = natureRevOf;   // 판 규칙은 vmNature.js 하나
 
 /** 한 항목 정리(순수) — 모르는 키 · 모양이 틀린 항목은 버린다(null). */
-export function normNature(raw) {
-  if (!isObj(raw)) return null;
-  const vcenterId = txt(raw.vcenterId, 200); const uuid = txt(raw.uuid, 64);
+export function normNature(raw) { return normNatureDetail(raw).entry; }
+
+const NATURE_KEYS = new Set(['vcenterId', 'uuid', 'nature', 'product', 'reason', 'by', 'at', 'reviewedAt', 'reviewedBy', 'rev', 'vmId', 'vmName']);
+/** 글자 칸이 상한을 넘었나(자르면 값이 바뀐다). */
+const over = (v, max) => typeof v === 'string' && v.trim().length > max;
+/**
+ * 한 항목 정리 + 값을 바꿨는지(반증 E 5회차 T-1: 손으로 고친 항목이 다음 아무 쓰기에서 경고 없이 바뀌었다).
+ *   entry null = 읽을 수 없음(필수 칸이 틀림) — **열쇠 칸(vcenterId · uuid)은 자르지 않는다**: 잘라 맞추면 다른 VM 의 열쇠가 된다(64자 넘는 uuid 가 잘려 열쇠가 바뀌었다).
+ *   altered = 읽기는 했지만 값을 버리거나 잘랐다(긴 글 · 지정보다 앞선 확인 시각 · 모르는 칸 · 판으로 받지 않은 rev · 일반 VM 의 제품 이름) — 쓰기는 막지 않고 알린다.
+ */
+function normNatureDetail(raw) {
+  if (!isObj(raw)) return { entry: null, altered: false };
+  const vcRaw = typeof raw.vcenterId === 'string' ? raw.vcenterId.trim() : '';
+  const uuid = typeof raw.uuid === 'string' ? raw.uuid.trim() : '';
   const at = tms(raw.at);
-  if (!vcenterId || !UUID_RE.test(uuid) || uuid.startsWith('vm:') || !MANUAL_NATURES.includes(raw.nature) || at == null) return null;
+  if (!vcRaw || vcRaw.length > 200 || uuid.length > 64 || !UUID_RE.test(uuid) || uuid.startsWith('vm:') || !MANUAL_NATURES.includes(raw.nature) || at == null) return { entry: null, altered: false };
   const reviewedAt = tms(raw.reviewedAt);
-  return {
-    vcenterId, uuid, nature: raw.nature,
+  const reviewOk = reviewedAt != null && reviewedAt >= at;
+  const entry = {
+    vcenterId: vcRaw, uuid, nature: raw.nature,
     product: raw.nature === 'appliance' ? (txt(raw.product, NATURE_PRODUCT_MAX) || null) : null,
     reason: txt(raw.reason, NATURE_REASON_MAX), by: txt(raw.by, 128) || null, at,
-    reviewedAt: reviewedAt != null && reviewedAt >= at ? reviewedAt : null, reviewedBy: reviewedAt != null && reviewedAt >= at ? (txt(raw.reviewedBy, 128) || null) : null,
+    reviewedAt: reviewOk ? reviewedAt : null, reviewedBy: reviewOk ? (txt(raw.reviewedBy, 128) || null) : null,
     rev: natureRevNum(raw.rev),   // 판(없으면 null — 손으로 적은 항목은 기준 시각이 판 · vmNature.natureRevOf)
     vmId: txt(raw.vmId, 200) || null, vmName: txt(raw.vmName, 200),
   };
+  const altered = Object.keys(raw).some((k) => !NATURE_KEYS.has(k))
+    || over(raw.product, NATURE_PRODUCT_MAX) || (raw.nature !== 'appliance' && txt(raw.product, NATURE_PRODUCT_MAX) !== '')
+    || over(raw.reason, NATURE_REASON_MAX) || over(raw.by, 128) || over(raw.reviewedBy, 128) || over(raw.vmId, 200) || over(raw.vmName, 200)
+    || (raw.reviewedAt != null && raw.reviewedAt !== '' && !reviewOk)
+    || (raw.rev != null && raw.rev !== '' && entry.rev == null);
+  return { entry, altered };
 }
 
 /**
@@ -57,20 +75,24 @@ export function normNature(raw) {
  */
 // _dropped — 읽을 수 없는 항목(모양 · 시각 상한 밖) · 같은 열쇠 두 번째 항목 수. 상한 넘침과 같이 그동안 쓰기를 거절한다 — 저장하면 그 항목이 파일에서 지워진다
 //   (반증 E 4회차 S-4: 손으로 적은 항목이 경고 없이 빠지고 다음 아무 쓰기에서 소실됐다)
-let _overLimit = 0; let _dropped = 0; let _fileLastRev = 0;
+// _altered — 읽기는 했지만 값을 버리거나 자른 항목 수(쓰기는 막지 않는다 — 다음 저장 때 파일도 그렇게 바뀌므로 알린다 · 반증 E 5회차 T-1)
+let _overLimit = 0; let _dropped = 0; let _altered = 0; let _fileLastRev = 0;
 function normalizeList(v) {
-  _overLimit = 0; _dropped = 0;
+  _overLimit = 0; _dropped = 0; _altered = 0;
   _fileLastRev = (v && natureRevNum(v.lastRev)) || 0;
   if (!v) return [];
   const seen = new Set(); const out = [];
   for (const raw of v.items) {
-    const e = normNature(raw); if (!e) { _dropped += 1; continue; }
+    const d = normNatureDetail(raw); const e = d.entry;
+    if (!e) { _dropped += 1; continue; }
     const k = natureKey(e.vcenterId, e.uuid); if (seen.has(k)) { _dropped += 1; continue; }
     seen.add(k);
     if (out.length >= NATURE_MAX) { _overLimit += 1; continue; }
+    if (d.altered) _altered += 1;
     out.push(e);
   }
   if (_overLimit) console.warn(`[vm-nature] 지정 파일에 상한(${NATURE_MAX}건)보다 많은 지정이 있습니다 — 앞의 ${NATURE_MAX}건만 쓰고 저장은 거절합니다(넘친 ${_overLimit}건을 지우지 않게)`);
+  if (_altered) console.warn(`[vm-nature] 지정 파일의 항목 ${_altered}건을 규칙에 맞게 고쳐 읽었습니다(긴 글 자름 · 지정보다 앞선 확인 시각 · 모르는 칸) — 다음 저장 때 파일도 그렇게 바뀝니다`);
   if (_dropped) console.warn(`[vm-nature] 지정 파일에 읽을 수 없거나 같은 VM 을 두 번 적은 항목 ${_dropped}건이 있습니다 — 판정에서 빼고 저장은 거절합니다(그 항목이 지워지지 않게)`);
   return out;
 }
@@ -106,7 +128,7 @@ export function natureState() {
     _mapGen = r.gen; _mapUnreadable = r.unreadable;
   }
   // 아래 값은 모두 방금 본(또는 그대로인) 같은 읽기의 상태다 — 이 함수 안에서는 다시 읽지 않는다
-  return { map: _map, gen: _mapGen, unreadable: _mapUnreadable, neverRead: _mapUnreadable && !_file.everRead(), corrupt: _file.corrupt(), corruptFile: _file.corruptFile(), overLimit: _overLimit, dropped: _dropped };
+  return { map: _map, gen: _mapGen, unreadable: _mapUnreadable, neverRead: _mapUnreadable && !_file.everRead(), corrupt: _file.corrupt(), corruptFile: _file.corruptFile(), overLimit: _overLimit, dropped: _dropped, altered: _altered };
 }
 /**
  * 응답 표지 한 벌(Summary · VM 목록 · 점검 카드 — 라우트마다 복제하지 않는다). natureState 의 같은 읽기에서 만든다.
@@ -118,6 +140,7 @@ export function natureFlagsOf(st) {
     ...(st.corrupt ? { natureCorrupt: true, ...(st.corruptFile ? { natureCorruptFile: st.corruptFile } : {}) } : {}),
     ...(st.overLimit ? { natureOverLimit: st.overLimit } : {}),
     ...(st.dropped ? { natureDropped: st.dropped } : {}),
+    ...(st.altered ? { natureAltered: st.altered } : {}),
   };
 }
 /** 판정용 Map 만(미리 보기 · 대상 해석) — natureState 와 같은 읽기. */
@@ -243,7 +266,7 @@ export function reviewNatures(targets, user, now = Date.now()) {
   return { ok: true, changed };
 }
 
-export function _resetNaturesForTest() { _file._reset(); _map = null; _mapGen = -1; _mapUnreadable = false; _lastIssued = 0; _overLimit = 0; _dropped = 0; _fileLastRev = 0; }
+export function _resetNaturesForTest() { _file._reset(); _map = null; _mapGen = -1; _mapUnreadable = false; _lastIssued = 0; _overLimit = 0; _dropped = 0; _altered = 0; _fileLastRev = 0; }
 export function _setNaturesRacyMsForTest(ms) { _file._setRacyMs(ms); }
 /** 시험 — 다시 읽기 간격의 단조 시계(인자 없으면 performance.now). */
 export function _setNaturesClockForTest(fn) { _file._setClock(fn); }

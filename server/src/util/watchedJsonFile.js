@@ -21,6 +21,7 @@ import { makeJsonFileReader } from './jsonFileRead.js';
 
 export const WATCHED_RACY_MS = 2_000;
 export const WATCHED_RECHECK_MS = 30_000;
+const CORRUPT_AT_MIN = Date.UTC(2000, 0, 1);
 const monoNow = () => performance.now();
 
 /**
@@ -61,6 +62,8 @@ export function makeWatchedJsonFile(fileOf, { parse, normalize, tag, emptyWarn =
         if (!/^\d{1,16}$/.test(tail)) continue;
         try { if (!fs.lstatSync(path.join(dir, n)).isFile()) continue; } catch { continue; }   // 그 사이 지워짐 · 폴더 · 링크
         const at = Number(tail);
+        // 보존이 만든 이름이면 ms 는 2000년 ~ 지금(+1일 — 시계 어긋남) 안이다 — 밖이면 손으로 붙인 이름(1970 · 2255 로 보이고 진짜 보존 파일을 가렸다 · 반증 E 5회차 T-3)
+        if (!(at >= CORRUPT_AT_MIN && at <= Date.now() + 86_400_000)) continue;
         if (!best || at > best.at) best = { name: n, at };
       }
       return best;

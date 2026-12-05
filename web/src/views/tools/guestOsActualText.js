@@ -138,6 +138,9 @@ export function natureFileIssueText(d) {
   const out = [];
   if (over > 0) out.push(`VM 성격 지정 파일에 상한보다 많은 지정이 있어 앞의 것만 판정에 쓰고 저장을 막았습니다(넘친 ${over.toLocaleString('en-US')}건이 지워지지 않게) — 파일을 줄이세요.`);
   if (dropped > 0) out.push(`VM 성격 지정 파일에 읽을 수 없거나 같은 VM 을 두 번 적은 항목 ${dropped.toLocaleString('en-US')}건이 있어 판정에서 빼고 저장을 막았습니다(그 항목이 지워지지 않게) — 파일을 고치세요.`);
+  // 바꿔 읽은 항목(반증 E 5회차 T-1) — 저장은 막지 않는다(글 · 확인 시각 같은 부가 칸뿐) · 다음 저장 때 파일도 그렇게 바뀌므로 알린다
+  const altered = numOrNull(d?.natureAltered ?? d?.altered);
+  if (altered > 0) out.push(`VM 성격 지정 파일의 항목 ${altered.toLocaleString('en-US')}건을 규칙에 맞게 고쳐 읽었습니다(긴 글 자름 · 지정보다 앞선 확인 시각 · 모르는 칸) — 다음 저장 때 파일도 그렇게 바뀝니다.`);
   return out;
 }
 /**

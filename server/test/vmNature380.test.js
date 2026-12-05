@@ -672,3 +672,43 @@ test('F12(반증 E 4회차) Summary 좁힘은 쿼리로 · 보존 파일은 보�
   assert.equal(NM.reviewNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1a', expectRev: revOf(KEY_A) }], 'kim', NOW + 1).code, 'nature-dropped-items');
   assert.equal(fs.readFileSync(FILE, 'utf8'), raw, '손으로 적은 항목이 지워지지 않는다');
 });
+
+test('F13(반증 E 5회차) 열쇠 칸은 자르지 않는다(읽을 수 없음) · 바꿔 읽은 항목은 따로 센다(쓰기는 막지 않음) · 보존 파일 이름의 시각은 2000년 ~ 지금', async () => {
+  reset();
+  const base = { vcenterId: 'vc-1', nature: 'general', reason: 'r', at: NOW };
+  const items = [
+    { ...base, uuid: 'u'.repeat(65) },                                       // 64자 넘는 열쇠 — 잘라 맞추지 않는다(다른 VM 의 열쇠가 된다)
+    { ...base, vcenterId: 'v'.repeat(201), uuid: 'uu-long-vc' },              // vCenter id 도
+    { ...base, uuid: 'uu-ok-1' },                                            // 그대로
+    { ...base, uuid: 'uu-alt-1', reason: '가'.repeat(201) },                  // 긴 사유 — 잘라 읽음
+    { ...base, uuid: 'uu-alt-2', reviewedAt: NOW - DAY, reviewedBy: 'k' },    // 지정보다 앞선 확인 — 버림
+    { ...base, uuid: 'uu-alt-3', note: '손으로 적은 메모' },                   // 모르는 칸 — 버림
+    { ...base, uuid: 'uu-alt-4', product: '일반 VM 의 제품 이름' },             // 일반 VM 의 제품 이름 — 버림
+    { ...base, uuid: 'uu-alt-5', rev: 2 ** 53 },                              // 판으로 받지 않는 rev
+  ];
+  fs.writeFileSync(FILE, JSON.stringify({ items })); NM._resetNaturesForTest();
+  const st = NM.natureState();
+  assert.deepEqual([st.map.size, st.dropped, st.altered], [6, 2, 5]);
+  assert.equal(st.map.has(natureKey('vc-1', 'u'.repeat(64))), false, '잘린 열쇠로 읽지 않는다');
+  assert.equal((await send('fadm', 'GET', '/api/summary/os-actual')).body.natureAltered, 5);
+  assert.equal((await send('fadm', 'GET', URL)).body.altered, 5);
+  // 포탈이 쓴 항목은 바꿔 읽지 않는다(거짓 표지 없음)
+  fs.writeFileSync(FILE, JSON.stringify({ items: [] })); NM._resetNaturesForTest();
+  assert.equal(NM.setNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1a', expectRev: null }], { nature: 'appliance', product: '보안 장비', reason: 'r' }, 'fadm', NOW).ok, true);
+  assert.equal(NM.reviewNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1a', expectRev: revOf(KEY_A) }], 'kim', NOW + DAY).ok, true);
+  NM._resetNaturesForTest();
+  assert.deepEqual([NM.natureState().dropped, NM.natureState().altered], [0, 0]);
+  // 바꿔 읽은 항목만 있으면 쓰기는 된다(알리기만)
+  fs.writeFileSync(FILE, JSON.stringify({ items: [{ ...base, uuid: 'uu-alt-3', note: 'x' }] })); NM._resetNaturesForTest();
+  assert.equal(NM.setNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1b', expectRev: null }], { nature: 'appliance', reason: 'r' }, 'fadm', NOW + 1).ok, true);
+  // 보존 파일 이름의 ms 가 2000년 ~ 지금(+1일) 밖이면 보존 파일이 아니다(1970 · 2255 로 보이고 진짜 보존 파일을 가렸다)
+  const dir = path.dirname(FILE); const bn = path.basename(FILE);
+  for (const n of fs.readdirSync(dir)) if (n.startsWith(`${bn}.corrupt`)) fs.rmSync(path.join(dir, n), { recursive: true });
+  fs.rmSync(FILE);
+  for (const t of ['7', '0000000000001', '9000000000000', '9999999999999999']) fs.writeFileSync(path.join(dir, `${bn}.corrupt.${t}`), 'x');
+  NM._resetNaturesForTest();
+  assert.deepEqual([NM.natureState().corrupt, NM.natureState().corruptFile], [false, null]);
+  fs.writeFileSync(path.join(dir, `${bn}.corrupt.${NOW - DAY}`), 'x'); NM._resetNaturesForTest();
+  assert.deepEqual(NM.natureState().corruptFile, { name: `${bn}.corrupt.${NOW - DAY}`, at: NOW - DAY }, '미래 이름(2255)이 진짜 보존 파일을 가리지 않는다');
+  for (const n of fs.readdirSync(dir)) if (n.startsWith(`${bn}.corrupt`)) fs.rmSync(path.join(dir, n), { recursive: true });
+});

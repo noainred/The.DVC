@@ -144,7 +144,7 @@ export function registerGuestOsNature(api) {
     return { ok: true, rows, unreadable, canDesignate: admin && !osOnEdge(), detail: admin, central: !osOnEdge(), max: NATURE_MAX, batchMax: NATURE_BATCH_MAX, reasonMax: NATURE_REASON_MAX,
       productMax: NATURE_PRODUCT_MAX, reviewAfterDays: Math.round(NATURE_REVIEW_AFTER_MS / 86_400_000),   // 화면이 '1년' 을 박지 않게(API 값 — 5축 L6)
       // 처음부터 못 읽음(neverRead) — 지정 수를 모른다(0 이 아니다 · 3회차 화면 확인)
-      total: allowed || fs0.neverRead ? null : map.size, ...(fs0.neverRead ? { neverRead: true } : {}), ...(fs0.corrupt ? { corrupt: true, ...(fs0.corruptFile ? { corruptFile: fs0.corruptFile } : {}) } : {}), ...(fs0.overLimit ? { overLimit: fs0.overLimit } : {}), ...(fs0.dropped ? { dropped: fs0.dropped } : {}),
+      total: allowed || fs0.neverRead ? null : map.size, ...(fs0.neverRead ? { neverRead: true } : {}), ...(fs0.corrupt ? { corrupt: true, ...(fs0.corruptFile ? { corruptFile: fs0.corruptFile } : {}) } : {}), ...(fs0.overLimit ? { overLimit: fs0.overLimit } : {}), ...(fs0.dropped ? { dropped: fs0.dropped } : {}), ...(fs0.altered ? { altered: fs0.altered } : {}),
       ...(latestOf ? {} : { storeUnavailable: true, __noStore: true }) };
   }, { extraKey: `${scopeKey(req.user, store.get())}|${isAdminDetailUser(req.user) ? `a${scopeSig(writeScopedVcenterIds(req.user, store.get()))}` : 'u'}|${osOnEdge() ? 'e' : 'c'}`,
     genKey: natureGenKey() }));
