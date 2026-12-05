@@ -7,7 +7,7 @@ import { config } from '../../config.js';
 import { isDemoGuest, demoAccountView } from '../../auth/demoGuest.js';
 import { store } from '../../store.js';
 import { logAudit } from '../../audit.js';
-import { bareosAccess, sendBareosErr, MAX_BULK } from './bareosBackup.js';
+import { bareosAccess, sendBareosErr, MAX_BULK, bareosSettingsFor, bareosRecordShown, bareosJobShownTo, demoMaskedFields } from './bareosBackup.js';
 import { effectiveSettings, isDemoActive, eligibility, createBackupTargets, onDirector } from '../../bareos/service.js';
 import { relayLimits } from '../../bareos/edgeOps.js';
 import { directorById, directorConn, siteMissing } from '../../bareos/settings.js';
@@ -186,12 +186,15 @@ api.get('/tools/bareos-backup/groups/tree', adminOnly, (req, res) => {
   if (!vcenterId) return res.status(400).json({ ok: false, reason: 'vCenter 를 고르세요.' });
   if (bareosAccess(req.user, vcenterId, { write: false })) return res.status(404).json({ ok: false, reason: 'vCenter 를 찾을 수 없습니다.' });
   const snap = store.get();
-  const settings = effectiveSettings();
+  // 보안 잔여 11-27 G7(화면 관찰): 데모 계정은 데모 Director 만 — 매핑 · 잡 요약은 보이는 것만, 그룹은 보이는 Director 의 것만(뺀 수)
+  const view = bareosSettingsFor(req.user);
+  const { settings } = view;
   const now = Date.now();
   const marksKnown = !marksUnreadable();
   const marks = marksKnown ? getMarks() : {};
-  const jobs = new Map(jobDigests().filter((j) => j.vcenterId === vcenterId).map((j) => [j.vmId, j]));
-  const groups = listGroups().filter((g) => g.vcenterId === vcenterId);
+  const jobs = new Map(jobDigests().filter((j) => j.vcenterId === vcenterId && bareosJobShownTo(req.user, j)).map((j) => [j.vmId, j]));
+  const allGroups = listGroups().filter((g) => g.vcenterId === vcenterId);
+  const groups = allGroups.filter(bareosRecordShown(view));
   const groupOf = new Map();
   for (const g of groups) for (const id of g.vmIds) groupOf.set(id, g.id);
   const vms = [];
@@ -229,6 +232,7 @@ api.get('/tools/bareos-backup/groups/tree', adminOnly, (req, res) => {
     ok: true, vcenterId, vcName: vc?.name || vcenterId, now, tz: serverTz(), clocks: clockInfo(now), catchupMs: CATCHUP_MS,
     director: si.view ? { ...si.view, ...dirSt } : null, directorState: dirSt, mapped: !!si.site && !si.mappingMissing?.length, mappingMissing: si.mappingMissing, siteDefaults: si.site ? { storage: si.site.storage, pool: si.site.pool, schedule: si.site.schedule || '' } : null,
     writable: bareosAccess(req.user, vcenterId) === 0, marksKnown,
+    ...demoMaskedFields({ groups: allGroups.length - groups.length }),
     groupsLoadError: !!groupsLoadError(), registryLoadError: !!registryLoadError(),
     groupsReadError: !!groupsLoadError()?.readError, registryReadError: !!registryLoadError()?.readError, // 읽기 오류(원본 그대로 · 보존본 없음)면 화면이 조치를 가른다(랙 17회차 F1)
     limits: { maxMembers: MAX_MEMBERS, maxGroups: MAX_GROUPS, firesKeep: FIRES_KEEP, maxBulk: MAX_BULK, jobsLeft: Math.max(0, MAX_JOBS - jobDigests().length) },
@@ -263,6 +267,8 @@ api.get('/tools/bareos-backup/groups/tree', adminOnly, (req, res) => {
 api.get('/tools/bareos-backup/groups/options', adminOnly, async (req, res) => {
   const vcenterId = String(req.query.vcenterId || '');
   if (bareosAccess(req.user, vcenterId, { write: false })) return res.status(404).json({ ok: false, reason: 'vCenter 를 찾을 수 없습니다.' });
+  // G7: 이 라우트는 데모 판본 설정으로 바꾸지 않는다 — 사람 Director 에 묶인 vCenter 면 아래 readDirector({ demoOnly }) 가 접속 전에 403(데모 판본 규칙 · bareosGroups2830 ② H1).
+  //   데모 판본 설정으로 가르면 409 '먼저 묶으세요'(설정 안내)가 나가 데모 계정에 틀린 조치를 말한다.
   const si = siteInfo(vcenterId, effectiveSettings());
   if (!si.site || !si.view) return res.status(409).json({ ok: false, reason: '이 vCenter 가 어느 법인 Director 에도 묶여 있지 않습니다 — 설정 › 백업 › Bareos 백업 서버 › Director 에서 먼저 묶으세요.' });
   try {

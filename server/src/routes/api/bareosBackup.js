@@ -60,6 +60,7 @@ import { isSshAuthError, isSshHostKeyError } from '../../proxy/sshExec.js';
 import { tryLockJob, unlockJob, tryHoldNames, releaseNames, heldRestoreNames, restoreNameKey } from '../../bareos/jobLocks.js';
 import { jobPolicyResolver, policyRev } from '../../bareos/policy.js';
 import { listGroups, groupsLoadError, groupsRev } from '../../bareos/groups.js';
+import { demoDirectorSettings, ownerDirectorId, directorIdSet } from '../../bareos/demoView.js';   // 보안 잔여 11-27 G7: 데모 계정의 Bareos 판본 = 데모 Director 만
 import { getMarks, marksUnreadable, marksRev } from '../../veeam/backupMarks.js';
 import { registryHosts, vcHostOf } from '../../bareos/vcHost.js';
 import { scopeSig } from '../../util/scopeSig.js';
@@ -287,6 +288,32 @@ function scopedJobs(user) {
  *   다른 역할은 바꾸지 않는다.
  */
 export const bareosJobShownTo = (user, j) => !isDemoGuest(user) || j?.demo === true;
+/**
+ * 보안 잔여 11-27 G7(화면 관찰 — 재현: 데모 계정 화면에 사람이 등록한 Director 'bd-realq' 가 목록 칩 · 백업 그룹 법인 선택 · 복원 탭에 보였다):
+ *   이 사용자에게 쓰는 Bareos 설정. 데모 계정은 **데모 Director 만**(bareos/demoView.js — 데모 모드가 아니면 Director · 법인 매핑 0개, 뺀 수는 omitted).
+ *   다른 역할은 effectiveSettings 그대로(omitted 0 · demoView false). 모든 Bareos 조회 GET 이 이 함수 하나로 설정을 받는다(목록 · 그룹 · 진행 현황 · 재해 복구 · 검증).
+ *   full = 거르기 전 설정(뺀 수를 범위 안에서 세는 용도 — 내부 전용 · 비밀번호 포함이라 응답에 싣지 않는다).
+ * @returns {{ settings: object, full: object, omitted: { directors: number, sites: number }, demoView: boolean }}
+ */
+export function bareosSettingsFor(user) {
+  const settings = effectiveSettings();
+  if (!isDemoGuest(user)) return { settings, full: settings, omitted: { directors: 0, sites: 0 }, demoView: false };
+  return { ...demoDirectorSettings(settings, isDemoActive()), full: settings, demoView: true };
+}
+/**
+ * G7: 기록(그룹 · 재해 복구 회차 · 복원 검증 회차)이 이 판본에 보이는가 — 데모 판본이면 보이는 Director(bareosSettingsFor 의 settings)의 것만, 그 밖은 모두.
+ * @returns {(x: object) => boolean}
+ */
+export function bareosRecordShown(view) {
+  if (!view?.demoView) return () => true;
+  const ids = directorIdSet(view.settings);
+  return (x) => ids.has(ownerDirectorId(x, view.settings));
+}
+/** G7: 응답에 붙이는 데모 판본 표지 — 뺀 수가 하나라도 있을 때만(다른 역할 · 뺀 것 없음은 빈 객체). */
+export const demoMaskedFields = (counts) => {
+  const m = Object.fromEntries(Object.entries(counts || {}).filter(([, n]) => Number.isInteger(n) && n > 0));
+  return Object.keys(m).length ? { demoOnly: true, demoMasked: m } : {};
+};
 /** 대상의 포탈 계정 칸(만든 사람 · 실행 · 취소 · 복원을 보낸 사람) — 원장 머리말(bareos/registry.js)의 by 는 모두 포탈 계정이다. */
 const BAREOS_JOB_ACCOUNT_KEYS = ['createdBy', 'by'];
 
@@ -480,7 +507,8 @@ function bareosListKey(req) {
 }
 
 function bareosListView(req) {
-  const settings = effectiveSettings();
+  const view = bareosSettingsFor(req.user);   // G7: 데모 계정은 데모 Director 만(Director · 매핑 · 그룹 · 폴러 상태)
+  const { settings, demoView } = view;
   const demo = isDemoActive();
   const { jobs: inScopeJobs, omitted, scoped } = scopedJobs(req.user);
   const jobs = inScopeJobs.filter((j) => bareosJobShownTo(req.user, j));
@@ -495,7 +523,8 @@ function bareosListView(req) {
   // v2.840 '적용 정책' 한 줄(정책 수집본 · 그룹 · 표시 — Director 에 접속하지 않는다). 그룹 · 수집본을 못 읽으면 그 칸은 모름으로(행은 그대로).
   let resolve = null;
   try {
-    const groups = groupsLoadError() ? null : listGroups();
+    const shownGroup = bareosRecordShown(view);
+    const groups = groupsLoadError() ? null : listGroups().filter(shownGroup);
     if (groups) resolve = jobPolicyResolver({ settings, groups });
   } catch { resolve = null; }
   const marksBad = (() => { try { return marksUnreadable(); } catch { return true; } })();
@@ -524,17 +553,19 @@ function bareosListView(req) {
       poll: (showAddr ? rawPoller.directors?.[d.id] : maskErr(rawPoller.directors?.[d.id])) || null, authStopped: authStopFor(d, demo, showAddr),
     };
   }).filter((d) => !scoped || d.vcenters.length || d.jobs);   // 범위 계정에는 자기 vCenter 의 법인만
-  const poller = scoped ? scopedPoller(rawPoller, new Set(directors.map((d) => d.id))) : (showAddr ? rawPoller : maskedPoller(rawPoller));
+  // G7: 데모 판본의 폴러 상태도 보이는 Director 만(범위 계정과 같은 함수 — 사람 Director 의 이름 · 실패 칩 · 합계 오류 문구를 싣지 않는다)
+  const poller = scoped || demoView ? scopedPoller(rawPoller, new Set(directors.map((d) => d.id))) : (showAddr ? rawPoller : maskedPoller(rawPoller));
   return {
     demo,
-    configured: demo || anyDirectorConfigured(loadSettings()),
+    configured: demo || (!demoView && anyDirectorConfigured(loadSettings())),   // G7: 데모 판본은 보이는 Director 로(데모 모드가 아니면 0개)
     directors,
     defaults: { level: settings.defaults.level, pollIntervalSec: settings.defaults.pollIntervalSec },
     sitesCount: mapped.length,   // v2.822(S5): 범위 계정에는 보이는 vCenter 의 매핑 수만
     mappedVcenters: mapped,
     jobs: views,
     ...(scoped ? { scoped: true, omittedOutOfScope: omitted } : {}),
-    ...(demoHidden ? { demoOnly: true, demoMasked: { jobs: demoHidden } } : {}),
+    // G7: 뺀 Director 수(화면 머리 줄이 '표시하지 않습니다' 로) — 범위 계정이면 범위 안 법인의 Director 만 센다(범위 밖 수는 흘리지 않는다)
+    ...demoMaskedFields({ jobs: demoHidden, directors: demoView ? view.full.directors.filter((d) => !scoped || view.full.sites.some((x) => x.directorId === d.id && visibleSite(x))).length - directors.length : 0 }),
     poller,
     relayLimits: relayLimits(),   // v2.824 엣지 대행 Director 의 화면 시한(서버 대기 시간 — 숫자를 화면에 박지 않는다)
     cancelWaitMs: CANCEL_WAIT_MS,   // v2.867 '멈추지 않음' 기준(화면 문구 — 숫자를 박지 않는다)
@@ -867,8 +898,8 @@ api.get('/tools/bareos-backup/vm-candidates', adminOnly, (req, res) => {
   if (!vcenterId) return res.status(400).json({ ok: false, reason: 'vCenter 를 고르세요.' });
   const a = bareosAccess(req.user, vcenterId, { write: false });
   if (a) return res.status(404).json({ ok: false, reason: 'vCenter 를 찾을 수 없습니다.' });
-  const settings = effectiveSettings();
-  const registered = new Set(listJobs().filter((j) => j.vcenterId === vcenterId).map((j) => j.vmId));
+  const { settings } = bareosSettingsFor(req.user);   // G7: 데모 계정은 데모 Director 매핑만(아니면 '묶이지 않음')
+  const registered = new Set(listJobs().filter((j) => j.vcenterId === vcenterId && bareosJobShownTo(req.user, j)).map((j) => j.vmId));
   const all = (store.get()?.vms || []).filter((v) => String(v.vcenterId) === vcenterId);
   const rows = all.slice().sort((x, y) => String(x.name).localeCompare(String(y.name))).slice(0, MAX_CANDIDATES).map((v) => {
     const el = eligibility(v, settings);
@@ -1454,11 +1485,11 @@ api.get('/tools/bareos-backup/dr/check', adminOnly, (req, res) => {
   if (!vcenterId) return res.status(400).json({ ok: false, reason: '법인(vCenter)을 고르세요.' });
   if (bareosAccess(req.user, vcenterId, { write: false }) === 404) return res.status(404).json({ ok: false, reason: '그 vCenter 를 찾을 수 없습니다.' });
   { const le = registryLoadError(); if (le) return res.status(503).json({ ok: false, code: 'registry-unreadable', reason: `백업 대상 원장을 읽지 못했습니다(${unreadableNote(le, { short: true })} · 서비스 점검에서 확인).` }); }
-  const settings = effectiveSettings();
+  const { settings } = bareosSettingsFor(req.user);   // G7: 데모 계정은 데모 Director 만 · 대상은 목록과 같은 판정
   const site = settings.sites.find((x) => String(x.vcenterId) === vcenterId) || null;
   const director = site?.directorId ? directorById(site.directorId, settings) : null;
   const dirPoll = director ? (pollerStatus().directors || {})[director.id] || null : null;
-  const view = drCheckView({ vcenterId, snapshot: store.get(), jobs: listJobs(), site, director, dirPoll, lastOkOf, registryHost: registryHosts().get(vcenterId) || '' });
+  const view = drCheckView({ vcenterId, snapshot: store.get(), jobs: listJobs().filter((j) => bareosJobShownTo(req.user, j)), site, director, dirPoll, lastOkOf, registryHost: registryHosts().get(vcenterId) || '' });
   // 범위 · 데모 계정에는 Director 접속 정보를 가리는 기존 규칙과 같게 — 사이트 매핑의 INI 경로 · 주소는 전체 범위만
   //   버그 점검 B2-01 · B4-04(재현): 'warn'(매핑 주소 ≠ 포탈 등록 주소 — 다시 설치한 vCenter 의 전형)도 값을 실었다 → bad 가 아니면 모두 가리고 warn 은 사실만
   if (scopedVcenterIds(req.user, store.get()) || isDemoGuest(req.user)) {
@@ -1555,8 +1586,10 @@ api.get('/tools/bareos-backup/dr/runs', adminOnly, (req, res) => {
   if (vc && allowed && !allowed.has(vc)) return res.status(404).json({ ok: false, reason: '그 vCenter 를 찾을 수 없습니다.' });
   const v = drRunsView(allowed);
   // writable — 조회는 되지만 쓰기 범위 밖인 회차는 화면이 멈추기 · 계속 버튼을 잠근다(집행은 drRunAccess 403 · v2.733 관례 · 버그 점검 B2 참고)
-  const list = (vc ? v.runs.filter((r) => r.vcenterId === vc) : v.runs).map((r) => ({ ...r, writable: bareosAccess(req.user, r.vcenterId, { write: true }) === 0 }));
-  res.json({ ok: true, runs: demoAccountView(req.user, list, ['by']) });   // 보안 잔여 11-27 L7(S-2): 회차를 시작한 포탈 계정은 데모 계정에 싣지 않는다
+  const all = vc ? v.runs.filter((r) => r.vcenterId === vc) : v.runs;
+  const shown = bareosRecordShown(bareosSettingsFor(req.user));   // G7: 데모 계정은 데모 Director 의 회차만(뺀 수)
+  const list = all.filter(shown).map((r) => ({ ...r, writable: bareosAccess(req.user, r.vcenterId, { write: true }) === 0 }));
+  res.json({ ok: true, runs: demoAccountView(req.user, list, ['by']), ...demoMaskedFields({ runs: all.length - list.length }) });   // 보안 잔여 11-27 L7(S-2): 회차를 시작한 포탈 계정은 데모 계정에 싣지 않는다
 });
 
 /** 멈춤 · 계속 — 그 회차의 vCenter 쓰기 범위(조회 밖 404 · 쓰기 밖 403). 계속은 본인 OTP(다음 단계 복원을 보낸다). */
@@ -1688,21 +1721,24 @@ api.get('/tools/bareos-backup/rehearsal', adminOnly, (req, res) => {
   { const le = registryLoadError(); if (le) return res.status(503).json({ ok: false, code: 'registry-unreadable', reason: `백업 대상 원장을 읽지 못해 검증 결과를 보여 줄 수 없습니다(${unreadableNote(le, { short: true })} · 서비스 점검에서 확인).` }); }
   const allowed = scopedVcenterIds(req.user, store.get());
   const st = rehearsalStatus();
+  const shownRun = bareosRecordShown(bareosSettingsFor(req.user));   // G7: 데모 계정은 데모 Director 의 회차 · 주차 기록만 · 결과는 목록과 같은 대상만
   const results = [];
   for (const j of listJobs()) {
     if (allowed && !allowed.has(j.vcenterId)) continue;
+    if (!bareosJobShownTo(req.user, j)) continue;
     for (const r of j.restores || []) if (r.verify && !r.dr) results.push({ jobId: j.id, vmName: j.vmName, vcenterId: j.vcenterId, directorId: jobDir(j), rid: r.jobid, at: r.at ?? null, state: r.state, name: r.target?.name || '', finish: r.finish || null, run: r.rehearsal || '' });
   }
   results.sort((a, b) => (b.at || 0) - (a.at || 0));
   // 반증 F1(재현): Director 하나에 vCenter 가 여럿이면 회차 항목 · 정책 데이터스토어에 범위 밖 vCenter 의 VM 이름 · 사유 · DS 이름이 실렸다 —
   //   범위 계정에는 회차 항목을 자기 vCenter 대상만 · 정책 DS 는 자기 vCenter 만 · 저장한 계정은 싣지 않는다(restore-points 와 같은 규칙)
-  const allJobs = listJobs();
+  const allJobs = listJobs().filter((j) => bareosJobShownTo(req.user, j));
   const vcOfJob = new Map(allJobs.map((j) => [j.id, j.vcenterId]));
   const visDirs = allowed ? new Set(allJobs.filter((j) => allowed.has(j.vcenterId)).map(jobDir)) : null;
   const policy = allowed
     ? { ...st.policy, savedBy: '', datastores: Object.fromEntries(Object.entries(st.policy.datastores || {}).filter(([vc]) => allowed.has(vc))) }
     : isAdminDetailUser(req.user) ? st.policy : { ...st.policy, savedBy: '' };   // v2.901(점검 S3): 데모 계정에는 계정명을 싣지 않는다
-  const runs = st.runs.filter((x) => !visDirs || visDirs.has(x.directorId))   // v2.874 B4-03: 상태가 이미 Director 마다 RUNS_PER_DIR 건 — 여기서 전 법인 공용으로 다시 자르지 않는다
+  const scopedRuns = st.runs.filter((x) => !visDirs || visDirs.has(x.directorId));   // v2.874 B4-03: 상태가 이미 Director 마다 RUNS_PER_DIR 건 — 여기서 전 법인 공용으로 다시 자르지 않는다
+  const runs = scopedRuns.filter(shownRun)
     .map((x) => (allowed ? { ...x, items: (x.items || []).filter((it) => allowed.has(vcOfJob.get(it.jobId))) } : x));
   // v2.863 정책 화면의 vCenter 별 데이터스토어 칸 — 활성 대상이 있는 vCenter(정책 편집은 전체 범위 전용이라 범위 계정에는 싣지 않는다)
   let vcenters;
@@ -1716,7 +1752,8 @@ api.get('/tools/bareos-backup/rehearsal', adminOnly, (req, res) => {
     ok: true, policy, loadError: st.loadError, loadReadError: !!st.loadReadError, fullScope: !allowed,
     ...(vcenters ? { vcenters } : {}),
     runs, results: results.slice(0, 100),
-    weeks: Object.fromEntries(Object.entries(st.weeks).filter(([k]) => !visDirs || visDirs.has(k))),   // 법인별 마지막 회차 날짜(포탈 시각)
+    weeks: Object.fromEntries(Object.entries(st.weeks).filter(([k]) => (!visDirs || visDirs.has(k)) && shownRun({ directorId: k }))),   // 법인별 마지막 회차 날짜(포탈 시각)
+    ...demoMaskedFields({ runs: scopedRuns.length - runs.length }),
   });
 });
 api.put('/tools/bareos-backup/rehearsal', adminOnly, fullScopeOnly, fullWriteOnly, (req, res) => {

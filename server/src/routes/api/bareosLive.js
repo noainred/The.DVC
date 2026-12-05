@@ -6,8 +6,8 @@ import { requireRole } from '../../auth/auth.js';
 import { isDemoGuest, isAdminDetailUser, demoAccountView } from '../../auth/demoGuest.js';
 import { scopedVcenterIds, writeScopedVcenterIds } from '../../auth/scope.js';
 import { store } from '../../store.js';
-import { bareosAccess, bareosJobShownTo } from './bareosBackup.js';
-import { effectiveSettings, isDemoActive } from '../../bareos/service.js';
+import { bareosAccess, bareosJobShownTo, bareosSettingsFor, bareosRecordShown, demoMaskedFields } from './bareosBackup.js';
+import { isDemoActive } from '../../bareos/service.js';
 import { directorById, directorConn, settingsRev } from '../../bareos/settings.js';
 import { jobDigests, registryLoadError, registryRev } from '../../bareos/registry.js';
 import { listGroups, groupsRev } from '../../bareos/groups.js';
@@ -232,7 +232,9 @@ export function registerBareosLive(api) {
     // 진단 원문(FD·Director 상태 앞 4KB)은 전체 범위 관리자만 — VM 이름·파일 경로가 보일 수 있다(데모 계정은 isAdminDetailUser 가 거른다)
     const diag = !scopedVcenterIds(req.user, snap) && isAdminDetailUser(req.user);
     return memoJson(req, res, 'bareos-live', async () => {
-      const settings = effectiveSettings();
+      // 보안 잔여 11-27 G7(화면 관찰): 데모 계정은 데모 Director 의 법인만(뺀 수) · 그룹도 보이는 Director 의 것만 — 사람 Director 의 이름 · 상태 · 그룹 이름을 싣지 않는다
+      const view = bareosSettingsFor(req.user);
+      const { settings } = view;
       const now = Date.now();
       const sites = settings.sites.filter((s) => bareosAccess(req.user, s.vcenterId, { write: false }) === 0);
       const allow = new Set(sites.map((s) => s.vcenterId));
@@ -240,7 +242,7 @@ export function registerBareosLive(api) {
       const digests = jobDigests().filter((j) => allow.has(j.vcenterId) && bareosJobShownTo(req.user, j));
       const vms = new Map((snap?.vms || []).filter((v) => allow.has(v.vcenterId)).map((v) => [v.id, v]));
       const groupOf = new Map();
-      const groups = listGroups().filter((g) => allow.has(g.vcenterId));
+      const groups = listGroups().filter((g) => allow.has(g.vcenterId)).filter(bareosRecordShown(view));
       for (const g of groups) for (const id of g.vmIds) groupOf.set(id, g.name);
       const vcName = new Map((snap?.vcenters || []).map((v) => [v.id, v.name || v.id]));
       // 보안 잔여 11-27 L7(반증 1회차 S-2): 실행 행 · 취소 · 그룹 회차 중단의 by(요청한 포탈 계정)는 데모 계정에 싣지 않는다(캐시 열쇠 g)
@@ -250,6 +252,7 @@ export function registerBareosLive(api) {
       const sum = (k) => corps.reduce((a, c) => a + (c.resultsKnown === false ? 0 : (c.today[k] || 0)), 0);   // 52회차 F2: 결과를 모르는 법인은 더하지 않고 따로 센다
       return {
         ok: true, now, liveMs: LIVE_MS, idleMs: LIVE_IDLE_MS, demo: isDemoActive(), registryLoadError: !!registryLoadError(), registryReadError: !!registryLoadError()?.readError,
+        ...demoMaskedFields({ corps: view.demoView ? view.full.sites.filter((s) => bareosAccess(req.user, s.vcenterId, { write: false }) === 0).length - sites.length : 0 }),   // G7: 뺀 법인(사람 Director 매핑) 수 — 데모 판본 · 범위 안만
         relayLimits: relayLimits(),   // v2.858 실행 중 상세가 로그를 읽을 때 엣지 대행 Director 의 화면 시한(숫자를 화면에 박지 않는다)
         cancelWaitMs: CANCEL_WAIT_MS,  // v2.867 '멈추지 않음' 기준(화면 문구 — 숫자를 박지 않는다)
         totals: {
