@@ -10,7 +10,7 @@
  *    지원 종료일은 포탈 시각(now)으로 견준다.
  */
 import { CHECKS, checkById, checksFor } from './catalog.js';
-import { linuxEol, windowsEol, eolEndMs, LIFECYCLE_SOURCE } from './lifecycle.js';
+import { linuxEolSourced, windowsEolSourced, eolEndMs } from './lifecycle.js';
 import { numOrNull } from '../util/numOrNull.js';
 
 export const RESULTS = Object.freeze(['pass', 'fail', 'na', 'unread', 'exception']);
@@ -36,12 +36,36 @@ function ageJudge(f, labelWhat) {
   const days = Math.floor((now - last) / 86_400);
   return days <= PATCH_MAX_DAYS ? P(`${days}일 전(대상 시계)`) : F(`${days}일 전(대상 시계) · 기준 ${PATCH_MAX_DAYS}일`);
 }
-function eolJudge(found, label, now) {
-  if (!found) return U(`수명 표에 없는 판(${label || '모름'})`);
-  const end = eolEndMs(found.eol);
+/**
+ * v3.79: ctx.lifecycle = 보안 자료 꾸러미의 수명 표(lifecycle.js normLifecycleTable 결과 — 보안 서비스가 다시 검사한 것). 있으면 그 표를 먼저,
+ *   없는 판만 내장 표로 본다. **어느 표로 판정했는지는 `life`({ src: 'bundle'|'builtin'|null, hash: 그때 꾸러미 표의 표 해시(tableHash — 판 · 라벨 제외)|null })** 에 남긴다 —
+ *   읽은 값(observed)에 꾸러미 판 번호를 넣지 않는다(판이 매일 바뀌어 '실패한 대상의 읽은 값' 이 판마다 쪼개졌다 · 점검 A5-04).
+ *   화면은 '읽는 방법' 줄에 표를 밝힌다(lifecycle.js lifeBasisText — 보안 서비스 target · check 보기).
+ * 같은 빌드의 판이 여럿(eolMax — 점검 A5-03)이면 후보가 모두 같은 쪽일 때만 판정한다: 모두 지원 중 → 통과 · 모두 끝남 → 실패 · 그 밖 → 못 읽음.
+ */
+function eolJudge(found, label, now, life = null) {
+  const basis = { src: found ? found.src : null, hash: life?.ok ? life.tableHash : null };   // 표 해시 — 판만 바뀐 꾸러미로 행을 다시 쓰지 않게(반증 O1)
+  if (!found) return { ...U(`수명 표에 없는 판(${label || '모름'})`), life: basis };
+  if (found.eolMax) {
+    const txt = `${found.name} · 지원 종료 ${found.eol}~${found.eolMax}(같은 빌드의 판 여럿)`;
+    if (now < eolEndMs(found.eol)) return { ...P(txt), life: basis };
+    if (now >= eolEndMs(found.eolMax)) return { ...F(`${txt}(모두 지남)`), life: basis };
+    return { ...U(`같은 빌드의 판이 여럿이고 일부만 지원이 끝났습니다(${found.name} · ${found.eol}~${found.eolMax}) — 판을 가를 수 없음`), life: basis };
+  }
   const txt = `${found.name} · 지원 종료 ${found.eol}`;
-  return now < end ? P(txt) : F(`${txt}(지남)`);
+  return { ...(now < eolEndMs(found.eol) ? P(txt) : F(`${txt}(지남)`)), life: basis };
 }
+/**
+ * 수명 표로 판정하는 항목과 그 판정에 쓰는 읽은 칸 — 보안 서비스가 이 칸을 판정과 함께 저장해 두었다가(`f`) 수명 표가 바뀌면 **다시 판정**한다
+ * (rejudgeLifecycle — 점검 A5-02: 표가 바뀌어도 저장된 판정이 예전 표 그대로였다 · 주기 점검은 기본 꺼짐이라 무기한 이어질 수 있었다).
+ */
+export const LIFE_CHECKS = Object.freeze({ 'L-PT-02': Object.freeze(['id', 'version']), 'W-PT-02': Object.freeze(['build', 'producttype']) });
+const lifeFieldsOf = (id, f) => {
+  const keys = LIFE_CHECKS[id];
+  const out = {};
+  for (const k of keys) { if (f && Object.hasOwn(f, k) && typeof f[k] === 'string') out[k] = f[k].slice(0, 64); }
+  return out;
+};
 
 /** 항목별 판정 함수 — 키는 catalog 의 항목 번호와 같아야 한다(시험이 대조). */
 export const JUDGES = Object.freeze({
@@ -96,7 +120,7 @@ export const JUDGES = Object.freeze({
     return bad.length ? F(`듣는 포트: ${bad.join(', ')}`) : P('23 · 21 · 512 · 513 · 514 듣지 않음');
   },
   'L-PT-01': (f) => ageJudge(f, '마지막 갱신 시각'),
-  'L-PT-02': (f, ctx) => eolJudge(linuxEol(f.id, f.version, ctx.linuxTable), `${f.id || '?'} ${f.version || '?'}`, ctx.now),
+  'L-PT-02': (f, ctx) => eolJudge(linuxEolSourced(f.id, f.version, ctx.lifecycle, ctx.linuxTable), `${f.id || '?'} ${f.version || '?'}`, ctx.now, ctx.lifecycle),
 
   'W-AC-01': (f) => {
     const d = intOf(f.disabled);
@@ -140,7 +164,7 @@ export const JUDGES = Object.freeze({
   'W-PT-01': (f) => (String(f.last || '').trim() === '' && intOf(f.now) != null ? U('설치일이 있는 업데이트가 없음') : ageJudge(f, '최근 업데이트 설치일')),
   'W-PT-02': (f, ctx) => {
     if (intOf(f.producttype) === 1) return U('클라이언트 판 — 수명 표에 없음');
-    return eolJudge(windowsEol(f.build, f.producttype, ctx.windowsTable), `빌드 ${f.build || '?'}`, ctx.now);
+    return eolJudge(windowsEolSourced(f.build, f.producttype, ctx.lifecycle, ctx.windowsTable), `빌드 ${f.build || '?'}`, ctx.now, ctx.lifecycle);
   },
   'W-AV-01': (f) => {
     const mode = String(f.mode || '').trim();
@@ -154,7 +178,7 @@ export const JUDGES = Object.freeze({
 /**
  * 해석된 출력(parse.js) → 항목 판정 목록. 출력에 없는 항목은 '못 읽음 · 출력에 없음'.
  * @param {ReturnType<import('./parse.js').parseOutput>} parsed  ok 인 것만
- * @param {{ os:'linux'|'windows', now:number, exceptions?:Map<string,{until:number, reason:string}>, linuxTable?, windowsTable? }} ctx
+ * @param {{ os:'linux'|'windows', now:number, exceptions?:Map<string,{until:number, reason:string}>, linuxTable?, windowsTable?, lifecycle? }} ctx  lifecycle = 꾸러미 수명 표(v3.79)
  */
 export function judgeTarget(parsed, ctx) {
   const now = Number(ctx.now);
@@ -166,10 +190,32 @@ export function judgeTarget(parsed, ctx) {
     else if (it.error) r = U(ERROR_TEXT[it.error] || '못 읽음');
     else {
       try { r = JUDGES[c.id](it.fields, { ...ctx, now }); } catch { r = U('판정 실패'); }
+      if (Object.hasOwn(LIFE_CHECKS, c.id)) r = { ...r, fields: lifeFieldsOf(c.id, it.fields) };   // 표가 바뀌면 다시 판정하려고(저장은 보안 서비스)
     }
     return { id: c.id, ...r };
   });
   return ctx.exceptions ? applyExceptions(raw, ctx.exceptions, now) : raw;
+}
+
+/**
+ * 수명 표가 바뀐 뒤 — 저장된 읽은 칸(fields)이 있는 수명 항목만 **지금 표로 다시 판정**한다(판정 코어 하나 — JUDGES 를 그대로 부른다).
+ * 시각은 그 판정의 시각(ctx.now = 행의 수집 시각) — 표만 바꾼 재판정이다. 읽은 칸이 없는 항목(v3.78 저장분 · 못 읽음)은 그대로 둔다.
+ * @param {Array} items  원래 결과(예외를 얹기 전 — 보안 서비스 toRaw)
+ * @returns {{ items: Array, changed: boolean }}
+ */
+export function rejudgeLifecycle(items, ctx) {
+  let changed = false;
+  const now = Number(ctx.now);
+  const out = items.map((it) => {
+    if (!Object.hasOwn(LIFE_CHECKS, it.id) || !it.fields || typeof it.fields !== 'object' || it.underlying) return it;
+    let r;
+    try { r = JUDGES[it.id](it.fields, { ...ctx, now }); } catch { r = U('판정 실패'); }
+    const next = { id: it.id, ...r, fields: lifeFieldsOf(it.id, it.fields) };
+    if (next.result !== it.result || (next.observed ?? null) !== (it.observed ?? null) || (next.reason || null) !== (it.reason || null)
+      || (next.life?.src ?? null) !== (it.life?.src ?? null) || (next.life?.hash ?? null) !== (it.life?.hash ?? null)) changed = true;
+    return next;
+  });
+  return { items: out, changed };
 }
 
 /**
@@ -184,10 +230,10 @@ export function applyExceptions(items, exceptions, now) {
   const ex = exceptions || new Map();
   const t = Number(now);
   return items.map((it0) => {
-    const it = it0.underlying ? { id: it0.id, result: it0.underlying, observed: it0.observed, ...(it0.reason ? { reason: it0.reason } : {}) } : it0;
+    const it = it0.underlying ? { id: it0.id, result: it0.underlying, observed: it0.observed, ...(it0.reason ? { reason: it0.reason } : {}), ...(it0.life ? { life: it0.life } : {}) } : it0;
     const e = ex.get(it.id);
     if (e && Number(e.until) > t && (it.result === 'fail' || it.result === 'pass')) {
-      return { id: it.id, result: 'exception', observed: it.observed, underlying: it.result, exceptionUntil: Number(e.until), exceptionReason: String(e.reason || '').slice(0, 200) };
+      return { id: it.id, result: 'exception', observed: it.observed, underlying: it.result, exceptionUntil: Number(e.until), exceptionReason: String(e.reason || '').slice(0, 200), ...(it.life ? { life: it.life } : {}) };
     }
     return it;
   });
@@ -215,6 +261,4 @@ export function summarize(items, { admin = null } = {}) {
   return { ...n, total: items.length, applicable, judged, score, scoreState, highFail };
 }
 
-/** 판정 근거에 싣는 수명 표 출처 — 화면이 '내장 표(기억 기준)' 를 밝힌다. */
-export const lifecycleSource = () => LIFECYCLE_SOURCE;
 export const ALL_CHECK_IDS = Object.freeze(CHECKS.map((c) => c.id));
