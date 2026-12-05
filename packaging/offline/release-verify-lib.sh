@@ -269,6 +269,9 @@ vp_root_env_policy() {
 
 # vp_as_user <계정> 명령… — 권한을 그 계정으로 내린 뒤 실행한다(runuser → setpriv). 터미널이면 새 pty 를 만든다
 #   (낮은 권한 프로세스가 root 의 터미널에 입력을 밀어 넣지 못하게 — runuser --pty). 내릴 수 없으면 실행하지 않는다.
+#   환경(SECRETS_KEY 포함)은 그대로 넘기고 명령줄에 싣지 않는다. sudo 로 내리지 않는 이유(보안 잔여 11-27 G2 후속 — 실측): sudo 는 --preserve-env=목록 · VAR=값 인자를
+#   기록 줄의 ENV= · COMMAND= 에 평문으로 남긴다(/var/log/secure · journald). runuser 는 PAM 세션 줄만 · setpriv 는 아무것도 남기지 않는다.
+#   otp-enroll.sh · user-admin.sh 에 글자 그대로 같은 사본이 있다(시험 secResidual1127G2Sudo 가 대조 — 고칠 때는 셋을 함께).
 vp_as_user() {
   local u="$1"; shift
   if command -v runuser >/dev/null 2>&1; then

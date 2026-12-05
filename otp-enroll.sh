@@ -14,7 +14,7 @@
 # 이 스크립트는 다음을 자동으로 처리한다:
 #   · 번들 Node 런타임 경로(<prefix>/runtime/node/bin/node) 탐색 — 시스템 node 폴백
 #   · CONFIG_DIR 결정(환경변수 → portal.env → 기본 /etc/vmware-portal → 앱 내부 config)
-#   · 서비스 계정으로 강등 실행(root 로 실행 시) — users.json 이 root 소유가 되어
+#   · 서비스 계정으로 강등 실행(root 로 실행 시 — runuser → setpriv, sudo 아님) — users.json 이 root 소유가 되어
 #     이후 포탈이 사용자 정보를 저장하지 못하는 사고를 방지
 # ─────────────────────────────────────────────────────────────────────────────
 set -euo pipefail
@@ -79,6 +79,36 @@ vp_env_key_value() {
   return 0
 }
 
+# vp_as_user <계정> 명령… — packaging/offline/release-verify-lib.sh 의 같은 이름 함수와 글자 그대로 같은 사본이다(이 파일은 그 라이브러리를 읽을 수 없다 —
+#   시험 secResidual1127G2Sudo 가 세 사본을 대조한다). 보안 잔여 11-27 G2 후속: root 분기의 권한 내림은 sudo 가 아니라 이것으로 한다(아래 4) 설명).
+vp_as_user() {
+  local u="$1"; shift
+  if command -v runuser >/dev/null 2>&1; then
+    local pty=()
+    if [[ -t 0 && -t 1 ]] && runuser --help 2>&1 | grep -q -- '--pty'; then pty=(--pty); fi
+    runuser -u "$u" "${pty[@]}" -- "$@"
+  elif command -v setpriv >/dev/null 2>&1; then
+    setpriv --reuid="$(id -u "$u")" --regid="$(id -g "$u")" --init-groups -- "$@"
+  else
+    echo "✖ runuser·setpriv 가 없어 '$u' 계정으로 권한을 내릴 수 없습니다 — root 로 앱 트리를 실행하지 않습니다." >&2
+    return 126
+  fi
+}
+
+# vp_env_scrub — 권한을 내리기 전에 root 셸의 export 를 허용 목록(PATH · TERM · LANG · LANGUAGE · LC_* · TZ · SECRETS_KEY)만 남긴다 — sudo 의 env_reset 이
+#   하던 몫이다(runuser · setpriv 는 환경을 그대로 넘긴다: root 셸의 다른 비밀 · NODE_OPTIONS 류가 서비스 계정 프로세스로 가지 않게). 내보낸 함수도 뗀다.
+#   셸 변수는 지우지 않고 export 표시만 뗀다. user-admin.sh 에 글자 그대로 같은 사본이 있다(시험이 대조).
+vp_env_scrub() {
+  local n="" _d="" _f=""
+  while IFS= read -r n; do
+    case "$n" in PATH|TERM|LANG|LANGUAGE|LC_*|TZ|SECRETS_KEY) ;; *) export -n -- "$n" 2>/dev/null || true ;; esac
+  done < <(compgen -e)
+  while read -r _d _f n; do
+    if [[ -n "$n" ]]; then export -nf -- "$n" 2>/dev/null || true; fi
+  done < <(declare -Fx)
+  return 0
+}
+
 # 3) 실행 계정 — root 라면 서비스 계정으로 강등(파일 소유권 보존).
 RUN_USER=""
 if [[ "$(id -u)" -eq 0 ]]; then
@@ -88,15 +118,21 @@ if [[ "$(id -u)" -eq 0 ]]; then
 fi
 
 if [[ -n "$RUN_USER" ]] && id "$RUN_USER" &>/dev/null; then
-  # 보안 잔여 11-27 M3(반증 1회차 M-2): root 로 낮춰 부를 때 portal.env 의 SECRETS_KEY 를 **환경으로** 넘긴다(명령줄 아님 — sudo 로그 · /proc cmdline).
-  #   서비스 계정이 못 읽는 portal.env(root:root)에서도 도구가 봉인된 OTP 키를 열고 새로 봉인하게. 링크 · 일반 파일이 아니면 읽지 않는다(64KB 상한).
+  # 보안 잔여 11-27 M3(반증 1회차 M-2): root 로 낮춰 부를 때 portal.env 의 SECRETS_KEY 를 **환경으로** 넘긴다 — 서비스 계정이 못 읽는 portal.env(root:root)에서도
+  #   도구가 봉인된 OTP 키를 열고 새로 봉인하게. 링크 · 일반 파일이 아니면 읽지 않는다(64KB 상한).
+  # 4) G2 후속(2026-12-05 — 재현): 권한은 sudo 로 내리지 않는다. `sudo --preserve-env=SECRETS_KEY` 는 그 값을 명령줄 env 인자와 같은 경로로 정책 플러그인에 넘겨
+  #   sudo 기록(/var/log/secure · journald — 원격 syslog 면 호스트 밖)에 'ENV=SECRETS_KEY=<값>' 으로 평문을 남긴다(sudo 1.9.15p5 실측 — 예전 주석의 '환경이라 sudo 로그에
+  #   안 남는다' 는 틀렸다). runuser 는 PAM 세션 줄(session opened for user …)만, setpriv 는 아무것도 기록하지 않는다(실측). 키는 명령줄(/proc/<pid>/cmdline)에도
+  #   싣지 않는다 — export 된 채 환경으로만 간다. root 셸의 다른 export 는 vp_env_scrub 이 뗀다.
   if [[ -z "${SECRETS_KEY:-}" && -f "$CONFIG_DIR/portal.env" && ! -L "$CONFIG_DIR/portal.env" ]]; then
     SKEY="$(head -c 65536 -- "$CONFIG_DIR/portal.env" 2>/dev/null | vp_env_key_value SECRETS_KEY || true)"
     if [[ ${#SKEY} -ge 16 ]]; then export SECRETS_KEY="$SKEY"; fi
     unset SKEY
   fi
-  KEEP_ENV=(); if [[ -n "${SECRETS_KEY:-}" ]]; then KEEP_ENV=(--preserve-env=SECRETS_KEY); fi
-  exec sudo -u "$RUN_USER" "${KEEP_ENV[@]}" env CONFIG_DIR="$CONFIG_DIR" SERVICE_NAME="$SERVICE_NAME" OTP_ENROLL_CMD="$CMD_HINT" "$NODE" "$TOOL" "$@"
+  vp_env_scrub
+  rc=0
+  vp_as_user "$RUN_USER" env CONFIG_DIR="$CONFIG_DIR" SERVICE_NAME="$SERVICE_NAME" OTP_ENROLL_CMD="$CMD_HINT" "$NODE" "$TOOL" "$@" || rc=$?
+  exit "$rc"
 fi
 # SERVICE_NAME 도 넘긴다(v2.674) — 도구의 완료 문구가 재시작할 서비스 이름을 이 래퍼가 본 이름 그대로 말하게.
 exec env CONFIG_DIR="$CONFIG_DIR" SERVICE_NAME="$SERVICE_NAME" OTP_ENROLL_CMD="$CMD_HINT" "$NODE" "$TOOL" "$@"

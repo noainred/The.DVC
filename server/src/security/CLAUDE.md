@@ -22,4 +22,6 @@
   + 포탈이 남긴 `secrets-keycheck` 로 같은 키일 때만 새로 봉인. 회귀 `test/secResidual1127TotpSeal.test.js`.
 - 반증 1회차(되돌리지 말 것): 흔적 판정(`encryptionEvidence`)은 users.json 을 **파싱해 시드 칸만** 본다(원문 정규식이면 봉인 모양 표시 이름 한 줄이 평문 설치를 정책 잠금으로 만든다) ·
   root 소유 래퍼가 portal.env 의 SECRETS_KEY 를 **환경으로** 넘긴다(`release-verify-lib.sh vp_launcher_secrets_key` — 명령줄 금지 · `vp_env_key_value` 사본 3개는 글자 동일) ·
+  권한 내림은 runuser → setpriv(`vp_as_user` 사본 3개 글자 동일 · git 소스 래퍼는 root 셸 export 를 `vp_env_scrub` 으로 정리) — **sudo 금지**(G2 후속: `--preserve-env=SECRETS_KEY` 도
+  sudo 기록의 'ENV=SECRETS_KEY=<값>' 으로 /var/log/secure · journald 에 남는다 — 회귀 `secResidual1127G2Sudo`) ·
   봉인 흔적이 있는데 키가 없으면 포탈 · 도구 · 복원 경고 · 자가 점검이 `KEY_LOST_GUIDE`(SECRETS_KEY_LOST=true 재시작)를 싣는다 · '기존 OTP 로그인은 그대로' 는 그 계정 시드를 열 수 있을 때만.

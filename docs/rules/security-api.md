@@ -835,7 +835,8 @@
     HMAC 이 아니라 같은 KDF 강도의 봉인 상수인 이유: 빠른 검증값은 약한 SECRETS_KEY 의 오프라인 대입 비용을 낮춘다. ⚠ 콘솔 도구 모드가 아닌 프로세스는 '포탈' 로 본다 — **키를 쓰는 새 독립 실행 스크립트는 `disallowKeyCreation()` 을 부를 것**.
   - 반증 1회차(재현 3건): M-1 흔적 판정(`encryptionEvidence`)은 users.json 을 **파싱해 시드 칸만** 본다(파싱 못 하면 원문 정규식 — 보수 쪽). 원문 정규식이면 범위 admin 이 자기 표시 이름을
     봉인 모양으로 바꾸기만 해도 정책 파일 없는 평문 설치가 정책 잠금이 됐다. M-2 root 소유 래퍼(`packaging/offline/release-verify-lib.sh vp_launcher_secrets_key` — 링크 · FIFO · 64KB 초과 거절 · 한 번 열기)가
-    root:root portal.env 의 SECRETS_KEY 를 **환경으로** 넘긴다(명령줄 금지 · git 소스 래퍼는 `sudo --preserve-env=SECRETS_KEY` · 해석 사본 `vp_env_key_value` 3벌은 글자 동일 + JS `parseSecretsKey` 와 같은 입력 대조).
+    root:root portal.env 의 SECRETS_KEY 를 **환경으로** 넘긴다(명령줄 금지 · 권한 내림은 runuser → setpriv `vp_as_user` — git 소스 래퍼도 같은 사본 · 해석 사본 `vp_env_key_value` 3벌은 글자 동일 + JS `parseSecretsKey` 와 같은 입력 대조).
+    ⚠ 정정(G2 후속 — 아래 절): 이 줄은 원래 'git 소스 래퍼는 `sudo --preserve-env=SECRETS_KEY`' 를 규칙으로 적었다 — sudo 기록에 키가 평문으로 남는 방식이었다.
     M-3 봉인 흔적이 있는데 키가 없으면 포탈 · 도구 · 복원 예약 경고 · 자가 점검 · 콘솔 메뉴가 `KEY_LOST_GUIDE`(SECRETS_KEY_LOST=true 로 한 번 재시작)를 싣고, 복호 실패 안내는 프로세스 · 키 상태별로 갈린다(`seedOpenFailureHint`).
   - **22회차 D-9 의 '원문 정규식 흔적' 은 사용자가 쓸 수 있는 칸이 있는 파일에서는 권한 경계 문제다**(범위 admin → 전 법인 잠금). users.json 은 파싱으로 고쳤다.
   - 정정: (a) 감사 · 설계 단계의 'openSecretsDeep 는 키 이름과 무관하게 복호한다' 는 틀렸다 — 21회차 M-2 이후 비밀 칸만 연다. (b) 구현 보고의 'portal.env 를 못 읽어도 키 확인 값이 맞으면 진행' 은
@@ -846,6 +847,16 @@
     평문 시드(반증 S-3 · S-7 — 메인 판단) · 웹 사용자 관리에 `otpUnreadable` 표시 없음 · Windows 패키지의 SECRETS_KEY · SECRETS_KEY_LOST 전달 미확인 · 반증 2회차 should 5건(S-A 키 파일 읽기 오류 갈래에
     KEY_LOST_GUIDE 를 싣지 않는다는 시험 없음 · S-B git 소스 래퍼의 링크 portal.env 검사 시험 없음 · S-C Windows 에서 쓸 수 있는 OTP 복구 명령 안내가 사라짐 · S-D 도구가 portal.env 를 못 읽은 상태에도 '키가 없습니다' ·
     S-E 실행 중인 포탈의 실제 환경에서 키를 얻는 설계 제안).
+  - **G2 후속(2026-12-05 — 통합 점검 2차 [6] · [7], 반증 통과 · 재현)**:
+    - **[6] 권한을 sudo 로 내리면 키가 sudo 기록에 남는다**(이 브랜치가 만든 결함 — 107b3e8a): git 소스 래퍼(otp-enroll.sh · user-admin.sh)의 root 분기가 `sudo -u … --preserve-env=SECRETS_KEY` 였다.
+      sudo 는 `--preserve-env=목록` 을 명령줄의 `VAR=값` 과 같은 경로로 정책 플러그인에 넘기고 기록 줄의 `ENV=SECRETS_KEY=<값>` 으로 남긴다(sudo 1.9.15p5 실측 — /var/log/secure · journald ·
+      원격 syslog 면 호스트 밖. 대조: `sudo -E` 는 ENV= 를 남기지 않았다 · Rocky 9 의 1.9.5p2 는 직접 실행하지 않음 — 추정). 주석 셋과 위 규칙 줄의 '환경이라 sudo 로그에 안 남는다' 는 틀렸다
+      (/proc cmdline 에 안 남는다는 것만 맞다). 이제 `vp_as_user`(runuser → setpriv — 라이브러리 · 두 래퍼 글자 같은 사본)로 내리고, 둘 다 환경을 그대로 넘기므로 root 셸 export 는
+      `vp_env_scrub` 이 허용 목록(PATH · TERM · LANG · LANGUAGE · LC_* · TZ · SECRETS_KEY)만 남긴다(sudo env_reset 이 하던 몫). 실측(util-linux 2.39.3 · 가짜 /dev/log · 격리 마운트 이름공간):
+      runuser -u(--login 없음)는 export 된 키를 넘기고 HOME · SHELL · USER · LOGNAME 만 대상 계정 것으로 바꾸며 기록은 PAM 세션 줄(`session opened for user nobody … by (uid=0)`)뿐 ·
+      setpriv 는 환경을 그대로 넘기고 아무것도 기록하지 않는다(HOME 은 root 것 그대로 — 정리 대상). 키는 어느 조상 프로세스 명령줄에도 없다. `--pty`(터미널) 경로는 이 컨테이너가 pty 를
+      만들지 못해 실측하지 못했다(코드 경로는 같다 — 추정). 규칙: **키를 다루는 권한 내림에 sudo 를 쓰지 않는다**(`--preserve-env=…SECRETS_KEY` · sudo 줄의 `SECRETS_KEY=` · `env … SECRETS_KEY=` 는
+      소스 스윕이 막는다). 회귀 `server/test/secResidual1127G2Sudo.test.js`(스윕 · 사본 대조 · 실제 래퍼 실행 · 가짜 /dev/log 기록 — root 전용 두 건은 CI 일반 계정에서 건너뜀 · 변이 10/10).
 
 - **root 로 넘기는 sudo 는 인자 무제한 명령을 허용하지 않는다 — root 소유 인자 검사 래퍼**(보안 잔여 11-27 M-5 — 2026-09-12 감사 M-5 · 2026-11-08 OLD-1 · 사용자 결정 '래퍼로 제한' ·
   `packaging/offline/vmware-portal-firewall-cmd` → `/usr/local/libexec/vmware-portal-firewall-cmd` · 상세 `server/src/hostaccess/CLAUDE.md` '실행 경계' · 회귀 `server/test/secResidual1127FwWrapper.test.js` 16개 · 변이 45 중 44):

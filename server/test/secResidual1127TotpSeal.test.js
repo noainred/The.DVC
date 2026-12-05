@@ -696,7 +696,6 @@ const IS_ROOT = typeof process.getuid === 'function' && process.getuid() === 0;
 const idOf = (flag, who) => { const r = spawnSync('id', [flag, who], { encoding: 'utf8' }); return r.status === 0 ? Number(r.stdout.trim()) : null; };
 const NOBODY = { uid: idOf('-u', 'nobody'), gid: idOf('-g', 'nobody') };
 const HAS_RUNUSER = spawnSync('sh', ['-c', 'command -v runuser'], { encoding: 'utf8' }).status === 0;
-const HAS_SUDO = spawnSync('sh', ['-c', 'command -v sudo'], { encoding: 'utf8' }).status === 0;
 const ROOT_SKIP = !IS_ROOT || NOBODY.uid == null || !HAS_RUNUSER ? '권한 강등 시험 — root + nobody + runuser 가 있을 때만(CI 일반 계정에서는 건너뜀 — 순수 부분은 T28)' : false;
 const bashRun = (script, args = [], opts = {}) => spawnSync('bash', ['-c', script, '_', ...args], { encoding: 'utf8', timeout: 120_000, ...opts });
 
@@ -814,14 +813,13 @@ test('T27b root 래퍼 · git 소스 래퍼(root 직접) — 키는 환경으로
     assert.ok(o, `${kind}: ${r.stdout}${r.stderr}`);
     assert.deepEqual(o, { uid: NOBODY.uid, has: true, key: fpOf(KEY_A), leak: false }, `${kind}: 강등 · 키 전달 · 명령줄 노출 없음`);
   }
-  // git 소스 래퍼를 root 로 직접(root 소유 래퍼 없음 — VP_ROOT_TOOLS_BASE 가 빈 곳) — sudo -u 강등 + --preserve-env
-  if (HAS_SUDO) {
-    for (const sh of ['otp-enroll.sh', 'user-admin.sh']) {
-      const r = spawnSync(path.join(fx.app, sh), ['--list'], { encoding: 'utf8', env: { ...env, CONFIG_DIR: fx.cfg }, cwd: '/', timeout: 60_000, input: '' });
-      const o = fakeOut(r);
-      assert.ok(o, `${sh}: ${r.stdout}${r.stderr}`);
-      assert.deepEqual(o, { uid: NOBODY.uid, has: true, key: fpOf(KEY_A), leak: false }, `${sh}: root 직접 실행도 강등 · 키는 환경으로`);
-    }
+  // git 소스 래퍼를 root 로 직접(root 소유 래퍼 없음 — VP_ROOT_TOOLS_BASE 가 빈 곳) — runuser → setpriv 강등(vp_as_user) + 키는 export 된 환경으로.
+  //   G2 후속(2026-12-05): 예전 판은 sudo -u … --preserve-env=SECRETS_KEY 였다 — sudo 기록에 'ENV=SECRETS_KEY=<값>' 이 남아 바꿨다(기록 감지 시험은 secResidual1127G2Sudo G4).
+  for (const sh of ['otp-enroll.sh', 'user-admin.sh']) {
+    const r = spawnSync(path.join(fx.app, sh), ['--list'], { encoding: 'utf8', env: { ...env, CONFIG_DIR: fx.cfg }, cwd: '/', timeout: 60_000, input: '' });
+    const o = fakeOut(r);
+    assert.ok(o, `${sh}: ${r.stdout}${r.stderr}`);
+    assert.deepEqual(o, { uid: NOBODY.uid, has: true, key: fpOf(KEY_A), leak: false }, `${sh}: root 직접 실행도 강등 · 키는 환경으로`);
   }
   // portal.env 가 링크면 root 가 따라가 읽지 않는다(대상이 root 전용 파일이어도 서비스 계정에 넘기지 않는다)
   const secretFile = path.join(fx.base, 'root-only.env'); fs.writeFileSync(secretFile, `SECRETS_KEY=${KEY_B}\n`, { mode: 0o600 });

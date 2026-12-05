@@ -138,7 +138,7 @@
   - ⚠️ **콘솔 등록 도구(`server/src/tools/otp-enroll.js` + 래퍼 `otp-enroll.sh`)를 없애지 말 것** —
     헤드리스 등록과 '모든 admin이 OTP 분실' 잠금 복구 경로다. 래퍼는 번들 Node 경로·CONFIG_DIR·
     서비스 계정 강등 + portal.env 의 `SECRETS_KEY` 를 환경으로 넘김(보안 잔여 11-27 M3 — 강등된 도구는 root:root portal.env 를 못 읽어 root 로 도는 래퍼가 읽어 넘긴다 ·
-    명령줄 금지)을 처리하므로 문서에서 `node`를 직접 안내하지 말 것(root 실행 시 users.json이
+    명령줄 금지 · 강등은 runuser → setpriv `vp_as_user` — **sudo 금지**: `--preserve-env=SECRETS_KEY` 도 sudo 기록 ENV= 에 평문으로 남는다 · G2 후속 `secResidual1127G2Sudo`)을 처리하므로 문서에서 `node`를 직접 안내하지 말 것(root 실행 시 users.json이
     root 소유가 되어 포탈이 쓰기 불가 — 도구도 root 직접 실행을 거절한다). 기동 시 `warnIfNoOtpAdmin()`이 부재를 경고한다.
     긴급 해제는 `OTP_ROLE_ENFORCE=false`. viewer·데모는 강제 대상이 아니다.
   - v2.723 콘솔 계정 메뉴(`tools/user-admin.js` + `user-admin.sh`, 설치본 `vmware-portal-users`)도 같은 신뢰 경로(`trusted:true`)다 —

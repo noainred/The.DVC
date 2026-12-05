@@ -5,12 +5,15 @@
  *   EnvironmentFile(CONFIG_DIR/portal.env)의 SECRETS_KEY 로 받는데, 래퍼(otp-enroll.sh · user-admin.sh · vmware-portal-otp/users)는 그 값을 넘기지 않는다 —
  *   도구가 키를 모르면 시드를 못 열고, 키 파일을 새로 만들거나 다른 키로 봉인해 **복구하려던 관리자를 잠글** 수 있었다. 그래서 도구가:
  *   ① root 로 직접 실행되면 거절한다(users.json · secrets-key 가 root 소유가 되어 포탈이 읽거나 저장하지 못한다 — 래퍼가 서비스 계정으로 낮춘다)
- *   ② portal.env 에서 SECRETS_KEY 를 **직접** 읽는다(래퍼가 `env SECRETS_KEY=…` 로 넘기면 sudo 로그 · /proc cmdline 에 남는다). 셸 평가 없음 · 64KB 상한.
+ *   ② portal.env 에서 SECRETS_KEY 를 **직접** 읽는다(래퍼가 `env SECRETS_KEY=…` 로 넘기면 /proc cmdline 에 남는다 — 권한을 sudo 로 내리면 명령줄 인자든
+ *      `--preserve-env=SECRETS_KEY` 든 sudo 기록의 COMMAND= · ENV= 에 평문으로 남는다: G2 후속 실측). 셸 평가 없음 · 64KB 상한.
  *   ③ 키를 만들지 않는 도구 모드로 들어간다(disallowKeyCreation) — 암호화 정책의 새 봉인 전에 포탈이 남긴 키 확인 값으로 '같은 키' 를 확인한다.
  *      portal.env 를 못 읽어도(권한) 키 확인 값이 맞으면 된다(포탈이 파일 키를 쓰는 설치) — 맞지 않거나 없으면 새로 봉인하지 않는다(fail-closed).
  *      ⚠ 키가 portal.env 에만 있고 그 파일이 root:root(install.sh 가 RMA sudoers 를 넓힐 때 권하는 소유)면 이 도구는 키가 없다 — 그래서 root 소유 래퍼
  *      (packaging/offline/release-verify-lib.sh vp_launcher_secrets_key)가 root 권한으로 읽어 SECRETS_KEY 를 **환경으로** 넘긴다(반증 1회차 M-2).
- *      git 소스 래퍼(otp-enroll.sh · user-admin.sh)를 root 로 부를 때도 같은 일을 한다(sudo --preserve-env=SECRETS_KEY).
+ *      git 소스 래퍼(otp-enroll.sh · user-admin.sh)를 root 로 부를 때도 같은 일을 한다 — 권한은 runuser → setpriv(vp_as_user)로 내리고 키는 export 된 환경으로만
+ *      넘긴다. ⚠ 정정(보안 잔여 11-27 G2 후속 — 재현): 예전 래퍼는 `sudo --preserve-env=SECRETS_KEY` 였고 이 주석도 그것을 적었다 — sudo 는 그 값을 기록 줄의
+ *      'ENV=SECRETS_KEY=<값>' 으로 /var/log/secure · journald 에 남긴다(sudo 1.9.15p5). runuser 는 PAM 세션 줄만 · setpriv 는 아무것도 남기지 않는다.
  */
 import fs from 'node:fs';
 import path from 'node:path';
