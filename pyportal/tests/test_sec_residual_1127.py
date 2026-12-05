@@ -203,6 +203,32 @@ class InboundCase(ServerCase):
         return getattr(srv, "inbound_drops", {}).get(kind, 0)
 
 
+class KeepAliveLatencyTest(InboundCase):
+    """통합 점검 2회차(성능 축 9번): 응답을 PhaseWriter 가 조각(약 40KB)마다 sendall 하고 stdlib 는 헤더와 본문을 따로 쓴다 —
+    네이글 + 상대의 지연 ACK 로 keep-alive 연결의 응답마다 약 40ms 가 멈췄다(루프백 큰 응답 · MSS 보다 작은 응답은 기준 판부터).
+    처리기가 TCP_NODELAY 를 건다(stdlib disable_nagle_algorithm)."""
+
+    def test_handler_disables_nagle(self):
+        self.assertIs(server_mod.HubHandler.disable_nagle_algorithm, True)
+
+    def test_keepalive_responses_do_not_stall(self):
+        _srv, port = self._server()
+        sock = _open(port)
+        self.addCleanup(sock.close)
+        for path, least in (("/api/meta", 1), ("/app.js", 50_000)):
+            took = []
+            for _ in range(9):
+                t0 = time.monotonic()
+                sock.sendall(f"GET {path} HTTP/1.1\r\nHost: x\r\n\r\n".encode())
+                status, _head, body = _read_response(sock)
+                took.append(time.monotonic() - t0)
+                self.assertIn(" 200 ", status + " ", path)
+                self.assertGreaterEqual(len(body), least, path)
+            took.sort()
+            # 수정 전 중앙값 약 44ms(지연 ACK) · 수정 뒤 1ms 안팎(루프백) — 경계는 넉넉히(부하 걸린 CI)
+            self.assertLess(took[len(took) // 2], 0.02, f"{path} keep-alive 응답 중앙값 {took[len(took) // 2] * 1000:.1f}ms — {[round(t * 1000, 1) for t in took]}")
+
+
 class HeaderDeadlineTest(InboundCase):
     def test_header_drip_is_cut_at_the_header_deadline(self):
         """T1: 0.1초마다 1바이트 — 헤더 시한 0.5초에 응답 없이 끊긴다(소켓 시한 20초와 무관)."""

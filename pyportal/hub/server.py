@@ -87,6 +87,9 @@ class HubHandler(BaseHTTPRequestHandler):
     # keep-alive 유휴 시한(recv 1회 단위 소켓 시한). 이것만으로는 1바이트씩 흘리는 연결이 끊기지 않는다 —
     # 요청 줄·헤더·본문의 전체 시한은 아래 단계 시한(보안 잔여 11-27 L12 — hub/inbound.py)이 맡는다.
     timeout = 20
+    # 통합 점검 2회차(성능): TCP_NODELAY — 응답은 PhaseWriter 조각(약 40KB)마다 · stdlib 는 헤더와 본문을 따로 쓴다.
+    # 네이글이 켜져 있으면 상대의 지연 ACK 를 기다려 keep-alive 응답마다 약 40ms 멈췄다(tests KeepAliveLatencyTest).
+    disable_nagle_algorithm = True
 
     # ---------- 수신 단계 시한(보안 잔여 11-27 L12) ----------
 
