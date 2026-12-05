@@ -582,3 +582,53 @@ test('F10(반증 E 2회차 N3) 판과 지정 시각은 다르다 — 파일의 l
   assert.ok(NM.setNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1a', expectRev: e3.rev }], { nature: 'general', reason: 'r' }, 'fadm', NOW).ok);
   assert.notEqual(revOf(KEY_A), e3.rev);
 });
+
+test('F11(반증 E 3회차) 판 상한은 거절 · 목록과 표지는 한 읽기 · 보존 파일은 지우면 풀림(이름 · 시각) · Summary 지정 수 = 칩 수', async () => {
+  reset();
+  // R-1: 판이 상한에 닿으면 조용히 시각 판으로 떨어지지 않고 거절한다
+  const CAP = 2 ** 52;
+  fs.writeFileSync(FILE, JSON.stringify({ items: [], lastRev: CAP - 2 })); NM._resetNaturesForTest();
+  assert.equal(NM.setNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1a', expectRev: null }], { nature: 'appliance', reason: 'r' }, 'fadm', NOW).ok, true);
+  const e1 = NM.natureLookup().map.get(KEY_A);
+  assert.deepEqual([e1.rev, NM.natureRev(e1)], [CAP - 1, CAP - 1], '상한 바로 아래 판은 그대로 판');
+  const before = fs.readFileSync(FILE, 'utf8');
+  let r = NM.setNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1a', expectRev: e1.rev }], { nature: 'auto' }, 'fadm', NOW);
+  assert.deepEqual([r.ok, r.status, r.code], [false, 409, 'nature-rev-exhausted']);
+  assert.equal(fs.readFileSync(FILE, 'utf8'), before, '거절은 무변경');
+  assert.equal(NM.reviewNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1a', expectRev: e1.rev }], 'kim', NOW).code, 'nature-rev-exhausted');
+  fs.writeFileSync(FILE, JSON.stringify({ items: [{ vcenterId: 'vc-1', uuid: 'uu-vc1a', nature: 'appliance', reason: 'x', at: CAP }] })); NM._resetNaturesForTest();
+  assert.equal(NM.natureLookup().map.size, 0, '상한 밖 시각은 시각이 아니다(판 없는 항목의 판이 상한 밖으로 가지 않게)');
+  // R-2: 라우트는 목록과 표지를 한 번에 읽는다(따로 물으면 그 사이 재읽기가 끼었다)
+  const { stripComments: strip } = await import('./_stripComments.js');
+  for (const f of ['src/routes/api/inventory.js', 'src/routes/api/toolsInfo.js', 'src/routes/api/guestOsNature.js', 'src/routes/admin/opsSettings.js']) {
+    const src = strip(fs.readFileSync(new globalThis.URL(`../${f}`, import.meta.url), 'utf8'));
+    assert.equal(/natureFileState\s*\(/.test(src), false, `${f} — natureState 하나로`);
+  }
+  // R-3: 지정 파일이 없고 보존 파일이 있으면 손상(이름 · 시각) · 보존 파일을 지우면 재시작 없이 다음 읽기에 풀린다
+  reset();
+  let t = 1_000_000; NM._setNaturesClockForTest(() => t);
+  try {
+    if (fs.existsSync(FILE)) fs.rmSync(FILE, { recursive: true });
+    const dir = path.dirname(FILE);   // 앞 시험(F3 · N2b)이 남긴 보존 파일을 치운다 — 남아 있으면 그것이 표지를 켠다(맞는 동작)
+    for (const n of fs.readdirSync(dir)) if (n.startsWith(`${path.basename(FILE)}.corrupt`)) fs.rmSync(path.join(dir, n));
+    const sib = `${FILE}.corrupt.${NOW - 90 * DAY}`;
+    fs.writeFileSync(sib, '{ 옛 손상'); NM._resetNaturesForTest();
+    let s = (await send('fadm', 'GET', '/api/summary/os-actual')).body;
+    assert.equal(s.natureCorrupt, true);
+    assert.equal(s.natureCorruptFile.name, path.basename(sib));
+    assert.ok(Number.isFinite(s.natureCorruptFile.at));
+    const gl = (await send('fadm', 'GET', URL)).body;
+    assert.deepEqual([gl.corrupt, gl.corruptFile?.name], [true, path.basename(sib)], '지정 목록도 이름');
+    fs.rmSync(sib); t += 31_000;   // 다시 읽기 간격(30초)이 지남
+    s = (await send('fadm', 'GET', '/api/summary/os-actual')).body;
+    assert.deepEqual([s.natureCorrupt, s.natureCorruptFile], [undefined, undefined], '보존 파일을 지우면 풀린다(오래된 보존 파일 하나가 표지를 영원히 켜지 않게)');
+  } finally { NM._setNaturesClockForTest(); }
+  // R-4: Summary 의 지정 수는 칩(natureTotal)과 같은 집합 — 등록에서 빠진 vCenter 의 지정도
+  reset();
+  assert.equal(NM.setNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1a', expectRev: null }, { vcenterId: 'vc-gone', uuid: 'uu-x', expectRev: null }], { nature: 'appliance', reason: 'r' }, 'fadm', NOW).ok, true);
+  const sum = (await send('fadm', 'GET', '/api/summary/os-actual')).body.natureReview.total;
+  const chip = (await send('fadm', 'GET', '/api/tools/guest-os/actual-vms')).body.natureTotal;
+  assert.deepEqual([sum, chip], [2, 2]);
+  assert.equal((await send('fadm', 'GET', '/api/summary/os-actual?vcenterId=vc-1')).body.natureReview.total, 1, '요청이 vCenter 를 좁히면 그 vCenter 만');
+  assert.equal((await send('sadm', 'GET', '/api/summary/os-actual')).body.natureReview.total, 1, '범위 밖 vCenter 의 지정은 세지 않는다');
+});

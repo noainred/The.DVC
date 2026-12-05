@@ -127,7 +127,16 @@ export function natureListUnreadText(d) {
     ? '지정 파일(vm-nature-manual.json)을 포탈이 시작한 뒤 한 번도 읽지 못해 지정이 하나도 보이지 않습니다 — 그동안 바꿀 수 없습니다(서버가 다시 읽으면 풀립니다).'
     : '지정 파일(vm-nature-manual.json)을 읽지 못해 마지막으로 읽은 지정을 보여 줍니다 — 그동안 바꿀 수 없습니다(서버가 다시 읽으면 풀립니다).';
 }
-export const NATURE_CORRUPT_TEXT = 'VM 성격 지정 파일이 손상돼 원본을 옆에 보존(vm-nature-manual.json.corrupt.*)하고 빈 목록으로 시작했습니다 — 그 전의 수동 지정이 판정에 들어 있지 않습니다(관리자가 보존한 파일을 확인하거나 지우고 새로 저장하면 이 알림이 사라집니다).';
+/**
+ * 손상 배너 글 — 서버가 준 가장 새 보존 파일(natureCorruptFile · 지정 목록은 corruptFile — { name, at })의 이름 · 날짜를 보인다(지울 파일을 알게 · 반증 E 3회차 R-3).
+ *   보존 파일을 지우거나 새로 저장하면 풀린다. 지정 파일이 없고 옛 보존 파일만 남은 경우도 같은 글이다('수동 지정이 빠졌을 수 있다').
+ */
+export function natureCorruptText(d) {
+  const f = d?.natureCorruptFile || d?.corruptFile;
+  const name = f && typeof f.name === 'string' && f.name ? f.name.slice(0, 120) : 'vm-nature-manual.json.corrupt.*';
+  const day = f && Number.isFinite(f.at) ? dayStamp(f.at) : '';
+  return `VM 성격 지정 파일이 손상돼 옆에 보존된 파일(${name}${day ? ` · ${day}` : ''})이 있고 지금 지정 목록은 비어 있습니다 — 그 전의 수동 지정이 판정에 빠졌을 수 있습니다. 보존 파일을 확인한 뒤 지우거나 새로 저장하면 이 알림이 사라집니다.`;
+}
 /** 지정 목록 상태 글(서버 inventory/natureView.js state). */
 export const NATURE_STATE_TEXT = Object.freeze({ review: '다시 확인', cleanup: '정리 대상', unknown: '확인 못 함', ok: '정상' });
 export const NATURE_STATE_TONE = Object.freeze({ review: 'amber', cleanup: 'gray', unknown: 'gray', ok: '' });

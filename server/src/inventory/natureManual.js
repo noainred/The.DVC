@@ -16,7 +16,7 @@ import path from 'node:path';
 import { config } from '../config.js';
 import { makeWatchedJsonFile } from '../util/watchedJsonFile.js';
 import { numOrNull } from '../util/numOrNull.js';
-import { MANUAL_NATURES, natureKey, natureRevOf, natureRevNum } from './vmNature.js';
+import { MANUAL_NATURES, natureKey, natureRevOf, natureRevNum, NATURE_REV_MAX } from './vmNature.js';
 
 export const NATURE_FILE_NAME = 'vm-nature-manual.json';
 const FILE = () => path.join(config.configDir, NATURE_FILE_NAME);
@@ -29,7 +29,8 @@ const UUID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
 const isObj = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
 const txt = (s, max) => (typeof s === 'string' ? s.trim().slice(0, max) : '');
-const tms = (v) => { const n = numOrNull(v); return n != null && n > 0 ? Math.trunc(n) : null; };
+// 시각도 판 상한 아래만 — 손으로 적은 거대한 at 이 판(판 없는 항목은 시각이 판)을 상한 밖으로 끌고 가지 않게(반증 E 3회차 R-1)
+const tms = (v) => { const n = numOrNull(v); return n != null && n > 0 && n < NATURE_REV_MAX ? Math.trunc(n) : null; };
 export const natureRev = natureRevOf;   // 판 규칙은 vmNature.js 하나
 
 /** 한 항목 정리(순수) — 모르는 키 · 모양이 틀린 항목은 버린다(null). */
@@ -75,12 +76,13 @@ const _file = makeWatchedJsonFile(FILE, {
   parse: (t) => { const p = JSON.parse(t); if (!isObj(p) || !Array.isArray(p.items)) throw new Error('items 배열이 아닙니다'); return p; },
   normalize: normalizeList,
   tag: 'vm-nature',
+  corruptSibling: true,   // 파일이 없으면 옆의 보존 파일로 손상 표지 · 이름 · 시각(재시작 뒤에도 · 지우면 풀림 — 반증 E 2회차 N2 · 3회차 R-3)
 });
 
 /** 세대 — 응답 캐시 열쇠(genKey)에 넣는다(저장 즉시 반영 · 파일이 밖에서 바뀐 것도 따라간다 — util/watchedJsonFile.js). */
 export function natureGeneration() { return _file.generation(); }
-/** 손상 파일을 보존하고 빈 목록으로 시작했는가 · 상한을 넘는 지정 수(쓰기 거절) — 화면이 알린다(반증 E C2 · B3). */
-export function natureFileState() { const g = _file.generation(); return { gen: g, unreadable: _file.unreadable(), neverRead: !_file.everRead(), corrupt: _file.corrupt(), overLimit: _overLimit }; }
+/** 파일 상태만(목록 없이) — 응답에 목록과 함께 싣는 곳은 natureState 를 쓴다(같은 읽기). */
+export function natureFileState() { const { map: _m, ...rest } = natureState(); void _m; return rest; }
 /**
  * 응답 캐시 세대 조각 — 지정 세대 + 못 읽음(5축 M1: 읽힘 ↔ 못 읽음 전이는 세대를 올리지 않아 표지가 캐시에 남았다). 세대를 먼저 물어야 못 읽음이 지금 상태다.
  */
@@ -88,18 +90,34 @@ export function natureGenKey() { const g = _file.generation(); return `n${g}${_f
 
 let _map = null; let _mapGen = -1; let _mapUnreadable = false;
 /**
- * 판정용 Map(natureKey → 항목) — 세대가 같으면 만든 Map 을 다시 쓴다(요청마다 3천 건을 다시 묶지 않게). 못 읽는 동안에도 직전 목록으로(지정 없음이 아니다).
- * @returns {{ map: Map<string, object>, gen: number, unreadable: boolean }}
+ * 판정용 Map(natureKey → 항목) + 파일 상태를 **한 번에**(반증 E 3회차 R-2: 목록과 상태를 따로 물으면 그 사이 재읽기가 끼어 '못 읽음 표지 없음 + 빈 목록으로 센 수' 가 한 응답에 나갔다).
+ *   세대가 같으면 만든 Map 을 다시 쓴다(요청마다 3천 건을 다시 묶지 않게). 못 읽는 동안에도 직전 목록으로(지정 없음이 아니다).
+ *   neverRead — 기동 뒤 한 번도 내용을 적용하지 못함(못 읽음일 때만 뜻이 있다 — 그때 지정 수는 모른다) · corruptFile — 가장 새 보존 파일 { name, at }.
+ * @returns {{ map: Map<string, object>, gen: number, unreadable: boolean, neverRead: boolean, corrupt: boolean, corruptFile: {name:string, at:number}|null, overLimit: number }}
  */
-export function natureLookup() {
+export function natureState() {
   const g = _file.generation();
   if (!_map || g !== _mapGen || _file.unreadable() !== _mapUnreadable) {
     const r = _file.load();   // 목록과 세대를 같은 읽기에서(r3770q R2 — 따로 물으면 옛 목록 · 새 세대가 짝이 될 수 있다)
     _map = new Map(r.value.map((e) => [natureKey(e.vcenterId, e.uuid), e]));
     _mapGen = r.gen; _mapUnreadable = r.unreadable;
   }
-  return { map: _map, gen: _mapGen, unreadable: _mapUnreadable };
+  // 아래 값은 모두 방금 본(또는 그대로인) 같은 읽기의 상태다 — 이 함수 안에서는 다시 읽지 않는다
+  return { map: _map, gen: _mapGen, unreadable: _mapUnreadable, neverRead: _mapUnreadable && !_file.everRead(), corrupt: _file.corrupt(), corruptFile: _file.corruptFile(), overLimit: _overLimit };
 }
+/**
+ * 응답 표지 한 벌(Summary · VM 목록 · 점검 카드 — 라우트마다 복제하지 않는다). natureState 의 같은 읽기에서 만든다.
+ *   기동 뒤 한 번도 못 읽음(natureNeverRead)이면 부르는 쪽이 지정 수를 싣지 않는다(모른다 — 0 이 아니다).
+ */
+export function natureFlagsOf(st) {
+  return {
+    ...(st.unreadable ? { natureUnreadable: true, ...(st.neverRead ? { natureNeverRead: true } : {}) } : {}),
+    ...(st.corrupt ? { natureCorrupt: true, ...(st.corruptFile ? { natureCorruptFile: st.corruptFile } : {}) } : {}),
+    ...(st.overLimit ? { natureOverLimit: st.overLimit } : {}),
+  };
+}
+/** 판정용 Map 만(미리 보기 · 대상 해석) — natureState 와 같은 읽기. */
+export function natureLookup() { const st = natureState(); return { map: st.map, gen: st.gen, unreadable: st.unreadable }; }
 
 const UNREADABLE = Object.freeze({ ok: false, status: 503, code: 'natureUnreadable', reason: '성격 지정 파일을 읽지 못해 저장하지 않습니다 — 파일을 확인한 뒤 다시 시도하세요.' });
 const OVER_LIMIT = () => ({ ok: false, status: 409, code: 'nature-over-limit', reason: `지정 파일에 상한(${NATURE_MAX}건)보다 많은 지정이 있어 저장하지 않습니다(넘친 ${_overLimit}건이 지워지지 않게) — 파일을 줄인 뒤 다시 시도하세요.` });
@@ -115,9 +133,12 @@ let _lastIssued = 0;
 function issueRev(now, prevRevs) {
   let rev = Math.max(Math.trunc(now), _lastIssued + 1, _fileLastRev + 1);
   for (const r of prevRevs) if (r != null && r >= rev) rev = r + 1;
+  // 상한에 닿으면 쓰지 않는다(반증 E 3회차 R-1: 2^52 를 내면 다시 읽을 때 판으로 받지 않아 시각 판으로 떨어지고 ABA 가 다시 통과했다) — 자연히는 닿지 않는다(손으로 적은 값)
+  if (!(rev < NATURE_REV_MAX)) return null;
   _lastIssued = rev;
   return rev;
 }
+const REV_EXHAUSTED = Object.freeze({ ok: false, status: 409, code: 'nature-rev-exhausted', reason: '지정 파일의 판 번호(lastRev · rev)가 상한에 닿아 저장하지 않습니다 — 손으로 고친 값을 확인하세요.' });
 
 /** 대상 묶음 모양(순수 — 라우트가 범위 판정 전에 부른다). 같은 VM 이 두 번이면 400(어느 판을 믿을지 모른다). */
 export function natureTargetsIssue(targets) {
@@ -160,6 +181,7 @@ export function setNatures(targets, what, user, now = Date.now()) {
   const n = changedCount(byKey, targets);
   if (n) return CHANGED(n);
   const rev = issueRev(now, targets.map((t) => natureRev(byKey.get(natureKey(t.vcenterId, t.uuid)))));
+  if (rev == null) return REV_EXHAUSTED;
   const at = Math.trunc(now);   // 지정 시각 = 지금(판과 나눔 — 반증 E 2회차 N3)
   const changed = [];
   for (const t of targets) {
@@ -199,6 +221,7 @@ export function reviewNatures(targets, user, now = Date.now()) {
   const n = targets.filter((t) => { const cur0 = byKey.get(natureKey(t.vcenterId, t.uuid)); return !cur0 || natureRev(cur0) !== t.expectRev; }).length;
   if (n) return CHANGED(n);
   const rev = issueRev(now, targets.map((t) => natureRev(byKey.get(natureKey(t.vcenterId, t.uuid)))));
+  if (rev == null) return REV_EXHAUSTED;
   const changed = [];
   for (const t of targets) {
     const key = natureKey(t.vcenterId, t.uuid);
@@ -215,3 +238,5 @@ export function reviewNatures(targets, user, now = Date.now()) {
 
 export function _resetNaturesForTest() { _file._reset(); _map = null; _mapGen = -1; _mapUnreadable = false; _lastIssued = 0; _overLimit = 0; _fileLastRev = 0; }
 export function _setNaturesRacyMsForTest(ms) { _file._setRacyMs(ms); }
+/** 시험 — 다시 읽기 간격의 단조 시계(인자 없으면 performance.now). */
+export function _setNaturesClockForTest(fn) { _file._setClock(fn); }

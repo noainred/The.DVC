@@ -142,7 +142,12 @@ describe('지정 칸(정적 그림) · 지정 목록 글 · Summary 칸', () => 
     expect(last).not.toMatch(/한 번도/);
     expect(T.natureListUnreadText({ unreadable: true, neverRead: true })).toMatch(/한 번도 읽지 못해 지정이 하나도 보이지 않습니다/);
     expect(T.natureListUnreadText({ unreadable: true })).toMatch(/마지막으로 읽은 지정을 보여 줍니다/);
-    expect(T.NATURE_CORRUPT_TEXT).toMatch(/vm-nature-manual\.json\.corrupt\.\*/);
+    // 손상 — 서버가 준 가장 새 보존 파일의 이름 · 날짜(지울 파일을 알게 · 반증 E 3회차 R-3) · 없으면 무늬
+    const at = new Date(2026, 11, 5, 10).getTime();
+    expect(T.natureCorruptText({ natureCorrupt: true, natureCorruptFile: { name: 'vm-nature-manual.json.corrupt.1764900000000', at } })).toMatch(/보존된 파일\(vm-nature-manual\.json\.corrupt\.1764900000000 · 2026-12-05\)/);
+    expect(T.natureCorruptText({ corrupt: true, corruptFile: { name: 'x.corrupt.1', at } })).toMatch(/\(x\.corrupt\.1 · 2026-12-05\)/);
+    expect(T.natureCorruptText({ natureCorrupt: true })).toMatch(/\(vm-nature-manual\.json\.corrupt\.\*\)/);
+    expect(T.natureCorruptText({ natureCorrupt: true })).toMatch(/지우거나 새로 저장하면 이 알림이 사라집니다/);
   });
   it('Summary 어플라이언스 칸 아래 줄 — 지정 수 · 기한 넘은 수(서버 natureReview · 기한은 서버 값)', () => {
     expect(natureReviewLine({ natureReview: { total: 12, old: 3, afterDays: 365 } })).toBe('수동 지정 12건 · 다시 확인 3건(지정하거나 확인한 지 1년 넘음)');

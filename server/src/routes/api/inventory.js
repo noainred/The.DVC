@@ -20,7 +20,7 @@ import { vmTotals } from '../../inventory/vmTotals.js';
 import { buildOsActual, pickMemoFor } from '../../inventory/osActual.js';   // v3.71 실제 OS 4단계 — Summary 실제 설치 OS 합계
 import { osLatestBatch } from '../../inventory/osRecorder.js';   // 〃 — 살아 있는 보고가 없거나 확실하지 않을 때 저장소 기준점(osRowKeyOf 규칙)
 import { guestOsOf } from '../../inventory/osStore.js';   // v3.73 실제 OS 5단계 — Tools 로 확인되지 않은 VM 의 보완 출처(게스트 조회 결과)
-import { natureLookup, natureGenKey, natureFileState } from '../../inventory/natureManual.js';
+import { natureState, natureFlagsOf, natureGenKey } from '../../inventory/natureManual.js';
 import { natureBaseOf } from '../../inventory/vmNature.js';
 import { NATURE_REVIEW_AFTER_MS } from '../../inventory/natureView.js';   // v3.80 VM 성격 수동 지정
 import { vmByVcenter } from '../../inventory/vmByVcenter.js';
@@ -379,18 +379,22 @@ api.get('/summary/os-actual', (req, res) => memoJson(req, res, 'summary-os-actua
   const fleetVcenters = allowed ? snap.vcenters.filter((v) => allowed.has(v.id)) : snap.vcenters;
   const fleetVms = allowed ? snap.vms.filter((v) => allowed.has(v.vcenterId)) : snap.vms;
   const latestOf = osLatestBatch();
-  const nl = natureLookup();
+  const nl = natureState();   // 목록 · 표지를 같은 읽기에서(반증 E 3회차 R-2)
   const out = buildOsActual(vms, vcenters, { latestOf, guestOf: guestOsOf, memo: pickMemoFor(snap), power: req.query.power, kind: req.query.kind, nature: req.query.nature, fleetVms, fleetVcenters,
     natures: nl.map });   // v3.80 VM 성격 수동 지정(VM 목록 · 점검 카드와 같은 판정)
   // 지정 파일을 못 읽음 · 손상 — 수에 지정이 빠졌을 수 있다(조용히 세지 않는다 — 5축 M1 · 반증 E A3 · C2). 열쇠에 상태가 들어가 캐시에 남지 않는다(natureGenKey)
-  const fsN = natureFileState();
-  if (fsN.unreadable) { out.natureUnreadable = true; if (fsN.neverRead) out.natureNeverRead = true; }
-  if (fsN.corrupt) out.natureCorrupt = true;
+  Object.assign(out, natureFlagsOf(nl));
   // 기동 뒤 한 번도 못 읽음 — 지정 수는 모른다(0 이 아니다 · 3회차 화면 확인): 수동 지정 수 · 다시 확인 수를 싣지 않는다
-  if (fsN.unreadable && fsN.neverRead) { if (out.support) out.support.manual = null; } else {
+  if (nl.neverRead) { if (out.support) out.support.manual = null; } else {
     // 5축 2회차(결정 ③ 의 통제가 첫 화면에도): 이 범위의 지정 수 · 지정(확인)한 지 기한을 넘긴 수 — 메모리의 지정 시각만 센다(DB 조회 없음 · O(지정 수)). 'OS 가 바뀜' 은 지정 목록에만.
+    //   세는 집합은 VM 목록 칩(natureTotal)과 같다(반증 E 3회차 R-4: 스냅샷의 vCenter 만 세면 등록에서 빠진 vCenter 의 지정이 빠져 링크를 따라간 목록과 수가 달랐다) —
+    //   범위 안 전부, 요청이 vCenter 를 좁혔으면 그 vCenter 만.
+    const narrowed = vcenters.length !== fleetVcenters.length;
     const now = Date.now(); let total = 0; let old = 0;
-    for (const e of nl.map.values()) { if (!vcIds.has(e.vcenterId)) continue; total += 1; if (now - natureBaseOf(e) > NATURE_REVIEW_AFTER_MS) old += 1; }
+    for (const e of nl.map.values()) {
+      if ((allowed && !allowed.has(e.vcenterId)) || (narrowed && !vcIds.has(e.vcenterId))) continue;
+      total += 1; if (now - natureBaseOf(e) > NATURE_REVIEW_AFTER_MS) old += 1;
+    }
     out.natureReview = { total, old, afterDays: Math.round(NATURE_REVIEW_AFTER_MS / 86_400_000) };
   }
   // 저장소(os-inventory.db)를 지금 못 여는 중 — 기준점에 기대던 VM 이 '확인 안 됨' 으로 옮겨 간다. 조용히 옮기지 않고 응답에 표지(반증 3회차)

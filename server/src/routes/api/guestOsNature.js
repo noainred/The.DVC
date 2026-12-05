@@ -22,7 +22,7 @@ import { guestOsOf, pruneScopeOf, registryVcIds } from '../../inventory/osStore.
 import { samplingUnreadReasons } from '../../metrics/sampler.js';
 import { restCollected } from '../../inventory/vcSource.js';
 import { natureUuidOf, natureKey, MANUAL_NATURES } from '../../inventory/vmNature.js';
-import { natureLookup, natureGenKey, natureFileState, setNatures, reviewNatures, natureTargetsIssue, natureRev, NATURE_MAX, NATURE_BATCH_MAX, NATURE_REASON_MAX, NATURE_PRODUCT_MAX } from '../../inventory/natureManual.js';
+import { natureLookup, natureState, natureGenKey, setNatures, reviewNatures, natureTargetsIssue, natureRev, NATURE_MAX, NATURE_BATCH_MAX, NATURE_REASON_MAX, NATURE_PRODUCT_MAX } from '../../inventory/natureManual.js';
 import { natureRows, NATURE_REVIEW_AFTER_MS } from '../../inventory/natureView.js';
 import { memoJson, scopeKey } from './shared.js';
 import { scopeSig } from '../../util/scopeSig.js';
@@ -127,8 +127,8 @@ export function registerGuestOsNature(api) {
     const allowed = scopedVcenterIds(req.user, snap);
     const admin = isAdminDetailUser(req.user);
     const writable = admin ? writeScopedVcenterIds(req.user, snap) : new Set();
-    const { map, unreadable } = natureLookup();
-    const fs0 = natureFileState();
+    const fs0 = natureState();   // 목록 · 표지를 같은 읽기에서(반증 E 3회차 R-2)
+    const { map, unreadable } = fs0;
     const entries = [...map.values()].filter((e) => !allowed || allowed.has(e.vcenterId));
     let vms = snap.vms; let vcs = snap.vcenters;
     if (allowed) { vms = vms.filter((v) => allowed.has(v.vcenterId)); vcs = vcs.filter((v) => allowed.has(v.id)); }
@@ -144,7 +144,7 @@ export function registerGuestOsNature(api) {
     return { ok: true, rows, unreadable, canDesignate: admin && !osOnEdge(), detail: admin, central: !osOnEdge(), max: NATURE_MAX, batchMax: NATURE_BATCH_MAX, reasonMax: NATURE_REASON_MAX,
       productMax: NATURE_PRODUCT_MAX, reviewAfterDays: Math.round(NATURE_REVIEW_AFTER_MS / 86_400_000),   // 화면이 '1년' 을 박지 않게(API 값 — 5축 L6)
       // 처음부터 못 읽음(neverRead) — 지정 수를 모른다(0 이 아니다 · 3회차 화면 확인)
-      total: allowed || (unreadable && fs0.neverRead) ? null : map.size, ...(unreadable && fs0.neverRead ? { neverRead: true } : {}), ...(fs0.corrupt ? { corrupt: true } : {}), ...(fs0.overLimit ? { overLimit: fs0.overLimit } : {}),
+      total: allowed || fs0.neverRead ? null : map.size, ...(fs0.neverRead ? { neverRead: true } : {}), ...(fs0.corrupt ? { corrupt: true, ...(fs0.corruptFile ? { corruptFile: fs0.corruptFile } : {}) } : {}), ...(fs0.overLimit ? { overLimit: fs0.overLimit } : {}),
       ...(latestOf ? {} : { storeUnavailable: true, __noStore: true }) };
   }, { extraKey: `${scopeKey(req.user, store.get())}|${isAdminDetailUser(req.user) ? `a${scopeSig(writeScopedVcenterIds(req.user, store.get()))}` : 'u'}|${osOnEdge() ? 'e' : 'c'}`,
     genKey: natureGenKey() }));

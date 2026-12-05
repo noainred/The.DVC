@@ -25,10 +25,11 @@ const monoNow = () => performance.now();
 
 /**
  * @param {() => string} fileOf  파일 경로(설정 폴더가 바뀌는 시험을 위해 함수)
- * @param {{ parse: (text:string) => any, normalize: (value:any|null) => any, tag: string, emptyWarn?: string }} o
+ * @param {{ parse: (text:string) => any, normalize: (value:any|null) => any, tag: string, emptyWarn?: string, corruptSibling?: boolean }} o
  *   parse — 모양이 틀리면 던진다(손상으로 본다) · normalize(value) — 적용할 목록(손상 · 없음이면 normalize(null)) · emptyWarn — 손상으로 빈 목록이 될 때 콘솔 글
+ *   corruptSibling — 파일이 없을 때 옆의 보존 파일(<이름>.corrupt.*)을 손상 표지로 볼지(VM 성격 지정만 켠다 — 보류는 corrupt() 를 쓰지 않아 폴더를 훑지 않는다)
  */
-export function makeWatchedJsonFile(fileOf, { parse, normalize, tag, emptyWarn = '파일을 읽지 못해 보존하고 빈 목록으로 시작합니다' }) {
+export function makeWatchedJsonFile(fileOf, { parse, normalize, tag, emptyWarn = '파일을 읽지 못해 보존하고 빈 목록으로 시작합니다', corruptSibling = false }) {
   const reader = makeJsonFileReader(fileOf, { parse, tag });
   let last = normalize(null);   // 마지막으로 적용한 목록(읽기 오류 동안 이어 쓴다)
   let unreadable = false;
@@ -39,15 +40,24 @@ export function makeWatchedJsonFile(fileOf, { parse, normalize, tag, emptyWarn =
   let racyMs = WATCHED_RACY_MS;
   let mono = monoNow;
   let readAt = -Infinity;   // 마지막으로 내용을 읽은(못 읽음 제외) 단조 시각
-  // 손상 파일을 보존하고 빈 목록으로 시작했는가(v3.80 반증 E C2) — 보존은 원본을 옆으로 **옮기므로** 다음 읽기는 '없음' 이다. 그래서 '없음' 으로 풀지 않고
-  //   쓰기(commit) · 정상 읽기(ok — 파일을 되살림)가 와야 푼다(풀리면 화면이 '지정이 사라졌다' 는 것을 알릴 길이 없다).
+  // 손상 표지(v3.80 반증 E C2) — 보존은 원본을 옆으로 **옮기므로** 다음 읽기는 '없음' 이다. 그래서 '없음' 이면 옆의 보존 파일로 판정한다(corruptSibling):
+  //   재시작 뒤에도 남고(반증 E 2회차 N2) · 보존 파일을 지우면 다음 읽기에 풀린다(오래된 보존 파일 하나가 표지를 영원히 켜지 않게 — 반증 E 3회차 R-3).
+  //   쓰기(commit) · 정상 읽기(ok)는 늘 푼다. corruptFile = 가장 새 보존 파일 { name, at }(화면이 이름 · 시각을 보인다 — 지울 파일을 알게).
   let corruptSeen = false;
+  let corruptFile = null;
 
-  function hasCorruptSibling() {
+  /** 가장 새 보존 파일 { name, at } — 없으면 null. */
+  function newestCorruptSibling() {
     try {
-      const f = fileOf(); const base = `${path.basename(f)}.corrupt`;
-      return fs.readdirSync(path.dirname(f)).some((n) => n.startsWith(base));
-    } catch { return false; }
+      const f = fileOf(); const dir = path.dirname(f); const base = `${path.basename(f)}.corrupt`;
+      let best = null;
+      for (const n of fs.readdirSync(dir)) {
+        if (!n.startsWith(base)) continue;
+        let at = null; try { at = fs.statSync(path.join(dir, n)).mtimeMs; } catch { /* 그 사이 지워짐 */ continue; }
+        if (!best || at > best.at) best = { name: n, at: Math.trunc(at) };
+      }
+      return best;
+    } catch { return null; }
   }
   function statSig(now = Date.now()) {
     try {
@@ -64,9 +74,10 @@ export function makeWatchedJsonFile(fileOf, { parse, normalize, tag, emptyWarn =
     const st = reader.due() ? statSig() : null;
     const t0 = mono();   // 읽기 **전** 시각(읽는 사이 바뀐 것은 다음 간격에)
     const r = reader.read();
-    if (r.kind === 'corrupt') corruptSeen = true; else if (r.kind === 'ok') corruptSeen = false;
-    // 재시작 뒤 첫 읽기는 '없음' 이다(보존이 원본을 옮겼다) — 옆에 보존 파일(<이름>.corrupt.*)이 있으면 손상으로 본다(5축 2회차 N3 — 재시작이 표지를 지웠다)
-    else if (r.kind === 'missing' && !corruptSeen) corruptSeen = hasCorruptSibling();
+    if (r.kind === 'ok') { corruptSeen = false; corruptFile = null; }
+    else if (r.kind === 'corrupt') { corruptSeen = true; corruptFile = corruptSibling ? newestCorruptSibling() : null; }
+    // '없음' — 보존이 원본을 옮겼거나(직전 손상 · 재시작 뒤) 사람이 지웠다. 옆에 보존 파일이 있는 동안만 손상으로 본다(읽을 때마다 다시 — 지우면 풀린다)
+    else if (r.kind === 'missing') { corruptFile = corruptSibling ? newestCorruptSibling() : null; corruptSeen = corruptSibling ? !!corruptFile : corruptSeen; }
     if (r.kind === 'read-error') unreadable = true;   // 직전 목록을 이어 쓴다 — 세대 그대로(판이 바뀐 것이 아니다)
     else {
       if (r.kind === 'ok') last = normalize(r.value);
@@ -90,19 +101,21 @@ export function makeWatchedJsonFile(fileOf, { parse, normalize, tag, emptyWarn =
     },
     /** 마지막 load 가 읽기 오류였는가. */
     unreadable: () => unreadable,
-    /** 지금 적용한 목록이 손상 파일을 보존하고 시작한 빈 목록인가(쓰기 · 정상 읽기가 오면 풀린다). */
+    /** 지금 적용한 목록이 손상 파일을 보존하고 시작한 빈 목록인가(쓰기 · 정상 읽기 · 보존 파일 지움이 오면 풀린다). */
     corrupt: () => corruptSeen,
+    /** 가장 새 보존 파일 { name, at }(corruptSibling 일 때만 · 손상 표지가 켜진 동안). */
+    corruptFile: () => (corruptSeen ? corruptFile : null),
     /** 이 프로세스가 내용을 한 번이라도 적용했는가(못 읽음이 기동 뒤 처음부터인지 — 직전 목록이 빈 목록인지 가른다 · 5축 2회차 N6). */
     everRead: () => sig !== null,
     /** 쓰기 — 원자적으로 쓰고 곧바로 적용한다(세대 +1 · 바뀜 알림). 못 읽은 파일 위에 쓰지 않는 판정은 부르는 쪽이 먼저 한다. */
     commit(text, value) {
       atomicWriteFileSync(fileOf(), text);
-      reader.reset(); last = value; gen += 1; sig = text; stat = statSig(); corruptSeen = false;
+      reader.reset(); last = value; gen += 1; sig = text; stat = statSig(); corruptSeen = false; corruptFile = null;
       if (onChange) { try { onChange(); } catch { /* 캐시 무효화 실패는 다음 읽기에 맡긴다 */ } }
     },
     onChange(fn) { onChange = typeof fn === 'function' ? fn : null; },
     /** 시험 — 읽은 상태를 비운다(세대 · 단조 시각은 둔다 — stat null 이면 다음 확인이 먼저 읽는다). */
-    _reset() { reader.reset(); last = normalize(null); unreadable = false; sig = null; stat = null; corruptSeen = false; },
+    _reset() { reader.reset(); last = normalize(null); unreadable = false; sig = null; stat = null; corruptSeen = false; corruptFile = null; },
     /** 시험 — 막 바뀐 파일을 믿지 않는 창(ms). 인자 없으면 기본값. */
     _setRacyMs(ms = WATCHED_RACY_MS) { racyMs = ms; },
     /** 시험 — 다시 읽기 간격의 단조 시계(ms 를 돌려주는 함수). 인자 없으면 performance.now. */
