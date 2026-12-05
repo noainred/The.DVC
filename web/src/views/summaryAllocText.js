@@ -11,7 +11,7 @@ import { numOrNull } from '../numOrNull.js';
 const n = numOrNull;
 const fmt = (v) => v.toLocaleString('en-US');
 /** 종류별 낱말 — 조사까지(‘vCPU 를’ · ‘메모리를’). */
-const WORD = Object.freeze({ vcpu: { name: 'vCPU', obj: 'vCPU 를' }, ram: { name: '메모리', obj: '메모리를' } });
+const WORD = Object.freeze({ vcpu: { name: 'vCPU', obj: 'vCPU 를' }, ram: { name: '메모리', obj: '메모리를' }, disk: { name: '디스크', obj: '디스크 용량을' } });   // disk: v3.71 실제 OS 합계
 const wordOf = (kind) => WORD[kind] || WORD.vcpu;
 
 /** 그 행(allocation · OS 행 · vCenter 행)에서 vCPU('vcpu') · 메모리('ram')를 못 읽어 합에서 뺀 VM 수. 없거나 못 읽었으면 0. */
@@ -131,4 +131,22 @@ export function allocNullTitle(value, unknown, kind = 'vcpu') {
   const u = n(unknown) > 0 ? n(unknown) : 0;
   if (u > 0 && n(value) == null) return `VM ${fmt(u)}대의 ${wordOf(kind).obj} 하나도 읽지 못해 비율을 내지 않았습니다(할당 0 이 아닙니다).`;
   return '';
+}
+
+/**
+ * 막대그래프 축 글자(v3.71 · 반증 2회차 · 5축 2회차 N3): 종류 이름이 판정 코어 이름('Red Hat Enterprise Linux')으로 길어져 -20° 로 기울인 글자가
+ * 이웃 글자와 닿고(평행한 글자 띠 사이 간격 = 글자 높이 ÷ sin 각도 — 20° 면 약 38px 가 필요한데 좁은 카드의 막대 칸은 그보다 좁다) 맨 왼쪽 글자가 카드 밖으로 잘렸다.
+ * 그래서 -45°(띠 간격 약 18px 면 된다) · 14자에서 줄임(왼쪽으로 뻗는 길이 ≈ 14 × 6.2 × cos45 ≈ 61px — 세로 축 폭 안) · 축 높이는 가장 긴 줄인 이름에 맞춘다. 전체 이름은 툴팁.
+ */
+export const AXIS_LABEL_MAX = 14;
+export const AXIS_ANGLE = -45;
+/** 종류가 이보다 많으면 글자를 세운다(-90° — 막대 칸이 좁아도 띠 간격 = 글자 높이면 된다 · 반증 3회차: 12종류 이상에서 -45° 글자가 이웃과 닿았다). */
+export const AXIS_VERTICAL_OVER = 8;
+export function axisAngleOf(rows) { return (Array.isArray(rows) ? rows.length : 0) > AXIS_VERTICAL_OVER ? -90 : AXIS_ANGLE; }
+export function axisLabel(name) { const t = String(name ?? ''); return t.length > AXIS_LABEL_MAX ? `${t.slice(0, AXIS_LABEL_MAX - 1)}…` : t; }
+/** 기울인(-45°) 축 글자 높이 — 가장 긴(줄인) 이름에 맞춘다(40 ~ 80px). */
+export function axisHeightOf(rows) {
+  const max = (Array.isArray(rows) ? rows : []).reduce((m, r) => Math.max(m, axisLabel(r?.name).length), 0);
+  if (axisAngleOf(rows) === -90) return Math.min(100, Math.max(40, Math.round(12 + max * 6.2)));   // 세운 글자 — 글자 폭 전부가 높이
+  return Math.min(80, Math.max(40, Math.round(14 + max * 4.4)));
 }

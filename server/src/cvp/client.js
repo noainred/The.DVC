@@ -33,6 +33,7 @@ import { poolSettled } from '../util/pool.js';
 import { pushAll } from '../util/pushAll.js';
 import { baseUrlOf } from './registry.js';
 import * as P from './parse.js';
+import * as L3P from './l3/parse.js';   // v3.62 ⑭ 경로 추적 — 인터페이스 IP · 경로 표 · ARP(추정 경로)
 import { PARTS_EVERY_MS } from './faults.js';   // v3.41 반증 F5: VLAN · 채널 · MLAG 기억 시간 = 부품 주기 × 3
 
 // 2026-10-09 S-02: 서버별 `verifyTls`(등록 폼 체크박스)가 true 면 CA 체인만(엄격), 아니면(기본) CA 체인 또는 장비별 승인 지문
@@ -156,7 +157,20 @@ export const CANDIDATES = Object.freeze({
   lagMember: ['/api/v1/rest/{serial}/Sysdb/lag/input/config/cli/phyIntf', '/api/v1/rest/{serial}/Sysdb/lag/input/config/cli/phyIntf/all',
     '/api/v1/rest/{serial}/Sysdb/lag/config/phyIntf'],
   mlag: ['/api/v1/rest/{serial}/Sysdb/mlag/status'],
+  /*
+   * v3.62 ⑭ 경로 추적(사용자 2026-12-01 선택 '토폴로지 + 경로 표 새 수집') — 인터페이스 IP · 경로 표(+ FEC 다음 홉) · ARP.
+   *   ⚠ 전부 EOS Sysdb/Smash 관용으로 **추정**한 경로다(실장비 미확인 — 경로 탐색 표본(PROBE_PATHS) · 원문 표본이 확인한다). 부품 주기에만,
+   *   그리고 **맨 뒤에** 읽는다(예산이 모자라면 이것이 먼저 빠진다 — 기존 부품 · LLDP · MAC 표 · VLAN 을 굶기지 않는다). CVP_L3=false 면 읽지 않는다.
+   *   경로 표는 기본 VRF 하나 + VRF 목록(/Smash/routing/vrf/status 아래 포인터)을 따로 읽는다(readVrfRoutes — 상한 VRF 16개).
+   */
+  ipIntf: ['/api/v1/rest/{serial}/Sysdb/ip/config/ipIntfConfig', '/api/v1/rest/{serial}/Sysdb/ip/config/ipIntfConfig/all', '/api/v1/rest/{serial}/Sysdb/ip/status/ipIntfStatus'],
+  route: ['/api/v1/rest/{serial}/Smash/routing/status/route', '/api/v1/rest/{serial}/Smash/routing/status/route/all'],
+  fec: ['/api/v1/rest/{serial}/Smash/forwarding/status/fec', '/api/v1/rest/{serial}/Smash/forwarding/status/fec/all'],
+  arp: ['/api/v1/rest/{serial}/Smash/arp/status/arpEntry', '/api/v1/rest/{serial}/Smash/arp/status', '/api/v1/rest/{serial}/Sysdb/arp/status'],
 });
+/** v3.62 ⑭: 경로 표 · ARP 수집 스위치 — 기본 켜짐(부품 주기에만 · 맨 뒤). 응답이 크거나 경로가 없어 부담이면 CVP_L3=false. */
+export const L3_COLLECT = String(process.env.CVP_L3 ?? '').trim().toLowerCase() !== 'false';
+export const L3_VRF_MAX = 16;
 /** v3.41: 부품 주기에 읽은 VLAN · 채널 소속 · MLAG 의 기억(장비별 · 프로세스 메모리). 부품 주기의 3배가 지나면 쓰지 않는다(오래된 값을 지금 값처럼 두지 않게). */
 const _l2cfg = new Map();
 const L2CFG_MAX = 20_000;
@@ -197,6 +211,8 @@ export const PROBE_PATHS = Object.freeze([
   // v3.41: VLAN(스위치포트) · 포트 채널 소속 · MLAG · Smash 카운터 디렉터리(속도 · 처리량 빈 칸 점검 — 사용자 실장비 캡처) 후보의 모양.
   '/Sysdb/bridging/switchIntfConfig/switchIntfConfig', '/Sysdb/lag', '/Sysdb/lag/input/config/cli/phyIntf', '/Sysdb/mlag/status',
   '/Sysdb/interface/status/eth/phy/slice/1/intfStatus/Ethernet1/speedEntry',
+  // v3.62 ⑭: 인터페이스 IP · 경로 표 · FEC · ARP · VRF 목록 후보의 모양(추정 경로 확인용).
+  '/Sysdb/ip/config/ipIntfConfig', '/Sysdb/ip', '/Smash/routing/status/route', '/Smash/routing/vrf/status', '/Smash/forwarding/status/fec', '/Smash/arp/status', '/Smash/arp',
 ]);
 export const PROBE_HEAD_CHARS = 1536;
 export const PROBE_MAX = 40;
@@ -520,7 +536,7 @@ export async function collectCvp(server, { signal, budgetMs = 110_000, partsDue 
     }
 
     // ③ 장비별 텔레메트리 — 종류마다 후보 체인 + 연속 실패 차단.
-    const kinds = ['interfaces', 'counters', 'bgp', 'cpu', 'memory', ...(partsDue ? ['intfConfig', 'switchport', 'lagMember', 'mlag', ...Object.keys(PART_KINDS), ...(L2_COLLECT ? ['lldp', 'fdb'] : [])] : [])];
+    const kinds = ['interfaces', 'counters', 'bgp', 'cpu', 'memory', ...(partsDue ? ['intfConfig', 'switchport', 'lagMember', 'mlag', ...Object.keys(PART_KINDS), ...(L2_COLLECT ? ['lldp', 'fdb'] : []), ...(L3_COLLECT ? ['ipIntf', 'route', 'fec', 'arp'] : [])] : [])];
     const ks = Object.fromEntries(kinds.map((k) => [k, { ok: 0, fail: 0, streak: 0, stopped: false, last: '', empty: 0, followed: 0, followTruncated: 0 }]));
     /*
      * v2.641: 종류 하나를 읽는다. 응답이 ① 빈 응답(`{"notifications":[]}`)이면 **읽은 것이 아니다** — 다음 후보로 넘어가고 사유는
@@ -713,6 +729,54 @@ export async function collectCvp(server, { signal, budgetMs = 110_000, partsDue 
       dev.cfgReadAt = { vlan: vl && !c.vlanPartial ? c.vlanAt : null, lag: lg && !c.lagPartial ? c.lagAt : null, ...(c.lagPartial && lg ? { lagPartial: true } : {}), ...(c.vlanPartial && vl ? { vlanPartial: true } : {}) };
       if (fresh(c.mlagAt) && c.mlag) dev.mlagStatus = { ...c.mlag, at: c.mlagAt };
     }
+    /** v3.62 ⑭ L3 읽기(장비 하나). 경로 표는 기본 VRF + VRF 목록. 다음 홉이 FEC 번호뿐이면 FEC 표로 채운다. */
+    async function readL3(dev, serial) {
+      const l3 = {}; const trunc = {};
+      const one = async (kind, parse) => {
+        if (left() < MIN_SLICE_MS) return undefined;
+        const r = await readKind(kind, serial, parse);
+        if (r.value) return { value: r.value, extra: r.extra };
+        return r.skipped ? undefined : null;
+      };
+      const ip = await one('ipIntf', (t) => { const x = L3P.parseIpIntf(t); return { value: x.ips, keys: [], truncated: x.truncated }; });
+      if (ip !== undefined) { l3.ips = ip ? ip.value : null; if (ip?.extra?.truncated) trunc.ips = ip.extra.truncated; }
+      const rt = await one('route', (t) => { const x = L3P.parseRoutes(t, { vrf: 'default' }); return { value: x.routes, keys: [], truncated: x.truncated, v6Skipped: x.v6Skipped }; });
+      if (rt !== undefined) {
+        let routes = rt ? rt.value : null;
+        if (rt?.extra?.truncated) trunc.routes = rt.extra.truncated;
+        // VRF 목록 — 포인터 키가 VRF 이름(추정). 기본 VRF 를 읽었을 때만 이어서(같은 모양일 것으로 본다).
+        if (routes && left() >= MIN_SLICE_MS) {
+          const vr = await sess.get(`/api/v1/rest/${encodeURIComponent(serial)}/Smash/routing/vrf/status`);
+          // VRF 이름은 CVP 응답의 포인터 키 — '.' · '..' 은 경로 정규화로 상위 경로가 되므로 거절(점검 F10) · 글자 모양 · 길이 상한
+          const allVrfs = vr.ok ? P.telemetryShape(vr.text).ptrs.map((x) => x.key).filter((k) => typeof k === 'string' && k && k !== 'default' && k !== '.' && k !== '..' && k.length <= 64) : [];
+          const vrfs = allVrfs.slice(0, L3_VRF_MAX);
+          if (allVrfs.length > vrfs.length) trunc.vrfs = allVrfs.length - vrfs.length;
+          let vrfMissed = 0;
+          for (const v of vrfs) {
+            if (left() < MIN_SLICE_MS) { vrfMissed++; continue; }
+            if (routes.length >= L3P.ROUTE_MAX) { vrfMissed++; continue; }
+            const r = await sess.get(`/api/v1/rest/${encodeURIComponent(serial)}/Smash/routing/vrf/status/${encodeURIComponent(v)}/route`);
+            if (!r.ok) { vrfMissed++; continue; }
+            const x = L3P.parseRoutes(r.text, { vrf: v });
+            if (x.routes) {
+              const room = L3P.ROUTE_MAX - routes.length;
+              if (x.routes.length > room) trunc.routes = (trunc.routes || 0) + (x.routes.length - room);
+              routes = routes.concat(x.routes.slice(0, room));
+            }
+            if (x.truncated) trunc.routes = (trunc.routes || 0) + x.truncated;   // VRF 쪽 잘림도 센다(조용한 상한 금지 — 성능 #9 부수)
+          }
+          if (vrfMissed) trunc.vrfsUnread = vrfMissed;
+        }
+        if (routes && routes.some((r) => !r.vias.length && r.fec) && left() >= MIN_SLICE_MS) {
+          const f = await one('fec', (t) => { const x = L3P.parseFec(t); return { value: x.fec, keys: [] }; });
+          if (f?.value) routes = L3P.resolveFec(routes, f.value);
+        }
+        l3.routes = routes;
+      }
+      const ar = await one('arp', (t) => { const x = L3P.parseArp(t); return { value: x.arp, keys: [], truncated: x.truncated }; });
+      if (ar !== undefined) { l3.arp = ar ? ar.value : null; if (ar?.extra?.truncated) trunc.arp = ar.extra.truncated; }
+      if (Object.keys(l3).length) { dev.l3 = { ...l3, ...(Object.keys(trunc).length ? { truncated: trunc } : {}) }; dev.l3At = now(); }
+    }
     const followNote = {};
     const devices = inv.devices.map((d) => ({ ...d, parts: undefined, partsAt: null, bgp: null, ports: null, counters: null, countersAt: null, telemetry: 'pending' }));
     await poolSettled(devices, DEVICE_CONCURRENCY, async (dev) => {
@@ -802,6 +866,18 @@ export async function collectCvp(server, { signal, budgetMs = 110_000, partsDue 
       // v2.641: 전부 빈 응답이면 'failed' 가 아니라 'empty'(경로는 열려 있고 값이 없다 — 조치가 다르다: 경로 후보를 봐야 한다).
       dev.telemetry = intf.value || cnt.value || bgp.value ? 'ok' : (intf.empty && bgp.empty) ? 'empty' : 'failed';
     });
+    /*
+     * v3.62 ⑭: L3(인터페이스 IP · 경로 표 · ARP) — 부품 주기 · **전 장비 기본 수집이 끝난 뒤 두 번째 풀**에서 · 예산 안에서만.
+     *   (점검 반영 성능 #9 — 장비 풀 안 맨 뒤에 두면 앞 장비의 L3(요청 4 + VRF 수)가 뒤 장비의 인터페이스 · 카운터 시작 전에 공용 예산을 먹었다 —
+     *   고RTT 직접 수집에서 뒤 장비가 'budget' 이 됐다.) 값: 배열 = 읽음 · null = 시도했지만 못 읽음 · 없음 = 이번에 안 읽음.
+     */
+    if (partsDue && L3_COLLECT && !signal?.aborted) {
+      const l3Devs = devices.filter((d) => ['ok', 'empty', 'failed'].includes(d.telemetry) && (d.serial || d.key));
+      await poolSettled(l3Devs, DEVICE_CONCURRENCY, async (dev) => {
+        if (signal?.aborted || left() < MIN_SLICE_MS) return;
+        await readL3(dev, dev.serial || dev.key);
+      });
+    }
     /*
      * v2.641: 경로 탐색 표본 — 부품 주기(partsDue)에만, 스트리밍 중인 장비 1대에 대해 PROBE_PATHS 를 차례로 GET 한다(예산 안에서).
      *   '어디에 값이 있는가' 를 실장비에서 보여 주는 근거다(추정 경로를 고칠 때 이것을 본다).

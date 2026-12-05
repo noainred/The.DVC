@@ -48,7 +48,7 @@ import { loadHealthCfg, saveHealthCfg, healthLoadError, healthView, demoHealth, 
 import { osFields } from '../../inventory/osKind.js';
 import { vmGpuMark } from '../../gpu/vgpuProfile.js';
 import { numOrNull } from '../../util/numOrNull.js';
-import { summarizeRegistryError } from '../../util/registryCore.js';
+import { summarizeRegistryError, unreadableNote } from '../../util/registryCore.js';
 import { normLevel } from '../../bareos/names.js';
 import { authStopView } from '../../util/authGuard.js';
 import { isDemoGuest, isAdminDetailUser } from '../../auth/demoGuest.js';
@@ -201,7 +201,7 @@ export function restoreFolderCounts(jobs, vms) {
 function loadErrorView(err, detail) {
   if (!err) return null;
   const sum = summarizeRegistryError(err) || summarizeRegistryError({ reason: '' });
-  return { at: Number.isFinite(err.at) ? err.at : null, code: sum.code, reason: detail ? sum.text : sum.label, ...(detail ? {} : { reasonDetailHidden: true }) };
+  return { at: Number.isFinite(err.at) ? err.at : null, code: sum.code, reason: detail ? sum.text : sum.label, ...(detail ? {} : { reasonDetailHidden: true }), ...(err.readError ? { readError: true } : {}) };   // readError: 화면이 '손상본 보존' 대신 읽기 오류 조치를(랙 17회차 F1)
 }
 
 /**
@@ -575,7 +575,7 @@ api.put('/tools/bareos-backup/settings', adminOnly, fullScopeOnly, fullWriteOnly
   if (body.rev !== undefined && String(body.rev) !== revToken()) return res.status(409).json({ ok: false, code: 'stale', reason: '그사이 다른 화면에서 Bareos 설정이 바뀌었습니다 — 다시 읽은 뒤 저장하세요.' });
   // v2.846 버그 점검(D-7): 매핑 저장은 '백업 대상이 있는 vCenter 의 Director 는 바꾸지 않는다'(jobDirs)를 원장으로 본다 — 원장을 못 읽었으면
   //   대상 0 으로 보고 다른 Director 로 옮겨 버렸다(그 잡들은 옛 Director 의 conf 에 있다). 못 읽었으면 매핑 저장을 받지 않는다(공통 기본값만은 받는다).
-  if (body.sites !== undefined && registryLoadError()) return res.status(503).json({ ok: false, code: 'registry-unreadable', reason: '백업 대상 원장을 읽지 못한 상태라 매핑을 저장하지 않습니다(어느 vCenter 에 대상이 있는지 모릅니다 — 손상본 보존 · 서비스 점검에서 확인).' });
+  { const le = registryLoadError(); if (body.sites !== undefined && le) return res.status(503).json({ ok: false, code: 'registry-unreadable', reason: `백업 대상 원장을 읽지 못한 상태라 매핑을 저장하지 않습니다(어느 vCenter 에 대상이 있는지 모릅니다 — ${unreadableNote(le, { short: true })} · 서비스 점검에서 확인).` }); }
   if (Array.isArray(body.sites)) {
     // v2.823 검토(W1 — 재현): 인벤토리에서 빠진 vCenter 의 **이미 저장된** 매핑은 그대로 다시 보내도 받는다(다른 Director 편집의 저장이
     //   전부 400 이던 막다른 길). 새로 묶는 vCenter 만 인벤토리에 있어야 한다.
@@ -634,7 +634,7 @@ api.delete('/tools/bareos-backup/settings/directors/:directorId', adminOnly, ful
   const id = String(req.params.directorId || '');
   if (isSetupBusy(id)) return res.status(409).json({ ok: false, reason: '이 Director 의 자동 설정이 진행 중입니다.' });
   // v2.846 버그 점검(D-7): 원장을 못 읽었으면 '이 Director 를 쓰는 대상 0' 으로 보지 않는다(지우면 그 잡들이 갈 Director 가 사라진다)
-  if (registryLoadError()) return res.status(503).json({ ok: false, code: 'registry-unreadable', reason: '백업 대상 원장을 읽지 못한 상태라 Director 를 지우지 않습니다(이 Director 를 쓰는 대상이 있는지 모릅니다 — 손상본 보존 · 서비스 점검에서 확인).' });
+  { const le = registryLoadError(); if (le) return res.status(503).json({ ok: false, code: 'registry-unreadable', reason: `백업 대상 원장을 읽지 못한 상태라 Director 를 지우지 않습니다(이 Director 를 쓰는 대상이 있는지 모릅니다 — ${unreadableNote(le, { short: true })} · 서비스 점검에서 확인).` }); }
   const st = loadSettings();
   const inUseByJobs = listJobs().filter((j) => !j.demo && jobDirectorId(j, st) === id).length;
   try {
@@ -902,7 +902,7 @@ api.post('/tools/bareos-backup/jobs/bulk', adminOnly, textFields('vcenterId'), a
   const vmIds = [...new Set(b.vmIds.filter((x) => typeof x === 'string' && x && x.length <= 300))];
   if (!vmIds.length) return res.status(400).json({ ok: false, reason: '등록할 VM 을 고르세요.' });
   if (vmIds.length > MAX_BULK) return res.status(400).json({ ok: false, reason: `한 번에 ${MAX_BULK}대까지 등록할 수 있습니다(${vmIds.length}대를 골랐습니다).`, maxBulk: MAX_BULK });
-  if (registryLoadError()) return res.status(503).json({ ok: false, reason: '백업 대상 원장을 읽지 못한 상태라 새 대상을 추가하지 않습니다(손상본 보존).' });
+  { const le = registryLoadError(); if (le) return res.status(503).json({ ok: false, code: 'registryUnreadable', reason: `백업 대상 원장을 읽지 못한 상태라 새 대상을 추가하지 않습니다(${unreadableNote(le, { short: true })}).` }); }
   const left = MAX_JOBS - listJobs().length;
   if (vmIds.length > left) return res.status(400).json({ ok: false, reason: `백업 대상은 ${MAX_JOBS}개까지입니다 — 지금 ${Math.max(0, left)}대만 더 등록할 수 있습니다.` });
   const vcenterId = String(b.vcenterId);
@@ -1439,7 +1439,7 @@ api.get('/tools/bareos-backup/dr/check', adminOnly, (req, res) => {
   const vcenterId = String(req.query?.vcenterId || '');
   if (!vcenterId) return res.status(400).json({ ok: false, reason: '법인(vCenter)을 고르세요.' });
   if (bareosAccess(req.user, vcenterId, { write: false }) === 404) return res.status(404).json({ ok: false, reason: '그 vCenter 를 찾을 수 없습니다.' });
-  if (registryLoadError()) return res.status(503).json({ ok: false, code: 'registry-unreadable', reason: '백업 대상 원장을 읽지 못했습니다(손상본 보존 · 서비스 점검에서 확인).' });
+  { const le = registryLoadError(); if (le) return res.status(503).json({ ok: false, code: 'registry-unreadable', reason: `백업 대상 원장을 읽지 못했습니다(${unreadableNote(le, { short: true })} · 서비스 점검에서 확인).` }); }
   const settings = effectiveSettings();
   const site = settings.sites.find((x) => String(x.vcenterId) === vcenterId) || null;
   const director = site?.directorId ? directorById(site.directorId, settings) : null;
@@ -1474,7 +1474,7 @@ function drRunGate(req) {
   if (acc === 403) return { status: 403, reason: READ_ONLY };
   // 상태 파일 · 원장을 못 읽으면 판정하지 않는다(버그 점검 B5-06 · B2-05 — 계획 확인은 ✓ 인데 시작은 503 이었고, 원장 손상은 시험 규칙 400 으로 보였다)
   if (drRunsLoadError()) return { status: 503, code: 'state-unreadable', reason: drRunsLoadError() };
-  if (registryLoadError()) return { status: 503, code: 'registry-unreadable', reason: '백업 대상 원장을 읽지 못했습니다(손상본 보존 · 서비스 점검에서 확인).' };
+  { const le = registryLoadError(); if (le) return { status: 503, code: 'registry-unreadable', reason: `백업 대상 원장을 읽지 못했습니다(${unreadableNote(le, { short: true })} · 서비스 점검에서 확인).` }; }
   // 진행 중 회차가 있으면 판정 전에(그 회차의 VM 은 아래 붙잡기 판정에서 모두 막혀 사유 목록이 그것으로 찬다) — 시작은 OTP 앞에서 409
   if (drRunsView().runs.some((r) => r.vcenterId === vcenterId && (r.state === 'running' || r.state === 'paused'))) return { status: 409, reason: DR_ACTIVE_REASON };
   // Director 접속값이 덜 됐으면 OTP 앞에서(버그 점검 B2-03 — 묶음 복원은 409 인데 복구 순서는 OTP 를 쓰고 회차를 만든 뒤 첫 틱에 멈췄다)
@@ -1603,7 +1603,7 @@ api.get('/tools/bareos-backup/health', adminOnly, (req, res) => {
     return res.json({ ok: true, ...v, ...(full ? { config: cfgOut(), loadError: false } : {}), deadlineMs: HEALTH_DEADLINE_MS });
   }
   const v = healthView(allow);
-  res.json({ ok: true, ...v, ...(full ? {} : { last: null, mail: null }), ...(full ? { config: cfgOut(), loadError: !!healthLoadError() } : {}), deadlineMs: HEALTH_DEADLINE_MS });
+  res.json({ ok: true, ...v, ...(full ? {} : { last: null, mail: null }), ...(full ? { config: cfgOut(), loadError: !!healthLoadError(), loadReadError: !!healthLoadError()?.readError } : {}), deadlineMs: HEALTH_DEADLINE_MS }); // 읽기 오류(원본 그대로 · 보존본 없음)면 화면이 조치를 가른다(랙 17회차 F1)
 });
 api.post('/tools/bareos-backup/health/run', adminOnly, async (req, res) => {
   if (isDemoGuest(req.user)) return res.status(403).json({ ok: false, demoGuest: true, reason: '데모 계정은 실제 서버에 접속할 수 없습니다.' });
@@ -1616,7 +1616,7 @@ api.post('/tools/bareos-backup/health/run', adminOnly, async (req, res) => {
     let w = null; try { w = writeScopedVcenterIds(req.user, store.get()); } catch { w = new Set(); }
     if (w) return res.status(403).json({ ok: false, reason: '전 법인 점검은 쓰기 범위가 지정되지 않은 관리자만 할 수 있습니다.' });
     if (isDemoActive()) return res.json({ ok: true, demo: true, started: true });
-    if (settingsLoadError()) return res.status(503).json({ ok: false, code: 'settings-unreadable', reason: 'Bareos 설정 파일을 읽지 못해 점검하지 않았습니다(손상본 보존).' });
+    { const le = settingsLoadError(); if (le) return res.status(503).json({ ok: false, code: 'settings-unreadable', reason: `Bareos 설정 파일을 읽지 못해 점검하지 않았습니다(${unreadableNote(le, { short: true })}).` }); }
     if (healthRunning()) return res.status(409).json({ ok: false, reason: '전 법인 점검이 진행 중입니다.' });
     runHealthAll({ trigger: 'manual' }).catch(() => {});
     audit(req, 'Bareos 사전 점검', '전 법인', '지금 점검(전 법인)');
@@ -1626,7 +1626,7 @@ api.post('/tools/bareos-backup/health/run', adminOnly, async (req, res) => {
   if (a === 404) return res.status(404).json({ ok: false, reason: '법인을 찾을 수 없습니다.' });
   if (a === 403) return res.status(403).json({ ok: false, reason: READ_ONLY });
   if (isDemoActive()) return res.json({ ok: true, demo: true, corp: demoHealth((store.get()?.vcenters || []).filter((x) => x.id === vcenterId)).corps[0] || null });
-  if (settingsLoadError()) return res.status(503).json({ ok: false, code: 'settings-unreadable', reason: 'Bareos 설정 파일을 읽지 못해 점검하지 않았습니다(손상본 보존).' });
+  { const le = settingsLoadError(); if (le) return res.status(503).json({ ok: false, code: 'settings-unreadable', reason: `Bareos 설정 파일을 읽지 못해 점검하지 않았습니다(${unreadableNote(le, { short: true })}).` }); }
   // 그 법인 사이트만(반증 R3 — 같은 Director 의 다른 법인 vcserver 에 접속하고 그 법인 상태 · 메일을 바꾸지 않게)
   const plan = healthPlanForCorp(loadSettings(), vcenterId);
   if (!plan) return res.status(404).json({ ok: false, reason: '이 법인에 매핑된 Director 가 없습니다 — 설정 › 법인별 설정에서 매핑하세요.' });
@@ -1653,7 +1653,7 @@ api.post('/tools/bareos-backup/health/:vcenterId/thumb-accept', adminOnly, (req,
 api.get('/tools/bareos-backup/health/settings', adminOnly, fullScopeOnly, (req, res) => {
   // v2.901(점검 S3): 저장한 관리자 계정명은 관리자 판본에만(mock 모드 데모 계정은 adminOnly 를 통과한다 — /health 의 cfgOut 과 같은 가림)
   const c = loadHealthCfg();
-  res.json({ ok: true, config: isAdminDetailUser(req.user) ? c : { ...c, savedBy: '' }, loadError: !!healthLoadError() });
+  res.json({ ok: true, config: isAdminDetailUser(req.user) ? c : { ...c, savedBy: '' }, loadError: !!healthLoadError(), loadReadError: !!healthLoadError()?.readError });
 });
 api.put('/tools/bareos-backup/health/settings', adminOnly, fullScopeOnly, fullWriteOnly, (req, res) => {
   try {
@@ -1671,7 +1671,7 @@ api.put('/tools/bareos-backup/health/settings', adminOnly, fullScopeOnly, fullWr
  */
 api.get('/tools/bareos-backup/rehearsal', adminOnly, (req, res) => {
   // v2.874(점검 B4-08): 원장을 못 읽으면 결과 목록이 비어 '검증 결과 없음' 으로 보인다 — 503(registryUnreadable 규칙)
-  if (registryLoadError()) return res.status(503).json({ ok: false, code: 'registry-unreadable', reason: '백업 대상 원장을 읽지 못해 검증 결과를 보여 줄 수 없습니다(손상본 보존 · 서비스 점검에서 확인).' });
+  { const le = registryLoadError(); if (le) return res.status(503).json({ ok: false, code: 'registry-unreadable', reason: `백업 대상 원장을 읽지 못해 검증 결과를 보여 줄 수 없습니다(${unreadableNote(le, { short: true })} · 서비스 점검에서 확인).` }); }
   const allowed = scopedVcenterIds(req.user, store.get());
   const st = rehearsalStatus();
   const results = [];
@@ -1699,7 +1699,7 @@ api.get('/tools/bareos-backup/rehearsal', adminOnly, (req, res) => {
     vcenters = [...cnt].map(([id, jobs]) => ({ id, name: vcName.get(id) || id, jobs })).sort((a, b) => String(a.name).localeCompare(String(b.name)));
   }
   res.json({
-    ok: true, policy, loadError: st.loadError, fullScope: !allowed,
+    ok: true, policy, loadError: st.loadError, loadReadError: !!st.loadReadError, fullScope: !allowed,
     ...(vcenters ? { vcenters } : {}),
     runs, results: results.slice(0, 100),
     weeks: Object.fromEntries(Object.entries(st.weeks).filter(([k]) => !visDirs || visDirs.has(k))),   // 법인별 마지막 회차 날짜(포탈 시각)
@@ -1710,7 +1710,7 @@ api.put('/tools/bareos-backup/rehearsal', adminOnly, fullScopeOnly, fullWriteOnl
   if (config.auth.enabled && !getUser(name)?.totpEnabled) return res.status(403).json({ ok: false, needEnroll: true, reason: '복원 검증 정책은 OTP 가 등록된 계정만 저장할 수 있습니다.' });
   let next;
   try { next = normPolicy(req.body || {}); } catch (e) { return res.status(400).json({ ok: false, reason: String(e?.message || e) }); }   // 입력 확인을 OTP 앞에서
-  if (policyLoadError()) return res.status(503).json({ ok: false, code: 'settingsUnreadable', reason: '복원 검증 정책 파일을 읽지 못해 저장하지 않습니다 — 손상본을 확인하세요.' });
+  { const le = policyLoadError(); if (le) return res.status(503).json({ ok: false, code: 'settingsUnreadable', reason: `복원 검증 정책 파일을 읽지 못해 저장하지 않습니다 — ${unreadableNote(le, { file: 'bareos-rehearsal.json' })}.` }); }   // 조치는 오류 종류로(랙 17회차 F1)
   if (config.auth.enabled) { const v = verifyUserOtp(name, req.body?.otp); if (!v.ok) return res.status(403).json({ ok: false, reason: `OTP 인증 실패 — ${v.reason}` }); }
   try {
     const saved = savePolicy(next, { by: name });
@@ -1743,7 +1743,7 @@ api.post('/tools/bareos-backup/rehearsal/run', adminOnly, fullScopeOnly, fullWri
 /** 일일 요약 메일 — 설정 · 마지막 발송 · 지금 보내 보기(전 법인 요약이라 전체 범위 관리자). */
 api.get('/tools/bareos-backup/digest', adminOnly, fullScopeOnly, (req, res) => {
   const c = loadDigest();   // v2.901(점검 S3): 저장한 관리자 계정명은 관리자 판본에만
-  res.json({ ok: true, config: isAdminDetailUser(req.user) ? c : { ...c, savedBy: '' }, loadError: !!digestLoadError(), status: digestStatus() });
+  res.json({ ok: true, config: isAdminDetailUser(req.user) ? c : { ...c, savedBy: '' }, loadError: !!digestLoadError(), loadReadError: !!digestLoadError()?.readError, status: digestStatus() }); // 읽기 오류(원본 그대로 · 보존본 없음)면 화면이 조치를 가른다(랙 17회차 F1)
 });
 api.put('/tools/bareos-backup/digest', adminOnly, fullScopeOnly, fullWriteOnly, (req, res) => {
   try {

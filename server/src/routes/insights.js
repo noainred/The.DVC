@@ -53,6 +53,7 @@ import { getPrefs as getHwPrefs, setPref as setHwPref, FMTS as HW_FMTS, BANDS as
 
 import { wrapAsyncRouter } from '../util/asyncRoute.js';
 import { fullScopeOnlyWith } from './admin/shared.js';
+import { codeOf503 } from '../util/persistent503.js';
 import { textFields } from '../util/coercionTrap.js';   // 163회차: 본문 값이 객체 · 배열이면 String()/Number()/.trim() 이 던져 500 이었다 — 400
 export const insightsRouter = Router();
 // v2.574 BUG-03: express 4 는 async 핸들러의 throw 를 잡지 않아 그 요청이 **응답 없이
@@ -363,7 +364,7 @@ insightsRouter.put('/fleet/hardware-prefs', requireRole('admin', 'operator'), hw
   if (isDemoGuest(req.user)) return res.status(403).json({ ok: false, reason: '데모 계정은 저장할 수 없습니다.' });
   const v = req.body && typeof req.body === 'object' ? req.body.value : null;
   const r = setHwPref(req.user?.username, 'default', v);
-  if (!r.ok) return res.status(r.status || 400).json({ ok: false, reason: r.reason, ...(r.code ? { [r.code]: true } : {}) });
+  if (!r.ok) return res.status(r.status || 400).json({ ok: false, reason: r.reason, ...(r.code ? { [r.code]: true } : {}), ...codeOf503(r) });
   res.json({ ok: true, prefs: r.prefs.def });
 });
 

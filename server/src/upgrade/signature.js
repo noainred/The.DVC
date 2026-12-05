@@ -228,8 +228,35 @@ export function loadTrust({ repoFile = _repoKeysFile, hostFile = hostKeysFile(),
       }
     }
   }
+  // v3.79(반증 1회차 F3): 보안 자료 꾸러미 전용 키는 업그레이드에서 **회수된 키로 본다** — 호스트 파일(release-signing-keys.conf)에 꾸러미 공개키가
+  //   들어가도(오조작) 예약 실행이 쥔 키로 포탈 업그레이드를 서명할 수 없게(양방향 분리 — 꾸러미 쪽은 secfeed/trust.js 가 겹침을 fatal 로 본다).
+  //   저장소 두 목록이 겹치지 않음은 server/test/secfeedBundle379.test.js ⑤ 가 고정한다. 꾸러미 목록이 없거나 못 읽으면 건너뛴다(업그레이드를 막지 않는다 — 상태에 밝힘).
+  //   업그레이드 신뢰에 **실제로 들어온** 꾸러미 키만 회수로 바꾼다 — 꾸러미 목록을 회수 항목으로 '더하면' 릴리스 키가 비어 있는 설치본의 '키 미설정' 판정이 바뀐다(반증 2회차 G6).
+  const sf = secfeedKeyIds(_secfeedKeysFile);
   const t = mergeTrust(parsed);
+  let excluded = 0;
+  for (const id of sf.ids) {
+    const k = t.byId.get(id);
+    if (!k || k.revoked) continue;
+    t.byId.set(id, { ...k, revoked: true, revokedReason: '보안 자료 꾸러미 전용 키 — 포탈 업그레이드에는 쓰지 않는다' });
+    if (k.publicKey) { t.activeCount -= 1; t.revokedCount += 1; }
+    excluded += 1;
+  }
+  sources.secfeed = { file: path.basename(_secfeedKeysFile), excluded, error: sf.error };
+  if (excluded) console.warn(`⚠ 업그레이드 신뢰 키 가운데 ${excluded}개가 보안 자료 꾸러미 전용 키입니다 — 업그레이드 검증에서 회수된 키로 봅니다(호스트 키 파일을 확인하세요)`);
   return { ...t, sources, fatal };
+}
+/** 꾸러미 전용 키 목록의 keyId(키 · 회수 모두). 없으면 빈 목록 · 못 읽으면 빈 목록 + 오류 글. */
+const SECFEED_KEYS_FILE_DEFAULT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'secfeed', 'secfeed-signing-keys.json');
+let _secfeedKeysFile = SECFEED_KEYS_FILE_DEFAULT;
+export function _setSecfeedKeysFileForTest(file) { _secfeedKeysFile = file || SECFEED_KEYS_FILE_DEFAULT; }
+function secfeedKeyIds(file) {
+  let doc;
+  try { const st = fs.statSync(file); if (!st.isFile() || st.size > 262_144) return { ids: [], error: '꾸러미 키 목록이 일반 파일이 아니거나 너무 큽니다' }; doc = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) {
+    return e?.code === 'ENOENT' ? { ids: [], error: null } : { ids: [], error: `꾸러미 키 목록을 읽지 못했습니다(${String(e?.code || 'JSON 아님').slice(0, 32)})` };
+  }
+  const p = parseKeysDoc(doc, 'secfeed');
+  return { ids: [...new Set([...p.keys.map((k) => k.keyId), ...p.revokedIds])], error: p.errors.length ? String(p.errors[0]).slice(0, 120) : null };
 }
 
 /* ── 검증 기록(v2.736.1) ─────────────────────────────────────────────────────────────────────────────────

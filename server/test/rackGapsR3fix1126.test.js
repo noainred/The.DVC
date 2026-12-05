@@ -100,7 +100,9 @@ test('1 라우트: 다른 장비의 긴 시리얼이 든 이름 — 그 장비�
     ...Array.from({ length: 12 }, (_, i) => ({ uStart: 10 + i, label: `sw 10.77.${i}.9 rear` }))]) {
     const p = await op({ op: 'place.add', rackId, rev, place: { face: 'full', uSize: 1, kind: 'other', ...place } }); assert.equal(p.statusCode, 200); rev = p.body.rev;
   }
-  const scoped = JSON.stringify((await call('GET /tools/rack/room/:id', { user: OP_A, params: { id: roomId } })).body);
+  // 무작위 id(16진 16자) · 가림 토큰(masked-16진)은 빼고 본다 — id 에 '5678' 이 들어가면 약 1% 확률로 실패했다(8회차 S8-7 · 400회 중 1회 재현)
+  const scoped = JSON.stringify((await call('GET /tools/rack/room/:id', { user: OP_A, params: { id: roomId } })).body)
+    .replace(/"[0-9a-f]{16}"/g, '""').replace(/masked-[0-9a-f]+/g, 'masked-').replace(/:\d{10,}/g, ':0');   // 시각(epoch ms)도 — 같은 까닭
   assert.ok(!scoped.includes('5678') && !normKey(scoped).includes('sn1234'), '긴 시리얼의 꼬리 · 머리 모두 없다');
   assert.ok(scoped.includes('next to •••'));
   // IP 낱말은 토큰 하나로 — 'masked-' 뒤 16진 12자가 그대로(짧은 등록 주소 'abc' · 'f0e' 가 토큰 안을 '(주소 가림)' 으로 바꾸지 않는다)
@@ -149,7 +151,7 @@ test('관찰: 시리얼 기록을 열 때 못 채웠으면 가림 재료를 읽�
   db.exec('DROP TRIGGER seen_fail');
   const got = await R.corpSerials('kr');
   assert.ok(got.includes('sn12345678') && got.includes('1234'), '읽을 때 다시 채웠다');
-  assert.equal(db.prepare("SELECT v FROM rack_meta WHERE k = 'seenKeys'").get().v, 1);
+  assert.equal(db.prepare("SELECT v FROM rack_meta WHERE k = 'seenKeys'").get().v, 3);   // 2026-11-27: 비교 키가 폭에 무관해져 2 · 9회차 R9C-2: 보이지 않는 글자도 지워 3 — 상수와 비교하면 상수를 되돌린 변이도 통과한다(7회차 F2 ⑥)
 });
 
 test.after(() => R._closeForTest());

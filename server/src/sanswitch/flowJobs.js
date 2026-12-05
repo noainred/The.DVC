@@ -76,6 +76,22 @@ export function listFlows({ includeDeleted = false } = {}) { return load().flows
 export function flowChecks() { return { ...load().checks }; }
 export function lastShowCycle() { return _lastCycle ? { ..._lastCycle } : null; }
 export function _resetFlowsForTest() { _reg = null; for (const j of _jobs.values()) if (j.timer) clearTimeout(j.timer); _jobs.clear(); _lastCycle = null; }
+/**
+ * v3.76.0 데모 정리(mock/demo/purge.js 가 live 에서 부른다): 데모 시드(만든 사람 `demo-seed`)가 데모 스위치(mock-san-)에 만든 플로우 기록과
+ * 데모 스위치의 권한 점검 기록을 걷어 낸다(장비에 명령을 보내지 않는다 — 데모 스위치는 접속처가 없다). 사람이 만든 기록은 그대로. 지운 수.
+ */
+export function purgeDemoFlows(user = 'demo-seed') {
+  const reg = load();
+  const keep = reg.flows.filter((f) => !(f.createdBy === user && isSanDemoId(f.deviceId)));
+  let n = reg.flows.length - keep.length;
+  const left = new Set(keep.map((f) => f.deviceId));
+  for (const id of Object.keys(reg.checks)) if (isSanDemoId(id) && !left.has(id)) { delete reg.checks[id]; n += 1; }
+  for (const [id, j] of _jobs) if (j.user === user && isSanDemoId(j.deviceId) && j.status === 'done') _jobs.delete(id);   // 실행 기록(메모리)의 시드 작업도
+  if (!n) return 0;
+  reg.flows = keep;
+  save();
+  return n;
+}
 /** 등록부에서 사라진 스위치의 기록을 정리한다(장비에 명령을 보내지 않는다 — 반증 L-11). */
 export function forgetFlow(deviceId, name, user = '') {
   const rec = load().flows.find((f) => f.deviceId === deviceId && f.name === name && f.state !== 'deleted');

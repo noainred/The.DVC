@@ -17,6 +17,7 @@ import HostNetCvp from './HostNetCvp.jsx';   // v2.920 CVP 업링크 블록(시�
 import HostNicCounters from './HostNicCounters.jsx';   // v2.925(B-③) ESXi vmnic 드롭·에러 — 버튼으로 읽는다
 import { uplinksByNic, nicUplinkText, txRxText, basisOf, uplinkSummary } from './hostNetText.js';
 import { sanSubText } from './hostSanText.js';
+import { nicMacCell, MAC_HIDDEN_TITLE } from '../nicMacText.js';   // v3.65 NIC MAC 가림 표기
 
 const HostPowerPanel = React.lazy(() => import('../components/HostPowerPanel.jsx'));
 const HostGpuPanel = React.lazy(() => import('../components/HostGpuPanel.jsx'));
@@ -205,7 +206,7 @@ export default function HostDetail({ id }) {
                           <td style={{ textAlign: 'right' }} data-sort={Number.isFinite(n.speedMb) ? n.speedMb : ''}>{Number.isFinite(n.speedMb) && n.speedMb > 0 ? `${n.speedMb >= 1000 ? `${n.speedMb / 1000} Gb` : `${n.speedMb} Mb`}` : '—'}{Number.isFinite(n.maxSpeedMb) && n.maxSpeedMb > 0 && n.maxSpeedMb !== n.speedMb ? <span className="muted"> / {n.maxSpeedMb >= 1000 ? `${n.maxSpeedMb / 1000} Gb` : `${n.maxSpeedMb} Mb`}</span> : null}</td>
                           <td>{n.link === true ? <span className="badge green">Up</span> : n.link === false ? <span className="badge red">Down</span> : <span className="muted">—</span>}</td>
                           <td>{sw ? `${sw.name}${sw.kind === 'dvs' ? '(분산)' : '(표준)'}` : <span className="muted">{vnet ? '안 씀' : '—'}</span>}</td>
-                          <td className="muted" style={{ fontSize: 11 }}>{n.mac || '—'}</td>
+                          {(() => { const c = nicMacCell(n); return <td className="muted" style={{ fontSize: 11 }} title={c.hidden ? MAC_HIDDEN_TITLE : undefined} data-sort={c.hidden ? '' : undefined}>{c.text}</td>; })()}
                           <td className="muted" style={{ fontSize: 12 }}>{n.driver || '—'}</td>
                           {cvpCols && <>
                             <td data-sort={nicUplinkText(ups)}>{ups.length ? nicUplinkText(ups) : <span className="muted">—</span>}</td>

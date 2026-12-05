@@ -94,9 +94,22 @@ export function vcDayRecord(snap, vcId, { now, hygiene, unread }) {
   return { vcenterId: vcId, status: sum.countUnknown ? 'partial' : 'ok', rows, items, vmIds, knownVms, sum };
 }
 
-/** 등록된 vCenter 전부의 하루치(only 를 주면 그 vCenter 만). */
+/**
+ * 이 vCenter 의 기록이 데모(가짜 값)인가 — 판정 하나(dayRecord 가 표지를 달고, poller 가 '데모가 쓴 날을 실제 값으로 다시 쓸지' 를 이것으로 가른다 · 재반증 7차 Y3).
+ * 목 인벤토리(`snap.source === 'mock'`) 또는 auto 모드에서 목으로 채운 vCenter(`vc.mock === true`).
+ */
+export function isDemoVcenterRecord(snap, vc) {
+  return snap?.source === 'mock' || vc?.mock === true;
+}
+
+/**
+ * 등록된 vCenter 전부의 하루치(only 를 주면 그 vCenter 만).
+ * v3.76.0: 목 인벤토리(`snap.source === 'mock'` — mock/generator.js)면 vCenter 마다 `demo: true` — db.commitDay 가 데모 표지를 단다
+ *   (지금 데이터 소스가 아니라 **기록한 인벤토리**로 가른다). 재반증 6차 X2: auto 모드에서 목으로 채운 vCenter(`vc.mock === true` — vcenter/store.js 폴백 ·
+ *   agent/inventoryPush 가 보는 같은 표지)도 데모다 — 예전엔 목 값이 실제 기록으로 남았다.
+ */
 export function dayRecord(snap, { now = Date.now(), hygiene = null, only = null } = {}) {
   const unread = unreadVcenterReasons(snap);
-  const ids = (snap?.vcenters || []).filter((vc) => vc && vc.id != null).map((vc) => String(vc.id)).filter((id) => !only || only.has(id));
-  return { day: dayKeyOf(now), ts: now, perVc: ids.map((id) => vcDayRecord(snap, id, { now, hygiene, unread })) };
+  const vcs = (snap?.vcenters || []).filter((vc) => vc && vc.id != null && (!only || only.has(String(vc.id))));
+  return { day: dayKeyOf(now), ts: now, perVc: vcs.map((vc) => ({ ...vcDayRecord(snap, String(vc.id), { now, hygiene, unread }), ...(isDemoVcenterRecord(snap, vc) ? { demo: true } : {}) })) };
 }

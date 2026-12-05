@@ -14,8 +14,64 @@ import { config } from '../config.js';
 import { openSqlite, createLockRetry } from '../util/sqliteOpen.js';
 import { chunkedDelete, createPruneFlight } from '../util/chunkedPrune.js';
 import { KINDS } from './rules.js';
+import { fileMissing } from '../util/fileMissing.js';   // v3.76.0 데모 정리 — DB 가 없으면 만들지 않는다
 
 const FILE = () => path.join(config.dbDir || config.configDir, 'periodic.db');
+/**
+ * v3.59 백업 적재(3절 — backupLedger.js · backupStore.js). 날은 포탈 시각의 dayIndex(util/dayKey.js) — 정리는 날 단독 인덱스 + 청크.
+ *  · pr_bk_obs    끝난 실행 관측(백업 · VM · 끝난 시각이 키 — 같은 실행을 두 번 넣지 않는다) — RAW_KEEP_DAYS 보관
+ *  · pr_bk_seen   법인 · 백업 · 날의 관측 범위(신선한 관측 첫 · 마지막 데이터 시각 · 그날에 걸친 가장 긴 틈 · 그날 걸친 틈이 잃은 것이 있는가(lossy) · 그날 대상 목록) — RAW_KEEP_DAYS
+ *  · pr_bk_cursor 법인 · 백업의 마지막 데이터 시각 · 적재 시작 날 · 확정한 마지막 날 · 마지막으로 본 시각 · 결과 출처(복제 — 바뀌면 그 틈은 잃은 틈)
+ *  · pr_bk_day    날의 확정 결과(법인 · 백업 한 줄 — 확인 불가면 수 칸은 NULL) — 설정 보관 일수
+ *  · pr_bk_vmday  그날 마지막 결과가 실패인 VM(목록 · 되풀이 실패) — 설정 보관 일수
+ *  pr_bk_day · pr_bk_vmday 는 기본 키가 day 로 시작해 정리 · 기간 조회가 그 키를 탄다(따로 날 인덱스를 두지 않는다 — 성능 축 P8 EXPLAIN 확인).
+ */
+const BACKUP_SCHEMA = `CREATE TABLE IF NOT EXISTS pr_bk_obs (
+    product TEXT NOT NULL, vm TEXT NOT NULL, ended_at INTEGER NOT NULL, vc TEXT NOT NULL, day INTEGER NOT NULL, state TEXT NOT NULL,
+    started_at INTEGER, name TEXT, reason TEXT, reason_pub TEXT, run_id TEXT, seen_at INTEGER NOT NULL, PRIMARY KEY (product, vm, ended_at)
+  );
+  CREATE INDEX IF NOT EXISTS pr_bk_obs_day ON pr_bk_obs(day);
+  CREATE INDEX IF NOT EXISTS pr_bk_obs_pvd ON pr_bk_obs(product, vc, day);
+  CREATE TABLE IF NOT EXISTS pr_bk_seen (
+    product TEXT NOT NULL, vc TEXT NOT NULL, day INTEGER NOT NULL, first_at INTEGER, last_at INTEGER, max_gap INTEGER NOT NULL DEFAULT 0, lossy INTEGER NOT NULL DEFAULT 0,
+    n_fresh INTEGER NOT NULL DEFAULT 0, n_stale INTEGER NOT NULL DEFAULT 0, targets TEXT, PRIMARY KEY (product, vc, day)
+  );
+  CREATE INDEX IF NOT EXISTS pr_bk_seen_day ON pr_bk_seen(day);
+  CREATE TABLE IF NOT EXISTS pr_bk_cursor (
+    product TEXT NOT NULL, vc TEXT NOT NULL, last_at INTEGER, first_day INTEGER, sealed_to INTEGER, active_at INTEGER, src TEXT, PRIMARY KEY (product, vc)
+  );
+  CREATE TABLE IF NOT EXISTS pr_bk_day (
+    day INTEGER NOT NULL, product TEXT NOT NULL, vc TEXT NOT NULL, status TEXT NOT NULL, targets INTEGER, ended INTEGER, ok INTEGER, warn INTEGER,
+    fail INTEGER, norun INTEGER, sealed_at INTEGER NOT NULL, late INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, product, vc)
+  );
+  CREATE TABLE IF NOT EXISTS pr_bk_vmday (
+    day INTEGER NOT NULL, product TEXT NOT NULL, vm TEXT NOT NULL, vc TEXT NOT NULL, state TEXT NOT NULL, name TEXT, ended_at INTEGER,
+    reason TEXT, reason_pub TEXT, PRIMARY KEY (day, product, vm)
+  );
+`;
+/** 나중에 더한 칸(표 · 칸 · 정의) — CREATE TABLE IF NOT EXISTS 는 있는 표에 칸을 더하지 않는다. */
+const BACKUP_COLUMNS = Object.freeze([
+  // 옛 줄은 잃은 것이 있었는지 모른다 — 잃은 틈으로 본다(다시 확정해도 '다 봤다' 로 뒤집히지 않게 · 반증 3회차 N5)
+  ['pr_bk_seen', 'lossy', 'INTEGER NOT NULL DEFAULT 0', 'UPDATE pr_bk_seen SET lossy = 1'],
+  ['pr_bk_cursor', 'src', 'TEXT', null],
+]);
+/**
+ * 나중에 더한 칸을 앞 판 표에 더한다(순수 — conn 만 쓴다 · 시험이 경합을 흉내 낸 conn 으로 부른다).
+ *   두 프로세스가 같은 순간 처음 열면 진 쪽의 ALTER 가 'duplicate column' — 이미 더해졌으니 그대로 간다(반증 3회차 N1 — 아니면 periodic.db 전체가 닫혔다).
+ */
+export function addBackupColumns(conn) {
+  for (const [table, col, ddl, after] of BACKUP_COLUMNS) {
+    const has = conn.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col);
+    if (has) continue;
+    try {
+      conn.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${ddl}`);
+    } catch (e) {
+      if (!/duplicate column/i.test(String(e?.message || e))) throw e;
+      continue;   // 다른 프로세스가 더했다 — 옛 줄 고치기도 그쪽이 했다
+    }
+    if (after) conn.exec(after);   // 더한 순간의 옛 줄만 고친다(그 뒤 새 줄은 정의의 기본값)
+  }
+}
 const lockRetry = createLockRetry();
 const DAY = 86_400_000;
 
@@ -55,6 +111,9 @@ async function openDb() {
       CREATE INDEX IF NOT EXISTS pr_deliv_run ON pr_deliveries(run_id);
       CREATE INDEX IF NOT EXISTS pr_deliv_next ON pr_deliveries(state, next_at);
       CREATE INDEX IF NOT EXISTS pr_deliv_kind_at ON pr_deliveries(kind, at);`);
+    conn.exec(BACKUP_SCHEMA);
+    // 칸 더하기 — 앞 판(릴리스 전 빌드 포함)이 만든 표에 새 칸이 없으면 더한다(반증 R5 — 'no such column' 으로 3절 전체가 읽히지 않았다). 다음 칸도 여기에.
+    addBackupColumns(conn);
     lockRetry.ok();
     _db = conn; _err = '';
   } catch (e) {
@@ -86,6 +145,8 @@ function stmts(db) {
     countAll: db.prepare('SELECT COUNT(*) AS n FROM pr_runs WHERE generated_at >= ? AND generated_at < ?'),
     countKind: db.prepare('SELECT COUNT(*) AS n FROM pr_runs WHERE kind = ? AND generated_at >= ? AND generated_at < ?'),
     prevRun: db.prepare(`SELECT ${RUN_COLS}, matrix, doc FROM pr_runs WHERE kind = ? AND manual = 0 AND status = 'done' AND period_from < ? ORDER BY period_from DESC LIMIT 1`),
+    // v3.76.0(재반증 3차 C1): live 의 '직전 회차' 는 데모 백필 회차(by_user = demo-seed)를 건너뛴다 — 정리 전에 만든 실제 회차가 데모 값을 '직전 대비' 로 실었다
+    prevRunExcl: db.prepare(`SELECT ${RUN_COLS}, matrix, doc FROM pr_runs WHERE kind = ? AND manual = 0 AND status = 'done' AND period_from < ? AND (by_user IS NULL OR by_user <> ?) ORDER BY period_from DESC LIMIT 1`),
     lastOfKind: db.prepare(`SELECT ${RUN_COLS} FROM pr_runs WHERE kind = ? ORDER BY generated_at DESC LIMIT 1`),
     addDeliv: db.prepare('INSERT INTO pr_deliveries(run_id, kind, channel, target, state, at, reason, attempt, next_at, recipients) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'),
     updDeliv: db.prepare('UPDATE pr_deliveries SET state = ?, at = ?, reason = ?, attempt = ?, next_at = ?, recipients = ? WHERE id = ?'),
@@ -95,6 +156,10 @@ function stmts(db) {
     pruneRuns: db.prepare('DELETE FROM pr_runs WHERE rowid IN (SELECT rowid FROM pr_runs WHERE kind = ? AND generated_at < ? LIMIT ?)'),
     pruneDeliv: db.prepare('DELETE FROM pr_deliveries WHERE rowid IN (SELECT rowid FROM pr_deliveries WHERE kind = ? AND at < ? LIMIT ?)'),
     countRuns: db.prepare('SELECT COUNT(*) AS n FROM pr_runs'),
+    idsBy: db.prepare('SELECT id FROM pr_runs WHERE by_user = ? LIMIT 500'),
+    idIfBy: db.prepare('SELECT id FROM pr_runs WHERE id = ? AND by_user = ?'),
+    delRun: db.prepare('DELETE FROM pr_runs WHERE id = ?'),
+    delDelivOfRun: db.prepare('DELETE FROM pr_deliveries WHERE run_id = ?'),
   };
   _stmtsFor = db;
   return _stmts;
@@ -144,10 +209,12 @@ export async function hasRun(id) {
   return !!stmts(db).hasRun.get(String(id));
 }
 /** 같은 주기의 직전 예약 회차(완료) — 지난 회차 대비. */
-export async function previousRun(kind, periodFrom) {
+/** @param {{excludeBy?:string}} [o] 이 만든 사람의 회차는 건너뛴다(live 에서 데모 회차 — 재반증 3차 C1) */
+export async function previousRun(kind, periodFrom, { excludeBy = null } = {}) {
   const db = await getPeriodicDb();
   if (!db) return null;
-  const r = stmts(db).prevRun.get(String(kind), Number(periodFrom));
+  const st = stmts(db);
+  const r = excludeBy ? st.prevRunExcl.get(String(kind), Number(periodFrom), String(excludeBy)) : st.prevRun.get(String(kind), Number(periodFrom));
   return r ? { ...rowOf(r), doc: jsonOr(r.doc, null) } : null;
 }
 export async function lastRunOfKind(kind) {
@@ -216,6 +283,48 @@ export async function prunePeriodic(retainDays, now = Date.now()) {
     }
     return { deleted };
   });
+}
+
+/**
+ * v3.76.0: 만든 사람이 by 인 회차와 그 전달 기록을 지운다(데모 정리 — 데모 회차는 수십 개라 한 트랜잭션 · 상한 500). DB 를 못 열면 null.
+ * DB 파일이 없으면 열지 않는다(정기 보고를 쓰지 않는 설치본에 빈 DB 를 만들지 않게). @returns {Promise<number|null>}
+ */
+export async function deleteRunsBy(by) {
+  if (!_db && fileMissing(FILE())) return 0;
+  const db = await getPeriodicDb();
+  if (!db) return null;
+  const st = stmts(db);
+  const ids = st.idsBy.all(String(by)).map((r) => r.id);
+  if (!ids.length) return 0;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    for (const id of ids) { st.delDelivOfRun.run(id); st.delRun.run(id); }
+    db.exec('COMMIT');
+  } catch (e) {
+    try { db.exec('ROLLBACK'); } catch { /* 이미 끝남 */ }
+    console.warn(`[periodic-db] 회차를 지우지 못했습니다: ${String(e?.message || e).slice(0, 160)}`);
+    return null;
+  }
+  return ids.length;
+}
+
+/** v3.76.0(재반증 N7): 회차 하나를 그 회차의 만든 사람이 by 일 때만 지운다(전달 기록 포함 · 한 트랜잭션). 지웠으면 true · 아니면 false · DB 를 못 열면 null. */
+export async function deleteRunIfBy(id, by) {
+  if (!_db && fileMissing(FILE())) return false;
+  const db = await getPeriodicDb();
+  if (!db) return null;
+  const st = stmts(db);
+  if (!st.idIfBy.get(String(id), String(by))) return false;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    st.delDelivOfRun.run(String(id)); st.delRun.run(String(id));
+    db.exec('COMMIT');
+  } catch (e) {
+    try { db.exec('ROLLBACK'); } catch { /* 이미 끝남 */ }
+    console.warn(`[periodic-db] 회차를 지우지 못했습니다: ${String(e?.message || e).slice(0, 160)}`);
+    return null;
+  }
+  return true;
 }
 
 /** 화면 '지금 상태' — 파일 크기 · 회차 수. */

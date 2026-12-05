@@ -9,12 +9,15 @@ import fs from 'node:fs';
 import { morefOf } from '../vcenter/registry.js';   // v2.447: vcenterId 에 콜론이 있어도 안전한 moref 추출(감사 B1)
 import path from 'node:path';
 import { config, loadVcenterConfig } from '../config.js';
-import { fileMissing } from '../util/fileMissing.js';   // 134회차: '정말 없는가'(ENOENT 만 — existsSync 는 stat 실패도 false)
 import { store } from '../store.js';
 import { VimSoapClient } from '../gpu/guestops.js';
 import { loadGpuGuestSettings, resolveVmCreds } from '../gpu/settings.js';
 import { detectGuestOs } from './osDetect.js';
-import { upsertOs, getScanInfo, osSummary, pruneMissing } from './osStore.js';
+import { upsertOs, getScanInfo, osSummary, pruneMissing, registryVcIds, osStoreStatus } from './osStore.js';   // v3.69: 등록부 id 읽기는 osStore 한 벌(기록기도 쓴다)
+import { pickVmOs } from './osActual.js';        // v3.73(실제 OS 5단계): Tools 보고로 이미 확인된 VM 은 게스트에 로그인하지 않는다(판정 한 벌)
+import { confidentId } from './osIdentity.js';
+import { restCollected } from './vcSource.js';
+import { osLatestBatch } from './osRecorder.js';   // 〃 — 꺼졌다 켜진 VM 의 저장소 기준점(osRowKeyOf 규칙 · 일괄 읽기)
 import { atomicWriteFileSync, safeLoadText, corruptBackupPath } from '../util/atomicWrite.js';
 import { makeJsonFileReader } from '../util/jsonFileRead.js';   // 107회차: 읽기 오류 ≠ 손상(공용 읽기 — 30초 간격 재읽기)
 import { vcAuthGuard, isVcAuthError } from '../vcenter/restClient.js';
@@ -75,26 +78,76 @@ export function loadOsScanSettings() {
     lastRun: p.lastRun || null, lastFound: p.lastFound ?? null, lastErr: p.lastErr || '',
     lastAuth: (p.lastAuth && typeof p.lastAuth === 'object' && !Array.isArray(p.lastAuth)) ? p.lastAuth : null,
     lastSkipped: Array.isArray(p.lastSkipped) ? p.lastSkipped : null,   // v2.732(B4-01): 직접 수집 대상이 아니라 스캔하지 않은 vCenter
+    lastToolsCovered: Number.isSafeInteger(p.lastToolsCovered) && p.lastToolsCovered >= 0 ? p.lastToolsCovered : null,   // v3.73: Tools 보고로 확인돼 조회하지 않은 VM 수
+    centralManaged: p.centralManaged === true,   // v3.73: 엣지 — 지금 설정이 중앙 배포값이다(push 를 끄면 거둬들인다 · 반증 D 2회차 B5)
   };
   if (!unread) cache = out;
   return out;
 }
+/** 시험용 — 설정 기억을 비운다(파일을 바꾼 뒤 다시 읽게). */
+export function _resetOsScanSettingsCacheForTest() { cache = null; _reader.reset(); }
 // v2.595(감사 DEPS2595-01): 빈 칸('')은 0 이 아니라 미지정 — 이전 값을 유지한다(util/clampSetting.js).
 function clamp(v, mn, mx, d) { return clampSetting(v, { min: mn, max: mx, def: d }); }
 
-export function saveOsScanSettings(body = {}) {
-  const cur = loadOsScanSettings();
-  const next = {
+/** 설정 칸 병합(순수) — 지정한 칸만 바꾼다(clamp). saveOsScanSettings · applyCentralOsScan 이 같은 규칙. */
+function mergeSettings(cur, body = {}) {
+  return {
     enabled: body.enabled !== undefined ? !!body.enabled : cur.enabled,
     intervalMin: body.intervalMin !== undefined ? clamp(body.intervalMin, 5, 100000, cur.intervalMin) : cur.intervalMin,
     scope: body.scope !== undefined ? String(body.scope || 'all') : cur.scope,
     maxVms: body.maxVms !== undefined ? clamp(body.maxVms, 1, 5000, cur.maxVms) : cur.maxVms,
     rescanDays: body.rescanDays !== undefined ? clamp(body.rescanDays, 0, 3650, cur.rescanDays) : cur.rescanDays,
     concurrency: body.concurrency !== undefined ? clamp(body.concurrency, 1, 16, cur.concurrency) : cur.concurrency,
-    lastRun: cur.lastRun, lastFound: cur.lastFound, lastErr: cur.lastErr, lastAuth: cur.lastAuth, lastSkipped: cur.lastSkipped,
+    lastRun: cur.lastRun, lastFound: cur.lastFound, lastErr: cur.lastErr, lastAuth: cur.lastAuth, lastSkipped: cur.lastSkipped, lastToolsCovered: cur.lastToolsCovered,   // v3.73: 설정 저장이 마지막 실행의 Tools 확인 수를 지우지 않게
+    centralManaged: cur.centralManaged === true,
   };
-  write(next);
+}
+export function saveOsScanSettings(body = {}) {
+  write({ ...mergeSettings(loadOsScanSettings(), body), centralManaged: false });   // 이 포탈에서 직접 저장한 값은 로컬 설정이다
   return loadOsScanSettings();
+}
+
+/** 중앙이 엣지에 내려주는 설정 칸(v3.73 실제 OS 5단계 — routes/central.js /os-scan-config · agent/osScanConfigPull.js). */
+export const EDGE_SETTING_KEYS = Object.freeze(['enabled', 'intervalMin', 'scope', 'maxVms', 'rescanDays', 'concurrency']);
+/**
+ * 엣지: 중앙 설정을 적용한다 — 중앙이 보낸 칸만(현장 설정을 통째로 덮지 않는다 · curuser applyCentral 과 같은 방향). 바뀐 것이 없으면 쓰지 않는다.
+ * 설정 파일을 못 읽는 중이면 적용하지 않는다(write 가 거절 — 기본값 위에 쓰지 않는다).
+ * @returns {boolean} 바꿨으면 true
+ */
+export function applyCentralOsScan(c) {
+  if (!c || typeof c !== 'object' || Array.isArray(c)) return false;
+  const body = {};
+  for (const k of EDGE_SETTING_KEYS) if (c[k] !== undefined && c[k] !== null) body[k] = c[k];
+  if (!Object.keys(body).length) return false;
+  const cur = loadOsScanSettings();
+  const next = { ...mergeSettings(cur, body), centralManaged: true };
+  if (EDGE_SETTING_KEYS.every((k) => next[k] === cur[k]) && cur.centralManaged) return false;
+  if (osScanWriteRefusal()) return false;
+  write(next);
+  return EDGE_SETTING_KEYS.some((k) => next[k] !== cur[k]);
+}
+
+/**
+ * 엣지: push 가 꺼지면(AGENT_PUSH_OSSCAN=false) 설정 pull 도 꺼진다 — 그때 지금 설정이 중앙 배포값이면 **주기 조회를 끈다**(반증 D 2회차 B5: 결과를 보고하지 않는 엣지가
+ *   마지막 중앙 설정으로 게스트에 계속 로그인했고 중앙은 끌 수 없었다). 이 포탈에서 직접 저장한 로컬 설정(centralManaged 거짓)은 건드리지 않는다.
+ * @returns {boolean} 껐으면 true
+ */
+export function releaseCentralOsScan() {
+  const cur = loadOsScanSettings();
+  if (!cur.centralManaged || osScanWriteRefusal()) return false;
+  write({ ...mergeSettings(cur, {}), enabled: false, centralManaged: false });
+  return true;
+}
+
+/** 엣지 push 에 싣는 이 포탈의 스캔 상태 요약(수 · 짧은 글자 — 중앙이 다시 정제한다). */
+export function osScanStatusForPush() {
+  const s = loadOsScanSettings();
+  const a = s.lastAuth || {};
+  return {
+    enabled: !!s.enabled, intervalMin: s.intervalMin, lastRun: s.lastRun || null, lastFound: s.lastFound ?? null,
+    lastToolsCovered: s.lastToolsCovered ?? null, lastErr: String(s.lastErr || '').slice(0, 300),
+    auth: { vcStopped: Array.isArray(a.vcStopped) ? a.vcStopped.length : 0, vmStopped: Number(a.vmStopped) || 0, vmSkipped: Number(a.vmSkipped) || 0 },
+  };
 }
 // 원자적 쓰기 — 스캔 1회마다 lastRun/lastFound를 저장하므로(주기 기본 12시간, 수동 실행 포함)
 // 부분기록 시 설정이 기본값으로 리셋되어 스캐너가 조용히 꺼진다. tmp+fsync+rename으로 방지.
@@ -113,13 +166,33 @@ const guestStopDev = (vcId, vmId, creds) => ({ id: `vm|${vcId}|${vmId}`, usernam
  * v2.591: 주기 실행에서는 **게스트 계정이 인증 실패로 멈춘 VM 을 제외**한다 — '직전 오류 재선택' 규칙이 정지 VM 을
  * 매 주기 다시 골라 maxVms 슬롯까지 차지하던 것을 막는다. 제외 개수는 `authStopped` 로 돌려준다(조용히 빼지 않는다).
  */
+/**
+ * v3.73(실제 OS 5단계 — 설계 README §4 '② 게스트 조회 = ①이 없는 VM 만'): VMware Tools 가 스스로 보고한 OS 로 **확실히** 확인된 VM 인가.
+ *   판정은 Summary 합계 · VM 목록과 같은 함수(osActual.pickVmOs — 살아 있는 보고 또는 저장소 기준점 · confidentId). 확실하지 않은 보고는 조회 대상에 남긴다.
+ */
+export function toolsCoversVm(vm, snap, latestOf = null, vcMap = null) {
+  const vcs = vcMap || vcMapOf(snap);
+  const vc = vcs.get(String(vm?.vcenterId ?? ''));
+  const p = pickVmOs(vm, { rest: restCollected(vc) }, { latestOf });   // REST 판정은 한 벌(vcSource — 5축 D L3)
+  // 반증 D B1: 지금 보고(또는 그 뒤 저장 보고)가 확실하지 않아 옛 기준점을 쓴 VM 은 덮인 것이 아니다 — 제자리 업그레이드 뒤 Tools 가 불완전하게 보고하면
+  //   옛 기준점이 게스트 조회를 영구히 막았다. 게스트 조회가 그 VM 의 지금 OS 를 확인한다.
+  return !!(p.id && !p.uncertain && !p.newerUnsure && confidentId(p.id));
+}
+/** 스냅샷 vCenter 를 id 로(VM 마다 찾지 않게). */
+function vcMapOf(snap) { const m = new Map(); for (const v of snap?.vcenters || []) if (v && v.id != null) m.set(String(v.id), v); return m; }
+
 function pickTargets(scopeVcId, settings, { manual = false } = {}) {
   const snap = store.get();
   const cut = settings.rescanDays > 0 ? Date.now() - settings.rescanDays * 86_400_000 : -1;
   let vms = (snap.vms || []).filter((v) => !v.template && v.powerState === 'POWERED_ON' && v.toolsStatus === 'RUNNING');
   if (scopeVcId) vms = vms.filter((v) => v.vcenterId === scopeVcId);
+  // v3.73: Tools 보고로 이미 확인된 VM 은 빼고 그 수를 센다(조용히 빼지 않는다 — 상태 lastToolsCovered · 화면이 말한다). 게스트 로그인(계정 잠금 위험)을 줄인다.
+  let toolsCovered = 0;
+  const latestOf = osLatestBatch();   // 꺼졌다 켜진 VM 은 저장소 기준점 — vCenter 마다 한 번에 읽는다(VM 수천 대의 점 조회 대신)
+  const vcMap = vcMapOf(snap);
+  vms = vms.filter((v) => { if (toolsCoversVm(v, snap, latestOf, vcMap)) { toolsCovered += 1; return false; } return true; });
   const due = vms.filter((v) => { const info = getScanInfo(v.id); if (!info) return true; if (info.error) return true; return cut > 0 && (info.at || 0) < cut; });
-  if (manual) return { targets: due.slice(0, settings.maxVms), authStopped: 0 };
+  if (manual) return { targets: due.slice(0, settings.maxVms), authStopped: 0, toolsCovered };
   const gset = loadGpuGuestSettings();
   let authStopped = 0;
   const out = [];
@@ -131,7 +204,7 @@ function pickTargets(scopeVcId, settings, { manual = false } = {}) {
     out.push(v);
     if (out.length >= settings.maxVms) break;
   }
-  return { targets: out, authStopped };
+  return { targets: out, authStopped, toolsCovered };
 }
 
 async function scanVcenter(vc, targets, settings, { manual = false } = {}) {
@@ -214,9 +287,10 @@ export async function runOsScanNow(scopeVcId, { trigger = 'manual' } = {}) {
  */
 function runDemoOsScan(scope, s) {
   const vcIds = (store.get().vcenters || []).map((v) => v.id).filter((id) => !scope || id === scope);
-  let total = 0; let failed = 0;
+  let total = 0; let failed = 0; let toolsCovered = 0;
   for (const id of vcIds) {
-    const { targets } = pickTargets(id, s, { manual: true });
+    const { targets, toolsCovered: tc } = pickTargets(id, s, { manual: true });
+    toolsCovered += tc || 0;
     for (const v of targets) {
       const r = demoRealOs(v);
       upsertOs(v, r.detected, r.error);
@@ -224,8 +298,8 @@ function runDemoOsScan(scope, s) {
     }
   }
   try { pruneMissing(store.get(), { registryIds: registryVcIds() }); } catch { /* */ }
-  write({ ...rawSettings(), lastRun: Date.now(), lastFound: total, lastErr: failed ? `데모 합성 — 탐지 실패 ${failed}대 포함` : '', lastAuth: null });
-  return { ok: true, found: total, summary: osSummary(), demo: true };
+  write({ ...rawSettings(), lastRun: Date.now(), lastFound: total, lastErr: failed ? `데모 합성 — 탐지 실패 ${failed}대 포함` : '', lastAuth: null, lastToolsCovered: toolsCovered });
+  return { ok: true, found: total, toolsCovered, summary: osSummary(null, store.get()), demo: true };
 }
 
 async function runOsScanNowInner(scopeVcId, manual) {
@@ -250,8 +324,10 @@ async function runOsScanNowInner(scopeVcId, manual) {
   let total = 0; const allErrs = [];
   // v2.591: 인증 정지 사실을 상태에 남긴다(화면이 말한다 — 조용한 정지 금지).
   const lastAuth = { at: Date.now(), manual, vcStopped: [], vmStopped: 0, vmSkipped: 0, breakerTripped: [], breakerSkipped: 0 };
+  let toolsCovered = 0;
   for (const vc of vcs) {
-    const { targets, authStopped } = pickTargets(vc.id, s, { manual });
+    const { targets, authStopped, toolsCovered: tc } = pickTargets(vc.id, s, { manual });
+    toolsCovered += tc || 0;
     lastAuth.vmSkipped += authStopped;
     if (!targets.length) continue;
     const r = await scanVcenter(vc, targets, s, { manual });
@@ -265,26 +341,25 @@ async function runOsScanNowInner(scopeVcId, manual) {
   //   첫 수집 중·연결 실패·인증 정지로 VM 목록이 빈 vCenter 의 기록은 남긴다(예전에는 전부 지워 게스트 로그인을 다시 해야 했다).
   try { pruneMissing(store.get(), { registryIds: registryVcIds() }); } catch (e) { console.warn(`[osscan] 기록 정리 실패: ${e?.message || e}`); }
   const anyAuth = lastAuth.vcStopped.length || lastAuth.vmStopped || lastAuth.vmSkipped || lastAuth.breakerTripped.length || lastAuth.breakerSkipped;
-  write({ ...rawSettings(), lastRun: Date.now(), lastFound: total, lastErr: allErrs.slice(0, 5).join(' · '), lastAuth: anyAuth ? lastAuth : null, lastSkipped: notCollected.length ? notCollected : null });
-  return { ok: true, found: total, summary: osSummary(), ...(anyAuth ? { auth: lastAuth } : {}), ...(notCollected.length ? { notCollected } : {}) };
+  write({ ...rawSettings(), lastRun: Date.now(), lastFound: total, lastErr: allErrs.slice(0, 5).join(' · '), lastAuth: anyAuth ? lastAuth : null, lastSkipped: notCollected.length ? notCollected : null, lastToolsCovered: toolsCovered });
+  return { ok: true, found: total, toolsCovered, summary: osSummary(null, store.get()), ...(anyAuth ? { auth: lastAuth } : {}), ...(notCollected.length ? { notCollected } : {}) };
 }
 
-/**
- * 등록부의 vCenter id(osStore.pruneMissing 의 '알려진 vCenter' — 스냅샷 vCenter 와 합친다).
- * 등록부를 **못 읽었으면 null**(파일이 있는데 파싱 실패 — loadVcenterConfig 는 빈 목록을 돌려준다) — 그때는 vCenter 단위 정리를 하지 않는다
- * (손상 한 번이 전 vCenter 의 OS 기록을 지우지 않게). 파일이 아예 없으면(미구성·데모) 빈 목록이다.
- */
-function registryVcIds() {
-  try {
-    const r = loadVcenterConfig();
-    if (!r.file && !fileMissing(path.join(config.configDir, 'vcenters.json'))) return null;   // 134회차: 확인하지 못한 것(stat 실패 — existsSync 는 false)도 '있는데 못 읽음' 이다(전 vCenter 의 OS 기록을 지우지 않게)
-    return (r.vcenters || []).map((v) => v?.id).filter(Boolean);
-  } catch { return null; }
+// centralManaged 도 싣는다 — 스캔 기록 쓰기(write({ ...rawSettings(), lastRun … }))가 중앙 배포값 표지를 지우지 않게(반증 D 3회차 B1 — 지워지면 push 를 끈 엣지가 거둬들이지 못했다)
+function rawSettings() { const s = loadOsScanSettings(); return { enabled: s.enabled, intervalMin: s.intervalMin, scope: s.scope, maxVms: s.maxVms, rescanDays: s.rescanDays, concurrency: s.concurrency, ...(s.centralManaged ? { centralManaged: true } : {}) }; }
+
+export function osScanStatus() {
+  const s = loadOsScanSettings();
+  const summary = osSummary(null, store.get());   // v3.73(5축 M1): 지금 스냅샷의 설정값으로 불일치를 센다
+  // v3.69: 결과 저장소 상태 — DB 를 못 써 JSON 으로 도는 동안은 서비스 점검에 '주의' 로(콘솔에만 남던 빈틈 · 실제 OS 3단계 5축 2회차).
+  const st = osStoreStatus();   // ⚠ 이름을 'store' 로 두지 말 것 — 이 파일이 import 한 store(인벤토리)를 가린다(TDZ 스윕 sanPerfPush2566)
+  const storeWarn = st.mode === 'json' || st.lastError || st.importPending;
+  const why = st.mode === 'json' ? `게스트 조회 결과를 DB(os-inventory.db)에 쓰지 못해 JSON 으로 저장 중${st.dbError || st.lastError ? ` — ${st.dbError || st.lastError}` : ''}`
+    : st.importPending ? 'os-inventory.json 을 읽지 못해 들여오기를 미뤘습니다(원본은 그대로)' : `게스트 조회 결과 저장 실패 — ${st.lastError}`;
+  return { settings: rawSettings(), lastRun: s.lastRun, lastFound: s.lastFound, lastErr: s.lastErr, lastAuth: s.lastAuth || null, lastSkipped: s.lastSkipped || null, lastToolsCovered: s.lastToolsCovered ?? null, summary, store: st,
+    ...(storeWarn ? { warn: true, warnText: why.slice(0, 200) } : {}),
+    ...(isMockMode() ? { demo: true, enabledEffective: true } : {}) };
 }
-
-function rawSettings() { const s = loadOsScanSettings(); return { enabled: s.enabled, intervalMin: s.intervalMin, scope: s.scope, maxVms: s.maxVms, rescanDays: s.rescanDays, concurrency: s.concurrency }; }
-
-export function osScanStatus() { const s = loadOsScanSettings(); return { settings: rawSettings(), lastRun: s.lastRun, lastFound: s.lastFound, lastErr: s.lastErr, lastAuth: s.lastAuth || null, lastSkipped: s.lastSkipped || null, summary: osSummary(), ...(isMockMode() ? { demo: true, enabledEffective: true } : {}) }; }
 
 let timer = null;
 let running = false; // 재진입 방지 — 긴 스캔이 다음 tick과 겹쳐 SSH/SOAP 세션 폭증하는 것을 막는다.

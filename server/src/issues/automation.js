@@ -13,7 +13,7 @@
 import { onIssueEvent, setStatus, parentReadyForReview } from './store.js';
 import { loadIssueSettings } from './settings.js';
 import { checkIssueTasks } from '../wiki/store.js';
-import { lineOf, chatSafe } from './notify.js';
+import { lineOf, chatSafe, isDemoNotifyEvent } from './notify.js';
 import { capStr } from '../util/capStr.js';
 
 export const AUTOMATION_USER = 'automation';
@@ -45,7 +45,9 @@ export async function runAutomation(ev, settings = loadIssueSettings()) {
       } catch (e) { fail('상위 검토', e); }
     }
   }
-  if (ev.type === 'created' && a.p0Chat && i.priority === 'p0' && i.type === 'incident') {
+  // v3.76.0(반증 F3 — 재현): 데모 샘플(넣은 기록에 있는 이슈 · mock 의 demo- 이벤트)은 팀 채팅으로 보내지 않는다 — 이 길은 묶음(queueIssueEvent)을 거치지 않아
+  //   그쪽 가드가 걸리지 않았다(데모 규칙 '데모 데이터로 실제 알림 채널에 보내지 않는다').
+  if (ev.type === 'created' && a.p0Chat && i.priority === 'p0' && i.type === 'incident' && !isDemoNotifyEvent(ev)) {
     try {
       const res = await chat(chatSafe(`P0 장애 등록 — ${capStr(lineOf({ ...ev, type: 'p0' }, ''), 300)}${i.vcenterId ? ` · 법인 ${i.vcenterId}` : ''}${i.assignee ? ` · 담당 ${i.assignee}` : ' · 미할당'} · ${ev.actor}`), '이슈 트래커 — P0 즉시');
       const lines = Array.isArray(res) ? res.map(String) : [];

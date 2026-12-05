@@ -7,6 +7,7 @@
  * ⚠ 훅은 조기 return 위 · 늦게 온 이전 법인의 응답은 버린다 · 조회 실패 상태로 저장 버튼을 열지 않는다 · 무거운 조회는 마운트 1회 + 버튼(실행 중일 때만 다시 읽는다).
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { keptNote } from '../loadErrorText.js';
 import { fetchJson, postJson, putJson, delJson, toolAllowed } from '../../api.js';
 import { Loading, ErrorBox, Modal } from '../../components/ui.jsx';
 import { STable } from '../../components/STable.jsx';
@@ -273,8 +274,8 @@ export default function BareosGroupsTab({ d }) {
       {msg && <div className={`banner ${msg.ok ? 'ok' : 'bad'}`} style={{ marginBottom: 10 }}><BoldText text={msg.text} /></div>}
       {err && <ErrorBox error={err} />}
       {refreshErr && tree && <div className="banner warn" style={{ marginBottom: 10 }}>새로 읽지 못했습니다({errText(refreshErr)}) — 아래는 마지막으로 읽은 값입니다. 새로고침을 눌러 다시 시도하세요.</div>}
-      {tree?.groupsLoadError && <div className="banner bad" style={{ marginBottom: 10 }}>백업 그룹 원장을 읽지 못했습니다(손상본 보존) — 그룹 저장과 예약 실행을 멈췄습니다. 서비스 점검에서 확인하세요.</div>}
-      {tree?.registryLoadError && <div className="banner bad" style={{ marginBottom: 10 }}>백업 대상 원장을 읽지 못했습니다(손상본 보존) — 그룹 저장·실행을 멈췄습니다.</div>}
+      {tree?.groupsLoadError && <div className="banner bad" style={{ marginBottom: 10 }}>백업 그룹 원장을 읽지 못했습니다({keptNote(null, tree.groupsReadError)}) — 그룹 저장과 예약 실행을 멈췄습니다. 서비스 점검에서 확인하세요.</div>}
+      {tree?.registryLoadError && <div className="banner bad" style={{ marginBottom: 10 }}>백업 대상 원장을 읽지 못했습니다({keptNote(null, tree.registryReadError)}) — 그룹 저장·실행을 멈췄습니다.</div>}
       {sitesNote && <div className="banner warn" style={{ marginBottom: 10 }}>{sitesNote}</div>}
       {tree && !tree.writable && <div className="banner warn" style={{ marginBottom: 10 }}>조회 전용 범위입니다 — 이 법인의 그룹은 볼 수만 있습니다(쓰기 범위가 필요합니다).</div>}
     </>

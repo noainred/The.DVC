@@ -117,6 +117,7 @@ test('탐침 M14 · M15 · M21 · M22: 낱말 판정 — 문장 부호가 붙은
 test('탐침 M18 · M25 · D11: 시리얼 기록을 못 채운 원장 — 뺀 장비의 시리얼은 그 행 · 그 장비의 tags 로 가려진다(둘째 재료)', async () => {
   const db = await R.openRackDb();
   db.exec('DELETE FROM rack_serial_seen');   // 열 때 채우기(backfillSeen)가 실패한 원장 흉내 — 기록 없이도 행의 tags 가 있다
+  await R._resyncForTest();   // SQL 로 고친 원장 — 원장 쓰기 번호를 올려 법인 시리얼 색인 캐시를 다시 만들게 한다(13회차 L13-1 · 자기 점검이 캐시 어긋남을 던진다)
   const v = await views(OP_A, roomId);
   assert.ok(!v.all.toLowerCase().includes('gone4321'), '이력 · 판 목록 · 판 글 · 판 차이 어디에도 없다');
   assert.ok(v.room.logs.some((l) => l.detail.includes('stor-•••')), '이력 글은 태그만 가린다');

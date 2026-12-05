@@ -15,6 +15,7 @@
 
 import { envPositive } from '../util/envNumber.js';   // 99회차: env 수치는 공용 해석기로(Infinity · 음수 · 숫자 아님 → 기본값)
 import { edgeId, isPlainObj } from '../central/edgeRecord.js';
+import { invTimeMs } from '../util/invTime.js';
 import { numOrNull } from '../util/numOrNull.js';
 import { expandCompact, compactSensor } from '../idrac/sensorDetail.js'; // v2.659 센서 상세
 import { dedupNics } from '../idrac/nicPorts.js'; // v2.728 NIC 포트 중복 제거
@@ -34,9 +35,14 @@ export const REMOTE_SERVERS_MAX = Math.max(100, envPositive(process.env.COLLECTO
 const STR_MAX = 256;
 const ARR_MAX = 256;
 
-/** 글자(또는 유한 숫자) → 글자(상한), 그 밖 → null. */
+/**
+ * 글자(또는 유한 숫자) → 글자(상한), 그 밖 → null.
+ * 잘라 낸 글은 **새 글로 만든다** — V8 의 잘린 문자열(sliced string)은 원문을 붙든다. 엣지가 보낸 큰 글(수십 KB)을 잘라 보관하면, 보관소(랙 가림 재료 기록 ·
+ * 태그 판정 기억 등)가 그 조각을 쥐고 있는 동안 원문 전체가 메모리에 남았다(2026-11-27 랙 6회차 성능 4 재현: 서버 1,000대 × 50KB × 5주기 → 239.7MB).
+ * 입구에서 끊으면 모든 보관소에 한 번에 듣는다(보관소마다 막지 않는다).
+ */
 export function remoteStr(v, max = STR_MAX) {
-  if (typeof v === 'string') return v.length > max ? v.slice(0, max) : v;
+  if (typeof v === 'string') return v.length > max ? JSON.parse(JSON.stringify(v.slice(0, max))) : v;   // 새 글(코드 단위 그대로 — 짝 잃은 서로게이트도 바꾸지 않는다)
   if (typeof v === 'number' && Number.isFinite(v)) return String(v);
   return null;
 }
@@ -83,17 +89,8 @@ function pickLeaves(src, keys, subArrays, scalarArrays) {
   }
   return o;
 }
-/**
- * v2.732(점검 2회차 B4-04): 인벤토리 수집 시각 → epoch ms(못 읽으면 null). 숫자·숫자 글자는 numOrNull, 그 밖의 글자(ISO)만
- * Date.parse 에 넘긴다(숫자 글자를 Date.parse 에 넘기면 연도로 읽힌다 — v2.562 규약). idrac/gpuCount.js tsMs 와 같은 규칙.
- */
-function invTimeMs(v) {
-  if (typeof v === 'boolean') return null;
-  const n = numOrNull(v);
-  if (n != null) return n;
-  if (typeof v === 'string' && v.trim()) { const p = Date.parse(v); return Number.isFinite(p) ? p : null; }
-  return null;
-}
+// 인벤토리 수집 시각 → epoch ms 는 `util/invTime.js invTimeMs` 하나(v2.732 B4-04 · 2026-12-01 랙 9 · 10회차 — 엄격한 꼴만 · GPU 집계와 같은 함수).
+
 /**
  * 엣지 콤팩트 인벤토리를 모양대로 좁힌다(모르는 키는 버린다). 객체가 아니면 null.
  * v2.732(B4-04): `collectedAt` 이 받은 시각(now)보다 미래면 now 로 자르고 원본을 `edgeCollectedAt` 에 남긴다 — 센서 `t`·
@@ -137,7 +134,10 @@ export function sanitizeRemoteInv(inv, { now = null } = {}) {
     if (ms != null && now != null && Number.isFinite(now) && ms > now) {
       out.collectedAt = now; out.edgeCollectedAt = ms;
     } else {
-      out.collectedAt = c0;
+      // 시각으로 읽히는 값만 받고 **수(epoch ms)로** 둔다(2026-11-28 랙 8회차 S8-5: 엣지가 보낸 글자 'leak 10.77.66.55 …' 가 보관소까지 들어왔다 — '문자열 수치는 수로' 규약).
+      //   9회차 F7 · F8 · S9-2: 원문 글자를 남겨 Date.parse 가 느슨히 읽은 글이 그대로 보관됐고(서버 상세 응답에 원문), ISO 글자는 랙 연결 정보 · 부품 판정이 Number() 로
+      //   읽어 '못 읽음' 이 됐다 — 한 값을 두 판정이 다르게 다뤘다. 못 읽는 값은 null(못 읽은 값 — 0 이 아니다).
+      out.collectedAt = ms;
       const e = numOrNull(inv.edgeCollectedAt);
       if (e != null && ms != null && e > ms) out.edgeCollectedAt = e; // 이미 잘린 값의 재정리 — 원본 유지
     }

@@ -6,6 +6,7 @@
  *   (회귀 `test/centralSplit2954.test.js` 가 등록 순서 · 개수 · 순환 없음을 고정한다 — 분할 때 라우트 본문은 원문 비교로 0 차이). 공용 판정(requireCentral · 503 응답 등)은 central.js 의 것을 그대로 쓴다.
  */
 import { numOrNull } from '../../util/numOrNull.js';
+import { codeOf503 } from '../../util/persistent503.js';
 import { capTrim } from '../../util/capStr.js';
 import { edgeId } from '../../central/edgeRecord.js';   // 전체 점검 14회차(C-1): 거절 판정은 저장 키와 같은 정규화로
 // central.js 의 공용 판정 — 등록 때 인자로 받는다(import 하면 central.js ↔ 이 파일 순환이 생긴다 — archScan IMPORT_CYCLE_MAX)
@@ -290,7 +291,7 @@ export function registerStorageRoutes(centralRouter, deps) {
       const out = await DP.deployFor(agent, { verified });
       res.set('Cache-Control', 'no-store');
       res.json({ ok: true, ...out });
-    } catch (e) { res.status(e?.status === 503 ? 503 : 500).json({ ok: false, reason: String(e?.message || e).slice(0, 200) }); }
+    } catch (e) { res.status(e?.status === 503 ? 503 : 500).json({ ok: false, reason: String(e?.message || e).slice(0, 200), ...codeOf503(e) }); }   // 503 표지는 응답까지(랙 18회차 F18-5)
   });
 
   // v2.996(물리서버 폴더 묶음 D — 설계 bm-folders §11): 엣지가 자기 법인의 폴더 사본을 주기적으로 GET. **개별 토큰으로 인증된 이름에만** 준다

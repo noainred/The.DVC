@@ -33,6 +33,7 @@ import { strOf } from '../../util/coercionTrap.js';
 import { listRegistry as listVcentersForLinks } from '../../vcenter/registry.js';
 import fs from 'node:fs';
 import path from 'node:path';
+import { codeOf503 } from '../../util/persistent503.js';
 import { fwdNamesForAgent } from '../admin/bmOsSuggest.js'; // v2.993: 스캔 배정에 정방향 DNS 이름(그 엣지 법인의 물리서버)
 // central.js 의 공용 판정 — 등록 때 인자로 받는다(import 하면 central.js ↔ 이 파일 순환이 생긴다 — archScan IMPORT_CYCLE_MAX)
 let PERSISTENT_503_HEADERS, agentOwnsVcenter, edgeVcWriteDenied, persistent503, registryUnreadable, reqAgentDenied, requireCentral, settingsUnreadable, strAgent;
@@ -172,7 +173,7 @@ export function registerOpsRoutes(centralRouter, deps) {
     if (!id) return res.status(400).json({ ok: false, reason: 'id 가 필요합니다(글자).' });
     const { completeEdgeOp } = await import('../../veeam/run/edgeOps.js');
     const r = completeEdgeOp(id, req.centralAuth.agent, req.body?.result);
-    if (!r.ok) return res.status(r.status || 400).json({ ok: false, reason: r.reason });
+    if (!r.ok) return res.status(r.status || 400).json({ ok: false, reason: r.reason, ...codeOf503(r) });
     res.json(r);
   });
 
@@ -204,7 +205,7 @@ export function registerOpsRoutes(centralRouter, deps) {
     if (!id) return res.status(400).json({ ok: false, reason: 'id 가 필요합니다(글자).' });
     const { completeEdgeOp } = await import('../../bareos/edgeOps.js');
     const r = completeEdgeOp(id, req.centralAuth.agent, req.body?.result);
-    if (!r.ok) return res.status(r.status || 400).json({ ok: false, reason: r.reason });
+    if (!r.ok) return res.status(r.status || 400).json({ ok: false, reason: r.reason, ...codeOf503(r) });
     res.json(r);
   });
 

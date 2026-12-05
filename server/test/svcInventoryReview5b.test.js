@@ -135,7 +135,7 @@ test('M10/R5: 판정 결과 memo — 같은 세대·rev·범위면 다시 계산
     const scoped = { username: 'op1', role: 'operator', scope: { vcenters: ['vc-a'], regions: [], writeVcenters: [] } };
     await call('GET /tools/svc-inventory/members', { user: scoped, query: { corp: 'vc-a' } });
     assert.equal(_invMemoStats().misses, s2.misses + 2, '범위가 다른 계정은 다른 키(서로의 판본을 받지 않는다)');
-    assert.ok(_invMemoStats().size <= 4, '상한 4개');
+    assert.ok(_invMemoStats().size <= 8, '상한 8개(8차 보강 C4 — 최근 사용 순)');
   } finally { store.snapshot = prev; }
 });
 

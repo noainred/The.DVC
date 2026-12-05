@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../config.js';
 import { atomicWriteFileSync, preserveCorrupt, safeLoadText } from '../util/atomicWrite.js';
-import { makeLoadError } from '../util/registryCore.js';
+import { makeLoadError, unreadableNote } from '../util/registryCore.js';
 import { registerStateFile } from '../util/stateFiles.js';
 import { localClock, localStamp } from '../util/dayKey.js';
 import { sendPortalMail } from '../mail/service.js';
@@ -78,7 +78,7 @@ export function loadDigest() {
 }
 export function digestLoadError() { loadDigest(); return _loadErr.get(); }
 export function saveDigest(body, { by = '', now = Date.now() } = {}) {
-  if (digestLoadError()) throw fail('unreadable', '일일 요약 메일 설정 파일을 읽지 못해 저장하지 않습니다 — 손상본을 확인하세요.');
+  { const le = digestLoadError(); if (le) throw fail('unreadable', `일일 요약 메일 설정 파일을 읽지 못해 저장하지 않습니다 — ${unreadableNote(le, { file: 'bareos-digest.json' })}.`); }   // 조치는 오류 종류로(랙 17회차 F1)
   const next = { ...normDigest(body), savedBy: String(by || '').slice(0, 64), savedAt: now };
   _loadErr.assertWritable('Bareos 일일 요약 메일 설정(bareos-digest.json)'); // 97회차 F4: 마지막 방어선 — 읽기 오류 중에는 원본을 덮지 않는다(던진다 — status 409)
   atomicWriteFileSync(FILE(), JSON.stringify(next, null, 2), { mode: 0o600 });

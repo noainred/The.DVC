@@ -319,6 +319,9 @@ function addNetTables(conn) {
       snap_id INTEGER NOT NULL, agent TEXT NOT NULL, cvp_id TEXT NOT NULL, device_key TEXT NOT NULL, body BLOB NOT NULL,
       PRIMARY KEY (snap_id, agent, cvp_id, device_key));
     CREATE TABLE IF NOT EXISTS cvp_kv (k TEXT PRIMARY KEY, v TEXT);`);
+  // v3.65 개발 중(브랜치 판 2096c3b7b ~ c0102541f)에만 만든 MAC 키 기록 표 — 반증 3차 뒤 색인 없이 모양으로 가리는 구조로 바꿔 쓰지 않는다(cvp/keyMask.js 머리말).
+  //   그 판을 돌린 DB 에 남은 표 · 표지를 지운다(남겨 둬도 쓰지 않지만 옛 구조가 다음 판의 새 표와 이름이 겹치지 않게 — 반증 3차 T1).
+  try { conn.exec("DROP TABLE IF EXISTS mac_key_seen; DELETE FROM cvp_kv WHERE k IN ('mac_key_seen_v1', 'mac_key_seen_v2')"); } catch { /* best effort */ }
   // v3.47 개발 중 만든 port_firstseen(seed 열 없음)을 맞춘다 — 릴리스된 판에는 없던 표라 빈 열 추가만.
   try { if (!conn.prepare('PRAGMA table_info(port_firstseen)').all().some((c) => c.name === 'seed')) conn.exec('ALTER TABLE port_firstseen ADD COLUMN seed INTEGER NOT NULL DEFAULT 0'); } catch { /* 표가 없으면 위 CREATE 가 만든다 */ }
 }
@@ -1059,6 +1062,21 @@ export async function agentsForDevice(cvpId, key) {
   const db = await open();
   if (!db) return [];
   return db.conn.prepare('SELECT agent FROM device_latest WHERE cvp_id=? AND device_key=? ORDER BY ts DESC LIMIT 16').all(cvpId, key).map((r) => r.agent);
+}
+
+/** 포트 채널 소속(멤버 포트 → 채널 이름) — 경로 추적이 'Port-Channel 로 나가는 경로' 를 멤버 포트의 LLDP 링크로 잇는다(v3.62 반증 N1'). */
+export async function lagMembers() {
+  const db = await open();
+  if (!db) return { rows: [], unavailable: true };
+  return { rows: db.conn.prepare("SELECT agent, cvp_id, device_key, port, lag FROM port_latest WHERE lag IS NOT NULL AND lag<>'' LIMIT 200000").all()
+    .map((r) => ({ agent: r.agent, cvpId: r.cvp_id, key: r.device_key, port: r.port, lag: r.lag })) };
+}
+
+/** (agent, cvpId) 장비 키 집합 — 중앙이 엣지가 장비 레코드로 보고한 장비의 부속 자료(L3)만 받을 때(v3.62 점검 반영 — 보안 F6). null = DB 못 엶. */
+export async function deviceKeySet(agent, cvpId) {
+  const db = await open();
+  if (!db) return null;
+  return new Set(db.conn.prepare('SELECT device_key FROM device_latest WHERE agent=? AND cvp_id=? LIMIT 20000').all(agent, cvpId).map((r) => r.device_key));
 }
 
 /** 한 장비의 모든 행(엣지 push 용) — 장비 레코드 모양으로. */

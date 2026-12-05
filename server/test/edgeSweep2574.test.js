@@ -10,6 +10,7 @@
  * ⚠ v2.566 교훈도 여기서 함께 고정한다 — push/pull 진입 함수는 **실제로 호출하는 테스트**가
  * 있어야 TDZ 급 결함이 잡힌다(순수 헬퍼만 고정하면 통과하면서 놓친다).
  */
+import './_isolateConfig.js';   // 기본 설정 폴더 격리 — 직접 실행(--import 없이)에도 실제 server/config 에 쓰지 않는다(첫 import 여야 한다)
 import { test, describe, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -71,6 +72,8 @@ describe('IMP-07 — edgelog/spec.js 표가 실재하고 빠짐이 없다', () =
       ['isidu/digest.js', '중앙 전용(v2.742 종합 메일 — 엣지는 틱을 돌리지 않는다. 상태는 설정 › 수집 › 아이실론 › 종합 메일이 말한다)'],
       ['cvp/faultScan.js', '중앙 전용(CVP 장애 전이·DB·알림, v2.640) — health/services.js CENTRAL_ONLY_SPEC 에 등재'],
       ['svcstatus/poller.js', '중앙 전용(포탈 서비스 상태 — 중앙이 재는 대상 · 엣지 측정은 agent/svcStatusWorker.js 가 spec 에 따로 등재, v3.54) — health/services.js CENTRAL_ONLY_SPEC 에 등재'],
+      ['secfeed/service.js', '중앙 전용(보안 자료 꾸러미 — 중앙만 릴리스에서 받는다 · 엣지는 받지 않는다, v3.79) — health/services.js CENTRAL_ONLY_SPEC 에 등재'],
+      ['inventory/osRecorder.js', '중앙 전용(실제 OS 기록 — 엣지가 올린 vm.gos 를 중앙 스냅샷에서 기록 · 엣지는 기동하지 않는다, v3.69) — health/services.js CENTRAL_ONLY_SPEC 에 등재'],
       ['xferspeed/poller.js', '중앙 전용(법인 간 전송 속도 측정 — 중앙이 엣지와 10MB 를 주고받는다, v2.735) — health/services.js CENTRAL_ONLY_SPEC 에 등재'],
       ['central/svcmonSilence.js', '중앙 전용(엣지 무보고 감시) — 엣지에서 읽으면 늘 비어 있다'],
       ['vmclone/notify.js', '중앙 전용(v2.794 VM 백업 실패 메일 — 엣지는 startVmBackupMail 이 돌지 않는다. 발송 이력은 설정 › 메일 발송이 말한다)'],
@@ -84,6 +87,7 @@ describe('IMP-07 — edgelog/spec.js 표가 실재하고 빠짐이 없다', () =
       ['security/loginMonitor.js', '포탈 자체 서비스 — lastSummary 에 로그인 실패 계정명·IP 가 담긴다. 설정 › 보안 화면이 따로 있다. 등재는 별건'],
       ['perf/stallWatch.js', '포탈 자체 감시(v2.617, 수집·push/pull 아님) — 서비스 점검에 전용 행(stallwatch)이 있고, 멈춘 동안의 기록·스택은 그 노드의 journal [stallwatch] 줄에 남는다(엣지 로그 표의 폴러 판정(주기·최근 실행)과 뜻이 맞지 않는다)'],
       ['reports/dailyReport.js', '포탈 자체 서비스(메일 보고) — 설정 › 일일 보고 화면이 상태를 보여준다. 등재는 별건'],
+      ['mock/demo/rack.js', 'mock(데모) · 중앙 전용(v3.75 랙 실장도 데모 원장 — 엣지(EDGE_ALL · CENTRAL_URL)에서는 넣지도 걷지도 않는다. 넣기 · 실패는 콘솔 [mock] 줄, 실서비스 정리는 콘솔 [rack] 줄 · 감사 rack.demo-purge · 랙 화면 남은 데모 안내가 말한다)'],
     ]);
     const inSpec = new Set(STATUS_SPEC.map((s) => path.normalize(s.mod).replace(/^\.\.\//, '')));
     // ① index.js 의 start* import 원천
@@ -173,6 +177,7 @@ describe('IMP-06 — push/pull 진입 함수를 실제로 호출한다(v2.566 TD
     'agent/isiduConfigPull.js::pullIsiduConfigNow', // v2.736 — 호출 테스트는 isidu2736.test.js(실제 centralRouter)
     'agent/bareosConfigPull.js::pullBareosConfigNow', 'agent/bareosOpWorker.js::runBareosOpWorkerOnce', // v2.824 — 호출 테스트는 bareosEdge2824.test.js(실제 centralRouter)
     'agent/veeamConfigPull.js::pullVeeamConfigNow', 'veeam/push.js::pushVeeamNow', // v2.751 — 호출 테스트는 veeam2751.test.js(실제 centralRouter)
+    'agent/osScanConfigPull.js::pullOsScanConfigNow', 'agent/osScanPush.js::pushOsScanNow', // v3.73 실제 OS 5단계 — 호출 테스트는 realOs373edge.test.js(실제 centralRouter · 가짜 중앙)
     'cvp/push.js::pushCvpNow', 'isidu/push.js::pushIsiduNow', 'pdu/push.js::pushPduNow', 'sanswitch/perfPush.js::pushPerfNow', 'sanswitch/push.js::pushSanSwitchNow', 'storage/push.js::pushStorageNow',
   ];
   test('★ 진입 함수 목록은 열거된 기대 목록과 같다(새 push/pull 을 만들면 여기에 더하고 호출 테스트를 함께 쓴다)', () => {

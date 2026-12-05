@@ -58,7 +58,10 @@ test('N153-1 보류 파일을 읽지 못한 채 만든 설정 캐시 — 다시 
     // ③ 간격이 지나면 다시 읽고, **이미 만들어 둔 설정 캐시**의 판정에도 보류가 돌아온다(수정 전: 빈 Map 이 그대로 — 재시작 · 보류 쓰기 전까지)
     clock += READ_RETRY_MS + 1_000;
     const s2 = loadVmHygieneSettings();
-    assert.equal(s2, s1, '설정 캐시 객체는 그대로다(다시 만들지 않고 보류만 다시 붙인다)');
+    // 재반증 r3770r S1: 보류 세대가 바뀌면 **새 객체**(예전에는 같은 객체에 제자리로 다시 붙였다 — 이미 돌려준 객체를 든 계산의 Map · 세대가 도중에 바뀌었다)
+    assert.notEqual(s2, s1, '보류 세대가 바뀌면 새 설정 객체 — 이미 돌려준 객체는 바꾸지 않는다');
+    assert.deepEqual({ ...s2 }, { ...s1 }, '설정 값(열거되는 칸 · rev)은 같다 — 설정 파일로 다시 만들지 않고 보류만 새로 붙인다');
+    assert.equal(s1.holds.size, 0, '옛 객체의 Map 은 그 판 그대로');
     assert.equal(s2.holds.size, 1);
     const f = hygieneFindings(vmOf('vm1'), s2, Date.now());
     assert.equal(f.held?.reason, 'DB 이관');

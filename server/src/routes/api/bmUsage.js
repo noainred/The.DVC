@@ -420,7 +420,10 @@ export async function bmPortsView(req, snap, deps = {}) {
         inErr: port.in_err, outErr: port.out_err, inDrop: port.in_drop ?? null, outDrop: port.out_drop ?? null, rateAt: port.rate_ts } : null,
       server: { rxBps: x.rxBps, txBps: x.txBps, at: x.at, dropDelta: x.dropDelta, errDelta: x.errDelta }, compare };
   })());
-  return { ...base, cvpAccess: true, cvpRegistered: true, nics: rows, candidates, ...(hiddenOutOfScope ? { hiddenOutOfScope } : {}), ...(nicRes?.ok === false ? { nicError: nicRes.reason } : {}) };
+  const out = { ...base, cvpAccess: true, cvpRegistered: true, nics: rows, candidates, ...(hiddenOutOfScope ? { hiddenOutOfScope } : {}), ...(nicRes?.ok === false ? { nicError: nicRes.reason } : {}) };
+  if (isAdmin) return out;
+  // v3.65 반증 R3: 후보 · 대응의 deviceKey · 포트의 장비 이름(port.device — 이름이 없으면 키)이 MAC 키 원문으로 나갔다 → CVP 화면과 같은 가림(cvp/keyMask.js)
+  return (await import('../../cvp/keyMask.js')).maskDeviceKeys(out);
 }
 /**
  * 성능 상세 대상 해석(이 노드 · 엣지 보관분) — **서버 = (법인, 키) 쌍**(maint/judge.js targetIdOf 하나 — 8a 반증 F1 · 8b 반증 F9).

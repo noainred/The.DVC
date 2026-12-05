@@ -18,7 +18,8 @@ import { TierBadge, UsagePair, MemberCount, FaultCell, BackupCell, SrcCell, Memb
 import { UnassignedView, UnmappedView, ReviewView, RulesView } from './svcInventory/Queues.jsx';
 import GlobalAxis from './svcInventory/GlobalAxis.jsx';
 import PinModal from './svcInventory/PinModal.jsx';
-import { folderTreeOf, opErrorText, TIER_TEXT, csvNameOf, FAULT_REASON, filterServices, reviewSummary, writeResultNote } from './svcInventoryText.js';
+import { folderTreeOf, opErrorText, TIER_TEXT, csvNameOf, FAULT_REASON, filterServices, reviewSummary, writeResultNote, staleAfterWrite, heldCorpsText, uncheckedBannerText, heldText, reloadFailText, withEmptyStats } from './svcInventoryText.js';
+import { pressable } from '../../components/pressable.js';
 import { numOrNull } from '../../numOrNull.js';
 
 const AXIS_KEY = 'svcinv.axis';
@@ -41,22 +42,37 @@ export default function SvcInventory() {
   const [form, setForm] = useState('');
   const [fv, setFv] = useState({});
   const [pin, setPin] = useState(null);
+  // 서비스 속성 카드는 '⚙ 설정' 을 눌렀을 때만 연다(2026-12-02 사용자 — 평소에는 숨겨 표를 넓게) · 연 서비스 id 로 들고 있어 다른 서비스를 고르면 닫힌다
+  const [attrFor, setAttrFor] = useState('');
   const [gsel, setGsel] = useState('');
   const [gcorp, setGcorp] = useState('');
   const [reloadKey, setReloadKey] = useState(0);
   const [flt, setFlt] = useState({ q: '', tier1: false, noOwner: false });   // 서비스별 현황 표 검색·필터(5차 M8)
   const [regions, setRegions] = useState(() => new Map());
   const seq = useRef(0);
+  // 8차 보강 W11: 좁은 화면(트리와 내용이 세로로 쌓임)에서 트리로 서비스를 고르면 그 서비스의 툴바(⚙ 설정)가 트리 아래로 밀려 보이지 않았다 —
+  //   서비스를 골랐을 때만 툴바로 스크롤한다(폴더를 열고 닫을 때는 트리에 머문다). 기준 폭은 styles.css .svcinv-layout 과 같다.
+  const barRef = useRef(null);
+  const [barTick, setBarTick] = useState(0);
+  useEffect(() => {
+    if (!barTick) return;
+    let narrow = false;
+    try { narrow = window.matchMedia('(max-width: 1099px)').matches; } catch { narrow = false; }
+    if (narrow) barRef.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
+  }, [barTick]);
 
-  // load → 이 응답을 화면에 실었는가(늦게 와서 버린 응답은 false — 2차 반증 2: 예전에는 버리고도 true 라 '다시 읽었습니다' 가 떴다).
+  // load → 'ok'(이 응답을 화면에 실음) · 'stale'(늦게 와서 버림 — 2차 반증 2) · 'fail'(읽지 못함 — 보던 값은 그대로 두고 띠로 알린다 · 8차 보강 W1).
   // fresh 는 재시도하지 않는다(429 를 일시 오류로 보고 두 번 더 물으면 늦게 와 문구를 덮는다). 실패는 던진다 — 부르는 쪽이 나눈다.
+  const [loadedAt, setLoadedAt] = useState(0);
+  const [errOpen, setErrOpen] = useState(false);
   const load = useCallback(async (fresh = false) => {
     const my = ++seq.current;
-    try { const r = await fetchJson('/tools/svc-inventory', fresh ? { fresh: '1' } : {}, undefined, fresh ? { retries: 0 } : {}); if (my !== seq.current) return false; setD(r); setErr(null); return true; }
+    // compact: 빈 집계는 null + emptyStat 한 벌(8차 보강 C10 — 옛 번들은 청하지 않아 꽉 찬 집계를 받는다)
+    try { const r = await fetchJson('/tools/svc-inventory', fresh ? { fresh: '1', compact: '1' } : { compact: '1' }, undefined, fresh ? { retries: 0 } : {}); if (my !== seq.current) return 'stale'; setD(withEmptyStats(r)); setErr(null); setLoadedAt(Date.now()); return 'ok'; }
     catch (e) {
-      if (my !== seq.current) return false;
+      if (my !== seq.current) return 'stale';
       if (fresh) throw e;
-      setErr(e); return false;
+      setErr(e); return 'fail';
     }
   }, []);
   // '입력 다시 읽기' — 진행 중·상한 시간 동안 잠근다(서버 meta.limits.freshMinMs · 429 의 waitSec). 숫자를 박지 않는다.
@@ -70,14 +86,14 @@ export default function SvcInventory() {
   const readFresh = useCallback(async () => {
     setFreshBusy(true); setNote(null);
     try {
-      if (await load(true)) { setReloadKey((k) => k + 1); setNote({ ok: true, text: '입력을 다시 읽었습니다.' }); }
+      if (await load(true) === 'ok') { setReloadKey((k) => k + 1); setNote({ ok: true, text: '입력을 다시 읽었습니다.' }); }
       setFreshUntil(Date.now() + (numOrNull(d?.meta?.limits?.freshMinMs) || 0));
     } catch (e) {
       if (e?.status === 429) {
         // 상한은 포탈 전체에 하나 — 다른 사용자가 방금 읽은 입력을 일반 새로고침으로 받는다(2차 반증 2·3)
         const wait = numOrNull(e?.body?.waitSec); const ago = numOrNull(e?.body?.agoSec);
         if (wait != null) setFreshUntil(Date.now() + wait * 1000);
-        const applied = await load();
+        const applied = (await load()) === 'ok';
         setReloadKey((k) => k + 1);
         setNote(applied && ago != null && wait != null
           ? { ok: true, text: `입력은 ${ago}초 전에 이미 다시 읽었습니다(다른 사용자일 수 있습니다) — 화면을 그 입력으로 새로 고쳤습니다. ${wait}초 뒤에 다시 읽을 수 있습니다.` }
@@ -92,17 +108,30 @@ export default function SvcInventory() {
       setRegions(new Map(list.map((v) => [v.id, v.location?.region || v.region || ''])));
     }).catch(() => {});
   }, []);
-  const setAxis = (a) => { setAxisState(a); try { localStorage.setItem(AXIS_KEY, a); } catch { /* 저장 안 돼도 화면은 동작 */ } };
+  // 축을 바꾸면 서비스 속성 카드를 닫는다(8차 보강 W4 — 다시 돌아오면 카드가 새로 그려져 저장 안 한 편집이 말없이 사라졌다)
+  const setAxis = (a) => { setAxisState(a); setAttrFor(''); try { localStorage.setItem(AXIS_KEY, a); } catch { /* 저장 안 돼도 화면은 동작 */ } };
 
+  // 쓰기 → 결과 문구 + 다시 읽기. 다시 읽기가 실패하면(8차 보강 W1) 성공 문구에 경고를 붙이고 reloadFailed 를 돌려준다 — 부르는 쪽(속성 카드)이
+  //   옛 값 화면으로 닫히지 않게. 500 applied(8차 보강 A7 — 반영했지만 디스크에 못 씀)는 반영된 것이라 다시 읽고 경고로 알린다(W13).
   const op = useCallback(async (body, okText) => {
     setBusy(true); setNote(null);
+    const reload = async () => { const st = await load(); setReloadKey((k) => k + 1); return st; };
     try {
       const r = await postJson('/tools/svc-inventory/op', body);
       if (!r || r.ok === false) throw new Error(r?.reason || '요청을 처리하지 못했습니다.');
-      setNote(writeResultNote(okText, r.result));   // 바뀐 것이 0건이면 성공 문구를 띄우지 않는다(6차 7)
-      await load(); setReloadKey((k) => k + 1);
+      const n = writeResultNote(okText, r.result);   // 바뀐 것이 0건이면 성공 문구를 띄우지 않는다(6차 7)
+      const st = await reload();
+      if (st === 'fail') { setNote(staleAfterWrite(n)); return { ...r, reloadFailed: true }; }
+      setNote(n);
       return r;
-    } catch (e) { setNote({ ok: false, text: opErrorText(e) }); return null; }
+    } catch (e) {
+      if (e?.status === 500 && e?.body?.applied === true) {
+        const st = await reload();
+        setNote({ ok: true, warn: true, text: `${opErrorText(e)}${st === 'fail' ? ' 화면도 다시 읽지 못했습니다 — 새로고침하십시오.' : ''}` });
+        return { ...(e.body || {}), unsaved: true, ...(st === 'fail' ? { reloadFailed: true } : {}) };
+      }
+      setNote({ ok: false, text: opErrorText(e) }); return null;
+    }
     finally { setBusy(false); }
   }, [load]);
 
@@ -191,7 +220,22 @@ export default function SvcInventory() {
         </div>
       </div>
       {note ? <div className="card" style={{ padding: '8px 12px', borderLeft: `3px solid ${note.warn ? 'var(--amber)' : note.ok ? 'var(--green)' : 'var(--red)'}`, fontSize: 13 }}>{note.ok && !note.warn ? '✓ ' : '⚠ '}{note.text}</div> : null}
+      {err ? (
+        <div className="card" style={{ padding: '8px 12px', borderLeft: '3px solid var(--amber)', fontSize: 13, minWidth: 0 }}>
+          {/* 8차 보강 W1: 데이터가 있는 동안의 재조회 실패 — 한 줄로 알리고 원인(권한 안내 포함 — ErrorBox)은 펼쳐 본다(큰 상자가 화면을 밀어내지 않게) */}
+          <div className="flex wrap gap" style={{ alignItems: 'center' }}>
+            <span style={{ flex: '1 1 260px', minWidth: 0 }}>⚠ 화면을 다시 읽지 못했습니다({reloadFailText(err)}) — 아래 값은 {loadedAt ? `${new Date(loadedAt).toLocaleTimeString()} 에` : '앞서'} 읽은 것입니다(바뀐 것이 보이지 않을 수 있습니다).</span>
+            <button type="button" className="logout-btn" style={btn} aria-expanded={errOpen} onClick={() => setErrOpen((x) => !x)}>{errOpen ? '접기' : '자세히'}</button>
+            <button type="button" className="logout-btn" style={btn} onClick={() => { load(); setReloadKey((k) => k + 1); }}>다시 읽기</button>
+          </div>
+          {errOpen ? <div style={{ marginTop: 8 }}><ErrorBox error={err} /></div> : null}
+        </div>
+      ) : null}
+      {d.meta?.storeUnsaved ? <div className="card" style={{ padding: '8px 12px', borderLeft: '3px solid var(--red)', fontSize: 13 }}>⚠ 서비스 인벤토리 변경 가운데 아직 디스크에 저장하지 못한 것이 있습니다 — 자동으로 다시 저장을 시도하고 있습니다. 그 전에 포탈이 재시작되면 그 변경은 사라집니다(디스크 공간 · 권한을 확인하십시오).</div> : null}
+      {d.meta?.bmFoldersUnread ? <div className="card" style={{ padding: '8px 12px', borderLeft: '3px solid var(--amber)', fontSize: 13 }}>⚠ 물리서버 폴더 저장소를 읽지 못해 물리서버 폴더 규칙을 지금 판정에 쓰지 못합니다 — 그 규칙이 있는 법인의 베어메탈은 ‘확인 안 됨’ 으로 표시하고, 그 동안 불필요한 고정 · 드리프트로 묻지 않습니다. 저장소 상태는 특수 기능 › Bare Metal Server 에서 확인합니다(복원 · 초기화는 전체 범위 관리자).</div> : null}
       {d.meta?.unreadCorps?.length ? <div className="card" style={{ padding: '8px 12px', borderLeft: '3px solid var(--amber)', fontSize: 13 }}>⚠ 지금 읽지 못하는 법인 {d.meta.unreadCorps.length}곳({d.meta.unreadCorps.slice(0, 5).map(corpName).join(', ')}) — 그 법인의 사용률은 지금 값이 아니라 ‘오래됨’ 으로 빠지고, 그 법인의 고정은 유령으로 보지 않습니다(판정 보류).</div> : null}
+      {d.meta?.heldCorps?.length ? <div className="card" style={{ padding: '8px 12px', borderLeft: '3px solid var(--amber)', fontSize: 13 }}>⚠ {heldCorpsText(d.meta.heldCorps, corpName)} — 그 법인의 VM 은 합계 · 매트릭스에 없고(‘…’ 칸 · 베어메탈만 있으면 숫자에 ‘?’), 그 법인의 고정은 유령으로 보지 않습니다(판정 보류).</div> : null}
+      {uncheckedBannerText(d.meta?.uncheckedBy) ? <div className="card" style={{ padding: '8px 12px', borderLeft: '3px solid var(--amber)', fontSize: 13 }}>⚠ {uncheckedBannerText(d.meta.uncheckedBy)}</div> : null}
 
       {axis === 'svc' ? (
         <GlobalAxis d={d} regionOf={regionOf} corpName={corpName} writableOf={writableOf} op={op} busy={busy} gsel={gsel} setGsel={setGsel} gcorp={gcorp} setGcorp={setGcorp} reloadKey={reloadKey} />
@@ -206,12 +250,12 @@ export default function SvcInventory() {
           </div>
           <div className="svcinv-layout">
             <CorpTree corps={corps} servicesOf={servicesOf} noCorp={d.noCorp} sel={sel} open={open}
-              onSel={(x) => { setSel(x); setSelRow(x.type === 'svc' ? x.id : x.type === 'un' ? `un:${x.corp}` : ''); if (x.type === 'un') setView('un'); else if (x.type === 'svc') setView('svc'); setForm(''); }}
+              onSel={(x) => { setSel(x); if (x.type === 'svc') setBarTick((n) => n + 1); setAttrFor((cur) => (x.type === 'svc' && x.id === cur ? cur : '')); setSelRow(x.type === 'svc' ? x.id : x.type === 'un' ? `un:${x.corp}` : ''); if (x.type === 'un') setView('un'); else if (x.type === 'svc') setView('svc'); setForm(''); }}
               onToggle={(k) => setOpen((s) => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n; })} />
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
-              <div className="card" style={{ minWidth: 0 }}>
+              <div className="card" style={{ minWidth: 0, scrollMarginTop: 100 }} ref={barRef}>{/* 반증 5: 좁은 화면 머리글(약 90px)에 카드 윗줄이 걸리지 않게 */}
                 <div className="flex wrap gap" style={{ padding: '10px 14px', alignItems: 'center', borderBottom: '1px solid var(--border)' }}>
-                  <span style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', fontSize: 13 }}>{crumb.map((c, i) => <React.Fragment key={i}>{i ? <span className="muted">›</span> : null}{c}</React.Fragment>)}</span>
+                  <span style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', fontSize: 13, minWidth: 0, overflowWrap: 'anywhere' }}>{crumb.map((c, i) => <React.Fragment key={i}>{i ? <span className="muted">›</span> : null}{c}</React.Fragment>)}</span>
                   <span style={{ flex: 1 }} />
                   <div className="tabs" style={{ marginLeft: 0 }}>
                     {[['svc', '서비스별'], ['un', `미지정 ${q.unassigned || 0}`], ['unmapped', `매핑 안 된 값 ${q.unmapped || 0}`], ['review', `검토 ${reviewN}`], ['rules', '소속 규칙']].map(([k, l]) => (
@@ -235,6 +279,12 @@ export default function SvcInventory() {
                       </> : null}
                     </>
                   )}
+                  {selSvc ? (
+                    <button type="button" className="logout-btn" aria-pressed={attrFor === selSvc.id} aria-label={`서비스 ‘${selSvc.name}’ 설정`}
+                      title={attrFor === selSvc.id ? '서비스 속성 닫기' : '서비스 속성(이름 · 등급 · 담당자 · 메모 · 폴더 · 전역 연결 · 삭제)'}
+                      style={attrFor === selSvc.id ? { ...btn, borderColor: 'var(--accent)', background: 'rgba(59,130,246,.16)' } : btn}
+                      onClick={() => setAttrFor(attrFor === selSvc.id ? '' : selSvc.id)}>⚙ 설정</button>
+                  ) : null}
                 </div>
                 {form === 'frename' && canWriteHere && sel.type === 'folder' ? (
                   <div className="flex wrap gap" style={{ padding: '8px 14px', background: 'var(--panel-2)', alignItems: 'center' }}>
@@ -272,9 +322,10 @@ export default function SvcInventory() {
                 ) : null}
               </div>
 
+              {selSvc && attrFor === selSvc.id ? <AttrCard key={selSvc.id} s={selSvc} d={d} writable={writableOf(selSvc.corp)} op={op} busy={busy} folderOptions={folderOptions} loadedAt={loadedAt} onClose={(id) => setAttrFor((cur) => (cur === id ? '' : cur))}
+                onDeleted={(id, corp) => { setAttrFor((cur) => (cur === id ? '' : cur)); setSel((cur) => (cur.type === 'svc' && cur.id === id ? { type: 'corp', corp } : cur)); setSelRow((cur) => (cur === id ? '' : cur)); }} /> : null}
               {view === 'svc' ? (
                 <>
-                  {selSvc ? <AttrCard key={selSvc.id} s={selSvc} d={d} writable={writableOf(selSvc.corp)} op={op} busy={busy} folderOptions={folderOptions} onDeleted={() => { setSel({ type: 'corp', corp: selSvc.corp }); setSelRow(''); }} /> : null}
                   <div className="card" style={{ minWidth: 0 }}>
                     <div className="flex wrap gap" style={{ padding: '10px 14px', borderBottom: '1px solid var(--border)', alignItems: 'center' }}>
                       <b>서비스별 현황</b><span className="muted" style={{ fontSize: 12 }}>{filtering ? `${listed.length}개 / ${shown.length}개` : `${shown.length}개`} · 행을 누르면 아래 구성원·영향 호스트</span>
@@ -307,7 +358,7 @@ export default function SvcInventory() {
               {view === 'un' ? <UnassignedView corp={selCorp} nocorp={noCorpSel} reloadKey={reloadKey} servicesOf={servicesOf} writableOf={writableOf} op={op} busy={busy} corpName={corpName} onPinGroup={(g) => setPin({ corp: g.corp, service: '' })} /> : null}
               {view === 'unmapped' ? <UnmappedView corp={selCorp} nocorp={noCorpSel} reloadKey={reloadKey} servicesOf={servicesOf} writableOf={writableOf} op={op} busy={busy} corpName={corpName} /> : null}
               {view === 'review' ? <ReviewView corp={selCorp} nocorp={noCorpSel} reloadKey={reloadKey} svcName={svcName} writableOf={writableOf} op={op} busy={busy} corpName={corpName} /> : null}
-              {view === 'rules' ? <RulesView corp={selCorp} corpRow={corps.find((c) => c.vcenterId === selCorp)} servicesOf={servicesOf} writable={!!canWriteHere} op={op} busy={busy} canFleet={d.canFleet} tagCategory={d.settings?.tagCategory} corpName={corpName} /> : null}
+              {view === 'rules' ? <RulesView corp={selCorp} corpRow={corps.find((c) => c.vcenterId === selCorp)} servicesOf={servicesOf} writable={!!canWriteHere} op={op} busy={busy} canFleet={d.canFleet} tagCategory={d.settings?.tagCategory} corpName={corpName} bmUnread={!!d.meta?.bmFoldersUnread} /> : null}
             </div>
           </div>
         </>
@@ -320,28 +371,32 @@ export default function SvcInventory() {
 function ServiceRow({ s, d, corpName, showCorp, on, onClick, orphanOf }) {
   const st = s.stat;
   const stale = (d.meta?.unreadCorps || []).includes(s.corp);
+  const held = (d.corps || []).find((c) => c.vcenterId === s.corp)?.held || null;   // 8차 보강 D2: 첫 수집 전 · 꺼진 법인 — 구성원을 모른다
   const sub = s.unassigned ? '어느 규칙에도 안 걸린 구성원' : [s.path || '(루트)', s.owner || '담당자 미지정'].join(' · ');
   return (
     <tr onClick={onClick} style={{ cursor: 'pointer', background: on ? 'rgba(59,130,246,.10)' : s.unassigned ? 'rgba(245,158,11,.05)' : undefined }}>
-      <td data-sort={s.unassigned ? '\uffff' : s.name}>
+      <td data-sort={s.unassigned ? '\uffff' : s.name} style={{ maxWidth: 300, whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{/* 8차 보강 W5: 공백 없는 긴 이름이 열을 넓혀 뒤 열이 표 안 가로 스크롤 뒤로 숨지 않게 */}
         <b>{s.name}</b>{s.unassigned ? <span className="badge amber" style={{ marginLeft: 4 }}>규칙 없음</span> : null}
         <div className="svcinv-sub" style={!s.unassigned && !s.owner ? { color: 'var(--text-faint)' } : undefined}>{sub}</div>
       </td>
       <td data-sort={s.tier ?? 9}>{s.tier ? <TierBadge tier={s.tier} /> : <span className="muted">—</span>}</td>
       {showCorp ? <td data-sort={corpName(s.corp)}>{corpName(s.corp).replace(/^vcenter-/, '')}{orphanOf?.(s.corp) ? <div><span className="badge gray" title="등록 해제된 vCenter — 서비스·규칙·고정만 남아 있습니다">등록 해제</span></div> : null}</td> : null}
-      <td data-sort={st.n.total}><MemberCount st={st} /></td>
+      <td data-sort={st.n.total}><MemberCount st={st} />{held ? <div><span className="badge gray" title={`이 법인은 ${heldText(held)}이라 구성원을 모릅니다(0 이 아닙니다)`}>{heldText(held)}</span></div> : null}</td>
       <td data-sort={st.usage.cpu ?? ''}><UsagePair cpu={st.usage.cpu} mem={st.usage.mem} missing={st.usage.unread + st.usage.stale} /></td>
       <td><FaultCell f={st.faults} meta={d.meta?.faults} stale={stale} /></td>
       <td><BackupCell b={st.backup} meta={d.meta?.backup} /></td>
-      <td><SrcCell src={st.src} />{st.drift ? <div><span className="badge red" title="고정과 자동 판정이 다름 — 검토 탭">드리프트 {st.drift}</span></div> : null}</td>
+      <td><SrcCell src={st.src} />{st.drift ? <div><span className="badge red" title="고정과 자동 판정이 다름 — 검토 탭">드리프트 {st.drift}</span></div> : null}
+        {st.unchecked ? <div><span className="badge amber" title="윗 순위 입력(태그 · 폴더 경로 · 물리서버 폴더 · 스캔 대역)을 못 읽어 자동 판정을 확인하지 못한 구성원 — 화면 위 띠에 원인">확인 안 됨 {st.unchecked}</span></div> : null}</td>
     </tr>
   );
 }
 
 /** 서비스 속성 — 등급 · 담당자 · 메모 · 폴더 이동 · 전역 연결 · 삭제. */
-function AttrCard({ s, d, writable, op, busy, folderOptions, onDeleted }) {
+function AttrCard({ s, d, writable, op, busy, folderOptions, onClose, onDeleted, loadedAt = 0 }) {
   const [v, setV] = useState({ tier: String(s.tier), owner: s.owner || '', note: s.note || '', path: s.path || '', globalId: s.globalId || '', name: s.name });
   const [ask, setAsk] = useState(null);   // 개명 확인(5차 반증 R3) — { kinds, n }
+  const [staleWarn, setStaleWarn] = useState(false);   // 반증 6: 저장은 됐지만 화면을 다시 읽지 못함 — 카드 안에서도 알린다(맨 위 문구는 스크롤 밖일 수 있다)
+  useEffect(() => { setStaleWarn(false); }, [loadedAt]);   // 반증 2회차 1: 그 뒤 화면을 다시 읽었으면 경고를 내린다(사실과 다른 말을 남기지 않게)
   const globals = d.global?.globals || [];
   const byName = s.stat?.byName || {};
   const renamed = v.name.trim() && v.name.trim().toLowerCase() !== s.name.toLowerCase();
@@ -349,7 +404,8 @@ function AttrCard({ s, d, writable, op, busy, folderOptions, onDeleted }) {
     setAsk(null);
     const kept = (keepAlias || []).map((k) => (k === 'scan' ? '스캔 라벨' : '태그 값')).join('·');
     return op({ op: 'service.update', corp: s.corp, id: s.id, name: v.name, tier: Number(v.tier), owner: v.owner, note: v.note, path: v.path, globalId: v.globalId, ...(keepAlias ? { keepAlias } : {}) },
-      `‘${v.name}’ 속성을 저장했습니다${kept ? ` — 옛 이름 ‘${s.name}’ 을(를) ${kept} 별칭으로 남겼습니다` : ''}.`);
+      `‘${v.name}’ 속성을 저장했습니다${kept ? ` — 옛 이름 ‘${s.name}’ 을(를) ${kept} 별칭으로 남겼습니다` : ''}.`)
+      .then((r) => { setStaleWarn(!!r?.reloadFailed); if (r && !r.reloadFailed) onClose?.(s.id); return r; });   // 저장되면 닫는다(평소에는 숨김 — 2026-12-02 사용자) · 다시 읽기에 실패하면 옛 값 화면으로 닫지 않는다(8차 보강 W1) · 늦게 끝나면 그 사이 연 다른 카드는 닫지 않는다(W3)
   };
   const onSave = () => {
     const kinds = ['scan', 'tag'].filter((k) => byName[k] > 0);
@@ -359,7 +415,9 @@ function AttrCard({ s, d, writable, op, busy, folderOptions, onDeleted }) {
   return (
     <div className="card" style={{ minWidth: 0 }}>
       <div className="flex wrap gap" style={{ padding: '10px 14px', borderBottom: '1px solid var(--border)', alignItems: 'center' }}>
-        <b>서비스 속성 — {s.name}</b><span className="muted" style={{ fontSize: 12 }}>{writable ? '법인 관리자가 바꿉니다 · 감사 로그' : '조회 전용'}</span>
+        <b style={{ minWidth: 0, overflowWrap: 'anywhere' }}>서비스 속성 — {s.name}</b><span className="muted" style={{ fontSize: 12 }}>{writable ? '법인 관리자가 바꿉니다 · 감사 로그' : '조회 전용'}</span>
+        <span style={{ flex: 1 }} />
+        <button type="button" className="logout-btn" style={btn} onClick={() => onClose?.(s.id)}>닫기</button>
       </div>
       <div style={{ display: 'grid', gridTemplateColumns: 'auto minmax(0, 1fr)', gap: '6px 10px', padding: '10px 14px', alignItems: 'center', fontSize: 13 }}>
         <span className="muted">이름</span><input className="input" value={v.name} disabled={!writable} onChange={(e) => setV({ ...v, name: e.target.value })} style={{ maxWidth: 260 }} />
@@ -379,12 +437,13 @@ function AttrCard({ s, d, writable, op, busy, folderOptions, onDeleted }) {
           </div>
         </div>
       ) : null}
+      {staleWarn ? <div style={{ margin: '0 14px 10px', padding: '6px 10px', borderLeft: '3px solid var(--amber)', fontSize: 12 }}>⚠ 저장했지만 화면을 다시 읽지 못했습니다 — 아래 표 · 다른 카드의 값은 저장 전 것입니다. 새로고침한 뒤 확인하십시오.</div> : null}
       {writable ? (
         <div className="flex wrap gap" style={{ padding: '0 14px 10px' }}>
           <button type="button" className="login-btn" style={btn} disabled={busy || !v.name.trim() || !!ask} onClick={onSave}>저장</button>
           <button type="button" className="logout-btn" style={{ ...btn, color: 'var(--red)' }} disabled={busy} onClick={async () => {
             if (!window.confirm(`서비스 ‘${s.name}’ 을 지웁니다. 이 서비스를 가리키는 폴더 규칙·별칭·이름 규칙·고정도 함께 지워지고, 구성원 ${s.stat.n.total}대는 미지정(또는 다른 규칙)으로 돌아갑니다. 계속할까요?`)) return;
-            const r = await op({ op: 'service.remove', corp: s.corp, id: s.id }, `서비스 ‘${s.name}’ 을 지웠습니다.`); if (r) onDeleted();
+            const r = await op({ op: 'service.remove', corp: s.corp, id: s.id }, `서비스 ‘${s.name}’ 을 지웠습니다.`); if (r) onDeleted?.(s.id, s.corp);
           }}>서비스 삭제</button>
         </div>
       ) : null}
@@ -414,7 +473,7 @@ function OrphanBar({ corp, corpName, canFleet, busy, op, onPurged }) {
         }}>법인 항목 정리…</button>
       ) : (
         <>
-          <span>서비스 {c.services} · 폴더 {c.folders} · 폴더 규칙 {c.folderRules} · 별칭 {c.aliases} · 이름 규칙 {c.nameRules} · 고정 {c.pins} 를 지웁니다. 되돌릴 수 없습니다(서비스·규칙은 설정 변경 백업에 남고, 고정은 남지 않을 수 있습니다).</span>
+          <span>서비스 {c.services} · 폴더 {c.folders} · 폴더 규칙 {c.folderRules} · 별칭 {c.aliases} · 이름 규칙 {c.nameRules}{c.bmFolderRules != null ? ` · 물리서버 폴더 규칙 ${c.bmFolderRules}` : ''} · 고정 {c.pins} 를 지웁니다. 되돌릴 수 없습니다(서비스·규칙은 설정 변경 백업에 남고, 고정은 남지 않을 수 있습니다).</span>
           <button type="button" className="logout-btn" style={{ ...btn, color: 'var(--red)' }} disabled={busy || plan.corp !== corp} onClick={async () => { const r = await op({ op: 'corp.purge', corp, expect: plan.counts }, `${corpName(corp)} 의 법인 항목을 정리했습니다.`); if (r) onPurged(); }}>지우기</button>
           <button type="button" className="logout-btn" style={btn} disabled={busy} onClick={() => setPlan(null)}>취소</button>
         </>
@@ -464,10 +523,10 @@ function CorpTree({ corps, servicesOf, noCorp, sel, open, onSel, onToggle }) {
         <input className="input" type="search" value={tq} onChange={(e) => setTq(e.target.value)} placeholder="법인·서비스 찾기" title="법인 이름 · 서비스 이름 · 폴더에서 찾습니다" aria-label="트리 찾기" style={{ width: '100%', minWidth: 0, boxSizing: 'border-box' }} />
         {needle && rows.length <= 1 ? <div className="muted" style={{ fontSize: 12, padding: '6px 2px 0' }}>맞는 법인·서비스가 없습니다.</div> : null}
       </div>
-      <div style={{ padding: '6px 2px', maxHeight: '70vh', overflowY: 'auto' }}>
+      <div className="svcinv-tree-box">
         {rows.map((r) => (
-          <div key={r.key} className={`svcinv-tn${isOn(r.x) ? ' on' : ''}`} style={{ paddingLeft: 6 + r.depth * 10 }}
-            onClick={() => { if (r.toggle && (isOn(r.x) || !open.has(r.toggle))) onToggle(r.toggle); onSel(r.x); }}>
+          <div key={r.key} className={`svcinv-tn${isOn(r.x) ? ' on' : ''}`} style={{ paddingLeft: 6 + r.depth * 10 }} aria-current={isOn(r.x) ? 'true' : undefined}
+            {...pressable(() => { if (r.toggle && (isOn(r.x) || !open.has(r.toggle))) onToggle(r.toggle); onSel(r.x); })}>
             <span style={{ width: 10, color: 'var(--text-faint)', fontSize: 10 }}>{r.tw || ''}</span>
             <span>{r.icon}</span>
             <span className="nm" title={r.sub ? `${r.sub} › ${r.name}` : r.name} style={r.un ? { color: 'var(--amber)' } : undefined}>{r.name}{r.sub ? <span className="muted" style={{ fontSize: 11 }}> · {r.sub}</span> : null}{r.empty ? <span className="muted"> (빈)</span> : null}</span>

@@ -493,6 +493,30 @@ export async function issuesIdle({ maxMs = 5_000 } = {}) {
   }
   return true;
 }
+/**
+ * v3.76.0 데모 정리(mock/demo/docs.js purgeDocsDemo — live 에서): **모든 이슈가 pred 를 만족할 때만** 저장소를 비운다(번호는 되감지 않는다 — 재반증 N1).
+ * 하나라도 아니면(사람이 만든 이슈가 있다) 아무것도 지우지 않는다 — 섞인 저장소에서 일부만 지우면 링크 · 참조가 끊긴다. 이벤트를 내지 않는다(알림 없음).
+ * 재반증 3차 C4: `recorded`(넣은 기록에 있는가)를 주면 섞였을 때 기록에 있는 이슈가 몇 개 남았는지(`recordedLeft`)도 돌려준다 — 0 이면 저장소는 사람 것이다.
+ * @returns {{removed:number}|{kept:string, recordedLeft?:number}}
+ */
+/** 넣은 기록에 있는 것이 몇 개 남았나 — `recorded` 가 없으면 빈 객체. */
+function recordedLeftOf(list, recorded) {
+  if (typeof recorded !== 'function') return {};
+  let n = 0;
+  for (const x of list) { try { if (recorded(x) === true) n++; } catch { n++; } }   // 판정이 던지면 남은 것으로(물러난 쪽)
+  return { recordedLeft: n };
+}
+export function purgeIssuesIfAll(pred, { recorded = null } = {}) {
+  const c = load();
+  if (_readErr) return { kept: 'read-error' };
+  if (!c.issues.length) return { removed: 0 };
+  if (!c.issues.every((x) => { try { return pred(x) === true; } catch { return false; } })) return { kept: 'mixed', ...recordedLeftOf(c.issues, recorded) };
+  const n = c.issues.length;
+  commit([]);   // v3.76.0(재반증 N1): 번호(nextSeq)는 되감지 않는다 — 되감으면 남은 샘플 위키 문서 · 게시글의 'ISS-1' 링크가 새 사람 이슈를 가리켰다(재현)
+  c.sizes = new Map(); c.bytes = 0;
+  return { removed: n };
+}
+
 /** 테스트 전용 — 대기분을 쓰고 캐시를 비운다(CONFIG_DIR 를 바꾼 뒤 다시 읽게). */
 export function _resetIssuesCache() {
   flushIssuesNow();

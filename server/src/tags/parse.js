@@ -114,6 +114,14 @@ export function sanitizeTagInv(x) {
     return o;
   };
   if (out.tags) { out.vmTags = idxMap(x.vmTags, 50_000); out.hostTags = idxMap(x.hostTags, 10_000); }
+  // 서비스 인벤토리 8차 보강 D9: 태그를 읽을 때 있던 VM 목록 — 형식이 맞는 참조만 · 상한. 없으면(구버전 엣지) 싣지 않는다(모른다 — 지어내지 않는다).
+  if (Array.isArray(x.tagVms)) {
+    const before = x.tagVms.length;
+    out.tagVms = x.tagVms.filter(refOk).slice(0, 50_000);
+    dropped += before - out.tagVms.length;
+    // 반증 2회차 3: 엣지가 잘렸다고 했거나 여기서 상한에 잘렸으면 표시 — 목록에 없는 VM 은 모름(null)으로
+    if (x.tagVmsTruncated === true || before > 50_000) out.tagVmsTruncated = true;
+  }
   if (Array.isArray(x.fields)) out.fields = x.fields.slice(0, FIELDS_MAX).filter((f) => f && typeof f === 'object' && Number.isFinite(Number(f.key))).map((f) => ({ key: Number(f.key), name: str(f.name, 256), type: str(f.type, 64), mo: str(f.mo, 64) }));
   if (out.fields && x.vmCustom && typeof x.vmCustom === 'object' && !Array.isArray(x.vmCustom)) {
     const o = {}; let n = 0;

@@ -18,7 +18,9 @@ import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { config } from '../config.js';
 import { openSqlite, createLockRetry, chmodDbFiles } from '../util/sqliteOpen.js';
-import { placementIssue, overflowOnResize, serialKeyOf, LIMITS } from './layout.js';
+import { createYielder } from '../util/timeSlice.js';
+import { placementIssue, overflowOnResize, serialKeyOf, foldWidth, dropInvisible, cleanText, LIMITS } from './layout.js';
+import { tagKeyLength, TAG_KEY_MAX } from './textMask.js';
 import { buildSnapshot, validateSnapshot, countsOf, diffSnapshots, VERSION_KEEP, capExceeded, restorableSnapshot } from './versions.js';
 
 const lockRetry = createLockRetry();
@@ -34,8 +36,54 @@ export class RackError extends Error {
 }
 const fail = (status, reason, extra) => { throw new RackError(status, reason, extra); };
 const newId = () => crypto.randomBytes(8).toString('hex');
+/**
+ * 이름의 두 눈 — 중복 · 이름 바꾸기 판정이 같이 쓴다.
+ *  · `canonName` = 그 이름을 **지금 입력 정리**(`layout.js cleanText`)에 다시 넣으면 나오는 글. 화면은 받은 이름을 고치지 않고 그대로 보내므로,
+ *    옛 판(정리가 지금보다 덜 지우던 3.33~3.41)에 저장된 이름도 '그대로 저장' 이면 이것이 보낸 이름과 같다.
+ *  · `visName` = 눈에 보이는 글(보이지 않는 글자를 **지우고** 전각을 접은 글). 정리는 보이지 않는 글자를 공백으로 바꾸므로 'I<U+200B>W' 의 canon 은 'I W' 지만 화면에는 'IW' 로 보인다.
+ * 9회차 R9C-1(재현): 폭만 접어 비교해, 보이지 않는 글자가 든 옛 이름은 바꾸지 않고 저장해도 409 가 났고 그 옆에 눈으로 같은 이름('IW')이 새로 만들어졌다.
+ */
+const canonName = (v) => cleanText(String(v ?? ''), LIMITS.name);
+// 10회차 R10L-2: 공백 종류(NBSP · 좁은 공백 · U+2000~200A)와 연속(두 칸)도 화면에서는 한 칸으로 보인다(HTML 이 접는다) — 눈의 글에서는 접는다.
+const visName = (v) => foldWidth(dropInvisible(String(v ?? ''))).replace(/\s+/g, ' ').trim();
+/**
+ * 같은 이름이 이미 있는가 — 눈에 같은 이름(전각 · 반각 · 보이지 않는 글자 차이) 또는 다시 저장하면 같아질 이름이면 '있다'.
+ * 대소문자는 예전처럼 가른다. `rows` = 같은 범위(법인 · 데이터센터 · 전산실 · 전체)의 { id, name }.
+ * 6회차 정확성 D2: 새 입력은 저장 전에 접히는데 옛 값이 전각이면 'ＤＣ２' 옆에 'DC2' 가 생겼다.
+ */
+function nameTaken(rows, name, ignoreId = '') {
+  const vis = visName(name); const canon = canonName(name);
+  return (rows || []).some((r) => r && r.id !== ignoreId && (visName(r.name) === vis || canonName(r.name) === canon));
+}
+/**
+ * 이름 바꾸기 판정 — 'same'(그대로 둔다 · 판 · 이력 없음) · 'taken'(409) · 'ok'. 데이터센터 · 전산실 · 랙이 같이 쓴다.
+ * 7회차 C1: 이름 중복을 폭에 무관하게 보자, 전각 · 반각 쌍둥이('ＲＭ' · 'RM')가 이미 있는 옛 원장에서 **바꾸지 않은 이름**을 저장하면 409 가 났다.
+ * 같은 글이면 그대로 · 정리만 다른 글(입력 정리가 접거나 지운 것 — 폭 · 보이지 않는 글자)이 쌍둥이와 부딪히면 그대로 둔다(정리하면 같은 이름이 둘이 된다) ·
+ * 쌍둥이가 없으면 정리한 이름으로 바꾼다('Ｅ' → 'E') · 그 밖에 부딪히면 409. 9회차 R9C-1: 정리 차이를 폭만이 아니라 `canonName` · `visName` 으로.
+ */
+function renameVerdict(rows, curName, name, id) {
+  if (name === curName) return 'same';
+  if (!nameTaken(rows, name, id)) return 'ok';
+  return canonName(curName) === canonName(name) || visName(curName) === visName(name) ? 'same' : 'taken';
+}
 
 export function rackDbError() { return _initError; }
+/** 원장 파일 경로(주기 흡수가 '파일이 있을 때만' 돌려고 본다 — 열지 않는다). */
+export const rackDbFile = () => fileOf();
+/**
+ * 시리얼 가림 재료가 있는 법인 전부 — 원장에 자료가 있는 법인(지운 법인 포함) ∪ 시리얼 기록만 남은 법인(랙 종류 이름을 가리는 데 쓴다).
+ * 7회차 C3: 원장(rack_site)만 보면 데이터센터까지 다 지운 법인의 시리얼 기록이 빠져, 그 시리얼이 든 랙 종류 이름이 범위 계정에 원문으로 보였다.
+ */
+// 9회차 R9C-5 · P9-2(재현): 두 표를 UNION 하면 시리얼 기록 표(지우지 않는다 — 장비 교체만큼 는다)를 통째로 훑어(SCAN) 목록 요청마다 행 수에 비례해 멈췄다
+//   (60만 행 43ms). 기록 표는 기본 키(corp_id, key)의 앞 칸으로 **법인 수만큼만 건너뛰어** 읽는다(재귀 CTE — 루트 CLAUDE.md '키별 값' 규약).
+export const LEDGER_CORPS_SQL = `WITH RECURSIVE s(c) AS (
+    SELECT (SELECT MIN(corp_id) FROM rack_serial_seen)
+    UNION ALL SELECT (SELECT corp_id FROM rack_serial_seen WHERE corp_id > s.c ORDER BY corp_id LIMIT 1) FROM s WHERE s.c IS NOT NULL)
+  SELECT corp_id AS c FROM rack_site UNION SELECT c FROM s WHERE c IS NOT NULL ORDER BY c`;
+export async function ledgerCorpIds() {
+  const db = await need();
+  return db.prepare(LEDGER_CORPS_SQL).all().map((r) => r.c);
+}
 
 export async function openRackDb() {
   if (_db) return _db;
@@ -99,7 +147,16 @@ async function openInner() {
       CREATE TABLE IF NOT EXISTS rack_serial_seen (
         corp_id TEXT NOT NULL, key TEXT NOT NULL, PRIMARY KEY (corp_id, key)
       ) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS rack_mask_seen (
+        kind TEXT NOT NULL, key TEXT NOT NULL, first_seen INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (kind, key)
+      ) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS rack_demo (
+        kind TEXT NOT NULL, id TEXT NOT NULL, ver INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (kind, id)
+      ) WITHOUT ROWID;
     `);
+    if (!conn.prepare('PRAGMA table_info(rack_mask_seen)').all().some((c) => c.name === 'first_seen')) conn.exec('ALTER TABLE rack_mask_seen ADD COLUMN first_seen INTEGER NOT NULL DEFAULT 0');
+    // 가림 재료의 메모리 사본(`_mat`)은 핸들을 다시 열어도 버리지 않는다 — 파일보다 앞선 값(아직 못 쓴 값)이 있을 수 있다. 대기 중인 값은 새 핸들로 쓴다.
+    if (_matPend.h.size + _matPend.t.size) setImmediate(() => scheduleMaskFlush());
     // 이력 · 판 글(detail)은 장비 표시 이름으로 만든다 — 그 이름에 든 시리얼을 가리려면 그 행이 말하는 장비의 시리얼을 알아야 한다(1회차 점검: 원장에서 뺀 장비의
     //   시리얼은 '지금 원장' 에 없어 옛 글에서 가려지지 않았다). 행마다 tags(JSON 배열 — 응답에 싣지 않는다)를 둔다. NULL = 이 칸이 생기기 전의 행(알 수 없음).
     for (const t of ['rack_log', 'rack_version']) {
@@ -109,7 +166,7 @@ async function openInner() {
     // 시리얼 키 색인(rack_place_key)은 한 번만 채운다 — 이 표가 없던 원장(업그레이드 전)에서 올라온 경우.
     // 법인별 '한 번이라도 원장에 있었던 시리얼'(rack_serial_seen)은 한 번만 채운다 — 지금 원장 + 남아 있는 판(법인마다 최대 30개)의 시리얼.
     _seenReady = false; _seenRetryAt = 0; _seenFails = 0;
-    try { if (metaGet(conn, SEEN_META) !== 1) tx(conn, () => backfillSeen(conn)); _seenReady = true; } catch (e) { console.warn('[rack-db] 시리얼 기록(가림 재료)을 채우지 못했습니다(가림 재료를 읽을 때 다시 시도):', e.message); }
+    try { if (metaGet(conn, SEEN_META) !== SEEN_VER) tx(conn, () => backfillSeen(conn)); _seenReady = true; } catch (e) { console.warn('[rack-db] 시리얼 기록(가림 재료)을 채우지 못했습니다(가림 재료를 읽을 때 다시 시도):', e.message); }
     DETAIL_CACHE.clear();   // 새 핸들 — 다른 원장의 같은 (법인, 판) 키가 섞이지 않게
     _keysReady = false; _keysRetryAt = 0;
     try { if (metaGet(conn, PLACE_KEYS_META) !== PLACE_KEYS_VER) tx(conn, () => rebuildPlaceKeys(conn)); _keysReady = true; } catch (e) { console.warn('[rack-db] 시리얼 키 색인을 만들지 못했습니다(다음 조회 · 쓰기에서 다시 시도):', e.message); }
@@ -121,6 +178,7 @@ async function openInner() {
       if (need0.length) tx(conn, () => { for (const c of need0) saveVersion(conn, c, { user: 'system', action: 'version.baseline', detail: '판 기록 시작 시점의 원장' }); });
     } catch (e) { console.warn('[rack-db] 기준 판을 만들지 못했습니다:', e.message); }
     _db = conn;
+    _ledgerHandle += 1;   // 새 핸들 — 옛 핸들의 번호로 만든 캐시(법인 시리얼 색인)를 믿지 않게
     _initError = '';
     return _db;
   } catch (e) {
@@ -133,11 +191,11 @@ async function openInner() {
 }
 
 /** 테스트 전용 — 핸들을 닫고 다음 호출이 다시 열게 한다. */
-export function _closeForTest() { try { _db?.close(); } catch { /* */ } _db = null; _initError = ''; dropRoomFrags(); _keysReady = false; _keysRetryAt = 0; _seenReady = false; _seenRetryAt = 0; _seenFails = 0; DETAIL_CACHE.clear(); }
+export function _closeForTest() { try { _flushMaskForTest(); } catch { /* */ } try { _db?.close(); } catch { /* */ } _db = null; _ledgerHandle += 1; _initError = ''; dropRoomFrags(); _keysReady = false; _keysRetryAt = 0; _seenReady = false; _seenRetryAt = 0; _seenFails = 0; DETAIL_CACHE.clear(); }
 /** 테스트 전용 — 색인 다시 채우기의 재시도 대기를 없앤다(대기 시간을 기다리지 않고 '다음 시도' 를 보려고). */
 export function _keysRetryNowForTest() { _keysRetryAt = 0; }
 /** 테스트 전용 — SQL 로 원장을 직접 고친 뒤(전산실 rev 를 올리지 않는 변경) 조각 캐시와 시리얼 키 색인을 원장에 맞춘다. */
-export async function _resyncForTest() { const db = await need(); dropRoomFrags(); tx(db, () => rebuildPlaceKeys(db)); _keysReady = true; }
+export async function _resyncForTest() { const db = await need(); dropRoomFrags(); tx(db, () => rebuildPlaceKeys(db)); _keysReady = true; bumpLedger(null); }
 
 async function need() {
   const db = await openRackDb();
@@ -167,6 +225,66 @@ function tx(db, fn) {
   }
 }
 
+/**
+ * 원장 쓰기 번호(12회차 X12-2 · 13회차 L13-1 법인별) — 원장(데이터센터 · 전산실 · 랙 종류 · 랙 · 장비 · 되돌리기)을 바꾸는 트랜잭션이 COMMIT 될 때마다 올린다
+ * (COMMIT 과 같은 동기 덩어리 — 그 사이에 읽기가 끼지 않는다). 가림 재료 기록 · 키 색인 같은 파생 쓰기는 세지 않는다. 프로세스 메모리 값이라 비교는 이 프로세스 안에서만 한다
+ * (`routes/api/rack.js stableRead` — 조회 계정의 읽기가 흡수 뒤 원장을 다 읽기 전에 끝난 쓰기를 보면 흡수부터 다시 한다).
+ *  · **법인마다**(`_ledgerCorp`): 쓰기는 트랜잭션 안에서 바꾼 법인을 알린다(`touch`). 13회차 L13-1(재현): 번호가 원장 전체에 하나라 읽는 법인과 무관한 법인의 사람 속도 쓰기
+ *    하나로 범위 조회 계정이 다시 읽었고(5만 대 법인 목록 p50 1.4 → 14초 · 503 3/5) — 전산실 · 판은 그 법인 번호만 본다.
+ *  · `_ledgerAll` = 법인을 가리지 않는 쓰기(랙 종류 · 법인을 알리지 않은 쓰기 — 닫힌 쪽: 모두가 다시 읽는다) + 시리얼 기록을 다시 채움(법인 시리얼 재료가 쓰기 없이 바뀜).
+ *  · `_ledgerHandle` = 원장 핸들(열기 · 닫기) — 다른 파일을 연 뒤에 옛 번호로 만든 캐시를 믿지 않게.
+ */
+let _ledgerAll = 0;
+let _ledgerTotal = 0;
+let _ledgerHandle = 0;
+const _ledgerCorp = new Map();
+function bumpLedger(corps) {
+  _ledgerTotal += 1;
+  if (!corps || !corps.size) { _ledgerAll += 1; return; }
+  for (const c of corps) _ledgerCorp.set(c, (_ledgerCorp.get(c) || 0) + 1);
+}
+/** 지금 번호(표식) — `ledgerChanged(표식, 법인들)` 로 그 뒤의 쓰기를 본다. */
+export function ledgerMark() { return { handle: _ledgerHandle, all: _ledgerAll, total: _ledgerTotal, corp: new Map(_ledgerCorp) }; }
+/** 표식 뒤에 그 법인들(null = 모든 법인 · 종류)의 원장이 바뀌었는가. */
+export function ledgerChanged(mark, corpIds = null) {
+  if (!mark || mark.handle !== _ledgerHandle) return true;
+  if (corpIds == null) return mark.total !== _ledgerTotal;
+  if (mark.all !== _ledgerAll) return true;
+  for (const c of corpIds) if ((mark.corp.get(String(c)) || 0) !== (_ledgerCorp.get(String(c)) || 0)) return true;
+  return false;
+}
+/** 한 법인의 시리얼 재료 표(그 법인 원장 · 시리얼 기록이 바뀌면 달라진다) — 표식에서(`mark`) 또는 지금. 법인 시리얼 색인 캐시의 열쇠. */
+export function ledgerCorpLabel(corpId, mark = null) {
+  const m = mark || { handle: _ledgerHandle, all: _ledgerAll, corp: _ledgerCorp };
+  return `${m.handle}.${m.all}.${m.corp.get(String(corpId)) || 0}`;
+}
+/** 모든 쓰기 수(시험 · 진단용 — 12회차 판의 `ledgerWriteNo` 와 같다). */
+export const ledgerWriteNo = () => _ledgerTotal;
+/**
+ * 원장 쓰기 트랜잭션 — `fn(touch)` 는 바꾼 법인을 `touch(법인)` 으로 알린다(알리지 않으면 모든 법인 — 닫힌 쪽). COMMIT 뒤에만 번호를 올린다(ROLLBACK 이면 그대로).
+ *   바뀐 행이 없으면(같은 이름 · 바꾸지 않은 저장 — `unchanged`) 올리지 않는다(14회차 R14L-3: 올리면 진행 중인 조회 계정 읽기가 다시 읽고 5만 대 법인 시리얼 색인을
+ *   1~2초 들여 다시 만들었다). 판정은 트랜잭션 안 `total_changes()` 의 차 — `unchanged` 표지가 아니다(바꾸지 않은 저장도 기준 판 · 시리얼 기록을 넣을 수 있다).
+ *   같은 값으로 고친 UPDATE 도 바뀐 행으로 센다(올리는 쪽 — 닫힌 쪽).
+ */
+const _totalChangesQ = new WeakMap();
+function totalChanges(db) {
+  let q = _totalChangesQ.get(db);
+  if (!q) { q = db.prepare('SELECT total_changes() AS n'); _totalChangesQ.set(db, q); }
+  return Number(q.get().n);
+}
+function ledgerTx(db, fn) {
+  const corps = new Set();
+  let changed = true;
+  const r = tx(db, () => {
+    const before = totalChanges(db);
+    const out = fn((c) => { if (c) corps.add(String(c)); });
+    changed = totalChanges(db) !== before;
+    return out;
+  });
+  if (changed) bumpLedger(corps);
+  return r;
+}
+
 const siteRow = (r) => r && ({ id: r.id, corpId: r.corp_id, name: r.name, sort: r.sort });
 const roomRow = (r) => r && ({ id: r.id, siteId: r.site_id, name: r.name, sort: r.sort, rev: r.rev, updatedAt: r.updated_at });
 const typeRow = (r) => r && ({ id: r.id, name: r.name, heightU: r.height_u, widthMm: r.width_mm ?? null, depthMm: r.depth_mm ?? null });
@@ -180,7 +298,9 @@ function placeRow(r) {
   try { const v = JSON.parse(r.extra_serials || '[]'); if (Array.isArray(v)) extra = v.filter((x) => typeof x === 'string'); } catch { extra = []; }
   return {
     id: r.id, rackId: r.rack_id, face: r.face, uStart: r.u_start, uSize: r.u_size, kind: r.kind, label: r.label, model: r.model,
-    serial: r.serial, serialKey: r.serial_key, extraSerials: extra, note: r.note,
+    // 연결 키는 저장된 칸(serial_key)이 아니라 지금 키 함수로 시리얼에서 만든다(7회차 C8 — 재현: 열 때 키 다시 만들기가 색인 쓰기에서 실패하면 같은 트랜잭션의 칸 고치기도
+    //   되돌려져 옛 키가 남고, 전각만 있는 옛 시리얼의 연결이 끊기고 훑기 판정의 중복도 놓쳤다). 칸은 남겨 둔다(쓰기는 계속 맞춘다).
+    serial: r.serial, serialKey: serialKeyOf(r.serial ?? ''), extraSerials: extra, note: r.note,
     ratedW: r.rated_w ?? null, opW: r.op_w ?? null, weightKg: r.weight_kg ?? null, updatedAt: r.updated_at,
   };
 }
@@ -383,38 +503,548 @@ export async function corpOf(kind, id) {
 
 /** 한 법인 원장에 이미 놓인 시리얼 키(미배치 계산용). */
 /** 그 법인의 시리얼 가림 재료 — 지금 원장의 시리얼 원문(주 + 추가) + 한 번이라도 원장에 있었던 시리얼의 비교 키. 시리얼을 가리는 판본의 글자 가림(textMask.js)에만 쓴다. 응답에 싣지 말 것. */
-export async function corpSerials(corpId) {
+export async function corpSerials(corpId, { pause = null } = {}) {
   const db = await need();
+  retrySeenWith(db);   // 열 때 시리얼 기록을 채우지 못했으면 때가 되었을 때 다시(원장을 읽기 **앞** — 같은 동기 덩어리)
   const out = [];
-  for (const r of db.prepare(`SELECT p.serial AS s, p.extra_serials AS x FROM rack_place p JOIN rack_rack r ON r.id = p.rack_id
-    JOIN rack_room m ON m.id = r.room_id JOIN rack_site t ON t.id = m.site_id WHERE t.corp_id = ? AND (p.serial <> '' OR p.extra_serials <> '[]')`).all(String(corpId || ''))) {
+  const cid = String(corpId || '');
+  const take = (r) => {
     if (r.s) out.push(r.s);
     try { for (const x of JSON.parse(r.x || '[]')) if (typeof x === 'string' && x) out.push(x); } catch { /* */ }
+  };
+  if (pause) {
+    // 가림 집계처럼 긴 작업은 전산실마다 읽고 양보한다(7회차 P7-5: 장비 5만 대 법인을 한 문장으로 읽으면 CPU 0.1초 · 집계 최대 정지 0.28~0.50초).
+    const q = db.prepare(`SELECT p.serial AS s, p.extra_serials AS x FROM rack_place p JOIN rack_rack r ON r.id = p.rack_id
+      WHERE r.room_id = ? AND (p.serial <> '' OR p.extra_serials <> '[]')`);
+    for (const { id } of db.prepare('SELECT m.id AS id FROM rack_room m JOIN rack_site t ON t.id = m.site_id WHERE t.corp_id = ?').all(cid)) {
+      for (const r of q.all(id)) take(r);
+      await pause();
+    }
+  } else {
+    for (const r of db.prepare(`SELECT p.serial AS s, p.extra_serials AS x FROM rack_place p JOIN rack_rack r ON r.id = p.rack_id
+      JOIN rack_room m ON m.id = r.room_id JOIN rack_site t ON t.id = m.site_id WHERE t.corp_id = ? AND (p.serial <> '' OR p.extra_serials <> '[]')`).all(cid)) take(r);
   }
   // + 한 번이라도 이 법인 원장에 있었던 시리얼의 비교 키(뺀 장비 · 나중에 넣은 시리얼의 옛 글까지 가리려고 — rack_serial_seen)
-  if (!_seenReady && Date.now() >= _seenRetryAt) {   // 열 때 채우지 못했으면 여기서 다시
-    // 실패가 이어지면 간격을 두 배씩 늘린다(30초 → 1분 → … 최대 16분): 채우기는 판 전부를 풀어 읽은 **뒤에야** 쓰기에서 실패하므로(디스크 가득 등),
-    //   고정 30초면 그동안 범위 계정 조회 한 건이 30초마다 그 비용을 통째로 치른다(4회차 점검 성능 1 — 장비 5,600대 · 판 420개에서 재시도 1회 0.4~0.5초 실측).
-    try { tx(db, () => backfillSeen(db)); _seenReady = true; _seenFails = 0; } catch (e) {
-      const wait = KEYS_RETRY_MS * 2 ** Math.min(_seenFails, SEEN_RETRY_MAX_DOUBLINGS); _seenFails += 1;
-      _seenRetryAt = Date.now() + wait;
-      console.warn(`[rack-db] 시리얼 기록(가림 재료)을 채우지 못했습니다 — ${Math.round(wait / 1000)}초 뒤 다시 시도합니다:`, e.message);
-    }
+  if (!pause) {
+    for (const r of db.prepare('SELECT key FROM rack_serial_seen WHERE corp_id = ?').all(cid)) out.push(r.key);
+    return out;
   }
-  for (const r of db.prepare('SELECT key FROM rack_serial_seen WHERE corp_id = ?').all(String(corpId || ''))) out.push(r.key);
+  const page = db.prepare(`SELECT key FROM rack_serial_seen WHERE corp_id = ? AND key > ? ORDER BY key LIMIT ${MASK_PAGE}`);
+  for (let last = ''; ;) {
+    const rows = page.all(cid, last);
+    for (const r of rows) out.push(r.key);
+    if (rows.length < MASK_PAGE) break;
+    last = rows[rows.length - 1].key;
+    await pause();
+  }
   return out;
 }
 
-export async function placedSerialKeys(corpId) {
-  const db = await need();
-  const out = new Set();
-  if (!keysUsable(db, false)) {   // 색인을 못 쓰면 원장에서 직접
-    for (const r of db.prepare(`SELECT p.serial AS serial, p.extra_serials AS extra_serials FROM rack_place p JOIN rack_rack r ON r.id = p.rack_id
-      JOIN rack_room m ON m.id = r.room_id JOIN rack_site s ON s.id = m.site_id WHERE s.corp_id = ?`).all(String(corpId || ''))) for (const k of keysOf(placeRow({ ...r, serial_key: '' }))) out.add(k);
-    return out;
+// ── 가림 재료 기록(2026-11-27 — 설계 docs/design/rack-mask-redesign J4 '재료는 줄지 않는다') ──
+//   가림 재료(등록 서버의 관리 주소 · 서비스 태그)는 등록부에서 모은다. 엣지가 올린 서버 목록은 메모리에만 있어(`collector/remoteInventory.js`)
+//   중앙을 다시 띄운 직후 · 수집 서버를 끈 뒤에는 비어 있고, 그동안 그 서버들의 주소 · 태그가 든 이름이 조회 계정에 원문으로 나갔다(반증 재현).
+//   한 번이라도 본 재료를 원장 옆에 남기고(rack_mask_seen — kind 'h' 주소 · 't' 태그) 가림은 **이 기록** 으로 만든다(흡수한 '지금 값' 이 곧 기록에 든다).
+//   지운 서버의 주소도 남는다(의도 — 가림이 풀리지 않게). 잘못 들어간 값은 전체 범위 관리자가 지운다(`maskForget` — 감사 · 6회차 반증 R1).
+//   ⓐ 메모리 사본이 진실이고 파일은 뒤따른다 — 흡수는 사본에 바로 넣고(그 요청부터 가린다) 파일 쓰기는 응답 뒤에 모아서(`flushMask` · 잠금을 기다리지 않는다 ·
+//      실패하면 30초부터 두 배씩 최대 `MASK_FLUSH_RETRY_MAX_MS`(2분) 뒤 다시 — 6회차 성능 3: 읽기 요청이 30초마다 3초씩 잠금을 기다렸다).
+//      ⚠ 7회차 S7-4 · R7-1: 대기 값은 메모리에만 있다 — 포탈을 끌 때 `flushMaskOnExit` 가 잠금을 잠깐 기다려 쓴다(index.js 종료 훅). 그래도 끄는 순간까지
+//      다른 프로세스가 원장 쓰기 잠금을 쥐고 있으면 그 값은 잃는다(경고로 남긴다) — 처음 판의 상한 16분은 원인이 사라진 뒤에도 그만큼 쓰지 않아 그 창을 넓혔다.
+//   ⓑ 세대(`maskState().gen`): 사본이 바뀔 때만 오른다 — 가림 색인은 세대마다 한 번 만든다(`rack/material.js` · 6회차 성능 1: 요청마다 기록 전체로 색인을 다시 만들어
+//      기록 20만에서 요청 하나가 3~17초였다).
+//   ⓒ 닫힌 쪽 실패: 기록을 못 읽으면 던진다(`MaskUnavailable`) — 조회 계정 요청은 503(6회차 보안 2: 읽기 오류 하나로 가림이 조용히 풀렸다).
+//   ⓓ 상한: 종류마다 기록 `MASK_SEEN_MAX`. 상한 뒤의 새 값과 너무 긴 주소(255자 초과)는 파일에 쓰지 않고 메모리(`over` · `MASK_OVER_MAX`)에만 둔다.
+//      over 가 넘치면 **지금 등록부에 없는 값부터** 버린다 — 비우고, 그 흡수의 지금 값(이미 over 에 있던 것)을 되돌린 뒤 새 값을 넣는다(7회차 P7-1 · C4:
+//      처음 판은 넣는 도중에 비워, 같은 흡수에서 먼저 지나간 지금 값이 그 세대 색인에서 빠지고 같은 값을 다시 흡수할 때마다 세대가 올랐다).
+//      그래도 그 흡수의 지금 값을 다 담지 못하면 담지 못한 수를 알린다(`out.short`) — 조회 계정 요청은 503(닫힌 쪽 · 라우트 viewerOf).
+//      비운 값(지금 등록부에 없는 값)은 같은 프로세스에서도 더는 가리지 않는다(메모리 상한의 대가 — 경고로 알린다 · 7회차 S7-3 정정: 예전 문서는 '그동안은 가린다' 라고 했다).
+//      태그는 64자를 넘으면 재료가 아니다 — 글 속 찾기 색인(`textMask.js KEY_MAX`)에 들지 않아 가릴 수 없다(서비스 태그는 7자 · 7회차 C5).
+//      255자 넘는 주소(등록부 상한은 2,048자 — 경로가 붙은 URL)는 파일에 남기지 않는다 — 메모리에서는 글 속에서도 가린다(`rack/material.js` 색인 상한 2,048).
+//   값은 `rack/material.js` 가 정리해 넘긴 글 그대로. **응답에 싣지 말 것**(관리 화면 `maskSeenRows` 는 전체 범위 관리자만).
+const MASK_SEEN_MAX = 200_000;
+const MASK_OVER_MAX = 50_000;
+const MASK_KEY_MAX = Object.freeze({ h: 255, t: 64 });
+const MASK_FLUSH_CHUNK = 2000;                 // 파일 쓰기 한 번(한 트랜잭션)에 넣는 행 — 사이마다 양보
+const MASK_FLUSH_RETRY_MAX_MS = 120_000;       // 실패 뒤 다시 쓰는 간격의 상한(30초 → 1분 → 2분)
+const MASK_PAGE = 5000;                        // 기록을 읽는 조각
+const MASK_KINDS = Object.freeze(['h', 't']);
+export class MaskUnavailable extends Error {}
+let _mat = null;                               // { h:Set, t:Set, over:{h:Set,t:Set} } — 이 프로세스의 사본(핸들을 다시 열어도 유지 — 파일보다 앞설 수 있다)
+let _matGen = 0;
+let _matLoading = null;
+let _matLoadFailAt = 0;
+const _matPend = { h: new Map(), t: new Map() };   // 값 → 처음 본 시각(아직 파일에 쓰지 못한 것)
+let _matFlushTimer = null;
+let _matFlushFails = 0;
+let _matCapWarned = false;
+let _matOverWarnAt = 0;
+let _matShortWarnAt = 0;
+const _matLastShort = { h: 0, t: 0, at: 0 };   // 마지막 흡수에서 담지 못한 수(종류별 — 그 종류의 지금 값 전부를 본 흡수만) · 관리자 집계가 보인다(8회차 S8-2)
+// 흡수(`maskAbsorb`) · 지우기(`maskForget`)의 **차례**는 `rack/material.js` 가 한 줄로 세운다(11회차 구조 재설계 — 등록부 읽기 → 모으기 → 대조 사이에 다른 흡수 · 지우기가
+//   끼지 않는다). 10회차의 읽기 번호(낡은 목록 · 지운 값 표)는 그 끼어들기를 뒤에서 맞추려다 포화 503 을 건너뛰고(S11-1) · 돌아온 지금 값을 빼고(S11-2) ·
+//   흡수마다 표를 찾았다(S11-3) — 끼어들기를 없앴으므로 걷어 냈다. 운영 경로는 `material.js` 의 `absorbFleet` · `forgetMaterial` 만 이 둘을 부른다(시험이 소스로 막는다).
+// 기록을 조각으로 읽는 쿼리 — 행 값 비교라야 기본 키(kind, key)를 탄다(7회차 P7-3: `kind > ? OR (kind = ? AND key > ?)` 는 SCAN 이라 조각마다 처음부터 훑어 O(n²) —
+//   기록 20만 × 2 에서 처음 읽기 CPU 1.6~1.8초 → 0.5초). `test/rackMaterialMut1127.test.js` 가 쿼리 계획을 고정한다.
+const MASK_PAGE_SQL = `SELECT kind, key, first_seen FROM rack_mask_seen WHERE (kind, key) > (?, ?) ORDER BY kind, key LIMIT ${MASK_PAGE}`;
+export const _maskPageSqlForTest = MASK_PAGE_SQL;
+/** 잘라 낸 부분 문자열이 원문(엣지가 보낸 큰 글)을 붙들지 않게 새 글로 만든다(6회차 성능 4 — V8 의 잘린 문자열은 원문을 쥔다). */
+const ownStr = (s) => JSON.parse(JSON.stringify(s));
+
+/** 기록을 메모리로 읽는다(조각마다 양보 · 진행 중인 읽기는 함께 기다린다). 실패하면 `MaskUnavailable`(5초 동안은 다시 읽지 않고 바로 던진다). */
+async function maskLoad() {
+  if (_mat) return _mat;
+  if (_matLoading) return _matLoading;
+  if (Date.now() - _matLoadFailAt < 5000) throw new MaskUnavailable('가림 재료 기록을 읽지 못했습니다(잠시 뒤 다시 시도합니다).');
+  _matLoading = (async () => {
+    const db = await need();
+    const m = { h: new Set(), t: new Set(), over: { h: new Set(), t: new Set() } };
+    const pause = createYielder(15);
+    try {
+      const page = db.prepare(MASK_PAGE_SQL);
+      let lk = ''; let lv = '';
+      for (;;) {
+        const rows = page.all(lk, lv);
+        for (const r of rows) m[r.kind]?.add(r.key);
+        if (rows.length < MASK_PAGE) break;
+        lk = rows[rows.length - 1].kind; lv = rows[rows.length - 1].key;
+        await pause();
+      }
+    } catch (e) {
+      _matLoadFailAt = Date.now();
+      console.warn('[rack-db] 가림 재료 기록을 읽지 못했습니다 — 조회 계정 요청은 503 으로 답합니다:', e.message);
+      throw new MaskUnavailable('가림 재료 기록을 읽지 못했습니다.');
+    }
+    // 읽는 사이에 다른 길로 사본이 생겼으면(그럴 수 없지만) 합친다 · 아직 파일에 쓰지 못한 값도 사본에
+    for (const k of MASK_KINDS) for (const v of _matPend[k].keys()) m[k].add(v);
+    _mat = m; _matGen += 1;
+    return m;
+  })().finally(() => { _matLoading = null; });
+  return _matLoading;
+}
+
+/** 지금 사본(세대 · 값). 값은 **같은 Set 을** 돌려준다 — 고치지 말 것(색인을 만드는 쪽은 배열로 베껴 쓴다). */
+export async function maskState() {
+  const m = await maskLoad();
+  return { gen: _matGen, hosts: m.h, tags: m.t, overHosts: m.over.h, overTags: m.over.t };
+}
+
+/**
+ * 지금 재료를 사본에 더한다(새 값만 · 그 요청부터 가린다) — 파일 쓰기는 응답 뒤로 미룬다. 돌려주는 값 = 세대.
+ * @param {string[]} hosts  등록 주소(정리된 글)   @param {string[]} tags  서비스 태그(정리된 글)
+ * @param {{ now?: number, out?: { short?: number, shortBy?: { h: number, t: number } },
+ *          complete?: { h?: boolean, t?: boolean }, alive?: () => boolean }} [o]
+ *   `out.short` = 이 흡수의 값 중 메모리 상한 때문에 담지 못한 수(0 이면 이 흡수의 값은 모두 가린다) · `out.shortBy` = 종류별.
+ *   `complete[종류]` = 이 목록이 그 종류의 **지금 값 전부**인가(기본 true). 아니면(인벤토리 태그를 빼고 모은 흡수) 메모리 몫이 넘쳐도 그 종류의 값을 버리지 않는다
+ *   — 목록에 없다고 '지금 등록부에 없는 값' 이 아니다(8회차 N8-3: 인벤토리 태그를 버렸다가 다음 흡수가 다시 넣어 세대가 한 번 더 올랐다).
+ *   `alive()` = 이 흡수의 차례가 아직 유효한가(`rack/material.js` 차례 시한) — 거짓이면 아무것도 쓰지 않고 던진다(`MaskUnavailable`).
+ */
+export async function maskAbsorb(hosts = [], tags = [], { now = Date.now(), out = null, complete = null, alive = null } = {}) {
+  const m = await maskLoad();
+  // 시한을 넘겨 놓아 준 차례(`material.js` 의 차례 시한)는 늦게 깨어나도 쓰지 않는다 — 다음 차례가 이미 더 새 등록부로 대조했다
+  if (alive && !alive()) throw new MaskUnavailable('가림 재료 흡수가 시한을 넘겨 결과를 버렸습니다.');
+  const fullBy = { h: false, t: false };
+  let changed = false;
+  const shortBy = { h: 0, t: 0 };
+  const lists = { h: hosts, t: tags };
+  for (const k of MASK_KINDS) {
+    const over = m.over[k];
+    const inOver = new Set();   // 이 흡수의 값 중 이미 메모리에만 있던 것 — 지금 값이다(over 를 비울 때 되돌린다)
+    const toOver = new Set();   // 이 흡수의 새 값 중 파일에 쓰지 않을 것
+    const full = complete?.[k] !== false;   // 그 종류의 지금 값 전부인가(N8-3)
+    fullBy[k] = full;
+    for (const v0 of lists[k] || []) {
+      if (typeof v0 !== 'string' || !v0 || m[k].has(v0)) continue;
+      if (over.has(v0)) { inOver.add(v0); continue; }
+      // 색인에 들지 않는 태그 — 재료가 아니다(ⓓ). 길이는 색인과 같은 눈(구분자를 뺀 비교 키)으로 잰다(8회차 N8-2: 원문 길이로 자르면 'A-B-C…' 처럼 키가 64자 안인 태그를 버렸다)
+      if (k === 't' && tagKeyLength(v0) > TAG_KEY_MAX) continue;
+      if (toOver.has(v0)) continue;
+      const v = ownStr(v0);
+      if (v.length > MASK_KEY_MAX[k] || m[k].size >= MASK_SEEN_MAX) {
+        if (m[k].size >= MASK_SEEN_MAX && !_matCapWarned) {
+          _matCapWarned = true;
+          console.warn(`[rack-db] 가림 재료 기록이 상한(${MASK_SEEN_MAX})에 닿았습니다 — 새 값은 파일에 남기지 않고 메모리에만 둡니다(다시 띄우면 그 값은 지금 등록부에 있을 때만 가립니다). 가림 집계 화면에서 지금 등록부에 없는 기록을 정리하세요.`);
+        }
+        toOver.add(v);
+      } else {
+        m[k].add(v); _matPend[k].set(v, now); changed = true;
+      }
+    }
+    if (!toOver.size) continue;
+    // 메모리 상한 — 지금 등록부에 없는 값부터 버린다(넣기 전에 판정 — 넣는 도중에 비우면 먼저 지나간 지금 값을 잃는다 · 7회차 P7-1 · C4).
+    //   버릴 값이 있을 때만 비운다(over 가 이미 지금 값뿐이면 비워도 자리가 나지 않는다 — 8회차 N8-1: 담지 못한 상태에서 요청마다 비우고 다시 채워 세대가 올랐다) ·
+    //   목록이 그 종류의 지금 값 전부일 때만(N8-3).
+    if (full && over.size + toOver.size > MASK_OVER_MAX && over.size > inOver.size) {
+      const dropped = over.size - inOver.size;
+      over.clear();
+      for (const v of inOver) over.add(v);
+      changed = true;
+      if (Date.now() - _matOverWarnAt >= 10 * 60_000) {
+        _matOverWarnAt = Date.now();
+        console.warn(`[rack-db] 가림 재료의 메모리 몫(${MASK_OVER_MAX})이 넘쳐 지금 등록부에 없는 값 ${dropped}건을 버렸습니다 — 그 값이 든 이름은 이제 가리지 않습니다. 재료를 보내는 쪽(엣지 · 등록부)의 고장을 확인하고 가림 집계 화면에서 기록을 정리하세요(10분에 한 번 알립니다).`);
+      }
+    }
+    for (const v of toOver) { if (over.size < MASK_OVER_MAX) { over.add(v); changed = true; } else shortBy[k] += 1; }
   }
-  for (const r of db.prepare(`SELECT k.key AS k FROM rack_place_key k JOIN rack_place p ON p.id = k.place_id JOIN rack_rack r ON r.id = p.rack_id
-    JOIN rack_room m ON m.id = r.room_id JOIN rack_site s ON s.id = m.site_id WHERE s.corp_id = ?`).all(String(corpId || ''))) out.add(r.k);
+  const short = shortBy.h + shortBy.t;
+  if (out) { out.short = short; out.shortBy = shortBy; }
+  for (const k of MASK_KINDS) if (fullBy[k]) { _matLastShort[k] = shortBy[k]; _matLastShort.at = now; }
+  if (short && Date.now() - _matShortWarnAt >= 10 * 60_000) {
+    _matShortWarnAt = Date.now();
+    console.warn(`[rack-db] 가림 재료가 기록 상한과 메모리 몫을 모두 넘어 지금 값 ${short}건을 담지 못했습니다 — 조회 계정 요청은 503 으로 답합니다. 랙 실장도 '가림 집계' 화면에 재료를 보내는 곳(수집 서버 · 중앙 등록부)과 그곳만 보내는 값의 수가 나옵니다 — 그곳을 고치거나 끄세요(10분에 한 번 알립니다).`);
+  }
+  if (changed) { _matGen += 1; scheduleMaskFlush(); }
+  return _matGen;
+}
+
+function scheduleMaskFlush(delayMs = 0) {
+  if (_matFlushTimer) return;
+  const t = delayMs > 0 ? setTimeout(flushMask, delayMs) : setImmediate(flushMask);
+  if (delayMs > 0) t.unref?.();
+  _matFlushTimer = t;
+}
+/** 대기 값 한 조각을 쓴다(동기 · 한 트랜잭션). `busyMs` 동안 잠금을 기다린다(0 = 기다리지 않는다). 쓰면 그 값을 대기에서 뺀다 · 실패하면 던진다. */
+function writeMaskChunk(db, busyMs) {
+  const batch = [];
+  for (const k of MASK_KINDS) for (const [v, at] of _matPend[k]) { if (batch.length >= MASK_FLUSH_CHUNK) break; batch.push([k, v, at]); }
+  let prevBusy = null;
+  try { prevBusy = db.prepare('PRAGMA busy_timeout').get()?.timeout ?? null; } catch { prevBusy = null; }
+  db.exec(`PRAGMA busy_timeout = ${Math.max(0, busyMs | 0)}`);
+  try {
+    tx(db, () => {
+      const ins = db.prepare('INSERT OR IGNORE INTO rack_mask_seen (kind, key, first_seen) VALUES (?, ?, ?)');
+      for (const [k, v, at] of batch) ins.run(k, v, at);
+    });
+  } finally { if (prevBusy != null) { try { db.exec(`PRAGMA busy_timeout = ${Number(prevBusy) | 0}`); } catch { /* */ } } }
+  for (const [k, v] of batch) _matPend[k].delete(v);
+}
+/** 아직 파일에 쓰지 못한 값을 쓴다(잠금을 기다리지 않는다 — 다른 연결이 잡고 있으면 바로 실패하고 나중에 다시). 동기 · 조각 하나. */
+function flushMask() {
+  _matFlushTimer = null;
+  const db = _db;
+  const total = _matPend.h.size + _matPend.t.size;
+  if (!db || !total) return;
+  try {
+    writeMaskChunk(db, 0);
+    if (_matFlushFails) console.warn(`[rack-db] 가림 재료를 다시 파일에 남기기 시작했습니다(${_matFlushFails}번 실패 뒤).`);
+    _matFlushFails = 0;
+    if (_matPend.h.size + _matPend.t.size) scheduleMaskFlush();   // 남은 조각은 다음 틱에
+  } catch (e) {
+    const wait = Math.min(MASK_FLUSH_RETRY_MAX_MS, KEYS_RETRY_MS * 2 ** Math.min(_matFlushFails, 8)); _matFlushFails += 1;
+    // 실패가 이어지는 동안 알림은 처음 한 번과 그 뒤 30번마다(2분 간격이면 약 1시간) — 무음 실패도 도배도 아니게
+    if (_matFlushFails === 1 || _matFlushFails % 30 === 0) {
+      console.warn(`[rack-db] 가림 재료를 파일에 남기지 못했습니다(${total}건 대기 — 메모리에서는 가립니다 · 이 상태로 포탈을 끄면 대기 값을 잃습니다) — ${Math.round(wait / 1000)}초 뒤 다시 시도합니다(${_matFlushFails}번째):`, e.message);
+    }
+    scheduleMaskFlush(wait);
+  }
+}
+/**
+ * 포탈을 끌 때 한 번(index.js gracefulExit) — 대기 값을 모두 쓴다. 조각마다 잠금을 `busyMs` 까지 기다린다(종료 유예 안쪽).
+ * 쓰지 못하면 잃는 건수를 경고로 남긴다(대기 값은 메모리에만 있다 — ⓐ). 돌려주는 값 = 남은 대기 수.
+ */
+export function flushMaskOnExit({ busyMs = 1500 } = {}) {
+  if (_matFlushTimer) { clearTimeout(_matFlushTimer); clearImmediate(_matFlushTimer); _matFlushTimer = null; }
+  const db = _db;
+  let left = _matPend.h.size + _matPend.t.size;
+  if (!left) return 0;
+  if (!db) { console.warn(`[rack-db] 종료 — 원장이 닫혀 있어 가림 재료 대기 ${left}건을 파일에 남기지 못했습니다(다시 띄우면 지금 등록부에 있는 값만 가립니다).`); return left; }
+  try {
+    for (let i = 0; i < 1000 && left; i += 1) { writeMaskChunk(db, busyMs); left = _matPend.h.size + _matPend.t.size; }
+  } catch (e) {
+    left = _matPend.h.size + _matPend.t.size;
+    console.warn(`[rack-db] 종료 — 가림 재료 대기 ${left}건을 파일에 남기지 못했습니다(다시 띄우면 지금 등록부에 있는 값만 가립니다):`, e.message);
+  }
+  return left;
+}
+/** 테스트 전용 — 대기 중인 기록을 지금 파일에 쓴다(다시 열기 전에). */
+export function _flushMaskForTest() { if (_matFlushTimer) { clearTimeout(_matFlushTimer); clearImmediate(_matFlushTimer); _matFlushTimer = null; } for (let i = 0; i < 200 && _matPend.h.size + _matPend.t.size; i += 1) flushMask(); }
+/**
+ * 테스트 전용 — 프로세스를 다시 띄운 것처럼 메모리 사본을 버린다(파일의 기록만 남는다).
+ * `flush: false` = 대기 값을 쓰지 않고 버린다(종료 훅 없이 죽은 프로세스 — 7회차 R7-1 ③: 늘 먼저 쓰는 흉내로는 대기 값 유실을 볼 수 없었다).
+ */
+export function _dropMaskMemoryForTest({ flush = true } = {}) {
+  if (flush) _flushMaskForTest();
+  else { if (_matFlushTimer) { clearTimeout(_matFlushTimer); clearImmediate(_matFlushTimer); _matFlushTimer = null; } for (const k of MASK_KINDS) _matPend[k].clear(); }
+  _mat = null; _matLoadFailAt = 0; _matCapWarned = false; _matFlushFails = 0; _matOverWarnAt = 0; _matShortWarnAt = 0;
+  _matLastShort.h = 0; _matLastShort.t = 0; _matLastShort.at = 0;
+}
+
+/**
+ * 기록 수(메모리 사본 — 파일에 아직 쓰지 못한 값 포함) · 파일에 쓰지 못한 수 · 메모리에만 둔 수(`overflow` 합 · `overflowBy` 종류별 — 상한 `overMax` 는 **종류마다**).
+ * 9회차 F4: 화면이 합을 종류별 상한과 견줘 주소 25,000 + 태그 20,000(각 50% · 40%)에도 '상한에 가깝다' 고 했다 — 종류별 수를 함께 싣는다.
+ */
+export async function maskSeenCounts() {
+  const m = await maskLoad();
+  return { hosts: m.h.size, tags: m.t.size, pending: _matPend.h.size + _matPend.t.size, overflow: m.over.h.size + m.over.t.size,
+    overflowBy: { h: m.over.h.size, t: m.over.t.size }, max: MASK_SEEN_MAX, overMax: MASK_OVER_MAX,
+    short: { h: _matLastShort.h, t: _matLastShort.t, at: _matLastShort.at || null } };
+}
+
+/** 관리 화면용 — 파일의 기록 행 전부(종류 · 값 · 처음 본 시각). 조각마다 양보. **전체 범위 관리자 라우트만** 부른다. */
+export async function maskSeenRows() {
+  const db = await need();
+  const pause = createYielder(15);
+  const out = [];
+  const page = db.prepare(MASK_PAGE_SQL);
+  let lk = ''; let lv = '';
+  for (;;) {
+    const rows = page.all(lk, lv);
+    for (const r of rows) out.push({ kind: r.kind, key: r.key, firstSeen: r.first_seen || null });
+    if (rows.length < MASK_PAGE) break;
+    lk = rows[rows.length - 1].kind; lv = rows[rows.length - 1].key;
+    await pause();
+  }
+  for (const k of MASK_KINDS) for (const [v, at] of _matPend[k]) out.push({ kind: k, key: v, firstSeen: at, pending: true });
+  return out;
+}
+
+/** 기록에서 지운다(전체 범위 관리자 · 감사는 라우트가). 사본 · 대기 · 파일에서 함께. 돌려주는 값 = 지운 수. 운영 경로는 차례 안에서만(`rack/material.js forgetMaterial`) · `alive` 는 `maskAbsorb` 와 같다. */
+export async function maskForget(items = [], { alive = null } = {}) {
+  const db = await need();
+  const m = await maskLoad();
+  if (alive && !alive()) throw new MaskUnavailable('가림 재료 기록 지우기가 시한을 넘겨 지우지 않았습니다.');
+  const list = (items || []).filter((x) => x && MASK_KINDS.includes(x.kind) && typeof x.key === 'string' && x.key);
+  let removed = 0;
+  tx(db, () => {
+    const del = db.prepare('DELETE FROM rack_mask_seen WHERE kind = ? AND key = ?');
+    for (const { kind, key } of list) del.run(kind, key);
+  });
+  for (const { kind, key } of list) {
+    const had = m[kind].delete(key) | m.over[kind].delete(key) | _matPend[kind].delete(key);
+    if (had) removed += 1;
+  }
+  if (removed) _matGen += 1;
+  return removed;
+}
+
+/**
+ * 그 법인 원장의 자유 글(가림 집계용 — `routes/api/rack.js` 의 관리자 전용 집계만 쓴다 · 응답에 그대로 싣는 곳은 그 라우트뿐).
+ * 조회 계정에 보이는 칸(표시 이름 · 모델 · 랙의 이름 · 줄 · 용도 · 전산실 · 데이터센터 이름)을 칸 이름 · 위치 · 그 장비의 시리얼과 함께. 메모는 건수만.
+ */
+export async function corpTexts(corpId, { pause = null } = {}) {
+  const db = await need();
+  const cid = String(corpId || '');
+  const sites = db.prepare('SELECT * FROM rack_site WHERE corp_id = ?').all(cid).map(siteRow);
+  const rooms = db.prepare('SELECT m.* FROM rack_room m JOIN rack_site s ON s.id = m.site_id WHERE s.corp_id = ?').all(cid).map(roomRow);
+  const siteName = new Map(sites.map((s) => [s.id, s.name]));
+  const texts = [];
+  const push = (field, text, where, own = []) => { if (typeof text === 'string' && text) texts.push({ field, text, where, own }); };
+  for (const s of sites) push('siteName', s.name, s.name);
+  let notes = 0; let placeN = 0; let rackN = 0;
+  const qRacks = db.prepare('SELECT * FROM rack_rack WHERE room_id = ?');
+  const qPlaces = db.prepare('SELECT p.* FROM rack_place p JOIN rack_rack r ON r.id = p.rack_id WHERE r.room_id = ?');
+  // 전산실마다 읽고 양보한다(6회차 성능 5: 법인 하나를 통째로 읽으면 장비 5만 대 법인에서 0.4초 · 집계 전체 최대 정지 1초 넘음).
+  for (const r of rooms) {
+    const roomWhere = `${siteName.get(r.siteId) || ''} › ${r.name}`;
+    push('roomName', r.name, roomWhere);
+    const racks = qRacks.all(r.id).map(rackRow);
+    const rackWhere = new Map(racks.map((k) => [k.id, `${roomWhere} › ${k.name}`]));
+    for (const k of racks) { const w = rackWhere.get(k.id); push('rackName', k.name, w); push('rackRow', k.row, w); push('rackRole', k.role, w); }
+    rackN += racks.length;
+    for (const p of qPlaces.all(r.id).map(placeRow)) {
+      const w = `${rackWhere.get(p.rackId) || ''} U${p.uStart}`;
+      const own = [p.serial, ...(p.extraSerials || [])].filter(Boolean);
+      push('label', p.label, w, own); push('model', p.model, w, own);
+      if (p.note) notes += 1;
+      placeN += 1;
+    }
+    if (pause) await pause();
+  }
+  return { texts, notes, places: placeN, racks: rackN };
+}
+
+export async function placedSerialKeys(corpId) {
+  return (await placedSerialIndex(corpId, { partners: false })).keys;
+}
+/**
+ * 이 법인 원장에 놓인 시리얼 키와 겹침(순수 판정은 같은 함수 — 색인 · 원장 훑기 공용 · 자기 점검 `RACK_SELF_CHECK=1` 이 둘을 대조한다):
+ *  · `keys` — 놓인 키 전부(주 시리얼 + 추가 시리얼)
+ *  · `serverDups` — **서버 장비 둘 이상의 주 시리얼** 키(둘 다 같은 등록 서버에 이어진다 — 어느 쪽이 맞는지 알 수 없다 · 반증 F7) → 라우트가 `linkState: 'dup'`(잇지 않는다)
+ *  · `sharedWith` — 장비 id → 키를 함께 가진 다른 장비 id 들(종류 · 주/추가 무관) → 관리자 판본에 상대 위치(`serialDupWith`)
+ * 9회차 R9C-3(재현): 새 쓰기는 같은 시리얼을 막지만(`serialClash`) 키 함수가 폭 · 보이지 않는 글자에 무관해지기 **전에** 저장된 쌍둥이는 다시 만든 키가 같아져 모두 같은 서버에
+ *   '연결됨' 으로 보였다. 10회차 R10L-1(재현): 9회차는 겹친 키를 모두 'dup' 으로 봐 상대가 추가 시리얼 · 서버 아닌 장비면 혼자 이어지던 서버의 연결이 끊겼고,
+ *   표시는 한쪽에만 붙어 상대를 찾을 수 없었다 — 잇지 않는 것은 서버 둘의 주 시리얼이 겹칠 때만, 겹침 표시는 양쪽 모두(관리자에게 상대 위치).
+ */
+export async function placedSerialIndex(corpId, { partners = true } = {}) {
+  const db = await need();
+  const fromRows = (rows, withGroups) => {   // rows: [{ k, pid, kind, main }]
+    const keys = new Set(); const byKey = new Map(); const mains = new Map();
+    for (const r of rows) {
+      keys.add(r.k);
+      let g = byKey.get(r.k); if (!g) { g = new Set(); byKey.set(r.k, g); } g.add(r.pid);
+      if (r.main && r.kind === 'server') mains.set(r.k, (mains.get(r.k) || 0) + 1);
+    }
+    const serverDups = new Set(); for (const [k, n] of mains) if (n >= 2) serverDups.add(k);
+    return { keys, serverDups, byKey, shared: withGroups ? sharedGroups(byKey) : null };
+  };
+  const scanRows = () => {
+    const rows = [];
+    for (const r of db.prepare(`SELECT p.id AS id, p.kind AS kind, p.serial AS serial, p.extra_serials AS extra_serials FROM rack_place p JOIN rack_rack r ON r.id = p.rack_id
+      JOIN rack_room m ON m.id = r.room_id JOIN rack_site s ON s.id = m.site_id WHERE s.corp_id = ?`).all(String(corpId || ''))) {
+      const row = placeRow({ ...r, serial_key: '' });
+      for (const k of keysOf(row)) rows.push({ k, pid: r.id, kind: r.kind, main: k === row.serialKey });
+    }
+    return rows;
+  };
+  if (!keysUsable(db, false)) return fromRows(scanRows());   // 색인을 못 쓰면 원장에서 직접
+  // 색인 길 — 한 번 훑기로 놓인 키 · 겹침을 낸다:
+  //   11회차 S11-4(재현): 행마다 키를 다시 만들고 키마다 Set 을 만들어 10회차 전의 1.5~2배였다 → 키마다 **첫 행만** 기억하고, 겹친 키(둘째 장비가 나온 키)의 행만 모아
+  //   겹침 판정(`fromRows`)에 넘긴다(혼자인 키는 겹침이 없다).
+  //   12회차 P12-2(재현): 11회차 판은 키 · 장비 id 만 읽고 겹친 장비마다 종류 · 시리얼을 점 질의로 다시 읽어, 겹침이 많은 원장(옛 쌍둥이 · SQL 로 고친 원장)에서
+  //   10회차 판의 1.7~3.3배였다(점 질의가 가장 큰 몫) — 종류 · 시리얼도 같은 훑기에서 읽고(SQLite 가 돌려준 행을 그대로 기억 — 새 객체를 만들지 않는다) 점 질의를 없앤다.
+  //   주 시리얼 판정은 저장된 serial_key 칸이 아니라 `serialKeyOf(serial)`(7회차 C8 — 키 다시 만들기가 실패하면 칸이 옛 키로 남는다) · 장비마다 한 번만 만든다.
+  const keys = new Set(); const first = new Map(); const multi = new Map();   // first: 키 → 그 키의 첫 행 · multi: 키 → 그 키의 행들(장비 둘 이상)
+  for (const r of db.prepare(`SELECT k.key AS k, k.place_id AS pid, p.kind AS kind, p.serial AS serial FROM rack_place_key k JOIN rack_place p ON p.id = k.place_id
+    JOIN rack_rack r ON r.id = p.rack_id JOIN rack_room m ON m.id = r.room_id JOIN rack_site s ON s.id = m.site_id WHERE s.corp_id = ?`).all(String(corpId || ''))) {
+    keys.add(r.k);
+    const f = first.get(r.k);
+    if (f === undefined) { first.set(r.k, r); continue; }
+    // (키, 장비) 는 표의 기본 키라 한 번만 나온다 — 같은 장비를 다시 찾지 않는다(훑기는 한 키를 수천 대가 나눠도 선형 · 13회차 정정: 상대 판정은 `sharedGroups` — 무리 하나 꼴은 무리 크기의 합 · 여러 큰 무리 꼴은 아래 ⚠(14회차 R14L-5))
+    let g = multi.get(r.k); if (!g) { g = [f]; multi.set(r.k, g); }
+    g.push(r);
+  }
+  const rows = [];
+  if (multi.size) {
+    const mainKey = new Map();   // 장비 id → serialKeyOf(주 시리얼)
+    for (const [k, g] of multi) {
+      for (const x of g) {
+        let mk = mainKey.get(x.pid); if (mk === undefined) { mk = serialKeyOf(x.serial ?? ''); mainKey.set(x.pid, mk); }
+        rows.push({ k, pid: x.pid, kind: x.kind, main: mk === k });
+      }
+    }
+  }
+  const dupPart = fromRows(rows, partners);   // 겹친 키의 장비만 — 겹침 판정은 이것으로 충분하다(혼자인 키는 겹침이 없다)
+  const out = { keys, serverDups: dupPart.serverDups, shared: dupPart.shared };
+  if (SELF_CHECK()) {
+    // 무리(키 → 장비 id 들 · 둘 이상)로 대조한다 — 장비마다 상대 집합을 펼치면 무리²(13회차 L13-2)
+    const groupsSig = (byKey) => [...byKey].filter(([, g]) => g.size >= 2).map(([k, g]) => [k, [...g].sort()]).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+    const sig = (o, byKey) => JSON.stringify([[...o.keys].sort(), [...o.serverDups].sort(), groupsSig(byKey)]);
+    const ref = fromRows(scanRows(), false);
+    if (sig(out, dupPart.byKey) !== sig(ref, ref.byKey)) throw new Error('[rack-db] 자기 점검: 시리얼 키 색인이 원장과 다르다(놓인 키 · 겹침)');
+  }
+  return out;
+}
+
+/** 가장 작은 n 개(코드 단위 글자 순 — `[...items].sort().slice(0, n)` 과 같다) — 전부 정렬하지 않는다(12회차 P12-1). n 이 무한이면 전부 정렬. */
+export function smallestN(items, n) {
+  if (!(n < Infinity)) return [...items].sort();
+  const top = [];
+  for (const x of items) {
+    if (top.length >= n) { if (!(x < top[n - 1])) continue; top.pop(); }
+    let i = top.length;
+    while (i > 0 && x < top[i - 1]) i -= 1;
+    top.splice(i, 0, x);
+  }
+  return top;
+}
+/**
+ * 겹침 무리 → 장비마다 상대(13회차 L13-2 — 재현: 장비마다 상대 집합을 만들어 무리 크기²였다 · 한 전산실 4천 대가 한 키면 조회 한 번 1.1~1.5초 동기 —
+ *   상대 위치를 쓰지 않는 조회 계정도 그 값을 치렀다). 무리(같은 키를 가진 장비 id 배열 · 둘 이상)는 한 번 만들고, 장비마다 그 장비가 든 무리만 기억한다(무리 크기의 합).
+ *   `has(id)` · `partners(id, n)` = `{ ids: 상대 중 가장 작은 n 개(id 글자 순), total: 상대 수 }`.
+ *   ⓐ 무리 하나 — 그 무리의 가장 작은 n+1 개를 **무리마다 한 번** 골라 자기를 뺀다(자기를 빼면 n 개가 남는다).
+ *   ⓑ 무리 여럿(주 시리얼 + 추가 시리얼이 각각 겹침) — 상대 = 무리들의 합집합 − 자기. 가장 작은 n 개는 무리마다 고른 n+1 개의 합에서 고르면 같고
+ *      (합집합에서 x 보다 작은 상대가 n−1 개 이하면 x 가 든 무리에서도 x 보다 작은 것은 자기 포함 n 개 이하), 수는 가장 큰 무리 + 다른 무리에만 있는 장비(무리 조합마다 한 번).
+ *   ⚠ 비용(14회차 R14L-5 정정): 무리 하나 꼴(한 키를 수천 대가 나눔)은 무리 크기의 합(선형)이다. 그러나 **장비마다 무리 조합이 다르고 큰 무리가 둘 이상** 걸친 꼴은
+ *      조합마다 다른 무리를 훑어 무리 크기의 곱에 가깝다(무리 50 × 17 꼴 관리자 전산실 조회 833~881ms — 13회차 판 935ms). 13회차 문서의 '무리 크기의 합' 은 무리 하나 꼴에서만 맞았다.
+ *      이런 원장은 SQL 로 고친 것 · 시리얼 겹침 거절(F7) 전 판을 되돌린 것뿐이다(새 쓰기는 `serialClash` 가 막는다). 정확한 수를 지키고 대신 **조각으로 나눠 양보**한다
+ *      (`totalAsync(id, pause)` — 합집합 훑기 4,096개마다 `pause` · 관리자 전산실 조회가 쓴다) — 상대 셈 몫만 이벤트 루프를 막지 않는다(키 색인 훑기 `placedSerialIndex` 는
+ *      그 전부터 동기 — 같은 원장에서 0.2~0.3초 · 15회차 X15-7). 상대 id(`idsOf` — 무리마다 고른 n+1 개의 합)도 무리 여럿 꼴에서는 싸지 않다(16회차 K16-2 실측:
+ *      무리 50 × 17 꼴 장비 4천 0.15~0.2초 · 8천 0.3~0.4초 — 15회차 판은 '싸다' 며 양보 없이 묶어 최대 정지가 두 배) — 부르는 쪽이 장비마다 양보한다. 한 응답이 한 시점인 것은
+ *      양보 배치가 아니라 원장 표식이 지킨다(`routes/api/rack.js stableRead` — 16회차 K16-1). `partners` · `partnersAsync` 는 둘을 묶은 것(시험).
+ *   합집합 셈은 무리 **조합마다 한 번**(메모 `totals` — 동기판 · 비동기판 모두). 메모를 잃어도 답은 같고 비용만 무리 크기의 곱으로 커지므로 셈 횟수를 시험이 센다(`_unionRunsForTest` — 16회차 K16-5).
+ */
+/** 시험 전용 — 상대 무리 순수 함수(키 → 장비 id Set 의 Map). */
+export const _sharedGroupsForTest = (byKey) => sharedGroups(byKey);
+let _unionRuns = 0;
+/** 시험 전용 — 지금까지 시작한 합집합 셈 수(무리 조합마다 한 번인지 — 16회차 K16-5). */
+export const _unionRunsForTest = () => _unionRuns;
+function sharedGroups(byKey) {
+  const member = new Map();   // 장비 id → 그 장비가 든 무리들
+  let no = 0;
+  for (const g of byKey.values()) {
+    if (g.size < 2) continue;
+    const grp = { no: no++, ids: [...g], set: g, top: null, topN: -1 };
+    for (const a of grp.ids) { const m = member.get(a); if (m) m.push(grp); else member.set(a, [grp]); }
+  }
+  const topOf = (grp, n) => { if (grp.topN !== n) { grp.top = smallestN(grp.ids, n + 1); grp.topN = n; } return grp.top; };
+  const totals = new Map();   // 무리 조합 → 합집합 크기
+  const sigOf = (gs) => gs.map((g) => g.no).sort((a, b) => a - b).join(',');
+  // 합집합 셈은 상태(무리 · 위치 커서)를 가진 한 걸음 함수 하나 — 동기판은 한 번에, 비동기판은 4,096개씩 걷고 양보한다(15회차 X15-3: 14회차의 생성기는
+  //   뜨거운 고리에서 CPU 를 약 30% 더 썼다 — 평범한 고리 · 일이 한 조각 안이면 비동기판도 양보 없이 바로).
+  const unionState = (gs) => {
+    _unionRuns += 1;
+    const big = gs.reduce((a, b) => (b.ids.length > a.ids.length ? b : a));
+    return { gs: gs.filter((g) => g !== big), big, gi: 0, xi: 0, extra: new Set() };
+  };
+  const unionStep = (st, budget) => {   // 끝났으면 true
+    let left = budget;
+    while (st.gi < st.gs.length) {
+      const ids = st.gs[st.gi].ids; const bigSet = st.big.set;
+      const end = Math.min(ids.length, st.xi + left);
+      for (let i = st.xi; i < end; i += 1) { const x = ids[i]; if (!bigSet.has(x)) st.extra.add(x); }
+      left -= end - st.xi; st.xi = end;
+      if (st.xi >= ids.length) { st.gi += 1; st.xi = 0; }
+      if (left <= 0) return st.gi >= st.gs.length;
+    }
+    return true;
+  };
+  const totalOf = (id) => {
+    const gs = member.get(id);
+    if (!gs) return 0;
+    if (gs.length === 1) return gs[0].ids.length - 1;
+    const sig = sigOf(gs);
+    let size = totals.get(sig);
+    if (size === undefined) { const st = unionState(gs); unionStep(st, Infinity); size = st.big.ids.length + st.extra.size; totals.set(sig, size); }
+    return size - 1;
+  };
+  const idsOf = (id, n = Infinity) => {
+    const gs = member.get(id);
+    if (!gs) return [];
+    if (gs.length === 1) return topOf(gs[0], n).filter((x) => x !== id).slice(0, n);
+    const pool = new Set(); for (const g of gs) for (const x of topOf(g, n)) if (x !== id) pool.add(x);
+    return smallestN(pool, n);
+  };
+  /** 상대 수 — 합집합 셈이 크면 4,096개마다 `pause`(관리자 전산실 조회). 답은 `totalOf` 와 같다. */
+  const totalAsync = async (id, pause = null) => {
+    const gs = member.get(id);
+    if (!gs || gs.length === 1 || !pause) return totalOf(id);
+    const sig = sigOf(gs);
+    let size = totals.get(sig);
+    if (size === undefined) {
+      const st = unionState(gs);
+      while (!unionStep(st, 4096)) await pause();
+      size = st.big.ids.length + st.extra.size;
+      totals.set(sig, size);
+    }
+    return size - 1;
+  };
+  return {
+    has: (id) => member.has(id),
+    /** 상대 중 가장 작은 n 개(id 글자 순) — 동기(무리마다 고른 n+1 개의 합에서 · 무리 여럿 꼴은 장비마다 무리 수 × n — 부르는 쪽이 장비마다 양보). */
+    idsOf,
+    /** 상대 수 — 동기(시험 · 작은 원장). */
+    total: totalOf,
+    totalAsync,
+    partners: (id, n = Infinity) => ({ ids: idsOf(id, n), total: totalOf(id) }),
+    partnersAsync: async (id, n = Infinity, pause = null) => ({ ids: idsOf(id, n), total: await totalAsync(id, pause) }),
+  };
+}
+/**
+ * 장비 위치 글(관리자 판본 — 겹친 시리얼의 상대): id → '데이터센터 › 전산실 › 랙 · U시작 · 이름'. 없는 id 는 뺀다.
+ * 11회차 S11-5(재현): 예전엔 묶음 전체에 200개 상한이 있어 넘친 장비가 소리 없이 빈 목록을 받았다 — 상한은 부르는 쪽이 **장비마다** 둔다(`routes/api/rack.js SERIAL_DUP_SHOW` · 남은 수를 함께).
+ * W11-2: 같은 랙 · 같은 이름의 쌍둥이를 글로 가를 수 있게 U 위치를 넣는다. 12회차 LW12-2(재현): 앞 · 뒤 반깊이 장비는 같은 U 에 둘이 놓일 수 있어(`facesClash`)
+ *   U 만으로는 가르지 못했다(상대 줄이 자기 자리처럼 읽혔다) — 전체 깊이가 아니면 면을 붙인다(화면 `FACE_LABEL` 과 같은 말: 'U20 앞 반깊이' · 'U20 뒤(후면 전용)').
+ */
+export const WHERE_FACE = Object.freeze({ front: '앞 반깊이', rear: '뒤(후면 전용)' });
+export async function placeWhere(ids) {
+  const list = [...new Set(ids || [])].filter((x) => typeof x === 'string' && x);
+  if (!list.length) return new Map();
+  const db = await need();
+  const q = db.prepare(`SELECT p.id AS id, p.label AS label, p.u_start AS u, p.face AS face, r.name AS rack, m.name AS room, s.name AS site FROM rack_place p JOIN rack_rack r ON r.id = p.rack_id
+    JOIN rack_room m ON m.id = r.room_id JOIN rack_site s ON s.id = m.site_id WHERE p.id = ?`);
+  const out = new Map();
+  for (const id of list) {
+    const r = q.get(id);
+    if (r) out.set(id, `${r.site} › ${r.room} › ${r.rack} · U${r.u}${WHERE_FACE[r.face] ? ` ${WHERE_FACE[r.face]}` : ''} · ${r.label || '이름 없는 장비'}`);
+  }
   return out;
 }
 
@@ -422,10 +1052,10 @@ export async function placedSerialKeys(corpId) {
 
 export async function addSite({ corpId, name, user }) {
   const db = await need();
-  return tx(db, () => {
+  return ledgerTx(db, (touch) => {
+    touch(corpId);
     ensureBaseline(db, corpId);
-    const dup = db.prepare('SELECT id FROM rack_site WHERE corp_id = ? AND name = ?').get(corpId, name);
-    if (dup) fail(409, '같은 이름의 데이터센터가 이 법인에 이미 있습니다.');
+    if (nameTaken(db.prepare('SELECT id, name FROM rack_site WHERE corp_id = ?').all(corpId), name)) fail(409, '같은 이름의 데이터센터가 이 법인에 이미 있습니다.');
     const id = newId();
     const sort = (db.prepare('SELECT MAX(sort) AS m FROM rack_site WHERE corp_id = ?').get(corpId)?.m ?? -1) + 1;
     db.prepare('INSERT INTO rack_site (id,corp_id,name,sort,created_at) VALUES (?,?,?,?,?)').run(id, corpId, name, sort, Date.now());
@@ -436,13 +1066,14 @@ export async function addSite({ corpId, name, user }) {
 
 export async function renameSite({ id, name, user }) {
   const db = await need();
-  return tx(db, () => {
+  return ledgerTx(db, (touch) => {
     const s = siteRow(db.prepare('SELECT * FROM rack_site WHERE id = ?').get(id));
     if (!s) fail(404, '데이터센터를 찾지 못했습니다.');
-    if (name === s.name) return { id, unchanged: true };   // 같은 이름 — 판 · 이력(기준 판 포함)을 만들지 않는다
+    touch(s.corpId);
+    const verdict = renameVerdict(db.prepare('SELECT id, name FROM rack_site WHERE corp_id = ?').all(s.corpId), s.name, name, id);
+    if (verdict === 'same') return { id, unchanged: true };   // 같은 이름 — 판 · 이력(기준 판 포함)을 만들지 않는다
+    if (verdict === 'taken') fail(409, '같은 이름의 데이터센터가 이 법인에 이미 있습니다.');
     ensureBaseline(db, s.corpId);
-    const dup = db.prepare('SELECT id FROM rack_site WHERE corp_id = ? AND name = ? AND id <> ?').get(s.corpId, name, id);
-    if (dup) fail(409, '같은 이름의 데이터센터가 이 법인에 이미 있습니다.');
     db.prepare('UPDATE rack_site SET name = ? WHERE id = ?').run(name, id);
     log(db, { user, corpId: s.corpId, action: 'site.rename', detail: `${s.name} → ${name}` });
     return { id };
@@ -452,9 +1083,10 @@ export async function renameSite({ id, name, user }) {
 /** 데이터센터 삭제 — 전산실이 남아 있으면 거절(아래 자료를 조용히 지우지 않는다). */
 export async function removeSite({ id, user }) {
   const db = await need();
-  return tx(db, () => {
+  return ledgerTx(db, (touch) => {
     const s = siteRow(db.prepare('SELECT * FROM rack_site WHERE id = ?').get(id));
     if (!s) fail(404, '데이터센터를 찾지 못했습니다.');
+    touch(s.corpId);
     ensureBaseline(db, s.corpId);
     const n = db.prepare('SELECT COUNT(*) AS n FROM rack_room WHERE site_id = ?').get(id).n;
     if (n) fail(409, `전산실 ${n}곳이 남아 있어 지울 수 없습니다 — 전산실을 먼저 지우세요.`);
@@ -466,11 +1098,12 @@ export async function removeSite({ id, user }) {
 
 export async function addRoom({ siteId, name, user }) {
   const db = await need();
-  return tx(db, () => {
+  return ledgerTx(db, (touch) => {
     const s = siteRow(db.prepare('SELECT * FROM rack_site WHERE id = ?').get(siteId));
     if (!s) fail(404, '데이터센터를 찾지 못했습니다.');
+    touch(s.corpId);
     ensureBaseline(db, s.corpId);
-    if (db.prepare('SELECT id FROM rack_room WHERE site_id = ? AND name = ?').get(siteId, name)) fail(409, '같은 이름의 전산실이 이미 있습니다.');
+    if (nameTaken(db.prepare('SELECT id, name FROM rack_room WHERE site_id = ?').all(siteId), name)) fail(409, '같은 이름의 전산실이 이미 있습니다.');
     const id = newId();
     const sort = (db.prepare('SELECT MAX(sort) AS m FROM rack_room WHERE site_id = ?').get(siteId)?.m ?? -1) + 1;
     db.prepare('INSERT INTO rack_room (id,site_id,name,sort,rev,updated_at) VALUES (?,?,?,?,0,?)').run(id, siteId, name, sort, Date.now());
@@ -481,12 +1114,14 @@ export async function addRoom({ siteId, name, user }) {
 
 export async function renameRoom({ id, name, user }) {
   const db = await need();
-  return tx(db, () => {
+  return ledgerTx(db, (touch) => {
     const m = roomRow(db.prepare('SELECT * FROM rack_room WHERE id = ?').get(id));
     if (!m) fail(404, '전산실을 찾지 못했습니다.');
-    if (db.prepare('SELECT id FROM rack_room WHERE site_id = ? AND name = ? AND id <> ?').get(m.siteId, name, id)) fail(409, '같은 이름의 전산실이 이미 있습니다.');
+    touch(db.prepare('SELECT corp_id AS c FROM rack_site WHERE id = ?').get(m.siteId)?.c);
+    const verdict = renameVerdict(db.prepare('SELECT id, name FROM rack_room WHERE site_id = ?').all(m.siteId), m.name, name, id);
+    if (verdict === 'same') return { id, unchanged: true };   // 같은 이름 — 판 · 이력을 만들지 않는다(중복 검사보다 먼저 — 7회차 C1)
+    if (verdict === 'taken') fail(409, '같은 이름의 전산실이 이미 있습니다.');
     const s = siteRow(db.prepare('SELECT * FROM rack_site WHERE id = ?').get(m.siteId));
-    if (name === m.name) return { id, unchanged: true };   // 같은 이름 — 판 · 이력을 만들지 않는다
     ensureBaseline(db, s?.corpId);
     db.prepare('UPDATE rack_room SET name = ? WHERE id = ?').run(name, id);
     log(db, { user, corpId: s?.corpId || '', roomId: id, action: 'room.rename', detail: `${m.name} → ${name}` });
@@ -496,9 +1131,10 @@ export async function renameRoom({ id, name, user }) {
 
 export async function removeRoom({ id, user }) {
   const db = await need();
-  return tx(db, () => {
+  return ledgerTx(db, (touch) => {
     const m = roomRow(db.prepare('SELECT * FROM rack_room WHERE id = ?').get(id));
     if (!m) fail(404, '전산실을 찾지 못했습니다.');
+    touch(db.prepare('SELECT corp_id AS c FROM rack_site WHERE id = ?').get(m.siteId)?.c);
     const n = db.prepare('SELECT COUNT(*) AS n FROM rack_rack WHERE room_id = ?').get(id).n;
     if (n) fail(409, `랙 ${n}개가 남아 있어 지울 수 없습니다 — 랙을 먼저 지우세요.`);
     const s = siteRow(db.prepare('SELECT * FROM rack_site WHERE id = ?').get(m.siteId));
@@ -513,8 +1149,8 @@ export async function removeRoom({ id, user }) {
 
 export async function addType({ name, heightU, widthMm = null, depthMm = null }) {
   const db = await need();
-  return tx(db, () => {
-    if (db.prepare('SELECT id FROM rack_type WHERE name = ?').get(name)) fail(409, '같은 이름의 랙 종류가 이미 있습니다.');
+  return ledgerTx(db, () => {   // 법인을 알리지 않는다 — 랙 종류는 전 법인 공용(모든 조회가 다시 읽는다)
+    if (nameTaken(db.prepare('SELECT id, name FROM rack_type').all(), name)) fail(409, '같은 이름의 랙 종류가 이미 있습니다.');
     const id = newId();
     db.prepare('INSERT INTO rack_type (id,name,height_u,width_mm,depth_mm) VALUES (?,?,?,?,?)').run(id, name, heightU, widthMm, depthMm);
     return { id };
@@ -526,7 +1162,7 @@ let typeGen = 0;   // 랙 종류가 지워지면 '되돌리면 바뀌는 것' �
 export async function removeType({ id }) {
   const db = await need();
   typeGen += 1;
-  return tx(db, () => {
+  return ledgerTx(db, () => {   // 전 법인 공용(위와 같다)
     const n = db.prepare('SELECT COUNT(*) AS n FROM rack_rack WHERE type_id = ?').get(id).n;
     if (n) fail(409, `이 종류를 쓰는 랙 ${n}개가 있어 지울 수 없습니다.`);
     const r = db.prepare('DELETE FROM rack_type WHERE id = ?').run(id);
@@ -535,18 +1171,237 @@ export async function removeType({ id }) {
   });
 }
 
+// ───────────────────────── 데모 시드(mock 전용 — `mock/demo/rack.js` 가 부른다 · 2026-12-03 사용자 요청 'mock 데이터 빠졌는데 추가해줘') ─────────────────────────
+//   장비를 화면 쓰기(addPlace)로 하나씩 넣으면 쓰기마다 법인 원장 전체를 판으로 남겨(1,200대면 판 수천 개 · 제곱 시간) 판 30개가 데모 넣기로 다 찬다 —
+//   **법인마다 트랜잭션 하나**로 넣고 판 · 법인 이력은 하나씩만 남긴다(이 파일 머리말 '대량 가져오기는 한 트랜잭션에 판 하나').
+//   상태: rack_meta `demoSeed` — 0(없음) = 넣은 적 없음 · 1 = 넣는 중(법인마다 트랜잭션 — 중단되면 다음 기동이 남은 법인을 이어서) · 2 = 끝.
+//   rack_demo(kind, id, ver): 'corp'(id = 법인 · ver = 넣을 때 남긴 판 id — 실서비스 정리가 '사람 손이 닿지 않았는가' 를 이것으로 본다) · 'type'(넣은 랙 종류 id) ·
+//   'place'(넣은 장비 id · ver = 그 법인의 넣은 판 id — 반증 D5: 사람 손이 닿아 정리가 남긴 법인에 데모 장비가 몇 대 남았는지 화면이 밝힌다 · `demoLeftByCorp`).
+const DEMO_META = 'demoSeed';
+const DEMO_STARTED = 1;
+const DEMO_DONE = 2;
+/** 데모 넣기 상태 — 원장이 한 번도 쓰이지 않았는가(데이터센터 · 판 · 이력 · 랙 종류가 모두 없다) · 넣은 법인. */
+export async function demoSeedState() {
+  const db = await need();
+  const any = (t) => !!db.prepare(`SELECT 1 AS x FROM ${t} LIMIT 1`).get();
+  return {
+    flag: metaGet(db, DEMO_META),
+    untouched: !any('rack_site') && !any('rack_version') && !any('rack_log') && !any('rack_type'),
+    corps: new Set(db.prepare("SELECT id FROM rack_demo WHERE kind = 'corp'").all().map((r) => r.id)),
+  };
+}
+/**
+ * 데모 넣기 시작(한 트랜잭션) — 원장이 한 번도 쓰이지 않았을 때만(또는 넣는 중이던 것을 이어서) 상태를 1 로 두고 랙 종류를 넣는다.
+ * @param {{types:Array<{name:string,heightU:number,widthMm?:number|null,depthMm?:number|null}>}} plan
+ * @returns {Promise<{ok:true, typeIds:Object<string,string>}|{skipped:string}>}
+ */
+export async function demoSeedBegin({ types = [] } = {}) {
+  const db = await need();
+  return ledgerTx(db, () => {   // 랙 종류는 전 법인 공용 — 법인을 알리지 않는다(모든 조회가 다시 읽는다)
+    const flag = metaGet(db, DEMO_META);
+    if (flag === DEMO_DONE) return { skipped: 'done' };
+    if (flag !== DEMO_STARTED) {
+      const any = (t) => !!db.prepare(`SELECT 1 AS x FROM ${t} LIMIT 1`).get();
+      if (any('rack_site') || any('rack_version') || any('rack_log') || any('rack_type')) return { skipped: 'not-empty' };
+      db.prepare('INSERT INTO rack_meta (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v').run(DEMO_META, DEMO_STARTED);
+    }
+    const have = db.prepare('SELECT id, name FROM rack_type').all();
+    const typeIds = {};
+    for (const t of types) {
+      const name = canonName(t.name);
+      const hit = have.find((r) => visName(r.name) === visName(name));
+      if (hit) { typeIds[t.name] = hit.id; continue; }
+      const id = newId();
+      db.prepare('INSERT INTO rack_type (id,name,height_u,width_mm,depth_mm) VALUES (?,?,?,?,?)').run(id, name, t.heightU, t.widthMm ?? null, t.depthMm ?? null);
+      db.prepare("INSERT OR IGNORE INTO rack_demo (kind, id, ver) VALUES ('type', ?, 0)").run(id);
+      have.push({ id, name }); typeIds[t.name] = id;
+    }
+    return { ok: true, typeIds };
+  });
+}
+/**
+ * 법인 하나의 데모 원장을 한 트랜잭션으로(데이터센터 · 전산실 · 랙 · 장비 · 키 색인 · 시리얼 기록 · 이력 · 판 하나).
+ * 입력은 화면 쓰기와 같은 정리를 거친 값이어야 한다(`cleanRackInput` · `cleanPlaceInput` — `mock/demo/rack.js` 가 한다). 여기서는 원장 규칙을 다시 본다:
+ * 겹침(`placementIssue`) · 랙 하나의 장비 수 · 전산실 하나의 랙 수 · 법인 안 시리얼 중복 · 이름 중복 · 판 상한(`saveVersion`). 어긋나면 던져 그 법인을 통째로 취소한다.
+ * 넣는 중(상태 1)이 아니거나 그 법인에 이미 원장 · 데모 표시가 있으면 아무것도 하지 않는다(사람이 그 사이 만든 원장을 건드리지 않는다).
+ * @param {{corpId:string, detail?:string, sites:Array<{name:string, rooms:Array<{name:string, racks:Array<{input:object, places:object[]}>}>}>}} plan
+ */
+export async function demoSeedCorp(plan) {
+  const db = await need();
+  const corpId = String(plan?.corpId || '');
+  if (!corpId) fail(400, '법인이 없습니다.');
+  return ledgerTx(db, (touch) => {
+    if (metaGet(db, DEMO_META) !== DEMO_STARTED) return { skipped: 'not-started' };
+    if (db.prepare('SELECT 1 AS x FROM rack_site WHERE corp_id = ? LIMIT 1').get(corpId)) return { skipped: 'has-ledger' };
+    if (db.prepare("SELECT 1 AS x FROM rack_demo WHERE kind = 'corp' AND id = ?").get(corpId)) return { skipped: 'seeded' };
+    // 반증 D2(재현): 데이터센터는 없어도 판 · 이력 · 시리얼 기록이 있으면 사람이 만들었다 지운 법인이다 — 넣으면 실서비스 정리가 그 사람의 판 · 이력까지 지운다.
+    //   (넣는 중에 이어 넣기(상태 1)는 '원장이 비었나' 를 다시 보지 않으므로 법인마다 여기서 본다.)
+    for (const t of ['rack_version', 'rack_log', 'rack_serial_seen']) {
+      if (db.prepare(`SELECT 1 AS x FROM ${t} WHERE corp_id = ? LIMIT 1`).get(corpId)) return { skipped: 'has-history' };
+    }
+    touch(corpId);
+    const now = Date.now();
+    const insSite = db.prepare('INSERT INTO rack_site (id,corp_id,name,sort,created_at) VALUES (?,?,?,?,?)');
+    const insRoom = db.prepare('INSERT INTO rack_room (id,site_id,name,sort,rev,updated_at) VALUES (?,?,?,?,?,?)');
+    const insRack = db.prepare('INSERT INTO rack_rack (id,room_id,name,row_name,type_id,height_u,role,pdu_a,pdu_b,sort) VALUES (?,?,?,?,?,?,?,?,?,?)');
+    const insPlace = db.prepare(`INSERT INTO rack_place (id,rack_id,face,u_start,u_size,kind,label,model,serial,serial_key,extra_serials,note,rated_w,op_w,weight_kg,updated_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+    const typeOf = new Map(db.prepare('SELECT * FROM rack_type').all().map((r) => [r.id, typeRow(r)]));
+    // 전산실 rev 는 되돌리기와 같은 규칙(전역 바닥값 · 지금 최댓값 중 큰 것 + 1) — 지웠다 되살린 전산실이 옛 rev 를 받지 않게.
+    const rev = Math.max(metaGet(db, 'revFloor'), Number(db.prepare('SELECT MAX(rev) AS m FROM rack_room').get()?.m) || 0) + 1;
+    const corpKeys = new Set();
+    const n = { sites: 0, rooms: 0, racks: 0, places: 0 };
+    const roomLogs = [];
+    const siteRows = [];
+    const placeIds = [];
+    for (const [si, s] of (plan.sites || []).entries()) {
+      const sname = canonName(s.name);
+      if (!sname || nameTaken(siteRows, sname)) fail(409, `데모 데이터센터 이름이 비었거나 겹칩니다: ${sname}`);
+      const siteId = newId(); siteRows.push({ id: siteId, name: sname });
+      insSite.run(siteId, corpId, sname, si, now); n.sites += 1;
+      const roomRows = [];
+      for (const [ri, m] of (s.rooms || []).entries()) {
+        const mname = canonName(m.name);
+        if (!mname || nameTaken(roomRows, mname)) fail(409, `데모 전산실 이름이 비었거나 겹칩니다: ${mname}`);
+        if ((m.racks || []).length > LIMITS.maxRacksPerRoom) fail(409, `전산실 하나에 랙은 ${LIMITS.maxRacksPerRoom}개까지입니다.`);
+        const roomId = newId(); roomRows.push({ id: roomId, name: mname });
+        insRoom.run(roomId, siteId, mname, ri, rev, now); n.rooms += 1;
+        const rackRows = [];
+        let placesInRoom = 0;
+        for (const [ki, k] of (m.racks || []).entries()) {
+          const input = k.input || {};
+          if (!canonName(input.name) || nameTaken(rackRows, input.name)) fail(409, `데모 랙 이름이 비었거나 겹칩니다: ${input.name}`);
+          const t = input.typeId ? typeOf.get(input.typeId) : null;
+          if (input.typeId && !t) fail(400, '랙 종류를 찾지 못했습니다.');
+          const heightU = t ? t.heightU : input.heightU;
+          const rackId = newId(); rackRows.push({ id: rackId, name: input.name });
+          insRack.run(rackId, roomId, input.name, input.row || '', input.typeId || '', heightU, input.role || '', input.pduA || 0, input.pduB || 0, ki);
+          n.racks += 1;
+          const rack = { id: rackId, heightU };
+          const placed = [];
+          if ((k.places || []).length > LIMITS.maxPlacesPerRack) fail(409, `랙 하나에 장비는 ${LIMITS.maxPlacesPerRack}대까지입니다.`);
+          for (const p of k.places || []) {
+            const issue = placementIssue(rack, placed, p);
+            if (issue) fail(409, `데모 배치가 원장 규칙에 맞지 않습니다(${input.name} · ${p.label || p.serial}): ${issue.reason}`);
+            const keys = keysOf(p);
+            for (const key of keys) { if (corpKeys.has(key)) fail(409, `데모 시리얼이 법인 안에서 겹칩니다: ${p.serial}`); }
+            for (const key of keys) corpKeys.add(key);
+            const id = newId();
+            insPlace.run(id, rackId, p.face, p.uStart, p.uSize, p.kind, p.label || '', p.model || '', p.serial || '', serialKeyOf(p.serial || ''),
+              JSON.stringify(p.extraSerials || []), p.note || '', p.ratedW ?? null, p.opW ?? null, p.weightKg ?? null, now);
+            setPlaceKeys(db, id, keys);
+            placed.push({ ...p, id });
+            placeIds.push(id);
+            n.places += 1; placesInRoom += 1;
+          }
+        }
+        roomLogs.push({ roomId, detail: `${sname} › ${mname} — 랙 ${rackRows.length}개 · 장비 ${placesInRoom}대` });
+      }
+    }
+    seeSerials(db, corpId, corpKeys);
+    // 법인 이력 하나(판 하나 — 넣은 원장 전체) + 전산실마다 이력 한 줄(판 없이 — 그 전산실 화면의 이력이 비지 않게).
+    log(db, { user: 'system', corpId, action: 'demo.seed', detail: String(plan.detail || '데모(mock) 원장 — 시연용 합성 자료'), tags: [] });
+    const ver = db.prepare('SELECT id FROM rack_version WHERE corp_id = ? ORDER BY id DESC LIMIT 1').get(corpId)?.id;
+    if (!Number.isInteger(ver)) fail(500, '데모 판을 남기지 못했습니다.');
+    for (const r of roomLogs) log(db, { user: 'system', corpId, roomId: r.roomId, action: 'demo.seed', detail: r.detail, version: false, tags: [] });
+    db.prepare("INSERT INTO rack_demo (kind, id, ver) VALUES ('corp', ?, ?)").run(corpId, ver);
+    const insDemoPlace = db.prepare("INSERT INTO rack_demo (kind, id, ver) VALUES ('place', ?, ?)");
+    for (const id of placeIds) insDemoPlace.run(id, ver);
+    return { ok: true, ...n, versionId: ver };
+  });
+}
+/** 데모 넣기를 끝으로 표시한다(그 뒤로는 비어 있어도 다시 넣지 않는다 — 관리자가 데모 원장을 지운 것을 되살리지 않게). */
+export async function demoSeedFinish() {
+  const db = await need();
+  if (metaGet(db, DEMO_META) !== DEMO_STARTED) return false;
+  tx(db, () => db.prepare('INSERT INTO rack_meta (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v').run(DEMO_META, DEMO_DONE));
+  return true;
+}
+/** 실서비스 정리가 볼 데모 표시(법인 · 랙 종류)가 남아 있는가(매 조회의 비용을 피하는 데 쓴다 — 한 행). 장비 표시('place')는 정리 대상이 아니다(남긴 법인의 안내용). */
+export async function demoRowsLeft() {
+  const db = await need();
+  return !!db.prepare("SELECT 1 AS x FROM rack_demo WHERE kind IN ('corp', 'type') LIMIT 1").get();
+}
+/** 그 전산실에 있는 데모(mock)가 넣은 장비 id(반증 2차 N1 — 화면이 어느 장비가 데모인지 표시한다 · 표시가 없으면 빈 집합 한 행 질의). */
+export async function demoPlaceIdsInRoom(roomId) {
+  const db = await need();
+  if (!db.prepare("SELECT 1 AS x FROM rack_demo WHERE kind = 'place' LIMIT 1").get()) return new Set();
+  return new Set(db.prepare(`SELECT p.id FROM rack_place p JOIN rack_rack r ON r.id = p.rack_id JOIN rack_demo d ON d.kind = 'place' AND d.id = p.id
+    WHERE r.room_id = ?`).all(String(roomId || '')).map((x) => x.id));
+}
+/**
+ * 데모가 넣은 장비 중 원장에 아직 있는 것의 법인별 대수(반증 D5 — 실서비스 정리가 사람 손이 닿아 남긴 법인에 데모 자료가 섞여 있음을 화면이 밝힌다).
+ * 사람이 그 장비(또는 랙 · 전산실 · 데이터센터)를 지우면 줄고, 0 이면 법인이 빠진다 — 지운 장비의 표시는 남아도 세지 않는다(행 수 ≤ 넣은 장비 수).
+ * @returns {Promise<Map<string, number>>}
+ */
+export async function demoLeftByCorp() {
+  const db = await need();
+  if (!db.prepare("SELECT 1 AS x FROM rack_demo WHERE kind = 'place' LIMIT 1").get()) return new Map();
+  const rows = db.prepare(`SELECT s.corp_id AS corp, COUNT(*) AS n FROM rack_demo d
+    JOIN rack_place p ON p.id = d.id JOIN rack_rack r ON r.id = p.rack_id JOIN rack_room m ON m.id = r.room_id JOIN rack_site s ON s.id = m.site_id
+    WHERE d.kind = 'place' GROUP BY s.corp_id`).all();
+  return new Map(rows.map((r) => [String(r.corp), Number(r.n)]));
+}
+/**
+ * 실서비스(데이터 소스가 mock 이 아님)에서 데모 원장을 걷어 낸다(한 트랜잭션) — **사람 손이 닿지 않은 법인만**: 그 법인의 최신 판이 넣을 때 남긴 판 그대로인가
+ * (원장을 바꾸는 쓰기 · 되돌리기는 모두 새 판을 남긴다 — 판이 30개를 넘어 넣은 판이 잘렸어도 '닿음' 이다). 닿은 법인은 사람 자료로 보고 법인 표시만 지운다 — 장비 표시('place')는 남겨 화면이 '데모 장비 N대가 남음' 을 밝힌다(반증 D5 · `demoLeftByCorp`).
+ * 지우는 것: 그 법인의 장비 · 키 색인 · 랙 · 전산실(rev 는 바닥값으로 기억) · 데이터센터 · 이력 · 판 · 시리얼 기록, 그리고 쓰는 랙이 없는 데모 랙 종류.
+ * 닿은 법인이 없으면 상태를 지운다(다시 mock 으로 돌아와 원장이 비어 있으면 다시 넣을 수 있게).
+ */
+export async function demoPurge() {
+  const db = await need();
+  const rows = db.prepare("SELECT kind, id, ver FROM rack_demo WHERE kind IN ('corp', 'type')").all();
+  if (!rows.length) return null;
+  const out = { corps: 0, skippedCorps: 0, sites: 0, rooms: 0, racks: 0, places: 0, types: 0 };
+  const inCorpRooms = 'SELECT m.id FROM rack_room m JOIN rack_site s ON s.id = m.site_id WHERE s.corp_id = ?';
+  const inCorpRacks = `SELECT r.id FROM rack_rack r WHERE r.room_id IN (${inCorpRooms})`;
+  const r = ledgerTx(db, (touch) => {
+    for (const row of rows) {
+      if (row.kind !== 'corp') continue;
+      const corpId = row.id;
+      db.prepare("DELETE FROM rack_demo WHERE kind = 'corp' AND id = ?").run(corpId);
+      const latest = db.prepare('SELECT id FROM rack_version WHERE corp_id = ? ORDER BY id DESC LIMIT 1').get(corpId)?.id;
+      if (latest !== row.ver) { out.skippedCorps += 1; continue; }
+      touch(corpId);
+      bumpRevFloor(db, Number(db.prepare(`SELECT MAX(rev) AS m FROM rack_room WHERE id IN (${inCorpRooms})`).get(corpId)?.m) || 0);
+      db.prepare(`DELETE FROM rack_place_key WHERE place_id IN (SELECT id FROM rack_place WHERE rack_id IN (${inCorpRacks}))`).run(corpId);
+      out.places += db.prepare(`DELETE FROM rack_place WHERE rack_id IN (${inCorpRacks})`).run(corpId).changes;
+      out.racks += db.prepare(`DELETE FROM rack_rack WHERE room_id IN (${inCorpRooms})`).run(corpId).changes;
+      out.rooms += db.prepare('DELETE FROM rack_room WHERE site_id IN (SELECT id FROM rack_site WHERE corp_id = ?)').run(corpId).changes;
+      out.sites += db.prepare('DELETE FROM rack_site WHERE corp_id = ?').run(corpId).changes;
+      db.prepare('DELETE FROM rack_log WHERE corp_id = ?').run(corpId);
+      db.prepare('DELETE FROM rack_version WHERE corp_id = ?').run(corpId);
+      db.prepare('DELETE FROM rack_serial_seen WHERE corp_id = ?').run(corpId);
+      db.prepare("DELETE FROM rack_demo WHERE kind = 'place' AND ver = ?").run(row.ver);   // 그 법인의 장비 표시(판 id 는 법인마다 다르다 — AUTOINCREMENT)
+      out.corps += 1;
+    }
+    for (const row of rows) {
+      if (row.kind !== 'type') continue;
+      out.types += db.prepare('DELETE FROM rack_type WHERE id = ? AND NOT EXISTS (SELECT 1 FROM rack_rack WHERE type_id = ?)').run(row.id, row.id).changes;
+      db.prepare("DELETE FROM rack_demo WHERE kind = 'type' AND id = ?").run(row.id);
+    }
+    if (!out.skippedCorps) db.prepare('DELETE FROM rack_meta WHERE k = ?').run(DEMO_META);
+    return out;
+  });
+  if (r.types) typeGen += 1;
+  dropRoomFrags();
+  DETAIL_CACHE.clear();
+  return r;
+}
+
 /**
  * 전산실 단위 쓰기(랙 · 배치) — rev 대조 + 올림 + 이력을 한 트랜잭션에.
  * @param {(ctx:{db:object, room:object, corpId:string, racksById:Map, placesOf:(rackId:string)=>object[]}) => {result?:object, action:string, detail:string}} fn
  */
 async function roomWrite(roomId, rev, user, fn) {
   const db = await need();
-  return tx(db, () => {
+  return ledgerTx(db, (touch) => {
     const room = roomRow(db.prepare('SELECT * FROM rack_room WHERE id = ?').get(String(roomId || '')));
     if (!room) fail(404, '전산실을 찾지 못했습니다.');
     if (!Number.isInteger(rev)) fail(400, '판 번호(rev)가 없습니다 — 화면을 새로 고친 뒤 다시 하세요.', { code: 'revRequired' });
     if (rev !== room.rev) fail(409, '다른 사람이 이 전산실을 먼저 바꿨습니다 — 최신 배치를 불러온 뒤 다시 하세요.', { code: 'revConflict', rev: room.rev });
     const site = siteRow(db.prepare('SELECT * FROM rack_site WHERE id = ?').get(room.siteId));
+    touch(site?.corpId);
     ensureBaseline(db, site?.corpId);
     const racksById = new Map(db.prepare('SELECT * FROM rack_rack WHERE room_id = ?').all(room.id).map((r) => [r.id, rackRow(r)]));
     const placesOf = (rackId) => db.prepare('SELECT * FROM rack_place WHERE rack_id = ?').all(rackId).map(placeRow);
@@ -563,7 +1418,7 @@ async function roomWrite(roomId, rev, user, fn) {
 export function addRack({ roomId, rev, user, input }) {
   return roomWrite(roomId, rev, user, ({ db, room, racksById }) => {
     if (racksById.size >= LIMITS.maxRacksPerRoom) fail(409, `전산실 하나에 랙은 ${LIMITS.maxRacksPerRoom}개까지입니다.`);
-    if ([...racksById.values()].some((r) => r.name === input.name)) fail(409, '같은 이름의 랙이 이 전산실에 이미 있습니다.');
+    if (nameTaken([...racksById.values()], input.name)) fail(409, '같은 이름의 랙이 이 전산실에 이미 있습니다.');
     let heightU = input.heightU;
     if (input.typeId) {
       const t = typeRow(db.prepare('SELECT * FROM rack_type WHERE id = ?').get(input.typeId));
@@ -585,7 +1440,11 @@ export function updateRack({ roomId, rev, user, id, input }) {
     const next = { ...cur, ...input };
     // 반증 F8: 높이만 고치고 종류를 고르지 않았으면 '직접 높이' 로 본다(종류의 높이와 어긋난 채 종류 이름이 남지 않게).
     if (input.heightU != null && !input.typeId) next.typeId = '';
-    if (input.name != null && [...racksById.values()].some((r) => r.id !== id && r.name === input.name)) fail(409, '같은 이름의 랙이 이 전산실에 이미 있습니다.');
+    if (input.name != null) {
+      const verdict = renameVerdict([...racksById.values()], cur.name, input.name, id);
+      if (verdict === 'taken') fail(409, '같은 이름의 랙이 이 전산실에 이미 있습니다.');
+      if (verdict === 'same') next.name = cur.name;   // 바꾸지 않은 이름(폭만 다른 쌍둥이 포함)은 그대로 — 다른 칸의 고치기를 막지 않는다(7회차 C1)
+    }
     if (input.typeId) {
       const t = typeRow(db.prepare('SELECT * FROM rack_type WHERE id = ?').get(input.typeId));
       if (!t) fail(400, '랙 종류를 찾지 못했습니다.');
@@ -622,11 +1481,34 @@ const nameOf = (p) => p.label || '이름 없는 장비';
 //   시리얼을 가리는 판본은 표시 이름 · 이력 · 판 글에서 '그 법인 원장의 시리얼' 을 걷어 낸다. 지금 원장에 있는 시리얼만 재료로 쓰면
 //   ① 원장에서 뺀 장비 ② 글이 쓰인 **뒤에** 시리얼을 넣은 장비(놓을 때는 빈칸)의 옛 글이 가려지지 않는다 — 한 번이라도 원장에 있었던 시리얼의 비교 키를 법인별로 남긴다.
 //   (장비 수만큼만 는다 · 지우지 않는다 · 응답에 싣지 않는다)
-const SEEN_META = 'seenKeys';
+const SEEN_META = 'seenKeys'; const SEEN_VER = 3;   // 2 = 비교 키가 폭에 무관해졌다 · 3 = 보이지 않는 글자도 지운다(9회차 R9C-2) — 다시 채워 새 키를 더한다(옛 키는 남겨 둔다)
 let _seenReady = false;   // 이 핸들에서 시리얼 기록 채우기가 끝났는가(열 때 실패했으면 false — corpSerials 가 다시 시도한다)
 let _seenRetryAt = 0;
 let _seenFails = 0;       // 읽을 때 다시 채우기가 이어서 실패한 횟수(간격을 늘리는 데 쓴다 — 성공 · 다시 열기에 0)
 const SEEN_RETRY_MAX_DOUBLINGS = 5;   // 30초 × 2^5 = 16분
+/**
+ * 열 때 시리얼 기록을 채우지 못했으면(업그레이드로 판이 바뀐 직후의 잠금 · 디스크 가득 · I/O 오류) 간격이 지났을 때 다시 채운다.
+ *   실패가 이어지면 간격을 두 배씩 늘린다(30초 → 1분 → … 최대 16분): 채우기는 판 전부를 풀어 읽은 **뒤에야** 쓰기에서 실패하므로(디스크 가득 등),
+ *   고정 30초면 그동안 범위 계정 조회 한 건이 30초마다 그 비용을 통째로 치른다(4회차 점검 성능 1 — 장비 5,600대 · 판 420개에서 재시도 1회 0.4~0.5초 실측).
+ *   다시 채우면 법인 시리얼 재료가 쓰기 없이 늘어난다 — 모든 법인 번호를 올린다(법인 시리얼 색인 캐시 · 진행 중인 조회 계정 읽기가 다시 만든다 · 13회차 L13-1).
+ *   14회차 R14L-1(재현): 이 시도가 `corpSerials` 안에만 있었는데 13회차의 법인 시리얼 색인 캐시는 표가 같으면 `corpSerials` 를 부르지 않아,
+ *   쓰기가 없는 법인에서 시도가 영영 돌지 않았다(판에만 남은 옛 시리얼이 22분 넘게 조회 계정에 원문) — 캐시도 꺼내기 **앞**에 이것을 부른다(`retrySeenBackfill`).
+ */
+function retrySeenWith(db) {
+  if (_seenReady || Date.now() < _seenRetryAt) return;
+  try { tx(db, () => backfillSeen(db)); _seenReady = true; _seenFails = 0; bumpLedger(null); } catch (e) {
+    const wait = KEYS_RETRY_MS * 2 ** Math.min(_seenFails, SEEN_RETRY_MAX_DOUBLINGS); _seenFails += 1;
+    _seenRetryAt = Date.now() + wait;
+    console.warn(`[rack-db] 시리얼 기록(가림 재료)을 채우지 못했습니다 — ${Math.round(wait / 1000)}초 뒤 다시 시도합니다:`, e.message);
+  }
+}
+/** 시리얼 기록 다시 채우기(때가 되었을 때만 — 위 `retrySeenWith`). 법인 시리얼 색인 캐시가 꺼내기 앞에 부른다(14회차 R14L-1). */
+export async function retrySeenBackfill() {
+  if (_seenReady || Date.now() < _seenRetryAt) return;
+  retrySeenWith(await need());
+}
+/** 시리얼 기록이 이 핸들에서 채워졌는가(진단 · 시험). */
+export const seenReady = () => _seenReady;
 function seeSerials(db, corpId, keys) {
   if (!corpId || !keys || !keys.size) return;
   const ins = db.prepare('INSERT OR IGNORE INTO rack_serial_seen (corp_id, key) VALUES (?, ?)');
@@ -647,14 +1529,16 @@ function backfillSeen(db) {
   }
   const ins = db.prepare('INSERT OR IGNORE INTO rack_serial_seen (corp_id, key) VALUES (?, ?)');
   for (const [c, g] of byCorp) for (const k of g) ins.run(c, k);
-  db.prepare('INSERT INTO rack_meta (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v').run(SEEN_META, 1);
+  db.prepare('INSERT INTO rack_meta (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v').run(SEEN_META, SEEN_VER);
 }
 
 // ── 시리얼 키 색인(개선 2 — 2026-11-26 사용자 요청) ──
 //   예전 중복 검사는 쓰기마다 법인 장비 전부를 읽고 행마다 추가 시리얼 JSON 을 풀었다(5,000대 법인 약 10ms · 전산실 조회의 placedSerialKeys 도 같은 훑기).
 //   rack_place_key(key, place_id) 에 장비마다 비교 키(주 시리얼 + 추가 시리얼 · serialKeyOf)를 둔다 — 장비 행을 쓰는 곳(놓기 · 고치기 · 빼기 · 되돌리기)이
 //   같은 트랜잭션에서 `setPlaceKeys` 로 맞춘다. 색인이 없던 원장은 열 때 한 번 채운다(rack_meta placeKeys).
-const PLACE_KEYS_META = 'placeKeys'; const PLACE_KEYS_VER = 1;
+const PLACE_KEYS_META = 'placeKeys'; const PLACE_KEYS_VER = 3;   // 2 = 2026-11-27 비교 키가 폭에 무관해졌다 · 3 = 보이지 않는 글자도 지운다(9회차 R9C-2 — `layout.js serialKeyOf` · 키 칸 · 색인을 다시 만든다)
+/** 시험 · 점검용 — 원장 옆 표들의 판 번호(키 함수가 바뀌면 올린다 — 열 때 다시 채운다). */
+export const RACK_META_VERSIONS = Object.freeze({ seenKeys: SEEN_VER, placeKeys: PLACE_KEYS_VER });
 let _keysReady = false;   // 이 핸들에서 색인이 원장과 맞춰졌는가(열 때 채우기에 실패했으면 false — 1회차 점검 정확성 4)
 let _keysRetryAt = 0;     // 다시 채우기가 실패했으면 이 시각까지는 다시 시도하지 않는다(그동안은 원장 훑기로 판정)
 const KEYS_RETRY_MS = 30_000;
@@ -697,7 +1581,11 @@ function setPlaceKeys(db, placeId, keys) {
 function rebuildPlaceKeys(db) {
   db.exec('DELETE FROM rack_place_key');
   const ins = db.prepare('INSERT OR IGNORE INTO rack_place_key (key, place_id) VALUES (?, ?)');
-  for (const r of db.prepare("SELECT id, serial, extra_serials FROM rack_place WHERE serial_key <> '' OR extra_serials <> '[]'").all()) {
+  const fix = db.prepare('UPDATE rack_place SET serial_key = ? WHERE id = ?');
+  // 장비 행의 키 칸(serial_key — 등록 서버와 잇는 키)도 지금 키 함수로 맞춘다(키 함수가 바뀐 판에서 옛 키가 남지 않게).
+  for (const r of db.prepare("SELECT id, serial, serial_key, extra_serials FROM rack_place WHERE serial <> '' OR serial_key <> '' OR extra_serials <> '[]'").all()) {
+    const k0 = serialKeyOf(r.serial);
+    if (k0 !== r.serial_key) fix.run(k0, r.id);
     for (const k of keysOf(placeRow({ ...r, serial_key: '' }))) ins.run(k, r.id);
   }
   db.prepare('INSERT INTO rack_meta (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v').run(PLACE_KEYS_META, PLACE_KEYS_VER);
@@ -726,11 +1614,12 @@ function serialClash(db, corpId, keys, ignoreId = '') {
 }
 /** 색인 없이 원장을 훑는 예전 판정 — 자기 점검(RACK_SELF_CHECK=1)에서만 색인 결과와 대조한다. */
 function serialClashScan(db, corpId, keys, ignoreId = '') {
-  const rows = db.prepare(`SELECT p.id, p.label, p.serial_key AS k, p.extra_serials AS x, r.name AS rack, m.name AS room FROM rack_place p
+  const rows = db.prepare(`SELECT p.id, p.label, p.serial AS s, p.extra_serials AS x, r.name AS rack, m.name AS room FROM rack_place p
     JOIN rack_rack r ON r.id = p.rack_id JOIN rack_room m ON m.id = r.room_id JOIN rack_site s ON s.id = m.site_id WHERE s.corp_id = ?`).all(corpId);
   for (const r of rows) {
     if (r.id === ignoreId) continue;
-    const theirs = new Set(r.k ? [r.k] : []);
+    const k0 = serialKeyOf(r.s || '');   // 저장된 키 칸이 아니라 지금 키 함수로(7회차 C8 — 위 placeRow 와 같은 까닭)
+    const theirs = new Set(k0 ? [k0] : []);
     try { for (const x of JSON.parse(r.x || '[]')) { const kx = serialKeyOf(x); if (kx) theirs.add(kx); } } catch { /* */ }
     for (const k of keys) if (theirs.has(k)) return { id: r.id, where: `${r.room} › ${r.rack}`, label: r.label || '이름 없는 장비' };
   }
@@ -789,6 +1678,11 @@ export function updatePlace({ roomId, rev, user, id, rackId = '', input }) {
       .run(toRackId, next.face, next.uStart, next.uSize, next.kind, next.label || '', next.model || '', next.serial || '', serialKeyOf(next.serial),
         JSON.stringify(next.extraSerials || []), next.note || '', next.ratedW ?? null, next.opW ?? null, next.weightKg ?? null, Date.now(), id);
     if ('serial' in input || 'extraSerials' in input) { setPlaceKeys(db, id, keysOf(next)); seeSerials(db, corpId, keysOf(next)); }
+    // 데모 반증 2차 N1: 데모(mock)가 넣은 장비의 이름 · 시리얼 · 모델 · 종류를 사람이 고치면 사람 장비로 본다 — 데모 표시를 지워 '남은 데모 장비' 안내 · 배지에서 뺀다
+    //   (고쳐 쓴 장비를 안내가 계속 데모로 세면 '빼면 사라진다' 가 사람 장비를 지우라는 말이 됐다). 자리 · 메모 · 전력 · 무게만 바꾼 것은 그대로 데모.
+    if (['label', 'serial', 'model', 'kind'].some((k) => storedP[k] !== cur[k]) || JSON.stringify(next.extraSerials || []) !== JSON.stringify(cur.extraSerials || [])) {
+      db.prepare("DELETE FROM rack_demo WHERE kind = 'place' AND id = ?").run(id);
+    }
     const moved = toRackId !== cur.rackId || next.uStart !== cur.uStart || next.face !== cur.face || next.uSize !== cur.uSize;
     const fromRack = racksById.get(cur.rackId);
     return {
@@ -887,7 +1781,8 @@ function versionDetailRaw(db, corpId, versionId) {
  */
 export async function restoreVersion({ corpId, versionId, expectLatestId, user }) {
   const db = await need();
-  return tx(db, () => {
+  return ledgerTx(db, (touch) => {
+    touch(corpId);
     const latest = db.prepare('SELECT id FROM rack_version WHERE corp_id = ? ORDER BY id DESC LIMIT 1').get(corpId);
     if (!latest) fail(404, '이 법인에는 저장된 판이 없습니다.');
     if (!Number.isInteger(expectLatestId) || expectLatestId !== latest.id) {

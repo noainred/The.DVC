@@ -12,10 +12,12 @@ import { dayStamp } from '../../dayStamp.js';
 import BoldText from '../../components/boldText.jsx';
 import { guestAuthLines } from '../authSkipText.js'; // v2.591(감사 F2): 게스트 계정 인증 실패 정지·차단기
 import { RealOsProbe } from './RealOsProbe.jsx'; // v3.54(실제 OS 1단계 실측): VMware Tools 보고 수집 점검
+import { GuestOsActual } from './GuestOsActual.jsx'; // v3.71(실제 OS 4단계): 실제 설치 OS VM 목록(시안 VmList)
 import { allocText } from '../summaryAllocText.js';   // v3.28.1: 할당 vCPU — 못 읽은 VM 은 0 이 아니라 '미상 N'(하나도 못 읽었으면 '—')
 import { saveBlob } from '../../util/saveBlob.js';   // v3.17.5: 내려받기는 공용 헬퍼 하나(즉시 revoke · 문서 밖 click 금지)
 import { unreadMarkOf, unreadKind, saveLockedByUnread, shouldReseed } from '../settingsUnread.js';   // 112회차: 못 읽은 동안의 기본값 폼으로 저장하지 않는다
 import { SettingsUnreadBanner } from '../SettingsUnreadBanner.jsx';
+import { osScanEdgeLines, osScanMissingLines } from './realOsScanText.js';   // v3.73 실제 OS 5단계 — 엣지 조회 상태 줄
 
 // v3.13.7 설정 칸 한 묶음(이름 · 칸 · 단위) — 줄이 바뀌어도 함께 움직인다
 const FIELD = { alignItems: 'center', gap: 6, whiteSpace: 'nowrap' };
@@ -26,15 +28,30 @@ const FILTER_GROUP = { alignItems: 'center', gap: 6, flex: 'none' };
 export function GuestOs({ scope }) {
   const [q, setQ] = useState('');
   // 하위 탭을 URL 에 실어 새로고침·북마크·뒤로가기에서 유지한다(v2.438, hooks/useHashTab.js).
-  const [view, setView] = useHashTab({ base: ['tools', 'guestos'], valid: ['os', 'family', 'vcenter'], fallback: 'os' });
+  // v3.71(실제 OS 4단계 — 시안 VmList · 컨펌 2026-12-01): '실제 설치 OS'(게스트가 보고한 OS 의 VM 목록)를 첫 보기로. 나머지 셋은 vCenter 설정값 기준.
+  const [view, setView] = useHashTab({ base: ['tools', 'guestos'], valid: ['actual', 'os', 'family', 'vcenter'], fallback: 'actual' });
   const [power, setPower] = useState('all'); // all | on | off
   const [kind, setKind] = useState('all');   // all | vm | template
   const [vmList, setVmList] = useState(null); // { label, q:{os|family} }
   const [openVc, setOpenVc] = useState(null); // vCenter별 뷰에서 펼친 행(OS 분해)
   const params = { ...(scope ? { vcenterId: scope } : {}), ...(power !== 'all' ? { power } : {}), ...(kind !== 'all' ? { kind } : {}) };
-  const { loading, data, error } = useTool('/tools/guest-os', params);
+  const { loading, data, error } = useTool(view === 'actual' ? null : '/tools/guest-os', params);   // v3.71(5축 L10): 실제 설치 OS 보기에서는 부르지 않는다
+  const viewBtn = (k, label) => <button key={k} className={view === k ? 'login-btn' : 'logout-btn'} style={{ flex: 'none', padding: '7px 14px' }} onClick={() => setView(k)}>{label}</button>;
+  if (view === 'actual') {
+    return (
+      <>
+        <div className="flex gap wrap" style={{ marginBottom: 10, alignItems: 'center' }}>
+          {viewBtn('actual', '실제 설치 OS')}
+          <span className="muted" style={{ fontSize: 12 }}>vCenter 설정값 기준:</span>
+          {viewBtn('os', 'OS·버전별')}{viewBtn('family', '계열별')}{viewBtn('vcenter', 'vCenter별')}
+        </div>
+        <GuestOsActual key={scope || 'all'} scope={scope} />{/* v3.71(5축 2회차 N2): 범위를 바꾸면 직전 범위의 목록을 들고 있지 않는다(새로 그린다) */}
+      </>
+    );
+  }
   if (loading) return <Loading />;
   if (error) return <ErrorBox message={error} />;
+  if (!data) return <Loading />;   // v3.71(5축 2회차 N1): 받은 것이 없으면 그리지 않는다(빈 data 로 data.items 를 읽어 화면이 깨졌다)
   const term = q.trim().toLowerCase();
   const num = (n) => (n || 0).toLocaleString();
   const countCell = (r, label, qq) => <button className="cell-link" title="대상 VM 보기 / CSV" onClick={() => setVmList({ label, q: qq })}>{r.total}</button>;
@@ -65,6 +82,8 @@ export function GuestOs({ scope }) {
         <Card label="OS 계열" value={data.families.length} meta={data.families.slice(0, 3).map((f) => f.family).join(' · ')} />
       </div>
       <div className="flex gap wrap" style={{ marginBottom: 8, alignItems: 'center' }}>
+        {viewBtn('actual', '실제 설치 OS')}
+        <span className="muted" style={{ fontSize: 12 }}>vCenter 설정값 기준:</span>
         <button className={view === 'os' ? 'login-btn' : 'logout-btn'} style={{ flex: 'none', padding: '7px 14px' }} onClick={() => setView('os')}>OS·버전별 ({data.items.length})</button>
         <button className={view === 'family' ? 'login-btn' : 'logout-btn'} style={{ flex: 'none', padding: '7px 14px' }} onClick={() => setView('family')}>계열별 ({data.families.length})</button>
         <button className={view === 'vcenter' ? 'login-btn' : 'logout-btn'} style={{ flex: 'none', padding: '7px 14px' }} onClick={() => setView('vcenter')}>vCenter별 ({(data.byVcenter || []).length})</button>
@@ -147,7 +166,7 @@ export function GuestOsVmsModal({ label, params, onClose }) {
     const lines = [head.join(',')];
     for (const r of items) lines.push([r.name, r.vcenterId, r.cluster, r.host, r.cpu ?? '', r.memGB ?? '', r.diskGB ?? '', r.ip, r.powerState === 'POWERED_ON' ? 'On' : 'Off'].map(esc).join(','));   // v2.727(C-01): 못 읽은 용량은 빈 칸
     const blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
-    saveBlob(blob, `guestos-${String(label).replace(/[^a-zA-Z0-9._-]+/g, '_')}-${dayStamp()}.csv`);
+    saveBlob(blob, `guestos-${String(label).replace(/[^a-zA-Z0-9._\-가-힣]+/g, '_')}-${dayStamp()}.csv`);   // v3.71(반증 F): 한글 종류 이름('미상' · '기타')이 '_' 로 지워졌다
   };
   const cols = [
     { key: 'name', label: 'VM', render: (r) => <VmLink name={r.name} vcenterId={r.vcenterId} label={r.name} /> },
@@ -232,15 +251,16 @@ export function RealOs({ scope }) {
   useEffect(() => { loadStatus(); /* eslint-disable-next-line */ }, []);
   useEffect(() => { loadResults(); }, [scope, mm]);
 
-  if (err) return <ErrorBox message={err} />;
-  if (!st) return <Loading />;
+  // 점검 4회차: 수집 점검 카드는 별개 API(/admin/os-scan/probe)를 쓴다 — 게스트 스캔 상태 조회가 실패 · 로딩 중이어도 가리지 않는다.
+  if (err) return <><RealOsProbe scope={scope} /><ErrorBox message={err} /></>;
+  if (!st) return <><RealOsProbe scope={scope} /><Loading /></>;
   const s = st.settings || {};
   const setS = (patch) => setSt((cur) => ({ ...cur, dirty: true, settings: { ...cur.settings, ...patch } }));
 
   const unread = unreadMarkOf(st);
   const saveLocked = saveLockedByUnread(unread);   // 112회차: 설정 파일 읽기 오류 동안 저장 잠금(서버도 503)
   const saveSettings = async () => { if (saveLocked) return; setBusy('save'); setMsg(null); try { const r = await putJson('/admin/os-scan/settings', s); setSt((c) => ({ ...c, ...r, loadError: null, dirty: false })); setMsg('저장됨'); } catch (e) { setMsg(e.message); } finally { setBusy(''); } };
-  const runNow = async () => { setBusy('run'); setMsg(null); try { const r = await postJson('/admin/os-scan/run', scope ? { vcenterId: scope } : {}); setMsg(r.ok ? `스캔 완료 — 탐지 ${r.found ?? 0}건` : `오류: ${r.reason || '실패'}`); await loadStatus(); await loadResults(); } catch (e) { setMsg(e.message); } finally { setBusy(''); } };
+  const runNow = async () => { setBusy('run'); setMsg(null); try { const r = await postJson('/admin/os-scan/run', scope ? { vcenterId: scope } : {}); setMsg(r.ok ? `스캔 완료 — 탐지 ${r.found ?? 0}건${Number.isSafeInteger(r.toolsCovered) && r.toolsCovered > 0 ? ` · Tools 보고로 확인돼 건너뜀 ${r.toolsCovered.toLocaleString('en-US')}대` : ''}` : `오류: ${r.reason || '실패'}`); await loadStatus(); await loadResults(); } catch (e) { setMsg(e.message); } finally { setBusy(''); } };
   const exportCsv = async () => {
     const qs = new URLSearchParams({ ...(scope ? { vcenterId: scope } : {}), ...(mm ? { mismatch: '1' } : {}) }).toString();
     // v2.602(감사 WEB2602-01): downloadFile 이 res.ok 를 본다 — 실패(409·403·5xx)의 오류 JSON 을 파일로 저장하지 않고 사유를 화면에 말한다.
@@ -276,7 +296,8 @@ export function RealOs({ scope }) {
 
       <div className="card" style={{ padding: 14, marginBottom: 12 }}>
         <SettingsUnreadBanner le={unread} what="실제 OS 스캔 설정" save="설정 저장" onRecheck={loadStatus} />
-        <p className="muted" style={{ fontSize: 12, marginTop: 0 }}>게스트 OS에서 <code>/etc/os-release</code>·<code>/etc/redhat-release</code>(Linux)·<code>Win32_OperatingSystem</code>(Windows)를 직접 읽어 <b>실제 설치 OS</b>를 확인합니다(ESXi 보고값과 별개). 계정은 <b>설정 › GPU 게스트 수집</b>의 OS별 계정을 사용합니다. 상단 <b>vCenter 선택</b>이 스캔 범위입니다.</p>
+        <p className="muted" style={{ fontSize: 12, marginTop: 0 }}>게스트 OS에서 <code>/etc/os-release</code>·<code>/etc/redhat-release</code>(Linux)·<code>Win32_OperatingSystem</code>(Windows)를 직접 읽어 <b>실제 설치 OS</b>를 확인합니다(ESXi 보고값과 별개). 계정은 <b>설정 › GPU 게스트 수집</b>의 OS별 계정을 사용합니다. 상단 <b>vCenter 선택</b>이 스캔 범위입니다.
+          VMware Tools 가 스스로 보고한 OS 로 이미 확인된 VM 은 게스트에 로그인하지 않습니다(계정 잠금 위험을 줄입니다) — Summary · VM 목록은 Tools 보고를 먼저 쓰고, 이 스캔 결과는 Tools 보고가 없는 VM 의 보완 출처입니다.</p>
         <div className="flex gap wrap" style={{ alignItems: 'center', gap: 14 }}>
           <label className="flex gap" style={{ alignItems: 'center', cursor: 'pointer' }}><input type="checkbox" checked={!!s.enabled} onChange={(e) => setS({ enabled: e.target.checked })} /> <b>주기 스캔</b></label>
           {/* v3.13.7: 이름 · 칸 · 단위를 한 묶음(label)으로 — 400px 에서 줄이 바뀔 때 '분 최대' 처럼 앞 칸의 단위와 다음 칸의 이름이 한 줄에 붙고 칸과 떨어졌다. label 이라 칸의 이름도 된다.
@@ -290,9 +311,29 @@ export function RealOs({ scope }) {
           <button className="login-btn" style={{ flex: 'none', padding: '8px 16px' }} disabled={busy === 'save' || saveLocked} onClick={saveSettings}>설정 저장</button>
           <button className="logout-btn" style={{ padding: '8px 16px', flex: 'none', whiteSpace: 'nowrap' }} disabled={busy === 'run'} onClick={runNow}>{busy === 'run' ? '스캔 중…' : `지금 스캔 (${scope || '전체 vCenter'})`}</button>
           {st.fleetRunHidden ? <span className="muted" style={{ fontSize: 12 }}>마지막 실행 결과(탐지 수·오류·인증 정지)는 전 vCenter 기준이라 범위가 제한된 계정에는 표시하지 않습니다.</span> : null}
+          {Number.isSafeInteger(st.lastToolsCovered) && st.lastToolsCovered > 0 ? <span className="muted" style={{ fontSize: 12 }}>마지막 실행에서 Tools 보고로 확인돼 조회하지 않은 VM {st.lastToolsCovered.toLocaleString('en-US')}대</span> : null}
           {st.lastErr ? <span className="muted" style={{ fontSize: 12, color: 'var(--amber)' }}>최근 오류: {st.lastErr.slice(0, 60)}</span> : null}
           {msg && <span className="muted" style={{ fontSize: 13 }}>{msg}</span>}
         </div>
+        {/* v3.73(실제 OS 5단계): 위임(엣지) vCenter 는 그 법인 엣지가 로컬에서 조회해 결과만 올린다 — 엣지별 마지막 수신 상태(범위 계정에는 서버가 싣지 않는다) */}
+        {osScanMissingLines(st.edgesMissing).length > 0 && (
+          <div style={{ fontSize: 12, marginTop: 10, whiteSpace: 'normal', lineHeight: 1.55, overflowWrap: 'anywhere', minWidth: 0 }}>
+            <div><b>보고 없는 엣지</b></div>
+            {osScanMissingLines(st.edgesMissing).map((t) => <div key={t} style={{ color: 'var(--amber)' }}>{t}</div>)}
+          </div>
+        )}
+        {/* 반증 D A1: 엣지 오류 · vCenter id 에 공백 없는 긴 조각(URL · FQDN)이 오면 400px 에서 페이지가 가로로 넘쳤다 — 아무 곳에서나 줄바꿈 */}
+        {Array.isArray(st.edges) && st.edges.length > 0 && (
+          <div style={{ fontSize: 12, marginTop: 10, whiteSpace: 'normal', lineHeight: 1.55, overflowWrap: 'anywhere', minWidth: 0 }}>
+            <div><b>엣지 조회</b> <span className="muted">— 위임(엣지) vCenter 는 그 법인 엣지가 로컬에서 조회해 결과만 올립니다(이 포탈은 그 게스트에 로그인하지 않습니다). 위 설정이 엣지로 내려갑니다.</span></div>
+            {osScanEdgeLines(st.edges).map((l) => (
+              <div key={l.agent} style={{ marginTop: 4, minWidth: 0 }}>
+                <b>{l.agent}</b> <span className="muted">{l.text}</span>
+                {l.warn.map((w, i) => <div key={i} style={{ color: 'var(--amber)' }}>{w}</div>)}
+              </div>
+            ))}
+          </div>
+        )}
         {guestAuthLines(st.lastAuth).length > 0 && (
           <div style={{ fontSize: 12, marginTop: 10, whiteSpace: 'normal', lineHeight: 1.55 }}>
             {guestAuthLines(st.lastAuth).map((t, i) => <div key={i} className="muted"><BoldText text={t} /></div>)}

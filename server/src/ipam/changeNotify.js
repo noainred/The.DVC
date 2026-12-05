@@ -15,6 +15,8 @@ import { macInfo } from './macVendor.js';
 import { getOverrides } from './overrides.js';
 import { store } from '../store.js';
 import { loadAlertConfig, enqueueNotify, deliveryOutcome, noteEventSent, onAlertState } from '../alerts.js';
+import { isMockMode } from '../mock/demo/flags.js';
+import { isDemoEdgeId } from '../mock/demo/edge.js';
 
 export const LINES_MAX = 10;
 export const DIGEST_DEFAULT = 50;
@@ -52,9 +54,9 @@ export function lineOf(c) {
 /**
  * 보고 하나의 변화 → { entries(기록할 것 — notify 초기값 포함), groups(보낼 묶음 — type → entries) } (순수 — 시험용으로 나눴다).
  * @param {{agent:string, ts:number, changes:object[]}} batch
- * @param {{ cfg:object, known:Set<string>|null, overrides:object }} ctx
+ * @param {{ cfg:object, known:Set<string>|null, overrides:object, demo?:boolean }} ctx  demo = mock 의 데모 엣지 보고(v3.75.0 — 켜진 규칙도 보내지 않고 'demo' 로 기록)
  */
-export function planBatch(batch, { cfg, known = null, overrides = {} } = {}) {
+export function planBatch(batch, { cfg, known = null, overrides = {}, demo = false } = {}) {
   const R = cfg?.rules || {};
   const quiet = new Set((cfg?.ipamQuietAgents || []).map((x) => String(x).toLowerCase()));
   const agent = String(batch?.agent || '');
@@ -73,6 +75,7 @@ export function planBatch(batch, { cfg, known = null, overrides = {} } = {}) {
     const ov = Object.prototype.hasOwnProperty.call(overrides, c.ip) ? overrides[c.ip] : null;
     if (!rule) e.notify = 'none';
     else if (!R[rule]?.enabled) e.notify = 'off';
+    else if (demo) e.notify = 'demo';   // v3.75.0: 데모 값은 실제 메일 · 채팅 · 알림함으로 나가지 않는다(묶음에 넣지 않는다)
     else if (isQuiet) e.notify = 'quiet';
     else if (c.type === 'mac-change' && ov?.macAlertOff === true) e.notify = 'excluded';
     else if (c.type === 'mac-change' && c.flap) e.notify = 'flap';
@@ -99,7 +102,9 @@ async function handleBatch(batch) {
   const cfg = loadAlertConfig();
   const needKnown = (batch?.changes || []).some((c) => c?.type === 'new-ip');
   const known = needKnown ? knownIpSet(store.get()) : null;
-  const { entries, groups } = planBatch(batch, { cfg, known, overrides: getOverrides() });
+  // v3.75.0: mock 의 데모 엣지(mock-) 보고 — 기록은 하되 보내지 않는다(mock/demo/ipscan.js 가 데모 엣지 이름으로 병합한다).
+  const demo = isMockMode() && isDemoEdgeId(batch?.agent);
+  const { entries, groups } = planBatch(batch, { cfg, known, overrides: getOverrides(), demo });
   const saved = appendChanges(entries, batch?.ts);
   // appendChanges 가 정제한 사본을 돌려준다 — 묶음 항목과 짝을 맞춘다(같은 순서)
   const savedOf = new Map(entries.map((e, i) => [e, saved[i]]));

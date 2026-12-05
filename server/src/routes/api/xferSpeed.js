@@ -425,7 +425,7 @@ api.put('/tools/xfer-speed/settings', adminOnly, fullScopeOnly, (req, res) => {
     // v2.740 D-04: 범위 밖 숫자는 잘라 저장하지 않는다 — 어느 칸·어느 범위인지 돌려준다.
     if (e?.code === 'bad-range') return res.status(400).json({ ok: false, reason: e.message, field: e.field, range: e.range || null });
     // v2.740 B-12: 설정 파일을 일시적으로 못 읽었다 — 지금 저장하면 기본값 위에 덮어써 원본을 지운다.
-    if (e?.code === 'settings-unreadable') return res.status(503).json({ ok: false, reason: e.message, settingsUnreadable: true });
+    if (e?.code === 'settings-unreadable') return res.status(503).json({ ok: false, code: 'settingsUnreadable', reason: e.message, settingsUnreadable: true });   // code — 지속 503 표지(랙 14회차 P14-1)
     throw e;
   }
   const changed = Object.keys(next).filter((k) => JSON.stringify(next[k]) !== JSON.stringify(before[k]));

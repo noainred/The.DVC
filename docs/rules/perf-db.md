@@ -101,6 +101,10 @@
     두 화면을 그린다. 키 이름을 바꾸면 한쪽이 조용히 빈다. 주기·상한 **숫자를 문구에 박지 말 것**
     (`poller.intervalMs` 가 주는 값만 쓴다).
 - **롤업 O(N)**(`withRollups`): 호스트/VM/DS/알람을 vCenter별 1회 그룹핑 후 조회(`pick`). 그룹마다 전체 재순회(O(N×vCenter)) 금지.
+  - (v3.74 추가) **롤업 `sites` 는 상시 폴링 응답 그 자체다**(`/vcenters` App 60초 · vCenter 화면 15초 · `/overview` 15초 — `rollupsOf` 가 vCenter 객체를 펼친다).
+    판정용 대형 자료를 vCenter 객체에 실으면 sites 에서 뺄 것 — 태그 인벤토리(`tagInv`)는 목 20 vCenter 실측 `/vcenters` 476,434B 중 396,888B(83%)였고,
+    빼서 79,350B(gzip 64,608B → 6,253B). 판정 소비처는 원본 `snap.vcenters[]` 에서 읽는다(원본은 건드리지 않는다). 회귀 `test/rollupSitesTagInv3740.test.js`.
+    남은 큰 칸(같은 실측 — clusterCfg 35KB · licenses 19KB · solutions 12KB)은 화면 소비처를 확인하지 않았다 — 빼려면 먼저 전수로 볼 것.
 - **시계열 prune 스로틀 + ts 인덱스**: 매 샘플 DELETE 스캔 금지 — N틱마다 1회(store 10틱·metrics 20틱·idrac.poller 10틱). `DELETE WHERE ts<?`는 `ts` 단독 인덱스가 있어야 풀스캔을 피한다(복합 `(server_id,ts)`로는 못 탐).
 - **ETag/304**(`util/compress.js`): res.json 래퍼가 본문 SHA-1로 약한 ETag를 발급하고 If-None-Match 일치 시 304(본문 0바이트). 이 래퍼는 res.end로 직접 종료해 Express 기본 ETag가 동작하지 않으므로, 응답 경로 수정 시 ETag 발급을 없애면 프론트 `pollFetch`의 304 지원이 통째로 죽는다(과거 실제 그 상태였음 — 15초 폴 × 30초 스냅샷이면 절반이 무변동 재전송).
 - **SQLite PRAGMA**: idrac/metrics/logs DB는 `WAL + synchronous=NORMAL + busy_timeout=3000`(단건 insert 5ms→0.01ms 실측). **ipam.db만 예외** — 외부 프로그램이 직접 읽는 공유 파일이라 저널 기본(DELETE) 유지 + busy_timeout만. WAL 전환 금지(외부 리더의 -wal/-shm 호환 미확인).
@@ -129,6 +133,17 @@
 - **응답 캐시 LRU 는 vCenter 수보다 커야 한다**(`util/snapCache.js MAX_PER_NAME`, v2.503): 화면 대부분이
   `?vcenterId=` 로 스코프를 나누므로, 상한이 vCenter 수(28, 30+ 확장 예정)보다 작으면 법인별 화면을
   동시에 보는 사용자 몇 명으로 LRU 가 스래싱해 v2.447 이 고친 '히트율 0%' 가 재발한다. 기본 32.
+  · 같은 스냅샷 세대 안에서 **쓰기마다 바뀌는 값**(저장소 rev 등)이 응답을 바꾸는 화면은 그 값을 `memoJson` 의 **`genKey`**(세대 조각)로 준다 —
+    `extraKey` 에만 넣으면 옛 rev 응답이 세대가 바뀔 때까지 32개까지 남는다(서비스 인벤토리 8차 보강 C7 — 전형 규모 쓰기 10회 뒤 힙 +92~129MB → +1MB).
+    판정 개정(`vmHygieneJudgeRev` — 설정 rev + 보류 세대)도 같다(재반증 r3770s G1 — 스냅샷 · VM 구성 점검 · VM 신호 4경로 · 공개 API) · 설정 rev 만 쓰는 응답(스냅샷 작성자 목록 —
+    `vmHygieneSettingsRev`)도 같다(r3770t R1). 한 캐시 이름에 세대 조각이 다른 두 꼴의 요청(예: 신호를 쓰는 · 안 쓰는 `/vms`)이 있으면 새 열쇠를 넣을 때마다 서로의 칸을 지운다 —
+    같은 이름의 요청은 늘 같은 조각을 줄 것. 한 꼴만 그 값에 기대면 **캐시 이름을 나눈다**(`inv:vms` · `inv:vms-sig` — 같은 조각을 억지로 주면 기대지 않는 꼴이 쓰기마다 다시 계산한다 · r3770t E1).
+    이름을 나누면 한 세대의 칸 상한도 이름마다 32라 두 배가 된다(r3770u K1 잰 값: VM 5,850대 limit=5000 응답 · 비관리자 판본(MAC 가림 사본) 최악 약 117 → 219MB · 세대가 바뀌면 청소) — 나눌 때 그 상한을 셈에 넣을 것.
+    열쇠 자리 소스 스윕은 정규식(`extraKey:\s*` + 백틱)으로 하지 말 것 — 안쪽 템플릿 백틱에서 멈춘다(r3770u K2). 식을 짝 맞춰 끝까지 읽는다(`snapHoldsGen3770r.test.js exprsAfter`).
+    키를 요청 시작에 **동기로** 만드는 호출부만 `dropSuperseded: true`(계산 중 새 세대가 시작되면 끝난 옛 값을 남기지 않는다) — 앞서 잡은 스냅샷으로
+    `await` 뒤에 부르는 호출부(insights fleet-corp 등)는 세대가 뒤집혀 시작해 새 값을 버린다(C단계 재확인 1 — 그래서 기본은 끔).
+  · 무거운 판정 · 집계는 **판본(범위 · 관리자)과 무관한 부분을 판본 밖 키로** memo 하고(서비스 인벤토리 `_coreMemo`), 판본 memo 는 세대 축출 + 진행 중 약속 공유,
+    계산은 생성기 하나로 동기 판 · 양보 판(`createYielder`)을 같이 쓴다(`servicemap/build.js` — 최장 블록 313~365 → 64~70ms · 총 시간은 같은 수준).
 - **prune 스로틀은 기동 첫 틱을 피한다**(v2.453 규칙 — v2.503 에서 `capacity/sampler.js`·`logs/poller.js`
   두 곳의 재발을 수정): `% N === 1` 과 `tick++ % N === 0`(tick 초기값 0)은 **첫 샘플/첫 폴에서 즉시 참**
   이다. 보존기간을 줄이고 재시작하면 첫 틱이 그 차액을 한 번에 지운다. `(++tick % N) === 0` 으로 쓸 것.

@@ -30,6 +30,9 @@ import { atomicWriteFileSync, preserveCorrupt } from '../util/atomicWrite.js';
 import { registerStateFile } from '../util/stateFiles.js';
 import { registerExitFlush } from '../util/exitFlush.js';
 import { numOrNull } from '../util/numOrNull.js';
+import { isMockMode } from '../mock/demo/flags.js';   // v3.75.0: 데모 시드는 mock 에서만
+import { isSeededDemoEdge } from '../mock/demo/edge.js';   // v3.76.0(재반증 N2)
+import { pushAll } from '../util/pushAll.js';
 
 export const SCAN_LOG_FILE_NAME = 'ipam-scan-log.json';
 registerStateFile(SCAN_LOG_FILE_NAME);
@@ -73,6 +76,22 @@ registerExitFlush(`ipam/${SCAN_LOG_FILE_NAME}`, flush);
 const str = (v, max = 300) => (v == null ? '' : String(v).slice(0, max));
 const strList = (v, n = 8) => (Array.isArray(v) ? v.map((x) => str(x, 64)).filter(Boolean).slice(0, n) : []);
 
+/** 기록 한 줄(정제 — recordScanLog · 데모 시드가 같이 쓴다). */
+function entryOf(evt, event, at, agent, message) {
+  return {
+    at, event, level: LEVEL_OF[event], agent,
+    trigger: evt.trigger === 'manual' ? 'manual' : evt.trigger === 'periodic' ? 'periodic' : evt.trigger ? str(evt.trigger, 32) : '',
+    ranges: numOrNull(evt.ranges),
+    rangesSample: strList(evt.rangesSample),
+    scanned: numOrNull(evt.scanned),
+    alive: numOrNull(evt.alive),
+    durationMs: numOrNull(evt.durationMs),
+    dropped: numOrNull(evt.dropped),
+    user: str(evt.user, 64),
+    message,
+  };
+}
+
 /**
  * 사건 1건 기록. 모르는 event 는 기록하지 않는다(판정이 흩어지지 않게 — 목록은 SCAN_LOG_EVENTS 하나).
  * @returns {object|null} 기록된 줄(또는 연속 skip 으로 합쳐진 줄)
@@ -92,18 +111,7 @@ export function recordScanLog(evt = {}) {
     markDirty();
     return last;
   }
-  const e = {
-    at, event, level: LEVEL_OF[event], agent,
-    trigger: evt.trigger === 'manual' ? 'manual' : evt.trigger === 'periodic' ? 'periodic' : evt.trigger ? str(evt.trigger, 32) : '',
-    ranges: numOrNull(evt.ranges),
-    rangesSample: strList(evt.rangesSample),
-    scanned: numOrNull(evt.scanned),
-    alive: numOrNull(evt.alive),
-    durationMs: numOrNull(evt.durationMs),
-    dropped: numOrNull(evt.dropped),
-    user: str(evt.user, 64),
-    message,
-  };
+  const e = entryOf(evt, event, at, agent, message);
   b.push(e);
   if (b.length > SCAN_LOG_MAX) b.splice(0, b.length - SCAN_LOG_MAX);
   markDirty();
@@ -135,6 +143,48 @@ export function listScanLog({ limit = 200, agent = '', level = '', event = '' } 
   }
   const n = Math.max(1, Math.min(SCAN_LOG_MAX, Math.floor(numOrNull(limit) ?? 200)));
   return { entries: rows.slice(0, n), matched: rows.length, total: all.length, max: SCAN_LOG_MAX, truncated: rows.length > n };
+}
+
+/**
+ * v3.75.0 데모(DATA_SOURCE=mock — mock/demo/ipscan.js): 데모 엣지(mock-)의 지난 스캔 사건을 시각 순서로 끼워 넣는다(한 번).
+ *   recordScanLog 는 '지금' 끝에 붙이고 목록은 넣은 순서를 시각 순서로 본다 — 지난 시각을 그냥 붙이면 이미 있는 이 포탈의 '건너뜀' 줄 뒤에 섞인다.
+ *   그래서 합친 뒤 시각으로 다시 줄 세운다(같은 시각은 넣은 순서 — 정렬은 안정). 이미 데모 엣지 줄이 있으면 넣지 않는다.
+ *   부르는 쪽은 스캔 저장소 시드(seedDemoScan)가 실제로 넣었을 때만 부른다(파일 유무는 그쪽이 본다 — 이 파일은 이 포탈의 건너뜀 줄로 먼저 생길 수 있다).
+ * @returns {number} 넣은 줄 수
+ */
+export function seedDemoScanLog(list = []) {
+  if (!isMockMode()) return 0;
+  const b = load();
+  const isDemo = (a) => /^mock-/i.test(String(a || ''));
+  if (b.some((e) => isDemo(e?.agent))) return 0;
+  const add = [];
+  for (const evt of Array.isArray(list) ? list : []) {
+    const event = String(evt?.event || '');
+    const at = numOrNull(evt?.at);
+    if (!SCAN_LOG_EVENTS.includes(event) || at == null || !isDemo(evt.agent)) continue;
+    add.push(entryOf(evt, event, at, str(evt.agent, 120), str(evt.message)));
+  }
+  if (!add.length) return 0;
+  pushAll(b, add);   // 큰 배열은 펼쳐 붙이지 않는다(util/pushAll.js — 스윕 audit2603a)
+  b.sort((x, y) => (numOrNull(x?.at) ?? 0) - (numOrNull(y?.at) ?? 0));
+  if (b.length > SCAN_LOG_MAX) b.splice(0, b.length - SCAN_LOG_MAX);
+  markDirty();
+  return add.length;
+}
+
+/**
+ * v3.76.0 데모 정리(mock/demo/purge.js 가 live 에서 부른다 — 반증 F1): 데모 엣지(mock-) 줄을 걷어 낸다. 이 포탈 · 실제 엣지 줄은 그대로.
+ * @returns {number} 지운 줄 수
+ */
+export function purgeDemoScanLog({ isDemo = isSeededDemoEdge } = {}) {   // isDemo — 재반증 3차 C3(사람이 토큰으로 가져간 시드 이름은 뺀 판정)
+  const b = load();
+  const keep = b.filter((e) => !isDemo(e?.agent));   // 재반증 N2: 시드가 쓴 엣지 이름만
+  const n = b.length - keep.length;
+  if (!n) return 0;
+  b.length = 0;
+  pushAll(b, keep);
+  markDirty();
+  return n;
 }
 
 export function _resetScanLogForTest() { flush(); buf = null; tickOpen = false; dirty = false; }

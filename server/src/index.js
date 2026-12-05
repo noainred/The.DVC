@@ -98,6 +98,10 @@ import { capacityRouter } from './routes/capacity.js';
 import { startCapacitySampler } from './capacity/sampler.js';
 import { startCapacityPush } from './agent/capacityPush.js';
 import { startSvcmonPoller } from './svcmon/poller.js';
+import { startMaterialWatch as startRackMaterialWatch } from './rack/material.js';
+import { startRackDemoWatch } from './mock/demo/rack.js';
+import { startDemoPurgeWatch } from './mock/demo/purge.js';   // v3.76.0 live 전환 시 데모 시드 정리
+import { flushMaskOnExit as flushRackMaskOnExit } from './rack/db.js';   // 종료 직전 랙 가림 재료 대기 값 쓰기(7회차 R7-1 — 메모리에만 있다)
 import { startSettingsSyncDetector } from './svcmon/settingsSync.js';
 import { startSvcmonTrials } from './svcmon/trial.js';
 import { startSvcmonPush } from './agent/svcmonPush.js';
@@ -109,6 +113,9 @@ import { closePool as closeSvcmonPool } from './svcmon/pool.js';
 import { startPingMonitor, stopPingMonitor } from './ping/monitor.js';
 import { startLoginMonitor } from './security/loginMonitor.js';
 import { startGuestScanScheduler } from './security/guestScanScheduler.js';
+import { startOssecScheduler } from './ossec/runner.js';   // v3.78 OS 보안 점검 주기(기본 꺼짐 — 보안 서비스의 설정을 5분마다 본다)
+import { startOssecService, stopOssecService } from './ossec/supervisor.js';   // v3.78 보안 서비스 — 운영은 install.sh 의 격리 단위 하나 · 데모(mock)만 포탈의 자식 · 그 밖은 설치 필요(ossec/mode.js)
+import { startSecfeed } from './secfeed/service.js';   // v3.79 보안 자료 꾸러미 — 중앙만 · 신뢰 키가 없으면 네트워크로 나가지 않는다 · 5분 뒤 첫 확인
 import { startOsScanner } from './inventory/osScanner.js';
 import { startDbSizeSampler } from './insights/portalDb.js';
 import { startCertMonitor } from './security/certMonitor.js';
@@ -142,6 +149,10 @@ import { startSanSwitchConfigPull } from './agent/sanSwitchConfigPull.js'; // �
 import { startCvpPoller } from './cvp/poller.js';                  // Arista CloudVision(CVP) 수집(v2.608) — 기본 꺼짐
 import { startCvpPush } from './cvp/push.js';                      // 〃 엣지→중앙 push(gzip·청크·커서)
 import { startCvpConfigPull } from './agent/cvpConfigPull.js';     // 〃 중앙→엣지 배포 pull
+import { startCfgBackupWorker } from './cvp/cfgbak/worker.js';      // CVP 설정 백업(v3.60) — 기본 꺼짐 · 하루 한 번(현지 시각) · 엣지는 push
+import { startCfgMail } from './cvp/cfgbak/mail.js';                // 〃 하루 한 번 변경 메일 요약(중앙만 — 기본 꺼짐)
+import { startFlowWorker } from './cvp/flow/worker.js';             // CVP 트래픽 흐름(v3.62) — 기본 꺼짐 · 켜면 UDP 수신(sFlow · IPFIX) · 엣지는 push
+import { startL3Push } from './cvp/l3/push.js';                     // CVP 경로 표(v3.62 ⑭) — 엣지 push · 7일 소식 없는 장비 정리
 import { startSanSwitchPerfPoller } from './sanswitch/perfPoller.js';    // 〃 포트 사용량(portperfshow) 수집(v2.411)
 import { startSanSwitchPerfPush } from './sanswitch/perfPush.js';        // 〃 엣지→중앙 포트 사용량 시계열 중계(v2.423)
 import { startRelayCheckPoller } from './relaycheck/poller.js';          // HAProxy 경로 점검(v2.429)
@@ -158,6 +169,8 @@ import { startVmSeriesConfigPull } from './agent/vmSeriesConfigPull.js'; // 〃 
 import { startCurUserPoller } from './curuser/poller.js';           // '현재 사용자'(v2.520) — guestinfo 읽기, 게스트 계정 없음
 import { startHzSessionPoller } from './horizon/sessionPoller.js';  // Horizon 실시간 사용자(v2.525) — 기존 horizon.json 자격증명 재사용, opt-in
 import { startCurUserConfigPull } from './agent/curUserConfigPull.js'; // 〃 중앙→엣지 설정 pull(v2.520)
+import { startOsScanPush } from './agent/osScanPush.js';   // 실제 OS 5단계(v3.73) — 엣지가 로컬에서 조회한 게스트 OS 결과를 중앙으로
+import { startOsScanConfigPull } from './agent/osScanConfigPull.js';   // 〃 중앙→엣지 게스트 조회 설정 pull
 import { startPartFaultPoller } from './partfault/poller.js';       // 파트 장애(v2.547) — 중앙: 스캔→전이→DB→알림
 import { startPartFaultPush } from './partfault/push.js';           // 〃 엣지: 로컬 판정 후 '장애 + 전체 요약' 을 중앙 push(v2.548 프로토콜 2)
 import { startPartFaultConfigPull } from './agent/partFaultConfigPull.js'; // 〃 중앙→엣지 스위치 배포(v2.548)
@@ -171,6 +184,7 @@ import { startEdgeLogWorker } from './agent/edgeLogWorker.js';  // 엣지 로그
 import { startBmUsagePoller } from './bmusage/poller.js';       // 베어메탈 사용률 수집(v2.550) — 기본 꺼짐, 법인 단위 opt-in
 import { startLinkCheckPoller } from './linkcheck/poller.js';   // 통신 점검(v2.552) — 기본 꺼짐(opt-in)
 import { startSvcStatusPoller } from './svcstatus/poller.js';   // 포탈 서비스 상태 모니터링(v3.54) — 중앙 전용 · 기본 켜짐
+import { startOsRecorder } from './inventory/osRecorder.js';   // 실제 OS 기록(v3.69) — Tools 보고 최신값 · 변경 이력(os-inventory.db) · 중앙 전용
 import { startIsiduPoller } from './isidu/poller.js';
 import { startIsiduDigest } from './isidu/digest.js';   // v2.742 아이실론 종합 메일(정한 요일·시각) — 중앙 전용 · 기본 꺼짐
 import { startIpamReport } from './ipam/report.js';   // v3.7.0 IP 관리 정기 보고(정한 요일·시각) — 중앙 전용 · 기본 꺼짐
@@ -209,6 +223,7 @@ import { resumeInstallJobs, reserveInstallResumeLocks } from './bareos/install/j
 import { startStoragePush } from './storage/push.js';            // 엣지→중앙 스냅샷 push(v2.302)
 import { startStorageConfigPull } from './agent/storageConfigPull.js'; // 중앙→엣지 장비 배포 pull(v2.302)
 import { queryNormalizer } from './util/queryNormalize.js'; // v2.575 BUG-22
+import { persistent503Header } from './util/persistent503.js';
 import { setApp as archSetApp } from './portalcheck/archScan.js'; // v2.614 아키텍처 점검(마운트 게이트·BIG_JSON 을 app 에서 읽는다)
 
 const app = express();
@@ -304,6 +319,11 @@ const CORS_ORIGINS = (process.env.CORS_ORIGINS || '').split(',').map((s) => s.tr
 app.use(cors(CORS_ORIGINS.length ? { origin: CORS_ORIGINS } : { origin: false }));
 // 응답 gzip 압축(큰 JSON만, 비동기) + 레이트 리밋(폭주/DoS 방어). 헬스/정적/메트릭은 제외.
 app.use(compression());
+// 랙 13회차 W13-2(구조 재설계): '다시 시도해도 같은 503' 을 응답 머리(`X-Portal-Retry: no`)로 — 웹은 본문을 엿보지 않고 머리로 재시도를 정한다.
+//   ⚠ 자리: **압축(compression) 바로 뒤 · 모든 라우터 앞**. 압축은 res.json 을 통째로 바꿔 res.end 로 직접 보내므로, 이 미들웨어가 압축 **앞**에 있으면
+//   그 래퍼가 한 번도 불리지 않는다(14회차 W14-1 재현: 13회차 판은 실제 서버에서 머리가 한 번도 붙지 않아 지속 503 을 웹이 세 번 요청했다).
+//   라우터보다 뒤로 옮기면 그 앞 라우터의 지속 503 이 머리 없이 나간다. res.json 을 바꾸는 미들웨어를 새로 들이면 이것보다 앞에 둘 것(test/persistent503Header.test.js ④ ⑤).
+app.use(persistent503Header());
 app.use(rateLimit({ skip: (req) => {
   // 48회차 F3(재현): express 라우팅은 대소문자를 가리지 않는다 — '/API/...' 가 제한을 건너뛰고 같은 라우트에 닿았다(v2.506 toolGate 와 같은 갈래).
   const p = String(req.path || '').toLowerCase();
@@ -440,6 +460,9 @@ app.use('/api/central/sanswitch-test-result', BIG_JSON);
 app.use('/api/central/sanswitch-flow-result', BIG_JSON);
 // v2.608: CVP push — 장비 레코드(포트 구성·부품·BGP)와 원시 표본이 청크 700KB 로 오지만 해제 후 1MB 를 넘을 수 있다(413 = 조용한 소실).
 app.use('/api/central/cvp-data', BIG_JSON);
+app.use('/api/central/cvp-cfg', BIG_JSON);   // v3.60 — 가린 설정 판(gzip base64)과 장비 상태(수백 대)는 해제 후 1MB 를 넘을 수 있다(413 = 조용한 소실)
+app.use('/api/central/cvp-l3', BIG_JSON);    // v3.62 — 경로 표(장비당 최대 8000줄) 8대씩은 해제 후 1MB 를 넘는다(413 = 조용한 소실)
+app.use('/api/central/cvp-flow', BIG_JSON);  // v3.62 — 흐름 구간 24개 × 상위 N 190행(+ 장비 합계)은 해제 후 1MB 를 넘을 수 있다(413 = 조용한 소실)
 app.use('/api/central/isidu-data', BIG_JSON);   // v2.736 — 사용자 폴더 수천 개 × 스캔 여러 건(해제 후 1MB 를 넘는다 — 413 은 조용한 소실)
 app.use('/api/central/veeam-run-result', BIG_JSON);   // v2.818 — 세션 묶음(최대 50 × VM 작업 500)은 1mb 기본을 넘을 수 있다 — 413 은 조용한 소실
 app.use('/api/central/veeam-data', BIG_JSON);   // v2.751 — Veeam 서버별 VM 표(5,850 VM 규모면 해제 후 1MB 를 넘을 수 있다 — 413 은 조용한 소실)
@@ -447,6 +470,8 @@ app.use('/api/central/bareos-op-result', BIG_JSON);   // v2.824 — 법인 Direc
 // '현재 사용자' push(v2.520) — 레코드에 계정명 목록이 붙어 대상이 많은 법인은 1MB 기본을 넘을 수
 // 있다. express.json 의 limit 은 **gzip 해제 후 길이**라 gzip 만으로는 413 이 해결되지 않는다.
 app.use('/api/central/curuser', BIG_JSON);
+// 실제 OS 게스트 조회 결과(v3.73) — 엣지 청크는 300레코드 · 700KB 이하지만 기본 1MB(해제 후 길이)와의 여유가 좁다(413 은 재시도되지 않는다).
+app.use('/api/central/os-scan', BIG_JSON);
 // 통신 점검 엣지 보고(v2.552) — 링크 최대 500개 × 단계 6개 상세라 1MB 기본을 넘을 수 있다.
 // 413 은 재시도 대상이 아니라 **그 엣지 측정분의 조용한 전량 소실**이 된다(v2.517 규약).
 app.use('/api/central/link-check', BIG_JSON);
@@ -629,11 +654,14 @@ startLoopLagMonitor(); // 이벤트 루프 지연 계측(additive·no-op-on-fail
 try { pruneHangLog(); } catch { /* hang 로그 보존일 정리(기동 1회) — 실패 무시 */ }
 try { enableSignatureLog(); } catch (e) { console.warn(`[upgrade] 서명 검증 기록을 읽지 못했습니다(${e?.message || e})`); } // v2.736.1: 재시작을 넘어 남긴다
 upgradeManager.start();
+// v3.78: 보안 서비스(별도 프로세스) — 주기 점검(stagger 안)보다 먼저. 길을 정하고(데모면 자식을 띄우고) 1분마다 다시 본다 · 실패해도 포탈 기동은 계속.
+try { startOssecService(); } catch (e) { console.warn(`[ossec] 보안 서비스 기동 준비 실패: ${String(e?.message || e).slice(0, 200)}`); }
+try { startSecfeed(); } catch (e) { console.warn(`[secfeed] 보안 자료 꾸러미 기동 준비 실패: ${String(e?.message || e).slice(0, 200)}`); }
 const stagger = [
   startSelfRegister, // 엣지 자기등록(EDGE_MODE=all) — 중앙 수집 서버 목록에 자동 등록
   startIdracPoller, startIdracScanPoller, startNsxPoller, startAlertEngine, startMetricsSampler, startGpuGuestPoller, startPhysicalGpuPoller,
   startIpScanPoller, startIpamChangeNotify, startIpScanAgent, startCollectorPuller, startAgentScanner, startIdracScanWorker, startInventoryPush,
-  startGpuGuestPush, startGpuGuestConfigPull, startUsersConfigPull, startPingWorker, startConfigPush, startFleetPush, startBackupScheduler, startLogPoller, startLogQueryWorker, startCaptureWorker, startCaptureMonitor, startLoginMonitor, startGuestScanScheduler, startOsScanner,
+  startGpuGuestPush, startGpuGuestConfigPull, startUsersConfigPull, startPingWorker, startConfigPush, startFleetPush, startBackupScheduler, startLogPoller, startLogQueryWorker, startCaptureWorker, startCaptureMonitor, startLoginMonitor, startGuestScanScheduler, startOssecScheduler, startOsScanner,
   startDbSizeSampler, startPingMonitor, startCertMonitor, startDailyReport, startSvcmonPoller,
   startCapacitySampler, startCapacityPush,   // 리소스 적정성 진단 — 로컬 상시 샘플 + (엣지면) 중앙 push
   // 엣지 위임(RMA): 엣지는 결과를 밀어 올리고(push), 중앙은 무보고를 감시한다.
@@ -661,10 +689,16 @@ const stagger = [
   startStoragePerfReport, // SAN 스토리지 성능 월간 보고서(v2.950) — 1분 틱 · 매달 정한 날 · 시각 · 놓친 회차는 기록만 · 엣지는 기동하지 않음
   startPduPoller, startPduPush, startPduConfigPull, // PDU(v2.424) — 동일 규약(자동 센서 탐지 + 재진입 가드 + 적응형 타이머)
   startCvpPoller, startCvpPush, startCvpConfigPull, // CVP(v2.608) — 기본 꺼짐 · push/pull 은 CENTRAL_URL 미설정이면 자기기동 안 함
+  startCfgBackupWorker, startCfgMail, // CVP 설정 백업(v3.60) — 2분 틱(받을 때인지만 본다) · 재진입 가드 · 메일은 중앙만
+  startL3Push,       // CVP 경로 표(v3.62 ⑭) — 2분 틱 · 엣지면 바뀐 장비 push · 한 시간마다 오래된 줄 정리 · 재진입 가드
+  startFlowWorker,   // CVP 트래픽 흐름(v3.62) — 수신기(꺼짐이면 소켓 없음) + 60초 틱(정리 · 하루 묶음 · 엣지 push) · 재진입 가드
   startSanSwitchPerfPoller, // SAN 포트 사용량(v2.411) — 설정에서 꺼져 있으면 틱만 돌고 아무것도 안 한다
   startSanSwitchPerfPush,   // 〃 엣지→중앙 중계(v2.423) — CENTRAL_URL 미설정이면 자기기동 안 함, 커서 방식
   startRelayCheckPoller,    // HAProxy 경로 점검(v2.429) — 설정 꺼짐이면 틱만 돌고 아무것도 안 함
   startBmstorPoller, // 베어메탈 스토리지(v2.340) — 30초 틱 + 재진입 가드, 등록 0대면 대기
+  startDemoPurgeWatch, // 데모 시드 정리(v3.76.0) — live 면 5초 뒤 · 60초마다(live 구간마다 처음 5번만 실제로 본다) · 데모 표지가 있는 것만 · 데이터 소스를 못 읽으면 지우지 않음 · 감사
+  startRackDemoWatch, // 랙 실장도 데모 원장(2026-12-03) — mock 이면 준비되는 대로 한 번 넣기(20초 · 30분까지 · 빈 원장에만) · 아니면 손대지 않은 데모 원장 정리 한 번
+  startRackMaterialWatch, // 랙 실장도 가림 재료 흡수(2026-11-27) — 60초 틱 + 재진입 가드 · 원장 파일(rack.db)이 있을 때만 · 등록부만 읽는다(네트워크 왕복 0)
   startBmstorHistory, // 〃 12시간 이력(v2.635) — 60초 틱 + 재진입 가드, 슬롯당 1회(부분 합이면 새 수집마다 보강)
   startBmstorWorker, // 〃 폴링 위임 워커(v2.341) — CENTRAL_URL 미설정이면 자기기동 안 함
   () => startGpuAllocHistory(() => store.get()), // GPU 할당율 일 단위 이력(v2.939) — 기동 2분 뒤 첫 회 · 1시간 · 재진입 가드 · vCenter 왕복 0
@@ -678,6 +712,7 @@ const stagger = [
   startSshAccessScheduler, // v3.9.0 SSH 공용 접속 주기 점검(첫 실행 90초 뒤 · 10분마다) — 키 원문 지문 대조 · 받는 곳 · 사용 기록 쓰기
   resumeHostAccessPending, // 호스트 접근 제어(v2.485) — 확정 대기(commit-confirm)가 남아 있으면 기한을 이어받아 자동 되돌림 타이머 재무장
   startPowerWatch,      // VM 전원 구간(v3.39.0) — 60초 틱, 10분마다 스냅샷 전원 상태 diff 만 기록 + 첫 관측 때 VM 추적 기록으로 소급 + 재진입 가드, vCenter 왕복 없음
+  startOsRecorder,      // 실제 OS 기록(v3.69) — 60초 틱, 스냅샷의 Tools 보고 중 관측 시각이 앞으로 간 VM 만 + 재진입 가드 · 긴급중단 보류 · vCenter 왕복 없음 · 엣지는 기동하지 않는다
   startPowerOffPoller,  // 전원 꺼짐 점검(v2.484) — 60초 틱, 설정 주기(기본 6h) 경과 시 스냅샷의 꺼진 VM 관측 적재 + 재진입 가드, vCenter 왕복 없음
   startGuestDiskPush,   // 〃 엣지→중앙 push(v2.466) — site 모드 vCenter 의 guest.disk 를 엣지가 수집해 중앙에 올림. CENTRAL_URL·pushGuestDisk 미충족이면 자기기동 안 함
   startVmSeriesPoller,  // 실시간 스파이크 수집(v2.510) — 적응형 타이머(기본 50분) + 재진입 가드 + 동시성 4 + 디스크 가드. opt-in(기본 꺼짐). 엣지면 저장 후 중앙 push
@@ -685,6 +720,8 @@ const stagger = [
   startCurUserPoller,   // '현재 사용자'(v2.520) — 적응형 타이머(기본 10분) + 재진입 가드 + 동시성 제한. opt-in(기본 꺼짐). 게스트 계정 없이 config.extraConfig 만 읽는다
   startHzSessionPoller, // Horizon 실시간 사용자(v2.525) — 적응형 타이머(기본 5분) + 재진입 가드 + 서버당 시한. opt-in(기본 꺼짐). 기존 horizon.json 자격증명을 재사용한다
   startCurUserConfigPull, // 〃 중앙→엣지 설정 pull(v2.520)
+  startOsScanPush,        // 실제 OS 5단계(v3.73) — 엣지 게스트 조회 결과 push(2분 확인 · 바뀐 것이 있거나 한 시간마다)
+  startOsScanConfigPull,  // 〃 중앙→엣지 게스트 조회 설정 pull(10분)
   // 파트 장애(v2.547) — 엣지는 로컬 스냅샷을 판정해 **장애만** 중앙에 push 하고,
   // 중앙은 직접 수집분 + 엣지 보고를 합쳐 전이(열림/변화/해소)를 계산해 DB 에 남기고 알린다.
   // 둘 다 opt-in/조건부이며(PARTFAULT_ENABLED · CENTRAL_URL) 왜 안 도는지 로그가 말한다.
@@ -836,7 +873,8 @@ const gracefulExit = (signal, { beforeExit } = {}) => {
   const done = (code) => {
     if (exiting) return;
     exiting = true;
-    closeCsvLogAsync(2000).catch(() => {}).finally(() => {
+    // v3.78: 데모용 보안 서비스 자식(있으면)도 함께 끝낸다 — SIGTERM 후 1.5초(DB 를 닫고 소켓을 치운다), 넘으면 SIGKILL. systemd 단위면 할 일 없음.
+    Promise.all([closeCsvLogAsync(2000).catch(() => {}), stopOssecService({ waitMs: 1500 }).catch(() => {})]).finally(() => {
       svcmonShutdown();
       // v2.964: Ping 연속 측정 — 진행 중이던 요약 창을 버리지 않고 쓴다(DB 가 열려 있으면 동기 쓰기).
       try { stopPingMonitor(); } catch (e) { console.warn(`[shutdown] Ping 모니터 정지 실패: ${e?.message || e}`); }
@@ -844,6 +882,8 @@ const gracefulExit = (signal, { beforeExit } = {}) => {
       try { stopFocusMonWorker(); stopFocusMon(); } catch (e) { console.warn(`[shutdown] 집중 모니터링 정지 실패: ${e?.message || e}`); }
       // v3.9.0: SSH 키 사용 기록 — 메모리에 모아 30초 뒤 쓰므로 종료 직전 남은 것을 쓴다(동기 · 작다).
       try { flushKeyUsage(); } catch (e) { console.warn(`[shutdown] 키 사용 기록 쓰기 실패: ${e?.message || e}`); }
+      // 2026-11-27(7회차 R7-1): 랙 가림 재료 — 파일 쓰기가 밀린 값(메모리에만 있다)을 쓴다. 조각마다 잠금을 1.5초까지 기다린다(유예 안쪽 · 못 쓰면 경고).
+      try { flushRackMaskOnExit(); } catch (e) { console.warn(`[shutdown] 랙 가림 재료 쓰기 실패: ${e?.message || e}`); }
       for (const h of exitHooks) { try { h(); } catch (e) { console.warn(`[shutdown] 종료 훅 실패: ${e?.message || e}`); } }
       process.exit(code);
     });

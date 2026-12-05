@@ -214,7 +214,9 @@ test('30 A · G — 파일을 못 읽음 503 은 서버 사유로 보인다(웹)
   assert.match(api, /const msg = \(unreadable \? data\.detail : ''\) \|\| data\?\.reason/);
   const sd = fs.readFileSync(path.join(WEB, 'components/serviceDownText.js'), 'utf8');
   // 132~135회차 묶음: 표지를 error 칸에 싣는 응답(사용 기록 집계 등)도 같은 판정을 타게 error 칸을 더했다(Chromium 검증 — '5분 후 재시도' 로 원인이 가려졌다).
-  assert.match(sd, /if \(status === 503 && b && typeof b === 'object' && \[b\.reason, b\.code, b\.error\]\.some/);
+  //   2026-12-01 랙 10회차 R10U-5: 판정을 `persistent503Body` 하나로 빼 화면 안내와 요청 재시도(api.js)가 함께 쓴다 — 같은 조건(503 · 본문 객체 · reason/code/error 칸)인지 함께 본다.
+  assert.match(sd, /if \(status === 503 && persistent503Body\(b\)\) return null;/);
+  assert.match(sd, /return !!b && typeof b === 'object' && \[b\.reason, b\.code, b\.error\]\.some/);
   const ck = fs.readFileSync(path.join(SRC, 'svcmon/checker.js'), 'utf8');
   assert.match(ck, /sock\.once\('timeout', \(\) => done\(resolved \? false : \{ why: '이름 해석 시간 초과' \}\)\);/);
 });

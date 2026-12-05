@@ -24,7 +24,8 @@ import * as db from '../db.js';
 import { createAuditRunner } from './runner.js';
 import { parseReady, readyState, splitRun, parseReport, parseDisks, summarize, evidenceKey, cleanLine } from './parse.js';
 import { programSha, wrapperSha, AUDIT_DEADLINE_MS, pathsFor, dirIssue, dirsToCheck, INSTALL_FAILS } from './bundle.js';
-import { installDir } from './settings.js'; // v3.17.0 설치 디렉터리
+import { installDir, installSettingsError } from './settings.js'; // v3.17.0 설치 디렉터리
+import { unreadableNote } from '../../util/registryCore.js';
 import { installExec, NODE_INSTALL_CONCURRENCY, INSTALL_CODES, INSTALL_TIMEOUT_MS } from './install.js'; // v3.17.0 자동 설치
 import { uninstallExec, UNINSTALL_CODES, UNINSTALL_KEEPS, UNINSTALL_ROLES, UNINSTALL_KEEPDIR } from './uninstall.js'; // v3.59.0 묶음 C ⑨ 제거
 import { unprepExec, UNPREP_CODES, UNPREP_FAILS, UNPREP_KEEPS } from './unprep.js'; // v3.59.0 묶음 C ⑨ 접속 준비 되돌리기
@@ -592,7 +593,7 @@ export function requestInstall(t, { by = '', pick = null, corpVcs = [], now = Da
   const st = load();
   sweep(now);
   const dir = installDir();
-  if (dir === null) return { ok: false, code: 'settings-unreadable', reason: '설치 디렉터리 설정을 읽지 못해 설치하지 않습니다 — 손상 보존본을 확인하세요.' };
+  if (dir === null) return { ok: false, code: 'settings-unreadable', reason: `설치 디렉터리 설정을 읽지 못해 설치하지 않습니다 — ${unreadableNote(installSettingsError(), { file: 'focusmon-audit-settings.json' })}.` };   // 조치는 오류 종류로(랙 17회차 F1)
   if (st.jobs.some((x) => x.tid === t.id)) return { ok: false, code: 'busy', reason: '이 서버는 이미 점검 · 확인 · 설치 작업이 진행 중이거나 차례를 기다리고 있습니다.' };
   // v3.54.0 ⑤: 같은 서버 = 같은 주소 + (machine 이 있으면) 같은 노드의 인벤토리 같은 VM · 같은 호스트 이름 — 넓게 잡는 쪽이 안전하다(자동 설치를 하지 않을 뿐)
   const same = sameMachinePeers(t, peers, machine);

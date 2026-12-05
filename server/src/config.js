@@ -6,6 +6,7 @@ import { reqTimeoutMs } from './util/envTimeout.js';   // v2.605 TIM2605-04: 요
 import { tlsModeFromEnv } from './security/tlsMode.js';
 import { fileMissing } from './util/fileMissing.js';   // 134회차: '정말 없는가'(ENOENT 만) — fs 만 쓰는 leaf
 import { safeLoadText } from './util/atomicWrite.js';   // v2.744(적대적 검토 VC 후속): 로드 오류 원문(JSON.parse 조각 = 파일 내용)을 콘솔에 찍지 않는다(무의존 leaf)   // 2026-10-09 S-02: 장비 TLS 검증 모드(무의존 leaf 모듈)
+import { resolveConfigDir } from './util/configDir.js';   // v3.78: 설정 폴더 계산 하나(보안 서비스도 이것만 불러온다)
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -68,7 +69,7 @@ const EDGE_CENTRAL_URL = (process.env.CENTRAL_URL || '').replace(/\/+$/, '');
  * dbLocation.js 를 import 하면 순환 참조가 되므로 여기서 파일을 직접 읽는다(기동 시 1회).
  */
 function readDbDir() {
-  const cfgDir = process.env.CONFIG_DIR || path.resolve(ROOT, 'config');
+  const cfgDir = resolveConfigDir();
   const file = path.join(cfgDir, 'db-location.json');
   try {
     const j = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -87,7 +88,7 @@ function readDbDir() {
 }
 const DB_DIR = readDbDir();
 /** DB 파일 경로 — 설정된 dbDir 이 있으면 그 아래, 없으면 CONFIG_DIR. */
-const dbFile = (name) => path.join(DB_DIR || process.env.CONFIG_DIR || path.resolve(ROOT, 'config'), name);
+const dbFile = (name) => path.join(DB_DIR || resolveConfigDir(), name);
 
 export const config = {
   port: Number(process.env.PORT) || 4000,
@@ -97,7 +98,7 @@ export const config = {
   // Where user config (vcenters.json / users.json / upgrade.json) is read/written.
   // Defaults to the app's server/config; set CONFIG_DIR (e.g. /etc/vmware-portal)
   // to keep it OUTSIDE the app dir so upgrades never touch it.
-  configDir: process.env.CONFIG_DIR || path.resolve(ROOT, 'config'),
+  configDir: resolveConfigDir(),
   // 설정된 DB 저장 디렉터리(null = configDir 사용). db-location.json 에서 읽는다(v2.379).
   dbDir: DB_DIR,
   // How often (ms) the collector refreshes the aggregated snapshot.
@@ -248,7 +249,7 @@ export const config = {
     // programs can read the current per-center IP inventory. In CONFIG_DIR so
     // upgrades preserve it. Override with IPAM_DB_PATH.
     dbPath: process.env.IPAM_DB_PATH ||
-      path.join(process.env.CONFIG_DIR || path.resolve(ROOT, 'config'), 'ipam.db'),
+      path.join(resolveConfigDir(), 'ipam.db'),
   },
   // v2.759 Veeam 스냅샷 이벤트 전용 DB — vCenter 이벤트 중 스냅샷 생성·제거만 31일 보관(카드 백업 수량·VM 화면을 즉시 계산).
   //   로그 DB(전 이벤트)를 요청마다 4열 LIKE 로 훑던 것을 대신한다. 엣지가 보낸 요약도 여기 보존해 재시작 직후에도 보인다.
@@ -281,7 +282,7 @@ export const config = {
     baseUrl: process.env.PACKAGE_BASE_URL ||
       'https://github.com/noainred/The.DVC/releases/download/downloads',
     dir: process.env.PACKAGE_DIR ||
-      path.join(process.env.CONFIG_DIR || path.resolve(ROOT, 'config'), 'packages'),
+      path.join(resolveConfigDir(), 'packages'),
   },
   collector: {
     // Distributed collection. Each datacenter runs this app as a "collector
@@ -371,6 +372,11 @@ export const config = {
     // 미지정이면 EDGE_ALL + 인벤토리 push 켜짐일 때만 on). 주기는 curuser 설정을 따른다.
     pushCurUser: process.env.AGENT_PUSH_CURUSER != null
       ? process.env.AGENT_PUSH_CURUSER !== 'false'
+      : (EDGE_ALL && process.env.AGENT_PUSH_INVENTORY !== 'false'),
+    // 실제 OS 게스트 조회(v3.73 · 실제 OS 5단계): site 위임 vCenter 의 게스트는 엣지가 로컬에서 조회하고(WAN 을 VM 수만큼 왕복하지 않게)
+    //   결과만 중앙에 push 한다. 위와 같은 기본 규칙(명시 env 최우선, 미지정이면 EDGE_ALL + 인벤토리 push 켜짐일 때만 on).
+    pushOsScan: process.env.AGENT_PUSH_OSSCAN != null
+      ? process.env.AGENT_PUSH_OSSCAN !== 'false'
       : (EDGE_ALL && process.env.AGENT_PUSH_INVENTORY !== 'false'),
   },
   auth: {
@@ -521,7 +527,7 @@ const vcFileMissing = fileMissing;
 export function loadVcenterConfig() {
   let readError = null;
   const candidates = [
-    path.join(process.env.CONFIG_DIR || path.resolve(ROOT, 'config'), 'vcenters.json'),
+    path.join(resolveConfigDir(), 'vcenters.json'),
     path.resolve(ROOT, 'config', 'vcenters.json'),           // legacy in-app location
     // 번들 템플릿은 명시적으로 켰을 때만(v2.444) — 기본은 '등록 없으면 빈 목록'.
     ...(EXAMPLE_FALLBACK ? [path.resolve(ROOT, 'config', 'vcenters.example.json')] : []),

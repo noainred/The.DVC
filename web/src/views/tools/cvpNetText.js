@@ -174,7 +174,7 @@ export function transitBasis(r, manyMacs) {
   if (r.basis === 'macs') return `이 포트가 배운 MAC ${numText(r.portMacs)}개 ≥ ${manyMacs} — 업링크로 추정`;
   return '—';
 }
-export const LOCATE_NOTE = 'MAC 은 스위치 **MAC 테이블**과 **CVP 위치(EndpointLocation)** 로, IP 와 이름은 **vCenter 인벤토리**의 VM · 호스트 MAC 으로 풉니다(스위치 ARP 표는 수집하지 않습니다). 답은 이웃이 스위치가 아닌 **가장자리 포트**이고, 스위치 사이 포트는 ‘지나는 곳’ 으로 따로 둡니다. 찾지 못함은 없다는 뜻이 아닙니다 — MAC 테이블을 읽은 장비 수를 함께 봅니다.';
+export const LOCATE_NOTE = 'MAC 은 스위치 **MAC 테이블**과 **CVP 위치(EndpointLocation)** 로, IP 와 이름은 **vCenter 인벤토리**의 VM · 호스트 MAC 으로 풉니다(위치 찾기는 스위치 ARP 표를 쓰지 않습니다 — 경로 추적만 씁니다). 관리자 계정이 아니면 찾은 MAC 은 가립니다(경로 추적과 같은 규칙). 답은 이웃이 스위치가 아닌 **가장자리 포트**이고, 스위치 사이 포트는 ‘지나는 곳’ 으로 따로 둡니다. 찾지 못함은 없다는 뜻이 아닙니다 — MAC 테이블을 읽은 장비 수를 함께 봅니다.';
 
 /* ── ⑬ 작업 전후 비교 ──────────────────────────────────────────────────────────────────────────────────── */
 export const CHANGE_KIND = Object.freeze({ device: '장비', port: '포트', bgp: 'BGP', xcvr: '트랜시버', lldp: 'LLDP 이웃' });
@@ -200,10 +200,10 @@ export const bytesText = (n) => { const v = numOrNull(n); return v == null ? '�
 
 /* ── 탭 묶음(v3.38 — 시안 §2 '네 묶음') ─────────────────────────────────────────────────────────────────── */
 export const TAB_GROUPS = Object.freeze([
-  { name: '현황', tabs: [['overview', 'Overview'], ['devices', '장비'], ['models', '모델'], ['traffic', '트래픽'], ['power', '전력'], ['events', '이벤트']] },
+  { name: '현황', tabs: [['overview', 'Overview'], ['devices', '장비'], ['models', '모델'], ['traffic', '트래픽'], ['flow', '흐름 분석'], ['power', '전력'], ['events', '이벤트']] },   // v3.62 ⑪ 흐름 분석
   { name: '포트 · 링크', tabs: [['intf', '인터페이스 세부 정보'], ['portmap', '포트 구성도'], ['ports', '포트 사용량'], ['optics', '광신호'], ['linkq', '링크 품질'], ['redundancy', '이중화']] },
-  { name: '연결', tabs: [['topology', '토폴로지'], ['locate', '위치 찾기']] },
-  { name: '변경 · 준수', tabs: [['compare', '작업 전후 비교'], ['compliance', '버전 준수']] },
+  { name: '연결', tabs: [['topology', '토폴로지'], ['locate', '위치 찾기'], ['path', '경로 추적']] },   // v3.62 ⑭ 경로 추적
+  { name: '변경 · 준수', tabs: [['compare', '작업 전후 비교'], ['cfgbak', '설정 백업'], ['compliance', '버전 준수']] },   // v3.60 설정 백업(관리자 전용)
   { name: '', tabs: [['settings', 'CVP 설정']] },
 ]);
 export const TAB_KEYS = Object.freeze(TAB_GROUPS.flatMap((g) => g.tabs.map((t) => t[0])));

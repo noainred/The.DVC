@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  fetchJson, postJson, putJson, delJson, postBinary, fetchBlob, downloadFile, postDownload,
+  fetchJson, postJson, putJson, delJson, postBinary, fetchBlob, downloadFile, postDownload, sendJsonStatus,
   getToken, setToken, setUnauthorizedHandler, setCurrentUser, TOKEN_KEY,
 } from './api.js';
 import { _resetPerfClient } from './perfClient.js';
@@ -108,6 +108,7 @@ describe('A1 — 늦게 온 401 은 그 요청의 토큰이 지금 토큰일 때
       () => fetchBlob('/x'),
       () => downloadFile('/x'),
       () => postDownload('/x', {}),
+      () => sendJsonStatus('/x', 'PUT', { a: 1 }),   // v3.77.0 보류 쓰기(상태를 버리지 않는 변경 — 재반증 r3770j)
     ];
     for (const run of runs) {
       const calls = deferredFetch();
@@ -125,10 +126,10 @@ describe('A1 — 늦게 온 401 은 그 요청의 토큰이 지금 토큰일 때
   it('소스: 401 처리는 expireSession 하나 — 헬퍼마다 토큰을 직접 지우지 않는다(폴링 pollFetch 포함)', () => {
     const src = stripComments(read('api.js'));
     expect(src.match(/setToken\(null\)/g)?.length).toBe(1);
-    expect(src.match(/res\.status === 401\) \{ expireSession\(sent\);/g)?.length).toBe(8);
+    expect(src.match(/res\.status === 401\) \{ expireSession\(sent\);/g)?.length).toBe(9);
     expect(/res\.status === 401\) \{ setToken\(null\)/.test(src)).toBe(false);
-    // 보낸 토큰을 적는 자리도 8곳(fetchJson · postJson · sendJson · postBinary · fetchBlob · downloadFile · postDownload · pollFetch)
-    expect(src.match(/, sent\)/g)?.length).toBe(8);
+    // 보낸 토큰을 적는 자리도 9곳(fetchJson · postJson · sendJson · sendJsonStatus(v3.77.0) · postBinary · fetchBlob · downloadFile · postDownload · pollFetch)
+    expect(src.match(/, sent\)/g)?.length).toBe(9);
   });
 });
 

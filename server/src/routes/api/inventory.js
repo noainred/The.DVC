@@ -17,10 +17,16 @@ import { isPagedRequest, prepareVmPage, buildVmPage } from '../../inventory/vmPa
 import { parseVmFacets, passGpu, filterVmsByFacets, vmDistribution, VM_FACET_KEYS } from '../../inventory/vmDist.js'; // v2.746(VM 상세 C안)
 import { parseSignalQuery, filterVmsBySignal, signalCounts, signalContext, vmSignalsOf } from '../../inventory/vmSignals.js'; // v2.909 가상화 서버 허브
 import { vmTotals } from '../../inventory/vmTotals.js';
+import { buildOsActual, pickMemoFor } from '../../inventory/osActual.js';   // v3.71 실제 OS 4단계 — Summary 실제 설치 OS 합계
+import { osLatestBatch } from '../../inventory/osRecorder.js';   // 〃 — 살아 있는 보고가 없거나 확실하지 않을 때 저장소 기준점(osRowKeyOf 규칙)
+import { guestOsOf } from '../../inventory/osStore.js';   // v3.73 실제 OS 5단계 — Tools 로 확인되지 않은 VM 의 보완 출처(게스트 조회 결과)
 import { vmByVcenter } from '../../inventory/vmByVcenter.js';
-import { loadVmHygieneSettings } from '../../vmhygiene/settings.js';
+import { loadVmHygieneSettings, vmHygieneJudgeRev } from '../../vmhygiene/settings.js';
 import { vmInsightOf } from '../../inventory/vmInsight.js'; // v3.21.0 VM 탭 '분석' 보기
 import { createYielder } from '../../util/timeSlice.js';
+import { codeOf503 } from '../../util/persistent503.js';
+import { isAdminReq } from '../../auth/addressMask.js';   // v3.65 NIC MAC 가림 판본
+import { maskHostNicMacs, maskVmNicMacs } from '../../inventory/nicMacMask.js';
 
 /**
  * 인벤토리 조회 권한 게이트(v2.536 — 인증·인가 전수 감사).
@@ -151,10 +157,11 @@ function matchVmsFacet(snap, q, user, sel, { sort = null, signal = null, ctx = n
   return { pre: pre.vms, gpuCounts: pre.gpuCounts, kpiVms, items: filterVmsBySignal(filterVmsByFacets(kpiVms, sel), signal, ctx) };
 }
 
-/** v2.909: 신호 판정 문맥 — 'VM 구성 점검' 설정(스냅샷 기준 일수·예외). 캐시 키에는 설정 개정(rev)을 넣는다(설정을 바꾸면 다음 요청부터 새 판정). */
+/** v2.909: 신호 판정 문맥 — 'VM 구성 점검' 설정(스냅샷 기준 일수·예외 · 보류). 캐시 키에는 판정 개정(설정 rev + 보류 세대)을 넣는다(설정 · 보류를 바꾸면 다음 요청부터 새 판정 —
+ *   재반증 r3770q: rev 만이면 보류를 바꾼 뒤 TTL 동안 ‘오래된 스냅샷’ 신호가 옛 판정). */
 function vmSignalCtx() {
   const s = loadVmHygieneSettings();
-  return { ctx: signalContext(s, Date.now()), rev: s?.rev ?? '-' };
+  return { ctx: signalContext(s, Date.now()), rev: vmHygieneJudgeRev(s) };
 }
 
 export function registerInventory(api) {
@@ -357,6 +364,24 @@ api.get('/summary', (req, res) => memoJson(req, res, 'summary', (snap) => {
   // 계정의 전체 요약이 범위 제한 계정에 캐시로 새어 나간다(상시 폴링 경로 — 실제 유출). extraKey 필수.
 }, { extraKey: scopeKey(req.user, store.get()) }));
 
+// v3.71(실제 OS 4단계 — 시안 docs/design/real-os/Main.dc.html · 컨펌 2026-12-01): Summary 'OS 종류 · 버전별 vCPU · 메모리 · 디스크 합계' 의 **실제 설치 OS** 기준.
+//   범위는 /summary 와 같은 applyFilters(사용자 scope 를 요청 필터보다 먼저) · 응답 캐시는 범위 서명 열쇠(extraKey — 범위 계정에 전 법인 합계가 새지 않게).
+//   판정은 한 벌(inventory/osActual.js 머리 주석 — 판정 코어 · 지원 상태 · 보고 없음 사유는 점검 카드와 같은 함수). 쿼리 power(all/on/off) · kind(all/vm/template) · nature(all/general/special).
+api.get('/summary/os-actual', (req, res) => memoJson(req, res, 'summary-os-actual', (snap) => {
+  const vcenters = applyFilters(snap.vcenters.map((v) => ({ ...v, vcenterId: v.id })), req.query, snap, ['name'], req.user);
+  const vcIds = new Set(vcenters.map((v) => v.id));
+  const vms = snap.vms.filter((v) => vcIds.has(v.vcenterId));
+  // 함대 최신 마이너는 사용자 범위 전체로(요청 필터 전 — VM 목록 /tools/guest-os/actual-vms 와 같은 집합 · v3.71 반증 B)
+  const allowed = scopedVcenterIds(req.user, snap);
+  const fleetVcenters = allowed ? snap.vcenters.filter((v) => allowed.has(v.id)) : snap.vcenters;
+  const fleetVms = allowed ? snap.vms.filter((v) => allowed.has(v.vcenterId)) : snap.vms;
+  const latestOf = osLatestBatch();
+  const out = buildOsActual(vms, vcenters, { latestOf, guestOf: guestOsOf, memo: pickMemoFor(snap), power: req.query.power, kind: req.query.kind, nature: req.query.nature, fleetVms, fleetVcenters });
+  // 저장소(os-inventory.db)를 지금 못 여는 중 — 기준점에 기대던 VM 이 '확인 안 됨' 으로 옮겨 간다. 조용히 옮기지 않고 응답에 표지(반증 3회차)
+  //   이 응답은 ETag · 304 로 가리지 않는다(__noStore — ETag 는 열쇠 해시라 회복 뒤에도 같은 스냅샷 동안 표지가 남았다 · 반증 4회차)
+  return latestOf ? out : { ...out, storeUnavailable: true, __noStore: true };
+}, { extraKey: scopeKey(req.user, store.get()) }));
+
 // 인벤토리 목록 5종(/hosts /vms /datastores /networks /alarms)은 상시 폴링 경로라 memoJson 으로
 // 감싼다(v2.342 성능 1차): ① 같은 스냅샷+같은 쿼리는 계산 1회(single-flight — N명이 같은 화면을
 // 폴링해도 필터·정렬·합계가 1번만 돈다) ② sendCached 의 키 기반 ETag 로 무변동 폴은 본문
@@ -408,9 +433,11 @@ api.get('/hosts', invHosts, (req, res) => memoJson(req, res, 'inv:hosts', (snap)
     powerKw: Math.round(sm((h) => h.powerWatts) / 100) / 10,
     esxiVersions: Object.entries(verMap).map(([version, count]) => ({ version, count })).sort((a, b) => b.count - a.count),
   };
-  return { total: hosts.length, items: hosts, summary };
+  // v3.65(사용자 2026-12-02 "그 세 곳도 MAC 가려줘"): 비관리자 판본은 물리 NIC MAC 을 싣지 않는다(판정 inventory/nicMacMask.js 하나 — 캐시 열쇠에 판본)
+  const macAdmin = isAdminReq(req);
+  return { total: hosts.length, items: macAdmin ? hosts : hosts.map(maskHostNicMacs), summary, ...(macAdmin ? {} : { macHidden: true }) };
   // v3.20.0: 고른 법인 목록(정규화)도 키에 — URL 이 이미 다르지만 '범위 · 고른 법인' 을 키에서 바로 읽게 한다.
-}, { extraKey: `${scopeKey(req.user, store.get())}|${vcenterPickKey(req.query, store.get())}` }));
+}, { extraKey: `${scopeKey(req.user, store.get())}|${vcenterPickKey(req.query, store.get())}|mac${isAdminReq(req) ? 'a' : 'h'}` }));
 
 /** 요청의 원문 쿼리 문자열('?' 뒤) — 없으면 ''. 정규화기를 거치기 전 모양을 보기 위한 것이다. */
 function rawQueryOf(req) {
@@ -437,6 +464,10 @@ api.get('/vms', invVms, (req, res) => {
   if (!sp.ok) return res.status(400).json({ ok: false, error: 'bad-facet', reason: 'bad-facet', field: sp.field });
   const useSig = !!(sp.signal || sp.want);
   const sig = useSig ? vmSignalCtx() : { ctx: null, rev: '' };
+  // 재반증 r3770s G1 · r3770t E1: 판정 개정은 세대 조각(genKey)에 — 신호를 쓰는 요청만 판정에 기대므로 캐시 이름을 나눈다('inv:vms-sig').
+  //   한 이름에 두면 조각이 다른 두 꼴이 서로의 칸을 세대 축출로 지우고(r3770s), 같은 조각을 주면 판정과 무관한 신호 없는 요청이
+  //   보류를 쓸 때마다 다시 계산하며 보류 파일 stat · 설정 로드에 묶인다(r3770t — VM 5,850대 11~16ms). 이름이 다르면 칸 묶음도 따로다(snapCache).
+  const memoName = useSig ? 'inv:vms-sig' : 'inv:vms';
   const paged = isPagedRequest(req.query);
   if (paged) {
     const snapNow = store.get();
@@ -445,7 +476,7 @@ api.get('/vms', invVms, (req, res) => {
     if (!chk.ok) return res.status(chk.status).json({ ok: false, error: chk.code, reason: chk.code, ...(chk.why ? { why: chk.why } : {}) });
   }
   const wantDist = req.query.dist === '1' || req.query.dist === 'true';
-  return memoJson(req, res, 'inv:vms', (snap) => {
+  return memoJson(req, res, memoName, (snap) => {
   const q = req.query;
   // 페이지 순회는 vmPaging 이 전순서(정렬 값 → VM id)로 정렬한다 — 예전 정렬(동률은 스냅샷 순서)은 경계에서 누락·중복이 난다.
   const matched = matchVmsFacet(snap, q, req.user, sel, { sort: q.sortBy && !paged ? (arr) => sortBy(arr, q.sortBy, q.order) : null, signal: sp.signal, ctx: sig.ctx });
@@ -457,7 +488,10 @@ api.get('/vms', invVms, (req, res) => {
   if (sp.want) extra.signalCounts = { ...signalCounts(vms, sig.ctx), snapAgeDays: sig.ctx?.hygiene?.snapAgeDays ?? null };
   if (sp.signal) extra.signal = sp.signal;
   // 항목별 신호는 signals=1 일 때만(페이지 항목만 — 많아야 limit 개). 원본 스냅샷 객체는 바꾸지 않는다.
-  const withSig = (arr) => (sp.want ? arr.map((v) => ({ ...v, signals: vmSignalsOf(v, sig.ctx) })) : arr);
+  // v3.65(사용자 2026-12-02 "그 세 곳도 MAC 가려줘"): 비관리자 판본은 vNIC · 게스트 NIC MAC 을 싣지 않는다(판정 inventory/nicMacMask.js 하나 — 캐시 열쇠에 판본)
+  const macAdmin = isAdminReq(req);
+  const withSig = (arr) => { const a = macAdmin ? arr : arr.map(maskVmNicMacs); return sp.want ? a.map((v) => ({ ...v, signals: vmSignalsOf(v, sig.ctx) })) : a; };
+  if (!macAdmin) extra.macHidden = true;
   const limit = Math.max(1, Math.min(Number(q.limit) || 500, 5000)); // Math.max(1,…): 음수 limit 이 slice(0,-n)로 뒤에서 잘리는 것 방지
 
   // Aggregate over ALL matched VMs (not just the page) so the UI can show the
@@ -474,7 +508,7 @@ api.get('/vms', invVms, (req, res) => {
   const items = list.slice(0, limit);
   // 예전 응답에는 이어 받는 방법이 없다(nextCursor:null) — 나머지는 paged=1 로 다시 요청한다.
   return { total: list.length, items: withSig(items), totals, returned: items.length, hasMore: list.length > items.length, nextCursor: null, snapshotAt, ...extra };
-}, { extraKey: `${scopeKey(req.user, store.get())}|${vcenterPickKey(req.query, store.get())}${useSig ? `|h${sig.rev}` : ''}` });
+}, { genKey: useSig ? `h${sig.rev}` : '', extraKey: `${scopeKey(req.user, store.get())}|${vcenterPickKey(req.query, store.get())}|mac${isAdminReq(req) ? 'a' : 'h'}` });
 });
 
 // v2.909(가상화 서버 허브 · 시안 ③): 법인(vCenter)별 VM 집계. /vms 와 같은 범위·필터(matchVms — 패널·GPU·신호 선택은 빼고).
@@ -497,7 +531,7 @@ api.get('/vms/by-vcenter', invVms, (req, res) => {
     const narrowed = !!(req.query.q || req.query.powerState || req.query.os || req.query.host || req.query.toolsStatus);
     const r = vmByVcenter({ vcenters, vms, ctx: sig.ctx, dropEmpty: narrowed });
     return { ok: true, ...r, snapAgeDays: sig.ctx?.hygiene?.snapAgeDays ?? null, snapshotAt: snap.generatedAt ?? null, initial: snap.initial === true };
-  }, { ttlMs: 30_000, extraKey: `${scopeKey(req.user, store.get())}|${vcenterPickKey(req.query, store.get())}|h${sig.rev}` });
+  }, { ttlMs: 30_000, genKey: `h${sig.rev}`, extraKey: `${scopeKey(req.user, store.get())}|${vcenterPickKey(req.query, store.get())}` });
 });
 
 // v3.21.0 VM 탭 '분석' 보기(설계 docs/design/vm-insight · 집계 inventory/vmInsight.js) — 법인(vCenter)마다 한 줄 + 법인마다 상위 N.
@@ -516,7 +550,7 @@ api.get('/vms/insight', invVms, (req, res) => {
     const vms = (snap.vms || []).filter((v) => v && (!allowed || allowed.has(v.vcenterId)) && (!regionIds || regionIds.has(v.vcenterId)));
     const r = await vmInsightOf({ vcenters, vms, ctx: sig.ctx, unlisted: !region, yielder: createYielder(15) });
     return { ok: true, generatedAt: snap.generatedAt ?? null, initial: snap.initial === true, region, ...r };
-  }, { ttlMs: 30_000, extraKey: `${scopeKey(req.user, store.get())}|h${sig.rev}` });
+  }, { ttlMs: 30_000, genKey: `h${sig.rev}`, extraKey: scopeKey(req.user, store.get()) });
 });
 
 // VM 단건 조회 — 이름/IP/호스트명으로 스냅샷에서 찾아 상세 팝업에 쓴다(모든 화면 공용).
@@ -579,7 +613,7 @@ api.get('/platform/summary', (req, res) => {
     const vms = canVms ? (snap.vms || []).filter((v) => ids.has(v.vcenterId)) : null;
     const r = platformSummaryOf({ vcenters, hosts, vms, ctx: sig.ctx, readable: usageReadable, staleOf: siteInventoryStale, pick });
     return { ok: true, ...r, generatedAt: snap.generatedAt ?? null, initial: snap.initial === true, snapAgeDays: sig.ctx?.hygiene?.snapAgeDays ?? null };
-  }, { ttlMs: 30_000, extraKey: `${scopeKey(req.user, store.get())}|${vcenterPickKey(req.query, store.get())}|h${sig.rev}|p${canHosts ? 1 : 0}${canVms ? 1 : 0}` });
+  }, { ttlMs: 30_000, genKey: `h${sig.rev}`, extraKey: `${scopeKey(req.user, store.get())}|${vcenterPickKey(req.query, store.get())}|p${canHosts ? 1 : 0}${canVms ? 1 : 0}` });
 });
 
 api.get('/datastores', invDs, (req, res) => memoJson(req, res, 'inv:datastores', (snap) => {
@@ -601,7 +635,7 @@ api.get('/datastores/:id/browse', invDs, async (req, res) => {
   } catch (e) {
     // v2.742(감사 VC-03): 비활성·점검중·엣지 위임·인증 정지로 로그인하지 않았으면 409 + 사유(502 는 웹이 재시도한다).
     if (e.status === 409) return res.status(409).json({ error: e.message, ...onDemandErrorFields(e) });
-    res.status(e.status === 404 ? 404 : 502).json({ error: e.message });
+    res.status(e.status === 404 ? 404 : e.status === 503 ? 503 : 502).json({ error: e.message, ...codeOf503(e) });   // 503(못 읽음 등)은 503 그대로 — 표지(code)가 지속 머리를 단다(랙 17회차 F3 · 지금 생산자는 503 을 던지지 않는다)
   }
 });
 

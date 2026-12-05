@@ -22,6 +22,7 @@ import { demoSpath } from '../../mock/demo/storpath.js';
 import { numOrNull } from '../../util/numOrNull.js';
 import { rateOf, esxiBpsOf, flowRatesOf, staleMsOf } from '../../sanswitch/flowView.js';
 import { cmpVersion } from '../../util/cmpVersion.js';
+import { codeOf503 } from '../../util/persistent503.js';
 import { textFields } from '../../util/coercionTrap.js';   // 163회차: 본문 값이 객체 · 배열이면 String()/Number()/.trim() 이 던져 500 이었다 — 400
 
 const gate = [requirePerm('tools'), requireRole('admin'), fullReadWriteScopeOnlyWith('SAN 플로우 모니터(스위치 설정 변경)는 조회 · 쓰기 모두 전체 범위(vCenter 제한 없는) 관리자만 쓸 수 있습니다.')];
@@ -138,13 +139,80 @@ function maskJob(j, mask) {
     result: j.result ? { ...j.result, ...(j.result.reason ? { reason: mask(j.result.reason) } : {}), outputs: (j.result.outputs || []).map((o) => ({ ...o, out: mask(o.out) })) } : null };
 }
 
+/**
+ * v3.75.0 데모(mock) 플로우 — 그전에는 데모 설치본의 SAN 플로우 모니터가 '아직 플로우가 없습니다' 로 비었다(만들기는 관리자 OTP 작업이라 데모 계정은 누를 수 없다).
+ * 플로우 기록이 **하나도 없을 때 한 번**, 데모 스위치(mock-san- · 중앙 직접 · Fabric Vision 있음) 몇 대에 사람이 누르는 것과 **같은 길**을 돌린다:
+ * 권한 점검(check) → 만들기 판정(planCreate — 귀속 엔진이 찾은 로그인 HBA · zone 안 타깃만) → 만들기(create) → 카운터 다시 읽기(show).
+ * 스위치 출력은 flowJobs 의 데모 출력(접속 0). 아직 스냅샷이 없으면 다음 기회(화면 조회 · 기동 뒤 예약)에 다시 본다.
+ */
+export const DEMO_FLOW_USER = 'demo-seed';
+let _demoFlowSeed = null; let _demoFlowDone = false;
+const waitFlowJob = async (id, ms = 120_000) => {
+  const end = Date.now() + ms;
+  while (Date.now() < end) { if (getFlowJob(id)?.status === 'done') return true; await new Promise((r) => setTimeout(r, 100)); }
+  return false;
+};
+export function seedDemoFlows({ maxSwitches = 3, hostsPerSwitch = 2, targetsPerHost = 2 } = {}) {
+  if (!isMockMode() || _demoFlowDone) return Promise.resolve({ skipped: _demoFlowDone ? 'done' : 'not-mock' });
+  if (_demoFlowSeed) return _demoFlowSeed;
+  _demoFlowSeed = (async () => {
+    if (listFlows({ includeDeleted: true }).length) { _demoFlowDone = true; return { skipped: 'flows-exist' }; }
+    const rows = await devicesWithSnap();
+    const withSnap = rows.filter((x) => x.s);
+    const picks = withSnap.filter(({ d, s }) => String(d.id).startsWith('mock-san-') && !String(d.agent || '').trim() && fabricVisionOf(s).state !== 'no')
+      .sort((a, b) => String(a.d.name || a.d.id).localeCompare(String(b.d.name || b.d.id)));
+    if (!picks.length) return { waiting: 'no-snapshot' };
+    const fabrics = buildFabrics(withSnap.map((x) => ({ ...x.s, name: x.d.name || x.s.name, datacenterId: x.d.datacenterId || '' })));
+    const snap = store.get();
+    const out = { switches: 0, flows: 0 };
+    // 스위치는 코어가 아닌 것(호스트가 붙는 엣지 스위치) 중 법인이 다른 것부터 — 화면에 여러 법인이 보이게.
+    const seenCorp = new Set();
+    for (const { d } of picks) {
+      if (out.switches >= maxSwitches) break;
+      if (seenCorp.has(d.datacenterId)) continue;
+      const dev = getDeviceWithSecret(d.id);
+      if (!dev) continue;
+      const hosts = (snap.hosts || []).filter((h) => attributeHost(h, fabrics, {}).hbas.some((x) => x.status === 'logged-in' && x.switch?.deviceId === dev.id && x.port && x.wwn))
+        .sort((a, b) => String(a.name).localeCompare(String(b.name))).slice(0, hostsPerSwitch);
+      if (!hosts.length) continue;
+      const ck = startFlowJob({ device: dev, action: 'check', user: DEMO_FLOW_USER });
+      if (ck.issue || !(await waitFlowJob(ck.id)) || !flowChecks()[dev.id]?.ok) continue;
+      seenCorp.add(d.datacenterId); out.switches += 1;
+      for (const h of hosts) {
+        const row = attributeHost(h, fabrics, {}).hbas.find((x) => x.status === 'logged-in' && x.switch?.deviceId === dev.id && x.port && x.wwn);
+        const targets = (row?.targets || []).flatMap((t) => t.wwns).filter((w) => WWN_RE.test(w)).slice(0, targetsPerHost);
+        if (!row || !targets.length) continue;
+        const p = await planCreate({ deviceId: dev.id, hostId: h.id, hba: row.hba, targets });
+        if (p.status) continue;
+        const cr = startFlowJob({ device: p.dev, action: 'create', flows: p.flows, user: DEMO_FLOW_USER });
+        if (cr.issue || !(await waitFlowJob(cr.id))) continue;
+        out.flows += p.flows.length;
+      }
+      // 카운터를 한 번 더 읽는다 — 속도는 두 번 읽은 카운터의 차이(flowView.rateOf)라 만들기 직후 한 번만으로는 비어 있다.
+      await new Promise((r) => setTimeout(r, 1_500));
+      const sh = startFlowJob({ device: dev, action: 'show', user: DEMO_FLOW_USER });
+      if (!sh.issue) await waitFlowJob(sh.id);
+    }
+    if (!out.switches) return { waiting: 'no-candidate' };
+    _demoFlowDone = true;
+    console.log(`[mock] SAN 플로우 데모: 스위치 ${out.switches}대 · 플로우 ${out.flows}개(사람이 누르는 것과 같은 점검 → 만들기 → 읽기 · 접속 0)`);
+    return out;
+  })().catch((e) => ({ error: String(e?.message || e).slice(0, 200) })).finally(() => { _demoFlowSeed = null; });
+  return _demoFlowSeed;
+}
+/** 시험 전용. */
+export function _resetDemoFlowsForTest() { _demoFlowSeed = null; _demoFlowDone = false; }
+
 export function registerSanFlow(api) {
   startFlowShowTimer((id) => getDeviceWithSecret(id), { canDelegate: (agent, action) => flowEdgeIssue(agent, undefined, action), stoppedOf: edgeAuthStopOf });
+  // 데모: SAN 데모 시드(SAN 폴러 25초 뒤 첫 주기) · 첫 스냅샷이 생긴 뒤에 한 번 — 화면 조회도 비어 있으면 다시 부른다(아래).
+  if (isMockMode()) setTimeout(() => { seedDemoFlows().catch(() => {}); }, 120_000).unref?.();
 
   api.get('/tools/san-flow', ...gate, async (_req, res) => {
     const rows = await devicesWithSnap();
     const checks = flowChecks();
     const flows = listFlows();
+    if (isMockMode() && !flows.length) seedDemoFlows().catch(() => {});   // 데모: 기록이 비면 한 번(기다리지 않는다 — 다음 조회에 보인다)
     const mask = maskerOf();
     const snap = store.get();
     const hostById = new Map((snap.hosts || []).map((h) => [h.id, h]));
@@ -227,7 +295,7 @@ export function registerSanFlow(api) {
   /** 미리보기 — 만들기와 같은 판정(planCreate) · 같은 명령 조립(buildFlowCommands). 스위치를 건드리지 않는다(OTP 없이 · 감사 줄 없음). */
   api.post('/tools/san-flow/preview', ...gate, async (req, res) => {
     const p = await planCreate(req.body || {});
-    if (p.status) return res.status(p.status).json({ ok: false, reason: p.reason });
+    if (p.status) return res.status(p.status).json({ ok: false, reason: p.reason, ...codeOf503(p) });
     const built = buildFlowCommands('create', p.flows);
     if (built.issue) return res.status(400).json({ ok: false, reason: built.issue });
     res.set('Cache-Control', 'no-store').json({ ok: true, flows: p.flows.map(flowOut), cmds: built.cmds.map((c) => `${vfPrefixOf(p.dev)}${c}`),   // 58회차 F2: 실제로 보낼 글자(VF 접두 포함)
@@ -237,7 +305,7 @@ export function registerSanFlow(api) {
   /** 만들기 — 호스트 HBA 하나 · 그 zone 안 타깃 1~8개 → 타깃마다 모니터 플로우 하나. OTP 재인증. */
   api.post('/tools/san-flow/create', ...gate, reauth, async (req, res) => {
     const p = await planCreate(req.body || {});
-    if (p.status) return res.status(p.status).json({ ok: false, reason: p.reason });
+    if (p.status) return res.status(p.status).json({ ok: false, reason: p.reason, ...codeOf503(p) });
     const r = start(req, p.dev, 'create', p.flows);
     if (r.issue) return res.status(409).json({ ok: false, reason: r.issue });
     res.locals.auditDetail = `SAN 플로우 만들기 · ${p.dev.name || p.dev.id} · ${p.flows.map((f) => f.name).join(', ')} · ${p.h.name} ${p.row.hba}`;

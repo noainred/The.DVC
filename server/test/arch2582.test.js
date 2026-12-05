@@ -104,6 +104,7 @@ test('ARCH-1 스윕 — configDir JSON 을 읽고 원자 쓰기로 저장하는 
     // 'metrics/vmperfDb.js', 'vmseries/db.js' — v2.681 R2B-03 에 preserveCorrupt 를 받았다(_index.json 은 파일만으로 재구축 불가). 스윕 대상.
     'sanswitch/perfPush.js', 'sanswitch/store.js',        // push 커서·스냅샷 캐시
     'cvp/push.js',                                        // v2.608 CVP push 커서 — 잃으면 처음부터 다시 보내고 중앙이 UNIQUE 로 중복을 거른다
+    'cvp/cfgbak/worker.js',                               // v3.60 설정 백업 실행 기록(오늘 받았는가 · 메일 보낸 날) — 잃으면 오늘 한 번 더 받는다(같은 판은 저장소가 접는다)
     'isidu/push.js',                                      // v2.736 아이실론 디렉터리 사용량 push 커서 — 잃으면 다시 보내고 중앙이 (대상, 시각) 중복을 거른다
     'idrac/scanLog.js', 'net/captureHistory.js',          // 이력 링버퍼(캐시 성격 — v2.516 활동 로그와 같은 판단)
     'auth/sessions.js',                                   // 세션 — 손상이면 재로그인(v2.580 판단)
@@ -192,7 +193,8 @@ test('ARCH-4 스윕 — setTimeout 디바운스로 파일을 쓰는 모듈은 re
   // 자체 exit/시그널 훅은 index.js 와 레지스트리 밖에 없다
   for (const f of walk(SRC)) {
     const rel = path.relative(SRC, f);
-    if (rel === 'index.js' || rel === 'util/exitFlush.js' || rel.startsWith('rma/') || rel.startsWith('ipam/scanWorker') || rel.startsWith('svcmon/worker')) continue;
+    // ossec/service/main.js — v3.78 보안 서비스 **별도 프로세스** 진입점(rma/agent 와 같은 성격 — 포탈의 종료 레지스트리 밖에서 자기 소켓 · DB 를 닫는다)
+    if (rel === 'index.js' || rel === 'util/exitFlush.js' || rel.startsWith('rma/') || rel.startsWith('ipam/scanWorker') || rel.startsWith('svcmon/worker') || rel === 'ossec/service/main.js') continue;
     const s = code(rel);
     assert.ok(!/process\.(once|on)\('(exit|SIGTERM|SIGINT|beforeExit)'/.test(s), `${rel}: 자체 종료 훅 대신 registerExitFlush 를 쓸 것`);
   }

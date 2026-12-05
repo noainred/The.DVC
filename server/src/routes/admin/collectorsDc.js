@@ -32,11 +32,14 @@ import { fetchNo503Retry } from '../../util/postNo503Retry.js'; // v2.744(회귀
 import { withOutboundTag } from '../../util/outboundStats.js'; // v2.611 LEFT2611-08: 같은 주소 엣지를 기록에서 나눈다
 // v2.605(감사 LEFT2605-01 형제): 엣지 응답은 상한까지만 읽는다 — 비밀번호 변경·오류 본문은 작고, export 는 인벤토리 전량이라 큰 상한.
 import { readJsonCapped, EDGE_EXPORT_MAX_BYTES } from '../../util/readCapped.js';
+import { codeOf503 } from '../../util/persistent503.js';
 const EDGE_SMALL_MAX_BYTES = 256 * 1024;
 import { resolveBundleBytes, lastBundleReject } from '../../upgrade/bundleSource.js';
 import { upgradeManager } from '../../upgrade/manager.js';
 import { adminOnly, ensureCollectorDatacenter, requireSettingsOwner, fullScopeOnlyWith, fullReadWriteScopeOnlyWith, remoteServersResolved, hostVcByTag } from './shared.js';
 import { textFields } from '../../util/coercionTrap.js';   // 163회차: 본문 값이 객체 · 배열이면 String()/Number()/.trim() 이 던져 500 이었다 — 400
+import { isAdminReq } from '../../auth/addressMask.js';   // v3.65 NIC MAC 가림 판본
+import { maskNicList } from '../../inventory/nicMacMask.js';
 // v2.643: CSV·텍스트 가져오기/내보내기는 관리자 이상 + 'data.csv' 권한(super_admin 항상, admin 은 권한 설정에서 끌 수 있다).
 const csvPerm = requirePerm('data.csv');
 // v2.611 AUTHZ2611: 전 법인 등록부·동작은 전체 범위 계정만(v2.607 fleetWideOnly 의 형제 등록부).
@@ -259,9 +262,9 @@ adminRouter.put('/collectors/:id/datacenter', adminOnly, fullReadWriteScopeOnlyW
   const dc = b.datacenterId;
   let valid = new Set();
   try { valid = new Set((listDatacenters() || []).map((d) => String(d.id))); } catch { valid = new Set(); }
-  if (dc.trim() && !valid.size) return res.status(503).json({ ok: false, reason: '법인(DataCenter) 목록이 비어 있거나 읽지 못했습니다 — 설정 › DataCenter(법인)를 먼저 확인하세요.' });
+  if (dc.trim() && !valid.size) return res.status(503).json({ ok: false, code: 'datacentersUnreadable', reason: '법인(DataCenter) 목록이 비어 있거나 읽지 못했습니다 — 설정 › DataCenter(법인)를 먼저 확인하세요.' });
   const r = setCollectorDatacenterId(req.params.id, dc, valid);
-  if (!r.ok) return res.status(r.status || 400).json({ ok: false, reason: r.reason, ...(r.code ? { [r.code]: true } : {}) });
+  if (!r.ok) return res.status(r.status || 400).json({ ok: false, reason: r.reason, ...(r.code ? { [r.code]: true } : {}), ...codeOf503(r) });
   if (r.changed) {
     logAudit({ user: req.user?.username, action: '수집 서버 법인 매칭', target: req.params.id, detail: r.collector?.datacenterId ? `→ ${r.collector.datacenterId}` : '해제(이름 맞춤)', ip: req.ip || '' });
     pullNow().catch(() => {});   // 다음 화면에서 원격 서버 법인이 바로 바뀌게(원격 목록의 datacenterId 해석은 읽을 때 하지만, 상태를 새로 받아 둔다)
@@ -520,7 +523,9 @@ adminRouter.get('/vm/:id/hardware', requirePerm('vm.reconfig'), async (req, res)
       .filter((d) => d.vcenterId === t.vc.id)
       .map((d) => ({ name: d.name, freeGB: d.freeGB, capacityGB: d.capacityGB }))
       .sort(byName);
-    res.json({ ok: true, vmName: t.vm.name, powerState: hw.powerState, hw, networks, datastores });
+    // v3.65(사용자 2026-12-02 "그 세 곳도 MAC 가려줘"): 비관리자 판본은 vNIC MAC 을 싣지 않는다(판정 inventory/nicMacMask.js 하나 — VM 상세 NIC 표와 같다)
+    const admin = isAdminReq(req);
+    res.json({ ok: true, vmName: t.vm.name, powerState: hw.powerState, hw: admin || !hw ? hw : { ...hw, nics: maskNicList(hw.nics) }, networks, datastores, ...(admin ? {} : { macHidden: true }) });
   } catch (e) {
     // v2.743(VC-03): 주문형 로그인 문이 막았거나(비활성·점검중·site·인증 정지) 로그인이 거부되면 409 + 사유 필드 — 502 는 웹이
     //   재시도 대상으로 읽어 같은 거부를 다시 부른다(v2.742 고아 VMDK 스캔과 같은 판단).

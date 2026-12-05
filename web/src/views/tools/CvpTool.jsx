@@ -23,6 +23,11 @@ import CvpCompareView from './CvpCompare.jsx';           // v3.38 ⑬ 작업 전
 import { TAB_GROUPS, TAB_KEYS, emptyColumnNotes } from './cvpNetText.js';
 import CvpComplianceView from './CvpCompliance.jsx';     // v3.41 ③ 버전 준수
 import CvpRedundancyView from './CvpRedundancy.jsx';     // v3.41 ⑧ 이중화
+import CvpCfgBackupView from './CvpCfgBackup.jsx';       // v3.60 설정 백업(관리자 전용)
+import CvpCfgSettings from './CvpCfgSettings.jsx';       // 〃 CVP 설정 탭 안 구획
+import CvpFlowView from './CvpFlow.jsx';                 // v3.62 ⑪ 흐름 분석
+import CvpFlowSettings from './CvpFlowSettings.jsx';     // 〃 CVP 설정 탭 안 구획
+import CvpPathView from './CvpPath.jsx';                 // v3.62 ⑭ 경로 추적
 import { descCell, byIntfName } from './cvpIntfText.js';
 import {
   facetRowsOf, corpNameFn, modelLabel, eosVersionOf, versionLabel, cvpServerVersionMap, cvpServerVersionOf, cvpVersionLabel, cvpVersionChips, eventCorpChips, eventSevChips, deviceSummaryTiles, historyNotes, CORP_NOTE, corpLabel,
@@ -231,9 +236,12 @@ export default function CvpTool() {
       {view === 'linkq' && <CvpLinkQualityView servers={servers} onOpen={(t) => setDetailKey({ ...t, tab: 'ports' })} />}
       {view === 'topology' && <CvpTopologyView servers={servers} onOpen={(t) => setDetailKey(t)} />}
       {view === 'locate' && <CvpLocateView onOpen={(t) => setDetailKey({ ...t, tab: 'ports' })} />}
+      {view === 'path' && <CvpPathView />}
+      {view === 'flow' && <CvpFlowView devices={devList} isAdmin={isAdmin} />}
       {view === 'compare' && <CvpCompareView servers={servers} />}
       {view === 'compliance' && <CvpComplianceView servers={servers} onOpen={(t) => setDetailKey(t)} />}
       {view === 'redundancy' && <CvpRedundancyView servers={servers} onOpen={(t) => setDetailKey({ ...t, tab: 'ports' })} />}
+      {view === 'cfgbak' && <CvpCfgBackupView />}
 
       {view === 'devices' && (<>
       <div className="card" style={{ minWidth: 0 }}>
@@ -395,6 +403,8 @@ export default function CvpTool() {
           <AdminPanel onChanged={load} />
         </div>
       ) : <div style={NOTE}>CVP 서버 등록·수집 설정은 관리자만 바꿀 수 있습니다.</div>}
+      {isAdmin && <div className="card" style={{ minWidth: 0 }}><CvpCfgSettings /></div>}
+      {isAdmin && <div className="card" style={{ minWidth: 0 }}><CvpFlowSettings /></div>}
       </>)}
 
       {detailKey && <DeviceModal target={detailKey} onClose={() => setDetailKey(null)} onIntf={(id) => { setIntfSel(id); setDetailKey(null); setView('intf'); }} />}
