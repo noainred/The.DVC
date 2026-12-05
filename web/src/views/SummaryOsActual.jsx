@@ -72,6 +72,12 @@ function SourceBar({ data }) {
 function SupportCards({ data }) {
   return (
     <>
+      {/* v3.80 VM 성격 지정 파일을 못 읽음 · 손상 — 어플라이언스 · 경고 수에 수동 지정이 빠졌을 수 있다(조용히 세지 않는다 — 5축 M1 · 반증 E A3) */}
+      {(data?.natureUnreadable || data?.natureCorrupt) && (
+        <div className="banner warn" style={{ margin: '2px 0 6px', fontSize: 12, whiteSpace: 'normal' }}>
+          {data.natureCorrupt ? 'VM 성격 지정 파일이 손상돼 빈 목록으로 시작했습니다 — 수동 지정이 아래 수에 들어 있지 않습니다.' : 'VM 성격 지정 파일을 지금 읽지 못해 마지막으로 읽은 지정으로 셉니다 — 포탈을 다시 시작한 뒤 한 번도 읽지 못했으면 수동 지정이 빠진 수입니다.'}
+        </div>
+      )}
       <div style={{ fontSize: 12.5, margin: '2px 0 6px' }}><b>지원 상태</b> <span className="muted">확인된 VM 가운데 어플라이언스를 뺀 VM 기준(시스템 VM · 템플릿 포함) · 어플라이언스는 따로 셉니다 · 지원 기준 표 {data.asOf || '—'}</span></div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))', gap: 10, marginBottom: 12 }}>
         {supportCards(data).map((c) => (

@@ -16,7 +16,7 @@ import { aggregateGuestOs } from '../../inventory/guestOsAgg.js';
 import { buildOsActualVms, pickMemoFor } from '../../inventory/osActual.js';   // v3.71 실제 OS 4단계 — VM 목록
 import { osLatestBatch, osOnEdge } from '../../inventory/osRecorder.js';   // 〃 — 저장소 기준점(osRowKeyOf 규칙)
 import { guestOsOf } from '../../inventory/osStore.js';   // v3.73 실제 OS 5단계 — Tools 로 확인되지 않은 VM 의 보완 출처(게스트 조회 결과)
-import { natureLookup, natureGeneration, NATURE_BATCH_MAX, NATURE_REASON_MAX, NATURE_PRODUCT_MAX } from '../../inventory/natureManual.js';   // v3.80 VM 성격 수동 지정
+import { natureLookup, natureGenKey, natureFileState, NATURE_BATCH_MAX, NATURE_REASON_MAX, NATURE_PRODUCT_MAX } from '../../inventory/natureManual.js';   // v3.80 VM 성격 수동 지정
 import { scopeSig } from '../../util/scopeSig.js';
 import { numOrNull } from '../../util/numOrNull.js'; // v2.727(C-01)
 import { dayKey, localStamp } from "../../util/dayKey.js";
@@ -111,6 +111,9 @@ api.get('/tools/guest-os/actual-vms', requirePerm('tools'), (req, res) => memoJs
     nature: str(req.query.nature, 16), vcenterId, q: str(req.query.q, 100), limit: Number(req.query.limit) || undefined, natures: nl.map, manualDetail: admin });
   // 지정할 수 있는 계정(관리자 · 중앙)에는 쓰기 범위 밖 줄에 ro 를 단다 — 화면이 고르기를 잠근다(섞어 고르면 서버가 전부 403)
   out.canDesignate = admin && !osOnEdge();
+  // 지정 수(범위 안 · 고른 vCenter) — 칩은 이 수로 · 지정한 VM 이 지금 인벤토리에 없어도 센다(반증 E A4: VM 이 모두 사라지면 칩이 숨어 지정 목록에 갈 길이 없었다)
+  out.natureTotal = [...nl.map.values()].filter((e) => (!allowed || allowed.has(e.vcenterId)) && (!vcenterId || e.vcenterId === vcenterId)).length;
+  { const fsN = natureFileState(); if (fsN.corrupt) out.natureCorrupt = true; if (fsN.overLimit) out.natureOverLimit = fsN.overLimit; }
   if (out.canDesignate) out.natureLimits = { batchMax: NATURE_BATCH_MAX, reasonMax: NATURE_REASON_MAX, productMax: NATURE_PRODUCT_MAX };   // 화면이 상한을 박지 않게(API 값)
   if (nl.unreadable) out.natureUnreadable = true;
   if (out.canDesignate) {
@@ -121,7 +124,7 @@ api.get('/tools/guest-os/actual-vms', requirePerm('tools'), (req, res) => memoJs
   //   이 응답은 ETag · 304 로 가리지 않는다(__noStore — ETag 는 열쇠 해시라 회복 뒤에도 같은 스냅샷 동안 표지가 남았다 · 반증 4회차)
   return latestOf ? out : { ...out, storeUnavailable: true, __noStore: true };
   // 열쇠: 범위 · 관리자 판본(지정자 · 사유 · 고르기) · 쓰기 범위(ro) · 지정 세대(저장 즉시 반영 — genKey)
-}, { extraKey: `${scopeKey(req.user, store.get())}|${isAdminDetailUser(req.user) ? `a${scopeSig(writeScopedVcenterIds(req.user, store.get()))}` : 'u'}`, genKey: `n${natureGeneration()}` }));
+}, { extraKey: `${scopeKey(req.user, store.get())}|${isAdminDetailUser(req.user) ? `a${scopeSig(writeScopedVcenterIds(req.user, store.get()))}` : 'u'}`, genKey: natureGenKey() }));
 
 // Host HBA adapters and their link speeds (optionally per vCenter).
 api.get('/tools/hba', requirePerm('tools'), (req, res) => {

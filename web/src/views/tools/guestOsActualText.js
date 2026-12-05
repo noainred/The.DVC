@@ -12,7 +12,9 @@ export function actualChips(d) {
     ['all', '전체'], ['ended', LIFE_TEXT.ended], ['standardEnded', '표준 지원 종료'], ['notLatestMinor', LIFE_TEXT.notLatestMinor],
     ['configDiff', '설정값과 다름'], ['unconfirmed', '확인 안 됨'], ['manual', '수동 지정'],   // v3.80 수동 지정 — 누르면 지정 목록
   ];
-  return list.map(([key, label]) => ({ key, label, count: n(c[key]) })).filter((x) => x.key === 'all' || x.key === 'unconfirmed' || x.count > 0 || x.key === d?.chip);
+  // v3.80 'manual' 칩 수는 지정 수(natureTotal — 지정한 VM 이 지금 인벤토리에 없어도 센다 · 반증 E A4: VM 이 모두 사라지면 칩이 숨어 지정 목록에 갈 길이 없었다)
+  const countOf = (key) => (key === 'manual' && Number.isFinite(d?.natureTotal) ? d.natureTotal : n(c[key]));
+  return list.map(([key, label]) => ({ key, label, count: countOf(key) })).filter((x) => x.key === 'all' || x.key === 'unconfirmed' || x.count > 0 || x.key === d?.chip);
 }
 
 /** 지원 상태 칸 — 배지(판정) · 어플라이언스 '제조사 관리' · 확인 안 됨 '판정 안 함' + 사유. sort 는 정렬 열쇠. */
@@ -61,40 +63,25 @@ export function pickBlock(r) {
   return '';
 }
 /**
- * 고른 줄의 성격을 바꾸면 지원 상태 경고 수가 어떻게 바뀌는가(순수 — 저장 전 미리 보기 · 서버와 같은 판정 재료: status · generalStatus · manual · auto).
- *   어플라이언스가 되는 줄은 지금 상태(status)가 경고에서 빠지고, 일반 VM 이 되는 줄은 '일반 VM 이라면' 의 상태(generalStatus)가 경고에 든다.
- *   확인 안 된 줄(OS 를 모름)은 경고 수와 무관하다 — 따로 센다.
+ * 저장 전 미리 보기 글 — 서버 POST /tools/guest-os/nature/preview 의 지정 전후 Summary 지원 상태 칸(before · after — 서버 판정 함수 한 벌).
+ *   v3.80 5축 M2 · 반증 E A5: 웹이 고른 줄만 세면 다른 VM 의 '최신 마이너 아님' 판정 변화(함대 최신 마이너)를 놓쳤다 — 그래서 웹은 판정하지 않고 차이만 글로 만든다.
+ * @returns {{ lead:string, tail:string }}
  */
-export function naturePreview(rows, nature) {
-  const p = { n: 0, toAppliance: 0, toGeneral: 0, unchanged: 0, unconfirmed: 0, leave: {}, enter: {} };
-  for (const r of Array.isArray(rows) ? rows : []) {
-    p.n += 1;
-    const before = r?.nature === 'appliance';
-    const after = nature === 'appliance' ? true : nature === 'general' ? false : (r?.manual ? r.auto === 'appliance' : before);
-    if (before === after) { p.unchanged += 1; continue; }
-    if (!r?.os) p.unconfirmed += 1;
-    if (after) { p.toAppliance += 1; if (r?.os && WARN_STATUS.includes(r.status)) p.leave[r.status] = (p.leave[r.status] || 0) + 1; }
-    else { p.toGeneral += 1; if (r?.os && WARN_STATUS.includes(r.generalStatus)) p.enter[r.generalStatus] = (p.enter[r.generalStatus] || 0) + 1; }
+export function previewText(d) {
+  const b = d?.before; const a = d?.after;
+  if (!b || !a) return { lead: '', tail: '' };
+  const num = (v) => (Number.isFinite(v) ? v : 0);
+  let dec = 0; let inc = 0; const parts = [];
+  for (const k of WARN_STATUS) {
+    const x = num(a[k]) - num(b[k]);
+    if (x < 0) dec -= x; else inc += x;
+    if (x) parts.push(`${LIFE_TEXT[k]} ${num(b[k]).toLocaleString('en-US')} → ${num(a[k]).toLocaleString('en-US')}`);
   }
-  return p;
-}
-const statusList = (m) => WARN_STATUS.filter((k) => m[k] > 0).map((k) => `${LIFE_TEXT[k]} ${m[k].toLocaleString('en-US')}`).join(' · ');
-const sumOf = (m) => Object.values(m).reduce((a, b) => a + b, 0);
-/** 미리 보기 글(한 줄 · **강조** 없음 — 화면이 굵게 할 곳을 나눈다): { lead, tail }. */
-export function previewText(p) {
-  if (!p || !p.n) return { lead: '', tail: '' };
-  const parts = [];
-  if (p.toAppliance) {
-    const out = sumOf(p.leave);
-    parts.push({ lead: out ? `지원 상태 경고에서 ${out.toLocaleString('en-US')}대가 빠집니다` : `어플라이언스가 ${p.toAppliance.toLocaleString('en-US')}대 늘어납니다`, tail: out ? statusList(p.leave) : '' });
-  }
-  if (p.toGeneral) {
-    const inn = sumOf(p.enter);
-    parts.push({ lead: inn ? `지원 상태 경고에 ${inn.toLocaleString('en-US')}대가 들어갑니다` : `어플라이언스가 ${p.toGeneral.toLocaleString('en-US')}대 줄어듭니다`, tail: inn ? statusList(p.enter) : '' });
-  }
-  if (!parts.length) return { lead: '판정이 바뀌는 VM 이 없습니다', tail: p.unchanged ? `이미 그 성격 ${p.unchanged.toLocaleString('en-US')}대` : '' };
-  const extra = [p.unchanged ? `이미 그 성격 ${p.unchanged.toLocaleString('en-US')}대` : '', p.unconfirmed ? `OS 확인 안 됨 ${p.unconfirmed.toLocaleString('en-US')}대(경고 수와 무관)` : ''].filter(Boolean);
-  return { lead: parts.map((x) => x.lead).join(' · '), tail: [...parts.map((x) => x.tail).filter(Boolean), ...extra].join(' · ') };
+  if (num(a.appliance) !== num(b.appliance)) parts.push(`어플라이언스 ${num(b.appliance).toLocaleString('en-US')} → ${num(a.appliance).toLocaleString('en-US')}`);
+  const lead = dec && !inc ? `지원 상태 경고가 ${dec.toLocaleString('en-US')}대 줄어듭니다`
+    : inc && !dec ? `지원 상태 경고가 ${inc.toLocaleString('en-US')}대 늘어납니다`
+      : dec && inc ? '지원 상태 경고가 바뀝니다' : '지원 상태 경고 수는 그대로입니다';
+  return { lead, tail: parts.join(' · ') };
 }
 /**
  * 지정 칸이 보내는 본문(PUT /tools/guest-os/nature) — 대상은 VM id 로(서버가 고유 ID 를 찾는다) · 판 전제는 그 줄의 지정 판(없으면 null) ·
@@ -103,9 +90,12 @@ export function previewText(p) {
 export function natureBody(rows, nature, product = '', reason = '') {
   return {
     nature, product: nature === 'appliance' ? String(product || '') : '', reason: nature === 'auto' ? '' : String(reason || ''),
-    targets: (Array.isArray(rows) ? rows : []).map((r) => ({ vcenterId: r.vcenterId, vmId: r.id, expectRev: r.manual && Number.isFinite(r.manualRev) ? r.manualRev : null })),
+    // uuid — 화면이 본 VM(고유 ID). 서버가 지금 그 VM id 의 VM 과 대조한다(반증 E B2 — moref 를 다시 받은 VM 에 지정이 붙지 않게)
+    targets: (Array.isArray(rows) ? rows : []).map((r) => ({ vcenterId: r.vcenterId, vmId: r.id, ...(r.uuid ? { uuid: r.uuid } : {}), expectRev: r.manual && Number.isFinite(r.manualRev) ? r.manualRev : null })),
   };
 }
+/** 미리 보기 요청 본문(POST /tools/guest-os/nature/preview) — 대상만(판 전제 · 사유는 저장 때). */
+export const naturePreviewBody = (rows, nature) => ({ nature, targets: (Array.isArray(rows) ? rows : []).map((r) => ({ vcenterId: r.vcenterId, vmId: r.id })) });
 /** 지정 목록에서 고른 것의 대상(되돌리기 · 다시 확인) — 고유 ID 와 그 줄의 판. */
 export const natureListTargets = (rows) => (Array.isArray(rows) ? rows : []).map((r) => ({ vcenterId: r.vcenterId, uuid: r.uuid, expectRev: r.rev }));
 /** 처음 고를 성격 — 고른 줄이 모두 어플라이언스면 '일반 VM', 아니면 '어플라이언스'(요구 원문 방향). */
@@ -118,14 +108,17 @@ export function defaultNature(rows) {
 export const NATURE_STATE_TEXT = Object.freeze({ review: '다시 확인', cleanup: '정리 대상', unknown: '확인 못 함', ok: '정상' });
 export const NATURE_STATE_TONE = Object.freeze({ review: 'amber', cleanup: 'gray', unknown: 'gray', ok: '' });
 /** 지정 목록 줄의 상태 설명(사유마다 한 줄). */
-export function natureWhyText(row) {
+/** 기한 글 — 서버 reviewAfterDays(일) → '1년' · '180일'(화면에 숫자를 박지 않는다 · 5축 L6). */
+export const reviewAfterText = (days) => (Number.isFinite(days) && days > 0 ? (days % 365 === 0 ? `${days / 365}년` : `${days}일`) : '기한');
+export function natureWhyText(row, reviewAfterDays) {
   const out = [];
   for (const w of Array.isArray(row?.why) ? row.why : []) {
     if (w === 'osChanged') {
       const c = row.osChange || {};
       const d = Number.isFinite(c.at) ? dayStamp(c.at) : '';
       out.push(`지정한 뒤 OS 가 바뀜${c.from || c.to ? ` — ${c.from || '—'} → ${c.to || '—'}` : ''}${d ? ` (${d})` : ''}`);
-    } else if (w === 'old') out.push(row.reviewedAt ? '마지막으로 확인한 지 1년이 넘음' : '지정한 지 1년이 넘음');
+    } else if (w === 'old') out.push(row.reviewedAt ? `마지막으로 확인한 지 ${reviewAfterText(reviewAfterDays)}이 넘음` : `지정한 지 ${reviewAfterText(reviewAfterDays)}이 넘음`);
+    else if (w === 'uuidUnread') out.push('이번 수집에서 VM 고유 ID 를 읽지 못해 같은 VM 인지 모름');
     else if (w === 'sameAsAuto') out.push('자동 판정과 같아짐 — 지워도 판정이 같습니다');
     else if (w === 'missing') out.push(`VM 이 인벤토리에 없음${Number.isFinite(row.lastSeenAt) ? ` — 마지막으로 본 날 ${dayStamp(row.lastSeenAt)}` : ''}`);
     else if (w === 'vcRemoved') out.push('vCenter 가 등록에서 빠짐');
@@ -146,10 +139,10 @@ export function natureKpis(rows) {
   return k;
 }
 /** 지정 목록 CSV(엑셀) — 화면에 보이는 칸만(지정자 · 사유는 서버가 준 판본 그대로 — 관리자가 아니면 칸이 비어 있다) · 수식 가드는 공용 util/csv.js 한 벌. */
-export function natureCsv(rows) {
+export function natureCsv(rows, reviewAfterDays) {
   const head = ['vm', 'vcenter', 'uuid', 'nature', 'product', 'auto', 'os', 'state', 'why', 'reason', 'by', 'at', 'reviewed_by', 'reviewed_at'];
   const body = (Array.isArray(rows) ? rows : []).map((r) => [r.vmName, r.vcenterName || r.vcenterId, r.uuid, NATURE_LABEL[r.nature] || r.nature, r.product || '', r.auto ? NATURE_LABEL[r.auto] : '',
-    r.vm ? `${r.vm.os || ''} ${r.vm.version ?? ''}`.trim() : '', NATURE_STATE_TEXT[r.state] || r.state, natureWhyText(r).join(' / '),
+    r.vm ? `${r.vm.os || ''} ${r.vm.version ?? ''}`.trim() : '', NATURE_STATE_TEXT[r.state] || r.state, natureWhyText(r, reviewAfterDays).join(' / '),
     r.reason ?? '', r.by ?? '', Number.isFinite(r.at) ? dayStamp(r.at) : '', r.reviewedBy ?? '', Number.isFinite(r.reviewedAt) ? dayStamp(r.reviewedAt) : '']);
   return `\ufeff${toCsv([head, ...body])}\r\n`;
 }

@@ -46,8 +46,23 @@ export const natureRevOf = (e) => (e ? Math.max(Number(e.at) || 0, Number(e.revi
  * 스냅샷 VM 하나의 성격 — natures(Map: natureKey → 지정)에서 그 VM 의 지정을 찾아 decideNature 에 넘긴다.
  * natures 가 없으면(지정 목록을 넘기지 않은 호출 · 시험) 자동 판정만.
  */
-export function natureOfVm(vm, product, natures) {
+export function natureOfVm(vm, product, natures, dup = null) {
   const u = natures instanceof Map && natures.size ? natureUuidOf(vm) : null;
-  const m = u && vm?.vcenterId != null ? natures.get(natureKey(String(vm.vcenterId), u)) || null : null;
+  const k = u && vm?.vcenterId != null ? natureKey(String(vm.vcenterId), u) : null;
+  // 반증 E B1 · 5축 L7: 같은 vCenter 에 같은 고유 ID 의 VM 이 둘이면 그 지정이 누구 것인지 모른다 — 어느 쪽에도 붙이지 않는다(기록기도 그 열쇠를 쓰지 않는다)
+  const m = k && !(dup && dup.has(k)) ? natures.get(k) || null : null;
   return decideNature(product, m);
+}
+/**
+ * 고유 ID 가 겹친 열쇠(같은 vCenter 안 — 정상이면 없다). 집계마다 VM 집합에서 한 번 만든다(O(N)) — 열쇠에 vCenter 가 들어 있어 범위(vCenter 단위)로 거른 집합에서도 같다.
+ * @returns {Set<string>|null} 겹친 것이 없으면 null
+ */
+export function natureDupKeys(vms) {
+  const seen = new Set(); let dup = null;
+  for (const vm of Array.isArray(vms) ? vms : []) {
+    const u = natureUuidOf(vm); if (!u || vm?.vcenterId == null) continue;
+    const k = natureKey(String(vm.vcenterId), u);
+    if (seen.has(k)) (dup ||= new Set()).add(k); else seen.add(k);
+  }
+  return dup;
 }

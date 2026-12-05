@@ -20,7 +20,7 @@ import { buildClassify, makeLifeOf, noDetailReason, allocOut } from './osProbe.j
 import { LIFECYCLE_AS_OF } from './osLifecycle.js';
 import { detailOfRow } from './osDb.js';
 import { restCollected } from './vcSource.js';
-import { natureOfVm, natureUuidOf, natureRevOf } from './vmNature.js';   // v3.80 VM 성격 판정 한 벌(자동 판정 + 수동 지정 — Summary · VM 목록 · 점검 카드)
+import { natureOfVm, natureUuidOf, natureRevOf, natureDupKeys, natureKey } from './vmNature.js';   // v3.80 VM 성격 판정 한 벌(자동 판정 + 수동 지정 — Summary · VM 목록 · 점검 카드)
 import { numOrNull } from '../util/numOrNull.js';
 
 const WEEK_MS = 7 * 86_400_000;
@@ -127,6 +127,7 @@ export function buildOsActual(vms, vcenters = [], { now = Date.now(), latestOf =
   // 같은 VM 을 함대 · 합계에서(그리고 같은 스냅샷의 다른 요청에서) 두 번 고르지 않게. 저장소를 못 읽는 중(latestOf 없음)의 결과는 스냅샷 기억에 넣지 않는다
   //   (그 스냅샷 동안 저장소에 기대는 VM 이 '확인 안 됨' 으로 굳지 않게 — 5축 2회차 N5).
   const pickMemo = memo instanceof Map && typeof latestOf === 'function' ? memo : new Map();
+  const dupKeys = natures instanceof Map && natures.size ? natureDupKeys(fleetVms || vms) : null;   // 반증 E B1 — 겹친 고유 ID 는 지정을 붙이지 않는다
   const choose = (vm, vi) => {
     const k = memoKey(vm, vi);
     let p = k == null ? null : pickMemo.get(k);
@@ -142,7 +143,7 @@ export function buildOsActual(vms, vcenters = [], { now = Date.now(), latestOf =
       const vi = vcInfo.get(String(vm.vcenterId ?? '')) || fvi.get(String(vm.vcenterId ?? ''));
       if (!vi || vi.mock) continue;
       const p = choose(vm, vi);
-      if (p.id) fleet.push({ id: p.id, template: !!vm.template, appliance: natureOfVm(vm, p.product, natures).appliance });
+      if (p.id) fleet.push({ id: p.id, template: !!vm.template, appliance: natureOfVm(vm, p.product, natures, dupKeys).appliance });
     }
   }
   for (const vm of Array.isArray(vms) ? vms : []) {
@@ -153,7 +154,7 @@ export function buildOsActual(vms, vcenters = [], { now = Date.now(), latestOf =
     const on = vm.powerState === 'POWERED_ON';
     // 함대 집합은 전원 · 종류 · 성격 필터 전(필터가 '최신 마이너 아님' 판정을 바꾸지 않게 — v3.71 반증 B)
     const picked = choose(vm, vi);
-    const nat = natureOfVm(vm, picked.product, natures);   // v3.80: 수동 지정을 더한 성격(합계 · 목록 · 점검 카드 같은 판정)
+    const nat = natureOfVm(vm, picked.product, natures, dupKeys);   // v3.80: 수동 지정을 더한 성격(합계 · 목록 · 점검 카드 같은 판정)
     if (!fleetVms && picked.id) fleet.push({ id: picked.id, template: !!vm.template, appliance: nat.appliance });
     if (f.power === 'on' && !on) continue;
     if (f.power === 'off' && on) continue;
@@ -216,6 +217,7 @@ export function buildOsActualVms(vms, vcenters = [], { now = Date.now(), latestO
   const idMemo = new Map();
   const identify = (d) => { const k = identityInputKey(d); if (!idMemo.has(k)) idMemo.set(k, identifyOs(d)); return idMemo.get(k); };
   const picked = [];
+  const dupKeys = natureDupKeys(vms);   // 반증 E B1 — 겹친 고유 ID 는 지정을 붙이지 않고 지정할 수도 없다(noKey)
   for (const vm of Array.isArray(vms) ? vms : []) {
     if (!vm || typeof vm !== 'object') continue;
     const vi = vcInfo.get(String(vm.vcenterId ?? ''));
@@ -224,24 +226,24 @@ export function buildOsActualVms(vms, vcenters = [], { now = Date.now(), latestO
     const useMemo = memo instanceof Map && typeof latestOf === 'function' && mk != null;   // 5축 2회차 N5 · 반증 2회차 — 합계와 같은 규칙
     let p = useMemo ? memo.get(mk) : null;
     if (!p) { p = pickVmOs(vm, vi, { latestOf, guestOf, identify }); if (useMemo && !p.rowErr) memo.set(mk, p); }
-    picked.push({ vm, vi, p, nat: natureOfVm(vm, p.product, natures) });   // v3.80 성격 = 자동 판정 + 수동 지정(합계와 같은 함수)
+    picked.push({ vm, vi, p, nv: natureOfVm(vm, p.product, natures, dupKeys) });   // v3.80 성격 = 자동 판정 + 수동 지정(합계와 같은 함수) — 이름 nv: 아래 성격 필터 값(nat)을 가리지 않게(5축 H1 — 가려서 필터가 늘 거짓이었다)
   }
   // 지원 상태 — 합계와 같은 판정(함대 최신 마이너는 이 범위의 VM 으로)
-  const entries = picked.filter((x) => x.p.id).map((x) => ({ id: x.p.id, template: !!x.vm.template, appliance: x.nat.appliance }));
+  const entries = picked.filter((x) => x.p.id).map((x) => ({ id: x.p.id, template: !!x.vm.template, appliance: x.nv.appliance }));
   const lifeOf = makeLifeOf(entries, now);
   const ch = pick(chip, VM_CHIPS); const nat = pick(nature, NATURE);
   const needle = typeof q === 'string' ? q.trim().toLowerCase().slice(0, 100) : '';
   const counts = { all: 0, ended: 0, standardEnded: 0, notLatestMinor: 0, configDiff: 0, unconfirmed: 0, manual: 0 };
   const byKind = new Map();
   const items = [];
-  for (const { vm, vi, p, nat } of picked) {
+  for (const { vm, vi, p, nv } of picked) {
     const id = p.id;
     // v3.80: 어플라이언스도 '일반 VM 이라면' 의 지원 상태를 함께 싣는다(generalStatus — 화면이 성격을 바꾸기 전에 경고 수가 어떻게 바뀌는지 미리 보인다)
     const life = id ? lifeOf(id) : null;
-    const status = !id ? null : nat.appliance ? 'vendor' : life?.status || null;
+    const status = !id ? null : nv.appliance ? 'vendor' : life?.status || null;
     const cfgKind = configKindOf(vm.guestOS);
     const diff = id ? configDiffers(id, cfgKind) : null;
-    const natureOf = nat.appliance ? 'appliance' : p.managed ? 'system' : 'general';
+    const natureOf = nv.appliance ? 'appliance' : p.managed ? 'system' : 'general';
     // 칩 개수는 범위 · 성격 · vCenter · 이름 거르기 뒤, 칩 · 종류 · 버전 거르기 전(칩을 눌러도 다른 칩 수가 바뀌지 않게)
     if (nat === 'general' && natureOf !== 'general') continue;
     if (nat === 'special' && natureOf === 'general') continue;
@@ -251,11 +253,11 @@ export function buildOsActualVms(vms, vcenters = [], { now = Date.now(), latestO
     if (!id) counts.unconfirmed += 1;
     if (status === 'ended' || status === 'standardEnded' || status === 'notLatestMinor') counts[status] += 1;
     if (diff === true) counts.configDiff += 1;
-    if (nat.manual) counts.manual += 1;
+    if (nv.manual) counts.manual += 1;
     if (id) { const kk = id.kind || `?${id.kindName}`; const e = byKind.get(kk) || { kind: kk, name: id.kindName, count: 0 }; e.count += 1; byKind.set(kk, e); }
     if (ch === 'unconfirmed' && id) continue;
     if (ch === 'configDiff' && diff !== true) continue;
-    if (ch === 'manual' && !nat.manual) continue;
+    if (ch === 'manual' && !nv.manual) continue;
     if ((ch === 'ended' || ch === 'standardEnded' || ch === 'notLatestMinor') && status !== ch) continue;
     if (kind && (!id || (id.kind || `?${id.kindName}`) !== kind)) continue;
     if (version && (!id || String(id.version ?? '') !== version)) continue;
@@ -264,14 +266,15 @@ export function buildOsActualVms(vms, vcenters = [], { now = Date.now(), latestO
       id: vm.id, name: vm.name || '', vcenterId: vm.vcenterId, vcenterName: vcNames.get(String(vm.vcenterId)) || null, powerState: vm.powerState || null, template: !!vm.template,
       os: id ? id.kindName : null, kind: id ? (id.kind || null) : null, version: id ? (id.version ?? null) : null,
       kernel: typeof d.kernelVersion === 'string' ? d.kernelVersion : null, build: id?.build ?? null, point: id?.point ?? null,
-      status, end: nat.appliance ? null : life?.end || null,   // v3.71(5축 M5): 화면이 쓰지 않는 칸(reported · statusNote)은 싣지 않는다 — 7천 VM 응답 3MB
-      ...(nat.appliance && life?.status ? { generalStatus: life.status } : {}),
+      status, end: nv.appliance ? null : life?.end || null,   // v3.71(5축 M5): 화면이 쓰지 않는 칸(reported · statusNote)은 싣지 않는다 — 7천 VM 응답 3MB
+      ...(nv.appliance && life?.status ? { generalStatus: life.status } : {}),
       configOs: typeof vm.guestOS === 'string' && vm.guestOS && vm.guestOS.toLowerCase() !== 'unknown' ? vm.guestOS : null, configDiffers: diff,
-      nature: natureOf, product: nat.product,
+      nature: natureOf, product: nv.product,
       // v3.80 수동 지정 — 지정한 성격 · 판(rev 는 라우트가 지정 목록에서 붙인다) · 자동 판정(다르면 화면이 '자동 판정은 …' 으로 보인다). 지정할 수 없는 VM 은 noKey(고유 ID 없음 · REST)
-      ...(nat.manual ? { manual: nat.manual, auto: nat.auto, autoProduct: nat.autoProduct, manualRev: natureRevOf(nat.entry), manualAt: nat.entry.at,
-        ...(manualDetail ? { manualBy: nat.entry.by || null, manualReason: nat.entry.reason || '' } : {}) } : {}),
-      ...(!vi.rest && natureUuidOf(vm) ? {} : { noKey: true }),
+      ...(nv.manual ? { manual: nv.manual, auto: nv.auto, autoProduct: nv.autoProduct, manualRev: natureRevOf(nv.entry), manualAt: nv.entry.at,
+        ...(manualDetail ? { manualBy: nv.entry.by || null, manualReason: nv.entry.reason || '' } : {}) } : {}),
+      // 지정 열쇠(고유 ID) — 관리자 판본에만 싣는다: 화면이 본 VM 과 저장되는 VM 이 같은지 서버가 대조한다(반증 E B2 — moref 를 다시 받은 VM 에 지정이 붙었다)
+      ...(!vi.rest && natureUuidOf(vm) && !(dupKeys && dupKeys.has(natureKey(String(vm.vcenterId), natureUuidOf(vm)))) ? (manualDetail ? { uuid: natureUuidOf(vm) } : {}) : { noKey: true }),
       source: p.src, observedAt: p.at, uncertain: p.uncertain, liveUnsure: p.liveUnsure, newerUnsure: p.newerUnsure,
       reason: id ? null : (vi.rest ? 'restFallback' : noDetailReason(vm)),
     });

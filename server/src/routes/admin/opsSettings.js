@@ -7,7 +7,8 @@ import { saveOsScanSettings, runOsScanNow, osScanStatus, osScanWriteRefusal } fr
 import { getOsResults, osSummary, registryVcIds } from '../../inventory/osStore.js';
 import { osScanEdgeList, osScanEdgeMissing } from '../../central/osScanEdge.js';   // v3.73 실제 OS 5단계 — 엣지별 게스트 조회 수신 상태
 import { buildOsProbe } from '../../inventory/osProbe.js';   // v3.54(실제 OS 1단계 실측)
-import { natureLookup } from '../../inventory/natureManual.js';   // v3.80 VM 성격 수동 지정
+import { natureLookup, natureFileState } from '../../inventory/natureManual.js';   // v3.80 VM 성격 수동 지정
+const natureFlags = () => { const f = natureFileState(); return { ...(f.unreadable ? { natureUnreadable: true } : {}), ...(f.corrupt ? { natureCorrupt: true } : {}) }; };
 import { osUnreadableRetryMs } from '../../inventory/guestDetail.js';
 import { listRegistry } from '../../vcenter/registry.js';
 import { statusOf as vmCfgStatusOf } from '../../vmcfg/cache.js';
@@ -75,6 +76,7 @@ export function scopedOsProbe(user, snap, { vcenterId = '', statuses = null, now
     collect: { cfgEnabled: !!settings.vmCfgScan, osEnabled: !!settings.vmOsScan, refreshMs: num(settings.vmOsRefreshMs), perCycle: num(settings.vmOsPerCycle), unreadableRetryMs: settings.vmOsScan ? osUnreadableRetryMs(settings.vmOsRefreshMs) : null },   // 23회차: 꺼졌으면 다시 묻지 않는다
     ...(demo ? { demo: true } : {}),
     ...(allowed ? { scoped: true } : {}),
+    ...natureFlags(),   // v3.80 지정 파일 못 읽음 · 손상(수에 지정이 빠졌을 수 있다 — 5축 M1 · 반증 E A3)
   };
 }
 export function alertVcenterOf(a, allowed) {

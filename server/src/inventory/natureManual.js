@@ -47,16 +47,25 @@ export function normNature(raw) {
   };
 }
 
-/** 같은 열쇠가 두 번 있으면 앞의 것(파일에 먼저 적힌 것)만 — 손으로 고친 파일이 같은 VM 을 두 번 적어도 판정이 번갈아 바뀌지 않게. */
+/**
+ * 같은 열쇠가 두 번 있으면 앞의 것(파일에 먼저 적힌 것)만 — 손으로 고친 파일이 같은 VM 을 두 번 적어도 판정이 번갈아 바뀌지 않게.
+ * 상한(NATURE_MAX)을 넘는 항목이 있으면 그 수를 _overLimit 에 적는다 — 그동안 쓰기를 거절한다(반증 E B3: 잘린 목록으로 쓰면 넘친 지정이 파일에서 지워졌다).
+ * 파일의 lastRev(이 포탈이 마지막으로 낸 판)를 읽어 둔다 — 재시작 뒤에도 새 판이 앞 판과 겹치지 않게(반증 E B4).
+ */
+let _overLimit = 0; let _fileLastRev = 0;
 function normalizeList(v) {
+  _overLimit = 0;
+  _fileLastRev = v && Number.isFinite(Number(v.lastRev)) && Number(v.lastRev) > 0 ? Math.trunc(Number(v.lastRev)) : 0;
   if (!v) return [];
   const seen = new Set(); const out = [];
   for (const raw of v.items) {
     const e = normNature(raw); if (!e) continue;
     const k = natureKey(e.vcenterId, e.uuid); if (seen.has(k)) continue;
-    seen.add(k); out.push(e);
-    if (out.length >= NATURE_MAX) break;
+    seen.add(k);
+    if (out.length >= NATURE_MAX) { _overLimit += 1; continue; }
+    out.push(e);
   }
+  if (_overLimit) console.warn(`[vm-nature] 지정 파일에 상한(${NATURE_MAX}건)보다 많은 지정이 있습니다 — 앞의 ${NATURE_MAX}건만 쓰고 저장은 거절합니다(넘친 ${_overLimit}건을 지우지 않게)`);
   return out;
 }
 
@@ -74,6 +83,12 @@ export function loadNatures() {
 /** 세대 — 응답 캐시 열쇠(genKey)에 넣는다(저장 즉시 반영 · 파일이 밖에서 바뀐 것도 따라간다 — util/watchedJsonFile.js). */
 export function natureGeneration() { return _file.generation(); }
 export function natureUnreadable() { return _file.unreadable(); }
+/** 손상 파일을 보존하고 빈 목록으로 시작했는가 · 상한을 넘는 지정 수(쓰기 거절) — 화면이 알린다(반증 E C2 · B3). */
+export function natureFileState() { const g = _file.generation(); return { gen: g, unreadable: _file.unreadable(), corrupt: _file.corrupt(), overLimit: _overLimit }; }
+/**
+ * 응답 캐시 세대 조각 — 지정 세대 + 못 읽음(5축 M1: 읽힘 ↔ 못 읽음 전이는 세대를 올리지 않아 표지가 캐시에 남았다). 세대를 먼저 물어야 못 읽음이 지금 상태다.
+ */
+export function natureGenKey() { const g = _file.generation(); return `n${g}${_file.unreadable() ? 'u' : ''}${_file.corrupt() ? 'c' : ''}`; }
 
 let _map = null; let _mapGen = -1; let _mapUnreadable = false;
 /**
@@ -91,6 +106,7 @@ export function natureLookup() {
 }
 
 const UNREADABLE = Object.freeze({ ok: false, status: 503, code: 'natureUnreadable', reason: '성격 지정 파일을 읽지 못해 저장하지 않습니다 — 파일을 확인한 뒤 다시 시도하세요.' });
+const OVER_LIMIT = () => ({ ok: false, status: 409, code: 'nature-over-limit', reason: `지정 파일에 상한(${NATURE_MAX}건)보다 많은 지정이 있어 저장하지 않습니다(넘친 ${_overLimit}건이 지워지지 않게) — 파일을 줄인 뒤 다시 시도하세요.` });
 const CHANGED = (n) => ({ ok: false, status: 409, code: 'nature-changed', reason: `그 사이 다른 사람이 ${n}대의 지정을 바꿨습니다 — 목록을 다시 받은 뒤 다시 시도하세요.` });
 const isRevLike = (v) => v === null || (typeof v === 'number' && Number.isFinite(v) && v >= 0);
 /**
@@ -100,7 +116,9 @@ const isRevLike = (v) => v === null || (typeof v === 'number' && Number.isFinite
  */
 let _lastIssued = 0;
 function issueAt(now, prevRevs) {
-  let at = Math.max(Math.trunc(now), _lastIssued + 1);
+  // 파일의 lastRev 도 본다(재시작 뒤 벽시계가 뒤로 가도 지운 지정의 판과 겹치지 않게 — 반증 E B4). 손으로 먼 미래를 적었으면 하루 뒤까지만 믿는다
+  const fileRev = Math.min(_fileLastRev, Math.trunc(now) + 86_400_000);
+  let at = Math.max(Math.trunc(now), _lastIssued + 1, fileRev + 1);
   for (const r of prevRevs) if (r != null && r >= at) at = r + 1;
   _lastIssued = at;
   return at;
@@ -142,6 +160,7 @@ export function setNatures(targets, what, user, now = Date.now()) {
   if (nature !== 'auto' && !reason) return { ok: false, status: 400, reason: '지정 사유를 적어 주세요(감사 기록에 남습니다).', field: 'reason' };
   const cur = _file.load();
   if (cur.unreadable) return UNREADABLE;
+  if (_overLimit) return OVER_LIMIT();
   const byKey = new Map(cur.value.map((e) => [natureKey(e.vcenterId, e.uuid), e]));
   const n = changedCount(byKey, targets);
   if (n) return CHANGED(n);
@@ -164,7 +183,8 @@ export function setNatures(targets, what, user, now = Date.now()) {
   const list = [];
   for (const e of cur.value) { const k = natureKey(e.vcenterId, e.uuid); if (byKey.has(k)) list.push(byKey.get(k)); byKey.delete(k); }
   for (const e of byKey.values()) list.push(e);
-  _file.commit(JSON.stringify({ items: list }, null, 2), list);
+  _file.commit(JSON.stringify({ items: list, lastRev: at }, null, 2), list);
+  _fileLastRev = at;
   return { ok: true, changed };
 }
 
@@ -177,6 +197,7 @@ export function reviewNatures(targets, user, now = Date.now()) {
   if (issue) return { ok: false, status: 400, reason: issue };
   const cur = _file.load();
   if (cur.unreadable) return UNREADABLE;
+  if (_overLimit) return OVER_LIMIT();
   const byKey = new Map(cur.value.map((e) => [natureKey(e.vcenterId, e.uuid), e]));
   // 지금 목록에 없거나(그 사이 되돌려짐) 판이 다르면 거절 — '없음' 을 본 화면(expectRev null)의 확인도 거절이다(확인할 지정이 없다)
   const n = targets.filter((t) => { const cur0 = byKey.get(natureKey(t.vcenterId, t.uuid)); return !cur0 || natureRev(cur0) !== t.expectRev; }).length;
@@ -190,9 +211,10 @@ export function reviewNatures(targets, user, now = Date.now()) {
     byKey.set(key, after); changed.push({ key, before, after, target: t });
   }
   const list = cur.value.map((e) => byKey.get(natureKey(e.vcenterId, e.uuid)));
-  _file.commit(JSON.stringify({ items: list }, null, 2), list);
+  _file.commit(JSON.stringify({ items: list, lastRev: at }, null, 2), list);
+  _fileLastRev = at;
   return { ok: true, changed };
 }
 
-export function _resetNaturesForTest() { _file._reset(); _map = null; _mapGen = -1; _mapUnreadable = false; _lastIssued = 0; }
+export function _resetNaturesForTest() { _file._reset(); _map = null; _mapGen = -1; _mapUnreadable = false; _lastIssued = 0; _overLimit = 0; _fileLastRev = 0; }
 export function _setNaturesRacyMsForTest(ms) { _file._setRacyMs(ms); }

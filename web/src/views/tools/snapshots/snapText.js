@@ -562,10 +562,10 @@ export const holdChipCls = (n) => (n?.unsure ? 'a' : 'r');
  *   r3770i 는 본문 모양(ok:false + 사유 글자)으로 ‘안 바뀜’ 을 골라, 사유 칸이 다른 거절(429 { error } · 413 · OTP 403)을 ‘모름’ 으로 읽어 창을 닫고 입력을 버렸고(J1),
  *   api.js 는 JSON 이 아닌 400 · 409 를 {} 로 돌려줘 changeResult.requireChanged 가 ‘성공’ 으로 읽었다(J4). 상태는 api.sendJsonStatus 가 버리지 않는다.
  */
+const HOLD_CODES = Object.freeze({ changed: 'hold-changed', unreadable: 'holdsUnreadable' });   // 쓰는 함수보다 위(TDZ 규칙)
 export function holdOutcome(status, data, redirected = false) {
   return writeOutcome(status, data, redirected, HOLD_CODES);   // v3.80: 판정 본문은 writeOutcome.js 한 벌(VM 성격 지정과 같은 규칙)
 }
-const HOLD_CODES = Object.freeze({ changed: 'hold-changed', unreadable: 'holdsUnreadable' });
 /**
  * 보류 쓰기 하나 — call() 은 api.sendJsonStatus 의 약속({ status, data, redirected }). 성공('ok')이면 본문, 아니면 holdOutcome · status · body 를 단 오류를 던진다.
  *   답을 받지 못했으면(연결 · 시한 — call 이 던짐) 'unknown', 401(세션 끝 — 인증에서 거절)은 'refused'.

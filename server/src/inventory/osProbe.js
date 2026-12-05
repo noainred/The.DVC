@@ -5,7 +5,7 @@
 // 원칙: VM 이름은 싣지 않는다(내려받아 밖으로 보내는 파일이다 — 종류 · 버전 · 개수만). 못 읽은 값은 0 이 아니라 따로 센다(사유별).
 //   O(N) 한 번 순회 · 목록마다 상한 + 잘라낸 개수(조용히 자르지 않는다).
 import { restCollected } from './vcSource.js';   // v3.71(5축 L13): REST 판정 한 벌
-import { natureOfVm } from './vmNature.js';   // v3.80 성격 판정 한 벌
+import { natureOfVm, natureDupKeys } from './vmNature.js';   // v3.80 성격 판정 한 벌
 import { toolsAtLeast, toolsVersionParts } from './guestDetail.js';
 import { toolsRead, toolsRunningOf } from './vmToolsDist.js';   // 19회차: Tools 를 읽었는가 — 판정 하나(REST 폴백은 Tools 를 읽지 않는다)
 import { identifyOs, identityInputKey, configKindOf, configDiffers } from './osIdentity.js';   // v3.62(실제 OS 2단계): 판정 코어
@@ -125,6 +125,7 @@ function putTop(obj, field, map) { const t = topCountsOf(map); obj[field] = t.it
  */
 export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now(), hostCounts = null, collectModes = null, hosts = null, natures = null } = {}) {
   const natureManual = { appliance: 0, general: 0 };   // v3.80
+  const natureDup = natures instanceof Map && natures.size ? natureDupKeys(vms) : null;   // 반증 E B1
   const stBy = new Map((Array.isArray(statuses) ? statuses : []).map((s) => [s?.vcenterId, s]));
   const rowBy = new Map();
   const vcRow = (id) => {
@@ -310,7 +311,7 @@ export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now
       const id = identify(d);
       // 반증 D11: 오래된 보고(읽은 지 7일 넘음)와 시각 미상은 따로 센다 — 판정에는 넣되 수를 밝힌다(둘을 섞지 않는다 · C2-2).
       // v3.80: 성격은 Summary 합계 · VM 목록과 같은 판정(vmNature.natureOfVm — 제품 정보 + 수동 지정) — 세 화면의 어플라이언스 수가 어긋나지 않게
-      const nat = id ? natureOfVm(vm, g.vapp, natures) : null;
+      const nat = id ? natureOfVm(vm, g.vapp, natures, natureDup) : null;
       if (nat?.manual) natureManual[nat.manual] += 1;
       if (id) idEntries.push({ id, on, template: !!vm.template, appliance: nat.appliance, managed: !!(mb && (mb.extensionKey || mb.type)), old: age != null && age >= 7 * 86_400_000, ageUnknown: age == null, diff: configDiffers(id, cfgKind()) });
     } else {

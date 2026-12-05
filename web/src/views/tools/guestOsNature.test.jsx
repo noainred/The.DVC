@@ -9,21 +9,10 @@ const T = await import('./guestOsActualText.js');
 const { writeOutcome, statusWrite } = await import('../../writeOutcome.js');
 const { applianceDetail } = await import('../summaryOsActualText.js');
 const { NaturePanel } = await import('./GuestOsNature.jsx');
-const { buildOsActual, buildOsActualVms } = await import('../../../../server/src/inventory/osActual.js');
-const { natureKey } = await import('../../../../server/src/inventory/vmNature.js');
-const { normalizeGos } = await import('../../../../server/src/inventory/guestDetail.js');
 
 const H = 3_600_000;
 const NOW = Math.floor(Date.now() / H) * H;
-const D = (distroName, distroVersion, prettyName) => ({ familyName: 'Linux', distroName, distroVersion, prettyName, architecture: 'X86', bitness: '64' });
-const C7 = D('CentOS Linux', '7', 'CentOS Linux 7 (Core)');
-const U20 = D('Ubuntu', '20.04', 'Ubuntu 20.04.6 LTS');
-const R94 = D('Rocky Linux', '9.4', 'Rocky Linux 9.4 (Blue Onyx)');
 const PROD = { name: 'Fancy Proxy', vendor: 'Acme', version: '3.1' };
-let seq = 0;
-const vm = (d, more = {}) => { seq += 1; return { id: `vc-1:${seq}`, vcenterId: 'vc-1', name: `vm-${seq}`, instanceUuid: `uu-${seq}`, powerState: 'POWERED_ON', template: false, guestOS: 'CentOS 7 (64-bit)', cpuCount: 2, memMB: 4096, storageGB: 40,
-  toolsStatus: 'RUNNING', toolsVersion: 12352, toolsRunningStatus: 'guestToolsRunning', gos: normalizeGos({ at: NOW - H, asked: true, parse: 'ok', detailed: d, vapp: more.vapp || null }), ...more }; };
-const VCS = [{ id: 'vc-1', name: 'Seoul', status: 'connected' }];
 
 describe('쓰기 결과 판정 — writeOutcome 한 벌(스냅샷 보류와 같은 규칙 · 코드 글자만 다르다)', () => {
   const O = (st, d, r) => writeOutcome(st, d, r, T.NATURE_CODES);
@@ -72,66 +61,46 @@ describe('성격 칸 · 고르기 · 보내는 본문', () => {
     expect(T.rowKey({ vcenterId: 'vc-1', id: 'vc-1:a' })).toBe('vc-1\nvc-1:a');
   });
   it('본문 — 판 전제는 그 줄의 지정 판(없으면 null) · 제품 이름은 어플라이언스만 · 되돌리기는 사유를 보내지 않는다', () => {
-    const rows = [{ vcenterId: 'vc-1', id: 'a', manual: 'general', manualRev: 1700 }, { vcenterId: 'vc-2', id: 'b' }, { vcenterId: 'vc-1', id: 'c', manual: 'appliance', manualRev: null }];
+    const rows = [{ vcenterId: 'vc-1', id: 'a', uuid: 'ua', manual: 'general', manualRev: 1700 }, { vcenterId: 'vc-2', id: 'b' }, { vcenterId: 'vc-1', id: 'c', manual: 'appliance', manualRev: null }];
     expect(T.natureBody(rows, 'appliance', ' 장비 ', '사유')).toEqual({ nature: 'appliance', product: ' 장비 ', reason: '사유',
-      targets: [{ vcenterId: 'vc-1', vmId: 'a', expectRev: 1700 }, { vcenterId: 'vc-2', vmId: 'b', expectRev: null }, { vcenterId: 'vc-1', vmId: 'c', expectRev: null }] });
+      targets: [{ vcenterId: 'vc-1', vmId: 'a', uuid: 'ua', expectRev: 1700 }, { vcenterId: 'vc-2', vmId: 'b', expectRev: null }, { vcenterId: 'vc-1', vmId: 'c', expectRev: null }] });   // uuid — 화면이 본 VM(반증 E B2)
     expect(T.natureBody(rows, 'general', '장비', '사유').product).toBe('');
     expect(T.natureBody(rows, 'auto', '장비', '사유')).toMatchObject({ product: '', reason: '' });
     expect(T.natureListTargets([{ vcenterId: 'vc-1', uuid: 'u', rev: 9, vmName: 'x' }])).toEqual([{ vcenterId: 'vc-1', uuid: 'u', expectRev: 9 }]);
     expect(T.defaultNature([{ nature: 'appliance' }, { nature: 'appliance' }])).toBe('general');
     expect(T.defaultNature([{ nature: 'appliance' }, { nature: 'general' }])).toBe('appliance');
   });
-  it('칩 — 수동 지정은 있을 때 · 고른 칩이면 0 이어도', () => {
-    expect(T.actualChips({ counts: { all: 3, manual: 2 } }).map((c) => c.key)).toContain('manual');
-    expect(T.actualChips({ counts: { all: 3, manual: 0 } }).map((c) => c.key)).not.toContain('manual');
-    expect(T.actualChips({ counts: { all: 3, manual: 0 }, chip: 'manual' }).map((c) => c.key)).toContain('manual');
+  it('칩 — 수동 지정 수는 지정 수(natureTotal — VM 이 사라진 지정도) · 있으면 늘 보인다(반증 E A4)', () => {
+    const m = (d) => T.actualChips(d).find((c) => c.key === 'manual');
+    expect(m({ counts: { all: 3, manual: 0 }, natureTotal: 2 })).toEqual({ key: 'manual', label: '수동 지정', count: 2 });
+    expect(m({ counts: { all: 3, manual: 2 } }).count).toBe(2, '옛 서버(natureTotal 없음)');
+    expect(m({ counts: { all: 3, manual: 0 }, natureTotal: 0 })).toBeUndefined();
+    expect(m({ counts: { all: 3, manual: 0 }, natureTotal: 0, chip: 'manual' })).toBeDefined();
   });
 });
 
-describe('미리 보기 = 서버 합계의 실제 변화(같은 입력으로 대조)', () => {
-  const vms = [vm(C7), vm(C7), vm(U20, { vapp: PROD, guestOS: 'Ubuntu Linux (64-bit)' }), vm(R94, { guestOS: 'Rocky Linux (64-bit)' }), vm(R94, { instanceUuid: '' })];
-  const map = (pairs) => new Map(pairs.map(([v, nature]) => [natureKey('vc-1', v.instanceUuid), { nature, at: NOW, reason: 'r' }]));
-  const warnOf = (sum) => ({ ended: sum.support.ended, standardEnded: sum.support.standardEnded, notLatestMinor: sum.support.notLatestMinor, appliance: sum.support.appliance });
-  const delta = (a, b) => Object.fromEntries(Object.keys(a).map((k) => [k, b[k] - a[k]]));
-  it.each([
-    ['어플라이언스로 — CentOS 7 두 대 · Rocky 9.4 하나', 'appliance', [0, 1, 3]],
-    ['일반 VM 으로 — 제품 정보 Ubuntu 20.04', 'general', [2]],
-  ])('%s', (_t, nature, idx) => {
-    const before = buildOsActual(vms, VCS, { now: NOW });
-    const list = buildOsActualVms(vms, VCS, { now: NOW }).items;
-    const rows = idx.map((i) => list.find((r) => r.name === vms[i].name));
-    const p = T.naturePreview(rows, nature);
-    const after = buildOsActual(vms, VCS, { now: NOW, natures: map(idx.map((i) => [vms[i], nature])) });
-    const d = delta(warnOf(before), warnOf(after));
-    for (const k of T.WARN_STATUS) expect(-(p.leave[k] || 0) + (p.enter[k] || 0)).toBe(d[k]);
-    expect(p.toAppliance - p.toGeneral).toBe(d.appliance);
+describe('미리 보기 글 — 서버가 준 지정 전후 Summary 칸의 차이만(판정은 서버 한 벌 · 5축 M2)', () => {
+  it('줄어듦 · 늘어남 · 둘 다 · 그대로 · 어플라이언스 변화', () => {
+    const b = { ended: 431, standardEnded: 287, notLatestMinor: 955, appliance: 436 };
+    expect(T.previewText({ before: b, after: { ...b, ended: 429, notLatestMinor: 954, appliance: 439 } }))
+      .toEqual({ lead: '지원 상태 경고가 3대 줄어듭니다', tail: '지원 종료 431 → 429 · 최신 마이너 아님 955 → 954 · 어플라이언스 436 → 439' });
+    // 함대 효과 — 고른 2대가 일반 VM 이 되면 다른 VM 3대가 최신 마이너 아님(5축 재현 · 반증 E A5)
+    expect(T.previewText({ before: { ...b, notLatestMinor: 0, appliance: 2 }, after: { ...b, notLatestMinor: 3, appliance: 0 } }).lead).toBe('지원 상태 경고가 3대 늘어납니다');
+    expect(T.previewText({ before: b, after: { ...b, ended: 430, notLatestMinor: 956 } }).lead).toBe('지원 상태 경고가 바뀝니다');
+    expect(T.previewText({ before: b, after: b })).toEqual({ lead: '지원 상태 경고 수는 그대로입니다', tail: '' });
+    expect(T.previewText({})).toEqual({ lead: '', tail: '' });
   });
-  it('되돌리기 — 일반 VM 으로 지정했던 제품 정보 VM 은 다시 어플라이언스로(경고에서 빠짐)', () => {
-    const m = map([[vms[2], 'general']]);
-    const list = buildOsActualVms(vms, VCS, { now: NOW, natures: m }).items;
-    const before = buildOsActual(vms, VCS, { now: NOW, natures: m });
-    const p = T.naturePreview([list.find((r) => r.name === vms[2].name)], 'auto');
-    const after = buildOsActual(vms, VCS, { now: NOW });
-    const d = delta(warnOf(before), warnOf(after));
-    expect(-(p.leave.standardEnded || 0)).toBe(d.standardEnded);
-    expect(p.toAppliance).toBe(d.appliance);
-  });
-  it('글 — 빠짐 · 들어감 · 바뀌지 않음 · 확인 안 됨', () => {
-    expect(T.previewText({ n: 3, toAppliance: 3, toGeneral: 0, unchanged: 0, unconfirmed: 0, leave: { ended: 2, notLatestMinor: 1 }, enter: {} }))
-      .toEqual({ lead: '지원 상태 경고에서 3대가 빠집니다', tail: '지원 종료 2 · 최신 마이너 아님 1' });
-    expect(T.previewText({ n: 1, toAppliance: 0, toGeneral: 1, unchanged: 0, unconfirmed: 0, leave: {}, enter: { standardEnded: 1 } }).lead).toBe('지원 상태 경고에 1대가 들어갑니다');
-    expect(T.previewText({ n: 2, toAppliance: 0, toGeneral: 0, unchanged: 2, unconfirmed: 0, leave: {}, enter: {} })).toEqual({ lead: '판정이 바뀌는 VM 이 없습니다', tail: '이미 그 성격 2대' });
-    expect(T.previewText({ n: 1, toAppliance: 1, toGeneral: 0, unchanged: 0, unconfirmed: 1, leave: {}, enter: {} }))
-      .toEqual({ lead: '어플라이언스가 1대 늘어납니다', tail: 'OS 확인 안 됨 1대(경고 수와 무관)' });
+  it('미리 보기 요청 본문 — 대상만(판 전제 · 사유는 저장 때)', () => {
+    expect(T.naturePreviewBody([{ vcenterId: 'vc-1', id: 'a', uuid: 'u', manualRev: 3 }], 'general')).toEqual({ nature: 'general', targets: [{ vcenterId: 'vc-1', vmId: 'a' }] });
   });
 });
 
 describe('지정 칸(정적 그림) · 지정 목록 글 · Summary 칸', () => {
-  it('사유가 비면 저장 단추가 잠긴다 · 미리 보기 글 · 상한 넘음', () => {
+  it('사유가 비면 저장 단추가 잠긴다 · 상한 넘음 · 못 읽음(미리 보기는 서버 — 그림에서는 아직 없음)', () => {
     const rows = [{ vcenterId: 'vc-1', id: 'a', name: 'sec-proxy-01', nature: 'general', os: 'CentOS', status: 'ended' }];
     const h = renderToStaticMarkup(React.createElement(NaturePanel, { rows, limits: { batchMax: 500, reasonMax: 200, productMax: 100 }, unreadable: false, resync: false, onDone() {}, onStale() {}, onCancel() {} }));
     expect(h).toMatch(/선택한 VM 1대의 성격 지정/);
-    expect(h).toMatch(/지원 상태 경고에서 1대가 빠집니다/);
+    expect(h).toMatch(/min-height:44px/, '누르는 곳 44px(설계 §4)');
     expect(h).toMatch(/<button[^>]*disabled=""[^>]*>1대를 어플라이언스로 지정<\/button>/);
     expect(h).toMatch(/maxLength="200"/);
     const over = renderToStaticMarkup(React.createElement(NaturePanel, { rows: [rows[0], { ...rows[0], id: 'b' }], limits: { batchMax: 1 }, unreadable: true, resync: false, onDone() {}, onStale() {}, onCancel() {} }));
@@ -144,8 +113,9 @@ describe('지정 칸(정적 그림) · 지정 목록 글 · Summary 칸', () => 
       { vcenterId: 'vc-1', uuid: 'u2', vmName: 'old-fw', nature: 'general', state: 'cleanup', why: ['missing'], lastSeenAt: new Date(2026, 9, 30, 9).getTime(), at: NOW, present: false },
       { vcenterId: 'vc-1', uuid: 'u3', vmName: 'x', nature: 'appliance', state: 'unknown', why: [], present: null, osChangeUnread: true, at: NOW },
     ];
-    expect(T.natureWhyText(rows[0])).toEqual(['지정한 뒤 OS 가 바뀜 — CentOS 7 → Rocky Linux 9.4 (2026-10-02)', '지정한 지 1년이 넘음']);
-    expect(T.natureWhyText({ ...rows[0], why: ['old'], reviewedAt: 1 })).toEqual(['마지막으로 확인한 지 1년이 넘음']);
+    expect(T.natureWhyText(rows[0], 365)).toEqual(['지정한 뒤 OS 가 바뀜 — CentOS 7 → Rocky Linux 9.4 (2026-10-02)', '지정한 지 1년이 넘음']);
+    expect(T.natureWhyText({ ...rows[0], why: ['old'], reviewedAt: 1 }, 180)).toEqual(['마지막으로 확인한 지 180일이 넘음'], '기한은 서버 값(화면에 박지 않는다)');
+    expect(T.natureWhyText({ why: ['uuidUnread'], present: null }, 365)).toEqual(['이번 수집에서 VM 고유 ID 를 읽지 못해 같은 VM 인지 모름', 'vCenter 를 다 읽지 못해 VM 이 있는지 모름']);
     expect(T.natureWhyText(rows[1])).toEqual(['VM 이 인벤토리에 없음 — 마지막으로 본 날 2026-10-30']);
     expect(T.natureWhyText(rows[2])).toEqual(['vCenter 를 다 읽지 못해 VM 이 있는지 모름', 'OS 저장소를 읽지 못해 지정 뒤 OS 가 바뀌었는지 확인하지 못함']);
     expect(T.natureKpis(rows)).toEqual({ appliance: 2, general: 1, review: 1, osChanged: 1, old: 1, cleanup: 1, sameAsAuto: 0, missing: 1 });
@@ -154,7 +124,7 @@ describe('지정 칸(정적 그림) · 지정 목록 글 · Summary 칸', () => 
     expect(csv).toMatch(/\r\n'=cmd\|x,vc-1,u1,/);
   });
   it('Summary 어플라이언스 칸 — 수동 지정이 있을 때만 나눠 말한다', () => {
-    expect(applianceDetail({ appliance: 436, manual: { appliance: 12, general: 5 } })).toBe('자동 판정 424 · 수동 지정 12 · 일반 VM 으로 수동 지정 5대는 경고 수에 포함 · 제품 업데이트로 올라가는 VM — OS 지원 상태를 경고로 세지 않음');
+    expect(applianceDetail({ appliance: 436, manual: { appliance: 12, general: 5 } })).toBe('제품 정보로 판정 424 · 수동 지정 12 · 일반 VM 으로 수동 지정 5대는 지원 상태 판정에 포함 · 제품 업데이트로 올라가는 VM — OS 지원 상태를 경고로 세지 않음');
     expect(applianceDetail({ appliance: 3, manual: { appliance: 0, general: 0 } })).toBe('제품 업데이트로 올라가는 VM — OS 지원 상태를 경고로 세지 않음');
     expect(applianceDetail({ appliance: 3 })).toBe('제품 업데이트로 올라가는 VM — OS 지원 상태를 경고로 세지 않음', '옛 서버');
   });

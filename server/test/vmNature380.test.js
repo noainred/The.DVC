@@ -51,8 +51,9 @@ const VMS = () => [
   vm('vc-2:f', 'vc-2', 'rocky-01', R94, { guestOS: 'Rocky Linux (64-bit)' }),
   vm('vc-3:g', 'vc-3', 'rest-vm', C7),                               // REST 로 받는 vCenter
 ];
+let snapSeq = 0;
 const SNAP = () => ({
-  generatedAt: new Date(NOW).toISOString(), source: 'mock',
+  generatedAt: new Date(NOW + (snapSeq += 1)).toISOString(), source: 'mock',   // 스냅샷마다 시각이 다르다(실제 수집처럼 — 응답 캐시 열쇠)
   vcenters: [{ id: 'vc-1', name: 'Seoul', status: 'connected' }, { id: 'vc-2', name: 'Warsaw', status: 'connected' }, { id: 'vc-3', name: 'Rest', status: 'connected', collectMethod: 'rest' }],
   hosts: [{ id: 'h1', vcenterId: 'vc-1', name: 'esx1' }, { id: 'h2', vcenterId: 'vc-2', name: 'esx2' }], datastores: [], alarms: [], networks: [],
   vms: VMS(),
@@ -367,4 +368,132 @@ test('N2c 판 — 손으로 고친 파일의 미래 시각 하나가 다른 지�
   assert.equal(NM.setNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1a', expectRev: null }], { nature: 'appliance', reason: 'r' }, 'fadm', r0).ok, true);
   assert.notEqual(revOf(KEY_A), r0);
   assert.equal(NM.setNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1a', expectRev: r0 }], { nature: 'general', reason: 'r' }, 'kim', r0).status, 409, '옛 화면(지우기 전 판)의 전제는 새 지정을 통과하지 않는다');
+});
+
+/* ───────────── 5축 점검 · 반증 E 반영(v3.80 구현 2회차) ───────────── */
+const { scopedOsProbe } = await import('../src/routes/admin/opsSettings.js');
+const R9 = (v) => D('Rocky Linux', `9.${v}`, `Rocky Linux 9.${v} (Blue Onyx)`);
+
+test('F1(5축 H1 · 반증 A1) VM 목록의 성격 필터 — 일반 VM 만 · 어플라이언스 · 시스템 VM 만 이 실제로 거른다 · 칩 수 = Summary', () => {
+  reset();
+  const snap = SNAP();
+  const vms = [...snap.vms.filter((v) => v.vcenterId === 'vc-1'), vm('vc-1:s', 'vc-1', 'vcls-01', C7, { cfg: { managedBy: { extensionKey: 'com.vmware.vcls', type: 'vCLS' } } })];
+  const vcs = snap.vcenters.filter((v) => v.id === 'vc-1');
+  for (const nature of ['general', 'special']) {
+    const list = buildOsActualVms(vms, vcs, { now: NOW, nature });
+    const sum = buildOsActual(vms, vcs, { now: NOW, nature });
+    const want = nature === 'general' ? ['nouuid-01', 'sec-proxy-01', 'sec-proxy-02'] : ['vcls-01', 'web-ubuntu-031'];
+    assert.deepEqual(list.items.map((r) => r.name).sort(), want, nature);
+    assert.equal(list.counts.all, sum.vms, `${nature}: 칩 수 = Summary`);
+  }
+});
+
+test('F2(5축 M2 · 반증 A5) 미리 보기는 서버 판정 함수로 — 다른 VM 의 최신 마이너 판정 변화까지(함대 효과)', async () => {
+  reset();
+  const base = SNAP();
+  store.snapshot = { ...base, vms: [...base.vms.filter((x) => x.vcenterId === 'vc-2'),
+    vm('vc-1:r1', 'vc-1', 'r99-a', R9(9), { guestOS: 'Rocky Linux (64-bit)' }), vm('vc-1:r2', 'vc-1', 'r99-b', R9(9), { guestOS: 'Rocky Linux (64-bit)' }), vm('vc-1:r3', 'vc-1', 'r99-c', R9(9), { guestOS: 'Rocky Linux (64-bit)' }),
+    vm('vc-1:p1', 'vc-1', 'r910-p1', R9(10), { vapp: PROD, guestOS: 'Rocky Linux (64-bit)' }), vm('vc-1:p2', 'vc-1', 'r910-p2', R9(10), { vapp: PROD, guestOS: 'Rocky Linux (64-bit)' }),
+  ] };
+  const r = await send('fadm', 'POST', `${URL}/preview`, { nature: 'general', targets: [{ vcenterId: 'vc-1', vmId: 'vc-1:p1' }, { vcenterId: 'vc-1', vmId: 'vc-1:p2' }] });
+  assert.equal(r.status, 200);
+  assert.deepEqual([r.body.after.notLatestMinor - r.body.before.notLatestMinor, r.body.after.appliance - r.body.before.appliance], [3, -2], '9.10 두 대가 일반 VM 이 되면 9.9 세 대가 최신 마이너 아님(고른 줄 밖의 변화)');
+  assert.equal(NM.natureLookup().map.size, 0, '미리 보기는 저장하지 않는다');
+  assert.equal((await send('op', 'POST', `${URL}/preview`, { nature: 'general', targets: [{ vcenterId: 'vc-1', vmId: 'vc-1:p1' }] })).status, 403, '관리자만');
+  assert.equal((await send('sadm', 'POST', `${URL}/preview`, { nature: 'general', targets: [{ vcenterId: 'vc-2', vmId: 'vc-2:e' }] })).status, 404, '조회 밖');
+  assert.equal((await send('wadm', 'POST', `${URL}/preview`, { nature: 'general', targets: [{ vcenterId: 'vc-2', vmId: 'vc-2:e' }] })).status, 200, '쓰기 범위는 저장 때 본다');
+  store.snapshot = SNAP();
+});
+
+test('F3(5축 M1 · 반증 A3 · C2) 지정 파일을 못 읽음 · 손상 — Summary · VM 목록 · 점검 카드 · 지정 목록이 표지를 싣는다(캐시에 남지 않는다)', async () => {
+  reset();
+  assert.equal(NM.setNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1a', expectRev: null }], { nature: 'appliance', reason: 'r' }, 'fadm', NOW).ok, true);
+  let s = await send('fadm', 'GET', '/api/summary/os-actual');
+  assert.equal(s.body.natureUnreadable, undefined);
+  fs.rmSync(FILE); fs.mkdirSync(FILE); NM._resetNaturesForTest();
+  s = await send('fadm', 'GET', '/api/summary/os-actual');
+  assert.equal(s.body.natureUnreadable, true, '못 읽음 표지 — 같은 스냅샷의 캐시가 옛 응답을 주지 않는다');
+  assert.equal((await send('fadm', 'GET', '/api/tools/guest-os/actual-vms')).body.natureUnreadable, true);
+  assert.equal(scopedOsProbe(USERS.fadm, store.get(), { now: NOW }).natureUnreadable, true);
+  const gl = await send('fadm', 'GET', URL);
+  assert.equal(gl.body.unreadable, true);
+  fs.rmSync(FILE, { recursive: true });
+  fs.writeFileSync(FILE, '{ 깨짐'); NM._resetNaturesForTest();
+  assert.equal((await send('fadm', 'GET', '/api/summary/os-actual')).body.natureCorrupt, true, '손상 표지');
+  assert.equal((await send('fadm', 'GET', URL)).body.corrupt, true);
+  assert.equal(NM.setNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1a', expectRev: null }], { nature: 'appliance', reason: 'r' }, 'fadm', NOW + 5).ok, true);
+  assert.equal((await send('fadm', 'GET', '/api/summary/os-actual')).body.natureCorrupt, undefined, '저장하면 풀린다');
+});
+
+test('F4(5축 L2) 응답 캐시 · 배선 — Summary 는 같은 스냅샷에서도 지정 직후 바뀐다 · 점검 카드가 지정 목록을 받는다', async () => {
+  reset();
+  const s0 = await send('fadm', 'GET', '/api/summary/os-actual');
+  assert.deepEqual(s0.body.support.manual, { appliance: 0, general: 0 });
+  assert.equal((await send('fadm', 'PUT', URL, { nature: 'general', reason: 'OVA', targets: [{ vcenterId: 'vc-1', vmId: 'vc-1:c', expectRev: null }] })).status, 200);
+  const s1 = await send('fadm', 'GET', '/api/summary/os-actual');
+  assert.deepEqual(s1.body.support.manual, { appliance: 0, general: 1 }, '같은 스냅샷 · 같은 주소 — 세대 열쇠');
+  assert.equal(s1.body.support.appliance, s0.body.support.appliance - 1);
+  const p = scopedOsProbe(USERS.fadm, store.get(), { now: NOW });
+  assert.deepEqual(p.natureManual, { appliance: 0, general: 1 }, '점검 카드 배선');
+});
+
+test('F5(반증 A4 · 5축 L5) 칩 수는 지정 수 — 지정한 VM 이 인벤토리에서 사라져도 지정 목록에 갈 수 있다', async () => {
+  reset();
+  assert.equal(NM.setNatures([{ vcenterId: 'vc-1', uuid: 'uu-gone', expectRev: null }, { vcenterId: 'vc-2', uuid: 'uu-vc2e', expectRev: null }], { nature: 'appliance', reason: 'r' }, 'kim', NOW).ok, true);
+  const f = await send('fadm', 'GET', '/api/tools/guest-os/actual-vms');
+  assert.deepEqual([f.body.counts.manual, f.body.natureTotal], [1, 2], 'VM 이 있는 지정 1 · 지정 2');
+  assert.equal((await send('sadm', 'GET', '/api/tools/guest-os/actual-vms')).body.natureTotal, 1, '범위 안만');
+  assert.equal((await send('fadm', 'GET', '/api/tools/guest-os/actual-vms?vcenterId=vc-2')).body.natureTotal, 1, '고른 vCenter');
+});
+
+test('F6(반증 B2) 화면이 본 VM 과 지금 그 VM id 의 VM 이 다르면 저장하지 않는다(moref 재사용) · 관리자 판본 줄에만 고유 ID', async () => {
+  reset();
+  const l = await send('fadm', 'GET', '/api/tools/guest-os/actual-vms');
+  const row = l.body.items.find((x) => x.name === 'sec-proxy-01');
+  assert.equal(row.uuid, 'uu-vc1a');
+  assert.equal(Object.hasOwn((await send('op', 'GET', '/api/tools/guest-os/actual-vms')).body.items.find((x) => x.name === 'sec-proxy-01'), 'uuid'), false);
+  // 그 사이 vc-1:a 가 다른 VM 이 됐다
+  store.snapshot = { ...SNAP(), vms: SNAP().vms.map((x) => (x.id === 'vc-1:a' ? { ...x, name: 'NEW-db', instanceUuid: 'uu-brand-new' } : x)) };
+  const r = await send('fadm', 'PUT', URL, { nature: 'appliance', reason: 'r', targets: [{ vcenterId: 'vc-1', vmId: 'vc-1:a', uuid: 'uu-vc1a', expectRev: null }] });
+  assert.deepEqual([r.status, r.body.code], [409, 'nature-changed']);
+  assert.equal(NM.natureLookup().map.size, 0);
+  store.snapshot = SNAP();
+});
+
+test('F7(반증 B1 · 5축 L7) 같은 vCenter 에 고유 ID 가 겹친 VM — 지정을 붙이지 않고 지정할 수도 없다', async () => {
+  reset();
+  assert.equal(NM.setNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1a', expectRev: null }], { nature: 'appliance', reason: 'r' }, 'kim', NOW).ok, true);
+  store.snapshot = { ...SNAP(), vms: [...SNAP().vms, vm('vc-1:z', 'vc-1', 'clone-of-a', C7, { instanceUuid: 'uu-vc1a' })] };
+  const l = await send('fadm', 'GET', '/api/tools/guest-os/actual-vms');
+  const two = l.body.items.filter((x) => x.name === 'sec-proxy-01' || x.name === 'clone-of-a');
+  assert.deepEqual(two.map((x) => [x.nature, x.manual ?? null, x.noKey ?? false]), [['general', null, true], ['general', null, true]]);
+  const s = await send('fadm', 'GET', '/api/summary/os-actual');
+  assert.equal(s.body.support.manual.appliance, 0);
+  const r = await send('fadm', 'PUT', URL, { nature: 'general', reason: 'r', targets: [{ vcenterId: 'vc-1', vmId: 'vc-1:z', expectRev: null }] });
+  assert.deepEqual([r.status, r.body.code], [400, 'dup-key']);
+  store.snapshot = SNAP();
+});
+
+test('F8(반증 B3 · B4 · 5축 L1) 상한 넘침은 쓰기 거절 · 판은 재시작 뒤에도 겹치지 않는다 · 고유 ID 를 이번에 못 읽은 VM 은 없음이 아니다', async () => {
+  reset();
+  const many = Array.from({ length: NM.NATURE_MAX + 2 }, (_, i) => ({ vcenterId: 'vc-1', uuid: `uu-m${i}`, nature: 'appliance', reason: 'r', at: NOW }));
+  fs.writeFileSync(FILE, JSON.stringify({ items: many })); NM._resetNaturesForTest();
+  assert.equal(NM.natureLookup().map.size, NM.NATURE_MAX);
+  const r = NM.setNatures([{ vcenterId: 'vc-1', uuid: 'uu-m0', expectRev: NOW }], { nature: 'auto' }, 'fadm', NOW + 1);
+  assert.deepEqual([r.status, r.code], [409, 'nature-over-limit']);
+  assert.equal(JSON.parse(fs.readFileSync(FILE, 'utf8')).items.length, NM.NATURE_MAX + 2, '넘친 지정을 지우지 않는다');
+  // 재시작(메모리 판 초기화) 뒤 벽시계가 뒤로 가도 — 파일의 lastRev 보다 큰 판
+  reset();
+  assert.equal(NM.setNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1a', expectRev: null }], { nature: 'appliance', reason: 'r' }, 'fadm', NOW + 100).ok, true);
+  const r0 = revOf(KEY_A);
+  assert.equal(NM.setNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1a', expectRev: r0 }], { nature: 'auto' }, 'fadm', NOW + 100).ok, true);
+  NM._resetNaturesForTest();   // 재시작 — 메모리 판은 0
+  assert.equal(NM.setNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1a', vmId: 'vc-1:a', expectRev: null }], { nature: 'appliance', reason: 'r' }, 'fadm', NOW).ok, true);
+  assert.ok(revOf(KEY_A) > r0, '재시작 뒤 앞 판보다 크다(지우기 전 판의 전제가 통과하지 않게)');
+  // 고유 ID 를 이번에 못 읽은 VM — '없음' 이 아니라 모른다
+  store.snapshot = { ...SNAP(), vms: SNAP().vms.map((x) => (x.id === 'vc-1:a' ? { ...x, instanceUuid: '' } : x)) };
+  const g = await send('fadm', 'GET', URL);
+  const row = g.body.rows.find((x) => x.uuid === 'uu-vc1a');
+  assert.deepEqual([row.state, row.present, row.why], ['unknown', null, ['uuidUnread']]);
+  store.snapshot = SNAP();
 });

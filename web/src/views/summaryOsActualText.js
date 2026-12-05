@@ -76,8 +76,8 @@ export function applianceDetail(s) {
   const ma = numOrNull(m?.appliance); const mg = numOrNull(m?.general); const all = numOrNull(s?.appliance);
   if (!m || (!(ma > 0) && !(mg > 0))) return base;
   const parts = [];
-  if (ma > 0 && all != null) parts.push(`자동 판정 ${n(Math.max(0, all - ma))} · 수동 지정 ${n(ma)}`);
-  if (mg > 0) parts.push(`일반 VM 으로 수동 지정 ${n(mg)}대는 경고 수에 포함`);
+  if (ma > 0 && all != null) parts.push(`제품 정보로 판정 ${n(Math.max(0, all - ma))} · 수동 지정 ${n(ma)}`);   // 점검 카드와 같은 말(5축 L6)
+  if (mg > 0) parts.push(`일반 VM 으로 수동 지정 ${n(mg)}대는 지원 상태 판정에 포함`);
   return `${parts.join(' · ')} · ${base}`;
 }
 

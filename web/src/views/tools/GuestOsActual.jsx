@@ -35,8 +35,11 @@ export function GuestOsActual({ scope }) {
   useEffect(() => { setSel(new Set()); setPanel(false); }, [filterKey]);
   // 수동 지정 목록 보기에서도 칩 수는 새로 받는다(limit 1 — 수는 상한 전에 센다 · 표는 그리지 않는다). 저장 직후 칩을 누르면 목록 요청이 취소돼 칩이 옛 수였다(1440 화면 확인)
   const listMode = chip !== 'manual';
-  const { loading, data: fresh, error } = useTool('/tools/guest-os/actual-vms', { ...params, ...(v ? { v } : {}), ...(listMode ? {} : { limit: 1 }) });
+  // 지정 목록 보기에서는 이름 · 종류 · 성격 필터를 빼고 센다(그 입력이 보이지 않는다 — 5축 L5 ①)
+  const { loading, data: fresh, error } = useTool('/tools/guest-os/actual-vms', listMode ? { ...params, ...(v ? { v } : {}) } : { ...(scope ? { vcenterId: scope } : {}), ...(v ? { v } : {}), limit: 1 });
   useEffect(() => { if (fresh && listMode) { setLast(fresh); setResync(false); } }, [fresh, listMode]);
+  // 다시 받기가 실패해도 저장 잠금을 푼다(옛 판으로 보내면 서버가 409 로 막는다 — 5축 L4 · 보류 r3770o 와 같은 규칙)
+  useEffect(() => { if (error) setResync(false); }, [error]);
   const data = listMode ? (fresh || last) : last;
   const chipSrc = listMode ? data : (fresh || last);
   if (listMode && loading && !data) return <Loading />;
@@ -57,7 +60,7 @@ export function GuestOsActual({ scope }) {
           </button>
         ))}
       </div>
-      {chip === 'manual' ? <NatureList scope={scope} /> : (<>
+      {chip === 'manual' ? <NatureList scope={scope} onChanged={() => setV((x) => x + 1)} /> : (<>
       <div className="flex gap wrap" style={{ marginBottom: 10, alignItems: 'center' }}>
         <Select sort={false} className="select" value={kind} onChange={(e) => setKind(e.target.value)} style={{ fontSize: 12 }} aria-label="실제 OS 종류">
           <option value="">종류 전체</option>
@@ -73,23 +76,27 @@ export function GuestOsActual({ scope }) {
         {canPick && (
           <span style={{ marginLeft: 'auto', display: 'inline-flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
             <b style={{ fontSize: 12.5 }}>{picked.length.toLocaleString('en-US')}대 선택</b>
-            <button type="button" className="tab" disabled={!picked.length} onClick={() => { setSel(new Set()); setPanel(false); }}>선택 풀기</button>
-            <button type="button" className="login-btn" style={{ flex: 'none', padding: '7px 14px' }} disabled={!picked.length || panel} onClick={() => { setPanel(true); setNotice(null); }}>선택한 VM 성격 지정</button>
+            <button type="button" className="tab" style={{ minHeight: 44 }} disabled={!picked.length} onClick={() => { setSel(new Set()); setPanel(false); }}>선택 풀기</button>
+            <button type="button" className="login-btn" style={{ flex: 'none', padding: '7px 14px', minHeight: 44 }} disabled={!picked.length || panel} onClick={() => { setPanel(true); setNotice(null); }}>선택한 VM 성격 지정</button>
           </span>
         )}
       </div>
+      {data.natureUnreadable && <div className="banner warn" style={{ marginBottom: 8, whiteSpace: 'normal' }}>VM 성격 지정 파일(vm-nature-manual.json)을 지금 읽지 못해 마지막으로 읽은 지정으로 판정합니다 — 포탈을 다시 시작한 뒤 한 번도 읽지 못했으면 수동 지정이 빠진 판정입니다(서버가 다시 읽으면 돌아옵니다).</div>}
+      {data.natureCorrupt && <div className="banner warn" style={{ marginBottom: 8, whiteSpace: 'normal' }}>VM 성격 지정 파일이 손상돼 원본을 옆에 보존하고 빈 목록으로 시작했습니다 — 그 전의 수동 지정이 판정에 들어 있지 않습니다(관리자가 보존한 파일을 확인해야 합니다).</div>}
+      {data.natureOverLimit > 0 && <div className="banner warn" style={{ marginBottom: 8, whiteSpace: 'normal' }}>VM 성격 지정 파일에 상한보다 많은 지정이 있어 앞의 것만 판정에 쓰고 저장을 막았습니다(넘친 {data.natureOverLimit.toLocaleString('en-US')}건).</div>}
       {notice && <div className={`banner ${notice.ok ? '' : 'warn'}`} role={notice.ok ? 'status' : 'alert'} style={{ marginBottom: 8, whiteSpace: 'normal' }}>{notice.text}</div>}
       {canPick && panel && picked.length > 0 && (
         <NaturePanel key={[...sel].sort().join('|')} rows={picked} limits={data.natureLimits || null} unreadable={!!data.natureUnreadable} resync={resync}
           onCancel={() => setPanel(false)}
           onDone={(text) => { setNotice({ ok: true, text }); setPanel(false); setSel(new Set()); setResync(true); setV((x) => x + 1); }}
-          onStale={(text) => { setNotice({ ok: false, text }); setResync(true); setV((x) => x + 1); }} />
+          onStale={(text) => { setNotice({ ok: false, text }); setResync(true); setV((x) => x + 1); }}
+          onRefresh={() => setV((x) => x + 1)} />
       )}
       {error && <div className="banner warn" style={{ marginBottom: 8 }}>목록을 다시 읽지 못했습니다: {String(error)} — 아래는 직전에 받은 목록입니다.</div>}
       {data.storeUnavailable && <div className="banner warn" style={{ marginBottom: 8 }}>실제 OS 저장소(os-inventory.db)를 지금 읽지 못해 꺼진 VM 등의 마지막 확인값을 쓰지 못했습니다 — 그동안 '확인 안 됨' 이 늘어 보입니다(저장소가 다시 열리면 돌아옵니다 — 계속되면 서비스 점검의 실제 OS 기록 행에서 원인을 확인하세요).</div>}
       <STable className="v3-table" minWidth={ACTUAL_VM_TABLE_MIN} limit={all ? 0 : VIEW_LIMIT}>
         <thead><tr>
-          {canPick && <th data-nosort style={{ width: 34 }}><input type="checkbox" aria-label={`조건에 맞는 VM 모두 선택(${pickAll.length.toLocaleString('en-US')}대)`} checked={!!pickAll.length && picked.length === pickAll.length}
+          {canPick && <th data-nosort style={{ width: 34 }}><input type="checkbox" style={{ width: 18, height: 18 }} aria-label={`조건에 맞는 VM 모두 선택(${pickAll.length.toLocaleString('en-US')}대)`} checked={!!pickAll.length && picked.length === pickAll.length}
             disabled={!pickAll.length || panel} onChange={(e) => setSel(e.target.checked ? new Set(pickAll.map(rowKey)) : new Set())} /></th>}
           <th>VM</th><th>vCenter</th><th>실제 OS ·<br />버전</th><th>커널 /<br />빌드</th><th>지원 상태</th><th>vCenter<br />설정값</th><th>성격 ·<br />제품</th>
         </tr></thead>
@@ -100,7 +107,7 @@ export function GuestOsActual({ scope }) {
             const block = canPick ? pickBlock(r) : '';
             return (
               <tr key={r.id} data-rowid={r.id}>
-                {canPick && <td><input type="checkbox" checked={sel.has(rowKey(r)) && !block} disabled={!!block || panel} onChange={() => toggle(r)} aria-label={`${r.name} 선택${block ? ` — ${block}` : ''}`} title={block || undefined} /></td>}
+                {canPick && <td><input type="checkbox" style={{ width: 18, height: 18 }} checked={sel.has(rowKey(r)) && !block} disabled={!!block || panel} onChange={() => toggle(r)} aria-label={`${r.name} 선택${block ? ` — ${block}` : ''}`} title={block || undefined} /></td>}
                 <td style={{ ...WRAP_CELL, minWidth: 150 }}>
                   <span className={`dot ${r.powerState === 'POWERED_ON' ? 'green' : 'gray'}`} style={{ display: 'inline-block', width: 8, height: 8, borderRadius: 8, marginRight: 6, background: r.powerState === 'POWERED_ON' ? 'var(--green)' : 'var(--muted)' }} />
                   <b><NameText text={r.name} /></b>{r.template && <span className="badge gray" style={{ marginLeft: 4 }}>템플릿</span>}

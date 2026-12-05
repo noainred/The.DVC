@@ -38,6 +38,9 @@ export function makeWatchedJsonFile(fileOf, { parse, normalize, tag, emptyWarn =
   let racyMs = WATCHED_RACY_MS;
   let mono = monoNow;
   let readAt = -Infinity;   // 마지막으로 내용을 읽은(못 읽음 제외) 단조 시각
+  // 손상 파일을 보존하고 빈 목록으로 시작했는가(v3.80 반증 E C2) — 보존은 원본을 옆으로 **옮기므로** 다음 읽기는 '없음' 이다. 그래서 '없음' 으로 풀지 않고
+  //   쓰기(commit) · 정상 읽기(ok — 파일을 되살림)가 와야 푼다(풀리면 화면이 '지정이 사라졌다' 는 것을 알릴 길이 없다).
+  let corruptSeen = false;
 
   function statSig(now = Date.now()) {
     try {
@@ -54,6 +57,7 @@ export function makeWatchedJsonFile(fileOf, { parse, normalize, tag, emptyWarn =
     const st = reader.due() ? statSig() : null;
     const t0 = mono();   // 읽기 **전** 시각(읽는 사이 바뀐 것은 다음 간격에)
     const r = reader.read();
+    if (r.kind === 'corrupt') corruptSeen = true; else if (r.kind === 'ok') corruptSeen = false;
     if (r.kind === 'read-error') unreadable = true;   // 직전 목록을 이어 쓴다 — 세대 그대로(판이 바뀐 것이 아니다)
     else {
       if (r.kind === 'ok') last = normalize(r.value);
@@ -77,15 +81,17 @@ export function makeWatchedJsonFile(fileOf, { parse, normalize, tag, emptyWarn =
     },
     /** 마지막 load 가 읽기 오류였는가. */
     unreadable: () => unreadable,
+    /** 지금 적용한 목록이 손상 파일을 보존하고 시작한 빈 목록인가(쓰기 · 정상 읽기가 오면 풀린다). */
+    corrupt: () => corruptSeen,
     /** 쓰기 — 원자적으로 쓰고 곧바로 적용한다(세대 +1 · 바뀜 알림). 못 읽은 파일 위에 쓰지 않는 판정은 부르는 쪽이 먼저 한다. */
     commit(text, value) {
       atomicWriteFileSync(fileOf(), text);
-      reader.reset(); last = value; gen += 1; sig = text; stat = statSig();
+      reader.reset(); last = value; gen += 1; sig = text; stat = statSig(); corruptSeen = false;
       if (onChange) { try { onChange(); } catch { /* 캐시 무효화 실패는 다음 읽기에 맡긴다 */ } }
     },
     onChange(fn) { onChange = typeof fn === 'function' ? fn : null; },
     /** 시험 — 읽은 상태를 비운다(세대 · 단조 시각은 둔다 — stat null 이면 다음 확인이 먼저 읽는다). */
-    _reset() { reader.reset(); last = normalize(null); unreadable = false; sig = null; stat = null; },
+    _reset() { reader.reset(); last = normalize(null); unreadable = false; sig = null; stat = null; corruptSeen = false; },
     /** 시험 — 막 바뀐 파일을 믿지 않는 창(ms). 인자 없으면 기본값. */
     _setRacyMs(ms = WATCHED_RACY_MS) { racyMs = ms; },
     /** 시험 — 다시 읽기 간격의 단조 시계(ms 를 돌려주는 함수). 인자 없으면 performance.now. */

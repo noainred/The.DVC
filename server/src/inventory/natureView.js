@@ -10,7 +10,7 @@
  * '다 읽은 vCenter' 는 기록기 정리와 같은 판정(osStore.pruneScopeOf — 라우트가 넘긴다) · REST 로 받는 vCenter 는 VM 고유 ID 가 없어 '없음' 을 판정하지 않는다.
  * 못 읽은 값(저장소를 못 여는 중 — latestOf · changesOf 가 undefined)은 '바뀌지 않음' 이 아니다 — osChangeUnread 로 따로 알린다.
  */
-import { natureKey, natureRevOf } from './vmNature.js';
+import { natureKey, natureRevOf, natureUuidOf } from './vmNature.js';
 
 export const NATURE_REVIEW_AFTER_MS = 365 * 86_400_000;
 
@@ -31,12 +31,12 @@ export function majorChanged(fromLabel, toLabel) {
 
 /**
  * @param {object[]} entries  범위로 거른 지정(natureManual 항목)
- * @param {{ vmByKey:Map<string,object>, rowsByVm:Map<string,object>, scope:{complete:Set<string>, known:Set<string>, registryKnown:boolean}|null, restVc:Set<string>,
+ * @param {{ vmByKey:Map<string,object>, vmById?:Map<string,object>, rowsByVm:Map<string,object>, scope:{complete:Set<string>, known:Set<string>, registryKnown:boolean}|null, restVc:Set<string>,
  *   latestOf:(vc:string, uuid:string)=>object|null|undefined, changesOf:(vc:string, uuid:string)=>object[]|undefined, now:number, admin:boolean,
  *   writable:Set<string>|null, vcNames:Map<string,string> }} o
  *   rowsByVm — 같은 범위의 VM 목록 줄(osActual.buildOsActualVms chip 'manual' — 열쇠 'vcenterId\nvmId') · writable null = 쓰기 무제한
  */
-export function natureRows(entries, { vmByKey, rowsByVm, scope, restVc, latestOf, changesOf, now, admin, writable, vcNames }) {
+export function natureRows(entries, { vmByKey, vmById = new Map(), rowsByVm, scope, restVc, latestOf, changesOf, now, admin, writable, vcNames }) {
   const out = [];
   for (const e of Array.isArray(entries) ? entries : []) {
     const key = natureKey(e.vcenterId, e.uuid);
@@ -56,14 +56,19 @@ export function natureRows(entries, { vmByKey, rowsByVm, scope, restVc, latestOf
     let present = true;
     if (!vm) {
       const vc = String(e.vcenterId);
-      if (scope && scope.registryKnown && !scope.known.has(vc)) { present = false; why.push('vcRemoved'); }
+      // 5축 L1: 지정에 적힌 VM id 의 VM 이 있는데 이번 수집에서 고유 ID 를 읽지 못했으면(접근 불가 등) '없음' 이 아니다 — 모른다.
+      //   그 VM 이 **다른** 고유 ID 를 말하면 moref 를 다시 받은 다른 VM 이다(그때는 아래 판정 그대로).
+      const byId = e.vmId ? vmById.get(`${vc}\n${e.vmId}`) : null;
+      const byIdUuid = byId ? natureUuidOf(byId) : null;
+      if (byId && !byIdUuid && !restVc.has(vc)) { present = null; why.push('uuidUnread'); }
+      else if (scope && scope.registryKnown && !scope.known.has(vc)) { present = false; why.push('vcRemoved'); }
       else if (scope && scope.complete.has(vc) && !restVc.has(vc)) { present = false; why.push('missing'); }
       else present = null;   // 다 읽지 못한 vCenter — 모른다
       const lr = latestOf(e.vcenterId, e.uuid);
       lastSeenAt = lr && Number.isFinite(Number(lr.observed_at)) ? Number(lr.observed_at) : null;
     } else if (row && row.manual && row.auto === row.manual) why.push('sameAsAuto');
     const state = why.some((w) => w === 'missing' || w === 'vcRemoved' || w === 'sameAsAuto') ? 'cleanup'
-      : why.length ? 'review' : present === null ? 'unknown' : 'ok';
+      : why.some((w) => w === 'osChanged' || w === 'old') ? 'review' : present === null ? 'unknown' : 'ok';
     out.push({
       vcenterId: e.vcenterId, vcenterName: vcNames.get(String(e.vcenterId)) || null, uuid: e.uuid,
       vmId: vm ? vm.id : e.vmId, vmName: vm ? (vm.name || '') : e.vmName, present,
