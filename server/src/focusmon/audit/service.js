@@ -636,7 +636,7 @@ export function requestUninstall(t, { by = '', pick = null, corpVcs = [], now = 
   // 반증 3차 uninstall3-1 · 3-3: 마지막으로 본 위치 → 준비 상태의 위치 → 설정(판정 코어 하나 — 2차의 '마지막 설치(제거보다 새)' 조건은 실패 · lost 제거 한 번으로 꺼졌다)
   const tg = uninstallTargetOf(rec, installDir());
   const dir = tg.dir;
-  if (dir === null) return { ok: false, code: 'settings-unreadable', reason: '설치 디렉터리 설정을 읽지 못했고 이 서버의 설치 위치도 모릅니다 — 제거하지 않습니다.' };
+  if (dir === null) return { ok: false, code: 'settings-unreadable', reason: `설치 디렉터리 설정을 읽지 못했고 이 서버의 설치 위치도 모릅니다 — 제거하지 않습니다. ${unreadableNote(installSettingsError(), { file: 'focusmon-audit-settings.json' })}.` };   // 조치는 오류 종류로(main 랙 17회차 F1 과 같은 틀)
   const same = sameMachinePeers(t, peers, machine);
   const other = same.filter((p) => String(p.username || '') !== String(t.username || ''));
   if (other.length) return { ok: false, code: 'host-shared', sharedWith: sharedWith(other), reason: `같은 서버로 보이는 항목이 다른 수집 계정으로 등록돼 있습니다(${sharedText(other)}) — sudoers 파일이 하나라 지우면 그쪽 점검도 멈춥니다. 손으로 지우세요.` };

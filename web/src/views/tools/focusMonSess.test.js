@@ -37,14 +37,15 @@ describe('진행 중인 수집 글 · 중복 안내', () => {
 
 describe('단추 연결(소스 스윕)', () => {
   const src = stripComments(fs.readFileSync(new URL('./FocusMonTool.jsx', import.meta.url), 'utf8'));
-  it('진행 중인 수집마다 종료 · 잠깐 보기는 연장 · 둘 이상이면 모두 종료', () => {
+  it('진행 중인 수집마다 종료 · 잠깐 보기는 연장 · 둘 이상이면 모두 종료(v3.59.0 — 쓰기 제한 그룹이 든 수집은 빼고 끝낸다)', () => {
     expect(src).toMatch(/sessions\.map\(\(s\) => \([\s\S]{0,900}onClick=\{\(\) => stopSession\(s, s\.mode === 'record'\)\}>종료<\/button>/);
-    expect(src).toMatch(/sessions\.length > 1 \? <button type="button" className="fm-btn danger" onClick=\{stopAll\}>모두 종료/);
-    expect(src).toMatch(/Promise\.allSettled\(sessions\.map\(\(s\) => delJson\(`\/tools\/focus-mon\/sessions\/\$\{encodeURIComponent\(s\.id\)\}`\)\)\)/);
+    expect(src).toMatch(/sessions\.length > 1 \? <button type="button" className="fm-btn danger" disabled=\{!mine\.length\}[^>]{0,300}onClick=\{stopAll\}>모두 종료 · \{mine\.length\}건/);
+    expect(src).toMatch(/const mine = sessions\.filter\(sessOk\);/);
+    expect(src).toMatch(/Promise\.allSettled\(mine\.map\(\(s\) => delJson\(`\/tools\/focus-mon\/sessions\/\$\{encodeURIComponent\(s\.id\)\}`\)\)\)/);
   });
   it('대상 표 — 수집 중인 서버에 표시와 서버별 수집 종료(DELETE …/targets/:tid)', () => {
     expect(src).toMatch(/sIdx\.has\(t\.id\) \? <span className="fm-badge ok"/);
-    expect(src).toMatch(/sIdx\.has\(t\.id\) \? <button type="button" className="fm-btn sm danger" disabled=\{!!busy\} onClick=\{\(\) => stopOne\(t, sIdx\.get\(t\.id\)\)\}>수집 종료<\/button>/);
+    expect(src).toMatch(/sIdx\.has\(t\.id\) \? <button type="button" className="fm-btn sm danger" disabled=\{!!busy \|\| !wr\} title=\{noW\} onClick=\{\(\) => stopOne\(t, sIdx\.get\(t\.id\)\)\}>수집 종료<\/button>/);
     expect(src).toMatch(/delJson\(`\/tools\/focus-mon\/sessions\/\$\{encodeURIComponent\(s\.id\)\}\/targets\/\$\{encodeURIComponent\(t\.id\)\}`\)/);
   });
   it('진행 중인 수집에 더하기(POST …/targets) · 시작 전 안내', () => {

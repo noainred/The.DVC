@@ -503,16 +503,19 @@ export function groupStartText(name, plan, max) {
 /**
  * 자동 묶기 제안(시안 ⑫ 컨펌 ③) — **그룹 없음** 서버만 · 이미 그룹이 있는 서버는 건드리지 않는다. 둘 이상 묶이는 것만 제안한다.
  *  · prefix: 이름의 마지막 '-숫자' 앞(lab-test-01 → lab-test) · node: 담당 노드(중앙 · 엣지 이름) · subnet: IPv4 /24
+ *  · v3.59.0 그룹별 쓰기 권한: `canWrite(t)` 가 false 인 서버(제한 그룹 서버의 별칭 — 서버 aclBlocked)는 빼고, `groupWritable(이름)` 이 false 인
+ *    기존 제한 그룹으로 가는 묶음은 내지 않는다 — 하나라도 섞이면 서버가 묶음 전체를 403 으로 막는다(묶음 C 반증 4차 docNotes — 안내가 거절로 이끌던 것).
+ * @param {{canWrite?:(t:object)=>boolean, groupWritable?:(name:string)=>boolean}} [acl]
  * @returns {{kind:string, title:string, moves:{group:string, ids:string[], names:string[]}[]}[]}
  */
-export function groupSuggestions(targets = [], existing = []) {
-  const free = targets.filter((t) => !t.group && !t.demo);
+export function groupSuggestions(targets = [], existing = [], { canWrite = null, groupWritable = null } = {}) {
+  const free = targets.filter((t) => !t.group && !t.demo && (typeof canWrite !== 'function' || canWrite(t)));
   const exist = new Map((existing || []).map((g) => [String(g.name || g).toLowerCase(), String(g.name || g)]));
   const clean = (x) => String(x || '').replace(/[^A-Za-z0-9가-힣._ -]/g, '-').replace(/^[^A-Za-z0-9가-힣]+/, '').slice(0, 32);
   const build = (kind, title, keyOf) => {
     const m = new Map();
     for (const t of free) { const k = clean(keyOf(t)); if (!k || !GROUP_RE.test(k)) continue; const name = exist.get(k.toLowerCase()) || k; const x = m.get(name) || { group: name, ids: [], names: [] }; x.ids.push(t.id); x.names.push(t.name); m.set(name, x); }
-    const moves = [...m.values()].filter((x) => x.ids.length >= 2).sort((a, b) => b.ids.length - a.ids.length);
+    const moves = [...m.values()].filter((x) => x.ids.length >= 2 && (typeof groupWritable !== 'function' || groupWritable(x.group))).sort((a, b) => b.ids.length - a.ids.length);
     return moves.length ? { kind, title, moves } : null;
   };
   return [

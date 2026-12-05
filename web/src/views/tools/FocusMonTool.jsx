@@ -1213,7 +1213,7 @@ function Targets({ main, reload, picked, setPicked, onWatch, msg, setMsg }) {
       return { ok: true, reason: `${sg.title} 서버 ${moved}대를 ${sg.moves.length}개 그룹으로 묶었습니다.` };
     });
   };
-  const suggestions = groupSuggestions(main.targets, ownGroups);
+  const suggestions = groupSuggestions(main.targets, ownGroups, { canWrite: (t) => canWriteTarget(gacl, t, blockedSet), groupWritable: (g) => aclInfo(gacl, g).canWrite });   // 묶음 C: 못 바꾸는 서버 · 못 쓰는 제한 그룹은 제안하지 않는다(섞이면 묶음 전체 403)
   const ungrouped = main.targets.filter((t) => !t.group && !t.demo).length;
   // 대상 줄 하나(+ 수정 줄) — 목록 · 그룹별 묶기 둘 다 이것으로(v2.982)
   const rowOf = (t) => {
