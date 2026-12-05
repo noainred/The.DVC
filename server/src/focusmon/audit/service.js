@@ -191,6 +191,31 @@ export function analyzeRun(result, { prevKeys = null } = {}) {
 let spaceLow = () => false;
 export function setSpaceProbe(fn) { if (typeof fn === 'function') spaceLow = fn; }
 
+/*
+ * 묶음 C 반증 4차 unprep4-2(재현): 되돌린 뒤 '다시 준비' 판정의 근거 — 마지막 결과 한 건(결과마다 덮인다)이 아니라 **사실을 확인한 작업의 시각**을 이어 적는다.
+ *   3차까지는 화면이 마지막 되돌리기 한 건의 '거둔 수' 만 보아, 두 번째 되돌리기(이미 없음 — removed 0 · absent) · 실패 · lost 한 번으로
+ *   낡은 '연결됨' 에 다시 잠겼다(키는 서버에 없다). 판정 코어는 이 두 함수 하나 — 화면(focusMonPrepText.prepRowState)은 두 시각만 견준다.
+ *  · lastUnprep.goneAt — 이 노드 키가 그 계정의 홈 authorized_keys 에 없음을 확인한 되돌리기: 거둠(removed > 0) · 원래 없음(absent) · 계정 지움(deleted).
+ *      결과 까닭과 무관하다(표지는 그 일을 마친 뒤에만 찍힌다 — 시한 · 멈춤이어도 이미 거뒀으면 거둔 것). 계정을 찾지 못함(noacct)은 없음과 이름 서비스 장애를
+ *      가를 수 없어 세지 않는다(반증 2차 unprep2-1).
+ *  · lastPrep.keyAt — 이 노드 키를 넣었거나 확인한 준비: ok(넣음 · 이미 있음 · 다른 옵션으로 있음 + 연결 시험 통과) · login(넣음 · 이미 있음 — 연결 시험만 실패).
+ *      시한 · 멈춤은 끝까지 확인하지 않았다 — 세지 않는다(반증 3차 unprep3-4).
+ *  · 실패 · lost · 세지 않는 결과는 앞 값을 그대로 잇는다. 시각은 **작업을 접수한 시각**(requestedAt) — 한 서버에 작업은 하나씩이라 접수 순서가 실행 순서다
+ *    (lost 뒤 늦게 온 결과가 그 사이의 준비보다 새것으로 보이지 않게). 접수 시각이 없으면 반영 시각.
+ */
+const jobAt = (job, now) => (Number.isFinite(job?.requestedAt) ? job.requestedAt : now);
+export function unprepGoneAt(prev, q, job, now) {
+  const gone = (Number.isInteger(q?.removed) && q.removed > 0) || q?.absent === true || q?.deleted === true;
+  if (gone) return jobAt(job, now);
+  return Number.isFinite(prev?.goneAt) ? prev.goneAt : null;
+}
+export function prepKeyAt(prev, code, p, job, now) {
+  // 참거짓은 rec.lastPrep 과 같은 정규화(!!) — 중앙 준비기는 정제 전 결과를 넘긴다
+  const put = (code === 'ok' && (!!p?.added || !!p?.have || !!p?.differs)) || (code === 'login' && (!!p?.added || !!p?.have));
+  if (put) return jobAt(job, now);
+  return Number.isFinite(prev?.keyAt) ? prev.keyAt : null;
+}
+
 /** 중앙 상태에 결과 하나 반영(로컬 · 엣지 공통). 작업이 지워졌으면(접속처 변경 · 대상 삭제) 반영하지 않는다. */
 export async function ingestResult(job, r, { node = '', now = Date.now() } = {}) {
   const st = load();
@@ -224,7 +249,8 @@ export async function ingestResult(job, r, { node = '', now = Date.now() } = {})
       acct: p.acct || '', key: p.key || '', src: p.src || null, cred: p.cred || null, priv: p.priv || null, created: !!p.created, exists: !!p.exists, added: !!p.added, have: !!p.have,
       differs: !!p.differs, partial: !!p.partial, warn: Array.isArray(p.warn) ? p.warn : [],
       from: p.from === true, fromAsked: !!job.from, age: job.age === 'default' ? 'default' : 'never', login: lg ? lg.kind : null, // 반증 D2 — from 은 실제로 넣었을 때만
-      audit: !job.audit ? 'off' : r.install ? 'done' : (AUDIT_SKIPS.includes(r.auditSkip) ? r.auditSkip : 'skip') };
+      audit: !job.audit ? 'off' : r.install ? 'done' : (AUDIT_SKIPS.includes(r.auditSkip) ? r.auditSkip : 'skip'),
+      keyAt: prepKeyAt(rec.lastPrep, code, p, job, now) };   // 반증 4차 unprep4-2: 키를 넣었거나 확인한 준비의 시각(실패는 앞 값을 잇는다)
     if (lg) { try { putTestResult(tid, { ok: lg.ok === true, kind: LOGIN_KINDS.includes(lg.kind) ? lg.kind : 'unreachable', error: lg.error || '', hello: cleanHello(lg.hello), ms: Number.isFinite(lg.ms) ? lg.ms : null, via: node ? 'edge' : 'central' }, now); } catch { /* 시험 칸은 다음 시험이 채운다 */ } }
   }
   if (instLike) {
@@ -243,7 +269,8 @@ export async function ingestResult(job, r, { node = '', now = Date.now() } = {})
     const code = UNPREP_CODES.includes(q.code) ? q.code : 'unreachable';
     rec.lastUnprep = { at: now, by: job.by || '', ok: code === 'ok' || code === 'partial', code, fail: UNPREP_FAILS.includes(q.fail) ? q.fail : (q.fail ? 'other' : null), step: Number.isInteger(q.step) ? q.step : 0,
       rc: Number.isInteger(q.rc) ? q.rc : null, acct: q.acct || '', key: q.key || '', src: q.src || null, cred: q.cred || null, priv: q.priv || null, asked: job.removeAccount === true,
-      noacct: q.noacct === true, removed: Number.isInteger(q.removed) ? q.removed : null, absent: q.absent === true, keys: Number.isInteger(q.keys) ? q.keys : null, deleted: q.deleted === true, homeLeft: q.homeLeft === true, keep: UNPREP_KEEPS.includes(q.keep) ? q.keep : null };
+      noacct: q.noacct === true, removed: Number.isInteger(q.removed) ? q.removed : null, absent: q.absent === true, keys: Number.isInteger(q.keys) ? q.keys : null, deleted: q.deleted === true, homeLeft: q.homeLeft === true, keep: UNPREP_KEEPS.includes(q.keep) ? q.keep : null,
+      goneAt: unprepGoneAt(rec.lastUnprep, q, job, now) };   // 반증 4차 unprep4-2: 이 노드 키가 없음을 확인한 되돌리기의 시각(실패 · lost · 계정 못 찾음은 앞 값을 잇는다)
   }
   else if (unLike) {
     // v3.59.0 ⑨: 노드가 말한 'ok' 를 믿지 않는다 — 중앙이 준비 줄을 다시 판정해 '설치 안 됨' 일 때만 ok · 준비 줄이 없으면 '지웠지만 확인 못 함'(check) ·
@@ -662,8 +689,9 @@ export function jobExpired(j, now) {
  */
 function markLost(rec, j, now, why) {
   const base = { at: now, by: j.by || '', ok: false, code: 'lost', why: LOST_WHY.includes(why) ? why : 'no-result', node: String(j.node || '').slice(0, 128), fail: null, step: 0, rc: null, acct: '', key: '', src: null, cred: null, priv: null };
-  if (j.mode === 'prep') rec.lastPrep = { ...base, created: false, exists: false, added: false, have: false, differs: false, partial: false, warn: [], from: false, fromAsked: !!j.from, age: j.age === 'default' ? 'default' : 'never', login: null, audit: j.audit ? 'unknown' : 'off' };
-  else if (j.mode === 'unprep') rec.lastUnprep = { ...base, asked: j.removeAccount === true, noacct: false, removed: 0, absent: false, keys: null, deleted: false, keep: null };
+  // 반증 4차 unprep4-2: 결과를 받지 못한 작업은 키가 있는지 · 없는지 모른다 — 앞서 확인한 시각(keyAt · goneAt)을 그대로 잇는다
+  if (j.mode === 'prep') rec.lastPrep = { ...base, created: false, exists: false, added: false, have: false, differs: false, partial: false, warn: [], from: false, fromAsked: !!j.from, age: j.age === 'default' ? 'default' : 'never', login: null, audit: j.audit ? 'unknown' : 'off', keyAt: prepKeyAt(rec.lastPrep, 'lost', null, j, now) };
+  else if (j.mode === 'unprep') rec.lastUnprep = { ...base, asked: j.removeAccount === true, noacct: false, removed: 0, absent: false, keys: null, deleted: false, keep: null, goneAt: unprepGoneAt(rec.lastUnprep, null, j, now) };
   else if (j.mode === 'uninstall') rec.lastUninstall = { ...base, dir: j.dir ?? '', ready: null, removed: {}, absent: {}, kept: {}, rmdir: false, keepdir: null };
   else rec.lastInstall = { ...base, ready: null, dir: j.dir ?? '', nopy: false, oldRm: 0, oldKeep: 0 };
 }
