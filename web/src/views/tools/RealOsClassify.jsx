@@ -83,6 +83,8 @@ export function ClassifyResult({ data }) {
   const c = data?.classify;
   if (!c || !Array.isArray(c.kinds) || !c.summary) return null;
   const s = c.summary;
+  // v3.80 수동 지정 수(점검 JSON 판 18 — 이름 · 사유 · 지정자는 싣지 않는다). 옛 서버 · 못 읽은 행은 null — 칸을 그리지 않는다
+  const nm = data?.natureManual && typeof data.natureManual === 'object' ? data.natureManual : null;
   if (!(s.vms > 0)) {
     return <div className="muted" style={{ fontSize: 12, margin: '6px 0 12px' }}>실제 OS 분류 — Tools 보고가 있는 VM 이 없어 분류할 것이 없습니다.</div>;
   }
@@ -102,7 +104,7 @@ export function ClassifyResult({ data }) {
       <p className="muted" style={{ fontSize: 12, margin: '0 0 8px', lineHeight: 1.6, whiteSpace: 'normal' }}>
         Tools 보고를 종류 · 버전으로 묶었습니다(같은 OS 가 빌드 · 표기 차이로 갈리지 않게). 지원 상태는 포탈에 함께 실린 기준 표로 판정하고, 기준 표에 없는 버전은 ‘기준 없음’ 으로 판정을 보류합니다.
         최신 마이너는 기준 표 값이고, 이 화면의 정식판 일반 VM 이 더 높은 마이너를 보고하면(표보다 2 이하로 앞선 것만) 그 값입니다.
-        어플라이언스(제품 정보가 있는 VM)는 제조사 업데이트로만 OS 가 올라가므로 지원 상태 수에 넣지 않고 따로 셉니다. ‘설정값과 다름’ 은 vCenter 에 설정된 게스트 OS 유형이 실제 OS 와 종류 또는 버전이 다른 VM 수입니다.
+        어플라이언스(제품 정보가 있는 VM · 관리자가 어플라이언스로 지정한 VM — 일반 VM 으로 지정한 VM 은 빼고)는 제조사 업데이트로만 OS 가 올라가므로 지원 상태 수에 넣지 않고 따로 셉니다. ‘설정값과 다름’ 은 vCenter 에 설정된 게스트 OS 유형이 실제 OS 와 종류 또는 버전이 다른 VM 수입니다.
       </p>
       <div className="kpis" style={{ marginBottom: 10 }}>
         <Card label="지원 종료" value={n(s.ended)} accent={s.ended > 0 ? 'var(--red)' : undefined} meta="기준 표로 판정한 일반 VM" />
@@ -111,7 +113,8 @@ export function ClassifyResult({ data }) {
         <Card label="연장 지원 커널" value={n(s.extendedKernel)} meta="끝났거나 뒤처졌지만 TuxCare 등 연장 커널" />
         <Card label="판정 보류" value={n(held)} meta={`기준 없음 ${n(s.unknown)} · 마이너 모름 ${n(s.minorUnknown)} · 에디션 모름 ${n(s.editionUnknown)} · 시험판 ${n(s.prerelease)}`} />
         <Card label="지원 중" value={n(s.supported)} meta="일반 VM" />
-        <Card label="어플라이언스 — 제조사 관리" value={n(s.appliance)} meta="지원 상태 수에서 따로 셈(분류하지 못한 것 포함)" />
+        <Card label="어플라이언스 — 제조사 관리" value={n(s.appliance)} meta={nm && nm.appliance > 0 ? `지원 상태 수에서 따로 셈 · 제품 정보로 판정 ${n(Math.max(0, s.appliance - nm.appliance))} · 수동 지정 ${n(nm.appliance)}` : '지원 상태 수에서 따로 셈(분류하지 못한 것 포함)'} />
+        {nm && nm.general > 0 && <Card label="일반 VM 으로 수동 지정" value={n(nm.general)} meta="제품 정보가 있지만 지원 상태 수에 넣음" />}
         <Card label="분류하지 못함" value={n(s.unclassified)} meta={`일반 VM — 아래 목록은 어플라이언스 포함 ${n(unListed)}대${c.unclassifiedOmitted ? '(상한 안)' : ''}`} />
       </div>
       <STable className="v3-table" minWidth={CLASSIFY_TABLE_MIN}>

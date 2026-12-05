@@ -14,14 +14,16 @@ import { collectHorizonLicenses, listHorizon } from '../../horizon/horizon.js';
 import { memoJson, scopeKey, osFamily } from './shared.js';
 import { aggregateGuestOs } from '../../inventory/guestOsAgg.js';
 import { buildOsActualVms, pickMemoFor } from '../../inventory/osActual.js';   // v3.71 실제 OS 4단계 — VM 목록
-import { osLatestBatch } from '../../inventory/osRecorder.js';   // 〃 — 저장소 기준점(osRowKeyOf 규칙)
+import { osLatestBatch, osOnEdge } from '../../inventory/osRecorder.js';   // 〃 — 저장소 기준점(osRowKeyOf 규칙)
 import { guestOsOf } from '../../inventory/osStore.js';   // v3.73 실제 OS 5단계 — Tools 로 확인되지 않은 VM 의 보완 출처(게스트 조회 결과)
+import { natureLookup, natureGeneration, NATURE_BATCH_MAX, NATURE_REASON_MAX, NATURE_PRODUCT_MAX } from '../../inventory/natureManual.js';   // v3.80 VM 성격 수동 지정
+import { scopeSig } from '../../util/scopeSig.js';
 import { numOrNull } from '../../util/numOrNull.js'; // v2.727(C-01)
 import { dayKey, localStamp } from "../../util/dayKey.js";
 import { visibleNsxManagers } from '../../nsx/scope.js';
 import { isAdminReq, scrubHosts } from '../../auth/addressMask.js';
 import { fullScopeOnlyWith } from '../admin/shared.js';
-import { isDemoGuest } from '../../auth/demoGuest.js';
+import { isDemoGuest, isAdminDetailUser } from '../../auth/demoGuest.js';
 import { vcListUnread, vcListItems, LIST_UNREAD_TEXT, vcenterLicenseRows } from '../../corelicense/analyze.js'; // v2.742(VC-06): 라이선스 목록을 읽었는가 — 판정 한 벌
 import { TOOLS_IDS_MAX } from '../../inventory/vmToolsDist.js'; // 전체 점검 32회차 E1: 요청 VM 수 상한
 
@@ -103,12 +105,23 @@ api.get('/tools/guest-os/actual-vms', requirePerm('tools'), (req, res) => memoJs
   if (vcenterId && allowed && !allowed.has(vcenterId)) return { asOf: null, counts: { all: 0 }, kinds: [], total: 0, items: [], omitted: 0 };
   const vcNames = new Map(vcs.map((v) => [String(v.id), v.name || null]));
   const latestOf = osLatestBatch();
+  const admin = isAdminDetailUser(req.user);
+  const nl = natureLookup();   // v3.80 VM 성격 수동 지정(합계 · 점검 카드와 같은 판정 — vmNature.js)
   const out = buildOsActualVms(vms, vcs, { latestOf, guestOf: guestOsOf, memo: pickMemoFor(snap), vcNames, chip: str(req.query.chip, 32), kind: str(req.query.kind, 120), version: str(req.query.version, 64),
-    nature: str(req.query.nature, 16), vcenterId, q: str(req.query.q, 100), limit: Number(req.query.limit) || undefined });
+    nature: str(req.query.nature, 16), vcenterId, q: str(req.query.q, 100), limit: Number(req.query.limit) || undefined, natures: nl.map, manualDetail: admin });
+  // 지정할 수 있는 계정(관리자 · 중앙)에는 쓰기 범위 밖 줄에 ro 를 단다 — 화면이 고르기를 잠근다(섞어 고르면 서버가 전부 403)
+  out.canDesignate = admin && !osOnEdge();
+  if (out.canDesignate) out.natureLimits = { batchMax: NATURE_BATCH_MAX, reasonMax: NATURE_REASON_MAX, productMax: NATURE_PRODUCT_MAX };   // 화면이 상한을 박지 않게(API 값)
+  if (nl.unreadable) out.natureUnreadable = true;
+  if (out.canDesignate) {
+    const w = writeScopedVcenterIds(req.user, snap);
+    if (w) for (let k = 0; k < out.items.length; k += 1) if (!w.has(String(out.items[k].vcenterId))) out.items[k] = { ...out.items[k], ro: true };
+  }
   // 저장소(os-inventory.db)를 지금 못 여는 중 — 기준점에 기대던 VM 이 '확인 안 됨' 으로 옮겨 간다. 조용히 옮기지 않고 응답에 표지(반증 3회차)
   //   이 응답은 ETag · 304 로 가리지 않는다(__noStore — ETag 는 열쇠 해시라 회복 뒤에도 같은 스냅샷 동안 표지가 남았다 · 반증 4회차)
   return latestOf ? out : { ...out, storeUnavailable: true, __noStore: true };
-}, { extraKey: scopeKey(req.user, store.get()) }));
+  // 열쇠: 범위 · 관리자 판본(지정자 · 사유 · 고르기) · 쓰기 범위(ro) · 지정 세대(저장 즉시 반영 — genKey)
+}, { extraKey: `${scopeKey(req.user, store.get())}|${isAdminDetailUser(req.user) ? `a${scopeSig(writeScopedVcenterIds(req.user, store.get()))}` : 'u'}`, genKey: `n${natureGeneration()}` }));
 
 // Host HBA adapters and their link speeds (optionally per vCenter).
 api.get('/tools/hba', requirePerm('tools'), (req, res) => {

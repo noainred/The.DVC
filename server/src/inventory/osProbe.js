@@ -5,6 +5,7 @@
 // 원칙: VM 이름은 싣지 않는다(내려받아 밖으로 보내는 파일이다 — 종류 · 버전 · 개수만). 못 읽은 값은 0 이 아니라 따로 센다(사유별).
 //   O(N) 한 번 순회 · 목록마다 상한 + 잘라낸 개수(조용히 자르지 않는다).
 import { restCollected } from './vcSource.js';   // v3.71(5축 L13): REST 판정 한 벌
+import { natureOfVm } from './vmNature.js';   // v3.80 성격 판정 한 벌
 import { toolsAtLeast, toolsVersionParts } from './guestDetail.js';
 import { toolsRead, toolsRunningOf } from './vmToolsDist.js';   // 19회차: Tools 를 읽었는가 — 판정 하나(REST 폴백은 Tools 를 읽지 않는다)
 import { identifyOs, identityInputKey, configKindOf, configDiffers } from './osIdentity.js';   // v3.62(실제 OS 2단계): 판정 코어
@@ -28,7 +29,9 @@ import { osKind } from './osKind.js';   // 설정된 OS 계열 — 판정 하나
 // 7: 점검 14회차 — 사유 unreadable(vCenter 가 missingSet 으로 읽기 거부) · total.vappUnreadable(제품 정보 읽기 거부 — 어플라이언스 아님과 다르다).
 // 17: v3.62(실제 OS 2단계) — otherBreakdown(보고 없음 '원인 미상' 을 vCenter · ESXi 판 · Tools 판 · 하드웨어 판 · 설정 OS 계열로 — 같은 칸의 보고 있음과 나란히)
 //     · classify(판정 코어 종류 · 버전 행 · 지원 상태 · 설정값과 다름 · 분류하지 못한 이름).
-export const PROBE_SCHEMA = 17;
+// 18: v3.80(VM 성격 수동 지정) — natureManual(확인된 VM 가운데 수동 지정 수 — 어플라이언스로 · 일반 VM 으로) · classify 의 어플라이언스는 수동 지정을 더한 판정(vmNature.js).
+//     VM 이름 · 사유 · 지정자는 싣지 않는다(설계 docs/design/real-os-nature §3). samples[].appliance 는 그대로 '제품 정보가 있는 VM'(수집 원문 칸).
+export const PROBE_SCHEMA = 18;
 const SAMPLE_MAX = 300;
 const RAW_MAX = 50;
 const VAPP_MAX = 100;
@@ -120,7 +123,8 @@ function putTop(obj, field, map) { const t = topCountsOf(map); obj[field] = t.it
  * @param {object[]} vcenters  스냅샷 vCenter(같은 범위)
  * @param {object[]} statuses  vmcfg/cache.js vmCfgStatus().vcenters(이 포탈이 직접 수집하는 vCenter 만 있다 — 엣지 수집분은 없다)
  */
-export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now(), hostCounts = null, collectModes = null, hosts = null } = {}) {
+export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now(), hostCounts = null, collectModes = null, hosts = null, natures = null } = {}) {
+  const natureManual = { appliance: 0, general: 0 };   // v3.80
   const stBy = new Map((Array.isArray(statuses) ? statuses : []).map((s) => [s?.vcenterId, s]));
   const rowBy = new Map();
   const vcRow = (id) => {
@@ -305,7 +309,10 @@ export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now
       if (mb && (mb.extensionKey || mb.type)) e.managed += 1;
       const id = identify(d);
       // 반증 D11: 오래된 보고(읽은 지 7일 넘음)와 시각 미상은 따로 센다 — 판정에는 넣되 수를 밝힌다(둘을 섞지 않는다 · C2-2).
-      if (id) idEntries.push({ id, on, template: !!vm.template, appliance: !!g.vapp, managed: !!(mb && (mb.extensionKey || mb.type)), old: age != null && age >= 7 * 86_400_000, ageUnknown: age == null, diff: configDiffers(id, cfgKind()) });
+      // v3.80: 성격은 Summary 합계 · VM 목록과 같은 판정(vmNature.natureOfVm — 제품 정보 + 수동 지정) — 세 화면의 어플라이언스 수가 어긋나지 않게
+      const nat = id ? natureOfVm(vm, g.vapp, natures) : null;
+      if (nat?.manual) natureManual[nat.manual] += 1;
+      if (id) idEntries.push({ id, on, template: !!vm.template, appliance: nat.appliance, managed: !!(mb && (mb.extensionKey || mb.type)), old: age != null && age >= 7 * 86_400_000, ageUnknown: age == null, diff: configDiffers(id, cfgKind()) });
     } else {
       why = noDetailReason(vm);
       r.noDetail[why] += 1; noDetail[why] += 1;
@@ -416,6 +423,7 @@ export function buildOsProbe(vms, vcenters = [], statuses = [], { now = Date.now
     total, noDetail, detailedAge,
     otherBreakdown,
     classify: unread ? null : buildClassify(idEntries, now),
+    natureManual: unread ? null : natureManual,
     vcenters: [...rowBy.values()].sort((a, b) => String(a.name || a.id).localeCompare(String(b.name || b.id))),
     samples: sampleList.items, samplesOmitted: sampleList.omitted,
     unparsed: rawList.items, unparsedOmitted: rawList.omitted,

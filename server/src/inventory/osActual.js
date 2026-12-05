@@ -20,6 +20,7 @@ import { buildClassify, makeLifeOf, noDetailReason, allocOut } from './osProbe.j
 import { LIFECYCLE_AS_OF } from './osLifecycle.js';
 import { detailOfRow } from './osDb.js';
 import { restCollected } from './vcSource.js';
+import { natureOfVm, natureUuidOf, natureRevOf } from './vmNature.js';   // v3.80 VM 성격 판정 한 벌(자동 판정 + 수동 지정 — Summary · VM 목록 · 점검 카드)
 import { numOrNull } from '../util/numOrNull.js';
 
 const WEEK_MS = 7 * 86_400_000;
@@ -96,6 +97,7 @@ export function pickVmOs(vm, vi, { latestOf = null, guestOf = null, identify = i
   const product = g?.vapp ? { name: g.vapp.name || null, vendor: g.vapp.vendor || null, version: g.vapp.version || null }
     : (r?.vapp_name || r?.vapp_vendor ? { name: r.vapp_name || null, vendor: r.vapp_vendor || null, version: r.vapp_version || null } : null);
   const mb = vm.cfg && typeof vm.cfg === 'object' ? vm.cfg.managedBy : null;
+  // appliance 는 **자동 판정**(제품 정보)뿐이다 — 수동 지정을 더한 판정은 vmNature.natureOfVm(부르는 쪽 · v3.80). 이 결과는 스냅샷 기억에 들어가므로 지정을 섞지 않는다(지정은 저장 즉시 바뀐다).
   return { id: detail ? identify(detail) : null, detail, src, at, uncertain, liveUnsure, newerUnsure: liveUnsure || rawUnsure, rowErr, appliance: !!product, managed: !!(mb && (mb.extensionKey || mb.type)), row: r, product };
 }
 
@@ -105,7 +107,7 @@ export function pickVmOs(vm, vi, { latestOf = null, guestOf = null, identify = i
  * @param {{ now?:number, latestOf?:(vm:object)=>object|null, guestOf?:(vm:object)=>object|null, power?:string, kind?:string, nature?:string, fleetVms?:object[] }} [opt]
  *   fleetVms · fleetVcenters — 함대 최신 마이너를 볼 VM 과 그 vCenter(사용자 범위 전체 · 요청 필터 전 — VM 목록과 같은 집합). 주지 않으면 vms 전체(전원 · 종류 · 성격 필터 전).
  */
-export function buildOsActual(vms, vcenters = [], { now = Date.now(), latestOf = null, guestOf = null, power = 'all', kind = 'all', nature = 'all', fleetVms = null, fleetVcenters = [], memo = null } = {}) {
+export function buildOsActual(vms, vcenters = [], { now = Date.now(), latestOf = null, guestOf = null, power = 'all', kind = 'all', nature = 'all', fleetVms = null, fleetVcenters = [], memo = null, natures = null } = {}) {
   const f = { power: pick(power, POWER), kind: pick(kind, KIND), nature: pick(nature, NATURE) };
   const vcInfo = new Map();
   for (const vc of Array.isArray(vcenters) ? vcenters : []) {
@@ -120,6 +122,8 @@ export function buildOsActual(vms, vcenters = [], { now = Date.now(), latestOf =
   const un = { vms: 0, alloc: zero(), config: new Map() };
   let mockSkipped = 0;
   const fleet = [];
+  // v3.80: 확인된 VM 가운데 수동 지정으로 성격이 정해진 수 — 어플라이언스 칸의 '자동 판정 N · 수동 지정 M' · 일반 VM 으로 지정한 수(경고 수에 든다)
+  const manualCount = { appliance: 0, general: 0 };
   // 같은 VM 을 함대 · 합계에서(그리고 같은 스냅샷의 다른 요청에서) 두 번 고르지 않게. 저장소를 못 읽는 중(latestOf 없음)의 결과는 스냅샷 기억에 넣지 않는다
   //   (그 스냅샷 동안 저장소에 기대는 VM 이 '확인 안 됨' 으로 굳지 않게 — 5축 2회차 N5).
   const pickMemo = memo instanceof Map && typeof latestOf === 'function' ? memo : new Map();
@@ -138,7 +142,7 @@ export function buildOsActual(vms, vcenters = [], { now = Date.now(), latestOf =
       const vi = vcInfo.get(String(vm.vcenterId ?? '')) || fvi.get(String(vm.vcenterId ?? ''));
       if (!vi || vi.mock) continue;
       const p = choose(vm, vi);
-      if (p.id) fleet.push({ id: p.id, template: !!vm.template, appliance: p.appliance });
+      if (p.id) fleet.push({ id: p.id, template: !!vm.template, appliance: natureOfVm(vm, p.product, natures).appliance });
     }
   }
   for (const vm of Array.isArray(vms) ? vms : []) {
@@ -149,12 +153,14 @@ export function buildOsActual(vms, vcenters = [], { now = Date.now(), latestOf =
     const on = vm.powerState === 'POWERED_ON';
     // 함대 집합은 전원 · 종류 · 성격 필터 전(필터가 '최신 마이너 아님' 판정을 바꾸지 않게 — v3.71 반증 B)
     const picked = choose(vm, vi);
-    if (!fleetVms && picked.id) fleet.push({ id: picked.id, template: !!vm.template, appliance: picked.appliance });
+    const nat = natureOfVm(vm, picked.product, natures);   // v3.80: 수동 지정을 더한 성격(합계 · 목록 · 점검 카드 같은 판정)
+    if (!fleetVms && picked.id) fleet.push({ id: picked.id, template: !!vm.template, appliance: nat.appliance });
     if (f.power === 'on' && !on) continue;
     if (f.power === 'off' && on) continue;
     if (f.kind === 'vm' && vm.template) continue;
     if (f.kind === 'template' && !vm.template) continue;
-    const { id: id0, src, at, uncertain, liveUnsure, appliance, managed } = picked;
+    const { id: id0, src, at, uncertain, liveUnsure, managed } = picked;
+    const { appliance } = nat;
     if (f.nature === 'general' && (appliance || managed)) continue;
     if (f.nature === 'special' && !(appliance || managed)) continue;
     totalVms += 1; addVm(total, vm);
@@ -173,6 +179,7 @@ export function buildOsActual(vms, vcenters = [], { now = Date.now(), latestOf =
     if (src === 'stored' && !uncertain) source.storedSure += 1;   // 반증 3회차: 저장소의 **확실한** 판정(기준점)만 — 불확실한 저장 원문은 '확실하지 않은 판정' 에만 센다(두 번 세지 않게)
     // 미래 시각(엣지 · vCenter 시계가 앞섬)은 나이를 모른다(점검 카드 29회차 규칙 'at <= now' 와 같다 — v3.71 반증 B S6)
     const age = at != null && at <= now ? now - at : null;
+    if (nat.manual === 'appliance') manualCount.appliance += 1; else if (nat.manual === 'general') manualCount.general += 1;
     entries.push({ id, on, template: !!vm.template, appliance, managed, old: age != null && age >= WEEK_MS, ageUnknown: age == null,
       diff: configDiffers(id, configKindOf(vm.guestOS)), alloc: allocOfVm(vm) });
   }
@@ -185,7 +192,7 @@ export function buildOsActual(vms, vcenters = [], { now = Date.now(), latestOf =
   return {
     asOf: classify.asOf, filters: f, vms: totalVms, alloc: allocOut(total, totalVms), mockSkipped,
     source,
-    support: { ended: s.ended, standardEnded: s.standardEnded, notLatestMinor: s.notLatestMinor, appliance: s.appliance,
+    support: { ended: s.ended, standardEnded: s.standardEnded, notLatestMinor: s.notLatestMinor, appliance: s.appliance, manual: manualCount,
       top: { ended: topOf(tops.ended), standardEnded: topOf(tops.standardEnded), notLatestMinor: topOf(tops.notLatestMinor) } },
     classify,
     unconfirmed: { vms: un.vms, alloc: allocOut(un.alloc, un.vms), config: [...un.config.values()].sort((a, b) => b.count - a.count) },
@@ -195,7 +202,7 @@ export function buildOsActual(vms, vcenters = [], { now = Date.now(), latestOf =
 /** VM 목록 상한(응답 크기 — 화면은 걸러 본다 · 내보내기는 같은 상한). */
 export const VM_LIST_MAX = 10_000;
 /** VM 목록 칩(시안 ② VmList) — 지원 상태 · 설정값과 다름 · 확인 안 됨. 종류 칩은 kind 로 따로. */
-export const VM_CHIPS = Object.freeze(['all', 'ended', 'standardEnded', 'notLatestMinor', 'configDiff', 'unconfirmed']);
+export const VM_CHIPS = Object.freeze(['all', 'ended', 'standardEnded', 'notLatestMinor', 'configDiff', 'unconfirmed', 'manual']);   // v3.80 'manual' — 수동 지정한 VM
 
 /**
  * Guest OS 도구의 실제 설치 OS VM 목록(실제 OS 4단계 · 시안 docs/design/real-os/VmList.dc.html — 컨펌 2026-12-01).
@@ -203,7 +210,7 @@ export const VM_CHIPS = Object.freeze(['all', 'ended', 'standardEnded', 'notLate
  *   어플라이언스는 지원 상태 대신 '제조사 관리'(사용자 결정 2026-12-01 ①) · 확인 안 됨은 '판정 안 함' + 사유.
  * @param {{ now?:number, latestOf?:Function, vcNames?:Map<string,string>, chip?:string, kind?:string, version?:string, nature?:string, vcenterId?:string, q?:string, limit?:number }} [o]
  */
-export function buildOsActualVms(vms, vcenters = [], { now = Date.now(), latestOf = null, guestOf = null, memo = null, vcNames = new Map(), chip = 'all', kind = '', version = '', nature = 'all', vcenterId = '', q = '', limit = VM_LIST_MAX } = {}) {
+export function buildOsActualVms(vms, vcenters = [], { now = Date.now(), latestOf = null, guestOf = null, memo = null, vcNames = new Map(), chip = 'all', kind = '', version = '', nature = 'all', vcenterId = '', q = '', limit = VM_LIST_MAX, natures = null, manualDetail = false } = {}) {
   const vcInfo = new Map();
   for (const vc of Array.isArray(vcenters) ? vcenters : []) if (vc && vc.id != null) vcInfo.set(String(vc.id), { mock: vc.mock === true, rest: restCollected(vc) });
   const idMemo = new Map();
@@ -217,23 +224,24 @@ export function buildOsActualVms(vms, vcenters = [], { now = Date.now(), latestO
     const useMemo = memo instanceof Map && typeof latestOf === 'function' && mk != null;   // 5축 2회차 N5 · 반증 2회차 — 합계와 같은 규칙
     let p = useMemo ? memo.get(mk) : null;
     if (!p) { p = pickVmOs(vm, vi, { latestOf, guestOf, identify }); if (useMemo && !p.rowErr) memo.set(mk, p); }
-    picked.push({ vm, vi, p });
+    picked.push({ vm, vi, p, nat: natureOfVm(vm, p.product, natures) });   // v3.80 성격 = 자동 판정 + 수동 지정(합계와 같은 함수)
   }
   // 지원 상태 — 합계와 같은 판정(함대 최신 마이너는 이 범위의 VM 으로)
-  const entries = picked.filter((x) => x.p.id).map((x) => ({ id: x.p.id, template: !!x.vm.template, appliance: x.p.appliance }));
+  const entries = picked.filter((x) => x.p.id).map((x) => ({ id: x.p.id, template: !!x.vm.template, appliance: x.nat.appliance }));
   const lifeOf = makeLifeOf(entries, now);
   const ch = pick(chip, VM_CHIPS); const nat = pick(nature, NATURE);
   const needle = typeof q === 'string' ? q.trim().toLowerCase().slice(0, 100) : '';
-  const counts = { all: 0, ended: 0, standardEnded: 0, notLatestMinor: 0, configDiff: 0, unconfirmed: 0 };
+  const counts = { all: 0, ended: 0, standardEnded: 0, notLatestMinor: 0, configDiff: 0, unconfirmed: 0, manual: 0 };
   const byKind = new Map();
   const items = [];
-  for (const { vm, vi, p } of picked) {
+  for (const { vm, vi, p, nat } of picked) {
     const id = p.id;
-    const life = id && !p.appliance ? lifeOf(id) : null;
-    const status = !id ? null : p.appliance ? 'vendor' : life?.status || null;
+    // v3.80: 어플라이언스도 '일반 VM 이라면' 의 지원 상태를 함께 싣는다(generalStatus — 화면이 성격을 바꾸기 전에 경고 수가 어떻게 바뀌는지 미리 보인다)
+    const life = id ? lifeOf(id) : null;
+    const status = !id ? null : nat.appliance ? 'vendor' : life?.status || null;
     const cfgKind = configKindOf(vm.guestOS);
     const diff = id ? configDiffers(id, cfgKind) : null;
-    const natureOf = p.appliance ? 'appliance' : p.managed ? 'system' : 'general';
+    const natureOf = nat.appliance ? 'appliance' : p.managed ? 'system' : 'general';
     // 칩 개수는 범위 · 성격 · vCenter · 이름 거르기 뒤, 칩 · 종류 · 버전 거르기 전(칩을 눌러도 다른 칩 수가 바뀌지 않게)
     if (nat === 'general' && natureOf !== 'general') continue;
     if (nat === 'special' && natureOf === 'general') continue;
@@ -243,9 +251,11 @@ export function buildOsActualVms(vms, vcenters = [], { now = Date.now(), latestO
     if (!id) counts.unconfirmed += 1;
     if (status === 'ended' || status === 'standardEnded' || status === 'notLatestMinor') counts[status] += 1;
     if (diff === true) counts.configDiff += 1;
+    if (nat.manual) counts.manual += 1;
     if (id) { const kk = id.kind || `?${id.kindName}`; const e = byKind.get(kk) || { kind: kk, name: id.kindName, count: 0 }; e.count += 1; byKind.set(kk, e); }
     if (ch === 'unconfirmed' && id) continue;
     if (ch === 'configDiff' && diff !== true) continue;
+    if (ch === 'manual' && !nat.manual) continue;
     if ((ch === 'ended' || ch === 'standardEnded' || ch === 'notLatestMinor') && status !== ch) continue;
     if (kind && (!id || (id.kind || `?${id.kindName}`) !== kind)) continue;
     if (version && (!id || String(id.version ?? '') !== version)) continue;
@@ -254,9 +264,14 @@ export function buildOsActualVms(vms, vcenters = [], { now = Date.now(), latestO
       id: vm.id, name: vm.name || '', vcenterId: vm.vcenterId, vcenterName: vcNames.get(String(vm.vcenterId)) || null, powerState: vm.powerState || null, template: !!vm.template,
       os: id ? id.kindName : null, kind: id ? (id.kind || null) : null, version: id ? (id.version ?? null) : null,
       kernel: typeof d.kernelVersion === 'string' ? d.kernelVersion : null, build: id?.build ?? null, point: id?.point ?? null,
-      status, end: life?.end || null,   // v3.71(5축 M5): 화면이 쓰지 않는 칸(reported · statusNote)은 싣지 않는다 — 7천 VM 응답 3MB
+      status, end: nat.appliance ? null : life?.end || null,   // v3.71(5축 M5): 화면이 쓰지 않는 칸(reported · statusNote)은 싣지 않는다 — 7천 VM 응답 3MB
+      ...(nat.appliance && life?.status ? { generalStatus: life.status } : {}),
       configOs: typeof vm.guestOS === 'string' && vm.guestOS && vm.guestOS.toLowerCase() !== 'unknown' ? vm.guestOS : null, configDiffers: diff,
-      nature: natureOf, product: p.product,
+      nature: natureOf, product: nat.product,
+      // v3.80 수동 지정 — 지정한 성격 · 판(rev 는 라우트가 지정 목록에서 붙인다) · 자동 판정(다르면 화면이 '자동 판정은 …' 으로 보인다). 지정할 수 없는 VM 은 noKey(고유 ID 없음 · REST)
+      ...(nat.manual ? { manual: nat.manual, auto: nat.auto, autoProduct: nat.autoProduct, manualRev: natureRevOf(nat.entry), manualAt: nat.entry.at,
+        ...(manualDetail ? { manualBy: nat.entry.by || null, manualReason: nat.entry.reason || '' } : {}) } : {}),
+      ...(!vi.rest && natureUuidOf(vm) ? {} : { noKey: true }),
       source: p.src, observedAt: p.at, uncertain: p.uncertain, liveUnsure: p.liveUnsure, newerUnsure: p.newerUnsure,
       reason: id ? null : (vi.rest ? 'restFallback' : noDetailReason(vm)),
     });

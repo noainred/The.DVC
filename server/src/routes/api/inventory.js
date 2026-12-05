@@ -20,6 +20,7 @@ import { vmTotals } from '../../inventory/vmTotals.js';
 import { buildOsActual, pickMemoFor } from '../../inventory/osActual.js';   // v3.71 실제 OS 4단계 — Summary 실제 설치 OS 합계
 import { osLatestBatch } from '../../inventory/osRecorder.js';   // 〃 — 살아 있는 보고가 없거나 확실하지 않을 때 저장소 기준점(osRowKeyOf 규칙)
 import { guestOsOf } from '../../inventory/osStore.js';   // v3.73 실제 OS 5단계 — Tools 로 확인되지 않은 VM 의 보완 출처(게스트 조회 결과)
+import { natureLookup, natureGeneration } from '../../inventory/natureManual.js';   // v3.80 VM 성격 수동 지정
 import { vmByVcenter } from '../../inventory/vmByVcenter.js';
 import { loadVmHygieneSettings, vmHygieneJudgeRev } from '../../vmhygiene/settings.js';
 import { vmInsightOf } from '../../inventory/vmInsight.js'; // v3.21.0 VM 탭 '분석' 보기
@@ -376,11 +377,12 @@ api.get('/summary/os-actual', (req, res) => memoJson(req, res, 'summary-os-actua
   const fleetVcenters = allowed ? snap.vcenters.filter((v) => allowed.has(v.id)) : snap.vcenters;
   const fleetVms = allowed ? snap.vms.filter((v) => allowed.has(v.vcenterId)) : snap.vms;
   const latestOf = osLatestBatch();
-  const out = buildOsActual(vms, vcenters, { latestOf, guestOf: guestOsOf, memo: pickMemoFor(snap), power: req.query.power, kind: req.query.kind, nature: req.query.nature, fleetVms, fleetVcenters });
+  const out = buildOsActual(vms, vcenters, { latestOf, guestOf: guestOsOf, memo: pickMemoFor(snap), power: req.query.power, kind: req.query.kind, nature: req.query.nature, fleetVms, fleetVcenters,
+    natures: natureLookup().map });   // v3.80 VM 성격 수동 지정(VM 목록 · 점검 카드와 같은 판정)
   // 저장소(os-inventory.db)를 지금 못 여는 중 — 기준점에 기대던 VM 이 '확인 안 됨' 으로 옮겨 간다. 조용히 옮기지 않고 응답에 표지(반증 3회차)
   //   이 응답은 ETag · 304 로 가리지 않는다(__noStore — ETag 는 열쇠 해시라 회복 뒤에도 같은 스냅샷 동안 표지가 남았다 · 반증 4회차)
   return latestOf ? out : { ...out, storeUnavailable: true, __noStore: true };
-}, { extraKey: scopeKey(req.user, store.get()) }));
+}, { extraKey: scopeKey(req.user, store.get()), genKey: `n${natureGeneration()}` }));   // 지정 세대 — 저장 즉시 반영
 
 // 인벤토리 목록 5종(/hosts /vms /datastores /networks /alarms)은 상시 폴링 경로라 memoJson 으로
 // 감싼다(v2.342 성능 1차): ① 같은 스냅샷+같은 쿼리는 계산 1회(single-flight — N명이 같은 화면을

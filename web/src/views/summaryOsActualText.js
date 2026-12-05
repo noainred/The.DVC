@@ -63,8 +63,22 @@ export function supportCards(d) {
     { key: 'ended', title: '지원 종료', count: numOrNull(s.ended), tone: 'red', detail: top('ended') || '없음' },
     { key: 'standardEnded', title: '표준 지원 종료 · 유료 연장 별도', count: numOrNull(s.standardEnded), tone: 'amber', detail: top('standardEnded') || 'ESM · ESU · LTSS · ELS 가입 여부는 이 화면에서 알 수 없음' },
     { key: 'notLatestMinor', title: '최신 마이너 · 서비스 팩 아님', count: numOrNull(s.notLatestMinor), tone: 'amber', detail: top('notLatestMinor') || '없음' },
-    { key: 'appliance', title: '어플라이언스 — 제조사 관리', count: numOrNull(s.appliance), tone: 'gray', detail: '제품 업데이트로 올라가는 VM — OS 지원 상태를 경고로 세지 않음' },
+    { key: 'appliance', title: '어플라이언스 — 제조사 관리', count: numOrNull(s.appliance), tone: 'gray', detail: applianceDetail(s) },
   ];
+}
+/**
+ * v3.80 어플라이언스 칸 설명 — 수동 지정이 있으면 '자동 판정 N · 수동 지정 M'(서버 support.manual — 확인된 VM 가운데 지정 수) · 일반 VM 으로 지정한 수는 경고 수에 든다.
+ *   지정이 없거나 옛 서버(manual 칸 없음)면 예전 글 그대로.
+ */
+export function applianceDetail(s) {
+  const base = '제품 업데이트로 올라가는 VM — OS 지원 상태를 경고로 세지 않음';
+  const m = s?.manual && typeof s.manual === 'object' ? s.manual : null;
+  const ma = numOrNull(m?.appliance); const mg = numOrNull(m?.general); const all = numOrNull(s?.appliance);
+  if (!m || (!(ma > 0) && !(mg > 0))) return base;
+  const parts = [];
+  if (ma > 0 && all != null) parts.push(`자동 판정 ${n(Math.max(0, all - ma))} · 수동 지정 ${n(ma)}`);
+  if (mg > 0) parts.push(`일반 VM 으로 수동 지정 ${n(mg)}대는 경고 수에 포함`);
+  return `${parts.join(' · ')} · ${base}`;
 }
 
 /** 자원 합 둘을 더한다(못 읽은 수도 더하고, 값은 둘 다 null 이면 null). allocOut 모양(vcpu · ramGB · diskGB · *Unknown). */

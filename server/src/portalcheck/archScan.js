@@ -60,6 +60,9 @@ export const IMPORT_CYCLE_MAX = 4;
  * 런타임판). 핸들러 안 판정을 새로 만들면 사유와 함께 여기 적을 것.
  */
 export const ROUTE_GATE_ALLOW = Object.freeze({
+  // routes/api/guestOsNature.js — v3.80 VM 성격 수동 지정: 범위 판정은 핸들러 안(resolveTargets — VM 마다 조회 밖 404 → 쓰기 밖 403 · 하나라도 걸리면 무변경)
+  'PUT /api/tools/guest-os/nature': 'resolveTargets — VM 마다 inUserScope(밖 404) → inUserWriteScope(밖 403) · 하나라도 걸리면 아무것도 바꾸지 않음 · requireRole(admin) · v3.80',
+  'POST /api/tools/guest-os/nature/review': 'resolveTargets(같은 판정) — 조회 밖 404 → 쓰기 밖 403 · 하나라도 걸리면 무변경 · requireRole(admin) · v3.80',
   // routes/api/rack.js — 랙 실장도 편집: 법인 범위 판정은 핸들러 안(gate — 대상 id 로 법인을 찾아 조회 밖 404 → 관리자 ∧ 법인 할당 vCenter 전부 쓰기 범위 아니면 403) · 랙 종류는 isFullReadWriteScope
   'POST /api/tools/rack/op': 'runOp — gate(조회 밖 404 → 쓰기 밖 403, 법인 = 할당 vCenter 전부) · type.* 는 isFullReadWriteScope 관리자만 · requireRole(admin) + isAdminDetailUser',
   // routes/api/bmUsage.js — v2.922 베어메탈 NIC ↔ CVP 포트 수동 매핑: 범위 판정은 핸들러 안(조회 밖 404 · 쓰기 범위 밖 403 · 다른 법인 CVP 403)

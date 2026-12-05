@@ -1,0 +1,198 @@
+/**
+ * inventory/natureManual.js — VM 성격 수동 지정 저장(v3.80 · 설계 docs/design/real-os-nature · 사용자 컨펌 2026-12-06 '모두 제안대로').
+ * CONFIG_DIR/vm-nature-manual.json — 사람이 정하는 설정(비밀 없음 · 포탈 백업 · 복원 대상 — 결정 ④).
+ *   os-inventory.db 에 두지 않는다: 그 파일은 다시 모을 수 있는 수집 데이터라 백업(backup/service.js ALLOW_EXT — *.json · *.env)에 없고,
+ *   지정은 다시 모을 수 없는 사람의 결정이다(복원 · 이전 때 사라지면 안 된다).
+ *
+ *   · 항목 = { vcenterId, uuid(instanceUuid — vmNature.natureUuidOf), nature('appliance'|'general'), product, reason, by, at, reviewedAt, reviewedBy, vmId, vmName }.
+ *     판(rev) = max(at, reviewedAt) — 화면이 본 판과 다르면 쓰기를 거절한다(409 'nature-changed'). 같은 밀리초에 두 번 쓰여도 판이 겹치지 않게 늘 앞 판보다 크게 적는다.
+ *   · 기한이 없다(결정 ③) — 성격은 사실 기록이라 기한이 지나 저절로 풀리면 같은 경고가 되살아나 재지정만 반복된다. 대신 낡았을 수 있는 지정을
+ *     '다시 확인' 으로 알린다(natureView.js — 지정 뒤 OS 종류 · 주 버전이 바뀜 · 1년 넘음). 루트 규칙 '보류에는 시한' 과의 관계는 docs/rules/vcenter.md v3.80 절.
+ *   · 읽기 · 세대 · 쓰기 규칙은 util/watchedJsonFile.js 하나(스냅샷 보류와 같은 판정) — 못 읽은 파일은 **지정 없음이 아니다**(직전 목록을 이어 쓰고 쓰기는 503).
+ *   · 여러 건 쓰기는 하나라도 걸리면 **아무것도 바꾸지 않는다**(일부만 지정된 상태를 만들지 않는다) — 범위 판정(조회 밖 404 → 쓰기 밖 403)은 라우트가 먼저 한다.
+ */
+import path from 'node:path';
+import { config } from '../config.js';
+import { makeWatchedJsonFile } from '../util/watchedJsonFile.js';
+import { numOrNull } from '../util/numOrNull.js';
+import { MANUAL_NATURES, natureKey, natureRevOf } from './vmNature.js';
+
+export const NATURE_FILE_NAME = 'vm-nature-manual.json';
+const FILE = () => path.join(config.configDir, NATURE_FILE_NAME);
+export const NATURE_MAX = 3000;
+export const NATURE_REASON_MAX = 200;
+export const NATURE_PRODUCT_MAX = 100;
+/** 한 번에 바꾸는 VM 수 상한(요청 본문 · 감사 줄 수). */
+export const NATURE_BATCH_MAX = 500;
+const UUID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+
+const isObj = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
+const txt = (s, max) => (typeof s === 'string' ? s.trim().slice(0, max) : '');
+const tms = (v) => { const n = numOrNull(v); return n != null && n > 0 ? Math.trunc(n) : null; };
+export const natureRev = natureRevOf;   // 판 규칙은 vmNature.js 하나
+
+/** 한 항목 정리(순수) — 모르는 키 · 모양이 틀린 항목은 버린다(null). */
+export function normNature(raw) {
+  if (!isObj(raw)) return null;
+  const vcenterId = txt(raw.vcenterId, 200); const uuid = txt(raw.uuid, 64);
+  const at = tms(raw.at);
+  if (!vcenterId || !UUID_RE.test(uuid) || uuid.startsWith('vm:') || !MANUAL_NATURES.includes(raw.nature) || at == null) return null;
+  const reviewedAt = tms(raw.reviewedAt);
+  return {
+    vcenterId, uuid, nature: raw.nature,
+    product: raw.nature === 'appliance' ? (txt(raw.product, NATURE_PRODUCT_MAX) || null) : null,
+    reason: txt(raw.reason, NATURE_REASON_MAX), by: txt(raw.by, 128) || null, at,
+    reviewedAt: reviewedAt != null && reviewedAt >= at ? reviewedAt : null, reviewedBy: reviewedAt != null && reviewedAt >= at ? (txt(raw.reviewedBy, 128) || null) : null,
+    vmId: txt(raw.vmId, 200) || null, vmName: txt(raw.vmName, 200),
+  };
+}
+
+/** 같은 열쇠가 두 번 있으면 앞의 것(파일에 먼저 적힌 것)만 — 손으로 고친 파일이 같은 VM 을 두 번 적어도 판정이 번갈아 바뀌지 않게. */
+function normalizeList(v) {
+  if (!v) return [];
+  const seen = new Set(); const out = [];
+  for (const raw of v.items) {
+    const e = normNature(raw); if (!e) continue;
+    const k = natureKey(e.vcenterId, e.uuid); if (seen.has(k)) continue;
+    seen.add(k); out.push(e);
+    if (out.length >= NATURE_MAX) break;
+  }
+  return out;
+}
+
+const _file = makeWatchedJsonFile(FILE, {
+  parse: (t) => { const p = JSON.parse(t); if (!isObj(p) || !Array.isArray(p.items)) throw new Error('items 배열이 아닙니다'); return p; },
+  normalize: normalizeList,
+  tag: 'vm-nature',
+});
+
+/** 지금 목록 · 못 읽음 · 세대(같은 읽기). */
+export function loadNatures() {
+  const r = _file.load();
+  return { items: r.value, unreadable: r.unreadable, gen: r.gen };
+}
+/** 세대 — 응답 캐시 열쇠(genKey)에 넣는다(저장 즉시 반영 · 파일이 밖에서 바뀐 것도 따라간다 — util/watchedJsonFile.js). */
+export function natureGeneration() { return _file.generation(); }
+export function natureUnreadable() { return _file.unreadable(); }
+
+let _map = null; let _mapGen = -1; let _mapUnreadable = false;
+/**
+ * 판정용 Map(natureKey → 항목) — 세대가 같으면 만든 Map 을 다시 쓴다(요청마다 3천 건을 다시 묶지 않게). 못 읽는 동안에도 직전 목록으로(지정 없음이 아니다).
+ * @returns {{ map: Map<string, object>, gen: number, unreadable: boolean }}
+ */
+export function natureLookup() {
+  const g = _file.generation();
+  if (!_map || g !== _mapGen || _file.unreadable() !== _mapUnreadable) {
+    const r = _file.load();   // 목록과 세대를 같은 읽기에서(r3770q R2 — 따로 물으면 옛 목록 · 새 세대가 짝이 될 수 있다)
+    _map = new Map(r.value.map((e) => [natureKey(e.vcenterId, e.uuid), e]));
+    _mapGen = r.gen; _mapUnreadable = r.unreadable;
+  }
+  return { map: _map, gen: _mapGen, unreadable: _mapUnreadable };
+}
+
+const UNREADABLE = Object.freeze({ ok: false, status: 503, code: 'natureUnreadable', reason: '성격 지정 파일을 읽지 못해 저장하지 않습니다 — 파일을 확인한 뒤 다시 시도하세요.' });
+const CHANGED = (n) => ({ ok: false, status: 409, code: 'nature-changed', reason: `그 사이 다른 사람이 ${n}대의 지정을 바꿨습니다 — 목록을 다시 받은 뒤 다시 시도하세요.` });
+const isRevLike = (v) => v === null || (typeof v === 'number' && Number.isFinite(v) && v >= 0);
+/**
+ * 이 쓰기의 시각(= 새 판). 판이 겹치면 옛 화면의 판 전제가 새 지정을 통과한다(같은 밀리초에 지우고 다시 지정 — ABA) — 그래서
+ *   ① 이 프로세스가 마지막으로 낸 판보다 크게(같은 밀리초 두 번 · 벽시계가 뒤로 감) ② 대상 VM 의 지금 판보다 크게(손으로 고친 파일의 앞선 시각).
+ *   목록 전체의 최댓값을 보지 않는다 — 손으로 고친 파일에 미래 시각이 하나 있으면 모든 새 지정의 시각이 그 미래로 밀린다(시험 N2c).
+ */
+let _lastIssued = 0;
+function issueAt(now, prevRevs) {
+  let at = Math.max(Math.trunc(now), _lastIssued + 1);
+  for (const r of prevRevs) if (r != null && r >= at) at = r + 1;
+  _lastIssued = at;
+  return at;
+}
+
+/** 대상 묶음 모양(순수 — 라우트가 범위 판정 전에 부른다). 같은 VM 이 두 번이면 400(어느 판을 믿을지 모른다). */
+export function natureTargetsIssue(targets) {
+  if (!Array.isArray(targets) || !targets.length) return '바꿀 VM 을 고르세요.';
+  if (targets.length > NATURE_BATCH_MAX) return `한 번에 ${NATURE_BATCH_MAX}대까지 바꿀 수 있습니다.`;
+  const seen = new Set();
+  for (const t of targets) {
+    if (!isObj(t) || typeof t.vcenterId !== 'string' || !t.vcenterId || typeof t.uuid !== 'string' || !UUID_RE.test(t.uuid) || t.uuid.startsWith('vm:')) return 'VM 을 알 수 없습니다.';
+    if (!isRevLike(t.expectRev)) return '‘expectRev’ 는 수 또는 null 이어야 합니다.';
+    const k = natureKey(t.vcenterId, t.uuid); if (seen.has(k)) return '같은 VM 이 두 번 들어 있습니다.';
+    seen.add(k);
+  }
+  return null;
+}
+
+/** 판 전제 — 화면이 본 판(없었으면 null)과 지금 판이 다른 대상 수. */
+function changedCount(byKey, targets) {
+  let n = 0;
+  for (const t of targets) { const cur = byKey.get(natureKey(t.vcenterId, t.uuid)); if ((cur ? natureRev(cur) : null) !== t.expectRev) n += 1; }
+  return n;
+}
+
+/**
+ * 여러 VM 의 성격을 한 번에 정하거나(appliance · general) 지운다(auto — 자동 판정으로 되돌리기). 파일은 한 번만 쓴다.
+ * @param {{vcenterId:string, uuid:string, vmId?:string|null, vmName?:string, expectRev:number|null}[]} targets  범위 판정을 마친 대상(라우트)
+ * @param {{ nature:string, product?:string, reason?:string }} what
+ * @returns {{ok:true, changed:{key:string, before:object|null, after:object|null, target:object}[]} | {ok:false, status:number, code?:string, reason:string}}
+ */
+export function setNatures(targets, what, user, now = Date.now()) {
+  const issue = natureTargetsIssue(targets);
+  if (issue) return { ok: false, status: 400, reason: issue };
+  const nature = what?.nature;
+  if (nature !== 'auto' && !MANUAL_NATURES.includes(nature)) return { ok: false, status: 400, reason: '성격은 어플라이언스 · 일반 VM · 자동 판정 중 하나입니다.' };
+  const reason = txt(what?.reason, NATURE_REASON_MAX);
+  if (nature !== 'auto' && !reason) return { ok: false, status: 400, reason: '지정 사유를 적어 주세요(감사 기록에 남습니다).', field: 'reason' };
+  const cur = _file.load();
+  if (cur.unreadable) return UNREADABLE;
+  const byKey = new Map(cur.value.map((e) => [natureKey(e.vcenterId, e.uuid), e]));
+  const n = changedCount(byKey, targets);
+  if (n) return CHANGED(n);
+  const at = issueAt(now, targets.map((t) => natureRev(byKey.get(natureKey(t.vcenterId, t.uuid)))));
+  const changed = [];
+  for (const t of targets) {
+    const key = natureKey(t.vcenterId, t.uuid);
+    const before = byKey.get(key) || null;
+    let after = null;
+    if (nature !== 'auto') {
+      after = normNature({ vcenterId: t.vcenterId, uuid: t.uuid, nature, product: what?.product, reason, by: user || null, at, vmId: t.vmId || null, vmName: t.vmName || '' });
+      if (!after) return { ok: false, status: 400, reason: 'VM 을 알 수 없습니다.' };
+      byKey.set(key, after);
+    } else if (before) byKey.delete(key);
+    if (before || after) changed.push({ key, before, after, target: t });
+  }
+  if (byKey.size > NATURE_MAX) return { ok: false, status: 400, reason: `성격 지정은 ${NATURE_MAX}건까지입니다.` };
+  if (!changed.length) return { ok: true, changed };
+  // 순서: 지금 목록 순서를 지키고 새 항목은 끝에(손으로 읽는 파일 · 같은 열쇠 두 번이면 앞의 것 — normalizeList)
+  const list = [];
+  for (const e of cur.value) { const k = natureKey(e.vcenterId, e.uuid); if (byKey.has(k)) list.push(byKey.get(k)); byKey.delete(k); }
+  for (const e of byKey.values()) list.push(e);
+  _file.commit(JSON.stringify({ items: list }, null, 2), list);
+  return { ok: true, changed };
+}
+
+/**
+ * '다시 확인함' — 지정은 그대로 두고 확인 날짜(reviewedAt · reviewedBy)만 새로 적는다(감사 기록은 라우트). 대상이 지금 목록에 없으면 409(그 사이 되돌려졌다).
+ * @param {{vcenterId:string, uuid:string, expectRev:number}[]} targets
+ */
+export function reviewNatures(targets, user, now = Date.now()) {
+  const issue = natureTargetsIssue(targets);
+  if (issue) return { ok: false, status: 400, reason: issue };
+  const cur = _file.load();
+  if (cur.unreadable) return UNREADABLE;
+  const byKey = new Map(cur.value.map((e) => [natureKey(e.vcenterId, e.uuid), e]));
+  // 지금 목록에 없거나(그 사이 되돌려짐) 판이 다르면 거절 — '없음' 을 본 화면(expectRev null)의 확인도 거절이다(확인할 지정이 없다)
+  const n = targets.filter((t) => { const cur0 = byKey.get(natureKey(t.vcenterId, t.uuid)); return !cur0 || natureRev(cur0) !== t.expectRev; }).length;
+  if (n) return CHANGED(n);
+  const at = issueAt(now, targets.map((t) => natureRev(byKey.get(natureKey(t.vcenterId, t.uuid)))));
+  const changed = [];
+  for (const t of targets) {
+    const key = natureKey(t.vcenterId, t.uuid);
+    const before = byKey.get(key);
+    const after = { ...before, reviewedAt: at, reviewedBy: user || null };
+    byKey.set(key, after); changed.push({ key, before, after, target: t });
+  }
+  const list = cur.value.map((e) => byKey.get(natureKey(e.vcenterId, e.uuid)));
+  _file.commit(JSON.stringify({ items: list }, null, 2), list);
+  return { ok: true, changed };
+}
+
+export function _resetNaturesForTest() { _file._reset(); _map = null; _mapGen = -1; _mapUnreadable = false; _lastIssued = 0; }
+export function _setNaturesRacyMsForTest(ms) { _file._setRacyMs(ms); }

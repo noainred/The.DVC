@@ -1,0 +1,370 @@
+import './_isolateConfig.js';   // 첫 import — 이 시험은 설정 폴더에 지정 파일 · DB 를 쓴다
+/**
+ * vmNature380.test.js — v3.80 실제 OS · VM 성격 수동 지정(설계 docs/design/real-os-nature · 사용자 컨펌 2026-12-06 '모두 제안대로').
+ *   N1 판정 한 벌(vmNature.decideNature · natureOfVm) — 양방향 · 고유 ID 규칙
+ *   N2 저장(natureManual) — 판 · 여러 건 원자성 · 사유 필수 · 못 읽음 503 + 직전 목록 유지 · 손상 · 같은 열쇠 두 번 · 세대(밖에서 고친 파일)
+ *   N3 세 집계(Summary 합계 · VM 목록 · 점검 카드)가 같은 어플라이언스 수 · 일반 VM 으로 지정한 VM 은 경고에 · 칩 'manual' · generalStatus · noKey
+ *   N4 라우트 — 관리자 · 조회 밖 404 → 쓰기 밖 403(하나라도 걸리면 무변경) · 고유 ID 없음 400 · 판 409 · 감사 · 저장 즉시 반영(응답 캐시 세대) · 엣지 409
+ *   N5 지정 목록 — 범위 · 관리자 판본 · 상태(정리 대상 · 다시 확인 · 모름) · 다시 확인함
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import http from 'node:http';
+
+const DIR = process.env.CONFIG_DIR;
+Object.assign(process.env, { DB_DIR: DIR, AUTH_ENABLED: 'true', DATA_SOURCE: 'mock', API_RATE_DISABLED: 'true' });
+delete process.env.CENTRAL_URL;
+
+const H = 3_600_000; const DAY = 24 * H;
+const NOW = Math.floor(Date.now() / H) * H;   // 정시 경계(docs/rules/common.md)
+fs.writeFileSync(path.join(DIR, 'vcenters.json'), JSON.stringify({ vcenters: [{ id: 'vc-1', name: 'Seoul', host: '127.0.0.1' }, { id: 'vc-2', name: 'Warsaw', host: '127.0.0.1' }, { id: 'vc-3', name: 'Rest', host: '127.0.0.1' }] }));
+
+const express = (await import('express')).default;
+const { queryNormalizer } = await import('../src/util/queryNormalize.js');
+const { store } = await import('../src/store.js');
+const { config } = await import('../src/config.js');
+const { normalizeGos } = await import('../src/inventory/guestDetail.js');
+const { decideNature, natureOfVm, natureUuidOf, natureKey } = await import('../src/inventory/vmNature.js');
+const NM = await import('../src/inventory/natureManual.js');
+const { buildOsActual, buildOsActualVms } = await import('../src/inventory/osActual.js');
+const { buildOsProbe } = await import('../src/inventory/osProbe.js');
+const { natureRows, majorChanged } = await import('../src/inventory/natureView.js');
+const { osDb } = await import('../src/inventory/osDb.js');
+const { listAudit } = await import('../src/audit.js');
+
+const D = (distroName, distroVersion, prettyName) => ({ familyName: 'Linux', distroName, distroVersion, prettyName, architecture: 'X86', bitness: '64' });
+const C7 = D('CentOS Linux', '7', 'CentOS Linux 7 (Core)');
+const U20 = D('Ubuntu', '20.04', 'Ubuntu 20.04.6 LTS');
+const R94 = D('Rocky Linux', '9.4', 'Rocky Linux 9.4 (Blue Onyx)');
+const gos = (d, vapp = null) => normalizeGos({ at: NOW - H, asked: true, parse: 'ok', detailed: d, vapp });
+const PROD = { name: 'Fancy Proxy', vendor: 'Acme', version: '3.1' };
+const vm = (id, vc, name, d, more = {}) => ({ id, vcenterId: vc, name, instanceUuid: `uu-${id.replace(/[^a-z0-9]/gi, '')}`, powerState: 'POWERED_ON', template: false,
+  guestOS: 'CentOS 7 (64-bit)', cpuCount: 2, memMB: 4096, storageGB: 40, toolsStatus: 'RUNNING', toolsVersion: 12352, toolsRunningStatus: 'guestToolsRunning', gos: gos(d, more.vapp || null), ...more });
+const VMS = () => [
+  vm('vc-1:a', 'vc-1', 'sec-proxy-01', C7),                         // 제품 정보 없음 — 어플라이언스로 지정할 대상
+  vm('vc-1:b', 'vc-1', 'sec-proxy-02', C7),
+  vm('vc-1:c', 'vc-1', 'web-ubuntu-031', U20, { vapp: PROD, guestOS: 'Ubuntu Linux (64-bit)' }),   // 제품 정보 있음 — 일반 VM 으로 지정할 대상
+  vm('vc-1:d', 'vc-1', 'nouuid-01', C7, { instanceUuid: '' }),     // 고유 ID 없음
+  vm('vc-2:e', 'vc-2', 'erp-batch-11', C7),                          // 다른 법인
+  vm('vc-2:f', 'vc-2', 'rocky-01', R94, { guestOS: 'Rocky Linux (64-bit)' }),
+  vm('vc-3:g', 'vc-3', 'rest-vm', C7),                               // REST 로 받는 vCenter
+];
+const SNAP = () => ({
+  generatedAt: new Date(NOW).toISOString(), source: 'mock',
+  vcenters: [{ id: 'vc-1', name: 'Seoul', status: 'connected' }, { id: 'vc-2', name: 'Warsaw', status: 'connected' }, { id: 'vc-3', name: 'Rest', status: 'connected', collectMethod: 'rest' }],
+  hosts: [{ id: 'h1', vcenterId: 'vc-1', name: 'esx1' }, { id: 'h2', vcenterId: 'vc-2', name: 'esx2' }], datastores: [], alarms: [], networks: [],
+  vms: VMS(),
+});
+store.snapshot = SNAP();
+const KEY_A = natureKey('vc-1', 'uu-vc1a'); const KEY_C = natureKey('vc-1', 'uu-vc1c');
+
+const USERS = {
+  fadm: { username: 'fadm', role: 'admin' },
+  kim: { username: 'kim', role: 'admin' },
+  sadm: { username: 'sadm', role: 'admin', scope: { vcenters: ['vc-1'] } },
+  wadm: { username: 'wadm', role: 'admin', scope: { vcenters: ['vc-1', 'vc-2'], writeVcenters: ['vc-1'] } },
+  rw2: { username: 'rw2', role: 'admin', scope: { vcenters: ['vc-1', 'vc-2'] } },
+  view: { username: 'view', role: 'viewer' },
+  op: { username: 'op', role: 'operator' },   // 도구(tools) 권한은 있고 관리자가 아님
+};
+const { api } = await import('../src/routes/api.js');
+const app = express();
+app.use(queryNormalizer());
+app.use(express.json());
+app.use((req, _res, next) => { if (req.headers['x-u']) req.user = USERS[req.headers['x-u']] || null; next(); });
+app.use('/api', api);
+// eslint-disable-next-line no-unused-vars
+app.use((err, _req, res, _next) => res.status(Number(err?.status) || 500).json({ ok: false, error: 'internal error' }));
+const srv = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
+const PORT = srv.address().port;
+test.after(() => { srv.close(); });
+
+function send(user, method, url, body) {
+  return new Promise((resolve, reject) => {
+    const data = body === undefined ? undefined : JSON.stringify(body);
+    const req = http.request({ host: '127.0.0.1', port: PORT, path: url, method, headers: { 'x-u': user, ...(data ? { 'content-type': 'application/json', 'content-length': Buffer.byteLength(data) } : {}) } }, (res) => {
+      let t = ''; res.setEncoding('utf8'); res.on('data', (c) => { t += c; });
+      res.on('end', () => { let j = null; try { j = JSON.parse(t); } catch { /* */ } resolve({ status: res.statusCode, body: j }); });
+    });
+    req.setTimeout(20_000, () => req.destroy(new Error('timeout')));
+    req.on('error', reject);
+    if (data) req.write(data); req.end();
+  });
+}
+const FILE = path.join(DIR, NM.NATURE_FILE_NAME);
+function reset() { try { fs.rmSync(FILE, { recursive: true, force: true }); } catch { /* 없음 */ } NM._resetNaturesForTest(); store.snapshot = SNAP(); }
+const revOf = (k) => { const e = NM.natureLookup().map.get(k); return e ? NM.natureRev(e) : null; };
+const URL = '/api/tools/guest-os/nature';
+
+test('N1 판정 한 벌 — 자동 판정(제품 정보) · 수동 지정이 앞섬(양방향) · 모르는 성격은 없는 것 · 고유 ID 규칙', () => {
+  assert.deepEqual([decideNature(null, null).appliance, decideNature(PROD, null).appliance], [false, true]);
+  const a = decideNature(null, { nature: 'appliance', product: ' 보안 장비 ' });
+  assert.deepEqual([a.appliance, a.auto, a.manual, a.same, a.product.name, a.product.manual], [true, 'general', 'appliance', false, '보안 장비', true]);
+  const g = decideNature(PROD, { nature: 'general' });
+  assert.deepEqual([g.appliance, g.auto, g.manual, g.same, g.product, g.autoProduct.name], [false, 'appliance', 'general', false, null, 'Fancy Proxy']);
+  assert.equal(decideNature(PROD, { nature: 'appliance' }).same, true, '자동 판정과 같은 지정 — 정리 대상');
+  assert.equal(decideNature(PROD, { nature: 'appliance' }).product.name, 'Fancy Proxy', '제품 이름을 적지 않으면 자동 판정의 제품');
+  assert.equal(decideNature(null, { nature: 'system' }).manual, null, '모르는 성격은 지정이 없는 것');
+  assert.equal(decideNature({ name: '', vendor: '' }, null).appliance, false, '빈 제품 정보는 어플라이언스가 아니다');
+  assert.equal(natureUuidOf({ instanceUuid: 'vm:vc-1:a' }), null, '기록기 자리표시(vm:)');
+  assert.equal(natureUuidOf({ instanceUuid: 'a b' }), null, '모양이 다른 고유 ID');
+  assert.equal(natureUuidOf({ instanceUuid: ' 5001-ab ' }), '5001-ab');
+  const m = new Map([[natureKey('vc-1', 'uu-1'), { nature: 'appliance' }]]);
+  assert.equal(natureOfVm({ vcenterId: 'vc-1', instanceUuid: 'uu-1' }, null, m).appliance, true);
+  assert.equal(natureOfVm({ vcenterId: 'vc-2', instanceUuid: 'uu-1' }, null, m).appliance, false, '열쇠에 vCenter 가 들어간다(다른 법인의 같은 uuid)');
+  assert.equal(natureOfVm({ vcenterId: 'vc-1', instanceUuid: 'uu-1' }, null, null).appliance, false, '지정 목록을 넘기지 않으면 자동 판정만');
+});
+
+test('N2 저장 — 판 · 여러 건 원자성 · 사유 필수 · 되돌리기 · 다시 확인 · 같은 밀리초 판 · 상한', () => {
+  reset();
+  const T = (k, expectRev = null) => ({ vcenterId: 'vc-1', uuid: k, expectRev });
+  assert.equal(NM.setNatures([T('uu-vc1a')], { nature: 'appliance', reason: '' }, 'fadm', NOW).status, 400, '사유 필수');
+  assert.equal(NM.setNatures([T('uu-vc1a')], { nature: 'system', reason: 'x' }, 'fadm', NOW).status, 400);
+  assert.equal(NM.setNatures([T('uu-vc1a'), T('uu-vc1a')], { nature: 'appliance', reason: 'x' }, 'fadm', NOW).status, 400, '같은 VM 두 번');
+  let r = NM.setNatures([T('uu-vc1a'), T('uu-vc1b')], { nature: 'appliance', product: '보안 장비', reason: 'ISO 설치' }, 'fadm', NOW);
+  assert.equal(r.ok, true); assert.equal(r.changed.length, 2);
+  const rev = revOf(natureKey('vc-1', 'uu-vc1a'));
+  assert.equal(rev, NOW);
+  // 판이 다른 대상이 하나라도 있으면 아무것도 바꾸지 않는다
+  r = NM.setNatures([T('uu-vc1a', rev), T('uu-vc1b', null)], { nature: 'general', reason: '바꿈' }, 'kim', NOW + 1);
+  assert.deepEqual([r.status, r.code], [409, 'nature-changed']);
+  assert.equal(NM.natureLookup().map.get(natureKey('vc-1', 'uu-vc1a')).nature, 'appliance', '409 는 무변경');
+  // 같은 밀리초 · 시계가 뒤로 가도 판은 앞 판보다 크다(옛 화면의 판과 겹치지 않게)
+  r = NM.setNatures([T('uu-vc1a', rev)], { nature: 'general', reason: '바꿈' }, 'kim', NOW);
+  assert.equal(r.ok, true);
+  assert.ok(revOf(natureKey('vc-1', 'uu-vc1a')) > rev, '같은 시각에 다시 써도 판이 오른다');
+  // 다시 확인 — 없는 지정 · 옛 판은 409 · 지정은 그대로 두고 확인 날짜만
+  const rv = revOf(natureKey('vc-1', 'uu-vc1b'));
+  assert.equal(NM.reviewNatures([T('uu-vc1z', 5)], 'kim', NOW + 5).status, 409, '없는 지정');
+  assert.equal(NM.reviewNatures([T('uu-vc1b', rv - 1)], 'kim', NOW + 5).status, 409, '옛 판');
+  r = NM.reviewNatures([T('uu-vc1b', rv)], 'kim', NOW + 5 * DAY);
+  assert.equal(r.ok, true);
+  const eb = NM.natureLookup().map.get(natureKey('vc-1', 'uu-vc1b'));
+  assert.deepEqual([eb.nature, eb.by, eb.reviewedBy, eb.reviewedAt], ['appliance', 'fadm', 'kim', NOW + 5 * DAY]);
+  // 되돌리기(auto) — 지운다 · 없던 것은 바꾼 것 없음
+  r = NM.setNatures([T('uu-vc1b', NM.natureRev(eb)), T('uu-vc1q', null)], { nature: 'auto' }, 'kim', NOW + 6 * DAY);
+  assert.equal(r.ok, true); assert.equal(r.changed.length, 1);
+  assert.equal(NM.natureLookup().map.has(natureKey('vc-1', 'uu-vc1b')), false);
+  // 파일 모양 — 손으로 읽는 파일 · 백업 대상(*.json)
+  const j = JSON.parse(fs.readFileSync(FILE, 'utf8'));
+  assert.ok(Array.isArray(j.items) && j.items.length === 1 && j.items[0].reason === '바꿈');
+});
+
+test('N2b 못 읽음 · 손상 · 같은 열쇠 두 번 · 밖에서 고친 파일의 세대', () => {
+  reset();
+  NM._setNaturesRacyMsForTest(0);
+  assert.equal(NM.setNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1a', expectRev: null }], { nature: 'appliance', reason: '사유' }, 'fadm', NOW).ok, true);
+  const g0 = NM.natureGeneration();
+  // 밖에서 고친 파일(복원 · 손으로) — 세대가 오르고 판정이 따라온다
+  const e = JSON.parse(fs.readFileSync(FILE, 'utf8')).items[0];
+  fs.writeFileSync(FILE, JSON.stringify({ items: [{ ...e, nature: 'general' }, { ...e, nature: 'appliance', reason: '두 번째' }] }));
+  const t = new Date(Date.now() - 10_000); fs.utimesSync(FILE, t, t);
+  assert.ok(NM.natureGeneration() > g0, '밖에서 고친 파일');
+  assert.equal(NM.natureLookup().map.get(KEY_A).nature, 'general', '같은 열쇠가 두 번이면 앞의 것');
+  assert.equal(NM.natureLookup().map.size, 1);
+  // 못 읽음(읽기 오류 — 디렉터리) — 지정 없음이 아니다: 직전 목록을 이어 쓰고 쓰기는 503
+  fs.rmSync(FILE); fs.mkdirSync(FILE);
+  NM._resetNaturesForTest();
+  assert.equal(NM.natureLookup().unreadable, true);
+  let r = NM.setNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1b', expectRev: null }], { nature: 'appliance', reason: 's' }, 'fadm', NOW);
+  assert.deepEqual([r.status, r.code], [503, 'natureUnreadable']);
+  fs.rmSync(FILE, { recursive: true });
+  // 손상 — 보존하고 빈 목록
+  fs.writeFileSync(FILE, '{ "items": [ 깨짐');
+  NM._resetNaturesForTest();
+  assert.equal(NM.natureLookup().map.size, 0);
+  assert.ok(fs.readdirSync(DIR).some((f) => f.startsWith(`${NM.NATURE_FILE_NAME}.corrupt`)), '손상 원본을 보존');
+  r = NM.setNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1b', expectRev: null }], { nature: 'appliance', reason: 's' }, 'fadm', NOW);
+  assert.equal(r.ok, true, '손상은 보존 뒤 빈 목록에서 쓸 수 있다');
+  NM._setNaturesRacyMsForTest();
+});
+
+test('N3 세 집계가 같은 판정 — 어플라이언스 수 · 일반 VM 으로 지정한 VM 은 경고에 · 칩 manual · generalStatus · noKey · 관리자 판본', () => {
+  reset();
+  assert.equal(NM.setNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1a', expectRev: null }, { vcenterId: 'vc-1', uuid: 'uu-vc1b', expectRev: null }], { nature: 'appliance', reason: '보안 장비' }, 'fadm', NOW).ok, true);
+  assert.equal(NM.setNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1c', expectRev: null }], { nature: 'general', reason: 'OVA 웹 서버' }, 'fadm', NOW + 1).ok, true);
+  const natures = NM.natureLookup().map;
+  const snap = SNAP();
+  const vcs = snap.vcenters.filter((v) => v.id !== 'vc-3');
+  const vms = snap.vms.filter((v) => v.vcenterId !== 'vc-3');
+  const sum = buildOsActual(vms, vcs, { now: NOW, natures });
+  const list = buildOsActualVms(vms, vcs, { now: NOW, natures, manualDetail: true });
+  const probe = buildOsProbe(vms, vcs, [], { now: NOW, natures });
+  const sumNo = buildOsActual(vms, vcs, { now: NOW });
+  assert.equal(sumNo.support.appliance, 1, '지정 전 — 제품 정보 VM 하나');
+  assert.equal(sum.support.appliance, 2, '어플라이언스로 지정 2 · 일반 VM 으로 지정 1(제품 정보 VM)');
+  assert.deepEqual(sum.support.manual, { appliance: 2, general: 1 });
+  assert.equal(probe.classify.summary.appliance, sum.support.appliance, '점검 카드 = Summary');
+  assert.deepEqual(probe.natureManual, { appliance: 2, general: 1 });
+  assert.equal(list.items.filter((r) => r.nature === 'appliance').length, sum.support.appliance, 'VM 목록 = Summary');
+  // 일반 VM 으로 지정한 Ubuntu 20.04 — 지원 상태 경고에 든다 · CentOS 7 두 대는 '제조사 관리'
+  const c = list.items.find((r) => r.name === 'web-ubuntu-031');
+  assert.deepEqual([c.nature, c.manual, c.auto, c.autoProduct.name, c.manualBy, c.manualReason], ['general', 'general', 'appliance', 'Fancy Proxy', 'fadm', 'OVA 웹 서버']);
+  assert.notEqual(c.status, 'vendor');
+  const a = list.items.find((r) => r.name === 'sec-proxy-01');
+  assert.deepEqual([a.status, a.nature, a.manual, a.generalStatus], ['vendor', 'appliance', 'appliance', 'ended'], '어플라이언스도 일반 VM 이라면의 상태(미리 보기)');
+  assert.equal(a.manualRev, NOW);
+  assert.equal(sum.support.ended, sumNo.support.ended - 2, '어플라이언스로 지정한 CentOS 7 두 대는 지원 종료 경고에서 빠진다');
+  // 칩 manual · noKey · 관리자 판본이 아니면 지정자 · 사유 없음
+  assert.deepEqual(buildOsActualVms(vms, vcs, { now: NOW, natures, chip: 'manual' }).items.map((r) => r.name).sort(), ['sec-proxy-01', 'sec-proxy-02', 'web-ubuntu-031']);
+  assert.equal(list.counts.manual, 3);
+  assert.equal(list.items.find((r) => r.name === 'nouuid-01').noKey, true);
+  assert.equal(list.items.find((r) => r.name === 'erp-batch-11').noKey, undefined);
+  const plain = buildOsActualVms(vms, vcs, { now: NOW, natures });
+  assert.equal(Object.hasOwn(plain.items.find((r) => r.name === 'web-ubuntu-031'), 'manualBy'), false);
+  // REST 로 받는 vCenter 의 VM 은 지정할 수 없다(고유 ID 를 믿을 수 없다)
+  const restList = buildOsActualVms(snap.vms, snap.vcenters, { now: NOW, natures });
+  assert.equal(restList.items.find((r) => r.name === 'rest-vm')?.noKey, true);
+});
+
+test('N4 라우트 — 관리자만 · 조회 밖 404 → 쓰기 밖 403(무변경) · 고유 ID 없음 400 · 판 409 · 감사 · 저장 즉시 반영', async () => {
+  reset();
+  const t = (vmId, expectRev = null) => ({ vcenterId: vmId.split(':')[0], vmId, expectRev });
+  const before = await send('fadm', 'GET', '/api/tools/guest-os/actual-vms');
+  assert.equal(before.status, 200);
+  assert.equal(before.body.canDesignate, true);
+  assert.equal(before.body.items.find((r) => r.name === 'sec-proxy-01').nature, 'general');
+  // 역할
+  assert.equal((await send('view', 'PUT', URL, { nature: 'appliance', reason: 'x', targets: [t('vc-1:a')] })).status, 403);
+  assert.equal((await send('op', 'PUT', URL, { nature: 'appliance', reason: 'x', targets: [t('vc-1:a')] })).status, 403, '운영자는 지정하지 못한다(결정 ②)');
+  assert.equal((await send('op', 'POST', `${URL}/review`, { targets: [{ vcenterId: 'vc-1', uuid: 'uu-vc1a', expectRev: 1 }] })).status, 403);
+  // 조회 밖(sadm 은 vc-1 만) — 섞어 보내도 404 · 무변경
+  let r = await send('sadm', 'PUT', URL, { nature: 'appliance', reason: 'x', targets: [t('vc-1:a'), t('vc-2:e')] });
+  assert.equal(r.status, 404); assert.equal(NM.natureLookup().map.size, 0);
+  // 쓰기 밖(wadm 은 vc-2 를 조회만) — 403 · 무변경
+  r = await send('wadm', 'PUT', URL, { nature: 'appliance', reason: 'x', targets: [t('vc-1:a'), t('vc-2:e')] });
+  assert.equal(r.status, 403); assert.equal(NM.natureLookup().map.size, 0);
+  // 고유 ID 없음 — 400 no-key · 무변경
+  r = await send('fadm', 'PUT', URL, { nature: 'appliance', reason: 'x', targets: [t('vc-1:a'), t('vc-1:d')] });
+  assert.deepEqual([r.status, r.body.code], [400, 'no-key']); assert.equal(NM.natureLookup().map.size, 0);
+  // 모양 — 사유 · 성격 · 판
+  assert.equal((await send('fadm', 'PUT', URL, { nature: 'appliance', reason: '', targets: [t('vc-1:a')] })).status, 400);
+  assert.equal((await send('fadm', 'PUT', URL, { nature: 'x', reason: 'r', targets: [t('vc-1:a')] })).status, 400);
+  assert.equal((await send('fadm', 'PUT', URL, { nature: 'appliance', reason: 'r', targets: [{ vcenterId: 'vc-1', vmId: 'vc-1:a' }] })).status, 400, 'expectRev 없음');
+  assert.equal((await send('fadm', 'PUT', URL, { nature: 'appliance', reason: 'r', targets: [] })).status, 400);
+  // 정상 — 두 대 · 감사 두 줄
+  const audit0 = listAudit({ limit: 500 }).items.filter((a) => a.action === 'os.nature').length;
+  r = await send('fadm', 'PUT', URL, { nature: 'appliance', product: '보안 장비', reason: 'ISO 로 설치', targets: [t('vc-1:a'), t('vc-1:b')] });
+  assert.equal(r.status, 200); assert.equal(r.body.changed, 2);
+  const lines = listAudit({ limit: 500 }).items.filter((a) => a.action === 'os.nature');
+  assert.equal(lines.length - audit0, 2, '감사는 VM 마다 한 줄');
+  assert.match(lines.map((l) => l.detail).join('\n'), /성격 지정 어플라이언스\(보안 장비\)\(여러 건 2건 중 1\) · 사유: ISO 로 설치/);
+  // 저장 즉시 반영 — 같은 스냅샷의 응답 캐시가 옛 판정을 주지 않는다(genKey)
+  const after = await send('fadm', 'GET', '/api/tools/guest-os/actual-vms');
+  const row = after.body.items.find((x) => x.name === 'sec-proxy-01');
+  assert.deepEqual([row.nature, row.manual, row.product.name], ['appliance', 'appliance', '보안 장비']);
+  const sumR = await send('fadm', 'GET', '/api/summary/os-actual');
+  assert.equal(sumR.body.support.manual.appliance, 2);
+  // 판 — 옛 판(null)으로 다시 보내면 409 · 무변경
+  r = await send('kim', 'PUT', URL, { nature: 'general', reason: 'r', targets: [t('vc-1:a', null)] });
+  assert.deepEqual([r.status, r.body.code], [409, 'nature-changed']);
+  assert.equal(NM.natureLookup().map.get(KEY_A).nature, 'appliance');
+  // 쓰기 범위 밖 줄은 ro(관리자 · 화면이 고르기를 잠근다) — 응답 캐시가 쓰기 범위가 다른 계정끼리 섞이지 않는다
+  const w = await send('wadm', 'GET', '/api/tools/guest-os/actual-vms');
+  assert.equal(w.body.items.find((x) => x.name === 'erp-batch-11').ro, true);
+  const rw = await send('rw2', 'GET', '/api/tools/guest-os/actual-vms');
+  assert.equal(rw.body.items.find((x) => x.name === 'erp-batch-11').ro, undefined, '같은 조회 범위 · 다른 쓰기 범위');
+  // 관리자 판본이 아니면 지정자 · 사유 · 고르기 없음
+  const v = await send('op', 'GET', '/api/tools/guest-os/actual-vms');
+  assert.equal(v.body.canDesignate, false);
+  assert.equal(Object.hasOwn(v.body.items.find((x) => x.name === 'sec-proxy-01'), 'manualBy'), false);
+  // 엣지 포탈 — 지정은 중앙에서만
+  const prev = { ...config.agent };
+  config.agent.centralUrl = 'https://central.example'; config.agent.centralToken = 't';
+  try {
+    r = await send('fadm', 'PUT', URL, { nature: 'general', reason: 'r', targets: [t('vc-1:a', revOf(KEY_A))] });
+    assert.deepEqual([r.status, r.body.code], [409, 'central-only']);
+  } finally { config.agent.centralUrl = prev.centralUrl; config.agent.centralToken = prev.centralToken; }
+});
+
+test('N5 지정 목록 — 범위 · 관리자 판본 · 상태(정리 대상 · 다시 확인 · 모름) · 되돌리기(VM 없음) · 다시 확인함', async () => {
+  reset();
+  const set = (k, nature, at, vc = 'vc-1') => assert.equal(NM.setNatures([{ vcenterId: vc, uuid: k, expectRev: null, vmName: k }], { nature, reason: `사유 ${k}` }, 'kim', at).ok, true);
+  // 시각 순서대로 지정한다(판은 이 프로세스가 낸 마지막 판보다 크게 적힌다 — 시계가 앞으로 가는 실제 순서)
+  set('uu-vc1a', 'appliance', NOW - 400 * DAY);   // 1년 넘음 → 다시 확인
+  set('uu-vc2f', 'appliance', NOW - 10 * DAY, 'vc-2');   // 지정 뒤 OS 주 버전이 바뀜 → 다시 확인
+  set('uu-vc1c', 'appliance', NOW - DAY);         // 제품 정보가 있는 VM 을 어플라이언스로 → 자동 판정과 같음 → 정리 대상
+  set('uu-gone', 'appliance', NOW - DAY + 1);     // VM 이 없음(vc-1 은 다 읽음) → 정리 대상
+  set('uu-vc2e', 'general', NOW - DAY + 2, 'vc-2');   // 다른 법인
+  // 변경 이력 — 지정 뒤 Rocky 8 → 9(주 버전), 지정 전의 바뀜은 세지 않는다
+  const x = osDb();
+  const ins = x.db.prepare('INSERT INTO vm_os_change (vc, vkey, src, vm_id, vm_name, at, prev_at, from_text, to_text, from_label, to_label) VALUES (?,?,?,?,?,?,?,?,?,?,?)');
+  ins.run('vc-2', 'uu-vc2f', 'tools', 'vc-2:f', 'rocky-01', NOW - 2 * DAY, NOW - 3 * DAY, 'Rocky Linux 8.9', 'Rocky Linux 9.4', 'rocky|8.9|', 'rocky|9.4|');
+  ins.run('vc-1', 'uu-vc1c', 'tools', 'vc-1:c', 'web', NOW - 30 * DAY, NOW - 31 * DAY, 'Ubuntu 18.04', 'Ubuntu 20.04', 'ubuntu|18.04 LTS|', 'ubuntu|20.04 LTS|');
+  let r = await send('fadm', 'GET', URL);
+  assert.equal(r.status, 200);
+  const by = (u) => r.body.rows.find((x) => x.uuid === u);
+  assert.deepEqual([by('uu-vc1a').state, by('uu-vc1a').why], ['review', ['old']]);
+  assert.deepEqual([by('uu-vc1c').state, by('uu-vc1c').why], ['cleanup', ['sameAsAuto']], '지정 전의 OS 바뀜은 세지 않는다');
+  assert.deepEqual([by('uu-gone').state, by('uu-gone').why, by('uu-gone').present], ['cleanup', ['missing'], false]);
+  assert.deepEqual([by('uu-vc2f').state, by('uu-vc2f').why, by('uu-vc2f').osChange.to], ['review', ['osChanged'], 'Rocky Linux 9.4']);
+  assert.equal(by('uu-vc1a').reason, '사유 uu-vc1a'); assert.equal(by('uu-vc1a').by, 'kim');
+  assert.equal(r.body.total, 5);
+  assert.equal(r.body.rows[0].state, 'review', '다시 확인이 맨 앞');
+  // 범위 · 관리자 판본
+  const s = await send('sadm', 'GET', URL);
+  assert.deepEqual(s.body.rows.map((x) => x.vcenterId).sort(), ['vc-1', 'vc-1', 'vc-1']);
+  assert.equal(s.body.total, null, '범위 계정에는 전체 건수를 주지 않는다');
+  assert.equal((await send('view', 'GET', URL)).status, 403, '도구 권한이 없으면 목록도 없다');
+  const v = await send('op', 'GET', URL);
+  assert.equal(Object.hasOwn(v.body.rows[0], 'reason'), false); assert.equal(Object.hasOwn(v.body.rows[0], 'by'), false);
+  assert.equal(v.body.canDesignate, false);
+  const w = await send('wadm', 'GET', URL);
+  assert.equal(w.body.rows.find((x) => x.uuid === 'uu-vc2e').writable, false);
+  // 다 읽지 못한 vCenter — VM 이 없어도 '없음' 으로 단정하지 않는다
+  store.snapshot = { ...SNAP(), vcenters: SNAP().vcenters.map((vc) => (vc.id === 'vc-1' ? { ...vc, status: 'disconnected' } : vc)) };
+  r = await send('fadm', 'GET', URL);
+  assert.deepEqual([by('uu-gone').state, by('uu-gone').present], ['unknown', null]);
+  store.snapshot = SNAP();
+  // 되돌리기 — VM 이 없는 지정도(고유 ID 로) · 없는 지정은 404
+  r = await send('fadm', 'PUT', URL, { nature: 'auto', targets: [{ vcenterId: 'vc-1', uuid: 'uu-gone', expectRev: revOf(natureKey('vc-1', 'uu-gone')) }] });
+  assert.equal(r.status, 200); assert.equal(NM.natureLookup().map.has(natureKey('vc-1', 'uu-gone')), false);
+  r = await send('fadm', 'PUT', URL, { nature: 'auto', targets: [{ vcenterId: 'vc-1', uuid: 'uu-nothing', expectRev: null }] });
+  assert.equal(r.status, 404);
+  // 고유 ID 로 지정(appliance)은 VM 이 있어야 한다
+  r = await send('fadm', 'PUT', URL, { nature: 'appliance', reason: 'r', targets: [{ vcenterId: 'vc-1', uuid: 'uu-gone', expectRev: null }] });
+  assert.equal(r.status, 404);
+  // 다시 확인함 — 판 필요 · 범위 · 확인 날짜만
+  const rv = revOf(KEY_A);
+  assert.equal((await send('fadm', 'POST', `${URL}/review`, { targets: [{ vcenterId: 'vc-1', uuid: 'uu-vc1a', expectRev: null }] })).status, 400);
+  assert.equal((await send('wadm', 'POST', `${URL}/review`, { targets: [{ vcenterId: 'vc-2', uuid: 'uu-vc2e', expectRev: revOf(natureKey('vc-2', 'uu-vc2e')) }] })).status, 403);
+  assert.equal((await send('sadm', 'POST', `${URL}/review`, { targets: [{ vcenterId: 'vc-2', uuid: 'uu-vc2e', expectRev: revOf(natureKey('vc-2', 'uu-vc2e')) }] })).status, 404);
+  r = await send('fadm', 'POST', `${URL}/review`, { targets: [{ vcenterId: 'vc-1', uuid: 'uu-vc1a', expectRev: rv }] });
+  assert.equal(r.status, 200);
+  r = await send('fadm', 'GET', URL);
+  assert.deepEqual([by('uu-vc1a').state, by('uu-vc1a').reviewedBy], ['ok', 'fadm'], '확인하면 1년 셈이 다시 시작된다');
+  assert.equal(by('uu-vc1a').nature, 'appliance');
+});
+
+test('N5b 판정 열쇠의 종류 · 주 버전 비교 — 마이너 · 서비스 팩 · 패치는 지정을 낡게 하지 않는다', () => {
+  assert.equal(majorChanged('rocky|9.4|', 'rocky|9.6|'), false);
+  assert.equal(majorChanged('rocky|8.9|', 'rocky|9.4|'), true);
+  assert.equal(majorChanged('centos|7|', 'rocky|9.4|'), true);
+  assert.equal(majorChanged('sles|15 SP4|', 'sles|15 SP6|'), false);
+  assert.equal(majorChanged('windows-server|2019|Standard', 'windows-server|2022|Standard'), true);
+  assert.equal(majorChanged('?Kylin|10.1|', '?Kylin|10.3|'), false);
+  assert.equal(majorChanged(null, 'rocky|9.4|'), false, '못 읽은 열쇠는 바뀜으로 보지 않는다');
+  // 저장소를 못 여는 중 — '바뀌지 않음' 으로 말하지 않는다
+  const rows = natureRows([{ vcenterId: 'vc-1', uuid: 'u1', nature: 'appliance', at: NOW, reviewedAt: null, reason: '', by: null }], {
+    vmByKey: new Map(), rowsByVm: new Map(), scope: null, restVc: new Set(), latestOf: () => undefined, changesOf: () => undefined, now: NOW, admin: true, writable: null, vcNames: new Map() });
+  assert.deepEqual([rows[0].osChangeUnread, rows[0].state, rows[0].present], [true, 'unknown', null]);
+});
+
+test('N2c 판 — 손으로 고친 파일의 미래 시각 하나가 다른 지정의 시각을 끌고 가지 않는다 · 그 VM 의 판보다는 크다', () => {
+  reset();
+  fs.writeFileSync(FILE, JSON.stringify({ items: [{ vcenterId: 'vc-1', uuid: 'uu-future', nature: 'appliance', reason: '손으로', at: NOW + 1000 * DAY }] }));
+  NM._resetNaturesForTest();
+  assert.equal(NM.setNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1a', expectRev: null }], { nature: 'appliance', reason: 'r' }, 'fadm', NOW).ok, true);
+  assert.equal(revOf(KEY_A), NOW, '다른 VM 의 미래 시각은 보지 않는다');
+  const fut = revOf(natureKey('vc-1', 'uu-future'));
+  assert.equal(NM.setNatures([{ vcenterId: 'vc-1', uuid: 'uu-future', expectRev: fut }], { nature: 'general', reason: 'r' }, 'fadm', NOW + 1).ok, true);
+  assert.ok(revOf(natureKey('vc-1', 'uu-future')) > fut, '그 VM 의 지금 판보다는 크다(옛 판 전제가 통과하지 않게)');
+  // 같은 밀리초에 지우고 다시 지정 — 판이 겹치지 않는다(ABA)
+  const r0 = revOf(KEY_A);
+  assert.equal(NM.setNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1a', expectRev: r0 }], { nature: 'auto' }, 'fadm', r0).ok, true);
+  assert.equal(NM.setNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1a', expectRev: null }], { nature: 'appliance', reason: 'r' }, 'fadm', r0).ok, true);
+  assert.notEqual(revOf(KEY_A), r0);
+  assert.equal(NM.setNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1a', expectRev: r0 }], { nature: 'general', reason: 'r' }, 'kim', r0).status, 409, '옛 화면(지우기 전 판)의 전제는 새 지정을 통과하지 않는다');
+});
