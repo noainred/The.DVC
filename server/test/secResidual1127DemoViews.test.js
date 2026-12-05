@@ -8,7 +8,10 @@
  *     기존 규칙 그대로 403 demoGuest(readDirector({ demoOnly }) — 접속 0 · bareosRoutes ⑦ · bareosGroups2830 ② H1).
  *     데모 Director = 데모 모드(mock ∧ 사람 Director 0개)일 때 effectiveSettings 가 만든 메모리 Director. 사람이 하나라도 등록하면 데모 계정에 Director 는 0개다.
  *     관리자 판본은 그대로(같은 응답에 카나리가 남아 있는지 대조) · operator 는 그대로 403(adminOnly).
- *  ① 의 화면 안내 줄은 웹 시험(web/src/views/demoViews1127.test.js).
+ *  ② Veeam EM(도구 키 backup-em — toolsPerm · 전체 범위): 비관리자 판본(operator · 데모 — v2.743 데모 = operator 판본)의 수집 상태 오류 문구에
+ *     EM 주소가 실렸다('10.66.40.40:9398 연결이 거부되었습니다'). 같은 모듈의 형제 출구(veeam/em/sources.js — 백업 현황의 EM 출처)는
+ *     이미 비관리자에게 고정 문구(EM_FAIL_TEXT)를 보낸다 — 같은 문구로. 세션 상세(실시간 EM 조회)는 데모 계정이 사람이 등록한 EM 에 닿지 않게 403.
+ *  ③ 리소스 적정성 화면 안내 줄(과 ① 의 화면 안내 줄)은 웹 시험(web/src/views/demoViews1127.test.js).
  */
 import './_isolateConfig.js';
 import { test, after } from 'node:test';
@@ -52,6 +55,30 @@ test('① 순수 — demoDirectorSettings: 데모 모드면 그대로, 아니면
   assert.equal(ownerDirectorId(null, s), '');
   assert.deepEqual([...directorIdSet(s)], ['dir_demo_1', 'dir_abc']);
   assert.deepEqual([...directorIdSet(null)], []);
+});
+
+test('② 순수 — emStatusForViewer: 관리자는 그대로, 비관리자는 오류 · 항목 사유 · 인증 정지 사유를 고정 문구로, 노트는 EM 주소를 지운다', async () => {
+  const { emStatusForViewer, EM_FAIL_TEXT, EM_SECTION_FAIL_TEXT } = await import('../src/veeam/em/view.js');
+  const raw = '10.66.40.40:9398 연결이 거부되었습니다 — 장비가 꺼져 있거나 그 포트를 듣지 않습니다 (ECONNREFUSED)';
+  const st = { ok: false, ts: 1, error: raw, kind: '', authStop: { at: 1, reason: `인증 실패 ${raw}` }, lastOkTs: 0, stale: true,
+    sections: { jobs: { ok: false, reason: raw, status: 502 }, overview: { ok: true } }, notes: [`복제 작업 세션은 읽지 못했습니다(백업 세션만): ${raw}`, 'em01.corp 메모'] };
+  assert.equal(emStatusForViewer(st, { admin: true, hosts: ['10.66.40.40'] }), st, '관리자 판본은 같은 객체(무변경)');
+  const v = emStatusForViewer(st, { admin: false, hosts: ['10.66.40.40', 'EM01.Corp'] });
+  assert.equal(v.error, EM_FAIL_TEXT);
+  assert.equal(v.authStop.reason, '인증 실패');
+  assert.equal(v.authStop.at, 1);
+  assert.deepEqual(v.sections.overview, { ok: true });
+  assert.equal(v.sections.jobs.reason, EM_SECTION_FAIL_TEXT);
+  assert.equal(v.sections.jobs.status, 502);
+  assert.equal(JSON.stringify(v).includes('10.66.40.40'), false, JSON.stringify(v));
+  assert.equal(JSON.stringify(v).toLowerCase().includes('em01.corp'), false, '등록부 표기(EM01.Corp)와 fetch 가 쓰는 소문자 표기 둘 다(addressMask hostVariants)');
+  assert.ok(v.notes[0].startsWith('복제 작업 세션은 읽지 못했습니다'), '노트는 지우지 않고 주소만');
+  assert.equal(st.error, raw, '원본을 바꾸지 않는다');
+  assert.equal(emStatusForViewer({ ok: true, error: '', sections: {}, notes: [] }, { admin: false }).error, '', '오류 없음은 빈 칸 그대로');
+  assert.equal(emStatusForViewer(null, { admin: false }), null);
+  for (const t of [EM_FAIL_TEXT, EM_SECTION_FAIL_TEXT]) assert.equal(/`/.test(t), false);
+  const { EM_FAIL_TEXT: srcText } = await import('../src/veeam/em/sources.js');
+  assert.equal(srcText, EM_FAIL_TEXT, '형제 출구(백업 현황 EM 출처)와 같은 문구 하나');
 });
 
 /* ─────────────────────────── 실 라우터 하네스 ─────────────────────────── */
@@ -335,3 +362,51 @@ test('① Bareos 데모 모드(사람 Director 0개) — 데모 계정은 관리
     assert.equal(V[k].demo.txt.includes(c), false, `${k} 데모에 ${c}`);
 });
 
+test('② Veeam EM — 비관리자(operator · 데모) 판본의 수집 상태에 EM 주소가 없다 · 관리자는 원문 그대로', () => {
+  const h = harness('human');
+  const E = h.views.em;
+  assert.ok(E, 'EM 시드');
+  for (const who of ['oper', 'demo']) {
+    assert.equal(E[who].st, 200, `${who} ${E[who].txt.slice(0, 200)}`);
+    assert.equal(E[who].txt.includes('10.66.40.40'), false, `${who}: ${E[who].txt.slice(0, 400)}`);
+    const em = E[who].body.ems.find((x) => x.name === 'em-realq');
+    assert.ok(em && !('host' in em) && !('port' in em), '주소 칸은 예전처럼 없다(v2.788)');
+    assert.equal(em.status.ok, false);
+    assert.match(em.status.error, /Enterprise Manager 를 읽지 못했습니다/);
+    assert.match(em.status.sections.jobs.reason, /관리자 화면/);
+    assert.ok(em.status.notes.length === 1 && !em.status.notes[0].includes('10.66.40.40'));
+  }
+  assert.deepEqual(E.oper.body.ems, E.demo.body.ems, '데모 = operator 판본(v2.743 — 비 adminOnly 라우트)');
+  for (const who of ['fadm', 'fadm2']) {
+    const em = E[who].body.ems.find((x) => x.name === 'em-realq');
+    assert.equal(em.host, '10.66.40.40');
+    assert.equal(em.status.error, h.ids.emErr, '관리자 판본은 원문 그대로');
+  }
+});
+
+test('② Veeam EM 세션 상세 — 데모 계정은 사람이 등록한 EM 에 접속하지 않는다(403) · operator 실패 사유에 EM 주소 없음 · 관리자 원문', () => {
+  const h = harness('human');
+  const S = h.session;
+  assert.equal(S.demo.st, 403, S.demo.txt);
+  assert.equal(S.demo.body.demoGuest, true);
+  assert.deepEqual(S.demoFetches, [], '데모 요청 동안 바깥 fetch 0건');
+  assert.equal(S.demo.txt.includes('10.66.40.40'), false);
+  assert.equal(S.oper.st, 502, S.oper.txt);
+  assert.equal(S.oper.txt.includes('10.66.40.40'), false, S.oper.txt);
+  assert.equal(S.fadm.st, 502, S.fadm.txt);
+  assert.ok(S.fadm.txt.includes('10.66.40.40'), '관리자 판본은 원문(무변경)');
+  assert.ok(S.fetchLog.length >= 2 && S.fetchLog.every((u) => u.includes('10.66.40.40')), 'operator · 관리자는 예전처럼 EM 에 묻는다(이 시험의 가짜 fetch)');
+  // 인증 정지 409 — 정지 사유 원문은 관리자 판본만
+  assert.equal(S.stopOper.st, 409, S.stopOper.txt); assert.equal(S.stopOper.body.code, 'auth-stopped');
+  assert.equal(S.stopOper.txt.includes('10.66.40.40'), false, S.stopOper.txt);
+  assert.equal(S.stopFadm.st, 409); assert.ok(S.stopFadm.txt.includes('10.66.40.40'), '관리자 판본은 정지 사유 원문(무변경)');
+  // 부분 성공 200 — 머리는 못 읽고 VM 별 기록만: 비관리자는 항목 오류가 고정 문구(새로 읽은 응답 · 캐시 응답 둘 다), 관리자는 원문
+  for (const k of ['partOper', 'partOper2']) {
+    assert.equal(S[k].st, 200, S[k].txt);
+    assert.equal(S[k].body.tasks[0].vm, 'web-realq', k);
+    assert.equal(S[k].body.errors.head, '읽지 못했습니다 — 자세한 사유는 관리자 화면에 있습니다.', k);
+    assert.equal(S[k].txt.includes('10.66.40.40'), false, `${k}: ${S[k].txt}`);
+  }
+  assert.equal(S.partOper2.body.cachedAt > 0, true, '두 번째 operator 응답은 캐시(판본 변환이 캐시 경로에도)');
+  assert.equal(S.partFadm.st, 200); assert.ok(S.partFadm.txt.includes('10.66.40.40'), '관리자 판본은 항목 오류 원문(무변경)');
+});

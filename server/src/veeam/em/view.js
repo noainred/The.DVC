@@ -6,7 +6,40 @@
  * 못 읽은 값은 null 그대로 — 0 으로 채우지 않는다.
  */
 import { licenseExpiryStatus } from '../../util/licenseExpiry.js';
+import { scrubberFor } from '../../auth/addressMask.js';
 import { mapKey } from './mapping.js';
+
+/**
+ * 비관리자 판본의 EM 수집 실패 문구(하나 — veeam/em/sources.js 백업 현황 EM 출처도 이 글자를 쓴다).
+ * 실패 원문은 describeFetchError 문구라 EM 주소 · 포트가 실린다('10.66.40.40:9398 연결이 거부되었습니다 …') — 비관리자(operator · 데모 계정)에는 이 고정 문구.
+ */
+export const EM_FAIL_TEXT = 'Enterprise Manager 를 읽지 못했습니다 — 관리자가 설정 › Veeam 백업 서버 › Enterprise Manager 에서 확인해야 합니다.';
+/** 비관리자 판본의 항목별 실패 사유(부분 실패 칩 — 원문은 같은 모양의 접속 오류다). */
+export const EM_SECTION_FAIL_TEXT = '읽지 못했습니다 — 자세한 사유는 관리자 화면에 있습니다.';
+
+/**
+ * 보안 잔여 11-27 G7(화면 관찰 — 재현: 데모 계정 '서버 · EM · 라이선스' 탭에 '마지막 수집 실패 — 10.66.40.40:9398 연결이 거부되었습니다'):
+ *   EM 탭(GET /tools/backup-em — toolsPerm · 전체 범위, adminOnly 가 아니라 데모 계정 = operator 판본 · v2.743)의 비관리자 판본은 EM 주소 · 포트 칸을 빼지만(v2.788)
+ *   수집 상태의 오류 원문이 같은 주소를 실었다. 비관리자 판본의 상태 = 오류 · 항목별 실패 사유 · 인증 정지 사유는 고정 문구, 노트(포탈이 쓴 안내 + 일부 원문)는 EM 주소만 지운다.
+ *   관리자 판본(isAdminDetailUser)은 같은 객체 그대로. 원본을 바꾸지 않는다.
+ * @param {object|null} status emView(...).status
+ * @param {{ admin: boolean, hosts?: string[] }} o hosts = 등록된 EM 주소들(노트에서 지울 것)
+ */
+export function emStatusForViewer(status, { admin = false, hosts = [] } = {}) {
+  if (!status || typeof status !== 'object' || admin === true) return status;
+  const sc = scrubberFor(hosts);
+  const sections = {};
+  for (const [k, v] of Object.entries(status.sections && typeof status.sections === 'object' ? status.sections : {})) {
+    sections[k] = v && typeof v === 'object' && v.ok === false ? { ...v, reason: EM_SECTION_FAIL_TEXT } : v;
+  }
+  return {
+    ...status,
+    error: status.error ? EM_FAIL_TEXT : '',
+    authStop: status.authStop && typeof status.authStop === 'object' ? { ...status.authStop, reason: '인증 실패' } : status.authStop ?? null,
+    sections,
+    notes: (Array.isArray(status.notes) ? status.notes : []).map((n) => (typeof n === 'string' ? sc(n) : n)),
+  };
+}
 
 const ORDER = { fail: 0, warn: 1, run: 2, ok: 3, none: 4 };
 /** 작업 상태 키 — 실행 중이면 run, 아니면 마지막 결과, 기록 없으면 none. */

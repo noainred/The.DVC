@@ -9,7 +9,7 @@ import { serversForVcenter, registryLoadError, listServers } from '../../veeam/r
 import { getRecord, usableResult } from '../../veeam/store.js';
 import { matchToVcenter, withoutStaleRunning, buildVmDetail, TASK_MSG } from '../../veeam/parse.js';
 import { pollMs } from '../../veeam/poller.js';
-import { isAdminDetailUser, isDemoGuest, demoMailTextView } from '../../auth/demoGuest.js';   // demoMailTextView: 보안 잔여 11-27 L7 반증 4회차 후속 — 데모 판본의 메일 서버 응답 원문(auth/demoGuest.js demoMailTextView — 판정 하나)
+import { isAdminDetailUser, isDemoGuest, demoMailTextView, DEMO_ONLY_REASON } from '../../auth/demoGuest.js';   // demoMailTextView: 보안 잔여 11-27 L7 반증 4회차 후속 — 데모 판본의 메일 서버 응답 원문(auth/demoGuest.js demoMailTextView — 판정 하나)
 import { listRegistry as listVcenters } from '../../vcenter/registry.js';
 import { isMockMode } from '../../mock/demo/flags.js';
 import { demoVeeamMatch, demoVeeamDetail } from '../../mock/demo/veeam.js';
@@ -70,7 +70,7 @@ import { getEmRecord } from '../../veeam/em/store.js';
 import { emPollMs, emAuthGuard } from '../../veeam/em/poller.js';
 import { sessionDetail } from '../../veeam/em/client.js';
 import { withDeadline } from '../../util/deadline.js';
-import { emView, jobsView, licenseTotals, vcIndexOf } from '../../veeam/em/view.js';
+import { emView, jobsView, licenseTotals, vcIndexOf, emStatusForViewer, EM_FAIL_TEXT, EM_SECTION_FAIL_TEXT } from '../../veeam/em/view.js';
 import { getEmMap, emMapRev } from '../../veeam/em/mapping.js';
 import { currentLicenses } from '../../veeam/licenseWatch.js';
 import { licenseHistory, repoHistory } from '../../veeam/historyDb.js';
@@ -1262,7 +1262,9 @@ async function emData(admin) {
     const map = getEmMap();   // v2.788.1 매핑(백업 서버 → vCenter·B&R 등록)
     views = ems.map((em) => emView(em, getEmRecord(em.id), { brServers, map, vcName, vcIndex, maxAgeMs: emPollMs() * 3, now }));
   }
-  if (!admin) views = views.map(({ host: _h, port: _p, ...v }) => v);
+  // 보안 잔여 11-27 G7(화면 관찰 — 재현): 비관리자 판본(operator · 데모 계정 — v2.743)은 주소 칸만 빼고 수집 상태의 오류 원문('10.66.40.40:9398 연결이 거부되었습니다')을
+  //   그대로 실었다 — 상태도 비관리자 판본으로(veeam/em/view.js emStatusForViewer — 형제 출구 sources.js 와 같은 고정 문구). hosts 는 요청마다 새 배열(scrubberFor 캐시 규약).
+  if (!admin) { const hosts = ems.map((e) => String(e.host || '')).filter(Boolean); views = views.map(({ host: _h, port: _p, ...v }) => ({ ...v, status: emStatusForViewer(v.status, { admin: false, hosts }) })); }
   let licItems = currentLicenses();
   if (!licItems.length && isMockMode() && !brServers.length) licItems = demoLicenses(now);
   const [licHist, repoHist] = await Promise.all([licenseHistory(90, now), repoHistory(90, now)]);
@@ -1479,16 +1481,22 @@ export function registerBackupStatus(api) {
     const emId = String(req.query.em || '').slice(0, 80);
     const uid = String(req.query.uid || '').slice(0, 200);
     if (!listEms().length && isMockMode() && DEMO_EM_IDS.includes(emId)) return res.json(demoSessionDetail(uid));
+    // 보안 잔여 11-27 G7: 데모 계정은 사람이 등록한 EM 에 접속하지 않는다 — 이 GET 은 EM 에 실시간으로 묻는다(데모 EM 은 위에서 합성 응답).
+    //   접속 전에(등록부 · 기록을 읽기 전에) 거절 — Bareos readDirector({ demoOnly }) 와 같은 원칙(auth/demoGuest.js '실제 호스트에 닿는 실행은 막는다' 의 GET 판).
+    if (isDemoGuest(req.user)) return res.status(403).json({ ok: false, demoGuest: true, reason: DEMO_ONLY_REASON });
     const em = getEmWithSecret(emId);
     if (!em) return res.status(404).json({ ok: false, reason: 'Enterprise Manager 를 찾을 수 없습니다.' });
+    const admin = isAdminDetailUser(req.user);
+    // G7: 비관리자(operator) 판본의 실패 사유 · 항목 오류는 고정 문구(원문에 EM 주소 · 포트가 실린다 — EM 탭 상태와 같은 규칙)
+    const detailView = (body) => (admin || !body?.errors ? body : { ...body, errors: Object.fromEntries(Object.entries(body.errors).map(([k, v]) => [k, v ? EM_SECTION_FAIL_TEXT : v])) });
     const rec = getEmRecord(em.id);
     const data = rec?.result?.ok ? rec.result : (rec?.lastOk || null);
     if (!knownEmSessionUid(data, uid)) return res.status(404).json({ ok: false, reason: '이 EM 의 최근 수집 결과에 없는 세션입니다 — 새로고침 뒤 다시 누르세요.' });
     const key = `${em.id}|${uid}`;
     const hit = _emDetailCache.get(key);
-    if (hit && Date.now() - hit.at < EM_DETAIL_TTL_MS) return res.json({ ...hit.body, cachedAt: hit.at });
+    if (hit && Date.now() - hit.at < EM_DETAIL_TTL_MS) return res.json({ ...detailView(hit.body), cachedAt: hit.at });
     const stop = emAuthGuard.authStopFor(em);
-    if (stop) return res.status(409).json({ ok: false, code: 'auth-stopped', reason: `이 EM 은 인증 실패로 수집을 멈춰 접속하지 않습니다(${stop.reason}) — 설정에서 계정을 고치세요.` });
+    if (stop) return res.status(409).json({ ok: false, code: 'auth-stopped', reason: `이 EM 은 인증 실패로 수집을 멈춰 접속하지 않습니다(${admin ? stop.reason : '인증 실패'}) — 설정에서 계정을 고치세요.` });   // G7: 정지 사유 원문(접속 오류)은 관리자 판본만
     if (!em.password) return res.status(409).json({ ok: false, code: 'no-password', reason: '저장된 비밀번호가 없어 접속하지 않습니다 — 설정에서 비밀번호를 입력하세요.' });
     if (_emDetailBusy.has(em.id)) return res.status(429).json({ ok: false, reason: '이 EM 에서 다른 상세를 읽는 중입니다 — 잠시 뒤 다시 누르세요.' });
     _emDetailBusy.add(em.id);
@@ -1497,11 +1505,11 @@ export function registerBackupStatus(api) {
       const body = { ok: true, uid, ...d };
       _emDetailCache.set(key, { at: Date.now(), body });
       if (_emDetailCache.size > 200) _emDetailCache.delete(_emDetailCache.keys().next().value);
-      return res.json(body);
+      return res.json(detailView(body));
     } catch (e) {
       const reason = String(e?.message || e).slice(0, 400);
       if (e?.authFailed) { emAuthGuard.markAuthStopped(em.id, em, reason); emAuthGuard.flush(); }
-      return res.status(502).json({ ok: false, reason, ...(e?.authFailed ? { code: 'auth' } : {}) });
+      return res.status(502).json({ ok: false, reason: admin ? reason : (e?.authFailed ? `인증 실패 — ${EM_FAIL_TEXT}` : EM_FAIL_TEXT), ...(e?.authFailed ? { code: 'auth' } : {}) });
     } finally { _emDetailBusy.delete(em.id); }
   });
 
