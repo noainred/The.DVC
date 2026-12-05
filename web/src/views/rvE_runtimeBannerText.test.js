@@ -83,6 +83,8 @@ describe('runtimeBanner — 보안 하한 미만', () => {
       expect(b.text).toContain('Node(‘v22.23.2’)는 보안 하한(‘22.23.5’)보다 낮아');
       expect(b.text).toContain('자동 업그레이드는 Node 런타임을 바꾸지 않으니');
       expect(b.text).toContain('소스 설치면');
+      // G4 후속(반증 2회차 [12]): 엣지는 먼저 설치 패키지를 받고(화면 경로) 그다음 엣지 배포 — 받기를 빼면 옛 설치 패키지(옛 Node)로 다시 깔렸다.
+      expect(b.text).toContain('엣지는 먼저 중앙의 설정 › 원격 법인(DC)에 Edge 노드 포탈 설치 › 에이전트 설치 패키지 자동 다운로드에서 중앙 판 이상의 설치 패키지를 받은 뒤 엣지 배포를 다시 실행하고');
       expect(b.text).not.toMatch(/`|\*\*|undefined|null|\s{2,}|TLS|Brotli/);
     }
     // 하한 숫자는 API 의 contract.securityFloor 에서 온다(화면에 박지 않는다)

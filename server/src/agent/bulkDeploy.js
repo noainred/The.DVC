@@ -36,7 +36,8 @@ function viewItem(it) {
   return {
     line: it.line, host: it.host, port: it.port, username: it.username, agentName: it.agentName,
     collectorDatacenter: it.collectorDatacenter, portalPort: it.portalPort, auth: it.auth,
-    status: it.status, reason: it.reason || '', active: it.active || '', installer: it.installer || '',
+    status: it.status, reason: it.reason || '', code: it.code || '', active: it.active || '', installer: it.installer || '',
+    installerVersion: it.installerVersion || '', olderInstallerAllowed: it.olderInstallerAllowed === true,   // 보안 잔여 11-27 G4 후속(낮은 판 거절 · 허용 표지)
     glibc: it.glibc || '', ms: it.ms || 0, startedAt: it.startedAt || 0, finishedAt: it.finishedAt || 0,
     saved: it.saved || null, collector: it.collector || null, log: it.log || '',
   };
@@ -54,7 +55,7 @@ export function viewRun(run) {
       fail: items.filter((i) => i.status === 'fail').length,
       cancelled: items.filter((i) => i.status === 'cancelled').length,
     },
-    opts: { saveTargets: run.opts.saveTargets, registerCollector: run.opts.registerCollector, portalPort: run.opts.portalPort, installerPath: run.opts.installerPath || '' },
+    opts: { saveTargets: run.opts.saveTargets, registerCollector: run.opts.registerCollector, portalPort: run.opts.portalPort, installerPath: run.opts.installerPath || '', allowOlderInstaller: run.opts.allowOlderInstaller === true },
     items,
   };
 }
@@ -94,7 +95,7 @@ export function _resetForTest() { _runs.clear(); _active = null; }
 /**
  * 대량 배포 시작. rows 는 parseTargetsText 결과(자격증명 포함) — **호출부가 admin 게이트/감사 책임**.
  * @param {Array} rows
- * @param {{saveTargets?:boolean, registerCollector?:boolean, portalPort?:number, installerPath?:string,
+ * @param {{saveTargets?:boolean, registerCollector?:boolean, portalPort?:number, installerPath?:string, allowOlderInstaller?:boolean,
  *          by?:string, concurrency?:number, timeoutMs?:number, deploy?:Function}} opts
  *        deploy: 테스트 주입용(기본 deployAgent).
  * @returns {{ok:boolean, runId?:string, reason?:string}}
@@ -115,6 +116,7 @@ export function startBulkDeploy(rows, opts = {}) {
       registerCollector: opts.registerCollector !== false,
       portalPort: Number(opts.portalPort) || 4000,
       installerPath: opts.installerPath || '',
+      allowOlderInstaller: opts.allowOlderInstaller === true,   // 보안 잔여 11-27 G4 후속: 중앙보다 낮은 판 설치 패키지 허용(정확히 true 만)
     },
     items: list.map((r) => ({
       line: r._line || 0, host: r.host, port: Number(r.port) || 22, username: r.username || 'root',
@@ -151,8 +153,9 @@ export function startBulkDeploy(rows, opts = {}) {
           : timedOut ? `배포 타임아웃(${Math.round(timeoutMs / 60_000)}분) — 세션을 끊었습니다.` : msg);
         try {
           const r = await deploy({ ...item._row, signal: ac.signal },
-            { installerPath: item._row.installerPath || run.opts.installerPath, port: item.portalPort });
+            { installerPath: item._row.installerPath || run.opts.installerPath, port: item.portalPort, allowOlderInstaller: run.opts.allowOlderInstaller });
           item.active = r.active || ''; item.installer = r.installer || ''; item.glibc = r.glibc || '';
+          item.code = r.code || ''; item.installerVersion = r.installerVersion || ''; item.olderInstallerAllowed = r.olderInstallerAllowed === true;
           item.log = String(r.log || '').slice(-2000);
           if (r.ok) {
             item.status = 'ok';

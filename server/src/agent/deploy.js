@@ -11,19 +11,65 @@ import fs from 'node:fs';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { config } from '../config.js';
+import { config, currentVersion } from '../config.js';
 import { withSsh } from '../proxy/sshExec.js';
 import { sameHostName } from '../util/sameHostName.js';
-import { manifestPathForArtifact } from '../upgrade/signature.js'; // 2026-10-09 검토 S-10: 서명 manifest 를 패키지와 함께 보낸다
+import { manifestPathForArtifact, artifactVersionOf } from '../upgrade/signature.js'; // 2026-10-09 검토 S-10: 서명 manifest 를 패키지와 함께 보낸다
+import { getPackageDir } from '../upgrade/packageSettings.js';
+import { cmpVersion, parseVersion } from '../util/cmpVersion.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 
 /** 설치 패키지 파일명 규격 — 이 정규식을 만족하는 파일만 배포 대상이 될 수 있다(v2.447 감사 S1). */
 const INSTALLER_RE = /^vmware-portal-offline-.*-(el9|cent9)-x64\.tar\.gz$/;
 
-/** Find the newest offline installer tarball in download/ or the packages dir (or a given path). */
+/**
+ * 설치 패키지를 찾는 폴더(허용 폴더이기도 하다 — v2.447 S1): 저장소의 download/ · 패키지 저장 경로 · 환경변수 기본 경로.
+ * 보안 잔여 11-27 G4 후속(함께 찾은 결함): '패키지 받기'(upgrade/fetchPackage.js downloadPackage)는 **웹에서 바꾼 저장 경로**
+ *   (packageSettings.getPackageDir — /dl · 엣지 동기화 · 보유 패키지 목록도 같은 값)에 쓰는데 여기는 config.packages.dir 만 보아,
+ *   저장 경로를 바꾼 설치본은 받은 설치 패키지를 배포가 찾지 못하고 옛 것을 골랐다. 환경변수 기본 경로는 그대로 둔다(예전에 거기 둔 파일).
+ */
+function installerDirs() {
+  let webDir = null;
+  try { webDir = getPackageDir(); } catch { /* 설정을 못 읽으면 기본 경로만 */ }
+  return [...new Set([path.join(ROOT, 'download'), webDir, config.packages?.dir].filter(Boolean))];
+}
+
+/** 설치 패키지 이름의 판(못 읽으면 null) — 서명 manifest 를 찾는 판독(upgrade/signature.js artifactVersionOf)과 같은 규칙. */
+export function installerVersionOf(name) {
+  const base = path.basename(String(name || ''));
+  return INSTALLER_RE.test(base) ? artifactVersionOf(base) : null;
+}
+
+/**
+ * 설치 패키지 판과 중앙(이 포탈) 판의 관계(순수). versionRelation: older | same | newer | unknown.
+ * '못 읽은 값은 낮은 판이 아니다' — 이름에서 판을 못 읽거나 중앙 판을 못 읽으면(currentVersion 의 '0.0.0' 포함) unknown(거절하지 않는다).
+ */
+export function installerVersionCheck(name, central = currentVersion()) {
+  const version = installerVersionOf(name);
+  const c = String(central ?? '').trim();
+  const centralVersion = c && c !== '0.0.0' && parseVersion(c) ? c : null;
+  const d = version && centralVersion ? cmpVersion(version, centralVersion) : null;
+  const versionRelation = d == null ? 'unknown' : d < 0 ? 'older' : d > 0 ? 'newer' : 'same';
+  return { version, centralVersion, versionRelation };
+}
+
+/**
+ * 자동 선택의 순서(순수 — 앞이면 양수): 판이 높은 것 > 판을 읽은 것 > 파일 시각(mtime)이 늦은 것 > 이름.
+ * 보안 잔여 11-27 G4 후속(반증 2회차 [12] — 재현): 예전에는 mtime 최신만 보았다. 자동 업그레이드는 앱 번들만 남기고 설치 패키지는
+ *   수동 '패키지 받기' 로만 들어오므로, 몇 달 전에 받은 옛 설치 패키지(옛 앱 + 보안 하한 미만 Node)나 나중에 다시 받은 옛 판이 골라졌다.
+ *   판을 못 읽는 이름은 더 새롭다고 볼 근거가 없어 판을 읽은 이름 뒤에 둔다(그 이름은 manifest 도 찾지 못해 v2.730+ 엣지가 설치를 멈춘다).
+ */
+function installerOrder(a, b) {
+  if (a.ver && b.ver) { const d = cmpVersion(a.ver, b.ver); if (d) return d; }
+  else if (a.ver || b.ver) return a.ver ? 1 : -1;
+  if (a.m !== b.m) return a.m > b.m ? 1 : -1;
+  return a.name > b.name ? 1 : a.name < b.name ? -1 : 0;
+}
+
+/** Find the best offline installer tarball in download/ or the packages dir (or a given path) — 판이 가장 높은 것(installerOrder). */
 export function resolveInstaller(explicit) {
-  const dirs = [path.join(ROOT, 'download'), config.packages?.dir].filter(Boolean);
+  const dirs = installerDirs();
   // v2.447(감사 S1): explicit 경로에 제한이 없어 `installerPath=/etc/vmware-portal/portal.env` 같은
   // 임의 파일을 지정할 수 있었고, deployAgent 가 tar 검증 **전에** SFTP 로 올리므로 그 파일이
   // 공격자 호스트로 그대로 전송됐다(AUTH_SECRET·TOTP·자격증명 유출 → 토큰 위조). 이제
@@ -39,22 +85,39 @@ export function resolveInstaller(explicit) {
   }
   let best = null;
   for (const dir of dirs) {
-    try {
-      for (const f of fs.readdirSync(dir)) {
-        if (!INSTALLER_RE.test(f)) continue;
-        const m = fs.statSync(path.join(dir, f)).mtimeMs;
-        if (!best || m > best.m) best = { p: path.join(dir, f), m };
-      }
-    } catch { /* dir may not exist */ }
+    let names;
+    try { names = fs.readdirSync(dir); } catch { continue; /* dir may not exist */ }
+    for (const f of names) {
+      if (!INSTALLER_RE.test(f)) continue;
+      let m;
+      try { m = fs.statSync(path.join(dir, f)).mtimeMs; } catch { continue; }   // 훑는 사이 지워진 파일 — 그 파일만 건너뛴다(예전엔 폴더째)
+      const cand = { p: path.join(dir, f), m, name: f, ver: installerVersionOf(f) };
+      if (!best || installerOrder(cand, best) > 0) best = cand;
+    }
   }
   return best ? best.p : null;
 }
 
+/**
+ * 고른 설치 패키지 + 판 관계(installerVersionCheck). 보안 잔여 11-27 G4 후속: 화면(에이전트 배포 · 대량 배포)이 중앙보다 낮은 판이면
+ * 경고하고 '낮은 판 허용' 을 보이게 version · centralVersion · versionRelation 을 싣는다. 구버전 서버는 이 칸이 없다(화면은 판정하지 않는다).
+ */
 export function installerInfo(explicit) {
   const p = resolveInstaller(explicit);
   if (!p) return { available: false };
   const st = fs.statSync(p);
-  return { available: true, path: p, name: path.basename(p), sizeBytes: st.size };
+  const name = path.basename(p);
+  return { available: true, path: p, name, sizeBytes: st.size, ...installerVersionCheck(name) };
+}
+
+/**
+ * 낮은 판 거절 사유(순수 · 화면 문구 규약 — 백틱 · 강조 기호 없음). 화면의 허용 칸 이름('낮은 판 설치 패키지 허용')과 탭 이름을 그대로 쓴다.
+ */
+export function installerOlderReason({ version, centralVersion }) {
+  return `설치 패키지의 판(${version})이 중앙 판(${centralVersion})보다 낮아 배포하지 않았습니다 — 그대로 설치하면 엣지가 옛 앱과 그 판에 든 Node 런타임으로 내려갑니다`
+    + '(자동 업그레이드는 앱만 다시 올리고 Node 런타임은 바꾸지 않습니다). '
+    + '먼저 설정 › 원격 법인(DC)에 Edge 노드 포탈 설치 › 에이전트 설치 패키지 자동 다운로드에서 중앙 판 이상의 설치 패키지를 받은 뒤 다시 배포하세요. '
+    + "일부러 낮은 판으로 설치하려면 '낮은 판 설치 패키지 허용' 을 켜고 다시 실행하세요.";
 }
 
 /*
@@ -214,7 +277,7 @@ export async function remoteTmpDir(exec, prefix) {
 }
 
 /** Deploy/refresh the agent on the target host. */
-export async function deployAgent(target, { installerPath, port: portIn = 4000 } = {}) {
+export async function deployAgent(target, { installerPath, port: portIn = 4000, allowOlderInstaller = false } = {}) {
   if (!target?.host || !target?.username) return { ok: false, reason: 'host/username을 입력하세요.' };
   // 포탈 포트는 숫자로만 — SSH 명령(install.sh --port, ss grep)에 문자열이 그대로 들어가는 것을 차단(명령 주입 방어심층).
   const port = Number.isInteger(Number(portIn)) && Number(portIn) > 0 && Number(portIn) <= 65535 ? Number(portIn) : 4000;
@@ -223,9 +286,21 @@ export async function deployAgent(target, { installerPath, port: portIn = 4000 }
   if (envIssue) return { ok: false, reason: envIssue };
   const installer = resolveInstaller(installerPath);
   if (!installer) return { ok: false, reason: '설치 패키지(offline tarball)를 찾을 수 없습니다. download/ 에 두거나 경로를 지정하세요.' };
+  // 보안 잔여 11-27 G4 후속(반증 2회차 [12]): 중앙보다 낮은 판의 설치 패키지는 **SSH 전에** 거절한다 — 그대로 설치하면 엣지가 옛 앱과
+  //   그 판에 든 Node 로 내려가고(install.sh 는 판을 견주지 않는다 · 서명은 같은 키라 옛 패키지도 통과), 자동 업그레이드는 앱만 다시 올린다.
+  //   런타임 처방('엣지 배포 다시 실행')을 따른 관리자가 패키지 받기를 빠뜨린 경우가 바로 이 경우다. 경고만으로 두지 않은 근거:
+  //   단건 · 저장된 대상 · 전체 배포 · 대량 배포가 모두 이 함수를 지나는데 화면 경고는 대량 배포의 행별 지정 경로 · 저장된 대상의 옛 지정 경로를
+  //   보지 못한다. 일부러 낮은 판을 쓰는 정상 경우(배포할 판의 설치 패키지가 저장소에 아직 없는 개발 · 미러 · 되돌리기)는
+  //   요청마다 정확히 true 인 allowOlderInstaller 로 연다(결과 · 감사에 남는다). 판단 불가(unknown)는 거절하지 않는다(못 읽은 값은 낮은 판이 아니다).
+  const ver = installerVersionCheck(path.basename(installer));
+  if (ver.versionRelation === 'older' && allowOlderInstaller !== true) {
+    return { ok: false, code: 'installer-older', installer: path.basename(installer), installerVersion: ver.version, centralVersion: ver.centralVersion, reason: installerOlderReason(ver) };
+  }
+  const verTag = { installerVersion: ver.version, centralVersion: ver.centralVersion, ...(ver.versionRelation === 'older' ? { olderInstallerAllowed: true } : {}) };
 
+  let out;
   try {
-    return await withSsh(creds(target), async ({ exec, putFile, readFile, writeFile }) => {
+    out = await withSsh(creds(target), async ({ exec, putFile, readFile, writeFile }) => {
       const idu = await exec('id -u');
       if (idu.stdout.trim() !== '0') return { ok: false, reason: 'install.sh 는 root 권한이 필요합니다. root 계정으로 접속하세요.' };
 
@@ -304,8 +379,9 @@ export async function deployAgent(target, { installerPath, port: portIn = 4000 }
       }
     });
   } catch (err) {
-    return { ok: false, reason: err.message };
+    out = { ok: false, reason: err.message };
   }
+  return { ...out, ...verTag };
 }
 
 // systemd 서비스가 active 될 때까지 폴링. active면 즉시 반환, 아니면 마지막 상태 반환.

@@ -3,6 +3,7 @@ import { fetchJson, postJson, downloadFile, canCsv } from '../api.js';
 import { agoText } from './tools/relTime.js';
 import { STable } from '../components/STable.jsx';
 import Select from '../components/Select.jsx';
+import { installerVersionNote, installerVersionLabel, allowOlderVisible, ALLOW_OLDER_LABEL } from './installerVersionText.js'; // 보안 잔여 11-27 G4 후속
 
 /**
  * Edge 노드 **대량 배포**(v2.432, 사용자 요구 '엣지노드 배포를 대용량으로 할 수 있게 import export text 방식과
@@ -41,6 +42,9 @@ export default function BulkDeploy() {
   const [columns, setColumns] = useState('host-name-user-pass');
   const [autoTok, setAutoTok] = useState({ autoCentralToken: true, autoCollectorToken: true });
   const [tokenInfo, setTokenInfo] = useState({ hasToken: false });
+  // 보안 잔여 11-27 G4 후속: 중앙 기본 설치 패키지의 판(중앙보다 낮으면 경고 · 허용 칸). 조회 실패는 그리지 않는다(배포 때 서버가 행마다 판정한다).
+  const [installer, setInstaller] = useState(null);
+  const [allowOlder, setAllowOlder] = useState(false);
   const pollRef = useRef(null);
 
   const loadRuns = async () => { try { const r = await fetchJson('/admin/agent-deploy/bulk'); setRuns(r.runs || []); } catch { /* 목록 실패는 무시 */ } };
@@ -54,6 +58,7 @@ export default function BulkDeploy() {
       .catch(() => {});
     // 중앙 토큰은 설정 소유자만 조회할 수 있다 — 실패해도 화면은 그대로 동작(자동 채움만 꺼진다).
     fetchJson('/admin/central-token').then((r) => setTokenInfo(r || { hasToken: false })).catch(() => {});
+    fetchJson('/admin/agent-deploy/installer').then((r) => setInstaller(r && typeof r === 'object' ? r : null)).catch(() => {});
     return () => { if (pollRef.current) clearInterval(pollRef.current); };
   }, []);
 
@@ -84,12 +89,16 @@ export default function BulkDeploy() {
     else setPreview(null);
     return r;
   });
+  // 보안 잔여 11-27 G4 후속: 허용 칸이 보일 때만 그 값을 싣는다(자동 선택이 낮은 판이거나 직전 실행의 행이 낮은 판으로 거절됨).
+  const showAllow = allowOlderVisible(installer, run);
+  const allowFlag = allowOlder && showAllow;
+  const verNote = installerVersionNote(installer);
   const doRun = () => {
     const n = preview?.summary?.ready || 0;
     if (!n) { setMsg('배포 가능한 행이 없습니다. 먼저 미리보기로 확인하세요.'); return; }
-    if (!window.confirm(`${n}대에 Edge 포탈을 설치합니다.\n\n각 노드에 SSH 로 접속해 패키지를 전송하고 install.sh 를 실행합니다(노드당 수 분).\n${opts.saveTargets ? '성공한 노드는 배포 대상으로 저장됩니다.' : '대상 저장 없이 설치만 합니다.'}\n\n계속할까요?`)) return;
+    if (!window.confirm(`${allowFlag ? `⚠ ${ALLOW_OLDER_LABEL} 이 켜져 있습니다 — 중앙보다 낮은 판으로 설치될 수 있습니다.\n\n` : ''}${n}대에 Edge 포탈을 설치합니다.\n\n각 노드에 SSH 로 접속해 패키지를 전송하고 install.sh 를 실행합니다(노드당 수 분).\n${opts.saveTargets ? '성공한 노드는 배포 대상으로 저장됩니다.' : '대상 저장 없이 설치만 합니다.'}\n\n계속할까요?`)) return;
     call('배포 시작', async () => {
-      const r = await postJson('/admin/agent-deploy/bulk/run', { text, defaults: d, columns, ...autoTok, ...opts });
+      const r = await postJson('/admin/agent-deploy/bulk/run', { text, defaults: d, columns, ...autoTok, ...opts, allowOlderInstaller: allowFlag });
       if (r.ok) { setRun({ runId: r.runId, status: 'running', items: [], counts: {}, total: r.total }); setMsg(`배포 시작 — ${r.total}대${r.skippedErrors ? ` (오류 ${r.skippedErrors}행 제외)` : ''}`); }
       return r;
     });
@@ -176,6 +185,11 @@ export default function BulkDeploy() {
             <input className="input" type="password" style={{ width: '100%', minWidth: 0 }} value={d.collectorToken} onChange={(e) => set('collectorToken', e.target.value)} placeholder={autoTok.autoCollectorToken ? '노드마다 새 난수를 생성' : ''} autoComplete="new-password" disabled={autoTok.autoCollectorToken} /></label>
           <label>설치 패키지 경로<input className="input" style={{ width: '100%', minWidth: 0 }} value={d.installerPath} onChange={(e) => set('installerPath', e.target.value)} placeholder="비우면 중앙 기본 패키지" /></label>
         </div>
+        {installer?.available === true && (
+          <div className="muted" style={{ fontSize: 11, marginTop: 4, overflowWrap: 'anywhere' }}>
+            설치 패키지 경로를 비우면 쓰는 중앙 기본 패키지: <code>{installer.name}</code>{installerVersionLabel(installer)}
+          </div>
+        )}
         <label style={{ fontSize: 12, display: 'block', marginTop: 8 }}>SSH 개인키 (PEM/OpenSSH) — 비밀번호 대신 전 노드 공통으로 사용
           <textarea className="input" rows={3} style={{ width: '100%', fontFamily: 'monospace', fontSize: 11 }} value={d.privateKey} onChange={(e) => set('privateKey', e.target.value)} placeholder="-----BEGIN OPENSSH PRIVATE KEY-----" />
         </label>
@@ -211,6 +225,16 @@ export default function BulkDeploy() {
           </button>
         </div>
         {msg && <div className="muted" style={{ fontSize: 12, marginTop: 6 }}>{msg}</div>}
+        {(verNote || showAllow) && (
+          <div className="banner warn" style={{ marginTop: 8, fontSize: 12, lineHeight: 1.6 }}>
+            {verNote && <div>{verNote.text}</div>}
+            {showAllow && (
+              <label className="flex gap" style={{ alignItems: 'center', marginTop: verNote ? 6 : 0, flexWrap: 'wrap', minWidth: 0 }} title="이번 실행에만 적용됩니다 — 서버가 행마다 판단하고 감사 기록에 남깁니다.">
+                <input type="checkbox" checked={allowOlder} onChange={(e) => setAllowOlder(e.target.checked)} />{ALLOW_OLDER_LABEL}(판 낮춤)
+              </label>
+            )}
+          </div>
+        )}
 
         {preview && (
           <>

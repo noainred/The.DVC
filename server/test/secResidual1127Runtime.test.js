@@ -346,7 +346,11 @@ test('T5 하한 미만 런타임 — 서비스 점검 warn · 기동 warn 로그
     assert.doesNotMatch(lines.warn[0], /TLS|DNS|Brotli|HTTP/, '고친 항목을 나열하지 않는다(버전마다 다르다)');
     const adm = runtimeServiceRow({ isAdmin: true });
     assert.equal(adm.status, 'warn');
-    assert.match(adm.detail, /^보안 패치가 빠진 Node 런타임 — 엣지는 중앙의 엣지 배포를 다시 실행하고, 소스 설치면/);
+    // G4 후속(반증 2회차 [12]): '엣지 배포 다시 실행' 앞에 '먼저 이 판 이상의 설치 패키지를 받는다'(받을 화면 경로)가 있어야 한다 — 없으면 옛 설치 패키지로 다시 깔렸다.
+    assert.match(adm.detail, /^보안 패치가 빠진 Node 런타임 — 엣지는 먼저 중앙의 설정 › 원격 법인\(DC\)에 Edge 노드 포탈 설치 › 에이전트 설치 패키지 자동 다운로드에서 중앙 판 이상의 설치 패키지를 받은 뒤/);
+    assert.ok(adm.detail.indexOf('설치 패키지를 받은 뒤') < adm.detail.indexOf('엣지 배포를 다시 실행'), '받기가 재배포보다 먼저');
+    assert.match(adm.detail, /엣지 배포를 다시 실행하고, 소스 설치면/);
+    assert.match(lines.warn[0], /엣지는 중앙에서 먼저 중앙 판 이상의 설치 패키지를 받은 뒤 엣지 배포를 다시 실행/);
     assert.match(adm.detail, /v22\.23\.2/);
     const op = runtimeServiceRow({ isAdmin: false });
     assert.equal(op.status, 'warn');

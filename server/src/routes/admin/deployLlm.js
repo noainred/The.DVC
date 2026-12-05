@@ -67,6 +67,8 @@ export function agentDeployAuditDetail({ target = {}, portalPort, result } = {})
     `대상 ${s(target?.username, 40) || '?'}@${s(target?.host, 120) || '?'}:${s(target?.port || 22, 6)}`,
     target?.agentName ? `엣지 ${s(target.agentName, 60)}` : '',
     `포탈 포트 ${s(Number(portalPort) || 4000, 6)}`,
+    // 보안 잔여 11-27 G4 후속: 중앙보다 낮은 판의 설치 패키지를 요청자가 일부러 허용해 지나갔으면 판 둘을 남긴다(deployAgent olderInstallerAllowed).
+    result?.olderInstallerAllowed === true ? `낮은 판 설치 패키지 허용(${s(result.installerVersion, 20)} < 중앙 ${s(result.centralVersion, 20)})` : '',
     result?.ok ? '' : `사유 ${s(result?.reason, 160)}`,
   ].filter(Boolean).join(' · ');
 }
@@ -129,8 +131,9 @@ adminRouter.post('/agent-deploy/test', adminOnly, fleetOnly, async (req, res) =>
 adminRouter.post('/agent-deploy', adminOnly, fleetOnly, textFields('host', 'port', 'username', 'portalPort'), async (req, res) => {
   // SSH 포트(target.port)와 포탈 포트(portalPort)를 혼동하지 않도록 분리.
   // portalPort만 install.sh --port 로 전달(예전 버그: SSH 22가 포탈 포트로 들어가 EACCES).
-  const { installerPath, portalPort, ...target } = req.body || {};
-  const r = await deployAgent(target, { installerPath, port: Number(portalPort) || 4000 });
+  // 보안 잔여 11-27 G4 후속: allowOlderInstaller(중앙보다 낮은 판의 설치 패키지 허용)는 요청마다의 표지 — 대상(저장 · env)으로 흘리지 않고 정확히 true 일 때만.
+  const { installerPath, portalPort, allowOlderInstaller, ...target } = req.body || {};
+  const r = await deployAgent(target, { installerPath, port: Number(portalPort) || 4000, allowOlderInstaller: allowOlderInstaller === true });
   if (r.ok) r.collector = autoRegisterCollector(target, portalPort); // 설치 성공 시 중앙에 수집 서버로 자동 등록
   // 배포에 사용한 설정(gpuGuest·에이전트 설정 포함)을 '저장된 대상'에 반영해 '편집' 시 그대로 보이게 한다.
   // id가 없으면 같은 호스트의 기존 대상을 찾아 갱신(중복 생성 방지). '배포+설치'만 눌러도 설정이 유실되지 않음.
@@ -268,7 +271,7 @@ adminRouter.post('/agent-deploy/targets/import', csvPerm, adminOnly, fleetOnly, 
 adminRouter.post('/agent-deploy/targets/:id/deploy', adminOnly, fleetOnly, async (req, res) => {
   const t = getTargetRaw(req.params.id);
   if (!t) return res.status(404).json({ ok: false, reason: '대상을 찾을 수 없습니다.' });
-  const r = await deployAgent(t, { installerPath: t.installerPath, port: t.portalPort });
+  const r = await deployAgent(t, { installerPath: t.installerPath, port: t.portalPort, allowOlderInstaller: req.body?.allowOlderInstaller === true });
   if (r.ok) r.collector = autoRegisterCollector(t, t.portalPort); // 설치 성공 시 중앙에 수집 서버로 자동 등록
   recordResult(t.id, r);
   auditAgentDeploy(req, res, t, t.portalPort, r);   // 122회차: 대상 · 실패도 감사에(위 단건 배포와 같은 규칙)
@@ -285,17 +288,18 @@ adminRouter.post('/agent-deploy/targets/:id/status', adminOnly, fleetOnly, async
 });
 
 // Deploy to all enabled saved targets, sequentially (heavy SFTP transfers).
-adminRouter.post('/agent-deploy/deploy-all', adminOnly, fleetOnly, async (_req, res) => {
+adminRouter.post('/agent-deploy/deploy-all', adminOnly, fleetOnly, async (req, res) => {
   const results = [];
+  const allowOlderInstaller = req.body?.allowOlderInstaller === true;   // 보안 잔여 11-27 G4 후속(위 단건과 같은 표지)
   for (const t of listTargets().filter((x) => x.enabled !== false)) {
     const raw = getTargetRaw(t.id);
-    const r = await deployAgent(raw, { installerPath: raw.installerPath, port: raw.portalPort });
+    const r = await deployAgent(raw, { installerPath: raw.installerPath, port: raw.portalPort, allowOlderInstaller });
     recordResult(t.id, r);
-    results.push({ id: t.id, host: t.host, agentName: t.agentName, ok: r.ok, active: r.active, reason: r.reason });
+    results.push({ id: t.id, host: t.host, agentName: t.agentName, ok: r.ok, active: r.active, reason: r.reason, ...(r.code ? { code: r.code } : {}) });
   }
   // 122회차: 전체 배포는 언제나 200 이라 자동 감사 줄이 남는다 — 그 줄에 대상 수 · 실패한 주소(앞 10개)를 싣는다.
   const failed = results.filter((r) => !r.ok);
-  if (res.locals) res.locals.auditDetail = `대상 ${results.length} · 성공 ${results.length - failed.length} · 실패 ${failed.length}${failed.length ? `(${failed.slice(0, 10).map((r) => String(r.host ?? '').slice(0, 60).replace(/[\r\n\t]/g, ' ')).join(', ')}${failed.length > 10 ? ' …' : ''})` : ''}`;
+  if (res.locals) res.locals.auditDetail = `대상 ${results.length} · 성공 ${results.length - failed.length} · 실패 ${failed.length}${failed.length ? `(${failed.slice(0, 10).map((r) => String(r.host ?? '').slice(0, 60).replace(/[\r\n\t]/g, ' ')).join(', ')}${failed.length > 10 ? ' …' : ''})` : ''}${allowOlderInstaller ? ' · 낮은 판 설치 패키지 허용' : ''}`;
   res.json({ ok: true, deployed: results.filter((r) => r.ok).length, total: results.length, results });
 });
 
@@ -370,10 +374,11 @@ adminRouter.post('/agent-deploy/bulk/run', adminOnly, fleetOnly, ownerIfAutoCent
       saveTargets: req.body?.saveTargets !== false,
       registerCollector: req.body?.registerCollector !== false,
       portalPort: req.body?.portalPort, installerPath: req.body?.installerPath,
+      allowOlderInstaller: req.body?.allowOlderInstaller === true,   // 보안 잔여 11-27 G4 후속(단건과 같은 표지 — 행마다 deployAgent 가 판단)
       by: req.user?.username || '',
     });
     logAudit({ user: req.user?.username, action: '엣지 노드 대량 배포 시작',
-      detail: `${targets.length}대 · 저장=${req.body?.saveTargets !== false} 수집등록=${req.body?.registerCollector !== false} 호스트=${targets.slice(0, 20).map((t) => t.host).join(',')}${targets.length > 20 ? ' …' : ''}`,
+      detail: `${targets.length}대 · 저장=${req.body?.saveTargets !== false} 수집등록=${req.body?.registerCollector !== false}${req.body?.allowOlderInstaller === true ? ' 낮은판허용=true' : ''} 호스트=${targets.slice(0, 20).map((t) => t.host).join(',')}${targets.length > 20 ? ' …' : ''}`,
       ip: req.ip || '' });
     res.status(r.ok ? 200 : 409).json({ ...r, total: targets.length, skippedErrors: report.filter((x) => x.action === 'error').length });
   } catch (e) { res.status(400).json({ ok: false, reason: e.message }); }

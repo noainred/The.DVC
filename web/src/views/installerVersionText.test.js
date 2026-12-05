@@ -1,0 +1,60 @@
+// 보안 잔여 11-27 G4 후속(반증 2회차 [12]) — 엣지 배포 화면의 설치 패키지 판 경고(순수). 서버 installerInfo 의 version · centralVersion · versionRelation.
+import { describe, it, expect } from 'vitest';
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { installerVersionNote, installerVersionLabel, ALLOW_OLDER_LABEL, allowOlderVisible } from './installerVersionText.js';
+
+const info = (over) => ({ available: true, name: 'vmware-portal-offline-3.70.0-el9-x64.tar.gz', sizeBytes: 1, version: '3.70.0', centralVersion: '3.80.0', versionRelation: 'older', ...over });
+
+describe('installerVersionNote', () => {
+  it('중앙보다 낮은 판 → 경고(판 둘 · 받을 탭 · 서버가 거절 · 허용 칸 이름) + 허용 가능', () => {
+    const n = installerVersionNote(info());
+    expect(n.kind).toBe('older');
+    expect(n.canAllow).toBe(true);
+    expect(n.text).toContain('판(‘3.70.0’)이 중앙 판(‘3.80.0’)보다 낮습니다');
+    expect(n.text).toContain('에이전트 설치 패키지 자동 다운로드');
+    expect(n.text).toContain('거절');
+    expect(n.text).toContain(ALLOW_OLDER_LABEL);
+    expect(n.text).not.toMatch(/`|\*\*|undefined|null|\s{2,}/);
+  });
+  it('같음 · 높음 · 구버전 서버(칸 없음) · 패키지 없음 · 조회 전 → 없음', () => {
+    expect(installerVersionNote(info({ versionRelation: 'same', version: '3.80.0' }))).toBeNull();
+    expect(installerVersionNote(info({ versionRelation: 'newer', version: '3.81.0' }))).toBeNull();
+    expect(installerVersionNote({ available: true, name: 'p.tgz', sizeBytes: 1 })).toBeNull();
+    expect(installerVersionNote({ available: false })).toBeNull();
+    expect(installerVersionNote(null)).toBeNull();
+    expect(installerVersionNote(info({ versionRelation: 'weird' }))).toBeNull();
+  });
+  it('판단 불가 — 이름의 판 · 중앙 판을 못 읽음: 낮다고 말하지 않고 허용 칸도 없다', () => {
+    const a = installerVersionNote(info({ version: null, versionRelation: 'unknown' }));
+    expect(a).toMatchObject({ kind: 'unknown', canAllow: false });
+    expect(a.text).toContain('판을 읽지 못해');
+    expect(a.text).not.toContain('낮습니다');
+    const b = installerVersionNote(info({ centralVersion: null, versionRelation: 'unknown' }));
+    expect(b).toMatchObject({ kind: 'unknown', canAllow: false });
+    expect(b.text).toContain('중앙 포탈의 판을 읽지 못해');
+    // older 인데 판 숫자가 비면 지어내지 않는다
+    expect(installerVersionNote(info({ version: '' }))).toMatchObject({ kind: 'unknown' });
+  });
+  it('판 꼬리표 — 판이 있을 때만', () => {
+    expect(installerVersionLabel(info())).toBe(' · 판 3.70.0 · 중앙 3.80.0');
+    expect(installerVersionLabel(info({ centralVersion: null }))).toBe(' · 판 3.70.0');
+    expect(installerVersionLabel({ available: true, name: 'p' })).toBe('');
+    expect(installerVersionLabel(null)).toBe('');
+  });
+  it('허용 칸을 보일 때 — 낮은 판 경고 · 직전 배포가 낮은 판으로 거절(행별 지정 경로 · 저장된 대상의 옛 경로)', () => {
+    expect(allowOlderVisible(info(), null)).toBe(true);
+    expect(allowOlderVisible(info({ versionRelation: 'same' }), null)).toBe(false);
+    expect(allowOlderVisible(info({ versionRelation: 'same' }), { code: 'installer-older' })).toBe(true);
+    expect(allowOlderVisible(null, { results: [{ ok: true }, { code: 'installer-older' }] })).toBe(true);
+    expect(allowOlderVisible(null, { items: [{ code: 'installer-older' }] })).toBe(true);
+    expect(allowOlderVisible(null, { items: [{ code: '' }] })).toBe(false);
+    expect(allowOlderVisible(undefined, undefined)).toBe(false);
+  });
+  it('허용 칸 이름은 서버 거절 사유가 가리키는 이름과 같다(agent/deploy.js installerOlderReason)', () => {
+    const src = fs.readFileSync(fileURLToPath(new URL('../../../server/src/agent/deploy.js', import.meta.url)), 'utf8');
+    expect(src).toContain(`'${ALLOW_OLDER_LABEL}' 을 켜고`);
+    const mine = fs.readFileSync(fileURLToPath(new URL('./installerVersionText.js', import.meta.url)), 'utf8');
+    expect(mine).not.toMatch(/\\`/);
+  });
+});

@@ -283,6 +283,7 @@ export function runtimeLogLine(s = runtimeStatus()) {
   // 보안 잔여 11-27 G4: 보안 하한 미만 — 고친 항목을 나열하지 않는다(어느 패치에서 무엇이 빠졌는지는 버전마다 다르다 · 정직).
   const floor = s.belowSecurityFloor === true
     ? ` · ⚠ 보안 하한(${c.securityFloor}) 미만 — 그 뒤 나온 Node 보안 수정이 빠져 있습니다. 포탈 자동 업그레이드는 Node 런타임을 바꾸지 않으니 최신 설치 패키지로 다시 설치하세요`
+      + '(엣지는 중앙에서 먼저 중앙 판 이상의 설치 패키지를 받은 뒤 엣지 배포를 다시 실행)'
     : '';
   const sc = s.selfCheck || {};
   const chk = sc.state === 'ok' ? `전역 fetch + undici Agent 자가 점검 통과(${sc.ms}ms)`
@@ -334,8 +335,11 @@ export function runtimeServiceRow({ isAdmin = false } = {}) {
   // 보안 잔여 11-27 G4: 보안 하한 미만은 ok·checking 이어도 warn. 비관리자 문구에는 버전 숫자(서버 · 하한)를 싣지 않는다.
   //   정기 점검 보고의 '포탈 내부 서비스'(periodic/readers/services.js — 비관리자 판본)도 이 행을 세어 '주의' 가 된다(의도 — 재설치 전까지).
   const below = s.belowSecurityFloor === true;
+  // 보안 잔여 11-27 G4 후속(반증 2회차 [12]): '엣지 배포 다시 실행' 만 적으면 예전에 받아 둔 옛 설치 패키지(옛 Node)로 다시 깔렸다 —
+  //   자동 업그레이드는 설치 패키지를 받아 두지 않는다. 먼저 받을 곳(화면 경로)을 적는다. 낮은 판은 배포가 거절한다(agent/deploy.js).
   const floorMsg = isAdmin
-    ? '보안 패치가 빠진 Node 런타임 — 엣지는 중앙의 엣지 배포를 다시 실행하고, 소스 설치면 Node 를 보안 하한 이상으로 올리세요'
+    ? '보안 패치가 빠진 Node 런타임 — 엣지는 먼저 중앙의 설정 › 원격 법인(DC)에 Edge 노드 포탈 설치 › 에이전트 설치 패키지 자동 다운로드에서 '
+      + '중앙 판 이상의 설치 패키지를 받은 뒤(자동 업그레이드는 설치 패키지를 받아 두지 않습니다) 엣지 배포를 다시 실행하고, 소스 설치면 Node 를 보안 하한 이상으로 올리세요'
     : '보안 패치가 빠진 Node 런타임 — 관리자에게 알리세요';
   switch (s.state) {
     case 'ok': return below ? { status: 'warn', detail: `${floorMsg}${tail}`, at } : { status: 'ok', detail: `지원 런타임 · 통신 자가 점검 통과${tail}`, at };

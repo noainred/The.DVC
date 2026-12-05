@@ -24,3 +24,11 @@
   `expect` 가 지금 값과 다르면 conflict(그사이 사람이 바꾼 값을 덮지 않는다) · 개행 · NUL 은 `envPairsIssue` 로 거부(배포 때 portal.env 에 들어간다).
   ⚠ 저장 라우트의 수집 서버 자동 등록(`autoRegister.js collectorIdFor`)은 수집 데이터센터 칸이 비면 **이름으로 id 를 만든다** — 이름을 바꾼 뒤 '대상 수정' 으로 저장하면
   새 이름의 수집 서버가 하나 더 생긴다(옛 항목은 남음 · 미해결). 이 경로를 고칠 때 같은 토큰 · 주소의 기존 항목을 갱신하도록 할 것.
+
+# 엣지 배포의 설치 패키지 선택 · 낮은 판 거절(`deploy.js resolveInstaller` · `installerVersionCheck`) — 보안 잔여 11-27 G4 후속
+
+- **자동 선택은 판이 가장 높은 것**(같으면 파일 시각 · 판을 못 읽는 이름은 판을 읽은 이름 뒤). 판 판독은 manifest 를 찾는 `upgrade/signature.js artifactVersionOf` 와 같은 규칙.
+  mtime 최신으로 되돌리지 말 것 — 자동 업그레이드는 설치 패키지를 받아 두지 않아 몇 달 전 옛 판(보안 하한 미만 Node)이 골라졌다.
+- 찾는 폴더는 `download/` · **`getPackageDir()`(패키지 받기가 쓰는 웹 지정 경로)** · `config.packages.dir` — 웹 경로를 빼면 받은 설치 패키지를 배포가 못 찾는다.
+- **중앙보다 낮은 판은 SSH 전에 거절**(`code: 'installer-older'`), 요청의 `allowOlderInstaller === true` 일 때만 통과(결과 `olderInstallerAllowed` · 감사 문구).
+  단건 · 저장된 대상 · 전체 배포 · 대량 배포(행마다) 모두 이 함수를 지난다. 판단 불가(이름 · 중앙 판을 못 읽음)는 거절하지 않는다. 회귀 `test/secResidual1127InstallerPick.test.js`.
