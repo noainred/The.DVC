@@ -91,6 +91,17 @@ describe('화면 원문 스윕', () => {
     expect(ra).toMatch(/requireChanged\(await delJson\(`\/remote\/mappings\//);
     expect(ra).toMatch(/m\.status === 'teardown-pending' \?/);
   });
+  it('편집 창(ProxyEditor)이 저장 거절 사유를 창 안에 보인다 — 부모 배너는 모달에 가렸다(Chromium 판독 후속) · 두 부모가 결과를 돌려준다', () => {
+    const editor = ps.slice(ps.indexOf('export function ProxyEditor'));
+    expect(editor).toMatch(/const r = await onSave\(/);
+    expect(editor).toMatch(/r\.ok === false\) setSaveErr\(/);
+    expect(editor).toMatch(/\{saveErr && <div role="alert"[^>]*>저장 실패: \{saveErr\}<\/div>\}/);
+    expect(editor.indexOf('saveErr && <div role="alert"')).toBeLessThan(editor.indexOf('</Modal>'));
+    for (const src of [ps.slice(ps.indexOf('const saveProxyForm'), ps.indexOf('const removeProxyForm')), ra.slice(ra.indexOf('const saveProxy'), ra.indexOf('const removeProxy'))]) {
+      expect(src).toMatch(/return r;/);
+      expect(src).not.toMatch(/else flash\(false, r\.reason\)/);
+    }
+  });
   it('새 문구에 백틱 글자가 없다(BoldText 규약)', () => {
     const helper = read('proxyDeployCmdText.js');
     const strings = helper.match(/'[^'\n]*'|`[^`]*`/g) || [];

@@ -114,7 +114,8 @@ export default function ProxySettings() {
   };
   const saveProxyForm = async (p) => {
     const r = await postJson('/remote/proxies', p).catch((e) => ({ ok: false, reason: e.message }));
-    if (r.ok) { setEditProxy(null); await load(); flash(true, '프록시를 저장했습니다.'); } else flash(false, r.reason);
+    if (r.ok) { setEditProxy(null); await load(); flash(true, '프록시를 저장했습니다.'); }
+    return r;   // 실패 사유는 편집 창이 창 안에 보인다(ProxyEditor saveErr)
   };
   const removeProxyForm = async (p) => {
     if (!window.confirm(`프록시 '${p.name}'을(를) 삭제할까요?`)) return;
@@ -263,7 +264,18 @@ export function ProxyEditor({ initial, onSave, onClose }) {
   const [p, setP] = useState({ ...initial, vcenterIdsText: (initial.vcenterIds || []).join(', ') });
   const set = (k) => (e) => setP((s) => ({ ...s, [k]: e.target.value }));
   const setSub = (grp, k) => (e) => setP((s) => ({ ...s, [grp]: { ...s[grp], [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value } }));
-  const submit = () => onSave({ ...withPorts(p), vcenterIds: p.vcenterIdsText.split(',').map((x) => x.trim()).filter(Boolean) });
+  // 보안 잔여 11-27 M1 후속(Chromium 판독): 저장 거절 사유(400 — 명령 형식 · 경로 등)를 이 창 안에 보인다. 예전에는 부모 화면 맨 위 배너로만 나가
+  //   모달에 가려 '저장을 눌러도 아무 일이 없는' 것처럼 보였다. onSave 는 { ok, reason } 을 돌려준다(성공이면 부모가 창을 닫는다).
+  const [saveErr, setSaveErr] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const submit = async () => {
+    setSaving(true); setSaveErr(null);
+    try {
+      const r = await onSave({ ...withPorts(p), vcenterIds: p.vcenterIdsText.split(',').map((x) => x.trim()).filter(Boolean) });
+      if (r && r.ok === false) setSaveErr(r.reason || '저장하지 못했습니다.');
+    } catch (e) { setSaveErr(e?.message || String(e)); }
+    finally { setSaving(false); }
+  };
 
   return (
     <Modal title={initial.id ? `프록시 편집 — ${initial.name}` : '프록시 추가'} onClose={onClose} width={620}>
@@ -307,8 +319,9 @@ export function ProxyEditor({ initial, onSave, onClose }) {
           <GuacdOptions g={p.guacd} onFlag={(k, v) => setP((s) => ({ ...s, guacd: { ...s.guacd, [k]: v } }))} />
         </div>
       </div>
-      <div className="flex gap" style={{ marginTop: 14 }}>
-        <button className="login-btn" style={{ flex: 'none', padding: '9px 18px' }} disabled={!p.name} onClick={submit}>저장</button>
+      {saveErr && <div role="alert" style={{ marginTop: 12, color: 'var(--red)', fontSize: 13, lineHeight: 1.5, overflowWrap: 'anywhere', minWidth: 0 }}>저장 실패: {saveErr}</div>}
+      <div className="flex gap" style={{ marginTop: 14, flexWrap: 'wrap' }}>
+        <button className="login-btn" style={{ flex: 'none', padding: '9px 18px' }} disabled={!p.name || saving} onClick={submit}>{saving ? '저장 중…' : '저장'}</button>
         <button className="logout-btn" style={{ padding: '9px 14px' }} onClick={onClose}>취소</button>
       </div>
     </Modal>

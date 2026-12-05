@@ -46,7 +46,8 @@ export default function RemoteAccess() {
 
   const saveProxy = async (p) => {
     const r = await postJson('/remote/proxies', p).catch((e) => ({ ok: false, reason: e.message }));
-    if (r.ok) { setEditProxy(null); await load(); flash(true, '중계 서버를 저장했습니다.'); } else flash(false, r.reason);
+    if (r.ok) { setEditProxy(null); await load(); flash(true, '중계 서버를 저장했습니다.'); }
+    return r;   // 보안 잔여 11-27 M1 후속: 실패 사유는 편집 창(ProxyEditor)이 창 안에 보인다 — 화면 위 배너는 모달에 가렸다
   };
   const removeProxy = async (p) => {
     if (!window.confirm(`중계 서버 '${p.name}'을(를) 삭제할까요?`)) return;
