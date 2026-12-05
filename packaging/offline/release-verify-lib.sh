@@ -267,6 +267,108 @@ vp_root_env_policy() {
   return 0
 }
 
+# vp_drop_exec 명령… — fd 3 이상을 모두 닫고 그 명령으로 바뀐다(exec). **서브셸에서만** 부른다 — '( vp_drop_exec … )' 또는 'vp_drop_exec … &'.
+#   v3.59.0 묶음 C 반증 3차 launcher3-1 — 권한을 내리는 실행이 root 의 fd 3 이상(감싸기 스크립트 · rc 파일의 'exec 3>&1' 터미널 · root 가 연 파일 ·
+#   중계 파이프 {vpo}·{vpe})을 서비스 계정에 물려주지 않게. runuser · setpriv · setsid 는 fd 를 닫지 않는다(sudo 는 닫는다 — 그래서 sudo 로 부르면
+#   예전에도 막혔다). 0·1·2 는 부르는 쪽이 리다이렉션으로 정한 그대로(중계 fd 는 1·2 로 복제된 뒤 닫힌다).
+#   /proc/self/fd 를 훑는다(이 서브셸의 fd — 글롭을 읽은 디렉터리 fd 는 이미 닫혀 있고, 닫힌 fd 를 닫는 것은 해가 없다). /proc 가 없으면 3..255.
+#   255(bash 가 스크립트 파일을 읽는 fd)도 닫는다 — 바로 exec 하므로 더 읽을 일이 없다. 명령을 실행하지 못하면 이 서브셸이 126 · 127 로 끝난다.
+#   { } 본문인 까닭: ( ) 본문이면 'vp_drop_exec … &' 가 한 번 더 갈라져 $! 가 setsid 의 pid(= 새 세션 id)가 아니게 된다(실측).
+#   신호 처리: 이 exec(bash 내장)는 bash 가 '&' 자식에 건 SIGINT · SIGQUIT 무시를 원래대로 되돌린다 — 내려간 쪽은 그 둘을 기본 처리로 받는다
+#   (반증 4차 launcher4-2 실측 SigIgn · 시험이 고정. 예전 주석의 '무시로 물려받는다' 는 이 함수를 거친 뒤로 사실이 아니다). 'trap "" …' 로 건 무시는 남는다.
+vp_drop_exec() {
+  local f n
+  if (( BASHPID == $$ )); then echo "✖ vp_drop_exec 는 서브셸에서만 부릅니다(이 셸이 그 명령으로 바뀐다)." >&2; return 125; fi
+  if [[ -d /proc/self/fd ]]; then
+    for f in /proc/self/fd/*; do
+      n="${f##*/}"
+      if [[ "$n" =~ ^[0-9]+$ ]] && (( n > 2 )); then exec {n}>&-; fi
+    done
+  else
+    for (( n = 3; n < 256; n++ )); do exec {n}>&-; done
+  fi
+  exec "$@"
+}
+
+# vp_own_child <pid> — 이 셸(BASHPID)의 살아 있는 자식인가. 좀비 · 끝나 거둔 뒤 다른 프로세스가 받은 pid 는 아니다(그 pid 에 신호를 보내지 않게).
+#   /proc 가 없으면 kill -0 으로 갈음한다. 명령 치환($( )) 안에서 부르지 않는다 — 그 안의 BASHPID 는 하위 셸이라 늘 '아니다' 가 된다(실측).
+#   stat 은 통째로 읽고 마지막 ') ' 뒤를 본다 — 프로세스 이름(comm)에 ') ' · 줄바꿈을 넣어 상태 칸을 속이지 못하게(vp_sess_left 도 같다).
+vp_own_child() {
+  local s=""
+  [[ "$1" =~ ^[1-9][0-9]*$ ]] || return 1
+  if [[ -d /proc/self ]]; then
+    { read -r -d '' s < "/proc/$1/stat"; } 2>/dev/null
+    [[ -n "$s" ]] || return 1
+    s="${s##*) }"
+    [[ "${s%% *}" != Z ]] || return 1
+    s="${s#* }"
+    [[ "${s%% *}" == "$BASHPID" ]]
+  else
+    kill -0 "$1" 2>/dev/null
+  fi
+}
+
+# vp_sess_left <세션 id> — 그 세션에 살아 있는(좀비 아님) 프로세스가 남았는가(pgrep -s). pgrep 이 없으면 같은 번호의 프로세스 그룹으로 본다.
+vp_sess_left() {
+  local p s=""
+  [[ "$1" =~ ^[1-9][0-9]*$ ]] || return 1
+  if command -v pgrep >/dev/null 2>&1; then
+    for p in $(command pgrep -s "$1" 2>/dev/null); do
+      s=""; { read -r -d '' s < "/proc/$p/stat"; } 2>/dev/null
+      [[ -n "$s" ]] || continue
+      s="${s##*) }"
+      [[ "${s%% *}" == Z ]] || return 0
+    done
+    return 1
+  fi
+  kill -0 -- "-$1" 2>/dev/null
+}
+
+# vp_sess_kill <신호> <세션 id> — 그 세션의 프로세스 전부에 신호(pkill -s — 세션 안에서 프로세스 그룹을 바꾼 것까지). pkill 이 없으면 같은 번호의 프로세스 그룹에.
+#   ⚠ 그 세션에 프로세스가 남아 있을 때만 부른다(vp_sess_left) — 남은 프로세스가 세션 id 를 쥐는 동안에는 그 번호가 다른 프로세스에 다시 쓰이지 않는다.
+vp_sess_kill() {
+  [[ "$2" =~ ^[1-9][0-9]*$ ]] || return 1
+  if command -v pkill >/dev/null 2>&1; then command pkill --signal "$1" -s "$2" 2>/dev/null; return; fi
+  kill "-$1" -- "-$2" 2>/dev/null
+}
+
+# vp_pipe_holders <중계 pid> — 그 중계가 읽는 파이프(fd 0)를 중계 말고 쥐고 있는 프로세스의 pid 를 한 줄씩 찍는다(= 아직 쓸 수 있는 쪽).
+#   링크만 읽는다(find -lname — 대상을 stat 하지 않아 걸린 NFS 등에 매이지 않는다). 스레드마다 fd 표가 다를 수 있어 task/*/fd 까지 본다.
+#   확인하지 못하면(중계가 이미 끝남 · /proc · find 없음) 아무것도 찍지 않는다 — 부르는 쪽은 '못 찾음' 을 '없음' 으로 쓰지 않는다(vp_as_user ②).
+vp_pipe_holders() {
+  local l="" ino=""
+  [[ "$1" =~ ^[1-9][0-9]*$ ]] || return 2
+  l="$(readlink "/proc/$1/fd/0" 2>/dev/null)" || return 2
+  [[ "$l" =~ ^pipe:\[([0-9]+)\]$ ]] || return 2
+  ino="${BASH_REMATCH[1]}"
+  command -v find >/dev/null 2>&1 || return 2
+  find /proc/[0-9]*/task/[0-9]*/fd -maxdepth 1 -lname "pipe:\[$ino\]" 2>/dev/null | awk -F/ -v me="$1" '$3 != me { print $3 }'
+  return 0
+}
+
+# vp_fwd_sig <INT|QUIT|TERM|HUP> — vp_as_user 가 기다리는 동안 본 셸이 받은 신호를 내려간 쪽에 전한다. **vp_as_user 의 trap 에서만** 부른다
+#   (그 지역 변수 pid · vpgrp · vpsig · vpfwd 를 본다 — bash 의 동적 범위).
+#   v3.59.0 묶음 C 반증 4차 launcher4-1 — 종료 코드를 남기고(INT 130 · QUIT 131 · TERM 143 · HUP 129 — 앞의 것이 있으면 TERM · HUP 은 덮지 않는다)
+#   INT · QUIT · TERM 은 SIGTERM 으로, HUP 은 HUP 으로 전한다. INT · QUIT 을 그대로 전하지 않는 까닭: 내려간 쪽은 그 둘을 기본 처리로 받는다
+#   (vp_drop_exec) — runuser 는 TERM 만 잡아 자식에 전하고(SigCgt 실측 · util-linux 2.39) INT · QUIT 에는 정리 없이 끝난다(QUIT 은 코어).
+#   떼어 낸 실행(vpgrp=1)은 그 세션의 프로세스 그룹(= pid)에, pty 실행은 runuser 하나에 보낸다. 그 pid 하나에는 이 셸의 살아 있는 자식일 때만
+#   (vp_own_child — 거둔 뒤 다른 프로세스가 받은 번호에 보내지 않게). pid 가 아직 없으면(띄우는 중) 적어 두기만 한다 — 띄운 직후 vp_as_user 가 다시 부른다.
+vp_fwd_sig() {
+  local s=TERM
+  case "$1" in
+    INT) vpsig=130 ;;
+    QUIT) vpsig=131 ;;
+    TERM) (( vpsig )) || vpsig=143 ;;
+    HUP) (( vpsig )) || vpsig=129; s=HUP ;;
+    *) return 0 ;;
+  esac
+  vpfwd="$1"
+  [[ -n "$pid" ]] || return 0
+  if (( vpgrp )) && kill "-$s" -- "-$pid" 2>/dev/null; then return 0; fi
+  if vp_own_child "$pid"; then kill "-$s" "$pid" 2>/dev/null; fi
+  return 0
+}
+
 # vp_as_user <계정> 명령… — 권한을 그 계정으로 내린 뒤 실행한다(runuser → setpriv). 터미널이면 새 pty 를 만든다
 #   (낮은 권한 프로세스가 root 의 터미널에 입력을 밀어 넣지 못하게 — runuser --pty). 내릴 수 없으면 실행하지 않는다.
 #   v3.59.0 묶음 C 반증 keys-1 · launcher2-1 · launcher2-2(재현) — pty 를 쓰지 못하는 경로(표준 입력이 파이프 — keys 런처가 키를 넘길 때 ·
@@ -274,13 +376,47 @@ vp_root_env_policy() {
 #     · 새 세션(setsid — 제어 터미널 없음: /dev/tty · TIOCSTI 불가)
 #     · 표준 입력은 터미널이면 /dev/null(대화형 입력은 pty 경로만) · 파이프면 그대로
 #     · 표준 출력 · 오류는 root 가 파이프로 중계(터미널 fd 를 쥐지 못한다 — 남겨 둔 자식이 root 의 다음 입력을 읽거나 터미널 설정을 바꾸지 못한다)
-#     · Ctrl-C · 끊김 · 종료 신호는 그 세션의 프로세스 그룹에 전달(새 세션은 터미널 신호를 받지 못한다 — 예전 판은 Ctrl-C 가 듣지 않았다)
-#   setsid --wait 가 없으면 그 경로는 실행하지 않는다. 터미널이 전혀 없으면(cron · systemd) 그대로.
+#     · Ctrl-C · Ctrl-\ · 끊김 · 종료 신호는 그 세션에 전달(새 세션은 터미널 신호를 받지 못한다 — 예전 판은 Ctrl-C 가 듣지 않았다)
+#   setsid --wait 가 없으면 그 경로는 실행하지 않는다. 터미널이 전혀 없으면(cron · systemd) 떼어 내지 않고 실행한다.
+#   v3.59.0 묶음 C 반증 3차(재현) — 2차 판의 틈 셋을 구조로 막았다:
+#     · launcher3-1: 세 경로(pty · 떼어 냄 · 터미널 없음) 모두 vp_drop_exec 로 fd 3 이상을 닫고 내려간다 — 'exec 3>&1' 감싸기로 부르면
+#       fd 3 의 root 터미널(읽기 · tcsetattr)과 root 가 연 파일 · 중계 파이프가 서비스 계정에 넘어갔다(fd 0~2 만 바꿨다).
+#     · launcher3-2(회귀): 중계 cat 은 INT · QUIT 무시로 띄운다 — 런처와 같은 전경 그룹이라 Ctrl-C · Ctrl-\ 에 먼저 죽어, 그 세션에 전한
+#       SIGTERM 뒤의 정리 출력(도구 · runuser)이 사라지고 도구가 SIGPIPE 로 죽었다. Ctrl-\ 도 그 세션에 전하고 131 로 끝낸다(Ctrl-C 는 130).
+#     · launcher3-3: 주 자식이 끝나면 그 세션(세션 id = $! — 떼어 낸 자식은 프로세스 그룹 우두머리가 아니어서 setsid 가 갈라지지 않고 제자리에서
+#       새 세션을 만든다)에 남은 프로세스를 거둔다(TERM → 1초 유예 → KILL). 중계는 이미 받은 출력을 마저 쓰게 기다리되, 세션 밖 프로세스가
+#       그 파이프를 쥐었거나(세션을 또 빠져나간 자식) 중단하면 끝낸다 — 런처는 중계가 끝난 뒤에만 돌아오므로 그 뒤에 서비스 계정 프로세스가
+#       root 터미널에 쓰지 못한다(늦은 쓰기는 EPIPE). 예전 판은 1초 기다리기만 하고 중계를 남겼다('1초 뒤 놓는다' 는 기다림만 놓았다).
+#   v3.59.0 묶음 C 반증 4차 launcher4-1(재현) — '런처는 중계가 끝난 뒤에만 돌아온다' 를 본 셸이 신호로 끝날 때도 지킨다:
+#     · 이 함수는 본 셸(런처 그 자체)에서 부른다 — 파이프라인 하위 셸에서 부르면('printf … | vp_as_user' — 예전 keys 런처) trap 이 하위 셸에만 걸려,
+#       본 셸이 TERM · HUP 에 바로 끝나고 하위 셸 · 중계 · 도구가 남아 root 프롬프트가 돌아온 뒤에도 서비스 계정 출력이 왔다.
+#     · trap 은 띄우기 **전에** 건다(띄운 직후 · pid 를 적기 전에 온 신호도 놓치지 않게 — vp_fwd_sig 가 적어 두고 띄운 뒤 전한다).
+#     · pty 경로도 뒤에 띄워 wait 로 기다리고 신호를 runuser 에 전한다 — 예전 판은 '( … )' 전경 실행이라 본 셸이 TERM 에 바로 끝나고
+#       runuser --pty 가 혼자 남아 root 프롬프트가 돌아온 뒤에도 출력을 더 날랐다(반증 4차 재현 · 이번 시험의 기준판 대조).
+#     · 기다림 고리는 vp_own_child 로 끝을 본다(예전 'kill -0' 은 거둔 뒤 다른 프로세스가 그 번호를 받으면 끝나지 않을 수 있었다).
+#     · 본 셸이 SIGKILL 로 끝나면 trap 이 돌지 않는다 — 그래서 이 터미널에 서비스 계정 출력을 나르는 root 프로세스(중계 cat · runuser --pty)는
+#       부모(본 셸)가 죽으면 함께 끝나게 띄운다(PR_SET_PDEATHSIG — setpriv --pdeathsig: 중계는 KILL · runuser 는 TERM 으로 받아 자식을 끝내고
+#       터미널 설정을 되돌린다 — 실측. 그 자식이 TERM 을 무시하면 runuser 의 유예 2초 동안은 더 나른다). setpriv 가 없거나 그 선택지가 없으면(옛 util-linux)
+#       예전처럼 남는다 · 띄우고 prctl 까지 몇 ms 사이도 남는다.
+#       runuser --pty 의 PAM 세션(pam_keyinit revoke 포함)이 그 설정을 지우지 않음은 이 환경(Ubuntu · util-linux 2.39)에서만 봤다 — RHEL 은 추정.
 vp_as_user() {
   local u="$1"; shift
   local -a drop=()
+  local pid="" rc=0 vpsig=0 vpfwd="" vpgrp=0
+  local -a pdt=() pdk=()
+  if command -v setpriv >/dev/null 2>&1 && setpriv --pdeathsig KILL -- true 2>/dev/null; then pdt=(setpriv --pdeathsig TERM --); pdk=(setpriv --pdeathsig KILL --); fi
   if command -v runuser >/dev/null 2>&1; then
-    if [[ -t 0 && -t 1 ]] && runuser --help 2>&1 | grep -q -- '--pty'; then runuser -u "$u" --pty -- "$@"; return; fi
+    if [[ -t 0 && -t 1 ]] && runuser --help 2>&1 | grep -q -- '--pty'; then
+      # 표준 입력은 '<&0' 으로 터미널 그대로 — 작업 제어 없는 bash 는 뒤에 띄운 명령의 표준 입력을 /dev/null 로 바꾼다(리다이렉션이 있으면 그대로 — 실측).
+      trap 'vp_fwd_sig INT' INT; trap 'vp_fwd_sig QUIT' QUIT; trap 'vp_fwd_sig TERM' TERM; trap 'vp_fwd_sig HUP' HUP
+      vp_drop_exec "${pdt[@]}" runuser -u "$u" --pty -- "$@" <&0 &
+      pid=$!
+      [[ -z "$vpfwd" ]] || vp_fwd_sig "$vpfwd"
+      while :; do wait "$pid"; rc=$?; vp_own_child "$pid" || break; done
+      trap - INT QUIT TERM HUP
+      (( vpsig )) && rc=$vpsig
+      return "$rc"
+    fi
     drop=(runuser -u "$u" --)
   elif command -v setpriv >/dev/null 2>&1; then
     drop=(setpriv --reuid="$(id -u "$u")" --regid="$(id -g "$u")" --init-groups --)
@@ -288,28 +424,62 @@ vp_as_user() {
     echo "✖ runuser·setpriv 가 없어 '$u' 계정으로 권한을 내릴 수 없습니다 — root 로 앱 트리를 실행하지 않습니다." >&2
     return 126
   fi
-  if ! { [[ -t 0 || -t 1 || -t 2 ]] || ( : </dev/tty ) 2>/dev/null; }; then "${drop[@]}" "$@"; return; fi
+  if ! { [[ -t 0 || -t 1 || -t 2 ]] || ( : </dev/tty ) 2>/dev/null; }; then ( vp_drop_exec "${drop[@]}" "$@" ); return; fi
   if ! { command -v setsid >/dev/null 2>&1 && setsid --help 2>&1 | grep -q -- '--wait'; }; then
     echo "✖ 터미널에서 가짜 터미널(pty) 없이 내려가 실행하려면 setsid --wait 가 필요합니다 — 없어서 실행하지 않습니다(터미널 입력 주입 · 가로채기를 막을 수 없다). 출력 · 입력을 넘기지 말고 터미널에서 그대로 실행하세요." >&2
     return 126
   fi
-  local vpo vpe po pe pid rc=0 i
-  exec {vpo}> >(cat) ; po=$!
-  exec {vpe}> >(cat >&2) ; pe=$!
-  if [[ -t 0 ]]; then setsid --wait "${drop[@]}" "$@" </dev/null >&"$vpo" 2>&"$vpe" &
-  else setsid --wait "${drop[@]}" "$@" <&0 >&"$vpo" 2>&"$vpe" &
+  local vpo vpe po pe left=0 cut=0 i
+  exec {vpo}> >(trap '' INT QUIT; exec "${pdk[@]}" cat) ; po=$!
+  exec {vpe}> >(trap '' INT QUIT; exec {vpo}>&-; exec "${pdk[@]}" cat >&2) ; pe=$!
+  # 떼어 낸 도구는 새 세션이라 터미널 신호(Ctrl-C · Ctrl-\ · 끊김)를 받지 못한다 — 본 셸이 받아 그 세션에 전한다(vp_fwd_sig — Ctrl-C 130 · Ctrl-\ 131).
+  #   반증 4차 launcher4-2 정정: 예전 주석의 '뒤에 띄운 명령은 INT · QUIT 을 무시로 물려받는다' 는 vp_drop_exec(반증 3차) 뒤로 사실이 아니다 —
+  #   그 exec 가 bash 가 '&' 자식에 건 무시를 원래대로 되돌려, 내려간 쪽은 INT · QUIT 을 기본 처리로 받는다(SigIgn 실측). 그래서 SIGTERM 으로 전한다.
+  vpgrp=1
+  trap 'vp_fwd_sig INT' INT; trap 'vp_fwd_sig QUIT' QUIT; trap 'vp_fwd_sig TERM' TERM; trap 'vp_fwd_sig HUP' HUP
+  if [[ -t 0 ]]; then vp_drop_exec setsid --wait "${drop[@]}" "$@" </dev/null >&"$vpo" 2>&"$vpe" &
+  else vp_drop_exec setsid --wait "${drop[@]}" "$@" <&0 >&"$vpo" 2>&"$vpe" &
   fi
   pid=$!
   exec {vpo}>&- {vpe}>&-
-  # 뒤에 띄운 명령은 SIGINT · SIGQUIT 을 무시로 물려받는다(작업 제어 없는 bash) — Ctrl-C 는 그 세션에 SIGTERM 으로 전하고 130 으로 끝낸다
-  local vpint=0
-  trap 'vpint=1; kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null' INT
-  trap 'kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null' TERM
-  trap 'kill -HUP -- "-$pid" 2>/dev/null || kill -HUP "$pid" 2>/dev/null' HUP
-  while :; do wait "$pid"; rc=$?; kill -0 "$pid" 2>/dev/null || break; done
-  trap - INT TERM HUP
-  (( vpint )) && rc=130
-  for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do { kill -0 "$po" 2>/dev/null || kill -0 "$pe" 2>/dev/null; } || break; sleep 0.05; done   # 중계가 마저 쓰도록(남은 자식이 파이프를 쥐면 1초 뒤 놓는다)
+  [[ -z "$vpfwd" ]] || vp_fwd_sig "$vpfwd"
+  while :; do wait "$pid"; rc=$?; vp_own_child "$pid" || break; done
+  # 주 자식을 거뒀다 — 이제 그 pid 하나에는 신호를 보내지 않는다(다른 프로세스가 받았을 수 있다). 정리 중 신호는 종료 코드를 남기고 정리를 서두른다.
+  local vpstop=0 held=""
+  trap 'vpsig=130; vpstop=1' INT
+  trap 'vpsig=131; vpstop=1' QUIT
+  trap '(( vpsig )) || vpsig=143; vpstop=1' TERM
+  trap '(( vpsig )) || vpsig=129; vpstop=1' HUP
+  # ① 그 세션에 남은 프로세스 — TERM → 1초 유예 → KILL
+  if vp_sess_left "$pid"; then
+    left=1; vp_sess_kill TERM "$pid"
+    for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do (( vpstop )) && break; vp_sess_left "$pid" || break; sleep 0.05; done
+    if vp_sess_left "$pid"; then vp_sess_kill KILL "$pid"; fi
+  fi
+  # ② 중계는 이미 받은 출력을 마저 쓰는 동안 기다린다(| less · 멈춘 터미널 — 시한으로 끊으면 파이프에 남은 출력을 잃는다: 이번 작업 중 1초 시한 판으로
+  #    8만 바이트를 느린 소비자에 넘겨 65536 만 닿는 것을 실측했다).
+  #    세션 밖 프로세스가 그 파이프를 쥐었거나(세션을 또 빠져나간 자식 — 0.25초 뒤 · 그 뒤 1초마다 본다) 중단하면 중계를 끝낸다.
+  #    어느 쪽이든 런처는 중계가 끝난 뒤에만 돌아온다 — 그 뒤에는 서비스 계정 프로세스가 이 터미널에 쓸 길이 없다(늦은 쓰기는 EPIPE).
+  #    쥔 쪽을 찾지 못하면(/proc · find 없음 · 인자 상한) 끊지 않고 기다린다 — 런처가 끝나지 않을 뿐 돌아온 뒤 쓰는 길은 열리지 않는다(Ctrl-C 로 끊는다).
+  i=0
+  while vp_own_child "$po" || vp_own_child "$pe"; do
+    (( vpstop )) && break
+    if (( i % 20 == 5 )); then
+      held="$( { vp_pipe_holders "$po"; vp_pipe_holders "$pe"; } 2>/dev/null | sort -un | tr '\n' ' ' )"; held="${held% }"
+      [[ -n "$held" ]] && break
+    fi
+    i=$(( i + 1 )); sleep 0.05
+  done
+  for i in "$po" "$pe"; do if vp_own_child "$i"; then cut=1; kill -KILL "$i" 2>/dev/null; fi; done
+  if (( cut )); then for i in 1 2 3 4 5 6 7 8 9 10; do { vp_own_child "$po" || vp_own_child "$pe"; } || break; sleep 0.05; done; fi   # 실제로 끝난 뒤 돌아간다(쓰던 한 조각까지)
+  trap - INT QUIT TERM HUP
+  (( left )) && echo "ⓘ 도구가 끝난 뒤에도 남은 프로세스('$u' 계정 세션)를 끝냈습니다 — 런처가 돌아온 뒤 이 터미널에 쓰지 못하게." >&2
+  if (( cut )) && [[ -n "$held" ]]; then
+    echo "ⓘ 세션을 빠져나간 프로세스(pid $held)가 출력 파이프를 쥐고 있어 출력 중계를 끝냈습니다 — 그 뒤의 출력은 이 터미널에 오지 않습니다." >&2
+  elif (( cut )); then
+    echo "ⓘ 중단해 출력 중계를 끝냈습니다(아직 쓰지 못한 출력은 버렸습니다)." >&2
+  fi
+  (( vpsig )) && rc=$vpsig
   return "$rc"
 }
 
@@ -328,7 +498,7 @@ vp_write_launcher() {
     echo '# 앱 트리(<prefix>/app)·런타임은 서비스 계정이 쓸 수 있다 — root 로 그 파일을 읽거나 실행하지 않는다.'
     echo 'set -uo pipefail'
     printf 'PREFIX=%q\nSERVICE_USER=%q\nSERVICE_NAME=%q\nCONFIG_DIR=%q\nTOOLS=%q\nTOOL=%q\nKIND=%q\n' "$prefix" "$user" "$svc" "$cdir" "$tools" "$tool" "$kind"
-    declare -f vp_as_user vp_root_read vp_safe_read vp_root_read_text vp_root_env_policy vp_path_root_only vp_tree_root_only vp_anchor_ok vp_path_controllers vp_path_controllers_text
+    declare -f vp_drop_exec vp_own_child vp_sess_left vp_sess_kill vp_pipe_holders vp_fwd_sig vp_as_user vp_root_read vp_safe_read vp_root_read_text vp_root_env_policy vp_path_root_only vp_tree_root_only vp_anchor_ok vp_path_controllers vp_path_controllers_text
     cat <<'BODY'
 if [[ "$KIND" == verify ]]; then
   # 서명 확인 — root 소유 사본(node·server/src·공개키 목록)만 신뢰 기준으로 쓴다.
@@ -380,7 +550,10 @@ if [[ "$KIND" == keys && "${1:-}" == import ]]; then
     if [[ ! "$M" =~ ^[0-7]+$ ]] || (( 8#$M & 8#077 )); then BODY=""; echo "✖ 다른 계정이 읽을 수 있는 키 파일입니다(권한 $M) — chmod 600 뒤 다시 하세요(받는 곳도 이런 키를 승인하지 않습니다)." >&2; exit 2; fi
     FIRST="${BODY%%$'\n'*}"; FIRST="${FIRST%$'\r'}"
     if [[ ! "$FIRST" =~ ^-----BEGIN\ [A-Z0-9\ ]*PRIVATE\ KEY-----$ ]]; then BODY=""; echo "✖ 개인키 파일이 아닙니다(첫 줄이 '-----BEGIN … PRIVATE KEY-----' 가 아님) — 서비스 계정에 넘기지 않습니다." >&2; exit 2; fi
-    printf '%s\n' "$BODY" | vp_as_user "$SERVICE_USER" env CONFIG_DIR="$CONFIG_DIR" SERVICE_NAME="$SERVICE_NAME" VP_LAUNCHER=1 VP_LAUNCHER_CMD="sudo $0" /bin/bash "$APP_TOOL" import --stdin "${REST[@]}"
+    # v3.59.0 묶음 C 반증 4차 launcher4-1: vp_as_user 는 이 셸(런처 본 셸)에서 부른다 — 'printf … | vp_as_user' 면 하위 셸에서 돌아
+    #   그 trap 이 이 셸에 없어, 이 셸이 TERM · HUP 에 바로 끝나고 하위 셸 · 중계 · 도구가 남아 root 터미널에 계속 썼다.
+    #   키는 프로세스 대체(root 하위 셸의 printf → 파이프)로 넘긴다 — here-string 은 파이프 버퍼를 넘으면(bash 5.1+) · 옛 bash 는 늘 임시 파일에 키를 쓴다.
+    vp_as_user "$SERVICE_USER" env CONFIG_DIR="$CONFIG_DIR" SERVICE_NAME="$SERVICE_NAME" VP_LAUNCHER=1 VP_LAUNCHER_CMD="sudo $0" /bin/bash "$APP_TOOL" import --stdin "${REST[@]}" < <(printf '%s\n' "$BODY" 2>/dev/null)
     rc=$?; BODY=""
     exit $rc
   fi
