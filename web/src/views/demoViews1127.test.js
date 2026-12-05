@@ -1,5 +1,7 @@
 /**
  * 보안 잔여 11-27 G7 화면 관찰(데모 계정 판본) — 웹 쪽.
+ *  ③ 리소스 적정성(#/tools/capacity-advisor): 서버(routes/capacity.js demoMaskedOf)가 데모 계정 판본에서 사람 엣지를 빼고 demoMasked.hosts 를 싣는데
+ *     화면이 그 사실을 말하지 않았다 — 다른 데모 판본 안내(demoOmitNote)와 같은 한 줄을 호스트 선택 카드에.
  *  ① Bareos(#/tools/bareos-backup): 서버가 사람 Director 를 뺐을 때(demoMasked.directors) 머리 줄이 '설정되지 않았습니다' 대신 뺀 사실을 ·
  *     백업 그룹 탭 빈 상태도 같은 사실을 · 그룹 · 진행 현황 · 재해 복구 · 복원 검증은 뺀 수 한 줄(groups · corps · runs).
  *
@@ -119,8 +121,8 @@ const omitNodes = (rt) => all(rt, (e) => 'data-demo-omit' in (e.props || {}));
 const { demoOmitNote } = await import('./demoOmitText.js');
 
 describe('G7 — 데모 판본 안내 문구(demoOmitNote 새 종류)', () => {
-  it('directors · groups · corps · runs — 데모 표지와 양의 정수일 때만 · 개수 · 백틱 없음', () => {
-    const cases = { directors: /법인 Director 2개/, groups: /백업 그룹 2개/, corps: /법인 2곳/, runs: /회차 2건/ };
+  it('directors · groups · corps · runs · hosts — 데모 표지와 양의 정수일 때만 · 개수 · 백틱 없음', () => {
+    const cases = { directors: /법인 Director 2개/, groups: /백업 그룹 2개/, corps: /법인 2곳/, runs: /회차 2건/, hosts: /엣지 2대/ };
     for (const [k, re] of Object.entries(cases)) {
       const t = demoOmitNote({ demoOnly: true, demoMasked: { [k]: 2 } }, k);
       expect(t, k).toMatch(re);
@@ -131,6 +133,32 @@ describe('G7 — 데모 판본 안내 문구(demoOmitNote 새 종류)', () => {
       expect(demoOmitNote({ demoOnly: true, demoMasked: { [k]: '2' } }, k)).toBe(null);
     }
     expect(demoOmitNote({ demoOnly: true, demoMasked: { other: 2 } }, 'other')).toBe(null);
+  });
+});
+
+describe('③ 리소스 적정성 — 데모 계정 판본에서 뺀 엣지 수를 호스트 선택 카드에 한 줄로', () => {
+  const summaryBase = { hosts: [{ k: 'local', fresh: true, groups: { cpu: 'ok' }, lastTs: Date.now() }, { k: 'mock-Edge-Seoul', fresh: true, groups: { cpu: 'ok' }, lastTs: Date.now() }],
+    collectors: [], windows: [], summaryAt: Date.now() - 60_000, summaryTtlMs: 60_000, summaryRefreshing: false };
+  const render = async (summary) => {
+    const { default: CapacityAdvisor } = await import('./CapacityAdvisor.jsx');
+    H.api.usePolling = (p) => (p === '/capacity/summary' ? { data: summary, error: null, loading: false } : { data: null, loading: true });
+    return mount(CapacityAdvisor, {});
+  };
+  it('데모 판본(demoOnly + demoMasked.hosts) — 안내 한 줄', async () => {
+    const rt = await render({ ...summaryBase, demoOnly: true, demoMasked: { hosts: 1 } });
+    const n = omitNodes(rt);
+    expect(n.length).toBe(1);
+    expect(textOf(n[0])).toBe('데모 계정에는 사람이 등록한 엣지 1대의 자원 측정을 표시하지 않습니다 — 위 목록은 이 포탈과 데모 엣지만 보입니다.');
+    expect(n[0].props.className).toBe('muted');
+    expect(String(n[0].props.style?.textTransform || '')).toBe('');
+    unmount(rt);
+  });
+  it('관리자 판본 · 뺀 것 없음 — 안내 없음', async () => {
+    for (const s of [summaryBase, { ...summaryBase, demoOnly: true, demoMasked: { hosts: 0 } }, { ...summaryBase, demoMasked: { hosts: 3 } }]) {
+      const rt = await render(s);
+      expect(omitNodes(rt).length).toBe(0);
+      unmount(rt);
+    }
   });
 });
 
