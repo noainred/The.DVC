@@ -3,6 +3,7 @@
  * 규칙(docs/rules/web.md): 문구에 백틱 금지(값 인용은 ‘ ’) · 값이 없으면 '—'(0 으로 보이지 않게) · 주기·상한 숫자는 API 값.
  */
 import { numOrNull } from '../../numOrNull.js';
+import { demoOmitNote } from '../demoOmitText.js';   // 보안 잔여 11-27 G7: 데모 계정 판본에서 뺀 Director 안내
 
 export const STATE_LABEL = Object.freeze({
   ok: '성공', warning: '경고', error: '오류', canceled: '취소', running: '실행 중', queued: '대기', waiting: '대기', unknown: '확인 불가',
@@ -220,6 +221,9 @@ export function directorChipTitle(x) {
 /** 머리 상태 줄(법인별 Director 요약 · 폴러). */
 export function directorLine(d) {
   if (!d) return '';
+  // 보안 잔여 11-27 G7: 데모 계정 판본(사람 Director 를 뺐다) — 보이는 Director 가 없으면 '설정되지 않았습니다' 가 아니라 뺀 사실을 말한다
+  const hidden = demoOmitNote(d, 'directors');
+  if (hidden && !(Array.isArray(d.directors) && d.directors.length)) return hidden;
   if (d.demo) return '데모 Director(합성 응답 — 어디에도 접속하지 않습니다). 설정 › 백업 › Bareos 백업 서버 › Director 에서 실제 Director 를 추가하면 그쪽으로 바뀝니다.';
   if (!d.configured) {
     const n = Array.isArray(d.directors) ? d.directors.length : 0;

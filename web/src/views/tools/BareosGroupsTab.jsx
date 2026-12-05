@@ -14,6 +14,7 @@ import { STable } from '../../components/STable.jsx';
 import Select from '../../components/Select.jsx';
 import DataList from '../../components/DataList.jsx';
 import BoldText from '../../components/boldText.jsx';
+import { demoOmitNote } from '../demoOmitText.js';   // 보안 잔여 11-27 G7: 데모 계정 판본에서 뺀 Director · 그룹 안내
 import { fmtGb, flattenBareosTree, initialBareosOpen, shortTs, stText, runLine, resultsUnknownText } from './bareosViewText.js';
 import { takeBareosGroupHandoff } from './backupViewText.js';   // v2.835 Backup › Detail 'Bareos 그룹 등록 →' 이 넘긴 VM
 import { relayWaitMs, outcomeUnknown, unknownOutcomeText } from './bareosText.js';
@@ -264,6 +265,8 @@ export default function BareosGroupsTab({ d }) {
   if (vcErr) return <ErrorBox error={vcErr} />;
   if (!vcs) return <Loading />;
   if (!options.length) {
+    // 보안 잔여 11-27 G7: 데모 계정 판본에서 사람 Director 를 뺐다 — '설정 탭에서 추가' 가 아니라 표시할 데모 Director 가 없다는 사실
+    if (demoOmitNote(d, 'directors')) return <div className="card" data-demo-omit="" style={{ padding: 14, fontSize: 13 }}>데모 계정에 표시할 데모 Director 의 법인이 없습니다 — 사람이 등록한 Director 와 그 그룹은 데모 계정에 보이지 않습니다.</div>;
     return <div className="card" style={{ padding: 14, fontSize: 13 }}>Director 에 묶인 법인(vCenter)이 없습니다 — <b>설정</b> 탭에서 법인별 Director 를 추가하고 vCenter 를 묶은 뒤 그룹을 만들 수 있습니다.</div>;
   }
   const sitesNote = tree && !tree.mapped ? `이 법인의 Director 매핑이 덜 됐습니다(${(tree.mappingMissing || []).join('·') || 'Director 없음'}) — 새 VM 은 등록되지 않습니다(설정 › 백업 › Bareos 백업 서버에서 채우세요).` : '';
@@ -277,6 +280,7 @@ export default function BareosGroupsTab({ d }) {
       {tree?.groupsLoadError && <div className="banner bad" style={{ marginBottom: 10 }}>백업 그룹 원장을 읽지 못했습니다({keptNote(null, tree.groupsReadError)}) — 그룹 저장과 예약 실행을 멈췄습니다. 서비스 점검에서 확인하세요.</div>}
       {tree?.registryLoadError && <div className="banner bad" style={{ marginBottom: 10 }}>백업 대상 원장을 읽지 못했습니다({keptNote(null, tree.registryReadError)}) — 그룹 저장·실행을 멈췄습니다.</div>}
       {sitesNote && <div className="banner warn" style={{ marginBottom: 10 }}>{sitesNote}</div>}
+      {demoOmitNote(tree, 'groups') && <div className="muted" data-demo-omit="" style={{ fontSize: 12, marginBottom: 8 }}>{demoOmitNote(tree, 'groups')}</div>}
       {tree && !tree.writable && <div className="banner warn" style={{ marginBottom: 10 }}>조회 전용 범위입니다 — 이 법인의 그룹은 볼 수만 있습니다(쓰기 범위가 필요합니다).</div>}
     </>
   );

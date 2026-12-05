@@ -110,7 +110,8 @@ export default function BareosBackupTool() {
   );
   if (error && !data) return <div style={WRAP}>{head}<ErrorBox error={error} /></div>;
   if (!data) return <div style={WRAP}>{head}<Loading /></div>;
-  const dirTone = data.demo ? 'warn' : data.configured && data.poller?.ok !== false && !(data.directors || []).some((x) => x.authStopped) ? 'ok' : 'bad';
+  // G7: 데모 계정 판본에서 사람 Director 를 모두 뺐으면(보이는 Director 0개) 머리 줄은 그 사실(노랑) — '설정 안 됨'(빨강)이 아니다
+  const dirTone = data.demo || (demoOmitNote(data, 'directors') && !(data.directors || []).length) ? 'warn' : data.configured && data.poller?.ok !== false && !(data.directors || []).some((x) => x.authStopped) ? 'ok' : 'bad';
 
   return (
     <div style={WRAP}>
