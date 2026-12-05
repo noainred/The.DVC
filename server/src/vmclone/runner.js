@@ -175,6 +175,9 @@ async function runJob(jobId, trigger) {
     if (_running.jobId === jobId) { _running.jobId = null; _running.kind = ''; _running.phase = ''; }
     // v2.741(감사 TIMING-01): 이 프로세스가 남긴 '실행 중' 기록은 스냅샷 삭제·로그아웃까지 끝난 뒤 내린다(이전 프로세스의 기록은 정리가 끝났을 때만).
     try { clearRunning(jobId); } catch (e) { console.warn(`[vmclone] 실행 기록을 지우지 못했습니다(${e?.message || e})`); }
+    // v3.80 반증 F7(수용 — 정직 기록): 결과 기록 · 실행 기록 지우기는 대기열 원자 쓰기라 디스크에 닿기까지 fsync 시간(+ 대기열 차례)이 걸린다. 그 사이 강제 종료
+    //   (SIGKILL · 정전)면 다음 기동이 끝난 실행을 '재시작으로 중단' 으로 적고 정리(지울 스냅샷이 없으면 정리만)와 재실행을 한다. 동기 쓰기도 fsync 도중 종료면 같았다 —
+    //   여기서 기다려도 그 창은 줄지 않는다(다음 잡은 첫 외부 작업 전에 파일 전체를 내구 대기하므로 앞 잡의 끝도 함께 실린다 — queuedWriteUsers3800 ③b).
   }
 }
 
@@ -473,7 +476,7 @@ async function runJobBody(jobId, trigger) {
 
       setPhase(`스냅샷 생성${job.quiesce ? '(정지점)' : ''}`);
       // v2.741(TIMING-01): 스냅샷을 요청하기 **전에** 실행 중 기록을 디스크에 남긴다 — 곧바로 재시작이 와도 다음 기동이 이 스냅샷을 찾아 지운다.
-      //   v3.79 3차: 기록은 대기열 원자 쓰기(스레드 풀) — 디스크에 닿을 때까지 이 실행만 기다린다(jobsDurable — 주 스레드는 fsync 를 기다리지 않는다).
+      //   v3.80 3차: 기록은 대기열 원자 쓰기(스레드 풀) — 디스크에 닿을 때까지 이 실행만 기다린다(jobsDurable — 주 스레드는 fsync 를 기다리지 않는다).
       const snapName = `portal-clone-${stamp()}`;
       setRunning(jobId, { trigger, vmRef, snapName, phase: 'snapshot', resumes: trigger === 'resume' && stale ? (Number(stale.resumes) || 0) + 1 : 0 });
       await jobsDurable();

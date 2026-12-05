@@ -57,7 +57,7 @@ export function atomicWriteFileSync(file, data, { mode = 0o600 } = {}) {
 }
 
 /**
- * atomicWriteFileSync 의 비동기판(v3.79 — 2026-12-04 멈춤 프로파일: SAN 스냅샷 13.7MB 를 주기 끝마다 동기로 쓰며 주 스레드가 멈췄다).
+ * atomicWriteFileSync 의 비동기판(v3.80 — 2026-12-04 멈춤 프로파일: SAN 스냅샷 13.7MB 를 주기 끝마다 동기로 쓰며 주 스레드가 멈췄다).
  * 쓰기 · fsync · rename · 디렉터리 fsync 가 libuv 스레드 풀에서 돈다 — 주 스레드는 기다리지 않는다. 같은 정전 안전 순서(tmp → fsync → rename → 디렉터리 fsync).
  *
  * 같은 파일을 **동기로도** 쓰는 저장소(종료 flush · 삭제 즉시 쓰기)와 함께 쓸 때의 규약 — 옛 본문이 새 본문을 덮지 않게:
@@ -108,6 +108,8 @@ export async function atomicWriteFileAsync(file, data, { mode = 0o600, stillWant
 /**
  * atomicWriteFileAsync 가 쓰는 도중 프로세스가 끝나(강제 종료 · 정전) 남긴 임시 파일을 치운다 — **다른 프로세스(pid)의 것만**(이 프로세스의 진행 중 쓰기는
  * 건드리지 않는다). 기동 때 그 파일을 쓰는 모듈이 한 번 부른다. 지운 개수를 돌려준다(디렉터리가 없으면 0).
+ * v3.80 반증(관찰): 컨테이너처럼 PID 가 기동마다 같으면 앞 프로세스가 남긴 것도 '이 프로세스 것' 으로 보여 영영 남았다 — 같은 pid 라도 수정 시각이
+ *   이 프로세스 시작보다 앞서면(2초 여유 — 시계 · 파일 시스템 시각 단위) 앞 프로세스의 것이라 치운다.
  * @param {string} file  본 파일 경로(같은 디렉터리의 `.<이름>.atmp-<pid>-…` 를 본다)
  */
 export function sweepStaleAsyncTmp(file) {
@@ -119,7 +121,11 @@ export function sweepStaleAsyncTmp(file) {
   for (const name of names) {
     if (!name.startsWith(pre)) continue;
     const pid = Number(name.slice(pre.length).split('-')[0]);
-    if (pid === process.pid) continue;
+    if (pid === process.pid) {
+      let mt = Infinity;
+      try { mt = fs.statSync(path.join(dir, name)).mtimeMs; } catch { continue; }
+      if (!(mt < Date.now() - process.uptime() * 1000 - 2000)) continue;   // 이 프로세스가 쓰는 중일 수 있다
+    }
     try { fs.unlinkSync(path.join(dir, name)); n++; } catch { /* 이미 없음 */ }
   }
   return n;

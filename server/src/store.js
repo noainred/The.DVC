@@ -188,7 +188,7 @@ async function persistVcenterPower(snap, skip = {}) {
     }
     if (!samples.length) return;
     const db = await getPowerDb();
-    // v3.79 2차: 쓰기 차례를 기다리는 비동기판(idrac/db.js insertManyAsync — 워커가 WAL 을 다시 시작하는 동안 주 스레드가 fsync 를 치르지 않게).
+    // v3.80 2차: 쓰기 차례를 기다리는 비동기판(idrac/db.js insertManyAsync — 워커가 WAL 을 다시 시작하는 동안 주 스레드가 fsync 를 치르지 않게).
     if (db.insertManyAsync) await db.insertManyAsync(samples); else if (db.insertMany) db.insertMany(samples);
     // 보존기간 prune은 매 폴이 아니라 가끔(약 10주기)만 — DELETE 스캔 비용 절감.
     if (config.idrac.retentionDays > 0 && (++_vcPersistTicks % 10 === 0)) {
@@ -336,9 +336,9 @@ class Store {
       if (isStopped()) return;
       const dataSource = getDataSource();
       if (dataSource === 'mock') {
-        // v3.79(2026-12-04 프로파일 — 데모 갱신이 다른 동기 작업과 이어져 201ms 멈춤): 합성(generateSnapshot — VM 5,991대 87~160ms 실측) ·
+        // v3.80(2026-12-04 프로파일 — 데모 갱신이 다른 동기 작업과 이어져 201ms 멈춤): 합성(generateSnapshot — VM 5,991대 87~160ms 실측) ·
         //   전력 덧씌우기 · 롤업은 각각 동기 덩어리다 — 사이에 루프 한 바퀴를 넘긴다(데모 전용 경로 · 결과는 같다).
-        // v3.79: 합성 자체도 vCenter 사이에서 양보한다(generateSnapshotAsync — 같은 코어 · 단독 실측 100~190ms).
+        // v3.80: 합성 자체도 vCenter 사이에서 양보한다(generateSnapshotAsync — 같은 코어 · 단독 실측 100~190ms).
         const gen = await generateSnapshotAsync();
         await nextLoopTurn();
         const withPower = await overlayIdracPower(gen);

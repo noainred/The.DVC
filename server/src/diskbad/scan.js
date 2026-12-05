@@ -195,7 +195,7 @@ export async function scanServers(servers, { mode = 'incremental', manual = fals
       const stored = part ? part.stored === true : ans !== false;
       const m = {};
       for (const r of batch) { if (pending.has(r)) { if (stored) m[r.id] = pending.get(r); pending.delete(r); } }
-      // v3.79: 묶음마다 메모리만 고치고 파일은 시간 간격으로(cursors.js saveCursors 머리말) · 스캔 끝에 나머지를 쓴다.
+      // v3.80: 묶음마다 메모리만 고치고 파일은 시간 간격으로(cursors.js saveCursors 머리말) · 스캔 끝에 나머지를 쓴다.
       if (stored) { if (Object.keys(m).length) saveCursors(m, { defer: !final }); } else {
         const ok = part && Array.isArray(part.storedIds) ? new Set(part.storedIds.map(String)) : null;
         stat.unsaved += ok ? batch.filter((x) => !ok.has(String(x?.id))).length : batch.length;
@@ -203,7 +203,7 @@ export async function scanServers(servers, { mode = 'incremental', manual = fals
     });
     return flushing;
   };
-  // v3.79: 서버 사이 시간 기준 양보 — 데모(합성 — 네트워크 대기 없음)와 빨리 끝나는 서버가 이어지면 스캔 전체가 마이크로태스크로만 이어져
+  // v3.80: 서버 사이 시간 기준 양보 — 데모(합성 — 네트워크 대기 없음)와 빨리 끝나는 서버가 이어지면 스캔 전체가 마이크로태스크로만 이어져
   //   한 덩어리로 루프를 잡았다(1,200대 304ms 실측 — 묶음 적재의 양보는 호출마다 새로 시작해 한 번도 돌지 않았다).
   const yScan = createYielder(15);
   await poolSettled(list, CONCURRENCY(), async (s) => {

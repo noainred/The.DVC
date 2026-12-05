@@ -94,7 +94,7 @@ export async function finishLogCycle(results = [], ctx = null, { now = Date.now(
   if (!ctx?.on) { _last = { at: now, on: false }; return _last; }
   if (!ctx.cursors) { _last = { at: now, on: true, error: ctx.error || 'db-unavailable', written: 0 }; return _last; }
   const items = []; const counts = { servers: 0, read: 0, skipped: 0, failed: 0, notLinux: 0, cut: 0 };
-  // v3.79(2026-12-04 멈춤 프로파일 기동 95초 187ms 확정): 서버마다 분류기가 양보기를 새로 만들어 서버 하나가 15ms 를 넘지 않으면 한 번도 양보하지 않았다 —
+  // v3.80(2026-12-04 멈춤 프로파일 기동 95초 187ms 확정): 서버마다 분류기가 양보기를 새로 만들어 서버 하나가 15ms 를 넘지 않으면 한 번도 양보하지 않았다 —
   //   550대의 (데모 합성 ·) 파싱 · 분류가 await 사슬 하나(마이크로태스크)로 이어져 한 덩어리였다. 이제 주기 전체가 양보기 하나를 나눠 쓴다(서버 사이 · 분류 안).
   const maybeYield = createYielder(15);
   for (const r of results) {

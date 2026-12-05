@@ -11,7 +11,7 @@
  *   대기분 유지 후 재시도 ⑥ 장비 하나의 예상치 못한 예외도 주기를 끊지 않는다 ⑦ 삭제 쓰기 실패도 던지지 않는다
  *   ⑧ 안전 상한 타이머(mock 2초) ⑨ 종료 flush(마지막).
  * 쓰기 횟수는 atomicWrite 가 부르는 `fs.renameSync`(대상 = 스냅샷 파일)로 센다.
- * v3.79 3차: 주기 끝 · 단건 · 안전 타이머 쓰기는 대기열 원자 쓰기(util/queuedWrite.js — rename 은 스레드 풀의 fs.promises.rename)다 —
+ * v3.80 3차: 주기 끝 · 단건 · 안전 타이머 쓰기는 대기열 원자 쓰기(util/queuedWrite.js — rename 은 스레드 풀의 fs.promises.rename)다 —
  *   그 rename 도 같이 세고 실패를 주입하며, 결과는 줄이 빈 뒤(idle) 본다. 삭제 · 종료 · flushSnapshotsNow 는 동기 그대로.
  */
 import test from 'node:test';

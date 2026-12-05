@@ -31,7 +31,7 @@ fs.renameSync = function (from, to) {
   }
   return realRename.apply(this, arguments);
 };
-// v3.79: 주기 끝 · 단건 · 타이머 flush 는 비동기 원자 쓰기(fs.promises.rename)다 — 같은 횟수 계산에 넣는다.
+// v3.80: 주기 끝 · 단건 · 타이머 flush 는 비동기 원자 쓰기(fs.promises.rename)다 — 같은 횟수 계산에 넣는다.
 const realRenameP = fs.promises.rename;
 fs.promises.rename = async function (from, to) {
   if (path.resolve(String(to)) === path.resolve(FILE)) {

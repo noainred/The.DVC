@@ -22,7 +22,7 @@ import { numOrNull } from '../util/numOrNull.js';
 import { envPositive } from '../util/envNumber.js';   // 57회차 I3: 보존 일수 env 폴백 — 음수 · Infinity 를 통과시키지 않는다(파괴적 sink)
 import { chunkedDelete, createPruneFlight } from '../util/chunkedPrune.js';
 import { createYielder } from '../util/timeSlice.js';   // v2.743 DB-01: 합계 추이 조각 사이 양보(시간 기준)
-import { walWriteTurn } from '../util/walCheckpointer.js';   // v3.79 3차: 쓰기 차례(WAL 체크포인트 · 다시 시작은 워커 스레드)
+import { walWriteTurn } from '../util/walCheckpointer.js';   // v3.80 3차: 쓰기 차례(WAL 체크포인트 · 다시 시작은 워커 스레드)
 import { pushAll } from '../util/pushAll.js';
 import { normalizeResourceList, resourceKey } from './resources.js';   // v2.789 하위 항목
 import { nodeLoadRowsOf, sampleRowsOf, METRIC_BY_KEY, NODE_LOAD_GROUPS, NODE_LOAD_METRICS, NODE_LOAD_LIMIT, sanitizeNodeUnits } from './nodeLoad.js';   // v2.926 노드 부하 · v2.932 5분 표본
@@ -153,7 +153,7 @@ async function open() {
   return _opening;
 }
 /**
- * v3.79 3차 — 쓰기 차례 안에서 동기 쓰기 fn 을 돌린다(util/walCheckpointer.js walWriteTurn). fn 은 **동기**여야 한다(await 금지 — 차례를 await 너머로 쥐지 않는다).
+ * v3.80 3차 — 쓰기 차례 안에서 동기 쓰기 fn 을 돌린다(util/walCheckpointer.js walWriteTurn). fn 은 **동기**여야 한다(await 금지 — 차례를 await 너머로 쥐지 않는다).
  * 중복 판정 · 직전 상태 읽기처럼 쓰기가 기대는 읽기도 fn 안에 둔다 — 차례를 기다리는 동안 같은 장비의 다른 저장이 끼어들 수 있다.
  * 워커로 옮기지 못한 연결(꺼짐 · 되돌림)은 기다리지 않는다(빈 해제 함수 — 예전과 같다).
  */
@@ -168,7 +168,7 @@ async function openInner() {
     const { DatabaseSync } = await import('node:sqlite');
     // v2.447(감사 S4) DB 파일 권한 0600 · v2.611(DB2611-01) 기존 -wal/-shm 잔재까지 0600 · v2.597(L2597-02) busy_timeout 을
     // journal_mode 보다 먼저 — 셋 다 openSqlite 가 한다(chmod → busy_timeout → WAL/NORMAL). 잠금이면 핸들을 닫고 던진다.
-    // v3.79 3차(2026-12-04 멈춤 표본 — 노드 부하 적재 COMMIT 180~227ms 3/6회): 체크포인트(fsync)는 워커 스레드에서(util/walCheckpointer.js).
+    // v3.80 3차(2026-12-04 멈춤 표본 — 노드 부하 적재 COMMIT 180~227ms 3/6회): 체크포인트(fsync)는 워커 스레드에서(util/walCheckpointer.js).
     //   이 파일은 수명 중 지우거나 다시 만들지 않는다(DB 위치 이동은 재시작 뒤 — insights/dbLocation.js · host-temp.db 와 같은 부류).
     //   ⚠ 이 연결의 쓰기는 **전부** inWriteTurn(또는 chunkedDelete 의 turn) 안에서 — 차례 밖 쓰기는 워커의 WAL 다시 시작과 겹치면 busy_timeout 만큼 주 스레드를 세운다.
     conn = openSqlite(new DatabaseSync(FILE()), { walWorker: true });
@@ -609,7 +609,7 @@ function runPrune(db) {
   const now = Date.now();
   const key = { cut: now - raw * DAY_MS, dayCut: dayIndex(now) - daily, nodeCut: now - nodeRaw * DAY_MS,
     nodeHourCut: hourIndex(now) - nodeHourly * 24, clientCut: now - clientRaw * DAY_MS, clientHourCut: hourIndex(now) - clientHourly * 24, clientDayCut: dayIndex(now) - clientDaily };
-  const turn = () => walWriteTurn(db.conn);   // v3.79 3차: 청크마다 쓰기 차례
+  const turn = () => walWriteTurn(db.conn);   // v3.80 3차: 청크마다 쓰기 차례
   return _pruneFlight.run(key, async () => {
     const a = await chunkedDelete(db.prune1, [key.cut], { label: 'storage api_history', turn });
     const c = await chunkedDelete(db.prune2, [key.cut], { label: 'storage capacity_history', turn });
@@ -720,7 +720,7 @@ export async function saveCapacityPoint(snap) {
   const hT = numOrNull(snap.media?.hdd?.totalBytes); const hU = numOrNull(snap.media?.hdd?.usedBytes);
   const sT = numOrNull(snap.media?.ssd?.totalBytes); const sU = numOrNull(snap.media?.ssd?.usedBytes);
 
-  // v3.79 3차: 중복 판정부터 쓰기까지 한 차례 안에서(기다리는 동안 같은 점이 먼저 들어올 수 있다 — 판정을 쓰기 직전에).
+  // v3.80 3차: 중복 판정부터 쓰기까지 한 차례 안에서(기다리는 동안 같은 점이 먼저 들어올 수 있다 — 판정을 쓰기 직전에).
   const out = await inWriteTurn(db, () => {
     if (db.hasCap.get(snap.deviceId, ts)) return { saved: false, duplicate: true, reason: 'duplicate' };
     db.insCap.run(snap.deviceId, ts, total, used, hT, hU, sT, sU);
@@ -1015,7 +1015,7 @@ export async function resetCapacityHistory(deviceIds, { reason = '측정 기준 
   const db = await open();
   if (!db) return { ran: false, devices: 0, rows: 0 };
   const ids = [...new Set((deviceIds || []).map((x) => String(x || '')).filter(Boolean))];
-  // v3.79 3차: 1회 마커 확인부터 COMMIT 까지 한 쓰기 차례 안에서(기다리는 동안 같은 마커의 다른 호출이 먼저 끝날 수 있다).
+  // v3.80 3차: 1회 마커 확인부터 COMMIT 까지 한 쓰기 차례 안에서(기다리는 동안 같은 마커의 다른 호출이 먼저 끝날 수 있다).
   return inWriteTurn(db, () => {
     if (once) {
       const done = db.metaGet.get(`migration:${once}`);
@@ -1088,7 +1088,7 @@ export async function _insertRawCapacityForTest(deviceId, ts, totalBytes, usedBy
 export async function purgeZeroCapacityRows({ once = null, reason = '0 바이트 용량 행 제거', at = Date.now() } = {}) {
   const db = await open();
   if (!db) return { ran: false, devices: 0, rows: 0 };
-  // v3.79 3차: 1회 마커 확인부터 COMMIT 까지 한 쓰기 차례 안에서.
+  // v3.80 3차: 1회 마커 확인부터 COMMIT 까지 한 쓰기 차례 안에서.
   return inWriteTurn(db, () => {
     if (once) {
       const done = db.metaGet.get(`migration:${once}`);
@@ -1163,7 +1163,7 @@ export async function saveNodeLoadPoint(snap) {
   if (!r.ok) return { saved: false, reason: r.reason };
   const db = await open();
   if (!db) return { saved: false, reason: 'db-unavailable' };
-  return inWriteTurn(db, () => writeNodeLoad(db, r.deviceId, r.ts, r.nodes, r.jobs, [], []));   // v3.79 3차: 표본 중복 판정(PK)부터 COMMIT 까지 한 차례
+  return inWriteTurn(db, () => writeNodeLoad(db, r.deviceId, r.ts, r.nodes, r.jobs, [], []));   // v3.80 3차: 표본 중복 판정(PK)부터 COMMIT 까지 한 차례
 }
 /**
  * v2.932 — 5분 표본(경량 폴러 · 엣지 표본 고리) 1개. 정제(sampleRowsOf)를 거쳐 노드 행 + 클라이언트 + 프로토콜을 **트랜잭션 하나**로.
@@ -1304,7 +1304,7 @@ export async function saveNodeUnits(deviceId, units, now = Date.now()) {
   if (!db || !list.length) return { saved: 0, db: !!db };
   const id = String(deviceId ?? '');
   if (!id) return { saved: 0, db: true };
-  return inWriteTurn(db, () => {   // v3.79 3차: 쓰기 차례
+  return inWriteTurn(db, () => {   // v3.80 3차: 쓰기 차례
     db.conn.exec('BEGIN');
     try {
       for (const u of list) db.upNodeUnit.run(id, u.id, u.name, u.kind, u.parent, now, now);
@@ -1337,7 +1337,7 @@ export async function saveIfaceState(snap) {
   const db = await open();
   if (!db) return { saved: false, reason: 'db-unavailable' };
   const ts = numOrNull(snap.extra.ifaces.at) ?? numOrNull(snap.collectedAt) ?? Date.now();
-  // v3.79 3차: 직전 상태 읽기 · 변화 판정 · 쓰기를 한 쓰기 차례 안에서(기다리는 동안 같은 장비의 다른 스냅샷이 먼저 적재되면 옛 기준으로 변화를 두 번 적었다).
+  // v3.80 3차: 직전 상태 읽기 · 변화 판정 · 쓰기를 한 쓰기 차례 안에서(기다리는 동안 같은 장비의 다른 스냅샷이 먼저 적재되면 옛 기준으로 변화를 두 번 적었다).
   const out = await inWriteTurn(db, () => {
     const prev = new Map(db.selIfState.all(id).map((r) => [r.port, { speedGbps: r.speed, linkUp: r.link == null ? null : r.link === 1, lastUpAt: r.lastUpAt }]));
     const { changes, next } = diffPortStates(prev, ports, ts);

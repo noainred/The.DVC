@@ -74,7 +74,7 @@ test('S2 scanLog — 손상 파일은 .corrupt 로 보존하고 빈 버퍼로 �
   assert.equal(fs.readFileSync(path.join(tmp, kept[0]), 'utf8'), '[{"at":1,"event":"start"', '보존본은 원문 그대로');
   // 다음 기록이 보존본을 덮지 않는다(새 파일로 시작)
   sl.recordScanLog({ event: 'start', ranges: 1 });
-  assert.equal(await (await import('../src/util/queuedWrite.js')).queuedIdle(), true);   // v3.79 3차: 기록 쓰기는 대기열 원자 쓰기(스레드 풀) — 줄이 빈 뒤 파일을 본다
+  assert.equal(await (await import('../src/util/queuedWrite.js')).queuedIdle(), true);   // v3.80 3차: 기록 쓰기는 대기열 원자 쓰기(스레드 풀) — 줄이 빈 뒤 파일을 본다
   assert.equal(JSON.parse(fs.readFileSync(FILE, 'utf8')).length, 1);
   assert.equal(fs.readdirSync(tmp).filter((n) => n.startsWith(`${sl.SCAN_LOG_FILE_NAME}.corrupt.`)).length, 1, '보존본은 그대로');
   // 배열이 아닌 JSON 도 손상이다

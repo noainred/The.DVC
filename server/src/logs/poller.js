@@ -14,7 +14,7 @@ import { vcAuthGuard, isVcAuthError } from '../vcenter/restClient.js';
 import { splitDirectCollectTargets } from '../vcenter/collectTarget.js'; // v2.732(B4-01): 직접 수집 대상 판정(store.js 주 폴러와 같은 조건)
 import { capStr } from '../util/capStr.js';
 import { preserveCorrupt } from '../util/atomicWrite.js';   // v2.765: 수집 커서 영속(상태 파일)
-import { writeFileQueued, flushQueuedSync } from '../util/queuedWrite.js';   // v3.79 3차: 커서 저장은 대기열 원자 쓰기(스레드 풀)
+import { writeFileQueued, flushQueuedSync } from '../util/queuedWrite.js';   // v3.80 3차: 커서 저장은 대기열 원자 쓰기(스레드 풀)
 import { readJsonFile } from '../util/jsonFileRead.js';   // 96회차 ⓑ: 커서 파일 읽기 오류 ≠ 손상(공용 판정)
 import { numOrNull } from '../util/numOrNull.js';
 import { registerStateFile } from '../util/stateFiles.js';
@@ -181,7 +181,7 @@ export function saveCursorFile({ force = false, knownIds = null, dbKey = null } 
     const ok = _collectOk.get(id);
     vcenters[id] = { readTs: _readCursor.get(id) ?? null, readAt: _readCursor.has(id) ? (_readAt.get(id) ?? null) : null, okAt: ok?.at ?? null, capped: ok?.capped === true, events: ok?.events ?? 0, ended: ok?.ended ?? null, consecutiveCapped: _capStreak.get(id) || 0 };
   }
-  // v3.79 3차: 대기열 원자 쓰기(스레드 풀) — 주 스레드가 fsync 를 기다리지 않는다. 커서는 메모리가 진실이고 파일은 재시작용이다 — 파일이 늦게 닿는 쪽은
+  // v3.80 3차: 대기열 원자 쓰기(스레드 풀) — 주 스레드가 fsync 를 기다리지 않는다. 커서는 메모리가 진실이고 파일은 재시작용이다 — 파일이 늦게 닿는 쪽은
   //   '같은 구간을 다시 읽는다'(앞서지 않는다 — 수집 DB 가 중복을 거른다). 실패는 표지를 되살려 다음 주기에 다시(시간당 1줄 경고).
   const body = JSON.stringify({ savedAt: Date.now(), ...(dbKey ? { db: dbKey } : {}), vcenters }, null, 1);
   _cursorDirty = false;

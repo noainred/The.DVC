@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../config.js';
 import { preserveCorrupt } from '../util/atomicWrite.js';
-import { writeFileQueued, writeFileNowSync, flushQueuedSync } from '../util/queuedWrite.js';   // v3.79 3차: 스캔 중 쓰기는 대기열 원자 쓰기(스레드 풀) — 종료 flush 만 동기
+import { writeFileQueued, writeFileNowSync, flushQueuedSync } from '../util/queuedWrite.js';   // v3.80 3차: 스캔 중 쓰기는 대기열 원자 쓰기(스레드 풀) — 종료 flush 만 동기
 import { registerStateFile } from '../util/stateFiles.js';
 import { registerExitFlush } from '../util/exitFlush.js';
 
@@ -37,7 +37,7 @@ export function cursorOf(serverId) {
 
 /**
  * 여러 서버를 한 번에 적는다(서버마다 쓰지 않는다 — 수십 대를 읽은 뒤 한 번). null 이면 그 서버의 커서를 지운다.
- * v3.79(2026-12-04 프로파일 확정): 스캔은 25대 묶음마다 이것을 불렀고 매번 **전 서버 파일**을 동기 원자 쓰기(fsync)했다 — 데모 1,200대 한 번에
+ * v3.80(2026-12-04 프로파일 확정): 스캔은 25대 묶음마다 이것을 불렀고 매번 **전 서버 파일**을 동기 원자 쓰기(fsync)했다 — 데모 1,200대 한 번에
  *   48번 · 멈춤 304ms 의 37%(fsync · 직렬화). `defer: true` 면 메모리만 고치고 파일은 마지막 쓰기 뒤 WRITE_GAP_MS 가 지났을 때만 쓴다 —
  *   스캔 끝(`flushCursors`) · 종료(registerExitFlush)에 나머지를 쓴다. 그 사이 강제 종료(SIGKILL · 정전)면 그 서버들은 다음에 다시 읽는다
  *   (머리말 — 중앙이 중복을 거른다). cursorOf 는 메모리를 읽으므로 즉시 반영된다.

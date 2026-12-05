@@ -8,8 +8,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../config.js';
 import { registerExitFlush } from '../util/exitFlush.js'; // v2.582 ARCH-4: 디바운스 저장은 종료 시 동기 flush 를 등록한다
-// v3.79 3차(2026-12-04 주 스레드 fsync 전수 측정): 파일(운영 사본 9.87MB · 1,200대)을 주 스레드에서 통째로 직렬화(75~201ms) · 동기 원자 쓰기(205ms 멈춤 실측)하던 것을
-//   서버별 조각 직렬화(양보 — 조각 최대 약 6ms) + 대기열 원자 쓰기(스레드 풀 — 같은 tmp → fsync → rename 순서)로. 종료 flush 만 동기로 쓴다.
+// v3.80(2026-12-04 주 스레드 fsync 전수 측정): 파일(운영 사본 9.87MB · 1,200대)을 주 스레드에서 통째로 직렬화(75~201ms) · 동기 원자 쓰기(205ms 멈춤 실측)하던 것을
+//   서버별 조각 직렬화(SER_SLICE_MS 마다 양보) + 대기열 원자 쓰기(스레드 풀 — 같은 tmp → fsync → rename 순서)로. 종료 flush 만 동기로 쓴다.
+//   반증 F3(정정): 처음 판은 조각을 다시 하나의 문자열로 join 해 넘겼다 — join 약 9ms + fh.writeFile(문자열)의 UTF-8 변환 약 19ms 가 주 스레드에서
+//   한 번에 돌아 13MB 본문이 24~36ms 멈췄다(주석의 '조각 최대 약 6ms' 는 틀렸다). 이제 CHUNK_CHARS 마다 Buffer 로 바꿔 Buffer 조각 배열로 넘긴다 —
+//   2026-12-06 재측정(합성 1,200대 · 13.1MB · 8회): 직렬화 중 최대 멈춤 15.1~19.3ms(조각 예산 SER_SLICE_MS 15ms 그대로) · 대기열 쓰기 중 1.3~2.8ms.
 import { writeFileQueued, writeFileNowSync, flushQueuedSync } from '../util/queuedWrite.js';
 import { createYielder } from '../util/timeSlice.js';
 
@@ -30,6 +33,7 @@ try {
 let _changeSeq = 0; let _queuedSeq = 0;
 let _serGen = 0;   // 조각 직렬화 세대 — 종료 flush(동기)가 쓴 뒤 늦게 끝난 직렬화가 옛 상태를 대기열에 넣지 않게
 const SER_SLICE_MS = 15;
+const CHUNK_CHARS = 256 * 1024;   // 이만큼 모이면 Buffer 로 — 한 번의 UTF-8 변환이 1ms 안팎(한글이 섞여도)
 
 /** 통째 직렬화(종료 flush · 동기). 키는 글자로 — 조각판과 같은 본문. */
 function serializeSync() { return JSON.stringify(Object.fromEntries(cache)); }
@@ -37,22 +41,27 @@ function serializeSync() { return JSON.stringify(Object.fromEntries(cache)); }
  * 조각 직렬화 — 서버 한 대씩 문자열로 만들고 sliceMs 마다 양보한다. 시작할 때 항목 목록을 떠 둔다(그사이 바뀐 것은 다음 저장이 쓴다).
  * 키 · 값 판정은 통째판과 같다: 키는 글자(숫자 키도 따옴표) · JSON 으로 못 쓰는 값(undefined · 함수)은 뺀다 · 같은 키가 둘이면 뒤의 것(JSON.parse 도 뒤의 것).
  */
-export async function serializeSliced(entries, { sliceMs = SER_SLICE_MS } = {}) {
+export async function serializeSliced(entries, { sliceMs = SER_SLICE_MS, asBuffers = false, chunkChars = CHUNK_CHARS } = {}) {
   const y = createYielder(sliceMs);
-  const parts = ['{'];
+  const out = [];
+  let cur = '{';
   let n = 0;
   for (const [k, v] of entries) {
     const body = JSON.stringify(v);
-    if (body !== undefined) parts.push(`${n++ ? ',' : ''}${JSON.stringify(String(k))}:${body}`);
+    if (body !== undefined) {
+      cur += `${n++ ? ',' : ''}${JSON.stringify(String(k))}:${body}`;
+      if (cur.length >= chunkChars) { out.push(asBuffers ? Buffer.from(cur) : cur); cur = ''; }
+    }
     await y();
   }
-  parts.push('}');
-  return parts.join('');
+  cur += '}';
+  out.push(asBuffers ? Buffer.from(cur) : cur);
+  return asBuffers ? out : out.join('');   // asBuffers — 대기열 원자 쓰기에 그대로 넘기는 Buffer 조각 배열(이어 붙이면 문자열판과 같은 바이트)
 }
 async function persistQueued() {
   const seq = _changeSeq; const gen = ++_serGen;
   let body;
-  try { body = await serializeSliced([...cache]); } catch (e) { console.warn(`[idrac/invCache] 인벤토리 직렬화 실패(${e?.name || 'Error'}) — 다음 변경 · 종료 때 다시 씁니다`); return; }
+  try { body = await serializeSliced([...cache], { asBuffers: true }); } catch (e) { console.warn(`[idrac/invCache] 인벤토리 직렬화 실패(${e?.name || 'Error'}) — 다음 변경 · 종료 때 다시 씁니다`); return; }
   if (gen !== _serGen) return;   // 종료 flush 가 이미 지금 상태를 썼다 · 더 새 직렬화가 돈다
   writeFileQueued(FILE, body, { tag: 'idrac/invCache' });
   _queuedSeq = seq;
@@ -65,7 +74,9 @@ function persistSoon() {
 }
 function flushInventorySync() {
   if (persistTimer) { clearTimeout(persistTimer); persistTimer = null; }
-  if (_changeSeq === _queuedSeq) return false;   // 넘긴 본문은 queuedWrite 종료 flush 가 쓴다(그쪽이 먼저 등록돼 먼저 돈다 — 순서가 바뀌어도 writeFileNowSync 가 대기분을 무른다)
+  // 넘긴 본문은 queuedWrite 종료 flush 가 쓴다(그쪽이 먼저 등록돼 먼저 돈다). 순서가 바뀌어도 아래 writeFileNowSync 가 대기 · 진행 중 본문을 함께 무른다 —
+  //   반증 F2: v3.80 이전 판의 cancel 은 진행 중 본문(s.cur)을 남겨 이 문장이 틀렸다(F1 과 함께 고침 · queuedWrite3800 ⑨).
+  if (_changeSeq === _queuedSeq) return false;
   _serGen++;
   writeFileNowSync(FILE, serializeSync());
   _queuedSeq = _changeSeq;

@@ -12,7 +12,7 @@ import { getInventory } from './invCache.js';
 import { remotePowerByHost, remotePowerEntries, remoteHostConflicts, clearStaleRemote } from '../collector/state.js';
 import { loadCollectors } from '../collector/registry.js';
 import { loadPowerSettings } from './powerSettings.js';
-import { createYielder } from '../util/timeSlice.js';   // v3.79 3차: 전력 합계 루프 사이 양보
+import { createYielder } from '../util/timeSlice.js';   // v3.80 3차: 전력 합계 루프 사이 양보
 
 /** vCenter 호스트 전력 샘플의 안정적 DB/측정 키(현재값·시계열이 같은 키를 쓰도록). */
 export function vcPowerKey(vcenterId, hostName) {
@@ -112,7 +112,7 @@ export async function localPowerByHostName() {
   const out = new Map();
 
   // iDRAC-direct entries: match by registry keys. (serviceTag/model을 함께 실어 중앙 dedup·표시에 사용)
-  for (const s of loadRegistryShared()) {   // v3.79: 읽기만 한다 — 얼린 공유본(복사 없음)
+  for (const s of loadRegistryShared()) {   // v3.80: 읽기만 한다 — 얼린 공유본(복사 없음)
     if (s.type === 'ome') continue;
     // v2.583 감사 #30: 엣지 export 도 중앙 직접 경로와 같은 기준 — 비활성 서버의 마지막 샘플은 '현재 전력' 이 아니다.
     if (s.enabled === false) continue;
@@ -213,9 +213,9 @@ export async function allMeasuredPower({ hosts = [], vcenterFirst = false, unrea
   const POWER_STALE_MS = envPositive(process.env.POWER_CURRENT_STALE_MS, 2 * 3_600_000);
   const nowTs = Date.now();
   // 물리 실측 소스(iDRAC 직접 + OME 장비 + 원격 수집기).
-  // v3.79(2026-12-04 멈춤 프로파일 기동 94~96초): 등록부를 세 번 통째로 복사했다(데모 한 번 약 20~35ms) — 이 함수는 항목을 읽기만 하므로 얼린 공유본 하나.
+  // v3.80(2026-12-04 멈춤 프로파일 기동 94~96초): 등록부를 세 번 통째로 복사했다(데모 한 번 약 20~35ms) — 이 함수는 항목을 읽기만 하므로 얼린 공유본 하나.
   const reg = loadRegistryShared();
-  // v3.79 3차(2026-12-04 멈춤 표본 — 데모 31.8초 identKeys · tryAddPhysical 안에서 209~251ms): 등록부 · OME 디바이스 · 원격 항목 · vCenter 호스트를
+  // v3.80 3차(2026-12-04 멈춤 표본 — 데모 31.8초 identKeys · tryAddPhysical 안에서 209~251ms): 등록부 · OME 디바이스 · 원격 항목 · vCenter 호스트를
   //   한 동기 덩어리로 돌았다. 항목 사이에 시간 기준으로 양보한다 — 입력은 모두 이 호출이 잡은 사본(얼린 등록부 · latestAll 새 Map · allOmeDevices 배열 ·
   //   remotePowerEntries 배열 · 충돌 목록)이라 양보 중 바뀌어도 결과는 같다(중복 제거 순서도 그대로).
   const y = createYielder(15);

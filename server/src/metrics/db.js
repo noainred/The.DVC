@@ -16,7 +16,7 @@ import { chunkedDelete } from '../util/chunkedPrune.js';
 import path from 'node:path';
 import { config } from '../config.js';
 import { openSqlite, retryOnLock } from '../util/sqliteOpen.js'; // v2.613 PERSIST2613-03: open 코어는 하나
-import { walWriteTurn } from '../util/walCheckpointer.js';        // v3.79 2차: 쓰기 차례(워커가 WAL 을 다시 시작하는 동안 비동기로 기다린다)
+import { walWriteTurn } from '../util/walCheckpointer.js';        // v3.80 2차: 쓰기 차례(워커가 WAL 을 다시 시작하는 동안 비동기로 기다린다)
 import { pushAll } from '../util/pushAll.js';
 import { createYielder, runSlicedTxn, yieldTurn } from '../util/timeSlice.js';
 const DB_PATH = config.temp.dbPath; // reuse the temp/metrics DB path
@@ -32,7 +32,7 @@ function initSqlite() {
     // busy_timeout: 동시 접근 시 즉시 SQLITE_BUSY 실패 대신 대기 — journal_mode 보다 **먼저**(v2.597 L2597-02).
     // v2.613 PERSIST2613-03: chmod(DB2611-01) → busy_timeout → WAL/NORMAL 을 openSqlite 가 한다. 예전 손 사본은 busy_timeout 을
     //   두 번 걸고 journal_mode 의 잠금 오류를 삼켰다(규칙 2 위반 — 바로 뒤 CREATE 가 같은 잠금으로 던져 실효는 없었다).
-    const db = openSqlite(new DatabaseSync(DB_PATH), { walWorker: true });   // v3.79: 체크포인트 fsync 는 워커 스레드에서(util/walCheckpointer.js — 기동 15.6초 fsync 1.13초 실측)
+    const db = openSqlite(new DatabaseSync(DB_PATH), { walWorker: true });   // v3.80: 체크포인트 fsync 는 워커 스레드에서(util/walCheckpointer.js — 기동 15.6초 fsync 1.13초 실측)
     try { fs.chmodSync(DB_PATH, 0o600); } catch { /* best effort — openSqlite 가 이미 했다(secAudit2535 스윕 규약 유지) */ }
     try {
       db.exec(`
@@ -228,7 +228,7 @@ function initSqlite() {
         noteLatest(rows, 0, rows.length, ts);
       },
       /**
-       * v3.79(2026-12-04 프로파일 확정 — 데모 1분 샘플 한 번이 insertMany 한 트랜잭션으로 200~364ms 멈췄다): insertMany 와 같은 결과를
+       * v3.80(2026-12-04 프로파일 확정 — 데모 1분 샘플 한 번이 insertMany 한 트랜잭션으로 200~364ms 멈췄다): insertMany 와 같은 결과를
        * **조각 트랜잭션**(util/timeSlice.js runSlicedTxn — 행 사이에서만 자르고 COMMIT 뒤 양보)으로. 한 행의 원본 · 시간 롤업은 같은 조각에 든다
        * (원본에만 있고 롤업에 없는 표본이 생기지 않게). 최신값 캐시는 COMMIT 된 조각의 행만. 조각이 실패하면 그 조각만 되돌리고 던진다
        * (앞 조각은 이미 들어갔다 — 다음 샘플이 이어 적는다). 폴러(샘플러)는 이것을 쓴다 · 동기 insertMany 는 기동 시드 · 시험용으로 남긴다.
@@ -247,7 +247,7 @@ function initSqlite() {
         if (!r.ok) throw r.error;
         return { chunks: r.chunks };
       },
-      /** v3.79 2차: 쓰기 차례 — 동기 쓰기(rollupBackfillStep · setMetaValue)를 부르기 전에 기다리고 끝나면 해제를 부른다(util/walCheckpointer.js). */
+      /** v3.80 2차: 쓰기 차례 — 동기 쓰기(rollupBackfillStep · setMetaValue)를 부르기 전에 기다리고 끝나면 해제를 부른다(util/walCheckpointer.js). */
       writeTurn: () => walWriteTurn(db),
       /** 진단용 — dead-band 로 생략한 누적 행 수(설정 화면·로그에서 효과 확인). */
       deadbandSkipped: () => _skippedTotal,

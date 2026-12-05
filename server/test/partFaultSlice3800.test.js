@@ -1,6 +1,6 @@
 import './_isolateConfig.js';
 /**
- * v3.79 — 파트 장애 부품 추출 · 전이 판정의 양보판(2026-12-04 이벤트 루프 멈춤 프로파일: 데모 첫 점검 271ms · 전이 216ms).
+ * v3.80 — 파트 장애 부품 추출 · 전이 판정의 양보판(2026-12-04 이벤트 루프 멈춤 프로파일: 데모 첫 점검 271ms · 전이 216ms).
  *   판정 코어를 생성기 하나(`scanSteps` · `transitionSteps`)로 두고 동기 판(scanFrom · transition — 시험 · 작은 입력)과
  *   양보판(scanFromAsync · transitionAsync — 운영 경로)이 같은 코어를 돈다. 고정하는 것:
  *   ① scanFromAsync 결과 = scanFrom 결과(장비 실패 · 컬렉션 실패 · 스토리지 · SAN 섞어서)

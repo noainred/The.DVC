@@ -523,7 +523,7 @@ test('⑨-2 복제 — 실행 위치는 Detail 과 같은 판정 · 엣지 미�
   assert.equal(src.obs.length, 1, '엣지 시각이 미래면 아직 받지 않는다(수신 시각으로 잘라 보고마다 다른 줄을 만들지 않는다)');
   // 잡 원장을 못 읽으면 '잡 없음'(해당 없음)이 아니라 확인 불가(엣지 축 E4) — 실제 파일 손상
   const file = path.join(TMP, 'vm-clone.json');
-  // v3.79 3차: 실행 기록은 대기열 원자 쓰기(스레드 풀)다 — 줄이 빈 뒤에 손상을 만든다(남은 본문이 있으면 재시작 흉내(_resetForTest)의 종료 flush 가 실제 재시작처럼 손상본을 덮는다)
+  // v3.80 3차: 실행 기록은 대기열 원자 쓰기(스레드 풀)다 — 줄이 빈 뒤에 손상을 만든다(남은 본문이 있으면 재시작 흉내(_resetForTest)의 종료 flush 가 실제 재시작처럼 손상본을 덮는다)
   assert.equal(await (await import('../src/util/queuedWrite.js')).queuedIdle(), true);
   const keep = fs.readFileSync(file, 'utf8');
   fs.writeFileSync(file, '{"jobs": [');

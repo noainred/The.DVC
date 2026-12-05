@@ -115,7 +115,7 @@ export function runRollupBackfill(opts = {}) {
         for (const k of keys) {
           let filled = false;
           for (;;) {
-            // v3.79 2차: 쓰기 차례(워커가 WAL 을 다시 시작하는 동안 기다린다 — db.writeTurn) · 해제는 같은 동기 구간에서.
+            // v3.80 2차: 쓰기 차례(워커가 WAL 을 다시 시작하는 동안 기다린다 — db.writeTurn) · 해제는 같은 동기 구간에서.
             const turnDone = typeof db.writeTurn === 'function' ? await db.writeTurn() : null;
             let r;
             try { r = db.rollupBackfillStep(metric, k, { minTs, chunkHours, capTs }); } finally { if (turnDone) turnDone(); }

@@ -23,7 +23,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../config.js';
-import { writeFileQueued, writeFileNowSync, flushQueuedSync } from './queuedWrite.js';   // v3.79 3차: 주기 쓰기는 대기열 원자 쓰기(스레드 풀) — 종료 · 시험 초기화만 동기
+import { writeFileQueued, writeFileNowSync, flushQueuedSync } from './queuedWrite.js';   // v3.80 3차: 주기 쓰기는 대기열 원자 쓰기(스레드 풀) — 종료 · 시험 초기화만 동기
 import { registerStateFile } from './stateFiles.js'; // v2.613 PERSIST2613-08
 import { registerExitFlush } from './exitFlush.js'; // v2.621 LIFE-03
 import { envPositive } from './envNumber.js';
@@ -69,7 +69,7 @@ export function createActivityLog({ fileName, max = 500, numFields = [], writeGa
   let timer = null;     // 뒤 경계 쓰기 예약
   let dirty = false;    // 메모리에만 있고 아직 파일에 없는 기록이 있다
   /*
-   * v3.79 3차(2026-12-04 주 스레드 fsync 전수 측정): 쓰기는 대기열 원자 쓰기(util/queuedWrite.js — 같은 tmp → fsync → rename 을 스레드 풀에서)로 —
+   * v3.80 3차(2026-12-04 주 스레드 fsync 전수 측정): 쓰기는 대기열 원자 쓰기(util/queuedWrite.js — 같은 tmp → fsync → rename 을 스레드 풀에서)로 —
    *   간격 묶음이 있어도 한 번의 동기 쓰기가 fsync 로 디스크 저널 커밋을 기다려 주 스레드를 수백 ms 멈출 수 있었다. 쓰는 중에 또 오면 마지막 본문만 쓴다.
    *   종료 flush · 시험 초기화(다음 load 가 파일을 다시 읽는다)만 동기(sync).
    */

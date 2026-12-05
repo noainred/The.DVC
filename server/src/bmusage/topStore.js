@@ -20,7 +20,7 @@
  *   서버 · 시간당 comm 행 상한 HOURLY_COMMS_MAX — 넘치면 ‘(기타)’ 한 행으로 모은다. ⚠ 8b 반증 F4: 인메모리 집합이 없으면(재시작 · 새 시간) 그 시간의 기존 comm 을
  *   파일에서 읽어 채운다(서버 · 시간당 1회) — 재시작 · 자동 업그레이드마다 상한이 한 번 더 열리지 않게.
  *
- * 규약(perf-db.md): 파일마다 **조각 트랜잭션**(`runSlicedTxn` — 서버 사이에서만 자르고 COMMIT 뒤 양보 · v3.79: 예전 '파일마다 1회' 는 1,200대에서
+ * 규약(perf-db.md): 파일마다 **조각 트랜잭션**(`runSlicedTxn` — 서버 사이에서만 자르고 COMMIT 뒤 양보 · v3.80: 예전 '파일마다 1회' 는 1,200대에서
  *   한 덩어리 554ms~2.3초 멈춤이었다 — 프로파일 확정) · 트랜잭션 안 await 없음 · 쓰기는 직렬(_chain) · 시각 단독 인덱스 · 보존은 날 파일 삭제만(top — 경계 청크 없음: 반증 F3) · 월 파일 삭제 + 경계 청크(toph) ·
  *   집계 함수는 한 문장에 하나도 쓰지 않는다(시간 집계는 upsert 누적 · 조회 집계는 JS).
  * ⚠ 못 읽음은 0 이 아니다: ##TOP 이 missing 이면 그 주기 머리도 적지 않는다(‘표본 없음’) · 권한 없는 I/O 는 io_perm=1 · 값 null(‘—’).
@@ -44,7 +44,7 @@ export const BAND_RAW_MAX_MS = 26 * 3_600_000;
 export const BAND_COMMS = 5;
 export const BAND_MAX_MS = 90 * 86_400_000;
 export const KINDS = Object.freeze(['cpu', 'mem', 'io']);
-/** 조각 트랜잭션 · 양보 시간(ms) — 한 덩어리가 이보다 길게 루프를 잡지 않게(v3.79). */
+/** 조각 트랜잭션 · 양보 시간(ms) — 한 덩어리가 이보다 길게 루프를 잡지 않게(v3.80). */
 export const SLICE_MS = 15;
 let _sliceMs = SLICE_MS;
 /** 시험 전용 — 0 이면 서버마다 한 조각(조각 경계 · 실패 조각 동작을 강제로 본다). null 이면 기본. */
@@ -133,7 +133,7 @@ async function topWriteInner(agent, items) {
   const out = { ok: true, samples: 0, full: 0, procRows: 0, hourlyRows: 0, errors: [] };
   const byDay = new Map(); const byMonth = new Map();
   const pend = new Map();   // 이 묶음 안에서 앞 표본이 기준이 될 예정(같은 서버 여러 주기를 한 번에 적는 경로 — 되채움 · 시험). 확정은 적재 성공 뒤.
-  const yb = createYielder(_sliceMs);   // v3.79: 표본 정리(kindsOf · sameAsBase · hourlyDelta)도 1,200대면 100ms 를 넘는다 — 서버 사이 시간 기준 양보
+  const yb = createYielder(_sliceMs);   // v3.80: 표본 정리(kindsOf · sameAsBase · hourlyDelta)도 1,200대면 100ms 를 넘는다 — 서버 사이 시간 기준 양보
   for (const it of items || []) {
     await yb();
     const key = String(it?.key || '').slice(0, 256); const ts = Math.round(Number(it?.ts));
@@ -162,7 +162,7 @@ async function topWriteInner(agent, items) {
       const insS = db.prepare('INSERT OR IGNORE INTO top_sample (agent,key,ts,base_ts,src,nproc,nrun,nd,cpu_total,dt_s,up_s,cands,io_perm,io_unknown) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
       const insP = db.prepare('INSERT OR IGNORE INTO top_proc (agent,key,ts,kind,rank,pid,starttime,user,comm,val,rss,state,cpu_s,rd,wr,io_perm) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
       // 기준으로 쓸 수 있는 표본 = 이미 확정된 기준 + 이 파일에서 실제로 들어간 전체 표본. 기준이 들어가지 못했으면(같은 ts 무시) 그 ‘같음’ 은 전체로 적는다.
-      //   조각 트랜잭션(v3.79): 조각이 실패하면 runSlicedTxn 이 멈추므로 되돌린 조각의 okBase 항목을 뒤 항목이 쓰는 일은 없다.
+      //   조각 트랜잭션(v3.80): 조각이 실패하면 runSlicedTxn 이 멈추므로 되돌린 조각의 okBase 항목을 뒤 항목이 쓰는 일은 없다.
       const okBase = new Set(list.map((x) => { const b0 = _base.get(x.sk); return b0 ? `${x.sk}|${b0.ts}` : ''; }).filter(Boolean));
       let c = { samples: 0, full: 0, procRows: 0, newBase: [] };
       const r = await runSlicedTxn(db, list, (x) => {
@@ -201,7 +201,7 @@ async function topWriteInner(agent, items) {
         ON CONFLICT(agent,key,hour,comm) DO UPDATE SET cpu_s=cpu_s+excluded.cpu_s, rss_max=NULLIF(MAX(IFNULL(rss_max,-1e308),IFNULL(excluded.rss_max,-1e308)),-1e308), samples=samples+1`);
       const known = db.prepare('SELECT comm FROM top_proc_hourly WHERE agent=? AND key=? AND hour=?');
       // 반증 F4: 그 (서버, 시간)의 comm 집합 — 인메모리가 없으면(재시작 · 새 시간) 파일에 이미 있는 comm 으로 채운다(서버 · 시간당 1회 · PK 앞부분 범위).
-      //   v3.79: 재시작 · 새 시간 첫 주기는 서버마다 이 조회가 한 번씩이다(1,200대) — 서버 사이 시간 기준 양보(쓰기는 이 사슬 하나뿐이라 읽은 집합이 그 사이 바뀌지 않는다).
+      //   v3.80: 재시작 · 새 시간 첫 주기는 서버마다 이 조회가 한 번씩이다(1,200대) — 서버 사이 시간 기준 양보(쓰기는 이 사슬 하나뿐이라 읽은 집합이 그 사이 바뀌지 않는다).
       const sets = new Map();
       const rows = [];
       const ym = createYielder(_sliceMs);

@@ -15,7 +15,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { config } from '../config.js';
 import { atomicWriteFileSync, preserveCorrupt } from '../util/atomicWrite.js';
-import { writeFileQueued, flushQueuedSync } from '../util/queuedWrite.js';   // v3.79 3차: 판정 상태(주기마다)는 대기열 원자 쓰기(스레드 풀) — 규칙 파일은 동기 그대로
+import { writeFileQueued, flushQueuedSync } from '../util/queuedWrite.js';   // v3.80 3차: 판정 상태(주기마다)는 대기열 원자 쓰기(스레드 풀) — 규칙 파일은 동기 그대로
 import { makeLoadError, unreadableNote } from '../util/registryCore.js';
 import { READ_RETRY_MS } from '../util/jsonFileRead.js';
 import { registerStateFile } from '../util/stateFiles.js';

@@ -202,7 +202,7 @@ test('탐침 E01 · E02 · E04~E12: 엑셀 — 랙 13대는 시트 2장 · 13번
 test('탐침 E03: 엑셀 그리기는 랙마다 이벤트 루프에 양보한다', async () => {
   const view = { corp: { name: 'c' }, site: { name: 's' }, room: { name: 'YIELD' }, places: [],
     racks: Array.from({ length: 9 }, (_, i) => ({ id: `r${i}`, name: `R${i}`, heightU: 4, pduA: 0, pduB: 0, totals: { usePct: 0, usedU: 0, devices: 0 } })) };
-  // v3.79 반증 R3: 랙 라우트의 양보는 공용 차례 줄(util/timeSlice.js yieldTurn)이다 — 줄이 깨운 수로 센다(ExcelJS 내부의 setImmediate 는 줄 밖이라 섞이지 않는다).
+  // v3.80 반증 R3: 랙 라우트의 양보는 공용 차례 줄(util/timeSlice.js yieldTurn)이다 — 줄이 깨운 수로 센다(ExcelJS 내부의 setImmediate 는 줄 밖이라 섞이지 않는다).
   const TS = await import(`${S}/util/timeSlice.js`);
   const before = TS._turnStats().wakes;
   await RT.buildRoomXlsx(view);

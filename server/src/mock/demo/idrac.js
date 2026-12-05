@@ -512,7 +512,7 @@ export async function mockIdracDemoTick(snapshot, { now = Date.now() } = {}) {
     _sensorBackfilled = true;
     // 24시간 · 5분 간격 — 서버 상세 센서 탭·스파크라인이 기동 직후부터 그려지게(실장비 폴러는 1분마다 쌓는다).
     // v3.26.0: 시연 규모(789대 × 288시점 ≈ 23만 표본)에서 한 번에 돌면 기동 직후 이벤트 루프가 1초 넘게 멈췄다 — 시점 몇 개마다 양보.
-    // v3.79(2026-12-04 프로파일 — 기동 4.9초 353ms 멈춤): 12시점마다(1,200대면 약 1만 4천 표본) 양보하던 것을 시간 기준으로(시점마다 확인).
+    // v3.80(2026-12-04 프로파일 — 기동 4.9초 353ms 멈춤): 12시점마다(1,200대면 약 1만 4천 표본) 양보하던 것을 시간 기준으로(시점마다 확인).
     const yb = createYielder(15);
     for (let t = now - DAY; t < now - 4 * MIN; t += 5 * MIN) {
       for (const { server, profile } of list) {
@@ -524,7 +524,7 @@ export async function mockIdracDemoTick(snapshot, { now = Date.now() } = {}) {
   }
   let refreshed = 0;
   // v3.26.0: 시연 규모(1,200대)에서는 인벤토리가 30분마다 한꺼번에 낡아 한 틱에 전부 다시 만든다 — 양보(이벤트 루프를 길게 잡지 않게).
-  //   v3.79: 100대마다(개수 기준)는 인벤토리를 다시 만드는 서버가 몰리면 100대 사이가 길었다(기동 6.6초 185ms 실측) — 시간 기준으로.
+  //   v3.80: 100대마다(개수 기준)는 인벤토리를 다시 만드는 서버가 몰리면 100대 사이가 길었다(기동 6.6초 185ms 실측) — 시간 기준으로.
   const yi = createYielder(15);
   for (const { server, profile } of list) {
     await yi();
@@ -550,7 +550,7 @@ export async function mockIdracDemoTick(snapshot, { now = Date.now() } = {}) {
     _metricsBackfill = backfillTrendMetrics(await demoServers(snapshot), { now }).catch((e) => { console.warn(`[mock] iDRAC 추이 백필 실패: ${e?.message || e}`); });
   }
   if (!_powerBackfill) _powerBackfill = backfillPower(list, { now }).catch((e) => { console.warn(`[mock] iDRAC 전력 백필 실패: ${e?.message || e}`); });
-  // v3.79(2026-12-04 프로파일 — 기동 7.2초 241ms 멈춤): 아래 데모 다섯 가지를 예전에는 각자 import().then 으로 띄워 **같은 마이크로태스크 묶음에서**
+  // v3.80(2026-12-04 프로파일 — 기동 7.2초 241ms 멈춤): 아래 데모 다섯 가지를 예전에는 각자 import().then 으로 띄워 **같은 마이크로태스크 묶음에서**
   //   잇달아 돌았다(IP 스캔 시드 · 틱 · 백업 실행 · 게스트 조사 · 문서 — 각자 수십 ms 동기). 한 줄로 세우고 사이마다 루프 한 바퀴를 넘긴다.
   //   앞 줄이 아직 돌고 있으면 이번 틱은 건너뛴다(각 단계는 '파일이 없을 때 한 번' 이거나 틱마다 같은 일이라 다음 틱에 한다). 기다리지 않는다 — 폴 틱을 붙잡지 않게.
   if (!_sideDemoRun) {
@@ -576,7 +576,7 @@ export async function mockIdracDemoTick(snapshot, { now = Date.now() } = {}) {
   return { servers: list.length, inventoryRefreshed: refreshed, demo: true };
 }
 
-let _sideDemoRun = null;   // v3.79: 데모 다섯 가지 한 줄(위 mockIdracDemoTick)
+let _sideDemoRun = null;   // v3.80: 데모 다섯 가지 한 줄(위 mockIdracDemoTick)
 const yieldNow = () => yieldTurn();
 
 let _dcLinked = false;
@@ -673,7 +673,7 @@ export async function backfillTrendMetrics(list, { now = Date.now() } = {}) {
     };
     for (const g of rep.groups || []) { push(g.id, 'inlet', g.inlet); push(g.id, 'exhaust', g.exhaust); push(g.id, 'cpu', g.cpu); }
     push('', 'inlet', rep.totals?.inlet); push('', 'exhaust', rep.totals?.exhaust); push('', 'cpu', rep.totals?.cpu);
-    // v3.79 2차: 쓰기 차례(metrics db.writeTurn — 워커가 WAL 을 다시 시작하는 동안 기다린다) · 해제는 같은 동기 구간에서.
+    // v3.80 2차: 쓰기 차례(metrics db.writeTurn — 워커가 WAL 을 다시 시작하는 동안 기다린다) · 해제는 같은 동기 구간에서.
     if (rows.length) { const done = typeof db.writeTurn === 'function' ? await db.writeTurn() : null; try { db.insertMany(rows, t); } finally { if (done) done(); } rowsN += rows.length; }
     steps += 1;
     // v3.26.0: 시점마다 수천 행 — 서버가 많으면 매 시점 양보(예전 4시점마다는 시연 규모에서 한 번에 1만 행 넘게 붙잡았다).
@@ -690,7 +690,7 @@ export async function backfillPower(list, { now = Date.now() } = {}) {
   if (!isMockMode() || !list.length) return { skipped: 'empty' };
   const { getDb } = await import('../../idrac/db.js');
   const db = await getDb();
-  // v3.79(2026-12-04 프로파일 — 기동 7.1초 590ms 멈춤): 서버마다 시간 롤업 조회(789~1,200대)를 한 덩어리로 돌았다 — 서버 사이 시간 기준 양보.
+  // v3.80(2026-12-04 프로파일 — 기동 7.1초 590ms 멈춤): 서버마다 시간 롤업 조회(789~1,200대)를 한 덩어리로 돌았다 — 서버 사이 시간 기준 양보.
   const need = [];
   const yn = createYielder(15);
   for (const x of list) {
@@ -700,7 +700,7 @@ export async function backfillPower(list, { now = Date.now() } = {}) {
   if (!need.length) return { skipped: 'exists' };
   // v3.26.0: 시점 묶음마다 적재하고 양보한다 — 시연 규모(789대 × 456시점 ≈ 36만 표본)를 한 트랜잭션으로 넣으면 기동 직후 수 초 멈췄다.
   let total = 0; let batch = [];
-  // v3.79 2차: 쓰기 차례를 기다리는 비동기판(idrac/db.js insertManyAsync) 먼저.
+  // v3.80 2차: 쓰기 차례를 기다리는 비동기판(idrac/db.js insertManyAsync) 먼저.
   const flush = async () => { if (batch.length) { const b = batch; batch = []; if (db.insertManyAsync) await db.insertManyAsync(b); else db.insertMany(b); total += b.length; } };
   try {
     for (const t of backfillTimes(now, { recentStepMs: 10 * MIN })) {

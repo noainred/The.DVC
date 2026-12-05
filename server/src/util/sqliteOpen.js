@@ -92,7 +92,7 @@ export function openSqlite(db, opts = {}) {
     chmodDbFiles(loc);
   }
   try { applyStdPragmas(db, opts); } catch (e) { try { db.close(); } catch { /* */ } throw e; }
-  // v3.79: 오래 사는 DB 파일은 WAL 체크포인트(fsync)를 워커 스레드로(util/walCheckpointer.js 머리말 — 대량 쓰기 뒤 COMMIT 이 디스크를 1초 넘게 기다렸다).
+  // v3.80: 오래 사는 DB 파일은 WAL 체크포인트(fsync)를 워커 스레드로(util/walCheckpointer.js 머리말 — 대량 쓰기 뒤 COMMIT 이 디스크를 1초 넘게 기다렸다).
   //   ⚠ 수명 중 지우거나 다시 만드는 파일(기간 파일 등)에는 켜지 말 것(같은 머리말 ⚠).
   if (opts.walWorker === true && opts.wal !== false) {
     let loc = null;

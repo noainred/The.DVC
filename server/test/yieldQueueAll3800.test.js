@@ -1,13 +1,13 @@
 import './_isolateConfig.js';
 /**
- * v3.79 반증 3회차(R3) 회귀 시험 — 공용 차례 줄을 **모든 양보**로 넓힌다.
+ * v3.80 반증 3회차(R3) 회귀 시험 — 공용 차례 줄을 **모든 양보**로 넓힌다.
  *   R3-1 줄은 createYielder · drainGeneratorSliced 만 세웠다 — 직접 `new Promise((r) => setImmediate(r))` 양보(92곳)와 nextLoopTurn 은 줄 밖에서
  *        매 바퀴 깨어나, 줄에 선 작업(요청 포함)의 몫이 줄 밖 작업 수만큼 줄었다(반증 손계산 K=7 · R=2 → 요청 소요 약 2배). 이제 전부 yieldTurn(같은 줄).
  *   R3-3 펌프 표지가 한 번 굳으면(건 setImmediate 가 끝내 돌지 않음 — 가짜 타이머) 모든 양보가 멈췄다 → 펌프 세대 + 오래 걸린 펌프 다시 걸기.
  *   R3-2 SAN 데모 배치 — 늦게 끝난 옛 스냅샷 배치가 새 캐시를 덮었다 → 세대.
  *   L-1  로그 주기의 알림 입력 — 겹친 두 주기가 전역 Map 을 바꿔치기 · 지웠다 → 지역 Map + 마지막에 시작한 주기만 싣는다.
  *   L-2  ISL 단서 — 양보 뒤 중단 재확인 · L-3 데모 다중 계열 — 양보 뒤 취소 확인.
- * 바퀴 세기는 yieldFair3790 과 같다(스스로 다시 거는 setImmediate — 한 check 단계에 한 번).
+ * 바퀴 세기는 yieldFair3800 과 같다(스스로 다시 거는 setImmediate — 한 check 단계에 한 번).
  */
 import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';

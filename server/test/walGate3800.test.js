@@ -1,6 +1,6 @@
 import './_isolateConfig.js';
 /**
- * v3.79 2차 — 쓰기 차례(util/walCheckpointer.js walWriteTurn) 배선과 반증 F1~F6 회귀 고정(2026-12-04 재측정: 기동 31초 WAL 헤더 fsync 197~252ms ·
+ * v3.80 2차 — 쓰기 차례(util/walCheckpointer.js walWriteTurn) 배선과 반증 F1~F6 회귀 고정(2026-12-04 재측정: 기동 31초 WAL 헤더 fsync 197~252ms ·
  * 데모 74초 CVP 저장 조각 160~208ms).
  *   ① runSlicedTxn — 대수 상한(maxItems) · 조각마다 차례를 얻고 COMMIT/ROLLBACK 뒤 같은 동기 구간에서 놓는다(실패해도)
  *   ② chunkedDelete — 조각마다 차례 · 던져도 놓는다 · 조각 시간은 차례를 얻은 뒤부터
@@ -225,6 +225,17 @@ test('⑥ 원자적 비동기 쓰기 — 조각 배열 · .atmp- 표지 · 다�
   assert.equal(A.sweepStaleAsyncTmp(f), 1);
   assert.deepEqual(fs.readdirSync(d).filter((x) => x.startsWith('.')).sort(), [foreign, mine, syncTmp].sort());
   assert.equal(A.sweepStaleAsyncTmp(path.join(DIR, 'no-such-dir', 'x.json')), 0, '디렉터리가 없으면 0');
+  // 같은 pid 라도 이 프로세스 시작 전에 쓰인 것은 앞 프로세스의 것(컨테이너 — PID 가 기동마다 같다)이라 치운다 · 시작 뒤 것은 둔다
+  const startMs = Date.now() - process.uptime() * 1000;
+  const oldMine = `.snap.json.atmp-${process.pid}-3-t0-3`;
+  fs.writeFileSync(path.join(d, oldMine), 'partial');
+  const back = new Date(startMs - 60_000); fs.utimesSync(path.join(d, oldMine), back, back);
+  const edge = `.snap.json.atmp-${process.pid}-4-t0-4`;   // 시작 직전 1초 — 여유(2초) 안이라 둔다
+  fs.writeFileSync(path.join(d, edge), 'partial');
+  const near = new Date(startMs - 1000); fs.utimesSync(path.join(d, edge), near, near);
+  assert.equal(A.sweepStaleAsyncTmp(f), 1);
+  assert.deepEqual(fs.readdirSync(d).filter((x) => x.startsWith('.')).sort(), [edge, foreign, mine, syncTmp].sort());
+  fs.unlinkSync(path.join(d, edge));
 
   // SAN 스냅샷 저장소는 처음 읽을 때 한 번 치운다
   const { config } = await import('../src/config.js');

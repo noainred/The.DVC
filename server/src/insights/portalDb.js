@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { config, clampIntervalMs } from '../config.js';
 import { atomicWriteFileSync, preserveCorrupt, safeLoadText } from '../util/atomicWrite.js';
-import { writeFileQueued, flushQueuedSync } from '../util/queuedWrite.js';   // v3.79 3차: 10분 표본 저장은 대기열 원자 쓰기(스레드 풀)
+import { writeFileQueued, flushQueuedSync } from '../util/queuedWrite.js';   // v3.80 3차: 10분 표본 저장은 대기열 원자 쓰기(스레드 풀)
 import { registerStateFile } from '../util/stateFiles.js';
 import { dayIndex } from '../util/dayKey.js';
 import { linregSlope } from '../util/linreg.js';
@@ -456,7 +456,7 @@ function loadHistory(now = Date.now()) {
 
 function saveHistory() {
   const pack = (map) => Object.fromEntries([...map].map(([p, arr]) => [p, arr.map((x) => [x.at, x.bytes])]));
-  // v3.79 3차: 대기열 원자 쓰기(스레드 풀 — 주 스레드가 fsync 를 기다리지 않는다) · 읽기는 메모리(HISTORY · DAILY)가 진실 · 실패는 대기열이 10분에 한 번 경고하고 다음 표본 · 종료 flush 가 다시 쓴다
+  // v3.80 3차: 대기열 원자 쓰기(스레드 풀 — 주 스레드가 fsync 를 기다리지 않는다) · 읽기는 메모리(HISTORY · DAILY)가 진실 · 실패는 대기열이 10분에 한 번 경고하고 다음 표본 · 종료 flush 가 다시 쓴다
   writeFileQueued(historyFile(), JSON.stringify({ v: 1, recent: pack(HISTORY), daily: pack(DAILY) }), { tag: 'portal-db-size' });
 }
 

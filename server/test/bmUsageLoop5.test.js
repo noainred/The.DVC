@@ -230,7 +230,7 @@ test('I1 — 작업 로그는 간격 묶음 쓰기: 서로 다른 틱의 기록 
   const { createActivityLog, ACTIVITY_WRITE_GAP_MS } = await import('../src/util/activityLog.js');
   const { runExitFlush } = await import('../src/util/exitFlush.js');
   const log = createActivityLog({ fileName: 'loop5-activity.json', numFields: ['cpuPct'] });
-  // v3.79 3차: 쓰기는 대기열 원자 쓰기(rename 은 스레드 풀) — '쓰기를 시작한 횟수'로 센다 · 파일은 줄이 빈 뒤 본다
+  // v3.80 3차: 쓰기는 대기열 원자 쓰기(rename 은 스레드 풀) — '쓰기를 시작한 횟수'로 센다 · 파일은 줄이 빈 뒤 본다
   const base = log._writeCountForTest(); const counter = { get n() { return log._writeCountForTest() - base; } };
   const idle = async () => (await import('../src/util/queuedWrite.js')).queuedIdle();
   try {

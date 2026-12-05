@@ -1,6 +1,6 @@
 import './_isolateConfig.js';
 /**
- * v3.79 3차 — 주기 상태 파일의 대기열 원자 쓰기(util/queuedWrite.js) 회귀 고정(2026-12-04 주 스레드 fsync 전수 측정: 상태 파일 동기 쓰기 205~699ms 멈춤).
+ * v3.80 3차 — 주기 상태 파일의 대기열 원자 쓰기(util/queuedWrite.js) 회귀 고정(2026-12-04 주 스레드 fsync 전수 측정: 상태 파일 동기 쓰기 205~699ms 멈춤).
  *   ① 주 스레드는 기다리지 않는다 · 잦은 저장은 마지막 본문만(중간은 건너뛴다) · 내용은 마지막 본문
  *   ② 동기 쓰기(writeFileNowSync)가 대기 · 진행 중 쓰기를 무른다 — 옛 본문이 새 본문을 덮지 않는다 · 임시 파일을 남기지 않는다
  *   ③ flushQueuedSync — 대기 본문을 지금 동기로 · 종료 flush 뒤 저장은 동기
@@ -10,6 +10,11 @@ import './_isolateConfig.js';
  *      들지 않는다(들면 종료 flush 가 새 본문을 옛 본문으로 덮는다 — 변이 no-superseded-guard 가 살아남아 추가)
  *   ⑦ onResult — 디스크에 닿은 본문은 null · 실패는 오류 · 건너뛴 본문 · 무른 본문은 알리지 않는다 · 종료 flush 뒤 저장도 알린다(던지지 않는다)
  *   ⑧ writeFileDurable — 풀릴 때 디스크에 그 본문(또는 뒤 본문)이 있다 · 실패는 거절(뒤 본문이 있으면 그 결과) · 동기 쓰기 · flush 가 풀어 준다 · 종료 뒤는 동기
+ *   ⑨ 반증 F1(재현) — 진행 중 쓰기를 동기 쓰기가 무른 직후 종료 flush 가 돌아도 옛 본문이 새 본문을 덮지 않는다(진행 중 본문도 무른다)
+ *   ⑩ 종료 flush 는 진행 중(아직 rename 전) 본문도 동기로 쓴다(반증 변이 'flush 가 s.cur 를 보지 않음' 이 살아남아 추가)
+ *   ⑪ 조각 배열 본문(반증 F3) — 대기열 · 종료 flush · 동기 쓰기 모두 이어 붙인 내용
+ *   ⑫ keepOnFail:false 는 실패 본문을 들지 않는다(반증 F5) · 기본은 든다 / 동기 쓰기가 실패해도 그 본문을 들고 있다가 다음 flush 가 쓴다(반증 F6)
+ *   ⑬ 스레드 풀 쓰기는 프로세스 전체에서 한 번에 하나(여러 파일이 동시에 와도)
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -88,7 +93,7 @@ test('④ 실패는 던지지 않는다 · 실패 본문은 종료 flush 가 다
     assert.equal(Q.flushQueuedSync(f), 0, '동기 재시도도 실패(던지지 않는다)');
     assert.ok(seen.some((m) => /d\.json 종료 저장 실패/.test(m)));
   } finally { console.warn = warn; }
-  for (const bad of [undefined, null, { a: 1 }, ['x']]) {
+  for (const bad of [undefined, null, { a: 1 }, [1], ['x', { a: 1 }]]) {   // 조각 배열은 받지만(⑪) 조각이 문자열 · Buffer 가 아니면 던진다
     assert.throws(() => Q.writeFileQueued(path.join(DIR, 'e.json'), bad), (e) => e.code === 'ERR_INVALID_ARG_TYPE', String(bad));
   }
   assert.equal(fs.existsSync(path.join(DIR, 'e.json')), false, '원본을 0바이트로 대신하지 않는다');
@@ -210,4 +215,113 @@ test('⑧ writeFileDurable — 풀리면 디스크에 있다 · 실패는 거절
   Q._markExitingForTest();
   try { const p = Q.writeFileDurable(f, '{"z":9}'); assert.equal(fs.readFileSync(f, 'utf8'), '{"z":9}'); await p; }
   finally { Q._resetQueuedWriteForTest(); }
+});
+
+// 비동기 rename 을 늦춰 '진행 중' 을 만든다(rename 전 — 임시 파일은 있다)
+function slowRename(ms) {
+  const real = fs.promises.rename;
+  fs.promises.rename = async (...a) => { await new Promise((r) => setTimeout(r, ms)); return real.apply(fs.promises, a); };
+  return () => { fs.promises.rename = real; };
+}
+const waitFor = async (pred, maxMs = 3000) => { const t0 = Date.now(); while (!pred()) { if (Date.now() - t0 > maxMs) return false; await new Promise((r) => setTimeout(r, 2)); } return true; };
+
+test('⑨ 반증 F1 — 진행 중 쓰기를 무른 직후 종료 flush 가 돌아도 새 본문이 남는다', async () => {
+  Q._resetQueuedWriteForTest();
+  const f = path.join(DIR, 'f1.json');
+  const undo = slowRename(60);
+  try {
+    Q.writeFileQueued(f, '{"old":1}', { tag: 'q9' });
+    assert.ok(await waitFor(() => leftovers('f1.json').length > 0), '전제: 진행 중(임시 파일 있음)');
+    Q.writeFileNowSync(f, '{"new":1}');
+    assert.equal(Q.queuedData(f), undefined, '무른 진행 중 본문은 대기 본문이 아니다');
+    assert.equal(Q.flushQueuedSync(f), 0, '쓸 것이 없다(옛 진행 중 본문을 고르지 않는다)');
+    assert.equal(fs.readFileSync(f, 'utf8'), '{"new":1}');
+    assert.equal(await Q.queuedIdle(), true);
+    assert.equal(fs.readFileSync(f, 'utf8'), '{"new":1}', '늦게 끝난 스레드 풀 쓰기도 덮지 않는다');
+  } finally { undo(); }
+});
+
+test('⑩ 종료 flush 는 진행 중(rename 전) 본문도 동기로 쓴다', async () => {
+  Q._resetQueuedWriteForTest();
+  const f = path.join(DIR, 'f10.json');
+  const undo = slowRename(60);
+  try {
+    Q.writeFileQueued(f, '{"inflight":1}', { tag: 'q10' });
+    assert.ok(await waitFor(() => leftovers('f10.json').length > 0), '전제: 진행 중');
+    assert.equal(fs.existsSync(f), false, '전제: 아직 rename 전');
+    assert.equal(Q.queuedData(f), '{"inflight":1}');
+    assert.equal(Q.flushQueuedSync(f), 1);
+    assert.equal(fs.readFileSync(f, 'utf8'), '{"inflight":1}', '프로세스가 곧 끝나도 진행 중 본문이 디스크에 있다');
+    assert.equal(await Q.queuedIdle(), true);
+    assert.deepEqual(leftovers('f10.json'), [], '임시 파일 없음');
+  } finally { undo(); }
+});
+
+test('⑪ 조각 배열 본문 — 대기열 · 종료 flush · 동기 쓰기 모두 이어 붙인 내용', async () => {
+  Q._resetQueuedWriteForTest();
+  const f = path.join(DIR, 'parts.json');
+  Q.writeFileQueued(f, [Buffer.from('{"a":'), '1', Buffer.from(',"한":"글"}')], { tag: 'q11' });
+  assert.equal(await Q.queuedIdle(), true);
+  assert.deepEqual(JSON.parse(fs.readFileSync(f, 'utf8')), { a: 1, 한: '글' });
+  const undo = slowRename(60);
+  try {
+    Q.writeFileQueued(f, ['{"b":', Buffer.from('2}')], { tag: 'q11' });
+    assert.ok(await waitFor(() => leftovers('parts.json').length > 0));
+    assert.equal(Q.flushQueuedSync(f), 1);
+    assert.equal(fs.readFileSync(f, 'utf8'), '{"b":2}', '동기 flush 는 조각을 이어 붙여 쓴다');
+  } finally { undo(); }
+  Q.writeFileNowSync(f, [new Uint8Array([0x7b, 0x7d])]);
+  assert.equal(fs.readFileSync(f, 'utf8'), '{}', '동기 쓰기도 조각 배열(TypedArray 조각 포함)');
+  assert.equal(await Q.queuedIdle(), true);
+});
+
+test('⑫ keepOnFail · 동기 쓰기 실패 본문 보존(반증 F5 · F6)', async () => {
+  Q._resetQueuedWriteForTest();
+  const warn = console.warn; console.warn = () => {};
+  const realOpen = fs.promises.open; let failNext = 0;
+  fs.promises.open = async (p2, ...rest) => { if (failNext > 0 && String(p2).includes('.atmp-')) { failNext--; throw Object.assign(new Error('EIO 흉내'), { code: 'EIO' }); } return realOpen.call(fs.promises, p2, ...rest); };
+  try {
+    const keep = path.join(DIR, 'keep.json'); const drop = path.join(DIR, 'drop.json');
+    failNext = 1; await assert.rejects(Q.writeFileDurable(keep, '{"k":1}', { tag: 'q12' }));
+    assert.equal(Q.queuedData(keep), '{"k":1}', '기본 — 실패 본문을 든다');
+    failNext = 1; await assert.rejects(Q.writeFileDurable(drop, '{"d":1}', { tag: 'q12', keepOnFail: false }));
+    assert.equal(Q.queuedData(drop), undefined, 'keepOnFail:false — 들지 않는다(지난 결과 유지)');
+    assert.equal(Q.flushQueuedSync(drop), 0);
+    assert.equal(fs.existsSync(drop), false, '종료 flush 가 버린 본문을 쓰지 않는다');
+    assert.equal(Q.flushQueuedSync(keep), 1);
+    assert.equal(fs.readFileSync(keep, 'utf8'), '{"k":1}');
+  } finally { fs.promises.open = realOpen; console.warn = warn; }
+  // 동기 쓰기 실패 — 그 본문을 들고 있다가 다음 flush 가 쓴다(대기 본문을 무른 뒤 실패해도 마지막 상태를 잃지 않는다)
+  const g = path.join(DIR, 'nowfail.json');
+  Q.writeFileQueued(g, '{"q":1}', { tag: 'q12' });
+  const realOpenSync = fs.openSync; let failSync = true;
+  fs.openSync = function (p2, ...rest) { if (failSync && String(p2).includes('.nowfail.json.tmp-')) { failSync = false; throw Object.assign(new Error('EIO 흉내'), { code: 'EIO' }); } return realOpenSync.call(fs, p2, ...rest); };
+  try { assert.throws(() => Q.writeFileNowSync(g, '{"now":2}'), /EIO/); } finally { fs.openSync = realOpenSync; }
+  assert.equal(failSync, false, '전제: 동기 쓰기를 실제로 실패시켰다');
+  assert.equal(Q.queuedData(g), '{"now":2}', '실패한 동기 본문(가장 새것)을 든다');
+  assert.equal(Q.flushQueuedSync(g), 1);
+  assert.equal(fs.readFileSync(g, 'utf8'), '{"now":2}');
+  assert.equal(await Q.queuedIdle(), true);
+  assert.equal(fs.readFileSync(g, 'utf8'), '{"now":2}', '무른 대기 본문이 뒤에 덮지 않는다');
+});
+
+test('⑬ 스레드 풀 쓰기는 프로세스 전체에서 한 번에 하나', async () => {
+  Q._resetQueuedWriteForTest();
+  const realOpen = fs.promises.open; let open = 0; let maxOpen = 0;
+  fs.promises.open = async (p2, ...rest) => {
+    if (!String(p2).includes('.atmp-')) return realOpen.call(fs.promises, p2, ...rest);
+    open++; maxOpen = Math.max(maxOpen, open);
+    const fh = await realOpen.call(fs.promises, p2, ...rest);
+    await new Promise((r) => setTimeout(r, 15));
+    const close0 = fh.close.bind(fh); fh.close = async () => { open--; return close0(); };
+    return fh;
+  };
+  try {
+    for (let i = 0; i < 6; i++) Q.writeFileQueued(path.join(DIR, `io${i}.json`), `{"i":${i}}`, { tag: 'q13' });
+    assert.equal(Q._ioStateForTest().slots, 1);
+    assert.equal(await Q.queuedIdle(), true);
+  } finally { fs.promises.open = realOpen; }
+  assert.equal(maxOpen, 1, `동시에 연 임시 파일 수(${maxOpen})`);
+  for (let i = 0; i < 6; i++) assert.equal(fs.readFileSync(path.join(DIR, `io${i}.json`), 'utf8'), `{"i":${i}}`);
+  assert.deepEqual(Q._ioStateForTest(), { busy: 0, waiting: 0, slots: 1 }, '자리를 모두 돌려준다');
 });

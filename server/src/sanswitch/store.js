@@ -29,7 +29,7 @@ function load() {
   return _map;
 }
 /*
- * v3.79(2026-12-04 멈춤 프로파일 — 데모 162대 · 디렉터 512포트로 이 파일이 13.7MB): 첫 load() 의 동기 읽기 44ms + 파싱 74ms 가
+ * v3.80(2026-12-04 멈춤 프로파일 — 데모 162대 · 디렉터 512포트로 이 파일이 13.7MB): 첫 load() 의 동기 읽기 44ms + 파싱 74ms 가
  *   파트 장애 첫 점검(기동 22초) 안에서 일어났다. 폴러가 시작할 때 **비동기로 미리 읽어** 둔다(읽기는 스레드 풀 · 파싱만 주 스레드).
  *   그 사이 누가 load() 를 먼저 불렀으면(맵이 이미 있으면) 덮지 않는다 — 그 맵에 put 이 들어갔을 수 있다.
  */
@@ -88,7 +88,7 @@ function armFlush() {
  */
 export function flushSnapshotsNow() {
   if (_flushTimer) { clearTimeout(_flushTimer); _flushTimer = null; }
-  // v3.79: 비동기 쓰기가 진행 중이면(dirty 를 이미 가져갔다) 그것을 무르고 지금 쓴다 — 아직 파일에 닿지 않은 변경이다.
+  // v3.80: 비동기 쓰기가 진행 중이면(dirty 를 이미 가져갔다) 그것을 무르고 지금 쓴다 — 아직 파일에 닿지 않은 변경이다.
   if (!_dirty && !_asyncRun) return { ok: true, wrote: false };
   _dirty = true;   // 진행 중인 비동기분도 여기서 다시 맡는다 — 이 쓰기가 실패하면 대기분으로 남아야 한다
   try {
@@ -104,7 +104,7 @@ export function flushSnapshotsNow() {
   }
 }
 /**
- * v3.79: 주기 끝 · 묶음 끝 · 안전 상한 타이머는 이것으로 쓴다 — 장비 단위로 직렬화하며 sliceMs 마다 양보하고, 파일 쓰기는 비동기 원자 쓰기다.
+ * v3.80: 주기 끝 · 묶음 끝 · 안전 상한 타이머는 이것으로 쓴다 — 장비 단위로 직렬화하며 sliceMs 마다 양보하고, 파일 쓰기는 비동기 원자 쓰기다.
  *   예전 동기 flush 는 13.7MB 를 한 번에 JSON.stringify(70ms) + 동기 쓰기 · fsync 했다(데모 52.6초 멈춤 — writeFile 표본 82).
  *   파일 형식은 그대로다(`{ deviceId: snapshot, ... }`). 직렬화 중 put 이 오면 dirty 가 다시 서서 끝난 뒤 한 번 더 쓴다.
  *   진행 중에 또 부르면 그 쓰기를 기다린 뒤 한 번 더(바뀐 것이 있을 때만). 삭제 · 종료는 동기 flush 그대로(writeFile 이 세대를 올려 이 쓰기를 무른다).
@@ -152,7 +152,7 @@ export function snapshotStoreStatus() { return { pending: _dirty || !!_asyncRun,
 
 registerExitFlush('sanswitch-latest', () => {
   if (_flushTimer) { clearTimeout(_flushTimer); _flushTimer = null; }
-  if (_dirty || _asyncRun) { writeFile(); _dirty = false; }   // v3.79: 진행 중인 비동기 쓰기도 아직 파일에 닿지 않은 변경이다
+  if (_dirty || _asyncRun) { writeFile(); _dirty = false; }   // v3.80: 진행 중인 비동기 쓰기도 아직 파일에 닿지 않은 변경이다
 });
 export function putSnapshot(snap) { load().set(snap.deviceId, snap); _dirty = true; armFlush(); }
 export function localSnapshots() { return [...load().values()]; }

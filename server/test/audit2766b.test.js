@@ -20,7 +20,7 @@ const DAY = 24 * H;
 const T0 = Math.floor(Date.now() / H) * H;   // 정시 경계로 고정(규칙)
 const CURSOR = path.join(TMP, 'vcenter-logs-cursor.json');
 const P = await import('../src/logs/poller.js');
-// v3.79 3차: 커서 파일은 대기열 원자 쓰기(스레드 풀) — 파일을 읽거나 손대기 전에 줄이 빌 때까지 기다린다(디스크에 실제로 닿은 본문을 본다).
+// v3.80 3차: 커서 파일은 대기열 원자 쓰기(스레드 풀) — 파일을 읽거나 손대기 전에 줄이 빌 때까지 기다린다(디스크에 실제로 닿은 본문을 본다).
 const { queuedIdle } = await import('../src/util/queuedWrite.js');
 const { saveLogSettings } = await import('../src/logs/settings.js');
 const { getLogsDb, resetLogsDb } = await import('../src/logs/db.js');

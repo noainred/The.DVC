@@ -50,7 +50,7 @@ import { runBmUsageAlerts, alertStateInfo } from './notify.js';
 import { isMockMode } from '../mock/demo/flags.js'; // v2.708: 데모(mock)는 장비에 접속하지 않고 합성 행
 import { poolSettled } from '../util/pool.js'; // v2.579: 동시성 풀 단일 소스
 import { numOrNull } from '../util/numOrNull.js';
-import { createYielder, nextLoopTurn } from '../util/timeSlice.js'; // 점검 반복 5회차 D4 — 대상 전수 정비 창 판정 사이 양보 · v3.79 주기 끝 단계 사이 루프 한 바퀴
+import { createYielder, nextLoopTurn } from '../util/timeSlice.js'; // 점검 반복 5회차 D4 — 대상 전수 정비 창 판정 사이 양보 · v3.80 주기 끝 단계 사이 루프 한 바퀴
 import { capStr } from '../util/capStr.js'; // v2.744(RV2744F-WEB-03): 상주 상세 문자열 평탄화
 import { idracAuthStopFor as mainIdracAuthStopFor, releaseIdracAuthStop } from '../idrac/poller.js'; // v2.590: 같은 iDRAC 계정을 쓰는 주 폴러의 인증 실패 정지
 import { withSlot, configureSlots, slotPeakReset } from './slots.js'; // v2.929(5단계): 전역 동시성 풀 — 집중 수집과 슬롯을 나눠 쓴다 · 6단계: 주기 최대 사용(수집 건강)
@@ -1146,7 +1146,7 @@ export async function pollBmUsageOnce({ trigger = 'auto', demoOnly = false } = {
     let cycleOps = null;
     try { cycleOps = await (await import('./cycleOps.js')).prepareCycleOps(results.filter((r) => r?.ok && r.built), { agent: agentName, rules: rulesNow || {}, now: Date.now() }); }
     catch (e) { cycleOps = { items: [], error: String(e?.message || e).slice(0, 200) }; }
-    // v3.79(2026-12-04 프로파일 — 데모 94.4초 233ms 멈춤): 주기 끝 단계(사실 비교 · 적재 · 변경 · Top-N · 로그 · 알림 · 건강)는 각자 동기 덩어리이고
+    // v3.80(2026-12-04 프로파일 — 데모 94.4초 233ms 멈춤): 주기 끝 단계(사실 비교 · 적재 · 변경 · Top-N · 로그 · 알림 · 건강)는 각자 동기 덩어리이고
     //   사이의 await 는 이미 끝난 프라미스라 매크로태스크 경계가 없었다 — 여러 단계가 한 덩어리로 이어졌다. 단계 사이마다 루프 한 바퀴를 넘긴다.
     await nextLoopTurn();
     // ⚠ `_perIf`·`_perFc` 는 화면 상세용 내부 배열이다 — DB 적재 경로로 넘기지 않는다(오염 방지).

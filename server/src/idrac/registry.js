@@ -113,13 +113,13 @@ export function isIdracPollTarget(s) {
 // 결정(78 남긴 것 ①): parse 실패(형식 · 복호 포함 — 예전 try 블록과 같은 범위)만 손상이다.
 const parseServers = (text) => { const parsed = JSON.parse(text); return openSecretsDeep(Array.isArray(parsed?.servers) ? parsed.servers : []); }; // 캐시는 평문 보관(v2.296) — 소비 코드 무변경
 const WHAT = 'iDRAC 등록부(idrac.json)';
-/** 캐시는 깊게 얼린다(v3.79) — 읽기 전용 공유본(loadRegistryShared)을 받은 쪽이 고치면 조용히 캐시를 더럽히지 않고 그 자리에서 던진다. */
+/** 캐시는 깊게 얼린다(v3.80) — 읽기 전용 공유본(loadRegistryShared)을 받은 쪽이 고치면 조용히 캐시를 더럽히지 않고 그 자리에서 던진다. */
 function deepFreeze(v) {
   if (v && typeof v === 'object' && !Object.isFrozen(v)) { Object.freeze(v); for (const k of Object.keys(v)) deepFreeze(v[k]); }
   return v;
 }
 /**
- * 읽기 전용 공유본(v3.79 — 2026-12-04 멈춤 프로파일 기동 94~96초: bmusage 주기 시작 · 전력 합계가 부를 때마다 등록부 전체를 structuredClone 했다 —
+ * 읽기 전용 공유본(v3.80 — 2026-12-04 멈춤 프로파일 기동 94~96초: bmusage 주기 시작 · 전력 합계가 부를 때마다 등록부 전체를 structuredClone 했다 —
  *   데모 등록부 한 번 약 20~35ms · 한 주기에 여러 번). **고치지 않는 호출부만** 쓴다(깊게 얼린 캐시 그대로 — 고치면 TypeError). 고칠 호출부는 loadRegistry(복사본).
  *   못 읽음 · 파일 없음 판정은 loadRegistry 와 같다(같은 코어).
  */

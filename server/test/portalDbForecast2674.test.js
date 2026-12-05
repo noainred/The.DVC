@@ -61,7 +61,7 @@ test('③ 표본은 파일에 남는다 — 기록 후 다시 읽어도 이어�
   m.recordDbSizeSample(t0);
   fs.writeFileSync(DB, Buffer.alloc(4096));
   m.recordDbSizeSample(t0 + 2 * 3_600_000);
-  assert.equal(await (await import('../src/util/queuedWrite.js')).queuedIdle(), true);   // v3.79 3차: 표본 저장은 대기열 원자 쓰기(스레드 풀) — 줄이 빈 뒤 파일을 본다
+  assert.equal(await (await import('../src/util/queuedWrite.js')).queuedIdle(), true);   // v3.80 3차: 표본 저장은 대기열 원자 쓰기(스레드 풀) — 줄이 빈 뒤 파일을 본다
   assert.ok(fs.existsSync(HIST));
   m._resetDbSizeHistoryForTest();   // 메모리를 비운다(= 재시작)
   const t = rowOf(m.portalDbReport()).trend;

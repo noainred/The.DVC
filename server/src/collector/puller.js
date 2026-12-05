@@ -179,7 +179,7 @@ async function pullOne(c, { retries = 2, signal = null } = {}) {
     if (prevTs != null && sTs <= prevTs) { dupSkipped++; continue; }
     samples.push({ serverId, watts, ts: sTs });
   }
-  // v3.79 2차: 쓰기 차례를 기다리는 비동기판 먼저(idrac/db.js insertManyAsync).
+  // v3.80 2차: 쓰기 차례를 기다리는 비동기판 먼저(idrac/db.js insertManyAsync).
   try { if (db.insertManyAsync) await db.insertManyAsync(samples); else if (db.insertMany) db.insertMany(samples); else for (const sm of samples) db.insert(sm.serverId, sm.watts, sm.ts); }
   catch (e) { console.warn(`[collector] ${c.id} 원격 전력 적재 실패:`, e.message); }
   // 서버 분석용 인벤토리 병합: 엣지가 보낸 서버 목록(자격증명 없음)을 그 수집기 것으로 교체

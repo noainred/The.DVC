@@ -1,5 +1,5 @@
 /**
- * util/walCheckpointerWorker.js — WAL 체크포인트 워커 스레드 본체(v3.79 · 주 스레드 쪽은 walCheckpointer.js — 그 머리말이 규약이다).
+ * util/walCheckpointerWorker.js — WAL 체크포인트 워커 스레드 본체(v3.80 · 주 스레드 쪽은 walCheckpointer.js — 그 머리말이 규약이다).
  *
  * 등록된 DB 파일마다 연결 하나를 열어 두고, WAL 이 바뀐 파일만 CKPT_GAP_MS 간격으로 `PRAGMA wal_checkpoint(PASSIVE)` 를 한다.
  * PASSIVE 는 쓰기 잠금을 잡지 않는다 — 주 스레드의 쓰기 · 읽기를 기다리게 하지 않는다(RESTART · TRUNCATE 는 쓰기 잠금을 잡아 주 스레드의

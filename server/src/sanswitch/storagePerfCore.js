@@ -147,7 +147,7 @@ export async function aliasLookupFor(ctx) {
   let aliasOf = aliasMemoGet(memoKey);
   if (!aliasOf) {
     aliasOf = new Map();
-    // v3.79(2026-12-04 프로파일 확정 — 목록 조립 한 번 359ms 멈춤): 별칭만 쓰는데 buildFabrics 로 역할 분류(두 색칠)까지 돌렸고, 데모처럼 스냅샷 시각이
+    // v3.80(2026-12-04 프로파일 확정 — 목록 조립 한 번 359ms 멈춤): 별칭만 쓰는데 buildFabrics 로 역할 분류(두 색칠)까지 돌렸고, 데모처럼 스냅샷 시각이
     //   매번 바뀌면 위 기억이 맞지 않아 매번 전 스위치를 한 덩어리로 해석했다. 이제 스냅샷마다 별칭만(aliasOfSnap — 같은 해석 코어) · (장비, 수집 시각)별 기억 ·
     //   스위치 사이 시간 기준 양보. 합치는 순서(먼저 나온 별칭)는 예전과 같다(picked 순서).
     const y = createYielder(15);

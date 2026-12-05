@@ -13,7 +13,7 @@
 import path from 'node:path';
 import { config } from './config.js';
 import { atomicWriteFileSync, preserveCorrupt, safeLoadText } from './util/atomicWrite.js';
-import { writeFileQueued, writeFileNowSync } from './util/queuedWrite.js';   // v3.79 3차: 경보 상태(비밀 없음)의 3초 디바운스 쓰기는 대기열(스레드 풀) — 설정(alerts.json · 봉인 비밀)은 동기 그대로
+import { writeFileQueued, writeFileNowSync } from './util/queuedWrite.js';   // v3.80 3차: 경보 상태(비밀 없음)의 3초 디바운스 쓰기는 대기열(스레드 풀) — 설정(alerts.json · 봉인 비밀)은 동기 그대로
 import { makeJsonFileReader, readJsonFile } from './util/jsonFileRead.js';   // 103회차 F12: 읽기 오류 ≠ 손상
 import { store, SITE_STALE_MS, hostCapacityKnown } from './store.js';
 import { logAudit } from './audit.js';

@@ -27,7 +27,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../config.js';
 import { preserveCorrupt } from '../util/atomicWrite.js';
-import { writeFileQueued, writeFileNowSync, flushQueuedSync } from '../util/queuedWrite.js';   // v3.79 3차: 주기 쓰기는 대기열 원자 쓰기(스레드 풀) — 종료 flush 만 동기
+import { writeFileQueued, writeFileNowSync, flushQueuedSync } from '../util/queuedWrite.js';   // v3.80 3차: 주기 쓰기는 대기열 원자 쓰기(스레드 풀) — 종료 flush 만 동기
 import { registerStateFile } from '../util/stateFiles.js';
 import { registerExitFlush } from '../util/exitFlush.js';
 import { numOrNull } from '../util/numOrNull.js';

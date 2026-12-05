@@ -130,7 +130,7 @@ export function planSanDemo(snapshot = {}) {
 }
 
 /**
- * 배치 코어(생성기 — v3.79 2026-12-04 멈춤 프로파일 기동 50.7초 155~225ms 확정: 시연 규모 배치가 한 덩어리 약 45ms 였고 그 사이 할당이 GC 를
+ * 배치 코어(생성기 — v3.80 2026-12-04 멈춤 프로파일 기동 50.7초 155~225ms 확정: 시연 규모 배치가 한 덩어리 약 45ms 였고 그 사이 할당이 GC 를
  * 잇달아 불러 합이 200ms 를 넘었다). 팹 하나마다 `yield` — 동기 판(planSanDemo)과 양보판(sanDemoLayoutsAsync)이 같은 코어라 결과가 갈리지 않는다.
  * 입력(vCenter · 호스트 목록)은 처음에 받아 둔다(양보 중 스냅샷이 바뀌어도 한 배치는 한 시점).
  */
@@ -536,7 +536,7 @@ export function sanDemoLayouts(snapshot) {
 }
 
 /**
- * 같은 캐시를 **양보하며** 채운다(v3.79) — 폴러 · 시드가 동기 판(sanDemoLayouts · sanDemoLayoutFor)을 부르기 전에 먼저 기다린다.
+ * 같은 캐시를 **양보하며** 채운다(v3.80) — 폴러 · 시드가 동기 판(sanDemoLayouts · sanDemoLayoutFor)을 부르기 전에 먼저 기다린다.
  * 캐시가 맞으면 곧바로 돌려준다. 진행 중인 같은 스냅샷 배치에는 합류한다. 그 사이 동기 판이 같은 스냅샷으로 먼저 채웠으면 그것을 쓴다(객체가 갈리지 않게).
  */
 export async function sanDemoLayoutsAsync(snapshot, { sliceMs = 15 } = {}) {
@@ -625,7 +625,7 @@ export function ensureSanDemo(deps = {}) {
     const { snapshot, registry, putSnapshot, recordActivity, buildSnapshot, importSamples, recordRun, checkDevice, checkPorts, dcOf = (id) => id,
       retentionDays = 90, yieldFn = () => yieldTurn(), now = Date.now() } = deps;
     if (!(snapshot?.vcenters || []).length) return { waiting: true };
-    const layouts = [...(await sanDemoLayoutsAsync(snapshot)).values()];   // v3.79: 양보하며 채운다 — 아래 동기 조회는 같은 캐시를 맞힌다
+    const layouts = [...(await sanDemoLayoutsAsync(snapshot)).values()];   // v3.80: 양보하며 채운다 — 아래 동기 조회는 같은 캐시를 맞힌다
     let devices = sanDemoDevices(layouts, { dcOf, now });
     let n = 0;
     if (registry.listDevices().length) {

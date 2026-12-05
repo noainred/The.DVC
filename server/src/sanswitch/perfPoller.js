@@ -79,7 +79,7 @@ async function collectOne(dev) {
       //   마이크로태스크로만 이어졌고, 작업 로그(activityLog)의 묶음 해제도 그 체인 안에서 돌아 260대가 한 덩어리 436ms 였다.
       //   기본 수집 폴러(poller.js — v2.731 A6-07)와 같은 방식이다. live 경로는 SSH I/O 가 이미 양보한다.
       await yieldTurn();
-      await sanDemoLayoutsAsync(store.get());   // v3.79: 배치 캐시를 양보하며 채운다(poller.js 와 같다)
+      await sanDemoLayoutsAsync(store.get());   // v3.80: 배치 캐시를 양보하며 채운다(poller.js 와 같다)
       const ports = sanDemoPortBps(sanDemoLayoutFor(full, store.get()), Date.now());
       const total = Object.values(ports).reduce((a, b) => a + b, 0);
       return { parsed: { ports, total, samples: 1 } };

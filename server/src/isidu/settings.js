@@ -28,7 +28,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { config } from '../config.js';
 import { atomicWriteFileSync, preserveCorrupt } from '../util/atomicWrite.js';
-import { writeFileQueued, flushQueuedSync } from '../util/queuedWrite.js';   // v3.79 3차: 중앙 대상 사본(동기화마다)은 대기열 원자 쓰기(스레드 풀)
+import { writeFileQueued, flushQueuedSync } from '../util/queuedWrite.js';   // v3.80 3차: 중앙 대상 사본(동기화마다)은 대기열 원자 쓰기(스레드 풀)
 import { makeSettingsLoadError } from '../util/settingsLoadError.js';
 import { registerStateFile } from '../util/stateFiles.js';
 import { numOrNull } from '../util/numOrNull.js';
@@ -386,7 +386,7 @@ export function applyEdgeTargets(list, retentionDays) {
   const changed = sig(next) !== sig(prev);
   const removed = prev.targets.map((t) => t.id).filter((id) => !clean.some((c) => c.id === id));
   _edge = next;
-  // v3.79 3차: 동기화마다 쓰므로 대기열 원자 쓰기(스레드 풀) — 메모리(_edge)가 진실 · 실패는 대기열이 10분에 한 번 경고(메모리로 계속 — 예전과 같다)
+  // v3.80 3차: 동기화마다 쓰므로 대기열 원자 쓰기(스레드 풀) — 메모리(_edge)가 진실 · 실패는 대기열이 10분에 한 번 경고(메모리로 계속 — 예전과 같다)
   writeFileQueued(EDGE_FILE(), JSON.stringify(next, null, 2), { tag: 'isidu-edge' });
   return { applied: changed, count: clean.length, rejected, removed };
 }

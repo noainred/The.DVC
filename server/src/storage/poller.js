@@ -275,7 +275,7 @@ export async function pollStorageOnce({ demoOnly = false } = {}) {
     return { ok, fail, authStopped, ...extra, ...(demoOnly ? { demoOnly: true, skippedNonDemo } : {}) };
   } finally {
     // v2.733(감사 C4-03): 장비마다 파일 전체를 다시 쓰지 않고 **주기 끝에 한 번** 쓴다(store.js 머리말 — SAN v2.732 B6-02 와 같은 구조).
-    //   던지지 않는다 — 쓰기 실패는 store 가 콘솔·상태(snapshotSave)에 남기고 다음 기회에 다시 쓴다. v3.79 3차: 대기열 원자 쓰기(주 스레드는 fsync 를 기다리지 않는다).
+    //   던지지 않는다 — 쓰기 실패는 store 가 콘솔·상태(snapshotSave)에 남기고 다음 기회에 다시 쓴다. v3.80 3차: 대기열 원자 쓰기(주 스레드는 fsync 를 기다리지 않는다).
     flushSnapshotsQueued();
     _busy = false;
   }

@@ -77,7 +77,7 @@ function aliasOfZones(zones) {
   return aliasOf;
 }
 /**
- * v3.79: 스냅샷 하나의 zone 별칭만(buildFabrics(…)[0].aliasOf 와 같다). 별칭만 필요한 곳(storagePerfCore.aliasLookupFor)이 역할 분류(classifyEndpoints —
+ * v3.80: 스냅샷 하나의 zone 별칭만(buildFabrics(…)[0].aliasOf 와 같다). 별칭만 필요한 곳(storagePerfCore.aliasLookupFor)이 역할 분류(classifyEndpoints —
  *   두 색칠 · 스위치 86대 · zone 1만 5천 개에서 동기 수십 ms)까지 돌리던 것을 덜어낸다(2026-12-04 프로파일 — 목록 조립 한 번 359ms 멈춤의 주성분).
  */
 export function aliasOfSnap(snap) {

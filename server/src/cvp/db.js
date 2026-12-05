@@ -27,7 +27,7 @@ import path from 'node:path';
 import { config } from '../config.js';
 import { openSqlite, createLockRetry } from '../util/sqliteOpen.js';
 import { chunkedDelete, createPruneFlight } from '../util/chunkedPrune.js';
-import { walWriteTurn } from '../util/walCheckpointer.js';   // v3.79 3차: 쓰기 차례(체크포인트 · WAL 다시 시작은 워커 스레드)
+import { walWriteTurn } from '../util/walCheckpointer.js';   // v3.80 3차: 쓰기 차례(체크포인트 · WAL 다시 시작은 워커 스레드)
 /** 쓰기 차례 안에서 동기 쓰기 fn(await 금지 — 차례를 await 너머로 쥐지 않는다). 트랜잭션 밖 단건 쓰기(autocommit)용. */
 async function inWriteTurn(conn, fn) { const done = await walWriteTurn(conn); try { return fn(); } finally { done(); } }
 import { dayIndex, dayStartMs, DAY_MS } from '../util/dayKey.js';
@@ -56,9 +56,9 @@ async function openInner() {
   try {
     const { DatabaseSync } = await import('node:sqlite');
     fs.mkdirSync(path.dirname(FILE()), { recursive: true });
-    // v3.79 3차(2026-12-04 깨끗한 측정 2/2 — 데모 75.2초 장비 저장 COMMIT 211~223ms): 자동 체크포인트(fsync)가 주 스레드 COMMIT 안에서 돌았다 —
+    // v3.80 3차(2026-12-04 깨끗한 측정 2/2 — 데모 75.2초 장비 저장 COMMIT 211~223ms): 자동 체크포인트(fsync)가 주 스레드 COMMIT 안에서 돌았다 —
     //   워커 스레드로(util/walCheckpointer.js). 이 파일은 수명 중 지우거나 다시 만들지 않는다(DB 위치 이동은 재시작 뒤).
-    //   ⚠ 이 연결의 쓰기는 전부 쓰기 차례 안에서(BEGIN 블록 · runSlicedTxn/chunkedDelete 의 turn · inWriteTurn) — test/walGate3790 ③ 이 스윕한다.
+    //   ⚠ 이 연결의 쓰기는 전부 쓰기 차례 안에서(BEGIN 블록 · runSlicedTxn/chunkedDelete 의 turn · inWriteTurn) — test/walGate3800 ③ 이 스윕한다.
     conn = openSqlite(new DatabaseSync(FILE()), { walWorker: true });
     try { fs.chmodSync(FILE(), 0o600); } catch { /* best effort */ }
     conn.exec(`CREATE TABLE IF NOT EXISTS device_latest (
@@ -437,7 +437,7 @@ export const sampleWorthy = (p) => !!p && p.oper === 'up' && ['inBps', 'outBps',
  *   delPortsOld 는 같은 트랜잭션 안에 남으므로 재전송 이중 계수 방지는 그대로다.
  */
 export const SAVE_TXN_DEVICES = 30;
-const SAVE_SLICE_MS = 15;   // v3.79 2차: 한 조각(트랜잭션)의 시간 상한 — 대수 상한(SAVE_TXN_DEVICES)과 함께 건다
+const SAVE_SLICE_MS = 15;   // v3.80 2차: 한 조각(트랜잭션)의 시간 상한 — 대수 상한(SAVE_TXN_DEVICES)과 함께 건다
 export async function saveDevices({ agent = LOCAL_AGENT, cvpId, devices = [], samples = false, txnDevices = SAVE_TXN_DEVICES }) {
   const db = await open();
   if (!db) return { devices: 0, ports: 0, samples: 0, duplicates: 0, unavailable: true };
@@ -445,7 +445,7 @@ export async function saveDevices({ agent = LOCAL_AGENT, cvpId, devices = [], sa
   let nd = 0; let np = 0; let ns = 0; let dup = 0; let stalePorts = 0;
   const per = Math.max(1, Math.floor(Number(txnDevices)) || SAVE_TXN_DEVICES);
   const list = Array.isArray(devices) ? devices : [];
-  // v3.79 2차(2026-12-04 재측정 — 데모 74.8초 166~208ms): 장비 N 대씩 자르면 포트가 많은 장비 30대가 한 조각에 160ms 넘게 걸렸다 —
+  // v3.80 2차(2026-12-04 재측정 — 데모 74.8초 166~208ms): 장비 N 대씩 자르면 포트가 많은 장비 30대가 한 조각에 160ms 넘게 걸렸다 —
   //   시간 기준 조각(runSlicedTxn — 장비 사이에서만 자르고 COMMIT 뒤 루프 한 바퀴)에 대수 상한(txnDevices)을 함께 건다. 한 장비의 포트 · 표본 · delPortsOld 는
   //   여전히 한 트랜잭션이다(재전송 이중 계수 방지 — v2.612). 실패하면 그 조각만 되돌리고 멈춘다(예전과 같이 던진다 — 앞 조각은 들어가 있다).
   const r = await runSlicedTxn(conn, list, (d) => {
@@ -649,7 +649,7 @@ export async function importSamples(agent, rows = []) {
   for (let i = 0; i < rows.length; i += IMPORT_TXN_ROWS) {
     if (i > 0) await yieldTurn();
     const part = rows.slice(i, i + IMPORT_TXN_ROWS);
-    const turnDone = await walWriteTurn(db.conn);   // v3.79 3차: 쓰기 차례(체크포인트 · WAL 다시 시작은 워커 — util/walCheckpointer.js)
+    const turnDone = await walWriteTurn(db.conn);   // v3.80 3차: 쓰기 차례(체크포인트 · WAL 다시 시작은 워커 — util/walCheckpointer.js)
     try {
       db.conn.exec('BEGIN');
       try {
@@ -677,7 +677,7 @@ export async function touchDevices(agent, touch = []) {
   const db = await open();
   if (!db) return { touched: 0, unavailable: true };
   let n = 0;
-  const turnDone = await walWriteTurn(db.conn);   // v3.79 3차: 쓰기 차례(체크포인트 · WAL 다시 시작은 워커 — util/walCheckpointer.js)
+  const turnDone = await walWriteTurn(db.conn);   // v3.80 3차: 쓰기 차례(체크포인트 · WAL 다시 시작은 워커 — util/walCheckpointer.js)
   try {
     db.conn.exec('BEGIN');
     try {
@@ -697,7 +697,7 @@ export async function pruneDevices(agent, keepByCvp = {}, { cvpIds = null } = {}
   if (!db) return { removed: 0 };
   let removed = 0;
   const dropCvps = [];
-  const turnDone = await walWriteTurn(db.conn);   // v3.79 3차: 쓰기 차례(체크포인트 · WAL 다시 시작은 워커 — util/walCheckpointer.js)
+  const turnDone = await walWriteTurn(db.conn);   // v3.80 3차: 쓰기 차례(체크포인트 · WAL 다시 시작은 워커 — util/walCheckpointer.js)
   try {
     db.conn.exec('BEGIN');
     try {
@@ -851,7 +851,7 @@ async function adoptTable(db, t, key, variant, chunkRows) {
     const ids = sel.all(variant, chunkRows).map((x) => x.r);
     if (!ids.length) break;
     const j = JSON.stringify(ids);
-    const turnDone = await walWriteTurn(db.conn);   // v3.79 3차: 쓰기 차례(체크포인트 · WAL 다시 시작은 워커 — util/walCheckpointer.js)
+    const turnDone = await walWriteTurn(db.conn);   // v3.80 3차: 쓰기 차례(체크포인트 · WAL 다시 시작은 워커 — util/walCheckpointer.js)
     try {
       db.conn.exec('BEGIN');
       try {
@@ -1239,7 +1239,7 @@ export async function applyFaultTransition(tr, { now = Date.now() } = {}) {
     st.fEvent.run(now, ...fArgs(f), T(f.deviceName, 128), T(f.kind, 16), T(f.label, 128), event, state, prevState, T(detail, 400), closeReason);
   };
   let opened = 0; let updated = 0; let closed = 0; let held = 0; let events = 0;
-  const turnDone = await walWriteTurn(conn);   // v3.79 3차: 쓰기 차례(체크포인트 · WAL 다시 시작은 워커 — util/walCheckpointer.js)
+  const turnDone = await walWriteTurn(conn);   // v3.80 3차: 쓰기 차례(체크포인트 · WAL 다시 시작은 워커 — util/walCheckpointer.js)
   try {
     conn.exec('BEGIN');
     try {
@@ -1269,7 +1269,7 @@ export async function markFaultNotified(items, { now = Date.now() } = {}) {
   const db = await open();
   if (!db || !Array.isArray(items) || !items.length) return 0;
   let n = 0;
-  const turnDone = await walWriteTurn(db.conn);   // v3.79 3차: 쓰기 차례(체크포인트 · WAL 다시 시작은 워커 — util/walCheckpointer.js)
+  const turnDone = await walWriteTurn(db.conn);   // v3.80 3차: 쓰기 차례(체크포인트 · WAL 다시 시작은 워커 — util/walCheckpointer.js)
   try {
     db.conn.exec('BEGIN');
     try {
@@ -1305,7 +1305,7 @@ export async function closeFaultManual({ agent = '', cvpId, deviceKey, faultKey,
   const row = db.st.fGet.get(...fArgs(key));
   if (!row) return { ok: true, closed: 0 };
   const f = rowToFault(row);
-  const turnDone = await walWriteTurn(db.conn);   // v3.79 3차: 쓰기 차례(체크포인트 · WAL 다시 시작은 워커 — util/walCheckpointer.js)
+  const turnDone = await walWriteTurn(db.conn);   // v3.80 3차: 쓰기 차례(체크포인트 · WAL 다시 시작은 워커 — util/walCheckpointer.js)
   try {
     db.conn.exec('BEGIN');
     try {
@@ -1366,7 +1366,7 @@ export async function importDevSamples(agent, rows = []) {
   const db = await open();
   if (!db) return { samples: 0, unavailable: true };
   let n = 0;
-  const turnDone = await walWriteTurn(db.conn);   // v3.79 3차: 쓰기 차례(체크포인트 · WAL 다시 시작은 워커 — util/walCheckpointer.js)
+  const turnDone = await walWriteTurn(db.conn);   // v3.80 3차: 쓰기 차례(체크포인트 · WAL 다시 시작은 워커 — util/walCheckpointer.js)
   try {
     db.conn.exec('BEGIN');
     try {
@@ -1404,7 +1404,7 @@ export async function saveEvents(agent, cvpId, events = [], { now = Date.now() }
   if (!db) return { saved: 0, unavailable: true };
   const list = (Array.isArray(events) ? events : []).slice(0, EVENT_SAVE_MAX);
   let n = 0;
-  const turnDone = await walWriteTurn(db.conn);   // v3.79 3차: 쓰기 차례(체크포인트 · WAL 다시 시작은 워커 — util/walCheckpointer.js)
+  const turnDone = await walWriteTurn(db.conn);   // v3.80 3차: 쓰기 차례(체크포인트 · WAL 다시 시작은 워커 — util/walCheckpointer.js)
   try {
     db.conn.exec('BEGIN');
     try {
@@ -1663,7 +1663,7 @@ export async function saveL2(agent, cvpId, items = [], { requireDevice = false }
     // v2.924(반증 M-3): 종류마다 읽은 시각을 따로(엣지가 보낸 fdbAt/lldpAt — 없으면 ts). 예전에는 둘 중 늦은 시각 하나로 둘 다 덮어 오래된 LLDP 가 새것처럼 보였다.
     const fdbAt = numOrNull(it.fdbAt) ?? ts; const lldpAt = numOrNull(it.lldpAt) ?? ts;
     if (nd > 0) await yieldTurn();
-    const turnDone = await walWriteTurn(c);   // v3.79 3차: 쓰기 차례(체크포인트 · WAL 다시 시작은 워커 — util/walCheckpointer.js)
+    const turnDone = await walWriteTurn(c);   // v3.80 3차: 쓰기 차례(체크포인트 · WAL 다시 시작은 워커 — util/walCheckpointer.js)
     try {
       c.exec('BEGIN');
       try {
@@ -1864,7 +1864,7 @@ export async function saveEndpoints(agent, cvpId, results = []) {
   const meta = c.prepare(`INSERT INTO ep_meta (agent,cvp_id,mac,at,status,n,reason,seq,edge_at) VALUES (?,?,?,?,?,?,?,?,?)
     ON CONFLICT(agent,cvp_id,mac) DO UPDATE SET at=excluded.at, status=excluded.status, n=excluded.n, reason=excluded.reason, seq=excluded.seq, edge_at=excluded.edge_at`);
   let saved = 0;
-  const turnDone = await walWriteTurn(c);   // v3.79 3차: 쓰기 차례(체크포인트 · WAL 다시 시작은 워커 — util/walCheckpointer.js)
+  const turnDone = await walWriteTurn(c);   // v3.80 3차: 쓰기 차례(체크포인트 · WAL 다시 시작은 워커 — util/walCheckpointer.js)
   try {
     c.exec('BEGIN');
     try {
@@ -2009,7 +2009,7 @@ export function backfillLastLink() {
     const y = createYielder(15);
     let n = 0;
     for (const d of devs) {
-      const turnDone = await walWriteTurn(db.conn);   // v3.79 3차: 쓰기 차례(체크포인트 · WAL 다시 시작은 워커 — util/walCheckpointer.js)
+      const turnDone = await walWriteTurn(db.conn);   // v3.80 3차: 쓰기 차례(체크포인트 · WAL 다시 시작은 워커 — util/walCheckpointer.js)
       try {
         db.conn.exec('BEGIN');
         try {
@@ -2227,7 +2227,7 @@ export async function importNetHistory(agent, { devPort = [], xcvr = [], flap = 
     ...util.map((r) => () => qUtil.run(agent, r[0], r[1], r[2], r[3], r[4], r[4], r[4] * 0.6, r[4] * 0.6)),
   ];
   for (let i = 0; i < jobs.length; i += 2000) {
-    const turnDone = await walWriteTurn(conn);   // v3.79 3차: 쓰기 차례(체크포인트 · WAL 다시 시작은 워커 — util/walCheckpointer.js)
+    const turnDone = await walWriteTurn(conn);   // v3.80 3차: 쓰기 차례(체크포인트 · WAL 다시 시작은 워커 — util/walCheckpointer.js)
     try {
       conn.exec('BEGIN');
       try { for (const j of jobs.slice(i, i + 2000)) j(); conn.exec('COMMIT'); } catch (e) { try { conn.exec('ROLLBACK'); } catch { /* */ } throw e; }
@@ -2257,7 +2257,7 @@ export async function createSnap({ by = '', label = '', cvpId = null, bodies = [
   try {
     for (let i = 0; i < list.length; i += SNAP_TXN_DEVICES) {
       const part = list.slice(i, i + SNAP_TXN_DEVICES).map((b) => ({ ...b, z: zlib.gzipSync(Buffer.from(JSON.stringify(b.body))) }));
-      const turnDone = await walWriteTurn(db.conn);   // v3.79 3차: 쓰기 차례(체크포인트 · WAL 다시 시작은 워커 — util/walCheckpointer.js)
+      const turnDone = await walWriteTurn(db.conn);   // v3.80 3차: 쓰기 차례(체크포인트 · WAL 다시 시작은 워커 — util/walCheckpointer.js)
       try {
         db.conn.exec('BEGIN');
         try {

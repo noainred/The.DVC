@@ -416,7 +416,7 @@ async function pollOnceInner({ manual = false, only = null, onRefreshed = null, 
     }
   }
   // 모든 서버 폴 후 한 트랜잭션으로 배치 적재(insertMany 없으면 개별 insert 폴백).
-  // v3.79 2차: 쓰기 차례를 기다리는 비동기판 먼저(idrac/db.js insertManyAsync).
+  // v3.80 2차: 쓰기 차례를 기다리는 비동기판 먼저(idrac/db.js insertManyAsync).
   try { if (db.insertManyAsync) await db.insertManyAsync(samples); else if (db.insertMany) db.insertMany(samples); else for (const sm of samples) db.insert(sm.serverId, sm.watts, sm.ts); }
   catch (e) { console.warn('[idrac] 전력 적재 실패:', e.message); }
   if (only) {   // 이벤트 읽기 — 주기 상태 · prune · 훅은 건드리지 않는다(위 주석)

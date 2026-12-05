@@ -112,7 +112,7 @@ test('PERSIST2613-02 — DB 위치 이전 대상·백업 상태 파일·신규 �
 /* ── PERSIST2613-03 ───────────────────────────────────────────────────────────── */
 test('PERSIST2613-03 — DatabaseSync 를 여는 모듈은 util/sqliteOpen.js 를 쓴다(원조 3벌의 손 사본 제거 · 일반 스윕)', async () => {
   // 예외(사유): ipam/writeWorker.js 는 워커 스레드에서 외부 공유 ipam.db(비-WAL)를 여는 쓰기 전용 경로 · upgrade/dbCheckpoint.js 는
-  //   업그레이드 전 체크포인트 도구(폴링 경로가 아니다 — 잠금이면 그 회차만 실패하고 밝힌다) · util/walCheckpointerWorker.js 는 v3.79 WAL 체크포인트
+  //   업그레이드 전 체크포인트 도구(폴링 경로가 아니다 — 잠금이면 그 회차만 실패하고 밝힌다) · util/walCheckpointerWorker.js 는 v3.80 WAL 체크포인트
   //   워커 스레드가 주 연결(openSqlite)이 이미 연 파일에 붙는 체크포인트 전용 연결(busy_timeout 0 — 기다리지 않는다 · 저널 모드는 주 연결이 정했다).
   const EXCEPT = new Set(['ipam/writeWorker.js', 'upgrade/dbCheckpoint.js', 'util/walCheckpointerWorker.js']);
   const bad = [];

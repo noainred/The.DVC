@@ -124,7 +124,7 @@ test('ARCH-1 스윕 — configDir JSON 을 읽고 원자 쓰기로 저장하는 
     const rel = path.relative(SRC, f);
     const s = code(rel);
     if (!/JSON\.parse\(fs\.readFileSync/.test(s)) continue;
-    if (!/atomicWriteFileSync\(|writeFileQueued\(|writeFileNowSync\(/.test(s)) continue; // 저장하지 않는 읽기 전용은 왕복 손상이 없다(v3.79 3차: 대기열 원자 쓰기(util/queuedWrite.js)도 저장이다)
+    if (!/atomicWriteFileSync\(|writeFileQueued\(|writeFileNowSync\(/.test(s)) continue; // 저장하지 않는 읽기 전용은 왕복 손상이 없다(v3.80 3차: 대기열 원자 쓰기(util/queuedWrite.js)도 저장이다)
     if (CACHE_OK.has(rel)) continue;
     if (!/preserveCorrupt\(|backupCorrupt\(/.test(s)) missing.push(rel); // backupCorrupt: guestScanScheduler·loginMonitor 의 동등한 자체 보존
   }
@@ -155,7 +155,7 @@ test('ARCH-3 — 디바운스 상태 파일 6곳은 fs.writeFileSync 직접 쓰�
   for (const rel of ['security/loginStore.js', 'idrac/invCache.js', 'central/fleet.js', 'net/captureHistory.js', 'inventory/osStore.js', 'security/netIssueStore.js']) {
     const s = code(rel);
     assert.ok(!/fs\.writeFileSync\(/.test(s), `${rel}: atomicWriteFileSync 를 쓸 것`);
-    assert.ok(/atomicWriteFileSync\(|writeFileQueued\(|writeFileNowSync\(/.test(s), `${rel}: atomicWriteFileSync(또는 그것을 쓰는 대기열 원자 쓰기 — v3.79 3차) 호출이 있어야 한다`);
+    assert.ok(/atomicWriteFileSync\(|writeFileQueued\(|writeFileNowSync\(/.test(s), `${rel}: atomicWriteFileSync(또는 그것을 쓰는 대기열 원자 쓰기 — v3.80 3차) 호출이 있어야 한다`);
   }
 });
 

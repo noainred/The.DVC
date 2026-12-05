@@ -240,7 +240,7 @@ export async function auditCycle({ now = Date.now(), factsOf = windowFactsNoCach
   return { checked: list.length, leak, unverified, reasons };
 }
 /**
- * 계수 · 점검 결과 저장. 주기 끝(auditCycle)은 대기열 원자 쓰기(v3.79 3차 — 2026-12-04 측정에서 이 74바이트 파일의 동기 원자 쓰기가 주 스레드를 278ms 멈췄다:
+ * 계수 · 점검 결과 저장. 주기 끝(auditCycle)은 대기열 원자 쓰기(v3.80 3차 — 2026-12-04 측정에서 이 74바이트 파일의 동기 원자 쓰기가 주 스레드를 278ms 멈췄다:
  *   fsync 가 그 순간의 다른 쓰기와 함께 저널 커밋을 기다렸다)로 쓰고 디스크에 닿을 때까지 그 주기만 기다린다(주 스레드는 기다리지 않는다). flushMaintStats 는 동기.
  * 실패는 다음 주기에 다시(예전과 같다 — 던지지 않는다).
  */

@@ -325,7 +325,7 @@ async function demoL2(srv, devices, now) {
   for (const d of leaves) for (const p of d.ports || []) if (p.oper === 'up' && !/\/1$/.test(p.name)) slots.push({ d, p });
   if (slots.length < 2) return;
   const devId = (d) => String(d.serial || d.key || '');
-  // v3.79(2026-12-04 프로파일 — CVP 데모 합성 한 번 323ms 멈춤): 호스트마다 VM 전량(약 6,000대)을 두 번씩 훑었다(호스트 64 × VM × 2 · CVP 법인마다).
+  // v3.80(2026-12-04 프로파일 — CVP 데모 합성 한 번 323ms 멈춤): 호스트마다 VM 전량(약 6,000대)을 두 번씩 훑었다(호스트 64 × VM × 2 · CVP 법인마다).
   //   (vCenter, 호스트) → 그 호스트 VM(원래 순서) 지도를 한 번 만든다 — 결과(순서 · 개수)는 같다.
   const vmsOfHost = new Map();
   const want = new Set(hosts.map((h) => `${h.vcenterId}\u0001${h.name}`));

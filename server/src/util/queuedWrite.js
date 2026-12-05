@@ -1,5 +1,5 @@
 /**
- * util/queuedWrite.js — 주기 상태 파일의 '대기열 원자 쓰기'(v3.79 3차 — 2026-12-04 주 스레드 fsync 전수 측정).
+ * util/queuedWrite.js — 주기 상태 파일의 '대기열 원자 쓰기'(v3.80 3차 — 2026-12-04 주 스레드 fsync 전수 측정).
  *
  * 왜: 폴러가 주기마다 남기는 작은 상태 파일(활동 기록 · 커서 · 경보 상태 · 통계 · 스냅샷)을 `atomicWriteFileSync` 로 쓰면
  *   tmp 열기 · fsync · rename · 디렉터리 fsync 가 **주 스레드에서** 디스크를 기다린다. 파일이 몇 KB 여도 ext4 저널은 그 순간 쌓인 다른 쓰기(SQLite WAL ·
@@ -15,8 +15,12 @@
  *   · 같은 파일을 동기로도 써야 하면(사용자 동작 직후 · 지우기) `writeFileNowSync` — 대기분을 무르고 진행 중 쓰기를 세대로 막은 뒤 지금 쓴다.
  *   · '기록하고 나서 외부 작업' 순서가 필요하면(VM 복제 — 스냅샷을 요청하기 **전에** 실행 기록이 디스크에) `writeFileDurable` — 이 본문(또는 그 뒤 본문 —
  *     상태 파일은 통째 본문이라 뒤 본문이 앞 내용을 담는다)이 디스크에 닿으면 풀리고, 실패하면 거절한다. 주 스레드는 fsync 를 기다리지 않고 그 작업만 기다린다.
- *   · 기동 뒤 첫 쓰기 때 그 파일의 남은 임시 파일(다른 pid 의 '.atmp-')을 치운다(sweepStaleAsyncTmp — 쓰는 도중 강제 종료된 것).
+ *   · 기동 뒤 첫 쓰기 때 그 파일의 남은 임시 파일(다른 pid 의 '.atmp-' · 같은 pid 라도 이 프로세스 시작 전 것)을 치운다(sweepStaleAsyncTmp — 쓰는 도중 강제 종료된 것).
  *
+ *   · 본문은 문자열 · Buffer · **그 조각 배열**(큰 본문은 호출부가 양보하며 Buffer 조각으로 만들어 넘긴다 — 하나로 join 하면 join · UTF-8 변환이 주 스레드에서 한 덩어리.
+ *     반증 F3 재현: 10~13MB 문자열 24~36ms). 동기 경로(종료 flush · writeFileNowSync)는 조각을 이어 붙여 쓴다.
+ *   · 스레드 풀 쓰기는 **프로세스 전체에서 한 번에 하나**(IO_SLOTS) — fsync 가 수백 ms 걸리는 디스크에서 기본 4개짜리 libuv 스레드 풀을 상태 파일 쓰기가 차지해
+ *     dns.lookup(수집 · SSRF 검사) · 비동기 fs · zlib 이 그 뒤에 줄 서지 않게(반증 관찰 — 측정은 못 했다 · 상태 파일은 늦게 닿아도 된다).
  * ⚠ 자격증명 · 비밀을 담는 등록부(server/CLAUDE.md '자격증명 파일은 원자적 쓰기')는 이것으로 바꾸지 않는다 — 저장 실패를 호출자(화면)에 돌려줘야 한다.
  * ⚠ 같은 프로세스에서 이 파일을 **디스크에서 다시 읽는** 모듈은 메모리 캐시를 진실로 두거나 `queuedData(file)` 로 대기 본문을 먼저 본다(쓰기 전 읽기는 옛 값).
  */
@@ -29,12 +33,22 @@ const WARN_GAP_MS = 10 * 60_000;
 let _exiting = false;       // 종료 flush 가 돈 뒤 — 그 뒤의 저장(다른 모듈의 종료 flush 가 이것을 부른 경우)은 동기로 쓴다(프로세스가 곧 끝나 스레드 풀 쓰기는 끝나지 못한다)
 const _slots = new Map();   // 절대 경로 → { file, gen, writing:Promise|null, cur, next, failed, tmp, writes, errors, lastWarnAt, swept }
 
+const okPart = (x) => typeof x === 'string' || ArrayBuffer.isView(x);
 function okBody(file, data) {
-  if (typeof data === 'string' || ArrayBuffer.isView(data)) return;
-  const got = data === null ? 'null' : Array.isArray(data) ? 'array' : typeof data;
+  if (okPart(data) || (Array.isArray(data) && data.every(okPart))) return;
+  const got = data === null ? 'null' : Array.isArray(data) ? 'array(문자열 · Buffer 가 아닌 조각)' : typeof data;
   // 동기판과 같은 판정(125회차 F1 — undefined · null 이 0바이트 파일로 원본을 대신하던 것) · 부르는 자리에서 바로 던진다(프로그램 오류)
-  throw Object.assign(new TypeError(`queuedWrite: 본문은 문자열 · Buffer 여야 합니다(받은 것: ${got}) — ${path.basename(String(file))} 을 쓰지 않았습니다`), { code: 'ERR_INVALID_ARG_TYPE' });
+  throw Object.assign(new TypeError(`queuedWrite: 본문은 문자열 · Buffer(또는 그 조각 배열)여야 합니다(받은 것: ${got}) — ${path.basename(String(file))} 을 쓰지 않았습니다`), { code: 'ERR_INVALID_ARG_TYPE' });
 }
+/** 동기 경로용 — 조각 배열은 이어 붙인다(종료 flush · 사용자 동작 — 드물다). */
+const syncBody = (data) => (Array.isArray(data) ? Buffer.concat(data.map((x) => (typeof x === 'string' ? Buffer.from(x) : Buffer.from(x.buffer, x.byteOffset, x.byteLength)))) : data);
+
+/** 스레드 풀 쓰기 자리 — 프로세스 전체에서 한 번에 하나(머리말). 무른 쓰기는 자리를 얻은 뒤 stillWanted 가 곧바로 거절한다. */
+const IO_SLOTS = 1;
+let _ioBusy = 0; const _ioWait = [];
+function ioAcquire() { if (_ioBusy < IO_SLOTS) { _ioBusy++; return Promise.resolve(); } return new Promise((r) => _ioWait.push(r)); }
+function ioRelease() { const next = _ioWait.shift(); if (next) next(); else _ioBusy = Math.max(0, _ioBusy - 1); }
+
 function slotOf(file) {
   const key = path.resolve(String(file));
   let s = _slots.get(key);
@@ -66,14 +80,17 @@ async function pump(s) {
       const job = s.next; s.next = null; s.cur = job; s.failed = null;
       const gen = ++s.gen;
       try {
-        const ok = await atomicWriteFileAsync(s.file, job.data, { mode: job.mode, stillWanted: () => s.gen === gen, onTmp: (t) => { s.tmp = t; } });
+        await ioAcquire();
+        let ok;
+        try { ok = await atomicWriteFileAsync(s.file, job.data, { mode: job.mode, stillWanted: () => s.gen === gen, onTmp: (t) => { s.tmp = t; } }); }
+        finally { ioRelease(); }
         if (ok) { s.writes++; s.errors = 0; notify(job, null); settle(s, job.seq, null); }
       } catch (e) {
         if (s.gen !== gen) continue;   // 동기 쓰기가 무른 쓰기(임시 파일을 지워 rename 이 ENOENT) — 실패가 아니다
         s.errors++;
         notify(job, e);
         if (!s.next) settle(s, job.seq, e);   // 뒤 본문이 있으면 그것이 다시 쓴다 — 그 결과로 푼다
-        if (!s.next) s.failed = job;   // 다음 저장이 없으면 종료 flush 가 이 본문을 다시 쓴다
+        if (!s.next && job.keep) s.failed = job;   // 다음 저장이 없으면 종료 flush 가 이 본문을 다시 쓴다(keepOnFail:false 는 버린다 — 실패를 '지난 결과 유지' 로 다루는 호출부)
         const now = Date.now();
         if (now - s.lastWarnAt >= WARN_GAP_MS) {
           s.lastWarnAt = now;
@@ -88,11 +105,12 @@ async function pump(s) {
 /**
  * 파일을 대기열로 원자 쓰기 한다(주 스레드는 기다리지 않는다). 돌려주는 프라미스는 이 파일의 줄이 빌 때 풀린다 — 던지지 않는다(시험 · 기다리고 싶은 호출부용).
  * @param {string} file
- * @param {string|ArrayBufferView} data
- * @param {{mode?:number, tag?:string, onResult?:(err:Error|null)=>void}} [opt]  onResult — 이 본문이 디스크에 닿으면 null, 실패하면 오류(종료 flush 의 동기 재시도 결과는 알리지 않는다)
+ * @param {string|ArrayBufferView|Array<string|ArrayBufferView>} data
+ * @param {{mode?:number, tag?:string, onResult?:(err:Error|null)=>void, keepOnFail?:boolean}} [opt]  onResult — 이 본문이 디스크에 닿으면 null, 실패하면 오류(종료 flush 의 동기 재시도 결과는 알리지 않는다) ·
+ *   keepOnFail(기본 true) — 실패한 본문을 들고 있다가 종료 flush · 동기 flush 가 다시 쓴다. false 면 버린다(실패를 '이번 결과는 없던 것' 으로 다루는 호출부 — 반증 F5)
  * @returns {Promise<void>}
  */
-export function writeFileQueued(file, data, { mode = 0o600, tag = 'queued-write', onResult = null } = {}) {
+export function writeFileQueued(file, data, { mode = 0o600, tag = 'queued-write', onResult = null, keepOnFail = true } = {}) {
   okBody(file, data);
   if (_exiting) {
     // 종료 flush 뒤 — 지금 동기로(던지지 않는다는 약속은 같다: 실패는 경고 · 알림)
@@ -103,7 +121,7 @@ export function writeFileQueued(file, data, { mode = 0o600, tag = 'queued-write'
   }
   const s = slotOf(file);
   if (!s.swept) { s.swept = true; try { sweepStaleAsyncTmp(s.file); } catch { /* 폴더 없음 */ } }
-  s.next = { data, mode, seq: ++s.seq, tag: String(tag || 'queued-write').slice(0, 40), onResult: typeof onResult === 'function' ? onResult : null };
+  s.next = { data, mode, seq: ++s.seq, tag: String(tag || 'queued-write').slice(0, 40), onResult: typeof onResult === 'function' ? onResult : null, keep: keepOnFail !== false };
   if (!s.writing) s.writing = pump(s);
   return s.writing;
 }
@@ -114,33 +132,43 @@ export function writeFileQueued(file, data, { mode = 0o600, tag = 'queued-write'
  * ⚠ 돌려받은 프라미스를 기다리지 않을 거면 writeFileQueued 를 쓸 것(거절을 아무도 받지 않으면 unhandledRejection).
  * @returns {Promise<void>}
  */
-export function writeFileDurable(file, data, { mode = 0o600, tag = 'queued-write' } = {}) {
+export function writeFileDurable(file, data, { mode = 0o600, tag = 'queued-write', keepOnFail = true } = {}) {
   okBody(file, data);
-  if (_exiting) { try { writeFileNowSync(file, data, { mode }); return Promise.resolve(); } catch (e) { return Promise.reject(e); } }
+  if (_exiting) { try { writeFileNowSync(file, data, { mode, keepOnFail }); return Promise.resolve(); } catch (e) { return Promise.reject(e); } }
   return new Promise((resolve, reject) => {
-    writeFileQueued(file, data, { mode, tag });
+    writeFileQueued(file, data, { mode, tag, keepOnFail });
     const s = slotOf(file);
     s.waiters.push({ seq: s.seq, resolve, reject });
   });
 }
 
-/** 대기 · 진행 중 쓰기를 무른다(세대를 올리고 진행 중 임시 파일을 지운다) — 동기 쓰기 · 종료 flush 앞에서. */
+/**
+ * 대기 · 진행 중 쓰기를 무른다(세대를 올리고 진행 중 임시 파일을 지운다) — 동기 쓰기 · 종료 flush 앞에서.
+ * 반증 F1(재현): 진행 중 본문(s.cur)도 지운다 — 남기면 스레드 풀 쓰기가 끝나기 전 도는 종료 flush · flushQueuedSync 가 그 **옛** 본문을 골라
+ *   방금 동기로 쓴 새 본문을 덮었다(스토리지: 지운 장비가 종료 뒤 되살아났다).
+ */
 function cancel(s) {
-  s.next = null; s.failed = null; s.gen++;
+  s.next = null; s.failed = null; s.cur = null; s.gen++;
   if (s.tmp) { try { fs.unlinkSync(s.tmp); } catch { /* 이미 rename 됐거나 아직 없다 — 둘 다 뒤의 동기 쓰기가 이긴다 */ } }
 }
 
 /**
  * 같은 파일을 지금 동기로 쓴다(사용자 동작 직후처럼 실패를 호출자에게 돌려줘야 할 때) — 대기열의 옛 본문이 뒤에 덮지 않게 먼저 무른다. 오류는 던진다.
  * @param {string} file
- * @param {string|ArrayBufferView} data
- * @param {{mode?:number}} [opt]
+ * @param {string|ArrayBufferView|Array<string|ArrayBufferView>} data
+ * @param {{mode?:number, keepOnFail?:boolean}} [opt]
  */
-export function writeFileNowSync(file, data, { mode = 0o600 } = {}) {
+export function writeFileNowSync(file, data, { mode = 0o600, keepOnFail = true } = {}) {
   okBody(file, data);
   const s = _slots.get(path.resolve(String(file)));
   if (s) cancel(s);
-  try { atomicWriteFileSync(file, data, { mode }); } catch (e) { if (s) settle(s, Infinity, e); throw e; }
+  try { atomicWriteFileSync(file, syncBody(data), { mode }); }
+  catch (e) {
+    // 반증 F6: 무른 대기 · 실패 본문보다 이 본문이 새것이다(통째 본문) — 실패해도 들고 있다가 다음 쓰기 · 종료 flush 가 다시 쓴다(대기분이 사라지지 않게).
+    if (keepOnFail !== false) { const t = slotOf(file); t.failed = { data, mode, seq: ++t.seq, tag: 'queued-write', onResult: null, keep: true }; }
+    if (s) settle(s, Infinity, e);
+    throw e;
+  }
   if (s) settle(s, Infinity, null);   // 지금 본문은 기다리던 본문보다 새것이다(부르는 쪽이 지금 상태로 만든 통째 본문)
 }
 
@@ -155,7 +183,8 @@ export function flushQueuedSync(file = null) {
     const job = s.next || s.cur || s.failed;
     if (!job) continue;
     cancel(s);
-    try { atomicWriteFileSync(s.file, job.data, { mode: job.mode }); n++; settle(s, Infinity, null); } catch (e) { settle(s, Infinity, e); try { console.warn(`[${job.tag}] ${path.basename(s.file)} 종료 저장 실패(${codeOf(e)})`); } catch { /* */ } }
+    try { atomicWriteFileSync(s.file, syncBody(job.data), { mode: job.mode }); n++; settle(s, Infinity, null); }
+    catch (e) { if (job.keep !== false) s.failed = job; settle(s, Infinity, e); try { console.warn(`[${job.tag}] ${path.basename(s.file)} 종료 저장 실패(${codeOf(e)})`); } catch { /* */ } }
   }
   return n;
 }
@@ -186,5 +215,7 @@ export function queuedWriteStatus() {
 }
 /** 시험 전용 — 줄을 비운다(진행 중 쓰기는 세대로 무른다). */
 export function _resetQueuedWriteForTest() { for (const s of _slots.values()) { cancel(s); settle(s, Infinity, Object.assign(new Error('queuedWrite: 시험 초기화로 무름'), { code: 'EQRESET' })); } _slots.clear(); _exiting = false; }
+/** 시험 전용 — 스레드 풀 쓰기 자리 상태. */
+export const _ioStateForTest = () => ({ busy: _ioBusy, waiting: _ioWait.length, slots: IO_SLOTS });
 /** 시험 전용 — 종료 flush 가 돈 뒤의 상태로(그 뒤 저장은 동기). */
 export function _markExitingForTest() { _exiting = true; }

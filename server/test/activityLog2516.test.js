@@ -78,7 +78,7 @@ test('링버퍼 상한 — 오래된 것부터 폐기하고 파일도 상한을 
   assert.equal(list.length, N, `상한 ${N} 을 넘겼다 — 실제 ${list.length}`);
   assert.equal(list[0].deviceId, `d${N + 6}`, '최신이 앞');
   assert.equal(list[N - 1].deviceId, 'd7', '오래된 것부터 폐기');
-  assert.equal(await (await import('../src/util/queuedWrite.js')).queuedIdle(), true);   // v3.79 3차: 대기열 원자 쓰기(스레드 풀) — 줄이 빈 뒤 파일을 본다
+  assert.equal(await (await import('../src/util/queuedWrite.js')).queuedIdle(), true);   // v3.80 3차: 대기열 원자 쓰기(스레드 풀) — 줄이 빈 뒤 파일을 본다
   const onDisk = JSON.parse(fs.readFileSync(path.join(dir, 'ring.json'), 'utf8'));
   assert.equal(onDisk.length, N, '파일도 상한 안이어야 한다(무한 증가 방지)');
 });

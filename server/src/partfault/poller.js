@@ -203,7 +203,7 @@ async function runOnce({ notify = true, reason = 'timer' } = {}) {
   const t0 = Date.now();
   try {
     const local = await runScan();
-    // v3.79(2026-12-04 프로파일 확정 — 데모 판정 한 번 209ms 멈춤): 스캔(부품 추출) · 전이 판정은 각각 동기 덩어리다 — 단계 사이에 루프 한 바퀴를 넘긴다.
+    // v3.80(2026-12-04 프로파일 확정 — 데모 판정 한 번 209ms 멈춤): 스캔(부품 추출) · 전이 판정은 각각 동기 덩어리다 — 단계 사이에 루프 한 바퀴를 넘긴다.
     await nextLoopTurn();
     const { mergeEdgeReports } = await import('../central/partFaultEdge.js');
     const edge = mergeEdgeReports();
@@ -238,7 +238,7 @@ async function runOnce({ notify = true, reason = 'timer' } = {}) {
     try { maint = await (await import('../bmusage/maint/partfaultHold.js')).partfaultMaintHold([...observed, ...prev]); } catch { maint = null; }
     const scan = { deviceOk, kindFailed, agentsReported, deviceReason: edge.deviceReason, scopeUnreadable, ...(maint?.hold?.size ? { maintHold: maint.hold } : {}) };
     await nextLoopTurn();
-    // v3.79: 같은 판정 코어를 양보하며(transitionAsync) — 부품 약 5만 개 전이를 한 동기 덩어리로 하지 않는다(데모 216ms).
+    // v3.80: 같은 판정 코어를 양보하며(transitionAsync) — 부품 약 5만 개 전이를 한 동기 덩어리로 하지 않는다(데모 216ms).
     let tr = await transitionAsync({ open: prev, observed, scan });
     await nextLoopTurn();
     const saved = await applyTransition(tr);

@@ -7,7 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../config.js';
-import { writeFileQueued, writeFileNowSync } from '../util/queuedWrite.js';   // v3.79 3차: 주기 끝 · 묶음 끝 · 안전 타이머는 대기열 원자 쓰기(스레드 풀) — 삭제 · 종료 · flushSnapshotsNow 는 동기
+import { writeFileQueued, writeFileNowSync } from '../util/queuedWrite.js';   // v3.80 3차: 주기 끝 · 묶음 끝 · 안전 타이머는 대기열 원자 쓰기(스레드 풀) — 삭제 · 종료 · flushSnapshotsNow 는 동기
 import { getDataSource } from '../runtime-settings.js';   // mock 판정(sanswitch/store.js 와 같은 판정 — 순환을 피해 직접 읽는다)
 import { registerExitFlush } from '../util/exitFlush.js';
 
@@ -92,7 +92,7 @@ function noteFailure(e) {
   armFlush();
 }
 /**
- * v3.79 3차: 주기 끝 · 묶음 끝 · 안전 상한 타이머는 이것으로 — 대기열 원자 쓰기(util/queuedWrite.js — tmp · fsync · rename 을 스레드 풀에서).
+ * v3.80 3차: 주기 끝 · 묶음 끝 · 안전 상한 타이머는 이것으로 — 대기열 원자 쓰기(util/queuedWrite.js — tmp · fsync · rename 을 스레드 풀에서).
  *   2026-12-04 주 스레드 fsync 전수 측정: 동기 원자 쓰기의 fsync 는 그 순간 디스크 저널에 쌓인 다른 쓰기와 함께 커밋을 기다려 작은 파일도 수백 ms 멈췄다.
  *   결과(성공 · 실패)는 대기열이 알려 준다 — 실패면 같은 규칙(상태 · 콘솔 · 대기분 유지 · 타이머 재시도). 던지지 않는다.
  * @returns {{ok:boolean, wrote:boolean, queued?:boolean}}

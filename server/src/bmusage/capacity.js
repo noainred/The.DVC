@@ -283,9 +283,10 @@ export async function computeServer({ agent = '', target, now = Date.now(), cfg 
 
 /** 저장(원자 쓰기) · 읽기(손상 보존 — 못 읽으면 null + unreadable). */
 export function saveCapacity(obj) { writeFileNowSync(FILE(), JSON.stringify(obj)); _cache = null; _reader.reset(); }
-/** 다시 계산 경로(v3.79 3차) — 대기열 원자 쓰기(스레드 풀)로 쓰고 디스크에 닿을 때까지 이 계산만 기다린다(주 스레드는 fsync 를 기다리지 않는다). 읽는 쪽은 파일 stat 캐시라
- *   닿은 뒤에 캐시를 비운다(그 전에는 지난 결과 — 예전 동기 쓰기 직전과 같다). 실패는 던진다(계산 실패 — 지난 결과 유지 · 예전과 같다). */
-async function saveCapacityDurable(obj) { await writeFileDurable(FILE(), JSON.stringify(obj), { tag: 'bmusage-capacity' }); _cache = null; _reader.reset(); }
+/** 다시 계산 경로(v3.80 3차) — 대기열 원자 쓰기(스레드 풀)로 쓰고 디스크에 닿을 때까지 이 계산만 기다린다(주 스레드는 fsync 를 기다리지 않는다). 읽는 쪽은 파일 stat 캐시라
+ *   닿은 뒤에 캐시를 비운다(그 전에는 지난 결과 — 예전 동기 쓰기 직전과 같다). 실패는 던진다(계산 실패 — 지난 결과 유지 · 예전과 같다).
+ *   반증 F5: keepOnFail:false — 실패한 본문을 대기열이 들고 있다가 종료 flush · 다음 쓰기가 쓰면 파일은 새 결과인데 전이 이벤트(opsDb)는 없다. 버리고 다음 계산이 다시 만든다. */
+async function saveCapacityDurable(obj) { await writeFileDurable(FILE(), JSON.stringify(obj), { tag: 'bmusage-capacity', keepOnFail: false }); _cache = null; _reader.reset(); }
 let _cache = null;
 const parseCapacity = (text) => {
   const o = JSON.parse(text);

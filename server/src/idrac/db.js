@@ -17,7 +17,7 @@ import { config } from '../config.js';
 import { chunkedDelete } from '../util/chunkedPrune.js';
 import { createYielder } from '../util/timeSlice.js';   // v2.731(A6-03): 서버 표 전력 요약 — 서버 사이 시간 기준 양보
 import { openSqlite, retryOnLock } from '../util/sqliteOpen.js';   // v2.599 DB2599-02: 첫 open 잠금 → 기다렸다 재시도(NDJSON 폴백 래치 금지)
-import { walWriteTurn } from '../util/walCheckpointer.js';   // v3.79 2차: 쓰기 차례(워커가 WAL 을 다시 시작하는 동안 비동기로 기다린다)
+import { walWriteTurn } from '../util/walCheckpointer.js';   // v3.80 2차: 쓰기 차례(워커가 WAL 을 다시 시작하는 동안 비동기로 기다린다)
 import { envPositive } from '../util/envNumber.js'; // v3.17.6: 양수 env 는 하나로(음수 · Infinity 를 통과시키지 않는다)
 import { yieldTurn } from '../util/timeSlice.js';
 
@@ -31,7 +31,7 @@ function initSqlite() {
   // eslint-disable-next-line import/no-unresolved
   return import('node:sqlite').then(({ DatabaseSync }) => {
     fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
-    const db = openSqlite(new DatabaseSync(DB_PATH), { walWorker: true });   // busy_timeout 먼저 · 잠금이면 닫고 던진다 · v3.79 체크포인트는 워커 스레드(util/walCheckpointer.js)
+    const db = openSqlite(new DatabaseSync(DB_PATH), { walWorker: true });   // busy_timeout 먼저 · 잠금이면 닫고 던진다 · v3.80 체크포인트는 워커 스레드(util/walCheckpointer.js)
     // WAL + synchronous=NORMAL: 커밋당 fsync 2회(DELETE 저널) → 배치화(단건 insert 5ms→0.01ms 실측).
     // busy_timeout: 동시 접근 시 즉시 SQLITE_BUSY 실패 대신 대기.
     db.exec(`
@@ -176,7 +176,7 @@ function initSqlite() {
       insert: (serverId, watts, ts) => { const r = insertStmt.run(serverId, watts, ts); rollupOne(serverId, watts, ts); return r; },
       insertMany,
       /**
-       * v3.79 2차: 쓰기 차례를 기다린 뒤 insertMany(util/walCheckpointer.js — 워커가 WAL 을 옮기고 다시 시작하는 동안 주 스레드는 비동기로 기다린다.
+       * v3.80 2차: 쓰기 차례를 기다린 뒤 insertMany(util/walCheckpointer.js — 워커가 WAL 을 옮기고 다시 시작하는 동안 주 스레드는 비동기로 기다린다.
        *   차례 없이 쓰면 다 옮긴 WAL 을 주 스레드가 다시 시작하며 헤더를 fsync 했다 — 기동 31초 197ms). 주기 경로(폴러 · 중앙 pull · 주 폴러 전력)는 이것을 쓴다.
        */
       insertManyAsync: async (samples) => {
@@ -443,7 +443,7 @@ function withLatestCache(db) {
       for (const s of samples || []) bump(s.serverId, s.watts, s.ts);
       return n;
     },
-    // ⚠ v3.79 2차: `...db` 로 넘어온 insertManyAsync 를 그대로 두면 최신값 캐시(bump)를 건너뛴다 — 여기서 감싼다.
+    // ⚠ v3.80 2차: `...db` 로 넘어온 insertManyAsync 를 그대로 두면 최신값 캐시(bump)를 건너뛴다 — 여기서 감싼다.
     ...(typeof db.insertManyAsync === 'function' ? {
       insertManyAsync: async (samples) => {
         const n = await db.insertManyAsync(samples);

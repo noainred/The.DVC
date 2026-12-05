@@ -24,7 +24,7 @@ const DAY = 24 * H;
 const T0 = Math.floor(Date.now() / H) * H;   // 정시 경계로 고정(규칙)
 const CURSOR = path.join(TMP, 'vcenter-logs-cursor.json');
 const P = await import('../src/logs/poller.js');
-// v3.79 3차: 커서 파일은 대기열 원자 쓰기(스레드 풀)로 저장된다 — 파일을 읽거나 손대기 전에 줄이 빌 때까지 기다린다(재시작 흉내 포함).
+// v3.80 3차: 커서 파일은 대기열 원자 쓰기(스레드 풀)로 저장된다 — 파일을 읽거나 손대기 전에 줄이 빌 때까지 기다린다(재시작 흉내 포함).
 const { queuedIdle } = await import('../src/util/queuedWrite.js');
 const idle = async () => assert.equal(await queuedIdle(), true, '커서 저장 대기열이 비어야 한다');
 const { saveLogSettings } = await import('../src/logs/settings.js');

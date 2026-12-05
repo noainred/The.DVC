@@ -6,7 +6,7 @@
  *    릴리스 러너에서 `audit2621d LIFE-03`(간격 30ms)이 이 경로로 ‘쓰기 2회’ 가 돼 떨어졌다(PR CI 는 통과 — 디스크 속도에 달렸다).
  *  · 여기서는 느린 디스크를 **주입**한다: 대상 파일로의 rename 을 간격보다 오래 붙잡는다. 시계에 기대지 않는 판정:
  *    ‘같은 동기 루프의 기록 N건 → 쓰기 1번’ 은 쓰기가 간격보다 오래 걸려도 성립해야 한다.
- *  · v3.79 3차: 쓰기는 대기열 원자 쓰기(util/queuedWrite.js — rename 은 스레드 풀의 fs.promises.rename)다. 그래서 느린 rename 은 비동기로 붙잡고,
+ *  · v3.80 3차: 쓰기는 대기열 원자 쓰기(util/queuedWrite.js — rename 은 스레드 풀의 fs.promises.rename)다. 그래서 느린 rename 은 비동기로 붙잡고,
  *    쓰기 횟수는 '쓰기를 시작한 횟수'(log._writeCountForTest — 대기열에 넣은 수)로 센다(디스크 rename 은 동기로 셀 수 없다).
  */
 import { test, after } from 'node:test';

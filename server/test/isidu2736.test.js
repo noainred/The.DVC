@@ -509,7 +509,7 @@ test('⑧ pullIsiduConfigNow — 중앙 배정 대상을 엣지 사본에 적용
     assert.equal(r.ok, true, r.reason);
     assert.equal(r.count, 1);
     assert.deepEqual(S.edgeTargets().targets.map((t) => t.id), [edgeTargetId], '배정된 대상이 엣지 사본에 들어간다');
-    assert.equal(await (await import('../src/util/queuedWrite.js')).queuedIdle(), true);   // v3.79 3차: 엣지 사본은 대기열 원자 쓰기 — 디스크에 닿은 뒤 본다
+    assert.equal(await (await import('../src/util/queuedWrite.js')).queuedIdle(), true);   // v3.80 3차: 엣지 사본은 대기열 원자 쓰기 — 디스크에 닿은 뒤 본다
     assert.ok(!fs.readFileSync(path.join(DIR, 'isidu-edge-targets.json'), 'utf8').includes('secret-pw'), '엣지 사본에 장비 비밀번호가 없다');
     fs.writeFileSync(f, '{not json');
     S._resetForTest();

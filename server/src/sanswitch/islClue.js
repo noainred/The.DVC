@@ -34,7 +34,7 @@ export function islSummaryOf(series = []) {
  */
 export async function islCluesFor(switches = [], { hours = ISL_WINDOW_HOURS, signal = null, sliceMs = 15 } = {}) {
   const out = new Map();
-  // v3.79(2026-12-04 멈춤 프로파일 기동 178초 183ms 확정): portSeries 는 기억 · 줄(heavyQuery)을 마이크로태스크로만 건너 데모 합성(동기)을 돌린다 —
+  // v3.80(2026-12-04 멈춤 프로파일 기동 178초 183ms 확정): portSeries 는 기억 · 줄(heavyQuery)을 마이크로태스크로만 건너 데모 합성(동기)을 돌린다 —
   //   스위치마다 await 해도 한 번도 매크로태스크로 양보하지 않아 어레이 스위치 수십 대가 한 덩어리였다. 스위치 사이에 시간 기준 양보.
   const maybeYield = createYielder(sliceMs);
   for (const sw of switches) {

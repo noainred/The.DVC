@@ -28,7 +28,7 @@ const norm = (v) => t(v).toLowerCase();
 /** iDRAC 가 인식한 모든 물리 서버(중앙 직접 등록 + 위임 법인 원격, OME 엔트리 제외, id 중복은 중앙 우선). */
 export function allPhysicalServers() { return physicalServersFrom(loadIdracRegistry()); }
 /**
- * 같은 목록의 읽기 전용판(v3.79 — 2026-12-04 멈춤 프로파일 기동 94~96초: bmusage 주기 시작의 귀속 색인이 등록부를 통째로 복사했다).
+ * 같은 목록의 읽기 전용판(v3.80 — 2026-12-04 멈춤 프로파일 기동 94~96초: bmusage 주기 시작의 귀속 색인이 등록부를 통째로 복사했다).
  *   중앙 항목은 얼린 공유본이다 — **읽기만 하는** 색인(buildVcIndex · serversByCorp)에만 넘긴다. 바깥으로 돌려주는 allPhysicalServers 는 예전처럼 복사본.
  */
 function physicalServersShared() { return physicalServersFrom(loadIdracRegistryShared()); }

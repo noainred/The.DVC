@@ -172,7 +172,7 @@ test('LIFE-02 — 한 호출자의 취소가 공유 세션 생성을 끊어 다�
 });
 
 /* ── LIFE-03 ─────────────────────────────────────────────────────────────── */
-// v3.79 3차: 쓰기는 대기열 원자 쓰기(util/queuedWrite.js — rename 은 스레드 풀)라 동기 rename 으로 셀 수 없다 — '쓰기를 시작한 횟수'(대기열에 넣은 수)로 센다.
+// v3.80 3차: 쓰기는 대기열 원자 쓰기(util/queuedWrite.js — rename 은 스레드 풀)라 동기 rename 으로 셀 수 없다 — '쓰기를 시작한 횟수'(대기열에 넣은 수)로 센다.
 function countWrites(log) {
   let base = log._writeCountForTest();
   return { get n() { return log._writeCountForTest() - base; }, reset() { base = log._writeCountForTest(); }, restore() {} };
@@ -213,7 +213,7 @@ test('LIFE-03 · 5회차 I1 — 한 틱에 장비 60대를 기록해도 파일 �
   assert.equal(log.listActivity(1)[0].deviceId, 'sw-59');
 });
 
-test('LIFE-03 — 같은 틱의 대기분도 조회에는 즉시 보이고, 조회·초기화·종료 flush 가 대기분을 파일에 쓴다(조회는 대기열로 — v3.79 3차)', async () => {
+test('LIFE-03 — 같은 틱의 대기분도 조회에는 즉시 보이고, 조회·초기화·종료 flush 가 대기분을 파일에 쓴다(조회는 대기열로 — v3.80 3차)', async () => {
   const { createActivityLog } = await import('../src/util/activityLog.js');
   const { exitFlushNames, runExitFlush } = await import('../src/util/exitFlush.js');
   const log = createActivityLog({ fileName: 'pending-activity.json', max: 60 });
@@ -224,7 +224,7 @@ test('LIFE-03 — 같은 틱의 대기분도 조회에는 즉시 보이고, 조�
   log.recordActivity({ deviceId: 'a', ok: true, at: 1 });
   log.recordActivity({ deviceId: 'b', ok: false, error: 'x', at: 2 });
   assert.deepEqual(log.listActivity(5).map((e) => e.deviceId), ['b', 'a'], '방금 기록이 즉시 보인다');
-  assert.equal(await idle(), true);   // v3.79 3차: 조회는 대기분을 대기열(스레드 풀)에 넣는다 — 주 스레드가 디스크를 기다리지 않는다
+  assert.equal(await idle(), true);   // v3.80 3차: 조회는 대기분을 대기열(스레드 풀)에 넣는다 — 주 스레드가 디스크를 기다리지 않는다
   assert.deepEqual(read(), ['a', 'b'], '조회가 대기분을 파일에 쓴다(메모리와 파일이 다른 시점을 말하지 않게 — 줄이 비면)');
   await null;
 

@@ -44,8 +44,8 @@ export const REGISTRY_SCOPES = Object.freeze(['idrac', 'storage', 'sanswitch']);
 export function scanFrom(deps = {}) { return drainGenerator(scanSteps(deps)); }
 
 /**
- * v3.79(2026-12-04 멈춤 프로파일 — 데모 첫 점검 271ms): scanFrom 과 같은 판정(같은 코어 `scanSteps`)을 장비 사이에서 sliceMs 마다 양보하며 돈다.
- *   운영 경로(`runScan`)는 이것을 쓴다 — 965대 × 부품 추출을 한 동기 덩어리로 하지 않게. 결과는 scanFrom 과 같다(test/partFaultSlice3790).
+ * v3.80(2026-12-04 멈춤 프로파일 — 데모 첫 점검 271ms): scanFrom 과 같은 판정(같은 코어 `scanSteps`)을 장비 사이에서 sliceMs 마다 양보하며 돈다.
+ *   운영 경로(`runScan`)는 이것을 쓴다 — 965대 × 부품 추출을 한 동기 덩어리로 하지 않게. 결과는 scanFrom 과 같다(test/partFaultSlice3800).
  */
 export async function scanFromAsync(deps = {}, { sliceMs = 15 } = {}) { return drainGeneratorSliced(scanSteps(deps), sliceMs); }
 
@@ -199,7 +199,7 @@ export async function runScan() {
   const servers = (() => { try { return idracReg.loadRegistry(); } catch { return []; } })();
   const snaps = new Map();
   try { for (const s of stStore.localSnapshots()) snaps.set(s.deviceId, s); } catch { /* 스냅샷 없음 */ }
-  // v3.79: SAN 스냅샷 파일(데모 13.7MB)을 처음 읽는 것이 이 점검이면 동기 읽기 대신 비동기로 — 폴러는 시차 기동이라 이 점검(22초)보다 늦게 뜬다.
+  // v3.80: SAN 스냅샷 파일(데모 13.7MB)을 처음 읽는 것이 이 점검이면 동기 읽기 대신 비동기로 — 폴러는 시차 기동이라 이 점검(22초)보다 늦게 뜬다.
   try { if (typeof swStore.preloadSnapshots === 'function' && await swStore.preloadSnapshots()) await nextLoopTurn(); } catch { /* load() 가 정한다 */ }
   const swSnaps = new Map();
   try { for (const s of swStore.localSnapshots()) swSnaps.set(s.deviceId, s); } catch { /* 스냅샷 없음 */ }
