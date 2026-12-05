@@ -51,22 +51,24 @@ export function makeWatchedJsonFile(fileOf, { parse, normalize, tag, emptyWarn =
    * 가장 새 보존 파일 { name, at } — 없으면 null. 보존이 만드는 이름(atomicWrite.corruptBackupPath — '<이름>.corrupt.<ms>')의 **일반 파일만** 본다
    *   (반증 E 4회차 S-2: 앞부분만 보면 관리자가 만든 '…corrupt-archive' 폴더도 표지를 켰고 줄바꿈 · 태그가 든 이름이 응답에 실렸다).
    *   at = 이름의 ms(보존한 시각 — 4회차 S-3: 수정 시각은 손상된 내용이 마지막으로 쓰인 날이라 몇 달 앞일 수 있다).
+   *   ms 가 2000년 ~ 지금(+1일) 밖이면(보존 때 시계가 틀림 · 손으로 붙인 이름) 표지는 켜되 날짜는 null 이고, 범위 안의 파일이 있으면 그것을 고른다
+   *   (5회차 T-3: 미래 이름이 진짜 보존 파일을 가렸다 · 6회차 U-3: 범위 밖을 아예 버리면 1970 시계로 보존한 진짜 파일을 놓쳤다).
    */
   function newestCorruptSibling() {
     try {
       const f = fileOf(); const dir = path.dirname(f); const pre = `${path.basename(f)}.corrupt.`;
-      let best = null;
+      const hi = Date.now() + 86_400_000;
+      let inRange = null; let outRange = null;
       for (const n of fs.readdirSync(dir)) {
         if (!n.startsWith(pre)) continue;
         const tail = n.slice(pre.length);
         if (!/^\d{1,16}$/.test(tail)) continue;
         try { if (!fs.lstatSync(path.join(dir, n)).isFile()) continue; } catch { continue; }   // 그 사이 지워짐 · 폴더 · 링크
-        const at = Number(tail);
-        // 보존이 만든 이름이면 ms 는 2000년 ~ 지금(+1일 — 시계 어긋남) 안이다 — 밖이면 손으로 붙인 이름(1970 · 2255 로 보이고 진짜 보존 파일을 가렸다 · 반증 E 5회차 T-3)
-        if (!(at >= CORRUPT_AT_MIN && at <= Date.now() + 86_400_000)) continue;
-        if (!best || at > best.at) best = { name: n, at };
+        const ms = Number(tail);
+        if (ms >= CORRUPT_AT_MIN && ms <= hi) { if (!inRange || ms > inRange.at) inRange = { name: n, at: ms }; }
+        else if (!outRange || ms > outRange.ms) outRange = { name: n, ms };
       }
-      return best;
+      return inRange || (outRange ? { name: outRange.name, at: null } : null);
     } catch { return null; }
   }
   function statSig(now = Date.now()) {

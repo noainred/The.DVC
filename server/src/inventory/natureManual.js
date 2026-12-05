@@ -76,7 +76,7 @@ function normNatureDetail(raw) {
 // _dropped — 읽을 수 없는 항목(모양 · 시각 상한 밖) · 같은 열쇠 두 번째 항목 수. 상한 넘침과 같이 그동안 쓰기를 거절한다 — 저장하면 그 항목이 파일에서 지워진다
 //   (반증 E 4회차 S-4: 손으로 적은 항목이 경고 없이 빠지고 다음 아무 쓰기에서 소실됐다)
 // _altered — 읽기는 했지만 값을 버리거나 자른 항목 수(쓰기는 막지 않는다 — 다음 저장 때 파일도 그렇게 바뀌므로 알린다 · 반증 E 5회차 T-1)
-let _overLimit = 0; let _dropped = 0; let _altered = 0; let _fileLastRev = 0;
+let _overLimit = 0; let _dropped = 0; let _altered = 0; let _fileLastRev = 0; let _lastWarnKey = '0|0|0';
 function normalizeList(v) {
   _overLimit = 0; _dropped = 0; _altered = 0;
   _fileLastRev = (v && natureRevNum(v.lastRev)) || 0;
@@ -91,6 +91,10 @@ function normalizeList(v) {
     if (d.altered) _altered += 1;
     out.push(e);
   }
+  // 경고는 상태가 바뀔 때만(반증 E 6회차 U-2: 같은 파일을 30초 재확인마다 다시 읽어 같은 줄을 계속 찍었다)
+  const warnKey = `${_overLimit}|${_dropped}|${_altered}`;
+  if (warnKey === _lastWarnKey) return out;
+  _lastWarnKey = warnKey;
   if (_overLimit) console.warn(`[vm-nature] 지정 파일에 상한(${NATURE_MAX}건)보다 많은 지정이 있습니다 — 앞의 ${NATURE_MAX}건만 쓰고 저장은 거절합니다(넘친 ${_overLimit}건을 지우지 않게)`);
   if (_altered) console.warn(`[vm-nature] 지정 파일의 항목 ${_altered}건을 규칙에 맞게 고쳐 읽었습니다(긴 글 자름 · 지정보다 앞선 확인 시각 · 모르는 칸) — 다음 저장 때 파일도 그렇게 바뀝니다`);
   if (_dropped) console.warn(`[vm-nature] 지정 파일에 읽을 수 없거나 같은 VM 을 두 번 적은 항목 ${_dropped}건이 있습니다 — 판정에서 빼고 저장은 거절합니다(그 항목이 지워지지 않게)`);
@@ -256,8 +260,10 @@ export function reviewNatures(targets, user, now = Date.now()) {
   for (const t of targets) {
     const key = natureKey(t.vcenterId, t.uuid);
     const before = byKey.get(key);
-    // 확인 시각 = 지금 — 벽시계가 지정 시각보다 뒤면 지정 시각(확인이 지정보다 앞설 수 없다 · normNature 가 버린다)
-    const after = { ...before, rev, reviewedAt: Math.max(Math.trunc(now), Number(before.at) || 0), reviewedBy: user || null };
+    // 확인 시각 = 지금 — 벽시계가 지정 시각보다 뒤면 지정 시각(확인이 지정보다 앞설 수 없다 · normNature 가 버린다).
+    //   지정과 같은 정규화를 거친다(반증 E 6회차 U-1: 확인자 이름을 자르지 않고 써서 다음 읽기에 '고쳐 읽음' 거짓 표지가 났다)
+    const after = normNature({ ...before, rev, reviewedAt: Math.max(Math.trunc(now), Number(before.at) || 0), reviewedBy: user || null });
+    if (!after) return { ok: false, status: 400, reason: 'VM 을 알 수 없습니다.' };
     byKey.set(key, after); changed.push({ key, before, after, target: t });
   }
   const list = cur.value.map((e) => byKey.get(natureKey(e.vcenterId, e.uuid)));
@@ -266,7 +272,7 @@ export function reviewNatures(targets, user, now = Date.now()) {
   return { ok: true, changed };
 }
 
-export function _resetNaturesForTest() { _file._reset(); _map = null; _mapGen = -1; _mapUnreadable = false; _lastIssued = 0; _overLimit = 0; _dropped = 0; _altered = 0; _fileLastRev = 0; }
+export function _resetNaturesForTest() { _file._reset(); _map = null; _mapGen = -1; _mapUnreadable = false; _lastIssued = 0; _overLimit = 0; _dropped = 0; _altered = 0; _lastWarnKey = '0|0|0'; _fileLastRev = 0; }
 export function _setNaturesRacyMsForTest(ms) { _file._setRacyMs(ms); }
 /** 시험 — 다시 읽기 간격의 단조 시계(인자 없으면 performance.now). */
 export function _setNaturesClockForTest(fn) { _file._setClock(fn); }

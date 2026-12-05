@@ -673,7 +673,7 @@ test('F12(반증 E 4회차) Summary 좁힘은 쿼리로 · 보존 파일은 보�
   assert.equal(fs.readFileSync(FILE, 'utf8'), raw, '손으로 적은 항목이 지워지지 않는다');
 });
 
-test('F13(반증 E 5회차) 열쇠 칸은 자르지 않는다(읽을 수 없음) · 바꿔 읽은 항목은 따로 센다(쓰기는 막지 않음) · 보존 파일 이름의 시각은 2000년 ~ 지금', async () => {
+test('F13(반증 E 5 · 6회차) 열쇠 칸은 자르지 않는다(읽을 수 없음) · 바꿔 읽은 항목은 따로 센다(쓰기는 막지 않음 · 포탈이 쓴 항목은 아님) · 경고는 한 번 · 보존 파일 시각 범위', async () => {
   reset();
   const base = { vcenterId: 'vc-1', nature: 'general', reason: 'r', at: NOW };
   const items = [
@@ -695,19 +695,33 @@ test('F13(반증 E 5회차) 열쇠 칸은 자르지 않는다(읽을 수 없음)
   // 포탈이 쓴 항목은 바꿔 읽지 않는다(거짓 표지 없음)
   fs.writeFileSync(FILE, JSON.stringify({ items: [] })); NM._resetNaturesForTest();
   assert.equal(NM.setNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1a', expectRev: null }], { nature: 'appliance', product: '보안 장비', reason: 'r' }, 'fadm', NOW).ok, true);
-  assert.equal(NM.reviewNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1a', expectRev: revOf(KEY_A) }], 'kim', NOW + DAY).ok, true);
+  const LONG = `ad-${'x'.repeat(150)}`;   // 128자 넘는 계정 이름(AD) — 지정 · 다시 확인 모두 같은 정규화(6회차 U-1: 다시 확인이 자르지 않고 써서 거짓 '고쳐 읽음' 표지)
+  assert.equal(NM.reviewNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1a', expectRev: revOf(KEY_A) }], LONG, NOW + DAY).ok, true);
+  NM._resetNaturesForTest();   // 다시 확인이 쓴 파일을 바로 읽는다(다음 쓰기가 다시 정규화해 가리기 전에)
+  assert.deepEqual([NM.natureState().dropped, NM.natureState().altered], [0, 0], '다시 확인이 쓴 파일');
+  assert.equal(NM.natureLookup().map.get(KEY_A).reviewedBy, LONG.slice(0, 128));
+  assert.equal(JSON.parse(fs.readFileSync(FILE, 'utf8')).items[0].reviewedBy.length, 128, '파일에도 잘라 쓴다');
+  assert.equal(NM.setNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1b', expectRev: null }], { nature: 'general', reason: 'r' }, LONG, NOW + DAY).ok, true);
   NM._resetNaturesForTest();
-  assert.deepEqual([NM.natureState().dropped, NM.natureState().altered], [0, 0]);
-  // 바꿔 읽은 항목만 있으면 쓰기는 된다(알리기만)
-  fs.writeFileSync(FILE, JSON.stringify({ items: [{ ...base, uuid: 'uu-alt-3', note: 'x' }] })); NM._resetNaturesForTest();
+  assert.deepEqual([NM.natureState().dropped, NM.natureState().altered], [0, 0], '지정이 쓴 파일');
+  // 바꿔 읽은 항목만 있으면 쓰기는 된다(알리기만) · 같은 내용을 다시 읽어도 경고는 한 번(6회차 U-2: 30초 재확인마다 같은 줄)
+  const warns = []; const w0 = console.warn; console.warn = (...a) => { warns.push(String(a[0])); };
+  try {
+    fs.writeFileSync(FILE, JSON.stringify({ items: [{ ...base, uuid: 'uu-alt-3', note: 'x' }] })); NM._resetNaturesForTest();
+    let t = 5_000_000; NM._setNaturesClockForTest(() => t);
+    for (let i = 0; i < 5; i += 1) { NM.natureState(); t += 31_000; }
+    NM._setNaturesClockForTest();
+  } finally { console.warn = w0; }
+  assert.equal(warns.filter((x) => x.includes('고쳐 읽었습니다')).length, 1, JSON.stringify(warns));
   assert.equal(NM.setNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1b', expectRev: null }], { nature: 'appliance', reason: 'r' }, 'fadm', NOW + 1).ok, true);
-  // 보존 파일 이름의 ms 가 2000년 ~ 지금(+1일) 밖이면 보존 파일이 아니다(1970 · 2255 로 보이고 진짜 보존 파일을 가렸다)
+  // 보존 파일 이름의 ms 가 2000년 ~ 지금(+1일) 밖이면 — 표지는 켜되 날짜는 비운다(보존 때 시계가 틀렸어도 진짜 보존 파일이다 · 6회차 U-3) ·
+  //   범위 안의 보존 파일이 있으면 그것을 고른다(미래 이름이 진짜 보존 파일을 가리지 않게 · 5회차 T-3)
   const dir = path.dirname(FILE); const bn = path.basename(FILE);
   for (const n of fs.readdirSync(dir)) if (n.startsWith(`${bn}.corrupt`)) fs.rmSync(path.join(dir, n), { recursive: true });
   fs.rmSync(FILE);
   for (const t of ['7', '0000000000001', '9000000000000', '9999999999999999']) fs.writeFileSync(path.join(dir, `${bn}.corrupt.${t}`), 'x');
   NM._resetNaturesForTest();
-  assert.deepEqual([NM.natureState().corrupt, NM.natureState().corruptFile], [false, null]);
+  assert.deepEqual([NM.natureState().corrupt, NM.natureState().corruptFile], [true, { name: `${bn}.corrupt.9999999999999999`, at: null }]);
   fs.writeFileSync(path.join(dir, `${bn}.corrupt.${NOW - DAY}`), 'x'); NM._resetNaturesForTest();
   assert.deepEqual(NM.natureState().corruptFile, { name: `${bn}.corrupt.${NOW - DAY}`, at: NOW - DAY }, '미래 이름(2255)이 진짜 보존 파일을 가리지 않는다');
   for (const n of fs.readdirSync(dir)) if (n.startsWith(`${bn}.corrupt`)) fs.rmSync(path.join(dir, n), { recursive: true });

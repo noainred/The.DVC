@@ -147,6 +147,7 @@ describe('지정 칸(정적 그림) · 지정 목록 글 · Summary 칸', () => 
     expect(T.natureCorruptText({ natureCorrupt: true, natureCorruptFile: { name: 'vm-nature-manual.json.corrupt.1764900000000', at } })).toMatch(/보존된 파일\(vm-nature-manual\.json\.corrupt\.1764900000000 · 2026-12-05\)/);
     expect(T.natureCorruptText({ corrupt: true, corruptFile: { name: 'x.corrupt.1', at } })).toMatch(/\(x\.corrupt\.1 · 2026-12-05\)/);
     expect(T.natureCorruptText({ natureCorrupt: true })).toMatch(/\(vm-nature-manual\.json\.corrupt\.\*\)/);
+    expect(T.natureCorruptText({ natureCorrupt: true, natureCorruptFile: { name: 'x.corrupt.7', at: null } })).toMatch(/보존된 파일\(x\.corrupt\.7\)이/, '보존 때 시계가 틀림 — 날짜 없이 이름만(반증 E 6회차 U-3)');
     expect(T.natureCorruptText({ natureCorrupt: true })).toMatch(/지우거나 새로 저장하면 이 알림이 사라집니다/);
     // 항목 문제(상한 넘침 · 읽을 수 없거나 겹친 항목) — 네 화면 한 벌(반증 E 4회차 S-4 · S-5)
     expect(T.natureFileIssueText({ natureOverLimit: 2, natureDropped: 1 })).toEqual([
