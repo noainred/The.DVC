@@ -61,7 +61,7 @@ export function within(p, ms, what) {
 
 /** 설치 파일 출력 → 표지만(순수 — 시험 고정). */
 export function parseInstallOut(text) {
-  const out = { steps: [], fail: null, ok: false, rc: null, nopy: false, oldRm: 0, oldKeep: 0 };
+  const out = { steps: [], fail: null, ok: false, rc: null, nopy: false, oldRm: 0, oldKeep: 0, oldKeepWhy: { changed: 0, link: 0, rmfail: 0 } };
   for (const raw of String(text || '').split('\n').slice(0, 400)) {
     const l = raw.trim();
     if (!l.startsWith('##DI ')) continue;
@@ -72,7 +72,7 @@ export function parseInstallOut(text) {
     else if (k === 'rc' && /^\d{1,3}$/.test(v || '')) out.rc = Number(v);
     else if (k === 'nopy' && v === undefined) out.nopy = true;
     else if (k === 'old-rm') out.oldRm += 1;
-    else if (k === 'old-keep') out.oldKeep += 1;
+    else if (k === 'old-keep') { out.oldKeep += 1; const w = l.split(' ').pop(); if (Object.hasOwn(out.oldKeepWhy, w)) out.oldKeepWhy[w] += 1; }   // 남긴 까닭(bundle old_rm — 줄 끝 낱말 · 묶음 C 통합 정리)
   }
   return out;
 }
@@ -101,7 +101,7 @@ export async function installOnce(t, { keys, connect = withSsh, expect = {}, cre
   const dir = typeof expect?.dir === 'string' ? expect.dir : '';
   const oldDirs = (Array.isArray(expect?.oldDirs) ? expect.oldDirs : []).slice(0, 3).map((x) => (x == null ? '' : x)).filter((x) => typeof x === 'string' && !dirIssue(x));
   const res = (code, extra = {}) => ({ mode: 'install', ok: code === 'ok', kind: code === 'ok' ? 'done' : 'not-ready', error: '', ready: [], dir, ms: now() - t0,
-    install: { code, fail: null, step: 0, rc: null, acct: '', key: '', src: null, dir, nopy: false, oldRm: 0, oldKeep: 0, priv: null, cred: null, ...extra } });
+    install: { code, fail: null, step: 0, rc: null, acct: '', key: '', src: null, dir, nopy: false, oldRm: 0, oldKeep: 0, oldKeepWhy: null, priv: null, cred: null, ...extra } });
   if (dirIssue(dir)) return res('bad-dir');
   if (!ACCT_RE.test(String(t?.username || ''))) return res('bad-acct');
   if (/^[0-9a-f]{64}$/.test(expect?.program || '') && expect.program !== programSha()) return res('version');
@@ -165,7 +165,7 @@ export async function installOnce(t, { keys, connect = withSsh, expect = {}, cre
   // ⑥ 수집 계정으로 준비 확인(설치한 디렉터리 하나) — 키 로그인이 거부되면 '설치함 · 확인 못 함'
   onPhase('준비 확인');
   const ck = await auditOnce(t, { mode: 'check', keys, connect, expect: { program: expect?.program, cands: [dir] }, deadlineMs: 60_000 }).catch(() => null);
-  const done = { step: 7, rc: parsed.rc, nopy: parsed.nopy, oldRm: parsed.oldRm, oldKeep: parsed.oldKeep, priv, ...who };
+  const done = { step: 7, rc: parsed.rc, nopy: parsed.nopy, oldRm: parsed.oldRm, oldKeep: parsed.oldKeep, oldKeepWhy: parsed.oldKeepWhy, priv, ...who };
   if (!ck || ck.kind !== 'done') return { ...res('check', done), ok: true, kind: 'done', error: ck?.error || '', ready: [] };
   return { ...res('ok', done), ready: ck.ready || [], dir: ck.dir ?? dir };
 }

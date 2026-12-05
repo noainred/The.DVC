@@ -4,7 +4,7 @@
 회귀: `server/test/sshAccess390.test.js`(실제 라우터 · 키 저장소 암호화 · 가짜 sshd — ⑫~⑯ 은 5축 점검 확정 결함) · 웹 `web/src/views/sshAccessText.test.js`.
 
 - **새 저장소가 아니다**: 키 · 법인 공통 계정 = 7b `bmusage/onboard/keyStore.js`(ssh-keys.json), 서버 = `bmstor/registry.js`(bm-storage.json). 이 폴더는 그 위의 폴더 · 고르기 · 점검 · 상태만 둔다.
-  같은 판정을 두 벌 두지 말 것 — 키를 이 서버 · 이 기능에 써도 되는가는 `refs.keyPlacementIssue` 하나(정의는 순수 모듈 `bmusage/onboard/placement.js` — refs 가 다시 내보낸다 · 온보딩 분석 · bm-storage 저장 · 회전이 쓰기 때도 같은 함수 — 4회차 D1), 폴더를 바꾸면 쓰던 곳이 밖이 되는가는 `refs.placementConflicts` 하나(폴더 변경 · 키 회전).
+  같은 판정을 두 벌 두지 말 것 — 키를 이 서버 · 이 기능에 써도 되는가는 `refs.keyPlacementIssue` 하나(정의는 순수 모듈 `bmusage/onboard/placement.js` — refs 가 다시 내보낸다 · 온보딩 분석 · bm-storage 저장 · 회전도 같은 함수 — 4회차 D1), 폴더를 바꾸면 쓰던 곳이 밖이 되는가는 `refs.placementConflicts` 하나(폴더 변경 · 키 회전).
 - **접속 자격 해석 순서**(`refs.resolveOsAuth(server, { feature })`): 키 원문 → **법인 사용 중지**(서버 · 공통 계정 · 키 폴더 법인 + 중지 때 적은 서버 id · 접속처) → **폴더** → **허용 기능** → **첫 사용 원문 ↔ 지문 대조**.
   호출부는 기능 id 를 밝힌다(`bm-usage` · `bm-storage` · `disk-audit` — 빈 값은 목록이 있는 키를 못 쓴다). `conn-test` 만 기능과 무관(사용 중지 · 폴더는 넘지 못한다). 폴더 · 기능이 없는 예전 키는 그대로 쓰인다(키 점검이 경고).
   공통 계정의 기본 키는 서버별 폴더 키 · 다른 법인 폴더 키일 수 없다(`keyStore.saveAccount`).
@@ -21,13 +21,13 @@
 - **서버에 들어 있는 키 읽기**: 고정 명령(`authorizedKeys.READ_COMMAND`) · 저장 주소 · 한 번 · 공개키 지문만 저장(`installed.js`). 1회 비밀번호는 어디에도 저장하지 않는다. 폴더의 키를 차례로 대 보지 않는다(계정 잠금).
 - **받는 곳(`ssh-keys-inbox/<법인>/common|servers/<서버>/`)**: 파일은 lstat 으로 일반 파일인지 먼저 보고 `O_NOFOLLOW | O_NONBLOCK` 으로 연다(반증 D1) · 찾은 파일은 승인 전에는 쓰지 않는다 · 승인 · 지우기는 **화면에서 본 내용 해시(sha)와 같을 때만**(승인은 지문도) · 다른 계정이 읽을 수 있는 파일(0600 아님)은 승인하지 않는다 ·
   폴더는 파일이 놓인 자리에서 정하고 **폴더 이름이 겹치면(법인 둘 · 서버 둘) 모호로 거절** · 경로의 어느 디렉터리 조각이든 심링크면 거부 · 경로 글자를 다듬지 않는다(앞뒤 공백 거부) · `..` · 절대 경로 거부 · 응답에 파일 내용 없음.
-  콘솔 도구(`inboxImportCli.js` · 런처 keys · v3.59.0)는 **받는 곳에 0600 파일만**(키 판정 먼저 · O_EXCL · 저장소 쓰기 없음).
+  콘솔 도구(`inboxImportCli.js`)는 **0600 파일만** 놓는다(키 판정 먼저 · O_EXCL · 저장소 안 씀).
 - **키 바꿔치기 감시 두 겹**: ① 주기 점검(10분)이 디스크 파일을 **푼 값**으로 메모리와 대조(`keyStore.diskDrift` — 정책 전환 재봉인은 바뀐 것이 아니다), 다르면 그 키를 접속에 쓰지 않는다(`key-tampered`) · 밖에서 들어온 키는 사건 ·
   ② 첫 사용 때 원문 ↔ 지문 대조(`refs.integrityOk`). 대조는 공개키 · 이름 · 공통 계정(계정명 · 법인 · 기본 키 · 비밀번호)까지, 공개키 ↔ 지문은 재시작 뒤에도 본다(반증 D4 — 바뀐 계정은 `account-tampered`).
   **포탈 밖 변경이 남아 있으면 키 저장소를 쓰지 않는다**(`keyStore.commit` — 정상 쓰기가 흔적을 사건 없이 지우지 않게 · 반증 D8). 받아들이기는 설정 소유자 + OTP ‘키 저장소 다시 읽기’.
   한계: 포탈이 재시작하면 그때 디스크 내용이 새 기준이다(원문 · 지문 · 공개키를 함께 바꾼 경우 — 화면 · 문서가 밝힌다).
 - **예약 복원은 적용 시점의 지금 파일과 다시 합친다**(`stagedRestore.reconcileForApply` → `keyBundle.mergeRedactedKeyStore` — 예약 뒤 좁힌 폴더 · 기능 · 퇴역과 새 키를 지킨다 · 반증 D5). keyBundle.js 는 무의존 leaf(기동 첫 import 규칙 — `audit2768a`).
-- **집중 모니터링은 분마다 자격을 다시 해석한다**(`focus/run.js refreshOsHost0` — 세션 시작 때 푼 키를 60분 쓰지 않게 · 점검 B-2) · 인증 결과도 그 분의 자격으로 적는다(반증 D9). 자격 해석이 막은 수집의 사유는 `cred-config`(ssh-error 와 따로 — `missReason.osMissOf`)이고, 그런 키는 사용 기록에 쌓지 않는다(반증 D3).
+- **집중 모니터링은 분마다 자격을 다시 해석한다**(`focus/run.js refreshOsHost0` — 시작 때 푼 키를 60분 쓰지 않게 · 점검 B-2) · 인증 결과도 그 분의 자격으로 적는다(반증 D9). 자격 해석이 막은 수집의 사유는 `cred-config`(ssh-error 와 따로 — `missReason.osMissOf`)이고, 그런 키는 사용 기록에 쌓지 않는다(반증 D3).
 - **라우트(`routes/api/sshAccess.js`)**: 조회 = admin + `requireSettingsOwner`(소유자 ∧ 전체 범위) · 쓰기 = 위 + `reauth`(OTP 마지막) · 지금 점검은 시작만 하고 202 · 감사에 비밀 없음 ·
   라우트는 자격 원본(`resolveOsAuth` · `keyMaterial` · `listKeysRaw` · 등록부 원본 · `KS.`)을 만지지 않는다(소스 스윕).
 - **사용 기록(`ssh-key-usage.json`)은 화면용** — 메모리에 모으고 30초 뒤 한 번 쓴다(매 접속 동기 쓰기 금지 · 종료 때 `flushKeyUsage`) · 판정에 쓰지 않는다 · 90일 · 묶음 열쇠에 법인 포함 · 마지막 사용은 전체 묶음에서.

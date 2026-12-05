@@ -739,3 +739,72 @@ test('⑧-3 반증 4차 uninstall4-1 — 위치의 근거(dirBy): 설치 결과 
   assert.deepEqual(st(), ['notinstalled', null, null], '위치 없이 근거만 남지 않는다');
   SET.saveInstallDir('', { by: 'own' });
 });
+
+/* ── 묶음 C 통합 정리(메인) — 반증 4차 uninstall 타협 (a) · (b) 를 닫는다 ── */
+test('⑧-1 옛 위치 정리에서 남긴 까닭을 까닭별로 센다(셸 낱말 = 서버 OLD_KEEP_WHY = 웹 글 1:1) · 엣지 값은 아는 까닭 · 0~10 정수만', async () => {
+  const p = I.parseInstallOut(['##DI step old', '##DI old-keep /usr/local/sbin/dvc-disk-audit changed', '##DI old-keep /usr/local/libexec/dvc/dvc_disk_audit.py rmfail',
+    '##DI old-keep /x/y link', '##DI old-keep /x/z weird', '##DI old-rm /x/w', '##DI ok'].join('\n'));
+  assert.equal(p.oldKeep, 4); assert.equal(p.oldRm, 1);
+  assert.deepEqual(p.oldKeepWhy, { changed: 1, link: 1, rmfail: 1 }, '모르는 낱말은 수에만(까닭으로 세지 않는다)');
+  // 셸이 내보내는 낱말은 서버 목록 안에만
+  const sh = B.installScript({ dir: '/opt/dvc/da', oldDirs: [''] });   // 옛 위치가 있어야 old_rm 이 실린다
+  const words = [...sh.matchAll(/##DI old-keep \$1 ([a-z]+)/g)].map((m) => m[1]);
+  assert.ok(words.length >= 3, '셸 old_rm 의 남긴 까닭 줄');
+  for (const w of words) assert.ok(A.OLD_KEEP_WHY.includes(w), w);
+  assert.deepEqual(Object.keys(W.OLD_KEEP_WHY_TEXT).sort(), [...A.OLD_KEEP_WHY].sort(), '웹 글 1:1');
+  // 정제
+  assert.equal(A.keepWhyOf(null), null); assert.equal(A.keepWhyOf([1]), null); assert.equal(A.keepWhyOf({ changed: 0 }), null, '하나도 없으면 null(옛 노드와 같게)');
+  assert.deepEqual(A.keepWhyOf({ rmfail: 2, changed: 99, link: -1, evil: 3, __proto__: { link: 5 } }), { changed: 0, link: 0, rmfail: 2 });
+  assert.deepEqual(A.keepWhyOf({ link: '2' }), null, '문자열 수는 받지 않는다');
+  // 엣지 결과 → 마지막 설치 칸
+  const t = r3T(81); const t0 = r3Base + 40 * 3600_000;
+  SET.saveInstallDir(R3A, { by: 'own' });
+  r3Sync(t, t0);
+  const ri = A.requestInstall(t, { by: 'own', now: t0 + 10 });
+  assert.equal(ri.ok, true, JSON.stringify(ri));
+  await r3Done(t, ri.runId, { mode: 'install', ok: true, kind: 'done', dir: R3A, ready: r3Lines(R3A), install: { code: 'ok', step: 7, acct: 'ops', oldKeep: 2, oldKeepWhy: { rmfail: 2, changed: 99, evil: 3 } } }, t0 + 20);
+  const li = A.readinessOf(t.id).lastInstall;
+  assert.equal(li.oldKeep, 2); assert.deepEqual(li.oldKeepWhy, { changed: 0, link: 0, rmfail: 2 });
+  assert.match(W.installResultText(li).sub, /옛 파일 2개는 둠\(지우지 못함 2개 — 설치는 계속함\)/);
+  assert.match(W.installResultText({ code: 'ok', oldKeep: 1 }).sub, /판본이 다름 · 심링크 · 지우지 못함 가운데/, '까닭이 없는 옛 기록은 단정하지 않는다');
+  assert.match(W.installResultText({ code: 'ok', oldKeep: 3, oldKeepWhy: { changed: 1, link: 0, rmfail: 2 } }).sub, /판본이 다름 1개 · 지우지 못함 2개/);
+  SET.saveInstallDir('', { by: 'own' });
+});
+
+test('⑧-2 제거는 확인 창이 본 지울 곳과 지금 겨눌 곳이 다르면 시작하지 않는다(moved) · 같거나 기대가 없으면(옛 화면) 시작 · 라우트도 같은 판정', async () => {
+  const t = r3T(82); const t0 = r3Base + 50 * 3600_000;
+  await r3Setup(t, t0);   // 설치 A → 두 파일 지워짐 → 설정 B — 겨눌 곳은 마지막으로 본 A
+  r3Sync(t, t0 + 200_000);
+  const m = A.requestUninstall(t, { by: 'own', now: t0 + 200_010, expectDir: R3B });
+  assert.equal(m.ok, false); assert.equal(m.code, 'moved'); assert.equal(m.dir, R3A);
+  assert.match(m.reason, /확인 창에서 본 지울 곳\(\/opt\/dvc\/other\)과 지금 겨눌 곳\(\/opt\/dvc\/disk-audit\)/);
+  assert.equal(A.requestUninstall(t, { by: 'own', now: t0 + 200_020, expectDir: '' }).code, 'moved', "기본 경로('')도 하나의 기대값");
+  const ok = A.requestUninstall(t, { by: 'own', now: t0 + 200_030, expectDir: R3A });
+  assert.equal(ok.ok, true, JSON.stringify(ok)); assert.equal(ok.dir, R3A);
+  SET.saveInstallDir('', { by: 'own' });
+  // 라우트(본문 expect) — 데모 대상(설정 '' · 위치 모름 → 겨눌 곳 '')
+  A._resetForTest(); SET._resetForTest(); SET.saveInstallDir('', { by: 'own' });
+  const express = (await import('express')).default;
+  const { api } = await import('../src/routes/api.js');
+  const svc = await import('../src/focusmon/service.js');
+  const app = express(); app.use(express.json());
+  app.use((req, _res, next) => { req.user = { username: 'own', role: 'admin', scope: null }; next(); });
+  app.use('/api', api);
+  const srv = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
+  const base = `http://127.0.0.1:${srv.address().port}`;
+  const call = async (body) => { const r = await fetch(`${base}/api/tools/focus-mon/audit/uninstall`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); return { status: r.status, body: await r.json().catch(() => null) }; };
+  try {
+    const g = await fetch(`${base}/api/tools/focus-mon/audit`).then((x) => x.json());
+    const row = (g.install?.rows || g.rows || []).find((x) => x.id === 'fm-d0000000');
+    assert.ok(row && typeof row.unTarget?.dir === 'string', '데모 대상 행 · 화면이 보내는 값 = 행의 unTarget.dir');
+    const bad = await call({ ids: ['fm-d0000000'], expect: { 'fm-d0000000': row.unTarget.dir === '/opt/dvc/zz' ? '/opt/dvc/yy' : '/opt/dvc/zz' } });
+    assert.equal(bad.status, 200); assert.equal(bad.body.results[0].code, 'moved', JSON.stringify(bad.body));
+    const odd = await call({ ids: ['fm-d0000000'], expect: { 'fm-d0000000': 5 } });   // 문자열이 아니면 기대 없음(옛 화면과 같게)
+    assert.equal(odd.body.results[0].ok, true, JSON.stringify(odd.body));
+    assert.equal(odd.body.results[0].dir, row.unTarget.dir, '겨눈 곳 = 행이 보인 곳');
+  } finally { svc.stopFocusMon(); srv.close(); }
+  // 화면이 행의 unTarget.dir 을 그대로 보낸다(소스 스윕)
+  const jsx = fs.readFileSync(new URL('../../web/src/views/tools/FocusMonAuditInstall.jsx', import.meta.url), 'utf8');
+  assert.match(jsx, /const expect = typeof unRow\.unTarget\?\.dir === 'string' \? \{ \[unRow\.id\]: unRow\.unTarget\.dir \} : \{\};/);
+  assert.match(jsx, /postJson\('\/tools\/focus-mon\/audit\/uninstall', \{ ids: \[unRow\.id\], accounts, otp: unOtp, expect \}\)/);
+});

@@ -208,6 +208,7 @@ api.post('/tools/focus-mon/audit/uninstall', ...installGate, (req, res) => {
   const ids = (Array.isArray(b.ids) ? b.ids : []).map((x) => String(x)).filter((x) => /^fm-[a-z0-9-]{4,40}$/.test(x)).slice(0, 100);
   if (!ids.length) return res.status(400).json({ ok: false, code: 'no-ids', reason: '고른 서버가 없습니다.' });
   const picks = b.accounts && typeof b.accounts === 'object' && !Array.isArray(b.accounts) ? b.accounts : {};
+  const expect = b.expect && typeof b.expect === 'object' && !Array.isArray(b.expect) ? b.expect : {};   // 확인 창이 본 지울 곳(서버 id → 디렉터리 · '' 는 기본 경로)
   const vis = new Map(visibleTargets(req).map((t) => [t.id, t]));
   const cr = corpResolver();
   let assign = {}; try { assign = getDatacenterAssign(); } catch { assign = {}; }
@@ -218,7 +219,8 @@ api.post('/tools/focus-mon/audit/uninstall', ...installGate, (req, res) => {
     const t = vis.get(id);
     if (!t) { results.push({ id, ok: false, code: 'not-found', reason: '없는 대상입니다.' }); continue; }
     const pick = Object.hasOwn(picks, id) && typeof picks[id] === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(picks[id]) ? picks[id] : null;
-    const r = A.requestUninstall(t, { by: req.user?.username || '', pick, corpVcs: t.agent ? [] : corpVcsOf(t, cr, assign), keys: focusKeys, peers: everyone, machine });
+    const expectDir = Object.hasOwn(expect, id) && typeof expect[id] === 'string' && expect[id].length <= 4096 ? expect[id] : undefined;
+    const r = A.requestUninstall(t, { by: req.user?.username || '', pick, corpVcs: t.agent ? [] : corpVcsOf(t, cr, assign), keys: focusKeys, peers: everyone, machine, expectDir });
     results.push({ id, name: t.name, ...r });
     if (r.ok) { started.push(`${t.name}(${r.dir || '기본 경로'})`); if (r.via === 'edge' && t.agent) wake.add(t.agent); }
   }

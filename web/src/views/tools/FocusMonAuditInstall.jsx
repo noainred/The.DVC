@@ -108,7 +108,8 @@ export function InstallPanel({ d, rows, now, setMsg, reload }) {
     setBusy(true);
     try {
       const accounts = picks[unRow.id] ? { [unRow.id]: picks[unRow.id] } : {};
-      const r = await postJson('/tools/focus-mon/audit/uninstall', { ids: [unRow.id], accounts, otp: unOtp });
+      const expect = typeof unRow.unTarget?.dir === 'string' ? { [unRow.id]: unRow.unTarget.dir } : {};   // 확인 창이 보인 지울 곳 — 서버가 겨눌 곳과 다르면 'moved' 로 시작하지 않는다
+      const r = await postJson('/tools/focus-mon/audit/uninstall', { ids: [unRow.id], accounts, otp: unOtp, expect });
       const bad = (r?.results || []).filter((x) => !x.ok);
       const good = (r?.results || []).find((x) => x.ok) || null;
       setMsg?.({ tone: bad.length ? 'bad' : 'ok', text: bad.length ? `제거를 시작하지 않았습니다 — ${bad[0].reason || bad[0].code}` : `${unRow.name}: 제거를 시작했습니다(디렉터리 ${typeof good?.dir === 'string' ? dirLabel(good.dir) : '모름'}) — 결과는 ‘마지막 설치 · 제거’ 칸에 보입니다.` });

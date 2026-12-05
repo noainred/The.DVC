@@ -124,12 +124,18 @@ export const INSTALL_FIX_TEXT = Object.freeze({
   'not-mine': '중앙 · 엣지의 서버 목록이 어긋났습니다(등록을 막 고쳤거나 엣지가 다시 시작) — 1분쯤 뒤 다시 누르세요.',
   lost: '‘준비 상태 다시 확인’ 으로 실제 상태를 본 뒤 필요하면 다시 설치하세요.',
 });
+/** 옛 위치 정리에서 남긴 까닭(서버 OLD_KEEP_WHY 와 1:1 — 시험 대조). 까닭을 보내지 않은 옛 노드 · 옛 기록은 묶음 글(단정하지 않는다). */
+export const OLD_KEEP_WHY_TEXT = Object.freeze({ changed: '판본이 다름', link: '심링크', rmfail: '지우지 못함' });
+export function oldKeepWhyText(w) {
+  const parts = w && typeof w === 'object' ? Object.keys(OLD_KEEP_WHY_TEXT).filter((k) => Number.isInteger(w[k]) && w[k] > 0).map((k) => `${OLD_KEEP_WHY_TEXT[k]} ${w[k]}개`) : [];
+  return parts.length ? parts.join(' · ') : '판본이 다름 · 심링크 · 지우지 못함 가운데';
+}
 export function installResultText(li) {
   if (!li) return null;
   const base = INSTALL_CODE_TEXT[li.code] || li.code;
   const why = li.code === 'script' && li.fail ? ` — ${INSTALL_FAIL_TEXT[li.fail] || li.fail}` : li.code === 'cred' && li.cred ? ` — ${credText({ state: li.cred }).label.replace(/^(못 함|모름|고르면 됨) — /, '')}` : '';
   const extra = [li.code === 'lost' ? [INSTALL_LOST_TEXT[li.why] || INSTALL_LOST_TEXT['no-result'], li.node ? `맡은 노드 ${li.node}` : ''].filter(Boolean).join(' · ') : '',
-    li.nopy ? 'python3 없음(설치는 됨)' : '', li.oldRm ? `옛 파일 ${li.oldRm}개 지움` : '', li.oldKeep ? `옛 파일 ${li.oldKeep}개는 둠(판본이 다름 · 심링크 · 지우지 못함 가운데 — 설치는 계속함)` : ''].filter(Boolean).join(' · ');
+    li.nopy ? 'python3 없음(설치는 됨)' : '', li.oldRm ? `옛 파일 ${li.oldRm}개 지움` : '', li.oldKeep ? `옛 파일 ${li.oldKeep}개는 둠(${oldKeepWhyText(li.oldKeepWhy)} — 설치는 계속함)` : ''].filter(Boolean).join(' · ');
   return { tone: li.code === 'ok' ? 'ok' : li.code === 'check' || li.code === 'not-ready' || li.code === 'lost' ? 'warn' : 'bad', label: `${base}${why}`, sub: [extra, INSTALL_FIX_TEXT[li.code] || ''].filter(Boolean).join(' · ') };
 }
 

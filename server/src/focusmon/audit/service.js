@@ -195,6 +195,15 @@ export function uninstallTargetOf(rec, settingsDir) {
   return { dir: null, basis: null, at: null, from: null };
 }
 
+/** 옛 위치 정리에서 남긴 까닭별 수(install.parseInstallOut · 엣지가 보낸 값 모두 — 아는 까닭 · 0~10 정수만 · 하나도 없으면 null: 옛 노드는 까닭을 보내지 않는다). */
+export const OLD_KEEP_WHY = Object.freeze(['changed', 'link', 'rmfail']);
+export function keepWhyOf(v) {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const out = {}; let any = false;
+  for (const k of OLD_KEEP_WHY) { const n = Number.isInteger(v[k]) && v[k] >= 0 && v[k] <= 10 ? v[k] : 0; out[k] = n; if (n) any = true; }
+  return any ? out : null;
+}
+
 const newRunId = () => `da-${crypto.randomBytes(6).toString('hex')}`;
 const hash12 = (s) => crypto.createHash('sha1').update(String(s)).digest('hex').slice(0, 12);
 /** 접속처 지문 — 담당 노드(소문자) · 주소 · 포트 · 계정. 같은 사설 IP 가 법인마다 다른 서버일 수 있어 노드를 넣는다. */
@@ -316,7 +325,7 @@ export async function ingestResult(job, r, { node = '', now = Date.now() } = {})
     let code = INSTALL_CODES.includes(ins.code) ? ins.code : 'unreachable';
     if (code === 'ok') code = rsState === null ? 'check' : rsState === 'ready' ? 'ok' : 'not-ready';
     rec.lastInstall = { at: now, by: job.by || '', ok: code === 'ok' || code === 'check', code, ready: code === 'not-ready' ? rsState : null, fail: ins.fail || null, step: Number.isInteger(ins.step) ? ins.step : 0,
-      rc: Number.isInteger(ins.rc) ? ins.rc : null, acct: ins.acct || '', key: ins.key || '', src: ins.src || null, cred: ins.cred || null, dir: job.dir ?? '', nopy: !!ins.nopy, oldRm: ins.oldRm || 0, oldKeep: ins.oldKeep || 0, priv: ins.priv || null };
+      rc: Number.isInteger(ins.rc) ? ins.rc : null, acct: ins.acct || '', key: ins.key || '', src: ins.src || null, cred: ins.cred || null, dir: job.dir ?? '', nopy: !!ins.nopy, oldRm: ins.oldRm || 0, oldKeep: ins.oldKeep || 0, oldKeepWhy: keepWhyOf(ins.oldKeepWhy), priv: ins.priv || null };
     // 설치는 됐는데 준비 줄이 없다(수집 계정 로그인 거부 등) — 설치한 곳은 안다. 상태(state)는 설치 전 확인 그대로라 위치의 근거를 'install' 로 따로 적는다
     //   (반증 4차 uninstall4-1: 예전엔 앞 확인의 '설치 안 됨' 과 이 위치가 한 칸에 겹쳐 화면이 '두 파일 가운데 하나만 남음' 이라 단정했다)
     if (rec.lastInstall.ok && (!readyLines.length || rdir === null)) { rec.dir = job.dir ?? ''; rec.dirBy = 'install'; }
@@ -627,7 +636,7 @@ export function requestInstall(t, { by = '', pick = null, corpVcs = [], now = Da
  *  · 계정은 설치와 같다(‘설치’ 를 직접 켠 키 — credOfTarget) · 한 서버에 작업 하나 · 같은 서버의 설치 · 준비 · 제거와 겹치지 않는다.
  * @returns {{ok:true, runId, via, dir, basis} | {ok:false, code, reason}}
  */
-export function requestUninstall(t, { by = '', pick = null, corpVcs = [], now = Date.now(), keys = null, peers = [], machine = null } = {}) {
+export function requestUninstall(t, { by = '', pick = null, corpVcs = [], now = Date.now(), keys = null, peers = [], machine = null, expectDir = undefined } = {}) {
   if (!keysRef && keys) keysRef = keys;
   const st = load();
   sweep(now);
@@ -637,6 +646,8 @@ export function requestUninstall(t, { by = '', pick = null, corpVcs = [], now = 
   const tg = uninstallTargetOf(rec, installDir());
   const dir = tg.dir;
   if (dir === null) return { ok: false, code: 'settings-unreadable', reason: `설치 디렉터리 설정을 읽지 못했고 이 서버의 설치 위치도 모릅니다 — 제거하지 않습니다. ${unreadableNote(installSettingsError(), { file: 'focusmon-audit-settings.json' })}.` };   // 조치는 오류 종류로(main 랙 17회차 F1 과 같은 틀)
+  // 묶음 C 통합 정리: 화면이 확인 창에 보인 '지울 곳' 과 지금 겨눌 곳이 다르면(그 사이 준비 확인 · 설치 결과가 위치를 바꿈) 시작하지 않는다 — 화면이 기대를 보내지 않으면(옛 화면) 묻지 않는다
+  if (typeof expectDir === 'string' && expectDir !== dir) return { ok: false, code: 'moved', dir, basis: tg.basis, reason: `확인 창에서 본 지울 곳(${expectDir.slice(0, 200) || '기본 경로'})과 지금 겨눌 곳(${dir || '기본 경로'})이 다릅니다 — 그 사이 위치가 바뀌었습니다. 표를 다시 읽고 확인한 뒤 누르세요.` };
   const same = sameMachinePeers(t, peers, machine);
   const other = same.filter((p) => String(p.username || '') !== String(t.username || ''));
   if (other.length) return { ok: false, code: 'host-shared', sharedWith: sharedWith(other), reason: `같은 서버로 보이는 항목이 다른 수집 계정으로 등록돼 있습니다(${sharedText(other)}) — sudoers 파일이 하나라 지우면 그쪽 점검도 멈춥니다. 손으로 지우세요.` };
@@ -901,7 +912,7 @@ export function cleanEdgeResult(x) {
   const cleanInstall = (v) => ({
     code: INSTALL_CODES.includes(v.code) && v.code !== 'lost' ? v.code : 'unreachable', fail: INSTALL_FAILS.includes(v.fail) ? v.fail : (v.fail == null ? null : 'other'),
     step: ii(v.step, 0, 7) ?? 0, rc: ii(v.rc, 0, 255), acct: nm(v.acct), key: nm(v.key), src: ['server', 'corp'].includes(v.src) ? v.src : null,
-    cred: CRED_STATES.includes(v.cred) ? v.cred : null, nopy: v.nopy === true, oldRm: ii(v.oldRm, 0, 10) ?? 0, oldKeep: ii(v.oldKeep, 0, 10) ?? 0,
+    cred: CRED_STATES.includes(v.cred) ? v.cred : null, nopy: v.nopy === true, oldRm: ii(v.oldRm, 0, 10) ?? 0, oldKeep: ii(v.oldKeep, 0, 10) ?? 0, oldKeepWhy: keepWhyOf(v.oldKeepWhy),
     priv: ['root', 'sudo', 'tty', 'no'].includes(v.priv) ? v.priv : null,
   });
   const install = x.mode === 'install' && x.install && typeof x.install === 'object' && !Array.isArray(x.install) ? cleanInstall(x.install) : null;
