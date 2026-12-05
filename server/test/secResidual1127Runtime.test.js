@@ -66,7 +66,8 @@ test('T2 버전 스윕 — 고정 목록 파일의 모든 22.x.y 는 검증 버�
   // 역사 기록(release-notes.json · docs/rules/audits.md · security_check_*.MD · docs/PERF-AUDIT-*)은 그 시점의 사실이라 넣지 않는다.
   const bad = strayVersions({
     '.nvmrc': [], '.node-version': [],
-    '.github/workflows/ci.yml': [], '.github/workflows/release.yml': [], '.github/workflows/bareos-bundle.yml': [],
+    // 워크플로는 폴더 전부(고정 목록이면 새 워크플로가 빠진다 — main v3.79 secfeed-bundle.yml · v3.64.2 ci.yml 새 작업이 22.23.2 로 들어온 실례)
+    ...Object.fromEntries(fs.readdirSync(path.join(ROOT, '.github/workflows')).filter((f) => /\.ya?ml$/.test(f)).map((f) => [`.github/workflows/${f}`, []])),
     [BUILD]: [], [WIN]: [], [PIN]: [],
     'packaging/README.md': [], 'packaging/offline/OFFLINE-INSTALL.md': [], 'packaging/DISTRIBUTED-COLLECTION.md': [],
     'README.md': [],
