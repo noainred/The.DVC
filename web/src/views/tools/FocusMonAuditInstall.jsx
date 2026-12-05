@@ -12,7 +12,7 @@ import { STable } from '../../components/STable.jsx';
 import Select from '../../components/Select.jsx';
 import { Seg } from './FocusMonBulk.jsx';
 import { DASH, nodeText, corpText, rowStatus, whenText } from './focusMonAuditText.js';
-import { dirIssue, DIR_ISSUE_TEXT, pathsPreview, dirLabel, credText, SRC_TEXT, installRowState, skipReason, lastActionOf, uninstallRowState } from './focusMonAuditInstallText.js';
+import { dirIssue, DIR_ISSUE_TEXT, pathsPreview, dirLabel, credText, SRC_TEXT, installRowState, installAtText, skipReason, lastActionOf, uninstallRowState, uninstallTargetText } from './focusMonAuditInstallText.js';
 
 const errText = (e) => e?.body?.reason || e?.body?.detail || e?.message || '요청 실패';
 
@@ -102,6 +102,7 @@ export function InstallPanel({ d, rows, now, setMsg, reload }) {
   const unRow = unPick ? rows.find((r) => r.id === unPick) || null : null;
   const unCred = unRow ? credOf(unRow) : null;
   const unNeedPick = unCred?.state === 'ambig' && !(picks[unRow?.id] && unCred.choices?.some((c) => c.id === picks[unRow.id]));
+  const unAt = unRow ? uninstallTargetText(unRow.unTarget, dir, now) : null;   // 반증 3차 uninstall3-3: 서버가 겨눌 곳(행의 unTarget) 그대로
   const startUninstall = async () => {
     if (!unRow) return;
     setBusy(true);
@@ -109,7 +110,8 @@ export function InstallPanel({ d, rows, now, setMsg, reload }) {
       const accounts = picks[unRow.id] ? { [unRow.id]: picks[unRow.id] } : {};
       const r = await postJson('/tools/focus-mon/audit/uninstall', { ids: [unRow.id], accounts, otp: unOtp });
       const bad = (r?.results || []).filter((x) => !x.ok);
-      setMsg?.({ tone: bad.length ? 'bad' : 'ok', text: bad.length ? `제거를 시작하지 않았습니다 — ${bad[0].reason || bad[0].code}` : `${unRow.name}: 제거를 시작했습니다 — 결과는 ‘마지막 설치 · 제거’ 칸에 보입니다.` });
+      const good = (r?.results || []).find((x) => x.ok) || null;
+      setMsg?.({ tone: bad.length ? 'bad' : 'ok', text: bad.length ? `제거를 시작하지 않았습니다 — ${bad[0].reason || bad[0].code}` : `${unRow.name}: 제거를 시작했습니다(디렉터리 ${typeof good?.dir === 'string' ? dirLabel(good.dir) : '모름'}) — 결과는 ‘마지막 설치 · 제거’ 칸에 보입니다.` });
       setUnOtp(''); setUnPick(null);
       reload?.();
     } catch (e) { setMsg?.({ tone: 'bad', text: errText(e) }); } finally { setBusy(false); }
@@ -141,14 +143,14 @@ export function InstallPanel({ d, rows, now, setMsg, reload }) {
         <STable className="fm-table fm-itable" minWidth={1060}>
           <thead><tr><th data-nosort /><th>서버</th><th>법인 · 담당 노드</th><th>지금 상태 · 설치된 곳</th><th>설치에 쓸 계정</th><th>자동 설치</th><th>마지막 설치 · 제거</th><th data-nosort /></tr></thead>
           <tbody>{rows.map((r) => {
-            const c = credOf(r); const ct = credText(c); const s = info.get(r.id); const st = rowStatus(r, now); const la = lastActionOf(r); const li = la?.text || null; const un = uninstallRowState(r, c);
+            const c = credOf(r); const ct = credText(c); const s = info.get(r.id); const st = rowStatus(r, now); const la = lastActionOf(r); const li = la?.text || null; const un = uninstallRowState(r, c); const sa = installAtText(s);
             return (
               <tr key={r.id} className={picked.includes(r.id) ? 'fm-sel' : ''}>
                 <td data-nosort><input type="checkbox" checked={picked.includes(r.id)} aria-label={`${r.name} 고르기`} onChange={() => toggle(r.id)} /></td>
                 <td data-sort={r.name}><span className="fm-st"><b className="fm-mono">{r.name}</b><small className="fm-mono">{r.host}</small></span></td>
                 <td data-sort={corpText(r, labels)}><span className="fm-st"><span>{corpText(r, labels)}</span><small>{nodeText(r.agent)}</small></span></td>
-                <td data-sort={st.label} className="fm-stcol" title={[st.sub, s.old ? '지금 설정과 다른 디렉터리 — 그대로 동작합니다(다시 설치하면 옮깁니다)' : ''].filter(Boolean).join(' · ')}><span className="fm-st"><span className="fm-row" style={{ gap: 6 }}><span className={`fm-badge ${st.tone}`}>{st.label}</span>{s.old ? <span className="fm-badge warn">옛 디렉터리</span> : null}</span>
-                  {r.job && st.sub ? <small className="fm-brk">{st.sub}</small> : <small className="fm-mono fm-path">{s.at === null ? '설치된 곳 모름' : dirLabel(s.at)}</small>}</span></td>
+                <td data-sort={st.label} className="fm-stcol" title={[st.sub, sa.title].filter(Boolean).join(' · ')}><span className="fm-st"><span className="fm-row" style={{ gap: 6 }}><span className={`fm-badge ${st.tone}`}>{st.label}</span>{s.old ? <span className="fm-badge warn">옛 디렉터리</span> : null}</span>
+                  {r.job && st.sub ? <small className="fm-brk">{st.sub}</small> : <small className="fm-mono fm-path">{sa.path}</small>}</span></td>
                 <td data-sort={c.acct || ''}>
                   {c.state === 'ambig' ? (
                     <Select sort={false} className="fm-input fm-sel-sm" aria-label={`${r.name} 설치 계정 고르기`} value={picks[r.id] || ''} onChange={(e) => setPicks({ ...picks, [r.id]: e.target.value })}>
@@ -174,7 +176,7 @@ export function InstallPanel({ d, rows, now, setMsg, reload }) {
               <STable className="fm-table" minWidth={760}>
                 <thead><tr><th>서버</th><th>담당 노드</th><th>하는 일</th><th>설치에 쓸 계정</th><th>수집 계정</th></tr></thead>
                 <tbody>{todo.map((r) => { const c = credOf(r); const ch = c.state === 'ambig' ? (c.choices || []).find((x) => x.id === picks[r.id]) : null; const s = info.get(r.id); return (
-                  <tr key={r.id}><td className="fm-mono">{r.name}</td><td>{nodeText(r.agent)}</td><td><span className="fm-st"><span>{s.act}</span>{s.old ? <small>옛 파일은 포탈 판본과 같을 때만 지웁니다</small> : null}</span></td>
+                  <tr key={r.id}><td className="fm-mono">{r.name}</td><td>{nodeText(r.agent)}</td><td><span className="fm-st"><span>{s.act}</span>{s.moves ? <small>옛 파일은 포탈 판본과 같을 때만 지웁니다</small> : null}</span></td>
                     <td>{ch ? `${ch.acct} · 키 ${ch.key}` : c.acct ? `${c.acct}${c.key ? ` · 키 ${c.key}` : ''}` : r.agent ? '엣지가 고름' : DASH}</td><td className="fm-mono">{r.username || DASH}</td></tr>
                 ); })}</tbody>
               </STable>
@@ -197,7 +199,7 @@ export function InstallPanel({ d, rows, now, setMsg, reload }) {
           <div className="fm-pad fm-col fm-confirm">
             <div className="fm-row"><h3 className="fm-h3">제거 확인 — {unRow.name}</h3><span className="fm-badge warn">제거 1대</span></div>
             <dl className="fm-kv">
-              <dt>설치된 곳</dt><dd className="fm-mono">{typeof unRow.ready?.dir === 'string' ? dirLabel(unRow.ready.dir) : `모름 — 설정의 ${dirLabel(dir)} 로 봅니다`}</dd>
+              <dt>지울 곳</dt><dd className="fm-mono fm-brk">{unAt.text}</dd>
               <dt>지우는 것</dt><dd>실행 파일 · 점검 프로그램(<b>포탈 판본과 같을 때만</b>) · sudoers 한 줄(<span className="fm-mono">{ins.sudoers}</span> — <b>포탈이 쓴 꼴일 때만</b>) · 비게 된 디렉터리. 손댄 파일 · 사람이 더한 sudoers 줄은 두고 알립니다.</dd>
               <dt>지우지 않는 것</dt><dd>수집 계정 · 집중 모니터링 키 · 지난 점검 기록(포탈 DB). 패키지 · 서비스는 원래 건드리지 않습니다.</dd>
               <dt>제거에 쓸 계정</dt><dd>{unCred?.state === 'ambig' ? (
@@ -208,7 +210,7 @@ export function InstallPanel({ d, rows, now, setMsg, reload }) {
             </dl>
             <div className="fm-row">
               <label className="fm-row"><span className="fm-lbl">본인 OTP</span><input className="fm-input fm-mono" style={{ width: 110 }} inputMode="numeric" maxLength={8} autoComplete="one-time-code" value={unOtp} onChange={(e) => setUnOtp(e.target.value)} /></label>
-              <button type="button" className="fm-btn pri" disabled={busy || unNeedPick} onClick={startUninstall}>제거 시작</button>
+              <button type="button" className="fm-btn pri" disabled={busy || unNeedPick || !unAt.ok} onClick={startUninstall}>제거 시작</button>
               <button type="button" className="fm-btn" onClick={() => { setUnPick(null); setUnOtp(''); }}>취소</button>
               <span className="fm-dim">설치와 같은 계정 · 같은 절차(비밀번호 없는 sudo · 파일을 잠깐 올려 root 로 한 번 · 올린 파일 지움 · 수집 계정으로 확인)입니다. 감사 기록에 남고, 실패해도 자동으로 다시 하지 않습니다.</span>
             </div>

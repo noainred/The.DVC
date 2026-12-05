@@ -6,6 +6,8 @@
  *    저장 · 설치 때 서버가 다시 판정한다(화면 판정을 믿지 않는다).
  *  · 설치 계정 상태 · 결과 까닭 글은 서버 상태 이름(CRED_STATES · INSTALL_CODES · INSTALL_FAILS)과 1:1(서버 시험 대조).
  */
+import { whenText } from './focusMonAuditText.js';
+
 export const DASH = '—';
 export const DIR_MAX = 120;
 export const DIR_DEPTH_MIN = 2;
@@ -127,7 +129,7 @@ export function installResultText(li) {
   const base = INSTALL_CODE_TEXT[li.code] || li.code;
   const why = li.code === 'script' && li.fail ? ` — ${INSTALL_FAIL_TEXT[li.fail] || li.fail}` : li.code === 'cred' && li.cred ? ` — ${credText({ state: li.cred }).label.replace(/^(못 함|모름|고르면 됨) — /, '')}` : '';
   const extra = [li.code === 'lost' ? [INSTALL_LOST_TEXT[li.why] || INSTALL_LOST_TEXT['no-result'], li.node ? `맡은 노드 ${li.node}` : ''].filter(Boolean).join(' · ') : '',
-    li.nopy ? 'python3 없음(설치는 됨)' : '', li.oldRm ? `옛 파일 ${li.oldRm}개 지움` : '', li.oldKeep ? `옛 파일 ${li.oldKeep}개는 판본이 달라 둠` : ''].filter(Boolean).join(' · ');
+    li.nopy ? 'python3 없음(설치는 됨)' : '', li.oldRm ? `옛 파일 ${li.oldRm}개 지움` : '', li.oldKeep ? `옛 파일 ${li.oldKeep}개는 둠(판본이 다름 · 심링크 · 지우지 못함 가운데 — 설치는 계속함)` : ''].filter(Boolean).join(' · ');
   return { tone: li.code === 'ok' ? 'ok' : li.code === 'check' || li.code === 'not-ready' || li.code === 'lost' ? 'warn' : 'bad', label: `${base}${why}`, sub: [extra, INSTALL_FIX_TEXT[li.code] || ''].filter(Boolean).join(' · ') };
 }
 
@@ -135,17 +137,53 @@ export function installResultText(li) {
 export const STEP_LABELS = Object.freeze(['설치 계정', '접속', '권한 확인', '디렉터리 검사', '파일 설치', 'sudoers', '옛 파일 정리', '준비 확인']);
 
 /**
- * 서버 한 줄의 설치 판단(순수) — 설치된 곳 · 옛 디렉터리 · 할 일 · 설치할 수 있나.
- * @param {object} r  서버 행(ready.dir · ready.state · job)  @param {object} cred  설치 계정 상태  @param {string|null} dir  지금 설치 디렉터리(null = 설정을 못 읽음)
+ * 반증 4차 uninstall4-1: 행의 준비 상태를 설치 · 제거 판단에 쓸 꼴로(판정 코어 하나 — installRowState · uninstallRowState 가 같이 쓴다).
+ *  위치(ready.dir)를 설치 결과로만 안 줄(dirBy 'install' — 설치는 됐는데 준비 줄이 없었다)은 상태 칸이 **설치 전** 확인이라 state 를 판단에 쓰지 않는다(null).
+ *  by: 'ready'(준비 확인이 그 위치에서 state 를 같이 봄) · 'install' · null(위치 없음 또는 이 칸이 생기기 전 기록 — 묶어 말하지 않는다).
+ */
+export function readyOfRow(r) {
+  const at = typeof r?.ready?.dir === 'string' ? r.ready.dir : null;
+  const by = at !== null && (r.ready.dirBy === 'ready' || r.ready.dirBy === 'install') ? r.ready.dirBy : null;
+  const state = by === 'install' ? null : (typeof r?.ready?.state === 'string' && r.ready.state ? r.ready.state : null);
+  return { at, by, state };
+}
+/**
+ * 서버 한 줄의 설치 판단(순수) — 설치된 곳 · 옛 디렉터리 · 남은 파일 위치 · 할 일 · 설치할 수 있나.
+ *  묶음 C 반증 3차 uninstall3-4: '옛 디렉터리' 표지는 준비 상태가 '설치 안 됨' 이 아닐 때만 — 두 파일 가운데 하나만 남은 서버는
+ *  동작하지 않으므로 old 가 아니라 left(남은 파일 위치 — 제거하거나 다시 설치하면 포탈 판본과 같은 파일은 정리)로 따로 보인다.
+ *  반증 4차 uninstall4-1: left 는 준비 확인이 그 위치에서 파일을 본 줄(by 'ready')만 — 설치 결과로 안 위치 + 설치 전의 '설치 안 됨' 은 남은 파일이 아니다.
+ *  moves: 다시 설치하면 옛 위치를 정리하나(서버 requestInstall 의 oldDirs 와 같은 조건 — 지금 위치가 있고 설정과 다름).
+ * @param {object} r  서버 행(ready.dir · ready.dirBy · ready.state · job)  @param {object} cred  설치 계정 상태  @param {string|null} dir  지금 설치 디렉터리(null = 설정을 못 읽음)
  */
 export function installRowState(r, cred, dir) {
-  const at = typeof r?.ready?.dir === 'string' ? r.ready.dir : null;
-  const old = at !== null && dir !== null && at !== dir;
-  const settled = !old && at !== null && r?.ready?.state === 'ready';
+  const { at, by, state } = readyOfRow(r);
+  const notInst = state === 'notinstalled';
+  const old = !notInst && at !== null && dir !== null && at !== dir;
+  const left = notInst && at !== null && by === 'ready' ? at : null;
+  const settled = !old && at !== null && state === 'ready';
+  const moves = at !== null && dir !== null && at !== dir;
   const credOk = cred?.state === 'ok' || cred?.state === 'ambig';
   const can = credOk && dir !== null && !r?.job && !settled;
-  const act = !r?.ready?.state || r.ready.state === 'notinstalled' || at === null ? '새로 설치' : old ? '새 디렉터리로 옮김' : r.ready.state === 'version' ? '판본 맞춤' : r.ready.state === 'nosudo' ? 'sudoers 한 줄 다시' : '다시 설치';
-  return { at, old, settled, can, act, needPick: cred?.state === 'ambig' };
+  const act = at === null ? '새로 설치' : old ? '새 디렉터리로 옮김' : notInst ? '새로 설치' : state === 'version' ? '판본 맞춤' : state === 'nosudo' ? 'sudoers 한 줄 다시' : '다시 설치';
+  return { at, by, state, old, left, moves, settled, can, act, needPick: cred?.state === 'ambig' };
+}
+/**
+ * 칸 아래 줄 · title(서버 줄 설치 판단 글 — 화면 한 곳에서 쓴다).
+ *  반증 4차 uninstall4-3: '그대로 동작합니다' 는 준비 확인이 그 위치에서 준비됨을 본 줄만 — 다른 '준비 안 됨'(nosudo · version · owner · nopy …)은 동작하지 않는다.
+ *  반증 4차 uninstall4-1: 근거가 없으면 까닭을 단정하지 않는다(설치 결과로만 안 위치 · 이 칸이 생기기 전 기록).
+ */
+export function installAtText(s) {
+  if (!s) return { path: '설치된 곳 모름', title: '' };
+  if (s.left !== null && s.left !== undefined) return { path: `남은 파일: ${dirLabel(s.left)}`, title: `남은 파일 위치: ${dirLabel(s.left)}(두 파일 가운데 하나만 있어 동작하지 않습니다 — 제거하거나 다시 설치하면 포탈 판본과 같은 파일은 정리합니다)` };
+  if (s.at === null || s.at === undefined) return { path: '설치된 곳 모름', title: '' };
+  const pre = s.old ? '지금 설정과 다른 디렉터리 — ' : '';
+  const move = s.old ? '(다시 설치하면 새 디렉터리로 옮깁니다)' : '';
+  if (s.by === 'install') return { path: dirLabel(s.at), title: `${pre}설치 결과로 안 위치 — 설치 뒤 준비 확인을 하지 못했습니다(지금 상태 칸은 설치 전에 본 것 · ‘준비 상태 다시 확인’ 을 누르세요)${move}` };
+  if (s.state === 'notinstalled') return { path: dirLabel(s.at), title: '이 위치와 지금 상태 칸(설치 안 됨)을 같은 확인에서 본 것인지 모릅니다(이 판 전에 남은 기록) — ‘준비 상태 다시 확인’ 을 누르세요' };
+  if (!s.old) return { path: dirLabel(s.at), title: '' };
+  if (s.state === 'ready') return { path: dirLabel(s.at), title: '지금 설정과 다른 디렉터리 — 그대로 동작합니다(다시 설치하면 옮깁니다)' };
+  if (s.state === null || s.state === undefined) return { path: dirLabel(s.at), title: `${pre}준비 상태를 확인한 적 없음${move}` };
+  return { path: dirLabel(s.at), title: `${pre}준비 안 됨이라 포탈이 점검을 돌리지 않습니다(까닭은 지금 상태 칸)${move}` };
 }
 /** 확인 창에서 건너뛰는 까닭. */
 export function skipReason(r, cred, dir, pick) {
@@ -209,6 +247,23 @@ export function uninstallResultText(lu) {
     lu.keepdir ? `디렉터리: ${UNINSTALL_KEEPDIR_TEXT[lu.keepdir] || '둠'}` : lu.rmdir ? '디렉터리도 지움' : ''].filter(Boolean).join(' · ');
   return { tone: lu.code === 'ok' ? 'ok' : ['partial', 'check', 'lost'].includes(lu.code) ? 'warn' : 'bad', label: base, sub: [extra, UNINSTALL_FIX_TEXT[lu.code] || INSTALL_FIX_TEXT[lu.code] || ''].filter(Boolean).join(' · ') };
 }
+/** 제거가 겨눌 디렉터리의 근거(서버 service.UNINSTALL_BASIS 와 1:1 — 시험 대조). */
+export const UNINSTALL_BASIS_TEXT = Object.freeze({ here: '설치된 곳', last: '마지막으로 본 곳', settings: '모름 — 설정의' });
+const FROM_TEXT = Object.freeze({ install: '설치 결과', ready: '준비 확인' });
+/**
+ * 묶음 C 반증 3차 uninstall3-3: 확인 창의 '지울 곳' 글 — 서버가 행에 실은 unTarget(service.uninstallTargetOf — 접수와 같은 함수) **그대로**.
+ *  화면이 순서를 다시 고르지 않는다(예전엔 ready.dir 만 보고 '모름 — 설정' 이라 보였는데 서버는 마지막 설치 위치를 겨눴다).
+ * @param {{dir:string|null, basis:string|null, at?:number|null, from?:string|null}|null} t  @param {string|null} settingsDir  지금 설정(null = 못 읽음)
+ */
+export function uninstallTargetText(t, settingsDir, now = Date.now()) {
+  const dir = typeof t?.dir === 'string' ? t.dir : null;
+  if (t && t.dir === null && t.basis === null) return { ok: false, text: '모름 — 이 서버의 설치 위치를 모르고 설치 디렉터리 설정도 읽지 못해 제거하지 않습니다' };
+  if (dir === null || !UNINSTALL_BASIS_TEXT[t?.basis]) return { ok: false, text: '모름 — 응답에 제거할 위치가 없습니다(화면을 다시 읽어 보세요)' };
+  if (t.basis === 'settings') return { ok: true, text: `모름 — 설정의 ${dirLabel(dir)} 로 봅니다` };
+  const differs = typeof settingsDir === 'string' && settingsDir !== dir ? `(지금 설정 ${dirLabel(settingsDir)} 와 다름)` : '';
+  const seen = t.basis === 'last' && t.at ? ` · ${whenText(t.at, now)} ${FROM_TEXT[t.from] || '확인'}에서 봄` : '';
+  return { ok: true, text: `${UNINSTALL_BASIS_TEXT[t.basis]}: ${dirLabel(dir)}${differs}${seen}` };
+}
 /** 더 최근 결과(설치 · 제거 중) — 표의 '마지막 설치 · 제거' 칸. */
 export function lastActionOf(r) {
   const a = r?.lastInstall || null; const b = r?.lastUninstall || null;
@@ -224,6 +279,7 @@ export function uninstallRowState(r, cred) {
   const credOk = cred?.state === 'ok' || cred?.state === 'ambig';
   // 묶음 C 반증 uninstall-6(재현): '설치 안 됨' 판정은 두 파일 가운데 **하나만** 없어도 나온다 — 남은 실행 파일 · sudoers 규칙을 지울 길이 막혔다.
   //   그래서 잠그지 않는다(노드가 파일 · 규칙을 보고 '원래 없음' 을 알린다) · gone 은 안내 글에만 쓴다.
-  const gone = r?.ready?.state === 'notinstalled';
+  // 반증 4차 uninstall4-1: 설치 결과로만 안 위치(설치 뒤 확인 못 함)의 '설치 안 됨' 은 설치 전 확인이라 안내에 쓰지 않는다(readyOfRow)
+  const gone = readyOfRow(r).state === 'notinstalled';
   return { can: credOk && !r?.job, gone, needPick: cred?.state === 'ambig' };
 }

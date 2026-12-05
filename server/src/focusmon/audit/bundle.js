@@ -280,20 +280,27 @@ FT=$(stat -f -c '%T' ${P.dir} 2>/dev/null || echo '?')
 case "$FT" in ${NETFS.map((x) => `${x}|${x}/*`).join('|')}) ${fail('dir-netfs', `${P.dir} 가 네트워크 · 사용자 공간 파일시스템($FT)입니다 — 설치하지 않습니다.`, 73)} ;; esac
 if command -v findmnt >/dev/null 2>&1; then OPTS=$(findmnt -n -o OPTIONS --target ${P.dir} 2>/dev/null || true); case ",$OPTS," in *,noexec,*) ${fail('dir-noexec', `${P.dir} 가 실행 금지(noexec)로 마운트돼 있습니다 — 설치하지 않습니다.`, 73)} ;; esac; fi`;
   // 옛 위치 정리 — 포탈 판본(그 위치의 실행 파일 판본)과 같을 때만 지운다 · 심링크 · 일반 파일이 아니면 두고 알린다
-  const oldDirRm = olds.some((o) => o.dir && o.dir !== P.dir);   // 지정 디렉터리 정리가 있을 때만 그 함수를 싣는다
+  // 묶음 C 반증 3차 uninstall3-5(재현): old_rm 은 **늘 0 을 돌려준다** — 예전엔 rm 실패(chattr +i · 읽기 전용 마운트 · SELinux)가 함수의 끝 상태가 되어
+  //   set -eu 설치 파일이 새 파일 · sudoers 를 놓은 뒤 '##DI ok' 없이 끝났다(설치 실패로 보고). 실패는 '##DI old-keep <경로> rmfail' 로 알린다
+  //   (남긴 까닭 changed · link · rmfail — 제거의 UNINSTALL_KEEPS 와 같은 낱말 · 중앙 parseInstallOut 은 old-keep 줄 수를 센다).
+  // 반증 3차 uninstall3-6: 옛 위치가 기본 경로('') · 포탈 폴더(OWN_DIR)면 옛 위치 정리도 제거와 같은 da_rmdir_own(비었을 때만 rmdir — 새 프로그램이
+  //   그 폴더에 있으면(D1 겹침) notempty 로 남는다) · 그 밖의 지정 디렉터리는 da_rmdir(설치가 만든 표지가 있고 비었을 때만). 실패해도 설치를 끊지 않는다(|| true · 2-2).
+  const oldDirLine = (o) => (o.dir === '' || o.dir === OWN_DIR ? `da_rmdir_own ${OWN_DIR} >/dev/null || true` : `da_rmdir ${o.dir} >/dev/null || true`);
   const oldClean = olds.length ? `echo '##DI step old'
-${oldDirRm ? `${DA_RMDIR_FUNC}\n` : ''}old_rm() {
-  if [ -L "$1" ]; then echo "##DI old-keep $1"; echo "$1 는 심링크라 두었습니다."; return 0; fi
+${DA_RMDIR_FUNC}
+old_rm() {
+  if [ -L "$1" ]; then echo "##DI old-keep $1 link"; echo "$1 는 심링크라 두었습니다."; return 0; fi
   [ -f "$1" ] || return 0
   h=$(sha256sum "$1" 2>/dev/null | cut -c1-64)
-  if [ "$h" = "$2" ]; then rm -f "$1" && echo "##DI old-rm $1"; else echo "##DI old-keep $1"; echo "$1 는 포탈 판본과 달라 두었습니다."; fi
+  if [ "$h" != "$2" ]; then echo "##DI old-keep $1 changed"; echo "$1 는 포탈 판본과 달라 두었습니다."; return 0; fi
+  if rm -f "$1" 2>/dev/null; then echo "##DI old-rm $1"; else echo "##DI old-keep $1 rmfail"; echo "$1 를 지우지 못해 두었습니다(설치는 계속합니다)."; fi
+  return 0
 }
-${olds.map((o) => [
+${[...new Set([...olds.flatMap((o) => [
     // v3.17.0 반증 D1: 방금 놓은 파일과 같은 경로는 건드리지 않는다(기본 경로 ↔ /usr/local/libexec/dvc 처럼 프로그램 경로가 겹친다)
     o.program !== P.program && o.program !== P.wrapper ? `old_rm ${o.program} ${pSha}` : '',
     o.wrapper !== P.wrapper && o.wrapper !== P.program ? `old_rm ${o.wrapper} ${wrapperSha(o.dir)}` : '',
-    o.dir && o.dir !== P.dir ? `da_rmdir ${o.dir} >/dev/null || true` : '',   // 반증 2차 uninstall2-2: set -eu 설치 파일 — 정리 실패로 설치를 끊지 않는다
-  ].filter(Boolean).join('\n')).filter(Boolean).join('\n')}
+  ]), ...olds.map((o) => oldDirLine(o))].filter(Boolean))].join('\n')}
 ` : '';
   return `#!/bin/sh
 # 서버 집중 모니터링 — 디스크 점검(배드 섹터 점검 프로그램) 설치 파일

@@ -104,14 +104,17 @@ const sameEndpoint = (row, t) => (row && row.summary && row.summary.ep && row.su
 
 /** 서버 행(묶어 보기 · 표의 한 줄) — 판정 코어는 audit/service · aggregate 에 있고 여기는 모으기만 한다. */
 function rowsOf(targets, latest, cr, demo = false) {
+  const sd = installDir();   // 묶음 C 반증 3차 uninstall3-3: 제거가 겨눌 곳(unTarget)은 접수와 같은 함수(A.uninstallTargetOf) — 화면은 이 값을 그대로 보인다
   return targets.map((t) => {
     const ready = A.readinessOf(t.id);
     return {
       id: t.id, name: t.name, host: t.host, username: t.username || '', agent: t.demo ? (t.agent || '') : (t.agent || ''), group: t.group || '', demo: !!t.demo,
       corp: cr.of(t), smodel: ready?.dmi?.product || null, svendor: ready?.dmi?.vendor || null,
-      ready: ready ? { state: ready.state || null, reason: ready.reason || '', at: ready.at || null, py: ready.py || null, node: ready.node ?? null, lastExecAt: ready.lastExecAt || null, dir: typeof ready.dir === 'string' ? ready.dir : null } : null,
+      ready: ready ? { state: ready.state || null, reason: ready.reason || '', at: ready.at || null, py: ready.py || null, node: ready.node ?? null, lastExecAt: ready.lastExecAt || null, dir: typeof ready.dir === 'string' ? ready.dir : null,
+        dirBy: typeof ready.dir === 'string' && (ready.dirBy === 'ready' || ready.dirBy === 'install') ? ready.dirBy : null } : null,   // 반증 4차 uninstall4-1: 위치의 근거(화면이 state 와 묶어 말할지)
       lastInstall: ready?.lastInstall ? (demo ? { ...ready.lastInstall, by: '' } : ready.lastInstall) : null,
       lastUninstall: ready?.lastUninstall ? (demo ? { ...ready.lastUninstall, by: '' } : ready.lastUninstall) : null,   // v3.59.0 ⑨ 제거(데모 계정에는 실행자 이름 없음)
+      unTarget: A.uninstallTargetOf(ready, sd),
       lastError: ready?.lastError || null, job: A.jobOf(t.id), last: lastView(sameEndpoint(latest.get(t.id), t)),
     };
   });
