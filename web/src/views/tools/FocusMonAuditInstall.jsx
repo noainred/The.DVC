@@ -39,7 +39,7 @@ function DirCard({ ins, onSaved, setMsg }) {
   return (
     <div className="fm-card fm-pad fm-col">
       <div className="fm-row fm-between"><h3 className="fm-h3">설치 디렉터리 — 설치하기 전에 정해 둡니다</h3><span className="fm-dim">포탈 전체에 하나</span></div>
-      {ins.settings?.error ? <div className="fm-ban w">설치 디렉터리 설정을 읽지 못했습니다({ins.settings.error}) — 자동 설치 · 설치 파일 받기를 막아 두었습니다. {ins.settings.errorRead ? '읽기 오류라 보존본은 없습니다 — 원본은 그대로 있으니 파일 권한 · 소유자 · 디스크를 확인하세요.' : ins.settings.errorInvalid ? '파일은 읽혔지만 디렉터리 값이 규칙에 맞지 않습니다(파일은 그대로 · 손상 아님) — 아래에서 설치 디렉터리를 다시 저장하세요.' : '손상 보존본을 확인하세요.'}</div> : null}
+      {ins.settings?.error ? <div className="fm-ban w">{ins.settings.errorInvalid ? '설치 디렉터리 설정 값을 쓸 수 없습니다' : '설치 디렉터리 설정을 읽지 못했습니다'}({ins.settings.error}) — 자동 설치 · 설치 파일 받기를 막아 두었습니다. {ins.settings.errorRead ? '읽기 오류라 보존본은 없습니다 — 원본은 그대로 있으니 파일 권한 · 소유자 · 디스크를 확인하세요.' : ins.settings.errorInvalid ? '파일은 읽혔지만 디렉터리 값이 규칙에 맞지 않습니다(파일은 그대로 · 손상 아님) — 아래에서 설치 디렉터리를 다시 저장하세요.' : '손상 보존본을 확인하세요.'}</div> : null}
       <div className="fm-row"><Seg label="설치 디렉터리" value={mode} onChange={setMode} options={[['default', '기본 경로'], ['custom', '직접 지정']]} /><span className="fm-dim">지금: <span className="fm-mono">{dirLabel(cur)}</span></span></div>
       {mode === 'custom' ? (
         <label className="fm-col"><span className="fm-lbl">설치 디렉터리(절대 경로)</span>

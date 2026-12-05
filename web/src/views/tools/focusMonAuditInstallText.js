@@ -98,7 +98,7 @@ export const INSTALL_CODE_TEXT = Object.freeze({
 export const INSTALL_LOST_TEXT = Object.freeze({
   undelivered: '엣지가 작업을 받아 가지 않았습니다(엣지 연결 · 판을 확인)',
   'no-result': '시한 안에 결과가 오지 않았습니다 — 그 서버에서 실제로 돌았을 수 있습니다(늦게 오면 그때 반영)',
-  restart: '포탈이 다시 시작돼 진행 중이던 설치의 결과를 받지 못했습니다',
+  restart: '포탈이 다시 시작돼 진행 중이던 작업의 결과를 받지 못했습니다',   // 제거도 이 글을 쓴다(통합 반증 2차 new 1 — '설치의' 라 했다)
 });
 /** 설치 파일이 멈춘 까닭(서버 bundle.INSTALL_FAILS). */
 export const INSTALL_FAIL_TEXT = Object.freeze({
@@ -124,13 +124,18 @@ export const INSTALL_FIX_TEXT = Object.freeze({
   'not-mine': '중앙 · 엣지의 서버 목록이 어긋났습니다(등록을 막 고쳤거나 엣지가 다시 시작) — 1분쯤 뒤 다시 누르세요.',
   lost: '‘준비 상태 다시 확인’ 으로 실제 상태를 본 뒤 필요하면 다시 설치하세요.',
 });
-/** 옛 위치 정리에서 남긴 까닭(서버 OLD_KEEP_WHY 와 1:1 — 시험 대조). 까닭을 보내지 않은 옛 노드 · 옛 기록은 묶음 글(단정하지 않는다). */
+/**
+ * 옛 위치 정리에서 남긴 까닭(서버 OLD_KEEP_WHY 와 1:1 — 시험 대조). 까닭을 보내지 않은 옛 노드 · 옛 기록(null)은 묶음 글(단정하지 않는다).
+ *  통합 반증 2차 new 6: 서버는 객체가 오면 0 이어도 수를 준다 — 아는 까닭이 하나도 없으면(더 새 노드의 모르는 까닭뿐) '까닭 모름 N개'(셋 가운데라 단정하지 않는다).
+ */
 export const OLD_KEEP_WHY_TEXT = Object.freeze({ changed: '판본이 다름', link: '심링크', rmfail: '지우지 못함' });
 export function oldKeepWhyText(w, total = null) {
   const ks = Object.keys(OLD_KEEP_WHY_TEXT).filter((k) => w && typeof w === 'object' && Number.isInteger(w[k]) && w[k] > 0);
   const sum = ks.reduce((a, k) => a + w[k], 0);
   // 통합 반증 integ-4: 합이 맞지 않으면(더 새 노드의 모르는 까닭) 나머지를 '까닭 모름' 으로 · 합이 더 크면(어긋난 값) 단정하지 않는다
-  if (!ks.length || (Number.isInteger(total) && sum > total)) return '판본이 다름 · 심링크 · 지우지 못함 가운데';
+  const given = !!w && typeof w === 'object' && Object.keys(OLD_KEEP_WHY_TEXT).every((k) => Number.isInteger(w[k]));
+  if (!given || (Number.isInteger(total) && sum > total)) return '판본이 다름 · 심링크 · 지우지 못함 가운데';
+  if (!ks.length) return Number.isInteger(total) && total > 0 ? `까닭 모름 ${total}개` : '까닭 모름';
   const rest = Number.isInteger(total) && total > sum ? [`까닭 모름 ${total - sum}개`] : [];
   return [...ks.map((k) => `${OLD_KEEP_WHY_TEXT[k]} ${w[k]}개`), ...rest].join(' · ');
 }
@@ -258,19 +263,24 @@ export function uninstallResultText(lu) {
   return { tone: lu.code === 'ok' ? 'ok' : ['partial', 'check', 'lost'].includes(lu.code) ? 'warn' : 'bad', label: base, sub: [extra, UNINSTALL_FIX_TEXT[lu.code] || INSTALL_FIX_TEXT[lu.code] || ''].filter(Boolean).join(' · ') };
 }
 /** 제거가 겨눌 디렉터리의 근거(서버 service.UNINSTALL_BASIS 와 1:1 — 시험 대조). */
-export const UNINSTALL_BASIS_TEXT = Object.freeze({ here: '설치된 곳', last: '마지막으로 본 곳', settings: '모름 — 설정의' });
+export const UNINSTALL_BASIS_TEXT = Object.freeze({ here: '설치된 곳', last: '마지막으로 본 곳', stop: '설치하다 멈춘 곳', settings: '모름 — 설정의' });
 const FROM_TEXT = Object.freeze({ install: '설치 결과', ready: '준비 확인' });
+/**
+ * 제거 확인 창을 연 뒤 다시 읽은 지울 곳이 달라졌나(통합 반증 integ-1) — 같으면 null · 연 때 값이 없으면(옛 응답) 비교하지 않는다.
+ *  통합 반증 2차: '모름' ↔ 위치도 바뀜이다(예전엔 연 때 모름이면 비교하지 않아 '제거하지 않습니다' 글이 남은 채 단추만 잠겼다).
+ */
+export function uninstallTargetDrift(seen, cur) {
+  if (!seen || typeof seen !== 'object') return null;
+  const a = typeof seen.dir === 'string' ? seen.dir : null; const b = typeof cur?.dir === 'string' ? cur.dir : null;
+  if (a === b) return null;
+  return `창을 연 뒤 지울 곳이 바뀌었습니다(지금은 ${b === null ? '모름' : dirLabel(b)}) — 취소하고 다시 여세요.`;
+}
 /**
  * 묶음 C 반증 3차 uninstall3-3: 확인 창의 '지울 곳' 글 — 서버가 행에 실은 unTarget(service.uninstallTargetOf — 접수와 같은 함수) **그대로**.
  *  화면이 순서를 다시 고르지 않는다(예전엔 ready.dir 만 보고 '모름 — 설정' 이라 보였는데 서버는 마지막 설치 위치를 겨눴다).
- * @param {{dir:string|null, basis:string|null, at?:number|null, from?:string|null}|null} t  @param {string|null} settingsDir  지금 설정(null = 못 읽음)
+ *  통합 반증 2차: 'stop'(설치하다 멈춘 곳 — 파일이 남았을 수 있음 · 단정하지 않는다) · also(겨눈 곳 말고 멈춘 곳이 더 있음).
+ * @param {{dir:string|null, basis:string|null, at?:number|null, from?:string|null, sure?:boolean|null, also?:string|null}|null} t  @param {string|null} settingsDir  지금 설정(null = 못 읽음)
  */
-/** 제거 확인 창을 연 뒤 다시 읽은 지울 곳이 달라졌나(통합 반증 integ-1) — 같거나 비교할 값이 없으면 null. */
-export function uninstallTargetDrift(seen, cur) {
-  const a = typeof seen?.dir === 'string' ? seen.dir : null; const b = typeof cur?.dir === 'string' ? cur.dir : null;
-  if (a === null || a === b) return null;
-  return `창을 연 뒤 지울 곳이 바뀌었습니다(지금은 ${b === null ? '모름' : dirLabel(b)}) — 취소하고 다시 여세요.`;
-}
 export function uninstallTargetText(t, settingsDir, now = Date.now()) {
   const dir = typeof t?.dir === 'string' ? t.dir : null;
   if (t && t.dir === null && t.basis === null) return { ok: false, text: '모름 — 이 서버의 설치 위치를 모르고 설치 디렉터리 설정도 읽지 못해 제거하지 않습니다' };
@@ -278,7 +288,9 @@ export function uninstallTargetText(t, settingsDir, now = Date.now()) {
   if (t.basis === 'settings') return { ok: true, text: `모름 — 설정의 ${dirLabel(dir)} 로 봅니다` };
   const differs = typeof settingsDir === 'string' && settingsDir !== dir ? `(지금 설정 ${dirLabel(settingsDir)} 와 다름)` : '';
   const seen = t.basis === 'last' && t.at ? ` · ${whenText(t.at, now)} ${FROM_TEXT[t.from] || '확인'}에서 봄` : '';
-  return { ok: true, text: `${UNINSTALL_BASIS_TEXT[t.basis]}: ${dirLabel(dir)}${differs}${seen}` };
+  const stop = t.basis === 'stop' ? ` · ${t.at ? `${whenText(t.at, now)} ` : ''}${t.sure ? '설치가 파일을 놓다 멈춤' : '설치 결과를 받지 못함'} — 포탈 파일이 남았을 수 있습니다(없으면 ‘원래 없음’ 으로 끝납니다)` : '';
+  const also = typeof t.also === 'string' ? ` · 설치하다 멈춘 곳 ${dirLabel(t.also)} 에도 남았을 수 있습니다 — 이 제거가 끝난 뒤 다시 제거하면 그곳을 봅니다` : '';
+  return { ok: true, text: `${UNINSTALL_BASIS_TEXT[t.basis]}: ${dirLabel(dir)}${differs}${seen}${stop}${also}` };
 }
 /** 더 최근 결과(설치 · 제거 중) — 표의 '마지막 설치 · 제거' 칸. */
 export function lastActionOf(r) {

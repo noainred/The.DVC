@@ -108,12 +108,20 @@ test('②-2 디렉터리 — 설치가 만든 폴더(표지)만 지운다 · 미
   const d = tmpDir('fmun-dir-');
   // 설치 파일의 디렉터리 만들기 줄을 그대로 돌린다(이미 있던 폴더에는 표지를 남기지 않는다)
   const ins = B.installScript({ dir: '/opt/dvcmk/da' });   // 디렉터리 규칙을 지나는 경로로 만들고 줄 안의 경로만 시험 폴더로 바꾼다
-  const line = ins.split('\n').find((l) => l.startsWith('if [ ! -d /opt/dvcmk/da ]; then install -d'));
-  assert.ok(line, '설치 파일의 디렉터리 만들기 줄');
-  const mk = (dir) => spawnSync('sh', ['-c', `fail() { exit 9; }\n${line.split('/opt/dvcmk/da').join(dir).replace(/-o root -g root /, '')}`], { encoding: 'utf8' });
+  // 통합 반증 2차: 만들기 블록은 여러 줄(만들기 전 위쪽 폴더 검사 · '##DI made-dir') — if … fi 를 통째로 돌린다
+  const i0 = ins.indexOf('if [ ! -d /opt/dvcmk/da ]; then\n'); const i1 = ins.indexOf('\nfi\n', i0);
+  const line = i0 >= 0 && i1 > i0 ? ins.slice(i0, i1 + 3) : null;
+  assert.ok(line, '설치 파일의 디렉터리 만들기 블록');
+  const mk = (dir, pre = '') => spawnSync('sh', ['-c', `set -eu\n${pre}\n${line.split('/opt/dvcmk/da').join(dir).replace(/-o root -g root /, '')}`], { encoding: 'utf8' });
   fs.mkdirSync(`${d}/pre`);
-  assert.equal(mk(`${d}/new`).status, 0); assert.equal(mk(`${d}/pre`).status, 0);
+  const made = mk(`${d}/new`); assert.equal(made.status, 0, made.stderr); assert.equal(mk(`${d}/pre`).status, 0);
   assert.ok(fs.existsSync(`${d}/new/${B.DIR_MARK}`), '새로 만든 폴더에는 표지'); assert.equal(fs.existsSync(`${d}/pre/${B.DIR_MARK}`), false, '미리 있던 폴더에는 표지 없음');
+  assert.match(made.stdout, /^##DI made-dir$/m, '만들었으면 알린다(중앙 touched yes)'); assert.doesNotMatch(mk(`${d}/pre`).stdout, /made-dir/);
+  // 통합 반증 2차 new 2-②(재현): NFS · noexec 아래 새 폴더는 만들기 전에 위쪽 폴더로 보고 멈춘다(예전엔 만든 뒤 검사 — '빈 폴더 + 표지' 를 남겼다)
+  const nfs = mk(`${d}/onnfs/sub`, 'stat() { if [ "$1" = -f ]; then echo nfs; else command stat "$@"; fi; }');
+  assert.equal(nfs.status, 73); assert.match(nfs.stdout, /^##DI fail dir-netfs$/m); assert.equal(fs.existsSync(`${d}/onnfs`), false, 'NFS 아래에는 아무것도 만들지 않는다');
+  const nx = mk(`${d}/onnx/sub`, 'findmnt() { echo rw,nosuid,noexec; }');
+  assert.equal(nx.status, 73); assert.match(nx.stdout, /^##DI fail dir-noexec$/m); assert.equal(fs.existsSync(`${d}/onnx`), false, 'noexec 아래에도');
   fs.mkdirSync(`${d}/full`); fs.writeFileSync(`${d}/full/${B.DIR_MARK}`, 'x'); fs.writeFileSync(`${d}/full/other`, 'y');
   fs.mkdirSync(`${d}/real`); fs.writeFileSync(`${d}/real/${B.DIR_MARK}`, 'x'); fs.symlinkSync(`${d}/real`, `${d}/lnk`);
   for (const sh of shells) {
@@ -515,7 +523,7 @@ test('⑥-5 반증 3차 — 확인 못 한 제거(check) · 남은 파일이 있
   const ri = A.requestInstall(t, { by: 'own', now: t0 + 10 });
   await r3Done(t, ri.runId, { mode: 'install', ok: true, kind: 'done', dir: R3A, ready: r3Lines(R3A), install: { code: 'ok', step: 7, acct: 'ops' } }, t0 + 20);
   SET.saveInstallDir(R3B, { by: 'own' });
-  assert.deepEqual(A.uninstallTargetOf(A.readinessOf(t.id), R3B), { dir: R3A, basis: 'here', at: t0 + 20, from: 'install' });
+  assert.deepEqual(A.uninstallTargetOf(A.readinessOf(t.id), R3B), { dir: R3A, basis: 'here', at: t0 + 20, from: 'install', sure: null, also: null });
   r3Sync(t, t0 + 100_000);
   const u = A.requestUninstall(t, { by: 'own', now: t0 + 100_010 });
   assert.deepEqual([u.dir, u.basis], [R3A, 'here']);
@@ -596,18 +604,18 @@ test('⑦-1 반증 3차 — 옛 상태(lastDir 없는 판본) 되살리기: 실�
 test('⑦-2 반증 3차 — uninstallTargetOf(판정 코어 하나): 되살리기 규칙 · 상태 파일의 lastDir 검사 · 근거 이름은 웹 글과 1:1', () => {
   r3WriteState(R3_OLD_READY);
   const tg = (id) => A.uninstallTargetOf(A.readinessOf(id), R3B);
-  assert.deepEqual(tg('fm-old00001'), { dir: R3A, basis: 'here', at: 50, from: 'ready' }, '준비 상태가 아는 위치');
-  assert.deepEqual(tg('fm-old00002'), { dir: R3A, basis: 'last', at: 30, from: 'install' }, '마지막 설치(ok)');
+  assert.deepEqual(tg('fm-old00001'), { dir: R3A, basis: 'here', at: 50, from: 'ready', sure: null, also: null }, '준비 상태가 아는 위치');
+  assert.deepEqual(tg('fm-old00002'), { dir: R3A, basis: 'last', at: 30, from: 'install', sure: null, also: null }, '마지막 설치(ok)');
   assert.deepEqual([tg('fm-old00003').dir, tg('fm-old00003').basis], [R3B, 'settings'], '같은 곳에서 지움 확인(ok)으로 끝난 제거가 더 새로우면 잊는다');
   assert.deepEqual([tg('fm-old00004').dir, tg('fm-old00004').basis], [R3A, 'last'], '실패한 제거는 끄지 않는다');
   assert.equal(tg('fm-old00005').basis, 'settings', '실패한 설치는 위치로 쓰지 않는다');
   assert.equal(tg('fm-old00006').basis, 'settings', '새 판본의 null(지움)은 다시 채우지 않는다');
   assert.equal(tg('fm-old00007').basis, 'settings', '규칙 밖 디렉터리는 없는 것으로');
   assert.equal(tg('fm-old00008').basis, 'settings', '모르는 근거는 없는 것으로');
-  assert.deepEqual(tg('fm-old00009'), { dir: R3A, basis: 'last', at: 20, from: 'ready' }, '파일을 본 곳이 지금 준비 상태의 위치(파일 없음)보다 앞선다');
+  assert.deepEqual(tg('fm-old00009'), { dir: R3A, basis: 'last', at: 20, from: 'ready', sure: null, also: null }, '파일을 본 곳이 지금 준비 상태의 위치(파일 없음)보다 앞선다');
   assert.deepEqual([tg('fm-old00010').dir, tg('fm-old00010').basis], [R3A, 'last'], '다른 디렉터리의 지움 확인은 끄지 않는다');
-  assert.deepEqual(A.uninstallTargetOf(null, null), { dir: null, basis: null, at: null, from: null }, '위치도 설정도 모르면 겨누지 않는다');
-  assert.deepEqual(A.uninstallTargetOf({}, ''), { dir: '', basis: 'settings', at: null, from: null }, "기본 경로('')도 설정 값");
+  assert.deepEqual(A.uninstallTargetOf(null, null), { dir: null, basis: null, at: null, from: null, sure: null, also: null }, '위치도 설정도 모르면 겨누지 않는다');
+  assert.deepEqual(A.uninstallTargetOf({}, ''), { dir: '', basis: 'settings', at: null, from: null, sure: null, also: null }, "기본 경로('')도 설정 값");
   assert.deepEqual([...A.UNINSTALL_BASIS].sort(), Object.keys(W.UNINSTALL_BASIS_TEXT).sort(), '근거 이름 — 웹 글과 1:1');
 });
 
@@ -628,7 +636,7 @@ test('⑦-3 반증 3차 uninstall3-3 — 행 응답의 unTarget = 접수가 겨�
     const row = g.rows.find((x) => x.id === DID);
     assert.ok(row, '데모 대상 행');
     assert.equal(row.ready.dir, null, '전제: 수정 전 화면은 이 값만 보고 \'모름 — 설정의 B 로 봅니다\' 라 그렸다(서버는 A 를 겨눔)');
-    assert.deepEqual(row.unTarget, { dir: R3A, basis: 'last', at: 40, from: 'install' }, '수정 전: 행에 제거가 겨눌 곳이 없었다');
+    assert.deepEqual(row.unTarget, { dir: R3A, basis: 'last', at: 40, from: 'install', sure: null, also: null }, '수정 전: 행에 제거가 겨눌 곳이 없었다');
     const txt = W.uninstallTargetText(row.unTarget, g.install.settings.dir, 1e12);
     assert.equal(txt.ok, true); assert.ok(txt.text.startsWith(`마지막으로 본 곳: ${R3A}(지금 설정 ${R3B} 와 다름)`), txt.text);
     const p = await fetch(`${url}/api/tools/focus-mon/audit/uninstall`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: [DID] }) }).then((x) => x.json());
@@ -753,7 +761,7 @@ test('⑧-1 옛 위치 정리에서 남긴 까닭을 까닭별로 센다(셸 낱
   for (const w of words) assert.ok(A.OLD_KEEP_WHY.includes(w), w);
   assert.deepEqual(Object.keys(W.OLD_KEEP_WHY_TEXT).sort(), [...A.OLD_KEEP_WHY].sort(), '웹 글 1:1');
   // 정제
-  assert.equal(A.keepWhyOf(null), null); assert.equal(A.keepWhyOf([1]), null); assert.equal(A.keepWhyOf({ changed: 0 }), null, '하나도 없으면 null(옛 노드와 같게)');
+  assert.equal(A.keepWhyOf(null), null); assert.equal(A.keepWhyOf([1]), null); assert.deepEqual(A.keepWhyOf({ changed: 0 }), { changed: 0, link: 0, rmfail: 0 }, '객체가 왔으면 0 이어도 수(통합 반증 2차 new 6 — 더 새 노드의 모르는 까닭뿐을 옛 노드(null)와 가른다)');
   assert.deepEqual(A.keepWhyOf({ rmfail: 2, evil: 3, __proto__: { link: 5 } }), { changed: 0, link: 0, rmfail: 2 }, '모르는 칸 · 물려받은 칸은 보지 않는다');
   assert.equal(A.keepWhyOf({ rmfail: 2, changed: 99, link: -1 }), null, '범위 밖이 섞이면 모름(통합 반증 integ-4 — 예전엔 0 으로 바꿨다)');
   assert.deepEqual(A.keepWhyOf({ link: '2' }), null, '문자열 수는 받지 않는다');
@@ -825,24 +833,102 @@ test('⑨-1 integ-2 재시작 — 앞 프로세스의 중앙 제거 · 되돌리
   fs.rmSync(path.join(DIR, 'focusmon-audit.json'), { force: true }); A._resetForTest();
 });
 
-test('⑨-2 integ-6 파일 단계까지 간 실패 설치는 그 위치를 기억한다(제거 · 준비 확인 후보) · 그 앞 단계 실패는 덮지 않는다', async () => {
-  const t = r3T(91); const t0 = r3Base + 60 * 3600_000;
+test('⑨-2 통합 반증 2차(구조 다시 짬) — 실패한 설치가 놓았을 수 있는 곳은 stopDir(확인된 위치를 덮지 않는다) · 옛 엣지는 파일 단계 4 · 5', async () => {
+  A._resetForTest(); SET._resetForTest();
+  const t0 = r3Base + 60 * 3600_000;
   SET.saveInstallDir(R3A, { by: 'own' });
-  r3Sync(t, t0);
-  // 접속 단계 실패(step 1) — 아무것도 놓지 않았다
-  const r1 = A.requestInstall(t, { by: 'own', now: t0 + 10 });
-  await r3Done(t, r1.runId, { mode: 'install', ok: false, kind: 'done', dir: R3A, install: { code: 'auth', step: 1, acct: 'ops' } }, t0 + 20);
-  assert.equal(A.readinessOf(t.id).lastDir ?? null, null, '접속 실패는 위치를 기억하지 않는다');
-  // sudoers 단계 실패(step 5) — 두 파일을 놓은 채 끝났을 수 있다
-  const r2 = A.requestInstall(t, { by: 'own', now: t0 + 100_000 });
-  await r3Done(t, r2.runId, { mode: 'install', ok: false, kind: 'done', dir: R3A, install: { code: 'script', fail: 'sudoers', step: 5, acct: 'ops' } }, t0 + 100_100);
-  const rec = A.readinessOf(t.id);
-  assert.equal(rec.lastInstall.code, 'script'); assert.equal(rec.lastDir?.dir, R3A, JSON.stringify(rec.lastDir));
-  assert.equal(rec.dir ?? null, null, '지금 준비 상태의 위치는 그대로(모름)');
+  const failAt = async (t, now, install) => {
+    r3Sync(t, now);
+    const r = A.requestInstall(t, { by: 'own', now: now + 10 });
+    assert.equal(r.ok, true, JSON.stringify(r));
+    await r3Done(t, r.runId, { mode: 'install', ok: false, kind: 'done', dir: SET.installDir(), install }, now + 20);
+    return A.readinessOf(t.id);
+  };
+  // 옛 엣지(touched 없음) — 단계 경계: 1 · 3 은 놓지 않음 · 4 · 5 는 놓았을 수 있음(변이 '>= 3' · '>= 5' 를 잡는다)
+  for (const [k, step, want] of [[91, 1, false], [92, 3, false], [93, 4, true], [94, 5, true]]) {
+    const rec = await failAt(r3T(k), t0 + k * 1000, { code: step === 1 ? 'auth' : 'script', fail: step === 1 ? null : 'other', step, acct: 'ops' });
+    assert.equal(!!rec.stopDir, want, `옛 엣지 step ${step}: ${JSON.stringify(rec.stopDir)}`);
+    assert.equal(rec.lastDir ?? null, null, '실패한 설치는 확인된 위치를 만들지 않는다(integ-6 의 덮어쓰기 대체)');
+    if (want) assert.deepEqual(rec.stopDir, { dir: R3A, at: t0 + k * 1000 + 20, sure: true });
+  }
+  // 새 엣지 — touched 를 믿는다(단계와 어긋나도): maybe(돌리기 시작한 뒤 끊김 — step 3) · no(step 5 여도) · 모르는 값은 정제가 버리고 단계로
+  const mb = await failAt(r3T(95), t0 + 95_000, { code: 'unreachable', step: 3, acct: 'ops', touched: 'maybe' });
+  assert.deepEqual(mb.stopDir, { dir: R3A, at: t0 + 95_020, sure: false }); assert.equal(mb.lastInstall.touched, 'maybe');
+  assert.equal((await failAt(r3T(96), t0 + 96_000, { code: 'script', fail: 'dir-netfs', step: 5, acct: 'ops', touched: 'no' })).stopDir ?? null, null);
+  assert.equal((await failAt(r3T(97), t0 + 97_000, { code: 'script', fail: 'other', step: 3, acct: 'ops', touched: 'yes!' })).stopDir ?? null, null, '모르는 값 → 옛 엣지처럼 단계(3 = 놓지 않음)');
+  // 제거 · 준비 확인 · 다시 설치가 그곳을 본다 — 설정이 B 로 바뀌어도
   SET.saveInstallDir(R3B, { by: 'own' });
-  assert.deepEqual(A.uninstallTargetOf(rec, R3B), { dir: R3A, basis: 'last', at: t0 + 100_100, from: 'install' }, '제거는 설정 B 가 아니라 파일이 남았을 수 있는 A');
-  assert.deepEqual(A.dirCandidates(rec), [R3A, R3B, ''], '준비 확인도 A 를 본다(후보 3개 상한 그대로)');
-  assert.deepEqual(A.dirCandidates({ dir: '/opt/dvc/x', lastDir: { dir: R3A, at: 1, from: 'install' } }), ['/opt/dvc/x', R3B, ''], '지금 위치를 알면 예전 그대로');
+  const t94 = r3T(94);
+  assert.deepEqual(A.uninstallTargetOf(A.readinessOf(t94.id), R3B), { dir: R3A, basis: 'stop', at: t0 + 94_020, from: null, sure: true, also: null });
+  assert.deepEqual(A.dirCandidates(A.readinessOf(t94.id)), [R3A, R3B, '']);
+  r3Sync(t94, t0 + 200_000);
+  const ri = A.requestInstall(t94, { by: 'own', now: t0 + 200_010 });
+  assert.equal(ri.ok, true, JSON.stringify(ri));
+  assert.deepEqual(r3Sync(t94, t0 + 200_020).jobs.find((j) => j.runId === ri.runId)?.expect.oldDirs, [R3A], '다시 설치의 옛 위치 정리가 멈춘 곳을 본다');
+  // 그 설치가 B 에 성공했고 옛 위치(A)에서 남긴 것이 없으면 멈춘 곳은 풀린다 · 남긴 것이 있으면 그대로
+  await r3Done(t94, ri.runId, { mode: 'install', ok: true, kind: 'done', dir: R3B, ready: r3Lines(R3B), install: { code: 'ok', step: 7, acct: 'ops', oldKeep: 0, touched: 'yes' } }, t0 + 200_100);
+  assert.equal(A.readinessOf(t94.id).stopDir ?? null, null); assert.equal(A.readinessOf(t94.id).lastDir.dir, R3B);
+  const t93 = r3T(93);
+  r3Sync(t93, t0 + 210_000);
+  const r93 = A.requestInstall(t93, { by: 'own', now: t0 + 210_010 });
+  await r3Done(t93, r93.runId, { mode: 'install', ok: true, kind: 'done', dir: R3B, ready: r3Lines(R3B), install: { code: 'ok', step: 7, acct: 'ops', oldKeep: 1, oldKeepWhy: { changed: 1 }, touched: 'yes' } }, t0 + 210_100);
+  assert.equal(A.readinessOf(t93.id).stopDir?.dir, R3A, '옛 위치에 남긴 것(판본이 다름)이 있으면 멈춘 곳을 잊지 않는다');
+  assert.deepEqual(A.uninstallTargetOf(A.readinessOf(t93.id), R3B), { dir: R3B, basis: 'here', at: t0 + 210_100, from: 'install', sure: null, also: R3A }, '확인된 위치가 먼저 · 멈춘 곳은 함께 알린다');
+  SET.saveInstallDir('', { by: 'own' });
+});
+
+test('⑨-2b 통합 반증 2차 — 확인된 위치를 덮지 않는다 · 제거 · 준비 확인 · 결과를 못 받은 설치', async () => {
+  A._resetForTest(); SET._resetForTest();
+  const t0 = r3Base + 70 * 3600_000;
+  // r3 전제: A 에 설치 ok(확인된 위치 A) → 두 파일 손으로 지워짐 → 설정 B
+  const t = r3T(81); await r3Setup(t, t0);
+  r3Sync(t, t0 + 300_000);
+  const rf = A.requestInstall(t, { by: 'own', now: t0 + 300_010 });
+  await r3Done(t, rf.runId, { mode: 'install', ok: false, kind: 'done', dir: R3B, install: { code: 'script', fail: 'sudoers', step: 5, acct: 'ops', touched: 'yes' } }, t0 + 300_100);
+  let rec = A.readinessOf(t.id);
+  assert.equal(rec.lastDir?.dir, R3A, '수정 전(integ-6): 실패한 B 설치가 확인된 위치 A 를 덮었다');
+  assert.deepEqual(A.uninstallTargetOf(rec, R3B), { dir: R3A, basis: 'last', at: t0 + 20, from: 'install', sure: null, also: R3B });
+  // A 를 지움(두 파일 없음) → 다음 제거는 멈춘 곳 B → B 도 지움 → 설정
+  r3Sync(t, t0 + 400_000);
+  const u1 = A.requestUninstall(t, { by: 'own', now: t0 + 400_010, expectDir: R3A });
+  assert.equal(u1.ok, true, JSON.stringify(u1));
+  await r3Done(t, u1.runId, { mode: 'uninstall', ok: true, kind: 'done', dir: R3A, ready: r3Lines(R3A, { prog: false, wrap: false }), uninstall: { code: 'ok', step: 4, removed: { sudoers: true } } }, t0 + 400_100);
+  rec = A.readinessOf(t.id);
+  assert.equal(rec.lastDir ?? null, null); assert.deepEqual(A.uninstallTargetOf(rec, R3B).basis, 'stop');
+  r3Sync(t, t0 + 500_000);
+  const u2 = A.requestUninstall(t, { by: 'own', now: t0 + 500_010 });
+  assert.equal(u2.dir, R3B); assert.equal(u2.basis, 'stop');
+  await r3Done(t, u2.runId, { mode: 'uninstall', ok: true, kind: 'done', dir: R3B, ready: r3Lines(R3B, { prog: false, wrap: false }), uninstall: { code: 'ok', step: 4, removed: { program: true, wrapper: true } } }, t0 + 500_100);
+  assert.equal(A.readinessOf(t.id).stopDir ?? null, null, '두 파일 없음을 확인한 제거는 멈춘 곳을 지운다');
+  // 준비 확인이 멈춘 곳을 보면 모름이 풀린다 — 파일이 있으면 확인된 위치로 · 없으면 지움
+  for (const [k, files, wantLast] of [[82, true, R3A], [83, false, null]]) {
+    const tk = r3T(k); SET.saveInstallDir(R3A, { by: 'own' });
+    r3Sync(tk, t0 + k * 10_000);
+    const r = A.requestInstall(tk, { by: 'own', now: t0 + k * 10_000 + 10 });
+    await r3Done(tk, r.runId, { mode: 'install', ok: false, kind: 'done', dir: R3A, install: { code: 'timeout', step: 3, acct: 'ops', touched: 'maybe' } }, t0 + k * 10_000 + 20);
+    SET.saveInstallDir(R3B, { by: 'own' });
+    assert.deepEqual(A.dirCandidates(A.readinessOf(tk.id)), [R3A, R3B, '']);
+    const c = A.requestAudit(tk, { mode: 'check', by: 'own', now: t0 + k * 10_000 + 100_000 });
+    assert.equal(c.ok, true, JSON.stringify(c));
+    await r3Done(tk, c.runId, { mode: 'check', ok: true, kind: 'done', dir: R3A, ready: r3Lines(R3A, { prog: files, wrap: files }) }, t0 + k * 10_000 + 100_100);
+    const rk = A.readinessOf(tk.id);
+    assert.equal(rk.stopDir ?? null, null, `준비 확인이 본 멈춘 곳(${files ? '파일 있음' : '없음'})`); assert.equal(rk.lastDir?.dir ?? null, wantLast);
+  }
+  // 결과를 못 받은 설치 — 배달된 뒤 끊김(no-result)은 멈춘 곳(sure false) · 배달 안 됨은 아님
+  SET.saveInstallDir(R3A, { by: 'own' });
+  const tl = r3T(84); r3Sync(tl, t0 + 900_000);
+  const rl = A.requestInstall(tl, { by: 'own', now: t0 + 900_010 });
+  assert.equal(r3Sync(tl, t0 + 900_020).jobs.some((j) => j.runId === rl.runId), true, '배달됨');
+  A.sweep(t0 + 900_020 + A.SEEN_TTL_MS + 60_000);
+  assert.equal(A.readinessOf(tl.id).lastInstall.code, 'lost'); assert.equal(A.readinessOf(tl.id).lastInstall.why, 'no-result');
+  assert.deepEqual(A.readinessOf(tl.id).stopDir, { dir: R3A, at: t0 + 900_020 + A.SEEN_TTL_MS + 60_000, sure: false });
+  const tu = r3T(85); r3Sync(tu, t0 + 950_000);
+  A.requestInstall(tu, { by: 'own', now: t0 + 950_010 });
+  A.sweep(t0 + 950_010 + A.DELIVER_TTL_MS + 60_000);
+  assert.equal(A.readinessOf(tu.id).lastInstall.why, 'undelivered'); assert.equal(A.readinessOf(tu.id).stopDir ?? null, null, '받아 가지 않은 설치는 아무것도 놓지 않았다');
+  // 상태 파일의 stopDir 검사(손으로 고친 값)
+  assert.equal(A.stopDirOf({ stopDir: { dir: 'relative/x', at: 1 } }), null); assert.equal(A.stopDirOf({ stopDir: '/opt/dvc/a' }), null);
+  assert.deepEqual(A.stopDirOf({ stopDir: { dir: R3A, at: 'x', sure: 'yes' } }), { dir: R3A, at: 0, sure: false });
   SET.saveInstallDir('', { by: 'own' });
 });
 
@@ -858,22 +944,34 @@ test('⑨-3 integ-3 설정 값이 규칙 밖이면 — 보존본을 찾게 하�
   const t = r3T(92);
   const rq = A.requestInstall(t, { by: 'own' });
   assert.equal(rq.code, 'settings-unreadable'); assert.doesNotMatch(rq.reason, /손상 보존본/); assert.match(rq.reason, /다시 저장/);
+  // 통합 반증 2차 new 7: 앞머리도 '읽지 못했습니다' 가 아니다(뒤의 '읽혔지만' 과 어긋났다)
+  assert.match(rq.reason, /^설치 디렉터리 설정 값을 쓸 수 없습니다 — 설치하지 않습니다\. /); assert.doesNotMatch(rq.reason, /읽지 못/);
   const ru = A.requestUninstall(t, { by: 'own' });
-  assert.equal(ru.code, 'settings-unreadable'); assert.doesNotMatch(ru.reason, /손상 보존본/);
+  assert.equal(ru.code, 'settings-unreadable'); assert.doesNotMatch(ru.reason, /손상 보존본/); assert.doesNotMatch(ru.reason, /읽지 못/);
   assert.equal(SET.installSettingsView().errorInvalid, true);
   const sv = SET.saveInstallDir(R3A, { by: 'own' });
   assert.equal(sv.ok, true, JSON.stringify(sv)); assert.equal(sv.prev, null, '이전 값은 기본 경로가 아니다(규칙 밖)');
   assert.equal(SET.installSettingsError(), null); assert.equal(SET.installDir(), R3A);
-  // 손상(JSON 아님)은 예전처럼 저장 거절 · 보존본 안내
+  // 통합 반증 2차 new 8(재현): 저장기가 쓴 꼴이 아니면(dir 없음 · 글자 아님 · 배열 · null) 기본 경로로 읽지 않는다 — 같은 '규칙 밖' 갈래
+  for (const raw of [JSON.stringify({ v: 1, dir: 123 }), JSON.stringify({ v: 1 }), JSON.stringify({ dir: null }), '[]', 'null', '{}']) {
+    fs.writeFileSync(f, raw); SET._resetForTest();
+    assert.equal(SET.installDir(), null, `${raw}: 수정 전에는 기본 경로('')로 읽었다`); assert.equal(SET.installSettingsError()?.invalid, true, raw);
+    assert.equal(SET.installSettingsHead(), '설치 디렉터리 설정 값을 쓸 수 없습니다');
+  }
+  assert.equal(fs.readdirSync(DIR).some((x) => x.startsWith(`${SET.SETTINGS_FILE}.corrupt`)), false, '규칙 밖 · 꼴 밖은 보존본을 만들지 않는다');
+  // 손상(JSON 아님)은 예전처럼 저장 거절 · 보존본 안내 · 앞머리 '읽지 못했습니다'
   fs.writeFileSync(f, '{bad'); SET._resetForTest();
   assert.equal(SET.saveInstallDir(R3A, { by: 'own' }).code, 'settings-unreadable');
-  assert.match(SET.installSettingsNote(), /손상 보존본/);
+  assert.match(SET.installSettingsNote(), /손상 보존본/); assert.equal(SET.installSettingsHead(), '설치 디렉터리 설정을 읽지 못했습니다');
   for (const x of fs.readdirSync(DIR)) if (x.startsWith(`${SET.SETTINGS_FILE}.corrupt`)) fs.rmSync(path.join(DIR, x), { force: true });
   fs.rmSync(f, { force: true }); SET._resetForTest(); SET.saveInstallDir('', { by: 'own' });
   // 화면: 규칙 밖이면 저장 단추를 열고 배너가 다시 저장을 말한다(소스 스윕)
   const jsx = fs.readFileSync(new URL('../../web/src/views/tools/FocusMonAuditInstall.jsx', import.meta.url), 'utf8');
   assert.match(jsx, /\(!!ins\.settings\?\.error && !ins\.settings\?\.errorInvalid\)\} onClick=\{save\}>저장/);
   assert.match(jsx, /: ins\.settings\.errorInvalid \? '파일은 읽혔지만 디렉터리 값이 규칙에 맞지 않습니다\(파일은 그대로 · 손상 아님\)/);
+  assert.match(jsx, /<div className="fm-ban w">\{ins\.settings\.errorInvalid \? '설치 디렉터리 설정 값을 쓸 수 없습니다' : '설치 디렉터리 설정을 읽지 못했습니다'\}\(\{ins\.settings\.error\}\)/, '배너 앞머리도 까닭별로');
+  const route = fs.readFileSync(new URL('../src/routes/api/focusMonAudit.js', import.meta.url), 'utf8');
+  assert.match(route, /detail: `\$\{installSettingsHead\(e\)\}\(focusmon-audit-settings\.json\) — \$\{installSettingsNote\(e\)\}\.`/, '503 상세도');
 });
 
 test('⑨-4 integ-4 까닭별 수 — 범위 밖 · 글자는 모름(전체 null) · 합이 모자라면 나머지는 까닭 모름 · 넘치면 단정하지 않는다', () => {

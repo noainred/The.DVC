@@ -237,7 +237,8 @@ export const UNPREP_FAIL_TEXT = Object.freeze({
 });
 export function unprepResultText(u) {
   if (!u) return null;
-  const parts = [u.fail ? `멈춤 — ${UNPREP_FAIL_TEXT[u.fail] || '알 수 없는 까닭'}` : '', u.noacct ? '그 계정이 서버에 없음' : u.removed ? `키 줄 ${u.removed}개 거둠` : u.absent ? '이 노드 키가 원래 없음' : '',
+  const parts = [u.code === 'lost' ? (LOST_WHY_TEXT[u.why] || LOST_WHY_TEXT['no-result']) : '',   // 통합 반증 2차 new 1: 결과를 못 받은 까닭(재시작 · 시한 · 배달 안 됨)을 보인다
+    u.fail ? `멈춤 — ${UNPREP_FAIL_TEXT[u.fail] || '알 수 없는 까닭'}` : '', u.noacct ? '그 계정이 서버에 없음' : u.removed ? `키 줄 ${u.removed}개 거둠` : u.absent ? '이 노드 키가 원래 없음' : '',
     u.keys != null && !u.noacct ? `남은 키 ${u.keys}줄` : '', u.asked ? (u.deleted ? '계정 지움' : u.keep ? `계정 둠 — ${UNPREP_KEEP_TEXT[u.keep] || u.keep}` : '') : ''].filter(Boolean).join(' · ');
   // 반증 unprep-5: 계정이 없어 아무것도 하지 않은 것을 '되돌림' 이라 하지 않는다
   // 반증 2차 unprep2-1: 계정을 찾지 못한 것은 '없음' 과 '이름 서비스 장애' 를 가를 수 없다 — 성공이라 하지 않는다(키가 남았을 수 있다)

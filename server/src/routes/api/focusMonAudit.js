@@ -29,7 +29,7 @@ import { corpResolver } from '../../focusmon/audit/corp.js';
 import { groupRows, byDiskModel, crossCorpModel, auditKpis, NO_CORP, NO_MODEL, NO_GROUP, RATE_MIN_DISKS } from '../../focusmon/audit/aggregate.js';
 import { splitRun, parseReport, parseDisks, evidenceKey, ERROR_KINDS, SHAPE_TEXT } from '../../focusmon/audit/parse.js';
 import { installScript, programSha, wrapperSha, PROGRAM_PATH, WRAPPER_PATH, SUDOERS_PATH, pathsFor, DIR_ISSUE_TEXT, DIR_DENY, DIR_MAX, DIR_DEPTH_MIN, DIR_DEPTH_MAX, runCommandFor, sudoersLine } from '../../focusmon/audit/bundle.js';
-import { installSettingsView, installSettingsError, installSettingsNote, installDir, saveInstallDir } from '../../focusmon/audit/settings.js'; // v3.17.0 설치 디렉터리
+import { installSettingsView, installSettingsError, installSettingsNote, installSettingsHead, installDir, saveInstallDir } from '../../focusmon/audit/settings.js'; // v3.17.0 설치 디렉터리
 import { INSTALL_CODES, INSTALL_STEPS } from '../../focusmon/audit/install.js';
 import { UNINSTALL_CODES } from '../../focusmon/audit/uninstall.js'; // v3.59.0 ⑨ 제거
 import { UNPREP_CODES, UNPREP_KEEPS } from '../../focusmon/audit/unprep.js'; // v3.59.0 ⑨ 되돌리기
@@ -65,7 +65,7 @@ const installGate = [adminOnly, requireSettingsOwner, fullRwOnly, demoBlockWrite
 function installSettingsUnreadable(res) {
   const e = installSettingsError();
   if (!e) return false;
-  res.status(503).json({ ok: false, reason: 'installSettingsUnreadable', detail: `설치 디렉터리 설정(focusmon-audit-settings.json)을 읽지 못했습니다 — ${installSettingsNote(e)}.` });
+  res.status(503).json({ ok: false, reason: 'installSettingsUnreadable', detail: `${installSettingsHead(e)}(focusmon-audit-settings.json) — ${installSettingsNote(e)}.` });   // 앞머리도 까닭별로(통합 반증 2차 new 7)
   return true;
 }
 /** 대상의 법인(DataCenter) → 그 법인의 vCenter 들(공통 계정 법인과 맞춘다 — v3.16.0 maintMatch 와 같은 풀이). */

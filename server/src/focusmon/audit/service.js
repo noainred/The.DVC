@@ -24,8 +24,8 @@ import * as db from '../db.js';
 import { createAuditRunner } from './runner.js';
 import { parseReady, readyState, splitRun, parseReport, parseDisks, summarize, evidenceKey, cleanLine } from './parse.js';
 import { programSha, wrapperSha, AUDIT_DEADLINE_MS, pathsFor, dirIssue, dirsToCheck, INSTALL_FAILS } from './bundle.js';
-import { installDir, installSettingsNote } from './settings.js'; // v3.17.0 설치 디렉터리
-import { installExec, NODE_INSTALL_CONCURRENCY, INSTALL_CODES, INSTALL_TIMEOUT_MS } from './install.js'; // v3.17.0 자동 설치
+import { installDir, installSettingsNote, installSettingsHead } from './settings.js'; // v3.17.0 설치 디렉터리
+import { installExec, NODE_INSTALL_CONCURRENCY, INSTALL_CODES, INSTALL_TIMEOUT_MS, INSTALL_TOUCHED } from './install.js'; // v3.17.0 자동 설치
 import { uninstallExec, UNINSTALL_CODES, UNINSTALL_KEEPS, UNINSTALL_ROLES, UNINSTALL_KEEPDIR } from './uninstall.js'; // v3.59.0 묶음 C ⑨ 제거
 import { unprepExec, UNPREP_CODES, UNPREP_FAILS, UNPREP_KEEPS } from './unprep.js'; // v3.59.0 묶음 C ⑨ 접속 준비 되돌리기
 import { installCredFor, credView, CRED_STATES, PREP_FEATURE, INSTALL_FEATURE } from './installCred.js';
@@ -149,13 +149,27 @@ export function auditStateError() { load(); return loadErr; }
  *   2차의 '마지막 설치(제거보다 새)' 는 실패 · lost 제거 한 번으로 꺼지고(다시 누른 제거가 설정을 겨눴다) 실패한 설치가 칸을 덮었으며,
  *   그 뒤 준비 확인이 다른 곳에서 본 파일(손 설치)을 몰랐다.
  *   갱신: 설치 결과 ok · check(그 작업의 디렉터리 — from 'install') · 준비 줄에서 두 파일 가운데 하나라도 보인 디렉터리(from 'ready'). 더 새 관측이 덮는다.
- *   실패 · lost 설치나 실패 · lost 제거로는 바꾸지 않는다. 지움: 그 디렉터리에서 돈 제거가 두 파일 없음(gone)으로 끝났을 때만(null) —
+ *   실패 · lost 설치나 실패 · lost 제거로는 바꾸지 않는다 — 실패한 설치가 남겼을 수 있는 곳은 따로 stopDir(아래 — 통합 반증 2차: 한 칸에 겹치면 확인된 위치를 덮었다). 지움: 그 디렉터리에서 돈 제거가 두 파일 없음(gone)으로 끝났을 때만(null) —
  *   반증 4차 uninstall4-2: 그 제거가 지우려다 못 지운 것(kept rmfail — 대개 sudoers)을 남겼으면 지우지 않는다(다시 누르면 같은 곳).
  *   rec.dir(지금 준비 상태의 위치)은 그대로 둔다 — 준비 확인 후보 · 옛 위치 정리 · 화면의 '설치된 곳' 이 쓴다.
  *   rec.dirBy(반증 4차 uninstall4-1): rec.dir 을 어디서 알았나 — 'ready'(준비 확인이 그 위치에서 state 를 같이 봄) · 'install'(설치 결과 — 준비 줄이 없어
  *   state 는 설치 전 확인) · null(위치 없음 또는 이 칸이 생기기 전 기록). 화면은 'ready' 일 때만 state 와 위치를 묶어 말한다.
  */
 export const LAST_DIR_FROM = Object.freeze(['install', 'ready']);
+/*
+ * 묶음 C 통합 반증 2차(구조 다시 짬 — integ-6 의 '단계 4~6 이면 lastDir 를 덮는다' 를 대체): **설치하다 멈춘 곳** rec.stopDir = {dir, at, sure} —
+ *   실패한 설치가 그 디렉터리에 무엇을 놓았을 수 있을 때(install.touched 'yes' — 디렉터리를 만들었거나 파일 단계에 들어섬 → sure true ·
+ *   'maybe' — 돌리기 시작한 뒤 결과를 못 받음 · 결과를 못 받은 설치(lost — 배달 안 됨은 빼고) → sure false). 확인된 위치(lastDir)와 칸을 나눠 서로 덮지 않는다.
+ *   지움: 그 디렉터리에서 돈 제거가 두 파일 없음으로 끝남(rmfail 없이 — lastDir 와 같은 규칙) · 그 디렉터리에 설치 성공(lastDir 가 이어 받음) ·
+ *   다른 곳에 설치 성공 + 옛 위치 정리에 그곳을 넣었고 남긴 것이 없음(oldKeep 0). 옛 노드(touched 없음)는 단계로 본다(파일 단계 4 · 5 = yes).
+ *   쓰는 곳: 제거가 겨눌 곳(확인된 위치 다음 — 'stop') · 준비 확인 후보 · 다시 설치의 옛 위치 정리.
+ */
+/** 상태 칸 stopDir 를 검사해 읽는다(손으로 고친 상태 파일 — 규칙 밖이면 없는 것으로). */
+export function stopDirOf(rec) {
+  const v = rec && typeof rec === 'object' ? rec.stopDir : null;
+  if (!v || typeof v !== 'object' || typeof v.dir !== 'string' || dirIssue(v.dir)) return null;
+  return { dir: v.dir, at: Number.isFinite(Number(v.at)) ? Number(v.at) : 0, sure: v.sure === true };
+}
 /** 상태 칸 lastDir 를 검사해 읽는다(상태 파일은 손으로 고칠 수 있다 — 규칙 밖 디렉터리 · 모르는 근거는 없는 것으로). */
 export function lastDirOf(rec) {
   const v = rec && typeof rec === 'object' ? rec.lastDir : null;
@@ -177,35 +191,43 @@ export function migrateLastDir(rec) {
   return rec;
 }
 /** 제거가 겨눌 디렉터리 근거(화면 글 — 웹 focusMonAuditInstallText.js UNINSTALL_BASIS_TEXT 와 1:1). */
-export const UNINSTALL_BASIS = Object.freeze(['here', 'last', 'settings']);
+export const UNINSTALL_BASIS = Object.freeze(['here', 'last', 'stop', 'settings']);
 /**
  * 묶음 C 반증 3차 uninstall3-3: 제거가 겨눌 디렉터리 + 근거(판정 코어 하나 — requestUninstall 과 행 응답이 같은 함수 · 화면은 행의 값을 그대로 쓴다).
  *  · 마지막으로 본 위치(lastDir)가 있으면 그곳 — 지금 준비 상태의 위치(rec.dir)와 같으면 'here', 다르면 'last'(rec.dir 는 파일을 못 본 확인으로도 바뀐다).
- *  · 없으면 준비 상태의 위치(rec.dir — 'here') → 설정의 설치 디렉터리('settings' — settingsDir 가 null 이면 못 읽음) → 모름({dir:null, basis:null}).
+ *  · 없으면 설치하다 멈춘 곳(stopDir — 'stop' · 통합 반증 2차) → 준비 상태의 위치(rec.dir — 'here') → 설정의 설치 디렉터리('settings' — settingsDir 가 null 이면 못 읽음) → 모름({dir:null, basis:null}).
+ *  · also: 겨눈 곳이 아닌 '설치하다 멈춘 곳'(이 제거가 끝난 뒤 다시 누르면 그곳을 본다 — 화면이 함께 알린다).
  * @param {object|null} rec  준비 상태 칸  @param {string|null} settingsDir  settings.installDir()
- * @returns {{dir:string|null, basis:'here'|'last'|'settings'|null, at:number|null, from:'install'|'ready'|null}}
+ * @returns {{dir:string|null, basis:'here'|'last'|'stop'|'settings'|null, at:number|null, from:'install'|'ready'|null, sure:boolean|null, also:string|null}}
  */
 export function uninstallTargetOf(rec, settingsDir) {
   const r = rec && typeof rec === 'object' ? rec : {};
   const here = typeof r.dir === 'string' && !dirIssue(r.dir) ? r.dir : null;
   const ld = lastDirOf(r);
-  if (ld) return { dir: ld.dir, basis: ld.dir === here ? 'here' : 'last', at: ld.at || null, from: ld.from };
-  if (here !== null) return { dir: here, basis: 'here', at: Number(r.at) || null, from: null };
-  if (typeof settingsDir === 'string' && !dirIssue(settingsDir)) return { dir: settingsDir, basis: 'settings', at: null, from: null };
-  return { dir: null, basis: null, at: null, from: null };
+  const sd = stopDirOf(r);
+  const also = (dir) => (sd && sd.dir !== dir ? sd.dir : null);
+  if (ld) return { dir: ld.dir, basis: ld.dir === here ? 'here' : 'last', at: ld.at || null, from: ld.from, sure: null, also: also(ld.dir) };
+  if (sd) return { dir: sd.dir, basis: 'stop', at: sd.at || null, from: null, sure: sd.sure, also: null };
+  if (here !== null) return { dir: here, basis: 'here', at: Number(r.at) || null, from: null, sure: null, also: null };
+  if (typeof settingsDir === 'string' && !dirIssue(settingsDir)) return { dir: settingsDir, basis: 'settings', at: null, from: null, sure: null, also: null };
+  return { dir: null, basis: null, at: null, from: null, sure: null, also: null };
 }
 
-/** 옛 위치 정리에서 남긴 까닭별 수(install.parseInstallOut · 엣지가 보낸 값 모두 — 아는 까닭 · 0~10 정수만 · 하나도 없으면 null: 옛 노드는 까닭을 보내지 않는다). */
+/**
+ * 옛 위치 정리에서 남긴 까닭별 수(install.parseInstallOut · 엣지가 보낸 값 모두 — 아는 까닭 · 0~10 정수만 · 없는 칸은 0).
+ *  객체가 아니면 null(옛 노드는 까닭을 보내지 않는다 — 웹은 묶음 글) · 칸 하나라도 범위 밖 · 글자면 전체 null(모름 — 되돌리기 정제와 같은 규칙).
+ *  통합 반증 2차 new 6: 아는 까닭이 모두 0 이어도 객체로 돌려준다(예전엔 null — 더 새 노드의 '모르는 까닭뿐' 을 옛 노드와 가르지 못해 웹이 셋 가운데라 단정했다).
+ */
 export const OLD_KEEP_WHY = Object.freeze(['changed', 'link', 'rmfail']);
 export function keepWhyOf(v) {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
-  const out = {}; let any = false;
+  const out = {};
   for (const k of OLD_KEEP_WHY) {
     const x = Object.hasOwn(v, k) ? v[k] : 0;
     if (!(Number.isInteger(x) && x >= 0 && x <= 10)) return null;   // 통합 반증 integ-4: 범위 밖 · 글자는 0 이 아니라 모름(전체 null — 되돌리기 정제와 같은 규칙)
-    out[k] = x; if (x) any = true;
+    out[k] = x;
   }
-  return any ? out : null;
+  return out;
 }
 
 const newRunId = () => `da-${crypto.randomBytes(6).toString('hex')}`;
@@ -308,6 +330,8 @@ export async function ingestResult(job, r, { node = '', now = Date.now() } = {})
     // 반증 4차 uninstall4-1: 위치를 어디서 알았나(dirBy) — 'ready' = 이 준비 확인이 그 위치에서 상태를 같이 봄('설치 안 됨' 이면 두 파일 가운데 하나만 본 것)
     Object.assign(rec, { at: now, state: rs.state, reason: rs.reason, dmi: rd.dmi, py: rd.pyVer ? rd.pyVer.join('.') : null, node, dir: seenDir, dirBy: seenDir === null ? null : 'ready' });
     if (left) rec.lastDir = { dir: rdir, at: now, from: 'ready' };   // 반증 3차 uninstall3-2: 파일을 본 곳(손 설치로 옮긴 곳 포함)이 더 새 관측
+    // 통합 반증 2차: 설치하다 멈춘 곳을 준비 확인이 봤으면 모름이 풀린다 — 파일이 있으면 확인된 위치(위 lastDir)가 잇고, 두 파일 모두 없으면 남은 것이 없다
+    { const sdr = stopDirOf(rec); if (sdr && sdr.dir === rdir && (left || seenDir === null)) rec.stopDir = null; }
   }
   if (job.mode === 'prep') {
     // v3.18.0 접속 자동 준비 — 노드가 정제해 올린 까닭 이름 · 단계만(원격 글 없음). 연결 시험 결과는 '키 로그인' 칸(store.putTestResult)으로.
@@ -333,11 +357,19 @@ export async function ingestResult(job, r, { node = '', now = Date.now() } = {})
     // 설치는 됐는데 준비 줄이 없다(수집 계정 로그인 거부 등) — 설치한 곳은 안다. 상태(state)는 설치 전 확인 그대로라 위치의 근거를 'install' 로 따로 적는다
     //   (반증 4차 uninstall4-1: 예전엔 앞 확인의 '설치 안 됨' 과 이 위치가 한 칸에 겹쳐 화면이 '두 파일 가운데 하나만 남음' 이라 단정했다)
     if (rec.lastInstall.ok && (!readyLines.length || rdir === null)) { rec.dir = job.dir ?? ''; rec.dirBy = 'install'; }
-    // 반증 3차 uninstall3-1: 설치한 곳은 ok · check 일 때 기억한다. 통합 반증 integ-6(정정): 실패한 설치도 파일 단계(step 4 files · 5 sudoers)까지 갔으면
-    //   그 디렉터리에 포탈 파일이 남았을 수 있다(set -eu — sudoers 단계 실패는 두 파일을 놓은 채 끝난다) → 기억한다(제거 · 준비 확인이 그곳을 본다 ·
-    //   아무것도 없으면 제거가 '두 파일 없음' 으로 끝나 잊는다). 그 앞 단계(접속 · 권한 · 디렉터리)에서 멈춘 실패는 앞서 본 위치를 덮지 않는다.
-    const placed = !rec.lastInstall.ok && rec.lastInstall.step >= 4 && rec.lastInstall.step <= 6;
-    if (rec.lastInstall.ok || placed) rec.lastDir = { dir: job.dir ?? '', at: now, from: 'install' };
+    // 반증 3차 uninstall3-1: 설치한 곳(확인된 위치)은 ok · check 일 때만 기억한다.
+    // 통합 반증 2차(구조 다시 짬 — integ-6 의 '단계 4~6 이면 lastDir 를 덮는다' 대체): 실패한 설치가 놓았을 수 있으면(touched yes · maybe) '설치하다 멈춘 곳'(stopDir)에 —
+    //   확인된 위치를 덮지 않는다. 옛 노드(touched 없음)는 파일 단계(4 files · 5 sudoers)로 본다. 성공한 설치는 같은 곳 · 남긴 것 없이 정리한 옛 위치의 stopDir 를 지운다.
+    const jdir = job.dir ?? '';
+    const sdPrev = stopDirOf(rec);
+    if (rec.lastInstall.ok) {
+      rec.lastDir = { dir: jdir, at: now, from: 'install' };
+      if (sdPrev && (sdPrev.dir === jdir || ((job.oldDirs || []).includes(sdPrev.dir) && rec.lastInstall.oldKeep === 0))) rec.stopDir = null;
+    } else {
+      const touched = INSTALL_TOUCHED.includes(ins.touched) ? ins.touched : (rec.lastInstall.step === 4 || rec.lastInstall.step === 5 ? 'yes' : 'no');
+      rec.lastInstall.touched = touched;
+      if (touched !== 'no') rec.stopDir = { dir: jdir, at: now, sure: touched === 'yes' };
+    }
   }
   else if (job.mode === 'unprep') {
     // v3.59.0 ⑨ 접속 준비 되돌리기 — 노드가 정제해 올린 까닭 이름 · 수 · 참거짓만(원격 글 없음). 키를 거뒀으면 키 로그인 칸은 다음 시험이 채운다.
@@ -368,6 +400,7 @@ export async function ingestResult(job, r, { node = '', now = Date.now() } = {})
     // 반증 4차 uninstall4-2(재현): 두 파일은 없어도 지우려다 못 지운 것(rmfail — 대개 그 위치의 실행 파일을 가리키는 sudoers)이 남았으면 잊지 않는다 —
     //   다시 누른 제거가 설정을 겨누면 그 sudoers 를 '손댐(changed)' 으로 보고 둔다(지우는 판정이 실행 파일 경로를 본다)
     if (gone === true && !Object.values(kept).includes('rmfail') && lastDirOf(rec)?.dir === (job.dir ?? '')) rec.lastDir = null;
+    if (gone === true && !Object.values(kept).includes('rmfail') && stopDirOf(rec)?.dir === (job.dir ?? '')) rec.stopDir = null;   // 통합 반증 2차: 설치하다 멈춘 곳도 같은 규칙
     const roles = (v) => Object.fromEntries(UNINSTALL_ROLES.filter((k) => v && v[k] === true).map((k) => [k, true]));
     rec.lastUninstall = { at: now, by: job.by || '', ok: ['ok', 'partial', 'check'].includes(code), code, fail: u.fail || null, step: Number.isInteger(u.step) ? u.step : 0, rc: Number.isInteger(u.rc) ? u.rc : null,
       acct: u.acct || '', key: u.key || '', src: u.src || null, cred: u.cred || null, priv: u.priv || null, dir: job.dir ?? '', ready: rsState,
@@ -532,7 +565,8 @@ export function dirCandidates(rec) {
   const out = [];
   const add = (d) => { if (typeof d === 'string' && !dirIssue(d) && !out.includes(d)) out.push(d); };
   if (rec && typeof rec.dir === 'string') add(rec.dir);
-  else { const ld = lastDirOf(rec); if (ld) add(ld.dir); }   // 통합 반증 integ-6: 지금 위치를 모르면 마지막으로 본 위치(파일 단계에서 멈춘 설치 · 손으로 지운 뒤) — 후보 3개 상한(옛 엣지)은 그대로
+  else { const ld = lastDirOf(rec); if (ld) add(ld.dir); }   // 지금 위치를 모르면 마지막으로 본 위치 — 후보 3개 상한(옛 엣지)은 그대로
+  { const st = stopDirOf(rec); if (st) add(st.dir); }   // 통합 반증 2차: 설치하다 멈춘 곳(파일이 남았을 수 있다 — 준비 확인이 보면 확인된 위치가 된다)
   const sd = installDir(); if (sd !== null) add(sd);
   add('');
   return out.slice(0, 3);
@@ -610,7 +644,7 @@ export function requestInstall(t, { by = '', pick = null, corpVcs = [], now = Da
   const st = load();
   sweep(now);
   const dir = installDir();
-  if (dir === null) return { ok: false, code: 'settings-unreadable', reason: `설치 디렉터리 설정을 읽지 못해 설치하지 않습니다 — ${installSettingsNote()}.` };   // 조치는 오류 종류로(랙 17회차 F1)
+  if (dir === null) return { ok: false, code: 'settings-unreadable', reason: `${installSettingsHead()} — 설치하지 않습니다. ${installSettingsNote()}.` };   // 조치는 오류 종류로(랙 17회차 F1) · 앞머리도(통합 반증 2차 new 7)
   if (st.jobs.some((x) => x.tid === t.id)) return { ok: false, code: 'busy', reason: '이 서버는 이미 점검 · 확인 · 설치 작업이 진행 중이거나 차례를 기다리고 있습니다.' };
   // v3.54.0 ⑤: 같은 서버 = 같은 주소 + (machine 이 있으면) 같은 노드의 인벤토리 같은 VM · 같은 호스트 이름 — 넓게 잡는 쪽이 안전하다(자동 설치를 하지 않을 뿐)
   const same = sameMachinePeers(t, peers, machine);
@@ -623,7 +657,8 @@ export function requestInstall(t, { by = '', pick = null, corpVcs = [], now = Da
   const pickOk = c.state === 'ambig' && pick && Array.isArray(c.choices) && c.choices.some((x) => x.id === pick);
   if (c.state !== 'ok' && !pickOk) return { ok: false, code: `cred-${c.state}`, reason: '이 서버는 자동 설치에 쓸 계정이 정해지지 않았습니다.' };
   const rec = st.ready[t.id] || {};
-  const oldDirs = typeof rec.dir === 'string' && rec.dir !== dir ? [rec.dir] : [];
+  // 다시 설치의 옛 위치 정리 — 준비 상태의 위치 + 설치하다 멈춘 곳(통합 반증 2차 · 포탈 판본과 같은 것만 지우고 표지 있는 빈 폴더만 rmdir)
+  const oldDirs = [...new Set([typeof rec.dir === 'string' && !dirIssue(rec.dir) ? rec.dir : null, stopDirOf(rec)?.dir ?? null].filter((d) => d !== null && d !== dir))];
   const job = { runId: newRunId(), tid: t.id, mode: 'install', node: t.demo ? '' : String(t.agent || ''), by: String(by || '').slice(0, 64), requestedAt: now, state: 'queued', phase: null, deliveredAt: null, deliveries: 0, startedAt: null, seenAt: null, ep: endpointKey(t),
     dir, oldDirs, pick: pickOk ? pick : null, corpVcs: t.agent ? [] : corpVcs.slice(0, 20) };
   st.jobs.push(job);
@@ -653,7 +688,7 @@ export function requestUninstall(t, { by = '', pick = null, corpVcs = [], now = 
   // 반증 3차 uninstall3-1 · 3-3: 마지막으로 본 위치 → 준비 상태의 위치 → 설정(판정 코어 하나 — 2차의 '마지막 설치(제거보다 새)' 조건은 실패 · lost 제거 한 번으로 꺼졌다)
   const tg = uninstallTargetOf(rec, installDir());
   const dir = tg.dir;
-  if (dir === null) return { ok: false, code: 'settings-unreadable', reason: `설치 디렉터리 설정을 읽지 못했고 이 서버의 설치 위치도 모릅니다 — 제거하지 않습니다. ${installSettingsNote()}.` };   // 조치는 오류 종류로(main 랙 17회차 F1 과 같은 틀 · 규칙 밖 값은 따로 — 통합 반증 integ-3)
+  if (dir === null) return { ok: false, code: 'settings-unreadable', reason: `${installSettingsHead()} · 이 서버의 설치 위치도 모릅니다 — 제거하지 않습니다. ${installSettingsNote()}.` };   // 조치는 오류 종류로(main 랙 17회차 F1 과 같은 틀 · 규칙 밖 값은 따로 — 통합 반증 integ-3)
   // 묶음 C 통합 정리: 화면이 확인 창에 보인 '지울 곳' 과 지금 겨눌 곳이 다르면(그 사이 준비 확인 · 설치 결과가 위치를 바꿈) 시작하지 않는다 — 화면이 기대를 보내지 않으면(옛 화면) 묻지 않는다
   if (typeof expectDir === 'string' && expectDir !== dir) return { ok: false, code: 'moved', dir, basis: tg.basis, reason: `확인 창에서 본 지울 곳(${expectDir.slice(0, 200) || '기본 경로'})과 지금 겨눌 곳(${dir || '기본 경로'})이 다릅니다 — 그 사이 위치가 바뀌었습니다. 표를 다시 읽고 확인한 뒤 누르세요.` };
   const same = sameMachinePeers(t, peers, machine);
@@ -778,7 +813,11 @@ function markLost(rec, j, now, why) {
   if (j.mode === 'prep') rec.lastPrep = { ...base, created: false, exists: false, added: false, have: false, differs: false, partial: false, warn: [], from: false, fromAsked: !!j.from, age: j.age === 'default' ? 'default' : 'never', login: null, audit: j.audit ? 'unknown' : 'off', keyAt: prepKeyAt(rec.lastPrep, 'lost', null, j, now) };
   else if (j.mode === 'unprep') rec.lastUnprep = { ...base, asked: j.removeAccount === true, noacct: false, removed: 0, absent: false, keys: null, deleted: false, keep: null, goneAt: unprepGoneAt(rec.lastUnprep, null, j, now) };
   else if (j.mode === 'uninstall') rec.lastUninstall = { ...base, dir: j.dir ?? '', ready: null, removed: {}, absent: {}, kept: {}, rmdir: false, keepdir: null };
-  else rec.lastInstall = { ...base, ready: null, dir: j.dir ?? '', nopy: false, oldRm: 0, oldKeep: 0 };
+  else {
+    rec.lastInstall = { ...base, ready: null, dir: j.dir ?? '', nopy: false, oldRm: 0, oldKeep: 0, touched: why === 'undelivered' ? 'no' : 'maybe' };
+    // 통합 반증 2차: 결과를 못 받은 설치는 그 서버에서 돌았을 수 있다(배달 안 됨만 빼고) — 설치하다 멈춘 곳으로 기억한다(확인된 위치는 그대로)
+    if (why !== 'undelivered') rec.stopDir = { dir: j.dir ?? '', at: now, sure: false };
+  }
 }
 export function sweep(now = Date.now()) {
   const st = load(); let changed = false;
@@ -922,6 +961,7 @@ export function cleanEdgeResult(x) {
     step: ii(v.step, 0, 7) ?? 0, rc: ii(v.rc, 0, 255), acct: nm(v.acct), key: nm(v.key), src: ['server', 'corp'].includes(v.src) ? v.src : null,
     cred: CRED_STATES.includes(v.cred) ? v.cred : null, nopy: v.nopy === true, oldRm: ii(v.oldRm, 0, 10) ?? 0, oldKeep: ii(v.oldKeep, 0, 10) ?? 0, oldKeepWhy: keepWhyOf(v.oldKeepWhy),
     priv: ['root', 'sudo', 'tty', 'no'].includes(v.priv) ? v.priv : null,
+    touched: INSTALL_TOUCHED.includes(v.touched) ? v.touched : null,   // 통합 반증 2차 — 옛 엣지(없음)는 중앙이 단계로 본다
   });
   const install = x.mode === 'install' && x.install && typeof x.install === 'object' && !Array.isArray(x.install) ? cleanInstall(x.install) : null;
   // v3.18.0 접속 준비 결과(아는 까닭 · 정수 · 이름 · 참거짓만 — 원격 글 없음) · 연결 시험(엣지 시험 결과와 같은 정제) · 디스크 점검 건너뛴 까닭
