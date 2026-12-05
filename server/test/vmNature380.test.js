@@ -632,3 +632,43 @@ test('F11(반증 E 3회차) 판 상한은 거절 · 목록과 표지는 한 읽�
   assert.equal((await send('fadm', 'GET', '/api/summary/os-actual?vcenterId=vc-1')).body.natureReview.total, 1, '요청이 vCenter 를 좁히면 그 vCenter 만');
   assert.equal((await send('sadm', 'GET', '/api/summary/os-actual')).body.natureReview.total, 1, '범위 밖 vCenter 의 지정은 세지 않는다');
 });
+
+test('F12(반증 E 4회차) Summary 좁힘은 쿼리로 · 보존 파일은 보존이 만든 이름의 일반 파일만(시각 = 이름) · 읽을 수 없는 항목은 표지 + 쓰기 거절', async () => {
+  reset();
+  // S-1: 지금 있는 vCenter 전부를 고른 요청은 '좁힘' 이다 — 고르지 않은 빠진 vCenter 의 지정을 세지 않는다
+  assert.equal(NM.setNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1a', expectRev: null }, { vcenterId: 'vc-2', uuid: 'uu-vc2e', expectRev: null }, { vcenterId: 'vc-gone', uuid: 'uu-x', expectRev: null }],
+    { nature: 'appliance', reason: 'r' }, 'fadm', NOW).ok, true);
+  const tot = async (q, who = 'fadm') => (await send(who, 'GET', `/api/summary/os-actual${q}`)).body.natureReview.total;
+  assert.equal(await tot(''), 3, '필터 없음 — 빠진 vCenter 의 지정도(칩과 같다)');
+  assert.equal(await tot('?vcenterIds=vc-1,vc-2,vc-3'), 2, '지금 있는 vCenter 전부를 골라도 고른 것만');
+  assert.equal(await tot('?vcenterIds=vc-1,vc-gone'), 2, '빠진 vCenter 를 고르면 그것도');
+  assert.equal(await tot('?q=Seoul'), 1, '이름 필터 — 맞는 지금 있는 vCenter 만(빠진 vCenter 는 이름을 모른다)');
+  // S-2 · S-3: 보존이 만든 이름('<이름>.corrupt.<ms>')의 일반 파일만 · 시각은 이름의 ms
+  const dir = path.dirname(FILE); const base = path.basename(FILE);
+  for (const n of fs.readdirSync(dir)) if (n.startsWith(`${base}.corrupt`)) fs.rmSync(path.join(dir, n), { recursive: true });
+  fs.rmSync(FILE);
+  fs.mkdirSync(path.join(dir, `${base}.corrupt-archive`)); fs.mkdirSync(path.join(dir, `${base}.corrupt.1700000000001`));
+  fs.writeFileSync(path.join(dir, `${base}.corrupt.12ab`), 'x'); fs.writeFileSync(path.join(dir, `${base}.corrupt.<img>`), 'x');
+  NM._resetNaturesForTest();
+  let st = NM.natureState();
+  assert.deepEqual([st.corrupt, st.corruptFile], [false, null], '폴더 · 숫자가 아닌 꼬리는 보존 파일이 아니다');
+  fs.writeFileSync(path.join(dir, `${base}.corrupt.1700000000000`), '{ 손상');
+  NM._resetNaturesForTest();
+  st = NM.natureState();
+  assert.deepEqual([st.corrupt, st.corruptFile], [true, { name: `${base}.corrupt.1700000000000`, at: 1700000000000 }], '시각은 이름의 ms(보존한 시각) — 수정 시각이 아니다');
+  for (const n of fs.readdirSync(dir)) if (n.startsWith(`${base}.corrupt`)) fs.rmSync(path.join(dir, n), { recursive: true });
+  // S-4: 읽을 수 없는 항목 · 같은 열쇠 두 번째 — 판정에서 빼되 표지를 달고 쓰기를 거절한다(저장하면 그 항목이 지워진다)
+  const items = [{ vcenterId: 'vc-1', uuid: 'uu-vc1a', nature: 'appliance', reason: 'r', at: NOW }, { vcenterId: 'vc-1', uuid: 'uu-vc1a', nature: 'general', reason: '두 번', at: NOW },
+    { vcenterId: 'vc-1', uuid: 'uu-big', nature: 'general', reason: 'r', at: 2 ** 52 }, { vcenterId: 'vc-1', uuid: 'uu-vc1c', nature: 'system', at: NOW }];
+  fs.writeFileSync(FILE, JSON.stringify({ items })); NM._resetNaturesForTest();
+  assert.equal(NM.natureLookup().map.size, 1);
+  assert.equal((await send('fadm', 'GET', '/api/summary/os-actual')).body.natureDropped, 3);
+  assert.equal((await send('fadm', 'GET', '/api/tools/guest-os/actual-vms')).body.natureDropped, 3);
+  assert.equal((await send('fadm', 'GET', URL)).body.dropped, 3);
+  assert.equal(scopedOsProbe(USERS.fadm, store.get(), { now: NOW }).natureDropped, 3);
+  const raw = fs.readFileSync(FILE, 'utf8');
+  const r = NM.setNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1b', expectRev: null }], { nature: 'appliance', reason: 'r' }, 'fadm', NOW + 1);
+  assert.deepEqual([r.status, r.code], [409, 'nature-dropped-items']);
+  assert.equal(NM.reviewNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1a', expectRev: revOf(KEY_A) }], 'kim', NOW + 1).code, 'nature-dropped-items');
+  assert.equal(fs.readFileSync(FILE, 'utf8'), raw, '손으로 적은 항목이 지워지지 않는다');
+});

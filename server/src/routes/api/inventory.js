@@ -388,11 +388,13 @@ api.get('/summary/os-actual', (req, res) => memoJson(req, res, 'summary-os-actua
   if (nl.neverRead) { if (out.support) out.support.manual = null; } else {
     // 5축 2회차(결정 ③ 의 통제가 첫 화면에도): 이 범위의 지정 수 · 지정(확인)한 지 기한을 넘긴 수 — 메모리의 지정 시각만 센다(DB 조회 없음 · O(지정 수)). 'OS 가 바뀜' 은 지정 목록에만.
     //   세는 집합은 VM 목록 칩(natureTotal)과 같다(반증 E 3회차 R-4: 스냅샷의 vCenter 만 세면 등록에서 빠진 vCenter 의 지정이 빠져 링크를 따라간 목록과 수가 달랐다) —
-    //   범위 안 전부, 요청이 vCenter 를 좁혔으면 그 vCenter 만.
-    const narrowed = vcenters.length !== fleetVcenters.length;
+    //   범위 안 전부 · 요청이 고른 vCenter(vcenterId · vcenterIds)면 그 id 만(빠진 vCenter 를 고른 것도) · 지역 · 이름 필터면 그 조건에 맞는 지금 있는 vCenter 만
+    //   (빠진 vCenter 는 지역 · 이름을 모른다). 좁혔는지는 **요청 쿼리로** 본다(4회차 S-1: vCenter 수 비교는 '지금 있는 vCenter 전부' 를 고른 요청을 좁히지 않은 것으로 봤다).
+    const pick = vcenterPickOf(req.query, snap);
+    const byPresent = !!(req.query.region || req.query.q);
     const now = Date.now(); let total = 0; let old = 0;
     for (const e of nl.map.values()) {
-      if ((allowed && !allowed.has(e.vcenterId)) || (narrowed && !vcIds.has(e.vcenterId))) continue;
+      if ((allowed && !allowed.has(e.vcenterId)) || (pick && !pick.has(e.vcenterId)) || (byPresent && !vcIds.has(e.vcenterId))) continue;
       total += 1; if (now - natureBaseOf(e) > NATURE_REVIEW_AFTER_MS) old += 1;
     }
     out.natureReview = { total, old, afterDays: Math.round(NATURE_REVIEW_AFTER_MS / 86_400_000) };

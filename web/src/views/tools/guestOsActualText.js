@@ -1,7 +1,8 @@
 // views/tools/guestOsActualText.js — Guest OS 도구 실제 설치 OS VM 목록(실제 OS 4단계)의 순수 글. 판정은 서버(inventory/osActual.js) — 여기는 글만.
 import { LIFE_TEXT, LIFE_TONE, LIFE_ORDER, REASON_TEXT } from './realOsProbeText.js';
 import { dayStamp } from '../../dayStamp.js';
-import { toCsv } from '../../util/csv.js';   // v3.80 지정 목록 CSV — 수식 가드 한 벌
+import { toCsv } from '../../util/csv.js';
+import { numOrNull } from '../../numOrNull.js';   // 못 읽은 값은 0 이 아니다(루트 규칙 — 한 벌)   // v3.80 지정 목록 CSV — 수식 가드 한 벌
 
 const n = (v) => (Number.isFinite(v) ? v : 0);
 
@@ -126,6 +127,18 @@ export function natureListUnreadText(d) {
   return d?.neverRead
     ? '지정 파일(vm-nature-manual.json)을 포탈이 시작한 뒤 한 번도 읽지 못해 지정이 하나도 보이지 않습니다 — 그동안 바꿀 수 없습니다(서버가 다시 읽으면 풀립니다).'
     : '지정 파일(vm-nature-manual.json)을 읽지 못해 마지막으로 읽은 지정을 보여 줍니다 — 그동안 바꿀 수 없습니다(서버가 다시 읽으면 풀립니다).';
+}
+/**
+ * 지정 파일의 항목 문제 배너 글(Summary · 점검 카드 · VM 목록 · 지정 목록 한 벌 — 반증 E 4회차 S-5: Summary · 점검 카드는 표지를 받고도 그리지 않았다).
+ *   상한 넘침(natureOverLimit · 지정 목록은 overLimit) · 읽을 수 없거나 겹친 항목(natureDropped · dropped) — 둘 다 판정에서 빠지고 저장을 막는다(그 항목이 지워지지 않게). 없으면 [].
+ */
+export function natureFileIssueText(d) {
+  const over = numOrNull(d?.natureOverLimit ?? d?.overLimit);
+  const dropped = numOrNull(d?.natureDropped ?? d?.dropped);
+  const out = [];
+  if (over > 0) out.push(`VM 성격 지정 파일에 상한보다 많은 지정이 있어 앞의 것만 판정에 쓰고 저장을 막았습니다(넘친 ${over.toLocaleString('en-US')}건이 지워지지 않게) — 파일을 줄이세요.`);
+  if (dropped > 0) out.push(`VM 성격 지정 파일에 읽을 수 없거나 같은 VM 을 두 번 적은 항목 ${dropped.toLocaleString('en-US')}건이 있어 판정에서 빼고 저장을 막았습니다(그 항목이 지워지지 않게) — 파일을 고치세요.`);
+  return out;
 }
 /**
  * 손상 배너 글 — 서버가 준 가장 새 보존 파일(natureCorruptFile · 지정 목록은 corruptFile — { name, at })의 이름 · 날짜를 보인다(지울 파일을 알게 · 반증 E 3회차 R-3).

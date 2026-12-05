@@ -55,20 +55,23 @@ export function normNature(raw) {
  * 상한(NATURE_MAX)을 넘는 항목이 있으면 그 수를 _overLimit 에 적는다 — 그동안 쓰기를 거절한다(반증 E B3: 잘린 목록으로 쓰면 넘친 지정이 파일에서 지워졌다).
  * 파일의 lastRev(이 포탈이 마지막으로 낸 판)를 읽어 둔다 — 재시작 뒤에도 새 판이 앞 판과 겹치지 않게(반증 E B4).
  */
-let _overLimit = 0; let _fileLastRev = 0;
+// _dropped — 읽을 수 없는 항목(모양 · 시각 상한 밖) · 같은 열쇠 두 번째 항목 수. 상한 넘침과 같이 그동안 쓰기를 거절한다 — 저장하면 그 항목이 파일에서 지워진다
+//   (반증 E 4회차 S-4: 손으로 적은 항목이 경고 없이 빠지고 다음 아무 쓰기에서 소실됐다)
+let _overLimit = 0; let _dropped = 0; let _fileLastRev = 0;
 function normalizeList(v) {
-  _overLimit = 0;
+  _overLimit = 0; _dropped = 0;
   _fileLastRev = (v && natureRevNum(v.lastRev)) || 0;
   if (!v) return [];
   const seen = new Set(); const out = [];
   for (const raw of v.items) {
-    const e = normNature(raw); if (!e) continue;
-    const k = natureKey(e.vcenterId, e.uuid); if (seen.has(k)) continue;
+    const e = normNature(raw); if (!e) { _dropped += 1; continue; }
+    const k = natureKey(e.vcenterId, e.uuid); if (seen.has(k)) { _dropped += 1; continue; }
     seen.add(k);
     if (out.length >= NATURE_MAX) { _overLimit += 1; continue; }
     out.push(e);
   }
   if (_overLimit) console.warn(`[vm-nature] 지정 파일에 상한(${NATURE_MAX}건)보다 많은 지정이 있습니다 — 앞의 ${NATURE_MAX}건만 쓰고 저장은 거절합니다(넘친 ${_overLimit}건을 지우지 않게)`);
+  if (_dropped) console.warn(`[vm-nature] 지정 파일에 읽을 수 없거나 같은 VM 을 두 번 적은 항목 ${_dropped}건이 있습니다 — 판정에서 빼고 저장은 거절합니다(그 항목이 지워지지 않게)`);
   return out;
 }
 
@@ -103,7 +106,7 @@ export function natureState() {
     _mapGen = r.gen; _mapUnreadable = r.unreadable;
   }
   // 아래 값은 모두 방금 본(또는 그대로인) 같은 읽기의 상태다 — 이 함수 안에서는 다시 읽지 않는다
-  return { map: _map, gen: _mapGen, unreadable: _mapUnreadable, neverRead: _mapUnreadable && !_file.everRead(), corrupt: _file.corrupt(), corruptFile: _file.corruptFile(), overLimit: _overLimit };
+  return { map: _map, gen: _mapGen, unreadable: _mapUnreadable, neverRead: _mapUnreadable && !_file.everRead(), corrupt: _file.corrupt(), corruptFile: _file.corruptFile(), overLimit: _overLimit, dropped: _dropped };
 }
 /**
  * 응답 표지 한 벌(Summary · VM 목록 · 점검 카드 — 라우트마다 복제하지 않는다). natureState 의 같은 읽기에서 만든다.
@@ -114,6 +117,7 @@ export function natureFlagsOf(st) {
     ...(st.unreadable ? { natureUnreadable: true, ...(st.neverRead ? { natureNeverRead: true } : {}) } : {}),
     ...(st.corrupt ? { natureCorrupt: true, ...(st.corruptFile ? { natureCorruptFile: st.corruptFile } : {}) } : {}),
     ...(st.overLimit ? { natureOverLimit: st.overLimit } : {}),
+    ...(st.dropped ? { natureDropped: st.dropped } : {}),
   };
 }
 /** 판정용 Map 만(미리 보기 · 대상 해석) — natureState 와 같은 읽기. */
@@ -121,6 +125,7 @@ export function natureLookup() { const st = natureState(); return { map: st.map,
 
 const UNREADABLE = Object.freeze({ ok: false, status: 503, code: 'natureUnreadable', reason: '성격 지정 파일을 읽지 못해 저장하지 않습니다 — 파일을 확인한 뒤 다시 시도하세요.' });
 const OVER_LIMIT = () => ({ ok: false, status: 409, code: 'nature-over-limit', reason: `지정 파일에 상한(${NATURE_MAX}건)보다 많은 지정이 있어 저장하지 않습니다(넘친 ${_overLimit}건이 지워지지 않게) — 파일을 줄인 뒤 다시 시도하세요.` });
+const DROPPED = () => ({ ok: false, status: 409, code: 'nature-dropped-items', reason: `지정 파일에 읽을 수 없거나 같은 VM 을 두 번 적은 항목 ${_dropped}건이 있어 저장하지 않습니다(저장하면 그 항목이 지워지므로) — 파일을 고치세요.` });
 const CHANGED = (n) => ({ ok: false, status: 409, code: 'nature-changed', reason: `그 사이 다른 사람이 ${n}대의 지정을 바꿨습니다 — 목록을 다시 받은 뒤 다시 시도하세요.` });
 const isRevLike = (v) => v === null || (typeof v === 'number' && Number.isFinite(v) && v >= 0);
 /**
@@ -177,6 +182,7 @@ export function setNatures(targets, what, user, now = Date.now()) {
   const cur = _file.load();
   if (cur.unreadable) return UNREADABLE;
   if (_overLimit) return OVER_LIMIT();
+  if (_dropped) return DROPPED();
   const byKey = new Map(cur.value.map((e) => [natureKey(e.vcenterId, e.uuid), e]));
   const n = changedCount(byKey, targets);
   if (n) return CHANGED(n);
@@ -216,6 +222,7 @@ export function reviewNatures(targets, user, now = Date.now()) {
   const cur = _file.load();
   if (cur.unreadable) return UNREADABLE;
   if (_overLimit) return OVER_LIMIT();
+  if (_dropped) return DROPPED();
   const byKey = new Map(cur.value.map((e) => [natureKey(e.vcenterId, e.uuid), e]));
   // 지금 목록에 없거나(그 사이 되돌려짐) 판이 다르면 거절 — '없음' 을 본 화면(expectRev null)의 확인도 거절이다(확인할 지정이 없다)
   const n = targets.filter((t) => { const cur0 = byKey.get(natureKey(t.vcenterId, t.uuid)); return !cur0 || natureRev(cur0) !== t.expectRev; }).length;
@@ -236,7 +243,7 @@ export function reviewNatures(targets, user, now = Date.now()) {
   return { ok: true, changed };
 }
 
-export function _resetNaturesForTest() { _file._reset(); _map = null; _mapGen = -1; _mapUnreadable = false; _lastIssued = 0; _overLimit = 0; _fileLastRev = 0; }
+export function _resetNaturesForTest() { _file._reset(); _map = null; _mapGen = -1; _mapUnreadable = false; _lastIssued = 0; _overLimit = 0; _dropped = 0; _fileLastRev = 0; }
 export function _setNaturesRacyMsForTest(ms) { _file._setRacyMs(ms); }
 /** 시험 — 다시 읽기 간격의 단조 시계(인자 없으면 performance.now). */
 export function _setNaturesClockForTest(fn) { _file._setClock(fn); }

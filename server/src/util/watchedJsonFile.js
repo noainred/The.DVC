@@ -46,15 +46,22 @@ export function makeWatchedJsonFile(fileOf, { parse, normalize, tag, emptyWarn =
   let corruptSeen = false;
   let corruptFile = null;
 
-  /** 가장 새 보존 파일 { name, at } — 없으면 null. */
+  /**
+   * 가장 새 보존 파일 { name, at } — 없으면 null. 보존이 만드는 이름(atomicWrite.corruptBackupPath — '<이름>.corrupt.<ms>')의 **일반 파일만** 본다
+   *   (반증 E 4회차 S-2: 앞부분만 보면 관리자가 만든 '…corrupt-archive' 폴더도 표지를 켰고 줄바꿈 · 태그가 든 이름이 응답에 실렸다).
+   *   at = 이름의 ms(보존한 시각 — 4회차 S-3: 수정 시각은 손상된 내용이 마지막으로 쓰인 날이라 몇 달 앞일 수 있다).
+   */
   function newestCorruptSibling() {
     try {
-      const f = fileOf(); const dir = path.dirname(f); const base = `${path.basename(f)}.corrupt`;
+      const f = fileOf(); const dir = path.dirname(f); const pre = `${path.basename(f)}.corrupt.`;
       let best = null;
       for (const n of fs.readdirSync(dir)) {
-        if (!n.startsWith(base)) continue;
-        let at = null; try { at = fs.statSync(path.join(dir, n)).mtimeMs; } catch { /* 그 사이 지워짐 */ continue; }
-        if (!best || at > best.at) best = { name: n, at: Math.trunc(at) };
+        if (!n.startsWith(pre)) continue;
+        const tail = n.slice(pre.length);
+        if (!/^\d{1,16}$/.test(tail)) continue;
+        try { if (!fs.lstatSync(path.join(dir, n)).isFile()) continue; } catch { continue; }   // 그 사이 지워짐 · 폴더 · 링크
+        const at = Number(tail);
+        if (!best || at > best.at) best = { name: n, at };
       }
       return best;
     } catch { return null; }

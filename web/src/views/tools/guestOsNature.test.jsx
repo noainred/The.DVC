@@ -148,6 +148,14 @@ describe('지정 칸(정적 그림) · 지정 목록 글 · Summary 칸', () => 
     expect(T.natureCorruptText({ corrupt: true, corruptFile: { name: 'x.corrupt.1', at } })).toMatch(/\(x\.corrupt\.1 · 2026-12-05\)/);
     expect(T.natureCorruptText({ natureCorrupt: true })).toMatch(/\(vm-nature-manual\.json\.corrupt\.\*\)/);
     expect(T.natureCorruptText({ natureCorrupt: true })).toMatch(/지우거나 새로 저장하면 이 알림이 사라집니다/);
+    // 항목 문제(상한 넘침 · 읽을 수 없거나 겹친 항목) — 네 화면 한 벌(반증 E 4회차 S-4 · S-5)
+    expect(T.natureFileIssueText({ natureOverLimit: 2, natureDropped: 1 })).toEqual([
+      'VM 성격 지정 파일에 상한보다 많은 지정이 있어 앞의 것만 판정에 쓰고 저장을 막았습니다(넘친 2건이 지워지지 않게) — 파일을 줄이세요.',
+      'VM 성격 지정 파일에 읽을 수 없거나 같은 VM 을 두 번 적은 항목 1건이 있어 판정에서 빼고 저장을 막았습니다(그 항목이 지워지지 않게) — 파일을 고치세요.',
+    ]);
+    expect(T.natureFileIssueText({ overLimit: 3 })).toHaveLength(1);
+    expect(T.natureFileIssueText({ dropped: 4 })[0]).toMatch(/항목 4건/);
+    expect(T.natureFileIssueText({ natureOverLimit: '', natureDropped: null })).toEqual([], '못 읽은 값은 0 도 수도 아니다 — 그리지 않는다');
   });
   it('Summary 어플라이언스 칸 아래 줄 — 지정 수 · 기한 넘은 수(서버 natureReview · 기한은 서버 값)', () => {
     expect(natureReviewLine({ natureReview: { total: 12, old: 3, afterDays: 365 } })).toBe('수동 지정 12건 · 다시 확인 3건(지정하거나 확인한 지 1년 넘음)');

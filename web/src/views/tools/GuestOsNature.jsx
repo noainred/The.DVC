@@ -13,7 +13,7 @@ import { WRAP_CELL } from './realOsProbeText.js';
 import { NameText } from './realOsCells.jsx';
 import { statusBadge, osCellText } from './guestOsActualText.js';
 import {
-  NATURE_CODES, previewText, defaultNature, natureKpis, natureWhyText, natureCsv, NATURE_STATE_TEXT, NATURE_STATE_TONE, natureBody, natureListTargets, NATURE_TO, naturePreviewBody, reviewAfterText, natureCorruptText, natureListUnreadText, natureListBlind, NATURE_BLIND_EMPTY,
+  NATURE_CODES, previewText, defaultNature, natureKpis, natureWhyText, natureCsv, NATURE_STATE_TEXT, NATURE_STATE_TONE, natureBody, natureListTargets, NATURE_TO, naturePreviewBody, reviewAfterText, natureCorruptText, natureListUnreadText, natureFileIssueText, natureListBlind, NATURE_BLIND_EMPTY,
 } from './guestOsActualText.js';
 
 const n = (v) => (Number.isFinite(v) ? v.toLocaleString('en-US') : '—');
@@ -180,7 +180,7 @@ export function NatureList({ scope, onChanged }) {
       {/* 파일 상태 배너는 숫자 칸 위에 — 400px 에서 '—' 칸 넷이 이유보다 먼저 보였다(반증 E 3회차 R-4) */}
       {data.unreadable && <div className="banner warn" style={{ marginBottom: 8, whiteSpace: 'normal' }}>{natureListUnreadText(data)}</div>}
       {data.corrupt && <div className="banner warn" style={{ marginBottom: 8, whiteSpace: 'normal' }}>{natureCorruptText(data)}</div>}
-      {data.overLimit > 0 && <div className="banner warn" style={{ marginBottom: 8, whiteSpace: 'normal' }}>지정 파일에 상한({n(data.max)}건)보다 많은 지정이 있어 앞의 {n(data.max)}건만 쓰고 저장은 막았습니다(넘친 {n(data.overLimit)}건이 지워지지 않게) — 파일을 줄이세요.</div>}
+      {natureFileIssueText(data).map((t) => <div key={t} className="banner warn" style={{ marginBottom: 8, whiteSpace: 'normal' }}>{t}</div>)}
       <div className="kpis" style={{ marginBottom: 10 }}>
         <Card label="어플라이언스로 지정" value={n(k.appliance)} meta="지원 상태 경고에서 뺀 VM" />
         <Card label="일반 VM 으로 지정" value={n(k.general)} meta="지원 상태 경고에 다시 넣은 VM" />
