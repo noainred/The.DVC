@@ -4,7 +4,7 @@
 import React, { useState, useEffect } from 'react';
 import { STable } from '../../components/STable.jsx';
 import { Loading, ErrorBox } from '../../components/ui.jsx';
-import { sendJsonStatus } from '../../api.js';
+import { sendJsonStatus, canCsv } from '../../api.js';   // CSV 단추는 데이터 내보내기 권한(data.csv)이 있을 때만(v2.643 스윕)
 import { statusWrite } from '../../writeOutcome.js';
 import { saveBlob } from '../../util/saveBlob.js';
 import { dayStamp } from '../../dayStamp.js';
@@ -165,7 +165,7 @@ export function NatureList({ scope }) {
           {canWrite && <b style={{ fontSize: 12.5 }}>{n(chosen.length)}건 선택</b>}
           {canWrite && <button type="button" className="tab" disabled={!chosen.length || !!busy} onClick={() => setConfirm(true)}>고른 것 자동 판정으로 되돌리기</button>}
           {canWrite && <button type="button" className="tab" disabled={!chosen.length || !!busy} onClick={() => run('review')}>{busy === 'review' ? '적는 중…' : '고른 것 다시 확인함'}</button>}
-          <button type="button" className="tab" disabled={!rows.length} onClick={() => saveBlob(new Blob([natureCsv(rows)], { type: 'text/csv;charset=utf-8' }), `vm-nature-manual-${dayStamp()}.csv`)}>CSV</button>
+          {canCsv() && <button type="button" className="tab" disabled={!rows.length} onClick={() => saveBlob(new Blob([natureCsv(rows)], { type: 'text/csv;charset=utf-8' }), `vm-nature-manual-${dayStamp()}.csv`)}>CSV</button>}
         </span>
       </div>
       {confirm && (
