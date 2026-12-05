@@ -19,8 +19,10 @@
  *
  *   · 본문은 문자열 · Buffer · **그 조각 배열**(큰 본문은 호출부가 양보하며 Buffer 조각으로 만들어 넘긴다 — 하나로 join 하면 join · UTF-8 변환이 주 스레드에서 한 덩어리.
  *     반증 F3 재현: 10~13MB 문자열 24~36ms). 동기 경로(종료 flush · writeFileNowSync)는 조각을 이어 붙여 쓴다.
- *   · 스레드 풀 쓰기는 **프로세스 전체에서 한 번에 하나**(IO_SLOTS) — fsync 가 수백 ms 걸리는 디스크에서 기본 4개짜리 libuv 스레드 풀을 상태 파일 쓰기가 차지해
- *     dns.lookup(수집 · SSRF 검사) · 비동기 fs · zlib 이 그 뒤에 줄 서지 않게(반증 관찰 — 측정은 못 했다 · 상태 파일은 늦게 닿아도 된다).
+ *   · 이 대기열의 스레드 풀 쓰기는 **프로세스 전체에서 한 번에 하나**(IO_SLOTS) — fsync 가 수백 ms 걸리는 디스크에서 기본 4개짜리 libuv 스레드 풀을 상태 파일 쓰기가 차지해
+ *     dns.lookup(수집 · SSRF 검사) · 비동기 fs · zlib 이 그 뒤에 줄 서지 않게(반증 관찰 — 측정은 못 했다 · 상태 파일은 늦게 닿아도 된다). 자리를 얻은 뒤 더 새 본문이 있으면 그것을 쓴다.
+ *     ⚠ 이 대기열 밖의 비동기 쓰기(sanswitch/store.js 의 SAN 스냅샷 · ipam/scanStore.js · idrac/sensorDetailCache.js 등 fs.promises 직접 사용)는 이 자리를 쓰지 않는다(2차 G6).
+ *   · keepOnFail 은 본문 단위지만 줄은 파일 단위다 — 한 파일에 keep:true 와 keep:false 를 섞어 쓰지 말 것(뒤 본문을 시작할 때 앞 실패 본문을 비운다 — 2차 G5).
  * ⚠ 자격증명 · 비밀을 담는 등록부(server/CLAUDE.md '자격증명 파일은 원자적 쓰기')는 이것으로 바꾸지 않는다 — 저장 실패를 호출자(화면)에 돌려줘야 한다.
  * ⚠ 같은 프로세스에서 이 파일을 **디스크에서 다시 읽는** 모듈은 메모리 캐시를 진실로 두거나 `queuedData(file)` 로 대기 본문을 먼저 본다(쓰기 전 읽기는 옛 값).
  */
@@ -77,10 +79,13 @@ function notify(job, err) { if (job.onResult) { try { job.onResult(err); } catch
 async function pump(s) {
   try {
     while (s.next) {
-      const job = s.next; s.next = null; s.cur = job; s.failed = null;
+      let job = s.next; s.next = null; s.cur = job; s.failed = null;
       const gen = ++s.gen;
       try {
         await ioAcquire();
+        // 2차 G3: 자리를 기다리는 동안 더 새 본문이 왔으면(무르지 않았으면) 옛 본문을 쓰지 않고 그것을 쓴다 — 큰 파일 뒤에 줄 선 작은 파일(vm-clone 의 내구 대기)이
+        //   옛 본문을 쓴 뒤 줄 끝에 다시 서지 않게(흉내 fsync 300ms: 4.3초 → 1.2초 — 반증 측정). 건너뛴 본문은 알리지 않는다(뒤 본문에 밀린 것과 같다) · 기다리던 쪽은 뒤 본문 결과로 풀린다.
+        while (s.gen === gen && s.next) { job = s.next; s.next = null; s.cur = job; }
         let ok;
         try { ok = await atomicWriteFileAsync(s.file, job.data, { mode: job.mode, stillWanted: () => s.gen === gen, onTmp: (t) => { s.tmp = t; } }); }
         finally { ioRelease(); }
@@ -156,16 +161,25 @@ function cancel(s) {
  * 같은 파일을 지금 동기로 쓴다(사용자 동작 직후처럼 실패를 호출자에게 돌려줘야 할 때) — 대기열의 옛 본문이 뒤에 덮지 않게 먼저 무른다. 오류는 던진다.
  * @param {string} file
  * @param {string|ArrayBufferView|Array<string|ArrayBufferView>} data
- * @param {{mode?:number, keepOnFail?:boolean}} [opt]
+ * @param {{mode?:number, keepOnFail?:boolean}} [opt]  keepOnFail(기본 false) — 실패하면 이 본문을 들고 있다가 종료 flush 가 쓴다(옵트인). 기본은 무르기 전 대기 본문만 되살린다(2차 G1).
  */
-export function writeFileNowSync(file, data, { mode = 0o600, keepOnFail = true } = {}) {
+export function writeFileNowSync(file, data, { mode = 0o600, keepOnFail = false } = {}) {
   okBody(file, data);
   const s = _slots.get(path.resolve(String(file)));
+  // 무르기 **전의** 대기 · 진행 중 · 실패 본문 — 이 동기 쓰기가 실패하면 되살린다(아래)
+  const prev = s ? (s.next || s.cur || s.failed) : null;
   if (s) cancel(s);
   try { atomicWriteFileSync(file, syncBody(data), { mode }); }
   catch (e) {
-    // 반증 F6: 무른 대기 · 실패 본문보다 이 본문이 새것이다(통째 본문) — 실패해도 들고 있다가 다음 쓰기 · 종료 flush 가 다시 쓴다(대기분이 사라지지 않게).
-    if (keepOnFail !== false) { const t = slotOf(file); t.failed = { data, mode, seq: ++t.seq, tag: 'queued-write', onResult: null, keep: true }; }
+    /*
+     * 반증 F6(무른 대기분 유실)과 2차 G1(재현 — F6 첫 수정의 결함): 실패한 **이 본문은 들지 않는다**(기본). 부르는 쪽은 실패를 화면에 돌려주고 메모리를 되돌리거나
+     *   (svcmon setOptions · ackDrift), 로드 오류 중이라 쓰지 않기로 한 상태(vmclone 손상 — 빈 · 일부 목록이 정상 파일이 되면 위임 동기화가 엣지 잡을 지운다)일 수 있다 —
+     *   첫 수정은 그 본문을 종료 flush 가 써서 '실패라고 알린 저장' 이 재시작 뒤 반영됐고 운영자가 되돌린 복구본까지 덮었다.
+     *   대신 무르기 전 본문(prev — 이 동기 쓰기가 없었다면 대기열이 썼을 것)을 되살린다(keep:false 본문은 되살리지 않는다). keepOnFail:true 는 이 본문을 든다(옵트인).
+     */
+    const t = slotOf(file);
+    if (keepOnFail === true) t.failed = { data, mode, seq: ++t.seq, tag: 'queued-write', onResult: null, keep: true };
+    else if (prev && prev.keep !== false) t.failed = prev;
     if (s) settle(s, Infinity, e);
     throw e;
   }

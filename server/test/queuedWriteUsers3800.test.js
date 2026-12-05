@@ -8,6 +8,7 @@ import './_isolateConfig.js';
  *      ③b(v3.80 반증 F4 — 시험이 지나가지 않던 경로): 정지점 실패 뒤 재시도 스냅샷 · NFS 내려받기 앞에도 · 다음 잡의 첫 외부 작업 순간 앞 잡의 끝도 디스크에
  *   ⑤ 대기열 쓰기 실패(주입)는 쓰는 쪽의 변경 표지를 되살린다 — 로그 커서 · 스토리지 스냅샷 · 디스크 배드 커서
  *   ⑥ 저활용 · 용량 다시 계산의 내구 쓰기는 keepOnFail:false(반증 F5)
+ *   ⑦ 2차 G1(재현 고정) — 사용자 동작의 동기 저장 실패 본문은 종료 flush 가 쓰지 않는다(svcmon 옵션 · vmclone 손상 상태 · 운영자 수동 복구본)
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -302,5 +303,58 @@ test('⑥ 저활용 · 용량 다시 계산의 내구 쓰기는 실패 본문을
     const src = stripComments(fs.readFileSync(path.join(SRC, rel), 'utf8'));
     const line = src.split('\n').find((l) => l.includes(`async function ${fn}(`)) || '';
     assert.match(line, /writeFileDurable\(.*keepOnFail:\s*false/, `${rel} ${fn}`);
+  }
+});
+
+test('⑦ 2차 G1(재현 고정) — 사용자 동작의 동기 저장이 실패하면 그 본문은 종료 flush 가 쓰지 않는다(svcmon 옵션 · vmclone 손상 상태 · 수동 복구본)', () => {
+  const run = (script, cfg) => {
+    const res = spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8', timeout: 60_000, env: { ...process.env, CONFIG_DIR: cfg, DATA_SOURCE: 'live' } });
+    assert.equal(res.status, 0, res.stderr);
+    return JSON.parse(res.stdout.trim().split('\n').pop());
+  };
+  const failOpen = (marker, code) => `const realOpenSync = fs.openSync; let failed = 0;
+    fs.openSync = function (p, ...rest) { if (String(p).includes(${JSON.stringify(marker)})) { failed++; throw Object.assign(new Error('흉내'), { code: ${JSON.stringify(code)} }); } return realOpenSync.call(fs, p, ...rest); };`;
+  // svcmon — 저장 실패면 화면에 saved:false · 메모리는 이전 값(1회차 S8) → 종료 flush 뒤 디스크도 이전 값
+  const cfg1 = tmpDir('qwu3800g1a-');
+  const o1 = run(`
+    import fs from 'node:fs'; import path from 'node:path';
+    const { SETTING_KINDS } = await import(${u('linkcheck/settingsKinds.js')});
+    const S = await import(${u('svcmon/settingsSync.js')});
+    const { runExitFlush } = await import(${u('util/exitFlush.js')});
+    const kinds = Object.keys(SETTING_KINDS).filter((k) => !S.EXCLUDED_KINDS[k]);
+    const FILE = path.join(process.env.CONFIG_DIR, 'svcmon-settings-sync.json');
+    const first = S.setOptions({ autoKinds: [kinds[0]] });
+    ${failOpen('.svcmon-settings-sync.json.tmp-', 'EIO')}
+    const warn = console.warn; console.warn = () => {};
+    let second; try { second = S.setOptions({ autoKinds: [kinds[1]] }); } finally { fs.openSync = realOpenSync; console.warn = warn; }
+    const mem = S.getOptions().autoKinds;
+    runExitFlush();
+    console.log(JSON.stringify({ k0: kinds[0], k1: kinds[1], first: first.saved, second: second.saved, failed, mem, disk: JSON.parse(fs.readFileSync(FILE, 'utf8')).options.autoKinds }));
+  `, cfg1);
+  assert.equal(o1.first, true); assert.equal(o1.failed > 0, true, '전제: 저장을 실제로 실패시켰다'); assert.equal(o1.second, false, '화면에는 실패');
+  assert.deepEqual(o1.mem, [o1.k0], '메모리는 이전 값');
+  assert.deepEqual(o1.disk, [o1.k0], '종료 flush 뒤에도 디스크는 이전 값(실패라고 알린 값이 재시작 뒤 적용되지 않는다)');
+  // vmclone — 손상 파일(로드 오류) 중 관리자 저장 실패 → 종료 flush 가 그 본문을 '정상 파일' 로 만들지 않는다 · 운영자가 되돌린 복구본도 덮지 않는다
+  for (const restore of [false, true]) {
+    const cfg2 = tmpDir('qwu3800g1b-');
+    const o2 = run(`
+      import fs from 'node:fs'; import path from 'node:path';
+      const FILE = path.join(process.env.CONFIG_DIR, 'vm-clone.json');
+      fs.writeFileSync(FILE, '{"version":1,"jobs":[{"id":"vc-old-1"},{"id":"vc-old-2"}]  <<깨짐');
+      const st = await import(${u('vmclone/store.js')});
+      const { runExitFlush } = await import(${u('util/exitFlush.js')});
+      const loadErr = !!st.jobsLoadError();
+      ${failOpen('.vm-clone.json.tmp-', 'ENOSPC')}
+      let err = null;
+      try { st.saveJob({ vcenterId: 'vcA', vmId: 'vcA:vm-9', vmName: 'new01', dest: { type: 'datastore', datastoreName: 'ds1' }, schedule: { mode: 'manual' }, keep: 3 }); }
+      catch (e) { err = e.code || 'ERR'; } finally { fs.openSync = realOpenSync; }
+      if (${restore}) fs.writeFileSync(FILE, JSON.stringify({ version: 1, jobs: [{ id: 'vc-old-1', vmName: 'old1' }, { id: 'vc-old-2', vmName: 'old2' }], ops: [] }));
+      runExitFlush();
+      const after = fs.existsSync(FILE) ? JSON.parse(fs.readFileSync(FILE, 'utf8')).jobs.map((j) => j.vmName || j.id) : null;
+      console.log(JSON.stringify({ loadErr, err, failed, after }));
+    `, cfg2);
+    assert.equal(o2.loadErr, true, '전제: 로드 오류'); assert.ok(o2.err, '관리자 저장은 오류'); assert.ok(o2.failed > 0, '전제: 쓰기를 실제로 실패시켰다');
+    if (restore) assert.deepEqual(o2.after, ['old1', 'old2'], '운영자가 되돌린 복구본을 실패했던 본문이 덮지 않는다');
+    else assert.ok(o2.after === null || !o2.after.includes('new01'), `실패한 관리자 저장이 정상 파일이 되지 않는다(${JSON.stringify(o2.after)})`);
   }
 });
