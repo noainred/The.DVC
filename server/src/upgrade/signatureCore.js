@@ -15,7 +15,7 @@
  *   { "format":"vmware-portal-release-manifest", "v":1, "alg":"ed25519", "keyId":"ed25519:<16hex>",
  *     "payload":"<base64(JSON 바이트)>", "signature":"<base64(Ed25519 서명 64바이트)>" }
  * 서명 대상은 **payload 바이트 그대로**다(JSON 정규화를 하지 않는다 — 다시 직렬화하면 서명이 깨질 수 있다).
- * payload JSON: { format, v, product:"vmware-portal", version, createdAt, keyId,
+ * payload JSON: { format, v, product:"vmware-portal"(용도 — 꾸러미는 "vmware-portal-secfeed"), version, createdAt, keyId,
  *                 files:[{ name, kind, platform, size, sha256 }] }
  *
  * ── 신뢰 키 파일 ────────────────────────────────────────────────────────────────────────────────────────
@@ -33,6 +33,11 @@ export const MANIFEST_FORMAT = 'vmware-portal-release-manifest';
 export const KEYS_FORMAT = 'vmware-portal-release-keys';
 export const MANIFEST_V = 1;
 export const PRODUCT = 'vmware-portal';
+/**
+ * payload 의 용도(product) — 기본은 포탈 릴리스(PRODUCT). 다른 용도의 서명(보안 자료 꾸러미 'vmware-portal-secfeed' · v3.79 점검 A1-03)은
+ * 서명 · 검증 양쪽에서 이 인자로 나눈다 — 키 목록이 실수로 섞여도 한 용도의 manifest 가 다른 용도의 검증을 지나지 못한다(2차 방어).
+ */
+export const PRODUCT_RE = /^vmware-portal(?:-[a-z]{1,16})?$/;
 /** manifest 봉투 크기 상한(바이트) — 파일 수십 개여도 수 KB 다. */
 export const MANIFEST_MAX_BYTES = 65536;
 export const MAX_FILES = 64;
@@ -168,7 +173,8 @@ export function mergeTrust(parsedDocs) {
 }
 
 /** 산출물 목록으로 payload 객체를 만든다(서명 전 검사 포함). */
-export function buildManifest({ version, files, keyId, createdAt = new Date().toISOString() }) {
+export function buildManifest({ version, files, keyId, createdAt = new Date().toISOString(), product = PRODUCT }) {
+  if (!PRODUCT_RE.test(String(product || ''))) throw new Error(`제품(용도) 이름 형식이 아닙니다: ${product}`);
   if (!VERSION_RE.test(String(version || ''))) throw new Error(`버전 형식이 아닙니다: ${version}`);
   if (!KEY_ID_RE.test(String(keyId || ''))) throw new Error('keyId 형식이 아닙니다');
   if (!Array.isArray(files) || !files.length || files.length > MAX_FILES) throw new Error(`files 는 1~${MAX_FILES}개여야 합니다`);
@@ -182,7 +188,7 @@ export function buildManifest({ version, files, keyId, createdAt = new Date().to
     if (!SHA_RE.test(String(f.sha256 || ''))) throw new Error(`sha256 형식이 아닙니다: ${f.name}`);
     return { name: f.name, kind: f.kind, platform: String(f.platform || 'any').slice(0, 32), size: f.size, sha256: f.sha256 };
   });
-  return { format: MANIFEST_FORMAT, v: MANIFEST_V, product: PRODUCT, version: String(version), createdAt: String(createdAt).slice(0, 40), keyId, files: out };
+  return { format: MANIFEST_FORMAT, v: MANIFEST_V, product, version: String(version), createdAt: String(createdAt).slice(0, 40), keyId, files: out };
 }
 
 /** payload 객체에 서명해 봉투(객체)를 만든다. privateKey 는 Ed25519 KeyObject. */
@@ -199,10 +205,10 @@ export const serializeEnvelope = (env) => `${JSON.stringify(env, null, 2)}\n`;
 function fail(code, reason, extra = {}) { return { ok: false, code, reason, ...extra }; }
 
 /** payload JSON 의 형식 검사(서명이 맞은 뒤에 부른다). */
-function checkPayload(m, keyId) {
+function checkPayload(m, keyId, product) {
   if (!m || typeof m !== 'object' || Array.isArray(m)) return 'payload 가 객체가 아닙니다';
   if (m.format !== MANIFEST_FORMAT || m.v !== MANIFEST_V) return 'payload format/v 가 맞지 않습니다';
-  if (m.product !== PRODUCT) return `제품 이름이 ${PRODUCT} 가 아닙니다`;
+  if (m.product !== product) return `제품 이름이 ${product} 가 아닙니다`;
   if (typeof m.version !== 'string' || !VERSION_RE.test(m.version)) return 'payload version 형식이 아닙니다';
   if (m.keyId !== keyId) return 'payload keyId 가 봉투 keyId 와 다릅니다';
   if (!Array.isArray(m.files) || !m.files.length || m.files.length > MAX_FILES) return 'files 목록이 비었거나 너무 깁니다';
@@ -217,7 +223,8 @@ function checkPayload(m, keyId) {
  * 봉투 글을 검증한다. trust = mergeTrust() 결과.
  * @returns {{ok:true, manifest:object, keyId:string} | {ok:false, code:string, reason:string, keyId?:string}}
  */
-export function verifyEnvelopeText(text, trust) {
+export function verifyEnvelopeText(text, trust, { product = PRODUCT } = {}) {
+  if (!PRODUCT_RE.test(String(product || ''))) return fail('manifest-malformed', '검증할 제품(용도) 이름이 틀렸습니다');
   if (text == null || text === '') return fail('manifest-missing', '서명 manifest 가 없습니다');
   const raw = Buffer.isBuffer(text) ? text : Buffer.from(String(text), 'utf8');
   if (raw.length > MANIFEST_MAX_BYTES) return fail('manifest-malformed', `manifest 가 상한(${MANIFEST_MAX_BYTES}바이트)보다 큽니다`);
@@ -239,7 +246,7 @@ export function verifyEnvelopeText(text, trust) {
   if (!okSig) return fail('bad-signature', `서명이 맞지 않습니다 — manifest 가 변조됐거나 다른 키로 서명됐습니다(${keyId})`, { keyId });
   let m;
   try { m = JSON.parse(payload.toString('utf8')); } catch { return fail('manifest-malformed', '서명된 payload 가 JSON 이 아닙니다', { keyId }); }
-  const why = checkPayload(m, keyId);
+  const why = checkPayload(m, keyId, product);
   if (why) return fail('manifest-malformed', `서명된 payload 형식 오류 — ${why}`, { keyId });
   return { ok: true, manifest: m, keyId };
 }

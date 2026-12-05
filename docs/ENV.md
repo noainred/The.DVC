@@ -1,9 +1,9 @@
 # 환경변수 레퍼런스 (자동 생성)
 
-`server/src` 가 실제로 읽는 환경변수 **777개**를 코드에서 추출한 목록이다.
+`server/src` 가 실제로 읽는 환경변수 **782개**를 코드에서 추출한 목록이다.
 설치본에서는 `/etc/vmware-portal/portal.env` 에 `KEY=값` 으로 넣고 서비스를 재시작한다.
 
-- 생성: `node scripts/env-doc.mjs` (마지막 갱신 2026-12-03)
+- 생성: `node scripts/env-doc.mjs` (마지막 갱신 2026-12-04)
 - **이 파일을 직접 고치지 말 것** — 코드가 진실의 원천이며 다음 실행에서 덮어써진다.
 - `portal.env.example` 에 예시가 있는 키는 ✅, 없는 키는 빈칸으로 표시한다.
 - 기본값 칸이 비어 있으면 코드에서 한 줄로 추출하지 못한 것이다(해당 파일을 참조).
@@ -55,7 +55,7 @@
 | `WAN_TLS_CA_FILE` | `''` | ✅ | util/resilientFetch.js |
 | `WAN_TLS_INSECURE` | `기본 적용('true' 로 끄기)` | ✅ | util/resilientFetch.js |
 
-## 공통 (246)
+## 공통 (251)
 
 | 키 | 기본값 | 예시 | 정의 위치 |
 |---|---|---|---|
@@ -189,6 +189,10 @@
 | `OME_POWER_DURATION` | `0` | ✅ | config.js |
 | `OME_POWER_METRIC_TYPES` | `'3,4,1'` | ✅ | config.js |
 | `OME_POWER_PLUGIN_ID` | `'2F6D05BE-EE4B-4B0E-B873-C8D2F64A4625'` | ✅ | config.js |
+| `OSSEC_DIR` | `기본 아님('string' 일 때만 적용)` |  | ossec/mode.js, ossec/rpc.js |
+| `OSSEC_PARENT_PID` | `0` |  | ossec/service/main.js |
+| `OSSEC_SERVICE` | `''` |  | ossec/mode.js |
+| `OSSEC_SHARE_GROUP` | `기본 아님('1' 일 때만 적용)` |  | ossec/service/main.js |
 | `PACKAGE_BASE_URL` |  |  | config.js |
 | `PACKAGE_DIR` |  |  | config.js |
 | `PARTFAULT_DB_PATH` |  |  | partfault/db.js |
@@ -211,13 +215,14 @@
 | `PING_MON_RETENTION_DAYS` | `365` |  | config.js |
 | `PING_MON_TIMEOUT_MS` | `2500` |  | config.js |
 | `POLL_INTERVAL_MS` | `30000` | ✅ | config.js |
-| `PORT` | `4000` | ✅ | config.js |
+| `PORT` | `4000` | ✅ | config.js, ossec/mode.js |
 | `PORTAL_SYSTEMD_UNIT` | `'vmware-portal'` |  | loganalysis/journal.js |
 | `PORTALCHECK_BUDGET_MS` | `90000` |  | portalcheck/tokenProbe.js |
 | `PORTALCHECK_CONCURRENCY` | `4` |  | portalcheck/tokenProbe.js |
 | `PORTALCHECK_TIMEOUT_MS` | `8000` |  | portalcheck/tokenProbe.js |
 | `RACK_DB` |  |  | rack/db.js |
 | `RACK_SELF_CHECK` | `기본 아님('1' 일 때만 적용)` |  | rack/db.js, rack/material.js |
+| `SECFEED_BASE_URL` |  |  | secfeed/settings.js |
 | `SERVER_HEADERS_TIMEOUT_MS` | `90000` |  | index.js |
 | `SERVER_KEEPALIVE_MS` | `75000` |  | index.js |
 | `SERVER_REQUEST_TIMEOUT_MS` | `600000` |  | index.js |
@@ -337,7 +342,7 @@
 | 키 | 기본값 | 예시 | 정의 위치 |
 |---|---|---|---|
 | `BACKUP_STARTUP_DELAY_MS` | `600000` |  | backup/settings.js |
-| `CONFIG_DIR` |  | ✅ | backup/stagedRestore.js, config.js 외 2 |
+| `CONFIG_DIR` |  | ✅ | backup/stagedRestore.js, insights/dbLocation.js 외 2 |
 
 ## 베어메탈 스토리지 (14)
 
@@ -966,4 +971,4 @@
 
 ---
 
-예시 파일(`packaging/offline/portal.env.example`)에 있는 키: 85 / 777
+예시 파일(`packaging/offline/portal.env.example`)에 있는 키: 85 / 782

@@ -210,6 +210,8 @@ const PURPOSES = {
   'sanswitch-perf-push.json': '엣지 SAN 포트 사용량 push 커서(마지막으로 보낸 rowid)',
   'cvp-push.json': '엣지 CVP 포트 사용량 push 커서(마지막으로 보낸 rowid, v2.608)',
   'cvp-cfgbak-state.json': 'CVP 설정 백업 실행 기록(오늘 받았는가 · 메일 보낸 날, v3.60)',
+  'secfeed-state.json': '보안 자료 꾸러미 상태(지금 · 앞 판 · 보류한 판 · 마지막 확인 · 자동 적용 멈춤, v3.79)',
+  'secfeed-settings.json': '보안 자료 꾸러미 받기 설정(주기 확인 켬/끔 · 주기 · 받는 주소, v3.79)',
 };
 /** v2.613 PERSIST2613-02: 카탈로그 대조 테스트용 — MIGRATABLE·RUNTIME_STATE_NAMES 가 전부 설명을 갖는지 본다. */
 export { PURPOSES };

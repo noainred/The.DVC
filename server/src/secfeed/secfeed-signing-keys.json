@@ -1,0 +1,7 @@
+{
+  "format": "vmware-portal-release-keys",
+  "schema": 1,
+  "_comment": "보안 자료 꾸러미(secfeed-bundle) 전용 서명 신뢰 공개키(Ed25519, base64 SPKI DER). 포탈 릴리스 키(server/src/upgrade/release-signing-keys.json)와 같은 키를 넣으면 포탈이 꾸러미를 거부한다(용도 분리 — 꾸러미를 만드는 예약 실행이 포탈 업그레이드를 서명할 수 있는 키를 쥐지 않게). 키 만들기: node scripts/secfeed-keygen.mjs --add-to server/src/secfeed/secfeed-signing-keys.json · 개인키는 GitHub 비밀 SECFEED_SIGNING_KEY 에만. 비어 있으면 포탈은 꾸러미를 받지 않는다.",
+  "keys": [],
+  "revoked": []
+}

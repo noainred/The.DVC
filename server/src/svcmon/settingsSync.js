@@ -20,13 +20,14 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { config } from '../config.js';
 import { preserveCorrupt } from '../util/atomicWrite.js';
 import { writeFileQueued, writeFileNowSync, flushQueuedSync } from '../util/queuedWrite.js';
 import { fileStamp, dayKey } from '../util/dayKey.js';
 import { SETTING_KINDS, SETTINGS_PATHS, GROUP_ORDER, DEPTH_LABEL } from '../linkcheck/settingsKinds.js';
 import {
-  listTargets, bulkAddTargets, updateTarget, updateTest, addTest, deleteTarget, getTarget, validateEndpoint, cleanOrigin, LIMITS, svcmonStoreReadError,
+  listTargets, bulkAddTargets, updateTarget, updateTest, addTest, deleteTest, deleteTarget, getTarget, validateEndpoint, cleanOrigin, LIMITS, svcmonStoreReadError,
 } from './store.js';
 
 const FILE = () => path.join(config.configDir, 'svcmon-settings-sync.json');
@@ -109,6 +110,12 @@ export function corpOf(x, ctx = {}) {
   const dcOfVc = ctx.dcOfVc || new Map();
   const vcAssign = ctx.vcAssign || new Map();
   const dcByName = ctx.dcByName || new Map();
+  // 설정 연동 1회차 C10(재현): 수집 서버(엣지 포탈)의 법인은 서버 분석 · IP 관리 · 집중 모니터링과 같은 규칙(사용자 매칭 → 이름 맞춤 — collector/datacenterMatch.js)이 먼저다 —
+  //   예전에는 귀속 vCenter(facts.vcenterId)가 사용자가 고른 법인을 이겼다. ctx.collectorDc 는 loadCorpContext 가 같은 순수 함수로 만든다.
+  if (t(x?.kind) === 'set:collector') {
+    const dc = (ctx.collectorDc || new Map()).get(t(x.ref).toLowerCase());
+    if (dc && dcNames.has(dc)) return { id: dc, key: dc, label: dcNames.get(dc) };
+  }
   const ids = [t(x?.vcenterId), t(x?.facts?.vcenterId), t(x?.facts?.datacenterId), t(x?.facts?.datacenter)].filter(Boolean);
   for (const id of ids) {
     if (vcNames.has(id)) {
@@ -143,7 +150,8 @@ export function corpEdgesOf(builtTargets = [], ctx = {}, candidates = new Map())
   for (const [vcId, agent] of (ctx.vcEdge || new Map())) add(corpOf({ vcenterId: vcId }, ctx).key, agent);
   for (const x of builtTargets) {
     if (t(x?.kind) === 'set:vcenter' && t(x.agent)) add(corpOf(x, ctx).key, x.agent);
-    if (t(x?.kind) === 'set:collector') add(corpOf(x, ctx).key, x.name || x.ref);
+    // 1회차 C9(재현): 엣지 이름(배정 후보)은 수집 서버 id(ref)다 — 표시 이름을 먼저 보면 이름을 바꾼 수집 서버의 법인 엣지를 잃었다. id 로 먼저, 없으면 이름으로.
+    if (t(x?.kind) === 'set:collector') add(corpOf(x, ctx).key, candidates.has(t(x.ref).toLowerCase()) ? x.ref : (x.name || x.ref));
   }
   const out = new Map();
   for (const [k, set] of seen) {
@@ -159,9 +167,17 @@ export function syncPathOf(x, corp) {
 }
 
 /** 출처 표지 — store.cleanOrigin 이 다시 정규화한다(이 함수는 키 모양만 만든다). */
-export function originOf(x, corp, now = Date.now()) {
-  return { key: t(x.id), kind: t(x.kind), ref: t(x.ref), host: t(x.host), port: Number(x.port) || undefined, corp: t(corp?.label), syncedAt: now };
+export function originOf(x, corp, now = Date.now(), { registering = false } = {}) {
+  // 1회차 C1 · C13: 스킴 · 경로 접두사 · 선언된 담당 엣지(없으면 '-')도 남긴다 — 그것만 바뀐 설정을 '연동' 으로 놓쳤다(비교는 classifyCatalog).
+  return {
+    key: t(x.id), kind: t(x.kind), ref: t(x.ref), host: t(x.host), port: Number(x.port) || undefined, corp: t(corp?.label), syncedAt: now,
+    // 반증 N2: 담당을 모르면(agentUnknown) 주소 반영은 via 를 쓰지 않는다 — 기존 출처의 via 를 승계한다(모름을 '중앙' 으로 굳히지 않게).
+    //   반증 재확인 R2-N3(재현): **등록**은 예외 — 그때 대상의 담당은 실제로 빈 값(중앙)으로 놓이므로 '-' 를 남긴다(없으면 옛 출처로 보여 담당 변경 감지가 영구히 꺼졌다).
+    scheme: t(x.scheme).toLowerCase() || undefined, basePath: t(x.basePath), ...(t(x.kind) === 'set:collector' || (x.agentUnknown && !registering) ? {} : { via: t(x.agent) || VIA_NONE }),
+  };
 }
+/** 선언된 담당 엣지가 없음(중앙이 잰다) — origin.via 의 표지(빈 값은 '기록 안 함(옛 출처)' 과 구별되지 않는다). */
+export const VIA_NONE = '-';
 
 const isHttps = (x) => t(x.scheme).toLowerCase() === 'https';
 const DEFAULT_PORT_OF = { https: 443, http: 80 };
@@ -184,7 +200,8 @@ const urlPathOf = (u) => { try { return new URL(String(u || '')).pathname; } cat
  * @returns {boolean}
  */
 export function isLegacyCheck(kind, test) {
-  return t(kind) === 'set:collector' && test?.tpl === SYNC_TPL && test?.tplKey === 'http' && urlPathOf(test.url) === LEGACY_COLLECTOR_PATH;
+  // 1회차 C8(재현): 옛 checksFor 는 basePath 를 앞에 붙였다(ee5cd7d8^) — 경로 전체가 아니라 **끝이** 옛 경로인지 본다(그 경로 하나만이라는 규칙은 그대로).
+  return t(kind) === 'set:collector' && test?.tpl === SYNC_TPL && test?.tplKey === 'http' && urlPathOf(test.url).endsWith(LEGACY_COLLECTOR_PATH);
 }
 
 export function checksFor(x) {
@@ -221,8 +238,75 @@ export function checksFor(x) {
     if (port === 465 || x.facts?.secure === true) return [tcp, cert];
     return [mk('smtp', { type: 'smtp', name: `SMTP 배너(${port})`, port, send: 'EHLO svcmon', intervalSec: 300 })];
   }
-  if (mode === 'tcp') return port === 636 ? [tcp, cert] : [tcp];
+  // 1회차 C6: AD 는 URL 포트(글로벌 카탈로그 3268/3269)를 그대로 쓴다 — 인증서는 포트가 아니라 ldaps 여부로 고른다.
+  if (mode === 'tcp') return (port === 636 || x.facts?.ldaps === true) ? [tcp, cert] : [tcp];
   return [tcp];
+}
+
+const PRISTINE_KEYS = ['type', 'name', 'intervalSec', 'warnDays', 'expectStatus', 'keyword', 'send'];
+/**
+ * 반증 N13: 주소 반영이 지울 설정 연동 점검 — 새 정의에 없는 tplKey 중 **옛 출처로 다시 만든 템플릿과 같은 것만** 지운다.
+ *   사람이 이름 · 주기 · 표지 · 사용 여부를 손본 점검(마법사는 tpl 을 남긴다)은 남기고 알린다. 미리보기와 적용이 같이 쓴다(판정 코어 하나). 순수.
+ * @param {object} target 수정 **전** 대상(출처 · 점검)
+ * @param {object} x 지금 카탈로그 항목
+ * @returns {{remove:object[], keep:object[]}}
+ */
+export function staleTplTests(target, x) {
+  const tests = Array.isArray(target?.tests) ? target.tests : [];
+  const want = new Set(checksFor(x).map((s) => s.tplKey));
+  const o = target?.origin || {};
+  let oldScheme = t(o.scheme).toLowerCase();
+  if (!oldScheme) {
+    const h = tests.find((y) => y?.tpl === SYNC_TPL && y.tplKey === 'http' && y.url);
+    try { oldScheme = h ? new URL(h.url).protocol.replace(':', '') : ''; } catch { oldScheme = ''; }
+  }
+  const oldX = { ...x, host: t(o.host) || t(target?.host), port: Number(o.port) || Number(x?.port) || undefined, scheme: oldScheme || t(x?.scheme), basePath: typeof o.basePath === 'string' ? o.basePath : (basePathFromTests(x?.kind, tests) ?? t(x?.basePath)) };
+  const oldSpec = new Map(checksFor(oldX).map((s) => [s.tplKey, s]));
+  const remove = []; const keep = [];
+  for (const test of tests) {
+    if (test?.tpl !== SYNC_TPL || want.has(test.tplKey)) continue;
+    const s = oldSpec.get(test.tplKey);
+    const pristine = !!s && test.enabled !== false && PRISTINE_KEYS.every((k) => !(k in s) || String(s[k] ?? '') === String(test[k] ?? ''));
+    (pristine ? remove : keep).push(test);
+  }
+  return { remove, keep };
+}
+
+/** 옛 출처의 경로 접두사 — 설정 연동 HTTP 점검 URL 경로가 지금 탐침 경로로 끝나면 그 앞, 아니면 null(모름). 순수. */
+export function basePathFromTests(kind, tests = []) {
+  const spec = SETTING_KINDS[t(kind)];
+  if (spec?.probe?.mode !== 'http') return null;
+  const probe = t(kind) === 'set:collector' ? COLLECTOR_PROBE_PATH : t(spec.probe?.path);
+  if (!probe || probe === '/') return null;
+  const h = (Array.isArray(tests) ? tests : []).find((y) => y?.tpl === SYNC_TPL && y.tplKey === 'http' && y.url);
+  if (!h) return null;
+  let p = '';
+  try { p = new URL(h.url).pathname; } catch { return null; }
+  return p.endsWith(probe) ? p.slice(0, p.length - probe.length) : null;   // URL 표기 그대로(%XX) — 비교는 samePathPrefix 가 양쪽을 같은 표기로
+}
+/**
+ * 반증 재확인 R2-N2(재현): 경로 접두사 비교 — 한글 · 공백은 URL 이 %XX 로 싣고 카탈로그 값도 %XX 일 수 있다. 한쪽만 풀어 비교하면 거짓 '변경' 이었다.
+ *   양쪽을 같은 규칙으로 풀어(못 풀면 원문) 견준다. 순수.
+ */
+export function samePathPrefix(a, b) {
+  const norm = (v) => { const s = t(v); try { return decodeURI(s); } catch { return s; } };
+  return norm(a) === norm(b);
+}
+
+/**
+ * 1회차 C1: 스킴이 바뀌었나 — 출처에 스킴이 있으면 그것과, 없으면(옛 출처) 설정 연동이 만든 HTTP 점검 URL 의 스킴과 비교한다. 순수.
+ *   HTTP 탐침 종류(probe.mode 'http')만 — TCP · SSH 류의 스킴('tcp')은 점검에 쓰이지 않는다.
+ */
+export function schemeDrift(origin = {}, row = {}, tests = []) {
+  if (SETTING_KINDS[t(row.kind)]?.probe?.mode !== 'http') return false;
+  const now = t(row.scheme).toLowerCase();
+  if (!now) return false;
+  if (t(origin.scheme)) return t(origin.scheme).toLowerCase() !== now;
+  const http = (Array.isArray(tests) ? tests : []).find((x) => x?.tpl === SYNC_TPL && x?.tplKey === 'http' && x?.url);
+  if (!http) return false;
+  let was = '';
+  try { was = new URL(String(http.url)).protocol.replace(/:$/, '').toLowerCase(); } catch { return false; }
+  return !!was && was !== now;
 }
 
 /** 화면용 점검 요약(유형 · 이름). */
@@ -297,7 +381,17 @@ export function classifyCatalog(built = {}, svcTargets = [], { ctx = {}, candida
       // v3.18.14(결함 D1): 옛 정의(엣지 포탈 HTTP 점검 '/api/health' — 인증 포탈에서 늘 401)가 남은 연동 대상은 '변경' 으로 올린다.
       //   감지는 읽기만 한다(적용은 사람이) — 적용하면 점검 id 를 승계한 채 경로 · 표지만 고친다(executePlan).
       const defStale = !reappeared && (Array.isArray(st.tests) ? st.tests : []).some((x2) => isLegacyCheck(row.kind, x2));
-      const changed = hostChanged || portChanged || reappeared || defStale;
+      // 1회차 C1(재현): 같은 포트에서 http→https(S-09 전환) · 경로 접두사만 바뀌어도 옛 URL 점검이 남아 계속 실패하는데 '연동' 이었다.
+      //   URL 을 통째로 비교하지 않는다(§12 — 표기 차이로 대량 '변경'). 출처에 남긴 스킴 · 경로 접두사와 비교하고, 그 칸이 없는 옛 출처는
+      //   설정 연동이 만든 HTTP 점검(tpl)의 **스킴만** 본다(경로는 버전마다 탐침 경로가 달라 옛 출처에서는 비교하지 않는다).
+      const schemeChanged = schemeDrift(o, row, st.tests);
+      // 반증 재확인(C1 일부): 옛 출처(basePath 없음)는 설정 연동 HTTP 점검 URL 이 **지금 탐침 경로로 끝날 때만** 그 앞을 옛 접두사로 읽는다(옛 탐침 경로면 모름 — 비교 안 함).
+      const oldBase = typeof o.basePath === 'string' ? o.basePath : basePathFromTests(row.kind, st.tests);
+      const basePathChanged = SETTING_KINDS[row.kind]?.probe?.mode === 'http' && oldBase !== null && !samePathPrefix(oldBase, x.basePath);
+      // 1회차 C13(재현): 등록부의 담당 엣지가 바뀌어도 '연동' 이었다(중앙이 WAN 너머로 계속 잰다). 출처에 선언값(via)을 남긴 대상만 비교한다 —
+      //   옛 출처 · 법인 엣지 배정(선언 없음 '-')은 그대로 두어 감지마다 전부 '변경' 이 되지 않게.
+      const agentChanged = !!o.via && row.kind !== 'set:collector' && !x.agentUnknown && t(o.via).toLowerCase() !== (t(x.agent) || VIA_NONE).toLowerCase();
+      const changed = hostChanged || portChanged || reappeared || defStale || schemeChanged || basePathChanged || agentChanged;
       // v2.988(쉬운 등록 후속 — '법인 폴더로 정리'): 대상이 **설정 연동이 놓은 자리**(등록 때 법인의 기본 경로)에 그대로 있는데 지금 법인 판정으로는
       //   다른 폴더여야 하면(법인 판정 보강 전에 '전역' 으로 등록된 것 · DataCenter 이름이 바뀐 것) 옮길 경로를 싣는다. 사람이 옮긴 대상은 건드리지 않는다.
       const placedAt = syncPathOf({ group: SETTING_KINDS[t(x.kind)]?.group }, { label: t(o.corp) || '전역' });
@@ -305,9 +399,13 @@ export function classifyCatalog(built = {}, svcTargets = [], { ctx = {}, candida
       const repath = !changed && !ctx?.corpUnreadable && row.corpKey && t(st.path) === placedAt && row.path && row.path !== t(st.path) ? row.path : '';
       rows.push({
         ...row, state: changed ? 'changed' : 'linked', ...(repath ? { repath } : {}), ...(reappeared ? { reappeared: true, reason: '설정에 다시 나타났습니다 — 적용하면 사라짐 표지를 지웁니다(설정 연동이 중지했다면 다시 켭니다).' } : {}),
-        ...(defStale && !hostChanged && !portChanged ? { defChanged: true, reason: `점검 정의 갱신 — 옛 HTTP 경로(${LEGACY_COLLECTOR_PATH})는 인증 포탈에서 늘 401 이었습니다. 적용하면 공개 경로로 고칩니다(점검 id 승계).` } : {}),
+        ...(defStale && !hostChanged && !portChanged && !schemeChanged && !basePathChanged ? { defChanged: true, reason: `점검 정의 갱신 — 옛 HTTP 경로(${LEGACY_COLLECTOR_PATH})는 인증 포탈에서 늘 401 이었습니다. 적용하면 공개 경로로 고칩니다(점검 id 승계).` } : {}),
+        ...(!reappeared && !hostChanged && !portChanged && (schemeChanged || basePathChanged) ? { reason: `주소 방식 변경 — ${schemeChanged ? '스킴' : ''}${schemeChanged && basePathChanged ? ' · ' : ''}${basePathChanged ? '경로 접두사' : ''}이(가) 바뀌었습니다. 적용하면 점검 URL 을 고칩니다(점검 id 승계).` } : {}),
+        ...(agentChanged ? { agentChanged: true, prevAgent: t(o.via) === VIA_NONE ? '' : t(o.via), ...(!reappeared && !hostChanged && !portChanged && !schemeChanged && !basePathChanged && !defStale ? { reason: `담당 엣지 변경(${t(o.via) === VIA_NONE ? '중앙' : t(o.via)} → ${t(x.agent) || '중앙'}) — 적용하면 대상의 담당 엣지를 고칩니다(사람이 바꾼 담당은 그대로 둡니다).` } : {}) } : {}),
         targetId: st.id, targetPath: st.path, targetName: st.name, targetEnabled: st.enabled !== false, targetAgent: t(st.agent),
         tests: Array.isArray(st.tests) ? st.tests.length : 0, syncedAt: o.syncedAt || null, ...(o.gone ? { wasGone: o.gone } : {}),
+        // 1회차 S10(재현): 켜진 점검 수 — 대상은 켜져 있어도 점검이 하나도 켜져 있지 않으면(점검 없이 등록 · 전부 끔) 아무것도 재지 않는다.
+        testsOn: (Array.isArray(st.tests) ? st.tests : []).filter((x2) => x2 && x2.enabled !== false).length,
         ...(changed ? { prevHost: t(st.host), prevPort: o.port || null } : {}),
         ...(linked.length > 1 ? { dupTargets: linked.length } : {}),
       });
@@ -375,6 +473,8 @@ export function countsOf(rows = []) {
   }
   // v2.960(B): 연동됐지만 중지된 대상 — 개요 '감시 범위' 카드가 '감시 중' 과 '등록됐지만 중지' 를 가른다.
   c.linkedOff = rows.filter((r) => (r.state === 'linked' || r.state === 'changed') && r.targetEnabled === false).length;
+  // 1회차 S10: 켜져 있지만 켜진 점검이 0개인 연동 대상 — '감시 중' 에 넣지 않는다(testsOn 이 없는 옛 행은 세지 않는다 — 지어내지 않는다).
+  c.linkedNoChecks = rows.filter((r) => (r.state === 'linked' || r.state === 'changed') && r.targetEnabled !== false && r.testsOn === 0).length;
   c.repath = rows.filter((r) => r.repath).length;   // v2.988: 법인 폴더로 옮길 수 있는 연동 대상
   // v3.30.6: '변경' 중 점검 정의만 바뀐 것(v3.18.14 결함 D1 — 옛 엣지 포탈 HTTP 경로) — 화면이 '주소 변경' 과 따로 센다(같은 '변경' 상태 · 적용 경로도 같다).
   c.defChanged = rows.filter((r) => r.state === 'changed' && r.defChanged).length;
@@ -392,26 +492,40 @@ const MAX_KNOWN = 20000;
 const DAILY_KEEP = 30;
 
 let _state = null;
+let _stateReadErr = null;   // 1회차 S5: 읽기 오류(EIO · EACCES 등 — 파일은 그대로) 코드. 손상(파싱 실패)과 다르다
 function emptyState() { return { version: 1, options: { autoKinds: [] }, known: {}, seen: {}, baselineAt: 0, ackAt: 0, daily: [] }; }
+/**
+ * 상태 파일 읽기. 1회차 S5(재현): 예전에는 읽기 오류도 손상처럼 보고 빈 상태로 굳혔다 — 자동 등록이 꺼지고(options 소실),
+ *   다시 켜면 known 이 비어 사람이 지운 대상을 되살렸다(134회차 분류의 '다음 수집이 채운다' 는 options · known 에 틀렸다).
+ *   이제 ENOENT 만 '없음', 그 밖의 읽기 오류는 **캐시하지 않는 빈 상태**를 돌려주고(다음 호출에 다시 읽는다) 저장 · 자동 등록을 막는다.
+ */
 function loadState() {
   if (_state) return _state;
+  let text = null;
+  try { text = fs.readFileSync(FILE(), 'utf8'); }
+  catch (e) {
+    if (e?.code === 'ENOENT') { _stateReadErr = null; _state = emptyState(); return _state; }
+    const code = String(e?.code || 'EIO');
+    if (_stateReadErr !== code) console.warn(`[svcmon] 설정 연동 상태 파일을 읽지 못했습니다(${code}) — 다시 읽힐 때까지 자동 등록 · 상태 저장을 멈춥니다.`);
+    _stateReadErr = code;
+    return emptyState();
+  }
+  _stateReadErr = null;
   try {
-    if (fs.existsSync(FILE())) {
-      const raw = JSON.parse(fs.readFileSync(FILE(), 'utf8'));
-      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('형식 오류');
-      _state = {
-        version: 1,
-        options: { autoKinds: cleanAutoKinds(raw.options?.autoKinds) },
-        known: raw.known && typeof raw.known === 'object' && !Array.isArray(raw.known) ? raw.known : {},
-        // 배너의 '새 항목' 기준 — 키를 처음 본 시각 · 첫 감지 시각(그때 있던 것은 '새' 가 아니다) · 사람이 '확인' 한 시각.
-        seen: raw.seen && typeof raw.seen === 'object' && !Array.isArray(raw.seen) ? raw.seen : {},
-        baselineAt: Number(raw.baselineAt) || 0,
-        ackAt: Number(raw.ackAt) || 0,
-        daily: Array.isArray(raw.daily) ? raw.daily.filter((d) => d && typeof d.day === 'string').slice(-DAILY_KEEP) : [],
-      };
-      return _state;
-    }
-  } catch (e) { preserveCorrupt(FILE(), e?.message); }
+    const raw = JSON.parse(text);
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('형식 오류');
+    _state = {
+      version: 1,
+      options: { autoKinds: cleanAutoKinds(raw.options?.autoKinds) },
+      known: raw.known && typeof raw.known === 'object' && !Array.isArray(raw.known) ? raw.known : {},
+      // 배너의 '새 항목' 기준 — 키를 처음 본 시각 · 첫 감지 시각(그때 있던 것은 '새' 가 아니다) · 사람이 '확인' 한 시각.
+      seen: raw.seen && typeof raw.seen === 'object' && !Array.isArray(raw.seen) ? raw.seen : {},
+      baselineAt: Number(raw.baselineAt) || 0,
+      ackAt: Number(raw.ackAt) || 0,
+      daily: Array.isArray(raw.daily) ? raw.daily.filter((d) => d && typeof d.day === 'string').slice(-DAILY_KEEP) : [],
+    };
+    return _state;
+  } catch (e) { preserveCorrupt(FILE(), e?.message); }   // 파싱 실패(손상)만 보존 — 읽기 오류는 위에서 갈랐다
   _state = emptyState();
   return _state;
 }
@@ -420,10 +534,14 @@ function loadState() {
  *   주 스레드가 fsync 로 디스크 저널 커밋을 기다리지 않는다) — 읽기는 메모리 상태(_state)가 진실이고 실패는 대기열이 10분에 한 번 경고 · 다음 저장 · 종료 flush 가 다시 쓴다.
  */
 function saveState({ queued = false } = {}) {
-  if (queued) { writeFileQueued(FILE(), JSON.stringify(loadState()), { tag: 'svcmon-settings-sync' }); return true; }
-  try { writeFileNowSync(FILE(), JSON.stringify(loadState())); return true; }
-  catch (e) { console.warn('[svcmon] 설정 연동 상태 저장 실패:', e?.message); return false; }
+  const st = loadState();
+  if (_stateReadErr) return false;   // 1회차 S5: 못 읽은 원본(옵션 · known)을 빈 상태로 덮지 않는다(대기열 저장도 같다)
+  if (queued) { writeFileQueued(FILE(), JSON.stringify(st), { tag: 'svcmon-settings-sync' }); return true; }
+  try { writeFileNowSync(FILE(), JSON.stringify(st)); return true; }
+  catch (e) { console.warn('[svcmon] 설정 연동 상태 저장 실패:', e?.code || 'error'); return false; }
 }
+/** 1회차 S5: 상태 파일 읽기 오류 코드(없으면 null) — 라우트가 409 로 밝히고 감지가 자동 등록을 건너뛴다. */
+export function syncStateReadError() { loadState(); return _stateReadErr; }
 /** 자동 등록 종류 — 카탈로그에 있고 제외 목록이 아닌 것만. */
 export function cleanAutoKinds(v) {
   return [...new Set((Array.isArray(v) ? v : []).map(t).filter((k) => SETTING_KINDS[k] && !EXCLUDED_KINDS[k]))].slice(0, 64);
@@ -431,8 +549,12 @@ export function cleanAutoKinds(v) {
 export function getOptions() { return { autoKinds: [...loadState().options.autoKinds] }; }
 export function setOptions(input = {}) {
   const st = loadState();
+  if (_stateReadErr) return { ...getOptions(), saved: false, readError: _stateReadErr };
+  // 1회차 S8(재현): 메모리를 먼저 바꿔 저장 실패(500) 뒤에도 다음 감지가 그 종류를 자동 등록했다 — 저장이 실패하면 되돌린다.
+  const prev = st.options;
   st.options = { autoKinds: cleanAutoKinds(input.autoKinds) };
   const saved = saveState();
+  if (!saved) st.options = prev;
   return { ...getOptions(), saved };
 }
 function markKnown(keys, now = Date.now()) {
@@ -482,8 +604,11 @@ function newSinceCount() {
 /** 배너 '확인' — 지금까지 생긴 새 항목을 본 것으로 둔다(미등록 상태는 그대로 — 설정 연동 탭에서 계속 보인다). */
 export function ackDrift(now = Date.now()) {
   const st = loadState();
+  const prev = st.ackAt;
   st.ackAt = now;
-  return { saved: saveState(), ackAt: now };
+  const saved = saveState();
+  if (!saved) st.ackAt = prev;   // 1회차 S8: 저장하지 못한 확인을 메모리에만 남기지 않는다(재시작하면 다시 뜨는 배너가 지금은 사라지는 어긋남)
+  return { saved, ackAt: saved ? now : prev };
 }
 export function lastDetection() { return _last ? { ..._last } : null; }
 
@@ -542,7 +667,7 @@ export function noteDetection(result, { at = Date.now(), ms = 0, sourceErrors = 
 }
 
 /** 테스트 전용 — 메모리 이력·캐시 초기화. */
-export function _resetSettingsSyncForTest() { flushQueuedSync(FILE()); _state = null; _ring = []; _events = []; _last = null; _prevKeys = null; _lastNewKeys = []; _lastAutoSummary = ''; }
+export function _resetSettingsSyncForTest() { flushQueuedSync(FILE()); _state = null; _stateReadErr = null; _ring = []; _events = []; _last = null; _prevKeys = null; _lastNewKeys = []; _lastAutoSummary = ''; }
 
 /* ───────────────────────────── 카탈로그 읽기(입출력) ───────────────────────────── */
 
@@ -587,7 +712,24 @@ export async function loadCorpContext() {   // v3.54: 포탈 서비스 상태 �
   //   이미 정리된 대상을 거꾸로 옮긴다. 손상 판정은 settingsStatus/sources.js damaged 하나(복제 금지).
   let corpUnreadable = false;
   try { const { damaged } = await import('../settingsStatus/sources.js'); corpUnreadable = damaged('datacenters.json') || damaged('vcenters.json'); } catch { corpUnreadable = false; }
-  return { vcNames, dcNames, dcOfVc, vcAssign, dcByName, vcEdge, corpUnreadable };
+  // 1회차 C4(재현): damaged() 는 '파일 없음 ∧ 보존본' 만 본다 — **읽기 오류**(파일은 그대로 · 빈 목록)는 놓쳐 정리 제안이 vCenter 이름 폴더로 역이동했다. 모듈의 읽기 오류 표지도 본다.
+  if (!corpUnreadable) {
+    try { corpUnreadable = !!(await import('../datacenter/store.js')).datacentersLoadError?.(); } catch { corpUnreadable = true; }
+  }
+  if (!corpUnreadable) {
+    try { corpUnreadable = !!(await import('../vcenter/registry.js')).registryLoadError?.(); } catch { corpUnreadable = true; }
+  }
+  // 1회차 C10: 수집 서버 → 법인(서버 분석 · IP 관리 · 집중 모니터링과 같은 규칙 — 사용자 매칭 → 이름 맞춤). 분석 모듈 전체를 끌어오지 않고 같은 순수 함수 둘로(focusmon/audit/corp.js 와 같다).
+  const collectorDc = new Map();
+  try {
+    const dcs = (await import('../datacenter/store.js')).listDatacenters();
+    const { resolvePickedDc, matchDatacenterId } = await import('../collector/datacenterMatch.js');
+    for (const c of (await import('../collector/registry.js')).loadCollectors()) {
+      const dc = resolvePickedDc(c.datacenterId, dcs) || matchDatacenterId([c.datacenter, c.id, c.name], dcs);
+      if (dc && t(c.id)) collectorDc.set(t(c.id).toLowerCase(), t(dc));
+    }
+  } catch { /* 수집 서버 법인 없이 — 예전 규칙(corpOf 의 id 순서)으로 */ }
+  return { vcNames, dcNames, dcOfVc, vcAssign, dcByName, vcEdge, collectorDc, corpUnreadable };
 }
 
 /** 배정 후보 엣지 — 개별 토큰이 발급됐거나 보고 중인 엣지(routes/svcmon/edge.js candidates 와 같은 합집합). */
@@ -631,13 +773,15 @@ export function syncNameFor(r, taken) {
  * @param {string[]} keys
  * @param {{enabled?:boolean, goneAction?:string, withChecks?:boolean, builtByKey?:Map}} o
  */
-export function planApply(rows, keys, { enabled = false, goneAction = 'disable', withChecks = true, builtByKey = new Map(), now = Date.now(), svcTargets = null, corpEdge = false } = {}) {
+export function planApply(rows, keys, { enabled = false, goneAction = 'disable', withChecks = true, builtByKey = new Map(), now = Date.now(), svcTargets = null, corpEdge = false, restoreGoneOff = true } = {}) {
   const want = new Set((Array.isArray(keys) ? keys : []).map(t).filter(Boolean));
   const byKey = new Map(rows.map((r) => [r.key, r]));
   const add = []; const change = []; const gone = []; const skip = [];
   // v2.932(점검 D1-04): 이미 있는 대상(구분 infra)과 이번 계획에서 앞서 정한 이름 — syncNameFor 가 겹침을 본다.
   const taken = new Set();
-  for (const st of (svcTargets || listTargets())) if (t(st?.kind || 'infra') === 'infra') taken.add(nameKeyOf(st.path, st.name));
+  const allTargets = svcTargets || listTargets();
+  for (const st of allTargets) if (t(st?.kind || 'infra') === 'infra') taken.add(nameKeyOf(st.path, st.name));
+  const targetById = new Map(allTargets.map((st) => [st.id, st]));
   for (const k of want) {
     const r = byKey.get(k);
     if (!r) { skip.push({ key: k, name: '', reason: '카탈로그에 없습니다(새로 고친 뒤 다시 고르세요).' }); continue; }
@@ -654,24 +798,29 @@ export function planApply(rows, keys, { enabled = false, goneAction = 'disable',
         key: k, name, kindLabel: r.kindLabel, path: r.path, host: r.host, port: r.port, agent, ...(agent && !r.agent ? { agentFrom: 'corp' } : {}),
         row: {
           kind: 'infra', path: r.path, name, host: r.host, enabled, ...(agent ? { agent } : {}),
-          tests: withChecks ? checksFor(x) : [], origin: originOf(x, { label: r.corp }, now),
+          tests: withChecks ? checksFor(x) : [], origin: originOf(x, { label: r.corp }, now, { registering: true }),
         },
       });
     } else if (r.state === 'changed') {
       if (!x) { skip.push({ key: k, name: r.name, reason: '카탈로그 항목을 다시 읽지 못했습니다.' }); continue; }
-      change.push({ key: k, name: r.name, kindLabel: r.kindLabel, targetId: r.targetId, prevHost: r.prevHost, prevPort: r.prevPort, host: r.host, port: r.port, x, corp: r.corp, ...(r.defChanged ? { defChanged: true } : {}) });
+      // 반증 N13: 미리보기에 지울 점검 · 손봐서 남길 점검을 싣는다(예전에는 적용 결과에서야 '점검 삭제 N' 을 알았다).
+      const stale = targetById.get(r.targetId) ? staleTplTests(targetById.get(r.targetId), x) : { remove: [], keep: [] };
+      change.push({ key: k, name: r.name, kindLabel: r.kindLabel, targetId: r.targetId, prevHost: r.prevHost, prevPort: r.prevPort, host: r.host, port: r.port, x, corp: r.corp, ...(r.defChanged ? { defChanged: true } : {}), ...(r.agentChanged ? { agentChanged: true, prevAgent: r.prevAgent, agent: r.agent } : {}),
+        ...(stale.remove.length ? { removeTests: stale.remove.map((y) => t(y.name)).slice(0, 20) } : {}), ...(stale.keep.length ? { keptTests: stale.keep.map((y) => t(y.name)).slice(0, 20) } : {}) });
     } else if (r.state === 'gone') {
       gone.push({ key: k, name: r.name, kindLabel: r.kindLabel, targetId: r.targetId, action: GONE_ACTIONS.includes(goneAction) ? goneAction : 'disable' });
     }
   }
-  return { add, change, gone, skip };
+  // 반증 N8(재현): 감시 범위 카드는 적용 **뒤에** 스스로 켜거나 시험한다 — 다시 나타난 대상을 적용이 먼저 켜면 시험이 '이미 사용 중' 으로 건너뛰어
+  //   '시험 점검 후 등록' 인데도 시험 없이 켜졌다. 카드는 restoreGoneOff:false 로 표지만 지우고 켜기는 맡긴다(설정 연동 탭의 적용은 예전처럼 되살린다).
+  return { add, change, gone, skip, restoreGoneOff: restoreGoneOff !== false };
 }
 
 /** 계획을 미리보기 응답 모양으로(내부 x·row 를 싣지 않는다). */
 export function previewOf(plan, bulkPlan = null) {
   return {
     add: plan.add.map((a) => ({ key: a.key, name: a.name, kindLabel: a.kindLabel, path: a.path, host: a.host, port: a.port, agent: a.agent, ...(a.agentFrom ? { agentFrom: a.agentFrom } : {}), checks: checkBrief(a.row.tests) })),
-    change: plan.change.map((c) => ({ key: c.key, name: c.name, kindLabel: c.kindLabel, targetId: c.targetId, prevHost: c.prevHost, prevPort: c.prevPort, host: c.host, port: c.port, ...(c.defChanged ? { defChanged: true } : {}) })),
+    change: plan.change.map((c) => ({ key: c.key, name: c.name, kindLabel: c.kindLabel, targetId: c.targetId, prevHost: c.prevHost, prevPort: c.prevPort, host: c.host, port: c.port, ...(c.defChanged ? { defChanged: true } : {}), ...(c.agentChanged ? { agentChanged: true, prevAgent: c.prevAgent, agent: c.agent } : {}), ...(c.removeTests ? { removeTests: c.removeTests } : {}), ...(c.keptTests ? { keptTests: c.keptTests } : {}) })),
     gone: plan.gone.map((g) => ({ key: g.key, name: g.name, kindLabel: g.kindLabel, targetId: g.targetId, action: g.action })),
     skip: plan.skip.slice(0, 500),
     ...(bulkPlan ? {
@@ -686,12 +835,19 @@ export function previewOf(plan, bulkPlan = null) {
  * @returns {{batch:string, added:number, addErrors:object[], addSkipped:object[], changed:object[], gone:object[], errors:object[], agents:string[]}}
  */
 export function executePlan(plan, { user = '', now = Date.now(), batchPrefix = 'settings' } = {}) {
-  const batch = `${batchPrefix}:${fileStamp(now)}${String(Math.floor((now / 1000) % 60)).padStart(2, '0')}`.slice(0, 40);
+  // 1회차 S11(재현 · 파괴적): 초 단위 id 라 같은 초의 두 적용(사람 + 자동 · 두 관리자)이 한 배치가 됐다 — 원장이 덮이고 되돌리기가 남의 적용분까지 지웠다.
+  //   다른 경로(generate · transfer)처럼 임의 꼬리를 붙인다(store 가 40자로 자른다 — 꼬리가 잘리지 않게 앞을 줄인다).
+  const tail = crypto.randomBytes(3).toString('hex');
+  const batch = `${`${batchPrefix}:${fileStamp(now)}${String(Math.floor((now / 1000) % 60)).padStart(2, '0')}`.slice(0, 33)}-${tail}`;
   const out = { batch, added: 0, newTests: 0, addErrors: [], addSkipped: [], changed: [], gone: [], errors: [], agents: [], committed: true, addedIds: [] };
   if (plan.add.length) {
     const r = bulkAddTargets(plan.add.map((a) => a.row), { atomic: true, dedup: true, batch, trustedOrigin: true });
     out.committed = r.committed;
+    // 1회차 S7(재현): 파일 저장 실패(saved:false)를 성공으로 보고했다 — 대량 등록 라우트(tree.js)처럼 실패로 밝힌다(메모리에는 있다 — 다음 저장이 다시 쓴다).
+    if (r.committed && r.saved === false) out.saveFailed = true;
     out.added = r.added; out.newTests = r.newTests; out.addErrors = r.errors.slice(0, 200); out.addSkipped = r.skipped.slice(0, 200);
+    // 반증 N7(재현): 저장 실패 때 known · 추가 id 를 건너뛰었는데 대상은 메모리에 남아 다음 저장이 디스크에 썼다 — 원장에 없는 배치(되돌리기 불가) ·
+    //   known 빠짐(지운 대상을 자동 등록이 되살림)이 생겼다. 메모리가 진실이므로 기록은 메모리 상태대로 한다(응답만 500 으로 저장 실패를 밝힌다).
     if (r.committed && r.added) {
       // v2.932(점검 D1-04): 실제로 추가된 키만 known — 대량 등록이 건너뛴 행(row = 입력 순번 1..N)까지 넣으면 연동된 적 없는 키가 everLinked 가 됐다.
       const skippedRows = new Set((r.skipped || []).map((x) => Number(x?.row)));
@@ -710,9 +866,19 @@ export function executePlan(plan, { user = '', now = Date.now(), batchPrefix = '
       // v2.988(반증 R7 — 재현): 출처의 법인은 '놓인 자리' 다 — 주소만 고치는 적용이 법인을 지금 판정으로 덮으면 경로는 …\전역 인 채 법인만 바뀌어
       //   '법인 폴더로 정리' 후보에서 영구히 빠졌다. 경로를 옮기는 정리(executeRepath)만 법인을 바꾼다.
       const origin = { ...(cur.origin || {}), ...originOf(c.x, { label: c.corp }, now), ...(cur.origin ? { corp: t(cur.origin.corp) } : {}) };
-      const reEnable = !!(cur.origin?.gone && cur.origin?.goneOff);
+      const stale = staleTplTests(cur, c.x);   // 반증 N13: 출처가 바뀌기 **전에** 옛 템플릿과 대조한다
+      const reEnable = plan.restoreGoneOff !== false && !!(cur.origin?.gone && cur.origin?.goneOff);
       delete origin.gone; delete origin.goneOff;
-      updateTarget(c.targetId, { host: c.host, ...(reEnable ? { enabled: true } : {}) }, { origin });
+      // 1회차 C13: 담당 엣지 — 대상의 담당이 **설정 연동이 놓은 값 그대로**일 때만(선언 엣지 · 중앙) 새 값으로. 사람 · 법인 엣지 배정이 정한 담당은 그대로 두고 알린다.
+      let agentPatch = {}; let agentKept = false;
+      if (c.agentChanged) {
+        const was = t(cur.origin?.via) === VIA_NONE ? '' : t(cur.origin?.via);
+        if (t(cur.agent).toLowerCase() === was.toLowerCase()) agentPatch = { agent: t(c.agent) };
+        else agentKept = true;
+      }
+      // 반증 N3(재현): 새 담당이 '중앙'(빈 값)이면 store 의 text('') 가 이전 값을 유지해 바뀌지 않았는데 결과는 바뀐 것으로 보고했다 — 명시적으로 지운다.
+      const clearAgent = 'agent' in agentPatch && !agentPatch.agent;
+      updateTarget(c.targetId, { host: c.host, ...(clearAgent ? {} : agentPatch), ...(reEnable ? { enabled: true } : {}) }, { origin, ...(clearAgent ? { clearAgent: true } : {}) });
       // 설정 연동이 만든 점검(tpl='settings')만 tplKey 로 맞춰 고친다 — id 를 승계해 연속 횟수·만기가 리셋되지 않는다.
       const specs = new Map(checksFor(c.x).map((s) => [s.tplKey, s]));
       let fixed = 0; let added = 0;
@@ -731,8 +897,17 @@ export function executePlan(plan, { user = '', now = Date.now(), batchPrefix = '
         if ((getTarget(c.targetId)?.tests || []).some((x) => x.tpl === SYNC_TPL && x.tplKey === s.tplKey)) continue;
         addTest(c.targetId, s); added += 1;
       }
-      out.changed.push({ key: c.key, name: c.name, targetId: c.targetId, from: `${c.prevHost}${c.prevPort ? `:${c.prevPort}` : ''}`, to: `${c.host}${c.port ? `:${c.port}` : ''}`, testsUpdated: fixed, testsAdded: added });
+      // 1회차 C5(재현): 점검 모양이 바뀌는 변경(SMTP 25↔465 · AD 636→389 · https→http)은 새 정의에 없는 설정 연동 점검(tplKey)을 남겨 계속 실패했다 —
+      //   설정 연동이 만든 점검(tpl)만 지운다(사람이 더한 점검은 그대로). 손으로 지우던 일을 대신한다.
+      //   반증 N13: 옛 템플릿 그대로인 것만(사람이 손본 것은 남기고 keptTests 로 알린다).
+      let removed = 0;
+      for (const test of stale.remove) if (deleteTest(c.targetId, test.id)) removed += 1;
+      out.changed.push({
+        key: c.key, name: c.name, targetId: c.targetId, from: `${c.prevHost}${c.prevPort ? `:${c.prevPort}` : ''}`, to: `${c.host}${c.port ? `:${c.port}` : ''}`,
+        testsUpdated: fixed, testsAdded: added, testsRemoved: removed, ...(stale.keep.length ? { testsKept: stale.keep.map((y) => t(y.name)).slice(0, 20) } : {}), ...(agentKept ? { agentKept: true } : {}), ...(agentPatch.agent !== undefined ? { agentTo: agentPatch.agent || '' } : {}),
+      });
       if (cur.agent) out.agents.push(cur.agent);
+      if (agentPatch.agent) out.agents.push(agentPatch.agent);
     } catch (e) { out.errors.push({ key: c.key, name: c.name, reason: String(e?.message || e).slice(0, 200) }); }
   }
   for (const g of plan.gone) {
@@ -752,7 +927,7 @@ export function executePlan(plan, { user = '', now = Date.now(), batchPrefix = '
   // v2.932(점검 D1-04): 자동 등록이 아무것도 바꾸지 않았으면(전부 건너뜀) 이벤트·상태 파일을 남기지 않는다 — 5분마다 '변경 없음' 이 쌓여
   //   이벤트 링(EVENT_MAX)이 실제 감지·적용 기록을 밀어냈다. 실패(추가 취소)는 같은 문구가 바로 앞 자동 이벤트와 같을 때만 생략한다(무음 실패 금지).
   const auto = batchPrefix === 'settings-auto';
-  const nothing = !out.added && !out.changed.length && !out.gone.length && !out.errors.length;
+  const nothing = !out.added && !out.changed.length && !out.gone.length && !out.errors.length && !out.saveFailed;
   if (auto && nothing && out.committed) return out;
   if (!auto || out.added || out.changed.length || out.gone.length) saveState({ queued: auto });
   const parts = [];
@@ -760,6 +935,7 @@ export function executePlan(plan, { user = '', now = Date.now(), batchPrefix = '
   if (out.changed.length) parts.push(`주소 반영 ${out.changed.length}`);
   if (out.gone.length) parts.push(`사라짐 처리 ${out.gone.length}`);
   if (!out.committed) parts.push(`추가 취소(오류 ${out.addErrors.length})`);
+  if (out.saveFailed) parts.push('감시 대상 파일 저장 실패(메모리에만 반영 — 포탈 로그 확인)');
   if (out.errors.length) parts.push(`실패 ${out.errors.length}`);
   const summaryText = `${parts.join(' · ') || '변경 없음'}${user ? ` · by ${user}` : ''}`;
   if (auto) {
@@ -865,7 +1041,8 @@ export async function detectOnce(deps = {}) {
   _running = true;
   try {
     let cat = await readCatalog(deps);
-    const auto = new Set(getOptions().autoKinds);
+    // 1회차 S5: 상태 파일(옵션 · known)을 못 읽었으면 자동 등록을 하지 않는다 — known 이 비어 지운 대상을 되살릴 수 있다.
+    const auto = new Set(syncStateReadError() ? [] : getOptions().autoKinds);
     if (auto.size) {
       const known = knownKeys();
       const keys = cat.rows.filter((r) => r.state === 'new' && auto.has(r.kind) && !known.has(r.key)).map((r) => r.key).slice(0, MAX_APPLY);
@@ -925,8 +1102,9 @@ export function coverageSummary() {
   const c = _last.counts || {};
   const linked = (c.linked || 0) + (c.changed || 0);
   const off = Math.min(linked, c.linkedOff || 0);
+  const noChecks = Math.min(linked - off, c.linkedNoChecks || 0);   // 1회차 S10: 켜졌지만 켜진 점검 0개 — 감시 중이 아니다
   return {
-    at: _last.at, configured: linked + (c.new || 0), monitored: linked - off, stopped: off, unregistered: c.new || 0,
+    at: _last.at, configured: linked + (c.new || 0), monitored: linked - off - noChecks, stopped: off, noChecks, unregistered: c.new || 0,
     problem: c.problem || 0, excluded: c.excluded || 0, gone: c.gone || 0, held: c.held || 0, intervalMs: DETECT_INTERVAL_MS,
   };
 }
