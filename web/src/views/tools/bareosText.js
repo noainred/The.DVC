@@ -269,6 +269,25 @@ export function candidateSummary(c) {
   return `등록 가능 ${ok}대 · 이미 대상 ${reg}대 · 등록 불가 ${bad}대${cut}`;
 }
 
+/**
+ * 사람 Director 를 가린 데모 판본의 안내 — 서버 bareos/demoView.js DEMO_DIRECTOR_HIDDEN_TEXT 와 같은 글자(시험이 대조 · 백틱 없음).
+ * 보안 잔여 11-27 G7 후속(반증 S-2): 그 판본에 '어느 법인 Director 에도 묶여 있지 않습니다(설정 …)' 는 사실이 아니다 — 설정에는 있고 데모 계정에만 보이지 않는다.
+ */
+export const DEMO_DIRECTOR_HIDDEN_TEXT = '데모 계정에는 사람이 등록한 Director 를 표시하지 않습니다 — 데모 계정은 데모 Director 만 봅니다';
+
+/**
+ * 등록 후보 머리 줄의 Director · 매핑 · 쓰기 안내(candidateSummary 뒤에 붙는다 — ' · ' 로 시작, 없으면 '').
+ * 서버 vm-candidates 의 director · mappingMissing · writable · demoMasked.directors(G7 후속 S-2 — 가린 판본은 중립 문구).
+ */
+export function candidateDirectorNote(c) {
+  if (!c) return '';
+  const dir = c.director ? ` · 잡을 만들 법인 Director ‘${c.director.name}’`
+    : demoOmitNote(c, 'directors') ? ` · ${DEMO_DIRECTOR_HIDDEN_TEXT}`
+      : ' · 이 vCenter 는 어느 법인 Director 에도 묶여 있지 않습니다(설정 › 백업 › Bareos 백업 서버 › Director)';
+  const miss = c.director && c.mappingMissing?.length ? ` · 매핑이 덜 됐습니다(${c.mappingMissing.join('·')})` : '';
+  return `${dir}${miss}${!c.writable ? ' · 조회 전용 범위라 등록할 수 없습니다' : ''}`;
+}
+
 /** Director 에 1회 넣을 사전 준비 블록(설정 화면 복사용). */
 export const VMWARE_POOL_FULL = 'PortalVmwareFull';
 export const VMWARE_POOL_INCR = 'PortalVmwareIncr';

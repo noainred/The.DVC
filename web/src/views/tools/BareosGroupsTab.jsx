@@ -269,7 +269,8 @@ export default function BareosGroupsTab({ d }) {
     if (demoOmitNote(d, 'directors')) return <div className="card" data-demo-omit="" style={{ padding: 14, fontSize: 13 }}>데모 계정에 표시할 데모 Director 의 법인이 없습니다 — 사람이 등록한 Director 와 그 그룹은 데모 계정에 보이지 않습니다.</div>;
     return <div className="card" style={{ padding: 14, fontSize: 13 }}>Director 에 묶인 법인(vCenter)이 없습니다 — <b>설정</b> 탭에서 법인별 Director 를 추가하고 vCenter 를 묶은 뒤 그룹을 만들 수 있습니다.</div>;
   }
-  const sitesNote = tree && !tree.mapped ? `이 법인의 Director 매핑이 덜 됐습니다(${(tree.mappingMissing || []).join('·') || 'Director 없음'}) — 새 VM 은 등록되지 않습니다(설정 › 백업 › Bareos 백업 서버에서 채우세요).` : '';
+  // G7 후속(반증 S-2): 사람 Director 를 가린 데모 판본(demoMasked.directors)에는 '매핑이 덜 됐습니다 — 채우세요' 가 사실이 아니다(위 빈 상태 안내가 먼저 막지만 같은 판정을 둔다)
+  const sitesNote = tree && !tree.mapped && !demoOmitNote(tree, 'directors') ? `이 법인의 Director 매핑이 덜 됐습니다(${(tree.mappingMissing || []).join('·') || 'Director 없음'}) — 새 VM 은 등록되지 않습니다(설정 › 백업 › Bareos 백업 서버에서 채우세요).` : '';
   const current = view.groupId ? groups.find((x) => x.id === view.groupId) || null : null;
 
   const banners = (

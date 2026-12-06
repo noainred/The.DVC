@@ -52,11 +52,26 @@ export function sectionChips(status) {
   return Object.keys(SECTION_LABEL).filter((k) => sec[k]).map((k) => ({ k, label: SECTION_LABEL[k], ok: sec[k].ok === true, reason: sec[k].reason || '' }));
 }
 
+/**
+ * 사유 글자 — 앞뒤 공백과 끝 마침표를 뗀다(문장 안에 붙여 마침표 하나로 끝내려고). 정규식 없이 선형(외부 입력 — 장비 오류 원문).
+ * 보안 잔여 11-27 G7 후속(반증 N-2): 사유가 마침표로 끝나면 '…있습니다..' · '…합니다. · 아래 값은' 처럼 마침표가 겹쳤다.
+ */
+export function reasonText(reason) {
+  let r = String(reason ?? '').trim();
+  while (r.endsWith('.') || r.endsWith('。')) r = r.slice(0, -1).trimEnd();
+  return r;
+}
+/** '작업 목록을 읽지 못했습니다' 같은 문장 + 사유 — '문장 — 사유.'(사유가 없으면 '문장.'). 화면 BackupEmTool · EmSessionDetail 공용. */
+export function failWithReason(what, reason) {
+  const r = reasonText(reason);
+  return `${what}${r ? ` — ${r}` : ''}.`;
+}
+
 /** 수집 상태 한 줄 — { tone:'ok'|'warn'|'bad'|'muted', text }. */
 export function statusLine(status, now = Date.now()) {
   if (!status) return { tone: 'muted', text: '아직 수집 전입니다(첫 수집은 포탈 시작 2분 뒤 · 설정에서 지금 수집).' };
   if (status.kind === 'auth-stopped' || status.authStop) return { tone: 'bad', text: `인증 실패로 주기 수집을 멈췄습니다 — 설정 › Veeam 백업 서버 › Enterprise Manager 에서 계정을 고치세요${status.lastOkTs ? ` · 마지막 성공 ${shortTs(status.lastOkTs)}` : ''}` };
-  if (!status.ok) return { tone: 'bad', text: `마지막 수집 실패 — ${status.error || '사유 모름'}${status.lastOkTs ? ` · 아래 값은 마지막 성공(${shortTs(status.lastOkTs)}) 기준` : ''}` };
+  if (!status.ok) return { tone: 'bad', text: `마지막 수집 실패 — ${reasonText(status.error) || '사유 모름'}${status.lastOkTs ? ` · 아래 값은 마지막 성공(${shortTs(status.lastOkTs)}) 기준` : ''}` };
   if (status.stale) return { tone: 'warn', text: `마지막 성공 ${shortTs(status.lastOkTs)}(${ago(status.lastOkTs, now)}) — 수집이 늦어지고 있습니다` };
   const failed = sectionChips(status).filter((c) => !c.ok).length;
   return { tone: failed ? 'warn' : 'ok', text: `마지막 수집 ${shortTs(status.ts)}(${ago(status.ts, now)})${failed ? ` · ${failed}개 항목을 읽지 못했습니다` : ''}` };
