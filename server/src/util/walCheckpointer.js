@@ -24,7 +24,7 @@
  *   WAL 을 처음부터 다시 쓰며 헤더를 fsync 한다(synchronous=NORMAL 이어도 — 전원 사고 때 옛 프레임이 되살아나지 않게 하는 SQLite 의 장치라 끌 수 없다:
  *   OFF 는 손상 위험). 워커가 다 옮긴 뒤 주 연결이 먼저 쓰면 그 fsync 를 주 스레드가 치렀다(기동 31초 iDRAC 전력 적재 197ms 표본 없음 — 디스크 대기).
  *   그래서 워커가 **체크포인트와 다시 시작(값이 그대로인 `PRAGMA user_version` 쓰기 — 내용 변화 없음)을 한 차례 안에서** 하고, 주 스레드의 쓰기는
- *   그 차례가 끝날 때까지 **비동기로** 기다린다(SharedArrayBuffer 잠금 낱말 — 0 비어 있음 · 1 주 스레드 · 2 워커). 다 옮긴 WAL 을 남기고 차례를
+ *   그 차례가 끝날 때까지 **비동기로** 기다린다(SharedArrayBuffer 잠금 낱말 [0] — 0 비어 있음 · 1 주 스레드 · 2 워커 · [1] — 워커가 잡은 횟수(잡은 직후 올림): 따로 쥔 차례를 가린다 · 병합 반증 2 N1). 다 옮긴 WAL 을 남기고 차례를
  *   놓지 않으므로 주 연결은 다시 시작하지 않는다(덧붙여 쓸 뿐 — fsync 없음).
  *   · 주 스레드 쓰기 경로는 `const done = await walWriteTurn(db)` → 동기 BEGIN … COMMIT → `done()`(같은 동기 구간 — await 너머로 쥐지 않는다).
  *     조각 쓰기는 runSlicedTxn · chunkedDelete 의 `turn` 옵션.
@@ -249,7 +249,7 @@ export function offloadWal(db, file) {
   if (!w) return false;
   let e = _files.get(file);
   if (!e) {
-    e = { file, conns: new Set(), state: 'pending', lock: new Int32Array(new SharedArrayBuffer(4)), seq: ++_seq, coolUntil: 0, key: keyOf(file) };
+    e = { file, conns: new Set(), state: 'pending', lock: new Int32Array(new SharedArrayBuffer(8)), seq: ++_seq, coolUntil: 0, key: keyOf(file) };
     _files.set(file, e);
     w.postMessage({ op: 'add', file, lock: e.lock.buffer, seq: e.seq });
   }
@@ -334,9 +334,12 @@ function passOn(e) {
  */
 async function pumpTurns(e) {
   e.pumping = true;
-  let t0 = 0; let holder = FREE; let grants0 = -1;
-  // 같은 쪽이 이어서 쥔 시간 — 쥔 쪽(워커 값 · 주 스레드 넘김 수)이 바뀌었으면 다시 잰다. 되밀기 중에도 같은 시계를 쓴다(아래 — 병합 반증 M1).
-  const heldFor = (cur) => { if (!t0 || cur !== holder || (cur === MAIN && e.grants !== grants0)) { t0 = mono(); holder = cur; grants0 = e.grants; } return mono() - t0; };
+  let t0 = 0; let holder = FREE; let tok0 = -1;
+  // 같은 쪽이 이어서 쥔 시간 — 쥔 쪽이나 그 쥠의 표(워커 — 잡은 횟수 lock[1] · 주 스레드 — 넘김 수)가 바뀌었으면 다시 잰다. 되밀기 중에도 같은 시계를 쓴다(아래 — 병합 반증 M1).
+  //   병합 반증 2 N1(재현): 예전에는 워커를 잠금 값(2)만으로 가렸다 — 워커가 놓고 1ms 안쪽에 다시 잡으면(되밀기 25ms · 대기 조각 사이에 펌프가 빈 틈을 못 본다)
+  //   따로 쥔 여러 번이 한 번으로 이어 세어져, 한 번도 시한을 넘지 않은 워커를 '멈춤' 으로 되돌렸다. 워커는 잡을 때마다(잡은 직후) lock[1] 을 올린다(walCheckpointerWorker acquire).
+  const tokOf = (cur) => (cur === WORKER ? Atomics.load(e.lock, 1) : e.grants);
+  const heldFor = (cur) => { const k = tokOf(cur); if (!t0 || cur !== holder || k !== tok0) { t0 = mono(); holder = cur; tok0 = k; } return mono() - t0; };
   const stallText = (cur) => (cur === WORKER ? `쓰기 차례를 ${Math.round(_gateWaitMs / 1000)}초 넘게 기다림` : `주 스레드 쓰기 차례가 ${Math.round(_gateWaitMs / 1000)}초 넘게 풀리지 않음(해제 누락)`);
   try {
     while (e.q.length) {

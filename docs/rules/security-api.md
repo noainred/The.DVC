@@ -1176,6 +1176,11 @@
       - M6: `vp_env_scrub` 은 otp · users 를 위해 SECRETS_KEY 를 남기므로 root 셸이 export 한 값이 keys 도구까지 갔다 → keys(otp · users 밖) 런처는 `unset SECRETS_KEY`.
       - 범위 밖 지적: `vp_path_controllers` 가 `stat %F` 를 로캘 그대로 읽었다(번역된 stat 이면 'symbolic link' · 'directory' 비교가 어긋나 sticky 폴더 · 링크 길을 거절 — 닫는 쪽) → `LC_ALL=C`
         (시험: 번역하는 가짜 stat + 한글 로캘에서 sticky · 링크 길 판정 — 변이 L5 잡힘).
+      - ⚠ **정정(병합 반증 2 N2 — 재현)**: 위 '변이 L5 · mb5~7 잡힘' 은 **root 로 돌렸을 때만** 참이었다. keys 런처 환경 시험은 root + setpriv, 로캘 시험은 root 에서만 돌아,
+        비 root(CI 조건 — GitHub 호스트 러너는 비 root 계정으로 추정 · nobody 로 재현)에서는 keys 의 `unset SECRETS_KEY` 삭제(Y1) · `LC_ALL=C` 삭제(Y2) · 무조건 unset(Y3 — otp · users 도구가
+        봉인된 OTP 키를 못 연다)이 모두 살았다. → 로캘 시험은 root 조건을 뺐다(필요 없었다 — nobody 로 통과) · 런처 본문의 **키 전달 구간**(otp · users 분기부터 내리기 전 정리 직전까지)을
+        떼어 실행하는 시험을 더했다(otp · users 는 portal.env 키 · keys 는 root 셸이 export 한 값까지 없음 · `unset SECRETS_KEY` 는 런처 전체에 하나이고 그 구간 안 — `sshKeyImport3590`).
+        nobody 로 변이 5(Y1 · Y2 · Y3 세 꼴 — fi 뒤로 · 정리 앞에 하나 더 · 정리 뒤로) 모두 잡힘. 권한을 실제로 내리는 시험(G3 · G3c · G3d · keys 런처 환경)은 여전히 root 전용이다(타협 — CI 에서 건너뜀).
 
 - **root 로 넘기는 sudo 는 인자 무제한 명령을 허용하지 않는다 — root 소유 인자 검사 래퍼**(보안 잔여 11-27 M-5 — 2026-09-12 감사 M-5 · 2026-11-08 OLD-1 · 사용자 결정 '래퍼로 제한' ·
   `packaging/offline/vmware-portal-firewall-cmd` → `/usr/local/libexec/vmware-portal-firewall-cmd` · 상세 `server/src/hostaccess/CLAUDE.md` '실행 경계' · 회귀 `server/test/secResidual1127FwWrapper.test.js` 16개 · 변이 45 중 44):

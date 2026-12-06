@@ -135,7 +135,11 @@ const LOCK_WAIT_MS = 200;
 function acquire(lock) {
   const until = mono() + LOCK_WAIT_MS;
   for (;;) {
-    if (Atomics.compareExchange(lock, 0, FREE, WORKER) === FREE) return true;
+    // 병합 반증 2 N1 — **잡을 때마다** lock[1](쥠 표)을 올린다. 주 스레드는 같은 표가 이어질 때만 쥔 시간을 이어 센다(pumpTurns heldFor).
+    //   잡은 **뒤에** 올린다 — 표는 '새로 쥐었을 때만' 바뀌어야 한다. 잡기 전에 올린 판본은 못 잡은 시도도 표를 바꿔, WORKER 값이 쥔 채 멈춘 동안
+    //   (시험 M1 의 멈춘 워커 흉내 — 운영에서는 워커가 하나라 멈춘 쥠과 잡기 시도가 겹치지 않는다) 시계가 되돌아가 멈춤을 못 봤다.
+    //   잡기와 올림 사이(나노초)에 주 스레드가 보면 새 쥠을 앞 쥠으로 이어 세지만, 다음 표본에서 표가 바뀌어 다시 잰다.
+    if (Atomics.compareExchange(lock, 0, FREE, WORKER) === FREE) { if (lock.length > 1) Atomics.add(lock, 1, 1); return true; }
     const left = until - mono();
     if (left <= 0) return false;
     const cur = Atomics.load(lock, 0);

@@ -723,7 +723,8 @@ test('② 런처 — keys 도구는 root 셸의 export 를 받지 않는다: SEC
   assert.match(im.in, /^-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/, '키는 표준 입력으로 넘어간다(대조 — 키 가져오기 길을 실제로 탔다)');
 });
 
-test('② vp_path_controllers — 파일 종류(%F)를 C 로캘로 읽는다: 번역된 stat 이어도 sticky 폴더 · 링크 길 판정이 같다(병합 반증 범위 밖 지적)', { skip: IS_ROOT ? false : 'root 만(root 소유 파일 · sticky 폴더)' }, () => {
+// 병합 반증 2 N2(재현): 이 시험은 root 전용으로 건너뛰어, 비 root(CI 조건)에서는 LC_ALL=C 를 지운 변이가 살았다 — root 가 필요 없다(nobody 로 통과 · 변이 검출 확인).
+test('② vp_path_controllers — 파일 종류(%F)를 C 로캘로 읽는다: 번역된 stat 이어도 sticky 폴더 · 링크 길 판정이 같다(병합 반증 범위 밖 지적 · root 불필요)', () => {
   const d = freshDir('loc');
   const fake = path.join(d, 'bin'); fs.mkdirSync(fake);
   const real = spawnSync('sh', ['-c', 'command -v stat'], { encoding: 'utf8' }).stdout.trim();
@@ -740,6 +741,35 @@ test('② vp_path_controllers — 파일 종류(%F)를 C 로캘로 읽는다: �
     const r = bash('vp_path_controllers "$1"', [p], env);
     assert.equal(r.status, 0, `${p}: sticky 폴더 · 링크 길은 판정한다(번역된 종류로 '쓸 수 있는 폴더' 로 거절하지 않는다) — ${r.stdout}${r.stderr}`);
   }
+});
+
+// 병합 반증 2 N2(재현): keys 런처 환경 시험(② 위)은 root · setpriv 가 있어야 돌아, 비 root(CI 조건)에서는 keys 의 'unset SECRETS_KEY' 삭제(Y1) ·
+//   무조건 unset(Y3 — otp · users 도구가 봉인된 OTP 키를 못 연다)이 살았다. 런처 본문의 키 전달 구간을 **그대로 떼어 실행**한다(root 불필요 — 권한을 내리는 일 없이
+//   구간이 남기는 환경만 본다). 구간 = otp · users 분기부터 내리기 전 정리(vp_env_scrub) 직전까지 — 정리 앞 어디에 unset 을 끼워도 이 구간에 든다.
+test('② 런처 키 전달 구간 — otp · users 는 portal.env 키를 넘기고 keys 는 root 셸 값까지 뗀다(구간을 실제로 실행 · root 불필요 — 병합 반증 2 N2)', () => {
+  const lib = fs.readFileSync(LIB, 'utf8');
+  const segs = lib.match(/\nif \[\[ "\$KIND" == otp \|\| "\$KIND" == users \]\]; then\n[\s\S]*?\n(?=vp_env_scrub \|\| exit 126\n)/g) || [];
+  assert.equal(segs.length, 1, '런처 본문에 키 전달 구간이 하나(내리기 전 정리 앞)');
+  const seg = segs[0];
+  assert.match(seg, /export SECRETS_KEY="\$VP_SKEY"/, '시험 전제: 키를 넘기는 문장이 이 구간에 있다');
+  assert.equal((lib.match(/\bunset SECRETS_KEY\b/g) || []).length, 1, "'unset SECRETS_KEY' 는 런처 전체에 하나(이 구간의 keys 분기) — 정리 뒤에 따로 떼는 판은 otp · users 도 막는다");
+  assert.ok(seg.includes('unset SECRETS_KEY'), '그 하나는 이 구간 안에 있다');
+  const d = freshDir('kseg'); const tool = path.join(d, 'tool.sh'); fs.writeFileSync(tool, '#!/bin/bash\n', { mode: 0o755 });
+  const stub = [
+    'id() { if [[ "${1:-}" == -u ]]; then echo 4242; else echo "uid=4242(svc)"; fi; }',   // 서비스 계정은 root 가 아니다(내리는 길 — root 서비스 갈래로 빠지지 않게)
+    'vp_anchor_ok() { return 1; }',
+    'vp_launcher_secrets_key() { printf "portal-key-0123456789abcdef"; }',               // portal.env(root:root)에서 root 가 읽은 값의 자리
+    `APP_TOOL=${JSON.stringify(tool)}; SERVICE_USER=svc; SERVICE_NAME=vp; CONFIG_DIR=${JSON.stringify(d)}; TOOLS=${JSON.stringify(path.join(d, 'none'))}`,
+  ].join('\n');
+  const tail = `if [[ -n "\${SECRETS_KEY+x}" ]]; then printf '@@set:%s\\n' "$SECRETS_KEY"; else printf '@@unset:\\n'; fi`;
+  const got = {};
+  for (const kind of ['otp', 'users', 'keys']) {
+    const r = spawnSync('bash', ['-c', `set -euo pipefail\n${stub}\nKIND=${kind}\n${seg}\n${tail}`], { encoding: 'utf8', cwd: d, env: { ...process.env, SECRETS_KEY: 'root-shell-key-0123456789abcdef' } });
+    assert.equal(r.status, 0, `${kind}: 구간이 끝까지 돈다 — ${r.stderr}`);
+    got[kind] = (String(r.stdout).split('\n').find((l) => l.startsWith('@@')) || '').slice(2);
+  }
+  assert.deepEqual(got, { otp: 'set:portal-key-0123456789abcdef', users: 'set:portal-key-0123456789abcdef', keys: 'unset:' },
+    'otp · users 는 portal.env 키(root 셸 값이 아니라) · keys 는 아무 키도 받지 않는다(root 셸이 export 한 값까지 — 병합 반증 M6)');
 });
 
 test('③ 설치 · 패키지 — install.sh 링크 · build-package 복사 · 래퍼는 root 직접 실행을 런처로 돌린다', () => {
