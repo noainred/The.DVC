@@ -7,6 +7,7 @@ import { saveOsScanSettings, runOsScanNow, osScanStatus, osScanWriteRefusal } fr
 import { getOsResults, osSummary, registryVcIds } from '../../inventory/osStore.js';
 import { osScanEdgeList, osScanEdgeMissing } from '../../central/osScanEdge.js';   // v3.73 실제 OS 5단계 — 엣지별 게스트 조회 수신 상태
 import { buildOsProbe } from '../../inventory/osProbe.js';   // v3.54(실제 OS 1단계 실측)
+import { natureState, natureFlagsOf } from '../../inventory/natureManual.js';   // v3.80 VM 성격 수동 지정
 import { osUnreadableRetryMs } from '../../inventory/guestDetail.js';
 import { listRegistry } from '../../vcenter/registry.js';
 import { statusOf as vmCfgStatusOf } from '../../vmcfg/cache.js';
@@ -66,13 +67,18 @@ export function scopedOsProbe(user, snap, { vcenterId = '', statuses = null, now
   const src = Array.isArray(statuses) ? statuses : vcenters.map((vc) => { const s = vmCfgStatusOf(vc.id); return s ? { vcenterId: vc.id, ...s } : null; });
   const st = src.filter((x) => x && okVc(x.vcenterId));
   const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+  const ns = natureState();   // v3.80 지정 목록 · 표지를 같은 읽기에서(반증 E 3회차 R-2)
   return {
     // 31회차: vCenter 별 호스트 수 — 인벤토리가 실렸는가(VM 0 인 점검 중 vCenter 를 '인벤토리 없음' 으로 말하지 않게).
     // v3.62: 호스트(같은 범위)의 ESXi 판 — 원인 미상 분해가 VM 의 호스트 판으로 센다.
-    ...buildOsProbe(vms, vcenters, st, { now, hostCounts: countBy(snap?.hosts, okVc), collectModes: registryModes(), hosts: (Array.isArray(snap?.hosts) ? snap.hosts : []).filter((h) => h && typeof h === 'object' && okVc(h.vcenterId)) }),
+    // v3.80: 성격은 수동 지정을 더한 판정(Summary · VM 목록과 같은 vmNature.js) — 지정 수만 싣는다(이름 · 사유 · 지정자는 싣지 않는다)
+    ...buildOsProbe(vms, vcenters, st, { now, hostCounts: countBy(snap?.hosts, okVc), collectModes: registryModes(), hosts: (Array.isArray(snap?.hosts) ? snap.hosts : []).filter((h) => h && typeof h === 'object' && okVc(h.vcenterId)), natures: ns.map }),
     collect: { cfgEnabled: !!settings.vmCfgScan, osEnabled: !!settings.vmOsScan, refreshMs: num(settings.vmOsRefreshMs), perCycle: num(settings.vmOsPerCycle), unreadableRetryMs: settings.vmOsScan ? osUnreadableRetryMs(settings.vmOsRefreshMs) : null },   // 23회차: 꺼졌으면 다시 묻지 않는다
     ...(demo ? { demo: true } : {}),
     ...(allowed ? { scoped: true } : {}),
+    ...natureFlagsOf(ns),   // v3.80 지정 파일 못 읽음 · 손상(수에 지정이 빠졌을 수 있다 — 5축 M1 · 반증 E A3)
+    // 기동 뒤 한 번도 못 읽음이면 수동 지정 수를 모른다(0 이 아니다 · 3회차 화면 확인) — buildOsProbe 의 natureManual 을 null 로 덮는다(카드가 칸을 그리지 않는다)
+    ...(ns.neverRead ? { natureManual: null } : {}),
   };
 }
 export function alertVcenterOf(a, allowed) {
