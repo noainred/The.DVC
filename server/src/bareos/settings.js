@@ -84,8 +84,15 @@ function emptySettings() {
   return { version: 2, directors: [], defaults: { ...DEFAULTS.defaults }, sites: [] };
 }
 
-/** 설정 세대 — 저장할 때마다 오른다(카탈로그 memo 같은 '설정에서 나온 값' 의 키). */
-export const settingsRev = () => _rev;
+/*
+ * 보안 잔여 11-27 화면 반증 11b(구조 — 같은 부류 전수): 읽기 오류 동안 loadSettings() 는 빈 설정을 캐시하지 않고 돌려주는데 세대는 저장에서만 올랐다 —
+ *   회복을 열쇠에 싣는 것은 화면마다 단 못 읽음 비트(bu · u — 화면 반증 6 · 7회차)뿐이라 비트가 없는 열쇠(진행 liveGen 의 s · 카탈로그 memo · 관리 서비스 memo)는 회복을 세대로 알 길이 없었다.
+ *   이제 읽기 오류를 본 뒤 적재가 끝나면 세대를 한 번 올리고 settingsRev() 가 적재를 먼저 한다(registry.js · groups.js 와 같은 규칙 — 전수 표 test/revRecoverySweep11b.test.js).
+ */
+let _readErrSeen = false;
+const settled = () => { if (_readErrSeen) { _readErrSeen = false; _rev += 1; } };
+/** 설정 세대 — 저장할 때마다 · 읽기 오류에서 회복할 때 오른다(카탈로그 memo 같은 '설정에서 나온 값' 의 키). 적재를 먼저 한다. */
+export const settingsRev = () => { loadSettings(); return _rev; };
 
 /** 파일·엣지 사본에서 읽은 Director 원소 → 내부 레코드(모양 정리 — 판정은 directorIssue). 엣지 사본(bareos/edgeStore.js)도 쓴다. */
 export function readDirectorRecord(d, id) {
@@ -102,7 +109,7 @@ export function loadSettings() {
   // 97회차 F4: 읽기 단계는 등록부 공용 읽기(util/registryCore.js read)다 — 읽기 오류(EACCES · EIO · EISDIR)는 손상이 아니라 원본을 옮기지 않고 ·
   //   캐시하지 않고(30초 간격 재읽기) · 오류(readError)를 세워 쓰기를 거절한다(persist 의 assertWritable). parse · 형식 실패만 아래 catch(예전과 같다 — 보존본).
   const rr = _loadErr.read(FILE(), (t) => t);
-  if (rr.kind === 'read-error') return emptySettings();
+  if (rr.kind === 'read-error') { _readErrSeen = true; return emptySettings(); }
   try {
     if (rr.kind === 'ok') {
       const raw = JSON.parse(rr.value);
@@ -140,6 +147,7 @@ export function loadSettings() {
       }
       _cache = { version: 2, directors, defaults: { ...base.defaults, ...pickDefaults(p.defaults || {}) }, sites };
       _loadErr.clear();
+      settled();
       return _cache;
     }
   } catch (e) {
@@ -149,6 +157,7 @@ export function loadSettings() {
   }
   _loadErr.checkCorruptOnly(FILE()); // 파일은 없고 손상 보존본만 남았으면 그 사실을 오류로 세운다
   _cache = emptySettings();
+  settled();
   return _cache;
 }
 
@@ -593,7 +602,7 @@ export function directorConnSig(d) {
 }
 
 export function onSettingsChange(cb) { _listeners.add(cb); return () => _listeners.delete(cb); }
-export function _resetForTest() { _cache = null; _loadErr.clear(); }
+export function _resetForTest() { _cache = null; _loadErr.clear(); _readErrSeen = false; }
 /**
  * 시험 전용 — 52회차 D1 이전의 옛 설정(Director 하나에 vCenter 여럿)을 **이미 저장된 파일** 로 놓는다(저장 판정을 거치지 않는다).
  * 업그레이드 전 설치본의 bareos.json 이 이 모양이고, 그 짝은 이후 저장에서도 그대로 둔다(directorBindIssue). 한 Director 로 여러 vCenter 흐름을 보는 시험의 준비용.

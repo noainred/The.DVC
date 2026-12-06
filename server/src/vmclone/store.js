@@ -64,11 +64,21 @@ export function jobsLoadError() { load(); return _loadErr.get(); }
  *   관리자 저장도 409 로 거절한다(writeFile). parse 실패는 예전과 같다.
  */
 const _reader = makeJsonFileReader(() => FILE, { parse: (t) => t, preserve: false, tag: 'vmclone' });
+// v2.803: 잡·실행 기록이 바뀔 때마다 오른다 — 백업 현황 Detail 응답 캐시 키(Clone 칸이 실행 직후에도 낡지 않게). 메모리에만 둔 기록도 바뀐 것이다.
+let _rev = 0;
+/*
+ * 보안 잔여 11-27 화면 반증 11b N11b-1(재현): 읽기 오류 동안 load() 는 빈 목록을 캐시하지 않고 돌려주는데 세대는 그대로였다 —
+ *   그 사이 Detail(Clone 칸 '모름' — 탐침 22)이 응답 캐시에 실리면, 30초 뒤 다시 읽혀도 세대가 같아 같은 주소로 그 판이 60초(TTL) 남았다.
+ *   읽기 오류를 본 뒤 적재(ok · 없음 · 손상)가 끝나면 세대를 한 번 올린다(groups.js · policy.js 와 같은 모양).
+ */
+let _readErrSeen = false;
+const settled = () => { if (_readErrSeen) { _readErrSeen = false; _rev += 1; } };
 function load() {
   if (_db) return _db;
   const rr = _reader.read();
   if (rr.kind === 'read-error') {
     _loadErr.readError(rr.error, { retryMs: READ_RETRY_MS });
+    _readErrSeen = true;
     return { jobs: [], ops: [] };   // 캐시하지 않는다 — 쓰기는 writeFile 이 거절한다(persist 는 오류 중 쓰지 않는다)
   }
   try {
@@ -76,6 +86,7 @@ function load() {
       const p = JSON.parse(rr.value);
       _db = { jobs: Array.isArray(p.jobs) ? p.jobs : [], ops: Array.isArray(p.ops) ? p.ops : [] };
       _loadErr.ok();
+      settled();
       return _db;
     }
     _loadErr.missing();
@@ -84,6 +95,7 @@ function load() {
     preserveCorrupt(FILE); // 파싱 실패 원본 보존 — 빈 목록 저장이 클론 원장을 지우는 사고 방지
   }
   _db = { jobs: [], ops: [] };
+  settled();
   return _db;
 }
 
@@ -120,9 +132,8 @@ export async function jobsDurable() { const p = _lastWrite; if (p) await p; }
  *   관리자 저장(persistByAdmin)·'기본값으로 확정' 만 파일을 쓰고 오류를 푼다.
  */
 let _heldWarned = false;
-// v2.803: 잡·실행 기록이 바뀔 때마다 오른다 — 백업 현황 Detail 응답 캐시 키(Clone 칸이 실행 직후에도 낡지 않게). 메모리에만 둔 기록도 바뀐 것이다.
-let _rev = 0;
-export function jobsRev() { return _rev; }
+/** 응답 캐시 키 전용 — 먼저 load() 를 불러 읽기 오류 뒤의 회복(세대 올림)이 이 값에 실리게 한다(재읽기는 READ_RETRY_MS 간격). */
+export function jobsRev() { load(); return _rev; }
 function persist() {
   _rev++;
   load();
@@ -637,4 +648,4 @@ export function jobVmIds(vcenterId) {
   return load().jobs.filter((j) => j.vcenterId === vcenterId && j.enabled).map((j) => j.vmId);
 }
 
-export function _resetForTest() { flushQueuedSync(FILE); _db = null; _reader.reset(); } // CONFIG_DIR 교체 테스트용 · 재시작 흉내(대기열 본문은 종료 flush 가 쓴다)
+export function _resetForTest() { flushQueuedSync(FILE); _db = null; _reader.reset(); _readErrSeen = false; } // CONFIG_DIR 교체 테스트용 · 재시작 흉내(대기열 본문은 종료 flush 가 쓴다)
