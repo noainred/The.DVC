@@ -1152,6 +1152,14 @@
       - N11-3: 지금 보내기 감사 기록 detail 이 '보냄 · N대'(모름이 있어도) → `staleCountPhrase`(화면 · 메일 · 상태 글과 같은 하한 문구).
       - N11-4: 위 정정 — 그룹 읽기 오류 → 없음 · 손상 갈래 시험.
       - 변이(메인 — 11회차 수정 15건): 14 잡힘 · 생존 1(`_resetPolicyForTest` 가 읽기 오류 표지를 지우지 않음 — 시험용 초기화 · 운영 무관). 원본 복원 대조(`git status` 같음).
+    - **main 3.83.0 병합 반증 1(권한 내리기 · keys 런처 — 2026-12-06 에이전트)**: 세 경로(pty · 떼어 냄 · 터미널 없음)의 이름 떼기와 키 전달 · git 소스 래퍼(uid 65534 · 이상한 이름 0 ·
+      VP_ROOT_ONLY 정리 · 표준 입력 중계 · 종료 코드) · 신호 전달 · 사본 일치(함수 9개 md5)를 실행으로 확인 — 결함 없음. 시험 공백과 참고를 고쳤다:
+      - M4: pty 경로의 이름 떼기(envx)는 생성물 정규식만 지켰다 → G3c(python pty.fork)에 이상한 이름 · 함수 글자를 넣어 부르고 0 을 본다(`secResidual1127G2Sudo` — 변이 L6 잡힘).
+      - M5: keys 런처의 SECRETS_KEY 한정 · 정리 순서 · `-p` 는 G2d 소스 정규식만 → 실제 런처가 도구에 넘기는 환경을 찍는 시험(`sshKeyImport3590` — 목록 · 키 가져오기 두 길:
+        SECRETS_KEY 없음(portal.env 값 · root 셸 값 둘 다) · 이상한 이름 · 함수 글자 0 · bash -p · 키는 표준 입력으로). 변이 mb5 · mb6 · mb7 잡힘.
+      - M6: `vp_env_scrub` 은 otp · users 를 위해 SECRETS_KEY 를 남기므로 root 셸이 export 한 값이 keys 도구까지 갔다 → keys(otp · users 밖) 런처는 `unset SECRETS_KEY`.
+      - 범위 밖 지적: `vp_path_controllers` 가 `stat %F` 를 로캘 그대로 읽었다(번역된 stat 이면 'symbolic link' · 'directory' 비교가 어긋나 sticky 폴더 · 링크 길을 거절 — 닫는 쪽) → `LC_ALL=C`
+        (시험: 번역하는 가짜 stat + 한글 로캘에서 sticky · 링크 길 판정 — 변이 L5 잡힘).
 
 - **root 로 넘기는 sudo 는 인자 무제한 명령을 허용하지 않는다 — root 소유 인자 검사 래퍼**(보안 잔여 11-27 M-5 — 2026-09-12 감사 M-5 · 2026-11-08 OLD-1 · 사용자 결정 '래퍼로 제한' ·
   `packaging/offline/vmware-portal-firewall-cmd` → `/usr/local/libexec/vmware-portal-firewall-cmd` · 상세 `server/src/hostaccess/CLAUDE.md` '실행 경계' · 회귀 `server/test/secResidual1127FwWrapper.test.js` 16개 · 변이 45 중 44):
