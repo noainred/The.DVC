@@ -121,7 +121,11 @@ test('S7-1 라우트 — 손상: POST settings/directors · PUT settings 는 409
     REG.addJob({ vcenterId: vc, vmId: `${vc}:s7-a`, vmName: 's7-a', dc: 'DC', folder: '/', directorId: 'dir_ok', bareosJob: 'pv-s7-a', client: 'c', storage: 's', pool: 'p', createdBy: 't' }),
     REG.addJob({ vcenterId: vc, vmId: `${vc}:s7-b`, vmName: 's7-b', dc: 'DC', folder: '/', directorId: 'dir_ok', bareosJob: 'pv-s7-b', client: 'c', storage: 's', pool: 'p', createdBy: 't' }),
   ];
+  // 8회차 N8-3(변이 P06 생존): 데모 잡은 고아 수에서 뺀다 — 시드에 데모 잡이 없으면 빼기를 지워도 녹색이었다
+  jobs.push(REG.addJob({ vcenterId: vc, vmId: `${vc}:s7-demo`, vmName: 's7-demo', dc: 'DC', folder: '/', directorId: 'dir_ok', bareosJob: 'pv-s7-demo', client: 'c', storage: 's', pool: 'p', createdBy: 't', demo: true }));
+  assert.ok(REG.listJobs().some((j) => j.demo), '시험 전제: 원장에 데모 잡');
   const nonDemo = REG.listJobs().filter((j) => !j.demo).length;
+  assert.ok(nonDemo < REG.listJobs().length, '시험 전제: 데모 잡을 빼면 수가 다르다');
   try {
     setState('corrupt');
     assert.ok(ST.settingsLoadError(), '시험 전제: 손상');
@@ -133,6 +137,17 @@ test('S7-1 라우트 — 손상: POST settings/directors · PUT settings 는 409
     const put = await call('PUT', '/tools/bareos-backup/settings', { defaults: { level: 'Full' } });
     assert.deepEqual([put.st, put.j?.code], [409, 'settings-corrupt-confirm'], put.txt.slice(0, 300));
     assert.equal(put.j?.orphanJobs, nonDemo);
+    // 8회차 N8-3(변이 P07 생존 · 탐침 15 C2 실측): 원장을 못 읽으면 listJobs() 가 빈 목록이라 '(0개)' 로 보였을 것 — 수를 모른다(null)
+    const JF = path.join(process.env.CONFIG_DIR, 'bareos-jobs.json');
+    fs.renameSync(JF, `${JF}.n83`); fs.mkdirSync(JF); REG._resetForTest();
+    try {
+      assert.ok(REG.registryLoadError(), '시험 전제: 원장 읽기 오류');
+      assert.equal(REG.listJobs().length, 0, '시험 전제: 못 읽은 원장은 빈 목록을 준다(0 으로 셀 위험)');
+      const u = await call('POST', '/tools/bareos-backup/settings/directors', { name: '새 법인', host: '10.0.0.1', port: 9101 });
+      assert.deepEqual([u.st, u.j?.code], [409, 'settings-corrupt-confirm'], u.txt.slice(0, 300));
+      assert.equal(u.j?.orphanJobs, null, '원장을 못 읽으면 고아 수는 모름(null) — 0 이 아니다');
+    } finally { fs.rmSync(JF, { recursive: true, force: true }); fs.renameSync(`${JF}.n83`, JF); REG._resetForTest(); }
+    assert.equal(REG.registryLoadError(), null, '시험 정리: 원장 회복');
     // 두 번째 잠금(orphanOf) — 거절 뒤에도 원장 대상은 고아로 보지 않는다
     for (const j of jobs) assert.equal(BB.orphanOf(REG.getJob(j.id)), false, `${j.id}: 손상 동안 고아 아님`);
     // 확정 → 201 · 표지 해제(사람이 고른 결과 — 그 뒤 원장 대상은 아는 Director 가 없다)

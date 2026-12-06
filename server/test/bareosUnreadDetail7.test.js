@@ -100,9 +100,37 @@ test('N7-1 · N7-6 — 읽힘 → 못 읽음 → 회복: 세부 bareosSetUnread 
   assert.equal(await summaryFlag('/tools/backup-summary/schedule'), false, 'N7-1: 일정 — 회복 뒤 바로');
 });
 
+test('8회차 N8-2 — 원장 읽기 오류 → 회복: 일정 응답 bareosRegistryUnreadable(그룹 예약 보류 · Director 회차 모름) · 세부 · 현황이 같은 스냅샷 세대 안에서 캐시 없이 바뀐다', async () => {
+  const JF = path.join(process.env.CONFIG_DIR, 'bareos-jobs.json');
+  const sched = async () => { const r = await get('/tools/backup-summary/schedule'); assert.equal(r.st, 200, r.txt.slice(0, 200)); return r.j; };
+  const s0 = await sched();
+  assert.equal(s0.bareosRegistryUnreadable, undefined, '읽힘: 표지 없음');
+  const d0 = await detail();
+  assert.equal(d0.j.bareosUnreadable, undefined, '읽힘: 세부 결과 앎');
+  fs.renameSync(JF, `${JF}.n82`); fs.mkdirSync(JF); REG._resetForTest();
+  try {
+    assert.ok(REG.registryLoadError(), '시험 전제: 원장 읽기 오류');
+    const s1 = await sched();
+    assert.equal(s1.bareosRegistryUnreadable, true, 'N8-2: 일정 — 원장 못 읽음 표지(캐시된 읽힘 판본이 아니다)');
+    assert.equal(s1.bareosSettingsUnreadable, undefined, '설정은 읽힌다(까닭을 섞지 않는다)');
+    const d1 = await detail();
+    assert.equal(d1.j.bareosUnreadable, true, '세부 — 원장 못 읽음(캐시 아님)');
+    assert.equal(d1.j.bareosSetUnread, undefined, '세부 — 까닭은 설정이 아니다(웹 원장 갈래 배너)');
+  } finally { fs.rmSync(JF, { recursive: true, force: true }); fs.renameSync(`${JF}.n82`, JF); REG._resetForTest(); }
+  assert.equal(REG.registryLoadError(), null);
+  const s2 = await sched();
+  assert.equal(s2.bareosRegistryUnreadable, undefined, '회복 뒤 바로(같은 스냅샷 세대)');
+  const d2 = await detail();
+  assert.equal(d2.j.bareosUnreadable, undefined, '세부 — 회복 뒤 바로');
+});
+
 test('N7-1 구조 — Bareos 설정을 읽는 백업 현황 캐시 열쇠 5곳 모두 설정 조각(bareosSetKey)을 단다', () => {
   const src = fs.readFileSync(new URL('../src/routes/api/veeam.js', import.meta.url), 'utf8');
-  assert.match(src, /const bareosSetKey = \(\) => `\|bs\$\{bareosSettingsRev\(\)\}\|bu\$\{bareosSetUnreadBit\(\)\}`;/);
+  assert.match(src, /const bareosRegUnreadBit = \(\) => \{ try \{ return bareosRegistryLoadError\(\) \? 1 : 0; \} catch \{ return 1; \} \};/);
+  assert.match(src, /const bareosSetKey = \(\) => `\|bs\$\{bareosSettingsRev\(\)\}\|bu\$\{bareosSetUnreadBit\(\)\}\|br\$\{bareosRegUnreadBit\(\)\}`;/);
+  assert.match(src, /const regUnread = bareosRegUnreadBit\(\) === 1;/);
+  assert.match(src, /directorScheduleItems\(bs, regUnread \? \[\] : bareosJobDigests\(\)/);
+  assert.match(src, /\.\.\.\(regUnread \? \{ bareosRegistryUnreadable: true \} : \{\}\) \};/);
   for (const k of ["'backup-summary'", "'backup-summary-stale'", "'backup-summary-schedule'", "'backup-summary-errors'", '`backup-detail:${t.vcenterId}`']) {
     const at = src.indexOf(`memoJson(req, res, ${k}`);
     assert.ok(at > 0, `${k} 캐시 자리`);

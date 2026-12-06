@@ -1046,7 +1046,8 @@ async function scheduleData(req, snap, scope, region = '') {
   const week = now + 7 * 86_400_000; const h24 = now + 86_400_000;
   // v2.839 Director 스케줄 회차(정책 수집본 — 그 법인의 포탈 잡이 든 회차만 · Director 에 접속하지 않는다)
   let dirItems = new Map();
-  try { const bs = bareosReadableSettings(); if (bs) dirItems = directorScheduleItems(bs, bareosRegistryLoadError() ? [] : bareosJobDigests(), now, week, { demo: bareosIsDemoActive() }); } catch { dirItems = new Map(); }   // 6회차 S6-1: 못 읽으면 Director 회차 모름(응답 표지)
+  const regUnread = bareosRegUnreadBit() === 1;   // 8회차 N8-2: 원장을 못 읽으면 Director 회차(포탈 잡이 든 회차)를 모르고 그룹 예약도 보류다 — 응답 표지
+  try { const bs = bareosReadableSettings(); if (bs) dirItems = directorScheduleItems(bs, regUnread ? [] : bareosJobDigests(), now, week, { demo: bareosIsDemoActive() }); } catch { dirItems = new Map(); }   // 6회차 S6-1: 못 읽으면 Director 회차 모름(응답 표지)
   const sites = [];
   for (const vc of vcs) {
     await maybeYield();
@@ -1064,7 +1065,7 @@ async function scheduleData(req, snap, scope, region = '') {
     return { id: x.id, name: x.name, veeam: v.slice(0, MAX_ITEMS_PER_SITE), bareos: x.bareos ? g.slice(0, MAX_ITEMS_PER_SITE) : null, overlap: overlapOf(v, g), more: Math.max(0, v.length - MAX_ITEMS_PER_SITE) + Math.max(0, g.length - MAX_ITEMS_PER_SITE),
       ...(x.bareos ? { groups: groupOverlaps(v, g) } : {}) };
   });
-  return { ok: true, at: now, hours: 24, rows, days: sevenDays(sites.map((x) => ({ veeam: x.veeam, bareos: x.bareos || [] })), dayStartMs(dayIndex(now))), ...(groups ? {} : { groupsUnreadable: true }), ...(bareosSettingsUnreadable() ? { bareosSettingsUnreadable: true } : {}) };   // 6회차 S6-1: Director 회차 모름
+  return { ok: true, at: now, hours: 24, rows, days: sevenDays(sites.map((x) => ({ veeam: x.veeam, bareos: x.bareos || [] })), dayStartMs(dayIndex(now))), ...(groups ? {} : { groupsUnreadable: true }), ...(bareosSettingsUnreadable() ? { bareosSettingsUnreadable: true } : {}), ...(regUnread ? { bareosRegistryUnreadable: true } : {}) };   // 6회차 S6-1: Director 회차 모름
 }
 
 /**
@@ -1161,7 +1162,9 @@ async function staleData(req, snap, scope, o) {
  * 화면 반증 7회차 N7-1(재현): 백업 현황 캐시 열쇠의 Bareos 설정 조각 — 설정 세대(매핑 · Director 저장) + 못 읽음 비트(bareosViews.setUnreadBit 하나).
  *   빠져 있어 회복 뒤에도 같은 스냅샷 세대 · 60초 안에는 '설정 못 읽음' 응답이 캐시로 나갔다(Bareos 현황 · 정책 · 진행은 6회차 N6-1(b)에 이미 달았다).
  */
-const bareosSetKey = () => `|bs${bareosSettingsRev()}|bu${bareosSetUnreadBit()}`;
+// 8회차(N8-2 조사 중 판독): 원장 읽기 오류도 재시작 없이 풀린다(30초 재읽기 — registryRev 는 오르지 않는다) — Bareos 화면(bareosViews · bareosBackup)처럼 못 읽음 비트를 단다
+const bareosRegUnreadBit = () => { try { return bareosRegistryLoadError() ? 1 : 0; } catch { return 1; } };
+const bareosSetKey = () => `|bs${bareosSettingsRev()}|bu${bareosSetUnreadBit()}|br${bareosRegUnreadBit()}`;
 
 /**
  * v2.835: 그 vCenter 의 VM → 다음 Bareos 그룹 회차(그룹 예약이 켜진 그룹만 · groupSchedule.nextSlot). 그룹 파일을 못 읽으면 빈 맵(다음 예정 '—' — 없다고 단정하지 않는다).

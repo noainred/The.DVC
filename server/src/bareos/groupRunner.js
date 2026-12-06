@@ -771,10 +771,14 @@ export async function groupTick(now = Date.now(), { catchupMs = CATCHUP_MS } = {
       return { scanned: false, fired, missed, held: 'settings-unreadable' };
     }
     if (_setHeldWarned) { _setHeldWarned = false; console.log('[bareos] Bareos 설정을 다시 읽었습니다 — 백업 그룹 예약 보류를 풉니다.'); }
-    // N7-3: 이번 훑기 앞의 보류 구간 — 그 사이에 돌 차례가 된 회차의 놓침은 'held'
+    // N7-3: 이번 훑기 앞의 보류 구간 — 보류가 시작될 때(heldFrom) 아직 따라잡을 수 있던 회차의 놓침은 'held'
+    //   8회차 N8-1(재현): 예전 판정(회차 ≥ heldFrom)은 재시작 직후 곧바로 보류면 그 직전 회차(재시작 5분 앞 — 보류만 아니었으면 첫 틱이 따라잡았다)를
+    //   'down'(포탈이 꺼져 있었음)으로 적었다. heldFrom 에 따라잡기 범위 안이었는가로 가른다(decideFire 의 범위와 같은 경계 — now - at > catchupMs 면 놓침).
+    //   앞 훑기가 있었으면 그보다 앞 회차는 그 훑기가 이미 돌렸거나 놓침으로 적었다. 남긴 것: 보류 중 재시작하면 앞 프로세스의 보류 구간은 메모리에 없어
+    //   재시작 시각보다 범위 넘게 앞의 회차는 'down' 이다(보류 시작을 파일에 남기지 않는다 — 설정 못 읽음은 대개 기동 때 생긴다).
     const heldFrom = _heldSince ? (_lastScanAt || _heldSince) : 0;
     _heldSince = 0; _lastScanAt = now;
-    const missReason = (d) => d.reason || (heldFrom && d.slot.at >= heldFrom ? 'held' : 'down');
+    const missReason = (d) => d.reason || (heldFrom && d.slot.at + catchupMs >= heldFrom ? 'held' : 'down');
     const due = []; const miss = []; const byId = new Map();
     for (const g of listGroups()) {
       const nowKey = slotKey(now, g.schedule);   // v2.901: 그 그룹의 기준 시계로

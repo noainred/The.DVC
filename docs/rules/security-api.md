@@ -1056,9 +1056,10 @@
       - N7-3(재현 · 판독): 그룹 예약이 보류 중인데 일정 · 세부 '다음 예정' 이 그룹 회차를 예정으로 그렸고, 보류가 따라잡기 범위(6시간)를 넘기면 놓침 사유가 'down'(포탈이 꺼져 있었음)이었다 →
         `groupRunner` 가 보류 시작(`_heldSince`)과 그 앞의 마지막 훑기(`_lastScanAt`)를 남겨 그 사이에 돌 차례가 된 회차는 **'held'**(예약을 보류하던 중이었음 — 그룹 · 원장 못 읽음 보류도 같다) ·
         재시작 직후 바로 보류면 보류를 처음 본 시각 앞의 회차는 'down' 그대로. 웹 `MISSED_REASON.held` · 일정 주석 · 세부 배너에 '그룹 예약은 보류 중(그린 그룹 회차는 고쳐질 때까지 돌지 않음)'.
-        시험 `bareosGroups2830` ⑤ N7-3(네 갈래 + 웹 사유 글 대조). 그린 회차를 지우지는 않았다(따라잡기 범위 안에 고쳐지면 그대로 돈다 — 문구로 말한다).
+        시험 `bareosGroups2830` ⑤ N7-3(네 갈래 + 웹 사유 글 대조). 그린 회차를 지우지는 않았다(따라잡기 범위 안에 고쳐지면 그대로 돈다 — 문구로 말한다). 변이 7/7(메인 G01~G07) · 8회차 반증 재측정 7건 중 6 잡힘 · 1 동치(G16 경계 시각 발사).
       - N7-4(변이 K01 · K02 생존): 소비처 분류 시험 ③ 이 세 로더 이름의 중괄호 import 만 봤다 → 두 모듈에서 본문 · 기본 인자에 `loadSettings()` · `effectiveSettings()` 가 있는 **내보낸 함수를 모두 로더로**
         (손으로 적지 않는다 — `directorById` · `siteFor` · `publicSettings` · `jobDirectorId` …) · `import * as` 는 모든 로더. veeam.js 는 암묵 로더를 설정을 인자로 넘겨서만 부른다(소스 대조).
+        변이 K01 · K02 잡힘(메인) · 8회차 반증 K05(새 소비처) 잡힘.
         **남긴 것(타협)**: 못 읽음 토큰은 여전히 파일 단위다 — 토큰이 있는 파일에 판정 없는 새 경로를 더하면(K03) 시험이 보지 못한다(경로 단위는 사람 검토 몫).
       - N7-5: REVIEWED 사유 두 개(install/targets · portalCheck)의 서술을 사실대로 고쳤다(결론은 같다) · 위 6회차 S6-3 줄 정정.
       - N7-6(변이 F09 · F12 생존): 세부 응답의 `bareosSetUnread`(웹 원인 문구) · 못 읽는 동안 Director 스케줄 회차를 그리지 않는 것(잡의 directorId · 남은 정책 수집본으로 정하지 않는다)을
@@ -1069,6 +1070,20 @@
       'Bareos 결과 모름 — 정책≠실제·RPO 는 모름(0 이 아님)' 배너 옆에 큰 'RPO 미달 0' 이 보였다 → 웹 `backupViewText.filterUnknownCounts`(칩 판정과 같은 입력 — 정책이 있는데 판정 null ·
       staleOf unknown · 꺼진 VM 포함 · 기준 일수 같게)를 `filterCountText` 에 넘겨 아는 것 0 이면 '—' · 그 밖은 '≥N' + 제목에 뺀 수. KPI 는 `cntText`(하한 글자를 fmtNum 이 '—' 로 지우지 않게).
       시험 웹 `backupDetailLowerBound9` · 변이 17/17(J01~J06 JSX 는 소스 대조로만 — 그리기는 다음 Chromium).
+    - **화면 반증 8회차(에이전트 — must 0 · should 0 · nit 4) 반영**(①~④ 회귀 없음 — S7-1 확정 경로 · held 경계 · 설정 세대 무효화 · 세부 하한 무작위 대조 12,000개):
+      - N8-1(재현): held 판정이 '회차 ≥ 보류 시작' 이라 재시작 직후 곧바로 보류면 그 직전 회차(보류만 아니었으면 첫 틱이 따라잡았다)가 'down'(포탈이 꺼져 있었음)이었다 →
+        `groupRunner` 가 '보류 시작 때 아직 따라잡을 수 있던 회차'(`d.slot.at + catchupMs >= heldFrom` — decideFire 와 같은 경계 · 인자 범위)로 가른다. 시험 `bareosGroups2830` ⑤ ③b · ③c(경계 두 갈래 · 범위 2시간).
+        **남긴 것(타협)**: 보류 중 재시작하면 앞 프로세스의 보류 구간은 메모리에 없어 재시작 시각보다 범위 넘게 앞의 회차는 'down' 이다(보류 시작을 파일에 남기지 않음).
+      - N8-2(판독): 원장(bareos-jobs.json)을 못 읽어도 그룹 틱은 보류하는데 '그룹 예약 보류' 문구가 설정 갈래에만 있었다. 조사 중 더 찾음 — 일정 응답은 원장 갈래를 표지 없이
+        Director 회차 없는 일정으로 그렸고(7일 칸 · 빈 일정 문구가 '0 · 없음'), 백업 현황 캐시 열쇠 5곳에 원장 못 읽음 비트가 없어(읽기 오류는 30초 재읽기로 풀리는데 registryRev 는 그대로)
+        회복 뒤 60초 동안 옛 판본이 나갈 수 있었다(N7-1 과 같은 꼴) → `veeam.js bareosRegUnreadBit`(던지면 못 읽음)를 `bareosSetKey` 에 · 일정 응답 `bareosRegistryUnreadable` ·
+        웹 `backupSummaryPlan.dirSchedUnknown`(설정 또는 원장 — 7일 칸 · 빈 일정 문구) · `schedUnreadNote`(일정 주석 한 곳 — 둘 다면 '설정 · 원장' 한 번) · 세부 배너 원장 갈래에 보류 문장.
+        시험 서버 `bareosUnreadDetail7`(원장 읽기 오류 → 회복을 같은 스냅샷 세대에서) · 웹 `backupSchedRegUnread8`.
+      - N8-3(변이 P06 · P07 생존 · 실측): 409 `orphanJobs` 의 원장 못 읽음 가드(`listJobs()` 가 빈 목록 — '(0개)' 로 보였을 것) · 데모 잡 제외를 시험이 고정하지 않았다 → `bareosCorruptConfirm7` 에 두 갈래.
+      - N8-4: 위 N7-3 · N7-4 줄에 변이 수를 적었다(audits.md 가 이 파일로 넘기던 것).
+      - 변이 14/14(M07 Director 회차 원장 판정 · M08 비트가 던지면 — 읽기 오류에서는 빈 원장이라 동작이 같아 소스 대조로만 잡힌다 · M11 · M12 JSX 소스 대조).
+      - **정정**: 6회차 커밋(S6-1 — `veeam.js` dirFail · bareos 줄)과 7회차 커밋(N7-1 — 캐시 열쇠)이 소스 대조 시험 두 개(`leftoverB56` S1 · `backupPriority2787` C)를 깨뜨린 채 푸시됐다 —
+        관련 시험을 파일 이름으로 골라 돌려 그 둘이 빠졌다. 바꾼 소스 파일을 읽는 시험을 내용으로 찾아(grep) 돌린 8회차에 발견해 정규식을 새 코드에 맞췄다(동작 결함 아님 · 전량 verify 전).
 
 - **root 로 넘기는 sudo 는 인자 무제한 명령을 허용하지 않는다 — root 소유 인자 검사 래퍼**(보안 잔여 11-27 M-5 — 2026-09-12 감사 M-5 · 2026-11-08 OLD-1 · 사용자 결정 '래퍼로 제한' ·
   `packaging/offline/vmware-portal-firewall-cmd` → `/usr/local/libexec/vmware-portal-firewall-cmd` · 상세 `server/src/hostaccess/CLAUDE.md` '실행 경계' · 회귀 `server/test/secResidual1127FwWrapper.test.js` 16개 · 변이 45 중 44):

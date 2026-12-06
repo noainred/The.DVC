@@ -503,8 +503,28 @@ test('⑤ 화면 반증 7회차 N7-3 — 보류가 따라잡는 범위를 넘기
     const r3 = await runner.groupTick(s3.at + H + 60_000);
     assert.ok(r3.missed.includes(G1), JSON.stringify(r3));
     assert.deepEqual([groups.getGroup(G1).missed.key, groups.getGroup(G1).missed.reason], [s3.key, 'down'], '재시작 앞의 회차는 보류가 아니라 꺼짐');
+    // ③b 8회차 N8-1(재현): 재시작이 회차 5분 뒤 · 곧바로 보류 — 보류만 아니었으면 첫 틱이 따라잡았다 → held
+    const s5 = S.nextSlot(g.schedule, s3.at + 2 * 86_400_000);
+    runner._resetGroupRunnerForTest();
+    breakSet();
+    try { const h = await runner.groupTick(s5.at + 5 * 60_000); assert.equal(h.held, 'settings-unreadable'); } finally { fixSet(); }
+    const r5 = await runner.groupTick(s5.at + H);
+    assert.ok(r5.missed.includes(G1), JSON.stringify(r5));
+    assert.deepEqual([groups.getGroup(G1).missed.key, groups.getGroup(G1).missed.reason], [s5.key, 'held'], '재시작 직후 보류 — 그 직전 회차는 따라잡을 수 있었다');
+    // ③c 경계(decideFire 와 같다): 보류를 처음 본 시각 = 회차 + 범위 정확히 → held · 1ms 넘으면 down. 범위는 인자(기본 6시간과 다른 2시간 — 상수를 쓰면 잡힌다)
+    const CU = 2 * 3_600_000;
+    const sA = S.nextSlot(g.schedule, s5.at + 2 * 86_400_000);
+    const sB = S.nextSlot(g.schedule, sA.at + 2 * 86_400_000);
+    for (const [sb, off, want] of [[sA, CU, 'held'], [sB, CU + 1, 'down']]) {
+      runner._resetGroupRunnerForTest();
+      breakSet();
+      try { const h = await runner.groupTick(sb.at + off, { catchupMs: CU }); assert.equal(h.held, 'settings-unreadable'); } finally { fixSet(); }
+      const rx = await runner.groupTick(sb.at + H, { catchupMs: CU });
+      assert.ok(rx.missed.includes(G1), JSON.stringify(rx));
+      assert.deepEqual([groups.getGroup(G1).missed.key, groups.getGroup(G1).missed.reason], [sb.key, want], `보류 첫 틱 = 회차 + ${off}ms`);
+    }
     // ④ 그룹 파일 못 읽음 보류도 같다(N7-3 — 그룹 · 원장 못 읽음 보류에도 있던 꼴)
-    const s4 = S.nextSlot(g.schedule, s3.at + 2 * 86_400_000);
+    const s4 = S.nextSlot(g.schedule, sB.at + 2 * 86_400_000);
     await runner.groupTick(s4.at - 30_000);
     const gf = path.join(tmp, 'bareos-groups.json');
     const raw = fs.readFileSync(gf, 'utf8');
