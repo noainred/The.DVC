@@ -506,3 +506,8 @@
     루트 `after` 훅(가로챈 `fs.readFileSync` · `Date.now` 되돌림)을 먼저 돌린다 — 이름으로 거른 실행(`--test-name-pattern`)에서 앞 시험이 건너뛰어지면 그 await 동안 훅이 돌아
     뒤 시험의 주입기가 이미 풀려 있었다(전체 실행은 타이밍상 통과 — 플레이크 후보). 뒤 시험이 쓸 모듈은 위에서 미리 부르고, 거른 실행으로도 한 번 돌려 본다
     (`readErrRecover11f`). 같은 구조의 다른 시험 파일 28개(반증 awk 스윕)는 영향을 확인하지 않았다 — 다음 점검 후보.
+  - **셸 시험은 로컬 셸 시작 파일이 가린다 — node 가 띄운 bash 는 bashrc 를 읽는다**(v3.84.0 CI — G2c rc=127 · `env: 'runuser': No such file or directory`): node `spawnSync` 의 기본 표준 입력은
+    소켓(libuv socketpair)이라 bash 가 '원격 셸 데몬이 띄움' 으로 판정해 `-c` 실행에서도 시스템 bashrc 를 읽는다. 이 컨테이너는 `/etc/bash.bashrc` 첫머리(비대화형 return 보다 위)의
+    nix 프로필이 PATH 를 `export` 해, 환경에 PATH 없이 띄운 셸이 `PATH="$1"` 을 내보내지 않는 CI 러너와 다르게 통과했다(러너 쪽 bashrc 내용은 확인하지 않았다 — 결과로 추정).
+    환경을 비우는 셸 시험은 `--norc` + 표준 입력 `'ignore'` 로 띄우고, 그 조건(내보냄 여부)을 시험 안에서 셸 내장 명령으로 직접 확인한다(`secResidual1127G2Sudo` G2c `exported=0`).
+    제품 쪽 교훈: 셸에서 `type -P` 로 확인한 도구를 다른 프로세스(`/usr/bin/env` · `setsid`)가 이름으로 다시 찾게 하지 말고 **확인한 절대 경로를 넘긴다**(`vp_as_user` — 세 사본).

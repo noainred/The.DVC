@@ -678,15 +678,16 @@ test('② 런처 — 생성물: keys 런처만 이 분기를 갖고 · 함수는
   // 세 경로 모두 fd 3 이상을 닫고 내려간다 · 중계는 INT · QUIT 무시 — 예전 꼴(그대로 runuser · "${drop[@]}" 실행 · 맨 cat 중계)이 남지 않는다
   const fn = lib.slice(lib.indexOf('vp_as_user() {'), lib.indexOf('\n}\n', lib.indexOf('vp_as_user() {')));
   // v3.84.0 병합: 권한을 내리는 명령 앞에 환경 이름 떼기(envx — 보안 잔여 11-27 G2 후속 T-3)가 붙는다 — pty 경로는 env → pdeathsig → runuser 순
-  assert.match(fn, /\n\s*vp_drop_exec "\$\{envx\[@\]\}" "\$\{pdt\[@\]\}" runuser -u "\$u" --pty -- "\$@" <&0 &\n\s*pid=\$!\n/, 'pty 경로 — 뒤에 띄워 본 셸이 기다리고 신호를 전한다(반증 4차 launcher4-1 — 예전 \'( … )\' 전경 실행은 본 셸이 TERM 에 바로 끝났다) · 표준 입력은 터미널 그대로');
+  // v3.84.0 CI(G2c rc=127): runuser · setpriv 는 확인한 절대 경로("$vpru" · "$vpsp")로 부른다 — 맨 이름은 env 가 내보낸 PATH 로 다시 찾는다
+  assert.match(fn, /\n\s*vp_drop_exec "\$\{envx\[@\]\}" "\$\{pdt\[@\]\}" "\$vpru" -u "\$u" --pty -- "\$@" <&0 &\n\s*pid=\$!\n/, 'pty 경로 — 뒤에 띄워 본 셸이 기다리고 신호를 전한다(반증 4차 launcher4-1 — 예전 \'( … )\' 전경 실행은 본 셸이 TERM 에 바로 끝났다) · 표준 입력은 터미널 그대로');
   assert.match(fn, /\( vp_drop_exec "\$\{drop\[@\]\}" "\$@" \)/, '터미널 없음 경로');
   assert.equal(fn.match(/vp_drop_exec setsid --wait "\$\{drop\[@\]\}" "\$@"/g)?.length, 2, '떼어 냄 경로 둘(표준 입력 /dev/null · 파이프)');
-  assert.doesNotMatch(fn.replace(/vp_drop_exec [^\n]*/g, ''), /runuser -u "\$u" --pty|"\$\{drop\[@\]\}" "\$@"/, 'vp_drop_exec 를 거치지 않는 권한 내림이 없다');
+  assert.doesNotMatch(fn.replace(/vp_drop_exec [^\n]*/g, ''), /"\$vpru" -u "\$u" --pty|runuser -u "\$u"|"\$\{drop\[@\]\}" "\$@"/, 'vp_drop_exec 를 거치지 않는 권한 내림이 없다');
   assert.equal(fn.match(/>\(trap '' INT QUIT; /g)?.length, 2, '중계 cat 둘 다 INT · QUIT 무시');
   assert.match(fn, /exec \{vpe\}> >\(trap '' INT QUIT; exec \{vpo\}>&-; exec "\$\{pdk\[@\]\}" cat >&2\)/, '둘째 중계는 첫 중계의 쓰는 끝을 닫는다(쥔 쪽 확인이 중계끼리를 세션 밖 쓰는 쪽으로 오인하지 않게)');
   // 반증 4차 launcher4-1: 신호 trap 은 두 경로 모두 띄우기 전에 · 기다림 고리는 vp_own_child 로 · keys 런처는 vp_as_user 를 본 셸에서 부른다
   const TRAPS = "trap 'vp_fwd_sig INT' INT; trap 'vp_fwd_sig QUIT' QUIT; trap 'vp_fwd_sig TERM' TERM; trap 'vp_fwd_sig HUP' HUP";
-  const ptyAt = fn.indexOf('vp_drop_exec "${envx[@]}" "${pdt[@]}" runuser -u "$u" --pty'); const detAt = fn.indexOf('vp_drop_exec setsid --wait');
+  const ptyAt = fn.indexOf('vp_drop_exec "${envx[@]}" "${pdt[@]}" "$vpru" -u "$u" --pty'); const detAt = fn.indexOf('vp_drop_exec setsid --wait');
   const t1 = fn.indexOf(TRAPS); const t2 = fn.indexOf(TRAPS, t1 + 1);
   assert.ok(t1 > 0 && t1 < ptyAt && t2 > ptyAt && t2 < detAt, '두 경로 모두 띄우기 전에 trap 을 건다');
   assert.equal(fn.match(/\[\[ -z "\$vpfwd" \]\] \|\| vp_fwd_sig "\$vpfwd"/g)?.length, 2, '띄우는 사이에 온 신호는 띄운 직후 전한다');

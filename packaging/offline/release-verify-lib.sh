@@ -414,7 +414,7 @@ vp_fwd_sig() {
 vp_as_user() {
   local u="$1"; shift
   local __vp_e="" __vp_n="" __vp_known="" __vp_strip=() envx=() drop=() pdt=() pdk=()
-  local pid="" rc=0 vpsig=0 vpfwd="" vpgrp=0 vptty=0
+  local pid="" rc=0 vpsig=0 vpfwd="" vpgrp=0 vptty=0 vpru="" vpsp=""
   if [[ "$(type -t compgen 2>/dev/null)" != builtin || ! -r "/proc/$$/environ" || ! -x /usr/bin/env ]]; then
     echo "✖ 이 셸이 넘길 환경을 확인할 수 없어(compgen · /proc/$$/environ · /usr/bin/env) '$u' 계정으로 내리지 않습니다 — root 셸의 환경 글자가 그대로 갈 수 있습니다." >&2
     return 126
@@ -437,12 +437,17 @@ vp_as_user() {
   envx=(/usr/bin/env "${__vp_strip[@]}")   # 세 경로 모두 권한을 내리는 명령 앞에 — 이름만 떼고 값은 환경으로(위 설명)
   if [[ -t 0 || -t 1 || -t 2 ]] || ( : </dev/tty ) 2>/dev/null; then vptty=1; fi
   # pdeathsig 는 터미널이 있는 두 경로(pty · 떼어 냄)만 쓴다 — 터미널이 없으면 확인하지 않는다(그 경로는 중계도 runuser --pty 도 없다).
-  if (( vptty )) && type -P setpriv >/dev/null 2>&1 && setpriv --pdeathsig KILL -- true 2>/dev/null; then pdt=(setpriv --pdeathsig TERM --); pdk=(setpriv --pdeathsig KILL --); fi
-  if type -P runuser >/dev/null 2>&1; then
-    if [[ -t 0 && -t 1 ]] && runuser --help 2>&1 | grep -q -- '--pty'; then
+  # 확인한 그 파일을 부른다(v3.84.0 CI 실측 — G2c rc=127): 예전에는 이 셸의 PATH 로 확인(type -P)하고 /usr/bin/env 가 '내보낸' PATH 로 다시 찾았다.
+  #   환경에 PATH 없이 시작한 bash 는 PATH 를 내보내지 않아 env 가 기본 경로에서 찾다 실패했다(127 — 경로가 다르면 확인하지 않은 다른 파일을 부를 수도 있다).
+  #   절대 경로만 받는다 — PATH 의 상대 항목('.')으로 찾은 것은 쓰지 않는다(없음과 같이 — 둘 다 없으면 아래에서 126).
+  vpru="$(type -P runuser 2>/dev/null)" || vpru=""; [[ "$vpru" == /* ]] || vpru=""
+  vpsp="$(type -P setpriv 2>/dev/null)" || vpsp=""; [[ "$vpsp" == /* ]] || vpsp=""
+  if (( vptty )) && [[ -n "$vpsp" ]] && "$vpsp" --pdeathsig KILL -- true 2>/dev/null; then pdt=("$vpsp" --pdeathsig TERM --); pdk=("$vpsp" --pdeathsig KILL --); fi
+  if [[ -n "$vpru" ]]; then
+    if [[ -t 0 && -t 1 ]] && "$vpru" --help 2>&1 | grep -q -- '--pty'; then
       # 표준 입력은 '<&0' 으로 터미널 그대로 — 작업 제어 없는 bash 는 뒤에 띄운 명령의 표준 입력을 /dev/null 로 바꾼다(리다이렉션이 있으면 그대로 — 실측).
       trap 'vp_fwd_sig INT' INT; trap 'vp_fwd_sig QUIT' QUIT; trap 'vp_fwd_sig TERM' TERM; trap 'vp_fwd_sig HUP' HUP
-      vp_drop_exec "${envx[@]}" "${pdt[@]}" runuser -u "$u" --pty -- "$@" <&0 &
+      vp_drop_exec "${envx[@]}" "${pdt[@]}" "$vpru" -u "$u" --pty -- "$@" <&0 &
       pid=$!
       [[ -z "$vpfwd" ]] || vp_fwd_sig "$vpfwd"
       while :; do wait "$pid"; rc=$?; vp_own_child "$pid" || break; done
@@ -450,9 +455,9 @@ vp_as_user() {
       (( vpsig )) && rc=$vpsig
       return "$rc"
     fi
-    drop=("${envx[@]}" runuser -u "$u" --)
-  elif type -P setpriv >/dev/null 2>&1; then
-    drop=("${envx[@]}" setpriv --reuid="$(id -u "$u")" --regid="$(id -g "$u")" --init-groups --)
+    drop=("${envx[@]}" "$vpru" -u "$u" --)
+  elif [[ -n "$vpsp" ]]; then
+    drop=("${envx[@]}" "$vpsp" --reuid="$(id -u "$u")" --regid="$(id -g "$u")" --init-groups --)
   else
     echo "✖ runuser·setpriv 가 없어 '$u' 계정으로 권한을 내릴 수 없습니다 — root 로 앱 트리를 실행하지 않습니다." >&2
     return 126

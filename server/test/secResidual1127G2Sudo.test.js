@@ -233,7 +233,7 @@ test('G2d 함수 가림(반증 2회차 R-4 — 재현) — 환경의 BASH_FUNC_e
   assert.match(gen, /\nif \[\[ "\$KIND" == otp \|\| "\$KIND" == users \]\]; then\n {2}VP_KNODE=""[\s\S]*?\n {2}if \[\[ \$\{#VP_SKEY\} -ge 16 \]\]; then export SECRETS_KEY="\$VP_SKEY"; fi\n/, 'SECRETS_KEY 는 otp · users 에만');
 });
 
-test('G2c vp_as_user 실패 닫힘(반증 S-2) — runuser · setpriv 가 둘 다 없으면 126 · 명령을 실행하지 않는다 · 있으면 그 도구로만 부른다(세 사본 각각 · root 불필요 — CI 에서도 돈다)', () => {
+test('G2c vp_as_user 실패 닫힘(반증 S-2) — runuser · setpriv 가 둘 다 없으면 126 · 명령을 실행하지 않는다 · 있으면 그 도구로만 부른다(세 사본 각각 · root 불필요 — CI 에서도 돈다) · PATH 를 내보내지 않은 셸에서도(v3.84.0 CI rc=127)', () => {
   const copies = [['release-verify-lib.sh', LIB], ...WRAPPERS.map((w) => [w, path.join(REPO, w)])];
   const dir = tmpDir();
   const none = path.join(dir, 'none'); const ru = path.join(dir, 'ru'); const sp = path.join(dir, 'sp');
@@ -245,8 +245,11 @@ test('G2c vp_as_user 실패 닫힘(반증 S-2) — runuser · setpriv 가 둘 �
   const idBin = spawnSync('sh', ['-c', 'command -v id'], { encoding: 'utf8' }).stdout.trim();
   assert.ok(idBin, 'id 명령');
   fs.symlinkSync(idBin, path.join(sp, 'id'));   // setpriv 갈래는 id 로 uid · gid 를 구한다
-  const run = (fn, binDir, mark) => { const [c, ...a] = noTty(['/bin/bash', '-c', `${fn}\nmark() { : > "$MARK"; echo ran; }\nPATH="$1"\nvp_as_user root mark x 'y z'\necho "rc=$?"`, '_', binDir]);
-    return spawnSync(c, a, { encoding: 'utf8', timeout: 30_000, env: { MARK: mark, REC: rec } }); };
+  // v3.84.0 CI 실측(rc=127 · env: 'runuser': No such file or directory): 환경에 PATH 없이 시작한 bash 는 PATH="$1" 을 내보내지 않는다 — 예전 판은 type -P(셸 PATH)로
+  //   확인하고 /usr/bin/env 가 기본 경로로 다시 찾아 실패했다. 로컬은 node 의 표준 입력이 소켓이라 bash 가 ~/.bashrc 를 읽고(원격 셸 판정) 그 안의 프로필이
+  //   PATH 를 내보내 가려졌다 — --norc · 표준 입력 /dev/null 로 CI 와 같게 하고, 내보내지 않았음을 직접 확인한다(exported=0). export 한 경우도 함께 본다.
+  const run = (fn, binDir, mark, exp = '') => { const [c, ...a] = noTty(['/bin/bash', '--norc', '-c', `${fn}\nmark() { : > "$MARK"; echo ran; }\n${exp}PATH="$1"\ncase "$(/usr/bin/env)" in PATH=*|*$'\\n'PATH=*) echo exported=1 ;; *) echo exported=0 ;; esac\nvp_as_user root mark x 'y z'\necho "rc=$?"`, '_', binDir]);
+    return spawnSync(c, a, { encoding: 'utf8', timeout: 30_000, env: { MARK: mark, REC: rec }, stdio: ['ignore', 'pipe', 'pipe'] }); };
   for (const [label, file] of copies) {
     const fn = asUserFns(file);
     assert.ok(fn, `${label}: vp_as_user`);
@@ -257,12 +260,27 @@ test('G2c vp_as_user 실패 닫힘(반증 S-2) — runuser · setpriv 가 둘 �
     assert.equal(fs.existsSync(mark), false, `${label}: 둘 다 없으면 명령을 실행하지 않는다(root 로 앱 트리를 돌리지 않는다)`);
     assert.doesNotMatch(r0.stdout, /\bran\b/, `${label}: 명령 미실행`);
     assert.match(r0.stderr, /runuser·setpriv 가 없어/, `${label}: 사유를 밝힌다`);
-    const r1 = run(fn, ru, mark);
-    assert.match(r1.stdout, /rc=0\b/, `${label}: ${r1.stdout}${r1.stderr}`);
-    const r2 = run(fn, sp, mark);
-    assert.match(r2.stdout, /rc=0\b/, `${label}: ${r2.stdout}${r2.stderr}`);
-    assert.equal(fs.existsSync(mark), false, `${label}: 명령은 도구가 부른다(셸이 직접 돌리지 않는다)`);
-    assert.deepEqual(fs.readFileSync(rec, 'utf8').trim().split('\n'), ['runuser -u root -- mark x y z', 'setpriv --reuid=0 --regid=0 --init-groups -- mark x y z'], `${label}: 부르는 꼴`);
+    for (const exp of ['', 'export ']) {
+      fs.writeFileSync(rec, '');
+      const r1 = run(fn, ru, mark, exp);
+      assert.match(r1.stdout, exp ? /exported=1\b/ : /exported=0\b/, `${label}: 시험 조건 — PATH ${exp ? '내보냄' : '내보내지 않음'}: ${r1.stdout}`);
+      assert.match(r1.stdout, /rc=0\b/, `${label} ${exp || '내보내지 않음'}: ${r1.stdout}${r1.stderr}`);
+      const r2 = run(fn, sp, mark, exp);
+      assert.match(r2.stdout, /rc=0\b/, `${label} ${exp || '내보내지 않음'}: ${r2.stdout}${r2.stderr}`);
+      assert.equal(fs.existsSync(mark), false, `${label}: 명령은 도구가 부른다(셸이 직접 돌리지 않는다)`);
+      assert.deepEqual(fs.readFileSync(rec, 'utf8').trim().split('\n'), ['runuser -u root -- mark x y z', 'setpriv --reuid=0 --regid=0 --init-groups -- mark x y z'], `${label}: 부르는 꼴`);
+    }
+    // 확인한 파일만 부른다: 상대 PATH 항목('.')으로만 찾을 수 있으면 쓰지 않는다(없음과 같이 126 · 미실행)
+    { const [c, ...a] = noTty(['/bin/bash', '--norc', '-c', `${fn}\nmark() { : > "$MARK"; echo ran; }\ncd "$1" && PATH=.\nvp_as_user root mark x\necho "rc=$?"`, '_', ru]);
+      const rr = spawnSync(c, a, { encoding: 'utf8', timeout: 30_000, env: { MARK: mark, REC: rec }, stdio: ['ignore', 'pipe', 'pipe'] });
+      assert.match(rr.stdout, /rc=126\b/, `${label}: 상대 경로로 찾은 runuser 는 쓰지 않는다 — ${rr.stdout}${rr.stderr}`);
+      assert.equal(fs.existsSync(mark), false, `${label}: 상대 경로 — 명령 미실행`); }
+    // 소스: 맨 이름으로 부르지 않는다(확인 type -P · 도움말 · pdeathsig · 내리기 모두 절대 경로 변수)
+    const body = fnOf(file, 'vp_as_user');
+    const code = shScan(body).code;
+    assert.doesNotMatch(code, /(^|[\s(;&|])(runuser|setpriv) (-u|--)/m, `${label}: runuser · setpriv 를 맨 이름으로 실행하지 않는다`);
+    assert.match(code, /vpru="\$\(type -P runuser 2>\/dev\/null\)" \|\| vpru=""; \[\[ "\$vpru" == \/\* \]\] \|\| vpru=""/, `${label}: runuser 절대 경로`);
+    assert.match(code, /vpsp="\$\(type -P setpriv 2>\/dev\/null\)" \|\| vpsp=""; \[\[ "\$vpsp" == \/\* \]\] \|\| vpsp=""/, `${label}: setpriv 절대 경로`);
   }
 });
 
