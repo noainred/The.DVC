@@ -16,7 +16,8 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
-const { collectConfigDir, REDACTED_META } = await import('../src/backup/service.js');
+const { collectConfigDir, collectConfigDirAsync, REDACTED_META } = await import('../src/backup/service.js');
+const { mergeRedactedKeyStore } = await import('../src/bmusage/onboard/keyBundle.js');
 
 /** 마크다운에서 '### n.' 절 하나(다음 '### ' 전까지). */
 function section(md, head) {
@@ -26,13 +27,15 @@ function section(md, head) {
   return md.slice(i, j < 0 ? undefined : j);
 }
 
-test('① 코드 — 수집 함수는 secrets-key · auth-secret 을 담지 않고 portal.env 의 키 값을 가린다', () => {
+// 반증 3회차 nit(10): 백업은 collectConfigDirAsync 를 쓴다(동기 collectConfigDir 는 엣지 push 용) — 백업이 실제로 부르는 함수로 보고, 둘이 같은 결과인지도 본다.
+test('① 코드 — 백업 수집 함수(collectConfigDirAsync)는 secrets-key · auth-secret 을 담지 않고 portal.env 의 키 값을 가린다', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bk-key-'));
   fs.writeFileSync(path.join(dir, 'secrets-key'), 'K'.repeat(43));
   fs.writeFileSync(path.join(dir, 'auth-secret'), 'A'.repeat(64));
   fs.writeFileSync(path.join(dir, 'portal.env'), 'PORT=4000\nSECRETS_KEY=kkkkkkkkkkkkkkkkkkkk\nAUTH_SECRET=aaaaaaaaaaaaaaaaaaaa\n');
   fs.writeFileSync(path.join(dir, 'users.json'), '{"users":[]}');
-  const out = collectConfigDir(dir);
+  const out = await collectConfigDirAsync(dir);
+  assert.deepEqual(collectConfigDir(dir), out, '엣지 push 용 동기 함수도 같은 결과');
   assert.deepEqual(Object.keys(out).filter((k) => k !== REDACTED_META).sort(), ['portal.env', 'users.json']);
   assert.ok(!('secrets-key' in out) && !('auth-secret' in out));
   assert.doesNotMatch(out['portal.env'], /kkkkkkkk|aaaaaaaa/);
@@ -85,4 +88,63 @@ test('⑤ CONFIG-FILES 머리말 · NOTES(생성기) — 통째로 담는다 · 
   assert.match(note('auth-secret'), /포탈 백업에 들어가지 않는다/);
   assert.doesNotMatch(note('portal.env'), /백업 필수/);
   assert.match(note('portal.env'), /가려서 싣고/);
+});
+
+/*
+ * 반증 3회차 should(4 — 재현 exp/sshkeys.mjs): SSH 키 저장소(ssh-keys.json)는 백업에 들어가지만 개인키 · passphrase · 공통 계정 비밀번호는 봉인돼 있어도
+ *   번들에서 빠진다(bmusage/onboard/keyBundle.js — 봉인 키와 무관한 번들 제외). 복원은 지금 파일의 같은 키(지문) · 같은 계정 값을 이어 붙이므로
+ *   다른 호스트로 복원하면 **키를 함께 옮겨도** 그 키는 빠지고 계정은 비밀번호 없이 남는다. 고친 §10 · 화면 표지가 이것을 말하지 않아 '키만 따로 두면 된다' 로 읽혔다.
+ */
+const SSH_STORE = JSON.stringify({
+  keys: [{ id: 'k1', name: 'k1', fingerprint: 'SHA256:aaaa', publicKey: 'ssh-ed25519 AAAA k1', privateKey: 'enc:v1:PRIVATE', passphrase: 'enc:v1:PASS' }],
+  accounts: [{ id: 'a1', kind: 'common', os: 'linux', username: 'svc', password: 'enc:v1:PW' }],
+});
+
+test('⑥ 코드 — SSH 키 저장소의 개인키 · passphrase · 공통 계정 비밀번호는 번들에 없고, 다른 호스트 복원에서 빠진다(같은 호스트면 되살린다)', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bk-ssh-'));
+  fs.writeFileSync(path.join(dir, 'ssh-keys.json'), SSH_STORE);
+  const out = await collectConfigDirAsync(dir);
+  const b = out['ssh-keys.json'];
+  assert.ok(b, 'ssh-keys.json 은 백업에 들어간다');
+  assert.doesNotMatch(b, /PRIVATE|enc:v1:PASS|enc:v1:PW/);
+  assert.match(b, /SHA256:aaaa/, '지문 · 공개키는 남는다');
+  const other = mergeRedactedKeyStore(b, '');   // 다른 호스트(지금 파일 없음) — 키를 옮겼든 말든 같은 결과다(봉인 키를 보지 않는다)
+  assert.deepEqual(other.dropped.sort(), ['account:a1', 'key:k1']);
+  assert.equal(other.restored, 0);
+  const same = mergeRedactedKeyStore(b, SSH_STORE);   // 같은 호스트 — 지금 파일의 봉인본을 옮겨 붙인다
+  assert.equal(same.dropped.length, 0);
+  assert.match(same.text, /enc:v1:PRIVATE/);
+});
+
+test('⑦ 문서 · 화면 기준 — §10 · §33 · CONFIG-FILES 가 SSH 키 저장소는 키를 옮겨도 다시 등록해야 한다고 말한다', () => {
+  const md = read('docs/SETTINGS.md');
+  const s10 = section(md, '### 10. 포탈 백업');
+  assert.match(s10, /ssh-keys\.json/);
+  assert.match(s10, /개인키 · passphrase · 법인 공통 계정 비밀번호/);
+  assert.match(s10, /키를 함께 옮겨도/);
+  assert.match(s10, /SSH 공용 접속에서 다시 등록/);
+  assert.match(s10, /CENTRAL_TOKEN/, '토큰 값은 새 호스트 값 — 엣지가 쓰던 중앙 토큰');
+  assert.match(s10, /키를 새 호스트에 먼저 두고 복원하면/);
+  const s33 = section(md, '### 33. 자격증명 저장 방식');
+  assert.match(s33, /SSH 키 저장소/);
+  assert.match(s33, /키를 옮겨도/);
+  const cf = read('docs/CONFIG-FILES.md');
+  const head = cf.slice(0, cf.indexOf('💾'));
+  assert.match(head, /ssh-keys\.json/);
+  assert.match(head, /키를 함께 옮겨도/);
+  const gen = read('scripts/config-doc.mjs');
+  const note = (new RegExp(`^\\s*'ssh-keys\\.json':\\s*\\[(.*)\\],?$`, 'm').exec(gen) || [])[1] || '';
+  assert.match(note, /포탈 백업에는 싣지 않는다/);
+  assert.match(note, /다시 등록/);
+});
+
+test('⑧ INSTALL · README · server/CLAUDE — "백업에 portal.env(AUTH_SECRET·CENTRAL_TOKEN) 사본" 이 아니라 그 값은 가려진다(v2.538)', () => {
+  for (const f of ['docs/INSTALL.md', 'README.md', 'server/CLAUDE.md']) {
+    const lines = read(f).split('\n').filter((l) => /백업/.test(l) && /portal\.env/.test(l) && /AUTH_SECRET/.test(l));
+    assert.ok(lines.length >= 1, `${f}: 백업 · portal.env · AUTH_SECRET 을 함께 말하는 줄`);
+    for (const l of lines) {
+      assert.doesNotMatch(l, /portal\.env`\s*\(\s*\**AUTH_SECRET/, `${f}: ${l.slice(0, 90)}`);
+      assert.match(l, /가려|가린다/, `${f}: 가린다는 말이 없다 — ${l.slice(0, 90)}`);
+    }
+  }
 });

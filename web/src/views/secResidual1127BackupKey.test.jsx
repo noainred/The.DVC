@@ -114,6 +114,13 @@ describe('포탈 백업 — 비밀 키 없음 표지', () => {
     expect(BACKUP_KEY_NOTE).not.toMatch(/`/);
     expect(BACKUP_KEY_NOTE).not.toMatch(/\*\*/);
   });
+  it('반증 3회차 should(4) — 키를 옮기면 되는 것과 키와 무관하게 다시 등록해야 하는 것(SSH 키 저장소 · 토큰)을 가른다', () => {
+    expect(BACKUP_KEY_NOTE).toMatch(/키를 새 호스트에 먼저 두고 복원하면/);
+    expect(BACKUP_KEY_NOTE).toMatch(/키와 무관하게/);
+    expect(BACKUP_KEY_NOTE).toMatch(/SSH 키 저장소의 개인키 · passphrase · 공통 계정 비밀번호/);
+    expect(BACKUP_KEY_NOTE).toMatch(/SSH 공용 접속에서 다시 등록/);
+    expect(BACKUP_KEY_NOTE).toMatch(/CENTRAL_TOKEN/);
+  });
 
   it('실제 렌더 — 상태를 받은 뒤 화면에 표지가 보인다(정책 조회 없이 늘)', async () => {
     const rt = mount(PortalBackup);
@@ -124,7 +131,10 @@ describe('포탈 백업 — 비밀 키 없음 표지', () => {
     // 표지는 소개 문단 바로 뒤 · '백업 정책' 카드 앞에 있다 — 스크롤하지 않고 보인다.
     expect(txt.indexOf('백업 정책')).toBeGreaterThan(0);
     expect(txt.indexOf(BACKUP_KEY_NOTE)).toBeLessThan(txt.indexOf('백업 정책'));
-    expect(txt.indexOf(BACKUP_KEY_NOTE)).toBeGreaterThan(txt.indexOf('모든 설정을 통합'));
+    // 반증 3회차 should(3): 소개는 '모든 설정을 통합' 이 아니라 무엇을 담는지(설정 폴더 맨 위의 .json · .env)를 말한다
+    expect(txt).not.toContain('모든 설정을 통합');
+    expect(txt).toContain('설정 폴더 맨 위의 .json · .env 파일');
+    expect(txt.indexOf(BACKUP_KEY_NOTE)).toBeGreaterThan(txt.indexOf('설정 폴더 맨 위의 .json · .env 파일'));
     unmount(rt);
   });
 

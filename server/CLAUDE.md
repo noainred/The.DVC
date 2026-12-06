@@ -85,10 +85,9 @@
   - ⚠ **공용 게이트의 쓰기 = 조회 ∧ 쓰기 전체**(6회차 A1 · `writeScopeDenial`): `fullScopeOnlyWith` 는 안전 메서드(GET · HEAD · OPTIONS)만 조회 범위로 보고 그 밖은 `isFullReadWriteScope`(던지면 거부) · `requireSettingsOwner` 는 GET 도(2026-11-19 결정) — 읽기성 POST 예외는 `{ readPost: true }` 로 최소(cvp parse-preview 하나) · 등급 질의(`isOwnerTier`)는 `settingsOwnerGradeDenial`. 상세 `docs/rules/security-api.md`.
     전체 점검 2회차 V-1: 라우트 안 인라인 검사 · `denyScopedRun` 도 같은 판정 하나 — **`auth/scopeMerge.js denyFleetWrite`**(쓰기 라우트에 `if (scopedVcenterIds(...)) 403` 을 새로 쓰지 말 것 · 회귀 `veeamFullAudit2`).
     7회차: 쓰기 핸들러가 `scopedVcenterIds` 만 보면 결함이다 — 단건은 조회 밖 404 → 쓰기 밖 403(`writeScopedVcenterIds`), 설정 병합은 `writeMergeScope`, 사용자 관리는 `scopeWithinActor`(대상 조회 · 쓰기 ⊆ 요청자 — 권한 상승 재현 · `scopeWriteFullAudit7`).
-  - **백업 라우트도 소유자 경계에 포함**: 백업 아카이브는 `portal.env`(AUTH_SECRET·CENTRAL_TOKEN)·
-    `users.json`(TOTP 시크릿)·`vcenters.json` 등 자격증명 사본이라 `/api/admin/backup/*` 전부에
-    `requireSettingsOwner`를 건다(v2.210). AUTH_SECRET이 새면 임의 계정 토큰 위조로 OTP 정책·
-    소유자 경계가 동시에 뚫린다. 백업 확장자 화이트리스트(`.json`/`.env`)를 넓히면
+  - **백업 라우트도 소유자 경계에 포함**: 백업 아카이브는 `users.json`(TOTP 시크릿)·`vcenters.json` 등 자격증명 사본이라(백업의 portal.env 는 AUTH_SECRET·CENTRAL_TOKEN 값을 v2.538 부터 가린다 — 가림을 되돌리면
+    백업 하나로 임의 계정 토큰 위조가 된다) `/api/admin/backup/*` 전부에
+    `requireSettingsOwner`를 건다(v2.210). 백업 확장자 화이트리스트(`.json`/`.env`)를 넓히면
     `settings-owners.txt`가 복원 대상이 되어 소유자 목록을 갈아끼울 수 있으니 넓히지 말 것.
   - 유효 소유자 = **UI 저장분 + 서버 파일/환경변수(`settings-owners.txt`·`SETTINGS_OWNERS`) + 중앙 배포 admin + `noainred`**.
     뒤 세 가지는 `security-session.json`에 기록하지 않아 **UI 저장이 지울 수 없다** — 전원이 설정에서
