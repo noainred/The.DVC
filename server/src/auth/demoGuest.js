@@ -205,7 +205,10 @@ export function demoMailText(value, keys = MAIL_TEXT_KEYS) {
   const ks = new Set(keys);
   const plain = (v) => { const pr = Object.getPrototypeOf(v); return pr === Object.prototype || pr === null; };
   const walk = (v, d) => {
-    if (v === null || typeof v !== 'object' || d > 12) return v;
+    // 반증 5회차 nit N-1: 깊이 상한은 **닫힌다** — 예전에는 상한 너머 값을 원문 그대로 돌려줬다(깊게 싼 사유 · 오류가 그대로 나간다).
+    //   상한 너머 글자는 칸 이름과 상관없이 고정 문구(빈 글자는 그대로) · 객체 · 배열은 null(더 내려가 판정하지 않는다) · 수 · 참거짓은 그대로.
+    if (d > 12) return typeof v === 'string' ? (v ? DEMO_MAIL_TEXT : v) : (v !== null && typeof v === 'object' ? null : v);
+    if (v === null || typeof v !== 'object') return v;
     if (Array.isArray(v)) return v.map((x) => walk(x, d + 1));
     if (!plain(v)) return v;
     const out = {};

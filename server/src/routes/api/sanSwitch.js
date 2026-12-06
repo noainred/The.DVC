@@ -399,6 +399,9 @@ api.post('/tools/sanswitch/test', adminOnly, fullScopeOnly, fullRwOnly, textFiel
 
 /** 연결 테스트 진행/결과 조회 — 추적 로그(단계별)·결과. 비밀번호는 없다. */
 api.get('/tools/sanswitch/test/:runId', adminOnly, fullScopeOnly, (req, res) => {
+  // 반증 5회차 nit N-2: 데모 계정은 연결 테스트를 시작할 수 없다(POST 는 데모 쓰기 허용 목록 밖) — 있는 실행은 모두 사람 관리자의 것이라
+  //   대상 주소(host) · 추적 로그(실제 접속 단계)를 싣지 않는다. adminOnly 라 operator 판본이 없다 — 없는 실행과 같은 404.
+  if (isDemoGuest(req.user)) return res.status(404).json({ ok: false, reason: '테스트를 찾을 수 없습니다(만료 30분).' });
   const r = getTestRun(req.params.runId);
   if (!r) return res.status(404).json({ ok: false, reason: '테스트를 찾을 수 없습니다(만료 30분).' });
   res.set('Cache-Control', 'no-store');
