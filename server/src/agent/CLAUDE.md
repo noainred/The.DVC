@@ -36,5 +36,7 @@
 - **중앙보다 낮은 판은 SSH 전에 거절**(`code: 'installer-older'`), 요청의 `allowOlderInstaller === true` 일 때만 통과(결과 `olderInstallerAllowed` · 감사 문구).
   단건 · 저장된 대상 · 전체 배포 · 대량 배포(행마다) 모두 이 함수를 지난다. 판단 불가(이름 · 중앙 판을 못 읽음)는 거절하지 않는다. 회귀 `test/secResidual1127InstallerPick.test.js`
   (라우트는 등록부에서 꺼낸 처리 함수를 실제로 부른다 — 글자 검사는 '늘 허용' 변이를 못 잡았다).
-  지정 경로가 낮은 판이면 `installerExplicit: true` + '경로를 비우거나 바꾸라' 사유(받기 처방은 그 경로에 듣지 않는다). 단건 · 저장된 대상 거절은 **400** —
+  지정 경로가 낮은 판이면 `installerExplicit: true` + '경로를 비우거나 바꾸라' 사유(받기 처방은 그 경로에 듣지 않는다 · 빈 문자열 · null 은 지정이 아니다). 단건 · 저장된 대상 거절은 **400** —
   웹은 `installerVersionText.js deployFailResult`(HttpError.body)로 본문을 살려야 허용 칸이 열린다. 허용으로 지나간 대량 배포 행은 행마다 감사 한 줄.
+- 반증 4회차: `realInstaller` 의 일반 파일 확인(설치 패키지 이름의 디렉터리) · 허용 폴더 접두 비교의 `+ path.sep`(형제 폴더 `…-evil`)은 시험이 변이로 고정한다 — 빼지 말 것.
+  전체 배포 감사 문구(`deployLlm.js deployAllAuditDetail`)는 감사 칸 상한 안에 맞춘다(실패 주소부터 줄이고 '외 N' — 뒤를 잘리게 두면 낮은 판으로 진행한 대상이 사라진다).

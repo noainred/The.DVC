@@ -311,7 +311,7 @@ export default function AgentDeploy() {
       {subtab === 'add' && (<>
       <div className="card" style={{ marginBottom: 12, borderColor: inst.kind === 'missing' ? 'var(--red)' : inst.kind === 'unknown' ? 'var(--amber)' : undefined }}>
         {inst.kind === 'ok' && <span className="muted" style={{ fontSize: 13 }}>설치 패키지: <code style={{ overflowWrap: 'anywhere' }}>{installer.name}</code> ({(installer.sizeBytes / 1048576).toFixed(1)} MB){installerVersionLabel(installer)} — 중앙 서버에서 SFTP 전송됩니다.</span>}
-        {inst.kind === 'missing' && <span style={{ color: 'var(--red)', fontSize: 13 }}>설치 패키지를 찾을 수 없습니다. 중앙 서버 <code>download/</code> 에 offline tarball을 두거나 아래 경로를 지정하세요.</span>}
+        {inst.kind === 'missing' && <span style={{ color: 'var(--red)', fontSize: 13 }}>설치 패키지를 찾을 수 없습니다. 중앙 서버 <code>download/</code> 에 offline tarball을 두거나 아래 경로를 지정하세요(심볼릭 링크는 실파일이 허용 폴더 안에 있고 그 이름도 설치 패키지 규칙일 때만 씁니다).</span>}
         {inst.kind === 'unknown' && <span style={{ color: 'var(--amber)', fontSize: 13 }}>{inst.text} <button className="tab" style={{ marginLeft: 6, padding: '2px 10px' }} onClick={loadInstaller}>다시 읽기</button></span>}
       </div>
       {verBlock}

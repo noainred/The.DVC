@@ -20,7 +20,7 @@ import { pullNow } from '../../collector/puller.js';
 import { resilientFetch } from '../../util/resilientFetch.js';
 import { fetchNo503Retry } from '../../util/postNo503Retry.js'; // v2.744(회귀 검토 GC-R2): 배포 후 검증 — 503 은 다시 묻지 않는다
 import { withOutboundTag } from '../../util/outboundStats.js'; // v2.611 LEFT2611-08: 같은 주소 엣지를 기록에서 나눈다
-import { logAudit } from '../../audit.js';
+import { logAudit, AUDIT_FIELD_MAX } from '../../audit.js';
 import { ipBlockReason } from '../../collector/registry.js';
 import crypto from 'node:crypto';
 import { centralTokenInfo } from '../../central/token.js';
@@ -75,15 +75,27 @@ export function agentDeployAuditDetail({ target = {}, portalPort, result } = {})
 /**
  * 전체 배포의 감사 문구(순수 — 122회차의 한 줄을 그대로 만들고 판 정보를 더한다). 반증 3회차 nit(8): 허용을 요청했다는 표지만 남아
  *   어느 대상이 어떤 판으로 내려갔는지가 없었다 — 낮은 판으로 진행한 대상(deployAgent olderInstallerAllowed)의 주소 · 판 둘을 앞 10개까지 싣는다.
+ * 반증 4회차 nit(4 — 재현: 주소 약 45자 대상 12개 → 1146자): 감사 칸 상한(AUDIT_FIELD_MAX)을 넘으면 auditClip 이 **뒤** 를 잘라, 앞에 오는 실패 목록 때문에
+ *   낮은 판으로 **진행한** 대상이 잘렸다. 이제 문구 전체를 상한 안에 맞춘다 — 수(대상 · 성공 · 실패 · 낮은 판 진행)는 늘 남기고, 줄일 때는 실패 주소 목록부터,
+ *   그다음 낮은 판 목록을 줄이며 줄인 개수를 '외 N' 으로 밝힌다(조용한 생략 금지).
  */
-export function deployAllAuditDetail(results, allowOlderInstaller) {
+export function deployAllAuditDetail(results, allowOlderInstaller, max = AUDIT_FIELD_MAX) {
   const s = (v, n = 60) => String(v ?? '').slice(0, n).replace(/[\r\n\t]/g, ' ');
   const list = Array.isArray(results) ? results : [];
   const failed = list.filter((r) => !r.ok);
   const older = list.filter((r) => r.olderInstallerAllowed === true);
-  return `대상 ${list.length} · 성공 ${list.length - failed.length} · 실패 ${failed.length}${failed.length ? `(${failed.slice(0, 10).map((r) => s(r.host)).join(', ')}${failed.length > 10 ? ' …' : ''})` : ''}`
+  const rest = (all, n) => (all.length > n ? `${n ? ' ' : ''}외 ${all.length - n}` : '');
+  const build = (nf, no) => `대상 ${list.length} · 성공 ${list.length - failed.length} · 실패 ${failed.length}`
+    + (failed.length ? `(${failed.slice(0, nf).map((r) => s(r.host)).join(', ')}${rest(failed, nf)})` : '')
     + (allowOlderInstaller ? ' · 낮은 판 설치 패키지 허용' : '')
-    + (older.length ? ` — 낮은 판으로 진행 ${older.length}(${older.slice(0, 10).map((r) => `${s(r.host)} ${s(r.installerVersion, 20)} < 중앙 ${s(r.centralVersion, 20)}`).join(', ')}${older.length > 10 ? ' …' : ''})` : '');
+    + (older.length ? ` — 낮은 판으로 진행 ${older.length}(${older.slice(0, no).map((r) => `${s(r.host)} ${s(r.installerVersion, 20)} < 중앙 ${s(r.centralVersion, 20)}`).join(', ')}${rest(older, no)})` : '');
+  for (let no = Math.min(10, older.length); no >= 0; no -= 1) {
+    for (let nf = Math.min(10, failed.length); nf >= 0; nf -= 1) {
+      const t = build(nf, no);
+      if (t.length <= max) return t;
+    }
+  }
+  return build(0, 0);
 }
 
 /** 배포 결과를 감사에 남긴다 — 성공은 자동 감사 줄에 함께(두 줄을 만들지 않는다 — v2.913), 실패(4xx 라 자동 감사가 건너뛴다)는 따로 한 줄. */

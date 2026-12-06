@@ -118,7 +118,8 @@ describe('포탈 백업 — 비밀 키 없음 표지', () => {
     expect(BACKUP_KEY_NOTE).toMatch(/키를 새 호스트에 먼저 두고 복원하면/);
     expect(BACKUP_KEY_NOTE).toMatch(/키와 무관하게/);
     expect(BACKUP_KEY_NOTE).toMatch(/SSH 키 저장소의 개인키 · passphrase · 공통 계정 비밀번호/);
-    expect(BACKUP_KEY_NOTE).toMatch(/SSH 공용 접속에서 다시 등록/);
+    expect(BACKUP_KEY_NOTE).toMatch(/설정 › 보안 › 서버 접속\(SSH · Windows\)에서 다시 등록/);   // 반증 4회차 nit 2: 지금 메뉴 이름(옛 'SSH 공용 접속' 아님)
+    expect(BACKUP_KEY_NOTE).not.toMatch(/SSH 공용 접속/);
     expect(BACKUP_KEY_NOTE).toMatch(/CENTRAL_TOKEN/);
   });
 
@@ -128,6 +129,9 @@ describe('포탈 백업 — 비밀 키 없음 표지', () => {
     const txt = textOf(rt.out);
     expect(txt).toContain('포탈 백업');
     expect(txt).toContain(BACKUP_KEY_NOTE);
+    // 반증 4회차 should(1): 상태 파일은 백업에 들어간다(변경 감시에서만 빠진다) — 소개 문단이 '상태 파일 제외' 라고 말하지 않는다
+    expect(txt).toContain('폴러가 다시 쓰는 상태 파일은 담지만');
+    expect(txt).not.toMatch(/상태 파일 · 대용량 DB/);
     // 표지는 소개 문단 바로 뒤 · '백업 정책' 카드 앞에 있다 — 스크롤하지 않고 보인다.
     expect(txt.indexOf('백업 정책')).toBeGreaterThan(0);
     expect(txt.indexOf(BACKUP_KEY_NOTE)).toBeLessThan(txt.indexOf('백업 정책'));

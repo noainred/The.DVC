@@ -309,6 +309,8 @@ describe('C5-02 Edge 설치 — 대상·설치 패키지 조회 실패', () => {
     H.api.fetchJson = routes({ ...base, '/admin/agent-deploy/targets': { targets: [] }, '/admin/agent-deploy/installer': { available: false } });
     const rt = mount(AgentDeploy, {}); await flush();
     expect(textOf(rt.out)).toContain('설치 패키지를 찾을 수 없습니다');
+    // 반증 4회차 nit(5): 허용 폴더 밖을 가리키는 링크는 자동 선택에서 빠진다 — 화면 문구도 링크 규칙을 말한다(배포 사유에서만 보이지 않게)
+    expect(textOf(rt.out)).toContain('심볼릭 링크는 실파일이 허용 폴더 안에 있고 그 이름도 설치 패키지 규칙일 때만 씁니다');
     const hostInput = all(rt, (e) => e.type === 'input' && e.props.placeholder === '10.30.0.21')[0];
     hostInput.props.onChange({ target: { value: '10.30.0.21', type: 'text' } }); await flush();
     expect(btn(rt, (e) => textOf(e) === '배포 + 설치').props.disabled).toBe(true);

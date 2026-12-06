@@ -341,7 +341,7 @@ export async function deployAgent(target, { installerPath, port: portIn = 4000, 
   //   요청마다 정확히 true 인 allowOlderInstaller 로 연다(결과 · 감사에 남는다). 판단 불가(unknown)는 거절하지 않는다(못 읽은 값은 낮은 판이 아니다).
   const ver = installerVersionCheck(path.basename(installer));
   if (ver.versionRelation === 'older' && allowOlderInstaller !== true) {
-    const explicit = !!installerPath;   // resolveInstaller 와 같은 판정 — 지정 경로면 그 경로를 바꾸라는 처방(반증 3회차 must)
+    const explicit = !!installerPath;   // resolveInstaller 와 같은 판정(빈 문자열 = 지정 안 함 — 대상 편집에서 경로를 비운 대상) — 지정 경로면 그 경로를 바꾸라는 처방(반증 3회차 must)
     return { ok: false, code: 'installer-older', installer: path.basename(installer), installerVersion: ver.version, centralVersion: ver.centralVersion,
       ...(explicit ? { installerExplicit: true } : {}), reason: installerOlderReason({ ...ver, explicit }) };
   }

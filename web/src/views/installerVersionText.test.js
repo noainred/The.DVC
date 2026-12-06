@@ -75,4 +75,15 @@ describe('deployFailResult — 배포 요청이 4xx 로 끝났을 때의 화면 
     expect(deployFailResult(Object.assign(new Error('m'), { body: { ok: true, reason: '' } }))).toEqual({ ok: false, reason: 'm' });
     expect(deployFailResult(undefined)).toEqual({ ok: false, reason: '배포 요청이 실패했습니다.' });
   });
+  it('반증 4회차 nit(6) — 못 읽음 503(영문 코드 + 한국어 detail)은 detail 을 사유로(api.js httpFail 과 같은 선택)', () => {
+    const body = { ok: false, reason: 'registryUnreadable', detail: '대상 등록부를 읽지 못했습니다 — 권한 확인' };
+    const e = new HttpError(body.detail, { status: 503, path: '/admin/agent-deploy', body });
+    const r = deployFailResult(e);
+    expect(r.reason).toBe('대상 등록부를 읽지 못했습니다 — 권한 확인');
+    expect(r.detail).toBe(body.detail);
+    // 코드 꼴이 아닌 사유 · detail 없는 코드는 그대로(코드 꼴 판정만 바꾼다)
+    expect(deployFailResult(new HttpError('m', { status: 400, body: { reason: '판이 낮아 배포하지 않았습니다', detail: 'd' } })).reason).toBe('판이 낮아 배포하지 않았습니다');
+    expect(deployFailResult(new HttpError('m', { status: 503, body: { reason: 'registryUnreadable' } })).reason).toBe('registryUnreadable');
+    expect(deployFailResult(new HttpError('m', { status: 503, body: { reason: 'registryUnreadable', detail: '  ' } })).reason).toBe('registryUnreadable');
+  });
 });

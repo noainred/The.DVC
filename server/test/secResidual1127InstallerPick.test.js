@@ -428,3 +428,64 @@ test('대량 배포 — 낮은 판으로 진행한 행은 행마다 감사 기�
 });
 
 test.after(() => { fs.rmSync(PKG, { recursive: true, force: true }); });
+
+// 반증 4회차 nit(3 — 변이 재현): 관련 시험 116건이 아래 세 변이를 모두 통과했다 — 각 변이를 죽이는 입력을 고정한다.
+test('반증 4회차 nit(3) ① — 설치 패키지 이름의 디렉터리는 고르지 않는다(realInstaller 의 일반 파일 확인)', () => {
+  clear(PKG);
+  fs.mkdirSync(path.join(PKG, inst(CUR)));   // 중앙과 같은 판 이름 — 일반 파일 확인이 없으면 이것이 맨 앞에 선다
+  const oldP = put(PKG, inst(OLD), 0);
+  assert.equal(dep.resolveInstaller(), fs.realpathSync(oldP), '디렉터리를 건너뛰고 실파일을 고른다');
+  assert.equal(dep.resolveInstaller(path.join(PKG, inst(CUR))), null, '지정 경로가 디렉터리면 거부');
+  clear(PKG);
+});
+
+test('반증 4회차 nit(3) ② — 허용 폴더와 이름이 같게 시작하는 형제 폴더(…-evil)는 허용 폴더가 아니다(접두 비교의 경로 구분자)', () => {
+  const EVIL = `${PKG}-evil`;
+  fs.mkdirSync(EVIL, { recursive: true });
+  try {
+    clear(PKG);
+    const evilP = put(EVIL, inst(CUR), 0);
+    assert.ok(fs.realpathSync(evilP).startsWith(fs.realpathSync(PKG)), '전제: 형제 폴더의 실경로는 허용 폴더 실경로로 시작한다');
+    assert.equal(dep.resolveInstaller(evilP), null, '지정 경로 — 형제 폴더 파일 거부');
+    fs.symlinkSync(evilP, path.join(PKG, inst(NEW)));
+    assert.equal(dep.resolveInstaller(), null, '자동 선택 — 형제 폴더를 가리키는 링크도 쓰지 않는다');
+  } finally {
+    clear(PKG);
+    fs.rmSync(EVIL, { recursive: true, force: true });
+  }
+});
+
+test('반증 4회차 nit(3) ③ — 경로를 비운 대상(빈 문자열 · null)은 지정 경로가 아니다: 낮은 판 거절 사유가 받기 처방이고 installerExplicit 이 없다', async () => {
+  clear(PKG);
+  put(PKG, inst(OLD), 0);
+  for (const empty of ['', null]) {
+    const r = await dep.deployAgent(target(), { installerPath: empty });
+    assert.equal(r.code, 'installer-older', `installerPath ${JSON.stringify(empty)}`);
+    assert.equal(r.installerExplicit, undefined, `installerPath ${JSON.stringify(empty)} 는 지정 경로가 아니다`);
+    assert.match(r.reason, /설치 패키지를 받은 뒤 다시 배포/);
+    assert.doesNotMatch(r.reason, /지정한 설치 패키지 경로/);
+  }
+  clear(PKG);
+});
+
+test('반증 4회차 nit(4) — 전체 배포 감사 문구는 감사 칸 상한 안에 들고, 줄일 때는 실패 주소부터 줄여 낮은 판으로 진행한 대상을 남긴다', async () => {
+  const { AUDIT_FIELD_MAX } = await import('../src/audit.js');
+  const { deployAllAuditDetail } = await import('../src/routes/admin/deployLlm.js');
+  const host = (i) => `edge-${String(i).padStart(2, '0')}.corp-region-example.internal.example.com`;   // 약 45자 FQDN(재현 조건)
+  // 재현: 12개 모두 낮은 판 허용으로 진행했고 모두 실패(예전 1146자 → 뒤가 잘려 낮은 판 목록 7/10)
+  const rows = Array.from({ length: 12 }, (_, i) => ({ host: host(i), ok: false, olderInstallerAllowed: true, installerVersion: OLD, centralVersion: CUR }));
+  const t = deployAllAuditDetail(rows, true);
+  assert.ok(t.length <= AUDIT_FIELD_MAX, `길이 ${t.length} > ${AUDIT_FIELD_MAX}`);
+  assert.match(t, /^대상 12 · 성공 0 · 실패 12/, '수는 늘 남는다');
+  assert.match(t, / — 낮은 판으로 진행 12\(/);
+  const olderPart = t.slice(t.indexOf('낮은 판으로 진행'));
+  const shownOlder = Array.from({ length: 12 }, (_, i) => host(i)).filter((h) => olderPart.includes(h)).length;
+  assert.equal(shownOlder, 10, '낮은 판으로 진행한 대상은 앞 10개가 다 남는다');
+  assert.match(olderPart, /외 2\)$/, '남은 수를 밝힌다');
+  assert.match(t, /실패 12\([^)]*외 \d+\)/, '실패 주소를 줄였으면 줄인 수를 밝힌다');
+  // 짧은 주소면 예전과 같은 모양(앞 10개 · 나머지 수)
+  const short = Array.from({ length: 3 }, (_, i) => ({ host: `10.0.0.${i}`, ok: i !== 0, olderInstallerAllowed: true, installerVersion: OLD, centralVersion: CUR }));
+  assert.equal(deployAllAuditDetail(short, true), `대상 3 · 성공 2 · 실패 1(10.0.0.0) · 낮은 판 설치 패키지 허용 — 낮은 판으로 진행 3(10.0.0.0 ${OLD} < 중앙 ${CUR}, 10.0.0.1 ${OLD} < 중앙 ${CUR}, 10.0.0.2 ${OLD} < 중앙 ${CUR})`);
+  // 상한이 아주 작아도 수만 남긴 꼴로 끝난다(목록 0개 · 전부 '외 N')
+  assert.equal(deployAllAuditDetail(rows, true, 10), `대상 12 · 성공 0 · 실패 12(외 12) · 낮은 판 설치 패키지 허용 — 낮은 판으로 진행 12(외 12)`);
+});

@@ -19,7 +19,7 @@ import { requireChanged } from './changeResult.js';   // 105회차 A8: 409(설�
 export const BACKUP_KEY_NOTE = '이 백업에는 비밀 키(secrets-key · auth-secret 파일, portal.env 의 SECRETS_KEY 값)가 들어 있지 않습니다 — '
   + '자격증명 저장 방식이 암호화이면 키를 백업과 따로 보관하세요. 키를 새 호스트에 먼저 두고 복원하면 봉인된 장비 비밀번호 · OTP 는 그대로 열리지만, '
   + '키 없이 다른 호스트로 복원하면 봉인된 장비 비밀번호를 다시 넣고 OTP 를 다시 등록해야 합니다(auth-secret 은 없으면 새로 만들어지고 모두 다시 로그인할 뿐입니다). '
-  + '키와 무관하게 SSH 키 저장소의 개인키 · passphrase · 공통 계정 비밀번호도 백업에 없어 다른 호스트로 복원하면 설정 › SSH 공용 접속에서 다시 등록해야 하고, '
+  + '키와 무관하게 SSH 키 저장소의 개인키 · passphrase · 공통 계정 비밀번호도 백업에 없어 다른 호스트로 복원하면 설정 › 보안 › 서버 접속(SSH · Windows)에서 다시 등록해야 하고, '
   + 'portal.env 의 토큰 값(CENTRAL_TOKEN 등)은 새 호스트의 값을 씁니다(엣지가 쓰던 값을 이어 쓰려면 복원 전에 옮겨 두세요).';
 
 /** v2.590 D5: 크기 상한으로 번들에서 뺀 설정 파일 — '백업 완료' 가 전부를 담았다고 말하지 않게 한다. */
@@ -177,7 +177,7 @@ export default function PortalBackup() {
     <div style={{ maxWidth: 980 }}>
       <div className="section-title" style={{ marginTop: 0 }}>💾 포탈 백업</div>
       <p className="muted" style={{ fontSize: 13, marginTop: 0 }}>
-        중앙 포탈 + 엣지 포탈(에이전트)의 설정 파일(<b>설정 폴더 맨 위의 <code>.json</code> · <code>.env</code> 파일</b> — 수집 데이터 · 상태 파일 · 대용량 DB, 다른 확장자 · 하위 폴더는 제외)을 묶어 백업합니다.
+        중앙 포탈 + 엣지 포탈(에이전트)의 설정 파일(<b>설정 폴더 맨 위의 <code>.json</code> · <code>.env</code> 파일</b> — 수집 데이터(엣지 수집본 · IP 스캔 결과) · 대용량 DB, 다른 확장자 · 하위 폴더는 제외. 폴러가 다시 쓰는 상태 파일은 담지만 '설정 변경 시 자동 백업' 을 깨우지 않습니다)을 묶어 백업합니다.
         정기 백업과 설정 변경 시 자동 백업을 지원합니다. <b>백업에는 자격증명이 포함</b>되므로 안전하게 보관하세요. 단 <code>.env</code> 의 서명 키·봉인 키·토큰(<code>AUTH_SECRET</code>·<code>SECRETS_KEY</code>·<code>*_TOKEN</code>)은 번들에 싣지 않고 복원 시 현재 값을 이어 씁니다(v2.538).
       </p>
       <p style={{ fontSize: 12.5, marginTop: 0, color: 'var(--amber)', minWidth: 0 }}>🔑 {BACKUP_KEY_NOTE}</p>

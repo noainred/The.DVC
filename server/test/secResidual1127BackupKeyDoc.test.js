@@ -122,7 +122,11 @@ test('⑦ 문서 · 화면 기준 — §10 · §33 · CONFIG-FILES 가 SSH 키 �
   assert.match(s10, /ssh-keys\.json/);
   assert.match(s10, /개인키 · passphrase · 법인 공통 계정 비밀번호/);
   assert.match(s10, /키를 함께 옮겨도/);
-  assert.match(s10, /SSH 공용 접속에서 다시 등록/);
+  assert.match(s10, /설정 › 보안 › 서버 접속\(SSH · Windows\)\(§38\)에서 다시 등록/);   // 반증 4회차 nit 2: 지금 메뉴 이름
+  assert.doesNotMatch(s10, /SSH 공용 접속/);
+  // 반증 4회차 should 1: 상태 파일은 백업에 들어간다(변경 감시 · 엣지 push 에서만 빠진다) — '상태 파일 제외' 라고 말하지 않는다
+  assert.doesNotMatch(s10.split('\n').find((l) => l.startsWith('- **무엇**')) || '', /상태 파일 · /);
+  assert.match(s10, /상태 파일은 담되/);
   assert.match(s10, /CENTRAL_TOKEN/, '토큰 값은 새 호스트 값 — 엣지가 쓰던 중앙 토큰');
   assert.match(s10, /키를 새 호스트에 먼저 두고 복원하면/);
   const s33 = section(md, '### 33. 자격증명 저장 방식');
@@ -132,6 +136,9 @@ test('⑦ 문서 · 화면 기준 — §10 · §33 · CONFIG-FILES 가 SSH 키 �
   const head = cf.slice(0, cf.indexOf('💾'));
   assert.match(head, /ssh-keys\.json/);
   assert.match(head, /키를 함께 옮겨도/);
+  assert.match(head, /상태 파일은 담되/, '반증 4회차 should 1: 머리말도 상태 파일을 담는다고 말한다');
+  assert.doesNotMatch(head, /상태 파일 · DB 는 빼고/);
+  assert.match(head, /설정 › 보안 › 서버 접속\(SSH · Windows\)에서 다시 등록/);
   const gen = read('scripts/config-doc.mjs');
   const note = (new RegExp(`^\\s*'ssh-keys\\.json':\\s*\\[(.*)\\],?$`, 'm').exec(gen) || [])[1] || '';
   assert.match(note, /포탈 백업에는 싣지 않는다/);

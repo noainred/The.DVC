@@ -54,6 +54,9 @@ export function installerVersionLabel(installer) {
   return ` · 판 ${v}${c ? ` · 중앙 ${c}` : ''}`;
 }
 
+/** api.js httpFail 과 같은 꼴 — '못 읽음' 503 의 영문 코드. */
+const UNREADABLE_CODE_RE = /^[a-z][A-Za-z]{2,40}Unreadable$/;
+
 /**
  * 배포 요청(단건 · 저장된 대상 · 전체)이 실패 응답으로 끝났을 때의 화면 결과. api.js postJson 은 400 을 던지고(409 만 돌려준다) 응답 본문을
  * HttpError.body 에 둔다 — 같은 관례: UserAdmin otpFail · bareosInstallText isSshAuthFail(e.body.code).
@@ -63,7 +66,10 @@ export function installerVersionLabel(installer) {
  */
 export function deployFailResult(e) {
   const b = e && e.body && typeof e.body === 'object' && !Array.isArray(e.body) ? e.body : null;
-  const reason = (b && typeof b.reason === 'string' && b.reason) || (e && typeof e.message === 'string' && e.message) || '배포 요청이 실패했습니다.';
+  // 반증 4회차 nit(6): '파일을 못 읽음' 503 은 reason 이 영문 코드(registryUnreadable 등)이고 한국어 조치는 detail 이다 — api.js httpFail 이 이미
+  //   detail 을 메시지로 고르므로 여기서도 그때는 detail 을 쓴다(코드를 사유로 보이지 않는다 · 판정 꼴은 httpFail 과 같다).
+  const codeOnly = b && typeof b.reason === 'string' && UNREADABLE_CODE_RE.test(b.reason) && typeof b.detail === 'string' && b.detail.trim();
+  const reason = (codeOnly ? b.detail.trim() : '') || (b && typeof b.reason === 'string' && b.reason) || (e && typeof e.message === 'string' && e.message) || '배포 요청이 실패했습니다.';
   return { ...(b || {}), ok: false, reason };
 }
 
