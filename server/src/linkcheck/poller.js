@@ -197,6 +197,8 @@ export async function pollOnce({ trigger = 'timer' } = {}) {
       skippedTruncated: Math.max(0, skippedLinks.length - 20),
       problems: problems.length,
       dbOk: saved.ok !== false, dbError: saved.error || '',
+      // v3.80(반증 3차 확정 1): 조각 적재가 중간에 실패하면 앞 조각은 들어가 있다 — 들어간 결과 수를 따로 실어 화면이 '일부만 기록' 이라 말하게 한다.
+      ...(saved.ok === false && Number(saved.committed) > 0 ? { dbSaved: Math.trunc(Number(saved.committed)), dbTotal: measured.length } : {}),
       events: saved.events || 0,
       ...(pruneSkipped ? { pruneSkipped } : {}),
     };

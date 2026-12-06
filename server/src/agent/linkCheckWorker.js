@@ -65,8 +65,16 @@ async function pushReport(base, agent, { results = [], note = '', disabled = fal
     console.warn(`[linkcheck-worker] 보고 실패: HTTP ${post.status}${post.status === 403 ? ' — 이 엣지의 개별 토큰(설정 > 엣지 토큰)이 필요합니다.' : ''}`);
     // v2.681(R2F-03): 중앙 DB 불가(503 dbUnavailable)는 사유를 상태에 남긴다 — '저장됨' 으로 적지 않는다.
     const body = post.status === 503 ? await post.json().catch(() => null) : null;
-    if (body?.dbUnavailable) console.warn('[linkcheck-worker] 중앙이 통신 점검 DB 를 쓸 수 없어 이번 측정이 저장되지 않았습니다(중앙 link-check.db 확인).');
-    return { ok: false, httpStatus: post.status, ...(body?.dbUnavailable ? { dbUnavailable: true, stored: 0 } : {}) };
+    // v3.80(반증 3차 확정 1): 중앙 적재는 조각 트랜잭션이라 중간에 실패하면 앞 조각은 들어가 있다 — 중앙이 준 stored(실제 저장 수)를 그대로 옮긴다.
+    //   중앙 응답이라도 수로만 받는다(음수 · 글자 · 보낸 수 초과는 0 — 저장됐다고 부풀리지 않는다).
+    const storedN = body?.dbUnavailable ? Math.trunc(Number(body.stored)) : 0;
+    const partialN = Number.isFinite(storedN) && storedN > 0 && storedN <= results.length ? storedN : 0;
+    if (body?.dbUnavailable) {
+      console.warn(partialN
+        ? `[linkcheck-worker] 중앙 통신 점검 DB 에 이번 측정의 일부(${partialN}/${results.length}건)만 저장됐습니다 — 나머지는 저장되지 않았습니다(중앙 link-check.db 확인).`
+        : '[linkcheck-worker] 중앙이 통신 점검 DB 를 쓸 수 없어 이번 측정이 저장되지 않았습니다(중앙 link-check.db 확인).');
+    }
+    return { ok: false, httpStatus: post.status, ...(body?.dbUnavailable ? { dbUnavailable: true, stored: partialN, ...(partialN ? { partial: true } : {}) } : {}) };
   }
   return await post.json().catch(() => ({}));
 }
@@ -76,6 +84,7 @@ const ackFields = (ack) => ({
   stored: ack?.stored ?? null, rejected: ack?.rejected ?? null, omitted: ack?.omitted ?? null,
   reportPosted: ack?.ok === true, reportHttpStatus: ack?.httpStatus ?? null,
   ...(ack?.dbUnavailable ? { centralDbUnavailable: true } : {}),
+  ...(ack?.partial ? { centralDbPartial: true } : {}),
 });
 
 export async function runLinkCheckWorkerOnce() {
@@ -175,3 +184,5 @@ export function startLinkCheckWorker() {
   return _timer;
 }
 export function stopLinkCheckWorker() { _timer?.stop?.(); _timer = null; }
+/** 시험 전용 — 중앙 보고 함수(v3.80 반증 3차 확정 1: 503 부분 저장 응답을 어떻게 기록하는가). */
+export const _pushReportForTest = pushReport;

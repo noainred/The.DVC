@@ -180,12 +180,24 @@ const F_COL = { dns: 'f_dns', tcp: 'f_tcp', tls: 'f_tls', http: 'f_http', auth: 
  * 한 주기 적재. 트랜잭션으로 묶는다(무트랜잭션 대량 write 가 과거 25초 블로킹을 만들었다).
  * v3.80(2026-12-05 7분 측정 p1 — 기동 95초 170ms 멈춤 귀속): 설정 전수 대상 · 엣지 보고까지 한 주기 수백 건을 **트랜잭션 하나**로 돌았다.
  *   이제 시간 기준 조각 트랜잭션(`runSlicedTxn` — 조각 사이 COMMIT 뒤에만 양보)이다. 한 결과(표본 · 일 롤업 · 최신값 · 사건)는 한 조각 안이다.
- *   조각이 실패하면 그 조각만 되돌리고 멈춘다 — 앞 조각은 들어가 있고 ok:false 와 들어간 수를 돌려준다. 같은 보고를 다시 넣으면
- *   표본 PK(link_id, ts) 의 INSERT OR IGNORE 가 들어간 행을 중복으로 세고 롤업 · 최신값 · 사건을 건너뛴다(두 번 세지 않는다).
+ *   조각이 실패하면 그 조각만 되돌리고 멈춘다 — 앞 조각은 들어가 있다. 그래서 실패 응답에 **COMMIT 된 결과 수**(`committed`)와
+ *   `partial`(일부는 들어갔다)을 싣는다(반증 3차 확정 1 — 예전 응답은 '0건 저장' 이라 엣지 · 화면이 '이력이 남지 않는다' 고 거짓으로 말했다).
+ *   같은 결과(같은 link_id · **같은 ts**)를 다시 넣으면 표본 PK 의 INSERT OR IGNORE 가 중복으로 세고 롤업 · 최신값 · 사건을 건너뛴다.
+ *   ⚠ 엣지 보고는 ts 를 중앙 수신 시각으로 다시 계산하므로(central/linkCheckEdge.js edgeTsToCentral) 같은 본문을 다시 받으면 ts 가 달라
+ *   이 중복 판정이 먹지 않는다 — 엣지 워커는 재전송하지 않는다(retries 0 · 다음 주기는 새 측정).
  *   개수는 COMMIT 된 조각만 센다(onCommit — 되돌린 행을 세지 않는다).
+ *   ⚠ 호출은 **모듈 안에서 직렬**이다(`_insertChain` — 반증 3차 의심 2 재현): 조각 사이 양보 때 다른 적재(엣지 보고 · 중앙 주기)가 끼면
+ *   같은 링크의 옛 시각 실패가 새 시각 성공 뒤에 사건만 남기고 'recovered' 가 빠졌다. 한 적재가 끝난 뒤 다음 적재가 돈다.
  * @param {Array} results `[{ link, verdict, steps, summary, detail, byNode }]`
+ * @returns {Promise<{ok:boolean, inserted:number, events:number, committed?:number, total?:number, partial?:boolean, error?:string}>}
  */
-export async function insertResults(results = [], { byNode = '' } = {}) {
+let _insertChain = Promise.resolve();
+export function insertResults(results = [], opts = {}) {
+  const run = _insertChain.then(() => insertResultsInner(results, opts));
+  _insertChain = run.catch(() => {});   // 앞 적재의 실패가 뒤 적재를 막지 않게
+  return run;
+}
+async function insertResultsInner(results = [], { byNode = '' } = {}) {
   const db = await getDb();
   if (!db) return { ok: false, inserted: 0 };
   if (!results.length) return { ok: true, inserted: 0, events: 0 };
@@ -293,7 +305,10 @@ export async function insertResults(results = [], { byNode = '' } = {}) {
     }
   }, { sliceMs: _sliceMs, onCommit: () => { inserted += pi; events += pe; duplicates += pd; truncatedN += pt; pi = 0; pe = 0; pd = 0; pt = 0; } });
   if (inserted || events) _counts = null;
-  if (!out.ok) return { ok: false, inserted, events, error: String(out.error?.message || out.error).slice(0, 200) };
+  if (!out.ok) {
+    // committed = COMMIT 된 결과 수(건너뛴 · 중복 행 포함 — 그 조각들은 처리가 끝났다). 0 이면 아무것도 들어가지 않았다.
+    return { ok: false, inserted, events, committed: out.done, total: results.length, partial: out.done > 0, error: String(out.error?.message || out.error).slice(0, 200) };
+  }
   return { ok: true, inserted, events, duplicates, truncated: truncatedN, ...(out.chunks > 1 ? { chunks: out.chunks } : {}) };
 }
 
@@ -435,4 +450,5 @@ export function _resetForTest() {
   lockRetry.ok();
   try { _db?.close?.(); } catch { /* */ }
   _db = null; _tried = false; _opening = null; _tick = 0; _counts = null;
+  _insertChain = Promise.resolve();
 }
