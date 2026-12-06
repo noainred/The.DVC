@@ -651,7 +651,7 @@ export async function importSamples(agent, rows = []) {
     const part = rows.slice(i, i + IMPORT_TXN_ROWS);
     const turnDone = await walWriteTurn(db.conn);   // v3.80 3차: 쓰기 차례(체크포인트 · WAL 다시 시작은 워커 — util/walCheckpointer.js)
     try {
-      db.conn.exec('BEGIN');
+      db.conn.exec('BEGIN IMMEDIATE');
       try {
         for (const r of part) {
           if (insertSample(db.st, [agent, r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8], r[9], r[10], r[11]])) {
@@ -679,7 +679,7 @@ export async function touchDevices(agent, touch = []) {
   let n = 0;
   const turnDone = await walWriteTurn(db.conn);   // v3.80 3차: 쓰기 차례(체크포인트 · WAL 다시 시작은 워커 — util/walCheckpointer.js)
   try {
-    db.conn.exec('BEGIN');
+    db.conn.exec('BEGIN IMMEDIATE');
     try {
       for (const [cvpId, key, ts] of touch) n += Number(db.st.touchDevice.run(ts, agent, cvpId, key).changes);
       db.conn.exec('COMMIT');
@@ -699,7 +699,7 @@ export async function pruneDevices(agent, keepByCvp = {}, { cvpIds = null } = {}
   const dropCvps = [];
   const turnDone = await walWriteTurn(db.conn);   // v3.80 3차: 쓰기 차례(체크포인트 · WAL 다시 시작은 워커 — util/walCheckpointer.js)
   try {
-    db.conn.exec('BEGIN');
+    db.conn.exec('BEGIN IMMEDIATE');
     try {
       if (Array.isArray(cvpIds)) {
         const keep = new Set(cvpIds.map(String));
@@ -853,7 +853,7 @@ async function adoptTable(db, t, key, variant, chunkRows) {
     const j = JSON.stringify(ids);
     const turnDone = await walWriteTurn(db.conn);   // v3.80 3차: 쓰기 차례(체크포인트 · WAL 다시 시작은 워커 — util/walCheckpointer.js)
     try {
-      db.conn.exec('BEGIN');
+      db.conn.exec('BEGIN IMMEDIATE');
       try {
         if (keepFirstSeen) { keepFirstSeen.run(j, key); keepFirstSeenVariant.run(key, j); }
         if (newerVariant) newerVariant.run(key, j, variant);          // 변형 쪽이 더 새 최신 행이면 저장 키 행을 비운다
@@ -1241,7 +1241,7 @@ export async function applyFaultTransition(tr, { now = Date.now() } = {}) {
   let opened = 0; let updated = 0; let closed = 0; let held = 0; let events = 0;
   const turnDone = await walWriteTurn(conn);   // v3.80 3차: 쓰기 차례(체크포인트 · WAL 다시 시작은 워커 — util/walCheckpointer.js)
   try {
-    conn.exec('BEGIN');
+    conn.exec('BEGIN IMMEDIATE');
     try {
       for (const f of tr?.opened || []) {
         st.fOpen.run(...fArgs(f), T(f.kind, 16), T(f.label, 128), T(f.detail, 400), stateOf(f.state), numOrNull(f.firstSeen) ?? now, numOrNull(f.lastSeen) ?? now, T(f.deviceName, 128));
@@ -1271,7 +1271,7 @@ export async function markFaultNotified(items, { now = Date.now() } = {}) {
   let n = 0;
   const turnDone = await walWriteTurn(db.conn);   // v3.80 3차: 쓰기 차례(체크포인트 · WAL 다시 시작은 워커 — util/walCheckpointer.js)
   try {
-    db.conn.exec('BEGIN');
+    db.conn.exec('BEGIN IMMEDIATE');
     try {
       for (const it of items) { if (it && it.faultKey) n += Number(db.st.fNotified.run(now, ...fArgs(it)).changes || 0); }
       db.conn.exec('COMMIT');
@@ -1307,7 +1307,7 @@ export async function closeFaultManual({ agent = '', cvpId, deviceKey, faultKey,
   const f = rowToFault(row);
   const turnDone = await walWriteTurn(db.conn);   // v3.80 3차: 쓰기 차례(체크포인트 · WAL 다시 시작은 워커 — util/walCheckpointer.js)
   try {
-    db.conn.exec('BEGIN');
+    db.conn.exec('BEGIN IMMEDIATE');
     try {
       db.st.fDel.run(...fArgs(f));
       db.st.fEvent.run(now, ...fArgs(f), capStr(f.deviceName, 128), capStr(f.kind, 16), capStr(f.label, 128), 'close', null, f.state,
@@ -1368,7 +1368,7 @@ export async function importDevSamples(agent, rows = []) {
   let n = 0;
   const turnDone = await walWriteTurn(db.conn);   // v3.80 3차: 쓰기 차례(체크포인트 · WAL 다시 시작은 워커 — util/walCheckpointer.js)
   try {
-    db.conn.exec('BEGIN');
+    db.conn.exec('BEGIN IMMEDIATE');
     try {
       for (const r of Array.isArray(rows) ? rows : []) {
         if (!Array.isArray(r)) continue;
@@ -1406,7 +1406,7 @@ export async function saveEvents(agent, cvpId, events = [], { now = Date.now() }
   let n = 0;
   const turnDone = await walWriteTurn(db.conn);   // v3.80 3차: 쓰기 차례(체크포인트 · WAL 다시 시작은 워커 — util/walCheckpointer.js)
   try {
-    db.conn.exec('BEGIN');
+    db.conn.exec('BEGIN IMMEDIATE');
     try {
       for (const e of list) {
         const key = txt(e?.key, 256); const ts = numOrNull(e?.ts);
@@ -1665,7 +1665,7 @@ export async function saveL2(agent, cvpId, items = [], { requireDevice = false }
     if (nd > 0) await yieldTurn();
     const turnDone = await walWriteTurn(c);   // v3.80 3차: 쓰기 차례(체크포인트 · WAL 다시 시작은 워커 — util/walCheckpointer.js)
     try {
-      c.exec('BEGIN');
+      c.exec('BEGIN IMMEDIATE');
       try {
         st.upMeta.run(agent, cvpId, key);
         const m = st.meta.get(agent, cvpId, key) || {};
@@ -1866,7 +1866,7 @@ export async function saveEndpoints(agent, cvpId, results = []) {
   let saved = 0;
   const turnDone = await walWriteTurn(c);   // v3.80 3차: 쓰기 차례(체크포인트 · WAL 다시 시작은 워커 — util/walCheckpointer.js)
   try {
-    c.exec('BEGIN');
+    c.exec('BEGIN IMMEDIATE');
     try {
       let seq = Number(c.prepare('SELECT MAX(seq) AS s FROM ep_meta').get()?.s) || 0;   // 트랜잭션 안 — 쓰기 순서 = 순번 순서
       for (const r of (Array.isArray(results) ? results : []).slice(0, 2000)) {
@@ -2011,7 +2011,7 @@ export function backfillLastLink() {
     for (const d of devs) {
       const turnDone = await walWriteTurn(db.conn);   // v3.80 3차: 쓰기 차례(체크포인트 · WAL 다시 시작은 워커 — util/walCheckpointer.js)
       try {
-        db.conn.exec('BEGIN');
+        db.conn.exec('BEGIN IMMEDIATE');
         try {
           insLast.run(d.agent, d.cvp_id, d.device_key);
           const f = minDay.get(d.agent, d.cvp_id, d.device_key);
@@ -2229,7 +2229,7 @@ export async function importNetHistory(agent, { devPort = [], xcvr = [], flap = 
   for (let i = 0; i < jobs.length; i += 2000) {
     const turnDone = await walWriteTurn(conn);   // v3.80 3차: 쓰기 차례(체크포인트 · WAL 다시 시작은 워커 — util/walCheckpointer.js)
     try {
-      conn.exec('BEGIN');
+      conn.exec('BEGIN IMMEDIATE');
       try { for (const j of jobs.slice(i, i + 2000)) j(); conn.exec('COMMIT'); } catch (e) { try { conn.exec('ROLLBACK'); } catch { /* */ } throw e; }
     } finally { turnDone(); }
     await yieldTurn();
@@ -2259,7 +2259,7 @@ export async function createSnap({ by = '', label = '', cvpId = null, bodies = [
       const part = list.slice(i, i + SNAP_TXN_DEVICES).map((b) => ({ ...b, z: zlib.gzipSync(Buffer.from(JSON.stringify(b.body))) }));
       const turnDone = await walWriteTurn(db.conn);   // v3.80 3차: 쓰기 차례(체크포인트 · WAL 다시 시작은 워커 — util/walCheckpointer.js)
       try {
-        db.conn.exec('BEGIN');
+        db.conn.exec('BEGIN IMMEDIATE');
         try {
           for (const b of part) { ins.run(id, String(b.agent ?? ''), String(b.cvpId), String(b.key), b.z); bytes += b.z.length; n++; }
           db.conn.exec('COMMIT');

@@ -37,7 +37,8 @@ test('① runSlicedTxn — 경계 · 양보 · onCommit · 실패 조각', async
   assert.deepEqual(seen, [1, 2, 3, 4, 5, 6, 7]);
   assert.deepEqual(commits, [[0, 3], [3, 6], [6, 7]]);
   assert.equal(yields, 2, '마지막 조각 뒤에는 양보하지 않는다');
-  assert.deepEqual(db.log, ['BEGIN', 'run1', 'run2', 'run3', 'COMMIT', 'commit-cb0-3', 'yield', 'BEGIN', 'run4', 'run5', 'run6', 'COMMIT', 'commit-cb3-6', 'yield', 'BEGIN', 'run7', 'COMMIT', 'commit-cb6-7'],
+  // v3.82(반증 F2): 조각 트랜잭션은 BEGIN IMMEDIATE — 되돌린 직후 워커 스레드가 쓰기 잠금을 쥐어도 먼저 읽는 조각이 곧바로 BUSY 로 던지지 않게(walRelease3820 ⑬).
+  assert.deepEqual(db.log, ['BEGIN IMMEDIATE', 'run1', 'run2', 'run3', 'COMMIT', 'commit-cb0-3', 'yield', 'BEGIN IMMEDIATE', 'run4', 'run5', 'run6', 'COMMIT', 'commit-cb3-6', 'yield', 'BEGIN IMMEDIATE', 'run7', 'COMMIT', 'commit-cb6-7'],
     '양보는 COMMIT · onCommit 뒤에만(트랜잭션을 연 채 양보하지 않는다)');
 
   // 첫 항목은 시간과 무관 · sliceMs 0 이면 항목마다 한 조각
@@ -51,12 +52,12 @@ test('① runSlicedTxn — 경계 · 양보 · onCommit · 실패 조각', async
   assert.equal(r3.ok, false); assert.equal(r3.done, 3); assert.equal(r3.chunks, 3); assert.match(String(r3.error?.message), /디스크 가득/);
   assert.deepEqual(s3, [1, 2, 3], '실패 뒤 항목(5)은 처리하지 않는다');
   assert.deepEqual(c3, [[0, 1], [1, 2], [2, 3]]);
-  assert.deepEqual(d3.log.slice(-2), ['BEGIN', 'ROLLBACK']);
+  assert.deepEqual(d3.log.slice(-2), ['BEGIN IMMEDIATE', 'ROLLBACK']);
 
   // COMMIT 자체가 실패해도 되돌리고 멈춘다
   const d4 = { log: [], exec(sql) { this.log.push(sql); if (sql === 'COMMIT') throw new Error('잠김'); } };
   const r4 = await runSlicedTxn(d4, [1, 2], () => {}, { sliceMs: 0, now, yieldFn: async () => {} });
-  assert.equal(r4.ok, false); assert.equal(r4.done, 0); assert.deepEqual(d4.log, ['BEGIN', 'COMMIT', 'ROLLBACK']);
+  assert.equal(r4.ok, false); assert.equal(r4.done, 0); assert.deepEqual(d4.log, ['BEGIN IMMEDIATE', 'COMMIT', 'ROLLBACK']);
 
   // 빈 목록은 트랜잭션을 열지 않는다
   const d5 = fakeDb();

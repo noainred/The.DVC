@@ -135,7 +135,7 @@ export async function runSlicedTxn(db, items, step, { sliceMs = 15, maxItems = I
     const t0 = now();
     let i = from;
     try {
-      db.exec('BEGIN');
+      db.exec('BEGIN IMMEDIATE');
       try {
         do { step(list[i], i); i++; } while (i < list.length && i - from < cap && now() - t0 < ms);
         db.exec('COMMIT');

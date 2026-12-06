@@ -218,7 +218,7 @@ function initSqlite() {
         // latestCache(최신값)도 생략분으로 갱신한다 — 화면의 '현재 온도' 는 저장 여부와 무관하다.
         const { store, skipped } = splitByDeadband(rows, ts, lastKept, deadbandPolicy);
         _skippedTotal += skipped;
-        db.exec('BEGIN');
+        db.exec('BEGIN IMMEDIATE');   // v3.82: 차례 없이 여는 동기 적재 — IMMEDIATE(util/walCheckpointer.js 머리 ⚠ 늦춘 BEGIN 의 snapshot busy)
         try {
           const h = Math.floor(ts / HOUR) * HOUR;
           for (const r of store) ins.run(r.metric, r.k, r.v, ts);
@@ -499,7 +499,7 @@ function initSqlite() {
         const lo = Math.max(Math.floor(minTs / HOUR) * HOUR, hi - chunkHours * HOUR);
         const agg = rawHourAgg.all(metric, k, lo, hi);
         let rows = 0, hours = 0;
-        db.exec('BEGIN');
+        db.exec('BEGIN IMMEDIATE');   // v3.82: 차례 없이 — IMMEDIATE(위 insertMany 와 같은 이유)
         try {
           for (const a of agg) { rows += Number(a.n); hours += Number(insHourIgnore.run(metric, k, a.h, a.n, a.s, a.mn, a.mx).changes || 0); }
           db.exec('COMMIT');

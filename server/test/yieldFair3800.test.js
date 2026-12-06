@@ -110,7 +110,8 @@ test('② 분류기는 부른 쪽 양보기를 쓴다(buildLogWrite → classify
 
 test('② 로그 적재 — 커밋 뒤 양보는 루프 한 바퀴(nextLoopTurn)', () => {
   const src = read('bmusage/logs/store.js');
-  assert.match(src, /if \(performance\.now\(\) - txAt >= sliceMs\) \{ db\.exec\('COMMIT'\); open = false; settle\(\); await nextLoopTurn\(\); \}/);
+  // v3.82: COMMIT 과 같은 동기 구간에서 쓰기 차례도 놓는다(양보 너머로 쥐지 않는다 — walRelease3820 ⑪)
+  assert.match(src, /if \(performance\.now\(\) - txAt >= sliceMs\) \{ db\.exec\('COMMIT'\); open = false; turnDone\(\); settle\(\); await nextLoopTurn\(\); \}/);
 });
 
 /* ───────────── ③ SAN 데모 배치 ───────────── */

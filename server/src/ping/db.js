@@ -22,6 +22,7 @@ import { config } from '../config.js';
 import { openSqlite, retryOnLock } from '../util/sqliteOpen.js';
 import { chunkedDelete, createPruneFlight } from '../util/chunkedPrune.js';   // v2.599 DB2599-02: 첫 open 잠금 → 기다렸다 재시도(NDJSON 폴백 래치 금지)
 import { yieldTurn } from '../util/timeSlice.js';
+import { walWriteTurn, walTryTurn, withWalTurn } from '../util/walCheckpointer.js';   // v3.82: 체크포인트 · WAL 다시 시작은 워커(디스크 경합 실험 io2 — 이 파일 fsync 최대 244ms)
 
 const DB_PATH = config.ping.dbPath;
 
@@ -32,7 +33,7 @@ function initSqlite() {
   // eslint-disable-next-line import/no-unresolved
   return import('node:sqlite').then(({ DatabaseSync }) => {
     fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
-    const db = openSqlite(new DatabaseSync(DB_PATH));   // busy_timeout 먼저 · 잠금이면 닫고 던진다
+    const db = openSqlite(new DatabaseSync(DB_PATH), { walWorker: true });   // busy_timeout 먼저 · 잠금이면 닫고 던진다 · v3.82 체크포인트는 워커
     db.exec(`
       CREATE TABLE IF NOT EXISTS samples (
         target TEXT NOT NULL, ts INTEGER NOT NULL, rtt REAL, ok INTEGER NOT NULL
@@ -107,14 +108,22 @@ function initSqlite() {
       rollupSeed = (async () => {
         let at = Number(metaGet.get('rollup_v1_progress')?.v) || 0;
         while (at < seedUpto) {
-          const next = Math.min(seedUpto, at + SEED_CHUNK_ROWS);
-          db.exec('BEGIN');
-          try { seedChunk.run(at, next); metaSet.run('rollup_v1_progress', String(next)); db.exec('COMMIT'); }
-          catch (e) { try { db.exec('ROLLBACK'); } catch { /* */ } throw e; }
+          // v3.82 반증 F1: 경계(seedUpto)는 차례를 얻은 **뒤에** 읽는다 — 차례를 기다리는 사이 insertRows 가 재사용 rowid 를 넣고
+          //   경계를 낮출 수 있다(위 DB2612-02). 기다리기 전에 계산한 next 로 시드하면 addHour 로 이미 센 행을 한 번 더 센다(재현 — 롤업 n 이 원시보다 1 많음).
+          //   await 는 양보 지점이다: 그 앞에서 읽은 공유 상태를 그 뒤 트랜잭션에 쓰지 않는다.
+          let next;
+          const turnDone = await walWriteTurn(db);
+          try {
+            if (!(at < seedUpto)) break;   // finally 가 차례를 놓는다
+            next = Math.min(seedUpto, at + SEED_CHUNK_ROWS);
+            db.exec('BEGIN IMMEDIATE');
+            try { seedChunk.run(at, next); metaSet.run('rollup_v1_progress', String(next)); db.exec('COMMIT'); }
+            catch (e) { try { db.exec('ROLLBACK'); } catch { /* */ } throw e; }
+          } finally { turnDone(); }
           at = next;
           await yieldTurn();   // 청크 사이 양보 — 시드도 루프를 막지 않는다
         }
-        metaSet.run('rollup_v1', 'done');
+        await withWalTurn(db, () => metaSet.run('rollup_v1', 'done'));   // 끝 표지도 차례 안에서(이미 시드한 범위에 들어온 행은 시드가 세지 않았다 — 이 사이 경계가 내려가도 이중 계수 없음)
         rollupReady = true;
         seedUpto = null;
       })().catch((e) => { console.warn(`[ping] 시간당 롤업 시드 실패(장기 범위는 원시 표본을 읽는다): ${e?.message || e}`); });
@@ -159,8 +168,8 @@ function initSqlite() {
     const prune = (beforeTs) => {
       const cut = Number(beforeTs);
       if (!Number.isFinite(cut)) return Promise.resolve({ deleted: 0, done: true, chunks: 0 });
-      return pruneFlight.run(cut, () => chunkedDelete(pruneChunk, [cut], { label: 'ping.samples' })
-        .then(async (r) => { await chunkedDelete(pruneHourChunk, [cut - HOUR_MS + 1], { label: 'ping.samples_hourly' }); return r; })
+      return pruneFlight.run(cut, () => chunkedDelete(pruneChunk, [cut], { label: 'ping.samples', turn: () => walWriteTurn(db) })
+        .then(async (r) => { await chunkedDelete(pruneHourChunk, [cut - HOUR_MS + 1], { label: 'ping.samples_hourly', turn: () => walWriteTurn(db) }); return r; })
         .catch((e) => { console.warn(`[ping] prune 실패: ${e?.message || e}`); return { deleted: 0, done: false, chunks: 0, error: String(e?.message || e) }; }));
     };
     // v2.603(감사 DB2603-02 후속): 대상 삭제도 그 대상의 전 이력(1분 주기 1년 ≈ 52만 행)을 한 방에 지우면 루프가 멈춘다 —
@@ -178,16 +187,35 @@ function initSqlite() {
       FROM samples WHERE target=? AND ts>=? AND ts<? GROUP BY target`);
     const dropHourAll = db.prepare('DELETE FROM samples_hourly WHERE target=?');
     // untilTs 를 주지 않으면 그 대상 전부(예전 동작). 라우트는 삭제 시각을 넘긴다.
+    /** 창 행 적재(한 트랜잭션 — 동기 한 구간). 차례는 부르는 쪽(insertMany · insertManyAsync)이 잡고 놓는다.
+     *  IMMEDIATE — 종료 창(walTryTurn)은 차례 없이 열 수 있다(늦춘 BEGIN 은 읽은 뒤 워커 커밋이 끼면 SQLITE_BUSY(snapshot) — util/walCheckpointer.js 머리 ⚠). */
+    const insertRows = (rows) => {
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        for (const r of rows) {
+          const sum = summaryCols(r);
+          const info = ins.run(r.target, r.ts, r.rtt == null ? null : r.rtt, r.ok ? 1 : 0, sum.n, sum.fail, sum.rn, sum.mn, sum.mx);
+          addHour(r);
+          // v2.612 DB2612-02: 재사용된 rowid 가 시드 경계 안이면 경계를 낮춘다(시드가 이 행을 다시 세지 않게).
+          if (seedUpto != null) {
+            const rid = Number(info?.lastInsertRowid);
+            if (Number.isFinite(rid) && rid <= seedUpto) { seedUpto = rid - 1; metaSet.run('rollup_v1_upto', String(seedUpto)); }
+          }
+        }
+        db.exec('COMMIT');
+      } catch (e) { try { db.exec('ROLLBACK'); } catch { /* */ } throw e; }
+    };
     const dropTarget = async (target, untilTs = null) => {
       const id = String(target);
       const until = untilTs == null ? null : Number(untilTs);
       const bounded = until != null && Number.isFinite(until);
       const r = bounded
-        ? await chunkedDelete(dropTargetChunk, [id, until], { label: 'ping.dropTarget', maxRows: 0 })
-        : await chunkedDelete(dropTargetAllChunk, [id], { label: 'ping.dropTarget', maxRows: 0 });
+        ? await chunkedDelete(dropTargetChunk, [id, until], { label: 'ping.dropTarget', maxRows: 0, turn: () => walWriteTurn(db) })
+        : await chunkedDelete(dropTargetAllChunk, [id], { label: 'ping.dropTarget', maxRows: 0, turn: () => walWriteTurn(db) });
       // 롤업: 경계 이전 칸은 통째로 지우고, 경계가 걸친 칸은 남은 원시(새 대상의 표본)로 다시 만든다 — 동기 한 번이라
-      // 그 사이 적재가 끼어들 수 없다.
-      db.exec('BEGIN');
+      // 그 사이 적재가 끼어들 수 없다. v3.82: 차례는 기다리지 않고 비어 있으면 잡는다(기다리면 그 사이 적재가 끼어 '동기 한 번' 이 깨진다).
+      const turnDone = walTryTurn(db);
+      try { db.exec('BEGIN IMMEDIATE'); } catch (e) { turnDone(); throw e; }   // 차례 없이 열 수 있다 — IMMEDIATE(위 insertRows 와 같은 이유)
       try {
         if (!bounded) dropHourAll.run(id);
         else {
@@ -195,26 +223,22 @@ function initSqlite() {
           dropHourBefore.run(id, hb); dropHourAt.run(id, hb); rebuildHour.run(hb, id, hb, hb + HOUR_MS);
         }
         db.exec('COMMIT');
-      } catch (e) { try { db.exec('ROLLBACK'); } catch { /* */ } throw e; }
+      } catch (e) { try { db.exec('ROLLBACK'); } catch { /* */ } throw e; } finally { turnDone(); }
       return r;
     };
     return {
       kind: 'sqlite',
+      _connForTest: () => db,   // 시험 전용 — 쓰기 차례 잠금 낱말을 찾을 때(walRelease3820)
+      // v3.82: 주기 적재는 insertManyAsync(쓰기 차례를 기다린다 — 워커가 WAL 을 옮기고 다시 시작하는 동안 주 스레드가 그 fsync · 쓰기 잠금을 기다리지 않게).
+      //   insertMany 는 동기여야 하는 종료 경로(process.exit 전 마지막 창 — monitor.js) · 한 번 재기 전용 — 차례는 기다리지 않고 비어 있으면 잡는다(walTryTurn).
+      //   skip(): 차례를 얻은 뒤 부른다 — true 면 쓰지 않는다(기다리는 사이 종료 경로가 같은 창을 동기로 이미 썼다).
+      insertManyAsync: async (rows, { skip = null } = {}) => {
+        const turnDone = await walWriteTurn(db);
+        try { if (skip && skip()) return false; insertRows(rows); return true; } finally { turnDone(); }
+      },
       insertMany: (rows) => {
-        db.exec('BEGIN');
-        try {
-          for (const r of rows) {
-            const sum = summaryCols(r);
-            const info = ins.run(r.target, r.ts, r.rtt == null ? null : r.rtt, r.ok ? 1 : 0, sum.n, sum.fail, sum.rn, sum.mn, sum.mx);
-            addHour(r);
-            // v2.612 DB2612-02: 재사용된 rowid 가 시드 경계 안이면 경계를 낮춘다(시드가 이 행을 다시 세지 않게).
-            if (seedUpto != null) {
-              const rid = Number(info?.lastInsertRowid);
-              if (Number.isFinite(rid) && rid <= seedUpto) { seedUpto = rid - 1; metaSet.run('rollup_v1_upto', String(seedUpto)); }
-            }
-          }
-          db.exec('COMMIT');
-        } catch (e) { try { db.exec('ROLLBACK'); } catch { /* */ } throw e; }
+        const turnDone = walTryTurn(db);
+        try { insertRows(rows); } finally { turnDone(); }
       },
       latest: (target) => { const r = latestOne.get(target); return r ? { rtt: r.rtt, ok: !!r.ok, ts: r.ts } : null; },
       recentOkRtt: (target, limit, sinceTs = 0) => recentOk.all(target, Number.isFinite(Number(sinceTs)) ? Number(sinceTs) : 0, limit).map((r) => r.rtt).filter((v) => v != null),
