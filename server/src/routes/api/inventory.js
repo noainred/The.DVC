@@ -20,6 +20,9 @@ import { vmTotals } from '../../inventory/vmTotals.js';
 import { buildOsActual, pickMemoFor } from '../../inventory/osActual.js';   // v3.71 실제 OS 4단계 — Summary 실제 설치 OS 합계
 import { osLatestBatch } from '../../inventory/osRecorder.js';   // 〃 — 살아 있는 보고가 없거나 확실하지 않을 때 저장소 기준점(osRowKeyOf 규칙)
 import { guestOsOf } from '../../inventory/osStore.js';   // v3.73 실제 OS 5단계 — Tools 로 확인되지 않은 VM 의 보완 출처(게스트 조회 결과)
+import { natureState, natureFlagsOf, natureGenKey } from '../../inventory/natureManual.js';
+import { natureBaseOf } from '../../inventory/vmNature.js';
+import { NATURE_REVIEW_AFTER_MS } from '../../inventory/natureView.js';   // v3.80 VM 성격 수동 지정
 import { vmByVcenter } from '../../inventory/vmByVcenter.js';
 import { loadVmHygieneSettings, vmHygieneJudgeRev } from '../../vmhygiene/settings.js';
 import { vmInsightOf } from '../../inventory/vmInsight.js'; // v3.21.0 VM 탭 '분석' 보기
@@ -376,11 +379,30 @@ api.get('/summary/os-actual', (req, res) => memoJson(req, res, 'summary-os-actua
   const fleetVcenters = allowed ? snap.vcenters.filter((v) => allowed.has(v.id)) : snap.vcenters;
   const fleetVms = allowed ? snap.vms.filter((v) => allowed.has(v.vcenterId)) : snap.vms;
   const latestOf = osLatestBatch();
-  const out = buildOsActual(vms, vcenters, { latestOf, guestOf: guestOsOf, memo: pickMemoFor(snap), power: req.query.power, kind: req.query.kind, nature: req.query.nature, fleetVms, fleetVcenters });
+  const nl = natureState();   // 목록 · 표지를 같은 읽기에서(반증 E 3회차 R-2)
+  const out = buildOsActual(vms, vcenters, { latestOf, guestOf: guestOsOf, memo: pickMemoFor(snap), power: req.query.power, kind: req.query.kind, nature: req.query.nature, fleetVms, fleetVcenters,
+    natures: nl.map });   // v3.80 VM 성격 수동 지정(VM 목록 · 점검 카드와 같은 판정)
+  // 지정 파일을 못 읽음 · 손상 — 수에 지정이 빠졌을 수 있다(조용히 세지 않는다 — 5축 M1 · 반증 E A3 · C2). 열쇠에 상태가 들어가 캐시에 남지 않는다(natureGenKey)
+  Object.assign(out, natureFlagsOf(nl));
+  // 기동 뒤 한 번도 못 읽음 — 지정 수는 모른다(0 이 아니다 · 3회차 화면 확인): 수동 지정 수 · 다시 확인 수를 싣지 않는다
+  if (nl.neverRead) { if (out.support) out.support.manual = null; } else {
+    // 5축 2회차(결정 ③ 의 통제가 첫 화면에도): 이 범위의 지정 수 · 지정(확인)한 지 기한을 넘긴 수 — 메모리의 지정 시각만 센다(DB 조회 없음 · O(지정 수)). 'OS 가 바뀜' 은 지정 목록에만.
+    //   세는 집합은 VM 목록 칩(natureTotal)과 같다(반증 E 3회차 R-4: 스냅샷의 vCenter 만 세면 등록에서 빠진 vCenter 의 지정이 빠져 링크를 따라간 목록과 수가 달랐다) —
+    //   범위 안 전부 · 요청이 고른 vCenter(vcenterId · vcenterIds)면 그 id 만(빠진 vCenter 를 고른 것도) · 지역 · 이름 필터면 그 조건에 맞는 지금 있는 vCenter 만
+    //   (빠진 vCenter 는 지역 · 이름을 모른다). 좁혔는지는 **요청 쿼리로** 본다(4회차 S-1: vCenter 수 비교는 '지금 있는 vCenter 전부' 를 고른 요청을 좁히지 않은 것으로 봤다).
+    const pick = vcenterPickOf(req.query, snap);
+    const byPresent = !!(req.query.region || req.query.q);
+    const now = Date.now(); let total = 0; let old = 0;
+    for (const e of nl.map.values()) {
+      if ((allowed && !allowed.has(e.vcenterId)) || (pick && !pick.has(e.vcenterId)) || (byPresent && !vcIds.has(e.vcenterId))) continue;
+      total += 1; if (now - natureBaseOf(e) > NATURE_REVIEW_AFTER_MS) old += 1;
+    }
+    out.natureReview = { total, old, afterDays: Math.round(NATURE_REVIEW_AFTER_MS / 86_400_000) };
+  }
   // 저장소(os-inventory.db)를 지금 못 여는 중 — 기준점에 기대던 VM 이 '확인 안 됨' 으로 옮겨 간다. 조용히 옮기지 않고 응답에 표지(반증 3회차)
   //   이 응답은 ETag · 304 로 가리지 않는다(__noStore — ETag 는 열쇠 해시라 회복 뒤에도 같은 스냅샷 동안 표지가 남았다 · 반증 4회차)
   return latestOf ? out : { ...out, storeUnavailable: true, __noStore: true };
-}, { extraKey: scopeKey(req.user, store.get()) }));
+}, { extraKey: scopeKey(req.user, store.get()), genKey: natureGenKey() }));   // 지정 세대(+ 못 읽음 · 손상) — 저장 즉시 반영
 
 // 인벤토리 목록 5종(/hosts /vms /datastores /networks /alarms)은 상시 폴링 경로라 memoJson 으로
 // 감싼다(v2.342 성능 1차): ① 같은 스냅샷+같은 쿼리는 계산 1회(single-flight — N명이 같은 화면을

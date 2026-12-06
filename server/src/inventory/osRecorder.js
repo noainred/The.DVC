@@ -415,6 +415,21 @@ export function osLatestBatch() {
     return e.rows ? (e.rows.get(k) ?? null) : (x.st.latestOf.get(vc, k) ?? null);
   };
 }
+/**
+ * v3.80(VM 성격 수동 지정 목록): 열쇠(vCenter id · instanceUuid)로 읽기 — 스냅샷에서 VM 이 사라졌어도 '마지막으로 본 날' · 지정 뒤 OS 가 바뀌었는가를 말한다.
+ *   DB 를 못 여는 중이면 undefined(모름 — null 은 '행 없음').
+ */
+export function osLatestByKey(vc, vkey) {
+  const x = osDb(); if (!x) return undefined;
+  return x.st.latestOf.get(String(vc), String(vkey)) ?? null;
+}
+export function osChangesByKey(vc, vkey, limit = 50) {
+  const x = osDb(); if (!x) return undefined;
+  return x.st.changeOfVm.all(String(vc), String(vkey), Math.max(1, Math.min(500, Math.trunc(limit) || 50)));
+}
+/** 이 포탈이 엣지(중앙에 보고하는 법인 포탈)인가 — 기록기는 중앙에서만 돈다 · VM 성격 지정도 중앙에서만 받는다(v3.80 · 설계 §6). */
+export const osOnEdge = () => isEdge();
+
 /** VM 하나의 변경 이력(최근 순). */
 export function osChangesOf(vm, limit = 50) {
   const x = osDb(); if (!x) return [];

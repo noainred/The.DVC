@@ -6,6 +6,7 @@
  */
 import { numOrNull } from '../../../numOrNull.js';
 import { unitText } from '../../unitText.js';
+import { writeOutcome, statusWrite } from '../../../writeOutcome.js';   // v3.80 쓰기 결과 판정 한 벌
 
 export const BANDS = Object.freeze(['d90', 'd30', 'd7', 'new', 'skip', 'unk']);
 export const BAND_COLOR = Object.freeze({ new: '#4b7bb8', d7: '#f59e0b', d30: '#f0865a', d90: '#ef4444', skip: '#64748b', unk: '#475569' });
@@ -561,48 +562,18 @@ export const holdChipCls = (n) => (n?.unsure ? 'a' : 'r');
  *   r3770i 는 본문 모양(ok:false + 사유 글자)으로 ‘안 바뀜’ 을 골라, 사유 칸이 다른 거절(429 { error } · 413 · OTP 403)을 ‘모름’ 으로 읽어 창을 닫고 입력을 버렸고(J1),
  *   api.js 는 JSON 이 아닌 400 · 409 를 {} 로 돌려줘 changeResult.requireChanged 가 ‘성공’ 으로 읽었다(J4). 상태는 api.sendJsonStatus 가 버리지 않는다.
  */
+const HOLD_CODES = Object.freeze({ changed: 'hold-changed', unreadable: 'holdsUnreadable' });   // 쓰는 함수보다 위(TDZ 규칙)
 export function holdOutcome(status, data, redirected = false) {
-  if (redirected) return 'unknown';   // r3770k K1: 앞단이 넘긴(3xx) 응답은 이 쓰기의 답이 아니다 — 303 이면 같은 주소의 GET 목록 { ok:true } 이 성공으로 읽혔다
-  const st = Number(status) || 0;
-  const b = data && typeof data === 'object' && !Array.isArray(data) ? data : null;
-  if (st >= 200 && st < 300) return b?.ok === true ? 'ok' : b?.ok === false ? 'refused' : 'unknown';
-  if (st === 409) return b?.code === 'hold-changed' ? 'changed' : 'refused';
-  if (st === 404) return 'gone';
-  if (st >= 400 && st < 500) return 'refused';
-  if (st === 503 && b?.code === 'holdsUnreadable') return 'refused';
-  return 'unknown';
-}
-const HOLD_HTTP_TEXT = Object.freeze({ 403: '권한이 없습니다', 404: '대상을 찾을 수 없습니다', 413: '요청 본문이 너무 큽니다', 429: '요청이 너무 많습니다 — 잠시 뒤 다시 시도해 주세요' });
-const hangul = (v) => (typeof v === 'string' && /[가-힣]/.test(v) ? v.trim().slice(0, 300) : '');
-/** 실패 사유 글 — 사람이 읽을 서버 사유(한글)가 먼저, 없으면 상태로(영문 코드는 괄호에 — ‘forbidden’ 만 보이지 않게). */
-function holdFailMessage(st, b, o) {
-  const said = hangul(b?.reason) || hangul(b?.error);
-  if (said) return said;
-  const code = [b?.code, b?.error, b?.reason].find((v) => typeof v === 'string' && v.trim());
-  const base = HOLD_HTTP_TEXT[st] || (o !== 'unknown' ? '요청이 거절되었습니다' : st >= 200 && st < 300 ? '응답 본문을 읽지 못했습니다' : '서버 · 앞단 오류');
-  return `${base}(HTTP ${st}${code ? ` · ${String(code).trim().slice(0, 60)}` : ''})`;
+  return writeOutcome(status, data, redirected, HOLD_CODES);   // v3.80: 판정 본문은 writeOutcome.js 한 벌(VM 성격 지정과 같은 규칙)
 }
 /**
  * 보류 쓰기 하나 — call() 은 api.sendJsonStatus 의 약속({ status, data, redirected }). 성공('ok')이면 본문, 아니면 holdOutcome · status · body 를 단 오류를 던진다.
  *   답을 받지 못했으면(연결 · 시한 — call 이 던짐) 'unknown', 401(세션 끝 — 인증에서 거절)은 'refused'.
  *   okShape(본문) — 그 라우트의 성공 모양(재반증 r3770k K1): 2xx + ok:true 라도 모양이 다르면(다른 라우트의 응답) 결과를 모른다.
+ *   v3.80: 본문은 writeOutcome.js statusWrite 한 벌(오류의 결과 속성 이름은 holdOutcome 그대로).
  */
 export function holdWrite(call, okShape = () => true) {
-  return Promise.resolve().then(call).then((r) => {
-    const st = Number(r?.status) || 0;
-    let o = holdOutcome(st, r?.data, !!r?.redirected);
-    const odd = o === 'ok' && !okShape(r.data);
-    if (odd) o = 'unknown';
-    if (o === 'ok') return r.data;
-    const b = r?.data && typeof r.data === 'object' && !Array.isArray(r.data) ? r.data : {};
-    const m = r?.redirected ? `요청이 다른 주소로 넘겨졌습니다(HTTP ${st})` : odd ? `예상하지 못한 응답입니다(HTTP ${st})` : holdFailMessage(st, b, o);
-    throw Object.assign(new Error(m), { holdOutcome: o, status: st, body: b });
-  }, (e) => {
-    if (e?.holdOutcome) throw e;
-    const st = Number(e?.status) || 0;
-    const raw = String(e?.message || '').trim().slice(0, 120);
-    throw Object.assign(new Error(st === 401 ? (raw || '세션이 만료되었습니다.') : `응답을 받지 못했습니다${raw ? `(${raw})` : ''}`), { holdOutcome: st === 401 ? 'refused' : 'unknown', status: st, body: {} });
-  });
+  return statusWrite(call, okShape, HOLD_CODES, 'holdOutcome');
 }
 /**
  * 쓰기 실패 뒤에도 우리가 본 판이 옛것일 수 있는가 — 서버가 받지 않았다고 확실한 것('refused')과 겹친 누름('busy' — 보내지 않았다)만 아니다.
