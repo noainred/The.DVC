@@ -1093,7 +1093,7 @@
         원장 못 읽음 · 그룹 예약 보류를 빠뜨렸다 → `veeam.js` dirFail 에서 원장 못 읽음도 뺀다(설정 못 읽음과 같이 — 결과는 어느 쪽이든 '모름', 까닭은 원장). 시험 `bareosHoldSummary9`(원장이 읽히면 인증 정지 = dirFail 대조).
       - N9-2(재현 · v2.837 부터): Summary Bareos 카드 '다음 회차' 가 예약 보류 중에도 그룹 회차를 다음 실행으로 보였고, 원장을 못 읽은 범위 계정의 Director 스케줄 수가 0(읽힘 1 → 0 — 스케줄의 잡을
         법인으로 고르는 표가 원장이다), 그룹 파일을 못 읽어도 덧글이 '그룹 0' 이었다 → 응답 `bareosGroupsHeld`(`groupRunner.groupHoldReason` — 틱과 같은 판정 · 같은 순서) · `bareosRegistryUnreadable` ·
-        범위(리전) 보기의 `schedules` · `next` null · Summary 캐시 열쇠에 보류 비트(`|gh` — 그룹 파일 읽기 오류의 30초 재읽기도 세대를 올리지 않는다) · 웹 `backupSummaryText.bareosNextStat`
+        범위(리전) 보기의 `schedules` · `next` null · Summary 캐시 열쇠에 보류 비트(`|gh` — 그룹 파일 읽기 오류의 30초 재읽기도 세대를 올리지 않았다 · **10회차 N10-1 에서 원인을 고쳤다**: 이제 회복 적재가 세대를 올린다) · 웹 `backupSummaryText.bareosNextStat`
         (보류면 그룹 회차를 '다음' 에서 빼고 덧글 '그룹 보류 중' · 설명에 까닭 · 모르는 수 '—'). 시험 서버 `bareosHoldSummary9` · 웹 `backupSummaryNext9`.
       - N9-3(재현): 보류 중 스케줄을 고치면 `groups.updateGroup` 이 옛 스케줄의 놓친 회차를 늘 'down' 으로 적었다 — 보류 상태가 groupRunner 메모리에만 있었다 → 상태 · 사유 판정을
         `bareos/groupHold.js` 하나로(import 없음 — groups ↔ groupRunner 순환 없이 둘이 같은 판정). 시험 `bareosGroups2830` ⑤ ⑥(보류 중 수정 held · 대조 down) · `bareosHoldSummary9` 판정 코어.
@@ -1117,6 +1117,21 @@
     - **Chromium 13회차(A · R · BR · A-seoul × 1440/400 — 오류 0 · 넘침 0 · 메인 재판독)**: Bareos 카드 덧글의 낱말 꺾임이 사라졌다. 판독에서 둘을 더 고쳤다(숫자 칸 `Kpi`):
       ① '최근 24시간 백업' 값이 v2.837 부터 `nowrap` 이라 400px 에서 칸을 넘쳤다(정상 12px · 이 브랜치의 부분 합 표지 '*' 로 26px — 옆 칸 경계까지) → 공백에서 줄바꿈
       ② RPO 칸 설명 '성/공한' 처럼 낱말 가운데서 꺾였다 → 이름 · 값 · 설명에 keep-all + anywhere(웹 규칙 ⑤). 시험 `backupSummaryNext9` 배선.
+    - **Chromium 14회차(A · R · BR × 1440/400 — 오류 0 · 넘침 0 · 요소별 넘침 0 · 메인 재판독)**: 숫자 줄 6칸의 이름 · 값 · 설명이 keep-all 로 계산되고 줄은 띄어쓰기에서만 바뀐다
+      (값 '5,630 · / 1,913' · '3,322 / 213 / / 0*' 처럼 두 줄이 되는 것은 의도 — 넘치지 않는다). 영문 이름(vcenter-ap-northeast-01)은 하이픈 뒤에서 꺾인다(정상).
+      참고: R 의 RPO '100%*' 는 결과를 모르는 VM 을 뺀 비율이고(`*` · 설명 '모름 1,913' · title), 초록은 판정 색이 아니라 칸 종류의 색이다(65.7% 일 때도 초록) — 바꾸지 않았다.
+    - **화면 반증 10회차(에이전트 — must 0 · should 2 · nit 2 · 참고 7 · 변이 41 중 40 · 생존 V06 동치) 반영**(9회차 수정의 회귀 없음):
+      - S10-1(재현 — 원장 읽기 오류에서 `/tools/backup-summary/stale` 가 n 0 · unknown 1,427): Summary 전체 법인 '백업 안 된 VM 찾기' 머리가 초록 '0대' — Chromium 10회차에 Detail 찾기만 고쳤다
+        → 같은 `staleCountView`(문장도 Detail 과 같은 순서 '… 없는 VM <수>'). 시험 웹 `backupStaleLowerBound10` 배선.
+      - S10-2(재현): 일일 메일 제목 · 머리가 'VM 0대'(모름은 둘째 줄에만 — 전체 점검 9회차 V-21 과 같은 부류) · 지금 보내기 결과 · 발송 상태도 같은 모양 → 서버 `staleAlert.staleCountPhrase`
+        ('N대' · '≥N대(결과를 못 읽은 U대 제외)' · '수 모름(아는 것 0 · 결과를 못 읽은 U대)') · 웹 `backupViewText.staleCountPhrase` 한 쌍(서버 시험 `backupRefute10` 이 같은 입력 37가지 대조) ·
+        보내기 결과 · `_state` · `alertStatus` 에 unknown. 시험 `backupRefute10` · `backupSummary2838` ③(옛 기대값 'VM 3대' 는 모름 1대가 있는 입력이었다 — 기대값을 하한으로).
+      - N10-1(재현 — 탐침 19 P2): 그룹 파일 읽기 오류에서 회복해 처음 적재해도 세대(`groupsRev`)가 그대로라, 세대를 열쇠로 쓰는 응답 캐시(일정 · 세부 · 정책 · 보존 · 진행 현황 · 복원 폴더)가
+        회복 뒤 TTL 동안 '그룹 못 읽음' 판을 내보냈다(9회차에 Summary 만 `|gh` 로 고쳐 한 페이지 안에서 어긋남) → 열쇠마다 비트를 덧붙이지 않고 원인에서: `groups.js` 가 읽기 오류를 본 뒤
+        적재를 끝내면 세대를 올리고, `groupsRev()` 가 적재를 먼저 한다(적재돼 있으면 바로 · 읽기 오류 중엔 30초 간격으로만 디스크). 시험 `backupRefute10`(세대 판정 · 실제 라우트 셋이 같은 TTL 안에서 다시 계산).
+      - N10-2(재현): 예약 켜진 그룹이 0개(아는 0)인데 보류면 덧글이 '그룹 보류 중 · 스케줄 0' → 그때는 보류를 말하지 않는다(그룹 수를 모르면 — g null · sched 가 수 아님 — 그대로 말한다). 시험 `backupSummaryNext9`.
+      - 변이(메인 — 10회차 수정 16건): 16/16 잡힘 · 원본 복원 대조(`git diff` 같음). 손상 · 없음 갈래의 회복 적재(읽기 오류 → 손상/없음)는 시험이 따로 부르지 않는다(같은 `settled()` 한 줄 — 참고).
+      - 참고: `settingsUnreadableError` 는 안에서 catch 해 던지지 않아 `holdReasonOf` 의 '던지면 그 파일' 갈래는 설정에서 닿지 않는다 · Summary 응답 `bareosRegistryUnreadable` 은 웹이 읽지 않는다(시험만).
 
 - **root 로 넘기는 sudo 는 인자 무제한 명령을 허용하지 않는다 — root 소유 인자 검사 래퍼**(보안 잔여 11-27 M-5 — 2026-09-12 감사 M-5 · 2026-11-08 OLD-1 · 사용자 결정 '래퍼로 제한' ·
   `packaging/offline/vmware-portal-firewall-cmd` → `/usr/local/libexec/vmware-portal-firewall-cmd` · 상세 `server/src/hostaccess/CLAUDE.md` '실행 경계' · 회귀 `server/test/secResidual1127FwWrapper.test.js` 16개 · 변이 45 중 44):
