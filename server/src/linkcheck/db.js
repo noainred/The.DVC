@@ -186,15 +186,32 @@ const F_COL = { dns: 'f_dns', tcp: 'f_tcp', tls: 'f_tls', http: 'f_http', auth: 
  *   ⚠ 엣지 보고는 ts 를 중앙 수신 시각으로 다시 계산하므로(central/linkCheckEdge.js edgeTsToCentral) 같은 본문을 다시 받으면 ts 가 달라
  *   이 중복 판정이 먹지 않는다 — 엣지 워커는 재전송하지 않는다(retries 0 · 다음 주기는 새 측정).
  *   개수는 COMMIT 된 조각만 센다(onCommit — 되돌린 행을 세지 않는다).
- *   ⚠ 호출은 **모듈 안에서 직렬**이다(`_insertChain` — 반증 3차 의심 2 재현): 조각 사이 양보 때 다른 적재(엣지 보고 · 중앙 주기)가 끼면
- *   같은 링크의 옛 시각 실패가 새 시각 성공 뒤에 사건만 남기고 'recovered' 가 빠졌다. 한 적재가 끝난 뒤 다음 적재가 돈다.
+ *   ⚠ **같은 링크가 실린 적재끼리는 호출 순서대로** 돈다(`_inflight` — 반증 3차 의심 2 재현): 조각 사이 양보 때 같은 링크를 쓰는 다른 적재가
+ *   끼면 옛 시각 실패가 새 시각 성공 뒤에 사건(fail-start)만 남기고 'recovered' 가 빠졌다. 링크가 겹치지 않는 적재(엣지 보고 ↔ 중앙 주기 —
+ *   링크 이름공간이 다르다)는 서로 기다리지 않는다 — 반증 4차: 모듈 전체를 한 줄로 세우면 엣지 보고 응답이 진행 중인 큰 중앙 적재 전체만큼
+ *   늦었다(인위 부하에서 최대 약 2.9초). 도착 순서 자체가 뒤집힌 경우(새 시각 보고가 먼저 호출됨)는 이 차례가 고치지 않는다(변경 전과 같다).
  * @param {Array} results `[{ link, verdict, steps, summary, detail, byNode }]`
  * @returns {Promise<{ok:boolean, inserted:number, events:number, committed?:number, total?:number, partial?:boolean, error?:string}>}
  */
-let _insertChain = Promise.resolve();
+const _inflight = new Set();   // 진행 중(또는 차례 대기 중)인 적재 — { ids:Set<링크 id>, done:Promise }
+const linkIdOf = (r) => String(r?.link?.id || '').trim();   // insertResultsInner 의 표본 키와 같은 규칙
+function overlaps(a, b) {
+  const [small, large] = a.size <= b.size ? [a, b] : [b, a];
+  for (const k of small) if (large.has(k)) return true;
+  return false;
+}
 export function insertResults(results = [], opts = {}) {
-  const run = _insertChain.then(() => insertResultsInner(results, opts));
-  _insertChain = run.catch(() => {});   // 앞 적재의 실패가 뒤 적재를 막지 않게
+  const ids = new Set();
+  if (Array.isArray(results)) for (const r of results) { const k = linkIdOf(r); if (k) ids.add(k); }
+  // 먼저 호출된 적재 중 링크가 겹치는 것만 기다린다 — 등록은 동기라 호출 순서가 곧 차례다(셋이 겹치면 셋째는 앞의 둘을 다 기다린다).
+  const before = [];
+  for (const e of _inflight) if (overlaps(e.ids, ids)) before.push(e.done);
+  let release = null;
+  const entry = { ids, done: new Promise((r) => { release = r; }) };
+  _inflight.add(entry);
+  const run = (before.length ? Promise.all(before) : Promise.resolve()).then(() => insertResultsInner(results, opts));
+  // done 은 실패 · 거부에도 풀린다 — 앞 적재의 실패가 뒤 적재를 막지 않게(Promise.all(before) 는 거부되지 않는다)
+  run.finally(() => { _inflight.delete(entry); release(); }).catch(() => { /* 거부는 run 을 받은 호출자가 본다 */ });
   return run;
 }
 async function insertResultsInner(results = [], { byNode = '' } = {}) {
@@ -303,7 +320,7 @@ async function insertResultsInner(results = [], { byNode = '' } = {}) {
       );
       pe += 1;
     }
-  }, { sliceMs: _sliceMs, onCommit: () => { inserted += pi; events += pe; duplicates += pd; truncatedN += pt; pi = 0; pe = 0; pd = 0; pt = 0; } });
+  }, { sliceMs: _sliceMs, maxItems: _maxItems, onCommit: () => { inserted += pi; events += pe; duplicates += pd; truncatedN += pt; pi = 0; pe = 0; pd = 0; pt = 0; } });
   if (inserted || events) _counts = null;
   if (!out.ok) {
     // committed = COMMIT 된 결과 수(건너뛴 · 중복 행 포함 — 그 조각들은 처리가 끝났다). 0 이면 아무것도 들어가지 않았다.
@@ -443,12 +460,16 @@ export async function dailyOf({ linkId = '', days = 90 } = {}) {
 }
 
 /** 한 조각 트랜잭션의 시간 상한(ms) — 시험이 조각 경계를 강제할 때만 바꾼다(0 이면 결과마다 한 조각). */
-let _sliceMs = 15;
-export function _setInsertSliceMsForTest(ms) { _sliceMs = Number.isFinite(ms) && ms >= 0 ? ms : 15; }
+let _sliceMs = 15; let _maxItems = Infinity;
+/** 시험 전용 — 조각 시간 · 조각당 결과 수 상한(반증 4차 K5: 결과 여러 건이 한 조각에 담기는 경계를 결정적으로 만들 때). */
+export function _setInsertSliceMsForTest(ms, { maxItems = Infinity } = {}) {
+  _sliceMs = Number.isFinite(ms) && ms >= 0 ? ms : 15;
+  _maxItems = Number.isFinite(maxItems) && maxItems >= 1 ? Math.floor(maxItems) : Infinity;
+}
 
 export function _resetForTest() {
   lockRetry.ok();
   try { _db?.close?.(); } catch { /* */ }
   _db = null; _tried = false; _opening = null; _tick = 0; _counts = null;
-  _insertChain = Promise.resolve();
+  _inflight.clear();
 }

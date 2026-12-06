@@ -3,7 +3,9 @@
  *   ① 확정 1: 조각 하나가 DB 오류로 실패하면 앞 조각은 이미 들어가 있는데, 중앙 응답은 stored:0 · '쓸 수 없습니다' 였고
  *      엣지 워커 · 화면은 '이번 측정이 저장되지 않았다 · 이력이 남지 않는다' 고 말했다. 실제 저장 수(stored)와 partial 을 싣는다.
  *   ② 의심 2: 조각 사이 양보 때 다른 적재(엣지 보고 · 중앙 주기)가 끼면, 같은 링크의 옛 시각 실패가 새 시각 성공 뒤에 사건(fail-start)만
- *      남기고 'recovered' 가 빠졌다(최신값은 새 시각 성공 — 사건 목록이 '아직 장애 중' 으로 끝난다). 적재를 모듈 안에서 직렬로 돈다.
+ *      남기고 'recovered' 가 빠졌다(최신값은 새 시각 성공 — 사건 목록이 '아직 장애 중' 으로 끝난다). **링크가 겹치는 적재끼리만** 호출 순서대로 돈다.
+ *   ③ 반증 4차: 모듈 전체를 한 줄로 세운 첫 수정은 링크가 겹치지 않는 엣지 보고까지 진행 중인 큰 중앙 적재 전체를 기다리게 했다(인위 부하 최대 약 2.9초) ·
+ *      엣지 콘솔 '일부(N/M건)' 의 분모가 건너뛴 결과까지 셌다 · 시험이 전부 '결과마다 한 조각' 이라 '들어간 결과 수' 와 '조각 수' 를 가르지 못했다.
  * 실패 주입은 **다른 연결의 트리거**(RAISE)로 한다 — 디스크 가득 · I/O 오류를 실제 SQLite 오류로 모사하고 운영 코드에는 시험용 분기를 두지 않는다.
  */
 import './_isolateConfig.js';
@@ -68,6 +70,23 @@ test('① insertResults — 조각이 중간에 실패하면 ok:false 이고 COM
   } finally { try { clearFail(); } catch { /* */ } LC._setInsertSliceMsForTest(15); LC._resetForTest(); unq(); }
 });
 
+test('① 반증 4차 — committed 는 \'COMMIT 된 결과 수\' 다: 한 조각에 결과 여럿(조각 수가 아니다) · 건너뛴(id 없음) · 중복 결과도 센다(들어간 표본 수가 아니다)', async () => {
+  const unq = quiet();
+  try {
+    await freshDb();
+    LC._setInsertSliceMsForTest(1e9, { maxItems: 2 });   // 시간은 넉넉히 · 조각당 2건 → [r0 r1] [r2 r3] [r4 …]
+    const base = Date.now() - 60_000;
+    await LC.insertResults([mk('d-0', base, true)]);   // 이미 있는 표본 — 같은 (link, ts) 는 중복으로 센다
+    injectFail('k-4');
+    const r = await LC.insertResults([mk('d-0', base, true), { link: { id: '' }, ts: base, verdict: { ok: true } }, mk('k-2', base, true), mk('k-3', base, true), mk('k-4', base, true), mk('k-5', base, true)]);
+    assert.equal(r.ok, false, JSON.stringify(r));
+    assert.equal(r.committed, 4, `앞 두 조각(결과 4건 — 중복 1 · id 없음 1 · 새 표본 2)이 COMMIT 됐다(조각 수 2 · 들어간 표본 2 와 다르다): ${JSON.stringify(r)}`);
+    assert.equal(r.inserted, 2);
+    assert.equal(r.total, 6);
+    assert.deepEqual((await LC.latestAll()).map((x) => x.link_id).sort(), ['d-0', 'k-2', 'k-3']);
+  } finally { try { clearFail(); } catch { /* */ } LC._setInsertSliceMsForTest(15); LC._resetForTest(); unq(); }
+});
+
 test('① putEdgeLinkReport — 부분 저장이면 503 표지(dbUnavailable)는 그대로 · stored = 실제 저장 수 · partial · 사유가 \'일부(N/M건)만 저장\' · 보고 상태 dbSaved', async () => {
   const unq = quiet();
   try {
@@ -117,6 +136,7 @@ test('① 엣지 워커 — 중앙의 503 부분 저장 응답을 받으면 stor
   const prevLoop = process.env.SSRF_ALLOW_LOOPBACK; process.env.SSRF_ALLOW_LOOPBACK = 'true';
   const W = await import('../src/agent/linkCheckWorker.js');
   const unq = quiet();
+  const warns = []; const prevWarn = console.warn; console.warn = (...a) => warns.push(a.join(' '));
   try {
     const push = W._pushReportForTest;
     assert.equal(typeof push, 'function', '엣지 워커의 보고 함수를 시험이 직접 부를 수 있어야 한다');
@@ -127,20 +147,36 @@ test('① 엣지 워커 — 중앙의 503 부분 저장 응답을 받으면 stor
     assert.equal(a.ok, false); assert.equal(a.httpStatus, 503); assert.equal(a.dbUnavailable, true);
     assert.equal(a.stored, 3, `수정 전: 중앙이 3건 저장했다고 해도 stored 0 으로 적었다: ${JSON.stringify(a)}`);
     assert.equal(a.partial, true);
+    assert.equal(a.total, 4);
+    assert.ok(warns.some((w) => w.includes('일부(3/4건)')), warns.join('\n'));
+    // 반증 4차: 분모는 중앙이 준 total(적재 대상 수 — 건너뜀 · 거절분 제외)이다. 보낸 수(results.length)가 아니다.
+    warns.length = 0;
+    st.body = { ok: false, dbUnavailable: true, stored: 1, partial: true, total: 2 };
+    const c = await push(base, 'GM1', { results });
+    assert.equal(c.stored, 1); assert.equal(c.total, 2);
+    assert.ok(warns.some((w) => w.includes('일부(1/2건)')), `수정 전: 일부(1/4건) — 건너뛴 결과까지 분모에 넣었다: ${warns.join(' | ')}`);
+    // total 이 없거나 맞지 않으면(저장 수보다 작음 · 보낸 수보다 큼 · 글자) 분모를 빼고 'N건' 으로만 말한다
+    for (const badTotal of [undefined, 0, 9, 'x', 1.5]) {
+      warns.length = 0;
+      st.body = { ok: false, dbUnavailable: true, stored: 1, partial: true, total: badTotal };
+      const d = await push(base, 'GM1', { results });
+      assert.equal(d.stored, 1); assert.equal(d.total, undefined, `total=${JSON.stringify(badTotal)}`);
+      assert.ok(warns.some((w) => w.includes('일부(1건)')), `total=${JSON.stringify(badTotal)}: ${warns.join(' | ')}`);
+    }
     // 보낸 수보다 큰 값 · 글자 · 음수는 저장됐다고 부풀리지 않는다
     for (const bad of [99, 'x', -2, null]) {
       st.body = { ok: false, dbUnavailable: true, stored: bad };
       const b = await push(base, 'GM1', { results });
       assert.equal(b.stored, 0, `stored=${JSON.stringify(bad)}`); assert.equal(b.partial, undefined);
     }
-    assert.equal(st.posts, 5, '재전송하지 않는다(retries 0)');
+    assert.equal(st.posts, 11, '재전송하지 않는다(retries 0)');
   } finally {
-    unq(); srv.close();
+    console.warn = prevWarn; unq(); srv.close();
     if (prevLoop == null) delete process.env.SSRF_ALLOW_LOOPBACK; else process.env.SSRF_ALLOW_LOOPBACK = prevLoop;
   }
 });
 
-test('② insertResults 는 직렬이다 — 같은 링크가 실린 두 적재가 겹쳐도 옛 시각 실패 뒤 새 시각 성공의 \'recovered\' 가 남는다', async () => {
+test('② 같은 링크가 실린 적재끼리는 호출 순서대로 돈다 — 겹쳐도 옛 시각 실패 뒤 새 시각 성공의 \'recovered\' 가 남는다', async () => {
   const unq = quiet();
   try {
     await freshDb();
@@ -165,7 +201,46 @@ test('② insertResults 는 직렬이다 — 같은 링크가 실린 두 적재�
     await assert.rejects(LC.insertResults(null));
     const after2 = await LC.insertResults([mk('after2', t2 + 3, true)]);
     assert.equal(after2.ok, true, JSON.stringify(after2));
+    // 링크를 실은 적재가 거부(던짐)로 끝나도 그 링크의 차례를 풀어 준다 — 뒤의 같은 링크 적재가 영원히 기다리지 않게.
+    //   (등록 뒤 본문이 길이를 읽을 때 던지는 배열 — 본문 안의 거부 경로를 결정적으로 만든다)
+    let arm = false;
+    const boom = new Proxy([mk('R', t2 + 4, true)], { get(tg, k, rcv) { if (arm && k === 'length') throw new Error('boom(모사)'); return Reflect.get(tg, k, rcv); } });
+    const pBoom = LC.insertResults(boom); arm = true;
+    await assert.rejects(pBoom, /boom/);
+    const hang = new Promise((_, rej) => { const t = setTimeout(() => rej(new Error('같은 링크의 뒤 적재가 2초 넘게 차례를 기다린다(거부된 적재가 차례를 풀지 않았다)')), 2_000); t.unref?.(); });
+    const afterBoom = await Promise.race([LC.insertResults([mk('R', t2 + 5, true)]), hang]);
+    assert.equal(afterBoom.ok, true, JSON.stringify(afterBoom));
+    // 셋이 같은 링크를 실으면 셋째는 앞의 둘을 다 기다린다(호출 순서 = 차례)
+    const t3 = t2 + 10_000;
+    const order = [];
+    const X = LC.insertResults([mk('pad1', t3, true), mk('pad2', t3, true), mk('M', t3, false)]).then(() => order.push('X'));
+    const Y = LC.insertResults([mk('pad3', t3, true), mk('M', t3 + 1, true)]).then(() => order.push('Y'));
+    const Z = LC.insertResults([mk('M', t3 + 2, false)]).then(() => order.push('Z'));
+    await Promise.all([X, Y, Z]);
+    assert.deepEqual(order, ['X', 'Y', 'Z']);
+    const evM = ((await LC.eventsOf({ linkId: 'M', hours: 24 })).rows || []).sort((a, b) => a.ts - b.ts).map((e) => e.event);
+    assert.deepEqual(evM, ['fail-start', 'recovered', 'fail-start'], '첫 점검이 실패면 fail-start(이전 상태 없음 — v2.552 규약)');
   } finally { try { clearFail(); } catch { /* */ } LC._setInsertSliceMsForTest(15); LC._resetForTest(); unq(); }
+});
+
+test('③ 반증 4차 — 링크가 겹치지 않는 적재는 진행 중인 큰 적재를 기다리지 않는다(엣지 보고가 중앙 주기 적재 전체만큼 늦지 않게)', async () => {
+  const unq = quiet();
+  try {
+    await freshDb();   // 결과마다 한 조각 — 큰 적재 A 는 조각 사이에 39번 양보한다
+    const ts = Date.now() - 60_000;
+    const order = [];
+    const A = LC.insertResults(Array.from({ length: 40 }, (_, i) => mk(`central->vcenter|central|vc-${i}`, ts, true))).then((r) => { order.push('A'); return r; });
+    const B = LC.insertResults([mk('edge->central|GM1|central', ts, true)]).then((r) => { order.push('B'); return r; });
+    const [ra, rb] = await Promise.all([A, B]);
+    assert.equal(ra.ok, true); assert.equal(rb.ok, true);
+    assert.deepEqual(order, ['B', 'A'], '수정 전(모듈 전체 직렬): B 가 A 전체(40조각)를 기다려 [A, B] 였다');
+    // 한 건이라도 겹치면 기다린다
+    const order2 = [];
+    const C = LC.insertResults(Array.from({ length: 20 }, (_, i) => mk(`central->vcenter|central|vc-${i}`, ts + 1, true))).then(() => order2.push('C'));
+    const D = LC.insertResults([mk('central->vcenter|central|vc-19', ts + 2, true)]).then(() => order2.push('D'));
+    await Promise.all([C, D]);
+    assert.deepEqual(order2, ['C', 'D']);
+  } finally { LC._setInsertSliceMsForTest(15); LC._resetForTest(); unq(); }
 });
 
 test('① 중앙 폴러 — 한 주기 적재가 중간에 실패하면 _last 에 dbOk:false 와 들어간 결과 수(dbSaved/dbTotal)를 남긴다(실제 pollOnce · 닫힌 포트 대상)', () => {
@@ -178,6 +253,8 @@ test('① 중앙 폴러 — 한 주기 적재가 중간에 실패하면 _last �
     const C = process.env.CONFIG_DIR;
     fs.writeFileSync(path.join(C, 'linkcheck-settings.json'), JSON.stringify({ enabled: true, settingsCheck: false }));
     fs.writeFileSync(path.join(C, 'vcenters.json'), JSON.stringify({ vcenters: ['a', 'b', 'c', 'd'].map((x) => ({ id: 'vc-' + x, name: 'VC-' + x, host: 'https://127.0.0.1:1', enabled: true })) }));
+    // 토큰 없는 수집 서버 — 중앙→엣지 링크는 건너뜀(skipped)이다. 적재 대상이 아니므로 dbTotal 에 들지 않는다(반증 4차 P1)
+    fs.writeFileSync(path.join(C, 'collectors.json'), JSON.stringify({ collectors: [{ id: 'E1', name: 'E1', url: 'https://127.0.0.1:2' }] }));
     console.warn = () => {};
     const D = await import(${u('linkcheck/db.js')}); const P = await import(${u('linkcheck/poller.js')});
     D._setInsertSliceMsForTest(0);
@@ -188,7 +265,7 @@ test('① 중앙 폴러 — 한 주기 적재가 중간에 실패하면 _last �
     const r = await P.pollOnce({ trigger: 'manual' });
     const last = P.linkCheckPollerStatus().last || {};
     const rows = (await D.latestAll()).length;
-    console.log('RES ' + JSON.stringify({ ok: r.ok, checked: last.checked, dbOk: last.dbOk, dbSaved: last.dbSaved ?? null, dbTotal: last.dbTotal ?? null, dbError: last.dbError, rows }));
+    console.log('RES ' + JSON.stringify({ ok: r.ok, checked: last.checked, skipped: last.skipped, dbOk: last.dbOk, dbSaved: last.dbSaved ?? null, dbTotal: last.dbTotal ?? null, dbError: last.dbError, rows }));
     process.exit(0);
   `;
   const r = spawnSync(process.execPath, ['--input-type=module', '-e', script], { timeout: 60_000, encoding: 'utf8',
@@ -197,9 +274,10 @@ test('① 중앙 폴러 — 한 주기 적재가 중간에 실패하면 _last �
   assert.ok(line, `자식이 결과를 내야 한다: ${String(r.stderr || '').slice(-600)}`);
   const o = JSON.parse(line.slice(4));
   assert.equal(o.checked, 4, JSON.stringify(o));
+  assert.equal(o.skipped, 1, '건너뛴 링크가 한 주기에 섞여 있어야 분모 시험이 된다');
   assert.equal(o.dbOk, false);
   assert.match(o.dbError, /disk is full/);
   assert.equal(o.dbSaved, 3, `수정 전: dbSaved 없음 — 화면이 '이력이 남지 않습니다' 라 했지만 3건은 들어가 있었다: ${JSON.stringify(o)}`);
-  assert.equal(o.dbTotal, 4);
+  assert.equal(o.dbTotal, 4, '분모는 적재에 넘긴 측정분이다 — 건너뛴 링크는 저장 대상이 아니다');
   assert.equal(o.rows, 3, 'DB 실제 상태와 dbSaved 가 맞는다');
 });
