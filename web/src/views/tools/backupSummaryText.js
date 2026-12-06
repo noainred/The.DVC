@@ -216,15 +216,31 @@ const HOLD_FILE = Object.freeze({ groups: '그룹', registry: '원장', settings
  *   이제 보류 중이면 그룹 회차를 '다음' 에 넣지 않고 덧글 '그룹 보류 중' · 설명에 까닭, 모르는 수는 '—'(0 이 아님).
  * @returns {{ value:string, extra:string, title:string }}
  */
-export function bareosNextStat(data) {
+export function bareosNextStat(data, now = Date.now()) {
   const g = data?.bareosGroups || null;
   const bp = data?.bareosPolicy || null;
   const h = data?.bareosGroupsHeld;
   const held = h ? (HOLD_FILE[h] || '그룹') : '';
+  // Chromium 11회차 판독: 설정 · 원장을 둘 다 못 읽어도 설명이 보류 사유(틱 순서의 첫 파일) 하나만 말했다 — 응답의 못 읽음 표지로 모두 적는다(틱 순서: 그룹 → 원장 → 설정)
+  const files = held ? [...new Set([held, data?.bareosRegistryUnreadable ? '원장' : '', data?.bareosSettingsUnreadable ? '설정' : ''].filter(Boolean))] : [];
   const next = [held ? null : g?.next, bp?.next].filter(fin).reduce((a, b) => (a == null || b < a ? b : a), null);
   const groupPart = held ? '그룹 보류 중' : g == null ? '그룹 —' : `그룹 ${fin(g.next) ? fmtNum(g.nextN) : 0}`;
   const extra = next != null || held ? `${groupPart} · 스케줄 ${bp?.schedules == null ? '—' : fmtNum(bp.schedules)}` : '';
   const title = '포탈 그룹 예약의 다음 회차와 Director 스케줄(정책 수집본)의 다음 실행 중 이른 것 · 그룹 수(1시간 안) · Director 스케줄 수'
-    + (held ? ` · 지금 그룹 예약은 보류 중입니다(Bareos ${held} 파일을 읽지 못함 — 고쳐질 때까지 그룹 회차는 돌지 않습니다)` : '');
-  return { value: next != null ? hhmm(next) : '—', extra, title };
+    + (held ? ` · 지금 그룹 예약은 보류 중입니다(Bareos ${files.join(' · ')} 파일을 읽지 못함 — 고쳐질 때까지 그룹 회차는 돌지 않습니다)` : '');
+  return { value: nextWhen(next, now), extra, title };
+}
+
+/**
+ * 다음 실행 시각 글 — 오늘이면 'HH:MM', 내일이면 '내일 HH:MM', 그 밖은 'M/D HH:MM'(보는 사람의 현지 날짜 기준).
+ *   Chromium 11회차 판독: Director 다음 실행이 내일 21:00 인데 '21:00' 만 보여 오늘로 읽혔다(예약 보류로 그룹 회차를 빼면 더 자주 생긴다). 모르면 '—'.
+ */
+export function nextWhen(ms, now = Date.now()) {
+  if (!fin(ms) || ms <= 0) return '—';
+  const d = new Date(ms); const n = new Date(fin(now) ? now : Date.now());
+  const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((day(d) - day(n)) / 86_400_000);   // 반올림 — 일광 절약 시간의 23 · 25시간 날
+  if (diff === 0) return hhmm(ms);
+  if (diff === 1) return `내일 ${hhmm(ms)}`;
+  return `${d.getMonth() + 1}/${d.getDate()} ${hhmm(ms)}`;
 }

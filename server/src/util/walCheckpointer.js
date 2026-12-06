@@ -103,10 +103,14 @@ function onMessage(m) {
     return;
   }
   if (m.op === 'ready') { _lastBeat = mono(); return; }
+  if (m.op === 'add-retry') {   // WAL 반증 3 T4: 다시 시도마다 센다(예전에는 최종 답이 와야 늘었다 — 최대 약 14초 동안 진단에 안 보였다)
+    const e = _files.get(m.file);
+    if (e && !_dead && e.seq === m.seq) _stat.addRetries++;
+    return;
+  }
   if (m.op === 'added') {
     const e = _files.get(m.file);
     if (!e || _dead || e.seq !== m.seq) return;   // 닫았다 다시 연 파일에 늦게 온 옛 답(반증 F4)
-    if (Number(m.attempts) > 1) _stat.addRetries += Number(m.attempts) - 1;
     if (m.ok) { e.state = 'on'; for (const db of e.conns) setAuto(db, _hardPages); }
     else {
       e.state = 'off'; _stat.refused++; for (const db of e.conns) setAuto(db, AUTO_PAGES);
@@ -228,7 +232,7 @@ async function walPressure(e) {
 export function walOffloadStatus() {
   let on = 0; let pending = 0; let off = 0;
   for (const e of _files.values()) { if (e.state === 'on') on++; else if (e.state === 'pending') pending++; else off++; }
-  return { enabled: enabled(), running: !!_w, dead: _dead, files: { on, pending, off }, lastBeatAt: _lastBeatWall || null, ..._stat };
+  return { enabled: enabled(), running: !!_w, dead: _dead, files: { on, pending, off }, lastBeatAt: _lastBeatWall || null, tickMs: _opts.tickMs, gapMs: _opts.gapMs, ..._stat };   // tickMs · gapMs — 워커에 넘기는 주기(WAL 반증 3 T2)
 }
 
 /** 시험 전용 — 워커 · 상태를 처음으로(간격을 짧게 주어 체크포인트를 기다리지 않게). */

@@ -22,8 +22,11 @@ import fs from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { fileMissing } from './fileMissing.js';
 
-const TICK_MS = Math.max(50, Number(workerData?.tickMs) || 2_000);
-const GAP_MS = Math.max(0, Number(workerData?.gapMs ?? 10_000));
+// 기본값 — 주 스레드(walCheckpointer.TICK_MS · GAP_MS)가 늘 workerData 로 넘긴다. 두 값이 어긋나지 않게 시험이 대조한다(WAL 반증 3 T2 — 따로 둔 리터럴이 시험 밖이었다).
+export const DEFAULT_TICK_MS = 2_000;
+export const DEFAULT_GAP_MS = 10_000;
+const TICK_MS = Math.max(50, Number(workerData?.tickMs) || DEFAULT_TICK_MS);
+const GAP_MS = Math.max(0, Number(workerData?.gapMs ?? DEFAULT_GAP_MS));
 const STALL_MS = Math.max(100, Number(workerData?.stallMs) || 5 * 60_000);
 const SOFT = Math.max(4096, Math.floor(Number(workerData?.softBytes) || 32 * 1024 * 1024));   // WAL 크기 상한(바이트) — 주 스레드와 같은 값(workerData)
 const LIMIT = Math.min(SOFT, Math.max(0, Math.floor(Number(workerData?.limitBytes ?? 4 * 1024 * 1024))));   // journal_size_limit — 상한보다 크면 다시 시작해도 상한 넘음이 풀리지 않는다
@@ -36,9 +39,9 @@ function statOf(file) { try { return fs.statSync(`${file}-wal`); } catch { retur
 function mtimeOf(file) { return statOf(file)?.mtimeMs ?? null; }
 
 /*
- * WAL 반증 2 X1(v3.80 부터 — 재현 · 켬 회차 10번 중 3번): 이 연결은 busy_timeout 0 이라 등록 중 스키마 읽기(prepare)가 주 스레드의 쓰기와 겹치면
+ * WAL 반증 2 X1(v3.80 부터 — 재현 · 새 DB 파일에 첫 스키마 · 쓰기가 들어가는 순간 — WAL 반증 3 모형): 이 연결은 busy_timeout 0 이라 등록 중 스키마 읽기(prepare)가 주 스레드의 쓰기와 겹치면
  *   'database is locked' 로 한 번에 실패했고, 그 파일은 프로세스가 끝날 때까지 'off'(주 스레드 1,000쪽 자동 체크포인트)였다 — 다시 시도도 로그도 없었다
- *   (host-temp.db 가 빠진 회차는 주 스레드 fsync 432회 · 51초). 잠김(BUSY · LOCKED)이면 연결을 닫고 ADD_RETRY_MS 간격으로 다시 연다 — 기다리는 동안 주 연결은
+ *   (host-temp.db 가 빠진 것으로 추정한 회차는 주 스레드 fsync 432회 · 51초). 잠김(BUSY · LOCKED)이면 연결을 닫고 ADD_RETRY_MS 간격으로 다시 연다 — 기다리는 동안 주 연결은
  *   'pending'(방어선 HARD_PAGES)이다. 그 사이 'remove' 나 새 'add'(다시 연 파일 — 새 seq)가 오면 옛 시도는 그만둔다. 끝내 못 하면 거절과 시도 수를 보낸다.
  *   실패한 연결은 닫는다(예전에는 열린 채 버려졌다).
  */
@@ -62,7 +65,11 @@ function tryAdd(m, attempt) {
     parentPort.postMessage({ op: 'added', file: m.file, ok: true, seq: m.seq, attempts: attempt + 1 });
   } catch (e) {
     try { db?.close(); } catch { /* 이미 닫힘 */ }
-    if (isBusyError(e) && attempt < ADD_RETRY.length) { const t = setTimeout(() => tryAdd(m, attempt + 1), ADD_RETRY[attempt]); t.unref?.(); return; }
+    if (isBusyError(e) && attempt < ADD_RETRY.length) {
+      // WAL 반증 3 T1 · T4: 다시 시도는 그때그때 알린다 — 진단(addRetries)이 최종 답 전에도 보이고, 시험이 고정 대기 없이 이 알림을 기다린다.
+      parentPort.postMessage({ op: 'add-retry', file: m.file, seq: m.seq, attempt: attempt + 1 });
+      const t = setTimeout(() => tryAdd(m, attempt + 1), ADD_RETRY[attempt]); t.unref?.(); return;
+    }
     _addSeq.delete(m.file);
     parentPort.postMessage({ op: 'added', file: m.file, ok: false, reason: String(e?.message || e).slice(0, 160), seq: m.seq, attempts: attempt + 1 });
   }

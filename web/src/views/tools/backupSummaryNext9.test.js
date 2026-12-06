@@ -5,13 +5,15 @@ import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { bareosNextStat, hhmm } from './backupSummaryText.js';
+import { bareosNextStat as stat0, hhmm, nextWhen } from './backupSummaryText.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const T0 = new Date(2026, 11, 6, 2, 0).getTime();
 const T1 = new Date(2026, 11, 6, 3, 30).getTime();
 const G = { n: 4, sched: 3, next: T0, nextN: 2 };
 const BP = { schedules: 5, next: T1 };
+const NOW = new Date(2026, 11, 6, 1, 0).getTime();   // 회차들과 같은 날(값이 'HH:MM')
+const bareosNextStat = (d) => stat0(d, NOW);
 
 describe('bareosNextStat — 다음 회차', () => {
   it('보류 없음 — 예전 그대로(이른 것 · 그룹 수 · 스케줄 수)', () => {
@@ -44,6 +46,29 @@ describe('bareosNextStat — 다음 회차', () => {
   it('아무것도 없으면 — · 빈 덧글', () => {
     expect(bareosNextStat({})).toEqual({ value: '—', extra: '', title: expect.stringMatching(/^포탈 그룹 예약/) });
     expect(bareosNextStat(null).value).toBe('—');
+  });
+});
+
+describe('Chromium 11회차 판독 — 날짜 · 못 읽은 파일 모두', () => {
+  it('nextWhen: 오늘 HH:MM · 내일 · 그 뒤 M/D · 모르면 —', () => {
+    expect(nextWhen(T1, NOW)).toBe('03:30');
+    expect(nextWhen(new Date(2026, 11, 7, 21, 0).getTime(), NOW)).toBe('내일 21:00');
+    expect(nextWhen(new Date(2026, 11, 9, 1, 5).getTime(), NOW)).toBe('12/9 01:05');
+    expect(nextWhen(new Date(2027, 0, 1, 0, 0).getTime(), new Date(2026, 11, 31, 23, 0).getTime())).toBe('내일 00:00');   // 해 넘김
+    expect(nextWhen(null, NOW)).toBe('—');
+    expect(nextWhen(0, NOW)).toBe('—');
+  });
+  it('카드 값도 같은 규칙 — 보류로 그룹 회차를 빼 Director 의 내일 회차가 다음이면 내일', () => {
+    const tmr = new Date(2026, 11, 7, 21, 0).getTime();
+    expect(stat0({ bareosGroups: G, bareosPolicy: { schedules: 10, next: tmr }, bareosGroupsHeld: 'registry' }, NOW).value).toBe('내일 21:00');
+  });
+  it('설정 · 원장을 둘 다 못 읽으면 설명에 둘 다(틱 순서 — 보류 사유가 먼저) · 하나면 하나', () => {
+    const both = bareosNextStat({ bareosGroups: G, bareosPolicy: BP, bareosGroupsHeld: 'registry', bareosRegistryUnreadable: true, bareosSettingsUnreadable: true });
+    expect(both.title).toContain('Bareos 원장 · 설정 파일을 읽지 못함');
+    const gAll = bareosNextStat({ bareosGroups: null, bareosPolicy: BP, bareosGroupsHeld: 'groups', bareosRegistryUnreadable: true, bareosSettingsUnreadable: true });
+    expect(gAll.title).toContain('Bareos 그룹 · 원장 · 설정 파일을 읽지 못함');
+    expect(bareosNextStat({ bareosGroups: G, bareosPolicy: BP, bareosGroupsHeld: 'settings', bareosSettingsUnreadable: true }).title).toContain('Bareos 설정 파일을 읽지 못함');
+    expect(bareosNextStat({ bareosGroups: G, bareosPolicy: BP, bareosRegistryUnreadable: true }).title).not.toMatch(/보류/);   // 보류가 아니면 파일 목록을 말하지 않는다
   });
 });
 

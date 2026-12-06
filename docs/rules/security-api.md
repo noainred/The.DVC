@@ -1107,6 +1107,10 @@
         `veeam.js` 열쇠에 Director 인증 정지 · 폴러 상태가 없어 스냅샷 세대(약 30초)까지 옛 판본(참고 4) · 실행 중이라 못 돌린 회차에 'busy' 사유 없음(참고 1) ·
         범위를 넘긴 건너뛰기 회차는 'down' · 'held'(참고 2 — `decideFire` 의 범위 검사가 건너뛰기 확인보다 먼저).
       - 정정(참고 5): 위 8회차 N8-2 의 '회복 뒤 60초 동안 옛 판본' 은 **읽기 오류**에 맞는 말이다 — 손상(깨진 JSON)은 재시작 전까지 풀리지 않아 캐시 문제가 없다.
+    - **Chromium 11회차(A · B · R · BR × 1440/400 — 오류 0 · 넘침 0 · 메인 재판독)**: 찾기 카드 머리 'VM —'(흐린 색 · 설명 · 구분 ‘·’ 하나) · Summary '다음 회차' 의 '그룹 보류 중' 을 확인했다.
+      판독에서 둘을 더 고쳤다(웹 `backupSummaryText` — 시험 `backupSummaryNext9` · 변이 7/7): ① 원장 못 읽음(R) 전체 보기 값 '21:00' 은 **내일** Director 회차였다
+      (목 서버는 원장을 못 읽으면 데모 VM 잡을 등록하지 못해 Director 의 VM 스케줄이 비고, 다음은 카탈로그 백업 — 그룹 회차가 섞인 것은 아니다) — 날짜 없이 오늘로 읽혔다 →
+      `nextWhen`(오늘 'HH:MM' · '내일 HH:MM' · 그 밖 'M/D HH:MM') ② 설정 · 원장을 둘 다 못 읽어도 설명이 보류 사유 하나('원장')만 말했다 → 응답의 못 읽음 표지로 모두(틱 순서).
 
 - **root 로 넘기는 sudo 는 인자 무제한 명령을 허용하지 않는다 — root 소유 인자 검사 래퍼**(보안 잔여 11-27 M-5 — 2026-09-12 감사 M-5 · 2026-11-08 OLD-1 · 사용자 결정 '래퍼로 제한' ·
   `packaging/offline/vmware-portal-firewall-cmd` → `/usr/local/libexec/vmware-portal-firewall-cmd` · 상세 `server/src/hostaccess/CLAUDE.md` '실행 경계' · 회귀 `server/test/secResidual1127FwWrapper.test.js` 16개 · 변이 45 중 44):
