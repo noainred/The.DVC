@@ -91,6 +91,8 @@ describe('화면 반증 10회차 S10-1 · S10-2 — Summary 전체 법인 찾기
     expect(sum).toMatch(/<span className="muted">\{cv\.sep\}한 번도 없음/);
     expect(sum).not.toMatch(/data\.n \? '#fca5a5' : '#86efac'/);
     expect(sum).not.toMatch(/\{fmtNum\(data\.n\)\}대/);
+    // Chromium 15회차: 결과 줄 칸은 한글 낱말 가운데서 꺾지 않는다(web.md ⑤ — keep-all + anywhere)
+    expect(sum).toMatch(/<div style=\{\{ padding: '0 14px 10px', fontSize: 12\.5, minWidth: 0, wordBreak: 'keep-all', overflowWrap: 'anywhere' \}\}>\n\s*\{loading \?/);
     const al = fs.readFileSync(path.join(HERE, 'BackupSummaryAlert.jsx'), 'utf8');
     expect(al).toMatch(/보냈습니다\(저장된 조건 기준\) — VM \$\{staleCountPhrase\(r\)\}/);
     expect(al).toMatch(/계산은 VM \$\{staleCountPhrase\(r\)\}/);

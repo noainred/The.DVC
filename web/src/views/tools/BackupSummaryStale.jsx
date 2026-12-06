@@ -104,7 +104,8 @@ export default function BackupSummaryStale({ scope, rows, sel, onPick, onOpenDet
         <span className="muted" style={{ fontSize: 12, minWidth: 0, overflowWrap: 'anywhere' }}>지정한 시간 동안 성공한 백업(Veeam · Bareos)이 없는 VM — 실제 백업 결과 기준</span>
         <button type="button" className="tab" aria-expanded={open} onClick={() => setOpen((v) => !v)} style={{ marginLeft: 'auto', padding: '3px 12px', fontSize: 12 }}>{open ? '접기' : '조건 · 목록'}</button>
       </div>
-      <div style={{ padding: '0 14px 10px', fontSize: 12.5, minWidth: 0, overflowWrap: 'anywhere' }}>
+      {/* Chromium 15회차: 결과 줄이 한글 낱말 가운데서 꺾였다('으 / 로' · '한 / 번도') — web.md ⑤ keep-all + anywhere(긴 이름만 아무 데서나) */}
+      <div style={{ padding: '0 14px 10px', fontSize: 12.5, minWidth: 0, wordBreak: 'keep-all', overflowWrap: 'anywhere' }}>
         {loading ? <span className="muted">찾는 중…</span>
           : error ? <span style={{ color: '#fca5a5' }}>{error?.status === 403 ? '이 계정은 Detail 화면이 허용되지 않아 VM 목록을 볼 수 없습니다.' : `찾지 못했습니다 — ${String(error?.message || error).slice(0, 160)}`}</span>
             : data ? <span data-stale-summary="">
