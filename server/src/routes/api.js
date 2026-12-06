@@ -23,6 +23,7 @@ import { registerChecksLogs } from './api/checksLogs.js';
 import { registerToolsAnalytics } from './api/toolsAnalytics.js';
 import { registerToolsCapacity } from './api/toolsCapacity.js';
 import { registerToolsInfo } from './api/toolsInfo.js';
+import { registerGuestOsNature } from './api/guestOsNature.js';   // v3.80 실제 OS · VM 성격 수동 지정
 import { registerToolsGuestDisk } from './api/toolsGuestDisk.js';
 import { registerToolsGuestPart } from './api/toolsGuestPart.js';   // v2.749 게스트 파티션 사용률 경보
 import { registerVmSeries } from './api/vmSeries.js'; // v2.510: 실시간(20초) 스파이크 수집 — vCenter별 독립 DB
@@ -173,6 +174,7 @@ registerChecksLogs(api);
 registerToolsAnalytics(api);
 registerToolsCapacity(api);
 registerToolsInfo(api);
+registerGuestOsNature(api);
 registerToolsGuestDisk(api);
 registerToolsGuestPart(api);
 registerVmSeries(api);
