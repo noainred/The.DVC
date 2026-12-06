@@ -239,6 +239,11 @@ describe('보안 잔여 11-27 G7 후속(반증 N-2) — EM 실패 문구가 겹�
     expect(T.failWithReason(W, '시한 초과...')).toBe(`${W} — 시한 초과…`);
     expect(T.reasonText('시한 초과..')).toBe('시한 초과');
     expect(T.reasonText('끝。...')).toBe('끝');
+    // 화면 반증 4회차 N4-5: 띄어 쓴 점도 말줄임(점만 센다 — 셋 이상) · 둘이면 예전 그대로
+    expect(T.reasonText('시한 초과. . .')).toBe('시한 초과…');
+    expect(T.reasonText('시한 초과 . . . .')).toBe('시한 초과…');
+    expect(T.reasonText('시한 초과. .')).toBe('시한 초과');
+    expect(T.failWithReason(W, 'x? . . .')).toBe(`${W} — x?…`);
     for (const r of ['...', ' .... ', '.']) expect(T.reasonText(r)).toBe('');
     const big = `${'가 '.repeat(200_000)}${'.'.repeat(200_000)}`;
     const t0 = performance.now();

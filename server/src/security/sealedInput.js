@@ -64,7 +64,7 @@ function rejectWith(req, res, skipSet) {
   const b = req.body;
   if (!b || typeof b !== 'object') return false;
   if (skipSet && skipSet.size && skipSet.has(normPath(req.path))) return false;
-  const field = sealedInputPath(b);
+  const field = sealedInputPath(b, { acyclic: true });   // req.body = 파서 출력(JSON.parse · qs — 나무만 만든다 · 순환 없음): 경로 위 집합 비용을 내지 않는다(G2 반증 4회차 U-1)
   if (!field) return false;
   warnOnce(req, field);
   res.status(400).json({ ok: false, code: SEALED_INPUT_CODE, reason: SEALED_INPUT_REASON, error: SEALED_INPUT_REASON, field });

@@ -448,26 +448,35 @@ export const SEALED_INPUT_CODE = 'SEALED_INPUT';
 export const SEALED_INPUT_REASON = '비밀 칸(비밀번호 · 토큰 · 키)에 봉인된 값 모양(enc$1$…)의 글자는 받지 않습니다 — 평문 값을 넣으세요(봉인은 포탈이 저장할 때 합니다).';
 // G2 후속 반증 3회차 T-1(재현): 예전 판은 64겹까지만 벗겨 65겹 배열의 봉인 값이 String() 저장 경로(gpu-physical password)로 들어가 설치를 잠갔다 — 깊이 상한 없이
 //   String() 과 같게 첫 원소를 따라간다(횟수는 본문 깊이를 넘지 않는다). 자기 자신을 품은 배열(JSON 에서는 생기지 않는다)은 String() 처럼 '' 로 본다.
+// 반증 4회차 U-1(실측 — 3회차의 Set 이 미인증 깊은 본문 순회 비용을 약 2배로): 순환 확인은 Brent 의 두 포인터(집합 없음 · 걸음마다 비교 하나).
 const sealedHead = (v) => {
   let h = v;
-  const seen = new Set();
+  let mark = v; let lim = 2; let n = 0;
   while (Array.isArray(h)) {
-    if (seen.has(h)) return false;
-    seen.add(h);
     h = h.length ? h[0] : '';
+    if (h === mark) return false;   // 순환 — String() 은 '' (봉인 모양 아님)
+    if (++n === lim) { mark = h; lim *= 2; n = 0; }
   }
   return typeof h === 'string' && isSealed(h.trimStart());
 };
-/** 판정 코어 — 본문의 비밀 칸에 봉인 모양 값이 있으면 그 경로('a.b[0].password'), 없으면 null. 부작용 없음. */
-export function sealedInputPath(body) {
+/**
+ * 판정 코어 — 본문의 비밀 칸에 봉인 모양 값이 있으면 그 경로('a.b[0].password'), 없으면 null. 부작용 없음.
+ * @param {object} body
+ * @param {{ acyclic?: boolean }} [o] acyclic: 순환이 없다고 호출자가 보증한다(파서 출력 — JSON.parse · qs 는 나무만 만든다). 그러면 경로 위 집합을 두지 않는다.
+ *   반증 4회차 U-1(실측): 3회차의 경로 위 집합이 미인증 1MB 깊은 본문의 순회를 145 → 323ms(중앙값)로 늘렸는데 유일한 호출자(security/sealedInput.js — req.body)는
+ *   순환을 만들 수 없다. 기본값(false — 다른 호출자)은 집합으로 멈춘다(순환 시험 I1 · 그 경로에서만 비용).
+ */
+export function sealedInputPath(body, { acyclic = false } = {}) {
   if (!body || typeof body !== 'object') return null;
   const keys = inputKeySet();
   const frame = (v, k) => ({ v, ks: Array.isArray(v) ? null : Object.keys(v), i: 0, k });
   // 경로 위 객체 집합(반증 3회차 — 자기 자신을 품은 값에서 무한 반복): JSON 본문에는 순환이 없지만 내보낸 함수라 다른 호출자가 넘겨도 멈추게 한다. 크기 = 깊이.
-  const onPath = new Set([body]);
+  const onPath = acyclic ? null : new Set([body]);
   const trail = [frame(body, '')];
-  const enter = (x, k) => { if (x && typeof x === 'object' && !onPath.has(x)) { onPath.add(x); trail.push(frame(x, k)); } };
-  const leave = () => { onPath.delete(trail.pop().v); };
+  const enter = onPath
+    ? (x, k) => { if (x && typeof x === 'object' && !onPath.has(x)) { onPath.add(x); trail.push(frame(x, k)); } }
+    : (x, k) => { if (x && typeof x === 'object') trail.push(frame(x, k)); };
+  const leave = onPath ? () => { onPath.delete(trail.pop().v); } : () => { trail.pop(); };
   while (trail.length) {
     const f = trail[trail.length - 1];
     if (f.ks === null) {

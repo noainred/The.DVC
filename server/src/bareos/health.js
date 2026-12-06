@@ -292,7 +292,6 @@ export function planForCorp(settings, vcenterId) {
   const site = p.sites.find((s) => s.vcenterId === vcenterId);
   return { ...p, sites: [site], volumeDirs: [site.volumeDir] };
 }
-/** 지금 매핑된 법인 id(설정을 못 읽으면 null — 거르지 않는다). */
 /**
  * 매핑 판정(순수) — 설정의 sites 중 directors 에 있는 Director 를 가리키는 vCenter id. plansOf 와 같은 기준(설치 기록은 읽지 않는다 — 조회마다 불린다).
  *   사전 점검 보기(effectiveCorps) · 포탈 점검 field 의 Bareos 칸(routes/api/portalCheck.js — 데모 판본 설정도 이 함수로)이 같은 판정을 쓴다(화면 반증 3회차 S3-1).
@@ -301,6 +300,7 @@ export function mappedIdsOf(st) {
   const dirs = new Set((Array.isArray(st?.directors) ? st.directors : []).map((d) => d?.id));
   return new Set((Array.isArray(st?.sites) ? st.sites : []).filter((s) => s && dirs.has(s.directorId)).map((s) => String(s.vcenterId)));
 }
+/** 지금 매핑된 법인 id(설정을 못 읽으면 null — 거르지 않는다 · 화면 반증 4회차 N4-4: 이 주석이 순수 함수 mappedIdsOf 앞에 떨어져 있었다). */
 function mappedIds() {
   if (settingsLoadError()) return null;
   try { return mappedIdsOf(loadSettings()); } catch { return null; }

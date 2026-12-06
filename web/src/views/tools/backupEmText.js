@@ -60,9 +60,11 @@ export function reasonText(reason) {
   let r = String(reason ?? '').trim();
   // 화면 반증 3회차 N3-5: 끝의 ASCII 말줄임(점 셋 이상)은 말줄임표 하나로 — 예전에는 '시한 초과...' 가 '시한 초과.' 가 되어 말줄임 뜻이 사라졌다.
   //   정규식 대신 끝에서 센다(외부 원문 — 선형). 점뿐이면 아래 규칙 그대로(빈 사유).
+  //   화면 반증 4회차 N4-5: 띄어 쓴 점('시한 초과. . .')도 말줄임 — 끝의 점 · 공백 묶음에서 점만 센다.
   let k = r.length;
-  while (k > 0 && r[k - 1] === '.') k--;
-  if (r.length - k >= 3) {
+  let dots = 0;
+  while (k > 0 && (r[k - 1] === '.' || r[k - 1] === ' ')) { if (r[k - 1] === '.') dots++; k--; }
+  if (dots >= 3) {
     const head = r.slice(0, k).trimEnd();
     if (head && !head.endsWith('。')) return head.endsWith('…') ? head : `${head}…`;
   }

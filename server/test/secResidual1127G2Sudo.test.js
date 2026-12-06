@@ -285,6 +285,80 @@ test('G2e vp_as_user 가 넘기는 환경(반증 3회차 T-3 — 재현) — 이
   }
 });
 
+/* ── G2f · G2g: 반증 4회차(U-2 · U-3 · U-4 · U-5 · U-8) ─────────────────────────────────────────────────────── */
+const HAS_PY_CTYPES = spawnSync('python3', ['-c', 'import ctypes'], { encoding: 'utf8' }).status === 0;
+// 날 환경으로 exec 한다(Node · env 로는 '=' 없는 글자 · 이름 없는 '=값' 을 만들 수 없다) — argv · envp 를 그대로 execve 에
+const RAW_EXEC_PY = `import ctypes, json, sys
+libc = ctypes.CDLL(None, use_errno=True)
+spec = json.load(open(sys.argv[1]))
+argv = [a.encode() for a in spec['argv']]
+envp = [e.encode() for e in spec['env']]
+A = (ctypes.c_char_p * (len(argv) + 1))(*argv, None)
+E = (ctypes.c_char_p * (len(envp) + 1))(*envp, None)
+libc.execve(argv[0], A, E)
+sys.exit(127)
+`;
+function rawExec(dir, argv, env) {
+  const py = path.join(dir, 'rawexec.py'); if (!fs.existsSync(py)) fs.writeFileSync(py, RAW_EXEC_PY);
+  const spec = path.join(dir, `spec-${crypto.randomBytes(4).toString('hex')}.json`);
+  fs.writeFileSync(spec, JSON.stringify({ argv, env }));
+  return spawnSync('python3', ['-I', py, spec], { encoding: 'utf8', timeout: 60_000 });
+}
+
+test('G2f vp_as_user 날 환경(반증 4회차 U-3 · U-4 · U-5 — 재현) — 줄바꿈이 든 이름은 늘 뗀다(목록 부분 일치로 통과했다) · 이름 없는 \'=값\' · \'=\' 없는 글자는 bash 가 버려 자식에 가지 않고 명령줄에도 싣지 않는다(rc 0 — env -u \'\' 125 없음) · 세 사본(root 불필요)', { skip: HAS_PY_CTYPES ? false : 'python3(ctypes) 가 없어 날 환경을 만들 수 없음' }, () => {
+  const copies = [['release-verify-lib.sh', LIB], ...WRAPPERS.map((w) => [w, path.join(REPO, w)])];
+  const dir = tmpDir();
+  const ru = path.join(dir, 'ru'); fs.mkdirSync(ru);
+  const dump = path.join(dir, 'dump.txt');
+  // 가짜 runuser: 받은 인자와 처음 환경의 글자 전부(%q — 줄바꿈이 보이게)를 적는다
+  fs.writeFileSync(path.join(ru, 'runuser'), `#!/bin/bash -p\n{ printf 'ARGS %q\\n' "$*"; while IFS= read -r -d '' e; do printf 'ENV %q\\n' "$e"; done < /proc/$$/environ; } > "$DUMP"\n`);
+  fs.chmodSync(path.join(ru, 'runuser'), 0o755);
+  const KEYV = 'k-g2f-secret-456';
+  const baseEnv = [`PATH=${process.env.PATH}`, `DUMP=${dump}`, `SECRETS_KEY=${KEYV}`];
+  // 줄바꿈 이름이 예전 대조(줄로 이은 목록에서 부분 일치)를 통과하려면 이웃한 두 이름이어야 한다 — 이 bash 의 compgen -e 순서에서 고른다
+  const lst = rawExec(dir, ['/bin/bash', '-p', '-c', 'compgen -e'], baseEnv);
+  const names = String(lst.stdout).split('\n').filter(Boolean);
+  assert.ok(names.length >= 2, `시험 전제: 내보낸 변수 둘 이상 — ${lst.stdout}${lst.stderr}`);
+  const NL = `${names[0]}\n${names[1]}`;
+  const env = [...baseEnv, 'NOEQ_ROOT_SECRET_G2F', '=emptyname-secret-g2f', `${NL}=leak-nl-g2f`];
+  for (const [label, file] of copies) {
+    const fn = fnOf(file, 'vp_as_user');
+    assert.ok(fn, `${label}: vp_as_user`);
+    fs.rmSync(dump, { force: true });
+    const r = rawExec(dir, ['/bin/bash', '-p', '-c', `${fn}\nPATH="$1"\nvp_as_user root /bin/true x\necho "rc=$?"`, '_', ru], env);
+    assert.match(r.stdout, /rc=0\b/, `${label}: ${r.stdout}${r.stderr}`);
+    const out = fs.readFileSync(dump, 'utf8');
+    const args = out.split('\n')[0];
+    assert.ok(args.startsWith('ARGS '), out.slice(0, 200));
+    for (const bad of ['leak-nl-g2f', 'NOEQ_ROOT_SECRET_G2F', 'emptyname-secret-g2f']) assert.equal(out.includes(bad), false, `${label}: '${bad}' 가 자식 환경 · 인자에 없다 — ${out.slice(0, 600)}`);
+    assert.equal(out.includes(KEYV), true, `${label}: 키는 환경으로 넘긴다(대조)`);
+    assert.equal(args.includes(KEYV), false, `${label}: 키 값은 인자에 없다`);
+  }
+});
+
+test('G2g vp_env_scrub 사후 확인(반증 4회차 U-2 — 재현) — 정리가 듣지 않으면(정리 명령이 가려짐) 남은 변수 · 함수를 다시 읽어 1(서비스 계정으로 내리지 않음) · 정상이면 0 · /dev/fd 리다이렉트를 쓰지 않는다 · 세 사본(root 불필요)', () => {
+  const copies = [['release-verify-lib.sh', LIB], ...WRAPPERS.map((w) => [w, path.join(REPO, w)])];
+  for (const [label, file] of copies) {
+    const fn = fnOf(file, 'vp_env_scrub');
+    assert.ok(fn, `${label}: vp_env_scrub`);
+    assert.doesNotMatch(fn.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n'), /<\s*<\(/, `${label}: 프로세스 치환(/dev/fd)으로 읽지 않는다(주석 줄 제외)`);
+    const run = (pre) => spawnSync('/bin/bash', ['-p', '-c', `${fn}\n${pre}\nvp_env_scrub; echo "rc=$?"; echo "left=$(compgen -e | grep -c G2G_)"; echo "fx=$(declare -Fx | grep -c g2g_fn)"`], { encoding: 'utf8', timeout: 30_000, env: { PATH: process.env.PATH, G2G_ROOT_ONLY: 'v' } });
+    // 정상 — 허용 목록 밖 변수 · 내보낸 함수를 뗀다
+    const ok = run('g2g_fn() { :; }; export -f g2g_fn');
+    assert.match(ok.stdout, /rc=0\b[\s\S]*left=0\b[\s\S]*fx=0\b/, `${label}: 정상 정리 — ${ok.stdout}${ok.stderr}`);
+    // 정리 명령이 가려지면(export 함수 — 실제로는 /dev 가 없을 때의 리다이렉트 실패 등) 사후 확인이 잡는다
+    const v = run('export() { :; }');
+    assert.match(v.stdout, /rc=1\b/, `${label}: 변수가 남으면 1 — ${v.stdout}${v.stderr}`);
+    assert.match(v.stderr, /환경 변수 'G2G_ROOT_ONLY' 을\(를\) 정리하지 못해/, `${label}: 사유`);
+    const f = spawnSync('/bin/bash', ['-p', '-c', `${fn}\ng2g_fn() { :; }; export -f g2g_fn; export() { if [[ "$1" == -nf ]]; then :; else builtin export "$@"; fi; }\nvp_env_scrub; echo "rc=$?"`], { encoding: 'utf8', timeout: 30_000, env: { PATH: process.env.PATH } });
+    assert.match(f.stdout, /rc=1\b/, `${label}: 함수가 남으면 1 — ${f.stdout}${f.stderr}`);
+    assert.match(f.stderr, /내보낸 함수 'g2g_fn' 을\(를\) 정리하지 못해/, `${label}: 사유`);
+    // 명령 치환을 만들 수 없으면(파일 설명자 상한 — 파이프 실패) 목록을 '빈 것' 으로 읽어 0 으로 끝나지 않는다(표지 · 앞의 compgen 확인이 같은 실패에서 겹친다 — 이중 잠금)
+    const u = spawnSync('/bin/bash', ['-p', '-c', `${fn}\nulimit -n 3\nvp_env_scrub; echo "rc=$?"`], { encoding: 'utf8', timeout: 30_000, env: { PATH: process.env.PATH, G2G_ROOT_ONLY: 'v' } });
+    assert.match(u.stdout, /rc=1\b/, `${label}: 명령 치환 실패면 1 — ${u.stdout}${u.stderr}`);
+  }
+});
+
 /* ── G3 · G4: 실제 래퍼 실행(root 일 때만) ─────────────────────────────────────────────────────────────────── */
 const IS_ROOT = typeof process.getuid === 'function' && process.getuid() === 0;
 const idOf = (flag, who) => { const r = spawnSync('id', [flag, who], { encoding: 'utf8' }); return r.status === 0 ? Number(r.stdout.trim()) : null; };
@@ -488,4 +562,32 @@ exit 0
   assert.match(log, /vpg2fu: vpg2fu-end/);
   assert.equal(log.includes(KEY_A), false, `래퍼 실행 기록에 키가 없다:\n${log}`);
   if (HAS_SUDO) assert.ok(log.includes(`ENV=SECRETS_KEY=${KEY_CTRL}`), `대조 — sudo --preserve-env 는 기록에 키를 남긴다(이 감지기가 수정 전 래퍼를 잡는다):\n${log}`);
+});
+
+test('G2h 확인할 수 없는 갈래(반증 4회차 U-2 · U-8 — 격리 마운트 이름공간에서 재현) — /proc 를 가리면 vp_as_user 126(도구를 부르지 않음 — 변이 MF 생존 자리) · /dev 를 가리면 vp_env_scrub 이 0 으로 끝나지 않는다(예전: /dev/fd 가 없어 아무것도 떼지 않고 0) · 세 사본', { skip: NS_OK ? false : '마운트 이름공간(unshare -m · root)을 만들 수 있을 때만' }, () => {
+  const copies = [['release-verify-lib.sh', LIB], ...WRAPPERS.map((w) => [w, path.join(REPO, w)])];
+  const dir = tmpDir('/tmp'); fs.chmodSync(dir, 0o755);
+  const ru = path.join(dir, 'ru'); fs.mkdirSync(ru);
+  const dump = path.join(dir, 'dump.txt');
+  fs.writeFileSync(path.join(ru, 'runuser'), `#!/bin/bash -p\necho called > "$DUMP"\n`); fs.chmodSync(path.join(ru, 'runuser'), 0o755);
+  // 이름공간 안에서 tmpfs 로 가린 뒤 bash -p 로 시험 글(파일)을 돌린다 — 가림은 이 이름공간에만(호스트 /proc · /dev 는 그대로)
+  const inNs = (hide, scriptFile) => spawnSync('unshare', ['-m', '--propagation', 'private', '--', '/bin/bash', '-c', `mount -t tmpfs none ${hide} && exec /bin/bash -p "$0" "$1"`, scriptFile, ru],
+    { encoding: 'utf8', timeout: 60_000, env: { PATH: process.env.PATH, DUMP: dump, G2H_ROOT_ONLY: 'v' } });
+  for (const [label, file] of copies) {
+    const asUser = fnOf(file, 'vp_as_user'); const scrub = fnOf(file, 'vp_env_scrub');
+    assert.ok(asUser && scrub, label);
+    const a = path.join(dir, `a-${path.basename(file)}.sh`);
+    fs.writeFileSync(a, `${asUser}\nPATH="$1:$PATH"\nvp_as_user root /bin/true\necho "rc=$?"\n`);
+    fs.rmSync(dump, { force: true });
+    const ra = inNs('/proc', a);
+    assert.match(ra.stdout, /rc=126\b/, `${label}: /proc 가 없으면 126 — ${ra.stdout}${ra.stderr}`);
+    assert.equal(fs.existsSync(dump), false, `${label}: 도구를 부르지 않는다`);
+    const b = path.join(dir, `b-${path.basename(file)}.sh`);
+    fs.writeFileSync(b, `${scrub}\nvp_env_scrub; rc=$?\necho "rc=$rc left=$(compgen -e | grep -c G2H_)"\n`);
+    const rb = inNs('/dev', b);
+    const m = /rc=(\d+) left=(\d+)/.exec(rb.stdout);
+    assert.ok(m, `${label}: ${rb.stdout}${rb.stderr}`);
+    assert.ok(!(m[1] === '0' && m[2] !== '0'), `${label}: /dev 가 없을 때 변수를 남긴 채 0 으로 끝나면 안 된다(실패 열림) — rc=${m[1]} 남은=${m[2]}`);
+    assert.ok(m[1] !== '0' || m[2] === '0', `${label}: 0 이면 정리됐어야 한다`);
+  }
 });

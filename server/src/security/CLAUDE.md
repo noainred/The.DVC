@@ -26,7 +26,7 @@
   root 소유 래퍼가 portal.env 의 SECRETS_KEY 를 **환경으로** 넘긴다(`release-verify-lib.sh vp_launcher_secrets_key` — 명령줄 금지 · `vp_env_key_value` 사본 3개는 글자 동일) ·
   권한 내림은 runuser → setpriv(`vp_as_user` 사본 3개 글자 동일 · 내리기 전에 root 셸 export 를 `vp_env_scrub`(사본 3개 글자 동일 — git 소스 래퍼 둘 + **root 소유 실행 래퍼**, 반증 2회차)으로 정리 — 허용 목록에 감사 호출자 SUDO_USER · umask 는 022 와 합침 · 정리 실패면 `|| exit 126` 으로 내리지 않음 · 반증 S-1 · N-1 · N-2 ·
   래퍼 셋은 `#!/bin/bash -p` 이고 scrub 은 -p 가 아니면 실패 — 환경의 `BASH_FUNC_export%%` 류가 정리를 가렸다(반증 2회차 R-4 재현 · 시험 G2d · G3d) ·
-  `vp_as_user` 는 이 셸이 내보내는 변수만 넘긴다 — bash 가 모르는 환경 글자(식별자가 아닌 이름 · -p 가 가져오지 않은 함수 글자)는 이름만 `env -u` 로 뗀다(값을 명령줄에 싣는 env -i 금지 · 반증 3회차 T-3 · 시험 G2e)) — **sudo 금지**(G2 후속: `--preserve-env=SECRETS_KEY` 도
+  `vp_as_user` 는 이 셸이 내보내는 변수만 넘긴다 — bash 가 모르는 환경 글자(식별자가 아닌 이름 · 줄바꿈이 든 이름 · -p 가 가져오지 않은 함수 글자)는 이름만 `env -u` 로 뗀다(값을 명령줄에 싣는 env -i 금지 · bash 가 버리는 '=값' · '=' 없는 글자는 건너뜀 · 반증 3 · 4회차 · 시험 G2e · G2f) · scrub 은 떼고 나서 다시 읽어 남으면 1(`< <(…)` /dev/fd 금지 · 시험 G2g · G2h)) — **sudo 금지**(G2 후속: `--preserve-env=SECRETS_KEY` 도
   sudo 기록의 'ENV=SECRETS_KEY=<값>' 으로 /var/log/secure · journald 에 남는다 — 회귀 `secResidual1127G2Sudo`) ·
   봉인 흔적이 있는데 키가 없으면 포탈 · 도구 · 복원 경고 · 자가 점검이 `KEY_LOST_GUIDE`(SECRETS_KEY_LOST=true 재시작)를 싣는다 · '기존 OTP 로그인은 그대로' 는 그 계정 시드를 열 수 있을 때만.
 - **신뢰 경계 입력의 봉인 모양 값은 400 `SEALED_INPUT`**(G2 후속 반증 S-3 — 엣지 자기등록 `collectorToken:'enc$1$…'` 한 줄 → collectors.json → `_keyMissing` → 설치 전체 비밀 저장 정지 · 범위 admin guest-scans guestPass 도):

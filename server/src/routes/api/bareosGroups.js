@@ -7,7 +7,7 @@ import { config } from '../../config.js';
 import { isDemoGuest, demoAccountView, DEMO_ONLY_REASON } from '../../auth/demoGuest.js';
 import { store } from '../../store.js';
 import { logAudit } from '../../audit.js';
-import { bareosAccess, sendBareosErr, MAX_BULK, bareosSettingsFor, bareosRecordShown, bareosJobShownTo, demoMaskedFields, bareosEligibility } from './bareosBackup.js';
+import { bareosAccess, sendBareosErr, MAX_BULK, bareosSettingsFor, bareosRecordShown, bareosJobShownTo, demoMaskedFields, bareosEligibility, sendIfSettingsUnreadable } from './bareosBackup.js';
 import { effectiveSettings, isDemoActive, createBackupTargets, onDirector } from '../../bareos/service.js';
 import { relayLimits } from '../../bareos/edgeOps.js';
 import { directorById, directorConn, siteMissing } from '../../bareos/settings.js';
@@ -185,6 +185,7 @@ api.get('/tools/bareos-backup/groups/tree', adminOnly, (req, res) => {
   const vcenterId = String(req.query.vcenterId || '');
   if (!vcenterId) return res.status(400).json({ ok: false, reason: 'vCenter 를 고르세요.' });
   if (bareosAccess(req.user, vcenterId, { write: false })) return res.status(404).json({ ok: false, reason: 'vCenter 를 찾을 수 없습니다.' });
+  if (sendIfSettingsUnreadable(res)) return;   // 화면 반증 4회차 N4-1 — 못 읽음을 '매핑 안 됨'(directorState unset · mapped:false)으로 단정하지 않는다
   const snap = store.get();
   // 보안 잔여 11-27 G7(화면 관찰): 데모 계정은 데모 Director 만 — 매핑 · 잡 요약은 보이는 것만, 그룹은 보이는 Director 의 것만(뺀 수)
   const view = bareosSettingsFor(req.user);
@@ -273,7 +274,7 @@ api.get('/tools/bareos-backup/groups/options', adminOnly, async (req, res) => {
   //   데모 모드(사람 Director 0개)에서는 그대로 데모 Director 카탈로그 · 매핑 안내(데모 설정의 사실)다. readDirector 의 demoOnly 는 이중 잠금으로 남긴다.
   if (isDemoGuest(req.user) && !isDemoActive()) return sendBareosErr(res, { code: 'demo-only', message: DEMO_ONLY_REASON });
   const si = siteInfo(vcenterId, effectiveSettings());
-  if (!si.site || !si.view) return res.status(409).json({ ok: false, reason: '이 vCenter 가 어느 법인 Director 에도 묶여 있지 않습니다 — 설정 › 백업 › Bareos 백업 서버 › Director 에서 먼저 묶으세요.' });
+  if (!si.site || !si.view) { if (sendIfSettingsUnreadable(res)) return; return res.status(409).json({ ok: false, reason: '이 vCenter 가 어느 법인 Director 에도 묶여 있지 않습니다 — 설정 › 백업 › Bareos 백업 서버 › Director 에서 먼저 묶으세요.' }); }   // N4-1
   try {
     const c = await readDirector({ demoOnly: isDemoGuest(req.user) }, si.view.id, 'catalog');
     res.json({ ok: true, storages: c.storages ?? null, pools: c.pools ?? null, errors: { ...(c.errors?.storages ? { storages: c.errors.storages } : {}), ...(c.errors?.pools ? { pools: c.errors.pools } : {}) } });
@@ -285,7 +286,7 @@ api.post('/tools/bareos-backup/groups', adminOnly, textFields('vcenterId', 'name
   const vcenterId = String(req.body?.vcenterId || '');
   const v = precheck(req, res, vcenterId); if (!v) return;
   const si = siteInfo(vcenterId, effectiveSettings());
-  if (!si.site) return res.status(409).json({ ok: false, reason: '이 vCenter 가 어느 법인 Director 에도 묶여 있지 않습니다 — 설정 › 백업 › Bareos 백업 서버 › Director 에서 먼저 묶으세요.' });
+  if (!si.site) { if (sendIfSettingsUnreadable(res)) return; return res.status(409).json({ ok: false, reason: '이 vCenter 가 어느 법인 Director 에도 묶여 있지 않습니다 — 설정 › 백업 › Bareos 백업 서버 › Director 에서 먼저 묶으세요.' }); }   // N4-1
   const og = keepOtpGate(req, res, null, v, vcenterId); if (!og) return;
   const reg = await registerMissing(req, vcenterId, v.vmIds, v.schedule.level);
   if (!reg.members.length) return res.status(409).json({ ok: false, reason: '백업 대상으로 등록된 VM 이 하나도 없어 그룹을 만들지 않았습니다 — VM 별 사유를 보세요.', registered: reg.registered, excluded: reg.excluded });

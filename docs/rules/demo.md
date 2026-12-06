@@ -59,7 +59,11 @@
     포탈 계정 이름(잡 · 백업 기록의 by)은 관리자 판본만(operator · 데모는 빈 칸) — 응답 캐시 열쇠에 판본(`|a`)을 넣는다(scopeKey 는 역할을 보지 않는다) · 실환경 확인의 Bareos 칸은 `/health` 와 같은 조건(데모 계정 **또는 순수 데모 모드** — 관리자 포함)에서 같은 합성값이고, 데모 설정이 매핑했지만 합성 기록(demoHealth — 앞 12개 법인)이 없는 vCenter 는 '대기 · 사전 점검 기록이 아직 없습니다'('매핑되지 않았습니다' 가 아니다 — 화면 후속 반증 2회차 N-b · 회귀 `secResidual1127DemoViews` N-b).
     반증 3회차: 매핑 판정은 **모든 경로가 `bareos/health.js mappedIdsOf` 하나**(사전 점검 보기와 같은 기준 — 있는 Director 를 가리키는 site) — 운영 관리자 경로도 매핑 뒤 첫 사전 점검 전 vCenter 를 '매핑되지 않았습니다' 로 단정했다(S3-1 · 기존 결함 → 대기) ·
     관리자가 Bareos 설정을 못 읽으면 '모름'(unknown — 빈 집합으로 바꾸지 않는다) · 데모 계정은 가린 판본(매핑 0개)이라 합성 12개 밖은 모두 '매핑되지 않았습니다'(사람 매핑 위치를 드러내지 않는다 — S3-2 변이 B4 · N3-3 변이 B7 을 시험이 잡는다) · 데모 계정은 실제 설정의 못 읽음 상태도 받지 않는다.
-    관찰(범위 밖 · 목 한정): 목 모드에서 Bareos 설정을 못 읽으면 Director 0개로 읽혀 `isDemoActive` 가 참 — 관리자 화면이 순수 데모 모드로 바뀐다(운영 설치는 목이 아니라 해당 없음 · 시험은 세션 팩토리로 비데모를 흉내).
+    ~~관찰(범위 밖 · 목 한정): 목 모드에서 Bareos 설정을 못 읽으면 … 관리자 화면이 순수 데모 모드로 바뀐다~~ → **정정 · 수정(화면 반증 4회차 S4-1 — 재현)**: 영향을 줄여 적었다 — 사람 Director 를 매핑한 목 설치에서
+    대상 등록이 **실제 원장에 데모 잡을 썼고**(201 · 설정을 되돌려도 남는다) /health/run 이 503 대신 합성 결과를 냈다. 이제 `bareos/service.js isDemoActive` 는 설정을 못 읽으면 거짓(fail-closed — 못 읽음은 'Director 0개' 가 아니라 '모름') ·
+    손상 보존본만 남은 상태도 못 읽음이라 데모로 켜지 않는다(보존본을 치울 때까지). N4-1: 못 읽음을 '묶여 있지 않습니다 · 설정에 없습니다 · Director 를 찾을 수 없습니다'(400 · 409 · 404 · mapped:false)로 단정하던
+    등록 후보 · 재해 복구 점검 · 그룹 트리 · 그룹 · 대상 등록(단건 · 일괄) · 복원 · DR · 복원 검증 · 정책 · Director 단위 라우트 · Director 세션은 판정 하나(`settingsUnreadableError` · 라우트는 `noDirectorReply` · `sendIfSettingsUnreadable`)로 503 `settings-unreadable` ·
+    포탈 점검 항목 요약은 '· 판정 불가 N' 을 밝힌다(N4-2). 회귀 `secResidual1127BareosUnreadable`(읽기 오류 · 손상 두 갈래 · 변이 20/20).
   · **로그 뷰어(L8)**: 콘솔 링버퍼(getLogs) 응답 출구 넷(`/api/admin/logs` · collectEdgeLog · logAnalysis 표본 · loganalysis/live)이 가림 함수 `edgelog/redactEntries.js redactLogEntries` 하나를 지난다 · 웹 문구 `logRedactText.js`.
   · 화면 안내는 `web/src/views/demoOmitText.js demoOmitNote` 하나(saved · jobs · directors · groups · corps · runs · hosts — 데모 표지 ∧ 양의 정수일 때만 · `data-demo-omit` 한 줄).
   · **하네스 교훈**: 응답이 '상태'(실행 중 · 매핑됨)에 따라 행을 만드는 경로는 그 상태까지 시드해야 불변식이 닿는다 — 관리자 대조 단언(관리자에게는 보인다)으로 '시드가 닿았다' 를 함께 확인한다.

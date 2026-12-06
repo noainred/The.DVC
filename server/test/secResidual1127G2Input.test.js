@@ -152,6 +152,45 @@ test('I1b 순회 메모리(반증 2회차 R-3 — 실측) — 지금 경로 위�
   assert.ok(o.growMB < 48, `순회 중 힙 증가 ${o.growMB.toFixed(1)}MB(48MB 미만이어야 — 예전 판은 원소 수에 비례해 약 +150MB)`);
 });
 
+test('I1c 반증 4회차(U-1 · U-6) — 파서 출력 호출자는 acyclic(경로 위 집합 없음) · 두 판 모두 같은 판정 · 방문 상한 없음을 본문 상한 크기로 고정(60만 겹 배열 머리 · 30만 행 뒤) · 순환은 시한 안에 멈춘다', async () => {
+  const V = await vaultInProc();
+  // U-1: 유일한 호출자(security/sealedInput.js — req.body = 파서 출력)는 순환을 만들 수 없다 → acyclic 로 부른다(3회차 집합이 미인증 깊은 본문 순회를 약 2배로 늘렸다)
+  const mw = stripComments(fs.readFileSync(path.join(SRC, 'security', 'sealedInput.js'), 'utf8'));
+  assert.match(mw, /sealedInputPath\(b, \{ acyclic: true \}\)/, '미들웨어는 acyclic 로 부른다');
+  assert.equal((mw.match(/sealedInputPath\(/g) || []).length, 1, '부르는 곳은 하나');
+  const both = (b) => { const a = V.sealedInputPath(b); const c = V.sealedInputPath(b, { acyclic: true }); assert.equal(c, a, '두 판의 판정이 같다'); return a; };
+  // U-6 MA(변이 생존 — 시험이 5000겹까지만): 배열 머리를 상한 없이 따라간다 — 1MB 미인증 본문으로 약 52만 겹이 가능하다
+  let d = FAKE; for (let i = 0; i < 600_000; i++) d = [d];
+  assert.equal(both({ password: d }), 'password', '60만 겹 배열의 머리');
+  assert.equal(both({ password: [d, 'x'] }), 'password');
+  // U-6 MB(변이 생존 — 시험이 20만 행까지만): 객체 방문 상한 없음 — 30만 행 뒤의 봉인 값
+  const rows = Array.from({ length: 300_000 }, (_, i) => ({ id: i }));
+  rows.push({ id: 'last', nested: { password: FAKE } });
+  assert.equal(both({ rows }), 'rows[300000].nested.password', '30만 행 뒤');
+  // 깊은 객체 사슬(30만 겹) 끝의 봉인 값 — 경로는 끝을 남기고 자른다
+  let o = { password: FAKE }; for (let i = 0; i < 300_000; i++) o = { a: o };
+  const p = both(o);
+  assert.ok(typeof p === 'string' && p.endsWith('a.password') && p.length <= 256, `깊은 객체: ${String(p).slice(-40)}`);
+  // 순환(기본 판 — 다른 호출자)은 시한 안에 멈춘다: 자식 프로세스에서 돌려 무한 반복이면 시한 초과로 바로 실패한다(반증 3회차 변이 T1 은 시험 전체 시한으로만 잡혔다)
+  const script = `
+    import { pathToFileURL } from 'node:url'; import path from 'node:path';
+    const V = await import(pathToFileURL(path.join(process.env.G2_SRC_DIR, 'security', 'secretVault.js')).href);
+    const F = ${JSON.stringify(FAKE)};
+    const out = [];
+    const c1 = []; c1.push(c1); out.push(V.sealedInputPath({ password: c1 }));
+    const c2 = [[]]; c2[0].push(c2); out.push(V.sealedInputPath({ token: c2 }));
+    const c3 = [[[]]]; c3[0][0].push(c3[0]); out.push(V.sealedInputPath({ password: c3 }));
+    let long = []; const head = long; for (let i = 0; i < 1000; i++) { const n = []; long.push(n); long = n; } long.push(head); out.push(V.sealedInputPath({ password: head }));
+    const loop = { name: 'x' }; loop.self = loop; loop.list = [loop]; out.push(V.sealedInputPath(loop));
+    loop.inner = { password: F }; out.push(V.sealedInputPath(loop));
+    console.log('@@' + JSON.stringify(out));`;
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8', env: { ...process.env, NODE_OPTIONS: '', G2_SRC_DIR: SRC }, timeout: 20_000 });
+  assert.equal(r.signal, null, `순환에서 멈추지 않았다(시한 초과 — ${r.signal})`);
+  const line = String(r.stdout).split('\n').find((l) => l.startsWith('@@'));
+  assert.ok(line, r.stdout + r.stderr);
+  assert.deepEqual(JSON.parse(line.slice(2)), [null, null, null, null, null, 'inner.password'], '순환 배열은 String() 처럼 \'\' · 순환 객체는 멈추고 그 밖의 칸은 본다');
+});
+
 /* ══ I6 본문 별칭 전수(반증 2회차 R-1) ══════════════════════════════════════════════════════════════════════════════ */
 
 // 본문에서 읽는 비밀류 칸 이름 중 입력 거름 목록(inputSecretKeys)에 없어도 되는 것 — 검토한 사유와 함께. 새 이름은 별칭(INPUT_ALIAS_FIELDS)에 더하거나 여기 사유를 적는다.

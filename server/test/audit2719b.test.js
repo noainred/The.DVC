@@ -83,7 +83,9 @@ function maskStrings(src) {
   }
   return out;
 }
-function inlineDemoGuard(body, firstCallAt, lit, file = 'routes/api/veeam.js') {
+// 화면 반증 4회차 N4-3(변이 A2 생존): file 에 기본값을 두면 스윕 호출부가 인자를 빠뜨려도 '그 파일' 로 읽혀 파일 쌍 방어가 꺼졌다 — 필수(없으면 던진다)
+function inlineDemoGuard(body, firstCallAt, lit, file) {
+  if (typeof file !== 'string' || !file) throw new Error('inlineDemoGuard: 라우터 파일(SRC 기준 상대 경로)을 넘기세요');
   if (!(firstCallAt > 0) || !INLINE_GUARD_ROUTES.some((r) => r.lit === lit && r.file === file)) return false;
   const m = maskStrings(body);
   const hb = m.indexOf('=> {');
@@ -107,11 +109,12 @@ test('① G7 후속(M-1) — 핸들러 안 데모 가드 판정: 실접속 호�
   const none = `(req, res) => { const d = await ${call}; }`;
   const other = `(req, res) => { if (isDemoGuest(req.user)) return res.json({ demo: true }); const d = await ${call}; }`;   // 403 이 아니면 가드가 아니다
   const L = '/tools/backup-em/session';
-  assert.equal(inlineDemoGuard(before, at(before), L), true);
-  assert.equal(inlineDemoGuard(afterCall, at(afterCall), L), false);
-  assert.equal(inlineDemoGuard(none, at(none), L), false);
-  assert.equal(inlineDemoGuard(other, at(other), L), false);
-  assert.equal(inlineDemoGuard(before, -1, L), false, '호출을 못 찾았으면 가드로 보지 않는다');
+  const VE = 'routes/api/veeam.js';
+  assert.equal(inlineDemoGuard(before, at(before), L, VE), true);
+  assert.equal(inlineDemoGuard(afterCall, at(afterCall), L, VE), false);
+  assert.equal(inlineDemoGuard(none, at(none), L, VE), false);
+  assert.equal(inlineDemoGuard(other, at(other), L, VE), false);
+  assert.equal(inlineDemoGuard(before, -1, L, VE), false, '호출을 못 찾았으면 가드로 보지 않는다');
   // 화면 후속 반증 2회차 S-A(재현 C1~C4 · C8): 최상위 문장이 아니면 · 목록 밖 라우트면 인정하지 않는다
   const forms = {
     C1: `(req, res) => { if (emId === '__never__') { ${guard} } const d = await ${call}; }`,
@@ -122,14 +125,15 @@ test('① G7 후속(M-1) — 핸들러 안 데모 가드 판정: 실접속 호�
     C9: `(req, res) => { if (emId === 'x') ${guard} const d = await ${call}; }`,
     C10: `(req, res) => { if (a) return 1; else ${guard} const d = await ${call}; }`,
   };
-  for (const [k, b] of Object.entries(forms)) assert.equal(inlineDemoGuard(b, at(b), L), false, `${k}: 최상위 문장이 아닌 가드는 인정하지 않는다`);
-  assert.equal(inlineDemoGuard(before, at(before), '/tools/backup-em/zz-peek'), false, '목록 밖 라우트(C8)는 핸들러 안 가드를 인정하지 않는다 — LIVE_GET_DENY · demoOnly 로 막는다');
+  for (const [k, b] of Object.entries(forms)) assert.equal(inlineDemoGuard(b, at(b), L, VE), false, `${k}: 최상위 문장이 아닌 가드는 인정하지 않는다`);
+  assert.equal(inlineDemoGuard(before, at(before), '/tools/backup-em/zz-peek', VE), false, '목록 밖 라우트(C8)는 핸들러 안 가드를 인정하지 않는다 — LIVE_GET_DENY · demoOnly 로 막는다');
+  assert.throws(() => inlineDemoGuard(before, at(before), L), /라우터 파일/, '화면 반증 4회차 N4-3: 파일 인자를 빠뜨리면 던진다(기본값으로 그 파일이 되지 않는다)');
   assert.equal(inlineDemoGuard(before, at(before), L, 'routes/admin/veeamEm.js'), false, '화면 반증 3회차 N3-1(C16): 같은 경로 글자라도 다른 라우터 파일이면 인정하지 않는다');
   for (const r of INLINE_GUARD_ROUTES) assert.ok(fs.existsSync(path.join(SRC, r.file)) && fs.readFileSync(path.join(SRC, r.file), 'utf8').includes(`'${r.lit}'`), `목록 항목 ${r.file} ${r.lit} 이 실제로 있다(낡은 항목 금지)`);
   const brace = `(req, res) => { if (demoEm) { return res.json(x); } ${guard} const d = await ${call}; }`;
-  assert.equal(inlineDemoGuard(brace, at(brace), L), true, '앞 분기가 중괄호로 끝나도 최상위 문장이면 인정');
+  assert.equal(inlineDemoGuard(brace, at(brace), L, VE), true, '앞 분기가 중괄호로 끝나도 최상위 문장이면 인정');
   const strBrace = `(req, res) => { const t = '{{'; ${guard} const d = await ${call}; }`;
-  assert.equal(inlineDemoGuard(strBrace, at(strBrace), L), true, '문자열 안의 중괄호는 깊이에 세지 않는다');
+  assert.equal(inlineDemoGuard(strBrace, at(strBrace), L, VE), true, '문자열 안의 중괄호는 깊이에 세지 않는다');
 });
 /*
  * v2.732(점검 2회차 B3-01): 함수 **안에** 데모 계정 필터(`demoOnly`)가 있는 실접속 함수 — 라우트가 그 호출에 `demoOnly: isDemoGuest(req.user)` 를
