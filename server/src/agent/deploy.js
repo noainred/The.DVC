@@ -41,58 +41,100 @@ export function installerVersionOf(name) {
   return INSTALLER_RE.test(base) ? artifactVersionOf(base) : null;
 }
 
+/** 중앙 판(못 읽으면 null — currentVersion 의 '0.0.0' · 판 꼴이 아닌 글자 포함). */
+function centralVersionOrNull(central) {
+  const c = String(central ?? '').trim();
+  return c && c !== '0.0.0' && parseVersion(c) ? c : null;
+}
+
 /**
  * 설치 패키지 판과 중앙(이 포탈) 판의 관계(순수). versionRelation: older | same | newer | unknown.
  * '못 읽은 값은 낮은 판이 아니다' — 이름에서 판을 못 읽거나 중앙 판을 못 읽으면(currentVersion 의 '0.0.0' 포함) unknown(거절하지 않는다).
  */
 export function installerVersionCheck(name, central = currentVersion()) {
   const version = installerVersionOf(name);
-  const c = String(central ?? '').trim();
-  const centralVersion = c && c !== '0.0.0' && parseVersion(c) ? c : null;
+  const centralVersion = centralVersionOrNull(central);
   const d = version && centralVersion ? cmpVersion(version, centralVersion) : null;
   const versionRelation = d == null ? 'unknown' : d < 0 ? 'older' : d > 0 ? 'newer' : 'same';
   return { version, centralVersion, versionRelation };
 }
 
 /**
- * 자동 선택의 순서(순수 — 앞이면 양수): 판이 높은 것 > 판을 읽은 것 > 파일 시각(mtime)이 늦은 것 > 이름.
+ * 자동 선택의 등급(순수 — 높을수록 앞): 중앙과 같은 판 4 > 중앙보다 높은 판 3 > 중앙보다 낮은 판 2 > 판을 못 읽는 이름 0. 중앙 판을 모르면 판을 읽은 이름은 모두 1.
+ * 반증 3회차 nit(6 — 재현 E7): 예전에는 판이 가장 높은 것을 골라, 중앙 업그레이드를 보류한 동안 받아 둔 새 판으로 엣지가 중앙을 앞질렀다 —
+ *   edgeSync 는 'ahead' 엣지를 내리지 않고(upgrade/edgeSync.js), 되돌리려면 지정 경로가 필요했다. 같은 판이 없을 때만 높은 판(그중 중앙에 가장 가까운 것).
+ *   낮은 판이라도 판을 읽은 이름이 판을 못 읽는 이름보다 앞이다 — 낮은 판은 SSH 전에 분명한 처방과 함께 거절되지만, 판을 못 읽는 이름은 검사 없이 설치되고
+ *   서명 manifest 도 찾지 못한다(upgrade/signature.js manifestPathForArtifact — 판이 없으면 null).
+ */
+function installerRank(ver, central) {
+  if (!ver) return 0;
+  if (!central) return 1;
+  const d = cmpVersion(ver, central);
+  return d === 0 ? 4 : d > 0 ? 3 : 2;
+}
+
+/**
+ * 자동 선택의 순서(순수 — 앞이면 양수): 등급(installerRank) > 같은 등급 안의 판(높은 판 등급은 낮은 것이, 그 밖은 높은 것이 앞) > 파일 시각(mtime)이 늦은 것 > 이름.
  * 보안 잔여 11-27 G4 후속(반증 2회차 [12] — 재현): 예전에는 mtime 최신만 보았다. 자동 업그레이드는 앱 번들만 남기고 설치 패키지는
  *   수동 '패키지 받기' 로만 들어오므로, 몇 달 전에 받은 옛 설치 패키지(옛 앱 + 보안 하한 미만 Node)나 나중에 다시 받은 옛 판이 골라졌다.
- *   판을 못 읽는 이름은 더 새롭다고 볼 근거가 없어 판을 읽은 이름 뒤에 둔다(그 이름은 manifest 도 찾지 못해 v2.730+ 엣지가 설치를 멈춘다).
  */
-function installerOrder(a, b) {
-  if (a.ver && b.ver) { const d = cmpVersion(a.ver, b.ver); if (d) return d; }
-  else if (a.ver || b.ver) return a.ver ? 1 : -1;
+function installerOrder(a, b, central = null) {
+  const ra = installerRank(a.ver, central);
+  const rb = installerRank(b.ver, central);
+  if (ra !== rb) return ra > rb ? 1 : -1;
+  if (a.ver && b.ver) { const d = cmpVersion(a.ver, b.ver); if (d) return ra === 3 ? -d : d; }
   if (a.m !== b.m) return a.m > b.m ? 1 : -1;
   return a.name > b.name ? 1 : a.name < b.name ? -1 : 0;
 }
 
-/** Find the best offline installer tarball in download/ or the packages dir (or a given path) — 판이 가장 높은 것(installerOrder). */
-export function resolveInstaller(explicit) {
+/** 허용 폴더의 실경로(못 읽는 폴더는 뺀다). */
+function allowedRealDirs(dirs) {
+  const out = [];
+  for (const d of dirs) { try { out.push(fs.realpathSync(d)); } catch { /* 없는 폴더 */ } }
+  return out;
+}
+
+/**
+ * 후보 경로를 실경로로 풀어 확인한다(지정 경로 · 자동 선택 공용) — 실경로가 허용 폴더 안이고, **실파일 이름도** 설치 패키지 규칙이며, 일반 파일이어야 한다.
+ * 반증 3회차 nit(5 · 7 — 재현 E5 · E8): 예전 자동 선택은 링크를 확인 없이 따랐고 판을 **링크 이름**에서 읽었다 — 이름만 높은 판인 링크가 옛 판 실파일을
+ *   가리키면 낮은 판 거절을 비켜 갔고, 규칙에 맞는 이름의 링크가 비밀 파일을 가리키면 그것을 보냈다(지정 경로는 v2.447 S1 부터 실경로를 보았다).
+ *   이제 판 · 이름 · 시각은 모두 실파일의 것이고, 돌려주는 경로도 실경로다(서명 manifest 도 실파일 옆에서 같은 이름으로 찾는다).
+ * @returns {{ real:string, m:number } | null}
+ */
+function realInstaller(p, realDirs) {
+  let real;
+  try { real = fs.realpathSync(p); } catch { return null; }
+  if (!INSTALLER_RE.test(path.basename(real))) return null;
+  if (!realDirs.some((rd) => real.startsWith(rd + path.sep))) return null;
+  let st;
+  try { st = fs.statSync(real); } catch { return null; }   // 훑는 사이 지워진 파일 — 그 파일만 건너뛴다
+  return st.isFile() ? { real, m: st.mtimeMs } : null;
+}
+
+/** Find the best offline installer tarball in download/ or the packages dir (or a given path) — installerOrder 로 가장 앞선 것(실경로). */
+export function resolveInstaller(explicit, { central = currentVersion() } = {}) {
   const dirs = installerDirs();
+  const realDirs = allowedRealDirs(dirs);
   // v2.447(감사 S1): explicit 경로에 제한이 없어 `installerPath=/etc/vmware-portal/portal.env` 같은
   // 임의 파일을 지정할 수 있었고, deployAgent 가 tar 검증 **전에** SFTP 로 올리므로 그 파일이
   // 공격자 호스트로 그대로 전송됐다(AUTH_SECRET·TOTP·자격증명 유출 → 토큰 위조). 이제
   // ① 파일명이 설치 패키지 규격이어야 하고 ② 실경로가 허용 디렉터리 안이어야 한다(심볼릭 링크 우회 차단).
   if (explicit) {
     if (!INSTALLER_RE.test(path.basename(explicit))) return null;
-    let real; try { real = fs.realpathSync(explicit); } catch { return null; }
-    const inAllowed = dirs.some((d) => {
-      let rd; try { rd = fs.realpathSync(d); } catch { return false; }
-      return real === rd || real.startsWith(rd + path.sep);
-    });
-    return inAllowed ? real : null;
+    return realInstaller(explicit, realDirs)?.real || null;
   }
+  const c = centralVersionOrNull(central);
   let best = null;
   for (const dir of dirs) {
     let names;
     try { names = fs.readdirSync(dir); } catch { continue; /* dir may not exist */ }
     for (const f of names) {
       if (!INSTALLER_RE.test(f)) continue;
-      let m;
-      try { m = fs.statSync(path.join(dir, f)).mtimeMs; } catch { continue; }   // 훑는 사이 지워진 파일 — 그 파일만 건너뛴다(예전엔 폴더째)
-      const cand = { p: path.join(dir, f), m, name: f, ver: installerVersionOf(f) };
-      if (!best || installerOrder(cand, best) > 0) best = cand;
+      const r = realInstaller(path.join(dir, f), realDirs);
+      if (!r) continue;
+      const name = path.basename(r.real);
+      const cand = { p: r.real, m: r.m, name, ver: installerVersionOf(name) };
+      if (!best || installerOrder(cand, best, c) > 0) best = cand;
     }
   }
   return best ? best.p : null;
@@ -111,13 +153,18 @@ export function installerInfo(explicit) {
 }
 
 /**
- * 낮은 판 거절 사유(순수 · 화면 문구 규약 — 백틱 · 강조 기호 없음). 화면의 허용 칸 이름('낮은 판 설치 패키지 허용')과 탭 이름을 그대로 쓴다.
+ * 낮은 판 거절 사유(순수 · 화면 문구 규약 — 백틱 · 강조 기호 없음 · 값 인용은 ‘ ’). 화면의 허용 칸 이름('낮은 판 설치 패키지 허용')과 탭 · 칸 이름을 그대로 쓴다.
+ * 반증 3회차 must: 지정 경로(대상 편집 · 에이전트 추가 · 대량 배포의 설치 패키지 경로)가 옛 판이면 '패키지 받기' 처방이 듣지 않는다 — 받아도 그 경로는
+ *   바뀌지 않는다(재현: 중앙 판을 받은 뒤에도 같은 사유로 거절). 그때는 경로를 비우거나 바꾸라고 말한다.
  */
-export function installerOlderReason({ version, centralVersion }) {
-  return `설치 패키지의 판(${version})이 중앙 판(${centralVersion})보다 낮아 배포하지 않았습니다 — 그대로 설치하면 엣지가 옛 앱과 그 판에 든 Node 런타임으로 내려갑니다`
-    + '(자동 업그레이드는 앱만 다시 올리고 Node 런타임은 바꾸지 않습니다). '
-    + '먼저 설정 › 원격 법인(DC)에 Edge 노드 포탈 설치 › 에이전트 설치 패키지 자동 다운로드에서 중앙 판 이상의 설치 패키지를 받은 뒤 다시 배포하세요. '
-    + "일부러 낮은 판으로 설치하려면 '낮은 판 설치 패키지 허용' 을 켜고 다시 실행하세요.";
+export function installerOlderReason({ version, centralVersion, explicit = false }) {
+  const head = `설치 패키지의 판(${version})이 중앙 판(${centralVersion})보다 낮아 배포하지 않았습니다 — 그대로 설치하면 엣지가 옛 앱과 그 판에 든 Node 런타임으로 내려갑니다`
+    + '(자동 업그레이드는 앱만 다시 올리고 Node 런타임은 바꾸지 않습니다). ';
+  const fix = explicit
+    ? '이 배포는 지정한 설치 패키지 경로의 파일을 그대로 씁니다(자동 선택을 거치지 않아 새로 받은 설치 패키지로 바뀌지 않습니다) — '
+      + '‘설치 패키지 경로’ 를 비워(저장된 대상은 대상 편집에서) 자동 선택을 쓰게 하거나 중앙 판 이상의 파일 경로로 바꾼 뒤 다시 배포하세요. '
+    : '먼저 설정 › 원격 법인(DC)에 Edge 노드 포탈 설치 › 에이전트 설치 패키지 자동 다운로드에서 중앙 판 이상의 설치 패키지를 받은 뒤 다시 배포하세요. ';
+  return head + fix + '일부러 낮은 판으로 설치하려면 ‘낮은 판 설치 패키지 허용’ 을 켜고 다시 실행하세요.';
 }
 
 /*
@@ -285,7 +332,7 @@ export async function deployAgent(target, { installerPath, port: portIn = 4000, 
   const envIssue = envPairsIssue(envPairs(target, port));
   if (envIssue) return { ok: false, reason: envIssue };
   const installer = resolveInstaller(installerPath);
-  if (!installer) return { ok: false, reason: '설치 패키지(offline tarball)를 찾을 수 없습니다. download/ 에 두거나 경로를 지정하세요.' };
+  if (!installer) return { ok: false, reason: '설치 패키지(offline tarball)를 찾을 수 없습니다. download/ 에 두거나 경로를 지정하세요(심볼릭 링크는 실파일이 허용 폴더 안에 있고 그 이름도 설치 패키지 규칙일 때만 씁니다).' };
   // 보안 잔여 11-27 G4 후속(반증 2회차 [12]): 중앙보다 낮은 판의 설치 패키지는 **SSH 전에** 거절한다 — 그대로 설치하면 엣지가 옛 앱과
   //   그 판에 든 Node 로 내려가고(install.sh 는 판을 견주지 않는다 · 서명은 같은 키라 옛 패키지도 통과), 자동 업그레이드는 앱만 다시 올린다.
   //   런타임 처방('엣지 배포 다시 실행')을 따른 관리자가 패키지 받기를 빠뜨린 경우가 바로 이 경우다. 경고만으로 두지 않은 근거:
@@ -294,7 +341,9 @@ export async function deployAgent(target, { installerPath, port: portIn = 4000, 
   //   요청마다 정확히 true 인 allowOlderInstaller 로 연다(결과 · 감사에 남는다). 판단 불가(unknown)는 거절하지 않는다(못 읽은 값은 낮은 판이 아니다).
   const ver = installerVersionCheck(path.basename(installer));
   if (ver.versionRelation === 'older' && allowOlderInstaller !== true) {
-    return { ok: false, code: 'installer-older', installer: path.basename(installer), installerVersion: ver.version, centralVersion: ver.centralVersion, reason: installerOlderReason(ver) };
+    const explicit = !!installerPath;   // resolveInstaller 와 같은 판정 — 지정 경로면 그 경로를 바꾸라는 처방(반증 3회차 must)
+    return { ok: false, code: 'installer-older', installer: path.basename(installer), installerVersion: ver.version, centralVersion: ver.centralVersion,
+      ...(explicit ? { installerExplicit: true } : {}), reason: installerOlderReason({ ...ver, explicit }) };
   }
   const verTag = { installerVersion: ver.version, centralVersion: ver.centralVersion, ...(ver.versionRelation === 'older' ? { olderInstallerAllowed: true } : {}) };
 

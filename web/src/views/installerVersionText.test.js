@@ -2,7 +2,8 @@
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { installerVersionNote, installerVersionLabel, ALLOW_OLDER_LABEL, allowOlderVisible } from './installerVersionText.js';
+import { installerVersionNote, installerVersionLabel, ALLOW_OLDER_LABEL, allowOlderVisible, deployFailResult } from './installerVersionText.js';
+import { HttpError } from '../api.js';
 
 const info = (over) => ({ available: true, name: 'vmware-portal-offline-3.70.0-el9-x64.tar.gz', sizeBytes: 1, version: '3.70.0', centralVersion: '3.80.0', versionRelation: 'older', ...over });
 
@@ -51,10 +52,27 @@ describe('installerVersionNote', () => {
     expect(allowOlderVisible(null, { items: [{ code: '' }] })).toBe(false);
     expect(allowOlderVisible(undefined, undefined)).toBe(false);
   });
-  it('허용 칸 이름은 서버 거절 사유가 가리키는 이름과 같다(agent/deploy.js installerOlderReason)', () => {
+  it('허용 칸 이름은 서버 거절 사유가 가리키는 이름과 같다(agent/deploy.js installerOlderReason) · 인용은 ‘ ’(반증 3회차 nit 9)', () => {
     const src = fs.readFileSync(fileURLToPath(new URL('../../../server/src/agent/deploy.js', import.meta.url)), 'utf8');
-    expect(src).toContain(`'${ALLOW_OLDER_LABEL}' 을 켜고`);
+    expect(src).toContain(`‘${ALLOW_OLDER_LABEL}’ 을 켜고`);
+    expect(src).not.toContain(`'${ALLOW_OLDER_LABEL}' 을 켜고`);
     const mine = fs.readFileSync(fileURLToPath(new URL('./installerVersionText.js', import.meta.url)), 'utf8');
     expect(mine).not.toMatch(/\\`/);
+    expect(mine).not.toContain('홑화살괄호');   // 주석이 실제 인용 기호(‘ ’)와 다른 이름을 말했다
+  });
+});
+
+describe('deployFailResult — 배포 요청이 4xx 로 끝났을 때의 화면 결과(반증 3회차 must)', () => {
+  it('실제 HttpError(api.js postJson 이 400 에 던지는 것)의 본문을 살린다 — 거절 코드 · 판 · 지정 경로 표지 · 실행 로그', () => {
+    const body = { ok: false, code: 'installer-older', installer: 'vmware-portal-offline-3.70.0-el9-x64.tar.gz', installerVersion: '3.70.0', centralVersion: '3.80.0', installerExplicit: true, reason: '판이 낮아 배포하지 않았습니다', log: 'L' };
+    const r = deployFailResult(new HttpError(body.reason, { status: 400, path: '/admin/agent-deploy', body }));
+    expect(r).toEqual(body);
+    expect(allowOlderVisible({ available: true, versionRelation: 'same', version: '3.80.0', centralVersion: '3.80.0' }, r)).toBe(true);
+  });
+  it('본문이 없거나 객체가 아니면 메시지만 · ok 는 늘 false(본문이 ok:true 를 말해도)', () => {
+    expect(deployFailResult(new Error('네트워크 오류'))).toEqual({ ok: false, reason: '네트워크 오류' });
+    expect(deployFailResult(Object.assign(new Error('x'), { body: ['a'] }))).toEqual({ ok: false, reason: 'x' });
+    expect(deployFailResult(Object.assign(new Error('m'), { body: { ok: true, reason: '' } }))).toEqual({ ok: false, reason: 'm' });
+    expect(deployFailResult(undefined)).toEqual({ ok: false, reason: '배포 요청이 실패했습니다.' });
   });
 });

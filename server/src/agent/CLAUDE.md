@@ -27,8 +27,14 @@
 
 # 엣지 배포의 설치 패키지 선택 · 낮은 판 거절(`deploy.js resolveInstaller` · `installerVersionCheck`) — 보안 잔여 11-27 G4 후속
 
-- **자동 선택은 판이 가장 높은 것**(같으면 파일 시각 · 판을 못 읽는 이름은 판을 읽은 이름 뒤). 판 판독은 manifest 를 찾는 `upgrade/signature.js artifactVersionOf` 와 같은 규칙.
-  mtime 최신으로 되돌리지 말 것 — 자동 업그레이드는 설치 패키지를 받아 두지 않아 몇 달 전 옛 판(보안 하한 미만 Node)이 골라졌다.
+- **자동 선택 순서**(반증 3회차): 중앙과 같은 판 > 중앙보다 높은 판 중 가장 낮은 것 > 낮은 판 중 가장 높은 것 > 판을 못 읽는 이름(같은 등급이면 파일 시각).
+  판 판독은 manifest 를 찾는 `upgrade/signature.js artifactVersionOf` 와 같은 규칙. mtime 최신으로 되돌리지 말 것 — 몇 달 전 옛 판(보안 하한 미만 Node)이 골라졌다.
+  '가장 높은 판' 으로 되돌리지 말 것 — 엣지가 중앙을 앞지르고 edgeSync 는 'ahead' 를 내리지 않는다.
+- **판 · 이름 · 시각은 실파일에서**(`realInstaller` — 지정 경로 · 자동 선택 공용): 실경로가 허용 폴더 안 · 실파일 이름도 규칙 · 일반 파일. 링크 이름으로 판을 읽으면
+  '이름만 높은 판' 링크가 낮은 판 거절을 비켜 간다(재현). 돌려주는 경로도 실경로다.
 - 찾는 폴더는 `download/` · **`getPackageDir()`(패키지 받기가 쓰는 웹 지정 경로)** · `config.packages.dir` — 웹 경로를 빼면 받은 설치 패키지를 배포가 못 찾는다.
 - **중앙보다 낮은 판은 SSH 전에 거절**(`code: 'installer-older'`), 요청의 `allowOlderInstaller === true` 일 때만 통과(결과 `olderInstallerAllowed` · 감사 문구).
-  단건 · 저장된 대상 · 전체 배포 · 대량 배포(행마다) 모두 이 함수를 지난다. 판단 불가(이름 · 중앙 판을 못 읽음)는 거절하지 않는다. 회귀 `test/secResidual1127InstallerPick.test.js`.
+  단건 · 저장된 대상 · 전체 배포 · 대량 배포(행마다) 모두 이 함수를 지난다. 판단 불가(이름 · 중앙 판을 못 읽음)는 거절하지 않는다. 회귀 `test/secResidual1127InstallerPick.test.js`
+  (라우트는 등록부에서 꺼낸 처리 함수를 실제로 부른다 — 글자 검사는 '늘 허용' 변이를 못 잡았다).
+  지정 경로가 낮은 판이면 `installerExplicit: true` + '경로를 비우거나 바꾸라' 사유(받기 처방은 그 경로에 듣지 않는다). 단건 · 저장된 대상 거절은 **400** —
+  웹은 `installerVersionText.js deployFailResult`(HttpError.body)로 본문을 살려야 허용 칸이 열린다. 허용으로 지나간 대량 배포 행은 행마다 감사 한 줄.

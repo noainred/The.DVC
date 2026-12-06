@@ -99,6 +99,7 @@ export default function BulkDeploy() {
     if (!window.confirm(`${allowFlag ? `⚠ ${ALLOW_OLDER_LABEL} 이 켜져 있습니다 — 중앙보다 낮은 판으로 설치될 수 있습니다.\n\n` : ''}${n}대에 Edge 포탈을 설치합니다.\n\n각 노드에 SSH 로 접속해 패키지를 전송하고 install.sh 를 실행합니다(노드당 수 분).\n${opts.saveTargets ? '성공한 노드는 배포 대상으로 저장됩니다.' : '대상 저장 없이 설치만 합니다.'}\n\n계속할까요?`)) return;
     call('배포 시작', async () => {
       const r = await postJson('/admin/agent-deploy/bulk/run', { text, defaults: d, columns, ...autoTok, ...opts, allowOlderInstaller: allowFlag });
+      setAllowOlder(false);   // 반증 3회차 nit(8): 허용은 그 실행 한 번에만 — 요청을 보내면 다시 꺼진다
       if (r.ok) { setRun({ runId: r.runId, status: 'running', items: [], counts: {}, total: r.total }); setMsg(`배포 시작 — ${r.total}대${r.skippedErrors ? ` (오류 ${r.skippedErrors}행 제외)` : ''}`); }
       return r;
     });
@@ -229,7 +230,7 @@ export default function BulkDeploy() {
           <div className="banner warn" style={{ marginTop: 8, fontSize: 12, lineHeight: 1.6 }}>
             {verNote && <div>{verNote.text}</div>}
             {showAllow && (
-              <label className="flex gap" style={{ alignItems: 'center', marginTop: verNote ? 6 : 0, flexWrap: 'wrap', minWidth: 0 }} title="이번 실행에만 적용됩니다 — 서버가 행마다 판단하고 감사 기록에 남깁니다.">
+              <label className="flex gap" style={{ alignItems: 'center', marginTop: verNote ? 6 : 0, flexWrap: 'wrap', minWidth: 0 }} title="이번 실행 한 번에만 적용되고 시작하면 꺼집니다 — 서버가 행마다 판단하고, 낮은 판으로 진행한 행은 감사 기록에 판 둘을 남깁니다.">
                 <input type="checkbox" checked={allowOlder} onChange={(e) => setAllowOlder(e.target.checked)} />{ALLOW_OLDER_LABEL}(판 낮춤)
               </label>
             )}

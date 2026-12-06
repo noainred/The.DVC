@@ -121,10 +121,117 @@ test('installerInfo — 고른 설치 패키지의 판 · 중앙 판 · 관계�
   info = dep.installerInfo();
   assert.equal(info.name, inst(CUR), '같은 판이 들어오면(파일 시각이 더 이르더라도) 그것');
   assert.equal(info.versionRelation, 'same');
+  // 반증 3회차 nit(6): 중앙보다 높은 판이 있어도 중앙과 같은 판이 먼저다(엣지가 중앙을 앞지르면 edgeSync 는 'ahead' 를 내리지 않는다)
   put(PKG, inst(NEW), 9);
-  assert.equal(dep.installerInfo().versionRelation, 'newer');
+  assert.equal(dep.installerInfo().versionRelation, 'same');
+  fs.rmSync(path.join(PKG, inst(CUR)));
+  assert.equal(dep.installerInfo().versionRelation, 'newer', '같은 판이 없으면 높은 판');
   clear(PKG);
   assert.deepEqual(dep.installerInfo(), { available: false });
+});
+
+test('반증 3회차 nit(6) — 자동 선택 순서: 중앙과 같은 판 > 중앙보다 높은 판 중 가장 낮은 것 > 낮은 판 중 가장 높은 것 > 판을 못 읽는 이름', () => {
+  const [, MIN] = CUR.split('.').map(Number);
+  const N1 = `${MAJ}.${MIN + 1}.0`;          // 중앙보다 조금 높음
+  const N2 = `${MAJ + 2}.0.0`;               // 훨씬 높음(파일 시각이 가장 늦다)
+  const O1 = `${Math.max(0, MAJ - 1)}.9.0`;  // 낮음
+  clear(PKG);
+  put(PKG, inst(N2), 0);
+  put(PKG, inst(N1), 3);
+  put(PKG, inst(O1), 0);
+  put(PKG, 'vmware-portal-offline-dev-el9-x64.tar.gz', 0);
+  put(PKG, inst(CUR), 20);
+  assert.equal(pickName(), inst(CUR), '같은 판(가장 오래 전에 받았어도)');
+  fs.rmSync(path.join(PKG, inst(CUR)));
+  assert.equal(pickName(), inst(N1), '높은 판 중 중앙에 가장 가까운 것(가장 높은 것이 아니라)');
+  fs.rmSync(path.join(PKG, inst(N1))); fs.rmSync(path.join(PKG, inst(N2)));
+  assert.equal(pickName(), inst(O1), '낮은 판이라도 판을 읽은 이름이 판을 못 읽는 이름보다 앞(거절 · 처방이 분명하다)');
+  put(PKG, inst('0.0.2'), 0);
+  assert.equal(pickName(), inst(O1), '낮은 판끼리는 높은 것');
+  clear(PKG);
+});
+
+test('반증 3회차 nit(5 · 7) — 자동 선택도 실경로로 판단: 이름만 높은 링크 · 허용 폴더 밖 · 규칙 밖 실파일은 쓰지 않는다', () => {
+  const OUT = fs.mkdtempSync(path.join(os.tmpdir(), 'inst-lnk-out-'));
+  try {
+    clear(PKG);
+    // ① 이름은 높은 판인데 실파일은 옛 판 — 예전에는 링크 이름의 판(newer)으로 골라 낮은 판 거절을 비켜 갔다
+    const oldReal = put(PKG, inst(OLD), 30);
+    fs.symlinkSync(oldReal, path.join(PKG, inst(NEW)));
+    let info = dep.installerInfo();
+    assert.equal(info.name, inst(OLD), '판은 실파일 이름에서');
+    assert.equal(info.versionRelation, 'older');
+    assert.equal(dep.resolveInstaller(), fs.realpathSync(oldReal), '돌려주는 경로도 실경로(지정 경로와 같다 — manifest 도 실파일 옆에서 찾는다)');
+    // ② 규칙에 맞는 이름의 링크가 규칙 밖 파일(같은 폴더의 비밀 파일)을 가리키면 쓰지 않는다
+    clear(PKG);
+    const secret = put(PKG, 'secret.env', 0, 'AUTH_SECRET=x');
+    fs.symlinkSync(secret, path.join(PKG, inst(NEW)));
+    assert.equal(dep.resolveInstaller(), null);
+    assert.equal(dep.resolveInstaller(path.join(PKG, inst(NEW))), null, '지정 경로도 실파일 이름이 규칙 밖이면 거부');
+    // ③ 허용 폴더 밖 실파일을 가리키는 링크 — 지정 경로(v2.447 S1)와 같이 쓰지 않는다
+    clear(PKG);
+    const outReal = put(OUT, inst(CUR), 0);
+    fs.symlinkSync(outReal, path.join(PKG, 'vmware-portal-offline-latest-el9-x64.tar.gz'));
+    assert.equal(dep.resolveInstaller(), null);
+    // ④ 허용 폴더 안 실파일을 가리키는 별칭은 실파일 하나로 센다
+    clear(PKG);
+    const real = put(PKG, inst(CUR), 9);
+    fs.symlinkSync(real, path.join(PKG, 'vmware-portal-offline-latest-el9-x64.tar.gz'));
+    put(PKG, inst(OLD), 0);
+    info = dep.installerInfo();
+    assert.equal(info.name, inst(CUR));
+    assert.equal(info.versionRelation, 'same');
+    // ⑤ 순서도 실파일의 판으로 — 중앙 판을 자칭하는 링크(실파일은 옛 판)가 진짜 높은 판을 밀어내지 않는다
+    clear(PKG);
+    const [, MIN] = CUR.split('.').map(Number);
+    const N1 = `${MAJ}.${MIN + 1}.0`;
+    const fakeReal = put(PKG, inst(OLD), 0);
+    fs.symlinkSync(fakeReal, path.join(PKG, inst(CUR)));
+    put(PKG, inst(N1), 5);
+    assert.equal(pickName(), inst(N1), '링크 이름(중앙 판)이 아니라 실파일 판(낮음)으로 줄을 세운다');
+  } finally {
+    clear(PKG);
+    fs.rmSync(OUT, { recursive: true, force: true });
+  }
+});
+
+test('반증 3회차 nit(7) — 별칭이 먼저 훑여도 돌려주는 경로는 실파일(원격 이름 · 서명 manifest 가 실파일 이름을 쓴다)', () => {
+  const WEB = fs.mkdtempSync(path.join(os.tmpdir(), 'inst-alias-web-'));
+  try {
+    clear(PKG);
+    ps.savePackageSettings({ dir: WEB });   // 훑는 순서: download/ → 웹 경로(WEB) → 기본 경로(PKG)
+    const real = put(PKG, inst(CUR), 3);
+    fs.symlinkSync(real, path.join(WEB, 'vmware-portal-offline-latest-el9-x64.tar.gz'));
+    assert.equal(dep.resolveInstaller(), fs.realpathSync(real));
+    assert.equal(dep.installerInfo().name, inst(CUR));
+  } finally {
+    ps.savePackageSettings({ dir: '' });
+    fs.rmSync(WEB, { recursive: true, force: true });
+    clear(PKG);
+  }
+});
+
+test('반증 3회차 must · nit(9) — 지정 경로가 낮은 판이면 사유가 그 경로를 비우거나 바꾸라고 말한다 · 칸 이름은 ‘ ’ 로 인용', async () => {
+  clear(PKG);
+  const oldP = put(PKG, inst(OLD), 0);
+  put(PKG, inst(CUR), 3);   // 처방대로 중앙 판을 받아 둔 뒤 — 자동 선택은 같은 판
+  const ex = await dep.deployAgent(target(), { installerPath: oldP });
+  assert.equal(ex.code, 'installer-older');
+  assert.equal(ex.installerExplicit, true);
+  assert.match(ex.reason, /지정한 설치 패키지 경로/);
+  assert.match(ex.reason, /‘설치 패키지 경로’ 를 비워/);
+  assert.match(ex.reason, /중앙 판 이상의 파일/);
+  assert.match(ex.reason, /‘낮은 판 설치 패키지 허용’ 을 켜고/);
+  assert.doesNotMatch(ex.reason, /'낮은 판 설치 패키지 허용'|`|\*\*/);
+  // 자동 선택이 낮은 판일 때는 받기 처방(지정 경로 문구 없음)
+  fs.rmSync(path.join(PKG, inst(CUR)));
+  const auto = await dep.deployAgent(target());
+  assert.equal(auto.code, 'installer-older');
+  assert.equal(auto.installerExplicit, undefined);
+  assert.match(auto.reason, /설치 패키지를 받은 뒤 다시 배포/);
+  assert.doesNotMatch(auto.reason, /지정한 설치 패키지 경로/);
+  assert.match(auto.reason, /‘낮은 판 설치 패키지 허용’ 을 켜고/);
+  clear(PKG);
 });
 
 test('deployAgent — 중앙보다 낮은 판이면 SSH 전에 거절 · 허용은 정확히 true 일 때만 · 지정 경로도 같다', async () => {
@@ -209,6 +316,115 @@ test('라우트 — deployAgent 를 부르는 세 곳(단건 · 저장된 대상
   assert.match(src, /const \{ installerPath, portalPort, allowOlderInstaller, \.\.\.target \} = req\.body/);
   const bulkRun = src.slice(src.indexOf("'/agent-deploy/bulk/run'"), src.indexOf("'/agent-deploy/bulk'"));
   assert.match(bulkRun, /startBulkDeploy\([\s\S]*allowOlderInstaller: req\.body\?\.allowOlderInstaller === true/);
+});
+
+/*
+ * 반증 3회차 should(2 — 재현): 위 시험은 라우트 글자만 보아, 세 곳을 `allowOlderInstaller: true` 로 박은 변이(사용자가 허용하지 않아도 거절이 꺼진다)가
+ *   10/10 통과했다. 여기서는 실제 라우트 처리 함수를 등록부(registerDeployLlm)에서 꺼내 가짜 req · res 로 부른다(앞 미들웨어 — 권한 · 범위 — 는 건너뛴다).
+ *   SSH 는 127.0.0.1:1(곧바로 접속 거부)로만 나간다.
+ */
+const { registerDeployLlm } = await import('../src/routes/admin/deployLlm.js');
+const ROUTES = new Map();
+registerDeployLlm(new Proxy({}, { get: (_o, m) => (p, ...hs) => { ROUTES.set(`${String(m).toUpperCase()} ${p}`, hs.at(-1)); } }));
+async function callRoute(key, { body = {}, params = {} } = {}) {
+  const h = ROUTES.get(key);
+  assert.equal(typeof h, 'function', `라우트 없음: ${key}`);
+  const res = { statusCode: 200, locals: {}, body: undefined, status(c) { this.statusCode = c; return this; }, json(b) { this.body = b; return this; } };
+  await h({ body, params, query: {}, user: { username: 'route-test' }, ip: '127.0.0.9', headers: {} }, res, () => {});
+  return res;
+}
+const LOCAL = { host: '127.0.0.1', port: 1, username: 'root', agentName: 'edge-rt', centralUrl: 'https://c' };
+const NOT_ALLOW = [undefined, 'true', 1, false, {}];
+
+test('라우트(실제 호출) — 단건 배포: 허용 표지가 정확히 true 일 때만 판 검사를 지난다', async () => {
+  clear(PKG);
+  put(PKG, inst(OLD), 0);
+  for (const v of NOT_ALLOW) {
+    const r = await callRoute('POST /agent-deploy', { body: { ...LOCAL, ...(v === undefined ? {} : { allowOlderInstaller: v }) } });
+    assert.equal(r.statusCode, 400);
+    assert.equal(r.body.code, 'installer-older', `허용 값 ${JSON.stringify(v)} 은 허용이 아니다`);
+  }
+  const ok = await callRoute('POST /agent-deploy', { body: { ...LOCAL, allowOlderInstaller: true } });
+  assert.notEqual(ok.body.code, 'installer-older');
+  assert.equal(ok.body.olderInstallerAllowed, true);
+  assert.match(String(ok.body.reason), /ECONNREFUSED|접속|connect/i, 'SSH 단계까지 갔다');
+});
+
+test('라우트(실제 호출) — 저장된 대상 배포: 허용 표지 · 옛 지정 경로(반증 must 의 서버 쪽)', async () => {
+  const { listTargetsRaw, saveTarget } = await import('../src/agent/deployRegistry.js');
+  clear(PKG);
+  const oldP = put(PKG, inst(OLD), 0);
+  const t = listTargetsRaw().find((x) => x.host === LOCAL.host) || null;
+  assert.ok(t, '단건 배포가 대상을 저장했다');
+  for (const v of NOT_ALLOW) {
+    const r = await callRoute('POST /agent-deploy/targets/:id/deploy', { params: { id: t.id }, body: v === undefined ? {} : { allowOlderInstaller: v } });
+    assert.equal(r.statusCode, 400);
+    assert.equal(r.body.code, 'installer-older', `허용 값 ${JSON.stringify(v)} 은 허용이 아니다`);
+  }
+  const ok = await callRoute('POST /agent-deploy/targets/:id/deploy', { params: { id: t.id }, body: { allowOlderInstaller: true } });
+  assert.notEqual(ok.body.code, 'installer-older');
+  assert.equal(ok.body.olderInstallerAllowed, true);
+  // 옛 지정 경로 + 자동 선택은 중앙 판 — 지정 경로를 비우라는 사유
+  put(PKG, inst(CUR), 2);
+  assert.equal(saveTarget({ ...t, installerPath: oldP }).ok, true);
+  const ex = await callRoute('POST /agent-deploy/targets/:id/deploy', { params: { id: t.id }, body: {} });
+  assert.equal(ex.statusCode, 400);
+  assert.equal(ex.body.code, 'installer-older');
+  assert.equal(ex.body.installerExplicit, true);
+  assert.match(ex.body.reason, /‘설치 패키지 경로’ 를 비워/);
+  assert.equal(saveTarget({ ...t, installerPath: '' }).ok, true);
+});
+
+test('라우트(실제 호출) — 전체 배포: 허용 표지 · 결과에 판 둘 · 감사 문구에 낮은 판으로 진행한 대상과 판(반증 nit 8)', async () => {
+  clear(PKG);
+  put(PKG, inst(OLD), 0);
+  for (const v of NOT_ALLOW) {
+    const r = await callRoute('POST /agent-deploy/deploy-all', { body: v === undefined ? {} : { allowOlderInstaller: v } });
+    assert.equal(r.statusCode, 200);
+    assert.ok(r.body.results.length >= 1);
+    for (const x of r.body.results) {
+      assert.equal(x.code, 'installer-older', `허용 값 ${JSON.stringify(v)} 은 허용이 아니다`);
+      assert.equal(x.installerVersion, OLD);
+      assert.equal(x.centralVersion, CUR);
+    }
+    assert.doesNotMatch(r.locals.auditDetail, /낮은 판/);
+  }
+  const ok = await callRoute('POST /agent-deploy/deploy-all', { body: { allowOlderInstaller: true } });
+  const x = ok.body.results.find((y) => y.host === LOCAL.host);
+  assert.notEqual(x.code, 'installer-older');
+  assert.equal(x.olderInstallerAllowed, true);
+  assert.equal(x.installerVersion, OLD);
+  assert.equal(x.centralVersion, CUR);
+  assert.match(ok.locals.auditDetail, new RegExp(`낮은 판 설치 패키지 허용 — 낮은 판으로 진행 1\\(${LOCAL.host.replace(/\./g, '\\.')} ${OLD.replace(/\./g, '\\.')} < 중앙 ${CUR.replace(/\./g, '\\.')}\\)`));
+  clear(PKG);
+});
+
+test('대량 배포 — 낮은 판으로 진행한 행은 행마다 감사 기록에 판 둘이 남고 조회에도 중앙 판이 보인다(반증 nit 8)', async () => {
+  const bulk = await import('../src/agent/bulkDeploy.js');
+  const { parseTargetsText } = await import('../src/agent/deployText.js');
+  const { listAudit } = await import('../src/audit.js');
+  bulk._resetForTest();
+  const deploy = async () => ({ ok: false, reason: 'SSH 실패', installerVersion: OLD, centralVersion: CUR, olderInstallerAllowed: true });
+  const { rows } = parseTargetsText('10.9.0.1\tAZ\n10.9.0.2\tGM2\n', { username: 'root', password: 'pw', portalPort: '4000' });
+  const s = bulk.startBulkDeploy(rows, { deploy, concurrency: 1, saveTargets: false, registerCollector: false, allowOlderInstaller: true, by: 'bulk-tester', ip: '127.0.0.8' });
+  assert.equal(s.ok, true);
+  while (bulk.getRun(s.runId).status === 'running') await new Promise((r) => setTimeout(r, 5));
+  const v = bulk.getRun(s.runId);
+  assert.deepEqual(v.items.map((i) => [i.installerVersion, i.centralVersion, i.olderInstallerAllowed]), [[OLD, CUR, true], [OLD, CUR, true]]);
+  assert.equal('ip' in v, false, '요청 주소는 조회에 싣지 않는다');
+  const lines = listAudit({ q: '대량 배포 — 낮은 판', limit: 10 }).items.filter((e) => e.user === 'bulk-tester');
+  assert.deepEqual(lines.map((e) => e.target).sort(), ['10.9.0.1', '10.9.0.2']);
+  for (const e of lines) {
+    assert.match(e.detail, new RegExp(`${OLD.replace(/\./g, '\\.')} < 중앙 ${CUR.replace(/\./g, '\\.')}`));
+    assert.match(e.detail, /결과 실패/);
+    assert.equal(e.ip, '127.0.0.8');
+  }
+  // 낮은 판으로 진행하지 않은 행(같은 판 · 거절)은 행 감사를 남기지 않는다(시작 감사로 충분)
+  bulk._resetForTest();
+  const s2 = bulk.startBulkDeploy(rows, { deploy: async () => ({ ok: false, code: 'installer-older', reason: 'x' }), concurrency: 1, saveTargets: false, registerCollector: false, by: 'bulk-tester2' });
+  while (bulk.getRun(s2.runId).status === 'running') await new Promise((r) => setTimeout(r, 5));
+  assert.equal(listAudit({ q: '대량 배포 — 낮은 판', limit: 10 }).items.filter((e) => e.user === 'bulk-tester2').length, 0);
+  bulk._resetForTest();
 });
 
 test.after(() => { fs.rmSync(PKG, { recursive: true, force: true }); });

@@ -4,7 +4,7 @@ import { fetchJson, postJson, putJson, delJson, canCsv } from '../api.js';
 import { requireChanged } from './changeResult.js';   // 112회차: delJson 은 409 · 400 을 던지지 않고 본문을 준다 — 거절(등록부 읽기 오류 · 사용 중)을 삭제 성공으로 읽지 않는다
 import { droppedSecretNote } from './droppedSecretText.js';
 import { readFailText, installerState, deployTargetsUnreadableText } from './readFailText.js'; // v2.733(C5-02): 조회 실패를 '0개·패키지 없음' 으로 그리지 않는다
-import { installerVersionNote, installerVersionLabel, allowOlderVisible, ALLOW_OLDER_LABEL } from './installerVersionText.js'; // 보안 잔여 11-27 G4 후속: 중앙보다 낮은 판 설치 패키지 경고 · 허용
+import { installerVersionNote, installerVersionLabel, allowOlderVisible, ALLOW_OLDER_LABEL, deployFailResult } from './installerVersionText.js'; // 보안 잔여 11-27 G4 후속: 중앙보다 낮은 판 설치 패키지 경고 · 허용
 import { pkgFormFromResponse, pkgSavePayload, pkgPlaceholder, pkgFormUnread } from './pkgSettingsText.js';
 import { unreadMarkOf, saveLockedByUnread } from './settingsUnread.js';   // 128회차: 못 읽은 동안의 빈 폼(지정 없음)으로 저장하지 않는다(112회차 규약)
 import { SettingsUnreadBanner } from './SettingsUnreadBanner.jsx';
@@ -180,7 +180,8 @@ export default function AgentDeploy() {
   const deployTarget = async (t) => {
     if (!window.confirm(`${olderWarn}${t.host} 에 배포할까요?`)) return;
     setBusy(true); setResult(null);
-    const r = await postJson(`/admin/agent-deploy/targets/${t.id}/deploy`, { allowOlderInstaller: allowFlag }).catch((e) => ({ ok: false, reason: e.message }));
+    const r = await postJson(`/admin/agent-deploy/targets/${t.id}/deploy`, { allowOlderInstaller: allowFlag }).catch(deployFailResult);
+    setAllowOlder(false);   // 반증 3회차 nit(8): 허용은 그 배포 한 번에만 — 끝나면(성공 · 실패 모두) 다시 꺼진다
     setResult({ kind: 'deploy', ...r }); await loadTargets(); setBusy(false);
   };
   const checkStatus = async (t) => {
@@ -191,7 +192,8 @@ export default function AgentDeploy() {
   const deployAll = async () => {
     if (!window.confirm(`${olderWarn}저장된 활성 대상 전체에 배포할까요? (순차 진행)`)) return;
     setBusy(true); setResult(null);
-    const r = await postJson('/admin/agent-deploy/deploy-all', { allowOlderInstaller: allowFlag }).catch((e) => ({ ok: false, reason: e.message }));
+    const r = await postJson('/admin/agent-deploy/deploy-all', { allowOlderInstaller: allowFlag }).catch(deployFailResult);
+    setAllowOlder(false);
     setResult({ kind: 'deploy-all', ...r }); await loadTargets(); setBusy(false);
   };
 
@@ -206,7 +208,9 @@ export default function AgentDeploy() {
   const deploy = async () => {
     if (!window.confirm(`${olderWarn}${f.host} 에 수집 에이전트를 설치/재시작할까요? (root 권한 필요)`)) return;
     setBusy(true); setResult(null);
-    const r = await postJson('/admin/agent-deploy', { ...f, allowOlderInstaller: allowFlag }).catch((e) => ({ ok: false, reason: e.message }));
+    // 반증 3회차 must: 거절(400)의 본문(거절 코드 · 판 · 지정 경로 표지 · 실행 로그)을 살린다 — 예전 catch 는 사유만 남겨 허용 칸이 열리지 않았다.
+    const r = await postJson('/admin/agent-deploy', { ...f, allowOlderInstaller: allowFlag }).catch(deployFailResult);
+    setAllowOlder(false);
     setResult({ kind: 'deploy', ...r }); setBusy(false);
   };
 
@@ -222,7 +226,7 @@ export default function AgentDeploy() {
       <div className="flex gap wrap" style={{ marginTop: verNote ? 6 : 0, alignItems: 'center', flexWrap: 'wrap' }}>
         <button className="tab" style={{ padding: '2px 10px' }} onClick={() => setSubtab('packages')}>설치 패키지 받으러 가기</button>
         {allowOlderVisible(installer, result) && (
-          <label className="flex gap" style={{ alignItems: 'center', fontSize: 12, minWidth: 0 }} title="이번 배포에만 적용됩니다 — 서버가 결과와 감사 기록에 남깁니다.">
+          <label className="flex gap" style={{ alignItems: 'center', fontSize: 12, minWidth: 0 }} title="이번 배포 한 번에만 적용되고 배포가 끝나면 꺼집니다 — 낮은 판으로 진행하면 서버가 결과와 감사 기록에 판 둘을 남깁니다.">
             <input type="checkbox" checked={allowOlder} onChange={(e) => setAllowOlder(e.target.checked)} />{ALLOW_OLDER_LABEL}(판 낮춤)
           </label>
         )}

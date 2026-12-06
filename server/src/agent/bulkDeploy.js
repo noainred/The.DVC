@@ -18,6 +18,7 @@ import { reqTimeoutMs } from './envTimeout.js';
 import { deployAgent } from './deploy.js';
 import { saveTarget, findTargetByHost, recordResult } from './deployRegistry.js';
 import { autoRegisterCollector } from './autoRegister.js';
+import { logAudit } from '../audit.js';
 import { ipBlockReason } from '../collector/registry.js';
 import { poolRun as pool } from '../util/pool.js'; // v2.579(ARCH-01): 동시성 풀 단일 소스 — 손으로 쓴 사본 제거(첫 rejection 전파 = 예전과 같은 의미)
 
@@ -37,7 +38,7 @@ function viewItem(it) {
     line: it.line, host: it.host, port: it.port, username: it.username, agentName: it.agentName,
     collectorDatacenter: it.collectorDatacenter, portalPort: it.portalPort, auth: it.auth,
     status: it.status, reason: it.reason || '', code: it.code || '', active: it.active || '', installer: it.installer || '',
-    installerVersion: it.installerVersion || '', olderInstallerAllowed: it.olderInstallerAllowed === true,   // 보안 잔여 11-27 G4 후속(낮은 판 거절 · 허용 표지)
+    installerVersion: it.installerVersion || '', centralVersion: it.centralVersion || '', olderInstallerAllowed: it.olderInstallerAllowed === true,   // 보안 잔여 11-27 G4 후속(낮은 판 거절 · 허용 표지)
     glibc: it.glibc || '', ms: it.ms || 0, startedAt: it.startedAt || 0, finishedAt: it.finishedAt || 0,
     saved: it.saved || null, collector: it.collector || null, log: it.log || '',
   };
@@ -109,7 +110,7 @@ export function startBulkDeploy(rows, opts = {}) {
   if (list.length > 500) return { ok: false, reason: `한 번에 최대 500대까지입니다(${list.length}대 요청).` };
 
   const run = {
-    id: newId(), at: now(), status: 'running', by: String(opts.by || ''), cancelled: false,
+    id: newId(), at: now(), status: 'running', by: String(opts.by || ''), ip: String(opts.ip || ''), cancelled: false,   // ip 는 감사 줄에만(viewRun 은 싣지 않는다)
     aborts: new Set(),   // 전체 점검 15회차(A-1): 행마다 컨트롤러 하나(같은 host · 다른 포트 행이 서로 덮고 지우지 않게 — 예전 Map 키는 host)
     opts: {
       saveTargets: opts.saveTargets !== false,
@@ -155,7 +156,14 @@ export function startBulkDeploy(rows, opts = {}) {
           const r = await deploy({ ...item._row, signal: ac.signal },
             { installerPath: item._row.installerPath || run.opts.installerPath, port: item.portalPort, allowOlderInstaller: run.opts.allowOlderInstaller });
           item.active = r.active || ''; item.installer = r.installer || ''; item.glibc = r.glibc || '';
-          item.code = r.code || ''; item.installerVersion = r.installerVersion || ''; item.olderInstallerAllowed = r.olderInstallerAllowed === true;
+          item.code = r.code || ''; item.installerVersion = r.installerVersion || ''; item.centralVersion = r.centralVersion || ''; item.olderInstallerAllowed = r.olderInstallerAllowed === true;
+          // 반증 3회차 nit(8): 낮은 판으로 진행한 행은 행마다 감사 한 줄(판 둘 · 결과) — 시작 감사는 '허용을 요청했다' 만 남겨 어느 노드가 어떤 판으로 내려갔는지가 없었다.
+          //   드문 경우(허용을 켜고 낮은 판일 때)만 쓰므로 행마다 동기 append 여도 이벤트 루프 부담이 없다.
+          if (item.olderInstallerAllowed) {
+            const s = (v, n) => String(v ?? '').slice(0, n).replace(/[\r\n\t]/g, ' ');
+            logAudit({ user: run.by || 'unknown', action: '엣지 노드 대량 배포 — 낮은 판 설치 패키지 허용', target: s(item.host, 120),
+              detail: `${s(item.installerVersion, 20)} < 중앙 ${s(item.centralVersion, 20)} · 결과 ${r.ok ? '성공' : '실패'} · 실행 ${run.id}`, ip: run.ip });
+          }
           item.log = String(r.log || '').slice(-2000);
           if (r.ok) {
             item.status = 'ok';

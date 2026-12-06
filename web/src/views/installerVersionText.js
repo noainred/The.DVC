@@ -6,7 +6,7 @@
  *
  * 왜: 설치 패키지는 자동 업그레이드가 받아 두지 않는다(앱 번들만) — 예전에 받은 옛 설치 패키지로 엣지를 다시 깔면 옛 앱 + 그 판의 Node(보안 하한 미만)로
  *   내려간다. 서버는 중앙보다 낮은 판을 SSH 전에 거절하고(요청의 allowOlderInstaller 가 정확히 true 일 때만 통과), 화면은 그 전에 알리고 허용 칸을 둔다.
- * ⚠ 문구에 백틱 · 강조 기호 금지(화면 문구 규약) — 값 인용은 홑화살괄호. 허용 칸 이름은 서버 거절 사유가 가리키는 이름과 같아야 한다(시험이 대조).
+ * ⚠ 문구에 백틱 · 강조 기호 금지(화면 문구 규약) — 값 인용은 ‘ ’(작은 따옴표 꼴의 U+2018 · U+2019). 허용 칸 이름은 서버 거절 사유가 가리키는 이름과 같아야 한다(시험이 대조).
  */
 
 /** 허용 칸 이름 — 서버 거절 사유(agent/deploy.js installerOlderReason)가 이 이름을 가리킨다. */
@@ -52,6 +52,19 @@ export function installerVersionLabel(installer) {
   const c = str(installer.centralVersion);
   if (!v) return '';
   return ` · 판 ${v}${c ? ` · 중앙 ${c}` : ''}`;
+}
+
+/**
+ * 배포 요청(단건 · 저장된 대상 · 전체)이 실패 응답으로 끝났을 때의 화면 결과. api.js postJson 은 400 을 던지고(409 만 돌려준다) 응답 본문을
+ * HttpError.body 에 둔다 — 같은 관례: UserAdmin otpFail · bareosInstallText isSshAuthFail(e.body.code).
+ * 반증 3회차 must(재현): 예전 catch 는 e.message 만 남겨, 서버가 400 으로 돌려준 거절 코드(installer-older) · 판 · 지정 경로 표지가 사라졌고
+ *   허용 칸이 끝내 열리지 않았다(서버 사유는 그 칸을 켜라고 안내했다). 같은 이유로 실패한 배포의 실행 로그 · glibc 도 화면에 오지 않았다.
+ *   본문은 이 포탈 서버의 배포 응답이고 성공(200) 때와 같은 칸이라 그대로 펼친다. ok 는 늘 false, 사유는 본문 사유 > 오류 메시지.
+ */
+export function deployFailResult(e) {
+  const b = e && e.body && typeof e.body === 'object' && !Array.isArray(e.body) ? e.body : null;
+  const reason = (b && typeof b.reason === 'string' && b.reason) || (e && typeof e.message === 'string' && e.message) || '배포 요청이 실패했습니다.';
+  return { ...(b || {}), ok: false, reason };
 }
 
 /**

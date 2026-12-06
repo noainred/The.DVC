@@ -72,6 +72,20 @@ export function agentDeployAuditDetail({ target = {}, portalPort, result } = {})
     result?.ok ? '' : `사유 ${s(result?.reason, 160)}`,
   ].filter(Boolean).join(' · ');
 }
+/**
+ * 전체 배포의 감사 문구(순수 — 122회차의 한 줄을 그대로 만들고 판 정보를 더한다). 반증 3회차 nit(8): 허용을 요청했다는 표지만 남아
+ *   어느 대상이 어떤 판으로 내려갔는지가 없었다 — 낮은 판으로 진행한 대상(deployAgent olderInstallerAllowed)의 주소 · 판 둘을 앞 10개까지 싣는다.
+ */
+export function deployAllAuditDetail(results, allowOlderInstaller) {
+  const s = (v, n = 60) => String(v ?? '').slice(0, n).replace(/[\r\n\t]/g, ' ');
+  const list = Array.isArray(results) ? results : [];
+  const failed = list.filter((r) => !r.ok);
+  const older = list.filter((r) => r.olderInstallerAllowed === true);
+  return `대상 ${list.length} · 성공 ${list.length - failed.length} · 실패 ${failed.length}${failed.length ? `(${failed.slice(0, 10).map((r) => s(r.host)).join(', ')}${failed.length > 10 ? ' …' : ''})` : ''}`
+    + (allowOlderInstaller ? ' · 낮은 판 설치 패키지 허용' : '')
+    + (older.length ? ` — 낮은 판으로 진행 ${older.length}(${older.slice(0, 10).map((r) => `${s(r.host)} ${s(r.installerVersion, 20)} < 중앙 ${s(r.centralVersion, 20)}`).join(', ')}${older.length > 10 ? ' …' : ''})` : '');
+}
+
 /** 배포 결과를 감사에 남긴다 — 성공은 자동 감사 줄에 함께(두 줄을 만들지 않는다 — v2.913), 실패(4xx 라 자동 감사가 건너뛴다)는 따로 한 줄. */
 function auditAgentDeploy(req, res, target, portalPort, r) {
   const detail = agentDeployAuditDetail({ target, portalPort, result: r });
@@ -295,11 +309,16 @@ adminRouter.post('/agent-deploy/deploy-all', adminOnly, fleetOnly, async (req, r
     const raw = getTargetRaw(t.id);
     const r = await deployAgent(raw, { installerPath: raw.installerPath, port: raw.portalPort, allowOlderInstaller });
     recordResult(t.id, r);
-    results.push({ id: t.id, host: t.host, agentName: t.agentName, ok: r.ok, active: r.active, reason: r.reason, ...(r.code ? { code: r.code } : {}) });
+    // 반증 3회차 nit(8): 행마다 설치 패키지 · 판 둘 · 허용으로 지나간 표지 · 지정 경로 표지를 싣는다(단건 응답과 같은 칸 — 화면 · 감사가 같은 값을 본다).
+    const ver = {
+      ...(r.installer ? { installer: r.installer } : {}), ...(r.installerVersion ? { installerVersion: r.installerVersion } : {}),
+      ...(r.centralVersion ? { centralVersion: r.centralVersion } : {}), ...(r.olderInstallerAllowed === true ? { olderInstallerAllowed: true } : {}),
+      ...(r.installerExplicit === true ? { installerExplicit: true } : {}),
+    };
+    results.push({ id: t.id, host: t.host, agentName: t.agentName, ok: r.ok, active: r.active, reason: r.reason, ...(r.code ? { code: r.code } : {}), ...ver });
   }
-  // 122회차: 전체 배포는 언제나 200 이라 자동 감사 줄이 남는다 — 그 줄에 대상 수 · 실패한 주소(앞 10개)를 싣는다.
-  const failed = results.filter((r) => !r.ok);
-  if (res.locals) res.locals.auditDetail = `대상 ${results.length} · 성공 ${results.length - failed.length} · 실패 ${failed.length}${failed.length ? `(${failed.slice(0, 10).map((r) => String(r.host ?? '').slice(0, 60).replace(/[\r\n\t]/g, ' ')).join(', ')}${failed.length > 10 ? ' …' : ''})` : ''}${allowOlderInstaller ? ' · 낮은 판 설치 패키지 허용' : ''}`;
+  // 122회차: 전체 배포는 언제나 200 이라 자동 감사 줄이 남는다 — 그 줄에 대상 수 · 실패한 주소(앞 10개)를 싣는다(판 정보는 deployAllAuditDetail).
+  if (res.locals) res.locals.auditDetail = deployAllAuditDetail(results, allowOlderInstaller);
   res.json({ ok: true, deployed: results.filter((r) => r.ok).length, total: results.length, results });
 });
 
@@ -375,7 +394,7 @@ adminRouter.post('/agent-deploy/bulk/run', adminOnly, fleetOnly, ownerIfAutoCent
       registerCollector: req.body?.registerCollector !== false,
       portalPort: req.body?.portalPort, installerPath: req.body?.installerPath,
       allowOlderInstaller: req.body?.allowOlderInstaller === true,   // 보안 잔여 11-27 G4 후속(단건과 같은 표지 — 행마다 deployAgent 가 판단)
-      by: req.user?.username || '',
+      by: req.user?.username || '', ip: req.ip || '',   // 반증 3회차 nit(8): 낮은 판으로 진행한 행의 감사 줄(bulkDeploy)에 쓴다 — 조회 응답에는 싣지 않는다
     });
     logAudit({ user: req.user?.username, action: '엣지 노드 대량 배포 시작',
       detail: `${targets.length}대 · 저장=${req.body?.saveTargets !== false} 수집등록=${req.body?.registerCollector !== false}${req.body?.allowOlderInstaller === true ? ' 낮은판허용=true' : ''} 호스트=${targets.slice(0, 20).map((t) => t.host).join(',')}${targets.length > 20 ? ' …' : ''}`,
