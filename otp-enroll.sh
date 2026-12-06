@@ -224,7 +224,7 @@ vp_as_user() {
   elif [[ -n "$vpsp" ]]; then
     drop=("${envx[@]}" "$vpsp" --reuid="$(id -u "$u")" --regid="$(id -g "$u")" --init-groups --)
   else
-    echo "✖ runuser·setpriv 가 없어 '$u' 계정으로 권한을 내릴 수 없습니다 — root 로 앱 트리를 실행하지 않습니다." >&2
+    echo "✖ runuser·setpriv 가 없어(PATH 의 절대 경로 항목에서 찾지 못함 — 현재 폴더 · 상대 항목은 보지 않습니다) '$u' 계정으로 권한을 내릴 수 없습니다 — root 로 앱 트리를 실행하지 않습니다." >&2
     return 126
   fi
   if (( ! vptty )); then ( vp_drop_exec "${drop[@]}" "$@" ); return; fi

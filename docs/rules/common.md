@@ -510,4 +510,6 @@
     소켓(libuv socketpair)이라 bash 가 '원격 셸 데몬이 띄움' 으로 판정해 `-c` 실행에서도 시스템 bashrc 를 읽는다. 이 컨테이너는 `/etc/bash.bashrc` 첫머리(비대화형 return 보다 위)의
     nix 프로필이 PATH 를 `export` 해, 환경에 PATH 없이 띄운 셸이 `PATH="$1"` 을 내보내지 않는 CI 러너와 다르게 통과했다(러너 쪽 bashrc 내용은 확인하지 않았다 — 결과로 추정).
     환경을 비우는 셸 시험은 `--norc` + 표준 입력 `'ignore'` 로 띄우고, 그 조건(내보냄 여부)을 시험 안에서 셸 내장 명령으로 직접 확인한다(`secResidual1127G2Sudo` G2c `exported=0`).
-    제품 쪽 교훈: 셸에서 `type -P` 로 확인한 도구를 다른 프로세스(`/usr/bin/env` · `setsid`)가 이름으로 다시 찾게 하지 말고 **확인한 절대 경로를 넘긴다**(`vp_as_user` — 세 사본).
+    제품 쪽 교훈: 셸에서 확인한 도구를 다른 프로세스(`/usr/bin/env` · `timeout` · `setsid`)가 이름으로 다시 찾게 하지 말고 **확인한 절대 경로를 넘긴다**. 그리고 그 확인에
+    `type -P` · `command -v` 를 쓰지 않는다 — 빈 · 해제 PATH 와 POSIX 모드(`POSIXLY_CORRECT` · sh 이름)에서 현재 폴더의 파일을 '절대 경로' 로 돌려준다(반증 11j P1 · 11k Q1 — 재현).
+    권한 도구는 `vp_abs_tool`(PATH 의 절대 항목만 훑는 판정 하나 — `packaging/offline/release-verify-lib.sh` · 래퍼 사본 둘)로 찾는다. 셸 시험은 `--posix` · `POSIXLY_CORRECT` · sh 이름도 돌린다.
