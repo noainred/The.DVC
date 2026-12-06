@@ -33,7 +33,9 @@ describe('releaseUnreadText (반증 11e N4)', () => {
       const t = releaseUnreadText(u);
       expect(t).toContain('목록에서 빠졌습니다'); expect(t).toContain('관리자에게 알려'); expect(t).not.toMatch(/권한|디스크|거절/);
     }
-    expect(releaseUnreadText({ builtin: 'EIO' }, { admin: true })).toContain('디스크');
+    expect(releaseUnreadText({ builtin: 'EIO' }, { admin: true })).toContain('디스크를 확인하십시오');
+    expect(releaseUnreadText({ user: 'EACCES', builtin: 'EIO' }, { admin: true })).not.toMatch(/디스크을|을 확인/);   // Chromium 21: 조사 '디스크을'
+    expect(releaseUnreadText({ user: 'EACCES' }, { admin: true })).toContain('파일 권한 · 소유자 · 디스크를 확인하십시오.');
     const src = fs.readFileSync(new URL('./ReleaseNotes.jsx', import.meta.url), 'utf8');
     expect(src.split('releaseUnreadText(data.unread, { admin: isAdmin })').length - 1).toBe(2);
   });
@@ -50,5 +52,6 @@ describe('ReleaseNotes 목록 줄바꿈(Chromium 20 — 공백 없는 긴 덩어
     expect(src).toMatch(/maxHeight: '56vh', overflow: 'auto', wordBreak: 'keep-all', overflowWrap: 'anywhere'/);
     expect(src).toMatch(/<div style=\{\{ minWidth: 0 \}\}>/);
     expect(src).toMatch(/fontSize: 12, flex: 'none', whiteSpace: 'nowrap'/);
+    expect(src).toMatch(/data-testid="release-unread" style=\{\{ marginBottom: 10, wordBreak: 'keep-all', overflowWrap: 'anywhere' \}\}/);   // Chromium 21: 안내 줄 낱말 중간 줄바꿈
   });
 });
