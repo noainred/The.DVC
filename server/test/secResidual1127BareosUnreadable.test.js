@@ -307,6 +307,13 @@ test('6회차 S6-1 구조 — Bareos 설정을 읽는 파일 전수: 관문 라�
     starts.forEach(([n, at], i) => { const seg = src0.slice(at, i + 1 < starts.length ? starts[i + 1][1] : src0.length); if (/\b(loadSettings|effectiveSettings)\(\)/.test(seg)) loaderNames.add(n); });
   }
   for (const n of ['directorById', 'siteFor', 'publicSettings', 'jobDirectorId', 'isDemoActive', 'anyDirectorConfigured']) assert.ok(loaderNames.has(n), `시험 전제: 암묵 로더 ${n} 를 알아본다(${[...loaderNames].join(',')})`);
+  // 화면 반증 11b(구조 — 회복 세대): settingsRev() 는 읽기 오류 뒤 회복의 세대 올림을 열쇠에 싣으려고 적재를 먼저 하지만 **세대 숫자만** 돌려준다 —
+  //   설정 내용(빈 설정)을 내보내지 않으므로 '빈 설정을 없음으로 읽는 소비처' 가 될 수 없다. 그 모양(숫자만)일 때만 로더에서 뺀다(내용을 돌려주게 바뀌면 다시 로더).
+  {
+    const st = stripComments(fs.readFileSync(path.join(SRC, 'bareos', 'settings.js'), 'utf8'));
+    assert.match(st, /export const settingsRev = \(\) => \{ loadSettings\(\); return _rev; \};/, 'settingsRev 는 적재 뒤 세대 숫자만 돌려준다');
+    loaderNames.delete('settingsRev');
+  }
   const LOADERS = { test: (x) => loaderNames.has(x) };
   const UNREAD = /\b(settingsLoadError|settingsUnreadableError|isSettingsUnreadable|readableSettings)\b/;
   // 검토한 예외 — 파일마다 왜 빈 설정을 '없음' 으로 내보내지 않는지(판독 근거 · 반증 6회차 9번)
