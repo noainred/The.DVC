@@ -49,7 +49,9 @@ test('① 엔진 — 쓰기 잠금 중 journal_mode=WAL 은 busy_timeout 을 거
   const b = new globalThis.__sqlite.DatabaseSync(f); b.exec('PRAGMA busy_timeout=3000');
   const t0 = performance.now();
   assert.throws(() => b.exec('PRAGMA journal_mode=WAL'), (e) => isSqliteLockError(e));
-  assert.ok(performance.now() - t0 < 200, `busy_timeout(3초)을 기다리지 않았다 — ${Math.round(performance.now() - t0)}ms`);
+  // 던졌다는 것 자체가 '기다리지 않음' 의 증거다(기다렸다면 400ms 뒤 잠금이 풀려 WAL 전환이 성공한다). 시간 상한은 busy_timeout(3초)과 확실히 갈리는 값만 —
+  //   200ms 이하 절대 상한은 CPU 에 따라 깨진다(TESTDOC2613-02 · v2.603·v2.611 규약 — 3.81 첫 CI 가 이 규약 검사에 걸렸다).
+  assert.ok(performance.now() - t0 < 2_000, `busy_timeout(3초)을 기다리지 않았다 — ${Math.round(performance.now() - t0)}ms`);
   b.close(); await h.done();
 });
 
