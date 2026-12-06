@@ -84,6 +84,10 @@ export const READ_DENY = [
   '/api/tools/backup-run/settings',
   // v3.79(점검 A4-01): 보안 자료 꾸러미 — 상태에 사내 미러 주소 · 가져오기 · 되돌린 관리자 계정명 · 신뢰 키 ID 가 실린다(라우트 detailOnly 와 두 겹)
   '/api/admin/secfeed',
+  // 반증 5회차 M-3(재현): CVP 흐름 받기 '설정' 탭(main v3.62 — adminOnly) — 사람이 더한 송신원 대역 · 담당 엣지 · 받을 주소(bind).
+  //   operator 판본이 없는 설정 화면 API 접두(demo.md 규칙 · v2.743 '/api/tools/cvp/servers' 선례). 같은 도구의 조회(흐름 · 상태)는 막지 않고
+  //   라우트가 주소를 가린다(isAdminReq). 라우트 안 판본도 같은 판정으로 가린다(routes/api/cvpFlow.js — 두 겹).
+  '/api/tools/cvp/flow/settings',
 ];
 
 /** v2.720(감사 R1-03·R1-06): 데모 계정이 사람이 등록한(비-mock) 장비를 수집하려 할 때 라우트·폴러가 함께 쓰는 문구. */
