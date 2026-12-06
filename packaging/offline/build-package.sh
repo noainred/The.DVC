@@ -128,12 +128,12 @@ cp "$REPO_ROOT/package.json" "$APP/"
 cp "$REPO_ROOT/otp-enroll.sh" "$APP/otp-enroll.sh" && chmod 0755 "$APP/otp-enroll.sh"
 # 계정 관리 콘솔 메뉴 래퍼(v2.723): install.sh 가 이 파일이 있을 때만 /usr/local/bin/vmware-portal-users 를 건다.
 cp "$REPO_ROOT/user-admin.sh" "$APP/user-admin.sh" && chmod 0755 "$APP/user-admin.sh"
-# 받는 곳 키 가져오기 래퍼(v3.81.0 묶음 C ⑨): install.sh 가 이 파일이 있을 때만 /usr/local/bin/vmware-portal-keys 를 건다(root 소유 사본 경유).
+# 받는 곳 키 가져오기 래퍼(v3.82.0 묶음 C ⑨): install.sh 가 이 파일이 있을 때만 /usr/local/bin/vmware-portal-keys 를 건다(root 소유 사본 경유).
 cp "$REPO_ROOT/ssh-key-import.sh" "$APP/ssh-key-import.sh" && chmod 0755 "$APP/ssh-key-import.sh"
 # 릴리스 서명 확인 래퍼(v2.730 검토 S-10): 설치본이 다음 패키지를 확인하는 신뢰 기준이 된다(install.sh 가 vmware-portal-verify 를 건다).
 #   ⚠ 서명 **개인키**·서명 스크립트(scripts/)는 패키지에 넣지 않는다 — 공개키 목록(server/src/upgrade/release-signing-keys.json)만 들어간다.
 cp "$SCRIPT_DIR/release-verify.sh" "$APP/release-verify.sh" && chmod 0755 "$APP/release-verify.sh"
-# 서버 집중 모니터링 실서버 확인 도구(v3.81.0 묶음 C ①②③ — 읽기 전용 · 대상 RHEL 서버에 올려 돌린다 · 설치본은 이 파일을 실행하지 않는다)
+# 서버 집중 모니터링 실서버 확인 도구(v3.82.0 묶음 C ①②③ — 읽기 전용 · 대상 RHEL 서버에 올려 돌린다 · 설치본은 이 파일을 실행하지 않는다)
 mkdir -p "$APP/tools" && cp "$REPO_ROOT/packaging/tools/focusmon-rhel-check.sh" "$APP/tools/focusmon-rhel-check.sh" && chmod 0755 "$APP/tools/focusmon-rhel-check.sh"
 cp -r "$REPO_ROOT/web/dist" "$APP/web/dist"
 # 서비스 바로가기 허브(별도 페이지·별도 프로세스, Python 표준 라이브러리 전용).

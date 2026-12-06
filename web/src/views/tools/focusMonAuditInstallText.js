@@ -247,15 +247,16 @@ export function installAtText(s) {
   // 7차 new7-2: '다시 봄' 은 이번 다시 설치가 닿는 표지 곳(reach)만 — 나머지는 다음 차례로 말한다(reach null = 옛 응답: 예전 글)
   //   9차 new9-2: 다음 차례인 곳과 까닭은 서버 keptWait(s.wait — installRowState 가 한 번 거름) 그대로 — 화면이 까닭을 짐작하지 않는다.
   //   10차 new10-1: 몇 번째 다시 설치가 볼지는 단정하지 않는다(표지 없는 옛 위치가 상한보다 많으면 한 번으로 다 정리하지 못한다)
+  //   11차 new11-1: 표지 곳이 상한보다 많으면 옛 위치를 다 정리한 다음 다시 설치도 일부만 본다 — '그 뒤부터 차례대로'
   const reach = Array.isArray(s.reach) ? s.reach : null;
   const near = reach ? rest.filter((k) => reach.includes(k.dir)) : rest;
   const ws = Array.isArray(s.wait) ? s.wait : [];
   const why = waitWhyText(ws);
   const turn = ws.length && near.length ? ` — 이번에는 ${near.map((k) => dirLabel(k.dir)).join(' · ')} · 나머지는 뒤 차례(${why})` : '';
-  const after = ws.every((w) => w.why === 'old-first') ? '표지 없는 옛 위치를 다 정리한 뒤의 다시 설치가' : '차례가 오면 다시 설치가';
+  const after = ws.every((w) => w.why === 'old-first') ? '표지 없는 옛 위치를 다 정리한 뒤부터 차례대로 다시 봅니다' : '차례가 오면 다시 설치가 다시 봅니다';
   const how = s.recheck ? `정리한 뒤 ‘남김 곳 다시 보기’ 를 누르면 다시 보고, 남긴 것이 없으면 표지를 지웁니다${turn}`
     : s.cleans && near.length ? `다음 다시 설치가 다시 보고, 남긴 것이 없으면 표지를 지웁니다${turn}`
-      : s.cleans && ws.length ? `다음 다시 설치는 이 표지 곳들을 다시 보지 않습니다(${why}) — ${after} 다시 봅니다` : '';
+      : s.cleans && ws.length ? `다음 다시 설치는 이 표지 곳들을 다시 보지 않습니다(${why}) — ${after}` : '';
   const allMaybe = rest.length > 0 && rest.every((k) => k.kept === 'maybe');   // 모두 '남겼을 수 있음' 이면 단정하지 않는 머리말
   const others = rest.length ? `옛 위치 정리 때 포탈 판과 다른 파일을 ${allMaybe ? `남겼을 수 있는 곳: ${rest.map((k) => dirLabel(k.dir)).join(' · ')} — 남겼으면 손으로 정리` : `남긴 곳: ${rest.map(keptLabel).join(' · ')} — 손으로 정리`}${how ? ` · ${how}` : ''}` : '';
   const extra = [here, others].filter(Boolean);
@@ -285,7 +286,7 @@ export function skipReason(r, cred, dir, pick) {
   return null;
 }
 
-/* ── 제거(v3.81.0 묶음 C ⑨ — 사용자 "모두 넣어서 구현해줘" · '기존 화면 틀로 바로 구현') ─────────────────────────────── */
+/* ── 제거(v3.82.0 묶음 C ⑨ — 사용자 "모두 넣어서 구현해줘" · '기존 화면 틀로 바로 구현') ─────────────────────────────── */
 /** 제거 결과 까닭(서버 uninstall.UNINSTALL_CODES 와 1:1 — 시험 대조). */
 export const UNINSTALL_CODE_TEXT = Object.freeze({
   ok: '지움 — 설치 안 됨 확인',
@@ -325,7 +326,7 @@ export const UNINSTALL_ROLE_TEXT = Object.freeze({ sudoers: 'sudoers 한 줄', w
 /** 남긴 까닭(서버 UNINSTALL_KEEPS). */
 export const UNINSTALL_KEEP_TEXT = Object.freeze({ changed: '포탈이 놓은 것과 달라(손댐) 둠', link: '심링크라 둠', notfile: '일반 파일이 아니라 둠', rmfail: '지우지 못함' });
 /** 지정 디렉터리를 둔 까닭(서버 UNINSTALL_KEEPDIR — 시험 대조). */
-export const UNINSTALL_KEEPDIR_TEXT = Object.freeze({ nomark: '설치가 만든 폴더가 아니라(미리 있던 폴더 · v3.81.0 전 설치) 둠', notempty: '다른 파일이 있어 둠', link: '심링크라 둠' });
+export const UNINSTALL_KEEPDIR_TEXT = Object.freeze({ nomark: '설치가 만든 폴더가 아니라(미리 있던 폴더 · v3.82.0 전 설치) 둠', notempty: '다른 파일이 있어 둠', link: '심링크라 둠' });
 export function uninstallResultText(lu) {
   if (!lu) return null;
   const base = UNINSTALL_CODE_TEXT[lu.code] || lu.code;

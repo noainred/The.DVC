@@ -1,5 +1,5 @@
 /**
- * focusMonUninstall3590.test.js — 디스크 점검 **자동 제거**(v3.81.0 묶음 C ⑨ · 사용자 "모두 넣어서 구현해줘" · 11-20 남은 일 '디스크 점검 제거 단추' · '기존 화면 틀로 바로 구현').
+ * focusMonUninstall3590.test.js — 디스크 점검 **자동 제거**(v3.82.0 묶음 C ⑨ · 사용자 "모두 넣어서 구현해줘" · 11-20 남은 일 '디스크 점검 제거 단추' · '기존 화면 틀로 바로 구현').
  *  ① 제거 파일 — 문법(sh · dash · bash) · 인자 없음 · root 아님 · 스스로 시한 · 디렉터리는 검사를 지난 것만 · 판본 sha 고정
  *  ② 지우는 함수를 **실제로 돌려서**(임시 파일 — 실제 /etc 를 건드리지 않는다) — 포탈 판본 · 포탈이 쓴 꼴만 지우고 손댄 것 · 심링크 · 다른 종류는 둔다 ·
  *     설치 파일이 쓰는 sudoers 꼴을 그대로 알아본다(설치 파일의 printf 줄을 돌려 만든 파일)
@@ -581,7 +581,7 @@ test('⑥-6 반증 3차 — 설치 결과 check(준비 줄 없음)도 설치한 
 });
 
 const r3li = (at, o = {}) => ({ at, by: 'own', ok: true, code: 'ok', dir: R3A, ...o });
-/** 옛 상태 파일 — places 칸이 없다(v3.80.x 까지 — 이 칸은 v3.81.0 부터). 통합 반증 3차: 새 판본 표지는 places(00006 ~ 00009 — 손으로 고친 값 검사). */
+/** 옛 상태 파일 — places 칸이 없다(v3.80.x 까지 — 이 칸은 v3.82.0 부터). 통합 반증 3차: 새 판본 표지는 places(00006 ~ 00009 — 손으로 고친 값 검사). */
 const R3_OLD_READY = {
   'fm-old00001': { at: 50, state: 'ready', dir: R3A },
   'fm-old00002': { at: 50, state: 'notinstalled', dir: null, lastInstall: r3li(30) },
@@ -1549,7 +1549,16 @@ test('⑨-2f 통합 반증 6차 — 남김 표지의 두 역할을 가름(정리
   const y3 = { dir: '/opt/dvc/x0', state: 'version', places: [{ dir: '/opt/dvc/x0', how: 'seen', from: 'ready', at: 90 }, ...['/opt/dvc/d1', '/opt/dvc/d2', '/opt/dvc/d3'].map((d, i) => ({ dir: d, how: 'cut', at: 80 - i })), { dir: R3C, how: 'files', at: 50, kept: true, keptAt: 5 }] };
   assert.deepEqual(PL.cleanPlanOf(y3, R3B), { old: ['/opt/dvc/x0', '/opt/dvc/d1', '/opt/dvc/d2'], dirs: ['/opt/dvc/x0', '/opt/dvc/d1', '/opt/dvc/d2'], wait: [{ dir: R3C, why: 'old-first' }] });
   const y3t = W.installAtText(W.installRowState(rowP(y3, R3B, { state: 'version' }), okc, R3B)).title;
-  assert.ok(y3t.includes('다시 보지 않습니다(표지 없는 옛 위치를 먼저 정리) — 표지 없는 옛 위치를 다 정리한 뒤의 다시 설치가 다시 봅니다') && !y3t.includes('그 뒤의 다시 설치'), y3t);
+  assert.ok(y3t.includes('다시 보지 않습니다(표지 없는 옛 위치를 먼저 정리) — 표지 없는 옛 위치를 다 정리한 뒤부터 차례대로 다시 봅니다') && !y3t.includes('그 뒤의 다시 설치'), y3t);
+  // 11차 new11-1(서버 계획 → 위치 글): 표지 곳이 상한보다 많으면 표지 없는 옛 위치를 다 정리한 다음 다시 설치도 셋만 본다 — '다음 한 번' 을 단정하지 않는다
+  //   (수정 전: '표지 없는 옛 위치를 다 정리한 뒤의 다시 설치가 다시 봅니다' — 넷째 표지 곳은 그 다시 설치에서도 기다린다)
+  const z1k = ['/opt/dvc/c1', '/opt/dvc/c2', '/opt/dvc/c3', '/opt/dvc/c4'].map((d, i) => ({ dir: d, how: 'files', at: 50 - i, kept: true, keptAt: 10 + i }));
+  const z1 = { dir: '/opt/dvc/x0', state: 'version', places: [{ dir: '/opt/dvc/x0', how: 'seen', from: 'ready', at: 90 }, ...z1k] };
+  assert.deepEqual(PL.cleanPlanOf(z1, R3B).wait.map((w) => w.why), ['old-first', 'old-first', 'old-first', 'old-first']);
+  const z1t = W.installAtText(W.installRowState(rowP(z1, R3B, { state: 'version' }), okc, R3B)).title;
+  assert.ok(z1t.includes('(표지 없는 옛 위치를 먼저 정리) — 표지 없는 옛 위치를 다 정리한 뒤부터 차례대로 다시 봅니다') && !z1t.includes('뒤의 다시 설치가'), z1t);
+  const z1n = PL.cleanPlanOf({ dir: R3B, state: 'ready', places: [{ dir: R3B, how: 'seen', from: 'install', at: 95 }, ...z1k] }, R3B);   // 옛 위치를 정리한 다음(설치가 R3B 로 옮김)
+  assert.deepEqual([z1n.dirs, z1n.wait], [['/opt/dvc/c1', '/opt/dvc/c2', '/opt/dvc/c3'], [{ dir: '/opt/dvc/c4', why: 'cap' }]], '그 다음 다시 설치도 넷째는 기다린다 — 그래서 차례대로');
   // 10차 suspect10-1: 6줄 상한은 표지 곳의 근거를 'files' 아래로 보지 않는다 — 근거가 약한 표지 곳(maybe + cut)이 밀려나 남긴 파일을 잊었다
   const full = () => ({ places: [{ dir: R3B, how: 'seen', from: 'install', at: 90 }, { dir: R3C, how: 'cut', at: 80, kept: 'maybe', keptAt: 5 }, { dir: '/opt/dvc/e5', how: 'dir', at: 70 },
     { dir: '/opt/dvc/f6', how: 'dir', at: 60 }, { dir: R3A, how: 'files', at: 50, kept: true, keptAt: 6 }, { dir: '/opt/dvc/h8', how: 'dir', at: 40 }] });

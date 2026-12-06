@@ -40,7 +40,7 @@ export const PREP_STEPS = Object.freeze(['cred', 'connect', 'priv', 'sshd', 'acc
 /** 디스크 점검을 함께 하지 않은 까닭. */
 export const AUDIT_SKIPS = Object.freeze(['off', 'login', 'cred', 'key']);
 export const PREP_FILE_RE = /^\.dvc-fm-prep\.[0-9a-f]{16}\.sh$/;
-/** v3.81.0 ⑨: 포탈이 만든 수집 계정의 표지(GECOS 칸) — 되돌리기(unprep)는 이 표지가 있는 계정만 지운다. 글자는 셸 · passwd 칸에 안전한 것만. */
+/** v3.82.0 ⑨: 포탈이 만든 수집 계정의 표지(GECOS 칸) — 되돌리기(unprep)는 이 표지가 있는 계정만 지운다. 글자는 셸 · passwd 칸에 안전한 것만. */
 export const ACCT_MARK = 'dvc-focusmon';
 /** 넣을 공개키(이 노드의 집중 모니터링 키) — 종류 · 블롭 · 주석 글자만. */
 export const PUBKEY_RE = /^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(?:256|384|521)) ([A-Za-z0-9+/]{40,}={0,3})(?: ([A-Za-z0-9@._:+-]{1,100}))?$/;
@@ -168,7 +168,7 @@ if E=$(getent passwd "$A"); then
   echo '##DP exists'
 else
   S=/bin/bash; [ -x "$S" ] || S=/bin/sh
-  # v3.81.0 ⑨: 포탈이 만든 계정 표지(GECOS) — '되돌리기' 는 이 표지가 있는 계정만 지운다(사람이 만든 계정을 지우지 않게)
+  # v3.82.0 ⑨: 포탈이 만든 계정 표지(GECOS) — '되돌리기' 는 이 표지가 있는 계정만 지운다(사람이 만든 계정을 지우지 않게)
   if ! useradd -m -c '${ACCT_MARK}' -s "$S" "$A" >/dev/null 2>&1; then
     getent passwd "$A" >/dev/null 2>&1 && echo '##DP partial'
     ${fail('acct-create', 66)}

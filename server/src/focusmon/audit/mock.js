@@ -24,7 +24,7 @@ function readyLines(name, dir = '', installed = null) {
   const st = STATE[name] || 'clean'; const hw = hwOf(name);
   const P = pathsFor(dir) || pathsFor('');
   const pSha = st === 'version' ? 'a'.repeat(64) : programSha(); const wSha = wrapperSha(P.dir);
-  const inst = installed === false ? false : st !== 'nopy';   // v3.81.0: 제거 뒤 확인(데모) — 설치되지 않은 줄
+  const inst = installed === false ? false : st !== 'nopy';   // v3.82.0: 제거 뒤 확인(데모) — 설치되지 않은 줄
   return [
     '##DR 1', st === 'nopy' ? '##DR py -' : '##DR py 3.6.8',
     inst ? `##DR file ${P.program} ${pSha} 0:0:644` : `##DR file ${P.program} - -`,

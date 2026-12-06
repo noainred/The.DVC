@@ -23,7 +23,7 @@ import { ipBlockReason } from '../util/ssrfBlock.js';
 import { parseCsvRows, unguardCell } from '../util/csv.js';
 import { normProcEvery } from './script.js';
 import { resolvePickedDc, matchDatacenterId } from '../collector/datacenterMatch.js'; // v3.11.0 법인(DataCenter) 고르기 규칙 하나(순수)
-import { normAcl, WRITERS_MAX, USERNAME_RE } from './groupAcl.js'; // v3.81.0 그룹별 쓰기 권한(판정 코어 하나)
+import { normAcl, WRITERS_MAX, USERNAME_RE } from './groupAcl.js'; // v3.82.0 그룹별 쓰기 권한(판정 코어 하나)
 
 const FILE = () => path.join(config.configDir, 'focusmon-targets.json');
 export const MAX_TARGETS = 500;
@@ -85,7 +85,7 @@ const parseDb = (text) => {
   //   예전엔 'WEB' 서버가 목록 밖 그룹으로 남아 'Web' 의 쓰기 제한을 피했고 소유자도 'WEB' 을 제한할 수 없었다(다음 저장 때 파일도 맞춰진다).
   const canon = new Map(groups.map((g) => [g.toLowerCase(), g]));
   for (const t of list) if (t.group && canon.has(t.group.toLowerCase())) t.group = canon.get(t.group.toLowerCase());
-  return { targets: list, settings: normSettings(j?.settings), groups, acl: normAcl(j?.acl, groups) };   // v3.81.0 묶음 C ⑨ 그룹별 쓰기 권한
+  return { targets: list, settings: normSettings(j?.settings), groups, acl: normAcl(j?.acl, groups) };   // v3.82.0 묶음 C ⑨ 그룹별 쓰기 권한
 };
 function load() {
   if (cache && !loadErr.readPending()) return cache;
@@ -207,7 +207,7 @@ export function renameGroup(from, to, { gate = null } = {}) {
   if ((cur.groups || []).some((x) => x !== old && x.toLowerCase() === g.toLowerCase())) return { ok: false, code: 'duplicate', reason: '같은 이름의 그룹이 이미 있습니다 — 서버를 그 그룹으로 옮기려면 ‘옮기기’ 를 쓰세요.' };
   let moved = 0;
   const targets = cur.targets.map((t) => { if (t.group !== old) return t; moved += 1; return { ...t, group: g }; });
-  // v3.81.0 그룹별 쓰기 권한은 이름을 따라간다(같은 쓰기 — 이름만 바꿔 제한을 푸는 길이 없게)
+  // v3.82.0 그룹별 쓰기 권한은 이름을 따라간다(같은 쓰기 — 이름만 바꿔 제한을 푸는 길이 없게)
   const acl = Object.assign(Object.create(null), cur.acl || {}); if (Object.hasOwn(acl, old)) { acl[g] = acl[old]; delete acl[old]; }
   persist({ ...cur, targets, groups: (cur.groups || []).map((x) => (x === old ? g : x)), acl });
   return { ok: true, group: g, moved };
@@ -227,12 +227,12 @@ export function deleteGroup(name, { gate = null } = {}) {
 }
 /** 서버 옮기기 — ids(등록부에 있는 것만)를 group 으로('' = 그룹 없음). 그룹은 있어야 한다(새 그룹은 먼저 만든다). 접속처는 바뀌지 않는다. */
 /**
- * v3.81.0 그룹별 쓰기 권한 — 쓰기 함수들은 `gate({ changes:[{before, after}], removeGroup?, rename? })` 를 받아 **실제로 바뀌는 대상을 정한 뒤 · 쓰기 전에** 묻는다
+ * v3.82.0 그룹별 쓰기 권한 — 쓰기 함수들은 `gate({ changes:[{before, after}], removeGroup?, rename? })` 를 받아 **실제로 바뀌는 대상을 정한 뒤 · 쓰기 전에** 묻는다
  * (라우트가 고르는 규칙을 두 벌 두지 않게 — 노드 옮기기 · CSV 의 대상 고르기는 여기에만 있다). 막으면 그 사유를 그대로 돌려준다(아무것도 쓰지 않음).
  */
 const gated = (gate, q) => (typeof gate === 'function' ? gate(q) || null : null);
 // 반증 2차 다시 설계: 등록부는 **무엇이 바뀌는지(전 → 후)** 만 넘긴다 — 같은 서버(별칭) 판정 · 빼는 쓰기 판정은 문(gate — 라우트의 같은 서버 색인)이 한다.
-/** v3.81.0 그룹별 쓰기 권한(사본) — { 그룹 이름: [계정] }. 판정은 groupAcl.js. */
+/** v3.82.0 그룹별 쓰기 권한(사본) — { 그룹 이름: [계정] }. 판정은 groupAcl.js. */
 export function groupAcl() { return Object.assign(Object.create(null), load().acl || {}); }
 /** 그룹의 쓰는 계정 목록 바꾸기([] = 제한 없음). 계정 존재 · 역할 확인은 라우트가(계정 저장소). */
 export function setGroupWriters(name, writers = []) {
@@ -458,7 +458,7 @@ export function applyCsv(text, { agents = [], by = '', mode = 'valid', update = 
   if (plan.overCap) return { ok: false, code: 'too-many', reason: `등록은 ${MAX_TARGETS}대까지입니다(지금 ${plan.registered}대 + 새로 ${plan.counts.add}대).`, counts: plan.counts };
   if (plan.groupsOver) return { ok: false, code: 'too-many-groups', reason: `그룹은 ${MAX_GROUPS}개까지입니다(새 그룹 ${plan.newGroups.length}개).`, counts: plan.counts };
   const cur = load();
-  // v3.81.0 그룹별 쓰기 권한 — 넣거나 바꿀 줄 하나라도 막히면 아무것도 넣지 않는다(어느 그룹 때문인지 함께).
+  // v3.82.0 그룹별 쓰기 권한 — 넣거나 바꿀 줄 하나라도 막히면 아무것도 넣지 않는다(어느 그룹 때문인지 함께).
   //   반증 3차 acl3-3: 줄마다 같은 문을 부른다 — 문의 주소 표는 처음 물을 때 한 번만 만든다(줄 수와 무관 · 줄마다 O(1) 찾기 — 줄 번호 대응은 그대로).
   if (typeof gate === 'function') {
     const byId = new Map(cur.targets.map((t) => [t.id, t]));

@@ -281,7 +281,7 @@ describe('통합 반증 6차 — 남김 표지: 다시 보기 단추 · 남겼�
     const m = installRowState(mixed, ok, B);
     expect([m.moves, m.recheck, m.cleans, m.reach, m.act, m.wait]).toEqual([true, false, true, [], '옛 위치 정리(다시 설치)', [{ dir: A, why: 'old-first' }]]);
     const mt = installAtText(m).title;
-    expect(mt).toContain('다음 다시 설치는 이 표지 곳들을 다시 보지 않습니다(표지 없는 옛 위치를 먼저 정리) — 표지 없는 옛 위치를 다 정리한 뒤의 다시 설치가 다시 봅니다');   // 10차 new10-1: 몇 번째인지 단정하지 않는다
+    expect(mt).toContain('다음 다시 설치는 이 표지 곳들을 다시 보지 않습니다(표지 없는 옛 위치를 먼저 정리) — 표지 없는 옛 위치를 다 정리한 뒤부터 차례대로 다시 봅니다');   // 10차 new10-1: 몇 번째인지 단정하지 않는다
     expect(mt).not.toContain('다음 다시 설치가 다시 보고');
     expect(movesText(mixed)).toBe('옛 위치 /opt/dvc/d 의 파일은 포탈 판본과 같을 때만 지웁니다 — 남김 표지 곳 /opt/dvc/a 는 이번에 다시 보지 않습니다(표지 없는 옛 위치를 먼저 정리)');
     // 다 닿으면 차례 글 없음 · 옛 응답(cleanDirs 없음)은 예전 글 · 설치된 곳 자체의 표지는 '이번에 보지 않음' 으로 세지 않는다
@@ -324,6 +324,9 @@ describe('통합 반증 6차 — 남김 표지: 다시 보기 단추 · 남겼�
     // 10차 변이 T2: 상한 까닭만 기다리는데 이번 정리에 표지 곳이 없는 어긋난 응답(서버 계획으로는 닿지 않음) — 몇 번째 다시 설치인지 단정하지 않는 '차례가 오면' 글
     const capOnly = ready({ oldDirs: [D], cleanDirs: [D], keptWait: [{ dir: A, why: 'cap' }], keptDirs: [{ dir: A, kept: true }] });
     expect(installAtText(installRowState(capOnly, ok, B)).title).toContain('다음 다시 설치는 이 표지 곳들을 다시 보지 않습니다(한 번에 정리하는 곳 수를 넘음 — 가장 오래 다시 보지 않은 곳부터) — 차례가 오면 다시 설치가 다시 봅니다');
+    // 11차 변이(반증자 T4): 까닭이 섞인 어긋난 응답 — 모두 'old-first' 일 때만 '다 정리한 뒤부터' 를 말한다(서버 계획은 한 계획에 까닭이 하나)
+    const mixedWhy = ready({ oldDirs: [D], cleanDirs: [D], keptWait: [{ dir: A, why: 'old-first' }, { dir: C, why: 'cap' }], keptDirs: [{ dir: A, kept: true }, { dir: C, kept: true }] });
+    expect(installAtText(installRowState(mixedWhy, ok, B)).title).toContain('— 차례가 오면 다시 설치가 다시 봅니다');
     // 옛 응답(cleanDirs 없음 — 작업이 무엇을 정리할지 모른다)은 '이번에 다시 보지 않음' 을 단정하지 않는다(변이 U10)
     expect(movesText({ ready: { dir: B }, oldDirs: [D], keptDirs: [{ dir: A, kept: true }] })).toBe('옛 위치 /opt/dvc/d 의 파일은 포탈 판본과 같을 때만 지웁니다');
     // 남겼을 수 있음 글은 옛 엣지만 말하지 않고 '다음 다시 설치' 를 단정하지 않는다(d7-1)
