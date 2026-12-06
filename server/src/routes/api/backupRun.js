@@ -78,14 +78,23 @@ export function runShownTo(req, run, allowed) {
 /** 포탈 백업 VM 기록(서버 이름 · 잡 이름 · 마지막 실행)이 이 요청에 보이는가. */
 export const portalRecordShownTo = (req, rec) => !!rec && (!isDemoGuest(req?.user) || isDemoVeeamServerId(rec.serverId));
 
+/**
+ * 그 vCenter 의 백업 실행 서버 — 이 요청의 판본. 판정 연결은 이 함수 하나(vcRunState · 목록 linked · 백업 관리 ctxFor 가 vcRunState 로 따라온다).
+ *  · 등록 서버 = serversFor(데모 계정은 데모(mock-) 서버만 — 데모 판정은 거기 하나).
+ *  · v3.75.0 데모(mock): 사람이 등록한 B&R 이 없는 목 vCenter 는 데모 서버('데모 Veeam' — mock/demo/backupRun.js). 데모 서버를 낼지는 **전체 등록부**로 판정한다
+ *    (사람 서버가 있는 vCenter 를 데모로 꾸미지 않는다 — 데모 계정에게도 그 vCenter 는 '서버 없음' 이다).
+ *  반증 5회차 M-1(재현): main v3.79 병합이 vcRunState 안에 serversFor 와 같은 데모 판정의 사본을 넣었다(serversFor 를 고치면 따라가지 않는다) — 이 함수로 모았다.
+ * @returns {{ servers:object[], demo:object[] }} servers = 등록 서버가 있으면 그것, 없으면 데모 서버 · demo = 데모 서버(데모 대조를 쓸지)
+ */
+export function runServersFor(req, vc) {
+  const demo = demoRunServers(serversForVcenter(vc.id), vc);
+  const registered = serversFor(req, vc.id);
+  return { servers: registered.length ? registered : demo, demo };
+}
+
 export function vcRunState(vc, vms, req) {
-  const all = serversForVcenter(vc.id);   // enabled · 등록 순서 · 비밀 없음
-  // v3.75.0 데모(mock): 사람이 등록한 B&R 이 없는 목 vCenter 는 데모 서버('데모 Veeam') + 배지와 같은 데모 대조(mock/demo/backupRun.js) — 보내기는 planFor 가 막는다.
-  //   데모 서버를 낼지는 **전체 등록부**로 판정한다(사람 서버가 있는 vCenter 를 데모로 꾸미지 않는다).
-  const demo = demoRunServers(all, vc);
-  // 보안 잔여 11-27 L7: 데모 계정은 사람이 등록한 서버를 받지 않는다(serversFor 와 같은 판정 — 통합 v3.79 병합).
-  const registered = isDemoGuest(req?.user) ? all.filter((d) => isDemoVeeamServerId(d.id)) : all;
-  const servers = registered.length ? registered : demo;
+  // 보내기는 planFor 가 막는다(데모 서버 — DEMO_NO_SEND). 데모 서버면 배지와 같은 데모 대조(demoRunMatch).
+  const { servers, demo } = runServersFor(req, vc);
   const m = demo.length ? demoRunMatch(vc, vms) : servers.length ? veeamMatchFor(vc, vms, req) : { known: false, match: null };
   const st = getRunSettings();
   const hostName = veeamHostFor(vc, { manual: st.hosts[vc.id] || '', aliasHosts: m.match?.aliasHosts || [] });
@@ -165,7 +174,7 @@ api.get('/tools/backup-run/vms', toolsPerm, adminOnly, (req, res) => {
   const vcs = vcentersOf(snap);
   const allowed = scopedVcenterIds(req.user, snap);
   const shown = [...vcs.values()].filter((v) => !allowed || allowed.has(v.id));
-  const list = shown.map((v) => ({ id: v.id, name: v.name, linked: serversFor(req, v.id).length > 0 || demoRunServers(serversForVcenter(v.id), v).length > 0 }));
+  const list = shown.map((v) => ({ id: v.id, name: v.name, linked: runServersFor(req, v).servers.length > 0 }));
   // 데모 판본에서 뺀 서버 수(그 vCenter — 목록이면 보이는 vCenter 전체의 서로 다른 서버). 뺀 것이 없으면 싣지 않는다.
   const demoMaskedOf = (ids) => {
     if (!isDemoGuest(req.user)) return {};
@@ -187,10 +196,13 @@ api.get('/tools/backup-run/vms', toolsPerm, adminOnly, (req, res) => {
     rows.push({ id: vm.id, name: vm.name || vm.id, powerState: vm.powerState || '', folder: typeof vm.folder === 'string' ? vm.folder.slice(0, 200) : '', run, ...vmSizeOf(vm) });
   }
   rows.sort((a, b) => String(a.name).localeCompare(String(b.name)));
+  // 담당 엣지(agent)는 관리자 판본 · 데모(mock-) 서버(데모 B&R 'mock-vbr' 포함 — 판정 코어 registry.isDemoVeeamServerId)에만 싣는다.
+  //   반증 5회차 M-1 ③ M-3: 사람 서버가 없는 데모 설치본에서 데모 B&R 행의 agent:'' 가 관리자에게만 실려 '관리자와 같은 응답' 이 깨졌다 —
+  //   데모 항목은 데모 계정에게도 같은 값을 준다. 사람 서버의 담당 엣지는 계속 관리자만(데모 계정은 serversFor 가 사람 서버를 이미 뺀다 — 두 겹).
   const servers = s.servers.map((d) => {
     const full = getServerWithSecret(d.id);
     const stop = authStopOf(full);
-    return { id: d.id, name: d.name, via: d.agent ? 'edge' : 'central', ...(admin ? { agent: d.agent || '' } : {}), authStopped: !!stop, ...busyFlags(serverBusy(d.id)),
+    return { id: d.id, name: d.name, via: d.agent ? 'edge' : 'central', ...(admin || isDemoVeeamServerId(d.id) ? { agent: d.agent || '' } : {}), authStopped: !!stop, ...busyFlags(serverBusy(d.id)),
       repositorySet: !!serverRunSettings(d.id).repositoryId, ...(d.demo ? { demo: true } : {}) };
   });
   res.json({ ok: true, vcenters: list, vcenter: { id: vcId, name: s.vc.name }, known: s.known, hostName: s.hostName, jobName: portalJobName(getRunSettings().jobPrefix, s.vc),
