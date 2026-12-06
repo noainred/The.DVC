@@ -13,7 +13,7 @@ import Select from '../../components/Select.jsx';
 import VeeamHeader from './VeeamHeader.jsx';
 import {
   fmtNum, fmtBytes, fmtDur, shortTs, dateText, ago, JOB_FILTERS, JOB_LABEL, TONE, BADGE_BG, sectionChips, statusLine, ddayText, ddayTone,
-  licenseCard, repoTone, filterJobs, runBar, sparkPoints, usedPctOf, canOpenDetail, emLinkRows, emLinkSummary,
+  licenseCard, repoTone, filterJobs, runBar, sparkPoints, usedPctOf, canOpenDetail, emLinkRows, emLinkSummary, failWithReason,
 } from './backupEmText.js';
 import EmSessionDetail from './EmSessionDetail.jsx';
 
@@ -278,7 +278,7 @@ export default function BackupEmTool() {
             </div>
             <SearchBox className="input" style={{ maxWidth: 260, minWidth: 170 }} value={q} onChange={setQ} placeholder="작업 · 백업 서버 찾기" />
           </div>
-          {!jobs ? <div className="muted" style={{ padding: '4px 18px 12px', fontSize: 13 }}>작업 목록을 읽지 못했습니다{chips.find((c) => c.k === 'jobs' && !c.ok)?.reason ? ` — ${chips.find((c) => c.k === 'jobs').reason}` : ''}.</div> : (
+          {!jobs ? <div className="muted" style={{ padding: '4px 18px 12px', fontSize: 13 }}>{failWithReason('작업 목록을 읽지 못했습니다', chips.find((c) => c.k === 'jobs' && !c.ok)?.reason)}</div> : (
             <STable minWidth={960} limit={200} style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
               <thead><tr style={{ textAlign: 'left', fontSize: 12 }}>
                 <th style={{ padding: '6px 18px' }}>작업</th><th style={{ padding: '6px' }}>백업 서버 · 법인</th><th style={{ padding: '6px' }}>유형</th><th style={{ padding: '6px' }}>마지막 결과</th>

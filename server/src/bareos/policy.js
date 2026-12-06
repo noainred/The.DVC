@@ -45,6 +45,10 @@ const isEdge = () => !!config.agent?.centralUrl;
 const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
 
 let _db = null; const _loadErr = makeLoadError(); let _rev = 0;
+// 화면 반증 11회차 N11-1: 읽기 오류(빈 수집본 · 캐시 안 함) 뒤 처음 읽히면 세대를 올린다 — 응답 캐시 키(policyRev)가 그대로면 읽기 오류 동안의 빈 응답이
+//   회복 뒤에도 남았다(groups.js 와 같은 규칙 · policyRev 는 먼저 읽는다).
+let _readErrSeen = false;
+const settled = () => { if (_readErrSeen) { _readErrSeen = false; _rev += 1; } };
 let _busy = false; let _timer = null;
 const _collecting = new Set();
 const _callOf = new Map();   // v2.901(점검 B3): Director 마다 지금 도는 호출 표지 — 시한 뒤 늦은 결과가 더 새 호출의 값을 덮지 않게
@@ -57,7 +61,7 @@ export function loadPolicy() {
   // 97회차 F4: 읽기 단계는 등록부 공용 읽기(util/registryCore.js read)다 — 읽기 오류(EACCES · EIO · EISDIR)는 손상이 아니라 원본을 옮기지 않고 ·
   //   캐시하지 않고(30초 간격 재읽기) · 오류(readError)를 세워 쓰기를 거절한다(persist 의 assertWritable). parse · 형식 실패만 아래 catch(예전과 같다 — 보존본).
   const rr = _loadErr.read(FILE(), (t) => t);
-  if (rr.kind === 'read-error') return empty();
+  if (rr.kind === 'read-error') { _readErrSeen = true; return empty(); }
   try {
     if (rr.kind === 'ok') {
       const p = JSON.parse(rr.value);
@@ -65,7 +69,7 @@ export function loadPolicy() {
       const db = empty();
       for (const [id, d] of Object.entries(p.directors)) if (isObj(d)) db.directors[id] = d;
       if (isObj(p.sched)) db.sched = { ...db.sched, ...p.sched };
-      _db = db; _loadErr.clear();
+      _db = db; _loadErr.clear(); settled();
       return _db;
     }
   } catch (e) {
@@ -75,10 +79,11 @@ export function loadPolicy() {
   }
   _db = empty();
   _loadErr.checkCorruptOnly(FILE());
+  settled();
   return _db;
 }
 export function policyLoadError() { loadPolicy(); return _loadErr.get(); }
-export const policyRev = () => _rev;
+export const policyRev = () => { loadPolicy(); return _rev; };
 function persist() {
   const db = loadPolicy();
   _loadErr.assertWritable('Bareos 정책 수집본(bareos-policy.json)'); // 97회차 F4: 마지막 방어선 — 읽기 오류 중에는 원본을 덮지 않는다(던진다 — status 409)
@@ -237,7 +242,7 @@ export function startBareosPolicy() {
   _timer.unref?.();
 }
 
-export function _resetPolicyForTest() { _db = null; _loadErr.clear(); _rev = 0; _busy = false; _collecting.clear(); _callOf.clear(); _manualAt.clear(); if (_timer) { clearInterval(_timer); _timer = null; } }
+export function _resetPolicyForTest() { _db = null; _loadErr.clear(); _rev = 0; _readErrSeen = false; _busy = false; _collecting.clear(); _callOf.clear(); _manualAt.clear(); if (_timer) { clearInterval(_timer); _timer = null; } }
 
 /* ───────────────────────── 화면 값(Director 에 접속하지 않는다) ───────────────────────── */
 

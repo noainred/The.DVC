@@ -209,6 +209,34 @@ test('③ 기록을 읽지 못하면 조회 계정에는 503(닫힌 쪽) · 관�
   assert.ok(!JSON.stringify(r.body).includes('idrac-r1'));
 });
 
+test('③b 반증 11e S1: 기록을 못 읽은 뒤 간격(5초) 안에는 다시 읽지 않고 · 시계가 뒤로 가면 곧바로 다시 읽는다(예전: 역행한 만큼 503)', async () => {
+  R._dropMaskMemoryForTest();
+  const db = await R.openRackDb();
+  db.exec('ALTER TABLE rack_mask_seen RENAME TO rack_mask_seen_x');
+  const w = captureWarn(); const oe = console.error; console.error = () => {};
+  const realNow = Date.now; const t0 = realNow();
+  try {
+    Date.now = () => t0;
+    await assert.rejects(() => R.maskState(), R.MaskUnavailable, '시험 전제: 못 읽음');
+    db.exec('ALTER TABLE rack_mask_seen_x RENAME TO rack_mask_seen');   // 고쳤다
+    Date.now = () => t0 + 1000;
+    await assert.rejects(() => R.maskState(), R.MaskUnavailable, '간격 안에는 다시 읽지 않는다(간격 길이 0 변이가 여기서 죽는다)');
+    Date.now = () => t0 - 9 * 3_600_000;
+    assert.ok(await R.maskState(), '시계가 9시간 뒤로 — 곧바로 다시 읽는다');
+    R._dropMaskMemoryForTest();
+    db.exec('ALTER TABLE rack_mask_seen RENAME TO rack_mask_seen_x');
+    Date.now = () => t0;
+    await assert.rejects(() => R.maskState(), R.MaskUnavailable);
+    db.exec('ALTER TABLE rack_mask_seen_x RENAME TO rack_mask_seen');
+    Date.now = () => t0 + 6000;
+    assert.ok(await R.maskState(), '간격이 지나면 다시 읽는다');
+  } finally {
+    Date.now = realNow; w.restore(); console.error = oe;
+    try { db.exec('ALTER TABLE rack_mask_seen_x RENAME TO rack_mask_seen'); } catch { /* 이미 고쳤다 */ }
+    R._dropMaskMemoryForTest();
+  }
+});
+
 test('⑥ 255자 넘는 주소는 메모리에만(글 속에서도 가린다 · 파일에는 남기지 않는다) · 64자 넘는 태그는 재료가 아니다(색인에 들지 않는다 — 7회차 C5)', async () => {
   const h255 = `h${'x'.repeat(246)}.example`; const h256 = `h${'y'.repeat(247)}.example`;
   assert.equal(h255.length, 255); assert.equal(h256.length, 256);

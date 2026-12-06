@@ -147,7 +147,8 @@ test('② 실제 저장소 — 데모만 걷히고 사람 데이터는 남는다
   //   '인증' = central 게이트가 이름 바인딩을 통과한 요청에서 적는 것(noteAgentClaim — 실제 게이트는 demoPurgeClaim3760 시험). 토큰이 맞기만 한 것(사용 시각)은 아니다.
   const sgpTok = at.issueAgentToken('mock-Edge-Singapore');
   assert.equal(sgpTok.ok, true);
-  assert.equal(at.resolveAgentByToken(sgpTok.token), 'mock-Edge-Singapore', '토큰이 맞았다(사용 시각 — 바인딩 전에 찍힌다)');
+  // 보안 잔여 11-27 G6 L4: 기록은 `{ record: true }` 를 주는 centralRouter.use 한 곳뿐(기본 호출은 기록 안 함) — 게이트와 같은 호출로 본다
+  assert.equal(at.resolveAgentByToken(sgpTok.token, { record: true }), 'mock-Edge-Singapore', '토큰이 맞았다(사용 시각 — 바인딩 전에 찍힌다)');
   assert.ok(!at.humanClaimedAgentNames().has('mock-edge-singapore'), '사용 시각만으로는 사람 것이 아니다(바인딩 전 — 403 으로 끝날 요청도 찍힌다)');
   assert.equal(at.noteAgentClaim('mock-Edge-Singapore'), true, '게이트가 바인딩 통과 뒤 적는다');
   assert.equal(at.noteAgentClaim('mock-Edge-Singapore'), false, '한 번만 쓴다');
@@ -160,7 +161,7 @@ test('② 실제 저장소 — 데모만 걷히고 사람 데이터는 남는다
   assert.equal(seoulTok.ok, true);
   assert.equal(at.listAgentTokens().find((t) => t.agent === 'mock-Edge-Seoul')?.lastUsedAt, null);
   // 5차(추정 → 고침): 다른 이름의 엣지에 잘못 넣은 토큰 — 토큰은 맞아 사용 시각이 찍히지만 게이트가 403(바인딩)이라 적지 않는다
-  assert.equal(at.resolveAgentByToken(seoulTok.token), 'mock-Edge-Seoul');
+  assert.equal(at.resolveAgentByToken(seoulTok.token, { record: true }), 'mock-Edge-Seoul');
   assert.ok(at.listAgentTokens().find((t) => t.agent === 'mock-Edge-Seoul')?.lastUsedAt > 0);
   assert.ok(!at.humanClaimedAgentNames().has('mock-edge-seoul'), '바인딩을 통과한 적 없는 재발급 이름은 사람 것이 아니다');
   assert.equal(at.noteAgentClaim('real-edge-01'), false, '시드 이름이 아니면 적지 않는다(목록은 시드 이름뿐)');

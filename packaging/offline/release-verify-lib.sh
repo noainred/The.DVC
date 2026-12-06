@@ -76,7 +76,8 @@ vp_path_controllers() {
   if [[ "$p" != /* ]]; then printf 'relative'; return 1; fi
   IFS=/ read -r -a todo <<< "${p#/}"
   while :; do
-    if ! st="$(stat -c '%u %g %a %F' -- "$nxt" 2>/dev/null)"; then printf 'stat:%s' "$nxt"; return 1; fi
+    # 병합 반증 범위 밖 지적: %F(파일 종류)는 로캘을 따른다 — 한글 로캘이면 'symbolic link' · 'directory' 비교가 어긋났다(닫는 쪽 — sticky 폴더 · 링크 길을 거절). C 로 고정한다.
+    if ! st="$(LC_ALL=C stat -c '%u %g %a %F' -- "$nxt" 2>/dev/null)"; then printf 'stat:%s' "$nxt"; return 1; fi
     read -r uid gid mode typ <<< "$st"
     if [[ "$uid" != 0 && "$seen" != *" $uid:"* ]]; then seen+="$uid:$gid "; fi
     if [[ "$typ" == symbolic* ]]; then
@@ -193,15 +194,19 @@ vp_safe_read() {
   esac
   if ! command -v timeout >/dev/null 2>&1; then printf 'open:no-timeout'; return 12; fi
   if [[ -n "$as" && "$(id -u)" == 0 ]]; then
-    if command -v setpriv >/dev/null 2>&1; then pre=(setpriv --reuid="${as%%:*}" --regid="${as##*:}" --clear-groups --)
-    elif command -v runuser >/dev/null 2>&1 && u="$(getent passwd "${as%%:*}" | cut -d: -f1)" && [[ -n "$u" ]]; then pre=(runuser -u "$u" --)
+    # G2 후속 반증 3회차 T-8: 내린 읽기 프로세스에는 root 셸의 환경을 넘기지 않는다(PATH 만 — 값이 비밀이 아닌 것 · 지역 고정으로 stat 출력도 C 로)
+    #   반증 11j P2(재현): 셸의 PATH 로 확인하고 timeout 이 '내보낸' PATH 로 다시 찾았다 — PATH 를 내보내지 않은 셸에서 127 이거나 확인하지 않은 다른 파일(기본 경로)을
+    #   불렀다. vp_abs_tool(vp_as_user 와 같은 판정 하나)로 찾은 절대 경로를 넘긴다.
+    local vpd=""
+    if vpd="$(vp_abs_tool setpriv)"; then pre=("$vpd" --reuid="${as%%:*}" --regid="${as##*:}" --clear-groups -- /usr/bin/env -i PATH="${PATH-}")
+    elif vpd="$(vp_abs_tool runuser)" && u="$(getent passwd "${as%%:*}" | cut -d: -f1)" && [[ -n "$u" ]]; then pre=("$vpd" -u "$u" -- /usr/bin/env -i PATH="${PATH-}")
     else printf 'open:no-drop'; return 12
     fi
   fi
   r=0
   ( cd / && exec timeout -k 2 "$secs" "${pre[@]}" bash -c 'f=$1; max=$2
 if ! exec 3<"$f"; then if [ -r "$f" ]; then printf "open:error"; else printf "open:EACCES"; fi; exit 12; fi
-a=$(stat -L -c "%d:%i %u %a %h %s %F" /dev/fd/3 2>/dev/null) || { printf "io:stat"; exit 12; }
+a=$(LC_ALL=C stat -L -c "%d:%i %u %a %h %s %F" /dev/fd/3 2>/dev/null) || { printf "io:stat"; exit 12; }
 b=$(stat -c "%d:%i" -- "$f" 2>/dev/null) || { printf "notreg"; exit 10; }
 read -r id uid mode nl sz typ <<< "$a"
 case "$typ" in regular*) ;; *) printf "notreg"; exit 10 ;; esac
@@ -222,7 +227,7 @@ vp_root_read_text() {
     10:size:*) printf '%s 가 크기 상한(%s바이트)을 넘어(%s바이트) 읽지 않습니다' "$f" "${VP_ROOT_READ_MAX_BYTES:-16777216}" "${why#size:}" ;;
     10:*) printf '%s 가 일반 파일이 아니거나(FIFO·폴더·장치·소켓) 확인 사이에 바뀌어 읽지 않습니다' "$f" ;;
     12:open:no-timeout) printf 'timeout 명령이 없어 %s 를 시한 없이 열지 않습니다' "$f" ;;
-    12:open:no-drop) printf 'setpriv·runuser 가 없어 권한을 내려 %s 를 열 수 없습니다 — root 로 열지 않습니다' "$f" ;;
+    12:open:no-drop) printf 'setpriv·runuser 가 없어(PATH 의 절대 경로 항목에서 찾지 못했거나 찾기 판정 vp_abs_tool 이 실패) 권한을 내려 %s 를 열 수 없습니다 — root 로 열지 않습니다' "$f" ;;
     12:open:*)
       c="${why#open:}"
       case "$c" in
@@ -368,9 +373,30 @@ vp_fwd_sig() {
   if vp_own_child "$pid"; then kill "-$s" "$pid" 2>/dev/null; fi
   return 0
 }
+# vp_abs_tool <이름> — PATH 의 **절대 경로 항목만** 앞에서부터 훑어 처음 만나는 실행 가능한 일반 파일의 절대 경로를 출력한다(없으면 1 · 출력 없음).
+#   권한을 내리는 도구(runuser · setpriv)는 이 판정 하나로 찾고, 찾은 경로를 그대로 실행한다(다른 프로세스가 이름으로 다시 찾지 않게 — v3.84.0 CI rc=127).
+#   type -P · command -v 를 쓰지 않는다(반증 11j P1 · 11k Q1 — 재현): 빈 · 해제 PATH 는 현재 폴더를, POSIX 모드는 상대 결과('.' · 빈 항목)를 현재 폴더 기준
+#   절대 경로로 돌려줘 '/* 확인' 을 지났다. 해시 표 · 함수 · 별칭도 보지 않는다. PATH 에 줄바꿈이 있으면 첫 줄의 항목만 본다(적게 찾는 쪽 — 실패 닫힘).
+vp_abs_tool() {
+  local n="${1-}" d="" p=()
+  [[ -n "$n" && "$n" != */* ]] || return 1
+  IFS=: read -r -a p <<< "${PATH-}" || return 1
+  for d in "${p[@]}"; do
+    [[ "$d" == /* ]] || continue
+    if [[ -f "$d/$n" && -x "$d/$n" ]]; then printf '%s\n' "$d/$n"; return 0; fi
+  done
+  return 1
+}
 
 # vp_as_user <계정> 명령… — 권한을 그 계정으로 내린 뒤 실행한다(runuser → setpriv). 터미널이면 새 pty 를 만든다
 #   (낮은 권한 프로세스가 root 의 터미널에 입력을 밀어 넣지 못하게 — runuser --pty). 내릴 수 없으면 실행하지 않는다.
+#   넘기는 환경은 **이 셸이 내보내는 변수(compgen -e — vp_env_scrub 뒤면 허용 목록)뿐**이다(G2 후속 반증 3회차 T-3 — 재현): bash 는 자기가 모르는 환경 글자
+#   (식별자가 아닌 이름 'A-B' · -p 가 가져오지 않은 함수 글자 'BASH_FUNC_which%%' — RHEL root 셸의 which 함수)를 그대로 자식에게 넘기고, 서비스 계정 쪽 bash -c 가
+#   그 함수를 가져왔다. 그 이름들을 이 프로세스의 처음 환경(/proc/$$/environ)에서 찾아 env -u 로 뗀다 — **이름만** 명령줄에 싣고 값(SECRETS_KEY 포함)은 환경으로만 간다
+#   (env -i 이름=값 은 키를 ps · /proc/<pid>/cmdline 에 싣는다). 확인할 수 없으면(compgen · /proc · /usr/bin/env 없음) 내리지 않는다(126).
+#   sudo 로 내리지 않는 이유(보안 잔여 11-27 G2 후속 — 실측): sudo 는 --preserve-env=목록 · VAR=값 인자를
+#   기록 줄의 ENV= · COMMAND= 에 평문으로 남긴다(/var/log/secure · journald). runuser 는 PAM 세션 줄만 · setpriv 는 아무것도 남기지 않는다.
+#   otp-enroll.sh · user-admin.sh 에 글자 그대로 같은 사본이 있다(시험 secResidual1127G2Sudo 가 대조 — 고칠 때는 셋을 함께).
 #   v3.83.0 묶음 C 반증 keys-1 · launcher2-1 · launcher2-2(재현) — pty 를 쓰지 못하는 경로(표준 입력이 파이프 — keys 런처가 키를 넘길 때 ·
 #   출력을 넘김 · runuser --pty 없음 · setpriv)에서 터미널이 있으면, 내려간 프로세스에 **터미널을 하나도 주지 않는다**:
 #     · 새 세션(setsid — 제어 터미널 없음: /dev/tty · TIOCSTI 불가)
@@ -399,17 +425,46 @@ vp_fwd_sig() {
 #       터미널 설정을 되돌린다 — 실측. 그 자식이 TERM 을 무시하면 runuser 의 유예 2초 동안은 더 나른다). setpriv 가 없거나 그 선택지가 없으면(옛 util-linux)
 #       예전처럼 남는다 · 띄우고 prctl 까지 몇 ms 사이도 남는다.
 #       runuser --pty 의 PAM 세션(pam_keyinit revoke 포함)이 그 설정을 지우지 않음은 이 환경(Ubuntu · util-linux 2.39)에서만 봤다 — RHEL 은 추정.
+#   v3.84.0 병합(보안 잔여 11-27 G2 후속 ↔ v3.83.0 묶음 C — 두 판이 같은 함수를 따로 고쳤다): 위 환경 이름 떼기(envx = /usr/bin/env -u 이름…)는
+#   아래 세 경로(pty · 떼어 냄 · 터미널 없음) 모두 권한을 내리는 명령 바로 앞에 붙는다(떼어 냄은 setsid 뒤 · pty 는 pdeathsig 앞). 도구 있음은 type -P(파일만 — 함수 이름 무시).
+#   otp-enroll.sh · user-admin.sh 의 사본도 도우미 여섯(vp_drop_exec · vp_own_child · vp_sess_left · vp_sess_kill · vp_pipe_holders · vp_fwd_sig)과 함께 글자 그대로 같다.
 vp_as_user() {
   local u="$1"; shift
-  local -a drop=()
-  local pid="" rc=0 vpsig=0 vpfwd="" vpgrp=0
-  local -a pdt=() pdk=()
-  if command -v setpriv >/dev/null 2>&1 && setpriv --pdeathsig KILL -- true 2>/dev/null; then pdt=(setpriv --pdeathsig TERM --); pdk=(setpriv --pdeathsig KILL --); fi
-  if command -v runuser >/dev/null 2>&1; then
-    if [[ -t 0 && -t 1 ]] && runuser --help 2>&1 | grep -q -- '--pty'; then
+  local __vp_e="" __vp_n="" __vp_known="" __vp_strip=() envx=() drop=() pdt=() pdk=()
+  local pid="" rc=0 vpsig=0 vpfwd="" vpgrp=0 vptty=0 vpru="" vpsp=""
+  if [[ "$(type -t compgen 2>/dev/null)" != builtin || ! -r "/proc/$$/environ" || ! -x /usr/bin/env ]]; then
+    echo "✖ 이 셸이 넘길 환경을 확인할 수 없어(compgen · /proc/$$/environ · /usr/bin/env) '$u' 계정으로 내리지 않습니다 — root 셸의 환경 글자가 그대로 갈 수 있습니다." >&2
+    return 126
+  fi
+  # 반증 6회차 참고 2(재현): 명령 치환이 실패하면(설명자 · 메모리 · 프로세스 수) 빈 목록이라 SECRETS_KEY · SUDO_USER 까지 떼고 0 으로 내렸다 — 끝 표지로 받았는지 확인한다.
+  __vp_known="$(compgen -e; echo .)"
+  if [[ "$__vp_known" != . && "$__vp_known" != *$'\n'. ]]; then
+    echo "✖ 이 셸의 환경 목록을 읽지 못해 '$u' 계정으로 내리지 않습니다 — 넘길 변수를 가릴 수 없습니다." >&2
+    return 126
+  fi
+  __vp_known=$'\n'"${__vp_known%.}"
+  while IFS= read -r -d '' __vp_e; do
+    # G2 후속 반증 4회차 U-4 · U-5: 이름 없는 '=값' · '=' 없는 글자는 bash 가 시작할 때 버려 자식에게 넘기지 않는다(variables.c — 시험 G2f 가 날 환경으로 확인).
+    #   떼려고 하면 env -u '' 가 거절하고(125) · '=' 없는 글자는 글자 전체(값일 수 있다)를 명령줄(ps · 감사 기록)에 싣게 된다 — 건너뛴다.
+    [[ "$__vp_e" == *=* && "$__vp_e" != =* ]] || continue
+    __vp_n="${__vp_e%%=*}"
+    # U-3: 줄바꿈이 든 이름은 줄로 이은 목록에서 부분 일치('PATH<줄바꿈>SECRETS_KEY')로 통과했다 — 그런 이름은 bash 가 아는 이름일 수 없으니 늘 뗀다
+    [[ "$__vp_n" != *$'\n'* && "$__vp_known" == *$'\n'"$__vp_n"$'\n'* ]] || __vp_strip+=(-u "$__vp_n")
+  done < "/proc/$$/environ"
+  envx=(/usr/bin/env "${__vp_strip[@]}")   # 세 경로 모두 권한을 내리는 명령 앞에 — 이름만 떼고 값은 환경으로(위 설명)
+  if [[ -t 0 || -t 1 || -t 2 ]] || ( : </dev/tty ) 2>/dev/null; then vptty=1; fi
+  # pdeathsig 는 터미널이 있는 두 경로(pty · 떼어 냄)만 쓴다 — 터미널이 없으면 확인하지 않는다(그 경로는 중계도 runuser --pty 도 없다).
+  # 확인한 그 파일을 부른다(v3.84.0 CI 실측 — G2c rc=127): 예전에는 이 셸의 PATH 로 확인(type -P)하고 /usr/bin/env 가 '내보낸' PATH 로 다시 찾았다.
+  #   환경에 PATH 없이 시작한 bash 는 PATH 를 내보내지 않아 env 가 기본 경로에서 찾다 실패했다(127 — 경로가 다르면 확인하지 않은 다른 파일을 부를 수도 있다).
+  #   찾기는 vp_abs_tool 하나(PATH 의 절대 경로 항목만 — 상대 · 빈 · 해제 PATH · POSIX 모드에서도 현재 폴더를 보지 않는다). 둘 다 없으면 아래에서 126.
+  vpru="$(vp_abs_tool runuser)" || vpru=""
+  vpsp="$(vp_abs_tool setpriv)" || vpsp=""
+  if (( vptty )) && [[ -n "$vpsp" ]] && "$vpsp" --pdeathsig KILL -- true 2>/dev/null; then pdt=("$vpsp" --pdeathsig TERM --); pdk=("$vpsp" --pdeathsig KILL --); fi
+  if [[ -n "$vpru" ]]; then
+    if [[ -t 0 && -t 1 ]] && "$vpru" --help 2>&1 | grep -q -- '--pty'; then
       # 표준 입력은 '<&0' 으로 터미널 그대로 — 작업 제어 없는 bash 는 뒤에 띄운 명령의 표준 입력을 /dev/null 로 바꾼다(리다이렉션이 있으면 그대로 — 실측).
       trap 'vp_fwd_sig INT' INT; trap 'vp_fwd_sig QUIT' QUIT; trap 'vp_fwd_sig TERM' TERM; trap 'vp_fwd_sig HUP' HUP
-      vp_drop_exec "${pdt[@]}" runuser -u "$u" --pty -- "$@" <&0 &
+      vp_drop_exec "${envx[@]}" "${pdt[@]}" "$vpru" -u "$u" --pty -- "$@" <&0 &
       pid=$!
       [[ -z "$vpfwd" ]] || vp_fwd_sig "$vpfwd"
       while :; do wait "$pid"; rc=$?; vp_own_child "$pid" || break; done
@@ -417,14 +472,14 @@ vp_as_user() {
       (( vpsig )) && rc=$vpsig
       return "$rc"
     fi
-    drop=(runuser -u "$u" --)
-  elif command -v setpriv >/dev/null 2>&1; then
-    drop=(setpriv --reuid="$(id -u "$u")" --regid="$(id -g "$u")" --init-groups --)
+    drop=("${envx[@]}" "$vpru" -u "$u" --)
+  elif [[ -n "$vpsp" ]]; then
+    drop=("${envx[@]}" "$vpsp" --reuid="$(id -u "$u")" --regid="$(id -g "$u")" --init-groups --)
   else
-    echo "✖ runuser·setpriv 가 없어 '$u' 계정으로 권한을 내릴 수 없습니다 — root 로 앱 트리를 실행하지 않습니다." >&2
+    echo "✖ runuser·setpriv 가 없어(PATH 의 절대 경로 항목에서 찾지 못했거나 찾기 판정 vp_abs_tool 이 실패 — 현재 폴더 · 상대 항목은 보지 않습니다) '$u' 계정으로 권한을 내릴 수 없습니다 — root 로 앱 트리를 실행하지 않습니다." >&2
     return 126
   fi
-  if ! { [[ -t 0 || -t 1 || -t 2 ]] || ( : </dev/tty ) 2>/dev/null; }; then ( vp_drop_exec "${drop[@]}" "$@" ); return; fi
+  if (( ! vptty )); then ( vp_drop_exec "${drop[@]}" "$@" ); return; fi
   if ! { command -v setsid >/dev/null 2>&1 && setsid --help 2>&1 | grep -q -- '--wait'; }; then
     echo "✖ 터미널에서 가짜 터미널(pty) 없이 내려가 실행하려면 setsid --wait 가 필요합니다 — 없어서 실행하지 않습니다(터미널 입력 주입 · 가로채기를 막을 수 없다). 출력 · 입력을 넘기지 말고 터미널에서 그대로 실행하세요." >&2
     return 126
@@ -483,6 +538,102 @@ vp_as_user() {
   return "$rc"
 }
 
+# vp_env_scrub — 권한을 내리기 전에 root 셸의 export 를 허용 목록(PATH · TERM · LANG · LANGUAGE · LC_* · TZ · SECRETS_KEY · SUDO_USER)만 남긴다(sudo env_reset 이 하던 몫 —
+#   runuser · setpriv 는 환경을 그대로 넘긴다) · 내보낸 함수를 뗀다 · umask 를 022 와 합친다 · bash -p 가 아니면(환경의 함수가 export · umask 를 가릴 수 있다) 실패.
+#   otp-enroll.sh · user-admin.sh 에 글자 그대로 같은 사본이 있다(시험 secResidual1127G2Sudo 가 대조 — 고칠 때는 셋을 함께).
+#   G2 후속 반증 2회차(2026-12-06): root 소유 래퍼(vp_write_launcher)가 이 정리 없이 runuser 로 내렸다 — sudo 로 내리던 시절에는 sudo 의 env_reset 이 root 셸의
+#   다른 비밀 · NODE_OPTIONS 류를 뗐는데, sudo 를 빼면서 root 셸에서 바로 부르면(sudo 없이) 그 export 가 서비스 계정 프로세스까지 갔다(시험 G3d).
+vp_env_scrub() {
+  # 반증 6회차 W-2(재현): 아래 지역 변수와 같은 이름의 export(환경의 IFS 등)는 지역 변수에 가려 'export -n' 이 지역 쪽에 걸렸다 — 사후 확인이 1 로 막았지만(실패 닫힘)
+  #   정리가 가능한 경우였다. 지역 변수를 만들기 전에 그 이름들의 export 표시부터 뗀다(허용 목록 밖 이름이라 어차피 뗄 것들).
+  export -n IFS __vp_scrub_n __vp_scrub_f __vp_scrub_l __vp_scrub_r 2>/dev/null || true
+  local __vp_scrub_n="" __vp_scrub_f="" IFS=$' \t\n'
+  case "$-" in
+    *p*) ;;
+    *) echo "✖ 이 셸이 bash -p 가 아니어서(환경의 함수 · BASH_ENV 를 가져오는 모드 — export · umask 같은 이름의 함수가 정리를 가릴 수 있다) root 셸의 환경을 정리할 수 없습니다 — 서비스 계정으로 넘기지 않고 멈춥니다." >&2
+       return 1 ;;
+  esac
+  if [[ "$(type -t compgen 2>/dev/null)" != builtin ]]; then
+    echo "✖ compgen 을 확인하지 못해(이 bash 에 없거나, 파일 설명자 · 메모리 · 프로세스 수가 모자라 명령 치환이 실패) root 셸의 환경을 정리할 수 없습니다 — 서비스 계정으로 넘기지 않고 멈춥니다." >&2
+    return 1
+  fi
+  # G2 후속 반증 4회차 U-2(재현): 예전 '< <(compgen -e)' 는 /dev/fd 가 없으면 읽기가 실패해 아무것도 떼지 않고 0 을 돌려줬다(실패 열림) —
+  #   명령 치환(파이프)으로 받되 끝 표지('.')로 받았는지 확인한다. 떼고 나서 한 번 더 읽어 허용 목록 밖 이름 · 내보낸 함수가 남았으면 실패한다.
+  #   반증 5회차 V-1(재현): 끝 표지는 이중 잠금이 아니다 — 명령 치환 실패가 위 compgen 확인 뒤에 시작되면(메모리 · pids 고갈) 두 회차가 모두 빈 목록을 읽어
+  #   사후 확인도 지나간다. 표지 확인이 유일한 잠금이다(시험 G2g 의 DEBUG 덫 갈래).
+  #   반증 5회차 V-3: 줄마다 나머지를 복사하던 나누기는 큰 환경에서 제곱(1만 6천 개 21초) — 이름은 식별자(글롭 · 공백 글자 없음)라 단어 나누기로 한 번에 돈다.
+  #   식별자 밖 글자가 섞였으면(있을 수 없지만 글롭이 끼면 다른 이름을 뗀다) 실패한다.
+  local __vp_scrub_l="" __vp_scrub_r=""
+  for __vp_scrub_r in scrub check; do
+    __vp_scrub_l="$(compgen -e; echo .)"
+    if [[ "$__vp_scrub_l" != . && "$__vp_scrub_l" != *$'\n'. ]]; then echo "✖ root 셸의 환경 목록을 읽지 못해 서비스 계정으로 넘기지 않고 멈춥니다." >&2; return 1; fi
+    __vp_scrub_l="${__vp_scrub_l%.}"
+    case "$__vp_scrub_l" in *[!A-Za-z0-9_$'\n']*) echo "✖ root 셸의 환경 목록에 변수 이름이 아닌 글자가 있어 서비스 계정으로 넘기지 않고 멈춥니다." >&2; return 1 ;; esac
+    for __vp_scrub_n in $__vp_scrub_l; do
+      case "$__vp_scrub_n" in
+        PATH|TERM|LANG|LANGUAGE|LC_*|TZ|SECRETS_KEY|SUDO_USER) ;;
+        *) if [[ "$__vp_scrub_r" == check ]]; then echo "✖ root 셸의 환경 변수 '$__vp_scrub_n' 을(를) 정리하지 못해 서비스 계정으로 넘기지 않고 멈춥니다." >&2; return 1; fi
+           export -n -- "$__vp_scrub_n" 2>/dev/null || true ;;
+      esac
+    done
+    # 내보낸 함수 — bash -p 라 환경의 함수는 들어오지 않아 보통 0개다(이 셸이 export -f 한 것만). 함수 이름에는 글롭 글자가 올 수 있어 줄 단위로 나눈다.
+    __vp_scrub_l="$(declare -Fx; echo .)"
+    if [[ "$__vp_scrub_l" != . && "$__vp_scrub_l" != *$'\n'. ]]; then echo "✖ root 셸의 함수 목록을 읽지 못해 서비스 계정으로 넘기지 않고 멈춥니다." >&2; return 1; fi
+    __vp_scrub_l="${__vp_scrub_l%.}"
+    while [[ -n "$__vp_scrub_l" ]]; do
+      __vp_scrub_f="${__vp_scrub_l%%$'\n'*}"; __vp_scrub_l="${__vp_scrub_l#*$'\n'}"
+      [[ -n "$__vp_scrub_f" ]] || continue
+      __vp_scrub_n="${__vp_scrub_f##* }"
+      if [[ "$__vp_scrub_r" == check ]]; then echo "✖ root 셸이 내보낸 함수 '$__vp_scrub_n' 을(를) 정리하지 못해 서비스 계정으로 넘기지 않고 멈춥니다." >&2; return 1; fi
+      export -nf -- "$__vp_scrub_n" 2>/dev/null || true
+    done
+  done
+  # 반증 5회차 V-2: 예전 'umask "$(… $(umask) | 022 …)"' 는 명령 치환이 실패하면 umask 를 그대로 둔 채 0 이었다 — 기호 모드는 지금 값을 읽지 않는다.
+  umask go-w || { echo "✖ umask 를 022 와 합치지 못해 서비스 계정으로 넘기지 않고 멈춥니다." >&2; return 1; }
+  return 0
+}
+
+# vp_env_key_value <키 이름> — stdin 의 env 파일 본문에서 그 키의 값(마지막 줄 우선)을 stdout 으로(없으면 아무것도 내지 않는다). 셸 평가 없음.
+#   해석은 server/src/tools/portalEnvKey.js parseSecretsKey 와 같다(주석 · 빈 줄 무시 · 'export ' 접두 · 감싼 따옴표 하나 제거 · 앞뒤 공백 제거) —
+#   otp-enroll.sh · user-admin.sh 에 글자 그대로 같은 사본이 있고 시험이 세 사본 · JS 해석을 같은 입력으로 대조한다(보안 잔여 11-27 M3 — secResidual1127TotpSeal).
+vp_env_key_value() {
+  local key="$1" line="" body="" rest="" v="" val="" found=0
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line%$'\r'}"
+    line="${line#"${line%%[![:space:]]*}"}"
+    [[ -z "$line" || "$line" == \#* ]] && continue
+    body="$line"
+    if [[ "$body" == "export "* ]]; then body="${body:7}"; body="${body#"${body%%[![:space:]]*}"}"; fi
+    [[ "$body" == "$key"* ]] || continue
+    rest="${body:${#key}}"; rest="${rest#"${rest%%[![:space:]]*}"}"
+    [[ "$rest" == =* ]] || continue
+    v="${rest:1}"; v="${v#"${v%%[![:space:]]*}"}"; v="${v%"${v##*[![:space:]]}"}"
+    if (( ${#v} >= 2 )) && { [[ "${v:0:1}" == '"' && "${v: -1}" == '"' ]] || [[ "${v:0:1}" == "'" && "${v: -1}" == "'" ]]; }; then v="${v:1:${#v}-2}"; fi
+    val="$v"; found=1
+  done
+  if (( found )); then printf '%s' "$val"; fi
+  return 0
+}
+
+# vp_launcher_secrets_key <config_dir> [node] — root 래퍼(otp · users)가 portal.env 의 SECRETS_KEY 를 읽어 stdout 으로(없으면 빈 값) — 보안 잔여 11-27 M3(반증 1회차 M-2).
+#   왜: 자격증명 저장 방식 = 암호화이면 users.json 의 OTP 키가 봉인되는데, 키가 portal.env 에만 있고 그 파일이 root:root(아래 install.sh 가 RMA sudoers 를
+#     넓힐 때 권하는 소유)면 서비스 계정으로 낮춘 도구는 키를 읽지 못해 **새 OTP 를 등록할 수 없었다**(잠금 복구 경로 상실). root 인 이 래퍼가 대신 읽어
+#     **환경으로** 넘긴다 — 명령줄(sudo 로그 · /proc/<pid>/cmdline)에 싣지 않는다. 서비스 계정이 받는 값은 포탈 자신(같은 계정)이 systemd 에서 받는 값과 같다(새 노출 없음).
+#   파일은 서비스 계정이 갈아끼울 수 있는 CONFIG_DIR 안이라 한 번만 연다(vp_safe_read — 링크 · FIFO · 하드 링크 · 64KB 초과 거절). 소유자는 따지지 않는다 —
+#     값은 root 판정에 쓰지 않고 낮은 권한 도구에 넘길 뿐이며, 도구가 포탈의 키 확인 값(secrets-keycheck)으로 같은 키인지 다시 확인한다.
+vp_launcher_secrets_key() {
+  local f="$1/portal.env" node="${2:-}" res="" rc=0 body=""
+  if res="$(VP_ROOT_READ_MAX_BYTES=65536 vp_safe_read "$f" "$node")"; then rc=0; else rc=$?; fi
+  case "$rc" in
+    0) ;;
+    11) return 0 ;;
+    *) echo "ⓘ $(VP_ROOT_READ_MAX_BYTES=65536 vp_root_read_text "$f" "$rc" "$res") — 그 안의 SECRETS_KEY 를 도구에 넘기지 않습니다(도구가 직접 찾습니다)." >&2; return 0 ;;
+  esac
+  if [[ "$res" == *$'\n'* ]]; then body="${res#*$'\n'}"; fi
+  printf '%s' "$body" | vp_env_key_value SECRETS_KEY
+  return 0
+}
+
 # vp_write_launcher <파일> <종류 otp|users|verify|keys> <prefix> <서비스 계정> <서비스 이름> <config_dir> <도구 폴더>
 #   root 소유 래퍼를 만든다. 값은 printf %q 로 넣고, 판정 함수는 이 파일의 정의를 그대로 싣는다(declare -f — 사본을 두 벌 두지 않는다).
 #   keys(v3.83.0 묶음 C ⑨ — 받는 곳 키 가져오기): 'import <키 파일>' 이면 root 가 그 파일을 **한 번만** 연다(vp_root_read — root 소유 확인 사본 node) —
@@ -492,13 +643,14 @@ vp_write_launcher() {
   local out="$1" kind="$2" prefix="$3" user="$4" svc="$5" cdir="$6" tools="$7" tool=""
   case "$kind" in otp) tool=otp-enroll.sh ;; users) tool=user-admin.sh ;; verify) tool="" ;; keys) tool=ssh-key-import.sh ;; *) return 1 ;; esac
   {
-    echo '#!/bin/bash'
+    echo '#!/bin/bash -p'
+    echo '# bash -p — 환경의 함수(BASH_FUNC_…) · BASH_ENV · SHELLOPTS 를 가져오지 않는다(root 셸 환경의 함수가 이 래퍼의 명령을 가리지 못하게 — G2 후속 반증 2회차 R-4).'
     echo "# vmware-portal root 래퍼($kind) — install.sh 가 만든 root 소유 사본(v2.741 감사 INJPKG-01). 손으로 고치지 마세요."
     echo "# VP_LAUNCHER_PREFIX=$prefix"
     echo '# 앱 트리(<prefix>/app)·런타임은 서비스 계정이 쓸 수 있다 — root 로 그 파일을 읽거나 실행하지 않는다.'
     echo 'set -uo pipefail'
     printf 'PREFIX=%q\nSERVICE_USER=%q\nSERVICE_NAME=%q\nCONFIG_DIR=%q\nTOOLS=%q\nTOOL=%q\nKIND=%q\n' "$prefix" "$user" "$svc" "$cdir" "$tools" "$tool" "$kind"
-    declare -f vp_drop_exec vp_own_child vp_sess_left vp_sess_kill vp_pipe_holders vp_fwd_sig vp_as_user vp_root_read vp_safe_read vp_root_read_text vp_root_env_policy vp_path_root_only vp_tree_root_only vp_anchor_ok vp_path_controllers vp_path_controllers_text
+    declare -f vp_drop_exec vp_own_child vp_sess_left vp_sess_kill vp_pipe_holders vp_fwd_sig vp_abs_tool vp_as_user vp_env_scrub vp_root_read vp_safe_read vp_root_read_text vp_root_env_policy vp_path_root_only vp_tree_root_only vp_anchor_ok vp_path_controllers vp_path_controllers_text vp_env_key_value vp_launcher_secrets_key
     cat <<'BODY'
 if [[ "$KIND" == verify ]]; then
   # 서명 확인 — root 소유 사본(node·server/src·공개키 목록)만 신뢰 기준으로 쓴다.
@@ -513,13 +665,28 @@ if [[ "$KIND" == verify ]]; then
     "$TOOLS/verify/node" "$TOOLS/verify/server/src/upgrade/verifyCli.js" "$@"
 fi
 APP_TOOL="$PREFIX/app/$TOOL"
-if [[ "$(id -u)" -ne 0 ]]; then exec /bin/bash "$APP_TOOL" "$@"; fi   # root 가 아니면 권한 경계가 없다 — 앱 트리 래퍼 그대로
+if [[ "$(id -u)" -ne 0 ]]; then exec /bin/bash -p "$APP_TOOL" "$@"; fi   # root 가 아니면 권한 경계가 없다 — 앱 트리 래퍼 그대로
 id "$SERVICE_USER" >/dev/null 2>&1 || { echo "✖ 서비스 계정 '$SERVICE_USER' 이 없습니다 — root 로 앱 트리를 실행하지 않습니다." >&2; exit 1; }
+# 보안 잔여 11-27 M3(반증 1회차 M-2): portal.env 의 SECRETS_KEY 를 root 로 읽어 **환경으로** 넘긴다(명령줄 아님) — 서비스 계정이 못 읽는 portal.env(root:root)에서도
+#   도구가 봉인된 OTP 키를 열고 새로 봉인할 수 있게. root 로 실행해도 되는 node(root 소유 확인 사본)가 있으면 그것으로 한 번만 연다.
+#   v3.84.0 병합: keys(받는 곳 키 가져오기)는 SECRETS_KEY 를 쓰지 않는다 — 그 도구에는 넘기지 않는다(필요한 것만).
+if [[ "$KIND" == otp || "$KIND" == users ]]; then
+  VP_KNODE=""; if vp_anchor_ok "$TOOLS"; then VP_KNODE="$TOOLS/verify/node"; fi
+  VP_SKEY="$(vp_launcher_secrets_key "$CONFIG_DIR" "$VP_KNODE")"
+  if [[ ${#VP_SKEY} -ge 16 ]]; then export SECRETS_KEY="$VP_SKEY"; fi
+  unset VP_SKEY VP_KNODE
+else
+  unset SECRETS_KEY   # 병합 반증 M6: root 셸이 export 한 값도 넘기지 않는다(vp_env_scrub 은 otp · users 를 위해 이 이름을 남긴다)
+fi
 if [[ "$(id -u "$SERVICE_USER")" -eq 0 ]]; then   # 서비스가 root 로 도는 설치(--user root) — 앱 트리도 root 소유다
-  exec env CONFIG_DIR="$CONFIG_DIR" SERVICE_NAME="$SERVICE_NAME" VP_LAUNCHER=1 VP_LAUNCHER_CMD="sudo $0" /bin/bash "$APP_TOOL" "$@"
+  exec env CONFIG_DIR="$CONFIG_DIR" SERVICE_NAME="$SERVICE_NAME" VP_LAUNCHER=1 VP_LAUNCHER_CMD="sudo $0" /bin/bash -p "$APP_TOOL" "$@"
 fi
 [[ -f "$APP_TOOL" ]] || { echo "✖ 도구를 찾을 수 없습니다: $APP_TOOL" >&2; exit 1; }
 cd / 2>/dev/null || true   # root 의 작업 폴더(/root 등)는 서비스 계정이 들어갈 수 없다
+# 보안 잔여 11-27 G2 후속: 내리기 전에(키 가져오기 포함) root 셸의 다른 export 를 정리한다 — sudo 없이 root 셸에서 불러도 서비스 계정에 넘기지 않는다(정리하지 못하면 내리지 않는다).
+#   v3.84.0 병합: keys 분기(v3.83.0 묶음 C)도 이 정리 뒤에 — 예전 판의 keys 는 정리 없이 내렸다(otp · users 에서 재현한 G3d 와 같은 경로라 root 셸의 export 가
+#   서비스 계정 도구까지 갈 수 있었다 — keys 로 따로 재현하지는 않았다).
+vp_env_scrub || exit 126
 if [[ "$KIND" == keys && "${1:-}" == import ]]; then
   # 'import' 의 키 파일(옵션이 아닌 인자 하나)을 root 가 읽어 표준 입력으로 넘긴다 — 나머지 인자는 그대로(--stdin 을 붙여).
   F=""; NPOS=0; REST=(); SKIP=0
@@ -553,12 +720,12 @@ if [[ "$KIND" == keys && "${1:-}" == import ]]; then
     # v3.83.0 묶음 C 반증 4차 launcher4-1: vp_as_user 는 이 셸(런처 본 셸)에서 부른다 — 'printf … | vp_as_user' 면 하위 셸에서 돌아
     #   그 trap 이 이 셸에 없어, 이 셸이 TERM · HUP 에 바로 끝나고 하위 셸 · 중계 · 도구가 남아 root 터미널에 계속 썼다.
     #   키는 프로세스 대체(root 하위 셸의 printf → 파이프)로 넘긴다 — here-string 은 파이프 버퍼를 넘으면(bash 5.1+) · 옛 bash 는 늘 임시 파일에 키를 쓴다.
-    vp_as_user "$SERVICE_USER" env CONFIG_DIR="$CONFIG_DIR" SERVICE_NAME="$SERVICE_NAME" VP_LAUNCHER=1 VP_LAUNCHER_CMD="sudo $0" /bin/bash "$APP_TOOL" import --stdin "${REST[@]}" < <(printf '%s\n' "$BODY" 2>/dev/null)
+    vp_as_user "$SERVICE_USER" env CONFIG_DIR="$CONFIG_DIR" SERVICE_NAME="$SERVICE_NAME" VP_LAUNCHER=1 VP_LAUNCHER_CMD="sudo $0" /bin/bash -p "$APP_TOOL" import --stdin "${REST[@]}" < <(printf '%s\n' "$BODY" 2>/dev/null)
     rc=$?; BODY=""
     exit $rc
   fi
 fi
-vp_as_user "$SERVICE_USER" env CONFIG_DIR="$CONFIG_DIR" SERVICE_NAME="$SERVICE_NAME" VP_LAUNCHER=1 VP_LAUNCHER_CMD="sudo $0" /bin/bash "$APP_TOOL" "$@"
+vp_as_user "$SERVICE_USER" env CONFIG_DIR="$CONFIG_DIR" SERVICE_NAME="$SERVICE_NAME" VP_LAUNCHER=1 VP_LAUNCHER_CMD="sudo $0" /bin/bash -p "$APP_TOOL" "$@"
 rc=$?
 if [[ "$KIND" == users && $rc -eq 10 ]]; then
   # 도구가 '지금 재시작' 을 골랐다(종료코드 10) — 재시작만 root 사본이 한다(앱 트리 코드는 root 로 돌지 않는다).
@@ -771,12 +938,14 @@ verify_release_package() {
       CONFIG_DIR="$cdir" UPGRADE_SIGNATURE_POLICY="$pol" VP_ROOT_TRUST_COPY="$tools/trust/$VP_HOST_KEYS_NAME" "$node" "$js" "$@"
       return
     fi
-    local drop=()
-    if command -v setpriv >/dev/null 2>&1; then drop=(setpriv --reuid="$runas_uid" --regid="$runas_gid" --clear-groups --)
-    elif command -v runuser >/dev/null 2>&1 && getent passwd "$runas_uid" >/dev/null 2>&1; then drop=(runuser -u "$(getent passwd "$runas_uid" | cut -d: -f1)" --)
-    else echo "✖ setpriv·runuser 가 없어 권한을 내릴 수 없습니다 — 기존 설치본의 도구를 root 로 실행하지 않습니다." >&2; return 3
+    local drop=() vpd=""
+    # 반증 11k Q1 후속: 권한을 내리는 도구는 vp_abs_tool 하나로 찾고 그 절대 경로로 부른다(command -v 는 POSIX 모드 · 상대 PATH 에서 현재 폴더의 파일을 돌려준다).
+    if vpd="$(vp_abs_tool setpriv)"; then drop=("$vpd" --reuid="$runas_uid" --regid="$runas_gid" --clear-groups --)
+    elif vpd="$(vp_abs_tool runuser)" && getent passwd "$runas_uid" >/dev/null 2>&1; then drop=("$vpd" -u "$(getent passwd "$runas_uid" | cut -d: -f1)" --)
+    else echo "✖ setpriv·runuser 가 없어(PATH 의 절대 경로 항목에서 찾지 못했거나 찾기 판정 vp_abs_tool 이 실패) 권한을 내릴 수 없습니다 — 기존 설치본의 도구를 root 로 실행하지 않습니다." >&2; return 3
     fi
-    ( cd / && "${drop[@]}" env CONFIG_DIR="$cdir" UPGRADE_SIGNATURE_POLICY="$pol" "$node" "$js" "$@" )
+    # G2 후속 반증 3회차 T-8: 소유 계정이 쓸 수 있는 옛 도구에 root 셸의 환경(다른 비밀 · NODE_OPTIONS 류)을 넘기지 않는다 — 도구가 읽는 둘 + PATH 만(값이 비밀이 아닌 것)
+    ( cd / && "${drop[@]}" /usr/bin/env -i PATH="$PATH" CONFIG_DIR="$cdir" UPGRADE_SIGNATURE_POLICY="$pol" "$node" "$js" "$@" )
   }
 
   if [[ -z "$pkg" || -z "$man" || ! -f "$pkg" || ! -f "$man" ]]; then

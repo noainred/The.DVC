@@ -2,7 +2,8 @@
  * Backup › Summary 아래 두 구획(v2.838 — 시안 ① '용량과 일정' · '통합 에러 로그')의 순수 함수. 화면(BackupSummaryCapSched · BackupSummaryErrors)과 테스트가 쓴다.
  *   값은 서버가 센다(GET /tools/backup-summary · /schedule · /errors) — 여기서는 배치 · 글자만 만든다. 못 읽은 값은 '—'(0 이 아니다).
  */
-import { bytesText } from './backupSummaryText.js';
+import { bytesText, siteBytesPartial } from './backupSummaryText.js';
+import { fmtNum, staleCountPhrase } from './backupViewText.js';
 
 const fin = (v) => typeof v === 'number' && Number.isFinite(v);
 const HOUR = 3_600_000;
@@ -22,7 +23,7 @@ export function capacityRows(rows, n = 5) {
     const v = pa.vbytesN > 0 && fin(pa.vbytes) ? pa.vbytes : null;
     const b = pa.bbytesN > 0 && fin(pa.bbytes) ? pa.bbytes : null;
     if (v == null && b == null) continue;
-    const partial = !!r.bareosUnknown || (!!r.veeamState && r.veeamState !== 'ok' && r.veeamState !== 'unlinked');
+    const partial = siteBytesPartial(r);   // 숫자 줄 '백업된 용량' 의 '≥' 와 같은 판정(화면 반증 7회차)
     all.push({ id: r.id, name: r.name || r.id, v, b, total: (v || 0) + (b || 0), partial });
   }
   all.sort((a, b) => b.total - a.total || String(a.name).localeCompare(String(b.name)));
@@ -75,6 +76,37 @@ export const hm = (ms) => (fin(ms) ? `${p2(new Date(ms).getHours())}:${p2(new Da
 export function dayLabel(day, i) {
   const d = new Date(day + 12 * HOUR);   // 포탈 0시가 브라우저와 달라도 그날 한낮으로 요일을 읽는다
   return i === 0 ? `오늘(${WD[d.getDay()]})` : `${WD[d.getDay()]} ${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
+}
+/**
+ * Director 스케줄 회차를 모르는가 — 설정 파일(Director · 매핑) 또는 원장 파일(포탈 잡이 든 회차)을 못 읽음(8회차 N8-2 — 원장 갈래는 서버가 조용히 빈 목록을 그렸다).
+ *   둘 다 그룹 예약도 보류한다(groupRunner). 응답 표지 bareosSettingsUnreadable · bareosRegistryUnreadable.
+ */
+export const dirSchedUnknown = (data) => !!(data?.bareosSettingsUnreadable || data?.bareosRegistryUnreadable);
+/** 일정 카드 주석의 Bareos 못 읽음 몫(앞에 ' · ') — 그룹 파일 · 설정 · 원장. 없으면 ''. */
+export function schedUnreadNote(data) {
+  const parts = [];
+  if (data?.groupsUnreadable) parts.push('Bareos 그룹 파일을 읽지 못해 Bareos 줄은 모름');
+  const files = [data?.bareosSettingsUnreadable ? '설정' : '', data?.bareosRegistryUnreadable ? '원장' : ''].filter(Boolean);
+  if (files.length) parts.push(`Bareos ${files.join(' · ')} 파일을 읽지 못해 Director 스케줄 회차는 모름 · 그룹 예약은 보류 중(그린 그룹 회차는 고쳐질 때까지 돌지 않습니다)`);
+  return parts.map((x) => ` · ${x}`).join('');
+}
+/**
+ * 7일 칸의 Bareos · Full 글자(화면 반증 7회차 — 서버 sevenDays 는 읽은 회차만 센다). Bareos 회차 = 그룹 예약(그룹 파일) + Director 스케줄(설정 · 원장 파일 · 정책 수집본):
+ *   둘 다 못 읽었으면 '—'(0 이 아니다) · 한쪽만 못 읽었으면 읽은 쪽만 센 하한 '≥N'(읽은 쪽이 0 이면 '—'). 응답 표지 groupsUnreadable · dirSchedUnknown.
+ * @returns {{ bareos:string, full:string, gvms:string, unknown:string }} unknown = 모르는 몫('' · '그룹 예약' · 'Director 스케줄' · 둘 다)
+ */
+export function weekBareosText(d, data) {
+  const miss = [data?.groupsUnreadable ? '그룹 예약' : '', dirSchedUnknown(data) ? 'Director 스케줄' : ''].filter(Boolean);
+  if (miss.length === 2) return { bareos: '—', full: '—', gvms: '—', unknown: miss.join(' · ') };
+  const lo = miss.length ? '≥' : '';
+  // Chromium 8회차 판독: 읽은 몫이 0 이고 나머지를 모르면 '≥0' 은 아무것도 말하지 않는다 — '—'(모름)
+  const n = (v) => (fin(v) ? (lo && v === 0 ? '—' : `${lo}${fmtNum(v)}`) : '—');
+  return { bareos: n(d?.groups), full: n(d?.full), gvms: n(d?.gvms), unknown: miss.join(' · ') };
+}
+/** 법인 줄을 펼쳤는데 24시간 안 회차가 없을 때 글자 — 모르는 몫이 있으면 '없음' 으로 단정하지 않는다(화면 반증 7회차). */
+export function schedEmptyText(row, data) {
+  const miss = [row?.bareos == null || data?.groupsUnreadable ? '그룹 예약' : '', dirSchedUnknown(data) ? 'Director 스케줄' : ''].filter(Boolean);
+  return miss.length ? `읽은 일정 중 24시간 안 일정 없음 · Bareos ${miss.join(' · ')} 모름` : '24시간 안 일정 없음';
 }
 /** 겹침 경고 한 줄(시안 'OC2 21:00~05:00 Veeam 잡 58개와 Bareos 그룹 19개가 같은 창'). 없으면 ''. */
 export function overlapText(row) {
@@ -255,7 +287,7 @@ export function sameAlertQuery(a, b) {
 /** 마지막 발송 글자. */
 export function alertStatusText(st) {
   if (!st || !st.day) return '아직 보낸 적 없음';
-  if (st.ok === true) return `${st.day} 보냄${Number.isFinite(st.n) ? ` — ${st.n}대` : ''}`;
+  if (st.ok === true) return `${st.day} 보냄${Number.isFinite(st.n) ? ` — ${staleCountPhrase(st)}` : ''}`;   // 화면 반증 10회차 S10-2: 모름이 있으면 하한
   return `${st.day} 보내지 못함(${st.tries}번 시도) — ${st.reason || '사유 모름'}`;
 }
 

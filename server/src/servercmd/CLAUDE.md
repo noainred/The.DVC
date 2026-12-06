@@ -11,7 +11,7 @@
 - **직접 켠 키 · 계정만**(D8): 판정은 `placement.featureBlocked` 하나(키 · 공통 계정이 같은 함수 · `EXPLICIT_FEATURES`) — 기능 목록이 없는 예전 키 · 계정은 이 기능에 막힌다(다른 기능은 예전 그대로). 서버 단독 비밀번호는 목록이 없어 판정 밖.
 - **출력은 메모리에만**(D6): 마지막 실행 한 건 · 끝나고 `RESULT_TTL_MS`(30분) 뒤 지운다 · 파일 · 백업 · 엣지 push · 감사에 싣지 않는다. 목록 응답(`GET /tools/server-cmd`)에는 첫 줄 · 줄 수만, 원문은 `GET /tools/server-cmd/output` 으로 따로.
   출력은 `cleanOutput`(선형 — 정규식 없이 ESC 순서 · 제어문자 · CR 을 걷고 줄 · 글자 상한)을 지난 것만 둔다. 출력 속 비밀은 가리지 못한다 — 그래서 그런 명령을 목록에서 뺐다.
-- 라우트(`routes/api/serverCmd.js`)는 관리자 + 전체 범위(D7 — 실행마다 OTP 없음) · 감사: 누가 · 프리셋 · 값 · 대상 수 · 서버별 결과 코드(출력 · 비밀 없음).
+- 라우트(`routes/api/serverCmd.js`)는 관리자 + 전체 범위(D7 — 실행마다 OTP 없음 · 데모 계정은 관리자 게이트를 지나므로 READ_DENY 의 '/api/tools/server-cmd' 가 막는다 — 보안 잔여 11-27 L7) · 감사: 누가 · 프리셋 · 값 · 대상 수 · 서버별 결과 코드(출력 · 비밀 없음).
 - Windows 프리셋은 **실제 서버 출력으로 확인하지 못했다**(화면 ‘시험’ 표시 — D9). PowerShell `-EncodedCommand`(SSH · WinRM 같은 스크립트 · cmd 한도 8191 — 시험).
 
 ## 반증 1인(2026-11-20) 반영 — 되돌리지 말 것

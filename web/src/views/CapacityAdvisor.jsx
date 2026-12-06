@@ -6,6 +6,7 @@ import { usePolling } from '../api.js';
 import { fmtAgo } from '../util/fmt.js';
 import { agoText } from './tools/relTime.js';
 import { Loading, ErrorBox, Kpi, usageColor } from '../components/ui.jsx';
+import { demoOmitNote } from './demoOmitText.js';   // 보안 잔여 11-27 G7: 데모 계정 판본에서 뺀 엣지 안내
 
 /**
  * 리소스 적정성 진단(Capacity Advisor) — 포탈이 도는 서버(중앙 + 엣지 에이전트)의
@@ -121,6 +122,10 @@ export default function CapacityAdvisor() {
         </div>
         {calcNote && hosts.length > 0 && (
           <div className="muted" data-summary-calc="" style={{ fontSize: 11.5, marginTop: 6 }} title={calcNote.title}>{calcNote.text}</div>
+        )}
+        {/* 보안 잔여 11-27 G7(화면 관찰): 서버가 데모 계정 판본에서 사람 엣지를 뺐다(routes/capacity.js demoMaskedOf) — 뺀 수를 밝힌다(다른 데모 판본과 같은 한 줄) */}
+        {demoOmitNote(summary, 'hosts') && (
+          <div className="muted" data-demo-omit="" style={{ fontSize: 12, marginTop: 6 }}>{demoOmitNote(summary, 'hosts')}</div>
         )}
         {cur?.meta && (
           <div className="muted" style={{ fontSize: 12, marginTop: 8 }}>

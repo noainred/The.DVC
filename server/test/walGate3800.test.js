@@ -156,7 +156,8 @@ test('③ 운영 배선 — 워커 체크포인트 DB 의 주 스레드 쓰기�
   for (const f of ['store.js', 'collector/puller.js', 'idrac/poller.js', 'mock/seed.js', 'mock/demo/idrac.js']) {
     assert.match(src(f), /if \(db\.insertManyAsync\) await db\.insertManyAsync\(/, `${f} — 전력 적재는 비동기판(차례) 먼저`);
   }
-  assert.match(src('mock/demo/idrac.js'), /await db\.writeTurn\(\)[^;]*;\s*try \{ db\.insertMany\(rows, t\); \} finally/, '데모 추이 백필');
+  // v3.84 WAL 반증 S2: 데모 추이 백필은 조각 판(차례 · 되밀기를 조각마다) 먼저 — 한 시점 한 트랜잭션이 방어선을 넘어 주 스레드 체크포인트를 되살렸다(재현)
+  assert.match(src('mock/demo/idrac.js'), /if \(typeof db\.insertManyAsync === 'function'\) await db\.insertManyAsync\(rows, t\);\s*else \{ const done = typeof db\.writeTurn === 'function' \? await db\.writeTurn\(\) : null; try \{ db\.insertMany\(rows, t\); \} finally/, '데모 추이 백필');
 });
 
 test('④ iDRAC insertManyAsync — 차례를 거치고 최신값 캐시도 갱신한다', async (t) => {
@@ -299,7 +300,7 @@ test('⑧ 반증 F3 파일별 멈춤 신호 · F4 늦게 온 옛 등록 답', as
   assert.ok(await until(() => W.walOffloadStatus().files.on === 1));
   W._onMessageForTest({ op: 'added', file: f4, ok: false, seq: -1 });
   assert.equal(W.walOffloadStatus().refused, 0, '옛(틀린) 순번의 거절은 무시');
-  assert.equal(auto(b), 0);
+  assert.equal(auto(b), W.HARD_PAGES);
   // 지금 순번은 모른다 — 순번을 1..20 으로 차례로 넣어 맞는 하나만 먹히는지 본다
   for (let s = 1; s <= 20 && W.walOffloadStatus().refused === 0; s++) W._onMessageForTest({ op: 'added', file: f4, ok: false, seq: s });
   assert.equal(W.walOffloadStatus().refused, 1, '맞는 순번 하나만');

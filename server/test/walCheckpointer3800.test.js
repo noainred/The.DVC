@@ -1,7 +1,7 @@
 import './_isolateConfig.js';
 /**
  * v3.80 — WAL 체크포인트 워커(util/walCheckpointer.js) 회귀 고정.
- *   ① walWorker 로 연 연결: 워커가 답하면 주 연결 자동 체크포인트 0 · 워커가 WAL 을 본체로 옮긴다(주 스레드가 체크포인트하지 않아도)
+ *   ① walWorker 로 연 연결: 주 연결 자동 체크포인트는 최후 방어선 HARD_PAGES(v3.84 — 처음 판 0) · 워커가 WAL 을 본체로 옮긴다(주 스레드가 체크포인트하지 않아도)
  *   ② 주 연결을 닫으면 워커 연결도 닫는다(등록 해제) · 다시 열면 다시 등록
  *   ③ 워커가 죽으면 모든 주 연결의 자동 체크포인트를 1,000 으로 되돌린다(WAL 이 끝없이 자라지 않게) · 그 뒤에는 옮기지 않는다
  *   ④ walWorker 를 주지 않은 연결 · SQLITE_WAL_WORKER=0 · 메모리 DB 는 예전 그대로
@@ -44,7 +44,7 @@ test('① ② 워커가 체크포인트한다 · 닫으면 해제', async (t) =>
   await W._resetWalCheckpointerForTest({ tickMs: 50, gapMs: 0 });
   const db = await openDb('a.db', { walWorker: true });
   assert.ok(await until(() => W.walOffloadStatus().files.on === 1), '워커가 답한다');
-  assert.equal(auto(db), 0, '주 연결 자동 체크포인트 끔');
+  assert.equal(auto(db), W.HARD_PAGES, '주 연결 자동 체크포인트는 최후 방어선(HARD_PAGES — v3.84 · 처음 판 0 은 WAL 이 끝없이 자랐다)');
   burst(db, 20_000);   // 약 5MB — 자동 체크포인트(1,000쪽)였다면 이 COMMIT 안에서 주 스레드가 옮겼다
   // 주 연결은 옮기지 않았다 — 옮겨지지 않은 프레임이 남아 있다가 워커가 옮긴다
   assert.ok(await until(() => W.walOffloadStatus().checkpoints >= 1), '워커가 체크포인트했다');
@@ -64,7 +64,7 @@ test('③ 워커가 죽으면 자동 체크포인트를 되돌리고 다시 옮�
   const a = await openDb('b1.db', { walWorker: true });
   const b = await openDb('b2.db', { walWorker: true });
   assert.ok(await until(() => W.walOffloadStatus().files.on === 2));
-  assert.equal(auto(a), 0); assert.equal(auto(b), 0);
+  assert.equal(auto(a), W.HARD_PAGES); assert.equal(auto(b), W.HARD_PAGES);
   // 실제 종료 경로(워커 exit 이벤트)로 — 시험 전용 fail 이 아니라 워커를 끝낸다
   const warn = console.warn; const seen = []; console.warn = (m) => seen.push(String(m));
   try {
@@ -133,7 +133,7 @@ test('⑥ 박동은 와도 체크포인트가 실패만 하면 · 박동이 끊�
     await W._resetWalCheckpointerForTest({ tickMs: 60_000, gapMs: 0, stallMs: 600 });
     const b = await openDb('d2.db', { walWorker: true });
     assert.ok(await until(() => W.walOffloadStatus().files.on === 1));
-    assert.equal(auto(b), 0);
+    assert.equal(auto(b), W.HARD_PAGES);
     assert.ok(await until(() => !!W.walOffloadStatus().dead, 3_000), '박동이 없으면 되돌린다');
     assert.equal(auto(b), 1000);
     b.close();
@@ -243,13 +243,13 @@ test('⑩ 등록 답이 오기 전에도 자동 체크포인트는 꺼져 있다
   // (가) 연 바로 그 동기 구간(답이 올 수 없다) — 이미 0
   const a = openSqlite(new DatabaseSync(path.join(DIR, 'pre-ack.db')), { walWorker: true });
   assert.equal(W.walOffloadStatus().files.pending, 1, '아직 답 전');
-  assert.equal(auto(a), 0, '답 전에도 주 연결은 체크포인트하지 않는다(예전: 1,000 — 첫 저장이 주 스레드에서 옮겼다)');
+  assert.equal(auto(a), W.HARD_PAGES, '답 전에도 주 연결은 체크포인트하지 않는다(예전: 1,000 — 첫 저장이 주 스레드에서 옮겼다)');
   a.exec('CREATE TABLE IF NOT EXISTS t (k INTEGER PRIMARY KEY, v TEXT)');
   burst(a, 8_000);   // 약 2MB — 1,000쪽이었다면 이 COMMIT 안에서 주 스레드가 본체로 옮겼다(본체 파일이 MB 단위로 커진다)
   const mainSize = fs.statSync(path.join(DIR, 'pre-ack.db')).size;   // 같은 동기 구간 — 답이 끼어들 수 없다
   assert.ok(mainSize < 512 * 1024, `주 스레드가 체크포인트하지 않았다(본체 ${mainSize}B · WAL ${fs.statSync(path.join(DIR, 'pre-ack.db-wal')).size}B)`);
   assert.ok(await until(() => W.walOffloadStatus().files.on === 1), '답이 오면 on');
-  assert.equal(auto(a), 0);
+  assert.equal(auto(a), W.HARD_PAGES);
   a.close();
   // (나) 워커가 거절(그 사이 파일이 사라짐 — 워커는 없는 파일을 새로 만들지 않는다) → 1,000쪽
   //     워커 스레드는 주 스레드와 동시에 돈다 — 등록 뒤에 지우면 경합이다. 연 연결의 파일을 **등록 전에** 지운다(열린 fd 로는 계속 쓴다).
@@ -257,7 +257,7 @@ test('⑩ 등록 답이 오기 전에도 자동 체크포인트는 꺼져 있다
   const raw = new DatabaseSync(f);
   fs.rmSync(f);
   const b = openSqlite(raw, { walWorker: true });
-  assert.equal(auto(b), 0, '보내는 순간 끈다');
+  assert.equal(auto(b), W.HARD_PAGES, '보내는 순간 방어선 값으로(1,000쪽 아님)');
   assert.ok(await until(() => W.walOffloadStatus().files.off === 1), '거절');
   assert.equal(auto(b), 1000, '거절이면 주 연결이 다시 체크포인트한다(WAL 이 끝없이 자라지 않게)');
   assert.equal(W.walOffloadStatus().refused, 1);

@@ -57,7 +57,8 @@ const clearMarks = () => fs.writeFileSync(MARK, '');
 const nodeWrapper = (file, tag) => writeFile(file, `#!/bin/sh\necho "${tag}:$(id -u):$1" >> '${MARK}'\nexec '${NODE}' "$@"\n`, 0o755);
 // 가짜 확인 도구 — --policy 면 '키 미설정 warn', 아니면 받은 정책을 그대로 말한다(실제 서명 키 없이 경로·권한·정책만 본다)
 const FAKE_CLI = `if (process.argv.includes('--policy')) { console.log('policy=warn source=unconfigured'); process.exit(0); }
-console.log('VERIFY-OK policy=[' + (process.env.UPGRADE_SIGNATURE_POLICY || '') + ']');\n`;
+console.log('VERIFY-OK policy=[' + (process.env.UPGRADE_SIGNATURE_POLICY || '') + ']');
+console.log('VERIFY-ENV rootOnly=' + ('VP_T8_ROOT_ONLY' in process.env) + ' cfg=' + (process.env.CONFIG_DIR ? 'yes' : 'no'));\n`;
 const appTree = (dir) => writeFile(path.join(dir, 'app/server/src/upgrade/verifyCli.js'), FAKE_CLI);
 
 // 새 패키지(root 가 푼 폴더) + 패키지·manifest 파일(내용은 가짜 도구가 보지 않는다)
@@ -273,6 +274,17 @@ test('VERIFY-03 ⑥ 소유 계정 권한으로 확인하는 분기 — portal.en
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.match(r.stdout, /VERIFY-OK policy=\[warn\]/);
   assert.ok(marks().every((x) => !x.startsWith('old:0:')), `${marks()}`);
+  // 보안 잔여 11-27 G2 후속 반증 3회차 T-8: 이 분기의 두 내림(portal.env 한 번 읽기 · 옛 도구 실행)에 root 셸의 환경을 넘기지 않는다.
+  //   표지: BASH_ENV(비대화 bash 가 시작할 때 읽는다 — 읽은 계정을 남긴다) · root 전용 변수. 정책 · CONFIG_DIR 은 넘긴다.
+  const benvMark = path.join(d, 'benv-marks'); writeFile(benvMark, '', 0o666);
+  const benv = path.join(d, 'benv.sh'); writeFile(benv, `echo "$(id -u)" >> '${benvMark}'\n`, 0o644);
+  r = verify(PREFIX, sdir, CFG, pkg, man, 0, { ...env, BASH_ENV: benv, VP_T8_ROOT_ONLY: '1' });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /VERIFY-OK policy=\[warn\]/, '소유 계정 portal.env 의 정책은 예전처럼 읽어 넘긴다');
+  assert.match(r.stdout, /VERIFY-ENV rootOnly=false cfg=yes/, `옛 도구에 root 셸 변수를 넘기지 않는다(CONFIG_DIR 은 넘긴다): ${r.stdout}`);
+  const ids = fs.readFileSync(benvMark, 'utf8').split('\n').filter(Boolean);
+  assert.ok(ids.includes('0'), `대조: root 로 도는 bash 는 BASH_ENV 를 읽었다(표지가 살아 있다): ${ids}`);
+  assert.equal(ids.includes(String(NB.uid)), false, `내린 읽기 bash 는 root 셸 환경(BASH_ENV)을 받지 않는다: ${ids}`);
 });
 
 /* ── VERIFY-04 ───────────────────────────────────────────────────────────────────────────────────────────── */
@@ -301,6 +313,22 @@ test('VERIFY-04 ⑦ 열기 실패를 원인대로 나눈다 — ENOTDIR·EACCES 
   assert.match(r.stdout, /ENOTDIR/, r.stdout);
   assert.doesNotMatch(r.stdout, /일반 파일이 아니거나/);
   assert.equal(fs.readFileSync(path.join(nxt, 'trust/release-signing-keys.conf'), 'utf8'), '{"revoked":["ed25519:0011223344556677"]}', '지난 사본 유지');
+});
+
+test('VERIFY-04 ⑦-b node 없는 한 번 열기는 지역 설정에 기대지 않는다 — stat 의 파일 종류 글자(%F)가 번역되는 환경(흉내 stat · LANG=ko_KR)에서도 일반 파일을 읽는다(G2 후속 반증 3회차 T-8 곁 — 안쪽 stat 도 LC_ALL=C)', () => {
+  const d = path.join(base, 'H3'); mkdirs(d);
+  const bin = path.join(d, 'bin'); mkdirs(bin);
+  const realStat = spawnSync('sh', ['-c', 'command -v stat'], { encoding: 'utf8' }).stdout.trim();
+  // coreutils 의 %F 글자는 gettext 대상으로 알고 있다(gnulib lib/file-type.c — 추정 · 이 컨테이너에는 번역 파일이 없어 실제 ko_KR 출력은 확인하지 못했다) — 흉내: LC_ALL=C 가 아니면 'regular file' 을 '일반 파일' 로
+  writeFile(path.join(bin, 'stat'), `#!/bin/bash\nif [[ "\${LC_ALL:-}" == C ]]; then exec '${realStat}' "$@"; fi\n'${realStat}' "$@" | sed 's/regular file/일반 파일/'\nexit "\${PIPESTATUS[0]}"\n`, 0o755);
+  writeFile(path.join(d, 'portal.env'), 'UPGRADE_SIGNATURE_POLICY=warn\n');
+  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, LANG: 'ko_KR.UTF-8' };
+  delete env.LC_ALL;
+  const probe = bash('stat -c %F "$1"', [path.join(d, 'portal.env')], { env });
+  assert.match(probe.stdout, /일반 파일/, `흉내 stat 이 살아 있다: ${probe.stdout}${probe.stderr}`);
+  const r = bash('vp_safe_read "$1" || echo " rc=$?"', [path.join(d, 'portal.env')], { env });
+  assert.match(r.stdout, /UPGRADE_SIGNATURE_POLICY=warn/, `번역된 파일 종류 글자에도 일반 파일로 읽는다: ${r.stdout}${r.stderr}`);
+  assert.doesNotMatch(r.stdout, /rc=/, r.stdout);
 });
 
 test('VERIFY-04 ⑧ root 가 아닌 계정이 0750 CONFIG_DIR 를 읽으면 EACCES 라고 말한다(생성된 래퍼를 sudo 없이 실행한 경우)', { skip: ROOT_ONLY }, () => {

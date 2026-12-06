@@ -9,7 +9,7 @@ import { serversForVcenter, registryLoadError, listServers } from '../../veeam/r
 import { getRecord, usableResult } from '../../veeam/store.js';
 import { matchToVcenter, withoutStaleRunning, buildVmDetail, TASK_MSG } from '../../veeam/parse.js';
 import { pollMs } from '../../veeam/poller.js';
-import { isAdminDetailUser, isDemoGuest } from '../../auth/demoGuest.js';
+import { isAdminDetailUser, isDemoGuest, demoMailTextView, DEMO_ONLY_REASON } from '../../auth/demoGuest.js';   // demoMailTextView: 보안 잔여 11-27 L7 반증 4회차 후속 — 데모 판본의 메일 서버 응답 원문(auth/demoGuest.js demoMailTextView — 판정 하나)
 import { listRegistry as listVcenters } from '../../vcenter/registry.js';
 import { isMockMode } from '../../mock/demo/flags.js';
 import { demoVeeamMatch, demoVeeamDetail } from '../../mock/demo/veeam.js';
@@ -38,22 +38,23 @@ import { cloneStateByVm } from '../../vmclone/jobState.js';   // v2.803 백업 �
 import { jobsRev } from '../../vmclone/store.js';
 import { jobDigests as bareosJobDigests, registryLoadError as bareosRegistryLoadError, registryRev as bareosRegistryRev } from '../../bareos/registry.js';   // v2.828 Detail 'Bareos' 칸
 import { bareosVmView } from '../../bareos/vmView.js';   // v2.801 VM 전체 정보 내보내기의 Veeam 묶음(같은 vcBackup → vmBackupView)
-import { listGroups as bareosGroups, groupsLoadError as bareosGroupsLoadError, groupsRev as bareosGroupsRev } from '../../bareos/groups.js';   // v2.835 Detail '다음 예정'(Bareos 그룹 예약)
+import { listGroups as bareosGroups, groupsLoadError as bareosGroupsLoadError, groupsRev as bareosGroupsRev } from '../../bareos/groups.js';
+import { groupHoldReason as bareosGroupHoldReason } from '../../bareos/groupRunner.js';   // 화면 반증 9회차 N9-2: Summary '다음 회차' 가 예약 보류를 말한다(틱과 같은 판정)   // v2.835 Detail '다음 예정'(Bareos 그룹 예약)
 import { nextSlot as bareosNextSlot } from '../../bareos/groupSchedule.js';
 import { policyFields } from '../../veeam/backupPolicy.js';   // v2.835 백업 정책 · 실제 · 정책≠실제 · 마지막 성공
 import { newSiteAgg, addSiteVm, finishSiteAgg, sumSiteAggs, countVeeamWindow, staleQueryOf, newStaleAcc, addStaleRows, finishStaleRows } from '../../veeam/backupSummaryAgg.js';
 import { inRegion, regionsOf, regionQuery } from '../../veeam/summaryRegion.js';   // v3.10.17 Summary 리전 범위(허브 KPI 카드 → ?region=)   // v2.836 Summary 법인 집계 · 전체 법인 찾기
 import { corpView as bareosCorpView } from './bareosLive.js';
-import { directorInfo as bareosDirectorInfo } from './bareosViews.js';   // 53회차 S1: Director 조회 실패 법인은 결과 모름(현황판 · 그룹과 같은 판정 코어)   // v2.837 Summary '멈춤 의심'(진행 현황과 같은 판정 — 조회를 새로 일으키지 않는다)
-import { effectiveSettings as bareosEffectiveSettings, isDemoActive as bareosIsDemoActive } from '../../bareos/service.js';
-import { directorById as bareosDirectorById, jobDirectorId as bareosJobDirectorId } from '../../bareos/settings.js';
+import { directorInfo as bareosDirectorInfo, setUnreadBit as bareosSetUnreadBit } from './bareosViews.js';   // 53회차 S1: Director 조회 실패 법인은 결과 모름(현황판 · 그룹과 같은 판정 코어)   // v2.837 Summary '멈춤 의심'(진행 현황과 같은 판정 — 조회를 새로 일으키지 않는다)
+import { readableSettings as bareosReadableSettings, isSettingsUnreadable as bareosSettingsUnreadable, isDemoActive as bareosIsDemoActive } from '../../bareos/service.js';   // 화면 반증 6회차 S6-1: 못 읽으면 null(모름) — 빈 설정을 '매핑 없음' 으로 읽지 않게
+import { directorById as bareosDirectorById, jobDirectorId as bareosJobDirectorId, settingsRev as bareosSettingsRev } from '../../bareos/settings.js';
 import { directorNextByJob, policySummary as bareosPolicySummary, directorScheduleItems, policyRev as bareosPolicyRev, errorVolumeItems as bareosErrorVolumeItems } from '../../bareos/policy.js';   // v2.839 Director 정책 수집본(접속하지 않는다)
 import { pollerStatus as bareosPollerStatus } from '../../bareos/poller.js';
 import { LIVE_IDLE_MS as BAREOS_LIVE_IDLE_MS } from '../../bareos/liveStatus.js';
 import { relayLimits as bareosRelayLimits } from '../../bareos/edgeOps.js';   // v2.872 통합 에러 로그 서랍 — 엣지 대행 법인의 로그 회신 시한
 import { veeamJobItems, jobsFromRows, groupItems, overlapOf, groupOverlaps, sevenDays, MAX_ITEMS_PER_SITE } from '../../veeam/backupSchedule.js';   // v2.838 '백업 스케줄 — 다음 24시간' · v2.840 그룹 카드 겹침
 import { ERROR_DAYS, veeamVmRows, bareosRows, stuckRows, emSessionRows, collectRows, volumeRows, finishErrors } from '../../veeam/backupErrors.js';   // v2.838 통합 에러 로그
-import { loadAlert, saveAlert, alertLoadError, alertStatus, sendNow as sendStaleAlertNow, setStaleProvider, MAIL_KIND as STALE_MAIL_KIND } from '../../veeam/staleAlert.js';   // v2.838 백업 안 된 VM 일일 메일
+import { loadAlert, saveAlert, alertLoadError, alertStatus, sendNow as sendStaleAlertNow, setStaleProvider, MAIL_KIND as STALE_MAIL_KIND, staleCountPhrase } from '../../veeam/staleAlert.js';   // v2.838 백업 안 된 VM 일일 메일
 import { load as loadMailSettings } from '../../mail/settings.js';
 import { dayIndex, dayStartMs } from '../../util/dayKey.js';
 import { codeOf503 } from '../../util/persistent503.js';
@@ -70,11 +71,11 @@ import { getEmRecord } from '../../veeam/em/store.js';
 import { emPollMs, emAuthGuard } from '../../veeam/em/poller.js';
 import { sessionDetail } from '../../veeam/em/client.js';
 import { withDeadline } from '../../util/deadline.js';
-import { emView, jobsView, licenseTotals, vcIndexOf } from '../../veeam/em/view.js';
+import { emView, jobsView, licenseTotals, vcIndexOf, emStatusForViewer, EM_FAIL_TEXT, EM_SECTION_FAIL_TEXT } from '../../veeam/em/view.js';
 import { getEmMap, emMapRev } from '../../veeam/em/mapping.js';
 import { currentLicenses } from '../../veeam/licenseWatch.js';
 import { licenseHistory, repoHistory } from '../../veeam/historyDb.js';
-import { demoEmViews, demoLicenses, demoSessionDetail, DEMO_EM_IDS } from '../../mock/demo/veeamEm.js';
+import { demoEmViews, demoLicenses, demoEmSession, DEMO_EM_IDS } from '../../mock/demo/veeamEm.js';
 import { emSourcesForVcenter, emLinkedVcenter, emSourcesRev } from '../../veeam/em/sources.js';   // v2.795 EM 을 vCenter 화면의 Veeam 출처로(VM 단위)   // v2.784 백업 표시(중요도·백업 필요·메모)
 import { scopeSig } from '../../util/scopeSig.js';
 import { textFields } from '../../util/coercionTrap.js';   // 163회차: 본문 값이 객체 · 배열이면 String()/Number()/.trim() 이 던져 500 이었다 — 400
@@ -774,7 +775,7 @@ async function summaryData(req, snap, scope, region = '') {
   const rows = []; const jobs = [];
   const marks = getMarks(); const now = Date.now(); let prio = []; const prioOk = req.publicApi !== true && detailToolOk(req);   // v3.42.0 공개 API(backupSummaryRowsFor)는 우선순위 VM(VM 이름)을 계산하지 않는다
   const marksBad = marksUnreadable();
-  let bset = null; try { bset = bareosEffectiveSettings(); } catch { bset = null; }   // v2.837 — 못 읽으면 Bareos 매핑·대행 표시는 모름(null)
+  let bset = null; try { bset = bareosReadableSettings(); } catch { bset = null; }   // v2.837 — 못 읽으면 Bareos 매핑·대행 표시는 모름(null) · 6회차 S6-1: 빈 설정이 아니라 null
   for (const vc of vcs) {
     await maybeYield();
     const vms = vmsBy.get(vc.id) || [];
@@ -792,7 +793,7 @@ async function summaryData(req, snap, scope, region = '') {
     if (prioOk) for (const c of priorityCandidates(b.scopedVms, { byVm: b.match?.byVm || null, marks, veeamKnown: b.row.veeam != null || !b.linked, absentKnown: !b.row.veeamAbsentUnknown, now, cloneOf })) {
       prio.push({ ...c, vcenterId: vc.id, vcName: vc.name || vc.id });
     }
-    rows.push({ id: vc.id, name: vc.name || vc.id, ...b.row, pa: finishSiteAgg(pa), ...(vr.bareosKnown ? {} : { bareosUnknown: true, ...(vr.bareosDirFail ? { bareosDirFail: true } : {}) }), ...bx,
+    rows.push({ id: vc.id, name: vc.name || vc.id, ...b.row, pa: finishSiteAgg(pa), ...(vr.bareosKnown ? {} : { bareosUnknown: true, ...(vr.bareosDirFail ? { bareosDirFail: true } : {}), ...(vr.bareosSetUnread ? { bareosSetUnread: true } : {}) }), ...bx,
       w: marksWritable(req, snap, vc.id), veeamAuth: b.views.filter((v) => v.authStopped).length,
       veeamReason: b.vcnt?.reason || '', veeamServers: b.views.length, veeamFailed: b.vcnt?.failed || 0, veeamStale: b.vcnt?.stale || 0,
       ...(b.vcnt?.hostMismatch ? { hostMismatch: true } : {}), snapReason: b.sc?.reason || '', ...(isMockMode() && b.linked && !veeamLinked(vc.id) ? { demo: true } : {}) });
@@ -804,15 +805,22 @@ async function summaryData(req, snap, scope, region = '') {
   const prioTotal = prio.length;
   prio.sort(priorityRank);
   if (prio.length > PRIORITY_MAX) prio = prio.slice(0, PRIORITY_MAX);
-  const totals = { ...backupTotals(rows), pa: sumSiteAggs(rows.map((r) => r.pa)), bareosUnknownSites: rows.filter((r) => r.bareosUnknown).length, bareosDirFailSites: rows.filter((r) => r.bareosDirFail).length,   // 53회차 S1: 그중 Director 조회 실패
+  const totals = { ...backupTotals(rows), pa: sumSiteAggs(rows.map((r) => r.pa)), bareosUnknownSites: rows.filter((r) => r.bareosUnknown).length, bareosDirFailSites: rows.filter((r) => r.bareosDirFail).length, bareosSetUnreadSites: rows.filter((r) => r.bareosSetUnread).length,   // 53회차 S1: 그중 Director 조회 실패
     stuck: rows.some((r) => Number.isFinite(r.stuck)) ? rows.reduce((n, r) => n + (Number.isFinite(r.stuck) ? r.stuck : 0), 0) : null };
   // v2.837 두 카드 — EM 은 전 법인 자료라 전체 범위 계정만(범위 계정은 null · 화면 '—' — /tools/backup-em 과 같은 게이트) · Director 조회 상태는 범위 안 법인의 Director 만
   const em = allowed ? null : await emSummary(now);
   // v2.839 Bareos 카드 '풀 사용' · '스케줄' · 용량 카드 'Full 풀 가득 참' — 범위 안 Director 의 정책 수집본(없으면 null — '수집 전')
   let bareosPolicy = null;
   const regionSet = region ? new Set(vcs.map((v) => v.id)) : allowed;   // v3.10.21 리전 보기면 Director 정책 요약(풀 · 스케줄 · 다음 회차)도 그 리전 법인만 — 리전이 없으면 사용자 범위 그대로(null = 전체)
-  try { if (bset) bareosPolicy = bareosPolicySummary(bset, regionSet, bareosRegistryLoadError() ? [] : bareosJobDigests(), { now, demo: bareosIsDemoActive() }); } catch { bareosPolicy = null; }
-  return { ok: true, at: Date.now(), scope, region, regions: regionsOf(vcsAll), rows, totals, bareosGroups: bareosGroupCounts(new Set(vcs.map((v) => v.id)), now), bareosPolicy, directors: bareosDirectorHealth(rows, bset), em, emFleetWide: !!(em && region), priority: prioOk ? { items: prio, total: prioTotal, truncated: prioTotal > prio.length || undefined } : { withheld: 'detail-tool' }, ...(admin ? { runningJobs: jobs } : {}), registryUnreadable: registryBroken() || undefined,
+  const regUnread = bareosRegUnreadBit() === 1;
+  try {
+    if (bset) bareosPolicy = bareosPolicySummary(bset, regionSet, regUnread ? [] : bareosJobDigests(), { now, demo: bareosIsDemoActive() });
+    // 화면 반증 9회차 N9-2(재현): 원장을 못 읽으면 범위 · 리전 보기의 Director 스케줄 수 · 다음 실행은 모른다 — 스케줄의 잡을 법인으로 고르는 표가 원장이라
+    //   빈 원장으로 세면 '스케줄 0'(읽힘 1 → 못 읽음 0) · 다음 실행 없음이 됐다. 전체 보기(regionSet null)는 법인을 고르지 않아 그대로 안다.
+    if (bareosPolicy && regUnread && regionSet) bareosPolicy = { ...bareosPolicy, schedules: null, next: null };
+  } catch { bareosPolicy = null; }
+  const groupHold = bareosGroupHoldReason();   // N9-2: 그룹 예약 보류 중이면 화면 '다음 회차' 가 그룹 회차를 다음 실행으로 보이지 않는다
+  return { ok: true, at: Date.now(), scope, region, regions: regionsOf(vcsAll), rows, totals, bareosGroups: bareosGroupCounts(new Set(vcs.map((v) => v.id)), now), bareosPolicy, ...(groupHold ? { bareosGroupsHeld: groupHold } : {}), ...(regUnread ? { bareosRegistryUnreadable: true } : {}), directors: bareosDirectorHealth(rows, bset), em, emFleetWide: !!(em && region), priority: prioOk ? { items: prio, total: prioTotal, truncated: prioTotal > prio.length || undefined } : { withheld: 'detail-tool' }, ...(admin ? { runningJobs: jobs } : {}), registryUnreadable: registryBroken() || undefined, bareosSettingsUnreadable: bareosSettingsUnreadable() || undefined,
     marksUnreadable: unreadable || undefined, marksCorruptKept: (!unreadable && marksCorruptKept()) || undefined };
 }
 
@@ -833,12 +841,14 @@ async function detailData(req, snap, t, scope) {
   const now = Date.now();
   const unreadable = marksUnreadable();   // v2.785(GR R-B2)
   const vr = backupVmRows(vc, b, { now, marks: getMarks(), unreadable });
-  const vms = vr.vms;
+  // 보안 잔여 11-27 G7 후속(반증 S-1 — 재현): 표시를 마지막으로 고친 포탈 계정(m.by)은 관리자 판본만(v2.901 S3 '계정 이름은 관리자 판본만' — operator · 데모 계정은 빈 칸,
+  //   화면은 '—'). 표시 값 · 시각은 그대로. 응답 캐시 열쇠에 admin 이 이미 있다(라우트 extraKey).
+  const vms = admin ? vr.vms : vr.vms.map((r) => (r.m && r.m.by ? { ...r, m: { ...r.m, by: '' } } : r));
   const views = b.views.map((v) => ({ name: v.name, ok: v.ok, lastOkTs: v.lastOkTs, stale: v.stale, error: v.error, authStopped: v.authStopped, via: v.via, ...(admin && v.runningJobs ? { runningJobs: v.runningJobs } : {}) }));
   return { ok: true, at: now, scope, vcenter: { id: vc.id, name: vc.name || vc.id }, row: { ...b.row, veeamReason: b.vcnt?.reason || '', snapReason: b.sc?.reason || '', ...(b.vcnt?.hostMismatch ? { hostMismatch: true } : {}) },
     linked: b.linked, servers: views, snapDays: b.ev?.days ?? null, snapSource: b.ev?.source || '', vms, ...(b.match?.aliasHosts && admin ? { aliasHosts: b.match.aliasHosts } : {}),
     writable: marksWritable(req, snap, vc.id), marksUnreadable: unreadable || undefined, marksCorruptKept: (!unreadable && marksCorruptKept()) || undefined,
-    bareosUnreadable: !vr.bareosKnown || undefined, bareosDirFail: vr.bareosDirFail || undefined };   // 버그 점검 W2: Bareos 원장을 못 읽었다 — 화면의 Bareos 칩은 '—'(0 이 아니다) · 53회차 S1: 그 까닭이 Director 조회 실패
+    bareosUnreadable: !vr.bareosKnown || undefined, bareosDirFail: vr.bareosDirFail || undefined, bareosSetUnread: vr.bareosSetUnread || undefined };   // 버그 점검 W2: Bareos 원장을 못 읽었다 — 화면의 Bareos 칩은 '—'(0 이 아니다) · 53회차 S1: 그 까닭이 Director 조회 실패
 }
 
 /**
@@ -856,22 +866,28 @@ function backupVmRows(vc, b, { now = Date.now(), marks = getMarks(), unreadable 
   //   '백업 안 된 VM' · 일일 메일이 '모름' 대신 '오래됨(확정)' 으로 보였다. 그 법인은 원장을 못 읽은 것과 같이 '모름'(null)으로 둔다(소비처가 이미 그 판정을 한다).
   //   Director 를 묶지 않은 법인(unset)은 빼지 않는다 — 방식 bareos 인 VM 의 '미등록' 은 실제로 아는 사실이다.
   const dirInfo = bareosDirInfoOf(vc.id);
-  const dirFail = !!dirInfo && !dirInfo.resultsKnown && (dirInfo.state === 'auth' || dirInfo.state === 'error');
+  // 화면 반증 6회차 S6-1: Bareos 설정 파일을 못 읽으면 폴러도 Director 를 모른다(빈 설정) — 원장의 결과는 옛 값이다. Director 조회 실패와 같이 '모름'(null)이되
+  //   까닭은 따로 싣는다(화면이 'Director 조회 실패' 라고 말하지 않게).
+  const setUnread = bareosSettingsUnreadable();
+  // 화면 반증 9회차 N9-1(재현): 원장을 못 읽은 채 그 Director 의 인증 정지 기록이 남아 있으면 세부 배너 · 머리 줄 · Summary 법인 줄이 'Director 조회 실패' 로 말하고
+  //   원장 못 읽음 · 그룹 예약 보류를 빠뜨렸다 — 설정 못 읽음과 같이 원장 못 읽음도 dirFail 에서 뺀다(결과는 어느 쪽이든 '모름' — 까닭을 원장으로 말한다).
+  const regUnread = bareosRegUnreadBit() === 1;
+  const dirFail = !setUnread && !regUnread && !!dirInfo && !dirInfo.resultsKnown && (dirInfo.state === 'auth' || dirInfo.state === 'error');
   const partialPoll = !!dirInfo?.partial;   // 반증 G1(55회차 #9): 잘린 조회 — 진행 중 VM 의 결과는 모름(법인 칩 · 그룹 · CSV 와 같은 판정)
   const ledger = bareosStatesOf(vc.id);   // 반증 F1: 원장 그대로(지난 실패 · 경고 실행 기록은 Director 가 지금 닿지 않아도 사실이다 — 오류 목록 · 멈춤 의심은 이것으로)
-  const bareos = dirFail ? null : ledger;   // v2.828 — Bareos 잡(원장) · 못 읽으면 null(Bareos 칸 '모름') · 53회차 S1: Director 조회 실패면 현재 결과는 모름
+  const bareos = dirFail || setUnread ? null : ledger;   // v2.828 — Bareos 잡(원장) · 못 읽으면 null(Bareos 칸 '모름') · 53회차 S1: Director 조회 실패면 현재 결과는 모름
   // 101회차 I1: Director 스케줄의 다음 실행은 정책 수집본 + 원장의 잡(있음 · 켜짐)으로 정한다 — 조회 결과가 아니다. 53회차 S1 이 bareos 를 null 로 넘겨
   //   Director 조회 실패 법인의 '다음 예정' 이 포탈 그룹 회차만 남았다(같은 수집본을 쓰는 백업 일정 화면에는 그 회차가 보인다) — 원장(ledger)으로
   const groupNext = bareosGroupNext(vc.id, now, ledger);   // v2.835 — VM id → 다음 그룹 회차 { at, lv, g } · v2.839 Director 스케줄 { at, lv, s }(못 읽으면 빈 맵 — 칸 '—')
   const vms = b.scopedVms.map((vm) => vmBackupView(vm, b.match?.byVm?.[vm.id], b.ev?.byVm?.[vm.id], { veeamKnown: veeamKnown || !b.linked, snapKnown, absentKnown: !b.row.veeamAbsentUnknown, now, mark: markView(marks[vm.id]),
     clone: withClone ? (clones ? cloneView(clones.get(vm.id)) : null) : undefined })).map((row) => withBareos(row, bareos, unreadable, partialPoll))
     .map((row) => { const nx = groupNext.get(row.id); return { ...row, ...policyFields(row, { marksKnown: !unreadable, bareosKnown: bareos != null, now }), ...(nx ? { nx } : {}) }; });
-  return { vms, bareosKnown: bareos != null, bareos, ledger, ...(dirFail ? { bareosDirFail: true } : {}) };
+  return { vms, bareosKnown: bareos != null, bareos, ledger, ...(dirFail ? { bareosDirFail: true } : {}), ...(setUnread ? { bareosSetUnread: true } : {}) };
 }
 
 /** 53회차 S1: 이 vCenter 의 Director 상태(directorInfo 하나 — 현황판 · 그룹과 같은 판정). 판정을 못 하면 null(예전대로 — 결과를 안다고 본다). */
 function bareosDirInfoOf(vcenterId) {
-  try { return bareosDirectorInfo(vcenterId, bareosEffectiveSettings(), bareosPollerStatus(), bareosIsDemoActive()); } catch { return null; }
+  try { const s = bareosReadableSettings(); return s ? bareosDirectorInfo(vcenterId, s, bareosPollerStatus(), bareosIsDemoActive()) : null; } catch { return null; }
 }
 
 /** v2.836 Summary 의 Bareos 카드 — 범위 안 법인의 백업 그룹 수 · 예약이 켜진 그룹 수. 그룹 파일을 못 읽으면 null(0 이 아니다). */
@@ -1041,7 +1057,8 @@ async function scheduleData(req, snap, scope, region = '') {
   const week = now + 7 * 86_400_000; const h24 = now + 86_400_000;
   // v2.839 Director 스케줄 회차(정책 수집본 — 그 법인의 포탈 잡이 든 회차만 · Director 에 접속하지 않는다)
   let dirItems = new Map();
-  try { dirItems = directorScheduleItems(bareosEffectiveSettings(), bareosRegistryLoadError() ? [] : bareosJobDigests(), now, week, { demo: bareosIsDemoActive() }); } catch { dirItems = new Map(); }
+  const regUnread = bareosRegUnreadBit() === 1;   // 8회차 N8-2: 원장을 못 읽으면 Director 회차(포탈 잡이 든 회차)를 모르고 그룹 예약도 보류다 — 응답 표지
+  try { const bs = bareosReadableSettings(); if (bs) dirItems = directorScheduleItems(bs, regUnread ? [] : bareosJobDigests(), now, week, { demo: bareosIsDemoActive() }); } catch { dirItems = new Map(); }   // 6회차 S6-1: 못 읽으면 Director 회차 모름(응답 표지)
   const sites = [];
   for (const vc of vcs) {
     await maybeYield();
@@ -1059,7 +1076,7 @@ async function scheduleData(req, snap, scope, region = '') {
     return { id: x.id, name: x.name, veeam: v.slice(0, MAX_ITEMS_PER_SITE), bareos: x.bareos ? g.slice(0, MAX_ITEMS_PER_SITE) : null, overlap: overlapOf(v, g), more: Math.max(0, v.length - MAX_ITEMS_PER_SITE) + Math.max(0, g.length - MAX_ITEMS_PER_SITE),
       ...(x.bareos ? { groups: groupOverlaps(v, g) } : {}) };
   });
-  return { ok: true, at: now, hours: 24, rows, days: sevenDays(sites.map((x) => ({ veeam: x.veeam, bareos: x.bareos || [] })), dayStartMs(dayIndex(now))), ...(groups ? {} : { groupsUnreadable: true }) };
+  return { ok: true, at: now, hours: 24, rows, days: sevenDays(sites.map((x) => ({ veeam: x.veeam, bareos: x.bareos || [] })), dayStartMs(dayIndex(now))), ...(groups ? {} : { groupsUnreadable: true }), ...(bareosSettingsUnreadable() ? { bareosSettingsUnreadable: true } : {}), ...(regUnread ? { bareosRegistryUnreadable: true } : {}) };   // 6회차 S6-1: Director 회차 모름
 }
 
 /**
@@ -1075,7 +1092,7 @@ async function errorsData(req, snap, scope, days, region = '') {
   for (const vm of snap?.vms || []) { const a = vmsBy.get(vm.vcenterId); if (a) a.push(vm); else vmsBy.set(vm.vcenterId, [vm]); }
   const maybeYield = createYielder(15);
   const now = Date.now(); const since = now - days * 86_400_000; const marks = getMarks(); const unreadable = marksUnreadable();
-  let bset = null; try { bset = bareosEffectiveSettings(); } catch { bset = null; }
+  let bset = null; try { bset = bareosReadableSettings(); } catch { bset = null; }   // 6회차 S6-1: 못 읽으면 null — 대행 · 멈춤 의심은 모름
   let byDir = {}; try { byDir = bareosPollerStatus().directors || {}; } catch { byDir = {}; }
   const rows = []; const collect = []; let bareosUnknownSites = 0; const seenDir = new Set();
   for (const vc of vcs) {
@@ -1153,6 +1170,14 @@ async function staleData(req, snap, scope, o) {
 }
 
 /**
+ * 화면 반증 7회차 N7-1(재현): 백업 현황 캐시 열쇠의 Bareos 설정 조각 — 설정 세대(매핑 · Director 저장) + 못 읽음 비트(bareosViews.setUnreadBit 하나).
+ *   빠져 있어 회복 뒤에도 같은 스냅샷 세대 · 60초 안에는 '설정 못 읽음' 응답이 캐시로 나갔다(Bareos 현황 · 정책 · 진행은 6회차 N6-1(b)에 이미 달았다).
+ */
+// 8회차(N8-2 조사 중 판독): 원장 읽기 오류도 재시작 없이 풀린다(30초 재읽기 — registryRev 는 오르지 않는다) — Bareos 화면(bareosViews · bareosBackup)처럼 못 읽음 비트를 단다
+const bareosRegUnreadBit = () => { try { return bareosRegistryLoadError() ? 1 : 0; } catch { return 1; } };
+const bareosSetKey = () => `|bs${bareosSettingsRev()}|bu${bareosSetUnreadBit()}|br${bareosRegUnreadBit()}`;
+
+/**
  * v2.835: 그 vCenter 의 VM → 다음 Bareos 그룹 회차(그룹 예약이 켜진 그룹만 · groupSchedule.nextSlot). 그룹 파일을 못 읽으면 빈 맵(다음 예정 '—' — 없다고 단정하지 않는다).
  *   VM 은 그룹 하나에만 든다(groups.js) — 한 번 훑어 맵을 만든다(VM 수 + 그룹 수).
  */
@@ -1171,8 +1196,8 @@ function bareosGroupNext(vcenterId, now, bareos = null) {
   } catch { /* 모름 — 그룹 회차 없음 */ }
   // v2.839 Director 스케줄의 다음 실행(정책 수집본 — Director 에 접속하지 않는다) — 그룹 회차보다 이르면 그것을(둘 다 돌면 먼저 도는 것)
   try {
-    if (bareos) {
-      const st = bareosEffectiveSettings();
+    const st = bareos ? bareosReadableSettings() : null;   // 6회차 S6-1: 못 읽으면 Director 회차 모름(빈 설정으로 잡의 Director 를 정하지 않는다)
+    if (bareos && st) {
       const byDir = new Map();
       for (const [vmId, j] of bareos) {
         if (!j?.bareosJob || j.enabled === false) continue;
@@ -1262,7 +1287,10 @@ async function emData(admin) {
     const map = getEmMap();   // v2.788.1 매핑(백업 서버 → vCenter·B&R 등록)
     views = ems.map((em) => emView(em, getEmRecord(em.id), { brServers, map, vcName, vcIndex, maxAgeMs: emPollMs() * 3, now }));
   }
-  if (!admin) views = views.map(({ host: _h, port: _p, ...v }) => v);
+  // 보안 잔여 11-27 G7(화면 관찰 — 재현): 비관리자 판본(operator · 데모 계정 — v2.743)은 주소 칸만 빼고 수집 상태의 오류 원문('10.66.40.40:9398 연결이 거부되었습니다')을
+  //   그대로 실었다 — 상태도 비관리자 판본으로(veeam/em/view.js emStatusForViewer — 형제 출구 sources.js 와 같은 고정 문구). hosts 는 요청마다 새 배열(scrubberFor 캐시 규약).
+  //   G7 후속 N-2(반증 — 재현): 데모 EM 합성 상태(사람 EM 0개 · mock — 주소 없는 예시 문구)까지 고정 문구로 바꿔 데모 시연의 정보가 줄었다 — 가리는 것은 사람이 등록한 EM 만.
+  if (!admin) { const hosts = ems.map((e) => String(e.host || '')).filter(Boolean); views = views.map(({ host: _h, port: _p, ...v }) => (demo ? v : { ...v, status: emStatusForViewer(v.status, { admin: false, hosts }) })); }
   let licItems = currentLicenses();
   if (!licItems.length && isMockMode() && !brServers.length) licItems = demoLicenses(now);
   const [licHist, repoHist] = await Promise.all([licenseHistory(90, now), repoHistory(90, now)]);
@@ -1314,9 +1342,10 @@ async function backupObserveData(snap) {
       }),
     };
     const dir = bareosDirInfoOf(vc.id);
+    const setUnread = bareosSettingsUnreadable();   // 6회차 S6-1: 못 읽으면 매핑 모름(null) — 'unset'(미설정)으로 단정하지 않는다
     const bmsg = vr.ledger ? new Map(bareosRows(vr.ledger, null, { id: vc.id, name: vc.name || vc.id }, 0).map((x) => [String(x.jobid), x.msg])) : new Map();
     const bareos = {
-      mapped: !!dir && dir.state !== 'unset', state: dir?.state || 'unset', resultsKnown: !!dir?.resultsKnown && !!vr.ledger, partial: !!dir?.partial, at: dir?.at ?? null,
+      mapped: setUnread ? null : !!dir && dir.state !== 'unset', state: setUnread ? 'unreadable' : dir?.state || 'unset', resultsKnown: !setUnread && !!dir?.resultsKnown && !!vr.ledger, partial: !!dir?.partial, at: dir?.at ?? null,
       // v3.59 관측용 잡 — 판정 · 중복 제거 · 완결 근거는 backupLedger.bareosJobView 하나(시험이 실제 보기 모양으로 부른다)
       jobs: vr.ledger ? [...vr.ledger.values()].filter((j) => !j.demo || bareosIsDemoActive()).map((j) => bareosJobView(j, (id) => bmsg.get(String(id)))) : [],
     };
@@ -1346,7 +1375,7 @@ export function registerBackupStatus(api) {
     const admin = isAdminDetailUser(req.user);
     const scope = scopeOf(req);
     return memoJson(req, res, 'backup-summary', async () => summaryData(req, snap, scope, regionQuery(req.query)),
-      { ttlMs: 60_000, extraKey: `${scopeKey(req.user, snap)}|${admin ? 'admin' : 'user'}|m${marksRev()}|d${detailToolOk(req) ? 1 : 0}|em${emSourcesRev()}|c${jobsRev()}|b${bareosRegistryRev()}|g${bareosGroupsRev()}|w${writeKeyOf(req, snap)}|bp${bareosPolicyRev()}` });   // v2.839 bp = 정책 수집본 리비전   // v2.837 w = 쓰기 가능 법인(rows[].w — 같은 범위라도 operator·viewer·writeVcenters 가 다르다)   // v2.787 Detail 접근(우선순위 VM) · 키에 req.originalUrl(전원·제외)도 든다(shared.js) · v2.784 표시 리비전(저장 즉시 수가 바뀐다) · v2.806 c = 복제 잡 기록 리비전(우선순위 VM 의 Clone 상태)
+      { ttlMs: 60_000, extraKey: `${scopeKey(req.user, snap)}|${admin ? 'admin' : 'user'}|m${marksRev()}|d${detailToolOk(req) ? 1 : 0}|em${emSourcesRev()}|c${jobsRev()}|b${bareosRegistryRev()}|g${bareosGroupsRev()}|gh${bareosGroupHoldReason() || 0}|w${writeKeyOf(req, snap)}|bp${bareosPolicyRev()}${bareosSetKey()}` });   // v2.839 bp = 정책 수집본 리비전   // v2.837 w = 쓰기 가능 법인(rows[].w — 같은 범위라도 operator·viewer·writeVcenters 가 다르다)   // v2.787 Detail 접근(우선순위 VM) · 키에 req.originalUrl(전원·제외)도 든다(shared.js) · v2.784 표시 리비전(저장 즉시 수가 바뀐다) · v2.806 c = 복제 잡 기록 리비전(우선순위 VM 의 Clone 상태)
   });
 
   /*
@@ -1363,7 +1392,7 @@ export function registerBackupStatus(api) {
     const admin = isAdminDetailUser(req.user);
     const scope = scopeOf(req);
     return memoJson(req, res, 'backup-summary-stale', async () => staleData(req, snap, scope, o),
-      { ttlMs: 60_000, extraKey: `${scopeKey(req.user, snap)}|${admin ? 'admin' : 'user'}|m${marksRev()}|em${emSourcesRev()}|b${bareosRegistryRev()}|g${bareosGroupsRev()}` });
+      { ttlMs: 60_000, extraKey: `${scopeKey(req.user, snap)}|${admin ? 'admin' : 'user'}|m${marksRev()}|em${emSourcesRev()}|b${bareosRegistryRev()}|g${bareosGroupsRev()}${bareosSetKey()}` });
   });
 
   /*
@@ -1376,7 +1405,7 @@ export function registerBackupStatus(api) {
     const admin = isAdminDetailUser(req.user);
     const scope = scopeOf(req);
     return memoJson(req, res, 'backup-summary-schedule', async () => scheduleData(req, snap, scope, regionQuery(req.query)),
-      { ttlMs: 60_000, extraKey: `${scopeKey(req.user, snap)}|${admin ? 'admin' : 'user'}|em${emSourcesRev()}|g${bareosGroupsRev()}|bp${bareosPolicyRev()}|r${bareosRegistryRev()}` });
+      { ttlMs: 60_000, extraKey: `${scopeKey(req.user, snap)}|${admin ? 'admin' : 'user'}|em${emSourcesRev()}|g${bareosGroupsRev()}|bp${bareosPolicyRev()}|r${bareosRegistryRev()}${bareosSetKey()}` });
   });
   api.get('/tools/backup-summary/errors', toolsPerm, (req, res) => {
     if (!detailToolOk(req)) return res.status(403).json({ ok: false, reason: '이 계정은 Detail 화면이 허용되지 않아 VM 별 에러 로그를 볼 수 없습니다(관리자가 정한 도구별 접근).' });
@@ -1385,7 +1414,7 @@ export function registerBackupStatus(api) {
     const admin = isAdminDetailUser(req.user);
     const scope = scopeOf(req);
     return memoJson(req, res, 'backup-summary-errors', async () => errorsData(req, snap, scope, days, regionQuery(req.query)),
-      { ttlMs: 60_000, extraKey: `${scopeKey(req.user, snap)}|${admin ? 'admin' : 'user'}|em${emSourcesRev()}|b${bareosRegistryRev()}|bp${bareosPolicyRev()}` });   // 백업 표시(정책)는 에러 행에 쓰지 않는다 — m 없음 · v2.840 오류 볼륨 = 정책 수집본(bp)
+      { ttlMs: 60_000, extraKey: `${scopeKey(req.user, snap)}|${admin ? 'admin' : 'user'}|em${emSourcesRev()}|b${bareosRegistryRev()}|bp${bareosPolicyRev()}${bareosSetKey()}` });   // 백업 표시(정책)는 에러 행에 쓰지 않는다 — m 없음 · v2.840 오류 볼륨 = 정책 수집본(bp)
   });
 
   /*
@@ -1406,7 +1435,7 @@ export function registerBackupStatus(api) {
     try { const m = loadMailSettings(); mail = { enabled: !!m?.enabled, kindEnabled: m?.kinds?.[STALE_MAIL_KIND]?.enabled !== false }; } catch { mail = null; }
     // v2.901(점검 S3 — 사용자 결정 '관리자 판본에만'): 저장한 관리자 계정명(savedBy)은 관리자 판본에만 — 형제 Bareos 사전 점검 cfgOut 과 같은 가림.
     const settings = loadAlert();
-    return res.json({ ok: true, canEdit: alertEditor(req), settings: isAdminDetailUser(req.user) ? settings : maskSavedBy(settings), unreadable: !!alertLoadError() || undefined, unreadableRead: !!alertLoadError()?.readError || undefined, status: alertStatus(), mail });   // 18회차 F18-2: 읽기 오류 표지 — 화면이 보존본 대신 읽기 오류 조치를
+    return res.json({ ok: true, canEdit: alertEditor(req), settings: isAdminDetailUser(req.user) ? settings : maskSavedBy(settings), unreadable: !!alertLoadError() || undefined, unreadableRead: !!alertLoadError()?.readError || undefined, status: demoMailTextView(req.user, alertStatus()), mail });   // 보안 잔여 11-27 L7 4회차 후속: 발송 사유 = 메일 서버 응답 원문 · 18회차 F18-2: 읽기 오류 표지 — 화면이 보존본 대신 읽기 오류 조치를
   });
   api.put('/tools/backup-summary/alert', toolsPerm, requireRole('admin'), alertFullScope, (req, res) => {
     if (!alertEditor(req)) return res.status(403).json({ ok: false, reason: '전 법인 자료를 메일로 보내는 설정이라 전체 범위 관리자만 바꿀 수 있습니다.' });
@@ -1425,7 +1454,7 @@ export function registerBackupStatus(api) {
     if (Date.now() - lastSendNow < 60_000) return res.status(429).json({ ok: false, reason: '지금 보내기는 1분에 한 번입니다 — 잠시 뒤 다시 누르세요.' });
     lastSendNow = Date.now();
     const r = await sendStaleAlertNow({ by: req.user?.username || '' });
-    logAudit({ user: req.user?.username, action: 'backup-stale-alert.send', target: 'backup-summary', detail: r.ok ? `보냄 · ${r.n}대` : `실패 · ${r.reason}`, ip: req.ip });
+    logAudit({ user: req.user?.username, action: 'backup-stale-alert.send', target: 'backup-summary', detail: r.ok ? `보냄 · ${staleCountPhrase(r)}` : `실패 · ${r.reason}`, ip: req.ip });   // 화면 반증 11회차 N11-3: 감사 기록도 하한 · 수 모름(화면 · 메일 · 상태 글과 같은 문구)
     return res.json(r);
   });
 
@@ -1478,17 +1507,27 @@ export function registerBackupStatus(api) {
   api.get('/tools/backup-em/session', toolsPerm, fullScopeOnly, async (req, res) => {
     const emId = String(req.query.em || '').slice(0, 80);
     const uid = String(req.query.uid || '').slice(0, 200);
-    if (!listEms().length && isMockMode() && DEMO_EM_IDS.includes(emId)) return res.json(demoSessionDetail(uid));
+    if (!listEms().length && isMockMode() && DEMO_EM_IDS.includes(emId)) return res.json(demoEmSession(uid));
+    // 보안 잔여 11-27 G7: 데모 계정은 사람이 등록한 EM 에 접속하지 않는다 — 이 GET 은 EM 에 실시간으로 묻는다(데모 EM 은 위에서 합성 응답).
+    //   접속 전에(비밀이 든 EM 레코드 · 수집 기록을 읽기 전에) 거절 — Bareos readDirector({ demoOnly }) 와 같은 원칙(auth/demoGuest.js '실제 호스트에 닿는 실행은 막는다' 의 GET 판).
+    //   정정(화면 후속 반증 2회차 N-c): 처음 '등록부를 읽기 전' 이라 적었으나 위 데모 EM 분기가 등록부 목록(listEms — 수만 판정 · 응답에 싣지 않음)을 먼저 읽는다.
+    //   정정(3회차 N3-4): listEms() 도 등록부 전체를 메모리에서 연 뒤(em/registry.js load — openSecretsDeep) 비밀번호를 지운 사본을 돌려준다 — '비밀이 든 레코드를 읽기 전' 은
+    //   '이 핸들러가 비밀이 든 레코드(getEmWithSecret)를 손에 쥐기 전' 이라는 뜻으로만 정확하다(응답에는 어느 쪽도 싣지 않는다).
+    if (isDemoGuest(req.user)) return res.status(403).json({ ok: false, demoGuest: true, reason: DEMO_ONLY_REASON });
     const em = getEmWithSecret(emId);
     if (!em) return res.status(404).json({ ok: false, reason: 'Enterprise Manager 를 찾을 수 없습니다.' });
+    const admin = isAdminDetailUser(req.user);
+    // G7: 비관리자(operator) 판본의 실패 사유 · 항목 오류는 고정 문구(원문에 EM 주소 · 포트가 실린다 — EM 탭 상태와 같은 규칙)
+    const detailView = (body) => (admin || !body?.errors ? body : { ...body, errors: Object.fromEntries(Object.entries(body.errors).map(([k, v]) => [k, v ? EM_SECTION_FAIL_TEXT : v])) });
     const rec = getEmRecord(em.id);
     const data = rec?.result?.ok ? rec.result : (rec?.lastOk || null);
     if (!knownEmSessionUid(data, uid)) return res.status(404).json({ ok: false, reason: '이 EM 의 최근 수집 결과에 없는 세션입니다 — 새로고침 뒤 다시 누르세요.' });
     const key = `${em.id}|${uid}`;
     const hit = _emDetailCache.get(key);
-    if (hit && Date.now() - hit.at < EM_DETAIL_TTL_MS) return res.json({ ...hit.body, cachedAt: hit.at });
+    if (hit && Date.now() - hit.at < EM_DETAIL_TTL_MS) return res.json({ ...detailView(hit.body), cachedAt: hit.at });
     const stop = emAuthGuard.authStopFor(em);
-    if (stop) return res.status(409).json({ ok: false, code: 'auth-stopped', reason: `이 EM 은 인증 실패로 수집을 멈춰 접속하지 않습니다(${stop.reason}) — 설정에서 계정을 고치세요.` });
+    // G7: 정지 사유 원문(접속 오류)은 관리자 판본만 · G7 후속 N-2: 비관리자는 괄호를 싣지 않는다('인증 실패로 … (인증 실패)' 겹침)
+    if (stop) return res.status(409).json({ ok: false, code: 'auth-stopped', reason: `이 EM 은 인증 실패로 수집을 멈춰 접속하지 않습니다${admin ? `(${stop.reason})` : ''} — 설정에서 계정을 고치세요.` });
     if (!em.password) return res.status(409).json({ ok: false, code: 'no-password', reason: '저장된 비밀번호가 없어 접속하지 않습니다 — 설정에서 비밀번호를 입력하세요.' });
     if (_emDetailBusy.has(em.id)) return res.status(429).json({ ok: false, reason: '이 EM 에서 다른 상세를 읽는 중입니다 — 잠시 뒤 다시 누르세요.' });
     _emDetailBusy.add(em.id);
@@ -1497,11 +1536,11 @@ export function registerBackupStatus(api) {
       const body = { ok: true, uid, ...d };
       _emDetailCache.set(key, { at: Date.now(), body });
       if (_emDetailCache.size > 200) _emDetailCache.delete(_emDetailCache.keys().next().value);
-      return res.json(body);
+      return res.json(detailView(body));
     } catch (e) {
       const reason = String(e?.message || e).slice(0, 400);
       if (e?.authFailed) { emAuthGuard.markAuthStopped(em.id, em, reason); emAuthGuard.flush(); }
-      return res.status(502).json({ ok: false, reason, ...(e?.authFailed ? { code: 'auth' } : {}) });
+      return res.status(502).json({ ok: false, reason: admin ? reason : (e?.authFailed ? `인증 실패로 ${EM_FAIL_TEXT}` : EM_FAIL_TEXT), ...(e?.authFailed ? { code: 'auth' } : {}) });   // G7 후속 N-2: '인증 실패 — … — …' 겹침 대신 한 문장
     } finally { _emDetailBusy.delete(em.id); }
   });
 
@@ -1512,7 +1551,7 @@ export function registerBackupStatus(api) {
     const admin = isAdminDetailUser(req.user);
     const scope = scopeOf(req);
     return memoJson(req, res, `backup-detail:${t.vcenterId}`, async () => detailData(req, snap, t, scope),
-      { ttlMs: 60_000, extraKey: `${scopeKey(req.user, snap)}|${admin ? 'admin' : 'user'}|m${marksRev()}|w${marksWritable(req, snap, t.vcenterId) ? 1 : 0}|em${emSourcesRev()}|c${jobsRev()}|b${bareosRegistryRev()}|g${bareosGroupsRev()}|bp${bareosPolicyRev()}` });   // v2.839 bp = 정책 수집본(다음 예정의 Director 스케줄) · 쓰기 가능 여부도 계정마다 다르다 · v2.828 b = Bareos 원장 리비전(Bareos 칸)(writeVcenters) · v2.803 c = 복제 잡 기록 리비전(Clone 칸)
+      { ttlMs: 60_000, extraKey: `${scopeKey(req.user, snap)}|${admin ? 'admin' : 'user'}|m${marksRev()}|w${marksWritable(req, snap, t.vcenterId) ? 1 : 0}|em${emSourcesRev()}|c${jobsRev()}|b${bareosRegistryRev()}|g${bareosGroupsRev()}|bp${bareosPolicyRev()}${bareosSetKey()}` });   // v2.839 bp = 정책 수집본(다음 예정의 Director 스케줄) · 쓰기 가능 여부도 계정마다 다르다 · v2.828 b = Bareos 원장 리비전(Bareos 칸)(writeVcenters) · v2.803 c = 복제 잡 기록 리비전(Clone 칸)
   });
 
   /*

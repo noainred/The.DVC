@@ -211,7 +211,9 @@ test('30 D · E · F — limit 해제는 stopped · .service 를 먼저 실어 �
 
 test('30 A · G — 파일을 못 읽음 503 은 서버 사유로 보인다(웹) · 느린 DNS 는 사유를 말한다(소스)', () => {
   const api = fs.readFileSync(path.join(WEB, 'api.js'), 'utf8');
-  assert.match(api, /const msg = \(unreadable \? data\.detail : ''\) \|\| data\?\.reason/);
+  // 보안 잔여 11-27 ops 반증 5회차: 못 읽음 판정을 같은 파일의 unreadableDetail 하나로 뺐다(reason 이 …Unreadable 이고 detail 이 글자일 때만 detail — 설치 패키지 화면도 같은 함수).
+  assert.match(api, /export function unreadableDetail\(data\) \{\n  return data && typeof data === 'object' && typeof data\.reason === 'string' && \/\^\[a-z\]\[A-Za-z\]\{2,40\}Unreadable\$\/\.test\(data\.reason\)/);
+  assert.match(api, /const msg = unreadableDetail\(data\) \|\| data\?\.reason/);
   const sd = fs.readFileSync(path.join(WEB, 'components/serviceDownText.js'), 'utf8');
   // 132~135회차 묶음: 표지를 error 칸에 싣는 응답(사용 기록 집계 등)도 같은 판정을 타게 error 칸을 더했다(Chromium 검증 — '5분 후 재시도' 로 원인이 가려졌다).
   //   2026-12-01 랙 10회차 R10U-5: 판정을 `persistent503Body` 하나로 빼 화면 안내와 요청 재시도(api.js)가 함께 쓴다 — 같은 조건(503 · 본문 객체 · reason/code/error 칸)인지 함께 본다.

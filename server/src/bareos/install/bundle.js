@@ -16,6 +16,7 @@ import { getPackageBaseUrl, getPackageDir } from '../../upgrade/packageSettings.
 import { resilientFetch } from '../../util/resilientFetch.js';
 import { upgradeAgent } from '../../upgrade/upgradeAgent.js';
 import { loadTrust } from '../../upgrade/signature.js';
+import { inRetryWindow } from '../../util/jsonFileRead.js';
 import { getBundleSource } from './bundleSource.js';
 import {
   BUNDLE_TAG, POINTER_NAME, POINTER_MAX_BYTES, CONTENTS_MAX_BYTES, MANIFEST_MAX, tarName, contentsName, manifestName, TAR_RE,
@@ -60,7 +61,8 @@ export function importDirState(dir = getBundleSource().importDir) {
 
 let _trust = null;
 let _trustAt = 0;
-function trust() { if (!_trust || Date.now() - _trustAt > 60_000) { _trust = loadTrust(); _trustAt = Date.now(); } return _trust; }
+// 반증 11f S2: 시계가 뒤로 가면(now < at) 곧바로 다시 읽는다 — 한쪽 비교는 읽기 오류 동안의 값을 그 차만큼 굳혔다(회수 · 키 추가가 그 차만큼 늦지 않게)
+function trust() { const now = Date.now(); if (!_trust || !inRetryWindow(now, _trustAt + 60_000, 60_000)) { _trust = loadTrust(); _trustAt = now; } return _trust; }
 let _trustForTest = null;
 export function _setTrustForTest(t) { _trustForTest = t; }
 const T = () => _trustForTest || trust();

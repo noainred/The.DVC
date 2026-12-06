@@ -9,7 +9,7 @@
  *
  * 어떻게:
  *   · `openSqlite(db, { walWorker: true })` 로 연 **오래 사는 DB 파일**만 대상이다(프로세스 수명 동안 지우지 않는 파일 — 아래 ⚠).
- *   · 등록을 워커에 보내는 순간 주 연결의 `wal_autocheckpoint` 를 0 으로 끈다(3차 — 답(ack)을 기다리면 연 직후의 첫 저장이 주 스레드에서 체크포인트했다).
+ *   · 등록을 워커에 보내는 순간 주 연결의 `wal_autocheckpoint` 를 HARD_PAGES(최후 방어선 — v3.84 · 처음 판은 0)로 올린다(3차 — 답(ack)을 기다리면 연 직후의 첫 저장이 주 스레드에서 체크포인트했다).
  *     워커가 그 파일을 열지 못했다고 답하거나(거절) 되돌리면(fail) 1,000쪽으로 돌린다.
  *   · 워커는 WAL 이 바뀐 파일만 간격을 두고 PASSIVE 체크포인트를 한다(쓰기 잠금을 잡지 않는다 — 워커 머리말).
  *   · 주 연결을 닫으면(db.close 를 감싼다) 워커도 그 파일 연결을 닫는다 — 마지막 연결이면 닫을 때의 체크포인트도 워커에서 일어난다.
@@ -24,7 +24,7 @@
  *   WAL 을 처음부터 다시 쓰며 헤더를 fsync 한다(synchronous=NORMAL 이어도 — 전원 사고 때 옛 프레임이 되살아나지 않게 하는 SQLite 의 장치라 끌 수 없다:
  *   OFF 는 손상 위험). 워커가 다 옮긴 뒤 주 연결이 먼저 쓰면 그 fsync 를 주 스레드가 치렀다(기동 31초 iDRAC 전력 적재 197ms 표본 없음 — 디스크 대기).
  *   그래서 워커가 **체크포인트와 다시 시작(값이 그대로인 `PRAGMA user_version` 쓰기 — 내용 변화 없음)을 한 차례 안에서** 하고, 주 스레드의 쓰기는
- *   그 차례가 끝날 때까지 **비동기로** 기다린다(SharedArrayBuffer 잠금 낱말 — 0 비어 있음 · 1 주 스레드 · 2 워커). 다 옮긴 WAL 을 남기고 차례를
+ *   그 차례가 끝날 때까지 **비동기로** 기다린다(SharedArrayBuffer 잠금 낱말 [0] — 0 비어 있음 · 1 주 스레드 · 2 워커 · [1] — 워커가 잡은 횟수(잡은 직후 올림): 따로 쥔 차례를 가린다 · 병합 반증 2 N1). 다 옮긴 WAL 을 남기고 차례를
  *   놓지 않으므로 주 연결은 다시 시작하지 않는다(덧붙여 쓸 뿐 — fsync 없음).
  *   · 주 스레드 쓰기 경로는 `const done = await walWriteTurn(db)` → 동기 BEGIN … COMMIT → `done()`(같은 동기 구간 — await 너머로 쥐지 않는다).
  *     조각 쓰기는 runSlicedTxn · chunkedDelete 의 `turn` 옵션.
@@ -44,6 +44,22 @@
  *     (반증 F3 — 모의 재현: 워커가 3.5초 쥐면 3초 뒤 SQLITE_BUSY. 실제 워커 · fsync 300ms 주입에서는 겹침 0 · 동기 최대 10ms). 그런 경로는 드물게 도는
  *     것만 둔다(종료 창 · 동기 API · 끝 표지).
  *
+ * **WAL 크기 상한(v3.84 — 재현 · 3.81.0 회귀)**: 처음 판은 체크포인트를 '파일마다 GAP(10초) 간격' 으로만 했고 주 연결의 자동 체크포인트는 0 이었다 —
+ *   대량 쓰기(데모 iDRAC 전력 백필) 동안 WAL 이 10초에 1.49GB 까지 자랐고(목 서버 A/B: 60초 WAL 합 4.05GB · 끄기 스위치로 58MB · 병합 전 판 57MB),
+ *   `journal_size_limit` 이 없어 다시 시작한 뒤에도 파일이 줄지 않았다(오래 띄운 목 서버 둘이 13GB · 5.7GB 로 디스크를 채웠다). 이제
+ *   · WAL 파일이 SOFT_BYTES 를 넘으면 워커는 간격을 무시하고 그 틱에 옮긴다(크기 기준 — 시간만 보지 않는다) · 주 스레드가 'kick' 으로 바로 부른다.
+ *   · 쓰기 차례(walWriteTurn)는 WAL 이 SOFT_BYTES 를 넘었으면 워커가 옮기고 다시 시작할 때까지 **비동기로** 기다린다(되밀기 — 주 스레드를 막지 않는다).
+ *     PRESSURE_WAIT_MS 넘게 줄지 않으면(읽는 쪽이 체크포인트를 막는 등) 그냥 쓰고, 그 파일은 PRESSURE_COOL_MS 동안 다시 기다리지 않는다.
+ *     3.84.0 병합(main 3.82 의 FIFO 차례 줄과): 되밀기는 **줄 머리에서 펌프가** 기다린다(pumpTurns · overSoft) — 줄 앞에서 따로 기다리면, 기다리던 쓰기를
+ *     상한 아래로 내려온 뒤 막 도착한 쓰기가 앞질러 부른 순서(반증 N4 — INSERT 뒤 UPDATE)가 깨졌다. 상한을 넘은 동안 빠른 길 · 바로 넘김은 쓰지 않는다.
+ *   · 두 연결 모두 `journal_size_limit=LIMIT_BYTES`(≤ SOFT_BYTES — 강제) — 다시 시작한 첫 커밋이 WAL 파일을 그 크기로 자른다(커진 채 남지 않는다 · 예전 자동 체크포인트 1,000쪽의
+ *     평소 크기 약 4MB 와 같게). ⚠ 자르는 크기가 상한보다 크면 다시 시작해도 '상한 넘음' 이 풀리지 않아 되밀기가 시한까지 기다린다 — 그래서 min 으로 묶는다.
+ *   · 주 연결의 자동 체크포인트는 0 이 아니라 HARD_PAGES(최후 방어선) — 워커가 못 따라오거나 차례를 거치지 않은 쓰기가 몰려도 WAL 이 그 근처에서 멈춘다.
+ *     ~~평소(되밀기가 지키는 동안)에는 닿지 않으므로 주 스레드는 체크포인트하지 않는다.~~ 정정(v3.84 반증 S2 — 재현 · strace): 되밀기는 **쓰기를 시작할 때의 크기**만 본다 —
+ *     상한은 'SOFT + 한 트랜잭션' 이고, 한 트랜잭션이 HARD_PAGES 를 넘으면(목 iDRAC 추이 백필 한 시점 4 → 58~70MiB) 주 스레드가 COMMIT 안에서 체크포인트한다(400~1,025ms).
+ *     그래서 큰 적재는 조각 트랜잭션(runSlicedTxn · insertManyAsync — 조각마다 차례 · 되밀기)으로 넣는다. 함께 기다리던 쓰기들이 다시 시작 뒤 한꺼번에 통과하는 것(SOFT + k × 묶음)도
+ *     같은 이유로 방어선이 받친다(반증 N1 — 남김). 끄기(1,000쪽) 판도 같은 트랜잭션에서 주 스레드 체크포인트를 치르므로 끄기 대비 회귀는 아니다.
+ *
  * ⚠ 수명 중 **지우는 파일**(monthStore 기간 파일 · 대상에서 뺀 vCenter 의 vmperf 파일 — vmseries 는 워커 대상이 아니다): 워커 연결이 지워진 inode 를 쥐고 있다가
  *   마지막으로 닫힐 때 SQLite 가 `<파일>-wal` 을 **경로로** 지운다 — 그 사이 같은 이름으로 새 DB 가 생겼다면 새 WAL(커밋된 내용)을 지운다.
  *   v3.82: 지우기 전에 주 연결을 닫고 **`await walReleased(file)` 이 true 일 때만** 지운다(워커가 그 파일 연결을 닫았다는 답 — 'removed' 의 seq 대조).
@@ -60,10 +76,18 @@ import path from 'node:path';
 
 const AUTO_PAGES = 1_000;                  // SQLite 기본값 — 되돌릴 때
 export const STALL_MS = 5 * 60_000;        // 박동이 이만큼 없으면 워커가 멈춘 것으로 본다
+export const SOFT_BYTES = 32 * 1024 * 1024;   // WAL 크기 상한 — 넘으면 워커가 간격 없이 옮기고 쓰기는 비동기로 기다린다 · journal_size_limit(머리말 'WAL 크기 상한')
+export const LIMIT_BYTES = 4 * 1024 * 1024;  // journal_size_limit — 다시 시작한 WAL 파일을 이 크기로 자른다(≤ SOFT_BYTES 로 묶는다 · 위 머리말 ⚠)
+export const HARD_PAGES = 16_384;             // 주 연결 자동 체크포인트 — 최후 방어선(0 이면 WAL 이 끝없이 자랐다 · 3.81.0 재현). 쪽 4KB 면 약 64MB
+export const PRESSURE_WAIT_MS = 10_000;       // 상한을 넘은 WAL 을 워커가 다시 시작할 때까지 쓰기가 기다리는 최대 시간(넘으면 그냥 쓴다 — 방어선이 지킨다)
+export const PRESSURE_COOL_MS = 30_000;       // 기다림이 시한을 넘긴 파일은 이만큼 다시 기다리지 않는다(읽는 쪽이 막는 동안 쓰기마다 늦지 않게)
+export const TICK_MS = 2_000;             // 워커 틱 — 상한을 넘은 WAL 을 이 간격 안에 본다(WAL 반증 2 R2: 기본값이 시험에 없어 10분으로 바꿔도 녹색이었다)
+export const GAP_MS = 10_000;             // 같은 파일 체크포인트 최소 간격(상한을 넘으면 무시)
 export const GATE_WAIT_MS = 60_000;        // 주 스레드 쓰기가 워커 차례를 이만큼 넘게 기다리면 워커가 멈춘 것으로 본다(체크포인트 · fsync 가 이보다 길면 디스크가 죽어 간다)
 const _files = new Map();                   // file → { conns:Set<db>, state:'pending'|'on'|'off', lock:Int32Array }
 const _byDb = new WeakMap();                // 주 연결 → 위 항목(쓰기 차례 찾기)
-let _w = null; let _dead = null; let _lastBeat = 0; let _lastBeatWall = 0; let _errSince = 0; let _watch = null; let _stallMs = STALL_MS; let _gateWaitMs = GATE_WAIT_MS; let _opts = { tickMs: 2_000, gapMs: 10_000 };
+let _w = null; let _dead = null; let _lastBeat = 0; let _lastBeatWall = 0; let _errSince = 0; let _watch = null; let _stallMs = STALL_MS; let _gateWaitMs = GATE_WAIT_MS; let _opts = { tickMs: TICK_MS, gapMs: GAP_MS };
+let _softBytes = SOFT_BYTES; let _limitBytes = LIMIT_BYTES; let _hardPages = HARD_PAGES; let _pressureWaitMs = PRESSURE_WAIT_MS; let _pressureCoolMs = PRESSURE_COOL_MS;
 let _seq = 0;                               // 'add' · 'remove' 순번 — 닫았다 다시 연 파일에 늦게 온 옛 답을 적용하지 않는다(반증 F4)
 const _removeBySeq = new Map();             // v3.82: 보낸 'remove' 의 seq → { key, done:Promise<boolean>, resolve }
 const _removeByKey = new Map();             // 경로 키 → 그 파일의 마지막 'remove'(walReleased 가 기다린다)
@@ -74,13 +98,15 @@ function keyOf(file) {
 }
 function settleRemove(r, v) { _removeBySeq.delete(r.seq); if (_removeByKey.get(r.key) === r) _removeByKey.delete(r.key); r.resolve(v); }
 const mono = () => performance.now();       // 간격 · 시한은 단조 시계로(반증 F1)
-const _stat = { checkpoints: 0, errors: 0, refused: 0, restarts: 0, restartMiss: 0, busySkips: 0, gateWaits: 0, trySkips: 0, zombies: 0, handoffYields: 0 };
+const _stat = { checkpoints: 0, errors: 0, refused: 0, addRetries: 0, restarts: 0, restartMiss: 0, busySkips: 0, gateWaits: 0, trySkips: 0, zombies: 0, handoffYields: 0, pressureWaits: 0, pressureGiveUps: 0 };
 const NOOP = () => {};
 const FREE = 0; const MAIN = 1; const WORKER = 2;   // 잠금 낱말(워커 쪽 walCheckpointerWorker.js 와 같은 값)
 function unlock(e) { try { Atomics.store(e.lock, 0, FREE); Atomics.notify(e.lock, 0); } catch { /* */ } }
 
 const enabled = () => isMainThread && process.env.SQLITE_WAL_WORKER !== '0';
 function setAuto(db, pages) { try { db.exec(`PRAGMA wal_autocheckpoint=${pages};`); return true; } catch { return false; } }
+/** WAL 파일 크기(바이트) — 없거나 못 읽으면 0(상한 판정만 쓴다: 못 읽으면 기다리지 않는다 — 방어선이 남는다). */
+function walBytes(file) { try { return fs.statSync(`${file}-wal`).size; } catch { return 0; } }
 
 function fail(reason) {
   if (_dead) return;
@@ -110,19 +136,28 @@ function onMessage(m) {
     return;
   }
   if (m.op === 'ready') { _lastBeat = mono(); return; }
+  if (m.op === 'add-retry') {   // WAL 반증 3 T4: 다시 시도마다 센다(예전에는 최종 답이 와야 늘었다 — 최대 약 14초 동안 진단에 안 보였다)
+    const e = _files.get(m.file);
+    if (e && !_dead && e.seq === m.seq) _stat.addRetries++;
+    return;
+  }
   if (m.op === 'removed') { const r = _removeBySeq.get(m.seq); if (r) settleRemove(r, true); return; }
   if (m.op === 'added') {
     const e = _files.get(m.file);
     if (!e || _dead || e.seq !== m.seq) return;   // 닫았다 다시 연 파일에 늦게 온 옛 답(반증 F4)
-    if (m.ok) { e.state = 'on'; for (const db of e.conns) setAuto(db, 0); }
-    else { e.state = 'off'; _stat.refused++; for (const db of e.conns) setAuto(db, AUTO_PAGES); }
+    if (m.ok) { e.state = 'on'; for (const db of e.conns) setAuto(db, _hardPages); }
+    else {
+      e.state = 'off'; _stat.refused++; for (const db of e.conns) setAuto(db, AUTO_PAGES);
+      // WAL 반증 2 X1: 거절은 조용히 넘기지 않는다(그 파일은 프로세스가 끝날 때까지 주 스레드 체크포인트) — 파일 이름만(경로 없이) · 사유 · 시도 수
+      console.warn(`[sqlite] WAL 체크포인트 워커가 ${path.basename(String(m.file))} 를 맡지 못했습니다(${String(m.reason || '사유 미상').slice(0, 160)} · ${Number(m.attempts) || 1}번 시도) — 이 파일은 주 스레드 자동 체크포인트로 둡니다(대량 쓰기 뒤 COMMIT 이 디스크를 기다릴 수 있음).`);
+    }
   }
 }
 
 function worker() {
   if (_w || _dead) return _w;
   try {
-    const me = new Worker(new URL('./walCheckpointerWorker.js', import.meta.url), { workerData: { ..._opts, stallMs: _stallMs } });
+    const me = new Worker(new URL('./walCheckpointerWorker.js', import.meta.url), { workerData: { ..._opts, stallMs: _stallMs, softBytes: _softBytes, limitBytes: _limitBytes } });
     _w = me;
     me.on('message', onMessage);
     // ⚠ unref 는 리스너를 붙인 **뒤에** — 'message' 리스너를 붙이면 내부 포트가 다시 ref 되어 프로세스가 끝나지 않았다(시험 파일이 시한까지 멈춤 — 재현).
@@ -214,7 +249,7 @@ export function offloadWal(db, file) {
   if (!w) return false;
   let e = _files.get(file);
   if (!e) {
-    e = { conns: new Set(), state: 'pending', lock: new Int32Array(new SharedArrayBuffer(4)), seq: ++_seq, key: keyOf(file) };
+    e = { file, conns: new Set(), state: 'pending', lock: new Int32Array(new SharedArrayBuffer(8)), seq: ++_seq, coolUntil: 0, key: keyOf(file) };
     _files.set(file, e);
     w.postMessage({ op: 'add', file, lock: e.lock.buffer, seq: e.seq });
   }
@@ -224,7 +259,9 @@ export function offloadWal(db, file) {
   //   연 직후의 첫 저장(장비 수십 대 · WAL 수천 쪽)이 답보다 먼저 COMMIT 해 **주 스레드가** 남은 WAL 을 체크포인트(본체 쓰기 1,000여 회 + fsync)하고
   //   이어 WAL 다시 시작 fsync 까지 치렀다(110~230ms · 답은 그 멈춤이 끝난 뒤 도착). 등록을 보내는 순간부터 끈다 — 거절 · 되돌림(fail)이면 1,000쪽으로 돌린다.
   //   답이 늦어도 WAL 은 그동안만 자란다(워커가 멈추면 박동 감시가 되돌린다).
-  if (e.state !== 'off') setAuto(db, 0);
+  // v3.84(재현 — 머리말 'WAL 크기 상한'): 0 이 아니라 HARD_PAGES(최후 방어선) · journal_size_limit(다시 시작하면 파일을 상한으로 자른다).
+  try { db.exec(`PRAGMA journal_size_limit=${_limitBytes};`); } catch { /* 없어도 동작한다 — 파일이 줄지 않을 뿐 */ }
+  if (e.state !== 'off') setAuto(db, _hardPages);
   const close0 = db.close.bind(db);
   db.close = () => { release(file, db); return close0(); };
   return true;
@@ -242,8 +279,10 @@ export async function walWriteTurn(db) {
   if (!e) return NOOP;
   if (_dead || e.state === 'off' || e.closed) return NOOP;
   // 줄이 비어 있고 지금 비어 있으면 바로 — 줄에 누가 있으면 그 뒤에 선다(먼저 부른 쪽이 먼저 쓴다 — 아래 pumpTurns).
-  if (!e.q?.length && Atomics.compareExchange(e.lock, 0, FREE, MAIN) === FREE) { e.chainAt = mono(); return grantTurn(e); }
-  _stat.gateWaits++;
+  //   WAL 이 상한을 넘었으면(되밀기) 빠른 길을 쓰지 않고 줄에 선다 — 줄 머리에서 펌프가 기다린다(머리말 'WAL 크기 상한' 3.84.0 병합).
+  const pressured = overSoft(e);
+  if (!pressured && !e.q?.length && Atomics.compareExchange(e.lock, 0, FREE, MAIN) === FREE) { e.chainAt = mono(); return grantTurn(e); }
+  if (!pressured) _stat.gateWaits++;
   return new Promise((resolve) => {
     (e.q ||= []).push(resolve);
     if (!e.pumping) pumpTurns(e);
@@ -275,7 +314,8 @@ function grantTurn(e) {
 const HANDOFF_BUDGET_MS = 15;   // 조각 트랜잭션(runSlicedTxn)의 조각 예산과 같은 크기
 function passOn(e) {
   if (!(e.q?.length && !_dead && e.state !== 'off' && !e.closed)) { e.chainAt = 0; unlock(e); return; }
-  if (e.chainAt > 0 && mono() - e.chainAt < HANDOFF_BUDGET_MS) { e.q.shift()(grantTurn(e)); return; }   // chainAt 은 줄 밖에서 준 차례마다 잰다(0 = 모름 → 양보)
+  // 3.84.0 병합: WAL 이 상한을 넘었으면 바로 넘기지 않는다 — 양보해 펌프가 줄 머리에서 되밀기를 기다린다(넘김 사슬이 상한을 지나쳐 계속 쓰지 않게).
+  if (e.chainAt > 0 && mono() - e.chainAt < HANDOFF_BUDGET_MS && !overSoft(e)) { e.q.shift()(grantTurn(e)); return; }   // chainAt 은 줄 밖에서 준 차례마다 잰다(0 = 모름 → 양보)
   e.chainAt = 0; _stat.handoffYields++;
   e.yielded = true;                   // 펌프는 타이머 한 번(setTimeout 0)을 기다린 뒤 다음 머리에게 준다 — 아래 pumpTurns(반증 4차 Z1)
   unlock(e);                          // 워커도 이 틈에 잡을 수 있다 — 줄이 차 있어 주 스레드 빠른 길은 끼지 못한다
@@ -294,20 +334,43 @@ function passOn(e) {
  */
 async function pumpTurns(e) {
   e.pumping = true;
-  let t0 = 0; let holder = FREE; let grants0 = -1;
+  let t0 = 0; let holder = FREE; let tok0 = -1;
+  // 같은 쪽이 이어서 쥔 시간 — 쥔 쪽이나 그 쥠의 표(워커 — 잡은 횟수 lock[1] · 주 스레드 — 넘김 수)가 바뀌었으면 다시 잰다. 되밀기 중에도 같은 시계를 쓴다(아래 — 병합 반증 M1).
+  //   병합 반증 2 N1(재현): 예전에는 워커를 잠금 값(2)만으로 가렸다 — 워커가 놓고 1ms 안쪽에 다시 잡으면(되밀기 25ms · 대기 조각 사이에 펌프가 빈 틈을 못 본다)
+  //   따로 쥔 여러 번이 한 번으로 이어 세어져, 한 번도 시한을 넘지 않은 워커를 '멈춤' 으로 되돌렸다. 워커는 잡을 때마다(잡은 직후) lock[1] 을 올린다(walCheckpointerWorker acquire).
+  const tokOf = (cur) => (cur === WORKER ? Atomics.load(e.lock, 1) : e.grants);
+  const heldFor = (cur) => { const k = tokOf(cur); if (!t0 || cur !== holder || k !== tok0) { t0 = mono(); holder = cur; tok0 = k; } return mono() - t0; };
+  const stallText = (cur) => (cur === WORKER ? `쓰기 차례를 ${Math.round(_gateWaitMs / 1000)}초 넘게 기다림` : `주 스레드 쓰기 차례가 ${Math.round(_gateWaitMs / 1000)}초 넘게 풀리지 않음(해제 누락)`);
   try {
     while (e.q.length) {
       if (_dead || e.state === 'off' || e.closed) { for (const r of e.q.splice(0)) r(NOOP); break; }
       // 사슬이 예산을 넘겨 양보했으면 타이머 단계를 한 번 거친 뒤 준다(반증 4차 Z1 — 사슬이 I/O 콜백(fs · MessagePort)에서 시작하면 waitAsync 깨어남이
       //   같은 비동기 핸들 처리 회차에서 돌아, 타이머 없이 사슬 둘이 이어졌다: 41~44ms · 쓰기 4개). 그동안 잠금은 FREE — 워커가 잡아도 된다(아래 CAS 가 기다린다).
       if (e.yielded) { e.yielded = false; await new Promise((r) => setTimeout(r, 0)); continue; }
+      // 되밀기(머리말 'WAL 크기 상한' — 3.84.0 병합): WAL 이 상한을 넘었으면 줄 머리가 워커를 부르고(kick) 다시 시작해 줄어들 때까지 **차례를 쥐지 않은 채** 기다린다
+      //   (워커가 그 사이 차례를 얻어 옮기고 다시 시작한다). 시한을 넘기면 그냥 주고 그 파일은 식힘 동안 기다리지 않는다. 줄 전체가 머리 뒤에서 순서대로 기다린다.
+      if (overSoft(e)) {
+        // 병합 반증 M1(재현): 예전에는 여기서 25ms 마다 차례 시한 시계를 0 으로 되돌렸다 — 되밀기(10초) · 식힘(30초)이 시한(60초)보다 짧아 시계가 차기 전에
+        //   되밀기가 다시 와, 상한을 넘은 채 잠금이 풀리지 않으면(워커가 fsync 에 묶임 · 주 스레드 해제 누락) 60초 되돌림이 오지 않고 정지 감시(5분)까지 갔다.
+        //   두 부모(되밀기 10초 + 60초 · main 60초)보다 나빴다. 이제 되밀기 중에도 잠금을 보고 **같은 쪽이 이어서 쥔 시간**을 잰다(비면 0 — 쥔 쪽이 바뀌면 다시).
+        const curP = Atomics.load(e.lock, 0);
+        if (curP === FREE) t0 = 0;
+        else if (heldFor(curP) >= _gateWaitMs) { fail(stallText(curP)); continue; }
+        const now = mono();
+        if (!e.pressAt) { e.pressAt = now; e.kickAt = -Infinity; _stat.pressureWaits++; }
+        if (now - e.pressAt > _pressureWaitMs) { e.coolUntil = now + _pressureCoolMs; e.pressAt = 0; _stat.pressureGiveUps++; continue; }
+        if (now - e.kickAt >= 250) { e.kickAt = now; try { _w?.postMessage({ op: 'kick', file: e.file }); } catch { /* 워커 없음 — 박동 감시가 되돌린다 */ } }
+        // ref 된 타이머 — 기다리는 동안 짧게 사는 프로세스(시험 · 콘솔 도구)가 쓰기를 마치지 못한 채 끝나지 않게(아래 waitAsync 의 ⚠ 와 같은 이유).
+        await new Promise((r) => setTimeout(r, 25));
+        continue;
+      }
+      e.pressAt = 0;
       if (Atomics.compareExchange(e.lock, 0, FREE, MAIN) === FREE) { t0 = 0; e.chainAt = mono(); e.q.shift()(grantTurn(e)); continue; }
       const cur = Atomics.load(e.lock, 0);
       if (cur === FREE) continue;
-      // 같은 쥔 쪽이 이어서 쥐고 있는가(워커 — 값 그대로 · 주 스레드 — 넘김 수 그대로). 바뀌었으면 시계를 다시 잰다.
-      if (!t0 || cur !== holder || (cur === MAIN && e.grants !== grants0)) { t0 = mono(); holder = cur; grants0 = e.grants; }
-      const left = _gateWaitMs - (mono() - t0);
-      if (left <= 0) { fail(cur === WORKER ? `쓰기 차례를 ${Math.round(_gateWaitMs / 1000)}초 넘게 기다림` : `주 스레드 쓰기 차례가 ${Math.round(_gateWaitMs / 1000)}초 넘게 풀리지 않음(해제 누락)`); continue; }
+      // 같은 쥔 쪽이 이어서 쥐고 있는가(워커 — 값 그대로 · 주 스레드 — 넘김 수 그대로). 바뀌었으면 시계를 다시 잰다(heldFor).
+      const left = _gateWaitMs - heldFor(cur);
+      if (left <= 0) { fail(stallText(cur)); continue; }
       const slice = Math.min(left, 1_000);
       // ⚠ Atomics.waitAsync 의 대기는 이벤트 루프를 살려 두지 않는다 — 다른 타이머가 없는 프로세스(시험 · 콘솔 도구)는 쓰기를 마치지 못한 채 끝났다(재현).
       //   기다리는 동안만 ref 된 타이머로 붙잡는다.
@@ -347,11 +410,19 @@ export async function withWalTurn(db, fn) {
   } finally { done(); }
 }
 
+/**
+ * 되밀기 판정(v3.84 — 머리말 'WAL 크기 상한'): 워커가 맡은 파일의 WAL 이 상한을 넘었고 식힘 중이 아니면 true. 기다림 자체는 줄 머리에서 펌프가 한다(pumpTurns — 3.84.0 병합).
+ *   WAL 크기를 못 읽으면 0(기다리지 않는다 — 방어선 HARD_PAGES 가 남는다).
+ */
+function overSoft(e) {
+  return !_dead && e.state === 'on' && !e.closed && mono() >= (e.coolUntil || 0) && walBytes(e.file) > _softBytes;
+}
+
 /** 진단 — 화면 · 시험용(경로는 싣지 않는다). */
 export function walOffloadStatus() {
   let on = 0; let pending = 0; let off = 0;
   for (const e of _files.values()) { if (e.state === 'on') on++; else if (e.state === 'pending') pending++; else off++; }
-  return { enabled: enabled(), running: !!_w, dead: _dead, files: { on, pending, off }, lastBeatAt: _lastBeatWall || null, ..._stat };
+  return { enabled: enabled(), running: !!_w, dead: _dead, files: { on, pending, off }, lastBeatAt: _lastBeatWall || null, tickMs: _opts.tickMs, gapMs: _opts.gapMs, ..._stat };   // tickMs · gapMs — 워커에 넘기는 주기(WAL 반증 3 T2)
 }
 
 /** 시험 전용 — 워커 · 상태를 처음으로(간격을 짧게 주어 체크포인트를 기다리지 않게). */
@@ -362,9 +433,14 @@ export async function _resetWalCheckpointerForTest(opts = {}) {
   for (const r of [..._removeBySeq.values()]) settleRemove(r, true);
   _files.clear(); _dead = null; _lastBeat = 0; _lastBeatWall = 0; _errSince = 0;
   for (const k of Object.keys(_stat)) _stat[k] = 0;
-  _opts = { tickMs: opts.tickMs ?? 2_000, gapMs: opts.gapMs ?? 10_000 };
+  _opts = { tickMs: opts.tickMs ?? TICK_MS, gapMs: opts.gapMs ?? GAP_MS, ...(Array.isArray(opts.addRetryMs) ? { addRetryMs: opts.addRetryMs } : {}) };   // addRetryMs — 등록 다시 시도 간격(X1 · 시험 주입)
   _stallMs = opts.stallMs ?? STALL_MS;
   _gateWaitMs = opts.gateWaitMs ?? GATE_WAIT_MS;
+  _softBytes = opts.softBytes ?? SOFT_BYTES;
+  _limitBytes = Math.min(opts.limitBytes ?? LIMIT_BYTES, _softBytes);   // 자르는 크기 ≤ 상한(머리말 ⚠)
+  _hardPages = opts.hardPages ?? HARD_PAGES;
+  _pressureWaitMs = opts.pressureWaitMs ?? PRESSURE_WAIT_MS;
+  _pressureCoolMs = opts.pressureCoolMs ?? PRESSURE_COOL_MS;
   if (w) await w.terminate().catch(() => {});
 }
 /** 시험 전용 — 워커가 죽은 것처럼(되돌림 경로). */

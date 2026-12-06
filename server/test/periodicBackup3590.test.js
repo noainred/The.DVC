@@ -456,6 +456,8 @@ test('⑨ 리더 — 실제 공급자 모양(lastRun 중복) · Director 모름 
       { id: 'x5', bareos: { mapped: true, resultsKnown: true, state: 'ok', at: now, jobs: [{ vmId: 'bb1', vmName: 'bb', lastOkAt: now - DAY, runs: dupRuns }] } },
       { id: 'x6', bareos: { mapped: true, resultsKnown: false, state: 'auth', at: null, jobs: [{ vmId: 'bc6', lastOkAt: now - 52 * H, runs: [{ jobid: 3, status: 'E', endedAt: now - 52 * H }] }] } },
       { id: 'x7', bareos: { mapped: true, resultsKnown: true, state: 'ok', at: now, jobs: [{ vmId: 'bd7', lastOkAt: now - 8 * DAY, runs: [{ jobid: 4, status: 'E', endedAt: now - H }, { jobid: 2, status: 'f', endedAt: now - DAY }] }] } },
+      // 보안 잔여 11-27 화면 반증 6회차 S6-1: Bareos 설정 파일을 못 읽음 — 매핑부터 모름(null · backupObserveData 가 내는 모양)
+      { id: 'x8', bareos: { mapped: null, state: 'unreadable', resultsKnown: false, partial: false, at: null, jobs: [{ vmId: 'be8', lastOkAt: now - 9 * DAY, runs: [{ jobid: 5, status: 'E', endedAt: now - H }] }] } },
     ],
   }));
   const ctx = { now, cache: new Map(), from: now - DAY, to: now, snap: { vcenters: [], vms: [] } };
@@ -472,6 +474,8 @@ test('⑨ 리더 — 실제 공급자 모양(lastRun 중복) · Director 모름 
   const facts = await SV.backupFacts(ctx);
   assert.ok(facts.nowUnknown.has('x6|bareos') && facts.nowUnknown.has('x4|veeam'), '모름은 (법인, 백업) 마다');
   assert.ok(!facts.now.some((x) => x.vc === 'x6'), 'Director 결과를 모르는 법인의 옛 실패는 지금 실패가 아니다(판정 축 F4)');
+  assert.ok(facts.nowUnknown.has('x8|bareos'), '6회차 S6-1: 설정 못 읽음(매핑 모름)도 (법인, 백업) 모름 — 빠뜨려 3절이 그 법인을 \'문제 없음\' 으로 두지 않는다');
+  assert.ok(!facts.now.some((x) => x.vc === 'x8'), '매핑을 모르는 법인의 원장 실패는 지금 실패가 아니다');
   let calls = 0;
   setPeriodicProvider('backup-observe', async () => { calls += 1; return { at: now, vcs: [] }; });
   const ctx2 = { now, cache: new Map() };

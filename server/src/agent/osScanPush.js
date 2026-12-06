@@ -15,12 +15,14 @@ import zlib from 'node:zlib';
 import { promisify } from 'node:util';
 import { config, currentVersion } from '../config.js';
 import { envPositive } from '../util/envNumber.js';
+import { inRetryWindow } from '../util/jsonFileRead.js';   // 반증 11e S3: 전체 전송 간격도 공용 판정
 import { reqTimeoutMs } from './envTimeout.js';
 import { resilientFetch } from '../util/resilientFetch.js';
 import { readCentralReply, dropSummaryOf, mergeDrop, warnDrop } from './centralReply.js';
 import { agentHeaders, withAgentQuery, agentHostnameHeader } from './agentNameCarry.js';
 import { guestRecordsAll, osStoreGen } from '../inventory/osStore.js';
 import { osScanStatusForPush } from '../inventory/osScanner.js';
+import { safeRawLoadText } from '../util/atomicWrite.js';   // 반증 11g N-b · 11h N2: 적재 실패 원인(콘솔)
 
 const gzipAsync = promisify(zlib.gzip);
 const PUSH_GZIP = process.env.AGENT_PUSH_GZIP !== 'false';
@@ -79,19 +81,25 @@ async function post(body) {
 }
 
 /** 지금 전체를 보낸다(타이머 · 시험이 부른다). */
+// 반증 11e S3: 시험이 세대 읽기 실패를 주입한다(실제 진입 함수를 부르는 시험 — 진입 함수 서명은 인자 없이 그대로: edgeSweep2574 IMP-06)
+let _genForTest = null;
+export function _setOsStoreGenForTest(fn) { _genForTest = typeof fn === 'function' ? fn : null; }
+const readGen = () => (_genForTest || osStoreGen)();
 export async function pushOsScanNow() {
   const now = Date.now();
   if (!osScanPushEnabled()) return { ok: false, reason: 'push 비활성' };
   if (running) return { ok: false, reason: 'push 진행 중' };
   running = true;
   const t0 = Date.now();
-  const genAt = osStoreGen();
+  let genAt = null; let loaded = false;   // 반증 11f N2: 적재 전 실패(보낸 것 없음)를 전송 실패처럼 말하지 않게
   let sent = 0; let bytes = 0; let gzBytes = 0; let drop = null; let chunks = [[]]; let records = 0;
   const central = { kept: 0, same: 0, unknownVm: 0, clamped: 0, overLimit: 0 };
   try {
+    // 화면 반증 11d S11d-5: 세대 읽기도 try 안에서 — osStoreGen 은 미룬 들여오기가 있으면 적재(ready)를 하므로 던질 수 있다. 밖에서 던지면 running 이 영영 true 로 남아 push 가 멈췄다.
+    genAt = readGen();
     const slim = guestRecordsAll().map(slimOsRecord).filter((r) => r.vmId && r.vcenterId && r.at != null);
     records = slim.length;
-    chunks = chunkOsRecords(slim);
+    chunks = chunkOsRecords(slim); loaded = true;
     const status = { ...osScanStatusForPush(), version: currentVersion(), fullMs: FULL_MS };
     for (let i = 0; i < chunks.length; i++) {
       const r = await post({ agent: config.agent.name, generatedAt: now, chunk: i, chunks: chunks.length, ...(i === 0 ? { status } : {}), records: chunks[i] });
@@ -106,8 +114,11 @@ export async function pushOsScanNow() {
   } catch (e) {
     // 못 간 청크의 레코드는 다음 push 에 간다(중앙은 병합 — 앞 청크가 반영됐어도 '부분 목록' 이 되지 않는다).
     last = { at: Date.now(), ok: false, chunks: chunks.length, sentChunks: sent, records, bytes, gzBytes, ms: Date.now() - t0,
-      error: `${e?.message || String(e)} — 청크 ${sent}/${chunks.length} 보냄 · 나머지는 다음 push(최대 ${Math.round(CHECK_MS / 60_000)}분 뒤)에 다시 보냅니다`, ...(drop ? { centralDropped: drop } : {}) };
-    console.warn(`[os-scan-push] 실패: ${last.error}`);
+      error: loaded ? `${e?.message || String(e)} — 청크 ${sent}/${chunks.length} 보냄 · 나머지는 다음 push(최대 ${Math.round(CHECK_MS / 60_000)}분 뒤)에 다시 보냅니다`
+        : `OS 인벤토리 저장소를 읽지 못해 보내지 않았습니다(${String(e?.code || '적재 오류').slice(0, 32)}) — 다음 push(최대 ${Math.round(CHECK_MS / 60_000)}분 뒤)에 다시 읽어 보냅니다`, ...(drop ? { centralDropped: drop } : {}) };
+    // 반증 11g N-b: 상태 문구는 코드만이라(SQLite 잠김 · 디스크 I/O 가 같은 ERR_SQLITE_ERROR) 콘솔에는 원인을 함께 — 11h N2: 따옴표 든 원문(경로 · 코드 결함의 (reading 'x'))이면
+    //   오류 코드 · 이름만(파일 읽기 요약 '보존본 파일을 직접 여세요' 는 여기서 틀린 말이다)
+    console.warn(`[os-scan-push] 실패: ${last.error}${loaded ? '' : ` — ${safeRawLoadText(e) || String(e?.code || e?.name || '원인 미상').slice(0, 40)}`}`);
     return last;
   } finally { running = false; }
 }
@@ -115,7 +126,11 @@ export async function pushOsScanNow() {
 /** 한 틱 — 바뀐 것이 있거나 한 시간이 지났으면 보낸다(시험이 실제 타이머 경로를 부를 수 있게 떼어 냈다). */
 export function osScanPushTick(now = Date.now()) {
   if (!osScanPushEnabled() || running) return null;
-  if (osStoreGen() === lastOkGen && now - lastOkAt < FULL_MS) return null;
+  // 반증 11e S3(재현): 틱이 try 밖에서 세대를 먼저 읽어, 적재가 던지면 타이머 콜백이 던지고 상태(last)는 비었다(무음 실패) — pushOsScanNow 안의 고침(S11d-5)이
+  //   실제 경로(이 틱이 유일한 호출부)에서는 닿지 않았다. 못 읽으면 보내러 간다 — pushOsScanNow 가 같은 실패를 상태에 남긴다.
+  let g; try { g = readGen(); } catch { g = NaN; }
+  // 한 시간 전체 전송 간격도 공용 판정(한쪽 비교면 시계가 뒤로 간 만큼 따라잡기 전송이 멈춘다)
+  if (g === lastOkGen && inRetryWindow(now, lastOkAt + FULL_MS, FULL_MS)) return null;
   return pushOsScanNow();
 }
 
@@ -126,4 +141,4 @@ export function startOsScanPush() {
   timer.unref?.();
   console.log(`[os-scan-push] started — ${Math.round(CHECK_MS / 1000)}초마다 확인 · 바뀐 것이 있거나 ${Math.round(FULL_MS / 60_000)}분이 지나면 전체 전송`);
 }
-export function _resetOsScanPushForTest() { last = null; lastOkAt = 0; lastOkGen = -1; running = false; }
+export function _resetOsScanPushForTest({ okAt = 0, okGen = -1 } = {}) { last = null; lastOkAt = okAt; lastOkGen = okGen; running = false; _genForTest = null; }

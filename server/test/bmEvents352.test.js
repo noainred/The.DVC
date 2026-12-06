@@ -78,7 +78,7 @@ test('Context HMAC(따로 둔 열쇠) · 비밀 비교(같은 길이도) · 기�
   const src = fs.readFileSync(new URL('../src/index.js', import.meta.url), 'utf8');
   assert.match(src, /const url = scrubEventPath\(req\.originalUrl\.split\('\?'\)\[0\]\);/);
   assert.match(src, /unhandled \$\{req\.method\} \$\{scrubEventPath\(/);
-  const iEv = src.indexOf("app.use('/api/bm-events', bmEventsRouter);"); const iJson = src.indexOf("app.use(express.json({ limit: '1mb' }));");
+  const iEv = src.indexOf("app.use('/api/bm-events', bmEventsRouter);"); const iJson = src.indexOf("app.use(express.json({ limit: '1mb'");   // G2 후속 S-3: 전역 파서에 verify(봉인 모양 사전 거름)가 붙었다
   assert.ok(iEv > 0 && iEv < iJson, '전역 JSON 파서보다 먼저');
   assert.doesNotMatch(src, /app\.use\('\/api\/bm-events',[^\n]*authMiddleware/);
 });

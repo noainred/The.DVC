@@ -674,7 +674,14 @@ export async function backfillTrendMetrics(list, { now = Date.now() } = {}) {
     for (const g of rep.groups || []) { push(g.id, 'inlet', g.inlet); push(g.id, 'exhaust', g.exhaust); push(g.id, 'cpu', g.cpu); }
     push('', 'inlet', rep.totals?.inlet); push('', 'exhaust', rep.totals?.exhaust); push('', 'cpu', rep.totals?.cpu);
     // v3.80 2차: 쓰기 차례(metrics db.writeTurn — 워커가 WAL 을 다시 시작하는 동안 기다린다) · 해제는 같은 동기 구간에서.
-    if (rows.length) { const done = typeof db.writeTurn === 'function' ? await db.writeTurn() : null; try { db.insertMany(rows, t); } finally { if (done) done(); } rowsN += rows.length; }
+    // v3.84 WAL 반증 S2(재현 — strace · 계측): 시연 규모 한 시점(수만 행)을 한 트랜잭션으로 넣으면 색인 잎 쪽을 흩어 건드려 WAL 이 4MiB → 58~70MiB 로 자랐고,
+    //   최후 방어선(HARD_PAGES 16,384쪽 ≈ 64MiB)을 넘는 순간 **주 스레드가** COMMIT 안에서 체크포인트했다(400~1,025ms 멈춤). 샘플러와 같은 조각 판
+    //   (insertManyAsync — 조각마다 쓰기 차례 · 되밀기 · COMMIT 뒤 양보)으로 넣는다 · 결과(dead-band · 시간 롤업 · 최신값)는 동기 판과 같다.
+    if (rows.length) {
+      if (typeof db.insertManyAsync === 'function') await db.insertManyAsync(rows, t);
+      else { const done = typeof db.writeTurn === 'function' ? await db.writeTurn() : null; try { db.insertMany(rows, t); } finally { if (done) done(); } }
+      rowsN += rows.length;
+    }
     steps += 1;
     // v3.26.0: 시점마다 수천 행 — 서버가 많으면 매 시점 양보(예전 4시점마다는 시연 규모에서 한 번에 1만 행 넘게 붙잡았다).
     if (list.length > 300 || steps % 4 === 0) await yieldNow();

@@ -4,6 +4,7 @@ import { fetchJson, postJson, putJson, delJson, canCsv } from '../api.js';
 import { requireChanged } from './changeResult.js';   // 112회차: delJson 은 409 · 400 을 던지지 않고 본문을 준다 — 거절(등록부 읽기 오류 · 사용 중)을 삭제 성공으로 읽지 않는다
 import { droppedSecretNote } from './droppedSecretText.js';
 import { readFailText, installerState, deployTargetsUnreadableText } from './readFailText.js'; // v2.733(C5-02): 조회 실패를 '0개·패키지 없음' 으로 그리지 않는다
+import { installerVersionNote, installerVersionLabel, allowOlderVisible, ALLOW_OLDER_LABEL, deployFailResult, INSTALLER_RULE_TEXT } from './installerVersionText.js'; // 보안 잔여 11-27 G4 후속: 중앙보다 낮은 판 설치 패키지 경고 · 허용
 import { pkgFormFromResponse, pkgSavePayload, pkgPlaceholder, pkgFormUnread } from './pkgSettingsText.js';
 import { unreadMarkOf, saveLockedByUnread } from './settingsUnread.js';   // 128회차: 못 읽은 동안의 빈 폼(지정 없음)으로 저장하지 않는다(112회차 규약)
 import { SettingsUnreadBanner } from './SettingsUnreadBanner.jsx';
@@ -33,6 +34,8 @@ export default function AgentDeploy() {
   const [targetsLoaded, setTargetsLoaded] = useState(false); // 한 번이라도 성공했는가(직전 값 유지 판단)
   const [targetsLoadErr, setTargetsLoadErr] = useState(null); // 87회차 ⓐ: 서버가 등록부를 읽지 못함(읽기 오류 · 손상) — 빈 목록 ≠ 대상 없음
   const [installerErr, setInstallerErr] = useState(null);
+  // 보안 잔여 11-27 G4 후속: 중앙보다 낮은 판의 설치 패키지 허용(서버는 정확히 true 일 때만 통과). 설치 패키지 정보를 다시 읽으면 끈다(새로 받은 뒤 남지 않게).
+  const [allowOlder, setAllowOlder] = useState(false);
   const [pkg, setPkg] = useState(null);
   const [dl, setDl] = useState({ kinds: ['installer_cent9'], version: '', busy: false });
   const [pkgCfg, setPkgCfg] = useState(null); // { baseUrl, dir } editable
@@ -47,7 +50,7 @@ export default function AgentDeploy() {
 
   // v2.733(C5-02): 실패를 { available:false } 로 지어내지 않는다 — '알 수 없음' 이고 배포는 서버가 판정한다(installerState).
   const loadInstaller = () => fetchJson('/admin/agent-deploy/installer')
-    .then((r) => { setInstaller(r); setInstallerErr(null); })
+    .then((r) => { setInstaller(r); setInstallerErr(null); setAllowOlder(false); })
     .catch((e) => setInstallerErr(e || new Error('설치 패키지 조회 실패')));
   // v2.621(감사 WEB-07): 폼은 웹 지정값만 채운다(기본값은 placeholder) — 유효값으로 채워 두 칸을 다 보내면 저장 경로만
   //   바꿔도 환경변수 기본 URL 이 웹 지정값으로 굳었다. 판정은 pkgSettingsText.js 하나.
@@ -175,9 +178,10 @@ export default function AgentDeploy() {
     await loadTargets();
   };
   const deployTarget = async (t) => {
-    if (!window.confirm(`${t.host} 에 배포할까요?`)) return;
+    if (!window.confirm(`${olderWarn}${t.host} 에 배포할까요?`)) return;
     setBusy(true); setResult(null);
-    const r = await postJson(`/admin/agent-deploy/targets/${t.id}/deploy`, {}).catch((e) => ({ ok: false, reason: e.message }));
+    const r = await postJson(`/admin/agent-deploy/targets/${t.id}/deploy`, { allowOlderInstaller: allowFlag }).catch(deployFailResult);
+    setAllowOlder(false);   // 반증 3회차 nit(8): 허용은 그 배포 한 번에만 — 끝나면(성공 · 실패 모두) 다시 꺼진다
     setResult({ kind: 'deploy', ...r }); await loadTargets(); setBusy(false);
   };
   const checkStatus = async (t) => {
@@ -186,9 +190,10 @@ export default function AgentDeploy() {
     setResult({ kind: 'status', ...r }); await loadTargets(); setBusy(false);
   };
   const deployAll = async () => {
-    if (!window.confirm(`저장된 활성 대상 전체에 배포할까요? (순차 진행)`)) return;
+    if (!window.confirm(`${olderWarn}저장된 활성 대상 전체에 배포할까요? (순차 진행)`)) return;
     setBusy(true); setResult(null);
-    const r = await postJson('/admin/agent-deploy/deploy-all', {}).catch((e) => ({ ok: false, reason: e.message }));
+    const r = await postJson('/admin/agent-deploy/deploy-all', { allowOlderInstaller: allowFlag }).catch(deployFailResult);
+    setAllowOlder(false);
     setResult({ kind: 'deploy-all', ...r }); await loadTargets(); setBusy(false);
   };
 
@@ -197,10 +202,15 @@ export default function AgentDeploy() {
     const r = await postJson('/admin/agent-deploy/test', f).catch((e) => ({ ok: false, reason: e.message }));
     setResult({ kind: 'test', ...r }); setBusy(false);
   };
+  // 보안 잔여 11-27 G4 후속: 허용 칸이 보일 때만 그 값을 싣는다(숨은 칸의 켜진 값이 다음 배포로 새지 않게).
+  const allowFlag = allowOlder && allowOlderVisible(installer, result);
+  const olderWarn = allowFlag ? `⚠ ${ALLOW_OLDER_LABEL} 이 켜져 있습니다 — 중앙보다 낮은 판으로 설치될 수 있습니다.\n\n` : '';
   const deploy = async () => {
-    if (!window.confirm(`${f.host} 에 수집 에이전트를 설치/재시작할까요? (root 권한 필요)`)) return;
+    if (!window.confirm(`${olderWarn}${f.host} 에 수집 에이전트를 설치/재시작할까요? (root 권한 필요)`)) return;
     setBusy(true); setResult(null);
-    const r = await postJson('/admin/agent-deploy', f).catch((e) => ({ ok: false, reason: e.message }));
+    // 반증 3회차 must: 거절(400)의 본문(거절 코드 · 판 · 지정 경로 표지 · 실행 로그)을 살린다 — 예전 catch 는 사유만 남겨 허용 칸이 열리지 않았다.
+    const r = await postJson('/admin/agent-deploy', { ...f, allowOlderInstaller: allowFlag }).catch(deployFailResult);
+    setAllowOlder(false);
     setResult({ kind: 'deploy', ...r }); setBusy(false);
   };
 
@@ -208,6 +218,21 @@ export default function AgentDeploy() {
   if (inst.kind === 'loading') return <Loading />;
   // v2.733(C5-02): 대상 목록 — 한 번도 못 읽었으면 개수를 말하지 않는다('(0)' 금지).
   const targetsFail = readFailText('저장된 배포 대상 목록', targetsErr, { notMeaning: '대상이 없다는 뜻이 아닙니다', stale: targetsLoaded });
+  // 보안 잔여 11-27 G4 후속: 설치 패키지 판 경고 + 허용 칸 — 에이전트 추가 · 현황(대상 배포 · 전체 배포) 두 탭에 같은 블록.
+  const verNote = installerVersionNote(installer);
+  const verBlock = (verNote || allowOlderVisible(installer, result)) ? (
+    <div className="banner warn" style={{ marginBottom: 12, fontSize: 13, lineHeight: 1.6 }}>
+      {verNote && <div>{verNote.text}</div>}
+      <div className="flex gap wrap" style={{ marginTop: verNote ? 6 : 0, alignItems: 'center', flexWrap: 'wrap' }}>
+        <button className="tab" style={{ padding: '2px 10px' }} onClick={() => setSubtab('packages')}>설치 패키지 받으러 가기</button>
+        {allowOlderVisible(installer, result) && (
+          <label className="flex gap" style={{ alignItems: 'center', fontSize: 12, minWidth: 0 }} title="이번 배포 한 번에만 적용되고 배포가 끝나면 꺼집니다 — 낮은 판으로 진행하면 서버가 결과와 감사 기록에 판 둘을 남깁니다.">
+            <input type="checkbox" checked={allowOlder} onChange={(e) => setAllowOlder(e.target.checked)} />{ALLOW_OLDER_LABEL}(판 낮춤)
+          </label>
+        )}
+      </div>
+    </div>
+  ) : null;
 
   return (
     <>
@@ -285,10 +310,11 @@ export default function AgentDeploy() {
 
       {subtab === 'add' && (<>
       <div className="card" style={{ marginBottom: 12, borderColor: inst.kind === 'missing' ? 'var(--red)' : inst.kind === 'unknown' ? 'var(--amber)' : undefined }}>
-        {inst.kind === 'ok' && <span className="muted" style={{ fontSize: 13 }}>설치 패키지: <code>{installer.name}</code> ({(installer.sizeBytes / 1048576).toFixed(1)} MB) — 중앙 서버에서 SFTP 전송됩니다.</span>}
-        {inst.kind === 'missing' && <span style={{ color: 'var(--red)', fontSize: 13 }}>설치 패키지를 찾을 수 없습니다. 중앙 서버 <code>download/</code> 에 offline tarball을 두거나 아래 경로를 지정하세요.</span>}
+        {inst.kind === 'ok' && <span className="muted" style={{ fontSize: 13 }}>설치 패키지: <code style={{ overflowWrap: 'anywhere' }}>{installer.name}</code> ({(installer.sizeBytes / 1048576).toFixed(1)} MB){installerVersionLabel(installer)} — 중앙 서버에서 SFTP 전송됩니다.</span>}
+        {inst.kind === 'missing' && <span style={{ color: 'var(--red)', fontSize: 13 }}>설치 패키지를 찾을 수 없습니다. 중앙 서버 <code>download/</code> 에 offline tarball을 두거나 아래 경로를 지정하세요({INSTALLER_RULE_TEXT}).</span>}
         {inst.kind === 'unknown' && <span style={{ color: 'var(--amber)', fontSize: 13 }}>{inst.text} <button className="tab" style={{ marginLeft: 6, padding: '2px 10px' }} onClick={loadInstaller}>다시 읽기</button></span>}
       </div>
+      {verBlock}
 
       <div className="card" style={{ marginBottom: 12 }}>
         <b style={{ fontSize: 14 }}>대상 호스트 (SSH)</b>
@@ -404,6 +430,8 @@ export default function AgentDeploy() {
       </>)}
 
       {subtab === 'status' && <CollectorSync />}
+
+      {subtab === 'status' && verBlock}
 
       {subtab === 'status' && (
         <div className="card" style={{ marginBottom: 14 }}>

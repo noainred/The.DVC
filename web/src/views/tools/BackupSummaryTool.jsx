@@ -11,7 +11,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { fetchJson, downloadFile, canCsv, hasRole, toolAllowed } from '../../api.js';
 import { Loading, ErrorBox } from '../../components/ui.jsx';
 import { fmtNum, shortTs, loadOpts, saveOpts, scopeQuery, scopeNote, veeamStateOf, DETAIL_VC_KEY, openBackupDetail } from './backupViewText.js';
-import { summaryPolicyKpis, bundlesOf, okPct, hhmm, rpoLabel } from './backupSummaryText.js';
+import { summaryPolicyKpis, bundlesOf, okPct, hhmm, rpoLabel, bareosNextStat } from './backupSummaryText.js';
 import VeeamHeader, { visibleTabs } from './VeeamHeader.jsx';
 import BackupOptions from './BackupOptions.jsx';
 import Select from '../../components/Select.jsx';
@@ -30,9 +30,11 @@ const CHIP = { bad: { color: '#fca5a5', background: 'rgba(239,68,68,.14)' }, war
 function Kpi({ label, value, sub, color, border, title, unit, small }) {
   return (
     <div className="card" title={title} style={{ padding: '12px 14px', minWidth: 0, border: `1px solid ${border || 'var(--border)'}` }}>
-      <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-dim)' }}>{label}</div>
-      <div style={{ fontSize: small ? 21 : 26, fontWeight: 800, marginTop: 2, color: color || 'var(--text)', fontVariantNumeric: 'tabular-nums', overflowWrap: 'anywhere', ...(small ? { whiteSpace: 'nowrap' } : {}) }}>{value}{unit}</div>
-      {sub && <div className="muted" style={{ fontSize: 11.5, marginTop: 2, overflowWrap: 'anywhere', lineHeight: 1.45 }}>{sub}</div>}
+      {/* Chromium 13회차 판독: ① 작은 값(최근 24시간 '3,312 / 215 / 0*')이 nowrap 이라 400px 에서 칸을 넘쳤다(v2.837 부터 12px · 부분 합 표지 '*' 로 26px — 옆 칸 경계)
+          → 공백에서 줄바꿈 ② 설명이 낱말 가운데서 꺾였다('성/공한') → 한글 문장 칸 규칙(web.md ⑤) keep-all + anywhere */}
+      <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-dim)', wordBreak: 'keep-all', overflowWrap: 'anywhere' }}>{label}</div>
+      <div style={{ fontSize: small ? 21 : 26, fontWeight: 800, marginTop: 2, color: color || 'var(--text)', fontVariantNumeric: 'tabular-nums', wordBreak: 'keep-all', overflowWrap: 'anywhere' }}>{value}{unit}</div>
+      {sub && <div className="muted" style={{ fontSize: 11.5, marginTop: 2, wordBreak: 'keep-all', overflowWrap: 'anywhere', lineHeight: 1.45 }}>{sub}</div>}
     </div>
   );
 }
@@ -40,7 +42,8 @@ function Stat({ label, value, extra, tone, title }) {
   return (
     <div title={title} style={{ minWidth: 0 }}>
       <div className="muted" style={{ fontSize: 11.5 }}>{label}</div>
-      <div style={{ fontSize: 16, fontWeight: 800, fontVariantNumeric: 'tabular-nums', color: tone ? TONE[tone] : undefined, overflowWrap: 'anywhere' }}>{value}{extra ? <span style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--text-dim)' }}> {extra}</span> : null}</div>
+      {/* Chromium 12회차 판독: 덧글이 낱말 가운데서 꺾였다('보/류' · '스케/줄' · '오/류') — 한글 문장 칸 규칙(web.md ⑤) keep-all + anywhere */}
+      <div style={{ fontSize: 16, fontWeight: 800, fontVariantNumeric: 'tabular-nums', color: tone ? TONE[tone] : undefined, wordBreak: 'keep-all', overflowWrap: 'anywhere' }}>{value}{extra ? <span style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--text-dim)' }}> {extra}</span> : null}</div>
     </div>
   );
 }
@@ -103,7 +106,7 @@ export default function BackupSummaryTool() {
   const bareosHref = (visibleTabs({ admin: hasRole('admin'), bareosOk: toolAllowed('bareos-backup'), bareosViewOk: toolAllowed('bareos-summary'), bareosDetailOk: toolAllowed('bareos-detail') }).find(([k]) => k === 'bareos') || [])[2];
   const g = data.bareosGroups;
   const bp = data.bareosPolicy || null;   // v2.839 Director 정책 수집본 요약(범위 안 · 없으면 null — 수집 전)
-  const bNext = [g?.next, bp?.next].filter((x) => Number.isFinite(x)).reduce((a, b) => (a == null || b < a ? b : a), null);
+  const bNext = bareosNextStat(data);   // 9회차 N9-2: 예약 보류 · 모르는 스케줄 수(0 이 아님)
   const dirs = data.directors;
   const scope = { power: opts.power, excl: opts.excl, region };   // region: 찾기(stale) 요청에도 실린다(backupSummaryText.staleQuery)
   const regionsKnown = Array.isArray(data.regions) ? data.regions : [];
@@ -133,12 +136,13 @@ export default function BackupSummaryTool() {
       </div>
       {csvErr && <div className="card" style={{ padding: '8px 12px', color: TONE.bad, fontSize: 12 }}>CSV 내보내기 실패 — {csvErr?.status === 403 ? 'CSV 권한이 없습니다.' : String(csvErr.message || csvErr)}</div>}
       {data.registryUnreadable && <div className="card" style={{ padding: '8px 12px', color: TONE.bad, fontSize: 12 }}>Veeam 서버 등록부를 읽지 못해 Veeam 기준은 모두 확인 불가입니다 — 설정 › Veeam 백업 서버를 확인하세요.</div>}
+      {data.bareosSettingsUnreadable && <div className="card" data-bareos-set-unread="" style={{ padding: '8px 12px', color: TONE.bad, fontSize: 12 }}>Bareos 설정 파일을 읽지 못해 Bareos 매핑 · Director 상태 · 결과는 모두 확인 불가입니다 — Bareos 백업 › 설정에서 원인을 확인하세요.</div>}
       {data.marksUnreadable && <div className="card" style={{ padding: '8px 12px', color: TONE.bad, fontSize: 12 }}>백업 정책 표시 파일을 읽지 못해 정책 수는 모름입니다 — Detail 의 안내를 확인하세요.</div>}
 
       {/* 숫자 줄 6칸(시안 ① — 1440 = 한 줄 · 400 = 2열) */}
       <div data-backup-kpis="" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(170px, calc(50% - 5px)), 1fr))', gap: 10 }}>
         <Kpi label="보호 대상 VM" value={kp.prot.value} sub={kp.prot.sub} />
-        <Kpi label={`RPO 충족(${rpoLabel(opts.rpoDays)})`} value={kp.rpo.value} color={TONE.ok} sub={kp.rpo.sub} title="기준 안에 성공한 백업(Veeam · Bareos)이 있는 VM 비율 — 백업 안함 정책 제외 · 결과를 모르는 VM 은 따로" />
+        <Kpi label={`RPO 충족(${rpoLabel(opts.rpoDays)})`} value={kp.rpo.value} color={TONE.ok} sub={kp.rpo.sub} title={kp.rpo.title} />
         <Kpi label="보호 안 됨 · 확인 안 됨" value={kp.unprot.value} color={TONE.bad} border="rgba(239,68,68,.45)" sub={kp.unprot.sub} title={kp.unprot.title} />
         <Kpi label="지금 실행 중" value={kp.run.value} color={TONE.info} sub={kp.run.sub} title={kp.run.title} />
         <Kpi label="최근 24시간 백업(성공 / 경고 / 실패)" value={kp.r24.value} color={TONE.ok} sub={kp.r24.sub} title={kp.r24.title} small />
@@ -180,14 +184,14 @@ export default function BackupSummaryTool() {
             <Stat label="풀 사용(볼륨)" value={bp?.pools?.maxPct != null ? `${bp.pools.maxPct}%` : '—'} tone={bp?.pools?.full ? 'bad' : undefined}
               extra={bp?.pools ? poolKpiText(bp.pools, fmtNum) : bp ? '풀 수집 실패' : '수집 전'}
               title="Director 정책 수집본(하루 1회) — 가장 높은 풀 사용률(MaxVols × MaxVolBytes 를 알 때만) · 새 잡을 받을 볼륨이 없는 풀(가득 참) · 오류 상태 볼륨 — Bareos › 정책 · 일정" />
-            <Stat label="다음 회차" value={bNext ? hhmm(bNext) : '—'} extra={bNext ? `그룹 ${g?.next ? fmtNum(g.nextN) : 0} · 스케줄 ${bp?.schedules == null ? '—' : fmtNum(bp.schedules)}` : ''}
-              title="포탈 그룹 예약의 다음 회차와 Director 스케줄(정책 수집본)의 다음 실행 중 이른 것 · 그룹 수(1시간 안) · Director 스케줄 수" />
+            <Stat label="다음 회차" value={bNext.value} extra={bNext.extra} title={bNext.title} />
           </div>
           <div className="flex wrap" style={{ gap: 6 }}>
             {t.stuck == null ? <Chip tone="muted" title="Bareos › 진행 현황 화면이 열려 최근 조회한 값이 있을 때만 셉니다">멈춤 의심 —</Chip> : <Chip tone={t.stuck ? 'warn' : 'muted'}>멈춤 의심 {fmtNum(t.stuck)}</Chip>}
             <Chip tone={pa?.mmBy?.bareos || pa?.bmis ? 'warn' : 'muted'} title="미등록 = 정책 Bareos 인데 잡 없음 · 방식 불일치 = Bareos 잡이 있는데 정책이 Bareos 가 아님">미등록 {fmtNum(pa?.mmBy?.bareos)} · 방식 불일치 {fmtNum(pa?.bmis)}</Chip>
             {dirs && <Chip tone={dirs.failed ? 'bad' : 'muted'}>Director 조회 실패 {fmtNum(dirs.failed)}</Chip>}
-            {t.bareosUnknownSites - (t.bareosDirFailSites || 0) > 0 && <Chip tone="bad">원장 못 읽은 법인 {fmtNum(t.bareosUnknownSites - (t.bareosDirFailSites || 0))}</Chip>}
+            {t.bareosUnknownSites - (t.bareosDirFailSites || 0) - (t.bareosSetUnreadSites || 0) > 0 && <Chip tone="bad">원장 못 읽은 법인 {fmtNum(t.bareosUnknownSites - (t.bareosDirFailSites || 0) - (t.bareosSetUnreadSites || 0))}</Chip>}
+            {t.bareosSetUnreadSites > 0 && <Chip tone="bad">설정 못 읽음 — 법인 {fmtNum(t.bareosSetUnreadSites)}곳 결과 모름</Chip>}
             {t.bareosDirFailSites > 0 && <Chip tone="bad">Director 조회 실패 법인 {fmtNum(t.bareosDirFailSites)} — 결과 모름</Chip>}
           </div>
         </section>

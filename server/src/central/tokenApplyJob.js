@@ -154,7 +154,7 @@ function finish(job, state, summary, deps) {
 /** 이 엣지 이름의 토큰 항목(대소문자 무시). */
 const tokenOf = (deps, name) => (deps.listTokens() || []).find((t) => String(t.agent || '').toLowerCase() === name.toLowerCase()) || null;
 /**
- * 반증 F4: '중앙이 그 엣지의 요청을 **받아들였는가**'. lastUsedAt 은 이름 바인딩 검사 **전에** 찍혀(resolveAgentByToken) 이름이 달라 403 인
+ * 반증 F4: '중앙이 그 엣지의 요청을 **받아들였는가**'. lastUsedAt 은 이름 바인딩 검사 **전에** 찍혀(centralRouter 인증 미들웨어 — resolveCentralAuth 의 `{ record: true }` · 보안 잔여 11-27 G6 L4) 이름이 달라 403 인
  *   요청도 '사용' 으로 보였다. 받아들인 GET 은 pullStats 에 남는다 — 그것을 본다(없으면 lastUsedAt 로 폴백).
  * v2.781(점검 G2 A-B1): 행의 `verified`(한 번 켜지면 영구)와 엔드포인트 `lastOkAt`(같은 이름의 **공유 토큰** pull 도 올린다)을 합쳐 읽지 않는다 —
  *   그러면 앞서 개별 토큰 요청이 한 번 성공한 이름은 이후 공유 pull 하나로 '받아들임' 이 됐다(결과 모르는 push 실패를 '적용됨' 으로 · 회수 누락).

@@ -3,6 +3,7 @@
 //   감사 로그는 auditMiddleware 가 남기고 '무엇을 · 어디에' 를 res.locals.auditDetail 로 싣는다(미리보기는 AUDIT_SKIP — 저장 아님). 명령은 sanswitch/flowCmd.js 만 만든다.
 //   응답에 스위치 비밀번호 · 관리 주소를 싣지 않는다 — 작업 사유 · 기록 오류의 주소도 가린다(반증 L-4 — cvp.maskErrText · 등록 스위치 주소 포함).
 import { requirePerm, requireRole } from '../../auth/auth.js';
+import { demoAccountView, isDemoGuest } from '../../auth/demoGuest.js';
 import { fullReadWriteScopeOnlyWith } from '../admin/shared.js';
 import { reauth } from './reauth.js';
 import { maskErrText } from './cvp.js';
@@ -17,6 +18,7 @@ import { normWwn } from '../../sanswitch/zoning.js';
 import { flowNameFor, flowLimitOf, buildFlowCommands, vfPrefixOf, FLOW_NAME_RE, PORT_RE, WWN_RE, MONITOR_PER_PORT } from '../../sanswitch/flowCmd.js';
 import { startFlowJob, getFlowJob, recentFlowJobs, listFlows, flowChecks, startFlowShowTimer, lastShowCycle, forgetFlow, SHOW_EVERY_MS, EDGE_DEADLINE_MS } from '../../sanswitch/flowJobs.js';
 import { isMockMode } from '../../mock/demo/flags.js';
+import { isSanDemoId } from '../../mock/demo/sanswitch.js';
 import { ensureSanSwitchDemo } from '../../sanswitch/poller.js';
 import { demoSpath } from '../../mock/demo/storpath.js';
 import { numOrNull } from '../../util/numOrNull.js';
@@ -25,6 +27,13 @@ import { cmpVersion } from '../../util/cmpVersion.js';
 import { codeOf503 } from '../../util/persistent503.js';
 import { textFields } from '../../util/coercionTrap.js';   // 163회차: 본문 값이 객체 · 배열이면 String()/Number()/.trim() 이 던져 500 이었다 — 400
 
+const SAN_FLOW_ACCOUNT_KEYS = ['by', 'user', 'createdBy', 'deletedBy'];   // 이 응답들에서 계정 이름인 칸(보안 잔여 11-27 L7)
+/**
+ * 보안 잔여 11-27 G7 반증 6회차(재현 — 데모 계정이 사람 스위치 작업의 추적 문구 'SSH 접속 시도 → … 계정=<SSH 계정> …'(proxy/sshExec.js connect)를 받았다):
+ *   이 도구는 관리자 전용이라 operator 판본이 없다 — 데모 판본은 **데모(mock-san-) 스위치의 것만**: 장비 · 플로우 기록 · 작업(사람이 누른 것 · 주기 카운터 읽기 모두)이
+ *   이 판정 하나를 지난다. 다른 역할은 전부. 뺀 수는 demoOnly · demoMasked(G7 선례 — 백업 실행 · Bareos), 단건(:id)은 없는 작업과 같은 404(있음을 알리지 않는다).
+ */
+export const sanFlowShownTo = (user, deviceId) => !isDemoGuest(user) || isSanDemoId(deviceId);
 const gate = [requirePerm('tools'), requireRole('admin'), fullReadWriteScopeOnlyWith('SAN 플로우 모니터(스위치 설정 변경)는 조회 · 쓰기 모두 전체 범위(vCenter 제한 없는) 관리자만 쓸 수 있습니다.')];
 /** 엣지가 flowNow 를 아는 첫 버전(반증 M-7 — 구버전 엣지는 작업을 모른 채 버린다). */
 export const MIN_FLOW_EDGE_VERSION = '2.935.0';
@@ -208,7 +217,7 @@ export function registerSanFlow(api) {
   // 데모: SAN 데모 시드(SAN 폴러 25초 뒤 첫 주기) · 첫 스냅샷이 생긴 뒤에 한 번 — 화면 조회도 비어 있으면 다시 부른다(아래).
   if (isMockMode()) setTimeout(() => { seedDemoFlows().catch(() => {}); }, 120_000).unref?.();
 
-  api.get('/tools/san-flow', ...gate, async (_req, res) => {
+  api.get('/tools/san-flow', ...gate, async (req, res) => {
     const rows = await devicesWithSnap();
     const checks = flowChecks();
     const flows = listFlows();
@@ -216,11 +225,18 @@ export function registerSanFlow(api) {
     const mask = maskerOf();
     const snap = store.get();
     const hostById = new Map((snap.hosts || []).map((h) => [h.id, h]));
+    const shown = (deviceId) => sanFlowShownTo(req.user, deviceId);   // G7 반증 6회차: 데모 판본은 데모 스위치의 것만(위 머리말 — 경로 실측의 패브릭도)
+    const rowsShown = rows.filter(({ d }) => shown(d.id));
     // 목 모드에는 vCenter 실시간 통계가 없다 — 호스트 SAN 묶음과 같이 데모 조닝으로 만든 경로 실측(demoSpath)을 쓴다(가상값).
-    const demoFabrics = isMockMode() && flows.length ? buildFabrics(rows.filter((x) => x.s).map((x) => ({ ...x.s, name: x.d.name || x.s.name, datacenterId: x.d.datacenterId || '' }))) : null;
+    const demoFabrics = isMockMode() && flows.length ? buildFabrics(rowsShown.filter((x) => x.s).map((x) => ({ ...x.s, name: x.d.name || x.s.name, datacenterId: x.d.datacenterId || '' }))) : null;
     const spathOf = (h) => (!h ? null : demoFabrics ? demoSpath(h, demoFabrics) : (h.spath || null));
     const known = new Set(listSanDevices().map((d) => d.id));
-    const devices = rows.map(({ d, s }) => {
+    const flowsShown = flows.filter((f) => shown(f.deviceId));
+    const jobsAll = recentFlowJobs(Infinity);   // 끝나고 1시간이면 정리되는 메모리 목록 — 거른 뒤 10건(데모 판본이 사람 작업 때문에 비지 않게)
+    const jobsShown = jobsAll.filter((j) => shown(j.deviceId));
+    const demoMasked = Object.fromEntries(Object.entries({ devices: rows.length - rowsShown.length, flows: flows.length - flowsShown.length, flowJobs: jobsAll.length - jobsShown.length })
+      .filter(([, n]) => n > 0));
+    const devices = rowsShown.map(({ d, s }) => {
       const mine = flows.filter((f) => f.deviceId === d.id);
       const ck = checks[d.id] || null;
       const live = mine.filter((f) => LIVE_STATES.has(f.state));
@@ -230,7 +246,7 @@ export function registerSanFlow(api) {
         flowCount: flowCountOf(live, ck),   // 상한 판정(planCreate)과 같은 개수 — 점검 때 장비가 센 것 + 그 뒤 만든 것
         ...(d.agent ? { edgeIssue: flowEdgeIssue(d.agent), toggleIssue: flowEdgeIssue(d.agent, undefined, 'deactivate') } : {}) };   // 반증 L-4: 화면이 비활성화 버튼을 미리 잠근다
     });
-    const out = flows.map((f) => {
+    const out = flowsShown.map((f) => {
       const h = f.hostId ? hostById.get(f.hostId) : null;
       // ESXi 경로 실측(C-①)과 같은 타깃의 지금 속도 — 교차검증 참고(시점이 달라 비율만 본다).
       const sp = spathOf(h);
@@ -240,15 +256,17 @@ export function registerSanFlow(api) {
         ...flowRatesOf(f, { staleMs: staleMsOf(SHOW_EVERY_MS) }),   // 오래됨은 속도를 비우고 stale 로(반증 M-1)
         esxiBps: esxiBpsOf(t), esxiAt: t ? (sp.at ?? null) : null };
     });
-    res.set('Cache-Control', 'no-store').json({ ok: true, devices, flows: out, jobs: recentFlowJobs(10).map((j) => maskJob(j, mask)), showEveryMs: SHOW_EVERY_MS,
-      edgeDeadlineMs: EDGE_DEADLINE_MS, showCycle: lastShowCycle(), ...registryMark(sanRegistryLoadError()) });   // 133회차: 등록부 표지
+    // 보안 잔여 11-27 L7(반증 1회차 S-2): 점검 · 작업 · 플로우의 by · user · createdBy · deletedBy(포탈 계정)는 데모 계정에 싣지 않는다
+    res.set('Cache-Control', 'no-store').json(demoAccountView(req.user, { ok: true, devices, flows: out, jobs: jobsShown.slice(0, 10).map((j) => maskJob(j, mask)), showEveryMs: SHOW_EVERY_MS,
+      edgeDeadlineMs: EDGE_DEADLINE_MS, showCycle: lastShowCycle(shown), ...registryMark(sanRegistryLoadError()),   // G7 반증 7회차 S-2: 회차 수도 보일 스위치만
+      ...(Object.keys(demoMasked).length ? { demoOnly: true, demoMasked } : {}) }, SAN_FLOW_ACCOUNT_KEYS));   // 133회차: 등록부 표지
   });
 
   /** 만들기 폼 ① — 이 스위치에 HBA 가 로그인한 호스트(스냅샷 포트의 연결 WWN 기준 · 최대 300). */
   api.get('/tools/san-flow/hosts', ...gate, async (req, res) => {
     const id = String(req.query.deviceId || '');
     const rows = await devicesWithSnap();
-    const self = rows.find((x) => x.d.id === id);
+    const self = rows.find((x) => x.d.id === id && sanFlowShownTo(req.user, x.d.id));   // G7 반증 6회차: 데모 계정에 사람 스위치는 없는 스위치와 같다
     if (!self) return res.status(404).json({ ok: false, reason: '스위치를 찾을 수 없습니다.' });
     if (!self.s) return res.json({ ok: true, hosts: [], reason: '이 스위치의 수집 스냅샷이 아직 없습니다.' });
     const [fab] = buildFabrics([{ ...self.s, name: self.d.name || self.s.name, datacenterId: self.d.datacenterId || '' }]);
@@ -268,7 +286,7 @@ export function registerSanFlow(api) {
     const snap = store.get();
     const h = (snap.hosts || []).find((x) => x.id === String(req.query.hostId || ''));
     if (!h) return res.status(404).json({ ok: false, reason: '호스트를 찾을 수 없습니다.' });
-    const rows = await devicesWithSnap();
+    const rows = (await devicesWithSnap()).filter(({ d }) => sanFlowShownTo(req.user, d.id));   // G7 반증 6회차: 데모 판본은 데모 스위치의 패브릭만
     const fabrics = buildFabrics(rows.filter((x) => x.s).map((x) => ({ ...x.s, name: x.d.name || x.s.name, datacenterId: x.d.datacenterId || '' })));
     const r = attributeHost(h, fabrics, {});
     const fvOf = new Map(rows.map(({ d, s }) => [d.id, s ? fabricVisionOf(s) : { state: 'unknown' }]));
@@ -294,6 +312,8 @@ export function registerSanFlow(api) {
 
   /** 미리보기 — 만들기와 같은 판정(planCreate) · 같은 명령 조립(buildFlowCommands). 스위치를 건드리지 않는다(OTP 없이 · 감사 줄 없음). */
   api.post('/tools/san-flow/preview', ...gate, async (req, res) => {
+    // G7 반증 7회차 S-1(재현): 미리보기는 감사 생략 POST 라 데모 계정도 부른다 — 사람 스위치면 없는 스위치와 같은 404(점검 기록 · 플로우 총수 · 명령을 싣지 않는다).
+    if (!sanFlowShownTo(req.user, String(req.body?.deviceId || ''))) return res.status(404).json({ ok: false, reason: '스위치를 찾을 수 없습니다.' });
     const p = await planCreate(req.body || {});
     if (p.status) return res.status(p.status).json({ ok: false, reason: p.reason, ...codeOf503(p) });
     const built = buildFlowCommands('create', p.flows);
@@ -384,7 +404,7 @@ export function registerSanFlow(api) {
 
   api.get('/tools/san-flow/job/:id', ...gate, (req, res) => {
     const j = getFlowJob(req.params.id);
-    if (!j) return res.status(404).json({ ok: false, reason: '작업을 찾을 수 없습니다(끝나고 1시간 뒤 정리).' });
-    res.set('Cache-Control', 'no-store').json({ ok: true, job: maskJob(j, maskerOf()) });
+    if (!j || !sanFlowShownTo(req.user, j.deviceId)) return res.status(404).json({ ok: false, reason: '작업을 찾을 수 없습니다(끝나고 1시간 뒤 정리).' });
+    res.set('Cache-Control', 'no-store').json({ ok: true, job: demoAccountView(req.user, maskJob(j, maskerOf()), SAN_FLOW_ACCOUNT_KEYS) });
   });
 }

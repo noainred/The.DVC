@@ -17,11 +17,11 @@ import { listEms } from './registry.js';
 import { getEmRecord } from './store.js';
 import { getEmMap, emMapRev } from './mapping.js';
 import { getEmVms, emVmRev } from './vmStore.js';
-import { mapBackupServers } from './view.js';
+import { mapBackupServers, EM_FAIL_TEXT } from './view.js';
 import { listServers } from '../registry.js';
 
 const lc = (v) => String(v || '').trim().toLowerCase();
-const EM_FAIL_TEXT = 'Enterprise Manager 를 읽지 못했습니다 — 관리자가 설정 › Veeam 백업 서버 › Enterprise Manager 에서 확인해야 합니다.';
+export { EM_FAIL_TEXT };   // 보안 잔여 11-27 G7: 문구 하나는 view.js 에(EM 탭 비관리자 판본 emStatusForViewer 도 같은 글자)
 
 /** EM 백업 서버 1대의 VM 기록 → B&R 결과 모양(jobs[]·vms[]). */
 export function serverResultOf(vmsMap, serverName, ts) {
