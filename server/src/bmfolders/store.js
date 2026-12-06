@@ -19,6 +19,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { config } from '../config.js';
 import { atomicWriteFileSync, preserveCorrupt, safeLoadText } from '../util/atomicWrite.js';
+import { nowMs, READ_RETRY_MS } from '../util/jsonFileRead.js';
+import { fileMissing } from '../util/fileMissing.js';
 import { cleanFolderPath, cleanText } from '../servicemap/store.js';
 
 const MAIN_FILE = () => path.join(config.configDir, 'bm-folders.json');
@@ -122,13 +124,13 @@ export function normalizeAssign(raw) {
 }
 
 // ───────── 메모리 상태 ─────────
-const S = { main: null, assign: null, mainErr: null, assignErr: null, timer: null, dirtyMain: false, dirtyAssign: false, mainMtime: null, assignMtime: null };
+const S = { main: null, assign: null, mainErr: null, assignErr: null, timer: null, dirtyMain: false, dirtyAssign: false, mainMtime: null, assignMtime: null, mainRead: false, assignRead: false, mainReadAt: 0, assignReadAt: 0, recov: 0 };
 
 function readJson(file) {
   let txt;
   try { txt = fs.readFileSync(file, 'utf8'); } catch (e) {
     if (e?.code === 'ENOENT') return { missing: true };
-    return { error: `읽기 실패(${String(e?.code || e?.message || e).slice(0, 60)})` };
+    return { error: `읽기 실패(${String(e?.code || e?.message || e).slice(0, 60)})`, readError: true };
   }
   try { return { value: JSON.parse(txt) }; } catch (e) { return { error: `형식 오류(${safeLoadText(e, 120)})` }; }
 }
@@ -138,19 +140,28 @@ function deepFreeze(o) {
   return o;
 }
 
+/*
+ * 화면 반증 11c S11c-2(재현 — EACCES 흉내): 서비스 맵 저장소(servicemap/store.js)와 같은 결함 · 같은 고침 — 읽기 오류는 표지를 두고 30초마다 다시 읽고,
+ *   회복하면 회복 세대(recov)를 올려 storeRev 를 바꾸고, 초기화는 읽기 오류에 거절한다(읽히는 원본을 .corrupt 로 치우지 않게).
+ */
+const retryDue = (isRead, at) => isRead && nowMs() - at >= READ_RETRY_MS;
 function ensureLoaded() {
-  // 손상 상태에서는 파일이 바뀌었으면(사람이 고쳤거나 복원) 다시 읽어 본다 — 그 밖에는 메모리가 진실이다.
-  if (!S.main || (S.mainErr && mtimeOf(MAIN_FILE()) !== S.mainMtime)) {
+  // 손상 상태에서는 파일이 바뀌었으면(사람이 고쳤거나 복원) 다시 읽어 본다 · 읽기 오류면 30초마다 — 그 밖에는 메모리가 진실이다.
+  if (!S.main || (S.mainErr && (mtimeOf(MAIN_FILE()) !== S.mainMtime || retryDue(S.mainRead, S.mainReadAt)))) {
     const r = readJson(MAIN_FILE());
     S.mainMtime = mtimeOf(MAIN_FILE());
-    if (r.error) { S.mainErr = r.error; S.main = deepFreeze(emptyMain()); console.error(`[bmfolders] bm-folders.json 을 읽지 못했습니다 — ${r.error}. 빈 트리로 시작하지 않고 쓰기를 막습니다(복원하거나 관리자가 초기화).`); }
-    else { S.mainErr = null; S.main = deepFreeze(normalizeMain(r.missing ? null : r.value)); }
+    if (r.error) {
+      if (S.mainErr !== r.error) console.error(`[bmfolders] bm-folders.json 을 읽지 못했습니다 — ${r.error}. 빈 트리로 시작하지 않고 쓰기를 막습니다(${r.readError ? '읽기 오류 — 원본은 그대로 두고 30초마다 다시 읽습니다' : '복원하거나 관리자가 초기화'}).`);
+      S.mainErr = r.error; S.mainRead = !!r.readError; S.mainReadAt = nowMs(); S.main = deepFreeze(emptyMain());
+    } else { if (S.mainErr) S.recov += 1; S.mainErr = null; S.mainRead = false; S.main = deepFreeze(normalizeMain(r.missing ? null : r.value)); }
   }
-  if (!S.assign || (S.assignErr && mtimeOf(ASSIGN_FILE()) !== S.assignMtime)) {
+  if (!S.assign || (S.assignErr && (mtimeOf(ASSIGN_FILE()) !== S.assignMtime || retryDue(S.assignRead, S.assignReadAt)))) {
     const r = readJson(ASSIGN_FILE());
     S.assignMtime = mtimeOf(ASSIGN_FILE());
-    if (r.error) { S.assignErr = r.error; S.assign = deepFreeze(emptyAssign()); console.error(`[bmfolders] bm-folders-assign.json 을 읽지 못했습니다 — ${r.error}. 등록 쓰기를 막습니다.`); }
-    else { S.assignErr = null; S.assign = deepFreeze(normalizeAssign(r.missing ? null : r.value)); }
+    if (r.error) {
+      if (S.assignErr !== r.error) console.error(`[bmfolders] bm-folders-assign.json 을 읽지 못했습니다 — ${r.error}. 등록 쓰기를 막습니다${r.readError ? '(읽기 오류 — 원본은 그대로 두고 30초마다 다시 읽습니다)' : ''}.`);
+      S.assignErr = r.error; S.assignRead = !!r.readError; S.assignReadAt = nowMs(); S.assign = deepFreeze(emptyAssign());
+    } else { if (S.assignErr) S.recov += 1; S.assignErr = null; S.assignRead = false; S.assign = deepFreeze(normalizeAssign(r.missing ? null : r.value)); }
   }
 }
 
@@ -158,7 +169,7 @@ function ensureLoaded() {
 export function storeLoadError() {
   ensureLoaded();
   if (!S.mainErr && !S.assignErr) return null;
-  return { main: S.mainErr, assign: S.assignErr };
+  return { main: S.mainErr, assign: S.assignErr, ...(S.mainRead || S.assignRead ? { readError: true } : {}) };
 }
 
 function flush() {
@@ -184,7 +195,8 @@ function schedule() {
   S.timer.unref?.();
 }
 
-export function storeRev() { ensureLoaded(); return `${S.main.rev}.${S.assign.rev}`; }
+// 화면 반증 11c S11c-2: 오류에서 회복할 때마다 꼬리(r<n>)가 바뀐다 — 회복이 없으면 예전 모양 그대로.
+export function storeRev() { ensureLoaded(); return `${S.main.rev}.${S.assign.rev}${S.recov ? `r${S.recov}` : ''}`; }
 /** 읽기 전용 참조(동결 — 복사 없음). 판정처럼 읽기만 하는 경로 전용. 고치려면 mutate* 를 쓴다. */
 export function peekMain() { ensureLoaded(); return S.main; }
 export function peekAssign() { ensureLoaded(); return S.assign.assign; }
@@ -236,14 +248,24 @@ export function mutateAssign(fn) {
 /** 손상 상태에서 빈 저장소로 — 손상본은 .corrupt.<ts> 로 보존. 전체 범위 관리자만 부른다(라우트 게이트). */
 export function resetCorrupt() {
   ensureLoaded();
-  const moved = [];
-  if (S.mainErr) { const b = preserveCorrupt(MAIN_FILE(), S.mainErr); if (b) moved.push(path.basename(b)); S.mainErr = null; S.main = deepFreeze(emptyMain()); S.dirtyMain = true; }
-  if (S.assignErr) { const b = preserveCorrupt(ASSIGN_FILE(), S.assignErr); if (b) moved.push(path.basename(b)); S.assignErr = null; S.assign = deepFreeze(emptyAssign()); S.dirtyAssign = true; }
-  const ok = flush();
-  return { ok, moved };
+  const moved = []; const notMoved = [];
+  // 화면 반증 11c S11c-2: 읽기 오류(파일은 온전)는 치우지 않는다 — 라우트도 409 로 먼저 거절한다.
+  if (S.mainRead || S.assignRead) return { ok: false, moved, readError: true };
+  // 같은 회차(서비스 맵 반증 N3 와 같은 결함 — 예전에는 옮기지 못해도 오류를 지워, 다음 저장이 원본을 빈 저장소로 덮었다): 옮기지 못한 파일은 손상 상태 그대로 둔다.
+  const reset = (file, err, apply) => {
+    if (!err) return;
+    const b = preserveCorrupt(file(), err);
+    if (b) { moved.push(path.basename(b)); apply(); return; }
+    if (fileMissing(file())) { apply(); return; }
+    notMoved.push(path.basename(file()));
+  };
+  reset(MAIN_FILE, S.mainErr, () => { S.mainErr = null; S.main = deepFreeze(emptyMain()); S.dirtyMain = true; });
+  reset(ASSIGN_FILE, S.assignErr, () => { S.assignErr = null; S.assign = deepFreeze(emptyAssign()); S.dirtyAssign = true; });
+  const ok = flush() && !notMoved.length;
+  return { ok, moved, ...(notMoved.length ? { notMoved } : {}) };
 }
 
 export function _resetForTest() {
   if (S.timer) clearTimeout(S.timer);
-  Object.assign(S, { main: null, assign: null, mainErr: null, assignErr: null, timer: null, dirtyMain: false, dirtyAssign: false, mainMtime: null, assignMtime: null });
+  Object.assign(S, { main: null, assign: null, mainErr: null, assignErr: null, timer: null, dirtyMain: false, dirtyAssign: false, mainMtime: null, assignMtime: null, mainRead: false, assignRead: false, mainReadAt: 0, assignReadAt: 0, recov: 0 });
 }

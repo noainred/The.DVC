@@ -826,7 +826,8 @@ export function registerSvcInventory(api) {
       if (!f.ok) return res.status(429).json({ ok: false, error: 'tooSoon', reason: `입력은 ${f.agoSec}초 전에 이미 다시 읽었습니다(다른 사용자일 수 있습니다) — 새로고침하면 그 입력이 보입니다. ${f.waitSec}초 뒤에 다시 읽을 수 있습니다.`, waitSec: f.waitSec, agoSec: f.agoSec });
     }
     const err = storeLoadError();
-    if (err) return res.status(503).json({ ok: false, error: 'registryUnreadable', reason: `서비스 인벤토리 저장소를 읽지 못했습니다 — ${err.map || err.pins}. 빈 트리로 시작하지 않습니다(백업 복원 또는 전체 범위 관리자의 초기화).`, corrupt: err, canReset: fleetAdmin(req.user, snap) });
+    // 화면 반증 11c S11c-2: 읽기 오류(파일은 온전)면 초기화를 권하지 않는다 — 초기화가 읽히는 원본을 .corrupt 로 치웠다. 저장소가 30초마다 다시 읽는다.
+    if (err) return res.status(503).json({ ok: false, error: 'registryUnreadable', reason: err.readError ? `서비스 인벤토리 저장소 파일을 읽지 못했습니다 — ${err.map || err.pins}. 원본은 그대로 두었고 30초마다 다시 읽습니다(파일 권한 · 디스크를 확인하십시오).` : `서비스 인벤토리 저장소를 읽지 못했습니다 — ${err.map || err.pins}. 빈 트리로 시작하지 않습니다(백업 복원 또는 전체 범위 관리자의 초기화).`, corrupt: err, canReset: !err.readError && fleetAdmin(req.user, snap), ...(err.readError ? { readError: true } : {}) });
     // 8차 F3: 물리서버 폴더 경로 목록은 그 도구(bm-folders) 접근이 있는 계정에만 — 물리서버 폴더 쪽이 svcLinks 를 svc-inventory 접근으로 거르는 것과 짝. 캐시 열쇠에도 넣는다
     const bmfOk = userToolAllowed(req.user, 'bm-folders');
     const extraKey = `${scopeKey(req.user, snap)}|w${writeKeyOf(req.user, snap)}|${isAdminDetailUser(req.user) ? 'a' : 'u'}|f${bmfOk ? 1 : 0}|r${storeRev()}|b${bmfRevSafe()}|i${_inputRev}|s${storeSaveError() ? 1 : 0}`;   // s: 디스크 저장 실패 표지(8차 보강 A7 — 세대가 그대로여도 띠가 바뀐다)
@@ -1109,6 +1110,7 @@ export function registerSvcInventory(api) {
         }
         if (op === 'store.reset') {
           if (!storeLoadError()) return res.status(409).json({ ok: false, reason: '저장소가 정상입니다 — 초기화할 것이 없습니다.' });
+          if (storeLoadError().readError) return res.status(409).json({ ok: false, error: 'readError', reason: '저장소 파일을 읽지 못한 것(권한 · 디스크)이라 초기화하지 않습니다 — 원본은 그대로이고, 고치면 30초 안에 다시 읽습니다.' });   // 화면 반증 11c S11c-2
           const r = resetCorrupt(); audit('service-map', `손상본 보존: ${r.moved.join(', ') || '(없음)'}${r.notMoved ? ` · 옮기지 못해 초기화하지 않음: ${r.notMoved.join(', ')}` : ''}${!r.ok && !r.notMoved ? ' · 빈 저장소를 디스크에 쓰지 못함(자동 재시도)' : ''}`);
           // 반증 N3: 문구는 실제로 한 일(moved · notMoved)대로 — 옮기지 못한 손상본은 그대로 두고 초기화하지 않는다
           if (r.notMoved) return res.status(500).json({ ok: false, error: 'preserveFailed', reason: `손상본(${r.notMoved.join(', ')})을 옮기지 못해 그 파일은 초기화하지 않았습니다 — 파일 권한 · 디스크를 확인한 뒤 다시 하십시오.`, rev: storeRev(), result: r });

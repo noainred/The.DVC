@@ -34,3 +34,18 @@ export function keptNote(le, readError = false) {
   const rd = readError === true || (!!le && typeof le === 'object' && le.readError === true);
   return rd ? '읽기 오류 — 원본은 그대로 · 파일 권한 · 소유자 · 디스크 확인' : '손상본 보존';
 }
+
+/**
+ * 화면 반증 11c S11c-2: 저장소 503(registryUnreadable)의 안내 줄 — 읽기 오류(readError — 권한 · 소유자 · 디스크)면 '손상 · 초기화' 를 말하지 않는다.
+ *   서버는 읽기 오류에 초기화를 권하지 않고(canReset:false) 409 로 거절한다 — 예전 화면은 503 이면 늘 '손상돼 … 초기화는 전체 범위 관리자만' 이라 전체 범위 관리자에게 틀린 안내였다.
+ *   사유 · 다시 읽는 간격은 서버 reason(ErrorBox)이 말한다(숫자를 화면에 박지 않는다).
+ * @param {object|null} body  503 응답 본문 `{ canReset, readError }`
+ * @param {{ corrupt: string }} o  손상일 때의 안내 문장(화면마다 있던 것)
+ * @returns {{ text: string, reset: boolean, adminOnly: boolean }}  reset = 초기화 단추 · adminOnly = '전체 범위 관리자만' 줄
+ */
+export function storeUnreadNote(body, { corrupt }) {
+  const b = body && typeof body === 'object' ? body : {};
+  if (b.readError === true) return { text: '파일을 읽지 못한 것(권한 · 소유자 · 디스크)이라 내용이 손상된 것이 아니고 원본은 그대로입니다 — 초기화할 일이 아닙니다. 고친 뒤 새로고침하면 풀립니다(서버가 다시 읽습니다).', reset: false, adminOnly: false };
+  const reset = b.canReset === true;
+  return { text: String(corrupt || ''), reset, adminOnly: !reset };
+}

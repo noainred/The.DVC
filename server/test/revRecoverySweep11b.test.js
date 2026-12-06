@@ -6,13 +6,19 @@
  *   응답 캐시 열쇠(memoJson extraKey · genKey)에 든 세대가 회복 때 바뀌지 않으면 회복 뒤에도 TTL 동안 그 판이 같은 주소로 나간다.
  *   이 파일은 '세대 함수를 내보내고 읽기 오류 갈래가 있는 저장소' 를 소스에서 모두 찾아 아래 표와 대조한다 — 새 저장소가 표 없이 들어오면 실패한다.
  *
+ * 11c(화면 반증 11c — 이 표의 정규식이 못 본 것): 세대 함수 이름(storeRevision · osStoreGen — 끝이 Rev 가 아님) · 읽기 오류 갈래 문구('읽기 실패' · readError: true ·
+ *   ENOENT 만 없음으로 가르는 갈래)가 달라 서비스 맵 · 물리서버 폴더 · 서비스 감시 · OS 저장소가 빠졌다 → 이름은 Rev · Revision · Gen · Generation(또는 그 낱말 하나) ·
+ *   읽기 갈래는 위 문구까지 넓혔다. 근거 시험은 이름뿐 아니라 **그 모듈 경로를 실제로 가져와야** 한다(변이 T2 — 같은 이름 settingsRev 를 다른 모듈 시험이 불러 통과했다).
+ *
  * 분류(how):
- *   bump        읽기 오류를 본 뒤 적재(정상 · 없음 · 손상)가 끝나면 세대를 한 번 올리고, 세대 함수가 적재를 먼저 한다(groups.js 규칙).
+ *   bump        읽기 오류를 본 뒤 적재(정상 · 없음 · 손상)가 끝나면 세대를 한 번 올리고, 세대 함수가 적재를 먼저 한다(늘 · 또는 읽기 오류일 때만 — groups.js 규칙).
  *   enter-leave 적재가 오류에 들어갈 때 · 나올 때 세대를 올리고, 세대 함수가 적재를 먼저 한다(또는 재확인 타이머가 다시 적재한다).
  *   content     세대가 내용에서 나온다 — 읽기 오류 동안 'unreadable', 회복하면 내용 해시(세대 함수가 적재를 먼저 한다).
  *   other-file  읽기 오류 갈래는 세대가 가리키지 않는 다른 파일의 것이다 — 그 파일을 쓰는 열쇠는 따로(근거 칸).
  *   unused      세대를 응답 캐시 열쇠에 쓰는 곳이 없다(이 파일이 소스로 확인 — 쓰기 시작하면 실패).
- * evidence 는 그 동작을 실제로 부르는 시험 파일 · 세대 함수 이름이다(파일에 그 이름이 있어야 한다). 이 파일이 직접 보는 것은 아래 행동 시험(원장 · 설정 · VM 위생).
+ *   not-gen     이름만 세대다 — 인자로 받은 행을 거르는 순수 함수(모듈 상태가 없다 · 이 파일이 인자가 있는지 본다).
+ * evidence 는 [그 동작을 실제로 부르는 시험 파일, 함수 이름, (다른 모듈이면) 그 모듈 경로]. 시험 파일은 주석을 뺀 본문에 그 이름을 부르고
+ *   그 모듈을 src/<경로> 또는 fresh('<경로>') 로 가져와야 한다. 이 파일이 직접 보는 것은 아래 행동 시험(원장 · 설정 · VM 위생).
  */
 import './_isolateConfig.js';
 import { test, before, after } from 'node:test';
@@ -28,6 +34,15 @@ process.env.AUTH_ENABLED = 'false';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SRC = path.join(HERE, '..', 'src');
 
+// 가져오기는 모두 첫 test() 앞에서 — 시험 사이의 최상위 await 틈에 루트 after() 가 먼저 돌 수 있다(11c 시험에서 실제로 fs 흉내가 풀렸다)
+const JFR = await import('../src/util/jsonFileRead.js');
+const REG = await import('../src/bareos/registry.js');
+const BST = await import('../src/bareos/settings.js');
+const VH = await import('../src/vmhygiene/settings.js');
+const LIVE = await import('../src/routes/api/bareosLive.js');
+const { store } = await import('../src/store.js');
+const { api } = await import('../src/routes/api.js');
+
 const TABLE = {
   'bareos/groups.js': { how: 'bump', evidence: ['backupRefute11.test.js', 'groupsRev'] },
   'bareos/policy.js': { how: 'bump', evidence: ['backupRefute11.test.js', 'policyRev'] },
@@ -39,13 +54,33 @@ const TABLE = {
   'veeam/em/mapping.js': { how: 'enter-leave', evidence: ['backupRefute11.test.js', 'emMapRev'] },
   'ipam/annotations.js': { how: 'enter-leave', evidence: ['rebutDecideG23.test.js', 'annotationsRev'] },   // 재확인 타이머(armRecheck)가 접근 없이도 다시 적재
   'ipam/overrides.js': { how: 'enter-leave', evidence: ['rebutDecideG23.test.js', 'overridesRev'] },
-  'ipam/rangePolicies.js': { how: 'enter-leave', evidence: ['readErrorSweep107.test.js', 'policiesRev'] },
-  'ipam/settings.js': { how: 'enter-leave', evidence: ['readErrorSweep107.test.js', 'settingsRev'] },
+  // 11c N11c-2: 나올 때만 세대를 올리고 세대 함수가 읽기 오류일 때 적재한다 — bump(예전 표의 enter-leave 는 이름이 틀렸다 · 동작은 같다)
+  'ipam/rangePolicies.js': { how: 'bump', evidence: ['readErrorSweep107.test.js', 'policiesRev'] },
+  'ipam/settings.js': { how: 'bump', evidence: ['readErrorSweep107.test.js', 'settingsRev'] },
   'vmhygiene/settings.js': { how: 'content', evidence: ['revRecoverySweep11b.test.js', 'vmHygieneSettingsRev'] },
-  // 읽기 오류 갈래는 스캔 설정(ipam-scan.json — readCfg)의 것이다. scanRev 는 스캔 결과 · 이력 세대이고, 스캔 설정을 쓰는 열쇠는 파일 stat 토큰(scanDatacenterSource CFG_FILES)이다.
-  'ipam/scanStore.js': { how: 'other-file', evidence: ['audit2733j_scanInfo.test.js', 'scanRev'] },
+  // 읽기 오류 갈래는 스캔 설정(ipam-scan.json — readCfg)의 것이다. scanRev 는 스캔 결과 · 이력 세대다. 스캔 설정을 쓰는 열쇠는 scanDatacenterSource 의 토큰 —
+  //   파일 stat(mtime:size)에 **읽기 오류 비트**(11c S11c-1: stat 이 그대로인 회복 — 권한 복구 · 일시 EIO — 에서 토큰이 같아 오류 판정이 남았다)를 더했다.
+  'ipam/scanStore.js': { how: 'other-file', evidence: ['readErrRecover11c.test.js', 'currentScanDatacenters', 'ipam/scanDatacenterSource.js'] },
+  // 11c S11c-2: 첫 적재의 읽기 오류가 손상처럼 굳었다(다시 읽는 조건 = mtime 변경뿐) → 30초마다 다시 읽고 회복하면 세대 꼬리(r<n>) · 세대 함수가 적재를 먼저 한다
+  'servicemap/store.js': { how: 'bump', evidence: ['readErrRecover11c.test.js', 'storeRev'] },
+  'bmfolders/store.js': { how: 'bump', evidence: ['readErrRecover11c.test.js', 'storeRev'] },
+  // 11c N11c-1: storeRevision 이 적재하지 않아 폴러 색인이 회복을 다른 경로의 적재까지 보지 못했다 → 적재를 먼저 한다
+  'svcmon/store.js': { how: 'bump', evidence: ['readErrRecover11c.test.js', 'storeRevision'] },
+  // 11c: 엣지 push 의 '바뀐 것' 세대 — 다시 읽어 합쳐도 세대 그대로였다(한 시간 전체 전송까지 회복분을 보내지 않음) → 합치면 올리고 · 세대 함수가 미룬 읽기를 먼저 한다
+  'inventory/osStore.js': { how: 'bump', evidence: ['realOsStamp3761.test.js', 'osStoreGen'] },
+  // 읽기 오류 표지는 서비스 맵 저장소의 것을 503 본문에 옮겨 싣는 것이다(11c 화면 안내). sharedInputRev 는 입력 다시 읽기 횟수(파일이 아니다) ·
+  //   응답 열쇠의 저장소 조각은 서비스 맵 storeRev(bump — 위 행)다.
+  'routes/api/svcInventory.js': { how: 'other-file', evidence: ['readErrRecover11c.test.js', 'storeRev', 'servicemap/store.js'] },
+  'svcmon/trial.js': { how: 'not-gen', evidence: null },   // latestGeneration(rows) — 점검 결과 행에서 마지막 회차를 고르는 순수 함수
   'veeam/staleAlert.js': { how: 'unused', evidence: null },
 };
+
+// 세대 함수 이름 — 끝이 Rev · Revision · Gen · Generation 이거나 그 낱말 하나(portOrPrev 같은 우연한 'rev' 는 대문자 R 이 아니라 빠진다)
+const GEN_RE = /export\s+(?:async\s+)?(?:function\s*\*?|const|let)\s+([A-Za-z0-9_$]*(?:Rev|Revision|Gen|Generation)|rev|gen|revision|generation)\b/g;
+// 읽기 오류 갈래 — 공용 읽기의 kind · 저장소가 다는 표지 · '읽기 실패' 문구 · ENOENT 만 '없음' 으로 가르는 갈래
+const READ_RE = /read-error|\.readError\(|readError:\s*true|읽기 실패|'ENOENT'|"ENOENT"/;
+const genNames = (src) => [...new Set([...src.matchAll(GEN_RE)].map((m) => m[1]))];
+const escRe = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 function walk(dir, out = []) {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -60,8 +95,8 @@ test('전수 — 세대 함수를 내보내고 읽기 오류 갈래가 있는 �
   const found = [];
   for (const f of walk(SRC)) {
     const src = stripComments(fs.readFileSync(f, 'utf8'));
-    if (!/export\s+(?:function|const)\s+[A-Za-z]*Rev\b/.test(src)) continue;
-    if (!/read-error|\.readError\(/.test(src)) continue;
+    if (!genNames(src).length) continue;
+    if (!READ_RE.test(src)) continue;
     found.push(path.relative(SRC, f).split(path.sep).join('/'));
   }
   found.sort();
@@ -70,9 +105,14 @@ test('전수 — 세대 함수를 내보내고 읽기 오류 갈래가 있는 �
 
 test('전수 — 근거 시험 파일이 있고 그 세대 함수 이름을 부른다 · unused 는 정말 열쇠에 쓰지 않는다', () => {
   for (const [file, row] of Object.entries(TABLE)) {
+    if (row.how === 'not-gen') {
+      const src = stripComments(fs.readFileSync(path.join(SRC, file), 'utf8'));
+      for (const n of genNames(src)) assert.match(src, new RegExp(`export\\s+function\\s+${escRe(n)}\\s*\\(\\s*[A-Za-z_$]`), `${file} ${n}: 인자를 받는 함수(행을 거르는 순수 함수)여야 not-gen 이다`);
+      continue;
+    }
     if (row.how === 'unused') {
       const src = stripComments(fs.readFileSync(path.join(SRC, file), 'utf8'));
-      const names = [...src.matchAll(/export\s+(?:function|const)\s+([A-Za-z]*Rev)\b/g)].map((m) => m[1]);
+      const names = genNames(src);
       assert.ok(names.length, `${file}: 세대 함수`);
       for (const f of walk(SRC)) {
         if (f === path.join(SRC, file)) continue;
@@ -81,21 +121,18 @@ test('전수 — 근거 시험 파일이 있고 그 세대 함수 이름을 부�
       }
       continue;
     }
-    const [tf, fn] = row.evidence;
+    const [tf, fn, mod = file] = row.evidence;
     const p = path.join(HERE, tf);
     assert.ok(fs.existsSync(p), `${file}: 근거 시험 ${tf} 가 있다`);
-    assert.match(fs.readFileSync(p, 'utf8'), new RegExp(`\\b${fn}\\b`), `${file}: ${tf} 가 ${fn} 를 부른다`);
+    const body = stripComments(fs.readFileSync(p, 'utf8'));
+    assert.match(body, new RegExp(`\\b${escRe(fn)}\\b`), `${file}: ${tf} 가 ${fn} 를 부른다`);
+    // 11c N11c-2(변이 T2): 이름만 보면 같은 이름의 다른 모듈(bareos/settings · ipam/settings 의 settingsRev) 시험으로도 통과했다 — 그 모듈을 가져오는가
+    const stem = escRe(mod.replace(/\.js$/, ''));
+    assert.match(body, new RegExp(`(?:src/${stem}\\.js|fresh\\(['"]${stem}\\.js['"])`), `${file}: ${tf} 가 ${mod} 를 가져온다(src/${mod} 또는 fresh('${mod}'))`);
   }
 });
 
 // ── 행동: 이번에 고친 원장 · 설정 + 근거가 따로 없던 VM 위생 ─────────────────────────────────
-const JFR = await import('../src/util/jsonFileRead.js');
-const REG = await import('../src/bareos/registry.js');
-const BST = await import('../src/bareos/settings.js');
-const VH = await import('../src/vmhygiene/settings.js');
-const LIVE = await import('../src/routes/api/bareosLive.js');
-const { store } = await import('../src/store.js');
-const { api } = await import('../src/routes/api.js');
 
 const CF = (n) => path.join(process.env.CONFIG_DIR, n);
 let clock = Date.now();
@@ -212,4 +249,19 @@ test('content vm-hygiene.json — 읽기 오류 동안 세대 unreadable · 회�
     fix('ok');
     assert.equal(VH.vmHygieneSettingsRev(), ok0, '회복: 내용 세대(오류 전과 같은 내용이면 같은 값 — unreadable 과 다르다)');
   } finally { fix.restore(); }
+}));
+
+// 11c N11c-3: 정책 · 풀 열쇠의 설정 세대 조각(s${settingsRev()})을 지키는 시험이 없었다(변이 K09 · K13 생존) — 회복은 u 비트가 보지만
+//   평소 설정 저장(공통 기본값 · 사이트 매핑) 뒤에는 TTL 동안 옛 응답이 같은 주소로 나간다. 저장 하나로 두 주소의 열쇠가 바뀌는지 본다.
+test('열쇠 — Bareos 정책 · 풀: 평소 설정 저장(공통 기본값) 뒤 같은 주소가 새 열쇠(설정 세대 조각)', () => quiet(async () => {
+  const get = async (p) => { const r = await fetch(`${base}${p}`); await r.text(); assert.equal(r.status, 200, p); const e = r.headers.get('etag') || ''; assert.ok(e, `ETag(열쇠 해시) ${p}`); return e; };
+  fs.writeFileSync(CF('bareos.json'), JSON.stringify({ version: 2, directors: [], sites: [], defaults: { jobDefs: 'DefaultJob' } }));
+  BST._resetForTest();
+  const urls = ['/tools/bareos-summary/pools?t=n11c3', '/tools/bareos-summary/policy?t=n11c3'];
+  const e0 = []; for (const u of urls) e0.push(await get(u));
+  for (const [i, u] of urls.entries()) assert.equal(await get(u), e0[i], `시험 전제: 저장 전에는 같은 열쇠 ${u}`);
+  const r0 = BST.settingsRev();
+  BST.saveSettings({ defaults: { jobDefs: 'OtherJob' } });
+  assert.notEqual(BST.settingsRev(), r0, '시험 전제: 저장이 설정 세대를 올린다');
+  for (const [i, u] of urls.entries()) assert.notEqual(await get(u), e0[i], `설정 저장 뒤 ${u} 가 옛 열쇠 — 설정 세대가 열쇠에 없다`);
 }));

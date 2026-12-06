@@ -1169,6 +1169,29 @@ test('㉝ JSON 모드에서 읽지 못한 원본(시계가 뒤로 간 뒤 복사
   } finally { undoRead?.(); clock.reset(); console.warn = warn0; endTimers(); }
 });
 
+test('㉝b JSON 모드에서 읽지 못한 원본을 다시 읽어 합치면 레코드 세대(osStoreGen)가 오른다 — 엣지 push 가 회복분을 한 시간 전체 전송까지 미루지 않는다(화면 반증 11c)', () => {
+  const warn0 = console.warn; console.warn = () => {};
+  let undoRead = null;
+  try {
+    fresh();
+    osStore.getOsResults();
+    osStore.upsertOs(gvm('vc-a', 'k1'), RHEL94);
+    osStore._flushOsStore();                          // 파일에 k1
+    loseDb(); undoRead = jsonReadFails(); osStore.getOsResults();
+    assert.equal(osStore.osStoreStatus().importPending, true, '시험 전제 — 읽지 못해야 한다');
+    const g0 = osStore.osStoreGen();
+    osStore.getOsResults();
+    assert.equal(osStore.osStoreGen(), g0, '아직 못 읽는 동안은 그대로(헛 전체 전송 없음)');
+    undoRead(); undoRead = null;
+    const g1 = osStore.osStoreGen();                  // 세대 함수 하나만 — 엣지 push 틱(osScanPushTick)이 이것만 보고 건너뛸지 정한다
+    assert.notEqual(g1, g0, '회복했는데 세대 그대로 — 엣지 push 가 바뀐 것이 없다고 보고 회복분을 한 시간 전체 전송까지 보내지 않는다');
+    assert.equal(osStore.osStoreStatus().importPending, false, '세대 함수가 다시 읽어 합쳤다');
+    const mem = osStore.getOsResults().find((r) => r.vmId === 'vc-a:k1');
+    assert.equal(mem?.os, RHEL94.os, '회복분이 메모리에 있다');
+    assert.equal(osStore.osStoreGen(), g1, '한 번만');
+  } finally { undoRead?.(); console.warn = warn0; endTimers(); }
+});
+
 test('㉞ JSON 모드에서 받은 엣지 결과가 OS 를 새로 정했으면 — DB 로 옮길 때 DB 의 앞선 OS 를 이긴다(OS 칸 표지를 그 받기가 정한다)', () => {
   mock.timers.enable({ apis: ['setTimeout'] });
   const warn0 = console.warn; console.warn = () => {};

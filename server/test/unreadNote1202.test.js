@@ -131,7 +131,7 @@ const ALLOW = [
   ['server/src/storage/usageMail.js', ['console.warn(`[storage-usage-mail]', '손상본 보존 — 저장·정기 발송 중지']],
   ['server/src/sshaccess/check.js', [": '손상 보존본을 확인하세요 — 그동안 키로 접속하지 않습니다.'"]],          // storeErr.readError 삼항의 손상 갈래
   ['web/src/views/tools/bmIdleText.js', ["if (s.unreadable) return `${s.node || '이 노드'} — 결과 파일을 읽지 못했습니다(손상본 보존"]],   // readError 갈래 뒤
-  ['web/src/views/tools/SvcInventory.jsx', ['{err?.body?.canReset === true ?', '초기화(손상본 보존)']],         // 실제로 옮기는 단추
+  ['web/src/views/tools/SvcInventory.jsx', ['{un.reset ?', '초기화(손상본 보존)']],         // 실제로 옮기는 단추 — un = storeUnreadNote(읽기 오류면 reset false · 화면 반증 11c)
   // 오류 종류로 가르는 화면 줄 — 판정 조건 + 손상 갈래 글
   ['web/src/views/tools/FocusMonAuditInstall.jsx', ['{ins.settings.errorRead ?', "'손상 보존본을 확인하세요.'"]],
   ['web/src/views/svcmon/AssignTab.jsx', ['{data.loadError.readError ?', '손상 보존본을 확인하세요.']],

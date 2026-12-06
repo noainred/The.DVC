@@ -837,6 +837,7 @@ function retryJsonRead() {
     map.set(k, m.rec); stamps.set(k, m.st); setOst(k, m.ost);
   }
   jsonDirty = true;
+  gen += 1;   // 화면 반증 11c: 읽기 오류에서 회복해 합친 레코드도 '바뀐 것' — 세대가 그대로면 엣지 push 가 한 시간 전체 전송까지 회복분을 보내지 않았다
 }
 
 /**
@@ -1067,7 +1068,8 @@ export function getOsResults({ vcenterId = '', mismatch = false, snap = null } =
 export function getScannedIds() { ready(); return new Set(map.keys()); }
 
 /** v3.73(5단계): 레코드 세대(바뀔 때마다 1 — 프로세스 안에서만 뜻이 있다). */
-export function osStoreGen() { return gen; }
+// 화면 반증 11c: 읽지 못한 원본이 있으면 먼저 다시 읽어 본다(간격은 trySwitch · 재읽기 쪽) — 엣지 push 틱이 이 함수만 보고 '바뀐 것 없음' 으로 건너뛰었다
+export function osStoreGen() { if (importPending) ready(); return gen; }
 /** v3.73(5단계): 전 레코드 사본(엣지 push — 중앙이 정제 · 소유 확인 · 칸 묶음별 병합). */
 export function guestRecordsAll() { ready(); return [...map.values()].map((r) => ({ ...r })); }
 

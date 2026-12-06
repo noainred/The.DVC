@@ -24,6 +24,7 @@ import MapView from './bmFolders/MapView.jsx';
 import EdgeView from './bmFolders/EdgeView.jsx'; // v2.996: 엣지 포탈 화면
 import { canMove, moveTargets, movedPath, followSel, moveNote } from './bmFolders/folderMove.js'; // v2.997: 폴더 옮기기
 import { useNarrowScreen } from '../../components/useNarrowScreen.js';
+import { storeUnreadNote } from '../loadErrorText.js';   // 화면 반증 11c: 읽기 오류면 손상 · 초기화 안내를 하지 않는다
 import { UsagePair, StatusDot, SrcBadge, StackBar } from './bmFolders/parts.jsx';
 import { SRC_COLOR, SRC_SHORT, rowSrcClass, srcCounts, metricSrcText } from './bmFolders/usageSrc.js'; // v2.993: 사용률 출처 색
 import { whyBands, whyShort, WHY_DOT } from './bmFolders/whyText.js'; // v2.994: 값 없음 사유
@@ -128,13 +129,14 @@ export default function BmFolders() {
 
   if (err && !d) {
     const corrupt = err?.status === 503;
+    const un = storeUnreadNote(err?.body, { corrupt: '물리서버 폴더 저장소 파일이 손상돼 빈 트리로 시작하지 않았습니다. 백업에서 복원하거나, 전체 범위 관리자가 초기화(손상본은 따로 보관)할 수 있습니다.' });
     return (
       <div className="card" style={{ padding: 16 }}>
         <ErrorBox error={err} />
         {corrupt ? (
           <div className="muted" style={{ marginTop: 8, fontSize: 13 }}>
-            물리서버 폴더 저장소 파일이 손상돼 빈 트리로 시작하지 않았습니다. 백업에서 복원하거나, 전체 범위 관리자가 초기화(손상본은 따로 보관)할 수 있습니다.
-            {err?.body?.canReset === true ? (
+            {un.text}
+            {un.reset ? (
               <div style={{ marginTop: 8 }}>
                 <button type="button" className="logout-btn" onClick={async () => {
                   if (!window.confirm('손상된 저장소를 옆으로 옮기고 빈 저장소로 시작합니다. 폴더 · 등록이 모두 비게 됩니다. 계속할까요?')) return;
@@ -142,7 +144,7 @@ export default function BmFolders() {
                   if (r?.ok) load(); else setNote({ ok: false, text: r?.reason || '초기화하지 못했습니다.' });
                 }}>저장소 초기화</button>
               </div>
-            ) : <div style={{ marginTop: 8 }}>초기화는 전체 범위 관리자만 할 수 있습니다.</div>}
+            ) : un.adminOnly ? <div style={{ marginTop: 8 }}>초기화는 전체 범위 관리자만 할 수 있습니다.</div> : null}
             {note ? <div style={{ marginTop: 6, color: 'var(--red)' }}>{note.text}</div> : null}
           </div>
         ) : null}

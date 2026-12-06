@@ -498,10 +498,12 @@ export function registerBmFolders(api) {
       try { res.set('Cache-Control', 'no-store'); return res.json(await edgeViewFor(req, snap)); }
       catch (e) { return res.status(500).json({ ok: false, reason: String(e?.message || e).slice(0, 200) }); }
     }
-    if (storeLoadError()) {
-      return res.status(503).json({ ok: false, error: 'registryUnreadable', canReset: fleetAdmin(req.user, snap),
-        reason: '물리서버 폴더 저장소를 읽지 못했습니다 — 빈 트리로 시작하지 않고 쓰기를 막았습니다(백업에서 복원하거나 전체 범위 관리자가 초기화).' });
-    }
+    { const le = storeLoadError();   // 화면 반증 11c S11c-2: 읽기 오류(파일은 온전)면 초기화를 권하지 않는다 — 저장소가 30초마다 다시 읽는다
+      if (le) {
+        return res.status(503).json({ ok: false, error: 'registryUnreadable', canReset: !le.readError && fleetAdmin(req.user, snap), ...(le.readError ? { readError: true } : {}),
+          reason: le.readError ? '물리서버 폴더 저장소 파일을 읽지 못했습니다 — 원본은 그대로 두었고 30초마다 다시 읽습니다(파일 권한 · 디스크를 확인하십시오).'
+            : '물리서버 폴더 저장소를 읽지 못했습니다 — 빈 트리로 시작하지 않고 쓰기를 막았습니다(백업에서 복원하거나 전체 범위 관리자가 초기화).' });
+      } }
     // 입력 다시 읽기(?fresh=1) — 새로 넣은 iDRAC 서버 · 귀속 변경을 다음 인벤토리 주기 전에. 쓰기 계정 · 서비스 인벤토리와 같은 상한 하나(429 + 대기 초).
     if (req.query.fresh === '1') {
       if (!writerOk(req.user)) return res.status(403).json({ ok: false, error: 'forbidden', reason: '입력 다시 읽기는 쓰기 계정(관리자 · 운영자)만 쓸 수 있습니다.' });
@@ -1139,7 +1141,9 @@ export function registerBmFolders(api) {
       if (op === 'store.reset') {
         if (!fleetAdmin(user, snap)) return res.status(403).json({ ok: false, error: 'forbidden', reason: '초기화는 전체 범위 관리자만 할 수 있습니다.' });
         if (!storeLoadError()) return res.status(409).json({ ok: false, reason: '저장소가 정상입니다 — 초기화할 것이 없습니다.' });
-        const r = resetCorrupt(); audit('bm-folders', `손상본 보존: ${r.moved.join(', ') || '(없음)'}`);
+        if (storeLoadError().readError) return res.status(409).json({ ok: false, error: 'readError', reason: '저장소 파일을 읽지 못한 것(권한 · 디스크)이라 초기화하지 않습니다 — 원본은 그대로이고, 고치면 30초 안에 다시 읽습니다.' });   // 화면 반증 11c S11c-2
+        const r = resetCorrupt(); audit('bm-folders', `손상본 보존: ${r.moved.join(', ') || '(없음)'}${r.notMoved ? ` · 옮기지 못해 초기화하지 않음: ${r.notMoved.join(', ')}` : ''}`);
+        if (r.notMoved) return res.status(500).json({ ok: false, error: 'preserveFailed', reason: `손상본(${r.notMoved.join(', ')})을 옮기지 못해 그 파일은 초기화하지 않았습니다 — 파일 권한 · 디스크를 확인한 뒤 다시 하십시오.`, rev: storeRev(), result: r });
         return res.json({ ok: r.ok, rev: storeRev(), result: r });
       }
       // 두 파일을 함께 바꾸는 연산이 있으므로 하나라도 손상이면 전부 막는다(한쪽만 바뀌어 폴더와 등록이 어긋나지 않게)
