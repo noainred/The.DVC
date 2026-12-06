@@ -1030,6 +1030,13 @@
         변이 21건: 20건 잡힘 · 1건 동치 생존. M10(폴러 조기 반환 제거)은 처음에 생존했다 — 그 반환이 막는 것은 빈 설정을 'Director 가 모두 지워짐' 으로 보고 마지막 Director 상태를 지우는 정리라,
         그것을 `bareosGroups2830` ⑧(가짜 Director 로 조회한 뒤 못 읽음 → 접속 0 · 상태 그대로)로 고정해 잡았다. M21(현황의 Director 상태 함수가 못 읽음이면 null 을 주는 판정 제거)은 동치다 —
         그 값을 쓰는 두 곳(행의 조회 실패 판정 · 관측)이 모두 못 읽음 표지를 먼저 본다(둘째 잠금으로 둔다). 첫 실행의 M21 '잡힘' 은 내 변이 글자가 만든 문법 오류였다(정정 — 고쳐 다시 돌려 생존 확인).
+    - **반증 7회차 화면(2026-12-06 — Chromium 7회차 판독 · 메인 발견)**: 6회차가 서버 표지(`bareosUnknownSites` · `bareosSettingsUnreadable` · `groupsUnreadable`)를 다 실었는데도
+      백업 현황(`#/tools/backup-summary`)의 숫자 줄 · 7일 칸이 그 표지를 쓰지 않아 **모름이 0 으로** 보였다(재현 — 설정 못 읽음 목 상태): '지금 실행 중' 아래 'Bareos 0' · '백업된 용량' 아래 'Bareos 0 GB'
+      (합계는 표지 없는 부분 합) · 7일 칸 'Bareos 0' · 'Full 0'. Director 조회 실패 · 원장 못 읽음 법인에도 같았다(6회차 전부터 — 이번에 함께 닫음).
+      → 웹 `backupSummaryText.summaryPolicyKpis`: 일부 모르면 실행 · 크기는 하한 '≥' · 24시간 세 수는 부분 합 '*' · 모두 모르면 Bareos 몫 '—' · 사유 'Bareos 모름 N곳'(+ 제목에 뜻).
+      Veeam 결과를 일부만 읽은 법인도 크기 · 24시간에서 같은 취급 — 판정은 `siteBytesPartial` 하나(법인별 용량 막대 '*' 와 공유 · 예전 막대의 인라인 판정을 이것으로 바꿨다).
+      크기를 읽은 VM 이 없는 쪽은 '0 GB' 가 아니라 '—'. `backupSummaryPlan.weekBareosText`: 그룹 · 설정 중 하나만 못 읽으면 '≥N' · 둘 다면 '—' · `schedEmptyText`: 펼친 법인 줄의 '24시간 안 일정 없음' 을 모르는 몫이 있으면 단정하지 않는다.
+      시험 웹 `backupSummaryUnknown382` 10개 · 변이 18건 모두 잡힘(K11 · K16 · K17 — JSX 칸 · 펼친 줄 — 은 소스 대조로만 잡힌다: 그리기는 Chromium 으로 확인).
 
 - **root 로 넘기는 sudo 는 인자 무제한 명령을 허용하지 않는다 — root 소유 인자 검사 래퍼**(보안 잔여 11-27 M-5 — 2026-09-12 감사 M-5 · 2026-11-08 OLD-1 · 사용자 결정 '래퍼로 제한' ·
   `packaging/offline/vmware-portal-firewall-cmd` → `/usr/local/libexec/vmware-portal-firewall-cmd` · 상세 `server/src/hostaccess/CLAUDE.md` '실행 경계' · 회귀 `server/test/secResidual1127FwWrapper.test.js` 16개 · 변이 45 중 44):

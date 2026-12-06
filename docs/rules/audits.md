@@ -6002,6 +6002,9 @@ B 18건(높음 1 — 엣지 포탈에서 이벤트 구독 창에 닿을 수 없�
   N6-2 감싸개의 use · param 우회(변이) · N6-3 허용한 멈춤 버튼이 화면에서 닿지 않음(남김) · N6-4 서비스 점검 '비활성' · N6-5 문서 409 → 400 · N6-6 멈춤 저장 변이. 고친 방식: 관문 밖 소비처는
   `readableSettings`(못 읽으면 null) · 데모 통과는 관리자 전용 라우트만 + 캐시 열쇠 비트 · 감싸개가 use 류를 던짐 · 소비처 26개 전수 분류 시험(새 소비처는 분류해야 녹색) · 일일 요약 메일은 만들지 않고 실패로.
   상세 `security-api.md` '반증 6회차 화면' · `demo.md` 정정. 변이 21건 중 20건 잡힘(M10 은 시험 ⑧ 추가 뒤) · M21 동치 생존(첫 실행의 '잡힘' 은 변이 글자의 문법 오류 — 정정).
+- **후속 반증 7회차 화면(2026-12-06 — Chromium 판독 · 메인)**: 백업 현황의 숫자 줄 · 7일 칸이 서버의 Bareos 모름 표지를 쓰지 않아 '지금 실행 중 Bareos 0' · '백업된 용량 Bareos 0 GB' · 7일 'Bareos 0 · Full 0'(재현 —
+  설정 못 읽음 · Director 조회 실패 · 원장 못 읽음 모두). 고친 방식: 하한 '≥' · 부분 합 '*' · 모두 모르면 '—' · 부분 합 판정 하나(`siteBytesPartial` — 용량 막대와 공유) · 7일 칸 `weekBareosText` · 펼친 줄 `schedEmptyText`.
+  시험 `backupSummaryUnknown382` · 변이 18/18(JSX 세 건은 소스 대조로만 — 그리기는 Chromium). 상세 `security-api.md` '반증 7회차 화면'.
 - **정정**(감사 · 앞 기록):
   - L5: '`sudo sh -c` 리다이렉트로 root 가 /tmp 에 쓴다' 는 틀렸다 — SSH 계정이 쓰고 root 가 `haproxy -c` 로 검증한 뒤 `install` 로 설치한다. 위협은 심링크 선점과 검증 · 설치 사이 내용 교체 두 갈래였다.
     같은 함수의 기존 결함: `withSsh` 의 ok:true 가 `applySite` 응답의 ok 를 덮어 검증 · 백업에 실패한 적용도 ok=true(화면 '성공' · 감사 로그 ok=true) — 기준 판본 실측(L5-4 · L5-5 expected false / actual true). 고쳤다.

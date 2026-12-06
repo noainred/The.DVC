@@ -52,6 +52,14 @@ const GB = 1024 ** 3;
 /** 바이트 → '1.2 TB' · '512 GB'(fmtGb 와 같은 단위 — 1024). 모르면 '—'. */
 export const bytesText = (b) => (fin(b) && b >= 0 ? fmtGb(b / GB) : '—');
 
+/** 법인 줄의 Veeam 결과를 일부만(또는 못) 읽었나 — 연동 없음(unlinked)은 '없음' 으로 확정이라 아니다. */
+export const siteVeeamPartial = (r) => !!r?.veeamState && r.veeamState !== 'ok' && r.veeamState !== 'unlinked';
+/**
+ * 법인 줄의 크기 · 결과 합이 부분 합인가(화면 반증 7회차 — 판정 하나): Bareos 를 모르거나(설정 · 원장을 못 읽음 · Director 조회 실패 — 서버 bareosUnknown)
+ *   Veeam 결과를 일부만 읽은 법인. 법인별 용량 막대의 '*' 와 숫자 줄 '≥' · '*' 가 이 판정을 같이 쓴다.
+ */
+export const siteBytesPartial = (r) => !!r?.bareosUnknown || siteVeeamPartial(r);
+
 /**
  * 숫자 줄(시안 ① 6칸 — v2.837) — 합계(totals.pa)와 법인 줄(rows)로. 정책을 모르는 법인이 있으면 정책 수에 '*'(부분 합).
  *   ① 보호 대상 VM ② RPO 충족 ③ 보호 안 됨 · 확인 안 됨 ④ 지금 실행 중 ⑤ 최근 24시간 백업(성공/경고/실패) ⑥ 백업된 용량
@@ -74,6 +82,16 @@ export function summaryPolicyKpis(t, { rpoDays = 1, rows = [], em = null } = {})
   const r24n = pa.r24 ? pa.r24.ok + pa.r24.warn + pa.r24.fail : 0;
   const bytesKnown = (pa.vbytesN || 0) + (pa.bbytesN || 0) > 0;
   const tr = em?.trend30;
+  // 화면 반증 7회차: Bareos 를 모르는 법인(서버 bareosUnknownSites — 설정 · 원장을 못 읽음 · Director 조회 실패)의 실행 중 · 크기 · 24시간 결과는 0 이 아니다.
+  //   일부만 모르면 하한('≥' — 실행 · 크기)이나 부분 합('*' — 24시간 세 수) · 모든 법인을 모르면 Bareos 몫은 '—'. Veeam 결과를 일부만 읽은 법인도 크기 · 24시간에서 같은 취급(siteBytesPartial 하나).
+  const bUnk = fin(t?.bareosUnknownSites) && t.bareosUnknownSites > 0 ? t.bareosUnknownSites : 0;
+  const bAll = bUnk > 0 && fin(t?.vcenters) && bUnk >= t.vcenters;
+  const bLow = bUnk ? '≥' : '';
+  const bNote = bUnk ? ` · Bareos 모름 ${fmtNum(bUnk)}곳` : '';
+  const bWhy = bUnk ? `Bareos 모름 = Bareos 설정 · 원장을 못 읽었거나 Director 조회가 실패한 법인 — 그 법인의 Bareos 몫은 0 이 아니라 모름(${bAll ? '모든 법인이라 —' : '나머지 법인만 센 하한'})` : '';
+  const vPart = (Array.isArray(rows) ? rows : []).filter(siteVeeamPartial).length;
+  const vLow = (t.runningUnknown || 0) > 0 ? '≥' : '';
+  const bPart = (n, text) => (bAll ? '—' : `${bLow}${text(n)}`);
   return {
     prot: { value: fmtNum(pa.n), sub: `법인 ${fmtNum(t.vcenters)}곳 · 켜짐 ${fmtNum(pa.on)}` },
     rpo: { value: r?.pct == null ? '—' : `${r.pct}%`, sub: r ? `${fmtNum(r.ok)}대 — ${label} 안에 성공한 백업 있음${r.unk ? ` · 모름 ${fmtNum(r.unk)}` : ''} · 백업 안함 제외` : '' },
@@ -84,19 +102,19 @@ export function summaryPolicyKpis(t, { rpoDays = 1, rows = [], em = null } = {})
     },
     // v2.781(점검 G3 B-B1) 규칙 그대로: 마지막 읽기가 실패·오래된 Veeam 서버가 있으면 Veeam 실행 수는 하한('≥N') — 그 서버의 실행 중은 모른다
     run: {
-      value: `${(t.runningUnknown || 0) > 0 ? '≥' : ''}${fmtNum((pa.run || 0) + (pa.brun || 0))}`,
-      sub: `Veeam ${(t.runningUnknown || 0) > 0 ? '≥' : ''}${fmtNum(pa.run)} · Bareos ${fmtNum(pa.brun)}${pa.bwait ? ` · 대기 ${fmtNum(pa.bwait)}` : ''}${t.stuck == null ? '' : ` · 멈춤 의심 ${fmtNum(t.stuck)}`}${(t.runningUnknown || 0) > 0 ? ` · Veeam 모름 ${t.runningUnknown}곳(마지막 읽기 실패·오래됨)` : ''}`,
-      title: t.stuck == null ? '멈춤 의심은 Bareos › 진행 현황 화면이 열려 최근 조회한 값이 있을 때만 셉니다' : undefined,
+      value: `${vLow || bLow}${fmtNum((pa.run || 0) + (pa.brun || 0))}`,
+      sub: `Veeam ${vLow}${fmtNum(pa.run)} · Bareos ${bPart(pa.brun, fmtNum)}${pa.bwait ? ` · 대기 ${bLow}${fmtNum(pa.bwait)}` : ''}${t.stuck == null ? '' : ` · 멈춤 의심 ${fmtNum(t.stuck)}`}${(t.runningUnknown || 0) > 0 ? ` · Veeam 모름 ${t.runningUnknown}곳(마지막 읽기 실패·오래됨)` : ''}${bNote}`,
+      title: [t.stuck == null ? '멈춤 의심은 Bareos › 진행 현황 화면이 열려 최근 조회한 값이 있을 때만 셉니다' : '', bWhy].filter(Boolean).join(' · ') || undefined,
     },
     r24: {
-      value: r24n ? `${fmtNum(pa.r24.ok)} / ${fmtNum(pa.r24.warn)} / ${fmtNum(pa.r24.fail)}` : '0 / 0 / 0',
-      sub: [fin(pa.win?.start) && fin(pa.win?.end) ? `백업 기간 ${hhmm(pa.win.start)}~${hhmm(pa.win.end)}` : '', longest ? `가장 오래 걸림 ${longest.name}` : ''].filter(Boolean).join(' · ') || 'VM 마지막 결과 기준',
-      title: 'VM 마다 마지막 결과(Veeam · Bareos 따로)가 최근 24시간 안에 끝난 것 — 성공 / 경고 / 실패(취소 포함)',
+      value: `${r24n ? `${fmtNum(pa.r24.ok)} / ${fmtNum(pa.r24.warn)} / ${fmtNum(pa.r24.fail)}` : '0 / 0 / 0'}${bUnk || vPart ? '*' : ''}`,
+      sub: [fin(pa.win?.start) && fin(pa.win?.end) ? `백업 기간 ${hhmm(pa.win.start)}~${hhmm(pa.win.end)}` : '', longest ? `가장 오래 걸림 ${longest.name}` : '', bUnk ? `Bareos 모름 ${fmtNum(bUnk)}곳` : '', vPart ? `Veeam 일부 못 읽음 ${fmtNum(vPart)}곳` : ''].filter(Boolean).join(' · ') || 'VM 마지막 결과 기준',
+      title: `VM 마다 마지막 결과(Veeam · Bareos 따로)가 최근 24시간 안에 끝난 것 — 성공 / 경고 / 실패(취소 포함)${bUnk || vPart ? ' · * = 결과를 모르는 법인 몫이 빠진 부분 합' : ''}${bWhy ? ` · ${bWhy}` : ''}`,
     },
     bytes: {
-      value: bytesKnown ? bytesText((pa.vbytes || 0) + (pa.bbytes || 0)) : '—',
-      sub: bytesKnown ? `Veeam ${bytesText(pa.vbytes)} · Bareos ${bytesText(pa.bbytes)}${tr ? ` · 저장소 30일 ${tr.pct > 0 ? '+' : ''}${tr.pct}%` : ''}` : '크기를 읽은 VM 이 없습니다',
-      title: 'Veeam = 복원 지점 크기 합(B&R 결과) · Bareos = VM 마다 마지막 실행 크기 합(카탈로그 전체가 아니다) · 30일 추이 = Veeam 저장소 사용(EM 이력)',
+      value: bytesKnown ? `${bUnk || vPart ? '≥' : ''}${bytesText((pa.vbytes || 0) + (pa.bbytes || 0))}` : '—',
+      sub: `${bytesKnown ? `Veeam ${(pa.vbytesN || 0) > 0 ? `${vPart ? '≥' : ''}${bytesText(pa.vbytes)}` : '—'} · Bareos ${(pa.bbytesN || 0) > 0 ? bPart(pa.bbytes, bytesText) : '—'}${tr ? ` · 저장소 30일 ${tr.pct > 0 ? '+' : ''}${tr.pct}%` : ''}` : '크기를 읽은 VM 이 없습니다'}${bNote}${vPart ? ` · Veeam 일부 못 읽음 ${fmtNum(vPart)}곳` : ''}`,
+      title: `Veeam = 복원 지점 크기 합(B&R 결과) · Bareos = VM 마다 마지막 실행 크기 합(카탈로그 전체가 아니다) · 30일 추이 = Veeam 저장소 사용(EM 이력)${bWhy ? ` · ${bWhy}` : ''}`,
     },
   };
 }
