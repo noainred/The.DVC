@@ -178,6 +178,8 @@ vp_as_user() {
   #   절대 경로만 받는다 — PATH 의 상대 항목('.')으로 찾은 것은 쓰지 않는다(없음과 같이 — 둘 다 없으면 아래에서 126).
   vpru="$(type -P runuser 2>/dev/null)" || vpru=""; [[ "$vpru" == /* ]] || vpru=""
   vpsp="$(type -P setpriv 2>/dev/null)" || vpsp=""; [[ "$vpsp" == /* ]] || vpsp=""
+  #   반증 11j P1(재현): PATH 가 빈 값이거나 해제됐으면 bash 는 현재 폴더에서 찾아 그 파일을 절대 경로로 돌려준다(/* 확인을 지난다) — 그때는 찾지 않은 것으로 본다.
+  [[ -n "${PATH-}" ]] || { vpru=""; vpsp=""; }
   if (( vptty )) && [[ -n "$vpsp" ]] && "$vpsp" --pdeathsig KILL -- true 2>/dev/null; then pdt=("$vpsp" --pdeathsig TERM --); pdk=("$vpsp" --pdeathsig KILL --); fi
   if [[ -n "$vpru" ]]; then
     if [[ -t 0 && -t 1 ]] && "$vpru" --help 2>&1 | grep -q -- '--pty'; then

@@ -275,6 +275,15 @@ test('G2c vp_as_user 실패 닫힘(반증 S-2) — runuser · setpriv 가 둘 �
       const rr = spawnSync(c, a, { encoding: 'utf8', timeout: 30_000, env: { MARK: mark, REC: rec }, stdio: ['ignore', 'pipe', 'pipe'] });
       assert.match(rr.stdout, /rc=126\b/, `${label}: 상대 경로로 찾은 runuser 는 쓰지 않는다 — ${rr.stdout}${rr.stderr}`);
       assert.equal(fs.existsSync(mark), false, `${label}: 상대 경로 — 명령 미실행`); }
+    // 반증 11j P1(재현): 빈 값 · 해제 PATH 는 bash 가 현재 폴더에서 찾아 '절대 경로' 로 돌려준다 — 찾지 않은 것으로(126 · 미실행 · 가짜 runuser 미호출)
+    for (const setPath of ['PATH=', 'unset PATH']) {
+      fs.writeFileSync(rec, '');
+      const [c, ...a] = noTty(['/bin/bash', '--norc', '-c', `${fn}\nmark() { : > "$MARK"; echo ran; }\ncd "$1" && ${setPath}\nvp_as_user root mark x\necho "rc=$?"`, '_', ru]);
+      const rr = spawnSync(c, a, { encoding: 'utf8', timeout: 30_000, env: { MARK: mark, REC: rec }, stdio: ['ignore', 'pipe', 'pipe'] });
+      assert.match(rr.stdout, /rc=126\b/, `${label} ${setPath}: 현재 폴더에서 찾은 runuser 는 쓰지 않는다 — ${rr.stdout}${rr.stderr}`);
+      assert.equal(fs.readFileSync(rec, 'utf8'), '', `${label} ${setPath}: 가짜 runuser 미호출`);
+      assert.equal(fs.existsSync(mark), false, `${label} ${setPath}: 명령 미실행`);
+    }
     // 소스: 맨 이름으로 부르지 않는다(확인 type -P · 도움말 · pdeathsig · 내리기 모두 절대 경로 변수)
     const body = fnOf(file, 'vp_as_user');
     const code = shScan(body).code;
@@ -282,6 +291,36 @@ test('G2c vp_as_user 실패 닫힘(반증 S-2) — runuser · setpriv 가 둘 �
     assert.match(code, /vpru="\$\(type -P runuser 2>\/dev\/null\)" \|\| vpru=""; \[\[ "\$vpru" == \/\* \]\] \|\| vpru=""/, `${label}: runuser 절대 경로`);
     assert.match(code, /vpsp="\$\(type -P setpriv 2>\/dev\/null\)" \|\| vpsp=""; \[\[ "\$vpsp" == \/\* \]\] \|\| vpsp=""/, `${label}: setpriv 절대 경로`);
   }
+});
+
+test('G2j vp_safe_read 권한 내린 읽기(반증 11j P2 — 재현) — 셸이 확인한 setpriv · runuser 를 절대 경로로 넘긴다: PATH 를 내보내지 않은 셸에서 timeout 이 기본 경로의 다른 파일(/usr/bin/setpriv)을 부르거나 127 이던 것 · 내보낸 경우도 같은 꼴(root 불필요 — id 는 함수로 0)', () => {
+  const dir = tmpDir();
+  const sp = path.join(dir, 'sp'); const ru = path.join(dir, 'ru');
+  for (const d of [sp, ru]) fs.mkdirSync(d);
+  const rec = path.join(dir, 'rec.txt'); const f = path.join(dir, 'portal.env'); fs.writeFileSync(f, 'A=1\n');
+  fs.writeFileSync(path.join(sp, 'setpriv'), `#!/bin/bash\nprintf '%s\\n' "setpriv \${*:1:7}" >> "$REC"\nprintf '0 644\\nA=1\\n'\n`);
+  fs.writeFileSync(path.join(ru, 'runuser'), `#!/bin/bash\nprintf '%s\\n' "runuser \${*:1:6}" >> "$REC"\nprintf '0 644\\nA=1\\n'\n`);
+  for (const d of [sp, ru]) fs.chmodSync(path.join(d, d === sp ? 'setpriv' : 'runuser'), 0o755);
+  const need = ['timeout', 'stat'].concat(['getent', 'cut']);
+  for (const n of need) { const b = spawnSync('sh', ['-c', `command -v ${n}`], { encoding: 'utf8' }).stdout.trim(); assert.ok(b, n); for (const d of [sp, ru]) fs.symlinkSync(b, path.join(d, n)); }
+  const fn = fnOf(LIB, 'vp_safe_read'); assert.ok(fn, 'vp_safe_read');
+  const run = (binDir, as, exp) => spawnSync('/bin/bash', ['--norc', '-c', `${fn}\nid() { echo 0; }\n${exp}PATH="$1"\ncase "$(/usr/bin/env)" in PATH=*|*$'\\n'PATH=*) echo exported=1 ;; *) echo exported=0 ;; esac\nout="$(vp_safe_read "$2" "" "$3")"; echo "rc=$?"; printf '%s\\n' "$out"`, '_', binDir, f, as],
+    { encoding: 'utf8', timeout: 30_000, env: { REC: rec }, stdio: ['ignore', 'pipe', 'pipe'] });
+  for (const exp of ['', 'export ']) {
+    fs.writeFileSync(rec, '');
+    const a = run(sp, '65534:65534', exp);
+    assert.match(a.stdout, exp ? /exported=1\b/ : /exported=0\b/, `시험 조건: ${a.stdout}`);
+    assert.match(a.stdout, /rc=0\b/, `setpriv 갈래 ${exp || '내보내지 않음'}: ${a.stdout}${a.stderr}`);
+    assert.deepEqual(fs.readFileSync(rec, 'utf8').trim().split('\n'), [`setpriv --reuid=65534 --regid=65534 --clear-groups -- /usr/bin/env -i PATH=${sp}`], `확인한 setpriv 를 불렀다(기본 경로의 다른 파일이 아니다) ${exp || '내보내지 않음'}`);
+    fs.writeFileSync(rec, '');
+    const b = run(ru, '0:0', exp);
+    assert.match(b.stdout, /rc=0\b/, `runuser 갈래 ${exp || '내보내지 않음'}: ${b.stdout}${b.stderr}`);
+    assert.deepEqual(fs.readFileSync(rec, 'utf8').trim().split('\n'), [`runuser -u root -- /usr/bin/env -i PATH=${ru}`], `확인한 runuser 를 불렀다 ${exp || '내보내지 않음'}`);
+  }
+  const code = shScan(fn).code;
+  assert.doesNotMatch(code, /pre=\((setpriv|runuser) /, '맨 이름을 timeout 에 넘기지 않는다');
+  assert.equal((code.match(/\[\[ "\$vpd" == \/\* \]\]/g) || []).length, 2, '두 갈래 모두 절대 경로만(상대 경로로 찾은 것은 없음과 같이)');
+  assert.equal((code.match(/\[\[ -n "\$\{PATH-\}" \]\] && vpd="\$\(type -P (setpriv|runuser) 2>\/dev\/null\)"/g) || []).length, 2, '두 갈래 모두 빈 · 해제 PATH 거부');
 });
 
 test('G2e vp_as_user 가 넘기는 환경(반증 3회차 T-3 — 재현) — 이 셸이 내보내는 변수만: bash 가 모르는 환경 글자(식별자가 아닌 이름 · -p 가 가져오지 않은 함수 글자)는 이름만 env -u 로 떼고 값(키)은 명령줄에 싣지 않는다 · 확인할 수 없으면 126 · 세 사본 각각(root 불필요)', () => {

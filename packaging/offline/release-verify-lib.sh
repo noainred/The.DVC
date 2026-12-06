@@ -195,8 +195,11 @@ vp_safe_read() {
   if ! command -v timeout >/dev/null 2>&1; then printf 'open:no-timeout'; return 12; fi
   if [[ -n "$as" && "$(id -u)" == 0 ]]; then
     # G2 후속 반증 3회차 T-8: 내린 읽기 프로세스에는 root 셸의 환경을 넘기지 않는다(PATH 만 — 값이 비밀이 아닌 것 · 지역 고정으로 stat 출력도 C 로)
-    if command -v setpriv >/dev/null 2>&1; then pre=(setpriv --reuid="${as%%:*}" --regid="${as##*:}" --clear-groups -- /usr/bin/env -i PATH="$PATH")
-    elif command -v runuser >/dev/null 2>&1 && u="$(getent passwd "${as%%:*}" | cut -d: -f1)" && [[ -n "$u" ]]; then pre=(runuser -u "$u" -- /usr/bin/env -i PATH="$PATH")
+    #   반증 11j P2(재현): 셸의 PATH 로 확인하고 timeout 이 '내보낸' PATH 로 다시 찾았다 — PATH 를 내보내지 않은 셸에서 127 이거나 확인하지 않은 다른 파일(기본 경로)을
+    #   불렀다. 확인한 절대 경로를 넘긴다(vp_as_user 와 같은 규칙 — 상대 경로 · 빈 · 해제 PATH 로 찾은 것은 없음과 같이).
+    local vpd=""
+    if [[ -n "${PATH-}" ]] && vpd="$(type -P setpriv 2>/dev/null)" && [[ "$vpd" == /* ]]; then pre=("$vpd" --reuid="${as%%:*}" --regid="${as##*:}" --clear-groups -- /usr/bin/env -i PATH="$PATH")
+    elif [[ -n "${PATH-}" ]] && vpd="$(type -P runuser 2>/dev/null)" && [[ "$vpd" == /* ]] && u="$(getent passwd "${as%%:*}" | cut -d: -f1)" && [[ -n "$u" ]]; then pre=("$vpd" -u "$u" -- /usr/bin/env -i PATH="$PATH")
     else printf 'open:no-drop'; return 12
     fi
   fi
@@ -442,6 +445,8 @@ vp_as_user() {
   #   절대 경로만 받는다 — PATH 의 상대 항목('.')으로 찾은 것은 쓰지 않는다(없음과 같이 — 둘 다 없으면 아래에서 126).
   vpru="$(type -P runuser 2>/dev/null)" || vpru=""; [[ "$vpru" == /* ]] || vpru=""
   vpsp="$(type -P setpriv 2>/dev/null)" || vpsp=""; [[ "$vpsp" == /* ]] || vpsp=""
+  #   반증 11j P1(재현): PATH 가 빈 값이거나 해제됐으면 bash 는 현재 폴더에서 찾아 그 파일을 절대 경로로 돌려준다(/* 확인을 지난다) — 그때는 찾지 않은 것으로 본다.
+  [[ -n "${PATH-}" ]] || { vpru=""; vpsp=""; }
   if (( vptty )) && [[ -n "$vpsp" ]] && "$vpsp" --pdeathsig KILL -- true 2>/dev/null; then pdt=("$vpsp" --pdeathsig TERM --); pdk=("$vpsp" --pdeathsig KILL --); fi
   if [[ -n "$vpru" ]]; then
     if [[ -t 0 && -t 1 ]] && "$vpru" --help 2>&1 | grep -q -- '--pty'; then
