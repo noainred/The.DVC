@@ -1,5 +1,5 @@
 /**
- * focusMonUnprep3590.test.js — 접속 준비 **되돌리기**(v3.82.0 묶음 C ⑨ — '만든 계정 지우기 / 키 거두기' · 사용자 "모두 넣어서 구현해줘").
+ * focusMonUnprep3590.test.js — 접속 준비 **되돌리기**(v3.83.0 묶음 C ⑨ — '만든 계정 지우기 / 키 거두기' · 사용자 "모두 넣어서 구현해줘").
  *  ① 되돌리기 파일을 **실제로 셸로**(가짜 getent · runuser · pgrep · userdel — 실제 계정 · /etc 를 건드리지 않는다): 이 노드 키 줄만 뺀다 · 다른 키 · 주석은 둔다 ·
  *     심링크 거부 · 계정 지우기는 포탈 표지 · 남은 키 없음 · 프로세스 없음 · 디스크 점검 sudoers 에 없음 · 홈에 다른 것 없음일 때만
  *  ② 실행 — sudo 비밀번호면 올리지 않는다 · 명령 값은 계정 이름 하나 · 계정 지우기를 골랐는데 두었으면 partial · 준비 계정 자신 · root 거절 · 시한 산수
@@ -99,7 +99,7 @@ test('① 되돌리기 파일을 실제로 — 이 노드 키 줄만 뺀다 · �
   r = runUnprep(sb, 'dvcmon'); assert.equal(r.p.absent, true); assert.equal(r.p.removed, 0);
   // 계정 지우기 — 다른 키가 남아 있으면 둔다
   r = runUnprep(sb, 'dvcmon', { removeAccount: true }); assert.equal(r.p.keep, 'other-keys'); assert.equal(r.acctGone, false);
-  // 표지가 없는 계정(사람이 만들었거나 v3.82.0 전) — 둔다
+  // 표지가 없는 계정(사람이 만들었거나 v3.83.0 전) — 둔다
   sb = sandbox({ gecos: 'Ops Team', keys: `restrict ssh-ed25519 ${BLOB} dvc-focusmon\n` });
   r = runUnprep(sb, 'dvcmon', { removeAccount: true }); assert.equal(r.p.keep, 'unmarked'); assert.equal(r.acctGone, false); assert.equal(r.p.removed, 1, '키는 거둔다');
   // 프로세스가 있으면 · 디스크 점검 sudoers 에 있으면 · 홈에 다른 파일이 있으면 둔다

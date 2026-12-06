@@ -268,7 +268,7 @@ vp_root_env_policy() {
 }
 
 # vp_drop_exec 명령… — fd 3 이상을 모두 닫고 그 명령으로 바뀐다(exec). **서브셸에서만** 부른다 — '( vp_drop_exec … )' 또는 'vp_drop_exec … &'.
-#   v3.82.0 묶음 C 반증 3차 launcher3-1 — 권한을 내리는 실행이 root 의 fd 3 이상(감싸기 스크립트 · rc 파일의 'exec 3>&1' 터미널 · root 가 연 파일 ·
+#   v3.83.0 묶음 C 반증 3차 launcher3-1 — 권한을 내리는 실행이 root 의 fd 3 이상(감싸기 스크립트 · rc 파일의 'exec 3>&1' 터미널 · root 가 연 파일 ·
 #   중계 파이프 {vpo}·{vpe})을 서비스 계정에 물려주지 않게. runuser · setpriv · setsid 는 fd 를 닫지 않는다(sudo 는 닫는다 — 그래서 sudo 로 부르면
 #   예전에도 막혔다). 0·1·2 는 부르는 쪽이 리다이렉션으로 정한 그대로(중계 fd 는 1·2 로 복제된 뒤 닫힌다).
 #   /proc/self/fd 를 훑는다(이 서브셸의 fd — 글롭을 읽은 디렉터리 fd 는 이미 닫혀 있고, 닫힌 fd 를 닫는 것은 해가 없다). /proc 가 없으면 3..255.
@@ -348,7 +348,7 @@ vp_pipe_holders() {
 
 # vp_fwd_sig <INT|QUIT|TERM|HUP> — vp_as_user 가 기다리는 동안 본 셸이 받은 신호를 내려간 쪽에 전한다. **vp_as_user 의 trap 에서만** 부른다
 #   (그 지역 변수 pid · vpgrp · vpsig · vpfwd 를 본다 — bash 의 동적 범위).
-#   v3.82.0 묶음 C 반증 4차 launcher4-1 — 종료 코드를 남기고(INT 130 · QUIT 131 · TERM 143 · HUP 129 — 앞의 것이 있으면 TERM · HUP 은 덮지 않는다)
+#   v3.83.0 묶음 C 반증 4차 launcher4-1 — 종료 코드를 남기고(INT 130 · QUIT 131 · TERM 143 · HUP 129 — 앞의 것이 있으면 TERM · HUP 은 덮지 않는다)
 #   INT · QUIT · TERM 은 SIGTERM 으로, HUP 은 HUP 으로 전한다. INT · QUIT 을 그대로 전하지 않는 까닭: 내려간 쪽은 그 둘을 기본 처리로 받는다
 #   (vp_drop_exec) — runuser 는 TERM 만 잡아 자식에 전하고(SigCgt 실측 · util-linux 2.39) INT · QUIT 에는 정리 없이 끝난다(QUIT 은 코어).
 #   떼어 낸 실행(vpgrp=1)은 그 세션의 프로세스 그룹(= pid)에, pty 실행은 runuser 하나에 보낸다. 그 pid 하나에는 이 셸의 살아 있는 자식일 때만
@@ -371,14 +371,14 @@ vp_fwd_sig() {
 
 # vp_as_user <계정> 명령… — 권한을 그 계정으로 내린 뒤 실행한다(runuser → setpriv). 터미널이면 새 pty 를 만든다
 #   (낮은 권한 프로세스가 root 의 터미널에 입력을 밀어 넣지 못하게 — runuser --pty). 내릴 수 없으면 실행하지 않는다.
-#   v3.82.0 묶음 C 반증 keys-1 · launcher2-1 · launcher2-2(재현) — pty 를 쓰지 못하는 경로(표준 입력이 파이프 — keys 런처가 키를 넘길 때 ·
+#   v3.83.0 묶음 C 반증 keys-1 · launcher2-1 · launcher2-2(재현) — pty 를 쓰지 못하는 경로(표준 입력이 파이프 — keys 런처가 키를 넘길 때 ·
 #   출력을 넘김 · runuser --pty 없음 · setpriv)에서 터미널이 있으면, 내려간 프로세스에 **터미널을 하나도 주지 않는다**:
 #     · 새 세션(setsid — 제어 터미널 없음: /dev/tty · TIOCSTI 불가)
 #     · 표준 입력은 터미널이면 /dev/null(대화형 입력은 pty 경로만) · 파이프면 그대로
 #     · 표준 출력 · 오류는 root 가 파이프로 중계(터미널 fd 를 쥐지 못한다 — 남겨 둔 자식이 root 의 다음 입력을 읽거나 터미널 설정을 바꾸지 못한다)
 #     · Ctrl-C · Ctrl-\ · 끊김 · 종료 신호는 그 세션에 전달(새 세션은 터미널 신호를 받지 못한다 — 예전 판은 Ctrl-C 가 듣지 않았다)
 #   setsid --wait 가 없으면 그 경로는 실행하지 않는다. 터미널이 전혀 없으면(cron · systemd) 떼어 내지 않고 실행한다.
-#   v3.82.0 묶음 C 반증 3차(재현) — 2차 판의 틈 셋을 구조로 막았다:
+#   v3.83.0 묶음 C 반증 3차(재현) — 2차 판의 틈 셋을 구조로 막았다:
 #     · launcher3-1: 세 경로(pty · 떼어 냄 · 터미널 없음) 모두 vp_drop_exec 로 fd 3 이상을 닫고 내려간다 — 'exec 3>&1' 감싸기로 부르면
 #       fd 3 의 root 터미널(읽기 · tcsetattr)과 root 가 연 파일 · 중계 파이프가 서비스 계정에 넘어갔다(fd 0~2 만 바꿨다).
 #     · launcher3-2(회귀): 중계 cat 은 INT · QUIT 무시로 띄운다 — 런처와 같은 전경 그룹이라 Ctrl-C · Ctrl-\ 에 먼저 죽어, 그 세션에 전한
@@ -387,7 +387,7 @@ vp_fwd_sig() {
 #       새 세션을 만든다)에 남은 프로세스를 거둔다(TERM → 1초 유예 → KILL). 중계는 이미 받은 출력을 마저 쓰게 기다리되, 세션 밖 프로세스가
 #       그 파이프를 쥐었거나(세션을 또 빠져나간 자식) 중단하면 끝낸다 — 런처는 중계가 끝난 뒤에만 돌아오므로 그 뒤에 서비스 계정 프로세스가
 #       root 터미널에 쓰지 못한다(늦은 쓰기는 EPIPE). 예전 판은 1초 기다리기만 하고 중계를 남겼다('1초 뒤 놓는다' 는 기다림만 놓았다).
-#   v3.82.0 묶음 C 반증 4차 launcher4-1(재현) — '런처는 중계가 끝난 뒤에만 돌아온다' 를 본 셸이 신호로 끝날 때도 지킨다:
+#   v3.83.0 묶음 C 반증 4차 launcher4-1(재현) — '런처는 중계가 끝난 뒤에만 돌아온다' 를 본 셸이 신호로 끝날 때도 지킨다:
 #     · 이 함수는 본 셸(런처 그 자체)에서 부른다 — 파이프라인 하위 셸에서 부르면('printf … | vp_as_user' — 예전 keys 런처) trap 이 하위 셸에만 걸려,
 #       본 셸이 TERM · HUP 에 바로 끝나고 하위 셸 · 중계 · 도구가 남아 root 프롬프트가 돌아온 뒤에도 서비스 계정 출력이 왔다.
 #     · trap 은 띄우기 **전에** 건다(띄운 직후 · pid 를 적기 전에 온 신호도 놓치지 않게 — vp_fwd_sig 가 적어 두고 띄운 뒤 전한다).
@@ -485,7 +485,7 @@ vp_as_user() {
 
 # vp_write_launcher <파일> <종류 otp|users|verify|keys> <prefix> <서비스 계정> <서비스 이름> <config_dir> <도구 폴더>
 #   root 소유 래퍼를 만든다. 값은 printf %q 로 넣고, 판정 함수는 이 파일의 정의를 그대로 싣는다(declare -f — 사본을 두 벌 두지 않는다).
-#   keys(v3.82.0 묶음 C ⑨ — 받는 곳 키 가져오기): 'import <키 파일>' 이면 root 가 그 파일을 **한 번만** 연다(vp_root_read — root 소유 확인 사본 node) —
+#   keys(v3.83.0 묶음 C ⑨ — 받는 곳 키 가져오기): 'import <키 파일>' 이면 root 가 그 파일을 **한 번만** 연다(vp_root_read — root 소유 확인 사본 node) —
 #     길 전체가 root 만 바꿀 수 있고(vp_path_controllers) · 파일이 root 소유 · 0600 계열 · 첫 줄이 개인키 머리일 때만. 내용은 표준 입력으로
 #     서비스 계정 권한의 도구(ssh-key-import.sh import --stdin)에 넘긴다 — 앱 트리를 root 로 돌리지 않고, 키가 아닌 root 파일을 서비스 계정에 넘기지 않는다.
 vp_write_launcher() {
@@ -550,7 +550,7 @@ if [[ "$KIND" == keys && "${1:-}" == import ]]; then
     if [[ ! "$M" =~ ^[0-7]+$ ]] || (( 8#$M & 8#077 )); then BODY=""; echo "✖ 다른 계정이 읽을 수 있는 키 파일입니다(권한 $M) — chmod 600 뒤 다시 하세요(받는 곳도 이런 키를 승인하지 않습니다)." >&2; exit 2; fi
     FIRST="${BODY%%$'\n'*}"; FIRST="${FIRST%$'\r'}"
     if [[ ! "$FIRST" =~ ^-----BEGIN\ [A-Z0-9\ ]*PRIVATE\ KEY-----$ ]]; then BODY=""; echo "✖ 개인키 파일이 아닙니다(첫 줄이 '-----BEGIN … PRIVATE KEY-----' 가 아님) — 서비스 계정에 넘기지 않습니다." >&2; exit 2; fi
-    # v3.82.0 묶음 C 반증 4차 launcher4-1: vp_as_user 는 이 셸(런처 본 셸)에서 부른다 — 'printf … | vp_as_user' 면 하위 셸에서 돌아
+    # v3.83.0 묶음 C 반증 4차 launcher4-1: vp_as_user 는 이 셸(런처 본 셸)에서 부른다 — 'printf … | vp_as_user' 면 하위 셸에서 돌아
     #   그 trap 이 이 셸에 없어, 이 셸이 TERM · HUP 에 바로 끝나고 하위 셸 · 중계 · 도구가 남아 root 터미널에 계속 썼다.
     #   키는 프로세스 대체(root 하위 셸의 printf → 파이프)로 넘긴다 — here-string 은 파이프 버퍼를 넘으면(bash 5.1+) · 옛 bash 는 늘 임시 파일에 키를 쓴다.
     vp_as_user "$SERVICE_USER" env CONFIG_DIR="$CONFIG_DIR" SERVICE_NAME="$SERVICE_NAME" VP_LAUNCHER=1 VP_LAUNCHER_CMD="sudo $0" /bin/bash "$APP_TOOL" import --stdin "${REST[@]}" < <(printf '%s\n' "$BODY" 2>/dev/null)
@@ -647,7 +647,7 @@ vp_install_root_tools() {
   vp_write_launcher "$tmp/vmware-portal-users" users "$prefix" "$user" "$svc" "$cdir" "$tools" || return 2
   if [[ $anchor_rc -eq 0 ]]; then
     vp_write_launcher "$tmp/vmware-portal-verify" verify "$prefix" "$user" "$svc" "$cdir" "$tools" || return 2
-    # v3.82.0 묶음 C ⑨: 키 가져오기는 root 소유 확인 사본(node)으로 키 파일을 연다 — 사본이 없으면 걸지 않는다
+    # v3.83.0 묶음 C ⑨: 키 가져오기는 root 소유 확인 사본(node)으로 키 파일을 연다 — 사본이 없으면 걸지 않는다
     vp_write_launcher "$tmp/vmware-portal-keys" keys "$prefix" "$user" "$svc" "$cdir" "$tools" || return 2
   fi
   # 호스트 키 파일의 root 소유 사본(회수 보존) — 실패하면 지난 도구 폴더(지난 사본)를 그대로 둔다(바꾸면 사본이 사라진다).

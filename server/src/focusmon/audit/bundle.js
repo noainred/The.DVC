@@ -268,7 +268,7 @@ done`
   case "$m" in *[1357]) ;; *) echo '##DI fail dir-traverse'; echo "$d 를 다른 계정이 지나갈 수 없습니다(권한 $m) — 수집 계정이 설치한 파일을 확인하지 못하므로 설치하지 않습니다."; exit 73 ;; esac
 done`;
   // v3.17.0 반증 D6: 이미 있는 디렉터리는 소유자 · 권한을 바꾸지 않는다(검사만 — 없을 때만 root 0755 로 만든다)
-  // v3.82.0 묶음 C 반증 uninstall-2(재현): 지정 디렉터리를 **설치가 만들었을 때만** 표지(DIR_MARK)를 남긴다 — 제거 · 옛 위치 정리는 표지가 있을 때만 rmdir
+  // v3.83.0 묶음 C 반증 uninstall-2(재현): 지정 디렉터리를 **설치가 만들었을 때만** 표지(DIR_MARK)를 남긴다 — 제거 · 옛 위치 정리는 표지가 있을 때만 rmdir
   //   (미리 있던 /usr/local/sbin 같은 공용 폴더를 지웠다). 표지를 못 쓰면 설치는 계속하고 그 폴더는 남는 쪽이다.
   // 묶음 C 통합 반증 2차 new 2-②(재현): 새로 만들 디렉터리는 **만들기 전에** 가장 가까운 있는 위쪽 폴더로 파일시스템 · noexec 를 본다 —
   //   예전엔 만든 뒤 검사해 NFS · noexec 아래에서 '빈 폴더 + 표지' 를 남긴 채 멈췄고 아무도 그 위치를 기억하지 않았다. 만들기 **앞에** '##DI mkdir'
@@ -359,7 +359,7 @@ ${oldClean}echo "##DI ok"
 echo "설치했습니다 — 수집 계정 $ACCT · 디렉터리 ${P.dir || '기본 경로'} · 포탈 › 서버 집중 모니터링 › 디스크 점검에서 '준비 상태 다시 확인' 을 누르세요."
 `;
 }
-/* ── 제거(v3.82.0 묶음 C ⑨ — 사용자 "모두 넣어서 구현해줘" · 11-20 남은 일 '디스크 점검 제거 단추') ─────────────────────── */
+/* ── 제거(v3.83.0 묶음 C ⑨ — 사용자 "모두 넣어서 구현해줘" · 11-20 남은 일 '디스크 점검 제거 단추') ─────────────────────── */
 /** 제거 파일의 원격 시한(초) — 설치와 같은 산수(원격 시한 + KILL 유예 < 그 exec 시한 — 시험 고정). */
 export const UNINSTALL_REMOTE_LIMIT_S = 40;
 /** 제거 파일이 멈춘 까닭(웹 `UNINSTALL_FAIL_TEXT` 와 같다). */
@@ -375,7 +375,7 @@ export const UNINSTALL_FAILS = Object.freeze(['args', 'not-root']);
 export const DIR_MARK = '.dvc-made';
 /** 기본 경로의 프로그램 폴더 — 포탈 이름이라 표지 없이도 비었으면 지운다(지정 디렉터리로 같은 곳을 골라도 같게). */
 export const OWN_DIR = '/usr/local/libexec/dvc';
-/** v3.82.0 묶음 C 반증 uninstall-2: 지정 디렉터리 지우기 — 링크 · 디렉터리 아님 · 표지 없음(미리 있던 폴더 · v3.82.0 전 설치) · 다른 것이 있음은 둔다. */
+/** v3.83.0 묶음 C 반증 uninstall-2: 지정 디렉터리 지우기 — 링크 · 디렉터리 아님 · 표지 없음(미리 있던 폴더 · v3.83.0 전 설치) · 다른 것이 있음은 둔다. */
 export const DA_RMDIR_FUNC = `da_rmdir() {
   [ -d "$1" ] || return 0
   if [ -L "$1" ]; then echo "##DU keepdir $1 link"; return 0; fi
@@ -428,7 +428,7 @@ export function uninstallScript({ dir = '' } = {}) {
   const pSha = programSha(); const wSha = wrapperSha(P.dir);
   if (!pSha || !wSha) throw new Error('점검 프로그램 파일을 읽지 못했습니다');
   return `#!/bin/sh
-# 서버 집중 모니터링 — 디스크 점검(배드 섹터 점검 프로그램) 제거 파일 · 포탈이 대상 서버에서 root 로 한 번 돌린다(v3.82.0)
+# 서버 집중 모니터링 — 디스크 점검(배드 섹터 점검 프로그램) 제거 파일 · 포탈이 대상 서버에서 root 로 한 번 돌린다(v3.83.0)
 # 지우는 것: ${SUDOERS_PATH}(포탈이 쓴 꼴일 때만) · ${P.wrapper} · ${P.program}(포탈 판본과 같을 때만) · 비게 된 디렉터리
 set -u
 umask 022

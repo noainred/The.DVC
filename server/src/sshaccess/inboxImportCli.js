@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * sshaccess/inboxImportCli.js — **개인키를 받는 곳(ssh-keys-inbox)에 놓는 콘솔 도구**(v3.82.0 묶음 C ⑨ — 11-20 남은 일 '엣지 OS root 키 가져오기 콘솔 도구').
+ * sshaccess/inboxImportCli.js — **개인키를 받는 곳(ssh-keys-inbox)에 놓는 콘솔 도구**(v3.83.0 묶음 C ⑨ — 11-20 남은 일 '엣지 OS root 키 가져오기 콘솔 도구').
  *
  * 왜: 집중 모니터링 접속 준비(v3.18.0)는 법인 공통 계정(root)의 키를 쓴다. 엣지 노드가 맡은 서버의 root 키는 그 엣지 OS 에 있는데, 화면에 붙여 넣으려면
  *   키를 사람 PC 로 옮겨야 했다(컨펌 ⑮ '엣지 OS root 키 등록은 사람이 한다 — 콘솔 도구 없음'). 이 도구는 키를 **그 노드 안에서** 받는 곳으로만 옮긴다.

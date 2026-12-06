@@ -28,6 +28,7 @@
 import { numOrNull } from '../util/numOrNull.js';
 import { createYielder, runSlicedTxn, nextLoopTurn } from '../util/timeSlice.js';
 import { periodKeyOf, withPeriodFile, forEachPeriod, hourOf } from './monthStore.js';
+import { walWriteTurn } from '../util/walCheckpointer.js';   // v3.82: 기간 파일도 체크포인트 워커 — 조각마다 쓰기 차례
 import { TOP_KEEP, cleanComm, cleanUser, procHint } from './parse/linuxTop.js';
 
 const n = numOrNull;
@@ -189,6 +190,7 @@ async function topWriteInner(agent, items) {
           out.samples += c.samples; out.full += c.full; out.procRows += c.procRows;
           c = { samples: 0, full: 0, procRows: 0, newBase: [] };
         },
+        turn: () => walWriteTurn(db),
       });
       if (!r.ok) { out.ok = false; out.errors.push(`${day}: ${String(r.error?.message || r.error).slice(0, 160)}`); }
     });
@@ -221,7 +223,7 @@ async function topWriteInner(agent, items) {
         }
       }
       await nextLoopTurn();
-      const r = await runSlicedTxn(db, rows, (x) => { up.run(agent, x.key, x.hour, x.comm, x.cpuS, x.rss); }, { sliceMs: _sliceMs, onCommit: (a, b) => { out.hourlyRows += b - a; } });
+      const r = await runSlicedTxn(db, rows, (x) => { up.run(agent, x.key, x.hour, x.comm, x.cpuS, x.rss); }, { sliceMs: _sliceMs, onCommit: (a, b) => { out.hourlyRows += b - a; }, turn: () => walWriteTurn(db) });
       if (r.ok) { for (const [sk, set] of sets) _hourComms.set(sk, set); }
       else {
         // 앞 조각은 들어갔고 뒤는 빠졌다 — 인메모리 집합은 버리고 다음 주기에 파일(진실)에서 다시 읽는다(반증 F4 — 상한을 한 번 더 열지 않게).

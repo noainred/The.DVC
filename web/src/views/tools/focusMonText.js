@@ -503,7 +503,7 @@ export function groupStartText(name, plan, max) {
 /**
  * 자동 묶기 제안(시안 ⑫ 컨펌 ③) — **그룹 없음** 서버만 · 이미 그룹이 있는 서버는 건드리지 않는다. 둘 이상 묶이는 것만 제안한다.
  *  · prefix: 이름의 마지막 '-숫자' 앞(lab-test-01 → lab-test) · node: 담당 노드(중앙 · 엣지 이름) · subnet: IPv4 /24
- *  · v3.82.0 그룹별 쓰기 권한: `canWrite(t)` 가 false 인 서버(제한 그룹 서버의 별칭 — 서버 aclBlocked)는 빼고, `groupWritable(이름)` 이 false 인
+ *  · v3.83.0 그룹별 쓰기 권한: `canWrite(t)` 가 false 인 서버(제한 그룹 서버의 별칭 — 서버 aclBlocked)는 빼고, `groupWritable(이름)` 이 false 인
  *    기존 제한 그룹으로 가는 묶음은 내지 않는다 — 하나라도 섞이면 서버가 묶음 전체를 403 으로 막는다(묶음 C 반증 4차 docNotes — 안내가 거절로 이끌던 것).
  * @param {{canWrite?:(t:object)=>boolean, groupWritable?:(name:string)=>boolean}} [acl]
  * @returns {{kind:string, title:string, moves:{group:string, ids:string[], names:string[]}[]}[]}

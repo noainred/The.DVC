@@ -157,7 +157,7 @@ function initSqlite() {
         // idrac-power.db 가 26.9GB 까지 자랐다(운영 실측).
         // 시간당 롤업(power_hourly)은 **생략분까지 전부** 갱신하므로 대시보드의 24h 피크·평균·
         // 최소는 정확히 유지된다(집계는 롤업에서 계산한다 — statsHourlyStmt 참조).
-        db.exec('BEGIN');
+        db.exec('BEGIN IMMEDIATE');   // v3.82: 차례 없이 여는 동기 적재 — IMMEDIATE(util/walCheckpointer.js 머리 ⚠ 늦춘 BEGIN 의 snapshot busy)
         try {
           for (const s of samples) {
             const prev = lastKeptW.get(s.serverId) || null;

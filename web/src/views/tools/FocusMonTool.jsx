@@ -36,7 +36,7 @@ import { usePoll } from './focusMonPoll.js';
 import { LoadTab } from './FocusMonLoad.jsx';
 import { AuditTab } from './FocusMonAudit.jsx'; // v3.11.0 디스크 점검(배드 섹터 점검 프로그램)
 import { PrepPanel } from './FocusMonPrep.jsx'; // v3.18.0 접속 자동 준비(수집 계정 · 공개키)
-import { aclInfo, aclBadge, canWriteTarget, blockedNames, blockedText, aclSavedText, sessionWritable, settledText, groupEditIssue, ACL_NO_WRITE, ACL_NOTE } from './focusMonAclText.js'; // v3.82.0 그룹별 쓰기 권한
+import { aclInfo, aclBadge, canWriteTarget, blockedNames, blockedText, aclSavedText, sessionWritable, settledText, groupEditIssue, ACL_NO_WRITE, ACL_NOTE } from './focusMonAclText.js'; // v3.83.0 그룹별 쓰기 권한
 import './focusMon.css';
 
 const BASE = ['tools', 'focus-mon'];
@@ -1117,7 +1117,7 @@ function Targets({ main, reload, picked, setPicked, onWatch, msg, setMsg }) {
   const [moveTo, setMoveTo] = useState('');
   const [newGroup, setNewGroup] = useState('');
   const [rename, setRename] = useState(null); // { from, to }
-  const [aclEd, setAclEd] = useState(null); // v3.82.0 { group, writers:Set }
+  const [aclEd, setAclEd] = useState(null); // v3.83.0 { group, writers:Set }
   const run = async (label, fn) => {
     setBusy(label); setMsg(null);
     try { const r = await fn(); if (r?.reason) setMsg({ tone: r.ok === false ? 'bad' : 'ok', text: r.reason }); return r; }
@@ -1127,7 +1127,7 @@ function Targets({ main, reload, picked, setPicked, onWatch, msg, setMsg }) {
   const byNode = main.targets.filter((t) => node === 'all' || (t.agent || '') === node);
   const groupList = main.groups?.list || [];
   const ownGroups = groupList.filter((g) => g.own);
-  // v3.82.0 그룹별 쓰기 권한 — 서버가 판정해 내려 준 값(화면 잠금은 안내 · 서버가 다시 막는다)
+  // v3.83.0 그룹별 쓰기 권한 — 서버가 판정해 내려 준 값(화면 잠금은 안내 · 서버가 다시 막는다)
   const gacl = main.groupAcl || {};
   const blockedSet = Array.isArray(main.aclBlocked) ? new Set(main.aclBlocked) : null;   // 서버 판정(같은 기계의 별칭까지)
   const byIdAll = new Map(main.targets.map((t) => [t.id, t]));
@@ -1220,7 +1220,7 @@ function Targets({ main, reload, picked, setPicked, onWatch, msg, setMsg }) {
     const s = stOf(t);
     const on = picked.includes(t.id);
     const ed = edit?.id === t.id ? edit : null;
-    const wr = canWriteTarget(gacl, t, blockedSet);   // v3.82.0 그룹별 쓰기 권한(서버가 내려 준 잠금 목록)
+    const wr = canWriteTarget(gacl, t, blockedSet);   // v3.83.0 그룹별 쓰기 권한(서버가 내려 준 잠금 목록)
     const ownLock = wr && !main.aclEdit && aclInfo(gacl, t.group || '').restricted;   // 지우기는 제한을 푸는 쓰기 — 설정 소유자만
     const noW = wr ? undefined : ACL_NO_WRITE;
     // v2.980 등록된 서버 수정 — 그 줄 바로 아래에 수정 상자(한 줄짜리 colSpan). 두 줄을 Fragment 로 묶어 정렬해도 함께 움직인다
@@ -1364,7 +1364,7 @@ function Targets({ main, reload, picked, setPicked, onWatch, msg, setMsg }) {
             const bad = sec.targets.filter((t) => needsRetry(t)).length;
             const nodeCnt = new Map(); for (const t of sec.targets) { const k = t.agent ? `엣지 ${t.agent}` : '중앙'; nodeCnt.set(k, (nodeCnt.get(k) || 0) + 1); }
             const plan = groupStartPlan(ids, L.maxPerSession);
-            const ai = aclInfo(gacl, sec.key); const ab = aclBadge(ai);   // v3.82.0 그룹별 쓰기 권한
+            const ai = aclInfo(gacl, sec.key); const ab = aclBadge(ai);   // v3.83.0 그룹별 쓰기 권한
             const gBlocked = blockedNames(gacl, ids, byIdAll, blockedSet);   // 이 그룹 안이라도 같은 기계가 다른 제한 그룹에 있으면 잠긴다(서버 판정)
             const gNoW = gBlocked.length ? (ai.canWrite ? blockedText(gBlocked) : ACL_NO_WRITE) : undefined;
             return (
@@ -1526,7 +1526,7 @@ export default function FocusMonTool() {
     delJson(`/tools/focus-mon/sessions/${encodeURIComponent(s.id)}`).then(() => { setMsg({ tone: 'ok', text: `${MODE_TEXT[s.mode]} ${s.targets.length}대 수집을 끝냈습니다.` }); mainQ.reload(); })
       .catch((e) => setMsg({ tone: 'bad', text: e?.body?.reason || e?.message }));
   };
-  // v3.82.0 그룹별 쓰기 권한 — 수집 하나 전체(연장 · 끝)는 그 수집의 서버 모두를 바꿀 수 있을 때만(반증 acl-6)
+  // v3.83.0 그룹별 쓰기 권한 — 수집 하나 전체(연장 · 끝)는 그 수집의 서버 모두를 바꿀 수 있을 때만(반증 acl-6)
   const blockedAll = Array.isArray(main.aclBlocked) ? new Set(main.aclBlocked) : null;
   const sessOk = (s) => sessionWritable(s, blockedAll);
   const mine = sessions.filter(sessOk);

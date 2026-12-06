@@ -95,7 +95,7 @@ describe('자동 묶기 제안', () => {
     const odd = groupSuggestions([T('#$%-01'), T('#$%-02'), T('..x-1'), T('..x-2')]);
     for (const k of odd) for (const m of k.moves) expect(GROUP_RE.test(m.group)).toBe(true);
   });
-  it('v3.82.0 그룹별 쓰기 권한 — 못 바꾸는 서버(별칭 잠금)는 빼고 · 못 쓰는 기존 제한 그룹으로 가는 묶음은 내지 않는다(섞이면 묶음 전체 403)', () => {
+  it('v3.83.0 그룹별 쓰기 권한 — 못 바꾸는 서버(별칭 잠금)는 빼고 · 못 쓰는 기존 제한 그룹으로 가는 묶음은 내지 않는다(섞이면 묶음 전체 403)', () => {
     const ts = [T('lab-test-01'), T('lab-test-02'), T('lab-test-03'), T('db-01'), T('db-02'), T('web-1'), T('web-2')];
     const blocked = new Set(['lab-test-03']);
     const sg = groupSuggestions(ts, [{ name: 'DB' }], { canWrite: (t) => !blocked.has(t.id), groupWritable: (g) => g !== 'DB' });

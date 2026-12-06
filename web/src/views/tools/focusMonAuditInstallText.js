@@ -286,7 +286,7 @@ export function skipReason(r, cred, dir, pick) {
   return null;
 }
 
-/* ── 제거(v3.82.0 묶음 C ⑨ — 사용자 "모두 넣어서 구현해줘" · '기존 화면 틀로 바로 구현') ─────────────────────────────── */
+/* ── 제거(v3.83.0 묶음 C ⑨ — 사용자 "모두 넣어서 구현해줘" · '기존 화면 틀로 바로 구현') ─────────────────────────────── */
 /** 제거 결과 까닭(서버 uninstall.UNINSTALL_CODES 와 1:1 — 시험 대조). */
 export const UNINSTALL_CODE_TEXT = Object.freeze({
   ok: '지움 — 설치 안 됨 확인',
@@ -326,7 +326,7 @@ export const UNINSTALL_ROLE_TEXT = Object.freeze({ sudoers: 'sudoers 한 줄', w
 /** 남긴 까닭(서버 UNINSTALL_KEEPS). */
 export const UNINSTALL_KEEP_TEXT = Object.freeze({ changed: '포탈이 놓은 것과 달라(손댐) 둠', link: '심링크라 둠', notfile: '일반 파일이 아니라 둠', rmfail: '지우지 못함' });
 /** 지정 디렉터리를 둔 까닭(서버 UNINSTALL_KEEPDIR — 시험 대조). */
-export const UNINSTALL_KEEPDIR_TEXT = Object.freeze({ nomark: '설치가 만든 폴더가 아니라(미리 있던 폴더 · v3.82.0 전 설치) 둠', notempty: '다른 파일이 있어 둠', link: '심링크라 둠' });
+export const UNINSTALL_KEEPDIR_TEXT = Object.freeze({ nomark: '설치가 만든 폴더가 아니라(미리 있던 폴더 · v3.83.0 전 설치) 둠', notempty: '다른 파일이 있어 둠', link: '심링크라 둠' });
 export function uninstallResultText(lu) {
   if (!lu) return null;
   const base = UNINSTALL_CODE_TEXT[lu.code] || lu.code;

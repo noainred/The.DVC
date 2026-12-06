@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * scripts/focusmon-fixture.mjs — 실서버 확인 도구(packaging/tools/focusmon-rhel-check.sh)의 결과 파일 → **시험 픽스처 + 판정 요약**(v3.82.0 묶음 C ①②③).
+ * scripts/focusmon-fixture.mjs — 실서버 확인 도구(packaging/tools/focusmon-rhel-check.sh)의 결과 파일 → **시험 픽스처 + 판정 요약**(v3.83.0 묶음 C ①②③).
  *
  *  · 수집 원문(`##CK collect` 구획)은 `server/test/fixtures/focusmon/rhel-<판>-<이름>.txt` 로 — 호스트 이름은 가린다(`host redacted`).
  *    포탈의 실제 해석기(`server/src/focusmon/parse.js createFrameParser`)로 다시 읽어 프레임이 2개 이상 · 리눅스 · HELLO 가 있어야 쓴다(아니면 쓰지 않고 1 로 끝).

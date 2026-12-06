@@ -20,6 +20,7 @@ import { SAMPLES_MAX, SEC_ITEMS_MAX } from './classify.js';
 import { SEVERITY_RANK } from '../../loganalysis/rules.js';
 import { createYielder, nextLoopTurn } from '../../util/timeSlice.js';
 import { chunkedDelete } from '../../util/chunkedPrune.js';
+import { walWriteTurn } from '../../util/walCheckpointer.js';   // v3.82: 메인 파일은 WAL 체크포인트 워커 대상 — 묶음 · 정리 조각마다 쓰기 차례
 
 export const PATTERN_MAX = 500;          // 서버당 서명 수 상한 — 넘치면 분류별 ‘서명 상한 초과’ 한 행으로 묶는다(센다)
 /**
@@ -88,9 +89,13 @@ export function logWriteBatch({ agent = '', items = [], sliceMs = 15 } = {}) {
     let batches = 0; let txAt = 0;
     const settle = () => { written += bWritten; conflicts += bConflicts; overflow += bOverflow; pushAll(writtenKeys, bKeys); bWritten = 0; bConflicts = 0; bOverflow = 0; bKeys = []; };
     let open = false;
+    let turnDone = null;   // v3.82: 묶음마다 쓰기 차례 — BEGIN 전에 기다리고 COMMIT · ROLLBACK 과 같은 동기 구간에서 놓는다(양보 너머로 쥐지 않는다)
     try {
       for (const it of items) {
-        if (!open) { db.exec('BEGIN'); open = true; batches += 1; txAt = performance.now(); }
+        if (!open) {
+          turnDone = await walWriteTurn(db);
+          db.exec('BEGIN IMMEDIATE'); open = true; batches += 1; txAt = performance.now();
+        }
         const key = s64(it.key, 256);
         const stJ = json(it.state || null, STATE_MAX) ?? json({ ...(it.state || {}), carry: null }, STATE_MAX);   // carry 가 넘치면 버린다(위치는 지킨다)
         const ssJ = json(it.status || null, STATE_MAX);
@@ -140,13 +145,13 @@ export function logWriteBatch({ agent = '', items = [], sliceMs = 15 } = {}) {
         bWritten += 1; bKeys.push(key);
         // 묶음이 길어졌으면 여기(서버 경계)에서 커밋하고 양보한다 — 트랜잭션을 연 채로 양보하지 않는다
         // v3.80: 커밋 뒤 양보는 루프 한 바퀴(nextLoopTurn) — 시간 판정은 이미 위에서 했다(양보기의 두 번째 판정은 BEGIN 시각이 아니라 마지막 양보 기준이라 건너뛸 수 있었다)
-        if (performance.now() - txAt >= sliceMs) { db.exec('COMMIT'); open = false; settle(); await nextLoopTurn(); }
+        if (performance.now() - txAt >= sliceMs) { db.exec('COMMIT'); open = false; turnDone(); settle(); await nextLoopTurn(); }
       }
       if (open) { db.exec('COMMIT'); open = false; settle(); }
     } catch (e) {
       if (open) { try { db.exec('ROLLBACK'); } catch { /* */ } }
       return { ok: false, reason: String(e?.message || e).slice(0, 200), written, conflicts, overflow, writtenKeys, batches };
-    }
+    } finally { turnDone?.(); }   // 해제는 한 번만 돈다(두 번 불러도 남의 차례를 풀지 않는다)
     return { ok: true, written, conflicts, overflow, writtenKeys, batches };
   });
 }
@@ -157,7 +162,7 @@ export function logWriteBatch({ agent = '', items = [], sliceMs = 15 } = {}) {
  */
 async function chunkDelete(db, table, col, before, maxChunks = 50) {
   const stmt = db.prepare(`DELETE FROM ${table} WHERE rowid IN (SELECT rowid FROM ${table} WHERE ${col} < ? LIMIT ?)`);
-  const r = await chunkedDelete(stmt, [Math.round(Number(before))], { chunk: PRUNE_CHUNK, maxRows: PRUNE_CHUNK * maxChunks, targetMs: PRUNE_TARGET_MS, minChunk: 200 });
+  const r = await chunkedDelete(stmt, [Math.round(Number(before))], { chunk: PRUNE_CHUNK, maxRows: PRUNE_CHUNK * maxChunks, targetMs: PRUNE_TARGET_MS, minChunk: 200, turn: () => walWriteTurn(db) });
   return r.deleted;
 }
 /** 보관 정리(보관 기간 밖 시간 집계 · 보안 상위 · 마지막이 오래된 패턴) + 대상에서 사라진 서버의 읽기 위치(keys 를 주면). */
@@ -171,12 +176,15 @@ export function logPrune({ before, agent = '', keys = null } = {}) {
     let cursors = 0;
     if (Array.isArray(keys)) {
       const keep = new Set(keys.map(String));
-      const gone = db.prepare('SELECT key FROM log_cursor WHERE agent=?').all(String(agent)).map((r) => r.key).filter((k) => !keep.has(k));
-      if (gone.length) {
-        const del = db.prepare('DELETE FROM log_cursor WHERE agent=? AND key=?');
-        db.exec('BEGIN');
-        try { for (const k of gone) del.run(String(agent), k); db.exec('COMMIT'); cursors = gone.length; } catch { try { db.exec('ROLLBACK'); } catch { /* */ } }
-      }
+      const del = db.prepare('DELETE FROM log_cursor WHERE agent=? AND key=?');
+      const turnDone = await walWriteTurn(db);   // v3.82: 읽기 → BEGIN … COMMIT 을 한 차례 · 한 동기 구간으로
+      try {
+        const gone = db.prepare('SELECT key FROM log_cursor WHERE agent=?').all(String(agent)).map((r) => r.key).filter((k) => !keep.has(k));
+        if (gone.length) {
+          db.exec('BEGIN IMMEDIATE');
+          try { for (const k of gone) del.run(String(agent), k); db.exec('COMMIT'); cursors = gone.length; } catch { try { db.exec('ROLLBACK'); } catch { /* */ } }
+        }
+      } finally { turnDone(); }
     }
     return { hours, sec, patterns, cursors };
   });

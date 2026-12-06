@@ -39,7 +39,8 @@ const FILE = () => path.join(config.dbDir || config.configDir, 'link-check.db');
 import { DAY_OFFSET_MIN, dayKey } from "../util/dayKey.js";
 import { openSqlite, createLockRetry } from '../util/sqliteOpen.js';
 import { chunkedDelete, createPruneFlight } from '../util/chunkedPrune.js';
-import { runSlicedTxn } from '../util/timeSlice.js';   // v3.80: 한 주기 적재를 시간 기준 조각 트랜잭션으로(아래 insertResults)
+import { runSlicedTxn } from '../util/timeSlice.js';
+import { walWriteTurn, withWalTurn, _walReleaseAllSyncForTest } from '../util/walCheckpointer.js';   // v3.82: 체크포인트 · WAL 다시 시작은 워커 — 주 쓰기는 차례를 기다린다   // v3.80: 한 주기 적재를 시간 기준 조각 트랜잭션으로(아래 insertResults)
 const lockRetry = createLockRetry();
 export { DAY_OFFSET_MIN, dayKey };
 const COUNT_CACHE_MS = Math.max(0, envPositive(process.env.LINKCHECK_COUNT_CACHE_MS, 60_000));
@@ -77,7 +78,7 @@ async function openDb() {
   try {
     fs.mkdirSync(path.dirname(FILE()), { recursive: true });
     const { DatabaseSync } = await import('node:sqlite');
-    conn = openSqlite(new DatabaseSync(FILE()));   // busy_timeout 먼저 · 잠금이면 닫고 던진다
+    conn = openSqlite(new DatabaseSync(FILE()), { walWorker: true });   // busy_timeout 먼저 · 잠금이면 닫고 던진다 · v3.82 체크포인트는 워커
     try { fs.chmodSync(FILE(), 0o600); } catch { /* best effort */ }
     conn.exec(`/* ① 주기 요약 — 이 테이블이 가장 크다. 열은 짧게(행 60B 목표). */
       CREATE TABLE IF NOT EXISTS link_sample (
@@ -322,7 +323,7 @@ async function insertResultsInner(results = [], { byNode = '' } = {}) {
       );
       pe += 1;
     }
-  }, { sliceMs: _sliceMs, maxItems: _maxItems, onCommit: () => { inserted += pi; events += pe; duplicates += pd; truncatedN += pt; pi = 0; pe = 0; pd = 0; pt = 0; } });
+  }, { sliceMs: _sliceMs, maxItems: _maxItems, onCommit: () => { inserted += pi; events += pe; duplicates += pd; truncatedN += pt; pi = 0; pe = 0; pd = 0; pt = 0; }, turn: () => walWriteTurn(db) });
   if (inserted || events) _counts = null;
   if (!out.ok) {
     // committed = COMMIT 된 결과 수(건너뛴 · 중복 행 포함 — 그 조각들은 처리가 끝났다). 0 이면 아무것도 들어가지 않았다.
@@ -369,12 +370,12 @@ function pruneOrphanLatest(db, currentIds, olderThanMs = LATEST_ORPHAN_MS, now =
 }
 async function runPrune(db, { sampleDays, eventDays, dailyDays, currentIds = null }) {
   const st = prunePrepared(db);
-  const a = await chunkedDelete(st.sample, [Date.now() - sampleDays * 86_400_000], { label: 'linkcheck.link_sample' });
-  const l = await chunkedDelete(st.latest, [Date.now() - sampleDays * 86_400_000], { label: 'linkcheck.link_latest' });
+  const a = await chunkedDelete(st.sample, [Date.now() - sampleDays * 86_400_000], { label: 'linkcheck.link_sample', turn: () => walWriteTurn(db) });
+  const l = await chunkedDelete(st.latest, [Date.now() - sampleDays * 86_400_000], { label: 'linkcheck.link_latest', turn: () => walWriteTurn(db) });
   let orphan = 0;
-  try { orphan = pruneOrphanLatest(db, currentIds); } catch { /* 진단성 정리 — 실패해도 보존 집행은 계속 */ }
-  const b = await chunkedDelete(st.event, [Date.now() - eventDays * 86_400_000], { label: 'linkcheck.link_event' });
-  const c = await chunkedDelete(st.daily, [dayKey(Date.now() - dailyDays * 86_400_000)], { label: 'linkcheck.link_daily' });
+  try { orphan = await withWalTurn(db, () => pruneOrphanLatest(db, currentIds)); } catch { /* 진단성 정리 — 실패해도 보존 집행은 계속 */ }
+  const b = await chunkedDelete(st.event, [Date.now() - eventDays * 86_400_000], { label: 'linkcheck.link_event', turn: () => walWriteTurn(db) });
+  const c = await chunkedDelete(st.daily, [dayKey(Date.now() - dailyDays * 86_400_000)], { label: 'linkcheck.link_daily', turn: () => walWriteTurn(db) });
   const del = { sample: a.deleted, event: b.deleted, daily: c.deleted, latest: l.deleted + orphan };
   if (del.sample || del.event || del.daily || del.latest) _counts = null;
   // 상한에 걸려 남은 것이 있으면 밝힌다(조용한 상한 금지) — 다음 주기가 이어서 지운다.
@@ -476,6 +477,7 @@ export function _inflightSizeForTest() { return _inflight.size; }
 export function _resetForTest() {
   lockRetry.ok();
   try { _db?.close?.(); } catch { /* */ }
+  _walReleaseAllSyncForTest();   // v3.82: 시험은 닫은 바로 뒤 파일을 지운다 — 워커가 옛 연결을 닫은 뒤에(util/walCheckpointer.js)
   _db = null; _tried = false; _opening = null; _tick = 0; _counts = null;
   _inflight.clear();
 }

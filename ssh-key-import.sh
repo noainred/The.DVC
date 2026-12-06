@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ─────────────────────────────────────────────────────────────────────────────
-# 받는 곳(ssh-keys-inbox) 키 가져오기 래퍼(v3.82.0 묶음 C ⑨ — '엣지 OS root 키 가져오기 콘솔 도구').
+# 받는 곳(ssh-keys-inbox) 키 가져오기 래퍼(v3.83.0 묶음 C ⑨ — '엣지 OS root 키 가져오기 콘솔 도구').
 #
 #   sudo vmware-portal-keys list
 #   sudo vmware-portal-keys import /root/.ssh/id_ed25519 --corp <vCenter id>
@@ -15,7 +15,7 @@ APP_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"   # …
 PREFIX="$(dirname "$APP_DIR")"
 TOOL="$APP_DIR/server/src/sshaccess/inboxImportCli.js"
 
-[[ -f "$TOOL" ]] || { echo "✖ 키 가져오기 도구를 찾을 수 없습니다: $TOOL (v3.82.0 이상 필요)" >&2; exit 1; }
+[[ -f "$TOOL" ]] || { echo "✖ 키 가져오기 도구를 찾을 수 없습니다: $TOOL (v3.83.0 이상 필요)" >&2; exit 1; }
 
 if [[ "$(id -u)" -eq 0 && "${VP_LAUNCHER:-}" != 1 ]]; then
   ROOT_TOOL="${VP_ROOT_TOOLS_BASE:-/usr/local/libexec/vmware-portal}$PREFIX/vmware-portal-keys"

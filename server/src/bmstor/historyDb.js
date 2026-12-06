@@ -99,7 +99,7 @@ export async function commitBmHistory({ slot, ts, rows = [] }) {
   let written = 0;
   const done = await walWriteTurn(h.db);
   try {
-    h.db.exec('BEGIN');
+    h.db.exec('BEGIN IMMEDIATE');
     for (const r of rows) {
       const res = h.st.up.run(String(r.kind), String(r.key ?? ''), int(slot), int(ts), String(r.name || '').slice(0, 200),
         int(r.totalBytes), int(r.usedBytes), int(r.availBytes), int(r.servers), int(r.read), r.partial ? 1 : 0);
