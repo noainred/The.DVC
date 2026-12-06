@@ -9,7 +9,7 @@
  *
  * 어떻게:
  *   · `openSqlite(db, { walWorker: true })` 로 연 **오래 사는 DB 파일**만 대상이다(프로세스 수명 동안 지우지 않는 파일 — 아래 ⚠).
- *   · 등록을 워커에 보내는 순간 주 연결의 `wal_autocheckpoint` 를 0 으로 끈다(3차 — 답(ack)을 기다리면 연 직후의 첫 저장이 주 스레드에서 체크포인트했다).
+ *   · 등록을 워커에 보내는 순간 주 연결의 `wal_autocheckpoint` 를 HARD_PAGES(최후 방어선 — v3.82 · 처음 판은 0)로 올린다(3차 — 답(ack)을 기다리면 연 직후의 첫 저장이 주 스레드에서 체크포인트했다).
  *     워커가 그 파일을 열지 못했다고 답하거나(거절) 되돌리면(fail) 1,000쪽으로 돌린다.
  *   · 워커는 WAL 이 바뀐 파일만 간격을 두고 PASSIVE 체크포인트를 한다(쓰기 잠금을 잡지 않는다 — 워커 머리말).
  *   · 주 연결을 닫으면(db.close 를 감싼다) 워커도 그 파일 연결을 닫는다 — 마지막 연결이면 닫을 때의 체크포인트도 워커에서 일어난다.
@@ -31,27 +31,47 @@
  *   · 워커는 주 스레드가 차례를 쥐고 있으면 그 틱을 건너뛴다(주 스레드를 기다리게 하지 않는다). 주 스레드는 워커 차례를 GATE_WAIT_MS 넘게 기다리면 되돌린다.
  *   · 되돌린 뒤(fail)에는 잠금을 풀고 차례는 바로 돌려준다(예전 동작).
  *
+ * **WAL 크기 상한(v3.82 — 재현 · 3.81.0 회귀)**: 처음 판은 체크포인트를 '파일마다 GAP(10초) 간격' 으로만 했고 주 연결의 자동 체크포인트는 0 이었다 —
+ *   대량 쓰기(데모 iDRAC 전력 백필) 동안 WAL 이 10초에 1.49GB 까지 자랐고(목 서버 A/B: 60초 WAL 합 4.05GB · 끄기 스위치로 58MB · 병합 전 판 57MB),
+ *   `journal_size_limit` 이 없어 다시 시작한 뒤에도 파일이 줄지 않았다(오래 띄운 목 서버 둘이 13GB · 5.7GB 로 디스크를 채웠다). 이제
+ *   · WAL 파일이 SOFT_BYTES 를 넘으면 워커는 간격을 무시하고 그 틱에 옮긴다(크기 기준 — 시간만 보지 않는다) · 주 스레드가 'kick' 으로 바로 부른다.
+ *   · 쓰기 차례(walWriteTurn)는 WAL 이 SOFT_BYTES 를 넘었으면 워커가 옮기고 다시 시작할 때까지 **비동기로** 기다린다(되밀기 — 주 스레드를 막지 않는다).
+ *     PRESSURE_WAIT_MS 넘게 줄지 않으면(읽는 쪽이 체크포인트를 막는 등) 그냥 쓰고, 그 파일은 PRESSURE_COOL_MS 동안 다시 기다리지 않는다.
+ *   · 두 연결 모두 `journal_size_limit=LIMIT_BYTES`(≤ SOFT_BYTES — 강제) — 다시 시작한 첫 커밋이 WAL 파일을 그 크기로 자른다(커진 채 남지 않는다 · 예전 자동 체크포인트 1,000쪽의
+ *     평소 크기 약 4MB 와 같게). ⚠ 자르는 크기가 상한보다 크면 다시 시작해도 '상한 넘음' 이 풀리지 않아 되밀기가 시한까지 기다린다 — 그래서 min 으로 묶는다.
+ *   · 주 연결의 자동 체크포인트는 0 이 아니라 HARD_PAGES(최후 방어선) — 워커가 못 따라오거나 차례를 거치지 않은 쓰기가 몰려도 WAL 이 그 근처에서 멈춘다.
+ *     평소(되밀기가 지키는 동안)에는 닿지 않으므로 주 스레드는 체크포인트하지 않는다.
+ *
  * ⚠ 수명 중 **지우거나 다시 만드는 파일**(monthStore 기간 파일 · 보존 정리로 unlink 하는 파일)에는 쓰지 말 것: 워커 연결이 지워진 inode 를 쥐고 있다가
  *   마지막으로 닫힐 때 SQLite 가 `<파일>-wal` 을 **경로로** 지운다 — 그 사이 같은 이름으로 새 DB 가 생겼다면 새 WAL(커밋된 내용)을 지운다.
  * ⚠ 주 스레드에서만 옮긴다(워커 스레드 안의 연결은 그대로 — 중첩 워커를 만들지 않는다).
  */
 import { Worker, isMainThread } from 'node:worker_threads';
+import fs from 'node:fs';
 
 const AUTO_PAGES = 1_000;                  // SQLite 기본값 — 되돌릴 때
 export const STALL_MS = 5 * 60_000;        // 박동이 이만큼 없으면 워커가 멈춘 것으로 본다
+export const SOFT_BYTES = 32 * 1024 * 1024;   // WAL 크기 상한 — 넘으면 워커가 간격 없이 옮기고 쓰기는 비동기로 기다린다 · journal_size_limit(머리말 'WAL 크기 상한')
+export const LIMIT_BYTES = 4 * 1024 * 1024;  // journal_size_limit — 다시 시작한 WAL 파일을 이 크기로 자른다(≤ SOFT_BYTES 로 묶는다 · 위 머리말 ⚠)
+export const HARD_PAGES = 16_384;             // 주 연결 자동 체크포인트 — 최후 방어선(0 이면 WAL 이 끝없이 자랐다 · 3.81.0 재현). 쪽 4KB 면 약 64MB
+export const PRESSURE_WAIT_MS = 10_000;       // 상한을 넘은 WAL 을 워커가 다시 시작할 때까지 쓰기가 기다리는 최대 시간(넘으면 그냥 쓴다 — 방어선이 지킨다)
+export const PRESSURE_COOL_MS = 30_000;       // 기다림이 시한을 넘긴 파일은 이만큼 다시 기다리지 않는다(읽는 쪽이 막는 동안 쓰기마다 늦지 않게)
 export const GATE_WAIT_MS = 60_000;        // 주 스레드 쓰기가 워커 차례를 이만큼 넘게 기다리면 워커가 멈춘 것으로 본다(체크포인트 · fsync 가 이보다 길면 디스크가 죽어 간다)
 const _files = new Map();                   // file → { conns:Set<db>, state:'pending'|'on'|'off', lock:Int32Array }
 const _byDb = new WeakMap();                // 주 연결 → 위 항목(쓰기 차례 찾기)
 let _w = null; let _dead = null; let _lastBeat = 0; let _lastBeatWall = 0; let _errSince = 0; let _watch = null; let _stallMs = STALL_MS; let _gateWaitMs = GATE_WAIT_MS; let _opts = { tickMs: 2_000, gapMs: 10_000 };
+let _softBytes = SOFT_BYTES; let _limitBytes = LIMIT_BYTES; let _hardPages = HARD_PAGES; let _pressureWaitMs = PRESSURE_WAIT_MS; let _pressureCoolMs = PRESSURE_COOL_MS;
 let _seq = 0;                               // 'add' 순번 — 닫았다 다시 연 파일에 늦게 온 옛 답을 적용하지 않는다(반증 F4)
 const mono = () => performance.now();       // 간격 · 시한은 단조 시계로(반증 F1)
-const _stat = { checkpoints: 0, errors: 0, refused: 0, restarts: 0, restartMiss: 0, busySkips: 0, gateWaits: 0 };
+const _stat = { checkpoints: 0, errors: 0, refused: 0, restarts: 0, restartMiss: 0, busySkips: 0, gateWaits: 0, pressureWaits: 0, pressureGiveUps: 0 };
 const NOOP = () => {};
 const FREE = 0; const MAIN = 1;
 function unlock(e) { try { Atomics.store(e.lock, 0, FREE); Atomics.notify(e.lock, 0); } catch { /* */ } }
 
 const enabled = () => isMainThread && process.env.SQLITE_WAL_WORKER !== '0';
 function setAuto(db, pages) { try { db.exec(`PRAGMA wal_autocheckpoint=${pages};`); return true; } catch { return false; } }
+/** WAL 파일 크기(바이트) — 없거나 못 읽으면 0(상한 판정만 쓴다: 못 읽으면 기다리지 않는다 — 방어선이 남는다). */
+function walBytes(file) { try { return fs.statSync(`${file}-wal`).size; } catch { return 0; } }
 
 function fail(reason) {
   if (_dead) return;
@@ -80,7 +100,7 @@ function onMessage(m) {
   if (m.op === 'added') {
     const e = _files.get(m.file);
     if (!e || _dead || e.seq !== m.seq) return;   // 닫았다 다시 연 파일에 늦게 온 옛 답(반증 F4)
-    if (m.ok) { e.state = 'on'; for (const db of e.conns) setAuto(db, 0); }
+    if (m.ok) { e.state = 'on'; for (const db of e.conns) setAuto(db, _hardPages); }
     else { e.state = 'off'; _stat.refused++; for (const db of e.conns) setAuto(db, AUTO_PAGES); }
   }
 }
@@ -88,7 +108,7 @@ function onMessage(m) {
 function worker() {
   if (_w || _dead) return _w;
   try {
-    const me = new Worker(new URL('./walCheckpointerWorker.js', import.meta.url), { workerData: { ..._opts, stallMs: _stallMs } });
+    const me = new Worker(new URL('./walCheckpointerWorker.js', import.meta.url), { workerData: { ..._opts, stallMs: _stallMs, softBytes: _softBytes, limitBytes: _limitBytes } });
     _w = me;
     me.on('message', onMessage);
     // ⚠ unref 는 리스너를 붙인 **뒤에** — 'message' 리스너를 붙이면 내부 포트가 다시 ref 되어 프로세스가 끝나지 않았다(시험 파일이 시한까지 멈춤 — 재현).
@@ -123,7 +143,7 @@ export function offloadWal(db, file) {
   if (!w) return false;
   let e = _files.get(file);
   if (!e) {
-    e = { conns: new Set(), state: 'pending', lock: new Int32Array(new SharedArrayBuffer(4)), seq: ++_seq };
+    e = { file, conns: new Set(), state: 'pending', lock: new Int32Array(new SharedArrayBuffer(4)), seq: ++_seq, coolUntil: 0 };
     _files.set(file, e);
     w.postMessage({ op: 'add', file, lock: e.lock.buffer, seq: e.seq });
   }
@@ -133,7 +153,9 @@ export function offloadWal(db, file) {
   //   연 직후의 첫 저장(장비 수십 대 · WAL 수천 쪽)이 답보다 먼저 COMMIT 해 **주 스레드가** 남은 WAL 을 체크포인트(본체 쓰기 1,000여 회 + fsync)하고
   //   이어 WAL 다시 시작 fsync 까지 치렀다(110~230ms · 답은 그 멈춤이 끝난 뒤 도착). 등록을 보내는 순간부터 끈다 — 거절 · 되돌림(fail)이면 1,000쪽으로 돌린다.
   //   답이 늦어도 WAL 은 그동안만 자란다(워커가 멈추면 박동 감시가 되돌린다).
-  if (e.state !== 'off') setAuto(db, 0);
+  // v3.82(재현 — 머리말 'WAL 크기 상한'): 0 이 아니라 HARD_PAGES(최후 방어선) · journal_size_limit(다시 시작하면 파일을 상한으로 자른다).
+  try { db.exec(`PRAGMA journal_size_limit=${_limitBytes};`); } catch { /* 없어도 동작한다 — 파일이 줄지 않을 뿐 */ }
+  if (e.state !== 'off') setAuto(db, _hardPages);
   const close0 = db.close.bind(db);
   db.close = () => { release(file, db); return close0(); };
   return true;
@@ -149,6 +171,7 @@ export function offloadWal(db, file) {
 export async function walWriteTurn(db) {
   const e = db ? _byDb.get(db) : null;
   if (!e) return NOOP;
+  await walPressure(e);
   let t0 = 0;
   for (;;) {
     if (_dead || e.state === 'off' || e.closed) return NOOP;
@@ -169,6 +192,27 @@ export async function walWriteTurn(db) {
   }
 }
 
+/**
+ * 되밀기(v3.82 — 머리말 'WAL 크기 상한'): WAL 이 상한을 넘었으면 워커를 부르고(kick) 다시 시작해 줄어들 때까지 **비동기로** 기다린다.
+ *   차례(잠금 낱말)를 쥐지 않은 채 기다린다 — 워커가 그 사이 차례를 얻어 옮기고 다시 시작한다. 시한을 넘기면 그냥 쓰고 그 파일은 한동안 기다리지 않는다.
+ */
+async function walPressure(e) {
+  if (_dead || e.state !== 'on' || e.closed || walBytes(e.file) <= _softBytes) return;
+  const t0 = mono();
+  if (t0 < e.coolUntil) return;
+  _stat.pressureWaits++;
+  let kicked = -Infinity;
+  for (;;) {
+    if (_dead || e.state !== 'on' || e.closed) return;
+    const now = mono();
+    if (now - t0 > _pressureWaitMs) { e.coolUntil = now + _pressureCoolMs; _stat.pressureGiveUps++; return; }
+    if (now - kicked >= 250) { kicked = now; try { _w?.postMessage({ op: 'kick', file: e.file }); } catch { /* 워커 없음 — 박동 감시가 되돌린다 */ } }
+    // ref 된 타이머 — 기다리는 동안 짧게 사는 프로세스(시험 · 콘솔 도구)가 쓰기를 마치지 못한 채 끝나지 않게(walWriteTurn 의 ⚠ 와 같은 이유).
+    await new Promise((r) => setTimeout(r, 25));
+    if (walBytes(e.file) <= _softBytes) return;
+  }
+}
+
 /** 진단 — 화면 · 시험용(경로는 싣지 않는다). */
 export function walOffloadStatus() {
   let on = 0; let pending = 0; let off = 0;
@@ -186,6 +230,11 @@ export async function _resetWalCheckpointerForTest(opts = {}) {
   _opts = { tickMs: opts.tickMs ?? 2_000, gapMs: opts.gapMs ?? 10_000 };
   _stallMs = opts.stallMs ?? STALL_MS;
   _gateWaitMs = opts.gateWaitMs ?? GATE_WAIT_MS;
+  _softBytes = opts.softBytes ?? SOFT_BYTES;
+  _limitBytes = Math.min(opts.limitBytes ?? LIMIT_BYTES, _softBytes);   // 자르는 크기 ≤ 상한(머리말 ⚠)
+  _hardPages = opts.hardPages ?? HARD_PAGES;
+  _pressureWaitMs = opts.pressureWaitMs ?? PRESSURE_WAIT_MS;
+  _pressureCoolMs = opts.pressureCoolMs ?? PRESSURE_COOL_MS;
   if (w) await w.terminate().catch(() => {});
 }
 /** 시험 전용 — 워커가 죽은 것처럼(되돌림 경로). */

@@ -10,6 +10,9 @@
  *   같은 차례 안에서 값이 그대로인 `PRAGMA user_version` 을 써 그 fsync 를 여기서 치른다(내용 변화 없음 · 프레임 하나). 차례(잠금 낱말)를 주 스레드가 쥐고 있으면
  *   그 파일은 이번 틱을 건너뛴다 — 주 스레드를 기다리게 하지 않는다. 다시 시작 쓰기가 실패하면(주 스레드가 차례 없이 쓰는 중) 그대로 둔다 — 주 연결이 예전처럼 다시 시작한다.
  *
+ * WAL 크기 상한(v3.82 — walCheckpointer.js 머리말 'WAL 크기 상한'): WAL 파일이 SOFT 를 넘으면 간격(GAP)을 무시하고 그 틱에 옮기고, 주 스레드의 'kick' 이 오면
+ *   바로 한 틱 돈다. 이 연결에도 `journal_size_limit=LIMIT`(≤ SOFT) — 다시 시작한 첫 커밋(user_version 쓰기)이 파일을 그 크기로 자른다(처음 판은 커진 WAL 이 그대로 남았다).
+ *
  * openSqlite 를 쓰지 않는다(audit2613f 예외): 주 스레드가 openSqlite 로 이미 연 WAL 파일에 붙는 체크포인트 전용 연결이다 — 권한 · 저널 모드는
  *   주 연결이 정했고, busy_timeout 은 0 이어야 한다(openSqlite 는 기다린다). 워커 스레드가 아닐 때(import 만 했을 때)는 아무것도 하지 않는다
  *   (공용 유틸 전수 import 시험 · 실수로 주 스레드에서 불러도 타이머를 띄우지 않게).
@@ -22,11 +25,15 @@ import { fileMissing } from './fileMissing.js';
 const TICK_MS = Math.max(50, Number(workerData?.tickMs) || 2_000);
 const GAP_MS = Math.max(0, Number(workerData?.gapMs ?? 10_000));
 const STALL_MS = Math.max(100, Number(workerData?.stallMs) || 5 * 60_000);
+const SOFT = Math.max(4096, Math.floor(Number(workerData?.softBytes) || 32 * 1024 * 1024));   // WAL 크기 상한(바이트) — 주 스레드와 같은 값(workerData)
+const LIMIT = Math.min(SOFT, Math.max(0, Math.floor(Number(workerData?.limitBytes ?? 4 * 1024 * 1024))));   // journal_size_limit — 상한보다 크면 다시 시작해도 상한 넘음이 풀리지 않는다
 const mono = () => performance.now();   // ⚠ 간격은 단조 시계로 — 벽시계가 뒤로 가면 Date.now 차가 음수라 그만큼 체크포인트를 건너뛰었다(반증 F1 재현)
 const conns = new Map();   // file → { db, lastMtime, lastAt, dirtySince, lock:Int32Array|null, ck, uv }
 const FREE = 0; const WORKER = 2;
+let kickPending = false;
 
-function mtimeOf(file) { try { return fs.statSync(`${file}-wal`).mtimeMs; } catch { return null; } }
+function statOf(file) { try { return fs.statSync(`${file}-wal`); } catch { return null; } }
+function mtimeOf(file) { return statOf(file)?.mtimeMs ?? null; }
 
 function onMessage(m) {
   if (!m || typeof m.file !== 'string') return;
@@ -38,11 +45,15 @@ function onMessage(m) {
       const db = new DatabaseSync(m.file);
       // S-5(v2.503 — DB 파일 0600): 위 확인과 열기 사이에 지워져 새로 만들어졌어도 권한이 열리지 않게(늘 0600 으로 맞춘다 — 주 스레드 openSqlite 가 맞추는 값과 같다).
       try { fs.chmodSync(m.file, 0o600); } catch { /* best effort */ }
-      db.exec('PRAGMA busy_timeout=0; PRAGMA synchronous=NORMAL;');
+      db.exec(`PRAGMA busy_timeout=0; PRAGMA synchronous=NORMAL; PRAGMA journal_size_limit=${LIMIT};`);
       const lock = m.lock instanceof SharedArrayBuffer ? new Int32Array(m.lock) : null;
       conns.set(m.file, { db, lastMtime: null, lastAt: -Infinity, dirtySince: 0, lock, ck: db.prepare('PRAGMA wal_checkpoint(PASSIVE)'), uv: db.prepare('PRAGMA user_version') });
       parentPort.postMessage({ op: 'added', file: m.file, ok: true, seq: m.seq });
     } catch (e) { parentPort.postMessage({ op: 'added', file: m.file, ok: false, reason: String(e?.message || e).slice(0, 160), seq: m.seq }); }
+    return;
+  }
+  if (m.op === 'kick') {   // 주 스레드 되밀기 — WAL 이 상한을 넘었다. 여러 번 와도 한 번만(다음 차례에 한 틱)
+    if (!kickPending && conns.has(m.file)) { kickPending = true; setImmediate(() => { kickPending = false; tick(); }); }
     return;
   }
   if (m.op === 'remove') {
@@ -70,11 +81,12 @@ function tick() {
   const now = mono();
   let done = 0; let errors = 0; let restarts = 0; let restartMiss = 0; let busySkips = 0; let stuck = 0;
   for (const [file, c] of conns) {
-    const mt = mtimeOf(file);
-    if (mt == null || mt === c.lastMtime) { c.dirtySince = 0; continue; }   // WAL 이 없거나 지난 체크포인트 뒤 바뀌지 않았다
+    const st = statOf(file); const mt = st ? st.mtimeMs : null;
+    const big = !!st && st.size > SOFT;                      // 상한을 넘은 WAL — 바뀌지 않았어도(다 옮겼는데 다시 시작을 못 함) 다시 본다 · 간격을 기다리지 않는다
+    if (mt == null || (mt === c.lastMtime && !big)) { c.dirtySince = 0; continue; }   // WAL 이 없거나 지난 체크포인트 뒤 바뀌지 않았다
     if (!c.dirtySince) c.dirtySince = now;
     if (now - c.dirtySince > STALL_MS) stuck++;              // 바뀐 WAL 을 STALL_MS 넘게 다 옮기지 못했다 — 주 스레드가 되돌린다(반증 F3 · 파일별)
-    if (now - c.lastAt < GAP_MS) continue;                   // 너무 잦은 fsync 를 피한다(쓰기 몰림은 다음 틱에 한 번에)
+    if (!big && now - c.lastAt < GAP_MS) continue;           // 너무 잦은 fsync 를 피한다(쓰기 몰림은 다음 틱에 한 번에) — 단 상한을 넘었으면 기다리지 않는다(v3.82)
     // 차례 — 주 스레드가 쓰는 중이면 이 파일은 다음 틱에(기다리지 않는다). 체크포인트부터 다시 시작까지 한 차례다(사이에 주 연결이 쓰면 그쪽이 다시 시작한다).
     if (c.lock && Atomics.compareExchange(c.lock, 0, FREE, WORKER) !== FREE) { busySkips++; continue; }
     try {

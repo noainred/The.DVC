@@ -297,7 +297,7 @@ test('⑧ 반증 F3 파일별 멈춤 신호 · F4 늦게 온 옛 등록 답', as
   assert.ok(await until(() => W.walOffloadStatus().files.on === 1));
   W._onMessageForTest({ op: 'added', file: f4, ok: false, seq: -1 });
   assert.equal(W.walOffloadStatus().refused, 0, '옛(틀린) 순번의 거절은 무시');
-  assert.equal(auto(b), 0);
+  assert.equal(auto(b), W.HARD_PAGES);
   // 지금 순번은 모른다 — 순번을 1..20 으로 차례로 넣어 맞는 하나만 먹히는지 본다
   for (let s = 1; s <= 20 && W.walOffloadStatus().refused === 0; s++) W._onMessageForTest({ op: 'added', file: f4, ok: false, seq: s });
   assert.equal(W.walOffloadStatus().refused, 1, '맞는 순번 하나만');
