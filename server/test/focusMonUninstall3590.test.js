@@ -633,7 +633,9 @@ test('⑦-3 반증 3차 uninstall3-3 — 행 응답의 unTarget = 접수가 겨�
   SET._resetForTest(); SET.saveInstallDir(R3B, { by: 'own' });
   const DID = 'fm-d0000000';
   const R3C = '/opt/dvc/third';   // 통합 반증 6차: 남김 표지 곳 하나 — 행에 정리 대상(cleanDirs) · 표지 곳(keptDirs)을 싣는다
-  r3WriteState({ [DID]: { at: 50, state: 'notinstalled', dir: null, places: [{ dir: R3A, at: 40, how: 'seen', from: 'install' }, { dir: R3C, at: 30, how: 'files', kept: true }], lastInstall: r3li(40) } });
+  r3WriteState({ [DID]: { at: 50, state: 'notinstalled', dir: null, places: [{ dir: R3A, at: 40, how: 'seen', from: 'install' }, { dir: R3C, at: 30, how: 'files', kept: true }], lastInstall: r3li(40) },
+    // 10차 new10-2: 표지 곳만 있는 준비된 서버 — 화면을 여는 옛 위치는 비고(old) 정리할 곳만 있다(dirs) · 둘을 바꿔 실으면 '모두 고르기' 가 동작 중인 서버를 매번 다시 고른다(5차 new-1 고리)
+    'fm-d0000001': { at: 50, state: 'ready', dir: R3B, dirBy: 'ready', places: [{ dir: R3B, at: 50, how: 'seen', from: 'install' }, { dir: R3C, at: 30, how: 'files', kept: true }] } });
   const express = (await import('express')).default;
   const { api } = await import('../src/routes/api.js');
   const svc = await import('../src/focusmon/service.js');
@@ -652,6 +654,10 @@ test('⑦-3 반증 3차 uninstall3-3 — 행 응답의 unTarget = 접수가 겨�
     assert.deepEqual(row.cleanDirs, [R3A], '7차 new7-1: 다시 설치가 실제로 정리할 곳(접수와 같은 함수 places.cleanDirsOf) — 표지 없는 옛 위치가 있으면 표지 곳을 섞지 않는다(6차는 [A, C])');
     assert.deepEqual(row.keptDirs, [{ dir: R3C, kept: true }], '6차: 표지 곳(화면의 다시 보기 · 위치 글)');
     assert.deepEqual(row.keptWait, [{ dir: R3C, why: 'old-first' }], '9차 new9-2: 기다리는 표지 곳과 까닭 — 정리 대상과 같은 계획(화면은 이 값만 말한다)');
+    const kr = g.rows.find((x) => x.id === 'fm-d0000001');
+    assert.deepEqual([kr.oldDirs, kr.cleanDirs, kr.keptWait], [[], [R3C], []], '10차 new10-2: 화면을 여는 옛 위치(old)와 정리할 곳(dirs)을 따로 싣는다');
+    const ks = W.installRowState(kr, { state: 'ok', acct: 'ops' }, R3B);
+    assert.deepEqual([ks.can, ks.recheck, ks.act], [false, true, '남김 곳 다시 보기(다시 설치)'], '모두 고르기(can)에 들지 않는다');
     const txt = W.uninstallTargetText(row.unTarget, g.install.settings.dir, 1e12);
     assert.equal(txt.ok, true); assert.ok(txt.text.startsWith(`마지막으로 본 곳: ${R3A}(지금 설정 ${R3B} 와 다름)`), txt.text);
     const p = await fetch(`${url}/api/tools/focus-mon/audit/uninstall`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: [DID] }) }).then((x) => x.json());
@@ -1508,13 +1514,13 @@ test('⑨-2f 통합 반증 6차 — 남김 표지의 두 역할을 가름(정리
   const x2 = rowP(lk, R3B, { state: 'version' });
   assert.ok(!W.movesText(x2).includes('이번에 다시 보지 않습니다'), W.movesText(x2));
   const x2t = W.installAtText(W.installRowState(x2, okc, R3B)).title;
-  assert.ok(x2t.includes('다음 다시 설치가 다시 보고') && !x2t.includes('다음 차례') && !x2t.includes('다시 보지 않습니다'), x2t);
+  assert.ok(x2t.includes('다음 다시 설치가 다시 보고') && !x2t.includes('뒤 차례') && !x2t.includes('다시 보지 않습니다'), x2t);
   const x4r = rowP(x4, R3A);
   assert.ok(W.movesText(x4r).endsWith('남김 표지 곳 /opt/dvc/third 는 이번에 다시 보지 않습니다(표지 없는 옛 위치를 먼저 정리)'), W.movesText(x4r));
-  assert.ok(W.installAtText(W.installRowState(x4r, okc, R3A)).title.includes(`나머지는 다음 차례(${W.KEPT_WAIT_TEXT['old-first']})`), '수정 전(8차): 가장 오래 다시 보지 않은 곳부터 — 서버 까닭과 달랐다');
+  assert.ok(W.installAtText(W.installRowState(x4r, okc, R3A)).title.includes(`나머지는 뒤 차례(${W.KEPT_WAIT_TEXT['old-first']})`), '수정 전(8차): 가장 오래 다시 보지 않은 곳부터 — 서버 까닭과 달랐다');
   const capr = rowP(cap, R3B);
   assert.ok(W.movesText(capr).endsWith(`남김 표지 곳 /opt/dvc/e5 는 이번에 다시 보지 않습니다(${W.KEPT_WAIT_TEXT.cap})`), W.movesText(capr));
-  assert.ok(W.installAtText(W.installRowState(capr, okc, R3B)).title.includes(`나머지는 다음 차례(${W.KEPT_WAIT_TEXT.cap})`));
+  assert.ok(W.installAtText(W.installRowState(capr, okc, R3B)).title.includes(`나머지는 뒤 차례(${W.KEPT_WAIT_TEXT.cap})`));
   const ofr = rowP(live, R3B);
   assert.ok(W.movesText(ofr).endsWith(`남김 표지 곳 /opt/dvc/third 는 이번에 다시 보지 않습니다(${W.KEPT_WAIT_TEXT['old-first']})`), W.movesText(ofr));
   // 9차 new9-1: keptAt 은 안전한 정수만 — 넘는 값(손으로 고친 상태)은 읽지 않고, 새 값이 넘으면 표지 곳의 차례를 다시 매긴다(수정 전: 2^53 위에서 +1 이 같은 값 → 회전이 멈춤)
@@ -1537,6 +1543,20 @@ test('⑨-2f 통합 반증 6차 — 남김 표지의 두 역할을 가름(정리
   assert.equal(PL.placesOf(PL.markKept({ places: [{ dir: R3A, how: 'files', at: 1, kept: true, keptAt: 50 }] }, R3A, NaN)).find((x) => x.dir === R3A).keptAt, 50, '시각이 없으면 차례를 바꾸지 않는다');
   const ro = PL.markKept({ places: [{ dir: R3A, how: 'files', at: 1, kept: true, keptAt: Number.MAX_SAFE_INTEGER }, { dir: R3C, how: 'files', at: 1, kept: true, keptAt: 5 }, { dir: R3D, how: 'files', at: 1, kept: true, keptAt: 7 }] }, R3D, 70);
   assert.deepEqual(PL.placesOf(ro).map((x) => [x.dir, x.keptAt]), [[R3A, 2], [R3C, 1], [R3D, 3]], '이미 표지 곳인 곳을 다시 달 때도 다른 곳 1 … k · 이 곳 k + 1(빈 차례 없음 — 변이 N5)');
+  const rx = PL.markKept({ places: [{ dir: '/opt/dvc/e5', how: 'cut', at: 1 }, { dir: R3A, how: 'files', at: 1, kept: true, keptAt: Number.MAX_SAFE_INTEGER }, { dir: R3C, how: 'files', at: 1, kept: true, keptAt: 5 }] }, R3D, 70);
+  assert.deepEqual(PL.placesOf(rx).map((x) => [x.dir, x.keptAt ?? null]), [[R3D, 3], ['/opt/dvc/e5', null], [R3A, 2], [R3C, 1]], '표지 없는 줄은 차례를 차지하지 않는다(10차 변이 P12)');
+  // 10차 new10-1(서버 계획 → 위치 글): 표지 없는 옛 위치가 상한보다 많으면 한 번의 다시 설치로 다 정리하지 못한다 — 몇 번째가 볼지 단정하지 않는다(수정 전: '그 뒤의 다시 설치가 다시 봅니다')
+  const y3 = { dir: '/opt/dvc/x0', state: 'version', places: [{ dir: '/opt/dvc/x0', how: 'seen', from: 'ready', at: 90 }, ...['/opt/dvc/d1', '/opt/dvc/d2', '/opt/dvc/d3'].map((d, i) => ({ dir: d, how: 'cut', at: 80 - i })), { dir: R3C, how: 'files', at: 50, kept: true, keptAt: 5 }] };
+  assert.deepEqual(PL.cleanPlanOf(y3, R3B), { old: ['/opt/dvc/x0', '/opt/dvc/d1', '/opt/dvc/d2'], dirs: ['/opt/dvc/x0', '/opt/dvc/d1', '/opt/dvc/d2'], wait: [{ dir: R3C, why: 'old-first' }] });
+  const y3t = W.installAtText(W.installRowState(rowP(y3, R3B, { state: 'version' }), okc, R3B)).title;
+  assert.ok(y3t.includes('다시 보지 않습니다(표지 없는 옛 위치를 먼저 정리) — 표지 없는 옛 위치를 다 정리한 뒤의 다시 설치가 다시 봅니다') && !y3t.includes('그 뒤의 다시 설치'), y3t);
+  // 10차 suspect10-1: 6줄 상한은 표지 곳의 근거를 'files' 아래로 보지 않는다 — 근거가 약한 표지 곳(maybe + cut)이 밀려나 남긴 파일을 잊었다
+  const full = () => ({ places: [{ dir: R3B, how: 'seen', from: 'install', at: 90 }, { dir: R3C, how: 'cut', at: 80, kept: 'maybe', keptAt: 5 }, { dir: '/opt/dvc/e5', how: 'dir', at: 70 },
+    { dir: '/opt/dvc/f6', how: 'dir', at: 60 }, { dir: R3A, how: 'files', at: 50, kept: true, keptAt: 6 }, { dir: '/opt/dvc/h8', how: 'dir', at: 40 }] });
+  assert.deepEqual(PL.placesOf(PL.notePlace(full(), { dir: '/opt/dvc/i9', how: 'cut', at: 100 })).map((x) => x.dir), [R3B, R3C, '/opt/dvc/e5', '/opt/dvc/f6', R3A, '/opt/dvc/h8'], '수정 전: 표지 곳 C 가 빠졌다(이제 가장 약한 줄은 새 의심 줄 i9 — 방금 적은 줄도 후보 · 4차 N2)');
+  assert.deepEqual(PL.placesOf(PL.markKept(full(), '/opt/dvc/j0', 100)).map((x) => [x.dir, x.kept ?? null]), [['/opt/dvc/j0', true], [R3B, null], [R3C, 'maybe'], ['/opt/dvc/e5', null], ['/opt/dvc/f6', null], [R3A, true]], '수정 전: C 가 빠졌다 · 이제 가장 약한 근거(dir) 가운데 가장 오래된 h8');
+  const allKept = { places: [R3A, R3B, R3C, R3D, '/opt/dvc/e5', '/opt/dvc/f6'].map((d, i) => ({ dir: d, how: i < 2 ? 'cut' : 'files', at: 90 - i, kept: true, keptAt: i + 1 })) };
+  assert.deepEqual(PL.placesOf(PL.notePlace(allKept, { dir: '/opt/dvc/g7', how: 'files', at: 100 })).map((x) => x.dir), ['/opt/dvc/g7', R3A, R3B, R3C, R3D, '/opt/dvc/e5'], '표지를 죽지 않게 하지는 않는다 — 모두 files 힘이면 가장 오래된 f6(새 files 의심 줄 g7 은 포탈 sudoers 가 가리킬 수 있는 곳)');
   assert.deepEqual(PL.keptDirsOf(rec), [{ dir: R3A, kept: true }, { dir: R3D, kept: 'maybe' }]);
   assert.deepEqual(PL.keptDirsOf(null), []);
   // new6-6(변이 P8 · P9 — 살아남음): 겨눔 순서를 고정

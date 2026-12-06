@@ -36,7 +36,8 @@
  *     확인된 줄은 지우지 않는다 — 손으로 파일만 지운 곳에 포탈 sudoers 가 남을 수 있다 ·
  *     제거 작업의 준비 줄은 여기서 보지 않는다 — 제거 갈래가 rmfail 까지 보고 정한다)
  * 상한 PLACES_MAX — 넘으면 의심 줄 가운데 가장 약한 근거(lost < cut < dir < files), 같으면 가장 오래된 줄을 버린다(방금 적은 줄도 후보 —
- *   통합 반증 4차 N2: 예전엔 새 줄을 빼고 골라 확인된 줄이 밀려났다). 의심 줄이 없으면 가장 오래된 확인된 줄. 실제로는 한 서버에 한두 곳.
+ *   통합 반증 4차 N2: 예전엔 새 줄을 빼고 골라 확인된 줄이 밀려났다). 의심 줄이 없으면 가장 오래된 확인된 줄. 표지 곳은 근거를 'files' 아래로
+ *   보지 않는다(10차 suspect10-1 — 남긴 파일을 아는 곳이 약한 근거로 먼저 밀려나지 않게). 실제로는 한 서버에 한두 곳.
  * 준비 확인 후보(dirCandidates)에는 의심 줄을 넣지 않는다 — 후보 3칸(옛 엣지 상한)에서 기본 경로가 밀려났다(통합 반증 3차 new 3). 의심 줄 · 표지 곳은 제거 · 다시 설치의 옛 위치 정리가 본다.
  */
 import { dirIssue } from './bundle.js';
@@ -88,15 +89,18 @@ export function notePlace(rec, { dir, how, at, from = null, runId = null }) {
   if (keepKept) { row.kept = old.kept; if (old.keptAt) row.keptAt = old.keptAt; }
   const next = [row, ...cur.filter((x) => x.dir !== dir)];
   while (next.length > PLACES_MAX) {
-    // 의심 줄 가운데 가장 약한 근거 · 같으면 가장 오래된 줄(뒤에서부터 보고 더 약할 때만 바꾼다 — 방금 적은 줄도 후보) → 의심 줄이 없으면 가장 오래된 확인된 줄
+    // 의심 줄 가운데 가장 약한 근거 · 같으면 가장 오래된 줄(뒤에서부터 보고 더 약할 때만 바꾼다 — 방금 적은 줄도 후보) → 의심 줄이 없으면 가장 오래된 확인된 줄.
+    //   표지 곳은 근거를 'files' 아래로 보지 않는다(10차 suspect10-1 — maybe 표지는 근거를 올리지 않아 cut · lost 표지 곳이 먼저 밀려나 남긴 파일을 잊었다 · true 는 markKept 가 이미 'files')
     let i = -1;
-    for (let k = next.length - 1; k >= 0; k--) if (next[k].how !== 'seen' && (i < 0 || RANK[next[k].how] < RANK[next[i].how])) i = k;
+    for (let k = next.length - 1; k >= 0; k--) if (next[k].how !== 'seen' && (i < 0 || holdRank(next[k]) < holdRank(next[i]))) i = k;
     next.splice(i >= 0 ? i : next.length - 1, 1);
   }
   rec.places = next;
   return rec;
 }
 
+/** 상한에서 남길 힘 — 근거 순서(RANK) · 표지 곳은 'files' 이상(그곳에 남긴 파일이 있다 — 10차 suspect10-1). */
+const holdRank = (x) => (x.kept ? Math.max(RANK[x.how], RANK.files) : RANK[x.how]);
 const unkept = (x) => { const y = { ...x }; delete y.kept; delete y.keptAt; return y; };
 
 /**
@@ -235,7 +239,7 @@ export const KEPT_WAIT = Object.freeze(['old-first', 'cap']);
  *         7차 new7-1: 표지 없는 곳과 한 작업에 섞지 않는다 — 옛 노드 · 어긋난 결과(어디에 남겼는지 모름)가 표지 곳의 남김을 깨끗한 곳에까지 'maybe' 로 퍼뜨렸다.
  *         9차 new9-2: 섞음은 표지 없는 곳만 센다 — 8차는 떠나는 표지 곳 하나로도 섞음이라 보고 다른 표지 곳을 한 차례 밀었다.
  *         옛 위치 정리는 포탈 판과 같은 파일만 지우므로 다시 돌려도 안전하다 — 손으로 정리했으면 '남긴 것 없음' 으로 잊고, 아니면 다시 표지.
- *  wait = 이번에 닿지 않는 표지 곳 [{dir, why}](행 keptWait — 화면의 '이번에 다시 보지 않음 · 다음 차례' 글은 이 값만): why 'old-first' · 'cap'(KEPT_WAIT).
+ *  wait = 이번에 닿지 않는 표지 곳 [{dir, why}](행 keptWait — 화면의 '이번에 다시 보지 않음 · 뒤 차례' 글은 이 값만): why 'old-first' · 'cap'(KEPT_WAIT).
  *         설치 디렉터리(dir)인 표지 곳은 어디에도 넣지 않는다 — 설치가 그곳에 놓으며 표지를 푼다.
  *  dir 가 null(설정을 못 읽음)이면 모두 빈 목록 — 설치하지 않는다.
  * @returns {{old:string[], dirs:string[], wait:{dir:string, why:'old-first'|'cap'}[]}}

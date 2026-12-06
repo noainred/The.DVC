@@ -202,10 +202,16 @@ export function installRowState(r, cred, dir) {
 function keptOfRow(r) {
   return (Array.isArray(r?.keptDirs) ? r.keptDirs : []).filter((k) => k && typeof k.dir === 'string' && (k.kept === true || k.kept === 'maybe')).slice(0, 6);
 }
-/** 행의 기다리는 표지 곳(서버 places.cleanPlanOf 의 wait — {dir, why} · 모르는 까닭은 버린다). 칸이 없으면(옛 응답) null — '이번에 다시 보지 않음' 을 단정하지 않는다. */
+/**
+ * 행의 기다리는 표지 곳(서버 places.cleanPlanOf 의 wait — {dir, why}). 칸이 없으면(옛 응답) null — '이번에 다시 보지 않음' 을 단정하지 않는다.
+ *  두 글(확인 창 movesText · 위치 글 installAtText)이 이 한 번의 거르기를 쓴다(10차 suspect10-2 — 둘이 다르게 걸러 같은 행에서 다른 말을 했다):
+ *  모르는 까닭 · 표지 곳 목록(keptDirs) 밖 · 이번 정리 대상(cleanDirs) 안 · 설치된 곳(ready.dir)은 뺀다(서버 계획은 늘 그렇게 싣는다 — 어긋난 값에 거짓을 말하지 않게).
+ */
 function keptWaitOfRow(r) {
   if (!Array.isArray(r?.keptWait)) return null;
-  return r.keptWait.filter((w) => w && typeof w.dir === 'string' && Object.hasOwn(KEPT_WAIT_TEXT, w.why)).slice(0, 6);
+  const kept = keptOfRow(r).map((k) => k.dir);
+  const cl = Array.isArray(r?.cleanDirs) ? r.cleanDirs : [];
+  return r.keptWait.filter((w) => w && typeof w.dir === 'string' && Object.hasOwn(KEPT_WAIT_TEXT, w.why) && kept.includes(w.dir) && !cl.includes(w.dir) && w.dir !== r?.ready?.dir).slice(0, 6);
 }
 /** 기다리는 까닭 글 — 같은 까닭끼리 한 번씩(서버는 한 계획에 한 까닭을 싣는다). */
 const waitWhyText = (ws) => [...new Set(ws.map((w) => w.why))].map((w) => KEPT_WAIT_TEXT[w]).join(' · ');
@@ -221,7 +227,7 @@ export function movesText(r) {
   const ds = Array.isArray(src) ? src.filter((d) => typeof d === 'string') : [];
   const kept = new Map(keptOfRow(r).map((k) => [k.dir, k.kept]));
   const again = ds.some((d) => kept.has(d)) ? ' — 남김 표지 곳은 다시 보고, 남긴 것이 없으면 표지를 지웁니다(남겼으면 다시 표지)' : '';
-  const wait = ds.length ? (keptWaitOfRow(r) || []).filter((w) => !ds.includes(w.dir)) : [];
+  const wait = ds.length ? keptWaitOfRow(r) || [] : [];
   const later = wait.length ? ` — 남김 표지 곳 ${wait.map((w) => dirLabel(w.dir)).join(' · ')} 는 이번에 다시 보지 않습니다(${waitWhyText(wait)})` : '';
   const label = (d) => (kept.get(d) === true ? `${dirLabel(d)}(남김 표지)` : kept.get(d) === 'maybe' ? `${dirLabel(d)}(남겼을 수 있음)` : dirLabel(d));
   return ds.length ? `옛 위치 ${ds.map(label).join(' · ')} 의 파일은 포탈 판본과 같을 때만 지웁니다${again}${later}` : '옛 파일은 포탈 판본과 같을 때만 지웁니다';
@@ -239,15 +245,17 @@ export function installAtText(s) {
   const here = s.atKept === true || s.atKept === 'maybe' ? `이 위치에는 옛 위치 정리 때 포탈 판과 다른 파일을 ${s.atKept === true ? '남겼습니다' : '남겼을 수 있습니다'} — 포탈은 포탈 판 그대로인 것만 지우니 나머지는 손으로 정리` : '';
   const rest = ks.filter((k) => k.dir !== s.at);
   // 7차 new7-2: '다시 봄' 은 이번 다시 설치가 닿는 표지 곳(reach)만 — 나머지는 다음 차례로 말한다(reach null = 옛 응답: 예전 글)
-  //   9차 new9-2: 다음 차례인 곳과 까닭은 서버 keptWait(s.wait) 그대로 — 화면이 까닭을 짐작하지 않는다
+  //   9차 new9-2: 다음 차례인 곳과 까닭은 서버 keptWait(s.wait — installRowState 가 한 번 거름) 그대로 — 화면이 까닭을 짐작하지 않는다.
+  //   10차 new10-1: 몇 번째 다시 설치가 볼지는 단정하지 않는다(표지 없는 옛 위치가 상한보다 많으면 한 번으로 다 정리하지 못한다)
   const reach = Array.isArray(s.reach) ? s.reach : null;
   const near = reach ? rest.filter((k) => reach.includes(k.dir)) : rest;
-  const ws = Array.isArray(s.wait) ? s.wait.filter((w) => rest.some((k) => k.dir === w.dir)) : [];
+  const ws = Array.isArray(s.wait) ? s.wait : [];
   const why = waitWhyText(ws);
-  const turn = ws.length && near.length ? ` — 이번에는 ${near.map((k) => dirLabel(k.dir)).join(' · ')} · 나머지는 다음 차례(${why})` : '';
+  const turn = ws.length && near.length ? ` — 이번에는 ${near.map((k) => dirLabel(k.dir)).join(' · ')} · 나머지는 뒤 차례(${why})` : '';
+  const after = ws.every((w) => w.why === 'old-first') ? '표지 없는 옛 위치를 다 정리한 뒤의 다시 설치가' : '차례가 오면 다시 설치가';
   const how = s.recheck ? `정리한 뒤 ‘남김 곳 다시 보기’ 를 누르면 다시 보고, 남긴 것이 없으면 표지를 지웁니다${turn}`
     : s.cleans && near.length ? `다음 다시 설치가 다시 보고, 남긴 것이 없으면 표지를 지웁니다${turn}`
-      : s.cleans && ws.length ? `다음 다시 설치는 이 표지 곳들을 다시 보지 않습니다(${why}) — 그 뒤의 다시 설치가 다시 봅니다` : '';
+      : s.cleans && ws.length ? `다음 다시 설치는 이 표지 곳들을 다시 보지 않습니다(${why}) — ${after} 다시 봅니다` : '';
   const allMaybe = rest.length > 0 && rest.every((k) => k.kept === 'maybe');   // 모두 '남겼을 수 있음' 이면 단정하지 않는 머리말
   const others = rest.length ? `옛 위치 정리 때 포탈 판과 다른 파일을 ${allMaybe ? `남겼을 수 있는 곳: ${rest.map((k) => dirLabel(k.dir)).join(' · ')} — 남겼으면 손으로 정리` : `남긴 곳: ${rest.map(keptLabel).join(' · ')} — 손으로 정리`}${how ? ` · ${how}` : ''}` : '';
   const extra = [here, others].filter(Boolean);
