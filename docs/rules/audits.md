@@ -5969,7 +5969,8 @@ B 18건(높음 1 — 엣지 포탈에서 이벤트 구독 창에 닿을 수 없�
   반증 1회차 must 1(시드하지 않은 Veeam B&R 등록부의 형제 경로) · 2회차 must 1(provision/saved — 사람 관리자의 IP 계획 · 작성자 · 형제 bareos-backup 목록) · 3회차 must 2(vc-ranges/suggest kind=idrac · 게스트 파티션 메일 from) ·
   4회차 must 1(같은 메일 실패 기록의 SMTP 서버 주소 → 메일 원문 전수 `demoMailTextView`) · 5회차 must 3(병합이 넣은 판정 사본 · 스토리지 /areas 데모 가드 누락 · main 새 cvp flow settings) ·
   화면 관찰 3건(Chromium — Bareos 데모 Director 만 · EM 고정 문구 · 리소스 적정성 뺀 엣지) → 그 반증 must 1(**메인 통합 커밋 16b29974 의 회귀** — 순수 데모 모드에서 데모 EM 세션 상세까지 403 + 거짓 사유) ·
-  6회차 must 2(SAN 플로우 작업 추적의 SSH 계정 · 법인 note — operator 도 도구 다섯 곳에서 note 를 받았다). 각 must 는 고친 뒤 다시 반증했다.
+  6회차 must 2(SAN 플로우 작업 추적의 SSH 계정 · 법인 note — operator 도 도구 다섯 곳에서 note 를 받았다) · 화면 반증 후속(fix2 — must 1 회귀를 핸들러 안 가드로 · Bareos 설정 안내 중립 문구 · operator 에게 가던 포탈 계정 이름 · 변이 34/34).
+  각 must 는 고친 뒤 다시 반증했다.
   **구조 한계**: 6회차 측정에서 하네스가 아무것도 검사하지 않는 GET 96개 묶음(시드 · id 없음 — 데모 · 관리자 둘 다 404/409/503). 회차마다 기존 유출이 둘씩 나온 것은 '빠진 경로를 하나씩 막는' 방식의 한계로 본다 —
   adminOnly GET 데모 기본 거절 + 검토 허용 목록 전환을 사용자에게 권고(결정 대기 · 이번 판은 찾은 유출만 막음).
 - **G8 L2 · L5**(옛 방식 엣지 목록 평문 HTTP · 중계 haproxy.cfg 임시 경로 — a9a44cf2): 설계 반증 must 1(평문 엣지만 있는 현장에서 화면이 '할 일 없음' 을 초록으로 — 결과에 reason · 웹 경고) → 반증 1회차 must 0(should 2 · nit 5).

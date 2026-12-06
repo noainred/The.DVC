@@ -48,7 +48,12 @@
     기록 판정 `bareosRecordShown(view)` · 뺀 수 `demoMaskedFields` → `demoMasked.{directors, groups, corps, runs}`. 목록 · 그룹 트리 · 진행 현황 · 재해 복구 점검/회차 · 복원 검증 · 등록 후보 GET 이 이 하나를 탄다.
     id 모양(`dir_demo_`)으로 가르지 말 것. Director 실시간 GET 은 403 그대로(`readDirector({ demoOnly })` 접속 전) — 설정 판본을 바꿔 404/409 로 만들지 말 것.
   · **Veeam EM 비관리자 판본 = 고정 문구**(`veeam/em/view.js emStatusForViewer` · `EM_FAIL_TEXT` 하나): 오류 · 항목 사유 · 인증 정지 사유는 고정 문구, 노트는 EM 주소를 지운다.
-    이 라우트는 adminOnly 가 아니라 데모 = operator 판본이고 operator 도 주소가 든 원문을 받았다(그래서 operator 문구도 바뀐다 — 관리자는 원문). 세션 상세(실시간 EM)는 사람 EM 이면 데모 403(등록부를 읽기 전 · 접속 0).
+    이 라우트는 adminOnly 가 아니라 데모 = operator 판본이고 operator 도 주소가 든 원문을 받았다(그래서 operator 문구도 바뀐다 — 관리자는 원문). 세션 상세(실시간 EM)는 **경로째 거절하지 않는다** — 데모 EM 합성 분기가 먼저(데모 · operator · 관리자 모두 200 · 바깥 접속 0), 사람 EM 이면 핸들러 안 가드가 데모 403(등록부를 읽기 전 · 접속 0).
+    LIVE_GET_DENY 에 되돌려 넣지 말 것(16b29974 회귀 — 순수 데모 모드에서 데모 EM 상세까지 403) · 스윕 `audit2719b inlineDemoGuard` 는 첫 실접속 호출 **앞** 의 `isDemoGuest → 403` 만 가드로 인정한다.
+    문구는 '문장 — 사유.' 꼴 하나(웹 `backupEmText.js failWithReason` · 서버 `EM_SECTION_FAIL_TEXT` 는 앞뒤 문장과 겹치지 않는 사유 구절).
+  · **Bareos 데모 판본의 설정 안내는 중립 문구**(`bareos/demoView.js DEMO_DIRECTOR_HIDDEN_TEXT` — 웹 `bareosText.js candidateDirectorNote` 와 시험이 대조): 매핑된 vCenter 와 안 된 vCenter 의 데모 응답이 같아야 한다(등록 후보 · 재해 복구 점검 · 그룹 트리) ·
+    그룹 편집 목록은 데모 모드가 아니면 vCenter 와 상관없이 같은 403 · Director 를 모르는 옛 그룹은 데모 판본에서 뺀다(`ownerDirectorId` 는 저장된 id 만) ·
+    포탈 계정 이름(잡 · 백업 기록의 by)은 관리자 판본만(operator · 데모는 빈 칸) — 응답 캐시 열쇠에 판본(`|a`)을 넣는다(scopeKey 는 역할을 보지 않는다) · 실환경 확인의 Bareos 칸은 데모 계정에 `/health` 와 같은 합성값.
   · **로그 뷰어(L8)**: 콘솔 링버퍼(getLogs) 응답 출구 넷(`/api/admin/logs` · collectEdgeLog · logAnalysis 표본 · loganalysis/live)이 가림 함수 `edgelog/redactEntries.js redactLogEntries` 하나를 지난다 · 웹 문구 `logRedactText.js`.
   · 화면 안내는 `web/src/views/demoOmitText.js demoOmitNote` 하나(saved · jobs · directors · groups · corps · runs · hosts — 데모 표지 ∧ 양의 정수일 때만 · `data-demo-omit` 한 줄).
   · **하네스 교훈**: 응답이 '상태'(실행 중 · 매핑됨)에 따라 행을 만드는 경로는 그 상태까지 시드해야 불변식이 닿는다 — 관리자 대조 단언(관리자에게는 보인다)으로 '시드가 닿았다' 를 함께 확인한다.
