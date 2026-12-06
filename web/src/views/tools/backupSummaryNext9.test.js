@@ -80,5 +80,9 @@ describe('배선(소스)', () => {
     expect(src).not.toMatch(/\[g\?\.next, bp\?\.next\]/);
     // Chromium 12회차: Stat 칸은 한글 낱말 가운데서 꺾지 않는다(web.md ⑤ — keep-all + anywhere)
     expect(src).toMatch(/function Stat\([^)]*\) \{[\s\S]*?wordBreak: 'keep-all', overflowWrap: 'anywhere'[\s\S]*?\n\}/);
+    // Chromium 13회차: 숫자 칸(Kpi)도 — 이름 · 값 · 설명 셋 다 keep-all + anywhere · 작은 값의 nowrap 없음(400px 넘침)
+    const kpi = src.match(/function Kpi\([^)]*\) \{[\s\S]*?\n\}/)?.[0] || '';
+    expect(kpi.match(/wordBreak: 'keep-all', overflowWrap: 'anywhere'/g)?.length).toBe(3);
+    expect(kpi).not.toMatch(/whiteSpace: 'nowrap'/);
   });
 });

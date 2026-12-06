@@ -1114,6 +1114,9 @@
     - **Chromium 12회차(같은 네 상태 + 브라우저 시간대 Asia/Seoul — 오류 0 · 넘침 0 · 메인 재판독)**: 날짜 표기('내일 21:00' · KST 컨텍스트 '12/8 06:00')와 '원장 · 설정' 을 확인했다.
       판독에서 하나를 더 고쳤다(이번 수정 전부터 — 풀 사용 칸 '오/류 볼륨'): Summary `Stat` 칸 덧글이 낱말 가운데서 꺾였다(1440 '그룹 보/류 중' · 400 '스케/줄') — 웹 규칙 ⑤ 위반 →
       값 칸에 `word-break: keep-all`(+ `overflow-wrap: anywhere`). 시험 `backupSummaryNext9` 배선.
+    - **Chromium 13회차(A · R · BR · A-seoul × 1440/400 — 오류 0 · 넘침 0 · 메인 재판독)**: Bareos 카드 덧글의 낱말 꺾임이 사라졌다. 판독에서 둘을 더 고쳤다(숫자 칸 `Kpi`):
+      ① '최근 24시간 백업' 값이 v2.837 부터 `nowrap` 이라 400px 에서 칸을 넘쳤다(정상 12px · 이 브랜치의 부분 합 표지 '*' 로 26px — 옆 칸 경계까지) → 공백에서 줄바꿈
+      ② RPO 칸 설명 '성/공한' 처럼 낱말 가운데서 꺾였다 → 이름 · 값 · 설명에 keep-all + anywhere(웹 규칙 ⑤). 시험 `backupSummaryNext9` 배선.
 
 - **root 로 넘기는 sudo 는 인자 무제한 명령을 허용하지 않는다 — root 소유 인자 검사 래퍼**(보안 잔여 11-27 M-5 — 2026-09-12 감사 M-5 · 2026-11-08 OLD-1 · 사용자 결정 '래퍼로 제한' ·
   `packaging/offline/vmware-portal-firewall-cmd` → `/usr/local/libexec/vmware-portal-firewall-cmd` · 상세 `server/src/hostaccess/CLAUDE.md` '실행 경계' · 회귀 `server/test/secResidual1127FwWrapper.test.js` 16개 · 변이 45 중 44):

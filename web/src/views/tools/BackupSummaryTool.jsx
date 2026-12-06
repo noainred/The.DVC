@@ -30,9 +30,11 @@ const CHIP = { bad: { color: '#fca5a5', background: 'rgba(239,68,68,.14)' }, war
 function Kpi({ label, value, sub, color, border, title, unit, small }) {
   return (
     <div className="card" title={title} style={{ padding: '12px 14px', minWidth: 0, border: `1px solid ${border || 'var(--border)'}` }}>
-      <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-dim)' }}>{label}</div>
-      <div style={{ fontSize: small ? 21 : 26, fontWeight: 800, marginTop: 2, color: color || 'var(--text)', fontVariantNumeric: 'tabular-nums', overflowWrap: 'anywhere', ...(small ? { whiteSpace: 'nowrap' } : {}) }}>{value}{unit}</div>
-      {sub && <div className="muted" style={{ fontSize: 11.5, marginTop: 2, overflowWrap: 'anywhere', lineHeight: 1.45 }}>{sub}</div>}
+      {/* Chromium 13회차 판독: ① 작은 값(최근 24시간 '3,312 / 215 / 0*')이 nowrap 이라 400px 에서 칸을 넘쳤다(v2.837 부터 12px · 부분 합 표지 '*' 로 26px — 옆 칸 경계)
+          → 공백에서 줄바꿈 ② 설명이 낱말 가운데서 꺾였다('성/공한') → 한글 문장 칸 규칙(web.md ⑤) keep-all + anywhere */}
+      <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-dim)', wordBreak: 'keep-all', overflowWrap: 'anywhere' }}>{label}</div>
+      <div style={{ fontSize: small ? 21 : 26, fontWeight: 800, marginTop: 2, color: color || 'var(--text)', fontVariantNumeric: 'tabular-nums', wordBreak: 'keep-all', overflowWrap: 'anywhere' }}>{value}{unit}</div>
+      {sub && <div className="muted" style={{ fontSize: 11.5, marginTop: 2, wordBreak: 'keep-all', overflowWrap: 'anywhere', lineHeight: 1.45 }}>{sub}</div>}
     </div>
   );
 }
