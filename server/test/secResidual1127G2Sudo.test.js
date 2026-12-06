@@ -11,6 +11,11 @@
  *
  * `G2_SRC`(저장소 루트)로 다른 트리(수정 전 판본 · 변이 사본)를 가리킬 수 있다 — 그 트리의 래퍼 · 라이브러리 · server/src 를 쓴다.
  * root 전용 시험(G3 · G4)은 CI 일반 계정에서 건너뛴다(사유를 skip 에 싣는다) — 순수 부분(G1 · G1b · G2)은 어디서나 돈다.
+ *
+ * 반증(2026-12-06) 반영: S-1 sudo 호출자(SUDO_USER)를 넘겨 user-admin 감사 줄의 '(sudo:<이름>)' 을 살린다(G2 · G3 · G3b 실제 감사 기록) ·
+ *   S-2 vp_as_user 의 실패 닫힘(runuser · setpriv 없음 → 126 · 명령 미실행)을 root 없이 세 사본 각각 고정(G2c — CI 에서도 돈다) ·
+ *   N-2 compgen 이 없으면 정리하지 못하므로 멈춘다(실패 닫힘) · N-3 정리 함수의 지역 변수가 같은 이름 export 를 가리지 않게 · N-1 umask 는 sudo 처럼 022 와 합친다 ·
+ *   N-4 --pty(터미널) 경로 실측(G3c — python pty.fork · root).
  */
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -103,7 +108,7 @@ test('G1 소스 스윕 — 셸 · 패키징 스크립트에 sudo 로 키를 넘�
     if (WRAPPERS.includes(path.basename(f)) && path.dirname(f) === REPO) {
       const bl = bare.split('\n');
       bl.forEach((l, i) => { if (SUDO_RE.test(l)) bad.push(`${path.relative(REPO, f)}:${i + 1} 앱 트리 래퍼가 sudo 를 부른다(따옴표 밖): ${lines[i]?.trim().slice(0, 140)}`); });
-      assert.match(code, /\n\s*vp_env_scrub\s*\n/, `${f}: 권한을 내리기 전에 root 셸 export 를 정리한다`);
+      assert.match(code, /\n\s*vp_env_scrub \|\| exit 126\s*\n/, `${f}: 권한을 내리기 전에 root 셸 export 를 정리하고, 정리하지 못하면 멈춘다(실패 닫힘)`);
       assert.match(code, /vp_as_user "\$RUN_USER" env CONFIG_DIR="\$CONFIG_DIR" /, `${f}: root 분기는 vp_as_user 로 내린다`);
     }
   }
@@ -138,19 +143,63 @@ const fnOf = (file, name) => {
 };
 const bashRun = (script, args = [], opts = {}) => spawnSync('bash', ['-c', script, '_', ...args], { encoding: 'utf8', timeout: 120_000, ...opts });
 
-test('G2 사본 — vp_as_user 는 라이브러리 · 두 래퍼가 글자 그대로 같다 · vp_env_scrub 은 두 래퍼가 같고 허용 목록(PATH · TERM · LANG · LC_* · TZ · SECRETS_KEY)만 남긴다(셸 변수는 남김 · readonly 에도 멈추지 않음)', () => {
+test('G2 사본 — vp_as_user 는 라이브러리 · 두 래퍼가 글자 그대로 같다 · vp_env_scrub 은 두 래퍼가 같고 허용 목록(PATH · TERM · LANG · LC_* · TZ · SECRETS_KEY · SUDO_USER)만 남긴다(셸 변수는 남김 · readonly 에도 멈추지 않음 · 지역 변수 이름과 겹치는 export 도 · compgen 없음은 실패 · umask 는 022 와 합침)', () => {
   const lib = fnOf(LIB, 'vp_as_user');
   assert.ok(lib, 'release-verify-lib.sh 에 vp_as_user');
   for (const w of WRAPPERS) assert.equal(fnOf(path.join(REPO, w), 'vp_as_user'), lib, `${w}: vp_as_user 사본이 라이브러리와 같다`);
   const scrub = fnOf(path.join(REPO, WRAPPERS[0]), 'vp_env_scrub');
   assert.ok(scrub, `${WRAPPERS[0]} 에 vp_env_scrub`);
   assert.equal(fnOf(path.join(REPO, WRAPPERS[1]), 'vp_env_scrub'), scrub, 'vp_env_scrub 사본이 같다');
-  const r = bashRun(`set -euo pipefail\n${scrub}\nexport ROOT_ONLY=1 SECRETS_KEY=k-123 LANG=C.UTF-8 LC_ALL=C TZ=UTC NODE_OPTIONS=--inspect AUTH_SECRET=zz\ndeclare -rx RO_X=1\nvp_env_scrub\nenv | cut -d= -f1 | sort | tr '\\n' ' '\necho "|shell:\${ROOT_ONLY}"`);
+  // 반증 N-3: 정리 함수의 지역 변수와 같은 이름(n · _d · _f)의 export 도 뗀다 · S-1: sudo 호출자(SUDO_USER)는 남긴다(감사 줄 '(sudo:<이름>)')
+  const r = bashRun(`set -euo pipefail\n${scrub}\nexport ROOT_ONLY=1 SECRETS_KEY=k-123 LANG=C.UTF-8 LC_ALL=C TZ=UTC NODE_OPTIONS=--inspect AUTH_SECRET=zz SUDO_USER=alice n=root-secret _d=x1 _f=x2\nxfn() { :; }; export -f xfn\ndeclare -rx RO_X=1\nvp_env_scrub\nenv | cut -d= -f1 | sort | tr '\\n' ' '\necho "|shell:\${ROOT_ONLY}|fn:$(declare -Fx | wc -l)"`);
   assert.equal(r.status, 0, r.stderr);
   const names = r.stdout.split('|')[0].trim().split(/\s+/);
-  for (const k of ['SECRETS_KEY', 'PATH', 'LANG', 'LC_ALL', 'TZ']) assert.ok(names.includes(k), `${k} 는 남긴다: ${names}`);
-  for (const k of ['ROOT_ONLY', 'NODE_OPTIONS', 'AUTH_SECRET', 'HOME']) assert.equal(names.includes(k), false, `${k} 는 넘기지 않는다: ${names}`);
-  assert.match(r.stdout, /\|shell:1/, '셸 변수 자체는 지우지 않는다(export 표시만 뗀다)');
+  for (const k of ['SECRETS_KEY', 'PATH', 'LANG', 'LC_ALL', 'TZ', 'SUDO_USER']) assert.ok(names.includes(k), `${k} 는 남긴다: ${names}`);
+  for (const k of ['ROOT_ONLY', 'NODE_OPTIONS', 'AUTH_SECRET', 'HOME', 'n', '_d', '_f']) assert.equal(names.includes(k), false, `${k} 는 넘기지 않는다: ${names}`);
+  assert.match(r.stdout, /\|shell:1\|/, '셸 변수 자체는 지우지 않는다(export 표시만 뗀다)');
+  assert.match(r.stdout, /\|fn:0\s*$/, '내보낸 함수도 뗀다');
+  // 반증 N-2: compgen 이 없는 bash(progcomp 없이 빌드)에서는 정리할 수 없다 — 조용히 통과하지 않고 실패로 끝낸다(래퍼는 `|| exit 126`)
+  const nc = bashRun(`${scrub}\nexport AUTH_SECRET=zz\nenable -n compgen\nvp_env_scrub; echo "rc=$?"\nenv | grep -c '^AUTH_SECRET=' || true`);
+  assert.match(nc.stdout, /rc=1\b/, `compgen 없음 → 실패: ${nc.stdout}${nc.stderr}`);
+  assert.match(nc.stderr, /compgen/, '사유를 밝힌다');
+  // 반증 N-1: sudo 는 umask 를 022 와 합쳤다(대상 계정 파일이 root 셸의 느슨한 umask 로 생기지 않게) — 같은 몫을 정리 함수가 한다(더 엄격한 umask 는 그대로)
+  for (const [u, want] of [['0000', '0022'], ['0002', '0022'], ['0077', '0077'], ['0027', '0027']]) {
+    const um = bashRun(`${scrub}\numask ${u}\nvp_env_scrub\numask`);
+    assert.equal(um.stdout.trim(), want, `umask ${u} → ${want}: ${um.stdout}${um.stderr}`);
+  }
+});
+
+test('G2c vp_as_user 실패 닫힘(반증 S-2) — runuser · setpriv 가 둘 다 없으면 126 · 명령을 실행하지 않는다 · 있으면 그 도구로만 부른다(세 사본 각각 · root 불필요 — CI 에서도 돈다)', () => {
+  const copies = [['release-verify-lib.sh', LIB], ...WRAPPERS.map((w) => [w, path.join(REPO, w)])];
+  const dir = tmpDir();
+  const none = path.join(dir, 'none'); const ru = path.join(dir, 'ru'); const sp = path.join(dir, 'sp');
+  for (const d of [none, ru, sp]) fs.mkdirSync(d);
+  const rec = path.join(dir, 'rec.txt');
+  for (const [d, name] of [[ru, 'runuser'], [sp, 'setpriv']]) {
+    fs.writeFileSync(path.join(d, name), `#!/bin/bash\nprintf '%s\\n' "${name} $*" >> "$REC"\n`); fs.chmodSync(path.join(d, name), 0o755);
+  }
+  const idBin = spawnSync('sh', ['-c', 'command -v id'], { encoding: 'utf8' }).stdout.trim();
+  assert.ok(idBin, 'id 명령');
+  fs.symlinkSync(idBin, path.join(sp, 'id'));   // setpriv 갈래는 id 로 uid · gid 를 구한다
+  const run = (fn, binDir, mark) => spawnSync('/bin/bash', ['-c', `${fn}\nmark() { : > "$MARK"; echo ran; }\nPATH="$1"\nvp_as_user root mark x 'y z'\necho "rc=$?"`, '_', binDir],
+    { encoding: 'utf8', timeout: 30_000, env: { MARK: mark, REC: rec } });
+  for (const [label, file] of copies) {
+    const fn = fnOf(file, 'vp_as_user');
+    assert.ok(fn, `${label}: vp_as_user`);
+    const mark = path.join(dir, `mark-${label}`);
+    fs.writeFileSync(rec, '');
+    const r0 = run(fn, none, mark);
+    assert.match(r0.stdout, /rc=126\b/, `${label}: 둘 다 없으면 126 — ${r0.stdout}${r0.stderr}`);
+    assert.equal(fs.existsSync(mark), false, `${label}: 둘 다 없으면 명령을 실행하지 않는다(root 로 앱 트리를 돌리지 않는다)`);
+    assert.doesNotMatch(r0.stdout, /\bran\b/, `${label}: 명령 미실행`);
+    assert.match(r0.stderr, /runuser·setpriv 가 없어/, `${label}: 사유를 밝힌다`);
+    const r1 = run(fn, ru, mark);
+    assert.match(r1.stdout, /rc=0\b/, `${label}: ${r1.stdout}${r1.stderr}`);
+    const r2 = run(fn, sp, mark);
+    assert.match(r2.stdout, /rc=0\b/, `${label}: ${r2.stdout}${r2.stderr}`);
+    assert.equal(fs.existsSync(mark), false, `${label}: 명령은 도구가 부른다(셸이 직접 돌리지 않는다)`);
+    assert.deepEqual(fs.readFileSync(rec, 'utf8').trim().split('\n'), ['runuser -u root -- mark x y z', 'setpriv --reuid=0 --regid=0 --init-groups -- mark x y z'], `${label}: 부르는 꼴`);
+  }
 });
 
 /* ── G3 · G4: 실제 래퍼 실행(root 일 때만) ─────────────────────────────────────────────────────────────────── */
@@ -176,7 +225,7 @@ function wrapperFixture(tag) {
   const body = `const fs=require('fs');const k=process.env.SECRETS_KEY||'';let leak=false,pid=process.pid,n=0;
 while(pid>1&&n++<16){let cl='';try{cl=fs.readFileSync('/proc/'+pid+'/cmdline','utf8')}catch{}if(k&&cl.includes(k))leak=true;let st='';try{st=fs.readFileSync('/proc/'+pid+'/stat','utf8')}catch{break}pid=Number(st.slice(st.lastIndexOf(')')+2).split(' ')[1]);}
 const ex=(process.argv.find(a=>a.startsWith('--exit='))||'').slice(7);
-console.log('@@'+JSON.stringify({uid:process.getuid(),has:'SECRETS_KEY' in process.env,fp:k?require('crypto').createHash('sha256').update(k).digest('hex').slice(0,12):null,leak,rootOnly:'VP_G2_ROOT_ONLY' in process.env,cfg:process.env.CONFIG_DIR||null}));
+console.log('@@'+JSON.stringify({uid:process.getuid(),has:'SECRETS_KEY' in process.env,fp:k?require('crypto').createHash('sha256').update(k).digest('hex').slice(0,12):null,leak,rootOnly:'VP_G2_ROOT_ONLY' in process.env,cfg:process.env.CONFIG_DIR||null,sudoUser:process.env.SUDO_USER||null,tty:require('tty').isatty(0),t0:(()=>{try{return fs.readlinkSync('/proc/self/fd/0')}catch{return null}})()}));
 if(ex)process.exit(Number(ex));`;
   for (const f of ['otp-enroll', 'user-admin']) fs.writeFileSync(path.join(td, `${f}.js`), body);
   spawnSync('chown', ['-R', `${NOBODY.uid}:${NOBODY.gid}`, cfg]);
@@ -184,9 +233,9 @@ if(ex)process.exit(Number(ex));`;
   fs.writeFileSync(pe, `# 포탈 환경\nPORT=8080\nexport SECRETS_KEY='${KEY_A}'\n`); fs.chownSync(pe, 0, 0); fs.chmodSync(pe, 0o640);
   return { base, prefix, app, cfg };
 }
-const fakeOut = (r) => { const l = String(r.stdout || '').split('\n').find((x) => x.startsWith('@@')); return l ? JSON.parse(l.slice(2)) : null; };
+const fakeOut = (r, keepT0 = false) => { const l = String(r.stdout || '').split(/\r?\n/).find((x) => x.startsWith('@@{')); if (!l) return null; const o = JSON.parse(l.slice(2)); if (!keepT0) delete o.t0; return o; };
 function wrapperEnv(fx, extra = {}) {
-  const env = { ...process.env, CONFIG_DIR: fx.cfg, SERVICE_NAME: 'vp-g2fu-nonexistent-svc', VP_ROOT_TOOLS_BASE: path.join(fx.base, 'none'), VP_G2_ROOT_ONLY: '1', ...extra };
+  const env = { ...process.env, CONFIG_DIR: fx.cfg, SERVICE_NAME: 'vp-g2fu-nonexistent-svc', VP_ROOT_TOOLS_BASE: path.join(fx.base, 'none'), VP_G2_ROOT_ONLY: '1', SUDO_USER: 'alice', ...extra };
   for (const k of CHILD_ENV_DROP) delete env[k];
   delete env.VP_LAUNCHER; delete env.VP_LAUNCHER_CMD;
   return env;
@@ -194,7 +243,7 @@ function wrapperEnv(fx, extra = {}) {
 
 test('G3 git 소스 래퍼를 root 로 직접(root 소유 래퍼 없음) — 서비스 계정으로 내림 · portal.env(root:root)의 키는 환경으로만(조상 명령줄에 없음) · root 셸 변수는 넘기지 않음 · 종료 코드 전달 · runuser 가 없으면 setpriv', { skip: ROOT_SKIP }, () => {
   const fx = wrapperFixture('run');
-  const want = { uid: NOBODY.uid, has: true, fp: fpOf(KEY_A), leak: false, rootOnly: false, cfg: fx.cfg };
+  const want = { uid: NOBODY.uid, has: true, fp: fpOf(KEY_A), leak: false, rootOnly: false, cfg: fx.cfg, sudoUser: 'alice', tty: false };   // S-1: sudo 호출자는 넘긴다
   for (const w of WRAPPERS) {
     const r = spawnSync(path.join(fx.app, w), ['--list'], { encoding: 'utf8', env: wrapperEnv(fx), cwd: '/', timeout: 60_000, input: '' });
     assert.equal(r.status, 0, `${w}: ${r.stdout}${r.stderr}`);
@@ -213,6 +262,65 @@ test('G3 git 소스 래퍼를 root 로 직접(root 소유 래퍼 없음) — 서
 });
 
 const HAS_PY = has('python3'); const HAS_LOGGER = has('logger'); const HAS_UNSHARE = has('unshare');
+
+test('G3b 실제 user-admin 도구 · 실제 감사 기록(반증 S-1) — root 로 래퍼를 부르면 서비스 계정으로 내려도 감사 줄에 sudo 호출자 \'(sudo:<이름>)\' 가 남는다', { skip: ROOT_SKIP }, () => {
+  const fx = wrapperFixture('audit');
+  // 가짜 도구 대신 실제 서버 트리(앱 트리 server → 저장소 server). 경로는 모두 다른 계정이 읽을 수 있어야 한다(서비스 계정 nobody 로 돈다).
+  fs.rmSync(path.join(fx.app, 'server'), { recursive: true, force: true });
+  fs.symlinkSync(path.join(REPO, 'server'), path.join(fx.app, 'server'));
+  const input = '2\npark\n\n3\ny\nPassw0rd-park\nPassw0rd-park\n1\ny\ny\n0\n';   // userAdmin2723 ③ 과 같은 흐름(계정 생성 하나)
+  const r = spawnSync(path.join(fx.app, 'user-admin.sh'), [], { encoding: 'utf8', env: wrapperEnv(fx), cwd: '/', timeout: 90_000, input });
+  assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+  const auditFile = path.join(fx.cfg, 'audit.ndjson');
+  assert.ok(fs.existsSync(auditFile), `감사 파일이 생겼다: ${r.stdout}\n${r.stderr}`);
+  const rows = fs.readFileSync(auditFile, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  const mine = rows.filter((e) => String(e.target || '').includes('park') || String(e.detail || '').includes('park'));
+  assert.ok(mine.length >= 1, `park 계정 변경이 감사에 남는다: ${JSON.stringify(rows)}`);
+  for (const e of mine) {
+    assert.equal(e.user, 'cli:nobody', `주체는 서비스 계정(내린 계정): ${JSON.stringify(e)}`);
+    assert.match(String(e.detail || ''), /\(sudo:alice\)$/, `sudo 호출자가 남는다: ${JSON.stringify(e)}`);
+  }
+  assert.equal(fs.readFileSync(auditFile, 'utf8').includes('Passw0rd-park'), false, '비밀번호는 감사에 싣지 않는다');
+  assert.equal(fs.statSync(path.join(fx.cfg, 'users.json')).uid, NOBODY.uid, 'users.json 은 서비스 계정 소유(root 가 아님)');
+});
+
+const PTY_SKIP = ROOT_SKIP || (!HAS_RUNUSER || !/--pty/.test(spawnSync('runuser', ['--help'], { encoding: 'utf8' }).stdout || '') ? 'runuser --pty 가 있을 때만' : false) || (!HAS_PY ? 'python3 가 있을 때만' : false);
+
+test('G3c 터미널 경로(반증 N-4 — python pty.fork) — 터미널에서 부르면 runuser --pty 로 새 터미널을 만들어 도구가 그 터미널을 받는다(root 셸 터미널을 넘기지 않는다) · 키 · 종료 코드 전달', { skip: PTY_SKIP }, () => {
+  const fx = wrapperFixture('pty');
+  const w = tmpDir('/tmp'); fs.chmodSync(w, 0o755);
+  const py = path.join(w, 'ptyrun.py');
+  fs.writeFileSync(py, [
+    'import os, pty, sys, json',
+    'wrapper = sys.argv[1]',
+    'pid, fd = pty.fork()',
+    'if pid == 0:',
+    '    os.write(1, ("@@T" + os.ttyname(0) + "\\n").encode())',
+    '    os.execv(wrapper, [wrapper, "--exit=7"])',
+    'buf = b""',
+    'while True:',
+    '    try: d = os.read(fd, 65536)',
+    '    except OSError: break',
+    '    if not d: break',
+    '    buf += d',
+    '_, st = os.waitpid(pid, 0)',
+    'print("@@R" + json.dumps({"out": buf.decode("utf-8", "replace"), "rc": os.waitstatus_to_exitcode(st)}))',
+  ].join('\n'));
+  for (const wr of WRAPPERS) {
+    const r = spawnSync('python3', ['-I', py, path.join(fx.app, wr)], { encoding: 'utf8', env: wrapperEnv(fx), cwd: '/', timeout: 60_000 });
+    const line = String(r.stdout).split('\n').find((l) => l.startsWith('@@R'));
+    assert.ok(line, `${wr}: ${r.stdout}\n${r.stderr}`);
+    const res = JSON.parse(line.slice(3));
+    assert.equal(res.rc, 7, `${wr}: 도구의 종료 코드를 그대로 — ${res.out}`);
+    const parentTty = (res.out.split(/\r?\n/).find((l) => l.startsWith('@@T')) || '').slice(3);
+    assert.match(parentTty, /^\/dev\/pts\/\d+$/, `${wr}: 부른 쪽 터미널: ${res.out}`);
+    const o = fakeOut({ stdout: res.out }, true);
+    assert.ok(o, `${wr}: 도구가 돌았다: ${res.out}`);
+    assert.deepEqual([o.uid, o.has, o.fp, o.leak, o.rootOnly, o.sudoUser, o.tty], [NOBODY.uid, true, fpOf(KEY_A), false, false, 'alice', true], `${wr}: ${res.out}`);
+    assert.match(String(o.t0), /^\/dev\/pts\/\d+$/, `${wr}: 도구의 표준 입력은 터미널: ${o.t0}`);
+    assert.notEqual(o.t0, parentTty, `${wr}: root 셸의 터미널이 아니라 runuser --pty 가 만든 새 터미널(서비스 계정 코드가 root 터미널에 TIOCSTI 로 글자를 넣지 못하게)`);
+  }
+});
 const NS_OK = IS_ROOT && HAS_UNSHARE && spawnSync('unshare', ['-m', '--propagation', 'private', 'true'], { encoding: 'utf8' }).status === 0;
 const LOG_SKIP = ROOT_SKIP || (!HAS_RUNUSER ? 'runuser 가 없음(기록 감지 시험은 runuser 경로만)' : false) || (!HAS_PY || !HAS_LOGGER ? 'python3 · logger 가 있을 때만' : false) || (!NS_OK ? '마운트 이름공간(unshare -m)을 만들 수 있을 때만' : false);
 

@@ -95,17 +95,25 @@ vp_as_user() {
   fi
 }
 
-# vp_env_scrub — 권한을 내리기 전에 root 셸의 export 를 허용 목록(PATH · TERM · LANG · LANGUAGE · LC_* · TZ · SECRETS_KEY)만 남긴다 — sudo 의 env_reset 이
+# vp_env_scrub — 권한을 내리기 전에 root 셸의 export 를 허용 목록(PATH · TERM · LANG · LANGUAGE · LC_* · TZ · SECRETS_KEY · SUDO_USER)만 남긴다 — sudo 의 env_reset 이
 #   하던 몫이다(runuser · setpriv 는 환경을 그대로 넘긴다: root 셸의 다른 비밀 · NODE_OPTIONS 류가 서비스 계정 프로세스로 가지 않게). 내보낸 함수도 뗀다.
 #   셸 변수는 지우지 않고 export 표시만 뗀다. user-admin.sh 에 글자 그대로 같은 사본이 있다(시험이 대조).
+#   반증(2026-12-06) 반영: SUDO_USER 는 남긴다(user-admin.js 감사 줄의 '(sudo:<이름>)' — sudo 시절과 root 소유 래퍼가 남기던 호출자) ·
+#   compgen 이 없는 bash(progcomp 없이 빌드)면 정리할 수 없으므로 실패로 끝낸다(부르는 쪽 `|| exit 126`) · 지역 변수는 겹치기 어려운 이름(같은 이름의 export 를
+#   가리면 그 export 가 남는다) · umask 는 sudo 처럼 022 와 합친다(runuser · setpriv 는 root 셸의 umask 를 그대로 넘긴다 — 더 엄격한 값은 그대로).
 vp_env_scrub() {
-  local n="" _d="" _f=""
-  while IFS= read -r n; do
-    case "$n" in PATH|TERM|LANG|LANGUAGE|LC_*|TZ|SECRETS_KEY) ;; *) export -n -- "$n" 2>/dev/null || true ;; esac
+  local __vp_scrub_n="" __vp_scrub_d="" __vp_scrub_f=""
+  if [[ "$(type -t compgen 2>/dev/null)" != builtin ]]; then
+    echo "✖ 이 bash 에 compgen 이 없어 root 셸의 환경을 정리할 수 없습니다 — 서비스 계정으로 넘기지 않고 멈춥니다." >&2
+    return 1
+  fi
+  while IFS= read -r __vp_scrub_n; do
+    case "$__vp_scrub_n" in PATH|TERM|LANG|LANGUAGE|LC_*|TZ|SECRETS_KEY|SUDO_USER) ;; *) export -n -- "$__vp_scrub_n" 2>/dev/null || true ;; esac
   done < <(compgen -e)
-  while read -r _d _f n; do
-    if [[ -n "$n" ]]; then export -nf -- "$n" 2>/dev/null || true; fi
+  while read -r __vp_scrub_d __vp_scrub_f __vp_scrub_n; do
+    if [[ -n "$__vp_scrub_n" ]]; then export -nf -- "$__vp_scrub_n" 2>/dev/null || true; fi
   done < <(declare -Fx)
+  umask "$(printf '%03o' "$(( 8#$(umask) | 8#022 ))")"
   return 0
 }
 
@@ -129,7 +137,7 @@ if [[ -n "$RUN_USER" ]] && id "$RUN_USER" &>/dev/null; then
     if [[ ${#SKEY} -ge 16 ]]; then export SECRETS_KEY="$SKEY"; fi
     unset SKEY
   fi
-  vp_env_scrub
+  vp_env_scrub || exit 126   # 정리하지 못하면 내리지 않는다(실패 닫힘 — 반증 N-2)
   rc=0
   vp_as_user "$RUN_USER" env CONFIG_DIR="$CONFIG_DIR" SERVICE_NAME="$SERVICE_NAME" OTP_ENROLL_CMD="$CMD_HINT" "$NODE" "$TOOL" "$@" || rc=$?
   exit "$rc"
