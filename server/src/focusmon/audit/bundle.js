@@ -221,7 +221,7 @@ export const INSTALL_STEPS = Object.freeze(['dir', 'files', 'sudoers', 'old']);
 export const REMOTE_KILL_S = 5;
 export const INSTALL_REMOTE_LIMIT_S = 80;
 /** 스스로 시한을 거는 파일 이름(포탈이 올린 난수 이름 — 절대 경로일 때만). */
-export const SELF_TIMEOUT_NAMES = Object.freeze({ install: '.dvc-da-install.*.sh', prep: '.dvc-fm-prep.*.sh' });
+export const SELF_TIMEOUT_NAMES = Object.freeze({ install: '.dvc-da-install.*.sh', prep: '.dvc-fm-prep.*.sh', uninstall: '.dvc-da-uninstall.*.sh', unprep: '.dvc-fm-unprep.*.sh' });
 /**
  * 스스로 시한(셸 조각 — 파일 머리 PATH 다음에). 값은 이 파일의 상수뿐.
  * 반증 F1(sudo-timeout · 재현): 처음 판은 `[ -f "$0" ]` 만 봐, `sh -s` · `curl … | sudo sh` 처럼 표준 입력으로 돌리면 $0 이 'sh' 가 되고
@@ -268,9 +268,23 @@ done`
   case "$m" in *[1357]) ;; *) echo '##DI fail dir-traverse'; echo "$d 를 다른 계정이 지나갈 수 없습니다(권한 $m) — 수집 계정이 설치한 파일을 확인하지 못하므로 설치하지 않습니다."; exit 73 ;; esac
 done`;
   // v3.17.0 반증 D6: 이미 있는 디렉터리는 소유자 · 권한을 바꾸지 않는다(검사만 — 없을 때만 root 0755 로 만든다)
+  // v3.83.0 묶음 C 반증 uninstall-2(재현): 지정 디렉터리를 **설치가 만들었을 때만** 표지(DIR_MARK)를 남긴다 — 제거 · 옛 위치 정리는 표지가 있을 때만 rmdir
+  //   (미리 있던 /usr/local/sbin 같은 공용 폴더를 지웠다). 표지를 못 쓰면 설치는 계속하고 그 폴더는 남는 쪽이다.
+  // 묶음 C 통합 반증 2차 new 2-②(재현): 새로 만들 디렉터리는 **만들기 전에** 가장 가까운 있는 위쪽 폴더로 파일시스템 · noexec 를 본다 —
+  //   예전엔 만든 뒤 검사해 NFS · noexec 아래에서 '빈 폴더 + 표지' 를 남긴 채 멈췄고 아무도 그 위치를 기억하지 않았다. 만들기 **앞에** '##DI mkdir'
+  //   (중앙 install.touched 'dir' — 그 뒤 검사에서 멈추거나 시한에 걸려도 의심 곳으로 기억해 제거가 그 폴더를 본다 · 통합 반증 3차 new 10: 예전엔 install -d 뒤에
+  //   찍어 그 사이 시한 kill 이면 폴더는 있는데 표지가 없었다). 만든 뒤 검사는 이미 있던 폴더를 위해 그대로 둔다.
   const makeDir = P.dir === ''
-    ? '[ -d /usr/local/libexec/dvc ] || install -d -o root -g root -m 0755 /usr/local/libexec/dvc'
-    : `[ -d ${P.dir} ] || install -d -o root -g root -m 0755 ${P.dir} || ${fail('install', '디렉터리를 만들지 못했습니다.', 73)}
+    ? "[ -d /usr/local/libexec/dvc ] || { echo '##DI mkdir'; install -d -o root -g root -m 0755 /usr/local/libexec/dvc; }"
+    : `if [ ! -d ${P.dir} ]; then
+A=${P.dir}; while [ ! -e "$A" ]; do A=$(dirname "$A"); done
+FT=$(stat -f -c '%T' "$A" 2>/dev/null || echo '?')
+case "$FT" in ${NETFS.map((x) => `${x}|${x}/*`).join('|')}) ${fail('dir-netfs', `${P.dir} 를 만들 위쪽 폴더가 네트워크 · 사용자 공간 파일시스템입니다 — 만들지 않고 멈춥니다.`, 73)} ;; esac
+if command -v findmnt >/dev/null 2>&1; then OPTS=$(findmnt -n -o OPTIONS --target "$A" 2>/dev/null || true); case ",$OPTS," in *,noexec,*) ${fail('dir-noexec', `${P.dir} 를 만들 위쪽 폴더가 실행 금지(noexec)로 마운트돼 있습니다 — 만들지 않고 멈춥니다.`, 73)} ;; esac; fi
+echo '##DI mkdir'
+install -d -o root -g root -m 0755 ${P.dir} || ${fail('install', '디렉터리를 만들지 못했습니다.', 73)}
+printf '%s\\n' '# 서버 집중 모니터링 디스크 점검 설치가 만든 디렉터리 — 제거할 때 비어 있으면 지운다' > ${P.dir}/${DIR_MARK} 2>/dev/null && chmod 0644 ${P.dir}/${DIR_MARK} 2>/dev/null
+fi
 o=$(stat -c '%u' ${P.dir}); m=$(stat -c '%a' ${P.dir})
 if [ "$o" != 0 ] || [ -L ${P.dir} ]; then ${fail('dir-owner', `${P.dir} 가 root 소유 디렉터리가 아닙니다 — 설치하지 않습니다.`, 73)}; fi
 case "$m" in *[2367]?|*[2367]) ${fail('dir-writable', `${P.dir} 를 그룹 · 다른 계정이 쓸 수 있습니다 — 설치하지 않습니다.`, 73)} ;; esac
@@ -278,19 +292,27 @@ FT=$(stat -f -c '%T' ${P.dir} 2>/dev/null || echo '?')
 case "$FT" in ${NETFS.map((x) => `${x}|${x}/*`).join('|')}) ${fail('dir-netfs', `${P.dir} 가 네트워크 · 사용자 공간 파일시스템($FT)입니다 — 설치하지 않습니다.`, 73)} ;; esac
 if command -v findmnt >/dev/null 2>&1; then OPTS=$(findmnt -n -o OPTIONS --target ${P.dir} 2>/dev/null || true); case ",$OPTS," in *,noexec,*) ${fail('dir-noexec', `${P.dir} 가 실행 금지(noexec)로 마운트돼 있습니다 — 설치하지 않습니다.`, 73)} ;; esac; fi`;
   // 옛 위치 정리 — 포탈 판본(그 위치의 실행 파일 판본)과 같을 때만 지운다 · 심링크 · 일반 파일이 아니면 두고 알린다
+  // 묶음 C 반증 3차 uninstall3-5(재현): old_rm 은 **늘 0 을 돌려준다** — 예전엔 rm 실패(chattr +i · 읽기 전용 마운트 · SELinux)가 함수의 끝 상태가 되어
+  //   set -eu 설치 파일이 새 파일 · sudoers 를 놓은 뒤 '##DI ok' 없이 끝났다(설치 실패로 보고). 실패는 '##DI old-keep <경로> rmfail' 로 알린다
+  //   (남긴 까닭 changed · link · rmfail — 제거의 UNINSTALL_KEEPS 와 같은 낱말 · 중앙 parseInstallOut 은 old-keep 줄 수를 센다).
+  // 반증 3차 uninstall3-6: 옛 위치가 기본 경로('') · 포탈 폴더(OWN_DIR)면 옛 위치 정리도 제거와 같은 da_rmdir_own(비었을 때만 rmdir — 새 프로그램이
+  //   그 폴더에 있으면(D1 겹침) notempty 로 남는다) · 그 밖의 지정 디렉터리는 da_rmdir(설치가 만든 표지가 있고 비었을 때만). 실패해도 설치를 끊지 않는다(|| true · 2-2).
+  const oldDirLine = (o) => (o.dir === '' || o.dir === OWN_DIR ? `da_rmdir_own ${OWN_DIR} >/dev/null || true` : `da_rmdir ${o.dir} >/dev/null || true`);
   const oldClean = olds.length ? `echo '##DI step old'
+${DA_RMDIR_FUNC}
 old_rm() {
-  if [ -L "$1" ]; then echo "##DI old-keep $1"; echo "$1 는 심링크라 두었습니다."; return 0; fi
+  if [ -L "$1" ]; then echo "##DI old-keep $1 link"; echo "$1 는 심링크라 두었습니다."; return 0; fi
   [ -f "$1" ] || return 0
   h=$(sha256sum "$1" 2>/dev/null | cut -c1-64)
-  if [ "$h" = "$2" ]; then rm -f "$1" && echo "##DI old-rm $1"; else echo "##DI old-keep $1"; echo "$1 는 포탈 판본과 달라 두었습니다."; fi
+  if [ "$h" != "$2" ]; then echo "##DI old-keep $1 changed"; echo "$1 는 포탈 판본과 달라 두었습니다."; return 0; fi
+  if rm -f "$1" 2>/dev/null; then echo "##DI old-rm $1"; else echo "##DI old-keep $1 rmfail"; echo "$1 를 지우지 못해 두었습니다(설치는 계속합니다)."; fi
+  return 0
 }
-${olds.map((o) => [
+${[...new Set([...olds.flatMap((o) => [
     // v3.17.0 반증 D1: 방금 놓은 파일과 같은 경로는 건드리지 않는다(기본 경로 ↔ /usr/local/libexec/dvc 처럼 프로그램 경로가 겹친다)
     o.program !== P.program && o.program !== P.wrapper ? `old_rm ${o.program} ${pSha}` : '',
     o.wrapper !== P.wrapper && o.wrapper !== P.program ? `old_rm ${o.wrapper} ${wrapperSha(o.dir)}` : '',
-    o.dir && o.dir !== P.dir ? `rmdir ${o.dir} 2>/dev/null || true` : '',
-  ].filter(Boolean).join('\n')).filter(Boolean).join('\n')}
+  ]), ...olds.map((o) => oldDirLine(o))].filter(Boolean))].join('\n')}
 ` : '';
   return `#!/bin/sh
 # 서버 집중 모니터링 — 디스크 점검(배드 섹터 점검 프로그램) 설치 파일
@@ -337,5 +359,96 @@ ${oldClean}echo "##DI ok"
 echo "설치했습니다 — 수집 계정 $ACCT · 디렉터리 ${P.dir || '기본 경로'} · 포탈 › 서버 집중 모니터링 › 디스크 점검에서 '준비 상태 다시 확인' 을 누르세요."
 `;
 }
+/* ── 제거(v3.83.0 묶음 C ⑨ — 사용자 "모두 넣어서 구현해줘" · 11-20 남은 일 '디스크 점검 제거 단추') ─────────────────────── */
+/** 제거 파일의 원격 시한(초) — 설치와 같은 산수(원격 시한 + KILL 유예 < 그 exec 시한 — 시험 고정). */
+export const UNINSTALL_REMOTE_LIMIT_S = 40;
+/** 제거 파일이 멈춘 까닭(웹 `UNINSTALL_FAIL_TEXT` 와 같다). */
+export const UNINSTALL_FAILS = Object.freeze(['args', 'not-root']);
+/**
+ * 지우는 함수(셸 조각 — 시험이 이 조각만 떼어 임시 파일에 돌린다):
+ *  · `da_rm <파일> <sha256>` — **포탈 판본과 같은** 일반 파일만 지운다(심링크 · 다른 종류 · 내용이 바뀐 파일은 두고 알린다 — 관리자가 손댄 것을 지우지 않는다).
+ *  · `da_sudoers <파일> <실행 파일 경로>` — 포탈이 쓴 꼴의 줄(주석 · `Defaults!<실행 파일> !requiretty` · `<계정> ALL=(root) NOPASSWD: <실행 파일> ""`)만 있고
+ *    규칙 줄이 하나 이상일 때만 지운다. 다른 줄이 하나라도 있으면 두고 알린다(사람이 더한 규칙을 지우지 않는다).
+ *  출력 표지: `##DU rm|keep|absent <경로> [까닭]`.
+ */
+/** 설치가 만든 지정 디렉터리 표지(그 디렉터리 안 · root 0644). 표지가 있고 그 밖에 아무것도 없을 때만 rmdir. */
+export const DIR_MARK = '.dvc-made';
+/** 기본 경로의 프로그램 폴더 — 포탈 이름이라 표지 없이도 비었으면 지운다(지정 디렉터리로 같은 곳을 골라도 같게). */
+export const OWN_DIR = '/usr/local/libexec/dvc';
+/** v3.83.0 묶음 C 반증 uninstall-2: 지정 디렉터리 지우기 — 링크 · 디렉터리 아님 · 표지 없음(미리 있던 폴더 · v3.83.0 전 설치) · 다른 것이 있음은 둔다. */
+export const DA_RMDIR_FUNC = `da_rmdir() {
+  [ -d "$1" ] || return 0
+  if [ -L "$1" ]; then echo "##DU keepdir $1 link"; return 0; fi
+  if [ ! -f "$1/${DIR_MARK}" ] || [ -L "$1/${DIR_MARK}" ]; then echo "##DU keepdir $1 nomark"; return 0; fi
+  if [ -n "$(ls -A "$1" 2>/dev/null | grep -vxF '${DIR_MARK}')" ]; then echo "##DU keepdir $1 notempty"; return 0; fi
+  rm -f "$1/${DIR_MARK}" && rmdir "$1" 2>/dev/null && echo "##DU rmdir $1"
+}
+# 포탈 이름의 폴더(기본 경로 — 지정 디렉터리로 같은 곳을 골라도): 표지가 있으면 함께 지우고 비었으면 rmdir · 아니면 까닭(반증 2차 uninstall2-3)
+da_rmdir_own() {
+  [ -d "$1" ] || return 0
+  if [ -L "$1" ]; then echo "##DU keepdir $1 link"; return 0; fi
+  if [ -f "$1/${DIR_MARK}" ] && [ ! -L "$1/${DIR_MARK}" ] && [ -z "$(ls -A "$1" 2>/dev/null | grep -vxF '${DIR_MARK}')" ]; then rm -f "$1/${DIR_MARK}"; fi
+  if rmdir "$1" 2>/dev/null; then echo "##DU rmdir $1"; else echo "##DU keepdir $1 notempty"; fi
+}`;
+export const UNINSTALL_FUNCS = `da_rm() {
+  if [ -L "$1" ]; then echo "##DU keep $1 link"; return 0; fi
+  if [ ! -e "$1" ]; then echo "##DU absent $1"; return 0; fi
+  if [ ! -f "$1" ]; then echo "##DU keep $1 notfile"; return 0; fi
+  h=$(sha256sum "$1" 2>/dev/null | cut -c1-64)
+  if [ "$h" != "$2" ]; then echo "##DU keep $1 changed"; return 0; fi
+  if rm -f "$1"; then echo "##DU rm $1"; else echo "##DU keep $1 rmfail"; fi
+}
+da_sudoers() {
+  if [ -L "$1" ]; then echo "##DU keep $1 link"; return 0; fi
+  if [ ! -e "$1" ]; then echo "##DU absent $1"; return 0; fi
+  if [ ! -f "$1" ]; then echo "##DU keep $1 notfile"; return 0; fi
+  rule=0
+  while IFS= read -r l || [ -n "$l" ]; do
+    case "$l" in
+      ''|'#'|'# '*) ;;
+      "Defaults!$2 !requiretty") ;;
+      *' ALL=(root) NOPASSWD: '*)
+        a=\${l%% *}
+        case "$a" in ''|-*|*[!A-Za-z0-9._-]*) echo "##DU keep $1 changed"; return 0 ;; esac
+        if [ "$l" != "$a ALL=(root) NOPASSWD: $2 \\"\\"" ]; then echo "##DU keep $1 changed"; return 0; fi
+        rule=1 ;;
+      *) echo "##DU keep $1 changed"; return 0 ;;
+    esac
+  done < "$1"
+  if [ "$rule" != 1 ]; then echo "##DU keep $1 changed"; return 0; fi
+  if rm -f "$1"; then echo "##DU rm $1"; else echo "##DU keep $1 rmfail"; fi
+}`;
+/**
+ * 제거 파일(포탈이 대상 서버에서 root 로 한 번 · 인자 없음). 디렉터리는 파일 안에 고정(검사를 지난 것만).
+ * 순서: sudoers(규칙이 먼저 사라지게) → 실행 파일 → 프로그램 → 지정 디렉터리 · 기본 프로그램 폴더(비었을 때만 rmdir). 판본이 다른 파일 · 손댄 sudoers 는 두고 알린다.
+ */
+export function uninstallScript({ dir = '' } = {}) {
+  const P = pathsFor(dir);
+  if (!P) throw new Error('설치 디렉터리가 규칙에 맞지 않습니다');
+  const pSha = programSha(); const wSha = wrapperSha(P.dir);
+  if (!pSha || !wSha) throw new Error('점검 프로그램 파일을 읽지 못했습니다');
+  return `#!/bin/sh
+# 서버 집중 모니터링 — 디스크 점검(배드 섹터 점검 프로그램) 제거 파일 · 포탈이 대상 서버에서 root 로 한 번 돌린다(v3.83.0)
+# 지우는 것: ${SUDOERS_PATH}(포탈이 쓴 꼴일 때만) · ${P.wrapper} · ${P.program}(포탈 판본과 같을 때만) · 비게 된 디렉터리
+set -u
+umask 022
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+${selfTimeoutLines(UNINSTALL_REMOTE_LIMIT_S, 'uninstall')}
+if [ "$#" -ne 0 ]; then echo '##DU fail args'; exit 64; fi
+if [ "$(id -u)" -ne 0 ]; then echo '##DU fail not-root'; exit 77; fi
+trap 'exit 143' TERM INT HUP
+${UNINSTALL_FUNCS}
+${DA_RMDIR_FUNC}
+echo '##DU step sudoers'
+da_sudoers ${SUDOERS_PATH} ${P.wrapper}
+echo '##DU step files'
+da_rm ${P.wrapper} ${wSha}
+da_rm ${P.program} ${pSha}
+${P.dir && P.dir !== OWN_DIR ? `da_rmdir ${P.dir}` : `da_rmdir_own ${OWN_DIR}`}
+echo '##DU ok'
+`;
+}
+
 /** 사람에게 보일 글을 셸의 작은따옴표 글로(작은따옴표는 '\'' 로) — 안에 디렉터리 경로(검사를 지난 글자)가 들어간다. */
 function shq(t) { return `'${String(t).replace(/'/g, "'\\''")}'`; }

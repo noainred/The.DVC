@@ -214,7 +214,9 @@ test('⑤ 렌더한 단위 문법(systemd-analyze 가 있으면)', (t) => {
   // 러너 OS 의 **다른 단위 파일** 경고는 이 단위의 결함이 아니다 — 다른 경로의 '<파일>:<줄>:' 줄은 뺀다
   // (2026-12-04 CI 실측: 새 판 systemd 가 /usr/lib/systemd/system/xfs_scrub_all.service 등의 'CPUAccounting= has been removed' 를 같이 냈다 · 렌더한 단위는 깨끗).
   const foreign = (l) => /^\/\S+?:\d+:/.test(l) && !l.startsWith(`${f}:`);
-  const bad = `${r.stdout}\n${r.stderr}`.split('\n').filter((l) => l.trim() && !/Special user|is not executable|WorkingDirectory/.test(l) && !foreign(l));
+  // IPv6 를 끈 커널(샌드박스)에서 systemd 가 내는 환경 경고도 단위의 결함이 아니다 — 2026-12-05 A/B: main 에서도 같은 줄로 실패 · CI(IPv6 있음)는 통과.
+  const envWarn = (l) => /^Binding to IPv6 address not available since kernel does not support IPv6\.$/.test(l.trim());
+  const bad = `${r.stdout}\n${r.stderr}`.split('\n').filter((l) => l.trim() && !/Special user|is not executable|WorkingDirectory/.test(l) && !foreign(l) && !envWarn(l));
   assert.equal(r.status, 0, bad.join('\n'));
   assert.deepEqual(bad, [], bad.join('\n'));
 });
