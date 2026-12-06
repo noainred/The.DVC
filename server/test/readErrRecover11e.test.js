@@ -99,7 +99,7 @@ test('S3 엣지 OS push 틱 — 세대 읽기가 던져도 틱은 던지지 않�
     assert.doesNotThrow(() => { p = PUSH.osScanPushTick(realNow()); }, '틱이 던지지 않는다(예전: 타이머 콜백이 던지고 상태는 비었다)');
     assert.ok(p && typeof p.then === 'function', '못 읽으면 보내러 간다');
     const r = await p;
-    assert.equal(r.ok, false); assert.match(r.error, /적재 실패/);
+    assert.equal(r.ok, false); assert.match(r.error, /OS 인벤토리 저장소를 읽지 못해 보내지 않았습니다/, '반증 11f N2: 적재 실패는 전송 실패 문구가 아니다(원문 대신 코드 — readErrRecover11f N2)');
     assert.equal(PUSH.osScanPushStatus().last?.ok, false, '상태에 실패가 남는다(무음 실패 아님)');
     const r2 = await PUSH.pushOsScanNow();
     assert.notEqual(r2.reason, 'push 진행 중', '진행 표지는 풀렸다');
