@@ -3,7 +3,7 @@ import './_isolateConfig.js';
  * v3.82 WAL 반증 2 — 워커 등록 다시 시도(X1) · 쓰기 차례 깨우기(R3) · 기본 주기(R2) 회귀 고정(util/walCheckpointer.js · walCheckpointerWorker.js).
  *
  *  X1(v3.80 부터 — 재현): 워커 연결은 busy_timeout 0 이라 등록 중 스키마 읽기가 주 스레드 쓰기와 겹치면 'database is locked' 로 한 번에 실패했고
- *    (켬 회차 10번 중 3번은 추정 — 사유 포착 1회 + strace 추정 2회 · WAL 반증 3 모형: **새 DB 파일**에 첫 스키마 · 쓰기가 들어가는 순간 3/40 · 1/80, 남은 WAL · 기존 파일은 0),
+ *    (켬 회차 10번 중 3번은 추정 — 사유 포착 1회 + strace 추정 2회 · WAL 반증 3 모형(부하 섞임): **새 DB 파일**에 첫 스키마 · 쓰기가 들어가는 순간 3/40 · 1/80, 남은 WAL · 기존 파일은 0),
  *    그 파일은 프로세스가 끝날 때까지 'off'(주 스레드 1,000쪽 자동 체크포인트 — host-temp.db 가 빠진 회차는 주 스레드 fsync 432회 · 51초) · 다시 시도도 로그도 없었다.
  *    → 잠김이면 다시 시도(간격 주입) · 끝내 못 하면 거절 + 파일 이름 · 사유 · 시도 수 로그 · 그 사이 닫히면 그만둔다 · 잠김이 아닌 실패는 다시 시도하지 않는다.
  *    잠김은 다른 연결의 locking_mode=EXCLUSIVE 로 만든다(WAL 에서 그 연결이 닫힐 때까지 다른 연결의 쓰기 · 스키마 읽기가 'database is locked').
@@ -22,7 +22,8 @@ import path from 'node:path';
 let sqlite = true; try { await import('node:sqlite'); } catch { sqlite = false; }
 const W = await import('../src/util/walCheckpointer.js');
 const { openSqlite } = await import('../src/util/sqliteOpen.js');
-const DIR = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), 'waladd-'));
+// WAL 반증 4 R-c: 실제 경로로 — 연결의 db.location() 은 심볼릭 링크를 풀어 돌려준다(임시 폴더가 링크면 등록 키 · /proc 핸들 비교가 어긋난다)
+const DIR = fs.realpathSync(fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), 'waladd-')));
 test.after(async () => { await W._resetWalCheckpointerForTest(); fs.rmSync(DIR, { recursive: true, force: true }); });
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -177,6 +178,9 @@ test('R2 운영 상수 — 워커 주기 · 간격 · 등록 다시 시도 간�
   const fresh = await import(`../src/util/walCheckpointer.js?t2=${process.pid}`);
   const st = fresh.walOffloadStatus();
   assert.deepEqual([st.tickMs, st.gapMs], [W.TICK_MS, W.GAP_MS], `모듈 첫 주기(${st.tickMs} · ${st.gapMs})`);
+  // WAL 반증 4 U1: 인자 없는 재설정의 기본값도 상수(변이 Y14 · V9 생존)
+  await W._resetWalCheckpointerForTest();
+  assert.deepEqual([W.walOffloadStatus().tickMs, W.walOffloadStatus().gapMs], [W.TICK_MS, W.GAP_MS], '재설정 기본 주기');
 });
 
 test('T6 같은 파일의 둘째 연결은 등록을 다시 보내지 않는다 · 마지막 연결이 닫힐 때만 remove · 다시 열면 새 순번으로 add', async (t) => {
