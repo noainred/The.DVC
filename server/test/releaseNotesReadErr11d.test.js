@@ -88,7 +88,7 @@ test('R2 대조 — 손상(형식 오류)은 예전대로 보존본으로 옮기
 
 test('R2 라우트 — 거절 상태 코드(409)를 그대로 낸다 · 모듈은 existsSync 로 유무를 가르지 않는다', () => {
   const route = stripComments(realRead(new URL('../src/routes/admin/deployLlm.js', import.meta.url), 'utf8'));
-  assert.equal(route.split('res.status(r.ok ? 200 : (r.status || 400))').length - 1, 2, '저장 · 삭제 두 라우트');
+  assert.equal(route.split('res.status(body.ok ? 200 : (status || 400)).json(body)').length - 1, 2, '저장 · 삭제 두 라우트(반증 11e: status 칸은 떼어 내고 — 실제 호출은 readErrRecover11e)');
   const mod = stripComments(realRead(new URL('../src/release-notes.js', import.meta.url), 'utf8'));
   assert.doesNotMatch(mod, /\bexistsSync\(|preserveCorrupt\(/, '판정은 readJsonFile 하나(손상 보존도 그 안에서)');
 });

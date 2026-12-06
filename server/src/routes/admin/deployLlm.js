@@ -659,11 +659,11 @@ adminRouter.post('/ollama-deploy', adminOnly, fleetOnly, requireSettingsOwner, t
 
 // Record / delete a release note (admin).
 adminRouter.post('/release-notes', adminOnly, fleetOnly, (req, res) => {
-  const r = saveNote(req.body || {});
-  res.status(r.ok ? 200 : (r.status || 400)).json(r);   // 11d R2: 사용자 노트 파일 읽기 오류는 409
+  const { status, ...body } = saveNote(req.body || {});   // 반증 11e: 상태 코드는 응답 본문에 싣지 않는다(내부 칸)
+  res.status(body.ok ? 200 : (status || 400)).json(body);   // 11d R2: 사용자 노트 파일 읽기 오류는 409
 });
 adminRouter.delete('/release-notes/:version', adminOnly, fleetOnly, (req, res) => {
-  const r = deleteNote(req.params.version);
-  res.status(r.ok ? 200 : (r.status || 400)).json(r);
+  const { status, ...body } = deleteNote(req.params.version);
+  res.status(body.ok ? 200 : (status || 400)).json(body);
 });
 }

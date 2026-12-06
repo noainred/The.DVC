@@ -8,3 +8,16 @@ export function releaseLineText(line) {
   if (!s.includes('`')) return s;
   return s.replace(/`([^`\n]{1,400})`/g, '‘$1’');
 }
+
+/**
+ * 반증 11e N4: 노트 파일을 못 읽었을 때 목록 위 안내(서버 `unread` — 값은 오류 코드). 읽기 오류 동안 관리자 기록 노트가 빠진 목록이
+ * '기록 없음' 과 구별되지 않았다. 코드는 영문 대문자 · 숫자 · 밑줄만 싣는다(서버 글자를 그대로 그리지 않는다). 없으면 null.
+ */
+const codeOf = (v) => { const s = String(v ?? '').slice(0, 32); return /^[A-Z0-9_-]+$/.test(s) ? s : '읽기 오류'; };
+export function releaseUnreadText(unread) {
+  if (!unread || typeof unread !== 'object') return null;
+  const parts = [];
+  if (unread.user != null) parts.push(`관리자 기록 노트 파일을 읽지 못해(${codeOf(unread.user)}) 기록 노트가 목록에서 빠졌습니다 — 손상이 아니라 원본은 그대로이고, 그동안 기록 추가 · 삭제는 거절됩니다. 파일 권한 · 소유자 · 디스크를 확인하십시오.`);
+  if (unread.builtin != null) parts.push(`내장 변경 이력을 읽지 못해(${codeOf(unread.builtin)}) 목록에서 빠졌습니다 — 설치 파일 권한 · 디스크를 확인하십시오.`);
+  return parts.length ? parts.join(' ') : null;
+}

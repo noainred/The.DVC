@@ -505,7 +505,7 @@ export function registerBmFolders(api) {
     { const le = storeLoadError();   // 화면 반증 11c S11c-2: 읽기 오류(파일은 온전)면 초기화를 권하지 않는다 — 저장소가 30초마다 다시 읽는다
       if (le) {
         const b = bmUnreadBody(le);   // 11d: 읽기 오류 · 섞임 · 손상 사유는 쓰기 거절과 같은 판정
-        return res.status(503).json({ ...b, canReset: !le.readError && fleetAdmin(req.user, snap),
+        return res.status(503).json({ ...b, error: 'registryUnreadable', canReset: !le.readError && fleetAdmin(req.user, snap),   // 표지는 글자로(지속 503 판정 규칙 — rackR14fix1201 P14-1 · 펼침만으로는 못 본다)
           reason: le.readError ? b.reason : '물리서버 폴더 저장소를 읽지 못했습니다 — 빈 트리로 시작하지 않고 쓰기를 막았습니다(백업에서 복원하거나 전체 범위 관리자가 초기화).' });
       } }
     // 입력 다시 읽기(?fresh=1) — 새로 넣은 iDRAC 서버 · 귀속 변경을 다음 인벤토리 주기 전에. 쓰기 계정 · 서비스 인벤토리와 같은 상한 하나(429 + 대기 초).

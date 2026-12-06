@@ -81,41 +81,80 @@ test('A 스윕: 읽기 재시도 간격을 벽시계 한쪽 비교(`now < retryA
   }
 });
 
-test('A0 전수 훑기(11d S11d-1): 소스 어디에도 재시도 시각 · 간격을 벽시계 한쪽으로만 비교하는 곳이 없다 — 예외는 사유와 함께 고정', () => {
-  // 11c 가 servicemap · bmfolders 에 `nowMs() - at >= READ_RETRY_MS` 를 새로 썼다(위 A 스윕은 손으로 고른 12개 파일만 봐서 못 잡았다 — 반증 11d 재현).
-  //   이제 파일 목록이 아니라 src 전체를 훑는다. 세 모양: ① now < retryAt · now >= retryAt ② retryAt > now ③ now - at >= …RETRY…
-  const NOW = String.raw`(?:nowMs\(\)|Date\.now\(\)|_now\(\)|\bnow)`;
-  const PATS = [
-    new RegExp(String.raw`${NOW}\s*(?:<|>=|>|<=)\s*_?[\w.]*(?:[Rr]etryAt|readFailUntil)\b`),
-    new RegExp(String.raw`\b_?[\w.]*[Rr]etryAt\s*(?:>|<=)\s*${NOW}`),
-    new RegExp(String.raw`${NOW}\s*-\s*[\w.]+\s*(?:>=|<=|<|>)\s*[\w.]*RETRY`),
+test('A0 훑기(11d S11d-1 · 반증 11e N2 재설계): 실패 · 재시도 시각을 벽시계 한쪽으로만 비교하는 식 — 하나하나 공용 판정이거나 사유 있는 예외', () => {
+  // 11d 판은 세 모양 정규식 + 파일 단위 예외였다 — 반증 11e 가 숫자 리터럴 간격(rack/db.js 가림 재료) · 다른 모양 · 예외 파일 안의 새 식을 통과시키는 것을 보였다(재현).
+  //   이제 **식 단위**: 주석을 지운 줄에서 비교 연산자(< <= > >=)마다 앞뒤 피연산자를 떼어, 한쪽에 지금 시각(Date.now() · nowMs() · now)이 있고
+  //   어느 쪽이든 실패 · 재시도 이름(fail · err(error 제외) · retry · unread · backoff — 상수 이름 포함)이 있으면 걸린다. 예외는 **파일 + 식 글자**로(파일 단위 금지).
+  //   한계(정직): 한 줄에 쓴 식만 본다 · 이름이 이 꼴이 아닌 실패 시각(예: last · t)은 못 본다 — 이름 규칙을 따를 것(실패 시각은 …FailAt · …RetryAt · …ErrAt).
+  //   범위: 읽기 오류 재시도는 공용 inRetryWindow 만. 아래 예외(수집 · 통신 물러남 · 알림 간격 · 보안/업그레이드 시한 · 표시/진단)의 시계 역행은 범위 밖 — 타협으로 보고했다.
+  const NOW = /\bDATE_NOW\b|\bNOW_MS\b|(?<![.\w$])now(?![\w$(])/;
+  const FAILN = /[\w$]*(?:fail|Fail|FAIL|(?:err|Err)(?![a-z])|ERR(?![A-Z])|retry|Retry|RETRY|unread|Unread|backoff|Backoff|BACKOFF)[\w$]*/;   // err 는 낱말 조각으로만(error · overran 제외)
+  const CMP = /(?<![=<>!])(<=?|>=?)(?![=>])/g;
+  // 피연산자는 괄호 짝을 맞춰 뗀다(반증 11e: `now - (lastFailAt) < …` 처럼 괄호가 든 식) — 짝 없는 여는/닫는 괄호 · 바깥 구분자(&& || ; , ? : { })에서 멈춘다
+  const STOP = new Set([';', ',', '?', ':', '{', '}']);
+  const leftOf = (s, i) => { let d = 0; let j = i - 1;
+    for (; j >= 0; j -= 1) { const c = s[j]; if (c === ')' || c === ']') d += 1; else if (c === '(' || c === '[') { if (d === 0) break; d -= 1; } else if (d === 0 && (STOP.has(c) || ((c === '&' || c === '|') && s[j - 1] === c) || (c === '>' && s[j - 1] === '='))) break; }   // => 화살표도 경계
+    return s.slice(j + 1, i).replace(/^\s*(?:return|if)\b/, ''); };
+  const rightOf = (s, i) => { let d = 0; let j = i;
+    for (; j < s.length; j += 1) { const c = s[j]; if (c === '(' || c === '[') d += 1; else if (c === ')' || c === ']') { if (d === 0) break; d -= 1; } else if (d === 0 && (STOP.has(c) || ((c === '&' || c === '|') && s[j + 1] === c))) break; }
+    return s.slice(i, j); };
+  const scan = (text) => {
+    const out = [];
+    for (const raw of text.split('\n')) {
+      const line = raw.replace(/\bDate\.now\(\)/g, 'DATE_NOW').replace(/\bnowMs\(\)/g, 'NOW_MS');
+      if (!NOW.test(line) || !FAILN.test(line)) continue;
+      CMP.lastIndex = 0; let m;
+      while ((m = CMP.exec(line))) {
+        const L = leftOf(line, m.index).trim(); const R = rightOf(line, m.index + m[0].length).trim();
+        if ((NOW.test(L) || NOW.test(R)) && (FAILN.test(L) || FAILN.test(R))) out.push(`${L} ${m[0]} ${R}`);
+      }
+    }
+    return out;
+  };
+  // 탐침 자신의 시험 — 11e 가 놓쳤다고 보인 모양을 모두 잡는다(정규식이 다시 좁아지면 여기서 깨진다)
+  for (const s of ['if (Date.now() - _matLoadFailAt < 5000) throw x;', 'if (nowMs() >= at + READ_RETRY_MS) {', 'return now < readErrUntil;', 'if (g.retryAt > now) return;', 'const w = now - (lastFailAt) < Math.min(X_RETRY_MS, 9);']) {
+    assert.ok(scan(s).length > 0, `탐침이 잡는다: ${s}`);
+  }
+  for (const s of ['if (now - at < TTL_MS) return m;', 'if (inRetryWindow(now, at + READ_RETRY_MS, READ_RETRY_MS)) return;', 'const e = now > 3 ? error : 0;']) {
+    assert.deepEqual(scan(s), [], `실패 이름이 없거나 공용 판정이면 걸리지 않는다: ${s}`);
+  }
+  const ALLOW = [
+    ['util/jsonFileRead.js', 'now < retryAt', '판정 자신(inRetryWindow)'], ['util/jsonFileRead.js', 'now >= retryAt - retryMs', '판정 자신(inRetryWindow)'],
+    ['util/sqliteOpen.js', 'now < retryAt', '양쪽 비교(125회차 — 같은 판정)'], ['util/sqliteOpen.js', 'now >= retryAt - retryMs', '양쪽 비교(125회차 — 같은 판정)'],
+    ...[['agent/svcmonConfigPull.js', 'DATE_NOW < failedUntil'], ['clustercfg/collect.js', 'st.backoffUntil > now'], ['contention/collect.js', 'st.backoffUntil > now'],
+      ['cvp/flow/worker.js', 'now >= _failUntil'], ['dscfg/collect.js', 'st.backoffUntil > now'], ['horizon/sessionCollect.js', 'now - prev.failedAt >= Math.min'],
+      ['hostcfg/collect.js', 'g.retryAt > now'], ['hostcfg/collect.js', 'st.backoffUntil > now'], ['inventory/osProbe.js', 's.osBackoffNextAt > now'], ['inventory/osProbe.js', 's.osBackoffUntil > now'],
+      ['routes/remote.js', 'now - last >= REPROVISION_RETRY_MS'], ['snaphist/poller.js', 'now - lastTry.at < RETRY_MS'], ['storpath/collect.js', 'st.backoffUntil > now'],
+      ['tags/collect.js', 'now >= prev.retryAt'], ['vcenter/updateSession.js', 'now < st.failUntil'], ['vcinfo/collect.js', 'now >= k.retryAt'],
+      ['vmcfg/collect.js', 'st.cfgBackoffUntil > now'], ['vmcfg/collect.js', 'st.devBackoffUntil > now'], ['vmcfg/collect.js', 'st.osBackoffUntil > now'],
+      ['agent/centralStatusOnly.js', 'now - cached.at < (cached.ok ? CAP_TTL_MS : CAP_FAIL_TTL_MS)'], ['dscfg/collect.js', '?.retryAt || 0) > now'], ['hostcfg/cache.js', '?.retryAt || 0) > now'],
+      ['hostcfg/collect.js', '(failOf(vcId, ref)?.retryAt || 0) > now'], ['isidu/poller.js', 'now - last.ts >= iv'], ['routes/api/bmFolders.js', 'now - hit.at < (hit.ok ? TREND_OK_MS : TREND_FAIL_MS)'],
+      ['storage/nodeLoadPoller.js', 'now - cur.at < (cur.map ? NODE_MAP_TTL_MS : NODE_MAP_RETRY_MS)']]
+      .map(([f, e]) => [f, e, '수집 · 통신 실패 뒤 물러남(네트워크 상대 — 읽기 오류 재시도 아님)']),
+    ...[['bmusage/perfAlerts.js', 'now >= p.retryAt'], ['isidu/mailRules.js', 'now - t >= FAIL_ALERT_MIN_MS'], ['focusmon/runner.js', '+ RETRY_MIN_MS > now'], ['security/loginFails.js', 'now - inc.fullAt < LOGIN_FAIL_FULL_EVERY_MS']]
+      .map(([f, e]) => [f, e, '알림 · 발송 · 사람 동작 간격(읽기 재시도 아님)']),
+    ['hostaccess/service.js', 'now - firstFailedAt >= revertRetryWindowMs', '저장된 시한(되돌림 자동 재시도 포기 — 읽기 재시도 아님)'],
+    ['partfault/escalation.js', 'now < _stateErrUntil', '손상 안내를 보이는 기간(표시 — 다시 읽기는 inRetryWindow)'],
+    ['bmusage/monthMigrate.js', 'now - (st.failedAt || 0) < MIGRATE_EXHAUSTED_RETRY_MS', '저장된 월 이관 실패 시각 — 이관 재시도 대기(읽기 재시도 아님)'],
+    ['bmusage/monthMigrate.js', 'now - (st.failedAt || 0) < MIGRATE_RETRY_MS', '위와 같다'],
+    ['central/agentTokens.js', 'now - (_claimTried.get(k) || 0) < CLAIM_RETRY_MS', '토큰 사용 표시 쓰기 시도 간격(읽기 재시도 아님)'],
+    ['util/walCheckpointer.js', 'now - _errSince > _stallMs', 'WAL 정체 감시(진단 — 읽기 재시도 아님)'],
+    ['mock/demo/storage.js', 'now - t < spec.fail * HOUR', '데모 데이터 생성'],
   ];
-  // 예외 — 읽기 재시도 간격이 아니거나(수집 · 알림 주기: 시계 역행 일반은 범위 밖 — 타협으로 보고) 양쪽을 다 보는 곳. 늘리려면 사유를 단다.
-  const ALLOW = new Map([
-    ['util/jsonFileRead.js', '판정 자신(inRetryWindow)'],
-    ['util/sqliteOpen.js', '양쪽 비교(now < retryAt && now >= retryAt - retryMs — 125회차)'],
-    ['sshaccess/usage.js', '양쪽 비교(now - readErrAt < … && now >= readErrAt)'],
-    ['snaphist/poller.js', '하루 스냅샷 수집 재시도 주기(읽기 재시도 간격 아님)'],
-    ['routes/remote.js', '재프로비저닝 재시도 주기(읽기 재시도 간격 아님)'],
-    ['vcinfo/collect.js', 'vCenter 정보 수집 재시도 주기(읽기 재시도 간격 아님)'],
-    ['bmusage/perfAlerts.js', '성능 알림 재발송 시각(읽기 재시도 간격 아님)'],
-    ['tags/collect.js', '태그 수집 새로고침 주기(읽기 재시도 간격 아님)'],
-    ['hostcfg/collect.js', '호스트 구성 빈칸 채우기 수집 재시도 시각(읽기 재시도 간격 아님)'],
-  ]);
   const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : e.name.endsWith('.js') ? [path.join(d, e.name)] : []));
-  const hits = new Map();
+  const hits = [];
   for (const f of walk(SRC)) {
     const rel = path.relative(SRC, f).split(path.sep).join('/');
-    const text = stripComments(realRead(f, 'utf8'));
-    const m = PATS.map((re) => text.match(re)).find(Boolean);
-    if (m) hits.set(rel, m[0]);
+    for (const expr of scan(stripComments(realRead(f, 'utf8')))) hits.push([rel, expr]);
   }
-  const bad = [...hits].filter(([rel]) => !ALLOW.has(rel)).map(([rel, m]) => `${rel}: ${m}`);
-  assert.deepEqual(bad, [], `벽시계 한쪽 비교가 남았다(공용 inRetryWindow 를 쓸 것):\n${bad.join('\n')}`);
-  const stale = [...ALLOW.keys()].filter((rel) => !hits.has(rel));
+  const used = new Set();
+  const bad = hits.filter(([rel, expr]) => { const i = ALLOW.findIndex(([f, e]) => f === rel && expr.includes(e)); if (i >= 0) used.add(i); return i < 0; }).map(([rel, expr]) => `${rel}: ${expr}`);
+  assert.deepEqual(bad, [], `벽시계 한쪽 비교가 남았다(읽기 재시도면 공용 inRetryWindow · 아니면 사유를 달아 예외에 — 식 단위):\n${bad.join('\n')}`);
+  const stale = ALLOW.filter((_, i) => !used.has(i)).map(([f, e]) => `${f}: ${e}`);
   assert.deepEqual(stale, [], `예외 목록에 더는 걸리지 않는 항목이 있다(지울 것): ${stale.join(', ')}`);
-  // 11d 에 고친 곳은 공용 판정을 쓴다(훑기 정규식이 놓치는 다른 모양으로 바꿔도 걸리게 — 양쪽 확인)
-  for (const f of ['servicemap/store.js', 'bmfolders/store.js', 'rack/db.js', 'inventory/osStore.js', 'serverinfo/store.js', 'partfault/escalation.js', 'focusmon/alerts.js']) {
+  // 11d · 11e 에 고친 곳은 공용 판정을 쓴다(훑기가 놓치는 다른 모양으로 바꿔도 걸리게 — 양쪽 확인)
+  for (const f of ['servicemap/store.js', 'bmfolders/store.js', 'rack/db.js', 'inventory/osStore.js', 'serverinfo/store.js', 'partfault/escalation.js', 'focusmon/alerts.js',
+    'sshaccess/usage.js', 'inventory/osDb.js', 'agent/osScanPush.js', 'ipam/scanDatacenterSource.js']) {
     assert.match(stripComments(realRead(path.join(SRC, f), 'utf8')), /inRetryWindow\(/, `${f}: 공용 판정(inRetryWindow)을 쓴다`);
   }
 });

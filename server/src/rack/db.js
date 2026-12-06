@@ -573,6 +573,7 @@ let _mat = null;                               // { h:Set, t:Set, over:{h:Set,t:
 let _matGen = 0;
 let _matLoading = null;
 let _matLoadFailAt = 0;
+const MAT_RETRY_MS = 5000;   // 가림 재료 기록을 못 읽은 뒤 다시 읽기까지(반증 11e S1 — 공용 inRetryWindow: 시계가 뒤로 가면 곧바로 다시 읽는다)
 const _matPend = { h: new Map(), t: new Map() };   // 값 → 처음 본 시각(아직 파일에 쓰지 못한 것)
 let _matFlushTimer = null;
 let _matFlushFails = 0;
@@ -594,7 +595,7 @@ const ownStr = (s) => JSON.parse(JSON.stringify(s));
 async function maskLoad() {
   if (_mat) return _mat;
   if (_matLoading) return _matLoading;
-  if (Date.now() - _matLoadFailAt < 5000) throw new MaskUnavailable('가림 재료 기록을 읽지 못했습니다(잠시 뒤 다시 시도합니다).');
+  if (_matLoadFailAt && inRetryWindow(Date.now(), _matLoadFailAt + MAT_RETRY_MS, MAT_RETRY_MS)) throw new MaskUnavailable('가림 재료 기록을 읽지 못했습니다(잠시 뒤 다시 시도합니다).');
   _matLoading = (async () => {
     const db = await need();
     const m = { h: new Set(), t: new Set(), over: { h: new Set(), t: new Set() } };

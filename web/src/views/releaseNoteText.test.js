@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { releaseLineText } from './releaseNoteText.js';
+import { releaseLineText, releaseUnreadText } from './releaseNoteText.js';
 import { boldParts } from '../components/boldText.jsx';
 
 describe('releaseLineText (WEB2607-08)', () => {
@@ -14,5 +14,21 @@ describe('releaseLineText (WEB2607-08)', () => {
     expect(releaseLineText('a ` b')).toBe('a ` b');
     expect(releaseLineText('plain')).toBe('plain');
     expect(releaseLineText(null)).toBe('');
+  });
+});
+
+describe('releaseUnreadText (반증 11e N4)', () => {
+  it('표지가 없으면 null — 정상 목록에는 줄이 없다', () => {
+    for (const v of [null, undefined, {}, 'x', 3]) expect(releaseUnreadText(v)).toBe(null);
+  });
+  it('사용자 노트 읽기 오류 — 빠졌다 · 원본 그대로 · 추가 · 삭제 거절을 말하고 손상이라 하지 않는다', () => {
+    const t = releaseUnreadText({ user: 'EACCES' });
+    expect(t).toContain('EACCES'); expect(t).toContain('목록에서 빠졌습니다'); expect(t).toContain('원본은 그대로'); expect(t).toContain('거절');
+    expect(t).not.toMatch(/손상돼|손상되었/); expect(t).not.toMatch(/`/);
+  });
+  it('내장본 읽기 오류도 따로 말한다 · 코드 모양이 아니면 그대로 그리지 않는다', () => {
+    expect(releaseUnreadText({ builtin: 'EIO' })).toContain('내장 변경 이력');
+    const t = releaseUnreadText({ user: '<b>x</b>' });
+    expect(t).not.toContain('<b>'); expect(t).toContain('(읽기 오류)');
   });
 });

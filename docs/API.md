@@ -958,7 +958,7 @@ Prometheus/OTel 익스포터(선택 토큰).
 | GET | `/provision/saved/:id` | 권한 `vm.provision` | [server/src/routes/api/provision.js:66](../server/src/routes/api/provision.js#L66) |
 | GET | `/provision/sources` | 권한 `vm.provision` | [server/src/routes/api/provision.js:35](../server/src/routes/api/provision.js#L35) |
 | GET | `/release-notes` | — | [server/src/routes/api/searchNotes.js:37](../server/src/routes/api/searchNotes.js#L37) |
-| GET | `/release-notes/since` | — | [server/src/routes/api/searchNotes.js:43](../server/src/routes/api/searchNotes.js#L43) |
+| GET | `/release-notes/since` | — | [server/src/routes/api/searchNotes.js:45](../server/src/routes/api/searchNotes.js#L45) |
 | GET | `/search/inventory` | — | [server/src/routes/api/invSearch.js:53](../server/src/routes/api/invSearch.js#L53) |
 | POST | `/search/nl` | — | [server/src/routes/api/searchNotes.js:15](../server/src/routes/api/searchNotes.js#L15) |
 | GET | `/settings/ssh-access` | 역할 `admin` · `requireSettingsOwner` | [server/src/routes/api/sshAccess.js:45](../server/src/routes/api/sshAccess.js#L45) |

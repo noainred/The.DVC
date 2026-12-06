@@ -11,6 +11,8 @@ import { config, loadVcenterConfig } from '../config.js';
 import { listCollectors, registryLoadError } from '../collector/registry.js';
 import { listDatacenters, getDatacenterAssign, datacentersLoadError } from '../datacenter/store.js';
 import { summarizeRegistryError } from '../util/registryCore.js';
+import { registryLoadError as vcRegistryLoadError } from '../vcenter/registry.js';   // 반증 11e N1: vcenters.json 손상(형식 오류)도 입력 오류로
+import { inRetryWindow } from '../util/jsonFileRead.js';   // 반증 11e S2: memo 시한도 공용 판정(시계가 뒤로 가면 곧바로 다시 만든다)
 import { listScanAgents, scanResultAgents, scanRev, scanSettingsLoadError, LOCAL } from './scanStore.js';
 import { resolveAgentDatacenters, datacenterMapSig, agentVcenterIds } from './scanDatacenter.js';
 
@@ -51,6 +53,8 @@ function scanDatacenterInputs() {
     if (r?.readError) errors.vcenters = `vCenter 등록부를 읽지 못했습니다(${String(r.readError).slice(0, 32)})${r.file ? ' — 마지막으로 읽은 목록으로 판정' : ''}`;
     return r.vcenters || [];
   }, []);
+  // 반증 11e N1(재현): loadVcenterConfig 는 손상(형식 오류)에 콘솔만 찍고 빈 목록을 낸다(readError 없음) — 등록부의 공용 판정으로 손상 · 손상 보존본만 남음도 싣는다.
+  if (!errors.vcenters) { const le = safe('vcenters', () => vcRegistryLoadError(), null); if (le) errors.vcenters = String(summarizeRegistryError(le)?.label || 'vCenter 등록부를 읽지 못했습니다').slice(0, 200); }
   const collectors = safe('collectors', () => listCollectors(), []);
   if (!errors.collectors) { const le = safe('collectors', () => registryLoadError({ skipLoad: true }), null); if (le) errors.collectors = String(summarizeRegistryError(le)?.label || '수집 서버 등록부를 읽지 못했습니다').slice(0, 200); }
   const datacenters = safe('datacenters', () => listDatacenters(), []);
@@ -77,7 +81,8 @@ function resultAgents(into) {
 export function currentScanDatacenters(snapVcenters = [], { now = Date.now() } = {}) {
   const snapKey = (Array.isArray(snapVcenters) ? snapVcenters : []).map((v) => `${v?.id}:${v?.collectedBy || ''}:${v?.collectSource || ''}`).join('|');
   if (_memo && _memo.snapKey === snapKey) {
-    if (now - _memo.at < TTL_MS) return _memo;
+    // 반증 11e S2(재현): 한쪽 비교(now - at < TTL)는 시계가 뒤로 가면 그 차만큼 참이라 오류 판(degraded)을 다시 만들지 않았다 — 아래 회복 장치가 꺼졌다.
+    if (inRetryWindow(now, _memo.at + TTL_MS, TTL_MS)) return _memo;
     // 화면 반증 11d S11d-2: 입력 하나라도 못 읽은 채 만든 판(degraded)은 토큰이 같아도 연장하지 않는다 — TTL 마다 다시 만든다.
     //   토큰(파일 stat)은 '파일이 바뀌었나' 만 답한다. 권한 복구 · 일시 EIO 처럼 파일이 그대로인 회복은 stat 이 같다(11c 의 비트는 스캔 설정 하나만 덮었다).
     const degraded = Object.keys(_memo.inputs?.errors || {}).length > 0;

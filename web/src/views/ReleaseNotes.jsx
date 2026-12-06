@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { fetchJson, postJson, delJson } from '../api.js';
 import { Modal, Loading } from '../components/ui.jsx';
 import BoldText from '../components/boldText.jsx';
-import { releaseLineText } from './releaseNoteText.js';
+import { releaseLineText, releaseUnreadText } from './releaseNoteText.js';
 import { openIssueQuery } from './issues/issueText.js';
 
 /** 버전 배지 클릭 시 열리는 릴리즈 노트(변경 이력) 모달. 관리자는 기록 추가 가능. */
@@ -39,6 +39,8 @@ export default function ReleaseNotes({ isAdmin, onClose }) {
           </div>
 
           {msg && <div className="login-error" style={{ marginBottom: 10 }}>{msg}</div>}
+          {/* 반증 11e N4: 노트 파일을 못 읽은 동안 빠진 목록임을 알린다(서버 unread) */}
+          {releaseUnreadText(data.unread) && <div className="login-error" data-testid="release-unread" style={{ marginBottom: 10 }}>{releaseUnreadText(data.unread)}</div>}
 
           {adding && (
             <div className="card" style={{ marginBottom: 12 }}>

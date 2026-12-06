@@ -15,6 +15,7 @@ import zlib from 'node:zlib';
 import { promisify } from 'node:util';
 import { config, currentVersion } from '../config.js';
 import { envPositive } from '../util/envNumber.js';
+import { inRetryWindow } from '../util/jsonFileRead.js';   // 반증 11e S3: 전체 전송 간격도 공용 판정
 import { reqTimeoutMs } from './envTimeout.js';
 import { resilientFetch } from '../util/resilientFetch.js';
 import { readCentralReply, dropSummaryOf, mergeDrop, warnDrop } from './centralReply.js';
@@ -79,6 +80,10 @@ async function post(body) {
 }
 
 /** 지금 전체를 보낸다(타이머 · 시험이 부른다). */
+// 반증 11e S3: 시험이 세대 읽기 실패를 주입한다(실제 진입 함수를 부르는 시험 — 진입 함수 서명은 인자 없이 그대로: edgeSweep2574 IMP-06)
+let _genForTest = null;
+export function _setOsStoreGenForTest(fn) { _genForTest = typeof fn === 'function' ? fn : null; }
+const readGen = () => (_genForTest || osStoreGen)();
 export async function pushOsScanNow() {
   const now = Date.now();
   if (!osScanPushEnabled()) return { ok: false, reason: 'push 비활성' };
@@ -90,7 +95,7 @@ export async function pushOsScanNow() {
   const central = { kept: 0, same: 0, unknownVm: 0, clamped: 0, overLimit: 0 };
   try {
     // 화면 반증 11d S11d-5: 세대 읽기도 try 안에서 — osStoreGen 은 미룬 들여오기가 있으면 적재(ready)를 하므로 던질 수 있다. 밖에서 던지면 running 이 영영 true 로 남아 push 가 멈췄다.
-    genAt = osStoreGen();
+    genAt = readGen();
     const slim = guestRecordsAll().map(slimOsRecord).filter((r) => r.vmId && r.vcenterId && r.at != null);
     records = slim.length;
     chunks = chunkOsRecords(slim);
@@ -117,7 +122,11 @@ export async function pushOsScanNow() {
 /** 한 틱 — 바뀐 것이 있거나 한 시간이 지났으면 보낸다(시험이 실제 타이머 경로를 부를 수 있게 떼어 냈다). */
 export function osScanPushTick(now = Date.now()) {
   if (!osScanPushEnabled() || running) return null;
-  if (osStoreGen() === lastOkGen && now - lastOkAt < FULL_MS) return null;
+  // 반증 11e S3(재현): 틱이 try 밖에서 세대를 먼저 읽어, 적재가 던지면 타이머 콜백이 던지고 상태(last)는 비었다(무음 실패) — pushOsScanNow 안의 고침(S11d-5)이
+  //   실제 경로(이 틱이 유일한 호출부)에서는 닿지 않았다. 못 읽으면 보내러 간다 — pushOsScanNow 가 같은 실패를 상태에 남긴다.
+  let g; try { g = readGen(); } catch { g = NaN; }
+  // 한 시간 전체 전송 간격도 공용 판정(한쪽 비교면 시계가 뒤로 간 만큼 따라잡기 전송이 멈춘다)
+  if (g === lastOkGen && inRetryWindow(now, lastOkAt + FULL_MS, FULL_MS)) return null;
   return pushOsScanNow();
 }
 
@@ -128,4 +137,4 @@ export function startOsScanPush() {
   timer.unref?.();
   console.log(`[os-scan-push] started — ${Math.round(CHECK_MS / 1000)}초마다 확인 · 바뀐 것이 있거나 ${Math.round(FULL_MS / 60_000)}분이 지나면 전체 전송`);
 }
-export function _resetOsScanPushForTest() { last = null; lastOkAt = 0; lastOkGen = -1; running = false; }
+export function _resetOsScanPushForTest({ okAt = 0, okGen = -1 } = {}) { last = null; lastOkAt = okAt; lastOkGen = okGen; running = false; _genForTest = null; }

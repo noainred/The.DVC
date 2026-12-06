@@ -54,13 +54,18 @@ function cmpVersionDesc(a, b) {
 let _notesCache = null; // { key, list }
 let _builtin = null;    // { key, notes } — 내장본(1.9MB 파싱)은 따로 둔다: 사용자 파일이 읽기 오류인 동안 목록을 캐시하지 않아도 내장본을 다시 파싱하지 않게
 const statKey = (f) => { try { const st = fs.statSync(f); return `${st.mtimeMs}:${st.size}`; } catch { return '-'; } };
-export function listNotes() {
+export function listNotes() { return listNotesWithStatus().notes; }
+/**
+ * 목록 + 못 읽은 파일 표지(반증 11e N4 — 읽기 오류 동안 사용자 노트가 빠진 목록이 '기록 없음' 과 구별되지 않았다).
+ * @returns {{ notes: any[], unread: null | { user?: string, builtin?: string } }} unread 의 값은 오류 코드(EACCES 등)
+ */
+export function listNotesWithStatus() {
   const key = `${statKey(BUILTIN)}|${statKey(USER_FILE)}`;
-  if (_notesCache && _notesCache.key === key) return _notesCache.list.slice();
-  const { list, degraded } = buildNotes();
+  if (_notesCache && _notesCache.key === key) return { notes: _notesCache.list.slice(), unread: null };
+  const { list, unread } = buildNotes();
   // 11d R2: 읽기 오류 판은 캐시하지 않는다 — 권한을 고친 회복은 파일 stat 이 그대로라 열쇠가 같다(11c 의 stat 토큰 함정과 같은 뜻)
-  if (!degraded) _notesCache = { key, list };
-  return list.slice();
+  if (!unread) _notesCache = { key, list };
+  return { notes: list.slice(), unread };
 }
 /** 시험 전용 — 내장본 캐시를 비운다(다음 목록이 디스크를 본다). */
 export function _resetBuiltinNotesForTest() { _builtin = null; _notesCache = null; }
@@ -77,7 +82,8 @@ function buildNotes() {
   const b = builtinNotes(); const u = userNotes();
   for (const n of b.notes) byVersion.set(n.version, { ...n, source: 'builtin' });
   for (const n of u.notes) byVersion.set(n.version, { ...n, source: 'user' });
-  return { list: [...byVersion.values()].sort((a, b2) => cmpVersionDesc(a.version, b2.version)), degraded: !!(b.readError || u.readError) };
+  const unread = b.readError || u.readError ? { ...(u.readError ? { user: u.readError } : {}), ...(b.readError ? { builtin: b.readError } : {}) } : null;
+  return { list: [...byVersion.values()].sort((a, b2) => cmpVersionDesc(a.version, b2.version)), unread };
 }
 
 /** Add or update a user-recorded note (admin). */

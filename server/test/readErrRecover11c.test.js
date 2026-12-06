@@ -349,17 +349,28 @@ test('S11d-2 스캔 데이터센터 판정 — DataCenter · 수집 서버 · vC
   });
 });
 
-test('S11d-5 엣지 push(pushOsScanNow) — 세대 읽기는 try 안이다: 적재가 던져도 finally 가 진행 표지(running)를 내린다(밖이면 push 가 영영 \'진행 중\')', () => {
-  const src = stripComments(origRead(path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'src', 'agent', 'osScanPush.js'), 'utf8'));
-  const at = src.indexOf('export async function pushOsScanNow');
-  assert.ok(at >= 0, '시험 전제: 함수');
-  const fn = src.slice(at, src.indexOf('\n}\n', at));
-  const iRun = fn.indexOf('running = true'); const iTry = fn.indexOf('try {'); const iGen = fn.indexOf('osStoreGen()');
-  assert.ok(iRun >= 0 && iTry > iRun, '시험 전제: running 을 세운 뒤 try');
-  assert.ok(iGen > iTry, `osStoreGen() 은 try 안에서 부른다(위치 ${iGen} · try ${iTry})`);
-  assert.match(fn, /finally\s*\{\s*running = false;/, 'finally 가 running 을 내린다');
-  assert.equal(fn.split('osStoreGen()').length - 1, 1, '세대 읽기는 한 곳');
+test('반증 11e S2 스캔 데이터센터 판정 — 오류 판은 시계가 뒤로 가도 다시 만든다(예전: memo 시한이 한쪽 비교라 역행한 만큼 같은 오류 판)', async () => {
+  await quiet(async () => {
+    fs.writeFileSync(CF('datacenters.json'), JSON.stringify({ datacenters: [{ id: 'dc1', name: 'DC1' }], assign: {} }));
+    fs.writeFileSync(CF('ipam-scan.json'), JSON.stringify({ agents: { 'edge-a': { datacenterId: 'dc1', ranges: [] } } }));
+    const pick = (m) => m.map.get('edge-a')?.datacenterId ?? null;
+    const t = Date.now() + 500_000;
+    clock += JFR.READ_RETRY_MS + 1;
+    fs.writeFileSync(CF('datacenters.json'), JSON.stringify({ datacenters: [{ id: 'dc1', name: 'DC1-c' }], assign: {} }));
+    fail('datacenters.json'); SDS.invalidateScanDatacenters();
+    const a = SDS.currentScanDatacenters([], { now: t });
+    assert.ok(a.inputs.errors.datacenters, '시험 전제: 오류 판');
+    heal('datacenters.json'); clock += JFR.READ_RETRY_MS + 1;
+    const b = SDS.currentScanDatacenters([], { now: t - 9 * 3_600_000 });
+    assert.notEqual(b, a, '시계가 9시간 뒤로 — 오류 판을 그대로 돌려주지 않는다');
+    assert.equal(pick(b), 'dc1', '회복이 보인다');
+    const c = SDS.currentScanDatacenters([], { now: t - 9 * 3_600_000 + 1000 });
+    assert.equal(c, b, '대조: 오류 없는 판은 시한 안에서 그대로(다시 만들지 않는다)');
+    SDS.invalidateScanDatacenters();
+  });
 });
+
+// S11d-5(엣지 push 세대 읽기)는 반증 11e S3 에서 소스 글자 위치 시험을 걷어 내고 실제 진입 함수(틱 · pushOsScanNow)를 부르는 시험으로 옮겼다 — readErrRecover11e.test.js.
 
 test('R1 공통 기능 목록 — 못 읽음(권한 · I/O)을 stat 열쇠로 캐시하지 않는다: 파일 그대로 권한만 고친 회복이 다음 호출에 보인다', () => {
   const MOD = { file: 'server/src/util/x.js', scope: 'server-util', summary: '설명', exports: ['a'], users: 3, areas: 2, areaCounts: [['server:storage', 2]], tests: 1, testFiles: ['server/test/x.test.js'], twin: null };
