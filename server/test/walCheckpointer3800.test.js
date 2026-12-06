@@ -1,7 +1,7 @@
 import './_isolateConfig.js';
 /**
  * v3.80 — WAL 체크포인트 워커(util/walCheckpointer.js) 회귀 고정.
- *   ① walWorker 로 연 연결: 주 연결 자동 체크포인트는 최후 방어선 HARD_PAGES(v3.82 — 처음 판 0) · 워커가 WAL 을 본체로 옮긴다(주 스레드가 체크포인트하지 않아도)
+ *   ① walWorker 로 연 연결: 주 연결 자동 체크포인트는 최후 방어선 HARD_PAGES(v3.84 — 처음 판 0) · 워커가 WAL 을 본체로 옮긴다(주 스레드가 체크포인트하지 않아도)
  *   ② 주 연결을 닫으면 워커 연결도 닫는다(등록 해제) · 다시 열면 다시 등록
  *   ③ 워커가 죽으면 모든 주 연결의 자동 체크포인트를 1,000 으로 되돌린다(WAL 이 끝없이 자라지 않게) · 그 뒤에는 옮기지 않는다
  *   ④ walWorker 를 주지 않은 연결 · SQLITE_WAL_WORKER=0 · 메모리 DB 는 예전 그대로
@@ -44,7 +44,7 @@ test('① ② 워커가 체크포인트한다 · 닫으면 해제', async (t) =>
   await W._resetWalCheckpointerForTest({ tickMs: 50, gapMs: 0 });
   const db = await openDb('a.db', { walWorker: true });
   assert.ok(await until(() => W.walOffloadStatus().files.on === 1), '워커가 답한다');
-  assert.equal(auto(db), W.HARD_PAGES, '주 연결 자동 체크포인트는 최후 방어선(HARD_PAGES — v3.82 · 처음 판 0 은 WAL 이 끝없이 자랐다)');
+  assert.equal(auto(db), W.HARD_PAGES, '주 연결 자동 체크포인트는 최후 방어선(HARD_PAGES — v3.84 · 처음 판 0 은 WAL 이 끝없이 자랐다)');
   burst(db, 20_000);   // 약 5MB — 자동 체크포인트(1,000쪽)였다면 이 COMMIT 안에서 주 스레드가 옮겼다
   // 주 연결은 옮기지 않았다 — 옮겨지지 않은 프레임이 남아 있다가 워커가 옮긴다
   assert.ok(await until(() => W.walOffloadStatus().checkpoints >= 1), '워커가 체크포인트했다');

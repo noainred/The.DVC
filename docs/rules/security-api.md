@@ -1132,6 +1132,13 @@
       - N10-2(재현): 예약 켜진 그룹이 0개(아는 0)인데 보류면 덧글이 '그룹 보류 중 · 스케줄 0' → 그때는 보류를 말하지 않는다(그룹 수를 모르면 — g null · sched 가 수 아님 — 그대로 말한다). 시험 `backupSummaryNext9`.
       - 변이(메인 — 10회차 수정 16건): 16/16 잡힘 · 원본 복원 대조(`git diff` 같음). 손상 · 없음 갈래의 회복 적재(읽기 오류 → 손상/없음)는 시험이 따로 부르지 않는다(같은 `settled()` 한 줄 — 참고).
       - 참고: `settingsUnreadableError` 는 안에서 catch 해 던지지 않아 `holdReasonOf` 의 '던지면 그 파일' 갈래는 설정에서 닿지 않는다 · Summary 응답 `bareosRegistryUnreadable` 은 웹이 읽지 않는다(시험만).
+    - **Chromium 15회차(A 정상 · R 원장 자리에 폴더 × 1440/400 — dist 70d8fd5bb · 측정 Sonnet · 판독 메인)**: 10회차 수정 셋을 화면으로 확인했다 —
+      S10-1 R 머리 수 '—'(흐린 색 · title '결과를 모르는 VM 1,461대는 빼고 셌습니다 — 이 수는 하한입니다 …') · A '1,459대'(빨강) ·
+      N10-2 R '다음 회차 내일 21:00 · 그룹 0 · 스케줄 10'(보류 덧글 없음) · S10-2 R '지금 보내 보기' 결과 '… 계산은 VM 수 모름(아는 것 0 · 결과를 못 읽은 1,461대)'.
+      문서 넘침 0 · pageerror 0 · console error 는 400 에서 1건씩(같은 서버에 1분 안에 다시 눌러 '1분에 한 번' 응답 — 원문은 받지 못했다).
+      찾은 것: 찾기 카드 결과 줄이 한글 낱말 가운데서 꺾였다(1440 '‘모름’ 으 / 로' · 400 '한 / 번도' — 칸에 wordBreak 가 없었다, 이 작업 전부터) → keep-all + anywhere
+      (시험 `backupStaleLowerBound10` 배선 · 변이: 빼면 실패). 참고: 모름만 있을 때 뒤 세부 수('한 번도 없음 0 · … · 법인 0곳')는 아는 VM 안의 수라 0 이다
+      (바로 뒤 '결과를 못 읽은 N대는 ‘모름’ 으로 따로') — 바꾸지 않았다. 표의 법인 이름 말줄임 · 400px 표 머리 넓이(1097>335)는 `STable minWidth` 가로 스크롤 영역 안이다(코드 확인).
 
 - **root 로 넘기는 sudo 는 인자 무제한 명령을 허용하지 않는다 — root 소유 인자 검사 래퍼**(보안 잔여 11-27 M-5 — 2026-09-12 감사 M-5 · 2026-11-08 OLD-1 · 사용자 결정 '래퍼로 제한' ·
   `packaging/offline/vmware-portal-firewall-cmd` → `/usr/local/libexec/vmware-portal-firewall-cmd` · 상세 `server/src/hostaccess/CLAUDE.md` '실행 경계' · 회귀 `server/test/secResidual1127FwWrapper.test.js` 16개 · 변이 45 중 44):

@@ -1,6 +1,6 @@
 import './_isolateConfig.js';
 /**
- * v3.82 WAL 반증 2 — 워커 등록 다시 시도(X1) · 쓰기 차례 깨우기(R3) · 기본 주기(R2) 회귀 고정(util/walCheckpointer.js · walCheckpointerWorker.js).
+ * v3.84 WAL 반증 2 — 워커 등록 다시 시도(X1) · 쓰기 차례 깨우기(R3) · 기본 주기(R2) 회귀 고정(util/walCheckpointer.js · walCheckpointerWorker.js).
  *
  *  X1(v3.80 부터 — 재현): 워커 연결은 busy_timeout 0 이라 등록 중 스키마 읽기가 주 스레드 쓰기와 겹치면 'database is locked' 로 한 번에 실패했고
  *    (켬 회차 10번 중 3번은 추정 — 사유 포착 1회 + strace 추정 2회 · WAL 반증 3 모형(부하 섞임): **새 DB 파일**에 첫 스키마 · 쓰기가 들어가는 순간 3/40 · 1/80, 남은 WAL · 기존 파일은 0),

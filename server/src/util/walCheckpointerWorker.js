@@ -10,7 +10,7 @@
  *   같은 차례 안에서 값이 그대로인 `PRAGMA user_version` 을 써 그 fsync 를 여기서 치른다(내용 변화 없음 · 프레임 하나). 차례(잠금 낱말)를 주 스레드가 쥐고 있으면
  *   그 파일은 이번 틱을 건너뛴다 — 주 스레드를 기다리게 하지 않는다. 다시 시작 쓰기가 실패하면(주 스레드가 차례 없이 쓰는 중) 그대로 둔다 — 주 연결이 예전처럼 다시 시작한다.
  *
- * WAL 크기 상한(v3.82 — walCheckpointer.js 머리말 'WAL 크기 상한'): WAL 파일이 SOFT 를 넘으면 간격(GAP)을 무시하고 그 틱에 옮기고, 주 스레드의 'kick' 이 오면
+ * WAL 크기 상한(v3.84 — walCheckpointer.js 머리말 'WAL 크기 상한'): WAL 파일이 SOFT 를 넘으면 간격(GAP)을 무시하고 그 틱에 옮기고, 주 스레드의 'kick' 이 오면
  *   바로 한 틱 돈다. 이 연결에도 `journal_size_limit=LIMIT`(≤ SOFT) — 다시 시작한 첫 커밋(user_version 쓰기)이 파일을 그 크기로 자른다(처음 판은 커진 WAL 이 그대로 남았다).
  *
  * openSqlite 를 쓰지 않는다(audit2613f 예외): 주 스레드가 openSqlite 로 이미 연 WAL 파일에 붙는 체크포인트 전용 연결이다 — 권한 · 저널 모드는
@@ -152,7 +152,7 @@ function tick() {
     if (mt == null || (mt === c.lastMtime && !big)) { c.dirtySince = 0; continue; }   // WAL 이 없거나 지난 체크포인트 뒤 바뀌지 않았다
     if (!c.dirtySince) c.dirtySince = now;
     if (now - c.dirtySince > STALL_MS) stuck++;              // 바뀐 WAL 을 STALL_MS 넘게 다 옮기지 못했다 — 주 스레드가 되돌린다(반증 F3 · 파일별)
-    if (!big && now - c.lastAt < GAP_MS) continue;           // 너무 잦은 fsync 를 피한다(쓰기 몰림은 다음 틱에 한 번에) — 단 상한을 넘었으면 기다리지 않는다(v3.82)
+    if (!big && now - c.lastAt < GAP_MS) continue;           // 너무 잦은 fsync 를 피한다(쓰기 몰림은 다음 틱에 한 번에) — 단 상한을 넘었으면 기다리지 않는다(v3.84)
     // 차례 — 주 스레드가 쓰는 중이면 이 파일은 다음 틱에(기다리지 않는다). 체크포인트부터 다시 시작까지 한 차례다(사이에 주 연결이 쓰면 그쪽이 다시 시작한다).
     if (c.lock && !acquire(c.lock)) { busySkips++; continue; }
     try {

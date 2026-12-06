@@ -1,7 +1,7 @@
 import './_isolateConfig.js';
 /**
- * v3.82 WAL 반증 2 R1(변이 B3 생존 — 지표 DB 시험 40개 전부 통과): metrics/db.js insertManyAsync 의 기본 조각 시간(sliceMs = 15)을 1e9 로 바꿔도
- *   녹색이었다 — 이 기본값 하나로 v3.80 샘플러 조각 적재(한 트랜잭션 200~364ms 멈춤)와 v3.82 백필 조각(주 스레드 host-temp 체크포인트)이 함께 되돌아간다.
+ * v3.84 WAL 반증 2 R1(변이 B3 생존 — 지표 DB 시험 40개 전부 통과): metrics/db.js insertManyAsync 의 기본 조각 시간(sliceMs = 15)을 1e9 로 바꿔도
+ *   녹색이었다 — 이 기본값 하나로 v3.80 샘플러 조각 적재(한 트랜잭션 200~364ms 멈춤)와 v3.84 백필 조각(주 스레드 host-temp 체크포인트)이 함께 되돌아간다.
  *   기본 옵션으로 5만 행을 넣으면 여러 조각으로 나뉘어야 한다(조각 수는 기계 속도에 따라 다르다 — 1 이 아니기만 본다) · 원본 · 롤업 행은 그대로.
  */
 import test from 'node:test';

@@ -1,5 +1,5 @@
 /**
- * 보안 잔여 11-27 화면 반증 7회차(v3.82) — Backup › Summary 에서 Bareos 를 모르는 동안 '모름' 이 0 으로 보이던 것.
+ * 보안 잔여 11-27 화면 반증 7회차(v3.84) — Backup › Summary 에서 Bareos 를 모르는 동안 '모름' 이 0 으로 보이던 것.
  *   재현(Chromium 7회차 · Bareos 설정 파일을 못 읽는 목 상태): '지금 실행 중' 아래 'Bareos 0' · '백업된 용량' 아래 'Bareos 0 GB'(합계는 부분 합인데 표지 없음) ·
  *   7일 칸 'Bareos 0' · 'Full 0'. 서버는 bareosUnknownSites · bareosSettingsUnreadable · groupsUnreadable 로 이미 밝히고 있었고 화면이 그 표지를 숫자 줄 · 7일 칸에서 쓰지 않았다.
  *   ① 숫자 줄 — 일부 모르면 하한 '≥' · 24시간 세 수는 부분 합 '*' · 모두 모르면 Bareos 몫 '—' ② 용량 막대 '*' 와 숫자 줄이 같은 판정(siteBytesPartial 하나)

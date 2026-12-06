@@ -1,6 +1,6 @@
 import './_isolateConfig.js';
 /**
- * v3.82 — WAL 크기 상한(util/walCheckpointer.js 머리말 'WAL 크기 상한') 회귀 고정.
+ * v3.84 — WAL 크기 상한(util/walCheckpointer.js 머리말 'WAL 크기 상한') 회귀 고정.
  *
  * 재현(3.81.0 · 목 서버 A/B): 체크포인트를 '파일마다 10초 간격' 으로만 하고 주 연결 자동 체크포인트가 0 이라, 대량 쓰기 동안 WAL 이 10초에 1.49GB 까지 자랐다
  *   (60초 WAL 합 4.05GB — 끄기 스위치 SQLITE_WAL_WORKER=0 이면 58MB · 병합 전 판 57MB). journal_size_limit 이 없어 다시 시작한 뒤에도 파일이 줄지 않았다.
@@ -64,7 +64,7 @@ test('① ② 간격이 길어도 WAL 은 상한 근처에서 멈춘다(되밀�
   const s = W.walOffloadStatus();
   assert.ok(maxWal < 3 * MB, `WAL 최대 ${(maxWal / MB).toFixed(2)}MB — 상한(1MB) + 쓰기 한 번 근처에서 멈춰야 한다(되밀기 없으면 약 18MB) · ${JSON.stringify(s)}`);
   assert.ok(s.pressureWaits >= 3, `되밀기가 여러 번 기다렸다(${s.pressureWaits})`);
-  // v3.82 반증 S1(재현 — CPU 를 나눠 쓰는 러너에서 흔들림): restarts 는 틱이 끝난 뒤 박동(beat)으로 늦게 더해진다 — 파일이 잘린 것보다 늦을 수 있어 기다린다
+  // v3.84 반증 S1(재현 — CPU 를 나눠 쓰는 러너에서 흔들림): restarts 는 틱이 끝난 뒤 박동(beat)으로 늦게 더해진다 — 파일이 잘린 것보다 늦을 수 있어 기다린다
   assert.ok(await until(() => W.walOffloadStatus().restarts >= 3, 3_000), `워커가 다시 시작했다(${W.walOffloadStatus().restarts})`);
   assert.equal(s.pressureGiveUps, 0, '읽는 쪽이 없으면 시한까지 가지 않는다');
   assert.equal(s.dead, null, '되돌리지 않았다');
@@ -123,7 +123,7 @@ test('⑤ 주 연결 자동 체크포인트는 HARD_PAGES(0 아님) · 되돌리
   if (!sqlite) return t.skip('node:sqlite 없음');
   assert.ok(W.HARD_PAGES >= 4_096 && W.HARD_PAGES * 4096 >= 2 * W.SOFT_BYTES, '방어선은 상한보다 넉넉히 위 — 평소에는 닿지 않는다');
   assert.ok(W.SOFT_BYTES >= 8 * MB && W.SOFT_BYTES <= 128 * MB, '상한은 MB 단위(너무 작으면 체크포인트가 잦고 너무 크면 디스크를 먹는다)');
-  // v3.82 반증 S3(변이 생존 — 동작 시험은 모두 주입값을 쓴다): 운영 상수 자체의 범위
+  // v3.84 반증 S3(변이 생존 — 동작 시험은 모두 주입값을 쓴다): 운영 상수 자체의 범위
   assert.ok(W.LIMIT_BYTES <= W.SOFT_BYTES / 4 && W.LIMIT_BYTES <= 8 * MB, `자르는 크기는 평소 크기(약 4MB) — 상한과 같으면 다시 시작한 WAL 이 상한 크기로 남는다(${W.LIMIT_BYTES})`);
   assert.ok(W.HARD_PAGES * 4096 <= 4 * W.SOFT_BYTES, `방어선이 사실상 없음(3.81.0 꼴)이 되지 않게 — 상한의 4배 안(${W.HARD_PAGES}쪽)`);
   assert.ok(W.PRESSURE_WAIT_MS >= 1_000 && W.PRESSURE_WAIT_MS <= 30_000, `되밀기 시한은 초 단위 — 읽는 쪽이 막는 동안 쓰기가 분 단위로 늦지 않게(${W.PRESSURE_WAIT_MS})`);
