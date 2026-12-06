@@ -33,12 +33,16 @@
     데모 항목의 표시 값(담당 엣지 등)은 데모 계정에게도 관리자와 같게 — 가리는 것은 사람 항목만(사람 장비 없는 설치본 = 관리자와 같은 응답).
   · **장비 하나를 보는 GET(`/:id/...`)은 같은 파일 형제 라우트의 데모 가드를 그대로**(스토리지 `/areas` · `/areas/json` 만 `demoGuard` 가 빠져 사람 장비의 수집 원문이 나갔다 — 반증 5회차).
     데모 계정이 시작할 수 없는 실행(쓰기 허용 목록 밖 POST)의 진행 조회 GET 은 데모에게 404(있는 실행은 모두 사람 것 — SAN 스위치 `test/:runId`).
+    **감사 생략 POST(미리보기 등 읽기성 POST)도 같은 판정을 지난다** — 하네스의 읽기성 POST 스윕은 빈 본문이라 404 만 받아 이 경로를 보지 못했다(반증 7회차 — SAN 플로우 `preview` 가 사람 스위치의 점검 기록 · 플로우 총수 · 명령을 냈다).
+    요약 수(주기 회차 · 합계)도 보일 항목만 센다 — 항목마다 결과를 기억하고 판본별로 센다(`flowJobs.js lastShowCycle(shown)`).
   · **설정 탭 GET 은 두 겹**: READ_DENY + 라우트 안 `isAdminReq` 가림(`/api/tools/cvp/flow/settings` — 같은 도구의 /status 가 이미 가리는 bind · 송신원을 설정 응답도 같은 판정으로).
   · **계정 이름**: 데모 계정에는 포탈 계정 이름을 싣지 않는다(`demoAccountView` · `ACCOUNT_KEYS` — v2.901 savedBy 의 확장). 'by' · 'user' 는 다른 뜻으로도 쓰는 이름이라 계정 이름임을 확인한 라우트에만 건다.
   · **메일 · 서버 응답 원문**(`sent[].error` 등)은 IPv4 가림(maskBmList · redact)으로 부족하다 — 호스트 이름 SMTP 주소 · 배너가 남는다. 응답 직전에 `demoMailTextView(req.user, 값, [칸])` 하나.
     `demoMailText` 깊이 상한은 닫힌다(상한 너머 글자 → 고정 문구 · 객체 → null).
   · **선택 목록은 화면이 쓰는 칸만**: 다른 화면의 선택 목록에 등록부 항목을 통째로 싣지 않는다 — 법인은 `datacenter/store.js datacenterChoices()`(id · name). 메모 · 지역 같은 관리 칸은 관리자 등록 화면 라우트에만 있고
-    그 라우트의 데모 판본은 메모를 비운다(`demoMasked.notes` — 데모 법인을 가를 표지가 없어 데모 법인의 메모도 빈다). '다른 라우트로는 안 나간다' 는 주장은 grep 과 operator 호출로 확인한 뒤에 적는다(6회차 전제 오류 — operator 도 도구 다섯 곳에서 note 를 받았다).
+    그 라우트의 데모 판본은 메모를 비운다(`demoMasked.notes` — 데모 법인을 가를 표지가 없어 데모 법인의 메모도 빈다). 판정은 `datacenter/store.js datacenterDemoView` 하나(반증 7회차):
+    **허용 목록**(id · name · region · note — `{ ...d, note: '' }` 같은 거부 목록은 손으로 넣은 칸을 싣는다) · 리전도 관리자가 적는 글자라 **인벤토리 vCenter 지역 값(요청자 조회 범위)과 같은 것만**
+    (operator 도 /vcenters 로 받는 값 · 데모 법인은 vCenter 지역을 쓴다 — 다르면 비우고 `demoMasked.regions`) · 순서 라우트(datacenter-order)도 같은 판정. '다른 라우트로는 안 나간다' 는 주장은 grep 과 operator 호출로 확인한 뒤에 적는다(6회차 전제 오류 — operator 도 도구 다섯 곳에서 note 를 받았다).
     **데모 요청은 전역 등록부를 쓰지 않는다** — 조회가 부수 효과로 쓰는 백필(법인 자동 생성)은 범위 계정과 같이 데모 계정에서도 건너뛴다.
   · **Bareos 데모 판본 = 데모 Director 만**: `routes/api/bareosBackup.js bareosSettingsFor(user)`(→ `bareos/demoView.js demoDirectorSettings` — `isDemoActive() === true` 일 때만 설정 그대로, 아니면 Director · 매핑 0개 + 뺀 수) ·
     기록 판정 `bareosRecordShown(view)` · 뺀 수 `demoMaskedFields` → `demoMasked.{directors, groups, corps, runs}`. 목록 · 그룹 트리 · 진행 현황 · 재해 복구 점검/회차 · 복원 검증 · 등록 후보 GET 이 이 하나를 탄다.

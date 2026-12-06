@@ -21,7 +21,7 @@ import { wanTlsStatus } from '../../util/resilientFetch.js';
 import { precheckTarget } from '../../sanswitch/precheck.js';
 import { collectorsToCsv, sampleCsv as collectorsSampleCsv, parseCollectorsCsv, analyzeCollectorsImport } from '../../collector/csv.js';
 import { clearCollectorServers } from '../../collector/remoteInventory.js';
-import { listDatacenters, getDatacenterAssign, addDatacenter, updateDatacenter, removeDatacenter, setVcenterDatacenterMany, getDatacenterOrder, saveDatacenterOrder, datacentersLoadError } from '../../datacenter/store.js';
+import { datacenterDemoView, listDatacenters, getDatacenterAssign, addDatacenter, updateDatacenter, removeDatacenter, setVcenterDatacenterMany, getDatacenterOrder, saveDatacenterOrder, datacentersLoadError } from '../../datacenter/store.js';
 import { allCollectorStatus, clearCollectorHosts, clearCollectorStatus } from '../../collector/state.js';
 import { agentIdentitySummary } from '../../central/agentIdentity.js';
 import { pullNow, EDGE_REASON_TEXT } from '../../collector/puller.js';
@@ -447,20 +447,28 @@ function scopedDatacenterView(req) {
 
 /**
  * 보안 잔여 11-27 G7 반증 6회차(재현 — 데모 계정이 사람이 등록한 법인의 메모 원문(메일 · 주소)을 받았다): 이 라우트는 관리자 전용(operator 판본 없음)이라
- *   데모 판본은 메모(note)를 비운다 — 칸은 남기고(화면 모양 유지) 뺀 수를 밝힌다. id · 이름 · 지역은 그대로(operator 도 도구 화면의 법인 선택 목록에서 id · 이름을 받는다).
- *   데모 법인(mock/demo/pdu.js)의 메모도 비운다 — 데모 법인 id 에는 mock- 접두가 없어 법인 단위로 가를 판정이 없다(메모는 데모 안내 문구뿐).
+ *   데모 판본은 메모(note)를 비운다 — 칸은 남기고(화면 모양 유지) 뺀 수를 밝힌다. 데모 법인(mock/demo/pdu.js)의 메모도 비운다 — 데모 법인 id 에는 mock- 접두가 없어
+ *   법인 단위로 가를 판정이 없다(메모는 데모 안내 문구뿐).
+ * G7 반증 7회차(S-3 — 재현): ① **허용 목록**(id · name · region · note) — 예전 판(`{ ...d, note: '' }`)은 등록부 파일에 손으로 넣은 다른 칸도 실었다.
+ *   ② 지역(region)은 관리자가 적는 글자(64자)라 메모와 같은 성격이다 — 데모 계정에는 **인벤토리의 vCenter 지역 값과 같은 것만**(operator 도 /vcenters 의 사이트 지역으로 받는 값 —
+ *   데모 법인은 vCenter 지역을 그대로 쓴다) 싣고, 다른 글자는 비워 뺀 수(regions)를 밝힌다. 순서 라우트(datacenter-order)도 같은 판정.
  */
-function demoDatacenterView(list) {
-  let notes = 0;
-  const datacenters = list.map((d) => { if (!d?.note) return d; notes += 1; return { ...d, note: '' }; });
-  return { datacenters, ...(notes ? { demoOnly: true, demoMasked: { notes } } : {}) };
+function knownSiteRegions(req) {
+  const known = new Set();
+  try {
+    const snap = store.get();
+    const allowed = scopedVcenterIds(req.user, snap);   // /vcenters 와 같은 범위 — 범위 밖 사이트의 지역은 근거가 아니다
+    for (const s of snap?.rollups?.sites || []) if (!allowed || allowed.has(s?.id)) for (const r of [s?.location?.region, s?.region]) if (typeof r === 'string' && r) known.add(r);
+  } catch { /* 빈 집합 — 지역을 모두 비운다(안전한 쪽) */ }
+  return known;
 }
+const demoDatacenterView = (req, list) => datacenterDemoView(list, knownSiteRegions(req));
 
 adminRouter.get('/datacenters', adminOnly, (req, res) => {
   const scoped = scopedDatacenterView(req);
   const demo = isDemoGuest(req.user);
   // 범위 계정의 GET 이 전역 등록부(파일)를 바꾸지 않게 한다 — 백필은 전체 범위 계정 GET 에서만(AX3-05).
-  if (scoped) return res.json({ ...scoped, ...(demo ? demoDatacenterView(scoped.datacenters) : {}), scoped: true });
+  if (scoped) return res.json({ ...scoped, ...(demo ? demoDatacenterView(req, scoped.datacenters) : {}), scoped: true });
   // 백필: 등록된 수집 서버의 데이터센터를 DataCenter 목록에 없으면 자동 생성(이미 등록된 OC1 같은
   // 수집기도 재등록 없이 '스캔 대역 추가' 등에서 바로 보이게 한다). idempotent.
   //   G7 반증 6회차 nit E: 데모 계정의 조회는 전역 등록부를 쓰지 않는다(범위 계정과 같은 까닭 — 조회가 쓰기를 일으키지 않게). 백필은 사람 관리자 조회 · 수집 서버 등록 때 돈다.
@@ -468,7 +476,7 @@ adminRouter.get('/datacenters', adminOnly, (req, res) => {
   // 결정(56~75 남긴 것) 73 ①: 등록부를 못 읽었으면 표지(사유 요약) — 그동안 법인 추가 · 할당 · 순서 저장은 409(백필도 건너뜀).
   const le = datacentersLoadError();
   const list = listDatacenters();
-  res.json({ ...(demo ? demoDatacenterView(list) : { datacenters: list }), assign: getDatacenterAssign(), ...(le ? { loadError: le } : {}) });
+  res.json({ ...(demo ? demoDatacenterView(req, list) : { datacenters: list }), assign: getDatacenterAssign(), ...(le ? { loadError: le } : {}) });
 });
 adminRouter.post('/datacenters', adminOnly, fleetOnly, textFields('id', 'name', 'region', 'note'), (req, res) => {   // 165회차: 옆 칸 region · note 도 같은 norm()(String) 을 지난다 — 500 이었다
   const r = addDatacenter(req.body || {});
@@ -499,14 +507,17 @@ adminRouter.delete('/datacenters/:id', adminOnly, fleetOnly, (req, res) => {
 });
 // DataCenter 표시 순서(vCenter 순서와 동일한 개념) — 모든 'DataCenter 선택' 목록에 적용.
 adminRouter.get('/datacenter-order', adminOnly, (req, res) => {
+  // G7 반증 7회차 S-3: 데모 계정은 지역도 /datacenters 데모 판본과 같은 판정(인벤토리 vCenter 지역 값과 같은 것만)
+  const demoView = isDemoGuest(req.user) ? (list) => { const v = demoDatacenterView(req, list); return { datacenters: v.datacenters.map(({ id, name, region }) => ({ id, name, region })), ...(v.demoMasked?.regions ? { demoOnly: true, demoMasked: { regions: v.demoMasked.regions } } : {}) }; } : null;
   const pick = (d) => ({ id: d.id, name: d.name, region: d.region || '' });
+  const view = (list) => (demoView ? demoView(list) : { datacenters: list.map(pick) });
   const scoped = scopedDatacenterView(req); // v2.632 AX3-05: 범위 계정은 범위 안 DataCenter 만
   if (scoped) {
     const ids = new Set(scoped.datacenters.map((d) => String(d.id)));
     const all = listDatacenters();
-    return res.json({ order: (getDatacenterOrder() || []).filter((id) => ids.has(String(id))), datacenters: scoped.datacenters.map(pick), scoped: true, omittedOutOfScope: all.length - scoped.datacenters.length });
+    return res.json({ order: (getDatacenterOrder() || []).filter((id) => ids.has(String(id))), ...view(scoped.datacenters), scoped: true, omittedOutOfScope: all.length - scoped.datacenters.length });
   }
-  res.json({ order: getDatacenterOrder(), datacenters: listDatacenters().map(pick) });
+  res.json({ order: getDatacenterOrder(), ...view(listDatacenters()) });
 });
 adminRouter.put('/datacenter-order', adminOnly, fleetOnly, (req, res) => {
   // v2.620(WEB2620-01): 빈 순서는 명시적 초기화({clear:true})일 때만 — 화면이 조회에 실패한 상태에서

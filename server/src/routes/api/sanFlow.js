@@ -258,7 +258,7 @@ export function registerSanFlow(api) {
     });
     // 보안 잔여 11-27 L7(반증 1회차 S-2): 점검 · 작업 · 플로우의 by · user · createdBy · deletedBy(포탈 계정)는 데모 계정에 싣지 않는다
     res.set('Cache-Control', 'no-store').json(demoAccountView(req.user, { ok: true, devices, flows: out, jobs: jobsShown.slice(0, 10).map((j) => maskJob(j, mask)), showEveryMs: SHOW_EVERY_MS,
-      edgeDeadlineMs: EDGE_DEADLINE_MS, showCycle: lastShowCycle(), ...registryMark(sanRegistryLoadError()),
+      edgeDeadlineMs: EDGE_DEADLINE_MS, showCycle: lastShowCycle(shown), ...registryMark(sanRegistryLoadError()),   // G7 반증 7회차 S-2: 회차 수도 보일 스위치만
       ...(Object.keys(demoMasked).length ? { demoOnly: true, demoMasked } : {}) }, SAN_FLOW_ACCOUNT_KEYS));   // 133회차: 등록부 표지
   });
 
@@ -312,6 +312,8 @@ export function registerSanFlow(api) {
 
   /** 미리보기 — 만들기와 같은 판정(planCreate) · 같은 명령 조립(buildFlowCommands). 스위치를 건드리지 않는다(OTP 없이 · 감사 줄 없음). */
   api.post('/tools/san-flow/preview', ...gate, async (req, res) => {
+    // G7 반증 7회차 S-1(재현): 미리보기는 감사 생략 POST 라 데모 계정도 부른다 — 사람 스위치면 없는 스위치와 같은 404(점검 기록 · 플로우 총수 · 명령을 싣지 않는다).
+    if (!sanFlowShownTo(req.user, String(req.body?.deviceId || ''))) return res.status(404).json({ ok: false, reason: '스위치를 찾을 수 없습니다.' });
     const p = await planCreate(req.body || {});
     if (p.status) return res.status(p.status).json({ ok: false, reason: p.reason, ...codeOf503(p) });
     const built = buildFlowCommands('create', p.flows);

@@ -26,7 +26,7 @@ export default function DatacenterAdmin() {
   const [dirty, setDirty] = useState({});    // 변경된 vcenterId -> datacenterId (저장 전)
   const [sort, setSort] = useState({ key: 'name', dir: 'asc' }); // 기본: 이름 오름차순(자동정렬)
 
-  const loadDcs = () => fetchJson('/admin/datacenters').then((d) => { setDcs(d.datacenters || []); setAssign(d.assign || {}); setLoadError(d.loadError || null); setDemoNote(demoOmitNote(d, 'notes')); setErr(null); }).catch((e) => setErr(e.message));
+  const loadDcs = () => fetchJson('/admin/datacenters').then((d) => { setDcs(d.datacenters || []); setAssign(d.assign || {}); setLoadError(d.loadError || null); setDemoNote([demoOmitNote(d, 'notes'), demoOmitNote(d, 'regions')].filter(Boolean).join(' ') || null); setErr(null); }).catch((e) => setErr(e.message));
   useEffect(() => {
     loadDcs();
     fetchJson('/admin/vcenters').then((d) => { setVcs(d.vcenters || d || []); setVcErr(null); })

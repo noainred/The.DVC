@@ -48,6 +48,8 @@ function harnessScript() {
     // ── B 시드: 사람 법인(note) · 백필 대상 수집 서버(라벨 법인이 아직 없다)
     const DS = await import(${J('datacenter/store.js')});
     await tryi('dc', async () => DS.addDatacenter({ id: 'dc-realq2', name: 'dcn-realq', region: 'APAC', note: '담당 ${NOTE} VPN ${NOTE_IP}' }));
+    // 반증 7회차 S-3: 지역은 인벤토리 vCenter 지역 값과 같은 것만 데모에게 — '유럽' 은 목 사이트 지역(generator SITES), 'APAC' 은 아니다
+    await tryi('dc3', async () => DS.addDatacenter({ id: 'dc-realq3', name: 'dcn-realq3', region: '유럽', note: '' }));
     await tryi('collector', async () => (await import(${J('collector/registry.js')})).addCollector({ id: 'col-realq', name: 'col-realq', url: 'https://10.66.11.30:8443', token: 'tokQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ', datacenter: 'dcbf-realq' }, { managed: true }));
     // ── A 시드: 데모 SAN 스위치(mock-san-) → 사람 스위치 둘 → 플로우 기록 · 작업
     await tryi('sanDemo', async () => (await import(${J('sanswitch/poller.js')})).ensureSanSwitchDemo());
@@ -131,6 +133,31 @@ function harnessScript() {
     let hostId = null; try { hostId = (JSON.parse(out.r.hosts_demo_fadm.txt).hosts || [])[0].id; } catch { /* 아래 시험이 밝힌다 */ }
     out.candHostId = hostId;
     if (hostId) for (const who of ['demo', 'fadm']) out.r['cand_' + who] = await call(who, '/api/tools/san-flow/candidates?hostId=' + encodeURIComponent(hostId));
+    // ── 반증 7회차
+    out.r.dcOrderDemo = await call('demo', '/api/admin/datacenter-order');
+    out.r.dcOrderAdmin = await call('fadm', '/api/admin/datacenter-order');
+    const post = async (who, p, b) => {
+      const ac = new AbortController(); const t = setTimeout(() => ac.abort(), 30000);
+      try { const r = await fetch(base + p, { method: 'POST', headers: { authorization: 'Bearer ' + TOK[who], 'content-type': 'application/json' }, body: JSON.stringify(b), signal: ac.signal }); return { st: r.status, txt: await r.text() }; }
+      catch (e) { return { st: -1, txt: String(e.message) }; } finally { clearTimeout(t); }
+    };
+    // S-1: 미리보기(감사 생략 POST) — 데모가 사람 스위치 ②(권한 점검 통과 기록이 있다)로 부르면 없는 스위치와 같은 404 · 관리자는 판정을 지나 만들기 판정까지 간다
+    const pv = (dev) => ({ deviceId: dev, hostId: hostId || 'h-none', hba: W1, targets: [W2] });
+    out.r.prev_human_demo = await post('demo', '/api/tools/san-flow/preview', pv(d2.id));
+    out.r.prev_missing_demo = await post('demo', '/api/tools/san-flow/preview', pv('sw-nonexistent'));
+    out.r.prev_human_fadm = await post('fadm', '/api/tools/san-flow/preview', pv(d2.id));
+    // S-2: 주기 회차 — 활성 플로우가 있는 두 스위치(사람 ① · 데모)를 꺼짐으로 건너뛴 회차 하나(작업을 시작하지 않는다)
+    FJ.scheduleFlowShows((id) => ({ id, enabled: false }));
+    for (const who of ['demo', 'fadm']) out.r['cyc_' + who] = await call(who, '/api/tools/san-flow');
+    // T-1: 사람 작업 11건을 더 — 데모 판본은 '거른 뒤 10건' 이라 더 오래된 데모 작업이 남아야 한다(먼저 자르면 사람 작업 10건에 밀려 빈다)
+    out.manyStarted = 0;
+    for (let i = 0; i < 11; i++) {
+      const j = FJ.startFlowJob({ device: fast(d1), action: 'check', user: 'flowbyuserq' });
+      if (j.id) out.manyStarted += 1;
+      const u2 = Date.now() + 10000;
+      while (j.id && Date.now() < u2 && (FJ.getFlowJob(j.id) || {}).status !== 'done') await new Promise((r) => setTimeout(r, 50));
+    }
+    out.r.many_demo = await call('demo', '/api/tools/san-flow');
     srv.close();
     fs.writeFileSync(process.env.CONFIG_DIR + '/harness-out.json', JSON.stringify(out));
     console.log('@@done');
@@ -154,7 +181,7 @@ const body = (x) => { try { return JSON.parse(x.txt); } catch { return null; } }
 
 test('시드 — 사람 · 데모 SAN 스위치 · 작업 3건(사람 점검 · 주기 카운터 읽기 · 데모 점검)이 끝났고, 사람 법인 · 수집 서버가 있다', () => {
   const h = harness();
-  for (const k of ['dc', 'collector', 'sanDemo', 'sanQ', 'sanP']) assert.equal(h.seeds[k], 'ok', `시드 ${k}: ${h.seeds[k]}`);
+  for (const k of ['dc', 'dc3', 'collector', 'sanDemo', 'sanQ', 'sanP']) assert.equal(h.seeds[k], 'ok', `시드 ${k}: ${h.seeds[k]}`);
   assert.ok(h.demoDevId, '데모 SAN 스위치(mock-san-)가 있어야 데모 판본의 양성 대조가 된다');
   assert.deepEqual(h.jobStatus, { human: 'done', periodic: 'done', demo: 'done' }, JSON.stringify(h.jobStatus));
   assert.equal(h.humanSnap, true, '데모 스위치 스냅샷이 있어야 사람 스위치 패브릭(만들기 폼)을 시드한다');
@@ -223,10 +250,17 @@ test('B-1 GET /api/admin/datacenters — 데모 판본은 사람 법인 note 를
   assert.ok(!dem.txt.includes(NOTE) && !dem.txt.includes(NOTE_IP), `데모 판본에 법인 note 가 실렸다: ${dem.txt.slice(0, 400)}`);
   const b = body(dem);
   const q = b.datacenters.find((d) => d.id === 'dc-realq2');
-  assert.ok(q && q.name === 'dcn-realq' && q.region === 'APAC', '이름 · 지역은 그대로(operator 도 도구 화면에서 이름을 받는다)');
+  assert.ok(q && q.name === 'dcn-realq', '이름은 그대로(operator 도 도구 화면의 법인 선택 목록에서 이름을 받는다)');
   assert.equal(q.note, '', 'note 칸은 남기고 비운다(화면의 칸 모양 유지)');
+  // 반증 7회차 S-3: 지역은 인벤토리 vCenter 지역 값과 같은 것만 — 'APAC'(목 사이트에 없음)은 비우고, '유럽'(목 사이트 지역)은 남긴다
+  assert.equal(q.region, '', `사람이 적은 지역 글자(APAC)는 비운다: ${JSON.stringify(q)}`);
+  const q3 = b.datacenters.find((d) => d.id === 'dc-realq3');
+  assert.equal(q3?.region, '유럽', `vCenter 지역과 같은 지역은 남긴다: ${JSON.stringify(q3)}`);
+  assert.equal(body(adm).datacenters.find((d) => d.id === 'dc-realq2')?.region, 'APAC', '관리자 판본은 원문');
+  for (const d of b.datacenters) assert.deepEqual(Object.keys(d).sort(), ['id', 'name', 'note', 'region'], `데모 판본은 허용 목록 칸만: ${JSON.stringify(d)}`);
   assert.equal(b.demoOnly, true);
   assert.ok(Number.isInteger(b.demoMasked?.notes) && b.demoMasked.notes >= 1, `뺀 note 수: ${JSON.stringify(b.demoMasked)}`);
+  assert.ok(Number.isInteger(b.demoMasked?.regions) && b.demoMasked.regions >= 1, `뺀 지역 수: ${JSON.stringify(b.demoMasked)}`);
   assert.equal(body(adm).demoMasked, undefined, '관리자 판본은 표지 없음');
 });
 
@@ -248,4 +282,51 @@ test('B-3 정정 — 법인 목록을 싣는 도구 GET 다섯(operator · 데�
       assert.ok(dcs.every((d) => d && Object.keys(d).every((k) => k === 'id' || k === 'name')), `${p} ${who}: 법인 항목은 id · name 만 — ${JSON.stringify(dcs[0])}`);
     }
   }
+});
+
+test('반증 7회차 S-3 GET /api/admin/datacenter-order — 데모 판본의 지역도 같은 판정(인벤토리 vCenter 지역 값만) · 관리자는 원문', () => {
+  const h = harness();
+  const dem = body(h.r.dcOrderDemo); const adm = body(h.r.dcOrderAdmin);
+  assert.equal(h.r.dcOrderDemo.st, 200, h.r.dcOrderDemo.txt.slice(0, 300));
+  assert.equal(dem.datacenters.find((d) => d.id === 'dc-realq2')?.region, '', JSON.stringify(dem.datacenters.slice(0, 3)));
+  assert.equal(dem.datacenters.find((d) => d.id === 'dc-realq3')?.region, '유럽');
+  assert.ok(dem.demoOnly === true && dem.demoMasked?.regions >= 1, JSON.stringify(dem.demoMasked));
+  assert.equal(adm.datacenters.find((d) => d.id === 'dc-realq2')?.region, 'APAC');
+  assert.equal(adm.demoMasked, undefined);
+});
+
+test('반증 7회차 S-3 datacenterDemoView(순수) — 허용 목록 · 메모 비움 · 아는 지역만 · 뺀 수', async () => {
+  const { datacenterDemoView } = await import('../src/datacenter/store.js');
+  const v = datacenterDemoView([{ id: 'a', name: 'A', region: 'KR', note: 'n', contact: 'x@y' }, { id: 'b', name: 'B', region: '유럽', note: '' }, { id: 'c', name: 'C' }], new Set(['유럽']));
+  assert.deepEqual(v.datacenters, [{ id: 'a', name: 'A', region: '', note: '' }, { id: 'b', name: 'B', region: '유럽', note: '' }, { id: 'c', name: 'C', region: '', note: '' }]);
+  assert.deepEqual(v.demoMasked, { notes: 1, regions: 1 }); assert.equal(v.demoOnly, true);
+  assert.deepEqual(datacenterDemoView([{ id: 'b', name: 'B', region: '유럽', note: '' }], new Set(['유럽'])), { datacenters: [{ id: 'b', name: 'B', region: '유럽', note: '' }] }, '뺀 것이 없으면 표지 없음');
+  assert.equal(datacenterDemoView([{ id: 'a', name: 'A', region: 'KR' }], null).datacenters[0].region, '', '지역 집합이 없으면 비운다(안전한 쪽)');
+});
+
+test('반증 7회차 S-1 POST /api/tools/san-flow/preview — 데모가 사람 스위치로 부르면 없는 스위치와 같은 404 · 관리자는 판정을 지난다', () => {
+  const h = harness();
+  const dem = h.r.prev_human_demo; const miss = h.r.prev_missing_demo; const adm = h.r.prev_human_fadm;
+  assert.equal(miss.st, 404, miss.txt.slice(0, 200));
+  assert.equal(dem.st, 404, `데모 · 사람 스위치: ${dem.txt.slice(0, 300)}`);
+  assert.equal(dem.txt, miss.txt, '데모 404 본문이 없는 스위치와 같아야 한다');
+  assert.notEqual(adm.st, 404, `관리자는 사람 스위치를 찾는다(점검 · 스냅샷 판정까지 간다): ${adm.st} ${adm.txt.slice(0, 200)}`);
+  for (const c of ['known', 'cmds', 'setcontext']) assert.ok(!dem.txt.includes(c), `데모 응답에 ${c}`);
+});
+
+test('반증 7회차 S-2 GET /api/tools/san-flow showCycle — 데모 판본은 데모 스위치의 회차만 센다 · 관리자는 전부', () => {
+  const h = harness();
+  const dem = body(h.r.cyc_demo); const adm = body(h.r.cyc_fadm);
+  assert.deepEqual({ devices: adm.showCycle.devices, started: adm.showCycle.started, skipped: adm.showCycle.skipped }, { devices: 2, started: 0, skipped: { 꺼짐: 2 } }, JSON.stringify(adm.showCycle));
+  assert.deepEqual({ devices: dem.showCycle.devices, started: dem.showCycle.started, skipped: dem.showCycle.skipped }, { devices: 1, started: 0, skipped: { 꺼짐: 1 } }, JSON.stringify(dem.showCycle));
+  assert.equal(dem.showCycle.at, adm.showCycle.at, '같은 회차');
+});
+
+test('반증 7회차 T-1 GET /api/tools/san-flow — 사람 작업이 10건을 넘어도 데모 판본은 거른 뒤 자르므로 데모 작업이 남는다', () => {
+  const h = harness();
+  assert.equal(h.manyStarted, 11, '사람 작업 11건을 더 시작했다(시드 확인)');
+  const b = body(h.r.many_demo);
+  assert.equal(h.r.many_demo.st, 200);
+  assert.ok(b.jobs.length >= 1 && b.jobs.every((j) => String(j.deviceId).startsWith('mock-san-')), `데모 작업이 남아야 한다: ${JSON.stringify(b.jobs.map((j) => j.deviceId))}`);
+  assert.equal(b.demoMasked.flowJobs, 13, `뺀 작업 수(사람 2 + 11): ${JSON.stringify(b.demoMasked)}`);
 });
