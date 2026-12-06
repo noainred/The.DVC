@@ -24,6 +24,7 @@ import { rateLimit } from './util/rateLimit.js';
 import { startLoopLagMonitor } from './util/loopLag.js';
 import { initPeerTrust } from './security/peerTrust.js'; // 2026-10-09 검토 S-01·S-02
 import { loadCaBundle } from './security/tlsTrust.js'; // 2026-10-09 검토 S-02: 사설 CA 번들 오류를 기동 로그에
+import { sealScanVerify, sealedInputGuard } from './security/sealedInput.js'; // 보안 잔여 11-27 G2 후속 S-3: 비밀 칸의 봉인 모양 입력 거절(아래 전역 파서 뒤)
 import { startRuntimeCheck } from './util/runtimeCheck.js'; // 2026-10-09 검토 I-06: Node 런타임 계약 + 통신 자가 점검
 import { startStallWatch } from './perf/stallWatch.js'; // v2.617: 멈춘 동안에도 stderr 로 보고 + 스택 자동 채취
 import { startLogAnalysis } from './loganalysis/index.js'; // v2.583: 설정 › 로그 › 로그 분석 — 로그 누적 집계
@@ -411,7 +412,7 @@ app.use((req, res, next) => {
 // 아니면 next() 로 넘긴다 — 그러면 전역 1MB 파서가 Content-Length 만 보고 413 으로 끊거나(본문을
 // 읽지 않는다) 라우터 인증이 401/403 을 낸다. 인증은 여전히 각 라우터가 한다(이 게이트는 '파싱 허가'
 // 일 뿐 권한 판정이 아니다). 마운트 목록은 그대로 두었다(v2.517·v2.520 테스트가 이 줄들을 고정한다).
-const BIG_JSON = bigJsonGate(express.json({ limit: process.env.JSON_BODY_LIMIT || '16mb' }), {
+const BIG_JSON = bigJsonGate(express.json({ limit: process.env.JSON_BODY_LIMIT || '16mb', verify: sealScanVerify }), {
   // v2.617(SEC-1): 신원도 돌려준다 — 요청자(엣지·사용자)당 동시 슬롯 상한에 쓴다. 공유 토큰은 이름을 검증할 수 없으므로
   //   주장된 이름(64자)을 쓴다(공유 토큰 보유자는 이미 엣지 신뢰 경계 안이다). 인증 판정 자체는 예전과 같다.
   central: (req) => { const a = resolveCentralAuth(req); return a.ok ? { ok: true, agent: a.agent || String(req.get('X-Agent-Name') || req.query?.agent || '').slice(0, 64) } : false; },
@@ -523,7 +524,11 @@ app.use('/api/collector', collectorRouter);            // token-gated agent expo
 // v3.52 물리서버 장애 바로 받기(⑬) — 장비(iDRAC)가 보내는 Redfish 이벤트. 사용자 인증이 없다(주소 비밀 · Context HMAC · 꺼지면 404).
 //   전역 JSON 파서보다 먼저 — 비밀을 본 뒤에만 본문(64KB)을 읽는다(collector 와 같은 이유). ⚠ authMiddleware 를 붙이지 말 것(장비는 세션이 없다).
 app.use('/api/bm-events', bmEventsRouter);
-app.use(express.json({ limit: '1mb' }));
+app.use(express.json({ limit: '1mb', verify: sealScanVerify }));
+// 보안 잔여 11-27 G2 후속 반증 S-3(재현): 비밀 칸(비밀번호 · 토큰 · 키)의 봉인 모양 값(enc$1$…)은 400 — 엣지 자기등록 collectorToken · 범위 admin guestPass 한 줄이
+//   평문 설치 전체의 비밀 저장을 멈췄다(_keyMissing). 전역 파서(+ 위 BIG_JSON) **바로 뒤 · 모든 /api 라우터 앞**이어야 한다 — verify 의 원문 사전 거름이 깨끗한 본문은
+//   순회하지 않는다. 제외 · 근거는 security/sealedInput.js(회귀 test/secResidual1127G2Input.test.js I4 가 이 위치를 고정).
+app.use(sealedInputGuard());
 
 app.use('/api/central', centralRouter);                // token-gated agent<->central (no user auth)
 /*

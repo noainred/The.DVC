@@ -1,0 +1,353 @@
+/**
+ * secResidual1127G2Input.test.js — 보안 잔여 11-27 G2 후속 반증 S-3(2026-12-06 — 실제 HTTP 라우트 재현): 낮은 신뢰 주체가 **진짜 비밀 칸**에 봉인 모양 글자를 써서
+ *   평문 설치 전체의 비밀 저장을 멈췄다.
+ *
+ * 결함: 엣지 자기등록 POST /api/central/register-collector(공유 CENTRAL_TOKEN 이면 아무 엣지나)의 collectorToken 이 collectors.json token 에, 범위 admin 의
+ *   PUT /api/admin/security/guest-scans guestPass 가 guest-scans.json 에 그대로 들어갔다. 평문 정책은 봉인하지 않으므로 'enc$1$aes-256-gcm$15$x' 가 디스크에 남고,
+ *   다음 읽기에서 openSecretsDeep → masterKey → 흔적(진짜 비밀 칸의 봉인 값)으로 키를 쓸 수 없다고 판정(_keyMissing) — 모드와 무관하게 모든 비밀 등록부 저장이 거절되고
+ *   다른 엣지 자기등록도 500 이었다(관리자 화면으로 되돌릴 수 없음 · 탈출은 SECRETS_KEY_LOST=true 재시작뿐인데 문구가 '키를 정말 잃었으면' 이라 평문 설치에 맞지 않았다).
+ * 수정: 신뢰 경계 입력의 봉인 모양 값을 400 으로 거절 — 판정 코어 secretVault.sealedInputPath(비밀 칸 이름 · isSealed) 하나와 전역 미들웨어(security/sealedInput.js).
+ *   전역 JSON 파서(+ BIG_JSON) 바로 뒤 · 모든 /api 라우터 앞. 원문 사전 거름(body-parser verify — 'enc$1$' 글자나 \u 탈출이 없으면 순회하지 않는다) ·
+ *   제외는 둘(로그인 — 저장하지 않음 · vCenter 등록부 JSON 가져오기 — 같은 포탈의 암호화 사본을 다시 넣는 정당한 경로) · 수집기 라우터(전역 파서 앞)는 /idrac-scan 에 직접.
+ *   이미 손상된 설치: 키 없음 문구가 그 파일 이름과 위조 값 안내를 싣는다(복구 = SECRETS_KEY_LOST=true 재시작 · 정책 파일이 없으면 저장 방식을 한 번 저장).
+ *   I1 판정 코어 · I2 사전 거름 · 미들웨어(제외 목록 고정) · I3 실제 포탈(평문 공격 · 암호화 정당 경로) · I4 배선 정적 대조 · I5 손상 설치 복구.
+ *
+ * `G2_SRC`(저장소 루트)로 다른 트리(수정 전 판본 · 변이 사본)를 가리킬 수 있다.
+ */
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import net from 'node:net';
+import path from 'node:path';
+import { spawn, spawnSync } from 'node:child_process';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { stripComments } from './_stripComments.js';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const REPO = process.env.G2_SRC ? path.resolve(process.env.G2_SRC) : path.resolve(HERE, '..', '..');
+const SERVER = path.join(REPO, 'server');
+const SRC = path.join(SERVER, 'src');
+const TMP = [];
+const tmpDir = (base = os.tmpdir()) => { const d = fs.mkdtempSync(path.join(base, 'g2in-')); TMP.push(d); return d; };
+const procs = new Set();
+after(async () => {
+  for (const p of [...procs]) await new Promise((r) => { if (p.exitCode != null || p.signalCode) return r(); p.once('exit', r); p.kill('SIGKILL'); });
+  for (const d of TMP) { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* */ } }
+});
+
+const FAKE = 'enc$1$aes-256-gcm$15$x';   // 반증 S-3 재현 값 그대로(봉인 모양 · 복호 불가)
+const KEY_A = 'G2in-key-alpha-' + 'a'.repeat(24);
+const vaultInProc = () => import(pathToFileURL(path.join(SRC, 'security', 'secretVault.js')).href);
+const guardInProc = () => import(pathToFileURL(path.join(SRC, 'security', 'sealedInput.js')).href);
+
+/* ── 자식 프로세스(설정 · 정책 · 키가 프로세스에 굳으므로 '재시작' 은 새 프로세스다) ── */
+const PRELUDE = `
+import fs from 'node:fs'; import path from 'node:path'; import { pathToFileURL } from 'node:url';
+const SRC = process.env.G2_SRC_DIR; const DIR = process.env.CONFIG_DIR;
+const logs = []; for (const k of ['log', 'warn', 'error', 'info']) console[k] = (...a) => { logs.push(a.map(String).join(' ')); };
+const c = { fs, path, DIR, logs, imp: (rel) => import(pathToFileURL(path.join(SRC, rel)).href), raw: (n) => { try { return fs.readFileSync(path.join(DIR, n), 'utf8'); } catch { return null; } } };
+`;
+const CHILD_ENV_DROP = ['CENTRAL_URL', 'CENTRAL_TOKEN', 'AUTH_SECRET', 'SECRETS_KEY', 'SECRETS_KEY_LOST', 'DEFAULT_ADMIN_PASSWORD', 'LOGIN_POLICY_USERS', 'SETTINGS_OWNERS', 'OTP_ROLE_ENFORCE', 'NODE_TEST_CONTEXT', 'HAPROXY_DATAPLANE_PASS', 'PROXY_SSH_PASS', 'COLLECTOR_TOKEN', 'EDGE_TOKEN'];
+function childEnv(dir, extraEnv = {}) {
+  const env = { ...process.env, CONFIG_DIR: dir, DATA_DIR: dir, AUTH_ENABLED: 'true', DATA_SOURCE: 'live', G2_SRC_DIR: SRC, ...extraEnv };
+  for (const k of CHILD_ENV_DROP) if (!(k in extraEnv)) delete env[k];
+  return env;
+}
+function child(scenario, dir, extraEnv = {}) {
+  const code = `${PRELUDE}\nconst __r = await (${scenario.toString()})(c);\nprocess.stdout.write('\\n@@' + JSON.stringify(__r) + '\\n');\nprocess.exit(0);\n`;
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { env: childEnv(dir, extraEnv), encoding: 'utf8', timeout: 120_000 });
+  const line = String(r.stdout || '').split('\n').filter((l) => l.startsWith('@@')).pop();
+  assert.ok(line, `자식 프로세스 결과 없음(status ${r.status}) — ${String(r.stderr || '').slice(-1500)}`);
+  return JSON.parse(line.slice(2));
+}
+const put = (dir, n, v) => { const s = typeof v === 'string' ? v : JSON.stringify(v, null, 2); fs.writeFileSync(path.join(dir, n), s); return s; };
+const raw = (dir, n) => { try { return fs.readFileSync(path.join(dir, n), 'utf8'); } catch { return null; } };
+
+/* ══ I1 판정 코어 ══════════════════════════════════════════════════════════════════════════════════════════════ */
+
+test('I1 판정 코어 sealedInputPath — 비밀 칸 이름(SECRET_FIELDS · 파일 한정 칸 전부 · 본문 별칭 rmaPassword)의 봉인 모양 값(앞 공백 무시 · 배열이면 글자로 바꿨을 때)만 · 그 경로를 돌려준다 · 표시 칸 · 배열 원소 · 평문은 null · 깊은 중첩에도 스택을 쓰지 않는다', async () => {
+  const V = await vaultInProc();
+  assert.equal(typeof V.sealedInputPath, 'function', '판정 코어 sealedInputPath(body) 가 있다');
+  assert.equal(typeof V.inputSecretKeys, 'function', '입력 비밀 칸 목록 inputSecretKeys() 가 있다');
+  const keys = V.inputSecretKeys();
+  for (const k of V.SECRET_FIELDS) assert.ok(keys.has(k), `SECRET_FIELDS ${k}`);
+  for (const [f, s] of Object.entries(V.FILE_EXTRA_SECRET_FIELDS)) for (const k of s) assert.ok(keys.has(k), `${f} 의 파일 한정 칸 ${k}(어느 라우트가 어느 파일에 쓸지 입력에서는 모른다 — 전부)`);
+  assert.ok(keys.has('rmaPassword'), '본문 별칭 rmaPassword(RMA 배포 — rma-agents.json password 로 저장)');
+  keys.add('zz-not-a-key');
+  assert.equal(V.inputSecretKeys().has('zz-not-a-key'), false, '복사본을 돌려준다(바꿔도 판정에 영향 없음)');
+  // 걸리지 않는 것
+  for (const b of [null, undefined, 42, 'enc$1$x', FAKE, [], {}, [FAKE], { name: FAKE, note: FAKE, label: FAKE, host: FAKE, username: FAKE, passwordHash: FAKE },
+    { list: [FAKE, { name: FAKE }] }, { password: '' }, { password: 'plain-pw' }, { password: 'x' + FAKE }, { password: ['', FAKE] }, { password: { name: FAKE } }, { password: 12 }, { token: null }]) {
+    assert.equal(V.sealedInputPath(b), null, `걸리지 않는다: ${JSON.stringify(b)}`);
+  }
+  // 걸리는 것 — 경로
+  const hits = [
+    [{ collectorToken: FAKE }, 'collectorToken'],
+    [{ name: 'edge', collectorToken: 'enc$1$x' }, 'collectorToken'],                       // 접두만(isSealed — 저장 · 복호 경로가 봉인으로 보는 모양)
+    [{ hostA: { host: 'h', password: FAKE } }, 'hostA.password'],
+    [{ items: [{ name: 'a' }, { token: FAKE }] }, 'items[1].token'],
+    [{ a: [[{ guestPass: FAKE }]] }, 'a[0][0].guestPass'],
+    [{ password: `  \t${FAKE}` }, 'password'],                                             // 앞 공백(trim 하는 라우트)
+    [{ password: [FAKE] }, 'password'],                                                    // String([...]) 로 바뀌는 라우트
+    [{ password: [[FAKE, 'y']] }, 'password'],
+    [{ ilo: { username: 'u', password: FAKE } }, 'ilo.password'],
+    [{ rmaPassword: FAKE }, 'rmaPassword'],
+  ];
+  for (const [b, want] of hits) assert.equal(V.sealedInputPath(b), want, JSON.stringify(b));
+  assert.equal(V.sealedInputPath(JSON.parse(`{"__proto__":{"password":"${FAKE}"}}`)), '__proto__.password', 'JSON 의 __proto__ 는 자기 칸 — 따라간다');
+  for (const k of keys) if (k !== 'zz-not-a-key') assert.equal(V.sealedInputPath({ wrap: { [k]: FAKE } }), `wrap.${k}`, `칸 ${k}`);
+  // 깊은 중첩(재귀면 스택 넘침) · 큰 배열 — 경로는 끝을 남기고 자른다
+  const N = 20000;
+  const deep = JSON.parse(`${'{"a":'.repeat(N)}{"password":"${FAKE}"}${'}'.repeat(N)}`);
+  const p = V.sealedInputPath(deep);
+  assert.ok(typeof p === 'string' && p.endsWith('a.password') && p.length <= 256, `깊은 중첩: ${String(p).slice(0, 80)}… (${String(p).length}자)`);
+  const wide = { rows: Array.from({ length: 200_000 }, (_, i) => ({ id: i, name: `n${i}` })) };
+  const t0 = process.hrtime.bigint();
+  assert.equal(V.sealedInputPath(wide), null);
+  const ms = Number(process.hrtime.bigint() - t0) / 1e6;
+  assert.ok(ms < 1500, `20만 행 순회 ${ms.toFixed(0)}ms(사전 거름을 통과한 본문만 순회한다)`);
+});
+
+/* ══ I2 사전 거름 · 미들웨어 ═══════════════════════════════════════════════════════════════════════════════════ */
+
+const runMw = (mw, req) => {
+  let st = null; let body = null; let nexted = false;
+  const res = { status(c) { st = c; return this; }, json(b) { body = b; return this; }, end() { return this; } };
+  mw({ method: 'POST', ip: '10.9.9.9', ...req }, res, () => { nexted = true; });
+  return { st, body, nexted };
+};
+
+test('I2 사전 거름(body-parser verify) · 미들웨어 — 원문에 enc$1$ 글자나 \\u 탈출이 있거나 utf-8 이 아니면 순회 · 아니면 건너뜀(같은 값을 \\u 로 쓴 64 가지 모두 잡는다) · 400 SEALED_INPUT(값은 싣지 않음) · 제외 목록은 둘로 고정', async () => {
+  const G = await guardInProc();
+  const V = await vaultInProc();
+  assert.equal(typeof G.sealScanVerify, 'function'); assert.equal(typeof G.sealedInputGuard, 'function');
+  const scan = (text, enc = 'utf-8') => { const r = {}; G.sealScanVerify(r, null, Buffer.isBuffer(text) ? text : Buffer.from(text), enc); return r._vpSealScan; };
+  assert.equal(scan(`{"collectorToken":"${FAKE}"}`), 'suspect');
+  assert.equal(scan('{"name":"edge","collectorToken":"normal-123"}'), 'clean');
+  assert.equal(scan('{"name":"edge"}', 'UTF-8'), 'clean');
+  assert.equal(scan('{"name":"edge"}', 'utf-16'), 'suspect', 'utf-8 이 아니면 원문 바이트로 판단할 수 없다');
+  assert.equal(scan('{"name":"edge"}', null), 'suspect', '문자 집합을 모르면 순회');
+  // 건전성: 'enc$1$' 여섯 글자를 \uXXXX 로 쓰는 모든 조합(2^6) — 원문 거름이 놓치면 순회 없이 통과한다
+  const P = 'enc$1$';
+  for (let m = 0; m < 64; m++) {
+    const esc = [...P].map((ch, i) => ((m >> i) & 1 ? `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}` : ch)).join('');
+    const text = `{"name":"e","token":"${esc}aes-256-gcm$15$x"}`;
+    assert.equal(JSON.parse(text).token.startsWith(P), true);
+    assert.equal(scan(text), 'suspect', `조합 ${m}: ${esc}`);
+    assert.equal(V.sealedInputPath(JSON.parse(text)), 'token');
+  }
+  // 칸 이름을 \u 로 쓴 경우도 순회(파싱 뒤 키로 본다)
+  assert.equal(scan(`{"p\\u0061ssword":"${FAKE}"}`), 'suspect');
+
+  const mw = G.sealedInputGuard();
+  const hit = runMw(mw, { path: '/api/central/register-collector', body: { name: 'edge-evil', collectorToken: FAKE } });
+  assert.equal(hit.st, 400); assert.equal(hit.nexted, false);
+  assert.equal(hit.body?.code, 'SEALED_INPUT'); assert.equal(hit.body?.field, 'collectorToken'); assert.equal(hit.body?.ok, false);
+  assert.match(String(hit.body?.reason), /봉인/, '사유');
+  assert.equal(JSON.stringify(hit.body).includes(FAKE), false, '응답에 값을 싣지 않는다');
+  assert.equal(runMw(mw, { path: '/api/central/register-collector', body: { collectorToken: FAKE }, _vpSealScan: 'clean' }).nexted, true, '원문 거름이 깨끗하다고 본 본문은 순회하지 않는다');
+  assert.equal(runMw(mw, { path: '/api/central/register-collector', body: { collectorToken: FAKE }, _vpSealScan: 'suspect' }).st, 400);
+  assert.equal(runMw(mw, { path: '/api/x', body: undefined }).nexted, true);
+  assert.equal(runMw(mw, { path: '/api/x', body: { name: 'a', password: 'pw' } }).nexted, true);
+  // 제외 — 로그인(저장하지 않는다 · 그런 비밀번호의 기존 계정을 잠그지 않게) · vCenter 등록부 JSON 가져오기(같은 포탈 암호화 사본의 정당한 재입력 · 전 법인 admin)
+  assert.deepEqual([...G.SEALED_INPUT_SKIP].sort(), ['/api/admin/vcenters/import', '/api/auth/login'], '제외 목록(넓히면 이 시험과 문서를 함께)');
+  for (const pth of ['/api/auth/login', '/API/Auth/Login', '/api/auth/login/', '/api/auth/login//', '/api/admin/vcenters/import', '/api/admin/VCenters/Import/']) {
+    assert.equal(runMw(mw, { path: pth, body: { password: FAKE, vcenters: [{ password: FAKE }] } }).nexted, true, `제외: ${pth}`);
+  }
+  for (const pth of ['/api/auth/login/x', '/api/auth/loginx', '/api/admin/vcenters/import-file', '/api/admin/idrac/import', '/api/admin/assignments/import', '/api/auth/password', '/api/central/agent-config', '/api/admin/vcenters']) {
+    assert.equal(runMw(mw, { path: pth, body: { password: FAKE } }).st, 400, `제외 아님: ${pth}`);
+  }
+  assert.equal(runMw(mw, { path: `/api/auth/login${'/'.repeat(100_000)}x`, body: { password: FAKE } }).st, 400, '긴 경로');
+  // 핸들러 첫 줄에서 부르는 판(제외 목록 없음 — 수집기 /idrac-scan): 거절했으면 true + 400 · 아니면 false + 응답 없음
+  assert.equal(typeof G.rejectSealedInput, 'function');
+  const inH = (req) => { let st = 0; let body; const res = { status(c) { st = c; return this; }, json(b) { body = b; return this; } }; const r = G.rejectSealedInput({ method: 'POST', ip: '127.0.0.1', get: () => '', ...req }, res); return { r, st, body }; };
+  const h1 = inH({ path: '/idrac-scan', body: { ips: '10.0.0.1', username: 'root', password: FAKE } });
+  assert.deepEqual([h1.r, h1.st, h1.body?.code, h1.body?.field], [true, 400, 'SEALED_INPUT', 'password']);
+  const h2 = inH({ path: '/api/auth/login', body: { password: FAKE } });
+  assert.deepEqual([h2.r, h2.st], [true, 400], '핸들러 판은 제외 목록을 보지 않는다');
+  const h3 = inH({ path: '/idrac-scan', body: { ips: '10.0.0.1', username: 'root', password: 'pw' } });
+  assert.deepEqual([h3.r, h3.st], [false, 0]);
+  assert.deepEqual([inH({ path: '/idrac-scan', body: { password: FAKE }, _vpSealScan: 'clean' }).r], [false]);
+});
+
+/* ══ I3 실제 포탈 ═══════════════════════════════════════════════════════════════════════════════════════════════ */
+
+const freePort = () => new Promise((r) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => r(p)); }); });
+const waitFor = async (pred, ms = 60_000) => { const until = Date.now() + ms; while (!(await pred()) && Date.now() < until) await new Promise((r) => setTimeout(r, 50)); return pred(); };
+const CT = 'g2in-shared-central-token-' + 'c'.repeat(20);
+const COLLECTOR_TOK = 'g2in-collector-token-' + 'k'.repeat(20);
+
+async function bootPortal(cfg, extraEnv = {}) {
+  const port = await freePort();
+  const env = { ...process.env, CONFIG_DIR: cfg, DATA_DIR: cfg, DATA_SOURCE: 'live', AUTH_ENABLED: 'false', PORT: String(port), HOST: '127.0.0.1',
+    CENTRAL_TOKEN: CT, COLLECTOR_TOKEN: COLLECTOR_TOK, CENTRAL_VERIFY_SELF_REGISTER: 'false', IDRAC_ENABLED: 'false', STALL_WATCH: '0', NODE_ENV: 'test', SSH_HOSTKEY_POLICY: 'observe', SVCMON_WORKERS: '0', ...extraEnv };
+  for (const k of ['SECRETS_KEY', 'SECRETS_KEY_LOST', 'CENTRAL_URL', 'HZSESS_DB_PATH', 'NODE_TEST_CONTEXT']) if (!(k in extraEnv)) delete env[k];
+  const p = spawn(process.execPath, ['src/index.js'], { cwd: SERVER, env, stdio: ['ignore', 'pipe', 'pipe'] });
+  procs.add(p);
+  const log = [];
+  p.stdout.on('data', (d) => log.push(String(d))); p.stderr.on('data', (d) => log.push(String(d)));
+  const base = `http://127.0.0.1:${port}`;
+  const up = await waitFor(async () => { try { return (await fetch(`${base}/api/health`)).ok; } catch { return false; } });
+  assert.ok(up, `포탈이 뜨지 않았다:\n${log.join('').slice(-2500)}`);
+  const send = async (method, pth, body, { headers = {}, rawBody = null } = {}) => {
+    const r = await fetch(`${base}${pth}`, { method, headers: { 'content-type': 'application/json', 'X-Central-Token': CT, ...headers }, body: rawBody ?? JSON.stringify(body) });
+    const text = await r.text(); let json = null; try { json = JSON.parse(text); } catch { /* */ }
+    return { status: r.status, json, text: text.slice(0, 400) };
+  };
+  const stop = () => new Promise((r) => { if (p.exitCode != null || p.signalCode) return r(); p.once('exit', r); p.kill('SIGTERM'); });
+  return { send, stop, log };
+}
+
+test('I3 실제 포탈(평문 · 정책 파일 · 키 없음) — 엣지 자기등록 collectorToken · \\u 탈출 · utf-16 · BIG_JSON push 의 깊은 칸 · 범위 admin guestPass 의 봉인 모양 값은 400 · 디스크에 남지 않고 다른 엣지 등록 · 비밀 저장은 계속된다 · 수집기 /idrac-scan 도 400 · 엣지 설정 사본(봉인된 파일 글자) · 로그인은 막지 않는다', { timeout: 120_000 }, async () => {
+  const cfg = tmpDir();
+  const P = await bootPortal(cfg);
+  try {
+    const reg = (name, tok, extra = {}) => P.send('POST', '/api/central/register-collector', { name, urlHint: `https://10.20.30.${40 + name.length}:8443`, collectorToken: tok, ...extra });
+    const r1 = await reg('edge-evil', FAKE);
+    assert.equal(r1.status, 400, `엣지 자기등록 봉인 모양 토큰: ${r1.text}`);
+    assert.equal(r1.json?.code, 'SEALED_INPUT'); assert.equal(r1.json?.field, 'collectorToken');
+    const esc = '{"name":"edge-esc","urlHint":"https://10.20.30.77:8443","collectorToken":"\\u0065nc$1$aes-256-gcm$15$x"}';
+    const r2 = await P.send('POST', '/api/central/register-collector', null, { rawBody: esc });
+    assert.equal(r2.status, 400, `\\u 탈출: ${r2.text}`); assert.equal(r2.json?.code, 'SEALED_INPUT');
+    const u16 = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(JSON.stringify({ name: 'edge-u16', urlHint: 'https://10.20.30.78:8443', collectorToken: FAKE }), 'utf16le')]);
+    const r3 = await P.send('POST', '/api/central/register-collector', null, { rawBody: u16, headers: { 'content-type': 'application/json; charset=utf-16' } });
+    assert.equal(r3.status, 400, `utf-16 본문: ${r3.text}`); assert.equal(r3.json?.code, 'SEALED_INPUT');
+    const r4 = await P.send('POST', '/api/central/inventory', { agent: 'edge-a', vcenterId: 'vc-x', vms: [{ id: 'vm-1', guest: { username: 'u', password: FAKE } }] });
+    assert.equal(r4.status, 400, `BIG_JSON 경로(엣지 push)의 깊은 칸: ${r4.text}`);
+    assert.equal(r4.json?.field, 'vms[0].guest.password');
+    const r5 = await P.send('PUT', '/api/admin/security/guest-scans', { name: 'scan', vcenterId: 'vc-scoped', guestUser: 'u', guestPass: FAKE });
+    assert.equal(r5.status, 400, `범위 admin 경로 guestPass: ${r5.text}`); assert.equal(r5.json?.code, 'SEALED_INPUT'); assert.equal(r5.json?.field, 'guestPass');
+    // 수집기 라우터(전역 파서 앞 · 자기 파서) — 엣지가 중앙에서 받은 iDRAC · iLO 계정을 현지 등록부(idrac.json)에 쓰는 /idrac-scan
+    for (const b of [{ ips: '127.0.0.1', username: 'root', password: FAKE }, { ips: '127.0.0.1', ilo: { username: 'a', password: FAKE } }]) {
+      const ri = await P.send('POST', '/api/collector/idrac-scan', b, { headers: { 'X-Collector-Token': COLLECTOR_TOK } });
+      assert.equal(ri.status, 400, `수집기 /idrac-scan: ${ri.text}`); assert.equal(ri.json?.code, 'SEALED_INPUT');
+    }
+    assert.equal(String(raw(cfg, 'idrac.json') || '').includes('enc$1$'), false, 'idrac.json 에 봉인 모양 값이 없다');
+    for (const f of ['collectors.json', 'guest-scans.json', 'idrac.json']) assert.equal(String(raw(cfg, f) || '').includes('enc$1$'), false, `${f} 에 봉인 모양 값이 없다`);
+    // 공격 뒤에도 다른 엣지 자기등록 · 비밀 저장이 된다(수정 전: 500 '자격증명 암호화 키를 쓸 수 없습니다')
+    const ok1 = await reg('edge-good', 'normal-token-1234567890');
+    assert.equal(ok1.status, 200, `정상 엣지 등록: ${ok1.text}`);
+    const ok2 = await reg('edge-good2', 'normal-token-0987654321');
+    assert.equal(ok2.status, 200, `두 번째 정상 등록(다시 읽은 뒤 저장): ${ok2.text}`);
+    assert.match(String(raw(cfg, 'collectors.json')), /normal-token-0987654321/);
+    // 엣지 설정 사본(파일 글자 안의 봉인 값 — 봉인 칸 이름의 키가 아니다)은 그대로 받는다
+    const files = { 'vcenters.json': JSON.stringify({ vcenters: [{ id: 'vc1', host: 'h', password: FAKE }] }), 'collectors.json': JSON.stringify({ collectors: [{ id: 'c', token: FAKE }] }) };
+    const ac = await P.send('POST', '/api/central/agent-config', { agent: 'edge-good', files });
+    assert.equal(ac.status, 200, `엣지 설정 사본: ${ac.text}`);
+    assert.notEqual(ac.json?.code, 'SEALED_INPUT');
+    // 로그인은 제외(저장하지 않는다)
+    const li = await P.send('POST', '/api/auth/login', { username: 'nobody-x', password: FAKE });
+    assert.notEqual(li.json?.code, 'SEALED_INPUT', `로그인: ${li.text}`);
+    assert.ok(P.log.join('').includes('봉인 모양'), '거절을 콘솔에 남긴다(값 없이)');
+    assert.equal(P.log.join('').includes(FAKE), false, '콘솔에 값을 싣지 않는다');
+  } finally { await P.stop(); }
+});
+
+test('I3b 실제 포탈(암호화 정책 · 같은 키) — vCenter 등록부 JSON 가져오기는 같은 포탈이 봉인한 값을 그대로 받는다(제외 — 정당한 경로) · 같은 값을 다른 라우트로 보내면 400', { timeout: 120_000 }, async () => {
+  const sealed = child(async (c) => {
+    const V = await c.imp('security/secretVault.js');
+    return V.sealSecret('vc-real-password', { mode: 'encrypted', level: 1 });
+  }, tmpDir(), { SECRETS_KEY: KEY_A });
+  assert.ok(sealed.startsWith('enc$1$'), sealed);
+  const cfg = tmpDir();
+  put(cfg, 'secrets-policy.json', { mode: 'encrypted', level: 1 });
+  const P = await bootPortal(cfg, { SECRETS_KEY: KEY_A });
+  try {
+    const imp = await P.send('POST', '/api/admin/vcenters/import', { vcenters: [{ id: 'vc-imp', name: 'vc-imp', host: 'https://vc-imp.example.local', username: 'administrator@vsphere.local', password: sealed }], mode: 'merge' });
+    assert.notEqual(imp.json?.code, 'SEALED_INPUT', `가져오기는 제외: ${imp.text}`);
+    assert.equal(imp.status, 200, imp.text);
+    const file = JSON.parse(raw(cfg, 'vcenters.json'));
+    const pw = file.vcenters.find((v) => v.id === 'vc-imp')?.password;
+    assert.equal(pw, sealed, '같은 포탈의 봉인 값을 다시 봉인하지 않고 그대로 저장');
+    const opened = child(async (c) => { const V = await c.imp('security/secretVault.js'); return V.openSecret(process.env.G2_V); }, tmpDir(), { SECRETS_KEY: KEY_A, G2_V: pw });
+    assert.equal(opened, 'vc-real-password', '그 값은 이 포탈의 키로 열린다');
+    const other = await P.send('POST', '/api/admin/idrac/import', { servers: [{ host: '10.1.1.1', username: 'root', password: sealed }] });
+    assert.equal(other.status, 400, `다른 가져오기(제외 아님): ${other.text}`);
+    assert.equal(other.json?.field, 'servers[0].password');
+  } finally { await P.stop(); }
+});
+
+/* ══ I4 배선 정적 대조 ═════════════════════════════════════════════════════════════════════════════════════════ */
+
+test('I4 배선 — index.js 의 JSON 파서(전역 · BIG_JSON)는 모두 verify 사전 거름 · 미들웨어는 전역 파서 바로 뒤 · 모든 /api 라우터 앞 · 수집기 /idrac-scan 은 자기 파서(verify) + 핸들러 첫 문장에서 거절 · 전역 파서 뒤에 도는 라우터 자체 JSON 파서 없음', () => {
+  const idx = stripComments(fs.readFileSync(path.join(SRC, 'index.js'), 'utf8'));
+  const parsers = [...idx.matchAll(/express\.json\(\s*\{([^}]*)\}/g)];
+  assert.ok(parsers.length >= 2, `index.js 의 express.json ${parsers.length}개`);
+  for (const m of parsers) assert.match(m[1], /\bverify\s*:\s*sealScanVerify\b/, `express.json({${m[1].trim()}}) 에 verify: sealScanVerify`);
+  const globalAt = idx.search(/app\.use\(\s*express\.json\(\s*\{\s*limit:\s*'1mb'/);
+  const guardAt = idx.search(/app\.use\(\s*sealedInputGuard\(/);
+  assert.ok(globalAt > 0 && guardAt > globalAt, '미들웨어는 전역 JSON 파서 뒤');
+  const between = idx.slice(globalAt, guardAt);
+  assert.equal((between.match(/app\.use\(/g) || []).length, 1, '전역 파서와 미들웨어 사이에 다른 마운트가 없다');
+  const firstApiRouter = idx.slice(guardAt).search(/app\.use\(\s*'\/api/);
+  assert.ok(firstApiRouter > 0, '미들웨어 뒤에 /api 라우터');
+  // 전역 파서 앞에 마운트되는 라우터(자기 파서) — 수집기 · 물리서버 이벤트. 그 밖의 라우터가 자기 JSON 파서를 가지면(전역 파서가 못 읽은 본문을 뒤에서 읽어) 미들웨어를 비켜 간다.
+  const own = [];
+  const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) { if (e.name !== 'node_modules') walk(p); } else if (e.name.endsWith('.js')) { const s = stripComments(fs.readFileSync(p, 'utf8')); if (/express\.(json|urlencoded)\(|bodyParser\.(json|urlencoded)\(/.test(s)) own.push(path.relative(SRC, p).split(path.sep).join('/')); } } };
+  walk(path.join(SRC, 'routes'));
+  assert.deepEqual(own.sort(), ['routes/bmEvents.js', 'routes/collector.js'], `자기 JSON 파서를 가진 라우터: ${own}`);
+  const col = stripComments(fs.readFileSync(path.join(SRC, 'routes', 'collector.js'), 'utf8'));
+  const at = col.indexOf("collectorRouter.post('/idrac-scan'");
+  assert.ok(at > 0, '/idrac-scan 선언');
+  const decl = col.slice(at, col.indexOf('\n', at));
+  assert.match(decl, /express\.json\(\s*\{[^}]*verify\s*:\s*sealScanVerify[^}]*\}\s*\)\s*,\s*async \(req, res\) => \{/, `/idrac-scan: ${decl.slice(0, 200)}`);
+  // 핸들러의 첫 문장이 거절 판정이다(본문을 읽기 전) — 게이트 목록(API 문서 생성기가 읽는다)에는 넣지 않는다
+  const body = col.slice(at + decl.length).replace(/^\s+/, '');
+  assert.match(body, /^if \(rejectSealedInput\(req, res\)\) return;/, `/idrac-scan 핸들러 첫 문장: ${body.slice(0, 120)}`);
+  assert.match(col, /import \{[^}]*\brejectSealedInput\b[^}]*\} from '\.\.\/security\/sealedInput\.js'/);
+});
+
+/* ══ I5 이미 손상된 설치의 복구 ═════════════════════════════════════════════════════════════════════════════════ */
+
+const COLS = () => ({ collectors: [
+  { id: 'edge-good', name: 'edge-good', url: 'https://10.0.0.5:8443', token: 'plain-token-1234567890' },
+  { id: 'edge-evil', name: 'edge-evil', url: 'https://10.0.0.6:8443', token: FAKE },
+] });
+const loadStep = async (c) => {
+  const V = await c.imp('security/secretVault.js'); const R = await c.imp('collector/registry.js');
+  R.loadCollectors();
+  const out = { keyMissing: V.secretsKeyMissing() };
+  V._resetSecretsPolicyCache();
+  const pol = V.loadSecretsPolicy(); out.mode = pol.mode; out.evidenceFile = pol.evidenceFile || null;
+  if (process.env.G2_SAVE_PLAIN === '1') { try { V.saveSecretsPolicy({ mode: 'plain' }); out.policySaved = true; } catch (e) { out.policySaved = e.code || e.message; } }
+  if (process.env.G2_DELETE === '1') { try { out.del = R.removeCollector('edge-evil').ok; } catch (e) { out.del = e.code || e.message; } }
+  try { V.sealSecretsDeep({ password: 'x' }); out.seal = 'ok'; } catch (e) { out.seal = e.code; }
+  out.logs = c.logs.filter((l) => l.includes('[secrets]')).join('\n').slice(0, 3000);
+  return out;
+};
+
+test('I5 손상 설치 복구(정책 파일 없는 평문 설치 — 기본) — 키 없음 문구가 그 파일 이름과 위조 값 안내를 싣는다 · SECRETS_KEY_LOST=true 재시작 + 저장 방식 한 번 저장으로 풀리고 위조 항목을 지울 수 있다 · env 를 지운 재시작 뒤 정상', () => {
+  const dir = tmpDir();
+  put(dir, 'collectors.json', COLS());
+  const s1 = child(loadStep, dir, { G2_DELETE: '1' });
+  assert.ok(s1.keyMissing, `전제: 잠김 — ${JSON.stringify(s1)}`);
+  assert.equal(s1.del, 'SECRETS_KEY_MISSING', '전제: 화면으로 지울 수 없다');
+  assert.match(s1.keyMissing, /collectors\.json/, `어느 파일인지 밝힌다: ${s1.keyMissing}`);
+  assert.match(s1.keyMissing, /SECRETS_KEY_LOST=true/);
+  assert.match(s1.keyMissing, /봉인 모양/, '키를 만든 적 없는 평문 설치에 맞는 안내(위조 값)');
+  assert.match(s1.keyMissing, /저장 방식/, '정책 파일이 없으면 저장 방식을 한 번 저장');
+  assert.equal(s1.evidenceFile, 'collectors.json', `정책 잠금 상태도 파일을 밝힌다: ${JSON.stringify(s1)}`);
+  const s2 = child(loadStep, dir, { SECRETS_KEY_LOST: 'true', G2_SAVE_PLAIN: '1', G2_DELETE: '1' });
+  assert.equal(s2.keyMissing, null, JSON.stringify(s2));
+  assert.equal(s2.policySaved, true, JSON.stringify(s2));
+  assert.equal(s2.del, true, `위조 항목을 지운다: ${JSON.stringify(s2)}`);
+  assert.equal(s2.seal, 'ok');
+  const after2 = String(raw(dir, 'collectors.json'));
+  assert.equal(after2.includes('enc$1$'), false, after2);
+  assert.match(after2, /plain-token-1234567890/, '다른 항목의 평문 토큰은 그대로');
+  const s3 = child(loadStep, dir);
+  assert.deepEqual([s3.keyMissing, s3.mode, s3.seal], [null, 'plain', 'ok'], JSON.stringify(s3));
+});
+
+test('I5b 손상 설치 복구(정책 파일이 있는 평문 설치) — SECRETS_KEY_LOST=true 재시작만으로 풀리고 위조 항목을 지울 수 있다', () => {
+  const dir = tmpDir();
+  put(dir, 'collectors.json', COLS());
+  put(dir, 'secrets-policy.json', { mode: 'plain', level: 2 });
+  const s1 = child(loadStep, dir, { G2_DELETE: '1' });
+  assert.ok(s1.keyMissing && s1.del === 'SECRETS_KEY_MISSING', `전제: ${JSON.stringify(s1)}`);
+  assert.match(s1.keyMissing, /collectors\.json/);
+  const s2 = child(loadStep, dir, { SECRETS_KEY_LOST: 'true', G2_DELETE: '1' });
+  assert.deepEqual([s2.keyMissing, s2.mode, s2.del, s2.seal], [null, 'plain', true, 'ok'], JSON.stringify(s2));
+  assert.equal(String(raw(dir, 'collectors.json')).includes('enc$1$'), false);
+});

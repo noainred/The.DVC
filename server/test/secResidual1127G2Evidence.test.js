@@ -262,8 +262,10 @@ const DIRECT_SEAL = {
   'cvp/cfgbak/key.js': { file: 'cvp-cfgbak-key.json', fields: ['key'], calls: 1 },
   'bareos/settings.js': { file: null, fields: [], calls: 1, probe: true },   // 정책 잠금 확인용 — 결과를 버린다(파일에 쓰지 않음)
 };
+// 봉인 함수를 값으로 꺼내 쓰는 곳(반증 N-6) — 모듈 → 건수. config.js: 동적 import 로 openSecretsDeep 를 꺼내 vcenters 배열 하나만 연다(추가 칸 없음).
+const PROP_READ = { 'config.js': 1 };
 
-test('G8 소스 대조 — sealSecretsDeep · openSecretsDeep 가 넘기는 추가 칸은 FILE_EXTRA_SECRET_FIELDS[파일] 뿐 · sealSecret 직접 호출처의 칸은 그 파일의 판정 칸 안 · sealRecordFields 는 users.json 칸 · 봉인 함수를 다른 이름으로 들여오지 않는다', async () => {
+test('G8 소스 대조 — sealSecretsDeep · openSecretsDeep 가 넘기는 추가 칸은 FILE_EXTRA_SECRET_FIELDS[파일] 뿐 · sealSecret 직접 호출처의 칸은 그 파일의 판정 칸 안 · sealRecordFields 는 users.json 칸 · 봉인 함수를 다른 이름으로 들여오지 않는다(이름공간 · 멤버 호출 · 구조 분해 별칭 · 값으로 꺼내기 — 반증 N-6)', async () => {
   const V = await vaultInProc();
   const bad = []; const seen = {};
   for (const f of jsFiles(SRC)) {
@@ -271,6 +273,14 @@ test('G8 소스 대조 — sealSecretsDeep · openSecretsDeep 가 넘기는 추�
     if (rel === 'security/secretVault.js') continue;
     const src = stripComments(fs.readFileSync(f, 'utf8'));
     if (/import\s*\{[^}]*\b(sealSecret|sealSecretsDeep|sealRecordFields|openSecretsDeep)\s+as\s+/.test(src)) bad.push(`${rel}: 봉인 함수를 다른 이름으로 들여온다(이 대조를 우회)`);
+    // 반증 N-6: 이름공간 들여오기(import * as V · 동적 import 의 모듈 객체)로 V.sealSecret(…) 처럼 부르면 아래 callArgs 가 보지 못한다 · 구조 분해 별칭({ sealSecret: s })도 같다.
+    //   봉인 함수를 값으로 꺼내 쓰는 곳은 등록표(PROP_READ)에만 — config.js 는 openSecretsDeep 를 추가 칸 없이(인자 하나) 부른다.
+    if (/import\s*\*\s*as\s+[\w$]+\s+from\s*['"][^'"]*secretVault\.js['"]/.test(src)) bad.push(`${rel}: secretVault 를 이름공간으로 들여온다(봉인 호출 대조를 우회)`);
+    const member = src.match(/\.\s*(sealSecret|sealSecretsDeep|sealRecordFields|openSecretsDeep)\s*\(/g) || [];
+    if (member.length) bad.push(`${rel}: 봉인 함수를 멤버로 부른다(${member.join(' · ')}) — 이름으로 들여와 부를 것`);
+    if (/[{,]\s*(sealSecret|sealSecretsDeep|sealRecordFields|openSecretsDeep)\s*:\s*[A-Za-z_$]/.test(src)) bad.push(`${rel}: 봉인 함수를 구조 분해 별칭으로 꺼낸다`);
+    const propRead = (src.match(/\.\s*(sealSecret|sealSecretsDeep|sealRecordFields|openSecretsDeep)\b(?!\s*\()/g) || []).length;
+    if (propRead !== (PROP_READ[rel] || 0)) bad.push(`${rel}: 봉인 함수를 값으로 꺼낸다 ${propRead}건(등록 ${PROP_READ[rel] || 0}건) — 그 값을 어떤 칸으로 부르는지 확인하고 PROP_READ 에 등록`);
     for (const [fn, idx] of [['sealSecretsDeep', 2], ['openSecretsDeep', 1]]) {
       for (const c of callArgs(src, fn)) {
         if (c.args.length <= idx || /^(null|undefined)$/.test(c.args[idx])) continue;

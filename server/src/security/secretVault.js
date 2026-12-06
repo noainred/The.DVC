@@ -178,11 +178,13 @@ function readPolicyFile(fp) {
 // 암호화를 쓴 흔적 — 정책도 신뢰 사본도 없을 때 '신규 설치' 와 '정책 유실' 을 가른다. 키를 만들지 않는다(존재만 본다).
 // 정상 경로(정책 파일 있음)에서는 부르지 않는다. 정책 파일이 없는 평문 설치는 저장 때마다(3초 캐시) 여기에 오므로 30초 기억한다.
 let _evidence = null, _evidenceAt = 0;
+let _evidenceFile = null;   // 반증 S-3: 봉인 값 흔적을 찾은 파일(키 없음 · 정책 잠금 문구가 어느 파일인지 밝힌다 — 위조 값 복구 안내)
 const EVIDENCE_TTL_MS = 30_000;
 function encryptionEvidence() {
   const now = Date.now();
   if (_evidence && now - _evidenceAt < EVIDENCE_TTL_MS) return _evidence;
   const ev = [];
+  let evFile = null;
   if (!fileMissing(keyFile())) ev.push('key-file');   // 134회차: 확인하지 못한 것(stat 실패)은 없음이 아니다 — 흔적으로 센다(잠금 쪽)
   try { if (fs.readdirSync(config.configDir).some((n) => n.startsWith('secrets-policy.json.corrupt.'))) ev.push('corrupt-policy-copy'); } catch { /* */ }
   for (const name of SECRET_FILES) {
@@ -194,10 +196,10 @@ function encryptionEvidence() {
       // 보안 잔여 11-27 M3(반증 1회차 M-1 — 재현): users.json 은 원문이 아니라 **시드 칸 값만** 본다 — 표시 이름(name)은 범위 admin 이 자기 레코드에,
       //   중앙이 배포 사용자 이름으로 모든 엣지에 쓸 수 있어, 'enc$1$aes-256-gcm$15$…' 이름 한 줄이 평문 설치를 정책 잠금(전 법인 비밀 저장 정지)으로 만들었다.
       // G2 후속 [7](재현): 같은 일이 다른 파일에서도 났다(operator 의 quick-connect 매핑 이름 → remote-access.json) — **모든 SECRET_FILES** 를 봉인 칸 값만 본다(판정 코어 fileTextHasSealed).
-      if (fileTextHasSealed(name, text)) { ev.push('sealed-values'); break; }
+      if (fileTextHasSealed(name, text)) { ev.push('sealed-values'); evFile = name; break; }
     } catch { /* 읽지 못한 파일은 건너뛴다 */ }
   }
-  _evidence = ev; _evidenceAt = now;
+  _evidence = ev; _evidenceAt = now; _evidenceFile = evFile;
   return ev;
 }
 
@@ -244,8 +246,9 @@ export function loadSecretsPolicy() {
   }
   const evidence = encryptionEvidence();
   if (problem === 'missing' && !evidence.length) return normPolicy();   // 신규 설치(또는 정책을 저장한 적 없는 평문 설치) — 예전과 같다
-  warnPolicyOnce(`locked|${problem}|${evidence.join(',')}`, `[secrets] ⛔ 정책 파일 ${PROBLEM_TEXT[problem]} · 신뢰 사본 없음 · 암호화 흔적(${evidence.join(', ') || '정책 파일 손상'}) — 평문으로 저장하지 않도록 새 비밀 저장을 막습니다(기존 암호문은 그대로 유지). 설정 › 자격증명 저장 방식에서 방식을 다시 선택하거나 손상 보존본(secrets-policy.json.corrupt.*)을 되돌리세요.`);
-  return { mode: 'unavailable', level: 2, algorithm: '', locked: true, problem, evidence };
+  const evFile = evidence.includes('sealed-values') ? _evidenceFile : null;
+  warnPolicyOnce(`locked|${problem}|${evidence.join(',')}|${evFile || ''}`, `[secrets] ⛔ 정책 파일 ${PROBLEM_TEXT[problem]} · 신뢰 사본 없음 · 암호화 흔적(${evidence.join(', ') || '정책 파일 손상'}${evFile ? ` — 봉인 값: ${evFile}` : ''}) — 평문으로 저장하지 않도록 새 비밀 저장을 막습니다(기존 암호문은 그대로 유지). 설정 › 자격증명 저장 방식에서 방식을 다시 선택하거나 손상 보존본(secrets-policy.json.corrupt.*)을 되돌리세요.`);
+  return { mode: 'unavailable', level: 2, algorithm: '', locked: true, problem, evidence, ...(evFile ? { evidenceFile: evFile } : {}) };
 }
 
 /** 정책을 읽지 못해 새 비밀을 봉인할 수 없을 때(S-07) — 평문으로 저장하는 대신 던진다. */
@@ -308,6 +311,12 @@ export function secretsKeyMissing() { return _keyMissing ? _keyMissing.message :
  *   (되살릴 수 있는 키를 버리게 하지 않으려고).
  */
 export const KEY_LOST_GUIDE = '키를 정말 잃었으면(secrets-key 삭제 · 키를 옮기지 않고 다른 호스트로 복원) 포탈 환경(리눅스 설치본은 portal.env)에 SECRETS_KEY_LOST=true 한 줄을 넣고 포탈을 한 번 재시작하세요 — 포탈이 새 키를 만들고, 옛 키로 봉인한 값(장비 비밀번호 · OTP 키)은 열 수 없게 되어 비밀번호는 다시 입력하고 OTP 는 콘솔 도구(sudo vmware-portal-otp <계정>)로 다시 등록해야 합니다(끝나면 그 줄을 지울 것).';
+/*
+ * 반증 S-3: 키를 만든 적 없는 평문 설치에서 '봉인된 비밀이 있는데 키가 없음' 이 뜨면 키를 잃은 것이 아니라 봉인 모양 글자가 비밀 칸에 들어간 것이다(이 판 전에는
+ *   엣지 자기등록 · 범위 admin 입력으로 들어갈 수 있었다 — 이제 sealedInputPath 로 400). 탈출은 같은 SECRETS_KEY_LOST=true 재시작(새 키 — 위조 값은 열리지 않아 빈 값).
+ *   정책 파일이 없는 설치는 그 뒤 새 키 파일이 흔적이 되어 정책 잠금이므로 저장 방식을 한 번 저장해야 한다(test/secResidual1127G2Input.test.js I5 · I5b 가 순서를 고정).
+ */
+export const FORGED_SEAL_GUIDE = '키를 만든 적 없는 평문 설치에서 이 문구가 보이면 위 파일의 비밀 칸(토큰 · 비밀번호)에 봉인 모양(enc$1$…)의 글자가 들어간 것입니다 — 같은 SECRETS_KEY_LOST=true 재시작으로 풀리고 그 값은 열리지 않아 빈 값이 되니 그 항목의 비밀을 다시 입력하거나 항목을 지우세요. 정책 파일이 없는 설치(저장 방식을 고른 적 없음)는 재시작 뒤 설정 › 자격증명 저장 방식에서 방식을 한 번 저장해야 비밀 저장이 다시 됩니다.';
 function keyUnavailable(why, guide = '') {
   const e = new Error(`자격증명 암호화 키를 쓸 수 없습니다(${why}) — 새 키를 만들지 않습니다(기존 암호문 보호). SECRETS_KEY env 또는 CONFIG_DIR/secrets-key 를 되돌리고 재시작하세요.${guide ? ` ${guide}` : ''}`);
   e.code = 'SECRETS_KEY_MISSING';
@@ -334,7 +343,7 @@ function masterKey() {
   _evidence = null;   // 흔적을 지금 다시 본다(30초 기억을 쓰지 않는다)
   if (encryptionEvidence().includes('sealed-values')) {
     // 22회차 반증 D-2: 키를 정말 잃은 설치의 탈출 — 운영자가 명시적으로 SECRETS_KEY_LOST=true 로 재시작하면 새 키를 만든다(옛 암호문은 복호 실패 · 저장 때 지워진다).
-    if (process.env.SECRETS_KEY_LOST !== 'true') throw keyUnavailable(exists ? '키 파일이 짧거나 비었는데 봉인된 비밀이 있음' : '봉인된 비밀이 있는데 키가 없음', KEY_LOST_GUIDE);
+    if (process.env.SECRETS_KEY_LOST !== 'true') throw keyUnavailable(`${exists ? '키 파일이 짧거나 비었는데 봉인된 비밀이 있음' : '봉인된 비밀이 있는데 키가 없음'}${_evidenceFile ? ` — ${_evidenceFile}` : ''}`, `${KEY_LOST_GUIDE} ${FORGED_SEAL_GUIDE}`);
     console.error('[secrets] ⚠ SECRETS_KEY_LOST=true — 키 분실을 확정해 새 키를 만듭니다. 옛 키로 봉인한 비밀은 복호되지 않고, 저장할 때 지워집니다. 모든 장비 비밀번호를 다시 입력하세요 · 옛 키로 봉인한 OTP 키는 지우지 않고 남지만 열 수 없으니 그 계정은 콘솔 도구(sudo vmware-portal-otp <계정>)로 다시 등록하세요(끝나면 이 env 를 지울 것).');
   }
   try {
@@ -411,6 +420,59 @@ export function fileTextHasSealed(name, text) {
   return false;
 }
 export const isSealed = (v) => typeof v === 'string' && v.startsWith(PREFIX);
+
+/*
+ * 신뢰 경계 입력의 봉인 모양 값 — 판정 코어(보안 잔여 11-27 G2 후속 반증 S-3 — 실제 HTTP 라우트 재현).
+ *   낮은 신뢰 주체가 **진짜 비밀 칸**에 봉인 모양 글자를 쓰면(엣지 자기등록 collectorToken — 공유 CENTRAL_TOKEN 이면 아무 엣지나 · 범위 admin 의 guest-scans guestPass)
+ *   평문 정책은 봉인하지 않으므로 그 글자가 디스크에 남고, 다음 읽기의 openSecret → masterKey 가 흔적(봉인 칸의 봉인 값)으로 '키 없음'(_keyMissing)을 확정해
+ *   모드와 무관하게 모든 비밀 등록부 저장이 멈췄다(관리자 화면으로 되돌릴 수 없음). 저장 · 복호 경로는 isSealed(접두)로 봉인 여부를 가르므로, 입력도 같은 판정으로 거절한다.
+ *   칸 = 저장 이름 전부(SECRET_FIELDS ∪ 모든 파일 한정 칸 — 입력 단계에서는 어느 파일로 갈지 모른다) ∪ 본문 별칭(본문 이름 ≠ 저장 이름: RMA 배포 rmaPassword → rma-agents.json password).
+ *   값 = 글자면 앞 공백을 뗀 뒤 isSealed(trim 하는 라우트) · 배열이면 String() 으로 바꿨을 때의 머리(String 으로 강제하는 라우트 — 첫 원소를 따라 내려간다, 정확히 같은 판정) ·
+ *   객체는 그 안의 키를 계속 본다. 배열 원소 자체 · 비밀 칸이 아닌 이름(이름 · 메모 · passwordHash)은 보지 않는다(저장 경로가 봉인하지 않는다 — 흔적 판정과 같은 규칙).
+ *   순회는 재귀 없이(깊은 중첩에도 스택을 쓰지 않는다) · 경로는 찾았을 때만 부모 고리로 만들고 끝 255자로 자른다. 미들웨어는 security/sealedInput.js(원문 사전 거름 · 제외 목록).
+ */
+const INPUT_ALIAS_FIELDS = Object.freeze(['rmaPassword']);
+let _inputKeys = null;
+function inputKeySet() {
+  if (!_inputKeys) _inputKeys = new Set([...SECRET_FIELDS, ...Object.values(FILE_EXTRA_SECRET_FIELDS).flatMap((s) => [...s]), ...INPUT_ALIAS_FIELDS]);
+  return _inputKeys;
+}
+/** 입력에서 봉인 모양 값을 거절하는 칸 이름(복사본). */
+export function inputSecretKeys() { return new Set(inputKeySet()); }
+export const SEALED_INPUT_CODE = 'SEALED_INPUT';
+export const SEALED_INPUT_REASON = '비밀 칸(비밀번호 · 토큰 · 키)에 봉인된 값 모양(enc$1$…)의 글자는 받지 않습니다 — 평문 값을 넣으세요(봉인은 포탈이 저장할 때 합니다).';
+const sealedHead = (v) => {
+  let h = v;
+  for (let i = 0; Array.isArray(h) && i < 64; i++) h = h.length ? h[0] : '';
+  return typeof h === 'string' && isSealed(h.trimStart());
+};
+/** 판정 코어 — 본문의 비밀 칸에 봉인 모양 값이 있으면 그 경로('a.b[0].password'), 없으면 null. 부작용 없음. */
+export function sealedInputPath(body) {
+  if (!body || typeof body !== 'object') return null;
+  const keys = inputKeySet();
+  const stack = [{ v: body, up: null, k: '' }];
+  while (stack.length) {
+    const node = stack.pop();
+    const v = node.v;
+    if (Array.isArray(v)) {
+      for (let i = v.length - 1; i >= 0; i--) { const x = v[i]; if (x && typeof x === 'object') stack.push({ v: x, up: node, k: `[${i}]` }); }
+      continue;
+    }
+    for (const k of Object.keys(v)) {
+      const x = v[k];
+      if (keys.has(k) && (typeof x === 'string' ? isSealed(x.trimStart()) : Array.isArray(x) && sealedHead(x))) return inputPathOf(node, k);
+      if (x && typeof x === 'object') stack.push({ v: x, up: node, k: `.${k}` });
+    }
+  }
+  return null;
+}
+function inputPathOf(node, key) {
+  const parts = [`.${key}`];
+  let len = key.length + 1;
+  for (let n = node; n && n.up; n = n.up) { parts.push(n.k); len += n.k.length; if (len > 4096) break; }
+  const p = parts.reverse().join('').replace(/^\./, '');
+  return p.length > 255 ? `…${p.slice(-254)}` : p;
+}
 
 // scrypt 파생키 캐시 — 캐시 키는 (alg|logN|salt). 복호는 salt 마다 1회 유도하고 여기 둔다.
 // v2.598(감사 L2598-01): 예전에는 2,000개를 넘으면 **통째로 비웠다**(clear) — 그 순간 이 프로세스가 연 값 전부가
@@ -914,7 +976,7 @@ function toolNoKeyGuide() {
     ? '이 도구가 portal.env 를 읽지 못해 포탈의 SECRETS_KEY 를 모릅니다 — 래퍼(sudo vmware-portal-otp · sudo vmware-portal-users)로 실행하면 래퍼가 root 권한으로 portal.env 를 읽어 환경으로 넘깁니다.'
     : '이 도구가 찾은 곳(SECRETS_KEY env · portal.env · CONFIG_DIR/secrets-key)에 키가 없습니다 — 포탈이 SECRETS_KEY 를 portal.env 밖(systemd drop-in 등)에서 받으면 portal.env 로 옮기세요.';
   const next = lost
-    ? `봉인된 값이 있는데 키가 없습니다 — ${KEY_LOST_GUIDE} 그 뒤 이 도구를 다시 실행하세요.`
+    ? `봉인된 값이 있는데 키가 없습니다 — ${KEY_LOST_GUIDE}${_evidenceFile ? ` 봉인 값이 있는 파일: ${_evidenceFile}.` : ''} ${FORGED_SEAL_GUIDE} 그 뒤 이 도구를 다시 실행하세요.`
     : '봉인된 값은 아직 없습니다 — 포탈을 재시작하면 기동이나 첫 로그인 시도 때 포탈이 키를 만듭니다(그 뒤 이 도구를 다시 실행하세요).';
   return `${where} ${next}`;
 }
