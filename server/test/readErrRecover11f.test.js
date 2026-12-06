@@ -36,6 +36,10 @@ const BM = await import('../src/bmusage/settings.js');
 const TLS = await import('../src/security/tlsTrust.js');
 const PUSH = await import('../src/agent/osScanPush.js');
 const RN = await import('../src/release-notes.js');
+// 반증 11i K1: 최상위 await 는 첫 test( 위에만 — 시험 등록 사이에 두면 node:test 가 큐가 비는 순간 루트 after(읽기 오류 주입기 · 시계 되돌림)를 먼저 돌려
+//   이름으로 거른 실행에서 뒤 시험의 전제가 깨졌다(재현). 뒤 시험이 쓸 모듈은 여기서 미리 불러 둔다.
+const SNAP = await import('../src/util/snapCache.js');
+const { createSshKeyStore, sshKeyDir } = await import('../src/util/sshKeyStore.js');
 
 const secNow = () => ({ loginPolicy: SS.effectiveLoginPolicy(), singleSession: SS.singleSessionEnabled(), sessionMaxHours: SS.sessionPolicySettings().sessionMaxHours, demo: SS.demoSessionMode() });
 
@@ -147,7 +151,7 @@ test('11g N-b 엣지 OS push — 적재 실패 콘솔 줄에는 원인 요약을
     await PUSH.pushOsScanNow();
     const b = lines.filter((l) => l.includes('[os-scan-push]'));
     assert.equal(b.length, 1, b.join('\n'));
-    assert.match(b[0], /EACCES/); assert.doesNotMatch(b[0], /\/srv\/secret|'/, '따옴표 든 원문은 코드로');
+    assert.match(b[0], / — EACCES$/, '꼬리는 오류 코드(반증 11i K2 — 앞쪽 상태 문구의 (EACCES) 가 아니라 꼬리를 본다)'); assert.doesNotMatch(b[0], /\/srv\/secret|'/, '따옴표 든 원문은 코드로');
     lines.length = 0;
     PUSH._resetOsScanPushForTest();
     PUSH._setOsStoreGenForTest(() => { const o = undefined; return o.gen; });   // 코드 결함 — Cannot read properties of undefined (reading 'gen')
@@ -180,8 +184,6 @@ test('N3 릴리스 노트 목록 — 캐시가 적중한 뒤 권한만 바뀐 �
 }));
 
 // ── 화면 반증 11g회차(912c214c9 반증) SH1: 시각을 객체 속성(.at)에 둔 공용 캐시 — A0 의 이름 꼴(_…At) 밖이라 동작으로 고정한다 ──
-const SNAP = await import('../src/util/snapCache.js');
-const { createSshKeyStore, sshKeyDir } = await import('../src/util/sshKeyStore.js');
 
 test('11g SH1 snapMemo(모든 memoJson 라우트 캐시의 바탕) — 시계가 뒤로 가면 곧바로 다시 계산한다 · 시한 안에는 그대로', () => quiet(async () => {
   let n = 0; const compute = async () => { n += 1; return n; };
@@ -277,7 +279,10 @@ test('11h N1 Bareos 실시간 조회 — 유휴 정지는 단조 경과로(벽�
     assert.equal(LV.liveActive(), true, '화면이 열렸다 — 타이머가 돈다');
     clock(t0 + 3 * HOUR); mock.timers.tick(LV.LIVE_MS);
     assert.equal(LV.liveActive(), true, '벽시계가 3시간 앞으로 튀어도 보고 있으면 멈추지 않는다');
-    clock(t0 - HOUR9); perfShift(LV.LIVE_IDLE_MS + 1_000); mock.timers.tick(LV.LIVE_MS);
+    perfShift(LV.LIVE_IDLE_MS - 1_000); LV.touchLive();   // 화면을 다시 봤다(타이머가 돌고 있어도 본 시각을 갱신해야 한다)
+    perfShift(LV.LIVE_IDLE_MS + 1_000); mock.timers.tick(LV.LIVE_MS);
+    assert.equal(LV.liveActive(), true, '다시 본 뒤로는 유휴 시한 안 — 멈추지 않는다(반증 11i R2 — 첫 본 시각만 세면 여기서 멈췄다)');
+    clock(t0 - HOUR9); perfShift(2 * LV.LIVE_IDLE_MS); mock.timers.tick(LV.LIVE_MS);
     assert.equal(LV.liveActive(), false, '벽시계가 9시간 뒤로 가도 화면을 닫은 뒤 유휴 시한이 지나면 멈춘다(예전: 역행 폭만큼 Director 조회)');
   } finally { mock.timers.reset(); perfReal(); real(); LV._resetLiveForTest(); }
 }));
