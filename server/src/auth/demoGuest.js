@@ -108,8 +108,9 @@ export const LIVE_GET_DENY = [
   { path: '/api/admin/idrac/:id/inventory', query: ['refresh', '1'] },
   { path: '/api/admin/idrac/:id/sensors', query: ['live', '1'] },
   { path: '/api/tools/network-check' },
-  // 보안 잔여 11-27 G7: Veeam EM 세션 상세 — 등록된 EM 에 실제로 접속한다(라우트 안 데모 403 과 두 겹 · audit2719b LIVE_CALLEES 'sessionDetail(')
-  { path: '/api/tools/backup-em/session' },
+  // 보안 잔여 11-27 G7 후속(반증 M-1 — 재현): Veeam EM 세션 상세(/api/tools/backup-em/session)는 여기 두지 않는다 — 조건 없는 거절이 순수 데모 모드의
+  //   데모 EM 합성 상세까지 막았다(사유도 '실제 장비 접속' 이라 사실이 아니었다). 사람이 등록한 EM 은 라우트 안 isDemoGuest 403(등록부를 읽기 전 · 접속 0)이
+  //   막고, audit2719b 스윕이 그 가드가 실접속 호출(sessionDetail) **앞에** 있는지 본다(inlineDemoGuard).
 ];
 
 const LIVE_RE = LIVE_GET_DENY.map((d) => ({

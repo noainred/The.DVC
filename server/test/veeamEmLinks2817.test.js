@@ -127,8 +127,8 @@ test('E 라우트 — EM 2대가 모두 응답에 · 서버별 roots 가 포탈 
   assert.equal(by['EM-A'].data.backupServers[0].vcCheck, 'unmapped');
   assert.deepEqual([by['EM-C'].status.ok, by['EM-C'].data], [false, null]);
   // 보안 잔여 11-27 G7: 비관리자(operator · 데모 계정) 판본의 수집 실패 사유는 고정 문구 — 같은 칸에 접속 오류 원문('10.66.40.40:9398 연결이 거부되었습니다')이 실린다.
-  //   원문은 관리자 판본에만(아래 대조). 형제 출구 veeam/em/sources.js(백업 현황 EM 출처)와 같은 글자.
-  assert.equal(by['EM-C'].status.error, (await import('../src/veeam/em/view.js')).EM_FAIL_TEXT);
+  //   원문은 관리자 판본에만(아래 대조). G7 후속(반증 N-2): 화면이 '마지막 수집 실패 — ' 뒤에 붙이므로 '읽지 못했습니다' 를 되풀이하지 않는 짧은 문구(EM_SECTION_FAIL_TEXT).
+  assert.equal(by['EM-C'].status.error, (await import('../src/veeam/em/view.js')).EM_SECTION_FAIL_TEXT);
   user = { username: 'a', role: 'admin' };
   r = await get('/tools/backup-em');
   assert.match(r.body.ems.find((e) => e.name === 'EM-C').status.error, /시한/, '관리자 판본은 원문 그대로');

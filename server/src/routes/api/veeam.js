@@ -74,7 +74,7 @@ import { emView, jobsView, licenseTotals, vcIndexOf, emStatusForViewer, EM_FAIL_
 import { getEmMap, emMapRev } from '../../veeam/em/mapping.js';
 import { currentLicenses } from '../../veeam/licenseWatch.js';
 import { licenseHistory, repoHistory } from '../../veeam/historyDb.js';
-import { demoEmViews, demoLicenses, demoSessionDetail, DEMO_EM_IDS } from '../../mock/demo/veeamEm.js';
+import { demoEmViews, demoLicenses, demoEmSession, DEMO_EM_IDS } from '../../mock/demo/veeamEm.js';
 import { emSourcesForVcenter, emLinkedVcenter, emSourcesRev } from '../../veeam/em/sources.js';   // v2.795 EM 을 vCenter 화면의 Veeam 출처로(VM 단위)   // v2.784 백업 표시(중요도·백업 필요·메모)
 import { scopeSig } from '../../util/scopeSig.js';
 import { textFields } from '../../util/coercionTrap.js';   // 163회차: 본문 값이 객체 · 배열이면 String()/Number()/.trim() 이 던져 500 이었다 — 400
@@ -1264,7 +1264,8 @@ async function emData(admin) {
   }
   // 보안 잔여 11-27 G7(화면 관찰 — 재현): 비관리자 판본(operator · 데모 계정 — v2.743)은 주소 칸만 빼고 수집 상태의 오류 원문('10.66.40.40:9398 연결이 거부되었습니다')을
   //   그대로 실었다 — 상태도 비관리자 판본으로(veeam/em/view.js emStatusForViewer — 형제 출구 sources.js 와 같은 고정 문구). hosts 는 요청마다 새 배열(scrubberFor 캐시 규약).
-  if (!admin) { const hosts = ems.map((e) => String(e.host || '')).filter(Boolean); views = views.map(({ host: _h, port: _p, ...v }) => ({ ...v, status: emStatusForViewer(v.status, { admin: false, hosts }) })); }
+  //   G7 후속 N-2(반증 — 재현): 데모 EM 합성 상태(사람 EM 0개 · mock — 주소 없는 예시 문구)까지 고정 문구로 바꿔 데모 시연의 정보가 줄었다 — 가리는 것은 사람이 등록한 EM 만.
+  if (!admin) { const hosts = ems.map((e) => String(e.host || '')).filter(Boolean); views = views.map(({ host: _h, port: _p, ...v }) => (demo ? v : { ...v, status: emStatusForViewer(v.status, { admin: false, hosts }) })); }
   let licItems = currentLicenses();
   if (!licItems.length && isMockMode() && !brServers.length) licItems = demoLicenses(now);
   const [licHist, repoHist] = await Promise.all([licenseHistory(90, now), repoHistory(90, now)]);
@@ -1480,7 +1481,7 @@ export function registerBackupStatus(api) {
   api.get('/tools/backup-em/session', toolsPerm, fullScopeOnly, async (req, res) => {
     const emId = String(req.query.em || '').slice(0, 80);
     const uid = String(req.query.uid || '').slice(0, 200);
-    if (!listEms().length && isMockMode() && DEMO_EM_IDS.includes(emId)) return res.json(demoSessionDetail(uid));
+    if (!listEms().length && isMockMode() && DEMO_EM_IDS.includes(emId)) return res.json(demoEmSession(uid));
     // 보안 잔여 11-27 G7: 데모 계정은 사람이 등록한 EM 에 접속하지 않는다 — 이 GET 은 EM 에 실시간으로 묻는다(데모 EM 은 위에서 합성 응답).
     //   접속 전에(등록부 · 기록을 읽기 전에) 거절 — Bareos readDirector({ demoOnly }) 와 같은 원칙(auth/demoGuest.js '실제 호스트에 닿는 실행은 막는다' 의 GET 판).
     if (isDemoGuest(req.user)) return res.status(403).json({ ok: false, demoGuest: true, reason: DEMO_ONLY_REASON });
@@ -1496,7 +1497,8 @@ export function registerBackupStatus(api) {
     const hit = _emDetailCache.get(key);
     if (hit && Date.now() - hit.at < EM_DETAIL_TTL_MS) return res.json({ ...detailView(hit.body), cachedAt: hit.at });
     const stop = emAuthGuard.authStopFor(em);
-    if (stop) return res.status(409).json({ ok: false, code: 'auth-stopped', reason: `이 EM 은 인증 실패로 수집을 멈춰 접속하지 않습니다(${admin ? stop.reason : '인증 실패'}) — 설정에서 계정을 고치세요.` });   // G7: 정지 사유 원문(접속 오류)은 관리자 판본만
+    // G7: 정지 사유 원문(접속 오류)은 관리자 판본만 · G7 후속 N-2: 비관리자는 괄호를 싣지 않는다('인증 실패로 … (인증 실패)' 겹침)
+    if (stop) return res.status(409).json({ ok: false, code: 'auth-stopped', reason: `이 EM 은 인증 실패로 수집을 멈춰 접속하지 않습니다${admin ? `(${stop.reason})` : ''} — 설정에서 계정을 고치세요.` });
     if (!em.password) return res.status(409).json({ ok: false, code: 'no-password', reason: '저장된 비밀번호가 없어 접속하지 않습니다 — 설정에서 비밀번호를 입력하세요.' });
     if (_emDetailBusy.has(em.id)) return res.status(429).json({ ok: false, reason: '이 EM 에서 다른 상세를 읽는 중입니다 — 잠시 뒤 다시 누르세요.' });
     _emDetailBusy.add(em.id);
@@ -1509,7 +1511,7 @@ export function registerBackupStatus(api) {
     } catch (e) {
       const reason = String(e?.message || e).slice(0, 400);
       if (e?.authFailed) { emAuthGuard.markAuthStopped(em.id, em, reason); emAuthGuard.flush(); }
-      return res.status(502).json({ ok: false, reason: admin ? reason : (e?.authFailed ? `인증 실패 — ${EM_FAIL_TEXT}` : EM_FAIL_TEXT), ...(e?.authFailed ? { code: 'auth' } : {}) });
+      return res.status(502).json({ ok: false, reason: admin ? reason : (e?.authFailed ? `인증 실패로 ${EM_FAIL_TEXT}` : EM_FAIL_TEXT), ...(e?.authFailed ? { code: 'auth' } : {}) });   // G7 후속 N-2: '인증 실패 — … — …' 겹침 대신 한 문장
     } finally { _emDetailBusy.delete(em.id); }
   });
 
