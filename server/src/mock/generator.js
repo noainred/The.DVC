@@ -9,6 +9,7 @@
 
 import { mockServiceTag } from './serviceTag.js';
 import { normalizeGos, parseVmGosProps } from '../inventory/guestDetail.js';   // 7회차: 데모 vm.gos 도 수집기와 같은 코어를 지난다
+import { drainGenerator, drainGeneratorSliced } from '../util/timeSlice.js';   // v3.80: 합성을 vCenter 사이에서 양보(generateSnapshotAsync)
 
 /**
  * mock 데이터 식별(v2.443, 사용자 신고 '신규 배포 엣지가 live 인데 east us 목업이 올라옴').
@@ -670,7 +671,16 @@ const baseline = buildBaseline();
 let tick = 0;
 
 /** Produce a fresh, slightly-drifting snapshot of the whole global estate. */
-export function generateSnapshot() {
+export function generateSnapshot() { return drainGenerator(snapshotSteps()); }
+
+/**
+ * v3.80(2026-12-04 멈춤 프로파일 — 데모 갱신 기동 31.3초): 합성 한 번이 VM 5,991대 · 호스트 650대로 100~190ms 동기였다.
+ *   같은 코어(snapshotSteps)를 vCenter 사이에서 sliceMs 마다 양보하며 돈다 — 데모 주 폴러(store.js)가 쓴다. 결과는 generateSnapshot 과 같은 모양이다
+ *   (tick 이 한 번 오르는 것도 같다 — 동시에 두 번 돌리지 않는다: store 의 재진입 가드).
+ */
+export async function generateSnapshotAsync({ sliceMs = 15 } = {}) { return drainGeneratorSliced(snapshotSteps(), sliceMs); }
+
+function* snapshotSteps() {
   tick++;
   const wave = Math.sin(tick / 5);
   const vcenters = [];
@@ -681,6 +691,7 @@ export function generateSnapshot() {
   const alarms = [];
 
   for (const env of baseline) {
+    yield;   // v3.80: vCenter 사이 양보 지점
     const { site } = env;
     // Occasionally a whole vCenter is unreachable.
     const vcReachable = !(site.id === 'vc-me-uae' && Math.floor(tick / 20) % 7 === 3);

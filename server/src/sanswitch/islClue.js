@@ -8,6 +8,7 @@
 import { portSeries } from './perfDb.js';
 import { capBpsOf } from './portUsage.js';
 import { numOrNull } from '../util/numOrNull.js';
+import { createYielder } from '../util/timeSlice.js';
 
 export const ISL_WINDOW_HOURS = 24;
 export const isIslPortType = (t) => /^(E|EX|TE)\b|^E-?port|^Trunk/i.test(String(t || '').trim());
@@ -31,11 +32,16 @@ export function islSummaryOf(series = []) {
  * 스위치들의 ISL 요약 — Map(deviceId → islSummaryOf 결과 + name). 실패한 스위치는 { error } 로(조용히 빈 값으로 만들지 않는다).
  * @param {Array<{id:string, name?:string}>} switches
  */
-export async function islCluesFor(switches = [], { hours = ISL_WINDOW_HOURS, signal = null } = {}) {
+export async function islCluesFor(switches = [], { hours = ISL_WINDOW_HOURS, signal = null, sliceMs = 15 } = {}) {
   const out = new Map();
+  // v3.80(2026-12-04 멈춤 프로파일 기동 178초 183ms 확정): portSeries 는 기억 · 줄(heavyQuery)을 마이크로태스크로만 건너 데모 합성(동기)을 돌린다 —
+  //   스위치마다 await 해도 한 번도 매크로태스크로 양보하지 않아 어레이 스위치 수십 대가 한 덩어리였다. 스위치 사이에 시간 기준 양보.
+  const maybeYield = createYielder(sliceMs);
   for (const sw of switches) {
     const id = String(sw?.id ?? sw ?? '');
     if (!id || out.has(id)) continue;
+    await maybeYield();
+    if (signal?.aborted) break;   // 반증 R3 L-2: 양보 뒤 중단 재확인(중단 뒤에는 조회 · 오류 행을 만들지 않는다)
     try {
       const r = await portSeries(id, { hours, points: hours, signal });
       out.set(id, { deviceId: id, name: sw.name || id, unavailable: !!r?.unavailable, ...islSummaryOf(r?.series || []) });

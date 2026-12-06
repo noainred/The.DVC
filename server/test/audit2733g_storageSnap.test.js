@@ -11,6 +11,8 @@
  *   대기분 유지 후 재시도 ⑥ 장비 하나의 예상치 못한 예외도 주기를 끊지 않는다 ⑦ 삭제 쓰기 실패도 던지지 않는다
  *   ⑧ 안전 상한 타이머(mock 2초) ⑨ 종료 flush(마지막).
  * 쓰기 횟수는 atomicWrite 가 부르는 `fs.renameSync`(대상 = 스냅샷 파일)로 센다.
+ * v3.80 3차: 주기 끝 · 단건 · 안전 타이머 쓰기는 대기열 원자 쓰기(util/queuedWrite.js — rename 은 스레드 풀의 fs.promises.rename)다 —
+ *   그 rename 도 같이 세고 실패를 주입하며, 결과는 줄이 빈 뒤(idle) 본다. 삭제 · 종료 · flushSnapshotsNow 는 동기 그대로.
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -34,6 +36,15 @@ fs.renameSync = function (from, to) {
   }
   return realRename.apply(this, arguments);
 };
+const realRenameP = fs.promises.rename;
+fs.promises.rename = async function (from, to) {
+  if (path.resolve(String(to)) === path.resolve(FILE)) {
+    if (failNext > 0) { failNext--; const e = new Error('ENOSPC: no space left on device (테스트)'); e.code = 'ENOSPC'; throw e; }
+    writes++;
+  }
+  return realRenameP.apply(this, arguments);
+};
+const idle = async () => (await import('../src/util/queuedWrite.js')).queuedIdle();
 
 const { setDataSource } = await import('../src/runtime-settings.js');
 setDataSource('live');
@@ -61,11 +72,11 @@ test.before(() => {
     ids.push(d.id);
   });
 });
-test.after(() => { fs.renameSync = realRename; fs.rmSync(TMP, { recursive: true, force: true }); });
+test.after(() => { fs.renameSync = realRename; fs.promises.rename = realRenameP; fs.rmSync(TMP, { recursive: true, force: true }); });
 
 test('① 실제 폴러 한 주기(9대) — 파일 쓰기는 1회이고 내용은 맵과 같다 · 상태가 저장 상태를 싣는다', async () => {
   writes = 0;
-  const { r } = await capture(() => poller.pollStorageOnce());
+  const { r } = await capture(async () => { const x = await poller.pollStorageOnce(); await idle(); return x; });
   assert.equal(r.ok + r.fail, ids.length, JSON.stringify(r));
   assert.equal(writes, 1, `한 주기 쓰기 횟수 ${writes}(예전: 장비마다 1회 = ${ids.length}회 이상)`);
   const onDisk = readFile();
@@ -99,7 +110,7 @@ test('③ 삭제는 즉시 쓴다 — 재시작 뒤 지운 장비가 유령으�
 
 test('④ 단건 수집(collectDeviceNow)은 끝나면 바로 쓴다', async () => {
   writes = 0;
-  const { r: ok } = await capture(() => poller.collectDeviceNow(ids[1]));
+  const { r: ok } = await capture(async () => { const x = await poller.collectDeviceNow(ids[1]); await idle(); return x; });
   assert.equal(ok, true);
   assert.equal(writes, 1);
   assert.equal(store.snapshotStoreStatus().pending, false);
@@ -109,7 +120,7 @@ test('⑤ 쓰기 실패(ENOSPC)는 주기를 멈추지 않는다 — 전 장비 
   writes = 0;
   failNext = 1;
   const t0 = Date.now();
-  const { r, lines } = await capture(() => poller.pollStorageOnce());
+  const { r, lines } = await capture(async () => { const x = await poller.pollStorageOnce(); await idle(); return x; });   // 실패는 대기열이 알린다 — 줄이 빈 뒤
   assert.ok(r && !r.skipped, `주기가 끝까지 돌아 결과를 돌려준다(예전: ENOSPC 로 거부) ${JSON.stringify(r)}`);
   assert.equal(r.ok + r.fail, ids.length, `등록 ${ids.length}대 전부 시도(예전: 동시성 3대만) ${JSON.stringify(r)}`);
   const st = poller.storagePollerStatus();
@@ -181,6 +192,7 @@ test('⑧ 안전 상한 타이머 — 주기 끝 flush 없이도 쓴다(mock 2�
     await new Promise((r) => { setTimeout(r, 1500); });
     store.putSnapshot({ deviceId: ids[3], name: 'st3', ok: true, collectedAt: 1_800_000_200_001 });
     await new Promise((r) => { setTimeout(r, 900); });
+    assert.equal(await idle(), true);
     assert.equal(writes, 1, '첫 put 에서 무장한 타이머가 2초 안팎에 썼다(디바운스였다면 아직 0)');
     assert.equal(readFile()[ids[3]].collectedAt, 1_800_000_200_001);
   } finally { setDataSource('live'); }

@@ -13,6 +13,7 @@
  *  · 정직 규칙은 그대로 통과시킨다 — 일부 서버는 일부러 no-agent·stale·guest-error 로 두어 화면의 정직 분기가 보이게 한다.
  */
 import { isMockMode, demoHash, demoRand, demoIp } from './flags.js';
+import { yieldTurn } from '../../util/timeSlice.js';
 
 export { isMockMode };
 
@@ -275,7 +276,7 @@ export async function demoHorizonBackfillRows({ serverIds = [], now = Date.now()
   const sStart = Math.floor((now - seriesDays * DAY) / step) * step;
   // 수천 주기를 합성한다(약 2~3초) — 이벤트 루프를 한 번에 막지 않게 시간 기준으로 양보한다(v2.672 규약).
   let slice = performance.now();
-  const yieldNow = async () => { if (performance.now() - slice > 20) { await new Promise((r) => setImmediate(r)); slice = performance.now(); } };
+  const yieldNow = async () => { if (performance.now() - slice > 20) { await yieldTurn(); slice = performance.now(); } };
   for (let ts = sStart; ts < now - step; ts += step) {
     await yieldNow();
     const per = serverIds.map((sid) => ({ sid, norm: normalize(demoHorizonSessionsRaw(sid, ts)) }));

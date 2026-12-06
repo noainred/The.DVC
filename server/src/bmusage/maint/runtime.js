@@ -16,7 +16,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../../config.js';
-import { atomicWriteFileSync } from '../../util/atomicWrite.js';
+import { writeFileDurable, writeFileNowSync, flushQueuedSync } from '../../util/queuedWrite.js';
 import { makeJsonFileReader } from '../../util/jsonFileLoad.js';
 import { parseJsonObject } from '../../util/jsonObject.js';
 import { maintStateFor, coverIntervals, scopeOccOf, activeOccurrence, SCOPES, RECUR_CONFIRM_DAYS } from './judge.js';
@@ -236,15 +236,23 @@ export async function auditCycle({ now = Date.now(), factsOf = windowFactsNoCach
       st.leak = { ...cur, ...(leak ? { since: prevN ? (st.leak.since || now) : now } : {}) };
     }
   }
-  saveStats();
+  await saveStats({ queued: true });
   return { checked: list.length, leak, unverified, reasons };
 }
-function saveStats() {
+/**
+ * 계수 · 점검 결과 저장. 주기 끝(auditCycle)은 대기열 원자 쓰기(v3.80 3차 — 2026-12-04 측정에서 이 74바이트 파일의 동기 원자 쓰기가 주 스레드를 278ms 멈췄다:
+ *   fsync 가 그 순간의 다른 쓰기와 함께 저널 커밋을 기다렸다)로 쓰고 디스크에 닿을 때까지 그 주기만 기다린다(주 스레드는 기다리지 않는다). flushMaintStats 는 동기.
+ * 실패는 다음 주기에 다시(예전과 같다 — 던지지 않는다).
+ */
+function saveStats({ queued = false } = {}) {
   const st = loadStats();
-  if (_statsReadErr) return;   // 77회차 F5: 읽기 오류 중에는 원본(못 읽었을 뿐 온전할 수 있다)을 메모리 계수로 덮지 않는다
+  if (_statsReadErr) return null;   // 77회차 F5: 읽기 오류 중에는 원본(못 읽었을 뿐 온전할 수 있다)을 메모리 계수로 덮지 않는다
   const ids = Object.keys(st.byWindow);
   if (ids.length > STATS_MAX) for (const id of ids.sort((a, b) => (st.byWindow[a].at || 0) - (st.byWindow[b].at || 0)).slice(0, ids.length - STATS_MAX)) delete st.byWindow[id];
-  try { atomicWriteFileSync(STATS_FILE(), JSON.stringify({ v: 1, byWindow: st.byWindow, leak: st.leak, ...(st.leakBy && Object.keys(st.leakBy).length ? { leakBy: st.leakBy } : {}), at: Date.now() }), { mode: 0o600 }); } catch { /* 다음 주기에 다시 */ }
+  const body = JSON.stringify({ v: 1, byWindow: st.byWindow, leak: st.leak, ...(st.leakBy && Object.keys(st.leakBy).length ? { leakBy: st.leakBy } : {}), at: Date.now() });
+  if (queued) return writeFileDurable(STATS_FILE(), body, { tag: 'maintenance-stats' }).catch(() => { /* 다음 주기에 다시(대기열이 10분에 한 번 경고) */ });
+  try { writeFileNowSync(STATS_FILE(), body); } catch { /* 다음 주기에 다시 */ }
+  return null;
 }
 /** 화면 · 봉투용 사본. */
 export function maintStats() {
@@ -252,5 +260,5 @@ export function maintStats() {
   return { byWindow: JSON.parse(JSON.stringify(st.byWindow)), leak: { ...st.leak }, ...(st.unreadable ? { unreadable: st.unreadable } : {}), ...(st.readError ? { readError: true } : {}) };
 }
 export function flushMaintStats() { saveStats(); }
-export function _resetMaintRuntimeForTest({ unlink = true } = {}) { _stats = null; _cycle = []; _statsReadErr = false; _statsReader.reset(); if (unlink) { try { fs.unlinkSync(STATS_FILE()); } catch { /* */ } } }
+export function _resetMaintRuntimeForTest({ unlink = true } = {}) { flushQueuedSync(STATS_FILE()); _stats = null; _cycle = []; _statsReadErr = false; _statsReader.reset(); if (unlink) { try { fs.unlinkSync(STATS_FILE()); } catch { /* */ } } }
 export { SCOPES };

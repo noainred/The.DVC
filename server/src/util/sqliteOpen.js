@@ -21,6 +21,7 @@
  */
 import fs from 'node:fs';
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { offloadWal } from './walCheckpointer.js';
 
 const attempt = new AsyncLocalStorage();
 
@@ -30,12 +31,30 @@ export function isSqliteLockError(e) {
   return code === 5 || code === 6 || /database is (locked|busy)|SQLITE_(BUSY|LOCKED)/i.test(String(e?.message || ''));
 }
 
-/** 표준 PRAGMA 묶음(WAL + NORMAL + busy_timeout) — busy_timeout 을 먼저. 잠금 오류만 던진다. */
+const NAP = new Int32Array(new SharedArrayBuffer(4));   // 동기로 잠깐 쉬는 칸(Atomics.wait — 아무도 깨우지 않는다)
+
+/**
+ * 표준 PRAGMA 묶음(WAL + NORMAL + busy_timeout) — busy_timeout 을 먼저. 잠금 오류만 던진다.
+ * ⚠ v3.81: 롤백 저널 파일(앞 판 · 막 만든 빈 파일)을 WAL 로 바꾸는 `journal_mode=WAL` 은 다른 연결 · 프로세스가 쓰기 잠금을 쥐고 있으면
+ *   busy_timeout 을 거치지 않고 **곧바로** SQLITE_BUSY 를 던진다 — SQLite 가 읽기 트랜잭션에서 쓰기로 올리는 자리(BtreeSetVersion)라 busy 처리기를
+ *   부르지 않는다(실측 0ms · busy_timeout 3초). 두 프로세스가 같은 순간 처음 열면 한쪽이 30초(createLockRetry) 그 DB 를 못 썼다
+ *   (CI periodicBackup3590 ⑭ 간헐 실패 — sqliteOpenWalRace3810 재현). 그래서 잠금 오류면 **busy_timeout 안에서** 짧게 쉬며 다시 시도한다
+ *   (여는 때 한 번 — 예전에도 이 자리는 busy_timeout 만큼 동기로 기다릴 수 있었다). 넘기면 예전처럼 던진다.
+ */
 export function applyStdPragmas(db, { busyMs = 3000, wal = true } = {}) {
-  db.exec(`PRAGMA busy_timeout=${Math.max(0, Math.floor(Number(busyMs) || 0))};`);
+  const ms = Math.max(0, Math.floor(Number(busyMs) || 0));
+  db.exec(`PRAGMA busy_timeout=${ms};`);
   if (!wal) return;
-  try { db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;'); }
-  catch (e) { if (isSqliteLockError(e)) throw e; /* 구버전 폴백 */ }
+  const until = performance.now() + ms;
+  for (;;) {
+    try { db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;'); return; }
+    catch (e) {
+      if (!isSqliteLockError(e)) return;   // 구버전 폴백
+      const left = until - performance.now();
+      if (left <= 0) throw e;
+      Atomics.wait(NAP, 0, 0, Math.min(20, left));
+    }
+  }
 }
 
 /**
@@ -91,6 +110,13 @@ export function openSqlite(db, opts = {}) {
     chmodDbFiles(loc);
   }
   try { applyStdPragmas(db, opts); } catch (e) { try { db.close(); } catch { /* */ } throw e; }
+  // v3.80: 오래 사는 DB 파일은 WAL 체크포인트(fsync)를 워커 스레드로(util/walCheckpointer.js 머리말 — 대량 쓰기 뒤 COMMIT 이 디스크를 1초 넘게 기다렸다).
+  //   ⚠ 수명 중 지우거나 다시 만드는 파일(기간 파일 등)에는 켜지 말 것(같은 머리말 ⚠).
+  if (opts.walWorker === true && opts.wal !== false) {
+    let loc = null;
+    try { loc = typeof db.location === 'function' ? db.location() : null; } catch { loc = null; }
+    offloadWal(db, loc);
+  }
   return db;
 }
 

@@ -15,6 +15,7 @@ import * as db from './db.js';
 import { getSettings, registryLoadError } from './registry.js';
 import { markDirty, rollupTick } from './rollup.js'; // v3.13.0 ⑭ 요약 표
 import { forgetCached } from './query.js'; // v3.57.0 반증 SD-4 — 합쳐 쓴 분의 조회 기억
+import { yieldTurn } from '../util/timeSlice.js';
 
 const MIN_FREE_BYTES = 2 * 2 ** 30;
 const MIN_FREE_RATIO = 0.05;
@@ -78,12 +79,12 @@ async function housekeep(now) {
   const s = getSettings();
   const cutMinute = Math.floor((now - s.retentionDays * 86_400_000) / 60_000);
   let n = 0;
-  for (let k = 0; k < 20; k++) { const d = await db.pruneChunk(cutMinute); n += d; if (d < db.PRUNE_CHUNK) break; await new Promise((r) => setImmediate(r)); }
+  for (let k = 0; k < 20; k++) { const d = await db.pruneChunk(cutMinute); n += d; if (d < db.PRUNE_CHUNK) break; await yieldTurn(); }
   st.pruned += n; st.lastPruneAt = now;
   const bytes = db.dbBytes();
   if (bytes != null && bytes > s.capGb * 2 ** 30) {
     st.capped += await db.pruneAuditBlobs(now - 86_400_000); // v3.11.0 디스크 점검 원문(오래된 것부터 — 요약은 남긴다)
-    for (let k = 0; k < 10; k++) { const d = await db.pruneOldestChunk(); st.capped += d; if (!d) break; await new Promise((r) => setImmediate(r)); }
+    for (let k = 0; k < 10; k++) { const d = await db.pruneOldestChunk(); st.capped += d; if (!d) break; await yieldTurn(); }
   }
 }
 

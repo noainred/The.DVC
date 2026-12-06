@@ -21,6 +21,7 @@ import * as db from './db.js';
 import { isMockMode } from '../mock/demo/flags.js';
 import { demoSvcResult, DEMO_SILENT_EDGE } from '../mock/demo/svcstatus.js';
 import { svcStatusMailTick, svcStatusMailInfo } from './notify.js';
+import { yieldTurn } from '../util/timeSlice.js';
 
 const PRUNE_EVERY = 30;               // 주기 30번에 한 번(60초 주기 = 30분)
 const BASELINE_TICK_MS = 10 * 60_000; // 평소 재계산 틱(대상마다 1시간 간격 · 처음 표본이 모이면 곧바로)
@@ -153,7 +154,7 @@ async function demoBackfill(plan, settings) {
   let total = 0;
   // ⚠ 트랜잭션 하나는 동기다 — 묶음을 작게(BACKFILL_CHUNK 행) 나누고 묶음 사이에 양보한다(하루치 2만 행을 한 번에 쓰면 루프가 수백 ms 멈춘다).
   let rows = [];
-  const flush = async () => { if (!rows.length) return; const rec = await db.recordResults(rows, { settings }); total += rec.stored || 0; rows = []; await new Promise((res) => setImmediate(res)); };
+  const flush = async () => { if (!rows.length) return; const rec = await db.recordResults(rows, { settings }); total += rec.stored || 0; rows = []; await yieldTurn(); };
   for (let ts = from; ts < now - STEP; ts += STEP) {
     for (const r of targets) { const res = demoSvcResult(r, { ts, now, downId }); rows.push({ id: r.id, host: r.host, port: r.port, kind: r.kind, ts, ok: res.ok, ms: res.ms, fk: res.fk, by: r.plan === 'edge' ? r.by : 'central' }); }
     if (rows.length >= BACKFILL_CHUNK) await flush();

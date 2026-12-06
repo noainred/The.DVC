@@ -49,6 +49,7 @@ import { normGroupQuery, filterVmsByGroup, inventoryGroups, hasGroup } from './g
 import { clusterIndex } from '../../clustercfg/analyze.js'; // v2.744(감사 VC-02): 클러스터 묶음 키 한 벌(ref 우선)
 import { ownsClusterKey } from '../../gpu/clusterKeyScope.js'; // v2.769(점검 R4-D5-4): 클러스터 키 소유 vCenter = 최장 프리픽스
 import { textFields } from '../../util/coercionTrap.js';   // 163회차: 본문 값이 객체 · 배열이면 String()/Number()/.trim() 이 던져 500 이었다 — 400
+import { yieldTurn } from '../../util/timeSlice.js';
 // v2.643: CSV·텍스트 가져오기/내보내기는 관리자 이상 + 'data.csv' 권한(super_admin 항상, admin 은 권한 설정에서 끌 수 있다).
 const csvPerm = requirePerm('data.csv');
 
@@ -668,7 +669,7 @@ api.get('/tools/waste/export', csvPerm, requirePerm('tools'), async (req, res) =
       reports.set(v.id, { file, verdict: r.report.verdict });
       // 양보 간격 3건 — v2.498 계측 실측(mock 전체 범위)에서 10건 간격은 루프를 한 번에 ~830ms
       // 막았다(리포트 1건이 SVG 3개 × 360점). 간격을 줄여 한 덩어리를 수십 ms 로 쪼갠다.
-      if ((++n % 3) === 0) await new Promise((resolve) => setImmediate(resolve));
+      if ((++n % 3) === 0) await yieldTurn();
     }
     const nqTotal = notQueried.skip + notQueried.authStopped;
     const nqNote = nqTotal ? ` · 조회하지 않음 ${nqTotal}건(${[notQueried.skip ? `직접 수집 대상 아님 ${notQueried.skip}` : '', notQueried.authStopped ? `인증 정지 ${notQueried.authStopped}` : ''].filter(Boolean).join(' · ')})` : '';
@@ -735,7 +736,7 @@ async function rightsizeReportsFor(snap, targets, days) {
       // 데모(mock)는 8계열 × 360표본을 VM 마다 **합성**하므로 이 루프가 순수 동기 CPU 다 —
       // v2.498 계측에서 100 VM 전량 내보내기가 이벤트 루프를 한 번에 ~800ms 막는 것을 관측했다.
       // 5건마다 양보해 덩어리를 수십 ms 로 쪼갠다(운영 경로는 vCenter 왕복 사이에 자연히 양보된다).
-      if ((++localN % 5) === 0) await new Promise((r) => setImmediate(r));
+      if ((++localN % 5) === 0) await yieldTurn();
       continue;
     }
     if (!byVc.has(vm.vcenterId)) byVc.set(vm.vcenterId, []);
@@ -773,7 +774,7 @@ async function rightsizeReportsFor(snap, targets, days) {
         const rep = analyze(vm, fetched); remember(vm, rep); out.set(vm.id, { report: rep });
         // 판정(analyzeRightsize)은 8계열 × 수백 표본을 순회하는 동기 계산이다 — 한 vCenter 에
         // VM 이 많으면 이 루프가 연속 동기 구간이 되므로 8건마다 양보한다(값은 이미 받아 뒀다).
-        if ((++n % 8) === 0) await new Promise((r) => setImmediate(r));
+        if ((++n % 8) === 0) await yieldTurn();
       }
     } catch (e) {
       for (const vm of list) out.set(vm.id, { error: `vCenter 성능 조회 실패: ${e.message}` });
