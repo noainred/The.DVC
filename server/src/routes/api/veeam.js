@@ -54,7 +54,7 @@ import { LIVE_IDLE_MS as BAREOS_LIVE_IDLE_MS } from '../../bareos/liveStatus.js'
 import { relayLimits as bareosRelayLimits } from '../../bareos/edgeOps.js';   // v2.872 통합 에러 로그 서랍 — 엣지 대행 법인의 로그 회신 시한
 import { veeamJobItems, jobsFromRows, groupItems, overlapOf, groupOverlaps, sevenDays, MAX_ITEMS_PER_SITE } from '../../veeam/backupSchedule.js';   // v2.838 '백업 스케줄 — 다음 24시간' · v2.840 그룹 카드 겹침
 import { ERROR_DAYS, veeamVmRows, bareosRows, stuckRows, emSessionRows, collectRows, volumeRows, finishErrors } from '../../veeam/backupErrors.js';   // v2.838 통합 에러 로그
-import { loadAlert, saveAlert, alertLoadError, alertStatus, sendNow as sendStaleAlertNow, setStaleProvider, MAIL_KIND as STALE_MAIL_KIND } from '../../veeam/staleAlert.js';   // v2.838 백업 안 된 VM 일일 메일
+import { loadAlert, saveAlert, alertLoadError, alertStatus, sendNow as sendStaleAlertNow, setStaleProvider, MAIL_KIND as STALE_MAIL_KIND, staleCountPhrase } from '../../veeam/staleAlert.js';   // v2.838 백업 안 된 VM 일일 메일
 import { load as loadMailSettings } from '../../mail/settings.js';
 import { dayIndex, dayStartMs } from '../../util/dayKey.js';
 import { codeOf503 } from '../../util/persistent503.js';
@@ -1454,7 +1454,7 @@ export function registerBackupStatus(api) {
     if (Date.now() - lastSendNow < 60_000) return res.status(429).json({ ok: false, reason: '지금 보내기는 1분에 한 번입니다 — 잠시 뒤 다시 누르세요.' });
     lastSendNow = Date.now();
     const r = await sendStaleAlertNow({ by: req.user?.username || '' });
-    logAudit({ user: req.user?.username, action: 'backup-stale-alert.send', target: 'backup-summary', detail: r.ok ? `보냄 · ${r.n}대` : `실패 · ${r.reason}`, ip: req.ip });
+    logAudit({ user: req.user?.username, action: 'backup-stale-alert.send', target: 'backup-summary', detail: r.ok ? `보냄 · ${staleCountPhrase(r)}` : `실패 · ${r.reason}`, ip: req.ip });   // 화면 반증 11회차 N11-3: 감사 기록도 하한 · 수 모름(화면 · 메일 · 상태 글과 같은 문구)
     return res.json(r);
   });
 

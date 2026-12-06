@@ -227,7 +227,10 @@ export function bareosNextStat(data, now = Date.now()) {
   const files = held ? [...new Set([held, data?.bareosRegistryUnreadable ? '원장' : '', data?.bareosSettingsUnreadable ? '설정' : ''].filter(Boolean))] : [];
   const next = [held ? null : g?.next, bp?.next].filter(fin).reduce((a, b) => (a == null || b < a ? b : a), null);
   const groupPart = held ? '그룹 보류 중' : g == null ? '그룹 —' : `그룹 ${fin(g.next) ? fmtNum(g.nextN) : 0}`;
-  const extra = next != null || held ? `${groupPart} · 스케줄 ${bp?.schedules == null ? '—' : fmtNum(bp.schedules)}` : '';
+  // 화면 반증 11회차 N11-2(재현): N10-2 가 보류 덧글을 지우며 '스케줄 —'(Director 스케줄 모름 — 원장 못 읽은 범위 보기) 표지까지 지웠다 — 아는 0(덧글 없음)과 같은 모양이었다.
+  //   스케줄 수를 모르면 덧글을 낸다('그룹 0 · 스케줄 —'). 정책 응답이 아예 없으면(bp null — Bareos 없음) 예전 그대로 없다.
+  const schedUnknown = bp != null && bp.schedules == null;
+  const extra = next != null || held || schedUnknown ? `${groupPart} · 스케줄 ${bp?.schedules == null ? '—' : fmtNum(bp.schedules)}` : '';
   const title = '포탈 그룹 예약의 다음 회차와 Director 스케줄(정책 수집본)의 다음 실행 중 이른 것 · 그룹 수(1시간 안) · Director 스케줄 수'
     + (held ? ` · 지금 그룹 예약은 보류 중입니다(Bareos ${files.join(' · ')} 파일을 읽지 못함 — 고쳐질 때까지 그룹 회차는 돌지 않습니다)` : '');
   return { value: nextWhen(next, now), extra, title };

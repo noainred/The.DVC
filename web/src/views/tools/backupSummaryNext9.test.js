@@ -90,6 +90,32 @@ describe('화면 반증 10회차 N10-2 — 예약 켜진 그룹이 0개(아는 0
   });
 });
 
+describe('화면 반증 11회차 N11-2 — 스케줄 수를 모르면 덧글을 낸다(아는 0 과 다른 모양)', () => {
+  const G0 = { n: 2, sched: 0, next: null, nextN: 0 };
+  it('A 범위 · 원장 보류 · 예약 그룹 0 · 스케줄 null → 그룹 0 · 스케줄 —(보류는 말하지 않는다)', () => {
+    for (const k of ['registry', 'settings']) {
+      const v = bareosNextStat({ bareosGroups: G0, bareosPolicy: { schedules: null, next: null }, bareosGroupsHeld: k });
+      expect(v.extra).toBe('그룹 0 · 스케줄 —');
+      expect(v.value).toBe('—');
+      expect(v.title).not.toMatch(/보류/);
+    }
+  });
+  it('C 보류 아님 · 다음 회차 없음 · 스케줄 null → 그룹 0 · 스케줄 —(그룹 null 이면 그룹 —)', () => {
+    expect(bareosNextStat({ bareosGroups: G0, bareosPolicy: { schedules: null, next: null } }).extra).toBe('그룹 0 · 스케줄 —');
+    expect(bareosNextStat({ bareosGroups: null, bareosPolicy: { schedules: null, next: null } }).extra).toBe('그룹 — · 스케줄 —');
+    expect(bareosNextStat({ bareosGroups: G0, bareosPolicy: {} }).extra).toBe('그룹 0 · 스케줄 —');   // 수가 없는 응답도 모름
+  });
+  it('B 아는 0(스케줄 0) · 정책 응답 없음(Bareos 없음)은 예전 그대로 빈 덧글 — A 와 모양이 다르다', () => {
+    const a = bareosNextStat({ bareosGroups: G0, bareosPolicy: { schedules: null, next: null }, bareosGroupsHeld: 'registry' }).extra;
+    const b = bareosNextStat({ bareosGroups: G0, bareosPolicy: { schedules: 0, next: null }, bareosGroupsHeld: 'registry' }).extra;
+    expect(b).toBe('');
+    expect(a).not.toBe(b);
+    expect(bareosNextStat({ bareosGroups: G0, bareosPolicy: null }).extra).toBe('');
+    expect(bareosNextStat({ bareosGroups: G0 }).extra).toBe('');
+    expect(bareosNextStat({}).extra).toBe('');
+  });
+});
+
 describe('배선(소스)', () => {
   it('카드는 헬퍼 하나(인라인 계산 없음)', () => {
     const src = fs.readFileSync(path.join(HERE, 'BackupSummaryTool.jsx'), 'utf8');
