@@ -10,7 +10,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { fetchJson, downloadFile, canCsv, adminToolAllowed } from '../../api.js';
 import { STable } from '../../components/STable.jsx';
 import Select from '../../components/Select.jsx';
-import { fmtNum, staleReason, STALE_UNITS, loadStaleOpts, saveStaleOpts, lastOkText, agoText, folderTail, methodOf, veeamCell, bareosCell } from './backupViewText.js';
+import { fmtNum, staleCountView, staleReason, STALE_UNITS, loadStaleOpts, saveStaleOpts, lastOkText, agoText, folderTail, methodOf, veeamCell, bareosCell } from './backupViewText.js';
 import { SUMMARY_STALE_KEY, staleQuery, staleQueryMatches, staleAction } from './backupSummaryText.js';
 import { saveHandoff } from './backupRunText.js';
 import { saveBareosHandoff } from './bareosViewText.js';
@@ -86,6 +86,7 @@ export default function BackupSummaryStale({ scope, rows, sel, onPick, onOpenDet
   const at = data?.at || Date.now();
   const q = data?.q;
   const qUnit = (STALE_UNITS.find(([k]) => k === (q?.unit || o.unit)) || ['', '일'])[1];
+  const cv = staleCountView(data);   // 머리 수 · 색 · 설명 · 구분 — 모름이 있으면 하한(≥N · —)
   const sites = Array.isArray(rows) ? rows : [];
   const selIds = sel?.ids || new Set();
   const canRun = adminToolAllowed('backup-run'); const canBareos = adminToolAllowed('bareos-backup');   // v2.901(점검 W1): 관리자 전용 도구
@@ -107,8 +108,9 @@ export default function BackupSummaryStale({ scope, rows, sel, onPick, onOpenDet
         {loading ? <span className="muted">찾는 중…</span>
           : error ? <span style={{ color: '#fca5a5' }}>{error?.status === 403 ? '이 계정은 Detail 화면이 허용되지 않아 VM 목록을 볼 수 없습니다.' : `찾지 못했습니다 — ${String(error?.message || error).slice(0, 160)}`}</span>
             : data ? <span data-stale-summary="">
-              <b style={{ color: data.n ? '#fca5a5' : '#86efac' }}>{fmtNum(data.n)}대</b>가 최근 <b>{q?.n}{qUnit}</b> 동안 성공한 백업이 없습니다
-              <span className="muted"> — 한 번도 없음 {fmtNum(data.never)} · 마지막 성공이 기준을 넘음 {fmtNum(data.old)} · 실패만 반복 {fmtNum(data.failing)} · 법인 {fmtNum(data.sites)}곳{q?.excludeNone ? ` (백업 안함 정책 ${fmtNum(data.excluded?.none)}대 제외` : ' ('}{q?.onlyOn ? ` · 꺼진 VM ${fmtNum(data.excluded?.off)}대 제외` : ''}{data.unknown ? ` · 결과를 못 읽은 ${fmtNum(data.unknown)}대는 ‘모름’ 으로 따로` : ''})</span>
+              {/* 화면 반증 10회차 S10-1(재현 — 원장 읽기 오류에서 n 0 · 모름 1,427): 머리 수는 Detail 찾기와 같은 하한 규칙(staleCountView) — 모름이 있으면 초록 '0대' 가 아니다 */}
+              최근 <b>{q?.n}{qUnit}</b> 동안 성공한 백업이 없는 VM <b style={{ color: cv.color }} title={cv.title || undefined}>{cv.text}</b>
+              <span className="muted">{cv.sep}한 번도 없음 {fmtNum(data.never)} · 마지막 성공이 기준을 넘음 {fmtNum(data.old)} · 실패만 반복 {fmtNum(data.failing)} · 법인 {fmtNum(data.sites)}곳{q?.excludeNone ? ` (백업 안함 정책 ${fmtNum(data.excluded?.none)}대 제외` : ' ('}{q?.onlyOn ? ` · 꺼진 VM ${fmtNum(data.excluded?.off)}대 제외` : ''}{data.unknown ? ` · 결과를 못 읽은 ${fmtNum(data.unknown)}대는 ‘모름’ 으로 따로` : ''})</span>
             </span> : <span className="muted">{scope?.region ? `펼치면 리전 ${scope.region} 안에서 찾습니다.` : '펼치면 전 법인에서 찾습니다.'}</span>}
       </div>
       {open && (

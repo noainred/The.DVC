@@ -774,6 +774,16 @@ export function staleCountView(res) {
   if (u > 0) return n === 0 ? { text: '—', color: 'var(--text-dim)', sep: ' · ', title: lowerBoundTitle(u) } : { text: `≥${fmtNum(n)}대`, color: '#fca5a5', sep: ' — ', title: lowerBoundTitle(u) };
   return { text: `${fmtNum(n)}대`, color: n ? '#fca5a5' : '#86efac', sep: ' — ', title: '' };
 }
+/**
+ * 문장 안의 머리 수 글(메일 발송 결과 · 발송 상태) — staleCountView 와 같은 하한 규칙을 말로: 모름이 있으면 '≥N대(… 제외)', 아는 것 0 이면 '수 모름(…)'.
+ *   화면 반증 10회차 S10-2: 서버 staleAlert.staleCountPhrase(메일 제목 · 머리)와 한 쌍 — 서버 시험이 같은 입력으로 대조한다.
+ */
+export function staleCountPhrase(res) {
+  const n = typeof res?.n === 'number' && Number.isFinite(res.n) ? res.n : 0;
+  const u = typeof res?.unknown === 'number' && Number.isFinite(res.unknown) ? res.unknown : 0;
+  if (u > 0) return n === 0 ? `수 모름(아는 것 0 · 결과를 못 읽은 ${fmtNum(u)}대)` : `≥${fmtNum(n)}대(결과를 못 읽은 ${fmtNum(u)}대 제외)`;
+  return `${fmtNum(n)}대`;
+}
 /** 찾기 행의 이유 한 줄(사람이 읽는 말) — 정책 · 실제 · 마지막 결과로. */
 export function staleReason(row, now = Date.now()) {
   const vm = row?.vm || {};

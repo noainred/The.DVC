@@ -5,7 +5,8 @@ import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { findStale, staleCountView, lowerBoundTitle, filterUnknownTitle } from './backupViewText.js';
+import { findStale, staleCountView, staleCountPhrase, lowerBoundTitle, filterUnknownTitle } from './backupViewText.js';
+import { alertStatusText } from './backupSummaryPlan.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const NOW = Date.UTC(2026, 11, 6, 6, 0, 0);
@@ -59,5 +60,40 @@ describe('배선(소스) — 카드가 헬퍼를 쓴다', () => {
     expect(src).toMatch(/<span className="muted">\{cv\.sep\}한 번도 없음/);
     expect(src).not.toMatch(/res\.n \? '#fca5a5' : '#86efac'/);
     expect(src).not.toMatch(/\{fmtNum\(res\.n\)\}대/);
+  });
+});
+
+describe('화면 반증 10회차 S10-1 · S10-2 — Summary 전체 법인 찾기 · 메일 발송 문구도 같은 하한', () => {
+  it('staleCountPhrase — 문장 안의 머리 수: 모름 없음 N대 · 모름 + N → ≥N대(… 제외) · 모름 + 0 → 수 모름 · 이상한 입력은 0', () => {
+    expect(staleCountPhrase({ n: 4, unknown: 0 })).toBe('4대');
+    expect(staleCountPhrase({ n: 0, unknown: 0 })).toBe('0대');
+    expect(staleCountPhrase({ n: 1234, unknown: 5 })).toBe('≥1,234대(결과를 못 읽은 5대 제외)');
+    expect(staleCountPhrase({ n: 0, unknown: 1427 })).toBe('수 모름(아는 것 0 · 결과를 못 읽은 1,427대)');
+    expect(staleCountPhrase(null)).toBe('0대');
+    expect(staleCountPhrase({ n: '3', unknown: '2' })).toBe('0대');
+    expect(staleCountPhrase({ n: 3, unknown: null })).toBe('3대');
+  });
+  it('같은 규칙 — 하한이면 staleCountView 글이 앞에 있고(≥N대), 아는 것 0 이면 둘 다 수를 말하지 않는다', () => {
+    for (const [n, u] of [[0, 0], [7, 0], [7, 3], [0, 3], [1000, 1]]) {
+      const v = staleCountView({ n, unknown: u }); const p = staleCountPhrase({ n, unknown: u });
+      if (v.text === '—') expect(p).toMatch(/^수 모름/); else expect(p.startsWith(v.text)).toBe(true);
+    }
+  });
+  it('발송 상태 글(alertStatusText)도 하한 — 예전 모양(모름 없음)은 그대로', () => {
+    expect(alertStatusText({ day: '2026-12-06', ok: true, n: 4 })).toBe('2026-12-06 보냄 — 4대');
+    expect(alertStatusText({ day: '2026-12-06', ok: true, n: 0, unknown: 1427 })).toBe('2026-12-06 보냄 — 수 모름(아는 것 0 · 결과를 못 읽은 1,427대)');
+    expect(alertStatusText({ day: '2026-12-06', ok: true, n: 9, unknown: 2 })).toBe('2026-12-06 보냄 — ≥9대(결과를 못 읽은 2대 제외)');
+  });
+  it('배선 — Summary 찾기 카드는 staleCountView(인라인 초록 판정 없음) · 지금 보내기 결과는 staleCountPhrase', () => {
+    const sum = fs.readFileSync(path.join(HERE, 'BackupSummaryStale.jsx'), 'utf8');
+    expect(sum).toMatch(/const cv = staleCountView\(data\);/);
+    expect(sum).toMatch(/동안 성공한 백업이 없는 VM <b style=\{\{ color: cv\.color \}\} title=\{cv\.title \|\| undefined\}>\{cv\.text\}<\/b>/);
+    expect(sum).toMatch(/<span className="muted">\{cv\.sep\}한 번도 없음/);
+    expect(sum).not.toMatch(/data\.n \? '#fca5a5' : '#86efac'/);
+    expect(sum).not.toMatch(/\{fmtNum\(data\.n\)\}대/);
+    const al = fs.readFileSync(path.join(HERE, 'BackupSummaryAlert.jsx'), 'utf8');
+    expect(al).toMatch(/보냈습니다\(저장된 조건 기준\) — VM \$\{staleCountPhrase\(r\)\}/);
+    expect(al).toMatch(/계산은 VM \$\{staleCountPhrase\(r\)\}/);
+    expect(al).not.toMatch(/\$\{r\.n\}대/);
   });
 });

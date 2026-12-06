@@ -72,6 +72,24 @@ describe('Chromium 11회차 판독 — 날짜 · 못 읽은 파일 모두', () =
   });
 });
 
+describe('화면 반증 10회차 N10-2 — 예약 켜진 그룹이 0개(아는 0)면 보류 덧글 없음', () => {
+  it('보류 중 + sched 0 → 보류가 아닐 때와 같다(그룹 0 · 설명에 보류 없음) · Director 회차가 없으면 빈 덧글', () => {
+    for (const k of ['registry', 'settings']) {
+      const v = bareosNextStat({ bareosGroups: { n: 2, sched: 0, next: null, nextN: 0 }, bareosPolicy: BP, bareosGroupsHeld: k });
+      expect(v.extra).toBe('그룹 0 · 스케줄 5');
+      expect(v.title).not.toMatch(/보류/);
+      expect(v.value).toBe(hhmm(T1));
+      expect(bareosNextStat({ bareosGroups: { n: 2, sched: 0, next: null, nextN: 0 }, bareosPolicy: { schedules: 0, next: null }, bareosGroupsHeld: k }).extra).toBe('');   // 탐침 19b 모양(예전 '그룹 보류 중 · 스케줄 0')
+    }
+  });
+  it('그룹 수를 모르면 보류를 그대로 말한다 — 그룹 파일 못 읽음(g null) · sched 가 수 아님(모름은 0 이 아님)', () => {
+    expect(bareosNextStat({ bareosGroups: null, bareosPolicy: BP, bareosGroupsHeld: 'groups' }).extra).toBe('그룹 보류 중 · 스케줄 5');
+    expect(bareosNextStat({ bareosGroups: { n: 2, next: T0, nextN: 1 }, bareosPolicy: BP, bareosGroupsHeld: 'registry' }).extra).toBe('그룹 보류 중 · 스케줄 5');
+    expect(bareosNextStat({ bareosGroups: { ...G, sched: null }, bareosPolicy: BP, bareosGroupsHeld: 'registry' }).title).toMatch(/보류 중/);
+    expect(bareosNextStat({ bareosGroups: { ...G, sched: 1 }, bareosPolicy: BP, bareosGroupsHeld: 'registry' }).extra).toBe('그룹 보류 중 · 스케줄 5');   // 하나라도 켜져 있으면 보류
+  });
+});
+
 describe('배선(소스)', () => {
   it('카드는 헬퍼 하나(인라인 계산 없음)', () => {
     const src = fs.readFileSync(path.join(HERE, 'BackupSummaryTool.jsx'), 'utf8');

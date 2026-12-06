@@ -220,7 +220,9 @@ export function bareosNextStat(data, now = Date.now()) {
   const g = data?.bareosGroups || null;
   const bp = data?.bareosPolicy || null;
   const h = data?.bareosGroupsHeld;
-  const held = h ? (HOLD_FILE[h] || '그룹') : '';
+  // 화면 반증 10회차 N10-2(재현): 예약 켜진 그룹이 0개(아는 0)면 보류가 돌릴 회차를 막지 않는다 — '그룹 보류 중' 덧글 · 설명을 내지 않는다.
+  //   그룹 수를 모르면(그룹 파일 못 읽음 — g null · sched 가 수 아님) 보류를 그대로 말한다(모름은 0 이 아니다).
+  const held = h && !(g && g.sched === 0) ? (HOLD_FILE[h] || '그룹') : '';
   // Chromium 11회차 판독: 설정 · 원장을 둘 다 못 읽어도 설명이 보류 사유(틱 순서의 첫 파일) 하나만 말했다 — 응답의 못 읽음 표지로 모두 적는다(틱 순서: 그룹 → 원장 → 설정)
   const files = held ? [...new Set([held, data?.bareosRegistryUnreadable ? '원장' : '', data?.bareosSettingsUnreadable ? '설정' : ''].filter(Boolean))] : [];
   const next = [held ? null : g?.next, bp?.next].filter(fin).reduce((a, b) => (a == null || b < a ? b : a), null);

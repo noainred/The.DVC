@@ -3,7 +3,7 @@
  *   값은 서버가 센다(GET /tools/backup-summary · /schedule · /errors) — 여기서는 배치 · 글자만 만든다. 못 읽은 값은 '—'(0 이 아니다).
  */
 import { bytesText, siteBytesPartial } from './backupSummaryText.js';
-import { fmtNum } from './backupViewText.js';
+import { fmtNum, staleCountPhrase } from './backupViewText.js';
 
 const fin = (v) => typeof v === 'number' && Number.isFinite(v);
 const HOUR = 3_600_000;
@@ -287,7 +287,7 @@ export function sameAlertQuery(a, b) {
 /** 마지막 발송 글자. */
 export function alertStatusText(st) {
   if (!st || !st.day) return '아직 보낸 적 없음';
-  if (st.ok === true) return `${st.day} 보냄${Number.isFinite(st.n) ? ` — ${st.n}대` : ''}`;
+  if (st.ok === true) return `${st.day} 보냄${Number.isFinite(st.n) ? ` — ${staleCountPhrase(st)}` : ''}`;   // 화면 반증 10회차 S10-2: 모름이 있으면 하한
   return `${st.day} 보내지 못함(${st.tries}번 시도) — ${st.reason || '사유 모름'}`;
 }
 
