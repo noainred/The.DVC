@@ -1037,6 +1037,9 @@
       Veeam 결과를 일부만 읽은 법인도 크기 · 24시간에서 같은 취급 — 판정은 `siteBytesPartial` 하나(법인별 용량 막대 '*' 와 공유 · 예전 막대의 인라인 판정을 이것으로 바꿨다).
       크기를 읽은 VM 이 없는 쪽은 '0 GB' 가 아니라 '—'. `backupSummaryPlan.weekBareosText`: 그룹 · 설정 중 하나만 못 읽으면 '≥N' · 둘 다면 '—' · `schedEmptyText`: 펼친 법인 줄의 '24시간 안 일정 없음' 을 모르는 몫이 있으면 단정하지 않는다.
       시험 웹 `backupSummaryUnknown382` 10개 · 변이 18건 모두 잡힘(K11 · K16 · K17 — JSX 칸 · 펼친 줄 — 은 소스 대조로만 잡힌다: 그리기는 Chromium 으로 확인).
+      Chromium 8회차(정상 A · 설정 못 읽음 B · 그룹 파일까지 못 읽음 C · 데모 계정 D × 1440/400 — 오류 0 · 넘침 0 · 메인 재판독): B 에서 'Bareos 0' 이 사라졌다. 판독에서 둘을 더 고쳤다 —
+      ① 7일 칸 'Bareos ≥0 · Full ≥0'(읽은 몫 0 + 나머지 모름 — 아무것도 말하지 않는다) → '—' ② RPO 가 결과를 모르는 VM 1,917대를 빼고 큰 초록 '100%' 로만 보였다(예전부터 — 모름 비율과 무관하게)
+      → 모름이 있으면 '100%*' + 제목에 뺀 수(분모 = 충족 + 미달). 변이 4/4. 펼친 줄 '읽은 일정 중 … 모름' 은 목 데이터의 법인마다 Veeam 잡이 있어 화면에서 보지 못했다(단위 시험만 — 타협).
 
 - **root 로 넘기는 sudo 는 인자 무제한 명령을 허용하지 않는다 — root 소유 인자 검사 래퍼**(보안 잔여 11-27 M-5 — 2026-09-12 감사 M-5 · 2026-11-08 OLD-1 · 사용자 결정 '래퍼로 제한' ·
   `packaging/offline/vmware-portal-firewall-cmd` → `/usr/local/libexec/vmware-portal-firewall-cmd` · 상세 `server/src/hostaccess/CLAUDE.md` '실행 경계' · 회귀 `server/test/secResidual1127FwWrapper.test.js` 16개 · 변이 45 중 44):

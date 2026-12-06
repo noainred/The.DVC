@@ -66,6 +66,21 @@ describe('① 숫자 줄 — Bareos 를 모르는 법인', () => {
   });
 });
 
+describe('①-2 RPO — 결과를 모르는 VM 을 뺀 비율은 부분 값(*)', () => {
+  it('모름이 있으면 * · 제목에 뺀 수 · 없으면 예전 그대로', () => {
+    const pa = basePa(); pa.rpo.d1 = { ok: 3701, miss: 0, unk: 1929 };
+    const k = summaryPolicyKpis({ vcenters: 2, bareosUnknownSites: 2, pa }, { rpoDays: 1 });
+    expect(k.rpo.value).toBe('100%*');
+    expect(k.rpo.title).toMatch(/\* = 결과를 모르는 VM 1,929대를 빼고 낸 비율/);
+    pa.rpo.d1 = { ok: 6, miss: 2, unk: 0 };
+    const k2 = summaryPolicyKpis({ vcenters: 2, pa }, { rpoDays: 1 });
+    expect(k2.rpo.value).toBe('75%');
+    expect(k2.rpo.title).not.toMatch(/\*/);
+    const src = fs.readFileSync(new URL('./BackupSummaryTool.jsx', import.meta.url), 'utf8');
+    expect(src).toMatch(/sub=\{kp\.rpo\.sub\} title=\{kp\.rpo\.title\}/);
+  });
+});
+
 describe('② 판정 하나 — 용량 막대 * 와 숫자 줄', () => {
   it('capacityRows 의 partial = siteBytesPartial', () => {
     const rows = [
@@ -88,7 +103,10 @@ describe('③ 7일 칸 · ④ 펼친 줄', () => {
   it('둘 다 읽었으면 수 그대로 · 한쪽만 못 읽었으면 하한 · 둘 다면 —', () => {
     expect(P.weekBareosText(d, {})).toEqual({ bareos: '3', full: '1', gvms: '12', unknown: '' });
     expect(P.weekBareosText(d, { groupsUnreadable: true })).toEqual({ bareos: '≥3', full: '≥1', gvms: '≥12', unknown: '그룹 예약' });
-    expect(P.weekBareosText({ ...d, groups: 0, full: 0, gvms: 0 }, { bareosSettingsUnreadable: true })).toEqual({ bareos: '≥0', full: '≥0', gvms: '≥0', unknown: 'Director 스케줄' });
+    // Chromium 8회차: 읽은 몫이 0 이면 '≥0' 이 아니라 '—'(모름) · 0 이 아닌 몫은 하한 그대로
+    expect(P.weekBareosText({ ...d, groups: 0, full: 0, gvms: 0 }, { bareosSettingsUnreadable: true })).toEqual({ bareos: '—', full: '—', gvms: '—', unknown: 'Director 스케줄' });
+    expect(P.weekBareosText({ ...d, full: 0 }, { bareosSettingsUnreadable: true })).toEqual({ bareos: '≥3', full: '—', gvms: '≥12', unknown: 'Director 스케줄' });
+    expect(P.weekBareosText({ ...d, full: 0 }, {}).full).toBe('0');   // 둘 다 읽었으면 0 은 0
     expect(P.weekBareosText({ ...d, groups: 0, full: 0 }, { groupsUnreadable: true, bareosSettingsUnreadable: true })).toEqual({ bareos: '—', full: '—', gvms: '—', unknown: '그룹 예약 · Director 스케줄' });
     expect(P.weekBareosText({ day: 0 }, {}).bareos).toBe('—');   // 값이 없으면 0 이 아니다
   });

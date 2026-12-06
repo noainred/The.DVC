@@ -94,7 +94,9 @@ export function summaryPolicyKpis(t, { rpoDays = 1, rows = [], em = null } = {})
   const bPart = (n, text) => (bAll ? '—' : `${bLow}${text(n)}`);
   return {
     prot: { value: fmtNum(pa.n), sub: `법인 ${fmtNum(t.vcenters)}곳 · 켜짐 ${fmtNum(pa.on)}` },
-    rpo: { value: r?.pct == null ? '—' : `${r.pct}%`, sub: r ? `${fmtNum(r.ok)}대 — ${label} 안에 성공한 백업 있음${r.unk ? ` · 모름 ${fmtNum(r.unk)}` : ''} · 백업 안함 제외` : '' },
+    // 화면 반증 7회차(Chromium 8회차 판독): 결과를 모르는 VM 을 빼고 낸 비율은 부분 값 — 모름이 많아도 큰 초록 '100%' 로만 보였다 → '*' + 제목
+    rpo: { value: r?.pct == null ? '—' : `${r.pct}%${r.unk ? '*' : ''}`, sub: r ? `${fmtNum(r.ok)}대 — ${label} 안에 성공한 백업 있음${r.unk ? ` · 모름 ${fmtNum(r.unk)}` : ''} · 백업 안함 제외` : '',
+      title: `기준 안에 성공한 백업(Veeam · Bareos)이 있는 VM 비율 — 백업 안함 정책 제외 · 결과를 모르는 VM 은 따로${r?.unk ? ` · * = 결과를 모르는 VM ${fmtNum(r.unk)}대를 빼고 낸 비율(분모 = 충족 + 미달)` : ''}` },
     unprot: {
       value: b ? `${fmtNum(pa.unprot + b.check)}${star} · ${fmtNum(pa.unver)}` : `— · ${fmtNum(pa.unver)}`,
       sub: b ? `BackedUp ${fmtNum(b.backed)}(Veeam ${fmtNum(b.parts.veeam)} · Bareos ${fmtNum(b.parts.bareos)} · SSH ${fmtNum(b.parts.ssh)}) · 백업 안함 ${fmtNum(b.none)} · 확인 필요 ${fmtNum(b.check)} — 합 ${fmtNum(b.backed + b.none + b.check + b.unk)} · 보호 안 됨 = BackedUp 인데 백업 결과 없음 ${fmtNum(pa.unprot)} + 확인 필요 ${fmtNum(b.check)}${star ? ` · 표시 파일을 못 읽은 법인 ${pa.polUnkSites}곳 제외` : ''}` : '정책을 모름(표시 파일)',

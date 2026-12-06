@@ -139,7 +139,7 @@ export default function BackupSummaryTool() {
       {/* 숫자 줄 6칸(시안 ① — 1440 = 한 줄 · 400 = 2열) */}
       <div data-backup-kpis="" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(170px, calc(50% - 5px)), 1fr))', gap: 10 }}>
         <Kpi label="보호 대상 VM" value={kp.prot.value} sub={kp.prot.sub} />
-        <Kpi label={`RPO 충족(${rpoLabel(opts.rpoDays)})`} value={kp.rpo.value} color={TONE.ok} sub={kp.rpo.sub} title="기준 안에 성공한 백업(Veeam · Bareos)이 있는 VM 비율 — 백업 안함 정책 제외 · 결과를 모르는 VM 은 따로" />
+        <Kpi label={`RPO 충족(${rpoLabel(opts.rpoDays)})`} value={kp.rpo.value} color={TONE.ok} sub={kp.rpo.sub} title={kp.rpo.title} />
         <Kpi label="보호 안 됨 · 확인 안 됨" value={kp.unprot.value} color={TONE.bad} border="rgba(239,68,68,.45)" sub={kp.unprot.sub} title={kp.unprot.title} />
         <Kpi label="지금 실행 중" value={kp.run.value} color={TONE.info} sub={kp.run.sub} title={kp.run.title} />
         <Kpi label="최근 24시간 백업(성공 / 경고 / 실패)" value={kp.r24.value} color={TONE.ok} sub={kp.r24.sub} title={kp.r24.title} small />

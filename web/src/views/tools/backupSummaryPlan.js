@@ -79,14 +79,15 @@ export function dayLabel(day, i) {
 }
 /**
  * 7일 칸의 Bareos · Full 글자(화면 반증 7회차 — 서버 sevenDays 는 읽은 회차만 센다). Bareos 회차 = 그룹 예약(그룹 파일) + Director 스케줄(설정 파일 · 정책 수집본):
- *   둘 다 못 읽었으면 '—'(0 이 아니다) · 한쪽만 못 읽었으면 읽은 쪽만 센 하한 '≥N'. 응답 표지 groupsUnreadable · bareosSettingsUnreadable.
+ *   둘 다 못 읽었으면 '—'(0 이 아니다) · 한쪽만 못 읽었으면 읽은 쪽만 센 하한 '≥N'(읽은 쪽이 0 이면 '—'). 응답 표지 groupsUnreadable · bareosSettingsUnreadable.
  * @returns {{ bareos:string, full:string, gvms:string, unknown:string }} unknown = 모르는 몫('' · '그룹 예약' · 'Director 스케줄' · 둘 다)
  */
 export function weekBareosText(d, data) {
   const miss = [data?.groupsUnreadable ? '그룹 예약' : '', data?.bareosSettingsUnreadable ? 'Director 스케줄' : ''].filter(Boolean);
   if (miss.length === 2) return { bareos: '—', full: '—', gvms: '—', unknown: miss.join(' · ') };
   const lo = miss.length ? '≥' : '';
-  const n = (v) => (fin(v) ? `${lo}${fmtNum(v)}` : '—');
+  // Chromium 8회차 판독: 읽은 몫이 0 이고 나머지를 모르면 '≥0' 은 아무것도 말하지 않는다 — '—'(모름)
+  const n = (v) => (fin(v) ? (lo && v === 0 ? '—' : `${lo}${fmtNum(v)}`) : '—');
   return { bareos: n(d?.groups), full: n(d?.full), gvms: n(d?.gvms), unknown: miss.join(' · ') };
 }
 /** 법인 줄을 펼쳤는데 24시간 안 회차가 없을 때 글자 — 모르는 몫이 있으면 '없음' 으로 단정하지 않는다(화면 반증 7회차). */

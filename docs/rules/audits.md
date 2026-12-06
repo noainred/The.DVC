@@ -6004,7 +6004,7 @@ B 18건(높음 1 — 엣지 포탈에서 이벤트 구독 창에 닿을 수 없�
   상세 `security-api.md` '반증 6회차 화면' · `demo.md` 정정. 변이 21건 중 20건 잡힘(M10 은 시험 ⑧ 추가 뒤) · M21 동치 생존(첫 실행의 '잡힘' 은 변이 글자의 문법 오류 — 정정).
 - **후속 반증 7회차 화면(2026-12-06 — Chromium 판독 · 메인)**: 백업 현황의 숫자 줄 · 7일 칸이 서버의 Bareos 모름 표지를 쓰지 않아 '지금 실행 중 Bareos 0' · '백업된 용량 Bareos 0 GB' · 7일 'Bareos 0 · Full 0'(재현 —
   설정 못 읽음 · Director 조회 실패 · 원장 못 읽음 모두). 고친 방식: 하한 '≥' · 부분 합 '*' · 모두 모르면 '—' · 부분 합 판정 하나(`siteBytesPartial` — 용량 막대와 공유) · 7일 칸 `weekBareosText` · 펼친 줄 `schedEmptyText`.
-  시험 `backupSummaryUnknown382` · 변이 18/18(JSX 세 건은 소스 대조로만 — 그리기는 Chromium). 상세 `security-api.md` '반증 7회차 화면'.
+  시험 `backupSummaryUnknown382` · 변이 18/18(JSX 세 건은 소스 대조로만 — 그리기는 Chromium). Chromium 8회차 판독으로 7일 칸 '≥0' → '—' · RPO 부분 값 '*'(변이 4/4) 추가. 상세 `security-api.md` '반증 7회차 화면'.
 - **정정**(감사 · 앞 기록):
   - L5: '`sudo sh -c` 리다이렉트로 root 가 /tmp 에 쓴다' 는 틀렸다 — SSH 계정이 쓰고 root 가 `haproxy -c` 로 검증한 뒤 `install` 로 설치한다. 위협은 심링크 선점과 검증 · 설치 사이 내용 교체 두 갈래였다.
     같은 함수의 기존 결함: `withSsh` 의 ok:true 가 `applySite` 응답의 ok 를 덮어 검증 · 백업에 실패한 적용도 ok=true(화면 '성공' · 감사 로그 ok=true) — 기준 판본 실측(L5-4 · L5-5 expected false / actual true). 고쳤다.
