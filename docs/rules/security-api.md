@@ -1131,6 +1131,7 @@
         적재를 끝내면 세대를 올리고, `groupsRev()` 가 적재를 먼저 한다(적재돼 있으면 바로 · 읽기 오류 중엔 30초 간격으로만 디스크). 시험 `backupRefute10`(세대 판정 · 실제 라우트 셋이 같은 TTL 안에서 다시 계산).
       - N10-2(재현): 예약 켜진 그룹이 0개(아는 0)인데 보류면 덧글이 '그룹 보류 중 · 스케줄 0' → 그때는 보류를 말하지 않는다(그룹 수를 모르면 — g null · sched 가 수 아님 — 그대로 말한다). 시험 `backupSummaryNext9`.
       - 변이(메인 — 10회차 수정 16건): 16/16 잡힘 · 원본 복원 대조(`git diff` 같음). 손상 · 없음 갈래의 회복 적재(읽기 오류 → 손상/없음)는 시험이 따로 부르지 않는다(같은 `settled()` 한 줄 — 참고).
+        → **정정(11회차 N11-4)**: 그 한 줄을 빼도 시험 45개가 통과했다(변이 A03 생존) — `backupRefute11` 이 두 갈래(없음 · 손상 — 세대 한 번 · 보존본 하나)를 부른다.
       - 참고: `settingsUnreadableError` 는 안에서 catch 해 던지지 않아 `holdReasonOf` 의 '던지면 그 파일' 갈래는 설정에서 닿지 않는다 · Summary 응답 `bareosRegistryUnreadable` 은 웹이 읽지 않는다(시험만).
     - **Chromium 15회차(A 정상 · R 원장 자리에 폴더 × 1440/400 — dist 70d8fd5bb · 측정 Sonnet · 판독 메인)**: 10회차 수정 셋을 화면으로 확인했다 —
       S10-1 R 머리 수 '—'(흐린 색 · title '결과를 모르는 VM 1,461대는 빼고 셌습니다 — 이 수는 하한입니다 …') · A '1,459대'(빨강) ·
@@ -1139,6 +1140,18 @@
       찾은 것: 찾기 카드 결과 줄이 한글 낱말 가운데서 꺾였다(1440 '‘모름’ 으 / 로' · 400 '한 / 번도' — 칸에 wordBreak 가 없었다, 이 작업 전부터) → keep-all + anywhere
       (시험 `backupStaleLowerBound10` 배선 · 변이: 빼면 실패). 참고: 모름만 있을 때 뒤 세부 수('한 번도 없음 0 · … · 법인 0곳')는 아는 VM 안의 수라 0 이다
       (바로 뒤 '결과를 못 읽은 N대는 ‘모름’ 으로 따로') — 바꾸지 않았다. 표의 법인 이름 말줄임 · 400px 표 머리 넓이(1097>335)는 `STable minWidth` 가로 스크롤 영역 안이다(코드 확인).
+    - **화면 반증 11회차(에이전트 — must 0 · should 0 · nit 4 · 변이 17 중 12 잡힘 · 생존 5 = 동치 4 · 시험 공백 1) 반영**(10회차 수정의 회귀 없음):
+      - N11-1(재현 — 탐침 20b): N10-1 과 같은 '회복해도 세대 그대로' 부류가 둘 더 — 백업 표시(`backup-marks.json`)는 load() 가 세대를 올려도 `marksRev()` 가 적재하지 않아
+        캐시가 맞은 요청은 회복을 못 봤고(오류 동안 요청이 둘이면 둘째 '못 읽음' 판이 회복 뒤 세대 열쇠에 남는다 — Summary · 찾기 · 세부 60초), Bareos 정책 수집본(`bareos-policy.json`)은
+        세대가 저장에서만 올랐다(회복 0 → 0 — Summary `bareosPolicy` null · 정책 화면 loadError). 같은 구조인 EM 매핑(`veeam/em/mapping.js` — 반증은 추정) · EM VM 기록(`em/vmStore.js` —
+        회복에 세대를 올리지 않음 · 메인이 찾음)도 함께 → 넷 다 groups.js 와 같은 규칙: 읽기 오류를 본 뒤 적재가 끝나면 세대를 올리고(없음 · 손상 갈래 포함) 세대 함수가 적재를 먼저 한다.
+        시험 `backupRefute11`(네 저장소 × 정상 · 없음 회복 · Summary · 정책 라우트의 '오류 동안 둘 → 회복 → 같은 주소' · `emSourcesRev`). 옛 `veeamAudit94` 의 '첫 호출 > 적재 전 세대' 대조는
+        '오류 동안 그대로 → 회복 뒤 바뀜' 으로 옮겼다(세대 함수가 적재를 먼저 하므로 첫 호출이 이미 '못 읽음' 세대).
+      - N11-2(재현): N10-2 가 보류 덧글을 지우며 '스케줄 —'(원장 못 읽은 범위 보기 — Director 스케줄 모름) 표지까지 지워 아는 0(빈 덧글)과 같은 모양 → 스케줄 수를 모르면
+        (`bareosPolicy` 있음 · schedules null) 덧글 '그룹 0 · 스케줄 —'. 정책 응답이 없으면(Bareos 없음 · 수집 전) 예전 그대로 빈 덧글. 시험 `backupSummaryNext9` A · B · C.
+      - N11-3: 지금 보내기 감사 기록 detail 이 '보냄 · N대'(모름이 있어도) → `staleCountPhrase`(화면 · 메일 · 상태 글과 같은 하한 문구).
+      - N11-4: 위 정정 — 그룹 읽기 오류 → 없음 · 손상 갈래 시험.
+      - 변이(메인 — 11회차 수정 15건): 14 잡힘 · 생존 1(`_resetPolicyForTest` 가 읽기 오류 표지를 지우지 않음 — 시험용 초기화 · 운영 무관). 원본 복원 대조(`git status` 같음).
 
 - **root 로 넘기는 sudo 는 인자 무제한 명령을 허용하지 않는다 — root 소유 인자 검사 래퍼**(보안 잔여 11-27 M-5 — 2026-09-12 감사 M-5 · 2026-11-08 OLD-1 · 사용자 결정 '래퍼로 제한' ·
   `packaging/offline/vmware-portal-firewall-cmd` → `/usr/local/libexec/vmware-portal-firewall-cmd` · 상세 `server/src/hostaccess/CLAUDE.md` '실행 경계' · 회귀 `server/test/secResidual1127FwWrapper.test.js` 16개 · 변이 45 중 44):
