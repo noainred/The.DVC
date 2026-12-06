@@ -3,8 +3,11 @@
  *
  *  ① Bareos(도구 키 bareos-backup — adminOnly): 데모 계정 화면에 사람이 등록한 Director 'bd-realq' 가 보였다 —
  *     목록 GET 의 directors[](이름 · 조회 실패 칩) · 백업 그룹 탭의 법인 선택('vCenter · Bareos bd-realq') · 사람이 만든 그룹 'grp-q' · 복원 탭.
- *     작업 목록(L7 — 데모 대상만 + 뺀 수)과 같은 규칙으로 **모든 Bareos GET** 을 '데모 Director 만' 으로(bareos/demoView.js):
- *     목록 · 그룹 트리 · 등록 후보 · 진행 현황 · 재해 복구 점검 · 회차 · 복원 검증. Director 에 실시간으로 묻는 GET(그룹 편집 목록 · 이력 · 복원 지점)은
+ *     작업 목록(L7 — 데모 대상만 + 뺀 수)과 같은 규칙으로 **관리 화면(adminOnly)의 Bareos 조회 GET** 을 '데모 Director 만' 으로(bareos/demoView.js):
+ *     목록 · 그룹 트리 · 등록 후보 · 진행 현황 · 재해 복구 점검 · 회차 · 복원 검증. (정정 — 반증 S-1: 처음 머리말은 '모든 Bareos GET' 이라 적었으나 사실이 아니다.
+ *     toolsPerm 현황 화면(bareos-summary · bareos-detail · policy · pools · backup-*)은 v2.743 규약대로 데모 = operator 판본이라 Director · 잡 · 그룹 이름이
+ *     그대로 보인다 — 그 화면에서 이번에 고친 것은 포탈 계정 이름뿐(관리자 판본만 — v2.901 S3 · 아래 'S-1 후속'). 이름 노출은 사용자 결정 사항.)
+ *     Director 에 실시간으로 묻는 GET(그룹 편집 목록 · 이력 · 복원 지점)은
  *     기존 규칙 그대로 403 demoGuest(readDirector({ demoOnly }) — 접속 0 · bareosRoutes ⑦ · bareosGroups2830 ② H1).
  *     데모 Director = 데모 모드(mock ∧ 사람 Director 0개)일 때 effectiveSettings 가 만든 메모리 Director. 사람이 하나라도 등록하면 데모 계정에 Director 는 0개다.
  *     관리자 판본은 그대로(같은 응답에 카나리가 남아 있는지 대조) · operator 는 그대로 403(adminOnly).
@@ -47,9 +50,11 @@ test('① 순수 — demoDirectorSettings: 데모 모드면 그대로, 아니면
   for (const bad of [undefined, 'true', 1, null]) assert.deepEqual(demoDirectorSettings(s, bad).settings.directors, [], `demoActive=${String(bad)} 은 데모 모드가 아니다(fail-closed)`);
   assert.deepEqual(demoDirectorSettings(null, false).omitted, { directors: 0, sites: 0 });
   assert.deepEqual(demoDirectorSettings({ directors: 'x', sites: null }, false).settings.directors, []);
-  // 소유 Director — 저장된 id, 없으면(옛 기록) 그 vCenter 의 매핑
+  // 소유 Director — 저장된 id 만. 없으면(옛 기록 · 손편집) 모른다 — 지금 매핑으로 짐작하지 않는다(반증 N-3: 사람 Director 를 모두 지워 데모 모드가 되면
+  //   사람이 만든 옛 그룹이 데모 매핑으로 풀려 데모 계정에 보였다 — '모르면 빼는 쪽')
   assert.equal(ownerDirectorId({ directorId: 'dir_x', vcenterId: 'vc1' }, s), 'dir_x');
-  assert.equal(ownerDirectorId({ directorId: '', vcenterId: 'vc1' }, s), 'dir_abc');
+  assert.equal(ownerDirectorId({ directorId: '', vcenterId: 'vc1' }, s), '', '매핑된 vCenter 여도 저장 id 가 없으면 모른다');
+  assert.equal(ownerDirectorId({ vcenterId: 'vc1' }, s), '');
   assert.equal(ownerDirectorId({ vcenterId: 'vc9' }, s), '');
   assert.equal(ownerDirectorId({ directorId: ['dir_x'], vcenterId: 'vc9' }, s), '', '글자가 아닌 id 는 없는 것으로');
   assert.equal(ownerDirectorId(null, s), '');
@@ -64,7 +69,7 @@ test('② 순수 — emStatusForViewer: 관리자는 그대로, 비관리자는 
     sections: { jobs: { ok: false, reason: raw, status: 502 }, overview: { ok: true } }, notes: [`복제 작업 세션은 읽지 못했습니다(백업 세션만): ${raw}`, 'em01.corp 메모'] };
   assert.equal(emStatusForViewer(st, { admin: true, hosts: ['10.66.40.40'] }), st, '관리자 판본은 같은 객체(무변경)');
   const v = emStatusForViewer(st, { admin: false, hosts: ['10.66.40.40', 'EM01.Corp'] });
-  assert.equal(v.error, EM_FAIL_TEXT);
+  assert.equal(v.error, EM_SECTION_FAIL_TEXT, 'G7 후속 N-2: 화면이 \'마지막 수집 실패 — …\' 로 잇는다 — 오류 칸도 앞뒤에 붙는 짧은 사유 하나');
   assert.equal(v.authStop.reason, '인증 실패');
   assert.equal(v.authStop.at, 1);
   assert.deepEqual(v.sections.overview, { ok: true });
@@ -77,6 +82,10 @@ test('② 순수 — emStatusForViewer: 관리자는 그대로, 비관리자는 
   assert.equal(emStatusForViewer({ ok: true, error: '', sections: {}, notes: [] }, { admin: false }).error, '', '오류 없음은 빈 칸 그대로');
   assert.equal(emStatusForViewer(null, { admin: false }), null);
   for (const t of [EM_FAIL_TEXT, EM_SECTION_FAIL_TEXT]) assert.equal(/`/.test(t), false);
+  // G7 후속 N-2(반증 — 판독): 화면은 '작업 목록을 읽지 못했습니다 — {사유}.' · '마지막 수집 실패 — {오류} · 아래 값은…' 으로 잇는다.
+  //   사유 칸 문구가 '읽지 못했습니다' 로 시작하거나 마침표로 끝나면 '읽지 못했습니다 — 읽지 못했습니다 … 있습니다..' 가 된다.
+  assert.equal(/읽지 못했습니다/.test(EM_SECTION_FAIL_TEXT), false, EM_SECTION_FAIL_TEXT);
+  assert.equal(/[.。]\s*$/.test(EM_SECTION_FAIL_TEXT), false, '사유 칸 문구는 마침표로 끝나지 않는다(화면이 붙인다)');
   const { EM_FAIL_TEXT: srcText } = await import('../src/veeam/em/sources.js');
   assert.equal(srcText, EM_FAIL_TEXT, '형제 출구(백업 현황 EM 출처)와 같은 문구 하나');
 });
@@ -115,6 +124,7 @@ function harnessScript(phase) {
     const VC0 = vcs[0];
     const vmsOf = (vc) => (snap.vms || []).filter((v) => v.vcenterId === vc && v.template !== true && !/^vcls/i.test(String(v.name || '')));
     const V0 = vmsOf(VC0);
+    const VC1 = vcs.find((v) => v !== VC0);   // 매핑하지 않은 vCenter(사람 Director 설치본) — 데모 판본 응답이 매핑된 VC0 과 같아야 한다(반증 N-1)
     const seeds = {}; const ids = {};
     const tryi = async (k, f) => { try { const r = await f(); seeds[k] = 'ok'; return r; } catch (e) { seeds[k] = 'ERR ' + (e && e.message); return null; } };
     const ST = await import(${J('bareos/settings.js')});
@@ -134,6 +144,12 @@ function harnessScript(phase) {
       BR.markPending(j.id, { jobid: 777, level: 'I', by: 'pendbyuserq' });
       BR.addRestore(j.id, { verify: true, mode: 'newVm', target: { name: 'rvnew-realq' }, by: 'rvbyuserq', client: 'cl-realq-fd', rehearsal: 'rv-q1' }); });
     await tryi('djob', async () => { ids.djob = job(V0[3], { dir: 'dir_demo_1', name: 'bj-mockdemo', client: 'mockdemo-fd', by: 'bjdemouserq', demo: true }).id; });
+    // G7 후속 S-1: 백업 표시(방식 bareos — Bareos 현황 행의 재료 · 표시한 포탈 계정 'markbyuserq') — 백업 현황 법인별 화면의 m.by
+    await tryi('marks', async () => { const M = await import(${J('veeam/backupMarks.js')});
+      const r = M.setMarks([V0[2], V0[4]].map((v) => ({ id: v.id, name: v.name, vcenterId: VC0 })), { method: 'bareos', crit: 'high' }, { username: 'markbyuserq' }); if (!r.ok) throw new Error(r.reason); });
+    // G7 후속 S-3: 사람 Director 에 실제로 돌았던 사전 점검 기록(bareos/health.js 'dir' 항목의 실제 세부 문구 모양 — 주소 · 이름은 싣지 않는다)
+    await tryi('health', async () => fs.writeFileSync(process.env.CONFIG_DIR + '/bareos-health-state.json', JSON.stringify({ corps: { [VC0]: { directorId: ids.dir, directorName: 'bd-realq', at: Date.now() - 60e3, from: 'central', verdict: 'bad',
+      items: [{ key: 'dir', status: 'bad', detail: '접속 실패(connect)' }] } }, disks: {}, mail: {} })));
     await tryi('grpHuman', async () => G.addGroup({ name: 'grp-realq', vcenterId: VC0, vmIds: [V0[4].id], schedule: sched }, { by: 'grpuserq', directorId: ids.dir }));
     await tryi('grpLegacy', async () => G.addGroup({ name: 'grp-q', vcenterId: VC0, vmIds: [V0[5].id], schedule: sched }, { by: 'grpuserq' }));
     await tryi('grpDemoLeft', async () => G.addGroup({ name: 'grp-mockdemo', vcenterId: VC0, vmIds: [V0[6].id], schedule: sched }, { by: 'grpuserq', directorId: 'dir_demo_1' }));
@@ -166,7 +182,6 @@ function harnessScript(phase) {
     const site0 = eff.sites.find((s) => s.vcenterId === VC0);
     ids.dd = site0 && site0.directorId;
     ids.demoDirs = eff.directors.map((d) => d.id);
-    const VC1 = vcs.find((v) => v !== VC0);
     await tryi('djob', async () => { ids.djob = job(V0[3], { dir: ids.dd, name: 'bj-mockdemo', client: 'mockdemo-fd', by: 'bjdemouserq', demo: true }).id;
       BR.markPending(ids.djob, { jobid: 601, level: 'I', by: 'pendbyuserq' }); });   // 진행 현황의 실행 행(그룹 이름 칸 — 아래 지운 Director 그룹이 이 VM 을 품는다)
     await tryi('goneJob', async () => { ids.gjob = job(vmsOf(VC1)[2], { vc: VC1, dir: '${HUMAN_DIR_GONE}', name: 'bj-gone-realq', client: 'cl-gone-realq', by: 'bjbyuserq' }).id; });
@@ -207,10 +222,36 @@ function harnessScript(phase) {
     };
     if (ids.hjob) { P.hHistory = '/api/tools/bareos-backup/jobs/' + E(ids.hjob) + '/history'; P.hPoints = '/api/tools/bareos-backup/jobs/' + E(ids.hjob) + '/restore-points'; }
     if (ids.em) { P.em = '/api/tools/backup-em'; }
+    if (${JSON.stringify(phase)} === 'human') {
+      // G7 후속 S-2 · N-1: 매핑하지 않은 vCenter 의 같은 조회(데모 판본은 매핑된 VC0 과 같은 중립 응답이어야 한다)
+      Object.assign(P, { candVc1: '/api/tools/bareos-backup/vm-candidates?vcenterId=' + E(VC1), drCheckVc1: '/api/tools/bareos-backup/dr/check?vcenterId=' + E(VC1),
+        optionsVc1: '/api/tools/bareos-backup/groups/options?vcenterId=' + E(VC1), treeVc1: '/api/tools/bareos-backup/groups/tree?vcenterId=' + E(VC1) });
+      // G7 후속 S-1: toolsPerm 현황 화면(operator · 데모 = operator 판본) — 포탈 계정 이름은 관리자 판본만
+      Object.assign(P, { bView: '/api/tools/bareos-detail?vcenterId=' + E(VC0), bSum: '/api/tools/bareos-summary', bPolicy: '/api/tools/bareos-summary/policy', bPools: '/api/tools/bareos-summary/pools',
+        vDetail: '/api/tools/backup-detail?vcenterId=' + E(VC0), vSum: '/api/tools/backup-summary', vErr: '/api/tools/backup-summary/errors?days=7', vSched: '/api/tools/backup-summary/schedule' });
+      // G7 후속 S-3: 포탈 점검 › 법인별 실환경 확인(adminOnly — 데모 계정은 관리자 문맥)
+      P.field = '/api/tools/portal-check/field';
+    }
     const views = {};
     // 순서: 관리자 → 데모 → operator → 관리자(응답 캐시가 판본을 섞지 않는지 — 목록 · 진행 현황은 memoJson)
     for (const [k, p] of Object.entries(P)) views[k] = { fadm: await call('fadm', p), demo: await call('demo', p), oper: await call('oper', p), fadm2: await call('fadm', p) };
     const out = { phase: ${JSON.stringify(phase)}, seeds, ids, vcs, views, paths: P };
+    if (P.field) {
+      // 데모 판본의 기대값 — 같은 원천의 사전 점검 라우트(/bareos-backup/health)가 데모 계정에 주는 합성 값(demoHealth)을 같은 판정(judgeBareosDir)에 넣은 것
+      const JD = await import(${J('fieldcheck/judge.js')}); const HL = await import(${J('bareos/health.js')});
+      const corp = HL.demoHealth(snap.vcenters || []).corps.find((c) => c.vcenterId === VC0) || null;
+      out.expectDemoDir = JD.judgeBareosDir({ corp });
+    }
+    if (${JSON.stringify(phase)} === 'demoActive') {
+      // G7 후속 M-1 · N-2: 순수 데모 모드(사람 EM 0개 — 데모 EM 합성) — EM 탭 · 데모 EM 세션 상세
+      const tab = { fadm: await call('fadm', '/api/tools/backup-em'), demo: await call('demo', '/api/tools/backup-em'), oper: await call('oper', '/api/tools/backup-em') };
+      const e1 = ((tab.demo.body && tab.demo.body.ems) || []).find((x) => x.id === 'mock-em-1');
+      const uid = (e1 && e1.data && e1.data.sessions && (e1.data.sessions.recentBad || [])[0] || {}).uid || '';
+      const sp = '/api/tools/backup-em/session?em=mock-em-1&uid=' + E(uid || 'x');
+      const n0 = fetchLog.length;
+      const session = { demo: await call('demo', sp), oper: await call('oper', sp), fadm: await call('fadm', sp) };
+      out.demoEm = { tab, uid, session, fetches: fetchLog.slice(n0) };
+    }
     if (ids.em) {
       const sp = '/api/tools/backup-em/session?em=' + E(ids.em) + '&uid=' + E(SESS_UID);
       const n0 = fetchLog.length; const demoSess = await call('demo', sp); const demoFetches = fetchLog.slice(n0);
@@ -298,7 +339,7 @@ test('① Bareos 사람 Director 설치본 — 데모 판본의 모양(Director 
   // 그룹 트리 — 사람 Director(저장 id) · 옛 그룹(매핑으로 푼 Director) · 지금 설정에 없는 데모 Director 그룹 모두 뺀다
   assert.equal(V.tree.demo.st, 200);
   assert.deepEqual(V.tree.demo.body.groups, []);
-  assert.deepEqual(V.tree.demo.body.demoMasked, { groups: 3 }); assert.equal(V.tree.demo.body.demoOnly, true);
+  assert.deepEqual(V.tree.demo.body.demoMasked, { groups: 3, directors: 1 }); assert.equal(V.tree.demo.body.demoOnly, true);   // G7 후속 S-2: 가린 Director 수(화면이 '묶여 있지 않습니다' 대신 이 안내)
   assert.equal(V.tree.demo.body.director, null); assert.equal(V.tree.demo.body.siteDefaults, null);
   assert.equal(V.tree.fadm.body.groups.length, 3); assert.equal('demoMasked' in V.tree.fadm.body, false);
   assert.ok(V.tree.demo.body.vms.every((x) => !x.job || x.id === (V.list.demo.body.jobs[0] || {}).vmId), '트리의 잡 요약도 보이는 대상만');
@@ -338,10 +379,12 @@ test('① Bareos 데모 모드(사람 Director 0개) — 데모 계정은 관리
   assert.equal(V.list.demo.body.demo, true); assert.equal(V.list.demo.body.configured, true);
   assert.equal(V.list.demo.body.demoMasked?.directors, undefined, '데모 모드에서는 뺀 Director 가 없다');
   assert.deepEqual(V.list.demo.body.mappedVcenters, V.list.fadm.body.mappedVcenters);
-  // 그룹 — 데모 Director(저장 id) · 옛 그룹(데모 매핑으로 푼 Director)은 보이고, 지운 사람 Director 의 그룹은 뺀다
-  assert.deepEqual(V.tree.demo.body.groups.map((g) => g.name).sort(), ['grp-legacy', 'grp-mockdemo']);
+  // 그룹 — 데모 Director(저장 id)의 그룹은 보이고, 지운 사람 Director 의 그룹 · Director 를 모르는 옛 그룹(저장 id 없음)은 뺀다
+  //   (G7 후속 N-3 — 처음 판본은 옛 그룹을 지금 매핑(데모 Director)으로 풀어 데모 계정에 보였다. 사람이 만든 그룹일 수 있다 — 모르면 뺀다)
+  assert.deepEqual(V.tree.demo.body.groups.map((g) => g.name).sort(), ['grp-mockdemo']);
   assert.ok(V.tree.demo.body.groups.every((g) => g.createdBy === ''), '데모 그룹의 만든 계정은 비운다(L7 그대로)');
-  assert.deepEqual(V.tree.demo.body.demoMasked, { groups: 1 });
+  assert.deepEqual(V.tree.demo.body.demoMasked, { groups: 2 });
+  assert.equal(V.tree.demo.txt.includes('grp-legacy'), false);
   assert.equal(V.tree.fadm.body.groups.length, 3);
   assert.ok(V.tree.demo.body.director && V.tree.demo.body.director.id === h.ids.dd);
   assert.equal(V.options.demo.st, 200, V.options.demo.txt);
@@ -372,8 +415,8 @@ test('② Veeam EM — 비관리자(operator · 데모) 판본의 수집 상태�
     const em = E[who].body.ems.find((x) => x.name === 'em-realq');
     assert.ok(em && !('host' in em) && !('port' in em), '주소 칸은 예전처럼 없다(v2.788)');
     assert.equal(em.status.ok, false);
-    assert.match(em.status.error, /Enterprise Manager 를 읽지 못했습니다/);
-    assert.match(em.status.sections.jobs.reason, /관리자 화면/);
+    assert.equal(em.status.error, '자세한 사유는 관리자 화면에 있습니다', 'G7 후속 N-2: 화면이 \'마지막 수집 실패 — …\' 로 잇는 짧은 사유');
+    assert.equal(em.status.sections.jobs.reason, '자세한 사유는 관리자 화면에 있습니다');
     assert.ok(em.status.notes.length === 1 && !em.status.notes[0].includes('10.66.40.40'));
   }
   assert.deepEqual(E.oper.body.ems, E.demo.body.ems, '데모 = operator 판본(v2.743 — 비 adminOnly 라우트)');
@@ -399,14 +442,117 @@ test('② Veeam EM 세션 상세 — 데모 계정은 사람이 등록한 EM 에
   // 인증 정지 409 — 정지 사유 원문은 관리자 판본만
   assert.equal(S.stopOper.st, 409, S.stopOper.txt); assert.equal(S.stopOper.body.code, 'auth-stopped');
   assert.equal(S.stopOper.txt.includes('10.66.40.40'), false, S.stopOper.txt);
+  assert.equal((S.stopOper.body.reason.match(/인증 실패/g) || []).length, 1, `G7 후속 N-2: '인증 실패로 … (인증 실패)' 겹침 없음 — ${S.stopOper.body.reason}`);
   assert.equal(S.stopFadm.st, 409); assert.ok(S.stopFadm.txt.includes('10.66.40.40'), '관리자 판본은 정지 사유 원문(무변경)');
   // 부분 성공 200 — 머리는 못 읽고 VM 별 기록만: 비관리자는 항목 오류가 고정 문구(새로 읽은 응답 · 캐시 응답 둘 다), 관리자는 원문
   for (const k of ['partOper', 'partOper2']) {
     assert.equal(S[k].st, 200, S[k].txt);
     assert.equal(S[k].body.tasks[0].vm, 'web-realq', k);
-    assert.equal(S[k].body.errors.head, '읽지 못했습니다 — 자세한 사유는 관리자 화면에 있습니다.', k);
+    assert.equal(S[k].body.errors.head, '자세한 사유는 관리자 화면에 있습니다', k);
     assert.equal(S[k].txt.includes('10.66.40.40'), false, `${k}: ${S[k].txt}`);
   }
   assert.equal(S.partOper2.body.cachedAt > 0, true, '두 번째 operator 응답은 캐시(판본 변환이 캐시 경로에도)');
   assert.equal(S.partFadm.st, 200); assert.ok(S.partFadm.txt.includes('10.66.40.40'), '관리자 판본은 항목 오류 원문(무변경)');
+});
+
+/* ─────────────────────────── G7 후속(반증 G7views-refute — M-1 · S-1 · S-2 · S-3 · N-1 · N-2) ─────────────────────────── */
+
+test('M-1 후속 — 순수 데모 모드(사람 EM 0개): 데모 계정도 데모 EM 세션 상세를 받는다(200 합성 · 바깥 접속 0) · 데모 EM 상태 문구는 합성 원문 그대로(N-2)', () => {
+  const h = harness('demoActive');
+  const D = h.demoEm;
+  assert.ok(D && D.uid, `데모 EM 의 세션 uid: ${JSON.stringify(D && D.tab.demo.txt.slice(0, 200))}`);
+  for (const who of ['demo', 'oper', 'fadm']) {
+    const r = D.session[who];
+    assert.equal(r.st, 200, `${who} ${r.txt.slice(0, 300)}`);
+    assert.equal(r.body.demo, true, who); assert.equal(r.body.uid, D.uid); assert.equal(r.body.tasks.length, 4, who);
+  }
+  assert.deepEqual(D.fetches, [], '데모 EM 상세는 합성 — 바깥 fetch 0건');
+  // N-2: 사람 EM 이 없으면 EM 탭은 합성 값 — 비관리자 판본에서도 합성 상태 문구(주소 없음)를 그대로(가리는 것은 사람이 등록한 EM 만)
+  const SYN = '수집 시한(240초)이 지나 일부만 읽었습니다 — 부분 결과는 저장하지 않습니다';
+  for (const who of ['demo', 'oper', 'fadm']) {
+    assert.equal(D.tab[who].st, 200, who);
+    const e3 = D.tab[who].body.ems.find((x) => x.id === 'mock-em-3');
+    assert.equal(e3.status.error, SYN, `${who}: ${e3.status.error}`);
+  }
+  for (const who of ['demo', 'oper']) for (const e of D.tab[who].body.ems) assert.ok(!('host' in e) && !('port' in e), `${who} ${e.id}: 주소 칸은 비관리자 판본에 없다(v2.788 그대로)`);
+});
+
+test('S-2 · N-1 후속 — 사람 Director 설치본: 데모 계정의 등록 후보 · 재해 복구 점검 · 그룹 트리는 설정 안내가 아니라 중립 문구 · 매핑된 vCenter 와 아닌 vCenter 가 같은 응답', async () => {
+  const { DEMO_DIRECTOR_HIDDEN_TEXT } = await import('../src/bareos/demoView.js');
+  assert.equal(typeof DEMO_DIRECTOR_HIDDEN_TEXT, 'string');
+  assert.equal(/`/.test(DEMO_DIRECTOR_HIDDEN_TEXT), false);
+  const h = harness('human');
+  const V = h.views;
+  const SETTINGS_HINT = /먼저 묶으세요|매핑하세요|채우세요|설정에 없습니다|묶여 있지 않습니다/;
+  // 등록 후보 — Director 칸 · 매핑 칸 · 사유가 두 vCenter 에서 같다(사람 Director 매핑 여부가 드러나지 않는다)
+  for (const k of ['cand', 'candVc1']) {
+    const r = V[k].demo;
+    assert.equal(r.st, 200, `${k} ${r.txt.slice(0, 200)}`);
+    assert.equal(SETTINGS_HINT.test(r.txt), false, `${k} 데모에 설정 안내: ${(r.txt.match(SETTINGS_HINT) || [])[0]}`);
+    assert.ok(r.body.items.some((x) => x.reason === DEMO_DIRECTOR_HIDDEN_TEXT), `${k}: 중립 사유`);
+    assert.equal(r.body.director, null); assert.equal(r.body.mapped, false); assert.equal(r.body.mappingMissing, null);
+    assert.deepEqual(r.body.demoMasked, { directors: 1 }); assert.equal(r.body.demoOnly, true);
+  }
+  // 재해 복구 점검 — Director · 사이트 매핑 칸은 ✕ 그대로(데모 계정은 이 법인으로 보낼 수 없다 — 화면의 보내기 막기를 열지 않는다) · 글자만 중립 문구 · 두 vCenter 가 같은 글자
+  for (const k of ['drCheck', 'drCheckVc1']) {
+    const r = V[k].demo;
+    assert.equal(r.st, 200, `${k} ${r.txt.slice(0, 200)}`);
+    assert.equal(SETTINGS_HINT.test(r.txt), false, `${k} 데모에 설정 안내: ${(r.txt.match(SETTINGS_HINT) || [])[0]}`);
+    for (const key of ['director', 'site']) {
+      const c = r.body.checks.find((x) => x.key === key);
+      assert.equal(c.state, 'bad', `${k} ${key}`); assert.equal(c.detail, DEMO_DIRECTOR_HIDDEN_TEXT, `${k} ${key}`);
+    }
+    assert.equal(r.body.directorId, null); assert.deepEqual(r.body.demoMasked, { directors: 1 });
+  }
+  // 그룹 트리 — VM 사유도 같은 중립 문구(화면은 법인 선택이 없어 닿지 않지만 API 는 같은 판본)
+  for (const k of ['tree', 'treeVc1']) {
+    const r = V[k].demo;
+    assert.equal(r.st, 200, k);
+    assert.equal(SETTINGS_HINT.test(r.txt), false, `${k} 데모에 설정 안내: ${(r.txt.match(SETTINGS_HINT) || [])[0]}`);
+    assert.equal(r.body.mappingMissing, null, k); assert.equal(r.body.demoMasked.directors, 1, k);
+  }
+  // N-1: 그룹 편집 목록 — 매핑된 vCenter(사람 Director) · 매핑 안 된 vCenter 모두 같은 403(데모 계정은 사람 Director 에 접속하지 않는다 — 접속 전)
+  assert.equal(V.options.demo.st, 403); assert.equal(V.optionsVc1.demo.st, 403, V.optionsVc1.demo.txt);
+  assert.deepEqual(V.optionsVc1.demo.body, V.options.demo.body);
+  // 대조: 관리자 판본은 그대로 — 매핑 안 된 vCenter 는 설정 안내 · 매핑된 vCenter 는 Director
+  assert.match(V.candVc1.fadm.txt, /먼저 묶으세요/); assert.equal(V.cand.fadm.body.director.name, 'bd-realq');
+  assert.match(V.drCheckVc1.fadm.txt, /매핑하세요/); assert.equal(V.drCheck.fadm.body.directorId, h.ids.dir);
+  assert.equal(V.optionsVc1.fadm.st, 409); assert.equal('demoMasked' in V.cand.fadm.body, false);
+});
+
+test('S-1 후속 — Bareos · 백업 현황 toolsPerm 화면: 포탈 계정 이름(만든 · 표시한 사람)은 관리자 판본만(v2.901 S3) — operator · 데모 계정에는 없다', () => {
+  const h = harness('human');
+  const V = h.views;
+  const ACC = ['bjbyuserq', 'bjdemouserq', 'markbyuserq', 'grpuserq', 'pendbyuserq', 'rvbyuserq', 'drbyuserq'];
+  for (const k of ['bView', 'bSum', 'bPolicy', 'bPools', 'vDetail', 'vSum', 'vErr', 'vSched']) for (const who of ['oper', 'demo']) {
+    const r = V[k][who];
+    assert.equal(r.st, 200, `${h.paths[k]} ${who} ${r.txt.slice(0, 200)}`);
+    assert.deepEqual(ACC.filter((a) => r.txt.includes(a)), [], `${h.paths[k]} ${who}`);
+  }
+  // 대조 — 관리자 판본은 그대로(응답 캐시 앞뒤 모두 — 관리자 → 데모 → operator → 관리자 순서라 캐시가 판본을 섞으면 여기서 깨진다)
+  for (const who of ['fadm', 'fadm2']) {
+    assert.ok(V.bView[who].txt.includes('bjbyuserq'), `Bareos 법인별 현황 ${who}: 잡을 만든 계정`);
+    assert.ok(V.vDetail[who].txt.includes('markbyuserq'), `백업 법인별 현황 ${who}: 표시한 계정`);
+  }
+  // 계정 칸은 지우지 않고 비운다(화면은 '—') — 등록 시각 · 표시 시각은 그대로
+  const jobOf = (b) => (b.rows || []).find((r) => r.job && r.job.name === 'bj-realq')?.job;
+  assert.equal(jobOf(V.bView.oper.body).by, ''); assert.ok(jobOf(V.bView.oper.body).at > 0);
+  const markOf = (b) => (b.vms || []).find((x) => x.m && x.m.method === 'bareos')?.m;
+  assert.equal(markOf(V.vDetail.oper.body).by, ''); assert.ok(markOf(V.vDetail.oper.body).at);
+});
+
+test('S-3 후속 — 포탈 점검 › 법인별 실환경 확인의 Bareos 칸: 데모 계정은 사전 점검 화면과 같은 합성 값(사람 Director 의 상태가 아니다) · 관리자 그대로', () => {
+  const h = harness('human');
+  const F = h.views.field;
+  const cellOf = (b) => ((b.rows || []).find((r) => r.id === h.vcs[0]) || {}).cells?.['bareos-dir'];
+  assert.equal(F.demo.st, 200, F.demo.txt.slice(0, 200));
+  const d = cellOf(F.demo.body);
+  assert.ok(d, '데모 판본에 VC0(목 vCenter) 행');
+  assert.equal(d.state, h.expectDemoDir.state); assert.equal(d.detail, h.expectDemoDir.detail);
+  assert.notEqual(d.detail, '접속 실패(connect)');
+  for (const who of ['fadm', 'fadm2']) {
+    const a = cellOf(F[who].body);
+    assert.equal(a.state, 'failed', who); assert.equal(a.detail, '접속 실패(connect)', `${who}: 관리자 판본은 사람 Director 의 사전 점검 기록 그대로`);
+  }
+  assert.equal(F.oper.st, 403, 'operator 는 adminOnly 403 그대로');
 });

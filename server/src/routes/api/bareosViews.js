@@ -15,6 +15,7 @@ import { numOrNull } from '../../util/numOrNull.js';
 import { requirePerm, toolActorOf } from '../../auth/auth.js';
 import { issueFor } from '../../auth/toolAccess.js';
 import { scopedVcenterIds } from '../../auth/scope.js';
+import { isAdminDetailUser } from '../../auth/demoGuest.js';   // G7 후속(반증 S-1): 잡을 만든 포탈 계정은 관리자 판본만
 import { store } from '../../store.js';
 import { memoJson, scopeKey } from './shared.js';
 import { logAudit } from '../../audit.js';
@@ -59,7 +60,7 @@ export function directorInfo(vcenterId, settings, poller, demo) {
  * 법인 하나의 Bareos 관련 VM 행 — 방식 bareos ∪ 잡 있음. 잡은 있는데 인벤토리에 VM 이 없으면 gone 행(원장의 이름·위치).
  * @returns {{ rows:Array, vmTotal:number }}
  */
-function corpRows(vcenterId, vms, byVm, marks, { marksKnown, registryKnown }, { withJob = false } = {}) {
+function corpRows(vcenterId, vms, byVm, marks, { marksKnown, registryKnown }, { withJob = false, admin = false } = {}) {
   const rows = [];
   const seen = new Set();
   let vmTotal = 0;
@@ -75,7 +76,7 @@ function corpRows(vcenterId, vms, byVm, marks, { marksKnown, registryKnown }, { 
       method: marksKnown ? method : null, crit: m?.crit || '', need: m?.need === true,
       snaps: numOrNull(vm.snapshotCount),   // v2.861 남은 스냅샷(못 읽으면 null — 0 이 아니다)
       b: registryKnown ? bareosVmView(j, method) : null,
-      ...(withJob && j ? jobExtra(j) : {}),
+      ...(withJob && j ? jobExtra(j, admin) : {}),
     });
   }
   if (registryKnown) {
@@ -83,7 +84,7 @@ function corpRows(vcenterId, vms, byVm, marks, { marksKnown, registryKnown }, { 
       if (j.vcenterId !== vcenterId || seen.has(j.vmId)) continue;
       const method = marksKnown ? String(marks[j.vmId]?.method || '') : '';
       rows.push({ id: j.vmId, name: String(j.vmName || ''), folder: String(j.folder || ''), power: '', gb: null, method: marksKnown ? method : null, crit: '', need: false,
-        gone: true, b: { ...bareosVmView(j, method), gone: true }, ...(withJob ? jobExtra(j) : {}) });
+        gone: true, b: { ...bareosVmView(j, method), gone: true }, ...(withJob ? jobExtra(j, admin) : {}) });
     }
   }
   return { rows, vmTotal };
@@ -92,10 +93,12 @@ function corpRows(vcenterId, vms, byVm, marks, { marksKnown, registryKnown }, { 
 /**
  * 법인별 현황의 상세 패널용(그 법인 행에만) — 잡 이름·스케줄·기본 레벨·등록자와 최근 끝난 실행 5건. 비밀 없음(콘솔·주소는 원장에 없다).
  *   finishedRuns 에는 바이트가 없다(registry.applyRunRow) — 화면은 결과·레벨·끝난 시각만 그린다.
+ *   보안 잔여 11-27 G7 후속(반증 S-1 · 재현): 등록자(job.by — 포탈 계정)는 관리자 판본(isAdminDetailUser)만 — operator · 데모 계정 · 범위 계정은 빈 칸(화면은 '—').
+ *   v2.901 S3 '계정 이름은 관리자 판본만' 과 같은 규칙. Director · 잡 · 그룹 이름은 그대로(v2.743 — 이 화면의 목적). 응답 캐시 열쇠에 판본(a)을 넣는다.
  */
-function jobExtra(j) {
+function jobExtra(j, admin = false) {
   return {
-    job: { name: String(j.bareosJob || ''), schedule: String(j.schedule || ''), level: String(j.level || ''), by: String(j.createdBy || ''), at: Number.isFinite(j.createdAt) ? j.createdAt : null },
+    job: { name: String(j.bareosJob || ''), schedule: String(j.schedule || ''), level: String(j.level || ''), by: admin ? String(j.createdBy || '') : '', at: Number.isFinite(j.createdAt) ? j.createdAt : null },
     runs: (Array.isArray(j.recentRuns) ? j.recentRuns : []).slice().reverse().map((r) => ({ jobid: r.jobid, st: r.state || statusOf(r.status), lv: r.level || '', at: Number.isFinite(r.endedAt) ? r.endedAt : null })),
   };
 }
@@ -166,7 +169,7 @@ export function detailData(req, snap, vcenterId, { rpoDays = 1, now = Date.now()
   if (!vc) return null;
   const dir = directorInfo(vc.id, p.settings, p.poller, p.demo);
   const vms = (snap?.vms || []).filter((v) => v.vcenterId === vc.id);
-  const { rows, vmTotal } = corpRows(vc.id, vms, p.byVcVm.get(vc.id) || new Map(), p.marks, p, { withJob: true });
+  const { rows, vmTotal } = corpRows(vc.id, vms, p.byVcVm.get(vc.id) || new Map(), p.marks, p, { withJob: true, admin: isAdminDetailUser(req.user) });
   const counts = corpCounts(rows, { marksKnown: p.marksKnown, resultsKnown: dir.resultsKnown, registryKnown: p.registryKnown, rpoDays, now, partial: !!dir.partial });
   return {
     ok: true, at: now, rpoDays, vcenter: { id: vc.id, name: vc.name || vc.id }, vm: vmTotal, director: dir, counts, rows,
@@ -200,7 +203,8 @@ export function registerBareosViews(api) {
       return res.status(404).json({ ok: false, reason: 'vCenter 를 찾을 수 없습니다.' });
     }
     const rpoDays = rpoOf(req);
-    return memoJson(req, res, `bareos-detail:${vcenterId}`, async () => detailData(req, snap, vcenterId, { rpoDays }), { ttlMs: 30_000, extraKey: cacheKey(req, snap) });
+    // G7 후속(반증 S-1): a = 관리자 판본 여부(등록자 칸) — scopeKey 는 역할을 보지 않아 전체 범위 관리자 · operator 가 같은 열쇠였다(키에 없으면 캐시로 샌다)
+    return memoJson(req, res, `bareos-detail:${vcenterId}`, async () => detailData(req, snap, vcenterId, { rpoDays }), { ttlMs: 30_000, extraKey: `${cacheKey(req, snap)}|a${isAdminDetailUser(req.user) ? 1 : 0}` });
   });
 
   api.get('/tools/bareos-summary.csv', csvPerm, toolsPerm, (req, res) => {

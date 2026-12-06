@@ -833,7 +833,9 @@ async function detailData(req, snap, t, scope) {
   const now = Date.now();
   const unreadable = marksUnreadable();   // v2.785(GR R-B2)
   const vr = backupVmRows(vc, b, { now, marks: getMarks(), unreadable });
-  const vms = vr.vms;
+  // 보안 잔여 11-27 G7 후속(반증 S-1 — 재현): 표시를 마지막으로 고친 포탈 계정(m.by)은 관리자 판본만(v2.901 S3 '계정 이름은 관리자 판본만' — operator · 데모 계정은 빈 칸,
+  //   화면은 '—'). 표시 값 · 시각은 그대로. 응답 캐시 열쇠에 admin 이 이미 있다(라우트 extraKey).
+  const vms = admin ? vr.vms : vr.vms.map((r) => (r.m && r.m.by ? { ...r, m: { ...r.m, by: '' } } : r));
   const views = b.views.map((v) => ({ name: v.name, ok: v.ok, lastOkTs: v.lastOkTs, stale: v.stale, error: v.error, authStopped: v.authStopped, via: v.via, ...(admin && v.runningJobs ? { runningJobs: v.runningJobs } : {}) }));
   return { ok: true, at: now, scope, vcenter: { id: vc.id, name: vc.name || vc.id }, row: { ...b.row, veeamReason: b.vcnt?.reason || '', snapReason: b.sc?.reason || '', ...(b.vcnt?.hostMismatch ? { hostMismatch: true } : {}) },
     linked: b.linked, servers: views, snapDays: b.ev?.days ?? null, snapSource: b.ev?.source || '', vms, ...(b.match?.aliasHosts && admin ? { aliasHosts: b.match.aliasHosts } : {}),
