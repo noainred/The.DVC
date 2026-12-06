@@ -16,9 +16,9 @@ import { chunkedDelete } from '../util/chunkedPrune.js';
 import path from 'node:path';
 import { config } from '../config.js';
 import { openSqlite, retryOnLock } from '../util/sqliteOpen.js'; // v2.613 PERSIST2613-03: open 코어는 하나
+import { walWriteTurn } from '../util/walCheckpointer.js';        // v3.80 2차: 쓰기 차례(워커가 WAL 을 다시 시작하는 동안 비동기로 기다린다)
 import { pushAll } from '../util/pushAll.js';
-import { createYielder } from '../util/timeSlice.js';
-
+import { createYielder, runSlicedTxn, yieldTurn } from '../util/timeSlice.js';
 const DB_PATH = config.temp.dbPath; // reuse the temp/metrics DB path
 
 let impl = null;
@@ -32,7 +32,7 @@ function initSqlite() {
     // busy_timeout: 동시 접근 시 즉시 SQLITE_BUSY 실패 대신 대기 — journal_mode 보다 **먼저**(v2.597 L2597-02).
     // v2.613 PERSIST2613-03: chmod(DB2611-01) → busy_timeout → WAL/NORMAL 을 openSqlite 가 한다. 예전 손 사본은 busy_timeout 을
     //   두 번 걸고 journal_mode 의 잠금 오류를 삼켰다(규칙 2 위반 — 바로 뒤 CREATE 가 같은 잠금으로 던져 실효는 없었다).
-    const db = openSqlite(new DatabaseSync(DB_PATH));
+    const db = openSqlite(new DatabaseSync(DB_PATH), { walWorker: true });   // v3.80: 체크포인트 fsync 는 워커 스레드에서(util/walCheckpointer.js — 기동 15.6초 fsync 1.13초 실측)
     try { fs.chmodSync(DB_PATH, 0o600); } catch { /* best effort — openSqlite 가 이미 했다(secAudit2535 스윕 규약 유지) */ }
     try {
       db.exec(`
@@ -199,6 +199,15 @@ function initSqlite() {
       return bucket.all(bucketMs, bucketMs, metric, k, sinceTs, limit).reverse().map((r) => ({ ts: r.b, avg: round1(r.avg), min: round1(r.min), max: round1(r.max) }));
     };
     const implRecentAvg = (metric, sinceTs) => { const map = new Map(); for (const r of recentAvgAll.all(metric, sinceTs)) map.set(r.k, { avg: round1(r.avg), max: round1(r.max) }); return map; };
+    // 적재한 행 [a, b) 의 최신값(생략분 포함 — 위 insertMany 머리말) — 동기 · 조각 판이 같은 본문을 쓴다.
+    const noteLatest = (rows, a, b, ts) => {
+      for (let i = a; i < b; i++) {
+        const r = rows[i];
+        if (policyKeyFor(r.metric)) { const sk = `${r.metric} ${r.k}`; const cur = lastSeen.get(sk); if (!cur || ts >= cur.ts) lastSeen.set(sk, { v: r.v, ts }); }
+        const c = latestCache.get(r.metric);
+        if (c) { const cur = c.get(r.k); if (!cur || ts >= cur.ts) c.set(r.k, { v: r.v, ts }); }
+      }
+    };
     const deadbandPolicyOf = (metric) => { const pk = policyKeyFor(metric); const p = pk ? deadbandPolicy[pk] : null; return p && p.eps > 0 ? p : null; };
     return {
       kind: 'sqlite',
@@ -216,12 +225,30 @@ function initSqlite() {
           for (const r of rows) insHour.run(r.metric, r.k, h, r.v, r.v, r.v);  // 롤업은 전량
           db.exec('COMMIT');
         } catch (e) { try { db.exec('ROLLBACK'); } catch { /* */ } throw e; }
-        for (const r of rows) {
-          if (policyKeyFor(r.metric)) { const sk = `${r.metric} ${r.k}`; const cur = lastSeen.get(sk); if (!cur || ts >= cur.ts) lastSeen.set(sk, { v: r.v, ts }); }
-          const c = latestCache.get(r.metric);
-          if (c) { const cur = c.get(r.k); if (!cur || ts >= cur.ts) c.set(r.k, { v: r.v, ts }); }
-        }
+        noteLatest(rows, 0, rows.length, ts);
       },
+      /**
+       * v3.80(2026-12-04 프로파일 확정 — 데모 1분 샘플 한 번이 insertMany 한 트랜잭션으로 200~364ms 멈췄다): insertMany 와 같은 결과를
+       * **조각 트랜잭션**(util/timeSlice.js runSlicedTxn — 행 사이에서만 자르고 COMMIT 뒤 양보)으로. 한 행의 원본 · 시간 롤업은 같은 조각에 든다
+       * (원본에만 있고 롤업에 없는 표본이 생기지 않게). 최신값 캐시는 COMMIT 된 조각의 행만. 조각이 실패하면 그 조각만 되돌리고 던진다
+       * (앞 조각은 이미 들어갔다 — 다음 샘플이 이어 적는다). 폴러(샘플러)는 이것을 쓴다 · 동기 insertMany 는 기동 시드 · 시험용으로 남긴다.
+       * @returns {Promise<{chunks:number}>}
+       */
+      insertManyAsync: async (rows, ts, { sliceMs = 15 } = {}) => {
+        const list = Array.isArray(rows) ? rows : [];
+        const { store, skipped } = splitByDeadband(list, ts, lastKept, deadbandPolicy);
+        _skippedTotal += skipped;
+        const keep = new Set(store);
+        const h = Math.floor(ts / HOUR) * HOUR;
+        const r = await runSlicedTxn(db, list, (x) => {
+          if (keep.has(x)) ins.run(x.metric, x.k, x.v, ts);
+          insHour.run(x.metric, x.k, h, x.v, x.v, x.v);  // 롤업은 전량
+        }, { sliceMs, onCommit: (a, b) => noteLatest(list, a, b, ts), turn: () => walWriteTurn(db) });
+        if (!r.ok) throw r.error;
+        return { chunks: r.chunks };
+      },
+      /** v3.80 2차: 쓰기 차례 — 동기 쓰기(rollupBackfillStep · setMetaValue)를 부르기 전에 기다리고 끝나면 해제를 부른다(util/walCheckpointer.js). */
+      writeTurn: () => walWriteTurn(db),
       /** 진단용 — dead-band 로 생략한 누적 행 수(설정 화면·로그에서 효과 확인). */
       deadbandSkipped: () => _skippedTotal,
       latestAll: (metric) => new Map(latestAllCached(metric)), // 기존 계약(매 호출 새 Map) 유지 — 호출부 변형이 캐시를 오염시키지 않게
@@ -276,7 +303,7 @@ function initSqlite() {
        */
       historyRangeAsync: async (metric, k, startTs, endTs, bucketMs, offsetMs = 0, opts = {}) => {
         const off = Number.isFinite(offsetMs) && offsetMs % HOUR === 0 ? offsetMs : 0;
-        const turn = typeof opts.yieldFn === 'function' ? opts.yieldFn : () => new Promise((r) => { setImmediate(r); });
+        const turn = typeof opts.yieldFn === 'function' ? opts.yieldFn : () => yieldTurn();
         const mapRow = (r) => ({ ts: r.b, avg: round1(r.avg), min: round1(r.min), max: round1(r.max) });
         if (bucketMs >= HOUR && bucketMs % HOUR === 0) {
           const mn = hourlyMin.get(metric, k)?.mn;
@@ -539,12 +566,12 @@ function initSqlite() {
       prune: async (beforeTs, rollupBeforeTs = null) => {
         // v2.453: 청크 + 이벤트 루프 양보. 상한에 걸리면 남은 것을 다음 주기가 이어서 지운다 —
         // 한 주기에 다 지우려다 포탈을 멈추지 않는다.
-        const r = await chunkedDelete(prune, [beforeTs], { label: 'metrics.samples' });
+        const r = await chunkedDelete(prune, [beforeTs], { label: 'metrics.samples', turn: () => walWriteTurn(db) });
         if (r.deleted > 0) console.log(`[metrics] 원본 prune ${r.deleted.toLocaleString()}행 삭제(${r.chunks}청크)${r.done ? '' : ' — 상한 도달, 다음 주기에 계속'}`);
         // 롤업도 정리한다(원본만 지우면 집계가 영원히 남는다). 경계의 부분 시간대(1시간 미만)는
         // 남겨 롤업이 원본보다 먼저 비는 일이 없게 한다. 실패해도 원본 prune 결과는 유지.
         const rb = (rollupBeforeTs == null ? beforeTs : rollupBeforeTs) - HOUR;
-        try { await chunkedDelete(pruneHourly, [rb], { label: 'metrics.hourly' }); }
+        try { await chunkedDelete(pruneHourly, [rb], { label: 'metrics.hourly', turn: () => walWriteTurn(db) }); }
         catch (e) { console.warn(`[metrics] 롤업 prune 실패: ${e.message}`); }
         for (const c of latestCache.values()) {
           for (const [k, e] of c) if (e.ts < beforeTs) c.delete(k);

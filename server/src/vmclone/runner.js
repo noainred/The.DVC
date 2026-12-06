@@ -35,7 +35,7 @@ import { store } from '../store.js';
 import { getDataSource } from '../runtime-settings.js';
 import { logAudit } from '../audit.js';
 import {
-  getJob, recordRun, pruneList, setRunning, patchRunning, clearRunning, interruptedRunOf,
+  getJob, recordRun, pruneList, setRunning, patchRunning, clearRunning, interruptedRunOf, jobsDurable,
   RECOVER_RETRY_MS, RECOVER_GIVE_UP_MS, RESUME_LIMIT, RESUME_EXPIRE_MS, patchClone, recordJobEvent, appendBackupPhases, clampKeepDays,
   setJobVmUuid, lastVerifiedRef,
 } from './store.js';
@@ -175,6 +175,9 @@ async function runJob(jobId, trigger) {
     if (_running.jobId === jobId) { _running.jobId = null; _running.kind = ''; _running.phase = ''; }
     // v2.741(감사 TIMING-01): 이 프로세스가 남긴 '실행 중' 기록은 스냅샷 삭제·로그아웃까지 끝난 뒤 내린다(이전 프로세스의 기록은 정리가 끝났을 때만).
     try { clearRunning(jobId); } catch (e) { console.warn(`[vmclone] 실행 기록을 지우지 못했습니다(${e?.message || e})`); }
+    // v3.80 반증 F7(수용 — 정직 기록): 결과 기록 · 실행 기록 지우기는 대기열 원자 쓰기라 디스크에 닿기까지 fsync 시간(+ 대기열 차례)이 걸린다. 그 사이 강제 종료
+    //   (SIGKILL · 정전)면 다음 기동이 끝난 실행을 '재시작으로 중단' 으로 적고 정리(지울 스냅샷이 없으면 정리만)와 재실행을 한다. 동기 쓰기도 fsync 도중 종료면 같았다 —
+    //   여기서 기다려도 그 창은 줄지 않는다(다음 잡은 첫 외부 작업 전에 파일 전체를 내구 대기하므로 앞 잡의 끝도 함께 실린다 — queuedWriteUsers3800 ③b).
   }
 }
 
@@ -472,9 +475,11 @@ async function runJobBody(jobId, trigger) {
       }
 
       setPhase(`스냅샷 생성${job.quiesce ? '(정지점)' : ''}`);
-      // v2.741(TIMING-01): 스냅샷을 요청하기 **전에** 실행 중 기록을 동기로 남긴다 — 곧바로 재시작이 와도 다음 기동이 이 스냅샷을 찾아 지운다.
+      // v2.741(TIMING-01): 스냅샷을 요청하기 **전에** 실행 중 기록을 디스크에 남긴다 — 곧바로 재시작이 와도 다음 기동이 이 스냅샷을 찾아 지운다.
+      //   v3.80 3차: 기록은 대기열 원자 쓰기(스레드 풀) — 디스크에 닿을 때까지 이 실행만 기다린다(jobsDurable — 주 스레드는 fsync 를 기다리지 않는다).
       const snapName = `portal-clone-${stamp()}`;
       setRunning(jobId, { trigger, vmRef, snapName, phase: 'snapshot', resumes: trigger === 'resume' && stale ? (Number(stale.resumes) || 0) + 1 : 0 });
+      await jobsDurable();
       try { snapRef = await createSnapshot(c, vmRef, { name: snapName, quiesce: job.quiesce }); }
       catch (e) {
         // v2.795: 정지점(VSS/freeze)이 **태스크 오류**로 끝났으면 일반 스냅샷으로 한 번 다시 시도한다(잡 옵션 quiesceFallback — 기본 켬, Veeam 기본과 같다).
@@ -485,9 +490,11 @@ async function runJobBody(jobId, trigger) {
         setPhase('스냅샷 재시도(일반)');
         const snapName2 = `portal-clone-${stamp()}`;
         patchRunning(jobId, { snapName: snapName2 });
+        await jobsDurable();
         snapRef = await createSnapshot(c, vmRef, { name: snapName2, quiesce: false });
       }
       patchRunning(jobId, { snapRef });
+      await jobsDurable();
 
       if (job.dest.type === 'datastore') {
         // 대상 데이터스토어 MoRef — 수집 스냅샷에서 이름으로 해석(provision 과 동일 방식). v2.795: 사전 확인에서 이미 찾았다.
@@ -498,6 +505,7 @@ async function runJobBody(jobId, trigger) {
         const clonePhase = `클론 → ${job.dest.datastoreName}`;
         setPhase(clonePhase);
         patchRunning(jobId, { phase: 'clone', cloneName });
+        await jobsDurable();
         // v2.795: 진행률은 실행 상태 문구에만 싣는다(단계 기록은 '클론 → …' 한 줄로 합쳐진다 — setPhase 를 부르지 않는다).
         const onProgress = (pct) => { if (_running.jobId === jobId) _running.phase = `${clonePhase} · ${pct}%`; };
         const newRef = await cloneFromSnapshot(c, { vmRef, folderRef: folder, name: cloneName, dsRef: morefOf(ds.id, job.vcenterId), snapshotRef: snapRef, onProgress });
@@ -538,6 +546,7 @@ async function runJobBody(jobId, trigger) {
         nfsDestDir = destDir;
 
         patchRunning(jobId, { phase: 'download', destDir });
+        await jobsDurable();
         setPhase('파일 목록 조회');
         const { vmx, files } = await vmFilePaths(c, vmRef);
         const wanted = [...new Set([vmx, ...files])].filter(Boolean).filter(backupFileFilter);
@@ -572,6 +581,7 @@ async function runJobBody(jobId, trigger) {
       if (snapRef) {
         setPhase('스냅샷 삭제(병합)');
         patchRunning(jobId, { phase: 'remove-snapshot' });
+        await jobsDurable();
         try { await removeSnapshot(c, snapRef); }
         catch (e) { snapCleanupErr = ` ⚠ 스냅샷 삭제 실패(${e.message}) — vCenter 에서 수동 삭제 필요('스냅샷 나이 감시' 도구에도 표시됨)`; }
       }

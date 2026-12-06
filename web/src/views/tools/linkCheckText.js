@@ -12,6 +12,7 @@
 
 import { agoText as _ago, elapsedText as _elapsed } from './relTime.js';
 import { cmpVersion } from '../../cmpVersion.js';   // v3.10.7: 공용 버전 비교(사본 제거)
+import { numOrNull } from '../../numOrNull.js';   // v3.80: '못 읽은 값' 은 0 이 아니다(부분 기록 수)
 const t = (v) => String(v ?? '').trim();
 
 export const STATE_LABEL = Object.freeze({
@@ -240,7 +241,14 @@ export function headerNote(data = {}) {
   const p = data.poller || null;
   if (data.enabled && p && !p.last) out.push('아직 첫 주기가 돌지 않았습니다 — 기다리면 채워집니다.');
   if (p?.last?.error) out.push(`마지막 주기가 오류로 끝났습니다: ${p.last.error}`);
-  if (p?.last?.dbOk === false) out.push(`점검은 했지만 **기록에 실패**했습니다(${p.last.dbError || '사유 미상'}) — 이력이 남지 않습니다.`);
+  if (p?.last?.dbOk === false) {
+    // v3.80(반증 3차 확정 1): 적재가 조각 단위라 중간에 실패하면 앞 조각은 남는다 — 그때 '이력이 남지 않습니다' 는 거짓이다.
+    const saved = numOrNull(p.last.dbSaved);
+    const total = numOrNull(p.last.dbTotal);
+    out.push(saved != null && saved > 0
+      ? `점검은 했지만 **기록이 일부만** 남았습니다(${total != null && total >= saved ? `${saved}/${total}건` : `${saved}건`} · ${p.last.dbError || '사유 미상'}) — 나머지 결과는 이력에 없습니다.`
+      : `점검은 했지만 **기록에 실패**했습니다(${p.last.dbError || '사유 미상'}) — 이력이 남지 않습니다.`);
+  }
   return out;
 }
 

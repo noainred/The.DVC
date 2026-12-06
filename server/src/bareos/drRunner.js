@@ -37,6 +37,7 @@ import { RESTORES_DEADLINE_MS } from './edgeOps.js';
 import { tryLockJob, unlockJob, tryHoldNames, releaseNames, restoreNameKey } from './jobLocks.js';
 import { registryHosts } from './vcHost.js';
 import { logAudit } from '../audit.js';
+import { yieldTurn } from '../util/timeSlice.js';
 
 export const DR_TICK_MS = 30_000;
 export const DR_WAVES_MAX = 10;
@@ -273,7 +274,7 @@ function recoverSending(run, now) {
 async function step(run, now) {
   if (run.state !== 'running') return;   // 반증 F2: 틱이 다른 회차를 기다리는 동안 멈춘 회차는 걷지 않는다
   // 회차마다 동기 구간을 따로 — 여러 법인이 함께 돌 때 한 덩어리로 이어 붙지 않게(버그 점검 B3-01)
-  await new Promise((r) => setImmediate(r));
+  await yieldTurn();
   if (run.state !== 'running') return;
   const wave = run.waves[run.cur];
   if (!wave) { Object.assign(run, { state: 'done', updatedAt: now }); save(); return; }

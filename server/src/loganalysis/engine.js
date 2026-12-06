@@ -17,6 +17,7 @@ import { tagOf, templateOf, parseHttp } from './template.js';
 import { looksProblem } from './parse.js';
 import { SEVERITY_RANK, normalizeRules } from './rules.js';
 import { redactLogLine } from '../edgelog/redact.js';
+import { yieldTurn } from '../util/timeSlice.js';
 
 export const CAPS = { tmpl: 3000, prob: 500, ent: 200, http: 600, samples: 3, sampleLen: 300 };
 
@@ -244,7 +245,7 @@ export async function analyzeItems(items, rules, { chunk = 2000, sliceMs = 25, s
   for (let i = 0; i < items.length; i += 1) {
     addItem(state, items[i], idx);
     if ((i && i % chunk === 0) || Date.now() - t >= sliceMs) {
-      await new Promise((r) => setImmediate(r));
+      await yieldTurn();
       t = Date.now();
     }
   }

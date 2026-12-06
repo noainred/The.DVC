@@ -41,6 +41,7 @@ import { demoVmSeriesRows } from '../mock/demo/users.js'; // v2.708 데모(mock 
 import { VM_COUNTERS, HOST_COUNTERS } from './counters.js';
 import { packMoments } from './spikes.js';
 import { envPositive } from '../util/envNumber.js'; // v3.17.6: 양수 env 는 하나로(음수 · Infinity 를 통과시키지 않는다)
+import { yieldTurn } from '../util/timeSlice.js';
 
 const CONCURRENCY = Math.max(1, Math.min(8, Number(process.env.VMSERIES_CONCURRENCY) || 4));
 // v2.589: 빈 값·'abc' 가 Number() 로 0·NaN 이 되어 디스크 가드가 꺼졌다 — 못 읽으면 기본 5GB(명시적 0 만 '끔').
@@ -173,7 +174,7 @@ async function runDemoVmSeries(snap, settings, trigger, started) {
   const vcIds = (snap.vcenters || []).map((v) => v.id).sort();
   let spikeRows = 0; let moments = 0; let vms = 0; const errors = [];
   for (const vcId of vcIds) {
-    await new Promise((res) => setImmediate(res));   // vCenter 마다 양보(첫 실행은 7일 백필)
+    await yieldTurn();   // vCenter 마다 양보(첫 실행은 7일 백필)
     try {
       const cursors = await loadCursors(vcId);
       const last = cursors.size ? Math.max(...cursors.values()) : 0;

@@ -131,15 +131,19 @@ function moduleSummary(text) {
 }
 
 const files = new Map(); // fileName -> { modules:Set, atomic:bool, preserve:bool, mode600:bool, summary }
+// v3.80: 주기 상태 파일은 대기열 원자 쓰기(util/queuedWrite.js — 같은 tmp → fsync → rename · 기본 mode 0o600)로 옮겼다. 그 호출 꼴도 '원자적' · '0600' 으로 센다 —
+//   예전 판정(atomicWriteFileSync 낱말만)은 옮긴 파일 20여 종을 '원자적 아님 · 0600 아님' 으로 거짓 표시했다.
+const ATOMIC_RE = /atomicWriteFileSync|atomicWriteFileAsync\(|writeFileQueued\(|writeFileNowSync\(|writeFileDurable\(/;
+const MODE600_RE = /0o600|writeFileQueued\(|writeFileNowSync\(|writeFileDurable\(/;
 // v2.591: 인증 실패 정지 파일은 `createAuthGuard({ file: '<name>' })` 로 만든다 — 위 두 패턴이 못 읽어 v2.590 의 7종과
 // v2.591 의 4종이 이 문서에 **하나도 없었다**(그런데 --check 는 통과했다). 쓰기 속성은 호출 모듈이 아니라 공용 코어
 // (util/authGuard.js)의 것이므로 거기서 읽는다(주석 속 낱말이 아니라 **호출 꼴**로 — 그 머리말이 preserveCorrupt 를
 // '하지 않는다' 고 적고 있다).
 const GUARD_TEXT = fs.readFileSync(path.join(SRC, 'util/authGuard.js'), 'utf8');
-const GUARD_FLAGS = { atomic: /atomicWriteFileSync\(/.test(GUARD_TEXT), preserve: /preserveCorrupt\(/.test(GUARD_TEXT), mode600: /0o600/.test(GUARD_TEXT) };
+const GUARD_FLAGS = { atomic: ATOMIC_RE.test(GUARD_TEXT), preserve: /preserveCorrupt\(/.test(GUARD_TEXT), mode600: MODE600_RE.test(GUARD_TEXT) };
 // v2.595(감사 FS-6): 작업 로그 링버퍼는 `createActivityLog({ fileName: '<name>' })` 로 만든다 — 같은 이유로 6종이 빠져 있었다.
 const ACT_TEXT = fs.readFileSync(path.join(SRC, 'util/activityLog.js'), 'utf8');
-const ACT_FLAGS = { atomic: /atomicWriteFileSync\(/.test(ACT_TEXT), preserve: /preserveCorrupt\(/.test(ACT_TEXT), mode600: /0o600/.test(ACT_TEXT) };
+const ACT_FLAGS = { atomic: ATOMIC_RE.test(ACT_TEXT), preserve: /preserveCorrupt\(/.test(ACT_TEXT), mode600: MODE600_RE.test(ACT_TEXT) };
 for (const f of walk(SRC)) {
   const text = fs.readFileSync(f, 'utf8');
   for (const m of text.matchAll(/createActivityLog\(\s*\{\s*fileName:\s*'([^']+)'/g)) {
@@ -172,9 +176,9 @@ for (const f of walk(SRC)) {
     if (!name || name.includes('/') || name.startsWith('.')) continue;
     const cur = files.get(name) || { modules: new Set(), atomic: false, preserve: false, mode600: false, summary: '' };
     cur.modules.add(rel);
-    if (/atomicWriteFileSync/.test(text)) cur.atomic = true;
+    if (ATOMIC_RE.test(text)) cur.atomic = true;
     if (/preserveCorrupt/.test(text)) cur.preserve = true;
-    if (/0o600/.test(text)) cur.mode600 = true;
+    if (MODE600_RE.test(text)) cur.mode600 = true;
     if (!cur.summary && summary) cur.summary = summary;
     files.set(name, cur);
   }

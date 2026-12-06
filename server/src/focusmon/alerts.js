@@ -15,6 +15,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { config } from '../config.js';
 import { atomicWriteFileSync, preserveCorrupt } from '../util/atomicWrite.js';
+import { writeFileQueued, flushQueuedSync } from '../util/queuedWrite.js';   // v3.80 3차: 판정 상태(주기마다)는 대기열 원자 쓰기(스레드 풀) — 규칙 파일은 동기 그대로
 import { makeLoadError, unreadableNote } from '../util/registryCore.js';
 import { READ_RETRY_MS } from '../util/jsonFileRead.js';
 import { registerStateFile } from '../util/stateFiles.js';
@@ -229,8 +230,8 @@ export function loadState() {
   return stateCache;
 }
 export function saveState(next) {
-  stateCache = next;
-  try { atomicWriteFileSync(statePath(), `${JSON.stringify({ s: next, at: Date.now() })}\n`); fs.chmodSync(statePath(), 0o600); } catch { /* best effort */ }
+  stateCache = next;   // 읽기는 이 캐시가 진실(loadState) — 디스크는 재시작용
+  try { writeFileQueued(statePath(), `${JSON.stringify({ s: next, at: Date.now() })}\n`, { mode: 0o600, tag: 'focusmon-alert-state' }); } catch { /* best effort(본문 형식 오류만 던진다) */ }
 }
 function forgetRuleState(ruleId) {
   const s = loadState(); let changed = false;
@@ -247,7 +248,7 @@ export function forgetTargetAlerts(targetId) {
   if (changed) saveState(s);
   return changed;
 }
-export function _resetForTest() { rulesCache = null; stateCache = null; rulesRetryAt = 0; loadErr.clear(); }
+export function _resetForTest() { flushQueuedSync(statePath()); rulesCache = null; stateCache = null; rulesRetryAt = 0; loadErr.clear(); }   // 재시작 흉내 — 대기열 본문은 종료 flush 가 쓴다
 
 /* ── 판정 주기(중앙만 — 서비스 1분 틱) ─────────────────────────────────── */
 export const MAX_SEND = 20; // 주기당 보내는 상한(넘친 것은 상태를 앞 상태로 두어 다음 주기에 — 반증 M1)

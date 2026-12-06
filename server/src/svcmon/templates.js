@@ -54,6 +54,7 @@ import { DEFAULT_PORTS } from './checker.js';
 import {
   LIMITS, listTargets, totalTests, addTest, updateTest, flushStore, validateEndpoint,
 } from './store.js';
+import { yieldTurn } from '../util/timeSlice.js';
 
 const FILE = () => path.join(config.configDir, 'svcmon-templates.json');
 
@@ -814,7 +815,7 @@ const joinKey = (a, b) => `${a}\u0000${b}`;
  * (poller.js 의 결과 반영 청크 500 + setImmediate, routes/api.js 의 대량 export 청크).
  */
 const YIELD_ROWS = 2000;
-const yieldNow = () => new Promise((r) => setImmediate(r));
+const yieldNow = () => yieldTurn();
 
 export async function applyTemplate(id, opts = {}) {
   const scope = opts.scope === undefined ? {} : opts.scope;

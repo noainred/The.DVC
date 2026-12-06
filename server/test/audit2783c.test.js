@@ -29,6 +29,8 @@ const DAY = 24 * H;
 const CURSOR = path.join(TMP, 'vcenter-logs-cursor.json');
 const SRC = new URL('../src/', import.meta.url).pathname;
 const P = await import('../src/logs/poller.js');
+// v3.80 3차: 커서 파일은 대기열 원자 쓰기(스레드 풀) — 파일을 읽거나 손대기 전에 줄이 빌 때까지 기다린다(디스크에 실제로 닿은 본문을 본다).
+const { queuedIdle } = await import('../src/util/queuedWrite.js');
 const D = await import('../src/logs/db.js');
 const COV = await import('../src/logs/coverage.js');
 const AV = await import('../src/routes/api/vmAvailability.js');
@@ -77,6 +79,7 @@ const freshDb = async (name, minSeverity = 'info') => {
   const dir = path.join(TMP, name); fs.mkdirSync(dir, { recursive: true });
   saveLogSettings({ enabled: true, minSeverity, pollIntervalMin: 10, storagePath: dir });
   D.resetLogsDb();
+  await queuedIdle();   // 앞 시험의 대기 본문이 지운 파일을 되살리지 않게
   try { fs.rmSync(CURSOR, { force: true }); } catch { /* */ }
   P._resetCursorsForTest();
   P._setProcessStartForTest?.(Date.now());   // ?. — 변이 검증(기준판 폴러)에서도 실제 단언까지 가게
@@ -103,7 +106,7 @@ async function ntpRun({ name, Pms, aMin, corrAt, mode, cycles = 6, restart = nul
     try {
       for (let i = 0; i < cycles; i++) {
         mock.timers.setTime(t0 + i * Pms);
-        if (typeof restart === 'function') await restart(i, db);
+        if (typeof restart === 'function') { await queuedIdle(); await restart(i, db); }   // 재시작 = 종료 flush 뒤 — 대기 본문이 디스크에 닿은 상태
         const before = state.reads;
         await P.pollLogsOnce({ manual: true });
         perCycle.push({ at: t0 + i * Pms, read: state.reads - before, begin: state.begins.at(-1)?.begin ?? null });

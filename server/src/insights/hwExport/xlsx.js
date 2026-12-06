@@ -11,6 +11,7 @@ import ExcelJS from 'exceljs';
 import '../../util/xlsxSheetPrOrder.js';
 import { sheetLink } from '../../util/xlsxInternalLink.js';
 import { PAL, BORDER, fill, styleHeadRow } from '../../vcenter/vmXlsxStyle.js';
+import { yieldTurn } from '../../util/timeSlice.js';
 
 export const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 export const SUMMARY_SHEET = '서버 요약';
@@ -21,7 +22,7 @@ const PRINT_PORTRAIT = Object.freeze({ ...PRINT, orientation: 'portrait' });
 const BAND = 'FFD6E2F0';
 const BAND_LINE = 'FFB9C9DC';
 const MONO = 'Consolas';
-const yieldLoop = () => new Promise((r) => { setImmediate(r); });
+const yieldLoop = () => yieldTurn();
 
 /**
  * 시트 이름(엑셀 규칙): `: \ / ? * [ ]` → `_` · 앞뒤 작은따옴표 제거 · 31자 · 대소문자 무시 겹침은 `~2`·`~3`(31자 안에서).

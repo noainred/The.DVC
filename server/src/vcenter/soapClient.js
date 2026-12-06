@@ -46,6 +46,7 @@ import { NO_REDIRECT, refuseRedirect } from '../util/noRedirect.js';
 /** v3.54: 호출별 SOAP API 판의 형식(예 '8.0.2.0') — 이 꼴이 아니면 기본 판으로 보낸다(헤더에 아무 글자나 싣지 않는다). */
 const SOAP_VERSION_RE = /^\d{1,2}\.\d{1,2}\.\d{1,2}\.\d{1,2}$/;
 import { vmPlacement } from './vmPlacement.js';   // v2.820: Bareos 연동 — VM 의 정확한 데이터센터·폴더 경로
+import { yieldTurn } from '../util/timeSlice.js';
 
 // 호스트 GPU 사용률 캐시(주기 throttle용). vcId → Map<hostRef, { pct, memPct, memUsedKB, tempC, at }>.
 // v2.689(C-05): vCenter 별로 나눠 두고 수집마다 live ref 로 정리한다(예전 `${vcId}:${ref}` 평면 키는 지우는 곳이 없었다).
@@ -1607,7 +1608,7 @@ export async function fetchVmsRightsizeBatch(vc, morefs, interval, { start, end,
         const need = rtFallbackNeeded(wanted, empty, noData);
         if (need.length && interval !== 'realtime') rtNeedByRef.set(ref, need);
       }
-      if (i + size < refs.length) await new Promise((r) => setImmediate(r));
+      if (i + size < refs.length) await yieldTurn();
     }
     // 실시간 폴백 배치 — 필요한 VM 만, 필요한 카운터의 합집합으로 조회(VM 별로는 자기 필요분만 요약).
     if (rtNeedByRef.size) {
@@ -1621,7 +1622,7 @@ export async function fetchVmsRightsizeBatch(vc, morefs, interval, { start, end,
           const rtByRef = await c.queryEntitiesPerfBatch('VirtualMachine', rtIds, chunk, PERF_INTERVALS.realtime, { startTime: rtStart, endTime: rtEnd });
           for (const ref of chunk) { const e = out.get(ref); if (e) e.realtime = summarizeRealtime(rtNeedByRef.get(ref), rtByRef.get(ref)); }
         } catch { /* 실시간 폴백 실패는 조용히 — 이력 '표본 없음' 안내는 유지(단건과 같은 규약) */ }
-        if (i + 25 < rtRefs.length) await new Promise((r) => setImmediate(r));
+        if (i + 25 < rtRefs.length) await yieldTurn();
       }
     }
     return out;
@@ -1662,7 +1663,7 @@ export async function fetchVmsUsageBatch(vc, morefs, interval, { start, end, chu
       const byRef = await c.queryVmsPerfBatch(ids, chunk, intervalId, { startTime, endTime });
       for (const ref of chunk) out.set(ref, summarizeVmUsage(byRef.get(ref), { cpuId, memId }));
       // 청크 사이에 이벤트 루프를 양보한다 — 대량 export 패턴(routes/api gpuSeriesExport)과 같은 이유.
-      if (i + size < refs.length) await new Promise((r) => setImmediate(r));
+      if (i + size < refs.length) await yieldTurn();
     }
     return { usage: out, counters: [cpuId ? 'cpu.usage.average' : null, memId ? 'mem.usage.average' : null].filter(Boolean), intervalSec: intervalId };
   } finally {
@@ -1706,7 +1707,7 @@ export async function fetchHostsPerfSeries(vc, morefs, interval, { start, end, c
         startTime, endTime, maxSample: rt ? 180 : 0,
       });
       for (const [ref, v] of byRef) merged.set(ref, v);
-      if (i + size < refs.length) await new Promise((r) => setImmediate(r));
+      if (i + size < refs.length) await yieldTurn();
     }
     return { series: merged, cpuId, memId, intervalSec: intervalId };
   } finally {
@@ -1775,7 +1776,7 @@ export async function fetchVmsPerfSeries(vc, morefs, type, interval, { start, en
           }
         }
       }
-      if (i + size < refs.length) await new Promise((r) => setImmediate(r));
+      if (i + size < refs.length) await yieldTurn();
     }
     return base;
   } finally {
