@@ -6,11 +6,19 @@
  *  보안 잔여 11-27 G7(화면 관찰 — 데모 화면에 사람이 등록한 Director · 그룹 · 엣지가 보였다):
  *  · directors · groups · corps · runs — routes/api/bareosBackup.js bareosSettingsFor · bareosRecordShown(데모 계정은 데모 Director 와 그 기록만)
  *  · hosts — routes/capacity.js capacityHostShownTo(데모 계정은 이 포탈과 데모 엣지의 자원 측정만)
+ *  보안 잔여 11-27 G7 반증 6회차(서버는 뺀 수를 실었지만 화면이 말하지 않았다):
+ *  · sanFlow — routes/api/sanFlow.js sanFlowShownTo(데모 계정은 데모 스위치의 장비 · 플로우 기록 · 작업만 — demoMasked.{devices, flows, flowJobs} 를 한 줄로)
+ *  · notes — routes/admin/collectorsDc.js(데모 판본은 법인 메모를 비운다 — 데모 법인을 가를 표지가 없어 데모 법인의 메모도 빈다)
  * 문구에 백틱을 쓰지 않는다(BoldText 규약 · 값 인용은 ‘ ’).
  * @returns {string|null}
  */
 export function demoOmitNote(d, kind) {
   if (!d || d.demoOnly !== true || !d.demoMasked || typeof d.demoMasked !== 'object') return null;
+  if (kind === 'sanFlow') {
+    const cnt = (k) => (Number.isInteger(d.demoMasked[k]) && d.demoMasked[k] > 0 ? d.demoMasked[k] : 0);
+    const parts = [[cnt('devices'), '장비', '대'], [cnt('flows'), '플로우 기록', '건'], [cnt('flowJobs'), '작업', '건']].filter(([v]) => v > 0).map(([v, l, u]) => `${l} ${v}${u}`);
+    return parts.length ? `데모 계정에는 사람이 등록한 SAN 스위치의 ${parts.join(' · ')}을 표시하지 않습니다 — 아래 목록과 수는 데모 스위치의 것만 셉니다.` : null;
+  }
   const n = d.demoMasked[kind];
   if (!Number.isInteger(n) || n <= 0) return null;
   if (kind === 'saved') return `데모 계정에는 다른 계정이 만든 저장된 작업 ${n}건을 표시하지 않습니다(만든 계정 · IP 계획이 들어 있습니다).`;
@@ -19,6 +27,7 @@ export function demoOmitNote(d, kind) {
   if (kind === 'groups') return `데모 계정에는 사람이 등록한 Director 의 백업 그룹 ${n}개를 표시하지 않습니다.`;
   if (kind === 'corps') return `데모 계정에는 사람이 등록한 Director 의 법인 ${n}곳을 표시하지 않습니다.`;
   if (kind === 'runs') return `데모 계정에는 사람이 등록한 Director 의 회차 ${n}건을 표시하지 않습니다.`;
+  if (kind === 'notes') return `데모 계정에는 법인 메모 ${n}건을 표시하지 않습니다(사람이 적은 자유 글자 — 데모 법인의 메모도 비웁니다).`;
   if (kind === 'hosts') return `데모 계정에는 사람이 등록한 엣지 ${n}대의 자원 측정을 표시하지 않습니다 — 위 목록은 이 포탈과 데모 엣지만 보입니다.`;
   return null;
 }

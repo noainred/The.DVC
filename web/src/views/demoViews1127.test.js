@@ -252,3 +252,47 @@ describe('① Bareos — 사람 Director 를 모두 뺀 데모 판본', () => {
     }
   });
 });
+
+describe('G7 반증 6회차 — SAN 플로우 · 법인 메모의 데모 판본 안내(서버 demoMasked 를 화면이 말한다)', () => {
+  it('demoOmitNote sanFlow — 장비 · 플로우 기록 · 작업 중 양의 정수만 한 줄로 · notes', () => {
+    const d = (m) => ({ demoOnly: true, demoMasked: m });
+    expect(demoOmitNote(d({ devices: 2, flows: 3, flowJobs: 1 }), 'sanFlow'))
+      .toBe('데모 계정에는 사람이 등록한 SAN 스위치의 장비 2대 · 플로우 기록 3건 · 작업 1건을 표시하지 않습니다 — 아래 목록과 수는 데모 스위치의 것만 셉니다.');
+    expect(demoOmitNote(d({ flowJobs: 4 }), 'sanFlow')).toBe('데모 계정에는 사람이 등록한 SAN 스위치의 작업 4건을 표시하지 않습니다 — 아래 목록과 수는 데모 스위치의 것만 셉니다.');
+    expect(demoOmitNote(d({ devices: 0, flows: '2', flowJobs: 1.5 }), 'sanFlow')).toBe(null);
+    expect(demoOmitNote({ demoMasked: { devices: 2 } }, 'sanFlow'), '데모 표지 없음').toBe(null);
+    expect(demoOmitNote(d({ notes: 3 }), 'notes')).toBe('데모 계정에는 법인 메모 3건을 표시하지 않습니다(사람이 적은 자유 글자 — 데모 법인의 메모도 비웁니다).');
+    expect(demoOmitNote(d({ notes: 0 }), 'notes')).toBe(null);
+    for (const k of ['sanFlow', 'notes']) expect(demoOmitNote(d({ devices: 1, notes: 1 }), k)).not.toMatch(/`/);
+  });
+  const sanBase = { ok: true, devices: [], flows: [], jobs: [], showEveryMs: 300_000, edgeDeadlineMs: 60_000 };
+  it('SAN 플로우 화면 — 데모 판본이면 안내 한 줄 · 관리자 판본은 없음', async () => {
+    const { default: SanFlowTool } = await import('./tools/SanFlowTool.jsx');
+    for (const [resp, want] of [
+      [{ ...sanBase, demoOnly: true, demoMasked: { devices: 1, flowJobs: 2 } }, '데모 계정에는 사람이 등록한 SAN 스위치의 장비 1대 · 작업 2건을 표시하지 않습니다 — 아래 목록과 수는 데모 스위치의 것만 셉니다.'],
+      [sanBase, null],
+      [{ ...sanBase, demoMasked: { devices: 1 } }, null],
+    ]) {
+      H.api.fetchJson = (p) => (String(p) === '/tools/san-flow' ? Promise.resolve(resp) : Promise.resolve({}));
+      const rt = mount(SanFlowTool, {});
+      await flush();
+      const n = omitNodes(rt);
+      if (want) { expect(n.length).toBe(1); expect(textOf(n[0])).toBe(want); expect(n[0].props.className).toBe('muted'); } else expect(n.length).toBe(0);
+      unmount(rt);
+    }
+  });
+  it('법인 관리 화면 — 데모 판본이면 메모 안내 한 줄 · 관리자 판본은 없음', async () => {
+    const { default: DatacenterAdmin } = await import('./DatacenterAdmin.jsx');
+    for (const [resp, want] of [
+      [{ datacenters: [{ id: 'dc-1', name: 'KR', region: 'APAC', note: '' }], assign: {}, demoOnly: true, demoMasked: { notes: 2 } }, '데모 계정에는 법인 메모 2건을 표시하지 않습니다(사람이 적은 자유 글자 — 데모 법인의 메모도 비웁니다).'],
+      [{ datacenters: [{ id: 'dc-1', name: 'KR', region: 'APAC', note: '메모' }], assign: {} }, null],
+    ]) {
+      H.api.fetchJson = (p) => (String(p) === '/admin/datacenters' ? Promise.resolve(resp) : String(p) === '/admin/vcenters' ? Promise.resolve({ vcenters: [] }) : Promise.resolve({}));
+      const rt = mount(DatacenterAdmin, {});
+      await flush();
+      const n = omitNodes(rt);
+      if (want) { expect(n.length).toBe(1); expect(textOf(n[0])).toBe(want); } else expect(n.length).toBe(0);
+      unmount(rt);
+    }
+  });
+});
