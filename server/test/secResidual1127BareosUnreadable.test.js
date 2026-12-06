@@ -8,7 +8,15 @@
  *    N5-1 통합 현황 '미설정' · N5-2 정책 수집 400 · Director 수정 404 · 재해 복구 실행기 '설정에 없습니다' · N5-3 데모 계정이 실제 설정의 못 읽음(503)을 받았다.
  *    → Bareos 라우트는 모두 관문 감싸개(routes/api/bareosGate.js)로 등록 — 허용 목록 밖은 마지막 처리 함수 앞에서 503(기본 거절 · 데모 계정 제외).
  *
- *  이 파일은 ① 등록된 라우트 전수를 구조로 대조하고 ② 실제 라우터를 목 모드로 띄워 요청으로 본다(설정 파일을 폴더로 바꿔 읽기 오류 · 깨진 JSON 으로 손상 — 두 갈래).
+ *  6회차(화면 반증 — 관문 밖 소비처 · 관문 자체):
+ *    S6-1(재현): 백업 현황(veeam.js — 관문 밖)이 빈 설정으로 모든 법인을 'Bareos 미설정 · 매핑 없음' 으로 셌다 → readableSettings(못 읽으면 null) · 행 · 합계 · 응답 표지.
+ *    S6-2: 그룹 예약 틱이 빈 설정으로 회차를 '놓침' 으로 넘겼다 → 못 읽는 동안 보류(bareosGroups2830 ⑤ 가 고정) · S6-4: 설치 화면 조회를 허용 목록에서 뺐다.
+ *    N6-1(재현): 데모 계정 통과가 도구 권한 라우트(현황 · 세부 · 정책 · 풀 — operator 판본)에도 있어 '미설정' 응답이 공용 캐시로 샜다
+ *      → 데모 통과는 관리자 전용(requireRole('admin')) 라우트만 · 캐시 열쇠에 못 읽음 비트. N6-2(변이): use · param · all · route 는 등록 때 던진다.
+ *    N6-4(재현): 서비스 점검이 폴러를 '비활성(설정에서 꺼짐)' 으로 칠했다 → 켜짐 + 경고. 일일 요약 메일은 만들지 않고 실패로 남긴다.
+ *
+ *  이 파일은 ① 등록된 라우트 전수를 구조로 대조하고 ② 실제 라우터를 목 모드로 띄워 요청으로 본다(설정 파일을 폴더로 바꿔 읽기 오류 · 깨진 JSON 으로 손상 — 두 갈래)
+ *  ③ 설정을 읽는 소비처 전수를 분류해 '빈 설정을 없음으로 읽는' 새 파일을 막는다.
  */
 import './_isolateConfig.js';
 import { test, before, after } from 'node:test';
@@ -29,6 +37,11 @@ const REG = await import('../src/bareos/registry.js');
 const BB = await import('../src/routes/api/bareosBackup.js');
 const GATE = await import('../src/routes/api/bareosGate.js');
 const GR = await import('../src/bareos/groupRunner.js');
+const POLL = await import('../src/bareos/poller.js');
+const VIEWS = await import('../src/routes/api/bareosViews.js');
+const { periodicProvider } = await import('../src/periodic/providers.js');
+const DIG = await import('../src/bareos/digest.js');
+const { pollerCheck } = await import('../src/health/services.js');
 const { store } = await import('../src/store.js');
 const { api } = await import('../src/routes/api.js');
 
@@ -83,7 +96,7 @@ test('5회차 구조 — 등록된 Bareos 라우트 전부: 허용 목록 밖이
   const routes = api.stack.filter((l) => l.route && /^\/tools\/bareos-/.test(l.route.path));
   assert.ok(routes.length >= 80, `Bareos 라우트 ${routes.length}개(시험 전제 — 7개 파일)`);
   const allow = new Set(GATE.BAREOS_UNREADABLE_ALLOW);
-  const seen = new Set();
+  const seen = new Set(); const strict = [];
   for (const l of routes) {
     for (const m of Object.keys(l.route.methods)) {
       const key = `${m.toUpperCase()} ${l.route.path}`;
@@ -99,11 +112,21 @@ test('5회차 구조 — 등록된 Bareos 라우트 전부: 허용 목록 밖이
         assert.equal(hs.filter(isGate).length, 1, `${key}: 관문 하나`);
         // 503 이 권한 판정을 앞지르지 않는다 — 관문 앞에 역할 · 기능 권한 게이트가 있다(operator · viewer 는 여전히 403 먼저)
         assert.ok(hs.slice(0, gi).some((h) => ['role', 'perm'].includes(h?.gate?.kind)), `${key}: 관문 앞에 역할 · 권한 게이트`);
+        // 6회차 N6-1: 데모 통과는 관리자 전용(requireRole('admin') 하나) 라우트만 — 도구 권한 라우트는 데모 계정에게 operator 판본(실제 설정으로 계산)이다
+        const adminOnly = hs.slice(0, gi).some((h) => h?.gate?.kind === 'role' && Array.isArray(h.gate.arg) && h.gate.arg.length === 1 && h.gate.arg[0] === 'admin');
+        assert.equal(hs[gi].gate.demoPass === true, adminOnly, `${key}: 데모 통과(${hs[gi].gate.demoPass === true}) = 관리자 전용(${adminOnly})`);
+        if (!adminOnly) strict.push(key);
       }
     }
   }
   for (const k of allow) assert.ok(seen.has(k), `허용 목록 '${k}' 이 실제 라우트에 없다(낡은 항목)`);
-  assert.equal(GATE.BAREOS_UNREADABLE_ALLOW.length, 9, '허용 목록을 넓히면 이 시험 · 문서(security-api.md 반증 5회차)를 함께 고친다');
+  // 6회차 S6-4: 구성원을 글자로 대조한다(개수만 보면 바꿔치기가 지나간다) — 넓힐 때는 이 목록 · 문서(security-api.md 반증 5회차 · 6회차)를 함께 고친다
+  assert.deepEqual([...GATE.BAREOS_UNREADABLE_ALLOW].sort(), [
+    'GET /tools/bareos-backup', 'GET /tools/bareos-backup/settings', 'PUT /tools/bareos-backup/settings', 'POST /tools/bareos-backup/settings/directors',
+    'POST /tools/bareos-backup/groups/:id/cancel', 'POST /tools/bareos-backup/dr/runs/:id/stop',
+    'GET /tools/bareos-backup/settings/install/jobs/:id', 'POST /tools/bareos-backup/settings/install/jobs/:id/stop',
+  ].sort());
+  assert.ok(!allow.has('GET /tools/bareos-backup/settings/install'), 'S6-4: 설치 화면 조회는 설정으로 대상 · Director 를 계산한다 — 허용 목록 밖');
   const apiSrc = stripComments(fs.readFileSync(path.join(SRC, 'routes', 'api.js'), 'utf8'));
   const calls = [...apiSrc.matchAll(/registerBareos(\w+)\((\w+)\)/g)];
   assert.equal(calls.length, 7, 'Bareos 등록 7개');
@@ -115,6 +138,18 @@ test('5회차 구조 — 등록된 Bareos 라우트 전부: 허용 목록 밖이
   assert.throws(() => g.get(/\/tools\/bareos-x/, () => {}), /글자/);
   assert.throws(() => g.get('/tools/other', () => {}), /bareos-/);
   assert.throws(() => g.get('/tools/bareos-x', [() => {}]), /마지막 처리 함수/);
+  // 6회차 N6-1: 현황 · 세부 · 정책 · 풀(+CSV · 배지)은 엄격 관문 — 데모 계정도 503(캐시를 함께 쓰는 판본)
+  for (const k of ['GET /tools/bareos-summary', 'GET /tools/bareos-detail', 'GET /tools/bareos-summary/policy', 'GET /tools/bareos-summary/pools', 'GET /tools/bareos-summary.csv', 'GET /tools/bareos-detail.csv']) {
+    assert.ok(strict.includes(k), `${k}: 엄격 관문(데모 통과 없음) — 엄격 목록 ${JSON.stringify(strict)}`);
+  }
+  // 6회차 N6-2: 관문을 거치지 않고 처리기를 붙이는 길은 등록 때 던진다(원래 api 에 닿지 않는다)
+  const touched = [];
+  const fake2 = Object.fromEntries(['use', 'param', 'all', 'route', 'get'].map((m) => [m, (...a) => { touched.push(m); return a; }]));
+  const g2 = GATE.gatedBareosApi(fake2);
+  for (const m of ['use', 'param', 'all', 'route']) assert.throws(() => g2[m]('/tools/bareos-x', () => {}), /받지 않습니다/, `${m} 은 던진다`);
+  assert.deepEqual(touched, [], '거절한 등록은 원래 api 에 닿지 않는다');
+  // 소스로도: Bareos 라우트 파일 7개는 감싸개의 다섯 메서드로만 등록한다(비라우트 계층 0)
+  assert.ok(!api.stack.some((l) => !l.route && /bareos-/.test(String(l.regexp))), '비라우트 계층(use)에 Bareos 경로가 없다');
 });
 
 test('5회차 S5-2 · N5-2 소스 — 그룹 실행기는 settings-unreadable 을 보내지 않음으로 · 재해 복구 실행기는 점검(✕ 설정에 없음) 전에 못 읽음으로 멈춘다 · 4회차 라우트 판정 사본은 걷어 냈다', () => {
@@ -131,6 +166,14 @@ test('5회차 S5-2 · N5-2 소스 — 그룹 실행기는 settings-unreadable �
   const svc = stripComments(fs.readFileSync(path.join(SRC, 'bareos', 'service.js'), 'utf8'));
   assert.match(svc, /export function isDemoActive\(s = loadSettings\(\)\) \{ return !_factory && isMockMode\(\) && !settingsUnreadable\(\) && /);
   assert.match(svc, /if \(!dir\) throw settingsUnreadableError\(\) \|\| fail\('not-configured'/);
+  // 6회차 N6-1(둘째 잠금): 응답 캐시 열쇠에 못 읽음 비트 — 못 읽는 동안 만든 응답이 회복 뒤 관리자 · operator 에게 남지 않게(엄격 관문이 첫째 잠금)
+  const views = stripComments(fs.readFileSync(path.join(SRC, 'routes', 'api', 'bareosViews.js'), 'utf8'));
+  assert.match(views, /export const setUnreadBit = \(\) => \{ try \{ return settingsLoadError\(\) \? 1 : 0; \} catch \{ return 1; \} \};/);
+  assert.match(views, /cacheKey[\s\S]{0,400}\|u\$\{setUnreadBit\(\)\}/, 'bareosViews 캐시 열쇠');
+  const pol = stripComments(fs.readFileSync(path.join(SRC, 'routes', 'api', 'bareosPolicy.js'), 'utf8'));
+  assert.equal((pol.match(/\|u\$\{setUnreadBit\(\)\}/g) || []).length, 2, 'bareosPolicy 정책 · 풀 열쇠 둘');
+  const live = stripComments(fs.readFileSync(path.join(SRC, 'routes', 'api', 'bareosLive.js'), 'utf8'));
+  assert.match(live, /extraKey[\s\S]{0,300}\|u\$\{setUnreadBit\(\)\}/, 'bareosLive 열쇠');
 });
 
 /* ── ② 실제 라우터 ─────────────────────────────────────────────────────────────────────────────────────── */
@@ -144,6 +187,7 @@ for (const kind of ['read', 'corrupt']) {
     const restore = breakSettings(kind);
     try {
       assert.ok(ST.settingsLoadError(), '시험 전제: 설정 읽기 오류');
+      assert.equal(VIEWS.setUnreadBit(), 1, '캐시 열쇠 비트 — 못 읽음');
       assert.equal(SVC.isDemoActive(), false, '못 읽음은 Director 0개가 아니다 — 데모로 켜지 않는다');
       assert.equal(SVC.isDemoActive(ST.loadSettings()), false, '설정 값을 넘겨도 같은 판정');
       const ue = SVC.settingsUnreadableError();
@@ -186,12 +230,50 @@ for (const kind of ['read', 'corrupt']) {
       assert.equal(set.st, 200, set.txt.slice(0, 200));
       assert.ok(set.j?.loadError, '설정 화면은 못 읽음 안내를 싣는다');
       // (권한 검사가 관문보다 먼저라는 것은 구조 시험이 고정한다 — 이 파일은 인증을 끈 구성이라 역할 게이트가 모두 통과한다)
-      // 데모 계정은 관문을 지나 가린 판본 — 실제 설정의 못 읽음 상태를 받지 않는다(N5-3)
-      for (const p of [`/tools/bareos-backup/vm-candidates?${q}`, '/tools/bareos-summary', `/tools/bareos-backup/groups/tree?${q}`]) {
+      // 데모 계정 — 관리자 전용 라우트는 관문을 지나 가린 판본(데모 Director 만 — 실제 설정의 못 읽음 상태를 받지 않는다 · N5-3)
+      for (const p of [`/tools/bareos-backup/vm-candidates?${q}`, `/tools/bareos-backup/groups/tree?${q}`]) {
         const d = await call('GET', p, null, 'demo');
         assert.notEqual(d.st, 503, `데모 계정 ${p}: ${d.txt.slice(0, 200)}`);
         assert.doesNotMatch(d.txt, /설정 파일을 읽지 못해|settings-unreadable/, `데모 계정 ${p}: 못 읽음 상태가 실리지 않는다`);
       }
+      // 6회차 N6-1(재현): 도구 권한 라우트는 데모 계정에게 operator 판본(실제 설정으로 계산)이다 — 통과시키면 '미설정' 을 만들어 공용 캐시에 남겼다 → 503
+      for (const p of ['/tools/bareos-summary', '/tools/bareos-summary/policy', '/tools/bareos-summary/pools', `/tools/bareos-detail?${q}`]) {
+        const d = await call('GET', p, null, 'demo');
+        assert.deepEqual([d.st, d.j?.code], [503, 'settings-unreadable'], `데모 계정 ${p}: ${d.txt.slice(0, 200)}`);
+      }
+      // 6회차 S6-4: 설치 화면 조회도 관문 안(못 읽으면 대상마다 '설치(Director 없음)' 으로 보였다)
+      const ins = await call('GET', '/tools/bareos-backup/settings/install');
+      assert.deepEqual([ins.st, ins.j?.code], [503, 'settings-unreadable'], ins.txt.slice(0, 200));
+      // 6회차 S6-1(재현): 관문 밖 백업 현황 — 빈 설정으로 모든 법인을 '미설정 · 매핑 없음' 으로 세지 않는다
+      const bs = await call('GET', '/tools/backup-summary');
+      assert.equal(bs.st, 200, bs.txt.slice(0, 200));
+      assert.equal(bs.j?.bareosSettingsUnreadable, true, '응답 표지 — 화면 배너');
+      assert.equal(bs.j?.directors, null, 'Director 카드는 모름(null — 0개가 아니다)');
+      assert.ok((bs.j?.rows || []).length > 0, '시험 전제: 법인 행');
+      for (const r of bs.j.rows) {
+        assert.ok(!('bMapped' in r) || r.bMapped !== false, `${r.id}: 매핑 없음(false)으로 단정하지 않는다 — ${JSON.stringify({ bMapped: r.bMapped })}`);
+        assert.deepEqual([r.bareosUnknown, r.bareosSetUnread, r.bareosDirFail], [true, true, undefined], `${r.id}: Bareos 결과 모름 · 까닭 = 설정 못 읽음(Director 조회 실패 아님)`);
+      }
+      assert.equal(bs.j.totals?.bareosSetUnreadSites, bs.j.rows.length, '합계 — 설정 못 읽음 법인 수');
+      const sch = await call('GET', '/tools/backup-summary/schedule');
+      assert.equal(sch.st, 200, sch.txt.slice(0, 200));
+      assert.equal(sch.j?.bareosSettingsUnreadable, true, '일정 — Director 회차 모름 표지');
+      // 6회차 S6-1: 정기 점검 보고 백업 적재(backup-observe) — 매핑 'unset(미설정)' 이 아니라 모름(null) · 결과 모름
+      const obs = await periodicProvider('backup-observe')();
+      const ob = (obs?.vcs || []).map((x) => x.bareos).filter(Boolean);
+      assert.ok(ob.length > 0, '시험 전제: 관측 법인');
+      for (const b of ob) assert.deepEqual([b.mapped, b.state, b.resultsKnown], [null, 'unreadable', false], JSON.stringify({ mapped: b.mapped, state: b.state }));
+      // 6회차 N6-4(재현): 서비스 점검의 폴러 행 — '비활성(설정에서 꺼짐)' 이 아니라 켜짐 + 경고
+      const ps = POLL.pollerStatus();
+      assert.deepEqual([ps.enabled, ps.warn, ps.settingsUnreadable], [true, true, true], JSON.stringify({ enabled: ps.enabled, warn: ps.warn }));
+      const pc = pollerCheck({ ...ps, at: Date.now() }, { now: Date.now(), uptimeMs: 60_000 });
+      assert.equal(pc.status, 'warn', JSON.stringify(pc));
+      assert.match(pc.detail, /설정 파일을 읽지 못해/);
+      assert.doesNotMatch(pc.detail, /비활성/);
+      // 일일 요약 메일 — 법인 이름 · Director 를 모르면 만들지 않고 실패로 남긴다(빈 설정의 'Director id 법인 · 모두 모름' 메일 금지)
+      const dg = await DIG.sendDigestNow({ by: 't' });
+      assert.equal(dg.ok, false, JSON.stringify(dg));
+      assert.match(dg.reason, /설정 파일을 읽지 못했습니다/);
       // 포탈 점검 field — 관리자는 모름(S3-1 과 같은 결과 · 이제 목 모드에서도)
       const f = await call('GET', '/tools/portal-check/field');
       assert.equal(f.st, 200, f.txt.slice(0, 200));
@@ -203,9 +285,65 @@ for (const kind of ['read', 'corrupt']) {
     }
     // 되돌리면 순수 데모 모드(사람 Director 0개 · 목 모드)로 돌아온다 — 데모를 영영 끄지 않는다 · 관문도 열린다
     assert.equal(ST.settingsLoadError(), null);
+    assert.equal(VIEWS.setUnreadBit(), 0, '캐시 열쇠 비트 — 회복');
     assert.equal(SVC.isDemoActive(), true, '읽을 수 있고 사람 Director 가 없으면 데모');
     assert.equal(SVC.settingsUnreadableError(), null);
     const ok = await call('GET', `/tools/bareos-backup/vm-candidates?vcenterId=${encodeURIComponent(vc)}`);
     assert.equal(ok.st, 200, `되돌린 뒤 관문이 열린다: ${ok.txt.slice(0, 200)}`);
   });
 }
+
+/* ── ③ 소비처 전수 분류(6회차 S6-1 — 관문 밖에서 빈 설정을 '없음' 으로 읽는 새 파일을 막는다) ───────────────────────────────── */
+test('6회차 S6-1 구조 — Bareos 설정을 읽는 파일 전수: 관문 라우터 · 못 읽음 판정 · readableSettings · 검토한 예외 중 하나(새 소비처는 분류해야 통과)', () => {
+  const T = [path.join(SRC, 'bareos', 'settings.js'), path.join(SRC, 'bareos', 'service.js')];
+  const LOADERS = /^(loadSettings|effectiveSettings|readableSettings)$/;
+  const UNREAD = /\b(settingsLoadError|settingsUnreadableError|isSettingsUnreadable|readableSettings)\b/;
+  // 검토한 예외 — 파일마다 왜 빈 설정을 '없음' 으로 내보내지 않는지(판독 근거 · 반증 6회차 9번)
+  const REVIEWED = {
+    'bareos/autoSetup.js': '설정 쓰기(자동 설정) — 관문 라우트(bareosInstall) · 엣지 대행(ctx 로 받은 값)에서만 부른다',
+    'bareos/install/targets.js': '설치 대상 — 관문 라우트(bareosInstall — 6회차 S6-4 로 조회도 관문 안)에서만 부른다',
+    'bareos/liveStatus.js': '진행 현황 — 관문 라우트(bareosLive)에서만 부른다(veeam.js 는 상수 LIVE_IDLE_MS 만)',
+    'bareos/manage/demo.js': '데모 Director 전용(isDemoActive 는 못 읽으면 거짓)',
+    'bareos/manage/service.js': '법인별 설정 — 관문 라우트(bareosManage)에서만 부른다',
+    'bareos/policy.js': '정책 수집 — 틱은 Director 0개면 먼저 돌아간다(지우기 분기에 닿지 않음) · 요약 함수는 부르는 쪽이 준 설정만 쓴다(veeam.js 는 readableSettings)',
+    'bareos/rehearsal.js': '복원 검증 — 틱은 빈 설정이면 돌 Director 가 없다 · 수동 실행은 관문 라우트',
+    'routes/api/portalCheck.js': '포탈 점검 — 데모 합성일 때만 effectiveSettings(못 읽으면 데모가 아님) · 실제는 health.mappedVcenterIds(못 읽음 = null)',
+  };
+  const found = new Map();
+  const walk = (d) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) { walk(p); continue; }
+      if (!p.endsWith('.js')) continue;
+      const s = fs.readFileSync(p, 'utf8');
+      for (const m of s.matchAll(/import\s*\{([^}]*)\}\s*from\s*'([^']+)'/g)) {
+        if (!T.includes(path.resolve(path.dirname(p), m[2]))) continue;
+        const names = m[1].split(',').map((x) => x.trim().split(/\s+as\s+/)[0]).filter((x) => LOADERS.test(x));
+        if (names.length) found.set(path.relative(SRC, p).split(path.sep).join('/'), [...(found.get(path.relative(SRC, p).split(path.sep).join('/')) || []), ...names]);
+      }
+    }
+  };
+  walk(SRC);
+  assert.ok(found.size >= 20, `시험 전제: 소비처 ${found.size}개`);
+  const unclassified = [];
+  for (const [f, names] of found) {
+    const src = stripComments(fs.readFileSync(path.join(SRC, f), 'utf8'));
+    if (f === 'bareos/settings.js' || f === 'bareos/service.js') continue;
+    if (/^routes\/api\/bareos\w+\.js$/.test(f) && /export function registerBareos\w+\(/.test(src)) continue;   // 관문 감싸개로 등록(①이 고정)
+    if (names.every((n) => n === 'readableSettings')) continue;
+    if (UNREAD.test(src)) continue;
+    if (REVIEWED[f]) continue;
+    unclassified.push(`${f} (${names.join(',')})`);
+  }
+  assert.deepEqual(unclassified, [], '분류되지 않은 소비처 — 못 읽음을 판정하거나(readableSettings · settingsLoadError) 검토 사유를 REVIEWED 에 적는다');
+  for (const f of Object.keys(REVIEWED)) assert.ok(found.has(f), `REVIEWED '${f}' 는 더 이상 설정을 읽지 않는다(낡은 항목)`);
+  // 관문 밖 백업 현황(veeam.js)은 readableSettings 만 — effectiveSettings · loadSettings 를 다시 들이면 S6-1 이 돌아온다
+  const vs = stripComments(fs.readFileSync(path.join(SRC, 'routes', 'api', 'veeam.js'), 'utf8'));
+  assert.deepEqual(found.get('routes/api/veeam.js'), ['readableSettings']);
+  assert.doesNotMatch(vs, /\b(effectiveSettings|bareosEffectiveSettings)\b/, 'veeam.js 는 effectiveSettings 를 쓰지 않는다');
+  // 동적 import 소비처(svcInventory · linkcheck · 중앙 ops)는 못 읽음을 따로 판정한다(반증 6회차 9번 — 판독)
+  for (const f of ['routes/api/svcInventory.js', 'linkcheck/settingsLinks.js', 'routes/central/opsRoutes.js']) {
+    const s = stripComments(fs.readFileSync(path.join(SRC, f), 'utf8'));
+    assert.match(s, /settingsLoadError|registryUnreadable|loadError/, `${f}: 동적 import 소비처도 못 읽음 판정`);
+  }
+});

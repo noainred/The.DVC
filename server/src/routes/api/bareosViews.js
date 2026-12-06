@@ -23,7 +23,7 @@ import { csvLine, CSV_BOM } from '../../util/csv.js';
 import { fileStamp } from '../../util/dayKey.js';
 import { acquireExport } from '../../util/exportBusy.js';
 import { jobDigests, registryLoadError, registryRev } from '../../bareos/registry.js';
-import { directorConn, directorCred, settingsRev } from '../../bareos/settings.js';
+import { directorConn, directorCred, settingsRev, settingsLoadError } from '../../bareos/settings.js';
 import { effectiveSettings, isDemoActive, bareosAuthGuard } from '../../bareos/service.js';
 import { pollerStatus } from '../../bareos/poller.js';
 import { bareosVmView, bareosClass, corpCounts, sumCounts, directorState, priorityKind, priorityCmp, PRIORITY_MAX, BAREOS_RPO_DAYS } from '../../bareos/vmView.js';
@@ -34,8 +34,10 @@ import { isSystemVm, METHOD_TEXT } from '../../veeam/backupStatus.js';
 const rpoOf = (req) => (BAREOS_RPO_DAYS.includes(Number(req.query.rpoDays)) ? Number(req.query.rpoDays) : 1);
 const gbOf = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.round(v * 10) / 10 : null);
 
+/** 설정 못 읽음 표지(캐시 키 한 글자) — 화면 반증 6회차 N6-1(b): 못 읽음 → 회복(30초 재읽기)은 settingsRev 를 올리지 않아 못 읽던 때의 응답이 회복 뒤에도 나갔다. 판정이 던지면 못 읽음. */
+export const setUnreadBit = () => { try { return settingsLoadError() ? 1 : 0; } catch { return 1; } };
 /** 응답 캐시 키 — 표시·원장·설정·폴러가 바뀌면 바로 새로 센다(폴러 at 은 틱마다 바뀐다). */
-const cacheKey = (req, snap) => `${scopeKey(req.user, snap)}|m${marksRev()}|r${registryRev()}|s${settingsRev()}|p${pollerStatus().at || 0}|d${isDemoActive() ? 1 : 0}|e${registryLoadError() ? 1 : 0}${marksUnreadable() ? 1 : 0}`;   // 손상 상태가 바뀌면(재시작 없이 다시 읽은 경우) 캐시를 쓰지 않는다
+const cacheKey = (req, snap) => `${scopeKey(req.user, snap)}|m${marksRev()}|r${registryRev()}|s${settingsRev()}|p${pollerStatus().at || 0}|d${isDemoActive() ? 1 : 0}|e${registryLoadError() ? 1 : 0}${marksUnreadable() ? 1 : 0}|u${setUnreadBit()}`;   // 손상 상태가 바뀌면(재시작 없이 다시 읽은 경우) 캐시를 쓰지 않는다
 
 /**
  * vCenter 별 Director 정보(이름·상태·담당) — 주소·콘솔·오류 원문 없음.

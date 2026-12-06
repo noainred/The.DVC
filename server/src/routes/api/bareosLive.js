@@ -13,7 +13,7 @@ import { jobDigests, registryLoadError, registryRev } from '../../bareos/registr
 import { listGroups, groupsRev } from '../../bareos/groups.js';
 import { touchLive, liveSnapshot, runningRunOf, liveRev, LIVE_MS, LIVE_IDLE_MS } from '../../bareos/liveStatus.js';
 import { pollerStatus } from '../../bareos/poller.js';
-import { directorInfo } from './bareosViews.js';   // 52회차 F2: 결과를 믿을 수 있나 — 판정 코어 하나(vmView.directorState)
+import { directorInfo, setUnreadBit } from './bareosViews.js';   // 52회차 F2: 결과를 믿을 수 있나 — 판정 코어 하나(vmView.directorState)
 import { cancelInfo, CANCEL_WAIT_MS } from '../../bareos/cancelState.js';
 import { cancelPlan, groupCanceling, cancellingKey } from '../../bareos/groupRunner.js';
 import { nextSlot } from '../../bareos/groupSchedule.js';
@@ -264,6 +264,6 @@ export function registerBareosLive(api) {
         },
         corps,
       };
-    }, { ttlMs: 5_000, extraKey: `${scopeKey(req.user, snap)}|w${writeKey(req.user, snap)}|d${isDemoActive() ? 1 : 0}|x${diag ? 1 : 0}|g${isDemoGuest(req.user) ? 1 : 0}|${liveGen()}` });   // x = 진단 원문 공개 여부(키에 없으면 캐시로 샌다) · w = 쓰기 범위(법인별 writable) · 세대(liveGen)
+    }, { ttlMs: 5_000, extraKey: `${scopeKey(req.user, snap)}|w${writeKey(req.user, snap)}|d${isDemoActive() ? 1 : 0}|x${diag ? 1 : 0}|g${isDemoGuest(req.user) ? 1 : 0}|u${setUnreadBit()}|${liveGen()}` });   // x = 진단 원문 공개 여부(키에 없으면 캐시로 샌다) · w = 쓰기 범위(법인별 writable) · 세대(liveGen)
   });
 }

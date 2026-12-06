@@ -139,7 +139,7 @@ function Schedule({ reloadKey, region = '' }) {   // v3.10.17 region: Summary �
               </div>
             </div>
             {rows.length > SITE_N && <button type="button" className="tab" onClick={() => setAll((v) => !v)} style={{ alignSelf: 'flex-start', padding: '2px 10px', fontSize: 11.5 }}>{all ? `${SITE_N}곳만 보기` : `… ${fmtNum(rows.length - SITE_N)}곳 더`}</button>}
-            <div className="muted" style={{ fontSize: 11 }}>법인 이름을 누르면 그 법인의 잡 · 그룹별 줄로 펼칩니다 · 옅은 띠 = 길이를 몰라 60분으로 그린 것(Veeam 은 지난 실행 폭을 압니다){data.groupsUnreadable ? ' · Bareos 그룹 파일을 읽지 못해 Bareos 줄은 모름' : ''}</div>
+            <div className="muted" style={{ fontSize: 11 }}>법인 이름을 누르면 그 법인의 잡 · 그룹별 줄로 펼칩니다 · 옅은 띠 = 길이를 몰라 60분으로 그린 것(Veeam 은 지난 실행 폭을 압니다){data.groupsUnreadable ? ' · Bareos 그룹 파일을 읽지 못해 Bareos 줄은 모름' : ''}{data.bareosSettingsUnreadable ? ' · Bareos 설정 파일을 읽지 못해 Director 스케줄 회차는 모름' : ''}</div>
             <div data-backup-week="" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(76px, 1fr))', gap: 6, fontSize: 11.5, borderTop: '1px solid var(--border-soft)', paddingTop: 10 }}>
               {(data.days || []).map((d, i) => (
                 <div key={d.day} style={{ background: 'var(--panel-deep)', borderRadius: 8, padding: '6px 8px', minWidth: 0 }}>

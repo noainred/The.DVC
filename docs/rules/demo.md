@@ -65,8 +65,11 @@
     등록 후보 · 재해 복구 점검 · 그룹 트리 · 그룹 · 대상 등록(단건 · 일괄) · 복원 · DR · 복원 검증 · 정책 · Director 단위 라우트 · Director 세션은 판정 하나(`settingsUnreadableError` · 라우트는 `noDirectorReply` · `sendIfSettingsUnreadable`)로 503 `settings-unreadable` ·
     포탈 점검 항목 요약은 '· 판정 불가 N' 을 밝힌다(N4-2). 회귀 `secResidual1127BareosUnreadable`(읽기 오류 · 손상 두 갈래 · 변이 20/20).
     5회차(구조 재설계 — 형제 경로가 또 나와서: 잡 삭제 · 실행 취소가 못 읽음을 '설정에 없음' 으로 보고 원장에서만 지웠다 S5-1): 라우트별 판정(`noDirectorReply` · `sendIfSettingsUnreadable`)을 지우고
-    **등록하는 쪽 관문**(`routes/api/bareosGate.js gatedBareosApi` — 허용 목록 9개 밖 Bareos 라우트는 모두 503 · 새 라우트도 저절로)으로 바꿨다. **데모 계정은 관문을 지나간다**(N5-3 — 데모 판본은 실제 설정을 보지 않으므로
+    **등록하는 쪽 관문**(`routes/api/bareosGate.js gatedBareosApi` — 허용 목록 9개(6회차 뒤 8개) 밖 Bareos 라우트는 모두 503 · 새 라우트도 저절로)으로 바꿨다. **데모 계정은 관문을 지나간다**(N5-3 — 데모 판본은 실제 설정을 보지 않으므로
     실제 설정의 못 읽음 503 을 싣지 않는다 · 위 '데모 계정은 실제 설정의 못 읽음 상태도 받지 않는다' 와 같은 원칙). 상세 `security-api.md` '반증 5회차'.
+    ⚠ 정정(화면 반증 6회차 N6-1 — 재현): 위 '데모 판본은 실제 설정을 보지 않는다' 는 **관리자 전용 라우트에서만** 맞았다. 도구 권한 라우트(Bareos 현황 · 세부 · 정책 · 풀 · CSV · 배지)는 데모 계정에게
+    operator 판본(실제 설정으로 계산 — v2.743)이라, 못 읽으면 모든 법인 '미설정' 을 만들어 관리자 · operator 와 함께 쓰는 응답 캐시에 남겼다(회복 뒤 약 30초). 이제 데모 통과는
+    `requireRole('admin')` 태그가 앞에 있는 라우트만(`bareosSettingsGateDemoPass`)이고 그 7개는 데모 계정도 503 이다(데모 계정은 mock 모드에만 있다) · 캐시 열쇠에 못 읽음 비트(둘째 잠금). 상세 `security-api.md` '반증 6회차 화면'.
   · **로그 뷰어(L8)**: 콘솔 링버퍼(getLogs) 응답 출구 넷(`/api/admin/logs` · collectEdgeLog · logAnalysis 표본 · loganalysis/live)이 가림 함수 `edgelog/redactEntries.js redactLogEntries` 하나를 지난다 · 웹 문구 `logRedactText.js`.
   · 화면 안내는 `web/src/views/demoOmitText.js demoOmitNote` 하나(saved · jobs · directors · groups · corps · runs · hosts — 데모 표지 ∧ 양의 정수일 때만 · `data-demo-omit` 한 줄).
   · **하네스 교훈**: 응답이 '상태'(실행 중 · 매핑됨)에 따라 행을 만드는 경로는 그 상태까지 시드해야 불변식이 닿는다 — 관리자 대조 단언(관리자에게는 보인다)으로 '시드가 닿았다' 를 함께 확인한다.

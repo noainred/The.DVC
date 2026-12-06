@@ -45,7 +45,7 @@ import { newSiteAgg, addSiteVm, finishSiteAgg, sumSiteAggs, countVeeamWindow, st
 import { inRegion, regionsOf, regionQuery } from '../../veeam/summaryRegion.js';   // v3.10.17 Summary 리전 범위(허브 KPI 카드 → ?region=)   // v2.836 Summary 법인 집계 · 전체 법인 찾기
 import { corpView as bareosCorpView } from './bareosLive.js';
 import { directorInfo as bareosDirectorInfo } from './bareosViews.js';   // 53회차 S1: Director 조회 실패 법인은 결과 모름(현황판 · 그룹과 같은 판정 코어)   // v2.837 Summary '멈춤 의심'(진행 현황과 같은 판정 — 조회를 새로 일으키지 않는다)
-import { effectiveSettings as bareosEffectiveSettings, isDemoActive as bareosIsDemoActive } from '../../bareos/service.js';
+import { readableSettings as bareosReadableSettings, isSettingsUnreadable as bareosSettingsUnreadable, isDemoActive as bareosIsDemoActive } from '../../bareos/service.js';   // 화면 반증 6회차 S6-1: 못 읽으면 null(모름) — 빈 설정을 '매핑 없음' 으로 읽지 않게
 import { directorById as bareosDirectorById, jobDirectorId as bareosJobDirectorId } from '../../bareos/settings.js';
 import { directorNextByJob, policySummary as bareosPolicySummary, directorScheduleItems, policyRev as bareosPolicyRev, errorVolumeItems as bareosErrorVolumeItems } from '../../bareos/policy.js';   // v2.839 Director 정책 수집본(접속하지 않는다)
 import { pollerStatus as bareosPollerStatus } from '../../bareos/poller.js';
@@ -774,7 +774,7 @@ async function summaryData(req, snap, scope, region = '') {
   const rows = []; const jobs = [];
   const marks = getMarks(); const now = Date.now(); let prio = []; const prioOk = req.publicApi !== true && detailToolOk(req);   // v3.42.0 공개 API(backupSummaryRowsFor)는 우선순위 VM(VM 이름)을 계산하지 않는다
   const marksBad = marksUnreadable();
-  let bset = null; try { bset = bareosEffectiveSettings(); } catch { bset = null; }   // v2.837 — 못 읽으면 Bareos 매핑·대행 표시는 모름(null)
+  let bset = null; try { bset = bareosReadableSettings(); } catch { bset = null; }   // v2.837 — 못 읽으면 Bareos 매핑·대행 표시는 모름(null) · 6회차 S6-1: 빈 설정이 아니라 null
   for (const vc of vcs) {
     await maybeYield();
     const vms = vmsBy.get(vc.id) || [];
@@ -792,7 +792,7 @@ async function summaryData(req, snap, scope, region = '') {
     if (prioOk) for (const c of priorityCandidates(b.scopedVms, { byVm: b.match?.byVm || null, marks, veeamKnown: b.row.veeam != null || !b.linked, absentKnown: !b.row.veeamAbsentUnknown, now, cloneOf })) {
       prio.push({ ...c, vcenterId: vc.id, vcName: vc.name || vc.id });
     }
-    rows.push({ id: vc.id, name: vc.name || vc.id, ...b.row, pa: finishSiteAgg(pa), ...(vr.bareosKnown ? {} : { bareosUnknown: true, ...(vr.bareosDirFail ? { bareosDirFail: true } : {}) }), ...bx,
+    rows.push({ id: vc.id, name: vc.name || vc.id, ...b.row, pa: finishSiteAgg(pa), ...(vr.bareosKnown ? {} : { bareosUnknown: true, ...(vr.bareosDirFail ? { bareosDirFail: true } : {}), ...(vr.bareosSetUnread ? { bareosSetUnread: true } : {}) }), ...bx,
       w: marksWritable(req, snap, vc.id), veeamAuth: b.views.filter((v) => v.authStopped).length,
       veeamReason: b.vcnt?.reason || '', veeamServers: b.views.length, veeamFailed: b.vcnt?.failed || 0, veeamStale: b.vcnt?.stale || 0,
       ...(b.vcnt?.hostMismatch ? { hostMismatch: true } : {}), snapReason: b.sc?.reason || '', ...(isMockMode() && b.linked && !veeamLinked(vc.id) ? { demo: true } : {}) });
@@ -804,7 +804,7 @@ async function summaryData(req, snap, scope, region = '') {
   const prioTotal = prio.length;
   prio.sort(priorityRank);
   if (prio.length > PRIORITY_MAX) prio = prio.slice(0, PRIORITY_MAX);
-  const totals = { ...backupTotals(rows), pa: sumSiteAggs(rows.map((r) => r.pa)), bareosUnknownSites: rows.filter((r) => r.bareosUnknown).length, bareosDirFailSites: rows.filter((r) => r.bareosDirFail).length,   // 53회차 S1: 그중 Director 조회 실패
+  const totals = { ...backupTotals(rows), pa: sumSiteAggs(rows.map((r) => r.pa)), bareosUnknownSites: rows.filter((r) => r.bareosUnknown).length, bareosDirFailSites: rows.filter((r) => r.bareosDirFail).length, bareosSetUnreadSites: rows.filter((r) => r.bareosSetUnread).length,   // 53회차 S1: 그중 Director 조회 실패
     stuck: rows.some((r) => Number.isFinite(r.stuck)) ? rows.reduce((n, r) => n + (Number.isFinite(r.stuck) ? r.stuck : 0), 0) : null };
   // v2.837 두 카드 — EM 은 전 법인 자료라 전체 범위 계정만(범위 계정은 null · 화면 '—' — /tools/backup-em 과 같은 게이트) · Director 조회 상태는 범위 안 법인의 Director 만
   const em = allowed ? null : await emSummary(now);
@@ -812,7 +812,7 @@ async function summaryData(req, snap, scope, region = '') {
   let bareosPolicy = null;
   const regionSet = region ? new Set(vcs.map((v) => v.id)) : allowed;   // v3.10.21 리전 보기면 Director 정책 요약(풀 · 스케줄 · 다음 회차)도 그 리전 법인만 — 리전이 없으면 사용자 범위 그대로(null = 전체)
   try { if (bset) bareosPolicy = bareosPolicySummary(bset, regionSet, bareosRegistryLoadError() ? [] : bareosJobDigests(), { now, demo: bareosIsDemoActive() }); } catch { bareosPolicy = null; }
-  return { ok: true, at: Date.now(), scope, region, regions: regionsOf(vcsAll), rows, totals, bareosGroups: bareosGroupCounts(new Set(vcs.map((v) => v.id)), now), bareosPolicy, directors: bareosDirectorHealth(rows, bset), em, emFleetWide: !!(em && region), priority: prioOk ? { items: prio, total: prioTotal, truncated: prioTotal > prio.length || undefined } : { withheld: 'detail-tool' }, ...(admin ? { runningJobs: jobs } : {}), registryUnreadable: registryBroken() || undefined,
+  return { ok: true, at: Date.now(), scope, region, regions: regionsOf(vcsAll), rows, totals, bareosGroups: bareosGroupCounts(new Set(vcs.map((v) => v.id)), now), bareosPolicy, directors: bareosDirectorHealth(rows, bset), em, emFleetWide: !!(em && region), priority: prioOk ? { items: prio, total: prioTotal, truncated: prioTotal > prio.length || undefined } : { withheld: 'detail-tool' }, ...(admin ? { runningJobs: jobs } : {}), registryUnreadable: registryBroken() || undefined, bareosSettingsUnreadable: bareosSettingsUnreadable() || undefined,
     marksUnreadable: unreadable || undefined, marksCorruptKept: (!unreadable && marksCorruptKept()) || undefined };
 }
 
@@ -840,7 +840,7 @@ async function detailData(req, snap, t, scope) {
   return { ok: true, at: now, scope, vcenter: { id: vc.id, name: vc.name || vc.id }, row: { ...b.row, veeamReason: b.vcnt?.reason || '', snapReason: b.sc?.reason || '', ...(b.vcnt?.hostMismatch ? { hostMismatch: true } : {}) },
     linked: b.linked, servers: views, snapDays: b.ev?.days ?? null, snapSource: b.ev?.source || '', vms, ...(b.match?.aliasHosts && admin ? { aliasHosts: b.match.aliasHosts } : {}),
     writable: marksWritable(req, snap, vc.id), marksUnreadable: unreadable || undefined, marksCorruptKept: (!unreadable && marksCorruptKept()) || undefined,
-    bareosUnreadable: !vr.bareosKnown || undefined, bareosDirFail: vr.bareosDirFail || undefined };   // 버그 점검 W2: Bareos 원장을 못 읽었다 — 화면의 Bareos 칩은 '—'(0 이 아니다) · 53회차 S1: 그 까닭이 Director 조회 실패
+    bareosUnreadable: !vr.bareosKnown || undefined, bareosDirFail: vr.bareosDirFail || undefined, bareosSetUnread: vr.bareosSetUnread || undefined };   // 버그 점검 W2: Bareos 원장을 못 읽었다 — 화면의 Bareos 칩은 '—'(0 이 아니다) · 53회차 S1: 그 까닭이 Director 조회 실패
 }
 
 /**
@@ -858,22 +858,25 @@ function backupVmRows(vc, b, { now = Date.now(), marks = getMarks(), unreadable 
   //   '백업 안 된 VM' · 일일 메일이 '모름' 대신 '오래됨(확정)' 으로 보였다. 그 법인은 원장을 못 읽은 것과 같이 '모름'(null)으로 둔다(소비처가 이미 그 판정을 한다).
   //   Director 를 묶지 않은 법인(unset)은 빼지 않는다 — 방식 bareos 인 VM 의 '미등록' 은 실제로 아는 사실이다.
   const dirInfo = bareosDirInfoOf(vc.id);
-  const dirFail = !!dirInfo && !dirInfo.resultsKnown && (dirInfo.state === 'auth' || dirInfo.state === 'error');
+  // 화면 반증 6회차 S6-1: Bareos 설정 파일을 못 읽으면 폴러도 Director 를 모른다(빈 설정) — 원장의 결과는 옛 값이다. Director 조회 실패와 같이 '모름'(null)이되
+  //   까닭은 따로 싣는다(화면이 'Director 조회 실패' 라고 말하지 않게).
+  const setUnread = bareosSettingsUnreadable();
+  const dirFail = !setUnread && !!dirInfo && !dirInfo.resultsKnown && (dirInfo.state === 'auth' || dirInfo.state === 'error');
   const partialPoll = !!dirInfo?.partial;   // 반증 G1(55회차 #9): 잘린 조회 — 진행 중 VM 의 결과는 모름(법인 칩 · 그룹 · CSV 와 같은 판정)
   const ledger = bareosStatesOf(vc.id);   // 반증 F1: 원장 그대로(지난 실패 · 경고 실행 기록은 Director 가 지금 닿지 않아도 사실이다 — 오류 목록 · 멈춤 의심은 이것으로)
-  const bareos = dirFail ? null : ledger;   // v2.828 — Bareos 잡(원장) · 못 읽으면 null(Bareos 칸 '모름') · 53회차 S1: Director 조회 실패면 현재 결과는 모름
+  const bareos = dirFail || setUnread ? null : ledger;   // v2.828 — Bareos 잡(원장) · 못 읽으면 null(Bareos 칸 '모름') · 53회차 S1: Director 조회 실패면 현재 결과는 모름
   // 101회차 I1: Director 스케줄의 다음 실행은 정책 수집본 + 원장의 잡(있음 · 켜짐)으로 정한다 — 조회 결과가 아니다. 53회차 S1 이 bareos 를 null 로 넘겨
   //   Director 조회 실패 법인의 '다음 예정' 이 포탈 그룹 회차만 남았다(같은 수집본을 쓰는 백업 일정 화면에는 그 회차가 보인다) — 원장(ledger)으로
   const groupNext = bareosGroupNext(vc.id, now, ledger);   // v2.835 — VM id → 다음 그룹 회차 { at, lv, g } · v2.839 Director 스케줄 { at, lv, s }(못 읽으면 빈 맵 — 칸 '—')
   const vms = b.scopedVms.map((vm) => vmBackupView(vm, b.match?.byVm?.[vm.id], b.ev?.byVm?.[vm.id], { veeamKnown: veeamKnown || !b.linked, snapKnown, absentKnown: !b.row.veeamAbsentUnknown, now, mark: markView(marks[vm.id]),
     clone: withClone ? (clones ? cloneView(clones.get(vm.id)) : null) : undefined })).map((row) => withBareos(row, bareos, unreadable, partialPoll))
     .map((row) => { const nx = groupNext.get(row.id); return { ...row, ...policyFields(row, { marksKnown: !unreadable, bareosKnown: bareos != null, now }), ...(nx ? { nx } : {}) }; });
-  return { vms, bareosKnown: bareos != null, bareos, ledger, ...(dirFail ? { bareosDirFail: true } : {}) };
+  return { vms, bareosKnown: bareos != null, bareos, ledger, ...(dirFail ? { bareosDirFail: true } : {}), ...(setUnread ? { bareosSetUnread: true } : {}) };
 }
 
 /** 53회차 S1: 이 vCenter 의 Director 상태(directorInfo 하나 — 현황판 · 그룹과 같은 판정). 판정을 못 하면 null(예전대로 — 결과를 안다고 본다). */
 function bareosDirInfoOf(vcenterId) {
-  try { return bareosDirectorInfo(vcenterId, bareosEffectiveSettings(), bareosPollerStatus(), bareosIsDemoActive()); } catch { return null; }
+  try { const s = bareosReadableSettings(); return s ? bareosDirectorInfo(vcenterId, s, bareosPollerStatus(), bareosIsDemoActive()) : null; } catch { return null; }
 }
 
 /** v2.836 Summary 의 Bareos 카드 — 범위 안 법인의 백업 그룹 수 · 예약이 켜진 그룹 수. 그룹 파일을 못 읽으면 null(0 이 아니다). */
@@ -1043,7 +1046,7 @@ async function scheduleData(req, snap, scope, region = '') {
   const week = now + 7 * 86_400_000; const h24 = now + 86_400_000;
   // v2.839 Director 스케줄 회차(정책 수집본 — 그 법인의 포탈 잡이 든 회차만 · Director 에 접속하지 않는다)
   let dirItems = new Map();
-  try { dirItems = directorScheduleItems(bareosEffectiveSettings(), bareosRegistryLoadError() ? [] : bareosJobDigests(), now, week, { demo: bareosIsDemoActive() }); } catch { dirItems = new Map(); }
+  try { const bs = bareosReadableSettings(); if (bs) dirItems = directorScheduleItems(bs, bareosRegistryLoadError() ? [] : bareosJobDigests(), now, week, { demo: bareosIsDemoActive() }); } catch { dirItems = new Map(); }   // 6회차 S6-1: 못 읽으면 Director 회차 모름(응답 표지)
   const sites = [];
   for (const vc of vcs) {
     await maybeYield();
@@ -1061,7 +1064,7 @@ async function scheduleData(req, snap, scope, region = '') {
     return { id: x.id, name: x.name, veeam: v.slice(0, MAX_ITEMS_PER_SITE), bareos: x.bareos ? g.slice(0, MAX_ITEMS_PER_SITE) : null, overlap: overlapOf(v, g), more: Math.max(0, v.length - MAX_ITEMS_PER_SITE) + Math.max(0, g.length - MAX_ITEMS_PER_SITE),
       ...(x.bareos ? { groups: groupOverlaps(v, g) } : {}) };
   });
-  return { ok: true, at: now, hours: 24, rows, days: sevenDays(sites.map((x) => ({ veeam: x.veeam, bareos: x.bareos || [] })), dayStartMs(dayIndex(now))), ...(groups ? {} : { groupsUnreadable: true }) };
+  return { ok: true, at: now, hours: 24, rows, days: sevenDays(sites.map((x) => ({ veeam: x.veeam, bareos: x.bareos || [] })), dayStartMs(dayIndex(now))), ...(groups ? {} : { groupsUnreadable: true }), ...(bareosSettingsUnreadable() ? { bareosSettingsUnreadable: true } : {}) };   // 6회차 S6-1: Director 회차 모름
 }
 
 /**
@@ -1077,7 +1080,7 @@ async function errorsData(req, snap, scope, days, region = '') {
   for (const vm of snap?.vms || []) { const a = vmsBy.get(vm.vcenterId); if (a) a.push(vm); else vmsBy.set(vm.vcenterId, [vm]); }
   const maybeYield = createYielder(15);
   const now = Date.now(); const since = now - days * 86_400_000; const marks = getMarks(); const unreadable = marksUnreadable();
-  let bset = null; try { bset = bareosEffectiveSettings(); } catch { bset = null; }
+  let bset = null; try { bset = bareosReadableSettings(); } catch { bset = null; }   // 6회차 S6-1: 못 읽으면 null — 대행 · 멈춤 의심은 모름
   let byDir = {}; try { byDir = bareosPollerStatus().directors || {}; } catch { byDir = {}; }
   const rows = []; const collect = []; let bareosUnknownSites = 0; const seenDir = new Set();
   for (const vc of vcs) {
@@ -1173,8 +1176,8 @@ function bareosGroupNext(vcenterId, now, bareos = null) {
   } catch { /* 모름 — 그룹 회차 없음 */ }
   // v2.839 Director 스케줄의 다음 실행(정책 수집본 — Director 에 접속하지 않는다) — 그룹 회차보다 이르면 그것을(둘 다 돌면 먼저 도는 것)
   try {
-    if (bareos) {
-      const st = bareosEffectiveSettings();
+    const st = bareos ? bareosReadableSettings() : null;   // 6회차 S6-1: 못 읽으면 Director 회차 모름(빈 설정으로 잡의 Director 를 정하지 않는다)
+    if (bareos && st) {
       const byDir = new Map();
       for (const [vmId, j] of bareos) {
         if (!j?.bareosJob || j.enabled === false) continue;
@@ -1319,9 +1322,10 @@ async function backupObserveData(snap) {
       }),
     };
     const dir = bareosDirInfoOf(vc.id);
+    const setUnread = bareosSettingsUnreadable();   // 6회차 S6-1: 못 읽으면 매핑 모름(null) — 'unset'(미설정)으로 단정하지 않는다
     const bmsg = vr.ledger ? new Map(bareosRows(vr.ledger, null, { id: vc.id, name: vc.name || vc.id }, 0).map((x) => [String(x.jobid), x.msg])) : new Map();
     const bareos = {
-      mapped: !!dir && dir.state !== 'unset', state: dir?.state || 'unset', resultsKnown: !!dir?.resultsKnown && !!vr.ledger, partial: !!dir?.partial, at: dir?.at ?? null,
+      mapped: setUnread ? null : !!dir && dir.state !== 'unset', state: setUnread ? 'unreadable' : dir?.state || 'unset', resultsKnown: !setUnread && !!dir?.resultsKnown && !!vr.ledger, partial: !!dir?.partial, at: dir?.at ?? null,
       // v3.59 관측용 잡 — 판정 · 중복 제거 · 완결 근거는 backupLedger.bareosJobView 하나(시험이 실제 보기 모양으로 부른다)
       jobs: vr.ledger ? [...vr.ledger.values()].filter((j) => !j.demo || bareosIsDemoActive()).map((j) => bareosJobView(j, (id) => bmsg.get(String(id)))) : [],
     };

@@ -133,6 +133,7 @@ export default function BackupSummaryTool() {
       </div>
       {csvErr && <div className="card" style={{ padding: '8px 12px', color: TONE.bad, fontSize: 12 }}>CSV 내보내기 실패 — {csvErr?.status === 403 ? 'CSV 권한이 없습니다.' : String(csvErr.message || csvErr)}</div>}
       {data.registryUnreadable && <div className="card" style={{ padding: '8px 12px', color: TONE.bad, fontSize: 12 }}>Veeam 서버 등록부를 읽지 못해 Veeam 기준은 모두 확인 불가입니다 — 설정 › Veeam 백업 서버를 확인하세요.</div>}
+      {data.bareosSettingsUnreadable && <div className="card" data-bareos-set-unread="" style={{ padding: '8px 12px', color: TONE.bad, fontSize: 12 }}>Bareos 설정 파일을 읽지 못해 Bareos 매핑 · Director 상태 · 결과는 모두 확인 불가입니다 — Bareos 백업 › 설정에서 원인을 확인하세요.</div>}
       {data.marksUnreadable && <div className="card" style={{ padding: '8px 12px', color: TONE.bad, fontSize: 12 }}>백업 정책 표시 파일을 읽지 못해 정책 수는 모름입니다 — Detail 의 안내를 확인하세요.</div>}
 
       {/* 숫자 줄 6칸(시안 ① — 1440 = 한 줄 · 400 = 2열) */}
@@ -187,7 +188,8 @@ export default function BackupSummaryTool() {
             {t.stuck == null ? <Chip tone="muted" title="Bareos › 진행 현황 화면이 열려 최근 조회한 값이 있을 때만 셉니다">멈춤 의심 —</Chip> : <Chip tone={t.stuck ? 'warn' : 'muted'}>멈춤 의심 {fmtNum(t.stuck)}</Chip>}
             <Chip tone={pa?.mmBy?.bareos || pa?.bmis ? 'warn' : 'muted'} title="미등록 = 정책 Bareos 인데 잡 없음 · 방식 불일치 = Bareos 잡이 있는데 정책이 Bareos 가 아님">미등록 {fmtNum(pa?.mmBy?.bareos)} · 방식 불일치 {fmtNum(pa?.bmis)}</Chip>
             {dirs && <Chip tone={dirs.failed ? 'bad' : 'muted'}>Director 조회 실패 {fmtNum(dirs.failed)}</Chip>}
-            {t.bareosUnknownSites - (t.bareosDirFailSites || 0) > 0 && <Chip tone="bad">원장 못 읽은 법인 {fmtNum(t.bareosUnknownSites - (t.bareosDirFailSites || 0))}</Chip>}
+            {t.bareosUnknownSites - (t.bareosDirFailSites || 0) - (t.bareosSetUnreadSites || 0) > 0 && <Chip tone="bad">원장 못 읽은 법인 {fmtNum(t.bareosUnknownSites - (t.bareosDirFailSites || 0) - (t.bareosSetUnreadSites || 0))}</Chip>}
+            {t.bareosSetUnreadSites > 0 && <Chip tone="bad">설정 못 읽음 — 법인 {fmtNum(t.bareosSetUnreadSites)}곳 결과 모름</Chip>}
             {t.bareosDirFailSites > 0 && <Chip tone="bad">Director 조회 실패 법인 {fmtNum(t.bareosDirFailSites)} — 결과 모름</Chip>}
           </div>
         </section>

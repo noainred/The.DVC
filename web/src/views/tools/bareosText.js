@@ -225,6 +225,8 @@ export function directorLine(d) {
   const hidden = demoOmitNote(d, 'directors');
   if (hidden && !(Array.isArray(d.directors) && d.directors.length)) return hidden;
   if (d.demo) return '데모 Director(합성 응답 — 어디에도 접속하지 않습니다). 설정 › 백업 › Bareos 백업 서버 › Director 에서 실제 Director 를 추가하면 그쪽으로 바뀝니다.';
+  // 화면 반증 6회차: 설정 파일을 못 읽으면 Director 목록이 빈 것은 '없음' 이 아니라 '모름' 이다 — '추가하세요' 라고 하지 않는다(아래 배너가 원인을 말한다)
+  if (d.settingsLoadError) return '**Director 모름** — 설정 파일을 읽지 못해 법인 Director 를 알 수 없습니다. 파일을 고치기 전에는 조회 · 등록 · 실행을 하지 않습니다.';
   if (!d.configured) {
     const n = Array.isArray(d.directors) ? d.directors.length : 0;
     // Chromium 확인: Director 를 추가한 뒤에도 '추가하고' 라고 말했다 — 있으면 '접속값이 덜 됐다' 로

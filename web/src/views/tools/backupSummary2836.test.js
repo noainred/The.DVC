@@ -63,6 +63,8 @@ describe('v2.836 Summary — 세 묶음 · RPO · KPI · 정렬', () => {
   });
   it('법인 이름 아래 — 못 읽은 쪽을 밝힌다', () => {
     expect(siteNote({ veeamState: 'unlinked', bareosUnknown: true })).toBe('Veeam 연동 없음 · Bareos 원장 못 읽음');
+    // 보안 잔여 11-27 화면 반증 6회차 S6-1: 설정 파일 못 읽음 — 원장 못 읽음 · Director 조회 실패라고 말하지 않는다
+    expect(siteNote({ veeamState: 'ok', pa: { pol: {} }, bareosUnknown: true, bareosSetUnread: true, bareosDirFail: true })).toBe('Bareos 설정 파일 못 읽음 — 매핑 · 결과 모름');
     expect(siteNote({ veeamState: 'ok', pa: { pol: null } })).toBe('정책 모름');
     expect(siteNote({ veeamState: 'ok', pa: { pol: {} } })).toBe('');
   });

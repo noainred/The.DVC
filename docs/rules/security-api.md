@@ -972,16 +972,18 @@
         그룹 실행 202 뒤 실패 · 정책 수집 400 · Director 수정 404 · 통합 현황 '미설정' 20곳(N5-1 · N5-2). 회차마다 새 자리가 나오므로 부분 수정을 멈추고 구조를 바꿨다:
         `routes/api/bareosGate.js` — Bareos 라우트는 모두 `gatedBareosApi(api)` 감싸개로 등록되고(api.js 의 `registerBareos*` 7개), **허용 목록에 없는 라우트는 마지막 처리 함수 바로 앞에
         `bareosSettingsGate`(503 `settings-unreadable`)가 붙는다** — 앞의 역할 · 권한 미들웨어는 그대로 먼저 돈다(operator 403 유지). 새 라우트도 저절로 막힌다.
-        경로는 글자만(정규식 · 배열 · 'tools/bareos-' 밖 · 마지막 처리 함수 없음은 등록 때 던진다). 실측 88개 중 79개 관문 · 9개 허용.
-        허용 목록 9개 = 설정을 고치는 길(목록 GET — `settingsLoadError` 를 싣는다 · 설정 GET · 설정 PUT · Director 추가 — 읽기 오류면 저장이 409, 손상이면 저장이 푼다) + 멈추는 동작(그룹 회차 중단 ·
-        재해 복구 회차 멈춤 · 설치 작업 멈춤) + 설치 화면 조회(번들 · 작업 진행). 넓힐 때는 시험 목록 · 이 문단을 함께.
+        경로는 글자만(정규식 · 배열 · 'tools/bareos-' 밖 · 마지막 처리 함수 없음은 등록 때 던진다). 실측 88개 중 79개 관문 · 9개 허용(6회차 뒤 80 · 8 — 아래).
+        허용 목록 9개 = 설정을 고치는 길(목록 GET — `settingsLoadError` 를 싣는다 · 설정 GET · 설정 PUT · Director 추가 — 읽기 오류면 저장이 ~~409~~ **400**(정정 — 반증 6회차 N6-5 재현:
+        Director 추가 catch 가 400 고정 · 설정 PUT 은 거절 code 가 `registry-unreadable` 이라 400), 손상이면 저장이 푼다) + 멈추는 동작(그룹 회차 중단 ·
+        재해 복구 회차 멈춤 · 설치 작업 멈춤) + ~~설치 화면 조회(번들 · 작업 진행)~~ 설치 작업 진행 조회(6회차 S6-4 — 설치 화면 조회는 뺐다). 넓힐 때는 시험 목록 · 이 문단을 함께.
         판정 함수는 `service.settingsUnreadableError` 하나(대상 등록 · Director 세션 · 등록 가능 판정과 같은 글자). 관문은 판정 예외를 삼키지 않는다(삼키는 분기는 닿지 않는 코드였다 — 변이 MG_failOpen 생존으로 확인 · 제거).
         4회차의 라우트별 판정(`sendIfSettingsUnreadable` · `noDirectorReply` · `sendNoDirector`)과 그룹 · 정책 · 관리 라우트의 인라인 검사는 지웠다(관문 하나로).
       - 관문 뒤의 두 번째 잠금: `orphanOf` 는 못 읽으면 고아가 아니다(S5-1 — 관문을 빼도 삭제 · 취소가 원장만 지우지 않게) · 등록 가능 판정의 숨김 판본은 못 읽음도 'no-site' 가림 문구로.
       - S5-2(4회차 수정이 만든 회귀 — 재현): withDirector 가 `settings-unreadable` 을 던지게 된 뒤 그룹 실행기의 '보내지 못함' 분류(`groupRunner.NOT_SENT_CODES`)에 그 코드가 없어 보내지도 않은 VM 이
         '실패' 로 셌다 → 코드를 넣었다(v2.830 L3 '보내기 전에 멈춘 것은 실패가 아니다').
       - N5-2(판독 → 실행 시험): 재해 복구 실행기 틱이 못 읽음을 '법인 Director 가 설정에 없습니다' 로 멈췄다 → `drGateBlock` 앞에서 못 읽음이면 회차를 '설정 파일을 읽지 못해' 사유로 멈춘다(paused · 복원 명령 0 — `bareosDr2` ⑱).
-      - N5-3: 데모 계정은 관문을 지나간다 — 데모 판본은 실제 설정을 보지 않는다(데모 Director 만 · 못 읽으면 가린 판본). 실제 설정의 못 읽음 503 을 데모 계정에 싣지 않는다(`demo.md` · portal-check/field 와 같은 원칙).
+      - N5-3: 데모 계정은 관문을 지나간다 — ~~데모 판본은 실제 설정을 보지 않는다~~(정정 — 반증 6회차 N6-1 재현: 관리자 전용 라우트에서만 맞다. 도구 권한 라우트(현황 · 세부 · 정책 · 풀)는
+        데모 계정에게 operator 판본(실제 설정으로 계산 — v2.743)이라 못 읽으면 '미설정' 을 만들어 공용 캐시에 남겼다 → 6회차에 그 라우트는 데모 계정도 503)(데모 Director 만 · 못 읽으면 가린 판본). 실제 설정의 못 읽음 503 을 데모 계정에 싣지 않는다(`demo.md` · portal-check/field 와 같은 원칙).
         데모 계정의 쓰기 · 실제 Director 접속은 원래 경로가 403 으로 막는다.
       - 시험 `secResidual1127BareosUnreadable`(구조: 모든 Bareos 라우트의 관문 위치 · 앞 게이트 · 허용 목록 실재 · 감싸개의 등록 거절 / 실행: 읽기 오류 · 손상 두 갈래에서 쓰기 5종 503 · 원장 불변 · 22개 라우트 503 에
         '없음' 문구 0 · 허용 라우트 열림 · 데모 계정 503 없음) · `bareosDr2` ⑱. 변이 12건 잡힘(관문 삭제 허용 · 데모 막기 · 관문 위치 · 관문 무력화 · 라이브 직결 · orphanOf · NOT_SENT · 숨김 판정 ·
@@ -995,7 +997,7 @@
         남는 초선형(3만 개 이상)은 bash 의 compgen · 명령 치환 자체 비용이다(1만 6천 개에서 서브셸 하나 약 0.85초 — 실측). 함수 목록 쪽은 예전 루프 그대로(함수 이름에는 글롭 글자가 들 수 있고 보통 0개).
       - V-5(변이 MJ_ignoreAcyclic 생존): 시험 I1d 가 `Set.prototype.add` 호출 수를 세어 acyclic 판이 집합을 쓰지 않음(0) · 기본 판은 쓴다(≥100)를 실행으로 고정한다(4회차 U-1 회귀가 되살아나면 잡힌다).
       - 변이(5회차): 위 Bareos 12건 + G2 5건(MS_nosent · MS_umaskOld · MS_noGlobChk · MJ_ignoreAcyclic · MS_quad) 모두 잡힘.
-      - 남긴 것: 설정을 못 읽는 동안 폴러는 '설정 없음(configured:false)' 으로 돈다(화면 상단 배너가 못 읽음을 알린다) · 설치 번들 라우트도 못 읽는 동안 막힌다(기본 거절) ·
+      - 남긴 것: ~~설정을 못 읽는 동안 폴러는 '설정 없음(configured:false)' 으로 돈다(화면 상단 배너가 못 읽음을 알린다)~~(6회차 N6-4 에서 고침 — 서비스 점검이 그 상태를 '비활성(설정에서 꺼짐)' 으로 칠했다) · 설치 번들 라우트도 못 읽는 동안 막힌다(기본 거절) ·
         `LC_*` 허용(2회차 설계 — SSH AcceptEnv 로 들어온 임의 LC_ 변수도 넘어간다) · 화면 N5-4 A2b(스윕 호출부가 상수 파일 이름을 넘기는 변이)는 생존 · N5-5 복원 · 재해 복구 네 곳은 관문 구조 단언 + 22개 스윕으로 덮고 라우트별 실행 시험은 없다.
     - **반증 6회차(2026-12-06 — G2 must 0 · should 0 · nit 2 · 참고 4) 반영**: 5회차 V-1~V-6 은 재현으로 닫힘(umask 0000~0777 512개 전수가 '022 와 합침' 과 같음 · 4천 개 × 206자 0.42초 / 5회차 26.5초 ·
       셸 옵션 nullglob · failglob · extglob · globstar · nocaseglob · dotglob · set -f · -u · -e · posix 조합 모두 허용 목록만 남김 · 호출자의 IFS 는 함수 뒤 복원).
@@ -1005,6 +1007,27 @@
       - 참고 2(재현): `vp_as_user` 의 `$(compgen -e)` 가 실패하면 빈 목록이라 SECRETS_KEY · SUDO_USER 까지 떼고 0 으로 내렸다(새지는 않지만 키 · 감사 호출자 없이 돈다) → 끝 표지로 받고 못 받으면 126(시험 G2e 덫 갈래).
       - 변이 5건 잡힘(MS_nosentFn · 미리 떼기 제거 · 미리 떼기에서 IFS 만 제거 · vp_as_user 표지 확인 제거 · 표지 없는 옛 꼴).
       - G2i 10초 상한의 여유: CPU 1/4 흉내(한 코어에 바쁜 루프 셋)에서 함수 안쪽 1.26~1.28초(반증 측정 — 실제 CI 러너 속도는 못 잼).
+    - **반증 6회차 화면(2026-12-06 — Bareos 설정 못 읽음 · must 0 · should 4 · nit 6) 반영** — 관문은 관문 안을 덮었고, 이번에는 **관문 밖 소비처 · 관문 자체**가 나왔다:
+      - S6-1(재현): 백업 현황(`routes/api/veeam.js` — Veeam · Bareos 통합이라 관문 밖)이 `effectiveSettings()`(못 읽으면 빈 설정)로 모든 법인을 'Bareos 미설정 · 매핑 없음' 으로 세고
+        Director 카드 0개 · 일정의 Director 회차 0 · 정기 점검 보고 적재가 매핑 'unset' 이었다 → `service.readableSettings()`(못 읽으면 **null**) · `isSettingsUnreadable()` 를 쓴다.
+        행 `bareosUnknown + bareosSetUnread`(Director 조회 실패라고 말하지 않는다) · 합계 `bareosSetUnreadSites` · 응답 `bareosSettingsUnreadable`(현황 · 일정) · `directors: null` ·
+        관측 `mapped: null · state: 'unreadable' · resultsKnown: false` · 정기 보고 3절은 그 법인을 (법인, Bareos) 모름으로(`periodic/backupService.js`). 웹: 현황 배너 · 칩 '설정 못 읽음 — 법인 N곳 결과 모름' ·
+        법인 메모 · 일정 주석 · 세부 '결과 모름(설정 파일 못 읽음)'. 일일 요약 메일은 만들지 않고 실패로 남긴다(원장 못 읽음과 같은 꼴 — 'Director id 법인 · 모두 모름' 메일 금지).
+      - S6-2(재현): 그룹 예약 틱이 빈 설정으로 그 회차를 '놓침' 으로 넘겼다(lastKey 전진 — 회복 뒤에도 그 회차는 돌지 않는다) → 못 읽는 동안 틱 전체 보류(`held: 'settings-unreadable'` · 경고 한 번 · 회복 로그) — `bareosGroups2830` ⑤.
+      - S6-3: 보류 중 시험이 deepEqual 로 전체 모양을 본다. S6-4: 설치 화면 조회(GET settings/install)를 허용 목록에서 뺐다(대상마다 '설치(Director 없음)' 로 보였다 — 설치 화면은 오류 상자로 503 사유를 보인다).
+        웹 Director 줄(`bareosText.directorLine`)은 `settingsLoadError` 면 '**Director 모름**' — 'Director 가 설정되지 않았습니다 — 추가하세요' 라고 하지 않는다.
+      - N6-1(재현): 데모 통과는 **관리자 전용**(`requireRole('admin')` 태그 하나) 라우트만(`bareosSettingsGateDemoPass` — 태그 `demoPass:true`) · 도구 권한 라우트 7개(현황 · 세부 · 정책 · 풀 · CSV 둘 · 배지)는 엄격 관문.
+        둘째 잠금: 응답 캐시 열쇠에 못 읽음 비트(`bareosViews.setUnreadBit` — 현황 · 세부 · 정책 · 풀 · 진행 현황). 실측 88개 = 데모 통과 73 · 엄격 7 · 허용 8.
+      - N6-2(변이 생존): 감싸개가 `use` · `param` · `all` · `route` 를 넘겨 관문을 타지 않는 처리기를 붙일 수 있었다 → 등록 때 던진다(원래 api 에 닿지 않음 — 시험이 대조).
+      - N6-3(남김 — 타협): 허용한 멈춤 동작 중 재해 복구 회차 멈춤 · 그룹 회차 중단은 그 버튼을 그리는 조회(`dr/runs` · `groups/tree` · `live`)가 관문에 막혀 화면에서 닿지 않는다(API 로만).
+        실행기가 스스로 멈추고(재해 복구) 그룹 틱이 보류하므로 피해는 작다. 설치 작업 멈춤은 닿는다.
+      - N6-4(재현): 서비스 점검의 Bareos 폴러 행이 '비활성(설정에서 꺼짐)' 이었다 → 못 읽으면 `enabled` 를 다시 계산하지 않고(켜짐) `warn` + 사유 · 조회 틱은 Director 를 부르지 않고 `settingsUnreadable` 만 남긴다.
+      - N6-5: 위 5회차 문단의 409 · 데모 서술을 정정(취소선). health/run 의 인라인 `settingsLoadError` 503 두 곳은 관문 뒤라 닿지 않는 코드다(지우지 않았다 — 관문을 빼면 둘째 잠금).
+      - N6-6(변이 생존): 재해 복구 실행기의 못 읽음 멈춤이 파일에 남는지 `bareosDr2` ⑱ 이 `bareos-dr-runs.json` 을 읽어 본다.
+      - 소비처 전수 분류(시험 ③): Bareos 설정을 읽는 파일 26개는 관문 라우터 · 못 읽음 판정 · `readableSettings` · 검토 사유(REVIEWED 8개 — 관문 라우트에서만 부름 · 데모 전용 · Director 0개면 먼저 돌아감) 중 하나여야 통과한다.
+        새 소비처는 분류해야 시험이 녹색이 된다. veeam.js 는 `effectiveSettings` 를 쓰지 않는다(소스 대조).
+      - 시험: `secResidual1127BareosUnreadable` 5개(구조 · 소스 · 실행 두 갈래 · 소비처 분류) · `bareosGroups2830` ⑤ · `bareosDr2` ⑱ · `periodicBackup3590` ⑨ · 웹 `bareosText` · `backupSummary2836`.
+        변이: 실행 중(결과는 다음 커밋에 적는다)
 
 - **root 로 넘기는 sudo 는 인자 무제한 명령을 허용하지 않는다 — root 소유 인자 검사 래퍼**(보안 잔여 11-27 M-5 — 2026-09-12 감사 M-5 · 2026-11-08 OLD-1 · 사용자 결정 '래퍼로 제한' ·
   `packaging/offline/vmware-portal-firewall-cmd` → `/usr/local/libexec/vmware-portal-firewall-cmd` · 상세 `server/src/hostaccess/CLAUDE.md` '실행 경계' · 회귀 `server/test/secResidual1127FwWrapper.test.js` 16개 · 변이 45 중 44):

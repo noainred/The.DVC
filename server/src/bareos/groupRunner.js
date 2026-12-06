@@ -16,7 +16,7 @@ import { PRUNE_WAIT_MAX_MS } from './groupRetention.js';
 import { decideFire, CATCHUP_MS, slotKey, nextSlot } from './groupSchedule.js';
 import { jobDigests, markPending, patchJob, registryLoadError, inBatch, markCancelReq, applyRunRow, clearPending, runUnknownHeld, markRunUnknown } from './registry.js';
 import { unreadableNote } from '../util/registryCore.js';
-import { onDirector, isDemoActive, effectiveSettings } from './service.js';
+import { onDirector, isDemoActive, effectiveSettings, settingsUnreadableError } from './service.js';
 import { lateRunJobs } from './lateReplies.js'; // v2.938: 엣지 대행 늦은 회신 반영(제안 6번)
 import { jobDirectorId } from './settings.js';
 import { RUN_JOBS_MAX, MID_COMMAND_CODES } from './ops.js';
@@ -740,6 +740,7 @@ export function queueGroupPrune(groupId, opts = {}) {
 
 let _scanning = false;
 const _clockWarned = new Set();
+let _setHeldWarned = false;   // 화면 반증 6회차 S6-2: 설정 못 읽음 보류를 한 번 알린다(무음 보류 금지) — 풀리면 다시 알릴 수 있게 되돌린다
 /**
  * 예약 틱 한 번 — 돌릴 회차를 **한 번의 쓰기로** 차지하고(놓친 회차도 한 번에) 실행을 띄운다.
  * 같은 Director 의 그룹은 **차례로**, 다른 Director 끼리는 동시에(v2.830 검토 L10 — 같은 분에 그룹 수십 개가 한 Director 에 세션을 동시에 열면
@@ -752,6 +753,15 @@ export async function groupTick(now = Date.now(), { catchupMs = CATCHUP_MS } = {
   let fired = []; let missed = []; const runs = [];
   try {
     if (groupsLoadError() || registryLoadError()) return { scanned: false, fired, missed };
+    // 화면 반증 6회차 S6-2(재현): 설정을 못 읽으면 Director · 매핑을 모른다 — 회차를 차지하면(claimSlots) 실행은 '보내지 못함' 으로 끝나고 고쳐진 뒤에도
+    //   그 회차를 다시 돌리지 않았다(그날 밤 백업 없음). 그룹 · 원장 못 읽음과 같이 **보류**(회차를 잡지 않는다) — 시한은 따라잡기 범위(CATCHUP_MS):
+    //   그 안에 고쳐지면 다음 틱이 따라잡고, 넘으면 놓침으로 기록된다.
+    const setErr = settingsUnreadableError();
+    if (setErr) {
+      if (!_setHeldWarned) { _setHeldWarned = true; console.warn(`[bareos] 백업 그룹 예약을 보류합니다 — ${setErr.message} (고쳐지면 따라잡기 범위 안의 회차를 이어서 돌립니다)`); }
+      return { scanned: false, fired, missed, held: 'settings-unreadable' };
+    }
+    if (_setHeldWarned) { _setHeldWarned = false; console.log('[bareos] Bareos 설정을 다시 읽었습니다 — 백업 그룹 예약 보류를 풉니다.'); }
     const due = []; const miss = []; const byId = new Map();
     for (const g of listGroups()) {
       const nowKey = slotKey(now, g.schedule);   // v2.901: 그 그룹의 기준 시계로
@@ -804,4 +814,4 @@ export function startBareosGroupScheduler() {
   _timer.unref?.();
 }
 
-export function _resetGroupRunnerForTest() { _groupBusy.clear(); _queued.clear(); _pruning.clear(); _dirTail.clear(); _runs.clear(); _cancelling.clear(); _scanning = false; if (_timer) { clearInterval(_timer); _timer = null; } }
+export function _resetGroupRunnerForTest() { _groupBusy.clear(); _queued.clear(); _pruning.clear(); _dirTail.clear(); _runs.clear(); _cancelling.clear(); _scanning = false; _setHeldWarned = false; if (_timer) { clearInterval(_timer); _timer = null; } }

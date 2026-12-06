@@ -77,11 +77,22 @@ export function settingsUnreadableError() {
   return le ? fail('settings-unreadable', `Bareos 설정 파일을 읽지 못해 Director · 매핑을 확인하지 못했습니다(${unreadableNote(le, { short: true })}) — 설정 파일을 고친 뒤 다시 하세요.`) : null;
 }
 
-/** 화면·라우트가 쓰는 설정(데모면 메모리 데모 설정 — 파일은 그대로). 비밀번호 포함(내부 전용). */
+/** 화면·라우트가 쓰는 설정(데모면 메모리 데모 설정 — 파일은 그대로). 비밀번호 포함(내부 전용).
+ *  ⚠ 설정 파일을 못 읽어도 던지지 않고 **빈 설정**을 준다 — '모름' 을 가려야 하는 소비처는 readableSettings · settingsUnreadableError 를 쓸 것(아래). */
 export function effectiveSettings() {
   const s = loadSettings();
   return isDemoActive(s) ? demoSettings(store.get?.()) : s;
 }
+
+/**
+ * 화면 반증 6회차 S6-1(재현): 관문(routes/api/bareosGate.js) 밖 소비처 — 백업 서머리 · 일정 · 오류 목록 · 정기 점검 관찰 — 가 쓰는 설정.
+ *   못 읽었으면 **null(모름)** — effectiveSettings 의 빈 설정을 '매핑 없음 · Director 0' 으로 읽어 Bareos 법인 전부가 'Veeam 만' 으로 보였다.
+ *   새 소비처는 이것을 쓰거나 settingsUnreadableError 로 먼저 가를 것 — 시험(secResidual1127BareosUnreadable '소비처 분류')이 전수로 본다.
+ * @returns {object|null}
+ */
+export function readableSettings() { return settingsUnreadable() ? null : effectiveSettings(); }
+/** 지금 설정 파일을 못 읽었는가(판정 함수가 던지면 못 읽음 — fail-closed). 응답의 '모름' 표지용. */
+export function isSettingsUnreadable() { return settingsUnreadable(); }
 
 const AUTH_CODES = new Set(['auth', 'pam', 'tls']);
 /** 엣지 노드(중앙으로 push) — 엣지에서는 대행하지 않는다(엣지 자기 Bareos 설정의 agent 는 쓰지 않는다).

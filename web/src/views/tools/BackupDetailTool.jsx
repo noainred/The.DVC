@@ -240,7 +240,7 @@ export default function BackupDetailTool({ scope }) {
           <div style={{ minWidth: 0 }}>
             <div style={{ fontSize: 18, fontWeight: 800 }}>{data.vcenter?.name}</div>
             <div className="muted" style={{ fontSize: 12, overflowWrap: 'anywhere' }}>
-              Veeam {vs.text}{(data.servers || []).length ? ` · 서버 ${(data.servers || []).map((x) => x.name).join(', ')}` : ''} · Bareos 원장 {bareosUnknown ? (data.bareosDirFail ? '결과 모름(Director 조회 실패)' : '못 읽음') : '읽음'} · 기준 {shortTs(data.at)}{error ? ' · 최근 새로고침 실패 — 이전 값' : ''}
+              Veeam {vs.text}{(data.servers || []).length ? ` · 서버 ${(data.servers || []).map((x) => x.name).join(', ')}` : ''} · Bareos 원장 {bareosUnknown ? (data.bareosSetUnread ? '결과 모름(설정 파일 못 읽음)' : data.bareosDirFail ? '결과 모름(Director 조회 실패)' : '못 읽음') : '읽음'} · 기준 {shortTs(data.at)}{error ? ' · 최근 새로고침 실패 — 이전 값' : ''}
             </div>
           </div>
           <div className="flex wrap" style={{ gap: '10px 24px', marginLeft: 'auto' }}>
@@ -283,7 +283,7 @@ export default function BackupDetailTool({ scope }) {
           {/* 결정(2026-11-20) A9: 수집 목록 잘림도 같은 '모름' — 사유 문구는 absentUnknownText 하나(시험) */}
           {absentUnknownText(r) && <div style={{ flexBasis: '100%', fontSize: 12, color: '#fcd34d' }}>{absentUnknownText(r)}</div>}
           {veeamUnknown && <div style={{ flexBasis: '100%', fontSize: 12, color: '#fcd34d' }}>Veeam 쪽을 읽지 못해({vs.text}) 실제 백업의 Veeam 칸·정책≠실제·RPO 는 ‘모름’ 입니다 — 설정 › Veeam 백업 서버에서 상태를 확인하세요.</div>}
-          {bareosUnknown && <div style={{ flexBasis: '100%', fontSize: 12, color: '#fcd34d' }}>{data.bareosDirFail ? 'Bareos Director 조회가 실패(또는 인증 정지)해 원장의 결과가 옛 값일 수 있습니다 — 실제 백업의 Bareos 칸·정책≠실제·RPO 는 ‘모름’ 입니다(0 이 아님). Bareos › 진행 · 이력에서 Director 상태를 확인하세요.' : 'Bareos 원장을 읽지 못해 실제 백업의 Bareos 칸·정책≠실제·RPO 는 ‘모름’ 입니다(0 이 아님) — Bareos › 설정에서 원장 상태를 확인하세요.'}</div>}
+          {bareosUnknown && <div style={{ flexBasis: '100%', fontSize: 12, color: '#fcd34d' }}>{data.bareosSetUnread ? 'Bareos 설정 파일을 읽지 못해 Director · 매핑을 모릅니다 — 원장의 결과가 옛 값일 수 있어 실제 백업의 Bareos 칸·정책≠실제·RPO 는 ‘모름’ 입니다(0 이 아님). Bareos 백업 › 설정에서 원인을 확인하세요.' : data.bareosDirFail ? 'Bareos Director 조회가 실패(또는 인증 정지)해 원장의 결과가 옛 값일 수 있습니다 — 실제 백업의 Bareos 칸·정책≠실제·RPO 는 ‘모름’ 입니다(0 이 아님). Bareos › 진행 · 이력에서 Director 상태를 확인하세요.' : 'Bareos 원장을 읽지 못해 실제 백업의 Bareos 칸·정책≠실제·RPO 는 ‘모름’ 입니다(0 이 아님) — Bareos › 설정에서 원장 상태를 확인하세요.'}</div>}
           {Array.isArray(data.aliasHosts) && data.aliasHosts.length > 0 && <div className="muted" style={{ flexBasis: '100%', fontSize: 12 }}>Veeam 이 이 vCenter 를 {data.aliasHosts.map((h) => `‘${h}’`).join(', ')} 로 적었습니다 — VM 의 moref·이름이 맞아 같은 vCenter 로 맞췄습니다.</div>}
         </div>
       )}

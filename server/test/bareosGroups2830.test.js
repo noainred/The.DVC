@@ -441,6 +441,36 @@ test('⑤ 검토 M4 — 돌 차례인 회차를 틱 전에 스케줄을 고치�
   groups.deleteGroup(g.id);
 });
 
+test('⑤ 화면 반증 6회차 S6-2 — 설정 파일을 못 읽으면 회차를 잡지 않고 보류(한 번 알림) · 고쳐지면 따라잡는 범위 안의 그 회차를 돌린다', async () => {
+  for (const j of registry.listJobs()) registry.patchJob(j.id, { pending: null });
+  const ST = await import('../src/bareos/settings.js');
+  const f = path.join(tmp, 'bareos.json');
+  const g = groups.getGroup(G1);
+  const slot = S.nextSlot(g.schedule, Date.now() + 3 * 86_400_000);   // 앞 시험들이 쓰지 않은 회차
+  const key0 = g.lastKey;
+  D.cmds.length = 0;
+  const warn = console.warn; const seen = []; console.warn = (m) => seen.push(String(m));
+  try {
+    fs.renameSync(f, `${f}.s62`); fs.mkdirSync(f); ST._resetForTest();   // 읽기 오류(폴더) — 원본은 옆에 둔다(권한 그대로 되돌린다)
+    assert.ok(ST.settingsLoadError(), '시험 전제: 읽기 오류');
+    const a = await runner.groupTick(slot.at + 30_000);
+    const b = await runner.groupTick(slot.at + 60_000);
+    assert.deepEqual([a.fired, a.missed, a.held], [[], [], 'settings-unreadable']);
+    assert.deepEqual(b.fired, []);
+    assert.equal(groups.getGroup(G1).lastKey, key0, '회차를 차지하지 않았다(예전: 차지하고 보내지 못함으로 끝 — 고쳐져도 그 회차는 다시 돌지 않았다)');
+    assert.equal(D.cmds.filter((c) => c.startsWith('run ')).length, 0);
+    assert.equal(seen.filter((m) => /예약을 보류합니다/.test(m)).length, 1, '보류는 한 번 알린다(무음 금지 · 틱마다 아님)');
+  } finally {
+    console.warn = warn;
+    fs.rmSync(f, { recursive: true, force: true }); fs.renameSync(`${f}.s62`, f); ST._resetForTest();
+  }
+  assert.equal(ST.settingsLoadError(), null);
+  const c = await runner.groupTick(slot.at + 5 * 60_000);   // 따라잡는 범위(6시간) 안 — 보류했던 그 회차를 돌린다
+  assert.deepEqual(c.fired, [G1]);
+  assert.equal(groups.getGroup(G1).lastKey, slot.key);
+  for (const j of registry.listJobs()) registry.patchJob(j.id, { pending: null });
+});
+
 test('⑥ 검토 L3·L4 — 보내지 못함 · 실패 · 결과 모름을 나눈다(순수)', () => {
   assert.equal(runner.chunkErrorState({ code: 'auth-stopped' }), 'notsent');
   assert.equal(runner.chunkErrorState({ code: 'connect' }), 'notsent');
