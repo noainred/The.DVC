@@ -1034,6 +1034,8 @@ if [[ -x "$APP_DST/otp-enroll.sh" ]]; then vp_link vmware-portal-otp vmware-port
 if [[ -x "$APP_DST/release-verify.sh" ]]; then vp_link vmware-portal-verify vmware-portal-verify "패키지 서명 확인 도구"; fi
 # 계정 관리 콘솔 메뉴(v2.723) — 계정 생성·편집·비밀번호·계정별 로그인 방식·OTP·삭제. (/usr/local/bin/vmware-portal-users)
 if [[ -x "$APP_DST/user-admin.sh" ]]; then vp_link vmware-portal-users vmware-portal-users "계정 관리 메뉴"; fi
+# 받는 곳 키 가져오기(v3.83.0 묶음 C ⑨) — 이 노드의 root 키를 화면 승인 대기로 놓는다(키 저장소는 바꾸지 않는다 · 승인은 화면 + OTP). (/usr/local/bin/vmware-portal-keys)
+if [[ -x "$APP_DST/ssh-key-import.sh" ]]; then vp_link vmware-portal-keys vmware-portal-keys "SSH 키 가져오기(받는 곳)"; fi
 
 # 7) firewalld (optional, best-effort) ---------------------------------------
 if command -v firewall-cmd &>/dev/null && systemctl is-active --quiet firewalld; then
@@ -1065,3 +1067,4 @@ echo "    2) admin 으로 로그인 → 화면의 안내에 따라 OTP(QR) 등�
 echo "       비밀번호는 자동 삭제되고 이후에는 OTP 6자리로만 로그인합니다."
 echo "    · 웹 없이 콘솔에서 등록하려면: sudo vmware-portal-otp admin"
 echo "    · 계정 생성·편집·비밀번호·로그인 방식(콘솔 메뉴): sudo vmware-portal-users"
+echo "    · 이 노드의 SSH 개인키(예: root 키)를 화면 승인 대기로 놓기: sudo vmware-portal-keys import /root/.ssh/id_ed25519 --corp <vCenter id>  (목록: sudo vmware-portal-keys list)"

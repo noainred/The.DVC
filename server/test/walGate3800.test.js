@@ -47,9 +47,9 @@ test('① runSlicedTxn — 대수 상한 · 조각마다 차례 · COMMIT/ROLLBA
   const t = fakeTurn(log);
   const r = await runSlicedTxn(db, [1, 2, 3, 4, 5, 6, 7], (x) => { log.push(`run${x}`); clock += 1; }, { sliceMs: 1e9, maxItems: 3, now, yieldFn: async () => log.push('yield'), turn: t.fn });
   assert.deepEqual(r, { ok: true, done: 7, chunks: 3 });
-  assert.deepEqual(log, ['turn', 'BEGIN', 'run1', 'run2', 'run3', 'COMMIT', 'free', 'yield',
-    'turn', 'BEGIN', 'run4', 'run5', 'run6', 'COMMIT', 'free', 'yield',
-    'turn', 'BEGIN', 'run7', 'COMMIT', 'free'], '시간이 남아도 maxItems 에서 자른다 · 차례는 트랜잭션을 감싼다 · 양보는 차례를 놓은 뒤');
+  assert.deepEqual(log, ['turn', 'BEGIN IMMEDIATE', 'run1', 'run2', 'run3', 'COMMIT', 'free', 'yield',   // v3.82(반증 F2) IMMEDIATE
+    'turn', 'BEGIN IMMEDIATE', 'run4', 'run5', 'run6', 'COMMIT', 'free', 'yield',
+    'turn', 'BEGIN IMMEDIATE', 'run7', 'COMMIT', 'free'], '시간이 남아도 maxItems 에서 자른다 · 차례는 트랜잭션을 감싼다 · 양보는 차례를 놓은 뒤');
   assert.equal(t.held, 0); assert.equal(t.maxHeld, 1);
 
   // 시간 상한이 먼저 오면 그쪽에서 자른다(대수 상한은 '또' 거는 것)
@@ -67,11 +67,11 @@ test('① runSlicedTxn — 대수 상한 · 조각마다 차례 · COMMIT/ROLLBA
   const log4 = []; const t4 = fakeTurn(log4);
   const r4 = await runSlicedTxn({ exec(s) { log4.push(s); } }, [1, 2, 3], (x) => { if (x === 2) throw new Error('주입'); log4.push(`run${x}`); }, { sliceMs: 1e9, maxItems: 1, now, yieldFn: async () => {}, turn: t4.fn });
   assert.equal(r4.ok, false); assert.equal(r4.done, 1);
-  assert.deepEqual(log4, ['turn', 'BEGIN', 'run1', 'COMMIT', 'free', 'turn', 'BEGIN', 'ROLLBACK', 'free']);
+  assert.deepEqual(log4, ['turn', 'BEGIN IMMEDIATE', 'run1', 'COMMIT', 'free', 'turn', 'BEGIN IMMEDIATE', 'ROLLBACK', 'free']);
   assert.equal(t4.held, 0, '실패해도 놓았다');
   // BEGIN 자체가 던져도 놓는다
   const t5 = fakeTurn();
-  await assert.rejects(runSlicedTxn({ exec(s) { if (s === 'BEGIN') throw new Error('잠김'); } }, [1], () => {}, { turn: t5.fn, yieldFn: async () => {} }), /잠김/);
+  await assert.rejects(runSlicedTxn({ exec(s) { if (s === 'BEGIN IMMEDIATE') throw new Error('잠김'); } }, [1], () => {}, { turn: t5.fn, yieldFn: async () => {} }), /잠김/);
   assert.equal(t5.held, 0, 'BEGIN 실패에도 놓았다');
 });
 
@@ -94,11 +94,12 @@ test('② chunkedDelete — 조각마다 차례 · 던져도 놓는다 · 조각
 });
 
 test('③ 운영 배선 — 워커 체크포인트 DB 의 주 스레드 쓰기는 모두 차례를 거친다', () => {
-  // 워커 체크포인트를 쓰는 DB 는 이 다섯이다(늘면 아래 표에도 넣을 것)
+  // 워커 체크포인트를 쓰는 DB(늘면 아래 표 · walRelease3820 ⑦ 에도 넣을 것)
   const users = [];
   const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else if (e.name.endsWith('.js') && /walWorker:\s*true/.test(stripComments(fs.readFileSync(p, 'utf8')))) users.push(path.relative(SRC, p)); } };
   walk(SRC);
-  assert.deepEqual(users.filter((f) => f !== 'util/sqliteOpen.js').sort(), ['bmstor/historyDb.js', 'cvp/db.js', 'idrac/db.js', 'metrics/db.js', 'storage/db.js']);
+  assert.deepEqual(users.filter((f) => f !== 'util/sqliteOpen.js').sort(), ['bmstor/historyDb.js', 'bmusage/db.js', 'bmusage/monthStore.js', 'cvp/db.js', 'guestdisk/db.js', 'idrac/db.js',
+    'inventory/osDb.js', 'linkcheck/db.js', 'metrics/db.js', 'metrics/vmperfDb.js', 'pdu/db.js', 'ping/db.js', 'storage/db.js']);   // v3.82 여덟(walRelease3820 ⑦ 이 그쪽 배선을 본다)
   for (const f of ['metrics/db.js', 'idrac/db.js', 'bmstor/historyDb.js']) {
     const s = src(f);
     const dels = s.split('\n').filter((l) => l.includes('chunkedDelete('));
@@ -125,9 +126,10 @@ test('③ 운영 배선 — 워커 체크포인트 DB 의 주 스레드 쓰기�
       return sites.length > 0 && sites.every((k) => turned(k, call, depth + 1));
     };
     L.forEach((l, i) => {
-      if (!/exec\('BEGIN'\)/.test(l)) return;
+      // v3.82(반증 F2): 쓰기 트랜잭션은 BEGIN IMMEDIATE(walRelease3820 ⑨) — 둘 다 센다
+      if (!/exec\('BEGIN(?: IMMEDIATE)?'\)/.test(l)) return;
       begins++;
-      assert.ok(turned(i, /exec\('BEGIN'\)/g), `${f}:${i + 1} BEGIN 앞에 쓰기 차례가 없다(함수 ${L[fnStart(i)].trim().slice(0, 60)})`);
+      assert.ok(turned(i, /exec\('BEGIN(?: IMMEDIATE)?'\)/g), `${f}:${i + 1} BEGIN 앞에 쓰기 차례가 없다(함수 ${L[fnStart(i)].trim().slice(0, 60)})`);
     });
     assert.ok(begins >= 6, `${f} BEGIN ${begins}`);
     for (const l of L.filter((x) => x.includes('chunkedDelete(') && !/import/.test(x))) assert.match(l, /turn(: \(\) => walWriteTurn\(| \})/, `${f}: ${l.trim().slice(0, 90)} — 정리 조각도 차례를 거친다`);

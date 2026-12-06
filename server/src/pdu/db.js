@@ -19,6 +19,7 @@ import { config } from '../config.js';
 import { numOrNull } from '../util/numOrNull.js';
 import { openSqlite, createLockRetry } from '../util/sqliteOpen.js';
 import { chunkedDelete } from '../util/chunkedPrune.js';
+import { walWriteTurn } from '../util/walCheckpointer.js';   // v3.82: 체크포인트 · WAL 다시 시작은 워커 — 주 쓰기는 차례를 기다린다
 import { createYielder, yieldTurn } from '../util/timeSlice.js';
 const lockRetry = createLockRetry();
 
@@ -52,7 +53,7 @@ async function openInner() {
   try {
     const { DatabaseSync } = await import('node:sqlite');
     fs.mkdirSync(path.dirname(FILE), { recursive: true });
-    conn = openSqlite(new DatabaseSync(FILE));   // busy_timeout 먼저 · 잠금이면 닫고 던진다
+    conn = openSqlite(new DatabaseSync(FILE), { walWorker: true });   // busy_timeout 먼저 · 잠금이면 닫고 던진다 · v3.82 체크포인트는 워커(디스크 경합 실험 io2 — WAL fsync 최대 55ms · 6회)
     // v2.447(감사 S4): DB 파일 권한 0600 — 다른 DB 모듈(idrac/metrics/logs/ipam/vmtrack/capacity/ping)은
     // 전부 적용돼 있는데 이 파일만 빠져 있었다. 같은 호스트의 다른 로컬 사용자가 읽을 수 있었다.
     try { fs.chmodSync(FILE, 0o600); } catch { /* best effort */ }
@@ -114,7 +115,8 @@ export async function recordSnapshot(snap) {
   const db = await open();
   if (!db || !snap?.id) return false;
   const ts = Number(snap.collectedAt) || Date.now();
-  db.conn.exec('BEGIN');
+  const turnDone = await walWriteTurn(db.conn);   // v3.82: BEGIN … COMMIT 은 한 동기 구간 — 차례도 그 안에서 놓는다
+  try { db.conn.exec('BEGIN IMMEDIATE'); } catch (e) { turnDone(); throw e; }   // 예전과 같이 던진다 — 차례만 놓고
   try {
     for (const u of snap.units || []) {
       db.insSample.run(String(snap.id), ts, Number(u.index) || 1,
@@ -130,7 +132,7 @@ export async function recordSnapshot(snap) {
     try { db.conn.exec('ROLLBACK'); } catch { /* */ }
     console.error('[pdu-db] 적재 실패:', e.message);
     return false;
-  }
+  } finally { turnDone(); }
   // prune 은 스로틀 — 매 적재마다 DELETE 스캔하면 폴링이 그만큼 느려진다.
   if (++_tick % PRUNE_EVERY === 0) pruneOld(db).catch((e) => console.error('[pdu-db] prune 실패:', e.message));
   return true;
@@ -146,7 +148,8 @@ export async function recordSnapshots(list = [], { chunk = 200 } = {}) {
   let n = 0;
   for (let i = 0; i < list.length; i += chunk) {
     if (i > 0) await yieldTurn();
-    db.conn.exec('BEGIN');
+    const turnDone = await walWriteTurn(db.conn);
+    try { db.conn.exec('BEGIN IMMEDIATE'); } catch (e) { turnDone(); throw e; }
     try {
       for (const snap of list.slice(i, i + chunk)) {
         if (!snap?.id) continue;
@@ -164,7 +167,7 @@ export async function recordSnapshots(list = [], { chunk = 200 } = {}) {
       try { db.conn.exec('ROLLBACK'); } catch { /* */ }
       console.error('[pdu-db] 일괄 적재 실패:', e.message);
       return n;
-    }
+    } finally { turnDone(); }
   }
   return n;
 }
@@ -181,7 +184,7 @@ async function pruneOld(db) {
     for (const t of ['pdu_sample', 'pdu_bank', 'pdu_phase', 'pdu_env']) {
       // ts 단독 인덱스가 있어야 rowid 서브쿼리가 풀스캔을 피한다
       const stmt = db.conn.prepare(`DELETE FROM ${t} WHERE rowid IN (SELECT rowid FROM ${t} WHERE ts < ? LIMIT ?)`);
-      const r = await chunkedDelete(stmt, [cut], { label: `pdu.${t}` });
+      const r = await chunkedDelete(stmt, [cut], { label: `pdu.${t}`, turn: () => walWriteTurn(db.conn) });
       if (r.deleted > 0) console.log(`[pdu-db] ${t} prune ${r.deleted.toLocaleString()}행 삭제(${r.chunks}청크)${r.done ? '' : ' — 상한 도달, 다음 주기에 계속'}`);
     }
   } finally { _pruning = false; }

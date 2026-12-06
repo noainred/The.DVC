@@ -330,7 +330,7 @@ test('DB2611-04 — importSamples 는 분할 트랜잭션이고 동시 적재가
   assert.ok(db.IMPORT_TXN_ROWS <= 2000);
   const src = fs.readFileSync(path.join(SRC, 'cvp/db.js'), 'utf8');
   const body = src.slice(src.indexOf('export async function importSamples'), src.indexOf('export async function touchDevices'));
-  assert.ok(body.indexOf('yieldTurn()') >= 0 && body.indexOf('yieldTurn()') < body.indexOf("exec('BEGIN')"), '양보는 BEGIN 전(= 앞 청크 COMMIT 뒤) — v3.80 반증 R3: 공용 차례 줄(yieldTurn)');
+  assert.ok(body.indexOf('yieldTurn()') >= 0 && body.indexOf('yieldTurn()') < body.search(/exec\('BEGIN(?: IMMEDIATE)?'\)/), '양보는 BEGIN 전(= 앞 청크 COMMIT 뒤) — v3.80 반증 R3: 공용 차례 줄(yieldTurn)');
 });
 
 test('DB2611-06 — 일 롤업 오류 합에 표본 수(inErrN) · 구버전 표는 ALTER 로 열을 더한다', async () => {

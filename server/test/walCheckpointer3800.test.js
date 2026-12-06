@@ -5,7 +5,7 @@ import './_isolateConfig.js';
  *   ② 주 연결을 닫으면 워커 연결도 닫는다(등록 해제) · 다시 열면 다시 등록
  *   ③ 워커가 죽으면 모든 주 연결의 자동 체크포인트를 1,000 으로 되돌린다(WAL 이 끝없이 자라지 않게) · 그 뒤에는 옮기지 않는다
  *   ④ walWorker 를 주지 않은 연결 · SQLITE_WAL_WORKER=0 · 메모리 DB 는 예전 그대로
- *   ⑤ 운영 배선: 오래 사는 DB(metrics · iDRAC 전력 · bmstor 12시간 이력 — 2026-12-04 strace 로 주 스레드 fsync 가 컸던 셋)만 walWorker — 기간 파일(monthStore)은 켜지 않는다(머리말 ⚠ — 지우고 다시 만드는 파일)
+ *   ⑤ 운영 배선: walWorker 대상은 허용 목록(v3.80 다섯 + v3.82 여덟 — 수명 중 지우는 기간 파일 · vmperf 는 walReleased 뒤에만 지운다 · walRelease3820). 예전 문구: 기간 파일(monthStore)은 켜지 않는다(머리말 ⚠ — 지우고 다시 만드는 파일)
  *   ⑧ WAL 다시 시작도 워커가 한다 — 다 옮긴 뒤 주 연결의 첫 쓰기가 WAL 을 다시 시작(헤더 fsync)하지 않는다(WAL 머리의 체크포인트 순번으로 확인) · user_version · 내용 그대로
  *   ⑨ 쓰기 차례 — 주 스레드가 쥐면 워커는 그 틱을 건너뛴다 · 워커가 쥐면 주 스레드는 이벤트 루프를 막지 않고 기다린다 · 너무 오래면 되돌린다
  *   ⑩ 3차(strace 확정) — 등록 답(ack)이 오기 전에도 주 연결의 자동 체크포인트는 꺼져 있다(연 직후 첫 저장이 주 스레드에서 체크포인트하던 것) · 거절이면 1,000쪽
@@ -97,12 +97,15 @@ test('④ 옵션 없음 · 꺼짐 · 메모리 DB 는 예전 그대로', async (
   mem.close(); plain.close();
 });
 
-test('⑤ 운영 배선 — 오래 사는 DB 만 walWorker · 기간 파일은 아니다', () => {
+test('⑤ 운영 배선 — walWorker 대상은 허용 목록 · 수명 중 지우는 파일은 walReleased 뒤에만 지운다', () => {
   const src = (f) => stripComments(fs.readFileSync(path.join(SRC, f), 'utf8'));
   for (const f of ['metrics/db.js', 'idrac/db.js', 'bmstor/historyDb.js', 'storage/db.js', 'cvp/db.js']) assert.match(src(f), /walWorker:\s*true/, `${f} 는 워커로 옮긴다`);
-  assert.doesNotMatch(src('bmusage/monthStore.js'), /walWorker/, '기간 파일(지우고 다시 만든다)은 옮기지 않는다');
-  // 시험 파일 전체에서 walWorker 를 켜는 곳 = 허용 목록(새로 켤 때는 그 파일이 수명 중 지워지지 않는지 확인하고 여기에 더한다)
-  const ALLOWED = new Set(['metrics/db.js', 'idrac/db.js', 'bmstor/historyDb.js', 'storage/db.js', 'cvp/db.js']);   // 3차: 스토리지 이력 · CVP(깨끗한 측정 2/2)
+  // v3.82: 기간 파일(monthStore) · vmperf 도 옮겼다 — 지우기 전에 워커 연결 해제 답을 기다린다(walRelease3820 ⑤ ⑥ ⑦)
+  for (const f of ['bmusage/monthStore.js', 'metrics/vmperfDb.js']) assert.match(src(f), /await walRelease(?:d|State)\(/, `${f} — 지우기 전 walReleased(또는 까닭까지 주는 walReleaseState — 반증 R3)`);
+  // 허용 목록(새로 켤 때: 그 파일을 수명 중 지우면 walReleased 뒤에만 지우는지 확인하고 여기에 더한다 — util/walCheckpointer.js 머리말 ⚠)
+  const ALLOWED = new Set(['metrics/db.js', 'idrac/db.js', 'bmstor/historyDb.js', 'storage/db.js', 'cvp/db.js',   // 3차: 스토리지 이력 · CVP(깨끗한 측정 2/2)
+    // v3.82(디스크 경합 실험 io2 — 주 스레드 fsync 가 컸던 DB): bm-usage · 기간 파일(Top-N 날 · 시간 포함) · vmperf · ping · OS 인벤토리 · PDU · 게스트 디스크 · 통신 점검
+    'bmusage/db.js', 'bmusage/monthStore.js', 'metrics/vmperfDb.js', 'ping/db.js', 'inventory/osDb.js', 'pdu/db.js', 'guestdisk/db.js', 'linkcheck/db.js']);
   const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : e.name.endsWith('.js') ? [path.join(d, e.name)] : []));
   const users = walk(SRC).map((f) => path.relative(SRC, f).split(path.sep).join('/')).filter((f) => f !== 'util/sqliteOpen.js' && /walWorker:\s*true/.test(src(f)));
   assert.deepEqual(users.sort(), [...ALLOWED].sort());

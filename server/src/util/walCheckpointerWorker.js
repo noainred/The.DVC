@@ -31,7 +31,11 @@ const STALL_MS = Math.max(100, Number(workerData?.stallMs) || 5 * 60_000);
 const SOFT = Math.max(4096, Math.floor(Number(workerData?.softBytes) || 32 * 1024 * 1024));   // WAL 크기 상한(바이트) — 주 스레드와 같은 값(workerData)
 const LIMIT = Math.min(SOFT, Math.max(0, Math.floor(Number(workerData?.limitBytes ?? 4 * 1024 * 1024))));   // journal_size_limit — 상한보다 크면 다시 시작해도 상한 넘음이 풀리지 않는다
 const mono = () => performance.now();   // ⚠ 간격은 단조 시계로 — 벽시계가 뒤로 가면 Date.now 차가 음수라 그만큼 체크포인트를 건너뛰었다(반증 F1 재현)
-const conns = new Map();   // file → { db, lastMtime, lastAt, dirtySince, lock:Int32Array|null, ck, uv }
+const conns = new Map();   // file → { db, lastMtime, lastAt, dirtySince, lock:Int32Array|null, ck, uv, id:'dev:ino'|null }
+// v3.82 안전망: 'remove' 때 그 경로가 **연 때와 다른 파일**(지워졌거나 다시 만들어짐)이면 닫지 않고 여기 쥐고 있는다 — 마지막 연결이 닫힐 때
+//   SQLite 가 `<경로>-wal` 을 경로로 지워 새 파일의 WAL 을 지우는 것을 막는다(walCheckpointer.js 머리말 ⚠). 정상 경로(walReleased 뒤에 지우기)에서는 생기지 않는다.
+const zombies = [];
+function idOf(file) { try { const st = fs.statSync(file); return `${st.dev}:${st.ino}`; } catch { return null; } }
 const FREE = 0; const WORKER = 2;
 let kickPending = false;
 
@@ -60,7 +64,7 @@ function tryAdd(m, attempt) {
     try { fs.chmodSync(m.file, 0o600); } catch { /* best effort */ }
     db.exec(`PRAGMA busy_timeout=0; PRAGMA synchronous=NORMAL; PRAGMA journal_size_limit=${LIMIT};`);
     const lock = m.lock instanceof SharedArrayBuffer ? new Int32Array(m.lock) : null;
-    conns.set(m.file, { db, lastMtime: null, lastAt: -Infinity, dirtySince: 0, lock, ck: db.prepare('PRAGMA wal_checkpoint(PASSIVE)'), uv: db.prepare('PRAGMA user_version') });
+    conns.set(m.file, { db, lastMtime: null, lastAt: -Infinity, dirtySince: 0, lock, ck: db.prepare('PRAGMA wal_checkpoint(PASSIVE)'), uv: db.prepare('PRAGMA user_version'), id: idOf(m.file) });   // id — v3.82 안전망(remove 때 연 때와 다른 파일이면 닫지 않는다)
     _addSeq.delete(m.file);
     parentPort.postMessage({ op: 'added', file: m.file, ok: true, seq: m.seq, attempts: attempt + 1 });
   } catch (e) {
@@ -92,12 +96,24 @@ function onMessage(m) {
     const c = conns.get(m.file);
     conns.delete(m.file);
     // 마지막 연결이면 SQLite 가 닫을 때 체크포인트한다 — 그것도 이 스레드에서.
-    if (c) { try { c.db.close(); } catch { /* 이미 닫힘 */ } }
-    parentPort.postMessage({ op: 'removed', file: m.file });
+    // v3.82: 경로가 가리키는 파일이 연 때와 다르면(지워짐 · 다시 만들어짐) 닫지 않는다(위 zombies — 닫으면 새 파일의 WAL 을 경로로 지운다).
+    if (c) {
+      const now = idOf(m.file);
+      if (c.id && now !== c.id) zombies.push(c.db);
+      else { try { c.db.close(); } catch { /* 이미 닫힘 */ } }
+    }
+    // v3.82: 시험 초기화가 동기로 기다리는 칸(walCheckpointer.js _walReleaseAllSyncForTest) · 주 스레드 walReleased 는 아래 답의 seq 로 대조한다
+    if (m.cell instanceof SharedArrayBuffer) { const a = new Int32Array(m.cell); Atomics.store(a, 0, 1); Atomics.notify(a, 0); }
+    parentPort.postMessage({ op: 'removed', file: m.file, seq: m.seq });
   }
 }
 
-/** 다 옮긴 WAL 을 이 스레드에서 다시 시작한다 — 값이 그대로인 user_version 쓰기(쓰기 잠금 · 헤더 fsync 가 여기서). 실패하면 false(주 연결이 다시 시작한다). */
+/**
+ * 다 옮긴 WAL 을 이 스레드에서 다시 시작한다 — 값이 그대로인 user_version 쓰기(쓰기 잠금 · 헤더 fsync 가 여기서). 실패하면 false(주 연결이 다시 시작한다).
+ * v3.82 반증 S1(의심 — 반증됨): 되돌림(fail → terminate)이 BEGIN IMMEDIATE 와 COMMIT 사이에 떨어져도 쓰기 잠금은 남지 않는다 — 스레드가 끝날 때
+ *   연결이 닫혀 열린 트랜잭션이 되돌려진다(2026-12-06 실험: 트랜잭션을 연 채 JS 를 도는 워커를 끊은 직후 주 연결의 BEGIN IMMEDIATE · 쓰기가 1~2ms · 5/5).
+ *   user_version 은 트랜잭션 **안에서** 읽는다(밖에서 읽으면 그 사이 주 스레드가 바꾼 값을 옛 값으로 되쓴다) — 그래서 한 exec 로 합치지 않는다.
+ */
 function restart(c) {
   try { c.db.exec('BEGIN IMMEDIATE'); } catch { return false; }   // 주 스레드가 차례 없이 쓰는 중 — 기다리지 않는다
   try {
@@ -107,6 +123,24 @@ function restart(c) {
     c.db.exec('COMMIT');
     return true;
   } catch { try { c.db.exec('ROLLBACK'); } catch { /* */ } return false; }
+}
+
+/**
+ * v3.82 반증 재확인 3차 Y2 — 차례를 **잠깐 기다려** 잡는다(예전: 틱마다 CAS 한 번 — 주 스레드가 쓰는 중이면 다음 틱).
+ *   주 스레드 쓰기가 몰리면(포화) 잠금이 비는 순간은 짧은 틈뿐이라, 틱마다 한 번 보는 것으로는 거의 못 잡아 바뀐 WAL 을 STALL_MS 넘게 못 옮기고(stuck)
+ *   주 스레드가 워커를 되돌렸다. 주 스레드는 넘김 사슬이 예산을 넘을 때마다 잠금을 풀고 알린다(walCheckpointer.js passOn) — 그 알림에 깨어 바로 잡는다.
+ *   워커 스레드라 기다려도 화면은 멈추지 않는다(그동안 이 워커의 메시지 처리만 늦다 — 상한 LOCK_WAIT_MS).
+ */
+const LOCK_WAIT_MS = 200;
+function acquire(lock) {
+  const until = mono() + LOCK_WAIT_MS;
+  for (;;) {
+    if (Atomics.compareExchange(lock, 0, FREE, WORKER) === FREE) return true;
+    const left = until - mono();
+    if (left <= 0) return false;
+    const cur = Atomics.load(lock, 0);
+    if (cur !== FREE) Atomics.wait(lock, 0, cur, left);   // 값이 바뀌거나(풀림) 알림 · 시한까지
+  }
 }
 
 function tick() {
@@ -120,7 +154,7 @@ function tick() {
     if (now - c.dirtySince > STALL_MS) stuck++;              // 바뀐 WAL 을 STALL_MS 넘게 다 옮기지 못했다 — 주 스레드가 되돌린다(반증 F3 · 파일별)
     if (!big && now - c.lastAt < GAP_MS) continue;           // 너무 잦은 fsync 를 피한다(쓰기 몰림은 다음 틱에 한 번에) — 단 상한을 넘었으면 기다리지 않는다(v3.82)
     // 차례 — 주 스레드가 쓰는 중이면 이 파일은 다음 틱에(기다리지 않는다). 체크포인트부터 다시 시작까지 한 차례다(사이에 주 연결이 쓰면 그쪽이 다시 시작한다).
-    if (c.lock && Atomics.compareExchange(c.lock, 0, FREE, WORKER) !== FREE) { busySkips++; continue; }
+    if (c.lock && !acquire(c.lock)) { busySkips++; continue; }
     try {
       const r = c.ck.get();
       c.lastAt = now;
@@ -135,7 +169,7 @@ function tick() {
     } catch { errors++; c.lastAt = now; }
     finally { if (c.lock) { Atomics.store(c.lock, 0, FREE); Atomics.notify(c.lock, 0); } }
   }
-  parentPort.postMessage({ op: 'beat', at: Date.now(), files: conns.size, done, errors, restarts, restartMiss, busySkips, stuck });
+  parentPort.postMessage({ op: 'beat', at: Date.now(), files: conns.size, done, errors, restarts, restartMiss, busySkips, stuck, zombies: zombies.length });
 }
 if (parentPort) {
   parentPort.on('message', onMessage);

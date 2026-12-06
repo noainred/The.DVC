@@ -140,10 +140,11 @@ function knownOf(snap) {
  * v2.743(감사 VC-02): 등록부에서 지운 vCenter 의 최신 행을 정리한다(폴러의 보존 정리 틱이 부른다). 판정할 수 없으면 지우지 않고 사유를 돌려준다.
  * @returns {Promise<{ok:boolean, skipped?:string, vcenters?:string[], vcenterCount?:number, removedRows?:number}>}
  */
-export async function pruneOrphanGuestDisk(snap = store.get()) {
-  const k = knownOf(snap);
+export async function pruneOrphanGuestDisk(snap) {
+  const k = knownOf(snap ?? store.get());
   if (!k.ids) return { ok: false, skipped: k.why };
-  return pruneOrphanVcenters(k.ids);
+  // v3.82 반증 N5: 알려진 목록은 쓰기 차례를 얻은 뒤에 다시 계산한다(함수로 넘김) — 기다리는 사이 등록 · 수집된 vCenter 를 지우지 않게
+  return pruneOrphanVcenters(() => knownOf(snap ?? store.get()).ids);
 }
 
 /** 한 vCenter 수집 + DB 커밋(폴러/수동 공용). */

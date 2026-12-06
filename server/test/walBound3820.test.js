@@ -209,7 +209,11 @@ test('⑧ 되밀기를 기다리는 중 연결이 닫히거나 워커를 되돌�
 test('⑥ 소스 고정 — 주 연결에 0 을 넣는 줄 · 크기를 보지 않는 간격 판정이 돌아오지 않게', () => {
   const main = stripComments(fs.readFileSync(path.join(SRC, 'util/walCheckpointer.js'), 'utf8'));
   assert.doesNotMatch(main, /setAuto\(\s*db\s*,\s*0\s*\)/, '주 연결 자동 체크포인트 0 금지(3.81.0 회귀)');
-  assert.match(main, /await walPressure\(e\)/, 'walWriteTurn 이 되밀기를 거친다');
+  // 3.84.0 병합: 되밀기는 FIFO 줄 머리에서 펌프가 기다린다 — 상한을 넘으면 빠른 길 · 바로 넘김을 쓰지 않는다(줄 앞에서 따로 기다리면 부른 순서가 깨졌다)
+  assert.match(main, /const pressured = overSoft\(e\);\s*if \(!pressured && !e\.q\?\.length && Atomics\.compareExchange/, 'walWriteTurn 빠른 길은 상한 아래에서만');
+  assert.match(main, /mono\(\) - e\.chainAt < HANDOFF_BUDGET_MS && !overSoft\(e\)\)/, '바로 넘김도 상한 아래에서만');
+  assert.match(main, /if \(overSoft\(e\)\) \{[\s\S]{0,400}_stat\.pressureWaits\+\+/, '펌프가 줄 머리에서 되밀기를 기다린다');
+  assert.doesNotMatch(main, /walPressure\(/, '줄 앞에서 따로 기다리는 옛 되밀기 없음');
   assert.match(main, /journal_size_limit=\$\{_limitBytes\}/, '주 연결 journal_size_limit');
   assert.match(main, /_limitBytes = Math\.min\(opts\.limitBytes \?\? LIMIT_BYTES, _softBytes\)/, '자르는 크기 ≤ 상한(시험 주입도)');
   const wk = stripComments(fs.readFileSync(path.join(SRC, 'util/walCheckpointerWorker.js'), 'utf8'));

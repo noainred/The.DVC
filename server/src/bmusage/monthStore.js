@@ -43,6 +43,7 @@ import { numOrNull } from '../util/numOrNull.js';
 import { DAY_OFFSET_MIN, dayKey } from '../util/dayKey.js';
 import { openSqlite, isSqliteLockError } from '../util/sqliteOpen.js';
 import { chunkedDelete } from '../util/chunkedPrune.js';
+import { walWriteTurn, walReleased, _walReleaseAllSyncForTest } from '../util/walCheckpointer.js';   // v3.82: 기간 파일도 체크포인트 워커 · 지우기 전 워커 연결 해제 답
 import { createYielder } from '../util/timeSlice.js';
 import { PERF_COL_NAMES, PEAK_COLS, PEAK_META_COLS, PEAK_SQL_COLS, DEVICE_COL_NAMES, DEVICE_PEAK_COLS, DEVICE_COLS, MOUNT_DAILY_COLS } from './perfCols.js';
 
@@ -246,7 +247,7 @@ export async function openPeriodFile(family, key, { create = false } = {}) {
     let conn = null;
     try {
       fs.mkdirSync(dbDir(), { recursive: true });
-      conn = openSqlite(new mod.DatabaseSync(file));   // busy_timeout 먼저 · 0600(DB2611-01)
+      conn = openSqlite(new mod.DatabaseSync(file), { walWorker: true });   // busy_timeout 먼저 · 0600(DB2611-01) · v3.82 체크포인트는 워커(지우기는 walReleased 뒤 — pruneMonthFiles)
       conn.exec(SCHEMA[family]);
       _open.set(name, { db: conn, family, key, pins: 0, used: Date.now() });
       _failed.delete(name);
@@ -282,6 +283,7 @@ export function openFileNames() { return [..._open.keys()].sort(); }
 export function failedFiles() { return [..._failed.entries()].map(([name, v]) => ({ name, ...v })); }
 export function _resetMonthStoreForTest() {
   for (const h of _open.values()) { try { h.db.close(); } catch { /* */ } }
+  _walReleaseAllSyncForTest();   // v3.82: 시험은 닫은 바로 뒤 파일을 지운다 — 워커가 옛 연결을 닫은 뒤에(util/walCheckpointer.js)
   _open.clear(); opening.clear(); _failed.clear(); _prepCache.clear(); _pruning = null; _counts = null; _countsRunning = null; _chain = Promise.resolve();
   _repairFail.clear();
 }
@@ -374,10 +376,17 @@ function groupBy(rows, family, tsOf) {
   }
   return m;
 }
-/** 한 파일에 한 트랜잭션 — ⚠ 안에 await 가 없다. */
-function txn(db, fn) {
-  db.exec('BEGIN');
-  try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { try { db.exec('ROLLBACK'); } catch { /* */ } throw e; }
+/**
+ * 한 파일에 한 트랜잭션 — ⚠ 안에 await 가 없다(BEGIN … COMMIT 은 한 동기 구간).
+ * v3.82: 기간 파일도 WAL 체크포인트 워커에 올렸다(openPeriodFile) — BEGIN 전에 **쓰기 차례**를 기다린다(워커가 WAL 을 옮기고 다시 시작하는 동안).
+ *   차례는 같은 동기 구간에서 놓는다(await 너머로 쥐지 않는다 — util/walCheckpointer.js 머리말).
+ */
+async function txn(db, fn) {
+  const turnDone = await walWriteTurn(db);
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { try { db.exec('ROLLBACK'); } catch { /* */ } throw e; }
+  } finally { turnDone(); }
 }
 
 /**
@@ -409,13 +418,13 @@ async function writeServerRowsInner(rows, agent, { rollup, pend, pendDaily }) {
   if (!valid.length) return res;
   const fresh = [];   // [rawKey, key, h] — 이번에 새로 만든 대기(롤업이 성공하면 지운다)
   for (const [k, list] of groupBy(valid, 'raw', (r) => Number(r.ts))) {
-    await withPeriodFile('raw', k, { create: true }, (db) => {
+    await withPeriodFile('raw', k, { create: true }, async (db) => {
       if (!db) { res.ok = false; res.errors.push(`${fileNameOf('raw', k)}: ${_failed.get(fileNameOf('raw', k))?.reason || '열기 실패'}`); return; }
       // 40회차 F1(재현): 새 행 · 새 대기는 **COMMIT 을 마친 뒤에만** res · fresh 로 옮긴다 — 예전에는 트랜잭션 안에서 바로 넣어, 행 중간 실패로
       //   ROLLBACK 돼도 그 행들이 1시간 · 1일 롤업에 더해졌고(원시 0행 · 롤업 N표본) 대기도 함께 롤백돼 보정이 되돌리지 못했다(재전송하면 이중 계수).
       const newRows = []; const newPend = []; let dup = 0;
       try {
-        txn(db, () => {
+        await txn(db, () => {
           const st = prep(db, fileNameOf('raw', k), 'ins', RAW_INS);
           const selP = prep(db, fileNameOf('raw', k), 'pendSel', 'SELECT daily FROM _pend WHERE agent=? AND key=? AND h=?');
           const insP = prep(db, fileNameOf('raw', k), 'pendIns', 'INSERT INTO _pend (agent,key,h,daily,at) VALUES (?,?,?,?,?)');
@@ -462,9 +471,9 @@ async function clearPend(list, agent) {
   const byFile = new Map();
   for (const [k, key, h] of list) { if (!byFile.has(k)) byFile.set(k, []); byFile.get(k).push([key, h]); }
   for (const [k, items] of byFile) {
-    await withPeriodFile('raw', k, { create: false }, (db) => {
+    await withPeriodFile('raw', k, { create: false }, async (db) => {
       if (!db) return;
-      try { txn(db, () => { const del = prep(db, fileNameOf('raw', k), 'pendDel', 'DELETE FROM _pend WHERE agent=? AND key=? AND h=?'); for (const [key, h] of items) del.run(agent, key, h); }); } catch { /* 남으면 보정이 다시 집계한다(같은 값) */ }
+      try { await txn(db, () => { const del = prep(db, fileNameOf('raw', k), 'pendDel', 'DELETE FROM _pend WHERE agent=? AND key=? AND h=?'); for (const [key, h] of items) del.run(agent, key, h); }); } catch { /* 남으면 보정이 다시 집계한다(같은 값) */ }
     });
   }
 }
@@ -621,7 +630,7 @@ async function repairPendingInner({ dailyLiveAfter, rawKeepFrom, max, budgetMs, 
           out.days += 1; for (const it of hourOk) done.push(it);
         }
         if (done.length) {
-          try { txn(rawDb, () => { const del = rawDb.prepare('DELETE FROM _pend WHERE agent=? AND key=? AND h=?'); for (const pd of done) del.run(pd.agent, pd.key, pd.h); }); }
+          try { await txn(rawDb, () => { const del = rawDb.prepare('DELETE FROM _pend WHERE agent=? AND key=? AND h=?'); for (const pd of done) del.run(pd.agent, pd.key, pd.h); }); }
           catch (e) { out.errors.push(`${f.name}: ${String(e?.message || e).slice(0, 120)}`); }
         }
         if (pend.length < max || overBudget()) return;
@@ -657,10 +666,10 @@ function dayRange(day) {
 async function replaceRollup(family, pkey, table, cols, bucketCol, bucket, rows, { agent, key, rolls }, out, run = null) {
   const name = fileNameOf(family, pkey);
   const fail = (reason) => { out.errors.push(`${name}: ${reason}`); if (run && !run.failed.has(name)) run.failed.set(name, reason); return false; };
-  return withPeriodFile(family, pkey, { create: true }, (db) => {
+  return withPeriodFile(family, pkey, { create: true }, async (db) => {
     if (!db) return fail(_failed.get(name)?.reason || '열기 실패');
     try {
-      txn(db, () => {
+      await txn(db, () => {
         prep(db, name, `rep-del-${table}`, `DELETE FROM ${table} WHERE agent=? AND key=? AND ${bucketCol}=?`).run(agent, key, bucket);
         if (!rows.length) return;
         const o = aggregateRows(rows, { agent, key, bucketCol, bucket, rolls });
@@ -698,10 +707,10 @@ export async function writeDailyMigRows(rows = []) {
   const cols = ['agent', 'key', 'day', ...LEGACY_DAILY_COLS];
   const sql = `INSERT OR IGNORE INTO usage_daily_mig (${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})`;
   for (const [y, list] of byYear) {
-    await withPeriodFile('d1', y, { create: true }, (db) => {
+    await withPeriodFile('d1', y, { create: true }, async (db) => {
       if (!db) { res.ok = false; res.errors.push(`${fileNameOf('d1', y)}: ${_failed.get(fileNameOf('d1', y))?.reason || '열기 실패'}`); return; }
       try {
-        txn(db, () => {
+        await txn(db, () => {
           const st = prep(db, fileNameOf('d1', y), 'mig', sql);
           for (const r of list) {
             const out = st.run(...cols.map((c) => (c === 'agent' ? String(r.agent ?? '') : c === 'key' || c === 'day' || c === 'name' || c === 'vcenter_id' ? (r[c] == null ? (c === 'name' || c === 'vcenter_id' ? null : '') : String(r[c])) : r[c] === undefined ? null : r[c])));
@@ -738,10 +747,10 @@ export async function rollupServerRows(rows, agent, res = { ok: true, errors: []
     hasPeak(r) ? 1 : 0, r.peak_src ? String(r.peak_src) : null, ...rollVals(r, D1_ROLL_ALL), ...peakVals(r, PEAK_COLS)]]);
   for (const [family, sql, valsOf] of fam) {
     for (const [k, list] of groupBy(rows, family, (r) => Number(r.ts))) {
-      await withPeriodFile(family, k, { create: true }, (db) => {
+      await withPeriodFile(family, k, { create: true }, async (db) => {
         if (!db) { res.ok = false; res.errors.push(`${fileNameOf(family, k)}: ${_failed.get(fileNameOf(family, k))?.reason || '열기 실패'}`); return; }
         try {
-          txn(db, () => {
+          await txn(db, () => {
             // 마이그레이션 경로: 이 파일의 커서보다 큰 원본 rowid 만(같은 트랜잭션에서 커서를 올린다 — 재개해도 한 번만 더한다).
             let cur = -1;
             if (migKey) cur = Number(db.prepare('SELECT v FROM _mig WHERE k=?').get(migKey)?.v ?? -1);
@@ -769,11 +778,11 @@ export async function writeDeviceRows(rows = [], agent = '') {
   const valid = rows.filter((r) => r && String(r.key || '').trim() && Number.isFinite(Number(r.ts)) && (r.kind === 'disk' || r.kind === 'nic') && String(r.dev || '').trim());
   const ins = [];
   for (const [k, list] of groupBy(valid, 'dev', (r) => Number(r.ts))) {
-    await withPeriodFile('dev', k, { create: true }, (db) => {
+    await withPeriodFile('dev', k, { create: true }, async (db) => {
       if (!db) { res.ok = false; res.errors.push(`${fileNameOf('dev', k)}: ${_failed.get(fileNameOf('dev', k))?.reason || '열기 실패'}`); return; }
       const newRows = []; let dup = 0;   // 40회차 F1: 커밋된 것만 롤업 대상으로(서버 행과 같은 규칙)
       try {
-        txn(db, () => {
+        await txn(db, () => {
           const st = prep(db, fileNameOf('dev', k), 'ins', DEV_INS);
           for (const r of list) {
             const vals = DEV_COLS.map((c) => (c === 'agent' ? agent : c === 'key' ? String(r.key).trim() : c === 'ts' ? Number(r.ts)
@@ -787,10 +796,10 @@ export async function writeDeviceRows(rows = [], agent = '') {
     });
   }
   for (const [k, list] of groupBy(ins, 'dev1h', (r) => Number(r.ts))) {
-    await withPeriodFile('dev1h', k, { create: true }, (db) => {
+    await withPeriodFile('dev1h', k, { create: true }, async (db) => {
       if (!db) { res.ok = false; res.errors.push(`${fileNameOf('dev1h', k)}: 열기 실패`); noteDevRollupMissed(list.length, fileNameOf('dev1h', k)); return; }
       try {
-        txn(db, () => {
+        await txn(db, () => {
           const st = prep(db, fileNameOf('dev1h', k), 'up', DEV1H_UPSERT);
           for (const r of list) {
             st.run(agent, String(r.key).trim(), r.kind, String(r.dev).slice(0, 64), hourOf(Number(r.ts)), 1, Number(r.ts),
@@ -816,10 +825,10 @@ export async function writeMountRows(rows = [], agent = '') {
   const res = { ok: true, upserted: 0, errors: [] };
   const valid = rows.filter((r) => r && String(r.key || '').trim() && Number.isFinite(Number(r.ts)) && String(r.mount || '').trim());
   for (const [k, list] of groupBy(valid, 'd1', (r) => Number(r.ts))) {
-    await withPeriodFile('d1', k, { create: true }, (db) => {
+    await withPeriodFile('d1', k, { create: true }, async (db) => {
       if (!db) { res.ok = false; res.errors.push(`${fileNameOf('d1', k)}: 열기 실패`); return; }
       try {
-        txn(db, () => {
+        await txn(db, () => {
           const st = prep(db, fileNameOf('d1', k), 'mnt', MOUNT_UPSERT);
           for (const r of list) {
             st.run(agent, String(r.key).trim(), dayKey(Number(r.ts)), String(r.mount).slice(0, 256),
@@ -1018,6 +1027,10 @@ export async function pruneMonthFiles({ keepDays = {}, now = Date.now(), paused 
         const [start, end] = periodRange(fam, f.key);
         if (end <= cut) {
           if (!closePeriodFile(fam, f.key)) { out.deferred.push(f.name); continue; }
+          // v3.82: 체크포인트 워커가 그 파일 연결을 닫았다는 답을 받은 뒤에만 지운다(util/walCheckpointer.js 머리말 ⚠ — 워커 연결이 마지막으로 닫힐 때
+          //   `-wal` 을 경로로 지운다). 기다리는 사이 다시 열렸으면(적재 · 조회) 지우지 않고 다음 주기로 — 아래 확인과 unlink 는 한 동기 구간이다.
+          if (!(await walReleased(path.join(dbDir(), f.name)))) { out.deferred.push(`${f.name}:wal`); continue; }
+          if (_open.has(f.name) || opening.has(f.name)) { out.deferred.push(`${f.name}:reopened`); continue; }
           try {
             for (const x of ['', '-wal', '-shm']) { try { fs.unlinkSync(path.join(dbDir(), `${f.name}${x}`)); } catch (e) { if (e?.code !== 'ENOENT') throw e; } }
             out.filesDeleted.push(f.name);
@@ -1028,7 +1041,7 @@ export async function pruneMonthFiles({ keepDays = {}, now = Date.now(), paused 
             for (const [table, col] of RESIDUAL[fam]) {
               const arg = col === 'day' ? dayKey(cut) : cut;
               try {
-                const r = await chunkedDelete(db.prepare(`DELETE FROM ${table} WHERE rowid IN (SELECT rowid FROM ${table} WHERE ${col} < ? LIMIT ?)`), [arg], { label: `bmusage.${table}` });
+                const r = await chunkedDelete(db.prepare(`DELETE FROM ${table} WHERE rowid IN (SELECT rowid FROM ${table} WHERE ${col} < ? LIMIT ?)`), [arg], { label: `bmusage.${table}`, turn: () => walWriteTurn(db) });
                 out.residualDeleted += r.deleted;
                 if (!r.done) out.done = false;
               } catch (e) { out.ok = false; out.errors.push(`${f.name}.${table}: ${String(e?.message || e).slice(0, 120)}`); }

@@ -200,7 +200,7 @@ test('T6 같은 파일의 둘째 연결은 등록을 다시 보내지 않는다 
     a.close();
     assert.deepEqual(sent, [], '연결이 남아 있으면 remove 없음');
     b.close();
-    assert.equal(sent.length, 1); assert.match(sent[0], /^remove:two-conns\.db:$/, '마지막 연결이 닫힐 때 remove 한 번');
+    assert.equal(sent.length, 1); assert.match(sent[0], /^remove:two-conns\.db:\d+$/, '마지막 연결이 닫힐 때 remove 한 번(v3.84.0 병합: main v3.82 의 remove 는 순번을 싣는다 — walReleased 가 그 답을 기다린다)');
     const c = openSqlite(new DatabaseSync(file), { walWorker: true });
     assert.equal(sent.length, 2); assert.match(sent[1], /^add:two-conns\.db:\d+$/, '다시 열면 add(새 순번)');
     // 다시 시도 알림은 지금 등록의 순번일 때만 센다(닫았다 다시 연 파일에 늦게 온 옛 시도의 알림은 세지 않는다 — 변이 Z10)

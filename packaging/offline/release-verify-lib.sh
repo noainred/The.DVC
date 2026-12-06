@@ -268,6 +268,108 @@ vp_root_env_policy() {
   return 0
 }
 
+# vp_drop_exec 명령… — fd 3 이상을 모두 닫고 그 명령으로 바뀐다(exec). **서브셸에서만** 부른다 — '( vp_drop_exec … )' 또는 'vp_drop_exec … &'.
+#   v3.83.0 묶음 C 반증 3차 launcher3-1 — 권한을 내리는 실행이 root 의 fd 3 이상(감싸기 스크립트 · rc 파일의 'exec 3>&1' 터미널 · root 가 연 파일 ·
+#   중계 파이프 {vpo}·{vpe})을 서비스 계정에 물려주지 않게. runuser · setpriv · setsid 는 fd 를 닫지 않는다(sudo 는 닫는다 — 그래서 sudo 로 부르면
+#   예전에도 막혔다). 0·1·2 는 부르는 쪽이 리다이렉션으로 정한 그대로(중계 fd 는 1·2 로 복제된 뒤 닫힌다).
+#   /proc/self/fd 를 훑는다(이 서브셸의 fd — 글롭을 읽은 디렉터리 fd 는 이미 닫혀 있고, 닫힌 fd 를 닫는 것은 해가 없다). /proc 가 없으면 3..255.
+#   255(bash 가 스크립트 파일을 읽는 fd)도 닫는다 — 바로 exec 하므로 더 읽을 일이 없다. 명령을 실행하지 못하면 이 서브셸이 126 · 127 로 끝난다.
+#   { } 본문인 까닭: ( ) 본문이면 'vp_drop_exec … &' 가 한 번 더 갈라져 $! 가 setsid 의 pid(= 새 세션 id)가 아니게 된다(실측).
+#   신호 처리: 이 exec(bash 내장)는 bash 가 '&' 자식에 건 SIGINT · SIGQUIT 무시를 원래대로 되돌린다 — 내려간 쪽은 그 둘을 기본 처리로 받는다
+#   (반증 4차 launcher4-2 실측 SigIgn · 시험이 고정. 예전 주석의 '무시로 물려받는다' 는 이 함수를 거친 뒤로 사실이 아니다). 'trap "" …' 로 건 무시는 남는다.
+vp_drop_exec() {
+  local f n
+  if (( BASHPID == $$ )); then echo "✖ vp_drop_exec 는 서브셸에서만 부릅니다(이 셸이 그 명령으로 바뀐다)." >&2; return 125; fi
+  if [[ -d /proc/self/fd ]]; then
+    for f in /proc/self/fd/*; do
+      n="${f##*/}"
+      if [[ "$n" =~ ^[0-9]+$ ]] && (( n > 2 )); then exec {n}>&-; fi
+    done
+  else
+    for (( n = 3; n < 256; n++ )); do exec {n}>&-; done
+  fi
+  exec "$@"
+}
+
+# vp_own_child <pid> — 이 셸(BASHPID)의 살아 있는 자식인가. 좀비 · 끝나 거둔 뒤 다른 프로세스가 받은 pid 는 아니다(그 pid 에 신호를 보내지 않게).
+#   /proc 가 없으면 kill -0 으로 갈음한다. 명령 치환($( )) 안에서 부르지 않는다 — 그 안의 BASHPID 는 하위 셸이라 늘 '아니다' 가 된다(실측).
+#   stat 은 통째로 읽고 마지막 ') ' 뒤를 본다 — 프로세스 이름(comm)에 ') ' · 줄바꿈을 넣어 상태 칸을 속이지 못하게(vp_sess_left 도 같다).
+vp_own_child() {
+  local s=""
+  [[ "$1" =~ ^[1-9][0-9]*$ ]] || return 1
+  if [[ -d /proc/self ]]; then
+    { read -r -d '' s < "/proc/$1/stat"; } 2>/dev/null
+    [[ -n "$s" ]] || return 1
+    s="${s##*) }"
+    [[ "${s%% *}" != Z ]] || return 1
+    s="${s#* }"
+    [[ "${s%% *}" == "$BASHPID" ]]
+  else
+    kill -0 "$1" 2>/dev/null
+  fi
+}
+
+# vp_sess_left <세션 id> — 그 세션에 살아 있는(좀비 아님) 프로세스가 남았는가(pgrep -s). pgrep 이 없으면 같은 번호의 프로세스 그룹으로 본다.
+vp_sess_left() {
+  local p s=""
+  [[ "$1" =~ ^[1-9][0-9]*$ ]] || return 1
+  if command -v pgrep >/dev/null 2>&1; then
+    for p in $(command pgrep -s "$1" 2>/dev/null); do
+      s=""; { read -r -d '' s < "/proc/$p/stat"; } 2>/dev/null
+      [[ -n "$s" ]] || continue
+      s="${s##*) }"
+      [[ "${s%% *}" == Z ]] || return 0
+    done
+    return 1
+  fi
+  kill -0 -- "-$1" 2>/dev/null
+}
+
+# vp_sess_kill <신호> <세션 id> — 그 세션의 프로세스 전부에 신호(pkill -s — 세션 안에서 프로세스 그룹을 바꾼 것까지). pkill 이 없으면 같은 번호의 프로세스 그룹에.
+#   ⚠ 그 세션에 프로세스가 남아 있을 때만 부른다(vp_sess_left) — 남은 프로세스가 세션 id 를 쥐는 동안에는 그 번호가 다른 프로세스에 다시 쓰이지 않는다.
+vp_sess_kill() {
+  [[ "$2" =~ ^[1-9][0-9]*$ ]] || return 1
+  if command -v pkill >/dev/null 2>&1; then command pkill --signal "$1" -s "$2" 2>/dev/null; return; fi
+  kill "-$1" -- "-$2" 2>/dev/null
+}
+
+# vp_pipe_holders <중계 pid> — 그 중계가 읽는 파이프(fd 0)를 중계 말고 쥐고 있는 프로세스의 pid 를 한 줄씩 찍는다(= 아직 쓸 수 있는 쪽).
+#   링크만 읽는다(find -lname — 대상을 stat 하지 않아 걸린 NFS 등에 매이지 않는다). 스레드마다 fd 표가 다를 수 있어 task/*/fd 까지 본다.
+#   확인하지 못하면(중계가 이미 끝남 · /proc · find 없음) 아무것도 찍지 않는다 — 부르는 쪽은 '못 찾음' 을 '없음' 으로 쓰지 않는다(vp_as_user ②).
+vp_pipe_holders() {
+  local l="" ino=""
+  [[ "$1" =~ ^[1-9][0-9]*$ ]] || return 2
+  l="$(readlink "/proc/$1/fd/0" 2>/dev/null)" || return 2
+  [[ "$l" =~ ^pipe:\[([0-9]+)\]$ ]] || return 2
+  ino="${BASH_REMATCH[1]}"
+  command -v find >/dev/null 2>&1 || return 2
+  find /proc/[0-9]*/task/[0-9]*/fd -maxdepth 1 -lname "pipe:\[$ino\]" 2>/dev/null | awk -F/ -v me="$1" '$3 != me { print $3 }'
+  return 0
+}
+
+# vp_fwd_sig <INT|QUIT|TERM|HUP> — vp_as_user 가 기다리는 동안 본 셸이 받은 신호를 내려간 쪽에 전한다. **vp_as_user 의 trap 에서만** 부른다
+#   (그 지역 변수 pid · vpgrp · vpsig · vpfwd 를 본다 — bash 의 동적 범위).
+#   v3.83.0 묶음 C 반증 4차 launcher4-1 — 종료 코드를 남기고(INT 130 · QUIT 131 · TERM 143 · HUP 129 — 앞의 것이 있으면 TERM · HUP 은 덮지 않는다)
+#   INT · QUIT · TERM 은 SIGTERM 으로, HUP 은 HUP 으로 전한다. INT · QUIT 을 그대로 전하지 않는 까닭: 내려간 쪽은 그 둘을 기본 처리로 받는다
+#   (vp_drop_exec) — runuser 는 TERM 만 잡아 자식에 전하고(SigCgt 실측 · util-linux 2.39) INT · QUIT 에는 정리 없이 끝난다(QUIT 은 코어).
+#   떼어 낸 실행(vpgrp=1)은 그 세션의 프로세스 그룹(= pid)에, pty 실행은 runuser 하나에 보낸다. 그 pid 하나에는 이 셸의 살아 있는 자식일 때만
+#   (vp_own_child — 거둔 뒤 다른 프로세스가 받은 번호에 보내지 않게). pid 가 아직 없으면(띄우는 중) 적어 두기만 한다 — 띄운 직후 vp_as_user 가 다시 부른다.
+vp_fwd_sig() {
+  local s=TERM
+  case "$1" in
+    INT) vpsig=130 ;;
+    QUIT) vpsig=131 ;;
+    TERM) (( vpsig )) || vpsig=143 ;;
+    HUP) (( vpsig )) || vpsig=129; s=HUP ;;
+    *) return 0 ;;
+  esac
+  vpfwd="$1"
+  [[ -n "$pid" ]] || return 0
+  if (( vpgrp )) && kill "-$s" -- "-$pid" 2>/dev/null; then return 0; fi
+  if vp_own_child "$pid"; then kill "-$s" "$pid" 2>/dev/null; fi
+  return 0
+}
+
 # vp_as_user <계정> 명령… — 권한을 그 계정으로 내린 뒤 실행한다(runuser → setpriv). 터미널이면 새 pty 를 만든다
 #   (낮은 권한 프로세스가 root 의 터미널에 입력을 밀어 넣지 못하게 — runuser --pty). 내릴 수 없으면 실행하지 않는다.
 #   넘기는 환경은 **이 셸이 내보내는 변수(compgen -e — vp_env_scrub 뒤면 허용 목록)뿐**이다(G2 후속 반증 3회차 T-3 — 재현): bash 는 자기가 모르는 환경 글자
@@ -277,14 +379,41 @@ vp_root_env_policy() {
 #   sudo 로 내리지 않는 이유(보안 잔여 11-27 G2 후속 — 실측): sudo 는 --preserve-env=목록 · VAR=값 인자를
 #   기록 줄의 ENV= · COMMAND= 에 평문으로 남긴다(/var/log/secure · journald). runuser 는 PAM 세션 줄만 · setpriv 는 아무것도 남기지 않는다.
 #   otp-enroll.sh · user-admin.sh 에 글자 그대로 같은 사본이 있다(시험 secResidual1127G2Sudo 가 대조 — 고칠 때는 셋을 함께).
+#   v3.83.0 묶음 C 반증 keys-1 · launcher2-1 · launcher2-2(재현) — pty 를 쓰지 못하는 경로(표준 입력이 파이프 — keys 런처가 키를 넘길 때 ·
+#   출력을 넘김 · runuser --pty 없음 · setpriv)에서 터미널이 있으면, 내려간 프로세스에 **터미널을 하나도 주지 않는다**:
+#     · 새 세션(setsid — 제어 터미널 없음: /dev/tty · TIOCSTI 불가)
+#     · 표준 입력은 터미널이면 /dev/null(대화형 입력은 pty 경로만) · 파이프면 그대로
+#     · 표준 출력 · 오류는 root 가 파이프로 중계(터미널 fd 를 쥐지 못한다 — 남겨 둔 자식이 root 의 다음 입력을 읽거나 터미널 설정을 바꾸지 못한다)
+#     · Ctrl-C · Ctrl-\ · 끊김 · 종료 신호는 그 세션에 전달(새 세션은 터미널 신호를 받지 못한다 — 예전 판은 Ctrl-C 가 듣지 않았다)
+#   setsid --wait 가 없으면 그 경로는 실행하지 않는다. 터미널이 전혀 없으면(cron · systemd) 떼어 내지 않고 실행한다.
+#   v3.83.0 묶음 C 반증 3차(재현) — 2차 판의 틈 셋을 구조로 막았다:
+#     · launcher3-1: 세 경로(pty · 떼어 냄 · 터미널 없음) 모두 vp_drop_exec 로 fd 3 이상을 닫고 내려간다 — 'exec 3>&1' 감싸기로 부르면
+#       fd 3 의 root 터미널(읽기 · tcsetattr)과 root 가 연 파일 · 중계 파이프가 서비스 계정에 넘어갔다(fd 0~2 만 바꿨다).
+#     · launcher3-2(회귀): 중계 cat 은 INT · QUIT 무시로 띄운다 — 런처와 같은 전경 그룹이라 Ctrl-C · Ctrl-\ 에 먼저 죽어, 그 세션에 전한
+#       SIGTERM 뒤의 정리 출력(도구 · runuser)이 사라지고 도구가 SIGPIPE 로 죽었다. Ctrl-\ 도 그 세션에 전하고 131 로 끝낸다(Ctrl-C 는 130).
+#     · launcher3-3: 주 자식이 끝나면 그 세션(세션 id = $! — 떼어 낸 자식은 프로세스 그룹 우두머리가 아니어서 setsid 가 갈라지지 않고 제자리에서
+#       새 세션을 만든다)에 남은 프로세스를 거둔다(TERM → 1초 유예 → KILL). 중계는 이미 받은 출력을 마저 쓰게 기다리되, 세션 밖 프로세스가
+#       그 파이프를 쥐었거나(세션을 또 빠져나간 자식) 중단하면 끝낸다 — 런처는 중계가 끝난 뒤에만 돌아오므로 그 뒤에 서비스 계정 프로세스가
+#       root 터미널에 쓰지 못한다(늦은 쓰기는 EPIPE). 예전 판은 1초 기다리기만 하고 중계를 남겼다('1초 뒤 놓는다' 는 기다림만 놓았다).
+#   v3.83.0 묶음 C 반증 4차 launcher4-1(재현) — '런처는 중계가 끝난 뒤에만 돌아온다' 를 본 셸이 신호로 끝날 때도 지킨다:
+#     · 이 함수는 본 셸(런처 그 자체)에서 부른다 — 파이프라인 하위 셸에서 부르면('printf … | vp_as_user' — 예전 keys 런처) trap 이 하위 셸에만 걸려,
+#       본 셸이 TERM · HUP 에 바로 끝나고 하위 셸 · 중계 · 도구가 남아 root 프롬프트가 돌아온 뒤에도 서비스 계정 출력이 왔다.
+#     · trap 은 띄우기 **전에** 건다(띄운 직후 · pid 를 적기 전에 온 신호도 놓치지 않게 — vp_fwd_sig 가 적어 두고 띄운 뒤 전한다).
+#     · pty 경로도 뒤에 띄워 wait 로 기다리고 신호를 runuser 에 전한다 — 예전 판은 '( … )' 전경 실행이라 본 셸이 TERM 에 바로 끝나고
+#       runuser --pty 가 혼자 남아 root 프롬프트가 돌아온 뒤에도 출력을 더 날랐다(반증 4차 재현 · 이번 시험의 기준판 대조).
+#     · 기다림 고리는 vp_own_child 로 끝을 본다(예전 'kill -0' 은 거둔 뒤 다른 프로세스가 그 번호를 받으면 끝나지 않을 수 있었다).
+#     · 본 셸이 SIGKILL 로 끝나면 trap 이 돌지 않는다 — 그래서 이 터미널에 서비스 계정 출력을 나르는 root 프로세스(중계 cat · runuser --pty)는
+#       부모(본 셸)가 죽으면 함께 끝나게 띄운다(PR_SET_PDEATHSIG — setpriv --pdeathsig: 중계는 KILL · runuser 는 TERM 으로 받아 자식을 끝내고
+#       터미널 설정을 되돌린다 — 실측. 그 자식이 TERM 을 무시하면 runuser 의 유예 2초 동안은 더 나른다). setpriv 가 없거나 그 선택지가 없으면(옛 util-linux)
+#       예전처럼 남는다 · 띄우고 prctl 까지 몇 ms 사이도 남는다.
+#       runuser --pty 의 PAM 세션(pam_keyinit revoke 포함)이 그 설정을 지우지 않음은 이 환경(Ubuntu · util-linux 2.39)에서만 봤다 — RHEL 은 추정.
+#   v3.84.0 병합(보안 잔여 11-27 G2 후속 ↔ v3.83.0 묶음 C — 두 판이 같은 함수를 따로 고쳤다): 위 환경 이름 떼기(envx = /usr/bin/env -u 이름…)는
+#   아래 세 경로(pty · 떼어 냄 · 터미널 없음) 모두 권한을 내리는 명령 바로 앞에 붙는다(떼어 냄은 setsid 뒤 · pty 는 pdeathsig 앞). 도구 있음은 type -P(파일만 — 함수 이름 무시).
+#   otp-enroll.sh · user-admin.sh 의 사본도 도우미 여섯(vp_drop_exec · vp_own_child · vp_sess_left · vp_sess_kill · vp_pipe_holders · vp_fwd_sig)과 함께 글자 그대로 같다.
 vp_as_user() {
   local u="$1"; shift
-  local __vp_ru="" __vp_sp="" __vp_e="" __vp_n="" __vp_known="" __vp_strip=() pty=()
-  __vp_ru="$(type -P runuser 2>/dev/null || true)"; __vp_sp="$(type -P setpriv 2>/dev/null || true)"
-  if [[ -z "$__vp_ru" && -z "$__vp_sp" ]]; then
-    echo "✖ runuser·setpriv 가 없어 '$u' 계정으로 권한을 내릴 수 없습니다 — root 로 앱 트리를 실행하지 않습니다." >&2
-    return 126
-  fi
+  local __vp_e="" __vp_n="" __vp_known="" __vp_strip=() envx=() drop=() pdt=() pdk=()
+  local pid="" rc=0 vpsig=0 vpfwd="" vpgrp=0 vptty=0
   if [[ "$(type -t compgen 2>/dev/null)" != builtin || ! -r "/proc/$$/environ" || ! -x /usr/bin/env ]]; then
     echo "✖ 이 셸이 넘길 환경을 확인할 수 없어(compgen · /proc/$$/environ · /usr/bin/env) '$u' 계정으로 내리지 않습니다 — root 셸의 환경 글자가 그대로 갈 수 있습니다." >&2
     return 126
@@ -304,12 +433,86 @@ vp_as_user() {
     # U-3: 줄바꿈이 든 이름은 줄로 이은 목록에서 부분 일치('PATH<줄바꿈>SECRETS_KEY')로 통과했다 — 그런 이름은 bash 가 아는 이름일 수 없으니 늘 뗀다
     [[ "$__vp_n" != *$'\n'* && "$__vp_known" == *$'\n'"$__vp_n"$'\n'* ]] || __vp_strip+=(-u "$__vp_n")
   done < "/proc/$$/environ"
-  if [[ -n "$__vp_ru" ]]; then
-    if [[ -t 0 && -t 1 ]] && "$__vp_ru" --help 2>&1 | grep -q -- '--pty'; then pty=(--pty); fi
-    /usr/bin/env "${__vp_strip[@]}" "$__vp_ru" -u "$u" "${pty[@]}" -- "$@"
+  envx=(/usr/bin/env "${__vp_strip[@]}")   # 세 경로 모두 권한을 내리는 명령 앞에 — 이름만 떼고 값은 환경으로(위 설명)
+  if [[ -t 0 || -t 1 || -t 2 ]] || ( : </dev/tty ) 2>/dev/null; then vptty=1; fi
+  # pdeathsig 는 터미널이 있는 두 경로(pty · 떼어 냄)만 쓴다 — 터미널이 없으면 확인하지 않는다(그 경로는 중계도 runuser --pty 도 없다).
+  if (( vptty )) && type -P setpriv >/dev/null 2>&1 && setpriv --pdeathsig KILL -- true 2>/dev/null; then pdt=(setpriv --pdeathsig TERM --); pdk=(setpriv --pdeathsig KILL --); fi
+  if type -P runuser >/dev/null 2>&1; then
+    if [[ -t 0 && -t 1 ]] && runuser --help 2>&1 | grep -q -- '--pty'; then
+      # 표준 입력은 '<&0' 으로 터미널 그대로 — 작업 제어 없는 bash 는 뒤에 띄운 명령의 표준 입력을 /dev/null 로 바꾼다(리다이렉션이 있으면 그대로 — 실측).
+      trap 'vp_fwd_sig INT' INT; trap 'vp_fwd_sig QUIT' QUIT; trap 'vp_fwd_sig TERM' TERM; trap 'vp_fwd_sig HUP' HUP
+      vp_drop_exec "${envx[@]}" "${pdt[@]}" runuser -u "$u" --pty -- "$@" <&0 &
+      pid=$!
+      [[ -z "$vpfwd" ]] || vp_fwd_sig "$vpfwd"
+      while :; do wait "$pid"; rc=$?; vp_own_child "$pid" || break; done
+      trap - INT QUIT TERM HUP
+      (( vpsig )) && rc=$vpsig
+      return "$rc"
+    fi
+    drop=("${envx[@]}" runuser -u "$u" --)
+  elif type -P setpriv >/dev/null 2>&1; then
+    drop=("${envx[@]}" setpriv --reuid="$(id -u "$u")" --regid="$(id -g "$u")" --init-groups --)
   else
-    /usr/bin/env "${__vp_strip[@]}" "$__vp_sp" --reuid="$(id -u "$u")" --regid="$(id -g "$u")" --init-groups -- "$@"
+    echo "✖ runuser·setpriv 가 없어 '$u' 계정으로 권한을 내릴 수 없습니다 — root 로 앱 트리를 실행하지 않습니다." >&2
+    return 126
   fi
+  if (( ! vptty )); then ( vp_drop_exec "${drop[@]}" "$@" ); return; fi
+  if ! { command -v setsid >/dev/null 2>&1 && setsid --help 2>&1 | grep -q -- '--wait'; }; then
+    echo "✖ 터미널에서 가짜 터미널(pty) 없이 내려가 실행하려면 setsid --wait 가 필요합니다 — 없어서 실행하지 않습니다(터미널 입력 주입 · 가로채기를 막을 수 없다). 출력 · 입력을 넘기지 말고 터미널에서 그대로 실행하세요." >&2
+    return 126
+  fi
+  local vpo vpe po pe left=0 cut=0 i
+  exec {vpo}> >(trap '' INT QUIT; exec "${pdk[@]}" cat) ; po=$!
+  exec {vpe}> >(trap '' INT QUIT; exec {vpo}>&-; exec "${pdk[@]}" cat >&2) ; pe=$!
+  # 떼어 낸 도구는 새 세션이라 터미널 신호(Ctrl-C · Ctrl-\ · 끊김)를 받지 못한다 — 본 셸이 받아 그 세션에 전한다(vp_fwd_sig — Ctrl-C 130 · Ctrl-\ 131).
+  #   반증 4차 launcher4-2 정정: 예전 주석의 '뒤에 띄운 명령은 INT · QUIT 을 무시로 물려받는다' 는 vp_drop_exec(반증 3차) 뒤로 사실이 아니다 —
+  #   그 exec 가 bash 가 '&' 자식에 건 무시를 원래대로 되돌려, 내려간 쪽은 INT · QUIT 을 기본 처리로 받는다(SigIgn 실측). 그래서 SIGTERM 으로 전한다.
+  vpgrp=1
+  trap 'vp_fwd_sig INT' INT; trap 'vp_fwd_sig QUIT' QUIT; trap 'vp_fwd_sig TERM' TERM; trap 'vp_fwd_sig HUP' HUP
+  if [[ -t 0 ]]; then vp_drop_exec setsid --wait "${drop[@]}" "$@" </dev/null >&"$vpo" 2>&"$vpe" &
+  else vp_drop_exec setsid --wait "${drop[@]}" "$@" <&0 >&"$vpo" 2>&"$vpe" &
+  fi
+  pid=$!
+  exec {vpo}>&- {vpe}>&-
+  [[ -z "$vpfwd" ]] || vp_fwd_sig "$vpfwd"
+  while :; do wait "$pid"; rc=$?; vp_own_child "$pid" || break; done
+  # 주 자식을 거뒀다 — 이제 그 pid 하나에는 신호를 보내지 않는다(다른 프로세스가 받았을 수 있다). 정리 중 신호는 종료 코드를 남기고 정리를 서두른다.
+  local vpstop=0 held=""
+  trap 'vpsig=130; vpstop=1' INT
+  trap 'vpsig=131; vpstop=1' QUIT
+  trap '(( vpsig )) || vpsig=143; vpstop=1' TERM
+  trap '(( vpsig )) || vpsig=129; vpstop=1' HUP
+  # ① 그 세션에 남은 프로세스 — TERM → 1초 유예 → KILL
+  if vp_sess_left "$pid"; then
+    left=1; vp_sess_kill TERM "$pid"
+    for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do (( vpstop )) && break; vp_sess_left "$pid" || break; sleep 0.05; done
+    if vp_sess_left "$pid"; then vp_sess_kill KILL "$pid"; fi
+  fi
+  # ② 중계는 이미 받은 출력을 마저 쓰는 동안 기다린다(| less · 멈춘 터미널 — 시한으로 끊으면 파이프에 남은 출력을 잃는다: 이번 작업 중 1초 시한 판으로
+  #    8만 바이트를 느린 소비자에 넘겨 65536 만 닿는 것을 실측했다).
+  #    세션 밖 프로세스가 그 파이프를 쥐었거나(세션을 또 빠져나간 자식 — 0.25초 뒤 · 그 뒤 1초마다 본다) 중단하면 중계를 끝낸다.
+  #    어느 쪽이든 런처는 중계가 끝난 뒤에만 돌아온다 — 그 뒤에는 서비스 계정 프로세스가 이 터미널에 쓸 길이 없다(늦은 쓰기는 EPIPE).
+  #    쥔 쪽을 찾지 못하면(/proc · find 없음 · 인자 상한) 끊지 않고 기다린다 — 런처가 끝나지 않을 뿐 돌아온 뒤 쓰는 길은 열리지 않는다(Ctrl-C 로 끊는다).
+  i=0
+  while vp_own_child "$po" || vp_own_child "$pe"; do
+    (( vpstop )) && break
+    if (( i % 20 == 5 )); then
+      held="$( { vp_pipe_holders "$po"; vp_pipe_holders "$pe"; } 2>/dev/null | sort -un | tr '\n' ' ' )"; held="${held% }"
+      [[ -n "$held" ]] && break
+    fi
+    i=$(( i + 1 )); sleep 0.05
+  done
+  for i in "$po" "$pe"; do if vp_own_child "$i"; then cut=1; kill -KILL "$i" 2>/dev/null; fi; done
+  if (( cut )); then for i in 1 2 3 4 5 6 7 8 9 10; do { vp_own_child "$po" || vp_own_child "$pe"; } || break; sleep 0.05; done; fi   # 실제로 끝난 뒤 돌아간다(쓰던 한 조각까지)
+  trap - INT QUIT TERM HUP
+  (( left )) && echo "ⓘ 도구가 끝난 뒤에도 남은 프로세스('$u' 계정 세션)를 끝냈습니다 — 런처가 돌아온 뒤 이 터미널에 쓰지 못하게." >&2
+  if (( cut )) && [[ -n "$held" ]]; then
+    echo "ⓘ 세션을 빠져나간 프로세스(pid $held)가 출력 파이프를 쥐고 있어 출력 중계를 끝냈습니다 — 그 뒤의 출력은 이 터미널에 오지 않습니다." >&2
+  elif (( cut )); then
+    echo "ⓘ 중단해 출력 중계를 끝냈습니다(아직 쓰지 못한 출력은 버렸습니다)." >&2
+  fi
+  (( vpsig )) && rc=$vpsig
+  return "$rc"
 }
 
 # vp_env_scrub — 권한을 내리기 전에 root 셸의 export 를 허용 목록(PATH · TERM · LANG · LANGUAGE · LC_* · TZ · SECRETS_KEY · SUDO_USER)만 남긴다(sudo env_reset 이 하던 몫 —
@@ -408,11 +611,14 @@ vp_launcher_secrets_key() {
   return 0
 }
 
-# vp_write_launcher <파일> <종류 otp|users|verify> <prefix> <서비스 계정> <서비스 이름> <config_dir> <도구 폴더>
+# vp_write_launcher <파일> <종류 otp|users|verify|keys> <prefix> <서비스 계정> <서비스 이름> <config_dir> <도구 폴더>
 #   root 소유 래퍼를 만든다. 값은 printf %q 로 넣고, 판정 함수는 이 파일의 정의를 그대로 싣는다(declare -f — 사본을 두 벌 두지 않는다).
+#   keys(v3.83.0 묶음 C ⑨ — 받는 곳 키 가져오기): 'import <키 파일>' 이면 root 가 그 파일을 **한 번만** 연다(vp_root_read — root 소유 확인 사본 node) —
+#     길 전체가 root 만 바꿀 수 있고(vp_path_controllers) · 파일이 root 소유 · 0600 계열 · 첫 줄이 개인키 머리일 때만. 내용은 표준 입력으로
+#     서비스 계정 권한의 도구(ssh-key-import.sh import --stdin)에 넘긴다 — 앱 트리를 root 로 돌리지 않고, 키가 아닌 root 파일을 서비스 계정에 넘기지 않는다.
 vp_write_launcher() {
   local out="$1" kind="$2" prefix="$3" user="$4" svc="$5" cdir="$6" tools="$7" tool=""
-  case "$kind" in otp) tool=otp-enroll.sh ;; users) tool=user-admin.sh ;; verify) tool="" ;; *) return 1 ;; esac
+  case "$kind" in otp) tool=otp-enroll.sh ;; users) tool=user-admin.sh ;; verify) tool="" ;; keys) tool=ssh-key-import.sh ;; *) return 1 ;; esac
   {
     echo '#!/bin/bash -p'
     echo '# bash -p — 환경의 함수(BASH_FUNC_…) · BASH_ENV · SHELLOPTS 를 가져오지 않는다(root 셸 환경의 함수가 이 래퍼의 명령을 가리지 못하게 — G2 후속 반증 2회차 R-4).'
@@ -421,7 +627,7 @@ vp_write_launcher() {
     echo '# 앱 트리(<prefix>/app)·런타임은 서비스 계정이 쓸 수 있다 — root 로 그 파일을 읽거나 실행하지 않는다.'
     echo 'set -uo pipefail'
     printf 'PREFIX=%q\nSERVICE_USER=%q\nSERVICE_NAME=%q\nCONFIG_DIR=%q\nTOOLS=%q\nTOOL=%q\nKIND=%q\n' "$prefix" "$user" "$svc" "$cdir" "$tools" "$tool" "$kind"
-    declare -f vp_as_user vp_env_scrub vp_root_read vp_safe_read vp_root_read_text vp_root_env_policy vp_path_root_only vp_tree_root_only vp_anchor_ok vp_env_key_value vp_launcher_secrets_key
+    declare -f vp_drop_exec vp_own_child vp_sess_left vp_sess_kill vp_pipe_holders vp_fwd_sig vp_as_user vp_env_scrub vp_root_read vp_safe_read vp_root_read_text vp_root_env_policy vp_path_root_only vp_tree_root_only vp_anchor_ok vp_path_controllers vp_path_controllers_text vp_env_key_value vp_launcher_secrets_key
     cat <<'BODY'
 if [[ "$KIND" == verify ]]; then
   # 서명 확인 — root 소유 사본(node·server/src·공개키 목록)만 신뢰 기준으로 쓴다.
@@ -440,16 +646,60 @@ if [[ "$(id -u)" -ne 0 ]]; then exec /bin/bash -p "$APP_TOOL" "$@"; fi   # root 
 id "$SERVICE_USER" >/dev/null 2>&1 || { echo "✖ 서비스 계정 '$SERVICE_USER' 이 없습니다 — root 로 앱 트리를 실행하지 않습니다." >&2; exit 1; }
 # 보안 잔여 11-27 M3(반증 1회차 M-2): portal.env 의 SECRETS_KEY 를 root 로 읽어 **환경으로** 넘긴다(명령줄 아님) — 서비스 계정이 못 읽는 portal.env(root:root)에서도
 #   도구가 봉인된 OTP 키를 열고 새로 봉인할 수 있게. root 로 실행해도 되는 node(root 소유 확인 사본)가 있으면 그것으로 한 번만 연다.
-VP_KNODE=""; if vp_anchor_ok "$TOOLS"; then VP_KNODE="$TOOLS/verify/node"; fi
-VP_SKEY="$(vp_launcher_secrets_key "$CONFIG_DIR" "$VP_KNODE")"
-if [[ ${#VP_SKEY} -ge 16 ]]; then export SECRETS_KEY="$VP_SKEY"; fi
-unset VP_SKEY VP_KNODE
+#   v3.84.0 병합: keys(받는 곳 키 가져오기)는 SECRETS_KEY 를 쓰지 않는다 — 그 도구에는 넘기지 않는다(필요한 것만).
+if [[ "$KIND" == otp || "$KIND" == users ]]; then
+  VP_KNODE=""; if vp_anchor_ok "$TOOLS"; then VP_KNODE="$TOOLS/verify/node"; fi
+  VP_SKEY="$(vp_launcher_secrets_key "$CONFIG_DIR" "$VP_KNODE")"
+  if [[ ${#VP_SKEY} -ge 16 ]]; then export SECRETS_KEY="$VP_SKEY"; fi
+  unset VP_SKEY VP_KNODE
+fi
 if [[ "$(id -u "$SERVICE_USER")" -eq 0 ]]; then   # 서비스가 root 로 도는 설치(--user root) — 앱 트리도 root 소유다
   exec env CONFIG_DIR="$CONFIG_DIR" SERVICE_NAME="$SERVICE_NAME" VP_LAUNCHER=1 VP_LAUNCHER_CMD="sudo $0" /bin/bash -p "$APP_TOOL" "$@"
 fi
 [[ -f "$APP_TOOL" ]] || { echo "✖ 도구를 찾을 수 없습니다: $APP_TOOL" >&2; exit 1; }
 cd / 2>/dev/null || true   # root 의 작업 폴더(/root 등)는 서비스 계정이 들어갈 수 없다
-vp_env_scrub || exit 126   # root 셸의 다른 export 를 서비스 계정에 넘기지 않는다(sudo 없이 root 셸에서 불러도 — 정리하지 못하면 내리지 않는다)
+# 보안 잔여 11-27 G2 후속: 내리기 전에(키 가져오기 포함) root 셸의 다른 export 를 정리한다 — sudo 없이 root 셸에서 불러도 서비스 계정에 넘기지 않는다(정리하지 못하면 내리지 않는다).
+#   v3.84.0 병합: keys 분기(v3.83.0 묶음 C)도 이 정리 뒤에 — 예전 판의 keys 는 정리 없이 내렸다(otp · users 에서 재현한 G3d 와 같은 경로라 root 셸의 export 가
+#   서비스 계정 도구까지 갈 수 있었다 — keys 로 따로 재현하지는 않았다).
+vp_env_scrub || exit 126
+if [[ "$KIND" == keys && "${1:-}" == import ]]; then
+  # 'import' 의 키 파일(옵션이 아닌 인자 하나)을 root 가 읽어 표준 입력으로 넘긴다 — 나머지 인자는 그대로(--stdin 을 붙여).
+  F=""; NPOS=0; REST=(); SKIP=0
+  for a in "${@:2}"; do
+    if (( SKIP )); then REST+=("$a"); SKIP=0; continue; fi
+    case "$a" in
+      --corp|--server|--name) REST+=("$a"); SKIP=1 ;;
+      -*) REST+=("$a") ;;
+      *) F="$a"; NPOS=$((NPOS + 1)) ;;
+    esac
+  done
+  if (( NPOS > 1 )); then echo "✖ 키 파일은 하나만 줍니다." >&2; exit 2; fi
+  if (( NPOS == 1 )); then
+    if ! vp_anchor_ok "$TOOLS"; then echo "✖ root 소유 확인 도구($TOOLS/verify)가 없어 키 파일을 안전하게 열 수 없습니다 — install.sh 로 다시 설치하세요." >&2; exit 2; fi
+    [[ "$F" == /* ]] || { echo "✖ 키 파일은 절대 경로로 주세요(예: /root/.ssh/id_ed25519)." >&2; exit 2; }
+    if ! C="$(vp_path_controllers "$F")"; then echo "✖ $(vp_path_controllers_text "$C") — 키 파일을 읽지 않습니다." >&2; exit 2; fi
+    if [[ -n "$C" ]]; then
+      echo "✖ 키 파일까지의 길을 root 말고도 바꿀 수 있는 계정이 있습니다(uid:gid $C) — 그 사이에 다른 파일로 바꿔치기할 수 있어 읽지 않습니다." >&2
+      echo "  root 전용 폴더로 옮긴 뒤 다시 하세요: install -m 600 -o root -g root <원본> /root/<이름>" >&2
+      exit 2
+    fi
+    if OUT="$(VP_ROOT_READ_MAX_BYTES=65536 vp_root_read "$F" "$TOOLS/verify/node")"; then :; else
+      rc=$?; echo "✖ $(VP_ROOT_READ_MAX_BYTES=65536 vp_root_read_text "$F" "$rc" "$OUT")" >&2; exit 2
+    fi
+    HEAD="${OUT%%$'\n'*}"; BODY="${OUT#*$'\n'}"; OUT=""
+    U="${HEAD%% *}"; M="${HEAD##* }"
+    if [[ "$U" != 0 ]]; then BODY=""; echo "✖ 키 파일이 root 소유가 아닙니다(uid $U) — install -m 600 -o root 로 옮긴 뒤 다시 하세요." >&2; exit 2; fi
+    if [[ ! "$M" =~ ^[0-7]+$ ]] || (( 8#$M & 8#077 )); then BODY=""; echo "✖ 다른 계정이 읽을 수 있는 키 파일입니다(권한 $M) — chmod 600 뒤 다시 하세요(받는 곳도 이런 키를 승인하지 않습니다)." >&2; exit 2; fi
+    FIRST="${BODY%%$'\n'*}"; FIRST="${FIRST%$'\r'}"
+    if [[ ! "$FIRST" =~ ^-----BEGIN\ [A-Z0-9\ ]*PRIVATE\ KEY-----$ ]]; then BODY=""; echo "✖ 개인키 파일이 아닙니다(첫 줄이 '-----BEGIN … PRIVATE KEY-----' 가 아님) — 서비스 계정에 넘기지 않습니다." >&2; exit 2; fi
+    # v3.83.0 묶음 C 반증 4차 launcher4-1: vp_as_user 는 이 셸(런처 본 셸)에서 부른다 — 'printf … | vp_as_user' 면 하위 셸에서 돌아
+    #   그 trap 이 이 셸에 없어, 이 셸이 TERM · HUP 에 바로 끝나고 하위 셸 · 중계 · 도구가 남아 root 터미널에 계속 썼다.
+    #   키는 프로세스 대체(root 하위 셸의 printf → 파이프)로 넘긴다 — here-string 은 파이프 버퍼를 넘으면(bash 5.1+) · 옛 bash 는 늘 임시 파일에 키를 쓴다.
+    vp_as_user "$SERVICE_USER" env CONFIG_DIR="$CONFIG_DIR" SERVICE_NAME="$SERVICE_NAME" VP_LAUNCHER=1 VP_LAUNCHER_CMD="sudo $0" /bin/bash -p "$APP_TOOL" import --stdin "${REST[@]}" < <(printf '%s\n' "$BODY" 2>/dev/null)
+    rc=$?; BODY=""
+    exit $rc
+  fi
+fi
 vp_as_user "$SERVICE_USER" env CONFIG_DIR="$CONFIG_DIR" SERVICE_NAME="$SERVICE_NAME" VP_LAUNCHER=1 VP_LAUNCHER_CMD="sudo $0" /bin/bash -p "$APP_TOOL" "$@"
 rc=$?
 if [[ "$KIND" == users && $rc -eq 10 ]]; then
@@ -539,6 +789,8 @@ vp_install_root_tools() {
   vp_write_launcher "$tmp/vmware-portal-users" users "$prefix" "$user" "$svc" "$cdir" "$tools" || return 2
   if [[ $anchor_rc -eq 0 ]]; then
     vp_write_launcher "$tmp/vmware-portal-verify" verify "$prefix" "$user" "$svc" "$cdir" "$tools" || return 2
+    # v3.83.0 묶음 C ⑨: 키 가져오기는 root 소유 확인 사본(node)으로 키 파일을 연다 — 사본이 없으면 걸지 않는다
+    vp_write_launcher "$tmp/vmware-portal-keys" keys "$prefix" "$user" "$svc" "$cdir" "$tools" || return 2
   fi
   # 호스트 키 파일의 root 소유 사본(회수 보존) — 실패하면 지난 도구 폴더(지난 사본)를 그대로 둔다(바꾸면 사본이 사라진다).
   vp_stage_trust_copy "$cdir" "$tools" "$tmp" "$sdir/runtime/node/bin/node" || { rm -rf -- "$tmp"; return 2; }

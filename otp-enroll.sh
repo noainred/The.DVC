@@ -81,16 +81,91 @@ vp_env_key_value() {
   return 0
 }
 
+# vp_drop_exec · vp_own_child · vp_sess_left · vp_sess_kill · vp_pipe_holders · vp_fwd_sig — vp_as_user 의 도우미(v3.83.0 묶음 C — 새 세션 · 출력 중계 · fd 닫기 · 신호 전달).
+#   packaging/offline/release-verify-lib.sh 의 같은 이름 함수와 글자 그대로 같은 사본이다(설명은 그쪽 — 시험 secResidual1127G2Sudo 가 대조 · v3.84.0 병합).
+vp_drop_exec() {
+  local f n
+  if (( BASHPID == $$ )); then echo "✖ vp_drop_exec 는 서브셸에서만 부릅니다(이 셸이 그 명령으로 바뀐다)." >&2; return 125; fi
+  if [[ -d /proc/self/fd ]]; then
+    for f in /proc/self/fd/*; do
+      n="${f##*/}"
+      if [[ "$n" =~ ^[0-9]+$ ]] && (( n > 2 )); then exec {n}>&-; fi
+    done
+  else
+    for (( n = 3; n < 256; n++ )); do exec {n}>&-; done
+  fi
+  exec "$@"
+}
+
+vp_own_child() {
+  local s=""
+  [[ "$1" =~ ^[1-9][0-9]*$ ]] || return 1
+  if [[ -d /proc/self ]]; then
+    { read -r -d '' s < "/proc/$1/stat"; } 2>/dev/null
+    [[ -n "$s" ]] || return 1
+    s="${s##*) }"
+    [[ "${s%% *}" != Z ]] || return 1
+    s="${s#* }"
+    [[ "${s%% *}" == "$BASHPID" ]]
+  else
+    kill -0 "$1" 2>/dev/null
+  fi
+}
+
+vp_sess_left() {
+  local p s=""
+  [[ "$1" =~ ^[1-9][0-9]*$ ]] || return 1
+  if command -v pgrep >/dev/null 2>&1; then
+    for p in $(command pgrep -s "$1" 2>/dev/null); do
+      s=""; { read -r -d '' s < "/proc/$p/stat"; } 2>/dev/null
+      [[ -n "$s" ]] || continue
+      s="${s##*) }"
+      [[ "${s%% *}" == Z ]] || return 0
+    done
+    return 1
+  fi
+  kill -0 -- "-$1" 2>/dev/null
+}
+
+vp_sess_kill() {
+  [[ "$2" =~ ^[1-9][0-9]*$ ]] || return 1
+  if command -v pkill >/dev/null 2>&1; then command pkill --signal "$1" -s "$2" 2>/dev/null; return; fi
+  kill "-$1" -- "-$2" 2>/dev/null
+}
+
+vp_pipe_holders() {
+  local l="" ino=""
+  [[ "$1" =~ ^[1-9][0-9]*$ ]] || return 2
+  l="$(readlink "/proc/$1/fd/0" 2>/dev/null)" || return 2
+  [[ "$l" =~ ^pipe:\[([0-9]+)\]$ ]] || return 2
+  ino="${BASH_REMATCH[1]}"
+  command -v find >/dev/null 2>&1 || return 2
+  find /proc/[0-9]*/task/[0-9]*/fd -maxdepth 1 -lname "pipe:\[$ino\]" 2>/dev/null | awk -F/ -v me="$1" '$3 != me { print $3 }'
+  return 0
+}
+
+vp_fwd_sig() {
+  local s=TERM
+  case "$1" in
+    INT) vpsig=130 ;;
+    QUIT) vpsig=131 ;;
+    TERM) (( vpsig )) || vpsig=143 ;;
+    HUP) (( vpsig )) || vpsig=129; s=HUP ;;
+    *) return 0 ;;
+  esac
+  vpfwd="$1"
+  [[ -n "$pid" ]] || return 0
+  if (( vpgrp )) && kill "-$s" -- "-$pid" 2>/dev/null; then return 0; fi
+  if vp_own_child "$pid"; then kill "-$s" "$pid" 2>/dev/null; fi
+  return 0
+}
+
 # vp_as_user <계정> 명령… — packaging/offline/release-verify-lib.sh 의 같은 이름 함수와 글자 그대로 같은 사본이다(이 파일은 그 라이브러리를 읽을 수 없다 —
 #   시험 secResidual1127G2Sudo 가 세 사본을 대조한다). 보안 잔여 11-27 G2 후속: root 분기의 권한 내림은 sudo 가 아니라 이것으로 한다(아래 4) 설명).
 vp_as_user() {
   local u="$1"; shift
-  local __vp_ru="" __vp_sp="" __vp_e="" __vp_n="" __vp_known="" __vp_strip=() pty=()
-  __vp_ru="$(type -P runuser 2>/dev/null || true)"; __vp_sp="$(type -P setpriv 2>/dev/null || true)"
-  if [[ -z "$__vp_ru" && -z "$__vp_sp" ]]; then
-    echo "✖ runuser·setpriv 가 없어 '$u' 계정으로 권한을 내릴 수 없습니다 — root 로 앱 트리를 실행하지 않습니다." >&2
-    return 126
-  fi
+  local __vp_e="" __vp_n="" __vp_known="" __vp_strip=() envx=() drop=() pdt=() pdk=()
+  local pid="" rc=0 vpsig=0 vpfwd="" vpgrp=0 vptty=0
   if [[ "$(type -t compgen 2>/dev/null)" != builtin || ! -r "/proc/$$/environ" || ! -x /usr/bin/env ]]; then
     echo "✖ 이 셸이 넘길 환경을 확인할 수 없어(compgen · /proc/$$/environ · /usr/bin/env) '$u' 계정으로 내리지 않습니다 — root 셸의 환경 글자가 그대로 갈 수 있습니다." >&2
     return 126
@@ -110,12 +185,86 @@ vp_as_user() {
     # U-3: 줄바꿈이 든 이름은 줄로 이은 목록에서 부분 일치('PATH<줄바꿈>SECRETS_KEY')로 통과했다 — 그런 이름은 bash 가 아는 이름일 수 없으니 늘 뗀다
     [[ "$__vp_n" != *$'\n'* && "$__vp_known" == *$'\n'"$__vp_n"$'\n'* ]] || __vp_strip+=(-u "$__vp_n")
   done < "/proc/$$/environ"
-  if [[ -n "$__vp_ru" ]]; then
-    if [[ -t 0 && -t 1 ]] && "$__vp_ru" --help 2>&1 | grep -q -- '--pty'; then pty=(--pty); fi
-    /usr/bin/env "${__vp_strip[@]}" "$__vp_ru" -u "$u" "${pty[@]}" -- "$@"
+  envx=(/usr/bin/env "${__vp_strip[@]}")   # 세 경로 모두 권한을 내리는 명령 앞에 — 이름만 떼고 값은 환경으로(위 설명)
+  if [[ -t 0 || -t 1 || -t 2 ]] || ( : </dev/tty ) 2>/dev/null; then vptty=1; fi
+  # pdeathsig 는 터미널이 있는 두 경로(pty · 떼어 냄)만 쓴다 — 터미널이 없으면 확인하지 않는다(그 경로는 중계도 runuser --pty 도 없다).
+  if (( vptty )) && type -P setpriv >/dev/null 2>&1 && setpriv --pdeathsig KILL -- true 2>/dev/null; then pdt=(setpriv --pdeathsig TERM --); pdk=(setpriv --pdeathsig KILL --); fi
+  if type -P runuser >/dev/null 2>&1; then
+    if [[ -t 0 && -t 1 ]] && runuser --help 2>&1 | grep -q -- '--pty'; then
+      # 표준 입력은 '<&0' 으로 터미널 그대로 — 작업 제어 없는 bash 는 뒤에 띄운 명령의 표준 입력을 /dev/null 로 바꾼다(리다이렉션이 있으면 그대로 — 실측).
+      trap 'vp_fwd_sig INT' INT; trap 'vp_fwd_sig QUIT' QUIT; trap 'vp_fwd_sig TERM' TERM; trap 'vp_fwd_sig HUP' HUP
+      vp_drop_exec "${envx[@]}" "${pdt[@]}" runuser -u "$u" --pty -- "$@" <&0 &
+      pid=$!
+      [[ -z "$vpfwd" ]] || vp_fwd_sig "$vpfwd"
+      while :; do wait "$pid"; rc=$?; vp_own_child "$pid" || break; done
+      trap - INT QUIT TERM HUP
+      (( vpsig )) && rc=$vpsig
+      return "$rc"
+    fi
+    drop=("${envx[@]}" runuser -u "$u" --)
+  elif type -P setpriv >/dev/null 2>&1; then
+    drop=("${envx[@]}" setpriv --reuid="$(id -u "$u")" --regid="$(id -g "$u")" --init-groups --)
   else
-    /usr/bin/env "${__vp_strip[@]}" "$__vp_sp" --reuid="$(id -u "$u")" --regid="$(id -g "$u")" --init-groups -- "$@"
+    echo "✖ runuser·setpriv 가 없어 '$u' 계정으로 권한을 내릴 수 없습니다 — root 로 앱 트리를 실행하지 않습니다." >&2
+    return 126
   fi
+  if (( ! vptty )); then ( vp_drop_exec "${drop[@]}" "$@" ); return; fi
+  if ! { command -v setsid >/dev/null 2>&1 && setsid --help 2>&1 | grep -q -- '--wait'; }; then
+    echo "✖ 터미널에서 가짜 터미널(pty) 없이 내려가 실행하려면 setsid --wait 가 필요합니다 — 없어서 실행하지 않습니다(터미널 입력 주입 · 가로채기를 막을 수 없다). 출력 · 입력을 넘기지 말고 터미널에서 그대로 실행하세요." >&2
+    return 126
+  fi
+  local vpo vpe po pe left=0 cut=0 i
+  exec {vpo}> >(trap '' INT QUIT; exec "${pdk[@]}" cat) ; po=$!
+  exec {vpe}> >(trap '' INT QUIT; exec {vpo}>&-; exec "${pdk[@]}" cat >&2) ; pe=$!
+  # 떼어 낸 도구는 새 세션이라 터미널 신호(Ctrl-C · Ctrl-\ · 끊김)를 받지 못한다 — 본 셸이 받아 그 세션에 전한다(vp_fwd_sig — Ctrl-C 130 · Ctrl-\ 131).
+  #   반증 4차 launcher4-2 정정: 예전 주석의 '뒤에 띄운 명령은 INT · QUIT 을 무시로 물려받는다' 는 vp_drop_exec(반증 3차) 뒤로 사실이 아니다 —
+  #   그 exec 가 bash 가 '&' 자식에 건 무시를 원래대로 되돌려, 내려간 쪽은 INT · QUIT 을 기본 처리로 받는다(SigIgn 실측). 그래서 SIGTERM 으로 전한다.
+  vpgrp=1
+  trap 'vp_fwd_sig INT' INT; trap 'vp_fwd_sig QUIT' QUIT; trap 'vp_fwd_sig TERM' TERM; trap 'vp_fwd_sig HUP' HUP
+  if [[ -t 0 ]]; then vp_drop_exec setsid --wait "${drop[@]}" "$@" </dev/null >&"$vpo" 2>&"$vpe" &
+  else vp_drop_exec setsid --wait "${drop[@]}" "$@" <&0 >&"$vpo" 2>&"$vpe" &
+  fi
+  pid=$!
+  exec {vpo}>&- {vpe}>&-
+  [[ -z "$vpfwd" ]] || vp_fwd_sig "$vpfwd"
+  while :; do wait "$pid"; rc=$?; vp_own_child "$pid" || break; done
+  # 주 자식을 거뒀다 — 이제 그 pid 하나에는 신호를 보내지 않는다(다른 프로세스가 받았을 수 있다). 정리 중 신호는 종료 코드를 남기고 정리를 서두른다.
+  local vpstop=0 held=""
+  trap 'vpsig=130; vpstop=1' INT
+  trap 'vpsig=131; vpstop=1' QUIT
+  trap '(( vpsig )) || vpsig=143; vpstop=1' TERM
+  trap '(( vpsig )) || vpsig=129; vpstop=1' HUP
+  # ① 그 세션에 남은 프로세스 — TERM → 1초 유예 → KILL
+  if vp_sess_left "$pid"; then
+    left=1; vp_sess_kill TERM "$pid"
+    for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do (( vpstop )) && break; vp_sess_left "$pid" || break; sleep 0.05; done
+    if vp_sess_left "$pid"; then vp_sess_kill KILL "$pid"; fi
+  fi
+  # ② 중계는 이미 받은 출력을 마저 쓰는 동안 기다린다(| less · 멈춘 터미널 — 시한으로 끊으면 파이프에 남은 출력을 잃는다: 이번 작업 중 1초 시한 판으로
+  #    8만 바이트를 느린 소비자에 넘겨 65536 만 닿는 것을 실측했다).
+  #    세션 밖 프로세스가 그 파이프를 쥐었거나(세션을 또 빠져나간 자식 — 0.25초 뒤 · 그 뒤 1초마다 본다) 중단하면 중계를 끝낸다.
+  #    어느 쪽이든 런처는 중계가 끝난 뒤에만 돌아온다 — 그 뒤에는 서비스 계정 프로세스가 이 터미널에 쓸 길이 없다(늦은 쓰기는 EPIPE).
+  #    쥔 쪽을 찾지 못하면(/proc · find 없음 · 인자 상한) 끊지 않고 기다린다 — 런처가 끝나지 않을 뿐 돌아온 뒤 쓰는 길은 열리지 않는다(Ctrl-C 로 끊는다).
+  i=0
+  while vp_own_child "$po" || vp_own_child "$pe"; do
+    (( vpstop )) && break
+    if (( i % 20 == 5 )); then
+      held="$( { vp_pipe_holders "$po"; vp_pipe_holders "$pe"; } 2>/dev/null | sort -un | tr '\n' ' ' )"; held="${held% }"
+      [[ -n "$held" ]] && break
+    fi
+    i=$(( i + 1 )); sleep 0.05
+  done
+  for i in "$po" "$pe"; do if vp_own_child "$i"; then cut=1; kill -KILL "$i" 2>/dev/null; fi; done
+  if (( cut )); then for i in 1 2 3 4 5 6 7 8 9 10; do { vp_own_child "$po" || vp_own_child "$pe"; } || break; sleep 0.05; done; fi   # 실제로 끝난 뒤 돌아간다(쓰던 한 조각까지)
+  trap - INT QUIT TERM HUP
+  (( left )) && echo "ⓘ 도구가 끝난 뒤에도 남은 프로세스('$u' 계정 세션)를 끝냈습니다 — 런처가 돌아온 뒤 이 터미널에 쓰지 못하게." >&2
+  if (( cut )) && [[ -n "$held" ]]; then
+    echo "ⓘ 세션을 빠져나간 프로세스(pid $held)가 출력 파이프를 쥐고 있어 출력 중계를 끝냈습니다 — 그 뒤의 출력은 이 터미널에 오지 않습니다." >&2
+  elif (( cut )); then
+    echo "ⓘ 중단해 출력 중계를 끝냈습니다(아직 쓰지 못한 출력은 버렸습니다)." >&2
+  fi
+  (( vpsig )) && rc=$vpsig
+  return "$rc"
 }
 
 # vp_env_scrub — 권한을 내리기 전에 root 셸의 export 를 허용 목록(PATH · TERM · LANG · LANGUAGE · LC_* · TZ · SECRETS_KEY · SUDO_USER)만 남긴다 — sudo 의 env_reset 이

@@ -101,6 +101,10 @@ test('A6-05 ② 목록이 쓰는 객체 값(authStopped·credFp)은 남는다', 
 test('A6-05 ③ 같은 내용이면 같은 ETag(304) · 수집되면 곧바로 새 값(낡은 기억 금지) · 역할마다 다른 판본', async () => {
   // 데모 시드의 포트 정보 적재(백필)가 끝나야 응답의 demo 상태가 멈춘다 — 그 전에는 내용이 실제로 바뀌는 중이다.
   await (await import('../src/mock/demo/sanswitch.js')).sanDemoBackfillDone();
+  // 앞 시험(②)의 putSnapshot 이 남긴 저장 대기(데모 2초 타이머)도 먼저 끝낸다 — 응답의 poller.snapshotSave(대기 · 저장 횟수 · 시각)는 실제 내용이라
+  //   그 저장이 아래 요청들 사이에 끝나면 ETag 가 바뀐다(v3.82 CI 실패 — 백필 대기가 길어 2초 타이머가 b 와 조건부 요청 사이에 떨어졌다. 그 사이에 저장을 끼우면 재현).
+  await sanStore.flushSnapshotsAsync();
+  assert.equal(sanStore.snapshotStoreStatus().pending, false, '저장 대기 없음(시험의 전제)');
   const a = await get(admin.base, '/api/tools/sanswitch');
   const b = await get(admin.base, '/api/tools/sanswitch');
   assert.equal(a.etag, b.etag, '내용이 같으면 같은 ETag');

@@ -24,6 +24,7 @@ import { config } from '../config.js';
 import { samplingUnreadReasons } from '../metrics/sampler.js';
 import { createYielder } from '../util/timeSlice.js';
 import { chunkedDelete, createPruneFlight } from '../util/chunkedPrune.js';
+import { walWriteTurn } from '../util/walCheckpointer.js';   // v3.82: OS 인벤토리 DB 는 WAL 체크포인트 워커 대상 — 정리 조각마다 쓰기 차례
 import { identifyOs, confidentId, differentOs } from './osIdentity.js';
 import { osDb, osDbError, inTx, osKeyOf, t, ms, CHANGE_KEEP_DAYS, detailOfRow } from './osDb.js';
 import { pruneScopeOf, registryVcIds } from './osStore.js';
@@ -260,7 +261,7 @@ export async function pruneChanges(now = Date.now()) {
   const x = osDb();
   if (!x) return { deleted: 0 };
   const cut = now - CHANGE_KEEP_DAYS * 86_400_000;
-  return changeFlight.run(cut, () => chunkedDelete(x.st.changePrune, [cut], { chunk: 5_000, label: 'os-change' }));
+  return changeFlight.run(cut, () => chunkedDelete(x.st.changePrune, [cut], { chunk: 5_000, label: 'os-change', turn: () => walWriteTurn(x.db) }));
 }
 
 /**

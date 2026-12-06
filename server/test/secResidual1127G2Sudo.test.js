@@ -32,6 +32,12 @@ const REPO = process.env.G2_SRC ? path.resolve(process.env.G2_SRC) : path.resolv
 const SRC = path.join(REPO, 'server', 'src');
 const LIB = path.join(REPO, 'packaging', 'offline', 'release-verify-lib.sh');
 const WRAPPERS = ['otp-enroll.sh', 'user-admin.sh'];
+// v3.84.0 병합(v3.83.0 묶음 C): vp_as_user 는 도우미 여섯에 기댄다 — 사본 대조 · 실행 시험은 도우미와 함께 싣는다.
+const AS_USER_HELPERS = ['vp_drop_exec', 'vp_own_child', 'vp_sess_left', 'vp_sess_kill', 'vp_pipe_holders', 'vp_fwd_sig'];
+// 제어 터미널이 있으면(개발자 터미널에서 npm test) vp_as_user 가 떼어 냄 경로(setsid · 중계)로 간다 — 시험이 PATH 를 가짜 도구 폴더로 바꾸므로
+//   setsid 를 못 찾아 126 이 된다. 새 세션에서 돌려 '터미널 없음' 경로를 고정한다(CI 와 같은 조건). setsid 가 없으면 그대로.
+const SETSID = ['/usr/bin/setsid', '/bin/setsid'].find((p) => fs.existsSync(p)) || '';
+const noTty = (argv) => (SETSID ? [SETSID, '-w', ...argv] : argv);
 const ODD_ENV = { 'BASH_FUNC_which%%': '() { echo hi; }', 'A-B': 'root-secret' };   // RHEL root 셸의 which 함수 꼴 · 식별자가 아닌 이름(반증 3회차 T-3)
 const TMP = [];
 const tmpDir = (base = os.tmpdir()) => { const d = fs.mkdtempSync(path.join(base, 'g2sudo-')); TMP.push(d); return d; };
@@ -142,6 +148,8 @@ const fnOf = (file, name) => {
   const j = s.indexOf('\n}\n', i + 1);
   return j < 0 ? null : s.slice(i + 1, j + 3);
 };
+/** 실행 시험에 싣는 vp_as_user — 도우미 여섯 + 본체(없는 것이 있으면 null). */
+const asUserFns = (file) => { const fs6 = [...AS_USER_HELPERS, 'vp_as_user'].map((n) => fnOf(file, n)); return fs6.every(Boolean) ? fs6.join('') : null; };
 const bashRun = (script, args = [], opts = {}) => spawnSync('bash', ['-c', script, '_', ...args], { encoding: 'utf8', timeout: 120_000, ...opts });
 // 반증 2회차 R-4: 정리 함수는 bash -p 에서만 돈다(래퍼 셋은 #!/bin/bash -p) — 정리 시험은 -p 로 부른다.
 const bashRunP = (script, args = [], opts = {}) => spawnSync('/bin/bash', ['-p', '-c', script, '_', ...args], { encoding: 'utf8', timeout: 120_000, ...opts });
@@ -150,6 +158,10 @@ test('G2 사본 — vp_as_user 는 라이브러리 · 두 래퍼가 글자 그�
   const lib = fnOf(LIB, 'vp_as_user');
   assert.ok(lib, 'release-verify-lib.sh 에 vp_as_user');
   for (const w of WRAPPERS) assert.equal(fnOf(path.join(REPO, w), 'vp_as_user'), lib, `${w}: vp_as_user 사본이 라이브러리와 같다`);
+  for (const h of AS_USER_HELPERS) {   // v3.84.0 병합: 도우미도 글자 그대로(한쪽만 고치면 래퍼의 권한 내림이 라이브러리와 달라진다)
+    const lh = fnOf(LIB, h); assert.ok(lh, `release-verify-lib.sh 에 ${h}`);
+    for (const w of WRAPPERS) assert.equal(fnOf(path.join(REPO, w), h), lh, `${w}: ${h} 사본이 라이브러리와 같다`);
+  }
   const scrub = fnOf(LIB, 'vp_env_scrub');
   assert.ok(scrub, 'release-verify-lib.sh 에 vp_env_scrub(root 소유 실행 래퍼가 싣는 사본 — 반증 2회차)');
   for (const w of WRAPPERS) assert.equal(fnOf(path.join(REPO, w), 'vp_env_scrub'), scrub, `${w}: vp_env_scrub 사본이 라이브러리와 같다`);
@@ -209,9 +221,16 @@ test('G2d 함수 가림(반증 2회차 R-4 — 재현) — 환경의 BASH_FUNC_e
   const gen = lib.slice(lib.indexOf('vp_write_launcher() {'), lib.indexOf('\n}\n', lib.indexOf('vp_write_launcher() {')));
   assert.match(gen, /echo '#!\/bin\/bash -p'/, '실행 래퍼 머리 -p');
   assert.doesNotMatch(gen, /\/bin\/bash "\$APP_TOOL"/, '앱 트리 래퍼를 -p 없이 부르지 않는다');
-  assert.equal((gen.match(/\/bin\/bash -p "\$APP_TOOL"/g) || []).length, 3, '앱 트리 호출 셋 모두 -p');
-  assert.match(gen, /declare -f vp_as_user vp_env_scrub /, '실행 래퍼가 정리 함수를 싣는다');
-  assert.match(gen, /\nvp_env_scrub \|\| exit 126[^\n]*\nvp_as_user "\$SERVICE_USER"/, '실행 래퍼가 내리기 바로 전에 정리한다(실패 닫힘)');
+  assert.equal((gen.match(/\/bin\/bash -p "\$APP_TOOL"/g) || []).length, 4, '앱 트리 호출 넷 모두 -p(root 아님 · root 서비스 · keys import · 그 밖 — v3.84.0 병합으로 keys 하나 더)');
+  assert.match(gen, /declare -f [^\n]*\bvp_as_user vp_env_scrub /, '실행 래퍼가 정리 함수를 싣는다');
+  // 정리는 서비스 계정으로 내리는 모든 호출(keys import · 그 밖)보다 앞 · cd / 뒤 · 실패 닫힘(v3.84.0 병합: keys 분기도 정리 뒤)
+  const scrubAt = gen.indexOf('\nvp_env_scrub || exit 126');
+  const asAt = [...gen.matchAll(/\n\s*vp_as_user "\$SERVICE_USER"/g)].map((m) => m.index);
+  assert.ok(scrubAt > gen.indexOf('\ncd / '), '정리는 cd / 뒤');
+  assert.equal(asAt.length, 2, `vp_as_user 호출 둘(keys import · 그 밖) — ${asAt.length}`);
+  for (const a of asAt) assert.ok(scrubAt > 0 && scrubAt < a, '실행 래퍼가 내리기 전에 정리한다(실패 닫힘 — keys 포함)');
+  // SECRETS_KEY 는 그 키를 쓰는 도구(otp · users)에만 — keys 도구에는 넘기지 않는다(v3.84.0 병합)
+  assert.match(gen, /\nif \[\[ "\$KIND" == otp \|\| "\$KIND" == users \]\]; then\n {2}VP_KNODE=""[\s\S]*?\n {2}if \[\[ \$\{#VP_SKEY\} -ge 16 \]\]; then export SECRETS_KEY="\$VP_SKEY"; fi\n/, 'SECRETS_KEY 는 otp · users 에만');
 });
 
 test('G2c vp_as_user 실패 닫힘(반증 S-2) — runuser · setpriv 가 둘 다 없으면 126 · 명령을 실행하지 않는다 · 있으면 그 도구로만 부른다(세 사본 각각 · root 불필요 — CI 에서도 돈다)', () => {
@@ -226,10 +245,10 @@ test('G2c vp_as_user 실패 닫힘(반증 S-2) — runuser · setpriv 가 둘 �
   const idBin = spawnSync('sh', ['-c', 'command -v id'], { encoding: 'utf8' }).stdout.trim();
   assert.ok(idBin, 'id 명령');
   fs.symlinkSync(idBin, path.join(sp, 'id'));   // setpriv 갈래는 id 로 uid · gid 를 구한다
-  const run = (fn, binDir, mark) => spawnSync('/bin/bash', ['-c', `${fn}\nmark() { : > "$MARK"; echo ran; }\nPATH="$1"\nvp_as_user root mark x 'y z'\necho "rc=$?"`, '_', binDir],
-    { encoding: 'utf8', timeout: 30_000, env: { MARK: mark, REC: rec } });
+  const run = (fn, binDir, mark) => { const [c, ...a] = noTty(['/bin/bash', '-c', `${fn}\nmark() { : > "$MARK"; echo ran; }\nPATH="$1"\nvp_as_user root mark x 'y z'\necho "rc=$?"`, '_', binDir]);
+    return spawnSync(c, a, { encoding: 'utf8', timeout: 30_000, env: { MARK: mark, REC: rec } }); };
   for (const [label, file] of copies) {
-    const fn = fnOf(file, 'vp_as_user');
+    const fn = asUserFns(file);
     assert.ok(fn, `${label}: vp_as_user`);
     const mark = path.join(dir, `mark-${label}`);
     fs.writeFileSync(rec, '');
@@ -260,16 +279,18 @@ test('G2e vp_as_user 가 넘기는 환경(반증 3회차 T-3 — 재현) — 이
   fs.symlinkSync(idBin, path.join(sp, 'id'));
   const KEYV = 'k-g2e-secret-123';
   const env = { PATH: process.env.PATH, DUMP: dump, SECRETS_KEY: KEYV, ...ODD_ENV, 'BASH_FUNC_export%%': '() { :; }' };
-  const run = (fn, binDir, pre = '') => spawnSync('/bin/bash', ['-p', '-c', `${fn}\n${pre}\nPATH="$1"\nvp_as_user root /bin/true x 'y z'\necho "rc=$?"`, '_', binDir], { encoding: 'utf8', timeout: 30_000, env });
+  const run = (fn, binDir, pre = '') => { const [c, ...a] = noTty(['/bin/bash', '-p', '-c', `${fn}\n${pre}\nPATH="$1"\nvp_as_user root /bin/true x 'y z'\necho "rc=$?"`, '_', binDir]); return spawnSync(c, a, { encoding: 'utf8', timeout: 30_000, env }); };
   for (const [label, file] of copies) {
     const fn = fnOf(file, 'vp_as_user');
     assert.ok(fn, `${label}: vp_as_user`);
+    const fnx = asUserFns(file);   // 실행에는 도우미까지(v3.84.0 병합)
+    assert.ok(fnx, `${label}: vp_as_user 도우미`);
     // 명령줄에는 이름만: 뗄 목록에 넣는 꼴은 '-u 이름' 하나뿐 · env -i(이름=값) 를 쓰지 않는다
     assert.deepEqual(fn.match(/__vp_strip\+=\([^)]*\)/g), ['__vp_strip+=(-u "$__vp_n")'], `${label}: 뗄 목록은 이름만`);
     assert.doesNotMatch(fn, /env -i\b/, `${label}: env -i 이름=값(키가 ps 에 보인다)을 쓰지 않는다`);
     for (const [bin, tool, args] of [[ru, 'runuser', '-u root -- /bin/true x y z'], [sp, 'setpriv', '--reuid=0 --regid=0 --init-groups -- /bin/true x y z']]) {
       fs.rmSync(dump, { force: true });
-      const r = run(fn, bin);
+      const r = run(fnx, bin);
       assert.match(r.stdout, /rc=0\b/, `${label}/${tool}: ${r.stdout}${r.stderr}`);
       const lines = fs.readFileSync(dump, 'utf8').split('\n');
       assert.equal(lines[0], `ARGS ${args}`, `${label}/${tool}: 부르는 꼴`);
@@ -280,13 +301,13 @@ test('G2e vp_as_user 가 넘기는 환경(반증 3회차 T-3 — 재현) — 이
     }
     // 확인할 수 없으면(compgen 이 꺼진 bash) 내리지 않는다
     fs.rmSync(dump, { force: true });
-    const rc = run(fn, ru, 'enable -n compgen');
+    const rc = run(fnx, ru, 'enable -n compgen');
     assert.match(rc.stdout, /rc=126\b/, `${label}: compgen 이 없으면 126 — ${rc.stdout}${rc.stderr}`);
     assert.equal(fs.existsSync(dump), false, `${label}: 도구를 부르지 않는다`);
     assert.match(rc.stderr, /넘길 환경을 확인할 수 없어/, `${label}: 사유`);
     // 반증 6회차 참고 2(재현): 환경 목록 명령 치환만 실패하면(설명자 · 메모리 · 프로세스 수) 빈 목록이라 SECRETS_KEY · SUDO_USER 까지 떼고 0 으로 내렸다 — 끝 표지로 126
     fs.rmSync(dump, { force: true });
-    const tr = run(fn, ru, `lim=$(ulimit -S -n)\nset -T\ntrap 'case "$BASH_COMMAND" in *"compgen -e; echo ."*) ulimit -S -n 3 ;; *) ulimit -S -n "$lim" ;; esac' DEBUG`);
+    const tr = run(fnx, ru, `lim=$(ulimit -S -n)\nset -T\ntrap 'case "$BASH_COMMAND" in *"compgen -e; echo ."*) ulimit -S -n 3 ;; *) ulimit -S -n "$lim" ;; esac' DEBUG`);
     assert.match(tr.stdout, /rc=126\b/, `${label}: 환경 목록을 못 읽으면 126 — ${tr.stdout}${tr.stderr}`);
     assert.equal(fs.existsSync(dump), false, `${label}: 도구를 부르지 않는다`);
     assert.match(tr.stderr, /환경 목록을 읽지 못해/, `${label}: 사유`);
@@ -330,10 +351,10 @@ test('G2f vp_as_user 날 환경(반증 4회차 U-3 · U-4 · U-5 — 재현) —
   const NL = `${names[0]}\n${names[1]}`;
   const env = [...baseEnv, 'NOEQ_ROOT_SECRET_G2F', '=emptyname-secret-g2f', `${NL}=leak-nl-g2f`];
   for (const [label, file] of copies) {
-    const fn = fnOf(file, 'vp_as_user');
+    const fn = asUserFns(file);   // 도우미까지(v3.84.0 병합)
     assert.ok(fn, `${label}: vp_as_user`);
     fs.rmSync(dump, { force: true });
-    const r = rawExec(dir, ['/bin/bash', '-p', '-c', `${fn}\nPATH="$1"\nvp_as_user root /bin/true x\necho "rc=$?"`, '_', ru], env);
+    const r = rawExec(dir, noTty(['/bin/bash', '-p', '-c', `${fn}\nPATH="$1"\nvp_as_user root /bin/true x\necho "rc=$?"`, '_', ru]), env);
     assert.match(r.stdout, /rc=0\b/, `${label}: ${r.stdout}${r.stderr}`);
     const out = fs.readFileSync(dump, 'utf8');
     const args = out.split('\n')[0];
