@@ -144,6 +144,20 @@ vp_fwd_sig() {
   if vp_own_child "$pid"; then kill "-$s" "$pid" 2>/dev/null; fi
   return 0
 }
+# vp_abs_tool <이름> — PATH 의 **절대 경로 항목만** 앞에서부터 훑어 처음 만나는 실행 가능한 일반 파일의 절대 경로를 출력한다(없으면 1 · 출력 없음).
+#   권한을 내리는 도구(runuser · setpriv)는 이 판정 하나로 찾고, 찾은 경로를 그대로 실행한다(다른 프로세스가 이름으로 다시 찾지 않게 — v3.84.0 CI rc=127).
+#   type -P · command -v 를 쓰지 않는다(반증 11j P1 · 11k Q1 — 재현): 빈 · 해제 PATH 는 현재 폴더를, POSIX 모드는 상대 결과('.' · 빈 항목)를 현재 폴더 기준
+#   절대 경로로 돌려줘 '/* 확인' 을 지났다. 해시 표 · 함수 · 별칭도 보지 않는다. PATH 에 줄바꿈이 있으면 첫 줄의 항목만 본다(적게 찾는 쪽 — 실패 닫힘).
+vp_abs_tool() {
+  local n="${1-}" d="" p=()
+  [[ -n "$n" && "$n" != */* ]] || return 1
+  IFS=: read -r -a p <<< "${PATH-}" || return 1
+  for d in "${p[@]}"; do
+    [[ "$d" == /* ]] || continue
+    if [[ -f "$d/$n" && -x "$d/$n" ]]; then printf '%s\n' "$d/$n"; return 0; fi
+  done
+  return 1
+}
 
 # vp_as_user <계정> 명령… — packaging/offline/release-verify-lib.sh 의 같은 이름 함수와 글자 그대로 같은 사본이다(이 파일은 그 라이브러리를 읽을 수 없다 —
 #   시험 secResidual1127G2Sudo 가 세 사본을 대조한다). 보안 잔여 11-27 G2 후속: root 분기의 권한 내림은 sudo 가 아니라 이것으로 한다(아래 root 분기 설명).
@@ -175,11 +189,9 @@ vp_as_user() {
   # pdeathsig 는 터미널이 있는 두 경로(pty · 떼어 냄)만 쓴다 — 터미널이 없으면 확인하지 않는다(그 경로는 중계도 runuser --pty 도 없다).
   # 확인한 그 파일을 부른다(v3.84.0 CI 실측 — G2c rc=127): 예전에는 이 셸의 PATH 로 확인(type -P)하고 /usr/bin/env 가 '내보낸' PATH 로 다시 찾았다.
   #   환경에 PATH 없이 시작한 bash 는 PATH 를 내보내지 않아 env 가 기본 경로에서 찾다 실패했다(127 — 경로가 다르면 확인하지 않은 다른 파일을 부를 수도 있다).
-  #   절대 경로만 받는다 — PATH 의 상대 항목('.')으로 찾은 것은 쓰지 않는다(없음과 같이 — 둘 다 없으면 아래에서 126).
-  vpru="$(type -P runuser 2>/dev/null)" || vpru=""; [[ "$vpru" == /* ]] || vpru=""
-  vpsp="$(type -P setpriv 2>/dev/null)" || vpsp=""; [[ "$vpsp" == /* ]] || vpsp=""
-  #   반증 11j P1(재현): PATH 가 빈 값이거나 해제됐으면 bash 는 현재 폴더에서 찾아 그 파일을 절대 경로로 돌려준다(/* 확인을 지난다) — 그때는 찾지 않은 것으로 본다.
-  [[ -n "${PATH-}" ]] || { vpru=""; vpsp=""; }
+  #   찾기는 vp_abs_tool 하나(PATH 의 절대 경로 항목만 — 상대 · 빈 · 해제 PATH · POSIX 모드에서도 현재 폴더를 보지 않는다). 둘 다 없으면 아래에서 126.
+  vpru="$(vp_abs_tool runuser)" || vpru=""
+  vpsp="$(vp_abs_tool setpriv)" || vpsp=""
   if (( vptty )) && [[ -n "$vpsp" ]] && "$vpsp" --pdeathsig KILL -- true 2>/dev/null; then pdt=("$vpsp" --pdeathsig TERM --); pdk=("$vpsp" --pdeathsig KILL --); fi
   if [[ -n "$vpru" ]]; then
     if [[ -t 0 && -t 1 ]] && "$vpru" --help 2>&1 | grep -q -- '--pty'; then

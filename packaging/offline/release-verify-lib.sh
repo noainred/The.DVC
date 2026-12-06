@@ -196,10 +196,10 @@ vp_safe_read() {
   if [[ -n "$as" && "$(id -u)" == 0 ]]; then
     # G2 후속 반증 3회차 T-8: 내린 읽기 프로세스에는 root 셸의 환경을 넘기지 않는다(PATH 만 — 값이 비밀이 아닌 것 · 지역 고정으로 stat 출력도 C 로)
     #   반증 11j P2(재현): 셸의 PATH 로 확인하고 timeout 이 '내보낸' PATH 로 다시 찾았다 — PATH 를 내보내지 않은 셸에서 127 이거나 확인하지 않은 다른 파일(기본 경로)을
-    #   불렀다. 확인한 절대 경로를 넘긴다(vp_as_user 와 같은 규칙 — 상대 경로 · 빈 · 해제 PATH 로 찾은 것은 없음과 같이).
+    #   불렀다. vp_abs_tool(vp_as_user 와 같은 판정 하나)로 찾은 절대 경로를 넘긴다.
     local vpd=""
-    if [[ -n "${PATH-}" ]] && vpd="$(type -P setpriv 2>/dev/null)" && [[ "$vpd" == /* ]]; then pre=("$vpd" --reuid="${as%%:*}" --regid="${as##*:}" --clear-groups -- /usr/bin/env -i PATH="$PATH")
-    elif [[ -n "${PATH-}" ]] && vpd="$(type -P runuser 2>/dev/null)" && [[ "$vpd" == /* ]] && u="$(getent passwd "${as%%:*}" | cut -d: -f1)" && [[ -n "$u" ]]; then pre=("$vpd" -u "$u" -- /usr/bin/env -i PATH="$PATH")
+    if vpd="$(vp_abs_tool setpriv)"; then pre=("$vpd" --reuid="${as%%:*}" --regid="${as##*:}" --clear-groups -- /usr/bin/env -i PATH="${PATH-}")
+    elif vpd="$(vp_abs_tool runuser)" && u="$(getent passwd "${as%%:*}" | cut -d: -f1)" && [[ -n "$u" ]]; then pre=("$vpd" -u "$u" -- /usr/bin/env -i PATH="${PATH-}")
     else printf 'open:no-drop'; return 12
     fi
   fi
@@ -373,6 +373,20 @@ vp_fwd_sig() {
   if vp_own_child "$pid"; then kill "-$s" "$pid" 2>/dev/null; fi
   return 0
 }
+# vp_abs_tool <이름> — PATH 의 **절대 경로 항목만** 앞에서부터 훑어 처음 만나는 실행 가능한 일반 파일의 절대 경로를 출력한다(없으면 1 · 출력 없음).
+#   권한을 내리는 도구(runuser · setpriv)는 이 판정 하나로 찾고, 찾은 경로를 그대로 실행한다(다른 프로세스가 이름으로 다시 찾지 않게 — v3.84.0 CI rc=127).
+#   type -P · command -v 를 쓰지 않는다(반증 11j P1 · 11k Q1 — 재현): 빈 · 해제 PATH 는 현재 폴더를, POSIX 모드는 상대 결과('.' · 빈 항목)를 현재 폴더 기준
+#   절대 경로로 돌려줘 '/* 확인' 을 지났다. 해시 표 · 함수 · 별칭도 보지 않는다. PATH 에 줄바꿈이 있으면 첫 줄의 항목만 본다(적게 찾는 쪽 — 실패 닫힘).
+vp_abs_tool() {
+  local n="${1-}" d="" p=()
+  [[ -n "$n" && "$n" != */* ]] || return 1
+  IFS=: read -r -a p <<< "${PATH-}" || return 1
+  for d in "${p[@]}"; do
+    [[ "$d" == /* ]] || continue
+    if [[ -f "$d/$n" && -x "$d/$n" ]]; then printf '%s\n' "$d/$n"; return 0; fi
+  done
+  return 1
+}
 
 # vp_as_user <계정> 명령… — 권한을 그 계정으로 내린 뒤 실행한다(runuser → setpriv). 터미널이면 새 pty 를 만든다
 #   (낮은 권한 프로세스가 root 의 터미널에 입력을 밀어 넣지 못하게 — runuser --pty). 내릴 수 없으면 실행하지 않는다.
@@ -442,11 +456,9 @@ vp_as_user() {
   # pdeathsig 는 터미널이 있는 두 경로(pty · 떼어 냄)만 쓴다 — 터미널이 없으면 확인하지 않는다(그 경로는 중계도 runuser --pty 도 없다).
   # 확인한 그 파일을 부른다(v3.84.0 CI 실측 — G2c rc=127): 예전에는 이 셸의 PATH 로 확인(type -P)하고 /usr/bin/env 가 '내보낸' PATH 로 다시 찾았다.
   #   환경에 PATH 없이 시작한 bash 는 PATH 를 내보내지 않아 env 가 기본 경로에서 찾다 실패했다(127 — 경로가 다르면 확인하지 않은 다른 파일을 부를 수도 있다).
-  #   절대 경로만 받는다 — PATH 의 상대 항목('.')으로 찾은 것은 쓰지 않는다(없음과 같이 — 둘 다 없으면 아래에서 126).
-  vpru="$(type -P runuser 2>/dev/null)" || vpru=""; [[ "$vpru" == /* ]] || vpru=""
-  vpsp="$(type -P setpriv 2>/dev/null)" || vpsp=""; [[ "$vpsp" == /* ]] || vpsp=""
-  #   반증 11j P1(재현): PATH 가 빈 값이거나 해제됐으면 bash 는 현재 폴더에서 찾아 그 파일을 절대 경로로 돌려준다(/* 확인을 지난다) — 그때는 찾지 않은 것으로 본다.
-  [[ -n "${PATH-}" ]] || { vpru=""; vpsp=""; }
+  #   찾기는 vp_abs_tool 하나(PATH 의 절대 경로 항목만 — 상대 · 빈 · 해제 PATH · POSIX 모드에서도 현재 폴더를 보지 않는다). 둘 다 없으면 아래에서 126.
+  vpru="$(vp_abs_tool runuser)" || vpru=""
+  vpsp="$(vp_abs_tool setpriv)" || vpsp=""
   if (( vptty )) && [[ -n "$vpsp" ]] && "$vpsp" --pdeathsig KILL -- true 2>/dev/null; then pdt=("$vpsp" --pdeathsig TERM --); pdk=("$vpsp" --pdeathsig KILL --); fi
   if [[ -n "$vpru" ]]; then
     if [[ -t 0 && -t 1 ]] && "$vpru" --help 2>&1 | grep -q -- '--pty'; then
@@ -638,7 +650,7 @@ vp_write_launcher() {
     echo '# 앱 트리(<prefix>/app)·런타임은 서비스 계정이 쓸 수 있다 — root 로 그 파일을 읽거나 실행하지 않는다.'
     echo 'set -uo pipefail'
     printf 'PREFIX=%q\nSERVICE_USER=%q\nSERVICE_NAME=%q\nCONFIG_DIR=%q\nTOOLS=%q\nTOOL=%q\nKIND=%q\n' "$prefix" "$user" "$svc" "$cdir" "$tools" "$tool" "$kind"
-    declare -f vp_drop_exec vp_own_child vp_sess_left vp_sess_kill vp_pipe_holders vp_fwd_sig vp_as_user vp_env_scrub vp_root_read vp_safe_read vp_root_read_text vp_root_env_policy vp_path_root_only vp_tree_root_only vp_anchor_ok vp_path_controllers vp_path_controllers_text vp_env_key_value vp_launcher_secrets_key
+    declare -f vp_drop_exec vp_own_child vp_sess_left vp_sess_kill vp_pipe_holders vp_fwd_sig vp_abs_tool vp_as_user vp_env_scrub vp_root_read vp_safe_read vp_root_read_text vp_root_env_policy vp_path_root_only vp_tree_root_only vp_anchor_ok vp_path_controllers vp_path_controllers_text vp_env_key_value vp_launcher_secrets_key
     cat <<'BODY'
 if [[ "$KIND" == verify ]]; then
   # 서명 확인 — root 소유 사본(node·server/src·공개키 목록)만 신뢰 기준으로 쓴다.
@@ -926,9 +938,10 @@ verify_release_package() {
       CONFIG_DIR="$cdir" UPGRADE_SIGNATURE_POLICY="$pol" VP_ROOT_TRUST_COPY="$tools/trust/$VP_HOST_KEYS_NAME" "$node" "$js" "$@"
       return
     fi
-    local drop=()
-    if command -v setpriv >/dev/null 2>&1; then drop=(setpriv --reuid="$runas_uid" --regid="$runas_gid" --clear-groups --)
-    elif command -v runuser >/dev/null 2>&1 && getent passwd "$runas_uid" >/dev/null 2>&1; then drop=(runuser -u "$(getent passwd "$runas_uid" | cut -d: -f1)" --)
+    local drop=() vpd=""
+    # 반증 11k Q1 후속: 권한을 내리는 도구는 vp_abs_tool 하나로 찾고 그 절대 경로로 부른다(command -v 는 POSIX 모드 · 상대 PATH 에서 현재 폴더의 파일을 돌려준다).
+    if vpd="$(vp_abs_tool setpriv)"; then drop=("$vpd" --reuid="$runas_uid" --regid="$runas_gid" --clear-groups --)
+    elif vpd="$(vp_abs_tool runuser)" && getent passwd "$runas_uid" >/dev/null 2>&1; then drop=("$vpd" -u "$(getent passwd "$runas_uid" | cut -d: -f1)" --)
     else echo "✖ setpriv·runuser 가 없어 권한을 내릴 수 없습니다 — 기존 설치본의 도구를 root 로 실행하지 않습니다." >&2; return 3
     fi
     # G2 후속 반증 3회차 T-8: 소유 계정이 쓸 수 있는 옛 도구에 root 셸의 환경(다른 비밀 · NODE_OPTIONS 류)을 넘기지 않는다 — 도구가 읽는 둘 + PATH 만(값이 비밀이 아닌 것)

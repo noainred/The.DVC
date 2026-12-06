@@ -665,7 +665,7 @@ test('② 런처 — 생성물: keys 런처만 이 분기를 갖고 · 함수는
   const fi = blk.indexOf('\n  fi\n', blk.indexOf('vmware-portal-verify" verify'));
   assert.ok(anchorIf > 0 && keysAt > anchorIf && keysAt < fi, 'keys 런처는 확인 사본 블록 안');
   // 반증 3차: 권한 내리기 도우미도 싣는다 — 생성된 런처의 정의가 라이브러리 정의와 글자 그대로 같다(사본 두 벌 금지)
-  const HELPERS = ['vp_drop_exec', 'vp_own_child', 'vp_sess_left', 'vp_sess_kill', 'vp_pipe_holders', 'vp_fwd_sig', 'vp_as_user'];
+  const HELPERS = ['vp_drop_exec', 'vp_own_child', 'vp_sess_left', 'vp_sess_kill', 'vp_pipe_holders', 'vp_fwd_sig', 'vp_abs_tool', 'vp_as_user'];   // 반증 11k Q1: 도구 찾기 판정 하나도 싣는다
   assert.match(lib, new RegExp(`declare -f ${HELPERS.join(' ')} `));
   const out = path.join(freshDir('gen'), 'vmware-portal-keys');
   const g = bash(`vp_write_launcher "$@"; for f in ${HELPERS.join(' ')}; do declare -f "$f"; done > "$1.lib"`, [out, 'keys', '/opt/vp', 'nobody', 'vp-svc', '/etc/vp', '/usr/local/libexec/vp/opt/vp']);

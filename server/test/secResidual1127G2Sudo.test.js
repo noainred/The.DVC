@@ -33,7 +33,7 @@ const SRC = path.join(REPO, 'server', 'src');
 const LIB = path.join(REPO, 'packaging', 'offline', 'release-verify-lib.sh');
 const WRAPPERS = ['otp-enroll.sh', 'user-admin.sh'];
 // v3.84.0 병합(v3.83.0 묶음 C): vp_as_user 는 도우미 여섯에 기댄다 — 사본 대조 · 실행 시험은 도우미와 함께 싣는다.
-const AS_USER_HELPERS = ['vp_drop_exec', 'vp_own_child', 'vp_sess_left', 'vp_sess_kill', 'vp_pipe_holders', 'vp_fwd_sig'];
+const AS_USER_HELPERS = ['vp_drop_exec', 'vp_own_child', 'vp_sess_left', 'vp_sess_kill', 'vp_pipe_holders', 'vp_fwd_sig', 'vp_abs_tool'];   // 반증 11k Q1: 도구 찾기 판정 하나
 // 제어 터미널이 있으면(개발자 터미널에서 npm test) vp_as_user 가 떼어 냄 경로(setsid · 중계)로 간다 — 시험이 PATH 를 가짜 도구 폴더로 바꾸므로
 //   setsid 를 못 찾아 126 이 된다. 새 세션에서 돌려 '터미널 없음' 경로를 고정한다(CI 와 같은 조건). setsid 가 없으면 그대로.
 const SETSID = ['/usr/bin/setsid', '/bin/setsid'].find((p) => fs.existsSync(p)) || '';
@@ -284,12 +284,29 @@ test('G2c vp_as_user 실패 닫힘(반증 S-2) — runuser · setpriv 가 둘 �
       assert.equal(fs.readFileSync(rec, 'utf8'), '', `${label} ${setPath}: 가짜 runuser 미호출`);
       assert.equal(fs.existsSync(mark), false, `${label} ${setPath}: 명령 미실행`);
     }
-    // 소스: 맨 이름으로 부르지 않는다(확인 type -P · 도움말 · pdeathsig · 내리기 모두 절대 경로 변수)
+    // 반증 11k Q1(재현): POSIX 모드(bash --posix · POSIXLY_CORRECT · sh 이름)의 type -P 는 상대 결과를 현재 폴더 기준 절대 경로로 돌려줬다 —
+    //   PATH='<setpriv 폴더>:.' · 현재 폴더에 가짜 runuser 면 예전 판은 그 runuser 를 root 로 불렀다. 이제 절대 항목만 훑어 setpriv 로 내린다(세 모드 모두).
+    for (const [mode, extra, env0] of [['일반', [], {}], ['--posix', ['--posix'], {}], ['POSIXLY_CORRECT', [], { POSIXLY_CORRECT: '1' }], ['sh 이름', [], {}, 'sh']]) {
+      fs.writeFileSync(rec, '');
+      const [c, ...a] = noTty(['/bin/bash', '--norc', ...extra, '-c', `${fn}\nmark() { : > "$MARK"; echo ran; }\nPATH="$1:."\nvp_as_user root mark x\necho "rc=$?"`, '_', sp]);
+      const rr = spawnSync(c, a, { encoding: 'utf8', timeout: 30_000, cwd: ru, env: { MARK: mark, REC: rec, ...env0 }, stdio: ['ignore', 'pipe', 'pipe'], ...(mode === 'sh 이름' ? { argv0: 'sh' } : {}) });
+      assert.match(rr.stdout, /rc=0\b/, `${label} ${mode}: ${rr.stdout}${rr.stderr}`);
+      assert.deepEqual(fs.readFileSync(rec, 'utf8').trim().split('\n'), ['setpriv --reuid=0 --regid=0 --init-groups -- mark x'], `${label} ${mode}: 현재 폴더의 runuser 가 아니라 절대 항목의 setpriv`);
+      for (const setPath of ['PATH=', 'unset PATH', 'PATH=.', 'PATH=:', "PATH=' '"]) {
+        fs.writeFileSync(rec, '');
+        const [c2, ...a2] = noTty(['/bin/bash', '--norc', ...extra, '-c', `${fn}\nmark() { : > "$MARK"; echo ran; }\n${setPath}\nvp_as_user root mark x\necho "rc=$?"`]);
+        const r2 = spawnSync(c2, a2, { encoding: 'utf8', timeout: 30_000, cwd: ru, env: { MARK: mark, REC: rec, ...env0 }, stdio: ['ignore', 'pipe', 'pipe'], ...(mode === 'sh 이름' ? { argv0: 'sh' } : {}) });
+        assert.match(r2.stdout, /rc=126\b/, `${label} ${mode} ${setPath}: ${r2.stdout}${r2.stderr}`);
+        assert.equal(fs.readFileSync(rec, 'utf8'), '', `${label} ${mode} ${setPath}: 가짜 runuser 미호출`);
+      }
+    }
+    assert.equal(fs.existsSync(mark), false, `${label}: 명령은 도구가 부른다`);
+    // 소스: 맨 이름으로 부르지 않는다(찾기는 vp_abs_tool 하나 · 도움말 · pdeathsig · 내리기 모두 절대 경로 변수)
     const body = fnOf(file, 'vp_as_user');
     const code = shScan(body).code;
     assert.doesNotMatch(code, /(^|[\s(;&|])(runuser|setpriv) (-u|--)/m, `${label}: runuser · setpriv 를 맨 이름으로 실행하지 않는다`);
-    assert.match(code, /vpru="\$\(type -P runuser 2>\/dev\/null\)" \|\| vpru=""; \[\[ "\$vpru" == \/\* \]\] \|\| vpru=""/, `${label}: runuser 절대 경로`);
-    assert.match(code, /vpsp="\$\(type -P setpriv 2>\/dev\/null\)" \|\| vpsp=""; \[\[ "\$vpsp" == \/\* \]\] \|\| vpsp=""/, `${label}: setpriv 절대 경로`);
+    assert.match(code, /\n\s*vpru="\$\(vp_abs_tool runuser\)" \|\| vpru=""\n\s*vpsp="\$\(vp_abs_tool setpriv\)" \|\| vpsp=""\n/, `${label}: 찾기는 vp_abs_tool 하나`);
+    assert.doesNotMatch(code, /type -P|command -v (runuser|setpriv)|hash -t/, `${label}: type -P · command -v 로 찾지 않는다(POSIX 모드 · 빈 PATH 에서 현재 폴더)`);
   }
 });
 
@@ -303,7 +320,7 @@ test('G2j vp_safe_read 권한 내린 읽기(반증 11j P2 — 재현) — 셸이
   for (const d of [sp, ru]) fs.chmodSync(path.join(d, d === sp ? 'setpriv' : 'runuser'), 0o755);
   const need = ['timeout', 'stat'].concat(['getent', 'cut']);
   for (const n of need) { const b = spawnSync('sh', ['-c', `command -v ${n}`], { encoding: 'utf8' }).stdout.trim(); assert.ok(b, n); for (const d of [sp, ru]) fs.symlinkSync(b, path.join(d, n)); }
-  const fn = fnOf(LIB, 'vp_safe_read'); assert.ok(fn, 'vp_safe_read');
+  const fn = ['vp_abs_tool', 'vp_safe_read'].map((n) => fnOf(LIB, n)).join(''); assert.ok(fnOf(LIB, 'vp_abs_tool') && fnOf(LIB, 'vp_safe_read'), 'vp_abs_tool · vp_safe_read');
   const run = (binDir, as, exp) => spawnSync('/bin/bash', ['--norc', '-c', `${fn}\nid() { echo 0; }\n${exp}PATH="$1"\ncase "$(/usr/bin/env)" in PATH=*|*$'\\n'PATH=*) echo exported=1 ;; *) echo exported=0 ;; esac\nout="$(vp_safe_read "$2" "" "$3")"; echo "rc=$?"; printf '%s\\n' "$out"`, '_', binDir, f, as],
     { encoding: 'utf8', timeout: 30_000, env: { REC: rec }, stdio: ['ignore', 'pipe', 'pipe'] });
   for (const exp of ['', 'export ']) {
@@ -317,10 +334,50 @@ test('G2j vp_safe_read 권한 내린 읽기(반증 11j P2 — 재현) — 셸이
     assert.match(b.stdout, /rc=0\b/, `runuser 갈래 ${exp || '내보내지 않음'}: ${b.stdout}${b.stderr}`);
     assert.deepEqual(fs.readFileSync(rec, 'utf8').trim().split('\n'), [`runuser -u root -- /usr/bin/env -i PATH=${ru}`], `확인한 runuser 를 불렀다 ${exp || '내보내지 않음'}`);
   }
-  const code = shScan(fn).code;
+  // 반증 11k Q1(재현): POSIX 모드 · 상대 PATH — 현재 폴더(sp)의 가짜 setpriv 가 아니라 절대 항목(ru)의 runuser 로 내린다(세 모드)
+  for (const [mode, extra, env0, argv0] of [['일반', [], {}], ['--posix', ['--posix'], {}], ['POSIXLY_CORRECT', [], { POSIXLY_CORRECT: '1' }], ['sh 이름', [], {}, 'sh']]) {
+    fs.writeFileSync(rec, '');
+    const r = spawnSync('/bin/bash', ['--norc', ...extra, '-c', `${fn}\nid() { echo 0; }\nPATH="$1:."\nout="$(vp_safe_read "$2" "" "$3")"; echo "rc=$?"`, '_', ru, f, '0:0'],
+      { encoding: 'utf8', timeout: 30_000, cwd: sp, env: { REC: rec, ...env0 }, stdio: ['ignore', 'pipe', 'pipe'], ...(argv0 ? { argv0 } : {}) });
+    assert.match(r.stdout, /rc=0\b/, `${mode}: ${r.stdout}${r.stderr}`);
+    assert.deepEqual(fs.readFileSync(rec, 'utf8').trim().split('\n'), [`runuser -u root -- /usr/bin/env -i PATH=${ru}:.`], `${mode}: 현재 폴더의 setpriv 가 아니라 절대 항목의 runuser`);
+  }
+  const code = shScan(fnOf(LIB, 'vp_safe_read')).code;
   assert.doesNotMatch(code, /pre=\((setpriv|runuser) /, '맨 이름을 timeout 에 넘기지 않는다');
-  assert.equal((code.match(/\[\[ "\$vpd" == \/\* \]\]/g) || []).length, 2, '두 갈래 모두 절대 경로만(상대 경로로 찾은 것은 없음과 같이)');
-  assert.equal((code.match(/\[\[ -n "\$\{PATH-\}" \]\] && vpd="\$\(type -P (setpriv|runuser) 2>\/dev\/null\)"/g) || []).length, 2, '두 갈래 모두 빈 · 해제 PATH 거부');
+  assert.match(code, /if vpd="\$\(vp_abs_tool setpriv\)"; then pre=\("\$vpd" /, 'setpriv 갈래는 vp_abs_tool');
+  assert.match(code, /elif vpd="\$\(vp_abs_tool runuser\)" && u=/, 'runuser 갈래는 vp_abs_tool');
+  assert.doesNotMatch(code, /type -P|command -v (runuser|setpriv)/, 'type -P · command -v 로 찾지 않는다');
+  // 설치본 도구로 하는 서명 확인(_vp_verify_run)의 권한 내림도 같은 판정 하나
+  const lib = shScan(fs.readFileSync(LIB, 'utf8')).code;
+  const vr = lib.slice(lib.indexOf('_vp_verify_run() {'), lib.indexOf('\n  }\n', lib.indexOf('_vp_verify_run() {')));
+  assert.match(vr, /if vpd="\$\(vp_abs_tool setpriv\)"; then drop=\("\$vpd" /, '_vp_verify_run setpriv');
+  assert.match(vr, /elif vpd="\$\(vp_abs_tool runuser\)" && getent/, '_vp_verify_run runuser');
+  assert.doesNotMatch(vr, /command -v (runuser|setpriv)|type -P/, '_vp_verify_run 은 command -v 로 찾지 않는다');
+});
+
+test('G2k vp_abs_tool(반증 11k Q1 — 도구 찾기 판정 하나) — PATH 의 절대 항목만 앞에서부터 · 실행 가능한 일반 파일만 · 상대 · 빈 · 해제 PATH 와 POSIX 모드에서도 현재 폴더를 보지 않는다 · 이름에 / 금지 · 세 사본 같은 글자(G2 사본)', () => {
+  const dir = tmpDir();
+  const A = path.join(dir, 'a'); const B = path.join(dir, 'b'); const C = path.join(dir, 'c'); const D = path.join(dir, 'd');
+  for (const d of [A, B, C, D]) fs.mkdirSync(d);
+  fs.writeFileSync(path.join(A, 'tool'), '#!/bin/sh\n', { mode: 0o755 });
+  fs.writeFileSync(path.join(B, 'tool'), '#!/bin/sh\n', { mode: 0o644 });   // 실행 권한 없음
+  fs.mkdirSync(path.join(C, 'tool'));                                       // 폴더
+  fs.writeFileSync(path.join(D, 'tool'), '#!/bin/sh\n', { mode: 0o755 });   // 현재 폴더
+  const fn = fnOf(LIB, 'vp_abs_tool'); assert.ok(fn);
+  const cases = [
+    [`PATH=${A}`, 'tool', `${A}/tool`], [`PATH=${B}:${C}:${A}`, 'tool', `${A}/tool`], [`PATH=${B}:.:${A}`, 'tool', `${A}/tool`],
+    [`PATH=${A}/`, 'tool', `${A}//tool`], ['PATH=', 'tool', ''], ['unset PATH', 'tool', ''], ['PATH=.', 'tool', ''], ['PATH=:', 'tool', ''], ['PATH=::', 'tool', ''],
+    ["PATH=' '", 'tool', ''], ['PATH=d', 'tool', ''], ['PATH=./', 'tool', ''], [`PATH=${B}:${C}`, 'tool', ''],
+    [`PATH=${A}`, '../a/tool', ''], [`PATH=${A}`, '', ''], [`PATH=${A}`, 'a/tool', ''],
+    [`PATH=$'/nonexistent\\n'${A}`, 'tool', ''],   // 줄바꿈 뒤 항목은 보지 않는다(적게 찾는 쪽)
+  ];
+  for (const [mode, extra, env0, argv0] of [['일반', [], {}], ['--posix', ['--posix'], {}], ['POSIXLY_CORRECT', [], { POSIXLY_CORRECT: '1' }], ['sh 이름', [], {}, 'sh']]) {
+    for (const [setPath, name, want] of cases) {
+      const r = spawnSync('/bin/bash', ['--norc', ...extra, '-c', `${fn}\n${setPath}\nout="$(vp_abs_tool "$1")"; echo "rc=$? out=[$out]"`, '_', name],
+        { encoding: 'utf8', timeout: 30_000, cwd: dir, env: { ...env0 }, stdio: ['ignore', 'pipe', 'pipe'], ...(argv0 ? { argv0 } : {}) });
+      assert.equal(r.stdout.trim(), want ? `rc=0 out=[${want}]` : 'rc=1 out=[]', `${mode} ${setPath} '${name}': ${r.stdout}${r.stderr}`);
+    }
+  }
 });
 
 test('G2e vp_as_user 가 넘기는 환경(반증 3회차 T-3 — 재현) — 이 셸이 내보내는 변수만: bash 가 모르는 환경 글자(식별자가 아닌 이름 · -p 가 가져오지 않은 함수 글자)는 이름만 env -u 로 떼고 값(키)은 명령줄에 싣지 않는다 · 확인할 수 없으면 126 · 세 사본 각각(root 불필요)', () => {
