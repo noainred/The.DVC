@@ -341,4 +341,14 @@ describe('통합 반증 6차 — 남김 표지: 다시 보기 단추 · 남겼�
     expect(jsx).toContain('{s.kept.length ? <span className="fm-badge warn">남김 곳 {s.kept.length}</span> : null}');
     expect(jsx).toContain('{s.cleans ? <small>{movesText(r)}</small> : null}');
   });
+  it('확인 창 표의 하는 일 설명 글은 줄바꿈 — 전역 tbody td 가 nowrap 이라 한 줄로 칸을 넘어 잘렸다(Chromium 1440 실측)', () => {
+    expect(read('./focusMon.css')).toMatch(/\.fm-wrap \.fm-confirm \.fm-st small \{[^}]*white-space: normal;/);
+  });
+  it('한글은 낱말 가운데서 꺾지 않는다 — 틀 하나에 두고 하위가 물려받는다(web.md ⑤ — 확인 창 스크린샷의 남김 표/지 · 않습/니다)', () => {
+    const css = read('./focusMon.css');
+    expect(css).toMatch(/\n\.fm-wrap \{[^}]*word-break: keep-all;[^}]*\}/);
+    // 하위 규칙이 한글 줄바꿈을 다시 낱말 가운데로 되돌리지 않는다(경로 칸 .fm-path 의 normal 은 영문만 — 한글이 없다)
+    expect(css.match(/word-break:\s*(?:break-all|normal)/g) || []).toEqual(['word-break: normal']);
+    expect(css).toMatch(/\.fm-wrap \.fm-path \{ word-break: normal;/);
+  });
 });
