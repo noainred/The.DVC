@@ -4,6 +4,7 @@
  * exceljs 가 `<hyperlink r:id>` + rels `TargetMode="External"` 상대경로로 기록한다(스크래치 실측).
  */
 import ExcelJS from 'exceljs';
+import { yieldTurn } from '../util/timeSlice.js';
 
 const HEADER_FILL = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFDBEAFE' } };
 const SECTION_FILL = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEF3C7' } };
@@ -36,7 +37,7 @@ export async function sheetsToWorkbook(sheets) {
       const row = ws.addRow((s.columns || []).map((c) => (isLink(r[c.key]) ? null : (r[c.key] ?? null))));
       (s.columns || []).forEach((c, idx) => { if (isLink(r[c.key])) setCell(row.getCell(idx + 1), r[c.key]); });
       // 수천 행(전량 옵션)에서도 이벤트 루프를 세우지 않게 200행마다 양보(ipam/excel.js 4시트 양보와 같은 이유).
-      if ((++i % 200) === 0) await new Promise((resolve) => setImmediate(resolve));
+      if ((++i % 200) === 0) await yieldTurn();
     }
     if (s.section && s.section.columns?.length) {
       ws.addRow([]);

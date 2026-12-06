@@ -12,13 +12,14 @@
  */
 import { isMockMode, demoHash } from './flags.js';
 import { numOrNull } from '../../util/numOrNull.js';
+import { yieldTurn } from '../../util/timeSlice.js';
 
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
 export const SNAPHIST_DEMO_DAYS = 100;   // 화면의 가장 긴 기본 창(90일)보다 조금 길게
 const GONE_NAMES = ['pre-patch-monthly', 'before-upgrade', 'app-deploy-rollback', 'DB 백업 전', 'vendor-support-case', 'kernel-update'];
 const r1 = (v) => Math.round(v * 10) / 10;
-const yieldNow = () => new Promise((r) => setImmediate(r));
+const yieldNow = () => yieldTurn();
 
 /** VM 하나의 '지워진 스냅샷'(합성) — 없으면 null. 시작 · 끝(끝 < 어제) · 크기(GB) · 줄기 노드. 결정적. */
 export function goneSnapOf(vmId, now) {

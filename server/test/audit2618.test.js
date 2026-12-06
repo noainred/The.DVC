@@ -58,7 +58,7 @@ test('WEB-2(서버): 빈 vCenter 순서는 명시적 초기화(clear:true)일 �
 
 test('PERF-2: 지표 샘플러는 vCenter 사이에 양보한다(첫 DB open 84ms 연속 정지 방지)', () => {
   const s = stripComments(read('metrics/sampler.js'));
-  assert.match(s, /await insertVmperf\(vcId, vcRows, ts\);[\s\S]{0,200}await new Promise\(\(r\) => setImmediate\(r\)\);/);
+  assert.match(s, /await insertVmperf\(vcId, vcRows, ts\);[\s\S]{0,200}await yieldTurn\(\);/);   // v3.80 반증 R3: 공용 차례 줄
 });
 
 test('ARCH-1: 전역 롤업이 첫 수집 중·연결 실패를 따로 센다', () => {

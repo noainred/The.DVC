@@ -20,7 +20,8 @@ import { readLclog, DEFAULT_MGR } from './lclog.js';
 import { probeIdrac } from './probe.js';
 import { readDiskVals } from './diskvals.js';
 import { readSel } from './sel.js';
-import { cursorOf, saveCursors } from './cursors.js';
+import { cursorOf, saveCursors, flushCursors } from './cursors.js';
+import { createYielder } from '../util/timeSlice.js';
 import { mockScanServer } from './mock.js';
 
 const authGuard = createAuthGuard({ file: 'diskbad-auth-stops.json' });
@@ -194,15 +195,21 @@ export async function scanServers(servers, { mode = 'incremental', manual = fals
       const stored = part ? part.stored === true : ans !== false;
       const m = {};
       for (const r of batch) { if (pending.has(r)) { if (stored) m[r.id] = pending.get(r); pending.delete(r); } }
-      if (stored) { if (Object.keys(m).length) saveCursors(m); } else {
+      // v3.80: 묶음마다 메모리만 고치고 파일은 시간 간격으로(cursors.js saveCursors 머리말) · 스캔 끝에 나머지를 쓴다.
+      if (stored) { if (Object.keys(m).length) saveCursors(m, { defer: !final }); } else {
         const ok = part && Array.isArray(part.storedIds) ? new Set(part.storedIds.map(String)) : null;
         stat.unsaved += ok ? batch.filter((x) => !ok.has(String(x?.id))).length : batch.length;
       }
     });
     return flushing;
   };
+  // v3.80: 서버 사이 시간 기준 양보 — 데모(합성 — 네트워크 대기 없음)와 빨리 끝나는 서버가 이어지면 스캔 전체가 마이크로태스크로만 이어져
+  //   한 덩어리로 루프를 잡았다(1,200대 304ms 실측 — 묶음 적재의 양보는 호출마다 새로 시작해 한 번도 돌지 않았다).
+  const yScan = createYielder(15);
   await poolSettled(list, CONCURRENCY(), async (s) => {
     if (shouldStop()) return;   // 중단 — 진행 중인 서버는 끝내고 다음 서버부터 멈춘다
+    await yScan();
+    if (shouldStop()) return;   // 반증 F6: 양보 사이에 온 중단도 본다(아니면 일꾼마다 서버 한 대씩 새 스캔을 시작했다)
     const r = await scanOne(s, { mode, manual, invOf, authStoppedByPoller, mock });
     if (r._cursor !== undefined) { if (r._cursor) pending.set(r, r._cursor); delete r._cursor; }
     stat.done += 1;
@@ -212,6 +219,7 @@ export async function scanServers(servers, { mode = 'incremental', manual = fals
     if (buf.length >= CHUNK_SERVERS) await flush(false);
   });
   await flush(true);
+  flushCursors();
   return stat;
 }
 

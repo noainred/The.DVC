@@ -22,6 +22,7 @@ import { openSqlite, withOpenCleanup, createLockRetry } from '../util/sqliteOpen
 import { numOrNull } from '../util/numOrNull.js';
 import { performance } from 'node:perf_hooks';
 import { chunkedDelete, createPruneFlight, nextAdaptiveChunk, PRUNE_CHUNK_ROWS, PRUNE_MAX_ROWS } from '../util/chunkedPrune.js';
+import { yieldTurn } from '../util/timeSlice.js';
 // v2.599 DB2599-02: 첫 open 잠금은 래치하지 않고 잠시 뒤 다시 연다.
 const lockRetry = createLockRetry();
 
@@ -786,7 +787,7 @@ async function cursorPrune(db, selStmt, delStmt, cut, { chunk: chunk0 = 2000, ta
     chunk = nextAdaptiveChunk(chunk, want, performance.now() - t0, { targetMs, minChunk, maxChunk });
     if (rows.length === fetched.length && fetched.length < want) return { deleted, done: true, chunks };
     if (maxRows > 0 && deleted >= maxRows) return { deleted, done: false, chunks };
-    await new Promise((res) => setImmediate(res));
+    await yieldTurn();
   }
 }
 

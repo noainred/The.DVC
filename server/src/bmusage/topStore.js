@@ -20,12 +20,13 @@
  *   서버 · 시간당 comm 행 상한 HOURLY_COMMS_MAX — 넘치면 ‘(기타)’ 한 행으로 모은다. ⚠ 8b 반증 F4: 인메모리 집합이 없으면(재시작 · 새 시간) 그 시간의 기존 comm 을
  *   파일에서 읽어 채운다(서버 · 시간당 1회) — 재시작 · 자동 업그레이드마다 상한이 한 번 더 열리지 않게.
  *
- * 규약(perf-db.md): 파일마다 트랜잭션 1회 · 트랜잭션 안 await 없음 · 쓰기는 직렬(_chain) · 시각 단독 인덱스 · 보존은 날 파일 삭제만(top — 경계 청크 없음: 반증 F3) · 월 파일 삭제 + 경계 청크(toph) ·
+ * 규약(perf-db.md): 파일마다 **조각 트랜잭션**(`runSlicedTxn` — 서버 사이에서만 자르고 COMMIT 뒤 양보 · v3.80: 예전 '파일마다 1회' 는 1,200대에서
+ *   한 덩어리 554ms~2.3초 멈춤이었다 — 프로파일 확정) · 트랜잭션 안 await 없음 · 쓰기는 직렬(_chain) · 시각 단독 인덱스 · 보존은 날 파일 삭제만(top — 경계 청크 없음: 반증 F3) · 월 파일 삭제 + 경계 청크(toph) ·
  *   집계 함수는 한 문장에 하나도 쓰지 않는다(시간 집계는 upsert 누적 · 조회 집계는 JS).
  * ⚠ 못 읽음은 0 이 아니다: ##TOP 이 missing 이면 그 주기 머리도 적지 않는다(‘표본 없음’) · 권한 없는 I/O 는 io_perm=1 · 값 null(‘—’).
  */
 import { numOrNull } from '../util/numOrNull.js';
-import { createYielder } from '../util/timeSlice.js';
+import { createYielder, runSlicedTxn, nextLoopTurn } from '../util/timeSlice.js';
 import { periodKeyOf, withPeriodFile, forEachPeriod, hourOf } from './monthStore.js';
 import { TOP_KEEP, cleanComm, cleanUser, procHint } from './parse/linuxTop.js';
 
@@ -43,6 +44,11 @@ export const BAND_RAW_MAX_MS = 26 * 3_600_000;
 export const BAND_COMMS = 5;
 export const BAND_MAX_MS = 90 * 86_400_000;
 export const KINDS = Object.freeze(['cpu', 'mem', 'io']);
+/** 조각 트랜잭션 · 양보 시간(ms) — 한 덩어리가 이보다 길게 루프를 잡지 않게(v3.80). */
+export const SLICE_MS = 15;
+let _sliceMs = SLICE_MS;
+/** 시험 전용 — 0 이면 서버마다 한 조각(조각 경계 · 실패 조각 동작을 강제로 본다). null 이면 기본. */
+export function _setTopSliceMsForTest(v) { _sliceMs = v == null ? SLICE_MS : Number(v); }
 
 const _base = new Map();     // `${agent}|${key}` → { ts, day, kinds:{cpu,mem,io} }
 const _ticks = new Map();    // `${agent}|${key}` → { ts, map: Map('pid:start' → cpuS) }
@@ -127,7 +133,9 @@ async function topWriteInner(agent, items) {
   const out = { ok: true, samples: 0, full: 0, procRows: 0, hourlyRows: 0, errors: [] };
   const byDay = new Map(); const byMonth = new Map();
   const pend = new Map();   // 이 묶음 안에서 앞 표본이 기준이 될 예정(같은 서버 여러 주기를 한 번에 적는 경로 — 되채움 · 시험). 확정은 적재 성공 뒤.
+  const yb = createYielder(_sliceMs);   // v3.80: 표본 정리(kindsOf · sameAsBase · hourlyDelta)도 1,200대면 100ms 를 넘는다 — 서버 사이 시간 기준 양보
   for (const it of items || []) {
+    await yb();
     const key = String(it?.key || '').slice(0, 256); const ts = Math.round(Number(it?.ts));
     const top = it?.top;
     if (!key || !Number.isFinite(ts) || !top || top.off || !Array.isArray(top.cpu)) continue;
@@ -148,48 +156,57 @@ async function topWriteInner(agent, items) {
     if (byComm.size) { if (!byMonth.has(mon)) byMonth.set(mon, []); byMonth.get(mon).push({ sk, key, hour: hourOf(ts), byComm }); }
   }
   for (const [day, list] of byDay) {
+    await nextLoopTurn();
     await withPeriodFile('top', day, { create: true }, async (db) => {
       if (!db) { out.ok = false; out.errors.push(`${day}: 파일을 열지 못했습니다`); return; }
       const insS = db.prepare('INSERT OR IGNORE INTO top_sample (agent,key,ts,base_ts,src,nproc,nrun,nd,cpu_total,dt_s,up_s,cands,io_perm,io_unknown) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
       const insP = db.prepare('INSERT OR IGNORE INTO top_proc (agent,key,ts,kind,rank,pid,starttime,user,comm,val,rss,state,cpu_s,rd,wr,io_perm) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
-      const newBase = [];
-      // 기준으로 쓸 수 있는 표본 = 이미 확정된 기준 + 이 트랜잭션에서 실제로 들어간 전체 표본. 기준이 들어가지 못했으면(같은 ts 무시) 그 ‘같음’ 은 전체로 적는다.
+      // 기준으로 쓸 수 있는 표본 = 이미 확정된 기준 + 이 파일에서 실제로 들어간 전체 표본. 기준이 들어가지 못했으면(같은 ts 무시) 그 ‘같음’ 은 전체로 적는다.
+      //   조각 트랜잭션(v3.80): 조각이 실패하면 runSlicedTxn 이 멈추므로 되돌린 조각의 okBase 항목을 뒤 항목이 쓰는 일은 없다.
       const okBase = new Set(list.map((x) => { const b0 = _base.get(x.sk); return b0 ? `${x.sk}|${b0.ts}` : ''; }).filter(Boolean));
-      db.exec('BEGIN');
-      try {
-        for (const x of list) {
-          const t = x.top;
-          if (!x.full && !okBase.has(`${x.sk}|${x.baseTs}`)) { x.full = true; x.baseTs = x.ts; }
-          const r = insS.run(agent, x.key, x.ts, x.baseTs, t.src || null, n(t.nproc), n(t.nrun), n(t.nd), n(t.cpuTotal), n(t.dtS), n(t.uptimeS), n(t.candidates), n(t.ioPerm), n(t.ioUnknown));
-          if (!Number(r.changes)) continue;   // 같은 ts 가 이미 있다(중복 적재 금지 — 그 표본은 기준이 되지 않는다)
-          out.samples += 1;
-          if (!x.full) continue;
-          out.full += 1;
-          newBase.push(x); okBase.add(`${x.sk}|${x.ts}`);
-          for (const k of KINDS) {
-            x.kinds[k].forEach((p, i) => {
-              insP.run(agent, x.key, x.ts, k, i + 1, n(p.pid), n(p.start), p.user == null ? null : String(p.user).slice(0, 17), p.comm == null ? null : String(p.comm).slice(0, 64),
-                n(p.val), n(p.rss), p.state || null, n(p.cpuS), n(p.rd), n(p.wr), p.ioPerm ? 1 : 0);
-              out.procRows += 1;
-            });
-          }
+      let c = { samples: 0, full: 0, procRows: 0, newBase: [] };
+      const r = await runSlicedTxn(db, list, (x) => {
+        const t = x.top;
+        if (!x.full && !okBase.has(`${x.sk}|${x.baseTs}`)) { x.full = true; x.baseTs = x.ts; }
+        const res = insS.run(agent, x.key, x.ts, x.baseTs, t.src || null, n(t.nproc), n(t.nrun), n(t.nd), n(t.cpuTotal), n(t.dtS), n(t.uptimeS), n(t.candidates), n(t.ioPerm), n(t.ioUnknown));
+        if (!Number(res.changes)) return;   // 같은 ts 가 이미 있다(중복 적재 금지 — 그 표본은 기준이 되지 않는다)
+        c.samples += 1;
+        if (!x.full) return;
+        c.full += 1;
+        c.newBase.push(x); okBase.add(`${x.sk}|${x.ts}`);
+        for (const k of KINDS) {
+          x.kinds[k].forEach((p, i) => {
+            insP.run(agent, x.key, x.ts, k, i + 1, n(p.pid), n(p.start), p.user == null ? null : String(p.user).slice(0, 17), p.comm == null ? null : String(p.comm).slice(0, 64),
+              n(p.val), n(p.rss), p.state || null, n(p.cpuS), n(p.rd), n(p.wr), p.ioPerm ? 1 : 0);
+            c.procRows += 1;
+          });
         }
-        db.exec('COMMIT');
-        // 반증 F3: 적재가 성공한 전체 표본만 기준이 된다(실패 · 되돌림이면 직전 기준 — 그 행은 파일에 있다).
-        for (const x of newBase) _base.set(x.sk, { ts: x.ts, day: x.day, kinds: x.kinds });
-      } catch (e) { try { db.exec('ROLLBACK'); } catch { /* */ } out.ok = false; out.errors.push(`${day}: ${String(e?.message || e).slice(0, 160)}`); }
+      }, {
+        sliceMs: _sliceMs,
+        // 반증 F3: COMMIT 된 조각의 전체 표본만 기준이 된다(실패 · 되돌림이면 직전 기준 — 그 행은 파일에 있다). 수도 COMMIT 된 것만 센다.
+        onCommit: () => {
+          for (const x of c.newBase) _base.set(x.sk, { ts: x.ts, day: x.day, kinds: x.kinds });
+          out.samples += c.samples; out.full += c.full; out.procRows += c.procRows;
+          c = { samples: 0, full: 0, procRows: 0, newBase: [] };
+        },
+      });
+      if (!r.ok) { out.ok = false; out.errors.push(`${day}: ${String(r.error?.message || r.error).slice(0, 160)}`); }
     });
   }
   for (const [mon, list] of byMonth) {
+    await nextLoopTurn();
     await withPeriodFile('toph', mon, { create: true }, async (db) => {
       if (!db) { out.ok = false; out.errors.push(`${mon}: 시간 집계 파일을 열지 못했습니다`); for (const e of list) _hourComms.delete(e.sk); return; }
       const up = db.prepare(`INSERT INTO top_proc_hourly (agent,key,hour,comm,cpu_s,rss_max,samples) VALUES (?,?,?,?,?,?,1)
         ON CONFLICT(agent,key,hour,comm) DO UPDATE SET cpu_s=cpu_s+excluded.cpu_s, rss_max=NULLIF(MAX(IFNULL(rss_max,-1e308),IFNULL(excluded.rss_max,-1e308)),-1e308), samples=samples+1`);
       const known = db.prepare('SELECT comm FROM top_proc_hourly WHERE agent=? AND key=? AND hour=?');
       // 반증 F4: 그 (서버, 시간)의 comm 집합 — 인메모리가 없으면(재시작 · 새 시간) 파일에 이미 있는 comm 으로 채운다(서버 · 시간당 1회 · PK 앞부분 범위).
+      //   v3.80: 재시작 · 새 시간 첫 주기는 서버마다 이 조회가 한 번씩이다(1,200대) — 서버 사이 시간 기준 양보(쓰기는 이 사슬 하나뿐이라 읽은 집합이 그 사이 바뀌지 않는다).
       const sets = new Map();
       const rows = [];
+      const ym = createYielder(_sliceMs);
       for (const e of list) {
+        await ym();
         let set = sets.get(e.sk);
         if (!set || set.hour !== e.hour) {
           const hc = _hourComms.get(e.sk);
@@ -203,12 +220,13 @@ async function topWriteInner(agent, items) {
           rows.push({ key: e.key, hour: e.hour, comm, cpuS: v.cpuKnown ? Math.round(v.cpuS * 100) / 100 : 0, rss: v.rssKnown ? v.rss : null });
         }
       }
-      db.exec('BEGIN');
-      try {
-        for (const r of rows) { up.run(agent, r.key, r.hour, r.comm, r.cpuS, r.rss); out.hourlyRows += 1; }
-        db.exec('COMMIT');
-        for (const [sk, set] of sets) _hourComms.set(sk, set);
-      } catch (e) { try { db.exec('ROLLBACK'); } catch { /* */ } out.ok = false; out.errors.push(`${mon}: ${String(e?.message || e).slice(0, 160)}`); for (const sk of sets.keys()) _hourComms.delete(sk); }
+      await nextLoopTurn();
+      const r = await runSlicedTxn(db, rows, (x) => { up.run(agent, x.key, x.hour, x.comm, x.cpuS, x.rss); }, { sliceMs: _sliceMs, onCommit: (a, b) => { out.hourlyRows += b - a; } });
+      if (r.ok) { for (const [sk, set] of sets) _hourComms.set(sk, set); }
+      else {
+        // 앞 조각은 들어갔고 뒤는 빠졌다 — 인메모리 집합은 버리고 다음 주기에 파일(진실)에서 다시 읽는다(반증 F4 — 상한을 한 번 더 열지 않게).
+        out.ok = false; out.errors.push(`${mon}: ${String(r.error?.message || r.error).slice(0, 160)}`); for (const sk of sets.keys()) _hourComms.delete(sk);
+      }
     });
   }
   return out;

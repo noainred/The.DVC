@@ -18,13 +18,14 @@ import { runXlsxWorker } from '../util/xlsxWorkerRun.js';
 import { sheetLink } from '../util/xlsxInternalLink.js';
 import { localStamp } from '../util/dayKey.js';
 import { BORDER, PAL, fill, styleHeadRow, barText, numFmtOf } from './vmXlsxStyle.js';
+import { yieldTurn } from '../util/timeSlice.js';
 
 export const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 export const HOST_XLSX_SHEETS = Object.freeze(['요약', '클러스터', '호스트 목록', '읽는 법']);
 const [S_SUM, S_CL, S_LIST, S_GUIDE] = HOST_XLSX_SHEETS;
 const DASH = '—';
 const LIST_FIRST_ROW = 3;   // 호스트 목록 시트: 1행 묶음 띠 · 2행 머리 · 3행부터 호스트
-const yieldLoop = () => new Promise((r) => setImmediate(r));
+const yieldLoop = () => yieldTurn();
 const fin = (v) => typeof v === 'number' && Number.isFinite(v);
 const n1 = (v) => (fin(v) ? Math.round(v * 10) / 10 : null);
 const fmt = (v, d = 0) => (fin(v) ? v.toLocaleString('en-US', { maximumFractionDigits: d }) : DASH);

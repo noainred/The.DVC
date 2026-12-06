@@ -13,6 +13,7 @@
  * 법인 목록(`demoCorps`)은 CVP 데모도 쓴다 — DataCenter 가 등록돼 있으면 그것을, 없으면 mock vCenter 마다 `dc-<도시>`(그 vCenter 의 데모 엣지 라벨이 도시와 같으면 라벨 id — v2.985 demoCorpId)를 만든다.
  */
 import { isMockMode, demoHash, demoRand, demoIp } from './flags.js';
+import { yieldTurn } from '../../util/timeSlice.js';
 
 const HOUR = 3_600_000;
 const T0 = Date.UTC(2025, 0, 1);   // 누적 전력량(kWh) 기준 시각 — 시간에 단조 증가하게
@@ -256,7 +257,7 @@ async function backfillPdu(devices, now = Date.now()) {
   const times = backfillTimes(now);
   let n = 0;
   for (const d of devices) {
-    await new Promise((r) => setImmediate(r));   // 장비마다 양보 · 트랜잭션은 50건씩(실측 최장 정지 약 70ms)
+    await yieldTurn();   // 장비마다 양보 · 트랜잭션은 50건씩(실측 최장 정지 약 70ms)
     const snaps = times.map((t) => demoPduSnapshot(d, t)).filter((s) => s.ok);
     if (!snaps.length) continue;
     n += await recordSnapshots(snaps, { chunk: 50 });

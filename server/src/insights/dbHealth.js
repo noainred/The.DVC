@@ -21,6 +21,7 @@
 import { envPositive } from '../util/envNumber.js';   // 99회차: env 수치는 공용 해석기로(Infinity · 음수 · 숫자 아님 → 기본값)
 import fs from 'node:fs';
 import path from 'node:path';
+import { yieldTurn } from '../util/timeSlice.js';
 
 // COUNT(*) 를 수행할 파일 크기 상한 — 초과 시 rowCount 는 null 이고 skipped 이유를 남긴다.
 const COUNT_MAX_BYTES = envPositive(process.env.DB_HEALTH_COUNT_MAX_BYTES, 512 * 1024 * 1024);
@@ -174,7 +175,7 @@ export async function inspectMany(absPaths, { full = false } = {}) {
     try { results.push(await inspectSqlite(p, { full })); }
     catch (e) { results.push({ file: path.basename(p), path: p, ok: false, error: e.message, checks: {}, tables: [], indexes: [], warnings: [], skipped: [] }); }
     // 파일 사이에 이벤트 루프 양보 — 큰 DB 연속 점검이 폴링/요청을 굶기지 않게.
-    await new Promise((r) => setImmediate(r));
+    await yieldTurn();
   }
   const warnings = results.reduce((n, r) => n + (r.warnings?.length || 0), 0);
   return {

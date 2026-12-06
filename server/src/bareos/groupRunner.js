@@ -28,6 +28,7 @@ import { noteGroupRunStart, noteGroupRunEnd } from './inflight.js';
 import { logAudit } from '../audit.js';
 import { store } from '../store.js';
 import { config } from '../config.js';
+import { yieldTurn } from '../util/timeSlice.js';
 
 export const TICK_MS = 30_000;
 /**
@@ -117,7 +118,7 @@ export function queueGroupRun(groupId, opts = {}) {
 /** Director 줄 끝에 일 하나를 붙인다(실행·정리 공용). */
 function onDirLine(dir, fn) {
   const prev = _dirTail.get(dir) || Promise.resolve();
-  const run = prev.catch(() => {}).then(() => new Promise((r) => setImmediate(r))).then(fn);
+  const run = prev.catch(() => {}).then(() => yieldTurn()).then(fn);
   const tail = run.catch(() => {});
   _dirTail.set(dir, tail);
   tail.then(() => { if (_dirTail.get(dir) === tail) _dirTail.delete(dir); });

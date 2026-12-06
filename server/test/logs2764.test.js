@@ -24,6 +24,9 @@ const DAY = 24 * H;
 const T0 = Math.floor(Date.now() / H) * H;   // 정시 경계로 고정(규칙)
 const CURSOR = path.join(TMP, 'vcenter-logs-cursor.json');
 const P = await import('../src/logs/poller.js');
+// v3.80 3차: 커서 파일은 대기열 원자 쓰기(스레드 풀)로 저장된다 — 파일을 읽거나 손대기 전에 줄이 빌 때까지 기다린다(재시작 흉내 포함).
+const { queuedIdle } = await import('../src/util/queuedWrite.js');
+const idle = async () => assert.equal(await queuedIdle(), true, '커서 저장 대기열이 비어야 한다');
 const { saveLogSettings } = await import('../src/logs/settings.js');
 const { getLogsDb } = await import('../src/logs/db.js');
 const { scopeVcLogStatus } = await import('../src/routes/admin/backupNetSec.js');
@@ -134,6 +137,7 @@ test('실제 폴러 — 밀린 vCenter 는 한 세션으로 묶음마다 적재�
     assert.deepEqual(st.catchup, { budgetMs: 480_000, ratio: 0.8, batchRows: 100, minBudgetMs: 30_000, streaming: true });
     assert.equal(st.busySkips, 0);
     // ③ 커서 파일(상태 파일 — 원자적 쓰기) + 어느 DB 의 것인지
+    await idle();
     assert.ok(fs.existsSync(CURSOR), '주기 뒤 커서 파일이 있다');
     const saved = JSON.parse(fs.readFileSync(CURSOR, 'utf8'));
     assert.equal(saved.vcenters.oc2.readTs, t0 + 349 * 60_000);
@@ -170,6 +174,7 @@ test('실제 폴러 — 예산에 걸려 끝까지 못 읽고 저장 0(심각도
     assert.equal(c1.lastStoredTs, null);
     assert.deepEqual({ read: c1.lastPoll.read, stored: c1.lastPoll.stored, rounds: c1.lastPoll.rounds, budgetMs: c1.lastPoll.budgetMs }, { read: 100, stored: 0, rounds: 1, budgetMs: 1 }, '마지막 빈 묶음은 세지 않는다');
     // 재시작 흉내 — 같은 파일을 새 모듈 인스턴스로(인메모리 기록이 없다). 커서 파일이 없었다면 db.lastTs(0 — 저장이 없다) → 7일 전부터 다시 읽었을 것.
+    await idle();   // 재시작 = 종료 flush 뒤 — 대기열의 본문이 디스크에 닿은 상태
     const P2 = await import('../src/logs/poller.js?reload=2764');
     assert.equal(P2.logCollectOkAt('oc9'), null, '새 인스턴스는 기록이 없다(로드는 첫 수집 전)');
     state.begins.length = 0;
@@ -180,6 +185,7 @@ test('실제 폴러 — 예산에 걸려 끝까지 못 읽고 저장 0(심각도
     const c2 = (await P2.logStatus()).collect.find((x) => x.vcenterId === 'oc9');
     assert.equal(c2.consecutiveCapped, 2, '연속 상한 수도 파일에서 잇는다');
     // 손상 파일 — 보존하고 빈 기록으로 시작(다음 저장이 덮어쓰지 않게)
+    await idle();
     fs.writeFileSync(CURSOR, '{"vcenters": [');
     const errs = mock.method(console, 'error', () => {});
     try {
@@ -293,10 +299,12 @@ test('커서 정리(재검토 3-c) — 등록부에서 지운 vCenter 의 커서
     saveLogSettings({ enabled: true, maxPerPoll: 100, minSeverity: 'info', pollIntervalMin: 10 });
     state.events = Array.from({ length: 20 }, (_, i) => ({ key: `c${i}`, ts: T0 - DAY + i * 60_000 }));
     await P.pollLogsOnce({ manual: true });
+    await idle();
     let saved = JSON.parse(fs.readFileSync(CURSOR, 'utf8'));
     assert.ok(saved.vcenters.ka && saved.vcenters.kb);
     registry(srv, ['ka']);   // kb 삭제
     await P.pollLogsOnce({ manual: true });
+    await idle();
     saved = JSON.parse(fs.readFileSync(CURSOR, 'utf8'));
     assert.ok(saved.vcenters.ka, '남은 vCenter 는 그대로');
     assert.equal(saved.vcenters.kb, undefined, '지운 vCenter 의 커서 항목은 사라진다(예전: 영구히 남아 지연이 자랐다)');
@@ -305,6 +313,7 @@ test('커서 정리(재검토 3-c) — 등록부에서 지운 vCenter 의 커서
     if (kb) assert.ok(kb.cursorTs == null && kb.okAt == null && kb.state == null, `보관 행은 남아도 수집 기록은 없다: ${JSON.stringify(kb)}`);
     // 등록부가 비면(못 읽음) 지우지 않는다
     assert.equal(P.saveCursorFile({ knownIds: new Set(), force: true }), true);
+    await idle();
     assert.ok(JSON.parse(fs.readFileSync(CURSOR, 'utf8')).vcenters.ka);
   } finally { restore(); await closeSrv(srv); }
 });

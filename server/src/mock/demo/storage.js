@@ -20,6 +20,7 @@ import { triedAreaEntry, notTriedAreaEntry, disabledAreaEntry, areaTotals } from
 import { sanDemoArraySerial } from './sanswitch.js';                       // v2.952 — SAN 데모 어레이와 같은 시리얼
 import { buildFeSample, isFePerfType } from '../../storage/collectors/arrayPerf.js'; // v2.952 — 어레이 프런트엔드 표본 모양(수집기와 같은 조립)
 import { buildIfaces } from '../../storage/ifaces.js';   // v3.35.0 Unity 인터페이스 데모(수집기와 같은 조립)
+import { yieldTurn } from '../../util/timeSlice.js';
 
 export { isMockMode };
 
@@ -536,7 +537,7 @@ async function backfillStorage(devices, now) {
       const r = await db.saveCapacityPoint(snapH); if (r.saved) points += 1;
       if (d.type === 'unity480') await db.saveIfaceState(snapH);   // v3.35.0 포트 상태 · 변화 이력(데모 — 속도 저하 · 링크 다운 1건씩)
     }
-    await new Promise((res) => setImmediate(res)); // 장비 사이 양보(이벤트 루프를 길게 잡지 않는다)
+    await yieldTurn(); // 장비 사이 양보(이벤트 루프를 길게 잡지 않는다)
   }
   // 작업 로그(최근 24시간 · 1시간 주기) — 새로 백필한 장비가 있을 때만(재기동마다 로그를 다시 채우지 않는다).
   let events = 0;
@@ -704,9 +705,9 @@ async function backfillNodeLoad(devices, now) {
           if (!s) break;
           if (first) { await db.saveNodeUnits(d.id, s.units, now); first = false; }
           const r = await db.saveNodeLoadSample(d.id, s); if (r.saved) feSamples += 1;
-          if (feSamples % 24 === 0) await new Promise((res) => setImmediate(res));
+          if (feSamples % 24 === 0) await yieldTurn();
         }
-        await new Promise((res) => setImmediate(res));
+        await yieldTurn();
       }
       continue;
     }
@@ -717,9 +718,9 @@ async function backfillNodeLoad(devices, now) {
       const base = Math.floor(now / HOUR) * HOUR - (demoHash(d.id) % 50) * 60_000;
       for (let back = 150 * 24; back >= 1; back -= (back > 30 * 24 ? 6 : 1)) {
         const r = await db.saveNodeLoadPoint(demoStorageSnapshot(d, base - back * HOUR, now)); if (r.saved) points += 1;
-        if (points % 100 === 0) await new Promise((res) => setImmediate(res)); // 100점마다 양보(이벤트 루프를 길게 잡지 않는다)
+        if (points % 100 === 0) await yieldTurn(); // 100점마다 양보(이벤트 루프를 길게 잡지 않는다)
       }
-      await new Promise((res) => setImmediate(res)); // 장비 사이 양보
+      await yieldTurn(); // 장비 사이 양보
     }
     // v2.932(2차) — 클라이언트·프로토콜 표본: 최근 48시간은 5분마다(원시 보존 2일과 같은 길이), 그 앞 5일은 1시간마다(시간 요약·7일 분포가 차게).
     //   노드 부하 백필과 따로 판정한다(v2.931 설치본은 노드 기록은 있고 클라이언트 기록은 없다).
@@ -731,9 +732,9 @@ async function backfillNodeLoad(devices, now) {
         const s = demoNodeLoadSample(d, base5 - back * 300_000, now);
         if (!s) continue;
         const r = await db.saveNodeLoadSample(d.id, s); if (r.saved) samples += 1;
-        if (samples % 24 === 0) await new Promise((res) => setImmediate(res));
+        if (samples % 24 === 0) await yieldTurn();
       }
-      await new Promise((res) => setImmediate(res));
+      await yieldTurn();
     }
   }
   return { devices: nDev, points, sampleDevices: sDev, samples, feDevices: feDev, feSamples };
@@ -760,7 +761,7 @@ async function backfillBm(now) {
     if (!rows.length) continue;
     const r = await hdb.commitBmHistory({ slot: s, ts, rows });
     if (r.ok) slots += 1;
-    if (slots % 60 === 0) await new Promise((res) => setImmediate(res));
+    if (slots % 60 === 0) await yieldTurn();
   }
   return { slots };
 }

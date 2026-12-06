@@ -172,12 +172,12 @@ test('LIFE-02 — 한 호출자의 취소가 공유 세션 생성을 끊어 다�
 });
 
 /* ── LIFE-03 ─────────────────────────────────────────────────────────────── */
-function countRenames(file) {
-  const orig = fs.renameSync;
-  let n = 0;
-  fs.renameSync = function patched(a, b) { if (b === file) n += 1; return orig.apply(this, arguments); };
-  return { get n() { return n; }, reset() { n = 0; }, restore() { fs.renameSync = orig; } };
+// v3.80 3차: 쓰기는 대기열 원자 쓰기(util/queuedWrite.js — rename 은 스레드 풀)라 동기 rename 으로 셀 수 없다 — '쓰기를 시작한 횟수'(대기열에 넣은 수)로 센다.
+function countWrites(log) {
+  let base = log._writeCountForTest();
+  return { get n() { return log._writeCountForTest() - base; }, reset() { base = log._writeCountForTest(); }, restore() {} };
 }
+const idle = async () => (await import('../src/util/queuedWrite.js')).queuedIdle();
 
 // ⚠ 정정(점검 반복 5회차 I1): 묶음의 끝은 ‘틱 끝(마이크로태스크)’ 이 아니라 ‘쓰기 간격(writeGapMs) 끝’ 이다 — 폴러의 서버별 완료(서로 다른 틱)도 묶으려고.
 //   따로 떨어진 첫 기록은 예전처럼 곧바로 쓴다(아래 세 번째 시험 그대로). 여기서는 간격을 30ms 로 줄여 기다린다.
@@ -195,7 +195,7 @@ test('LIFE-03 · 5회차 I1 — 한 틱에 장비 60대를 기록해도 파일 �
   //   (v3.34.1 릴리스 실행이 이 시험에서 떨어졌다). 대기분을 지금 쓰고(쓰기가 얼마나 걸리든 여기서 끝난다) 그 뒤로 간격을 넘긴다.
   log.flush();
   await sleep(GAP + 10);
-  const spy = countRenames(log.FILE);
+  const spy = countWrites(log);
   try {
     for (let i = 0; i < 60; i++) {
       log.recordActivity({ deviceId: `sw-${i}`, name: `SAN-SW-${i}`, host: `10.2.0.${i}`, source: 'edge-pl1', ok: true, durationMs: 900, portsOnline: 40, at: 1_790_000_100_000 + i });
@@ -205,6 +205,7 @@ test('LIFE-03 · 5회차 I1 — 한 틱에 장비 60대를 기록해도 파일 �
     assert.equal(spy.n, 1, '틱 끝에는 쓰지 않는다(간격 끝까지 기다린다)');
     await sleep(GAP * 2 + 10);
     assert.equal(spy.n, 2, `간격 끝의 묶음 쓰기가 한 번이어야 한다(실제 ${spy.n}회)`);
+    assert.equal(await idle(), true);
     const onDisk = JSON.parse(fs.readFileSync(log.FILE, 'utf8'));
     assert.equal(onDisk.length, log.MAX, '상한(MAX)을 지킨다');
     assert.equal(onDisk.at(-1).deviceId, 'sw-59', '간격 끝 쓰기가 마지막 기록까지 담는다');
@@ -212,7 +213,7 @@ test('LIFE-03 · 5회차 I1 — 한 틱에 장비 60대를 기록해도 파일 �
   assert.equal(log.listActivity(1)[0].deviceId, 'sw-59');
 });
 
-test('LIFE-03 — 같은 틱의 대기분도 조회에는 즉시 보이고, 조회·초기화·종료 flush 가 대기분을 파일에 쓴다', async () => {
+test('LIFE-03 — 같은 틱의 대기분도 조회에는 즉시 보이고, 조회·초기화·종료 flush 가 대기분을 파일에 쓴다(조회는 대기열로 — v3.80 3차)', async () => {
   const { createActivityLog } = await import('../src/util/activityLog.js');
   const { exitFlushNames, runExitFlush } = await import('../src/util/exitFlush.js');
   const log = createActivityLog({ fileName: 'pending-activity.json', max: 60 });
@@ -223,7 +224,8 @@ test('LIFE-03 — 같은 틱의 대기분도 조회에는 즉시 보이고, 조�
   log.recordActivity({ deviceId: 'a', ok: true, at: 1 });
   log.recordActivity({ deviceId: 'b', ok: false, error: 'x', at: 2 });
   assert.deepEqual(log.listActivity(5).map((e) => e.deviceId), ['b', 'a'], '방금 기록이 즉시 보인다');
-  assert.deepEqual(read(), ['a', 'b'], '조회가 대기분을 파일에 먼저 쓴다(메모리와 파일이 다른 시점을 말하지 않게)');
+  assert.equal(await idle(), true);   // v3.80 3차: 조회는 대기분을 대기열(스레드 풀)에 넣는다 — 주 스레드가 디스크를 기다리지 않는다
+  assert.deepEqual(read(), ['a', 'b'], '조회가 대기분을 파일에 쓴다(메모리와 파일이 다른 시점을 말하지 않게 — 줄이 비면)');
   await null;
 
   // ② 초기화(_resetForTest): 대기분을 버리지 않는다 — 다음 load() 가 파일에서 다시 읽는다
@@ -240,10 +242,12 @@ test('LIFE-03 — 같은 틱의 대기분도 조회에는 즉시 보이고, 조�
   assert.deepEqual(read().slice(-2), ['e', 'f'], '종료 flush 가 대기분(f)을 파일에 써야 한다');
 });
 
-test('LIFE-03 — 따로 떨어진 기록(폴러의 장비별 완료)은 예전처럼 곧바로 파일에 쓴다', async () => {
+test('LIFE-03 — 따로 떨어진 기록(폴러의 장비별 완료)은 예전처럼 곧바로 파일에 쓴다(쓰기 시작 — 대기열)', async () => {
   const { createActivityLog } = await import('../src/util/activityLog.js');
   const log = createActivityLog({ fileName: 'single-activity.json' });
   log.recordActivity({ deviceId: 'one', ok: true, at: 10 });
+  assert.equal(log._writeCountForTest(), 1, '첫 기록은 곧바로 쓰기를 시작한다(타이머를 기다리지 않는다)');
+  assert.equal(await idle(), true);
   assert.ok(fs.existsSync(log.FILE), '첫 기록은 곧바로 쓴다');
   assert.equal((fs.statSync(log.FILE).mode & 0o777), 0o600);
   assert.deepEqual(JSON.parse(fs.readFileSync(log.FILE, 'utf8')).map((e) => e.deviceId), ['one']);

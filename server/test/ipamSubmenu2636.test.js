@@ -91,7 +91,7 @@ test('① 스캔 로그: 기록·레벨·연속 skip 합치기·모르는 이벤
     out.byLevel = L.listScanLog({ level: 'error' }).entries.map((e) => e.event);
     out.byEvent = L.listScanLog({ event: 'skip' }).entries.length;
     out.limit1 = L.listScanLog({ limit: 1 });
-    await new Promise((r) => setTimeout(r, 20));
+    await (await import(SRC + 'util/queuedWrite.js')).queuedIdle();   // v3.80 3차: 기록 쓰기는 대기열(스레드 풀) — 줄이 빈 뒤 파일을 본다
     out.file = readJson(L.SCAN_LOG_FILE_NAME);
     out.events = L.SCAN_LOG_EVENTS;
   `);
