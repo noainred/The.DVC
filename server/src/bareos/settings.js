@@ -237,10 +237,26 @@ function clashIssue(list, d) {
   return '';
 }
 
-function persist(next) {
+/**
+ * 보안 잔여 11-27 화면 반증 7회차 S7-1(재현): 설정이 **손상**(보존본으로 옮김 — 읽기 오류 아님)인 동안의 저장은 명시 확정(`resetCorrupt:true`)일 때만 —
+ *   예전에는 손상 뒤 화면이 '등록한 Director 가 없습니다 — + Director 추가' 를 보였고, 그 추가 한 번(또는 공통 기본값 저장 · 설치 작업의 등록)이 빈 설정 위에
+ *   새 파일을 써 오류 표지를 지웠다 → 관문(bareosGate) · 고아 판정의 둘째 잠금(orphanOf)이 풀리고 원장의 기존 대상이 모두 '모르는 Director' 를 가리키는
+ *   고아가 됐다(그 대상 삭제는 Director 를 끄지 않고 원장에서만 지운다). 베어메탈 설정(83회차 confirmLoadError)과 같은 규약이다.
+ *   내부 호출(설치 작업 · 자동 설정)은 확정을 넘기지 않는다 — 손상을 조용히 풀 수 있는 길은 사람이 확정한 라우트 저장 하나다.
+ *   읽기 오류는 확정해도 덮지 않는다(assertWritable — 원본이 제자리에 있다).
+ */
+export const CORRUPT_CONFIRM_CODE = 'settings-corrupt-confirm';
+function corruptConfirmIssue(resetCorrupt) {
+  const le = _loadErr.get();
+  // 판정(손상 · 읽기 오류 아님 · 확정 없음)과 손상 갈래 글을 한 줄에 둔다 — 문구 훑기(unreadNote1202)가 조건과 글을 함께 대조한다
+  return le && !le.readError && resetCorrupt !== true ? Object.assign(new Error('Bareos 설정 파일(bareos.json)이 손상돼 보존본(bareos.json.corrupt.*)으로 옮긴 상태라 저장하지 않았습니다 — 지금 저장하면 빈 설정에서 새로 시작하고 원장의 기존 백업 대상은 아는 Director 가 없는 대상이 됩니다(Bareos 서버의 잡은 그대로). 먼저 설정 백업에서 복원하거나 보존본을 고쳐 되돌린 뒤 포탈을 재시작하세요. 새로 시작하기로 했으면 확인 후 다시 저장하세요.'), { code: CORRUPT_CONFIRM_CODE, status: 409, corrupt: true }) : null;
+}
+
+function persist(next, { resetCorrupt = false } = {}) {
   const first = next.directors[0];
   const mirror = first ? (({ id, name, ...rest }) => rest)(first) : undefined;   // 구버전 호환 사본(이름·id 없이 접속값만)
   _loadErr.assertWritable('Bareos 설정(bareos.json)'); // 97회차 F4: 마지막 방어선 — 읽기 오류 중에는 원본을 덮지 않는다(던진다 — status 409)
+  { const ce = corruptConfirmIssue(resetCorrupt); if (ce) throw ce; }   // 화면 반증 7회차 S7-1: 손상 중에는 명시 확정 저장만
   atomicWriteFileSync(FILE(), JSON.stringify(sealSecretsDeep({ ...next, version: 2, ...(mirror ? { director: mirror } : {}) }), null, 2), { mode: 0o600 });
   _cache = next;
   _rev += 1;
@@ -257,6 +273,7 @@ const cloneSettings = (cur) => ({ version: 2, directors: cur.directors.map((d) =
  *   그 vCenter 는 다른 Director 로 묶거나 매핑을 지우지 않는다. v2.823 검토(S3·C2·I2 — 재현): 예전에는 '지금 매핑' 과만 비교해, v1 시절 매핑을
  *   지운 vCenter 의 옛 잡(directorId 없음 → dir_default 로 풀림)이 있는데 그 vCenter 를 다른 법인 Director 에 **새로** 묶으면 검사를 건너뛰고
  *   옛 잡의 실행·폴러·삭제가 엉뚱한 Director 로 갔다. 이제 잡이 실제로 가리키는 Director 와 비교한다.
+ *   resetCorrupt — 손상 설정을 빈 설정에서 새로 시작하기로 사람이 확정했다(라우트만 넘긴다 — 화면 반증 7회차 S7-1 · 아니면 손상 중 409 settings-corrupt-confirm).
  * @returns {{ settings: object, droppedSecrets: string[] }}  settings 는 publicSettings 모양
  * @throws Error(message = 사람이 읽는 사유, code invalid|conflict)
  */
@@ -387,7 +404,7 @@ export function sharedDirectorsOf(s = loadSettings()) {
   return [...byDir.entries()].filter(([, vcs]) => vcs.length > 1).map(([id, vcs]) => ({ directorId: id, name: (s.directors || []).find((d) => d.id === id)?.name || id, vcenterIds: vcs }));
 }
 
-export function saveSettings(body = {}, { jobDirs = new Map() } = {}) {
+export function saveSettings(body = {}, { jobDirs = new Map(), resetCorrupt = false } = {}) {
   if (body.director !== undefined) throw fail('invalid', 'Director 접속값은 법인별 Director 화면(설정 › 백업 › Bareos 백업 서버 › Director)에서 저장합니다.');
   const cur = loadSettings();
   const next = cloneSettings(cur);
@@ -422,15 +439,16 @@ export function saveSettings(body = {}, { jobDirs = new Map() } = {}) {
     { const why = directorBindIssue(sites, cur.sites, next.directors); if (why) throw fail('invalid', why); }
     next.sites = sites;
   }
-  persist(next);
+  persist(next, { resetCorrupt });
   return { settings: publicSettings(), droppedSecrets: [] };
 }
 
 /**
  * Director 추가. @returns {{ director: object(public), droppedSecrets: [] }}
- * @throws Error(code invalid)
+ * @param {{ resetCorrupt?: boolean }} [o] 손상 설정을 빈 설정에서 새로 시작하기로 사람이 확정했다(라우트만 넘긴다 — 화면 반증 7회차 S7-1)
+ * @throws Error(code invalid | settings-corrupt-confirm)
  */
-export function addDirector(body = {}) {
+export function addDirector(body = {}, { resetCorrupt = false } = {}) {
   const cur = loadSettings();
   if (cur.directors.length >= MAX_DIRECTORS) throw fail('invalid', `Director 는 ${MAX_DIRECTORS}개까지 등록할 수 있습니다.`);
   const next = cloneSettings(cur);
@@ -440,7 +458,7 @@ export function addDirector(body = {}) {
   const issue = directorIssue(d) || clashIssue(next.directors, d);
   if (issue) throw fail('invalid', issue);
   next.directors.push(d);
-  persist(next);
+  persist(next, { resetCorrupt });
   return { director: publicDirector(d), droppedSecrets: [] };
 }
 

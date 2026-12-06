@@ -120,6 +120,7 @@ const ALLOW = [
   ['server/src/bareos/health.js', [CW, '손상본을 보존했습니다']], ['server/src/bareos/policy.js', [CW, '손상본을 보존하고']], ['server/src/bareos/registry.js', [CW, '손상본을 보존했습니다']],
   ['server/src/bareos/rehearsal.js', [CW, '손상본을 보존했습니다']], ['server/src/bareos/settings.js', [CW, '손상본을 보존하고']],
   ['server/src/veeam/staleAlert.js', ["if (r.kind === 'corrupt') console.warn(", '손상본을']],
+  ['server/src/bareos/settings.js', ['return le && !le.readError && resetCorrupt !== true ?', '손상돼 보존본(bareos.json.corrupt.*)으로 옮긴 상태라']],   // 화면 반증 7회차 S7-1 — 손상 갈래만(읽기 오류 제외 조건과 한 줄)
   ['server/src/bareos/install/bundleSource.js', ["_loadErr = '번들 설정 파일을 읽지 못해 기본값으로 둡니다(손상본 보존).'"]],   // JSON 해석 실패 catch — 읽기 오류는 위 갈래
   ['server/src/periodic/service.js', ['corruptKept: true', '손상 보존본만 남아 있습니다']],                     // 파일 없이 보존본만(corrupt-only)
   ['server/src/focusmon/registry.js', ["return { ok: false, code: 'registry-unreadable', reason: '집중 모니터링 등록부(focusmon-targets.json)를 읽지 못해 저장하지 않았습니다 — 손상 보존본을 확인하세요.'"]],   // e.readError 갈래 뒤

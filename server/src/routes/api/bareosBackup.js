@@ -16,6 +16,7 @@ import {
   publicSettings, publicDirector, saveSettings, addDirector, updateDirector, checkDirectorUpdate, deleteDirector, settingsLoadError, settingsRev,
   directorConn, directorCred, directorById, loadSettings, jobDirectorId, siteMissing, anyDirectorConfigured, LIMITS,
   directorEndpointPeers,   // 104회차 D1 우회 — 같은 Director(주소 · 포트 · 담당)를 가리키는 다른 등록(화면의 vCenter 묶기 판정)
+  CORRUPT_CONFIRM_CODE,   // 화면 반증 7회차 S7-1 — 손상 설정 위 저장은 명시 확정만
 } from '../../bareos/settings.js';
 import {
   listJobs, jobDigests, getJob, patchJob, deleteJob, markPending, addRestore, registryLoadError, jobVmIds, MAX_JOBS, restoreOpen, restoreHeld, restoreUnknownHeld, restoreFinishing, clearPending, applyRunRow, applyRestoreRow, registryRev, inBatch, markCancelReq, runUnknownHeld, RUN_UNKNOWN_HOLD_MS,
@@ -627,6 +628,18 @@ api.get('/tools/bareos-backup/settings', adminOnly, fullScopeOnly, (req, res) =>
   });
 });
 
+/**
+ * 화면 반증 7회차 S7-1: 손상 설정 위의 저장은 명시 확정(body.resetCorrupt === true)일 때만 — 아니면 409 settings-corrupt-confirm 과
+ *   새로 시작하면 아는 Director 가 없어질 원장 대상 수(orphanJobs — 원장을 못 읽었으면 null · 모름)를 싣는다(화면이 확인 대화에 보인다).
+ */
+function corruptConfirmReply(res, e) {
+  if (e?.code !== CORRUPT_CONFIRM_CODE) return false;
+  let orphanJobs = null;
+  try { if (!registryLoadError()) orphanJobs = listJobs().filter((j) => !j.demo).length; } catch { orphanJobs = null; }
+  res.status(409).json({ ok: false, code: e.code, corrupt: true, orphanJobs, reason: String(e.message || e) });
+  return true;
+}
+
 /** 공통 기본값·매핑 저장(Director 접속값은 /settings/directors). 백업 대상이 있는 vCenter 의 Director 는 바꾸지 않는다. */
 api.put('/tools/bareos-backup/settings', adminOnly, fullScopeOnly, fullWriteOnly, textFields('rev'), (req, res) => {
   const body = req.body || {};
@@ -648,11 +661,16 @@ api.put('/tools/bareos-backup/settings', adminOnly, fullScopeOnly, fullWriteOnly
     const st = loadSettings();
     const jobDirs = new Map();
     for (const j of listJobs()) { if (j.demo) continue; const set = jobDirs.get(j.vcenterId) || new Set(); set.add(jobDirectorId(j, st)); jobDirs.set(j.vcenterId, set); }
-    const r = saveSettings(body, { jobDirs });
+    const resetCorrupt = body.resetCorrupt === true;
+    const wasCorrupt = resetCorrupt && !!settingsLoadError();
+    const r = saveSettings(body, { jobDirs, resetCorrupt });
     _catalogMemo.clear();
-    audit(req, 'Bareos 설정 저장', '공통 기본값·매핑', `매핑 ${r.settings.sites.length}개 · Director ${r.settings.directors.length}개`);
+    audit(req, 'Bareos 설정 저장', '공통 기본값·매핑', `매핑 ${r.settings.sites.length}개 · Director ${r.settings.directors.length}개${wasCorrupt ? ' · 손상된 설정 파일을 빈 설정에서 새로 시작(확정)' : ''}`);
     res.json({ ok: true, ...r });
-  } catch (e) { res.status(e?.code === 'conflict' ? 409 : 400).json({ ok: false, reason: String(e?.message || e) }); }
+  } catch (e) {
+    if (corruptConfirmReply(res, e)) return;
+    res.status(e?.code === 'conflict' ? 409 : 400).json({ ok: false, reason: String(e?.message || e) });
+  }
 });
 
 /** 법인 Director 추가 — body { name, host, port?, consoleName, password?, timeoutMs?, tlsMax? }. */
@@ -662,11 +680,17 @@ api.post('/tools/bareos-backup/settings/directors', adminOnly, fullScopeOnly, fu
   const ag = pickAgent(b.agent, knownAgentNames(), '');
   if (ag.error) return res.status(400).json({ ok: false, field: 'agent', reason: ag.error });
   b.agent = ag.value;
+  const resetCorrupt = b.resetCorrupt === true;
+  delete b.resetCorrupt;
   try {
-    const r = addDirector(b);
-    audit(req, 'Bareos Director 추가', r.director.name, `${r.director.host || '(주소 없음)'}:${r.director.port} · 콘솔 ${r.director.consoleName || '—'}${r.director.hasPassword ? ' · 비밀번호 있음' : ''} · 담당 ${r.director.agent ? `엣지 ${r.director.agent}` : '중앙 직접'}`);
+    const wasCorrupt = resetCorrupt && !!settingsLoadError();
+    const r = addDirector(b, { resetCorrupt });
+    audit(req, 'Bareos Director 추가', r.director.name, `${r.director.host || '(주소 없음)'}:${r.director.port} · 콘솔 ${r.director.consoleName || '—'}${r.director.hasPassword ? ' · 비밀번호 있음' : ''} · 담당 ${r.director.agent ? `엣지 ${r.director.agent}` : '중앙 직접'}${wasCorrupt ? ' · 손상된 설정 파일을 빈 설정에서 새로 시작(확정)' : ''}`);
     res.status(201).json({ ok: true, ...r });
-  } catch (e) { res.status(400).json({ ok: false, reason: String(e?.message || e) }); }
+  } catch (e) {
+    if (corruptConfirmReply(res, e)) return;
+    res.status(400).json({ ok: false, reason: String(e?.message || e) });
+  }
 });
 
 /** Director 접속값 바꾸기 — 준 칸만. 주소·포트·콘솔 이름이 바뀌면 이 Director 의 저장 비밀번호를 폐기한다(새 비밀번호를 같이 주면 그것). */

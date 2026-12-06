@@ -98,6 +98,48 @@ export function secText(ms) {
 export const READ_ONLY_TARGET = '이 대상의 vCenter 는 이 계정의 쓰기 범위 밖입니다 — 조회만 할 수 있습니다.';
 export const SETTINGS_READ_ONLY = '이 계정은 쓰기 범위(수정 가능 vCenter)가 지정돼 Bareos 설정(전 법인 공용)을 바꿀 수 없습니다 — 조회만 합니다.';
 
+/*
+ * 보안 잔여 11-27 화면 반증 7회차 S7-1: Bareos 설정 파일을 못 읽은 동안의 Director 표와 저장.
+ *   손상(보존본으로 옮김)이면 빈 설정이 보이지만 '등록한 Director 가 없습니다' 가 아니라 **모름**이다 — 그 위에서 추가 · 저장하면 빈 설정에서 새로 시작해
+ *   원장의 기존 대상이 아는 Director 가 없는 대상이 된다. 서버는 손상 중 저장을 409 settings-corrupt-confirm(고아가 될 원장 대상 수 orphanJobs)으로 거절하고,
+ *   화면은 사람에게 묻고 확정(resetCorrupt:true)으로만 다시 보낸다. 읽기 오류(원본이 제자리)는 확정해도 서버가 거절한다 — 화면이 추가를 잠근다.
+ */
+export const CORRUPT_CONFIRM_CODE = 'settings-corrupt-confirm';
+/** Director 표가 비었을 때의 문구 — 못 읽음이면 '없음' 이라 하지 않는다. @param {object|null} le 설정 응답의 loadError `{ reason, readError }` */
+export function directorsEmptyText(le) {
+  if (le && typeof le === 'object') {
+    return le.readError === true
+      ? '모름 — 설정 파일을 읽지 못했습니다(읽기 오류 · 원본은 그대로). 파일 권한 · 소유자 · 디스크를 확인하세요 — 읽히면 등록한 Director 가 다시 보입니다.'
+      : '모름 — 설정 파일이 손상돼 보존본(bareos.json.corrupt.*)으로 옮겼습니다. 설정 백업에서 복원하거나 보존본을 고쳐 되돌리세요(‘+ Director 추가’ 는 빈 설정에서 새로 시작합니다 — 확인을 묻습니다).';
+  }
+  return '등록한 Director 가 없습니다 — ‘+ Director 추가’ 로 법인 Bareos 서버를 등록하세요.';
+}
+/** '+ Director 추가' 잠금 사유(빈 문자열 = 열림) — 읽기 오류는 서버가 저장을 거절하므로 미리 잠근다. */
+export function addDirectorLock(le) {
+  return le && typeof le === 'object' && le.readError === true ? '설정 파일을 읽지 못한 상태(읽기 오류)라 추가할 수 없습니다 — 파일 권한 · 소유자 · 디스크를 확인하세요.' : '';
+}
+/** 손상 중 저장을 새로 시작으로 확정할지 묻는 글(409 본문을 받는다). what = '이 Director 를 추가' 처럼 동작 이름. */
+export function corruptResetConfirmText(body, what = '저장') {
+  const n = numOrNull(body?.orphanJobs);
+  const jobs = n == null ? '원장을 읽지 못해 몇 개인지 모름' : `${n.toLocaleString('ko-KR')}개`;
+  return `Bareos 설정 파일이 손상돼 보존본(bareos.json.corrupt.*)으로 옮긴 상태입니다.\n${what}하면 빈 설정에서 새로 시작합니다 — 원장의 기존 백업 대상(${jobs})은 아는 Director 가 없는 대상이 됩니다(Bareos 서버의 잡 · 백업 데이터는 그대로).\n먼저 설정 백업에서 복원하거나 보존본을 고쳐 되돌리기를 권합니다.\n그래도 빈 설정에서 새로 시작할까요?`;
+}
+/**
+ * 저장 보내기 — 손상 확정 409 를 받으면 묻고(ask) 확정으로 한 번만 다시 보낸다. 묻기를 거절하면 cancelled 오류를 던진다(저장하지 않음).
+ *   api.js 의 postJson · putJson 은 409 를 던지지 않고 본문을 돌려준다 — 돌려받은 본문과 던진 오류의 본문(e.body) 둘 다 본다.
+ * @param {(resetCorrupt:boolean) => Promise<any>} send  @param {string} what  @param {(text:string) => boolean} [ask]  화면이 window.confirm 을 넘긴다(기본 = 묻지 않고 거절)
+ */
+export async function sendWithCorruptConfirm(send, what, ask = () => false) {
+  let first;
+  try { first = await send(false); } catch (e) {
+    if (e?.body?.code !== CORRUPT_CONFIRM_CODE) throw e;
+    first = e.body;
+  }
+  if (first?.code !== CORRUPT_CONFIRM_CODE) return first;
+  if (!ask(corruptResetConfirmText(first, what))) throw Object.assign(new Error('취소했습니다 — 저장하지 않았습니다(설정 백업 복원이나 보존본 되돌리기를 먼저 권합니다).'), { cancelled: true });
+  return send(true);
+}
+
 /**
  * 백업 대상 행 버튼의 잠금 사유(G12·G13 — 잠긴 버튼은 사유를 말한다). 빈 문자열이면 잠기지 않았다.
  * @param {{ writable?: boolean, enabled?: boolean }} j 목록 응답의 대상(writable 은 서버가 준다 — 없으면 막지 않는다)
