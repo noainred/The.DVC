@@ -14,7 +14,13 @@
  * ② 마지막 완료는 지금 이전 · 하루 안 · 시작 + 소요 = 끝 · 다음 실행은 지금 뒤 · 하루 안 · 시작은 매일 UTC 16:00~17:00(KST 01:00~02:00).
  * ③ VM 하나의 마지막 완료 · 다음 실행은 하루 동안 정확히 두 값.
  * ④ 상세 창의 시각 칸은 배지와 같은 값(lastBackup · lastTask · 복원 지점 최신 · 가장 오래된 · 최근 목록 · 다음 실행 · 백업 파일 · 실행 상태).
- * ⑤ 경계는 정확히 그 ms — 예정 시작 · 끝 1ms 전/그때.
+ * ⑤ 경계는 정확히 그 ms — 예정 시작 · 끝 1ms 전/그때(끝에서는 다음 실행도).
+ * 반증 3회차(값이 '어디서' 만 보고 '무엇이' 를 안 봄 · 경계 판정의 순환 · 내용 검사가 하루뿐): ① 의 모든 표본(이틀)에 내용 불변식(content —
+ *   마지막 task 결과 lr · lrt · lrs 는 함께, 백업 중이 아닐 때만 · TASK_MSG 는 lr 이 있을 때만)과 상세 = 배지(consistent — 작업 상태 · 실행 중 · 대기 · 주체 · 메시지 포함)를 걸고,
+ *   경계는 그 표본의 값(boundaryIn)과 ⑤ 가 고정한 기준(refIn — D+20시의 예정 시작 · 끝 ± 하루)이 **둘 다** 경계라 할 때만 면제한다(다르면 실패). 시제품은 반증 에이전트.
+ * ⚠ 수용한 한계(반증 3회차 F4 — 수치는 그 측정): D 가 하루 경계에 정렬되고 시드가 고정이라 표본 위치가 날마다 같다 — 10분 칸 안 가장 큰 빈틈 약 2.0초 ·
+ *   ① 표본의 하루 중 가장 큰 빈틈 292초 · VM 끝 뒤 첫 표본 177ms. 그 빈틈에만 맞춘 의존은 못 잡는다(초 · 분 · 칸 반올림, 지금 − 60초 같은 현실적인 의존은 폭이 넓어 잡힌다).
+ *   표본을 날마다 옮기지 않는 이유: 같은 결함이 날짜에 따라 잡혔다 놓쳤다 하면 CI 가 결함을 엉뚱한 날 엉뚱한 PR 에서 드러낸다.
  */
 import './_isolateConfig.js';
 import { test } from 'node:test';
@@ -55,6 +61,30 @@ const staticDetail = (d) => JSON.stringify({
 });
 const detailNoTs = (d) => JSON.stringify({ ...d, servers: d.servers.map(({ ts, ...s }) => s) });
 // 그 VM 의 경계가 (t1, t2] 에 있는가 — t1 의 값에서: 다음 예정 시작(nr) · 지금 도는 실행의 끝(nr - 하루 + 소요). ⑤ 가 이 경계가 정확히 그 ms 임을 따로 고정한다.
+let REF = null;
+const refIn = (id, t1, t2) => { if (!REF) { REF = new Map(Object.entries(demoVeeamMatch(VC, VMS, D + 20 * HOUR).byVm).map(([k, m]) => [k, { s: m.nr - DAY, e: m.lb }])); }
+  const r = REF.get(id); if (!r) return false; for (let k = -1; k <= 3; k += 1) { const s = r.s + k * DAY; const e = r.e + k * DAY; if ((s > t1 && s <= t2) || (e > t1 && e <= t2)) return true; } return false; };
+// 시제품 2: 내용 불변식(② 를 ① 의 모든 표본 · 이틀에) + 백업 중에 딸린 칸의 있고 없음
+const content = (m, t) => {
+  const dur = m.lb - m.lastRun; const hasLr = 'lr' in m;
+  if (!(m.lb <= t && t - m.lb < DAY)) return 'lb';
+  if (!(m.nr > t && m.nr - t <= DAY && (m.nr - m.lastRun === DAY || m.nr - m.lastRun === 2 * DAY))) return 'nr';
+  if (!(dur >= 5 * MIN && dur < 95 * MIN && dur % MIN === 0)) return 'dur';
+  if (('lrt' in m) !== hasLr || ('lrs' in m) !== hasLr || hasLr !== (m.run === 0)) return 'lr 있음/없음';
+  if (hasLr && !(m.lr === m.lastResult && m.lrt === m.lb && m.lrs === m.lastRun)) return 'lr 값';
+  if (m[TASK_MSG] !== undefined && !hasLr) return 'TASK_MSG 있음';
+  return '';
+};
+// 시제품 3: 상세 = 배지(④ 목록 + 작업 상태 · 실행 중 · 대기 · 실행 주체 · 메시지)
+const consistent = (m, d, t) => {
+  const ok = d.lastBackup === m.lb && d.lastTask.end === m.lb && d.lastTask.start === m.lastRun && d.lastTask.durationSec * 1000 === m.lb - m.lastRun
+    && d.lastTask.result === m.lastResult && d.lastTask.job === m.jobs[0] && d.restorePoints.count === m.rp && d.restorePoints.latest === m.lastRun
+    && d.restorePoints.oldest === m.lastRun - (m.rp - 1) * DAY && d.backups[0].lastFile === m.lb && d.jobs[0].lastRun === m.lastRun && d.jobs[0].nextRun === m.nr
+    && (d.running ? 1 : d.pending ? 2 : 0) === m.run && (d.running ? d.running.progress : null) === m.pg && d.servers[0].ts === t
+    && (d.jobs[0].status === 'Running') === (m.run !== 0) && d.jobs[0].running === (m.run === 1) && d.pending === (m.run === 2) && (!d.running || d.running.by === m.by)
+    && (m.run !== 0 || d.lastTask.message === (m[TASK_MSG] ?? ''));
+  return ok ? '' : '상세≠배지';
+};
 const boundaryIn = (x, t1, t2) => { const dur = x.lb - x.lastRun; const s = x.nr; const e = x.nr - DAY + dur; return (s > t1 && s <= t2) || (e > t1 && e <= t2); };
 
 test('① 값이 바뀌어도 되는 곳은 셋뿐 — 10분 칸 · VM 의 예정 시작 · VM 의 끝(배지 · 상세 · 이틀 · 자정 포함)', () => {
@@ -78,7 +108,9 @@ test('① 값이 바뀌어도 되는 곳은 셋뿐 — 10분 칸 · VM 의 예�
         const withDetail = j === 0;
         const dx = withDetail ? demoVeeamDetail(VC, vm, t1) : null; const dy = withDetail ? demoVeeamDetail(VC, vm, t2) : null;
         note(vm.id, x, dx); note(vm.id, y, dy);
-        const bnd = boundaryIn(x, t1, t2); if (bnd) withBoundary += 1;
+        for (const [m, t, d] of [[x, t1, dx], [y, t2, dy]]) { const c = content(m, t) || (d ? consistent(m, d, t) : ''); if (c) bad.push(`내용 ${c} ${at(vm.id, t)}`); }
+        const bx = boundaryIn(x, t1, t2); const br = refIn(vm.id, t1, t2); if (bx !== br) bad.push(`경계 판정 불일치(x ${bx} · 기준 ${br}) ${at(vm.id, t1)}→${t2 - t1}ms`);
+        const bnd = bx && br; if (bnd) withBoundary += 1;
         if (kind === 'in') {
           within += 1;
           if (`${x.run}|${x.pg}|${x.by}` !== `${y.run}|${y.pg}|${y.by}`) bad.push(`a) 칸 안에서 백업 중 · 진행률이 바뀜 ${at(vm.id, t1)}→${t2 - t1}ms`);
@@ -155,7 +187,7 @@ test('④ 상세 창의 시각 칸은 배지와 같은 값', () => {
       assert.equal(d.backups[0].lastFile, m.lb, w); assert.equal(d.backups[0].files, m.rp, w);
       assert.equal(d.jobs[0].lastRun, m.lastRun, w); assert.equal(d.jobs[0].nextRun, m.nr, w); assert.equal(d.jobs[0].name, m.jobs[0], w);
       assert.equal(d.running ? 1 : d.pending ? 2 : 0, m.run, w); assert.equal(d.running ? d.running.progress : null, m.pg, w);
-      assert.equal(d.servers[0].ts, t, w);
+      assert.equal(d.servers[0].ts, t, w); assert.equal(consistent(m, d, t), '', w); assert.equal(content(m, t), '', w);
     }
   }
   assert.ok(n > 1000, `대조 ${n}`);
@@ -172,8 +204,8 @@ test('⑤ 경계는 정확히 그 ms — 예정 시작 1ms 전에는 다음 실�
     assert.equal(ref[id].lastRun, s, `${id} 20시의 마지막 완료 실행은 그날 실행`);
     const b = get(id, s - 1); assert.equal(b.nr, s, `${id} 시작 1ms 전 — 다음 실행은 곧 시작할 그날 실행`); assert.equal(b.lb, e - DAY, id);
     const c = get(id, s); assert.equal(c.nr, s + DAY, `${id} 시작 그때 — 다음 실행은 내일`); assert.equal(c.lb, e - DAY, `${id} 시작 그때 — 아직 어제 실행이 마지막 완료`);
-    const f = get(id, e - 1); assert.equal(f.lb, e - DAY, `${id} 끝 1ms 전 — 아직 어제 실행`); assert.equal(f.lastRun, s - DAY, id);
-    const g = get(id, e); assert.equal(g.lb, e, `${id} 끝 그때 — 그날 실행이 마지막 완료`); assert.equal(g.lastRun, s, id);
+    const f = get(id, e - 1); assert.equal(f.lb, e - DAY, `${id} 끝 1ms 전 — 아직 어제 실행`); assert.equal(f.lastRun, s - DAY, id); assert.equal(f.nr, s + DAY, `${id} 끝 1ms 전 — 다음 실행은 내일`);
+    const g = get(id, e); assert.equal(g.lb, e, `${id} 끝 그때 — 그날 실행이 마지막 완료`); assert.equal(g.lastRun, s, id); assert.equal(g.nr, s + DAY, `${id} 끝 그때 — 다음 실행은 내일`);
   }
 });
 
