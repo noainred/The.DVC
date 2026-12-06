@@ -293,13 +293,20 @@ export function planForCorp(settings, vcenterId) {
   return { ...p, sites: [site], volumeDirs: [site.volumeDir] };
 }
 /** 지금 매핑된 법인 id(설정을 못 읽으면 null — 거르지 않는다). */
+/**
+ * 매핑 판정(순수) — 설정의 sites 중 directors 에 있는 Director 를 가리키는 vCenter id. plansOf 와 같은 기준(설치 기록은 읽지 않는다 — 조회마다 불린다).
+ *   사전 점검 보기(effectiveCorps) · 포탈 점검 field 의 Bareos 칸(routes/api/portalCheck.js — 데모 판본 설정도 이 함수로)이 같은 판정을 쓴다(화면 반증 3회차 S3-1).
+ */
+export function mappedIdsOf(st) {
+  const dirs = new Set((Array.isArray(st?.directors) ? st.directors : []).map((d) => d?.id));
+  return new Set((Array.isArray(st?.sites) ? st.sites : []).filter((s) => s && dirs.has(s.directorId)).map((s) => String(s.vcenterId)));
+}
 function mappedIds() {
   if (settingsLoadError()) return null;
-  try {
-    const st = loadSettings(); const dirs = new Set((st?.directors || []).map((d) => d.id));
-    return new Set((st?.sites || []).filter((s) => dirs.has(s.directorId)).map((s) => String(s.vcenterId)));   // plansOf 와 같은 기준(설치 기록은 읽지 않는다 — 조회마다 불린다)
-  } catch { return null; }
+  try { return mappedIdsOf(loadSettings()); } catch { return null; }
 }
+/** 지금 매핑된 vCenter id 집합(설정을 못 읽으면 null — 모름. 빈 집합으로 바꾸지 말 것: '매핑되지 않았습니다' 로 단정된다). */
+export function mappedVcenterIds() { return mappedIds(); }
 
 function record(plan, { result, error }, now) {
   const st = state(); const cfg = loadHealthCfg(); const today = dayIndex(now);

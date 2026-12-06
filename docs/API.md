@@ -989,9 +989,9 @@ Prometheus/OTel 익스포터(선택 토큰).
 | GET | `/summary/os-actual` | — | [server/src/routes/api/inventory.js:373](../server/src/routes/api/inventory.js#L373) |
 | POST | `/tool-usage` | — | [server/src/routes/api/inventory.js:777](../server/src/routes/api/inventory.js#L777) |
 | GET | `/tool-usage/top` | — | [server/src/routes/api/inventory.js:773](../server/src/routes/api/inventory.js#L773) |
-| GET | `/tools/backup-detail` | 권한 `tools` | [server/src/routes/api/veeam.js:1521](../server/src/routes/api/veeam.js#L1521) |
-| GET | `/tools/backup-detail.csv` | 권한 `data.csv`, `tools` | [server/src/routes/api/veeam.js:1593](../server/src/routes/api/veeam.js#L1593) |
-| PUT | `/tools/backup-detail/marks` | 역할 `admin/operator` · 권한 `tools` · `textFields` | [server/src/routes/api/veeam.js:1536](../server/src/routes/api/veeam.js#L1536) |
+| GET | `/tools/backup-detail` | 권한 `tools` | [server/src/routes/api/veeam.js:1523](../server/src/routes/api/veeam.js#L1523) |
+| GET | `/tools/backup-detail.csv` | 권한 `data.csv`, `tools` | [server/src/routes/api/veeam.js:1595](../server/src/routes/api/veeam.js#L1595) |
+| PUT | `/tools/backup-detail/marks` | 역할 `admin/operator` · 권한 `tools` · `textFields` | [server/src/routes/api/veeam.js:1538](../server/src/routes/api/veeam.js#L1538) |
 | GET | `/tools/backup-em` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/veeam.js:1474](../server/src/routes/api/veeam.js#L1474) |
 | GET | `/tools/backup-em/session` | 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/veeam.js:1483](../server/src/routes/api/veeam.js#L1483) |
 | POST | `/tools/backup-run/backup` | 역할 `admin` · 권한 `tools` · `reauth` | [server/src/routes/api/backupRun.js:221](../server/src/routes/api/backupRun.js#L221) |
@@ -1010,7 +1010,7 @@ Prometheus/OTel 익스포터(선택 토큰).
 | POST | `/tools/backup-run/vm/:vmId/restore` | 역할 `admin` · 권한 `tools` · `reauth` | [server/src/routes/api/backupManage.js:151](../server/src/routes/api/backupManage.js#L151) |
 | GET | `/tools/backup-run/vms` | 역할 `admin` · 권한 `tools` | [server/src/routes/api/backupRun.js:171](../server/src/routes/api/backupRun.js#L171) |
 | GET | `/tools/backup-summary` | 권한 `tools` | [server/src/routes/api/veeam.js:1349](../server/src/routes/api/veeam.js#L1349) |
-| GET | `/tools/backup-summary.csv` | 권한 `data.csv`, `tools` | [server/src/routes/api/veeam.js:1569](../server/src/routes/api/veeam.js#L1569) |
+| GET | `/tools/backup-summary.csv` | 권한 `data.csv`, `tools` | [server/src/routes/api/veeam.js:1571](../server/src/routes/api/veeam.js#L1571) |
 | GET | `/tools/backup-summary/alert` | 권한 `tools` | [server/src/routes/api/veeam.js:1408](../server/src/routes/api/veeam.js#L1408) |
 | PUT | `/tools/backup-summary/alert` | 역할 `admin` · 권한 `tools` · `alertFullScope` | [server/src/routes/api/veeam.js:1416](../server/src/routes/api/veeam.js#L1416) |
 | POST | `/tools/backup-summary/alert/send` | 역할 `admin` · 권한 `tools` · `alertFullScope` | [server/src/routes/api/veeam.js:1428](../server/src/routes/api/veeam.js#L1428) |

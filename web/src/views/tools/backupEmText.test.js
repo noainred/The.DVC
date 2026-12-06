@@ -231,6 +231,20 @@ describe('보안 잔여 11-27 G7 후속(반증 N-2) — EM 실패 문구가 겹�
     for (const r of ['.', ' . ', '。', '..']) expect(T.failWithReason(W, r)).toBe(`${W}.`);
     for (const r of ['응답 없음?', '거부!', '초과…', '연결 거부.', '시한 초과']) expect(T.failWithReason(W, r)).not.toMatch(/[?!….]\.$/);
   });
+  it('화면 반증 3회차 N3-5 — 끝의 ASCII 말줄임(점 셋 이상)은 말줄임표 하나로(뜻을 살린다) · 점 둘 이하 · 점뿐은 예전 그대로 · 긴 원문도 선형', () => {
+    const W = '세션 정보를 읽지 못했습니다';
+    expect(T.reasonText('시한 초과...')).toBe('시한 초과…');
+    expect(T.reasonText('  시한 초과 .... ')).toBe('시한 초과…');
+    expect(T.reasonText('초과….....')).toBe('초과…');
+    expect(T.failWithReason(W, '시한 초과...')).toBe(`${W} — 시한 초과…`);
+    expect(T.reasonText('시한 초과..')).toBe('시한 초과');
+    expect(T.reasonText('끝。...')).toBe('끝');
+    for (const r of ['...', ' .... ', '.']) expect(T.reasonText(r)).toBe('');
+    const big = `${'가 '.repeat(200_000)}${'.'.repeat(200_000)}`;
+    const t0 = performance.now();
+    expect(T.reasonText(big).endsWith('가…')).toBe(true);
+    expect(performance.now() - t0).toBeLessThan(500);
+  });
   it('화면 — 작업 목록 · VM 별 결과 · 세션 정보 실패 줄은 failWithReason 을 쓴다(문장 뒤에 사유를 손으로 붙이지 않는다)', () => {
     const tool = fs.readFileSync(new URL('./BackupEmTool.jsx', import.meta.url), 'utf8');
     expect(tool).toMatch(/failWithReason\('작업 목록을 읽지 못했습니다', /);

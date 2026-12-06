@@ -83,8 +83,11 @@ test('I1 판정 코어 sealedInputPath — 비밀 칸 이름(SECRET_FIELDS · �
     assert.equal(V.sealedInputPath(b), null, `걸리지 않는다: ${JSON.stringify(b)}`);
   }
   // 걸리는 것 — 경로
+  const nestArr = (v, n) => { let x = v; for (let i = 0; i < n; i++) x = [x]; return x; };
   const hits = [
     [{ collectorToken: FAKE }, 'collectorToken'],
+    [{ password: nestArr(FAKE, 65) }, 'password'],                                         // 반증 3회차 T-1(재현 — 64겹 상한 · gpu-physical String(password) 로 저장 → 설치 잠금)
+    [{ password: nestArr(' ' + FAKE, 5000) }, 'password'],                                 // 깊이 상한 없음(String() 과 같은 판정)
     [{ name: 'edge', collectorToken: 'enc$1$x' }, 'collectorToken'],                       // 접두만(isSealed — 저장 · 복호 경로가 봉인으로 보는 모양)
     [{ hostA: { host: 'h', password: FAKE } }, 'hostA.password'],
     [{ items: [{ name: 'a' }, { token: FAKE }] }, 'items[1].token'],
@@ -100,7 +103,7 @@ test('I1 판정 코어 sealedInputPath — 비밀 칸 이름(SECRET_FIELDS · �
     [{ guestPass: ['  ' + FAKE] }, 'guestPass'],                                           // 배열 머리의 앞 공백(String 강제 + trim — 반증 2회차 R-2 MI17)
     [{ password: [[' \t' + FAKE]] }, 'password'],
   ];
-  for (const [b, want] of hits) assert.equal(V.sealedInputPath(b), want, JSON.stringify(b));
+  hits.forEach(([b, want], i) => assert.equal(V.sealedInputPath(b), want, `걸리는 것 ${i}번(${want})`));   // 메시지에 본문을 직렬화하지 않는다 — 5000겹 배열은 JSON.stringify 가 스택을 넘친다
   assert.equal(V.sealedInputPath(JSON.parse(`{"__proto__":{"password":"${FAKE}"}}`)), '__proto__.password', 'JSON 의 __proto__ 는 자기 칸 — 따라간다');
   for (const k of keys) if (k !== 'zz-not-a-key') assert.equal(V.sealedInputPath({ wrap: { [k]: FAKE } }), `wrap.${k}`, `칸 ${k}`);
   // 깊은 중첩(재귀면 스택 넘침) · 큰 배열 — 경로는 끝을 남기고 자른다
@@ -113,6 +116,20 @@ test('I1 판정 코어 sealedInputPath — 비밀 칸 이름(SECRET_FIELDS · �
   assert.equal(V.sealedInputPath(wide), null);
   const ms = Number(process.hrtime.bigint() - t0) / 1e6;
   assert.ok(ms < 1500, `20만 행 순회 ${ms.toFixed(0)}ms(사전 거름을 통과한 본문만 순회한다)`);
+  // 반증 3회차 T-2: '방문 상한을 두지 않는다' 를 고정 — 상한(원소 수 · 방문 수)을 넘은 뒤의 봉인 값도 찾는다(넘으면 통과 = 우회 — 맨 배열 assignments/import 의 65번째 원소가 설치를 잠갔다)
+  wide.rows.push({ id: 'last', password: FAKE });
+  assert.equal(V.sealedInputPath(wide), 'rows[200000].password', '20만 행 끝의 봉인 값');
+  assert.equal(V.sealedInputPath([...Array.from({ length: 64 }, (_, i) => ({ name: `a${i}` })), { password: FAKE }]), '[64].password', '맨 배열 65번째 원소');
+  // 자기 자신을 품은 배열(JSON 에서는 생기지 않는다) — String() 처럼 '' 로 보고 멈춘다(무한 반복 없음)
+  const cyc = []; cyc.push(cyc);
+  assert.equal(V.sealedInputPath({ password: cyc }), null);
+  // 순환 객체도 멈춘다(경로 위 집합) — 같은 객체를 두 갈래에서 가리키는 것(순환 아님)은 둘 다 본다
+  const loop = { name: 'x' }; loop.self = loop; loop.list = [loop];
+  assert.equal(V.sealedInputPath(loop), null);
+  loop.inner = { password: FAKE };
+  assert.equal(V.sealedInputPath(loop), 'inner.password');
+  const shared = { password: FAKE };
+  assert.equal(V.sealedInputPath({ a: { name: 'n' }, b: [{ ok: 1 }, { ref: shared }], c: shared }), 'b[1].ref.password');
 });
 
 test('I1b 순회 메모리(반증 2회차 R-3 — 실측) — 지금 경로 위의 틀만 든다: 넓은 본문(4MB · 빈 객체 약 140만 개)을 순회하는 동안 힙이 본문 크기에 비례해 늘지 않는다(예전 판 약 +150MB · 원소마다 틀 객체 · 첨자 글자)', () => {
@@ -125,7 +142,8 @@ test('I1b 순회 메모리(반증 2회차 R-3 — 실측) — 지금 경로 위�
     const t = Date.now(); const r = V.sealedInputPath(obj); const ms = Date.now() - t;
     const h1 = process.memoryUsage().heapUsed;
     console.log('@@' + JSON.stringify({ n, ms, growMB: (h1 - h0) / 1048576, r }));`;
-  const r = spawnSync(process.execPath, ['--expose-gc', '--input-type=module', '-e', script], { encoding: 'utf8', env: { ...process.env, G2_SRC_DIR: SRC }, timeout: 120_000 });
+  // 반증 3회차 T-7(실측): young 세대 크기(--max-semi-space-size=64 면 올바른 구현도 +55MB)에 따라 흔들린다 — 자식의 세대 크기를 고정한다(NODE_OPTIONS 는 비운다)
+  const r = spawnSync(process.execPath, ['--expose-gc', '--max-semi-space-size=16', '--input-type=module', '-e', script], { encoding: 'utf8', env: { ...process.env, NODE_OPTIONS: '', G2_SRC_DIR: SRC }, timeout: 120_000 });
   const line = String(r.stdout).split('\n').find((l) => l.startsWith('@@'));
   assert.ok(line, r.stdout + r.stderr);
   const o = JSON.parse(line.slice(2));
@@ -148,13 +166,25 @@ const BODY_SECRET_NAMES_REVIEWED = Object.freeze({
   autoCollectorToken: '불리언 표지(수집 토큰 자동 발급)',
   autoCentralToken: '불리언 표지(중앙 토큰 자동 기입)',
   generateToken: '불리언 표지(일괄 추가 — 토큰 생성 여부)',
+  // 반증 3회차 T-6 — 스윕을 넓히며(구조 분해 · 대괄호 접근 · Pw/Cred/Community 꼬리) 새로 잡힌 이름
+  cred: '계정 저장소 항목 id 참조(bmstor · 온보딩 가져오기 — KS.accountById) · 또는 대상별 계정 객체(focusmon 감사 엣지 push — 안의 칸 이름은 순회가 본다)',
+  creds: '엣지 에이전트가 실행 직전 만든 작업 객체(rma/agent.js — 요청 본문 아님 · 파일에 쓰지 않음)',
+  revealCreds: '불리언 표지(SSH 테스트 로그에 가린 자격 표시)',
+  opW: '랙 장비 운용 전력(W) 숫자(rack/db.js — 비밀 아님 · 꼬리 pW 가 걸린 것)',
 });
 
 test('I6 본문 별칭 전수 — server/src 가 요청 본문(req.body · body · b · input · patch · payload)에서 읽는 비밀류 칸 이름은 모두 입력 거름 목록에 있거나 검토 목록(사유)에 있다 · 검토 목록은 실제로 쓰이는 이름만', async () => {
   const V = await vaultInProc();
   const keys = V.inputSecretKeys();
-  const RE = /\b(?:req\.body|body|b|input|patch|payload)\??\.([A-Za-z_][A-Za-z0-9_]*)\b(?!\s*\()/g;
-  const NAME = /^(?:[a-z][A-Za-z0-9]*)?(?:password|passwd|pass|token|secret|passphrase|privatekey|apikey|accesskey|secretkey)$/i;
+  // 반증 3회차 T-6: 점 접근만 보던 규칙에 대괄호 접근(body['x']) · 구조 분해(const { x, y: z } = req.body) · 꼬리 pw · pwd · cred · credential · community 를 더했다.
+  //   다른 변수 이름으로 옮겨 담은 뒤 읽는 꼴(v.winPassword)은 여전히 못 본다 — 그 몫은 판정 코어가 저장 칸 이름 전부를 보는 것과 시험 I3 의 실제 라우트가 진다.
+  const OBJ = '(?:req\\.body|body|b|input|patch|payload)';
+  const RE = new RegExp(`\\b${OBJ}\\??\\.([A-Za-z_][A-Za-z0-9_]*)\\b(?!\\s*\\()`, 'g');
+  const RE_BR = new RegExp(`\\b${OBJ}\\??\\.?\\[\\s*['"]([A-Za-z_][A-Za-z0-9_]*)['"]\\s*\\]`, 'g');
+  const RE_DS = new RegExp(`(?:const|let|var)\\s*\\{([^{}]{1,2000})\\}\\s*=\\s*\\(?\\s*${OBJ}\\b`, 'g');
+  const NAME = /^(?:[a-z][A-Za-z0-9]*)?(?:password|passwd|pass|pw|pwd|token|secret|passphrase|privatekey|apikey|accesskey|secretkey|cred|creds|credential|credentials|community)$/i;
+  const namesIn = (code) => [...[...code.matchAll(RE)].map((m) => m[1]), ...[...code.matchAll(RE_BR)].map((m) => m[1]),
+    ...[...code.matchAll(RE_DS)].flatMap((m) => m[1].split(',').map((x) => x.trim().split(/[:=\s]/)[0].replace(/^\.\.\./, '')).filter((k) => /^[A-Za-z_]\w*$/.test(k)))];
   const seen = new Map();
   const walk = (d) => {
     for (const e of fs.readdirSync(d, { withFileTypes: true })) {
@@ -162,7 +192,7 @@ test('I6 본문 별칭 전수 — server/src 가 요청 본문(req.body · body 
       if (e.isDirectory()) { if (e.name !== 'node_modules') walk(p); continue; }
       if (!e.name.endsWith('.js')) continue;
       const code = stripComments(fs.readFileSync(p, 'utf8'));
-      for (const m of code.matchAll(RE)) if (NAME.test(m[1])) { if (!seen.has(m[1])) seen.set(m[1], new Set()); seen.get(m[1]).add(path.relative(SRC, p).split(path.sep).join('/')); }
+      for (const nm of namesIn(code)) if (NAME.test(nm)) { if (!seen.has(nm)) seen.set(nm, new Set()); seen.get(nm).add(path.relative(SRC, p).split(path.sep).join('/')); }
     }
   };
   walk(SRC);
@@ -172,10 +202,13 @@ test('I6 본문 별칭 전수 — server/src 가 요청 본문(req.body · body 
   const stale = Object.keys(BODY_SECRET_NAMES_REVIEWED).filter((n) => !seen.has(n) || keys.has(n));
   assert.deepEqual(stale, [], '검토 목록에 더는 쓰이지 않거나(지울 것) 이미 거름 목록에 있는 이름');
   // 스윕 규칙 자체 — 반증 2회차가 찾은 꼴을 잡는다
-  const probe = (src) => [...stripComments(src).matchAll(RE)].map((m) => m[1]).filter((n) => NAME.test(n));
+  const probe = (src) => namesIn(stripComments(src)).filter((n) => NAME.test(n));
   assert.deepEqual(probe("const ip = (body.iloPassword != null) ? String(body.iloPassword) : cur;"), ['iloPassword', 'iloPassword']);
   assert.deepEqual(probe("if (req.body?.fooToken) x(); b.secretKey; payload.apiKey;"), ['fooToken', 'secretKey', 'apiKey']);
   assert.deepEqual(probe("body.generateToken(); b.name; body.tokenCount;"), [], '함수 호출 · 비밀이 아닌 이름은 잡지 않는다');
+  // 반증 3회차 T-6: 대괄호 · 구조 분해 · 넓힌 꼬리
+  assert.deepEqual(probe("const { name, winPassword, sshPw: pw2, ...rest } = req.body;"), ['winPassword', 'sshPw']);
+  assert.deepEqual(probe("let {adminPwd} = (body); x = body['apiCred']; y = req.body?.['snmpCommunity'];"), ['apiCred', 'snmpCommunity', 'adminPwd']);
 });
 
 /* ══ I2 사전 거름 · 미들웨어 ═══════════════════════════════════════════════════════════════════════════════════ */

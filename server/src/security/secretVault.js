@@ -427,7 +427,7 @@ export const isSealed = (v) => typeof v === 'string' && v.startsWith(PREFIX);
  *   평문 정책은 봉인하지 않으므로 그 글자가 디스크에 남고, 다음 읽기의 openSecret → masterKey 가 흔적(봉인 칸의 봉인 값)으로 '키 없음'(_keyMissing)을 확정해
  *   모드와 무관하게 모든 비밀 등록부 저장이 멈췄다(관리자 화면으로 되돌릴 수 없음). 저장 · 복호 경로는 isSealed(접두)로 봉인 여부를 가르므로, 입력도 같은 판정으로 거절한다.
  *   칸 = 저장 이름 전부(SECRET_FIELDS ∪ 모든 파일 한정 칸 — 입력 단계에서는 어느 파일로 갈지 모른다) ∪ 본문 별칭(본문 이름 ≠ 저장 이름 — 아래 INPUT_ALIAS_FIELDS).
- *   값 = 글자면 앞 공백을 뗀 뒤 isSealed(trim 하는 라우트) · 배열이면 String() 으로 바꿨을 때의 머리(String 으로 강제하는 라우트 — 첫 원소를 따라 내려간다, 정확히 같은 판정) ·
+ *   값 = 글자면 앞 공백을 뗀 뒤 isSealed(trim 하는 라우트) · 배열이면 String() 으로 바꿨을 때의 머리(String 으로 강제하는 라우트 — 첫 원소를 깊이 상한 없이 따라 내려간다, 정확히 같은 판정 · 반증 3회차 T-1) ·
  *   객체는 그 안의 키를 계속 본다. 배열 원소 자체 · 비밀 칸이 아닌 이름(이름 · 메모 · passwordHash)은 보지 않는다(저장 경로가 봉인하지 않는다 — 흔적 판정과 같은 규칙).
  *   순회는 재귀 없이(깊은 중첩에도 호출 스택을 쓰지 않는다) · **지금 경로 위의 틀만** 든다(반증 2회차 R-3 — 예전 판은 배열의 객체 원소마다 틀 객체 · '[i]' 글자를 미리 만들어
  *   1MB 넓은 본문에 힙 +31MB · 16MB 에 +575MB 를 썼다): 틀 = { v, ks(객체의 키 배열 · 배열이면 null), i(다음 위치), k(부모에서 온 이름 · 첨자) } — 메모리는 깊이 + 경로 위 객체들의 키 수.
@@ -446,9 +446,16 @@ function inputKeySet() {
 export function inputSecretKeys() { return new Set(inputKeySet()); }
 export const SEALED_INPUT_CODE = 'SEALED_INPUT';
 export const SEALED_INPUT_REASON = '비밀 칸(비밀번호 · 토큰 · 키)에 봉인된 값 모양(enc$1$…)의 글자는 받지 않습니다 — 평문 값을 넣으세요(봉인은 포탈이 저장할 때 합니다).';
+// G2 후속 반증 3회차 T-1(재현): 예전 판은 64겹까지만 벗겨 65겹 배열의 봉인 값이 String() 저장 경로(gpu-physical password)로 들어가 설치를 잠갔다 — 깊이 상한 없이
+//   String() 과 같게 첫 원소를 따라간다(횟수는 본문 깊이를 넘지 않는다). 자기 자신을 품은 배열(JSON 에서는 생기지 않는다)은 String() 처럼 '' 로 본다.
 const sealedHead = (v) => {
   let h = v;
-  for (let i = 0; Array.isArray(h) && i < 64; i++) h = h.length ? h[0] : '';
+  const seen = new Set();
+  while (Array.isArray(h)) {
+    if (seen.has(h)) return false;
+    seen.add(h);
+    h = h.length ? h[0] : '';
+  }
   return typeof h === 'string' && isSealed(h.trimStart());
 };
 /** 판정 코어 — 본문의 비밀 칸에 봉인 모양 값이 있으면 그 경로('a.b[0].password'), 없으면 null. 부작용 없음. */
@@ -456,21 +463,24 @@ export function sealedInputPath(body) {
   if (!body || typeof body !== 'object') return null;
   const keys = inputKeySet();
   const frame = (v, k) => ({ v, ks: Array.isArray(v) ? null : Object.keys(v), i: 0, k });
+  // 경로 위 객체 집합(반증 3회차 — 자기 자신을 품은 값에서 무한 반복): JSON 본문에는 순환이 없지만 내보낸 함수라 다른 호출자가 넘겨도 멈추게 한다. 크기 = 깊이.
+  const onPath = new Set([body]);
   const trail = [frame(body, '')];
+  const enter = (x, k) => { if (x && typeof x === 'object' && !onPath.has(x)) { onPath.add(x); trail.push(frame(x, k)); } };
+  const leave = () => { onPath.delete(trail.pop().v); };
   while (trail.length) {
     const f = trail[trail.length - 1];
     if (f.ks === null) {
-      if (f.i >= f.v.length) { trail.pop(); continue; }
+      if (f.i >= f.v.length) { leave(); continue; }
       const idx = f.i++;
-      const x = f.v[idx];
-      if (x && typeof x === 'object') trail.push(frame(x, idx));
+      enter(f.v[idx], idx);
       continue;
     }
-    if (f.i >= f.ks.length) { trail.pop(); continue; }
+    if (f.i >= f.ks.length) { leave(); continue; }
     const k = f.ks[f.i++];
     const x = f.v[k];
     if (keys.has(k) && (typeof x === 'string' ? isSealed(x.trimStart()) : Array.isArray(x) && sealedHead(x))) return inputPathOf(trail, k);
-    if (x && typeof x === 'object') trail.push(frame(x, k));
+    enter(x, k);
   }
   return null;
 }

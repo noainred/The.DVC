@@ -193,15 +193,16 @@ vp_safe_read() {
   esac
   if ! command -v timeout >/dev/null 2>&1; then printf 'open:no-timeout'; return 12; fi
   if [[ -n "$as" && "$(id -u)" == 0 ]]; then
-    if command -v setpriv >/dev/null 2>&1; then pre=(setpriv --reuid="${as%%:*}" --regid="${as##*:}" --clear-groups --)
-    elif command -v runuser >/dev/null 2>&1 && u="$(getent passwd "${as%%:*}" | cut -d: -f1)" && [[ -n "$u" ]]; then pre=(runuser -u "$u" --)
+    # G2 후속 반증 3회차 T-8: 내린 읽기 프로세스에는 root 셸의 환경을 넘기지 않는다(PATH 만 — 값이 비밀이 아닌 것 · 지역 고정으로 stat 출력도 C 로)
+    if command -v setpriv >/dev/null 2>&1; then pre=(setpriv --reuid="${as%%:*}" --regid="${as##*:}" --clear-groups -- /usr/bin/env -i PATH="$PATH")
+    elif command -v runuser >/dev/null 2>&1 && u="$(getent passwd "${as%%:*}" | cut -d: -f1)" && [[ -n "$u" ]]; then pre=(runuser -u "$u" -- /usr/bin/env -i PATH="$PATH")
     else printf 'open:no-drop'; return 12
     fi
   fi
   r=0
   ( cd / && exec timeout -k 2 "$secs" "${pre[@]}" bash -c 'f=$1; max=$2
 if ! exec 3<"$f"; then if [ -r "$f" ]; then printf "open:error"; else printf "open:EACCES"; fi; exit 12; fi
-a=$(stat -L -c "%d:%i %u %a %h %s %F" /dev/fd/3 2>/dev/null) || { printf "io:stat"; exit 12; }
+a=$(LC_ALL=C stat -L -c "%d:%i %u %a %h %s %F" /dev/fd/3 2>/dev/null) || { printf "io:stat"; exit 12; }
 b=$(stat -c "%d:%i" -- "$f" 2>/dev/null) || { printf "notreg"; exit 10; }
 read -r id uid mode nl sz typ <<< "$a"
 case "$typ" in regular*) ;; *) printf "notreg"; exit 10 ;; esac
@@ -269,20 +270,35 @@ vp_root_env_policy() {
 
 # vp_as_user <계정> 명령… — 권한을 그 계정으로 내린 뒤 실행한다(runuser → setpriv). 터미널이면 새 pty 를 만든다
 #   (낮은 권한 프로세스가 root 의 터미널에 입력을 밀어 넣지 못하게 — runuser --pty). 내릴 수 없으면 실행하지 않는다.
-#   환경(SECRETS_KEY 포함)은 그대로 넘기고 명령줄에 싣지 않는다. sudo 로 내리지 않는 이유(보안 잔여 11-27 G2 후속 — 실측): sudo 는 --preserve-env=목록 · VAR=값 인자를
+#   넘기는 환경은 **이 셸이 내보내는 변수(compgen -e — vp_env_scrub 뒤면 허용 목록)뿐**이다(G2 후속 반증 3회차 T-3 — 재현): bash 는 자기가 모르는 환경 글자
+#   (식별자가 아닌 이름 'A-B' · -p 가 가져오지 않은 함수 글자 'BASH_FUNC_which%%' — RHEL root 셸의 which 함수)를 그대로 자식에게 넘기고, 서비스 계정 쪽 bash -c 가
+#   그 함수를 가져왔다. 그 이름들을 이 프로세스의 처음 환경(/proc/$$/environ)에서 찾아 env -u 로 뗀다 — **이름만** 명령줄에 싣고 값(SECRETS_KEY 포함)은 환경으로만 간다
+#   (env -i 이름=값 은 키를 ps · /proc/<pid>/cmdline 에 싣는다). 확인할 수 없으면(compgen · /proc · /usr/bin/env 없음) 내리지 않는다(126).
+#   sudo 로 내리지 않는 이유(보안 잔여 11-27 G2 후속 — 실측): sudo 는 --preserve-env=목록 · VAR=값 인자를
 #   기록 줄의 ENV= · COMMAND= 에 평문으로 남긴다(/var/log/secure · journald). runuser 는 PAM 세션 줄만 · setpriv 는 아무것도 남기지 않는다.
 #   otp-enroll.sh · user-admin.sh 에 글자 그대로 같은 사본이 있다(시험 secResidual1127G2Sudo 가 대조 — 고칠 때는 셋을 함께).
 vp_as_user() {
   local u="$1"; shift
-  if command -v runuser >/dev/null 2>&1; then
-    local pty=()
-    if [[ -t 0 && -t 1 ]] && runuser --help 2>&1 | grep -q -- '--pty'; then pty=(--pty); fi
-    runuser -u "$u" "${pty[@]}" -- "$@"
-  elif command -v setpriv >/dev/null 2>&1; then
-    setpriv --reuid="$(id -u "$u")" --regid="$(id -g "$u")" --init-groups -- "$@"
-  else
+  local __vp_ru="" __vp_sp="" __vp_e="" __vp_n="" __vp_known="" __vp_strip=() pty=()
+  __vp_ru="$(type -P runuser 2>/dev/null || true)"; __vp_sp="$(type -P setpriv 2>/dev/null || true)"
+  if [[ -z "$__vp_ru" && -z "$__vp_sp" ]]; then
     echo "✖ runuser·setpriv 가 없어 '$u' 계정으로 권한을 내릴 수 없습니다 — root 로 앱 트리를 실행하지 않습니다." >&2
     return 126
+  fi
+  if [[ "$(type -t compgen 2>/dev/null)" != builtin || ! -r "/proc/$$/environ" || ! -x /usr/bin/env ]]; then
+    echo "✖ 이 셸이 넘길 환경을 확인할 수 없어(compgen · /proc/$$/environ · /usr/bin/env) '$u' 계정으로 내리지 않습니다 — root 셸의 환경 글자가 그대로 갈 수 있습니다." >&2
+    return 126
+  fi
+  __vp_known=$'\n'"$(compgen -e)"$'\n'
+  while IFS= read -r -d '' __vp_e; do
+    __vp_n="${__vp_e%%=*}"
+    [[ "$__vp_known" == *$'\n'"$__vp_n"$'\n'* ]] || __vp_strip+=(-u "$__vp_n")
+  done < "/proc/$$/environ"
+  if [[ -n "$__vp_ru" ]]; then
+    if [[ -t 0 && -t 1 ]] && "$__vp_ru" --help 2>&1 | grep -q -- '--pty'; then pty=(--pty); fi
+    /usr/bin/env "${__vp_strip[@]}" "$__vp_ru" -u "$u" "${pty[@]}" -- "$@"
+  else
+    /usr/bin/env "${__vp_strip[@]}" "$__vp_sp" --reuid="$(id -u "$u")" --regid="$(id -g "$u")" --init-groups -- "$@"
   fi
 }
 
@@ -611,7 +627,8 @@ verify_release_package() {
     elif command -v runuser >/dev/null 2>&1 && getent passwd "$runas_uid" >/dev/null 2>&1; then drop=(runuser -u "$(getent passwd "$runas_uid" | cut -d: -f1)" --)
     else echo "✖ setpriv·runuser 가 없어 권한을 내릴 수 없습니다 — 기존 설치본의 도구를 root 로 실행하지 않습니다." >&2; return 3
     fi
-    ( cd / && "${drop[@]}" env CONFIG_DIR="$cdir" UPGRADE_SIGNATURE_POLICY="$pol" "$node" "$js" "$@" )
+    # G2 후속 반증 3회차 T-8: 소유 계정이 쓸 수 있는 옛 도구에 root 셸의 환경(다른 비밀 · NODE_OPTIONS 류)을 넘기지 않는다 — 도구가 읽는 둘 + PATH 만(값이 비밀이 아닌 것)
+    ( cd / && "${drop[@]}" /usr/bin/env -i PATH="$PATH" CONFIG_DIR="$cdir" UPGRADE_SIGNATURE_POLICY="$pol" "$node" "$js" "$@" )
   }
 
   if [[ -z "$pkg" || -z "$man" || ! -f "$pkg" || ! -f "$man" ]]; then

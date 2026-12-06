@@ -70,15 +70,26 @@ vp_env_key_value() {
 #   시험 secResidual1127G2Sudo 가 세 사본을 대조한다). 보안 잔여 11-27 G2 후속: root 분기의 권한 내림은 sudo 가 아니라 이것으로 한다(아래 root 분기 설명).
 vp_as_user() {
   local u="$1"; shift
-  if command -v runuser >/dev/null 2>&1; then
-    local pty=()
-    if [[ -t 0 && -t 1 ]] && runuser --help 2>&1 | grep -q -- '--pty'; then pty=(--pty); fi
-    runuser -u "$u" "${pty[@]}" -- "$@"
-  elif command -v setpriv >/dev/null 2>&1; then
-    setpriv --reuid="$(id -u "$u")" --regid="$(id -g "$u")" --init-groups -- "$@"
-  else
+  local __vp_ru="" __vp_sp="" __vp_e="" __vp_n="" __vp_known="" __vp_strip=() pty=()
+  __vp_ru="$(type -P runuser 2>/dev/null || true)"; __vp_sp="$(type -P setpriv 2>/dev/null || true)"
+  if [[ -z "$__vp_ru" && -z "$__vp_sp" ]]; then
     echo "✖ runuser·setpriv 가 없어 '$u' 계정으로 권한을 내릴 수 없습니다 — root 로 앱 트리를 실행하지 않습니다." >&2
     return 126
+  fi
+  if [[ "$(type -t compgen 2>/dev/null)" != builtin || ! -r "/proc/$$/environ" || ! -x /usr/bin/env ]]; then
+    echo "✖ 이 셸이 넘길 환경을 확인할 수 없어(compgen · /proc/$$/environ · /usr/bin/env) '$u' 계정으로 내리지 않습니다 — root 셸의 환경 글자가 그대로 갈 수 있습니다." >&2
+    return 126
+  fi
+  __vp_known=$'\n'"$(compgen -e)"$'\n'
+  while IFS= read -r -d '' __vp_e; do
+    __vp_n="${__vp_e%%=*}"
+    [[ "$__vp_known" == *$'\n'"$__vp_n"$'\n'* ]] || __vp_strip+=(-u "$__vp_n")
+  done < "/proc/$$/environ"
+  if [[ -n "$__vp_ru" ]]; then
+    if [[ -t 0 && -t 1 ]] && "$__vp_ru" --help 2>&1 | grep -q -- '--pty'; then pty=(--pty); fi
+    /usr/bin/env "${__vp_strip[@]}" "$__vp_ru" -u "$u" "${pty[@]}" -- "$@"
+  else
+    /usr/bin/env "${__vp_strip[@]}" "$__vp_sp" --reuid="$(id -u "$u")" --regid="$(id -g "$u")" --init-groups -- "$@"
   fi
 }
 

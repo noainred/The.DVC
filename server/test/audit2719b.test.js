@@ -65,7 +65,9 @@ const LIVE_CALLEES = ['probeRelayPath', 'fetchIdracInventory', 'fetchIdracSensor
  */
 const INLINE_DEMO_GUARD_RE = /if\s*\(\s*isDemoGuest\(\s*req\.user\s*\)\s*\)\s*return\s+res\.status\(\s*403\s*\)/g;
 // 핸들러 안 가드를 인정하는 라우트 — 넣을 때는 그 라우트의 실행 시험(데모 요청이 바깥에 접속하지 않음)을 함께 둔다(EM 세션 상세: secResidual1127DemoViews ② · M-1 후속).
-const INLINE_GUARD_ROUTES = Object.freeze(['/tools/backup-em/session']);
+//   화면 반증 3회차 N3-1(재현 C16): 경로 글자만 보면 다른 라우터 파일(/api/admin — routes/admin/veeamEm.js)에 같은 글자의 GET 을 두고 가드를 위장해도 인정했다
+//   (데모 요청이 사람 EM 에 실제로 접속 — 실행 시험은 /api/tools 경로만 본다). 그래서 **파일 + 경로 글자** 쌍으로 묶는다(파일은 server/src 기준).
+const INLINE_GUARD_ROUTES = Object.freeze([Object.freeze({ file: 'routes/api/veeam.js', lit: '/tools/backup-em/session' })]);
 /** 문자열 · 템플릿 글자를 같은 길이의 공백으로(위치 보존) — 글자 안의 '{' · '}' · 가드 글자를 코드로 보지 않게. */
 function maskStrings(src) {
   const s = String(src); let out = ''; let q = null;
@@ -81,8 +83,8 @@ function maskStrings(src) {
   }
   return out;
 }
-function inlineDemoGuard(body, firstCallAt, lit) {
-  if (!(firstCallAt > 0) || !INLINE_GUARD_ROUTES.includes(lit)) return false;
+function inlineDemoGuard(body, firstCallAt, lit, file = 'routes/api/veeam.js') {
+  if (!(firstCallAt > 0) || !INLINE_GUARD_ROUTES.some((r) => r.lit === lit && r.file === file)) return false;
   const m = maskStrings(body);
   const hb = m.indexOf('=> {');
   if (hb < 0 || hb > firstCallAt) return false;
@@ -122,6 +124,8 @@ test('① G7 후속(M-1) — 핸들러 안 데모 가드 판정: 실접속 호�
   };
   for (const [k, b] of Object.entries(forms)) assert.equal(inlineDemoGuard(b, at(b), L), false, `${k}: 최상위 문장이 아닌 가드는 인정하지 않는다`);
   assert.equal(inlineDemoGuard(before, at(before), '/tools/backup-em/zz-peek'), false, '목록 밖 라우트(C8)는 핸들러 안 가드를 인정하지 않는다 — LIVE_GET_DENY · demoOnly 로 막는다');
+  assert.equal(inlineDemoGuard(before, at(before), L, 'routes/admin/veeamEm.js'), false, '화면 반증 3회차 N3-1(C16): 같은 경로 글자라도 다른 라우터 파일이면 인정하지 않는다');
+  for (const r of INLINE_GUARD_ROUTES) assert.ok(fs.existsSync(path.join(SRC, r.file)) && fs.readFileSync(path.join(SRC, r.file), 'utf8').includes(`'${r.lit}'`), `목록 항목 ${r.file} ${r.lit} 이 실제로 있다(낡은 항목 금지)`);
   const brace = `(req, res) => { if (demoEm) { return res.json(x); } ${guard} const d = await ${call}; }`;
   assert.equal(inlineDemoGuard(brace, at(brace), L), true, '앞 분기가 중괄호로 끝나도 최상위 문장이면 인정');
   const strBrace = `(req, res) => { const t = '{{'; ${guard} const d = await ${call}; }`;
@@ -159,7 +163,7 @@ function liveGetDecls() {
       const filtered = callees.every((c) => DEMO_ONLY_CALLEES.includes(c) && demoOnlyCallRe(c).test(body));
       // G7 후속(M-1): 또는 핸들러 안 데모 가드가 **첫** 실접속 호출보다 앞(어느 실접속 함수든 — 소문자 비교 위치 그대로)
       const firstCallAt = Math.min(...callees.map((c) => low.indexOf(c.toLowerCase())));
-      const inline = inlineDemoGuard(body, firstCallAt, d.lit);
+      const inline = inlineDemoGuard(body, firstCallAt, d.lit, path.relative(SRC, f).split(path.sep).join('/'));
       out.push({ file: path.relative(SRC, f), lit: d.lit, query: qm ? [qm[1], qm[2]] : null, demoGuarded: filtered || inline, guard: filtered ? 'demoOnly' : inline ? 'inline' : '', callees });
     });
   }

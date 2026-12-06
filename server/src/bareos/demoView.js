@@ -12,7 +12,9 @@
  *   · 그룹 · 재해 복구 회차 · 복원 검증 회차는 **보이는 Director 의 것만**(ownerDirectorId — 저장된 id 만). 지운 Director 의 기록 · Director 를 모르는 옛 기록은 뺀다
  *     (G7 후속 N-3: 옛 기록을 '지금의 매핑' 으로 판정하면 매핑을 바꾼 뒤 다른 Director 의 기록이 데모 Director 것으로 보인다 — 모르면 뺀다).
  *   · 사람 Director 를 가린 판본의 안내 문구는 DEMO_DIRECTOR_HIDDEN_TEXT 하나(G7 후속 S-2 — '설정에 없습니다 · 매핑하세요 · 먼저 묶으세요' 같은 설정 안내는
- *     사실이 아니다: 설정에는 Director 가 있고 데모 계정에만 보이지 않는다). 매핑된 vCenter 와 아닌 vCenter 가 같은 글자라 매핑 여부도 드러나지 않는다.
+ *     사실이 아니다: 설정에는 Director 가 있고 데모 계정에만 보이지 않는다). 이 안내 문구는 매핑된 vCenter 와 아닌 vCenter 에 같은 글자라 **문구로는** 매핑 여부가 드러나지 않는다
+ *     (화면 반증 3회차 N3-4 정정 — 예전 줄은 '매핑 여부도 드러나지 않는다' 로 넓게 읽혔다: 같은 데모 계정이 toolsPerm 현황 화면 bareos-summary · bareos-detail 판본에서
+ *     vCenter 별 사람 Director 를 받는다 — routes/api/bareosBackup.js · docs/rules/demo.md 의 S-B 정정 범위).
  *   · 백업 대상 원장 행은 기존 판정 그대로(routes/api/bareosBackup.js bareosJobShownTo — demo:true).
  *   · 다른 역할(operator · 관리자 · 범위 계정)은 이 모듈을 타지 않는다 — 호출부(bareosSettingsFor)가 isDemoGuest 로 가른다.
  * 순수 함수만 둔다(설정 · 원장을 읽지 않는다 — 호출부가 넘긴다).

@@ -32,6 +32,7 @@ const REPO = process.env.G2_SRC ? path.resolve(process.env.G2_SRC) : path.resolv
 const SRC = path.join(REPO, 'server', 'src');
 const LIB = path.join(REPO, 'packaging', 'offline', 'release-verify-lib.sh');
 const WRAPPERS = ['otp-enroll.sh', 'user-admin.sh'];
+const ODD_ENV = { 'BASH_FUNC_which%%': '() { echo hi; }', 'A-B': 'root-secret' };   // RHEL root 셸의 which 함수 꼴 · 식별자가 아닌 이름(반증 3회차 T-3)
 const TMP = [];
 const tmpDir = (base = os.tmpdir()) => { const d = fs.mkdtempSync(path.join(base, 'g2sudo-')); TMP.push(d); return d; };
 after(() => { for (const d of TMP) { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* */ } } });
@@ -244,6 +245,46 @@ test('G2c vp_as_user 실패 닫힘(반증 S-2) — runuser · setpriv 가 둘 �
   }
 });
 
+test('G2e vp_as_user 가 넘기는 환경(반증 3회차 T-3 — 재현) — 이 셸이 내보내는 변수만: bash 가 모르는 환경 글자(식별자가 아닌 이름 · -p 가 가져오지 않은 함수 글자)는 이름만 env -u 로 떼고 값(키)은 명령줄에 싣지 않는다 · 확인할 수 없으면 126 · 세 사본 각각(root 불필요)', () => {
+  const copies = [['release-verify-lib.sh', LIB], ...WRAPPERS.map((w) => [w, path.join(REPO, w)])];
+  const dir = tmpDir();
+  const ru = path.join(dir, 'ru'); const sp = path.join(dir, 'sp');
+  for (const d of [ru, sp]) fs.mkdirSync(d);
+  const dump = path.join(dir, 'dump.txt');
+  // 가짜 도구: 받은 인자 · 처음 환경의 이름(/proc — 날것 그대로)만 적는다(값은 적지 않는다)
+  const fake = `#!/bin/bash -p\n{ printf 'ARGS %s\\n' "$*"; while IFS= read -r -d '' e; do printf 'ENV %s\\n' "\${e%%=*}"; done < /proc/$$/environ; } > "$DUMP"\n`;
+  for (const [d, name] of [[ru, 'runuser'], [sp, 'setpriv']]) { fs.writeFileSync(path.join(d, name), fake); fs.chmodSync(path.join(d, name), 0o755); }
+  const idBin = spawnSync('sh', ['-c', 'command -v id'], { encoding: 'utf8' }).stdout.trim();
+  fs.symlinkSync(idBin, path.join(sp, 'id'));
+  const KEYV = 'k-g2e-secret-123';
+  const env = { PATH: process.env.PATH, DUMP: dump, SECRETS_KEY: KEYV, ...ODD_ENV, 'BASH_FUNC_export%%': '() { :; }' };
+  const run = (fn, binDir, pre = '') => spawnSync('/bin/bash', ['-p', '-c', `${fn}\n${pre}\nPATH="$1"\nvp_as_user root /bin/true x 'y z'\necho "rc=$?"`, '_', binDir], { encoding: 'utf8', timeout: 30_000, env });
+  for (const [label, file] of copies) {
+    const fn = fnOf(file, 'vp_as_user');
+    assert.ok(fn, `${label}: vp_as_user`);
+    // 명령줄에는 이름만: 뗄 목록에 넣는 꼴은 '-u 이름' 하나뿐 · env -i(이름=값) 를 쓰지 않는다
+    assert.deepEqual(fn.match(/__vp_strip\+=\([^)]*\)/g), ['__vp_strip+=(-u "$__vp_n")'], `${label}: 뗄 목록은 이름만`);
+    assert.doesNotMatch(fn, /env -i\b/, `${label}: env -i 이름=값(키가 ps 에 보인다)을 쓰지 않는다`);
+    for (const [bin, tool, args] of [[ru, 'runuser', '-u root -- /bin/true x y z'], [sp, 'setpriv', '--reuid=0 --regid=0 --init-groups -- /bin/true x y z']]) {
+      fs.rmSync(dump, { force: true });
+      const r = run(fn, bin);
+      assert.match(r.stdout, /rc=0\b/, `${label}/${tool}: ${r.stdout}${r.stderr}`);
+      const lines = fs.readFileSync(dump, 'utf8').split('\n');
+      assert.equal(lines[0], `ARGS ${args}`, `${label}/${tool}: 부르는 꼴`);
+      const names = lines.filter((l) => l.startsWith('ENV ')).map((l) => l.slice(4));
+      for (const k of ['BASH_FUNC_which%%', 'A-B', 'BASH_FUNC_export%%']) assert.equal(names.includes(k), false, `${label}/${tool}: ${k} 는 떼고 넘긴다 — ${names}`);
+      for (const k of ['SECRETS_KEY', 'PATH', 'DUMP']) assert.ok(names.includes(k), `${label}/${tool}: 내보내는 변수 ${k} 는 환경으로 넘긴다 — ${names}`);
+      assert.equal(fs.readFileSync(dump, 'utf8').includes(KEYV), false, `${label}/${tool}: 키 값은 인자에 없다`);
+    }
+    // 확인할 수 없으면(compgen 이 꺼진 bash) 내리지 않는다
+    fs.rmSync(dump, { force: true });
+    const rc = run(fn, ru, 'enable -n compgen');
+    assert.match(rc.stdout, /rc=126\b/, `${label}: compgen 이 없으면 126 — ${rc.stdout}${rc.stderr}`);
+    assert.equal(fs.existsSync(dump), false, `${label}: 도구를 부르지 않는다`);
+    assert.match(rc.stderr, /넘길 환경을 확인할 수 없어/, `${label}: 사유`);
+  }
+});
+
 /* ── G3 · G4: 실제 래퍼 실행(root 일 때만) ─────────────────────────────────────────────────────────────────── */
 const IS_ROOT = typeof process.getuid === 'function' && process.getuid() === 0;
 const idOf = (flag, who) => { const r = spawnSync('id', [flag, who], { encoding: 'utf8' }); return r.status === 0 ? Number(r.stdout.trim()) : null; };
@@ -267,7 +308,7 @@ function wrapperFixture(tag) {
   const body = `const fs=require('fs');const k=process.env.SECRETS_KEY||'';let leak=false,pid=process.pid,n=0;
 while(pid>1&&n++<16){let cl='';try{cl=fs.readFileSync('/proc/'+pid+'/cmdline','utf8')}catch{}if(k&&cl.includes(k))leak=true;let st='';try{st=fs.readFileSync('/proc/'+pid+'/stat','utf8')}catch{break}pid=Number(st.slice(st.lastIndexOf(')')+2).split(' ')[1]);}
 const ex=(process.argv.find(a=>a.startsWith('--exit='))||'').slice(7);
-console.log('@@'+JSON.stringify({uid:process.getuid(),has:'SECRETS_KEY' in process.env,fp:k?require('crypto').createHash('sha256').update(k).digest('hex').slice(0,12):null,leak,rootOnly:'VP_G2_ROOT_ONLY' in process.env,cfg:process.env.CONFIG_DIR||null,sudoUser:process.env.SUDO_USER||null,tty:require('tty').isatty(0),t0:(()=>{try{return fs.readlinkSync('/proc/self/fd/0')}catch{return null}})(),um:((()=>{try{return fs.readFileSync('/proc/self/status','utf8')}catch{return ''}})().match(/Umask:\\s*(\\d+)/)||[])[1]||null,bf:Object.keys(process.env).filter(k=>k.startsWith('BASH_FUNC_')).length}));
+console.log('@@'+JSON.stringify({uid:process.getuid(),has:'SECRETS_KEY' in process.env,fp:k?require('crypto').createHash('sha256').update(k).digest('hex').slice(0,12):null,leak,rootOnly:'VP_G2_ROOT_ONLY' in process.env,cfg:process.env.CONFIG_DIR||null,sudoUser:process.env.SUDO_USER||null,tty:require('tty').isatty(0),t0:(()=>{try{return fs.readlinkSync('/proc/self/fd/0')}catch{return null}})(),um:((()=>{try{return fs.readFileSync('/proc/self/status','utf8')}catch{return ''}})().match(/Umask:\\s*(\\d+)/)||[])[1]||null,bf:Object.keys(process.env).filter(k=>k.startsWith('BASH_FUNC_')).length,odd:Object.keys(process.env).filter(k=>!/^[A-Za-z_][A-Za-z0-9_]*$/.test(k)).length}));
 if(ex)process.exit(Number(ex));`;
   for (const f of ['otp-enroll', 'user-admin']) fs.writeFileSync(path.join(td, `${f}.js`), body);
   spawnSync('chown', ['-R', `${NOBODY.uid}:${NOBODY.gid}`, cfg]);
@@ -275,7 +316,7 @@ if(ex)process.exit(Number(ex));`;
   fs.writeFileSync(pe, `# 포탈 환경\nPORT=8080\nexport SECRETS_KEY='${KEY_A}'\n`); fs.chownSync(pe, 0, 0); fs.chmodSync(pe, 0o640);
   return { base, prefix, app, cfg };
 }
-const fakeOut = (r, keepT0 = false) => { const l = String(r.stdout || '').split(/\r?\n/).find((x) => x.startsWith('@@{')); if (!l) return null; const o = JSON.parse(l.slice(2)); if (!keepT0) { delete o.t0; delete o.um; delete o.bf; } return o; };
+const fakeOut = (r, keepT0 = false) => { const l = String(r.stdout || '').split(/\r?\n/).find((x) => x.startsWith('@@{')); if (!l) return null; const o = JSON.parse(l.slice(2)); if (!keepT0) { delete o.t0; delete o.um; delete o.bf; delete o.odd; } return o; };
 function wrapperEnv(fx, extra = {}) {
   const env = { ...process.env, CONFIG_DIR: fx.cfg, SERVICE_NAME: 'vp-g2fu-nonexistent-svc', VP_ROOT_TOOLS_BASE: path.join(fx.base, 'none'), VP_G2_ROOT_ONLY: '1', SUDO_USER: 'alice', ...extra };
   for (const k of CHILD_ENV_DROP) delete env[k];
@@ -292,6 +333,13 @@ test('G3 git 소스 래퍼를 root 로 직접(root 소유 래퍼 없음) — 서
     assert.deepEqual(fakeOut(r), want, `${w}: ${r.stdout}${r.stderr}`);
     const rc = spawnSync(path.join(fx.app, w), ['--exit=3'], { encoding: 'utf8', env: wrapperEnv(fx), cwd: '/', timeout: 60_000, input: '' });
     assert.equal(rc.status, 3, `${w}: 도구의 종료 코드를 그대로 돌려준다 — ${rc.stderr}`);
+    // 반증 3회차 T-3(재현): bash -p 가 가져오지 않은 함수 글자(RHEL root 셸의 which) · 식별자가 아닌 이름은 bash 가 그대로 넘겼다 — 이제 떼고 넘긴다
+    const rf = spawnSync(path.join(fx.app, w), ['--list'], { encoding: 'utf8', env: wrapperEnv(fx, ODD_ENV), cwd: '/', timeout: 60_000, input: '' });
+    const of = fakeOut(rf, true);
+    assert.ok(of, `${w}: ${rf.stdout}${rf.stderr}`);
+    assert.deepEqual([of.bf, of.odd], [0, 0], `${w}: 함수 글자 · 식별자가 아닌 이름은 서비스 계정 프로세스에 가지 않는다 — ${rf.stdout}`);
+    delete of.t0; delete of.um; delete of.bf; delete of.odd;
+    assert.deepEqual(of, want, `${w}: 나머지는 같다(키는 환경으로 · 호출자 이름)`);
   }
   // runuser 가 PATH 에 없으면 setpriv(같은 결과) — 이 호스트에서 그 PATH 로 runuser 가 정말 안 보일 때만
   const noRunuserPath = '/usr/bin:/bin';
@@ -313,13 +361,15 @@ test('G3d root 소유 실행 래퍼(반증 2회차 — 실행 래퍼가 정리 �
     const launcher = path.join(tools, kind);
     assert.equal(fs.readFileSync(launcher, 'utf8').split('\n')[0], '#!/bin/bash -p', `${kind}: 머리`);
     // root 셸(umask 0000 · VP_G2_ROOT_ONLY export · export · umask 를 가리는 환경의 함수)에서 sudo 없이 — sh 가 umask 를 바꾸고 함수 변수는 env 로 그 뒤에 싣는다
-    const r = spawnSync('sh', ['-c', 'umask 0000; exec env "BASH_FUNC_export%%=() { :; }" "BASH_FUNC_umask%%=() { :; }" "$@"', 'sh', launcher, '--list'],
+    const r = spawnSync('sh', ['-c', 'umask 0000; exec env "BASH_FUNC_export%%=() { :; }" "BASH_FUNC_umask%%=() { :; }" "BASH_FUNC_which%%=() { echo hi; }" "A-B=root-secret" "$@"', 'sh', launcher, '--list'],
       { encoding: 'utf8', env: wrapperEnv(fx), cwd: '/', timeout: 60_000, input: '' });
     assert.equal(r.status, 0, `${kind}: ${r.stdout}${r.stderr}`);
     const o = fakeOut(r, true);
     assert.ok(o, `${kind}: ${r.stdout}${r.stderr}`);
     assert.equal(o.um, '0022', `${kind}: 서비스 계정 프로세스의 umask 는 022 와 합쳐진다(root 셸 0000 이 아니라): ${o.um}`);
-    delete o.t0; delete o.um; delete o.bf;
+    // 반증 3회차 T-3(재현 — 예전 판 bf=2): -p 는 함수 글자를 가져오지 않지만 bash 는 그 글자를 자식에게 그대로 넘겼다 — 이제 이름으로 떼고 넘긴다
+    assert.deepEqual([o.bf, o.odd], [0, 0], `${kind}: 함수 글자(export · umask · which) · 식별자가 아닌 이름(A-B)이 서비스 계정 프로세스에 가지 않는다 — ${r.stdout}`);
+    delete o.t0; delete o.um; delete o.bf; delete o.odd;
     assert.deepEqual(o, want, `${kind}: 강등 · 키는 환경으로 · root 셸 변수(VP_G2_ROOT_ONLY) 안 넘김 · 호출자 이름은 넘김 — ${r.stdout}${r.stderr}`);
   }
 });

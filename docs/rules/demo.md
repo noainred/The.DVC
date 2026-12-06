@@ -49,14 +49,17 @@
     id 모양(`dir_demo_`)으로 가르지 말 것. Director 실시간 GET 은 403 그대로(`readDirector({ demoOnly })` 접속 전) — 설정 판본을 바꿔 404/409 로 만들지 말 것.
   · **Veeam EM 비관리자 판본 = 고정 문구**(`veeam/em/view.js emStatusForViewer` · `EM_FAIL_TEXT` 하나): 오류 · 항목 사유 · 인증 정지 사유는 고정 문구, 노트는 EM 주소를 지운다.
     이 라우트는 adminOnly 가 아니라 데모 = operator 판본이고 operator 도 주소가 든 원문을 받았다(그래서 operator 문구도 바뀐다 — 관리자는 원문). 세션 상세(실시간 EM)는 **경로째 거절하지 않는다** — 데모 EM 합성 분기가 먼저(데모 · operator · 관리자 모두 200 · 바깥 접속 0), 사람 EM 이면 핸들러 안 가드가 데모 403(비밀이 든 EM 레코드 · 수집 기록을 읽기 전 · 접속 0 — 등록부 목록은 데모 EM 분기 판정에만 읽는다).
-    LIVE_GET_DENY 에 되돌려 넣지 말 것(16b29974 회귀 — 순수 데모 모드에서 데모 EM 상세까지 403) · 스윕 `audit2719b inlineDemoGuard` 는 목록(`INLINE_GUARD_ROUTES` — 실행 시험이 있는 라우트) 안에서, 첫 실접속 호출 **앞** 의 핸들러
+    LIVE_GET_DENY 에 되돌려 넣지 말 것(16b29974 회귀 — 순수 데모 모드에서 데모 EM 상세까지 403) · 스윕 `audit2719b inlineDemoGuard` 는 목록(`INLINE_GUARD_ROUTES` — 실행 시험이 있는 라우트 · **파일 + 경로 글자** 쌍: 반증 3회차 N3-1 — 다른 라우터 파일의 같은 글자 GET 을 인정하던 C16 재현) 안에서, 첫 실접속 호출 **앞** 의 핸들러
     **최상위 문장** `isDemoGuest → 403` 만 가드로 인정한다(정정 — 처음 판은 호출 앞 아무 글자나 인정해 문자열 · 죽은 분기 · 404 분기 · 부르지 않는 함수 안의 가드도 통과했다: 반증 2회차 S-A 재현 ·
     새 GET 이면 데모 요청이 사람 EM 에 실제로 접속했다). 데모 EM 합성 분기는 등록부(listEms — 응답에 싣지 않음)를 읽은 뒤 가드 앞에서 답한다.
-    문구는 '문장 — 사유.' 꼴 하나(웹 `backupEmText.js failWithReason` · 서버 `EM_SECTION_FAIL_TEXT` 는 앞뒤 문장과 겹치지 않는 사유 구절) — 세션 상세의 '세션 정보' 줄도 이 함수(화면 후속 반증 2회차 N-a: 그 줄만 마침표가 없었고 사유가 '.' 뿐이면 대시가 매달렸다) · 사유가 ? · ! · … 로 끝나면 마침표를 덧붙이지 않는다.
+    문구는 '문장 — 사유.' 꼴 하나(웹 `backupEmText.js failWithReason` · 서버 `EM_SECTION_FAIL_TEXT` 는 앞뒤 문장과 겹치지 않는 사유 구절) — 세션 상세의 '세션 정보' 줄도 이 함수(화면 후속 반증 2회차 N-a: 그 줄만 마침표가 없었고 사유가 '.' 뿐이면 대시가 매달렸다) · 사유가 ? · ! · … 로 끝나면 마침표를 덧붙이지 않는다 · 끝의 ASCII 말줄임(점 셋 이상)은 '…' 하나로(반증 3회차 N3-5 — '시한 초과...' 가 '시한 초과.' 가 됐다).
   · **Bareos 데모 판본의 설정 안내는 중립 문구**(`bareos/demoView.js DEMO_DIRECTOR_HIDDEN_TEXT` — 웹 `bareosText.js candidateDirectorNote` 와 시험이 대조): 매핑된 vCenter 와 안 된 vCenter 의 데모 응답이 같아야 한다(등록 후보 · 재해 복구 점검 · 그룹 트리 — 이 셋끼리. 현황 화면 bareos-summary · bareos-detail 은 toolsPerm 의 v2.743 판본이라
     vCenter 별 Director 이름이 보인다: '매핑 여부가 드러나지 않는다' 는 이 셋만의 말이다 — 화면 후속 반증 2회차 S-B 정정) ·
     그룹 편집 목록은 데모 모드가 아니면 vCenter 와 상관없이 같은 403 · Director 를 모르는 옛 그룹은 데모 판본에서 뺀다(`ownerDirectorId` 는 저장된 id 만) ·
     포탈 계정 이름(잡 · 백업 기록의 by)은 관리자 판본만(operator · 데모는 빈 칸) — 응답 캐시 열쇠에 판본(`|a`)을 넣는다(scopeKey 는 역할을 보지 않는다) · 실환경 확인의 Bareos 칸은 `/health` 와 같은 조건(데모 계정 **또는 순수 데모 모드** — 관리자 포함)에서 같은 합성값이고, 데모 설정이 매핑했지만 합성 기록(demoHealth — 앞 12개 법인)이 없는 vCenter 는 '대기 · 사전 점검 기록이 아직 없습니다'('매핑되지 않았습니다' 가 아니다 — 화면 후속 반증 2회차 N-b · 회귀 `secResidual1127DemoViews` N-b).
+    반증 3회차: 매핑 판정은 **모든 경로가 `bareos/health.js mappedIdsOf` 하나**(사전 점검 보기와 같은 기준 — 있는 Director 를 가리키는 site) — 운영 관리자 경로도 매핑 뒤 첫 사전 점검 전 vCenter 를 '매핑되지 않았습니다' 로 단정했다(S3-1 · 기존 결함 → 대기) ·
+    관리자가 Bareos 설정을 못 읽으면 '모름'(unknown — 빈 집합으로 바꾸지 않는다) · 데모 계정은 가린 판본(매핑 0개)이라 합성 12개 밖은 모두 '매핑되지 않았습니다'(사람 매핑 위치를 드러내지 않는다 — S3-2 변이 B4 · N3-3 변이 B7 을 시험이 잡는다) · 데모 계정은 실제 설정의 못 읽음 상태도 받지 않는다.
+    관찰(범위 밖 · 목 한정): 목 모드에서 Bareos 설정을 못 읽으면 Director 0개로 읽혀 `isDemoActive` 가 참 — 관리자 화면이 순수 데모 모드로 바뀐다(운영 설치는 목이 아니라 해당 없음 · 시험은 세션 팩토리로 비데모를 흉내).
   · **로그 뷰어(L8)**: 콘솔 링버퍼(getLogs) 응답 출구 넷(`/api/admin/logs` · collectEdgeLog · logAnalysis 표본 · loganalysis/live)이 가림 함수 `edgelog/redactEntries.js redactLogEntries` 하나를 지난다 · 웹 문구 `logRedactText.js`.
   · 화면 안내는 `web/src/views/demoOmitText.js demoOmitNote` 하나(saved · jobs · directors · groups · corps · runs · hosts — 데모 표지 ∧ 양의 정수일 때만 · `data-demo-omit` 한 줄).
   · **하네스 교훈**: 응답이 '상태'(실행 중 · 매핑됨)에 따라 행을 만드는 경로는 그 상태까지 시드해야 불변식이 닿는다 — 관리자 대조 단언(관리자에게는 보인다)으로 '시드가 닿았다' 를 함께 확인한다.

@@ -74,7 +74,7 @@ import { currentVersion } from '../../config.js';
 // v2.938(제안 8번 — 법인별 실환경 확인): 중앙이 이미 받은 실장비 결과로 법인마다 판정(왕복 0)
 import { buildFieldChecks, FIELD_STATES, FIELD_CHECKS } from '../../fieldcheck/judge.js';
 import { getVcInfo } from '../../vcinfo/collect.js';
-import { healthView as bareosHealthView, demoHealth as bareosDemoHealth } from '../../bareos/health.js';
+import { healthView as bareosHealthView, demoHealth as bareosDemoHealth, mappedIdsOf as bareosMappedIdsOf, mappedVcenterIds as bareosMappedVcenterIds } from '../../bareos/health.js';
 import { isDemoActive as bareosDemoActive, effectiveSettings as bareosEffectiveSettings } from '../../bareos/service.js';
 import { demoDirectorSettings } from '../../bareos/demoView.js';
 import { isMockVcenter } from '../../mock/generator.js';
@@ -457,11 +457,14 @@ api.get('/tools/portal-check/field', adminOnly, fullScopeOnly, (req, res) => {
   //   같은 합성값이다. 전에는 저장된 사전 점검 기록(사람 Director 의 접속 실패 · 디스크 판정)을 목 vCenter 행에 그대로 실었다. 관리자 판본은 그대로(저장된 기록).
   //   화면 후속 반증 2회차 N-b(재현): 합성값을 쓰는 조건을 /health 와 같게(데모 Director 를 쓰는 순수 데모 모드면 관리자도) · 합성값은 앞 12개 vCenter 만 만든다 —
   //   그 밖의 행이 '매핑되지 않았습니다' 로 단정되지 않게, 그 계정이 보는 Bareos 설정(데모 판본)에 매핑된 vCenter 는 '사전 점검 기록이 아직 없습니다'(대기)로 둔다.
+  //   화면 반증 3회차 S3-1(재현 — 기존 결함): 운영 관리자 경로도 같은 꼴이었다(매핑 뒤 첫 사전 점검 전 vCenter 가 '매핑되지 않았습니다') — 매핑 판정을 사전 점검과 같은 함수
+  //   (bareos/health.js mappedIdsOf)로 모든 경로에: 관리자 = 실제 설정(못 읽으면 null → '모름') · 합성 = 데모 판본 설정(못 읽으면 빈 집합 — 데모 계정에 실제 설정 상태를 싣지 않는다).
   const demoActive = safe(() => bareosDemoActive(), false) === true;
   const synth = demo || demoActive;
   const corps = new Map((safe(() => (synth ? bareosDemoHealth(snap?.vcenters || []) : bareosHealthView()).corps, []) || []).map((c) => [String(c.vcenterId), c]));
-  const synthMapped = synth ? new Set(safe(() => demoDirectorSettings(bareosEffectiveSettings(), demoActive).settings.sites.map((x) => String(x?.vcenterId || '')).filter(Boolean), [])) : null;
-  const corpOf = (id) => corps.get(id) || (synthMapped?.has(id) ? { vcenterId: id, items: [], at: null } : null);
+  const mappedSet = synth ? safe(() => bareosMappedIdsOf(demoDirectorSettings(bareosEffectiveSettings(), demoActive).settings), new Set()) : safe(() => bareosMappedVcenterIds(), null);
+  const corpOf = (id) => corps.get(id) || null;
+  const bareosMappedOf = (id) => (mappedSet instanceof Set ? mappedSet.has(id) : null);
   const mock = (id, vc) => !!vc && safe(() => isMockVcenter(vc), false);
   // 데모(mock) 모드에서 등록 vCenter 가 없으면 스냅샷의 목 vCenter 를 행으로 쓴다(인벤토리 점검 v2.708 과 같은 판단 — 판정은 그대로, 목은 '판정 불가')
   const reg0 = safe(() => listVcentersFull(), []);
@@ -475,6 +478,7 @@ api.get('/tools/portal-check/field', adminOnly, fullScopeOnly, (req, res) => {
     statusById: safe(() => allCollectorStatus(), {}),
     vcInfoOf: (id) => safe(() => getVcInfo(id), null),
     corpOf,
+    bareosMappedOf,
     isiduOf: (agent) => safe(() => isiduEdgeStatus(agent), null),
     isMock: mock,
     centralVersion: safe(() => currentVersion(), ''),

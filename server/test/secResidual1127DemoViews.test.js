@@ -280,6 +280,26 @@ function harnessScript(phase) {
       out.session.partOper = await call('oper', sp); out.session.partFadm = await call('fadm', sp); out.session.partOper2 = await call('oper', sp);
       emMode = 'refuse';
     }
+    if (${JSON.stringify(phase)} === 'human' && P.field) {
+      // 화면 반증 3회차 S3-1 · S3-2 · N3-3(맨 끝 — 다른 측정에 영향 없게): 사람 Director 를 합성 12개 밖(마지막) vCenter 에도 매핑한다.
+      //   관리자 = 실제 설정(매핑됐고 사전 점검 기록 없음 → 대기) · 데모 계정 = 가린 판본(매핑 0개 → 13번째 이후는 '매핑되지 않았습니다' — 사람 매핑 위치가 드러나지 않는다)
+      const FAR = vcs[vcs.length - 1];
+      await tryi('dirFar', async () => { ids.dirFar = ST.addDirector({ name: 'bd-farq', host: '10.66.16.17', consoleName: 'bdconsoleuserF', password: 'pw-BD-ff' }).director.id; });
+      await tryi('siteFar', async () => ST.saveSettings({ sites: [{ vcenterId: VC0, directorId: ids.dir, client: 'cl-realq-fd', storage: 'File', pool: 'Full' },
+        { vcenterId: FAR, directorId: ids.dirFar, client: 'cl-farq-fd', storage: 'File', pool: 'Full' }] }));
+      const HLf = await import(${J('bareos/health.js')});
+      out.far = { vc: FAR, idx: vcs.indexOf(FAR), demoCorpIds: HLf.demoHealth(snap.vcenters || []).corps.map((c) => c.vcenterId), adminCorpIds: HLf.healthView().corps.map((c) => c.vcenterId),
+        mapped: [...(HLf.mappedVcenterIds() || [])], fadm: await call('fadm', P.field), demo: await call('demo', P.field) };
+      // 설정을 못 읽으면(읽기 오류 — 그 자리가 폴더) 관리자 = '모름'(매핑되지 않았다고 단정하지 않는다) · 데모 계정은 그 상태를 받지 않는다.
+      //   목 모드에서는 못 읽은 설정(Director 0개)이 순수 데모 모드로 읽힌다(service.isDemoActive — 기존 동작 · 목 한정) — 운영 설치(비목)를 흉내 내려고
+      //   시험용 세션 팩토리를 세워 데모 모드를 끈다(이 호출은 Director 에 접속하지 않는다 — 팩토리는 던진다).
+      const bf = process.env.CONFIG_DIR + '/bareos.json';
+      fs.renameSync(bf, bf + '.bak'); fs.mkdirSync(bf); ST._resetForTest();
+      SVC._setSessionFactoryForTest(async () => { throw new Error('시험: 접속하지 않는다'); });
+      out.far.unreadable = { err: !!ST.settingsLoadError(), demoActive: SVC.isDemoActive(), fadm: await call('fadm', P.field), demo: await call('demo', P.field) };
+      SVC._setSessionFactoryForTest(null);
+      fs.rmdirSync(bf); fs.renameSync(bf + '.bak', bf); ST._resetForTest();
+    }
     srv.close();
     fs.writeFileSync(process.env.CONFIG_DIR + '/harness-out.json', JSON.stringify(out));
     console.log('@@done');
@@ -572,6 +592,36 @@ test('S-3 후속 — 포탈 점검 › 법인별 실환경 확인의 Bareos 칸:
     assert.equal(a.state, 'failed', who); assert.equal(a.detail, '접속 실패(connect)', `${who}: 관리자 판본은 사람 Director 의 사전 점검 기록 그대로`);
   }
   assert.equal(F.oper.st, 403, 'operator 는 adminOnly 403 그대로');
+});
+
+test('S-3 후속(화면 반증 3회차 S3-1 · S3-2 · N3-3) — 사람 Director 모드: 관리자는 매핑됐고 사전 점검 기록이 없는 vCenter 를 대기로(\'매핑되지 않았습니다\' 가 아니다) · 데모 계정은 가린 판본이라 합성 12개 밖은 모두 \'매핑되지 않았습니다\'(사람 매핑 위치가 드러나지 않는다) · 설정을 못 읽으면 관리자는 모름 · 데모 계정은 그 상태를 받지 않는다', () => {
+  const h = harness('human');
+  const f = h.far;
+  assert.ok(f, '하네스 결과');
+  assert.equal(h.seeds.siteFar, 'ok', `시드: ${JSON.stringify(h.seeds)}`);
+  assert.ok(f.idx >= 12 && !f.demoCorpIds.includes(f.vc), `시험 전제: 먼 vCenter(${f.idx}번째)는 합성 사전 점검 12개 밖`);
+  assert.ok(f.mapped.includes(f.vc) && !f.adminCorpIds.includes(f.vc), `시험 전제: 실제 설정에 매핑됐고 사전 점검 기록은 없다 — ${JSON.stringify(f)}`);
+  const cellOf = (b, id) => ((b.rows || []).find((r) => r.id === id) || {}).cells?.['bareos-dir'];
+  assert.equal(f.fadm.st, 200, f.fadm.txt.slice(0, 200));
+  const a = cellOf(f.fadm.body, f.vc);
+  assert.deepEqual([a?.state, a?.detail], ['pending', '사전 점검 기록이 아직 없습니다'], '관리자: 매핑됐고 기록만 없다(수정 전 — \'매핑되지 않았습니다\')');
+  const a0 = cellOf(f.fadm.body, h.vcs[0]);
+  assert.deepEqual([a0?.state, a0?.detail], ['failed', '접속 실패(connect)'], '관리자: 기록이 있는 매핑 법인은 그 기록 그대로');
+  const unmapped = h.vcs.find((id, i) => i > 0 && id !== f.vc && !f.mapped.includes(id));
+  assert.equal(cellOf(f.fadm.body, unmapped)?.state, 'na', '관리자: 매핑하지 않은 vCenter 는 그대로 \'매핑되지 않았습니다\'');
+  // 데모 계정 — 합성 12개 밖 행은 모두 같은 글자(변이 B4: 실제 설정으로 매핑을 보면 사람 매핑 행만 대기 · B7: 매핑 없이 모두 대기)
+  assert.equal(f.demo.st, 200, f.demo.txt.slice(0, 200));
+  const demoSet = new Set(f.demoCorpIds);
+  const beyond = (f.demo.body.rows || []).filter((r) => !demoSet.has(r.id)).map((r) => [r.id, r.cells?.['bareos-dir']?.state, r.cells?.['bareos-dir']?.detail]);
+  assert.ok(beyond.some(([id]) => id === f.vc), `데모 판본에도 먼 vCenter 행이 있다: ${JSON.stringify(beyond)}`);
+  for (const [id, st, dt] of beyond) assert.deepEqual([st, dt], ['na', '이 법인에 Bareos Director 가 매핑되지 않았습니다'], `데모 ${id}: 가린 판본(매핑 0개) — 사람 매핑 여부가 드러나지 않는다`);
+  // 설정을 못 읽음
+  const u = f.unreadable;
+  assert.equal(u.err, true, '시험 전제: Bareos 설정 읽기 오류');
+  assert.equal(u.demoActive, false, '시험 전제: 운영 설치(데모 모드 아님)');
+  const ua = cellOf(u.fadm.body, f.vc);
+  assert.deepEqual([ua?.state, ua?.detail], ['unknown', 'Bareos 설정을 읽지 못해 매핑 여부를 모릅니다'], '관리자: 못 읽으면 모름(\'매핑되지 않았습니다\' 로 단정하지 않는다)');
+  for (const r of u.demo.body.rows || []) assert.notEqual(r.cells?.['bareos-dir']?.state, 'unknown', `데모 ${r.id}: 실제 설정 상태(못 읽음)를 싣지 않는다`);
 });
 
 test('S-3 후속(화면 반증 2회차 N-b) — 순수 데모 모드: 데모 매핑 법인은 합성 사전 점검 값 · 합성 기록이 없는 매핑 법인은 대기(\'매핑되지 않았습니다\' 가 아니다) · 관리자도 같은 합성', () => {
