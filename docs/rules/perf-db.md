@@ -109,6 +109,7 @@
 - **시계열 prune 스로틀 + ts 인덱스**: 매 샘플 DELETE 스캔 금지 — N틱마다 1회(store 10틱·metrics 20틱·idrac.poller 10틱). `DELETE WHERE ts<?`는 `ts` 단독 인덱스가 있어야 풀스캔을 피한다(복합 `(server_id,ts)`로는 못 탐).
 - **ETag/304**(`util/compress.js`): res.json 래퍼가 본문 SHA-1로 약한 ETag를 발급하고 If-None-Match 일치 시 304(본문 0바이트). 이 래퍼는 res.end로 직접 종료해 Express 기본 ETag가 동작하지 않으므로, 응답 경로 수정 시 ETag 발급을 없애면 프론트 `pollFetch`의 304 지원이 통째로 죽는다(과거 실제 그 상태였음 — 15초 폴 × 30초 스냅샷이면 절반이 무변동 재전송).
 - **SQLite PRAGMA**: idrac/metrics/logs DB는 `WAL + synchronous=NORMAL + busy_timeout=3000`(단건 insert 5ms→0.01ms 실측). **ipam.db만 예외** — 외부 프로그램이 직접 읽는 공유 파일이라 저널 기본(DELETE) 유지 + busy_timeout만. WAL 전환 금지(외부 리더의 -wal/-shm 호환 미확인).
+  ⚠ v3.81: **롤백 저널 파일을 WAL 로 바꾸는 `journal_mode=WAL` 은 busy_timeout 을 거치지 않는다** — 다른 연결 · 프로세스가 쓰기 잠금을 쥐고 있으면 0ms 에 SQLITE_BUSY(SQLite 가 읽기 → 쓰기로 올리는 자리라 busy 처리기를 부르지 않는다 — 실측). 두 프로세스가 같은 순간 처음 열면 한쪽이 `createLockRetry` 30초 동안 그 DB 를 못 썼다(CI periodicBackup3590 ⑭ 간헐 실패). `applyStdPragmas` 가 잠금 오류면 busy_timeout 안에서 20ms 씩 쉬며 다시 시도한다 — 이 재시도를 빼지 말 것(`sqliteOpenWalRace3810` · 변이 5/5).
 - **대량 export 청크 패턴**(`routes/api/hardwareGpu.js gpuSeriesExport`): 대량 시계열 조회는 5만 행 ts 윈도우 청크 + 청크 사이 `setImmediate` 양보 + 행 상한(`GPU_EXPORT_MAX_ROWS` 기본 30만). 1M행 동기 dump는 이벤트 루프 ~10초 정지 실측 — 새 export 추가 시 동일 패턴 필수.
 - **대량 SQLite 쓰기 오프로딩**(`ipam/writeWorker.js`, v2.215): 레저 동기화는 DELETE+수천 행
   INSERT 다. 트랜잭션으로 fsync 는 1회지만 **바인딩·INSERT 자체가 동기 CPU** 라 5,850 VM 규모에서
