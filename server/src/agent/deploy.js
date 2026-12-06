@@ -87,6 +87,10 @@ function installerOrder(a, b, central = null) {
   return a.name > b.name ? 1 : a.name < b.name ? -1 : 0;
 }
 
+/** 설치 패키지로 쓸 수 있는 파일의 조건(화면 · 배포 사유 공용 — 웹 AgentDeploy 의 안내와 같은 글자를 시험이 대조). */
+export const INSTALLER_RULE_TEXT = '허용 폴더는 download/ · 에이전트 설치 패키지 자동 다운로드 탭의 저장 경로 · 환경변수 PACKAGE_DIR 세 곳이고, 그 안의 일반 파일이며 이름이 vmware-portal-offline-<판>-el9-x64.tar.gz 꼴이어야 합니다 — 심볼릭 링크는 실파일 기준';
+export const INSTALLER_PATH_REFUSED_TEXT = `지정한 설치 패키지 경로를 쓸 수 없습니다(${INSTALLER_RULE_TEXT}). 경로를 고치거나 비워 자동 선택을 쓰세요.`;
+
 /** 허용 폴더의 실경로(못 읽는 폴더는 뺀다). */
 function allowedRealDirs(dirs) {
   const out = [];
@@ -332,7 +336,8 @@ export async function deployAgent(target, { installerPath, port: portIn = 4000, 
   const envIssue = envPairsIssue(envPairs(target, port));
   if (envIssue) return { ok: false, reason: envIssue };
   const installer = resolveInstaller(installerPath);
-  if (!installer) return { ok: false, reason: '설치 패키지(offline tarball)를 찾을 수 없습니다. download/ 에 두거나 경로를 지정하세요(심볼릭 링크는 실파일이 허용 폴더 안에 있고 그 이름도 설치 패키지 규칙일 때만 씁니다).' };
+  // 반증 5회차 nit(N4 — 재현): 경로를 지정했는데 그 경로를 못 쓰면(허용 폴더 밖 · 이름 규칙 밖 · 디렉터리) '경로를 지정하세요' 가 아니라 무엇이 틀렸는지를 말한다.
+  if (!installer) return { ok: false, reason: installerPath ? INSTALLER_PATH_REFUSED_TEXT : `설치 패키지(offline tarball)를 찾을 수 없습니다. download/ 에 두거나 경로를 지정하세요(${INSTALLER_RULE_TEXT}).` };
   // 보안 잔여 11-27 G4 후속(반증 2회차 [12]): 중앙보다 낮은 판의 설치 패키지는 **SSH 전에** 거절한다 — 그대로 설치하면 엣지가 옛 앱과
   //   그 판에 든 Node 로 내려가고(install.sh 는 판을 견주지 않는다 · 서명은 같은 키라 옛 패키지도 통과), 자동 업그레이드는 앱만 다시 올린다.
   //   런타임 처방('엣지 배포 다시 실행')을 따른 관리자가 패키지 받기를 빠뜨린 경우가 바로 이 경우다. 경고만으로 두지 않은 근거:

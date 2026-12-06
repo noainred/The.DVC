@@ -489,3 +489,42 @@ test('반증 4회차 nit(4) — 전체 배포 감사 문구는 감사 칸 상한
   // 상한이 아주 작아도 수만 남긴 꼴로 끝난다(목록 0개 · 전부 '외 N')
   assert.equal(deployAllAuditDetail(rows, true, 10), `대상 12 · 성공 0 · 실패 12(외 12) · 낮은 판 설치 패키지 허용 — 낮은 판으로 진행 12(외 12)`);
 });
+
+test('반증 5회차 nit(N2) — 감사 문구 예산의 경계: 상한과 정확히 같은 길이는 줄이지 않는다 · 목록은 앞 10개 · 주소는 60자', async () => {
+  const { deployAllAuditDetail } = await import('../src/routes/admin/deployLlm.js');
+  const rows = Array.from({ length: 4 }, (_, i) => ({ host: `edge-${i}.example.internal`, ok: false, olderInstallerAllowed: true, installerVersion: OLD, centralVersion: CUR }));
+  const full = deployAllAuditDetail(rows, true, Infinity);
+  assert.equal(deployAllAuditDetail(rows, true, full.length), full, '상한 = 길이 — 그대로(<= 경계)');
+  assert.notEqual(deployAllAuditDetail(rows, true, full.length - 1), full, '한 글자 모자라면 줄인다');
+  const many = Array.from({ length: 15 }, (_, i) => ({ host: `h${i}`, ok: false }));
+  assert.equal(deployAllAuditDetail(many, false, Infinity), `대상 15 · 성공 0 · 실패 15(${Array.from({ length: 10 }, (_, i) => `h${i}`).join(', ')} 외 5)`);
+  const long = 'x'.repeat(100);
+  assert.equal(deployAllAuditDetail([{ host: long, ok: false }], false, Infinity), `대상 1 · 성공 0 · 실패 1(${'x'.repeat(60)})`);
+});
+
+test('반증 5회차 nit(N4) — 지정 경로를 쓸 수 없으면 \'경로를 지정하세요\' 가 아니라 조건(허용 폴더 세 곳 · 일반 파일 · 이름 규칙)을 말한다 · 화면 문구와 같은 글자', async () => {
+  const OUT = fs.mkdtempSync(path.join(os.tmpdir(), 'inst-out5-'));
+  try {
+    clear(PKG);
+    const outside = put(OUT, inst(CUR), 0);
+    const r = await dep.deployAgent(target(), { installerPath: outside });
+    assert.equal(r.ok, false);
+    assert.equal(r.reason, dep.INSTALLER_PATH_REFUSED_TEXT);
+    assert.match(r.reason, /지정한 설치 패키지 경로를 쓸 수 없습니다/);
+    assert.match(r.reason, /download\/ · 에이전트 설치 패키지 자동 다운로드 탭의 저장 경로 · 환경변수 PACKAGE_DIR/);
+    assert.doesNotMatch(r.reason, /경로를 지정하세요/);
+    const none = await dep.deployAgent(target());   // 지정 없음 · 폴더 비어 있음 — 예전 안내 + 같은 조건
+    assert.match(none.reason, /찾을 수 없습니다\. download\/ 에 두거나 경로를 지정하세요/);
+    assert.ok(none.reason.includes(dep.INSTALLER_RULE_TEXT));
+    for (const t of [r.reason, none.reason]) assert.doesNotMatch(t, /`|\*\*/);
+    // 웹(AgentDeploy 안내 · installerVersionText.js)의 같은 상수와 글자가 같다(웹 · 서버 두 벌 — 같은 입력으로 대조)
+    const webSrc = fs.readFileSync(path.resolve(path.dirname(new URL(import.meta.url).pathname), '../../web/src/views/installerVersionText.js'), 'utf8');
+    const m = /export const INSTALLER_RULE_TEXT = '([^']*)';/.exec(webSrc);
+    assert.ok(m, '웹 상수를 찾지 못했다');
+    assert.equal(m[1], dep.INSTALLER_RULE_TEXT);
+  } finally {
+    clear(PKG);
+    fs.rmSync(OUT, { recursive: true, force: true });
+  }
+});
+

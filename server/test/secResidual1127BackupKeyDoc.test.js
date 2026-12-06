@@ -126,7 +126,8 @@ test('⑦ 문서 · 화면 기준 — §10 · §33 · CONFIG-FILES 가 SSH 키 �
   assert.doesNotMatch(s10, /SSH 공용 접속/);
   // 반증 4회차 should 1: 상태 파일은 백업에 들어간다(변경 감시 · 엣지 push 에서만 빠진다) — '상태 파일 제외' 라고 말하지 않는다
   assert.doesNotMatch(s10.split('\n').find((l) => l.startsWith('- **무엇**')) || '', /상태 파일 · /);
-  assert.match(s10, /상태 파일은 담되/);
+  assert.match(s10, /상태 파일\(엣지 수집본 `central-fleet\.json` 등 포함\)은 담되/);
+  assert.doesNotMatch(s10, /push 에서만 뺀다/, '반증 5회차 nit N1: 복원은 일부를 건너뛰거나 지금 값을 둔다 — "만" 이 아니다');
   assert.match(s10, /CENTRAL_TOKEN/, '토큰 값은 새 호스트 값 — 엣지가 쓰던 중앙 토큰');
   assert.match(s10, /키를 새 호스트에 먼저 두고 복원하면/);
   const s33 = section(md, '### 33. 자격증명 저장 방식');
@@ -136,7 +137,8 @@ test('⑦ 문서 · 화면 기준 — §10 · §33 · CONFIG-FILES 가 SSH 키 �
   const head = cf.slice(0, cf.indexOf('💾'));
   assert.match(head, /ssh-keys\.json/);
   assert.match(head, /키를 함께 옮겨도/);
-  assert.match(head, /상태 파일은 담되/, '반증 4회차 should 1: 머리말도 상태 파일을 담는다고 말한다');
+  assert.match(head, /엣지 수집본을 포함한 상태 파일은 담되/, '반증 4 · 5회차: 머리말도 상태 파일(엣지 수집본 포함)을 담는다고 말한다');
+  assert.doesNotMatch(head, /push 에서만 뺀다/);
   assert.doesNotMatch(head, /상태 파일 · DB 는 빼고/);
   assert.match(head, /설정 › 보안 › 서버 접속\(SSH · Windows\)에서 다시 등록/);
   const gen = read('scripts/config-doc.mjs');
@@ -155,3 +157,18 @@ test('⑧ INSTALL · README · server/CLAUDE — "백업에 portal.env(AUTH_SECR
     }
   }
 });
+
+test('반증 5회차 should(S1) — 문서가 말하는 \'빠지는 큰 수집 파일 4개\' 는 코드의 DATA_FILE_NAMES 와 같고, 엣지 수집본은 상태 파일로 번들에 들어간다', async () => {
+  const { DATA_FILE_NAMES } = await import('../src/backup/stagedRestore.js');
+  const { RUNTIME_STATE_NAMES } = await import('../src/backup/service.js');
+  const md = read('docs/SETTINGS.md');
+  const what = section(md, '### 10. 포탈 백업').split('\n').find((l) => l.startsWith('- **무엇**')) || '';
+  assert.equal(DATA_FILE_NAMES.size, 4, '문서 · 화면이 \'4개\' 라고 말한다 — 바뀌면 함께 고칠 것');
+  for (const n of DATA_FILE_NAMES) assert.ok(what.includes('`' + n + '`'), `§10 '무엇' 에 ${n} 이 없다`);
+  for (const n of ['central-fleet.json', 'central-agent-storage.json', 'central-agent-cvp.json']) {
+    assert.ok(RUNTIME_STATE_NAMES.has(n) && !DATA_FILE_NAMES.has(n), `${n} 은 상태 파일(번들에 들어감)이다`);
+  }
+  const ui = read('web/src/views/PortalBackup.jsx');
+  assert.match(ui, /큰 수집 파일 4개/);
+});
+

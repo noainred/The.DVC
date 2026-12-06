@@ -130,7 +130,10 @@ describe('포탈 백업 — 비밀 키 없음 표지', () => {
     expect(txt).toContain('포탈 백업');
     expect(txt).toContain(BACKUP_KEY_NOTE);
     // 반증 4회차 should(1): 상태 파일은 백업에 들어간다(변경 감시에서만 빠진다) — 소개 문단이 '상태 파일 제외' 라고 말하지 않는다
-    expect(txt).toContain('폴러가 다시 쓰는 상태 파일은 담지만');
+    expect(txt).toContain('폴러 · 엣지 push 가 다시 쓰는 상태 파일(엣지 수집본 포함)은 담지만');
+    // 반증 5회차 should(S1): 엣지 수집본(central-fleet 등)은 상태 파일로 번들에 들어간다 — '엣지 수집본 … 제외' 라고 말하지 않는다
+    expect(txt).not.toMatch(/엣지 수집본 · IP 스캔 결과\) · 대용량 DB/);
+    expect(txt).toContain('큰 수집 파일 4개');
     expect(txt).not.toMatch(/상태 파일 · 대용량 DB/);
     // 표지는 소개 문단 바로 뒤 · '백업 정책' 카드 앞에 있다 — 스크롤하지 않고 보인다.
     expect(txt.indexOf('백업 정책')).toBeGreaterThan(0);

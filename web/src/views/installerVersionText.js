@@ -9,6 +9,8 @@
  * ⚠ 문구에 백틱 · 강조 기호 금지(화면 문구 규약) — 값 인용은 ‘ ’(작은 따옴표 꼴의 U+2018 · U+2019). 허용 칸 이름은 서버 거절 사유가 가리키는 이름과 같아야 한다(시험이 대조).
  */
 
+import { unreadableDetail } from '../api.js';   // 반증 5회차 nit(N3): '못 읽음' 503 판정은 api.js httpFail 과 하나
+
 /** 허용 칸 이름 — 서버 거절 사유(agent/deploy.js installerOlderReason)가 이 이름을 가리킨다. */
 export const ALLOW_OLDER_LABEL = '낮은 판 설치 패키지 허용';
 
@@ -54,8 +56,11 @@ export function installerVersionLabel(installer) {
   return ` · 판 ${v}${c ? ` · 중앙 ${c}` : ''}`;
 }
 
-/** api.js httpFail 과 같은 꼴 — '못 읽음' 503 의 영문 코드. */
-const UNREADABLE_CODE_RE = /^[a-z][A-Za-z]{2,40}Unreadable$/;
+/**
+ * 설치 패키지로 쓸 수 있는 파일의 조건 — 서버 agent/deploy.js INSTALLER_RULE_TEXT 와 **같은 글자**(서버 시험 secResidual1127InstallerPick 이 대조).
+ * 반증 5회차 nit(N4): '허용 폴더' 가 어디인지 밝힌다.
+ */
+export const INSTALLER_RULE_TEXT = '허용 폴더는 download/ · 에이전트 설치 패키지 자동 다운로드 탭의 저장 경로 · 환경변수 PACKAGE_DIR 세 곳이고, 그 안의 일반 파일이며 이름이 vmware-portal-offline-<판>-el9-x64.tar.gz 꼴이어야 합니다 — 심볼릭 링크는 실파일 기준';
 
 /**
  * 배포 요청(단건 · 저장된 대상 · 전체)이 실패 응답으로 끝났을 때의 화면 결과. api.js postJson 은 400 을 던지고(409 만 돌려준다) 응답 본문을
@@ -66,10 +71,9 @@ const UNREADABLE_CODE_RE = /^[a-z][A-Za-z]{2,40}Unreadable$/;
  */
 export function deployFailResult(e) {
   const b = e && e.body && typeof e.body === 'object' && !Array.isArray(e.body) ? e.body : null;
-  // 반증 4회차 nit(6): '파일을 못 읽음' 503 은 reason 이 영문 코드(registryUnreadable 등)이고 한국어 조치는 detail 이다 — api.js httpFail 이 이미
-  //   detail 을 메시지로 고르므로 여기서도 그때는 detail 을 쓴다(코드를 사유로 보이지 않는다 · 판정 꼴은 httpFail 과 같다).
-  const codeOnly = b && typeof b.reason === 'string' && UNREADABLE_CODE_RE.test(b.reason) && typeof b.detail === 'string' && b.detail.trim();
-  const reason = (codeOnly ? b.detail.trim() : '') || (b && typeof b.reason === 'string' && b.reason) || (e && typeof e.message === 'string' && e.message) || '배포 요청이 실패했습니다.';
+  // 반증 4회차 nit(6): '파일을 못 읽음' 503 은 reason 이 영문 코드(registryUnreadable 등)이고 한국어 조치는 detail 이다 — api.js httpFail 과 같은
+  //   판정 하나(unreadableDetail — 반증 5회차 nit N3: 정규식 사본을 두지 않는다)로 그때는 detail 을 쓴다.
+  const reason = unreadableDetail(b) || (b && typeof b.reason === 'string' && b.reason) || (e && typeof e.message === 'string' && e.message) || '배포 요청이 실패했습니다.';
   return { ...(b || {}), ok: false, reason };
 }
 

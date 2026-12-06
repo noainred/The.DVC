@@ -4,7 +4,7 @@ import { fetchJson, postJson, putJson, delJson, canCsv } from '../api.js';
 import { requireChanged } from './changeResult.js';   // 112회차: delJson 은 409 · 400 을 던지지 않고 본문을 준다 — 거절(등록부 읽기 오류 · 사용 중)을 삭제 성공으로 읽지 않는다
 import { droppedSecretNote } from './droppedSecretText.js';
 import { readFailText, installerState, deployTargetsUnreadableText } from './readFailText.js'; // v2.733(C5-02): 조회 실패를 '0개·패키지 없음' 으로 그리지 않는다
-import { installerVersionNote, installerVersionLabel, allowOlderVisible, ALLOW_OLDER_LABEL, deployFailResult } from './installerVersionText.js'; // 보안 잔여 11-27 G4 후속: 중앙보다 낮은 판 설치 패키지 경고 · 허용
+import { installerVersionNote, installerVersionLabel, allowOlderVisible, ALLOW_OLDER_LABEL, deployFailResult, INSTALLER_RULE_TEXT } from './installerVersionText.js'; // 보안 잔여 11-27 G4 후속: 중앙보다 낮은 판 설치 패키지 경고 · 허용
 import { pkgFormFromResponse, pkgSavePayload, pkgPlaceholder, pkgFormUnread } from './pkgSettingsText.js';
 import { unreadMarkOf, saveLockedByUnread } from './settingsUnread.js';   // 128회차: 못 읽은 동안의 빈 폼(지정 없음)으로 저장하지 않는다(112회차 규약)
 import { SettingsUnreadBanner } from './SettingsUnreadBanner.jsx';
@@ -311,7 +311,7 @@ export default function AgentDeploy() {
       {subtab === 'add' && (<>
       <div className="card" style={{ marginBottom: 12, borderColor: inst.kind === 'missing' ? 'var(--red)' : inst.kind === 'unknown' ? 'var(--amber)' : undefined }}>
         {inst.kind === 'ok' && <span className="muted" style={{ fontSize: 13 }}>설치 패키지: <code style={{ overflowWrap: 'anywhere' }}>{installer.name}</code> ({(installer.sizeBytes / 1048576).toFixed(1)} MB){installerVersionLabel(installer)} — 중앙 서버에서 SFTP 전송됩니다.</span>}
-        {inst.kind === 'missing' && <span style={{ color: 'var(--red)', fontSize: 13 }}>설치 패키지를 찾을 수 없습니다. 중앙 서버 <code>download/</code> 에 offline tarball을 두거나 아래 경로를 지정하세요(심볼릭 링크는 실파일이 허용 폴더 안에 있고 그 이름도 설치 패키지 규칙일 때만 씁니다).</span>}
+        {inst.kind === 'missing' && <span style={{ color: 'var(--red)', fontSize: 13 }}>설치 패키지를 찾을 수 없습니다. 중앙 서버 <code>download/</code> 에 offline tarball을 두거나 아래 경로를 지정하세요({INSTALLER_RULE_TEXT}).</span>}
         {inst.kind === 'unknown' && <span style={{ color: 'var(--amber)', fontSize: 13 }}>{inst.text} <button className="tab" style={{ marginLeft: 6, padding: '2px 10px' }} onClick={loadInstaller}>다시 읽기</button></span>}
       </div>
       {verBlock}

@@ -194,7 +194,7 @@ let md = `# 설정·데이터 파일 레퍼런스 (자동 생성)
 - **이 파일을 직접 고치지 말 것** — 코드가 진실의 원천이다. 설명 보완은 \`scripts/config-doc.mjs\` 의 \`NOTES\` 에 추가한다.
 - 열 의미: **원자적** = 쓰기 도중 크래시에도 파일이 깨지지 않음(\`atomicWriteFileSync\`) · **손상보존** = 읽기 실패 시 원본을 \`.corrupt.<ts>\` 로 보존 · **0600** = 소유자만 읽기
 
-> ⚠️ **백업**: 설정 › 포탈 백업은 이 디렉터리 맨 위의 \`.json\`·\`.env\` 파일만 담는다(수집 데이터 · DB 는 빼고 — 상태 파일은 담되 변경 감시 · 엣지 설정 push 에서만 뺀다 — \`portal.env\` 는 키 · 토큰 값을 가려서). **비밀 키는 백업에 없다** — \`secrets-key\`·\`auth-secret\` 은 확장자가 없어 들어가지 않고 \`portal.env\` 의 \`SECRETS_KEY\`·\`AUTH_SECRET\` 값은 가려진다(복원 때 지금 호스트의 값을 이어 쓴다). 자격증명 저장 방식이 암호화인 설치는 키(\`secrets-key\` 또는 \`SECRETS_KEY\`)를 **백업과 따로** 보관할 것(잃었을 때는 아래 🔑). \`auth-secret\` 은 없으면 새로 만들어지고 모두 다시 로그인할 뿐이다. 수동 백업이면 \`portal.env\`·\`users.json\` 과 함께 이 키 파일을 둔다.
+> ⚠️ **백업**: 설정 › 포탈 백업은 이 디렉터리 맨 위의 \`.json\`·\`.env\` 파일만 담는다(큰 수집 파일 4개(\`central-inventory.json\` · \`central-agent-config.json\` — 엣지 설정 사본은 엣지별로 따로 담는다 · \`ipam-scan-history.json\` · \`ipam-scan-results.json\`) · DB 는 빼고, 엣지 수집본을 포함한 상태 파일은 담되 변경 감시 · 엣지 설정 push 에서는 뺀다 — 복원은 그 일부를 건너뛰거나 지금 값을 둔다 · \`portal.env\` 는 키 · 토큰 값을 가려서). **비밀 키는 백업에 없다** — \`secrets-key\`·\`auth-secret\` 은 확장자가 없어 들어가지 않고 \`portal.env\` 의 \`SECRETS_KEY\`·\`AUTH_SECRET\` 값은 가려진다(복원 때 지금 호스트의 값을 이어 쓴다). 자격증명 저장 방식이 암호화인 설치는 키(\`secrets-key\` 또는 \`SECRETS_KEY\`)를 **백업과 따로** 보관할 것(잃었을 때는 아래 🔑). \`auth-secret\` 은 없으면 새로 만들어지고 모두 다시 로그인할 뿐이다. 수동 백업이면 \`portal.env\`·\`users.json\` 과 함께 이 키 파일을 둔다.
 >
 > 🔑 **키 없이 다른 호스트로 복원**(보안 잔여 11-27 M3): 자격증명 저장 방식이 암호화면 \`users.json\` 의 OTP 시드도 봉인돼 있어, 키(\`secrets-key\` 또는 \`SECRETS_KEY\`)를 함께 옮기지 않으면
 > OTP 로그인이 되지 않고 콘솔 OTP 도구도 새 등록을 거절한다(키 확인 값 불일치). 키를 정말 잃었으면 포탈 환경(리눅스 설치본은 \`portal.env\`)에 \`SECRETS_KEY_LOST=true\` 를 한 줄 넣고 한 번 재시작한 뒤

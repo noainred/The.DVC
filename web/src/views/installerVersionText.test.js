@@ -3,7 +3,7 @@ import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { installerVersionNote, installerVersionLabel, ALLOW_OLDER_LABEL, allowOlderVisible, deployFailResult } from './installerVersionText.js';
-import { HttpError } from '../api.js';
+import { HttpError, unreadableDetail } from '../api.js';
 
 const info = (over) => ({ available: true, name: 'vmware-portal-offline-3.70.0-el9-x64.tar.gz', sizeBytes: 1, version: '3.70.0', centralVersion: '3.80.0', versionRelation: 'older', ...over });
 
@@ -87,3 +87,22 @@ describe('deployFailResult — 배포 요청이 4xx 로 끝났을 때의 화면 
     expect(deployFailResult(new HttpError('m', { status: 503, body: { reason: 'registryUnreadable', detail: '  ' } })).reason).toBe('registryUnreadable');
   });
 });
+
+describe('unreadableDetail — 못 읽음 503 판정 하나(반증 5회차 nit N3 — api.js httpFail 과 deployFailResult 가 함께 쓴다)', () => {
+  it('코드 꼴(소문자 시작 · …Unreadable 로 끝남)이고 detail 이 있을 때만', () => {
+    expect(unreadableDetail({ reason: 'registryUnreadable', detail: '대상 등록부를 읽지 못했습니다' })).toBe('대상 등록부를 읽지 못했습니다');
+    for (const reason of ['RegistryUnreadable', 'xregistryUnreadable2', 'registryUnreadable ', ' registryUnreadable', 'abUnreadable', '판이 낮아 배포하지 않았습니다']) {
+      expect(unreadableDetail({ reason, detail: 'd' })).toBe('');
+    }
+    expect(unreadableDetail({ reason: 'registryUnreadable', detail: '  ' })).toBe('');
+    expect(unreadableDetail({ reason: 'registryUnreadable' })).toBe('');
+    expect(unreadableDetail(null)).toBe('');
+    expect(unreadableDetail('registryUnreadable')).toBe('');
+  });
+  it('deployFailResult 는 같은 판정을 쓴다(사본 없음 — 소스)', async () => {
+    const src = (await import('node:fs')).readFileSync(new URL('./installerVersionText.js', import.meta.url), 'utf8');
+    expect(src).not.toMatch(/Unreadable\$\//);
+    expect(src).toMatch(/unreadableDetail\(b\)/);
+  });
+});
+

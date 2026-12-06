@@ -40,3 +40,4 @@
   웹은 `installerVersionText.js deployFailResult`(HttpError.body)로 본문을 살려야 허용 칸이 열린다. 허용으로 지나간 대량 배포 행은 행마다 감사 한 줄.
 - 반증 4회차: `realInstaller` 의 일반 파일 확인(설치 패키지 이름의 디렉터리) · 허용 폴더 접두 비교의 `+ path.sep`(형제 폴더 `…-evil`)은 시험이 변이로 고정한다 — 빼지 말 것.
   전체 배포 감사 문구(`deployLlm.js deployAllAuditDetail`)는 감사 칸 상한 안에 맞춘다(실패 주소부터 줄이고 '외 N' — 뒤를 잘리게 두면 낮은 판으로 진행한 대상이 사라진다).
+  설치 패키지 조건 문구 `INSTALLER_RULE_TEXT` 는 웹 `installerVersionText.js` 에 같은 글자가 한 벌 더 있다(시험이 대조) — 지정 경로를 못 쓰면 `INSTALLER_PATH_REFUSED_TEXT`('경로를 지정하세요' 가 아니다).
