@@ -554,7 +554,7 @@ export async function saveAreaResults(deviceId, results) {
   if (!db) return false;
   const ts = Date.now();
   await inWriteTurn(db, () => {
-    db.conn.exec('BEGIN');
+    db.conn.exec('BEGIN IMMEDIATE');
     try {
       for (const r of results) {
         let json = null, truncated = 0, bytes = 0;
@@ -746,7 +746,7 @@ function saveResourceRows(db, snap, day, ts) {
   const { list } = normalizeResourceList(raw);
   const rows = list.filter((r) => r.totalBytes != null);
   if (!rows.length) return 0;
-  db.conn.exec('BEGIN');
+  db.conn.exec('BEGIN IMMEDIATE');
   try {
     for (const r of rows) {
       db.upRes.run(snap.deviceId, resourceKey(r), day, ts, r.kind, r.name, r.pool, r.totalBytes, r.usedBytes);
@@ -1022,7 +1022,7 @@ export async function resetCapacityHistory(deviceIds, { reason = '측정 기준 
       if (done) return { ran: false, devices: 0, rows: 0 };
     }
     let rows = 0; let devices = 0;
-    db.conn.exec('BEGIN');
+    db.conn.exec('BEGIN IMMEDIATE');
     try {
       for (const id of ids) {
         const a = db.delCapDev.run(id);
@@ -1096,7 +1096,7 @@ export async function purgeZeroCapacityRows({ once = null, reason = '0 바이트
     }
     const BAD = 'total_bytes IS NULL OR total_bytes <= 0';
     let rows = 0; let devices = 0;
-    db.conn.exec('BEGIN');
+    db.conn.exec('BEGIN IMMEDIATE');
     try {
       // 어느 장비가 몇 행을 잃는지 **먼저** 센다(지운 뒤에는 알 수 없다 — 배지의 근거다).
       const per = new Map();
@@ -1179,7 +1179,7 @@ export async function saveNodeLoadSample(deviceId, sample) {
 export const hourIndex = (ts) => Math.floor(Number(ts) / 3_600_000);
 function writeNodeLoad(db, deviceId, ts, nodes, jobs, clients, protos) {
   const day = dayIndex(ts); const hour = hourIndex(ts);
-  db.conn.exec('BEGIN');
+  db.conn.exec('BEGIN IMMEDIATE');
   try {
     const ins = db.insNodeSample.run(deviceId, ts, nodes.length, jobs ? JSON.stringify(jobs) : null);
     if (!Number(ins?.changes)) { db.conn.exec('ROLLBACK'); return { saved: false, duplicate: true, reason: 'duplicate' }; }
@@ -1305,7 +1305,7 @@ export async function saveNodeUnits(deviceId, units, now = Date.now()) {
   const id = String(deviceId ?? '');
   if (!id) return { saved: 0, db: true };
   return inWriteTurn(db, () => {   // v3.80 3차: 쓰기 차례
-    db.conn.exec('BEGIN');
+    db.conn.exec('BEGIN IMMEDIATE');
     try {
       for (const u of list) db.upNodeUnit.run(id, u.id, u.name, u.kind, u.parent, now, now);
       db.conn.exec('COMMIT');
@@ -1341,7 +1341,7 @@ export async function saveIfaceState(snap) {
   const out = await inWriteTurn(db, () => {
     const prev = new Map(db.selIfState.all(id).map((r) => [r.port, { speedGbps: r.speed, linkUp: r.link == null ? null : r.link === 1, lastUpAt: r.lastUpAt }]));
     const { changes, next } = diffPortStates(prev, ports, ts);
-    db.conn.exec('BEGIN');
+    db.conn.exec('BEGIN IMMEDIATE');
     try {
       for (const n of next) db.upIfState.run(id, capStrDb(n.port, 64), n.speedGbps ?? null, n.linkUp == null ? null : (n.linkUp ? 1 : 0), n.lastUpAt ?? null, ts);
       for (const c of changes) db.insIfChange.run(id, capStrDb(c.port, 64), ts, c.field, capStrDb(c.before, 32), capStrDb(c.after, 32));
