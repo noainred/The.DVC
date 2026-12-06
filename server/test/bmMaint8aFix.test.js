@@ -166,9 +166,14 @@ test('⑦ F6 — windowStatus 조각 탐색: 400일 전부 세는 옛 답과 같
     assert.deepEqual(st.last ?? null, o.last, `last ${w.schedule.kind}`);
     if (st.status !== 'expired') assert.deepEqual(st.next ?? null, o.next, `next ${w.schedule.kind}`);
   }
+  // 가벼움은 같은 실행 안에서 옛 구현(400일 전부 세기)과의 **비율**로 본다 — 절대 상한(3ms)은 공유 CI 에서 3.02ms 로 깨졌다(3.82 main CI ·
+  //   이 판정 코드는 바뀌지 않았다). 기계가 느리면 둘 다 느려진다. 실측(로컬): 새 구현이 옛 구현의 약 1/10 → 문턱 1/3.
   const daily = cases[0];
-  const t = performance.now(); for (let i = 0; i < 20; i += 1) J.windowStatus(daily, NOW); const per = (performance.now() - t) / 20;
-  assert.ok(per < 3, `매일 반복 창 하나 ${per.toFixed(2)}ms(반증 실측 7~11ms)`);
+  const bench = (fn) => { fn(); const t = performance.now(); for (let i = 0; i < 20; i += 1) fn(); return (performance.now() - t) / 20; };
+  const per = bench(() => J.windowStatus(daily, NOW));
+  const perOld = bench(() => old(daily, NOW));
+  if (process.env.PROBE_MAINT) console.log('PROBE', per.toFixed(3), perOld.toFixed(3), (perOld / per).toFixed(1));
+  assert.ok(per * 3 < perOld, `매일 반복 창 하나 ${per.toFixed(2)}ms — 옛 구현 ${perOld.toFixed(2)}ms 의 1/3 보다 가볍다(반증 실측 옛 구현 7~11ms)`);
 });
 
 test('⑧ F5 — 합친 덮임 규칙(순수): 같은 서버를 덮는 창 합(소유자 창 · 법인 창 포함)이 24시간 중 12시간 초과면 소유자 · 다른 법인 · 다른 서버 · 지운 창은 빠진다', () => {
