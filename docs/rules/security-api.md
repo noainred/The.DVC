@@ -997,6 +997,14 @@
       - 변이(5회차): 위 Bareos 12건 + G2 5건(MS_nosent · MS_umaskOld · MS_noGlobChk · MJ_ignoreAcyclic · MS_quad) 모두 잡힘.
       - 남긴 것: 설정을 못 읽는 동안 폴러는 '설정 없음(configured:false)' 으로 돈다(화면 상단 배너가 못 읽음을 알린다) · 설치 번들 라우트도 못 읽는 동안 막힌다(기본 거절) ·
         `LC_*` 허용(2회차 설계 — SSH AcceptEnv 로 들어온 임의 LC_ 변수도 넘어간다) · 화면 N5-4 A2b(스윕 호출부가 상수 파일 이름을 넘기는 변이)는 생존 · N5-5 복원 · 재해 복구 네 곳은 관문 구조 단언 + 22개 스윕으로 덮고 라우트별 실행 시험은 없다.
+    - **반증 6회차(2026-12-06 — G2 must 0 · should 0 · nit 2 · 참고 4) 반영**: 5회차 V-1~V-6 은 재현으로 닫힘(umask 0000~0777 512개 전수가 '022 와 합침' 과 같음 · 4천 개 × 206자 0.42초 / 5회차 26.5초 ·
+      셸 옵션 nullglob · failglob · extglob · globstar · nocaseglob · dotglob · set -f · -u · -e · posix 조합 모두 허용 목록만 남김 · 호출자의 IFS 는 함수 뒤 복원).
+      - W-1(변이 MS_nosentFn 생존 — 재현): G2g 덫이 상한을 되돌리지 않아 다음 회차의 환경 목록 표지가 대신 1 을 냈다 → 덫은 그 명령 치환에서만 실패시키고(나머지는 원래 상한) 내보낸 함수를 두고 사유를 갈래별로 좁힌다(덫만 있는 대조 갈래 0).
+      - W-2(재현 · 실패 닫힘 · 가용성 회귀): `local IFS` 가 환경의 IFS export 를 가려 `export -n` 이 지역 쪽에 걸렸다(사후 확인이 1). 같은 꼴로 지역 변수 이름(`__vp_scrub_*`)의 export 도 1(4회차 판은 샜다) →
+        지역 변수를 만들기 전에 그 이름들의 export 표시를 뗀다. 시험 G2 의 '지역 변수와 겹치는 export' 를 지금 이름 · IFS 로 갱신(옛 이름 n · _d · _f 는 남김).
+      - 참고 2(재현): `vp_as_user` 의 `$(compgen -e)` 가 실패하면 빈 목록이라 SECRETS_KEY · SUDO_USER 까지 떼고 0 으로 내렸다(새지는 않지만 키 · 감사 호출자 없이 돈다) → 끝 표지로 받고 못 받으면 126(시험 G2e 덫 갈래).
+      - 변이 5건 잡힘(MS_nosentFn · 미리 떼기 제거 · 미리 떼기에서 IFS 만 제거 · vp_as_user 표지 확인 제거 · 표지 없는 옛 꼴).
+      - G2i 10초 상한의 여유: CPU 1/4 흉내(한 코어에 바쁜 루프 셋)에서 함수 안쪽 1.26~1.28초(반증 측정 — 실제 CI 러너 속도는 못 잼).
 
 - **root 로 넘기는 sudo 는 인자 무제한 명령을 허용하지 않는다 — root 소유 인자 검사 래퍼**(보안 잔여 11-27 M-5 — 2026-09-12 감사 M-5 · 2026-11-08 OLD-1 · 사용자 결정 '래퍼로 제한' ·
   `packaging/offline/vmware-portal-firewall-cmd` → `/usr/local/libexec/vmware-portal-firewall-cmd` · 상세 `server/src/hostaccess/CLAUDE.md` '실행 경계' · 회귀 `server/test/secResidual1127FwWrapper.test.js` 16개 · 변이 45 중 44):

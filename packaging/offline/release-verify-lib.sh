@@ -289,7 +289,13 @@ vp_as_user() {
     echo "✖ 이 셸이 넘길 환경을 확인할 수 없어(compgen · /proc/$$/environ · /usr/bin/env) '$u' 계정으로 내리지 않습니다 — root 셸의 환경 글자가 그대로 갈 수 있습니다." >&2
     return 126
   fi
-  __vp_known=$'\n'"$(compgen -e)"$'\n'
+  # 반증 6회차 참고 2(재현): 명령 치환이 실패하면(설명자 · 메모리 · 프로세스 수) 빈 목록이라 SECRETS_KEY · SUDO_USER 까지 떼고 0 으로 내렸다 — 끝 표지로 받았는지 확인한다.
+  __vp_known="$(compgen -e; echo .)"
+  if [[ "$__vp_known" != . && "$__vp_known" != *$'\n'. ]]; then
+    echo "✖ 이 셸의 환경 목록을 읽지 못해 '$u' 계정으로 내리지 않습니다 — 넘길 변수를 가릴 수 없습니다." >&2
+    return 126
+  fi
+  __vp_known=$'\n'"${__vp_known%.}"
   while IFS= read -r -d '' __vp_e; do
     # G2 후속 반증 4회차 U-4 · U-5: 이름 없는 '=값' · '=' 없는 글자는 bash 가 시작할 때 버려 자식에게 넘기지 않는다(variables.c — 시험 G2f 가 날 환경으로 확인).
     #   떼려고 하면 env -u '' 가 거절하고(125) · '=' 없는 글자는 글자 전체(값일 수 있다)를 명령줄(ps · 감사 기록)에 싣게 된다 — 건너뛴다.
@@ -312,6 +318,9 @@ vp_as_user() {
 #   G2 후속 반증 2회차(2026-12-06): root 소유 래퍼(vp_write_launcher)가 이 정리 없이 runuser 로 내렸다 — sudo 로 내리던 시절에는 sudo 의 env_reset 이 root 셸의
 #   다른 비밀 · NODE_OPTIONS 류를 뗐는데, sudo 를 빼면서 root 셸에서 바로 부르면(sudo 없이) 그 export 가 서비스 계정 프로세스까지 갔다(시험 G3d).
 vp_env_scrub() {
+  # 반증 6회차 W-2(재현): 아래 지역 변수와 같은 이름의 export(환경의 IFS 등)는 지역 변수에 가려 'export -n' 이 지역 쪽에 걸렸다 — 사후 확인이 1 로 막았지만(실패 닫힘)
+  #   정리가 가능한 경우였다. 지역 변수를 만들기 전에 그 이름들의 export 표시부터 뗀다(허용 목록 밖 이름이라 어차피 뗄 것들).
+  export -n IFS __vp_scrub_n __vp_scrub_f __vp_scrub_l __vp_scrub_r 2>/dev/null || true
   local __vp_scrub_n="" __vp_scrub_f="" IFS=$' \t\n'
   case "$-" in
     *p*) ;;

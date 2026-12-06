@@ -154,11 +154,13 @@ test('G2 사본 — vp_as_user 는 라이브러리 · 두 래퍼가 글자 그�
   assert.ok(scrub, 'release-verify-lib.sh 에 vp_env_scrub(root 소유 실행 래퍼가 싣는 사본 — 반증 2회차)');
   for (const w of WRAPPERS) assert.equal(fnOf(path.join(REPO, w), 'vp_env_scrub'), scrub, `${w}: vp_env_scrub 사본이 라이브러리와 같다`);
   // 반증 N-3: 정리 함수의 지역 변수와 같은 이름(n · _d · _f)의 export 도 뗀다 · S-1: sudo 호출자(SUDO_USER)는 남긴다(감사 줄 '(sudo:<이름>)')
-  const r = bashRunP(`set -euo pipefail\n${scrub}\nexport ROOT_ONLY=1 SECRETS_KEY=k-123 LANG=C.UTF-8 LC_ALL=C TZ=UTC NODE_OPTIONS=--inspect AUTH_SECRET=zz SUDO_USER=alice n=root-secret _d=x1 _f=x2\nxfn() { :; }; export -f xfn\ndeclare -rx RO_X=1\nvp_env_scrub\nenv | cut -d= -f1 | sort | tr '\\n' ' '\necho "|shell:\${ROOT_ONLY}|fn:$(declare -Fx | wc -l)"`);
+  //   반증 6회차 W-2(재현): 옛 이름(n · _d · _f)은 지금 지역 변수가 아니다 — 지금 이름(__vp_scrub_*)과 IFS 의 export 는 지역 변수에 가려 사후 확인이 1 로 막았다(실패 닫힘 · 4회차 판은 샜다).
+  //   지역 변수를 만들기 전에 떼므로 정리되고 0 이어야 한다.
+  const r = bashRunP(`set -euo pipefail\n${scrub}\nexport ROOT_ONLY=1 SECRETS_KEY=k-123 LANG=C.UTF-8 LC_ALL=C TZ=UTC NODE_OPTIONS=--inspect AUTH_SECRET=zz SUDO_USER=alice n=root-secret _d=x1 _f=x2 __vp_scrub_n=s-n __vp_scrub_f=s-f __vp_scrub_l=s-l __vp_scrub_r=s-r IFS\nxfn() { :; }; export -f xfn\ndeclare -rx RO_X=1\nvp_env_scrub\nenv | cut -d= -f1 | sort | tr '\\n' ' '\necho "|shell:\${ROOT_ONLY}|fn:$(declare -Fx | wc -l)"`);
   assert.equal(r.status, 0, r.stderr);
   const names = r.stdout.split('|')[0].trim().split(/\s+/);
   for (const k of ['SECRETS_KEY', 'PATH', 'LANG', 'LC_ALL', 'TZ', 'SUDO_USER']) assert.ok(names.includes(k), `${k} 는 남긴다: ${names}`);
-  for (const k of ['ROOT_ONLY', 'NODE_OPTIONS', 'AUTH_SECRET', 'HOME', 'n', '_d', '_f']) assert.equal(names.includes(k), false, `${k} 는 넘기지 않는다: ${names}`);
+  for (const k of ['ROOT_ONLY', 'NODE_OPTIONS', 'AUTH_SECRET', 'HOME', 'n', '_d', '_f', '__vp_scrub_n', '__vp_scrub_f', '__vp_scrub_l', '__vp_scrub_r', 'IFS']) assert.equal(names.includes(k), false, `${k} 는 넘기지 않는다: ${names}`);
   assert.match(r.stdout, /\|shell:1\|/, '셸 변수 자체는 지우지 않는다(export 표시만 뗀다)');
   assert.match(r.stdout, /\|fn:0\s*$/, '내보낸 함수도 뗀다');
   // 반증 N-2: compgen 이 없는 bash(progcomp 없이 빌드)에서는 정리할 수 없다 — 조용히 통과하지 않고 실패로 끝낸다(래퍼는 `|| exit 126`)
@@ -282,6 +284,12 @@ test('G2e vp_as_user 가 넘기는 환경(반증 3회차 T-3 — 재현) — 이
     assert.match(rc.stdout, /rc=126\b/, `${label}: compgen 이 없으면 126 — ${rc.stdout}${rc.stderr}`);
     assert.equal(fs.existsSync(dump), false, `${label}: 도구를 부르지 않는다`);
     assert.match(rc.stderr, /넘길 환경을 확인할 수 없어/, `${label}: 사유`);
+    // 반증 6회차 참고 2(재현): 환경 목록 명령 치환만 실패하면(설명자 · 메모리 · 프로세스 수) 빈 목록이라 SECRETS_KEY · SUDO_USER 까지 떼고 0 으로 내렸다 — 끝 표지로 126
+    fs.rmSync(dump, { force: true });
+    const tr = run(fn, ru, `lim=$(ulimit -S -n)\nset -T\ntrap 'case "$BASH_COMMAND" in *"compgen -e; echo ."*) ulimit -S -n 3 ;; *) ulimit -S -n "$lim" ;; esac' DEBUG`);
+    assert.match(tr.stdout, /rc=126\b/, `${label}: 환경 목록을 못 읽으면 126 — ${tr.stdout}${tr.stderr}`);
+    assert.equal(fs.existsSync(dump), false, `${label}: 도구를 부르지 않는다`);
+    assert.match(tr.stderr, /환경 목록을 읽지 못해/, `${label}: 사유`);
   }
 });
 
@@ -358,12 +366,15 @@ test('G2g vp_env_scrub 사후 확인(반증 4회차 U-2 — 재현) — 정리�
     assert.match(u.stdout, /rc=1\b/, `${label}: 명령 치환 실패면 1 — ${u.stdout}${u.stderr}`);
     // 반증 5회차 V-1(재현): 실패가 compgen 확인 **뒤에** 시작되면(메모리 · pids 고갈) 두 회차가 모두 빈 목록을 읽어 사후 확인도 지나간다 — 끝 표지가 유일한 잠금이다.
     //   함수 본문은 그대로 두고 DEBUG 덫으로 그 명령 치환 직전에만 설명자 상한을 낮춘다(변이 MS_nosent 생존 자리). 함수 목록 쪽도 같게.
-    const trap = (pat) => spawnSync('/bin/bash', ['-p', '-c', `${fn}\nset -T\ntrap 'case "$BASH_COMMAND" in *"${pat}"*) ulimit -S -n 3 ;; esac' DEBUG\nvp_env_scrub; rc=$?\ntrap - DEBUG\necho "rc=$rc"`], { encoding: 'utf8', timeout: 30_000, env: { PATH: process.env.PATH, G2G_ROOT_ONLY: 'v' } });
-    for (const pat of ['compgen -e; echo .', 'declare -Fx; echo .']) {
+    //   반증 6회차 W-1(재현): 덫이 상한을 되돌리지 않으면 다음 회차의 환경 목록 표지가 대신 1 을 내 함수 목록 쪽 표지만 뺀 변이(MS_nosentFn)가 살았다 —
+    //   그 명령 치환에서만 실패시키고(나머지 명령은 원래 상한) 내보낸 함수를 두고, 사유를 갈래별로 좁힌다.
+    const trap = (pat) => spawnSync('/bin/bash', ['-p', '-c', `${fn}\ng2g_fn() { :; }; export -f g2g_fn\nlim=$(ulimit -S -n)\nset -T\ntrap 'case "$BASH_COMMAND" in *"${pat}"*) ulimit -S -n 3 ;; *) ulimit -S -n "$lim" ;; esac' DEBUG\nvp_env_scrub; rc=$?\ntrap - DEBUG\nulimit -S -n "$lim"\necho "rc=$rc"; echo "fx=$(declare -Fx | grep -c g2g_fn)"`], { encoding: 'utf8', timeout: 30_000, env: { PATH: process.env.PATH, G2G_ROOT_ONLY: 'v' } });
+    for (const [pat, why] of [['compgen -e; echo .', /환경 목록을 읽지 못해/], ['declare -Fx; echo .', /함수 목록을 읽지 못해/]]) {
       const t = trap(pat);
       assert.match(t.stdout, /rc=1\b/, `${label}: '${pat}' 만 실패해도 1 — ${t.stdout}${t.stderr}`);
-      assert.match(t.stderr, /목록을 읽지 못해/, `${label}: 사유`);
+      assert.match(t.stderr, why, `${label}: '${pat}' 사유 — ${t.stderr}`);
     }
+    { const t = trap('no-such-command-g2g'); assert.match(t.stdout, /rc=0\b[\s\S]*fx=0\b/, `${label}: 덫만 있고 실패가 없으면 정상 정리(대조) — ${t.stdout}${t.stderr}`); }
     // 반증 5회차 V-2(재현): umask 합치기가 명령 치환을 쓰면 그 순간의 실패로 0000 이 남은 채 0 이었다 — 기호 모드(go-w)는 지금 값을 읽지 않는다
     const m = spawnSync('/bin/bash', ['-p', '-c', `${fn}\numask 0000\nset -T\ntrap 'case "$BASH_COMMAND" in umask\\ *) ulimit -S -n 3 ;; esac' DEBUG\nvp_env_scrub; rc=$?\ntrap - DEBUG\necho "rc=$rc"\numask`], { encoding: 'utf8', timeout: 30_000, env: { PATH: process.env.PATH } });
     assert.match(m.stdout, /rc=0\b\s+0022\b/, `${label}: umask 줄에서 파이프를 못 만들어도 022 와 합친다 — ${m.stdout}${m.stderr}`);
