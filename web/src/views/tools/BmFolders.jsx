@@ -408,13 +408,13 @@ export default function BmFolders() {
   );
 }
 
-function TreeNode({ on, depth, name, title, count, un, onClick, toggle, opened, children, dnd = null, drop = '' }) {
+function TreeNode({ on, depth, name, title, count, un, folder = false, onClick, toggle, opened, children, dnd = null, drop = '' }) {
   // v2.997: dnd = 끌기 · 놓기 이벤트(쓰기 가능한 법인 트리만) · drop = 'ok'(놓을 수 있는 곳 위) · 'no'(못 놓는 곳 위)
   return (
     <div className={`svcinv-tn${on ? ' on' : ''}${drop ? ` bmf-drop-${drop}` : ''}`} style={{ paddingLeft: 8 + depth * 14 }} role="button" tabIndex={0} aria-current={on ? 'true' : undefined} title={title || name}
       onClick={onClick} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick(); } }} {...(dnd || {})}>
       {toggle ? <span className="bmf-tw" role="button" tabIndex={-1} aria-label={opened ? '접기' : '펼치기'} onClick={(e) => { e.stopPropagation(); toggle(); }}>{opened ? '▾' : '▸'}</span> : <span className="bmf-tw" />}
-      {un ? <span className="bmf-fo un" aria-hidden="true" /> : depth >= 2 ? <span className="bmf-fo" aria-hidden="true" /> : null}
+      {un ? <span className="bmf-fo un" aria-hidden="true" /> : depth >= 2 || folder ? <span className="bmf-fo" aria-hidden="true" /> : null}
       <span className="nm" style={un ? { color: '#fbbf24' } : undefined}>{name}</span>
       {children}
       <span className="cnt">{count}</span>
@@ -473,7 +473,7 @@ function NameTree({ list, sel, setSel, q }) {
   const shown = ql ? list.filter((f) => f.path.toLowerCase().includes(ql)) : list;
   if (!shown.length) return <div className="muted" style={{ padding: '8px 12px', fontSize: 12 }}>폴더가 없습니다.</div>;
   return shown.map((f) => (
-    <TreeNode key={f.path} on={sel.type === 'name' && sel.path === f.path} depth={f.depth} name={f.name} count={f.total} onClick={() => setSel({ type: 'name', path: f.path })}>
+    <TreeNode key={f.path} on={sel.type === 'name' && sel.path === f.path} depth={f.depth} name={f.name} count={f.total} folder onClick={() => setSel({ type: 'name', path: f.path })}>
       <span className="muted" style={{ fontSize: 11, flex: 'none' }}>{f.corps}곳</span>
     </TreeNode>
   ));

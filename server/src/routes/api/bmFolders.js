@@ -1270,11 +1270,12 @@ export function registerBmFolders(api) {
           if (cur && cur.corp !== m.corp && !writableOf(user, snap, cur.corp)) { skipped.otherCorpReg += 1; continue; }
           if (cur && cur.corp === m.corp && cur.path === p.value) { skipped.same += 1; continue; }
           if (cur && cur.corp === m.corp && !moveExisting) { skipped.inOther += 1; continue; }
-          const has = known.get(m.corp)?.has(p.value) || (main.corps[m.corp]?.folders || []).includes(p.value) || newFolders.get(m.corp)?.has(p.value);
-          if (!has) {
+          const isKnown = (x) => known.get(m.corp)?.has(x) || (main.corps[m.corp]?.folders || []).includes(x) || newFolders.get(m.corp)?.has(x);
+          if (!isKnown(p.value)) {
             if (!createMissing) { skipped.noFolder += 1; continue; }
             if (!newFolders.has(m.corp)) newFolders.set(m.corp, new Set());
-            newFolders.get(m.corp).add(p.value);
+            // 새로 생기는 조상 폴더도 센다(아래 쓰기가 조상을 함께 만든다 — 예전에는 'A\\B' 로 A · A\\B 둘이 생겨도 1개라고 답했다)
+            for (const x of [p.value, ...ancestorsOf(p.value)]) if (!isKnown(x)) newFolders.get(m.corp).add(x);
           }
           // 같은 법인 별칭 등록은 전부 지운다(지금 키 등록과 함께 남은 옛 등록 포함 — 반증 3a A2). 다른 서버의 키 · 다른 법인 등록은 건드리지 않는다(A1)
           plan.push({ k, corp: m.corp, name: m.name, addr: !!m.nameIsAddr, drop: aliasRegsOf(m, assign, b.aliasOk).filter((x) => x !== k) });
