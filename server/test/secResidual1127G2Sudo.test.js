@@ -42,6 +42,11 @@ const ODD_ENV = { 'BASH_FUNC_which%%': '() { echo hi; }', 'A-B': 'root-secret' }
 const TMP = [];
 const tmpDir = (base = os.tmpdir()) => { const d = fs.mkdtempSync(path.join(base, 'g2sudo-')); TMP.push(d); return d; };
 after(() => { for (const d of TMP) { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* */ } } });
+// 반증 11l N1: 'sh 이름' 은 spawn 의 argv0 가 아니라 sh 라는 이름의 링크로 띄운다(noTty 의 setsid 가 argv0 를 가져가 bash 가 POSIX 로 뜨지 않았다 — 재현).
+//   모드마다 POSIX 가 실제로 켜졌는지 셸 안에서 확인한다(POSIX_PROBE → posix=0 · 1).
+const SH_LINK = (() => { const d = tmpDir(); const l = path.join(d, 'sh'); fs.symlinkSync('/bin/bash', l); return l; })();
+const POSIX_MODES = [['일반', '/bin/bash', [], {}, 0], ['--posix', '/bin/bash', ['--posix'], {}, 1], ['POSIXLY_CORRECT', '/bin/bash', [], { POSIXLY_CORRECT: '1' }, 1], ['sh 이름', SH_LINK, [], {}, 1]];
+const POSIX_PROBE = 'if [[ -o posix ]]; then echo posix=1; else echo posix=0; fi\n';
 
 const KEY_A = 'G2fu-key-alpha-' + 'a'.repeat(24);
 const KEY_CTRL = 'G2fu-control-key-' + 'c'.repeat(22);
@@ -245,6 +250,8 @@ test('G2c vp_as_user 실패 닫힘(반증 S-2) — runuser · setpriv 가 둘 �
   const idBin = spawnSync('sh', ['-c', 'command -v id'], { encoding: 'utf8' }).stdout.trim();
   assert.ok(idBin, 'id 명령');
   fs.symlinkSync(idBin, path.join(sp, 'id'));   // setpriv 갈래는 id 로 uid · gid 를 구한다
+  const sp2 = path.join(dir, 'sp2'); fs.mkdirSync(sp2);   // 반증 11l S1: 둘째 setpriv(앞에 두면 이것을 써야 한다)
+  fs.writeFileSync(path.join(sp2, 'setpriv'), `#!/bin/bash\nprintf '%s\\n' "setpriv2 $*" >> "$REC"\n`); fs.chmodSync(path.join(sp2, 'setpriv'), 0o755);
   // v3.84.0 CI 실측(rc=127 · env: 'runuser': No such file or directory): 환경에 PATH 없이 시작한 bash 는 PATH="$1" 을 내보내지 않는다 — 예전 판은 type -P(셸 PATH)로
   //   확인하고 /usr/bin/env 가 기본 경로로 다시 찾아 실패했다. 로컬은 node 의 표준 입력이 소켓이라 bash 가 ~/.bashrc 를 읽고(원격 셸 판정) 그 안의 프로필이
   //   PATH 를 내보내 가려졌다 — --norc · 표준 입력 /dev/null 로 CI 와 같게 하고, 내보내지 않았음을 직접 확인한다(exported=0). export 한 경우도 함께 본다.
@@ -286,16 +293,23 @@ test('G2c vp_as_user 실패 닫힘(반증 S-2) — runuser · setpriv 가 둘 �
     }
     // 반증 11k Q1(재현): POSIX 모드(bash --posix · POSIXLY_CORRECT · sh 이름)의 type -P 는 상대 결과를 현재 폴더 기준 절대 경로로 돌려줬다 —
     //   PATH='<setpriv 폴더>:.' · 현재 폴더에 가짜 runuser 면 예전 판은 그 runuser 를 root 로 불렀다. 이제 절대 항목만 훑어 setpriv 로 내린다(세 모드 모두).
-    for (const [mode, extra, env0] of [['일반', [], {}], ['--posix', ['--posix'], {}], ['POSIXLY_CORRECT', [], { POSIXLY_CORRECT: '1' }], ['sh 이름', [], {}, 'sh']]) {
+    for (const [mode, bin, extra, env0, px] of POSIX_MODES) {
       fs.writeFileSync(rec, '');
-      const [c, ...a] = noTty(['/bin/bash', '--norc', ...extra, '-c', `${fn}\nmark() { : > "$MARK"; echo ran; }\nPATH="$1:."\nvp_as_user root mark x\necho "rc=$?"`, '_', sp]);
-      const rr = spawnSync(c, a, { encoding: 'utf8', timeout: 30_000, cwd: ru, env: { MARK: mark, REC: rec, ...env0 }, stdio: ['ignore', 'pipe', 'pipe'], ...(mode === 'sh 이름' ? { argv0: 'sh' } : {}) });
+      const [c, ...a] = noTty([bin, '--norc', ...extra, '-c', `${fn}\nmark() { : > "$MARK"; echo ran; }\n${POSIX_PROBE}PATH="$1:."\nvp_as_user root mark x\necho "rc=$?"`, '_', sp]);
+      const rr = spawnSync(c, a, { encoding: 'utf8', timeout: 30_000, cwd: ru, env: { MARK: mark, REC: rec, ...env0 }, stdio: ['ignore', 'pipe', 'pipe'] });
+      assert.match(rr.stdout, new RegExp(`posix=${px}\\b`), `${label} ${mode}: 시험 조건 — POSIX ${px ? '켜짐' : '꺼짐'}: ${rr.stdout}`);
       assert.match(rr.stdout, /rc=0\b/, `${label} ${mode}: ${rr.stdout}${rr.stderr}`);
       assert.deepEqual(fs.readFileSync(rec, 'utf8').trim().split('\n'), ['setpriv --reuid=0 --regid=0 --init-groups -- mark x'], `${label} ${mode}: 현재 폴더의 runuser 가 아니라 절대 항목의 setpriv`);
+      // 반증 11l S1: 앞에서부터 첫 일치 — setpriv 가 두 절대 항목에 있으면 앞쪽(sp2 가 앞이면 sp2)
+      fs.writeFileSync(rec, '');
+      const [c3, ...a3] = noTty([bin, '--norc', ...extra, '-c', `${fn}\nmark() { : > "$MARK"; echo ran; }\nPATH="$1:$2"\nvp_as_user root mark x\necho "rc=$?"`, '_', sp2, sp]);
+      const r3 = spawnSync(c3, a3, { encoding: 'utf8', timeout: 30_000, cwd: ru, env: { MARK: mark, REC: rec, ...env0 }, stdio: ['ignore', 'pipe', 'pipe'] });
+      assert.match(r3.stdout, /rc=0\b/, `${label} ${mode} 첫 일치: ${r3.stdout}${r3.stderr}`);
+      assert.deepEqual(fs.readFileSync(rec, 'utf8').trim().split('\n'), ['setpriv2 --reuid=0 --regid=0 --init-groups -- mark x'], `${label} ${mode}: 앞쪽 항목(sp2)의 setpriv`);
       for (const setPath of ['PATH=', 'unset PATH', 'PATH=.', 'PATH=:', "PATH=' '"]) {
         fs.writeFileSync(rec, '');
-        const [c2, ...a2] = noTty(['/bin/bash', '--norc', ...extra, '-c', `${fn}\nmark() { : > "$MARK"; echo ran; }\n${setPath}\nvp_as_user root mark x\necho "rc=$?"`]);
-        const r2 = spawnSync(c2, a2, { encoding: 'utf8', timeout: 30_000, cwd: ru, env: { MARK: mark, REC: rec, ...env0 }, stdio: ['ignore', 'pipe', 'pipe'], ...(mode === 'sh 이름' ? { argv0: 'sh' } : {}) });
+        const [c2, ...a2] = noTty([bin, '--norc', ...extra, '-c', `${fn}\nmark() { : > "$MARK"; echo ran; }\n${setPath}\nvp_as_user root mark x\necho "rc=$?"`]);
+        const r2 = spawnSync(c2, a2, { encoding: 'utf8', timeout: 30_000, cwd: ru, env: { MARK: mark, REC: rec, ...env0 }, stdio: ['ignore', 'pipe', 'pipe'] });
         assert.match(r2.stdout, /rc=126\b/, `${label} ${mode} ${setPath}: ${r2.stdout}${r2.stderr}`);
         assert.equal(fs.readFileSync(rec, 'utf8'), '', `${label} ${mode} ${setPath}: 가짜 runuser 미호출`);
       }
@@ -335,10 +349,11 @@ test('G2j vp_safe_read 권한 내린 읽기(반증 11j P2 — 재현) — 셸이
     assert.deepEqual(fs.readFileSync(rec, 'utf8').trim().split('\n'), [`runuser -u root -- /usr/bin/env -i PATH=${ru}`], `확인한 runuser 를 불렀다 ${exp || '내보내지 않음'}`);
   }
   // 반증 11k Q1(재현): POSIX 모드 · 상대 PATH — 현재 폴더(sp)의 가짜 setpriv 가 아니라 절대 항목(ru)의 runuser 로 내린다(세 모드)
-  for (const [mode, extra, env0, argv0] of [['일반', [], {}], ['--posix', ['--posix'], {}], ['POSIXLY_CORRECT', [], { POSIXLY_CORRECT: '1' }], ['sh 이름', [], {}, 'sh']]) {
+  for (const [mode, bin, extra, env0, px] of POSIX_MODES) {
     fs.writeFileSync(rec, '');
-    const r = spawnSync('/bin/bash', ['--norc', ...extra, '-c', `${fn}\nid() { echo 0; }\nPATH="$1:."\nout="$(vp_safe_read "$2" "" "$3")"; echo "rc=$?"`, '_', ru, f, '0:0'],
-      { encoding: 'utf8', timeout: 30_000, cwd: sp, env: { REC: rec, ...env0 }, stdio: ['ignore', 'pipe', 'pipe'], ...(argv0 ? { argv0 } : {}) });
+    const r = spawnSync(bin, ['--norc', ...extra, '-c', `${fn}\nid() { echo 0; }\n${POSIX_PROBE}PATH="$1:."\nout="$(vp_safe_read "$2" "" "$3")"; echo "rc=$?"`, '_', ru, f, '0:0'],
+      { encoding: 'utf8', timeout: 30_000, cwd: sp, env: { REC: rec, ...env0 }, stdio: ['ignore', 'pipe', 'pipe'] });
+    assert.match(r.stdout, new RegExp(`posix=${px}\\b`), `${mode}: 시험 조건 — POSIX ${px ? '켜짐' : '꺼짐'}: ${r.stdout}`);
     assert.match(r.stdout, /rc=0\b/, `${mode}: ${r.stdout}${r.stderr}`);
     assert.deepEqual(fs.readFileSync(rec, 'utf8').trim().split('\n'), [`runuser -u root -- /usr/bin/env -i PATH=${ru}:.`], `${mode}: 현재 폴더의 setpriv 가 아니라 절대 항목의 runuser`);
   }
@@ -357,25 +372,28 @@ test('G2j vp_safe_read 권한 내린 읽기(반증 11j P2 — 재현) — 셸이
 
 test('G2k vp_abs_tool(반증 11k Q1 — 도구 찾기 판정 하나) — PATH 의 절대 항목만 앞에서부터 · 실행 가능한 일반 파일만 · 상대 · 빈 · 해제 PATH 와 POSIX 모드에서도 현재 폴더를 보지 않는다 · 이름에 / 금지 · 세 사본 같은 글자(G2 사본)', () => {
   const dir = tmpDir();
-  const A = path.join(dir, 'a'); const B = path.join(dir, 'b'); const C = path.join(dir, 'c'); const D = path.join(dir, 'd');
-  for (const d of [A, B, C, D]) fs.mkdirSync(d);
+  const A = path.join(dir, 'a'); const A2 = path.join(dir, 'a2'); const B = path.join(dir, 'b'); const C = path.join(dir, 'c'); const D = path.join(dir, 'd');
+  for (const d of [A, A2, B, C, D]) fs.mkdirSync(d);
   fs.writeFileSync(path.join(A, 'tool'), '#!/bin/sh\n', { mode: 0o755 });
+  fs.writeFileSync(path.join(A2, 'tool'), '#!/bin/sh\n', { mode: 0o755 });  // 반증 11l S1: 둘째 실행 파일 — 앞쪽 항목이 이긴다
   fs.writeFileSync(path.join(B, 'tool'), '#!/bin/sh\n', { mode: 0o644 });   // 실행 권한 없음
   fs.mkdirSync(path.join(C, 'tool'));                                       // 폴더
-  fs.writeFileSync(path.join(D, 'tool'), '#!/bin/sh\n', { mode: 0o755 });   // 현재 폴더
+  fs.writeFileSync(path.join(D, 'tool'), '#!/bin/sh\n', { mode: 0o755 });   // 상대 항목 'd'
+  fs.writeFileSync(path.join(dir, 'tool'), '#!/bin/sh\n', { mode: 0o755 }); // 반증 11l N2: 현재 폴더(cwd)에도 실행 파일 — 빈 · '.' · ':' 사례가 실제로 가르게
   const fn = fnOf(LIB, 'vp_abs_tool'); assert.ok(fn);
   const cases = [
     [`PATH=${A}`, 'tool', `${A}/tool`], [`PATH=${B}:${C}:${A}`, 'tool', `${A}/tool`], [`PATH=${B}:.:${A}`, 'tool', `${A}/tool`],
+    [`PATH=${A}:${A2}`, 'tool', `${A}/tool`], [`PATH=${A2}:${A}`, 'tool', `${A2}/tool`],   // 앞에서부터 첫 일치(반증 11l S1)
     [`PATH=${A}/`, 'tool', `${A}//tool`], ['PATH=', 'tool', ''], ['unset PATH', 'tool', ''], ['PATH=.', 'tool', ''], ['PATH=:', 'tool', ''], ['PATH=::', 'tool', ''],
     ["PATH=' '", 'tool', ''], ['PATH=d', 'tool', ''], ['PATH=./', 'tool', ''], [`PATH=${B}:${C}`, 'tool', ''],
     [`PATH=${A}`, '../a/tool', ''], [`PATH=${A}`, '', ''], [`PATH=${A}`, 'a/tool', ''],
     [`PATH=$'/nonexistent\\n'${A}`, 'tool', ''],   // 줄바꿈 뒤 항목은 보지 않는다(적게 찾는 쪽)
   ];
-  for (const [mode, extra, env0, argv0] of [['일반', [], {}], ['--posix', ['--posix'], {}], ['POSIXLY_CORRECT', [], { POSIXLY_CORRECT: '1' }], ['sh 이름', [], {}, 'sh']]) {
+  for (const [mode, bin, extra, env0, px] of POSIX_MODES) {
     for (const [setPath, name, want] of cases) {
-      const r = spawnSync('/bin/bash', ['--norc', ...extra, '-c', `${fn}\n${setPath}\nout="$(vp_abs_tool "$1")"; echo "rc=$? out=[$out]"`, '_', name],
-        { encoding: 'utf8', timeout: 30_000, cwd: dir, env: { ...env0 }, stdio: ['ignore', 'pipe', 'pipe'], ...(argv0 ? { argv0 } : {}) });
-      assert.equal(r.stdout.trim(), want ? `rc=0 out=[${want}]` : 'rc=1 out=[]', `${mode} ${setPath} '${name}': ${r.stdout}${r.stderr}`);
+      const r = spawnSync(bin, ['--norc', ...extra, '-c', `${fn}\n${POSIX_PROBE}${setPath}\nout="$(vp_abs_tool "$1")"; echo "rc=$? out=[$out]"`, '_', name],
+        { encoding: 'utf8', timeout: 30_000, cwd: dir, env: { ...env0 }, stdio: ['ignore', 'pipe', 'pipe'] });
+      assert.equal(r.stdout.trim(), `posix=${px}\n${want ? `rc=0 out=[${want}]` : 'rc=1 out=[]'}`, `${mode} ${setPath} '${name}': ${r.stdout}${r.stderr}`);
     }
   }
 });

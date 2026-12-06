@@ -227,7 +227,7 @@ vp_root_read_text() {
     10:size:*) printf '%s 가 크기 상한(%s바이트)을 넘어(%s바이트) 읽지 않습니다' "$f" "${VP_ROOT_READ_MAX_BYTES:-16777216}" "${why#size:}" ;;
     10:*) printf '%s 가 일반 파일이 아니거나(FIFO·폴더·장치·소켓) 확인 사이에 바뀌어 읽지 않습니다' "$f" ;;
     12:open:no-timeout) printf 'timeout 명령이 없어 %s 를 시한 없이 열지 않습니다' "$f" ;;
-    12:open:no-drop) printf 'setpriv·runuser 가 없어(PATH 의 절대 경로 항목에서 찾지 못함) 권한을 내려 %s 를 열 수 없습니다 — root 로 열지 않습니다' "$f" ;;
+    12:open:no-drop) printf 'setpriv·runuser 가 없어(PATH 의 절대 경로 항목에서 찾지 못했거나 찾기 판정 vp_abs_tool 이 실패) 권한을 내려 %s 를 열 수 없습니다 — root 로 열지 않습니다' "$f" ;;
     12:open:*)
       c="${why#open:}"
       case "$c" in
@@ -476,7 +476,7 @@ vp_as_user() {
   elif [[ -n "$vpsp" ]]; then
     drop=("${envx[@]}" "$vpsp" --reuid="$(id -u "$u")" --regid="$(id -g "$u")" --init-groups --)
   else
-    echo "✖ runuser·setpriv 가 없어(PATH 의 절대 경로 항목에서 찾지 못함 — 현재 폴더 · 상대 항목은 보지 않습니다) '$u' 계정으로 권한을 내릴 수 없습니다 — root 로 앱 트리를 실행하지 않습니다." >&2
+    echo "✖ runuser·setpriv 가 없어(PATH 의 절대 경로 항목에서 찾지 못했거나 찾기 판정 vp_abs_tool 이 실패 — 현재 폴더 · 상대 항목은 보지 않습니다) '$u' 계정으로 권한을 내릴 수 없습니다 — root 로 앱 트리를 실행하지 않습니다." >&2
     return 126
   fi
   if (( ! vptty )); then ( vp_drop_exec "${drop[@]}" "$@" ); return; fi
@@ -942,7 +942,7 @@ verify_release_package() {
     # 반증 11k Q1 후속: 권한을 내리는 도구는 vp_abs_tool 하나로 찾고 그 절대 경로로 부른다(command -v 는 POSIX 모드 · 상대 PATH 에서 현재 폴더의 파일을 돌려준다).
     if vpd="$(vp_abs_tool setpriv)"; then drop=("$vpd" --reuid="$runas_uid" --regid="$runas_gid" --clear-groups --)
     elif vpd="$(vp_abs_tool runuser)" && getent passwd "$runas_uid" >/dev/null 2>&1; then drop=("$vpd" -u "$(getent passwd "$runas_uid" | cut -d: -f1)" --)
-    else echo "✖ setpriv·runuser 가 없어(PATH 의 절대 경로 항목에서 찾지 못함) 권한을 내릴 수 없습니다 — 기존 설치본의 도구를 root 로 실행하지 않습니다." >&2; return 3
+    else echo "✖ setpriv·runuser 가 없어(PATH 의 절대 경로 항목에서 찾지 못했거나 찾기 판정 vp_abs_tool 이 실패) 권한을 내릴 수 없습니다 — 기존 설치본의 도구를 root 로 실행하지 않습니다." >&2; return 3
     fi
     # G2 후속 반증 3회차 T-8: 소유 계정이 쓸 수 있는 옛 도구에 root 셸의 환경(다른 비밀 · NODE_OPTIONS 류)을 넘기지 않는다 — 도구가 읽는 둘 + PATH 만(값이 비밀이 아닌 것)
     ( cd / && "${drop[@]}" /usr/bin/env -i PATH="$PATH" CONFIG_DIR="$cdir" UPGRADE_SIGNATURE_POLICY="$pol" "$node" "$js" "$@" )

@@ -1299,14 +1299,20 @@
         다시 찾지 않게). 쓰는 곳: `vp_as_user` 세 사본(release-verify-lib.sh · otp-enroll.sh · user-admin.sh — 도우미로 함께 복사 · 사본 일치 시험) · `vp_safe_read` · `_vp_verify_run`(설치본 도구로 하는 서명 확인) ·
         실행 래퍼(`declare -f` 목록). 못 찾았을 때의 사유 문구는 'PATH 의 절대 경로 항목에서 찾지 못함' 을 밝힌다(반증 11k R1).
       - 시험: G2c(`--norc` + 표준 입력 ignore 로 CI 조건 재현 · `exported=0 · 1` 를 셸 내장 명령으로 확인 · 상대 · 빈 · 해제 PATH · POSIX 세 모드 · 맨 이름 실행 소스 스윕) ·
-        G2j(vp_safe_read 두 갈래 × 내보냄 두 경우 · POSIX 세 모드 · `_vp_verify_run` 소스 고정 — 이 함수는 행동 시험 없음) · G2k(vp_abs_tool — PATH 17가지 × 일반 · `--posix` · `POSIXLY_CORRECT` · sh 이름).
+        G2j(vp_safe_read 두 갈래 × 내보냄 두 경우 · POSIX 세 모드 · `_vp_verify_run` 소스 고정 — 이 함수는 행동 시험 없음) · G2k(vp_abs_tool — PATH 19가지 × 일반 · `--posix` · `POSIXLY_CORRECT` · sh 이름 — 모드마다 셸 안에서 POSIX 켜짐을 확인 · 현재 폴더에도 실행 파일을 둬 빈 · '.' 사례가 실제로 가른다 · 첫 일치).
       - 변이(사본): 11j 유효 10건 모두 잡힘(M2~M6 · 첫 실행 M8 · 기준 33ed335e7 고정 재실행 M1′ · M7′ · M7b · M8′) · 11k 5/5(기준 240c0a813) · 11l 9/9(기준 52db6b191 — 실행 래퍼에서 판정을 빼면
         런처 실행 시험 14건이 잡는다). **정정**: 첫 변이 실행은 '수정 전' 을 `HEAD` 로 잡아 도중 커밋 뒤 M7 · M8 이 수정본 함수로 돌았다 — M7 은 무의미하게 살아남아 제외, M1 은 기준이 흔들려 재실행으로 대체,
         첫 M8 은 실제로는 '수정 함수 + 시험 조건 되돌림' 이라 그 이름(+ 옛 함수)이 틀렸고 결과는 유효(반증 11k Q2 — 기록 시각으로 확인). 관련 시험 16파일 243건(통과 242 · 건너뜀 1).
-      - 반증 기록: 11j must 0 · should 0 · nit 2 · 참고 5 / 11k must 0 · should 0 · nit 2 · 참고 4 / 11l 은 아래.
+      - 반증 기록: 11j must 0 · should 0 · nit 2 · 참고 5 / 11k must 0 · should 0 · nit 2 · 참고 4 / 11l(39613cfba) must 0 · should 1 · nit 2 · 참고 10 — 제품 코드 결함 0.
+        11l S1(변이 생존 — 재현): '앞에서부터 첫 일치' 를 고정한 시험이 없었다(마지막 일치 변이가 관련 16파일을 통과) → G2k · G2c 에 두 절대 항목 사례. N1(재현): G2c 의 'sh 이름' 모드는
+        spawn argv0 가 noTty 의 setsid 에 붙어 POSIX 가 꺼진 채 돌았다 → sh 라는 이름의 링크로 띄우고 모드마다 `[[ -o posix ]]` 를 확인. N2: G2k 의 현재 폴더 사례가 현재 폴더에 도구가 없어
+        아무것도 가르지 못했다(작성 실수) → 현재 폴더에도 실행 파일. R5: 사유 문구에 '찾기 판정 실패' 도 포함. 변이(사본 · 기준 1bf5b210d) 3/3(마지막 일치 · type -P 꼴 판정 · 링크 없는 sh 모드).
+        이후 바뀐 것은 시험 · 사유 문구뿐이라 반증 회차를 더 돌리지 않았다(변이로 확인 — 11i 와 같은 기준).
       - 참고(그대로): 남은 맨 이름 실행(`cat` 중계 · `true` pdeathsig 확인 · 호출부 명령의 첫 낱말 `env`)은 내린 뒤 · 권한 이득 없음이고 PATH 를 내보내지 않아도 기본 경로에서 찾힌다(실측) ·
         `setsid` · `timeout` · `stat` · `id` 같은 root 쪽 맨 이름 명령은 셸이 같은 조회로 확인 · 실행한다(PATH 에 상대 항목이 sbin 보다 앞서는 root 셸은 이 함수 밖에서도 현재 폴더를 실행한다 —
-        권한 도구만 이 판정으로 좁혔다) · install.sh `vp_sec_can_run` 의 runuser(`/usr/bin/test` 만 실행 · install.sh 는 useradd 같은 sbin 맨 이름을 여럿 부른다)는 범위 밖 ·
+        권한 도구만 이 판정으로 좁혔다) · install.sh `vp_sec_can_run` 의 runuser 는 범위 밖(반증 11l R6 재현: PATH `/usr/bin:/bin:.` 이면 현재 폴더의 가짜가 root 로 실행 — 확인 · 실행이 같은 조회 ·
+        `/usr/bin/test` 만 실행 · install.sh 는 useradd 같은 sbin 맨 이름을 여럿 부르므로 runuser 하나만 바꾸면 부분 수정 — 설치 스크립트 맨 앞 PATH 고정은 사용자 결정 대기) ·
+        vp_abs_tool 이 정의되지 않은 경로(옛 형식 패키지 등)는 모두 실패 닫힘(vp_as_user 126 · vp_safe_read 12 · _vp_verify_run 3 — 반증 11l R5 실측) ·
         실행 권한 없는 runuser 만 있으면 setpriv 가 있어도 126 이던 것(type -P 는 실행 파일이 없으면 실행 못 하는 파일을 돌려준다 — 반증 11j R5)은 이제 setpriv 로 내린다(`-x` 판정 · G2k 는 판정만 시험 — vp_as_user 로는 판독) · Rocky 9 실제 호스트 · GitHub 러너의 bashrc 는 확인하지 않았다(결과로 추정).
     - **main 3.83.0 병합 반증 1(권한 내리기 · keys 런처 — 2026-12-06 에이전트)**: 세 경로(pty · 떼어 냄 · 터미널 없음)의 이름 떼기와 키 전달 · git 소스 래퍼(uid 65534 · 이상한 이름 0 ·
       VP_ROOT_ONLY 정리 · 표준 입력 중계 · 종료 코드) · 신호 전달 · 사본 일치(함수 9개 md5)를 실행으로 확인 — 결함 없음. 시험 공백과 참고를 고쳤다:
