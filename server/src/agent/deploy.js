@@ -88,7 +88,7 @@ function installerOrder(a, b, central = null) {
 }
 
 /** 설치 패키지로 쓸 수 있는 파일의 조건(화면 · 배포 사유 공용 — 웹 AgentDeploy 의 안내와 같은 글자를 시험이 대조). */
-export const INSTALLER_RULE_TEXT = '허용 폴더는 download/ · 에이전트 설치 패키지 자동 다운로드 탭의 저장 경로 · 환경변수 PACKAGE_DIR(없으면 설정 폴더의 packages/) 세 곳이고, 그 안의 일반 파일이며 이름이 vmware-portal-offline-<판>-el9(또는 cent9)-x64.tar.gz 꼴이어야 합니다 — 심볼릭 링크는 링크 이름과 실파일이 모두 이 조건이어야 하며, 하위 폴더의 파일은 자동 선택에서 빠지고 지정 경로로만 씁니다';
+export const INSTALLER_RULE_TEXT = '허용 폴더는 download/ · 에이전트 설치 패키지 자동 다운로드 탭의 저장 경로 · 환경변수 PACKAGE_DIR(없으면 설정 폴더의 packages/) 세 곳이고, 그 안의 일반 파일이며 이름이 vmware-portal-offline-<판>-el9(또는 cent9)-x64.tar.gz 꼴이어야 합니다 — 심볼릭 링크는 링크 이름과 실파일이 모두 이 조건이어야 하며, 자동 선택은 각 폴더 맨 위의 이름만 보므로 하위 폴더의 파일은 지정 경로(또는 맨 위의 링크)로 씁니다';
 export const INSTALLER_PATH_REFUSED_TEXT = `지정한 설치 패키지 경로를 쓸 수 없습니다(${INSTALLER_RULE_TEXT}). 경로를 고치거나 비워 자동 선택을 쓰세요.`;
 
 /** 허용 폴더의 실경로(못 읽는 폴더는 뺀다). */

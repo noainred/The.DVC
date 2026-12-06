@@ -514,11 +514,15 @@ test('반증 5회차 nit(N4) — 지정 경로를 쓸 수 없으면 \'경로를 
     assert.match(r.reason, /download\/ · 에이전트 설치 패키지 자동 다운로드 탭의 저장 경로 · 환경변수 PACKAGE_DIR/);
     assert.doesNotMatch(r.reason, /경로를 지정하세요/);
     // 운영 반증 6회차 범위 밖 관찰: 글자가 아닌 참값 경로는 던지지 않고 같은 거절 문구(SSH 전)
-    for (const bad of [12345, ['x'], { p: 'vmware-portal-offline-9.9.9-el9-x64.tar.gz' }, true]) {
+    // 운영 반증 7회차 nit 3(변이 G5 — String() 으로 바꿔 계속 판정): 글자로 바꾸면 허용 폴더 안 · 규칙 이름 · 실재 파일이 되는 배열도 거절한다
+    const inPkg = put(PKG, inst(CUR), 0);
+    assert.ok(dep.resolveInstaller(inPkg), '전제: 같은 경로를 글자로 주면 쓴다');
+    for (const bad of [12345, ['x'], { p: 'vmware-portal-offline-9.9.9-el9-x64.tar.gz' }, true, [inPkg]]) {
       assert.equal(dep.resolveInstaller(bad), null, JSON.stringify(bad));
       const rb = await dep.deployAgent(target(), { installerPath: bad });
       assert.equal(rb.ok, false, JSON.stringify(bad)); assert.equal(rb.reason, dep.INSTALLER_PATH_REFUSED_TEXT, JSON.stringify(bad));
     }
+    clear(PKG);
     const none = await dep.deployAgent(target());   // 지정 없음 · 폴더 비어 있음 — 예전 안내 + 같은 조건
     assert.match(none.reason, /찾을 수 없습니다\. download\/ 에 두거나 경로를 지정하세요/);
     assert.ok(none.reason.includes(dep.INSTALLER_RULE_TEXT));

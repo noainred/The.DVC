@@ -316,7 +316,7 @@ describe('C5-02 Edge 설치 — 대상·설치 패키지 조회 실패', () => {
     expect(INSTALLER_RULE_TEXT).toMatch(/심볼릭 링크는 링크 이름과 실파일이 모두 이 조건/);   // 운영 반증 6회차 nit 2 ②: 지정 경로 · 자동 선택 모두 링크 이름을 먼저 본다
     expect(INSTALLER_RULE_TEXT).toMatch(/el9\(또는 cent9\)/);                                // ①: INSTALLER_RE 는 el9|cent9
     expect(INSTALLER_RULE_TEXT).toMatch(/PACKAGE_DIR\(없으면 설정 폴더의 packages\/\)/);     // ③: config.packages.dir 기본값
-    expect(INSTALLER_RULE_TEXT).toMatch(/하위 폴더의 파일은 자동 선택에서 빠지고 지정 경로로만/);
+    expect(INSTALLER_RULE_TEXT).toMatch(/자동 선택은 각 폴더 맨 위의 이름만 보므로 하위 폴더의 파일은 지정 경로\(또는 맨 위의 링크\)로/);   // 운영 반증 7회차 nit 2: 맨 위 링크 → 하위 폴더 실파일은 자동 선택이 고른다
     expect(INSTALLER_RULE_TEXT).not.toMatch(/경로를 지정하세요/);   // 지정 경로 거절 문구(INSTALLER_PATH_REFUSED_TEXT)에도 실린다 — '경로를 지정하세요' 가 아니다(agent/CLAUDE.md)
     const hostInput = all(rt, (e) => e.type === 'input' && e.props.placeholder === '10.30.0.21')[0];
     hostInput.props.onChange({ target: { value: '10.30.0.21', type: 'text' } }); await flush();

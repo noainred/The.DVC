@@ -130,10 +130,11 @@ describe('포탈 백업 — 비밀 키 없음 표지', () => {
     expect(txt).toContain('포탈 백업');
     expect(txt).toContain(BACKUP_KEY_NOTE);
     // 반증 4회차 should(1): 상태 파일은 백업에 들어간다(변경 감시에서만 빠진다) — 소개 문단이 '상태 파일 제외' 라고 말하지 않는다
-    expect(txt).toContain('중앙의 폴러 · 엣지 push 가 다시 쓰는 상태 파일(중앙이 받은 엣지 수집본 포함)은 담지만');
-    // 운영 반증 6회차 nit 1: 엣지는 push 때 상태 파일을 빼고 보내고 번들의 edges.<agent>.files 는 그 집합 그대로다 — 엣지 사본에 상태 파일이 있다고 말하지 않는다
-    expect(txt).toContain('엣지별 사본은 엣지가 push 한 설정만이라 엣지 쪽 상태 파일은 없습니다');
-    expect(txt).not.toMatch(/(?<!중앙의 )폴러 · 엣지 push 가 다시 쓰는 상태 파일\(엣지 수집본 포함\)/);
+    // 운영 반증 7회차 nit 1: 이 화면은 엣지 포탈에도 뜨고 엣지 자신의 백업에는 엣지의 상태 파일이 들어간다 — 주어는 '이 포탈' ('중앙의' 로 좁히면 엣지 화면에서 틀린다)
+    expect(txt).toContain('이 포탈의 폴러가 다시 쓰는 상태 파일(중앙이면 엣지 push 로 받은 엣지 수집본 포함)은 담지만');
+    // 운영 반증 6회차 nit 1: 엣지는 push 때 상태 파일을 빼고 보내고 중앙 번들의 edges.<agent>.files 는 그 집합 그대로다 — 엣지 사본에 상태 파일이 있다고 말하지 않는다
+    expect(txt).toContain('중앙 백업의 엣지별 사본은 엣지가 push 한 설정만이라 엣지 쪽 상태 파일은 없습니다');
+    expect(txt).not.toMatch(/중앙의 폴러/);
     // 반증 5회차 should(S1): 엣지 수집본(central-fleet 등)은 상태 파일로 번들에 들어간다 — '엣지 수집본 … 제외' 라고 말하지 않는다
     expect(txt).not.toMatch(/엣지 수집본 · IP 스캔 결과\) · 대용량 DB/);
     expect(txt).toContain('큰 수집 파일 4개');
