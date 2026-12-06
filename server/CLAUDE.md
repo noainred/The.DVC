@@ -244,6 +244,8 @@
 - **보안 잔여 11-27 M3(users.json OTP 시드 봉인)**: 시드(`USER_SECRET_FIELDS`)는 레코드 단위 봉인(`openRecordFields`/`sealRecordFields` — 일반 경로 금지) ·
   복호 실패는 암호문 보존(비밀번호로 내려가지 않음) · 콘솔 도구는 `disallowKeyCreation` + `secrets-keycheck`(같은 키일 때만 새 봉인 — **키를 쓰는 새 독립 실행 스크립트도 부를 것**) ·
   흔적 판정은 모든 SECRET_FILES 에서 봉인 칸 값만(`fileTextHasSealed` 하나 — 표시 이름 · 매핑 이름 한 줄이 평문 설치를 잠갔다 · G2 후속 `secResidual1127G2Evidence`). 상세 `src/security/CLAUDE.md` · `docs/rules/security-api.md`. 회귀 `secResidual1127TotpSeal`.
+- **신뢰 경계 입력의 봉인 모양 값은 400 `SEALED_INPUT`**(G2 후속 반증 S-3 — 엣지 자기등록 collectorToken 한 줄이 `_keyMissing` 으로 설치 전체의 비밀 저장을 멈췄다): 판정 `secretVault.sealedInputPath` 하나 ·
+  배선은 전역 JSON 파서 바로 뒤 `security/sealedInput.js`(자기 파서 라우터는 핸들러 첫 문장 `rejectSealedInput` — 수집기 /idrac-scan) · 제외 `SEALED_INPUT_SKIP` 을 넓히면 시험 · 문서를 함께 · 본문 칸 이름이 저장 칸과 다르면 `INPUT_ALIAS_FIELDS` 에. 회귀 `secResidual1127G2Input`.
 - **134회차**: 설정 · 비밀 · 등록부 파일 유무를 `fs.existsSync` 로 가르지 말 것(stat 실패도 false — 권한 · 계정 · 폐기 목록 · 키가 '없음' 으로 열렸다). 곧바로 읽어 ENOENT 만 없음 · `util/fileMissing.js` · 분류표 `existsSyncSweep134`.
 
 ## 옮긴 절 (2026-10-20 — 이 파일을 짧게 유지하려고)

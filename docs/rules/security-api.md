@@ -853,20 +853,55 @@
       sudo 는 `--preserve-env=목록` 을 명령줄의 `VAR=값` 과 같은 경로로 정책 플러그인에 넘기고 기록 줄의 `ENV=SECRETS_KEY=<값>` 으로 남긴다(sudo 1.9.15p5 실측 — /var/log/secure · journald ·
       원격 syslog 면 호스트 밖. 대조: `sudo -E` 는 ENV= 를 남기지 않았다 · Rocky 9 의 1.9.5p2 는 직접 실행하지 않음 — 추정). 주석 셋과 위 규칙 줄의 '환경이라 sudo 로그에 안 남는다' 는 틀렸다
       (/proc cmdline 에 안 남는다는 것만 맞다). 이제 `vp_as_user`(runuser → setpriv — 라이브러리 · 두 래퍼 글자 같은 사본)로 내리고, 둘 다 환경을 그대로 넘기므로 root 셸 export 는
-      `vp_env_scrub` 이 허용 목록(PATH · TERM · LANG · LANGUAGE · LC_* · TZ · SECRETS_KEY)만 남긴다(sudo env_reset 이 하던 몫). 실측(util-linux 2.39.3 · 가짜 /dev/log · 격리 마운트 이름공간):
-      runuser -u(--login 없음)는 export 된 키를 넘기고 HOME · SHELL · USER · LOGNAME 만 대상 계정 것으로 바꾸며 기록은 PAM 세션 줄(`session opened for user nobody … by (uid=0)`)뿐 ·
-      setpriv 는 환경을 그대로 넘기고 아무것도 기록하지 않는다(HOME 은 root 것 그대로 — 정리 대상). 키는 어느 조상 프로세스 명령줄에도 없다. `--pty`(터미널) 경로는 이 컨테이너가 pty 를
-      만들지 못해 실측하지 못했다(코드 경로는 같다 — 추정). 규칙: **키를 다루는 권한 내림에 sudo 를 쓰지 않는다**(`--preserve-env=…SECRETS_KEY` · sudo 줄의 `SECRETS_KEY=` · `env … SECRETS_KEY=` 는
+      `vp_env_scrub` 이 허용 목록(PATH · TERM · LANG · LANGUAGE · LC_* · TZ · SECRETS_KEY · SUDO_USER)만 남긴다(sudo env_reset 이 하던 몫 — SUDO_USER 는 반증 S-1 로 더했다, 아래). 실측(util-linux 2.39.3 · 가짜 /dev/log · 격리 마운트 이름공간):
+      runuser -u(--login 없음)는 export 된 키를 넘기고 HOME · USER · LOGNAME 만 대상 계정 것으로 바꾸며(정정 — 처음 'SHELL 도' 라 적었으나 셸을 쓰지 않아 SHELL 을 세우지 않는다: 반증 N-4 실측) 기록은 PAM 세션 줄(`session opened for user nobody … by (uid=0)`)뿐 ·
+      setpriv 는 환경을 그대로 넘기고 아무것도 기록하지 않는다(HOME 은 root 것 그대로 — 정리 대상). 키는 어느 조상 프로세스 명령줄에도 없다. `--pty`(터미널) 경로는 정정 — 처음 '이 컨테이너가 pty 를 만들지 못해
+      실측하지 못했다' 고 적었으나 python `pty.fork()` 로 실측된다(반증 N-4): 부모 tty 와 다른 새 pty · 종료 코드 그대로 · 키 전달(G3c 가 고정). 규칙: **키를 다루는 권한 내림에 sudo 를 쓰지 않는다**(`--preserve-env=…SECRETS_KEY` · sudo 줄의 `SECRETS_KEY=` · `env … SECRETS_KEY=` 는
       소스 스윕이 막는다). 회귀 `server/test/secResidual1127G2Sudo.test.js`(스윕 · 사본 대조 · 실제 래퍼 실행 · 가짜 /dev/log 기록 — root 전용 두 건은 CI 일반 계정에서 건너뜀 · 변이 10/10).
     - **[7] 봉인 흔적 판정은 모든 SECRET_FILES 에서 봉인 칸 값만**(재현): users.json 밖의 파일은 원문 정규식이라 operator(`remote.access` 기본 권한)의 quick-connect 매핑 이름
       'enc$1$aes-256-gcm$15$x' 한 줄(remote-access.json)이 정책 파일 없는 평문 설치를 unavailable · locked 로 만들었다 — 장비 비밀 저장 · 기존 평문 비밀이 든 파일 재저장 · 매핑 삭제 저장 ·
-      OTP 새 키 발급이 전부 SECRETS_POLICY_UNAVAILABLE(재시작 뒤 — 흔적 판정은 정책 파일 · 신뢰 사본이 없을 때, 암호화 정책인데 키가 없을 때(새 키를 만들지 않음), 콘솔 도구의 키 없음 안내에서 돈다). 판정 코어를 `secretVault.js fileTextHasSealed(name, text)` 하나로 일반화했다:
+      OTP 새 키 발급이 전부 SECRETS_POLICY_UNAVAILABLE(정정 — 처음 '재시작 뒤' 라 적었으나 실행 중에도 흔적 기억 시한(30초) 안에 잠겼다: 반증 N-5 재현 · 흔적 판정은 정책 파일 · 신뢰 사본이 없을 때, 암호화 정책인데 키가 없을 때(새 키를 만들지 않음), 콘솔 도구의 키 없음 안내에서 돈다). 판정 코어를 `secretVault.js fileTextHasSealed(name, text)` 하나로 일반화했다:
       칸 = `sealedFieldsOf(name)` — 일반 파일은 SECRET_FIELDS ∪ FILE_EXTRA_SECRET_FIELDS[파일](sealSecretsDeep · migrateSecretFiles 와 같은 집합 · 어느 깊이든 **객체의 키**만 · 배열 원소는
       봉인하지 않으므로 보지 않는다), users.json 은 레코드 칸(M3 반증 1회차 그대로). 원문에 봉인 모양이 없으면 파싱하지 않고(평문 설치 비용 불변), 파싱 실패는 원문 정규식(보수 쪽),
       순회는 재귀 없이. 진짜 봉인 값이 봉인 칸에 있으면 그대로 잠근다(키 분실 · 정책 유실 — 시험이 파일별로 고정). **새 봉인 칸(파일 한정 칸 · `sealSecret` 직접 호출)은 FILE_EXTRA_SECRET_FIELDS 에**
       넣을 것 — 회귀 `server/test/secResidual1127G2Evidence.test.js` G8 이 소스(봉인 호출이 넘기는 칸 · `sealSecret` 직접 호출처 등록표)와, G8b 가 실제 암호화 저장본과 판정 칸을 대조한다
-      (변이 13 중 12 잡힘 — 남은 1건은 원문 사전 거름 제거로 판정이 같은 동치 변이). 한계: 관리자가 **진짜 비밀 칸**(예: 장비 비밀번호)에 봉인 모양 글자를 넣으면 여전히 흔적이다(설계 —
-      그 칸은 봉인 대상이라 진짜 봉인과 구별할 수 없다) · JSON 을 손으로 고쳐 '$' 를 \u0024 로 쓴 봉인은 사전 거름이 보지 않는다(저장 경로는 그렇게 쓰지 않는다).
+      (변이 13 중 12 잡힘 — 남은 1건은 원문 사전 거름 제거로 판정이 같은 동치 변이). 한계(정정 — 반증 S-3): 처음 '관리자가 **진짜 비밀 칸**에 봉인 모양 글자를 넣으면 여전히 흔적' 이라 적었으나 틀렸다 —
+      그 칸에 쓰는 주체는 관리자만이 아니라 엣지 자기등록(공유 CENTRAL_TOKEN 이면 아무 엣지 — collectorToken → collectors.json token) · 범위 admin(guest-scans guestPass)도 있었고,
+      결과는 정책 잠금보다 큰 `_keyMissing`(모드와 무관하게 모든 비밀 저장 거절 · 화면으로 되돌릴 수 없음)이었다. 이제 입력에서 400 으로 거절한다(아래 S-3).
+      이미 디스크에 든 값은 여전히 흔적이다(봉인 칸이라 진짜 봉인과 구별할 수 없다 — 복구는 아래 S-3) · JSON 을 손으로 고쳐 '$' 를 \u0024 로 쓴 봉인은 사전 거름이 보지 않는다(저장 경로는 그렇게 쓰지 않는다).
+    - **반증(2026-12-06 — must 0 · should 3 · nit 6) 반영**:
+      - S-1 감사 기록의 호출자: 허용 목록에 SUDO_USER 가 없어 `user-admin.js audit()` 의 '(sudo:이름)' 이 사라졌다(root 소유 래퍼 경로와도 어긋남) — 남긴다(세 사본 · 라이브러리 원본 대조 유지).
+        G3b(root)가 실제 메뉴로 계정을 만들어 audit.ndjson 상세 끝의 '(sudo:alice)' 와 비밀번호 미기재를 본다.
+      - S-2 `vp_as_user` 실패 닫힘(runuser · setpriv 둘 다 없음 → 126 · 명령 미실행)을 root 없이 도는 함수 단위 시험으로 고정(G2c — 가짜 PATH 세 갈래 · 세 사본). 변이 `return 126 → "$@"` 가 잡힌다.
+      - N-1 runuser · setpriv 는 root 셸 umask 를 그대로 넘긴다(sudo 는 022 와 합집합) — scrub 이 `umask | 022` 로 합친다(더 엄격한 값은 그대로).
+      - N-2 compgen 이 없는 bash 면 scrub 이 아무것도 못 떼고 rc 0 이었다 — 이제 실패(rc 1)하고 래퍼가 `vp_env_scrub || exit 126` 으로 내리지 않는다(실패 닫힘).
+      - N-3 scrub 지역 변수(`n` · `_d` · `_f`)와 같은 이름의 root export 가 안 떼어졌다 — `__vp_scrub_*` 로 바꿨다. N-4 · N-5 는 위 [6] · [7] 의 정정.
+      - N-6 G8 소스 대조가 이름공간 들여오기(`import * as V` · `V.sealSecret(`) · 동적 import 의 멤버 호출 · 구조 분해 별칭 · 값으로 꺼내기를 보지 않았다 — 넷 다 대조에 넣었다(지금 위반 0).
+      - 남긴 것: root 소유 래퍼(`vp_write_launcher`)는 scrub 이 없다 — sudo 로 불리는 전제(env_reset)라 `su -` 셸에서 직접 부르면 root export 가 서비스 계정으로 간다(기존 동작 · 이 수정 범위 밖).
+    - **S-3 신뢰 경계 입력의 봉인 모양 값은 400 `SEALED_INPUT`**(기존 결함 — 반증 실제 라우트 재현: 엣지 한 대의 `collectorToken:'enc$1$aes-256-gcm$15$x'` 한 줄 →
+      collectors.json token → 다음 읽기에서 `_keyMissing` → 다른 엣지 자기등록 · 모든 비밀 저장 500/거절):
+      - 판정 코어는 `secretVault.js sealedInputPath(body)` 하나 — 칸 = `inputSecretKeys()`(SECRET_FIELDS ∪ 모든 FILE_EXTRA_SECRET_FIELDS 칸 ∪ 본문 별칭 `INPUT_ALIAS_FIELDS`:
+        `rmaPassword` → rma-agents.json password) · 값이 문자열이면 앞 공백을 뗀 `isSealed` · 배열이면 첫 원소 머리(저장 경로의 String() 강제가 같은 글자를 만든다) ·
+        어느 깊이든 객체 키 · 순회는 재귀 없이(깊이 2만 · 20만 행 시험) · 응답은 칸 경로만(값 미기재) · 콘솔 경고는 경로 · 칸별 1분에 한 번.
+      - 배선 `security/sealedInput.js`: 전역 JSON 파서 바로 뒤 · 모든 /api 라우터 앞에 `sealedInputGuard()` 한 번 + 전역 · BIG_JSON 파서의 `verify: sealScanVerify`(원문에 'enc$1$' 도 `\u` 탈출도
+        없고 utf-8 이면 순회하지 않는다 — JSON 의 다른 탈출은 이 여섯 글자를 만들지 못한다 · utf-16/32 는 순회). 전역 파서보다 먼저 마운트되는 자기 파서 라우터는 둘뿐이고
+        (`routes/collector.js` · `routes/bmEvents.js` — 시험이 목록을 고정) 비밀 칸을 쓰는 곳은 수집기 `/idrac-scan`(중앙이 보낸 iDRAC · iLO 비밀번호 → 엣지 idrac.json) 하나라 자기 파서에 verify 를 붙이고
+        핸들러 첫 문장에서 `rejectSealedInput`(같은 판정 · 제외 목록 없음)을 부른다 — 라우트 선언의 게이트 목록은 API 문서 생성기가 읽으므로 입력 검사를 거기 넣지 않는다.
+      - (a) 전수: 본문이 SECRET_FILES(37개) 비밀 칸으로 가는 경로 중 낮은 신뢰는 엣지 자기등록(`/api/central/register-collector` collectorToken) · 범위 admin(`PUT /api/admin/security/guest-scans` guestPass) ·
+        중앙 → 엣지(`/api/collector/idrac-scan`). 엣지 push(inventory 등 BIG_JSON)는 SECRET_FILES 에 쓰지 않지만 전역 배선이 함께 덮는다. 나머지는 전 법인 관리자 등록부 라우트다.
+      - (b) 전역 미들웨어를 고른 근거: 라우트별로 넣으면 새 라우트가 빠뜨릴 때 같은 결함이 재발한다 · 정상 입력이 봉인 접두로 시작할 이유가 없다 · 저장 층 검사는 암호화 정책이 봉인 값을
+        그대로 다시 쓰는 것과 구별할 수 없다 · 입력에서 복호해 확인하는 방식은 요청마다 scrypt(서비스 거부)와 키 생성 부작용이 있어 버렸다.
+        봉인 값을 정당하게 싣는 경로를 먼저 찾았다: 백업 복원은 디스크의 아카이브 이름만 받는다(본문 아님) · 엣지 설정 사본(`agent-config`)은 파일 이름 키 아래 문자열이라 걸리지 않는다(200 시험) ·
+        **vCenter 등록부 JSON 가져오기**(`/api/admin/vcenters/import` — 같은 포탈의 암호화된 vcenters.json 을 화면에서 올리는 경로 · 전 법인 admin + csvPerm)만 걸려 제외했다.
+        로그인(`/api/auth/login`)은 아무 파일에도 쓰지 않아 제외(그런 글자로 시작하는 기존 비밀번호를 400 으로 잠그지 않게). 제외 목록 `SEALED_INPUT_SKIP` 은 시험이 그대로 대조한다(넓히면 시험 · 이 줄을 함께).
+        iDRAC · 할당 JSON 가져오기는 화면에 JSON 경로가 없어 거절 쪽에 남겼다(시험).
+      - (c) 한계: CSV 글 가져오기(`{csv:'…'}` 본문 — 전 법인 관리자) · JSON 이 아닌 본문(원문 · multipart) · WebSocket · 쿼리 문자열 · 엣지가 중앙 응답에서 받는 값(중앙 신뢰)은 이 판정을 타지 않는다.
+        본문 별칭(`INPUT_ALIAS_FIELDS`)은 손으로 맞춘다 — 본문 칸 이름이 저장 칸과 다른 새 라우트는 여기에 더할 것.
+      - 이미 위조 값이 디스크에 있는 설치: 키 없음 · 정책 잠금 문구가 이제 **봉인 값이 든 파일 이름**과 위조 값 안내(`FORGED_SEAL_GUIDE`)를 싣는다. 복구 = `SECRETS_KEY_LOST=true` 로 한 번 재시작
+        (키가 생기고 위조 값은 열리지 않아 빈 값) → 정책 파일이 없던 설치는 설정 › 자격증명 저장 방식에서 방식을 한 번 저장(그 전에는 새 키 파일이 흔적이라 정책 잠금) → 그 항목의 비밀을 다시 입력하거나 항목 삭제 →
+        env 줄 제거. 정책 파일이 있는 평문 설치는 재시작만으로 저장이 돌아온다(시험 I5 · I5b — 단계마다 실제 자식 프로세스).
+      - 회귀 `server/test/secResidual1127G2Input.test.js`(I1 판정 · I2 배선 단위 · I3 평문 포탈 실제 HTTP — 자기등록 · 탈출 · utf-16 · BIG_JSON · guest-scans · /idrac-scan · I3b 암호화 포탈의 vCenter 가져오기 왕복 ·
+        I4 정적 배선 · I5/I5b 복구) · 반증 반영 변이 38/38 잡힘(래퍼 12 · 입력 22 · 흔적 대조 4 — `secResidual1127G2Sudo` · `G2Input` · `G2Evidence`).
 
 - **root 로 넘기는 sudo 는 인자 무제한 명령을 허용하지 않는다 — root 소유 인자 검사 래퍼**(보안 잔여 11-27 M-5 — 2026-09-12 감사 M-5 · 2026-11-08 OLD-1 · 사용자 결정 '래퍼로 제한' ·
   `packaging/offline/vmware-portal-firewall-cmd` → `/usr/local/libexec/vmware-portal-firewall-cmd` · 상세 `server/src/hostaccess/CLAUDE.md` '실행 경계' · 회귀 `server/test/secResidual1127FwWrapper.test.js` 16개 · 변이 45 중 44):
