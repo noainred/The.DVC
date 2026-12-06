@@ -42,7 +42,7 @@
   · **선택 목록은 화면이 쓰는 칸만**: 다른 화면의 선택 목록에 등록부 항목을 통째로 싣지 않는다 — 법인은 `datacenter/store.js datacenterChoices()`(id · name). 메모 · 지역 같은 관리 칸은 관리자 등록 화면 라우트에만 있고
     그 라우트의 데모 판본은 메모를 비운다(`demoMasked.notes` — 데모 법인을 가를 표지가 없어 데모 법인의 메모도 빈다). 판정은 `datacenter/store.js datacenterDemoView` 하나(반증 7회차):
     **허용 목록**(id · name · region · note — `{ ...d, note: '' }` 같은 거부 목록은 손으로 넣은 칸을 싣는다) · 리전도 관리자가 적는 글자라 **인벤토리 vCenter 지역 값(요청자 조회 범위)과 같은 것만**
-    (operator 도 /vcenters 로 받는 값 · 데모 법인은 vCenter 지역을 쓴다 — 다르면 비우고 `demoMasked.regions`) · 순서 라우트(datacenter-order)도 같은 판정. '다른 라우트로는 안 나간다' 는 주장은 grep 과 operator 호출로 확인한 뒤에 적는다(6회차 전제 오류 — operator 도 도구 다섯 곳에서 note 를 받았다).
+    (operator 도 /vcenters 로 받는 값 · 데모 법인은 vCenter 지역을 쓴다 — 다르면 비우고 `demoMasked.regions` · 범위 데모 계정은 범위 안 사이트 지역만 근거 · operator 와 같은 것은 지역 '값' 뿐이고 법인 ↔ 지역 연결은 아니다 — 작은 어휘라 수용) · 순서 라우트(datacenter-order)도 같은 판정. '다른 라우트로는 안 나간다' 는 주장은 grep 과 operator 호출로 확인한 뒤에 적는다(6회차 전제 오류 — operator 도 도구 다섯 곳에서 note 를 받았다).
     **데모 요청은 전역 등록부를 쓰지 않는다** — 조회가 부수 효과로 쓰는 백필(법인 자동 생성)은 범위 계정과 같이 데모 계정에서도 건너뛴다.
   · **Bareos 데모 판본 = 데모 Director 만**: `routes/api/bareosBackup.js bareosSettingsFor(user)`(→ `bareos/demoView.js demoDirectorSettings` — `isDemoActive() === true` 일 때만 설정 그대로, 아니면 Director · 매핑 0개 + 뺀 수) ·
     기록 판정 `bareosRecordShown(view)` · 뺀 수 `demoMaskedFields` → `demoMasked.{directors, groups, corps, runs}`. 목록 · 그룹 트리 · 진행 현황 · 재해 복구 점검/회차 · 복원 검증 · 등록 후보 GET 이 이 하나를 탄다.

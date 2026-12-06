@@ -158,6 +158,16 @@ function harnessScript() {
       while (j.id && Date.now() < u2 && (FJ.getFlowJob(j.id) || {}).status !== 'done') await new Promise((r) => setTimeout(r, 50));
     }
     out.r.many_demo = await call('demo', '/api/tools/san-flow');
+    // T-2(재반증 7회차 should — 범위 데모 갈래): 데모 계정에 vCenter 범위를 걸고(관리자 화면이 updateUser 로 거는 것과 같다) 사람 법인 둘을 범위 안 vCenter 에 묶는다 —
+    //   dc-realq2(메모 · 'APAC' — 어느 사이트 지역도 아님) · dc-realq3('유럽' — 범위 **밖** 사이트의 지역). 범위 갈래도 데모 판본(메모 비움)이고, 지역 근거는 범위 안 사이트만이다.
+    const snap0 = store.get();
+    out.scopeVcs = (snap0?.vcenters || []).filter((v) => ['vc-us-east', 'vc-ap-northeast'].includes(v.id)).map((v) => [v.id, v.location?.region || '']);
+    out.allSiteRegions = [...new Set((snap0?.rollups?.sites || []).map((s) => s?.location?.region || s?.region).filter(Boolean))];
+    out.assignScoped = DS.setVcenterDatacenterMany([['vc-us-east', 'dc-realq2'], ['vc-ap-northeast', 'dc-realq3']]);
+    out.scopeSet = auth.updateUser(auth.DEMO_USERNAME, { scope: { vcenters: ['vc-us-east', 'vc-ap-northeast'] } }, { trusted: true });
+    TOK.demo = tok(auth.DEMO_USERNAME);   // 범위를 바꾸면 토큰 판(tv)이 바뀔 수 있다 — 다시 발급
+    out.r.dcScopedDemo = await call('demo', '/api/admin/datacenters');
+    out.r.dcOrderScopedDemo = await call('demo', '/api/admin/datacenter-order');
     srv.close();
     fs.writeFileSync(process.env.CONFIG_DIR + '/harness-out.json', JSON.stringify(out));
     console.log('@@done');
@@ -241,7 +251,7 @@ test('A-3 만들기 폼 GET /api/tools/san-flow/hosts · candidates — 데모 �
   assert.ok(cd.hbas.length > 0 && cd.hbas.every((x) => String(x.deviceId).startsWith('mock-san-')), `데모 판본 후보는 데모 스위치만: ${JSON.stringify(cd.hbas.map((x) => x.deviceId))}`);
 });
 
-test('B-1 GET /api/admin/datacenters — 데모 판본은 사람 법인 note 를 비우고(이름 · 지역은 그대로) 뺀 수를 밝힌다 · 관리자는 원문', () => {
+test('B-1 GET /api/admin/datacenters — 데모 판본은 사람 법인 note 를 비우고(이름은 그대로 · 지역은 vCenter 사이트 지역과 같은 것만) 뺀 수를 밝힌다 · 관리자는 원문', () => {
   const h = harness();
   const adm = h.r.dcAdmin; const dem = h.r.dcDemo;
   assert.equal(adm.st, 200); assert.ok(adm.txt.includes(NOTE) && adm.txt.includes(NOTE_IP), '관리자 판본에 note 원문(시드 확인)');
@@ -329,4 +339,44 @@ test('반증 7회차 T-1 GET /api/tools/san-flow — 사람 작업이 10건을 �
   assert.equal(h.r.many_demo.st, 200);
   assert.ok(b.jobs.length >= 1 && b.jobs.every((j) => String(j.deviceId).startsWith('mock-san-')), `데모 작업이 남아야 한다: ${JSON.stringify(b.jobs.map((j) => j.deviceId))}`);
   assert.equal(b.demoMasked.flowJobs, 13, `뺀 작업 수(사람 2 + 11): ${JSON.stringify(b.demoMasked)}`);
+});
+
+test('T-2(재반증 7회차 should) — 범위 데모 계정: 법인 목록 · 순서 라우트의 범위 갈래도 데모 판본(메모 비움 · 허용 칸) · 지역 근거는 범위 안 사이트 지역만', () => {
+  const h = harness();
+  // 전제(시드가 닿았다): 범위 vCenter 둘의 지역 · 범위 밖에만 있는 '유럽' 이 사이트 지역에 있다 · 할당 · 범위 설정 성공
+  const scopeRegions = new Set(h.scopeVcs.map(([, r]) => r));
+  assert.equal(h.scopeVcs.length, 2, `범위 vCenter 둘이 목 인벤토리에 있다: ${JSON.stringify(h.scopeVcs)}`);
+  assert.ok(h.allSiteRegions.includes('유럽') && !scopeRegions.has('유럽'), `'유럽' 은 범위 밖 사이트 지역: ${JSON.stringify([h.allSiteRegions, h.scopeVcs])}`);
+  assert.ok(!scopeRegions.has('APAC'));
+  assert.equal(h.assignScoped?.ok, true, JSON.stringify(h.assignScoped));
+  assert.equal(h.scopeSet?.ok, true, JSON.stringify(h.scopeSet));
+  // ① /datacenters 범위 갈래(mX — 데모 판본을 빼먹으면 메모 원문이 다시 나간다)
+  const r = h.r.dcScopedDemo;
+  assert.equal(r.st, 200, r.txt.slice(0, 300));
+  assert.ok(!r.txt.includes(NOTE) && !r.txt.includes(NOTE_IP), `범위 데모 판본에 법인 메모가 실렸다: ${r.txt.slice(0, 400)}`);
+  const b = JSON.parse(r.txt);
+  assert.equal(b.scoped, true);
+  const byId = Object.fromEntries(b.datacenters.map((d) => [d.id, d]));
+  assert.ok(byId['dc-realq2'] && byId['dc-realq3'], `범위 안 사람 법인 둘: ${JSON.stringify(b.datacenters.map((d) => d.id))}`);
+  for (const d of b.datacenters) assert.deepEqual(Object.keys(d).sort(), ['id', 'name', 'note', 'region'], `허용 칸만: ${JSON.stringify(d)}`);
+  assert.equal(byId['dc-realq2'].region, '', "'APAC' 는 어느 사이트 지역도 아니다");
+  assert.equal(byId['dc-realq3'].region, '', "'유럽' 은 범위 밖 사이트의 지역 — 범위 계정의 근거가 아니다(mR)");
+  assert.equal(b.demoOnly, true);
+  assert.equal(b.demoMasked?.notes, 1);
+  assert.equal(b.demoMasked?.regions, 2);
+  // ② /datacenter-order 범위 갈래(mS — 원문 지역을 내보내면 'APAC' · '유럽' 이 보인다)
+  const o = h.r.dcOrderScopedDemo;
+  assert.equal(o.st, 200, o.txt.slice(0, 300));
+  const ob = JSON.parse(o.txt);
+  assert.equal(ob.scoped, true);
+  assert.ok(!o.txt.includes('APAC') && !o.txt.includes('"유럽"'), `범위 데모 순서 판본에 지역 원문: ${o.txt.slice(0, 400)}`);
+  for (const d of ob.datacenters) assert.deepEqual(Object.keys(d).sort(), ['id', 'name', 'region']);
+  assert.equal(ob.demoMasked?.regions, 2);
+});
+
+test('nit N-D — 손으로 고친 등록부의 비문자열 region 도 비우고 뺀 수에 센다(datacenterDemoView)', async () => {
+  const { datacenterDemoView } = await import('../src/datacenter/store.js');
+  const v = datacenterDemoView([{ id: 'a', name: 'A', region: 42 }, { id: 'b', name: 'B', region: { x: 1 } }, { id: 'c', name: 'C', region: '' }, { id: 'd', name: 'D' }], new Set(['42']));
+  assert.deepEqual(v.datacenters.map((d) => d.region), ['', '', '', '']);
+  assert.equal(v.demoMasked?.regions, 2, '숫자 · 객체 지역 둘(빈 값 · 없음은 세지 않는다)');
 });

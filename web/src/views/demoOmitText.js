@@ -29,7 +29,8 @@ export function demoOmitNote(d, kind) {
   if (kind === 'corps') return `데모 계정에는 사람이 등록한 Director 의 법인 ${n}곳을 표시하지 않습니다.`;
   if (kind === 'runs') return `데모 계정에는 사람이 등록한 Director 의 회차 ${n}건을 표시하지 않습니다.`;
   if (kind === 'notes') return `데모 계정에는 법인 메모 ${n}건을 표시하지 않습니다(관리자가 적는 자유 글자라 데모 법인의 메모도 비웁니다).`;
-  if (kind === 'regions') return `데모 계정에는 vCenter 지역과 다른 법인 리전 ${n}건을 표시하지 않습니다(관리자가 적는 글자).`;
+  // 재반증 7회차 nit(N-C): '다른' 이 아니라 '확인되지 않은' — 첫 수집 전(사이트 0개)에는 모두 비우므로 이유를 단정하지 않는다
+  if (kind === 'regions') return `데모 계정에는 vCenter 지역으로 확인되지 않은 법인 리전 ${n}건을 표시하지 않습니다(관리자가 적는 글자).`;
   if (kind === 'hosts') return `데모 계정에는 사람이 등록한 엣지 ${n}대의 자원 측정을 표시하지 않습니다 — 위 목록은 이 포탈과 데모 엣지만 보입니다.`;
   return null;
 }

@@ -263,7 +263,7 @@ describe('G7 반증 6회차 — SAN 플로우 · 법인 메모의 데모 판본 
     expect(demoOmitNote({ demoMasked: { devices: 2 } }, 'sanFlow'), '데모 표지 없음').toBe(null);
     expect(demoOmitNote(d({ notes: 3 }), 'notes')).toBe('데모 계정에는 법인 메모 3건을 표시하지 않습니다(관리자가 적는 자유 글자라 데모 법인의 메모도 비웁니다).');
     expect(demoOmitNote(d({ notes: 0 }), 'notes')).toBe(null);
-    expect(demoOmitNote(d({ regions: 2 }), 'regions')).toBe('데모 계정에는 vCenter 지역과 다른 법인 리전 2건을 표시하지 않습니다(관리자가 적는 글자).');
+    expect(demoOmitNote(d({ regions: 2 }), 'regions')).toBe('데모 계정에는 vCenter 지역으로 확인되지 않은 법인 리전 2건을 표시하지 않습니다(관리자가 적는 글자).');
     expect(demoOmitNote(d({ devices: 2 }), 'sanFlow'), '장비만 뺀 가장 흔한 경우 — 조사 어긋남 없음').toBe('데모 계정에는 사람이 등록한 SAN 스위치의 것(장비 2대)을 표시하지 않습니다 — 아래 목록과 수는 데모 스위치의 것만 셉니다.');
     for (const k of ['sanFlow', 'notes']) expect(demoOmitNote(d({ devices: 1, notes: 1 }), k)).not.toMatch(/`/);
   });
@@ -287,7 +287,7 @@ describe('G7 반증 6회차 — SAN 플로우 · 법인 메모의 데모 판본 
     const { default: DatacenterAdmin } = await import('./DatacenterAdmin.jsx');
     for (const [resp, want] of [
       [{ datacenters: [{ id: 'dc-1', name: 'KR', region: '', note: '' }], assign: {}, demoOnly: true, demoMasked: { notes: 2 } }, '데모 계정에는 법인 메모 2건을 표시하지 않습니다(관리자가 적는 자유 글자라 데모 법인의 메모도 비웁니다).'],
-      [{ datacenters: [{ id: 'dc-1', name: 'KR', region: '', note: '' }], assign: {}, demoOnly: true, demoMasked: { notes: 1, regions: 1 } }, '데모 계정에는 법인 메모 1건을 표시하지 않습니다(관리자가 적는 자유 글자라 데모 법인의 메모도 비웁니다). 데모 계정에는 vCenter 지역과 다른 법인 리전 1건을 표시하지 않습니다(관리자가 적는 글자).'],
+      [{ datacenters: [{ id: 'dc-1', name: 'KR', region: '', note: '' }], assign: {}, demoOnly: true, demoMasked: { notes: 1, regions: 1 } }, '데모 계정에는 법인 메모 1건을 표시하지 않습니다(관리자가 적는 자유 글자라 데모 법인의 메모도 비웁니다). 데모 계정에는 vCenter 지역으로 확인되지 않은 법인 리전 1건을 표시하지 않습니다(관리자가 적는 글자).'],
       [{ datacenters: [{ id: 'dc-1', name: 'KR', region: 'APAC', note: '메모' }], assign: {} }, null],
     ]) {
       H.api.fetchJson = (p) => (String(p) === '/admin/datacenters' ? Promise.resolve(resp) : String(p) === '/admin/vcenters' ? Promise.resolve({ vcenters: [] }) : Promise.resolve({}));

@@ -452,6 +452,8 @@ function scopedDatacenterView(req) {
  * G7 반증 7회차(S-3 — 재현): ① **허용 목록**(id · name · region · note) — 예전 판(`{ ...d, note: '' }`)은 등록부 파일에 손으로 넣은 다른 칸도 실었다.
  *   ② 지역(region)은 관리자가 적는 글자(64자)라 메모와 같은 성격이다 — 데모 계정에는 **인벤토리의 vCenter 지역 값과 같은 것만**(operator 도 /vcenters 의 사이트 지역으로 받는 값 —
  *   데모 법인은 vCenter 지역을 그대로 쓴다) 싣고, 다른 글자는 비워 뺀 수(regions)를 밝힌다. 순서 라우트(datacenter-order)도 같은 판정.
+ *   재반증 7회차 nit(N-A — 한계): operator 와 같은 것은 지역 '값' 뿐이다 — '이 법인 ↔ 이 지역' 연결(할당 vCenter 가 없는 사람 법인의 지역)은 operator 판본에 없다.
+ *   새는 것은 작은 어휘(사이트 지역 몇 개) 중 하나라 수용한다. 범위 계정은 범위 안 사이트의 지역만 근거로 쓴다(시험 DemoLeaks6 T-2).
  */
 function knownSiteRegions(req) {
   const known = new Set();

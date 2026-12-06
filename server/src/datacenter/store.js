@@ -109,8 +109,10 @@ export function datacenterDemoView(list, knownRegions) {
   const known = knownRegions instanceof Set ? knownRegions : new Set();
   let notes = 0; let regions = 0;
   const datacenters = (Array.isArray(list) ? list : []).map((d) => {
-    const region = typeof d?.region === 'string' ? d.region : '';
-    const keepRegion = !region || known.has(region);
+    const raw = d?.region;
+    const region = typeof raw === 'string' ? raw : '';
+    // 재반증 7회차 nit(N-D): 손으로 고친 등록부의 비문자열 지역(수 · 객체)도 비운 것이므로 센다(빈 값 · 없음은 세지 않는다)
+    const keepRegion = typeof raw === 'string' ? (!region || known.has(region)) : (raw === undefined || raw === null || raw === '');
     if (d?.note) notes += 1;
     if (!keepRegion) regions += 1;
     return { id: d?.id, name: d?.name, region: keepRegion ? region : '', note: '' };
