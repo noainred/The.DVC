@@ -538,6 +538,34 @@ test('⑤ 화면 반증 7회차 N7-3 — 보류가 따라잡는 범위를 넘기
     const r4 = await runner.groupTick(s4.at + H);
     assert.ok(r4.missed.includes(G1), JSON.stringify(r4));
     assert.equal(groups.getGroup(G1).missed.reason, 'held', '그룹 파일 못 읽음 보류 중 범위를 넘긴 회차도 held');
+    // ⑥ 9회차 N9-3(재현): 보류 중 스케줄을 고치면 옛 스케줄의 놓친 회차를 updateGroup 이 직접 적는다 — 예전에는 늘 'down'. 틱과 같은 판정(groupHold)으로 held
+    const cur = groups.getGroup(G1);
+    const keepIn = { name: cur.name, vmIds: cur.vmIds, storage: cur.storage, pool: cur.pool };
+    const shifted = { ...cur.schedule, time: cur.schedule.time === '03:17' ? '04:41' : '03:17' };
+    const s6 = S.nextSlot(cur.schedule, s4.at + 2 * 86_400_000);
+    await runner.groupTick(s6.at - 30_000);
+    breakSet();
+    try {
+      const h = await runner.groupTick(s6.at + 30_000); assert.equal(h.held, 'settings-unreadable');
+      const ed = groups.updateGroup(G1, { ...keepIn, schedule: shifted }, { now: s6.at + H });
+      assert.deepEqual([ed.missed?.key, ed.missed?.reason], [s6.key, 'held'], '보류 중 고친 스케줄의 놓친 회차 — 포탈이 꺼져 있던 것이 아니다');
+    } finally { fixSet(); }
+    groups.updateGroup(G1, { ...keepIn, schedule: cur.schedule }, { now: s6.at + H + 60_000 });   // 되돌림(앞 회차는 anchorAt 으로 막힌다)
+    //   대조 — 보류 없이 같은 일을 하면 down(예전대로)
+    const s7 = S.nextSlot(cur.schedule, s6.at + 2 * 86_400_000);
+    await runner.groupTick(s7.at - 30_000);
+    const ed2 = groups.updateGroup(G1, { ...keepIn, schedule: shifted }, { now: s7.at + H });
+    assert.deepEqual([ed2.missed?.key, ed2.missed?.reason], [s7.key, 'down'], '보류가 없던 놓침은 down');
+    groups.updateGroup(G1, { ...keepIn, schedule: cur.schedule }, { now: s7.at + H + 60_000 });
+    // ⑦ 9회차 N9-4(변이 R08 생존): 회차가 가진 사유(건너뛰기)가 보류보다 먼저 — 보류 뒤 범위 안에서 풀린 건너뛰기 회차는 'skipped'
+    const s8 = S.nextSlot(cur.schedule, s7.at + 2 * 86_400_000);
+    await runner.groupTick(s8.at - 30_000);
+    groups.setSkipKey(G1, s8.key);
+    breakSet();
+    try { const h = await runner.groupTick(s8.at + 30_000); assert.equal(h.held, 'settings-unreadable'); } finally { fixSet(); }
+    const r8 = await runner.groupTick(s8.at + 60_000);
+    assert.ok(r8.missed.includes(G1), JSON.stringify(r8));
+    assert.deepEqual([groups.getGroup(G1).missed.key, groups.getGroup(G1).missed.reason], [s8.key, 'skipped'], '건너뛰기를 고른 회차 — 보류 때문이 아니다');
     // 화면 문구 — 서버가 적는 사유마다 웹 MISSED_REASON 에 글이 있다(없으면 화면이 'down' 글 '포탈이 꺼져 있었음' 으로 떨어진다)
     const tab = fs.readFileSync(new URL('../../web/src/views/tools/BareosGroupsTab.jsx', import.meta.url), 'utf8');
     const map = tab.match(/const MISSED_REASON = \{([^}]*)\};/)?.[1] || '';
@@ -546,6 +574,38 @@ test('⑤ 화면 반증 7회차 N7-3 — 보류가 따라잡는 범위를 넘기
   } finally {
     console.warn = warn;
     if (fs.existsSync(`${f}.n73`)) fixSet();
+  }
+  for (const j of registry.listJobs()) registry.patchJob(j.id, { pending: null });
+});
+
+test('⑤ 9회차 변이 R01 생존 — 원장(bareos-jobs.json)을 못 읽으면 틱은 회차를 잡지 않고 보류(실행 명령 없음) · 범위를 넘기면 놓침 사유 held', async () => {
+  for (const j of registry.listJobs()) registry.patchJob(j.id, { pending: null });
+  const jf = path.join(tmp, 'bareos-jobs.json');
+  const H = 7 * 3_600_000;   // 따라잡는 범위(6시간)를 넘긴다
+  const breakReg = () => { fs.renameSync(jf, `${jf}.r01`); fs.mkdirSync(jf); registry._resetForTest(); assert.ok(registry.registryLoadError(), '시험 전제: 원장 읽기 오류'); };
+  const fixReg = () => { fs.rmSync(jf, { recursive: true, force: true }); fs.renameSync(`${jf}.r01`, jf); registry._resetForTest(); assert.equal(registry.registryLoadError(), null, '시험 정리: 원장 회복'); };
+  const warn = console.warn; console.warn = () => {};
+  try {
+    const g = groups.getGroup(G1);
+    const s1 = S.nextSlot(g.schedule, Date.now() + 60 * 86_400_000);   // 앞 시험들이 쓰지 않은 회차
+    await runner.groupTick(s1.at - 30_000);   // 보류 앞의 실제 훑기
+    const key0 = groups.getGroup(G1).lastKey;
+    assert.ok(!key0 || key0 < s1.key, '시험 전제: 그 회차는 아직 처리 전');
+    D.cmds.length = 0;
+    breakReg();
+    try {
+      const a = await runner.groupTick(s1.at + 30_000);
+      assert.deepEqual([a.scanned, a.fired, a.missed], [false, [], []], JSON.stringify(a));
+      assert.equal(groups.getGroup(G1).lastKey, key0, '회차를 차지하지 않았다(원장을 모르는 채 보내지 않는다)');
+      assert.equal(D.cmds.filter((c) => c.startsWith('run ')).length, 0);
+      assert.equal(runner.groupHoldReason(), 'registry', 'Summary 와 같은 판정');
+    } finally { fixReg(); }
+    const r = await runner.groupTick(s1.at + H);
+    assert.ok(r.missed.includes(G1), JSON.stringify(r));
+    assert.deepEqual([groups.getGroup(G1).missed.key, groups.getGroup(G1).missed.reason], [s1.key, 'held'], '원장 못 읽음 보류 중 범위를 넘긴 회차 — 포탈이 꺼져 있던 것이 아니다');
+  } finally {
+    console.warn = warn;
+    if (fs.existsSync(`${jf}.r01`)) fixReg();
   }
   for (const j of registry.listJobs()) registry.patchJob(j.id, { pending: null });
 });

@@ -11,7 +11,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { fetchJson, downloadFile, canCsv, hasRole, toolAllowed } from '../../api.js';
 import { Loading, ErrorBox } from '../../components/ui.jsx';
 import { fmtNum, shortTs, loadOpts, saveOpts, scopeQuery, scopeNote, veeamStateOf, DETAIL_VC_KEY, openBackupDetail } from './backupViewText.js';
-import { summaryPolicyKpis, bundlesOf, okPct, hhmm, rpoLabel } from './backupSummaryText.js';
+import { summaryPolicyKpis, bundlesOf, okPct, hhmm, rpoLabel, bareosNextStat } from './backupSummaryText.js';
 import VeeamHeader, { visibleTabs } from './VeeamHeader.jsx';
 import BackupOptions from './BackupOptions.jsx';
 import Select from '../../components/Select.jsx';
@@ -103,7 +103,7 @@ export default function BackupSummaryTool() {
   const bareosHref = (visibleTabs({ admin: hasRole('admin'), bareosOk: toolAllowed('bareos-backup'), bareosViewOk: toolAllowed('bareos-summary'), bareosDetailOk: toolAllowed('bareos-detail') }).find(([k]) => k === 'bareos') || [])[2];
   const g = data.bareosGroups;
   const bp = data.bareosPolicy || null;   // v2.839 Director 정책 수집본 요약(범위 안 · 없으면 null — 수집 전)
-  const bNext = [g?.next, bp?.next].filter((x) => Number.isFinite(x)).reduce((a, b) => (a == null || b < a ? b : a), null);
+  const bNext = bareosNextStat(data);   // 9회차 N9-2: 예약 보류 · 모르는 스케줄 수(0 이 아님)
   const dirs = data.directors;
   const scope = { power: opts.power, excl: opts.excl, region };   // region: 찾기(stale) 요청에도 실린다(backupSummaryText.staleQuery)
   const regionsKnown = Array.isArray(data.regions) ? data.regions : [];
@@ -181,8 +181,7 @@ export default function BackupSummaryTool() {
             <Stat label="풀 사용(볼륨)" value={bp?.pools?.maxPct != null ? `${bp.pools.maxPct}%` : '—'} tone={bp?.pools?.full ? 'bad' : undefined}
               extra={bp?.pools ? poolKpiText(bp.pools, fmtNum) : bp ? '풀 수집 실패' : '수집 전'}
               title="Director 정책 수집본(하루 1회) — 가장 높은 풀 사용률(MaxVols × MaxVolBytes 를 알 때만) · 새 잡을 받을 볼륨이 없는 풀(가득 참) · 오류 상태 볼륨 — Bareos › 정책 · 일정" />
-            <Stat label="다음 회차" value={bNext ? hhmm(bNext) : '—'} extra={bNext ? `그룹 ${g?.next ? fmtNum(g.nextN) : 0} · 스케줄 ${bp?.schedules == null ? '—' : fmtNum(bp.schedules)}` : ''}
-              title="포탈 그룹 예약의 다음 회차와 Director 스케줄(정책 수집본)의 다음 실행 중 이른 것 · 그룹 수(1시간 안) · Director 스케줄 수" />
+            <Stat label="다음 회차" value={bNext.value} extra={bNext.extra} title={bNext.title} />
           </div>
           <div className="flex wrap" style={{ gap: 6 }}>
             {t.stuck == null ? <Chip tone="muted" title="Bareos › 진행 현황 화면이 열려 최근 조회한 값이 있을 때만 셉니다">멈춤 의심 —</Chip> : <Chip tone={t.stuck ? 'warn' : 'muted'}>멈춤 의심 {fmtNum(t.stuck)}</Chip>}

@@ -1,0 +1,57 @@
+// backupSummaryNext9.test.js — 보안 잔여 11-27 화면 반증 9회차 N9-2(v2.837 부터): Summary Bareos 카드 '다음 회차'.
+//   예약 보류 중(서버 bareosGroupsHeld — 틱과 같은 판정)에도 그룹 회차를 다음 실행으로 보였고, 원장을 못 읽은 범위 보기의 Director 스케줄 수가 0 이었으며
+//   (서버가 이제 null), 그룹 파일을 못 읽어 그룹 수가 없을 때도 덧글이 '그룹 0' 이었다. 서버 쪽은 server/test/bareosHoldSummary9.test.js.
+import { describe, it, expect } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { bareosNextStat, hhmm } from './backupSummaryText.js';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const T0 = new Date(2026, 11, 6, 2, 0).getTime();
+const T1 = new Date(2026, 11, 6, 3, 30).getTime();
+const G = { n: 4, sched: 3, next: T0, nextN: 2 };
+const BP = { schedules: 5, next: T1 };
+
+describe('bareosNextStat — 다음 회차', () => {
+  it('보류 없음 — 예전 그대로(이른 것 · 그룹 수 · 스케줄 수)', () => {
+    const v = bareosNextStat({ bareosGroups: G, bareosPolicy: BP });
+    expect(v.value).toBe(hhmm(T0));
+    expect(v.extra).toBe('그룹 2 · 스케줄 5');
+    expect(v.title).not.toMatch(/보류/);
+    expect(bareosNextStat({ bareosGroups: { ...G, next: T1 + 1 }, bareosPolicy: BP }).value).toBe(hhmm(T1));   // Director 가 이르면 그것
+  });
+  it('보류 중 — 그룹 회차는 다음 실행이 아니다 · 덧글 그룹 보류 중 · 설명에 까닭(파일 이름)', () => {
+    for (const [k, file] of [['registry', '원장'], ['settings', '설정'], ['groups', '그룹']]) {
+      const v = bareosNextStat({ bareosGroups: G, bareosPolicy: BP, bareosGroupsHeld: k });
+      expect(v.value).toBe(hhmm(T1));   // 그룹(02:00)이 더 이르지만 돌지 않는다 — Director 스케줄(03:30)
+      expect(v.extra).toBe('그룹 보류 중 · 스케줄 5');
+      expect(v.title).toContain(`Bareos ${file} 파일을 읽지 못함`);
+      expect(v.title).toContain('고쳐질 때까지 그룹 회차는 돌지 않습니다');
+    }
+    expect(bareosNextStat({ bareosGroups: G, bareosPolicy: BP, bareosGroupsHeld: 'zzz' }).title).toContain('Bareos 그룹 파일');   // 모르는 사유도 보류는 말한다
+  });
+  it('보류 중 + Director 스케줄 모름(범위 보기 — 서버 null) → — · 덧글은 남긴다(보류를 말한다)', () => {
+    const v = bareosNextStat({ bareosGroups: G, bareosPolicy: { schedules: null, next: null }, bareosGroupsHeld: 'registry' });
+    expect(v.value).toBe('—');
+    expect(v.extra).toBe('그룹 보류 중 · 스케줄 —');
+  });
+  it('모르는 수는 — (0 이 아님) — 스케줄 null · 그룹 파일 못 읽음(그룹 null)', () => {
+    expect(bareosNextStat({ bareosGroups: G, bareosPolicy: { schedules: null, next: null } }).extra).toBe('그룹 2 · 스케줄 —');
+    expect(bareosNextStat({ bareosGroups: null, bareosPolicy: BP }).extra).toBe('그룹 — · 스케줄 5');
+    expect(bareosNextStat({ bareosGroups: { ...G, next: null, nextN: 0 }, bareosPolicy: BP }).extra).toBe('그룹 0 · 스케줄 5');   // 아는 0(예약 켜진 그룹의 다음 회차 없음)
+  });
+  it('아무것도 없으면 — · 빈 덧글', () => {
+    expect(bareosNextStat({})).toEqual({ value: '—', extra: '', title: expect.stringMatching(/^포탈 그룹 예약/) });
+    expect(bareosNextStat(null).value).toBe('—');
+  });
+});
+
+describe('배선(소스)', () => {
+  it('카드는 헬퍼 하나(인라인 계산 없음)', () => {
+    const src = fs.readFileSync(path.join(HERE, 'BackupSummaryTool.jsx'), 'utf8');
+    expect(src).toMatch(/const bNext = bareosNextStat\(data\);/);
+    expect(src).toMatch(/<Stat label="다음 회차" value=\{bNext\.value\} extra=\{bNext\.extra\} title=\{bNext\.title\} \/>/);
+    expect(src).not.toMatch(/\[g\?\.next, bp\?\.next\]/);
+  });
+});

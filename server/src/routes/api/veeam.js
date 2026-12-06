@@ -38,7 +38,8 @@ import { cloneStateByVm } from '../../vmclone/jobState.js';   // v2.803 백업 �
 import { jobsRev } from '../../vmclone/store.js';
 import { jobDigests as bareosJobDigests, registryLoadError as bareosRegistryLoadError, registryRev as bareosRegistryRev } from '../../bareos/registry.js';   // v2.828 Detail 'Bareos' 칸
 import { bareosVmView } from '../../bareos/vmView.js';   // v2.801 VM 전체 정보 내보내기의 Veeam 묶음(같은 vcBackup → vmBackupView)
-import { listGroups as bareosGroups, groupsLoadError as bareosGroupsLoadError, groupsRev as bareosGroupsRev } from '../../bareos/groups.js';   // v2.835 Detail '다음 예정'(Bareos 그룹 예약)
+import { listGroups as bareosGroups, groupsLoadError as bareosGroupsLoadError, groupsRev as bareosGroupsRev } from '../../bareos/groups.js';
+import { groupHoldReason as bareosGroupHoldReason } from '../../bareos/groupRunner.js';   // 화면 반증 9회차 N9-2: Summary '다음 회차' 가 예약 보류를 말한다(틱과 같은 판정)   // v2.835 Detail '다음 예정'(Bareos 그룹 예약)
 import { nextSlot as bareosNextSlot } from '../../bareos/groupSchedule.js';
 import { policyFields } from '../../veeam/backupPolicy.js';   // v2.835 백업 정책 · 실제 · 정책≠실제 · 마지막 성공
 import { newSiteAgg, addSiteVm, finishSiteAgg, sumSiteAggs, countVeeamWindow, staleQueryOf, newStaleAcc, addStaleRows, finishStaleRows } from '../../veeam/backupSummaryAgg.js';
@@ -811,8 +812,15 @@ async function summaryData(req, snap, scope, region = '') {
   // v2.839 Bareos 카드 '풀 사용' · '스케줄' · 용량 카드 'Full 풀 가득 참' — 범위 안 Director 의 정책 수집본(없으면 null — '수집 전')
   let bareosPolicy = null;
   const regionSet = region ? new Set(vcs.map((v) => v.id)) : allowed;   // v3.10.21 리전 보기면 Director 정책 요약(풀 · 스케줄 · 다음 회차)도 그 리전 법인만 — 리전이 없으면 사용자 범위 그대로(null = 전체)
-  try { if (bset) bareosPolicy = bareosPolicySummary(bset, regionSet, bareosRegistryLoadError() ? [] : bareosJobDigests(), { now, demo: bareosIsDemoActive() }); } catch { bareosPolicy = null; }
-  return { ok: true, at: Date.now(), scope, region, regions: regionsOf(vcsAll), rows, totals, bareosGroups: bareosGroupCounts(new Set(vcs.map((v) => v.id)), now), bareosPolicy, directors: bareosDirectorHealth(rows, bset), em, emFleetWide: !!(em && region), priority: prioOk ? { items: prio, total: prioTotal, truncated: prioTotal > prio.length || undefined } : { withheld: 'detail-tool' }, ...(admin ? { runningJobs: jobs } : {}), registryUnreadable: registryBroken() || undefined, bareosSettingsUnreadable: bareosSettingsUnreadable() || undefined,
+  const regUnread = bareosRegUnreadBit() === 1;
+  try {
+    if (bset) bareosPolicy = bareosPolicySummary(bset, regionSet, regUnread ? [] : bareosJobDigests(), { now, demo: bareosIsDemoActive() });
+    // 화면 반증 9회차 N9-2(재현): 원장을 못 읽으면 범위 · 리전 보기의 Director 스케줄 수 · 다음 실행은 모른다 — 스케줄의 잡을 법인으로 고르는 표가 원장이라
+    //   빈 원장으로 세면 '스케줄 0'(읽힘 1 → 못 읽음 0) · 다음 실행 없음이 됐다. 전체 보기(regionSet null)는 법인을 고르지 않아 그대로 안다.
+    if (bareosPolicy && regUnread && regionSet) bareosPolicy = { ...bareosPolicy, schedules: null, next: null };
+  } catch { bareosPolicy = null; }
+  const groupHold = bareosGroupHoldReason();   // N9-2: 그룹 예약 보류 중이면 화면 '다음 회차' 가 그룹 회차를 다음 실행으로 보이지 않는다
+  return { ok: true, at: Date.now(), scope, region, regions: regionsOf(vcsAll), rows, totals, bareosGroups: bareosGroupCounts(new Set(vcs.map((v) => v.id)), now), bareosPolicy, ...(groupHold ? { bareosGroupsHeld: groupHold } : {}), ...(regUnread ? { bareosRegistryUnreadable: true } : {}), directors: bareosDirectorHealth(rows, bset), em, emFleetWide: !!(em && region), priority: prioOk ? { items: prio, total: prioTotal, truncated: prioTotal > prio.length || undefined } : { withheld: 'detail-tool' }, ...(admin ? { runningJobs: jobs } : {}), registryUnreadable: registryBroken() || undefined, bareosSettingsUnreadable: bareosSettingsUnreadable() || undefined,
     marksUnreadable: unreadable || undefined, marksCorruptKept: (!unreadable && marksCorruptKept()) || undefined };
 }
 
@@ -861,7 +869,10 @@ function backupVmRows(vc, b, { now = Date.now(), marks = getMarks(), unreadable 
   // 화면 반증 6회차 S6-1: Bareos 설정 파일을 못 읽으면 폴러도 Director 를 모른다(빈 설정) — 원장의 결과는 옛 값이다. Director 조회 실패와 같이 '모름'(null)이되
   //   까닭은 따로 싣는다(화면이 'Director 조회 실패' 라고 말하지 않게).
   const setUnread = bareosSettingsUnreadable();
-  const dirFail = !setUnread && !!dirInfo && !dirInfo.resultsKnown && (dirInfo.state === 'auth' || dirInfo.state === 'error');
+  // 화면 반증 9회차 N9-1(재현): 원장을 못 읽은 채 그 Director 의 인증 정지 기록이 남아 있으면 세부 배너 · 머리 줄 · Summary 법인 줄이 'Director 조회 실패' 로 말하고
+  //   원장 못 읽음 · 그룹 예약 보류를 빠뜨렸다 — 설정 못 읽음과 같이 원장 못 읽음도 dirFail 에서 뺀다(결과는 어느 쪽이든 '모름' — 까닭을 원장으로 말한다).
+  const regUnread = bareosRegUnreadBit() === 1;
+  const dirFail = !setUnread && !regUnread && !!dirInfo && !dirInfo.resultsKnown && (dirInfo.state === 'auth' || dirInfo.state === 'error');
   const partialPoll = !!dirInfo?.partial;   // 반증 G1(55회차 #9): 잘린 조회 — 진행 중 VM 의 결과는 모름(법인 칩 · 그룹 · CSV 와 같은 판정)
   const ledger = bareosStatesOf(vc.id);   // 반증 F1: 원장 그대로(지난 실패 · 경고 실행 기록은 Director 가 지금 닿지 않아도 사실이다 — 오류 목록 · 멈춤 의심은 이것으로)
   const bareos = dirFail || setUnread ? null : ledger;   // v2.828 — Bareos 잡(원장) · 못 읽으면 null(Bareos 칸 '모름') · 53회차 S1: Director 조회 실패면 현재 결과는 모름
@@ -1364,7 +1375,7 @@ export function registerBackupStatus(api) {
     const admin = isAdminDetailUser(req.user);
     const scope = scopeOf(req);
     return memoJson(req, res, 'backup-summary', async () => summaryData(req, snap, scope, regionQuery(req.query)),
-      { ttlMs: 60_000, extraKey: `${scopeKey(req.user, snap)}|${admin ? 'admin' : 'user'}|m${marksRev()}|d${detailToolOk(req) ? 1 : 0}|em${emSourcesRev()}|c${jobsRev()}|b${bareosRegistryRev()}|g${bareosGroupsRev()}|w${writeKeyOf(req, snap)}|bp${bareosPolicyRev()}${bareosSetKey()}` });   // v2.839 bp = 정책 수집본 리비전   // v2.837 w = 쓰기 가능 법인(rows[].w — 같은 범위라도 operator·viewer·writeVcenters 가 다르다)   // v2.787 Detail 접근(우선순위 VM) · 키에 req.originalUrl(전원·제외)도 든다(shared.js) · v2.784 표시 리비전(저장 즉시 수가 바뀐다) · v2.806 c = 복제 잡 기록 리비전(우선순위 VM 의 Clone 상태)
+      { ttlMs: 60_000, extraKey: `${scopeKey(req.user, snap)}|${admin ? 'admin' : 'user'}|m${marksRev()}|d${detailToolOk(req) ? 1 : 0}|em${emSourcesRev()}|c${jobsRev()}|b${bareosRegistryRev()}|g${bareosGroupsRev()}|gh${bareosGroupHoldReason() || 0}|w${writeKeyOf(req, snap)}|bp${bareosPolicyRev()}${bareosSetKey()}` });   // v2.839 bp = 정책 수집본 리비전   // v2.837 w = 쓰기 가능 법인(rows[].w — 같은 범위라도 operator·viewer·writeVcenters 가 다르다)   // v2.787 Detail 접근(우선순위 VM) · 키에 req.originalUrl(전원·제외)도 든다(shared.js) · v2.784 표시 리비전(저장 즉시 수가 바뀐다) · v2.806 c = 복제 잡 기록 리비전(우선순위 VM 의 Clone 상태)
   });
 
   /*

@@ -1084,6 +1084,29 @@
       - 변이 14/14(M07 Director 회차 원장 판정 · M08 비트가 던지면 — 읽기 오류에서는 빈 원장이라 동작이 같아 소스 대조로만 잡힌다 · M11 · M12 JSX 소스 대조).
       - **정정**: 6회차 커밋(S6-1 — `veeam.js` dirFail · bareos 줄)과 7회차 커밋(N7-1 — 캐시 열쇠)이 소스 대조 시험 두 개(`leftoverB56` S1 · `backupPriority2787` C)를 깨뜨린 채 푸시됐다 —
         관련 시험을 파일 이름으로 골라 돌려 그 둘이 빠졌다. 바꾼 소스 파일을 읽는 시험을 내용으로 찾아(grep) 돌린 8회차에 발견해 정규식을 새 코드에 맞췄다(동작 결함 아님 · 전량 verify 전).
+    - **Chromium 10회차(설정 B · 원장 R · 둘 다 BR · 정상 A × 1440/400 — 오류 0 · 넘침 0 · 메인 재판독)**: 세부 KPI · 칩의 '≥N' · '—' · 설명(RPO 1 · 3 · 7일) · 일정 주석(원장 · 둘 다면 '설정 · 원장' 한 번) ·
+      세부 원장 갈래 보류 문장 · 정상 A 는 예전처럼 숫자(설명 없음)를 확인했다. 판독에서 하나를 더 고쳤다(main 부터 — v2.835): '백업 안 된 VM 찾기' 머리가 'Bareos 결과 모름' 상태에서
+      '성공한 백업이 없는 VM 0대' 를 초록으로 보였다(옆에 '모름 144(따로 셉니다)') → 웹 `backupViewText.staleCountView`(모름이 있으면 '—'(단위 없음 · 초록 아님) · '≥N대' · 설명 —
+      칩과 같은 `lowerBoundTitle`). 시험 웹 `backupStaleLowerBound10` · 변이 11/11.
+    - **화면 반증 9회차(에이전트 — must 0 · should 0 · nit 4 · 참고 5) 반영**(8회차 수정의 회귀 없음 — 에이전트 변이 25 중 22 · 생존 R04 · R07 은 한 틱 차이의 동치에 가깝고 R08 은 아래 N9-4):
+      - N9-1(재현): 원장 못 읽음 + 그 Director 의 인증 정지 기록(재시작에도 남는다)이면 세부 응답이 `bareosDirFail` 을 실어 세부 배너 · 머리 줄 · Summary 법인 줄이 'Director 조회 실패' 로 말하고
+        원장 못 읽음 · 그룹 예약 보류를 빠뜨렸다 → `veeam.js` dirFail 에서 원장 못 읽음도 뺀다(설정 못 읽음과 같이 — 결과는 어느 쪽이든 '모름', 까닭은 원장). 시험 `bareosHoldSummary9`(원장이 읽히면 인증 정지 = dirFail 대조).
+      - N9-2(재현 · v2.837 부터): Summary Bareos 카드 '다음 회차' 가 예약 보류 중에도 그룹 회차를 다음 실행으로 보였고, 원장을 못 읽은 범위 계정의 Director 스케줄 수가 0(읽힘 1 → 0 — 스케줄의 잡을
+        법인으로 고르는 표가 원장이다), 그룹 파일을 못 읽어도 덧글이 '그룹 0' 이었다 → 응답 `bareosGroupsHeld`(`groupRunner.groupHoldReason` — 틱과 같은 판정 · 같은 순서) · `bareosRegistryUnreadable` ·
+        범위(리전) 보기의 `schedules` · `next` null · Summary 캐시 열쇠에 보류 비트(`|gh` — 그룹 파일 읽기 오류의 30초 재읽기도 세대를 올리지 않는다) · 웹 `backupSummaryText.bareosNextStat`
+        (보류면 그룹 회차를 '다음' 에서 빼고 덧글 '그룹 보류 중' · 설명에 까닭 · 모르는 수 '—'). 시험 서버 `bareosHoldSummary9` · 웹 `backupSummaryNext9`.
+      - N9-3(재현): 보류 중 스케줄을 고치면 `groups.updateGroup` 이 옛 스케줄의 놓친 회차를 늘 'down' 으로 적었다 — 보류 상태가 groupRunner 메모리에만 있었다 → 상태 · 사유 판정을
+        `bareos/groupHold.js` 하나로(import 없음 — groups ↔ groupRunner 순환 없이 둘이 같은 판정). 시험 `bareosGroups2830` ⑤ ⑥(보류 중 수정 held · 대조 down) · `bareosHoldSummary9` 판정 코어.
+      - N9-4(변이 R08 생존): 회차가 가진 사유(건너뛰기)가 보류보다 먼저라는 순서를 시험이 고정하지 않았다 → ⑤ ⑦(보류 뒤 범위 안에서 풀린 건너뛰기 회차 = skipped) · `missReasonOf` 단위 시험.
+        R04 · R07(앞 훑기 시각 대신 보류 첫 틱)은 한 틱(30초) 안의 차이라 바꾸지 않았다.
+      - 변이(메인 — 9회차 수정 24건): 22건 잡힘 · 생존 2 → 시험 보강 · R01(원장 못 읽음일 때 틱이 보류하지 않음 — **이번 수정 전부터** 원장 보류 틱을 실제로 부르는 시험이 없었다)
+        → `bareosGroups2830` ⑤ 9회차 변이 R01(원장 읽기 오류 중 틱 = 회차 차지 없음 · 실행 명령 0 · 범위를 넘기면 held) · R03(판정 함수가 던지면 보류 아님 — 던짐을 시험할 수 없는 모양이었다)
+        → 사유 판정을 `groupHold.holdReasonOf`(확인 함수 표를 받는 순수 함수 · 던진 판정은 **그 파일** 사유로 보류 — 예전 catch 는 늘 'groups') + 단위 시험. 보강 뒤 같은 둘과 덧붙인 3건(R01b 보류 시각 안 남김 ·
+        R03b 던짐을 늘 groups 로 · R03c 순서 뒤집기) 5/5 잡힘 · 원본 복원 대조(diff · 새 파일 sha).
+      - **남긴 것(참고 · 기존 — 타협)**: 다른 Bareos 캐시 열쇠(`bareosPolicy.js` 정책 · 풀 · `bareosLive.js` · `bareosBackup.js` 복원 폴더)에 원장 못 읽음 비트가 없어 회복 직후 그 TTL(30초) 동안 옛 판본(참고 3) ·
+        `veeam.js` 열쇠에 Director 인증 정지 · 폴러 상태가 없어 스냅샷 세대(약 30초)까지 옛 판본(참고 4) · 실행 중이라 못 돌린 회차에 'busy' 사유 없음(참고 1) ·
+        범위를 넘긴 건너뛰기 회차는 'down' · 'held'(참고 2 — `decideFire` 의 범위 검사가 건너뛰기 확인보다 먼저).
+      - 정정(참고 5): 위 8회차 N8-2 의 '회복 뒤 60초 동안 옛 판본' 은 **읽기 오류**에 맞는 말이다 — 손상(깨진 JSON)은 재시작 전까지 풀리지 않아 캐시 문제가 없다.
 
 - **root 로 넘기는 sudo 는 인자 무제한 명령을 허용하지 않는다 — root 소유 인자 검사 래퍼**(보안 잔여 11-27 M-5 — 2026-09-12 감사 M-5 · 2026-11-08 OLD-1 · 사용자 결정 '래퍼로 제한' ·
   `packaging/offline/vmware-portal-firewall-cmd` → `/usr/local/libexec/vmware-portal-firewall-cmd` · 상세 `server/src/hostaccess/CLAUDE.md` '실행 경계' · 회귀 `server/test/secResidual1127FwWrapper.test.js` 16개 · 변이 45 중 44):

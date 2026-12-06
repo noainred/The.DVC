@@ -14,6 +14,7 @@
 import { listGroups, getGroup, claimSlots, recordMisses, recordFire, recordPrune, markSending, groupsLoadError, setSkipKey, recordFireCancel } from './groups.js';
 import { PRUNE_WAIT_MAX_MS } from './groupRetention.js';
 import { decideFire, CATCHUP_MS, slotKey, nextSlot } from './groupSchedule.js';
+import { noteHeld, noteScan, missReasonOf, holdReasonOf, _resetGroupHoldForTest } from './groupHold.js';   // 9회차 N9-3: 보류 구간 · 놓침 사유 판정 하나(스케줄 수정도 같은 판정)
 import { jobDigests, markPending, patchJob, registryLoadError, inBatch, markCancelReq, applyRunRow, clearPending, runUnknownHeld, markRunUnknown } from './registry.js';
 import { unreadableNote } from '../util/registryCore.js';
 import { onDirector, isDemoActive, effectiveSettings, settingsUnreadableError } from './service.js';
@@ -743,12 +744,15 @@ const _clockWarned = new Set();
 let _setHeldWarned = false;   // 화면 반증 6회차 S6-2: 설정 못 읽음 보류를 한 번 알린다(무음 보류 금지) — 풀리면 다시 알릴 수 있게 되돌린다
 /*
  * 화면 반증 7회차 N7-3(판독): 틱이 보류(그룹 · 원장 · 설정 파일 못 읽음)하던 동안 따라잡기 범위를 넘긴 회차는 놓침 사유가 'down'(포탈이 꺼져 있었음)이었다 —
- *   포탈은 켜져 있었다. 보류가 처음 시작된 시각(_heldSince)과 그 앞의 마지막 실제 훑기(_lastScanAt)를 남겨, 풀린 뒤의 놓침 중 그 사이에 돌 차례가 된 회차는
- *   'held'(예약 보류 중이었음)로 적는다. 재시작 직후 바로 보류면 _lastScanAt 이 0 이라 보류를 처음 본 시각부터 — 그 앞(포탈이 꺼져 있던 동안)은 그대로 'down'.
+ *   포탈은 켜져 있었다. 보류가 처음 시작된 시각과 그 앞의 마지막 실제 훑기를 남겨, 풀린 뒤의 놓침 중 보류가 시작될 때 아직 따라잡을 수 있던 회차는
+ *   'held'(예약 보류 중이었음)로 적는다. 9회차 N9-3: 그 상태 · 판정은 groupHold.js 하나(스케줄 수정 groups.updateGroup 도 같은 판정).
  */
-let _heldSince = 0;
-let _lastScanAt = 0;
-const noteHeld = (now) => { if (!_heldSince) _heldSince = now; };
+/**
+ * 예약 보류 사유 — 'groups' · 'registry' · 'settings'(그 파일을 못 읽음) · null(보류 아님). 틱과 화면(Summary '다음 회차' — veeam.js)이 같은 판정을 쓴다(9회차 N9-2).
+ *   순서는 틱과 같다(그룹 → 원장 → 설정). 판정이 던지면 그 파일 사유로 보류한다(돌리지 않는 쪽 — groupHold.holdReasonOf).
+ */
+const HOLD_CHECKS = Object.freeze([['groups', groupsLoadError], ['registry', registryLoadError], ['settings', settingsUnreadableError]]);
+export function groupHoldReason() { return holdReasonOf(HOLD_CHECKS); }
 /**
  * 예약 틱 한 번 — 돌릴 회차를 **한 번의 쓰기로** 차지하고(놓친 회차도 한 번에) 실행을 띄운다.
  * 같은 Director 의 그룹은 **차례로**, 다른 Director 끼리는 동시에(v2.830 검토 L10 — 같은 분에 그룹 수십 개가 한 Director 에 세션을 동시에 열면
@@ -760,13 +764,14 @@ export async function groupTick(now = Date.now(), { catchupMs = CATCHUP_MS } = {
   _scanning = true;
   let fired = []; let missed = []; const runs = [];
   try {
-    if (groupsLoadError() || registryLoadError()) { noteHeld(now); return { scanned: false, fired, missed }; }
+    const hold = groupHoldReason();
+    if (hold === 'groups' || hold === 'registry') { noteHeld(now); return { scanned: false, fired, missed }; }
     // 화면 반증 6회차 S6-2(재현): 설정을 못 읽으면 Director · 매핑을 모른다 — 회차를 차지하면(claimSlots) 실행은 '보내지 못함' 으로 끝나고 고쳐진 뒤에도
     //   그 회차를 다시 돌리지 않았다(그날 밤 백업 없음). 그룹 · 원장 못 읽음과 같이 **보류**(회차를 잡지 않는다) — 시한은 따라잡기 범위(CATCHUP_MS):
     //   그 안에 고쳐지면 다음 틱이 따라잡고, 넘으면 놓침으로 기록된다.
-    const setErr = settingsUnreadableError();
-    if (setErr) {
-      if (!_setHeldWarned) { _setHeldWarned = true; console.warn(`[bareos] 백업 그룹 예약을 보류합니다 — ${setErr.message} (고쳐지면 따라잡기 범위 안의 회차를 이어서 돌립니다)`); }
+    const setErr = hold === 'settings' ? settingsUnreadableError() : null;
+    if (hold === 'settings') {
+      if (!_setHeldWarned) { _setHeldWarned = true; console.warn(`[bareos] 백업 그룹 예약을 보류합니다 — ${setErr?.message || 'Bareos 설정 파일을 읽지 못했습니다'} (고쳐지면 따라잡기 범위 안의 회차를 이어서 돌립니다)`); }
       noteHeld(now);
       return { scanned: false, fired, missed, held: 'settings-unreadable' };
     }
@@ -776,9 +781,8 @@ export async function groupTick(now = Date.now(), { catchupMs = CATCHUP_MS } = {
     //   'down'(포탈이 꺼져 있었음)으로 적었다. heldFrom 에 따라잡기 범위 안이었는가로 가른다(decideFire 의 범위와 같은 경계 — now - at > catchupMs 면 놓침).
     //   앞 훑기가 있었으면 그보다 앞 회차는 그 훑기가 이미 돌렸거나 놓침으로 적었다. 남긴 것: 보류 중 재시작하면 앞 프로세스의 보류 구간은 메모리에 없어
     //   재시작 시각보다 범위 넘게 앞의 회차는 'down' 이다(보류 시작을 파일에 남기지 않는다 — 설정 못 읽음은 대개 기동 때 생긴다).
-    const heldFrom = _heldSince ? (_lastScanAt || _heldSince) : 0;
-    _heldSince = 0; _lastScanAt = now;
-    const missReason = (d) => d.reason || (heldFrom && d.slot.at + catchupMs >= heldFrom ? 'held' : 'down');
+    const heldFrom = noteScan(now);
+    const missReason = (d) => missReasonOf(d.reason, d.slot.at, heldFrom, catchupMs);
     const due = []; const miss = []; const byId = new Map();
     for (const g of listGroups()) {
       const nowKey = slotKey(now, g.schedule);   // v2.901: 그 그룹의 기준 시계로
@@ -832,4 +836,4 @@ export function startBareosGroupScheduler() {
   _timer.unref?.();
 }
 
-export function _resetGroupRunnerForTest() { _groupBusy.clear(); _queued.clear(); _pruning.clear(); _dirTail.clear(); _runs.clear(); _cancelling.clear(); _scanning = false; _setHeldWarned = false; _heldSince = 0; _lastScanAt = 0; if (_timer) { clearInterval(_timer); _timer = null; } }
+export function _resetGroupRunnerForTest() { _groupBusy.clear(); _queued.clear(); _pruning.clear(); _dirTail.clear(); _runs.clear(); _cancelling.clear(); _scanning = false; _setHeldWarned = false; _resetGroupHoldForTest(); if (_timer) { clearInterval(_timer); _timer = null; } }

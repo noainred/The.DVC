@@ -108,7 +108,8 @@ test('S1: Director 조회 실패 · 인증 정지 법인의 Bareos 결과는 Bac
   assert.equal(directorState({ mapped: true, configured: true, authStopped: true }).state, 'auth');
   const v = SRC('routes/api/veeam.js');
   // 보안 잔여 11-27 화면 반증 6회차 S6-1: 설정을 못 읽으면(setUnread) 까닭을 따로 — Director 조회 실패로 말하지 않고 결과는 같이 모름
-  assert.match(v, /const dirFail = !setUnread && !!dirInfo && !dirInfo\.resultsKnown && \(dirInfo\.state === 'auth' \|\| dirInfo\.state === 'error'\);/, "unset 은 빼지 않는다(방식 bareos VM 의 '미등록' 은 아는 사실)");
+  // 보안 잔여 11-27 화면 반증 9회차 N9-1: 원장 못 읽음(regUnread)도 dirFail 에서 뺀다(까닭을 원장으로 말한다) — 'unset 은 빼지 않는다' 는 그대로
+  assert.match(v, /const dirFail = !setUnread && !regUnread && !!dirInfo && !dirInfo\.resultsKnown && \(dirInfo\.state === 'auth' \|\| dirInfo\.state === 'error'\);/, "unset 은 빼지 않는다(방식 bareos VM 의 '미등록' 은 아는 사실)");
   assert.match(v, /const ledger = bareosStatesOf\(vc\.id\);[^\n]*\n\s*const bareos = dirFail \|\| setUnread \? null : ledger;/);
   assert.match(v, /if \(partialPoll && b && b\.run\) return \{ \.\.\.row, b: null \};/, '반증 G1: Summary 도 잘린 조회의 진행 중 VM 은 모름');
   assert.match(v, /if \(vr\.ledger\) pushAll\(rows, bareosRows\(vr\.ledger,/, '반증 F1: 오류 목록은 Director 조회 실패여도 원장의 지난 실패를 낸다');

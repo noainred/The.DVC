@@ -27,7 +27,8 @@ import { config } from '../config.js';
 import { atomicWriteFileSync, preserveCorrupt, safeLoadText } from '../util/atomicWrite.js';
 import { makeLoadError, unreadableNote } from '../util/registryCore.js';
 import { isResourceName } from './names.js';
-import { normSchedule, decideFire } from './groupSchedule.js';
+import { normSchedule, decideFire, CATCHUP_MS } from './groupSchedule.js';
+import { heldFromNow, missReasonOf } from './groupHold.js';   // 9회차 N9-3: 보류 중 놓친 회차는 'held'(틱과 같은 판정)
 import { normKeep } from './groupRetention.js';
 import { registerExitFlush } from '../util/exitFlush.js';
 
@@ -181,8 +182,10 @@ export function updateGroup(id, input, { by = '', now = Date.now(), expectUpdate
     if (schedChanged) {
       g.skipKey = '';   // v2.867 건너뛰기는 옛 스케줄의 회차였다 — 새 스케줄에 옮기지 않는다
       // v2.830 검토 M4: 옛 스케줄로 지금 돌 차례였던 회차(틱이 아직 처리하지 않음)를 조용히 버리지 않는다 — 돌리지 않았다고 남긴다
-      const d = decideFire(g, now);
-      if (d.action === 'fire' || d.action === 'miss') { g.lastKey = d.slot.key; g.missed = { key: d.slot.key, at: d.slot.at, reason: d.action === 'fire' ? 'edited' : 'down' }; }
+      //   화면 반증 9회차 N9-3(재현): 놓침 사유를 늘 'down'(포탈이 꺼져 있었음)으로 적어, 예약 보류(설정 · 원장 · 그룹 파일 못 읽음) 중 범위를 넘긴 회차도 'down' 이었다 —
+      //   틱과 같은 판정(groupHold.missReasonOf · 지금 보류의 시작)으로 적는다.
+      const d = decideFire(g, now, CATCHUP_MS);
+      if (d.action === 'fire' || d.action === 'miss') { g.lastKey = d.slot.key; g.missed = { key: d.slot.key, at: d.slot.at, reason: d.action === 'fire' ? 'edited' : missReasonOf(d.reason, d.slot.at, heldFromNow(), CATCHUP_MS) }; }
       else g.missed = null;
       g.anchorAt = now;
       // v2.901: 기준 시계가 바뀌면 회차 열쇠의 뜻이 바뀐다 — 옛 시계 열쇠와 글자로 비교하면 하루를 건너뛰거나(시계가 뒤로) 놓친다. 지우고 anchorAt 으로만 막는다.

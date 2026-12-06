@@ -207,3 +207,24 @@ export function staleQueryMatches(data, o) {
   return Number(q.n) === Number(o?.n) && q.unit === o?.unit && q.src === (o?.src || 'all') && q.excludeNone === (o?.excludeNone !== false)
     && q.onlyOn === (o?.onlyOn !== false) && q.includeNever === (o?.includeNever !== false) && (q.vc || '') === (o?.vc || '');
 }
+
+const HOLD_FILE = Object.freeze({ groups: '그룹', registry: '원장', settings: '설정' });
+/**
+ * Summary Bareos 카드 '다음 회차'(보안 잔여 11-27 화면 반증 9회차 N9-2 — v2.837 부터): 그룹 예약의 다음 회차와 Director 스케줄의 다음 실행 중 이른 것.
+ *   예전에는 ① 예약 보류 중(설정 · 원장 · 그룹 파일 못 읽음 — 서버 bareosGroupsHeld, 틱과 같은 판정)에도 그룹 회차를 '다음 회차' 로 보였고(고쳐질 때까지 돌지 않는다)
+ *   ② 원장을 못 읽은 범위 보기의 Director 스케줄 수가 0 이었으며(서버가 이제 null — '—') ③ 그룹 파일을 못 읽어 그룹 수가 없을 때도 덧글이 '그룹 0' 이었다.
+ *   이제 보류 중이면 그룹 회차를 '다음' 에 넣지 않고 덧글 '그룹 보류 중' · 설명에 까닭, 모르는 수는 '—'(0 이 아님).
+ * @returns {{ value:string, extra:string, title:string }}
+ */
+export function bareosNextStat(data) {
+  const g = data?.bareosGroups || null;
+  const bp = data?.bareosPolicy || null;
+  const h = data?.bareosGroupsHeld;
+  const held = h ? (HOLD_FILE[h] || '그룹') : '';
+  const next = [held ? null : g?.next, bp?.next].filter(fin).reduce((a, b) => (a == null || b < a ? b : a), null);
+  const groupPart = held ? '그룹 보류 중' : g == null ? '그룹 —' : `그룹 ${fin(g.next) ? fmtNum(g.nextN) : 0}`;
+  const extra = next != null || held ? `${groupPart} · 스케줄 ${bp?.schedules == null ? '—' : fmtNum(bp.schedules)}` : '';
+  const title = '포탈 그룹 예약의 다음 회차와 Director 스케줄(정책 수집본)의 다음 실행 중 이른 것 · 그룹 수(1시간 안) · Director 스케줄 수'
+    + (held ? ` · 지금 그룹 예약은 보류 중입니다(Bareos ${held} 파일을 읽지 못함 — 고쳐질 때까지 그룹 회차는 돌지 않습니다)` : '');
+  return { value: next != null ? hhmm(next) : '—', extra, title };
+}
