@@ -169,7 +169,10 @@ export function readyOfRow(r) {
  *  반증 4차 uninstall4-1: left 는 준비 확인이 그 위치에서 파일을 본 줄(by 'ready')만 — 설치 결과로 안 위치 + 설치 전의 '설치 안 됨' 은 남은 파일이 아니다.
  *  moves: 다시 설치하면 옛 위치를 정리하나 — 서버가 행에 실은 oldDirs(places.oldDirsOf — 화면을 여는 옛 위치 · 의심 곳 포함 · 남김 표지 곳 빼고)가 있으면 그 값 그대로(통합 반증 3차 new 8),
  *    없으면(옛 응답) 지금 위치가 있고 설정과 다름.
- *  통합 반증 6차: kept = 남김 표지 곳(행 keptDirs) · cleans = 다시 설치가 실제로 정리할 곳이 있나(행 cleanDirs — 접수와 같은 함수 · 표지 곳 맨 뒤) ·
+ *  통합 반증 6차: kept = 남김 표지 곳(행 keptDirs) · cleans = 다시 설치가 실제로 정리할 곳이 있나(행 cleanDirs — 접수와 같은 함수 · 7차: 표지 없는 옛 위치가 없을 때만 표지 곳) ·
+ *    reach = 이번 다시 설치가 닿는 표지 곳(cleanDirs 안 · 또는 지금 설치 디렉터리 — 설치가 그곳에 놓으며 표지를 지운다 · 8차 new8-2 · null = 옛 응답) ·
+ *    wait = 이번에 닿지 않는 표지 곳과 까닭(행 keptWait — 서버 places.cleanPlanOf 가 정리 대상과 함께 정한 값 그대로 · 9차 new9-2: 화면이 다시 짜 맞추다 까닭이 어긋났다 ·
+ *      7차 new7-2: 표지 없는 옛 위치가 먼저 · 한 작업의 상한 · null = 옛 응답) ·
  *    recheck = 준비됐고(settled) 다시 설치가 닿는 표지 곳이 있음 — 그 행에만 '남김 곳 다시 보기' 단추(canRecheck)를 연다. can · '모두 고르기' 에는 넣지 않는다
  *    (손으로 정리하지 않았으면 또 남겨 같은 상태 — 일괄 설치가 늘 다시 고르는 고리를 만들지 않게) · atKept = 설치된 곳 자체가 표지 곳(new6-4).
  * @param {object} r  서버 행(ready.dir · ready.dirBy · ready.state · job)  @param {object} cred  설치 계정 상태  @param {string|null} dir  지금 설치 디렉터리(null = 설정을 못 읽음)
@@ -190,25 +193,38 @@ export function installRowState(r, cred, dir) {
   const recheck = settled && !!cl && kept.some((k) => cl.includes(k.dir));
   const canRecheck = credOk && dir !== null && !r?.job && recheck;
   const atKept = at !== null ? kept.find((k) => k.dir === at)?.kept ?? null : null;
+  const reach = cl ? kept.filter((k) => cl.includes(k.dir) || (dir !== null && k.dir === dir)).map((k) => k.dir) : null;
+  const wait = keptWaitOfRow(r);
   const act = at === null ? '새로 설치' : old ? '새 디렉터리로 옮김' : notInst ? '새로 설치' : state === 'version' ? '판본 맞춤' : state === 'nosudo' ? 'sudoers 한 줄 다시' : state === 'ready' && moves ? '옛 위치 정리(다시 설치)' : recheck ? '남김 곳 다시 보기(다시 설치)' : '다시 설치';
-  return { at, by, state, old, left, moves, settled, can, act, needPick: cred?.state === 'ambig', kept, cleans, recheck, canRecheck, atKept };
+  return { at, by, state, old, left, moves, settled, can, act, needPick: cred?.state === 'ambig', kept, cleans, recheck, canRecheck, atKept, reach, wait };
 }
 /** 행의 남김 표지 곳(서버 places.keptDirsOf — {dir, kept: true | 'maybe'} · 모르는 값은 버린다). */
 function keptOfRow(r) {
   return (Array.isArray(r?.keptDirs) ? r.keptDirs : []).filter((k) => k && typeof k.dir === 'string' && (k.kept === true || k.kept === 'maybe')).slice(0, 6);
 }
+/** 행의 기다리는 표지 곳(서버 places.cleanPlanOf 의 wait — {dir, why} · 모르는 까닭은 버린다). 칸이 없으면(옛 응답) null — '이번에 다시 보지 않음' 을 단정하지 않는다. */
+function keptWaitOfRow(r) {
+  if (!Array.isArray(r?.keptWait)) return null;
+  return r.keptWait.filter((w) => w && typeof w.dir === 'string' && Object.hasOwn(KEPT_WAIT_TEXT, w.why)).slice(0, 6);
+}
+/** 기다리는 까닭 글 — 같은 까닭끼리 한 번씩(서버는 한 계획에 한 까닭을 싣는다). */
+const waitWhyText = (ws) => [...new Set(ws.map((w) => w.why))].map((w) => KEPT_WAIT_TEXT[w]).join(' · ');
 const keptLabel = (k) => `${dirLabel(k.dir)}${k.kept === 'maybe' ? '(남겼을 수 있음)' : ''}`;
 /**
  * 다시 설치가 정리할 옛 위치 안내(확인 창의 할 일 칸 — 통합 반증 3차 new 8: 서버 값을 그대로 · 옛 응답은 묶음 글).
- *  6차 new6-2: 접수가 실제로 정리할 곳은 cleanDirs(표지 곳 맨 뒤) — 있으면 그 값, 없으면(옛 응답) oldDirs. 표지 곳은 '다시 봄' 으로 따로 말한다.
+ *  6차 new6-2: 접수가 실제로 정리할 곳은 cleanDirs — 있으면 그 값, 없으면(옛 응답) oldDirs. 표지 곳은 '다시 봄' 으로 따로 말한다.
+ *  7차 new7-1 · 7-2: 이번에 닿지 않는 표지 곳은 '이번에는 다시 보지 않음' 으로 말한다(표지 없는 옛 위치가 먼저 · 한 작업의 상한).
+ *  9차 new9-2: 그 곳과 까닭은 서버가 실은 keptWait 그대로(정리 대상과 같은 함수 — 설치 디렉터리인 표지 곳은 서버가 뺀다 · 옛 응답은 말하지 않음).
  */
 export function movesText(r) {
   const src = Array.isArray(r?.cleanDirs) ? r.cleanDirs : r?.oldDirs;
   const ds = Array.isArray(src) ? src.filter((d) => typeof d === 'string') : [];
   const kept = new Map(keptOfRow(r).map((k) => [k.dir, k.kept]));
   const again = ds.some((d) => kept.has(d)) ? ' — 남김 표지 곳은 다시 보고, 남긴 것이 없으면 표지를 지웁니다(남겼으면 다시 표지)' : '';
+  const wait = ds.length ? (keptWaitOfRow(r) || []).filter((w) => !ds.includes(w.dir)) : [];
+  const later = wait.length ? ` — 남김 표지 곳 ${wait.map((w) => dirLabel(w.dir)).join(' · ')} 는 이번에 다시 보지 않습니다(${waitWhyText(wait)})` : '';
   const label = (d) => (kept.get(d) === true ? `${dirLabel(d)}(남김 표지)` : kept.get(d) === 'maybe' ? `${dirLabel(d)}(남겼을 수 있음)` : dirLabel(d));
-  return ds.length ? `옛 위치 ${ds.map(label).join(' · ')} 의 파일은 포탈 판본과 같을 때만 지웁니다${again}` : '옛 파일은 포탈 판본과 같을 때만 지웁니다';
+  return ds.length ? `옛 위치 ${ds.map(label).join(' · ')} 의 파일은 포탈 판본과 같을 때만 지웁니다${again}${later}` : '옛 파일은 포탈 판본과 같을 때만 지웁니다';
 }
 /**
  * 칸 아래 줄 · title(서버 줄 설치 판단 글 — 화면 한 곳에서 쓴다).
@@ -222,7 +238,16 @@ export function installAtText(s) {
   const ks = Array.isArray(s.kept) ? s.kept : [];
   const here = s.atKept === true || s.atKept === 'maybe' ? `이 위치에는 옛 위치 정리 때 포탈 판과 다른 파일을 ${s.atKept === true ? '남겼습니다' : '남겼을 수 있습니다'} — 포탈은 포탈 판 그대로인 것만 지우니 나머지는 손으로 정리` : '';
   const rest = ks.filter((k) => k.dir !== s.at);
-  const how = s.recheck ? '정리한 뒤 ‘남김 곳 다시 보기’ 를 누르면 다시 보고, 남긴 것이 없으면 표지를 지웁니다' : s.cleans ? '다음 다시 설치가 다시 보고, 남긴 것이 없으면 표지를 지웁니다' : '';
+  // 7차 new7-2: '다시 봄' 은 이번 다시 설치가 닿는 표지 곳(reach)만 — 나머지는 다음 차례로 말한다(reach null = 옛 응답: 예전 글)
+  //   9차 new9-2: 다음 차례인 곳과 까닭은 서버 keptWait(s.wait) 그대로 — 화면이 까닭을 짐작하지 않는다
+  const reach = Array.isArray(s.reach) ? s.reach : null;
+  const near = reach ? rest.filter((k) => reach.includes(k.dir)) : rest;
+  const ws = Array.isArray(s.wait) ? s.wait.filter((w) => rest.some((k) => k.dir === w.dir)) : [];
+  const why = waitWhyText(ws);
+  const turn = ws.length && near.length ? ` — 이번에는 ${near.map((k) => dirLabel(k.dir)).join(' · ')} · 나머지는 다음 차례(${why})` : '';
+  const how = s.recheck ? `정리한 뒤 ‘남김 곳 다시 보기’ 를 누르면 다시 보고, 남긴 것이 없으면 표지를 지웁니다${turn}`
+    : s.cleans && near.length ? `다음 다시 설치가 다시 보고, 남긴 것이 없으면 표지를 지웁니다${turn}`
+      : s.cleans && ws.length ? `다음 다시 설치는 이 표지 곳들을 다시 보지 않습니다(${why}) — 그 뒤의 다시 설치가 다시 봅니다` : '';
   const allMaybe = rest.length > 0 && rest.every((k) => k.kept === 'maybe');   // 모두 '남겼을 수 있음' 이면 단정하지 않는 머리말
   const others = rest.length ? `옛 위치 정리 때 포탈 판과 다른 파일을 ${allMaybe ? `남겼을 수 있는 곳: ${rest.map((k) => dirLabel(k.dir)).join(' · ')} — 남겼으면 손으로 정리` : `남긴 곳: ${rest.map(keptLabel).join(' · ')} — 손으로 정리`}${how ? ` · ${how}` : ''}` : '';
   const extra = [here, others].filter(Boolean);
@@ -320,7 +345,12 @@ export const PLACE_HOW_TEXT = Object.freeze({
  *  (화면의 '옛 위치 정리(다시 설치)' 를 다시 열지는 않는다 — 고리 없음). 6차 new6-3: 노드가 어느 곳인지 알리지 않은 결과(옛 엣지 · 어긋난 결과)는 'maybe'.
  */
 export const KEPT_TEXT = '옛 위치 정리 때 포탈 판과 다른 파일을 남긴 곳(판본이 다름 · 심링크 · 지우지 못함) — 제거도 포탈 판 그대로인 것만 지우니 그 파일은 손으로 정리';
-export const KEPT_MAYBE_TEXT = '옛 위치 정리 때 포탈 판과 다른 파일을 남겼을 수 있는 곳(노드가 어느 곳인지 알리지 않음 — 옛 엣지) — 다음 다시 설치가 이곳을 다시 봅니다';
+/** 기다리는 표지 곳의 까닭(서버 places.KEPT_WAIT 와 1:1 — 서버 시험이 대조). */
+export const KEPT_WAIT_TEXT = Object.freeze({
+  'old-first': '표지 없는 옛 위치를 먼저 정리',
+  cap: '한 번에 정리하는 곳 수를 넘음 — 가장 오래 다시 보지 않은 곳부터',
+});
+export const KEPT_MAYBE_TEXT = '옛 위치 정리 때 포탈 판과 다른 파일을 남겼을 수 있는 곳(결과가 어느 곳에 남겼는지 가르지 못함 — 옛 엣지 · 남긴 수와 곳이 어긋남) — 다시 설치가 이곳을 정리할 차례가 되면 다시 봅니다';
 const keptTextOf = (v) => (v === true ? KEPT_TEXT : v === 'maybe' ? KEPT_MAYBE_TEXT : '');
 /**
  * 제거 확인 창을 연 뒤 다시 읽은 지울 곳이 달라졌나(통합 반증 integ-1) — 같으면 null · 연 때 값이 없으면(옛 응답) 비교하지 않는다.

@@ -12,12 +12,19 @@
  *   'cut'   설치 파일을 돌리기 시작한 뒤 세션이 끊기거나 시한에 걸림(결과는 받았지만 원격이 어디까지 했는지 모름)
  *   'lost'  결과를 받지 못함(배달 안 됨은 빼고 — 그 작업들의 runId 를 둔다(runIds — 같은 곳에서 거듭 lost 면 모두 · 통합 반증 4차 N3):
  *           늦게 온 결과는 자기 runId 만 거두고, 남은 runId 가 없을 때만 줄이 빠진다 — 그 뒤 실제 결과로 다시 적는다)
- * kept(남김 표지 — 통합 반증 5차 new-1 · 6차에서 다시 짬): 다시 설치의 옛 위치 정리가 그곳에서 포탈 판과 다른 파일(판본이 다름 · 심링크 · 지우지 못함)을 두고 왔다.
- *   true = 노드가 그 디렉터리를 말했다(직접 본 것 — 줄의 근거를 'files' 아래로 두지 않는다: 늦게 온 '놓지 않음' 결과가 그 줄을 거두지 못하게 · 6차 new6-1) ·
- *   'maybe' = 어디에 남겼는지 모르는 결과(옛 노드 · 남긴 수와 곳이 어긋남)가 이 곳도 정리 대상이었다(6차 new6-3 — 깨끗이 지운 곳에 단정하지 않는다).
+ * kept(남김 표지 — 통합 반증 5차 new-1 · 6차 · 7차에서 다시 짬): 다시 설치의 옛 위치 정리가 그곳에서 포탈 판과 다른 파일(판본이 다름 · 심링크 · 지우지 못함)을 두고 왔다.
+ *   true = 그곳에 남겼음이 결과로 정해졌다(노드가 그 디렉터리를 말함 · 또는 그 작업의 옛 위치가 하나뿐 — 7차 d7-2). 줄의 근거를 'files' 아래로 두지 않는다
+ *     (늦게 온 '놓지 않음' 결과가 그 줄을 거두지 못하게 · 6차 new6-1) ·
+ *   'maybe' = 어디에 남겼는지 결과로 가를 수 없었다(옛 노드 · 남긴 수와 곳이 어긋남 — 6차 new6-3 · 깨끗이 지운 곳에 단정하지 않는다). 앞선 true 도 maybe 로 바꾼다
+ *     (7차 new7-1 S11 — 그 사이 손으로 정리했을 수 있다: 가장 최근 결과가 가를 수 없으면 가를 수 없다고 말한다).
+ *   keptAt = 표지를 마지막으로 정한 시각(다시 본 차례 — 7차 new7-2 · 앞선 표지들보다 뒤 — 8차 new8-1: 미래 값이 있어도 차례가 돈다 ·
+ *     안전한 정수만 — 넘는 값(손으로 고친 상태)은 읽지 않고, 새 값이 넘으면 표지 곳의 차례를 1, 2, … 로 다시 매긴다: 9차 new9-1 — 2^53 위에서는 +1 이 같은 값이라 차례가 멈췄다).
  *   두 역할을 가른다(6차 new6-2): 화면을 여는 옛 위치(oldDirsOf — 행 oldDirs · moves · '옛 위치 정리(다시 설치)')에서는 뺀다 — 다시 설치해도 같은 판정으로 또 두므로
  *   (예전엔 정리 결과가 모두 아니면 전무라 그 서버에 '옛 위치 정리(다시 설치)' 가 끝없이 열렸고, 일괄 설치가 매번 동작 중인 서버에 root 설치를 되풀이했다).
- *   작업이 정리할 곳(cleanDirsOf — 접수)에는 맨 뒤에 넣는다 — 다른 까닭의 다시 설치(판본 맞춤 · 옮김 · 행의 '남김 곳 다시 보기')가 다시 보고, 손으로 정리했으면 잊는다.
+ *   작업이 정리할 곳(cleanDirsOf — 접수)에는 **표지 없는 옛 위치가 없을 때만** 넣는다(7차 new7-1 — 한 작업에 섞으면 옛 노드의 '모두 아니면 전무' 가 표지 곳의 남김을
+ *   깨끗한 곳에까지 퍼뜨렸다 · 떠나는 준비 상태의 위치는 표지가 있어도 정리하고 섞음으로 세지 않는다 — 8차 new8-2 · 9차 new9-2) · 가장 오래 다시 보지 않은 곳부터
+ *   (keptAt — 상한 3 · 7차 new7-2: 예전엔 목록 순서라 넷째 곳은 영영 다시 보지 않았다). 정리할 곳 · 기다리는 표지 곳 · 그 까닭은 한 함수(cleanPlanOf — 행 keptWait · 9차).
+ *   그 작업(판본 맞춤 · 옮김 · 행의 '남김 곳 다시 보기')이 다시 보고, 손으로 정리했으면 잊는다.
  *   표지는 포탈이 그곳에 다시 손댄 기록(그곳의 설치 · 결과 없는 설치)이 풀고, 준비 확인의 관측(seen · ready)으로는 풀지 않는다(남긴 파일을 보고 다시 열면 같은 고리).
  *   지우는 것은 다른 줄과 같다 — 그곳에서 두 파일 없음으로 끝난 제거 · 그곳에 남긴 것 없이 끝난 옛 위치 정리 · 의심 줄이면 준비 확인의 없음.
  * 같은 곳의 새 기록: 센 쪽을 남긴다 — 새 근거가 약하면 그 줄은 그대로(실패한 다시 설치가 확인된 곳을 의심으로 낮추거나 '본 시각' 을 바꾸지 않는다).
@@ -57,7 +64,7 @@ export function placesOf(rec) {
     const row = { dir: p.dir, at: Number.isFinite(Number(p.at)) ? Number(p.at) : 0, how: p.how };
     if (p.how === 'seen') row.from = PLACE_FROM.includes(p.from) ? p.from : null;
     if (p.how === 'lost') { const ids = idsOf(p.runIds); if (ids.length) row.runIds = ids; }
-    if (keptOf(p.kept)) row.kept = p.kept;
+    if (keptOf(p.kept)) { row.kept = p.kept; const ka = Number(p.keptAt); if (Number.isSafeInteger(ka) && ka > 0) row.keptAt = ka; }   // 9차 new9-1: 안전한 정수만
     out.push(row);
     if (out.length >= PLACES_MAX) break;
   }
@@ -78,7 +85,7 @@ export function notePlace(rec, { dir, how, at, from = null, runId = null }) {
     const ids = idsOf([runId, ...(old && old.how === 'lost' ? old.runIds || [] : [])]);
     if (ids.length) row.runIds = ids;
   }
-  if (keepKept) row.kept = old.kept;
+  if (keepKept) { row.kept = old.kept; if (old.keptAt) row.keptAt = old.keptAt; }
   const next = [row, ...cur.filter((x) => x.dir !== dir)];
   while (next.length > PLACES_MAX) {
     // 의심 줄 가운데 가장 약한 근거 · 같으면 가장 오래된 줄(뒤에서부터 보고 더 약할 때만 바꾼다 — 방금 적은 줄도 후보) → 의심 줄이 없으면 가장 오래된 확인된 줄
@@ -90,21 +97,35 @@ export function notePlace(rec, { dir, how, at, from = null, runId = null }) {
   return rec;
 }
 
-const unkept = (x) => { const y = { ...x }; delete y.kept; return y; };
+const unkept = (x) => { const y = { ...x }; delete y.kept; delete y.keptAt; return y; };
 
 /**
  * 다시 설치의 옛 위치 정리가 그곳에 남긴 것이 있다 — 남김 표지(통합 반증 5차 new-1 · 6차). 목록에 없던 곳(준비 상태의 위치였던 곳)은 'files' 로 적고 단다
  * (남긴 파일이 포탈 판이 아닐 수 있어도 포탈 sudoers 가 가리킬 수 있는 곳이다).
- *  sure(노드가 그 디렉터리를 말함 — 직접 본 것): 표지 true · 근거가 'files' 보다 약하면(dir · cut · lost) 'files' 로 올리고 lost 작업(runIds)을 뗀다
- *    — 늦게 온 '놓지 않음' 결과가 dropLost 로 그 줄을 통째로 지워 남긴 파일을 잊었다(6차 new6-1).
- *  sure 가 아니면(어디에 남겼는지 모름) 'maybe' — 근거는 그대로 · 이미 true 면 낮추지 않는다.
+ *  sure(그곳에 남겼음이 결과로 정해짐 — 노드가 그 디렉터리를 말했거나 그 작업의 옛 위치가 하나뿐: 8차 d8-1): 표지 true · 근거가 'files' 보다 약하면(dir · cut · lost)
+ *    'files' 로 올리고 lost 작업(runIds)을 뗀다 — 늦게 온 '놓지 않음' 결과가 dropLost 로 그 줄을 통째로 지워 남긴 파일을 잊었다(6차 new6-1).
+ *  sure 가 아니면(어디에 남겼는지 결과로 가를 수 없음) 'maybe' — 근거는 그대로 · 앞선 true 도 maybe 로(7차 new7-1 S11 — 그 사이 손으로 정리했을 수 있다).
+ *  keptAt = at — 다만 앞선 표지들의 keptAt 보다 뒤(가장 큰 값 + 1 이상 · 8차 new8-1: 시계가 뒤로 가거나 손으로 고친 미래 값이 있으면
+ *    새로 다시 본 곳이 그곳보다 앞에 서서 그곳을 영영 다시 보지 못했다). 그 값이 안전한 정수를 넘으면 다른 표지 곳의 차례를 지금 순서대로 1, 2, … 로 다시 매기고
+ *    이 곳을 그 뒤로(9차 new9-1 — 2^53 위에서는 +1 이 같은 값이라 차례가 멈췄다). cleanPlanOf 가 가장 오래 다시 보지 않은 곳부터 넣는다(7차 new7-2).
+ *    한 결과에서 여러 곳을 달면 단 순서(작업의 옛 위치 순서)대로 커진다.
  */
 export function markKept(rec, dir, at, sure = true) {
   if (!rec || typeof rec !== 'object' || !okDir(dir)) return rec;
   if (!placesOf(rec).some((x) => x.dir === dir)) notePlace(rec, { dir, how: 'files', at });
-  rec.places = placesOf(rec).map((x) => {
+  let ps = placesOf(rec);
+  const t = Number(at);
+  let ka = Number.isFinite(t) && t > 0 ? Math.max(t, ps.reduce((m, x) => Math.max(m, x.keptAt || 0), 0) + 1) : null;
+  if (ka !== null && !Number.isSafeInteger(ka)) {   // 9차 new9-1: 차례를 다시 매긴다(지금 순서 그대로 · 이 곳은 그 뒤)
+    const order = keptOrder(ps, (x) => x.dir !== dir);
+    const rank = new Map(order.map((x, k) => [x.dir, k + 1]));
+    ps = ps.map((x) => (rank.has(x.dir) ? { ...x, keptAt: rank.get(x.dir) } : x));
+    ka = order.length + 1;
+  }
+  rec.places = ps.map((x) => {
     if (x.dir !== dir) return x;
-    const y = { ...x, kept: sure || x.kept === true ? true : 'maybe' };
+    const y = { ...x, kept: sure ? true : 'maybe' };
+    if (ka !== null) y.keptAt = ka;
     if (sure && RANK[y.how] < RANK.files) { y.how = 'files'; y.at = Number.isFinite(Number(at)) ? Number(at) : y.at; delete y.runIds; }
     return y;
   });
@@ -198,33 +219,49 @@ export function uninstallTargetOf(rec, settingsDir) {
   return { dir: null, basis: null, at: null, how: null, from: null, others: [] };
 }
 
-/**
- * 화면을 여는 옛 위치(행 oldDirs — 화면 moves · '옛 위치 정리(다시 설치)') — 준비 상태의 위치 → 확인된 곳 → 의심 곳(각각 최근 순 · 새 디렉터리 · 남김 표지 곳 빼고 ·
- *  상한 OLD_DIRS_MAX). 표지 곳은 다시 설치해도 같은 판정으로 또 남기므로 화면을 다시 열지 않는다(통합 반증 5차 new-1).
- *  작업이 실제로 정리할 곳은 cleanDirsOf(이 목록 + 표지 곳을 맨 뒤에 — 6차 new6-2). dir 가 null(설정을 못 읽음)이면 빈 목록 — 설치하지 않는다.
- */
-export function oldDirsOf(rec, dir) {
-  return dirsToClean(rec, dir, false);
+/** 표지 곳을 다시 본 차례(가장 오래 다시 보지 않은 곳부터 — keptAt · 같으면 목록 순서). */
+function keptOrder(ps, pick) {
+  return ps.map((x, i) => ({ x, i })).filter(({ x }) => x.kept && pick(x)).sort((a, b) => (a.x.keptAt || 0) - (b.x.keptAt || 0) || a.i - b.i).map(({ x }) => x);
 }
+/** 기다리는 표지 곳의 까닭(행 keptWait — 웹 focusMonAuditInstallText.js KEPT_WAIT_TEXT 와 1:1): 'old-first' 표지 없는 옛 위치를 먼저 정리 · 'cap' 한 번에 정리하는 곳 수를 넘음. */
+export const KEPT_WAIT = Object.freeze(['old-first', 'cap']);
 /**
- * 다시 설치(또는 접속 준비 + 디스크 점검)가 정리할 옛 위치 — oldDirsOf 의 순서 + 남김 표지 곳을 맨 뒤에(상한 OLD_DIRS_MAX 안에서 — 접수 requestInstall · requestPrep).
- *  통합 반증 6차 new6-2: 표지 곳을 정리 대상에서 아예 빼면 동작 중인 설치가 있는 동안 화면으로 풀 길이 없었다(손으로 정리해도 그 설치를 먼저 지워야 잊음).
- *  옛 위치 정리는 포탈 판과 같은 파일만 지우므로 다시 돌려도 안전하다 — 손으로 정리했으면 '남긴 것 없음' 으로 잊고, 아니면 다시 표지.
+ * 정리 계획(판정 코어 하나 — 접수 · 행 응답이 같은 함수: 9차 new9-2 — 화면 글이 정리 대상에서 기다림과 까닭을 다시 짜 맞추다 서버와 어긋났다 · 이제 서버가 계획째 싣는다).
+ *  old  = 화면을 여는 옛 위치(행 oldDirs — moves · '옛 위치 정리(다시 설치)'): 떠나는 준비 상태의 위치(rec.dir — 새 디렉터리와 다르면 옮김 · 표지가 있어도 —
+ *         8차 new8-2: 옮긴 뒤엔 rec.dir 가 바뀌어 고리가 없다) → 확인된 곳 → 의심 곳(각각 최근 순 · 새 디렉터리 · 그 밖의 남김 표지 곳 빼고 · 상한 OLD_DIRS_MAX).
+ *         표지 곳은 다시 설치해도 같은 판정으로 또 남기므로 화면을 다시 열지 않는다(통합 반증 5차 new-1).
+ *  dirs = 작업이 정리할 곳(접수 requestInstall · requestPrep · 행 cleanDirs): old 에 **표지 없는 곳이 없으면** 표지 곳을 가장 오래 다시 보지 않은 곳부터 상한까지 더한다.
+ *         6차 new6-2: 표지 곳을 아예 빼면 동작 중인 설치가 있는 동안 화면으로 풀 길이 없었다(손으로 정리해도 그 설치를 먼저 지워야 잊음).
+ *         7차 new7-1: 표지 없는 곳과 한 작업에 섞지 않는다 — 옛 노드 · 어긋난 결과(어디에 남겼는지 모름)가 표지 곳의 남김을 깨끗한 곳에까지 'maybe' 로 퍼뜨렸다.
+ *         9차 new9-2: 섞음은 표지 없는 곳만 센다 — 8차는 떠나는 표지 곳 하나로도 섞음이라 보고 다른 표지 곳을 한 차례 밀었다.
+ *         옛 위치 정리는 포탈 판과 같은 파일만 지우므로 다시 돌려도 안전하다 — 손으로 정리했으면 '남긴 것 없음' 으로 잊고, 아니면 다시 표지.
+ *  wait = 이번에 닿지 않는 표지 곳 [{dir, why}](행 keptWait — 화면의 '이번에 다시 보지 않음 · 다음 차례' 글은 이 값만): why 'old-first' · 'cap'(KEPT_WAIT).
+ *         설치 디렉터리(dir)인 표지 곳은 어디에도 넣지 않는다 — 설치가 그곳에 놓으며 표지를 푼다.
+ *  dir 가 null(설정을 못 읽음)이면 모두 빈 목록 — 설치하지 않는다.
+ * @returns {{old:string[], dirs:string[], wait:{dir:string, why:'old-first'|'cap'}[]}}
  */
-export function cleanDirsOf(rec, dir) {
-  return dirsToClean(rec, dir, true);
-}
-function dirsToClean(rec, dir, withKept) {
-  if (typeof dir !== 'string') return [];
-  const out = [];
+export function cleanPlanOf(rec, dir) {
+  if (typeof dir !== 'string') return { old: [], dirs: [], wait: [] };
   const ps = placesOf(rec);
   const kept = new Set(ps.filter((x) => x.kept).map((x) => x.dir));
-  const add = (d) => { if (okDir(d) && d !== dir && !kept.has(d) && !out.includes(d)) out.push(d); };
-  if (rec && typeof rec === 'object') add(rec.dir);
+  const out = [];
+  const add = (d, live = false) => { if (okDir(d) && d !== dir && (live || !kept.has(d)) && !out.includes(d)) out.push(d); };
+  if (rec && typeof rec === 'object') add(rec.dir, true);
   for (const x of ps) if (x.how === 'seen') add(x.dir);
   for (const x of ps) if (x.how !== 'seen') add(x.dir);
-  if (withKept) for (const x of ps) if (x.kept && x.dir !== dir && !out.includes(x.dir)) out.push(x.dir);
-  return out.slice(0, OLD_DIRS_MAX);
+  const old = out.slice(0, OLD_DIRS_MAX);
+  const ks = keptOrder(ps, (x) => x.dir !== dir && !out.includes(x.dir)).map((x) => x.dir);
+  if (old.some((d) => !kept.has(d))) return { old, dirs: old, wait: ks.map((d) => ({ dir: d, why: 'old-first' })) };
+  const room = Math.max(0, OLD_DIRS_MAX - old.length);
+  return { old, dirs: [...old, ...ks.slice(0, room)], wait: ks.slice(room).map((d) => ({ dir: d, why: 'cap' })) };
+}
+/** 화면을 여는 옛 위치(cleanPlanOf 의 old). */
+export function oldDirsOf(rec, dir) {
+  return cleanPlanOf(rec, dir).old;
+}
+/** 다시 설치(또는 접속 준비 + 디스크 점검)가 정리할 옛 위치(cleanPlanOf 의 dirs — 접수 requestInstall · requestPrep). */
+export function cleanDirsOf(rec, dir) {
+  return cleanPlanOf(rec, dir).dirs;
 }
 /** 남김 표지 곳(행 keptDirs — 화면의 '남김 곳 다시 보기' · 위치 안내 · 확인 창 글). [{dir, kept}] — 목록 순서. */
 export function keptDirsOf(rec) {

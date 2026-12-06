@@ -649,8 +649,9 @@ test('⑦-3 반증 3차 uninstall3-3 — 행 응답의 unTarget = 접수가 겨�
     assert.equal(row.ready.dir, null, '전제: 수정 전 화면은 이 값만 보고 \'모름 — 설정의 B 로 봅니다\' 라 그렸다(서버는 A 를 겨눔)');
     assert.deepEqual(row.unTarget, { dir: R3A, basis: 'last', at: 40, how: 'seen', from: 'install', others: [{ dir: R3C, how: 'files', kept: true }] }, '수정 전: 행에 제거가 겨눌 곳이 없었다');
     assert.deepEqual(row.oldDirs, [R3A], '통합 반증 3차 new 8: 화면을 여는 옛 위치(places.oldDirsOf — 표지 곳 빼고)');
-    assert.deepEqual(row.cleanDirs, [R3A, R3C], '6차 new6-2: 다시 설치가 실제로 정리할 곳(접수와 같은 함수 places.cleanDirsOf — 표지 곳 맨 뒤)');
+    assert.deepEqual(row.cleanDirs, [R3A], '7차 new7-1: 다시 설치가 실제로 정리할 곳(접수와 같은 함수 places.cleanDirsOf) — 표지 없는 옛 위치가 있으면 표지 곳을 섞지 않는다(6차는 [A, C])');
     assert.deepEqual(row.keptDirs, [{ dir: R3C, kept: true }], '6차: 표지 곳(화면의 다시 보기 · 위치 글)');
+    assert.deepEqual(row.keptWait, [{ dir: R3C, why: 'old-first' }], '9차 new9-2: 기다리는 표지 곳과 까닭 — 정리 대상과 같은 계획(화면은 이 값만 말한다)');
     const txt = W.uninstallTargetText(row.unTarget, g.install.settings.dir, 1e12);
     assert.equal(txt.ok, true); assert.ok(txt.text.startsWith(`마지막으로 본 곳: ${R3A}(지금 설정 ${R3B} 와 다름)`), txt.text);
     const p = await fetch(`${url}/api/tools/focus-mon/audit/uninstall`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: [DID] }) }).then((x) => x.json());
@@ -1261,7 +1262,7 @@ test('⑨-2d 통합 반증 4차 N1 ~ N7 — 늦은 결과는 어느 결과든 �
     await r3Done(tk, ri.runId, { mode: 'install', ok: true, kind: 'done', dir: R3B, ready, install: { code: node, step: 7, acct: 'ops', oldKeep: keep, ...(keep ? { oldKeepWhy: { changed: keep } } : {}), touched: 'files' } }, base + 1100);
     const rec = A.readinessOf(tk.id);
     assert.equal(rec.lastInstall.code, node === 'ok' ? 'not-ready' : 'check');
-    assert.deepEqual(PL.placesOf(rec), [{ dir: R3B, at: base + 1100, how: 'seen', from: node === 'ok' ? 'ready' : 'install' }, ...(keep ? [{ dir: R3A, at: base + 20, how: 'files', kept: true }] : [])],
+    assert.deepEqual(PL.placesOf(rec), [{ dir: R3B, at: base + 1100, how: 'seen', from: node === 'ok' ? 'ready' : 'install' }, ...(keep ? [{ dir: R3A, at: base + 20, how: 'files', kept: true, keptAt: base + 1100 }] : [])],
       keep ? '옛 위치에 남긴 것이 있으면 둔다' : node === 'ok' ? '노드 ok · 중앙 다시 판정 준비 안 됨 — 설치 파일은 끝났다(변이 N5c)' : '수정 전(N5): 노드 ok 만 — check 는 옛 위치 A 를 남겼다');
   }
   // N7 — places 없는 상태 파일 옮김: 실패한 마지막 설치(단계 4 이상 = files) · 결과 없는 설치(lost — 배달 안 됨 빼고)도 넣는다 · 그 뒤 같은 곳의 지움 확인이면 넣지 않는다
@@ -1297,7 +1298,7 @@ test('⑨-2e 통합 반증 5차 new-1 — 옛 위치 정리는 디렉터리마�
   };
   // ① 새 노드: C 에만 남김 → A 는 잊고 C 에 남김 표지(수정 전: 남김 1 이면 둘 다 그대로 — 다시 설치가 A · C 를 또 정리하라고 열었다)
   let { rec, base } = await install(ts[0], 30, { oldKeep: 1, oldKeepWhy: { changed: 1 }, oldKeepDirs: [R3C] });
-  assert.deepEqual(PL.placesOf(rec), [{ dir: R3B, at: base + 100, how: 'seen', from: 'install' }, { dir: R3C, at: 30, how: 'files', kept: true }], '디렉터리마다 — 남긴 곳만 표지');
+  assert.deepEqual(PL.placesOf(rec), [{ dir: R3B, at: base + 100, how: 'seen', from: 'install' }, { dir: R3C, at: 30, how: 'files', kept: true, keptAt: base + 100 }], '디렉터리마다 — 남긴 곳만 표지(7차: 정한 시각 keptAt)');
   assert.deepEqual(PL.oldDirsOf(rec, R3B), [], '남김 표지 곳은 화면을 여는 옛 위치가 아니다(다시 설치해도 또 남긴다 — 고리)');
   assert.deepEqual(PL.cleanDirsOf(rec, R3B), [R3C], '6차 new6-2: 다시 설치가 실제로 정리할 곳에는 맨 뒤에 든다');
   // 다음 다시 설치는 C 를 다시 보고(정리 대상 끝) · 노드가 또 남겼다고 하면 표지 그대로
@@ -1346,7 +1347,7 @@ test('⑨-2e-2 남김 표지 규칙(places) — 준비 확인은 표지를 지�
   rec = PL.notePlace(mk(), { dir: R3C, how: 'lost', at: 60, runId: 'da-0123456789ab' });
   assert.equal(placeAt(rec, R3C).kept, undefined, '그곳의 설치 결과를 못 받음 — 표지를 지운다');
   rec = PL.markKept({ places: [] }, R3A, 70);
-  assert.deepEqual(PL.placesOf(rec), [{ dir: R3A, how: 'files', at: 70, kept: true }], '목록에 없던 곳은 파일 곳으로 적고 표지');
+  assert.deepEqual(PL.placesOf(rec), [{ dir: R3A, how: 'files', at: 70, kept: true, keptAt: 70 }], '목록에 없던 곳은 파일 곳으로 적고 표지');
   assert.deepEqual(PL.placesOf({ places: [{ dir: R3A, how: 'files', at: 1, kept: 'yes' }] }), [{ dir: R3A, how: 'files', at: 1 }], '표지는 참 · maybe 일 때만');
   assert.deepEqual(PL.placesOf({ places: [{ dir: R3A, how: 'files', at: 1, kept: 'maybe' }] }), [{ dir: R3A, how: 'files', at: 1, kept: 'maybe' }], '6차: 남겼을 수 있음');
   assert.deepEqual(PL.markKept({ places: [] }, '/tmp/evil', 1).places, [], '규칙 밖 디렉터리는 적지 않는다');
@@ -1428,31 +1429,114 @@ test('⑨-2f 통합 반증 6차 — 남김 표지의 두 역할을 가름(정리
   // new6-1: lost 줄에 남김 표지(노드가 그곳 파일 경로를 말함 — 직접 관측) → 'files' 로 올리고 runIds 를 지운다 — 늦게 온 '놓지 않음' 결과가 표지 곳을 지우지 못한다
   let rec = { places: [{ dir: R3B, how: 'seen', from: 'install', at: 50 }, { dir: R3A, how: 'lost', at: 40, runIds: ['da-0000000000a1'] }] };
   PL.markKept(rec, R3A, 60);
-  assert.deepEqual(placeAt(rec, R3A), { dir: R3A, how: 'files', at: 60, kept: true }, '수정 전: lost + runIds 그대로');
+  assert.deepEqual(placeAt(rec, R3A), { dir: R3A, how: 'files', at: 60, kept: true, keptAt: 60 }, '수정 전: lost + runIds 그대로');
   PL.dropLost(rec, 'da-0000000000a1');
   assert.equal(placeAt(rec, R3A)?.kept, true, '늦게 온 결과가 표지 곳을 지우지 못한다(수정 전: 목록에서 사라짐)');
   rec = { places: [{ dir: R3A, how: 'seen', from: 'install', at: 40 }] };
   PL.markKept(rec, R3A, 60);
-  assert.deepEqual(placeAt(rec, R3A), { dir: R3A, how: 'seen', from: 'install', at: 40, kept: true }, '센 근거는 그대로');
-  // 남겼을 수 있음(sure=false)은 근거를 바꾸지 않는다(직접 본 것이 아니다) · maybe → 확실한 결과로 true · true 는 maybe 결과로 내려가지 않는다
+  assert.deepEqual(placeAt(rec, R3A), { dir: R3A, how: 'seen', from: 'install', at: 40, kept: true, keptAt: 60 }, '센 근거는 그대로(표지를 정한 시각은 keptAt)');
+  // 남겼을 수 있음(sure=false)은 근거를 바꾸지 않는다(직접 본 것이 아니다) · maybe → 확실한 결과로 true
   rec = { places: [{ dir: R3A, how: 'lost', at: 40, runIds: ['da-0000000000a2'] }] };
   PL.markKept(rec, R3A, 60, false);
-  assert.deepEqual(placeAt(rec, R3A), { dir: R3A, how: 'lost', at: 40, runIds: ['da-0000000000a2'], kept: 'maybe' });
+  assert.deepEqual(placeAt(rec, R3A), { dir: R3A, how: 'lost', at: 40, runIds: ['da-0000000000a2'], kept: 'maybe', keptAt: 60 });
   PL.markKept(rec, R3A, 70, true);
-  assert.deepEqual(placeAt(rec, R3A), { dir: R3A, how: 'files', at: 70, kept: true });
+  assert.deepEqual(placeAt(rec, R3A), { dir: R3A, how: 'files', at: 70, kept: true, keptAt: 70 });
+  // 7차 new7-1 S11: 가장 최근 결과가 어디에 남겼는지 가를 수 없으면 앞선 true 도 maybe(그 사이 손으로 정리했을 수 있다 — 6차는 true 를 그대로 두어
+  //   깨끗이 지운 곳에도 '남김' 이라 단정했다) · 근거는 그대로
   PL.markKept(rec, R3A, 80, false);
-  assert.equal(placeAt(rec, R3A).kept, true, 'true 는 maybe 로 내려가지 않는다');
-  assert.deepEqual(PL.markKept({ places: [] }, R3A, 90, false).places, [{ dir: R3A, how: 'files', at: 90, kept: 'maybe' }]);
-  // 준비 확인은 표지 값을 그대로 잇는다 — maybe 를 true 로 올리지 않는다(변이 R3 — 살아남음)
-  rec = PL.notePlace({ places: [{ dir: R3A, how: 'files', at: 30, kept: 'maybe' }] }, { dir: R3A, how: 'seen', from: 'ready', at: 60 });
-  assert.deepEqual(placeAt(rec, R3A), { dir: R3A, how: 'seen', from: 'ready', at: 60, kept: 'maybe' });
-  // 정리 대상 · 화면 · 표지 목록 — 표지 곳은 맨 뒤(상한 안에서) · 화면에는 없다 · 설정을 못 읽으면 빈 목록
+  assert.deepEqual(placeAt(rec, R3A), { dir: R3A, how: 'files', at: 70, kept: 'maybe', keptAt: 80 }, '수정 전: true 그대로');
+  assert.deepEqual(PL.markKept({ places: [] }, R3A, 90, false).places, [{ dir: R3A, how: 'files', at: 90, kept: 'maybe', keptAt: 90 }]);
+  assert.deepEqual(PL.markKept({ places: [] }, R3A, 'x').places, [{ dir: R3A, how: 'files', at: 0, kept: true }], '시각을 모르면 keptAt 을 적지 않는다(0 — 지어내지 않음)');
+  // 준비 확인은 표지 값 · 정한 시각을 그대로 잇는다 — maybe 를 true 로 올리지 않는다(변이 R3 — 살아남음)
+  rec = PL.notePlace({ places: [{ dir: R3A, how: 'files', at: 30, kept: 'maybe', keptAt: 30 }] }, { dir: R3A, how: 'seen', from: 'ready', at: 60 });
+  assert.deepEqual(placeAt(rec, R3A), { dir: R3A, how: 'seen', from: 'ready', at: 60, kept: 'maybe', keptAt: 30 });
+  // 7차 new7-4: 그곳에 포탈이 다시 설치해 확인하면 maybe 도 지운다(정한 시각과 함께)
+  rec = PL.notePlace({ places: [{ dir: R3A, how: 'files', at: 30, kept: 'maybe', keptAt: 30 }] }, { dir: R3A, how: 'seen', from: 'install', at: 60 });
+  assert.deepEqual(placeAt(rec, R3A), { dir: R3A, how: 'seen', from: 'install', at: 60 });
+  rec = PL.notePlace({ places: [{ dir: R3A, how: 'files', at: 30, kept: true, keptAt: 30 }] }, { dir: R3A, how: 'cut', at: 60 });
+  assert.deepEqual(placeAt(rec, R3A), { dir: R3A, how: 'files', at: 30 }, '센 근거는 남기고 표지 · 정한 시각은 지운다');
+  assert.deepEqual(PL.placesOf({ places: [{ dir: R3A, how: 'files', at: 1, keptAt: 5 }] }), [{ dir: R3A, how: 'files', at: 1 }], '표지 없는 정한 시각은 버린다');
+  assert.deepEqual(PL.placesOf({ places: [{ dir: R3A, how: 'files', at: 1, kept: true, keptAt: -5 }, { dir: R3B, how: 'files', at: 1, kept: 'maybe', keptAt: 'x' }] }),
+    [{ dir: R3A, how: 'files', at: 1, kept: true }, { dir: R3B, how: 'files', at: 1, kept: 'maybe' }], '규칙 밖 정한 시각은 버린다');
+  // 정리 대상 · 화면 · 표지 목록 — 화면에는 표지 곳이 없다 · 정리 대상은 표지 없는 옛 위치가 없을 때만 표지 곳(7차 new7-1 — 섞지 않음) · 설정을 못 읽으면 빈 목록
   rec = { dir: R3B, places: [{ dir: R3A, how: 'seen', from: 'install', at: 90, kept: true }, { dir: R3C, how: 'files', at: 80 }, { dir: R3D, how: 'cut', at: 70, kept: 'maybe' }] };
   assert.deepEqual(PL.oldDirsOf(rec, ''), [R3B, R3C]);
-  assert.deepEqual(PL.cleanDirsOf(rec, ''), [R3B, R3C, R3A], '상한 3 — 표지 곳이 뒤라 넘치면 표지 곳부터 빠진다');
-  assert.deepEqual(PL.cleanDirsOf(rec, R3B), [R3C, R3A, R3D]);
-  assert.deepEqual(PL.cleanDirsOf(rec, R3A), [R3B, R3C, R3D], '새 디렉터리는 빼고');
+  assert.deepEqual(PL.cleanDirsOf(rec, ''), [R3B, R3C], '수정 전(6차): [B, C, A] — 표지 곳을 섞었다');
+  assert.deepEqual(PL.cleanDirsOf(rec, R3B), [R3C], '수정 전: [C, A, D]');
+  assert.deepEqual(PL.cleanDirsOf(rec, R3A), [R3B, R3C], '새 디렉터리는 빼고');
   assert.deepEqual(PL.cleanDirsOf(rec, null), []);
+  // 표지 없는 옛 위치가 없을 때 — 표지 곳만 · 가장 오래 다시 보지 않은 곳부터(keptAt · 없으면 0 · 같으면 목록 순서) · 상한 3 · 새 디렉터리는 빼고
+  const kr = { dir: R3B, places: [{ dir: R3B, how: 'seen', from: 'install', at: 99 }, { dir: R3A, how: 'seen', from: 'install', at: 90, kept: true, keptAt: 300 },
+    { dir: R3C, how: 'files', at: 80, kept: 'maybe', keptAt: 100 }, { dir: R3D, how: 'cut', at: 70, kept: true, keptAt: 200 }, { dir: '/opt/dvc/e5', how: 'files', at: 60, kept: true }] };
+  assert.deepEqual(PL.oldDirsOf(kr, R3B), []);
+  assert.deepEqual(PL.cleanDirsOf(kr, R3B), ['/opt/dvc/e5', R3C, R3D], '수정 전(6차): 목록 순서 [A, C, D] — 넷째 곳은 영영 다시 보지 않았다');
+  assert.deepEqual(PL.cleanDirsOf(kr, '/opt/dvc/e5'), [R3B], '새 디렉터리가 다른 곳이면 준비 상태의 위치 B 가 표지 없는 옛 위치 — 표지 곳은 섞지 않는다');
+  assert.deepEqual(PL.cleanDirsOf({ dir: null, places: kr.places.slice(1) }, '/opt/dvc/e5'), [R3C, R3D, R3A], '새 디렉터리는 빼고');
+  assert.deepEqual(PL.cleanDirsOf({ places: [{ dir: R3A, how: 'files', at: 9, kept: true }, { dir: R3C, how: 'files', at: 8, kept: true }] }, R3B), [R3A, R3C], 'keptAt 이 같으면(옛 상태 — 없음) 목록 순서');
+  // 8차 new8-1: 새로 정한 keptAt 은 늘 앞선 표지들보다 뒤 — 미래 값(시계가 뒤로 감 · 손으로 고침)인 곳도 차례가 돈다(수정 전: 그곳은 영영 넷째)
+  const fut = { dir: R3B, places: [{ dir: R3B, how: 'seen', from: 'install', at: 99 },
+    { dir: R3A, how: 'files', at: 9, kept: true, keptAt: 9e12 }, { dir: R3C, how: 'files', at: 8, kept: true, keptAt: 100 }, { dir: R3D, how: 'files', at: 7, kept: true, keptAt: 200 }, { dir: '/opt/dvc/e5', how: 'files', at: 6, kept: true, keptAt: 300 }] };
+  assert.deepEqual(PL.cleanDirsOf(fut, R3B), [R3C, R3D, '/opt/dvc/e5']);
+  for (const d of [R3C, R3D, '/opt/dvc/e5']) PL.markKept(fut, d, 1000);
+  assert.deepEqual(PL.placesOf(fut).filter((x) => x.kept).map((x) => [x.dir, x.keptAt]), [[R3A, 9e12], [R3C, 9e12 + 1], [R3D, 9e12 + 2], ['/opt/dvc/e5', 9e12 + 3]], '수정 전: 1000 · 1000 · 1000');
+  assert.deepEqual(PL.cleanDirsOf(fut, R3B), [R3A, R3C, R3D], '수정 전: [C, D, e5] 그대로 — A 는 다시 보지 못했다');
+  assert.equal(PL.placesOf(PL.markKept({ places: [{ dir: R3A, how: 'files', at: 1, kept: true, keptAt: 50 }] }, R3A, 70)).find((x) => x.dir === R3A).keptAt, 70, '앞선 값보다 크면 그 시각 그대로');
+  // 8차 new8-2: 떠나는 준비 상태의 위치(rec.dir)는 표지가 있어도 이번에 정리한다(옮김 — 동작 중인 설치를 두고 가지 않는다) · 그곳이 새 디렉터리면 빼고
+  const live = { dir: R3A, places: [{ dir: R3A, how: 'seen', from: 'ready', at: 90, kept: true, keptAt: 50 }, { dir: R3D, how: 'cut', at: 70 }, { dir: R3C, how: 'files', at: 60, kept: true, keptAt: 40 }] };
+  assert.deepEqual(PL.cleanDirsOf(live, R3B), [R3A, R3D], '수정 전(7차): [D] — 옮긴 뒤 A 의 설치가 남았다');
+  assert.deepEqual(PL.oldDirsOf(live, R3B), [R3A, R3D], '화면도 같은 목록(옮김 행 — 다시 열지 않음과 무관: 옮긴 뒤 rec.dir 가 바뀐다)');
+  assert.deepEqual(PL.cleanDirsOf(live, R3A), [R3D], '그곳이 새 디렉터리면 빼고 · 표지 곳 C 는 섞지 않는다');
+  assert.deepEqual(PL.cleanDirsOf({ ...live, places: live.places.filter((x) => x.dir !== R3D) }, R3A), [R3C], '표지 없는 옛 위치가 없으면 표지 곳');
+  // 9차 new9-2 ①: 섞음은 표지 없는 곳만 센다 — 떠나는 표지 곳 A 와 다른 표지 곳 C 는 한 작업에(수정 전 8차: [A] — A 하나로 '섞음' 이라 C 가 한 차례 밀렸다)
+  const lk = { ...live, places: live.places.filter((x) => x.dir !== R3D) };
+  assert.deepEqual(PL.cleanDirsOf(lk, R3B), [R3A, R3C], '수정 전(8차): [A]');
+  assert.deepEqual(PL.cleanPlanOf(lk, R3B), { old: [R3A], dirs: [R3A, R3C], wait: [] });
+  // 9차: 정리 계획 하나 — 기다리는 표지 곳과 까닭(old-first · cap)을 정리 대상과 같은 함수가 정한다(화면이 다시 짜 맞추지 않는다)
+  assert.deepEqual(PL.cleanPlanOf(live, R3B), { old: [R3A, R3D], dirs: [R3A, R3D], wait: [{ dir: R3C, why: 'old-first' }] }, '떠나는 표지 곳 A + 표지 없는 D — C 는 표지 없는 옛 위치 먼저');
+  const x4 = { dir: R3B, places: [{ dir: R3B, how: 'seen', from: 'ready', at: 90 }, { dir: R3A, how: 'files', at: 80, kept: true, keptAt: 5 }, { dir: R3C, how: 'files', at: 70, kept: true, keptAt: 6 }] };
+  assert.deepEqual(PL.cleanPlanOf(x4, R3A), { old: [R3B], dirs: [R3B], wait: [{ dir: R3C, why: 'old-first' }] }, '설치 디렉터리인 표지 곳 A 는 기다림에도 없다(설치가 그곳에 놓으며 푼다)');
+  const cap = { dir: R3B, places: [{ dir: R3B, how: 'seen', from: 'ready', at: 90 }, ...[R3A, R3C, R3D, '/opt/dvc/e5'].map((d, i) => ({ dir: d, how: 'files', at: 80 - i, kept: true, keptAt: 10 + i }))] };
+  assert.deepEqual(PL.cleanPlanOf(cap, R3B), { old: [], dirs: [R3A, R3C, R3D], wait: [{ dir: '/opt/dvc/e5', why: 'cap' }] });
+  const capLive = { dir: R3A, places: [{ dir: R3A, how: 'seen', from: 'ready', at: 90, kept: true, keptAt: 99 }, ...[R3C, R3D, '/opt/dvc/e5'].map((d, i) => ({ dir: d, how: 'files', at: 80 - i, kept: true, keptAt: 10 + i }))] };
+  assert.deepEqual(PL.cleanPlanOf(capLive, R3B), { old: [R3A], dirs: [R3A, R3C, R3D], wait: [{ dir: '/opt/dvc/e5', why: 'cap' }] }, '떠나는 표지 곳이 한 칸을 쓴다 — 나머지는 상한');
+  assert.deepEqual(PL.cleanPlanOf(cap, null), { old: [], dirs: [], wait: [] });
+  assert.deepEqual(PL.cleanPlanOf(null, R3B), { old: [], dirs: [], wait: [] });
+  assert.deepEqual([...PL.KEPT_WAIT].sort(), Object.keys(W.KEPT_WAIT_TEXT).sort(), '기다림 까닭 — 웹 글과 1:1');
+  // 9차 new9-2 ②③(서버 계획 → 화면 글): 확인 창 · 위치 글의 까닭이 서버 계획과 같다
+  const rowP = (rec, sd, extra = {}) => { const pl = PL.cleanPlanOf(rec, sd); return { id: 'fm-x', ready: { state: extra.state || 'ready', dir: rec.dir, dirBy: 'ready' }, job: null, oldDirs: pl.old, cleanDirs: pl.dirs, keptWait: pl.wait, keptDirs: PL.keptDirsOf(rec) }; };
+  const okc = { state: 'ok', acct: 'ops' };
+  const x2 = rowP(lk, R3B, { state: 'version' });
+  assert.ok(!W.movesText(x2).includes('이번에 다시 보지 않습니다'), W.movesText(x2));
+  const x2t = W.installAtText(W.installRowState(x2, okc, R3B)).title;
+  assert.ok(x2t.includes('다음 다시 설치가 다시 보고') && !x2t.includes('다음 차례') && !x2t.includes('다시 보지 않습니다'), x2t);
+  const x4r = rowP(x4, R3A);
+  assert.ok(W.movesText(x4r).endsWith('남김 표지 곳 /opt/dvc/third 는 이번에 다시 보지 않습니다(표지 없는 옛 위치를 먼저 정리)'), W.movesText(x4r));
+  assert.ok(W.installAtText(W.installRowState(x4r, okc, R3A)).title.includes(`나머지는 다음 차례(${W.KEPT_WAIT_TEXT['old-first']})`), '수정 전(8차): 가장 오래 다시 보지 않은 곳부터 — 서버 까닭과 달랐다');
+  const capr = rowP(cap, R3B);
+  assert.ok(W.movesText(capr).endsWith(`남김 표지 곳 /opt/dvc/e5 는 이번에 다시 보지 않습니다(${W.KEPT_WAIT_TEXT.cap})`), W.movesText(capr));
+  assert.ok(W.installAtText(W.installRowState(capr, okc, R3B)).title.includes(`나머지는 다음 차례(${W.KEPT_WAIT_TEXT.cap})`));
+  const ofr = rowP(live, R3B);
+  assert.ok(W.movesText(ofr).endsWith(`남김 표지 곳 /opt/dvc/third 는 이번에 다시 보지 않습니다(${W.KEPT_WAIT_TEXT['old-first']})`), W.movesText(ofr));
+  // 9차 new9-1: keptAt 은 안전한 정수만 — 넘는 값(손으로 고친 상태)은 읽지 않고, 새 값이 넘으면 표지 곳의 차례를 다시 매긴다(수정 전: 2^53 위에서 +1 이 같은 값 → 회전이 멈춤)
+  const ka = (v) => PL.placesOf({ places: [{ dir: R3A, how: 'files', at: 1, kept: true, keptAt: v }] })[0].keptAt;
+  assert.deepEqual([ka(1e16), ka(2 ** 53), ka(Number.MAX_VALUE), ka(Number.MAX_SAFE_INTEGER), ka(1.5), ka(7)], [undefined, undefined, undefined, Number.MAX_SAFE_INTEGER, undefined, 7]);
+  const rot = (first) => {
+    const rec = { dir: R3B, places: [{ dir: R3B, how: 'seen', from: 'install', at: 1 }, { dir: '/opt/dvc/p', how: 'files', at: 2, kept: true, keptAt: first },
+      ...['/opt/dvc/q', '/opt/dvc/r', '/opt/dvc/s'].map((d, i) => ({ dir: d, how: 'files', at: 3, kept: true, keptAt: i + 1 }))] };
+    const seen = [];
+    for (let k = 0; k < 3; k++) { const ds = PL.cleanDirsOf(rec, R3B); seen.push(ds.map((d) => d.slice(-1)).join('')); for (const d of ds) PL.markKept(rec, d, 1000 + k); }
+    return { seen, ks: PL.placesOf(rec).filter((x) => x.kept).map((x) => x.keptAt) };
+  };
+  const r1 = rot(1e16);
+  assert.deepEqual(r1.seen, ['pqr', 'spq', 'rsp'], '수정 전(8차): pqr · pqr · pqr — s 가 굶었다');
+  const r2 = rot(Number.MAX_SAFE_INTEGER);
+  assert.deepEqual(r2.seen, ['qrs', 'pqr', 'spq'], '수정 전(8차): qrs · pqr · pqr');
+  assert.ok(r2.ks.every((v) => Number.isSafeInteger(v)) && new Set(r2.ks).size === 4, JSON.stringify(r2.ks));
+  const rn = PL.markKept({ places: [{ dir: R3A, how: 'files', at: 1, kept: true, keptAt: Number.MAX_SAFE_INTEGER }, { dir: R3C, how: 'files', at: 1, kept: 'maybe', keptAt: 5 }, { dir: R3D, how: 'cut', at: 1 }] }, R3D, 70, false);
+  assert.deepEqual(PL.placesOf(rn).map((x) => [x.dir, x.kept ?? null, x.keptAt ?? null]), [[R3A, true, 2], [R3C, 'maybe', 1], [R3D, 'maybe', 3]], '지금 순서 그대로 1, 2 · 새 곳은 그 뒤 · 표지 없는 줄은 그대로');
+  assert.equal(PL.placesOf(PL.markKept({ places: [{ dir: R3A, how: 'files', at: 1, kept: true, keptAt: 50 }] }, R3A, NaN)).find((x) => x.dir === R3A).keptAt, 50, '시각이 없으면 차례를 바꾸지 않는다');
+  const ro = PL.markKept({ places: [{ dir: R3A, how: 'files', at: 1, kept: true, keptAt: Number.MAX_SAFE_INTEGER }, { dir: R3C, how: 'files', at: 1, kept: true, keptAt: 5 }, { dir: R3D, how: 'files', at: 1, kept: true, keptAt: 7 }] }, R3D, 70);
+  assert.deepEqual(PL.placesOf(ro).map((x) => [x.dir, x.keptAt]), [[R3A, 2], [R3C, 1], [R3D, 3]], '이미 표지 곳인 곳을 다시 달 때도 다른 곳 1 … k · 이 곳 k + 1(빈 차례 없음 — 변이 N5)');
   assert.deepEqual(PL.keptDirsOf(rec), [{ dir: R3A, kept: true }, { dir: R3D, kept: 'maybe' }]);
   assert.deepEqual(PL.keptDirsOf(null), []);
   // new6-6(변이 P8 · P9 — 살아남음): 겨눔 순서를 고정
@@ -1517,6 +1601,32 @@ test('⑨-2f 통합 반증 6차 — 남김 표지의 두 역할을 가름(정리
   const rp = A.requestPrep(tp, { by: 'own', withAudit: true, now: t0 + 5_000_010 });
   assert.equal(rp.ok, true, JSON.stringify(rp));
   assert.deepEqual(pSync(t0 + 5_000_020).jobs.find((j) => j.runId === rp.runId)?.expect.oldDirs, [R3A]);
+  // 7차 new7-1(흐름): 표지 없는 옛 위치 A 와 표지 곳 C 가 함께 있으면 작업은 A 만 정리 — 옛 노드의 '남김 1' 은 A 하나의 결과(옛 위치 하나 → true)이고
+  //   C 의 표지 · 정한 시각은 그대로(수정 전: 작업이 A · C 둘 다 정리 → 어디에 남겼는지 모름 → 깨끗이 지운 A 까지 maybe)
+  const tc = r3T(54); const te = r3T(55);
+  r3WriteState({
+    [tc.id]: { at: 50, state: 'ready', dir: R3B, dirBy: 'ready', places: [{ dir: R3B, how: 'seen', from: 'install', at: 50 }, { dir: R3A, how: 'cut', at: 45 }, { dir: R3C, how: 'files', at: 30, kept: true, keptAt: 10 }] },
+    [te.id]: { at: 50, state: 'ready', dir: R3B, dirBy: 'ready', places: [{ dir: R3B, how: 'seen', from: 'install', at: 50 },
+      { dir: R3A, how: 'files', at: 40, kept: true, keptAt: 400 }, { dir: R3C, how: 'files', at: 39, kept: true, keptAt: 300 }, { dir: R3D, how: 'files', at: 38, kept: true, keptAt: 200 }, { dir: '/opt/dvc/e5', how: 'files', at: 37, kept: true, keptAt: 100 }] },
+  });
+  out = await reinstall(tc, 3, { oldKeep: 1, oldKeepWhy: { changed: 1 } });
+  assert.deepEqual(out.olds, [R3A], '수정 전: [A, C]');
+  assert.deepEqual(PL.placesOf(out.rec).map((x) => [x.dir, x.kept ?? false, x.keptAt ?? null]), [[R3B, false, null], [R3A, true, t0 + 3_000_100], [R3C, true, 10]], '수정 전: A · C 둘 다 maybe');
+  // 7차 new7-2(흐름): 표지 곳이 넷 — 다시 보기는 가장 오래 다시 보지 않은 셋 → 노드가 셋 다 또 남겼다고 하면 그 셋의 정한 시각이 새로워져 다음 다시 보기는 넷째부터
+  out = await reinstall(te, 4, { oldKeep: 3, oldKeepDirs: ['/opt/dvc/e5', R3D, R3C] });
+  assert.deepEqual(out.olds, ['/opt/dvc/e5', R3D, R3C], '수정 전: 목록 순서 [A, C, D] — 늘 같은 셋');
+  assert.deepEqual(W.installRowState(rowOf(te), cred, R3B).recheck, true, '표지 곳이 남아 다시 보기 단추가 그대로');
+  out = await reinstall(te, 5, { oldKeep: 0, oldKeepDirs: [] });
+  assert.deepEqual(out.olds, [R3A, '/opt/dvc/e5', R3D], '앞에서 다시 보지 않은 A 가 먼저 · 한 결과에서 단 셋은 단 순서대로 커진다(8차 new8-1 — e5 · D · C)');
+  assert.deepEqual(PL.placesOf(out.rec).map((x) => [x.dir, x.kept ?? false, x.keptAt ?? null]), [[R3B, false, null], [R3C, true, t0 + 4_000_100 + 2]], '깨끗이 지운 셋을 잊음 · 이번에 다시 보지 않은 C 는 남는다');
+  // 8차 new8-2(흐름): 동작 중인 설치 A 가 표지 곳이고 의심 곳 D 가 있는 서버를 B 로 옮기면 작업이 A 도 정리한다(수정 전 7차: [D] — 옮긴 뒤 A 의 설치가 남아 다시 보기를 한 번 더 눌러야 했다)
+  const tm = r3T(56);
+  r3WriteState({ [tm.id]: { at: 50, state: 'ready', dir: R3A, dirBy: 'ready', places: [{ dir: R3A, how: 'seen', from: 'ready', at: 50, kept: true, keptAt: 10 }, { dir: R3D, how: 'cut', at: 45 }] } });
+  const sm = W.installRowState(rowOf(tm), cred, R3B);
+  assert.deepEqual([sm.old, sm.atKept, sm.act, sm.reach], [true, true, '새 디렉터리로 옮김', [R3A]], '화면: 옮김 · 이번 작업이 그곳을 정리한다');
+  out = await reinstall(tm, 6, { oldKeep: 0, oldKeepDirs: [] });
+  assert.deepEqual(out.olds, [R3A, R3D], '수정 전: [D]');
+  assert.deepEqual(PL.placesOf(out.rec).map((x) => x.dir), [R3B], '옮긴 곳만 남는다');
   SET.saveInstallDir('', { by: 'own' });
 });
 

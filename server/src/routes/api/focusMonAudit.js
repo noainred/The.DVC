@@ -107,6 +107,7 @@ function rowsOf(targets, latest, cr, demo = false) {
   const sd = installDir();   // 묶음 C 반증 3차 uninstall3-3: 제거가 겨눌 곳(unTarget)은 접수와 같은 함수(A.uninstallTargetOf) — 화면은 이 값을 그대로 보인다
   return targets.map((t) => {
     const ready = A.readinessOf(t.id);
+    const plan = A.cleanPlanOf(ready, sd);   // 9차: 정리 계획 하나(화면을 여는 옛 위치 · 정리할 곳 · 기다리는 표지 곳과 까닭 — 접수와 같은 함수)
     return {
       id: t.id, name: t.name, host: t.host, username: t.username || '', agent: t.demo ? (t.agent || '') : (t.agent || ''), group: t.group || '', demo: !!t.demo,
       corp: cr.of(t), smodel: ready?.dmi?.product || null, svendor: ready?.dmi?.vendor || null,
@@ -115,8 +116,9 @@ function rowsOf(targets, latest, cr, demo = false) {
       lastInstall: ready?.lastInstall ? (demo ? { ...ready.lastInstall, by: '' } : ready.lastInstall) : null,
       lastUninstall: ready?.lastUninstall ? (demo ? { ...ready.lastUninstall, by: '' } : ready.lastUninstall) : null,   // v3.81.0 ⑨ 제거(데모 계정에는 실행자 이름 없음)
       unTarget: A.uninstallTargetOf(ready, sd),
-      oldDirs: A.oldDirsOf(ready, sd),   // 통합 반증 3차 new 8: 화면을 여는 옛 위치(남김 표지 곳 빼고 — '옛 위치 정리(다시 설치)' · '옛 파일은 포탈 판본과 같을 때만 지웁니다' 표시)
-      cleanDirs: A.cleanDirsOf(ready, sd),   // 6차 new6-2: 다시 설치가 실제로 정리할 곳(접수와 같은 함수 — 표지 곳을 맨 뒤에)
+      oldDirs: plan.old,   // 통합 반증 3차 new 8: 화면을 여는 옛 위치(남김 표지 곳 빼고 — '옛 위치 정리(다시 설치)' · '옛 파일은 포탈 판본과 같을 때만 지웁니다' 표시)
+      cleanDirs: plan.dirs,   // 6차 new6-2: 다시 설치가 실제로 정리할 곳(표지 곳은 표지 없는 옛 위치가 없을 때만 · 7차 · 9차)
+      keptWait: plan.wait,   // 9차 new9-2: 이번에 닿지 않는 표지 곳과 까닭 [{dir, why: 'old-first'|'cap'}] — 화면은 이 값만 말한다
       keptDirs: A.keptDirsOf(ready),   // 6차: 남김 표지 곳 [{dir, kept: true|'maybe'}] — '남김 곳 다시 보기' · 위치 글 · 확인 창
       lastError: ready?.lastError || null, job: A.jobOf(t.id), last: lastView(sameEndpoint(latest.get(t.id), t)),
     };

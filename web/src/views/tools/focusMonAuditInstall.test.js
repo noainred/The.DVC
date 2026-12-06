@@ -1,7 +1,7 @@
 // v3.17.0 디스크 점검 프로그램 자동 설치 · 설치 디렉터리 — 화면 판정(순수) · 소스 규칙(시안 ⑱ · 사용자 "자동으로 설치하는 기능 추가" · "설치 디렉터리를 사전에 사용자가 지정").
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
-import { dirIssue, pathsPreview, dirLabel, installRowState, installAtText, skipReason, installResultText, credText, CRED_TEXT, uninstallTargetText, UNINSTALL_BASIS_TEXT, uninstallRowState, uninstallTargetDrift, oldKeepWhyText, uninstallResultText, movesText, PLACE_HOW_TEXT, KEPT_TEXT, KEPT_MAYBE_TEXT } from './focusMonAuditInstallText.js';
+import { dirIssue, pathsPreview, dirLabel, installRowState, installAtText, skipReason, installResultText, credText, CRED_TEXT, uninstallTargetText, UNINSTALL_BASIS_TEXT, uninstallRowState, uninstallTargetDrift, oldKeepWhyText, uninstallResultText, movesText, PLACE_HOW_TEXT, KEPT_TEXT, KEPT_MAYBE_TEXT, KEPT_WAIT_TEXT } from './focusMonAuditInstallText.js';
 import { unprepResultText } from './focusMonPrepText.js';
 
 const read = (p) => fs.readFileSync(new URL(p, import.meta.url), 'utf8');
@@ -266,6 +266,55 @@ describe('통합 반증 6차 — 남김 표지: 다시 보기 단추 · 남겼�
     expect(at.title).toContain('옛 위치 정리 때 포탈 판과 다른 파일을 남긴 곳: /opt/dvc/c — 손으로 정리 · 다음 다시 설치가 다시 보고');
     expect(at.title).not.toContain('남긴 곳: /opt/dvc/a');
     expect(installAtText(installRowState({ ...r, keptDirs: [] }, ok, B)).title).not.toContain('포탈 판과 다른 파일');
+  });
+  it('7차 new7-2 — 다시 봄은 이번 다시 설치가 닿는 표지 곳만 · 나머지는 다음 차례 · 표지 없는 옛 위치가 먼저면 표지 곳은 그 뒤', () => {
+    const D = '/opt/dvc/d'; const E = '/opt/dvc/e';
+    // 표지 곳 넷 · 이번에 닿는 셋(cleanDirs — 서버가 가장 오래 다시 보지 않은 곳부터 고름)
+    const four = ready({ cleanDirs: [E, D, C], keptWait: [{ dir: A, why: 'cap' }], keptDirs: [{ dir: A, kept: true }, { dir: C, kept: true }, { dir: D, kept: true }, { dir: E, kept: 'maybe' }] });
+    const s = installRowState(four, ok, B);
+    expect([s.recheck, s.reach]).toEqual([true, [C, D, E]]);
+    const t = installAtText(s).title;
+    expect(t).toContain('‘남김 곳 다시 보기’ 를 누르면 다시 보고, 남긴 것이 없으면 표지를 지웁니다 — 이번에는 /opt/dvc/c · /opt/dvc/d · /opt/dvc/e · 나머지는 다음 차례(한 번에 정리하는 곳 수를 넘음 — 가장 오래 다시 보지 않은 곳부터)');
+    expect(movesText(four)).toContain('남김 표지 곳 /opt/dvc/a 는 이번에 다시 보지 않습니다(한 번에 정리하는 곳 수를 넘음 — 가장 오래 다시 보지 않은 곳부터)');
+    // 표지 없는 옛 위치가 있으면 그것만 정리 — 표지 곳은 그 뒤(수정 전 글: '다음 다시 설치가 다시 보고' — 닿지 않는 곳에 거짓)
+    const mixed = { id: 'fm-x', ready: { state: 'ready', dir: B, dirBy: 'ready' }, job: null, oldDirs: [D], cleanDirs: [D], keptWait: [{ dir: A, why: 'old-first' }], keptDirs: [{ dir: A, kept: true }] };
+    const m = installRowState(mixed, ok, B);
+    expect([m.moves, m.recheck, m.cleans, m.reach, m.act, m.wait]).toEqual([true, false, true, [], '옛 위치 정리(다시 설치)', [{ dir: A, why: 'old-first' }]]);
+    const mt = installAtText(m).title;
+    expect(mt).toContain('다음 다시 설치는 이 표지 곳들을 다시 보지 않습니다(표지 없는 옛 위치를 먼저 정리) — 그 뒤의 다시 설치가 다시 봅니다');
+    expect(mt).not.toContain('다음 다시 설치가 다시 보고');
+    expect(movesText(mixed)).toBe('옛 위치 /opt/dvc/d 의 파일은 포탈 판본과 같을 때만 지웁니다 — 남김 표지 곳 /opt/dvc/a 는 이번에 다시 보지 않습니다(표지 없는 옛 위치를 먼저 정리)');
+    // 다 닿으면 차례 글 없음 · 옛 응답(cleanDirs 없음)은 예전 글 · 설치된 곳 자체의 표지는 '이번에 보지 않음' 으로 세지 않는다
+    const all = installRowState(ready({ cleanDirs: [A, C], keptDirs: [{ dir: A, kept: true }, { dir: C, kept: true }] }), ok, B);
+    expect(installAtText(all).title).not.toContain('다음 차례');
+    const legacy = installRowState({ id: 'fm-x', ready: { state: 'version', dir: B, dirBy: 'ready' }, job: null, oldDirs: [D], keptDirs: [{ dir: A, kept: true }] }, ok, B);
+    expect([legacy.reach, legacy.wait]).toEqual([null, null]);
+    expect(installAtText(legacy).title).toContain('다음 다시 설치가 다시 보고');
+    expect(movesText({ ready: { dir: A }, oldDirs: [D], cleanDirs: [D], keptDirs: [{ dir: A, kept: true }] })).toBe('옛 위치 /opt/dvc/d 의 파일은 포탈 판본과 같을 때만 지웁니다');
+    // 8차 new8-2 · 9차 new9-2: 지금 설치 디렉터리가 표지 곳(A)이면 서버 계획이 기다림에서 뺀다(설치가 그곳에 놓으며 표지를 지운다) — 화면은 keptWait 그대로 · 까닭도 서버 값
+    const toKept = { id: 'fm-x', ready: { state: 'ready', dir: B, dirBy: 'ready' }, job: null, oldDirs: [B], cleanDirs: [B], keptWait: [{ dir: C, why: 'old-first' }], keptDirs: [{ dir: A, kept: true }, { dir: C, kept: true }] };
+    expect(movesText(toKept)).toBe('옛 위치 /opt/dvc/b 의 파일은 포탈 판본과 같을 때만 지웁니다 — 남김 표지 곳 /opt/dvc/c 는 이번에 다시 보지 않습니다(표지 없는 옛 위치를 먼저 정리)');
+    const tk = installRowState(toKept, ok, A);
+    expect([tk.old, tk.reach]).toEqual([true, [A]]);
+    expect(installAtText(tk).title).toContain('— 이번에는 /opt/dvc/a · 나머지는 다음 차례(표지 없는 옛 위치를 먼저 정리)');   // 수정 전(8차): '가장 오래 다시 보지 않은 곳부터' — 서버 까닭과 달랐다
+    // 9차 new9-2 ①②: 떠나는 표지 곳 A + 다른 표지 곳 C — 서버가 둘 다 정리(cleanDirs [A, C] · 기다림 없음) → '이번에 보지 않음' · '표지 없는 옛 위치만' 을 말하지 않는다
+    const x2 = { id: 'fm-x', ready: { state: 'version', dir: A, dirBy: 'ready' }, job: null, oldDirs: [A], cleanDirs: [A, C], keptWait: [], keptDirs: [{ dir: A, kept: true }, { dir: C, kept: true }] };
+    expect(movesText(x2)).not.toContain('다시 보지 않습니다');
+    const x2t = installAtText(installRowState(x2, ok, B)).title;
+    expect(x2t).toContain('다음 다시 설치가 다시 보고');
+    expect(x2t).not.toContain('다음 차례');
+    // 모르는 까닭 · 객체 아닌 값은 버린다 · 정리 대상에 든 곳은 기다림으로 말하지 않는다(서버 값이 어긋나도)
+    expect(installRowState(ready({ cleanDirs: [C], keptWait: [{ dir: A, why: 'later' }, 3, null, { dir: 5, why: 'cap' }] }), ok, B).wait).toEqual([]);
+    expect(movesText(ready({ cleanDirs: [C], keptWait: [{ dir: C, why: 'cap' }], keptDirs: [{ dir: C, kept: true }] }))).not.toContain('다시 보지 않습니다');
+    // 위치 글도 서버 값이 어긋나면(설치된 곳 A 를 기다림으로) 말하지 않는다 — 기다림은 '다른' 표지 곳만(변이 W3)
+    const odd = { id: 'fm-x', ready: { state: 'ready', dir: A, dirBy: 'ready' }, job: null, oldDirs: [], cleanDirs: [C], keptWait: [{ dir: A, why: 'cap' }], keptDirs: [{ dir: A, kept: true }, { dir: C, kept: true }] };
+    expect(installAtText(installRowState(odd, ok, B)).title).not.toContain('다음 차례');
+    expect(Object.keys(KEPT_WAIT_TEXT).sort()).toEqual(['cap', 'old-first']);
+    // 옛 응답(cleanDirs 없음 — 작업이 무엇을 정리할지 모른다)은 '이번에 다시 보지 않음' 을 단정하지 않는다(변이 U10)
+    expect(movesText({ ready: { dir: B }, oldDirs: [D], keptDirs: [{ dir: A, kept: true }] })).toBe('옛 위치 /opt/dvc/d 의 파일은 포탈 판본과 같을 때만 지웁니다');
+    // 남겼을 수 있음 글은 옛 엣지만 말하지 않고 '다음 다시 설치' 를 단정하지 않는다(d7-1)
+    expect(KEPT_MAYBE_TEXT).toContain('남긴 수와 곳이 어긋남');
+    expect(KEPT_MAYBE_TEXT).not.toContain('다음 다시 설치가');
   });
   it('화면 — 다시 보기 단추 · 남김 곳 표지 · 모두 고르기는 can 만(소스 규칙)', () => {
     const jsx = read('./FocusMonAuditInstall.jsx');
