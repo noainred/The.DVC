@@ -42,7 +42,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { config } from '../config.js';
 import { atomicWriteFileSync, preserveCorrupt, safeLoadText } from '../util/atomicWrite.js';
-import { fileMissing } from '../util/fileMissing.js';   // 134회차: '정말 없는가'(ENOENT 만 — existsSync 는 stat 실패도 false)
+import { fileMissing } from '../util/fileMissing.js';
+import { inRetryWindow } from '../util/jsonFileRead.js';   // 134회차: '정말 없는가'(ENOENT 만 — existsSync 는 stat 실패도 false)
 
 // ⚠ 경로는 지연 평가(함수) — config.js 가 이 모듈을 import 하므로(loadVcenterConfig 복호 배선)
 // 모듈 평가 시점에 config.configDir 를 읽으면 순환 import TDZ 로 기동이 죽는다. 함수 호출
@@ -182,7 +183,7 @@ let _evidenceFile = null;   // 반증 S-3: 봉인 값 흔적을 찾은 파일(�
 const EVIDENCE_TTL_MS = 30_000;
 function encryptionEvidence() {
   const now = Date.now();
-  if (_evidence && now - _evidenceAt < EVIDENCE_TTL_MS) return _evidence;
+  if (_evidence && inRetryWindow(now, _evidenceAt + EVIDENCE_TTL_MS, EVIDENCE_TTL_MS)) return _evidence;   // 반증 11f S2: 시계가 뒤로 가면(now < at) 곧바로 다시 읽는다 — 한쪽 비교는 읽기 오류 동안의 값을 그 차만큼 굳혔다
   const ev = [];
   let evFile = null;
   if (!fileMissing(keyFile())) ev.push('key-file');   // 134회차: 확인하지 못한 것(stat 실패)은 없음이 아니다 — 흔적으로 센다(잠금 쪽)
@@ -263,7 +264,7 @@ export class SecretsPolicyUnavailableError extends Error {
 let _polAt = 0, _polCache = null;
 function policy() {
   const now = Date.now();
-  if (_polAt && now - _polAt < 3000) return _polCache;
+  if (_polAt && inRetryWindow(now, _polAt + 3000, 3000)) return _polCache;   // 반증 11f S2: 시계가 뒤로 가면(now < at) 곧바로 다시 읽는다 — 한쪽 비교는 읽기 오류 동안의 값을 그 차만큼 굳혔다
   _polCache = loadSecretsPolicy(); _polAt = now;
   return _polCache;
 }

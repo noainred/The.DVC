@@ -65,6 +65,7 @@ import { demoDirectorSettings, ownerDirectorId, directorIdSet, DEMO_DIRECTOR_HID
 import { getMarks, marksUnreadable, marksRev } from '../../veeam/backupMarks.js';
 import { registryHosts, vcHostOf } from '../../bareos/vcHost.js';
 import { scopeSig } from '../../util/scopeSig.js';
+import { inRetryWindow } from '../../util/jsonFileRead.js';
 import { textFields, rejectNonText } from '../../util/coercionTrap.js';   // 163회차: 본문 값이 객체 · 배열이면 String()/Number()/.trim() 이 던져 500 이었다 — 400
 
 const adminOnly = requireRole('admin');
@@ -1863,7 +1864,8 @@ api.put('/tools/bareos-backup/digest', adminOnly, fullScopeOnly, fullWriteOnly, 
 let _digestSentAt = 0;   // '지금 보내 보기' 는 1분에 한 번(반증 F10 — 메일 폭주 방지)
 // v2.870 감사 A3-03: 형제 PUT digest · 리허설 쓰기와 같이 fullWriteOnly(쓰기 제한 관리자가 전 법인 메일을 보내고 1분 제한을 써 버리지 않게)
 api.post('/tools/bareos-backup/digest/send', adminOnly, fullScopeOnly, fullWriteOnly, async (req, res) => {
-  if (Date.now() - _digestSentAt < 60_000) return res.status(429).json({ ok: false, reason: '방금 보냈습니다 — 1분 뒤 다시 누르세요.' });
+  // 반증 11f: 시계가 뒤로 가면 그 차만큼 429 로 막혔다(9시간 역행 = 9시간) — 1분 창 안만
+  if (inRetryWindow(Date.now(), _digestSentAt + 60_000, 60_000)) return res.status(429).json({ ok: false, reason: '방금 보냈습니다 — 1분 뒤 다시 누르세요.' });
   _digestSentAt = Date.now();
   const r = await sendDigestNow({ by: req.user?.username || '' });
   audit(req, 'Bareos 일일 요약 메일 보내 보기', '전 법인', r.ok ? (r.skipped ? '대상 없음' : '보냄') : `실패 — ${r.reason}`);

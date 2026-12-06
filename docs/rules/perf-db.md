@@ -149,7 +149,7 @@
     ⚠ **파일 stat(mtime:size)을 토큰으로 쓰는 캐시는 못 읽은 채 만든 판을 연장 · 캐시하지 않는다**(화면 반증 11c S11c-1 · 11d S11d-2 — 재현): 권한 · 소유자 복구, 일시 EIO · EMFILE 처럼 파일이 그대로인 회복에서는
     stat 이 같아 못 읽은 동안 만든 판이 재시작까지 남는다. 11c 의 '토큰에 읽기 오류 비트' 는 입력 하나만 덮어 같은 판정의 다른 입력(DataCenter · 수집 서버 · vCenter)이 남았다 —
     입력 오류(못 읽음)가 하나라도 있는 판은 토큰이 같아도 TTL 마다 다시 만들고(`ipam/scanDatacenterSource.js`), 단순 캐시는 정상 판만 둔다(`release-notes.js` · `portalcheck/commonCatalog.js`).
-    재읽기 간격 · 못 읽은 판의 memo 시한은 공용 `inRetryWindow` 하나(`now - at >= …` · `now - at < TTL` 한쪽 비교 금지 — 시계 역행 · 식 단위 훑기 `leftover128` A0, 실패 시각 이름은 …FailAt · …RetryAt · …ErrAt — 반증 11e). 손상 상태에서 '파일이 바뀌면 다시 읽음' 만 두는 저장소도 같은 함정 — 읽기 오류는 `READ_RETRY_MS` 간격으로 다시 읽는다(서비스 맵 · 물리서버 폴더).
+    재읽기 간격 · 못 읽은 판의 memo 시한은 공용 `inRetryWindow` 하나(`now - at >= …` · `now - at < TTL` 한쪽 비교 금지 — 시계 역행 · 식 단위 훑기 `leftover128` A0, 실패 시각 이름은 …FailAt · …RetryAt · …ErrAt — 반증 11e). **파일 값을 담는 핫패스 기억 캐시**(`_xAt` — 보안 설정 3초 등)도 같다 — 한쪽 비교면 읽기 오류 동안의 값이 역행한 만큼 굳는다(반증 11f S2 · 예외는 식 전체 글자 + 개수). 손상 상태에서 '파일이 바뀌면 다시 읽음' 만 두는 저장소도 같은 함정 — 읽기 오류는 `READ_RETRY_MS` 간격으로 다시 읽는다(서비스 맵 · 물리서버 폴더).
     시험은 파일 자리에 폴더(EISDIR)로 흉내 내지 말고 `fs.readFileSync` 를 그 파일에 던지게 바꾼다(폴더 방식은 회복 때 stat 이 바뀌어 이 결함을 가린다 · `readErrRecover11c`).
     키를 요청 시작에 **동기로** 만드는 호출부만 `dropSuperseded: true`(계산 중 새 세대가 시작되면 끝난 옛 값을 남기지 않는다) — 앞서 잡은 스냅샷으로
     `await` 뒤에 부르는 호출부(insights fleet-corp 등)는 세대가 뒤집혀 시작해 새 값을 버린다(C단계 재확인 1 — 그래서 기본은 끔).

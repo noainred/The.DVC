@@ -40,7 +40,7 @@ export default function ReleaseNotes({ isAdmin, onClose }) {
 
           {msg && <div className="login-error" style={{ marginBottom: 10 }}>{msg}</div>}
           {/* 반증 11e N4: 노트 파일을 못 읽은 동안 빠진 목록임을 알린다(서버 unread) */}
-          {releaseUnreadText(data.unread) && <div className="login-error" data-testid="release-unread" style={{ marginBottom: 10 }}>{releaseUnreadText(data.unread)}</div>}
+          {releaseUnreadText(data.unread, { admin: isAdmin }) && <div className="login-error" data-testid="release-unread" style={{ marginBottom: 10 }}>{releaseUnreadText(data.unread, { admin: isAdmin })}</div>}
 
           {adding && (
             <div className="card" style={{ marginBottom: 12 }}>

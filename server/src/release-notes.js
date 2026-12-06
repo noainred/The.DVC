@@ -53,7 +53,9 @@ function cmpVersionDesc(a, b) {
  */
 let _notesCache = null; // { key, list }
 let _builtin = null;    // { key, notes } — 내장본(1.9MB 파싱)은 따로 둔다: 사용자 파일이 읽기 오류인 동안 목록을 캐시하지 않아도 내장본을 다시 파싱하지 않게
-const statKey = (f) => { try { const st = fs.statSync(f); return `${st.mtimeMs}:${st.size}`; } catch { return '-'; } };
+// 반증 11f N3(재현): 열쇠가 mtime · 크기뿐이라 캐시가 적중한 뒤 권한만 바뀐 읽기 오류(chmod — mtime · 크기 그대로)에 목록은 unread 없이 옛 판을,
+//   저장은 409 를 냈다. 권한 · 소유자 변경은 ctime 을 바꾸므로 열쇠에 넣는다(같은 stat 의 EIO 는 못 본다 — 목록 내용은 틀리지 않는다).
+const statKey = (f) => { try { const st = fs.statSync(f); return `${st.mtimeMs}:${st.ctimeMs}:${st.size}`; } catch { return '-'; } };
 export function listNotes() { return listNotesWithStatus().notes; }
 /**
  * 목록 + 못 읽은 파일 표지(반증 11e N4 — 읽기 오류 동안 사용자 노트가 빠진 목록이 '기록 없음' 과 구별되지 않았다).

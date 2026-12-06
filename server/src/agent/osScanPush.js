@@ -90,7 +90,7 @@ export async function pushOsScanNow() {
   if (running) return { ok: false, reason: 'push 진행 중' };
   running = true;
   const t0 = Date.now();
-  let genAt = null;
+  let genAt = null; let loaded = false;   // 반증 11f N2: 적재 전 실패(보낸 것 없음)를 전송 실패처럼 말하지 않게
   let sent = 0; let bytes = 0; let gzBytes = 0; let drop = null; let chunks = [[]]; let records = 0;
   const central = { kept: 0, same: 0, unknownVm: 0, clamped: 0, overLimit: 0 };
   try {
@@ -98,7 +98,7 @@ export async function pushOsScanNow() {
     genAt = readGen();
     const slim = guestRecordsAll().map(slimOsRecord).filter((r) => r.vmId && r.vcenterId && r.at != null);
     records = slim.length;
-    chunks = chunkOsRecords(slim);
+    chunks = chunkOsRecords(slim); loaded = true;
     const status = { ...osScanStatusForPush(), version: currentVersion(), fullMs: FULL_MS };
     for (let i = 0; i < chunks.length; i++) {
       const r = await post({ agent: config.agent.name, generatedAt: now, chunk: i, chunks: chunks.length, ...(i === 0 ? { status } : {}), records: chunks[i] });
@@ -113,7 +113,8 @@ export async function pushOsScanNow() {
   } catch (e) {
     // 못 간 청크의 레코드는 다음 push 에 간다(중앙은 병합 — 앞 청크가 반영됐어도 '부분 목록' 이 되지 않는다).
     last = { at: Date.now(), ok: false, chunks: chunks.length, sentChunks: sent, records, bytes, gzBytes, ms: Date.now() - t0,
-      error: `${e?.message || String(e)} — 청크 ${sent}/${chunks.length} 보냄 · 나머지는 다음 push(최대 ${Math.round(CHECK_MS / 60_000)}분 뒤)에 다시 보냅니다`, ...(drop ? { centralDropped: drop } : {}) };
+      error: loaded ? `${e?.message || String(e)} — 청크 ${sent}/${chunks.length} 보냄 · 나머지는 다음 push(최대 ${Math.round(CHECK_MS / 60_000)}분 뒤)에 다시 보냅니다`
+        : `OS 인벤토리 저장소를 읽지 못해 보내지 않았습니다(${String(e?.code || '적재 오류').slice(0, 32)}) — 다음 push(최대 ${Math.round(CHECK_MS / 60_000)}분 뒤)에 다시 읽어 보냅니다`, ...(drop ? { centralDropped: drop } : {}) };
     console.warn(`[os-scan-push] 실패: ${last.error}`);
     return last;
   } finally { running = false; }

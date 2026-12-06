@@ -23,9 +23,19 @@ describe('releaseUnreadText (반증 11e N4)', () => {
     for (const v of [null, undefined, {}, 'x', 3]) expect(releaseUnreadText(v)).toBe(null);
   });
   it('사용자 노트 읽기 오류 — 빠졌다 · 원본 그대로 · 추가 · 삭제 거절을 말하고 손상이라 하지 않는다', () => {
-    const t = releaseUnreadText({ user: 'EACCES' });
+    const t = releaseUnreadText({ user: 'EACCES' }, { admin: true });
     expect(t).toContain('EACCES'); expect(t).toContain('목록에서 빠졌습니다'); expect(t).toContain('원본은 그대로'); expect(t).toContain('거절');
+    expect(t).toContain('파일 권한');
     expect(t).not.toMatch(/손상돼|손상되었/); expect(t).not.toMatch(/`/);
+  });
+  it('반증 11f R4: 비관리자에게는 서버 조치(파일 권한 · 디스크)를 말하지 않고 관리자에게 알리라고 한다', () => {
+    for (const u of [{ user: 'EACCES' }, { builtin: 'EIO' }, { user: 'EACCES', builtin: 'EIO' }]) {
+      const t = releaseUnreadText(u);
+      expect(t).toContain('목록에서 빠졌습니다'); expect(t).toContain('관리자에게 알려'); expect(t).not.toMatch(/권한|디스크|거절/);
+    }
+    expect(releaseUnreadText({ builtin: 'EIO' }, { admin: true })).toContain('디스크');
+    const src = fs.readFileSync(new URL('./ReleaseNotes.jsx', import.meta.url), 'utf8');
+    expect(src.split('releaseUnreadText(data.unread, { admin: isAdmin })').length - 1).toBe(2);
   });
   it('내장본 읽기 오류도 따로 말한다 · 코드 모양이 아니면 그대로 그리지 않는다', () => {
     expect(releaseUnreadText({ builtin: 'EIO' })).toContain('내장 변경 이력');
