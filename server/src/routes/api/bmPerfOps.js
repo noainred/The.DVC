@@ -15,6 +15,7 @@ import { store } from '../../store.js';
 import { logAudit } from '../../audit.js';
 import { requireSettingsOwner, fullScopeOnlyWith } from '../admin/shared.js';
 import { addressMatcher, isAdminReq, maskedIdToken } from '../../auth/addressMask.js';
+import { demoMailTextView } from '../../auth/demoGuest.js';   // 반증 5회차 S-1 — 발송 기록의 오류 원문(메일 서버 응답) 데모 판본
 import { currentTargets, bmUsageStatus } from '../../bmusage/poller.js';
 import { memoJson, scopeKey } from './shared.js';
 import { bmGate } from './bmWriteGate.js';
@@ -226,7 +227,9 @@ export async function bmRulesRead(req, snap, deps = {}) {
     ...(loadError ? { loadError: { at: loadError.at, reason: isAdmin ? loadError.reason : '설정 파일을 읽지 못했습니다' } } : {}),
     status: { tracked: st.tracked, day: st.day, counts: allowed ? Object.fromEntries(Object.entries(st.counts || {}).filter(([vc]) => allowed.has(vc))) : st.counts, ...(st.loadError ? { stateError: st.loadError.reason } : {}),
       slots: slotStatus(), focusActive: F.focusActiveCount(), focusQueued: F.focusQueuedCount(), last: bmUsageStatus().last?.perfAlerts || null },
-    sent: sentShown, ...(edgeDropped && isAdmin ? { edgeSentDropped: edgeDropped } : {}),
+    // 반증 5회차 S-1(재현): 발송 기록의 error 는 메일 서버 응답 원문(util/smtp.js 'SMTP 접속 실패(host:port)') — 위 가림(maskBmList)은 IPv4 꼴만 지워
+    //   호스트 이름 SMTP 주소가 데모 계정에 그대로 나갔다. 데모 판본은 그 칸을 고정 문구로(판정 코어 demoGuest.demoMailTextView · 관리자 · operator 판본은 그대로).
+    sent: demoMailTextView(req.user, sentShown, ['error']), ...(edgeDropped && isAdmin ? { edgeSentDropped: edgeDropped } : {}),
     // 정직 기록 — 이 노드 전용 설정(엣지 배포는 다음 판) · 유지보수 창 억제 원천 없음.
     scope: config.agent?.centralUrl ? 'edge-local' : 'central-local', maintenanceSource: 'none',
     // 7회차 관찰 ①(6회차 A1 뒤): 쓰기(PUT 규칙 · POST 시험 실행)는 공용 게이트가 조회 ∧ 쓰기 전체 범위로 본다 — 표지도 같은 판정(isFullReadWriteScope).
