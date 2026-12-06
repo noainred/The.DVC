@@ -59,16 +59,17 @@ export default function ReleaseNotes({ isAdmin, onClose }) {
             </div>
           )}
 
-          <div style={{ maxHeight: '56vh', overflow: 'auto' }}>
+          {/* 노트 본문의 공백 없는 긴 덩어리(환경변수 목록 · 경로 — 최장 214자)가 목록을 가로로 넘쳤다(Chromium 20 측정 — 이번 변경 전부터): 한글 문장 칸 규칙(keep-all + anywhere) */}
+          <div style={{ maxHeight: '56vh', overflow: 'auto', wordBreak: 'keep-all', overflowWrap: 'anywhere' }}>
             {data.notes.map((n) => (
               <div key={n.version} style={{ padding: '10px 0', borderBottom: '1px solid var(--border, rgba(255,255,255,.08))' }}>
-                <div className="flex between" style={{ alignItems: 'baseline' }}>
-                  <div>
+                <div className="flex between" style={{ alignItems: 'baseline', gap: 8 }}>
+                  <div style={{ minWidth: 0 }}>
                     <span className="badge blue" style={{ marginRight: 8 }}>v{n.version}</span>
                     <b>{n.title}</b>
                     {n.source === 'user' && <span className="badge amber" style={{ marginLeft: 6, fontSize: 10 }}>기록</span>}
                   </div>
-                  <span className="muted" style={{ fontSize: 12 }}>
+                  <span className="muted" style={{ fontSize: 12, flex: 'none', whiteSpace: 'nowrap' }}>
                     {n.date}
                     {isAdmin && n.source === 'user' && <button className="logout-btn" style={{ padding: '2px 8px', marginLeft: 8 }} onClick={() => remove(n.version)}>삭제</button>}
                   </span>

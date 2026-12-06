@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import fs from 'node:fs';
 import { releaseLineText, releaseUnreadText } from './releaseNoteText.js';
 import { boldParts } from '../components/boldText.jsx';
 
@@ -30,5 +31,14 @@ describe('releaseUnreadText (반증 11e N4)', () => {
     expect(releaseUnreadText({ builtin: 'EIO' })).toContain('내장 변경 이력');
     const t = releaseUnreadText({ user: '<b>x</b>' });
     expect(t).not.toContain('<b>'); expect(t).toContain('(읽기 오류)');
+  });
+});
+
+describe('ReleaseNotes 목록 줄바꿈(Chromium 20 — 공백 없는 긴 덩어리가 목록을 가로로 넘쳤다)', () => {
+  it('목록 상자는 keep-all + anywhere · 제목 칸 min-width 0 · 날짜는 줄바꿈하지 않는다', () => {
+    const src = fs.readFileSync(new URL('./ReleaseNotes.jsx', import.meta.url), 'utf8');
+    expect(src).toMatch(/maxHeight: '56vh', overflow: 'auto', wordBreak: 'keep-all', overflowWrap: 'anywhere'/);
+    expect(src).toMatch(/<div style=\{\{ minWidth: 0 \}\}>/);
+    expect(src).toMatch(/fontSize: 12, flex: 'none', whiteSpace: 'nowrap'/);
   });
 });
