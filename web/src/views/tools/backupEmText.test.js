@@ -221,12 +221,24 @@ describe('보안 잔여 11-27 G7 후속(반증 N-2) — EM 실패 문구가 겹�
     expect(T.statusLine({ ok: false, error: '확인해야 합니다.', lastOkTs: NOW0 }, NOW0).text).not.toMatch(/\. ·/);
     expect(T.statusLine({ ok: false, error: '' }).text).toBe('마지막 수집 실패 — 사유 모름');
   });
-  it('화면 — 작업 목록 · VM 별 결과 실패 줄은 failWithReason 을 쓴다(문장 뒤에 사유를 손으로 붙이지 않는다)', () => {
+  it('화면 후속 반증 2회차 N-a — 사유가 ? · ! · … 로 끝나면 마침표를 덧붙이지 않는다 · 사유가 마침표뿐이면 대시를 매달지 않는다', () => {
+    const W = '세션 정보를 읽지 못했습니다';
+    expect(T.failWithReason(W, '응답이 없습니까?')).toBe(`${W} — 응답이 없습니까?`);
+    expect(T.failWithReason(W, '거부됨!  ')).toBe(`${W} — 거부됨!`);
+    expect(T.failWithReason(W, '시한 초과…')).toBe(`${W} — 시한 초과…`);
+    expect(T.failWithReason(W, '전각？')).toBe(`${W} — 전각？`);
+    expect(T.failWithReason(W, '끝。')).toBe(`${W} — 끝.`);
+    for (const r of ['.', ' . ', '。', '..']) expect(T.failWithReason(W, r)).toBe(`${W}.`);
+    for (const r of ['응답 없음?', '거부!', '초과…', '연결 거부.', '시한 초과']) expect(T.failWithReason(W, r)).not.toMatch(/[?!….]\.$/);
+  });
+  it('화면 — 작업 목록 · VM 별 결과 · 세션 정보 실패 줄은 failWithReason 을 쓴다(문장 뒤에 사유를 손으로 붙이지 않는다)', () => {
     const tool = fs.readFileSync(new URL('./BackupEmTool.jsx', import.meta.url), 'utf8');
     expect(tool).toMatch(/failWithReason\('작업 목록을 읽지 못했습니다', /);
     expect(tool).not.toMatch(/작업 목록을 읽지 못했습니다\{/);
     const d = fs.readFileSync(new URL('./EmSessionDetail.jsx', import.meta.url), 'utf8');
     expect(d).toMatch(/failWithReason\('VM 별 결과를 읽지 못했습니다', /);
     expect(d).not.toMatch(/VM 별 결과를 읽지 못했습니다\{/);
+    expect(d).toMatch(/failWithReason\('세션 정보를 읽지 못했습니다', /);   // N-a ②: 마침표 · 대시 판정이 같은 함수
+    expect(d).not.toMatch(/세션 정보를 읽지 못했습니다 — \{/);
   });
 });

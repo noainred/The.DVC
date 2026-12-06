@@ -12,7 +12,8 @@
  *
  * 비용: body-parser `verify` 로 **원문 바이트**를 먼저 본다(sealScanVerify) — 봉인 모양 값이 파싱 뒤 문자열 앞에 오려면 원문에 'enc$1$' 글자 그대로나
  *   \u 탈출(JSON 의 다른 탈출은 이 여섯 글자를 만들지 못한다)이 있어야 한다. 둘 다 없으면 순회하지 않는다(엣지 inventory 같은 큰 push 가 매번 순회하지 않게).
- *   utf-8 이 아닌 문자 집합(body-parser 는 utf-16 · utf-32 도 받는다)이면 원문으로 판단하지 않고 순회한다. verify 를 거치지 않은 본문(다른 파서)도 순회한다.
+ *   utf-8 이 아닌 문자 집합(body-parser 1.20 + iconv-lite 0.4 가 받는 utf-16 · utf-7 · latin1 류 — utf-32 는 iconv-lite 가 몰라 파서가 415 로 먼저 끝낸다)이면
+ *   원문으로 판단하지 않고 순회한다(utf-7 은 '+ACQ-' 처럼 '$' 를 감춘다 — 실측). verify 를 거치지 않은 본문(다른 파서)도 순회한다.
  *
  * 제외(SEALED_INPUT_SKIP — 넓히면 test/secResidual1127G2Input.test.js 와 docs/rules/security-api.md 를 함께):
  *   · /api/auth/login — 아무 파일에도 쓰지 않는다. 그런 글자로 시작하는 비밀번호를 가진 기존 계정을 400 으로 잠그지 않게.

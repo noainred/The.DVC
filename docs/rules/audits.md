@@ -5977,6 +5977,10 @@ B 18건(높음 1 — 엣지 포탈에서 이벤트 구독 창에 닿을 수 없�
   데모 계정으로 본문을 채워 불러 보지 않았다 — demo.md 의 '감사 생략 POST 도 같은 판정' 규칙이 실제로 지켜지는지 미확인.
 - **G8 L2 · L5**(옛 방식 엣지 목록 평문 HTTP · 중계 haproxy.cfg 임시 경로 — a9a44cf2): 설계 반증 must 1(평문 엣지만 있는 현장에서 화면이 '할 일 없음' 을 초록으로 — 결과에 reason · 웹 경고) → 반증 1회차 must 0(should 2 · nit 5).
   감사가 놓친 형제 경로(적용 직후 `manager.pushToEdges` — 판정 0개)도 같은 판정. 시험 `secResidual1127EdgeRelay` 27(수정 전 25 실패) + 웹 3 · 변이 35/36(남은 1 등가 — 싱크가 edge.url 을 판정해도 fail-closed 라 같음 · 형식 증명 아님).
+- **후속 반증(2026-12-06)**: G2 반증 2회차 must 0(should 2 · nit 5 — 본문 별칭 `iloPassword` · 배열 본문 · 프레임 순회(I1b 메모리) · 생성 런처의 환경 정리 · `bash -p` 재실행 — 상세 `security-api.md`) ·
+  화면 반증 2회차 must 0(should 2 · nit 4 — S-A 스윕의 가드 인정이 넓음(최상위 문장 · 목록 라우트만) · S-B Bareos 중립 문구 범위 · N-a EM 사유 구두점 · N-b 순수 데모 모드의 실환경 확인 Bareos 칸 ·
+  N-c 주석 · N-d 데모 EM 분기 변이 생존 → 모두 반영 · 상세 `demo.md`) · 운영 반증 6회차 must 0 · should 0 · nit 3(포탈 백업 소개의 엣지 상태 파일 · 설치 패키지 조건 문구가 판정보다 좁음 ·
+  `unreadableDetail` 공백 보존 시험 없음 → 반영) + 범위 밖 관찰 `resolveInstaller` 의 글자 아닌 지정 경로 TypeError → 고침. 각 수정은 시험 · 변이(N-b 3/3 · N-a 3/3 · 운영 6/6 · 1/1)를 거쳤다.
 - **정정**(감사 · 앞 기록):
   - L5: '`sudo sh -c` 리다이렉트로 root 가 /tmp 에 쓴다' 는 틀렸다 — SSH 계정이 쓰고 root 가 `haproxy -c` 로 검증한 뒤 `install` 로 설치한다. 위협은 심링크 선점과 검증 · 설치 사이 내용 교체 두 갈래였다.
     같은 함수의 기존 결함: `withSsh` 의 ok:true 가 `applySite` 응답의 ok 를 덮어 검증 · 백업에 실패한 적용도 ok=true(화면 '성공' · 감사 로그 ok=true) — 기준 판본 실측(L5-4 · L5-5 expected false / actual true). 고쳤다.

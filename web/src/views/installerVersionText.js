@@ -60,7 +60,7 @@ export function installerVersionLabel(installer) {
  * 설치 패키지로 쓸 수 있는 파일의 조건 — 서버 agent/deploy.js INSTALLER_RULE_TEXT 와 **같은 글자**(서버 시험 secResidual1127InstallerPick 이 대조).
  * 반증 5회차 nit(N4): '허용 폴더' 가 어디인지 밝힌다.
  */
-export const INSTALLER_RULE_TEXT = '허용 폴더는 download/ · 에이전트 설치 패키지 자동 다운로드 탭의 저장 경로 · 환경변수 PACKAGE_DIR 세 곳이고, 그 안의 일반 파일이며 이름이 vmware-portal-offline-<판>-el9-x64.tar.gz 꼴이어야 합니다 — 심볼릭 링크는 실파일 기준';
+export const INSTALLER_RULE_TEXT = '허용 폴더는 download/ · 에이전트 설치 패키지 자동 다운로드 탭의 저장 경로 · 환경변수 PACKAGE_DIR(없으면 설정 폴더의 packages/) 세 곳이고, 그 안의 일반 파일이며 이름이 vmware-portal-offline-<판>-el9(또는 cent9)-x64.tar.gz 꼴이어야 합니다 — 심볼릭 링크는 링크 이름과 실파일이 모두 이 조건이어야 하며, 하위 폴더의 파일은 자동 선택에서 빠지고 지정 경로로만 씁니다';
 
 /**
  * 배포 요청(단건 · 저장된 대상 · 전체)이 실패 응답으로 끝났을 때의 화면 결과. api.js postJson 은 400 을 던지고(409 만 돌려준다) 응답 본문을

@@ -513,6 +513,12 @@ test('반증 5회차 nit(N4) — 지정 경로를 쓸 수 없으면 \'경로를 
     assert.match(r.reason, /지정한 설치 패키지 경로를 쓸 수 없습니다/);
     assert.match(r.reason, /download\/ · 에이전트 설치 패키지 자동 다운로드 탭의 저장 경로 · 환경변수 PACKAGE_DIR/);
     assert.doesNotMatch(r.reason, /경로를 지정하세요/);
+    // 운영 반증 6회차 범위 밖 관찰: 글자가 아닌 참값 경로는 던지지 않고 같은 거절 문구(SSH 전)
+    for (const bad of [12345, ['x'], { p: 'vmware-portal-offline-9.9.9-el9-x64.tar.gz' }, true]) {
+      assert.equal(dep.resolveInstaller(bad), null, JSON.stringify(bad));
+      const rb = await dep.deployAgent(target(), { installerPath: bad });
+      assert.equal(rb.ok, false, JSON.stringify(bad)); assert.equal(rb.reason, dep.INSTALLER_PATH_REFUSED_TEXT, JSON.stringify(bad));
+    }
     const none = await dep.deployAgent(target());   // 지정 없음 · 폴더 비어 있음 — 예전 안내 + 같은 조건
     assert.match(none.reason, /찾을 수 없습니다\. download\/ 에 두거나 경로를 지정하세요/);
     assert.ok(none.reason.includes(dep.INSTALLER_RULE_TEXT));
@@ -522,6 +528,13 @@ test('반증 5회차 nit(N4) — 지정 경로를 쓸 수 없으면 \'경로를 
     const m = /export const INSTALLER_RULE_TEXT = '([^']*)';/.exec(webSrc);
     assert.ok(m, '웹 상수를 찾지 못했다');
     assert.equal(m[1], dep.INSTALLER_RULE_TEXT);
+    // 운영 반증 6회차 nit 2: 문구가 판정 코드보다 좁지 않다 — 이름 규칙의 OS 표지(INSTALLER_RE 의 el9|cent9) 전부 · 기본 PACKAGE_DIR · 링크 이름 조건
+    const depSrc = fs.readFileSync(path.resolve(path.dirname(new URL(import.meta.url).pathname), '../src/agent/deploy.js'), 'utf8');
+    const osAlt = /const INSTALLER_RE = \/\^vmware-portal-offline-\.\*-\(([a-z0-9|]+)\)-x64/.exec(depSrc);
+    assert.ok(osAlt, 'INSTALLER_RE 를 찾지 못했다');
+    for (const os of osAlt[1].split('|')) assert.ok(dep.INSTALLER_RULE_TEXT.includes(os), `조건 문구에 ${os} 가 없다`);
+    assert.match(dep.INSTALLER_RULE_TEXT, /PACKAGE_DIR\(없으면 설정 폴더의 packages\/\)/);
+    assert.match(dep.INSTALLER_RULE_TEXT, /링크 이름과 실파일이 모두/);
   } finally {
     clear(PKG);
     fs.rmSync(OUT, { recursive: true, force: true });

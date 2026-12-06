@@ -88,7 +88,7 @@ function installerOrder(a, b, central = null) {
 }
 
 /** 설치 패키지로 쓸 수 있는 파일의 조건(화면 · 배포 사유 공용 — 웹 AgentDeploy 의 안내와 같은 글자를 시험이 대조). */
-export const INSTALLER_RULE_TEXT = '허용 폴더는 download/ · 에이전트 설치 패키지 자동 다운로드 탭의 저장 경로 · 환경변수 PACKAGE_DIR 세 곳이고, 그 안의 일반 파일이며 이름이 vmware-portal-offline-<판>-el9-x64.tar.gz 꼴이어야 합니다 — 심볼릭 링크는 실파일 기준';
+export const INSTALLER_RULE_TEXT = '허용 폴더는 download/ · 에이전트 설치 패키지 자동 다운로드 탭의 저장 경로 · 환경변수 PACKAGE_DIR(없으면 설정 폴더의 packages/) 세 곳이고, 그 안의 일반 파일이며 이름이 vmware-portal-offline-<판>-el9(또는 cent9)-x64.tar.gz 꼴이어야 합니다 — 심볼릭 링크는 링크 이름과 실파일이 모두 이 조건이어야 하며, 하위 폴더의 파일은 자동 선택에서 빠지고 지정 경로로만 씁니다';
 export const INSTALLER_PATH_REFUSED_TEXT = `지정한 설치 패키지 경로를 쓸 수 없습니다(${INSTALLER_RULE_TEXT}). 경로를 고치거나 비워 자동 선택을 쓰세요.`;
 
 /** 허용 폴더의 실경로(못 읽는 폴더는 뺀다). */
@@ -123,6 +123,9 @@ export function resolveInstaller(explicit, { central = currentVersion() } = {}) 
   // 임의 파일을 지정할 수 있었고, deployAgent 가 tar 검증 **전에** SFTP 로 올리므로 그 파일이
   // 공격자 호스트로 그대로 전송됐다(AUTH_SECRET·TOTP·자격증명 유출 → 토큰 위조). 이제
   // ① 파일명이 설치 패키지 규격이어야 하고 ② 실경로가 허용 디렉터리 안이어야 한다(심볼릭 링크 우회 차단).
+  // 운영 반증 6회차 범위 밖 관찰(재현): 본문의 installerPath 가 글자가 아닌 참값(숫자 · 배열 · 객체)이면 path.basename 이 TypeError 를 던졌다 —
+  //   지정은 했으나 쓸 수 없는 경로로 본다(null → 호출부가 INSTALLER_PATH_REFUSED_TEXT). 거짓값(0 · false · '')은 예전처럼 '지정 없음'.
+  if (explicit && typeof explicit !== 'string') return null;
   if (explicit) {
     if (!INSTALLER_RE.test(path.basename(explicit))) return null;
     return realInstaller(explicit, realDirs)?.real || null;

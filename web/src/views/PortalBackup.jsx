@@ -177,7 +177,7 @@ export default function PortalBackup() {
     <div style={{ maxWidth: 980 }}>
       <div className="section-title" style={{ marginTop: 0 }}>💾 포탈 백업</div>
       <p className="muted" style={{ fontSize: 13, marginTop: 0 }}>
-        중앙 포탈 + 엣지 포탈(에이전트)의 설정 파일(<b>설정 폴더 맨 위의 <code>.json</code> · <code>.env</code> 파일</b> — 다른 확장자(DB 등) · 하위 폴더와 큰 수집 파일 4개(엣지 인벤토리 캐시 · IP 스캔 기록 · 결과 · 엣지 설정 사본 모음 — 사본은 엣지별로 따로 담음)는 제외. 폴러 · 엣지 push 가 다시 쓰는 상태 파일(엣지 수집본 포함)은 담지만 '설정 변경 시 자동 백업' 을 깨우지 않습니다)을 묶어 백업합니다.
+        중앙 포탈 + 엣지 포탈(에이전트)의 설정 파일(<b>설정 폴더 맨 위의 <code>.json</code> · <code>.env</code> 파일</b> — 다른 확장자(DB 등) · 하위 폴더와 큰 수집 파일 4개(엣지 인벤토리 캐시 · IP 스캔 기록 · 결과 · 엣지 설정 사본 모음 — 사본은 엣지별로 따로 담음)는 제외. 중앙의 폴러 · 엣지 push 가 다시 쓰는 상태 파일(중앙이 받은 엣지 수집본 포함)은 담지만 '설정 변경 시 자동 백업' 을 깨우지 않습니다 · 엣지별 사본은 엣지가 push 한 설정만이라 엣지 쪽 상태 파일은 없습니다)을 묶어 백업합니다.
         정기 백업과 설정 변경 시 자동 백업을 지원합니다. <b>백업에는 자격증명이 포함</b>되므로 안전하게 보관하세요. 단 <code>.env</code> 의 서명 키·봉인 키·토큰(<code>AUTH_SECRET</code>·<code>SECRETS_KEY</code>·<code>*_TOKEN</code>)은 번들에 싣지 않고 복원 시 현재 값을 이어 씁니다(v2.538).
       </p>
       <p style={{ fontSize: 12.5, marginTop: 0, color: 'var(--amber)', minWidth: 0 }}>🔑 {BACKUP_KEY_NOTE}</p>

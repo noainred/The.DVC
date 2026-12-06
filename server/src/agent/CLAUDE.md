@@ -41,3 +41,5 @@
 - 반증 4회차: `realInstaller` 의 일반 파일 확인(설치 패키지 이름의 디렉터리) · 허용 폴더 접두 비교의 `+ path.sep`(형제 폴더 `…-evil`)은 시험이 변이로 고정한다 — 빼지 말 것.
   전체 배포 감사 문구(`deployLlm.js deployAllAuditDetail`)는 감사 칸 상한 안에 맞춘다(실패 주소부터 줄이고 '외 N' — 뒤를 잘리게 두면 낮은 판으로 진행한 대상이 사라진다).
   설치 패키지 조건 문구 `INSTALLER_RULE_TEXT` 는 웹 `installerVersionText.js` 에 같은 글자가 한 벌 더 있다(시험이 대조) — 지정 경로를 못 쓰면 `INSTALLER_PATH_REFUSED_TEXT`('경로를 지정하세요' 가 아니다).
+  문구는 판정보다 좁으면 안 된다(운영 반증 6회차 nit 2 — 시험이 `INSTALLER_RE` 의 OS 표지 · 기본 `PACKAGE_DIR` · 링크 이름 조건을 대조): 이름 규칙 el9 · cent9 · 링크는 **링크 이름과 실파일 모두** · 자동 선택은 폴더 맨 위만.
+  `resolveInstaller` 는 글자가 아닌 참값 지정 경로를 거절(null)한다 — 예전에는 `path.basename` TypeError(같은 회차 범위 밖 관찰).

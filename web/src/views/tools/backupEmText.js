@@ -61,10 +61,13 @@ export function reasonText(reason) {
   while (r.endsWith('.') || r.endsWith('。')) r = r.slice(0, -1).trimEnd();
   return r;
 }
-/** '작업 목록을 읽지 못했습니다' 같은 문장 + 사유 — '문장 — 사유.'(사유가 없으면 '문장.'). 화면 BackupEmTool · EmSessionDetail 공용. */
+/** 사유가 이미 문장부호(? ! …)로 끝나면 마침표를 덧붙이지 않는다 — 화면 후속 반증 2회차 N-a ①('x?.' 겹침). 마침표 · '。' 는 reasonText 가 뗀다. */
+const OWN_STOP = new Set(['?', '!', '…', '？', '！']);
+/** '작업 목록을 읽지 못했습니다' 같은 문장 + 사유 — '문장 — 사유.'(사유가 없으면 '문장.' — 사유가 '.' 뿐이어도 대시를 매달지 않는다).
+ *  화면 BackupEmTool · EmSessionDetail(세션 정보 · VM 별 결과 두 줄 모두 — N-a ②③) 공용. */
 export function failWithReason(what, reason) {
   const r = reasonText(reason);
-  return `${what}${r ? ` — ${r}` : ''}.`;
+  return `${what}${r ? ` — ${r}` : ''}${r && OWN_STOP.has(r.slice(-1)) ? '' : '.'}`;
 }
 
 /** 수집 상태 한 줄 — { tone:'ok'|'warn'|'bad'|'muted', text }. */

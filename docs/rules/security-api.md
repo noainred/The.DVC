@@ -878,18 +878,22 @@
       - N-2 compgen 이 없는 bash 면 scrub 이 아무것도 못 떼고 rc 0 이었다 — 이제 실패(rc 1)하고 래퍼가 `vp_env_scrub || exit 126` 으로 내리지 않는다(실패 닫힘).
       - N-3 scrub 지역 변수(`n` · `_d` · `_f`)와 같은 이름의 root export 가 안 떼어졌다 — `__vp_scrub_*` 로 바꿨다. N-4 · N-5 는 위 [6] · [7] 의 정정.
       - N-6 G8 소스 대조가 이름공간 들여오기(`import * as V` · `V.sealSecret(`) · 동적 import 의 멤버 호출 · 구조 분해 별칭 · 값으로 꺼내기를 보지 않았다 — 넷 다 대조에 넣었다(지금 위반 0).
-      - 남긴 것: root 소유 래퍼(`vp_write_launcher`)는 scrub 이 없다 — sudo 로 불리는 전제(env_reset)라 `su -` 셸에서 직접 부르면 root export 가 서비스 계정으로 간다(기존 동작 · 이 수정 범위 밖).
+      - ~~남긴 것: root 소유 래퍼(`vp_write_launcher`)는 scrub 이 없다 — sudo 로 불리는 전제(env_reset)라 `su -` 셸에서 직접 부르면 root export 가 서비스 계정으로 간다(기존 동작 · 이 수정 범위 밖).~~
+        → **닫음(반증 2회차 반영 — 아래)**: 실행 래퍼도 내리기 바로 전에 같은 scrub(세 번째 사본)을 부른다 · G3d 가 root 셸(umask 0000 · root 전용 export · 함수 가림)에서 sudo 없이 불러 확인한다.
     - **S-3 신뢰 경계 입력의 봉인 모양 값은 400 `SEALED_INPUT`**(기존 결함 — 반증 실제 라우트 재현: 엣지 한 대의 `collectorToken:'enc$1$aes-256-gcm$15$x'` 한 줄 →
       collectors.json token → 다음 읽기에서 `_keyMissing` → 다른 엣지 자기등록 · 모든 비밀 저장 500/거절):
       - 판정 코어는 `secretVault.js sealedInputPath(body)` 하나 — 칸 = `inputSecretKeys()`(SECRET_FIELDS ∪ 모든 FILE_EXTRA_SECRET_FIELDS 칸 ∪ 본문 별칭 `INPUT_ALIAS_FIELDS`:
-        `rmaPassword` → rma-agents.json password) · 값이 문자열이면 앞 공백을 뗀 `isSealed` · 배열이면 첫 원소 머리(저장 경로의 String() 강제가 같은 글자를 만든다) ·
-        어느 깊이든 객체 키 · 순회는 재귀 없이(깊이 2만 · 20만 행 시험) · 응답은 칸 경로만(값 미기재) · 콘솔 경고는 경로 · 칸별 1분에 한 번.
+        `rmaPassword` → rma-agents.json password · `iloPassword` → idrac-scan-ranges.json ilo.password — 반증 2회차 R-1) · 값이 문자열이면 앞 공백을 뗀 `isSealed` · 배열이면 첫 원소 머리(저장 경로의 String() 강제가 같은 글자를 만든다) ·
+        어느 깊이든 객체 키 · 순회는 재귀 없이 · 지금 경로 위의 틀만 든다(깊이 2만 · 20만 행 · 4MB 넓은 본문 힙 시험) · 응답은 칸 경로만(값 미기재) · 콘솔 경고는 경로 · 칸별 1분에 한 번.
       - 배선 `security/sealedInput.js`: 전역 JSON 파서 바로 뒤 · 모든 /api 라우터 앞에 `sealedInputGuard()` 한 번 + 전역 · BIG_JSON 파서의 `verify: sealScanVerify`(원문에 'enc$1$' 도 `\u` 탈출도
-        없고 utf-8 이면 순회하지 않는다 — JSON 의 다른 탈출은 이 여섯 글자를 만들지 못한다 · utf-16/32 는 순회). 전역 파서보다 먼저 마운트되는 자기 파서 라우터는 둘뿐이고
+        없고 utf-8 이면 순회하지 않는다 — JSON 의 다른 탈출은 이 여섯 글자를 만들지 못한다 · utf-8 이 아닌 문자 집합은 순회 — utf-7 의 '+ACQ-' 가 '$' 를 감춘다.
+        정정(반증 2회차 R-5): 처음 'utf-16/32 는 순회' 라 적었으나 utf-32 는 body-parser 1.20 + iconv-lite 0.4 가 몰라 순회 전에 415 로 끝난다). 전역 파서보다 먼저 마운트되는 자기 파서 라우터는 둘뿐이고
         (`routes/collector.js` · `routes/bmEvents.js` — 시험이 목록을 고정) 비밀 칸을 쓰는 곳은 수집기 `/idrac-scan`(중앙이 보낸 iDRAC · iLO 비밀번호 → 엣지 idrac.json) 하나라 자기 파서에 verify 를 붙이고
         핸들러 첫 문장에서 `rejectSealedInput`(같은 판정 · 제외 목록 없음)을 부른다 — 라우트 선언의 게이트 목록은 API 문서 생성기가 읽으므로 입력 검사를 거기 넣지 않는다.
       - (a) 전수: 본문이 SECRET_FILES(37개) 비밀 칸으로 가는 경로 중 낮은 신뢰는 엣지 자기등록(`/api/central/register-collector` collectorToken) · 범위 admin(`PUT /api/admin/security/guest-scans` guestPass) ·
         중앙 → 엣지(`/api/collector/idrac-scan`). 엣지 push(inventory 등 BIG_JSON)는 SECRET_FILES 에 쓰지 않지만 전역 배선이 함께 덮는다. 나머지는 전 법인 관리자 등록부 라우트다.
+        정정(반증 2회차 R-1 — 재현): '전수' 라 했으나 본문 별칭 `iloPassword`(전 법인 관리자 `PUT /api/admin/idrac/scan-ranges` → idrac-scan-ranges.json ilo.password)가 빠져
+        200 + 저장 → 재시작 뒤 설치 전체 비밀 저장 정지였다. 이제 별칭에 넣었고, 손으로 맞추던 별칭 목록을 시험 I6 이 소스 대조로 고정한다(본문에서 읽는 비밀류 칸 이름 전부 = 거름 목록 ∪ 사유를 적은 검토 목록).
       - (b) 전역 미들웨어를 고른 근거: 라우트별로 넣으면 새 라우트가 빠뜨릴 때 같은 결함이 재발한다 · 정상 입력이 봉인 접두로 시작할 이유가 없다 · 저장 층 검사는 암호화 정책이 봉인 값을
         그대로 다시 쓰는 것과 구별할 수 없다 · 입력에서 복호해 확인하는 방식은 요청마다 scrypt(서비스 거부)와 키 생성 부작용이 있어 버렸다.
         봉인 값을 정당하게 싣는 경로를 먼저 찾았다: 백업 복원은 디스크의 아카이브 이름만 받는다(본문 아님) · 엣지 설정 사본(`agent-config`)은 파일 이름 키 아래 문자열이라 걸리지 않는다(200 시험) ·
@@ -897,12 +901,28 @@
         로그인(`/api/auth/login`)은 아무 파일에도 쓰지 않아 제외(그런 글자로 시작하는 기존 비밀번호를 400 으로 잠그지 않게). 제외 목록 `SEALED_INPUT_SKIP` 은 시험이 그대로 대조한다(넓히면 시험 · 이 줄을 함께).
         iDRAC · 할당 JSON 가져오기는 화면에 JSON 경로가 없어 거절 쪽에 남겼다(시험).
       - (c) 한계: CSV 글 가져오기(`{csv:'…'}` 본문 — 전 법인 관리자) · JSON 이 아닌 본문(원문 · multipart) · WebSocket · 쿼리 문자열 · 엣지가 중앙 응답에서 받는 값(중앙 신뢰)은 이 판정을 타지 않는다.
-        본문 별칭(`INPUT_ALIAS_FIELDS`)은 손으로 맞춘다 — 본문 칸 이름이 저장 칸과 다른 새 라우트는 여기에 더할 것.
+        본문 별칭(`INPUT_ALIAS_FIELDS`) — 본문 칸 이름이 저장 칸과 다른 새 라우트는 여기에 더하고, 저장하지 않는 비밀류 이름(불리언 표지 · 원격 파일로만 가는 값)은 I6 검토 목록에 사유와 함께 적는다.
       - 이미 위조 값이 디스크에 있는 설치: 키 없음 · 정책 잠금 문구가 이제 **봉인 값이 든 파일 이름**과 위조 값 안내(`FORGED_SEAL_GUIDE`)를 싣는다. 복구 = `SECRETS_KEY_LOST=true` 로 한 번 재시작
         (키가 생기고 위조 값은 열리지 않아 빈 값) → 정책 파일이 없던 설치는 설정 › 자격증명 저장 방식에서 방식을 한 번 저장(그 전에는 새 키 파일이 흔적이라 정책 잠금) → 그 항목의 비밀을 다시 입력하거나 항목 삭제 →
         env 줄 제거. 정책 파일이 있는 평문 설치는 재시작만으로 저장이 돌아온다(시험 I5 · I5b — 단계마다 실제 자식 프로세스).
       - 회귀 `server/test/secResidual1127G2Input.test.js`(I1 판정 · I2 배선 단위 · I3 평문 포탈 실제 HTTP — 자기등록 · 탈출 · utf-16 · BIG_JSON · guest-scans · /idrac-scan · I3b 암호화 포탈의 vCenter 가져오기 왕복 ·
         I4 정적 배선 · I5/I5b 복구) · 반증 반영 변이 38/38 잡힘(래퍼 12 · 입력 22 · 흔적 대조 4 — `secResidual1127G2Sudo` · `G2Input` · `G2Evidence`).
+        정정(반증 2회차 R-5): 커밋 170e3767e 본문은 '입력 25/25' 라 적어 이 줄과 수가 달랐고, '전부 잡힘' 은 과대였다 — 반증이 만든 입력 변이 MI1(맨 배열 본문 건너뜀) ·
+        MI3(utf-16 만 의심) · MI17(배열 머리 앞 공백 무시)이 살아남았고 MI1 · MI17 은 실제 라우트 우회를 다시 열었다(assignments/import · guest-scans — 재현).
+    - **반증 2회차(2026-12-06 — must 0 · should 2 · nit 5) 반영**:
+      - R-1 별칭 `iloPassword` · I6 소스 대조(위 (a) 정정). R-2 · R-6 시험 공백: I1 맨 배열 · 배열 머리 앞 공백 · I2 미들웨어 맨 배열 · 문자 집합 7종 · I3 실제 HTTP
+        (scan-ranges iloPassword · assignments/import 맨 배열 · guest-scans `['  '+값]` · utf-7 본문) — 변이 9/9 잡힘(MI1 · MI3 · MI17 · 별칭 제거 · 순회 변이 5).
+      - R-3 순회 비용: 예전 판은 배열의 객체 원소마다 틀 객체와 '[i]' 글자를 미리 만들었다(실측 1MB 넓은 본문 83ms · 힙 +31MB · 16MB 1,053ms · +587MB).
+        지금 경로 위의 틀만 들고(틀 = 값 · 키 배열 · 다음 위치 · 부모에서 온 이름) 경로 글자는 찾았을 때만 만든다 — 같은 도구로 1MB 17ms · +14MB · 16MB 139ms · +15MB.
+        I1b(4MB · 140만 객체 · 힙 증가 48MB 미만)가 고정한다(수정 전 판본 +152MB 로 실패). 방문 상한은 두지 않았다(결정 — 넘으면 거절이면 정당한 큰 push 가 400,
+        넘으면 통과면 우회 · 비용은 본문 상한이 묶는다: 미인증 1MB · 인증된 BIG_JSON 16MB).
+      - R-4 함수 가림(재현): 환경의 `BASH_FUNC_export%%` · `BASH_FUNC_umask%%` 가 scrub 의 export · umask 를 가려 rc 0 으로 NODE_OPTIONS · LD_PRELOAD · umask 0000 이 남았다.
+        이제 래퍼 셋(앱 트리 둘 · 실행 래퍼)은 `#!/bin/bash -p`(환경의 함수 · BASH_ENV · SHELLOPTS 를 가져오지 않는다) · 앱 트리 래퍼는 'bash <파일>' 로 불려도 첫 줄에서 -p 로 다시 실행 ·
+        실행 래퍼는 앱 트리 래퍼를 `/bin/bash -p` 로 부른다 · scrub 은 -p 가 아니면 실패(rc 1 → `|| exit 126`). -p 는 환경의 BASH_FUNC_ 글자를 자식에게 그대로 넘긴다(가져오지 않을 뿐 —
+        받는 쪽은 node 와 bash -p). 남는 것: -p 없이 'bash -c' 로 정의를 직접 부르면서 root 환경에 return · echo 같은 이름의 함수까지 심은 경우(root 자기 환경 — 권한 경계를 넘지 않는다).
+      - 이 회차에 메인이 함께 찾은 것: root 소유 실행 래퍼가 scrub 없이 runuser 로 내렸다(위 '남긴 것' — 닫음). 시험 G2d(함수 가림 · -p · 머리 · 다시 실행 · 생성기 글자) ·
+        G3d(root — 실제 실행 래퍼) · 변이 8/8 잡힘(scrub 호출 제거 · 머리 -p 제거 · declare 목록에서 빼기 · -p 검사 뒤집기 · 앱 트리 호출 -p 제거 · 다시 실행 제거 · 머리 -p 제거 · umask 합침 제거).
+      - R-7(vCenter 등록부 가져오기 제외)은 의도된 제외로 둔다(전 법인 관리자 · 같은 포탈 왕복 · 복구 안내 있음).
 
 - **root 로 넘기는 sudo 는 인자 무제한 명령을 허용하지 않는다 — root 소유 인자 검사 래퍼**(보안 잔여 11-27 M-5 — 2026-09-12 감사 M-5 · 2026-11-08 OLD-1 · 사용자 결정 '래퍼로 제한' ·
   `packaging/offline/vmware-portal-firewall-cmd` → `/usr/local/libexec/vmware-portal-firewall-cmd` · 상세 `server/src/hostaccess/CLAUDE.md` '실행 경계' · 회귀 `server/test/secResidual1127FwWrapper.test.js` 16개 · 변이 45 중 44):

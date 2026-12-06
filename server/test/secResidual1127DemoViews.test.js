@@ -251,12 +251,24 @@ function harnessScript(phase) {
       const n0 = fetchLog.length;
       const session = { demo: await call('demo', sp), oper: await call('oper', sp), fadm: await call('fadm', sp) };
       out.demoEm = { tab, uid, session, fetches: fetchLog.slice(n0) };
+      // 화면 후속 반증 2회차 N-b: 순수 데모 모드의 포탈 점검 Bareos 칸 — 사전 점검 라우트(/health)가 모든 계정에 합성 값(demoHealth — 앞 12개 법인)을 주고,
+      // 데모 설정(effectiveSettings — 데모 Director 매핑)은 그보다 많은 vCenter 를 매핑한다. 기대값은 같은 원천(합성 기록 · 데모 매핑)을 같은 판정에 넣은 것.
+      const FP = '/api/tools/portal-check/field';
+      out.demoField = { demo: await call('demo', FP), fadm: await call('fadm', FP), oper: await call('oper', FP) };
+      const JDa = await import(${J('fieldcheck/judge.js')}); const HLa = await import(${J('bareos/health.js')}); const DVa = await import(${J('bareos/demoView.js')});
+      const dcorps = HLa.demoHealth(snap.vcenters || []).corps;
+      out.demoFieldExpect = { corpIds: dcorps.map((c) => c.vcenterId), mapped: DVa.demoDirectorSettings(SVC.effectiveSettings(), true).settings.sites.map((x) => x.vcenterId),
+        byCorp: Object.fromEntries(dcorps.map((c) => [c.vcenterId, JDa.judgeBareosDir({ corp: c })])) };
     }
     if (ids.em) {
       const sp = '/api/tools/backup-em/session?em=' + E(ids.em) + '&uid=' + E(SESS_UID);
       const n0 = fetchLog.length; const demoSess = await call('demo', sp); const demoFetches = fetchLog.slice(n0);
       const operSess = await call('oper', sp); const fadmSess = await call('fadm', sp);
       out.session = { demo: demoSess, demoFetches, oper: operSess, fadm: fadmSess, fetchLog: fetchLog.slice() };
+      // 화면 후속 반증 2회차 N-d(변이 C7): 사람 EM 이 있는 설치에서는 데모 EM id 라도 합성 상세를 주지 않는다(EM 탭도 데모 EM 을 싣지 않는다 — 같은 조건)
+      const nm = fetchLog.length;
+      out.session.demoMockId = await call('demo', '/api/tools/backup-em/session?em=mock-em-1&uid=' + E(SESS_UID)); out.session.demoMockIdFetches = fetchLog.slice(nm);
+      out.session.tabDemoIds = (((await call('demo', '/api/tools/backup-em')).body || {}).ems || []).map((x) => x.id);
       // 인증 정지(사유 = 접속 오류 원문) — 409 사유: operator 는 고정 문구 · 관리자는 원문
       const { emAuthGuard } = await import(${J('veeam/em/poller.js')});
       const ERg = await import(${J('veeam/em/registry.js')});
@@ -433,6 +445,11 @@ test('② Veeam EM 세션 상세 — 데모 계정은 사람이 등록한 EM 에
   assert.equal(S.demo.st, 403, S.demo.txt);
   assert.equal(S.demo.body.demoGuest, true);
   assert.deepEqual(S.demoFetches, [], '데모 요청 동안 바깥 fetch 0건');
+  // 반증 2회차 N-d: 사람 EM 이 있으면 데모 EM id 도 합성하지 않는다(데모 EM 분기의 '사람 EM 0개' 조건 — EM 탭과 같은 조건)
+  assert.equal(S.demoMockId.st, 403, `사람 EM 설치의 데모 EM id: ${S.demoMockId.txt}`);
+  assert.equal(S.demoMockId.body.demoGuest, true);
+  assert.deepEqual(S.demoMockIdFetches, [], '바깥 fetch 0건');
+  assert.equal(S.tabDemoIds.includes('mock-em-1'), false, `EM 탭도 데모 EM 을 싣지 않는다: ${S.tabDemoIds}`);
   assert.equal(S.demo.txt.includes('10.66.40.40'), false);
   assert.equal(S.oper.st, 502, S.oper.txt);
   assert.equal(S.oper.txt.includes('10.66.40.40'), false, S.oper.txt);
@@ -484,7 +501,7 @@ test('S-2 · N-1 후속 — 사람 Director 설치본: 데모 계정의 등록 �
   const h = harness('human');
   const V = h.views;
   const SETTINGS_HINT = /먼저 묶으세요|매핑하세요|채우세요|설정에 없습니다|묶여 있지 않습니다/;
-  // 등록 후보 — Director 칸 · 매핑 칸 · 사유가 두 vCenter 에서 같다(사람 Director 매핑 여부가 드러나지 않는다)
+  // 등록 후보 — Director 칸 · 매핑 칸 · 사유가 두 vCenter 에서 같다(이 세 라우트끼리 — 현황 화면(toolsPerm)은 v2.743 판본이라 Director 이름이 보인다: 반증 2회차 S-B)
   for (const k of ['cand', 'candVc1']) {
     const r = V[k].demo;
     assert.equal(r.st, 200, `${k} ${r.txt.slice(0, 200)}`);
@@ -553,6 +570,32 @@ test('S-3 후속 — 포탈 점검 › 법인별 실환경 확인의 Bareos 칸:
   for (const who of ['fadm', 'fadm2']) {
     const a = cellOf(F[who].body);
     assert.equal(a.state, 'failed', who); assert.equal(a.detail, '접속 실패(connect)', `${who}: 관리자 판본은 사람 Director 의 사전 점검 기록 그대로`);
+  }
+  assert.equal(F.oper.st, 403, 'operator 는 adminOnly 403 그대로');
+});
+
+test('S-3 후속(화면 반증 2회차 N-b) — 순수 데모 모드: 데모 매핑 법인은 합성 사전 점검 값 · 합성 기록이 없는 매핑 법인은 대기(\'매핑되지 않았습니다\' 가 아니다) · 관리자도 같은 합성', () => {
+  const h = harness('demoActive');
+  const F = h.demoField; const X = h.demoFieldExpect;
+  assert.ok(F && X, '하네스 결과');
+  assert.ok(X.mapped.length > X.corpIds.length, `시험 전제: 데모 매핑(${X.mapped.length})이 합성 사전 점검 기록(${X.corpIds.length})보다 많다`);
+  const corpSet = new Set(X.corpIds);
+  for (const who of ['demo', 'fadm']) {
+    assert.equal(F[who].st, 200, `${who}: ${F[who].txt.slice(0, 200)}`);
+    const rows = F[who].body.rows || [];
+    let beyond = 0; let withCorp = 0;
+    for (const id of X.mapped) {
+      const c = rows.find((r) => r.id === id)?.cells?.['bareos-dir'];
+      assert.ok(c, `${who}: ${id} 행의 Bareos 칸`);
+      if (corpSet.has(id)) {
+        withCorp++;
+        assert.equal(c.state, X.byCorp[id].state, `${who} ${id}`); assert.equal(c.detail, X.byCorp[id].detail, `${who} ${id}`);
+      } else {
+        beyond++;
+        assert.equal(c.state, 'pending', `${who} ${id}: 매핑은 됐고 사전 점검 기록만 없다`); assert.equal(c.detail, '사전 점검 기록이 아직 없습니다', `${who} ${id}`);
+      }
+    }
+    assert.ok(beyond > 0 && withCorp > 0, `${who}: 두 경우 모두 지난다(합성 ${withCorp} · 기록 없음 ${beyond})`);
   }
   assert.equal(F.oper.st, 403, 'operator 는 adminOnly 403 그대로');
 });

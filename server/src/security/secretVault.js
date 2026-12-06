@@ -426,12 +426,17 @@ export const isSealed = (v) => typeof v === 'string' && v.startsWith(PREFIX);
  *   낮은 신뢰 주체가 **진짜 비밀 칸**에 봉인 모양 글자를 쓰면(엣지 자기등록 collectorToken — 공유 CENTRAL_TOKEN 이면 아무 엣지나 · 범위 admin 의 guest-scans guestPass)
  *   평문 정책은 봉인하지 않으므로 그 글자가 디스크에 남고, 다음 읽기의 openSecret → masterKey 가 흔적(봉인 칸의 봉인 값)으로 '키 없음'(_keyMissing)을 확정해
  *   모드와 무관하게 모든 비밀 등록부 저장이 멈췄다(관리자 화면으로 되돌릴 수 없음). 저장 · 복호 경로는 isSealed(접두)로 봉인 여부를 가르므로, 입력도 같은 판정으로 거절한다.
- *   칸 = 저장 이름 전부(SECRET_FIELDS ∪ 모든 파일 한정 칸 — 입력 단계에서는 어느 파일로 갈지 모른다) ∪ 본문 별칭(본문 이름 ≠ 저장 이름: RMA 배포 rmaPassword → rma-agents.json password).
+ *   칸 = 저장 이름 전부(SECRET_FIELDS ∪ 모든 파일 한정 칸 — 입력 단계에서는 어느 파일로 갈지 모른다) ∪ 본문 별칭(본문 이름 ≠ 저장 이름 — 아래 INPUT_ALIAS_FIELDS).
  *   값 = 글자면 앞 공백을 뗀 뒤 isSealed(trim 하는 라우트) · 배열이면 String() 으로 바꿨을 때의 머리(String 으로 강제하는 라우트 — 첫 원소를 따라 내려간다, 정확히 같은 판정) ·
  *   객체는 그 안의 키를 계속 본다. 배열 원소 자체 · 비밀 칸이 아닌 이름(이름 · 메모 · passwordHash)은 보지 않는다(저장 경로가 봉인하지 않는다 — 흔적 판정과 같은 규칙).
- *   순회는 재귀 없이(깊은 중첩에도 스택을 쓰지 않는다) · 경로는 찾았을 때만 부모 고리로 만들고 끝 255자로 자른다. 미들웨어는 security/sealedInput.js(원문 사전 거름 · 제외 목록).
+ *   순회는 재귀 없이(깊은 중첩에도 호출 스택을 쓰지 않는다) · **지금 경로 위의 틀만** 든다(반증 2회차 R-3 — 예전 판은 배열의 객체 원소마다 틀 객체 · '[i]' 글자를 미리 만들어
+ *   1MB 넓은 본문에 힙 +31MB · 16MB 에 +575MB 를 썼다): 틀 = { v, ks(객체의 키 배열 · 배열이면 null), i(다음 위치), k(부모에서 온 이름 · 첨자) } — 메모리는 깊이 + 경로 위 객체들의 키 수.
+ *   경로 글자는 찾았을 때만 틀에서 만들고 끝 255자로 자른다. 방문 상한은 두지 않는다(넘으면 거절 = 정당한 큰 push 가 400 · 넘으면 통과 = 우회 — 비용은 본문 상한이 묶는다:
+ *   미인증 1MB · 인증된 BIG_JSON 16MB). 미들웨어는 security/sealedInput.js(원문 사전 거름 · 제외 목록).
  */
-const INPUT_ALIAS_FIELDS = Object.freeze(['rmaPassword']);
+// 본문 별칭 — 본문 칸 이름이 저장 칸 이름과 다른 라우트(전수는 시험 secResidual1127G2Input 의 소스 대조가 고정 — 새 별칭은 여기와 그 시험의 검토 목록 중 하나에):
+//   rmaPassword(RMA 배포 → rma-agents.json password) · iloPassword(iDRAC 스캔 대역 PUT → idrac-scan-ranges.json ilo.password — G2 후속 반증 2회차 R-1 재현).
+const INPUT_ALIAS_FIELDS = Object.freeze(['rmaPassword', 'iloPassword']);
 let _inputKeys = null;
 function inputKeySet() {
   if (!_inputKeys) _inputKeys = new Set([...SECRET_FIELDS, ...Object.values(FILE_EXTRA_SECRET_FIELDS).flatMap((s) => [...s]), ...INPUT_ALIAS_FIELDS]);
@@ -450,26 +455,33 @@ const sealedHead = (v) => {
 export function sealedInputPath(body) {
   if (!body || typeof body !== 'object') return null;
   const keys = inputKeySet();
-  const stack = [{ v: body, up: null, k: '' }];
-  while (stack.length) {
-    const node = stack.pop();
-    const v = node.v;
-    if (Array.isArray(v)) {
-      for (let i = v.length - 1; i >= 0; i--) { const x = v[i]; if (x && typeof x === 'object') stack.push({ v: x, up: node, k: `[${i}]` }); }
+  const frame = (v, k) => ({ v, ks: Array.isArray(v) ? null : Object.keys(v), i: 0, k });
+  const trail = [frame(body, '')];
+  while (trail.length) {
+    const f = trail[trail.length - 1];
+    if (f.ks === null) {
+      if (f.i >= f.v.length) { trail.pop(); continue; }
+      const idx = f.i++;
+      const x = f.v[idx];
+      if (x && typeof x === 'object') trail.push(frame(x, idx));
       continue;
     }
-    for (const k of Object.keys(v)) {
-      const x = v[k];
-      if (keys.has(k) && (typeof x === 'string' ? isSealed(x.trimStart()) : Array.isArray(x) && sealedHead(x))) return inputPathOf(node, k);
-      if (x && typeof x === 'object') stack.push({ v: x, up: node, k: `.${k}` });
-    }
+    if (f.i >= f.ks.length) { trail.pop(); continue; }
+    const k = f.ks[f.i++];
+    const x = f.v[k];
+    if (keys.has(k) && (typeof x === 'string' ? isSealed(x.trimStart()) : Array.isArray(x) && sealedHead(x))) return inputPathOf(trail, k);
+    if (x && typeof x === 'object') trail.push(frame(x, k));
   }
   return null;
 }
-function inputPathOf(node, key) {
+function inputPathOf(trail, key) {
   const parts = [`.${key}`];
   let len = key.length + 1;
-  for (let n = node; n && n.up; n = n.up) { parts.push(n.k); len += n.k.length; if (len > 4096) break; }
+  for (let j = trail.length - 1; j >= 1 && len <= 4096; j--) {
+    const k = trail[j].k;
+    const s = typeof k === 'number' ? `[${k}]` : `.${k}`;
+    parts.push(s); len += s.length;
+  }
   const p = parts.reverse().join('').replace(/^\./, '');
   return p.length > 255 ? `…${p.slice(-254)}` : p;
 }

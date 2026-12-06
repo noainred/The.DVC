@@ -66,7 +66,7 @@ const raw = (dir, n) => { try { return fs.readFileSync(path.join(dir, n), 'utf8'
 
 /* ══ I1 판정 코어 ══════════════════════════════════════════════════════════════════════════════════════════════ */
 
-test('I1 판정 코어 sealedInputPath — 비밀 칸 이름(SECRET_FIELDS · 파일 한정 칸 전부 · 본문 별칭 rmaPassword)의 봉인 모양 값(앞 공백 무시 · 배열이면 글자로 바꿨을 때)만 · 그 경로를 돌려준다 · 표시 칸 · 배열 원소 · 평문은 null · 깊은 중첩에도 스택을 쓰지 않는다', async () => {
+test('I1 판정 코어 sealedInputPath — 비밀 칸 이름(SECRET_FIELDS · 파일 한정 칸 전부 · 본문 별칭 rmaPassword · iloPassword)의 봉인 모양 값(앞 공백 무시 · 배열이면 글자로 바꿨을 때)만 · 그 경로를 돌려준다 · 표시 칸 · 배열 원소 · 평문은 null · 깊은 중첩에도 스택을 쓰지 않는다', async () => {
   const V = await vaultInProc();
   assert.equal(typeof V.sealedInputPath, 'function', '판정 코어 sealedInputPath(body) 가 있다');
   assert.equal(typeof V.inputSecretKeys, 'function', '입력 비밀 칸 목록 inputSecretKeys() 가 있다');
@@ -74,6 +74,7 @@ test('I1 판정 코어 sealedInputPath — 비밀 칸 이름(SECRET_FIELDS · �
   for (const k of V.SECRET_FIELDS) assert.ok(keys.has(k), `SECRET_FIELDS ${k}`);
   for (const [f, s] of Object.entries(V.FILE_EXTRA_SECRET_FIELDS)) for (const k of s) assert.ok(keys.has(k), `${f} 의 파일 한정 칸 ${k}(어느 라우트가 어느 파일에 쓸지 입력에서는 모른다 — 전부)`);
   assert.ok(keys.has('rmaPassword'), '본문 별칭 rmaPassword(RMA 배포 — rma-agents.json password 로 저장)');
+  assert.ok(keys.has('iloPassword'), '본문 별칭 iloPassword(iDRAC 스캔 대역 PUT — idrac-scan-ranges.json ilo.password 로 저장 · 반증 2회차 R-1)');
   keys.add('zz-not-a-key');
   assert.equal(V.inputSecretKeys().has('zz-not-a-key'), false, '복사본을 돌려준다(바꿔도 판정에 영향 없음)');
   // 걸리지 않는 것
@@ -93,6 +94,11 @@ test('I1 판정 코어 sealedInputPath — 비밀 칸 이름(SECRET_FIELDS · �
     [{ password: [[FAKE, 'y']] }, 'password'],
     [{ ilo: { username: 'u', password: FAKE } }, 'ilo.password'],
     [{ rmaPassword: FAKE }, 'rmaPassword'],
+    [{ iloUsername: 'u', iloPassword: FAKE }, 'iloPassword'],                               // 반증 2회차 R-1(재현 — 저장 뒤 재시작하면 설치 전체 비밀 저장이 멈췄다)
+    [[{ password: FAKE }], '[0].password'],                                                // 맨 배열 본문(assignments/import — 반증 2회차 R-2 MI1)
+    [[{ name: 'a' }, [{ token: FAKE }]], '[1][0].token'],
+    [{ guestPass: ['  ' + FAKE] }, 'guestPass'],                                           // 배열 머리의 앞 공백(String 강제 + trim — 반증 2회차 R-2 MI17)
+    [{ password: [[' \t' + FAKE]] }, 'password'],
   ];
   for (const [b, want] of hits) assert.equal(V.sealedInputPath(b), want, JSON.stringify(b));
   assert.equal(V.sealedInputPath(JSON.parse(`{"__proto__":{"password":"${FAKE}"}}`)), '__proto__.password', 'JSON 의 __proto__ 는 자기 칸 — 따라간다');
@@ -107,6 +113,69 @@ test('I1 판정 코어 sealedInputPath — 비밀 칸 이름(SECRET_FIELDS · �
   assert.equal(V.sealedInputPath(wide), null);
   const ms = Number(process.hrtime.bigint() - t0) / 1e6;
   assert.ok(ms < 1500, `20만 행 순회 ${ms.toFixed(0)}ms(사전 거름을 통과한 본문만 순회한다)`);
+});
+
+test('I1b 순회 메모리(반증 2회차 R-3 — 실측) — 지금 경로 위의 틀만 든다: 넓은 본문(4MB · 빈 객체 약 140만 개)을 순회하는 동안 힙이 본문 크기에 비례해 늘지 않는다(예전 판 약 +150MB · 원소마다 틀 객체 · 첨자 글자)', () => {
+  const script = `
+    import { pathToFileURL } from 'node:url'; import path from 'node:path';
+    const V = await import(pathToFileURL(path.join(process.env.G2_SRC_DIR, 'security', 'secretVault.js')).href);
+    const n = Math.floor((4 * 1024 * 1024 - 40) / 3);
+    const obj = JSON.parse('{"a":"\\\\u0041","x":[' + '{},'.repeat(n - 1) + '{}]}');
+    globalThis.gc(); const h0 = process.memoryUsage().heapUsed;
+    const t = Date.now(); const r = V.sealedInputPath(obj); const ms = Date.now() - t;
+    const h1 = process.memoryUsage().heapUsed;
+    console.log('@@' + JSON.stringify({ n, ms, growMB: (h1 - h0) / 1048576, r }));`;
+  const r = spawnSync(process.execPath, ['--expose-gc', '--input-type=module', '-e', script], { encoding: 'utf8', env: { ...process.env, G2_SRC_DIR: SRC }, timeout: 120_000 });
+  const line = String(r.stdout).split('\n').find((l) => l.startsWith('@@'));
+  assert.ok(line, r.stdout + r.stderr);
+  const o = JSON.parse(line.slice(2));
+  assert.equal(o.r, null);
+  assert.ok(o.n > 1_000_000, `넓은 본문: ${o.n}`);
+  assert.ok(o.growMB < 48, `순회 중 힙 증가 ${o.growMB.toFixed(1)}MB(48MB 미만이어야 — 예전 판은 원소 수에 비례해 약 +150MB)`);
+});
+
+/* ══ I6 본문 별칭 전수(반증 2회차 R-1) ══════════════════════════════════════════════════════════════════════════════ */
+
+// 본문에서 읽는 비밀류 칸 이름 중 입력 거름 목록(inputSecretKeys)에 없어도 되는 것 — 검토한 사유와 함께. 새 이름은 별칭(INPUT_ALIAS_FIELDS)에 더하거나 여기 사유를 적는다.
+const BODY_SECRET_NAMES_REVIEWED = Object.freeze({
+  vcpass: '원격 Bareos FD 의 플러그인 INI 로만 간다(포탈 비밀 파일에 저장하지 않음 — bareos/autoSetup.js fdIniText)',
+  accountPassword: '원격 Director 의 콘솔 설정 파일로만 간다(bareos/manage/apply.js — 포탈에 저장하지 않음)',
+  oncePassword: '이번 한 번 접속에만 쓴다(sshaccess/service.js readInstalledKeys — 저장하지 않음)',
+  clearPassword: '불리언 표지(저장된 비밀번호 지우기)',
+  registerPassword: '불리언 표지(RMA 배포 — 비밀번호 등록 여부)',
+  hasPassword: '불리언 표지(비밀 유무)',
+  nopasswd: '불리언 표지(sudo NOPASSWD)',
+  autoCollectorToken: '불리언 표지(수집 토큰 자동 발급)',
+  autoCentralToken: '불리언 표지(중앙 토큰 자동 기입)',
+  generateToken: '불리언 표지(일괄 추가 — 토큰 생성 여부)',
+});
+
+test('I6 본문 별칭 전수 — server/src 가 요청 본문(req.body · body · b · input · patch · payload)에서 읽는 비밀류 칸 이름은 모두 입력 거름 목록에 있거나 검토 목록(사유)에 있다 · 검토 목록은 실제로 쓰이는 이름만', async () => {
+  const V = await vaultInProc();
+  const keys = V.inputSecretKeys();
+  const RE = /\b(?:req\.body|body|b|input|patch|payload)\??\.([A-Za-z_][A-Za-z0-9_]*)\b(?!\s*\()/g;
+  const NAME = /^(?:[a-z][A-Za-z0-9]*)?(?:password|passwd|pass|token|secret|passphrase|privatekey|apikey|accesskey|secretkey)$/i;
+  const seen = new Map();
+  const walk = (d) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) { if (e.name !== 'node_modules') walk(p); continue; }
+      if (!e.name.endsWith('.js')) continue;
+      const code = stripComments(fs.readFileSync(p, 'utf8'));
+      for (const m of code.matchAll(RE)) if (NAME.test(m[1])) { if (!seen.has(m[1])) seen.set(m[1], new Set()); seen.get(m[1]).add(path.relative(SRC, p).split(path.sep).join('/')); }
+    }
+  };
+  walk(SRC);
+  assert.ok(seen.has('password') && seen.has('iloPassword') && seen.has('rmaPassword') && seen.has('collectorToken'), `스윕이 실제로 이름을 모은다: ${[...seen.keys()].join(' ')}`);
+  const missing = [...seen].filter(([n]) => !keys.has(n) && !Object.hasOwn(BODY_SECRET_NAMES_REVIEWED, n)).map(([n, f]) => `${n}(${[...f].join(', ')})`);
+  assert.deepEqual(missing, [], '본문 비밀류 칸이 입력 거름 목록에도 검토 목록에도 없다 — 저장 칸으로 가면 secretVault.js INPUT_ALIAS_FIELDS 에, 아니면 이 시험의 검토 목록에 사유와 함께');
+  const stale = Object.keys(BODY_SECRET_NAMES_REVIEWED).filter((n) => !seen.has(n) || keys.has(n));
+  assert.deepEqual(stale, [], '검토 목록에 더는 쓰이지 않거나(지울 것) 이미 거름 목록에 있는 이름');
+  // 스윕 규칙 자체 — 반증 2회차가 찾은 꼴을 잡는다
+  const probe = (src) => [...stripComments(src).matchAll(RE)].map((m) => m[1]).filter((n) => NAME.test(n));
+  assert.deepEqual(probe("const ip = (body.iloPassword != null) ? String(body.iloPassword) : cur;"), ['iloPassword', 'iloPassword']);
+  assert.deepEqual(probe("if (req.body?.fooToken) x(); b.secretKey; payload.apiKey;"), ['fooToken', 'secretKey', 'apiKey']);
+  assert.deepEqual(probe("body.generateToken(); b.name; body.tokenCount;"), [], '함수 호출 · 비밀이 아닌 이름은 잡지 않는다');
 });
 
 /* ══ I2 사전 거름 · 미들웨어 ═══════════════════════════════════════════════════════════════════════════════════ */
@@ -128,6 +197,8 @@ test('I2 사전 거름(body-parser verify) · 미들웨어 — 원문에 enc$1$ 
   assert.equal(scan('{"name":"edge"}', 'UTF-8'), 'clean');
   assert.equal(scan('{"name":"edge"}', 'utf-16'), 'suspect', 'utf-8 이 아니면 원문 바이트로 판단할 수 없다');
   assert.equal(scan('{"name":"edge"}', null), 'suspect', '문자 집합을 모르면 순회');
+  // 반증 2회차 R-6(MI3): utf-16 만이 아니라 utf-8 이 아닌 문자 집합 전부 — utf-7 은 '+ACQ-' 로 '$' 를 감춘다 · latin1 · utf-32(파서가 415 로 먼저 끝내도 판정은 순회 쪽)
+  for (const enc of ['utf-7', 'utf-32', 'utf-32le', 'latin1', 'iso-8859-1', 'us-ascii', '']) assert.equal(scan('{"name":"edge"}', enc), 'suspect', `문자 집합 ${JSON.stringify(enc)}`);
   // 건전성: 'enc$1$' 여섯 글자를 \uXXXX 로 쓰는 모든 조합(2^6) — 원문 거름이 놓치면 순회 없이 통과한다
   const P = 'enc$1$';
   for (let m = 0; m < 64; m++) {
@@ -148,6 +219,9 @@ test('I2 사전 거름(body-parser verify) · 미들웨어 — 원문에 enc$1$ 
   assert.equal(JSON.stringify(hit.body).includes(FAKE), false, '응답에 값을 싣지 않는다');
   assert.equal(runMw(mw, { path: '/api/central/register-collector', body: { collectorToken: FAKE }, _vpSealScan: 'clean' }).nexted, true, '원문 거름이 깨끗하다고 본 본문은 순회하지 않는다');
   assert.equal(runMw(mw, { path: '/api/central/register-collector', body: { collectorToken: FAKE }, _vpSealScan: 'suspect' }).st, 400);
+  // 반증 2회차 R-2(MI1): 맨 배열 본문도 순회한다(POST /api/admin/assignments/import 는 배열을 받는다)
+  const arr = runMw(mw, { path: '/api/admin/assignments/import', body: [{ name: 'a' }, { password: FAKE }] });
+  assert.equal(arr.st, 400, '맨 배열 본문'); assert.equal(arr.body?.field, '[1].password');
   assert.equal(runMw(mw, { path: '/api/x', body: undefined }).nexted, true);
   assert.equal(runMw(mw, { path: '/api/x', body: { name: 'a', password: 'pw' } }).nexted, true);
   // 제외 — 로그인(저장하지 않는다 · 그런 비밀번호의 기존 계정을 잠그지 않게) · vCenter 등록부 JSON 가져오기(같은 포탈 암호화 사본의 정당한 재입력 · 전 법인 admin)
@@ -218,13 +292,23 @@ test('I3 실제 포탈(평문 · 정책 파일 · 키 없음) — 엣지 자기�
     assert.equal(r4.json?.field, 'vms[0].guest.password');
     const r5 = await P.send('PUT', '/api/admin/security/guest-scans', { name: 'scan', vcenterId: 'vc-scoped', guestUser: 'u', guestPass: FAKE });
     assert.equal(r5.status, 400, `범위 admin 경로 guestPass: ${r5.text}`); assert.equal(r5.json?.code, 'SEALED_INPUT'); assert.equal(r5.json?.field, 'guestPass');
+    // 반증 2회차 R-1 · R-2 · R-6 — 실제 라우트(수정 전: 앞의 둘은 200 + 파일에 봉인 모양 값 · 재시작 뒤 설치 전체 비밀 저장 정지)
+    const r6 = await P.send('PUT', '/api/admin/idrac/scan-ranges', { ranges: [{ name: 'r1', cidr: '10.9.8.0/30' }], iloUsername: 'admin', iloPassword: FAKE });
+    assert.equal(r6.status, 400, `iDRAC 스캔 대역 iloPassword 별칭: ${r6.text}`); assert.equal(r6.json?.field, 'iloPassword');
+    const r7 = await P.send('POST', '/api/admin/assignments/import', [{ vcenterId: 'vc-a', agent: 'edge-a', password: FAKE }]);
+    assert.equal(r7.status, 400, `맨 배열 본문: ${r7.text}`); assert.equal(r7.json?.field, '[0].password');
+    const r8 = await P.send('PUT', '/api/admin/security/guest-scans', { name: 'scan2', vcenterId: 'vc-scoped', guestUser: 'u', guestPass: ['  ' + FAKE] });
+    assert.equal(r8.status, 400, `배열 머리의 앞 공백: ${r8.text}`); assert.equal(r8.json?.field, 'guestPass');
+    const u7 = Buffer.from('{"name":"edge-u7","urlHint":"https://10.20.30.79:8443","collectorToken":"enc+ACQ-1+ACQ-aes-256-gcm+ACQ-15+ACQ-x"}', 'latin1');
+    const r9 = await P.send('POST', '/api/central/register-collector', null, { rawBody: u7, headers: { 'content-type': 'application/json; charset=utf-7' } });
+    assert.equal(r9.status, 400, `utf-7 본문('+ACQ-' = '$'): ${r9.text}`); assert.equal(r9.json?.code, 'SEALED_INPUT');
     // 수집기 라우터(전역 파서 앞 · 자기 파서) — 엣지가 중앙에서 받은 iDRAC · iLO 계정을 현지 등록부(idrac.json)에 쓰는 /idrac-scan
     for (const b of [{ ips: '127.0.0.1', username: 'root', password: FAKE }, { ips: '127.0.0.1', ilo: { username: 'a', password: FAKE } }]) {
       const ri = await P.send('POST', '/api/collector/idrac-scan', b, { headers: { 'X-Collector-Token': COLLECTOR_TOK } });
       assert.equal(ri.status, 400, `수집기 /idrac-scan: ${ri.text}`); assert.equal(ri.json?.code, 'SEALED_INPUT');
     }
     assert.equal(String(raw(cfg, 'idrac.json') || '').includes('enc$1$'), false, 'idrac.json 에 봉인 모양 값이 없다');
-    for (const f of ['collectors.json', 'guest-scans.json', 'idrac.json']) assert.equal(String(raw(cfg, f) || '').includes('enc$1$'), false, `${f} 에 봉인 모양 값이 없다`);
+    for (const f of ['collectors.json', 'guest-scans.json', 'idrac.json', 'idrac-scan-ranges.json', 'agent-assignments.json']) assert.equal(String(raw(cfg, f) || '').includes('enc$1$'), false, `${f} 에 봉인 모양 값이 없다`);
     // 공격 뒤에도 다른 엣지 자기등록 · 비밀 저장이 된다(수정 전: 500 '자격증명 암호화 키를 쓸 수 없습니다')
     const ok1 = await reg('edge-good', 'normal-token-1234567890');
     assert.equal(ok1.status, 200, `정상 엣지 등록: ${ok1.text}`);

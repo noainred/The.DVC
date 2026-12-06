@@ -59,11 +59,41 @@ const LIVE_CALLEES = ['probeRelayPath', 'fetchIdracInventory', 'fetchIdracSensor
  * 보안 잔여 11-27 G7 후속(반증 M-1): 핸들러 **안의** 데모 가드 — 실접속 함수를 처음 부르는 곳보다 **앞에** `if (isDemoGuest(req.user)) return res.status(403)`
  *   이 있으면 '가드됨' 으로 본다(같은 경로의 데모 합성 분기는 그 앞에서 답할 수 있다 — EM 세션 상세의 데모 EM). 가드가 호출 뒤에 있거나 없으면 다시
  *   '열린 실접속 GET' 이다(demoGuestDenial 로 막혀 있어야 한다). 실제로 접속하지 않는지는 그 라우트의 실행 시험이 본다(secResidual1127DemoViews ② · M-1 후속).
- *   한계(글자 판정): 가드가 다른 분기 안에 들어가 있어도 앞에만 있으면 인정한다 — 기존 스윕과 같은 수준(핸들러 본문 글자).
+ *   화면 후속 반증 2회차 S-A(재현): 예전 판은 '호출 앞 어딘가의 글자' 면 인정해 실행되지 않는 조건 안 · 문자열 안 · 404 분기 안 · 부르지 않는 안쪽 함수 안의 가드도
+ *   통과했다 — 새 실접속 GET 이 그 꼴이면 데모 요청이 사람 EM 에 실제로 접속했다(변이 C8). 이제 ① 인정하는 라우트를 목록(INLINE_GUARD_ROUTES — 실행 시험이 있는 것만)으로 묶고
+ *   ② 가드가 핸들러 본문의 **최상위 문장**(중괄호 깊이 1 · 문자열 밖 · 앞 글자가 ; { } — 다른 if · else 의 몸이 아니다)이어야 한다.
  */
-const INLINE_DEMO_GUARD_RE = /if\s*\(\s*isDemoGuest\(\s*req\.user\s*\)\s*\)\s*return\s+res\.status\(\s*403\s*\)/;
-function inlineDemoGuard(body, firstCallAt) {
-  return firstCallAt > 0 && INLINE_DEMO_GUARD_RE.test(String(body).slice(0, firstCallAt));
+const INLINE_DEMO_GUARD_RE = /if\s*\(\s*isDemoGuest\(\s*req\.user\s*\)\s*\)\s*return\s+res\.status\(\s*403\s*\)/g;
+// 핸들러 안 가드를 인정하는 라우트 — 넣을 때는 그 라우트의 실행 시험(데모 요청이 바깥에 접속하지 않음)을 함께 둔다(EM 세션 상세: secResidual1127DemoViews ② · M-1 후속).
+const INLINE_GUARD_ROUTES = Object.freeze(['/tools/backup-em/session']);
+/** 문자열 · 템플릿 글자를 같은 길이의 공백으로(위치 보존) — 글자 안의 '{' · '}' · 가드 글자를 코드로 보지 않게. */
+function maskStrings(src) {
+  const s = String(src); let out = ''; let q = null;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (q) {
+      if (ch === '\\' && i + 1 < s.length) { out += '  '; i++; continue; }
+      if (ch === q) { q = null; out += ch; continue; }
+      out += ch === '\n' ? '\n' : ' '; continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') { q = ch; out += ch; continue; }
+    out += ch;
+  }
+  return out;
+}
+function inlineDemoGuard(body, firstCallAt, lit) {
+  if (!(firstCallAt > 0) || !INLINE_GUARD_ROUTES.includes(lit)) return false;
+  const m = maskStrings(body);
+  const hb = m.indexOf('=> {');
+  if (hb < 0 || hb > firstCallAt) return false;
+  for (const g of m.slice(0, firstCallAt).matchAll(INLINE_DEMO_GUARD_RE)) {
+    if (g.index <= hb) continue;
+    let depth = 0;
+    for (let i = hb + 3; i < g.index; i++) { if (m[i] === '{') depth++; else if (m[i] === '}') depth--; }
+    const prev = m.slice(hb + 3, g.index).trimEnd().slice(-1);
+    if (depth === 1 && [';', '{', '}'].includes(prev)) return true;
+  }
+  return false;
 }
 
 test('① G7 후속(M-1) — 핸들러 안 데모 가드 판정: 실접속 호출 앞이어야 인정 · 뒤에 있거나 없으면 아니다', () => {
@@ -74,11 +104,28 @@ test('① G7 후속(M-1) — 핸들러 안 데모 가드 판정: 실접속 호�
   const afterCall = `(req, res) => { const d = await ${call}; ${guard} }`;
   const none = `(req, res) => { const d = await ${call}; }`;
   const other = `(req, res) => { if (isDemoGuest(req.user)) return res.json({ demo: true }); const d = await ${call}; }`;   // 403 이 아니면 가드가 아니다
-  assert.equal(inlineDemoGuard(before, at(before)), true);
-  assert.equal(inlineDemoGuard(afterCall, at(afterCall)), false);
-  assert.equal(inlineDemoGuard(none, at(none)), false);
-  assert.equal(inlineDemoGuard(other, at(other)), false);
-  assert.equal(inlineDemoGuard(before, -1), false, '호출을 못 찾았으면 가드로 보지 않는다');
+  const L = '/tools/backup-em/session';
+  assert.equal(inlineDemoGuard(before, at(before), L), true);
+  assert.equal(inlineDemoGuard(afterCall, at(afterCall), L), false);
+  assert.equal(inlineDemoGuard(none, at(none), L), false);
+  assert.equal(inlineDemoGuard(other, at(other), L), false);
+  assert.equal(inlineDemoGuard(before, -1, L), false, '호출을 못 찾았으면 가드로 보지 않는다');
+  // 화면 후속 반증 2회차 S-A(재현 C1~C4 · C8): 최상위 문장이 아니면 · 목록 밖 라우트면 인정하지 않는다
+  const forms = {
+    C1: `(req, res) => { if (emId === '__never__') { ${guard} } const d = await ${call}; }`,
+    C2: `(req, res) => { const _note = '${guard.replace(/'/g, '')}'; const d = await ${call}; }`,
+    C2b: `(req, res) => { const _note = \`${guard}\`; const d = await ${call}; }`,
+    C3: `(req, res) => { const em = get(); if (!em) { ${guard} return res.status(404).json({}); } const d = await ${call}; }`,
+    C4: `(req, res) => { const _dead = () => { ${guard} }; const d = await ${call}; }`,
+    C9: `(req, res) => { if (emId === 'x') ${guard} const d = await ${call}; }`,
+    C10: `(req, res) => { if (a) return 1; else ${guard} const d = await ${call}; }`,
+  };
+  for (const [k, b] of Object.entries(forms)) assert.equal(inlineDemoGuard(b, at(b), L), false, `${k}: 최상위 문장이 아닌 가드는 인정하지 않는다`);
+  assert.equal(inlineDemoGuard(before, at(before), '/tools/backup-em/zz-peek'), false, '목록 밖 라우트(C8)는 핸들러 안 가드를 인정하지 않는다 — LIVE_GET_DENY · demoOnly 로 막는다');
+  const brace = `(req, res) => { if (demoEm) { return res.json(x); } ${guard} const d = await ${call}; }`;
+  assert.equal(inlineDemoGuard(brace, at(brace), L), true, '앞 분기가 중괄호로 끝나도 최상위 문장이면 인정');
+  const strBrace = `(req, res) => { const t = '{{'; ${guard} const d = await ${call}; }`;
+  assert.equal(inlineDemoGuard(strBrace, at(strBrace), L), true, '문자열 안의 중괄호는 깊이에 세지 않는다');
 });
 /*
  * v2.732(점검 2회차 B3-01): 함수 **안에** 데모 계정 필터(`demoOnly`)가 있는 실접속 함수 — 라우트가 그 호출에 `demoOnly: isDemoGuest(req.user)` 를
@@ -112,7 +159,7 @@ function liveGetDecls() {
       const filtered = callees.every((c) => DEMO_ONLY_CALLEES.includes(c) && demoOnlyCallRe(c).test(body));
       // G7 후속(M-1): 또는 핸들러 안 데모 가드가 **첫** 실접속 호출보다 앞(어느 실접속 함수든 — 소문자 비교 위치 그대로)
       const firstCallAt = Math.min(...callees.map((c) => low.indexOf(c.toLowerCase())));
-      const inline = inlineDemoGuard(body, firstCallAt);
+      const inline = inlineDemoGuard(body, firstCallAt, d.lit);
       out.push({ file: path.relative(SRC, f), lit: d.lit, query: qm ? [qm[1], qm[2]] : null, demoGuarded: filtered || inline, guard: filtered ? 'demoOnly' : inline ? 'inline' : '', callees });
     });
   }

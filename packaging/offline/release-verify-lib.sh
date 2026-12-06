@@ -286,6 +286,32 @@ vp_as_user() {
   fi
 }
 
+# vp_env_scrub — 권한을 내리기 전에 root 셸의 export 를 허용 목록(PATH · TERM · LANG · LANGUAGE · LC_* · TZ · SECRETS_KEY · SUDO_USER)만 남긴다(sudo env_reset 이 하던 몫 —
+#   runuser · setpriv 는 환경을 그대로 넘긴다) · 내보낸 함수를 뗀다 · umask 를 022 와 합친다 · bash -p 가 아니면(환경의 함수가 export · umask 를 가릴 수 있다) 실패.
+#   otp-enroll.sh · user-admin.sh 에 글자 그대로 같은 사본이 있다(시험 secResidual1127G2Sudo 가 대조 — 고칠 때는 셋을 함께).
+#   G2 후속 반증 2회차(2026-12-06): root 소유 래퍼(vp_write_launcher)가 이 정리 없이 runuser 로 내렸다 — sudo 로 내리던 시절에는 sudo 의 env_reset 이 root 셸의
+#   다른 비밀 · NODE_OPTIONS 류를 뗐는데, sudo 를 빼면서 root 셸에서 바로 부르면(sudo 없이) 그 export 가 서비스 계정 프로세스까지 갔다(시험 G3d).
+vp_env_scrub() {
+  local __vp_scrub_n="" __vp_scrub_d="" __vp_scrub_f=""
+  case "$-" in
+    *p*) ;;
+    *) echo "✖ 이 셸이 bash -p 가 아니어서(환경의 함수 · BASH_ENV 를 가져오는 모드 — export · umask 같은 이름의 함수가 정리를 가릴 수 있다) root 셸의 환경을 정리할 수 없습니다 — 서비스 계정으로 넘기지 않고 멈춥니다." >&2
+       return 1 ;;
+  esac
+  if [[ "$(type -t compgen 2>/dev/null)" != builtin ]]; then
+    echo "✖ 이 bash 에 compgen 이 없어 root 셸의 환경을 정리할 수 없습니다 — 서비스 계정으로 넘기지 않고 멈춥니다." >&2
+    return 1
+  fi
+  while IFS= read -r __vp_scrub_n; do
+    case "$__vp_scrub_n" in PATH|TERM|LANG|LANGUAGE|LC_*|TZ|SECRETS_KEY|SUDO_USER) ;; *) export -n -- "$__vp_scrub_n" 2>/dev/null || true ;; esac
+  done < <(compgen -e)
+  while read -r __vp_scrub_d __vp_scrub_f __vp_scrub_n; do
+    if [[ -n "$__vp_scrub_n" ]]; then export -nf -- "$__vp_scrub_n" 2>/dev/null || true; fi
+  done < <(declare -Fx)
+  umask "$(printf '%03o' "$(( 8#$(umask) | 8#022 ))")"
+  return 0
+}
+
 # vp_env_key_value <키 이름> — stdin 의 env 파일 본문에서 그 키의 값(마지막 줄 우선)을 stdout 으로(없으면 아무것도 내지 않는다). 셸 평가 없음.
 #   해석은 server/src/tools/portalEnvKey.js parseSecretsKey 와 같다(주석 · 빈 줄 무시 · 'export ' 접두 · 감싼 따옴표 하나 제거 · 앞뒤 공백 제거) —
 #   otp-enroll.sh · user-admin.sh 에 글자 그대로 같은 사본이 있고 시험이 세 사본 · JS 해석을 같은 입력으로 대조한다(보안 잔여 11-27 M3 — secResidual1127TotpSeal).
@@ -333,13 +359,14 @@ vp_write_launcher() {
   local out="$1" kind="$2" prefix="$3" user="$4" svc="$5" cdir="$6" tools="$7" tool=""
   case "$kind" in otp) tool=otp-enroll.sh ;; users) tool=user-admin.sh ;; verify) tool="" ;; *) return 1 ;; esac
   {
-    echo '#!/bin/bash'
+    echo '#!/bin/bash -p'
+    echo '# bash -p — 환경의 함수(BASH_FUNC_…) · BASH_ENV · SHELLOPTS 를 가져오지 않는다(root 셸 환경의 함수가 이 래퍼의 명령을 가리지 못하게 — G2 후속 반증 2회차 R-4).'
     echo "# vmware-portal root 래퍼($kind) — install.sh 가 만든 root 소유 사본(v2.741 감사 INJPKG-01). 손으로 고치지 마세요."
     echo "# VP_LAUNCHER_PREFIX=$prefix"
     echo '# 앱 트리(<prefix>/app)·런타임은 서비스 계정이 쓸 수 있다 — root 로 그 파일을 읽거나 실행하지 않는다.'
     echo 'set -uo pipefail'
     printf 'PREFIX=%q\nSERVICE_USER=%q\nSERVICE_NAME=%q\nCONFIG_DIR=%q\nTOOLS=%q\nTOOL=%q\nKIND=%q\n' "$prefix" "$user" "$svc" "$cdir" "$tools" "$tool" "$kind"
-    declare -f vp_as_user vp_root_read vp_safe_read vp_root_read_text vp_root_env_policy vp_path_root_only vp_tree_root_only vp_anchor_ok vp_env_key_value vp_launcher_secrets_key
+    declare -f vp_as_user vp_env_scrub vp_root_read vp_safe_read vp_root_read_text vp_root_env_policy vp_path_root_only vp_tree_root_only vp_anchor_ok vp_env_key_value vp_launcher_secrets_key
     cat <<'BODY'
 if [[ "$KIND" == verify ]]; then
   # 서명 확인 — root 소유 사본(node·server/src·공개키 목록)만 신뢰 기준으로 쓴다.
@@ -354,7 +381,7 @@ if [[ "$KIND" == verify ]]; then
     "$TOOLS/verify/node" "$TOOLS/verify/server/src/upgrade/verifyCli.js" "$@"
 fi
 APP_TOOL="$PREFIX/app/$TOOL"
-if [[ "$(id -u)" -ne 0 ]]; then exec /bin/bash "$APP_TOOL" "$@"; fi   # root 가 아니면 권한 경계가 없다 — 앱 트리 래퍼 그대로
+if [[ "$(id -u)" -ne 0 ]]; then exec /bin/bash -p "$APP_TOOL" "$@"; fi   # root 가 아니면 권한 경계가 없다 — 앱 트리 래퍼 그대로
 id "$SERVICE_USER" >/dev/null 2>&1 || { echo "✖ 서비스 계정 '$SERVICE_USER' 이 없습니다 — root 로 앱 트리를 실행하지 않습니다." >&2; exit 1; }
 # 보안 잔여 11-27 M3(반증 1회차 M-2): portal.env 의 SECRETS_KEY 를 root 로 읽어 **환경으로** 넘긴다(명령줄 아님) — 서비스 계정이 못 읽는 portal.env(root:root)에서도
 #   도구가 봉인된 OTP 키를 열고 새로 봉인할 수 있게. root 로 실행해도 되는 node(root 소유 확인 사본)가 있으면 그것으로 한 번만 연다.
@@ -363,11 +390,12 @@ VP_SKEY="$(vp_launcher_secrets_key "$CONFIG_DIR" "$VP_KNODE")"
 if [[ ${#VP_SKEY} -ge 16 ]]; then export SECRETS_KEY="$VP_SKEY"; fi
 unset VP_SKEY VP_KNODE
 if [[ "$(id -u "$SERVICE_USER")" -eq 0 ]]; then   # 서비스가 root 로 도는 설치(--user root) — 앱 트리도 root 소유다
-  exec env CONFIG_DIR="$CONFIG_DIR" SERVICE_NAME="$SERVICE_NAME" VP_LAUNCHER=1 VP_LAUNCHER_CMD="sudo $0" /bin/bash "$APP_TOOL" "$@"
+  exec env CONFIG_DIR="$CONFIG_DIR" SERVICE_NAME="$SERVICE_NAME" VP_LAUNCHER=1 VP_LAUNCHER_CMD="sudo $0" /bin/bash -p "$APP_TOOL" "$@"
 fi
 [[ -f "$APP_TOOL" ]] || { echo "✖ 도구를 찾을 수 없습니다: $APP_TOOL" >&2; exit 1; }
 cd / 2>/dev/null || true   # root 의 작업 폴더(/root 등)는 서비스 계정이 들어갈 수 없다
-vp_as_user "$SERVICE_USER" env CONFIG_DIR="$CONFIG_DIR" SERVICE_NAME="$SERVICE_NAME" VP_LAUNCHER=1 VP_LAUNCHER_CMD="sudo $0" /bin/bash "$APP_TOOL" "$@"
+vp_env_scrub || exit 126   # root 셸의 다른 export 를 서비스 계정에 넘기지 않는다(sudo 없이 root 셸에서 불러도 — 정리하지 못하면 내리지 않는다)
+vp_as_user "$SERVICE_USER" env CONFIG_DIR="$CONFIG_DIR" SERVICE_NAME="$SERVICE_NAME" VP_LAUNCHER=1 VP_LAUNCHER_CMD="sudo $0" /bin/bash -p "$APP_TOOL" "$@"
 rc=$?
 if [[ "$KIND" == users && $rc -eq 10 ]]; then
   # 도구가 '지금 재시작' 을 골랐다(종료코드 10) — 재시작만 root 사본이 한다(앱 트리 코드는 root 로 돌지 않는다).

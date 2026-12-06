@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash -p
 # ─────────────────────────────────────────────────────────────────────────────
 # 계정 관리 콘솔 메뉴 래퍼(v2.723) — 계정 생성·편집·비밀번호·계정별 로그인 방식·OTP·삭제.
 #
@@ -16,6 +16,8 @@
 # 다른 점: 도구가 '지금 재시작' 을 고르면(종료코드 10) 이 래퍼가 root 권한으로 서비스를 재시작한다.
 #   실행 중인 포탈은 사용자 목록을 메모리에 들고 있어 재시작해야 계정 변경을 안다.
 # ─────────────────────────────────────────────────────────────────────────────
+# 반증 2회차 R-4: bash -p(환경의 함수 · BASH_ENV 를 가져오지 않는 모드)로만 돈다 — 'bash <이 파일>' 처럼 불렸으면 -p 로 다시 실행한다(vp_env_scrub 이 -p 를 요구한다).
+case "$-" in *p*) ;; *) exec /bin/bash -p -- "$0" "$@" ;; esac
 set -uo pipefail
 
 APP_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"   # …/app (링크로 불려도 실제 위치)
@@ -86,8 +88,16 @@ vp_as_user() {
 #   반증(2026-12-06) 반영: SUDO_USER 는 남긴다(user-admin.js 감사 줄의 '(sudo:<이름>)' — sudo 시절과 root 소유 래퍼가 남기던 호출자) ·
 #   compgen 이 없는 bash(progcomp 없이 빌드)면 정리할 수 없으므로 실패로 끝낸다(부르는 쪽 `|| exit 126`) · 지역 변수는 겹치기 어려운 이름(같은 이름의 export 를
 #   가리면 그 export 가 남는다) · umask 는 sudo 처럼 022 와 합친다(runuser · setpriv 는 root 셸의 umask 를 그대로 넘긴다 — 더 엄격한 값은 그대로).
+#   반증 2회차 R-4(재현): 환경의 BASH_FUNC_export%% · BASH_FUNC_umask%% 같은 함수가 export · umask 를 가리면 정리 없이 rc=0 으로 지나갔다(NODE_OPTIONS · LD_PRELOAD 가 남음 ·
+#   umask 0000 유지) — 그래서 bash -p(환경의 함수 · BASH_ENV · SHELLOPTS 를 가져오지 않는다)에서만 정리하고, 아니면 실패로 끝낸다. 래퍼 셋은 #!/bin/bash -p 이고
+#   'bash 래퍼' 처럼 불렸으면 첫 줄에서 -p 로 다시 실행한다. -p 는 환경의 BASH_FUNC_ 글자를 자식에게 그대로 넘긴다(함수로 가져오지 않을 뿐) — 받는 쪽은 node 와 bash -p 다.
 vp_env_scrub() {
   local __vp_scrub_n="" __vp_scrub_d="" __vp_scrub_f=""
+  case "$-" in
+    *p*) ;;
+    *) echo "✖ 이 셸이 bash -p 가 아니어서(환경의 함수 · BASH_ENV 를 가져오는 모드 — export · umask 같은 이름의 함수가 정리를 가릴 수 있다) root 셸의 환경을 정리할 수 없습니다 — 서비스 계정으로 넘기지 않고 멈춥니다." >&2
+       return 1 ;;
+  esac
   if [[ "$(type -t compgen 2>/dev/null)" != builtin ]]; then
     echo "✖ 이 bash 에 compgen 이 없어 root 셸의 환경을 정리할 수 없습니다 — 서비스 계정으로 넘기지 않고 멈춥니다." >&2
     return 1

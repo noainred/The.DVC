@@ -7,7 +7,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { fetchJson } from '../../api.js';
 import { ErrorBox } from '../../components/ui.jsx';
 import { STable } from '../../components/STable.jsx';
-import { JOB_LABEL, TONE, BADGE_BG, shortTs, fmtBytes, fmtDur, detailSummary, failWithReason, reasonText } from './backupEmText.js';
+import { JOB_LABEL, TONE, BADGE_BG, shortTs, fmtBytes, fmtDur, detailSummary, failWithReason } from './backupEmText.js';
 
 export default function EmSessionDetail({ emId, uid, onClose }) {
   const [d, setD] = useState(null);
@@ -58,7 +58,7 @@ export default function EmSessionDetail({ emId, uid, onClose }) {
         ) : <div className="muted" style={{ fontSize: 13 }}>이 세션의 VM 별 결과가 비어 있습니다.</div>
       )}
       {d && !d.tasks && <div className="muted" style={{ fontSize: 13 }}>{failWithReason('VM 별 결과를 읽지 못했습니다', d.errors?.tasks)}</div>}
-      {d && !d.head && d.errors?.head && <div className="muted" style={{ fontSize: 12 }}>세션 정보를 읽지 못했습니다 — {reasonText(d.errors.head)}</div>}
+      {d && !d.head && d.errors?.head && <div className="muted" style={{ fontSize: 12 }}>{failWithReason('세션 정보를 읽지 못했습니다', d.errors.head)}</div>}
     </div>
   );
 }

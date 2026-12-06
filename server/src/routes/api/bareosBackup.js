@@ -910,7 +910,9 @@ api.get('/tools/bareos-backup/vm-candidates', adminOnly, (req, res) => {
   const a = bareosAccess(req.user, vcenterId, { write: false });
   if (a) return res.status(404).json({ ok: false, reason: 'vCenter 를 찾을 수 없습니다.' });
   // G7: 데모 계정은 데모 Director 매핑만. G7 후속(반증 S-2 · 재현): 사람 Director 를 가린 판본은 '먼저 묶으세요' 대신 중립 문구 · 뺀 수(demoMasked.directors)
-  //   — 매핑된 vCenter 와 아닌 vCenter 가 같은 응답(director null · mapped false · mappingMissing null)이라 사람 Director 매핑 여부가 드러나지 않는다.
+  //   — 이 라우트 · 재해 복구 점검 · 그룹 트리는 매핑된 vCenter 와 아닌 vCenter 가 같은 응답(director null · mapped false · mappingMissing null)이다.
+  //   정정(화면 후속 반증 2회차 S-B): 처음 '사람 Director 매핑 여부가 드러나지 않는다' 고 적었으나 넓었다 — 같은 데모 계정이 toolsPerm 현황 화면(bareos-summary ·
+  //   bareos-detail — v2.743 판본, 사용자 결정 사항)에서 vCenter 별 Director 이름을 받는다. 이 셋을 같게 맞춘 것은 '설정 안내 대신 중립 문구' 의 일관성이다.
   const view = bareosSettingsFor(req.user);
   const { settings } = view;
   const registered = new Set(listJobs().filter((j) => j.vcenterId === vcenterId && bareosJobShownTo(req.user, j)).map((j) => j.vmId));

@@ -95,6 +95,8 @@ describe('unreadableDetail — 못 읽음 503 판정 하나(반증 5회차 nit N
       expect(unreadableDetail({ reason, detail: 'd' })).toBe('');
     }
     expect(unreadableDetail({ reason: 'registryUnreadable', detail: '  ' })).toBe('');
+    // 운영 반증 6회차 nit 3(변이 W3 생존): 판정만 공백을 떼고 돌려주는 값은 서버 원문 그대로(앞뒤 공백 포함 — httpFail 의 예전 동작)
+    expect(unreadableDetail({ reason: 'registryUnreadable', detail: ' d ' })).toBe(' d ');
     expect(unreadableDetail({ reason: 'registryUnreadable' })).toBe('');
     expect(unreadableDetail(null)).toBe('');
     expect(unreadableDetail('registryUnreadable')).toBe('');

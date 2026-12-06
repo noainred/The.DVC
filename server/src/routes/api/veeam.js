@@ -1485,7 +1485,8 @@ export function registerBackupStatus(api) {
     const uid = String(req.query.uid || '').slice(0, 200);
     if (!listEms().length && isMockMode() && DEMO_EM_IDS.includes(emId)) return res.json(demoEmSession(uid));
     // 보안 잔여 11-27 G7: 데모 계정은 사람이 등록한 EM 에 접속하지 않는다 — 이 GET 은 EM 에 실시간으로 묻는다(데모 EM 은 위에서 합성 응답).
-    //   접속 전에(등록부 · 기록을 읽기 전에) 거절 — Bareos readDirector({ demoOnly }) 와 같은 원칙(auth/demoGuest.js '실제 호스트에 닿는 실행은 막는다' 의 GET 판).
+    //   접속 전에(비밀이 든 EM 레코드 · 수집 기록을 읽기 전에) 거절 — Bareos readDirector({ demoOnly }) 와 같은 원칙(auth/demoGuest.js '실제 호스트에 닿는 실행은 막는다' 의 GET 판).
+    //   정정(화면 후속 반증 2회차 N-c): 처음 '등록부를 읽기 전' 이라 적었으나 위 데모 EM 분기가 등록부 목록(listEms — 수만 판정 · 응답에 싣지 않음)을 먼저 읽는다.
     if (isDemoGuest(req.user)) return res.status(403).json({ ok: false, demoGuest: true, reason: DEMO_ONLY_REASON });
     const em = getEmWithSecret(emId);
     if (!em) return res.status(404).json({ ok: false, reason: 'Enterprise Manager 를 찾을 수 없습니다.' });
