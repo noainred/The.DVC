@@ -167,8 +167,11 @@ export function readyOfRow(r) {
  *  묶음 C 반증 3차 uninstall3-4: '옛 디렉터리' 표지는 준비 상태가 '설치 안 됨' 이 아닐 때만 — 두 파일 가운데 하나만 남은 서버는
  *  동작하지 않으므로 old 가 아니라 left(남은 파일 위치 — 제거하거나 다시 설치하면 포탈 판본과 같은 파일은 정리)로 따로 보인다.
  *  반증 4차 uninstall4-1: left 는 준비 확인이 그 위치에서 파일을 본 줄(by 'ready')만 — 설치 결과로 안 위치 + 설치 전의 '설치 안 됨' 은 남은 파일이 아니다.
- *  moves: 다시 설치하면 옛 위치를 정리하나 — 서버가 행에 실은 oldDirs(places.oldDirsOf — 접수와 같은 함수 · 의심 곳 포함)가 있으면 그 값 그대로(통합 반증 3차 new 8),
+ *  moves: 다시 설치하면 옛 위치를 정리하나 — 서버가 행에 실은 oldDirs(places.oldDirsOf — 화면을 여는 옛 위치 · 의심 곳 포함 · 남김 표지 곳 빼고)가 있으면 그 값 그대로(통합 반증 3차 new 8),
  *    없으면(옛 응답) 지금 위치가 있고 설정과 다름.
+ *  통합 반증 6차: kept = 남김 표지 곳(행 keptDirs) · cleans = 다시 설치가 실제로 정리할 곳이 있나(행 cleanDirs — 접수와 같은 함수 · 표지 곳 맨 뒤) ·
+ *    recheck = 준비됐고(settled) 다시 설치가 닿는 표지 곳이 있음 — 그 행에만 '남김 곳 다시 보기' 단추(canRecheck)를 연다. can · '모두 고르기' 에는 넣지 않는다
+ *    (손으로 정리하지 않았으면 또 남겨 같은 상태 — 일괄 설치가 늘 다시 고르는 고리를 만들지 않게) · atKept = 설치된 곳 자체가 표지 곳(new6-4).
  * @param {object} r  서버 행(ready.dir · ready.dirBy · ready.state · job)  @param {object} cred  설치 계정 상태  @param {string|null} dir  지금 설치 디렉터리(null = 설정을 못 읽음)
  */
 export function installRowState(r, cred, dir) {
@@ -181,13 +184,31 @@ export function installRowState(r, cred, dir) {
   const settled = !old && at !== null && state === 'ready' && !moves;
   const credOk = cred?.state === 'ok' || cred?.state === 'ambig';
   const can = credOk && dir !== null && !r?.job && !settled;
-  const act = at === null ? '새로 설치' : old ? '새 디렉터리로 옮김' : notInst ? '새로 설치' : state === 'version' ? '판본 맞춤' : state === 'nosudo' ? 'sudoers 한 줄 다시' : state === 'ready' && moves ? '옛 위치 정리(다시 설치)' : '다시 설치';
-  return { at, by, state, old, left, moves, settled, can, act, needPick: cred?.state === 'ambig' };
+  const kept = keptOfRow(r);
+  const cl = Array.isArray(r?.cleanDirs) ? r.cleanDirs.filter((d) => typeof d === 'string') : null;
+  const cleans = cl ? dir !== null && cl.length > 0 : moves;
+  const recheck = settled && !!cl && kept.some((k) => cl.includes(k.dir));
+  const canRecheck = credOk && dir !== null && !r?.job && recheck;
+  const atKept = at !== null ? kept.find((k) => k.dir === at)?.kept ?? null : null;
+  const act = at === null ? '새로 설치' : old ? '새 디렉터리로 옮김' : notInst ? '새로 설치' : state === 'version' ? '판본 맞춤' : state === 'nosudo' ? 'sudoers 한 줄 다시' : state === 'ready' && moves ? '옛 위치 정리(다시 설치)' : recheck ? '남김 곳 다시 보기(다시 설치)' : '다시 설치';
+  return { at, by, state, old, left, moves, settled, can, act, needPick: cred?.state === 'ambig', kept, cleans, recheck, canRecheck, atKept };
 }
-/** 다시 설치가 정리할 옛 위치 안내(확인 창의 할 일 칸 — 통합 반증 3차 new 8: 서버 oldDirs 를 그대로 · 옛 응답은 묶음 글). */
+/** 행의 남김 표지 곳(서버 places.keptDirsOf — {dir, kept: true | 'maybe'} · 모르는 값은 버린다). */
+function keptOfRow(r) {
+  return (Array.isArray(r?.keptDirs) ? r.keptDirs : []).filter((k) => k && typeof k.dir === 'string' && (k.kept === true || k.kept === 'maybe')).slice(0, 6);
+}
+const keptLabel = (k) => `${dirLabel(k.dir)}${k.kept === 'maybe' ? '(남겼을 수 있음)' : ''}`;
+/**
+ * 다시 설치가 정리할 옛 위치 안내(확인 창의 할 일 칸 — 통합 반증 3차 new 8: 서버 값을 그대로 · 옛 응답은 묶음 글).
+ *  6차 new6-2: 접수가 실제로 정리할 곳은 cleanDirs(표지 곳 맨 뒤) — 있으면 그 값, 없으면(옛 응답) oldDirs. 표지 곳은 '다시 봄' 으로 따로 말한다.
+ */
 export function movesText(r) {
-  const ds = Array.isArray(r?.oldDirs) ? r.oldDirs.filter((d) => typeof d === 'string') : [];
-  return ds.length ? `옛 위치 ${ds.map(dirLabel).join(' · ')} 의 파일은 포탈 판본과 같을 때만 지웁니다` : '옛 파일은 포탈 판본과 같을 때만 지웁니다';
+  const src = Array.isArray(r?.cleanDirs) ? r.cleanDirs : r?.oldDirs;
+  const ds = Array.isArray(src) ? src.filter((d) => typeof d === 'string') : [];
+  const kept = new Map(keptOfRow(r).map((k) => [k.dir, k.kept]));
+  const again = ds.some((d) => kept.has(d)) ? ' — 남김 표지 곳은 다시 보고, 남긴 것이 없으면 표지를 지웁니다(남겼으면 다시 표지)' : '';
+  const label = (d) => (kept.get(d) === true ? `${dirLabel(d)}(남김 표지)` : kept.get(d) === 'maybe' ? `${dirLabel(d)}(남겼을 수 있음)` : dirLabel(d));
+  return ds.length ? `옛 위치 ${ds.map(label).join(' · ')} 의 파일은 포탈 판본과 같을 때만 지웁니다${again}` : '옛 파일은 포탈 판본과 같을 때만 지웁니다';
 }
 /**
  * 칸 아래 줄 · title(서버 줄 설치 판단 글 — 화면 한 곳에서 쓴다).
@@ -195,6 +216,19 @@ export function movesText(r) {
  *  반증 4차 uninstall4-1: 근거가 없으면 까닭을 단정하지 않는다(설치 결과로만 안 위치 · 이 칸이 생기기 전 기록).
  */
 export function installAtText(s) {
+  const b = atBase(s);
+  if (!s) return b;
+  // 통합 반증 6차 new6-4 · new6-2: 남김 표지 — 설치된 곳 자체가 표지 곳이면 그 글 · 다른 표지 곳은 목록과 푸는 길(다시 보기 · 다음 다시 설치)
+  const ks = Array.isArray(s.kept) ? s.kept : [];
+  const here = s.atKept === true || s.atKept === 'maybe' ? `이 위치에는 옛 위치 정리 때 포탈 판과 다른 파일을 ${s.atKept === true ? '남겼습니다' : '남겼을 수 있습니다'} — 포탈은 포탈 판 그대로인 것만 지우니 나머지는 손으로 정리` : '';
+  const rest = ks.filter((k) => k.dir !== s.at);
+  const how = s.recheck ? '정리한 뒤 ‘남김 곳 다시 보기’ 를 누르면 다시 보고, 남긴 것이 없으면 표지를 지웁니다' : s.cleans ? '다음 다시 설치가 다시 보고, 남긴 것이 없으면 표지를 지웁니다' : '';
+  const allMaybe = rest.length > 0 && rest.every((k) => k.kept === 'maybe');   // 모두 '남겼을 수 있음' 이면 단정하지 않는 머리말
+  const others = rest.length ? `옛 위치 정리 때 포탈 판과 다른 파일을 ${allMaybe ? `남겼을 수 있는 곳: ${rest.map((k) => dirLabel(k.dir)).join(' · ')} — 남겼으면 손으로 정리` : `남긴 곳: ${rest.map(keptLabel).join(' · ')} — 손으로 정리`}${how ? ` · ${how}` : ''}` : '';
+  const extra = [here, others].filter(Boolean);
+  return extra.length ? { path: b.path, title: [b.title, ...extra].filter(Boolean).join(' · ') } : b;
+}
+function atBase(s) {
   if (!s) return { path: '설치된 곳 모름', title: '' };
   if (s.left !== null && s.left !== undefined) return { path: `남은 파일: ${dirLabel(s.left)}`, title: `남은 파일 위치: ${dirLabel(s.left)}(두 파일 가운데 하나만 있어 동작하지 않습니다 — 제거하거나 다시 설치하면 포탈 판본과 같은 파일은 정리합니다)` };
   if (s.at === null || s.at === undefined) return { path: '설치된 곳 모름', title: '' };
@@ -212,9 +246,9 @@ export function skipReason(r, cred, dir, pick) {
   if (dir === null) return '설치 디렉터리 설정을 읽지 못함';
   const s = installRowState(r, cred, dir);
   if (r?.job) return '이미 작업이 진행 중';
-  if (s.settled) return '이미 지금 디렉터리에 준비됨';
+  if (s.settled && !s.recheck) return '이미 지금 디렉터리에 준비됨';   // 6차: 남김 곳 다시 보기는 그 행을 직접 고른 것만(모두 고르기는 can 만)
   if (cred?.state === 'ambig' && !(pick && cred.choices?.some((c) => c.id === pick))) return '공통 계정을 고르지 않음';
-  if (!s.can) return credText(cred).label.replace(/^(못 함|모름) — /, '');
+  if (!s.can && !s.canRecheck) return credText(cred).label.replace(/^(못 함|모름) — /, '');
   return null;
 }
 
@@ -282,9 +316,12 @@ export const PLACE_HOW_TEXT = Object.freeze({
 });
 /**
  * 남김 표지(통합 반증 5차 new-1 — 서버 places kept): 다시 설치의 옛 위치 정리가 그곳에 포탈 판과 다른 파일을 남겼다(판본이 다름 · 심링크 · 지우지 못함).
- *  다시 설치는 그곳을 또 정리하지 않는다(또 남긴다) · 제거도 포탈 판 그대로인 것만 지운다 — 손으로 정리할 곳.
+ *  제거 · 다시 설치도 포탈 판 그대로인 것만 지운다 — 손으로 정리할 곳. 6차 new6-2: 다음 다시 설치(또는 '남김 곳 다시 보기')가 그곳을 다시 보고 남긴 것이 없으면 표지를 지운다
+ *  (화면의 '옛 위치 정리(다시 설치)' 를 다시 열지는 않는다 — 고리 없음). 6차 new6-3: 노드가 어느 곳인지 알리지 않은 결과(옛 엣지 · 어긋난 결과)는 'maybe'.
  */
 export const KEPT_TEXT = '옛 위치 정리 때 포탈 판과 다른 파일을 남긴 곳(판본이 다름 · 심링크 · 지우지 못함) — 제거도 포탈 판 그대로인 것만 지우니 그 파일은 손으로 정리';
+export const KEPT_MAYBE_TEXT = '옛 위치 정리 때 포탈 판과 다른 파일을 남겼을 수 있는 곳(노드가 어느 곳인지 알리지 않음 — 옛 엣지) — 다음 다시 설치가 이곳을 다시 봅니다';
+const keptTextOf = (v) => (v === true ? KEPT_TEXT : v === 'maybe' ? KEPT_MAYBE_TEXT : '');
 /**
  * 제거 확인 창을 연 뒤 다시 읽은 지울 곳이 달라졌나(통합 반증 integ-1) — 같으면 null · 연 때 값이 없으면(옛 응답) 비교하지 않는다.
  *  통합 반증 2차: '모름' ↔ 위치도 바뀜이다(예전엔 연 때 모름이면 비교하지 않아 '제거하지 않습니다' 글이 남은 채 단추만 잠겼다).
@@ -313,9 +350,9 @@ export function uninstallTargetText(t, settingsDir, now = Date.now()) {
   const seen = t.basis === 'last' && t.at ? ` · ${whenText(t.at, now)} ${FROM_TEXT[t.from] || '확인'}에서 봄` : '';
   const stop = t.basis === 'stop' ? ` · ${t.at ? `${whenText(t.at, now)} ` : ''}${PLACE_HOW_TEXT[t.how] && t.how !== 'seen' ? PLACE_HOW_TEXT[t.how] : '설치하다 멈춤(까닭 모름)'} — 남은 것이 있으면 포탈이 놓은 그대로인 것만 지웁니다(없으면 ‘원래 없음’ 으로 끝납니다)` : '';
   const os = (Array.isArray(t.others) ? t.others : []).filter((x) => x && typeof x.dir === 'string');
-  const otherText = os.slice(0, 3).map((x) => `${dirLabel(x.dir)}(${x.how === null || x.how === undefined ? '준비 상태의 위치' : PLACE_HOW_TEXT[x.how] || '까닭 모름'}${x.kept === true ? ' · 포탈 판과 다른 파일 남김' : ''})`).join(' · ');
+  const otherText = os.slice(0, 3).map((x) => `${dirLabel(x.dir)}(${x.how === null || x.how === undefined ? '준비 상태의 위치' : PLACE_HOW_TEXT[x.how] || '까닭 모름'}${x.kept === true ? ' · 포탈 판과 다른 파일 남김' : x.kept === 'maybe' ? ' · 포탈 판과 다른 파일 남겼을 수 있음' : ''})`).join(' · ');
   const others = os.length ? ` · 다른 곳에도 남았을 수 있습니다: ${otherText}${os.length > 3 ? ` 외 ${os.length - 3}곳` : ''} — 이 제거가 이곳을 비우면(두 파일 없음 · 지우지 못한 것 없음) 다음 제거가 남은 곳을 봅니다` : '';
-  const kept = t.kept === true ? ` · ${KEPT_TEXT}` : '';
+  const kept = keptTextOf(t.kept) ? ` · ${keptTextOf(t.kept)}` : '';
   return { ok: true, text: `${UNINSTALL_BASIS_TEXT[t.basis]}: ${dirLabel(dir)}${differs}${seen}${stop}${kept}${others}` };
 }
 /** 더 최근 결과(설치 · 제거 중) — 표의 '마지막 설치 · 제거' 칸. */

@@ -151,7 +151,7 @@ export function InstallPanel({ d, rows, now, setMsg, reload }) {
                 <td data-nosort><input type="checkbox" checked={picked.includes(r.id)} aria-label={`${r.name} 고르기`} onChange={() => toggle(r.id)} /></td>
                 <td data-sort={r.name}><span className="fm-st"><b className="fm-mono">{r.name}</b><small className="fm-mono">{r.host}</small></span></td>
                 <td data-sort={corpText(r, labels)}><span className="fm-st"><span>{corpText(r, labels)}</span><small>{nodeText(r.agent)}</small></span></td>
-                <td data-sort={st.label} className="fm-stcol" title={[st.sub, sa.title].filter(Boolean).join(' · ')}><span className="fm-st"><span className="fm-row" style={{ gap: 6 }}><span className={`fm-badge ${st.tone}`}>{st.label}</span>{s.old ? <span className="fm-badge warn">옛 디렉터리</span> : null}</span>
+                <td data-sort={st.label} className="fm-stcol" title={[st.sub, sa.title].filter(Boolean).join(' · ')}><span className="fm-st"><span className="fm-row" style={{ gap: 6 }}><span className={`fm-badge ${st.tone}`}>{st.label}</span>{s.old ? <span className="fm-badge warn">옛 디렉터리</span> : null}{s.kept.length ? <span className="fm-badge warn">남김 곳 {s.kept.length}</span> : null}</span>
                   {r.job && st.sub ? <small className="fm-brk">{st.sub}</small> : <small className="fm-mono fm-path">{sa.path}</small>}</span></td>
                 <td data-sort={c.acct || ''}>
                   {c.state === 'ambig' ? (
@@ -161,10 +161,10 @@ export function InstallPanel({ d, rows, now, setMsg, reload }) {
                     </Select>
                   ) : <span className="fm-st" title={c.src ? SRC_TEXT[c.src] : ''}><span>{c.acct ? c.acct : DASH}</span><small>{c.key ? `키 ${c.key}` : ''}{c.src ? ` · ${c.src === 'server' ? '서버 항목' : '법인 공통'}` : r.agent && !c.acct ? '엣지가 고름' : ''}</small></span>}
                 </td>
-                <td data-sort={ct.label} className="fm-stcol" title={ct.hint || ''}><span className="fm-st"><span className={`fm-badge ${ct.tone}`}>{ct.label}</span><small>{c.state === 'ok' || c.state === 'ambig' ? (s.settled ? '할 일 없음' : s.act) : '까닭은 표 아래'}</small></span></td>
+                <td data-sort={ct.label} className="fm-stcol" title={ct.hint || ''}><span className="fm-st"><span className={`fm-badge ${ct.tone}`}>{ct.label}</span><small>{c.state === 'ok' || c.state === 'ambig' ? (s.settled ? (s.recheck ? '남김 곳 손으로 정리' : '할 일 없음') : s.act) : '까닭은 표 아래'}</small></span></td>
                 <td data-sort={la?.at || ''} title={li?.sub || ''}>{li ? <span className="fm-st"><span className={`fm-badge ${li.tone}`}>{la.kind === 'uninstall' ? '제거 — ' : ''}{li.label}</span><small>{whenText(la.at, now)}{la.acct ? ` · ${la.acct}` : ''}</small></span> : <span className="fm-dim">{DASH}</span>}</td>
                 <td data-nosort className="fm-r"><span className="fm-row" style={{ gap: 4, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
-                  <button type="button" className={`fm-btn sm ${s.can ? 'pri' : ''}`} disabled={!s.can || busy} onClick={() => { setPicked([r.id]); setConfirm(true); setUnPick(null); }}>{s.settled ? '준비됨' : s.at === null ? '설치' : '다시 설치'}</button>
+                  <button type="button" className={`fm-btn sm ${s.can ? 'pri' : ''}`} disabled={!(s.can || s.canRecheck) || busy} title={s.recheck ? '옛 위치에 남긴 파일을 손으로 정리한 뒤 누르세요 — 다시 설치가 그곳을 다시 보고, 남긴 것이 없으면 표지를 지웁니다(포탈 판과 같은 파일만 지움)' : undefined} onClick={() => { setPicked([r.id]); setConfirm(true); setUnPick(null); }}>{s.recheck ? '남김 곳 다시 보기' : s.settled ? '준비됨' : s.at === null ? '설치' : '다시 설치'}</button>
                   <button type="button" className="fm-btn sm" disabled={!un.can || busy} title={un.gone ? '설치 안 됨으로 보입니다(두 파일 가운데 하나라도 없으면 그렇게 판정) — 남은 실행 파일 · sudoers 규칙이 있으면 지웁니다' : ''} onClick={() => { setUnPick({ id: r.id, target: r.unTarget || null }); setConfirm(false); }}>제거</button>
                 </span></td>
               </tr>
@@ -178,7 +178,7 @@ export function InstallPanel({ d, rows, now, setMsg, reload }) {
               <STable className="fm-table" minWidth={760}>
                 <thead><tr><th>서버</th><th>담당 노드</th><th>하는 일</th><th>설치에 쓸 계정</th><th>수집 계정</th></tr></thead>
                 <tbody>{todo.map((r) => { const c = credOf(r); const ch = c.state === 'ambig' ? (c.choices || []).find((x) => x.id === picks[r.id]) : null; const s = info.get(r.id); return (
-                  <tr key={r.id}><td className="fm-mono">{r.name}</td><td>{nodeText(r.agent)}</td><td><span className="fm-st"><span>{s.act}</span>{s.moves ? <small>{movesText(r)}</small> : null}</span></td>
+                  <tr key={r.id}><td className="fm-mono">{r.name}</td><td>{nodeText(r.agent)}</td><td><span className="fm-st"><span>{s.act}</span>{s.cleans ? <small>{movesText(r)}</small> : null}</span></td>
                     <td>{ch ? `${ch.acct} · 키 ${ch.key}` : c.acct ? `${c.acct}${c.key ? ` · 키 ${c.key}` : ''}` : r.agent ? '엣지가 고름' : DASH}</td><td className="fm-mono">{r.username || DASH}</td></tr>
                 ); })}</tbody>
               </STable>

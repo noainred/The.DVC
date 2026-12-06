@@ -115,7 +115,9 @@ function rowsOf(targets, latest, cr, demo = false) {
       lastInstall: ready?.lastInstall ? (demo ? { ...ready.lastInstall, by: '' } : ready.lastInstall) : null,
       lastUninstall: ready?.lastUninstall ? (demo ? { ...ready.lastUninstall, by: '' } : ready.lastUninstall) : null,   // v3.81.0 ⑨ 제거(데모 계정에는 실행자 이름 없음)
       unTarget: A.uninstallTargetOf(ready, sd),
-      oldDirs: A.oldDirsOf(ready, sd),   // 통합 반증 3차 new 8: 다시 설치가 정리할 옛 위치(접수와 같은 함수 — 화면의 '옛 파일은 포탈 판본과 같을 때만 지웁니다' 표시)
+      oldDirs: A.oldDirsOf(ready, sd),   // 통합 반증 3차 new 8: 화면을 여는 옛 위치(남김 표지 곳 빼고 — '옛 위치 정리(다시 설치)' · '옛 파일은 포탈 판본과 같을 때만 지웁니다' 표시)
+      cleanDirs: A.cleanDirsOf(ready, sd),   // 6차 new6-2: 다시 설치가 실제로 정리할 곳(접수와 같은 함수 — 표지 곳을 맨 뒤에)
+      keptDirs: A.keptDirsOf(ready),   // 6차: 남김 표지 곳 [{dir, kept: true|'maybe'}] — '남김 곳 다시 보기' · 위치 글 · 확인 창
       lastError: ready?.lastError || null, job: A.jobOf(t.id), last: lastView(sameEndpoint(latest.get(t.id), t)),
     };
   });

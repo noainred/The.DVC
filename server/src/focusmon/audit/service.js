@@ -32,7 +32,7 @@ import { installCredFor, credView, CRED_STATES, PREP_FEATURE, INSTALL_FEATURE } 
 import { prepExec, PREP_CODES, PREP_FAILS, AUDIT_SKIPS, PREP_TIMEOUT_MS } from './prep.js'; // v3.18.0 접속 자동 준비
 import { putTestResult } from '../store.js'; // v3.18.0 — 준비 뒤 연결 시험 결과를 '키 로그인' 칸에(엣지 시험 결과와 같은 정제)
 import { cleanHello, LOGIN_KINDS } from '../hello.js';
-import { placesOf, notePlace, forgetPlace, forgetDoubt, dropLost, markKept, migratePlaces, uninstallTargetOf, oldDirsOf, OLD_DIRS_MAX } from './places.js'; // 묶음 C 통합 반증 3차 — 포탈 파일이 있을 수 있는 곳 목록
+import { placesOf, notePlace, forgetPlace, forgetDoubt, dropLost, markKept, migratePlaces, uninstallTargetOf, cleanDirsOf, OLD_DIRS_MAX } from './places.js'; // 묶음 C 통합 반증 3차 — 포탈 파일이 있을 수 있는 곳 목록
 import { sameMachinePeers, BASIS, STRONG_BASIS } from './sameMachine.js'; // v3.54.0 ⑤ 같은 서버 판정(주소 · 인벤토리 VM · 호스트 이름)
 
 const gzipAsync = promisify(zlib.gzip);
@@ -159,7 +159,7 @@ export function auditStateError() { load(); return loadErr; }
  *   rec.dirBy(반증 4차 uninstall4-1): rec.dir 을 어디서 알았나 — 'ready'(준비 확인이 그 위치에서 state 를 같이 봄) · 'install'(설치 결과 — 준비 줄이 없어
  *   state 는 설치 전 확인) · null(위치 없음 또는 이 칸이 생기기 전 기록). 화면은 'ready' 일 때만 state 와 위치를 묶어 말한다.
  */
-export { placesOf, uninstallTargetOf, oldDirsOf, migratePlaces, UNINSTALL_BASIS, PLACE_HOW, PLACE_FROM } from './places.js';
+export { placesOf, uninstallTargetOf, oldDirsOf, cleanDirsOf, keptDirsOf, migratePlaces, UNINSTALL_BASIS, PLACE_HOW, PLACE_FROM, KEPT_VALUES } from './places.js';
 
 /**
  * 옛 위치 정리에서 남긴 까닭별 수(install.parseInstallOut · 엣지가 보낸 값 모두 — 아는 까닭 · 0~10 정수만 · 없는 칸은 0).
@@ -323,13 +323,15 @@ export async function ingestResult(job, r, { node = '', now = Date.now() } = {})
     // 통합 반증 5차 new-1: 옛 위치 정리는 디렉터리마다 — 그곳에 남긴 것이 없으면 잊고, 남겼으면 남김 표지(옛 위치 정리 대상에서 빠진다 — 예전엔 모두 아니면
     //   전무라 판본이 다른 · 심링크 · 지우지 못한 파일 하나가 그 서버에 '옛 위치 정리(다시 설치)' 를 끝없이 열었다). 옛 노드(oldKeepDirs 없음) · 남긴 수와 곳이 어긋난 결과는
     //   모두 아니면 전무(남김 0 → 모두 잊음 · 아니면 모두 표지 — 어디에 남겼는지 모른다). 노드가 말한 곳은 이 작업의 옛 위치 안에서만 믿는다.
+    //   통합 반증 6차 new6-3: 어디에 남겼는지 모르는 표지는 '남겼을 수 있음'('maybe') — 옛 위치가 하나뿐이면 그곳이다(true). 표지 곳은 다음 다시 설치의
+    //   정리 대상 끝에 들어가(cleanDirsOf) 새 노드가 디렉터리마다 다시 판정한다 — 화면을 다시 열지는 않는다(oldDirsOf · 고리 없음).
     if (ins.code === 'ok' || ins.code === 'check') {
       const olds = (Array.isArray(job.oldDirs) ? job.oldDirs : []).filter((d) => d !== jdir);
       const kd = Array.isArray(ins.oldKeepDirs) ? ins.oldKeepDirs.filter((d) => olds.includes(d)) : null;
       const all = kd === null || (kd.length === 0 && rec.lastInstall.oldKeep > 0);
       for (const d of olds) {
         if (all ? rec.lastInstall.oldKeep === 0 : !kd.includes(d)) forgetPlace(rec, d);
-        else markKept(rec, d, now);
+        else markKept(rec, d, now, !all || olds.length === 1);
       }
     }
     if (rec.lastInstall.ok) notePlace(rec, { dir: jdir, how: 'seen', at: now, from: 'install' });
@@ -627,8 +629,9 @@ export function requestInstall(t, { by = '', pick = null, corpVcs = [], now = Da
   const pickOk = c.state === 'ambig' && pick && Array.isArray(c.choices) && c.choices.some((x) => x.id === pick);
   if (c.state !== 'ok' && !pickOk) return { ok: false, code: `cred-${c.state}`, reason: '이 서버는 자동 설치에 쓸 계정이 정해지지 않았습니다.' };
   const rec = st.ready[t.id] || {};
-  // 다시 설치의 옛 위치 정리 — 준비 상태의 위치 → 확인된 곳 → 의심 곳(places.oldDirsOf — 행 응답 · 접속 준비 + 디스크 점검과 같은 함수 · 포탈 판본과 같은 것만 지우고 표지 있는 빈 폴더만 rmdir)
-  const oldDirs = oldDirsOf(rec, dir);
+  // 다시 설치의 옛 위치 정리 — 준비 상태의 위치 → 확인된 곳 → 의심 곳 → 남김 표지 곳(places.cleanDirsOf — 접속 준비 + 디스크 점검과 같은 함수 · 포탈 판본과 같은 것만 지우고
+  //   표지 있는 빈 폴더만 rmdir). 화면을 여는 옛 위치(행 oldDirs)는 oldDirsOf — 표지 곳을 뺀다(통합 반증 6차 new6-2 · 다시 돌려도 안전 · 고리 없음).
+  const oldDirs = cleanDirsOf(rec, dir);
   const job = { runId: newRunId(), tid: t.id, mode: 'install', node: t.demo ? '' : String(t.agent || ''), by: String(by || '').slice(0, 64), requestedAt: now, state: 'queued', phase: null, deliveredAt: null, deliveries: 0, startedAt: null, seenAt: null, ep: endpointKey(t),
     dir, oldDirs, pick: pickOk ? pick : null, corpVcs: t.agent ? [] : corpVcs.slice(0, 20) };
   st.jobs.push(job);
@@ -746,7 +749,7 @@ export function requestPrep(t, { by = '', pick = null, corpVcs = [], now = Date.
     else audit = true;
   }
   const rec = st.ready[t.id] || {};
-  const oldDirs = audit ? oldDirsOf(rec, dir) : [];   // 통합 반증 3차 new 4: 설치와 같은 함수(예전엔 rec.dir 하나 — 의심 곳을 정리하지 않았다)
+  const oldDirs = audit ? cleanDirsOf(rec, dir) : [];   // 통합 반증 3차 new 4 · 6차 new6-2: 설치와 같은 함수(예전엔 rec.dir 하나 — 의심 곳을 정리하지 않았다)
   const job = { runId: newRunId(), tid: t.id, mode: 'prep', node: t.demo ? '' : String(t.agent || ''), by: String(by || '').slice(0, 64), requestedAt: now, state: 'queued', phase: null, deliveredAt: null, deliveries: 0, startedAt: null, seenAt: null, ep: endpointKey(t),
     pick: pickOk ? pick : null, corpVcs: t.agent ? [] : corpVcs.slice(0, 20), from: from === true, age: age === 'default' ? 'default' : 'never', audit, auditWhy, ...(audit ? { dir, oldDirs } : {}) };
   st.jobs.push(job);
@@ -773,11 +776,17 @@ export function jobExpired(j, now) {
   if (j.state === 'running' && j.startedAt && now - j.startedAt > LOST_AFTER_MS) return true;
   return j.deliveries >= MAX_DELIVER && now - seen > REDELIVER_MS * 2;
 }
-/** 옛 상태(places 없음)의 lost 보관함 작업 하나 → 그 작업의 lost 줄(통합 반증 5차 new-3 · new-4 — load 가 옮길 때만). */
+/**
+ * 옛 상태(places 없음)의 lost 보관함 작업 하나 → 그 작업의 lost 줄(통합 반증 5차 new-3 · new-4 — load 가 옮길 때만).
+ *  마지막 기록(같은 시각)과 맞는 작업은 받아 간 것만(배달 안 됨은 아무것도 놓지 않았다). 6차 new6-5: 같은 서버의 더 앞선 작업(마지막 기록과 맞지 않음)은
+ *  돌기 시작한 것(startedAt — 배달 안 된 작업은 없다)만 — 예전엔 마지막 하나만 옮겨 앞 작업이 놓았을 수 있는 곳을 잊었다.
+ */
 export function migrateLost(rec, l) {
   if (!rec || !l || typeof l.dir !== 'string' || typeof l.runId !== 'string' || !Number.isFinite(l.lostAt)) return;
-  const last = l.mode === 'install' ? rec.lastInstall : l.mode === 'prep' && l.audit === true ? rec.lastPrep : null;
-  if (!last || last.code !== 'lost' || last.why === 'undelivered' || last.at !== l.lostAt) return;
+  if (!(l.mode === 'install' || (l.mode === 'prep' && l.audit === true))) return;
+  const last = l.mode === 'install' ? rec.lastInstall : rec.lastPrep;
+  const isLast = !!last && last.code === 'lost' && last.at === l.lostAt;
+  if (isLast ? last.why === 'undelivered' : !(Number(l.startedAt) > 0)) return;
   const lu = rec.lastUninstall;   // 그 뒤 같은 곳의 지움 확인이면 넣지 않는다(migratePlaces 와 같은 규칙)
   if (lu && lu.code === 'ok' && (Number(lu.at) || 0) > l.lostAt && lu.dir === l.dir) return;
   notePlace(rec, { dir: l.dir, how: 'lost', at: l.lostAt, runId: l.runId });

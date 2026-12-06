@@ -1,7 +1,7 @@
 // v3.17.0 디스크 점검 프로그램 자동 설치 · 설치 디렉터리 — 화면 판정(순수) · 소스 규칙(시안 ⑱ · 사용자 "자동으로 설치하는 기능 추가" · "설치 디렉터리를 사전에 사용자가 지정").
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
-import { dirIssue, pathsPreview, dirLabel, installRowState, installAtText, skipReason, installResultText, credText, CRED_TEXT, uninstallTargetText, UNINSTALL_BASIS_TEXT, uninstallRowState, uninstallTargetDrift, oldKeepWhyText, uninstallResultText, movesText, PLACE_HOW_TEXT, KEPT_TEXT } from './focusMonAuditInstallText.js';
+import { dirIssue, pathsPreview, dirLabel, installRowState, installAtText, skipReason, installResultText, credText, CRED_TEXT, uninstallTargetText, UNINSTALL_BASIS_TEXT, uninstallRowState, uninstallTargetDrift, oldKeepWhyText, uninstallResultText, movesText, PLACE_HOW_TEXT, KEPT_TEXT, KEPT_MAYBE_TEXT } from './focusMonAuditInstallText.js';
 import { unprepResultText } from './focusMonPrepText.js';
 
 const read = (p) => fs.readFileSync(new URL(p, import.meta.url), 'utf8');
@@ -209,5 +209,70 @@ describe('통합 반증 5차 — 남김 표지 · 디렉터리 근거 글', () =
     const plain = uninstallTargetText({ ...t, kept: 'yes', others: [{ dir: '/opt/dvc/c', how: 'files', kept: 1 }] }, '/opt/dvc/b', at);
     expect(plain.text).not.toContain(KEPT_TEXT);
     expect(plain.text).not.toContain('포탈 판과 다른 파일 남김');
+  });
+});
+
+describe('통합 반증 6차 — 남김 표지: 다시 보기 단추 · 남겼을 수 있음 · 설치된 곳이 표지 곳', () => {
+  const ok = { state: 'ok', acct: 'ops' };
+  const B = '/opt/dvc/b'; const A = '/opt/dvc/a'; const C = '/opt/dvc/c';
+  const ready = (o = {}) => ({ id: 'fm-x', ready: { state: 'ready', dir: B, dirBy: 'ready' }, job: null, oldDirs: [], cleanDirs: [], keptDirs: [], ...o });
+  it('new6-2 준비됨 + 다시 설치가 닿는 표지 곳 → 그 행에만 다시 보기(can · 모두 고르기에는 없음) · 직접 고르면 건너뛰지 않음', () => {
+    const r = ready({ cleanDirs: [A], keptDirs: [{ dir: A, kept: true }] });
+    const s = installRowState(r, ok, B);
+    expect([s.settled, s.can, s.recheck, s.canRecheck, s.moves, s.cleans, s.act]).toEqual([true, false, true, true, false, true, '남김 곳 다시 보기(다시 설치)']);
+    expect(skipReason(r, ok, B, null)).toBe(null);
+    expect(skipReason(r, { state: 'none' }, B, null)).not.toBe(null);
+    expect(skipReason({ ...r, job: { runId: 'x' } }, ok, B, null)).toBe('이미 작업이 진행 중');
+    expect(installRowState({ ...r, job: { runId: 'x' } }, ok, B).canRecheck).toBe(false);
+    expect(installRowState(r, ok, null).canRecheck).toBe(false);
+    // 표지 곳이 정리 대상에 닿지 않으면(상한 밖 · 옛 응답) 다시 보기도 없다 — 이미 준비됨
+    const far = ready({ cleanDirs: ['/opt/dvc/x'], keptDirs: [{ dir: A, kept: true }] });
+    expect(installRowState(far, ok, B).recheck).toBe(false);
+    expect(skipReason(far, ok, B, null)).toBe('이미 지금 디렉터리에 준비됨');
+    const oldResp = { id: 'fm-x', ready: { state: 'ready', dir: B, dirBy: 'ready' }, job: null, oldDirs: [], keptDirs: [{ dir: A, kept: true }] };
+    expect(installRowState(oldResp, ok, B).recheck).toBe(false);
+    // 표지 없음 · 모르는 표지 값 → 다시 보기 없음
+    expect(installRowState(ready({ cleanDirs: [A] }), ok, B).recheck).toBe(false);
+    expect(installRowState(ready({ cleanDirs: [A], keptDirs: [{ dir: A, kept: 'yes' }] }), ok, B).kept).toEqual([]);
+  });
+  it('new6-2 확인 창 할 일 — 정리 대상(cleanDirs)을 그대로 · 표지 곳은 따로 말한다 · 옛 응답은 oldDirs', () => {
+    const r = ready({ oldDirs: [C], cleanDirs: [C, A], keptDirs: [{ dir: A, kept: true }] });
+    const t = movesText(r);
+    expect(t).toContain('/opt/dvc/a(남김 표지)');
+    expect(t).toContain('남김 표지 곳은 다시 보고, 남긴 것이 없으면 표지를 지웁니다');
+    expect(movesText({ oldDirs: [C] })).toBe('옛 위치 /opt/dvc/c 의 파일은 포탈 판본과 같을 때만 지웁니다');
+    expect(movesText({ oldDirs: [C], cleanDirs: [C] })).not.toContain('남김');
+  });
+  it('new6-3 남겼을 수 있음 — 확인 창 · 위치 글', () => {
+    const t = uninstallTargetText({ dir: A, basis: 'stop', at: 1, how: 'files', others: [{ dir: C, how: 'files', kept: 'maybe' }], kept: 'maybe' }, B, 2);
+    expect(t.text).toContain(KEPT_MAYBE_TEXT);
+    expect(t.text).not.toContain(KEPT_TEXT);
+    expect(t.text).toContain('포탈 판과 다른 파일 남겼을 수 있음');
+    const s = installRowState(ready({ cleanDirs: [A], keptDirs: [{ dir: A, kept: 'maybe' }] }), ok, B);
+    expect(installAtText(s).title).toContain('옛 위치 정리 때 포탈 판과 다른 파일을 남겼을 수 있는 곳: /opt/dvc/a — 남겼으면 손으로 정리');
+    expect(installAtText(s).title).toContain('‘남김 곳 다시 보기’');
+    // 섞이면 '남긴 곳' 머리말 + 남겼을 수 있음 곳에만 꼬리표
+    const mix = installRowState(ready({ cleanDirs: [A, C], keptDirs: [{ dir: A, kept: 'maybe' }, { dir: C, kept: true }] }), ok, B);
+    expect(installAtText(mix).title).toContain('남긴 곳: /opt/dvc/a(남겼을 수 있음) · /opt/dvc/c — 손으로 정리');
+    expect(movesText(ready({ cleanDirs: [A, C], keptDirs: [{ dir: A, kept: 'maybe' }, { dir: C, kept: true }] }))).toContain('옛 위치 /opt/dvc/a(남겼을 수 있음) · /opt/dvc/c(남김 표지) 의 파일은');
+  });
+  it('new6-4 설치된 곳 자체가 표지 곳 — 위치 글이 손으로 정리를 말한다 · 다른 표지 곳은 다음 다시 설치가 본다', () => {
+    const r = { id: 'fm-x', ready: { state: 'version', dir: A, dirBy: 'ready' }, job: null, oldDirs: [], cleanDirs: [A, C], keptDirs: [{ dir: A, kept: true }, { dir: C, kept: true }] };
+    const s = installRowState(r, ok, B);
+    expect([s.old, s.atKept, s.can, s.act]).toEqual([true, true, true, '새 디렉터리로 옮김']);
+    const at = installAtText(s);
+    expect(at.path).toBe(A);
+    expect(at.title).toContain('이 위치에는 옛 위치 정리 때 포탈 판과 다른 파일을 남겼습니다');
+    expect(at.title).toContain('옛 위치 정리 때 포탈 판과 다른 파일을 남긴 곳: /opt/dvc/c — 손으로 정리 · 다음 다시 설치가 다시 보고');
+    expect(at.title).not.toContain('남긴 곳: /opt/dvc/a');
+    expect(installAtText(installRowState({ ...r, keptDirs: [] }, ok, B)).title).not.toContain('포탈 판과 다른 파일');
+  });
+  it('화면 — 다시 보기 단추 · 남김 곳 표지 · 모두 고르기는 can 만(소스 규칙)', () => {
+    const jsx = read('./FocusMonAuditInstall.jsx');
+    expect(jsx).toContain("disabled={!(s.can || s.canRecheck) || busy}");
+    expect(jsx).toContain("{s.recheck ? '남김 곳 다시 보기'");
+    expect(jsx).toContain('setPicked(rows.filter((r) => info.get(r.id)?.can).map((r) => r.id))');
+    expect(jsx).toContain('{s.kept.length ? <span className="fm-badge warn">남김 곳 {s.kept.length}</span> : null}');
+    expect(jsx).toContain('{s.cleans ? <small>{movesText(r)}</small> : null}');
   });
 });
