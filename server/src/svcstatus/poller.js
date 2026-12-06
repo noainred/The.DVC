@@ -29,7 +29,7 @@ const ITEM_SLACK_MS = 5_000;
 const BACKFILL_CHUNK = 1_500;          // 데모 백필 한 트랜잭션의 행 수(실측 — 아래 시험 svcStatus354 ⑧ 가 루프 멈춤 상한을 본다)
 let _timer = null; let _baseTimer = null; let _mailTimer = null;
 let _running = 0;                     // 진행 중인 주기 번호(0 = 없음)
-let _seq = 0; let _startedAt = 0;
+let _seq = 0; let _startedMono = 0;   // 반증 11h N1: 재진입 가드의 경과는 단조 시계(performance.now) — 벽시계는 역행 · 앞으로 튐 · 역행 뒤 바로잡힘에 가드를 잘못 붙잡거나 놓았다
 let _tick = 0;
 let _last = null; let _stuckReleases = 0;
 let _baseBusy = false; let _lastBase = null;
@@ -57,14 +57,13 @@ export async function pollSvcStatusOnce({ trigger = 'timer', onlyId = '', now = 
   if (isEdgeNode()) return { ok: false, skipped: 'edge-node' };
   const settings = loadSvcStatusSettings();
   if (_running) {
-    // 반증 11g N-c: 시계가 뒤로 가면 기준 시각을 지금으로 당긴다(130회차 authGuard 와 같은 꼴) — 양쪽 비교면 돌고 있는 회차를 겹쳐 띄우고, 그대로 두면 걸린 회차를 역행 폭 + 상한만큼 붙잡았다
-    if (_startedAt > Date.now()) _startedAt = Date.now();
-    if (Date.now() - _startedAt <= cycleMaxMs(settings.intervalMs)) return { ok: false, skipped: 'already-running' };
+    // 반증 11g N-c → 11h N1: 벽시계 당김(11g)은 '역행 뒤 바로잡힘' 에 멀쩡히 도는 회차의 가드를 놓았다(재현) — 프로세스 안 경과라 단조 시계로 잰다
+    if (performance.now() - _startedMono <= cycleMaxMs(settings.intervalMs)) return { ok: false, skipped: 'already-running' };
     _stuckReleases += 1;
     console.warn(`[svc-status] 앞 주기가 상한(${Math.round(cycleMaxMs(settings.intervalMs) / 1000)}초)을 넘겨 가드를 놓습니다.`);
   }
   if (settings.enabled === false && trigger !== 'manual') { _last = { at: Date.now(), ms: 0, trigger, disabled: true }; return { ok: true, disabled: true }; }
-  const my = ++_seq; _running = my; _startedAt = Date.now();
+  const my = ++_seq; _running = my; _startedMono = performance.now();
   const t0 = Date.now();
   try {
     const plan = await getPlan({ force: true, ...(planDeps ? { deps: planDeps } : {}) });   // planDeps — 시험 주입(등록부 대신 카탈로그 결과)

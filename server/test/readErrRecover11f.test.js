@@ -147,7 +147,14 @@ test('11g N-b 엣지 OS push — 적재 실패 콘솔 줄에는 원인 요약을
     await PUSH.pushOsScanNow();
     const b = lines.filter((l) => l.includes('[os-scan-push]'));
     assert.equal(b.length, 1, b.join('\n'));
-    assert.match(b[0], /EACCES/); assert.doesNotMatch(b[0], /\/srv\/secret|'/, '따옴표 든 원문은 요약으로');
+    assert.match(b[0], /EACCES/); assert.doesNotMatch(b[0], /\/srv\/secret|'/, '따옴표 든 원문은 코드로');
+    lines.length = 0;
+    PUSH._resetOsScanPushForTest();
+    PUSH._setOsStoreGenForTest(() => { const o = undefined; return o.gen; });   // 코드 결함 — Cannot read properties of undefined (reading 'gen')
+    await PUSH.pushOsScanNow();
+    const c = lines.filter((l) => l.includes('[os-scan-push]'));
+    assert.equal(c.length, 1, c.join('\n'));
+    assert.match(c[0], / — TypeError$/, '코드 결함은 이름만(반증 11h N2)'); assert.doesNotMatch(c[0], /보존본|파일을 직접/, '파일 읽기 요약이 아니다');
   } finally { console.warn = w; config.agent.pushOsScan = prev.push; config.agent.centralUrl = prev.url; PUSH._resetOsScanPushForTest(); }
 }));
 
@@ -180,12 +187,15 @@ test('11g SH1 snapMemo(모든 memoJson 라우트 캐시의 바탕) — 시계가
   let n = 0; const compute = async () => { n += 1; return n; };
   const t0 = realNow() + 5 * HOUR; clock(t0);
   assert.equal(await SNAP.snapMemo('r11g', 'k', 30_000, compute), 1);
-  clock(t0 + 29_000);
-  assert.equal(await SNAP.snapMemo('r11g', 'k', 30_000, compute), 1, '시한 안 — 다시 계산하지 않는다');
-  clock(t0 - HOUR9);
-  assert.equal(await SNAP.snapMemo('r11g', 'k', 30_000, compute), 2, '역행 즉시 다시 계산(예전: 설정 상태 memo 가 역행 뒤 1시간이 지나도 읽기 오류 판)');
-  clock(t0 - HOUR9 + 30_001);
-  assert.equal(await SNAP.snapMemo('r11g', 'k', 30_000, compute), 3, '시한이 지나면 다시 계산');
+  clock(t0 + 29_999);
+  assert.equal(await SNAP.snapMemo('r11g', 'k', 30_000, compute), 1, '시한 안(경계 1ms 전) — 다시 계산하지 않는다');
+  clock(t0 + 30_000);
+  assert.equal(await SNAP.snapMemo('r11g', 'k', 30_000, compute), 2, '정확히 시한 — 다시 계산(옛 식과 같은 경계 · 반증 11h H1)');
+  const t1 = t0 + 30_000;
+  clock(t1 - HOUR9);
+  assert.equal(await SNAP.snapMemo('r11g', 'k', 30_000, compute), 3, '역행 즉시 다시 계산(예전: 설정 상태 memo 가 역행 뒤 1시간이 지나도 읽기 오류 판)');
+  clock(t1 - HOUR9 + 30_001);
+  assert.equal(await SNAP.snapMemo('r11g', 'k', 30_000, compute), 4, '시한이 지나면 다시 계산');
   real();
 }));
 
@@ -206,7 +216,7 @@ test('11g SH1 SSH 키 저장소(집중 모니터링 · 아이실론 접속 키) 
   fs.rmSync(f, { force: true }); fs.rmSync(`${f}.pub`, { force: true }); real();
 }));
 
-test('11g 소스: 속성 꼴 시한 — 엣지 쓰기 판정 · RMA 자격 캐시(조회 · 정리) · 비밀 스캔은 공용 판정, 재진입 가드 · 실시간 조회 유휴 정지는 역행 때 기준을 지금으로 당긴다', async () => {
+test('11g 소스: 속성 꼴 시한 — 엣지 쓰기 판정 · RMA 자격 캐시(조회 · 정리) · 비밀 스캔은 공용 판정(재진입 가드 · 실시간 조회 유휴 정지의 11g 당김은 11h 에 단조 시계로 — 아래)', async () => {
   const { stripComments } = await import('./_stripComments.js');
   const src = (rel) => stripComments(realRead(new URL(`../src/${rel}`, import.meta.url), 'utf8'));
   assert.match(src('routes/central.js'), /_vcModes\.map && inRetryWindow\(now, _vcModes\.at \+ 5_000, 5_000\)/, '엣지 쓰기 판정(requireSite) — 등록부 읽기 오류 판이 역행 동안 403 을 내지 않게');
@@ -215,8 +225,131 @@ test('11g 소스: 속성 꼴 시한 — 엣지 쓰기 판정 · RMA 자격 캐�
   assert.match(rma, /if \(!inRetryWindow\(now, v\.at \+ CRED_CACHE_MS, CRED_CACHE_MS\)\) credCache\.delete\(k\)/, 'RMA 자격 정리 — 역행해도 비운다');
   assert.doesNotMatch(rma, /-\s*c\.at\s*</, '한쪽 비교가 남지 않았다');
   assert.match(src('security/secretScan.js'), /_last && inRetryWindow\(Date\.now\(\), _last\.at \+ 30_000, 30_000\)/);
+});
+
+// ── 화면 반증 11h회차(8d53ac65d 반증) ──
+// N1: 메모리 안 경과(재진입 가드 · 실시간 조회 유휴 정지)는 단조 시계 — 11g 의 벽시계 당김은 '역행 뒤 바로잡힘' 에 멀쩡히 도는 회차의 가드를 놓았다(재현).
+// N3 · 참고 4: 속성 꼴(.at) 기억 캐시 — 등록부 기억(vcInfo) · 서비스 상태 계획 · 시리얼 색인(강제 새로 고침 포함) · 월 저장소 집계.
+const realPerfNow = performance.now.bind(performance);
+let PO = 0;
+const perfShift = (ms) => { PO = ms; performance.now = () => realPerfNow() + PO; };
+const perfReal = () => { PO = 0; performance.now = realPerfNow; };
+after(() => { perfReal(); });
+
+test('11h N1 서비스 상태 재진입 가드 — 벽시계가 뒤로 · 바로잡힘 · 앞으로 튀어도 도는 회차를 지킨다 · 단조 경과가 상한을 넘을 때만 놓는다', () => quiet(async () => {
+  const P = await import('../src/svcstatus/poller.js');
+  const SVC = await import('../src/svcstatus/service.js');
+  P._resetSvcStatusPollerForTest(); SVC._resetSvcStatusServiceForTest();
+  let release; const hang = new Promise((r) => { release = r; });
+  const empty = { targets: [], problems: [], sourceErrors: [] };
+  const planDeps = { build: async () => { await hang; return empty; }, siteOwner: new Map(), corpOf: () => ({ key: '', label: '' }), mock: false };
+  const runs = [];
+  const call = async () => { const p = P.pollSvcStatusOnce({ planDeps }); runs.push(p); return Promise.race([p, new Promise((x) => setTimeout(() => x('started'), 40))]); };
+  const t0 = realNow() + 7 * HOUR;
+  try {
+    clock(t0);
+    assert.equal(await call(), 'started', '회차 A 시작(계획 계산 중)');
+    clock(t0 - 2 * HOUR);
+    assert.deepEqual(await call(), { ok: false, skipped: 'already-running' }, '2시간 역행 — 도는 회차를 지킨다');
+    clock(t0 + 10_000);
+    assert.deepEqual(await call(), { ok: false, skipped: 'already-running' }, '역행 뒤 바로잡힘(원래 + 10초) — 가드를 놓지 않는다(11g 당김: 놓고 겹쳐 띄웠다)');
+    clock(t0 + 2 * HOUR);
+    assert.deepEqual(await call(), { ok: false, skipped: 'already-running' }, '2시간 앞으로 튐 — 가드를 놓지 않는다(예전 벽시계: 놓았다)');
+    assert.equal(P.svcStatusPollerStatus().stuckReleases, 0);
+    perfShift(P.cycleMaxMs(60_000) + 1_000);
+    assert.equal(await call(), 'started', '단조 경과가 상한을 넘었다 — 걸린 회차로 보고 놓는다');
+    assert.equal(P.svcStatusPollerStatus().stuckReleases, 1);
+  } finally {
+    release(); perfReal(); real();
+    await Promise.allSettled(runs);
+    P._resetSvcStatusPollerForTest(); SVC._resetSvcStatusServiceForTest();
+  }
+}));
+
+test('11h N1 Bareos 실시간 조회 — 유휴 정지는 단조 경과로(벽시계가 뒤로 가도 화면을 닫으면 멈춘다 · 앞으로 튀어도 보고 있으면 멈추지 않는다)', () => quiet(async () => {
+  const { mock } = await import('node:test');
+  const LV = await import('../src/bareos/liveStatus.js');
+  LV._resetLiveForTest();
+  mock.timers.enable({ apis: ['setInterval'] });
+  try {
+    const t0 = realNow() + 8 * HOUR; clock(t0);
+    LV.touchLive();
+    assert.equal(LV.liveActive(), true, '화면이 열렸다 — 타이머가 돈다');
+    clock(t0 + 3 * HOUR); mock.timers.tick(LV.LIVE_MS);
+    assert.equal(LV.liveActive(), true, '벽시계가 3시간 앞으로 튀어도 보고 있으면 멈추지 않는다');
+    clock(t0 - HOUR9); perfShift(LV.LIVE_IDLE_MS + 1_000); mock.timers.tick(LV.LIVE_MS);
+    assert.equal(LV.liveActive(), false, '벽시계가 9시간 뒤로 가도 화면을 닫은 뒤 유휴 시한이 지나면 멈춘다(예전: 역행 폭만큼 Director 조회)');
+  } finally { mock.timers.reset(); perfReal(); real(); LV._resetLiveForTest(); }
+}));
+
+test('11h N3 vCenter 정보 Linked Mode — 등록부 기억이 시계 역행 동안 읽기 오류의 빈 목록을 붙잡지 않는다(실제 라우트)', () => quiet(async () => {
+  const F = CF('vcenters.json');
+  const had = fs.existsSync(F) ? realRead(F) : null;
+  fs.writeFileSync(F, JSON.stringify({ vcenters: [{ id: 'vcA', name: 'A', host: 'https://vca.corp.local' }] }));
+  const { store } = await import('../src/store.js');
+  const prevSnap = store.snapshot;
+  store.snapshot = { ...(store.get() || {}), source: 'live', generatedAt: new Date().toISOString(), hosts: [], vms: [], datastores: [], alarms: [], vcenters: [{ id: 'vcA', name: 'A', status: 'connected' }] };
+  const C = await import('../src/vcinfo/collect.js');
+  const express = (await import('express')).default;
+  const { registerVcInfo } = await import('../src/routes/api/vcInfo.js');
+  const app = express(); app.use((req, _r, n) => { req.user = { username: 'adm', role: 'admin', scope: null }; n(); });
+  const api = express.Router(); registerVcInfo(api); app.use('/api', api);
+  const srv = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
+  const get = async () => { const r = await fetch(`http://127.0.0.1:${srv.address().port}/api/vcenter-info/linked?vcenterId=vcA`); const b = await r.json(); return b.nodes?.[0]?.portal?.id ?? null; };
+  const t0 = realNow() + 9 * HOUR;
+  try {
+    clock(t0);
+    C.putFromEdge('vcA', { linked: { at: t0, domain: 'vsphere.local', nodes: [{ node: 'vca.corp.local', type: 'vcenter', partners: [] }], replication: [] } }, 'edge-a');
+    failing.add(F);
+    assert.equal(await get(), null, '시험 전제: 등록부 읽기 오류 — 짝을 못 짓는다(빈 목록 기억)');
+    failing.delete(F);
+    clock(t0 + 10_000);
+    assert.equal(await get(), null, '시한(30초) 안 — 예전 판(디스크를 보지 않는다)');
+    clock(t0 - HOUR9);
+    assert.equal(await get(), 'vcA', '역행 즉시 다시 읽는다(예전: 역행 + 1시간에도 짝 없음 — 재현)');
+  } finally {
+    failing.delete(F); real(); srv.close(); store.snapshot = prevSnap;
+    if (had != null) fs.writeFileSync(F, had); else fs.rmSync(F, { force: true });
+  }
+}));
+
+test('11h 참고 4 서비스 상태 계획 캐시 — 시계가 뒤로 가면 곧바로 다시 계산 · 15초 안에는 그대로', () => quiet(async () => {
+  const SVC = await import('../src/svcstatus/service.js');
+  SVC._resetSvcStatusServiceForTest();
+  let n = 0;
+  const deps = { build: async () => { n += 1; return { targets: [], problems: [], sourceErrors: [] }; }, siteOwner: new Map(), corpOf: () => ({ key: '', label: '' }), mock: false };
+  const t0 = realNow() + 10 * HOUR;
+  try {
+    clock(t0); await SVC.getPlan({ deps }); assert.equal(n, 1);
+    clock(t0 + 5_000); await SVC.getPlan({ deps }); assert.equal(n, 1, '시한 안 — 재사용');
+    clock(t0 - HOUR9); await SVC.getPlan({ deps }); assert.equal(n, 2, '역행 즉시 다시 계산');
+  } finally { real(); SVC._resetSvcStatusServiceForTest(); }
+}));
+
+test('11h 참고 4 시리얼 색인 — 역행하면 곧바로 다시 만든다 · 강제 새로 고침 스로틀도 역행 폭만큼 막지 않는다', () => quiet(async () => {
+  const SL = await import('../src/insights/serialLookup.js');
+  SL._resetForTest();
+  const t0 = realNow() + 11 * HOUR;
+  try {
+    clock(t0); const a = SL.serialIndex(null);
+    clock(t0 + 5_000); assert.equal(SL.serialIndex(null), a, '시한 안 — 재사용');
+    assert.equal(SL.serialIndex(null, { force: true }), a, '강제 새로 고침 최소 간격 안 — 재사용(스로틀)');
+    clock(t0 - HOUR9); const b = SL.serialIndex(null);
+    assert.notEqual(b, a, '역행 즉시 다시 만든다');
+    clock(t0 - HOUR9 + 1_000); assert.equal(SL.serialIndex(null, { force: true }), b, '시험 전제: 새 판 기준 스로틀');
+    clock(t0 - 2 * HOUR9); assert.notEqual(SL.serialIndex(null, { force: true }), b, '강제 새로 고침 — 역행하면 막지 않는다(예전: 역행 폭만큼 ?refresh=1 무시)');
+  } finally { real(); SL._resetForTest(); }
+}));
+
+test('11h 소스: 속성 꼴 시한(엣지 이름 · 월 저장소 집계)은 공용 판정 · 단조 시계 자리에 벽시계가 돌아오지 않는다', async () => {
+  const { stripComments } = await import('./_stripComments.js');
+  const src = (rel) => stripComments(realRead(new URL(`../src/${rel}`, import.meta.url), 'utf8'));
+  assert.match(src('routes/central.js'), /if \(!c\.set \|\| !inRetryWindow\(now, c\.at \+ 5_000, 5_000\)\)/, '엣지 이름 기억(/fleet 검증) — 역행 동안 미검증으로 굳지 않게');
+  assert.match(src('bmusage/monthStore.js'), /const fresh = _counts && inRetryWindow\(Date\.now\(\), _counts\.at \+ COUNT_CACHE_MS, COUNT_CACHE_MS\);/, '월 저장소 집계 — 역행해도 다시 센다');
   const sv = src('svcstatus/poller.js');
-  assert.ok(sv.indexOf('if (_startedAt > Date.now()) _startedAt = Date.now();') >= 0 && sv.indexOf('if (_startedAt > Date.now()) _startedAt = Date.now();') < sv.indexOf('Date.now() - _startedAt <= cycleMaxMs'), '재진입 가드 — 판정 앞에서 기준 시각을 당긴다');
+  assert.match(sv, /performance\.now\(\) - _startedMono <= cycleMaxMs\(settings\.intervalMs\)/); assert.match(sv, /_startedMono = performance\.now\(\);/);
+  assert.doesNotMatch(sv, /_startedAt/, '벽시계 기준 시각이 남지 않았다');
   const lv = src('bareos/liveStatus.js');
-  assert.ok(lv.indexOf('if (_touchedAt > Date.now()) _touchedAt = Date.now();') >= 0 && lv.indexOf('if (_touchedAt > Date.now()) _touchedAt = Date.now();') < lv.indexOf('Date.now() - _touchedAt > LIVE_IDLE_MS'), '실시간 조회 유휴 정지 — 판정 앞에서 기준 시각을 당긴다');
+  assert.match(lv, /performance\.now\(\) - _touchedAt > LIVE_IDLE_MS/); assert.match(lv, /_touchedAt = performance\.now\(\);/);
+  assert.doesNotMatch(lv, /Date\.now\(\) - _touchedAt|_touchedAt = now/, '벽시계가 돌아오지 않았다');
 });

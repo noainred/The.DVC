@@ -25,7 +25,7 @@ export const LIVE_DEADLINE_MS = 25_000;
 export const LIVE_CONCURRENCY = 8;
 export const HIST_KEEP = 60;
 
-let _touchedAt = 0;
+let _touchedAt = 0;   // 반증 11h N1: 단조 시계(performance.now) — 화면을 마지막으로 본 뒤의 프로세스 안 경과
 let _timer = null;
 let _busy = false;
 let _rev = 0;   // v2.870 감사 A5-02: 조회 한 번마다 오른다 — 진행 현황 응답 캐시 키(ETag)에 넣는다(스냅샷 세대만으로는 304 로 옛 값이 보였다)
@@ -127,13 +127,13 @@ export async function liveTick({ now = Date.now(), deadlineMs = LIVE_DEADLINE_MS
 }
 
 /** 화면이 열렸다(라우트) — 멈춰 있으면 바로 한 번 묻고 주기 타이머를 켠다(①). 중앙 포탈에서만(엣지는 원장이 없다). */
-export function touchLive(now = Date.now()) {
-  _touchedAt = now;
+export function touchLive() {
+  _touchedAt = performance.now();
   if (_timer) return;
   liveTick().catch(() => {});
   _timer = setInterval(() => {
-    if (_touchedAt > Date.now()) _touchedAt = Date.now();   // 반증 11g N-d: 역행하면 기준을 지금으로(화면을 닫아도 역행 폭만큼 Director 조회가 돌았다)
-    if (Date.now() - _touchedAt > LIVE_IDLE_MS) { clearInterval(_timer); _timer = null; return; }
+    // 반증 11g N-d · 11h N1: 벽시계면 역행 폭만큼 Director 조회가 돌았다 — 단조 시계
+    if (performance.now() - _touchedAt > LIVE_IDLE_MS) { clearInterval(_timer); _timer = null; return; }
     liveTick().catch(() => {});
   }, LIVE_MS);
   _timer.unref?.();

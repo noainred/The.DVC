@@ -211,6 +211,11 @@ export function safeLoadText(reason, max = 200) {
   if (!raw) return '';
   return LOAD_UNSAFE_RE.test(raw) ? summarizeLoadReason(reason) : raw;
 }
+/** 반증 11h N2: 원문이 안전할 때만 그대로(아니면 '') — 파일 읽기가 아닌 곳(DB 적재 · 코드 결함)은 '보존본 파일을 직접 여세요' 요약이 틀린 말이라 호출부가 코드 · 이름으로 대신한다. */
+export function safeRawLoadText(reason, max = 200) {
+  const raw = loadReasonRaw(reason).slice(0, max);
+  return raw && !LOAD_UNSAFE_RE.test(raw) ? raw : '';
+}
 
 /**
  * 손상된 자격증명/설정 파일을 `<file>.corrupt.<ts>`로 보존한다(로드 시 JSON 파싱 실패 대응).

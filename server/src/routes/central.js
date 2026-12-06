@@ -1501,7 +1501,7 @@ const _contactKnownNames = { at: 0, set: null };
 function edgeNameKnown(name, holder = null) {
   const now = Date.now();
   const c = holder || _knownNames;
-  if (!c.set || now - c.at > 5_000) {
+  if (!c.set || !inRetryWindow(now, c.at + 5_000, 5_000)) {   // 반증 11h 참고 4: 역행해도 곧바로 다시 모은다(등록부 · 토큰 파일 값)
     const set = new Set();
     const add = (v) => { if (typeof v === 'string' && v.trim()) set.add(v.trim().toLowerCase()); };
     try { for (const t of listAgentTokens()) add(t.agent); } catch { /* 소스 미초기화 */ }

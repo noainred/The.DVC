@@ -22,7 +22,7 @@ import { readCentralReply, dropSummaryOf, mergeDrop, warnDrop } from './centralR
 import { agentHeaders, withAgentQuery, agentHostnameHeader } from './agentNameCarry.js';
 import { guestRecordsAll, osStoreGen } from '../inventory/osStore.js';
 import { osScanStatusForPush } from '../inventory/osScanner.js';
-import { safeLoadText } from '../util/atomicWrite.js';   // 반증 11g N-b: 적재 실패 원인 요약(콘솔)
+import { safeRawLoadText } from '../util/atomicWrite.js';   // 반증 11g N-b · 11h N2: 적재 실패 원인(콘솔)
 
 const gzipAsync = promisify(zlib.gzip);
 const PUSH_GZIP = process.env.AGENT_PUSH_GZIP !== 'false';
@@ -116,8 +116,9 @@ export async function pushOsScanNow() {
     last = { at: Date.now(), ok: false, chunks: chunks.length, sentChunks: sent, records, bytes, gzBytes, ms: Date.now() - t0,
       error: loaded ? `${e?.message || String(e)} — 청크 ${sent}/${chunks.length} 보냄 · 나머지는 다음 push(최대 ${Math.round(CHECK_MS / 60_000)}분 뒤)에 다시 보냅니다`
         : `OS 인벤토리 저장소를 읽지 못해 보내지 않았습니다(${String(e?.code || '적재 오류').slice(0, 32)}) — 다음 push(최대 ${Math.round(CHECK_MS / 60_000)}분 뒤)에 다시 읽어 보냅니다`, ...(drop ? { centralDropped: drop } : {}) };
-    // 반증 11g N-b: 상태 문구는 코드만이라(SQLite 잠김 · 디스크 I/O 가 같은 ERR_SQLITE_ERROR) 콘솔에는 원인 요약을 함께 — 파일 조각 · 경로는 safeLoadText 가 가린다
-    console.warn(`[os-scan-push] 실패: ${last.error}${loaded ? '' : ` — ${safeLoadText(e) || '원인 미상'}`}`);
+    // 반증 11g N-b: 상태 문구는 코드만이라(SQLite 잠김 · 디스크 I/O 가 같은 ERR_SQLITE_ERROR) 콘솔에는 원인을 함께 — 11h N2: 따옴표 든 원문(경로 · 코드 결함의 (reading 'x'))이면
+    //   오류 코드 · 이름만(파일 읽기 요약 '보존본 파일을 직접 여세요' 는 여기서 틀린 말이다)
+    console.warn(`[os-scan-push] 실패: ${last.error}${loaded ? '' : ` — ${safeRawLoadText(e) || String(e?.code || e?.name || '원인 미상').slice(0, 40)}`}`);
     return last;
   } finally { running = false; }
 }
