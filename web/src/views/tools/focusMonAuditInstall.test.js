@@ -1,7 +1,7 @@
 // v3.17.0 디스크 점검 프로그램 자동 설치 · 설치 디렉터리 — 화면 판정(순수) · 소스 규칙(시안 ⑱ · 사용자 "자동으로 설치하는 기능 추가" · "설치 디렉터리를 사전에 사용자가 지정").
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
-import { dirIssue, pathsPreview, dirLabel, installRowState, installAtText, skipReason, installResultText, credText, CRED_TEXT, uninstallTargetText, UNINSTALL_BASIS_TEXT, uninstallRowState, uninstallTargetDrift, oldKeepWhyText, uninstallResultText } from './focusMonAuditInstallText.js';
+import { dirIssue, pathsPreview, dirLabel, installRowState, installAtText, skipReason, installResultText, credText, CRED_TEXT, uninstallTargetText, UNINSTALL_BASIS_TEXT, uninstallRowState, uninstallTargetDrift, oldKeepWhyText, uninstallResultText, movesText, PLACE_HOW_TEXT } from './focusMonAuditInstallText.js';
 import { unprepResultText } from './focusMonPrepText.js';
 
 const read = (p) => fs.readFileSync(new URL(p, import.meta.url), 'utf8');
@@ -91,14 +91,29 @@ describe('서버 줄 판단', () => {
     expect(uninstallTargetText(undefined, '').ok).toBe(false); expect(uninstallTargetText(undefined, '').text).not.toMatch(/설정도 읽지 못해/, '응답에 값이 없을 때 까닭을 단정하지 않는다');
     expect(uninstallTargetText({ dir: '/opt/x/y', basis: 'evil' }, '').ok).toBe(false);
   });
-  it('통합 반증 2차 — 설치하다 멈춘 곳(단정하지 않는다) · 함께 알릴 곳 · 모름 ↔ 위치 바뀜 · 결과를 못 받은 까닭 · 까닭 모름', () => {
+  it('통합 반증 2차 · 3차 — 설치하다 멈춘 곳(근거마다 따로 — 단정하지 않는다) · 다른 곳(조건을 붙여) · 모름 ↔ 위치 바뀜 · 결과를 못 받은 까닭 · 까닭 모름', () => {
     const at = new Date(2026, 11, 5, 8, 40).getTime();
-    const st = uninstallTargetText({ dir: '/opt/dvc/a', basis: 'stop', at, sure: true }, '/opt/dvc/b', at);
+    const TAIL = ' — 남은 것이 있으면 포탈이 놓은 그대로인 것만 지웁니다(없으면 ‘원래 없음’ 으로 끝납니다)';
+    const st = uninstallTargetText({ dir: '/opt/dvc/a', basis: 'stop', at, how: 'files', from: null, others: [] }, '/opt/dvc/b', at);
     expect(st.ok).toBe(true);
-    expect(st.text).toBe('설치하다 멈춘 곳: /opt/dvc/a(지금 설정 /opt/dvc/b 와 다름) · 12-05 08:40 설치가 파일을 놓다 멈춤 — 포탈 파일이 남았을 수 있습니다(없으면 ‘원래 없음’ 으로 끝납니다)');
+    expect(st.text).toBe(`설치하다 멈춘 곳: /opt/dvc/a(지금 설정 /opt/dvc/b 와 다름) · 12-05 08:40 설치가 파일을 놓다 멈춤${TAIL}`);
     expect(st.text).not.toMatch(/설치 결과에서 봄/, '수정 전(new 5): 실패한 설치를 \'설치 결과에서 봄\' 이라 단정했다');
-    expect(uninstallTargetText({ dir: '/opt/dvc/a', basis: 'stop', at, sure: false }, '/opt/dvc/a', at).text).toMatch(/^설치하다 멈춘 곳: \/opt\/dvc\/a · 12-05 08:40 설치 결과를 받지 못함 — 포탈 파일이 남았을 수 있습니다/);
-    expect(uninstallTargetText({ dir: '/opt/dvc/b', basis: 'here', also: '/opt/dvc/a' }, '/opt/dvc/b').text).toBe('설치된 곳: /opt/dvc/b · 설치하다 멈춘 곳 /opt/dvc/a 에도 남았을 수 있습니다 — 이 제거가 끝난 뒤 다시 제거하면 그곳을 봅니다');
+    expect(st.text).not.toMatch(/포탈 파일이 남았을 수 있습니다/, '통합 반증 3차 new 7: 디렉터리만 만든 곳 · 결과 없는 곳에도 같은 단정을 붙였다');
+    // 근거마다 글(new 7) — 디렉터리만 · 끊김 · 결과 없음 · 모르는 근거는 까닭 모름
+    for (const [how, re] of [['dir', /설치가 디렉터리를 만들다 멈춤\(파일은 놓기 전/], ['cut', /설치 도중 연결이 끊기거나 시한에 걸림/], ['lost', /설치 결과를 받지 못함/], ['seen', /설치하다 멈춤\(까닭 모름\)/], [undefined, /설치하다 멈춤\(까닭 모름\)/], ['zz', /설치하다 멈춤\(까닭 모름\)/]]) {
+      expect(uninstallTargetText({ dir: '/opt/dvc/a', basis: 'stop', at, how }, '/opt/dvc/a', at).text).toMatch(re);
+    }
+    expect(uninstallTargetText({ dir: '/opt/dvc/a', basis: 'stop', at, how: 'lost' }, '/opt/dvc/a', at).text).toBe(`설치하다 멈춘 곳: /opt/dvc/a · 12-05 08:40 설치 결과를 받지 못함${TAIL}`);
+    // 다른 곳 — 조건을 붙인다(이 제거가 이곳을 비울 때만 다음 제거가 남은 곳을 본다 · new 6 · 12) · 목록에 없는 준비 상태의 위치 · 셋을 넘으면 '외 N곳'
+    const COND = ' — 이 제거가 이곳을 비우면(두 파일 없음 · 지우지 못한 것 없음) 다음 제거가 남은 곳을 봅니다';
+    expect(uninstallTargetText({ dir: '/opt/dvc/b', basis: 'here', how: 'seen', from: 'install', others: [{ dir: '/opt/dvc/a', how: 'files' }] }, '/opt/dvc/b').text)
+      .toBe(`설치된 곳: /opt/dvc/b · 다른 곳에도 남았을 수 있습니다: /opt/dvc/a(설치가 파일을 놓다 멈춤)${COND}`);
+    const many = uninstallTargetText({ dir: '/opt/dvc/b', basis: 'stop', at, how: 'cut', others: [{ dir: '/opt/dvc/a', how: 'lost' }, { dir: '/opt/dvc/c', how: null }, { dir: '/opt/dvc/d', how: 'seen' }, { dir: '/opt/dvc/e', how: 'dir' }, { dir: 7 }] }, '/opt/dvc/b', at).text;
+    expect(many).toMatch(/다른 곳에도 남았을 수 있습니다: \/opt\/dvc\/a\(설치 결과를 받지 못함\) · \/opt\/dvc\/c\(준비 상태의 위치\) · \/opt\/dvc\/d\(포탈 파일을 본 곳\) 외 1곳 — 이 제거가 이곳을 비우면/);
+    expect(many).not.toMatch(/끝난 뒤 다시 제거하면 그곳을 봅니다/, '수정 전(new 6): 조건 없이 단정했다');
+    expect(uninstallTargetText({ dir: '/opt/dvc/b', basis: 'here', others: [] }, '/opt/dvc/b').text).toBe('설치된 곳: /opt/dvc/b');
+    // 근거 낱말 ↔ 글 1:1(서버 places.PLACE_HOW 와의 대조는 서버 시험 ⑨-2c)
+    expect(Object.keys(PLACE_HOW_TEXT)).toEqual(['seen', 'files', 'dir', 'cut', 'lost']);
     // 연 때 모름 → 다시 읽어 위치가 생김도 바뀜(integ-1 잔여 — 예전엔 비교하지 않아 '제거하지 않습니다' 글이 남은 채 잠겼다)
     expect(uninstallTargetDrift({ dir: null, basis: null }, { dir: '/opt/dvc/a', basis: 'settings' })).toMatch(/지금은 \/opt\/dvc\/a/);
     expect(uninstallTargetDrift({ dir: null, basis: null }, { dir: null, basis: null })).toBe(null);
@@ -113,6 +128,20 @@ describe('서버 줄 판단', () => {
     expect(oldKeepWhyText(null, 2)).toBe('판본이 다름 · 심링크 · 지우지 못함 가운데');
     expect(oldKeepWhyText({ changed: 0, link: 0, rmfail: 1 }, 2)).toBe('지우지 못함 1개 · 까닭 모름 1개');
     expect(oldKeepWhyText({ changed: 3, link: 0, rmfail: 0 }, 2)).toBe('판본이 다름 · 심링크 · 지우지 못함 가운데', '합이 총수보다 크면 단정하지 않는다');
+  });
+  it('통합 반증 3차 new 8 — 옛 위치 정리 안내는 서버 행의 oldDirs 를 그대로(의심 곳만 다른 서버도 알린다) · 옛 응답(칸 없음)은 위치 비교', () => {
+    const ok = { state: 'ok' };
+    const r = { ready: { state: 'ready', dir: '/opt/dvc/b', dirBy: 'ready' }, oldDirs: ['/opt/dvc/a'] };
+    const s = installRowState(r, ok, '/opt/dvc/b');
+    expect(s.moves).toBe(true, '수정 전: 지금 위치 = 설정이면 의심 곳 a 를 정리하는데도 말이 없었다');
+    expect(movesText(r)).toBe('옛 위치 /opt/dvc/a 의 파일은 포탈 판본과 같을 때만 지웁니다');
+    expect(movesText({ oldDirs: ['', '/opt/dvc/a', 3] })).toBe(`옛 위치 ${dirLabel('')} · /opt/dvc/a 의 파일은 포탈 판본과 같을 때만 지웁니다`);
+    expect(installRowState({ ...r, oldDirs: [] }, ok, '/opt/dvc/b').moves).toBe(false);
+    expect(installRowState(r, ok, null).moves).toBe(false, '설정을 못 읽으면 설치하지 않는다');
+    expect(movesText({})).toBe('옛 파일은 포탈 판본과 같을 때만 지웁니다');
+    // 옛 응답(oldDirs 칸 없음) — 예전처럼 지금 위치 ≠ 설정
+    expect(installRowState({ ready: { state: 'ready', dir: '/opt/dvc/a', dirBy: 'ready' } }, ok, '/opt/dvc/b').moves).toBe(true);
+    expect(installRowState({ ready: { state: 'ready', dir: '/opt/dvc/b', dirBy: 'ready' } }, ok, '/opt/dvc/b').moves).toBe(false);
   });
   it('건너뛰는 까닭 · 고르기', () => {
     const amb = { state: 'ambig', choices: [{ id: 'a1' }, { id: 'a2' }] };

@@ -1,0 +1,143 @@
+/**
+ * 서버 집중 모니터링 디스크 점검 — **포탈 파일이 있을 수 있는 곳** 목록(rec.places · 묶음 C 통합 반증 3차 — 위치 기억을 다시 짬).
+ *
+ * 왜 목록 하나인가: 위치를 칸으로 나눠 기억했더니(반증 3차의 lastDir 한 칸 → 통합 반증 2차의 확인 lastDir + 의심 stopDir 두 칸) 회차마다 새 결함이 나왔다 —
+ *   칸이 덮여 앞 곳을 잊고(두 번 연속 실패한 설치), 결과를 못 받아 세운 칸을 늦게 온 결과가 거두지 못하고, 같은 곳이 두 칸에 서고(설치함 · 준비 안 됨),
+ *   접속 준비 + 디스크 점검 갈래는 규칙을 따르지 않았다(통합 반증 3차 new 1 · 2 · 4 · 9). 이제 곳마다 한 줄인 목록 하나를 **이 파일의 함수로만** 바꾸고 읽는다.
+ *
+ * 한 줄 = {dir, at, how, from?, runId?}. how(근거 — 센 순서):
+ *   'seen'  설치 성공 · 확인(from 'install') 또는 준비 확인이 두 파일 가운데 하나라도 봄(from 'ready')
+ *   'files' 실패한 설치가 파일 단계에 들어섬(엣지 install.touched 'files' · 옛 엣지는 멈춘 단계 4 files · 5 sudoers)
+ *   'dir'   실패한 설치가 지정 디렉터리를 만들기 시작함(파일은 놓기 전 — 빈 폴더 + 표지뿐일 수 있다)
+ *   'cut'   설치 파일을 돌리기 시작한 뒤 세션이 끊기거나 시한에 걸림(결과는 받았지만 원격이 어디까지 했는지 모름)
+ *   'lost'  결과를 받지 못함(배달 안 됨은 빼고 — 그 작업의 runId 를 둔다: 늦게 온 결과가 이 줄을 실제 결과로 갈음한다)
+ * 같은 곳의 새 기록: 센 쪽을 남긴다 — 새 근거가 약하면 그 줄은 그대로(실패한 다시 설치가 확인된 곳을 의심으로 낮추거나 '본 시각' 을 바꾸지 않는다).
+ * 지움(그곳에 포탈 파일이 없다는 증거만 — 지우는 함수는 forgetPlace 하나):
+ *   · 그곳에서 두 파일 없음으로 끝난 제거(지우려다 못 지운 것 rmfail 없이 — 남은 sudoers 가 그곳 실행 파일을 가리킬 수 있다 · 반증 4차 uninstall4-2)
+ *   · 그곳을 옛 위치로 넘겨받아 남김 0(oldKeep 0)으로 끝난 설치 파일(새 sudoers 가 옛 줄을 덮는다)
+ *   · 설치 · 점검의 준비 확인이 그곳에서 두 파일 모두 없음을 끝까지 본 **의심 줄**(확인된 줄은 지우지 않는다 — 손으로 파일만 지운 곳에 포탈 sudoers 가 남을 수 있다 ·
+ *     제거 작업의 준비 줄은 여기서 보지 않는다 — 제거 갈래가 rmfail 까지 보고 정한다)
+ * 상한 PLACES_MAX — 넘으면 가장 오래된 의심 줄부터 버린다(그다음 가장 오래된 확인된 줄). 실제로는 한 서버에 한두 곳.
+ * 준비 확인 후보(dirCandidates)에는 의심 줄을 넣지 않는다 — 후보 3칸(옛 엣지 상한)에서 기본 경로가 밀려났다(통합 반증 3차 new 3). 의심 줄은 제거 · 다시 설치의 옛 위치 정리가 본다.
+ */
+import { dirIssue } from './bundle.js';
+
+export const PLACE_HOW = Object.freeze(['seen', 'files', 'dir', 'cut', 'lost']);
+export const PLACE_FROM = Object.freeze(['install', 'ready']);
+export const PLACES_MAX = 6;
+/** 다시 설치가 한 번에 정리하는 옛 위치 수(설치 파일 oldClean · 엣지 정제 slice(0, 3) 과 같다). */
+export const OLD_DIRS_MAX = 3;
+const RANK = Object.freeze({ seen: 5, files: 4, dir: 3, cut: 2, lost: 1 });
+const okDir = (d) => typeof d === 'string' && !dirIssue(d);
+
+/** 상태 칸 places 를 검사해 읽는다(상태 파일은 손으로 고칠 수 있다 — 규칙 밖 줄 · 겹친 곳은 버린다). 늘 새 배열. */
+export function placesOf(rec) {
+  const v = rec && typeof rec === 'object' && Array.isArray(rec.places) ? rec.places : [];
+  const out = [];
+  for (const p of v.slice(0, PLACES_MAX * 2)) {
+    if (!p || typeof p !== 'object' || !okDir(p.dir) || !PLACE_HOW.includes(p.how) || out.some((x) => x.dir === p.dir)) continue;
+    const row = { dir: p.dir, at: Number.isFinite(Number(p.at)) ? Number(p.at) : 0, how: p.how };
+    if (p.how === 'seen') row.from = PLACE_FROM.includes(p.from) ? p.from : null;
+    if (p.how === 'lost' && typeof p.runId === 'string' && p.runId) row.runId = p.runId.slice(0, 40);
+    out.push(row);
+    if (out.length >= PLACES_MAX) break;
+  }
+  return out;
+}
+
+/** 한 곳을 적는다(맨 앞 — 가장 최근에 바뀐 곳). 같은 곳의 더 센 근거가 이미 있으면 그대로 둔다. */
+export function notePlace(rec, { dir, how, at, from = null, runId = null }) {
+  if (!rec || typeof rec !== 'object' || !okDir(dir) || !PLACE_HOW.includes(how)) return rec;
+  const cur = placesOf(rec);
+  const old = cur.find((x) => x.dir === dir);
+  if (old && RANK[old.how] > RANK[how]) { rec.places = cur; return rec; }
+  const row = { dir, at: Number.isFinite(Number(at)) ? Number(at) : 0, how };
+  if (how === 'seen') row.from = PLACE_FROM.includes(from) ? from : null;
+  if (how === 'lost' && typeof runId === 'string' && runId) row.runId = runId.slice(0, 40);
+  const next = [row, ...cur.filter((x) => x.dir !== dir)];
+  while (next.length > PLACES_MAX) {
+    let i = -1;
+    for (let k = next.length - 1; k > 0; k--) if (next[k].how !== 'seen') { i = k; break; }
+    next.splice(i > 0 ? i : next.length - 1, 1);
+  }
+  rec.places = next;
+  return rec;
+}
+
+/** 한 곳을 지운다(그곳에 포탈 파일이 없다는 증거가 있을 때만 — 위 '지움'). */
+export function forgetPlace(rec, dir) {
+  if (!rec || typeof rec !== 'object' || typeof dir !== 'string') return rec;
+  rec.places = placesOf(rec).filter((x) => x.dir !== dir);
+  return rec;
+}
+
+/** 의심 줄만 지운다(준비 확인이 그곳에서 두 파일 모두 없음을 끝까지 봤을 때). */
+export function forgetDoubt(rec, dir) {
+  if (!rec || typeof rec !== 'object' || typeof dir !== 'string') return rec;
+  rec.places = placesOf(rec).filter((x) => x.dir !== dir || x.how === 'seen');
+  return rec;
+}
+
+/** 결과를 못 받아 적은 줄(그 작업의 'lost')을 거둔다 — 늦게 온 결과를 반영하기 전에(통합 반증 3차 new 1). */
+export function dropLost(rec, runId) {
+  if (!rec || typeof rec !== 'object' || typeof runId !== 'string') return rec;
+  rec.places = placesOf(rec).filter((x) => !(x.how === 'lost' && x.runId === runId));
+  return rec;
+}
+
+/**
+ * places 칸이 없는 상태(v3.58.0 이전 판본)를 읽을 때 한 번 채운다 — 준비 상태의 위치(rec.dir · 준비 확인) → 없으면 마지막 설치
+ *  (ok · 그 뒤 같은 디렉터리에서 '지움 확인(ok)' 으로 끝난 제거가 없을 때). 채울 것이 없으면 빈 목록(다시 채우지 않는다).
+ */
+export function migratePlaces(rec) {
+  if (!rec || typeof rec !== 'object' || rec.places !== undefined) return rec;
+  rec.places = [];
+  if (okDir(rec.dir)) return notePlace(rec, { dir: rec.dir, how: 'seen', at: Number(rec.at) || 0, from: 'ready' });
+  const li = rec.lastInstall && typeof rec.lastInstall === 'object' ? rec.lastInstall : null;
+  const lu = rec.lastUninstall && typeof rec.lastUninstall === 'object' ? rec.lastUninstall : null;
+  const clearedAfter = !!(li && lu && (Number(lu.at) || 0) > (Number(li.at) || 0) && lu.code === 'ok' && lu.dir === li.dir);
+  if (li && li.ok === true && okDir(li.dir) && !clearedAfter) notePlace(rec, { dir: li.dir, how: 'seen', at: Number(li.at) || 0, from: 'install' });
+  return rec;
+}
+
+/** 제거가 겨눌 디렉터리 근거(화면 글 — 웹 focusMonAuditInstallText.js UNINSTALL_BASIS_TEXT 와 1:1). */
+export const UNINSTALL_BASIS = Object.freeze(['here', 'last', 'stop', 'settings']);
+/**
+ * 제거가 겨눌 디렉터리 + 근거(판정 코어 하나 — requestUninstall 과 행 응답 unTarget 이 같은 함수 · 화면은 행의 값을 그대로 쓴다).
+ *  · 확인된 곳(seen — 가장 최근)이 있으면 그곳 — 지금 준비 상태의 위치(rec.dir)와 같으면 'here', 다르면 'last'.
+ *  · 없으면 의심 곳(가장 최근 — 'stop' · how 로 까닭) → 준비 상태의 위치('here') → 설정의 설치 디렉터리('settings') → 모름({dir:null, basis:null}).
+ *  · others: 겨눈 곳 말고 포탈 파일이 있을 수 있는 곳(목록의 다른 줄 + 목록에 없는 준비 상태의 위치 — how null). 화면은 '이 제거가 그곳을 비우면
+ *    다음 제거가 남은 곳을 본다' 로 조건을 붙여 알린다(통합 반증 3차 new 6 · 12).
+ * @returns {{dir:string|null, basis:'here'|'last'|'stop'|'settings'|null, at:number|null, how:string|null, from:string|null, others:{dir:string, how:string|null}[]}}
+ */
+export function uninstallTargetOf(rec, settingsDir) {
+  const r = rec && typeof rec === 'object' ? rec : {};
+  const here = okDir(r.dir) ? r.dir : null;
+  const ps = placesOf(r);
+  const pick = ps.find((x) => x.how === 'seen') || ps[0] || null;
+  const othersOf = (dir) => {
+    const o = ps.filter((x) => x.dir !== dir).map((x) => ({ dir: x.dir, how: x.how }));
+    if (here !== null && here !== dir && !o.some((x) => x.dir === here)) o.push({ dir: here, how: null });
+    return o;
+  };
+  if (pick) return { dir: pick.dir, basis: pick.how !== 'seen' ? 'stop' : pick.dir === here ? 'here' : 'last', at: pick.at || null, how: pick.how, from: pick.from ?? null, others: othersOf(pick.dir) };
+  if (here !== null) return { dir: here, basis: 'here', at: Number(r.at) || null, how: null, from: null, others: [] };
+  if (okDir(settingsDir)) return { dir: settingsDir, basis: 'settings', at: null, how: null, from: null, others: [] };
+  return { dir: null, basis: null, at: null, how: null, from: null, others: [] };
+}
+
+/**
+ * 다시 설치(또는 접속 준비 + 디스크 점검)가 정리할 옛 위치 — 준비 상태의 위치 → 확인된 곳 → 의심 곳(각각 최근 순 · 새 디렉터리 빼고 · 상한 OLD_DIRS_MAX).
+ *  접수(requestInstall · requestPrep)와 행 응답(화면의 '옛 파일은 포탈 판본과 같을 때만 지웁니다' 표시)이 같은 함수(통합 반증 3차 new 4 · 8).
+ *  dir 가 null(설정을 못 읽음)이면 빈 목록 — 설치하지 않는다.
+ */
+export function oldDirsOf(rec, dir) {
+  if (typeof dir !== 'string') return [];
+  const out = [];
+  const add = (d) => { if (okDir(d) && d !== dir && !out.includes(d)) out.push(d); };
+  if (rec && typeof rec === 'object') add(rec.dir);
+  const ps = placesOf(rec);
+  for (const x of ps) if (x.how === 'seen') add(x.dir);
+  for (const x of ps) if (x.how !== 'seen') add(x.dir);
+  return out.slice(0, OLD_DIRS_MAX);
+}

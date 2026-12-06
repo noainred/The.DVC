@@ -271,17 +271,18 @@ done`;
   // v3.59.0 묶음 C 반증 uninstall-2(재현): 지정 디렉터리를 **설치가 만들었을 때만** 표지(DIR_MARK)를 남긴다 — 제거 · 옛 위치 정리는 표지가 있을 때만 rmdir
   //   (미리 있던 /usr/local/sbin 같은 공용 폴더를 지웠다). 표지를 못 쓰면 설치는 계속하고 그 폴더는 남는 쪽이다.
   // 묶음 C 통합 반증 2차 new 2-②(재현): 새로 만들 디렉터리는 **만들기 전에** 가장 가까운 있는 위쪽 폴더로 파일시스템 · noexec 를 본다 —
-  //   예전엔 만든 뒤 검사해 NFS · noexec 아래에서 '빈 폴더 + 표지' 를 남긴 채 멈췄고 아무도 그 위치를 기억하지 않았다. 만들었으면 '##DI made-dir'
-  //   (중앙 install.touched — 그 뒤 검사에서 멈춰도 '설치하다 멈춘 곳' 으로 기억해 제거가 그 폴더를 본다). 만든 뒤 검사는 이미 있던 폴더를 위해 그대로 둔다.
+  //   예전엔 만든 뒤 검사해 NFS · noexec 아래에서 '빈 폴더 + 표지' 를 남긴 채 멈췄고 아무도 그 위치를 기억하지 않았다. 만들기 **앞에** '##DI mkdir'
+  //   (중앙 install.touched 'dir' — 그 뒤 검사에서 멈추거나 시한에 걸려도 의심 곳으로 기억해 제거가 그 폴더를 본다 · 통합 반증 3차 new 10: 예전엔 install -d 뒤에
+  //   찍어 그 사이 시한 kill 이면 폴더는 있는데 표지가 없었다). 만든 뒤 검사는 이미 있던 폴더를 위해 그대로 둔다.
   const makeDir = P.dir === ''
-    ? '[ -d /usr/local/libexec/dvc ] || install -d -o root -g root -m 0755 /usr/local/libexec/dvc'
+    ? "[ -d /usr/local/libexec/dvc ] || { echo '##DI mkdir'; install -d -o root -g root -m 0755 /usr/local/libexec/dvc; }"
     : `if [ ! -d ${P.dir} ]; then
 A=${P.dir}; while [ ! -e "$A" ]; do A=$(dirname "$A"); done
 FT=$(stat -f -c '%T' "$A" 2>/dev/null || echo '?')
 case "$FT" in ${NETFS.map((x) => `${x}|${x}/*`).join('|')}) ${fail('dir-netfs', `${P.dir} 를 만들 위쪽 폴더가 네트워크 · 사용자 공간 파일시스템입니다 — 만들지 않고 멈춥니다.`, 73)} ;; esac
 if command -v findmnt >/dev/null 2>&1; then OPTS=$(findmnt -n -o OPTIONS --target "$A" 2>/dev/null || true); case ",$OPTS," in *,noexec,*) ${fail('dir-noexec', `${P.dir} 를 만들 위쪽 폴더가 실행 금지(noexec)로 마운트돼 있습니다 — 만들지 않고 멈춥니다.`, 73)} ;; esac; fi
+echo '##DI mkdir'
 install -d -o root -g root -m 0755 ${P.dir} || ${fail('install', '디렉터리를 만들지 못했습니다.', 73)}
-echo '##DI made-dir'
 printf '%s\\n' '# 서버 집중 모니터링 디스크 점검 설치가 만든 디렉터리 — 제거할 때 비어 있으면 지운다' > ${P.dir}/${DIR_MARK} 2>/dev/null && chmod 0644 ${P.dir}/${DIR_MARK} 2>/dev/null
 fi
 o=$(stat -c '%u' ${P.dir}); m=$(stat -c '%a' ${P.dir})

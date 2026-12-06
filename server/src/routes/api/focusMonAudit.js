@@ -115,6 +115,7 @@ function rowsOf(targets, latest, cr, demo = false) {
       lastInstall: ready?.lastInstall ? (demo ? { ...ready.lastInstall, by: '' } : ready.lastInstall) : null,
       lastUninstall: ready?.lastUninstall ? (demo ? { ...ready.lastUninstall, by: '' } : ready.lastUninstall) : null,   // v3.59.0 ⑨ 제거(데모 계정에는 실행자 이름 없음)
       unTarget: A.uninstallTargetOf(ready, sd),
+      oldDirs: A.oldDirsOf(ready, sd),   // 통합 반증 3차 new 8: 다시 설치가 정리할 옛 위치(접수와 같은 함수 — 화면의 '옛 파일은 포탈 판본과 같을 때만 지웁니다' 표시)
       lastError: ready?.lastError || null, job: A.jobOf(t.id), last: lastView(sameEndpoint(latest.get(t.id), t)),
     };
   });
@@ -137,7 +138,7 @@ api.get('/tools/focus-mon/audit', adminOnly, fullScopeOnly, async (req, res) => 
   res.json({
     ok: true, now: Date.now(), mock: isMockMode(), dbAvailable: await db.available(),
     limits: { ...A.LIMITS, rateMinDisks: RATE_MIN_DISKS },
-    // v3.17.0: 손으로 설치하는 안내 · 설치 파일도 지금 설치 디렉터리 기준(설정을 못 읽으면 기본 경로 — 설치 파일 받기 · 자동 설치는 503 으로 막힌다)
+    // v3.17.0: 손으로 설치하는 안내 · 설치 파일도 지금 설치 디렉터리 기준(설정을 못 읽으면 이 안내의 경로만 기본 경로로 보인다 — 설치 파일 받기 · 자동 설치는 503 · 거절로 막히고, 제거는 그 서버의 위치를 알 때만 한다)
     ...(() => { const P = pathsFor(installDir() ?? '') || pathsFor(''); return { version: { program: programSha()?.slice(0, 12) || null, wrapper: wrapperSha(P.dir).slice(0, 12) },
       paths: { program: P.program, wrapper: P.wrapper, sudoers: SUDOERS_PATH, run: runCommandFor(P), dir: P.dir } }; })(),
     labels: { noCorp: NO_CORP, noModel: NO_MODEL, noGroup: NO_GROUP },

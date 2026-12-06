@@ -40,11 +40,14 @@ export const INSTALL_CODES = Object.freeze(['ok', 'cred', 'bad-dir', 'bad-acct',
 /** 단계(0 ~ 7 — 화면 막대). */
 export const INSTALL_STEPS = Object.freeze(['cred', 'connect', 'priv', 'dir', 'files', 'sudoers', 'old', 'check']);
 /**
- * 묶음 C 통합 반증 2차(구조 다시 짬): 이 설치가 그 디렉터리에 무엇을 놓았을 수 있나 — 'yes'(설치 파일이 디렉터리를 만들었거나 파일 단계에 들어섬 · 성공) ·
- *  'maybe'(설치 파일을 돌리기 시작한 뒤 결과를 못 받음 — 세션 끊김 · 시한) · 'no'(돌리기 전에 멈춤 · 파일 단계 앞에서 멈춤 — 표지가 행동보다 먼저 나온다).
- *  중앙은 실패한 설치의 'yes' · 'maybe' 를 '설치하다 멈춘 곳'(stopDir)으로 기억한다 — 단계 번호로 추측하지 않는다(4 이상 = 놓음 은 두 경우에 틀렸다).
+ * 묶음 C 통합 반증 2차 · 3차: 이 설치가 그 디렉터리에 무엇을 놓았을 수 있나 — 중앙 위치 목록(places.js)의 근거 낱말과 같다.
+ *  'files'(파일 단계에 들어섬 · 성공) · 'dir'(지정 디렉터리를 만들기 시작함 — 파일은 놓기 전: 빈 폴더 + 표지뿐일 수 있다) ·
+ *  'cut'(설치 파일을 돌리기 시작한 뒤 출력을 끝까지 받지 못함 — 세션 끊김 · 시한: 원격이 어디까지 했는지 모름) · 'no'(돌리기 전 · 디렉터리를 만들기 전에 멈춤).
+ *  설치 파일의 표지는 행동보다 **먼저** 나온다(`##DI mkdir` 는 install -d 앞 · `##DI step files` 는 파일을 놓기 앞) — 출력이 있으면 그 표지로 정확히 가른다.
+ *  표지는 찍혔는데 행동이 실패했으면 과기록이다(그 곳을 본 제거가 '원래 없음' 으로 끝내고 지운다 — 기록을 빠뜨리는 쪽보다 싸다).
+ *  중앙은 실패한 설치의 files · dir · cut 을 의심 곳으로 적는다 — 단계 번호로 추측하지 않는다(4 이상 = 놓음 은 두 경우에 틀렸다 · 옛 엣지만 단계로).
  */
-export const INSTALL_TOUCHED = Object.freeze(['yes', 'maybe', 'no']);
+export const INSTALL_TOUCHED = Object.freeze(['files', 'dir', 'cut', 'no']);
 /** 권한 확인(상수) — root · 비밀번호 없는 sudo · 아님. */
 //   sudo 가 tty 를 요구하면(sudoers `Defaults requiretty` — 옛 RHEL 7 기본값일 수 있다 · 추정) 'tty' — 비밀번호 문제와 고칠 곳이 다르다.
 export const PRIV_COMMAND = "if [ \"$(id -u)\" = 0 ]; then echo '##DI priv root'; elif E=$(sudo -n true 2>&1); then echo '##DI priv sudo'; else case \"$E\" in *tty*) echo '##DI priv tty' ;; *) echo '##DI priv no' ;; esac; fi";
@@ -67,7 +70,7 @@ export function within(p, ms, what) {
 
 /** 설치 파일 출력 → 표지만(순수 — 시험 고정). */
 export function parseInstallOut(text) {
-  const out = { steps: [], fail: null, ok: false, rc: null, nopy: false, madeDir: false, oldRm: 0, oldKeep: 0, oldKeepWhy: { changed: 0, link: 0, rmfail: 0 } };
+  const out = { steps: [], fail: null, ok: false, rc: null, nopy: false, mkDir: false, oldRm: 0, oldKeep: 0, oldKeepWhy: { changed: 0, link: 0, rmfail: 0 } };
   for (const raw of String(text || '').split('\n').slice(0, 400)) {
     const l = raw.trim();
     if (!l.startsWith('##DI ')) continue;
@@ -77,15 +80,15 @@ export function parseInstallOut(text) {
     else if (k === 'ok' && v === undefined) out.ok = true;
     else if (k === 'rc' && /^\d{1,3}$/.test(v || '')) out.rc = Number(v);
     else if (k === 'nopy' && v === undefined) out.nopy = true;
-    else if (k === 'made-dir' && v === undefined) out.madeDir = true;   // 지정 디렉터리를 이 설치가 만들었다(bundle makeDir — 통합 반증 2차)
+    else if (k === 'mkdir' && v === undefined) out.mkDir = true;   // 지정 디렉터리를 만들기 시작했다(bundle makeDir 의 install -d 앞 — 통합 반증 2차 · 3차)
     else if (k === 'old-rm') out.oldRm += 1;
     else if (k === 'old-keep') { out.oldKeep += 1; const w = l.split(' ').pop(); if (Object.hasOwn(out.oldKeepWhy, w)) out.oldKeepWhy[w] += 1; }   // 남긴 까닭(bundle old_rm — 줄 끝 낱말 · 묶음 C 통합 정리)
   }
   return out;
 }
 const stepOf = (p) => (p.ok ? 6 : p.steps.includes('sudoers') ? 5 : p.steps.includes('files') ? 4 : 3);
-/** 끝까지 받은 출력으로 본 '놓았을 수 있나'(표지가 행동보다 먼저 나온다 — 디렉터리를 만들었거나 파일 단계에 들어섰으면 yes). */
-export const touchedOf = (p) => (p && (p.ok === true || p.madeDir === true || (Array.isArray(p.steps) && p.steps.includes('files'))) ? 'yes' : 'no');
+/** 받은 출력으로 본 손댄 정도(표지가 행동보다 먼저 나온다 — 파일 단계 · 성공 files > 디렉터리 만들기 dir > 없음 no). */
+export const touchedOf = (p) => (!p ? 'no' : p.ok === true || (Array.isArray(p.steps) && p.steps.includes('files')) ? 'files' : p.mkDir === true ? 'dir' : 'no');
 
 /* ── 같은 키 연속 거부(노드 기억 — v3.18.0 접속 준비도 같은 기억을 쓴다: 같은 root 키가 설치 · 준비 양쪽에서 거부를 쌓는다) ── */
 const authFails = new Map(); // keyFingerprint → { n, at }
@@ -117,7 +120,7 @@ export async function installOnce(t, { keys, connect = withSsh, expect = {}, cre
   if (t.demo || isDemoTarget(t.id)) {
     try { onPhase('설치'); } catch { /* */ }
     // 데모 — 장비에 닿지 않는다. 준비 확인은 실데이터와 같은 길(그 디렉터리의 준비 줄)을 탄다.
-    return { ...res('ok', { step: 7, acct: 'dvcadmin', key: 'demo-common', src: 'corp', priv: 'sudo', touched: 'yes' }), ready: demoAuditOutput(t.id, 'check', dir).ready, dir };
+    return { ...res('ok', { step: 7, acct: 'dvcadmin', key: 'demo-common', src: 'corp', priv: 'sudo', touched: 'files' }), ready: demoAuditOutput(t.id, 'check', dir).ready, dir };
   }
   // 엣지: 법인 = 그 엣지 스냅샷의 vCenter 들(installExec 의 edgeVcs — 중앙이 보낸 값이 아니다 · JSON 으로는 함수를 실을 수 없다)
   const corpVcs = expect?.edge ? (typeof expect.edgeVcs === 'function' ? expect.edgeVcs() : []) : (Array.isArray(expect?.corpVcs) ? expect.corpVcs : []);
@@ -150,7 +153,7 @@ export async function installOnce(t, { keys, connect = withSsh, expect = {}, cre
       }
       onPhase('설치');
       let r;
-      execBegun = true;   // 여기부터는 결과를 못 받아도 원격이 파일을 놓았을 수 있다(touched 'maybe')
+      execBegun = true;   // 여기부터는 출력을 못 받아도 원격이 파일을 놓았을 수 있다(touched 'cut')
       try { r = await api.exec(installCommand({ sudo: priv === 'sudo', file, acct: t.username }), INSTALL_EXEC_MS); } catch (e) {
         // 설치 exec 가 시한 · 오류로 끝났다 — 같은 세션에서 올린 파일만 지우고(명령 끝의 rm 이 돌지 않았다) 시한으로 알린다
         execTimedOut = /타임아웃/.test(String(e?.message || ''));
@@ -164,7 +167,7 @@ export async function installOnce(t, { keys, connect = withSsh, expect = {}, cre
   } catch (e) {
     if (isSshHostKeyError(e)) return res('hostkey', { step, ...who });
     if (isSshAuthError(e)) { noteAuth(fp, false, now()); return res('auth', { step: 1, ...who }); }
-    const touched = parsed && !parsed.upload ? touchedOf(parsed) : execBegun ? 'maybe' : 'no';   // 출력을 받은 뒤의 오류(세션 닫기 등)는 받은 출력으로
+    const touched = parsed && !parsed.upload ? touchedOf(parsed) : execBegun ? 'cut' : 'no';   // 출력을 받은 뒤의 오류(세션 닫기 등)는 받은 출력으로
     if (ctl.signal.aborted || execTimedOut) return res('timeout', { step, priv, touched, ...who });
     return res('unreachable', { step, priv, touched, ...who });
   } finally { clearTimeout(timer); }
@@ -172,11 +175,11 @@ export async function installOnce(t, { keys, connect = withSsh, expect = {}, cre
   if (parsed?.upload) return res('upload', { step: 3, priv, ...who });
   // v3.54.0 ⑧: 설치 파일이 원격 시한(bundle.selfTimeoutLines — timeout 124 · KILL 137)으로 멈췄다
   if (!parsed?.ok && !parsed?.fail && (parsed?.rc === 124 || parsed?.rc === 137)) return res('timeout', { step: stepOf(parsed), rc: parsed.rc, nopy: !!parsed.nopy, priv, touched: touchedOf(parsed), ...who });
-  if (!parsed?.ok) return res(parsed?.fail ? 'script' : 'script-other', { step: parsed ? stepOf(parsed) : 3, fail: parsed?.fail || null, rc: parsed?.rc ?? null, nopy: !!parsed?.nopy, priv, touched: parsed ? touchedOf(parsed) : (execBegun ? 'maybe' : 'no'), ...who });
+  if (!parsed?.ok) return res(parsed?.fail ? 'script' : 'script-other', { step: parsed ? stepOf(parsed) : 3, fail: parsed?.fail || null, rc: parsed?.rc ?? null, nopy: !!parsed?.nopy, priv, touched: parsed ? touchedOf(parsed) : (execBegun ? 'cut' : 'no'), ...who });
   // ⑥ 수집 계정으로 준비 확인(설치한 디렉터리 하나) — 키 로그인이 거부되면 '설치함 · 확인 못 함'
   onPhase('준비 확인');
   const ck = await auditOnce(t, { mode: 'check', keys, connect, expect: { program: expect?.program, cands: [dir] }, deadlineMs: 60_000 }).catch(() => null);
-  const done = { step: 7, rc: parsed.rc, nopy: parsed.nopy, oldRm: parsed.oldRm, oldKeep: parsed.oldKeep, oldKeepWhy: parsed.oldKeepWhy, priv, touched: 'yes', ...who };
+  const done = { step: 7, rc: parsed.rc, nopy: parsed.nopy, oldRm: parsed.oldRm, oldKeep: parsed.oldKeep, oldKeepWhy: parsed.oldKeepWhy, priv, touched: 'files', ...who };
   if (!ck || ck.kind !== 'done') return { ...res('check', done), ok: true, kind: 'done', error: ck?.error || '', ready: [] };
   return { ...res('ok', done), ready: ck.ready || [], dir: ck.dir ?? dir };
 }

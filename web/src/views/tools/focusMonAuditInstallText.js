@@ -167,7 +167,8 @@ export function readyOfRow(r) {
  *  묶음 C 반증 3차 uninstall3-4: '옛 디렉터리' 표지는 준비 상태가 '설치 안 됨' 이 아닐 때만 — 두 파일 가운데 하나만 남은 서버는
  *  동작하지 않으므로 old 가 아니라 left(남은 파일 위치 — 제거하거나 다시 설치하면 포탈 판본과 같은 파일은 정리)로 따로 보인다.
  *  반증 4차 uninstall4-1: left 는 준비 확인이 그 위치에서 파일을 본 줄(by 'ready')만 — 설치 결과로 안 위치 + 설치 전의 '설치 안 됨' 은 남은 파일이 아니다.
- *  moves: 다시 설치하면 옛 위치를 정리하나(서버 requestInstall 의 oldDirs 와 같은 조건 — 지금 위치가 있고 설정과 다름).
+ *  moves: 다시 설치하면 옛 위치를 정리하나 — 서버가 행에 실은 oldDirs(places.oldDirsOf — 접수와 같은 함수 · 의심 곳 포함)가 있으면 그 값 그대로(통합 반증 3차 new 8),
+ *    없으면(옛 응답) 지금 위치가 있고 설정과 다름.
  * @param {object} r  서버 행(ready.dir · ready.dirBy · ready.state · job)  @param {object} cred  설치 계정 상태  @param {string|null} dir  지금 설치 디렉터리(null = 설정을 못 읽음)
  */
 export function installRowState(r, cred, dir) {
@@ -176,11 +177,16 @@ export function installRowState(r, cred, dir) {
   const old = !notInst && at !== null && dir !== null && at !== dir;
   const left = notInst && at !== null && by === 'ready' ? at : null;
   const settled = !old && at !== null && state === 'ready';
-  const moves = at !== null && dir !== null && at !== dir;
+  const moves = Array.isArray(r?.oldDirs) ? dir !== null && r.oldDirs.length > 0 : at !== null && dir !== null && at !== dir;
   const credOk = cred?.state === 'ok' || cred?.state === 'ambig';
   const can = credOk && dir !== null && !r?.job && !settled;
   const act = at === null ? '새로 설치' : old ? '새 디렉터리로 옮김' : notInst ? '새로 설치' : state === 'version' ? '판본 맞춤' : state === 'nosudo' ? 'sudoers 한 줄 다시' : '다시 설치';
   return { at, by, state, old, left, moves, settled, can, act, needPick: cred?.state === 'ambig' };
+}
+/** 다시 설치가 정리할 옛 위치 안내(확인 창의 할 일 칸 — 통합 반증 3차 new 8: 서버 oldDirs 를 그대로 · 옛 응답은 묶음 글). */
+export function movesText(r) {
+  const ds = Array.isArray(r?.oldDirs) ? r.oldDirs.filter((d) => typeof d === 'string') : [];
+  return ds.length ? `옛 위치 ${ds.map(dirLabel).join(' · ')} 의 파일은 포탈 판본과 같을 때만 지웁니다` : '옛 파일은 포탈 판본과 같을 때만 지웁니다';
 }
 /**
  * 칸 아래 줄 · title(서버 줄 설치 판단 글 — 화면 한 곳에서 쓴다).
@@ -265,9 +271,18 @@ export function uninstallResultText(lu) {
 /** 제거가 겨눌 디렉터리의 근거(서버 service.UNINSTALL_BASIS 와 1:1 — 시험 대조). */
 export const UNINSTALL_BASIS_TEXT = Object.freeze({ here: '설치된 곳', last: '마지막으로 본 곳', stop: '설치하다 멈춘 곳', settings: '모름 — 설정의' });
 const FROM_TEXT = Object.freeze({ install: '설치 결과', ready: '준비 확인' });
+/** 포탈 파일이 있을 수 있는 곳의 근거(서버 places.PLACE_HOW 와 1:1 — 시험 대조 · 통합 반증 3차 new 7: 손댄 정도마다 따로 — 단정하지 않는다). */
+export const PLACE_HOW_TEXT = Object.freeze({
+  seen: '포탈 파일을 본 곳',
+  files: '설치가 파일을 놓다 멈춤',
+  dir: '설치가 디렉터리를 만들다 멈춤(파일은 놓기 전 — 빈 폴더와 표지뿐일 수 있음)',
+  cut: '설치 도중 연결이 끊기거나 시한에 걸림(어디까지 했는지 모름)',
+  lost: '설치 결과를 받지 못함',
+});
 /**
  * 제거 확인 창을 연 뒤 다시 읽은 지울 곳이 달라졌나(통합 반증 integ-1) — 같으면 null · 연 때 값이 없으면(옛 응답) 비교하지 않는다.
  *  통합 반증 2차: '모름' ↔ 위치도 바뀜이다(예전엔 연 때 모름이면 비교하지 않아 '제거하지 않습니다' 글이 남은 채 단추만 잠겼다).
+ *  통합 반증 3차 docs 7: 지울 디렉터리(dir)만 견준다 — 근거(basis · how)나 다른 곳(others)만 바뀐 것은 이 제거가 지우는 곳이 같아 막지 않는다(서버 'moved' 도 dir 만 본다).
  */
 export function uninstallTargetDrift(seen, cur) {
   if (!seen || typeof seen !== 'object') return null;
@@ -278,8 +293,9 @@ export function uninstallTargetDrift(seen, cur) {
 /**
  * 묶음 C 반증 3차 uninstall3-3: 확인 창의 '지울 곳' 글 — 서버가 행에 실은 unTarget(service.uninstallTargetOf — 접수와 같은 함수) **그대로**.
  *  화면이 순서를 다시 고르지 않는다(예전엔 ready.dir 만 보고 '모름 — 설정' 이라 보였는데 서버는 마지막 설치 위치를 겨눴다).
- *  통합 반증 2차: 'stop'(설치하다 멈춘 곳 — 파일이 남았을 수 있음 · 단정하지 않는다) · also(겨눈 곳 말고 멈춘 곳이 더 있음).
- * @param {{dir:string|null, basis:string|null, at?:number|null, from?:string|null, sure?:boolean|null, also?:string|null}|null} t  @param {string|null} settingsDir  지금 설정(null = 못 읽음)
+ *  통합 반증 3차(위치 목록): 'stop'(의심 곳 — how 로 손댄 정도를 따로 말한다 · 단정하지 않는다) · others(겨눈 곳 말고 포탈 파일이 있을 수 있는 곳 —
+ *    '이 제거가 이곳을 비우면 다음 제거가 남은 곳을 본다' 로 조건을 붙인다: 서버는 두 파일 없음 · 지우지 못한 것 없음으로 끝난 제거만 그 곳을 지운다).
+ * @param {{dir:string|null, basis:string|null, at?:number|null, how?:string|null, from?:string|null, others?:{dir:string, how:string|null}[]}|null} t  @param {string|null} settingsDir  지금 설정(null = 못 읽음)
  */
 export function uninstallTargetText(t, settingsDir, now = Date.now()) {
   const dir = typeof t?.dir === 'string' ? t.dir : null;
@@ -288,9 +304,11 @@ export function uninstallTargetText(t, settingsDir, now = Date.now()) {
   if (t.basis === 'settings') return { ok: true, text: `모름 — 설정의 ${dirLabel(dir)} 로 봅니다` };
   const differs = typeof settingsDir === 'string' && settingsDir !== dir ? `(지금 설정 ${dirLabel(settingsDir)} 와 다름)` : '';
   const seen = t.basis === 'last' && t.at ? ` · ${whenText(t.at, now)} ${FROM_TEXT[t.from] || '확인'}에서 봄` : '';
-  const stop = t.basis === 'stop' ? ` · ${t.at ? `${whenText(t.at, now)} ` : ''}${t.sure ? '설치가 파일을 놓다 멈춤' : '설치 결과를 받지 못함'} — 포탈 파일이 남았을 수 있습니다(없으면 ‘원래 없음’ 으로 끝납니다)` : '';
-  const also = typeof t.also === 'string' ? ` · 설치하다 멈춘 곳 ${dirLabel(t.also)} 에도 남았을 수 있습니다 — 이 제거가 끝난 뒤 다시 제거하면 그곳을 봅니다` : '';
-  return { ok: true, text: `${UNINSTALL_BASIS_TEXT[t.basis]}: ${dirLabel(dir)}${differs}${seen}${stop}${also}` };
+  const stop = t.basis === 'stop' ? ` · ${t.at ? `${whenText(t.at, now)} ` : ''}${PLACE_HOW_TEXT[t.how] && t.how !== 'seen' ? PLACE_HOW_TEXT[t.how] : '설치하다 멈춤(까닭 모름)'} — 남은 것이 있으면 포탈이 놓은 그대로인 것만 지웁니다(없으면 ‘원래 없음’ 으로 끝납니다)` : '';
+  const os = (Array.isArray(t.others) ? t.others : []).filter((x) => x && typeof x.dir === 'string');
+  const otherText = os.slice(0, 3).map((x) => `${dirLabel(x.dir)}(${x.how === null || x.how === undefined ? '준비 상태의 위치' : PLACE_HOW_TEXT[x.how] || '까닭 모름'})`).join(' · ');
+  const others = os.length ? ` · 다른 곳에도 남았을 수 있습니다: ${otherText}${os.length > 3 ? ` 외 ${os.length - 3}곳` : ''} — 이 제거가 이곳을 비우면(두 파일 없음 · 지우지 못한 것 없음) 다음 제거가 남은 곳을 봅니다` : '';
+  return { ok: true, text: `${UNINSTALL_BASIS_TEXT[t.basis]}: ${dirLabel(dir)}${differs}${seen}${stop}${others}` };
 }
 /** 더 최근 결과(설치 · 제거 중) — 표의 '마지막 설치 · 제거' 칸. */
 export function lastActionOf(r) {
