@@ -80,19 +80,20 @@ let _overLimit = 0; let _dropped = 0; let _altered = 0; let _fileLastRev = 0; le
 function normalizeList(v) {
   _overLimit = 0; _dropped = 0; _altered = 0;
   _fileLastRev = (v && natureRevNum(v.lastRev)) || 0;
-  if (!v) return [];
-  const seen = new Set(); const out = [];
-  for (const raw of v.items) {
+  if (!v) { _lastWarnKey = '0|0|0'; return []; }   // 없음 · 손상 — 같은 문제로 돌아오면 다시 알린다(반증 E 7회차 V-1)
+  const seen = new Set(); const out = []; const where = [];   // where — 문제 항목의 자리(수가 같아도 다른 항목이면 다시 알린다)
+  for (let i = 0; i < v.items.length; i += 1) {
+    const raw = v.items[i];
     const d = normNatureDetail(raw); const e = d.entry;
-    if (!e) { _dropped += 1; continue; }
-    const k = natureKey(e.vcenterId, e.uuid); if (seen.has(k)) { _dropped += 1; continue; }
+    if (!e) { _dropped += 1; if (where.length < 50) where.push(`d${i}`); continue; }
+    const k = natureKey(e.vcenterId, e.uuid); if (seen.has(k)) { _dropped += 1; if (where.length < 50) where.push(`d${i}`); continue; }
     seen.add(k);
     if (out.length >= NATURE_MAX) { _overLimit += 1; continue; }
-    if (d.altered) _altered += 1;
+    if (d.altered) { _altered += 1; if (where.length < 50) where.push(`a${i}`); }
     out.push(e);
   }
   // 경고는 상태가 바뀔 때만(반증 E 6회차 U-2: 같은 파일을 30초 재확인마다 다시 읽어 같은 줄을 계속 찍었다)
-  const warnKey = `${_overLimit}|${_dropped}|${_altered}`;
+  const warnKey = `${_overLimit}|${_dropped}|${_altered}${where.length ? `|${where.join(',')}` : ''}`;
   if (warnKey === _lastWarnKey) return out;
   _lastWarnKey = warnKey;
   if (_overLimit) console.warn(`[vm-nature] 지정 파일에 상한(${NATURE_MAX}건)보다 많은 지정이 있습니다 — 앞의 ${NATURE_MAX}건만 쓰고 저장은 거절합니다(넘친 ${_overLimit}건을 지우지 않게)`);

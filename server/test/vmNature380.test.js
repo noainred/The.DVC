@@ -713,6 +713,19 @@ test('F13(반증 E 5 · 6회차) 열쇠 칸은 자르지 않는다(읽을 수 �
     NM._setNaturesClockForTest();
   } finally { console.warn = w0; }
   assert.equal(warns.filter((x) => x.includes('고쳐 읽었습니다')).length, 1, JSON.stringify(warns));
+  // 7회차 V-1: 파일이 없어졌다가 같은 문제로 돌아오면 · 수가 같아도 다른 항목이면 다시 알린다
+  //   (시험 초기화는 경고 열쇠도 비우므로 쓰지 않는다 — 파일이 바뀌면 다음 물음에 다시 읽는다)
+  const warns2 = []; console.warn = (...a) => { warns2.push(String(a[0])); };
+  try {
+    const t0 = { ...base, uuid: 'uu-alt-3' };
+    fs.writeFileSync(FILE, JSON.stringify({ items: [{ ...t0, note: 'x' }] })); NM._resetNaturesForTest(); NM.natureState();   // 알림 1
+    NM.natureState();                                                                                                      // 같은 상태 — 알림 없음
+    fs.rmSync(FILE); NM.natureState();                                                                                     // 없음
+    fs.writeFileSync(FILE, JSON.stringify({ items: [{ ...t0, note: 'x' }] })); NM.natureState();                           // 같은 문제로 돌아옴 — 알림 2
+    fs.writeFileSync(FILE, JSON.stringify({ items: [t0, { ...base, uuid: 'uu-alt-9', note: 'y' }] })); NM.natureState();   // 수는 같고 다른 항목 — 알림 3
+  } finally { console.warn = w0; }
+  assert.equal(warns2.filter((x) => x.includes('고쳐 읽었습니다')).length, 3, JSON.stringify(warns2));
+  fs.writeFileSync(FILE, JSON.stringify({ items: [{ ...base, uuid: 'uu-alt-3', note: 'x' }] })); NM._resetNaturesForTest();
   assert.equal(NM.setNatures([{ vcenterId: 'vc-1', uuid: 'uu-vc1b', expectRev: null }], { nature: 'appliance', reason: 'r' }, 'fadm', NOW + 1).ok, true);
   // 보존 파일 이름의 ms 가 2000년 ~ 지금(+1일) 밖이면 — 표지는 켜되 날짜는 비운다(보존 때 시계가 틀렸어도 진짜 보존 파일이다 · 6회차 U-3) ·
   //   범위 안의 보존 파일이 있으면 그것을 고른다(미래 이름이 진짜 보존 파일을 가리지 않게 · 5회차 T-3)
