@@ -37,7 +37,8 @@ export const TICK_MS = 30_000;
 export const RUN_DEADLINE_MS = PICKUP_MS + RESULT_MS.runJobs + 60_000;
 
 /** Director 에 명령을 **보내기 전에** 멈추는 오류(세션을 못 열었거나 보내지 않기로 함) — 실패가 아니라 '보내지 못함'(v2.830 검토 L3). */
-const NOT_SENT_CODES = new Set(['auth-stopped', 'not-sent', 'not-configured', 'demo-only', 'edge-relay', 'connect', 'tls', 'auth', 'pam', 'blocked', 'invalid', 'busy']);
+// 화면 반증 5회차 S5-2(재현 — 4회차가 만든 회귀): 설정을 못 읽으면 withDirector 가 'not-configured' 대신 'settings-unreadable' 을 던진다 — 보내지 않았다(실패가 아니다).
+const NOT_SENT_CODES = new Set(['auth-stopped', 'not-sent', 'not-configured', 'settings-unreadable', 'demo-only', 'edge-relay', 'connect', 'tls', 'auth', 'pam', 'blocked', 'invalid', 'busy']);
 /**
  * 명령을 보낸 **도중** 끊김 — Director 가 받았을 수 있다(결과 모름 — v2.830 검토 L4).
  * 'jsonrpc' 는 넣지 않는다 — Director 가 오류 객체로 **거부**한 것이다(실행되지 않았다 — 실패). 시험 ④ 가 잡았다.

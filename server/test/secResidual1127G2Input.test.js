@@ -191,6 +191,22 @@ test('I1c 반증 4회차(U-1 · U-6) — 파서 출력 호출자는 acyclic(경�
   assert.deepEqual(JSON.parse(line.slice(2)), [null, null, null, null, null, 'inner.password'], '순환 배열은 String() 처럼 \'\' · 순환 객체는 멈추고 그 밖의 칸은 본다');
 });
 
+test('I1d 반증 5회차 V-5 — acyclic 는 실제로 경로 위 집합을 두지 않는다(옵션을 무시하고 늘 집합을 쓰면 U-1 비용 회귀 — 변이 MJ_ignoreAcyclic 생존 자리) · 기본 판은 집합을 쓴다', async () => {
+  const V = await vaultInProc();
+  const body = { rows: Array.from({ length: 50 }, (_, i) => ({ id: i, sub: [{ a: i }] })), meta: { x: { y: [1, 2] } } };
+  V.sealedInputPath(body); V.sealedInputPath(body, { acyclic: true });   // 이름 집합 등 첫 호출 준비를 미리
+  const orig = Set.prototype.add; let n = 0;
+  Set.prototype.add = function add(...a) { n++; return orig.apply(this, a); };
+  let fast; let slow; let nFast; let nSlow;
+  try {
+    n = 0; fast = V.sealedInputPath(body, { acyclic: true }); nFast = n;
+    n = 0; slow = V.sealedInputPath(body); nSlow = n;
+  } finally { Set.prototype.add = orig; }
+  assert.equal(fast, null); assert.equal(slow, null);
+  assert.equal(nFast, 0, 'acyclic 판은 집합에 넣지 않는다');
+  assert.ok(nSlow >= 100, `기본 판은 방문한 객체를 경로 집합에 넣는다(${nSlow})`);
+});
+
 /* ══ I6 본문 별칭 전수(반증 2회차 R-1) ══════════════════════════════════════════════════════════════════════════════ */
 
 // 본문에서 읽는 비밀류 칸 이름 중 입력 거름 목록(inputSecretKeys)에 없어도 되는 것 — 검토한 사유와 함께. 새 이름은 별칭(INPUT_ALIAS_FIELDS)에 더하거나 여기 사유를 적는다.

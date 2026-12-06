@@ -15,7 +15,7 @@ import { isDemoGuest, isAdminDetailUser } from '../../auth/demoGuest.js';
 import { bareosSetupOtpRequired } from '../../security/securitySettings.js';
 import { isSshAuthError, isSshHostKeyError } from '../../proxy/sshExec.js';
 import { directorById } from '../../bareos/settings.js';
-import { isDemoActive, effectiveSettings, settingsUnreadableError } from '../../bareos/service.js';
+import { isDemoActive, effectiveSettings } from '../../bareos/service.js';
 import { claimSetup, releaseSetupLock, setupBusyReason } from '../../bareos/setupLocks.js';
 import { poolSettled } from '../../util/pool.js';
 import { noteSetupStart, noteSetupEnd } from '../../bareos/inflight.js';
@@ -87,11 +87,7 @@ function sendErr(res, e) {
 
 function directorFor(req, res) {
   const d = directorById(String(req.params.directorId || ''), effectiveSettings());
-  if (!d) {   // 화면 반증 4회차 N4-1 — 설정을 못 읽었으면 '찾을 수 없음'(404)이 아니라 모름(503 · 판정은 service.settingsUnreadableError 하나)
-    const ue = settingsUnreadableError();
-    if (ue) res.status(503).json({ ok: false, code: ue.code, reason: ue.message }); else res.status(404).json({ ok: false, reason: 'Director 를 찾을 수 없습니다.' });
-    return null;
-  }
+  if (!d) { res.status(404).json({ ok: false, reason: 'Director 를 찾을 수 없습니다.' }); return null; }
   return d;
 }
 

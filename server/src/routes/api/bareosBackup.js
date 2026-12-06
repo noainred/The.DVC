@@ -116,25 +116,9 @@ const jobDir = (job) => jobDirectorId(job, effectiveSettings());
  * v2.823 검토(C3·C4 — 재현): 잡이 가리키는 Director 가 설정에 **없다**(덜 된 것이 아니라 없음 — 설정 손상·옛 bareos.json 복원·구버전에서 저장한 뒤 다시 올림).
  * 그 잡은 Director 에 명령을 보낼 길이 없어 삭제·취소가 409 로 막히고 매핑 해제도 막혀 손편집만 남았다 — 원장에서만 정리하는 경로를 연다.
  */
-const orphanOf = (job) => !job.demo && !isDemoActive() && !directorById(jobDir(job), loadSettings());
-
-/**
- * 화면 반증 4회차 N4-1(재현): 'Director 가 설정에 없습니다'(409 not-configured)는 설정을 **읽었을 때만** 사실이다 — 못 읽었으면 503 settings-unreadable
- *   (판정은 service.settingsUnreadableError 하나). 라우트의 '설정에 없음' 응답은 이 둘을 거친다(시험 secResidual1127BareosUnreadable 이 소스를 대조).
- * @returns {{ status: number, code: string, reason: string }}
- */
-export function noDirectorReply(reason) {
-  const ue = settingsUnreadableError();
-  return ue ? { status: 503, code: ue.code, reason: ue.message } : { status: 409, code: 'not-configured', reason };
-}
-function sendNoDirector(res, reason) { const r = noDirectorReply(reason); return res.status(r.status).json({ ok: false, code: r.code, reason: r.reason }); }
-/** 설정을 못 읽었으면 503 을 보내고 true(매핑 · Director 유무로 답하는 조회 · 실행 라우트의 첫 판정). */
-export function sendIfSettingsUnreadable(res) {
-  const ue = settingsUnreadableError();
-  if (!ue) return false;
-  res.status(503).json({ ok: false, code: ue.code, reason: ue.message });
-  return true;
-}
+//   화면 반증 5회차 S5-1(재현): 설정을 못 읽으면 빈 설정이라 모든 사람 잡이 '없음' 으로 읽혀 삭제가 Director 를 끄지 않고 원장에서만 지웠다(200) — 못 읽음은 없음이 아니다.
+//   (라우트는 관문 bareosGate.js 가 먼저 503 으로 막는다 — 이 판정은 다른 호출부 · 관문이 빠진 경우를 위한 두 번째 잠금.)
+export const orphanOf = (job) => !job.demo && !isDemoActive() && !settingsUnreadableError() && !directorById(jobDir(job), loadSettings());
 
 /** 오류 → HTTP 상태(사람이 읽는 사유는 그대로). v2.830: 백업 그룹 라우트(bareosGroups.js)도 같은 표를 쓴다. */
 export function sendBareosErr(res, e) { return sendErr(res, e); }
@@ -327,7 +311,9 @@ export function bareosSettingsFor(user) {
  */
 export function bareosEligibility(vm, view) {
   const el = eligibility(vm, view.settings);
-  return view?.hidden === true && el.code === 'no-site' ? { ...el, reason: DEMO_DIRECTOR_HIDDEN_TEXT } : el;
+  // 화면 반증 5회차 N5-3: 설정을 못 읽어도 데모 계정에는 가린 판본 그대로(실제 설정의 못 읽음 상태를 싣지 않는다 — 가린 판본에는 어차피 매핑이 0개)
+  if (view?.hidden === true && (el.code === 'no-site' || el.code === 'settings-unreadable')) return { ok: false, code: 'no-site', reason: DEMO_DIRECTOR_HIDDEN_TEXT };
+  return el;
 }
 /**
  * G7: 기록(그룹 · 재해 복구 회차 · 복원 검증 회차)이 이 판본에 보이는가 — 데모 판본이면 보이는 Director(bareosSettingsFor 의 settings)의 것만, 그 밖은 모두.
@@ -401,7 +387,7 @@ export function setupAuditReason(e) {
 function directorFor(req, res) {
   const id = String(req.params.directorId || '');
   const d = directorById(id, effectiveSettings());
-  if (!d) { if (!sendIfSettingsUnreadable(res)) res.status(404).json({ ok: false, reason: 'Director 를 찾을 수 없습니다.' }); return null; }   // 화면 반증 4회차 N4-1 — 못 읽음은 503
+  if (!d) { res.status(404).json({ ok: false, reason: 'Director 를 찾을 수 없습니다.' }); return null; }
   return d;
 }
 
@@ -927,7 +913,6 @@ api.get('/tools/bareos-backup/vm-candidates', adminOnly, (req, res) => {
   if (!vcenterId) return res.status(400).json({ ok: false, reason: 'vCenter 를 고르세요.' });
   const a = bareosAccess(req.user, vcenterId, { write: false });
   if (a) return res.status(404).json({ ok: false, reason: 'vCenter 를 찾을 수 없습니다.' });
-  if (sendIfSettingsUnreadable(res)) return;   // 화면 반증 4회차 N4-1 — 못 읽음을 '묶여 있지 않음'(mapped:false · 먼저 묶으세요)으로 단정하지 않는다
   // G7: 데모 계정은 데모 Director 매핑만. G7 후속(반증 S-2 · 재현): 사람 Director 를 가린 판본은 '먼저 묶으세요' 대신 중립 문구 · 뺀 수(demoMasked.directors)
   //   — 이 라우트 · 재해 복구 점검 · 그룹 트리는 매핑된 vCenter 와 아닌 vCenter 가 같은 응답(director null · mapped false · mappingMissing null)이다.
   //   정정(화면 후속 반증 2회차 S-B): 처음 '사람 Director 매핑 여부가 드러나지 않는다' 고 적었으나 넓었다 — 같은 데모 계정이 toolsPerm 현황 화면(bareos-summary ·
@@ -1219,7 +1204,7 @@ async function restoreRoute(req, res, job) {
   //   뒤에서 'not-configured' 로 실패하면 1회용 코드가 이미 쓰여, 설정을 고친 뒤 같은 코드는 '이미 사용됨' 이었다.
   if (!isDemoActive()) {
     const jd = directorById(jobDir(job), settings);
-    if (!jd) return sendNoDirector(res, '이 백업 대상의 법인 Director 가 설정에 없습니다 — 설정 › 백업 › Bareos 백업 서버 › Director 에서 확인하세요.');
+    if (!jd) return res.status(409).json({ ok: false, code: 'not-configured', reason: '이 백업 대상의 법인 Director 가 설정에 없습니다 — 설정 › 백업 › Bareos 백업 서버 › Director 에서 확인하세요.' });
     const miss = directorConn(jd).missing;
     if (miss?.length) return res.status(409).json({ ok: false, code: 'not-configured', reason: `‘${jd.name}’ Director 설정이 덜 됐습니다(${miss.join('·')}) — 설정 › 백업 › Bareos 백업 서버 › Director 에서 먼저 채우세요.` });
   }
@@ -1440,7 +1425,7 @@ api.post('/tools/bareos-backup/restore/bulk', adminOnly, async (req, res) => {
     const dir = plan.directorId;
     if (!isDemoActive()) {
       const jd = directorById(dir, settings);
-      if (!jd) return sendNoDirector(res, '이 법인의 Director 가 설정에 없습니다 — 설정 › 백업 › Bareos 백업 서버 › Director 에서 확인하세요.');
+      if (!jd) return res.status(409).json({ ok: false, code: 'not-configured', reason: '이 법인의 Director 가 설정에 없습니다 — 설정 › 백업 › Bareos 백업 서버 › Director 에서 확인하세요.' });
       const miss = directorConn(jd).missing;
       if (miss?.length) return res.status(409).json({ ok: false, code: 'not-configured', reason: `‘${jd.name}’ Director 설정이 덜 됐습니다(${miss.join('·')}) — 설정 › 백업 › Bareos 백업 서버 › Director 에서 먼저 채우세요.` });
     }
@@ -1521,7 +1506,6 @@ api.get('/tools/bareos-backup/dr/check', adminOnly, (req, res) => {
   if (!vcenterId) return res.status(400).json({ ok: false, reason: '법인(vCenter)을 고르세요.' });
   if (bareosAccess(req.user, vcenterId, { write: false }) === 404) return res.status(404).json({ ok: false, reason: '그 vCenter 를 찾을 수 없습니다.' });
   { const le = registryLoadError(); if (le) return res.status(503).json({ ok: false, code: 'registry-unreadable', reason: `백업 대상 원장을 읽지 못했습니다(${unreadableNote(le, { short: true })} · 서비스 점검에서 확인).` }); }
-  if (sendIfSettingsUnreadable(res)) return;   // 화면 반증 4회차 N4-1 — 못 읽음을 'Director 가 설정에 없습니다 — 매핑하세요'(✕)로 단정하지 않는다
   const sv = bareosSettingsFor(req.user);   // G7: 데모 계정은 데모 Director 만 · 대상은 목록과 같은 판정
   const { settings } = sv;
   const site = settings.sites.find((x) => String(x.vcenterId) === vcenterId) || null;
@@ -1571,7 +1555,7 @@ function drRunGate(req) {
     const settings0 = effectiveSettings();
     const site0 = settings0.sites.find((x) => String(x.vcenterId) === vcenterId);
     const jd = site0?.directorId ? directorById(site0.directorId, settings0) : null;
-    if (!jd) return noDirectorReply('이 법인의 Director 가 설정에 없습니다 — 설정 › 백업 › Bareos 백업 서버 › Director 에서 확인하세요.');
+    if (!jd) return { status: 409, code: 'not-configured', reason: '이 법인의 Director 가 설정에 없습니다 — 설정 › 백업 › Bareos 백업 서버 › Director 에서 확인하세요.' };
     const miss = directorConn(jd).missing;
     if (miss?.length) return { status: 409, code: 'not-configured', reason: `‘${jd.name}’ Director 설정이 덜 됐습니다(${miss.join('·')}) — 설정 › 백업 › Bareos 백업 서버 › Director 에서 먼저 채우세요.` };
   }
@@ -1664,7 +1648,7 @@ api.post('/tools/bareos-backup/dr/runs/:id/resume', adminOnly, (req, res) => {
   if (!isDemoActive() && run.directorId) {
     const settings0 = effectiveSettings();
     const jd = directorById(run.directorId, settings0);
-    if (!jd) return sendNoDirector(res, '이 회차의 Director 가 설정에 없습니다 — 설정을 확인하세요.');
+    if (!jd) return res.status(409).json({ ok: false, code: 'not-configured', reason: '이 회차의 Director 가 설정에 없습니다 — 설정을 확인하세요.' });
     const miss = directorConn(jd).missing;
     if (miss?.length) return res.status(409).json({ ok: false, code: 'not-configured', reason: `‘${jd.name}’ Director 설정이 덜 됐습니다(${miss.join('·')}) — 설정에서 먼저 채우세요.` });
     const stop = bareosAuthGuard.authStopFor(directorCred(jd));
@@ -1820,7 +1804,7 @@ api.post('/tools/bareos-backup/rehearsal/run', adminOnly, fullScopeOnly, fullWri
   if (rejectNonText(res, req.body, ['directorId'])) return undefined;
   const dirId = String(req.body?.directorId || '');
   const settings = effectiveSettings();
-  if (!directorById(dirId, settings)) { if (sendIfSettingsUnreadable(res)) return; return res.status(404).json({ ok: false, reason: '그 Director 를 찾을 수 없습니다.' }); }
+  if (!directorById(dirId, settings)) return res.status(404).json({ ok: false, reason: '그 Director 를 찾을 수 없습니다.' });
   if (policyLoadError()) return res.status(503).json({ ok: false, code: 'settingsUnreadable', reason: '복원 검증 정책 파일을 읽지 못했습니다.' });
   // 반증 F9: 설정만 보면 아는 전제(돌고 있음 · Director 접속값)는 OTP 앞에서 — 1회용 코드를 태우지 않게(단건 복원과 같은 규칙)
   if (rehearsalBusy()) return res.status(409).json({ ok: false, code: 'busy', reason: '다른 복원 검증이 진행 중입니다 — 끝난 뒤 다시 누르세요.' });

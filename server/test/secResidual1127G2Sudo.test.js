@@ -353,10 +353,42 @@ test('G2g vp_env_scrub 사후 확인(반증 4회차 U-2 — 재현) — 정리�
     const f = spawnSync('/bin/bash', ['-p', '-c', `${fn}\ng2g_fn() { :; }; export -f g2g_fn; export() { if [[ "$1" == -nf ]]; then :; else builtin export "$@"; fi; }\nvp_env_scrub; echo "rc=$?"`], { encoding: 'utf8', timeout: 30_000, env: { PATH: process.env.PATH } });
     assert.match(f.stdout, /rc=1\b/, `${label}: 함수가 남으면 1 — ${f.stdout}${f.stderr}`);
     assert.match(f.stderr, /내보낸 함수 'g2g_fn' 을\(를\) 정리하지 못해/, `${label}: 사유`);
-    // 명령 치환을 만들 수 없으면(파일 설명자 상한 — 파이프 실패) 목록을 '빈 것' 으로 읽어 0 으로 끝나지 않는다(표지 · 앞의 compgen 확인이 같은 실패에서 겹친다 — 이중 잠금)
+    // 명령 치환을 만들 수 없으면(파일 설명자 상한 — 파이프 실패) 목록을 '빈 것' 으로 읽어 0 으로 끝나지 않는다 — 처음부터 막히면 앞의 compgen 확인이 먼저 잡는다
     const u = spawnSync('/bin/bash', ['-p', '-c', `${fn}\nulimit -n 3\nvp_env_scrub; echo "rc=$?"`], { encoding: 'utf8', timeout: 30_000, env: { PATH: process.env.PATH, G2G_ROOT_ONLY: 'v' } });
     assert.match(u.stdout, /rc=1\b/, `${label}: 명령 치환 실패면 1 — ${u.stdout}${u.stderr}`);
+    // 반증 5회차 V-1(재현): 실패가 compgen 확인 **뒤에** 시작되면(메모리 · pids 고갈) 두 회차가 모두 빈 목록을 읽어 사후 확인도 지나간다 — 끝 표지가 유일한 잠금이다.
+    //   함수 본문은 그대로 두고 DEBUG 덫으로 그 명령 치환 직전에만 설명자 상한을 낮춘다(변이 MS_nosent 생존 자리). 함수 목록 쪽도 같게.
+    const trap = (pat) => spawnSync('/bin/bash', ['-p', '-c', `${fn}\nset -T\ntrap 'case "$BASH_COMMAND" in *"${pat}"*) ulimit -S -n 3 ;; esac' DEBUG\nvp_env_scrub; rc=$?\ntrap - DEBUG\necho "rc=$rc"`], { encoding: 'utf8', timeout: 30_000, env: { PATH: process.env.PATH, G2G_ROOT_ONLY: 'v' } });
+    for (const pat of ['compgen -e; echo .', 'declare -Fx; echo .']) {
+      const t = trap(pat);
+      assert.match(t.stdout, /rc=1\b/, `${label}: '${pat}' 만 실패해도 1 — ${t.stdout}${t.stderr}`);
+      assert.match(t.stderr, /목록을 읽지 못해/, `${label}: 사유`);
+    }
+    // 반증 5회차 V-2(재현): umask 합치기가 명령 치환을 쓰면 그 순간의 실패로 0000 이 남은 채 0 이었다 — 기호 모드(go-w)는 지금 값을 읽지 않는다
+    const m = spawnSync('/bin/bash', ['-p', '-c', `${fn}\numask 0000\nset -T\ntrap 'case "$BASH_COMMAND" in umask\\ *) ulimit -S -n 3 ;; esac' DEBUG\nvp_env_scrub; rc=$?\ntrap - DEBUG\necho "rc=$rc"\numask`], { encoding: 'utf8', timeout: 30_000, env: { PATH: process.env.PATH } });
+    assert.match(m.stdout, /rc=0\b\s+0022\b/, `${label}: umask 줄에서 파이프를 못 만들어도 022 와 합친다 — ${m.stdout}${m.stderr}`);
   }
+});
+
+test('G2i vp_env_scrub 큰 환경(반증 5회차 V-3 — 재현: 줄마다 나머지를 복사하던 나누기가 4천 개 × 206자 이름에서 24초) — 이름 나누기는 선형 · 식별자 밖 글자가 끼면 실패 · 세 사본(root 불필요)', () => {
+  const copies = [['release-verify-lib.sh', LIB], ...WRAPPERS.map((w) => [w, path.join(REPO, w)])];
+  for (const [label, file] of copies) {
+    const fn = fnOf(file, 'vp_env_scrub');
+    // 4천 개 × 약 200자 — 선형이면 1초 안팎(경합 포함), 제곱 나누기는 수십 초. 시간은 함수 안쪽만($EPOCHREALTIME) — bash 자체의 변수 수 비용(명령 치환마다)은 이 크기에서 작다
+    const r = spawnSync('/bin/bash', ['-p', '-c', `${fn}\nfor ((i=0;i<4000;i++)); do printf -v n 'V%0199d' "$i"; export "$n=x"; done\nt0=$EPOCHREALTIME; vp_env_scrub; rc=$?; t1=$EPOCHREALTIME\necho "rc=$rc ms=$(( (\${t1/./} - \${t0/./}) / 1000 )) left=$(compgen -e | grep -c '^V')"`], { encoding: 'utf8', timeout: 60_000, env: { PATH: process.env.PATH } });
+    const mm = /rc=(\d+) ms=(\d+) left=(\d+)/.exec(r.stdout);
+    assert.ok(mm, `${label}: ${r.stdout}${r.stderr}${r.signal || ''}`);
+    assert.deepEqual([mm[1], mm[3]], ['0', '0'], `${label}: 다 뗀다`);
+    assert.ok(Number(mm[2]) < 10_000, `${label}: 4천 개 × 200자 정리가 10초를 넘었다(${mm[2]}ms — 제곱 나누기 회귀)`);
+  }
+  // 식별자 밖 글자(있을 수 없지만 글롭이 끼면 다른 이름을 뗀다)는 실패 — compgen 을 가려 흉내(bash -p 라 환경 함수가 아니라 이 셸의 정의)
+  const fn = fnOf(LIB, 'vp_env_scrub');
+  const g = spawnSync('/bin/bash', ['-p', '-c', `${fn}\nexport G2I_X=1\ncompgen() { if [[ "$1" == -e ]]; then echo 'G2I_*'; else builtin compgen "$@"; fi; }\nvp_env_scrub; echo "rc=$?"`], { encoding: 'utf8', timeout: 30_000, env: { PATH: process.env.PATH } });
+  // compgen 이 함수로 가려지면 type -t 확인이 먼저 막는다(builtin 이 아님) — 글자 검사는 소스로 본다
+  assert.match(g.stdout, /rc=1\b/, g.stdout + g.stderr);
+  assert.match(fn, /case "\$__vp_scrub_l" in \*\[!A-Za-z0-9_\$'\\n'\]\*\)[^\n]*return 1/, '식별자 밖 글자 검사(실패 닫힘)');
+  assert.match(fn, /for __vp_scrub_n in \$__vp_scrub_l; do/, '변수 목록은 단어 나누기 한 번(선형)');
+  assert.match(fn, /local __vp_scrub_n="" __vp_scrub_f="" IFS=\$' \\t\\n'/, 'IFS 는 함수 안에서 기본값으로');
 });
 
 /* ── G3 · G4: 실제 래퍼 실행(root 일 때만) ─────────────────────────────────────────────────────────────────── */
@@ -564,7 +596,7 @@ exit 0
   if (HAS_SUDO) assert.ok(log.includes(`ENV=SECRETS_KEY=${KEY_CTRL}`), `대조 — sudo --preserve-env 는 기록에 키를 남긴다(이 감지기가 수정 전 래퍼를 잡는다):\n${log}`);
 });
 
-test('G2h 확인할 수 없는 갈래(반증 4회차 U-2 · U-8 — 격리 마운트 이름공간에서 재현) — /proc 를 가리면 vp_as_user 126(도구를 부르지 않음 — 변이 MF 생존 자리) · /dev 를 가리면 vp_env_scrub 이 0 으로 끝나지 않는다(예전: /dev/fd 가 없어 아무것도 떼지 않고 0) · 세 사본', { skip: NS_OK ? false : '마운트 이름공간(unshare -m · root)을 만들 수 있을 때만' }, () => {
+test('G2h 확인할 수 없는 갈래(반증 4회차 U-2 · U-8 — 격리 마운트 이름공간에서 재현) — /proc 를 가리면 vp_as_user 126(도구를 부르지 않음 — 변이 MF 생존 자리) · /dev 를 가려도 vp_env_scrub 이 정리한다(예전: /dev/fd 가 없어 아무것도 떼지 않고 0 — 5회차 V-4 정정: 실패가 아니라 정리 성공을 고정) · 세 사본', { skip: NS_OK ? false : '마운트 이름공간(unshare -m · root)을 만들 수 있을 때만' }, () => {
   const copies = [['release-verify-lib.sh', LIB], ...WRAPPERS.map((w) => [w, path.join(REPO, w)])];
   const dir = tmpDir('/tmp'); fs.chmodSync(dir, 0o755);
   const ru = path.join(dir, 'ru'); fs.mkdirSync(ru);
@@ -584,10 +616,11 @@ test('G2h 확인할 수 없는 갈래(반증 4회차 U-2 · U-8 — 격리 마�
     assert.equal(fs.existsSync(dump), false, `${label}: 도구를 부르지 않는다`);
     const b = path.join(dir, `b-${path.basename(file)}.sh`);
     fs.writeFileSync(b, `${scrub}\nvp_env_scrub; rc=$?\necho "rc=$rc left=$(compgen -e | grep -c G2H_)"\n`);
+    // 반증 5회차 V-4(정정): root + tmpfs 에서는 '2>/dev/null' 이 일반 파일을 만들어 성공하므로 이 갈래가 고정하는 것은 '/dev/fd 없이도 정리된다' 이다
+    //   (4회차 판은 같은 조건에서 left 1 · rc 0 — 실패 열림). 사후 확인(rc 1)은 G2g 가 고정한다.
     const rb = inNs('/dev', b);
     const m = /rc=(\d+) left=(\d+)/.exec(rb.stdout);
     assert.ok(m, `${label}: ${rb.stdout}${rb.stderr}`);
-    assert.ok(!(m[1] === '0' && m[2] !== '0'), `${label}: /dev 가 없을 때 변수를 남긴 채 0 으로 끝나면 안 된다(실패 열림) — rc=${m[1]} 남은=${m[2]}`);
-    assert.ok(m[1] !== '0' || m[2] === '0', `${label}: 0 이면 정리됐어야 한다`);
+    assert.deepEqual([m[1], m[2]], ['0', '0'], `${label}: /dev(/dev/fd)가 없어도 정리하고 0 — rc=${m[1]} 남은=${m[2]}`);
   }
 });

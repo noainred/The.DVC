@@ -22,7 +22,7 @@ import { listGroups, groupsLoadError, groupsRev } from '../../bareos/groups.js';
 import { settingsRev } from '../../bareos/settings.js';
 import { effectiveSettings, isDemoActive, onDirector } from '../../bareos/service.js';
 import { isResourceName } from '../../bareos/names.js';
-import { sendBareosErr, sendIfSettingsUnreadable } from './bareosBackup.js';
+import { sendBareosErr } from './bareosBackup.js';
 import { getMarks, marksRev, marksUnreadable } from '../../veeam/backupMarks.js';
 import {
   policyView, poolsView, policyRev, policyCollecting, policyBusy, collectPolicy, scopedDirectors, manualWaitSec, markManual,
@@ -94,7 +94,7 @@ export function registerBareosPolicy(api) {
     const settings = effectiveSettings();
     const directorId = String(req.query.directorId || '').slice(0, 44);
     const pool = String(req.query.pool || '').slice(0, 80);
-    if (!scopedDirectors(settings, allowed).has(directorId)) { if (sendIfSettingsUnreadable(res)) return; return res.status(404).json({ ok: false, reason: 'Director 를 찾을 수 없습니다.' }); }   // 화면 반증 4회차 N4-1
+    if (!scopedDirectors(settings, allowed).has(directorId)) return res.status(404).json({ ok: false, reason: 'Director 를 찾을 수 없습니다.' });
     if (!isResourceName(pool)) return res.status(400).json({ ok: false, code: 'invalid', reason: '풀 이름이 올바르지 않습니다(공백 · 따옴표가 든 이름은 즉시 조회를 지원하지 않습니다 — Director 에서 직접 확인하세요).' });
     // v2.901(점검 S4): 기억 열쇠에 데모 여부를 넣는다 — 사용자와 무관한 열쇠면 관리자가 1분 안에 읽은 실제 Director 볼륨을 데모 계정이 demoOnly 판정 없이 받았다.
     const k = `${isDemoGuest(req.user) ? 'demo' : 'real'}|${directorId}|${pool}`;
@@ -125,7 +125,7 @@ export function registerBareosPolicy(api) {
     const scoped = scopedDirectors(settings, allowed);
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const asked = Array.isArray(body.directorIds) ? [...new Set(body.directorIds.map((x) => String(x).slice(0, 44)))].slice(0, 64) : null;
-    if (asked && asked.some((id) => !scoped.has(id))) { if (sendIfSettingsUnreadable(res)) return; return res.status(404).json({ ok: false, reason: 'Director 를 찾을 수 없습니다.' }); }   // 화면 반증 4회차 N4-1
+    if (asked && asked.some((id) => !scoped.has(id))) return res.status(404).json({ ok: false, reason: 'Director 를 찾을 수 없습니다.' });
     const off = new Set(settings.defaults?.policy?.off || []);
     const ids = asked || [...scoped.keys()].filter((id) => !off.has(id));
     if (!ids.length) return res.status(400).json({ ok: false, reason: '수집할 Director 가 없습니다 — 설정 › 백업 › Bareos 백업 서버 › Director 와 매핑을 확인하세요.' });

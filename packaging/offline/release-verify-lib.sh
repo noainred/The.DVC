@@ -312,35 +312,39 @@ vp_as_user() {
 #   G2 후속 반증 2회차(2026-12-06): root 소유 래퍼(vp_write_launcher)가 이 정리 없이 runuser 로 내렸다 — sudo 로 내리던 시절에는 sudo 의 env_reset 이 root 셸의
 #   다른 비밀 · NODE_OPTIONS 류를 뗐는데, sudo 를 빼면서 root 셸에서 바로 부르면(sudo 없이) 그 export 가 서비스 계정 프로세스까지 갔다(시험 G3d).
 vp_env_scrub() {
-  local __vp_scrub_n="" __vp_scrub_f=""
+  local __vp_scrub_n="" __vp_scrub_f="" IFS=$' \t\n'
   case "$-" in
     *p*) ;;
     *) echo "✖ 이 셸이 bash -p 가 아니어서(환경의 함수 · BASH_ENV 를 가져오는 모드 — export · umask 같은 이름의 함수가 정리를 가릴 수 있다) root 셸의 환경을 정리할 수 없습니다 — 서비스 계정으로 넘기지 않고 멈춥니다." >&2
        return 1 ;;
   esac
   if [[ "$(type -t compgen 2>/dev/null)" != builtin ]]; then
-    echo "✖ 이 bash 에 compgen 이 없어 root 셸의 환경을 정리할 수 없습니다 — 서비스 계정으로 넘기지 않고 멈춥니다." >&2
+    echo "✖ compgen 을 확인하지 못해(이 bash 에 없거나, 파일 설명자 · 메모리 · 프로세스 수가 모자라 명령 치환이 실패) root 셸의 환경을 정리할 수 없습니다 — 서비스 계정으로 넘기지 않고 멈춥니다." >&2
     return 1
   fi
   # G2 후속 반증 4회차 U-2(재현): 예전 '< <(compgen -e)' 는 /dev/fd 가 없으면 읽기가 실패해 아무것도 떼지 않고 0 을 돌려줬다(실패 열림) —
-  #   명령 치환(파이프)으로 받되 끝 표지('.')로 받았는지 확인하고, 변수 안에서 줄로 나눈다(리다이렉트 · 글롭 없음). 떼고 나서 한 번 더 읽어
-  #   허용 목록 밖 이름 · 내보낸 함수가 남았으면 실패한다 — 정리를 확인하지 못하면 서비스 계정으로 내리지 않는다.
+  #   명령 치환(파이프)으로 받되 끝 표지('.')로 받았는지 확인한다. 떼고 나서 한 번 더 읽어 허용 목록 밖 이름 · 내보낸 함수가 남았으면 실패한다.
+  #   반증 5회차 V-1(재현): 끝 표지는 이중 잠금이 아니다 — 명령 치환 실패가 위 compgen 확인 뒤에 시작되면(메모리 · pids 고갈) 두 회차가 모두 빈 목록을 읽어
+  #   사후 확인도 지나간다. 표지 확인이 유일한 잠금이다(시험 G2g 의 DEBUG 덫 갈래).
+  #   반증 5회차 V-3: 줄마다 나머지를 복사하던 나누기는 큰 환경에서 제곱(1만 6천 개 21초) — 이름은 식별자(글롭 · 공백 글자 없음)라 단어 나누기로 한 번에 돈다.
+  #   식별자 밖 글자가 섞였으면(있을 수 없지만 글롭이 끼면 다른 이름을 뗀다) 실패한다.
   local __vp_scrub_l="" __vp_scrub_r=""
   for __vp_scrub_r in scrub check; do
     __vp_scrub_l="$(compgen -e; echo .)"
-    if [[ "$__vp_scrub_l" != *. ]]; then echo "✖ root 셸의 환경 목록을 읽지 못해 서비스 계정으로 넘기지 않고 멈춥니다." >&2; return 1; fi
-    __vp_scrub_l="${__vp_scrub_l%.}"$'\n'
-    while [[ -n "$__vp_scrub_l" ]]; do
-      __vp_scrub_n="${__vp_scrub_l%%$'\n'*}"; __vp_scrub_l="${__vp_scrub_l#*$'\n'}"
+    if [[ "$__vp_scrub_l" != . && "$__vp_scrub_l" != *$'\n'. ]]; then echo "✖ root 셸의 환경 목록을 읽지 못해 서비스 계정으로 넘기지 않고 멈춥니다." >&2; return 1; fi
+    __vp_scrub_l="${__vp_scrub_l%.}"
+    case "$__vp_scrub_l" in *[!A-Za-z0-9_$'\n']*) echo "✖ root 셸의 환경 목록에 변수 이름이 아닌 글자가 있어 서비스 계정으로 넘기지 않고 멈춥니다." >&2; return 1 ;; esac
+    for __vp_scrub_n in $__vp_scrub_l; do
       case "$__vp_scrub_n" in
-        ''|PATH|TERM|LANG|LANGUAGE|LC_*|TZ|SECRETS_KEY|SUDO_USER) ;;
+        PATH|TERM|LANG|LANGUAGE|LC_*|TZ|SECRETS_KEY|SUDO_USER) ;;
         *) if [[ "$__vp_scrub_r" == check ]]; then echo "✖ root 셸의 환경 변수 '$__vp_scrub_n' 을(를) 정리하지 못해 서비스 계정으로 넘기지 않고 멈춥니다." >&2; return 1; fi
            export -n -- "$__vp_scrub_n" 2>/dev/null || true ;;
       esac
     done
+    # 내보낸 함수 — bash -p 라 환경의 함수는 들어오지 않아 보통 0개다(이 셸이 export -f 한 것만). 함수 이름에는 글롭 글자가 올 수 있어 줄 단위로 나눈다.
     __vp_scrub_l="$(declare -Fx; echo .)"
-    if [[ "$__vp_scrub_l" != *. ]]; then echo "✖ root 셸의 함수 목록을 읽지 못해 서비스 계정으로 넘기지 않고 멈춥니다." >&2; return 1; fi
-    __vp_scrub_l="${__vp_scrub_l%.}"$'\n'
+    if [[ "$__vp_scrub_l" != . && "$__vp_scrub_l" != *$'\n'. ]]; then echo "✖ root 셸의 함수 목록을 읽지 못해 서비스 계정으로 넘기지 않고 멈춥니다." >&2; return 1; fi
+    __vp_scrub_l="${__vp_scrub_l%.}"
     while [[ -n "$__vp_scrub_l" ]]; do
       __vp_scrub_f="${__vp_scrub_l%%$'\n'*}"; __vp_scrub_l="${__vp_scrub_l#*$'\n'}"
       [[ -n "$__vp_scrub_f" ]] || continue
@@ -349,7 +353,8 @@ vp_env_scrub() {
       export -nf -- "$__vp_scrub_n" 2>/dev/null || true
     done
   done
-  umask "$(printf '%03o' "$(( 8#$(umask) | 8#022 ))")"
+  # 반증 5회차 V-2: 예전 'umask "$(… $(umask) | 022 …)"' 는 명령 치환이 실패하면 umask 를 그대로 둔 채 0 이었다 — 기호 모드는 지금 값을 읽지 않는다.
+  umask go-w || { echo "✖ umask 를 022 와 합치지 못해 서비스 계정으로 넘기지 않고 멈춥니다." >&2; return 1; }
   return 0
 }
 
