@@ -581,13 +581,22 @@ api.get('/tools/storage/devices/import/test/:id', csvPerm, adminOnly, fullScopeO
   res.json({ ok: true, ...run });
 });
 
+/**
+ * 데모 계정 판본 — 장비 하나를 보는 조회는 데모(mock-) 장비만(사람 장비는 404 — 있다는 사실도 알리지 않는다). 판정 코어는 auth/demoGuest.isDemoGuest + mock/demo/storage.isDemoId.
+ * 반증 5회차 M-2(재현): 영역 현황(/areas) · 원문(/areas/json)만 이 가드가 없어 adminOnly 라 operator 판본이 없는데 데모 계정(role admin)이
+ *   사람 장비의 수집 원문(관리 IP · 계정 이름이 실린 API 응답)을 받았다 — 같은 장비 조회(node-load 등)와 같은 가드를 단다.
+ */
+const demoGuard = (req, res, id) => { if (isDemoGuest(req.user) && !isDemoId(id)) { res.status(404).json({ ok: false, error: 'not-found' }); return true; } return false; };
+
 /** 영역별 수집 현황 + 원문(이 노드 DB — 중앙 수집 장비 전용. 엣지 장비 원문은 엣지 DB 에 있음). */
 api.get('/tools/storage/devices/:id/areas', adminOnly, fullScopeOnly, async (req, res) => {
+  if (demoGuard(req, res, String(req.params.id || ''))) return;
   res.json({ db: await dbAvailable(), labels: AREA_LABEL, rows: await areaSummary(req.params.id) });
 });
 
 /** 영역 원문 JSON 1건 — ?endpoint= (DB api_latest 최신본, 512KB 절단 표기). */
 api.get('/tools/storage/devices/:id/areas/json', adminOnly, fullScopeOnly, async (req, res) => {
+  if (demoGuard(req, res, String(req.params.id || ''))) return;
   const row = await areaJson(req.params.id, String(req.query.endpoint || ''));
   if (!row) return res.status(404).json({ ok: false, reason: '해당 엔드포인트의 저장된 원문이 없습니다(엣지 수집 장비면 원문은 엣지 DB 에 있습니다).' });
   res.json({ ok: true, ...row });
@@ -654,7 +663,6 @@ function sampleIntervalOf(dev, devs) {
 }
 /** 원시 보존 밖의 '원시' 창은 시간 요약 1시간 칸으로(원시 폴백이 아니라 요약으로 내려간다 — historyRollup 규약). */
 const kindOutsideRaw = (start, kind, bucketMs, rawCut) => (kind === 'raw' && start < rawCut ? { kind: 'bucket', bucketMs: NL_HOUR_MS } : { kind, bucketMs });
-const demoGuard = (req, res, id) => { if (isDemoGuest(req.user) && !isDemoId(id)) { res.status(404).json({ ok: false, error: 'not-found' }); return true; } return false; };
 
 api.get('/tools/storage/devices/:id/node-load', toolsPerm, fullScopeOnly, async (req, res) => {
   const id = String(req.params.id || '');
