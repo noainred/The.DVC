@@ -9,7 +9,10 @@
  *   · 데모 Director = 데모 모드(service.isDemoActive — mock ∧ 사람 Director 0개)일 때 effectiveSettings 가 만든 **메모리** Director(mock/demo/bareos.js demoSettings).
  *     사람이 Director 를 하나라도 등록하면 effectiveSettings 는 실제 설정이고 그 안의 Director 는 모두 사람 것이다 — 그래서 데모 계정에 보이는 Director 는 0개다.
  *     id 모양(dir_demo_)으로 가르지 않는다: 설정 파일 복원 · 손편집으로 같은 모양의 id 가 실제 설정에 들어와도 그것은 사람이 둔 Director 다.
- *   · 그룹 · 재해 복구 회차 · 복원 검증 회차는 **보이는 Director 의 것만**(ownerDirectorId — 저장된 id, 없으면 그 vCenter 의 매핑). 지운 Director 의 기록은 뺀다.
+ *   · 그룹 · 재해 복구 회차 · 복원 검증 회차는 **보이는 Director 의 것만**(ownerDirectorId — 저장된 id 만). 지운 Director 의 기록 · Director 를 모르는 옛 기록은 뺀다
+ *     (G7 후속 N-3: 옛 기록을 '지금의 매핑' 으로 판정하면 매핑을 바꾼 뒤 다른 Director 의 기록이 데모 Director 것으로 보인다 — 모르면 뺀다).
+ *   · 사람 Director 를 가린 판본의 안내 문구는 DEMO_DIRECTOR_HIDDEN_TEXT 하나(G7 후속 S-2 — '설정에 없습니다 · 매핑하세요 · 먼저 묶으세요' 같은 설정 안내는
+ *     사실이 아니다: 설정에는 Director 가 있고 데모 계정에만 보이지 않는다). 매핑된 vCenter 와 아닌 vCenter 가 같은 글자라 매핑 여부도 드러나지 않는다.
  *   · 백업 대상 원장 행은 기존 판정 그대로(routes/api/bareosBackup.js bareosJobShownTo — demo:true).
  *   · 다른 역할(operator · 관리자 · 범위 계정)은 이 모듈을 타지 않는다 — 호출부(bareosSettingsFor)가 isDemoGuest 로 가른다.
  * 순수 함수만 둔다(설정 · 원장을 읽지 않는다 — 호출부가 넘긴다).
@@ -30,12 +33,18 @@ export function demoDirectorSettings(settings, demoActive) {
   return { settings: { ...s, directors: [], sites: [] }, omitted: { directors: directors.length, sites: sites.length } };
 }
 
-/** 그룹 · 재해 복구 회차의 Director — 저장된 directorId(글자만), 없으면(옛 기록) 그 vCenter 의 매핑. 모르면 ''. */
-export function ownerDirectorId(x, settings) {
-  const id = typeof x?.directorId === 'string' ? x.directorId : '';
-  if (id) return id;
-  const site = arr(settings?.sites).find((s) => s?.vcenterId === x?.vcenterId);
-  return site && typeof site.directorId === 'string' ? site.directorId : '';
+/**
+ * 사람 Director 를 가린 데모 판본의 안내(등록 후보 사유 · 재해 복구 점검 칸 · 그룹 트리 VM 사유) — 백틱 · 대문자 변환 없음(BoldText 규약).
+ * 웹 화면의 뺀 수 안내(web/src/views/demoOmitText.js demoOmitNote — '데모 계정에는 사람이 등록한 … 표시하지 않습니다')와 같은 꼴.
+ */
+export const DEMO_DIRECTOR_HIDDEN_TEXT = '데모 계정에는 사람이 등록한 Director 를 표시하지 않습니다 — 데모 계정은 데모 Director 만 봅니다';
+
+/**
+ * 그룹 · 재해 복구 회차 · 복원 검증 회차의 Director — 저장된 directorId(글자만). 없으면(옛 기록) ''(모른다 → 데모 판본에서 뺀다).
+ * G7 후속 N-3: 지금의 vCenter 매핑으로 거슬러 판정하지 않는다(매핑을 바꾸면 다른 Director 의 기록이 된다). settings 인자는 호출부 호환용으로 받기만 한다.
+ */
+export function ownerDirectorId(x, _settings) {
+  return typeof x?.directorId === 'string' ? x.directorId : '';
 }
 
 /** 설정의 Director id 집합. */

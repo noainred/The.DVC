@@ -60,7 +60,7 @@ import { isSshAuthError, isSshHostKeyError } from '../../proxy/sshExec.js';
 import { tryLockJob, unlockJob, tryHoldNames, releaseNames, heldRestoreNames, restoreNameKey } from '../../bareos/jobLocks.js';
 import { jobPolicyResolver, policyRev } from '../../bareos/policy.js';
 import { listGroups, groupsLoadError, groupsRev } from '../../bareos/groups.js';
-import { demoDirectorSettings, ownerDirectorId, directorIdSet } from '../../bareos/demoView.js';   // 보안 잔여 11-27 G7: 데모 계정의 Bareos 판본 = 데모 Director 만
+import { demoDirectorSettings, ownerDirectorId, directorIdSet, DEMO_DIRECTOR_HIDDEN_TEXT } from '../../bareos/demoView.js';   // 보안 잔여 11-27 G7: 데모 계정의 Bareos 판본 = 데모 Director 만
 import { getMarks, marksUnreadable, marksRev } from '../../veeam/backupMarks.js';
 import { registryHosts, vcHostOf } from '../../bareos/vcHost.js';
 import { scopeSig } from '../../util/scopeSig.js';
@@ -293,12 +293,23 @@ export const bareosJobShownTo = (user, j) => !isDemoGuest(user) || j?.demo === t
  *   이 사용자에게 쓰는 Bareos 설정. 데모 계정은 **데모 Director 만**(bareos/demoView.js — 데모 모드가 아니면 Director · 법인 매핑 0개, 뺀 수는 omitted).
  *   다른 역할은 effectiveSettings 그대로(omitted 0 · demoView false). 모든 Bareos 조회 GET 이 이 함수 하나로 설정을 받는다(목록 · 그룹 · 진행 현황 · 재해 복구 · 검증).
  *   full = 거르기 전 설정(뺀 수를 범위 안에서 세는 용도 — 내부 전용 · 비밀번호 포함이라 응답에 싣지 않는다).
- * @returns {{ settings: object, full: object, omitted: { directors: number, sites: number }, demoView: boolean }}
+ *   G7 후속(반증 S-2): hidden = 데모 판본인데 데모 모드가 아니다(사람 설정의 Director · 매핑을 비웠다). 그 판본의 '묶여 있지 않습니다 · 매핑하세요' 같은
+ *   설정 안내는 사실이 아니라(설정에는 있다 — 데모 계정에만 보이지 않는다) 호출부가 DEMO_DIRECTOR_HIDDEN_TEXT 로 바꾼다(bareosEligibility · dr/check).
+ * @returns {{ settings: object, full: object, omitted: { directors: number, sites: number }, demoView: boolean, hidden: boolean }}
  */
 export function bareosSettingsFor(user) {
   const settings = effectiveSettings();
-  if (!isDemoGuest(user)) return { settings, full: settings, omitted: { directors: 0, sites: 0 }, demoView: false };
-  return { ...demoDirectorSettings(settings, isDemoActive()), full: settings, demoView: true };
+  if (!isDemoGuest(user)) return { settings, full: settings, omitted: { directors: 0, sites: 0 }, demoView: false, hidden: false };
+  const active = isDemoActive();
+  return { ...demoDirectorSettings(settings, active), full: settings, demoView: true, hidden: active !== true };
+}
+/**
+ * G7 후속(반증 S-2): 이 판본의 등록 가능 판정 — eligibility 그대로, 사람 Director 를 가린 데모 판본(view.hidden)의 '묶여 있지 않습니다' 사유만 중립 문구로.
+ *   (가린 판본에는 매핑이 0개라 모든 vCenter 가 같은 사유 — 매핑된 vCenter 와 아닌 vCenter 가 같은 글자다.)
+ */
+export function bareosEligibility(vm, view) {
+  const el = eligibility(vm, view.settings);
+  return view?.hidden === true && el.code === 'no-site' ? { ...el, reason: DEMO_DIRECTOR_HIDDEN_TEXT } : el;
 }
 /**
  * G7: 기록(그룹 · 재해 복구 회차 · 복원 검증 회차)이 이 판본에 보이는가 — 데모 판본이면 보이는 Director(bareosSettingsFor 의 settings)의 것만, 그 밖은 모두.
@@ -898,11 +909,14 @@ api.get('/tools/bareos-backup/vm-candidates', adminOnly, (req, res) => {
   if (!vcenterId) return res.status(400).json({ ok: false, reason: 'vCenter 를 고르세요.' });
   const a = bareosAccess(req.user, vcenterId, { write: false });
   if (a) return res.status(404).json({ ok: false, reason: 'vCenter 를 찾을 수 없습니다.' });
-  const { settings } = bareosSettingsFor(req.user);   // G7: 데모 계정은 데모 Director 매핑만(아니면 '묶이지 않음')
+  // G7: 데모 계정은 데모 Director 매핑만. G7 후속(반증 S-2 · 재현): 사람 Director 를 가린 판본은 '먼저 묶으세요' 대신 중립 문구 · 뺀 수(demoMasked.directors)
+  //   — 매핑된 vCenter 와 아닌 vCenter 가 같은 응답(director null · mapped false · mappingMissing null)이라 사람 Director 매핑 여부가 드러나지 않는다.
+  const view = bareosSettingsFor(req.user);
+  const { settings } = view;
   const registered = new Set(listJobs().filter((j) => j.vcenterId === vcenterId && bareosJobShownTo(req.user, j)).map((j) => j.vmId));
   const all = (store.get()?.vms || []).filter((v) => String(v.vcenterId) === vcenterId);
   const rows = all.slice().sort((x, y) => String(x.name).localeCompare(String(y.name))).slice(0, MAX_CANDIDATES).map((v) => {
-    const el = eligibility(v, settings);
+    const el = bareosEligibility(v, view);
     return { id: v.id, name: v.name, powerState: v.powerState, template: !!v.template, dc: v.vcDcPath ?? null, folder: v.folderPath ?? null, ...osFields(v), gpuDev: vmGpuMark(v), eligible: el.ok, reason: el.ok ? '' : el.reason, registered: registered.has(v.id) };
   });
   const site = settings.sites.find((s) => s.vcenterId === vcenterId);
@@ -914,6 +928,7 @@ api.get('/tools/bareos-backup/vm-candidates', adminOnly, (req, res) => {
     director: dir ? { id: dir.id, name: dir.name, ready: isDemoActive() || !!directorConn(dir).conn, missing: isDemoActive() ? [] : (directorConn(dir).missing || []) } : null,
     mappingMissing: site ? siteMissing(site) : null,
     maxBulk: MAX_BULK, jobsLeft: Math.max(0, MAX_JOBS - listJobs().length),
+    ...demoMaskedFields({ directors: view.hidden ? view.omitted.directors : 0 }),
   });
 });
 
@@ -1485,7 +1500,8 @@ api.get('/tools/bareos-backup/dr/check', adminOnly, (req, res) => {
   if (!vcenterId) return res.status(400).json({ ok: false, reason: '법인(vCenter)을 고르세요.' });
   if (bareosAccess(req.user, vcenterId, { write: false }) === 404) return res.status(404).json({ ok: false, reason: '그 vCenter 를 찾을 수 없습니다.' });
   { const le = registryLoadError(); if (le) return res.status(503).json({ ok: false, code: 'registry-unreadable', reason: `백업 대상 원장을 읽지 못했습니다(${unreadableNote(le, { short: true })} · 서비스 점검에서 확인).` }); }
-  const { settings } = bareosSettingsFor(req.user);   // G7: 데모 계정은 데모 Director 만 · 대상은 목록과 같은 판정
+  const sv = bareosSettingsFor(req.user);   // G7: 데모 계정은 데모 Director 만 · 대상은 목록과 같은 판정
+  const { settings } = sv;
   const site = settings.sites.find((x) => String(x.vcenterId) === vcenterId) || null;
   const director = site?.directorId ? directorById(site.directorId, settings) : null;
   const dirPoll = director ? (pollerStatus().directors || {})[director.id] || null : null;
@@ -1498,7 +1514,13 @@ api.get('/tools/bareos-backup/dr/check', adminOnly, (req, res) => {
       c.detail = c.state === 'warn' ? '채워져 있음 — 매핑의 vCenter 주소가 포탈 등록 주소와 다릅니다(값은 전체 범위 관리자가 확인 · 실제 접속은 FD INI 의 vcserver 가 우선합니다)' : '채워져 있음';
     }
   }
-  res.json({ ok: true, vcenterId, directorId: director?.id || null, ...view });
+  // G7 후속(반증 S-2 · 재현): 사람 Director 를 가린 데모 판본 — 'Director 가 설정에 없습니다 — 매핑하세요' · '… 이(가) 없습니다 — 채우세요' 는 사실이 아니다(설정에는 있다).
+  //   가린 판본은 매핑이 0개라 두 칸은 늘 ✕(bad — 데모 계정은 이 법인으로 보낼 수 없다 · 화면의 보내기 막기를 열지 않는다) — 글자만 중립 문구로 바꾼다.
+  //   매핑된 vCenter 와 아닌 vCenter 가 같은 글자다.
+  if (sv.hidden) {
+    for (const c of view.checks) if (c.key === 'director' || c.key === 'site') c.detail = DEMO_DIRECTOR_HIDDEN_TEXT;
+  }
+  res.json({ ok: true, vcenterId, directorId: director?.id || null, ...view, ...demoMaskedFields({ directors: sv.hidden ? sv.omitted.directors : 0 }) });
 });
 
 /* ───────────────────────── 재해 복구 2차 — 복구 순서(단계 자동 실행 · bareos/drRunner.js) ───────────────────────── */

@@ -219,7 +219,7 @@ export function eligibility(vm, settings) {
   if (vm.template) return { ok: false, reason: '템플릿은 백업할 수 없습니다(스냅샷을 만들 수 없음 — Bareos 플러그인 제약).' };
   if (!vm.vcDcPath || !vm.folderPath) return { ok: false, reason: '인벤토리에 데이터센터·폴더 경로가 없습니다(vApp 안의 VM 이거나 SOAP 수집 전 — 다음 수집 뒤 다시 보세요).' };
   const site = siteFor(vm.vcenterId, settings);
-  if (!site) return { ok: false, reason: '이 vCenter 가 어느 법인 Director 에도 묶여 있지 않습니다 — 설정 › 백업 › Bareos 백업 서버 › Director 에서 먼저 묶으세요.' };
+  if (!site) return { ok: false, code: 'no-site', reason: '이 vCenter 가 어느 법인 Director 에도 묶여 있지 않습니다 — 설정 › 백업 › Bareos 백업 서버 › Director 에서 먼저 묶으세요.' };   // G7 후속 S-2: code — 데모 판본(사람 Director 를 가린 설정)은 이 사유를 중립 문구로 바꾼다(routes/api/bareosBackup.js bareosEligibility)
   const director = directorById(site.directorId, settings);
   if (!director) return { ok: false, reason: '이 vCenter 를 묶은 Director 가 설정에 없습니다 — 설정 › 백업 › Bareos 백업 서버 › Director 에서 확인하세요.' };
   const miss = siteMissing(site);

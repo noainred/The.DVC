@@ -4,11 +4,11 @@
 // 그룹 VM 중 잡이 없는 VM 은 저장 때 **Director 스케줄 없이** 등록한다(그룹 스케줄과 Director 스케줄이 겹쳐 두 번 돌지 않게).
 import { requireRole, verifyUserOtp, getUser } from '../../auth/auth.js';
 import { config } from '../../config.js';
-import { isDemoGuest, demoAccountView } from '../../auth/demoGuest.js';
+import { isDemoGuest, demoAccountView, DEMO_ONLY_REASON } from '../../auth/demoGuest.js';
 import { store } from '../../store.js';
 import { logAudit } from '../../audit.js';
-import { bareosAccess, sendBareosErr, MAX_BULK, bareosSettingsFor, bareosRecordShown, bareosJobShownTo, demoMaskedFields } from './bareosBackup.js';
-import { effectiveSettings, isDemoActive, eligibility, createBackupTargets, onDirector } from '../../bareos/service.js';
+import { bareosAccess, sendBareosErr, MAX_BULK, bareosSettingsFor, bareosRecordShown, bareosJobShownTo, demoMaskedFields, bareosEligibility } from './bareosBackup.js';
+import { effectiveSettings, isDemoActive, createBackupTargets, onDirector } from '../../bareos/service.js';
 import { relayLimits } from '../../bareos/edgeOps.js';
 import { directorById, directorConn, siteMissing } from '../../bareos/settings.js';
 import { jobDigests, MAX_JOBS, registryLoadError } from '../../bareos/registry.js';
@@ -204,7 +204,7 @@ api.get('/tools/bareos-backup/groups/tree', adminOnly, (req, res) => {
     seen.add(vm.id);
     const j = jobs.get(vm.id);
     const method = marksKnown ? String(marks[vm.id]?.method || '') : null;
-    const el = j ? null : eligibility(vm, settings);
+    const el = j ? null : bareosEligibility(vm, view);   // G7 후속(반증 S-2): 사람 Director 를 가린 데모 판본은 '먼저 묶으세요' 대신 중립 문구
     vms.push({
       id: vm.id, name: String(vm.name || ''), folder: String(vm.folder || ''), power: vm.powerState || '', gb: gbOf(vm.storageGB),
       method, b: bareosVmView(j, method || '') ?? null,
@@ -232,7 +232,7 @@ api.get('/tools/bareos-backup/groups/tree', adminOnly, (req, res) => {
     ok: true, vcenterId, vcName: vc?.name || vcenterId, now, tz: serverTz(), clocks: clockInfo(now), catchupMs: CATCHUP_MS,
     director: si.view ? { ...si.view, ...dirSt } : null, directorState: dirSt, mapped: !!si.site && !si.mappingMissing?.length, mappingMissing: si.mappingMissing, siteDefaults: si.site ? { storage: si.site.storage, pool: si.site.pool, schedule: si.site.schedule || '' } : null,
     writable: bareosAccess(req.user, vcenterId) === 0, marksKnown,
-    ...demoMaskedFields({ groups: allGroups.length - groups.length }),
+    ...demoMaskedFields({ groups: allGroups.length - groups.length, directors: view.hidden ? view.omitted.directors : 0 }),   // G7 후속 S-2: 가린 Director 수(화면이 '묶여 있지 않습니다' 대신 이 안내)
     groupsLoadError: !!groupsLoadError(), registryLoadError: !!registryLoadError(),
     groupsReadError: !!groupsLoadError()?.readError, registryReadError: !!registryLoadError()?.readError, // 읽기 오류(원본 그대로 · 보존본 없음)면 화면이 조치를 가른다(랙 17회차 F1)
     limits: { maxMembers: MAX_MEMBERS, maxGroups: MAX_GROUPS, firesKeep: FIRES_KEEP, maxBulk: MAX_BULK, jobsLeft: Math.max(0, MAX_JOBS - jobDigests().length) },
@@ -267,8 +267,11 @@ api.get('/tools/bareos-backup/groups/tree', adminOnly, (req, res) => {
 api.get('/tools/bareos-backup/groups/options', adminOnly, async (req, res) => {
   const vcenterId = String(req.query.vcenterId || '');
   if (bareosAccess(req.user, vcenterId, { write: false })) return res.status(404).json({ ok: false, reason: 'vCenter 를 찾을 수 없습니다.' });
-  // G7: 이 라우트는 데모 판본 설정으로 바꾸지 않는다 — 사람 Director 에 묶인 vCenter 면 아래 readDirector({ demoOnly }) 가 접속 전에 403(데모 판본 규칙 · bareosGroups2830 ② H1).
-  //   데모 판본 설정으로 가르면 409 '먼저 묶으세요'(설정 안내)가 나가 데모 계정에 틀린 조치를 말한다.
+  // G7: 이 라우트는 데모 판본 설정으로 바꾸지 않는다 — 데모 판본 설정으로 가르면 409 '먼저 묶으세요'(설정 안내)가 나가 데모 계정에 틀린 조치를 말한다.
+  // G7 후속(반증 N-1 · 재현): 사람 Director 가 하나라도 있으면(데모 모드가 아니면) 데모 계정은 **vCenter 와 상관없이** 같은 403(데모 전용) — 접속 전 · 매핑을 보기 전.
+  //   전에는 매핑된 vCenter 는 readDirector({ demoOnly }) 의 403, 안 된 vCenter 는 409 '먼저 묶으세요' 로 갈려 사람 Director 매핑 여부가 드러났다.
+  //   데모 모드(사람 Director 0개)에서는 그대로 데모 Director 카탈로그 · 매핑 안내(데모 설정의 사실)다. readDirector 의 demoOnly 는 이중 잠금으로 남긴다.
+  if (isDemoGuest(req.user) && !isDemoActive()) return sendBareosErr(res, { code: 'demo-only', message: DEMO_ONLY_REASON });
   const si = siteInfo(vcenterId, effectiveSettings());
   if (!si.site || !si.view) return res.status(409).json({ ok: false, reason: '이 vCenter 가 어느 법인 Director 에도 묶여 있지 않습니다 — 설정 › 백업 › Bareos 백업 서버 › Director 에서 먼저 묶으세요.' });
   try {
