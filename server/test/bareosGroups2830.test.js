@@ -471,6 +471,65 @@ test('⑤ 화면 반증 6회차 S6-2 — 설정 파일을 못 읽으면 회차�
   for (const j of registry.listJobs()) registry.patchJob(j.id, { pending: null });
 });
 
+test('⑤ 화면 반증 7회차 N7-3 — 보류가 따라잡는 범위를 넘기면 그 회차의 놓침 사유는 held(포탈은 켜져 있었다) · 보류 없던 놓침과 재시작 앞의 회차는 down', async () => {
+  for (const j of registry.listJobs()) registry.patchJob(j.id, { pending: null });
+  const ST = await import('../src/bareos/settings.js');
+  const f = path.join(tmp, 'bareos.json');
+  const g = groups.getGroup(G1);
+  const H = 7 * 3_600_000;   // 따라잡는 범위(6시간)를 넘긴다
+  const breakSet = () => { fs.renameSync(f, `${f}.n73`); fs.mkdirSync(f); ST._resetForTest(); };
+  const fixSet = () => { fs.rmSync(f, { recursive: true, force: true }); fs.renameSync(`${f}.n73`, f); ST._resetForTest(); };
+  const warn = console.warn; console.warn = () => {};
+  try {
+    // ① 훑기 → 보류(그 회차가 돌 차례가 된다) → 회복이 범위를 넘김: held
+    const s1 = S.nextSlot(g.schedule, Date.now() + 5 * 86_400_000);
+    await runner.groupTick(s1.at - 30_000);   // 보류 앞의 실제 훑기(그보다 앞 회차의 놓침은 여기서 정리된다)
+    assert.ok(!groups.getGroup(G1).lastKey || groups.getGroup(G1).lastKey < s1.key, '시험 전제: 그 회차는 아직 처리 전');
+    breakSet();
+    try { const h = await runner.groupTick(s1.at + 30_000); assert.equal(h.held, 'settings-unreadable'); } finally { fixSet(); }
+    const r1 = await runner.groupTick(s1.at + H);
+    assert.ok(r1.missed.includes(G1), JSON.stringify(r1));
+    assert.deepEqual([groups.getGroup(G1).missed.key, groups.getGroup(G1).missed.reason], [s1.key, 'held'], '보류 중 범위를 넘긴 회차 — 포탈이 꺼져 있던 것이 아니다');
+    // ② 보류 없이 범위를 넘긴 놓침: down(예전대로)
+    const s2 = S.nextSlot(g.schedule, s1.at + 2 * 86_400_000);
+    const r2 = await runner.groupTick(s2.at + H);
+    assert.ok(r2.missed.includes(G1), JSON.stringify(r2));
+    assert.deepEqual([groups.getGroup(G1).missed.key, groups.getGroup(G1).missed.reason], [s2.key, 'down'], '보류가 풀린 뒤의 놓침은 held 로 남지 않는다');
+    // ③ 재시작 직후 바로 보류 — 보류를 처음 본 시각보다 앞의 회차(포탈이 꺼져 있던 동안)는 down
+    const s3 = S.nextSlot(g.schedule, s2.at + 2 * 86_400_000);
+    runner._resetGroupRunnerForTest();
+    breakSet();
+    try { const h = await runner.groupTick(s3.at + H); assert.equal(h.held, 'settings-unreadable'); } finally { fixSet(); }
+    const r3 = await runner.groupTick(s3.at + H + 60_000);
+    assert.ok(r3.missed.includes(G1), JSON.stringify(r3));
+    assert.deepEqual([groups.getGroup(G1).missed.key, groups.getGroup(G1).missed.reason], [s3.key, 'down'], '재시작 앞의 회차는 보류가 아니라 꺼짐');
+    // ④ 그룹 파일 못 읽음 보류도 같다(N7-3 — 그룹 · 원장 못 읽음 보류에도 있던 꼴)
+    const s4 = S.nextSlot(g.schedule, s3.at + 2 * 86_400_000);
+    await runner.groupTick(s4.at - 30_000);
+    const gf = path.join(tmp, 'bareos-groups.json');
+    const raw = fs.readFileSync(gf, 'utf8');
+    groups._resetGroupsForTest?.();
+    fs.renameSync(gf, `${gf}.n73`); fs.mkdirSync(gf); groups._resetGroupsForTest?.();
+    try {
+      assert.ok(groups.groupsLoadError(), '시험 전제: 그룹 파일 읽기 오류');
+      const h = await runner.groupTick(s4.at + 30_000); assert.equal(h.scanned, false);
+    } finally { fs.rmSync(gf, { recursive: true, force: true }); fs.writeFileSync(gf, raw); fs.rmSync(`${gf}.n73`, { force: true }); groups._resetGroupsForTest?.(); }
+    assert.equal(groups.groupsLoadError(), null, '시험 정리: 그룹 파일 회복');
+    const r4 = await runner.groupTick(s4.at + H);
+    assert.ok(r4.missed.includes(G1), JSON.stringify(r4));
+    assert.equal(groups.getGroup(G1).missed.reason, 'held', '그룹 파일 못 읽음 보류 중 범위를 넘긴 회차도 held');
+    // 화면 문구 — 서버가 적는 사유마다 웹 MISSED_REASON 에 글이 있다(없으면 화면이 'down' 글 '포탈이 꺼져 있었음' 으로 떨어진다)
+    const tab = fs.readFileSync(new URL('../../web/src/views/tools/BareosGroupsTab.jsx', import.meta.url), 'utf8');
+    const map = tab.match(/const MISSED_REASON = \{([^}]*)\};/)?.[1] || '';
+    for (const k of ['down', 'held', 'edited', 'skipped', 'stopped']) assert.match(map, new RegExp(`\\b${k}: '`), `웹 MISSED_REASON.${k}`);
+    assert.match(map, /held: '예약을 보류하던 중이었음/);
+  } finally {
+    console.warn = warn;
+    if (fs.existsSync(`${f}.n73`)) fixSet();
+  }
+  for (const j of registry.listJobs()) registry.patchJob(j.id, { pending: null });
+});
+
 test('⑥ 검토 L3·L4 — 보내지 못함 · 실패 · 결과 모름을 나눈다(순수)', () => {
   assert.equal(runner.chunkErrorState({ code: 'auth-stopped' }), 'notsent');
   assert.equal(runner.chunkErrorState({ code: 'connect' }), 'notsent');

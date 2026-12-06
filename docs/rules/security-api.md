@@ -1014,13 +1014,15 @@
         관측 `mapped: null · state: 'unreadable' · resultsKnown: false` · 정기 보고 3절은 그 법인을 (법인, Bareos) 모름으로(`periodic/backupService.js`). 웹: 현황 배너 · 칩 '설정 못 읽음 — 법인 N곳 결과 모름' ·
         법인 메모 · 일정 주석 · 세부 '결과 모름(설정 파일 못 읽음)'. 일일 요약 메일은 만들지 않고 실패로 남긴다(원장 못 읽음과 같은 꼴 — 'Director id 법인 · 모두 모름' 메일 금지).
       - S6-2(재현): 그룹 예약 틱이 빈 설정으로 그 회차를 '놓침' 으로 넘겼다(lastKey 전진 — 회복 뒤에도 그 회차는 돌지 않는다) → 못 읽는 동안 틱 전체 보류(`held: 'settings-unreadable'` · 경고 한 번 · 회복 로그) — `bareosGroups2830` ⑤.
-      - S6-3: 보류 중 시험이 deepEqual 로 전체 모양을 본다. S6-4: 설치 화면 조회(GET settings/install)를 허용 목록에서 뺐다(대상마다 '설치(Director 없음)' 로 보였다 — 설치 화면은 오류 상자로 503 사유를 보인다).
+      - ~~S6-3: 보류 중 시험이 deepEqual 로 전체 모양을 본다.~~ (정정 — 7회차 N7-5: 실제 S6-3 은 '허용 목록 구성원을 개수만 고정(바꿔 넣기 변이 생존)' 이었고, 그 수정(허용 목록 `deepEqual`)은
+        시험 주석에 'S6-4' 로 붙어 있다 — 수정 자체는 있고 변이가 잡힌다.) S6-4: 설치 화면 조회(GET settings/install)를 허용 목록에서 뺐다(대상마다 '설치(Director 없음)' 로 보였다 — 설치 화면은 오류 상자로 503 사유를 보인다).
         웹 Director 줄(`bareosText.directorLine`)은 `settingsLoadError` 면 '**Director 모름**' — 'Director 가 설정되지 않았습니다 — 추가하세요' 라고 하지 않는다.
       - N6-1(재현): 데모 통과는 **관리자 전용**(`requireRole('admin')` 태그 하나) 라우트만(`bareosSettingsGateDemoPass` — 태그 `demoPass:true`) · 도구 권한 라우트 7개(현황 · 세부 · 정책 · 풀 · CSV 둘 · 배지)는 엄격 관문.
         둘째 잠금: 응답 캐시 열쇠에 못 읽음 비트(`bareosViews.setUnreadBit` — 현황 · 세부 · 정책 · 풀 · 진행 현황). 실측 88개 = 데모 통과 73 · 엄격 7 · 허용 8.
       - N6-2(변이 생존): 감싸개가 `use` · `param` · `all` · `route` 를 넘겨 관문을 타지 않는 처리기를 붙일 수 있었다 → 등록 때 던진다(원래 api 에 닿지 않음 — 시험이 대조).
       - N6-3(남김 — 타협): 허용한 멈춤 동작 중 재해 복구 회차 멈춤 · 그룹 회차 중단은 그 버튼을 그리는 조회(`dr/runs` · `groups/tree` · `live`)가 관문에 막혀 화면에서 닿지 않는다(API 로만).
-        실행기가 스스로 멈추고(재해 복구) 그룹 틱이 보류하므로 피해는 작다. 설치 작업 멈춤은 닿는다.
+        실행기가 스스로 멈추고(재해 복구) 그룹 틱이 보류하므로 피해는 작다. ~~설치 작업 멈춤은 닿는다.~~ (정정 — 7회차 N7-2: S6-4 가 설치 화면 조회를 관문 안에 넣어
+        작업을 여는 대상 표가 503 이 되었다 — 허용 목록에 남은 설치 작업 진행 조회 · 멈춤도 API 로만 닿는다. 이어 읽기로 도는 작업은 4단계(`requireSettingsReadable`)에서 멈춘다 — 타협으로 남김.)
       - N6-4(재현): 서비스 점검의 Bareos 폴러 행이 '비활성(설정에서 꺼짐)' 이었다 → 못 읽으면 `enabled` 를 다시 계산하지 않고(켜짐) `warn` + 사유 · 조회 틱은 Director 를 부르지 않고 `settingsUnreadable` 만 남긴다.
       - N6-5: 위 5회차 문단의 409 · 데모 서술을 정정(취소선). health/run 의 인라인 `settingsLoadError` 503 두 곳은 관문 뒤라 닿지 않는 코드다(지우지 않았다 — 관문을 빼면 둘째 잠금).
       - N6-6(변이 생존): 재해 복구 실행기의 못 읽음 멈춤이 파일에 남는지 `bareosDr2` ⑱ 이 `bareos-dr-runs.json` 을 읽어 본다.
@@ -1040,6 +1042,27 @@
       Chromium 8회차(정상 A · 설정 못 읽음 B · 그룹 파일까지 못 읽음 C · 데모 계정 D × 1440/400 — 오류 0 · 넘침 0 · 메인 재판독): B 에서 'Bareos 0' 이 사라졌다. 판독에서 둘을 더 고쳤다 —
       ① 7일 칸 'Bareos ≥0 · Full ≥0'(읽은 몫 0 + 나머지 모름 — 아무것도 말하지 않는다) → '—' ② RPO 가 결과를 모르는 VM 1,917대를 빼고 큰 초록 '100%' 로만 보였다(예전부터 — 모름 비율과 무관하게)
       → 모름이 있으면 '100%*' + 제목에 뺀 수(분모 = 충족 + 미달). 변이 4/4. 펼친 줄 '읽은 일정 중 … 모름' 은 목 데이터의 법인마다 Veeam 잡이 있어 화면에서 보지 못했다(단위 시험만 — 타협).
+    - **화면 반증 7회차(에이전트 — must 0 · should 1 · nit 6) 반영**:
+      - S7-1(재현): 설정이 **손상**(보존본으로 옮김)이면 허용 목록 설정 화면이 '등록한 Director 가 없습니다 — + Director 추가' 를 보였고, 그 추가(POST settings/directors 201)나
+        공통 기본값 저장 한 번이 빈 설정 위에 새 파일을 써 못 읽음 표지를 지웠다 → 관문 · `orphanOf` 잠금이 풀리고 원장의 기존 대상이 모두 아는 Director 가 없는 고아가 됐다(삭제는 원장에서만).
+        → `bareos/settings.js persist` 가 읽기 오류 거절(`assertWritable`) **뒤에** 손상 확정 검사: `resetCorrupt:true`(불리언) 없으면 409 `settings-corrupt-confirm`
+        (라우트가 고아가 될 원장 대상 수 `orphanJobs` — 원장을 못 읽었으면 null). 확정을 넘기는 곳은 설정 라우트 두 곳뿐(설치 작업 · 자동 설정 · 엣지 대행은 확정하지 않는다 — 시험이 소스로 대조) ·
+        확정 저장은 감사에 '손상된 설정 파일을 빈 설정에서 새로 시작(확정)'. 베어메탈 설정 83회차 `confirmLoadError` 와 같은 규약. 화면: 빈 표 '모름 — 보존본 · 복원'(읽기 오류는 권한 · 디스크) ·
+        읽기 오류면 추가 잠금 · 손상이면 확인 대화(고아 수) 뒤 확정으로만 다시 보낸다(`bareosText.sendWithCorruptConfirm` — postJson · putJson 이 409 를 던지지 않고 돌려주는 규약까지 본다).
+        시험 `bareosCorruptConfirm7`(서버 3 · 웹 10) · 문구 훑기(`unreadNote1202`) 예외 1줄(판정 조건과 손상 글을 한 줄에). 변이 20건 중 19 잡힘 · 1 동치(라우트의 `delete b.resetCorrupt` — `pickDirector` 가 모르는 칸을 버린다).
+      - N7-1(재현): 백업 현황 캐시 열쇠 5곳(현황 · 오래됨 · 일정 · 오류 · 세부)에 Bareos 설정 세대 · 못 읽음 비트가 없어 회복 뒤 같은 스냅샷 세대 · 60초 안에는 못 읽음 응답이 나갔다 →
+        `veeam.js bareosSetKey()`(설정 세대 + `bareosViews.setUnreadBit` 하나). 시험 `bareosUnreadDetail7`(읽힘 → 못 읽음 → 회복을 같은 스냅샷 세대에서) · 변이 6/6.
+      - N7-2: 위 6회차 N6-3 줄 정정(설치 작업 멈춤도 화면에서 닿지 않음 — 타협으로 남김).
+      - N7-3(재현 · 판독): 그룹 예약이 보류 중인데 일정 · 세부 '다음 예정' 이 그룹 회차를 예정으로 그렸고, 보류가 따라잡기 범위(6시간)를 넘기면 놓침 사유가 'down'(포탈이 꺼져 있었음)이었다 →
+        `groupRunner` 가 보류 시작(`_heldSince`)과 그 앞의 마지막 훑기(`_lastScanAt`)를 남겨 그 사이에 돌 차례가 된 회차는 **'held'**(예약을 보류하던 중이었음 — 그룹 · 원장 못 읽음 보류도 같다) ·
+        재시작 직후 바로 보류면 보류를 처음 본 시각 앞의 회차는 'down' 그대로. 웹 `MISSED_REASON.held` · 일정 주석 · 세부 배너에 '그룹 예약은 보류 중(그린 그룹 회차는 고쳐질 때까지 돌지 않음)'.
+        시험 `bareosGroups2830` ⑤ N7-3(네 갈래 + 웹 사유 글 대조). 그린 회차를 지우지는 않았다(따라잡기 범위 안에 고쳐지면 그대로 돈다 — 문구로 말한다).
+      - N7-4(변이 K01 · K02 생존): 소비처 분류 시험 ③ 이 세 로더 이름의 중괄호 import 만 봤다 → 두 모듈에서 본문 · 기본 인자에 `loadSettings()` · `effectiveSettings()` 가 있는 **내보낸 함수를 모두 로더로**
+        (손으로 적지 않는다 — `directorById` · `siteFor` · `publicSettings` · `jobDirectorId` …) · `import * as` 는 모든 로더. veeam.js 는 암묵 로더를 설정을 인자로 넘겨서만 부른다(소스 대조).
+        **남긴 것(타협)**: 못 읽음 토큰은 여전히 파일 단위다 — 토큰이 있는 파일에 판정 없는 새 경로를 더하면(K03) 시험이 보지 못한다(경로 단위는 사람 검토 몫).
+      - N7-5: REVIEWED 사유 두 개(install/targets · portalCheck)의 서술을 사실대로 고쳤다(결론은 같다) · 위 6회차 S6-3 줄 정정.
+      - N7-6(변이 F09 · F12 생존): 세부 응답의 `bareosSetUnread`(웹 원인 문구) · 못 읽는 동안 Director 스케줄 회차를 그리지 않는 것(잡의 directorId · 남은 정책 수집본으로 정하지 않는다)을
+        `bareosUnreadDetail7` 이 사람 Director · 매핑 · 잡 · 정책 수집본을 심어 요청으로 본다(읽힘 대조로 헛통과 방지) · 변이 2/2.
 
 - **root 로 넘기는 sudo 는 인자 무제한 명령을 허용하지 않는다 — root 소유 인자 검사 래퍼**(보안 잔여 11-27 M-5 — 2026-09-12 감사 M-5 · 2026-11-08 OLD-1 · 사용자 결정 '래퍼로 제한' ·
   `packaging/offline/vmware-portal-firewall-cmd` → `/usr/local/libexec/vmware-portal-firewall-cmd` · 상세 `server/src/hostaccess/CLAUDE.md` '실행 경계' · 회귀 `server/test/secResidual1127FwWrapper.test.js` 16개 · 변이 45 중 44):

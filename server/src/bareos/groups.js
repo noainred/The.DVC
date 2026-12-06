@@ -12,7 +12,7 @@
  *   lastFire: { key, at, trigger, by, level, total, started, skipped, failed, unknown, halted?, canceled?, items[] } | null,
  *     v2.867 canceled = { at, by, phase:'queued'|'sending'|'running', scope:'fire'|'all', canceled, finished, cleared, failed, unknown, busy, halted, extra, startUnknown? } — 회차 중단
  *     items[].state 에 'canceled'(취소를 보냄) · 'halted'(중단으로 보내지 않음)
- *   missed: { key, at, reason } | null,     // 돌리지 않은 회차 — reason 'down'(포탈이 꺼져 있어 따라잡는 범위를 넘김) · 'edited'(돌 차례에 스케줄을 고침) · 'skipped'(v2.867 중단 때 건너뛰기로 고름)
+ *   missed: { key, at, reason } | null,     // 돌리지 않은 회차 — reason 'down'(포탈이 꺼져 있어 따라잡는 범위를 넘김) · 'held'(7회차 N7-3 — 파일을 못 읽어 예약을 보류하던 중 범위를 넘김) · 'edited'(돌 차례에 스케줄을 고침) · 'skipped'(v2.867 중단 때 건너뛰기로 고름)
  *   skipKey: string,                        // v2.867 회차 중단 때 고른 '다음 회차 1회 건너뛰기' — 그 회차 열쇠(돌 차례에 'skipped' 로 남기고 지운다)
  *   sending: { key, at, trigger } | null,   // 보내는 중 표지(차지할 때 함께 쓴다) — 실행 기록(lastFire)이 쓰이면 지운다. 남아 있으면 보내는 도중 재시작한 것
  *   keep: number|null,                      // v2.831 보관 개수 — VM 마다 최근 N개의 성공 백업을 남기고 오래된 실행을 카탈로그에서 지운다(groupRetention). null = 제한 없음(v2.830 그룹)

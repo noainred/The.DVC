@@ -6005,6 +6005,9 @@ B 18건(높음 1 — 엣지 포탈에서 이벤트 구독 창에 닿을 수 없�
 - **후속 반증 7회차 화면(2026-12-06 — Chromium 판독 · 메인)**: 백업 현황의 숫자 줄 · 7일 칸이 서버의 Bareos 모름 표지를 쓰지 않아 '지금 실행 중 Bareos 0' · '백업된 용량 Bareos 0 GB' · 7일 'Bareos 0 · Full 0'(재현 —
   설정 못 읽음 · Director 조회 실패 · 원장 못 읽음 모두). 고친 방식: 하한 '≥' · 부분 합 '*' · 모두 모르면 '—' · 부분 합 판정 하나(`siteBytesPartial` — 용량 막대와 공유) · 7일 칸 `weekBareosText` · 펼친 줄 `schedEmptyText`.
   시험 `backupSummaryUnknown382` · 변이 18/18(JSX 세 건은 소스 대조로만 — 그리기는 Chromium). Chromium 8회차 판독으로 7일 칸 '≥0' → '—' · RPO 부분 값 '*'(변이 4/4) 추가. 상세 `security-api.md` '반증 7회차 화면'.
+- **후속 화면 반증 7회차(2026-12-06 — 에이전트)**: must 0 · should 1 · nit 6. S7-1(재현) 손상 설정 위의 Director 추가 · 공통 저장이 표지를 지워 관문 · 고아 잠금을 풀었다 → 손상 중 저장은
+  명시 확정(`resetCorrupt`)만 · 409 에 고아 수 · 화면 확인 대화. N7-1 백업 현황 캐시 열쇠에 설정 조각 · N7-3 보류 중 놓친 회차 사유 'held' · N7-4 분류 시험 로더 자동 인식(파일 단위 토큰은 남김 — 타협) ·
+  N7-2 · N7-5 문서 정정 · N7-6 세부 표지 · Director 회차 시험. 변이: S7-1 19/20(1 동치) · N7-1/6 8/8 · N7-3/4 은 `security-api.md` '화면 반증 7회차(에이전트)'.
 - **정정**(감사 · 앞 기록):
   - L5: '`sudo sh -c` 리다이렉트로 root 가 /tmp 에 쓴다' 는 틀렸다 — SSH 계정이 쓰고 root 가 `haproxy -c` 로 검증한 뒤 `install` 로 설치한다. 위협은 심링크 선점과 검증 · 설치 사이 내용 교체 두 갈래였다.
     같은 함수의 기존 결함: `withSsh` 의 ok:true 가 `applySite` 응답의 ok 를 덮어 검증 · 백업에 실패한 적용도 ok=true(화면 '성공' · 감사 로그 ok=true) — 기준 판본 실측(L5-4 · L5-5 expected false / actual true). 고쳤다.

@@ -741,6 +741,14 @@ export function queueGroupPrune(groupId, opts = {}) {
 let _scanning = false;
 const _clockWarned = new Set();
 let _setHeldWarned = false;   // 화면 반증 6회차 S6-2: 설정 못 읽음 보류를 한 번 알린다(무음 보류 금지) — 풀리면 다시 알릴 수 있게 되돌린다
+/*
+ * 화면 반증 7회차 N7-3(판독): 틱이 보류(그룹 · 원장 · 설정 파일 못 읽음)하던 동안 따라잡기 범위를 넘긴 회차는 놓침 사유가 'down'(포탈이 꺼져 있었음)이었다 —
+ *   포탈은 켜져 있었다. 보류가 처음 시작된 시각(_heldSince)과 그 앞의 마지막 실제 훑기(_lastScanAt)를 남겨, 풀린 뒤의 놓침 중 그 사이에 돌 차례가 된 회차는
+ *   'held'(예약 보류 중이었음)로 적는다. 재시작 직후 바로 보류면 _lastScanAt 이 0 이라 보류를 처음 본 시각부터 — 그 앞(포탈이 꺼져 있던 동안)은 그대로 'down'.
+ */
+let _heldSince = 0;
+let _lastScanAt = 0;
+const noteHeld = (now) => { if (!_heldSince) _heldSince = now; };
 /**
  * 예약 틱 한 번 — 돌릴 회차를 **한 번의 쓰기로** 차지하고(놓친 회차도 한 번에) 실행을 띄운다.
  * 같은 Director 의 그룹은 **차례로**, 다른 Director 끼리는 동시에(v2.830 검토 L10 — 같은 분에 그룹 수십 개가 한 Director 에 세션을 동시에 열면
@@ -752,29 +760,35 @@ export async function groupTick(now = Date.now(), { catchupMs = CATCHUP_MS } = {
   _scanning = true;
   let fired = []; let missed = []; const runs = [];
   try {
-    if (groupsLoadError() || registryLoadError()) return { scanned: false, fired, missed };
+    if (groupsLoadError() || registryLoadError()) { noteHeld(now); return { scanned: false, fired, missed }; }
     // 화면 반증 6회차 S6-2(재현): 설정을 못 읽으면 Director · 매핑을 모른다 — 회차를 차지하면(claimSlots) 실행은 '보내지 못함' 으로 끝나고 고쳐진 뒤에도
     //   그 회차를 다시 돌리지 않았다(그날 밤 백업 없음). 그룹 · 원장 못 읽음과 같이 **보류**(회차를 잡지 않는다) — 시한은 따라잡기 범위(CATCHUP_MS):
     //   그 안에 고쳐지면 다음 틱이 따라잡고, 넘으면 놓침으로 기록된다.
     const setErr = settingsUnreadableError();
     if (setErr) {
       if (!_setHeldWarned) { _setHeldWarned = true; console.warn(`[bareos] 백업 그룹 예약을 보류합니다 — ${setErr.message} (고쳐지면 따라잡기 범위 안의 회차를 이어서 돌립니다)`); }
+      noteHeld(now);
       return { scanned: false, fired, missed, held: 'settings-unreadable' };
     }
     if (_setHeldWarned) { _setHeldWarned = false; console.log('[bareos] Bareos 설정을 다시 읽었습니다 — 백업 그룹 예약 보류를 풉니다.'); }
+    // N7-3: 이번 훑기 앞의 보류 구간 — 그 사이에 돌 차례가 된 회차의 놓침은 'held'
+    const heldFrom = _heldSince ? (_lastScanAt || _heldSince) : 0;
+    _heldSince = 0; _lastScanAt = now;
+    const missReason = (d) => d.reason || (heldFrom && d.slot.at >= heldFrom ? 'held' : 'down');
     const due = []; const miss = []; const byId = new Map();
     for (const g of listGroups()) {
       const nowKey = slotKey(now, g.schedule);   // v2.901: 그 그룹의 기준 시계로
       // 버그 점검 S6: 처리한 회차가 지금보다 미래면(시계가 앞섰다 돌아옴) 그 열쇠까지 회차가 돌지 않는다 — 조용히 넘기지 않고 한 번 알린다
       if (g.lastKey && g.lastKey > nowKey && !_clockWarned.has(g.id)) { _clockWarned.add(g.id); console.warn(`[bareos] 백업 그룹 ‘${g.name}’ 의 마지막 처리 회차(${g.lastKey})가 지금(${nowKey})보다 미래입니다 — 서버 시계를 확인하세요. 그 회차까지는 예약 실행이 돌지 않습니다.`); }
       const d = decideFire(g, now, catchupMs);
-      if (d.action === 'miss') miss.push({ id: g.id, slot: d.slot, reason: d.reason || 'down' });
+      if (d.action === 'miss') miss.push({ id: g.id, slot: d.slot, reason: missReason(d) });
       else if (d.action === 'fire' && !groupRunning(g.id)) { due.push({ id: g.id, key: d.slot.key, trigger: 'timer' }); byId.set(g.id, { g, slot: d.slot }); }
     }
     missed = recordMisses(miss);
     for (const id of missed) {
       const m = miss.find((x) => x.id === id);
       if (m.reason === 'skipped') console.log(`[bareos] 백업 그룹 ${id} 의 ${m.slot.key} 회차를 건너뛰었습니다(회차 중단 때 고름).`);
+      else if (m.reason === 'held') console.warn(`[bareos] 백업 그룹 ${id} 의 ${m.slot.key} 회차를 놓쳤습니다(설정 · 그룹 · 원장 파일을 읽지 못해 예약을 보류하던 중 — 따라잡는 범위를 넘김).`);
       else console.warn(`[bareos] 백업 그룹 ${id} 의 ${m.slot.key} 회차를 놓쳤습니다(포탈이 꺼져 있었음 — 따라잡는 범위를 넘김).`);
     }
     fired = claimSlots(due, now);
@@ -814,4 +828,4 @@ export function startBareosGroupScheduler() {
   _timer.unref?.();
 }
 
-export function _resetGroupRunnerForTest() { _groupBusy.clear(); _queued.clear(); _pruning.clear(); _dirTail.clear(); _runs.clear(); _cancelling.clear(); _scanning = false; _setHeldWarned = false; if (_timer) { clearInterval(_timer); _timer = null; } }
+export function _resetGroupRunnerForTest() { _groupBusy.clear(); _queued.clear(); _pruning.clear(); _dirTail.clear(); _runs.clear(); _cancelling.clear(); _scanning = false; _setHeldWarned = false; _heldSince = 0; _lastScanAt = 0; if (_timer) { clearInterval(_timer); _timer = null; } }

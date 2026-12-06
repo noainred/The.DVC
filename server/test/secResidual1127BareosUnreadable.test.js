@@ -296,18 +296,29 @@ for (const kind of ['read', 'corrupt']) {
 /* ── ③ 소비처 전수 분류(6회차 S6-1 — 관문 밖에서 빈 설정을 '없음' 으로 읽는 새 파일을 막는다) ───────────────────────────────── */
 test('6회차 S6-1 구조 — Bareos 설정을 읽는 파일 전수: 관문 라우터 · 못 읽음 판정 · readableSettings · 검토한 예외 중 하나(새 소비처는 분류해야 통과)', () => {
   const T = [path.join(SRC, 'bareos', 'settings.js'), path.join(SRC, 'bareos', 'service.js')];
-  const LOADERS = /^(loadSettings|effectiveSettings|readableSettings)$/;
+  // 화면 반증 7회차 N7-4(변이 K01 · K02 생존): 예전에는 세 로더 이름의 중괄호 import 만 봐서, 기본 인자로 설정을 읽는 함수(`directorById(id, s = loadSettings())` ·
+  //   `siteFor` · `publicSettings()` …)나 `import * as` 로 읽는 새 소비처가 분류에 들지 않았다 → 두 모듈에서 **본문 · 기본 인자에 loadSettings() · effectiveSettings()
+  //   호출이 있는 내보낸 함수**를 모두 로더로 본다(손으로 적는 목록이 아니다 — 새 함수도 저절로 든다) · 이름공간 import 는 모든 로더를 쓰는 것으로 본다.
+  //   (남은 빈틈 — 타협: 못 읽음 토큰은 파일 단위다. 토큰이 있는 파일에 판정 없는 새 경로를 더하면(K03) 이 시험은 보지 못한다 — 경로 단위 확인은 사람 검토 몫.)
+  const loaderNames = new Set(['loadSettings', 'effectiveSettings', 'readableSettings']);
+  for (const f of T) {
+    const src0 = stripComments(fs.readFileSync(f, 'utf8'));
+    const starts = [...src0.matchAll(/export (?:(?:async )?function (\w+)\s*\(|const (\w+)\s*=\s*(?:async\s*)?\()/g)].map((m) => [m[1] || m[2], m.index]);
+    starts.forEach(([n, at], i) => { const seg = src0.slice(at, i + 1 < starts.length ? starts[i + 1][1] : src0.length); if (/\b(loadSettings|effectiveSettings)\(\)/.test(seg)) loaderNames.add(n); });
+  }
+  for (const n of ['directorById', 'siteFor', 'publicSettings', 'jobDirectorId', 'isDemoActive', 'anyDirectorConfigured']) assert.ok(loaderNames.has(n), `시험 전제: 암묵 로더 ${n} 를 알아본다(${[...loaderNames].join(',')})`);
+  const LOADERS = { test: (x) => loaderNames.has(x) };
   const UNREAD = /\b(settingsLoadError|settingsUnreadableError|isSettingsUnreadable|readableSettings)\b/;
   // 검토한 예외 — 파일마다 왜 빈 설정을 '없음' 으로 내보내지 않는지(판독 근거 · 반증 6회차 9번)
   const REVIEWED = {
     'bareos/autoSetup.js': '설정 쓰기(자동 설정) — 관문 라우트(bareosInstall) · 엣지 대행(ctx 로 받은 값)에서만 부른다',
-    'bareos/install/targets.js': '설치 대상 — 관문 라우트(bareosInstall — 6회차 S6-4 로 조회도 관문 안)에서만 부른다',
+    'bareos/install/targets.js': '설치 대상 — 부르는 곳(install/job.js runPrecheck · startInstall · install/linkTarget.js · install/demo.js)이 모두 관문 라우트(bareosInstall — 6회차 S6-4 로 조회도 관문 안)에서만 닿는다(7회차 N7-5 정정)',
     'bareos/liveStatus.js': '진행 현황 — 관문 라우트(bareosLive)에서만 부른다(veeam.js 는 상수 LIVE_IDLE_MS 만)',
     'bareos/manage/demo.js': '데모 Director 전용(isDemoActive 는 못 읽으면 거짓)',
     'bareos/manage/service.js': '법인별 설정 — 관문 라우트(bareosManage)에서만 부른다',
     'bareos/policy.js': '정책 수집 — 틱은 Director 0개면 먼저 돌아간다(지우기 분기에 닿지 않음) · 요약 함수는 부르는 쪽이 준 설정만 쓴다(veeam.js 는 readableSettings)',
     'bareos/rehearsal.js': '복원 검증 — 틱은 빈 설정이면 돌 Director 가 없다 · 수동 실행은 관문 라우트',
-    'routes/api/portalCheck.js': '포탈 점검 — 데모 합성일 때만 effectiveSettings(못 읽으면 데모가 아님) · 실제는 health.mappedVcenterIds(못 읽음 = null)',
+    'routes/api/portalCheck.js': '포탈 점검 — 관리자 판본은 health.mappedVcenterIds(못 읽음 = null → 모름) · 합성(synth = 데모 계정 || 데모 모드)일 때만 effectiveSettings — 데모 계정은 못 읽어도 빈 매핑(12개 밖 행 \'매핑되지 않았습니다\')인데 읽힐 때도 같은 빈 매핑이라 새 오판은 아니다(7회차 N7-5 정정)',
   };
   const found = new Map();
   const walk = (d) => {
@@ -320,6 +331,11 @@ test('6회차 S6-1 구조 — Bareos 설정을 읽는 파일 전수: 관문 라�
         if (!T.includes(path.resolve(path.dirname(p), m[2]))) continue;
         const names = m[1].split(',').map((x) => x.trim().split(/\s+as\s+/)[0]).filter((x) => LOADERS.test(x));
         if (names.length) found.set(path.relative(SRC, p).split(path.sep).join('/'), [...(found.get(path.relative(SRC, p).split(path.sep).join('/')) || []), ...names]);
+      }
+      for (const m of s.matchAll(/import\s*\*\s*as\s+\w+\s+from\s*'([^']+)'/g)) {   // N7-4: 이름공간 import = 모든 로더
+        if (!T.includes(path.resolve(path.dirname(p), m[1]))) continue;
+        const rel = path.relative(SRC, p).split(path.sep).join('/');
+        found.set(rel, [...(found.get(rel) || []), '*']);
       }
     }
   };
@@ -339,7 +355,10 @@ test('6회차 S6-1 구조 — Bareos 설정을 읽는 파일 전수: 관문 라�
   for (const f of Object.keys(REVIEWED)) assert.ok(found.has(f), `REVIEWED '${f}' 는 더 이상 설정을 읽지 않는다(낡은 항목)`);
   // 관문 밖 백업 현황(veeam.js)은 readableSettings 만 — effectiveSettings · loadSettings 를 다시 들이면 S6-1 이 돌아온다
   const vs = stripComments(fs.readFileSync(path.join(SRC, 'routes', 'api', 'veeam.js'), 'utf8'));
-  assert.deepEqual(found.get('routes/api/veeam.js'), ['readableSettings']);
+  // N7-4: veeam.js 가 쓰는 암묵 로더는 설정을 **인자로 넘겨서만** 부른다(빈 설정을 스스로 읽지 않게) — isDemoActive 는 못 읽으면 거짓이라 인자 없이 된다
+  assert.deepEqual([...new Set(found.get('routes/api/veeam.js'))].sort(), ['directorById', 'isDemoActive', 'jobDirectorId', 'readableSettings']);
+  for (const m of vs.matchAll(/\b(bareosDirectorById|bareosJobDirectorId)\(([^()]*)\)/g)) assert.match(m[2], /,\s*\w+\s*$/, `veeam.js ${m[0]}: 설정을 둘째 인자로 넘긴다`);
+  assert.match(stripComments(fs.readFileSync(path.join(SRC, 'bareos', 'service.js'), 'utf8')), /export function isDemoActive\(s = loadSettings\(\)\) \{ return [^}]*!settingsUnreadable\(\)/, 'isDemoActive 는 못 읽으면 거짓(veeam.js 가 인자 없이 불러도 데모로 켜지지 않는다)');
   assert.doesNotMatch(vs, /\b(effectiveSettings|bareosEffectiveSettings)\b/, 'veeam.js 는 effectiveSettings 를 쓰지 않는다');
   // 동적 import 소비처(svcInventory · linkcheck · 중앙 ops)는 못 읽음을 따로 판정한다(반증 6회차 9번 — 판독)
   for (const f of ['routes/api/svcInventory.js', 'linkcheck/settingsLinks.js', 'routes/central/opsRoutes.js']) {
