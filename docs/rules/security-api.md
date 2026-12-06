@@ -1111,6 +1111,9 @@
       판독에서 둘을 더 고쳤다(웹 `backupSummaryText` — 시험 `backupSummaryNext9` · 변이 7/7): ① 원장 못 읽음(R) 전체 보기 값 '21:00' 은 **내일** Director 회차였다
       (목 서버는 원장을 못 읽으면 데모 VM 잡을 등록하지 못해 Director 의 VM 스케줄이 비고, 다음은 카탈로그 백업 — 그룹 회차가 섞인 것은 아니다) — 날짜 없이 오늘로 읽혔다 →
       `nextWhen`(오늘 'HH:MM' · '내일 HH:MM' · 그 밖 'M/D HH:MM') ② 설정 · 원장을 둘 다 못 읽어도 설명이 보류 사유 하나('원장')만 말했다 → 응답의 못 읽음 표지로 모두(틱 순서).
+    - **Chromium 12회차(같은 네 상태 + 브라우저 시간대 Asia/Seoul — 오류 0 · 넘침 0 · 메인 재판독)**: 날짜 표기('내일 21:00' · KST 컨텍스트 '12/8 06:00')와 '원장 · 설정' 을 확인했다.
+      판독에서 하나를 더 고쳤다(이번 수정 전부터 — 풀 사용 칸 '오/류 볼륨'): Summary `Stat` 칸 덧글이 낱말 가운데서 꺾였다(1440 '그룹 보/류 중' · 400 '스케/줄') — 웹 규칙 ⑤ 위반 →
+      값 칸에 `word-break: keep-all`(+ `overflow-wrap: anywhere`). 시험 `backupSummaryNext9` 배선.
 
 - **root 로 넘기는 sudo 는 인자 무제한 명령을 허용하지 않는다 — root 소유 인자 검사 래퍼**(보안 잔여 11-27 M-5 — 2026-09-12 감사 M-5 · 2026-11-08 OLD-1 · 사용자 결정 '래퍼로 제한' ·
   `packaging/offline/vmware-portal-firewall-cmd` → `/usr/local/libexec/vmware-portal-firewall-cmd` · 상세 `server/src/hostaccess/CLAUDE.md` '실행 경계' · 회귀 `server/test/secResidual1127FwWrapper.test.js` 16개 · 변이 45 중 44):

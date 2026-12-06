@@ -78,5 +78,7 @@ describe('배선(소스)', () => {
     expect(src).toMatch(/const bNext = bareosNextStat\(data\);/);
     expect(src).toMatch(/<Stat label="다음 회차" value=\{bNext\.value\} extra=\{bNext\.extra\} title=\{bNext\.title\} \/>/);
     expect(src).not.toMatch(/\[g\?\.next, bp\?\.next\]/);
+    // Chromium 12회차: Stat 칸은 한글 낱말 가운데서 꺾지 않는다(web.md ⑤ — keep-all + anywhere)
+    expect(src).toMatch(/function Stat\([^)]*\) \{[\s\S]*?wordBreak: 'keep-all', overflowWrap: 'anywhere'[\s\S]*?\n\}/);
   });
 });

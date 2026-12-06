@@ -40,7 +40,8 @@ function Stat({ label, value, extra, tone, title }) {
   return (
     <div title={title} style={{ minWidth: 0 }}>
       <div className="muted" style={{ fontSize: 11.5 }}>{label}</div>
-      <div style={{ fontSize: 16, fontWeight: 800, fontVariantNumeric: 'tabular-nums', color: tone ? TONE[tone] : undefined, overflowWrap: 'anywhere' }}>{value}{extra ? <span style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--text-dim)' }}> {extra}</span> : null}</div>
+      {/* Chromium 12회차 판독: 덧글이 낱말 가운데서 꺾였다('보/류' · '스케/줄' · '오/류') — 한글 문장 칸 규칙(web.md ⑤) keep-all + anywhere */}
+      <div style={{ fontSize: 16, fontWeight: 800, fontVariantNumeric: 'tabular-nums', color: tone ? TONE[tone] : undefined, wordBreak: 'keep-all', overflowWrap: 'anywhere' }}>{value}{extra ? <span style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--text-dim)' }}> {extra}</span> : null}</div>
     </div>
   );
 }
