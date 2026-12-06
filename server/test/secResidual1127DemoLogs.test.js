@@ -370,7 +370,19 @@ function harnessScript(phase) {
     out.capViews = CAP_VIEWS; out.capMetric = CAPM[0];
     if (${JSON.stringify(phase)} === 'base') {
       out.views = {};
-      for (const p of [...IDRAC_VIEWS, ...BACKUP_VIEWS, ...CAP_VIEWS]) out.views[p] = { demo: await pick('demo', p), fadm: await pick('fadm', p) };
+      // 2026-12-07 CI 실패(③ M-3 · lastBackup 13ms 차이 — 원인은 데모 Veeam 목이 마지막 백업을 지금 시각으로 자른 것 · 회귀 demoVeeamClock):
+      //   백업 화면의 데모 값은 예정 시각(10분 칸 · 하루 · 백업 끝)의 경계에서만 바뀐다 — 두 요청이 그 경계를 사이에 두면 정당하게 다르다.
+      //   그래서 백업 화면은 관리자 응답으로 데모 응답을 앞뒤로 감싸, 앞뒤가 같을 때만(그 사이 시각 경계 없음) 대조값으로 쓰고 아니면 다시 부른다(3번).
+      //   세 번 다 앞뒤가 다르면 응답이 지금 시각에 따라 계속 바뀌는 것이다 — 시험이 stable:false 로 실패시킨다(대조를 느슨하게 만들지 않는다).
+      for (const p of [...IDRAC_VIEWS, ...BACKUP_VIEWS, ...CAP_VIEWS]) {
+        if (!BACKUP_VIEWS.includes(p)) { out.views[p] = { demo: await pick('demo', p), fadm: await pick('fadm', p) }; continue; }
+        let v = null;
+        for (let i = 0; i < 3 && !(v && v.stable); i++) {
+          const a = await pick('fadm', p); const d = await pick('demo', p); const b = await pick('fadm', p);
+          v = { demo: d, fadm: a, stable: a.st === b.st && a.txt === b.txt, tries: i + 1 };
+        }
+        out.views[p] = v;
+      }
     } else {
       // 반증 4회차 후속(메일 전수): 메일 서버 응답 원문(실패 사유 — SMTP 서버 주소 10.66.50.50 이 실린다)이 남는 기록을 **실제 발송 경로로** 만든다 —
       //   각 기능의 '시험 발송' · '지금 보내기' 를 사람 관리자(fadm)가 한 번씩(접속 실패는 smtp.timeoutMs 1초 안에 끝난다). 그러면 ③-a(adminOnly — operator 403)와
@@ -862,6 +874,7 @@ test('③ M-3 사람 장비가 없는 데모 설치본 — iDRAC 화면 응답�
   for (const p of h.capViews.slice(1)) assert.deepEqual(body(h.views[p].demo), body(h.views[p].fadm), p);
   // 반증 1회차 M-1: 사람 Veeam 서버가 없으면 백업 실행 화면도 관리자와 같은 응답(표지 없음)
   for (const p of h.backupViews) {
+    assert.equal(h.views[p].stable, true, `${p} 관리자 응답이 데모 응답 앞뒤로 ${h.views[p].tries}번 모두 달랐다 — 응답이 지금 시각에 따라 계속 바뀐다(목 데이터의 시각 의존 · demoVeeamClock)`);
     assert.equal(h.views[p].demo.st, 200, `${p} ${h.views[p].demo.txt.slice(0, 160)}`);
     assert.deepEqual(body(h.views[p].demo), body(h.views[p].fadm), p);
   }
