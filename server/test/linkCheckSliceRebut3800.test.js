@@ -190,12 +190,16 @@ test('② 같은 링크가 실린 적재끼리는 호출 순서대로 돈다 —
     assert.deepEqual(ev, ['first@t0', 'fail-start@t1', 'recovered@t2'], `수정 전: [first@t0, fail-start@t1] — recovered 가 빠져 사건 목록이 '장애 중' 으로 끝났다: ${ev.join(',')}`);
     const lat = (await LC.latestAll()).find((x) => x.link_id === 'L');
     assert.equal(lat.ok, 1); assert.equal(lat.ts, t2);
-    // 앞 적재의 실패가 뒤 적재를 막지 않는다(사슬은 실패를 삼키고 이어 간다)
-    injectFail('bad');
-    const C = LC.insertResults([mk('bad', t2 + 1, true)]);
-    const D = LC.insertResults([mk('after', t2 + 2, true)]);
+    // 앞 적재의 실패가 같은 링크의 뒤 적재를 막지 않는다(차례는 실패에도 풀린다) — 반증 5차: 예전 시험은 C · D 의 링크가 겹치지 않아 차례를 보지 않았다.
+    //   실패는 C 의 표본(같은 링크 · C 의 시각)에만 건다 — D 는 같은 링크 'bad' 를 실어 C 뒤에 서고, 자기 표본은 들어간다.
+    { const side = new DatabaseSync(dbFile()); side.exec(`CREATE TRIGGER inj_fail BEFORE INSERT ON link_sample WHEN NEW.link_id = 'bad' AND NEW.ts = ${t2 + 1} BEGIN SELECT RAISE(ABORT, 'database or disk is full(모사)'); END;`); side.close(); }
+    const ordCD = [];
+    const C = LC.insertResults([mk('bad', t2 + 1, true)]).then((r) => { ordCD.push('C'); return r; });
+    const D = LC.insertResults([mk('bad', t2 + 2, true), mk('after', t2 + 2, true)]).then((r) => { ordCD.push('D'); return r; });
     const [rc, rd] = await Promise.all([C, D]);
     assert.equal(rc.ok, false); assert.equal(rd.ok, true, JSON.stringify(rd));
+    assert.deepEqual(ordCD, ['C', 'D'], '같은 링크라 D 는 C 뒤');
+    assert.equal(((await LC.latestAll()).find((x) => x.link_id === 'bad') || {}).ts, t2 + 2, 'D 의 bad 표본은 들어갔다');
     // 던진(거부된) 적재도 사슬을 끊지 않는다 — 다음 적재는 돈다
     clearFail();
     await assert.rejects(LC.insertResults(null));
@@ -240,6 +244,50 @@ test('③ 반증 4차 — 링크가 겹치지 않는 적재는 진행 중인 큰
     const D = LC.insertResults([mk('central->vcenter|central|vc-19', ts + 2, true)]).then(() => order2.push('D'));
     await Promise.all([C, D]);
     assert.deepEqual(order2, ['C', 'D']);
+  } finally { LC._setInsertSliceMsForTest(15); LC._resetForTest(); unq(); }
+});
+
+test('④ 반증 5차 — 부분 겹침(겹친 링크가 앞 · 중간 · 끝 자리) · 차례를 기다리는 중의 거부 · 끝나면 진행 목록이 빈다 · 운영 기본 조각 설정', async () => {
+  const unq = quiet();
+  try {
+    // ⓐ X{…L1…}(긴 적재) · Y{L2}(짧음) · Z{L1,L2}: Z 는 X 와 Y 를 **다** 기다려야 한다.
+    //    '겹친 것 중 마지막 하나만 기다림'(T1) · '마지막 결과의 id 만 등록'(T9) 변이는 Z 가 X 보다 먼저 끝나 L1 의 recovered 가 빠진다.
+    for (const pos of ['front', 'middle', 'end']) {
+      await freshDb();
+      const t0 = Date.now() - 600_000; const t1 = t0 + 300_000;
+      await LC.insertResults([mk('L1', t0, true), mk('L2', t0, true)]);
+      const pads = Array.from({ length: 5 }, (_, i) => mk(`p${i}`, t1, true));
+      const bad = mk('L1', t1, false);
+      const xs = pos === 'front' ? [bad, ...pads] : pos === 'middle' ? [...pads.slice(0, 2), bad, ...pads.slice(2)] : [...pads, bad];
+      const zs = pos === 'front' ? [mk('L1', t1 + 1000, true), mk('L2', t1 + 1000, true)] : [mk('L2', t1 + 1000, true), mk('L1', t1 + 1000, true)];
+      const order = [];
+      const X = LC.insertResults(xs).then(() => order.push('X'));
+      const Y = LC.insertResults([mk('L2', t1, true)]).then(() => order.push('Y'));
+      const Z = LC.insertResults(zs).then(() => order.push('Z'));
+      await Promise.all([X, Y, Z]);
+      assert.equal(order.at(-1), 'Z', `${pos}: Z 는 X · Y 를 다 기다린다 — ${order.join(',')}`);
+      const ev = ((await LC.eventsOf({ linkId: 'L1', hours: 24 })).rows || []).sort((a, b) => a.ts - b.ts).map((e) => `${e.event}@${e.ts === t1 ? 't1' : e.ts === t1 + 1000 ? 't1+1s' : 't0'}`);
+      assert.deepEqual(ev, ['first@t0', 'fail-start@t1', 'recovered@t1+1s'], `${pos}: ${ev.join(',')}`);
+      assert.equal(LC._inflightSizeForTest(), 0, `${pos}: 끝난 적재는 진행 목록에서 빠진다(T2 누수)`);
+    }
+    // ⓑ 차례를 기다리는 **중에** 거부된 적재(A)의 거부가 같은 링크의 뒤 적재(B)로 번지지 않는다(T12) — ② 의 거부 사례는 앞 적재가 끝난 뒤라 이 경로를 보지 않았다.
+    await freshDb();
+    const t1 = Date.now() - 60_000;
+    const P = LC.insertResults([mk('a', t1, true), mk('b', t1, true), mk('R', t1, true)]);
+    let arm = false;
+    const boom = new Proxy([mk('R', t1 + 1, true)], { get(tg, k, rcv) { if (arm && k === 'length') throw new Error('boom(모사)'); return Reflect.get(tg, k, rcv); } });
+    const A = LC.insertResults(boom); arm = true;
+    const B = LC.insertResults([mk('R', t1 + 2, true)]);
+    assert.equal(LC._inflightSizeForTest(), 3);
+    const [rp, ra, rb] = await Promise.allSettled([P, A, B]);
+    assert.equal(rp.status, 'fulfilled');
+    assert.equal(ra.status, 'rejected'); assert.match(String(ra.reason?.message), /boom/);
+    assert.equal(rb.status, 'fulfilled', `B 는 거부되지 않는다: ${rb.reason?.message || ''}`); assert.equal(rb.value.ok, true);
+    assert.equal(((await LC.latestAll()).find((x) => x.link_id === 'R') || {}).ts, t1 + 2);
+    assert.equal(LC._inflightSizeForTest(), 0, '거부로 끝난 적재도 진행 목록에서 빠진다');
+    // ⓒ 운영 기본값: 조각은 시간 기준(15ms)만 · 조각당 개수 상한 없음(T4a — 상한 1 이면 결과마다 COMMIT · 양보한다). 시험 설정기를 거치지 않은 새 모듈 사본으로 본다.
+    const fresh = await import(`../src/linkcheck/db.js?defaults=${Date.now()}`);
+    assert.deepEqual(fresh._insertSliceConfigForTest(), { sliceMs: 15, maxItems: Infinity });
   } finally { LC._setInsertSliceMsForTest(15); LC._resetForTest(); unq(); }
 });
 

@@ -190,6 +190,8 @@ const F_COL = { dns: 'f_dns', tcp: 'f_tcp', tls: 'f_tls', http: 'f_http', auth: 
  *   끼면 옛 시각 실패가 새 시각 성공 뒤에 사건(fail-start)만 남기고 'recovered' 가 빠졌다. 링크가 겹치지 않는 적재(엣지 보고 ↔ 중앙 주기 —
  *   링크 이름공간이 다르다)는 서로 기다리지 않는다 — 반증 4차: 모듈 전체를 한 줄로 세우면 엣지 보고 응답이 진행 중인 큰 중앙 적재 전체만큼
  *   늦었다(인위 부하에서 최대 약 2.9초). 도착 순서 자체가 뒤집힌 경우(새 시각 보고가 먼저 호출됨)는 이 차례가 고치지 않는다(변경 전과 같다).
+ *   차례 대기에는 시한이 없다 — 시한을 두면 순서 보장이 깨진다. 앞 적재가 끝나지 않는 경로가 없어야 한다(getDb 는 진행 중인 open 공유 ·
+ *   조각 양보는 공용 쓰기 차례 + 감시 시한 — 반증 5차가 끝나지 않는 경로를 찾지 못했다). 실제로 겹치는 것은 같은 agent 의 보고 둘이다(중앙 주기는 running 가드로 겹치지 않는다).
  * @param {Array} results `[{ link, verdict, steps, summary, detail, byNode }]`
  * @returns {Promise<{ok:boolean, inserted:number, events:number, committed?:number, total?:number, partial?:boolean, error?:string}>}
  */
@@ -466,6 +468,10 @@ export function _setInsertSliceMsForTest(ms, { maxItems = Infinity } = {}) {
   _sliceMs = Number.isFinite(ms) && ms >= 0 ? ms : 15;
   _maxItems = Number.isFinite(maxItems) && maxItems >= 1 ? Math.floor(maxItems) : Infinity;
 }
+
+/** 시험 전용 — 조각 설정 기본값(운영은 시간 기준만 · 조각당 개수 상한 없음 — 반증 5차 T4a)과 진행 중인 적재 수(끝나면 0 — T2 누수). */
+export function _insertSliceConfigForTest() { return { sliceMs: _sliceMs, maxItems: _maxItems }; }
+export function _inflightSizeForTest() { return _inflight.size; }
 
 export function _resetForTest() {
   lockRetry.ok();
