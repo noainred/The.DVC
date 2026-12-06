@@ -76,7 +76,8 @@ vp_path_controllers() {
   if [[ "$p" != /* ]]; then printf 'relative'; return 1; fi
   IFS=/ read -r -a todo <<< "${p#/}"
   while :; do
-    if ! st="$(stat -c '%u %g %a %F' -- "$nxt" 2>/dev/null)"; then printf 'stat:%s' "$nxt"; return 1; fi
+    # 병합 반증 범위 밖 지적: %F(파일 종류)는 로캘을 따른다 — 한글 로캘이면 'symbolic link' · 'directory' 비교가 어긋났다(닫는 쪽 — sticky 폴더 · 링크 길을 거절). C 로 고정한다.
+    if ! st="$(LC_ALL=C stat -c '%u %g %a %F' -- "$nxt" 2>/dev/null)"; then printf 'stat:%s' "$nxt"; return 1; fi
     read -r uid gid mode typ <<< "$st"
     if [[ "$uid" != 0 && "$seen" != *" $uid:"* ]]; then seen+="$uid:$gid "; fi
     if [[ "$typ" == symbolic* ]]; then
@@ -652,6 +653,8 @@ if [[ "$KIND" == otp || "$KIND" == users ]]; then
   VP_SKEY="$(vp_launcher_secrets_key "$CONFIG_DIR" "$VP_KNODE")"
   if [[ ${#VP_SKEY} -ge 16 ]]; then export SECRETS_KEY="$VP_SKEY"; fi
   unset VP_SKEY VP_KNODE
+else
+  unset SECRETS_KEY   # 병합 반증 M6: root 셸이 export 한 값도 넘기지 않는다(vp_env_scrub 은 otp · users 를 위해 이 이름을 남긴다)
 fi
 if [[ "$(id -u "$SERVICE_USER")" -eq 0 ]]; then   # 서비스가 root 로 도는 설치(--user root) — 앱 트리도 root 소유다
   exec env CONFIG_DIR="$CONFIG_DIR" SERVICE_NAME="$SERVICE_NAME" VP_LAUNCHER=1 VP_LAUNCHER_CMD="sudo $0" /bin/bash -p "$APP_TOOL" "$@"

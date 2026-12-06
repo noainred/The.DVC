@@ -335,6 +335,9 @@ function passOn(e) {
 async function pumpTurns(e) {
   e.pumping = true;
   let t0 = 0; let holder = FREE; let grants0 = -1;
+  // 같은 쪽이 이어서 쥔 시간 — 쥔 쪽(워커 값 · 주 스레드 넘김 수)이 바뀌었으면 다시 잰다. 되밀기 중에도 같은 시계를 쓴다(아래 — 병합 반증 M1).
+  const heldFor = (cur) => { if (!t0 || cur !== holder || (cur === MAIN && e.grants !== grants0)) { t0 = mono(); holder = cur; grants0 = e.grants; } return mono() - t0; };
+  const stallText = (cur) => (cur === WORKER ? `쓰기 차례를 ${Math.round(_gateWaitMs / 1000)}초 넘게 기다림` : `주 스레드 쓰기 차례가 ${Math.round(_gateWaitMs / 1000)}초 넘게 풀리지 않음(해제 누락)`);
   try {
     while (e.q.length) {
       if (_dead || e.state === 'off' || e.closed) { for (const r of e.q.splice(0)) r(NOOP); break; }
@@ -344,7 +347,13 @@ async function pumpTurns(e) {
       // 되밀기(머리말 'WAL 크기 상한' — 3.84.0 병합): WAL 이 상한을 넘었으면 줄 머리가 워커를 부르고(kick) 다시 시작해 줄어들 때까지 **차례를 쥐지 않은 채** 기다린다
       //   (워커가 그 사이 차례를 얻어 옮기고 다시 시작한다). 시한을 넘기면 그냥 주고 그 파일은 식힘 동안 기다리지 않는다. 줄 전체가 머리 뒤에서 순서대로 기다린다.
       if (overSoft(e)) {
-        const now = mono(); t0 = 0;   // 차례 시한(워커가 이어서 쥔 시간)은 되밀기 뒤에 다시 잰다
+        // 병합 반증 M1(재현): 예전에는 여기서 25ms 마다 차례 시한 시계를 0 으로 되돌렸다 — 되밀기(10초) · 식힘(30초)이 시한(60초)보다 짧아 시계가 차기 전에
+        //   되밀기가 다시 와, 상한을 넘은 채 잠금이 풀리지 않으면(워커가 fsync 에 묶임 · 주 스레드 해제 누락) 60초 되돌림이 오지 않고 정지 감시(5분)까지 갔다.
+        //   두 부모(되밀기 10초 + 60초 · main 60초)보다 나빴다. 이제 되밀기 중에도 잠금을 보고 **같은 쪽이 이어서 쥔 시간**을 잰다(비면 0 — 쥔 쪽이 바뀌면 다시).
+        const curP = Atomics.load(e.lock, 0);
+        if (curP === FREE) t0 = 0;
+        else if (heldFor(curP) >= _gateWaitMs) { fail(stallText(curP)); continue; }
+        const now = mono();
         if (!e.pressAt) { e.pressAt = now; e.kickAt = -Infinity; _stat.pressureWaits++; }
         if (now - e.pressAt > _pressureWaitMs) { e.coolUntil = now + _pressureCoolMs; e.pressAt = 0; _stat.pressureGiveUps++; continue; }
         if (now - e.kickAt >= 250) { e.kickAt = now; try { _w?.postMessage({ op: 'kick', file: e.file }); } catch { /* 워커 없음 — 박동 감시가 되돌린다 */ } }
@@ -356,10 +365,9 @@ async function pumpTurns(e) {
       if (Atomics.compareExchange(e.lock, 0, FREE, MAIN) === FREE) { t0 = 0; e.chainAt = mono(); e.q.shift()(grantTurn(e)); continue; }
       const cur = Atomics.load(e.lock, 0);
       if (cur === FREE) continue;
-      // 같은 쥔 쪽이 이어서 쥐고 있는가(워커 — 값 그대로 · 주 스레드 — 넘김 수 그대로). 바뀌었으면 시계를 다시 잰다.
-      if (!t0 || cur !== holder || (cur === MAIN && e.grants !== grants0)) { t0 = mono(); holder = cur; grants0 = e.grants; }
-      const left = _gateWaitMs - (mono() - t0);
-      if (left <= 0) { fail(cur === WORKER ? `쓰기 차례를 ${Math.round(_gateWaitMs / 1000)}초 넘게 기다림` : `주 스레드 쓰기 차례가 ${Math.round(_gateWaitMs / 1000)}초 넘게 풀리지 않음(해제 누락)`); continue; }
+      // 같은 쥔 쪽이 이어서 쥐고 있는가(워커 — 값 그대로 · 주 스레드 — 넘김 수 그대로). 바뀌었으면 시계를 다시 잰다(heldFor).
+      const left = _gateWaitMs - heldFor(cur);
+      if (left <= 0) { fail(stallText(cur)); continue; }
       const slice = Math.min(left, 1_000);
       // ⚠ Atomics.waitAsync 의 대기는 이벤트 루프를 살려 두지 않는다 — 다른 타이머가 없는 프로세스(시험 · 콘솔 도구)는 쓰기를 마치지 못한 채 끝났다(재현).
       //   기다리는 동안만 ref 된 타이머로 붙잡는다.

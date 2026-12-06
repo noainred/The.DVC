@@ -697,6 +697,51 @@ test('② 런처 — 생성물: keys 런처만 이 분기를 갖고 · 함수는
   assert.match(keysBody, /\n\s*vp_as_user "\$SERVICE_USER" [^\n]* import --stdin "\$\{REST\[@\]\}" < <\(printf '%s\\n' "\$BODY" 2>\/dev\/null\)\n/, 'keys 는 본 셸에서 · 키는 프로세스 대체로');
 });
 
+// ── 병합 반증(3.84.0 — merge-refute1 M5 · M6 · 범위 밖 로캘) — keys 런처가 실제로 넘기는 환경 · 키 파일 길 판정의 로캘 ──────────
+test('② 런처 — keys 도구는 root 셸의 export 를 받지 않는다: SECRETS_KEY(포탈 키 · root 셸 값 둘 다) · 식별자가 아닌 이름 · 함수 글자 없음 · bash -p 로 돈다(목록 · 키 가져오기 두 길 — 병합 반증 M5 · M6)', { skip: ROOT_ONLY }, () => {
+  const F = launcherFixture();
+  const PREFIX = path.join(F.d, 'opt/vp');
+  // 도구 자리에 받은 환경을 찍는 가짜(서비스 계정 소유 — 앱 트리와 같은 상태). 키 가져오기 길이면 표준 입력의 첫 줄도.
+  const tool = path.join(PREFIX, 'app/ssh-key-import.sh');
+  fs.writeFileSync(tool, [
+    '#!/bin/bash',
+    'in=""; if [[ "${1:-}" == import ]]; then IFS= read -r in || true; fi',
+    'p=0; [[ $- == *p* ]] && p=1',
+    'printf \'@@{"uid":%s,"sk":%s,"p":%s,"odd":%s,"bf":%s,"leak":%s,"args":"%s","in":"%s"}\\n\' "$(id -u)" "$([[ -n "${SECRETS_KEY+x}" ]] && echo 1 || echo 0)" "$p" "$(env | grep -c \'^A-B=\')" "$(env | grep -c \'^BASH_FUNC_\')" "$(env | grep -c \'root-secret\')" "$*" "${in:0:36}"',
+  ].join('\n'));
+  fs.chmodSync(tool, 0o755); fs.chownSync(tool, NB.uid, NB.gid);
+  // 포탈 키(portal.env — root:root 0600 · otp · users 런처라면 넘겼을 값)
+  fs.writeFileSync(path.join(F.CFG, 'portal.env'), 'SECRETS_KEY=portal-key-0123456789abcdef0123\n', { mode: 0o600 });
+  const env = { ...process.env, VP_ROOT_TOOLS_BASE: path.join(F.d, 'none'), SECRETS_KEY: 'root-shell-key-0123456789abcdef', 'A-B': 'root-secret', 'BASH_FUNC_which%%': '() { echo hi; }' };
+  const run = (args) => spawnSync(F.L, args, { encoding: 'utf8', input: '', env, cwd: '/' });
+  const out = (r) => { const l = String(r.stdout || '').split('\n').find((x) => x.startsWith('@@{')); assert.ok(l, `도구가 돌았다: ${r.stdout}\n${r.stderr}`); return JSON.parse(l.slice(2)); };
+  const ls = out(run(['list']));
+  assert.deepEqual([ls.uid, ls.sk, ls.p, ls.odd, ls.bf, ls.leak, ls.args], [NB.uid, 0, 1, 0, 0, 0, 'list'], `목록: ${JSON.stringify(ls)}`);
+  const key = path.join(F.KD, 'id_ed25519'); keygen(key);
+  const im = out(run(['import', key, '--corp', 'vc-pl-01']));
+  assert.deepEqual([im.uid, im.sk, im.p, im.odd, im.bf, im.leak, im.args], [NB.uid, 0, 1, 0, 0, 0, 'import --stdin --corp vc-pl-01'], `키 가져오기: ${JSON.stringify(im)}`);
+  assert.match(im.in, /^-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/, '키는 표준 입력으로 넘어간다(대조 — 키 가져오기 길을 실제로 탔다)');
+});
+
+test('② vp_path_controllers — 파일 종류(%F)를 C 로캘로 읽는다: 번역된 stat 이어도 sticky 폴더 · 링크 길 판정이 같다(병합 반증 범위 밖 지적)', { skip: IS_ROOT ? false : 'root 만(root 소유 파일 · sticky 폴더)' }, () => {
+  const d = freshDir('loc');
+  const fake = path.join(d, 'bin'); fs.mkdirSync(fake);
+  const real = spawnSync('sh', ['-c', 'command -v stat'], { encoding: 'utf8' }).stdout.trim();
+  // C 가 아닌 로캘이면 파일 종류를 번역해 찍는 stat(한글 로캘 + 번역 파일이 깔린 호스트의 모양)
+  fs.writeFileSync(path.join(fake, 'stat'), `#!/bin/bash\nout="$('${real}' "$@")" || exit $?\nif [[ "\${LC_ALL:-}" != C ]]; then out="\${out//symbolic link/심볼릭 링크}"; out="\${out//directory/디렉터리}"; fi\nprintf '%s\\n' "$out"\n`);
+  fs.chmodSync(path.join(fake, 'stat'), 0o755);
+  const st = path.join(d, 'sticky'); fs.mkdirSync(st); fs.chmodSync(st, 0o1777);
+  const f = path.join(st, 'k'); fs.writeFileSync(f, 'x', { mode: 0o600 });
+  fs.symlinkSync(st, path.join(d, 'ln'));
+  const env = { ...process.env, PATH: `${fake}:${process.env.PATH}`, LC_ALL: 'ko_KR.UTF-8', LANG: 'ko_KR.UTF-8' };
+  // 대조: 가짜 stat 이 정말 번역한다(헛통과 방지)
+  assert.match(spawnSync('bash', ['-c', 'stat -c %F "$1"', '_', st], { encoding: 'utf8', env }).stdout, /디렉터리/);
+  for (const p of [f, path.join(d, 'ln', 'k')]) {
+    const r = bash('vp_path_controllers "$1"', [p], env);
+    assert.equal(r.status, 0, `${p}: sticky 폴더 · 링크 길은 판정한다(번역된 종류로 '쓸 수 있는 폴더' 로 거절하지 않는다) — ${r.stdout}${r.stderr}`);
+  }
+});
+
 test('③ 설치 · 패키지 — install.sh 링크 · build-package 복사 · 래퍼는 root 직접 실행을 런처로 돌린다', () => {
   const inst = fs.readFileSync(path.join(ROOT, 'packaging/offline/install.sh'), 'utf8');
   assert.match(inst, /if \[\[ -x "\$APP_DST\/ssh-key-import\.sh" \]\]; then vp_link vmware-portal-keys vmware-portal-keys /);

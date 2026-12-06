@@ -558,7 +558,8 @@ test('G3c 터미널 경로(반증 N-4 — python pty.fork) — 터미널에서 �
     'print("@@R" + json.dumps({"out": buf.decode("utf-8", "replace"), "rc": os.waitstatus_to_exitcode(st)}))',
   ].join('\n'));
   for (const wr of WRAPPERS) {
-    const r = spawnSync('python3', ['-I', py, path.join(fx.app, wr)], { encoding: 'utf8', env: wrapperEnv(fx), cwd: '/', timeout: 60_000 });
+    // 병합 반증 M4: pty 경로도 이름 떼기(envx)를 거친다 — 식별자가 아닌 이름 · 함수 글자를 넣어 부른다(예전에는 생성물 정규식만 지켰다)
+    const r = spawnSync('python3', ['-I', py, path.join(fx.app, wr)], { encoding: 'utf8', env: wrapperEnv(fx, ODD_ENV), cwd: '/', timeout: 60_000 });
     const line = String(r.stdout).split('\n').find((l) => l.startsWith('@@R'));
     assert.ok(line, `${wr}: ${r.stdout}\n${r.stderr}`);
     const res = JSON.parse(line.slice(3));
@@ -570,6 +571,7 @@ test('G3c 터미널 경로(반증 N-4 — python pty.fork) — 터미널에서 �
     assert.deepEqual([o.uid, o.has, o.fp, o.leak, o.rootOnly, o.sudoUser, o.tty], [NOBODY.uid, true, fpOf(KEY_A), false, false, 'alice', true], `${wr}: ${res.out}`);
     assert.match(String(o.t0), /^\/dev\/pts\/\d+$/, `${wr}: 도구의 표준 입력은 터미널: ${o.t0}`);
     assert.notEqual(o.t0, parentTty, `${wr}: root 셸의 터미널이 아니라 runuser --pty 가 만든 새 터미널(서비스 계정 코드가 root 터미널에 TIOCSTI 로 글자를 넣지 못하게)`);
+    assert.deepEqual([o.bf, o.odd], [0, 0], `${wr}: pty 경로도 함수 글자 · 식별자가 아닌 이름을 서비스 계정 프로세스에 넘기지 않는다 — ${res.out}`);
   }
 });
 const NS_OK = IS_ROOT && HAS_UNSHARE && spawnSync('unshare', ['-m', '--propagation', 'private', 'true'], { encoding: 'utf8' }).status === 0;
