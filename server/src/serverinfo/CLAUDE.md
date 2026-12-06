@@ -30,7 +30,7 @@
 - 보관(`server-info.json`)은 해석한 칸만(원문 없음) · 실패해도 마지막 성공 값은 `lastOk`(화면은 ‘지난 값’ · 일부만 읽은 값은 ‘일부만’ 으로 밝힌다 — F10) ·
   읽기 단계를 가른다(손상 = 보존 후 빈 값 · 읽기 오류 = 원본 그대로 · 쓰지 않음 · 30초 뒤 다시 읽고 그동안의 결과를 얹는다 — F11).
 - 허용 기능 id 는 `server-info`(KEY_FEATURES · FEATURE_CATALOG · FEATURE_LABEL 셋을 같이 — 시험이 대조). 기능 목록이 있는 키 · 계정은 이 기능을 켜야 쓴다.
-- 라우트는 관리자 + 전체 범위(베어메탈 스토리지와 같은 등록부 — 데모 계정은 관리자 게이트에서 막힌다) · 감사에 비밀 · 출력 없음 · 한 번에 50대 · 동시 4대.
+- 라우트는 관리자 + 전체 범위(베어메탈 스토리지와 같은 등록부) · **데모 계정은 관리자 게이트를 통과한다**(요청 문맥 role admin) — 막는 것은 `auth/demoGuest.js` READ_DENY 의 '/api/tools/server-info' · '/api/tools/server-cmd' 줄이다(보안 잔여 11-27 L7 · 지우면 데모가 사람이 등록한 서버 주소를 받는다 — `secResidual1127DemoLogs.test.js` ③-i) · 감사에 비밀 · 출력 없음 · 한 번에 50대 · 동시 4대.
 
 ## 점검 1회차(2026-11-20) — 되돌리지 말 것(회귀 `serverInfo325.test.js` ⑧ · `serverAccessHunt1.test.js` · 웹 `serverInfoText.test.js`)
 - 디스크: 같은 WWN(없으면 시리얼)은 한 디스크로 묶고 경로 수(`paths`)를 단다(멀티패스가 디스크 수를 부풀렸다) · zram · ram 은 디스크가 아니다 · 빈 WWN · 시리얼은 묶지 않는다.

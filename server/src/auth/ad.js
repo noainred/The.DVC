@@ -19,7 +19,7 @@ import { config } from '../config.js';
 import { numOrNull } from '../util/numOrNull.js';
 import { atomicWriteFileSync, preserveCorrupt } from '../util/atomicWrite.js'; // v2.478(감사 B5/S12): 원자적 쓰기 + 손상 시 preserveCorrupt — 크래시 1회로 설정이 소실되고 다음 저장이 빈 값으로 덮어쓰는 사고 방지
 import { notifySessionRevoked } from './sessionRevocation.js';
-import { makeJsonFileReader } from '../util/jsonFileRead.js'; // 88회차 F3: 읽기 오류 ≠ 손상
+import { makeJsonFileReader, inRetryWindow } from '../util/jsonFileRead.js'; // 88회차 F3: 읽기 오류 ≠ 손상
 
 const FILE = path.join(config.configDir, 'auth.json');
 
@@ -177,7 +177,7 @@ let _psAt = 0; let _ps = null;
 /** { enabled, epoch, counter, maxSessionHours } — resolveTokenUser 가 쓰는 AD 정책 상태. */
 export function adPolicyState() {
   const now = Date.now();
-  if (_ps && _psAt && now - _psAt < 3000) return _ps;
+  if (_ps && _psAt && inRetryWindow(now, _psAt + 3000, 3000)) return _ps;   // 반증 11f S2: 시계가 뒤로 가면(now < at) 곧바로 다시 읽는다 — 한쪽 비교는 읽기 오류 동안의 값을 그 차만큼 굳혔다
   const ad = loadAdConfig();
   _ps = { enabled: !!(ad.enabled && ad.url), epoch: adEpochOf(ad), counter: ad.policyEpoch || 0, maxSessionHours: ad.maxSessionHours, domain: String(ad.domain || '').trim().toLowerCase() };
   _psAt = now;

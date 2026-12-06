@@ -127,7 +127,9 @@ function flushSave() {
 }
 
 export function flushStore() { return flushSave(); }
-export function storeRevision() { return rev; }
+// 화면 반증 11c N11c-1(재현): 예전에는 적재하지 않아, 기동 때 읽기 오류로 빈 색인을 만든 폴러가 폴러 틱만으로는 회복(load 의 rev += 1)을 보지 못했다
+//   (다른 타이머가 적재할 때까지 — 최대 약 5분). 세대를 묻는 쪽이 적재를 먼저 한다(정상이면 캐시 — 읽기 오류 동안은 30초 간격 재읽기).
+export function storeRevision() { load(); return rev; }
 
 const text = (v, limit, dflt = '') => {
   if (typeof v !== 'string') return dflt;

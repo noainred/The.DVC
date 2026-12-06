@@ -9,7 +9,7 @@
  */
 import { openConsole, BareosConsoleError } from './console.js';
 import {
-  loadSettings, directorConn, directorCred, directorConnSig, directorById, siteFor, siteMissing,
+  loadSettings, directorConn, directorCred, directorConnSig, directorById, siteFor, siteMissing, settingsLoadError,
 } from './settings.js';
 import { OPS, JOB_NAME_SUFFIXES, MID_COMMAND_CODES } from './ops.js';
 import { addJobFailText } from './configurePerm.js';
@@ -60,13 +60,39 @@ export function _setSessionFactoryForTest(fn) { _factory = fn; }
 /** 데모 Director 를 쓰는가 — mock 모드이고 접속할 수 있는 Director 가 하나도 없을 때만. */
 // v2.823 검토(I4·W9 — 재현): 데모는 **사람이 등록한 Director 가 하나도 없을 때만**. 예전에는 '접속값을 모두 갖춘 Director' 가 없으면 데모라,
 //   자동 설정을 쓰려고 비밀번호 없이 추가한 Director 가 설정 화면에 보이지 않고(데모 Director 만) 그 id 의 라우트가 404 였다 — 빠져나갈 길이 없었다.
-export function isDemoActive(s = loadSettings()) { return !_factory && isMockMode() && !(s.directors || []).length; }
+// 화면 반증 4회차 S4-1(재현): 설정 파일을 못 읽으면(읽기 오류 · 손상) Director 0개로 읽혀 데모가 켜졌다 — 사람 Director 를 매핑한 목 설치에서
+//   대상 등록이 실제 원장에 데모 잡을 쓰고(201 · 설정을 되돌려도 남는다) /health/run 이 503 대신 합성 결과를 냈다. 못 읽음은 '0개' 가 아니라 '모름' — 데모로 켜지 않는다.
+export function isDemoActive(s = loadSettings()) { return !_factory && isMockMode() && !settingsUnreadable() && !(s.directors || []).length; }
 
-/** 화면·라우트가 쓰는 설정(데모면 메모리 데모 설정 — 파일은 그대로). 비밀번호 포함(내부 전용). */
+/** 설정 파일을 못 읽었는가(판정 함수가 던지면 못 읽음으로 — fail-closed). */
+function settingsUnreadable() { try { return !!settingsLoadError(); } catch { return true; } }
+
+/**
+ * 화면 반증 4회차 N4-1(재현): 설정을 못 읽었으면 Director · 매핑 유무를 **모른다** — '설정에 없습니다 · 먼저 묶으세요'(409 · 400)로 단정하지 않고
+ *   이 오류(503 settings-unreadable)로 답한다. 판정은 이것 하나 — 대상 등록 · Director 세션 · 등록 가능 판정 · 라우트의 '설정에 없음' 409 가 모두 쓴다.
+ * @returns {BareosConsoleError|null}
+ */
+export function settingsUnreadableError() {
+  let le = null; try { le = settingsLoadError(); } catch (e) { le = e || true; }
+  return le ? fail('settings-unreadable', `Bareos 설정 파일을 읽지 못해 Director · 매핑을 확인하지 못했습니다(${unreadableNote(le, { short: true })}) — 설정 파일을 고친 뒤 다시 하세요.`) : null;
+}
+
+/** 화면·라우트가 쓰는 설정(데모면 메모리 데모 설정 — 파일은 그대로). 비밀번호 포함(내부 전용).
+ *  ⚠ 설정 파일을 못 읽어도 던지지 않고 **빈 설정**을 준다 — '모름' 을 가려야 하는 소비처는 readableSettings · settingsUnreadableError 를 쓸 것(아래). */
 export function effectiveSettings() {
   const s = loadSettings();
   return isDemoActive(s) ? demoSettings(store.get?.()) : s;
 }
+
+/**
+ * 화면 반증 6회차 S6-1(재현): 관문(routes/api/bareosGate.js) 밖 소비처 — 백업 서머리 · 일정 · 오류 목록 · 정기 점검 관찰 — 가 쓰는 설정.
+ *   못 읽었으면 **null(모름)** — effectiveSettings 의 빈 설정을 '매핑 없음 · Director 0' 으로 읽어 Bareos 법인 전부가 'Veeam 만' 으로 보였다.
+ *   새 소비처는 이것을 쓰거나 settingsUnreadableError 로 먼저 가를 것 — 시험(secResidual1127BareosUnreadable '소비처 분류')이 전수로 본다.
+ * @returns {object|null}
+ */
+export function readableSettings() { return settingsUnreadable() ? null : effectiveSettings(); }
+/** 지금 설정 파일을 못 읽었는가(판정 함수가 던지면 못 읽음 — fail-closed). 응답의 '모름' 표지용. */
+export function isSettingsUnreadable() { return settingsUnreadable(); }
 
 const AUTH_CODES = new Set(['auth', 'pam', 'tls']);
 /** 엣지 노드(중앙으로 push) — 엣지에서는 대행하지 않는다(엣지 자기 Bareos 설정의 agent 는 쓰지 않는다).
@@ -99,7 +125,7 @@ export async function withDirector(directorId, fn, { trigger = 'manual', signal 
     try { return await fn(s); } finally { s.close(); }
   }
   const dir = directorById(directorId, settings);
-  if (!dir) throw fail('not-configured', '이 백업 대상의 법인 Director 가 설정에 없습니다 — 설정 › 백업 › Bareos 백업 서버 › Director 에서 확인하세요.');
+  if (!dir) throw settingsUnreadableError() || fail('not-configured', '이 백업 대상의 법인 Director 가 설정에 없습니다 — 설정 › 백업 › Bareos 백업 서버 › Director 에서 확인하세요.');
   // v2.824: 엣지 대행 Director 는 중앙이 세션을 열지 않는다(onDirector 가 작업 표로 엣지에 보낸다) — 세션 함수(fn)는 엣지로 보낼 수 없다.
   if (dir.agent && !isEdge()) throw fail('edge-relay', `‘${dir.name}’ Director 는 법인 엣지 '${dir.agent}' 가 대행합니다 — 중앙에서 직접 접속하지 않습니다.`);
   return sessionOn(dir, fn, { trigger, signal });
@@ -219,7 +245,11 @@ export function eligibility(vm, settings) {
   if (vm.template) return { ok: false, reason: '템플릿은 백업할 수 없습니다(스냅샷을 만들 수 없음 — Bareos 플러그인 제약).' };
   if (!vm.vcDcPath || !vm.folderPath) return { ok: false, reason: '인벤토리에 데이터센터·폴더 경로가 없습니다(vApp 안의 VM 이거나 SOAP 수집 전 — 다음 수집 뒤 다시 보세요).' };
   const site = siteFor(vm.vcenterId, settings);
-  if (!site) return { ok: false, reason: '이 vCenter 가 어느 법인 Director 에도 묶여 있지 않습니다 — 설정 › 백업 › Bareos 백업 서버 › Director 에서 먼저 묶으세요.' };
+  if (!site || !directorById(site.directorId, settings)) {   // 화면 반증 4회차 N4-1: 설정을 못 읽었으면 '묶여 있지 않음 · 설정에 없음' 이 아니라 모름
+    const ue = settingsUnreadableError();
+    if (ue) return { ok: false, code: ue.code, reason: ue.message };
+  }
+  if (!site) return { ok: false, code: 'no-site', reason: '이 vCenter 가 어느 법인 Director 에도 묶여 있지 않습니다 — 설정 › 백업 › Bareos 백업 서버 › Director 에서 먼저 묶으세요.' };   // G7 후속 S-2: code — 데모 판본(사람 Director 를 가린 설정)은 이 사유를 중립 문구로 바꾼다(routes/api/bareosBackup.js bareosEligibility)
   const director = directorById(site.directorId, settings);
   if (!director) return { ok: false, reason: '이 vCenter 를 묶은 Director 가 설정에 없습니다 — 설정 › 백업 › Bareos 백업 서버 › Director 에서 확인하세요.' };
   const miss = siteMissing(site);
@@ -236,6 +266,7 @@ export function eligibility(vm, settings) {
 export function prepareTarget({ vcenterId, vmId, level, schedule }, { snap = store.get(), settings = effectiveSettings() } = {}) {
   // 원장에 넣을 수 없는 상태면 Director 에 닿기 **전에** 거절한다(C3·P3).
   { const le = registryLoadError(); if (le) throw fail('unavailable', `백업 대상 원장을 읽지 못한 상태라 새 대상을 추가하지 않습니다(${unreadableNote(le, { short: true })} — 서비스 점검에서 확인).`); }
+  { const ue = settingsUnreadableError(); if (ue) throw ue; }   // 화면 반증 4회차 S4-1 · N4-1 — 매핑을 모르면 등록하지 않는다(503 — '먼저 묶으세요' 400 이 아니다)
   if (jobCount() >= MAX_JOBS) throw fail('invalid', `백업 대상은 ${MAX_JOBS}개까지 등록할 수 있습니다.`);
   const vm = (snap?.vms || []).find((v) => v.id === vmId);
   if (!vm || String(vm.vcenterId) !== String(vcenterId)) throw fail('invalid', '선택한 VM 이 이 vCenter 의 인벤토리에 없습니다.');
@@ -400,6 +431,7 @@ export async function createBackupTarget({ vcenterId, vmId, level, schedule, by,
  * @returns {Promise<Array<{ vmId, vmName, ok, job?, reason? }>>} 요청 순서 그대로
  */
 export async function createBackupTargets({ vcenterId, vmIds, level, schedule, by, demo = false }) {
+  { const ue = settingsUnreadableError(); if (ue) throw ue; }   // 화면 반증 4회차 N4-1 — VM 마다 같은 사유로 실패시키지 않고 요청 전체를 503 으로
   const snap = store.get();
   const settings = effectiveSettings();
   const out = vmIds.map((vmId) => ({ vmId, vmName: (snap?.vms || []).find((v) => v.id === vmId)?.name || '', ok: false }));

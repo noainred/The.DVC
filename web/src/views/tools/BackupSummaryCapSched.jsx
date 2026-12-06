@@ -8,7 +8,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { fetchJson } from '../../api.js';
 import { fmtNum } from './backupViewText.js';
-import { capacityRows, barPct, linePoints, repoWarn, hourStart, hourLabels, barOf, hm, dayLabel, overlapText, sortSchedRows, bytesText } from './backupSummaryPlan.js';
+import { capacityRows, barPct, linePoints, repoWarn, hourStart, hourLabels, barOf, hm, dayLabel, overlapText, sortSchedRows, bytesText, weekBareosText, schedEmptyText, schedUnreadNote } from './backupSummaryPlan.js';
 
 const C = { veeam: '#3b82f6', bareos: '#14b8a6', full: '#f59e0b' };
 const TONE = { ok: '#86efac', warn: '#fcd34d', bad: '#fca5a5', muted: 'var(--text-dim)' };
@@ -131,7 +131,7 @@ function Schedule({ reloadKey, region = '' }) {   // v3.10.17 region: Summary �
                           <div style={{ position: 'relative', height: 10 }}><Lane items={[x]} from={from} color={C[k]} full={k === 'bareos'} top={2} /></div>
                         </React.Fragment>
                       ))}
-                      {o && !(r.veeam?.length || r.bareos?.length) && <><span /><span className="muted">24시간 안 일정 없음{r.bareos == null ? ' · Bareos 그룹 모름' : ''}</span></>}
+                      {o && !(r.veeam?.length || r.bareos?.length) && <><span /><span className="muted">{schedEmptyText(r, data)}</span></>}
                     </React.Fragment>
                   );
                 })}
@@ -139,16 +139,19 @@ function Schedule({ reloadKey, region = '' }) {   // v3.10.17 region: Summary �
               </div>
             </div>
             {rows.length > SITE_N && <button type="button" className="tab" onClick={() => setAll((v) => !v)} style={{ alignSelf: 'flex-start', padding: '2px 10px', fontSize: 11.5 }}>{all ? `${SITE_N}곳만 보기` : `… ${fmtNum(rows.length - SITE_N)}곳 더`}</button>}
-            <div className="muted" style={{ fontSize: 11 }}>법인 이름을 누르면 그 법인의 잡 · 그룹별 줄로 펼칩니다 · 옅은 띠 = 길이를 몰라 60분으로 그린 것(Veeam 은 지난 실행 폭을 압니다){data.groupsUnreadable ? ' · Bareos 그룹 파일을 읽지 못해 Bareos 줄은 모름' : ''}</div>
+            <div className="muted" style={{ fontSize: 11 }}>법인 이름을 누르면 그 법인의 잡 · 그룹별 줄로 펼칩니다 · 옅은 띠 = 길이를 몰라 60분으로 그린 것(Veeam 은 지난 실행 폭을 압니다){schedUnreadNote(data)}</div>
             <div data-backup-week="" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(76px, 1fr))', gap: 6, fontSize: 11.5, borderTop: '1px solid var(--border-soft)', paddingTop: 10 }}>
-              {(data.days || []).map((d, i) => (
-                <div key={d.day} style={{ background: 'var(--panel-deep)', borderRadius: 8, padding: '6px 8px', minWidth: 0 }}>
-                  <div className="muted">{dayLabel(d.day, i)}</div>
-                  <b title={`Bareos 회차(그룹 예약 + Director 스케줄) ${d.groups} · 잡 · VM ${d.gvms}`}>Bareos {fmtNum(d.groups)}</b>
-                  <div className="muted">Veeam {d.veeam == null ? '—' : fmtNum(d.veeam)}</div>
-                  <div style={{ color: d.full ? C.full : 'var(--text-dim)' }}>Full {fmtNum(d.full)}</div>
-                </div>
-              ))}
+              {(data.days || []).map((d, i) => {
+                const w = weekBareosText(d, data);   // 화면 반증 7회차: 못 읽은 몫이 있으면 '≥' · 둘 다 모르면 '—'(0 이 아니다)
+                return (
+                  <div key={d.day} data-week-unknown={w.unknown || undefined} style={{ background: 'var(--panel-deep)', borderRadius: 8, padding: '6px 8px', minWidth: 0 }}>
+                    <div className="muted">{dayLabel(d.day, i)}</div>
+                    <b title={`Bareos 회차(그룹 예약 + Director 스케줄) ${w.bareos} · 잡 · VM ${w.gvms}${w.unknown ? ` · ${w.unknown} 모름(읽지 못한 파일)` : ''}`}>Bareos {w.bareos}</b>
+                    <div className="muted">Veeam {d.veeam == null ? '—' : fmtNum(d.veeam)}</div>
+                    <div style={{ color: d.full ? C.full : 'var(--text-dim)' }}>Full {w.full}</div>
+                  </div>
+                );
+              })}
             </div>
             <div className="muted" style={{ fontSize: 11 }}>7일 칸 = Bareos 회차 수(그룹 예약 + Director 스케줄) · Full 회차 수 · Veeam 잡 수(다음 실행이 그날인 것 — 다음 1회만 알아 오늘 · 내일 밖은 —)</div>
             {overlaps.length > 0 && (

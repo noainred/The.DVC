@@ -66,7 +66,11 @@ export function judgeLacpPath({ vcInfo, mock }) {
 }
 
 /** ④ Bareos Director 콘솔 — 사전 점검의 'dir' 항목. */
-export function judgeBareosDir({ corp }) {
+export function judgeBareosDir({ corp, mapped }) {
+  // 화면 반증 3회차 S3-1(재현): 사전 점검 보기는 기록이 있는 법인만 돌려준다 — 매핑 뒤 첫 사전 점검 전(기본 매일 20:00 · 끈 설치는 계속)의 법인을 '매핑되지 않았습니다' 로 단정했다.
+  //   mapped = 그 계정이 보는 Bareos 설정에서 매핑됐는가(true · false) · 설정을 못 읽었으면 null(모름 — 단정하지 않는다). 넘기지 않으면 예전과 같다(na).
+  if (!corp && mapped === true) return cell('pending', '사전 점검 기록이 아직 없습니다');
+  if (!corp && mapped === null) return cell('unknown', 'Bareos 설정을 읽지 못해 매핑 여부를 모릅니다');
   if (!corp) return cell('na', '이 법인에 Bareos Director 가 매핑되지 않았습니다');
   const it = (Array.isArray(corp.items) ? corp.items : []).find((x) => x && x.key === 'dir');
   const via = corp.from === 'edge' ? '엣지 대행' : corp.from === 'central' ? '중앙 직접' : '';
@@ -116,10 +120,11 @@ export function judgeOnefsDetach({ site, agent, isidu, mock }) {
  * @param {(id:string)=>string} o.agentOf 그 vCenter 를 보내는 엣지 이름
  * @param {object[]} o.collectors 수집 서버 등록부 @param {Record<string,object>} o.statusById 수집 서버 상태
  * @param {(id:string)=>object|null} o.vcInfoOf · @param {(id:string)=>object|null} o.corpOf Bareos 사전 점검
+ * @param {(id:string)=>boolean|null} o.bareosMappedOf 그 계정이 보는 Bareos 설정에서 매핑됐는가(설정을 못 읽으면 null)
  * @param {(agent:string)=>object|null} o.isiduOf 엣지 isidu 상태(central/isiduEdge isiduEdgeStatus — v2.954)
  * @param {(id:string)=>boolean} o.isMock @param {string} o.centralVersion
  */
-export function buildFieldChecks({ registry = [], vcOf = () => null, agentOf = () => '', collectors = [], statusById = {}, vcInfoOf = () => null, corpOf = () => null, isiduOf = () => null, isMock = () => false, centralVersion = '' } = {}) {
+export function buildFieldChecks({ registry = [], vcOf = () => null, agentOf = () => '', collectors = [], statusById = {}, vcInfoOf = () => null, corpOf = () => null, bareosMappedOf = () => false, isiduOf = () => null, isMock = () => false, centralVersion = '' } = {}) {
   const colByName = new Map();
   for (const c of Array.isArray(collectors) ? collectors : []) {
     if (!c || typeof c !== 'object') continue;
@@ -139,7 +144,7 @@ export function buildFieldChecks({ registry = [], vcOf = () => null, agentOf = (
     safe('upgrade-push', () => judgeUpgradePush({ site, agent, collector, status: collector ? statusById[collector.id] : null, centralVersion }));
     safe('vapi-tags', () => judgeVapiTags({ vc, mock }));
     safe('lacp-path', () => judgeLacpPath({ vcInfo: vcInfoOf(id), mock }));
-    safe('bareos-dir', () => judgeBareosDir({ corp: corpOf(id) }));
+    safe('bareos-dir', () => judgeBareosDir({ corp: corpOf(id), mapped: bareosMappedOf(id) }));
     safe('onefs-detach', () => judgeOnefsDetach({ site, agent, isidu: agent ? isiduOf(agent) : null, mock }));
     rows.push({ id, name: String(r.name || id).slice(0, 200), mode: site ? 'site' : 'direct', agent: agent || null, cells });
   }

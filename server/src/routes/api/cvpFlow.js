@@ -424,12 +424,16 @@ export function registerCvpFlow(api) {
   });
 
   // ── 설정 ─────────────────────────────────────────────────────────────────────────────────────────────────
-  api.get('/tools/cvp/flow/settings', ...adminView, (_req, res) => {
+  // 반증 5회차 M-3(재현): 이 조회는 adminOnly 라 operator 판본이 없는데 데모 계정(요청 문맥 role admin)이 송신원 대역 · 받을 주소를 그대로 받았다.
+  //   첫 겹 = READ_DENY('/api/tools/cvp/flow/settings' — 설정 화면 API 접두 · demo.md 규칙 · v2.743 cvp/servers 선례).
+  //   둘째 겹 = 여기서도 /status 와 같은 판정(isAdminReq — 관리자 판본 판정 코어 isAdminDetailUser)으로 송신원 · 받을 주소를 가린다(READ_DENY 가 빠져도 새지 않게).
+  api.get('/tools/cvp/flow/settings', ...adminView, (req, res) => {
     let loadError = null;
     try { loadError = flowSettingsLoadError(); } catch (e) { loadError = { reason: e?.message || String(e) }; }
     const labels = nodeLabels(listServers());
     const st = loadFlowSettings();
-    res.json({ ok: true, settings: { ...st, extraSources: st.extraSources.map((e) => sourceView(e, labels, true)) }, limits: FLOW_LIMITS, portMin: PORT_MIN,
+    const admin = isAdminReq(req);
+    res.json({ ok: true, settings: { ...st, bind: admin ? st.bind : MASKED, extraSources: st.extraSources.map((e) => sourceView(e, labels, admin)) }, limits: FLOW_LIMITS, portMin: PORT_MIN,
       // 송신원을 둘 노드(엣지 = 그 법인 엣지 · '' = 중앙 직접) — 더하기 화면의 고르기
       nodes: isEdge() ? [] : [...labels.values()].map((x) => ({ node: x.agent, label: x.label })),
       // 넓히는 저장 · 송신원 더하기에 본인 OTP 가 필요한가(ownOtpGate 와 같은 판정 — 인증이 꺼진 포탈은 묻지 않는다)

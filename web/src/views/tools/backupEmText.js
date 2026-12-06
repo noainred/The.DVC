@@ -52,11 +52,39 @@ export function sectionChips(status) {
   return Object.keys(SECTION_LABEL).filter((k) => sec[k]).map((k) => ({ k, label: SECTION_LABEL[k], ok: sec[k].ok === true, reason: sec[k].reason || '' }));
 }
 
+/**
+ * 사유 글자 — 앞뒤 공백과 끝 마침표를 뗀다(문장 안에 붙여 마침표 하나로 끝내려고). 정규식 없이 선형(외부 입력 — 장비 오류 원문).
+ * 보안 잔여 11-27 G7 후속(반증 N-2): 사유가 마침표로 끝나면 '…있습니다..' · '…합니다. · 아래 값은' 처럼 마침표가 겹쳤다.
+ */
+export function reasonText(reason) {
+  let r = String(reason ?? '').trim();
+  // 화면 반증 3회차 N3-5: 끝의 ASCII 말줄임(점 셋 이상)은 말줄임표 하나로 — 예전에는 '시한 초과...' 가 '시한 초과.' 가 되어 말줄임 뜻이 사라졌다.
+  //   정규식 대신 끝에서 센다(외부 원문 — 선형). 점뿐이면 아래 규칙 그대로(빈 사유).
+  //   화면 반증 4회차 N4-5: 띄어 쓴 점('시한 초과. . .')도 말줄임 — 끝의 점 · 공백 묶음에서 점만 센다.
+  let k = r.length;
+  let dots = 0;
+  while (k > 0 && (r[k - 1] === '.' || r[k - 1] === ' ')) { if (r[k - 1] === '.') dots++; k--; }
+  if (dots >= 3) {
+    const head = r.slice(0, k).trimEnd();
+    if (head && !head.endsWith('。')) return head.endsWith('…') ? head : `${head}…`;
+  }
+  while (r.endsWith('.') || r.endsWith('。')) r = r.slice(0, -1).trimEnd();
+  return r;
+}
+/** 사유가 이미 문장부호(? ! …)로 끝나면 마침표를 덧붙이지 않는다 — 화면 후속 반증 2회차 N-a ①('x?.' 겹침). 마침표 · '。' 는 reasonText 가 뗀다. */
+const OWN_STOP = new Set(['?', '!', '…', '？', '！']);
+/** '작업 목록을 읽지 못했습니다' 같은 문장 + 사유 — '문장 — 사유.'(사유가 없으면 '문장.' — 사유가 '.' 뿐이어도 대시를 매달지 않는다).
+ *  화면 BackupEmTool · EmSessionDetail(세션 정보 · VM 별 결과 두 줄 모두 — N-a ②③) 공용. */
+export function failWithReason(what, reason) {
+  const r = reasonText(reason);
+  return `${what}${r ? ` — ${r}` : ''}${r && OWN_STOP.has(r.slice(-1)) ? '' : '.'}`;
+}
+
 /** 수집 상태 한 줄 — { tone:'ok'|'warn'|'bad'|'muted', text }. */
 export function statusLine(status, now = Date.now()) {
   if (!status) return { tone: 'muted', text: '아직 수집 전입니다(첫 수집은 포탈 시작 2분 뒤 · 설정에서 지금 수집).' };
   if (status.kind === 'auth-stopped' || status.authStop) return { tone: 'bad', text: `인증 실패로 주기 수집을 멈췄습니다 — 설정 › Veeam 백업 서버 › Enterprise Manager 에서 계정을 고치세요${status.lastOkTs ? ` · 마지막 성공 ${shortTs(status.lastOkTs)}` : ''}` };
-  if (!status.ok) return { tone: 'bad', text: `마지막 수집 실패 — ${status.error || '사유 모름'}${status.lastOkTs ? ` · 아래 값은 마지막 성공(${shortTs(status.lastOkTs)}) 기준` : ''}` };
+  if (!status.ok) return { tone: 'bad', text: `마지막 수집 실패 — ${reasonText(status.error) || '사유 모름'}${status.lastOkTs ? ` · 아래 값은 마지막 성공(${shortTs(status.lastOkTs)}) 기준` : ''}` };
   if (status.stale) return { tone: 'warn', text: `마지막 성공 ${shortTs(status.lastOkTs)}(${ago(status.lastOkTs, now)}) — 수집이 늦어지고 있습니다` };
   const failed = sectionChips(status).filter((c) => !c.ok).length;
   return { tone: failed ? 'warn' : 'ok', text: `마지막 수집 ${shortTs(status.ts)}(${ago(status.ts, now)})${failed ? ` · ${failed}개 항목을 읽지 못했습니다` : ''}` };

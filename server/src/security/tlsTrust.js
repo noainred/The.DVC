@@ -31,6 +31,7 @@ import { buildConnector } from 'undici';
 import { config } from '../config.js';
 import { checkPeer, getPeerPolicy, normalizeFingerprint, peerApproveWhere } from './peerTrust.js';
 import { tlsModeInfo, TLS_VERIFY_MODES } from './tlsMode.js';
+import { inRetryWindow } from '../util/jsonFileRead.js';
 
 export { tlsModeFromEnv, tlsModeInfo, TLS_VERIFY_MODES } from './tlsMode.js';
 
@@ -138,7 +139,7 @@ function parseBundle(text) {
 /** 번들을 읽는다(파일 mtime·size 가 그대로면 다시 읽지 않는다 · 1초에 한 번만 stat). */
 export function loadCaBundle({ force = false } = {}) {
   const now = Date.now();
-  if (!force && now - _bundleCheckedAt < 1000) return _bundle;
+  if (!force && inRetryWindow(now, _bundleCheckedAt + 1000, 1000)) return _bundle;   // 반증 11f S2: 시계가 뒤로 가면(now < at) 곧바로 다시 읽는다 — 한쪽 비교는 읽기 오류 동안의 값을 그 차만큼 굳혔다
   _bundleCheckedAt = now;
   const file = caBundlePath();
   let st;

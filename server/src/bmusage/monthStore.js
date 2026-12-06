@@ -35,6 +35,7 @@
  *  · **1초 샘플은 여기 들어오지 않는다**(설계 §4.4 — 피크 창의 1초 표본은 집계 뒤 버린다. 이 모듈에는 1초 해상도 표가 없다).
  * node:sqlite 가 없으면 전부 no-op(수집·화면은 살고 이력만 없다 — db.js 와 같은 관행).
  */
+import { inRetryWindow } from '../util/jsonFileRead.js';   // 반증 11h: 기억 캐시 시한(시계 역행)
 import { envPositive } from '../util/envNumber.js';   // 99회차: env 수치는 공용 해석기로(Infinity · 음수 · 숫자 아님 → 기본값)
 import fs from 'node:fs';
 import path from 'node:path';
@@ -963,7 +964,7 @@ const COUNT_CACHE_MS = Math.max(0, envPositive(process.env.BMUSAGE_MONTH_COUNT_C
  *  · 캐시라는 사실은 숨기지 않는다(countsAt · stale).
  */
 export async function monthStoreStatus({ force = false, wait = false } = {}) {
-  const fresh = _counts && Date.now() - _counts.at < COUNT_CACHE_MS;
+  const fresh = _counts && inRetryWindow(Date.now(), _counts.at + COUNT_CACHE_MS, COUNT_CACHE_MS);   // 반증 11h 참고 4: 역행해도 곧바로 다시 센다
   if (!force && fresh) return _counts.v;
   if (!_countsRunning) _countsRunning = countAll().finally(() => { _countsRunning = null; });
   if (_counts && !force && !wait) return { ..._counts.v, stale: true };

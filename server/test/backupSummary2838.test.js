@@ -217,7 +217,7 @@ test('③ 일일 메일 — 본문은 값을 전부 이스케이프 · 링크 �
       { vcName: 'JP', kind: 'unknown', last: null, vm: { name: 'unk01' } },
     ] };
   const m = SA.renderStaleMail(d, { vcLabel: '' });
-  assert.equal(m.subject, '[Backup] 최근 3일 동안 성공한 백업이 없는 VM 3대');
+  assert.equal(m.subject, '[Backup] 최근 3일 동안 성공한 백업이 없는 VM ≥3대(결과를 못 읽은 1대 제외)');   // 화면 반증 10회차 S10-2: 모름(1)이 있으면 하한(예전 'VM 3대')
   assert.ok(!m.html.includes('<script>') && m.html.includes('&lt;script&gt;'));
   assert.ok(!m.html.includes('KR<b>') && m.html.includes('KR&lt;b&gt;'));
   assert.ok(m.html.includes('o&#39;neil') && m.html.includes('&quot;B&quot;'));
@@ -236,7 +236,7 @@ test('③ 일일 메일 — 틱: 메일 꺼짐이면 계산하지 않음 · 실�
   const mailCfg = await import('../src/mail/settings.js');
   SA._resetForTest();
   let calls = 0;
-  SA.setStaleProvider(async () => { calls++; return { q: { n: 3, unit: 'd' }, n: 1, never: 1, old: 0, unknown: 0, sites: 1, excluded: {}, total: 1, rows: [{ vcName: 'A', kind: 'never', vm: { name: 'x' } }] }; });
+  SA.setStaleProvider(async () => { calls++; return { q: { n: 3, unit: 'd' }, n: 1, never: 1, old: 0, unknown: 2, sites: 1, excluded: {}, total: 1, rows: [{ vcName: 'A', kind: 'never', vm: { name: 'x' } }] }; });
   const at = (h, m = 0) => T0 + h * H + m * MIN;
   // 설정 꺼짐 → 아무것도 안 함
   assert.equal(await SA.tick(at(9)), null);
@@ -253,6 +253,8 @@ test('③ 일일 메일 — 틱: 메일 꺼짐이면 계산하지 않음 · 실�
   assert.equal(calls, 1);
   assert.equal(r1.ok, false);
   assert.equal(SA.alertStatus().tries, 1);
+  assert.equal(SA.alertStatus().unknown, 2, '화면 반증 10회차 S10-2: 발송 상태에 모름 수(웹 alertStatusText 가 하한 글을 만든다)');
+  assert.equal(SA.alertStatus().n, 1);
   assert.equal(await SA.tick(at(9, 10)), null, '30분 안에는 다시 계산하지 않는다');
   assert.equal(calls, 1);
   await SA.tick(at(9, 31));

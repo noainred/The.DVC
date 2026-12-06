@@ -15,7 +15,7 @@
 import { startAdaptiveTimer } from '../util/adaptiveTimer.js';
 import { withDeadline } from '../util/deadline.js';
 import { poolSettled } from '../util/pool.js';
-import { loadSettings, onSettingsChange, directorConn, jobDirectorId } from './settings.js';
+import { loadSettings, onSettingsChange, directorConn, jobDirectorId, settingsLoadError } from './settings.js';
 import { pendingWork, applyRunRow, applyRestoreRow, listJobs, jobDigests, patchJob, inBatch, notePendingMiss, retiredNames, forgetRetired } from './registry.js';
 import { finishRestores } from './restoreFinish.js';   // v2.861 복원 마무리(NIC 끊기) — Director 에 접속하지 않는다
 import { onDirector, relayToEdge, isDemoActive, effectiveSettings, createBackupTarget } from './service.js';
@@ -54,18 +54,22 @@ export function requestReconcile(directorId = '') {
 
 /**
  * 상태(엣지 로그 spec 'collect.bareos' · 서비스 점검 · 화면). enabled = 접속할 Director 가 하나라도 있거나 데모 Director —
- * 미설정이면 서비스 점검이 '꺼짐' 으로 칠한다(폴러는 돌지만 접속하지 않는다). 설정을 못 읽으면 켜진 것으로 둔다.
+ * 미설정이면 서비스 점검이 '꺼짐' 으로 칠한다(폴러는 돌지만 접속하지 않는다). 설정을 못 읽으면 켜진 것으로 두고 경고(warn · warnText)로 말한다.
+ *   화면 반증 6회차 N6-4(재현): 못 읽어도 loadSettings 는 던지지 않고 빈 설정을 준다 — 'Director 없음' 으로 계산해 '비활성(설정에서 꺼짐)' 으로 칠했다.
  */
 export function pollerStatus() {
   let enabled = true;
   let intervalMs = null;
+  let unread = false;
+  try { unread = !!settingsLoadError(); } catch { unread = true; }
   try {
     const s = loadSettings();
     intervalMs = (s.defaults.pollIntervalSec || 60) * 1000;
-    enabled = isDemoActive(s) || s.directors.some((d) => !!directorConn(d).conn);
+    if (!unread) enabled = isDemoActive(s) || s.directors.some((d) => !!directorConn(d).conn);
   } catch { /* 위 주석 */ }
+  const ur = unread ? { settingsUnreadable: true, warn: true, warnText: '설정 파일을 읽지 못해 Director 를 모릅니다 — 고칠 때까지 조회하지 않습니다' } : {};
   // v2.825.1 버그 점검(G17): running 은 '지금 조회 중' 이다(서비스 점검 pollerCheck 가 '실행 중' 으로 칠한다) — 타이머가 있는지는 started
-  return { ..._last, busy: _busy, running: _busy, started: !!_timer, enabled, intervalMs, directors: Object.fromEntries(_byDir) };
+  return { ..._last, busy: _busy, running: _busy, started: !!_timer, enabled, intervalMs, directors: Object.fromEntries(_byDir), ...ur };
 }
 
 /** Director 하나 조회(시한 안). 원장 반영까지. 던지지 않는다 — 결과 객체. */
@@ -210,6 +214,9 @@ export async function pollOnce({ trigger = 'timer', reconcile = null, directorId
   const at = Date.now();
   try {
     finishRestores(at);   // v2.861 재시작 뒤 이어 가기(보낸 작업을 잃었으면 다시 — 같은 VM 을 다시 끊어도 결과가 같다)
+    // 화면 반증 6회차 N6-4: 설정을 못 읽으면 '미설정(configured:false)' 이 아니라 모름 — 조회하지 않고 그 사실을 남긴다(Director 상태는 지우지 않는다 — 고쳐지면 다음 조회가 덮는다).
+    let unread = false; try { unread = !!settingsLoadError(); } catch { unread = true; }
+    if (unread) { _last = { ...EMPTY_LAST, at, trigger, settingsUnreadable: true }; return pollerStatus(); }
     const settings = loadSettings();
     const demo = isDemoActive(settings);
     if (demo) {

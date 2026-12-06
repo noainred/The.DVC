@@ -36,6 +36,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { config } from '../config.js';
 import { openSqlite, createLockRetry } from '../util/sqliteOpen.js';
+import { inRetryWindow } from '../util/jsonFileRead.js';   // 반증 11e: 재시도 간격 판정은 공용 하나
 import { walTryTurn, _walReleaseAllSyncForTest } from '../util/walCheckpointer.js';   // v3.82: 체크포인트는 워커 — 동기 트랜잭션(inTx)은 차례가 비어 있으면 잡는다
 
 export const FILE = () => path.join(config.dbDir || config.configDir, 'os-inventory.db');
@@ -63,7 +64,7 @@ export function isSpaceOrIoError(e) {
   return /database or disk is full|disk I\/O error|SQLITE_(FULL|IOERR)/i.test(String(e?.message || ''));
 }
 /** 벽시계가 뒤로 갔으면(NTP) 막지 않는다 — createLockRetry 와 같은 규칙. */
-const waiting = (at, now = Date.now()) => at > 0 && now < at && now >= at - SPACE_RETRY_MS;
+const waiting = (at, now = Date.now()) => at > 0 && inRetryWindow(now, at, SPACE_RETRY_MS);
 /**
  * v3.76.1 쓰기 순서 표지 칸(vm_os_guest.wt · sq) · 삭제 표지 표(vm_os_guest_gone). 옛 판 파일에 더하는 것은 **쓰기**라 디스크가 가득이면 실패한다 —
  *   그때는 표지 없이(예전 규칙으로) 열고 1분마다 다시 더해 본다(반증 G5: 열지 못하면 main 이 열던 옛 파일을 새 판만 못 열었다). `_x.stamped` 가 그 여부.

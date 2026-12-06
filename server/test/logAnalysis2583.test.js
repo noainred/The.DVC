@@ -213,7 +213,7 @@ test('⑥ 라우트 — adminOnly + 전체 범위 · 붙여넣기 BIG_JSON 등�
   assert.match(route, /PASTE_MAX_BYTES = 8 \* 1048576/);
   const idx = fs.readFileSync(new URL('index.js', SRC), 'utf8');
   assert.ok(idx.includes("app.use('/api/admin/log-analysis/paste', BIG_JSON);"));
-  assert.ok(idx.indexOf("app.use('/api/admin/log-analysis/paste', BIG_JSON);") < idx.indexOf("app.use(express.json({ limit: '1mb' }));"), '기본 1mb 파서보다 앞');
+  assert.ok(idx.indexOf("app.use('/api/admin/log-analysis/paste', BIG_JSON);") < idx.indexOf("app.use(express.json({ limit: '1mb'"), '기본 1mb 파서보다 앞');   // G2 후속 S-3: 전역 파서에 verify 가 붙었다
   const admin = fs.readFileSync(new URL('routes/admin.js', SRC), 'utf8');
   assert.ok(admin.indexOf('wrapAsyncRouter(adminRouter)') < admin.indexOf('registerLogAnalysis(adminRouter)'));
 });

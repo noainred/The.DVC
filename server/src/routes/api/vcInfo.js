@@ -2,6 +2,7 @@
 // 값은 vcinfo 캐시(수집 주기 안에서 종류별 주기로 읽은 것 — 이 라우트는 vCenter 에 묻지 않는다)이고, 데모 vCenter 는 mock/vcinfo.js.
 // 규칙(server/CLAUDE.md): 조회 범위 밖 vCenter 는 404(존재 은닉) → 권한 목록은 관리자 판본(isAdminDetailUser)만, 아니면 403.
 //   작업을 시작한 사용자 · 알람 확인자 이름도 관리자 판본에서만 싣는다(그 밖에는 null + userMasked).
+import { inRetryWindow } from '../../util/jsonFileRead.js';   // 반증 11h: 기억 캐시 시한(시계 역행)
 import { requirePerm } from '../../auth/auth.js';
 import { scopedVcenterIds, isFullReadWriteScope } from '../../auth/scope.js';
 import { ERROR_HIDDEN_TEXT } from './vmTags.js';   // 결정(56~75) 69 ③: 오류 원문을 가릴 때의 고정 문구는 tags(v2.720 B2-02)와 같은 하나
@@ -26,7 +27,7 @@ export function hostKey(h) {
 // 등록부(id · host)만 짧게 기억한다 — 요청마다 파일을 읽고 비밀을 풀지 않게(반증 하-8).
 let _reg = { at: 0, list: [] };
 function registryHosts(now = Date.now()) {
-  if (now - _reg.at < 30_000) return _reg.list;
+  if (inRetryWindow(now, _reg.at + 30_000, 30_000)) return _reg.list;   // 반증 11h N3: 한쪽 비교면 역행한 만큼 읽기 오류 동안의 빈 목록이 굳었다(Linked Mode 노드가 등록 vCenter 와 짝을 못 지음 — 재현)
   let list = [];
   try { list = (loadVcenterConfig().vcenters || []).filter((r) => r && r.id != null).map((r) => ({ id: String(r.id), host: r.host })); } catch { list = []; }
   _reg = { at: now, list };
