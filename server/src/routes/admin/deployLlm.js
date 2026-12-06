@@ -660,10 +660,10 @@ adminRouter.post('/ollama-deploy', adminOnly, fleetOnly, requireSettingsOwner, t
 // Record / delete a release note (admin).
 adminRouter.post('/release-notes', adminOnly, fleetOnly, (req, res) => {
   const r = saveNote(req.body || {});
-  res.status(r.ok ? 200 : 400).json(r);
+  res.status(r.ok ? 200 : (r.status || 400)).json(r);   // 11d R2: 사용자 노트 파일 읽기 오류는 409
 });
 adminRouter.delete('/release-notes/:version', adminOnly, fleetOnly, (req, res) => {
   const r = deleteNote(req.params.version);
-  res.status(r.ok ? 200 : 400).json(r);
+  res.status(r.ok ? 200 : (r.status || 400)).json(r);
 });
 }

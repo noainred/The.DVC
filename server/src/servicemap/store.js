@@ -27,7 +27,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { config } from '../config.js';
 import { atomicWriteFileSync, preserveCorrupt, safeLoadText } from '../util/atomicWrite.js';
-import { nowMs, READ_RETRY_MS } from '../util/jsonFileRead.js';
+import { nowMs, READ_RETRY_MS, inRetryWindow } from '../util/jsonFileRead.js';
 
 const MAP_FILE = () => path.join(config.configDir, 'service-map.json');
 const PIN_FILE = () => path.join(config.configDir, 'service-map-pins.json');
@@ -188,7 +188,8 @@ function deepFreeze(o) {
  *   이제 읽기 오류는 표지(mapRead · pinRead)를 두고 READ_RETRY_MS(30초)마다 다시 읽는다(공용 읽기 결정 62 · 103회차 F19 와 같은 간격). 초기화는 읽기 오류에 거절한다.
  *   오류에서 회복하면(읽기 오류 · 손상 모두) 회복 세대(recov)를 올려 storeRev 가 바뀐다 — 파일 rev 가 오류 동안의 빈 값(0)과 같아도 캐시 열쇠가 옛 판을 쥐지 않게.
  */
-const retryDue = (isRead, at) => isRead && nowMs() - at >= READ_RETRY_MS;
+// 11d S11d-1: 간격 판정은 공용 inRetryWindow 하나(한쪽 비교 `now - at >= …` 는 시계가 뒤로 가면 그 차만큼 다시 읽지 않는다 — 125회차 F2 와 같은 함정).
+const retryDue = (isRead, at) => isRead && !inRetryWindow(nowMs(), at + READ_RETRY_MS, READ_RETRY_MS);
 function ensureLoaded() {
   // 손상 상태에서는 파일이 바뀌었으면(사람이 고쳤거나 복원) 다시 읽어 본다 · 읽기 오류면 30초마다 — 그 밖에는 메모리가 진실이다.
   if (S.map && !(S.mapErr && (mtimeOf(MAP_FILE()) !== S.mapMtime || retryDue(S.mapRead, S.mapReadAt)))) { /* keep */ } else {
@@ -213,7 +214,12 @@ function ensureLoaded() {
 export function storeLoadError() {
   ensureLoaded();
   if (!S.mapErr && !S.pinErr) return null;
-  return { map: S.mapErr, pins: S.pinErr, ...(S.mapRead || S.pinRead ? { readError: true } : {}) };
+  // 화면 반증 11d S11d-4: 파일마다 종류를 싣는다 — 하나는 읽기 오류 · 하나는 손상(mixed)이면 '손상이 아니다' 라고 말하지 않게(문구는 util/storeUnreadReason.js · 웹 storeUnreadNote).
+  //   readError = 읽기 오류가 하나라도(초기화 거절 · canReset false 의 기준 — 그대로) · corruptFiles 는 섞였을 때만.
+  const readFiles = []; const corruptFiles = [];
+  if (S.mapErr) (S.mapRead ? readFiles : corruptFiles).push('service-map.json');
+  if (S.pinErr) (S.pinRead ? readFiles : corruptFiles).push('service-map-pins.json');
+  return { map: S.mapErr, pins: S.pinErr, ...(readFiles.length ? { readError: true, readFiles } : {}), ...(readFiles.length && corruptFiles.length ? { mixed: true, corruptFiles } : {}) };
 }
 
 /**

@@ -39,13 +39,16 @@ export function keptNote(le, readError = false) {
  * 화면 반증 11c S11c-2: 저장소 503(registryUnreadable)의 안내 줄 — 읽기 오류(readError — 권한 · 소유자 · 디스크)면 '손상 · 초기화' 를 말하지 않는다.
  *   서버는 읽기 오류에 초기화를 권하지 않고(canReset:false) 409 로 거절한다 — 예전 화면은 503 이면 늘 '손상돼 … 초기화는 전체 범위 관리자만' 이라 전체 범위 관리자에게 틀린 안내였다.
  *   사유 · 다시 읽는 간격은 서버 reason(ErrorBox)이 말한다(숫자를 화면에 박지 않는다).
- * @param {object|null} body  503 응답 본문 `{ canReset, readError }`
+ * @param {object|null} body  503 응답 본문 `{ canReset, readError, mixed }`
  * @param {{ corrupt: string }} o  손상일 때의 안내 문장(화면마다 있던 것)
  * @returns {{ text: string, reset: boolean, adminOnly: boolean }}  reset = 초기화 단추 · adminOnly = '전체 범위 관리자만' 줄
  */
 export function storeUnreadNote(body, { corrupt }) {
   const b = body && typeof body === 'object' ? body : {};
-  if (b.readError === true) return { text: '파일을 읽지 못한 것(권한 · 소유자 · 디스크)이라 내용이 손상된 것이 아니고 원본은 그대로입니다 — 초기화할 일이 아닙니다. 고친 뒤 새로고침하면 풀립니다(서버가 다시 읽습니다).', reset: false, adminOnly: false };
+  // 화면 반증 11d S11d-4: 두 파일 중 하나는 읽기 오류 · 하나는 손상(mixed)이면 '손상이 아니다' 라고 말하지 않는다 — 읽기 오류를 먼저 고치게 하고, 그 뒤에 손상 조치를 말한다.
+  if (b.mixed === true) return { text: '저장소 파일 중 하나는 읽지 못했고(권한 · 소유자 · 디스크 — 그 원본은 그대로) 다른 하나는 손상입니다. 읽기 오류를 먼저 고치십시오 — 잠시 뒤(서버가 다시 읽는 간격) 새로고침하면 손상 파일만 남고, 그때 백업 복원이나 초기화(전체 범위 관리자)를 할 수 있습니다.', reset: false, adminOnly: false };
+  // 11d S11d-6: '새로고침하면 풀립니다' 는 곧바로가 아니다 — 서버는 정해진 간격마다 다시 읽는다(간격 숫자는 서버 사유가 말한다).
+  if (b.readError === true) return { text: '파일을 읽지 못한 것(권한 · 소유자 · 디스크)이라 내용이 손상된 것이 아니고 원본은 그대로입니다 — 초기화할 일이 아닙니다. 고친 뒤 잠시 지나(서버가 다시 읽는 간격) 새로고침하면 풀립니다.', reset: false, adminOnly: false };
   const reset = b.canReset === true;
   return { text: String(corrupt || ''), reset, adminOnly: !reset };
 }

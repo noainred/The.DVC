@@ -19,7 +19,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { config } from '../config.js';
 import { atomicWriteFileSync, preserveCorrupt, safeLoadText } from '../util/atomicWrite.js';
-import { nowMs, READ_RETRY_MS } from '../util/jsonFileRead.js';
+import { nowMs, READ_RETRY_MS, inRetryWindow } from '../util/jsonFileRead.js';
 import { fileMissing } from '../util/fileMissing.js';
 import { cleanFolderPath, cleanText } from '../servicemap/store.js';
 
@@ -144,7 +144,8 @@ function deepFreeze(o) {
  * 화면 반증 11c S11c-2(재현 — EACCES 흉내): 서비스 맵 저장소(servicemap/store.js)와 같은 결함 · 같은 고침 — 읽기 오류는 표지를 두고 30초마다 다시 읽고,
  *   회복하면 회복 세대(recov)를 올려 storeRev 를 바꾸고, 초기화는 읽기 오류에 거절한다(읽히는 원본을 .corrupt 로 치우지 않게).
  */
-const retryDue = (isRead, at) => isRead && nowMs() - at >= READ_RETRY_MS;
+// 11d S11d-1: 간격 판정은 공용 inRetryWindow 하나(한쪽 비교 `now - at >= …` 는 시계가 뒤로 가면 그 차만큼 다시 읽지 않는다 — 125회차 F2 와 같은 함정).
+const retryDue = (isRead, at) => isRead && !inRetryWindow(nowMs(), at + READ_RETRY_MS, READ_RETRY_MS);
 function ensureLoaded() {
   // 손상 상태에서는 파일이 바뀌었으면(사람이 고쳤거나 복원) 다시 읽어 본다 · 읽기 오류면 30초마다 — 그 밖에는 메모리가 진실이다.
   if (!S.main || (S.mainErr && (mtimeOf(MAIN_FILE()) !== S.mainMtime || retryDue(S.mainRead, S.mainReadAt)))) {
@@ -169,7 +170,11 @@ function ensureLoaded() {
 export function storeLoadError() {
   ensureLoaded();
   if (!S.mainErr && !S.assignErr) return null;
-  return { main: S.mainErr, assign: S.assignErr, ...(S.mainRead || S.assignRead ? { readError: true } : {}) };
+  // 화면 반증 11d S11d-4: 파일마다 종류(servicemap/store.js 와 같은 모양 — 문구는 util/storeUnreadReason.js).
+  const readFiles = []; const corruptFiles = [];
+  if (S.mainErr) (S.mainRead ? readFiles : corruptFiles).push('bm-folders.json');
+  if (S.assignErr) (S.assignRead ? readFiles : corruptFiles).push('bm-folders-assign.json');
+  return { main: S.mainErr, assign: S.assignErr, ...(readFiles.length ? { readError: true, readFiles } : {}), ...(readFiles.length && corruptFiles.length ? { mixed: true, corruptFiles } : {}) };
 }
 
 function flush() {

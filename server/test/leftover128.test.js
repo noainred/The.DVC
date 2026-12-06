@@ -81,6 +81,45 @@ test('A 스윕: 읽기 재시도 간격을 벽시계 한쪽 비교(`now < retryA
   }
 });
 
+test('A0 전수 훑기(11d S11d-1): 소스 어디에도 재시도 시각 · 간격을 벽시계 한쪽으로만 비교하는 곳이 없다 — 예외는 사유와 함께 고정', () => {
+  // 11c 가 servicemap · bmfolders 에 `nowMs() - at >= READ_RETRY_MS` 를 새로 썼다(위 A 스윕은 손으로 고른 12개 파일만 봐서 못 잡았다 — 반증 11d 재현).
+  //   이제 파일 목록이 아니라 src 전체를 훑는다. 세 모양: ① now < retryAt · now >= retryAt ② retryAt > now ③ now - at >= …RETRY…
+  const NOW = String.raw`(?:nowMs\(\)|Date\.now\(\)|_now\(\)|\bnow)`;
+  const PATS = [
+    new RegExp(String.raw`${NOW}\s*(?:<|>=|>|<=)\s*_?[\w.]*(?:[Rr]etryAt|readFailUntil)\b`),
+    new RegExp(String.raw`\b_?[\w.]*[Rr]etryAt\s*(?:>|<=)\s*${NOW}`),
+    new RegExp(String.raw`${NOW}\s*-\s*[\w.]+\s*(?:>=|<=|<|>)\s*[\w.]*RETRY`),
+  ];
+  // 예외 — 읽기 재시도 간격이 아니거나(수집 · 알림 주기: 시계 역행 일반은 범위 밖 — 타협으로 보고) 양쪽을 다 보는 곳. 늘리려면 사유를 단다.
+  const ALLOW = new Map([
+    ['util/jsonFileRead.js', '판정 자신(inRetryWindow)'],
+    ['util/sqliteOpen.js', '양쪽 비교(now < retryAt && now >= retryAt - retryMs — 125회차)'],
+    ['sshaccess/usage.js', '양쪽 비교(now - readErrAt < … && now >= readErrAt)'],
+    ['snaphist/poller.js', '하루 스냅샷 수집 재시도 주기(읽기 재시도 간격 아님)'],
+    ['routes/remote.js', '재프로비저닝 재시도 주기(읽기 재시도 간격 아님)'],
+    ['vcinfo/collect.js', 'vCenter 정보 수집 재시도 주기(읽기 재시도 간격 아님)'],
+    ['bmusage/perfAlerts.js', '성능 알림 재발송 시각(읽기 재시도 간격 아님)'],
+    ['tags/collect.js', '태그 수집 새로고침 주기(읽기 재시도 간격 아님)'],
+    ['hostcfg/collect.js', '호스트 구성 빈칸 채우기 수집 재시도 시각(읽기 재시도 간격 아님)'],
+  ]);
+  const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : e.name.endsWith('.js') ? [path.join(d, e.name)] : []));
+  const hits = new Map();
+  for (const f of walk(SRC)) {
+    const rel = path.relative(SRC, f).split(path.sep).join('/');
+    const text = stripComments(realRead(f, 'utf8'));
+    const m = PATS.map((re) => text.match(re)).find(Boolean);
+    if (m) hits.set(rel, m[0]);
+  }
+  const bad = [...hits].filter(([rel]) => !ALLOW.has(rel)).map(([rel, m]) => `${rel}: ${m}`);
+  assert.deepEqual(bad, [], `벽시계 한쪽 비교가 남았다(공용 inRetryWindow 를 쓸 것):\n${bad.join('\n')}`);
+  const stale = [...ALLOW.keys()].filter((rel) => !hits.has(rel));
+  assert.deepEqual(stale, [], `예외 목록에 더는 걸리지 않는 항목이 있다(지울 것): ${stale.join(', ')}`);
+  // 11d 에 고친 곳은 공용 판정을 쓴다(훑기 정규식이 놓치는 다른 모양으로 바꿔도 걸리게 — 양쪽 확인)
+  for (const f of ['servicemap/store.js', 'bmfolders/store.js', 'rack/db.js', 'inventory/osStore.js', 'serverinfo/store.js', 'partfault/escalation.js', 'focusmon/alerts.js']) {
+    assert.match(stripComments(realRead(path.join(SRC, f), 'utf8')), /inRetryWindow\(/, `${f}: 공용 판정(inRetryWindow)을 쓴다`);
+  }
+});
+
 test('A1 내보내기 저장값(exportPrefs): 시계가 뒤로 가도 읽기 오류가 그 차만큼 굳지 않는다', () => quiet(async () => {
   const { createExportPrefs } = await import('../src/util/exportPrefs.js');
   const spec = { resolveCols: (c) => (Array.isArray(c) && c.length ? { ok: true, keys: c.map(String) } : { ok: false, reason: '항목 없음' }), knownKeys: (c) => ({ keys: Array.isArray(c) ? c : [], dropped: 0 }), normalizeOpts: () => ({ ok: true, value: {} }) };

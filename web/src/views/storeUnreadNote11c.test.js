@@ -20,6 +20,16 @@ describe('storeUnreadNote', () => {
     expect(storeUnreadNote({ canReset: true }, { corrupt: CORRUPT })).toEqual({ text: CORRUPT, reset: true, adminOnly: false });
     expect(storeUnreadNote({ canReset: false }, { corrupt: CORRUPT })).toEqual({ text: CORRUPT, reset: false, adminOnly: true });
   });
+  it('섞임(11d S11d-4) — 한 파일 읽기 오류 · 다른 파일 손상: \'손상이 아니다\' 라고 말하지 않고 읽기 오류를 먼저 고치게 한다 · 단추 없음', () => {
+    const n = storeUnreadNote({ readError: true, mixed: true, canReset: false }, { corrupt: CORRUPT });
+    expect(n.reset).toBe(false); expect(n.adminOnly).toBe(false);
+    expect(n.text).not.toContain('손상된 것이 아니고'); expect(n.text).toContain('손상입니다'); expect(n.text).toContain('읽기 오류를 먼저');
+    expect(n.text).not.toMatch(/`|\d+초/);
+    expect(storeUnreadNote({ readError: true, mixed: true, canReset: true }, { corrupt: CORRUPT }).reset).toBe(false);
+  });
+  it('읽기 오류의 새로고침 안내는 곧바로가 아니다(11d S11d-6 — 서버가 다시 읽는 간격)', () => {
+    expect(storeUnreadNote({ readError: true }, { corrupt: CORRUPT }).text).toContain('잠시 지나');
+  });
   it('본문이 없거나 객체가 아니면 손상 판(단추 없음)', () => {
     for (const b of [null, undefined, 'x', 3]) expect(storeUnreadNote(b, { corrupt: CORRUPT })).toEqual({ text: CORRUPT, reset: false, adminOnly: true });
   });

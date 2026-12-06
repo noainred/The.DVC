@@ -8,8 +8,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { config, loadVcenterConfig } from '../config.js';
-import { listCollectors } from '../collector/registry.js';
-import { listDatacenters, getDatacenterAssign } from '../datacenter/store.js';
+import { listCollectors, registryLoadError } from '../collector/registry.js';
+import { listDatacenters, getDatacenterAssign, datacentersLoadError } from '../datacenter/store.js';
+import { summarizeRegistryError } from '../util/registryCore.js';
 import { listScanAgents, scanResultAgents, scanRev, scanSettingsLoadError, LOCAL } from './scanStore.js';
 import { resolveAgentDatacenters, datacenterMapSig, agentVcenterIds } from './scanDatacenter.js';
 
@@ -43,9 +44,17 @@ function inputsToken() {
 function scanDatacenterInputs() {
   const errors = {};
   const safe = (k, fn, def) => { try { return fn(); } catch (e) { errors[k] = String(e?.message || e).slice(0, 200); return def; } };
-  const vcenters = safe('vcenters', () => { const r = loadVcenterConfig(); if (r?.file) _vcFile = r.file; return r.vcenters || []; }, []);
+  // 화면 반증 11d S11d-2(재현): 등록부 셋도 읽기 오류에 던지지 않는다(vCenter 는 마지막 원문 + readError · 수집 서버 · DataCenter 는 빈 값/표지) — 못 읽음을 입력 오류로 싣는다.
+  //   입력 오류가 하나라도 있는 판은 아래 currentScanDatacenters 가 토큰으로 연장하지 않는다(파일 stat 이 그대로인 회복을 놓치지 않게).
+  const vcenters = safe('vcenters', () => {
+    const r = loadVcenterConfig(); if (r?.file) _vcFile = r.file;
+    if (r?.readError) errors.vcenters = `vCenter 등록부를 읽지 못했습니다(${String(r.readError).slice(0, 32)})${r.file ? ' — 마지막으로 읽은 목록으로 판정' : ''}`;
+    return r.vcenters || [];
+  }, []);
   const collectors = safe('collectors', () => listCollectors(), []);
+  if (!errors.collectors) { const le = safe('collectors', () => registryLoadError({ skipLoad: true }), null); if (le) errors.collectors = String(summarizeRegistryError(le)?.label || '수집 서버 등록부를 읽지 못했습니다').slice(0, 200); }
   const datacenters = safe('datacenters', () => listDatacenters(), []);
+  if (!errors.datacenters) { const le = safe('datacenters', () => datacentersLoadError(), null); if (le) errors.datacenters = String(le.reason || 'DataCenter(법인) 목록을 읽지 못했습니다').slice(0, 200); }
   const assign = safe('assign', () => getDatacenterAssign(), {});
   const agentsCfg = safe('scanSettings', () => listScanAgents(), []);
   // 화면 반증 11c S11c-1: listScanAgents 는 읽기 오류에도 던지지 않고 빈 목록을 낸다 — 못 읽음을 입력 오류로 싣는다(중앙 IP 관리 화면 inputErrors).
@@ -69,8 +78,11 @@ export function currentScanDatacenters(snapVcenters = [], { now = Date.now() } =
   const snapKey = (Array.isArray(snapVcenters) ? snapVcenters : []).map((v) => `${v?.id}:${v?.collectedBy || ''}:${v?.collectSource || ''}`).join('|');
   if (_memo && _memo.snapKey === snapKey) {
     if (now - _memo.at < TTL_MS) return _memo;
+    // 화면 반증 11d S11d-2: 입력 하나라도 못 읽은 채 만든 판(degraded)은 토큰이 같아도 연장하지 않는다 — TTL 마다 다시 만든다.
+    //   토큰(파일 stat)은 '파일이 바뀌었나' 만 답한다. 권한 복구 · 일시 EIO 처럼 파일이 그대로인 회복은 stat 이 같다(11c 의 비트는 스캔 설정 하나만 덮었다).
+    const degraded = Object.keys(_memo.inputs?.errors || {}).length > 0;
     const tok = inputsToken();
-    if (tok === _memo.tok) { _memo.at = now; return _memo; } // 입력 그대로 — stat 4회 + 리비전 비교만
+    if (!degraded && tok === _memo.tok) { _memo.at = now; return _memo; } // 입력 그대로 — stat 4회 + 리비전 비교만
   }
   const tok = inputsToken(); // 읽기 **전에** 찍는다 — 읽는 도중 바뀐 파일은 다음 호출이 토큰 불일치로 다시 읽게
   const inputs = scanDatacenterInputs();

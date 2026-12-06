@@ -85,10 +85,12 @@ export async function pushOsScanNow() {
   if (running) return { ok: false, reason: 'push 진행 중' };
   running = true;
   const t0 = Date.now();
-  const genAt = osStoreGen();
+  let genAt = null;
   let sent = 0; let bytes = 0; let gzBytes = 0; let drop = null; let chunks = [[]]; let records = 0;
   const central = { kept: 0, same: 0, unknownVm: 0, clamped: 0, overLimit: 0 };
   try {
+    // 화면 반증 11d S11d-5: 세대 읽기도 try 안에서 — osStoreGen 은 미룬 들여오기가 있으면 적재(ready)를 하므로 던질 수 있다. 밖에서 던지면 running 이 영영 true 로 남아 push 가 멈췄다.
+    genAt = osStoreGen();
     const slim = guestRecordsAll().map(slimOsRecord).filter((r) => r.vmId && r.vcenterId && r.at != null);
     records = slim.length;
     chunks = chunkOsRecords(slim);

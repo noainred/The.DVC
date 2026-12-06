@@ -17,7 +17,7 @@ import { config } from '../config.js';
 import { atomicWriteFileSync, preserveCorrupt } from '../util/atomicWrite.js';
 import { writeFileQueued, flushQueuedSync } from '../util/queuedWrite.js';   // v3.80 3차: 판정 상태(주기마다)는 대기열 원자 쓰기(스레드 풀) — 규칙 파일은 동기 그대로
 import { makeLoadError, unreadableNote } from '../util/registryCore.js';
-import { READ_RETRY_MS } from '../util/jsonFileRead.js';
+import { READ_RETRY_MS, inRetryWindow } from '../util/jsonFileRead.js';
 import { registerStateFile } from '../util/stateFiles.js';
 import { numOrNull } from '../util/numOrNull.js';
 
@@ -87,7 +87,7 @@ export function rulesLoadError() { loadRules(); return loadErr.get(); }
 let rulesRetryAt = 0;   // 읽기 오류 뒤 다시 읽을 때(18회차 F18-1 — 예전에는 빈 목록을 캐시해 권한을 고쳐도 재시작 전엔 풀리지 않았다)
 export function loadRules() {
   if (rulesCache) return rulesCache;
-  if (rulesRetryAt && Date.now() < rulesRetryAt) return [];   // 간격 안에는 디스크를 보지 않는다(죽어 가는 디스크의 EIO 는 읽기마다 수 초)
+  if (rulesRetryAt && inRetryWindow(Date.now(), rulesRetryAt, READ_RETRY_MS)) return [];   // 간격 안에는 디스크를 보지 않는다(죽어 가는 디스크의 EIO 는 읽기마다 수 초)
   loadErr.clear(); rulesRetryAt = 0;
   let raw = null;
   // 반증 M8: 파일이 없고 손상 보존본만 있으면(손상 뒤 재시작) 그 사유를 오류로 — 빈 목록으로 쓰기를 열면 옛 규칙이 보존본에만 남는다

@@ -34,6 +34,7 @@ import { atomicWriteFileSync, corruptBackupPath } from '../util/atomicWrite.js';
 import { registerExitFlush } from '../util/exitFlush.js'; // v2.582 ARCH-4: 디바운스 저장은 종료 시 동기 flush 를 등록한다
 import { unreadVcenterReasons } from '../metrics/unreadVcenters.js'; // v2.742(VC-04): '지금 읽히지 않는 vCenter' 판정은 샘플러와 한 벌(잎 모듈)
 import { fileMissing } from '../util/fileMissing.js';   // 134회차: '정말 없는가'(ENOENT 만)
+import { inRetryWindow } from '../util/jsonFileRead.js';   // 11d: 재시도 간격 판정은 공용 하나(시계 역행 — 125회차 F2)
 import { osDb, osDbError, inTx, metaGet, metaSet, osKeyOf, t } from './osDb.js';
 
 const FILE = () => path.join(config.configDir, 'os-inventory.json');
@@ -114,6 +115,7 @@ let gen = 0;                    // v3.73(5단계): 레코드가 바뀔 때마다
 const SWITCH_BACKOFF_MIN = 30_000;
 const SWITCH_BACKOFF_MAX = 600_000;
 let switchRetryAt = 0;
+let switchWait = 0;   // 그 간격의 길이(switchBackoff 는 건 직후 두 배가 되므로 따로 둔다 — inRetryWindow)
 let switchBackoff = SWITCH_BACKOFF_MIN;
 
 const str = (v, n = 256) => (typeof v === 'string' ? (v.length > n ? v.slice(0, n) : v) : '');
@@ -637,6 +639,7 @@ export function importOsJson(x, { force = false, skip = null } = {}) {
   donePending();
   foreignSeen = true;
   fileMax = fmax;
+  gen += 1;   // 화면 반증 11d S11d-3: DB 에 들여온 행도 '바뀐 것'(기동 · 옮기기 · 읽기 오류로 미룬 들여오기 모두) — 세대가 그대로면 엣지 push 가 한 시간 전체 전송까지 회복분을 보내지 않았다
   console.log(`[osStore] ${base()} 의 게스트 조회 결과 ${puts.length}행을 DB(os-inventory.db)에 반영했습니다 — 파일은 DB 의 내보내기본으로 계속 씁니다`);
   return puts.length;
 }
@@ -760,6 +763,7 @@ function switchToDb(x) {
   }
   loadFromDb(x, skip);
   mode = 'db'; foreignSeen = false; if (!redoIds.size) lastError = ''; jsonDirty = false;
+  gen += 1;   // 화면 반증 11d R3: 맵을 DB 행으로 다시 만들었다(그 사이 다른 기록자가 DB 에 쓴 행이 섞일 수 있다) — 세대를 올려 소비처가 다시 보게
   dirty.clear(); removed.clear(); goneAt.clear(); pendingChanges.length = 0;
   adoptRedo();
   exportSoon();
@@ -767,7 +771,7 @@ function switchToDb(x) {
 
 /** 옮기기를 시도할 때인가 · 시도하고 결과로 간격을 정한다. 옮겼으면 true. */
 function trySwitch() {
-  if (Date.now() < switchRetryAt) return false;
+  if (inRetryWindow(Date.now(), switchRetryAt, switchWait)) return false;
   const x = osDb();
   if (!x) return false;   // 열기 실패 — osDb 가 잠금 30초 간격 · 래치를 쥔다
   try {
@@ -775,7 +779,7 @@ function trySwitch() {
     switchRetryAt = 0; switchBackoff = SWITCH_BACKOFF_MIN;
     return true;
   } catch (e) {
-    switchRetryAt = Date.now() + switchBackoff;
+    switchRetryAt = Date.now() + switchBackoff; switchWait = switchBackoff;
     lastError = String(e?.message || e).slice(0, 200);
     console.warn(`[osStore] DB 로 옮기지 못했습니다(JSON 으로 계속 · ${Math.round(switchBackoff / 1000)}초 뒤 다시): ${String(e?.message || e).slice(0, 200)}`);
     switchBackoff = Math.min(SWITCH_BACKOFF_MAX, switchBackoff * 2);
@@ -791,7 +795,7 @@ function load() {
       donePending();   // DB 쪽 미룸 상태를 버린다 — JSON 모드는 그 파일을 스스로 다시 읽어 정한다(readJson)
       lastError = String(e?.message || e).slice(0, 200);
       console.warn(`[osStore] DB 에서 읽지 못해 JSON 으로 돕니다(${Math.round(switchBackoff / 1000)}초 뒤 다시): ${String(e?.message || e).slice(0, 200)}`);
-      switchRetryAt = Date.now() + switchBackoff;
+      switchRetryAt = Date.now() + switchBackoff; switchWait = switchBackoff;
       switchBackoff = Math.min(SWITCH_BACKOFF_MAX, switchBackoff * 2);
     }
   }

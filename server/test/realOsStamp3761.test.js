@@ -1192,6 +1192,56 @@ test('㉝b JSON 모드에서 읽지 못한 원본을 다시 읽어 합치면 레
   } finally { undoRead?.(); console.warn = warn0; endTimers(); }
 });
 
+test('㉝c DB 모드에서 읽지 못해 미룬 들여오기가 회복돼 행을 들여오면 레코드 세대(osStoreGen)가 오른다 — 엣지 push 가 회복분을 한 시간 전체 전송까지 미루지 않는다(화면 반증 11d S11d-3)', () => {
+  const warn0 = console.warn; console.warn = () => {};
+  const log0 = console.log; console.log = () => {};
+  let undoRead = null;
+  try {
+    fresh();
+    osStore.getOsResults();
+    osStore.upsertOs(gvm('vc-a', 'k1'), RHEL94);
+    osStore._flushOsStore();                          // DB · 파일에 k1
+    loseDb();                                         // 다시 기동 — DB 를 못 열어 JSON 모드
+    osStore.upsertOs(gvm('vc-a', 'k2'), ROCKY9);
+    osStore._flushOsStore();                          // 파일에 k2(DB 에는 없음)
+    osStore._resetOsStore();                          // 다시 기동 — 이번엔 DB 가 열린다 · 파일은 읽지 못한다
+    const real = DB_FILE();
+    fs.rmSync(real, { recursive: true, force: true }); fs.renameSync(real + '.moved', real); fs.rmSync(real + '.blocker', { recursive: true, force: true });
+    _resetOsDb();
+    undoRead = jsonReadFails();
+    osStore.getOsResults();
+    assert.equal(osStore.osStoreMode(), 'db', '시험 전제 — DB 모드');
+    assert.equal(osStore.osStoreStatus().importPending, true, '시험 전제 — 들여오기를 미뤄야 한다');
+    assert.equal(osStore.getOsResults().find((r) => r.vmId === 'vc-a:k2'), undefined, '시험 전제 — k2 는 아직 없다');
+    const g0 = osStore.osStoreGen();
+    undoRead(); undoRead = null;
+    osStore._flushOsStore();                          // 내보내기가 미룬 들여오기를 먼저 한다(DB 에 k2)
+    assert.equal(osStore.osStoreStatus().importPending, false);
+    assert.equal(osStore.getOsResults().find((r) => r.vmId === 'vc-a:k2')?.os, ROCKY9.os, '회복분이 DB · 메모리에 있다');
+    assert.notEqual(osStore.osStoreGen(), g0, '들여왔는데 세대 그대로 — 엣지 push 가 바뀐 것이 없다고 보고 회복분을 한 시간 전체 전송까지 보내지 않는다');
+  } finally { undoRead?.(); console.warn = warn0; console.log = log0; endTimers(); }
+});
+
+test('㉝d JSON 모드에서 DB 로 옮기면 레코드 세대(osStoreGen)가 오른다 — 내보내기 전에 DB 에만 들어간 행(파일에 없음)이 맵에 다시 들어온다(화면 반증 11d R3)', () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const warn0 = console.warn; console.warn = () => {};
+  try {
+    fresh();
+    osStore.getOsResults();
+    osStore.upsertOs(gvm('vc-a', 'k1'), RHEL94);
+    osStore._flushOsStore();                          // DB · 파일에 k1
+    osStore.upsertOs(gvm('vc-a', 'k2'), ROCKY9);
+    mock.timers.tick(2_000);                          // DB 저장만(내보내기 전) — 파일에는 k2 가 없다
+    assert.ok(rowOf('vc-a:k2'), '시험 전제 — k2 는 DB 에 있다');
+    loseDb();                                         // 다시 기동 — DB 를 못 열어 그 파일(k1 만)로 돈다
+    assert.equal(osStore.getOsResults().find((r) => r.vmId === 'vc-a:k2'), undefined, '시험 전제 — JSON 모드 맵에는 k2 가 없다');
+    const g0 = osStore.osStoreGen();
+    restoreDb();                                      // DB 로 옮긴다 — 맵을 DB 행으로 다시 만든다
+    assert.equal(osStore.getOsResults().find((r) => r.vmId === 'vc-a:k2')?.os, ROCKY9.os, '옮긴 뒤 맵에 k2');
+    assert.notEqual(osStore.osStoreGen(), g0, '맵이 바뀌었는데 세대 그대로 — 엣지 push 가 바뀐 것이 없다고 본다');
+  } finally { console.warn = warn0; endTimers(); }
+});
+
 test('㉞ JSON 모드에서 받은 엣지 결과가 OS 를 새로 정했으면 — DB 로 옮길 때 DB 의 앞선 OS 를 이긴다(OS 칸 표지를 그 받기가 정한다)', () => {
   mock.timers.enable({ apis: ['setTimeout'] });
   const warn0 = console.warn; console.warn = () => {};

@@ -14,6 +14,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { stripComments } from './_stripComments.js';
 
 process.env.DATA_SOURCE = 'mock';
 process.env.AUTH_ENABLED = 'false';
@@ -51,6 +52,8 @@ const { registerBmFolders } = await import('../src/routes/api/bmFolders.js');
 const { registerSvcInventory } = await import('../src/routes/api/svcInventory.js');
 const SDS = await import('../src/ipam/scanDatacenterSource.js');
 const ST = await import('../src/svcmon/store.js');
+const SUR = await import('../src/util/storeUnreadReason.js');
+const CC = await import('../src/portalcheck/commonCatalog.js');
 
 // ───────── S11c-2 서비스 맵 ─────────
 test('S11c-2 서비스 맵 — 읽기 오류(파일 온전)는 손상으로 굳지 않는다: 쓰기 · 초기화 거절 · 원본 그대로 → 30초 뒤 다시 읽고 세대 꼬리가 바뀐다(파일 rev 0 이어도)', async () => {
@@ -176,6 +179,109 @@ test('S11c-2 서비스 인벤토리 라우트 — 읽기 오류면 canReset fals
   });
 });
 
+// ───────── 화면 반증 11d ─────────
+const BACK = 9 * 3600_000;
+test('S11d-1 시계 역행 — 서비스 맵 · 물리서버 폴더의 읽기 오류는 벽시계가 뒤로 가도 그 차만큼 굳지 않는다(곧바로 다시 읽는다 · 공용 inRetryWindow)', async () => {
+  await quiet(async () => {
+    SM._resetForTest(); BF._resetForTest();
+    fs.writeFileSync(CF('service-map.json'), JSON.stringify({ rev: 0, corps: {}, globals: [], settings: { tagCategory: 'p11d' } }));
+    fs.writeFileSync(CF('bm-folders.json'), JSON.stringify({ rev: 0, corps: { 'vc-a': { folders: ['DB'] } }, rules: [], settings: { autoRules: false } }));
+    fail('service-map.json'); fail('bm-folders.json');
+    assert.ok(SM.storeLoadError()?.readError, '시험 전제: 서비스 맵 읽기 오류');
+    assert.ok(BF.storeLoadError()?.readError, '시험 전제: 물리서버 폴더 읽기 오류');
+    heal('service-map.json'); heal('bm-folders.json');
+    clock += 1_000;
+    assert.ok(SM.storeLoadError()?.readError, '간격 안 — 그대로(전제)');
+    clock -= BACK;   // NTP 보정 · RTC 첫 동기화 — 벽시계 9시간 뒤로
+    try {
+      assert.equal(SM.storeLoadError(), null, '시계가 뒤로 가면 곧바로 다시 읽는다(예전 11c: now - at 가 음수라 9시간 동안 오류 · 쓰기 거절)');
+      assert.equal(BF.storeLoadError(), null, '물리서버 폴더도 같다');
+      assert.equal(SM.getMap().settings.tagCategory, 'p11d');
+    } finally { clock += BACK + JFR.READ_RETRY_MS + 1; }
+    SM._resetForTest(); BF._resetForTest();
+  });
+});
+
+test('S11d-4 섞임 — 한 파일은 읽기 오류 · 다른 파일은 손상이면 표지가 둘을 가르고(mixed · 파일 이름) · 사유가 \'손상이 아니다\' 라고만 말하지 않으며 · 초기화는 읽기 오류가 풀릴 때까지 거절 → 풀리면 손상만 남아 초기화를 권한다', async () => {
+  await quiet(async () => {
+    // 서비스 인벤토리: 맵 = 읽기 오류(온전) · 고정 = 손상
+    SM._resetForTest();
+    for (const n of ['service-map.json', 'service-map-pins.json']) for (const f of corruptCopies(n)) fs.rmSync(CF(f));
+    fs.writeFileSync(CF('service-map.json'), JSON.stringify({ rev: 0, corps: {}, globals: [], settings: { tagCategory: '' } }));
+    fs.writeFileSync(CF('service-map-pins.json'), '{ broken');
+    fail('service-map.json');
+    const le = SM.storeLoadError();
+    assert.equal(le.readError, true); assert.equal(le.mixed, true, `섞임 표지: ${JSON.stringify(le)}`);
+    assert.deepEqual(le.readFiles, ['service-map.json']); assert.deepEqual(le.corruptFiles, ['service-map-pins.json']);
+    await withSnap(async () => {
+      const g = await call('GET /tools/svc-inventory');
+      assert.equal(g.statusCode, 503); assert.equal(g.body.mixed, true); assert.equal(g.body.canReset, false, '읽기 오류가 남은 동안은 초기화를 권하지 않는다');
+      assert.match(g.body.reason, /service-map\.json/); assert.match(g.body.reason, /service-map-pins\.json/);
+      assert.match(g.body.reason, /손상입니다/, '손상 파일을 손상이라고 말한다');
+      assert.doesNotMatch(g.body.reason, /손상이 아니라/, '예전: 섞여도 \'손상이 아니라 원본은 그대로\' 하나였다');
+      const r = await call('POST /tools/svc-inventory/op', { body: { op: 'store.reset' } });
+      assert.equal(r.statusCode, 409); assert.equal(r.body.mixed, true); assert.match(r.body.reason, /손상 파일/);
+      heal('service-map.json'); clock += JFR.READ_RETRY_MS + 1;
+      const g2 = await call('GET /tools/svc-inventory');
+      assert.equal(g2.statusCode, 503); assert.equal(g2.body.mixed, undefined); assert.equal(g2.body.readError, undefined);
+      assert.equal(g2.body.canReset, true, '읽기 오류가 풀리면 손상만 남아 초기화를 권한다');
+    });
+    SM._resetForTest();
+    for (const n of ['service-map.json', 'service-map-pins.json']) { fs.rmSync(CF(n), { force: true }); for (const f of corruptCopies(n)) fs.rmSync(CF(f)); }
+
+    // 물리서버 폴더: 본 파일 = 읽기 오류(온전) · 등록 = 손상
+    BF._resetForTest();
+    for (const n of ['bm-folders.json', 'bm-folders-assign.json']) for (const f of corruptCopies(n)) fs.rmSync(CF(f));
+    fs.writeFileSync(CF('bm-folders.json'), JSON.stringify({ rev: 0, corps: { 'vc-a': { folders: ['DB'] } }, rules: [], settings: { autoRules: false } }));
+    fs.writeFileSync(CF('bm-folders-assign.json'), '{ broken');
+    fail('bm-folders.json');
+    const lb = BF.storeLoadError();
+    assert.equal(lb.mixed, true); assert.deepEqual(lb.readFiles, ['bm-folders.json']); assert.deepEqual(lb.corruptFiles, ['bm-folders-assign.json']);
+    await withSnap(async () => {
+      const g = await call('GET /tools/bm-folders');
+      assert.equal(g.statusCode, 503); assert.equal(g.body.mixed, true); assert.equal(g.body.readError, true); assert.equal(g.body.canReset, false);
+      assert.match(g.body.reason, /bm-folders-assign\.json/); assert.doesNotMatch(g.body.reason, /손상이 아니라/);
+      const w = await call('POST /tools/bm-folders/op', { body: { op: 'settings', autoRules: false } });
+      assert.equal(w.statusCode, 503); assert.equal(w.body.mixed, true, '쓰기 거절도 같은 판정(11d S11d-6)');
+      const r = await call('POST /tools/bm-folders/op', { body: { op: 'store.reset' } });
+      assert.equal(r.statusCode, 409); assert.equal(r.body.mixed, true);
+      assert.equal(origRead(CF('bm-folders.json'), 'utf8').includes('"DB"'), true, '읽기 오류 원본은 그대로');
+    });
+    heal('bm-folders.json');
+    BF._resetForTest();
+    for (const n of ['bm-folders.json', 'bm-folders-assign.json']) { fs.rmSync(CF(n), { force: true }); for (const f of corruptCopies(n)) fs.rmSync(CF(f)); }
+  });
+});
+
+test('S11d-6 읽기 오류만 — 쓰기 거절 · 찾기 503 도 \'초기화\' 를 권하지 않는다(예전 unreadable() 은 늘 \'백업에서 복원하거나 … 초기화\')', async () => {
+  await quiet(async () => {
+    BF._resetForTest();
+    fs.writeFileSync(CF('bm-folders.json'), JSON.stringify({ rev: 0, corps: { 'vc-a': { folders: ['DB'] } }, rules: [], settings: { autoRules: false } }));
+    fail('bm-folders.json');
+    await withSnap(async () => {
+      for (const [k, o] of [['POST /tools/bm-folders/op', { body: { op: 'settings', autoRules: false } }], ['GET /tools/bm-folders/search', { query: { q: 'x' } }]]) {
+        const r = await call(k, o);
+        assert.equal(r.statusCode, 503, k); assert.equal(r.body.readError, true, k);
+        assert.doesNotMatch(r.body.reason, /초기화/, `${k}: 읽기 오류에 초기화를 권하지 않는다 — ${r.body.reason}`);
+        assert.match(r.body.reason, /원본은 그대로/, k);
+      }
+    });
+    heal('bm-folders.json');
+    BF._resetForTest();
+  });
+});
+
+test('S11d-4 사유 판정(util/storeUnreadReason.js) — 손상만이면 null(화면별 손상 문구) · 간격은 상수에서', () => {
+  assert.equal(SUR.storeUnreadReason(null, 'x'), null);
+  assert.equal(SUR.storeUnreadReason({ map: 'parse' }, 'x'), null, '손상만');
+  assert.equal(SUR.storeResetRefusal({ map: 'parse' }), null);
+  const sec = `${Math.round(JFR.READ_RETRY_MS / 1000)}초`;
+  assert.ok(SUR.storeUnreadReason({ readError: true, readFiles: ['a.json'] }, '저장소').includes(sec));
+  const m = SUR.storeUnreadReason({ readError: true, mixed: true, readFiles: ['a.json'], corruptFiles: ['b.json'] }, '저장소');
+  assert.match(m, /a\.json은\(는\) 읽지 못했고/); assert.match(m, /b\.json은\(는\) 손상입니다/);
+  assert.match(SUR.storeResetRefusal({ readError: true, mixed: true, readFiles: ['a.json'], corruptFiles: ['b.json'] }), /손상 파일\(b\.json\)만 초기화/);
+});
+
 // ───────── S11c-1 스캔 데이터센터 판정 memo ─────────
 test('S11c-1 스캔 데이터센터 판정 — 스캔 설정을 못 읽은 동안 만든 판정이 회복 뒤 TTL 이 지나면 바뀐다(파일 stat 그대로) · 못 읽음은 입력 오류로 싣는다', async () => {
   await quiet(async () => {
@@ -196,6 +302,76 @@ test('S11c-1 스캔 데이터센터 판정 — 스캔 설정을 못 읽은 동�
     assert.equal(m2.inputs.errors.scanSettings, undefined, '회복하면 입력 오류가 없다');
     assert.equal(SDS.scanDatacenterOf('edge-a', [])?.datacenterId, 'dc1');
   });
+});
+
+test('S11d-2 스캔 데이터센터 판정 — DataCenter · 수집 서버 · vCenter 등록부를 못 읽은 채 만든 판은 입력 오류로 싣고 토큰이 같아도 연장하지 않는다(파일 stat 그대로인 회복)', async () => {
+  await quiet(async () => {
+    fs.writeFileSync(CF('datacenters.json'), JSON.stringify({ datacenters: [{ id: 'dc1', name: 'DC1' }], assign: {} }));
+    fs.writeFileSync(CF('ipam-scan.json'), JSON.stringify({ agents: { 'edge-a': { datacenterId: 'dc1', ranges: [] } } }));
+    fs.writeFileSync(CF('collectors.json'), JSON.stringify({ collectors: [] }));
+    fs.writeFileSync(CF('vcenters.json'), JSON.stringify([]));
+    const pick = (m) => m.map.get('edge-a')?.datacenterId ?? null;
+    let t = Date.now() + 100_000;
+    SDS.invalidateScanDatacenters();
+    assert.equal(pick(SDS.currentScanDatacenters([], { now: t })), 'dc1', '시험 전제: 정상이면 dc1');
+    // ① DataCenter 목록 — 못 읽으면 판정이 없고(빈 목록) 입력 오류로 싣는다 → 회복 뒤 TTL 이 지나면 다시 만든다
+    clock += JFR.READ_RETRY_MS + 1;
+    // 파일을 새로 쓰고(권한이 틀린 채 복원 · 교체 — 저장소 캐시가 stat 으로 다시 읽게) 그 파일을 못 읽는다
+    fs.writeFileSync(CF('datacenters.json'), JSON.stringify({ datacenters: [{ id: 'dc1', name: 'DC1-b' }], assign: {} }));
+    fail('datacenters.json'); SDS.invalidateScanDatacenters();
+    const tok = statTok('datacenters.json');
+    const m1 = SDS.currentScanDatacenters([], { now: t += 1 });
+    assert.equal(pick(m1), null, '시험 전제: 못 읽은 동안은 판정 없음');
+    assert.ok(m1.inputs.errors.datacenters, `못 읽음을 입력 오류로 싣는다: ${JSON.stringify(m1.inputs.errors)}`);
+    heal('datacenters.json'); clock += JFR.READ_RETRY_MS + 1;
+    assert.equal(statTok('datacenters.json'), tok, '시험 전제: 파일 mtime · size 그대로');
+    const m2 = SDS.currentScanDatacenters([], { now: t += 11_000 });
+    assert.equal(pick(m2), 'dc1', 'TTL 이 지나면 다시 만든다 — 예전: 토큰이 같아 입력이 바뀔 때까지 판정 없음');
+    assert.equal(m2.inputs.errors.datacenters, undefined);
+    // ② 수집 서버 · vCenter 등록부 — 못 읽음이 입력 오류로 실리고, 오류 판은 연장되지 않는다
+    for (const [file, key] of [['collectors.json', 'collectors'], ['vcenters.json', 'vcenters']]) {
+      clock += JFR.READ_RETRY_MS + 1;
+      fail(file); SDS.invalidateScanDatacenters();
+      const a = SDS.currentScanDatacenters([], { now: t += 1 });
+      assert.ok(a.inputs.errors[key], `${file}: 못 읽음을 입력 오류로(${JSON.stringify(a.inputs.errors)})`);
+      assert.doesNotMatch(String(a.inputs.errors[key]), /\{|line|column/i, `${file}: 파일 조각 · 위치를 싣지 않는다`);
+      heal(file); clock += JFR.READ_RETRY_MS + 1;
+      const b = SDS.currentScanDatacenters([], { now: t += 11_000 });
+      assert.notEqual(b, a, `${file}: 오류 판은 토큰이 같아도 연장하지 않는다(다시 만든다)`);
+      assert.equal(b.inputs.errors[key], undefined, `${file}: 회복하면 입력 오류가 없다`);
+    }
+    // ③ 대조 — 오류 없는 판은 토큰이 같으면 그대로 연장한다(v2.639 비용 규칙 유지)
+    const c1 = SDS.currentScanDatacenters([], { now: t += 11_000 });
+    const c2 = SDS.currentScanDatacenters([], { now: t += 11_000 });
+    assert.equal(c2, c1, '입력 그대로 · 오류 없음 — 다시 만들지 않는다');
+    for (const n of ['collectors.json', 'vcenters.json']) fs.rmSync(CF(n), { force: true });
+    SDS.invalidateScanDatacenters();
+  });
+});
+
+test('S11d-5 엣지 push(pushOsScanNow) — 세대 읽기는 try 안이다: 적재가 던져도 finally 가 진행 표지(running)를 내린다(밖이면 push 가 영영 \'진행 중\')', () => {
+  const src = stripComments(origRead(path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'src', 'agent', 'osScanPush.js'), 'utf8'));
+  const at = src.indexOf('export async function pushOsScanNow');
+  assert.ok(at >= 0, '시험 전제: 함수');
+  const fn = src.slice(at, src.indexOf('\n}\n', at));
+  const iRun = fn.indexOf('running = true'); const iTry = fn.indexOf('try {'); const iGen = fn.indexOf('osStoreGen()');
+  assert.ok(iRun >= 0 && iTry > iRun, '시험 전제: running 을 세운 뒤 try');
+  assert.ok(iGen > iTry, `osStoreGen() 은 try 안에서 부른다(위치 ${iGen} · try ${iTry})`);
+  assert.match(fn, /finally\s*\{\s*running = false;/, 'finally 가 running 을 내린다');
+  assert.equal(fn.split('osStoreGen()').length - 1, 1, '세대 읽기는 한 곳');
+});
+
+test('R1 공통 기능 목록 — 못 읽음(권한 · I/O)을 stat 열쇠로 캐시하지 않는다: 파일 그대로 권한만 고친 회복이 다음 호출에 보인다', () => {
+  const MOD = { file: 'server/src/util/x.js', scope: 'server-util', summary: '설명', exports: ['a'], users: 3, areas: 2, areaCounts: [['server:storage', 2]], tests: 1, testFiles: ['server/test/x.test.js'], twin: null };
+  const f = CF('common-11d.json');
+  fs.writeFileSync(f, JSON.stringify({ modules: [MOD] }));
+  CC._resetCommonCatalogForTest();
+  fail('common-11d.json');
+  try { assert.equal(CC.getCommonCatalog(f).status, 'unreadable', '시험 전제: 못 읽음'); } finally { heal('common-11d.json'); }
+  assert.equal(CC.getCommonCatalog(f).status, 'ok', '회복이 보인다(예전: 크기 · 수정 시각이 같아 캐시한 못 읽음을 재시작 전까지 돌려줬다)');
+  const v = CC.getCommonCatalog(f);
+  assert.equal(CC.getCommonCatalog(f), v, '정상 판은 예전대로 캐시한다(다시 파싱하지 않는다)');
+  CC._resetCommonCatalogForTest(); fs.rmSync(f, { force: true });
 });
 
 // ───────── N11c-1 서비스 감시 ─────────
