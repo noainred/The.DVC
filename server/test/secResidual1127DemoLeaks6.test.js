@@ -6,6 +6,11 @@
  *     (proxy/sshExec.js connect 의 추적 문구 · sanFlow.js 는 demoAccountView 로 포탈 계정 칸만 비웠다). 주기 수집(카운터 읽기) 작업도 같은 목록 · 같은 단건 경로다.
  *     adminOnly 라우트에는 operator 판본이 없으므로 데모 판본은 '데모(mock-san-) 장비의 것만'(G7 선례 — 백업 실행 · Bareos): 장비 · 플로우 · 작업 · 만들기 폼(hosts · candidates)의 패브릭 모두.
  *     뺀 수는 demoOnly + demoMasked, 단건(:id)은 '없음' 과 같은 404.
+ *  B  GET /api/admin/datacenters(adminOnly)가 사람이 등록한 법인의 note 원문(메일 · 주소)을 데모에게 줬다 — 데모 판본은 note 를 비우고 뺀 수를 밝힌다.
+ *     반증 nit E: 데모의 이 GET 이 전체 범위 백필(수집 서버 라벨 → 법인 자동 생성 = 파일 쓰기)을 일으켰다 — 데모 요청은 쓰지 않는다.
+ *     정정(반증 전제): 'operator 는 다른 어떤 라우트로도 note 를 받지 않는다' 가 아니었다 — GET /tools/storage · storage-growth · storage-usage ·
+ *     sanswitch · pdu 가 법인 목록을 통째로(note 포함) 실었다(operator 200 — 데모도 같은 판본이라 B 를 막아도 이 길로 받았다). 화면은 그 목록에서
+ *     id · name 만 쓴다(웹 StorageMonTool · StorageGrowthTool · StorageUsageTool · SanSwitchTool · SanHostAttrib · PduTool) — 모두에게 id · name 만.
  */
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -207,4 +212,40 @@ test('A-3 만들기 폼 GET /api/tools/san-flow/hosts · candidates — 데모 �
   assert.equal(h.r.cand_fadm.st, 200); assert.equal(h.r.cand_demo.st, 200);
   assert.ok(ca.hbas.some((x) => x.deviceId === h.humanDevIds[0]), `관리자 판본 후보에 사람 스위치 포트가 있다(시드 확인): ${JSON.stringify(ca.hbas.map((x) => x.deviceId))}`);
   assert.ok(cd.hbas.length > 0 && cd.hbas.every((x) => String(x.deviceId).startsWith('mock-san-')), `데모 판본 후보는 데모 스위치만: ${JSON.stringify(cd.hbas.map((x) => x.deviceId))}`);
+});
+
+test('B-1 GET /api/admin/datacenters — 데모 판본은 사람 법인 note 를 비우고(이름 · 지역은 그대로) 뺀 수를 밝힌다 · 관리자는 원문', () => {
+  const h = harness();
+  const adm = h.r.dcAdmin; const dem = h.r.dcDemo;
+  assert.equal(adm.st, 200); assert.ok(adm.txt.includes(NOTE) && adm.txt.includes(NOTE_IP), '관리자 판본에 note 원문(시드 확인)');
+  assert.equal(h.r.dcOper.st, 403, 'operator 는 이 라우트를 못 연다');
+  assert.equal(dem.st, 200, dem.txt.slice(0, 300));
+  assert.ok(!dem.txt.includes(NOTE) && !dem.txt.includes(NOTE_IP), `데모 판본에 법인 note 가 실렸다: ${dem.txt.slice(0, 400)}`);
+  const b = body(dem);
+  const q = b.datacenters.find((d) => d.id === 'dc-realq2');
+  assert.ok(q && q.name === 'dcn-realq' && q.region === 'APAC', '이름 · 지역은 그대로(operator 도 도구 화면에서 이름을 받는다)');
+  assert.equal(q.note, '', 'note 칸은 남기고 비운다(화면의 칸 모양 유지)');
+  assert.equal(b.demoOnly, true);
+  assert.ok(Number.isInteger(b.demoMasked?.notes) && b.demoMasked.notes >= 1, `뺀 note 수: ${JSON.stringify(b.demoMasked)}`);
+  assert.equal(body(adm).demoMasked, undefined, '관리자 판본은 표지 없음');
+});
+
+test('B-2 반증 nit E — 데모 계정의 GET /api/admin/datacenters 는 백필(법인 자동 생성 = 등록부 쓰기)을 하지 않는다 · 관리자 GET 은 한다', () => {
+  const h = harness();
+  assert.equal(h.backfillAfterDemo, false, '데모 GET 뒤에 수집 서버 라벨 법인(dcbf-realq)이 생겼다 — 데모 요청이 전역 등록부를 썼다');
+  assert.equal(h.backfillAfterAdmin, true, '관리자 GET 은 예전처럼 백필한다(양성 대조)');
+});
+
+test('B-3 정정 — 법인 목록을 싣는 도구 GET 다섯(operator · 데모 200)은 note 를 싣지 않는다(id · name 만) · 이름은 그대로', () => {
+  const h = harness();
+  for (const [p, r] of Object.entries(h.tools)) {
+    for (const who of ['oper', 'demo', 'fadm']) {
+      const x = r[who];
+      assert.equal(x.st, 200, `${p} ${who}: ${x.txt.slice(0, 200)}`);
+      assert.ok(!x.txt.includes(NOTE) && !x.txt.includes(NOTE_IP), `${p} ${who} 응답에 법인 note 가 실렸다`);
+      const dcs = body(x).datacenters;
+      assert.ok(Array.isArray(dcs) && dcs.some((d) => d && d.id === 'dc-realq2' && d.name === 'dcn-realq'), `${p} ${who}: 법인 선택 목록(id · name)은 그대로`);
+      assert.ok(dcs.every((d) => d && Object.keys(d).every((k) => k === 'id' || k === 'name')), `${p} ${who}: 법인 항목은 id · name 만 — ${JSON.stringify(dcs[0])}`);
+    }
+  }
 });

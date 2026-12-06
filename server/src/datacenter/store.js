@@ -87,6 +87,15 @@ export function listDatacenters() {
   return applyOrder(cur.datacenters.map((d) => ({ ...d })), cur.order);
 }
 
+/**
+ * 도구 화면의 법인 선택 목록 — **id · 이름만**(표시 순서 그대로). 못 읽으면 빈 목록(예전 호출부의 try/catch 와 같다).
+ *   보안 잔여 11-27 G7 반증 6회차 정정: 도구 조회 다섯(스토리지 · 증가량 · 사용량 · SAN 스위치 · PDU)이 법인 항목을 통째로(메모 포함)실어 operator · 데모 계정이
+ *   관리자 화면에만 있는 메모(메일 · 주소)를 받았다 — 화면은 그 목록에서 id · name 만 쓴다. 메모 · 지역은 관리자 법인 화면(GET /api/admin/datacenters)에만.
+ */
+export function datacenterChoices() {
+  try { return listDatacenters().map((d) => ({ id: d.id, name: d.name })); } catch { return []; }
+}
+
 /** 사용자가 지정한 표시 순서(id 배열). */
 export function getDatacenterOrder() { return [...loadRaw().order]; }
 

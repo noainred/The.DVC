@@ -26,7 +26,7 @@ import { edgeSanSwitchSnapshots, edgeSanSwitchSnapshotFor, ORPHAN_TTL_MS } from 
 import { listActivity as listSwActivity } from '../../sanswitch/activityLog.js';
 // v2.511: 조닝 그림 — 순수 분석(스위치 왕복 없음).
 import { zonesFromCompact, buildZoneGraph, buildZoneMatrix, zoneFindings, zoneSummary, portZoneDetail, classifyEndpoints } from '../../sanswitch/zoning.js';
-import { listDatacenters } from '../../datacenter/store.js';
+import { listDatacenters, datacenterChoices } from '../../datacenter/store.js';
 import { knownAgentNames } from '../../central/knownAgents.js';
 import { requestCollect, hasPendingRequest, requestPerfCollect, hasPendingPerfRequest, recentCollectDrops } from '../../sanswitch/collectRequests.js';
 import { loadPerfSettings, savePerfSettings, perfSettingsLoadError, LIMITS as PERF_LIMITS } from '../../sanswitch/perfSettings.js';
@@ -206,7 +206,7 @@ api.get('/tools/sanswitch', toolsPerm, fullScopeOnly, async (req, res) => {
   const admin = isAdminReq(req);
   const pollerSt = sanSwitchPollerStatus();
   const drops = recentCollectDrops();
-  const datacenters = (() => { try { return listDatacenters(); } catch { return []; } })();
+  const datacenters = datacenterChoices();   // G7 반증 6회차 정정: id · 이름만(메모 없음 — datacenter/store.js · 응답 기억 키도 이것)
   const agents = knownAgentNames();
   const demo = isMockMode() ? sanDemoStatus() : undefined;
   // v2.731(A6-05): 같은 내용이면 같은 응답 객체를 돌려준다(직렬화·gzip·ETag 를 다시 하지 않는다 — util/compress.js 정체성 기억).
