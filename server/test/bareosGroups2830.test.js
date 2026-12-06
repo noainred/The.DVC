@@ -709,3 +709,24 @@ test('그룹 지우기 — 그룹만 지우고 백업 대상(잡)은 남긴다',
   assert.equal(groups.getGroup(G1), null);
   assert.equal(registry.listJobs().length, before);
 });
+
+test('⑧ 화면 반증 6회차 N6-4 — 설정 파일을 못 읽는 동안 폴러는 Director 에 접속하지 않고 마지막 Director 상태를 지우지 않는다(빈 설정의 \'지운 Director 정리\' 를 타지 않는다)', async () => {
+  const P = await import('../src/bareos/poller.js');
+  const ST = await import('../src/bareos/settings.js');
+  await P.pollOnce({ trigger: 'manual' });
+  const ids0 = Object.keys(P.pollerStatus().directors || {});
+  assert.ok(ids0.length > 0, '시험 전제: 조회한 Director 상태');
+  const f = path.join(tmp, 'bareos.json');
+  D.cmds.length = 0;
+  try {
+    fs.renameSync(f, `${f}.n64`); fs.mkdirSync(f); ST._resetForTest();
+    assert.ok(ST.settingsLoadError(), '시험 전제: 읽기 오류');
+    const st = await P.pollOnce({ trigger: 'timer' });
+    assert.deepEqual([st.settingsUnreadable, st.configured === false, st.enabled, st.warn], [true, false, true, true], '못 읽음 — 미설정(configured:false)도 꺼짐도 아니다');
+    assert.equal(D.cmds.length, 0, 'Director 에 접속하지 않는다');
+    assert.deepEqual(Object.keys(P.pollerStatus().directors || {}), ids0, '마지막 Director 상태 그대로(고쳐지면 다음 조회가 덮는다)');
+  } finally {
+    fs.rmSync(f, { recursive: true, force: true }); fs.renameSync(`${f}.n64`, f); ST._resetForTest();
+  }
+  assert.equal(ST.settingsLoadError(), null);
+});
