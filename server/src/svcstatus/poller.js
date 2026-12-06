@@ -57,6 +57,8 @@ export async function pollSvcStatusOnce({ trigger = 'timer', onlyId = '', now = 
   if (isEdgeNode()) return { ok: false, skipped: 'edge-node' };
   const settings = loadSvcStatusSettings();
   if (_running) {
+    // 반증 11g N-c: 시계가 뒤로 가면 기준 시각을 지금으로 당긴다(130회차 authGuard 와 같은 꼴) — 양쪽 비교면 돌고 있는 회차를 겹쳐 띄우고, 그대로 두면 걸린 회차를 역행 폭 + 상한만큼 붙잡았다
+    if (_startedAt > Date.now()) _startedAt = Date.now();
     if (Date.now() - _startedAt <= cycleMaxMs(settings.intervalMs)) return { ok: false, skipped: 'already-running' };
     _stuckReleases += 1;
     console.warn(`[svc-status] 앞 주기가 상한(${Math.round(cycleMaxMs(settings.intervalMs) / 1000)}초)을 넘겨 가드를 놓습니다.`);

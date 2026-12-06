@@ -30,6 +30,7 @@ import { sanitizeClusterCfgList } from '../clustercfg/parse.js';   // v2.701
 import { sanitizeTagInv } from '../tags/parse.js';   // v2.703
 import { trimTrailingSlashes, COLLECTOR_URL_MAX } from '../util/trimSlashes.js';
 import { summarizeRegistryError } from '../util/registryCore.js'; // v2.744(리드 후속 RY): registryUnreadable 503 사유는 요약(원문 없음)
+import { inRetryWindow } from '../util/jsonFileRead.js';
 import { safeLoadText } from '../util/atomicWrite.js'; // v2.744(회귀 검토 리드): 설정 파일 손상 사유도 요약(원문 = 파일 조각)
 import { Router } from 'express';
 import fs from 'node:fs';   // v2.793: VM 백업 위임 — 등록부 파일 존재 확인(읽지 못함 ≠ 비어 있음)
@@ -449,7 +450,7 @@ function agentOwnsVcenter(agent, vcenterId) {
 let _vcModes = { at: 0, map: null, unreadable: null };
 function vcCollectModes() {
   const now = Date.now();
-  if (_vcModes.map && now - _vcModes.at < 5_000) return _vcModes.map;
+  if (_vcModes.map && inRetryWindow(now, _vcModes.at + 5_000, 5_000)) return _vcModes.map;   // 반증 11g SH1: 시계가 뒤로 가면(now < at) 곧바로 다시 만든다 — 한쪽 비교는 그 차만큼 옛 값(읽기 오류 판 포함)을 굳혔다(재현: 등록부 읽기 오류 판이 역행 동안 남아 엣지 쓰기 라우트가 403)
   let map = null;
   let unreadable = null;
   try {

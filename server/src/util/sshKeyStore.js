@@ -24,6 +24,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 import { config } from '../config.js';
+import { inRetryWindow } from './jsonFileRead.js';
 
 const require = createRequire(import.meta.url);
 let _ssh2 = null;
@@ -92,7 +93,7 @@ export function createSshKeyStore({ name, envVar, comment, tag, purpose, where }
   /** 지금 쓸 키의 정보(공개 정보만). 후보가 없으면 { present:false }. */
   function keyInfo({ fresh = false } = {}) {
     const now = Date.now();
-    if (!fresh && _cache && now - _cache.at < CACHE_MS) return _cache.info;
+    if (!fresh && _cache && inRetryWindow(now, _cache.at + CACHE_MS, CACHE_MS)) return _cache.info;   // 반증 11g SH1: 시계가 뒤로 가면(now < at) 곧바로 다시 만든다 — 한쪽 비교는 그 차만큼 옛 값(읽기 오류 판 포함)을 굳혔다(재현: 키 EACCES 뒤 회복해도 역행한 만큼 접속 키 없음)
     let found = null; let firstErr = null;
     for (const c of keyCandidates()) {
       try {

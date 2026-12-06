@@ -132,6 +132,7 @@ export function touchLive(now = Date.now()) {
   if (_timer) return;
   liveTick().catch(() => {});
   _timer = setInterval(() => {
+    if (_touchedAt > Date.now()) _touchedAt = Date.now();   // 반증 11g N-d: 역행하면 기준을 지금으로(화면을 닫아도 역행 폭만큼 Director 조회가 돌았다)
     if (Date.now() - _touchedAt > LIVE_IDLE_MS) { clearInterval(_timer); _timer = null; return; }
     liveTick().catch(() => {});
   }, LIVE_MS);

@@ -130,6 +130,27 @@ test('N2 엣지 OS push — 적재 실패(보낸 것 없음)는 전송 실패 �
   } finally { config.agent.pushOsScan = prev.push; config.agent.centralUrl = prev.url; PUSH._resetOsScanPushForTest(); }
 }));
 
+test('11g N-b 엣지 OS push — 적재 실패 콘솔 줄에는 원인 요약을 함께(같은 오류 코드인 SQLite 잠김 · 디스크 I/O 를 가른다) · 따옴표 든 원문(파일 조각 · 경로)은 싣지 않는다', () => quiet(async () => {
+  const prev = { push: config.agent.pushOsScan, url: config.agent.centralUrl };
+  config.agent.pushOsScan = true; config.agent.centralUrl = 'https://central.invalid';
+  const lines = []; const w = console.warn; console.warn = (...a) => lines.push(a.join(' '));
+  try {
+    PUSH._resetOsScanPushForTest();
+    PUSH._setOsStoreGenForTest(() => { throw Object.assign(new Error('database is locked'), { code: 'ERR_SQLITE_ERROR' }); });
+    await PUSH.pushOsScanNow();
+    const a = lines.filter((l) => l.includes('[os-scan-push]'));
+    assert.equal(a.length, 1, a.join('\n'));
+    assert.match(a[0], /OS 인벤토리 저장소를 읽지 못해/); assert.match(a[0], / — database is locked/, '원인 요약(상태 문구는 코드만)');
+    lines.length = 0;
+    PUSH._resetOsScanPushForTest();
+    PUSH._setOsStoreGenForTest(() => { throw Object.assign(new Error("EACCES: permission denied, open '/srv/secret/os-inventory.db'"), { code: 'EACCES' }); });
+    await PUSH.pushOsScanNow();
+    const b = lines.filter((l) => l.includes('[os-scan-push]'));
+    assert.equal(b.length, 1, b.join('\n'));
+    assert.match(b[0], /EACCES/); assert.doesNotMatch(b[0], /\/srv\/secret|'/, '따옴표 든 원문은 요약으로');
+  } finally { console.warn = w; config.agent.pushOsScan = prev.push; config.agent.centralUrl = prev.url; PUSH._resetOsScanPushForTest(); }
+}));
+
 test('N3 릴리스 노트 목록 — 캐시가 적중한 뒤 권한만 바뀐 읽기 오류(mtime · 크기 그대로)도 못 읽음 표지를 싣는다', () => quiet(async () => {
   const USER = CF('release-notes.json');
   fs.writeFileSync(USER, JSON.stringify({ notes: [{ version: '9.4.1', title: 'a', notes: ['x'] }] }));
@@ -150,3 +171,52 @@ test('N3 릴리스 노트 목록 — 캐시가 적중한 뒤 권한만 바뀐 �
   assert.equal(RN.listNotesWithStatus().unread, null, '회복');
   fs.rmSync(USER, { force: true });
 }));
+
+// ── 화면 반증 11g회차(912c214c9 반증) SH1: 시각을 객체 속성(.at)에 둔 공용 캐시 — A0 의 이름 꼴(_…At) 밖이라 동작으로 고정한다 ──
+const SNAP = await import('../src/util/snapCache.js');
+const { createSshKeyStore, sshKeyDir } = await import('../src/util/sshKeyStore.js');
+
+test('11g SH1 snapMemo(모든 memoJson 라우트 캐시의 바탕) — 시계가 뒤로 가면 곧바로 다시 계산한다 · 시한 안에는 그대로', () => quiet(async () => {
+  let n = 0; const compute = async () => { n += 1; return n; };
+  const t0 = realNow() + 5 * HOUR; clock(t0);
+  assert.equal(await SNAP.snapMemo('r11g', 'k', 30_000, compute), 1);
+  clock(t0 + 29_000);
+  assert.equal(await SNAP.snapMemo('r11g', 'k', 30_000, compute), 1, '시한 안 — 다시 계산하지 않는다');
+  clock(t0 - HOUR9);
+  assert.equal(await SNAP.snapMemo('r11g', 'k', 30_000, compute), 2, '역행 즉시 다시 계산(예전: 설정 상태 memo 가 역행 뒤 1시간이 지나도 읽기 오류 판)');
+  clock(t0 - HOUR9 + 30_001);
+  assert.equal(await SNAP.snapMemo('r11g', 'k', 30_000, compute), 3, '시한이 지나면 다시 계산');
+  real();
+}));
+
+test('11g SH1 SSH 키 저장소(집중 모니터링 · 아이실론 접속 키) — 시계가 뒤로 가면 곧바로 다시 본다(예전: 역행한 만큼 접속 키 없음)', () => quiet(async () => {
+  const store = createSshKeyStore({ name: 'r11g_probe', envVar: 'R11G_PROBE_KEY', comment: 'r11g', tag: 'r11g', purpose: '시험', where: '시험' });
+  const f = path.join(sshKeyDir(), 'r11g_probe');
+  fs.rmSync(f, { force: true });
+  const t0 = realNow() + 6 * HOUR; clock(t0);
+  assert.equal(store.keyInfo().present, false, '시험 전제: 키 없음(캐시됨)');
+  real();
+  // 다른 인스턴스로 만든다(같은 파일 · 따로 캐시 — ensureKey 는 자기 캐시를 새로 채운다)
+  const made = await createSshKeyStore({ name: 'r11g_probe', envVar: 'R11G_PROBE_KEY', comment: 'r11g', tag: 'r11g', purpose: '시험', where: '시험' }).ensureKey();
+  assert.equal(made.created, true, '시험 전제: 키를 만들었다');
+  clock(t0 + 10_000);
+  assert.equal(store.keyInfo().present, false, '시한(30초) 안 — 예전 판');
+  clock(t0 - HOUR9);
+  assert.equal(store.keyInfo().present, true, '역행 즉시 다시 본다');
+  fs.rmSync(f, { force: true }); fs.rmSync(`${f}.pub`, { force: true }); real();
+}));
+
+test('11g 소스: 속성 꼴 시한 — 엣지 쓰기 판정 · RMA 자격 캐시(조회 · 정리) · 비밀 스캔은 공용 판정, 재진입 가드 · 실시간 조회 유휴 정지는 역행 때 기준을 지금으로 당긴다', async () => {
+  const { stripComments } = await import('./_stripComments.js');
+  const src = (rel) => stripComments(realRead(new URL(`../src/${rel}`, import.meta.url), 'utf8'));
+  assert.match(src('routes/central.js'), /_vcModes\.map && inRetryWindow\(now, _vcModes\.at \+ 5_000, 5_000\)/, '엣지 쓰기 판정(requireSite) — 등록부 읽기 오류 판이 역행 동안 403 을 내지 않게');
+  const rma = src('rma/agent.js');
+  assert.match(rma, /if \(c && inRetryWindow\(Date\.now\(\), c\.at \+ CRED_CACHE_MS, CRED_CACHE_MS\)\) return/, 'RMA 자격 조회 — 회수한 자격을 역행 폭만큼 더 쓰지 않게');
+  assert.match(rma, /if \(!inRetryWindow\(now, v\.at \+ CRED_CACHE_MS, CRED_CACHE_MS\)\) credCache\.delete\(k\)/, 'RMA 자격 정리 — 역행해도 비운다');
+  assert.doesNotMatch(rma, /-\s*c\.at\s*</, '한쪽 비교가 남지 않았다');
+  assert.match(src('security/secretScan.js'), /_last && inRetryWindow\(Date\.now\(\), _last\.at \+ 30_000, 30_000\)/);
+  const sv = src('svcstatus/poller.js');
+  assert.ok(sv.indexOf('if (_startedAt > Date.now()) _startedAt = Date.now();') >= 0 && sv.indexOf('if (_startedAt > Date.now()) _startedAt = Date.now();') < sv.indexOf('Date.now() - _startedAt <= cycleMaxMs'), '재진입 가드 — 판정 앞에서 기준 시각을 당긴다');
+  const lv = src('bareos/liveStatus.js');
+  assert.ok(lv.indexOf('if (_touchedAt > Date.now()) _touchedAt = Date.now();') >= 0 && lv.indexOf('if (_touchedAt > Date.now()) _touchedAt = Date.now();') < lv.indexOf('Date.now() - _touchedAt > LIVE_IDLE_MS'), '실시간 조회 유휴 정지 — 판정 앞에서 기준 시각을 당긴다');
+});

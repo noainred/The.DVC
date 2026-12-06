@@ -45,6 +45,7 @@ import { runCommand, DEFAULT_MAX_OUTPUT } from './exec.js';
 import { pathAllowed } from './testRunner.js';  // 파일 경로 realpath 검사(점검과 같은 판정)
 import { buildTest } from './tests.js';
 import { runTest } from './testRunner.js';
+import { inRetryWindow } from '../util/jsonFileRead.js';
 import { envPositive, ENV_INT_MAX } from '../util/envNumber.js'; // 102회차: 별칭(env 객체) 수치도 공용 해석기로
 import { agentNameHeader } from '../util/agentNameHeader.js'; // v2.629: 헤더로 안전한 이름만(비-ASCII 는 fetch 가 요청째 던진다)
 
@@ -199,7 +200,8 @@ const credCache = new Map(); // `${id}|${host}` → { at, secret, name }
 export async function resolveCreds(credentialId, host) {
   const key = `${credentialId}|${String(host).toLowerCase()}`;
   const c = credCache.get(key);
-  if (c && Date.now() - c.at < CRED_CACHE_MS) return { ok: true, secret: c.secret, name: c.name, cached: true };
+  // 반증 11g 참고 7: 한쪽 비교면 시계가 뒤로 간 만큼 중앙에서 바꾼 · 회수한 자격을 계속 썼다(102회차의 '최대 10분' 이 역행 때 무너짐) — 창 안만
+  if (c && inRetryWindow(Date.now(), c.at + CRED_CACHE_MS, CRED_CACHE_MS)) return { ok: true, secret: c.secret, name: c.name, cached: true };
   try {
     const r = await resilientFetch(`${CENTRAL_URL}/api/central/rma-credential`, {
       method: 'POST', headers: headers(), body: JSON.stringify({ agent: AGENT, instance: INSTANCE, credentialId, host }), timeoutMs: 20_000, retries: 1,
@@ -210,7 +212,7 @@ export async function resolveCreds(credentialId, host) {
     return { ok: true, secret: body.secret, name: body.name };
   } catch (e) { return { ok: false, reason: e.message }; }
 }
-setInterval(() => { const now = Date.now(); for (const [k, v] of credCache) if (now - v.at >= CRED_CACHE_MS) credCache.delete(k); }, 60_000).unref?.();
+setInterval(() => { const now = Date.now(); for (const [k, v] of credCache) if (!inRetryWindow(now, v.at + CRED_CACHE_MS, CRED_CACHE_MS)) credCache.delete(k); }, 60_000).unref?.();   // 역행해도 비운다
 
 // ── 점검 스케줄(중앙 배포) + 실행 + outbox ──
 const SCHEDULE_FILE = path.join(CONFIG_DIR, `rma-schedule-${INSTANCE}.json`);

@@ -146,7 +146,7 @@ FinOps·이상탐지·예측·토폴로지·ChatOps. 마운트에서 `requirePer
 | 메서드 | 경로 | 게이트(공통 제외) | 소스 |
 |---|---|---|---|
 | POST | `/agent-config` | `requireCentral` | [server/src/routes/central/opsRoutes.js:239](../server/src/routes/central/opsRoutes.js#L239) |
-| GET | `/assignment` | `requireCentral` | [server/src/routes/central.js:498](../server/src/routes/central.js#L498) |
+| GET | `/assignment` | `requireCentral` | [server/src/routes/central.js:499](../server/src/routes/central.js#L499) |
 | GET | `/bareos-config` | `requireCentral` | [server/src/routes/central/opsRoutes.js:180](../server/src/routes/central/opsRoutes.js#L180) |
 | POST | `/bareos-op-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:202](../server/src/routes/central/opsRoutes.js#L202) |
 | GET | `/bareos-ops` | `requireCentral` | [server/src/routes/central/opsRoutes.js:192](../server/src/routes/central/opsRoutes.js#L192) |
@@ -156,11 +156,11 @@ FinOps·이상탐지·예측·토폴로지·ChatOps. 마운트에서 `requirePer
 | GET | `/bmstor-jobs` | `requireCentral` | [server/src/routes/central/opsRoutes.js:351](../server/src/routes/central/opsRoutes.js#L351) |
 | POST | `/bmstor-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:356](../server/src/routes/central/opsRoutes.js#L356) |
 | GET | `/bmusage-config` | `requireCentral` | [server/src/routes/central/storageRoutes.js:237](../server/src/routes/central/storageRoutes.js#L237) |
-| POST | `/capacity-report` | `requireCentral` | [server/src/routes/central.js:659](../server/src/routes/central.js#L659) |
+| POST | `/capacity-report` | `requireCentral` | [server/src/routes/central.js:660](../server/src/routes/central.js#L660) |
 | GET | `/capture-jobs` | `requireCentral` | [server/src/routes/central/opsRoutes.js:302](../server/src/routes/central/opsRoutes.js#L302) |
 | POST | `/capture-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:307](../server/src/routes/central/opsRoutes.js#L307) |
-| POST | `/curuser` | `requireCentral` | [server/src/routes/central.js:1289](../server/src/routes/central.js#L1289) |
-| GET | `/curuser-config` | `requireCentral` | [server/src/routes/central.js:1387](../server/src/routes/central.js#L1387) |
+| POST | `/curuser` | `requireCentral` | [server/src/routes/central.js:1290](../server/src/routes/central.js#L1290) |
+| GET | `/curuser-config` | `requireCentral` | [server/src/routes/central.js:1388](../server/src/routes/central.js#L1388) |
 | POST | `/cvp-cfg` | `requireCentral` | [server/src/routes/central/cvpIsiduRoutes.js:82](../server/src/routes/central/cvpIsiduRoutes.js#L82) |
 | GET | `/cvp-config` | `requireCentral` | [server/src/routes/central/cvpIsiduRoutes.js:24](../server/src/routes/central/cvpIsiduRoutes.js#L24) |
 | POST | `/cvp-data` | `requireCentral` | [server/src/routes/central/cvpIsiduRoutes.js:164](../server/src/routes/central/cvpIsiduRoutes.js#L164) |
@@ -170,16 +170,16 @@ FinOps·이상탐지·예측·토폴로지·ChatOps. 마운트에서 `requirePer
 | GET | `/disk-bad-job` | `requireCentral` | [server/src/routes/central/storageRoutes.js:151](../server/src/routes/central/storageRoutes.js#L151) |
 | GET | `/edge-log-jobs` | `requireCentral` | [server/src/routes/central/storageRoutes.js:189](../server/src/routes/central/storageRoutes.js#L189) |
 | POST | `/edge-log-result` | `requireCentral` | [server/src/routes/central/storageRoutes.js:196](../server/src/routes/central/storageRoutes.js#L196) |
-| POST | `/fleet` | `requireCentral` | [server/src/routes/central.js:1463](../server/src/routes/central.js#L1463) |
-| POST | `/focus-mon/sync` | `requireCentral` | [server/src/routes/central.js:645](../server/src/routes/central.js#L645) |
-| GET | `/gpu-guest-config` | `requireCentral` | [server/src/routes/central.js:1699](../server/src/routes/central.js#L1699) |
-| POST | `/gpu-guest-data` | `requireCentral` | [server/src/routes/central.js:1616](../server/src/routes/central.js#L1616) |
-| POST | `/guest-disk` | `requireCentral` | [server/src/routes/central.js:1147](../server/src/routes/central.js#L1147) |
+| POST | `/fleet` | `requireCentral` | [server/src/routes/central.js:1464](../server/src/routes/central.js#L1464) |
+| POST | `/focus-mon/sync` | `requireCentral` | [server/src/routes/central.js:646](../server/src/routes/central.js#L646) |
+| GET | `/gpu-guest-config` | `requireCentral` | [server/src/routes/central.js:1700](../server/src/routes/central.js#L1700) |
+| POST | `/gpu-guest-data` | `requireCentral` | [server/src/routes/central.js:1617](../server/src/routes/central.js#L1617) |
+| POST | `/guest-disk` | `requireCentral` | [server/src/routes/central.js:1148](../server/src/routes/central.js#L1148) |
 | GET | `/health-probe` | `requireCentral` | [server/src/routes/central/opsRoutes.js:474](../server/src/routes/central/opsRoutes.js#L474) |
-| GET | `/idrac-scan-jobs` | `requireCentral` | [server/src/routes/central.js:1536](../server/src/routes/central.js#L1536) |
-| POST | `/idrac-scan-progress` | `requireCentral` | [server/src/routes/central.js:1546](../server/src/routes/central.js#L1546) |
-| POST | `/idrac-scan-result` | `requireCentral` | [server/src/routes/central.js:1558](../server/src/routes/central.js#L1558) |
-| POST | `/inventory` | `requireCentral` | [server/src/routes/central.js:999](../server/src/routes/central.js#L999) |
+| GET | `/idrac-scan-jobs` | `requireCentral` | [server/src/routes/central.js:1537](../server/src/routes/central.js#L1537) |
+| POST | `/idrac-scan-progress` | `requireCentral` | [server/src/routes/central.js:1547](../server/src/routes/central.js#L1547) |
+| POST | `/idrac-scan-result` | `requireCentral` | [server/src/routes/central.js:1559](../server/src/routes/central.js#L1559) |
+| POST | `/inventory` | `requireCentral` | [server/src/routes/central.js:1000](../server/src/routes/central.js#L1000) |
 | GET | `/ip-scan-assignment` | `requireCentral` | [server/src/routes/central/opsRoutes.js:380](../server/src/routes/central/opsRoutes.js#L380) |
 | POST | `/ip-scan-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:399](../server/src/routes/central/opsRoutes.js#L399) |
 | GET | `/isidu-config` | `requireCentral` | [server/src/routes/central/cvpIsiduRoutes.js:270](../server/src/routes/central/cvpIsiduRoutes.js#L270) |
@@ -188,16 +188,16 @@ FinOps·이상탐지·예측·토폴로지·ChatOps. 마운트에서 `requirePer
 | GET | `/link-check-config` | `requireCentral` | [server/src/routes/central/opsRoutes.js:519](../server/src/routes/central/opsRoutes.js#L519) |
 | GET | `/log-queries` | `requireCentral` | [server/src/routes/central/opsRoutes.js:274](../server/src/routes/central/opsRoutes.js#L274) |
 | POST | `/log-query-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:282](../server/src/routes/central/opsRoutes.js#L282) |
-| POST | `/os-scan` | `requireCentral` | [server/src/routes/central.js:1424](../server/src/routes/central.js#L1424) |
-| GET | `/os-scan-config` | `requireCentral` | [server/src/routes/central.js:1413](../server/src/routes/central.js#L1413) |
+| POST | `/os-scan` | `requireCentral` | [server/src/routes/central.js:1425](../server/src/routes/central.js#L1425) |
+| GET | `/os-scan-config` | `requireCentral` | [server/src/routes/central.js:1414](../server/src/routes/central.js#L1414) |
 | POST | `/part-faults` | `requireCentral` | [server/src/routes/central/storageRoutes.js:121](../server/src/routes/central/storageRoutes.js#L121) |
 | GET | `/partfault-config` | `requireCentral` | [server/src/routes/central/storageRoutes.js:226](../server/src/routes/central/storageRoutes.js#L226) |
 | GET | `/pdu-config` | `requireCentral` | [server/src/routes/central/pduSanRoutes.js:39](../server/src/routes/central/pduSanRoutes.js#L39) |
 | POST | `/pdu-data` | `requireCentral` | [server/src/routes/central/pduSanRoutes.js:70](../server/src/routes/central/pduSanRoutes.js#L70) |
 | GET | `/ping-jobs` | `requireCentral` | [server/src/routes/central/opsRoutes.js:212](../server/src/routes/central/opsRoutes.js#L212) |
 | POST | `/ping-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:220](../server/src/routes/central/opsRoutes.js#L220) |
-| POST | `/register-collector` | `requireCentral` | [server/src/routes/central.js:511](../server/src/routes/central.js#L511) |
-| POST | `/result` | `requireCentral` | [server/src/routes/central.js:593](../server/src/routes/central.js#L593) |
+| POST | `/register-collector` | `requireCentral` | [server/src/routes/central.js:512](../server/src/routes/central.js#L512) |
+| POST | `/result` | `requireCentral` | [server/src/routes/central.js:594](../server/src/routes/central.js#L594) |
 | POST | `/rma-credential` | `requireCentral` | [server/src/routes/central/pduSanRoutes.js:307](../server/src/routes/central/pduSanRoutes.js#L307) |
 | POST | `/rma-poll` | `requireCentral` | [server/src/routes/central/pduSanRoutes.js:243](../server/src/routes/central/pduSanRoutes.js#L243) |
 | POST | `/rma-result` | `requireCentral` | [server/src/routes/central/pduSanRoutes.js:330](../server/src/routes/central/pduSanRoutes.js#L330) |
@@ -210,9 +210,9 @@ FinOps·이상탐지·예측·토폴로지·ChatOps. 마운트에서 `requirePer
 | POST | `/storage-data` | `requireCentral` | [server/src/routes/central/storageRoutes.js:316](../server/src/routes/central/storageRoutes.js#L316) |
 | POST | `/svc-status` | `requireCentral` | [server/src/routes/central/opsRoutes.js:583](../server/src/routes/central/opsRoutes.js#L583) |
 | GET | `/svc-status-config` | `requireCentral` | [server/src/routes/central/opsRoutes.js:564](../server/src/routes/central/opsRoutes.js#L564) |
-| GET | `/svcmon-config` | `requireCentral` | [server/src/routes/central.js:702](../server/src/routes/central.js#L702) |
-| POST | `/svcmon-config-ack` | `requireCentral` | [server/src/routes/central.js:719](../server/src/routes/central.js#L719) |
-| POST | `/svcmon-report` | `requireCentral` | [server/src/routes/central.js:617](../server/src/routes/central.js#L617) |
+| GET | `/svcmon-config` | `requireCentral` | [server/src/routes/central.js:703](../server/src/routes/central.js#L703) |
+| POST | `/svcmon-config-ack` | `requireCentral` | [server/src/routes/central.js:720](../server/src/routes/central.js#L720) |
+| POST | `/svcmon-report` | `requireCentral` | [server/src/routes/central.js:618](../server/src/routes/central.js#L618) |
 | GET | `/users-config` | `requireCentral` | [server/src/routes/central/opsRoutes.js:145](../server/src/routes/central/opsRoutes.js#L145) |
 | GET | `/veeam-config` | `requireCentral` | [server/src/routes/central/opsRoutes.js:99](../server/src/routes/central/opsRoutes.js#L99) |
 | POST | `/veeam-data` | `requireCentral` | [server/src/routes/central/opsRoutes.js:114](../server/src/routes/central/opsRoutes.js#L114) |
@@ -220,8 +220,8 @@ FinOps·이상탐지·예측·토폴로지·ChatOps. 마운트에서 `requirePer
 | POST | `/veeam-run-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:170](../server/src/routes/central/opsRoutes.js#L170) |
 | POST | `/vm-clone-report` | `requireCentral` | [server/src/routes/central/opsRoutes.js:338](../server/src/routes/central/opsRoutes.js#L338) |
 | GET | `/vm-clone-sync` | `requireCentral` | [server/src/routes/central/opsRoutes.js:322](../server/src/routes/central/opsRoutes.js#L322) |
-| POST | `/vmseries` | `requireCentral` | [server/src/routes/central.js:1229](../server/src/routes/central.js#L1229) |
-| GET | `/vmseries-config` | `requireCentral` | [server/src/routes/central.js:1448](../server/src/routes/central.js#L1448) |
+| POST | `/vmseries` | `requireCentral` | [server/src/routes/central.js:1230](../server/src/routes/central.js#L1230) |
+| GET | `/vmseries-config` | `requireCentral` | [server/src/routes/central.js:1449](../server/src/routes/central.js#L1449) |
 
 ## `/api/upgrade`
 

@@ -131,10 +131,10 @@ function moduleSummary(text) {
 }
 
 const files = new Map(); // fileName -> { modules:Set, atomic:bool, preserve:bool, mode600:bool, summary }
-// 공용 읽기 판정(util/jsonFileRead.js readJsonFile · makeJsonFileReader)은 기본이 손상 보존(preserve = true) — `preserve: false` 를 주지 않은 호출이 하나라도 있으면
+// 공용 읽기 판정(util/jsonFileRead.js readJsonFile · makeJsonFileReader · jsonFileLoad.js makeJsonFileLoader — 반증 11g N-f)은 기본이 손상 보존(preserve = true) — `preserve: false` 를 주지 않은 호출이 하나라도 있으면
 // 보존으로 센다(일부러 옮기지 않는 모듈(긴급중단 · 수집 서버 전력 등)은 그대로 빈칸). 11d 에 release-notes.js 가 이 판정으로 옮겨 표에서 빠졌다.
 // 한계(다른 칸과 같다): 모듈 단위라 한 모듈이 여러 파일을 다루면 모두 같은 표시다(예: 세션 보안의 신뢰 사본은 옮기지 않지만 ✅).
-const readerPreserves = (text) => [...text.matchAll(/\b(?:readJsonFile|makeJsonFileReader)\(([^\n]*)/g)].some((m) => !/\bpreserve:\s*false\b/.test(m[1]));
+const readerPreserves = (text) => [...text.matchAll(/\b(?:readJsonFile|makeJsonFileReader|makeJsonFileLoader)\(([^\n]*)/g)].some((m) => !/\bpreserve:\s*false\b/.test(m[1]));
 // v3.80: 주기 상태 파일은 대기열 원자 쓰기(util/queuedWrite.js — 같은 tmp → fsync → rename · 기본 mode 0o600)로 옮겼다. 그 호출 꼴도 '원자적' · '0600' 으로 센다 —
 //   예전 판정(atomicWriteFileSync 낱말만)은 옮긴 파일 20여 종을 '원자적 아님 · 0600 아님' 으로 거짓 표시했다.
 const ATOMIC_RE = /atomicWriteFileSync|atomicWriteFileAsync\(|writeFileQueued\(|writeFileNowSync\(|writeFileDurable\(/;

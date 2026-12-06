@@ -90,8 +90,10 @@ test('A0 훑기(11d S11d-1 · 반증 11e N2 · 11f S1 · S2 재설계): 실패 �
   //   ⓑ 기억 시각 이름(`_…At` — 반증 11f S2: 보안 설정 3초 캐시가 읽기 오류 동안의 엄격 값을 역행한 만큼 굳혔다)이 있으면 걸린다.
   //   예외는 **파일 + 식 전체 글자 + 개수**로 맞춘다(일부 글자 · 파일 단위 금지 — 같은 식이 하나 더 생겨도 걸린다).
   //   한계(정직): 한 줄에 쓴 식만 본다 · 이름이 이 꼴이 아닌 시각(예: last · t · cache.at)은 못 본다 — 이름 규칙을 따를 것
-  //   (실패 시각은 …FailAt · …RetryAt · …ErrAt, 모듈 기억 시각은 _…At).
-  //   범위: 읽기 오류 재시도 · 파일 값을 담는 기억 캐시는 공용 inRetryWindow 만. 아래 예외(수집 · 통신 물러남 · 알림 · 경고 간격 · 정리 간격 · 재진입 상한 ·
+  //   (실패 시각은 …FailAt · …RetryAt · …ErrAt, 모듈 기억 시각은 _…At). 반증 11g SH1: 시각을 객체 속성(`.at` · `.ts`)에 둔 캐시는 이 훑기 밖이다 —
+  //   넓혀 보면 411줄(분류하지 않았다). 공용 캐시 도우미(snapMemo — memoJson 의 바탕 · SSH 키 저장소)와 재현된 곳만 고쳐 동작 시험(readErrRecover11f 11g)으로 고정했다.
+  //   전수는 메모리 안 간격을 단조 시계로 재는 공용 도우미로 — 별건(타협으로 보고했다).
+  //   범위: 이 이름 꼴 안의 읽기 오류 재시도 · 파일 값을 담는 기억 캐시는 공용 inRetryWindow 만. 아래 예외(수집 · 통신 물러남 · 알림 · 경고 간격 · 정리 간격 · 재진입 상한 ·
   //   보안/업그레이드 시한 · 표시/진단)의 시계 역행은 범위 밖 — 타협으로 보고했다(제대로 된 해법은 단조 시계 — 별도 과제).
   const NOW = /\bDATE_NOW\b|\bNOW_MS\b|(?<![.\w$])now(?![\w$(])/;
   const FAILN = /[\w$]*(?:fail|Fail|FAIL|(?:err|Err)(?![a-z])|ERR(?![A-Z])|retry|Retry|RETRY|unread|Unread|backoff|Backoff|BACKOFF)[\w$]*/;   // err 는 낱말 조각으로만(error · overran 제외)
@@ -155,11 +157,14 @@ test('A0 훑기(11d S11d-1 · 반증 11e N2 · 11f S1 · S2 재설계): 실패 �
       ['rack/db.js', 'DATE_NOW - _matOverWarnAt >= 10 * 60_000'], ['rack/db.js', 'DATE_NOW - _matShortWarnAt >= 10 * 60_000'], ['storage/store.js', 'now - _warnedAt >= WARN_REPEAT_MS']]
       .map(([f, e, n]) => [f, e, WARN, n]),
     ...[['collector/denyLog.js', 'now - _denyLogSweptAt >= 1_000'], ['idrac/poller.js', 'DATE_NOW - _sensorPathPruneAt >= INVENTORY_MAX_AGE_MS'], ['publicapi/keys.js', 'DATE_NOW - _dirtyAt > 60_000'],
-      ['rma/jobs.js', 'now - _hbSweptAt < 60_000'], ['xferspeed/poller.js', 'now - _lastPruneAt < PRUNE_EVERY_MS'], ['bareos/liveStatus.js', 'DATE_NOW - _touchedAt > LIVE_IDLE_MS']]
+      ['rma/jobs.js', 'now - _hbSweptAt < 60_000'], ['xferspeed/poller.js', 'now - _lastPruneAt < PRUNE_EVERY_MS']]
       .map(([f, e]) => [f, e, HOUSE]),
     ['security/loginFails.js', 'now - inc.fullAt < LOGIN_FAIL_FULL_EVERY_MS', '로그인 실패 증분 집계의 전체 재계산 주기(6시간 — 반증 11f N1 사유 정정 · 역행 때 증분만 본다 — 영향 추정)'],
-    ['svcstatus/poller.js', 'DATE_NOW - _startedAt <= cycleMaxMs(settings.intervalMs)', '재진입 가드의 주기 상한 — 역행 때 한쪽이 맞다(양쪽 비교면 돌고 있는 회차를 겹쳐 띄운다)'],
+    ['svcstatus/poller.js', 'DATE_NOW - _startedAt <= cycleMaxMs(settings.intervalMs)', '재진입 가드의 주기 상한 — 양쪽 비교면 돌고 있는 회차를 겹쳐 띄우므로 한쪽으로 두고, 역행하면 바로 앞에서 기준 시각을 지금으로 당긴다(반증 11g N-c — 걸린 회차를 역행 폭만큼 더 붙잡지 않게 · 130회차 authGuard 꼴)'],
+    ['bareos/liveStatus.js', 'DATE_NOW - _touchedAt > LIVE_IDLE_MS', '실시간 Director 조회 타이머의 유휴 정지 — 역행하면 바로 앞에서 기준 시각을 지금으로 당긴다(반증 11g N-d — 화면을 닫아도 역행 폭만큼 조회가 돌았다)'],
     ['xferspeed/poller.js', '_lastRunAt > now + CLOCK_TOL_MS', '시계 역행 감지 자신'],
+    ['svcstatus/poller.js', '_startedAt > DATE_NOW', '역행 감지 — 기준 시각을 지금으로 당긴다(반증 11g N-c · 130회차 authGuard 꼴)'],
+    ['bareos/liveStatus.js', '_touchedAt > DATE_NOW', '역행 감지 — 기준 시각을 지금으로 당긴다(반증 11g N-d)'],
     ['bareos/digest.js', 'now - _bootAt < FIRST_POLL_WAIT_MS', '기동 직후 첫 수집 대기 표시(첫 수집이 돌면 풀린다)'],
     ['central/svcmonEdge.js', 'now - _startedAt >= grace', '기동 유예(표시)'],
     ['hostaccess/service.js', 'now - firstFailedAt >= revertRetryWindowMs', '저장된 시한(되돌림 자동 재시도 포기 — 읽기 재시도 아님)'],
@@ -186,7 +191,8 @@ test('A0 훑기(11d S11d-1 · 반증 11e N2 · 11f S1 · S2 재설계): 실패 �
   // 11d · 11e · 11f 에 고친 곳은 공용 판정을 쓴다(훑기가 놓치는 다른 모양으로 바꿔도 걸리게 — 양쪽 확인)
   for (const f of ['servicemap/store.js', 'bmfolders/store.js', 'rack/db.js', 'inventory/osStore.js', 'serverinfo/store.js', 'partfault/escalation.js', 'focusmon/alerts.js',
     'sshaccess/usage.js', 'inventory/osDb.js', 'agent/osScanPush.js', 'ipam/scanDatacenterSource.js',
-    'security/securitySettings.js', 'security/secretVault.js', 'auth/ad.js', 'bmusage/settings.js', 'security/tlsTrust.js', 'bareos/install/bundle.js', 'rack/material.js', 'routes/api/bareosBackup.js']) {
+    'security/securitySettings.js', 'security/secretVault.js', 'auth/ad.js', 'bmusage/settings.js', 'security/tlsTrust.js', 'bareos/install/bundle.js', 'rack/material.js', 'routes/api/bareosBackup.js',
+    'util/snapCache.js', 'util/sshKeyStore.js', 'routes/central.js', 'rma/agent.js', 'security/secretScan.js']) {
     assert.match(stripComments(realRead(path.join(SRC, f), 'utf8')), /inRetryWindow\(/, `${f}: 공용 판정(inRetryWindow)을 쓴다`);
   }
 });

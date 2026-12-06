@@ -22,6 +22,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../config.js';
 import { SECRET_FIELDS, FILE_EXTRA_SECRET_FIELDS, isSealed } from './secretVault.js';
+import { inRetryWindow } from '../util/jsonFileRead.js';
 import { safeLoadText } from '../util/atomicWrite.js';   // 빠져 있어 손상 파일 하나로 점검 전체가 500 이었다(디버깅 6회차 보안 #1)
 import { yieldTurn } from '../util/timeSlice.js';
 
@@ -254,7 +255,7 @@ let _inflight = null;
 let _last = null; // { at, result }
 
 export async function runSecretScan({ fresh = false, sourceDirs } = {}) {
-  if (!fresh && _last && Date.now() - _last.at < 30_000) return _last.result;
+  if (!fresh && _last && inRetryWindow(Date.now(), _last.at + 30_000, 30_000)) return _last.result;   // 반증 11g SH1: 시계가 뒤로 가면(now < at) 곧바로 다시 만든다 — 한쪽 비교는 그 차만큼 옛 값(읽기 오류 판 포함)을 굳혔다
   if (_inflight) return _inflight; // 스캔 중 재요청은 합류(전수 재스캔 중복 방지)
   _inflight = (async () => {
     const t0 = Date.now();
