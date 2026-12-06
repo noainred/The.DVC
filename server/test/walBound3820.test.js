@@ -64,7 +64,8 @@ test('① ② 간격이 길어도 WAL 은 상한 근처에서 멈춘다(되밀�
   const s = W.walOffloadStatus();
   assert.ok(maxWal < 3 * MB, `WAL 최대 ${(maxWal / MB).toFixed(2)}MB — 상한(1MB) + 쓰기 한 번 근처에서 멈춰야 한다(되밀기 없으면 약 18MB) · ${JSON.stringify(s)}`);
   assert.ok(s.pressureWaits >= 3, `되밀기가 여러 번 기다렸다(${s.pressureWaits})`);
-  assert.ok(s.restarts >= 3, `워커가 다시 시작했다(${s.restarts})`);
+  // v3.82 반증 S1(재현 — CPU 를 나눠 쓰는 러너에서 흔들림): restarts 는 틱이 끝난 뒤 박동(beat)으로 늦게 더해진다 — 파일이 잘린 것보다 늦을 수 있어 기다린다
+  assert.ok(await until(() => W.walOffloadStatus().restarts >= 3, 3_000), `워커가 다시 시작했다(${W.walOffloadStatus().restarts})`);
   assert.equal(s.pressureGiveUps, 0, '읽는 쪽이 없으면 시한까지 가지 않는다');
   assert.equal(s.dead, null, '되돌리지 않았다');
   assert.ok(ticks >= 10, `기다리는 동안 이벤트 루프가 돈다(틱 ${ticks})`);
@@ -85,7 +86,7 @@ test('③ 다시 시작하면 WAL 파일이 상한으로 잘린다(journal_size_
   // 다음 쓰기는 되밀기 — 워커가 옮기고 다시 시작하며 파일을 자른다
   await gatedWrite(db, 10, 100_000);
   assert.ok(walSize(file) <= 128 * 1024 + 64 * 1024, `자르는 크기로 잘렸다(${walSize(file)}B ≤ 128KB + 쓰기 한 번 — 상한 1MB 가 아니라)`);
-  assert.ok(W.walOffloadStatus().restarts >= 1);
+  assert.ok(await until(() => W.walOffloadStatus().restarts >= 1, 3_000), '다시 시작 계수(박동으로 늦게 온다 — 반증 S1)');
   assert.equal(Number(db.prepare('SELECT COUNT(*) c FROM t').get().c), 6_010);
   db.close();
 });
@@ -122,6 +123,11 @@ test('⑤ 주 연결 자동 체크포인트는 HARD_PAGES(0 아님) · 되돌리
   if (!sqlite) return t.skip('node:sqlite 없음');
   assert.ok(W.HARD_PAGES >= 4_096 && W.HARD_PAGES * 4096 >= 2 * W.SOFT_BYTES, '방어선은 상한보다 넉넉히 위 — 평소에는 닿지 않는다');
   assert.ok(W.SOFT_BYTES >= 8 * MB && W.SOFT_BYTES <= 128 * MB, '상한은 MB 단위(너무 작으면 체크포인트가 잦고 너무 크면 디스크를 먹는다)');
+  // v3.82 반증 S3(변이 생존 — 동작 시험은 모두 주입값을 쓴다): 운영 상수 자체의 범위
+  assert.ok(W.LIMIT_BYTES <= W.SOFT_BYTES / 4 && W.LIMIT_BYTES <= 8 * MB, `자르는 크기는 평소 크기(약 4MB) — 상한과 같으면 다시 시작한 WAL 이 상한 크기로 남는다(${W.LIMIT_BYTES})`);
+  assert.ok(W.HARD_PAGES * 4096 <= 4 * W.SOFT_BYTES, `방어선이 사실상 없음(3.81.0 꼴)이 되지 않게 — 상한의 4배 안(${W.HARD_PAGES}쪽)`);
+  assert.ok(W.PRESSURE_WAIT_MS >= 1_000 && W.PRESSURE_WAIT_MS <= 30_000, `되밀기 시한은 초 단위 — 읽는 쪽이 막는 동안 쓰기가 분 단위로 늦지 않게(${W.PRESSURE_WAIT_MS})`);
+  assert.ok(W.PRESSURE_COOL_MS >= W.PRESSURE_WAIT_MS, `식힘 ≥ 시한 — 0 이면 막힌 동안 쓰기마다 시한만큼 기다린다(${W.PRESSURE_COOL_MS})`);
   await W._resetWalCheckpointerForTest({ tickMs: 60_000, gapMs: 60_000 });
   const { db } = await openDb('hard.db');
   assert.equal(auto(db), W.HARD_PAGES, '보내는 순간');
@@ -155,10 +161,49 @@ test('⑦ 다 옮겼는데 다시 시작을 못 한 큰 WAL — 바뀌지 않았
   const s = W.walOffloadStatus();
   assert.equal(s.pressureGiveUps, 0, `시한까지 가지 않았다(${waited}ms · ${JSON.stringify(s)})`);
   assert.ok(waited < 3_000, `잠금이 풀린 뒤 곧 다시 시작했다(${waited}ms)`);
-  assert.ok(s.restarts >= 1);
+  assert.ok(await until(() => W.walOffloadStatus().restarts >= 1, 3_000), '다시 시작 계수(박동으로 늦게 온다 — 반증 S1)');
   assert.ok(walSize(file) <= 256 * 1024 + 64 * 1024, `잘렸다(${walSize(file)}B — 자르는 크기 기본값 4MB 는 상한 256KB 로 묶인다)`);
   assert.equal(Number(db.prepare('SELECT COUNT(*) c FROM t').get().c), 2_010);
   db.close();
+});
+
+test('⑧ 되밀기를 기다리는 중 연결이 닫히거나 워커를 되돌리면 시한까지 기다리지 않고 곧 풀린다(반증 S3 — 변이 N23 생존)', async (t) => {
+  if (!sqlite) return t.skip('node:sqlite 없음');
+  const { DatabaseSync } = await import('node:sqlite');
+  // 시한 8초 — 풀림이 시한 때문이 아니라 닫힘 · 되돌림 때문임을 가른다
+  await W._resetWalCheckpointerForTest({ tickMs: 60_000, gapMs: 60_000, softBytes: 256 * 1024, pressureWaitMs: 8_000, pressureCoolMs: 60_000 });
+  const pin = async (name) => {
+    const { db, file } = await openDb(name);
+    assert.ok(await until(() => W.walOffloadStatus().files.on >= 1));
+    await gatedWrite(db, 2_000, 0);   // 약 2MB — 상한(256KB)을 넘긴 WAL
+    const reader = new DatabaseSync(file);   // 읽는 쪽이 다시 시작을 막는다 — 되밀기가 스스로 풀리지 않는다
+    reader.exec('PRAGMA busy_timeout=0; BEGIN'); reader.prepare('SELECT COUNT(*) c FROM t').get();
+    return { db, file, reader };
+  };
+  const settled = (p) => { const o = { done: false }; p.then(() => { o.done = true; }, () => { o.done = true; }); return o; };
+  // (가) 연결 닫힘
+  const a = await pin('waitclose.db');
+  try {
+    const p = W.walWriteTurn(a.db); const st = settled(p);
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(st.done, false, '되밀기로 기다리는 중');
+    const t0 = Date.now(); a.db.close();
+    const release = await p; release();
+    assert.ok(Date.now() - t0 < 1_500, `닫으면 곧 풀린다(${Date.now() - t0}ms — 시한 8초가 아니라)`);
+  } finally { try { a.reader.exec('COMMIT'); } catch { /* */ } a.reader.close(); }
+  // (나) 워커 되돌림(fail)
+  const b = await pin('waitfail.db');
+  try {
+    const p = W.walWriteTurn(b.db); const st = settled(p);
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(st.done, false, '되밀기로 기다리는 중');
+    const warn = console.warn; console.warn = () => {};
+    const t0 = Date.now();
+    try { W._failWalCheckpointerForTest('시험'); } finally { console.warn = warn; }
+    const release = await p; release();
+    assert.ok(Date.now() - t0 < 1_500, `되돌리면 곧 풀린다(${Date.now() - t0}ms)`);
+    assert.equal(W.walOffloadStatus().pressureGiveUps, 0, '시한 포기가 아니다');
+  } finally { try { b.reader.exec('COMMIT'); } catch { /* */ } b.reader.close(); b.db.close(); }
 });
 
 test('⑥ 소스 고정 — 주 연결에 0 을 넣는 줄 · 크기를 보지 않는 간격 판정이 돌아오지 않게', () => {
