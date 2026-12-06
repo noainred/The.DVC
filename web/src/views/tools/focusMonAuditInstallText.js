@@ -176,11 +176,12 @@ export function installRowState(r, cred, dir) {
   const notInst = state === 'notinstalled';
   const old = !notInst && at !== null && dir !== null && at !== dir;
   const left = notInst && at !== null && by === 'ready' ? at : null;
-  const settled = !old && at !== null && state === 'ready';
   const moves = Array.isArray(r?.oldDirs) ? dir !== null && r.oldDirs.length > 0 : at !== null && dir !== null && at !== dir;
+  // 통합 반증 4차 N8: 지금 디렉터리에 준비됐어도 정리할 옛 위치(의심 곳 포함)가 있으면 다시 설치를 연다 — 그 곳들을 지울 다른 길은 동작 중인 설치를 먼저 지우는 제거뿐이다
+  const settled = !old && at !== null && state === 'ready' && !moves;
   const credOk = cred?.state === 'ok' || cred?.state === 'ambig';
   const can = credOk && dir !== null && !r?.job && !settled;
-  const act = at === null ? '새로 설치' : old ? '새 디렉터리로 옮김' : notInst ? '새로 설치' : state === 'version' ? '판본 맞춤' : state === 'nosudo' ? 'sudoers 한 줄 다시' : '다시 설치';
+  const act = at === null ? '새로 설치' : old ? '새 디렉터리로 옮김' : notInst ? '새로 설치' : state === 'version' ? '판본 맞춤' : state === 'nosudo' ? 'sudoers 한 줄 다시' : state === 'ready' && moves ? '옛 위치 정리(다시 설치)' : '다시 설치';
   return { at, by, state, old, left, moves, settled, can, act, needPick: cred?.state === 'ambig' };
 }
 /** 다시 설치가 정리할 옛 위치 안내(확인 창의 할 일 칸 — 통합 반증 3차 new 8: 서버 oldDirs 를 그대로 · 옛 응답은 묶음 글). */
@@ -217,7 +218,7 @@ export function skipReason(r, cred, dir, pick) {
   return null;
 }
 
-/* ── 제거(v3.59.0 묶음 C ⑨ — 사용자 "모두 넣어서 구현해줘" · '기존 화면 틀로 바로 구현') ─────────────────────────────── */
+/* ── 제거(v3.81.0 묶음 C ⑨ — 사용자 "모두 넣어서 구현해줘" · '기존 화면 틀로 바로 구현') ─────────────────────────────── */
 /** 제거 결과 까닭(서버 uninstall.UNINSTALL_CODES 와 1:1 — 시험 대조). */
 export const UNINSTALL_CODE_TEXT = Object.freeze({
   ok: '지움 — 설치 안 됨 확인',
@@ -257,7 +258,7 @@ export const UNINSTALL_ROLE_TEXT = Object.freeze({ sudoers: 'sudoers 한 줄', w
 /** 남긴 까닭(서버 UNINSTALL_KEEPS). */
 export const UNINSTALL_KEEP_TEXT = Object.freeze({ changed: '포탈이 놓은 것과 달라(손댐) 둠', link: '심링크라 둠', notfile: '일반 파일이 아니라 둠', rmfail: '지우지 못함' });
 /** 지정 디렉터리를 둔 까닭(서버 UNINSTALL_KEEPDIR — 시험 대조). */
-export const UNINSTALL_KEEPDIR_TEXT = Object.freeze({ nomark: '설치가 만든 폴더가 아니라(미리 있던 폴더 · v3.59.0 전 설치) 둠', notempty: '다른 파일이 있어 둠', link: '심링크라 둠' });
+export const UNINSTALL_KEEPDIR_TEXT = Object.freeze({ nomark: '설치가 만든 폴더가 아니라(미리 있던 폴더 · v3.81.0 전 설치) 둠', notempty: '다른 파일이 있어 둠', link: '심링크라 둠' });
 export function uninstallResultText(lu) {
   if (!lu) return null;
   const base = UNINSTALL_CODE_TEXT[lu.code] || lu.code;
@@ -275,7 +276,7 @@ const FROM_TEXT = Object.freeze({ install: '설치 결과', ready: '준비 확�
 export const PLACE_HOW_TEXT = Object.freeze({
   seen: '포탈 파일을 본 곳',
   files: '설치가 파일을 놓다 멈춤',
-  dir: '설치가 디렉터리를 만들다 멈춤(파일은 놓기 전 — 빈 폴더와 표지뿐일 수 있음)',
+  dir: '설치가 디렉터리를 만들다 멈춤(파일은 놓기 전 — 빈 폴더만 남았을 수 있음)',
   cut: '설치 도중 연결이 끊기거나 시한에 걸림(어디까지 했는지 모름)',
   lost: '설치 결과를 받지 못함',
 });
@@ -294,7 +295,8 @@ export function uninstallTargetDrift(seen, cur) {
  * 묶음 C 반증 3차 uninstall3-3: 확인 창의 '지울 곳' 글 — 서버가 행에 실은 unTarget(service.uninstallTargetOf — 접수와 같은 함수) **그대로**.
  *  화면이 순서를 다시 고르지 않는다(예전엔 ready.dir 만 보고 '모름 — 설정' 이라 보였는데 서버는 마지막 설치 위치를 겨눴다).
  *  통합 반증 3차(위치 목록): 'stop'(의심 곳 — how 로 손댄 정도를 따로 말한다 · 단정하지 않는다) · others(겨눈 곳 말고 포탈 파일이 있을 수 있는 곳 —
- *    '이 제거가 이곳을 비우면 다음 제거가 남은 곳을 본다' 로 조건을 붙인다: 서버는 두 파일 없음 · 지우지 못한 것 없음으로 끝난 제거만 그 곳을 지운다).
+ *    '이 제거가 이곳을 비우면 다음 제거가 남은 곳을 본다' 로 조건을 붙인다: 서버는 두 파일 없음 · 지우지 못한 것 없음으로 끝난 제거만 그 곳을 지운다 ·
+ *    목록에 없는 준비 상태의 위치(how null)는 다른 곳의 제거가 지우지 않아 목록이 빈 뒤 다음 제거가 본다 — 통합 반증 4차 N6).
  * @param {{dir:string|null, basis:string|null, at?:number|null, how?:string|null, from?:string|null, others?:{dir:string, how:string|null}[]}|null} t  @param {string|null} settingsDir  지금 설정(null = 못 읽음)
  */
 export function uninstallTargetText(t, settingsDir, now = Date.now()) {

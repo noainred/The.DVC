@@ -34,7 +34,7 @@ export function PrepPanel({ setMsg, onDone }) {
   const [age, setAge] = useState('never');
   const [otp, setOtp] = useState('');
   const [busy, setBusy] = useState(false);
-  const [undo, setUndo] = useState(null);         // v3.59.0 ⑨ 되돌리기 확인 창(서버 하나)
+  const [undo, setUndo] = useState(null);         // v3.81.0 ⑨ 되돌리기 확인 창(서버 하나)
   const [undoAcct, setUndoAcct] = useState(false);
   const [undoOtp, setUndoOtp] = useState('');
   // 작업 수가 줄면(끝난 작업이 있으면) 다시 읽고, 대상 표(키 로그인 칸)도 새로 읽는다
@@ -108,7 +108,7 @@ export function PrepPanel({ setMsg, onDone }) {
             <thead><tr><th data-nosort /><th>서버 · 수집 계정</th><th>법인 · 담당 노드</th><th>키 로그인(지금)</th><th>준비에 쓸 계정(root)</th><th>자동 준비</th><th>디스크 점검 함께</th><th data-nosort /></tr></thead>
             <tbody>{rows.map((r) => {
               const s = info.get(r.id); const c = r.cred || { state: 'error' }; const ct = prepCredText(c); const lt = loginText(r.login);
-              // 더 최근 결과(준비 · 되돌리기) — v3.59.0 ⑨
+              // 더 최근 결과(준비 · 되돌리기) — v3.81.0 ⑨
               const undoNewer = r.lastUnprep && (!r.lastPrep || (r.lastUnprep.at || 0) > (r.lastPrep.at || 0));
               const lr = undoNewer ? (() => { const t = unprepResultText(r.lastUnprep); return { ...t, label: `되돌리기 — ${t.label}`, sub: t.sub }; })() : prepResultText(r.lastPrep); const lrAt = undoNewer ? r.lastUnprep.at : r.lastPrep?.at; const un = unprepRowState(r);
               return (
@@ -153,7 +153,7 @@ export function PrepPanel({ setMsg, onDone }) {
             <dt>계정도 지우기</dt><dd><label className="fm-row"><input type="checkbox" checked={undoAcct} onChange={(e) => setUndoAcct(e.target.checked)} /><span>포탈이 만든 계정이면 지우기(userdel -r)</span></label>
               {/* 조건 목록은 고를 때만 편다(전량 검증 화면 확인 — 400px 에서 창이 약 2000px 였다 · 키만 거두는 기본 선택에는 쓰이지 않는 글) */}
               {undoAcct ? (<>
-              <span className="fm-dim">서버에서 다시 봅니다 — 포탈 표지(‘{d.accountMark || 'dvc-focusmon'}’ · v3.59.0 부터 만든 계정)가 있는 계정만 지웁니다. 다음 가운데 하나라도 해당하거나 모르면 계정은 두고 까닭을 알립니다(키는 그대로 거둡니다).</span>
+              <span className="fm-dim">서버에서 다시 봅니다 — 포탈 표지(‘{d.accountMark || 'dvc-focusmon'}’ · v3.81.0 부터 만든 계정)가 있는 계정만 지웁니다. 다음 가운데 하나라도 해당하거나 모르면 계정은 두고 까닭을 알립니다(키는 그대로 거둡니다).</span>
               {/* 반증 3차 unprep3-8: 목록은 서버 까닭 이름과 1:1 인 UNPREP_KEEP_TEXT 에서 만든다(손으로 적은 목록이 2차에 더한 조건을 싣지 않았다) */}
               <ul className="fm-list fm-dim">{unprepKeepConditions().map((x) => <li key={x.key}>{x.text}</li>)}</ul>
               <span className="fm-dim">수집 중인 서버는 수집기가 그 계정으로 세션을 열어 두어 ‘프로세스가 돌고 있음’ 으로 계정을 둡니다 — 수집 중이면 그 서버의 수집을 끝낸 뒤 다시 되돌리세요.</span>

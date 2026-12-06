@@ -52,7 +52,7 @@ import { registerFocusMonAudit } from './focusMonAudit.js'; // v3.11.0 디스크
 import { corpResolver } from '../../focusmon/audit/corp.js';
 import { forgetTarget as auditForgetTarget, forgetReadiness as auditForgetReadiness } from '../../focusmon/audit/service.js';
 import { textFields } from '../../util/coercionTrap.js';
-import { aclGate, aclDenied, isOwnerTierReq, aclBlockedIds } from './focusMonAcl.js'; // v3.59.0 묶음 C ⑨ 그룹별 쓰기 권한
+import { aclGate, aclDenied, isOwnerTierReq, aclBlockedIds } from './focusMonAcl.js'; // v3.81.0 묶음 C ⑨ 그룹별 쓰기 권한
 import { aclView, WRITERS_MAX } from '../../focusmon/groupAcl.js';
 import { listUsers, usersReadError } from '../../auth/auth.js';
 import { isAdminTier } from '../../auth/roles.js';   // 163회차: 본문 값이 객체 · 배열이면 String()/Number()/.trim() 이 던져 500 이었다 — 400
@@ -115,7 +115,7 @@ function visibleTargets(req) {
 }
 function visibleById(req) { return new Map(visibleTargets(req).map((t) => [t.id, t])); }
 /**
- * v3.59.0 그룹별 쓰기 권한 — 수집 하나 전체(연장 · 끝)는 그 수집의 서버 **모두**를 쓸 수 있어야 한다. 등록부를 못 읽으면 그룹을 모른다 —
+ * v3.81.0 그룹별 쓰기 권한 — 수집 하나 전체(연장 · 끝)는 그 수집의 서버 **모두**를 쓸 수 있어야 한다. 등록부를 못 읽으면 그룹을 모른다 —
  * 멈추는 쪽 조작(30회차 B)은 예전처럼 열고(문서의 타협), 없는 수집은 아래 함수가 404 로 말한다.
  */
 function sessionAclDenied(req, res) {
@@ -136,7 +136,7 @@ function groupsView(req, targets) {
   return { list: names.map((name) => ({ name, n: targets.filter((t) => t.group === name).length, own: own.includes(name) })), none: targets.filter((t) => !t.group).length, max: registry.MAX_GROUPS };
 }
 
-/** v3.59.0 그룹별 쓰기 권한 보기(메인 GET) — 데모 계정은 등록부 그룹을 보지 않으므로 빈 값. 고르기 목록(관리자 계정)은 고칠 수 있는 사람에게만. */
+/** v3.81.0 그룹별 쓰기 권한 보기(메인 GET) — 데모 계정은 등록부 그룹을 보지 않으므로 빈 값. 고르기 목록(관리자 계정)은 고칠 수 있는 사람에게만. */
 function aclPayload(req) {
   if (isDemoGuest(req.user)) return { groupAcl: {}, aclEdit: false, aclCandidates: [], aclBlocked: [] };
   const owner = isOwnerTierReq(req);
@@ -208,7 +208,7 @@ api.get('/tools/focus-mon', adminOnly, fullScopeOnly, async (req, res) => {
     iostat: { cols: IOSTAT_COLS, names: IOSTAT_NAME },
     ...demoMask(req, { nodes, targets, sessions: store.listSessions(now), ended: store.endedSessions() }),
     groups: groupsView(req, targets),
-    // v3.59.0 그룹별 쓰기 권한 — 제한 그룹마다 이 계정이 쓸 수 있는가(화면이 단추를 잠근다) · 쓰는 계정 이름(데모 계정에는 없음) · 고칠 수 있는가(설정 소유자 등급)
+    // v3.81.0 그룹별 쓰기 권한 — 제한 그룹마다 이 계정이 쓸 수 있는가(화면이 단추를 잠근다) · 쓰는 계정 이름(데모 계정에는 없음) · 고칠 수 있는가(설정 소유자 등급)
     ...aclPayload(req),
     // v3.11.0 법인 칸(서버 등록 · 수정의 고르기 목록) — 데모 계정에는 실제 법인 목록을 싣지 않는다
     corps: isDemoGuest(req.user) ? [] : corpResolver().list,
@@ -284,7 +284,7 @@ api.delete('/tools/focus-mon/groups/:name', adminOnly, fullRwOnly, demoBlockWrit
   res.json(r);
 });
 /**
- * v3.59.0 그룹별 쓰기 권한 바꾸기 — 본문 {writers:[계정]}([] = 제한 없음). **설정 소유자 등급만**(목록을 고치는 쪽 — 쓰는 사람이 자기를 넣거나 남을 빼지 못하게) ·
+ * v3.81.0 그룹별 쓰기 권한 바꾸기 — 본문 {writers:[계정]}([] = 제한 없음). **설정 소유자 등급만**(목록을 고치는 쪽 — 쓰는 사람이 자기를 넣거나 남을 빼지 못하게) ·
  * 쓰기 문(admin · 조회 · 쓰기 전체 범위 · 데모 차단) · 감사. 계정은 지금 있는 관리자 계정(데모 아님)만 — 잘못 적은 이름이 '아무도 못 쓰는 그룹' 이 되지 않게 400.
  * 이 권한은 막기만 한다(문을 넓히지 않는다) — 그래서 OTP 를 묻지 않고, 백업 복원(소유자 등급)으로 되돌아가도 등급이 같다.
  */
@@ -375,7 +375,7 @@ api.post('/tools/focus-mon/targets/test-bulk', adminOnly, fullRwOnly, demoBlockW
   const raw = Array.isArray(req.body?.ids) ? req.body.ids.map(String).slice(0, registry.MAX_TARGETS) : [];
   const ids = [...new Set(raw)].filter((id) => vis.has(id));
   if (!ids.length) return res.status(400).json({ ok: false, code: 'no-targets', reason: '시험할 대상이 없습니다.' });
-  if (aclDenied(req, res, ids.map((id) => vis.get(id)))) return;   // v3.59.0 그룹별 쓰기 권한
+  if (aclDenied(req, res, ids.map((id) => vis.get(id)))) return;   // v3.81.0 그룹별 쓰기 권한
   const nowT = Date.now();
   const r = startBulk({
     targets: ids.map((id) => vis.get(id)), by: req.user?.username || '', testOf: store.testOf, now: nowT,
@@ -430,7 +430,7 @@ api.post('/tools/focus-mon/targets/:id/test', adminOnly, fullRwOnly, demoBlockWr
   if (registryUnreadable(res)) return;   // 전체 점검 29회차 F7: 등록부 손상이면 '없는 대상'(404)이 아니라 503(메인 GET 과 같은 문)
   const t = visibleById(req).get(String(req.params.id));
   if (!t) return res.status(404).json({ ok: false, code: 'not-found', reason: '없는 대상입니다.' });
-  if (aclDenied(req, res, [t])) return;   // v3.59.0 그룹별 쓰기 권한
+  if (aclDenied(req, res, [t])) return;   // v3.81.0 그룹별 쓰기 권한
   const g = testGate.get(t.id);
   const nowT = Date.now();
   if (g && (g.busy || nowT - g.at < TEST_MIN_MS)) return res.status(429).json({ ok: false, code: 'too-soon', reason: `같은 대상은 ${TEST_MIN_MS / 1000}초에 한 번만 시험합니다${g.busy ? '(앞 시험이 아직 진행 중)' : ''}.` });
@@ -459,7 +459,7 @@ api.post('/tools/focus-mon/targets/:id/retry', adminOnly, fullRwOnly, demoBlockW
   if (registryUnreadable(res)) return;   // 29회차 F7
   const t = visibleById(req).get(String(req.params.id));
   if (!t) return res.status(404).json({ ok: false, code: 'not-found', reason: '없는 대상입니다.' });
-  if (aclDenied(req, res, [t])) return;   // v3.59.0 그룹별 쓰기 권한
+  if (aclDenied(req, res, [t])) return;   // v3.81.0 그룹별 쓰기 권한
   logAudit({ user: req.user?.username, action: 'focus-mon.target.retry', target: t.name, ip: req.ip });
   const nowT = Date.now();
   const g = testGate.get(t.id);
@@ -509,7 +509,7 @@ api.post('/tools/focus-mon/sessions', adminOnly, fullRwOnly, demoBlockWrite, tex
   if (unknown.length) return res.status(404).json({ ok: false, code: 'not-found', reason: `없는 대상이 ${unknown.length}대 있습니다.` });
   const disabled = ids.filter((id) => vis.get(id).enabled === false);
   if (disabled.length) return res.status(400).json({ ok: false, code: 'disabled', reason: `꺼 둔 대상이 ${disabled.length}대 있습니다.` });
-  if (aclDenied(req, res, ids.map((id) => vis.get(id)))) return;   // v3.59.0 그룹별 쓰기 권한
+  if (aclDenied(req, res, ids.map((id) => vis.get(id)))) return;   // v3.81.0 그룹별 쓰기 권한
   const mode = b.mode === 'record' ? 'record' : 'watch';
   const interval = INTERVALS.includes(Number(b.interval)) ? Number(b.interval) : DEFAULT_INTERVAL;
   const r = startCollection({ targets: ids, interval, mode, by: req.user?.username || '' });
@@ -531,7 +531,7 @@ api.post('/tools/focus-mon/sessions/:id/targets', adminOnly, fullRwOnly, demoBlo
   if (unknown.length) return res.status(404).json({ ok: false, code: 'not-found', reason: `없는 대상이 ${unknown.length}대 있습니다.` });
   const disabled = ids.filter((id) => vis.get(id).enabled === false);
   if (disabled.length) return res.status(400).json({ ok: false, code: 'disabled', reason: `꺼 둔 대상이 ${disabled.length}대 있습니다.` });
-  if (aclDenied(req, res, ids.map((id) => vis.get(id)))) return;   // v3.59.0 그룹별 쓰기 권한
+  if (aclDenied(req, res, ids.map((id) => vis.get(id)))) return;   // v3.81.0 그룹별 쓰기 권한
   const r = addToCollection(req.params.id, ids);
   if (!r.ok) return res.status(r.code === 'not-found' ? 404 : 409).json(r);
   logAudit({ user: req.user?.username, action: 'focus-mon.add', target: r.session.id, detail: `${r.added.length}대 더함: ${r.added.map((id) => vis.get(id)?.name || id).join(', ').slice(0, 600)}${r.skipped.length ? ` · 이미 수집 중이라 뺌 ${r.skipped.length}대` : ''}`, ip: req.ip });
@@ -546,7 +546,7 @@ api.delete('/tools/focus-mon/sessions/:id/targets/:tid', adminOnly, fullRwOnly, 
   const vis = unreadable ? null : visibleById(req);
   const tid = String(req.params.tid);
   if (vis && !vis.has(tid)) return res.status(404).json({ ok: false, code: 'not-found', reason: '없는 대상입니다.' });
-  // v3.59.0 그룹별 쓰기 권한 — 등록부를 읽을 때만(손상 중에는 그룹을 모른다 · 멈추는 쪽 조작은 예전처럼 연다 — 문서의 타협)
+  // v3.81.0 그룹별 쓰기 권한 — 등록부를 읽을 때만(손상 중에는 그룹을 모른다 · 멈추는 쪽 조작은 예전처럼 연다 — 문서의 타협)
   if (vis && aclDenied(req, res, [vis.get(tid)])) return;
   const r = removeFromCollection(req.params.id, tid);
   if (!r.ok) return res.status(r.code === 'not-found' ? 404 : 409).json(r);
@@ -556,7 +556,7 @@ api.delete('/tools/focus-mon/sessions/:id/targets/:tid', adminOnly, fullRwOnly, 
 
 api.post('/tools/focus-mon/sessions/:id/extend', adminOnly, fullRwOnly, demoBlockWrite, (req, res) => {
   if (registryUnreadable(res)) return;   // 반증 acl-4: 연장은 멈추는 쪽 조작이 아니다 — 등록부를 못 읽으면(그룹을 모르면) 다른 쓰기처럼 503
-  if (sessionAclDenied(req, res)) return;   // v3.59.0 그룹별 쓰기 권한
+  if (sessionAclDenied(req, res)) return;   // v3.81.0 그룹별 쓰기 권한
   const r = store.extendSession(req.params.id);
   if (!r.ok) return res.status(r.code === 'not-found' ? 404 : 409).json(r);
   logAudit({ user: req.user?.username, action: 'focus-mon.extend', target: r.session.id, ip: req.ip });
@@ -564,7 +564,7 @@ api.post('/tools/focus-mon/sessions/:id/extend', adminOnly, fullRwOnly, demoBloc
 });
 
 api.delete('/tools/focus-mon/sessions/:id', adminOnly, fullRwOnly, demoBlockWrite, (req, res) => {
-  if (sessionAclDenied(req, res)) return;   // v3.59.0 그룹별 쓰기 권한
+  if (sessionAclDenied(req, res)) return;   // v3.81.0 그룹별 쓰기 권한
   const r = stopCollection(req.params.id, 'stopped');
   if (!r.ok) return res.status(404).json(r);
   logAudit({ user: req.user?.username, action: 'focus-mon.stop', target: r.session.id, ip: req.ip });
@@ -634,7 +634,7 @@ api.post('/tools/focus-mon/events', adminOnly, fullRwOnly, demoBlockWrite, textF
   if (!target) return res.status(404).json({ ok: false, code: 'not-found', reason: '없는 대상입니다.' });
   const plan = planUserEvent({ target, all: vis, scope: String(req.body?.scope ?? 'server'), text: req.body?.text, at: req.body?.at, by: req.user?.username || '' });
   if (!plan.ok) return res.status(400).json(plan);
-  { const byId = new Map(vis.map((t) => [t.id, t])); if (aclDenied(req, res, plan.targets.map((id) => byId.get(String(id))))) return; }   // v3.59.0 그룹별 쓰기 권한 — 적히는 서버 모두
+  { const byId = new Map(vis.map((t) => [t.id, t])); if (aclDenied(req, res, plan.targets.map((id) => byId.get(String(id))))) return; }   // v3.81.0 그룹별 쓰기 권한 — 적히는 서버 모두
   const w = await writeUserEvent(plan);
   if (!w?.ok) return res.status(503).json({ ok: false, code: 'db', reason: '사건을 저장하지 못했습니다(기록 DB 를 열지 못했습니다).' });
   const scopeText = plan.scope === 'group' ? `그룹 ${target.group}` : plan.scope === 'session' ? '그 수집 전체' : '이 서버';
@@ -651,7 +651,7 @@ api.delete('/tools/focus-mon/events/:id', adminOnly, fullRwOnly, demoBlockWrite,
   if (rows == null) return res.status(503).json({ ok: false, code: 'db', reason: '기록 DB 를 열지 못했습니다.' });
   const vis = visibleById(req);
   if (!rows.length || rows.some((r) => r.kind !== 'user') || !rows.some((r) => vis.has(r.target))) return res.status(404).json({ ok: false, code: 'not-found', reason: '없는 사건이거나 직접 적은 사건이 아닙니다.' });
-  if (aclDenied(req, res, rows.map((r) => vis.get(r.target)))) return;   // v3.59.0 그룹별 쓰기 권한 — 그 사건이 적힌 서버 모두(등록부에서 빠진 서버는 그룹이 없다)
+  if (aclDenied(req, res, rows.map((r) => vis.get(r.target)))) return;   // v3.81.0 그룹별 쓰기 권한 — 그 사건이 적힌 서버 모두(등록부에서 빠진 서버는 그룹이 없다)
   const n = await db.deleteUserEvent(id);
   if (n == null) return res.status(503).json({ ok: false, code: 'db', reason: '기록 DB 를 열지 못했습니다.' });
   logAudit({ user: req.user?.username, action: 'focus-mon.event-delete', target: id, detail: `${rows.length}대 · 적은 사람 ${rows[0].by || '—'} · ${String(rows[0].text).slice(0, 200)}`, ip: req.ip });

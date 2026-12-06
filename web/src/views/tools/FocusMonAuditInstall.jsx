@@ -76,7 +76,7 @@ export function InstallPanel({ d, rows, now, setMsg, reload }) {
   const [confirm, setConfirm] = useState(false);
   const [otp, setOtp] = useState('');
   const [busy, setBusy] = useState(false);
-  const [unPick, setUnPick] = useState(null);   // v3.59.0 ⑨ 제거 확인 창 { id, target } — target 은 창을 연 때 본 지울 곳(통합 반증 integ-1: 다시 읽기가 글과 보내는 값을 조용히 바꿨다)
+  const [unPick, setUnPick] = useState(null);   // v3.81.0 ⑨ 제거 확인 창 { id, target } — target 은 창을 연 때 본 지울 곳(통합 반증 integ-1: 다시 읽기가 글과 보내는 값을 조용히 바꿨다)
   const [unOtp, setUnOtp] = useState('');
   const credOf = (r) => ins?.cred?.[r.id] || { state: 'error' };
   const info = useMemo(() => new Map(rows.map((r) => [r.id, installRowState(r, credOf(r), dir)])), [rows, ins, dir]); // eslint-disable-line react-hooks/exhaustive-deps

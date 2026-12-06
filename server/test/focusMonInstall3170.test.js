@@ -498,7 +498,7 @@ test('⑩-5 D1 · D2 · 통과 권한 · D6 — 설치 파일 반증 반영', ()
   }
   // D6: 이미 있는 디렉터리는 install -d 로 소유자 · 권한을 바꾸지 않는다(없을 때만 만든다)
   assert.match(B.installScript({ dir: '' }), /\[ -d \/usr\/local\/libexec\/dvc \] \|\| \{ echo '##DI mkdir'; install -d -o root -g root -m 0755 \/usr\/local\/libexec\/dvc; \}/, '통합 반증 3차 new 10 — 기본 경로도 만들기 앞 표지');
-  assert.match(B.installScript({ dir: '/opt/dvc/disk-audit' }), /if \[ ! -d \/opt\/dvc\/disk-audit \]; then\nA=\/opt\/dvc\/disk-audit; while [^\n]+\n[\s\S]{0,1600}\necho '##DI mkdir'\ninstall -d -o root -g root -m 0755 \/opt\/dvc\/disk-audit \|\| [^\n]+\nprintf [^\n]+\.dvc-made[^\n]*\nfi\n/, 'v3.59.0: 없을 때만 만들고 그때만 표지(묶음 C 반증 uninstall-2) · 만들기 전 위쪽 폴더 검사(통합 반증 2차) · 만들기 앞 표지(통합 반증 3차 new 10)');
+  assert.match(B.installScript({ dir: '/opt/dvc/disk-audit' }), /if \[ ! -d \/opt\/dvc\/disk-audit \]; then\nA=\/opt\/dvc\/disk-audit; while [^\n]+\n[\s\S]{0,1600}\necho '##DI mkdir'\ninstall -d -o root -g root -m 0755 \/opt\/dvc\/disk-audit \|\| [^\n]+\nprintf [^\n]+\.dvc-made[^\n]*\nfi\n/, 'v3.81.0: 없을 때만 만들고 그때만 표지(묶음 C 반증 uninstall-2) · 만들기 전 위쪽 폴더 검사(통합 반증 2차) · 만들기 앞 표지(통합 반증 3차 new 10)');
 });
 
 test('⑩-6 S2 — 엣지 설치는 중앙이 보낸 corpVcs 가 아니라 엣지 스냅샷의 vCenter 로 계정을 고른다', async () => {

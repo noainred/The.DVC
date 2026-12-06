@@ -132,7 +132,7 @@ test('② 준비 파일을 실제로 돌린다 — sshd 정책 · 계정 · 키 
   let sb = sandbox();
   let r = runPrep(sb, 'dvcmon');
   assert.equal(r.rc, 0, r.out); assert.equal(r.p.ok, true); assert.equal(r.p.created, true); assert.equal(r.p.added, true);
-  assert.match(r.log, /sshd -T -C user=dvcmon,host=10\.48\.0\.5,addr=10\.48\.0\.5,laddr=10\.1\.0\.1,lport=22/, '이 접속의 주소 · 포트로 판정(반증 D1)'); assert.match(r.log, /useradd -m -c dvc-focusmon -s \/bin\/(bash|sh) dvcmon/, 'v3.59.0 ⑨ — 포탈이 만든 계정 표지(GECOS)');
+  assert.match(r.log, /sshd -T -C user=dvcmon,host=10\.48\.0\.5,addr=10\.48\.0\.5,laddr=10\.1\.0\.1,lport=22/, '이 접속의 주소 · 포트로 판정(반증 D1)'); assert.match(r.log, /useradd -m -c dvc-focusmon -s \/bin\/(bash|sh) dvcmon/, 'v3.81.0 ⑨ — 포탈이 만든 계정 표지(GECOS)');
   assert.match(r.log, /usermod -p \* dvcmon/); assert.match(r.log, /chage -M 99999 -E -1 -I -1 dvcmon/); assert.match(r.log, /runuser -u dvcmon/);
   const ak = path.join(sb.homes, 'dvcmon', '.ssh', 'authorized_keys');
   assert.equal(fs.readFileSync(ak, 'utf8'), `restrict ${PUB}\n`);
@@ -505,7 +505,7 @@ test('⑥ 라우트 — 문(어느 문이 막았는지) · 503 · 데모 · 감�
 test('⑦ 엣지 워커(caps · 준비 계정 보고 · 준비 줄) · SSH 공용 접속 기능 · 웹 글 1:1', async () => {
   const Wk = await import('../src/agent/focusMonWorker.js');
   const src = fs.readFileSync(new URL('../src/agent/focusMonWorker.js', import.meta.url), 'utf8');
-  assert.deepEqual([...Wk.EDGE_AUDIT_CAPS], ['install', 'prep', 'uninstall', 'unprep']); // v3.59.0 ⑨ 제거 · 되돌리기
+  assert.deepEqual([...Wk.EDGE_AUDIT_CAPS], ['install', 'prep', 'uninstall', 'unprep']); // v3.81.0 ⑨ 제거 · 되돌리기
   assert.match(src, /caps: \[\.\.\.EDGE_AUDIT_CAPS\]/);
   assert.match(src, /exec: prepExec\(\{ edge: true, edgeVcs, edgeLocal \}\)/, '엣지 준비는 엣지 스냅샷 법인으로(v3.54.0 엣지가 아는 서버)');
   assert.match(src, /: j\.mode === 'prep'\n\s+\? prepRunner\.submit\(/, '준비 작업은 준비 줄로(점검 실행 줄이 아니다)');

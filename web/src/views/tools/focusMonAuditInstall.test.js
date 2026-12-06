@@ -143,6 +143,20 @@ describe('서버 줄 판단', () => {
     expect(installRowState({ ready: { state: 'ready', dir: '/opt/dvc/a', dirBy: 'ready' } }, ok, '/opt/dvc/b').moves).toBe(true);
     expect(installRowState({ ready: { state: 'ready', dir: '/opt/dvc/b', dirBy: 'ready' } }, ok, '/opt/dvc/b').moves).toBe(false);
   });
+  it('통합 반증 4차 N8 — 지금 디렉터리에 준비됐어도 정리할 옛 위치(의심 곳 포함)가 있으면 다시 설치를 연다(할 일: 옛 위치 정리) · 없으면 닫는다', () => {
+    const ok = { state: 'ok' };
+    const r = { ready: { state: 'ready', dir: '/opt/dvc/b', dirBy: 'ready' }, oldDirs: ['/opt/dvc/a'] };
+    const s = installRowState(r, ok, '/opt/dvc/b');
+    // 수정 전: settled true(막힘) — 의심 곳 a 를 정리할 길이 동작 중인 설치를 먼저 지우는 제거뿐이었다
+    expect([s.settled, s.can, s.act]).toEqual([false, true, '옛 위치 정리(다시 설치)']);
+    expect(skipReason(r, ok, '/opt/dvc/b', null)).toBe(null);
+    const none = installRowState({ ...r, oldDirs: [] }, ok, '/opt/dvc/b');
+    expect([none.settled, none.can, none.act]).toEqual([true, false, '다시 설치']);
+    expect(skipReason({ ...r, oldDirs: [] }, ok, '/opt/dvc/b', null)).toMatch(/이미/);
+    // 다른 '준비 안 됨' 은 그 할 일 그대로(옛 위치가 있어도) · 작업 중이면 닫는다
+    expect(installRowState({ ...r, ready: { ...r.ready, state: 'nosudo' } }, ok, '/opt/dvc/b').act).toBe('sudoers 한 줄 다시');
+    expect(installRowState({ ...r, job: { mode: 'install' } }, ok, '/opt/dvc/b').can).toBe(false);
+  });
   it('건너뛰는 까닭 · 고르기', () => {
     const amb = { state: 'ambig', choices: [{ id: 'a1' }, { id: 'a2' }] };
     const r = { ready: { state: 'notinstalled', dir: null } };

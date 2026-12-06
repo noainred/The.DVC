@@ -1,6 +1,6 @@
 # 서버 집중 모니터링 — 실서버 확인 도구(RHEL 7)
 
-> v3.59.0 묶음 C ①②③ — 사용자 "모두 넣어서 구현해줘"(2026-11-27) · 고른 것 **'확인 도구까지 만들기'**.
+> v3.81.0 묶음 C ①②③ — 사용자 "모두 넣어서 구현해줘"(2026-11-27) · 고른 것 **'확인 도구까지 만들기'**.
 > 생성기 `scripts/focusmon-rhel-check.mjs` → 생성물 `packaging/tools/focusmon-rhel-check.sh`(손으로 고치지 않는다) · 변환기 `scripts/focusmon-fixture.mjs` ·
 > 회귀 `server/test/focusMonRhelCheck3590.test.js`.
 

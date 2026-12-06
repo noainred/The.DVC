@@ -1,4 +1,4 @@
-// v3.59.0 묶음 C ⑨ 그룹별 쓰기 권한 — 화면 판정 · 문구(focusMonAclText.js). 판정은 서버가 내려 준 groupAcl 값만 읽는다.
+// v3.81.0 묶음 C ⑨ 그룹별 쓰기 권한 — 화면 판정 · 문구(focusMonAclText.js). 판정은 서버가 내려 준 groupAcl 값만 읽는다.
 import { describe, it, expect } from 'vitest';
 import { aclInfo, aclBadge, canWriteTarget, blockedNames, blockedText, aclSavedText, sessionWritable, settledText, groupEditIssue, groupAliasText, ACL_NO_WRITE, ACL_NOTE, ACL_GROUP_OWNER_ONLY } from './focusMonAclText.js';
 

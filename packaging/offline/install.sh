@@ -958,7 +958,7 @@ if [[ -x "$APP_DST/otp-enroll.sh" ]]; then vp_link vmware-portal-otp vmware-port
 if [[ -x "$APP_DST/release-verify.sh" ]]; then vp_link vmware-portal-verify vmware-portal-verify "패키지 서명 확인 도구"; fi
 # 계정 관리 콘솔 메뉴(v2.723) — 계정 생성·편집·비밀번호·계정별 로그인 방식·OTP·삭제. (/usr/local/bin/vmware-portal-users)
 if [[ -x "$APP_DST/user-admin.sh" ]]; then vp_link vmware-portal-users vmware-portal-users "계정 관리 메뉴"; fi
-# 받는 곳 키 가져오기(v3.59.0 묶음 C ⑨) — 이 노드의 root 키를 화면 승인 대기로 놓는다(키 저장소는 바꾸지 않는다 · 승인은 화면 + OTP). (/usr/local/bin/vmware-portal-keys)
+# 받는 곳 키 가져오기(v3.81.0 묶음 C ⑨) — 이 노드의 root 키를 화면 승인 대기로 놓는다(키 저장소는 바꾸지 않는다 · 승인은 화면 + OTP). (/usr/local/bin/vmware-portal-keys)
 if [[ -x "$APP_DST/ssh-key-import.sh" ]]; then vp_link vmware-portal-keys vmware-portal-keys "SSH 키 가져오기(받는 곳)"; fi
 
 # 7) firewalld (optional, best-effort) ---------------------------------------

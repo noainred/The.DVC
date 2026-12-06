@@ -261,7 +261,7 @@
 .fm-wrap .fm-gitem > .fm-num { grid-area: c; }
 .fm-wrap .fm-gitem > .fm-acts { grid-area: a; justify-content: flex-start; }
 .fm-wrap .fm-gitem > .fm-row:only-child { grid-column: 1 / -1; }
-/* v3.59.0 그룹별 쓰기 권한 — 표지 · 편집 상자는 그룹 항목의 줄 전체 */
+/* v3.81.0 그룹별 쓰기 권한 — 표지 · 편집 상자는 그룹 항목의 줄 전체 */
 .fm-wrap .fm-gitem > .fm-badge { grid-column: 1 / -1; justify-self: start; }
 .fm-wrap .fm-gitem > .fm-acled { grid-column: 1 / -1; }
 .fm-wrap .fm-acled { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px dashed var(--border); border-radius: 8px; min-width: 0; overflow-wrap: anywhere; }
