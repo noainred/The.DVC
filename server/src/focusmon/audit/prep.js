@@ -269,7 +269,9 @@ export async function prepOnce(t, { keys, connect = withSsh, expect = {}, credOf
     ph('디스크 점검 프로그램 설치');
     const r = await installOnce(t, { keys, connect, credOf, onPhase: ph, now, expect: { program: expect?.program, dir, oldDirs: expect?.oldDirs || [], pick: expect?.pick || null, edge: !!expect?.edge, edgeVcs: expect?.edgeVcs, edgeLocal: expect?.edgeLocal, corpVcs: expect?.corpVcs } })
       .catch(() => null);
-    if (!r) return { ...base, auditSkip: 'cred' };
+    // 통합 반증 5차 new-5: 설치가 예외로 끝나면 어디까지 손댔는지 모른다 — 예전엔 install 칸 없이 'cred'(사실과 다른 까닭)로 돌려 중앙이 그 디렉터리를 잊었다.
+    //   모름 결과(끝까지 돌지 못함 · 손댐 끊김)로 설치 갈래를 타게 한다 — 중앙이 그곳을 '설치하다 끊김' 으로 기억한다.
+    if (!r) return { ...base, install: { code: 'script-other', fail: null, step: 3, rc: null, acct: '', key: '', src: null, dir, nopy: false, oldRm: 0, oldKeep: 0, oldKeepWhy: null, oldKeepDirs: null, priv: null, cred: null, touched: 'cut' }, ready: [], dir };
     return { ...base, install: r.install, ready: r.ready || [], dir: r.dir ?? dir };
   };
   // 엣지: 법인 = 그 엣지 스냅샷의 vCenter 들(edgeVcs — 중앙이 보낸 값이 아니다)

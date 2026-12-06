@@ -1,7 +1,7 @@
 // v3.17.0 디스크 점검 프로그램 자동 설치 · 설치 디렉터리 — 화면 판정(순수) · 소스 규칙(시안 ⑱ · 사용자 "자동으로 설치하는 기능 추가" · "설치 디렉터리를 사전에 사용자가 지정").
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
-import { dirIssue, pathsPreview, dirLabel, installRowState, installAtText, skipReason, installResultText, credText, CRED_TEXT, uninstallTargetText, UNINSTALL_BASIS_TEXT, uninstallRowState, uninstallTargetDrift, oldKeepWhyText, uninstallResultText, movesText, PLACE_HOW_TEXT } from './focusMonAuditInstallText.js';
+import { dirIssue, pathsPreview, dirLabel, installRowState, installAtText, skipReason, installResultText, credText, CRED_TEXT, uninstallTargetText, UNINSTALL_BASIS_TEXT, uninstallRowState, uninstallTargetDrift, oldKeepWhyText, uninstallResultText, movesText, PLACE_HOW_TEXT, KEPT_TEXT } from './focusMonAuditInstallText.js';
 import { unprepResultText } from './focusMonPrepText.js';
 
 const read = (p) => fs.readFileSync(new URL(p, import.meta.url), 'utf8');
@@ -58,7 +58,7 @@ describe('서버 줄 판단', () => {
     // 설치 결과로 안 위치의 준비됨(설치 전 다른 곳에서 본 것)은 '이미 준비됨' 으로 닫지 않는다
     expect(installRowState({ ready: { state: 'ready', dir: '', dirBy: 'install' } }, ok, '').settled).toBe(false);
     expect(installRowState({ ready: { state: 'ready', dir: '', dirBy: 'ready' } }, ok, '').settled).toBe(true);
-    // 근거 칸이 없는 옛 기록(v3.58.0 까지 — 설치 안 됨 + 위치는 설치 결과 경로로만 생겼다): 남은 파일이라 단정하지 않는다
+    // 근거 칸이 없는 옛 기록(v3.80.x 까지 — 설치 안 됨 + 위치는 설치 결과 경로로만 생겼다): 남은 파일이라 단정하지 않는다
     const legacy = installRowState({ ready: { state: 'notinstalled', dir: '/opt/dvc/disk-audit' } }, ok, '/opt/dvc/other');
     expect([legacy.left, legacy.old, legacy.moves]).toEqual([null, false, true]);
     expect(installAtText(legacy).title).toMatch(/같은 확인에서 본 것인지 모릅니다/); expect(installAtText(legacy).title).not.toMatch(/하나만/);
@@ -191,5 +191,23 @@ describe('화면 소스 규칙', () => {
     expect(src).toMatch(/uninstallTargetText\(unPick\.target, dir, now\)/);   // 통합 반증 integ-1: 창을 연 때 본 값
     expect(src).not.toMatch(/모름 — 설정의 \$\{dirLabel\(dir\)\} 로 봅니다/);
     expect(src).toMatch(/제거를 시작했습니다\(디렉터리 \$\{/);
+  });
+});
+
+describe('통합 반증 5차 — 남김 표지 · 디렉터리 근거 글', () => {
+  const at = new Date(2026, 10, 27, 13, 40).getTime();
+  it('W3 디렉터리를 만들다 멈춤 — 지정 디렉터리는 설치 표지가 남는다(빈 폴더만이라 단정하지 않는다)', () => {
+    expect(PLACE_HOW_TEXT.dir).toBe('설치가 디렉터리를 만들다 멈춤(파일은 놓기 전 — 빈 폴더(지정 디렉터리면 설치 표지 파일 하나)만 남았을 수 있음)');
+  });
+  it('new-1 남김 표지 — 겨눈 곳 · 다른 곳 모두 글로 알린다(표지는 참일 때만)', () => {
+    const t = { dir: '/opt/dvc/a', basis: 'stop', at, how: 'files', from: null, kept: true, others: [{ dir: '/opt/dvc/c', how: 'files', kept: true }, { dir: '/opt/dvc/d', how: 'cut' }] };
+    const r = uninstallTargetText(t, '/opt/dvc/b', at);
+    expect(r.ok).toBe(true);
+    expect(r.text).toContain(` · ${KEPT_TEXT}`);
+    expect(r.text).toContain('/opt/dvc/c(설치가 파일을 놓다 멈춤 · 포탈 판과 다른 파일 남김)');
+    expect(r.text).toContain('/opt/dvc/d(설치 도중 연결이 끊기거나 시한에 걸림(어디까지 했는지 모름))');
+    const plain = uninstallTargetText({ ...t, kept: 'yes', others: [{ dir: '/opt/dvc/c', how: 'files', kept: 1 }] }, '/opt/dvc/b', at);
+    expect(plain.text).not.toContain(KEPT_TEXT);
+    expect(plain.text).not.toContain('포탈 판과 다른 파일 남김');
   });
 });

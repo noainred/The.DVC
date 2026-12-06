@@ -15,7 +15,7 @@
 import crypto from 'node:crypto';
 import { withSsh, isSshAuthError, isSshHostKeyError } from '../../proxy/sshExec.js';
 import { READY_TIMEOUT_MS } from '../collector.js';
-import { installScript, programSha, dirIssue, ACCT_RE, INSTALL_FAILS } from './bundle.js';
+import { installScript, programSha, dirIssue, pathsFor, ACCT_RE, INSTALL_FAILS } from './bundle.js';
 import { installCredFor } from './installCred.js';
 import { auditOnce } from './runner.js';
 import { isDemoTarget } from '../mock.js';
@@ -70,7 +70,7 @@ export function within(p, ms, what) {
 
 /** 설치 파일 출력 → 표지만(순수 — 시험 고정). */
 export function parseInstallOut(text) {
-  const out = { steps: [], fail: null, ok: false, rc: null, nopy: false, mkDir: false, oldRm: 0, oldKeep: 0, oldKeepWhy: { changed: 0, link: 0, rmfail: 0 } };
+  const out = { steps: [], fail: null, ok: false, rc: null, nopy: false, mkDir: false, oldRm: 0, oldKeep: 0, oldKeepWhy: { changed: 0, link: 0, rmfail: 0 }, keepPaths: [] };
   for (const raw of String(text || '').split('\n').slice(0, 400)) {
     const l = raw.trim();
     if (!l.startsWith('##DI ')) continue;
@@ -82,7 +82,10 @@ export function parseInstallOut(text) {
     else if (k === 'nopy' && v === undefined) out.nopy = true;
     else if (k === 'mkdir' && v === undefined) out.mkDir = true;   // 지정 디렉터리를 만들기 시작했다(bundle makeDir 의 install -d 앞 — 통합 반증 2차 · 3차)
     else if (k === 'old-rm') out.oldRm += 1;
-    else if (k === 'old-keep') { out.oldKeep += 1; const w = l.split(' ').pop(); if (Object.hasOwn(out.oldKeepWhy, w)) out.oldKeepWhy[w] += 1; }   // 남긴 까닭(bundle old_rm — 줄 끝 낱말 · 묶음 C 통합 정리)
+    else if (k === 'old-keep') {   // 남긴 까닭(bundle old_rm — 줄 끝 낱말 · 묶음 C 통합 정리) · 남긴 파일 경로(셋째 낱말 — 통합 반증 5차 new-1: 어느 옛 위치에 남겼나)
+      out.oldKeep += 1; const w = l.split(' ').pop(); if (Object.hasOwn(out.oldKeepWhy, w)) out.oldKeepWhy[w] += 1;
+      if (v && out.keepPaths.length < 10 && !out.keepPaths.includes(v)) out.keepPaths.push(v);
+    }
   }
   return out;
 }
@@ -179,7 +182,9 @@ export async function installOnce(t, { keys, connect = withSsh, expect = {}, cre
   // ⑥ 수집 계정으로 준비 확인(설치한 디렉터리 하나) — 키 로그인이 거부되면 '설치함 · 확인 못 함'
   onPhase('준비 확인');
   const ck = await auditOnce(t, { mode: 'check', keys, connect, expect: { program: expect?.program, cands: [dir] }, deadlineMs: 60_000 }).catch(() => null);
-  const done = { step: 7, rc: parsed.rc, nopy: parsed.nopy, oldRm: parsed.oldRm, oldKeep: parsed.oldKeep, oldKeepWhy: parsed.oldKeepWhy, priv, touched: 'files', ...who };
+  // 통합 반증 5차 new-1: 남긴 파일이 어느 옛 위치의 것인가(그 위치의 프로그램 · 실행 파일 경로와 같은 줄) — 중앙이 디렉터리마다 잊거나 남김 표지를 단다
+  const oldKeepDirs = oldDirs.filter((d) => { const P = pathsFor(d); return !!P && (parsed.keepPaths.includes(P.program) || parsed.keepPaths.includes(P.wrapper)); });
+  const done = { step: 7, rc: parsed.rc, nopy: parsed.nopy, oldRm: parsed.oldRm, oldKeep: parsed.oldKeep, oldKeepWhy: parsed.oldKeepWhy, oldKeepDirs, priv, touched: 'files', ...who };
   if (!ck || ck.kind !== 'done') return { ...res('check', done), ok: true, kind: 'done', error: ck?.error || '', ready: [] };
   return { ...res('ok', done), ready: ck.ready || [], dir: ck.dir ?? dir };
 }

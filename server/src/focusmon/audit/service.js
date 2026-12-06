@@ -32,7 +32,7 @@ import { installCredFor, credView, CRED_STATES, PREP_FEATURE, INSTALL_FEATURE } 
 import { prepExec, PREP_CODES, PREP_FAILS, AUDIT_SKIPS, PREP_TIMEOUT_MS } from './prep.js'; // v3.18.0 접속 자동 준비
 import { putTestResult } from '../store.js'; // v3.18.0 — 준비 뒤 연결 시험 결과를 '키 로그인' 칸에(엣지 시험 결과와 같은 정제)
 import { cleanHello, LOGIN_KINDS } from '../hello.js';
-import { placesOf, notePlace, forgetPlace, forgetDoubt, dropLost, migratePlaces, uninstallTargetOf, oldDirsOf } from './places.js'; // 묶음 C 통합 반증 3차 — 포탈 파일이 있을 수 있는 곳 목록
+import { placesOf, notePlace, forgetPlace, forgetDoubt, dropLost, markKept, migratePlaces, uninstallTargetOf, oldDirsOf, OLD_DIRS_MAX } from './places.js'; // 묶음 C 통합 반증 3차 — 포탈 파일이 있을 수 있는 곳 목록
 import { sameMachinePeers, BASIS, STRONG_BASIS } from './sameMachine.js'; // v3.54.0 ⑤ 같은 서버 판정(주소 · 인벤토리 VM · 호스트 이름)
 
 const gzipAsync = promisify(zlib.gzip);
@@ -93,10 +93,17 @@ function load() {
     const ready = j && typeof j.ready === 'object' && !Array.isArray(j.ready) ? j.ready : {};
     S = { ready: Object.create(null), jobs: [], lost: Object.create(null) };
     for (const [k, v] of Object.entries(ready).slice(0, 2000)) if (/^fm-[a-z0-9-]{4,40}$/.test(k) && v && typeof v === 'object') S.ready[k] = v;
-    for (const v of Object.values(S.ready)) migratePlaces(v);   // 묶음 C 통합 반증 3차: places 없는 판본(v3.58.0 이전)의 상태 파일 — 준비 상태의 위치 · 마지막 설치로 한 번 채운다
     S.jobs = (Array.isArray(j?.jobs) ? j.jobs : []).filter((x) => x && typeof x.runId === 'string' && typeof x.tid === 'string').slice(0, MAX_JOBS);
     const lost = j && typeof j.lost === 'object' && !Array.isArray(j.lost) ? j.lost : {};
     for (const [k, v] of Object.entries(lost).slice(0, LOST_MAX)) if (/^da-[0-9a-f]{12}$/.test(k) && v && typeof v.tid === 'string' && v.node) S.lost[k] = v;
+    // 묶음 C 통합 반증 3차: places 칸이 없는 상태 파일(v3.80.x 까지 — 이 칸은 v3.81.0 부터) — 준비 상태의 위치 · 마지막 설치로 한 번 채운다(places.migratePlaces).
+    //   통합 반증 5차 new-3 · new-4: 그 판의 lost 보관함(2시간)에 있는 결과 없는 설치 · 접속 준비 + 점검은 그 작업의 runId 로 lost 줄을 단다 — 늦게 온 결과가 거두게
+    //   (옛 lastPrep 에는 디렉터리가 없어 옮김이 적지 못했다). 마지막 기록(같은 시각 · 받아 감)과 맞는 작업만 — 배달 안 됨은 아무것도 놓지 않았다.
+    for (const [tid, v] of Object.entries(S.ready)) {
+      const fresh = v.places === undefined;
+      migratePlaces(v);
+      if (fresh) for (const l of Object.values(S.lost)) if (l.tid === tid) migrateLost(v, l);
+    }
     // 61회차 F1(재현): '반영 중'(ingesting)은 이 프로세스 안에서만 참이다 — 결과 반영(DB await) 도중 포탈이 다시 시작되면 파일에 남은 'ingesting' 이
     //   jobExpired(시한 없음) · 결과 받기(건너뜀) · 접수('busy')에서 영원히 그 서버의 점검을 막았다(48시간 뒤에도 busy). 앞 프로세스의 반영은 끝나지 않았으므로
     //   '실행 중' 으로 되돌린다 — ack 를 못 받은 엣지가 다시 보내면 반영하고, 안 오면 보통 시한(seen · 실행 시한)으로 'lost' 가 된다.
@@ -313,7 +320,18 @@ export async function ingestResult(job, r, { node = '', now = Date.now() } = {})
     //   6 · 7(노드는 끝까지 했는데 중앙 다시 판정이 '준비 안 됨' — 준비 줄이 잘려 파일 줄을 못 봤으면 준비 줄 갈래가 확인된 곳을 적지 못한다)은 파일을 놓았다.
     //   접속 준비 + 디스크 점검(instLike)도 같은 길이다(new 4).
     const jdir = job.dir ?? '';
-    if ((ins.code === 'ok' || ins.code === 'check') && rec.lastInstall.oldKeep === 0) for (const d of Array.isArray(job.oldDirs) ? job.oldDirs : []) if (d !== jdir) forgetPlace(rec, d);
+    // 통합 반증 5차 new-1: 옛 위치 정리는 디렉터리마다 — 그곳에 남긴 것이 없으면 잊고, 남겼으면 남김 표지(옛 위치 정리 대상에서 빠진다 — 예전엔 모두 아니면
+    //   전무라 판본이 다른 · 심링크 · 지우지 못한 파일 하나가 그 서버에 '옛 위치 정리(다시 설치)' 를 끝없이 열었다). 옛 노드(oldKeepDirs 없음) · 남긴 수와 곳이 어긋난 결과는
+    //   모두 아니면 전무(남김 0 → 모두 잊음 · 아니면 모두 표지 — 어디에 남겼는지 모른다). 노드가 말한 곳은 이 작업의 옛 위치 안에서만 믿는다.
+    if (ins.code === 'ok' || ins.code === 'check') {
+      const olds = (Array.isArray(job.oldDirs) ? job.oldDirs : []).filter((d) => d !== jdir);
+      const kd = Array.isArray(ins.oldKeepDirs) ? ins.oldKeepDirs.filter((d) => olds.includes(d)) : null;
+      const all = kd === null || (kd.length === 0 && rec.lastInstall.oldKeep > 0);
+      for (const d of olds) {
+        if (all ? rec.lastInstall.oldKeep === 0 : !kd.includes(d)) forgetPlace(rec, d);
+        else markKept(rec, d, now);
+      }
+    }
     if (rec.lastInstall.ok) notePlace(rec, { dir: jdir, how: 'seen', at: now, from: 'install' });
     else {
       const touched = INSTALL_TOUCHED.includes(ins.touched) ? ins.touched : (rec.lastInstall.step >= 4 ? 'files' : 'no');
@@ -755,6 +773,15 @@ export function jobExpired(j, now) {
   if (j.state === 'running' && j.startedAt && now - j.startedAt > LOST_AFTER_MS) return true;
   return j.deliveries >= MAX_DELIVER && now - seen > REDELIVER_MS * 2;
 }
+/** 옛 상태(places 없음)의 lost 보관함 작업 하나 → 그 작업의 lost 줄(통합 반증 5차 new-3 · new-4 — load 가 옮길 때만). */
+export function migrateLost(rec, l) {
+  if (!rec || !l || typeof l.dir !== 'string' || typeof l.runId !== 'string' || !Number.isFinite(l.lostAt)) return;
+  const last = l.mode === 'install' ? rec.lastInstall : l.mode === 'prep' && l.audit === true ? rec.lastPrep : null;
+  if (!last || last.code !== 'lost' || last.why === 'undelivered' || last.at !== l.lostAt) return;
+  const lu = rec.lastUninstall;   // 그 뒤 같은 곳의 지움 확인이면 넣지 않는다(migratePlaces 와 같은 규칙)
+  if (lu && lu.code === 'ok' && (Number(lu.at) || 0) > l.lostAt && lu.dir === l.dir) return;
+  notePlace(rec, { dir: l.dir, how: 'lost', at: l.lostAt, runId: l.runId });
+}
 /**
  * v3.54.0 ⑥: 설치 · 준비 작업이 'lost' 가 되면 **그 카드의 마지막 결과 칸**(lastInstall · lastPrep)에 '결과를 받지 못함' 을 남긴다 — 예전에는
  *   디스크 점검 카드의 오류 칸(lastError)에만 적어 접속 준비 카드에는 아무것도 보이지 않았고(진행 중 표시만 사라짐), 준비가 아닌 점검 오류처럼 읽혔다.
@@ -914,6 +941,8 @@ export function cleanEdgeResult(x) {
     code: INSTALL_CODES.includes(v.code) && v.code !== 'lost' ? v.code : 'unreachable', fail: INSTALL_FAILS.includes(v.fail) ? v.fail : (v.fail == null ? null : 'other'),
     step: ii(v.step, 0, 7) ?? 0, rc: ii(v.rc, 0, 255), acct: nm(v.acct), key: nm(v.key), src: ['server', 'corp'].includes(v.src) ? v.src : null,
     cred: CRED_STATES.includes(v.cred) ? v.cred : null, nopy: v.nopy === true, oldRm: ii(v.oldRm, 0, 10) ?? 0, oldKeep: ii(v.oldKeep, 0, 10) ?? 0, oldKeepWhy: keepWhyOf(v.oldKeepWhy),
+    // 통합 반증 5차 new-1: 옛 위치 가운데 남긴 것이 있는 곳(검사를 지난 글자만 · 상한 — 작업의 옛 위치인지는 ingestResult 가 본다) · 옛 엣지(없음)는 null
+    oldKeepDirs: Array.isArray(v.oldKeepDirs) ? [...new Set(v.oldKeepDirs.filter((d) => typeof d === 'string' && !dirIssue(d)))].slice(0, OLD_DIRS_MAX) : null,
     priv: ['root', 'sudo', 'tty', 'no'].includes(v.priv) ? v.priv : null,
     touched: INSTALL_TOUCHED.includes(v.touched) ? v.touched : null,   // 통합 반증 2차 · 3차 — 아는 낱말만(files · dir · cut · no) · 옛 엣지(없음)는 중앙이 단계로 본다
   });

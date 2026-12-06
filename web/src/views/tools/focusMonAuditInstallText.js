@@ -276,10 +276,15 @@ const FROM_TEXT = Object.freeze({ install: '설치 결과', ready: '준비 확�
 export const PLACE_HOW_TEXT = Object.freeze({
   seen: '포탈 파일을 본 곳',
   files: '설치가 파일을 놓다 멈춤',
-  dir: '설치가 디렉터리를 만들다 멈춤(파일은 놓기 전 — 빈 폴더만 남았을 수 있음)',
+  dir: '설치가 디렉터리를 만들다 멈춤(파일은 놓기 전 — 빈 폴더(지정 디렉터리면 설치 표지 파일 하나)만 남았을 수 있음)',
   cut: '설치 도중 연결이 끊기거나 시한에 걸림(어디까지 했는지 모름)',
   lost: '설치 결과를 받지 못함',
 });
+/**
+ * 남김 표지(통합 반증 5차 new-1 — 서버 places kept): 다시 설치의 옛 위치 정리가 그곳에 포탈 판과 다른 파일을 남겼다(판본이 다름 · 심링크 · 지우지 못함).
+ *  다시 설치는 그곳을 또 정리하지 않는다(또 남긴다) · 제거도 포탈 판 그대로인 것만 지운다 — 손으로 정리할 곳.
+ */
+export const KEPT_TEXT = '옛 위치 정리 때 포탈 판과 다른 파일을 남긴 곳(판본이 다름 · 심링크 · 지우지 못함) — 제거도 포탈 판 그대로인 것만 지우니 그 파일은 손으로 정리';
 /**
  * 제거 확인 창을 연 뒤 다시 읽은 지울 곳이 달라졌나(통합 반증 integ-1) — 같으면 null · 연 때 값이 없으면(옛 응답) 비교하지 않는다.
  *  통합 반증 2차: '모름' ↔ 위치도 바뀜이다(예전엔 연 때 모름이면 비교하지 않아 '제거하지 않습니다' 글이 남은 채 단추만 잠겼다).
@@ -308,9 +313,10 @@ export function uninstallTargetText(t, settingsDir, now = Date.now()) {
   const seen = t.basis === 'last' && t.at ? ` · ${whenText(t.at, now)} ${FROM_TEXT[t.from] || '확인'}에서 봄` : '';
   const stop = t.basis === 'stop' ? ` · ${t.at ? `${whenText(t.at, now)} ` : ''}${PLACE_HOW_TEXT[t.how] && t.how !== 'seen' ? PLACE_HOW_TEXT[t.how] : '설치하다 멈춤(까닭 모름)'} — 남은 것이 있으면 포탈이 놓은 그대로인 것만 지웁니다(없으면 ‘원래 없음’ 으로 끝납니다)` : '';
   const os = (Array.isArray(t.others) ? t.others : []).filter((x) => x && typeof x.dir === 'string');
-  const otherText = os.slice(0, 3).map((x) => `${dirLabel(x.dir)}(${x.how === null || x.how === undefined ? '준비 상태의 위치' : PLACE_HOW_TEXT[x.how] || '까닭 모름'})`).join(' · ');
+  const otherText = os.slice(0, 3).map((x) => `${dirLabel(x.dir)}(${x.how === null || x.how === undefined ? '준비 상태의 위치' : PLACE_HOW_TEXT[x.how] || '까닭 모름'}${x.kept === true ? ' · 포탈 판과 다른 파일 남김' : ''})`).join(' · ');
   const others = os.length ? ` · 다른 곳에도 남았을 수 있습니다: ${otherText}${os.length > 3 ? ` 외 ${os.length - 3}곳` : ''} — 이 제거가 이곳을 비우면(두 파일 없음 · 지우지 못한 것 없음) 다음 제거가 남은 곳을 봅니다` : '';
-  return { ok: true, text: `${UNINSTALL_BASIS_TEXT[t.basis]}: ${dirLabel(dir)}${differs}${seen}${stop}${others}` };
+  const kept = t.kept === true ? ` · ${KEPT_TEXT}` : '';
+  return { ok: true, text: `${UNINSTALL_BASIS_TEXT[t.basis]}: ${dirLabel(dir)}${differs}${seen}${stop}${kept}${others}` };
 }
 /** 더 최근 결과(설치 · 제거 중) — 표의 '마지막 설치 · 제거' 칸. */
 export function lastActionOf(r) {
