@@ -1063,6 +1063,12 @@
       - N7-5: REVIEWED 사유 두 개(install/targets · portalCheck)의 서술을 사실대로 고쳤다(결론은 같다) · 위 6회차 S6-3 줄 정정.
       - N7-6(변이 F09 · F12 생존): 세부 응답의 `bareosSetUnread`(웹 원인 문구) · 못 읽는 동안 Director 스케줄 회차를 그리지 않는 것(잡의 directorId · 남은 정책 수집본으로 정하지 않는다)을
         `bareosUnreadDetail7` 이 사람 Director · 매핑 · 잡 · 정책 수집본을 심어 요청으로 본다(읽힘 대조로 헛통과 방지) · 변이 2/2.
+    - **Chromium 9회차(설정 못 읽음 B · 그룹까지 C · 손상 E × 1440/400 — 오류 0 · 넘침 0 · 메인 재판독)**: 현황 RPO '100%*' · 7일 칸 '—' · 일정 주석과 세부 배너의 그룹 예약 보류 문장 ·
+      설정 화면 읽기 오류의 추가 잠금 · 빈 표 '모름' · 손상 E 의 확인 대화(거절 → 409 뒤 저장 없음 · bareos.json 안 생김 / 수락 → 409 → 201 · 보존본 유지)를 화면으로 확인했다.
+      판독에서 하나를 더 고쳤다(main 부터 — Director 조회 실패 · 원장 못 읽음도 같다): 백업 세부의 **정책≠실제 · RPO 미달 칩**이 결과를 모르는 VM 을 빼고 센 수를 그대로 보여
+      'Bareos 결과 모름 — 정책≠실제·RPO 는 모름(0 이 아님)' 배너 옆에 큰 'RPO 미달 0' 이 보였다 → 웹 `backupViewText.filterUnknownCounts`(칩 판정과 같은 입력 — 정책이 있는데 판정 null ·
+      staleOf unknown · 꺼진 VM 포함 · 기준 일수 같게)를 `filterCountText` 에 넘겨 아는 것 0 이면 '—' · 그 밖은 '≥N' + 제목에 뺀 수. KPI 는 `cntText`(하한 글자를 fmtNum 이 '—' 로 지우지 않게).
+      시험 웹 `backupDetailLowerBound9` · 변이 17/17(J01~J06 JSX 는 소스 대조로만 — 그리기는 다음 Chromium).
 
 - **root 로 넘기는 sudo 는 인자 무제한 명령을 허용하지 않는다 — root 소유 인자 검사 래퍼**(보안 잔여 11-27 M-5 — 2026-09-12 감사 M-5 · 2026-11-08 OLD-1 · 사용자 결정 '래퍼로 제한' ·
   `packaging/offline/vmware-portal-firewall-cmd` → `/usr/local/libexec/vmware-portal-firewall-cmd` · 상세 `server/src/hostaccess/CLAUDE.md` '실행 경계' · 회귀 `server/test/secResidual1127FwWrapper.test.js` 16개 · 변이 45 중 44):
