@@ -919,8 +919,10 @@ test('③-m 반증 1회차 S-2 — 관리자 전용 도구의 실행 · 작업 �
   const ops = body(V['/api/tools/vm-clone'].demo).ops;
   assert.ok(ops.some((o) => o.jobId === 'job-q' && o.by === ''), '작업 행은 남고 by 만 비운다');
   const gp = Object.keys(V).find((k) => k.startsWith('/api/tools/bareos-backup/groups/tree'));
-  const g = (body(V[gp].demo).groups || []).find((x) => x.name === 'grp-q');
-  assert.ok(g && g.createdBy === '' && g.updatedBy === '', JSON.stringify(g).slice(0, 200));
+  // 보안 잔여 11-27 G7: 사람이 등록한 Director 설치본에서 데모 계정은 그 그룹을 보지 않는다(뺀 수) — 데모 그룹의 계정 가림은 secResidual1127DemoViews 데모 모드 단계가 대조
+  const tb = body(V[gp].demo);
+  assert.equal((tb.groups || []).find((x) => x.name === 'grp-q'), undefined, '사람 Director 의 그룹은 데모 판본에 없다');
+  assert.equal(tb.demoOnly, true); assert.ok(tb.demoMasked?.groups >= 1, JSON.stringify(tb.demoMasked));
 });
 
 test('③-l 순수 판정 — 데모 Veeam 서버 · 실행 기록(모든 그룹 · VM 이 데모 서버일 때만) · 포탈 기록', async () => {
@@ -989,7 +991,8 @@ test('③-n 반증 2회차 S-1 — Bareos 백업 대상: 데모 계정은 데모
   const d = body(B.demo);
   assert.deepEqual(d.jobs.map((j) => j.bareosJob), ['bj-mockdemo']);
   assert.equal(d.jobs[0].createdBy, '', '데모 대상이어도 만든 포탈 계정은 비운다(키는 남긴다)');
-  assert.equal(d.demoOnly, true); assert.deepEqual(d.demoMasked, { jobs: 1 });
+  assert.equal(d.demoOnly, true); assert.deepEqual(d.demoMasked, { jobs: 1, directors: 1 });   // G7: 사람이 등록한 Director 도 뺀다(뺀 수)
+  assert.deepEqual(d.directors, [], 'G7: 데모 계정 판본의 Director 는 데모 Director 만(이 설치본은 0개)');
   for (const c of ['bjbyuserq', 'cl-realq', 'bj-realq', 'bjdemouserq']) assert.equal(B.demo.txt.includes(c), false, `데모에 ${c}`);
   assert.ok(d.directors.every((x) => x.jobs === 0 || x.id === 'mock-bareos-dir'), '법인별 대상 수도 보이는 대상만');
   const f = body(B.fadm);

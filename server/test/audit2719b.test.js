@@ -51,7 +51,9 @@ const LIVE_CALLEES = ['probeRelayPath', 'fetchIdracInventory', 'fetchIdracSensor
   // v2.820: Bareos Director 콘솔 — 조회 라우트는 readDirector(데모 필터), 그 밖(카탈로그)은 withDirector 로 READ_DENY 여야 한다.
   // v2.823: 법인별 Director 의 작업 표 호출(onDirector)도 같은 규칙. 카탈로그·매핑 제안 GET 은 헬퍼 catalogOf 를 거친다 —
   //   v2.823 검토(S4): 스윕은 핸들러 본문 글자만 보므로 헬퍼 이름도 여기 둔다(빠지면 두 GET 이 스윕에서 보이지 않았다).
-  'withDirector(', 'onDirector(', 'readDirector', 'catalogOf('];
+  'withDirector(', 'onDirector(', 'readDirector', 'catalogOf(',
+  // 보안 잔여 11-27 G7: Veeam EM 세션 상세(등록 EM 에 실제 접속) — 데모 계정은 LIVE_GET_DENY 로 막는다
+  'sessionDetail('];
 /*
  * v2.732(점검 2회차 B3-01): 함수 **안에** 데모 계정 필터(`demoOnly`)가 있는 실접속 함수 — 라우트가 그 호출에 `demoOnly: isDemoGuest(req.user)` 를
  * 넘기면 경로 전체를 거부하는 대신 허용한다(같은 화면의 데모 데이터는 보여야 한다 — v2.720 R1-03 '수집형 실행은 demoOnly' 의 GET 판).

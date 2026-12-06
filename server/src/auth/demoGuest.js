@@ -108,6 +108,8 @@ export const LIVE_GET_DENY = [
   { path: '/api/admin/idrac/:id/inventory', query: ['refresh', '1'] },
   { path: '/api/admin/idrac/:id/sensors', query: ['live', '1'] },
   { path: '/api/tools/network-check' },
+  // 보안 잔여 11-27 G7: Veeam EM 세션 상세 — 등록된 EM 에 실제로 접속한다(라우트 안 데모 403 과 두 겹 · audit2719b LIVE_CALLEES 'sessionDetail(')
+  { path: '/api/tools/backup-em/session' },
 ];
 
 const LIVE_RE = LIVE_GET_DENY.map((d) => ({
