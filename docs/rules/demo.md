@@ -6,6 +6,7 @@
 
 ## 목차
 
+- 보안 잔여 11-27 G7 — 데모 계정의 관리자 전용 조회 판본(데모 항목만 · 뺀 수 · 항목을 빼지 칸을 가리지 않는다 · 계정 이름 · 메일 원문 · Bareos 데모 Director 만 · EM 고정 문구 · 법인 메모 · 로그 뷰어 가림 · 하네스가 닿지 않은 96개)
 - v3.76.0 — 하위 탭까지 빈 화면 채우기(집중 모니터링 · 서버 정보 · SAN 플로우 · 스냅샷 이력 · 정기 보고 · 게스트 조사 · 위키/게시판/이슈 · 비용 단가 · 엣지 토큰 기록 · 백업 실행 · IP 스캔) · 데모 값은 실제 알림 채널로 보내지 않는다 · **live 로 바꾸면 데모 시드를 걷어 내는 정리 단계 하나**(`mock/demo/purge.js` — 반증 F1~F7)
 - v3.75.0 — 랙 실장도 데모 원장(원장을 한 번도 쓰지 않았을 때만 · 법인마다 트랜잭션 하나 · 실서비스면 사람 손이 닿지 않은 법인만 걷어 냄 · 남긴 법인은 남은 데모 장비 대수 안내)
 - v3.31.0 — 서비스 인벤토리 데모(빈 저장소에만) · 목 IP 충돌·중복은 시연용 몇 건만 · vCenter 없는 데이터센터 베어메탈은 인근 vCenter 귀속
@@ -18,6 +19,38 @@
 - (원래 5667행) v2.708 — 데모(mock) 모드는 '특수 기능 전체가 동작' 이 목표다 — 규칙은 `server/src/mock/demo/flags.js` 머리말
 
 ## 본문
+
+- ⚠ **보안 잔여 11-27 G7 — 데모 계정의 관리자 전용 조회 판본**(2026-11-08 감사 L7 · L8 · 구현 1회차 → 반증 1~6회차 → 화면 관찰 3건 · 반증 — 되돌리지 말 것).
+  회귀 `server/test/secResidual1127DemoLogs.test.js`(하네스 — 데모가 닿는 모든 GET · 읽기성 POST 에서 '데모 민감 카나리 ⊆ 같은 경로 operator' · '데모 이름 ⊆ operator 가 어디서든 받는 이름') ·
+  `secResidual1127DemoViews` · `secResidual1127DemoLeaks6` · 웹 `demoViews1127` · `demoOmitText`:
+  · 출발점: **데모 요청 문맥은 role admin 이라 adminOnly 게이트를 통과한다** — adminOnly 경로에는 'operator 판본'(v2.743 데모 = operator 판본)이 없다. 그래서 데모 계정이 그 경로에서 받는 것은 둘 중 하나:
+    ① **데모(mock-) 항목만** — 뺀 수를 `demoOnly · demoMasked.<종류>`(0 은 싣지 않음)로 밝히고, 뺀 것이 없으면 관리자와 같은 응답 ② **READ_DENY 403**(설정 · 자격 참조 · 실제 출력 — `auth/demoGuest.js`).
+    operator 판본이 있는지는 **권한 기본값으로 확인**한다 — adminOnly 가 아니어도 `requirePerm` 으로 operator 가 막히면 판본이 없다(1회차가 '저장 작업은 operator 판본과 같다' 고 보고했으나 operator 는 vm.provision 이 없어 403 이었다).
+  · **칸을 가리지 말고 항목을 뺀다**: 작업 추적 · 수집 원문에는 SSH 계정 · 주소 · 명령 출력이 섞여 칸 가림으로 지울 수 없다(반증 6회차 — SAN 플로우 작업 추적에 사람 스위치의 SSH 계정).
+    판정은 라우트 파일에 하나(`sanFlowShownTo` · `provision.js savedShownTo` · `bareosJobShownTo` · `backupRun.js runServersFor` · `bareosSettingsFor`/`bareosRecordShown`) — 목록 · 단건(:id — 없는 것과 같은 404 본문) ·
+    주기 작업 · 진행 현황 · 만들기 폼 후보가 모두 그 판정을 지난다. 목록 상한(최근 N건)은 **거른 뒤에** 자르고, 캐시 열쇠에 데모 축(dg)을 둔다.
+    데모 항목을 '꾸미는' 판정(데모 B&R 을 낼지 — 전체 등록부)과 '요청 판본' 판정을 한 함수에 모으고 호출처에 사본을 두지 않는다(main 병합이 vcRunState 에 사본을 넣은 실례).
+    데모 항목의 표시 값(담당 엣지 등)은 데모 계정에게도 관리자와 같게 — 가리는 것은 사람 항목만(사람 장비 없는 설치본 = 관리자와 같은 응답).
+  · **장비 하나를 보는 GET(`/:id/...`)은 같은 파일 형제 라우트의 데모 가드를 그대로**(스토리지 `/areas` · `/areas/json` 만 `demoGuard` 가 빠져 사람 장비의 수집 원문이 나갔다 — 반증 5회차).
+    데모 계정이 시작할 수 없는 실행(쓰기 허용 목록 밖 POST)의 진행 조회 GET 은 데모에게 404(있는 실행은 모두 사람 것 — SAN 스위치 `test/:runId`).
+  · **설정 탭 GET 은 두 겹**: READ_DENY + 라우트 안 `isAdminReq` 가림(`/api/tools/cvp/flow/settings` — 같은 도구의 /status 가 이미 가리는 bind · 송신원을 설정 응답도 같은 판정으로).
+  · **계정 이름**: 데모 계정에는 포탈 계정 이름을 싣지 않는다(`demoAccountView` · `ACCOUNT_KEYS` — v2.901 savedBy 의 확장). 'by' · 'user' 는 다른 뜻으로도 쓰는 이름이라 계정 이름임을 확인한 라우트에만 건다.
+  · **메일 · 서버 응답 원문**(`sent[].error` 등)은 IPv4 가림(maskBmList · redact)으로 부족하다 — 호스트 이름 SMTP 주소 · 배너가 남는다. 응답 직전에 `demoMailTextView(req.user, 값, [칸])` 하나.
+    `demoMailText` 깊이 상한은 닫힌다(상한 너머 글자 → 고정 문구 · 객체 → null).
+  · **선택 목록은 화면이 쓰는 칸만**: 다른 화면의 선택 목록에 등록부 항목을 통째로 싣지 않는다 — 법인은 `datacenter/store.js datacenterChoices()`(id · name). 메모 · 지역 같은 관리 칸은 관리자 등록 화면 라우트에만 있고
+    그 라우트의 데모 판본은 메모를 비운다(`demoMasked.notes` — 데모 법인을 가를 표지가 없어 데모 법인의 메모도 빈다). '다른 라우트로는 안 나간다' 는 주장은 grep 과 operator 호출로 확인한 뒤에 적는다(6회차 전제 오류 — operator 도 도구 다섯 곳에서 note 를 받았다).
+    **데모 요청은 전역 등록부를 쓰지 않는다** — 조회가 부수 효과로 쓰는 백필(법인 자동 생성)은 범위 계정과 같이 데모 계정에서도 건너뛴다.
+  · **Bareos 데모 판본 = 데모 Director 만**: `routes/api/bareosBackup.js bareosSettingsFor(user)`(→ `bareos/demoView.js demoDirectorSettings` — `isDemoActive() === true` 일 때만 설정 그대로, 아니면 Director · 매핑 0개 + 뺀 수) ·
+    기록 판정 `bareosRecordShown(view)` · 뺀 수 `demoMaskedFields` → `demoMasked.{directors, groups, corps, runs}`. 목록 · 그룹 트리 · 진행 현황 · 재해 복구 점검/회차 · 복원 검증 · 등록 후보 GET 이 이 하나를 탄다.
+    id 모양(`dir_demo_`)으로 가르지 말 것. Director 실시간 GET 은 403 그대로(`readDirector({ demoOnly })` 접속 전) — 설정 판본을 바꿔 404/409 로 만들지 말 것.
+  · **Veeam EM 비관리자 판본 = 고정 문구**(`veeam/em/view.js emStatusForViewer` · `EM_FAIL_TEXT` 하나): 오류 · 항목 사유 · 인증 정지 사유는 고정 문구, 노트는 EM 주소를 지운다.
+    이 라우트는 adminOnly 가 아니라 데모 = operator 판본이고 operator 도 주소가 든 원문을 받았다(그래서 operator 문구도 바뀐다 — 관리자는 원문). 세션 상세(실시간 EM)는 사람 EM 이면 데모 403(등록부를 읽기 전 · 접속 0).
+  · **로그 뷰어(L8)**: 콘솔 링버퍼(getLogs) 응답 출구 넷(`/api/admin/logs` · collectEdgeLog · logAnalysis 표본 · loganalysis/live)이 가림 함수 `edgelog/redactEntries.js redactLogEntries` 하나를 지난다 · 웹 문구 `logRedactText.js`.
+  · 화면 안내는 `web/src/views/demoOmitText.js demoOmitNote` 하나(saved · jobs · directors · groups · corps · runs · hosts — 데모 표지 ∧ 양의 정수일 때만 · `data-demo-omit` 한 줄).
+  · **하네스 교훈**: 응답이 '상태'(실행 중 · 매핑됨)에 따라 행을 만드는 경로는 그 상태까지 시드해야 불변식이 닿는다 — 관리자 대조 단언(관리자에게는 보인다)으로 '시드가 닿았다' 를 함께 확인한다.
+    새 등록부 · 상태 저장소를 만들면 하네스 시드에도 넣는다. 경로 정규화는 `normApiPath` 하나(절대형 대상 · 겹친 슬래시 · 점 세그먼트는 풀지 않음).
+  · ⚠⚠ **남은 구조 한계**(반증 6회차 측정): 데모가 핸들러에 닿는 GET 중 **96개 경로 묶음**은 시드 · 유효한 id 가 없어 데모와 관리자가 둘 다 404/409/503 을 받는다 — 하네스가 아무것도 검사하지 않는다(6회차 must A 가 이 목록에 있던 경로).
+    반증 5 · 6회차가 매번 기준 커밋부터 있던 유출을 둘씩 새로 찾았다. 구조 대안 — **데모 계정은 adminOnly GET 을 기본 거절 · 데모 판본을 검토한 라우트만 허용 목록** — 은 사용자 결정 대기(보안 잔여 11-27 최종 보고).
 
 - ⚠ **v3.76.0 — 하위 탭까지 빈 화면 채우기**(실제 릴리스 v3.76.0 — 코드 · 시험 표지는 v3.75.0 · `demoFill3750`. main 이 랙 실장도 데모로 v3.75.0 을 먼저 냈다. 랙은 그 판을 쓰고 이 작업의 랙 데모는 뺐다)(사용자 요청 "전체 소스에서 빠진 목업 추가해줘" · 선택 'A+B+C + 하위 탭까지 조사' · 추가분 '①②③ 모두' · 표준 검증.
   회귀 `server/test/demoFill3750.test.js` 8건 — 변이 32건(1차 9 · 2차 23) 전부 잡는다 · 정리 단계는 아래 별도 시험):
