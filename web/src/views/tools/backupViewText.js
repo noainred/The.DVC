@@ -326,11 +326,10 @@ export function filterUnknownCounts(vms, opts) {
   }
   return out;
 }
+/** 하한의 설명(title) — 모르는 VM 수 u 가 0 · 수 아님이면 ''. 칩(filterUnknownTitle) · 찾기 카드(staleCountView)가 같은 글을 쓴다. */
+export const lowerBoundTitle = (u) => (typeof u === 'number' && u > 0 ? `결과를 모르는 VM ${fmtNum(u)}대는 빼고 셌습니다 — 이 수는 하한입니다(‘—’ = 아는 것 0 · 나머지는 모름)` : '');
 /** 하한 칩의 설명(title) — 모르는 VM 이 없으면 ''. */
-export const filterUnknownTitle = (k, unknown) => {
-  const u = unknown?.[k];
-  return typeof u === 'number' && u > 0 ? `결과를 모르는 VM ${fmtNum(u)}대는 빼고 셌습니다 — 이 수는 하한입니다(‘—’ = 아는 것 0 · 나머지는 모름)` : '';
-};
+export const filterUnknownTitle = (k, unknown) => lowerBoundTitle(unknown?.[k]);
 /** v2.785(GR R-B3): 세부내용 조회 조건 키(vCenter · 전원 · 제외 — 서버가 세는 조건). 저장 직후 재조회가 지금 고른 조건과 같은지 본다. */
 export const detailLoadKey = (vcId, opts) => `${vcId || ''}|${opts?.power || ''}|${opts?.excl ? 1 : 0}`;
 /** 일괄 선택 — 보이는 VM 전부를 더하거나(전부 골라져 있으면) 뺀다. */
@@ -763,6 +762,17 @@ export function findStale(vms, o = {}) {
   const rank = { never: 0, old: 1, unknown: 2 };
   out.rows.sort((a, b) => rank[a.kind] - rank[b.kind] || (a.last ?? 0) - (b.last ?? 0) || nat.compare(String(a.vm?.name || ''), String(b.vm?.name || '')));
   return out;
+}
+/**
+ * 찾기 카드 머리의 수(보안 잔여 11-27 Chromium 10회차 판독 — main 부터): 결과를 모르는 VM 이 있으면 res.n 은 그 VM 을 뺀 하한이다.
+ *   예전에는 'Bareos 결과 모름' 상태에서 '성공한 백업이 없는 VM 0대' 를 초록으로 보였다(옆에 '모름 144(따로 셉니다)'). 세부 칩(filterCountText)과 같은 규약 —
+ *   모름이 있으면 아는 것 0 은 '—'(단위 없음 · 초록 아님), 그 밖은 '≥N대' · 설명(title)에 뺀 수. sep = 뒤 설명 앞 구분(‘—’ 뒤에 ‘ — ’ 가 겹치지 않게).
+ */
+export function staleCountView(res) {
+  const n = typeof res?.n === 'number' && Number.isFinite(res.n) ? res.n : 0;
+  const u = typeof res?.unknown === 'number' && Number.isFinite(res.unknown) ? res.unknown : 0;
+  if (u > 0) return n === 0 ? { text: '—', color: 'var(--text-dim)', sep: ' · ', title: lowerBoundTitle(u) } : { text: `≥${fmtNum(n)}대`, color: '#fca5a5', sep: ' — ', title: lowerBoundTitle(u) };
+  return { text: `${fmtNum(n)}대`, color: n ? '#fca5a5' : '#86efac', sep: ' — ', title: '' };
 }
 /** 찾기 행의 이유 한 줄(사람이 읽는 말) — 정책 · 실제 · 마지막 결과로. */
 export function staleReason(row, now = Date.now()) {

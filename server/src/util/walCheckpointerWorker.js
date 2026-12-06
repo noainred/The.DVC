@@ -35,21 +35,45 @@ let kickPending = false;
 function statOf(file) { try { return fs.statSync(`${file}-wal`); } catch { return null; } }
 function mtimeOf(file) { return statOf(file)?.mtimeMs ?? null; }
 
+/*
+ * WAL 반증 2 X1(v3.80 부터 — 재현 · 켬 회차 10번 중 3번): 이 연결은 busy_timeout 0 이라 등록 중 스키마 읽기(prepare)가 주 스레드의 쓰기와 겹치면
+ *   'database is locked' 로 한 번에 실패했고, 그 파일은 프로세스가 끝날 때까지 'off'(주 스레드 1,000쪽 자동 체크포인트)였다 — 다시 시도도 로그도 없었다
+ *   (host-temp.db 가 빠진 회차는 주 스레드 fsync 432회 · 51초). 잠김(BUSY · LOCKED)이면 연결을 닫고 ADD_RETRY_MS 간격으로 다시 연다 — 기다리는 동안 주 연결은
+ *   'pending'(방어선 HARD_PAGES)이다. 그 사이 'remove' 나 새 'add'(다시 연 파일 — 새 seq)가 오면 옛 시도는 그만둔다. 끝내 못 하면 거절과 시도 수를 보낸다.
+ *   실패한 연결은 닫는다(예전에는 열린 채 버려졌다).
+ */
+export const ADD_RETRY_MS = Object.freeze([100, 300, 1_000, 3_000, 10_000]);
+const ADD_RETRY = (Array.isArray(workerData?.addRetryMs) ? workerData.addRetryMs : ADD_RETRY_MS).map(Number).filter((x) => Number.isFinite(x) && x >= 0).slice(0, 10);   // 시험 주입(짧게)
+const _addSeq = new Map();   // file → 진행 중인 등록의 seq(다시 시도가 아직 유효한가)
+export const isBusyError = (e) => /database is locked|database table is locked|SQLITE_BUSY|SQLITE_LOCKED/i.test(String(e?.message || e));
+function tryAdd(m, attempt) {
+  if (_addSeq.get(m.file) !== m.seq) return;   // 그 사이 remove · 새 add — 이 시도는 지난 일
+  // 주 스레드가 이미 연 파일만 온다 — 없으면(그 사이 지워짐) 만들지 않는다(DatabaseSync 는 없는 파일을 새로 만든다).
+  if (fileMissing(m.file)) { _addSeq.delete(m.file); parentPort.postMessage({ op: 'added', file: m.file, ok: false, reason: 'missing', seq: m.seq, attempts: attempt + 1 }); return; }
+  let db = null;
+  try {
+    db = new DatabaseSync(m.file);
+    // S-5(v2.503 — DB 파일 0600): 위 확인과 열기 사이에 지워져 새로 만들어졌어도 권한이 열리지 않게(늘 0600 으로 맞춘다 — 주 스레드 openSqlite 가 맞추는 값과 같다).
+    try { fs.chmodSync(m.file, 0o600); } catch { /* best effort */ }
+    db.exec(`PRAGMA busy_timeout=0; PRAGMA synchronous=NORMAL; PRAGMA journal_size_limit=${LIMIT};`);
+    const lock = m.lock instanceof SharedArrayBuffer ? new Int32Array(m.lock) : null;
+    conns.set(m.file, { db, lastMtime: null, lastAt: -Infinity, dirtySince: 0, lock, ck: db.prepare('PRAGMA wal_checkpoint(PASSIVE)'), uv: db.prepare('PRAGMA user_version') });
+    _addSeq.delete(m.file);
+    parentPort.postMessage({ op: 'added', file: m.file, ok: true, seq: m.seq, attempts: attempt + 1 });
+  } catch (e) {
+    try { db?.close(); } catch { /* 이미 닫힘 */ }
+    if (isBusyError(e) && attempt < ADD_RETRY.length) { const t = setTimeout(() => tryAdd(m, attempt + 1), ADD_RETRY[attempt]); t.unref?.(); return; }
+    _addSeq.delete(m.file);
+    parentPort.postMessage({ op: 'added', file: m.file, ok: false, reason: String(e?.message || e).slice(0, 160), seq: m.seq, attempts: attempt + 1 });
+  }
+}
+
 function onMessage(m) {
   if (!m || typeof m.file !== 'string') return;
   if (m.op === 'add') {
-    if (conns.has(m.file)) { parentPort.postMessage({ op: 'added', file: m.file, ok: true, seq: m.seq }); return; }
-    // 주 스레드가 이미 연 파일만 온다 — 없으면(그 사이 지워짐) 만들지 않는다(DatabaseSync 는 없는 파일을 새로 만든다).
-    if (fileMissing(m.file)) { parentPort.postMessage({ op: 'added', file: m.file, ok: false, reason: 'missing', seq: m.seq }); return; }
-    try {
-      const db = new DatabaseSync(m.file);
-      // S-5(v2.503 — DB 파일 0600): 위 확인과 열기 사이에 지워져 새로 만들어졌어도 권한이 열리지 않게(늘 0600 으로 맞춘다 — 주 스레드 openSqlite 가 맞추는 값과 같다).
-      try { fs.chmodSync(m.file, 0o600); } catch { /* best effort */ }
-      db.exec(`PRAGMA busy_timeout=0; PRAGMA synchronous=NORMAL; PRAGMA journal_size_limit=${LIMIT};`);
-      const lock = m.lock instanceof SharedArrayBuffer ? new Int32Array(m.lock) : null;
-      conns.set(m.file, { db, lastMtime: null, lastAt: -Infinity, dirtySince: 0, lock, ck: db.prepare('PRAGMA wal_checkpoint(PASSIVE)'), uv: db.prepare('PRAGMA user_version') });
-      parentPort.postMessage({ op: 'added', file: m.file, ok: true, seq: m.seq });
-    } catch (e) { parentPort.postMessage({ op: 'added', file: m.file, ok: false, reason: String(e?.message || e).slice(0, 160), seq: m.seq }); }
+    if (conns.has(m.file)) { _addSeq.delete(m.file); parentPort.postMessage({ op: 'added', file: m.file, ok: true, seq: m.seq }); return; }
+    _addSeq.set(m.file, m.seq);
+    tryAdd(m, 0);
     return;
   }
   if (m.op === 'kick') {   // 주 스레드 되밀기 — WAL 이 상한을 넘었다. 여러 번 와도 한 번만(다음 차례에 한 틱)
@@ -57,6 +81,7 @@ function onMessage(m) {
     return;
   }
   if (m.op === 'remove') {
+    _addSeq.delete(m.file);   // 다시 시도 중인 등록은 그만둔다(X1)
     const c = conns.get(m.file);
     conns.delete(m.file);
     // 마지막 연결이면 SQLite 가 닫을 때 체크포인트한다 — 그것도 이 스레드에서.

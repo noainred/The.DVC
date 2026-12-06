@@ -51,6 +51,7 @@
  */
 import { Worker, isMainThread } from 'node:worker_threads';
 import fs from 'node:fs';
+import path from 'node:path';
 
 const AUTO_PAGES = 1_000;                  // SQLite 기본값 — 되돌릴 때
 export const STALL_MS = 5 * 60_000;        // 박동이 이만큼 없으면 워커가 멈춘 것으로 본다
@@ -59,14 +60,16 @@ export const LIMIT_BYTES = 4 * 1024 * 1024;  // journal_size_limit — 다시 �
 export const HARD_PAGES = 16_384;             // 주 연결 자동 체크포인트 — 최후 방어선(0 이면 WAL 이 끝없이 자랐다 · 3.81.0 재현). 쪽 4KB 면 약 64MB
 export const PRESSURE_WAIT_MS = 10_000;       // 상한을 넘은 WAL 을 워커가 다시 시작할 때까지 쓰기가 기다리는 최대 시간(넘으면 그냥 쓴다 — 방어선이 지킨다)
 export const PRESSURE_COOL_MS = 30_000;       // 기다림이 시한을 넘긴 파일은 이만큼 다시 기다리지 않는다(읽는 쪽이 막는 동안 쓰기마다 늦지 않게)
+export const TICK_MS = 2_000;             // 워커 틱 — 상한을 넘은 WAL 을 이 간격 안에 본다(WAL 반증 2 R2: 기본값이 시험에 없어 10분으로 바꿔도 녹색이었다)
+export const GAP_MS = 10_000;             // 같은 파일 체크포인트 최소 간격(상한을 넘으면 무시)
 export const GATE_WAIT_MS = 60_000;        // 주 스레드 쓰기가 워커 차례를 이만큼 넘게 기다리면 워커가 멈춘 것으로 본다(체크포인트 · fsync 가 이보다 길면 디스크가 죽어 간다)
 const _files = new Map();                   // file → { conns:Set<db>, state:'pending'|'on'|'off', lock:Int32Array }
 const _byDb = new WeakMap();                // 주 연결 → 위 항목(쓰기 차례 찾기)
-let _w = null; let _dead = null; let _lastBeat = 0; let _lastBeatWall = 0; let _errSince = 0; let _watch = null; let _stallMs = STALL_MS; let _gateWaitMs = GATE_WAIT_MS; let _opts = { tickMs: 2_000, gapMs: 10_000 };
+let _w = null; let _dead = null; let _lastBeat = 0; let _lastBeatWall = 0; let _errSince = 0; let _watch = null; let _stallMs = STALL_MS; let _gateWaitMs = GATE_WAIT_MS; let _opts = { tickMs: TICK_MS, gapMs: GAP_MS };
 let _softBytes = SOFT_BYTES; let _limitBytes = LIMIT_BYTES; let _hardPages = HARD_PAGES; let _pressureWaitMs = PRESSURE_WAIT_MS; let _pressureCoolMs = PRESSURE_COOL_MS;
 let _seq = 0;                               // 'add' 순번 — 닫았다 다시 연 파일에 늦게 온 옛 답을 적용하지 않는다(반증 F4)
 const mono = () => performance.now();       // 간격 · 시한은 단조 시계로(반증 F1)
-const _stat = { checkpoints: 0, errors: 0, refused: 0, restarts: 0, restartMiss: 0, busySkips: 0, gateWaits: 0, pressureWaits: 0, pressureGiveUps: 0 };
+const _stat = { checkpoints: 0, errors: 0, refused: 0, addRetries: 0, restarts: 0, restartMiss: 0, busySkips: 0, gateWaits: 0, pressureWaits: 0, pressureGiveUps: 0 };
 const NOOP = () => {};
 const FREE = 0; const MAIN = 1;
 function unlock(e) { try { Atomics.store(e.lock, 0, FREE); Atomics.notify(e.lock, 0); } catch { /* */ } }
@@ -103,8 +106,13 @@ function onMessage(m) {
   if (m.op === 'added') {
     const e = _files.get(m.file);
     if (!e || _dead || e.seq !== m.seq) return;   // 닫았다 다시 연 파일에 늦게 온 옛 답(반증 F4)
+    if (Number(m.attempts) > 1) _stat.addRetries += Number(m.attempts) - 1;
     if (m.ok) { e.state = 'on'; for (const db of e.conns) setAuto(db, _hardPages); }
-    else { e.state = 'off'; _stat.refused++; for (const db of e.conns) setAuto(db, AUTO_PAGES); }
+    else {
+      e.state = 'off'; _stat.refused++; for (const db of e.conns) setAuto(db, AUTO_PAGES);
+      // WAL 반증 2 X1: 거절은 조용히 넘기지 않는다(그 파일은 프로세스가 끝날 때까지 주 스레드 체크포인트) — 파일 이름만(경로 없이) · 사유 · 시도 수
+      console.warn(`[sqlite] WAL 체크포인트 워커가 ${path.basename(String(m.file))} 를 맡지 못했습니다(${String(m.reason || '사유 미상').slice(0, 160)} · ${Number(m.attempts) || 1}번 시도) — 이 파일은 주 스레드 자동 체크포인트로 둡니다(대량 쓰기 뒤 COMMIT 이 디스크를 기다릴 수 있음).`);
+    }
   }
 }
 
@@ -230,7 +238,7 @@ export async function _resetWalCheckpointerForTest(opts = {}) {
   for (const e of _files.values()) unlock(e);
   _files.clear(); _dead = null; _lastBeat = 0; _lastBeatWall = 0; _errSince = 0;
   for (const k of Object.keys(_stat)) _stat[k] = 0;
-  _opts = { tickMs: opts.tickMs ?? 2_000, gapMs: opts.gapMs ?? 10_000 };
+  _opts = { tickMs: opts.tickMs ?? TICK_MS, gapMs: opts.gapMs ?? GAP_MS, ...(Array.isArray(opts.addRetryMs) ? { addRetryMs: opts.addRetryMs } : {}) };   // addRetryMs — 등록 다시 시도 간격(X1 · 시험 주입)
   _stallMs = opts.stallMs ?? STALL_MS;
   _gateWaitMs = opts.gateWaitMs ?? GATE_WAIT_MS;
   _softBytes = opts.softBytes ?? SOFT_BYTES;
