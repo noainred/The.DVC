@@ -1026,8 +1026,10 @@
       - N6-6(변이 생존): 재해 복구 실행기의 못 읽음 멈춤이 파일에 남는지 `bareosDr2` ⑱ 이 `bareos-dr-runs.json` 을 읽어 본다.
       - 소비처 전수 분류(시험 ③): Bareos 설정을 읽는 파일 26개는 관문 라우터 · 못 읽음 판정 · `readableSettings` · 검토 사유(REVIEWED 8개 — 관문 라우트에서만 부름 · 데모 전용 · Director 0개면 먼저 돌아감) 중 하나여야 통과한다.
         새 소비처는 분류해야 시험이 녹색이 된다. veeam.js 는 `effectiveSettings` 를 쓰지 않는다(소스 대조).
-      - 시험: `secResidual1127BareosUnreadable` 5개(구조 · 소스 · 실행 두 갈래 · 소비처 분류) · `bareosGroups2830` ⑤ · `bareosDr2` ⑱ · `periodicBackup3590` ⑨ · 웹 `bareosText` · `backupSummary2836`.
-        변이: 실행 중(결과는 다음 커밋에 적는다)
+      - 시험: `secResidual1127BareosUnreadable` 5개(구조 · 소스 · 실행 두 갈래 · 소비처 분류) · `bareosGroups2830` ⑤ · ⑧ · `bareosDr2` ⑱ · `periodicBackup3590` ⑨ · 웹 `bareosText` · `backupSummary2836`.
+        변이 21건: 20건 잡힘 · 1건 동치 생존. M10(폴러 조기 반환 제거)은 처음에 생존했다 — 그 반환이 막는 것은 빈 설정을 'Director 가 모두 지워짐' 으로 보고 마지막 Director 상태를 지우는 정리라,
+        그것을 `bareosGroups2830` ⑧(가짜 Director 로 조회한 뒤 못 읽음 → 접속 0 · 상태 그대로)로 고정해 잡았다. M21(현황의 Director 상태 함수가 못 읽음이면 null 을 주는 판정 제거)은 동치다 —
+        그 값을 쓰는 두 곳(행의 조회 실패 판정 · 관측)이 모두 못 읽음 표지를 먼저 본다(둘째 잠금으로 둔다). 첫 실행의 M21 '잡힘' 은 내 변이 글자가 만든 문법 오류였다(정정 — 고쳐 다시 돌려 생존 확인).
 
 - **root 로 넘기는 sudo 는 인자 무제한 명령을 허용하지 않는다 — root 소유 인자 검사 래퍼**(보안 잔여 11-27 M-5 — 2026-09-12 감사 M-5 · 2026-11-08 OLD-1 · 사용자 결정 '래퍼로 제한' ·
   `packaging/offline/vmware-portal-firewall-cmd` → `/usr/local/libexec/vmware-portal-firewall-cmd` · 상세 `server/src/hostaccess/CLAUDE.md` '실행 경계' · 회귀 `server/test/secResidual1127FwWrapper.test.js` 16개 · 변이 45 중 44):
