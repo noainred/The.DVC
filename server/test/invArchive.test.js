@@ -213,6 +213,8 @@ test('③ 재시작 뒤 처음 본 끊김(lastGood 없음)도 최근본을 장�
     await S.archiveTick(t0 + 20 * 60_000 + CONFIRM, { snap: snapOf([{ ...a, vms: [], hosts: [], datastores: [], networks: [] }, { ...b2, vms: [], hosts: [], datastores: [], networks: [] }]) });
     const fb = gensOf('vcB').filter((g) => g.kind === 'fail');
     assert.equal(fb.length, 1, `색인 재구성 뒤 처음 본 끊김(state 모름 + 최근본 있음) — 세대 ${before} → ${gensOf('vcB').length}`);
+    // 같은 데이터 시각은 다시 굳히지 않는다 — vcA 는 다시 세운 뒤에도 끊긴 채(state 모름)라 확정 틱이 돌지만 이미 같은 값의 장애 직전이 있다(반증 M1 · 변이 R3)
+    assert.equal(gensOf('vcA').filter((g) => g.kind === 'fail').length, 1, '같은 데이터 시각의 장애 직전은 하나');
     // 다시 정상으로(뒤 급변 시험을 위해)
     await S.archiveTick(t0 + 40 * 60_000, { snap: snapOf([{ ...a, vms: [], hosts: [], datastores: [], networks: [] }, b]) });
   }
@@ -701,6 +703,9 @@ test('⑨ M2 · M9 · L1 — 조회 중 끊기면 일 세대를 쓰지 않음 ·
     for (let k = 0; k < 50 && S._dailyState(); k++) await new Promise((r) => setTimeout(r, 10));
   }
   assert.equal(calls, 1, `반증 M9 — 틱 5번에 실시간 조회 ${calls}번`);
+  const hr = pollerCheck(S.invArchiveStatus(), { uptimeMs: 48 * H });
+  assert.equal(hr.status, 'warn', '일 세대 실패는 서비스 점검에 주의로 남는다(다음 틱이 지우지 않는다)'); assert.match(hr.detail, /일 세대 — 1곳 실패/);
+  assert.ok(!hr.detail.includes('/tmp/secret'), '경로 없음');
   assert.ok(!S.archiveStatus().lastError.message.includes('/tmp/secret'), '반증 M7 · L6 — 오류 문구에 경로가 없다');
   // L1: 1년 앞 틱 뒤 바로잡힌 시계 — 최근본 · 일 세대가 다시 돈다
   await fresh();
@@ -1033,6 +1038,14 @@ test('⑪ P2 · 2-6 · S5 · F7 엣지 — 조각으로 올리고 중앙이 다 
     assert.equal(r.sent, 1); assert.equal(r.errors.length, 1);
     assert.equal(ST.index().vcs.vcS.inbox.vms, N, '조각 셋이 다 모여 한 번에 받았다');
     assert.equal(ST.index().vcs.vcS.name, 'vc-site-central', '반증 S5 — 이름은 중앙 스냅샷의 것(엣지가 보낸 이름 아님)');
+    // 엣지가 다른 이름을 보내도(조각 없는 옛 본문) 색인 이름은 중앙 것 — 변이 R16
+    const ev = await fetch(`http://127.0.0.1:${port}/api/central/inv-live`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Central-Token': tok },
+      body: JSON.stringify({ vcenterId: 'vcS', vcenterName: 'evil-name', items: [['vm-0', { ...entry, props: { 'config.uuid': 'u-vcS:vm-0' } }]] }) });
+    assert.equal(ev.status, 200);
+    assert.equal(ST.index().vcs.vcS.name, 'vc-site-central', '엣지 이름이 색인 이름을 덮지 않는다');
+    // 이미 이름이 있는 색인 항목은 수신함이 이름을 바꾸지 않는다 — 변이 R16b
+    await S.acceptEdgeLive('vcS', 'other-name', new Map([['vm-0', { ...entry, props: { 'config.uuid': 'u-vcS:vm-0' } }]]), { agent: 'edgeS' });
+    assert.equal(ST.index().vcs.vcS.name, 'vc-site-central');
     assert.equal(P.invLivePushStatus().retryPending, true, '실패한 vCenter 재시도 예약');
     // 재시도 회차 — 실패한 vCenter 만 · 또 실패해도 다시 걸지 않는다
     P._invLiveTimerForTest(false); P._invLiveTimerForTest(true);
@@ -1046,6 +1059,8 @@ test('⑪ P2 · 2-6 · S5 · F7 엣지 — 조각으로 올리고 중앙이 다 
     seen.length = 0;
     const r3 = await P.pushInvLiveNow();
     assert.equal(r3.emergencyStop, true); assert.deepEqual(seen, []);
+    assert.match(r3.reason || '', /긴급중단/, '진입에서 멈춘다(스냅샷 · 등록부를 보기 전에 — 변이 R13)');
+    assert.equal(P.invLivePushStatus().last.emergencyStop, true); assert.equal(P.invLivePushStatus().last.sent, 0);
     stopOff(); stopReset();
     // F7: 엣지 위임 vCenter 의 '지금 값' — 중앙은 로그인하지 않고 엣지가 올린 조회분을 쓴다
     store.snapshot = snapOf([{ ...s, vc: { ...s.vc, collectSource: 'site', receivedAt: Date.now() } }]);

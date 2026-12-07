@@ -174,11 +174,16 @@ async function linkLive(vcId, src, id) {
   }
   return { ...src.live, copied: true };
 }
-/** 휴지통 표지의 파일을 지우고 표지를 거둔다(지운 것만). 표지를 거둔 색인은 다음 저장 때 디스크에 간다(급하지 않다 — 표지가 남아도 마저 지울 뿐). */
+/**
+ * 휴지통 표지의 파일을 지우고 표지를 거둔다(지운 것만). 지우기 전에 **이 표지들이 디스크의 색인에 있게** 저장한다(바뀐 것이 없으면 쓰지 않는다) —
+ * 다른 작업이 방금 넣고 아직 저장하지 않은 표지의 파일을 먼저 지우지 않게(저장이 비동기라 겹친다). 표지를 거둔 색인은 다음 저장 때 디스크에 간다.
+ */
 async function emptyTrash(vcId, e) {
   if (!e?.trash?.length) return 0;
+  const ids = e.trash.slice();
+  if (!(await saveIndex())) return 0;
   const done = [];
-  for (const id of e.trash.slice()) { try { await unlinkGen(vcId, id); done.push(id); } catch (err) { console.warn(`[inv-archive] 지울 세대 파일을 지우지 못했습니다(${err?.code || 'EIO'}) — 다음에 다시`); } }
+  for (const id of ids) { try { await unlinkGen(vcId, id); done.push(id); } catch (err) { console.warn(`[inv-archive] 지울 세대 파일을 지우지 못했습니다(${err?.code || 'EIO'}) — 다음에 다시`); } }
   if (done.length) e.trash = e.trash.filter((x) => !done.includes(x));
   return done.length;
 }

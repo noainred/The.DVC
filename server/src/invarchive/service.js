@@ -361,6 +361,8 @@ export function invArchiveStatus() {
   if (indexError()) warns.push(`보관 색인을 읽지 못했습니다(${indexError().code}) — 쓰지도 내보내지도 않습니다`);
   if (_lastPrune?.overCap) warns.push('보관 크기가 상한을 넘었습니다(장애 직전 · 급변 직전 · 마지막 한 벌은 지우지 않습니다 — 설정에서 상한 · 보존 조정)');
   if (_lastTick?.action === 'error' || (_lastError && _lastTick && _lastError.at >= _lastTick.at)) warns.push(`마지막 오류: ${String(_lastError?.message || _lastTick?.error || '').slice(0, 120)}`);
+  // 일 세대 실패는 다음 일 세대까지 남긴다(틱 오류처럼 다음 틱이 지우지 않게 — 하루 한 번 도는 일이라 1분 깜빡임으로 지나가면 안 보인다)
+  if (_lastDaily?.failed) warns.push(`마지막 일 세대 — ${_lastDaily.failed}곳 실패(물러났다가 다시 시도 · 화면의 마지막 오류 참고)`);
   return {
     enabled: !isEdge() && s.enabled !== false, intervalMs: TICK_MS,
     lastRun: _lastTick ? { at: _lastTick.at, action: _lastTick.action, ...(_lastTick.emergencyStop ? { emergencyStop: true } : {}) } : null,
