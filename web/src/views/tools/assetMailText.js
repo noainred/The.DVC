@@ -143,14 +143,20 @@ export function runningText(r) {
 }
 
 /**
- * 막힌 회차 안내(반증 6회차 G2) — 바쁜 일(다른 회차 · 내려받기)이 끝나면 곧바로 보낼 예약 회차. 상한(until)은 서버 값(숫자를 박지 않는다).
- * @param {{slot:number, by?:string, until?:number}|null} b 상태 응답 blocked
+ * 막힌 회차 안내(반증 6회차 G2 · 7회차 H1 · H2) — 서버가 준 phase 대로만 말한다(바쁘지 않은데 '기다리는 중' 이라 하지 않는다). 상한(until)은 서버 값(숫자를 박지 않는다).
+ * @param {{slot:number, by?:string, until?:number, phase?:'busy'|'restart'|'clock'|'pending'}|null} b 상태 응답 blocked
  */
 export function blockedText(b, offsetMin = 540) {
   if (!b) return '';
   const by = BLOCKED_BY_TEXT[b.by] || BLOCKED_BY_TEXT.run;
-  return `${slotText(b.slot, offsetMin)} 예약 회차가 ${by} 때문에 기다리는 중입니다 — 끝나면 곧바로 보냅니다(${slotText(b.until, offsetMin)} 까지 · 그 뒤로 넘기거나 그 사이 일정을 바꾸면 보내지 않고 기록에 남깁니다).`;
+  const at = slotText(b.slot, offsetMin);
+  if (b.phase === 'busy') return `${at} 예약 회차가 ${by} 때문에 기다리는 중입니다 — 끝나면 곧바로 보냅니다(${slotText(b.until, offsetMin)} 까지 · 그 뒤로 넘기거나 그 사이 일정을 바꾸면 보내지 않고 기록에 남깁니다).`;
+  if (b.phase === 'restart') return `${at} 예약 회차는 포탈이 재시작되기 전에 ${by} 때문에 막혔습니다 — 다음 예약 확인에서 아직 회차 유예 안이면 보내고, 지났으면 보내지 않고 기록에 남깁니다.`;
+  if (b.phase === 'clock') return `${at} 예약 회차는 서버 시계가 그 시각 앞으로 돌아가 있어, 그 시각이 다시 오면 보냅니다.`;
+  return `${at} 예약 회차 — 막았던 일(${by})이 끝나 다음 예약 확인에서 보낼지 정합니다.`;
 }
+/** 상태를 다시 읽을 때인가 — 도는 중이거나 막힌 회차가 곧 바뀔 때만(바쁨 · 재시작 직후). 시계 역행 · 판정 대기는 읽지 않는다(7회차 H1). */
+export const watchingStatus = (st) => !!st?.running || ['busy', 'restart'].includes(st?.blocked?.phase);
 
 /** 시각(epoch ms) → 'YYYY-MM-DD HH:MM'(포탈 시각 — offsetMin). */
 export function slotText(ms, offsetMin = 540) {

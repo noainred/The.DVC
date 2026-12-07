@@ -2,7 +2,7 @@
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { SKIP_TEXT, MISSED_TEXT, STEP_TEXT, isEmail, daysText, planCount, contactIssue, settingsDirty, historyText, runningText, blockedText, slotText, newContact, domainAllowed, corpLabel, parseDomains } from './assetMailText.js';
+import { SKIP_TEXT, MISSED_TEXT, STEP_TEXT, isEmail, daysText, planCount, contactIssue, settingsDirty, historyText, runningText, blockedText, watchingStatus, slotText, newContact, domainAllowed, corpLabel, parseDomains } from './assetMailText.js';
 
 const R = await import('../../../../server/src/assetmail/rules.js');
 const M = await import('../../../../server/src/isidu/mailRules.js');
@@ -108,17 +108,30 @@ describe('화면 규칙', () => {
   });
   it('막힌 회차 안내(반증 6회차 G2) — 회차 · 막은 일 · 상한(서버 값)을 밝힌다 · 없으면 빈 글자', () => {
     const slot = Date.UTC(2026, 11, 6, 23, 0);
-    const t = blockedText({ slot, by: 'download', until: slot + 12 * 3600_000 }, 540);
+    const t = blockedText({ slot, by: 'download', until: slot + 12 * 3600_000, phase: 'busy' }, 540);
     expect(t).toContain('2026-12-07 08:00 예약 회차가 압축 파일 내려받기 때문에 기다리는 중');
     expect(t).toContain('2026-12-07 20:00 까지');
-    expect(blockedText({ slot, by: '???', until: slot }, 540)).toContain('다른 회차 때문에');
+    expect(blockedText({ slot, by: '???', until: slot, phase: 'busy' }, 540)).toContain('다른 회차 때문에');
     expect(blockedText(null)).toBe('');
+    // 7회차 H1 · H2 — 바쁘지 않으면 '기다리는 중' · '곧바로 보냅니다' 라고 하지 않는다
+    for (const phase of ['restart', 'clock', 'pending', undefined]) {
+      const x = blockedText({ slot, by: 'download', until: slot, phase }, 540);
+      expect(x, String(phase)).not.toContain('기다리는 중'); expect(x, String(phase)).not.toContain('곧바로 보냅니다');
+    }
+    expect(blockedText({ slot, by: 'download', until: slot, phase: 'restart' }, 540)).toContain('재시작되기 전에 압축 파일 내려받기 때문에 막혔습니다');
+    expect(blockedText({ slot, by: 'run', until: slot, phase: 'clock' }, 540)).toContain('서버 시계가 그 시각 앞으로');
+    expect(watchingStatus({ running: { kind: 'manual' } })).toBe(true);
+    expect(watchingStatus({ blocked: { phase: 'busy' } })).toBe(true);
+    expect(watchingStatus({ blocked: { phase: 'restart' } })).toBe(true);
+    expect(watchingStatus({ blocked: { phase: 'clock' } })).toBe(false);
+    expect(watchingStatus({ blocked: { phase: 'pending' } })).toBe(false);
+    expect(watchingStatus(null)).toBe(false);
   });
   it('화면은 막힌 회차를 보이고 상태를 공용 usePolling 으로 다시 읽는다(수제 setInterval 금지)', () => {
     const src = fs.readFileSync(fileURLToPath(new URL('./AssetMailTool.jsx', import.meta.url)), 'utf8');
     expect(src).toMatch(/blockedText\(st\.blocked, offsetMin\)/);
     expect(src).toMatch(/usePolling\(watching \? '\/tools\/asset-mail\/status' : null/);
-    expect(src).toMatch(/const watching = running \|\| !!data\?\.status\?\.blocked;/);   // 막힌 회차가 기다리는 동안에도(곧 시작될 회차를 놓치지 않게)
+    expect(src).toMatch(/const watching = watchingStatus\(data\?\.status\);/);   // 판정은 watchingStatus 하나(위 시험)
     expect(src).not.toMatch(/\bsetInterval\(/);
   });
 });

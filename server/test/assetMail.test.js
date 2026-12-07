@@ -822,7 +822,7 @@ test('⑪-6 N9 — 다른 일이 도는 동안 온 예약 회차는 끝난 뒤 �
     assert.equal(S.assetMailStatus().lastSlot, null, '바쁜 동안 회차를 쓰지 않는다');
     assert.equal((S.assetMailStatus().blocked?.slot ?? null), slot, '바쁜 동안 본 회차를 막힌 회차로 남긴다');
     assert.equal(JSON.parse(fs.readFileSync(path.join(TMP, 'asset-mail-run-state.json'), 'utf8')).blocked.slot, slot, '진행 표지 파일에(재시작해도 사유를 안다)');
-    assert.deepEqual(S.assetMailStatus().blocked, { slot, by: 'download', until: slot + S.LATE_BUSY_MAX_MS }, '화면 안내 — 막은 일 · 상한(6회차 G2)');
+    assert.deepEqual(S.assetMailStatus().blocked, { slot, by: 'download', until: slot + S.LATE_BUSY_MAX_MS, phase: 'busy' }, '화면 안내 — 막은 일 · 상한 · 지금 바쁨(6회차 G2 · 7회차 H1)');
   } finally { S._setBusyForTest(false); }
   const t = await S.assetMailTick(slot + 41 * 60_000);
   assert.equal(t.action, 'send'); assert.equal(t.late, true); assert.equal(t.result.state, 'sent', JSON.stringify(t.result));
@@ -1312,4 +1312,21 @@ test('⑮-3 R3 — 재시작 뒤 유예 안에 떴지만 첫 수집을 기다리
       assert.equal(smtp.st.mails.length, 0);
     } finally { store.snapshot = keep; S._setBootAtForTest(boot0); }
   }
+});
+
+test('⑮-4 H1 · H2 — 상태의 막힌 회차 phase: 바쁜 일이 끝나고 시계가 그 회차 앞이면 clock · 재시작 전 표지는 restart(첫 틱 전) · 처리하면 없음', async () => {
+  let S = await setup();
+  let { slot } = await dueSchedule(S);
+  S._setBusyForTest(true); await S.assetMailTick(slot + 60_000); S._setBusyForTest(false);
+  assert.equal(S.assetMailStatus(slot - 2 * 3600_000).blocked.phase, 'clock', '시계가 회차 앞 — 바쁘지 않은데 기다리는 중이라 하지 않는다');
+  assert.equal(S.assetMailStatus(slot + 2 * 60_000).blocked.phase, 'pending');
+  S = await setup();
+  ({ slot } = await dueSchedule(S));
+  const boot0 = S._bootAtForTest();
+  writeJson('asset-mail-run-state.json', { running: null, blocked: { slot, at: slot + 60_000, boot: boot0 - 1, by: 'download' } });
+  S._resetForTest();
+  assert.equal(S.assetMailStatus(slot + 50 * 60_000).blocked.phase, 'restart', '첫 틱 전 — 재시작 전 표지');
+  const t = await S.assetMailTick(slot + 50 * 60_000);
+  assert.equal(t.reason, 'busy-restart');
+  assert.equal(S.assetMailStatus(slot + 51 * 60_000).blocked, null);
 });

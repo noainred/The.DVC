@@ -569,6 +569,7 @@ export async function assetMailTick(now = Date.now()) {
   } finally { _ticking = false; }
 }
 
+const blockedPhase = (b, now) => (_run || _dl ? 'busy' : b.boot !== BOOT_AT ? 'restart' : b.slot > now ? 'clock' : 'pending');
 /** 화면용 상태(주소 없음 — 개수만). */
 export function assetMailStatus(now = Date.now()) {
   const loadError = assetMailLoadError();
@@ -586,8 +587,9 @@ export function assetMailStatus(now = Date.now()) {
     stateError: _stateErr ? { at: _stateErr.at } : null,
     registryError: cs.error ? { readError: !!cs.error.readError } : null,
     busy: !!(_run || _dl),
-    // 막힌 회차(바쁜 일이 끝나면 보낼 예약 회차) — 화면이 '기다리는 중' 을 알린다(6회차 G2). until = 늦게라도 보내는 상한
-    blocked: st.blocked ? { slot: st.blocked.slot, by: st.blocked.by, until: st.blocked.slot + LATE_BUSY_MAX_MS } : null,
+    // 막힌 회차(바쁜 일이 끝나면 보낼 예약 회차) — 화면이 알린다(6회차 G2). until = 늦게라도 보내는 상한 · phase = 지금 무엇을 기다리나(7회차 H1 · H2 —
+    //   바쁘지 않은데 '기다리는 중' 이라 하지 않게): busy(바쁜 일이 도는 중) · restart(재시작 전 표지 — 다음 틱이 보낼지 놓침인지 정한다) · clock(시계가 그 회차 앞) · pending(곧 판정)
+    blocked: st.blocked ? { slot: st.blocked.slot, by: st.blocked.by, until: st.blocked.slot + LATE_BUSY_MAX_MS, phase: blockedPhase(st.blocked, now) } : null,
     downloading: _dl,
     plan: plan ? { corps: plan.corps.length, corpsTotal: cs.corps.length, corpsWithVc: reachable, summaryTo: plan.summaryTo.length, mails: plannedMailCount(plan), unknownCorpContacts: plan.unknownCorpContacts,
       disabled: plan.disabled, blockedDomain: plan.blockedDomain, corpsWithoutOwn: plan.corpsWithoutOwn.length,

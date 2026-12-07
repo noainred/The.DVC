@@ -5,7 +5,7 @@ import { STable } from '../../components/STable.jsx';
 import Select from '../../components/Select.jsx';
 import {
   STATE_TEXT, STATE_TONE, EDITION_TEXT, ROLE_TEXT, SCOPE_TEXT, DAY_LABELS, daysText, contactIssue, planCount, settingsDirty,
-  newContact, historyText, runningText, blockedText, slotText, corpLabel, parseDomains,
+  newContact, historyText, runningText, blockedText, watchingStatus, slotText, corpLabel, parseDomains,
 } from './assetMailText.js';
 
 /**
@@ -44,7 +44,7 @@ export default function AssetMailTool() {
 
   const running = !!data?.status?.running;
   // 도는 동안 · 막힌 회차가 기다리는 동안만 상태를 다시 읽는다(공용 usePolling — 탭 숨김 정지 · 403 정지 · 늦은 응답 버림 · 스윕 WEB2613-09).
-  const watching = running || !!data?.status?.blocked;
+  const watching = watchingStatus(data?.status);
   const { data: live } = usePolling(watching ? '/tools/asset-mail/status' : null, {}, POLL_MS);
   useEffect(() => { if (live?.status) setData((x) => (x ? { ...x, status: live.status } : x)); }, [live]);
 
