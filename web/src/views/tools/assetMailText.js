@@ -144,7 +144,7 @@ export function runningText(r) {
 
 /**
  * 막힌 회차 안내(반증 6회차 G2 · 8회차 재설계) — 서버 전망(outlook — 틱과 같은 판정)대로만 말한다. 상한(until)은 서버 값(숫자를 박지 않는다).
- * @param {{slot:number, by?:string, until?:number, outlook?:'wait'|'send'|'miss'|'clock', code?:string}|null} b 상태 응답 blocked
+ * @param {{slot:number, by?:string, until?:number, outlook?:'wait'|'send'|'initial'|'miss'|'clock', code?:string}|null} b 상태 응답 blocked
  */
 export function blockedText(b, offsetMin = 540) {
   if (!b) return '';
@@ -152,12 +152,13 @@ export function blockedText(b, offsetMin = 540) {
   const at = slotText(b.slot, offsetMin);
   if (b.outlook === 'wait') return `${at} 예약 회차가 ${by} 때문에 기다리는 중입니다 — 끝나면 곧바로 보냅니다(${slotText(b.until, offsetMin)} 까지 · 그 뒤로 넘기거나 그 사이 일정을 바꾸면 보내지 않고 기록에 남깁니다).`;
   if (b.outlook === 'send') return `${at} 예약 회차 — 막았던 일이 끝나 곧 보냅니다.`;
+  if (b.outlook === 'initial') return `${at} 예약 회차 — 포탈이 막 시작해 첫 수집이 끝나기를 기다립니다(회차 유예 안에 끝나면 보내고, 넘기면 놓침으로 기록합니다).`;
   if (b.outlook === 'miss') return `${at} 예약 회차는 보내지 않고 놓침으로 기록합니다(${MISSED_TEXT[b.code] || '사유는 기록 참고'}).`;
   if (b.outlook === 'clock') return `${at} 예약 회차는 서버 시계가 그 시각 앞으로 돌아가 있어, 그 시각이 다시 오면 보냅니다.`;
   return '';
 }
-/** 상태를 다시 읽을 때인가 — 도는 중이거나 막힌 회차가 곧 바뀔 때(wait · send · miss — 다음 틱 · 바쁜 일이 끝날 때 바뀐다). 시계 역행(clock)은 읽지 않는다. */
-export const watchingStatus = (st) => !!st?.running || ['wait', 'send', 'miss'].includes(st?.blocked?.outlook);
+/** 상태를 다시 읽을 때인가 — 도는 중이거나 막힌 회차가 곧 바뀔 때(wait · send · initial · miss — 다음 틱 · 바쁜 일 · 첫 수집이 끝날 때 바뀐다). 시계 역행(clock)은 읽지 않는다. */
+export const watchingStatus = (st) => !!st?.running || ['wait', 'send', 'initial', 'miss'].includes(st?.blocked?.outlook);
 
 /** 시각(epoch ms) → 'YYYY-MM-DD HH:MM'(포탈 시각 — offsetMin). */
 export function slotText(ms, offsetMin = 540) {

@@ -114,15 +114,16 @@ describe('화면 규칙', () => {
     expect(blockedText({ slot, by: '???', until: slot, outlook: 'wait' }, 540)).toContain('다른 회차 때문에');
     expect(blockedText(null)).toBe('');
     // 8회차 재설계 — 서버 전망(틱과 같은 판정)대로만: 기다림(wait)이 아니면 '기다리는 중 · 곧바로 보냅니다' 라고 하지 않는다
-    for (const outlook of ['send', 'miss', 'clock', undefined]) {
+    for (const outlook of ['send', 'initial', 'miss', 'clock', undefined]) {
       const x = blockedText({ slot, by: 'download', until: slot, outlook, code: 'busy-restart' }, 540);
       expect(x, String(outlook)).not.toContain('기다리는 중'); expect(x, String(outlook)).not.toContain('곧바로 보냅니다');
     }
     expect(blockedText({ slot, by: 'download', until: slot, outlook: 'miss', code: 'busy-restart' }, 540)).toContain(`놓침으로 기록합니다(${MISSED_TEXT['busy-restart']})`);
     expect(blockedText({ slot, by: 'run', until: slot, outlook: 'clock' }, 540)).toContain('서버 시계가 그 시각 앞으로');
     expect(blockedText({ slot, by: 'run', until: slot, outlook: 'send' }, 540)).toContain('곧 보냅니다');
+    expect(blockedText({ slot, by: 'run', until: slot, outlook: 'initial' }, 540)).toContain('첫 수집이 끝나기를 기다립니다');   // 9회차 K1
     expect(watchingStatus({ running: { kind: 'manual' } })).toBe(true);
-    for (const x of ['wait', 'send', 'miss']) expect(watchingStatus({ blocked: { outlook: x } }), x).toBe(true);
+    for (const x of ['wait', 'send', 'initial', 'miss']) expect(watchingStatus({ blocked: { outlook: x } }), x).toBe(true);
     expect(watchingStatus({ blocked: { outlook: 'clock' } })).toBe(false);
     expect(watchingStatus({ blocked: null })).toBe(false);
     expect(watchingStatus(null)).toBe(false);

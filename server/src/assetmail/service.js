@@ -270,15 +270,16 @@ const blockedRewrites = (blocked, plan, bootAt) => plan?.action === 'send' && (b
 /**
  * 막힌 회차의 전망(화면 안내 · 폴링) — **틱과 같은 판정(blockedDecision)에 같은 입력을 넣어** 낸다(반증 8회차 재설계: 상태가 판정을 따로 흉내 내
  * phase 가 실제 동작과 어긋났다 — J1~J4). 바쁘면 '지금 끝났다면' 의 판정을 본다(send 면 wait — 끝나면 보냄).
- * @returns {null|{ outlook:'wait'|'send'|'miss'|'clock', code?:string }} wait = 바쁜 일이 끝나면 보냄 · send = 곧 보냄 · miss = 놓침으로 적음(code) · clock = 시계가 그 회차 앞
+ * @returns {null|{ outlook:'wait'|'send'|'initial'|'miss'|'clock', code?:string }} wait = 바쁜 일이 끝나면 보냄 · send = 곧 보냄 · initial = 첫 수집을 기다림(유예 안에 끝나면 보냄) ·
+ *   miss = 놓침으로 적음(code) · clock = 시계가 그 회차 앞
  */
-export function blockedOutlook(blocked, plan, { busy = false, edge = false, lastSlot = null, since = null, now = Date.now(), bootAt = BOOT_AT } = {}) {
+export function blockedOutlook(blocked, plan, { busy = false, edge = false, initialPending = false, lastSlot = null, since = null, now = Date.now(), bootAt = BOOT_AT } = {}) {
   if (!blocked || edge) return null;                                          // 엣지는 틱이 표지를 다루지 않는다(J4)
   // 바쁜 틱이 표지를 이 프로세스로 고쳐 쓰는 경우(plan 이 그 회차를 send)는 판정이 boot 를 보지 않으므로(send) 고쳐 쓴 표지로 보지 않아도 같다
   const d = blockedDecision(blocked, plan, { lastSlot, since, now, bootAt });
   if (!d) return blocked.slot > now ? { outlook: 'clock' } : null;             // 시계 역행 · rebase(다음 틱이 표지를 지운다)
   if (d.act === 'drop') return null;
-  if (d.act === 'send') return { outlook: busy ? 'wait' : 'send' };
+  if (d.act === 'send') return { outlook: busy ? 'wait' : initialPending ? 'initial' : 'send' };   // 첫 수집 전이면 틱은 기다린다(wait-initial — 9회차 K1)
   return { outlook: 'miss', code: d.code };
 }
 
@@ -498,6 +499,13 @@ export async function buildCorpZip(corpId, edition, { now = Date.now(), signal =
 
 /* ── 예약 틱 ───────────────────────────────────────────────────────── */
 let _ticking = false;
+/** 틱이 판정 전에 멈추는 사유 — 틱과 화면 전망이 같은 것을 본다(반증 9회차 K2: 설정 파일 오류 중 전망이 기본값으로 '놓침' 을 말했다). */
+function tickHold() {
+  if (isEdge()) return 'edge';
+  if (assetMailLoadError()) return 'unreadable';
+  state();
+  return _stateErr ? 'state-unreadable' : null;
+}
 let _waitInitial = null;   // 이 프로세스가 첫 수집 대기(wait-initial)로 기다린 회차 — 그러다 유예를 넘기면 사유 'initial'(6회차 R3)
 /** 막힌 회차를 그 사유로 놓침 기록 — lastSlot 을 그 회차로 올리고(다시 보지 않게) 표지를 지운다. 사유 뒤에 막은 일을 밝힌다(6회차 R1). */
 function noteBlockedMissed(st, code) {
@@ -516,10 +524,10 @@ export async function assetMailTick(now = Date.now()) {
   if (_ticking) return { action: 'busy' };
   _ticking = true;
   try {
-    if (assetMailLoadError()) return { action: 'unreadable' };
+    const hold = tickHold();
+    if (hold) return { action: hold };
     const s = loadAssetMailSettings();
     const st = state();
-    if (_stateErr) return { action: 'state-unreadable' };
     let plan = planDigestTick({ digest: scheduleOf(s), state: st, now, bootAt: BOOT_AT });
     // 반증 2회차 N9 · 4회차 · 5회차 재설계: 바쁜 동안(회차 · 내려받기) '보낼 차례' 회차는 막힌 회차로 남기고(lastSlot 은 쓰지 않는다) 끝난 뒤 그 회차만 판정한다.
     if (_run || _dl) {
@@ -587,12 +595,12 @@ export async function assetMailTick(now = Date.now()) {
 
 /** 지금 바쁜 일의 종류(막은 일 표시). */
 const busyBy = () => (_dl ? 'download' : _run?.kind === 'manual' ? 'manual' : 'run');
-/** 화면용 막힌 회차 — 상태 파일을 못 읽는 동안은 싣지 않는다(믿을 수 없다 · 폴링하지 않게). 전망은 틱과 같은 판정(blockedOutlook). */
+/** 화면용 막힌 회차 — 틱이 판정 전에 멈추는 동안(엣지 · 설정 · 상태 파일 오류 — tickHold)은 싣지 않는다(틱이 아무것도 하지 않는다 · 폴링하지 않게). 전망은 틱과 같은 판정(blockedOutlook). */
 function blockedView(st, s, now) {
-  if (!st.blocked || _stateErr) return null;
+  if (!st.blocked || tickHold()) return null;
   const busy = !!(_run || _dl);
   const plan = planDigestTick({ digest: scheduleOf(s), state: st, now, bootAt: BOOT_AT });
-  const o = blockedOutlook(st.blocked, plan, { busy, edge: isEdge(), lastSlot: st.lastSlot, since: s.since, now });
+  const o = blockedOutlook(st.blocked, plan, { busy, edge: isEdge(), initialPending: firstCollectionPending(), lastSlot: st.lastSlot, since: s.since, now });
   if (!o) return null;
   const code = o.code === 'busy-restart' && _waitInitial === st.blocked.slot ? 'initial' : o.code;
   return { slot: st.blocked.slot, by: busy ? busyBy() : st.blocked.by, until: st.blocked.slot + LATE_BUSY_MAX_MS, outlook: o.outlook, ...(code ? { code } : {}) };
