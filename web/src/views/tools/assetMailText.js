@@ -1,11 +1,12 @@
 // assetMailText.js — 특수 기능 '인프라 자산 주간 메일'(도구 키 asset-mail) 화면 규칙(순수).
-// 서버 assetmail/rules.js 와 같은 판정이 필요한 것(주소 형식 · 받는 사람 세기)은 **같은 입력으로 대조**한다(assetMailText.test.js — 번들 경계라 두 벌).
+// 서버 assetmail/rules.js 와 같은 판정이 필요한 것(주소 형식 · 허용 도메인 · 받는 사람 세기)은 **같은 입력으로 대조**한다(assetMailText.test.js — 번들 경계라 두 벌).
+// 법인 = DataCenter(vCenter 여럿) · DataCenter 지정 없는 vCenter 는 혼자 한 법인 — id 는 'dc:<id>' · 'vc:<id>'(서버 rules.corpsOf). 담당자는 corpId 로 법인을 가리킨다.
 // ⚠ 문구에 백틱 금지(BoldText 는 **강조** 만 해석) · 값 인용은 ‘ ’.
 
 /** 보내지 않은 사유 — 서버 SKIP_CODES 와 1:1(테스트가 서버 소스에서 뽑아 대조). */
 export const SKIP_TEXT = Object.freeze({
   'no-recipients': '받는 사람이 없습니다 — 담당자를 추가하거나 통합 관리자를 포함하세요.',
-  'no-corps': 'vCenter(법인)가 없습니다.',
+  'no-corps': '법인(DataCenter · vCenter)이 없습니다.',
   'mail-off': '메일 발송이 꺼져 있거나 SMTP 가 설정되지 않았습니다(설정 › 메일 발송).',
   'auth-stopped': 'SMTP 인증 실패로 자동 발송이 멈춘 상태입니다(설정 › 메일 발송).',
   unreadable: '설정 파일을 읽지 못했습니다(손상본 보존).',
@@ -44,32 +45,53 @@ export function daysText(days) {
   return d.map((x) => DAY_LABELS[x]).join('·');
 }
 
+/** 허용 도메인(서버 rules.domainAllowed 와 같은 규칙 — 비었으면 모두 · 하위 도메인 허용). */
+export function domainAllowed(email, allow) {
+  const list = Array.isArray(allow) ? allow : [];
+  if (!list.length) return true;
+  const d = String(email || '').split('@').pop().toLowerCase();
+  return list.some((x) => d === x || d.endsWith(`.${x}`));
+}
+
+/** 법인 고르기 글자 — 'corp-seoul · vCenter 2' / 장비만 있는 법인은 'vCenter 없음'. */
+export function corpLabel(c) {
+  if (!c) return '';
+  const n = Number(c.vcenters);
+  return `${c.name}${Number.isFinite(n) ? (n > 0 ? ` · vCenter ${n}` : ' · vCenter 없음') : ''}`;
+}
+
 /** 담당자 한 줄의 문제(화면이 저장 전에 칸 옆에 보인다 — 최종 판정은 서버). 없으면 ''. */
-export function contactIssue(c, corpIds = null) {
+export function contactIssue(c, corpIds = null, allowDomains = []) {
   if (!c) return '형식 오류';
-  if (!isEmail(String(c.email || '').trim())) return '메일 주소 형식';
-  if (c.scope === 'corp' && !c.vcenterId) return '법인을 고르세요';
-  if (c.scope === 'corp' && corpIds && !corpIds.has(c.vcenterId)) return '지금 없는 법인(지워진 vCenter) — 보내지 않습니다';
+  const email = String(c.email || '').trim();
+  if (!isEmail(email)) return '메일 주소 형식';
+  if (!domainAllowed(email, allowDomains)) return '허용 도메인 밖';
+  if (c.scope === 'corp' && !c.corpId) return '법인을 고르세요';
+  if (c.scope === 'corp' && corpIds && !corpIds.has(c.corpId)) return '지금 없는 법인(지워졌거나 DataCenter 지정이 바뀜) — 보내지 않습니다';
   return '';
 }
 
 /**
  * 받는 사람 세기(서버 rules.planDeliveries 와 같은 규칙 — 주소는 화면에 이미 있다). 저장 전 화면 값으로 센다.
+ *   vCenter 없는 법인(장비만 — corps[].vcenters === 0)은 그 법인 담당자가 있을 때만 보낸다.
+ * @param {Array<{id:string, vcenters?:number}>} corps GET /tools/asset-mail 의 corps
  * @returns {{ corps:number, mails:number, summary:number, withoutOwn:number }}
  */
 export function planCount(settings, corps, adminToCount = 0) {
   const s = settings || {};
-  const list = (s.contacts || []).filter((c) => c.enabled !== false && isEmail(String(c.email || '').trim()));
-  const ids = new Set((corps || []).map((c) => c.id));
+  const allow = s.allowDomains || [];
+  const list = (s.contacts || []).filter((c) => { const e = String(c.email || '').trim(); return c.enabled !== false && isEmail(e) && domainAllowed(e, allow); });
   const all = { admin: new Set(), normal: new Set() };
-  for (const c of list) if (c.scope === 'all') all[c.edition === 'admin' ? 'admin' : 'normal'].add(c.email.toLowerCase());
+  for (const c of list) if (c.scope === 'all') all[c.edition === 'admin' ? 'admin' : 'normal'].add(c.email.trim().toLowerCase());
   const adminExtra = s.includeAdmin ? adminToCount : 0;
   let mails = 0; let n = 0; let withoutOwn = 0;
-  for (const id of ids) {
-    const own = list.filter((c) => c.scope === 'corp' && c.vcenterId === id);
+  for (const corp of corps || []) {
+    const own = list.filter((c) => c.scope === 'corp' && c.corpId === corp.id);
+    const hasVc = !Number.isFinite(Number(corp.vcenters)) || Number(corp.vcenters) > 0;
+    if (!hasVc && !own.length) continue;
     if (!own.length) withoutOwn++;
-    const admin = new Set([...own.filter((c) => c.edition === 'admin').map((c) => c.email.toLowerCase()), ...all.admin]);
-    const normal = new Set([...own.filter((c) => c.edition !== 'admin').map((c) => c.email.toLowerCase()), ...all.normal].filter((a) => !admin.has(a)));
+    const admin = new Set([...own.filter((c) => c.edition === 'admin').map((c) => c.email.trim().toLowerCase()), ...all.admin]);
+    const normal = new Set([...own.filter((c) => c.edition !== 'admin').map((c) => c.email.trim().toLowerCase()), ...all.normal].filter((a) => !admin.has(a)));
     const hasAdmin = admin.size > 0 || adminExtra > 0;
     if (hasAdmin || normal.size) { n++; mails += (hasAdmin ? 1 : 0) + (normal.size ? 1 : 0); }
   }
@@ -81,12 +103,12 @@ export function planCount(settings, corps, adminToCount = 0) {
 export function settingsDirty(form, saved) {
   if (!form || !saved) return false;
   const pick = (s) => JSON.stringify({ enabled: s.enabled, days: s.days, time: s.time, includeAdmin: s.includeAdmin, vmLive: s.vmLive, files: s.files,
-    allowDomains: s.allowDomains, contacts: (s.contacts || []).map(({ id, scope, vcenterId, name, email, role, edition, enabled }) => ({ id, scope, vcenterId: scope === 'corp' ? vcenterId : '', name, email, role, edition, enabled: enabled !== false })) });
+    allowDomains: s.allowDomains, contacts: (s.contacts || []).map(({ id, scope, corpId, name, email, role, edition, enabled }) => ({ id, scope, corpId: scope === 'corp' ? corpId : '', name, email, role, edition, enabled: enabled !== false })) });
   return pick(form) !== pick(saved);
 }
 
 /** 새 담당자 줄(화면에서 추가 — id 는 서버가 정한다). */
-export const newContact = (scope = 'corp', vcenterId = '') => ({ id: '', scope, vcenterId: scope === 'corp' ? vcenterId : '', name: '', email: '', role: 'infra', edition: 'normal', enabled: true });
+export const newContact = (scope = 'corp', corpId = '') => ({ id: '', scope, corpId: scope === 'corp' ? corpId : '', name: '', email: '', role: 'infra', edition: 'normal', enabled: true });
 
 /** 기록 한 줄의 설명. */
 export function historyText(h) {

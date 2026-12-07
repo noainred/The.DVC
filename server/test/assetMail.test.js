@@ -1,16 +1,19 @@
 /**
  * test/assetMail.test.js — 인프라 자산 주간 메일(법인별 압축 파일 · 엑셀 13개 · 담당자 두 묶음 · 관리자 판본).
  *
- * 사용자 요청(2026-12-07) · 결정 8가지(docs/design/infra-asset-mail/README.md 3-1):
+ * 사용자 요청(2026-12-07) · 결정 8가지(docs/design/infra-asset-mail/README.md 3-1) · 법인 = DataCenter(구현 중 사용자 결정 —
+ * 법인마다 압축 파일 하나 · vCenter 마다 VM · 호스트 · IP 대장 파일 · 장비류는 법인 기준 한 번):
  *   ① 설정 정규화(400 field · 빠진 칸 유지 · since 는 서버가 정한다 · 모르는 파일 · 허용 도메인)
- *   ② 담당자 정규화(주소 · 묶음 · 법인 · 판본 · 중복 · 지워진 vCenter 의 기존 담당자는 유지)
- *   ③ 받는 사람 계획(법인 × 판본 · 전체 법인 담당자 포함 · 관리자 판본이 이기면 일반에서 뺀다 · 꺼진 담당자 · 모르는 법인)
+ *   ② 담당자 정규화(주소 · 묶음 · 법인 · 판본 · 중복 · 없어진 법인의 기존 담당자는 유지)
+ *   ③ 받는 사람 계획(법인 × 판본 · 전체 법인 담당자 포함 · 관리자 판본이 이기면 일반에서 뺀다 · 꺼진 담당자 · 모르는 법인) · 법인 목록
  *   ④ 압축 파일 묶기(00 은 모든 조각 · 상한 · 한 파일이 상한보다 크면 뺌) · 이름은 SMTP 첨부 화이트리스트에 맞다
- *   ⑤ 담당자 CSV 왕복 · 틀린 행은 행별 사유
- *   ⑥ IP 스캔 시트 나누기(스캔 대역 · 대역 밖 · 대장 대조) · 지난 발송 비교
+ *   ⑤ 담당자 CSV 실제 왕복(수식 가드를 되돌린다) · 틀린 행은 행별 사유
+ *   ⑥ IP 스캔 시트 나누기(스캔 대역 · 대역 밖 · 대장 대조 · 시트 이름 유일 · 큰 입력) · 지난 발송 비교(vCenter 마다 · 못 읽은 vCenter)
  *   ⑦ 표 엑셀 렌더러(— · 수식 막기 · 시트 이름 정리 · 링크)
- *   ⑧ 실제 회차(가짜 SMTP) — 법인 × 판본 메일에 압축 파일 첨부 · 일반 판본은 관리자 전용 부분 뺌 · 요약 한 통 · 기록에 주소 없음
+ *   ⑧ 실제 회차(가짜 SMTP) — 법인 × 판본 메일에 압축 파일 첨부 · vCenter 둘인 법인은 vCenter 마다 파일 · 일반 판본은 관리자 전용 부분 뺌 · 요약 한 통 · 기록에 주소 없음
  *   ⑨ 실제 api 라우터 — 관리자 + 전체 범위 · 저장 400 · 상태에 주소 없음 · 내려받기 zip
+ *   ⑩ 반증 회귀(2026-12-07 반증 1인 재현 — F1 · F2 · F3 · F4): 일반 판본에 iDRAC 주소 이름 · 장비 오류 문구의 주소가 실리지 않는다 ·
+ *      IP 대장 · 스캔에 다른 법인 · 귀속 없는 발견이 섞이지 않는다 · SMTP 인증 거부면 회차를 멈춘다(메일마다 로그인하지 않는다)
  */
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -30,6 +33,11 @@ const closers = [];
 after(async () => { for (const c of closers.reverse()) { try { await c(); } catch { /* */ } } try { fs.rmSync(TMP, { recursive: true, force: true }); } catch { /* */ } });
 
 const writeJson = (n, v) => fs.writeFileSync(path.join(TMP, n), JSON.stringify(v, null, 2));
+// 모듈이 처음 읽기 전에 둔다(등록부는 처음 읽을 때 기억한다). 법인 둘 — 서울은 vCenter 둘, 폴란드는 하나.
+//   iDRAC 서버 이름이 주소(10.9.9.9) · 스토리지 장비 주소(10.44.0.9)는 일반 판본에 실리면 안 되는 값이다(반증 F1 · F3).
+writeJson('datacenters.json', { datacenters: [{ id: 'dcA', name: 'corp-seoul' }, { id: 'dcB', name: 'corp-poland' }], assign: { vcA: 'dcA', vcA2: 'dcA', vcB: 'dcB' } });
+writeJson('idrac.json', { servers: [{ id: '10.9.9.9', host: '10.9.9.9', name: '10.9.9.9', username: 'root', password: 'pw', vcenterId: 'vcA', datacenterId: 'dcA', serviceTag: 'BMTAG1', enabled: true }] });
+writeJson('storage-devices.json', { version: 1, devices: [{ id: 'st1', type: 'unity', name: 'unity-a', host: '10.44.0.9', username: 'admin', password: 'pw', datacenterId: 'dcA', enabled: true }] });
 const listen = (srv) => new Promise((r) => srv.listen(0, '127.0.0.1', () => r(srv.address().port)));
 const HOUR = 3_600_000;
 
@@ -57,58 +65,70 @@ test('① 설정 정규화 — 형식 오류는 400(field) · 빠진 칸은 이�
 });
 
 /* ── ② 담당자 ───────────────────────────────────────────────────────── */
-test('② 담당자 정규화 — 주소 · 묶음 · 법인 · 판본 · 중복 · 허용 도메인 · 지워진 vCenter 의 기존 담당자는 유지', () => {
-  const known = new Set(['vcA', 'vcB']);
+test('② 담당자 정규화 — 주소 · 묶음 · 법인 · 판본 · 중복 · 허용 도메인 · 없어진 법인의 기존 담당자는 유지', () => {
+  const known = new Set(['dc:A', 'vc:vcB']);
   const ok = R.normalizeContacts([
     { scope: 'all', name: '전체', email: 'lead@corp.local', role: 'infra', edition: 'admin' },
-    { scope: 'corp', vcenterId: 'vcA', name: 'A 인프라', email: 'a@corp.local' },
+    { scope: 'corp', corpId: 'dc:A', name: 'A 인프라', email: 'a@corp.local' },
   ], { knownCorpIds: known });
   assert.equal(ok.contacts.length, 2); assert.equal(ok.contacts[1].edition, 'normal', '판본 기본 = 일반'); assert.equal(ok.contacts[1].role, 'infra');
+  assert.equal(ok.contacts[0].corpId, '', '전체 법인 담당자는 법인 칸이 비어 있다'); assert.equal(ok.contacts[1].corpId, 'dc:A');
   assert.ok(ok.contacts.every((c) => /^[a-z0-9]{6,24}$/.test(c.id)), 'id 를 서버가 정한다');
   for (const [list, field] of [
-    [[{ scope: 'corp', vcenterId: 'vcA', email: 'nope' }], 'contacts.0.email'],
+    [[{ scope: 'corp', corpId: 'dc:A', email: 'nope' }], 'contacts.0.email'],
     [[{ scope: 'x', email: 'a@corp.local' }], 'contacts.0.scope'],
-    [[{ scope: 'corp', email: 'a@corp.local' }], 'contacts.0.vcenterId'],
-    [[{ scope: 'corp', vcenterId: 'vcZ', email: 'a@corp.local' }], 'contacts.0.vcenterId'],
+    [[{ scope: 'corp', email: 'a@corp.local' }], 'contacts.0.corpId'],
+    [[{ scope: 'corp', corpId: 'dc:Z', email: 'a@corp.local' }], 'contacts.0.corpId'],
+    [[{ scope: 'corp', corpId: 'vcA', email: 'a@corp.local' }], 'contacts.0.corpId'],
     [[{ scope: 'all', email: 'a@corp.local', edition: 'root' }], 'contacts.0.edition'],
     [[{ scope: 'all', email: 'a@corp.local', role: 'boss' }], 'contacts.0.role'],
     [[{ scope: 'all', email: 'a@corp.local' }, { scope: 'all', email: 'A@corp.local' }], 'contacts.1.email'],
   ]) assert.equal(R.normalizeContacts(list, { knownCorpIds: known }).field, field, JSON.stringify(list));
   assert.equal(R.normalizeContacts([{ scope: 'all', email: 'x@other.com' }], { allowDomains: ['corp.local'] }).field, 'contacts.0.email', '허용 도메인 밖');
   assert.equal(R.normalizeContacts([{ scope: 'all', email: 'x@sub.corp.local' }], { allowDomains: ['corp.local'] }).contacts.length, 1, '하위 도메인 허용');
-  // 지워진 vCenter(vcGone)를 가리키던 기존 담당자는 다른 담당자를 저장할 때 막히지 않는다
-  const prev = R.settingsOf({ contacts: [{ id: 'cgone001', scope: 'corp', vcenterId: 'vcGone', email: 'g@corp.local' }] });
+  // 없어진 법인(dc:gone)을 가리키던 기존 담당자는 다른 담당자를 저장할 때 막히지 않는다
+  const prev = R.settingsOf({ contacts: [{ id: 'cgone001', scope: 'corp', corpId: 'dc:gone', email: 'g@corp.local' }] });
   const r = R.normalizeSettings({ contacts: [...prev.contacts, { scope: 'all', email: 'n@corp.local' }] }, prev, 1, { knownCorpIds: known });
   assert.equal(r.settings.contacts.length, 2, JSON.stringify(r));
   // 허용 도메인만 바꿔도 이미 있는 담당자가 맞는지 본다
   assert.equal(R.normalizeSettings({ allowDomains: ['other.com'] }, r.settings, 1).field, 'allowDomains');
 });
 
-/* ── ③ 받는 사람 계획 ───────────────────────────────────────────────── */
-test('③ 받는 사람 — 법인 × 판본 · 전체 법인 담당자 포함 · 관리자 판본이 이기면 일반에서 뺀다 · 꺼진 담당자 · 모르는 법인 · 통합 관리자', () => {
-  const corps = [{ id: 'vcA', name: 'A' }, { id: 'vcB', name: 'B' }, { id: 'vcC', name: 'C' }];
+/* ── ③ 받는 사람 계획 · 법인 목록 ───────────────────────────────────── */
+test('③ 받는 사람 — 법인 × 판본 · 전체 법인 담당자 포함 · 관리자 판본이 이기면 일반에서 뺀다 · 꺼진 담당자 · 모르는 법인 · 통합 관리자 / 법인 목록', () => {
+  const corps = [{ id: 'dc:A', name: 'A', vcIds: ['a1', 'a2'] }, { id: 'dc:B', name: 'B', vcIds: ['b1'] }, { id: 'vc:c1', name: 'C', vcIds: ['c1'] }, { id: 'dc:D', name: 'D(장비만)', vcIds: [] }];
   const s = R.settingsOf({ includeAdmin: true, contacts: [
     { id: 'c1aaaaaa', scope: 'all', email: 'lead@corp.local', edition: 'admin' },
     { id: 'c2aaaaaa', scope: 'all', email: 'svc@corp.local', edition: 'normal' },
-    { id: 'c3aaaaaa', scope: 'corp', vcenterId: 'vcA', email: 'a-infra@corp.local', edition: 'admin' },
-    { id: 'c4aaaaaa', scope: 'corp', vcenterId: 'vcA', email: 'a-svc@corp.local', edition: 'normal' },
-    { id: 'c5aaaaaa', scope: 'corp', vcenterId: 'vcA', email: 'LEAD@corp.local', edition: 'normal' },   // 전체(관리자)와 같은 사람
-    { id: 'c6aaaaaa', scope: 'corp', vcenterId: 'vcB', email: 'off@corp.local', enabled: false },
-    { id: 'c7aaaaaa', scope: 'corp', vcenterId: 'vcGone', email: 'gone@corp.local' },
+    { id: 'c3aaaaaa', scope: 'corp', corpId: 'dc:A', email: 'a-infra@corp.local', edition: 'admin' },
+    { id: 'c4aaaaaa', scope: 'corp', corpId: 'dc:A', email: 'a-svc@corp.local', edition: 'normal' },
+    { id: 'c5aaaaaa', scope: 'corp', corpId: 'dc:A', email: 'LEAD@corp.local', edition: 'normal' },   // 전체(관리자)와 같은 사람
+    { id: 'c6aaaaaa', scope: 'corp', corpId: 'dc:B', email: 'off@corp.local', enabled: false },
+    { id: 'c7aaaaaa', scope: 'corp', corpId: 'dc:gone', email: 'gone@corp.local' },
   ] });
   const p = R.planDeliveries(s, corps, ['ops@corp.local', 'lead@corp.local']);
-  const A = p.corps.find((c) => c.id === 'vcA');
+  const A = p.corps.find((c) => c.id === 'dc:A');
   assert.deepEqual(A.admin, ['a-infra@corp.local', 'lead@corp.local', 'ops@corp.local'], '법인 관리자 ∪ 전체 관리자 ∪ 통합 관리자 · 같은 주소 한 번');
   assert.deepEqual(A.normal, ['a-svc@corp.local', 'svc@corp.local'], '관리자 판본을 받는 주소(LEAD)는 일반 판본에서 뺀다');
-  const B = p.corps.find((c) => c.id === 'vcB');
+  const B = p.corps.find((c) => c.id === 'dc:B');
   assert.deepEqual(B.normal, ['svc@corp.local'], '꺼진 법인 담당자는 빠지고 전체 법인 담당자만');
-  assert.equal(p.corps.length, 3, '전체 법인 담당자가 있으면 모든 법인이 대상');
+  assert.equal(p.corps.length, 3, '전체 법인 담당자가 있으면 vCenter 가 있는 법인 전부가 대상');
+  assert.ok(!p.corps.some((c) => c.id === 'dc:D'), 'vCenter 없는 법인(장비만)은 전체 법인 담당자에게 보내지 않는다');
+  const withD = R.planDeliveries(R.settingsOf({ contacts: [{ id: 'cdddddd1', scope: 'corp', corpId: 'dc:D', email: 'd@corp.local' }] }), corps, []);
+  assert.deepEqual(withD.corps.map((c) => c.id), ['dc:D'], '장비만 있는 법인도 그 법인 담당자가 있으면 보낸다');
   assert.deepEqual(p.summaryTo, ['lead@corp.local', 'ops@corp.local', 'svc@corp.local'], '요약 = 전체 법인 담당자 ∪ 통합 관리자');
   assert.equal(p.unknownCorpContacts, 1); assert.equal(p.disabled, 1);
-  assert.deepEqual(p.corpsWithoutOwn, ['vcB', 'vcC']);
+  assert.deepEqual(p.corpsWithoutOwn, ['dc:B', 'vc:c1']);
   assert.equal(R.plannedMailCount(p), 3 * 2 + 1, '법인 3 × 판본 2 + 요약 1');
   // 담당자가 없으면 아무 데도 안 보낸다
   assert.deepEqual(R.planDeliveries(R.settingsOf({}), corps, ['ops@corp.local']).corps, [], '통합 관리자는 고를 때만');
+  // 법인 목록 — DataCenter 마다(vCenter 여럿) · 지정 없는 vCenter 는 혼자 한 법인(빠뜨리지 않는다) · 등록부에 없는 DataCenter 지정도 버리지 않는다
+  const cs = R.corpsOf([{ id: 'a1', name: 'vc-a1' }, { id: 'a2', name: 'vc-a2' }, { id: 'x', name: 'vc-x' }, { id: 'y', name: 'vc-y' }],
+    [{ id: 'A', name: 'Seoul' }, { id: 'E', name: 'Empty' }], { a1: 'A', a2: 'A', y: 'GONE' });
+  assert.deepEqual(cs.map((c) => [c.id, c.name, c.vcIds.join(',')]), [['dc:GONE', 'GONE', 'y'], ['dc:A', 'Seoul', 'a1,a2'], ['vc:x', 'vc-x (DataCenter 지정 없음)', 'x'], ['dc:E', 'Empty', '']],
+    'vCenter 있는 법인 먼저 · 이름 순');
+  assert.ok(cs.every((c) => R.CORP_ID_RE.test(c.id)));
+  assert.ok(!R.CORP_ID_RE.test('vcA') && !R.CORP_ID_RE.test('dc:') && !R.CORP_ID_RE.test('dc:a\nb'), '접두어 · 내용 · 제어 문자');
 });
 
 /* ── ④ 묶기 · 이름 ──────────────────────────────────────────────────── */
@@ -128,23 +148,30 @@ test('④ 압축 파일 묶기 — 00 은 모든 조각 · 순서 유지 · 상�
 });
 
 /* ── ⑤ CSV ─────────────────────────────────────────────────────────── */
-test('⑤ 담당자 CSV — 왕복 · 법인은 이름이나 id · 틀린 행은 행별 사유', () => {
-  const corps = [{ id: 'vcA', name: 'vcenter-a' }];
-  const contacts = [{ scope: 'all', vcenterId: '', name: '=위험', email: 'lead@corp.local', role: 'svc', edition: 'admin', enabled: true },
-    { scope: 'corp', vcenterId: 'vcA', name: 'A', email: 'a@corp.local', role: 'infra', edition: 'normal', enabled: false }];
-  const rows = R.contactsCsvRows(contacts, (id) => (id === 'vcA' ? 'vcenter-a' : id));
+test('⑤ 담당자 CSV — 실제 왕복(수식 가드를 되돌린다) · 법인은 이름이나 id · 틀린 행은 행별 사유', async () => {
+  const { csvLine, parseCsvRows } = await import('../src/util/csv.js');
+  const corps = [{ id: 'dc:A', name: 'corp-seoul' }, { id: 'vc:x', name: 'vc-x (DataCenter 지정 없음)' }];
+  const contacts = [{ scope: 'all', corpId: '', name: '-야간 당직', email: 'lead@corp.local', role: 'svc', edition: 'admin', enabled: true },
+    { scope: 'corp', corpId: 'dc:A', name: '+서울', email: 'a@corp.local', role: 'infra', edition: 'normal', enabled: false },
+    { scope: 'corp', corpId: 'vc:x', name: 'X', email: 'x@corp.local', role: 'infra', edition: 'normal', enabled: true }];
+  const rows = R.contactsCsvRows(contacts, (id) => corps.find((c) => c.id === id)?.name || id);
   assert.deepEqual(rows[0], [...R.CONTACT_CSV_HEAD]);
-  const back = R.contactsFromCsvRows(rows, corps);
+  // 내보내기(csvLine 이 수식 시작 글자에 작은따옴표를 붙인다) → 파일 → 읽기(반증 F8 — 가드가 남아 이름이 바뀌었다)
+  const text = rows.map((r) => csvLine(r)).join('\r\n');
+  assert.match(text, /'-야간 당직/, '내보낸 파일에는 가드가 붙는다');
+  const back = R.contactsFromCsvRows(parseCsvRows(text), corps);
   assert.deepEqual(back.errors, []);
-  assert.deepEqual(back.contacts.map((c) => [c.scope, c.vcenterId, c.email, c.role, c.edition, c.enabled]),
-    [['all', '', 'lead@corp.local', 'svc', 'admin', true], ['corp', 'vcA', 'a@corp.local', 'infra', 'normal', false]]);
+  assert.deepEqual(back.contacts.map((c) => [c.scope, c.corpId, c.name, c.email, c.role, c.edition, c.enabled]),
+    [['all', '', '-야간 당직', 'lead@corp.local', 'svc', 'admin', true], ['corp', 'dc:A', '+서울', 'a@corp.local', 'infra', 'normal', false], ['corp', 'vc:x', 'X', 'x@corp.local', 'infra', 'normal', true]],
+    '이름은 원래대로 · 법인은 이름으로 찾는다');
+  assert.equal(R.contactsFromCsvRows([[...R.CONTACT_CSV_HEAD], ['법인', 'dc:A', '', 'q@corp.local', '', '', '']], corps).contacts[0].corpId, 'dc:A', '법인 id 로도 찾는다');
   const bad = R.contactsFromCsvRows([[...R.CONTACT_CSV_HEAD], ['법인', '없는법인', '', 'x@corp.local', '', '', ''], ['그룹', '', '', 'y@corp.local', '', '', ''], ['전체 법인', '', '', 'z@corp.local', '대장', '', '']], corps);
   assert.equal(bad.errors.length, 3); assert.match(bad.errors[0], /^2행/); assert.match(bad.errors[1], /^3행/); assert.match(bad.errors[2], /역할/);
   assert.match(R.contactsFromCsvRows([['이름', '메일']], corps).errors[0], /묶음/, '필수 머리글');
 });
 
 /* ── ⑥ IP 스캔 · 비교 ───────────────────────────────────────────────── */
-test('⑥ IP 스캔 시트 — 엣지의 스캔 대역마다 · 대역 밖 · 대장 대조 / 지난 발송 비교', async () => {
+test('⑥ IP 스캔 시트 — 엣지의 스캔 대역마다 · 대역 밖 · 대장 대조 · 시트 이름 유일 · 큰 입력 / 지난 발송 비교 · 경로 가림', async () => {
   const B = await import('../src/assetmail/build.js');
   const { checkRangeSpec } = await import('../src/ipam/rangeSyntax.js');
   const { ipToNum } = await import('../src/util/ipv4.js');
@@ -156,29 +183,71 @@ test('⑥ IP 스캔 시트 — 엣지의 스캔 대역마다 · 대역 밖 · �
     { ip: '10.9.9.9', agent: 'edge-pl' },
     { ip: '10.0.1.6', agent: 'other' },
   ];
-  const r = B.scanSheetsOf(agents, results, { checkRange: checkRangeSpec, ipNum: ipToNum, ledgerIps: new Set(['10.0.1.5']), hist: { '10.0.1.5': { status: 'up' } } });
+  const r = B.scanSheetsOf(agents, results, { checkRange: checkRangeSpec, ipNum: ipToNum, ledgerIps: new Set(['10.0.1.5']), hist: (ip) => (ip === '10.0.1.5' ? { status: 'up' } : null) });
   assert.deepEqual(r.sheets.map((s) => [s.range, s.ips.map((x) => x.ip)]), [['10.0.1.0/24', ['10.0.1.4', '10.0.1.5']], ['10.0.2.10-20', ['10.0.2.15']], ['(대역 밖)', ['10.9.9.9']]],
     '대역마다 · IP 순 · 엣지 이름 대소문자 무시 · 다른 엣지 결과는 섞지 않는다 · 형식이 틀린 대역은 시트가 없다');
   const row5 = r.sheets[0].rows[1];
   assert.equal(row5[0], '10.0.1.5'); assert.equal(row5[8], '있음'); assert.deepEqual(r.sheets[0].rows[0][8], { v: '없음', tone: 'warn' });
   assert.deepEqual(r.summary[0].slice(0, 4), ['edge-pl', '10.0.1.0/24', 2, 1], '대역 목록 — 응답 2 · 대장에 없음 1');
-  // 지난 발송 비교
-  assert.equal(B.diffMarks(null, { at: 2, vms: {}, hosts: {} }), null, '지난 기록 없음');
-  const d = B.diffMarks({ at: 1, vms: { a: 'vm-a', b: 'vm-b' }, hosts: { h1: 'esx1' } }, { at: 2, vms: { b: 'vm-b', c: 'vm-c' }, hosts: { h1: 'esx1' } });
-  assert.deepEqual([d.vmAdded, d.vmRemoved, d.hostAdded, d.hostRemoved, d.since], [['vm-c'], ['vm-a'], [], [], 1]);
-  assert.equal(B.diffMarks({ at: 1, vms: { a: 'vm-a' }, hosts: {} }, { at: 2, vms: {}, hosts: {} }), null, '이번에 이 vCenter 를 못 읽었으면(0대) 전부 없어졌다고 말하지 않는다');
+  // 두 엣지가 같은 대역 · 둘 다 '(대역 밖)' 이 있으면 시트 이름이 엣지로 갈린다(반증 F13 — 링크 둘이 한 시트를 가리켰다)
+  const two = B.scanSheetsOf([{ name: 'e1', ranges: ['10.0.1.0/24'] }, { name: 'e2', ranges: ['10.0.1.0/24'] }],
+    [{ ip: '10.0.1.1', agent: 'e1' }, { ip: '10.0.1.2', agent: 'e2' }, { ip: '9.9.9.9', agent: 'e1' }, { ip: '9.9.9.8', agent: 'e2' }], { checkRange: checkRangeSpec, ipNum: ipToNum });
+  const names = two.sheets.map((x) => x.name);
+  assert.equal(names.length, 4);
+  assert.equal(new Set(names.map((n) => n.toLowerCase())).size, names.length, `시트 이름이 겹친다: ${names.join(', ')}`);
+  assert.equal(two.summary.length, two.sheets.length);
+  // 큰 입력 — 한 대역에 결과 13만 개여도 던지지 않는다(반증 F6 — Math.max(...배열) RangeError · 대역 × 결과 이중 반복)
+  const big = Array.from({ length: 130_000 }, (_, i) => ({ ip: `10.${(i >> 16) & 255}.${(i >> 8) & 255}.${i & 255}`, agent: 'e1', lastSeen: i }));
+  const t0 = Date.now();
+  const bigR = B.scanSheetsOf([{ name: 'e1', ranges: ['10.0.0.0/14'] }], big, { checkRange: checkRangeSpec, ipNum: ipToNum });
+  assert.equal(bigR.summary[0][2], 130_000);
+  assert.ok(Date.now() - t0 < 10_000, `13만 개 ${Date.now() - t0}ms`);
+  // 지난 발송 비교 — vCenter 마다
+  assert.equal(B.diffMarks(null, { at: 2, vcs: {} }), null, '지난 기록 없음');
+  const prev = { at: 1, vcs: { v1: { vms: { a: 'vm-a', b: 'vm-b' }, hosts: { h1: 'esx1' } }, v2: { vms: { z: 'vm-z' }, hosts: {} } } };
+  const d = B.diffMarks(prev, { at: 2, vcs: { v1: { vms: { b: 'vm-b', c: 'vm-c' }, hosts: { h1: 'esx1' } }, v2: prev.vcs.v2 } }, new Set(['v2']));
+  assert.deepEqual([d.vmAdded, d.vmRemoved, d.hostAdded, d.hostRemoved, d.since, d.skippedVcs], [['vm-c'], ['vm-a'], [], [], 1, ['v2']], '이번에 못 읽은 vCenter(v2)는 비교하지 않는다');
+  assert.equal(B.diffMarks(prev, { at: 2, vcs: { v1: prev.vcs.v1, v2: prev.vcs.v2 } }, new Set(['v1', 'v2'])), null, '비교한 vCenter 가 없으면 null');
+  const fresh = B.diffMarks(prev, { at: 2, vcs: { v1: prev.vcs.v1, v3: { vms: { n1: 'vm-n1', n2: 'vm-n2' }, hosts: { h9: 'esx9' } } } });
+  assert.deepEqual([fresh.vmAdded, fresh.hostAdded], [[], []], "법인에 새로 들어온 vCenter(지난 기록 없음)의 VM · 호스트를 '새로 생김' 으로 세지 않는다");
+  const moved = B.diffMarks(prev, { at: 2, vcs: { v1: prev.vcs.v1 } });
+  assert.deepEqual([moved.vmRemoved, moved.skippedVcs], [[], ['v2']], "법인에서 빠진 vCenter 의 VM 을 '없어짐' 으로 세지 않는다");
+  // 못 읽은 vCenter 의 표식은 지난 것을 이어 받는다(반증 F5 — 장애 주의 빈 표식이 다음 주 '전부 새 VM' 을 만들었다)
+  const m = B.inventoryMarks({ now: 3, vcs: [{ id: 'v1' }, { id: 'v2' }], unread: new Map([['v2', 'error']]),
+    vms: [{ id: 'q', name: 'vm-q', vcenterId: 'v1' }, { id: 't', name: 'tpl', vcenterId: 'v1', template: true }], hosts: [] }, prev);
+  assert.deepEqual(m.vcs.v2, prev.vcs.v2, '못 읽은 vCenter — 지난 표식'); assert.deepEqual(m.vcs.v1.vms, { q: 'vm-q' }, '템플릿은 세지 않는다');
+  assert.equal(B.inventoryMarks({ now: 3, vcs: [{ id: 'v3' }], unread: new Map([['v3', 'error']]), vms: [], hosts: [] }, prev).vcs.v3, undefined, '지난 것도 없으면 빈 표식을 만들지 않는다');
+  // 메일 · README 에 실리는 예외 문구는 서버 경로를 가린다(반증 F14)
+  assert.equal(B.noteText(new Error("ENOENT: no such file, open '/var/lib/vmware-portal/config/logs.db'")), "ENOENT: no such file, open '(경로)'");
+  assert.equal(B.noteText('C:\\portal\\cfg\\a.json 없음'), '(경로) 없음');
+  assert.equal(B.noteText('10.0.0.0/24 대역 · 1/2 완료'), '10.0.0.0/24 대역 · 1/2 완료', '대역 · 분수는 경로가 아니다');
   // 하드웨어 칸 — 인벤토리가 없으면 전부 '—'(0 이 아니다)
   const hw = B.hwCells(null, '10.1.1.1');
   assert.equal(hw.length, 15); assert.equal(hw[13], '10.1.1.1'); assert.ok(hw.slice(0, 13).every((x) => x == null));
   const hw2 = B.hwCells({ system: { biosVersion: '1.2' }, cpu: { model: 'Xeon', count: 2, cores: 64 }, memory: { totalGiB: 512 }, nics: [{ model: 'X710', ports: [{ speedMbps: 10000, link: 'Up' }, { speedMbps: 25000, link: 'Down' }] }], gpus: [], disks: [{}, {}], psus: [{ capacityWatts: 1400 }, { capacityWatts: 1400 }], health: { overall: 'Warning' } }, 'h');
   assert.deepEqual(hw2.slice(0, 12), ['1.2', null, 'Xeon', 2, 64, 512, 'X710 (2포트)', '10 Gb', null, 0, 2, '1400W ×2'], '연결된 포트만 최고 속도 · GPU 0장은 0(읽었으므로)');
   assert.deepEqual(hw2[12], { v: 'Warning', tone: 'warn' });
+  // 서버의 법인 — 명시 DataCenter 가 vCenter 의 법인보다 먼저 · DataCenter 없는 법인은 vCenter 로
+  const corpA = { id: 'dc:dcA', dcId: 'dcA', vcIds: ['vcA'] };
+  assert.equal(B.serverInCorp({ vcenterId: 'vcA' }, corpA, { vcA: 'dcA' }), true);
+  assert.equal(B.serverInCorp({ vcenterId: 'vcA', datacenterId: 'dcB' }, corpA, { vcA: 'dcA' }), false, '명시 DataCenter 가 이긴다');
+  assert.equal(B.serverInCorp({ datacenterId: 'dcA' }, corpA, {}), true, 'vCenter 없는 장비도 DataCenter 로');
+  assert.equal(B.serverInCorp({ vcenterId: 'vcX' }, { id: 'vc:vcX', dcId: '', vcIds: ['vcX'] }, {}), true);
+  assert.equal(B.serverInCorp({}, { id: 'vc:vcX', dcId: '', vcIds: ['vcX'] }, {}), false, '귀속 없는 장비는 어느 법인에도 넣지 않는다');
 });
 
 /* ── ⑦ 표 렌더러 ────────────────────────────────────────────────────── */
 async function readXlsx(buf) {
   const { default: ExcelJS } = await import('exceljs');
   const wb = new ExcelJS.Workbook(); await wb.xlsx.load(buf); return wb;
+}
+/** 엑셀 전체 글자(시트 · 줄마다 한 줄) — 유출 검사용. */
+async function xlsxText(buf) {
+  const wb = await readXlsx(buf);
+  const out = [];
+  const t = (v) => (v && typeof v === 'object' ? (v.text ?? v.richText?.map((x) => x.text).join('') ?? v.hyperlink ?? JSON.stringify(v)) : v);
+  wb.eachSheet((ws) => ws.eachRow((row) => out.push(`${ws.name}: ${row.values.slice(1).map(t).join(' | ')}`)));
+  return out.join('\n');
 }
 test('⑦ 표 엑셀 — 못 읽은 값은 —(0 아님) · 수식 시작 글자 막기 · 시트 이름 정리 · 같은 파일 링크', async () => {
   const T = await import('../src/assetmail/tableXlsx.js');
@@ -230,8 +299,9 @@ function subjectOf(raw) {
   if (!m) return '';
   return m[1].replace(/\?=\s+=\?/g, '?==?').replace(/=\?UTF-8\?B\?([^?]*)\?=/gi, (_x, b) => Buffer.from(b, 'base64').toString('utf8')).replace(/\s+/g, ' ');
 }
-async function fakeSmtp() {
-  const st = { mails: [] };
+/** 가짜 SMTP — rejectAuth 면 AUTH 를 535 로 거부하고 시도 수를 센다. */
+async function fakeSmtp({ rejectAuth = false } = {}) {
+  const st = { mails: [], authTries: 0 };
   const srv = net.createServer((sock) => {
     let buf = ''; let inData = false; let cur = { rcpt: [], data: '' };
     sock.write('220 fake ESMTP\r\n');
@@ -242,7 +312,8 @@ async function fakeSmtp() {
         return;
       }
       const u = line.toUpperCase();
-      if (u.startsWith('EHLO')) sock.write('250-fake\r\n250 OK\r\n');
+      if (u.startsWith('EHLO')) sock.write(rejectAuth ? '250-fake\r\n250 AUTH PLAIN LOGIN\r\n' : '250-fake\r\n250 OK\r\n');
+      else if (u.startsWith('AUTH')) { st.authTries++; sock.write('535 5.7.8 Authentication credentials invalid\r\n'); }
       else if (u.startsWith('RCPT TO')) { cur.rcpt.push(line.replace(/^RCPT TO:\s*<?/i, '').replace(/>.*$/, '')); sock.write('250 ok\r\n'); }
       else if (u === 'DATA') { inData = true; sock.write('354 go\r\n'); }
       else if (u === 'QUIT') { sock.write('221 bye\r\n'); sock.end(); }
@@ -258,82 +329,94 @@ async function fakeSmtp() {
 
 const NOW = Date.now();
 function fixture() {
-  const vcA = { id: 'vcA', name: 'vcenter-a' }; const vcB = { id: 'vcB', name: 'vcenter-b' };
-  const hosts = [{ id: 'vcA:h1', name: 'esx-a1', vcenterId: 'vcA', cluster: 'CL1', connectionState: 'CONNECTED', version: '8.0.2', serviceTag: 'TAGA1', cpuCores: 32, memTotalMB: 262144 }];
+  const vcA = { id: 'vcA', name: 'vcenter-a' }; const vcA2 = { id: 'vcA2', name: 'vcenter-a2' }; const vcB = { id: 'vcB', name: 'vcenter-b' };
+  const hosts = [
+    { id: 'vcA:h1', name: 'esx-a1', vcenterId: 'vcA', cluster: 'CL1', connectionState: 'CONNECTED', version: '8.0.2', serviceTag: 'TAGA1', cpuCores: 32, memTotalMB: 262144 },
+    { id: 'vcA2:h1', name: 'esx-a2', vcenterId: 'vcA2', cluster: 'CL2', connectionState: 'CONNECTED', version: '8.0.2', serviceTag: 'TAGA2' },
+    { id: 'vcB:h1', name: 'esx-b1', vcenterId: 'vcB', cluster: 'CL1', connectionState: 'CONNECTED', version: '8.0.2', serviceTag: 'TAGB1' },
+  ];
   const vms = [
     { id: 'vcA:vm-1', name: 'app-01', vcenterId: 'vcA', host: 'esx-a1', cluster: 'CL1', folder: 'vm/Prod', powerState: 'POWERED_ON', cpuCount: 4, memMB: 8192, storageGB: 100, ipAddress: '10.0.0.5', ipAddresses: ['10.0.0.5'], guestOS: 'Rocky 9', snapshotCount: 1, snapshotOldestTs: NOW - 40 * 86_400_000 },
     { id: 'vcA:vm-2', name: 'db-=01', vcenterId: 'vcA', host: 'esx-a1', cluster: 'CL1', folder: 'vm/Prod', powerState: 'POWERED_OFF', cpuCount: 2, memMB: 4096, ipAddress: '10.0.0.5' },
-    { id: 'vcB:vm-9', name: 'b-01', vcenterId: 'vcB', powerState: 'POWERED_ON' },
+    { id: 'vcA2:vm-1', name: 'a2-01', vcenterId: 'vcA2', host: 'esx-a2', powerState: 'POWERED_ON', ipAddress: '10.0.8.8', ipAddresses: ['10.0.8.8'] },
+    { id: 'vcB:vm-9', name: 'b-01', vcenterId: 'vcB', host: 'esx-b1', powerState: 'POWERED_ON', ipAddress: '172.16.5.5', ipAddresses: ['172.16.5.5'] },
   ];
-  return { vcenters: [vcA, vcB], hosts, vms, datastores: [{ id: 'vcA:ds1', vcenterId: 'vcA', name: 'ds1', type: 'VMFS', capacityGB: 1000, freeGB: 50, usedGB: 950, usagePct: 95 }] };
+  return { vcenters: [vcA, vcA2, vcB], hosts, vms, datastores: [{ id: 'vcA:ds1', vcenterId: 'vcA', name: 'ds1', type: 'VMFS', capacityGB: 1000, freeGB: 50, usedGB: 950, usagePct: 95 }] };
 }
 
 let smtp = null;
-async function setup({ contacts, includeAdmin = false } = {}) {
+async function setup({ contacts, includeAdmin = false, files, mailCfg } = {}) {
   if (!smtp) smtp = await fakeSmtp();
-  writeJson('mail.json', { enabled: true, smtp: { host: '127.0.0.1', port: smtp.port, startTls: false, user: '', password: '', from: 'portal@corp.local', timeoutMs: 5000 }, defaultTo: ['ops@corp.local'], kinds: {}, rateLimitPerHour: 0 });
-  writeJson('datacenters.json', { datacenters: [{ id: 'dcA', name: 'A 법인' }], assign: { vcA: 'dcA' } });
+  writeJson('mail.json', mailCfg || { enabled: true, smtp: { host: '127.0.0.1', port: smtp.port, startTls: false, user: '', password: '', from: 'portal@corp.local', timeoutMs: 5000 }, defaultTo: ['ops@corp.local'], kinds: {}, rateLimitPerHour: 0 });
   try { fs.rmSync(path.join(TMP, 'asset-mail-state.json')); } catch { /* 없음 */ }
   writeJson('asset-mail.json', { enabled: false, contacts: contacts ?? [
-    { id: 'c1aaaaaa', scope: 'corp', vcenterId: 'vcA', name: 'A 관리', email: 'a-admin@corp.local', edition: 'admin' },
-    { id: 'c2aaaaaa', scope: 'corp', vcenterId: 'vcA', name: 'A 서비스', email: 'a-svc@corp.local', role: 'svc', edition: 'normal' },
+    { id: 'c1aaaaaa', scope: 'corp', corpId: 'dc:dcA', name: 'A 관리', email: 'a-admin@corp.local', edition: 'admin' },
+    { id: 'c2aaaaaa', scope: 'corp', corpId: 'dc:dcA', name: 'A 서비스', email: 'a-svc@corp.local', role: 'svc', edition: 'normal' },
     { id: 'c3aaaaaa', scope: 'all', name: '전체', email: 'lead@corp.local', edition: 'normal' },
-  ], includeAdmin });
+  ], includeAdmin, ...(files ? { files } : {}) });
   const { store } = await import('../src/store.js');
   store.snapshot = { source: 'live', generatedAt: new Date(NOW).toISOString(), ...fixture() };
   const S = await import('../src/assetmail/service.js');
   const mailSettings = await import('../src/mail/settings.js');
-  mailSettings._resetForTest?.();
+  mailSettings.invalidate();   // 메일 설정 캐시를 버린다(파일을 바꿨다)
   S._resetForTest();
   smtp.st.mails.length = 0;
   return S;
 }
 
-test('⑧ 실제 회차 — 법인 × 판본 메일에 압축 파일 · 일반 판본은 관리자 전용 부분 뺌 · 전 법인 요약 · 기록에 주소 없음', async () => {
+test('⑧ 실제 회차 — 법인 × 판본 메일에 압축 파일 · vCenter 둘인 법인은 vCenter 마다 파일 · 일반 판본은 관리자 전용 부분 뺌 · 전 법인 요약 · 기록에 주소 없음', async () => {
   const S = await setup();
   const r = await S.runAssetMail({ slot: NOW, manual: true, by: 'tester', now: NOW });
   assert.equal(r.state, 'sent', JSON.stringify(r));
   const mails = smtp.st.mails;
   const toOf = (m) => m.rcpt.slice().sort().join(',');
-  const corpA = mails.filter((m) => /vcenter-a/.test(m.subject));
-  assert.equal(corpA.length, 2, `법인 A 는 판본 둘: ${mails.map((m) => m.subject).join(' | ')}`);
+  const corpA = mails.filter((m) => /corp-seoul/.test(m.subject));
+  assert.equal(corpA.length, 2, `법인 서울은 판본 둘: ${mails.map((m) => m.subject).join(' | ')}`);
   const adminMail = corpA.find((m) => /관리자 판본/.test(m.subject)); const normalMail = corpA.find((m) => !/관리자 판본/.test(m.subject));
   assert.equal(toOf(adminMail), 'a-admin@corp.local');
   assert.equal(toOf(normalMail), 'a-svc@corp.local,lead@corp.local', '법인 일반 ∪ 전체 법인 일반');
-  const corpB = mails.filter((m) => /vcenter-b/.test(m.subject));
+  const corpB = mails.filter((m) => /corp-poland/.test(m.subject));
   assert.equal(corpB.length, 1); assert.equal(toOf(corpB[0]), 'lead@corp.local', '법인 담당자가 없는 법인도 전체 법인 담당자는 받는다');
   const sum = mails.filter((m) => /전 법인 요약/.test(m.subject));
   assert.equal(sum.length, 1); assert.equal(toOf(sum[0]), 'lead@corp.local'); assert.equal(attachmentsOf(sum[0].raw).length, 0, '요약은 첨부 없음');
+  assert.equal(mails.length, 4);
 
   const [za] = attachmentsOf(adminMail.raw);
-  assert.match(za.name, /^infra-assets_vcenter-a_\d{8}_admin\.zip$/);
+  assert.match(za.name, /^infra-assets_corp-seoul_\d{8}_admin\.zip$/);
   const fa = unzip(za.buf);
-  assert.ok(fa.has('00_README_요약.xlsx') && fa.has('01_VM.xlsx') && fa.has('02_가상화호스트.xlsx'), [...fa.keys()].join(','));
+  const keysA = [...fa.keys()];
+  // vCenter 둘 — VM · 호스트 · IP 대장은 vCenter 마다 파일(이름 뒤에 vCenter) · 장비류는 법인 기준 한 번
+  for (const n of ['00_README_요약.xlsx', '01_VM_vcenter-a.xlsx', '01_VM_vcenter-a2.xlsx', '02_가상화호스트_vcenter-a.xlsx', '02_가상화호스트_vcenter-a2.xlsx', '03_물리서버.xlsx']) assert.ok(fa.has(n), `${n} 없음: ${keysA.join(',')}`);
+  assert.equal(keysA.filter((n) => n.startsWith('03_')).length, 1, '물리 서버는 법인 기준 한 파일');
   const [zn] = attachmentsOf(normalMail.raw);
-  assert.match(zn.name, /^infra-assets_vcenter-a_\d{8}\.zip$/);
+  assert.match(zn.name, /^infra-assets_corp-seoul_\d{8}\.zip$/);
   const fn = unzip(zn.buf);
   const rmA = await readXlsx(fa.get('00_README_요약.xlsx')); const rmN = await readXlsx(fn.get('00_README_요약.xlsx'));
   const cellsOf = (ws) => { const o = []; ws.eachRow((row) => o.push(row.values.slice(1).map((v) => (v && typeof v === 'object' ? v.text ?? '' : v)))); return o; };
   assert.match(String(cellsOf(rmA.getWorksheet('목차'))[0][0]), /관리자 판본/);
   assert.match(String(cellsOf(rmN.getWorksheet('목차'))[0][0]), /일반 판본/);
-  assert.ok(cellsOf(rmN.getWorksheet('판본 안내')).some((r) => r[2] === '뺌'), '일반 판본은 관리자 전용 부분을 뺐다고 밝힌다');
+  assert.ok(cellsOf(rmN.getWorksheet('판본 안내')).some((row) => row[2] === '뺌 · 가림'), '일반 판본은 관리자 전용 부분을 빼거나 가렸다고 밝힌다');
   if (fn.has('03_물리서버.xlsx')) {
     const p = await readXlsx(fn.get('03_물리서버.xlsx'));
     assert.ok(!p.worksheets.some((w) => w.name === '물리 서버 전체'), '일반 판본에는 물리 서버 전체 시트가 없다');
-    assert.ok(!cellsOf(p.getWorksheet('베어메탈')).some((r) => r.includes('iDRAC 주소')), '일반 판본 베어메탈에는 iDRAC 열이 없다');
+    assert.ok(!cellsOf(p.getWorksheet('베어메탈')).some((row) => row.includes('iDRAC 주소')), '일반 판본 베어메탈에는 iDRAC 열이 없다');
   }
-  const vmWb = await readXlsx(fa.get('01_VM.xlsx'));
-  assert.ok(cellsOf(vmWb.getWorksheet('데이터')).some((r) => r.includes('app-01')), 'VM 파일에 그 법인 VM');
-  assert.ok(!cellsOf(vmWb.getWorksheet('데이터')).some((r) => r.includes('b-01')), '다른 법인 VM 은 없다');
+  const vmText = await xlsxText(fa.get('01_VM_vcenter-a.xlsx'));
+  assert.match(vmText, /app-01/, 'VM 파일에 그 vCenter 의 VM');
+  assert.ok(!/a2-01|b-01/.test(vmText), '다른 vCenter · 다른 법인 VM 은 없다');
+  assert.match(await xlsxText(fa.get('01_VM_vcenter-a2.xlsx')), /a2-01/);
   const st = S.assetMailStatus();
-  assert.equal(st.history[0].state, 'sent'); assert.equal(st.history[0].mails, 4);
+  assert.equal(st.history[0].state, 'sent'); assert.equal(st.history[0].mails, 4); assert.equal(st.history[0].corps, 2);
   assert.ok(!JSON.stringify(st).includes('@'), '상태 · 기록에는 주소를 싣지 않는다(개수만)');
-  // 다음 회차 비교 기준을 남겼다
+  // 다음 회차 비교 기준 — 법인마다 · vCenter 마다
   const saved = JSON.parse(fs.readFileSync(path.join(TMP, 'asset-mail-state.json'), 'utf8'));
-  assert.deepEqual(Object.keys(saved.marks).sort(), ['vcA', 'vcB']); assert.equal(saved.marks.vcA.vms['vcA:vm-1'], 'app-01');
+  assert.deepEqual(Object.keys(saved.marks).sort(), ['dc:dcA', 'dc:dcB']);
+  assert.deepEqual(Object.keys(saved.marks['dc:dcA'].vcs).sort(), ['vcA', 'vcA2']);
+  assert.equal(saved.marks['dc:dcA'].vcs.vcA.vms['vcA:vm-1'], 'app-01');
+  assert.ok(saved.counts['dc:dcA'].admin['vm@vcA'] >= 2, JSON.stringify(saved.counts['dc:dcA']));
 });
 
-test('⑧-2 회차 — 받는 사람 없음은 건너뜀(기록) · 한 법인만 보내기는 요약 없음 · 겹치면 busy', async () => {
+test('⑧-2 회차 — 받는 사람 없음은 건너뜀(기록) · 첫 수집 전 · 한 법인만 보내기는 요약 없음 · 겹치면 busy', async () => {
   let S = await setup({ contacts: [] });
   const none = await S.runAssetMail({ slot: NOW, manual: true, now: NOW });
   assert.equal(none.state, 'skipped'); assert.equal(none.code, 'no-recipients'); assert.equal(smtp.st.mails.length, 0);
@@ -346,17 +429,20 @@ test('⑧-2 회차 — 받는 사람 없음은 건너뜀(기록) · 한 법인�
   assert.equal(init.state, 'skipped'); assert.equal(init.code, 'initial'); assert.equal(smtp.st.mails.length, 0);
   store.snapshot = keep;
   S = await setup();
-  const one = await S.runAssetMail({ slot: NOW, manual: true, vcenterId: 'vcB', now: NOW });
-  assert.equal(one.state, 'sent'); assert.equal(smtp.st.mails.length, 1, '법인 B 한 통만 — 요약 없음');
+  const one = await S.runAssetMail({ slot: NOW, manual: true, corpId: 'dc:dcB', now: NOW });
+  assert.equal(one.state, 'sent', JSON.stringify(one)); assert.equal(smtp.st.mails.length, 1, '법인 폴란드 한 통만 — 요약 없음');
+  assert.match(smtp.st.mails[0].subject, /corp-poland/);
   const st = JSON.parse(fs.readFileSync(path.join(TMP, 'asset-mail-state.json'), 'utf8'));
-  assert.ok(!st.marks?.vcB, '한 법인 수동 발송은 다음 회차 비교 기준을 옮기지 않는다');
+  assert.ok(!st.marks?.['dc:dcB'], '한 법인 수동 발송은 다음 회차 비교 기준을 옮기지 않는다');
   const p1 = S.runAssetMail({ slot: NOW, manual: true, now: NOW });
   const p2 = await S.runAssetMail({ slot: NOW, manual: true, now: NOW });
   assert.equal(p2.state, 'busy');
+  const dlBusy = await S.buildCorpZip('dc:dcA', 'normal');
+  assert.equal(dlBusy.status, 409, '회차 중에는 내려받기를 만들지 않는다(반증 F10)');
   await p1;
 });
 
-test('⑧-3 시간당 한도 — 자리가 날 때까지 기다리고, 시한을 넘기면 false · 수동은 예비분을 쓰지 않는다', async () => {
+test('⑧-3 시간당 한도 — 자리가 날 때까지 기다리고, 시한을 넘기면 false · 수동은 예비분을 쓰지 않는다 · 멈추면 바로 false', async () => {
   const S = await setup();
   let calls = 0; let t = 0;
   const status = () => ({ rateLimitPerHour: 60, attemptsLastHour: calls++ < 2 ? 55 : 10 });
@@ -366,6 +452,8 @@ test('⑧-3 시간당 한도 — 자리가 날 때까지 기다리고, 시한을
   assert.equal(await S.waitForMailSlot({ status: () => ({ rateLimitPerHour: 60, attemptsLastHour: 59 }), now: () => t, maxMs: 60_000 }), false, '시한을 넘기면 false(조용히 버리지 않고 호출부가 기록)');
   assert.equal(await S.waitForMailSlot({ manual: true, status: () => ({ rateLimitPerHour: 60, attemptsLastHour: 55 }), now: () => t }), true, '수동은 알림 예비분까지 쓴다');
   assert.equal(await S.waitForMailSlot({ status: () => ({ rateLimitPerHour: 0, attemptsLastHour: 999 }) }), true, '한도 0 = 제한 없음');
+  const ac = new AbortController(); ac.abort();
+  assert.equal(await S.waitForMailSlot({ signal: ac.signal, status: () => ({ rateLimitPerHour: 60, attemptsLastHour: 59 }), now: () => t }), false, '멈춘 회차는 기다리지 않는다');
   S._setSleepForTest(null);
 });
 
@@ -409,24 +497,128 @@ test('⑨ 라우터 — 관리자 + 전체 범위 · 저장 400(field) · 상태
   const g = await call('GET', '/tools/asset-mail');
   assert.equal(g.status, 200);
   assert.equal(g.body.files.length, 13); assert.equal(g.body.settings.contacts.length, 3);
-  assert.deepEqual(g.body.corps.map((c) => c.id), ['vcA', 'vcB']);
+  assert.deepEqual(g.body.corps.map((c) => [c.id, c.name, c.vcenters]), [['dc:dcB', 'corp-poland', 1], ['dc:dcA', 'corp-seoul', 2]]);
   assert.ok(!JSON.stringify(g.body.status).includes('@'), '상태에는 주소 없음');
-  assert.equal(g.body.status.plan.mails, 2 + 1 + 1, '법인 A 판본 둘 + 법인 B + 요약');
-  const bad = await call('PUT', '/tools/asset-mail', { settings: { contacts: [{ scope: 'corp', vcenterId: 'vcZ', email: 'z@corp.local' }] } });
-  assert.equal(bad.status, 400); assert.equal(bad.body.field, 'contacts.0.vcenterId');
+  assert.equal(g.body.status.plan.mails, 2 + 1 + 1, '법인 서울 판본 둘 + 법인 폴란드 + 요약');
+  const bad = await call('PUT', '/tools/asset-mail', { settings: { contacts: [{ scope: 'corp', corpId: 'dc:nope', email: 'z@corp.local' }] } });
+  assert.equal(bad.status, 400); assert.equal(bad.body.field, 'contacts.0.corpId');
   const ok = await call('PUT', '/tools/asset-mail', { settings: { enabled: true, days: [1], time: '07:00' } });
   assert.equal(ok.status, 200, JSON.stringify(ok.body)); assert.equal(ok.body.settings.contacts.length, 3, '담당자를 보내지 않은 저장이 담당자를 지우지 않는다');
   assert.equal(ok.body.status.next.length, 3);
-  const dl = await call('POST', '/tools/asset-mail/download', { vcenterId: 'vcA', edition: 'normal' });
-  assert.equal(dl.status, 200); assert.match(dl.headers.get('content-disposition'), /infra-assets_vcenter-a_\d{8}\.zip/);
-  assert.ok(unzip(dl.body).has('00_README_요약.xlsx'));
-  assert.equal((await call('POST', '/tools/asset-mail/download', { vcenterId: 'vcA', edition: 'root' })).status, 400);
-  assert.equal((await call('POST', '/tools/asset-mail/download', { vcenterId: 'nope', edition: 'admin' })).status, 404);
+  const dl = await call('POST', '/tools/asset-mail/download', { corpId: 'dc:dcA', edition: 'normal' });
+  assert.equal(dl.status, 200, String(dl.body)); assert.match(dl.headers.get('content-disposition'), /infra-assets_corp-seoul_\d{8}\.zip/);
+  const dlFiles = unzip(dl.body);
+  assert.ok(dlFiles.has('00_README_요약.xlsx') && dlFiles.has('01_VM_vcenter-a2.xlsx'), [...dlFiles.keys()].join(','));
+  assert.equal((await call('POST', '/tools/asset-mail/download', { corpId: 'dc:dcA', edition: 'root' })).status, 400);
+  assert.equal((await call('POST', '/tools/asset-mail/download', { corpId: 'nope', edition: 'admin' })).status, 404);
   const csv = await call('GET', '/tools/asset-mail/contacts.csv');
   assert.equal(csv.status, 200); assert.match(csv.body.toString('utf8'), /묶음,법인,이름,메일/);
+  assert.match(csv.body.toString('utf8'), /corp-seoul/, '법인은 이름으로 내보낸다');
   const parsed = await call('POST', '/tools/asset-mail/contacts/parse', { text: csv.body.toString('utf8') });
   assert.equal(parsed.status, 200, JSON.stringify(parsed.body)); assert.equal(parsed.body.contacts.length, 3);
+  assert.deepEqual(parsed.body.contacts.map((c) => c.corpId).sort(), ['', 'dc:dcA', 'dc:dcA']);
   const badCsv = await call('POST', '/tools/asset-mail/contacts/parse', { text: '묶음,메일\n그룹,a@corp.local\n' });
   assert.equal(badCsv.status, 400); assert.equal(badCsv.body.errors.length, 1);
-  assert.equal((await call('POST', '/tools/asset-mail/send', { vcenterId: 'nope' })).status, 404);
+  assert.equal((await call('POST', '/tools/asset-mail/send', { corpId: 'nope' })).status, 404);
+});
+
+/* ── ⑩ 반증 회귀 ────────────────────────────────────────────────────── */
+test('⑩ 반증 회귀 — 일반 판본에 iDRAC 주소 · 장비 오류의 주소가 없다(F1 · F3) · 다른 법인 · 귀속 없는 스캔 발견이 섞이지 않는다(F2)', async () => {
+  await setup();
+  const { store } = await import('../src/store.js');
+  const SS = await import('../src/ipam/scanStore.js');
+  // 중앙 자체 스캐너(법인 둘을 직접 수집 → 귀속 판정 'multiple' — 어느 법인에도 넣지 않는다) · 법인 B 로 지정된 엣지
+  SS.mergeScanResults([{ ip: '172.16.5.77', hostname: 'corpB-secret-db', openPorts: [1433], services: ['mssql'] }], NOW, '__local__');
+  SS.saveScanSettings('edge-b', { datacenterId: 'dcB' });
+  SS.mergeScanResults([{ ip: '172.16.9.9', hostname: 'corpB-edge-found', openPorts: [22] }], NOW, 'edge-b');
+  (await import('../src/ipam/scanDatacenterSource.js')).invalidateScanDatacenters();   // 스캔 설정 저장 라우트가 하는 것과 같이(판정 기억 10초)
+  const ST = await import('../src/storage/store.js');
+  ST.putSnapshot({ deviceId: 'st1', ok: false, error: 'connect ETIMEDOUT 10.44.0.9:443', collectedAt: NOW - 60_000 });
+  const { getDb } = await import('../src/idrac/db.js');
+  (await getDb()).insert('10.9.9.9', 350, NOW - 60_000);
+
+  const B = await import('../src/assetmail/build.js');
+  const S = await import('../src/assetmail/service.js');
+  const { corps, assign } = await S.corpListAsync(store.snapshot);
+  const corpA = corps.find((c) => c.id === 'dc:dcA');
+  const ctx = await B.corpContext(corpA, { snap: store.snapshot, now: NOW, settings: R.settingsOf({}), assign });
+  const built = await B.buildCorpFiles(ctx, ['admin', 'normal']);
+  const textByEd = {};
+  for (const ed of ['admin', 'normal']) {
+    textByEd[ed] = {};
+    for (const f of built.editions[ed]) if (f.buffer) textByEd[ed][f.fileKey] = await xlsxText(f.buffer);
+  }
+  const all = (ed) => Object.entries(textByEd[ed]);
+  // F1 — iDRAC 주소로 된 서버 이름은 관리자 판본에만(03 물리 서버 · 12 전력)
+  const leakN = all('normal').filter(([, t]) => t.includes('10.9.9.9')).map(([k]) => k);
+  assert.deepEqual(leakN, [], `일반 판본에 iDRAC 주소: ${leakN.join(',')}`);
+  assert.ok(all('admin').some(([k, t]) => k === 'phys' && t.includes('10.9.9.9')), '관리자 판본 03 에는 그 서버가 있다(검사가 헛돌지 않게)');
+  assert.ok(all('admin').some(([k, t]) => k === 'power' && t.includes('10.9.9.9')), '관리자 판본 12 에도 그 서버가 있다');
+  // 일반 판본은 빼지 않고 이름만 가린다 — 서비스 태그로 같은 장비를 찾을 수 있다
+  assert.match(textByEd.normal.phys, /\(이름 가림\) \| — \| BMTAG1/, '일반 판본 03 — 이름 가림 · 서비스 태그는 그대로');
+  assert.match(textByEd.normal.power, /\(이름 가림\) \| 350/, '일반 판본 12 — 이름 가림 · 전력 값은 그대로');
+  // F3 — 장비 수집 오류 문구(관리 주소가 든다)는 어느 판본에도 싣지 않는다
+  for (const ed of ['admin', 'normal']) {
+    const t = textByEd[ed].storage || '';
+    assert.ok(t.includes('unity-a'), `${ed} 05 에 장비가 있다`);
+    assert.ok(!t.includes('10.44.0.9'), `${ed} 05 에 장비 주소: ${t.split('\n').filter((l) => l.includes('10.44.0.9')).join(' / ')}`);
+  }
+  // F2 — 다른 법인 · 귀속 없는 스캔 발견은 이 법인의 07 IP 대장 · 08 IP 스캔에 없다
+  for (const ed of ['admin', 'normal']) {
+    for (const [k, t] of all(ed)) {
+      for (const bad of ['172.16.5.77', 'corpB-secret-db', '172.16.9.9', 'corpB-edge-found', '172.16.5.5', 'b-01']) {
+        assert.ok(!t.includes(bad), `${ed} ${k} 에 다른 법인 값 ${bad}`);
+      }
+    }
+  }
+  // 법인 B 쪽에는 그 엣지 발견이 있다(검사가 헛돌지 않게)
+  const corpB = corps.find((c) => c.id === 'dc:dcB');
+  const ctxB = await B.corpContext(corpB, { snap: store.snapshot, now: NOW, settings: R.settingsOf({ files: Object.fromEntries(R.FILE_KEYS.filter((k) => k !== 'readme' && k !== 'ipScan').map((k) => [k, false])) }), assign });
+  const builtB = await B.buildCorpFiles(ctxB, ['normal']);
+  const scanB = builtB.editions.normal.find((f) => f.key === 'ipScan');
+  assert.equal(scanB.state, 'ok', JSON.stringify({ ...scanB, buffer: undefined }));
+  assert.match(await xlsxText(scanB.buffer), /172\.16\.9\.9/);
+  // KPI — 판본마다(반증 F7): 물리 서버 수는 관리자 판본에만
+  assert.equal(built.kpis.normal.physical, null);
+  assert.ok(built.kpis.admin.physical >= 1, JSON.stringify(built.kpis.admin));
+});
+
+test('⑩-2 반증 회귀 — 못 읽은 vCenter 는 0 이 아니다(F5) · 파일은 못 읽음 · KPI 는 부분 합 표시', async () => {
+  await setup();
+  const { store } = await import('../src/store.js');
+  const snap = fixture();
+  snap.vcenters[1] = { ...snap.vcenters[1], status: 'error', error: 'connect ETIMEDOUT' };   // vcA2 — 연결 실패
+  snap.vms = snap.vms.filter((v) => v.vcenterId !== 'vcA2'); snap.hosts = snap.hosts.filter((h) => h.vcenterId !== 'vcA2');
+  store.snapshot = { source: 'live', generatedAt: new Date(NOW).toISOString(), ...snap };
+  const B = await import('../src/assetmail/build.js');
+  const S = await import('../src/assetmail/service.js');
+  const { corps, assign } = await S.corpListAsync(store.snapshot);
+  const corpA = corps.find((c) => c.id === 'dc:dcA');
+  const ctx = await B.corpContext(corpA, { snap: store.snapshot, now: NOW, settings: R.settingsOf({}), assign });
+  const prevMarks = { at: NOW - 7 * 86_400_000, vcs: { vcA: { vms: { 'vcA:vm-1': 'app-01' }, hosts: {} }, vcA2: { vms: { 'vcA2:vm-1': 'a2-01' }, hosts: {} } } };
+  const built = await B.buildCorpFiles(ctx, ['normal'], { prevMarks });
+  const vmA2 = built.editions.normal.find((f) => f.fileKey === 'vm@vcA2');
+  assert.equal(vmA2.state, 'unread', '못 읽은 vCenter 의 VM 파일은 못 읽음(0대 아님)');
+  assert.equal(vmA2.buffer, undefined);
+  assert.equal(built.kpis.normal.partial, true); assert.deepEqual(built.kpis.normal.unreadVcs, ['vcenter-a2']);
+  assert.equal(built.kpis.normal.vms, 2, '읽은 vCenter 만 센다');
+  assert.deepEqual(built.marks.vcs.vcA2, prevMarks.vcs.vcA2, '못 읽은 vCenter 의 표식은 지난 것을 이어 받는다');
+  assert.deepEqual(built.changes.vmRemoved, [], "못 읽은 vCenter 의 VM 을 '없어짐' 으로 세지 않는다");
+  assert.deepEqual(built.changes.vmAdded, ['db-=01']);
+  assert.deepEqual(built.changes.skippedVcs, ['vcenter-a2']);
+  const M = await import('../src/assetmail/mailHtml.js');
+  const body = M.renderCorpMail({ corpName: 'corp-seoul', vcNames: ['vcenter-a', 'vcenter-a2'], edition: 'normal', at: NOW, dateLabel: 'x', part: 1, parts: 1, zipName: 'a.zip', zipBytes: 1,
+    inZip: built.editions.normal.map((f) => f.fileKey), files: built.editions.normal.slice(1), kpis: built.kpis.normal, changes: built.changes, schedule: { enabled: false } });
+  assert.match(body.text, /vcenter-a2/, '메일 본문이 못 읽은 vCenter 를 밝힌다');
+  assert.match(body.text, /≥\s*2|2\s*이상|≥2/, `부분 합은 '≥' 로: ${body.text.split('\n').slice(0, 12).join(' / ')}`);
+});
+
+test('⑩-3 반증 회귀 — SMTP 인증 거부면 회차를 멈춘다(F4 — 메일마다 로그인해 계정을 잠그지 않는다)', async () => {
+  const bad = await fakeSmtp({ rejectAuth: true });
+  const S = await setup({ mailCfg: { enabled: true, smtp: { host: '127.0.0.1', port: bad.port, startTls: false, user: 'u', password: 'p', from: 'portal@corp.local', timeoutMs: 5000 }, defaultTo: ['ops@corp.local'], kinds: {}, rateLimitPerHour: 0 },
+    files: Object.fromEntries(R.FILE_KEYS.filter((k) => k !== 'readme').map((k) => [k, false])) });
+  const r = await S.runAssetMail({ slot: NOW, manual: true, by: 'tester', now: NOW });
+  assert.equal(bad.st.authTries, 1, `로그인 시도 ${bad.st.authTries}번 — 첫 거부에서 멈춘다`);
+  assert.equal(r.state, 'failed'); assert.equal(r.code, 'auth-stopped');
+  assert.equal(r.mails, 0);
 });

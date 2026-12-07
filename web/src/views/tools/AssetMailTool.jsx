@@ -4,8 +4,8 @@ import { Loading, ErrorBox } from '../../components/ui.jsx';
 import { STable } from '../../components/STable.jsx';
 import Select from '../../components/Select.jsx';
 import {
-  SKIP_TEXT, STATE_TEXT, STATE_TONE, EDITION_TEXT, ROLE_TEXT, SCOPE_TEXT, DAY_LABELS, daysText, contactIssue, planCount, settingsDirty,
-  newContact, historyText, runningText, slotText,
+  STATE_TEXT, STATE_TONE, EDITION_TEXT, ROLE_TEXT, SCOPE_TEXT, DAY_LABELS, daysText, contactIssue, planCount, settingsDirty,
+  newContact, historyText, runningText, slotText, corpLabel,
 } from './assetMailText.js';
 
 /**
@@ -14,6 +14,7 @@ import {
  * 사용자 요청(2026-12-07): 법인별 VM · 가상화 호스트 · 베어메탈 · 물리 서버 · IP 스캔 · IP 대장 … 가장 상세한 목록을 매주 1회 지정한 사람에게.
  *   결정 8가지 — 담당자 추가 기능(전체 법인 담당자 · 법인 담당자) · 엣지 법인 기준 IP 스캔 대역별 시트 · IP 대장 대역별 시트 · 호스트별 시트 ·
  *   하드웨어는 관리자 판본만 · GPU · 추가 항목 전부 · 법인마다 엑셀 13개를 압축 파일 하나로. 승인 시안 ①(설정 화면).
+ *   법인 = DataCenter(구현 중 사용자 결정) — 법인 하나에 vCenter 가 여럿이면 VM · 호스트 · IP 대장은 vCenter 마다 파일. 담당자는 법인(corpId)을 고른다.
  *
  * ⚠ 폴링하지 않는다 — 마운트 1회 + 버튼. 회차가 진행 중일 때만 상태(가벼운 /status)를 5초마다 본다.
  * ⚠ 훅은 전부 조기 return 위에 둔다(React #310). 문구에 백틱 금지.
@@ -28,13 +29,13 @@ export default function AssetMailTool() {
   const [msg, setMsg] = useState(null);
   const [busy, setBusy] = useState('');
   const [q, setQ] = useState('');
-  const [dl, setDl] = useState({ vcenterId: '', edition: 'normal' });
+  const [dl, setDl] = useState({ corpId: '', edition: 'normal' });
   const [csvErrors, setCsvErrors] = useState([]);
   const fileRef = useRef(null);
 
   const load = useCallback(() => fetchJson('/tools/asset-mail').then((r) => {
     setData(r); setForm(JSON.parse(JSON.stringify(r.settings))); setErr(null);
-    setDl((d) => ({ ...d, vcenterId: d.vcenterId || r.corps?.[0]?.id || '' }));
+    setDl((d) => ({ ...d, corpId: d.corpId && (r.corps || []).some((c) => c.id === d.corpId) ? d.corpId : r.corps?.[0]?.id || '' }));
   }).catch((e) => setErr(e)), []);
   useEffect(() => { load(); }, [load]);
 
@@ -50,11 +51,12 @@ export default function AssetMailTool() {
 
   const corpIds = useMemo(() => new Set((data?.corps || []).map((c) => c.id)), [data]);
   const corpName = useMemo(() => new Map((data?.corps || []).map((c) => [c.id, c.name])), [data]);
+  const corpOptions = useMemo(() => (data?.corps || []).map((c) => <option key={c.id} value={c.id}>{corpLabel(c)}</option>), [data]);
   const shown = useMemo(() => {
     const list = (form?.contacts || []).map((c, i) => ({ c, i }));
     const t = q.trim().toLowerCase();
     if (!t) return list;
-    return list.filter(({ c }) => [c.name, c.email, corpName.get(c.vcenterId), SCOPE_TEXT[c.scope]].some((x) => String(x || '').toLowerCase().includes(t)));
+    return list.filter(({ c }) => [c.name, c.email, corpName.get(c.corpId), SCOPE_TEXT[c.scope]].some((x) => String(x || '').toLowerCase().includes(t)));
   }, [form, q, corpName]);
 
   if (err && !data) return <ErrorBox error={err} />;
@@ -64,7 +66,7 @@ export default function AssetMailTool() {
   const offsetMin = data.offsetMin ?? 540;
   const dirty = settingsDirty(form, data.settings);
   const pc = planCount(form, data.corps, data.adminTo);
-  const issues = form.contacts.map((c) => contactIssue(c, corpIds));
+  const issues = form.contacts.map((c) => contactIssue(c, corpIds, form.allowDomains));
   const blocking = issues.filter((x) => x && !/지금 없는 법인/.test(x)).length;
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
   const setContact = (i, patch) => setForm((f) => ({ ...f, contacts: f.contacts.map((c, j) => (j === i ? { ...c, ...patch } : c)) }));
@@ -80,12 +82,12 @@ export default function AssetMailTool() {
       setMsg({ ok: true, text: '저장했습니다.' });
     } catch (e) { setMsg({ ok: false, text: e.message }); } finally { setBusy(''); }
   };
-  const sendNow = async (vcenterId = null) => {
-    const what = vcenterId ? `‘${corpName.get(vcenterId) || vcenterId}’ 법인 하나` : `전 법인(메일 약 ${pc.mails}통)`;
+  const sendNow = async (corpId = null) => {
+    const what = corpId ? `‘${corpName.get(corpId) || corpId}’ 법인 하나` : `전 법인(메일 약 ${pc.mails}통)`;
     if (!window.confirm(`${what}에 지금 보냅니다. 저장된 담당자에게 실제 메일이 나갑니다. 계속할까요?`)) return;
     setBusy('send'); setMsg(null);
     try {
-      const r = await postJson('/tools/asset-mail/send', vcenterId ? { vcenterId } : {});
+      const r = await postJson('/tools/asset-mail/send', corpId ? { corpId } : {});
       if (!r?.ok) { setMsg({ ok: false, text: r?.error || '시작하지 못했습니다.' }); return; }
       setData((x) => ({ ...x, status: r.status }));
       setMsg({ ok: true, text: '보내기를 시작했습니다 — 아래 상태에서 진행을 볼 수 있습니다.' });
@@ -128,7 +130,7 @@ export default function AssetMailTool() {
         <div className="flex gap wrap" style={{ justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
           <div style={{ minWidth: 0, flex: '1 1 420px' }}>
             <div style={{ fontWeight: 700, fontSize: 16 }}>인프라 자산 주간 메일</div>
-            <div style={NOTE}>법인(vCenter)마다 VM · 가상화 호스트 · 물리 서버 · GPU · 스토리지 · 네트워크 장비 · IP 대장 · IP 스캔 · 백업 · 만료 점검 · 주간 변경 · 전력을 엑셀 13개로 만들어 압축 파일 하나로 묶고, 정한 요일 · 시각에 그 법인 담당자와 전체 법인 담당자에게 보냅니다. 하드웨어(iDRAC) 정보는 판본이 ‘관리자’ 인 담당자에게만 들어갑니다.</div>
+            <div style={NOTE}>법인(DataCenter)마다 VM · 가상화 호스트 · 물리 서버 · GPU · 스토리지 · 네트워크 장비 · IP 대장 · IP 스캔 · 백업 · 만료 점검 · 주간 변경 · 전력을 엑셀 13개로 만들어 압축 파일 하나로 묶고, 정한 요일 · 시각에 그 법인 담당자와 전체 법인 담당자에게 보냅니다. 법인에 vCenter 가 여럿이면 VM · 가상화 호스트 · IP 대장은 vCenter 마다 파일입니다. 하드웨어(iDRAC) 정보와 주소로 된 서버 이름은 판본이 ‘관리자’ 인 담당자에게만 들어갑니다.</div>
           </div>
           <div className="flex gap wrap" style={{ gap: 8 }}>
             <button className="tab active" type="button" onClick={save} disabled={!!busy || blocking > 0 || !dirty}>{busy === 'save' ? '저장 중…' : '저장'}</button>
@@ -177,20 +179,21 @@ export default function AssetMailTool() {
           <div style={NOTE}>
             보낼 법인 <b>{pc.corps}</b>곳 / {data.corps.length}곳 · 한 회차 메일 약 <b>{pc.mails}</b>통(법인 × 판본 + 전 법인 요약 {pc.summary}통 · 첨부가 {data.limits?.partMb}MB 를 넘는 법인은 조각마다 한 통 더)<br />
             법인 담당자가 없는 법인 {pc.withoutOwn}곳 — 이 법인들은 전체 법인 담당자만 받습니다.
-            {st.plan?.unknownCorpContacts ? <><br /><span style={{ color: 'var(--amber)' }}>지금 없는 법인(지워진 vCenter)을 가리키는 담당자 {st.plan.unknownCorpContacts}명은 보내지 않습니다.</span></> : null}
+            {st.plan?.unknownCorpContacts ? <><br /><span style={{ color: 'var(--amber)' }}>지금 없는 법인(지워졌거나 DataCenter 지정이 바뀜)을 가리키는 담당자 {st.plan.unknownCorpContacts}명은 보내지 않습니다.</span></> : null}
+            {data.corps.some((c) => !c.dc) ? <><br />DataCenter 에 지정되지 않은 vCenter 는 혼자 한 법인으로 보냅니다 — 스토리지 · 네트워크 · IP 스캔처럼 DataCenter 로 고르는 장비는 그 파일에 없습니다(설정 › DataCenter 에서 지정).</> : null}
           </div>
           <div style={{ fontWeight: 700, margin: '12px 0 6px' }}>압축 파일 내려받기(보내지 않음)</div>
           <div className="flex gap wrap" style={{ gap: 8, alignItems: 'center' }}>
-            <Select className="select" value={dl.vcenterId} onChange={(e) => setDl((d) => ({ ...d, vcenterId: e.target.value }))} aria-label="법인" style={{ minWidth: 0, maxWidth: '100%' }}>
-              {data.corps.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            <Select className="select" value={dl.corpId} onChange={(e) => setDl((d) => ({ ...d, corpId: e.target.value }))} aria-label="법인" style={{ minWidth: 0, maxWidth: '100%' }}>
+              {corpOptions}
             </Select>
             <Select className="select" value={dl.edition} sort={false} onChange={(e) => setDl((d) => ({ ...d, edition: e.target.value }))} aria-label="판본">
               <option value="normal">일반 판본</option><option value="admin">관리자 판본</option>
             </Select>
-            <button className="tab" type="button" onClick={download} disabled={!!busy || !dl.vcenterId || !canCsv()} title={canCsv() ? '그 법인의 엑셀 13개를 지금 만들어 압축 파일로 받습니다(법인 하나에 수십 초).' : CSV_DENIED_NOTE}>{busy === 'dl' ? '만드는 중…' : '내려받기'}</button>
-            <button className="tab" type="button" onClick={() => sendNow(dl.vcenterId)} disabled={!!busy || running || dirty || !dl.vcenterId} title="이 법인 하나만 지금 보냅니다(전 법인 요약은 보내지 않습니다).">이 법인만 보내기…</button>
+            <button className="tab" type="button" onClick={download} disabled={!!busy || running || !dl.corpId || !canCsv()} title={!canCsv() ? CSV_DENIED_NOTE : running ? '메일 회차가 진행 중입니다 — 끝난 뒤에 받으십시오.' : '그 법인의 엑셀을 지금 만들어 압축 파일로 받습니다(법인 하나에 수십 초).'}>{busy === 'dl' ? '만드는 중…' : '내려받기'}</button>
+            <button className="tab" type="button" onClick={() => sendNow(dl.corpId)} disabled={!!busy || running || dirty || !dl.corpId} title="이 법인 하나만 지금 보냅니다(전 법인 요약은 보내지 않습니다).">이 법인만 보내기…</button>
           </div>
-          <div style={{ ...NOTE, marginTop: 6 }}>메일과 같은 파일입니다. 내려받기는 첨부 상한 없이 파일 전부를 한 압축 파일에 담습니다.</div>
+          <div style={{ ...NOTE, marginTop: 6 }}>메일과 같은 파일입니다. 내려받기는 첨부 상한 없이 파일 전부를 한 압축 파일에 담습니다. 메일 회차가 도는 동안에는 받을 수 없습니다.</div>
         </div>
       </div>
 
@@ -218,15 +221,15 @@ export default function AssetMailTool() {
               {shown.map(({ c, i }) => (
                 <tr key={c.id || `new-${i}`}>
                   <td data-sort={c.scope}>
-                    <Select className="select" value={c.scope} sort={false} onChange={(e) => setContact(i, { scope: e.target.value, vcenterId: e.target.value === 'corp' ? (c.vcenterId || data.corps[0]?.id || '') : '' })} aria-label="묶음" style={{ width: 104 }}>
+                    <Select className="select" value={c.scope} sort={false} onChange={(e) => setContact(i, { scope: e.target.value, corpId: e.target.value === 'corp' ? (c.corpId || data.corps[0]?.id || '') : '' })} aria-label="묶음" style={{ width: 104 }}>
                       <option value="corp">법인</option><option value="all">전체 법인</option>
                     </Select>
                   </td>
-                  <td data-sort={corpName.get(c.vcenterId) || ''} style={{ minWidth: 0 }}>
+                  <td data-sort={corpName.get(c.corpId) || ''} style={{ minWidth: 0 }}>
                     {c.scope === 'corp' ? (
-                      <Select className="select" value={c.vcenterId} onChange={(e) => setContact(i, { vcenterId: e.target.value })} aria-label="법인" style={{ width: 190, maxWidth: '100%' }}>
-                        {!corpIds.has(c.vcenterId) && <option value={c.vcenterId}>{`(지금 없음) ${c.vcenterId}`}</option>}
-                        {data.corps.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
+                      <Select className="select" value={c.corpId} onChange={(e) => setContact(i, { corpId: e.target.value })} aria-label="법인" style={{ width: 190, maxWidth: '100%' }}>
+                        {!corpIds.has(c.corpId) && <option value={c.corpId}>{c.corpId ? `(지금 없음) ${c.corpId}` : '법인을 고르세요'}</option>}
+                        {corpOptions}
                       </Select>
                     ) : <span className="muted">모든 법인</span>}
                   </td>

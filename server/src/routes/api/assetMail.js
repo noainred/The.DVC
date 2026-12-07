@@ -10,6 +10,7 @@
 import { fullScopeOnlyWith, requireSettingsOwner } from '../admin/shared.js';
 import { requireRole, requirePerm } from '../../auth/auth.js';
 import { acquireExport } from '../../util/exportBusy.js';
+import { logAudit } from '../../audit.js';
 import { csvLine, CSV_BOM, parseCsvRows } from '../../util/csv.js';
 import { fileStamp, DAY_OFFSET_MIN } from '../../util/dayKey.js';
 import { isEmail, MAIL_LIST_MAX } from '../../isidu/mailRules.js';
@@ -37,7 +38,7 @@ export function registerAssetMail(api) {
     let adminTo = 0;
     try { adminTo = (loadMailCfg().defaultTo || []).filter(isEmail).slice(0, MAIL_LIST_MAX).length; } catch { adminTo = 0; }
     res.set('Cache-Control', 'no-store').json({
-      ok: true, settings: loadAssetMailSettings(), corps: corpList(), status: assetMailStatus(), adminTo,
+      ok: true, settings: loadAssetMailSettings(), corps: corpList().map((c) => ({ id: c.id, name: c.name, vcenters: c.vcIds.length, dc: !!c.dcId })), status: assetMailStatus(), adminTo,
       files: FILES.map(({ key, no, name, label, src, adminParts, fixed }) => ({ key, no, name, label, src: src || '', adminParts: adminParts || '', fixed: !!fixed })),
       limits: { contacts: CONTACTS_MAX, name: NAME_MAX, domains: DOMAINS_MAX, partMb: Math.floor((PART_MAX_BYTES / 1048576) * 10) / 10, changeDays: CHANGE_DAYS, staleBackupDays: STALE_BACKUP_DAYS },
       editions: EDITIONS, roles: ROLES, scopes: SCOPES, skipCodes: SKIP_CODES, viewPath: VIEW_PATH, offsetMin: DAY_OFFSET_MIN,
@@ -60,12 +61,12 @@ export function registerAssetMail(api) {
   /** 지금 보내기(전 법인 또는 한 법인) — 오래 걸리므로 시작만 하고 바로 돌려준다(진행은 /status). 이미 진행 중이면 409. */
   api.post('/tools/asset-mail/send', adminOnly, fullScopeOnly, toolsPerm, requireSettingsOwner, (req, res) => {
     const b = objOf(req.body);
-    const vcenterId = b.vcenterId == null || b.vcenterId === '' ? null : String(b.vcenterId).slice(0, 200);
-    if (vcenterId && !corpList().some((c) => c.id === vcenterId)) return res.status(404).json({ error: 'vCenter를 찾을 수 없습니다.' });
+    const corpId = b.corpId == null || b.corpId === '' ? null : String(b.corpId).slice(0, 210);
+    if (corpId && !corpList().some((c) => c.id === corpId)) return res.status(404).json({ error: '법인을 찾을 수 없습니다.' });
     if (assetMailLoadError()) return res.status(409).json({ error: '설정 파일을 읽지 못해 보내지 않습니다.' });
-    const r = startAssetMailNow(req.user?.username || 'admin', { vcenterId });
+    const r = startAssetMailNow(req.user?.username || 'admin', { corpId });
     if (!r.ok) return res.status(409).json({ error: r.reason, state: r.state });
-    res.locals.auditDetail = `지금 보내기 시작 · ${vcenterId ? `법인 ${vcenterId}` : '전 법인'}`;
+    res.locals.auditDetail = `지금 보내기 시작 · ${corpId ? `법인 ${corpId}` : '전 법인'}`;
     res.status(202).json({ ok: true, state: r.state, status: assetMailStatus() });
   });
 
@@ -80,19 +81,19 @@ export function registerAssetMail(api) {
   api.post('/tools/asset-mail/download', adminOnly, fullScopeOnly, toolsPerm, csvPerm, async (req, res) => {
     res.locals.perfExpectSlow = true;
     const b = objOf(req.body);
-    const vcenterId = String(b.vcenterId || '').slice(0, 200);
+    const corpId = String(b.corpId || '').slice(0, 210);
     const edition = EDITIONS.includes(b.edition) ? b.edition : null;
-    if (!vcenterId || !edition) return res.status(400).json({ error: '법인과 판본(admin · normal)을 고르세요.' });
-    if (!corpList().some((c) => c.id === vcenterId)) return res.status(404).json({ error: 'vCenter를 찾을 수 없습니다.' });
+    if (!corpId || !edition) return res.status(400).json({ error: '법인과 판본(admin · normal)을 고르세요.' });
+    if (!corpList().some((c) => c.id === corpId)) return res.status(404).json({ error: '법인을 찾을 수 없습니다.' });
     const lock = acquireExport('asset-mail.zip', req);
     if (!lock.ok) return res.status(lock.status).json(lock.body);
     const ac = new AbortController();
     res.on('close', () => { if (!res.writableFinished) ac.abort(); });
     try {
-      const r = await buildCorpZip(vcenterId, edition, { signal: ac.signal });
+      const r = await buildCorpZip(corpId, edition, { signal: ac.signal });
       if (ac.signal.aborted) return;
       if (!r.ok) return res.status(r.status).json({ error: r.error });
-      res.locals.auditDetail = `${vcenterId} · ${edition} · 파일 ${r.files.filter((f) => f.bytes).length}개 · ${(r.buffer.length / 1048576).toFixed(1)}MB`;
+      res.locals.auditDetail = `${corpId} · ${edition} · 파일 ${r.files.filter((f) => f.bytes).length}개 · ${(r.buffer.length / 1048576).toFixed(1)}MB`;
       res.setHeader('Content-Type', 'application/zip');
       res.setHeader('Content-Disposition', `attachment; filename="${r.name}"`);
       res.setHeader('Cache-Control', 'no-store');
@@ -105,8 +106,10 @@ export function registerAssetMail(api) {
   });
 
   /** 담당자 CSV 내려받기(저장된 담당자). */
-  api.get('/tools/asset-mail/contacts.csv', adminOnly, fullScopeOnly, toolsPerm, csvPerm, (_req, res) => {
+  api.get('/tools/asset-mail/contacts.csv', adminOnly, fullScopeOnly, toolsPerm, csvPerm, (req, res) => {
     const s = loadAssetMailSettings();
+    // 반증 F11: 사람의 메일 주소 목록을 통째로 내보낸다 — GET 은 감사 미들웨어가 남기지 않으므로 직접 한 줄 남긴다.
+    logAudit({ user: req.user?.username, action: 'asset-mail.contacts.csv', target: 'asset-mail', detail: `담당자 ${s.contacts.length}명`, ip: req.ip || '' });
     const names = new Map(corpList().map((c) => [c.id, c.name]));
     const rows = contactsCsvRows(s.contacts, (id) => names.get(id) || id);
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');

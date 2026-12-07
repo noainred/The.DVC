@@ -9,8 +9,12 @@
  *   5. iDRAC 하드웨어 정보는 관리자에게만(담당자의 '판본' — admin · normal).  6. GPU 포함.  7. 제안한 추가 항목 모두.
  *   8. 법인마다 엑셀 여러 개를 압축 파일 1개로.
  *
- * ── 법인 = vCenter(1:1 — 루트 CLAUDE.md '법인 · vCenter · Bareos 는 1:1:1') ─────────────────────────────
- *  · 담당자의 법인은 vcenterId 로 저장한다. 그 vCenter 가 지워졌으면 담당자는 남기되 '모르는 법인' 으로 세고 보내지 않는다(조용히 지우지 않는다).
+ * ── 법인 = DataCenter(법인 묶음 · datacenter/store.js) — 법인 하나에 vCenter(서비스) 여럿 ─────────────────────────
+ *  · 루트 CLAUDE.md '법인 1 : 데이터센터 N · 서비스(vCenter) N'(11-13 · 11-20 — '법인 = vCenter' 는 옛 가정). 사용자 결정(2026-12-07): **법인(DataCenter) 단위**.
+ *  · 법인 id 는 `dc:<DataCenter id>`. DataCenter 에 지정되지 않은 vCenter 는 혼자 한 법인 `vc:<vCenter id>`(빠뜨리지 않는다 — 장비 시트는 '지정 없음').
+ *  · 압축 파일은 법인마다 1개. 그 안에서 01 VM · 02 가상화 호스트 · 07 IP 대장은 vCenter 마다 한 파일, 나머지는 법인 기준 한 파일(시트에 vCenter 열).
+ *  · 담당자의 법인은 corpId 로 저장한다. 그 법인이 없어졌으면 담당자는 남기되 '모르는 법인' 으로 세고 보내지 않는다(조용히 지우지 않는다).
+ *  · vCenter 가 없는 DataCenter(장비만 있는 법인)는 그 법인 담당자가 있을 때만 보낸다(전 법인 담당자에게 빈 압축 파일 수십 통이 가지 않게).
  *
  * ── 받는 사람(법인 × 판본) ─────────────────────────────────────────────────────────────────────────────
  *  · 법인 A 의 관리자 판본 = A 법인 담당자(관리자) ∪ 전체 법인 담당자(관리자) ∪ (고르면) 통합 관리자(메일 설정의 기본 받는 사람 — 관리자 판본).
@@ -25,6 +29,7 @@
  *  · 첨부 파일 이름은 ASCII 만(공용 SMTP 화이트리스트) — 압축 파일 안의 엑셀 이름은 한글이다(zip UTF-8 플래그).
  */
 import { numOrNull } from '../util/numOrNull.js';
+import { unguardCell } from '../util/csv.js';
 import { isEmail, MAIL_LIST_MAX, normalizeMailList } from '../isidu/mailRules.js';
 import { TIME_RE } from '../isidu/digestRules.js';
 
@@ -44,18 +49,18 @@ export const PART_MAX_BYTES = 5 * 1024 * 1024 - 64 * 1024;
  */
 export const FILES = Object.freeze([
   { key: 'readme', no: '00', name: '00_README_요약.xlsx', label: '목차 · 요약', fixed: true },
-  { key: 'vm', no: '01', name: '01_VM.xlsx', label: 'VM 전체 정보', src: 'VM 전체 정보 내보내기' },
-  { key: 'host', no: '02', name: '02_가상화호스트.xlsx', label: '가상화 호스트 · 클러스터(호스트별 시트)', src: '호스트 · 클러스터 엑셀', adminParts: '호스트 시트의 하드웨어(iDRAC) 묶음' },
-  { key: 'phys', no: '03', name: '03_물리서버.xlsx', label: '베어메탈 · 물리 서버 전체', src: '통합 서버 인벤토리 · 서버 분석', adminParts: '하드웨어(iDRAC) 열 · ‘물리 서버 전체’ 시트' },
+  { key: 'vm', no: '01', name: '01_VM.xlsx', label: 'VM 전체 정보(vCenter 마다 파일)', src: 'VM 전체 정보 내보내기', perVc: true },
+  { key: 'host', no: '02', name: '02_가상화호스트.xlsx', label: '가상화 호스트 · 클러스터(vCenter 마다 파일 · 호스트별 시트)', src: '호스트 · 클러스터 엑셀', adminParts: '호스트 시트의 하드웨어(iDRAC) 묶음', perVc: true },
+  { key: 'phys', no: '03', name: '03_물리서버.xlsx', label: '베어메탈 · 물리 서버 전체', src: '통합 서버 인벤토리 · 서버 분석', adminParts: '하드웨어(iDRAC) 열 · ‘물리 서버 전체’ 시트 · 주소로 된 서버 이름' },
   { key: 'gpu', no: '04', name: '04_GPU.xlsx', label: 'GPU 할당', src: 'GPU 할당율' },
   { key: 'storage', no: '05', name: '05_스토리지.xlsx', label: '데이터스토어 · 스토리지', src: 'vCenter별 스토리지 · 데이터스토어·경로 점검 · 스토리지 모니터링' },
   { key: 'network', no: '06', name: '06_네트워크_전원장비.xlsx', label: '네트워크 · 전원 장비', src: 'Arista CloudVision · SAN 스위치 · PDU' },
-  { key: 'ipLedger', no: '07', name: '07_IP대장.xlsx', label: 'IP 대장(대역별 시트)', src: 'IP관리' },
+  { key: 'ipLedger', no: '07', name: '07_IP대장.xlsx', label: 'IP 대장(vCenter 마다 파일 · 대역별 시트)', src: 'IP관리', perVc: true },
   { key: 'ipScan', no: '08', name: '08_IP스캔.xlsx', label: 'IP 스캔(스캔 대역별 시트)', src: 'IP관리 › 스캔' },
   { key: 'backup', no: '09', name: '09_백업.xlsx', label: '백업', src: 'Backup 현황' },
   { key: 'checks', no: '10', name: '10_만료_점검.xlsx', label: '만료 · 점검', src: '라이선스 · 인증서 · 스냅샷 · 구성 점검 · 중복 IP' },
   { key: 'changes', no: '11', name: '11_주간변경.xlsx', label: '주간 변경', src: 'VM 생성·삭제 · 이동·구성 변경 이력' },
-  { key: 'power', no: '12', name: '12_전력.xlsx', label: '전력', src: '전체 소비 전력' },
+  { key: 'power', no: '12', name: '12_전력.xlsx', label: '전력', src: '전체 소비 전력', adminParts: '주소로 된 서버 이름' },
 ]);
 export const FILE_KEYS = Object.freeze(FILES.map((f) => f.key));
 const FILE_BY_KEY = new Map(FILES.map((f) => [f.key, f]));
@@ -67,6 +72,29 @@ export const ROLES = Object.freeze(['infra', 'svc']);
 export const ROLE_TEXT = Object.freeze({ infra: '인프라', svc: '서비스' });
 export const SCOPES = Object.freeze(['all', 'corp']);
 export const SCOPE_TEXT = Object.freeze({ all: '전체 법인', corp: '법인' });
+// eslint-disable-next-line no-control-regex
+export const CORP_ID_RE = /^(dc|vc):[^\u0000-\u001f\u007f]{1,200}$/;
+
+/**
+ * 법인 목록(순수) — DataCenter(법인 묶음)마다 하나 + DataCenter 에 지정되지 않은 vCenter 마다 하나.
+ * @param {Array<{id,name}>} vcenters 스냅샷 vCenter · @param {Array<{id,name}>} datacenters 등록부 · @param {Record<string,string>} assign vCenter → DataCenter
+ * @returns {Array<{ id:string, name:string, dcId:string, vcIds:string[] }>} 이름 순(vCenter 가 있는 법인 먼저)
+ */
+export function corpsOf(vcenters = [], datacenters = [], assign = {}) {
+  const dcName = new Map((datacenters || []).filter((d) => d && d.id != null).map((d) => [String(d.id), String(d.name || d.id)]));
+  const byDc = new Map([...dcName.keys()].map((id) => [id, []]));
+  const loose = [];
+  for (const v of vcenters || []) {
+    if (!v || v.id == null) continue;
+    const id = String(v.id); const dc = String((assign || {})[id] || '');
+    if (dc && byDc.has(dc)) byDc.get(dc).push(id);
+    else if (dc) { byDc.set(dc, [id]); if (!dcName.has(dc)) dcName.set(dc, dc); }
+    else loose.push(v);
+  }
+  const out = [...byDc.entries()].map(([dc, vcIds]) => ({ id: `dc:${dc}`, name: dcName.get(dc) || dc, dcId: dc, vcIds: vcIds.sort() }));
+  for (const v of loose) out.push({ id: `vc:${v.id}`, name: `${v.name || v.id} (DataCenter 지정 없음)`, dcId: '', vcIds: [String(v.id)] });
+  return out.sort((a, b) => (b.vcIds.length > 0) - (a.vcIds.length > 0) || a.name.localeCompare(b.name, 'ko', { numeric: true }));
+}
 
 /** 보내지 않은 사유 — 웹 assetMailText.SKIP_TEXT 와 1:1(웹 테스트가 이 소스에서 뽑아 대조). */
 export const SKIP_CODES = Object.freeze(['no-recipients', 'no-corps', 'mail-off', 'auth-stopped', 'unreadable', 'rate-limit', 'oversize', 'build-failed', 'initial']);
@@ -103,11 +131,11 @@ export function contactOf(c) {
   if (!isEmail(email)) return null;
   const scope = SCOPES.includes(c.scope) ? c.scope : null;
   if (!scope) return null;
-  const vcenterId = scope === 'corp' ? clean(c.vcenterId, 200) : '';
-  if (scope === 'corp' && !vcenterId) return null;
+  const corpId = scope === 'corp' ? clean(c.corpId, 210) : '';
+  if (scope === 'corp' && !CORP_ID_RE.test(corpId)) return null;
   return {
     id: ID_RE.test(String(c.id || '')) ? String(c.id) : '',
-    scope, vcenterId,
+    scope, corpId,
     name: clean(c.name, NAME_MAX),
     email,
     role: ROLES.includes(c.role) ? c.role : 'infra',
@@ -160,7 +188,7 @@ function idFor(i, email, seen) {
  * 담당자 목록 정규화(저장 경로) — 틀린 칸은 조용히 버리지 않고 오류로 돌려준다.
  * @param {unknown} list
  * @param {{knownCorpIds?:Set<string>|null, prevCorpIds?:Set<string>, allowDomains?:string[]}} o
- *   knownCorpIds: 지금 있는 vCenter id(새로 고른 법인은 여기 있어야 한다). prevCorpIds: 이미 저장돼 있던 담당자의 법인(지워진 vCenter 를
+ *   knownCorpIds: 지금 있는 법인 id(새로 고른 법인은 여기 있어야 한다). prevCorpIds: 이미 저장돼 있던 담당자의 법인(없어진 법인을
  *   가리켜도 그대로 둔다 — 저장 한 번에 다른 담당자가 사라지지 않게).
  * @returns {{contacts:object[]}|{error:string, field:string}}
  */
@@ -180,19 +208,20 @@ export function normalizeContacts(list, { knownCorpIds = null, prevCorpIds = new
     if (r.edition != null && !EDITIONS.includes(r.edition)) return { error: `${at}의 판본(관리자 · 일반)이 잘못됐습니다.`, field: `contacts.${i}.edition` };
     const name = String(r.name ?? '');
     if (name.length > NAME_MAX) return { error: `${at}의 이름은 ${NAME_MAX}자까지입니다.`, field: `contacts.${i}.name` };
-    let vcenterId = '';
+    let corpId = '';
     if (r.scope === 'corp') {
-      vcenterId = String(r.vcenterId ?? '').trim();
-      if (!vcenterId) return { error: `${at}의 법인을 고르세요.`, field: `contacts.${i}.vcenterId` };
-      if (knownCorpIds && !knownCorpIds.has(vcenterId) && !prevCorpIds.has(vcenterId)) return { error: `${at}의 법인(vCenter)을 찾을 수 없습니다.`, field: `contacts.${i}.vcenterId` };
+      corpId = String(r.corpId ?? '').trim();
+      if (!corpId) return { error: `${at}의 법인을 고르세요.`, field: `contacts.${i}.corpId` };
+      if (!CORP_ID_RE.test(corpId)) return { error: `${at}의 법인 형식이 잘못됐습니다.`, field: `contacts.${i}.corpId` };
+      if (knownCorpIds && !knownCorpIds.has(corpId) && !prevCorpIds.has(corpId)) return { error: `${at}의 법인을 찾을 수 없습니다.`, field: `contacts.${i}.corpId` };
     }
-    const key = `${r.scope}|${vcenterId}|${email.toLowerCase()}`;
+    const key = `${r.scope}|${corpId}|${email.toLowerCase()}`;
     if (keys.has(key)) return { error: `${at}: 같은 묶음 · 법인에 같은 주소(${email})가 이미 있습니다.`, field: `contacts.${i}.email` };
     keys.add(key);
     let id = ID_RE.test(String(r.id || '')) && !ids.has(String(r.id)) ? String(r.id) : '';
     if (!id) id = idFor(i, email, ids);
     ids.add(id);
-    out.push({ id, scope: r.scope, vcenterId, name: clean(name, NAME_MAX), email, role: r.role || 'infra', edition: r.edition === 'admin' ? 'admin' : 'normal', enabled: r.enabled !== false });
+    out.push({ id, scope: r.scope, corpId, name: clean(name, NAME_MAX), email, role: r.role || 'infra', edition: r.edition === 'admin' ? 'admin' : 'normal', enabled: r.enabled !== false });
   }
   return { contacts: out };
 }
@@ -230,7 +259,7 @@ export function normalizeSettings(input, prev, now = Date.now(), { knownCorpIds 
     allowDomains = list;
   }
   let contacts = p.contacts;
-  const prevCorpIds = new Set(p.contacts.filter((c) => c.scope === 'corp').map((c) => c.vcenterId));
+  const prevCorpIds = new Set(p.contacts.filter((c) => c.scope === 'corp').map((c) => c.corpId));
   if (input.contacts != null) {
     const r = normalizeContacts(input.contacts, { knownCorpIds, prevCorpIds, allowDomains });
     if (r.error) return r;
@@ -254,7 +283,7 @@ export const scheduleOf = (s) => ({ enabled: s.enabled, days: s.days, time: s.ti
 /**
  * 받는 사람 계획(순수).
  * @param {object} s settingsOf 결과
- * @param {Array<{id:string,name?:string}>} corps 지금 있는 vCenter(법인)
+ * @param {Array<{id:string,name?:string,vcIds?:string[]}>} corps 지금 있는 법인(corpsOf) — vCenter 가 없는 법인은 그 법인 담당자가 있을 때만 보낸다
  * @param {string[]} adminTo 메일 설정의 기본 받는 사람(통합 관리자)
  * @returns {{ corps: Array<{id,name,admin:string[],normal:string[]}>, summaryTo: string[], unknownCorpContacts: number,
  *   disabled: number, blockedDomain: number, corpsWithoutOwn: string[] }}
@@ -272,9 +301,9 @@ export function planDeliveries(s, corps = [], adminTo = []) {
   let unknownCorpContacts = 0;
   for (const c of ok) {
     if (c.scope !== 'corp') continue;
-    if (!known.has(c.vcenterId)) { unknownCorpContacts++; continue; }
-    if (!byCorp.has(c.vcenterId)) byCorp.set(c.vcenterId, { admin: [], normal: [] });
-    byCorp.get(c.vcenterId)[c.edition].push(c.email);
+    if (!known.has(c.corpId)) { unknownCorpContacts++; continue; }
+    if (!byCorp.has(c.corpId)) byCorp.set(c.corpId, { admin: [], normal: [] });
+    byCorp.get(c.corpId)[c.edition].push(c.email);
   }
   const uniq = (list, drop = new Set()) => {
     const out = []; const seen = new Set(drop);
@@ -285,7 +314,10 @@ export function planDeliveries(s, corps = [], adminTo = []) {
   const corpsWithoutOwn = [];
   for (const c of corps) {
     const own = byCorp.get(String(c.id)) || { admin: [], normal: [] };
-    if (!own.admin.length && !own.normal.length) corpsWithoutOwn.push(String(c.id));
+    const hasOwn = own.admin.length > 0 || own.normal.length > 0;
+    const hasVc = !Array.isArray(c.vcIds) || c.vcIds.length > 0;
+    if (!hasVc && !hasOwn) continue;   // vCenter 없는 법인은 그 법인 담당자가 있을 때만
+    if (!hasOwn) corpsWithoutOwn.push(String(c.id));
     const admin = uniq([...own.admin, ...all.admin]);
     const normal = uniq([...own.normal, ...all.normal], new Set(admin.map((a) => a.toLowerCase())));
     if (admin.length || normal.length) out.push({ id: String(c.id), name: c.name || String(c.id), admin, normal });
@@ -314,7 +346,7 @@ export function zipNameOf(corpName, ymd, { edition = 'normal', part = 1, parts =
 
 /**
  * 파일 묶기(순수) — 순서를 지키며 앞에서부터 채운다. readme(있으면)는 모든 조각에 넣는다.
- * @param {Array<{key:string,name:string,bytes:number}>} files 만든 파일(readme 포함)
+ * @param {Array<{key:string,name:string,bytes:number}>} files 만든 파일(readme 포함 — key 는 파일마다 유일: vCenter 마다 파일은 'vm@<vcId>' 꼴)
  * @param {number} limit 조각 한 개의 원본 합계 상한
  * @returns {{ parts: Array<string[]>, oversize: string[] }} parts = 조각마다 파일 key 목록
  */
@@ -341,16 +373,17 @@ const ROLE_IN = { 인프라: 'infra', infra: 'infra', 서비스: 'svc', svc: 'sv
 const EDITION_IN = { 관리자: 'admin', admin: 'admin', '관리자 판본': 'admin', 일반: 'normal', normal: 'normal', '일반 판본': 'normal' };
 const YES_IN = { 예: true, y: true, yes: true, true: true, 1: true, 아니오: false, n: false, no: false, false: false, 0: false };
 
-/** 담당자 → CSV 행(머리 포함). corpName(vcenterId) → 표시 이름. */
+/** 담당자 → CSV 행(머리 포함). corpName(corpId) → 표시 이름. */
 export function contactsCsvRows(contacts, corpName = (id) => id) {
   return [[...CONTACT_CSV_HEAD], ...(Array.isArray(contacts) ? contacts : []).map((c) => [
-    SCOPE_TEXT[c.scope] || c.scope, c.scope === 'corp' ? corpName(c.vcenterId) : '', c.name || '', c.email,
+    SCOPE_TEXT[c.scope] || c.scope, c.scope === 'corp' ? corpName(c.corpId) : '', c.name || '', c.email,
     ROLE_TEXT[c.role] || c.role, c.edition === 'admin' ? '관리자' : '일반', c.enabled === false ? '아니오' : '예',
   ])];
 }
 
 /**
- * CSV 행(머리 포함) → 담당자 입력 목록(정규화는 normalizeContacts 가 한다). 법인 칸은 vCenter 이름 또는 id.
+ * CSV 행(머리 포함) → 담당자 입력 목록(정규화는 normalizeContacts 가 한다). 법인 칸은 법인 이름 또는 id(dc:… · vc:…).
+ * 칸 값은 내보낼 때 수식 가드(작은따옴표)가 붙었을 수 있어 unguardCell 로 되돌린다(왕복 — util/csv.js 규약).
  * @returns {{contacts:object[], errors:string[]}} errors 가 있으면 저장하지 않는다(호출부).
  */
 export function contactsFromCsvRows(rows, corps = []) {
@@ -364,17 +397,17 @@ export function contactsFromCsvRows(rows, corps = []) {
   if (missing.length) return { contacts, errors: [`머리글에 ${missing.join(' · ')} 칸이 없습니다(머리글: ${CONTACT_CSV_HEAD.join(',')}).`] };
   const byName = new Map(); const byId = new Map();
   for (const c of corps) { byId.set(String(c.id), String(c.id)); const n = String(c.name || '').trim().toLowerCase(); if (n && !byName.has(n)) byName.set(n, String(c.id)); }
-  const cell = (r, n) => (idx(n) >= 0 ? String(r[idx(n)] ?? '').trim() : '');
+  const cell = (r, n) => (idx(n) >= 0 ? unguardCell(String(r[idx(n)] ?? '').trim()) : '');
   for (let i = 1; i < list.length; i++) {
     const r = list[i];
     const line = `${i + 1}행`;
     const scope = SCOPE_IN[cell(r, '묶음').replace(/\s+/g, ' ')] || SCOPE_IN[cell(r, '묶음').replace(/\s+/g, '')];
     if (!scope) { errors.push(`${line}: 묶음은 ‘전체 법인’ 또는 ‘법인’ 이어야 합니다.`); continue; }
-    let vcenterId = '';
+    let corpId = '';
     if (scope === 'corp') {
       const raw = cell(r, '법인');
-      vcenterId = byId.get(raw) || byName.get(raw.toLowerCase()) || '';
-      if (!vcenterId) { errors.push(`${line}: 법인 ‘${raw.slice(0, 60)}’ 을 찾을 수 없습니다(vCenter 이름 또는 id).`); continue; }
+      corpId = byId.get(raw) || byName.get(raw.toLowerCase()) || '';
+      if (!corpId) { errors.push(`${line}: 법인 ‘${raw.slice(0, 60)}’ 을 찾을 수 없습니다(법인 이름 또는 id).`); continue; }
     }
     const roleRaw = cell(r, '역할'); const edRaw = cell(r, '판본'); const useRaw = cell(r, '사용').toLowerCase();
     const role = roleRaw ? ROLE_IN[roleRaw.toLowerCase()] || ROLE_IN[roleRaw] : 'infra';
@@ -383,7 +416,7 @@ export function contactsFromCsvRows(rows, corps = []) {
     if (!edition) { errors.push(`${line}: 판본은 ‘관리자’ 또는 ‘일반’ 이어야 합니다.`); continue; }
     const enabled = useRaw ? YES_IN[useRaw] : true;
     if (enabled == null) { errors.push(`${line}: 사용은 ‘예’ 또는 ‘아니오’ 여야 합니다.`); continue; }
-    contacts.push({ scope, vcenterId, name: cell(r, '이름'), email: cell(r, '메일'), role, edition, enabled });
+    contacts.push({ scope, corpId, name: cell(r, '이름'), email: cell(r, '메일'), role, edition, enabled });
   }
   return { contacts, errors };
 }

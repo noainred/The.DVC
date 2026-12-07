@@ -37,7 +37,7 @@ export function corpSubject(m) {
 
 /**
  * 법인 메일 본문.
- * @param {{ corpName:string, vcName?:string, edition:'admin'|'normal', at:number, dateLabel:string, part:number, parts:number,
+ * @param {{ corpName:string, vcNames?:string[], edition:'admin'|'normal', at:number, dateLabel:string, part:number, parts:number,
  *   zipName:string, zipBytes:number, inZip:string[], files: Array<{key,name,state,rows?,note?,readAt?}>, kpis: object,
  *   changes: object|null, schedule: object, manual?:boolean }} m
  */
@@ -45,11 +45,13 @@ export function renderCorpMail(m) {
   const files = Array.isArray(m.files) ? m.files : [];
   const inZip = new Set(m.inZip || []);
   const k = m.kpis || {};
-  const kp = [['VM', k.vms], ['가상화 호스트', k.hosts], ['베어메탈', k.bareMetal], ['물리 서버 전체', k.physical], ['IP 스캔 응답', k.scanUp], ['IP 대장', k.ledger]];
+  // 못 읽은 vCenter 가 있으면 VM · 호스트는 읽은 것만의 수다 — '≥' 로 밝힌다(부분 합). 물리 서버 전체는 관리자 판본만.
+  const ge = (v) => (k.partial && numOrNull(v) != null ? `≥ ${nText(v)}` : nText(v));
+  const kp = [['VM', ge(k.vms)], ['가상화 호스트', ge(k.hosts)], ['베어메탈', nText(k.bareMetal)], ...(m.edition === 'admin' ? [['물리 서버 전체', nText(k.physical)]] : []), ['IP 스캔 응답', nText(k.scanUp)], ['IP 대장', nText(k.ledger)]];
   // 칸은 inline-block(폭 31% · 최소 100px) — 좁은 화면에서 줄바꿈된다(표 칸이면 6칸이 한 줄에 눌린다 — 400px 렌더 확인).
-  const kpiHtml = kp.map(([l, v]) => `<div style="display:inline-block;vertical-align:top;box-sizing:border-box;width:31%;min-width:100px;margin:0 1.5% 8px 0;padding:8px 10px;border:1px solid ${C.border};border-radius:6px;"><div style="font-size:11.5px;color:${C.dim};white-space:nowrap;">${esc(l)}</div><div style="font-size:19px;font-weight:700;color:${C.ink};">${esc(nText(v))}</div></div>`).join('');
+  const kpiHtml = kp.map(([l, v]) => `<div style="display:inline-block;vertical-align:top;box-sizing:border-box;width:31%;min-width:100px;margin:0 1.5% 8px 0;padding:8px 10px;border:1px solid ${C.border};border-radius:6px;"><div style="font-size:11.5px;color:${C.dim};white-space:nowrap;">${esc(l)}</div><div style="font-size:19px;font-weight:700;color:${C.ink};">${esc(v)}</div></div>`).join('');
   const rowsHtml = files.map((f) => {
-    const zipped = inZip.has(f.key) ? '' : (f.state === 'ok' || f.state === 'partial') ? ' · 다른 조각' : '';
+    const zipped = inZip.has(f.fileKey || f.key) ? '' : (f.state === 'ok' || f.state === 'partial') ? ' · 다른 조각' : '';
     return `<tr>${td(esc(f.name))}${td(esc(nText(f.rows)), 'text-align:right;')}${td(`<span style="color:${STATE_COLOR[f.state] || C.dim};font-weight:600;white-space:nowrap;">${esc(STATE_TEXT[f.state] || f.state)}</span>${esc(zipped)}`)}${td(esc(f.note || ''), `color:${C.dim};`)}</tr>`;
   }).join('');
   const bad = files.filter((f) => ['unread', 'partial', 'oversize'].includes(f.state));
@@ -59,8 +61,8 @@ export function renderCorpMail(m) {
   ].map(([l, list]) => `<tr>${td(`${esc(l)} ${esc(String((list || []).length))}`)}${td(esc((list || []).slice(0, 15).join(' · ') + ((list || []).length > 15 ? ` 외 ${list.length - 15}` : '')) || '—')}</tr>`).join('') : '';
   const inner = `
 <div style="font-size:19px;font-weight:700;color:${C.ink};">${esc(m.corpName)} 법인 인프라 자산 목록${m.parts > 1 ? ` <span style="font-size:14px;color:${C.dim};">(${m.part}/${m.parts})</span>` : ''}</div>
-<div style="color:${C.dim};font-size:12.5px;margin-top:4px;line-height:1.6;">기준 ${esc(localStamp(m.at))} (포탈 시각) · vCenter ${esc(m.vcName || m.corpName)} · ${esc(EDITION_TEXT[m.edition] || '')}${m.manual ? ' · 관리자가 보낸 수동 발송' : ''}<br>
-첨부 ${esc(m.zipName)} (${(m.zipBytes / 1048576).toFixed(1)} MB · 엑셀 ${inZip.size}개). 먼저 00_README_요약.xlsx 를 여십시오.</div>
+<div style="color:${C.dim};font-size:12.5px;margin-top:4px;line-height:1.6;">기준 ${esc(localStamp(m.at))} (포탈 시각) · ${(m.vcNames || []).length ? `vCenter ${esc(m.vcNames.join(' · '))}` : 'vCenter 없음'} · ${esc(EDITION_TEXT[m.edition] || '')}${m.manual ? ' · 관리자가 보낸 수동 발송' : ''}<br>
+첨부 ${esc(m.zipName)} (${(m.zipBytes / 1048576).toFixed(1)} MB · 엑셀 ${inZip.size}개). 먼저 00_README_요약.xlsx 를 여십시오.${k.partial ? `<br><span style="color:${C.warnFg};">인벤토리를 못 읽은 vCenter(${esc((k.unreadVcs || []).join(' · '))})는 이번 목록에 없습니다 — 0 이 아닙니다.</span>` : ''}</div>
 <div style="margin-top:14px;font-size:0;">${kpiHtml}</div>
 ${ch ? `<div style="font-size:14px;font-weight:700;margin:16px 0 6px;color:${C.ink};">지난 발송(${esc(localStamp(ch.since))})과 달라진 것</div>
 <table width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;border:1px solid ${C.border};">${changeRows}</table>` : `<div style="color:${C.dim};font-size:12.5px;margin-top:14px;">지난 발송 기록이 없어 달라진 것은 다음 회차부터 적습니다.</div>`}
@@ -73,7 +75,7 @@ ${bad.length ? `<div style="margin-top:14px;border:1px solid ${C.warnLine};backg
     `${m.corpName} 법인 인프라 자산 목록${m.parts > 1 ? ` (${m.part}/${m.parts})` : ''}`,
     `기준 ${localStamp(m.at)} · ${EDITION_TEXT[m.edition] || ''} · 첨부 ${m.zipName}`,
     '',
-    ...kp.map(([l, v]) => `${l}: ${nText(v)}`),
+    ...kp.map(([l, v]) => `${l}: ${v}`),
     '',
     '압축 파일 안의 엑셀:',
     ...files.map((f) => `- ${f.name} — ${nText(f.rows)}줄 · ${STATE_TEXT[f.state] || f.state}${f.note ? ` (${f.note})` : ''}`),

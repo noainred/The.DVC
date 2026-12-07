@@ -2,7 +2,7 @@
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { SKIP_TEXT, STEP_TEXT, isEmail, daysText, planCount, contactIssue, settingsDirty, historyText, runningText, slotText, newContact } from './assetMailText.js';
+import { SKIP_TEXT, STEP_TEXT, isEmail, daysText, planCount, contactIssue, settingsDirty, historyText, runningText, slotText, newContact, domainAllowed, corpLabel } from './assetMailText.js';
 
 const R = await import('../../../../server/src/assetmail/rules.js');
 const M = await import('../../../../server/src/isidu/mailRules.js');
@@ -27,39 +27,56 @@ describe('서버 사본 대조', () => {
   it('요일 글자가 서버와 같다', () => {
     for (const d of [[1], [1, 3, 5], [0, 1, 2, 3, 4, 5, 6], [1, 2, 3, 4, 5], [], [6, 0]]) expect(daysText(d)).toBe(D.daysLabel(d));
   });
-  it('받는 사람 세기(메일 통 수)가 서버 planDeliveries · plannedMailCount 와 같다', () => {
-    const corps = [{ id: 'vcA', name: 'A' }, { id: 'vcB', name: 'B' }, { id: 'vcC', name: 'C' }];
+  it('허용 도메인 판정이 서버와 같다', () => {
+    for (const [e, allow] of [['a@corp.local', []], ['a@corp.local', ['corp.local']], ['a@sub.corp.local', ['corp.local']], ['a@xcorp.local', ['corp.local']], ['a@other.com', ['corp.local', 'other.com']], ['a@CORP.local', ['corp.local']]]) {
+      expect(domainAllowed(e, allow)).toBe(R.domainAllowed(e, allow));
+    }
+  });
+  it('받는 사람 세기(메일 통 수)가 서버 planDeliveries · plannedMailCount 와 같다 — 법인 = DataCenter · 장비만 있는 법인 · 허용 도메인', () => {
+    // 서버는 corpsOf 모양(vcIds) · 화면은 GET 응답 모양(vcenters = 개수) — 같은 법인에서 둘을 만든다
+    const base = [{ id: 'dc:A', name: 'A', vcIds: ['a1', 'a2'] }, { id: 'dc:B', name: 'B', vcIds: ['b1'] }, { id: 'vc:c1', name: 'C', vcIds: ['c1'] }, { id: 'dc:D', name: 'D', vcIds: [] }];
+    const webCorps = base.map((c) => ({ id: c.id, name: c.name, vcenters: c.vcIds.length, dc: c.id.startsWith('dc:') }));
     const cases = [
       { contacts: [] },
-      { contacts: [{ scope: 'corp', vcenterId: 'vcA', email: 'a@corp.local', edition: 'admin' }] },
-      { contacts: [{ scope: 'all', email: 'l@corp.local', edition: 'normal' }, { scope: 'corp', vcenterId: 'vcA', email: 'L@corp.local', edition: 'admin' }] },
-      { contacts: [{ scope: 'corp', vcenterId: 'vcB', email: 'b@corp.local', enabled: false }] },
-      { includeAdmin: true, contacts: [{ scope: 'corp', vcenterId: 'vcC', email: 'c@corp.local' }] },
-      { contacts: [{ scope: 'corp', vcenterId: 'vcGone', email: 'g@corp.local' }, { scope: 'all', email: 'x@corp.local', edition: 'admin' }] },
+      { contacts: [{ scope: 'corp', corpId: 'dc:A', email: 'a@corp.local', edition: 'admin' }] },
+      { contacts: [{ scope: 'all', email: 'l@corp.local', edition: 'normal' }, { scope: 'corp', corpId: 'dc:A', email: 'L@corp.local', edition: 'admin' }] },
+      { contacts: [{ scope: 'corp', corpId: 'dc:B', email: 'b@corp.local', enabled: false }] },
+      { includeAdmin: true, contacts: [{ scope: 'corp', corpId: 'vc:c1', email: 'c@corp.local' }] },
+      { contacts: [{ scope: 'corp', corpId: 'dc:gone', email: 'g@corp.local' }, { scope: 'all', email: 'x@corp.local', edition: 'admin' }] },
+      { contacts: [{ scope: 'all', email: 'x@corp.local' }, { scope: 'corp', corpId: 'dc:D', email: 'd@corp.local' }] },
+      { allowDomains: ['corp.local'], contacts: [{ scope: 'all', email: 'x@other.com' }, { scope: 'corp', corpId: 'dc:B', email: 'b@sub.corp.local' }] },
     ];
     for (const s of cases) {
-      const srv = R.planDeliveries(R.settingsOf({ ...s, contacts: s.contacts.map((c, i) => ({ id: `c${i}xxxxxx`, ...c })) }), corps, s.includeAdmin ? ['ops@corp.local'] : []);
-      const web = planCount(s, corps, s.includeAdmin ? 1 : 0);
-      expect(web.mails).toBe(R.plannedMailCount(srv));
-      expect(web.corps).toBe(srv.corps.length);
-      expect(web.withoutOwn).toBe(srv.corpsWithoutOwn.length);
+      const srv = R.planDeliveries(R.settingsOf({ ...s, contacts: s.contacts.map((c, i) => ({ id: `c${i}xxxxxx`, ...c })) }), base, s.includeAdmin ? ['ops@corp.local'] : []);
+      const web = planCount(s, webCorps, s.includeAdmin ? 1 : 0);
+      expect([web.mails, web.corps, web.withoutOwn], JSON.stringify(s)).toEqual([R.plannedMailCount(srv), srv.corps.length, srv.corpsWithoutOwn.length]);
     }
   });
 });
 
 describe('화면 규칙', () => {
-  it('담당자 문제 — 주소 · 법인 · 지워진 vCenter', () => {
-    const ids = new Set(['vcA']);
+  it('담당자 문제 — 주소 · 허용 도메인 · 법인 · 없어진 법인', () => {
+    const ids = new Set(['dc:A']);
     expect(contactIssue({ scope: 'all', email: 'a@corp.local' }, ids)).toBe('');
     expect(contactIssue({ scope: 'all', email: 'nope' }, ids)).toBe('메일 주소 형식');
-    expect(contactIssue({ scope: 'corp', vcenterId: '', email: 'a@corp.local' }, ids)).toBe('법인을 고르세요');
-    expect(contactIssue({ scope: 'corp', vcenterId: 'vcZ', email: 'a@corp.local' }, ids)).toMatch(/지금 없는 법인/);
+    expect(contactIssue({ scope: 'all', email: 'a@other.com' }, ids, ['corp.local'])).toBe('허용 도메인 밖');
+    expect(contactIssue({ scope: 'corp', corpId: '', email: 'a@corp.local' }, ids)).toBe('법인을 고르세요');
+    expect(contactIssue({ scope: 'corp', corpId: 'dc:Z', email: 'a@corp.local' }, ids)).toMatch(/지금 없는 법인/);
+    expect(contactIssue({ scope: 'corp', corpId: 'dc:A', email: 'a@corp.local' }, ids)).toBe('');
+  });
+  it('법인 글자 — vCenter 수 · 장비만', () => {
+    expect(corpLabel({ name: 'corp-seoul', vcenters: 2 })).toBe('corp-seoul · vCenter 2');
+    expect(corpLabel({ name: 'corp-x', vcenters: 0 })).toBe('corp-x · vCenter 없음');
+    expect(corpLabel({ name: 'n' })).toBe('n');
+    expect(newContact('corp', 'dc:A')).toMatchObject({ scope: 'corp', corpId: 'dc:A' });
+    expect(newContact('all', 'dc:A').corpId).toBe('');
   });
   it('바뀐 칸 판정 — 같은 값이면 false · 담당자 한 칸만 바뀌어도 true', () => {
-    const s = { enabled: true, days: [1], time: '08:00', includeAdmin: false, vmLive: true, files: { vm: true }, allowDomains: [], contacts: [{ id: 'c1', scope: 'all', vcenterId: '', name: '', email: 'a@corp.local', role: 'infra', edition: 'normal', enabled: true }] };
+    const s = { enabled: true, days: [1], time: '08:00', includeAdmin: false, vmLive: true, files: { vm: true }, allowDomains: [], contacts: [{ id: 'c1', scope: 'all', corpId: '', name: '', email: 'a@corp.local', role: 'infra', edition: 'normal', enabled: true }] };
     expect(settingsDirty(JSON.parse(JSON.stringify(s)), s)).toBe(false);
     expect(settingsDirty({ ...s, contacts: [{ ...s.contacts[0], edition: 'admin' }] }, s)).toBe(true);
     expect(settingsDirty({ ...s, contacts: [...s.contacts, newContact()] }, s)).toBe(true);
+    expect(settingsDirty({ ...s, contacts: [{ ...s.contacts[0], scope: 'corp', corpId: 'dc:A' }] }, s)).toBe(true);
   });
   it('기록 · 진행 글자 · 시각', () => {
     expect(historyText({ state: 'sent', corps: 3, mails: 7 })).toBe('법인 3곳 · 메일 7통');
