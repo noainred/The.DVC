@@ -74,7 +74,18 @@ function save() {
 }
 export function listFlows({ includeDeleted = false } = {}) { return load().flows.filter((f) => includeDeleted || f.state !== 'deleted').map((f) => ({ ...f })); }
 export function flowChecks() { return { ...load().checks }; }
-export function lastShowCycle() { return _lastCycle ? { ..._lastCycle } : null; }
+/**
+ * 마지막 카운터 주기 요약. G7 반증 7회차(S-2 — 재현): 데모 계정 판본(routes/api/sanFlow.js sanFlowShownTo)이 사람 스위치의 회차 수 · 건너뜀 사유를 받았다 —
+ *   스위치마다 결과 하나(시작 · 건너뜀 사유)를 기억하고, 보일 스위치(shown — (deviceId) → bool)만 센다. shown 이 없으면 전부(관리자 판본 — 예전과 같은 값).
+ */
+export function lastShowCycle(shown = null) {
+  if (!_lastCycle) return null;
+  const rows = typeof shown === 'function' ? _lastCycle.outcomes.filter(([id]) => shown(id)) : _lastCycle.outcomes;
+  const skipped = {}; let started = 0;
+  for (const [, o] of rows) { if (o === CYCLE_STARTED) started += 1; else skipped[o] = (skipped[o] || 0) + 1; }
+  return { at: _lastCycle.at, devices: rows.length, started, skipped };
+}
+const CYCLE_STARTED = Symbol('started');
 export function _resetFlowsForTest() { _reg = null; for (const j of _jobs.values()) if (j.timer) clearTimeout(j.timer); _jobs.clear(); _lastCycle = null; }
 /**
  * v3.76.0 데모 정리(mock/demo/purge.js 가 live 에서 부른다): 데모 시드(만든 사람 `demo-seed`)가 데모 스위치(mock-san-)에 만든 플로우 기록과
@@ -431,8 +442,11 @@ export function scheduleFlowShows(deviceOf, { user = '주기 수집', canDelegat
   const lastOf = (flows) => Math.min(...flows.map((f) => Number(f.lastTryAt || f.lastAt || 0)));
   const order = [...byDev.entries()].sort((a, b) => lastOf(a[1]) - lastOf(b[1]));
   const skipped = {}; let started = 0;
-  const skip = (k) => { skipped[k] = (skipped[k] || 0) + 1; };
+  const outcomes = [];   // [deviceId, CYCLE_STARTED | 건너뜀 사유] — 스위치마다 하나(lastShowCycle 이 판본별로 센다)
+  let cur = '';
+  const skip = (k) => { skipped[k] = (skipped[k] || 0) + 1; outcomes.push([cur, k]); };
   for (const [devId, flows] of order) {
+    cur = devId;
     const dev = deviceOf(devId);
     if (!dev) { skip('등록부에 없음'); continue; }
     if (dev.enabled === false) { skip('꺼짐'); continue; }
@@ -441,11 +455,11 @@ export function scheduleFlowShows(deviceOf, { user = '주기 수집', canDelegat
     let stop = null; try { stop = sanAuthGuard.authStopFor(dev) || (typeof stoppedOf === 'function' ? stoppedOf(dev.id) : null); } catch { stop = null; }
     if (stop) { skip('인증 실패 정지'); continue; }
     const r = startFlowJob({ device: dev, action: 'show', flows: flows.slice(0, 16), user, periodic: true, canDelegate });
-    if (!r.issue) started += 1;
+    if (!r.issue) { started += 1; outcomes.push([devId, CYCLE_STARTED]); }
     else if (r.issue === 'periodic-full') skip('주기 작업 상한');
     else skip(/진행 중/.test(r.issue) ? '진행 중 작업' : '거부');
   }
-  _lastCycle = { at: Date.now(), devices: byDev.size, started, skipped };
+  _lastCycle = { at: Date.now(), outcomes };
   const sig = JSON.stringify(skipped);
   if (Object.keys(skipped).length && _log('skip', sig)) console.warn(`[san-flow] 카운터 주기: ${started}대 시작 · 건너뜀 ${Object.entries(skipped).map(([k, v]) => `${k} ${v}`).join(' · ')}`);
   return started;

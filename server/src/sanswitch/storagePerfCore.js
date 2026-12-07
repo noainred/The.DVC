@@ -17,7 +17,8 @@ import { checkArray, summarizeChecks, CHECK_ITEMS } from './storagePerfCheck.js'
 import { checkInputFor } from './arraySideLoad.js';
 import { localSnapshots as sanLocalSnaps } from './store.js';
 import { edgeSanSwitchSnapshots } from '../central/sanSwitchEdge.js';
-import { buildFabrics } from './attribution.js';
+import { aliasOfSnap } from './attribution.js';
+import { createYielder } from '../util/timeSlice.js';
 import { normWwn } from './zoning.js';
 import { islCluesFor, islClueText } from './islClue.js';
 import { dailySeries } from '../storage/db.js';
@@ -120,7 +121,16 @@ const ALIAS_MEMO_MAX = 4;
 const _aliasMemo = new Map(); // memoKey → aliasOf(Map) — 넣은 순서가 오래된 순
 function aliasMemoGet(k) { const v = _aliasMemo.get(k); if (v) { _aliasMemo.delete(k); _aliasMemo.set(k, v); } return v || null; }
 function aliasMemoSet(k, v) { _aliasMemo.set(k, v); while (_aliasMemo.size > ALIAS_MEMO_MAX) _aliasMemo.delete(_aliasMemo.keys().next().value); }
-export function _resetAliasMemoForTest() { _aliasMemo.clear(); }
+/** 스냅샷 하나의 별칭 지도 — (장비, 수집 시각)별 기억(스위치 수 × 2 정도 — 상한 SNAP_ALIAS_MAX · 오래된 것부터 버린다). */
+const SNAP_ALIAS_MAX = 512;
+const _snapAlias = new Map();
+function snapAliasOf(snap) {
+  const k = `${snap.deviceId}\u0001${snap.collectedAt || 0}`;
+  let v = _snapAlias.get(k);
+  if (!v) { v = aliasOfSnap(snap); _snapAlias.set(k, v); while (_snapAlias.size > SNAP_ALIAS_MAX) _snapAlias.delete(_snapAlias.keys().next().value); }
+  return v;
+}
+export function _resetAliasMemoForTest() { _aliasMemo.clear(); _snapAlias.clear(); }
 export async function aliasLookupFor(ctx) {
   const snapOf = new Map();
   try {
@@ -137,9 +147,14 @@ export async function aliasLookupFor(ctx) {
   let aliasOf = aliasMemoGet(memoKey);
   if (!aliasOf) {
     aliasOf = new Map();
+    // v3.80(2026-12-04 프로파일 확정 — 목록 조립 한 번 359ms 멈춤): 별칭만 쓰는데 buildFabrics 로 역할 분류(두 색칠)까지 돌렸고, 데모처럼 스냅샷 시각이
+    //   매번 바뀌면 위 기억이 맞지 않아 매번 전 스위치를 한 덩어리로 해석했다. 이제 스냅샷마다 별칭만(aliasOfSnap — 같은 해석 코어) · (장비, 수집 시각)별 기억 ·
+    //   스위치 사이 시간 기준 양보. 합치는 순서(먼저 나온 별칭)는 예전과 같다(picked 순서).
+    const y = createYielder(15);
     try {
-      for (const f of buildFabrics(picked.map((x) => ({ ...x.s, name: x.name, datacenterId: x.datacenterId })))) {
-        for (const [w, a] of f.aliasOf || []) { const k = normWwn(w); if (k && a && !aliasOf.has(k)) aliasOf.set(k, String(a).slice(0, 120)); }
+      for (const x of picked) {
+        await y();
+        for (const [w, a] of snapAliasOf(x.s)) { const k = normWwn(w); if (k && a && !aliasOf.has(k)) aliasOf.set(k, String(a).slice(0, 120)); }
       }
       aliasMemoSet(memoKey, aliasOf);
     } catch { /* 조닝 해석 실패 — 별칭 없음(기억하지 않는다 — 다음 요청이 다시 해 본다) */ }

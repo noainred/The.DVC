@@ -182,7 +182,7 @@ test('⑥ 오프라인 패키지가 계정 메뉴 래퍼를 담고 install/unins
   assert.match(read('packaging/offline/install.sh'), /\/usr\/local\/bin\/vmware-portal-users/);
   assert.match(read('packaging/offline/uninstall.sh'), /"\$PREFIX\/app\/user-admin\.sh"/, '이 설치본을 가리킬 때만 링크를 지운다');
   const sh = read('user-admin.sh');
-  assert.match(sh, /sudo -u "\$RUN_USER"/, 'root 로 실행하면 서비스 계정으로 강등');
+  assert.match(sh, /vp_as_user "\$RUN_USER"/, 'root 로 실행하면 서비스 계정으로 강등(runuser → setpriv — 보안 잔여 11-27 G2 후속: sudo 는 키를 기록에 남겼다)');
   assert.match(sh, /rc -eq 10/, '도구가 재시작을 고르면 래퍼가 재시작');
   assert.ok((fs.statSync(path.join(root, 'user-admin.sh')).mode & 0o111) !== 0, '실행 권한');
 });

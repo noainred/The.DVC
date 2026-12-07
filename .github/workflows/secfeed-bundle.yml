@@ -46,7 +46,7 @@ on:
 permissions: {}
 
 env:
-  NODE_VERSION: '22.23.2'
+  NODE_VERSION: '22.23.5'
   BUNDLE_TAG: secfeed-bundle
   KEEP: '14'
 

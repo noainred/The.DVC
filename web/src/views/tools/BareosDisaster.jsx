@@ -13,6 +13,7 @@ import { Loading, ErrorBox } from '../../components/ui.jsx';
 import { STable } from '../../components/STable.jsx';
 import Select from '../../components/Select.jsx';
 import { requireChanged } from '../changeResult.js';
+import { demoOmitNote } from '../demoOmitText.js';   // 보안 잔여 11-27 G7: 데모 계정 판본에서 뺀 회차 안내(사람이 등록한 Director 의 회차)
 import { Note, ReadGuide } from './BareosBits.jsx';
 import { withRelayWait, outcomeUnknown, unknownOutcomeText, whenText, levelLabel } from './bareosText.js';
 import { pickBlock, dsText, capacityText, bulkRestoreOutcome } from './bareosRestoreText.js';
@@ -65,6 +66,7 @@ export default function BareosDisaster({ d, reload, onBatch = null }) {
   const [assign, setAssign] = useState({});
   const [runs, setRuns] = useState(null);
   const [runsErr, setRunsErr] = useState(null);
+  const [runsNote, setRunsNote] = useState(null);   // G7: 데모 계정 판본에서 뺀 회차 수(서버 demoMasked.runs — 그 법인 것만)
   const [runPlan, setRunPlan] = useState(null);
   const [runPlanErr, setRunPlanErr] = useState(null);
   const genRuns = useRef(0);
@@ -89,13 +91,13 @@ export default function BareosDisaster({ d, reload, onBatch = null }) {
   const loadRuns = () => {
     const g = ++genRuns.current;
     if (!vc) return;
-    fetchJson(`${BASE}/dr/runs`, { vcenterId: vc }).then((r) => { if (g === genRuns.current) { setRuns(r.runs || []); setRunsErr(null); } }).catch((e) => { if (g === genRuns.current) setRunsErr(e); });
+    fetchJson(`${BASE}/dr/runs`, { vcenterId: vc }).then((r) => { if (g === genRuns.current) { setRuns(r.runs || []); setRunsNote(demoOmitNote(r, 'runs')); setRunsErr(null); } }).catch((e) => { if (g === genRuns.current) setRunsErr(e); });
   };
   // 법인을 바꾸면 그 법인 것만 — 앞 법인의 지점 · 고르기 · 짝짓기 · 단계 · 회차를 남기지 않는다
   useEffect(() => {
     genPts.current++; genPrev.current++; genPlan.current++;
     setPts(null); setPtsErr(null); setPtsProg(null); setPicked(new Set()); setMap({}); setPreview(null); setDone(null); setConfirm('');
-    setWaves([drNewWave(0, 10)]); setAssign({}); setRunPlan(null); setRunPlanErr(null); setRuns(null); setRunsErr(null); pickTouched.current = false;
+    setWaves([drNewWave(0, 10)]); setAssign({}); setRunPlan(null); setRunPlanErr(null); setRuns(null); setRunsNote(null); setRunsErr(null); pickTouched.current = false;
     loadCheck(); loadRuns();
   }, [vc]);   // eslint-disable-line react-hooks/exhaustive-deps
   const run = drCurrentRun(runs, vc);
@@ -114,7 +116,7 @@ export default function BareosDisaster({ d, reload, onBatch = null }) {
   const { data: polledRuns, error: pollErr } = usePolling(run?.state === 'running' ? `${BASE}/dr/runs` : null, { vcenterId: vc }, RUN_POLL_MS);
   useEffect(() => {
     const list = polledRuns?.runs;
-    if (Array.isArray(list) && list.every((r) => String(r.vcenterId) === String(vcRef.current))) { genRuns.current++; setRuns(list); setRunsErr(null); }
+    if (Array.isArray(list) && list.every((r) => String(r.vcenterId) === String(vcRef.current))) { genRuns.current++; setRuns(list); setRunsNote(demoOmitNote(polledRuns, 'runs')); setRunsErr(null); }
   }, [polledRuns]);
 
   const beforeMs = drBeforeMs(beforeText);
@@ -241,6 +243,7 @@ export default function BareosDisaster({ d, reload, onBatch = null }) {
 
       {/* key — 법인 · 회차가 바뀌면 카드 상태(멈추기 확인 · OTP)를 버린다(버그 점검 B5-02 — 다른 법인 회차에 '멈추기 확인' 이 펼쳐진 채 넘어갔다) */}
       <DrRunCard key={run?.id || `none-${vc}`} run={run} err={runsErr || pollErr} onRefresh={loadRuns} onChanged={() => { loadRuns(); reload(); }} />
+      {runsNote && <div className="muted" data-demo-omit="" style={{ fontSize: 12 }}>{runsNote}</div>}
 
       {/* ① 새 vCenter 점검 */}
       <section className="card" style={{ padding: 0, overflow: 'hidden', minWidth: 0 }} data-dr-check="">

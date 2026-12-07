@@ -18,6 +18,7 @@ import '../util/xlsxSheetPrOrder.js';
 import { BORDER, PAL, fill, styleHeadRow, barText } from '../vcenter/vmXlsxStyle.js';
 import { sheetLink } from '../util/xlsxInternalLink.js';   // 목차 ↔ 법인 시트 링크를 규격 모양(location 만)으로 — 워커가 아니어도 같은 모듈이 건다
 import { FLAT_COLUMNS, MODE_TEXT, UNPLACED_TEXT, locationText, dcText, gpuNoteText, gpuProfText, gpuVmsText, flatRows, CORP_UNKNOWN_TEXT } from './allocTree.js';
+import { yieldTurn } from '../util/timeSlice.js';
 
 export const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 export const ALLOC_XLSX_SHEETS = Object.freeze(['계층 표', '평면 표', '안내', '목차']);
@@ -71,7 +72,7 @@ export function corpSheetNames(corps) {
   return out;
 }
 const PRINT = Object.freeze({ orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, paperSize: 9, margins: { left: 0.4, right: 0.4, top: 0.5, bottom: 0.5, header: 0.2, footer: 0.2 } });
-const yieldLoop = () => new Promise((r) => setImmediate(r));
+const yieldLoop = () => yieldTurn();
 const C = Object.freeze({
   title: 'FF0F2A5F', muted: 'FF475569', alloc: 'FF1D4ED8', spare: 'FF047857', off: 'FFB45309', warn: 'FFB45309',
   kpiBg: 'FFF5F8FF', kpiLine: 'FFD6E2FA', spareBg: 'FFF0FDF9', offBg: 'FFFFFBEB', zebra: 'FFF8FAFC',

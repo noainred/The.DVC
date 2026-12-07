@@ -460,13 +460,18 @@ export const archiveVersionOf = (archivePath) => ARCHIVE_VER_RE.exec(path.basena
 // 릴리스 산출물 이름 전부(번들·el9·cent9·windows) — update-versions.mjs·release-sign.mjs 의 이름 규칙과 같다.
 const ARTIFACT_VER_RE = /^vmware-portal-(?:offline-|win-)?(\d{1,9}\.\d{1,9}\.\d{1,9})(?:\.tar\.gz|\.tgz|\.zip|(?:-[a-z0-9]{1,16})?-x64\.(?:tar\.gz|zip))$/;
 /**
+ * 산출물 파일 이름의 판(못 읽으면 null). 보안 잔여 11-27 G4 후속: 엣지 배포의 설치 패키지 선택 · 낮은 판 거절(agent/deploy.js)이
+ * manifest 를 찾는 아래 판독과 **같은 규칙**으로 판을 읽는다 — 둘이 다르면 '판이 높아 골랐는데 manifest 는 다른 판' 이 된다.
+ */
+export const artifactVersionOf = (p) => ARTIFACT_VER_RE.exec(path.basename(String(p || '')))?.[1] || null;
+/**
  * 산출물 파일 옆의 manifest 경로 — **있을 때만**(없으면 null). 에이전트 원격 배포(agent/deploy.js)가 설치 패키지와 함께
  * 원격 호스트로 올려 install.sh --package/--manifest 로 넘기는 데 쓴다(기존 설치본이 v2.730 이상이면 install.sh 가 확인을 요구한다).
  */
 export function manifestPathForArtifact(p) {
-  const m = ARTIFACT_VER_RE.exec(path.basename(String(p || '')));
-  if (!m) return null;
-  const mp = path.join(path.dirname(p), manifestNameFor(m[1]));
+  const ver = artifactVersionOf(p);
+  if (!ver) return null;
+  const mp = path.join(path.dirname(p), manifestNameFor(ver));
   try { return fs.statSync(mp).isFile() ? mp : null; } catch { return null; }
 }
 

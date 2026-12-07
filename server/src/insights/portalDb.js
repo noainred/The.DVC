@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { config, clampIntervalMs } from '../config.js';
 import { atomicWriteFileSync, preserveCorrupt, safeLoadText } from '../util/atomicWrite.js';
+import { writeFileQueued, flushQueuedSync } from '../util/queuedWrite.js';   // v3.80 3차: 10분 표본 저장은 대기열 원자 쓰기(스레드 풀)
 import { registerStateFile } from '../util/stateFiles.js';
 import { dayIndex } from '../util/dayKey.js';
 import { linregSlope } from '../util/linreg.js';
@@ -303,7 +304,7 @@ const DETAILS = {
     keeps: '포탈 로컬 계정(사용자명·역할·권한·데이터 범위·TOTP 시크릿·비밀번호 해시).',
     writer: '사용자 관리 화면(원자적 쓰기 + 손상 보존)',
     retention: '영구(계정 데이터)',
-    note: '⚠ 크라운주얼 — TOTP 시크릿과 해시가 들어 있다. 백업 아카이브에도 포함되므로 소유자 경계로 보호된다.',
+    note: '⚠ 크라운주얼 — TOTP 시크릿(암호화 정책이면 계정마다 봉인 — 보안 잔여 11-27 M3)과 해시가 들어 있다. 백업 아카이브에도 포함되므로 소유자 경계로 보호된다.',
   },
   'vcenters.json': {
     keeps: 'vCenter 등록 정보(id·이름·호스트 URL·계정/암호·위치·수집 모드).',
@@ -455,9 +456,8 @@ function loadHistory(now = Date.now()) {
 
 function saveHistory() {
   const pack = (map) => Object.fromEntries([...map].map(([p, arr]) => [p, arr.map((x) => [x.at, x.bytes])]));
-  try { atomicWriteFileSync(historyFile(), JSON.stringify({ v: 1, recent: pack(HISTORY), daily: pack(DAILY) })); } catch (e) {
-    console.warn(`[portal-db] 크기 표본을 저장하지 못했습니다: ${e.message}`);
-  }
+  // v3.80 3차: 대기열 원자 쓰기(스레드 풀 — 주 스레드가 fsync 를 기다리지 않는다) · 읽기는 메모리(HISTORY · DAILY)가 진실 · 실패는 대기열이 10분에 한 번 경고하고 다음 표본 · 종료 flush 가 다시 쓴다
+  writeFileQueued(historyFile(), JSON.stringify({ v: 1, recent: pack(HISTORY), daily: pack(DAILY) }), { tag: 'portal-db-size' });
 }
 
 /** 현재 크기를 1회 샘플링해 적재(최근 표본 + 그날의 일 표본 갱신) 후 파일에 남긴다. */
@@ -555,7 +555,7 @@ function trendFor(absPath, sizeBytes = 0) {
 }
 
 /** 테스트 전용 — 메모리 표본을 비우고 다시 읽게 한다. */
-export function _resetDbSizeHistoryForTest() { HISTORY.clear(); DAILY.clear(); _loaded = false; }
+export function _resetDbSizeHistoryForTest() { flushQueuedSync(historyFile()); HISTORY.clear(); DAILY.clear(); _loaded = false; }   // 재시작 흉내 — 대기열 본문은 종료 flush 가 쓴다
 
 /**
  * DB 가 실제로 쌓이는 파일시스템의 여유 공간 — 예측이 디스크를 넘는지 판단하는 기준.

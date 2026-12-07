@@ -162,6 +162,7 @@ export async function backupFacts(ctx) {
         x.veeam = f;
       }
       const b = vc.bareos;
+      if (b && b.mapped === null) nowUnknown.add(`${vc.id}|bareos`);   // 화면 반증 6회차 S6-1: Bareos 설정을 못 읽어 매핑부터 모름 — 빠뜨리지 않고 '모름' 으로
       if (b && b.mapped) {
         // Director 결과를 모르면(인증 정지 · 조회 실패 · 잘린 조회) 원장의 옛 실패를 '지금 실패' 로 세지 않는다 — Detail(backupVmRows)과 같은 판정(판정 축 F4)
         const known = b.resultsKnown === true && b.partial !== true;

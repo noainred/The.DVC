@@ -39,6 +39,8 @@ const FILE = () => path.join(config.dbDir || config.configDir, 'link-check.db');
 import { DAY_OFFSET_MIN, dayKey } from "../util/dayKey.js";
 import { openSqlite, createLockRetry } from '../util/sqliteOpen.js';
 import { chunkedDelete, createPruneFlight } from '../util/chunkedPrune.js';
+import { runSlicedTxn } from '../util/timeSlice.js';
+import { walWriteTurn, withWalTurn, _walReleaseAllSyncForTest } from '../util/walCheckpointer.js';   // v3.82: 체크포인트 · WAL 다시 시작은 워커 — 주 쓰기는 차례를 기다린다   // v3.80: 한 주기 적재를 시간 기준 조각 트랜잭션으로(아래 insertResults)
 const lockRetry = createLockRetry();
 export { DAY_OFFSET_MIN, dayKey };
 const COUNT_CACHE_MS = Math.max(0, envPositive(process.env.LINKCHECK_COUNT_CACHE_MS, 60_000));
@@ -76,7 +78,7 @@ async function openDb() {
   try {
     fs.mkdirSync(path.dirname(FILE()), { recursive: true });
     const { DatabaseSync } = await import('node:sqlite');
-    conn = openSqlite(new DatabaseSync(FILE()));   // busy_timeout 먼저 · 잠금이면 닫고 던진다
+    conn = openSqlite(new DatabaseSync(FILE()), { walWorker: true });   // busy_timeout 먼저 · 잠금이면 닫고 던진다 · v3.82 체크포인트는 워커
     try { fs.chmodSync(FILE(), 0o600); } catch { /* best effort */ }
     conn.exec(`/* ① 주기 요약 — 이 테이블이 가장 크다. 열은 짧게(행 60B 목표). */
       CREATE TABLE IF NOT EXISTS link_sample (
@@ -176,10 +178,46 @@ export async function dbStatus() {
 const F_COL = { dns: 'f_dns', tcp: 'f_tcp', tls: 'f_tls', http: 'f_http', auth: 'f_auth', identity: 'f_identity' };
 
 /**
- * 한 주기 적재. **트랜잭션 1회**로 묶는다(무트랜잭션 대량 write 가 과거 25초 블로킹을 만들었다).
+ * 한 주기 적재. 트랜잭션으로 묶는다(무트랜잭션 대량 write 가 과거 25초 블로킹을 만들었다).
+ * v3.80(2026-12-05 7분 측정 p1 — 기동 95초 170ms 멈춤 귀속): 설정 전수 대상 · 엣지 보고까지 한 주기 수백 건을 **트랜잭션 하나**로 돌았다.
+ *   이제 시간 기준 조각 트랜잭션(`runSlicedTxn` — 조각 사이 COMMIT 뒤에만 양보)이다. 한 결과(표본 · 일 롤업 · 최신값 · 사건)는 한 조각 안이다.
+ *   조각이 실패하면 그 조각만 되돌리고 멈춘다 — 앞 조각은 들어가 있다. 그래서 실패 응답에 **COMMIT 된 결과 수**(`committed`)와
+ *   `partial`(일부는 들어갔다)을 싣는다(반증 3차 확정 1 — 예전 응답은 '0건 저장' 이라 엣지 · 화면이 '이력이 남지 않는다' 고 거짓으로 말했다).
+ *   같은 결과(같은 link_id · **같은 ts**)를 다시 넣으면 표본 PK 의 INSERT OR IGNORE 가 중복으로 세고 롤업 · 최신값 · 사건을 건너뛴다.
+ *   ⚠ 엣지 보고는 ts 를 중앙 수신 시각으로 다시 계산하므로(central/linkCheckEdge.js edgeTsToCentral) 같은 본문을 다시 받으면 ts 가 달라
+ *   이 중복 판정이 먹지 않는다 — 엣지 워커는 재전송하지 않는다(retries 0 · 다음 주기는 새 측정).
+ *   개수는 COMMIT 된 조각만 센다(onCommit — 되돌린 행을 세지 않는다).
+ *   ⚠ **같은 링크가 실린 적재끼리는 호출 순서대로** 돈다(`_inflight` — 반증 3차 의심 2 재현): 조각 사이 양보 때 같은 링크를 쓰는 다른 적재가
+ *   끼면 옛 시각 실패가 새 시각 성공 뒤에 사건(fail-start)만 남기고 'recovered' 가 빠졌다. 링크가 겹치지 않는 적재(엣지 보고 ↔ 중앙 주기 —
+ *   링크 이름공간이 다르다)는 서로 기다리지 않는다 — 반증 4차: 모듈 전체를 한 줄로 세우면 엣지 보고 응답이 진행 중인 큰 중앙 적재 전체만큼
+ *   늦었다(인위 부하에서 최대 약 2.9초). 도착 순서 자체가 뒤집힌 경우(새 시각 보고가 먼저 호출됨)는 이 차례가 고치지 않는다(변경 전과 같다).
+ *   차례 대기에는 시한이 없다 — 시한을 두면 순서 보장이 깨진다. 앞 적재가 끝나지 않는 경로가 없어야 한다(getDb 는 진행 중인 open 공유 ·
+ *   조각 양보는 공용 쓰기 차례 + 감시 시한 — 반증 5차가 끝나지 않는 경로를 찾지 못했다). 실제로 겹치는 것은 같은 agent 의 보고 둘이다(중앙 주기는 running 가드로 겹치지 않는다).
  * @param {Array} results `[{ link, verdict, steps, summary, detail, byNode }]`
+ * @returns {Promise<{ok:boolean, inserted:number, events:number, committed?:number, total?:number, partial?:boolean, error?:string}>}
  */
-export async function insertResults(results = [], { byNode = '' } = {}) {
+const _inflight = new Set();   // 진행 중(또는 차례 대기 중)인 적재 — { ids:Set<링크 id>, done:Promise }
+const linkIdOf = (r) => String(r?.link?.id || '').trim();   // insertResultsInner 의 표본 키와 같은 규칙
+function overlaps(a, b) {
+  const [small, large] = a.size <= b.size ? [a, b] : [b, a];
+  for (const k of small) if (large.has(k)) return true;
+  return false;
+}
+export function insertResults(results = [], opts = {}) {
+  const ids = new Set();
+  if (Array.isArray(results)) for (const r of results) { const k = linkIdOf(r); if (k) ids.add(k); }
+  // 먼저 호출된 적재 중 링크가 겹치는 것만 기다린다 — 등록은 동기라 호출 순서가 곧 차례다(셋이 겹치면 셋째는 앞의 둘을 다 기다린다).
+  const before = [];
+  for (const e of _inflight) if (overlaps(e.ids, ids)) before.push(e.done);
+  let release = null;
+  const entry = { ids, done: new Promise((r) => { release = r; }) };
+  _inflight.add(entry);
+  const run = (before.length ? Promise.all(before) : Promise.resolve()).then(() => insertResultsInner(results, opts));
+  // done 은 실패 · 거부에도 풀린다 — 앞 적재의 실패가 뒤 적재를 막지 않게(Promise.all(before) 는 거부되지 않는다)
+  run.finally(() => { _inflight.delete(entry); release(); }).catch(() => { /* 거부는 run 을 받은 호출자가 본다 */ });
+  return run;
+}
+async function insertResultsInner(results = [], { byNode = '' } = {}) {
   const db = await getDb();
   if (!db) return { ok: false, inserted: 0 };
   if (!results.length) return { ok: true, inserted: 0, events: 0 };
@@ -221,79 +259,77 @@ export async function insertResults(results = [], { byNode = '' } = {}) {
       last_ts=MAX(IFNULL(last_ts,0), excluded.last_ts)`);
 
   let inserted = 0; let events = 0; let duplicates = 0; let truncatedN = 0;
-  db.exec('BEGIN');
-  try {
-    for (const r of results) {
-      const id = String(r?.link?.id || '').trim();
-      const ts = iOr(r?.ts ?? Date.now());
-      if (!id || ts == null) continue;
-      const v = r.verdict || {};
-      const st = r.steps || {};
-      const node = String(r.byNode || byNode || '').slice(0, 64);
-      const ok = v.ok ? 1 : 0;
-      const row = [
-        id, ts, ok, String(v.phase || ''), String(v.failKind || ''), String(v.reached || ''),
-        iOr(v.totalMs), iOr(st.dns?.ms), iOr(st.tcp?.ms), iOr(st.tls?.ms), iOr(st.http?.ms),
-        iOr(st.http?.status), iOr(st.tls?.certDaysLeft), node,
-      ];
-      const res = insSample.run(...row);
-      if (!Number(res?.changes)) { duplicates += 1; continue; }
-      inserted += 1;
+  let pi = 0; let pe = 0; let pd = 0; let pt = 0;   // 진행 중 조각의 개수 — COMMIT 뒤(onCommit)에만 합친다
+  const out = await runSlicedTxn(db, results, (r) => {
+    const id = String(r?.link?.id || '').trim();
+    const ts = iOr(r?.ts ?? Date.now());
+    if (!id || ts == null) return;
+    const v = r.verdict || {};
+    const st = r.steps || {};
+    const node = String(r.byNode || byNode || '').slice(0, 64);
+    const ok = v.ok ? 1 : 0;
+    const row = [
+      id, ts, ok, String(v.phase || ''), String(v.failKind || ''), String(v.reached || ''),
+      iOr(v.totalMs), iOr(st.dns?.ms), iOr(st.tcp?.ms), iOr(st.tls?.ms), iOr(st.http?.ms),
+      iOr(st.http?.status), iOr(st.tls?.certDaysLeft), node,
+    ];
+    const res = insSample.run(...row);
+    if (!Number(res?.changes)) { pd += 1; return; }
+    pi += 1;
 
-      // 롤업
-      const fcol = ok ? null : F_COL[String(v.phase || '')];
-      const f = { f_dns: 0, f_tcp: 0, f_tls: 0, f_http: 0, f_auth: 0, f_identity: 0 };
-      if (fcol) f[fcol] = 1;
+    // 롤업
+    const fcol = ok ? null : F_COL[String(v.phase || '')];
+    const f = { f_dns: 0, f_tcp: 0, f_tls: 0, f_http: 0, f_auth: 0, f_identity: 0 };
+    if (fcol) f[fcol] = 1;
+    /*
+     * ⚠ 응답시간은 **측정된 주기만** 더한다. `totalMs` 가 없거나(도달 0단계) 실패면
+     *   합에도 개수에도 넣지 않는다 — 0 을 더하면 그것이 곧 '0ms 응답' 이라는 거짓이다.
+     * ⚠ `ms_max` 도 측정분만(없으면 NULL → 위 upsert 의 센티널이 되돌린다).
+     */
+    const measured = ok ? n(v.totalMs) : null;
+    upDaily.run(id, dayKey(ts), ok, measured == null ? 0 : Math.round(measured),
+      measured == null ? null : Math.round(measured), measured == null ? 0 : 1,
+      f.f_dns, f.f_tcp, f.f_tls, f.f_http, f.f_auth, f.f_identity, ts);
+
+    // 최신값 + 연속 횟수(같은 상태가 몇 번째인가 — 이슈 분석에서 '언제부터' 를 준다)
+    const prev = selLatest.get(id) || null;
+    const sameState = prev && Number(prev.ok) === ok;
+    const sinceTs = sameState ? (iOr(prev.since_ts) ?? ts) : ts;
+    const streak = sameState ? (iOr(prev.streak) ?? 1) + 1 : 1;
+    upLatest.run(...row, String(r.summary || '').slice(0, 300), sinceTs, streak);
+
+    /*
+     * ⚠⚠ 상세는 **실패이거나 상태가 바뀔 때만** 남긴다(사용자 선택 3단 구조의 핵심).
+     *   성공이 이어지는 주기까지 원문을 남기면 90일 5.1GB 다. 상태 변화는 **정상 복귀도 포함**
+     *   한다 — '언제 돌아왔나' 가 없으면 장애 구간을 못 잡는다.
+     */
+    const changed = !prev || Number(prev.ok) !== ok || String(prev.phase || '') !== String(v.phase || '');
+    if (!ok || changed) {
+      let detail = '';
+      let trunc = 0;
+      try { detail = JSON.stringify(r.detail ?? { steps: st, link: r.link }); } catch { detail = '"(직렬화 실패)"'; }
+      if (detail.length > DETAIL_MAX_BYTES) { detail = detail.slice(0, DETAIL_MAX_BYTES); trunc = 1; pt += 1; }
       /*
-       * ⚠ 응답시간은 **측정된 주기만** 더한다. `totalMs` 가 없거나(도달 0단계) 실패면
-       *   합에도 개수에도 넣지 않는다 — 0 을 더하면 그것이 곧 '0ms 응답' 이라는 거짓이다.
-       * ⚠ `ms_max` 도 측정분만(없으면 NULL → 위 upsert 의 센티널이 되돌린다).
+       * ⚠ **첫 점검을 'recovered'(복구됨) 라 하지 않는다**(v2.552 자체 검증에서 잡은 결함):
+       *   이전 상태가 없으면 무엇에서 복구된 것이 아니다 — 그것은 `first` 다. 장애 구간을
+       *   세는 화면이 없는 복구를 하나 더 세게 된다.
        */
-      const measured = ok ? n(v.totalMs) : null;
-      upDaily.run(id, dayKey(ts), ok, measured == null ? 0 : Math.round(measured),
-        measured == null ? null : Math.round(measured), measured == null ? 0 : 1,
-        f.f_dns, f.f_tcp, f.f_tls, f.f_http, f.f_auth, f.f_identity, ts);
-
-      // 최신값 + 연속 횟수(같은 상태가 몇 번째인가 — 이슈 분석에서 '언제부터' 를 준다)
-      const prev = selLatest.get(id) || null;
-      const sameState = prev && Number(prev.ok) === ok;
-      const sinceTs = sameState ? (iOr(prev.since_ts) ?? ts) : ts;
-      const streak = sameState ? (iOr(prev.streak) ?? 1) + 1 : 1;
-      upLatest.run(...row, String(r.summary || '').slice(0, 300), sinceTs, streak);
-
-      /*
-       * ⚠⚠ 상세는 **실패이거나 상태가 바뀔 때만** 남긴다(사용자 선택 3단 구조의 핵심).
-       *   성공이 이어지는 주기까지 원문을 남기면 90일 5.1GB 다. 상태 변화는 **정상 복귀도 포함**
-       *   한다 — '언제 돌아왔나' 가 없으면 장애 구간을 못 잡는다.
-       */
-      const changed = !prev || Number(prev.ok) !== ok || String(prev.phase || '') !== String(v.phase || '');
-      if (!ok || changed) {
-        let detail = '';
-        let trunc = 0;
-        try { detail = JSON.stringify(r.detail ?? { steps: st, link: r.link }); } catch { detail = '"(직렬화 실패)"'; }
-        if (detail.length > DETAIL_MAX_BYTES) { detail = detail.slice(0, DETAIL_MAX_BYTES); trunc = 1; truncatedN += 1; }
-        /*
-         * ⚠ **첫 점검을 'recovered'(복구됨) 라 하지 않는다**(v2.552 자체 검증에서 잡은 결함):
-         *   이전 상태가 없으면 무엇에서 복구된 것이 아니다 — 그것은 `first` 다. 장애 구간을
-         *   세는 화면이 없는 복구를 하나 더 세게 된다.
-         */
-        const evName = !ok ? (changed ? 'fail-start' : 'fail') : (prev ? 'recovered' : 'first');
-        insEvent.run(
-          id, ts, evName, ok,
-          String(v.phase || ''), String(v.failKind || ''),
-          prev ? Number(prev.ok) : null, prev ? String(prev.phase || '') : null,
-          String(r.summary || '').slice(0, 300), detail, trunc, node,
-        );
-        events += 1;
-      }
+      const evName = !ok ? (changed ? 'fail-start' : 'fail') : (prev ? 'recovered' : 'first');
+      insEvent.run(
+        id, ts, evName, ok,
+        String(v.phase || ''), String(v.failKind || ''),
+        prev ? Number(prev.ok) : null, prev ? String(prev.phase || '') : null,
+        String(r.summary || '').slice(0, 300), detail, trunc, node,
+      );
+      pe += 1;
     }
-    db.exec('COMMIT');
-  } catch (e) {
-    try { db.exec('ROLLBACK'); } catch { /* */ }
-    return { ok: false, inserted: 0, error: String(e?.message || e).slice(0, 200) };
-  }
+  }, { sliceMs: _sliceMs, maxItems: _maxItems, onCommit: () => { inserted += pi; events += pe; duplicates += pd; truncatedN += pt; pi = 0; pe = 0; pd = 0; pt = 0; }, turn: () => walWriteTurn(db) });
   if (inserted || events) _counts = null;
-  return { ok: true, inserted, events, duplicates, truncated: truncatedN };
+  if (!out.ok) {
+    // committed = COMMIT 된 결과 수(건너뛴 · 중복 행 포함 — 그 조각들은 처리가 끝났다). 0 이면 아무것도 들어가지 않았다.
+    return { ok: false, inserted, events, committed: out.done, total: results.length, partial: out.done > 0, error: String(out.error?.message || out.error).slice(0, 200) };
+  }
+  return { ok: true, inserted, events, duplicates, truncated: truncatedN, ...(out.chunks > 1 ? { chunks: out.chunks } : {}) };
 }
 
 /**
@@ -334,12 +370,12 @@ function pruneOrphanLatest(db, currentIds, olderThanMs = LATEST_ORPHAN_MS, now =
 }
 async function runPrune(db, { sampleDays, eventDays, dailyDays, currentIds = null }) {
   const st = prunePrepared(db);
-  const a = await chunkedDelete(st.sample, [Date.now() - sampleDays * 86_400_000], { label: 'linkcheck.link_sample' });
-  const l = await chunkedDelete(st.latest, [Date.now() - sampleDays * 86_400_000], { label: 'linkcheck.link_latest' });
+  const a = await chunkedDelete(st.sample, [Date.now() - sampleDays * 86_400_000], { label: 'linkcheck.link_sample', turn: () => walWriteTurn(db) });
+  const l = await chunkedDelete(st.latest, [Date.now() - sampleDays * 86_400_000], { label: 'linkcheck.link_latest', turn: () => walWriteTurn(db) });
   let orphan = 0;
-  try { orphan = pruneOrphanLatest(db, currentIds); } catch { /* 진단성 정리 — 실패해도 보존 집행은 계속 */ }
-  const b = await chunkedDelete(st.event, [Date.now() - eventDays * 86_400_000], { label: 'linkcheck.link_event' });
-  const c = await chunkedDelete(st.daily, [dayKey(Date.now() - dailyDays * 86_400_000)], { label: 'linkcheck.link_daily' });
+  try { orphan = await withWalTurn(db, () => pruneOrphanLatest(db, currentIds)); } catch { /* 진단성 정리 — 실패해도 보존 집행은 계속 */ }
+  const b = await chunkedDelete(st.event, [Date.now() - eventDays * 86_400_000], { label: 'linkcheck.link_event', turn: () => walWriteTurn(db) });
+  const c = await chunkedDelete(st.daily, [dayKey(Date.now() - dailyDays * 86_400_000)], { label: 'linkcheck.link_daily', turn: () => walWriteTurn(db) });
   const del = { sample: a.deleted, event: b.deleted, daily: c.deleted, latest: l.deleted + orphan };
   if (del.sample || del.event || del.daily || del.latest) _counts = null;
   // 상한에 걸려 남은 것이 있으면 밝힌다(조용한 상한 금지) — 다음 주기가 이어서 지운다.
@@ -426,8 +462,22 @@ export async function dailyOf({ linkId = '', days = 90 } = {}) {
   } catch { return []; }
 }
 
+/** 한 조각 트랜잭션의 시간 상한(ms) — 시험이 조각 경계를 강제할 때만 바꾼다(0 이면 결과마다 한 조각). */
+let _sliceMs = 15; let _maxItems = Infinity;
+/** 시험 전용 — 조각 시간 · 조각당 결과 수 상한(반증 4차 K5: 결과 여러 건이 한 조각에 담기는 경계를 결정적으로 만들 때). */
+export function _setInsertSliceMsForTest(ms, { maxItems = Infinity } = {}) {
+  _sliceMs = Number.isFinite(ms) && ms >= 0 ? ms : 15;
+  _maxItems = Number.isFinite(maxItems) && maxItems >= 1 ? Math.floor(maxItems) : Infinity;
+}
+
+/** 시험 전용 — 조각 설정 기본값(운영은 시간 기준만 · 조각당 개수 상한 없음 — 반증 5차 T4a)과 진행 중인 적재 수(끝나면 0 — T2 누수). */
+export function _insertSliceConfigForTest() { return { sliceMs: _sliceMs, maxItems: _maxItems }; }
+export function _inflightSizeForTest() { return _inflight.size; }
+
 export function _resetForTest() {
   lockRetry.ok();
   try { _db?.close?.(); } catch { /* */ }
+  _walReleaseAllSyncForTest();   // v3.82: 시험은 닫은 바로 뒤 파일을 지운다 — 워커가 옛 연결을 닫은 뒤에(util/walCheckpointer.js)
   _db = null; _tried = false; _opening = null; _tick = 0; _counts = null;
+  _inflight.clear();
 }

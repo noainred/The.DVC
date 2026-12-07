@@ -32,6 +32,7 @@ import { createYielder } from '../../util/timeSlice.js';   // v2.742(DB-03): 필
 import { todayStamp } from "../../util/dayKey.js";
 import { waitDrain } from '../../util/waitDrain.js'; // v2.783(점검 Q5): 공용 백프레셔 대기(drain·close·error 중 먼저 — 리스너 전부 뗀다)
 import { textFields } from '../../util/coercionTrap.js';   // 163회차: 본문 값이 객체 · 배열이면 String()/Number()/.trim() 이 던져 500 이었다 — 400
+import { yieldTurn } from '../../util/timeSlice.js';
 // v2.643: CSV·텍스트 가져오기/내보내기는 관리자 이상 + 'data.csv' 권한(super_admin 항상, admin 은 권한 설정에서 끌 수 있다).
 const csvPerm = requirePerm('data.csv');
 // v2.732(B4-01): /tools/vclogs/sources — 담당 엣지를 모르는 site vCenter 의 표지(이름을 지어내지 않는다). 아래 라우트 주석 참조.
@@ -117,7 +118,7 @@ export async function exportLogPages(db, f, { max, chunk, onRows, sliceMs = 3_60
         cursor = { ts: last.ts, rid: last.rid };
       }
       if (rows.length < take) return { emitted, truncated: false, aborted: false };
-      await new Promise((resolve) => setImmediate(resolve)); // 이벤트 루프 양보(다른 사용자 요청 처리)
+      await yieldTurn(); // 이벤트 루프 양보(다른 사용자 요청 처리)
     }
   }
   let cursorTs = base.until || null;   // null = 상한 없음(첫 청크만)
@@ -140,7 +141,7 @@ export async function exportLogPages(db, f, { max, chunk, onRows, sliceMs = 3_60
       if (lastTs === cursorTs) tieSkip += same; else { cursorTs = lastTs; tieSkip = same; }
     }
     if (rows.length < take) return { emitted, truncated: false, aborted: false };
-    await new Promise((resolve) => setImmediate(resolve)); // 이벤트 루프 양보(다른 사용자 요청 처리)
+    await yieldTurn(); // 이벤트 루프 양보(다른 사용자 요청 처리)
   }
 }
 
@@ -167,7 +168,7 @@ async function exportFilteredSlices(db, base, { max, chunk, onRows, sliceMs, now
     const go = await onRows(rows);
     if (go === false) return false;
     emitted += rows.length;
-    await new Promise((resolve) => setImmediate(resolve)); // 이벤트 루프 양보(다른 사용자 요청 처리)
+    await yieldTurn(); // 이벤트 루프 양보(다른 사용자 요청 처리)
     return true;
   };
   let first = true;

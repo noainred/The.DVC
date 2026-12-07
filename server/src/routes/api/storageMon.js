@@ -22,7 +22,7 @@ import { buildClientNameIndex, nameClientRows, nameStats } from '../../storage/c
 import { growthMatrix, normalizePeriods, DEFAULT_PERIODS } from '../../storage/growth.js';
 import { GROWTH_SPEC, loadGrowthSettings, saveGrowthSettings } from '../../storage/growthSettings.js';
 import { AREA_LABEL } from '../../storage/onefsCatalog.js';
-import { listDatacenters } from '../../datacenter/store.js';
+import { listDatacenters, datacenterChoices } from '../../datacenter/store.js';
 import { knownAgentNames } from '../../central/knownAgents.js';
 import { devicesToCsv, sampleCsv, parseDevicesCsv, analyzeImport, methodChangeHints,
   devicesToText, sampleText, parseDevicesText, TEXT_FIELDS } from '../../storage/csv.js';
@@ -103,7 +103,7 @@ api.get('/tools/storage', toolsPerm, fullScopeOnly, (req, res) => {
     // 타입 카탈로그에 '수집 방식 목록'을 붙여 내려준다(v2.405) — 등록 폼이 타입별 메뉴를
     // 그 목록으로 그린다. 규칙이 프론트에 복사되지 않게 서버가 단일 소스다.
     types: STORAGE_TYPES.map((t) => ({ ...t, methods: collectMethodsFor(t.type) })),
-    datacenters: (() => { try { return listDatacenters(); } catch { return []; } })(),
+    datacenters: datacenterChoices(),   // G7 반증 6회차 정정: id · 이름만(메모 없음 — datacenter/store.js)
     // 엣지 목록: per-agent 토큰뿐 아니라 중앙과 통신 중인 모든 알려진 엣지를 병합(v2.312 —
     // iDRAC 위임과 동일 소스). 토큰 미발급(공유 CENTRAL_TOKEN) 환경에서도 엣지를 고를 수 있다.
     agents: knownAgentNames(),
@@ -581,13 +581,22 @@ api.get('/tools/storage/devices/import/test/:id', csvPerm, adminOnly, fullScopeO
   res.json({ ok: true, ...run });
 });
 
+/**
+ * 데모 계정 판본 — 장비 하나를 보는 조회는 데모(mock-) 장비만(사람 장비는 404 — 있다는 사실도 알리지 않는다). 판정 코어는 auth/demoGuest.isDemoGuest + mock/demo/storage.isDemoId.
+ * 반증 5회차 M-2(재현): 영역 현황(/areas) · 원문(/areas/json)만 이 가드가 없어 adminOnly 라 operator 판본이 없는데 데모 계정(role admin)이
+ *   사람 장비의 수집 원문(관리 IP · 계정 이름이 실린 API 응답)을 받았다 — 같은 장비 조회(node-load 등)와 같은 가드를 단다.
+ */
+const demoGuard = (req, res, id) => { if (isDemoGuest(req.user) && !isDemoId(id)) { res.status(404).json({ ok: false, error: 'not-found' }); return true; } return false; };
+
 /** 영역별 수집 현황 + 원문(이 노드 DB — 중앙 수집 장비 전용. 엣지 장비 원문은 엣지 DB 에 있음). */
 api.get('/tools/storage/devices/:id/areas', adminOnly, fullScopeOnly, async (req, res) => {
+  if (demoGuard(req, res, String(req.params.id || ''))) return;
   res.json({ db: await dbAvailable(), labels: AREA_LABEL, rows: await areaSummary(req.params.id) });
 });
 
 /** 영역 원문 JSON 1건 — ?endpoint= (DB api_latest 최신본, 512KB 절단 표기). */
 api.get('/tools/storage/devices/:id/areas/json', adminOnly, fullScopeOnly, async (req, res) => {
+  if (demoGuard(req, res, String(req.params.id || ''))) return;
   const row = await areaJson(req.params.id, String(req.query.endpoint || ''));
   if (!row) return res.status(404).json({ ok: false, reason: '해당 엔드포인트의 저장된 원문이 없습니다(엣지 수집 장비면 원문은 엣지 DB 에 있습니다).' });
   res.json({ ok: true, ...row });
@@ -654,7 +663,6 @@ function sampleIntervalOf(dev, devs) {
 }
 /** 원시 보존 밖의 '원시' 창은 시간 요약 1시간 칸으로(원시 폴백이 아니라 요약으로 내려간다 — historyRollup 규약). */
 const kindOutsideRaw = (start, kind, bucketMs, rawCut) => (kind === 'raw' && start < rawCut ? { kind: 'bucket', bucketMs: NL_HOUR_MS } : { kind, bucketMs });
-const demoGuard = (req, res, id) => { if (isDemoGuest(req.user) && !isDemoId(id)) { res.status(404).json({ ok: false, error: 'not-found' }); return true; } return false; };
 
 api.get('/tools/storage/devices/:id/node-load', toolsPerm, fullScopeOnly, async (req, res) => {
   const id = String(req.params.id || '');
@@ -950,7 +958,7 @@ api.get('/tools/storage-growth', toolsPerm, fullScopeOnly, async (req, res) => {
     // 법인·장비 종류 필터용 라벨 원천(v2.532) — 스토리지 모니터링 화면과 **같은 출처**를 쓴다.
     // 화면이 id 를 그대로 보여주면 'dc-wa' 같은 원시 값이 칩에 뜬다.
     types: STORAGE_TYPES.map((t) => ({ type: t.type, label: t.label })),
-    datacenters: (() => { try { return listDatacenters(); } catch { return []; } })(),
+    datacenters: datacenterChoices(),   // G7 반증 6회차 정정: id · 이름만(메모 없음 — datacenter/store.js)
     // 등록돼 있는데 이력이 한 줄도 없는 장비 — 화면이 '빠진 장비' 로 밝힌다(조용히 빼지 않는다).
     noHistory: regDevices.filter((d) => !m.devices.some((x) => x.deviceId === d.id)).map((d) => ({ id: d.id, name: d.name, host: d.host, type: d.type, enabled: d.enabled !== false })),
     ...(admin ? {} : { addressHidden: true }),

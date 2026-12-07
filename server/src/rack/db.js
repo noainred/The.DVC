@@ -18,6 +18,7 @@ import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { config } from '../config.js';
 import { openSqlite, createLockRetry, chmodDbFiles } from '../util/sqliteOpen.js';
+import { inRetryWindow } from '../util/jsonFileRead.js';   // 11d: 재시도 간격 판정은 공용 하나(시계가 뒤로 가도 그 차만큼 늘지 않게 — 125회차 F2)
 import { createYielder } from '../util/timeSlice.js';
 import { placementIssue, overflowOnResize, serialKeyOf, foldWidth, dropInvisible, cleanText, LIMITS } from './layout.js';
 import { tagKeyLength, TAG_KEY_MAX } from './textMask.js';
@@ -572,6 +573,7 @@ let _mat = null;                               // { h:Set, t:Set, over:{h:Set,t:
 let _matGen = 0;
 let _matLoading = null;
 let _matLoadFailAt = 0;
+const MAT_RETRY_MS = 5000;   // 가림 재료 기록을 못 읽은 뒤 다시 읽기까지(반증 11e S1 — 공용 inRetryWindow: 시계가 뒤로 가면 곧바로 다시 읽는다)
 const _matPend = { h: new Map(), t: new Map() };   // 값 → 처음 본 시각(아직 파일에 쓰지 못한 것)
 let _matFlushTimer = null;
 let _matFlushFails = 0;
@@ -593,7 +595,7 @@ const ownStr = (s) => JSON.parse(JSON.stringify(s));
 async function maskLoad() {
   if (_mat) return _mat;
   if (_matLoading) return _matLoading;
-  if (Date.now() - _matLoadFailAt < 5000) throw new MaskUnavailable('가림 재료 기록을 읽지 못했습니다(잠시 뒤 다시 시도합니다).');
+  if (_matLoadFailAt && inRetryWindow(Date.now(), _matLoadFailAt + MAT_RETRY_MS, MAT_RETRY_MS)) throw new MaskUnavailable('가림 재료 기록을 읽지 못했습니다(잠시 뒤 다시 시도합니다).');
   _matLoading = (async () => {
     const db = await need();
     const m = { h: new Set(), t: new Set(), over: { h: new Set(), t: new Set() } };
@@ -1484,6 +1486,7 @@ const nameOf = (p) => p.label || '이름 없는 장비';
 const SEEN_META = 'seenKeys'; const SEEN_VER = 3;   // 2 = 비교 키가 폭에 무관해졌다 · 3 = 보이지 않는 글자도 지운다(9회차 R9C-2) — 다시 채워 새 키를 더한다(옛 키는 남겨 둔다)
 let _seenReady = false;   // 이 핸들에서 시리얼 기록 채우기가 끝났는가(열 때 실패했으면 false — corpSerials 가 다시 시도한다)
 let _seenRetryAt = 0;
+let _seenWait = 0;        // 그 간격의 길이(inRetryWindow — 간격을 건 시각 = _seenRetryAt - _seenWait)
 let _seenFails = 0;       // 읽을 때 다시 채우기가 이어서 실패한 횟수(간격을 늘리는 데 쓴다 — 성공 · 다시 열기에 0)
 const SEEN_RETRY_MAX_DOUBLINGS = 5;   // 30초 × 2^5 = 16분
 /**
@@ -1495,16 +1498,16 @@ const SEEN_RETRY_MAX_DOUBLINGS = 5;   // 30초 × 2^5 = 16분
  *   쓰기가 없는 법인에서 시도가 영영 돌지 않았다(판에만 남은 옛 시리얼이 22분 넘게 조회 계정에 원문) — 캐시도 꺼내기 **앞**에 이것을 부른다(`retrySeenBackfill`).
  */
 function retrySeenWith(db) {
-  if (_seenReady || Date.now() < _seenRetryAt) return;
+  if (_seenReady || inRetryWindow(Date.now(), _seenRetryAt, _seenWait)) return;
   try { tx(db, () => backfillSeen(db)); _seenReady = true; _seenFails = 0; bumpLedger(null); } catch (e) {
     const wait = KEYS_RETRY_MS * 2 ** Math.min(_seenFails, SEEN_RETRY_MAX_DOUBLINGS); _seenFails += 1;
-    _seenRetryAt = Date.now() + wait;
+    _seenRetryAt = Date.now() + wait; _seenWait = wait;
     console.warn(`[rack-db] 시리얼 기록(가림 재료)을 채우지 못했습니다 — ${Math.round(wait / 1000)}초 뒤 다시 시도합니다:`, e.message);
   }
 }
 /** 시리얼 기록 다시 채우기(때가 되었을 때만 — 위 `retrySeenWith`). 법인 시리얼 색인 캐시가 꺼내기 앞에 부른다(14회차 R14L-1). */
 export async function retrySeenBackfill() {
-  if (_seenReady || Date.now() < _seenRetryAt) return;
+  if (_seenReady || inRetryWindow(Date.now(), _seenRetryAt, _seenWait)) return;
   retrySeenWith(await need());
 }
 /** 시리얼 기록이 이 핸들에서 채워졌는가(진단 · 시험). */
@@ -1550,7 +1553,7 @@ function keysUsable(db, inTx) {
   if (_keysReady) return true;
   // 2회차 점검 성능 5: 실패가 이어지는 동안(다른 연결의 잠금 · 고장 난 색인 표) 요청마다 다시 시도하면 조회 1회가 잠금 대기 3초를 통째로 물고 경고가 줄줄이 찍혔다 —
   //   한 번 실패하면 KEYS_RETRY_MS 동안은 훑기로만 답한다(경고도 그때 한 번).
-  if (Date.now() < _keysRetryAt) return false;
+  if (inRetryWindow(Date.now(), _keysRetryAt, KEYS_RETRY_MS)) return false;
   try {
     if (inTx) {
       db.exec('SAVEPOINT rack_keys');

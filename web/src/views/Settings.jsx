@@ -81,7 +81,7 @@ const SUB = [
   // v2.878(사용자 요청 'Bareos 의 설정을 전체 메뉴 설정으로 — B안'): Backup › Bareos 탭 줄의 '설정' 을 여기로 옮겼다. 키 'bareos' 는 bareosViewText BAREOS_SETTINGS_KEY 와 같다.
   //   Bareos 도구 권한(bareos-backup)이 있는 계정에게만 보인다(서버 API 는 adminOnly · fullScopeOnly 로 따로 집행).
   { k: 'bareos', label: 'Bareos 백업 서버', C: BareosSettingsPage, group: 'backups', desc: '법인마다 Bareos Director 를 등록하고 vCenter 를 묶습니다 — 설치 · 법인별 설정 · 계정 통합도 여기서 합니다.', show: () => toolAllowed('bareos-backup') },
-  { k: 'backup', label: '포탈 백업', C: PortalBackup, group: 'backups', desc: '포탈 설정 폴더 전체와 DB 를 묶어 백업합니다 — 스케줄 · 보존 개수 · 저장 위치 · 복원.' },
+  { k: 'backup', label: '포탈 백업', C: PortalBackup, group: 'backups', desc: '포탈 설정 파일(.json · .env — 키 · 토큰 값은 가림)을 묶어 백업합니다(수집 데이터 · DB · 비밀 키 파일은 제외) — 스케줄 · 보존 개수 · 저장 위치 · 복원.' },
   { k: 'nfs-mounts', label: 'NFS 마운트(백업 대상)', C: NfsMounts, group: 'backups', desc: '백업을 저장할 NFS 마운트를 등록하고 확인합니다.' },
   // --- 수집 주기·임계: 얼마나 자주 · 무엇을 · 어느 값부터 ---
   { k: 'metrics', label: '지표 수집', C: MetricsSettings, group: 'collect', desc: '성능 지표 샘플 주기와 보존 기간, VM 성능 추적 대상 vCenter 를 정하고 vCenter 별 DB 사용량을 봅니다.' },

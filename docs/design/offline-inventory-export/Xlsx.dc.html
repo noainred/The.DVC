@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>엑셀 모양 — 지금 값과 보관본이 같은 열</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+KR:wght@400;500;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0;background:#0a0e17}
+a{color:#7fb2ff}a:hover{color:#a9ccff}
+.d{color:#9fb0c9;font-size:12.5px;line-height:1.6}
+.x{background:#ffffff;color:#1f2937;border-radius:10px;overflow:hidden;min-width:0;border:1px solid #243049}
+.xt{background:#e5e7eb;color:#111827;font-weight:700;font-size:12px;padding:8px 12px;border-bottom:1px solid #c7ccd4}
+.xh{background:#f3f4f6;color:#111827;font-weight:700;font-size:12px;padding:7px 9px;border-right:1px solid #d7dbe1;border-bottom:1px solid #c7ccd4}
+.xc{padding:7px 9px;font-size:12px;border-right:1px solid #e5e7eb;border-bottom:1px solid #e5e7eb;overflow-wrap:anywhere;min-width:0}
+.xa{background:#fff7e0}
+.xn{color:#6b7280}
+.m{font-family:'JetBrains Mono',monospace;font-size:11.5px}
+.tab{padding:6px 12px;font-size:12px;border-right:1px solid #c7ccd4;color:#374151}
+</style>
+</helmet>
+<div style="box-sizing: border-box; min-height: 100vh; background: #0a0e17; color: #e6edf6; font-family: Inter, 'Noto Sans KR', system-ui, sans-serif; font-size: 13px; padding: 28px 32px; display: flex; flex-direction: column; gap: 16px; max-width: 1440px; margin: 0 auto;">
+
+<div style="min-width: 0;">
+  <div class="d"><a href="Main.dc.html">오프라인 포함 전체 내보내기</a> › 엑셀 모양</div>
+  <h1 style="margin: 4px 0 6px; font-size: 22px; font-weight: 700;">엑셀 모양 — 지금 값과 보관본이 같은 열</h1>
+  <div class="d">엑셀을 만드는 코드는 지금 내보내기와 한 벌이고, 넣는 자료만 보관본으로 바뀝니다. 그래서 열 · 시트 · 서식이 같습니다. 달라지는 것은 시점 표시 세 군데(파일 이름 · 시트 첫 줄 · ‘자료 시점’ 열)와 보관본에 없는 칸의 ‘수집 안 됨’ 입니다. 값은 예시(가상)입니다.</div>
+</div>
+
+<section class="x">
+  <div class="xt">00_읽는법.xlsx — 시트 ‘자료 시점’</div>
+  <div style="overflow-x: auto;">
+  <div style="min-width: 980px; display: grid; grid-template-columns: 1.2fr 0.9fr 1.3fr 1.4fr 0.6fr 0.6fr 1.6fr 1.6fr;">
+    <div class="xh">vCenter</div><div class="xh">자료</div><div class="xh">시점(포탈 시각)</div><div class="xh">지금 상태</div><div class="xh">VM</div><div class="xh">호스트</div><div class="xh">실시간 전용 칸</div><div class="xh">참고</div>
+    <div class="xc m">vc-seoul-01</div><div class="xc">지금 값</div><div class="xc">2026-12-07 18:10</div><div class="xc">정상</div><div class="xc">412</div><div class="xc">38</div><div class="xc">내려받을 때 조회</div><div class="xc xn">—</div>
+    <div class="xc m xa">vc-warsaw-01</div><div class="xc xa">보관본 · 장애 직전</div><div class="xc xa">2026-12-04 02:40</div><div class="xc xa">접속 불가 3일 9시간째</div><div class="xc xa">233</div><div class="xc xa">21</div><div class="xc xa">2026-12-04 00:10 조회분</div><div class="xc xa">그 뒤의 변경은 들어 있지 않습니다</div>
+    <div class="xc m xa">vc-pune-01</div><div class="xc xa">보관본 · 급변 직전</div><div class="xc xa">2026-12-06 21:00</div><div class="xc xa">접속됨 · VM 301 → 12</div><div class="xc xa">301</div><div class="xc xa">24</div><div class="xc xa">2026-12-06 00:10 조회분</div><div class="xc xa">지금 값(12대)은 넣지 않았습니다</div>
+    <div class="xc m xa">vc-old-lab</div><div class="xc xa">보관본 · 마지막</div><div class="xc xa">2026-11-20 14:02</div><div class="xc xa">등록 해제됨</div><div class="xc xa">44</div><div class="xc xa">4</div><div class="xc xa">수집 안 됨</div><div class="xc xa">MAC · UUID · 생성일 칸은 ‘수집 안 됨’</div>
+    <div class="xc m xa">vc-busan-01</div><div class="xc xa">VM 추적 기록(축약)</div><div class="xc xa">2026-12-01 12:00</div><div class="xc xa">접속 불가 · 보관본 없음</div><div class="xc xa">96</div><div class="xc xa xn">수집 안 됨</div><div class="xc xa">수집 안 됨</div><div class="xc xa">9개 열만 · 호스트 · 데이터스토어 · 네트워크 파일 없음</div>
+    <div class="xc" style="font-weight: 700;">합계</div><div class="xc">지금 값 1 · 보관본 3 · 축약 1</div><div class="xc xn">—</div><div class="xc xn">—</div><div class="xc">지금 412 · 보관 578 · 축약 96</div><div class="xc">지금 38 · 보관 49</div><div class="xc xn">—</div><div class="xc">시점이 다른 값은 한 수로 더하지 않습니다</div>
+  </div>
+  </div>
+</section>
+
+<section class="x">
+  <div class="xt">01_VM_vc-warsaw-01_보관본_20261204-0240.xlsx — 시트 ‘VM’</div>
+  <div class="xc xa" style="font-weight: 700; border-right: 0;">접속 불가 — 2026-12-04 02:40 보관본(장애 직전) · 지금 값 아님 · 실시간 전용 칸은 2026-12-04 00:10 조회분</div>
+  <div style="overflow-x: auto;">
+  <div style="min-width: 1180px; display: grid; grid-template-columns: 1.3fr 0.6fr 1fr 1.2fr 0.5fr 0.7fr 1fr 1.3fr 1.5fr 1fr 1.1fr;">
+    <div class="xh">VM</div><div class="xh">전원</div><div class="xh">클러스터</div><div class="xh">호스트</div><div class="xh">vCPU</div><div class="xh">메모리 GB</div><div class="xh">IP</div><div class="xh">NIC MAC</div><div class="xh">UUID</div><div class="xh">생성일</div><div class="xh">자료 시점</div>
+    <div class="xc m">waw-app-01</div><div class="xc">켜짐</div><div class="xc">WAW-PROD</div><div class="xc m">esx-waw-03</div><div class="xc">8</div><div class="xc">32</div><div class="xc m">10.40.1.21</div><div class="xc m">00:50:56:aa:10:21</div><div class="xc m">4217…9c1e</div><div class="xc">2025-03-11</div><div class="xc xa">12-04 02:40 보관</div>
+    <div class="xc m">waw-db-02</div><div class="xc">켜짐</div><div class="xc">WAW-PROD</div><div class="xc m">esx-waw-05</div><div class="xc">16</div><div class="xc">128</div><div class="xc m">10.40.1.34</div><div class="xc m">00:50:56:aa:10:34</div><div class="xc m">4217…77b0</div><div class="xc">2024-09-02</div><div class="xc xa">12-04 02:40 보관</div>
+    <div class="xc m">waw-new-07</div><div class="xc">켜짐</div><div class="xc">WAW-PROD</div><div class="xc m">esx-waw-01</div><div class="xc">4</div><div class="xc">16</div><div class="xc m">10.40.1.77</div><div class="xc xn">수집 안 됨</div><div class="xc xn">수집 안 됨</div><div class="xc xn">수집 안 됨</div><div class="xc xa">12-04 02:40 보관</div>
+    <div class="xc m">waw-batch-03</div><div class="xc">꺼짐</div><div class="xc">WAW-DEV</div><div class="xc m">esx-waw-09</div><div class="xc">2</div><div class="xc">8</div><div class="xc xn">—</div><div class="xc m">00:50:56:aa:11:03</div><div class="xc m">4217…0d52</div><div class="xc">2026-01-19</div><div class="xc xa">12-04 02:40 보관</div>
+  </div>
+  </div>
+  <div style="display: flex; flex-wrap: wrap; border-top: 1px solid #c7ccd4; background: #f3f4f6;">
+    <div class="tab" style="background: #ffffff; font-weight: 700;">VM</div><div class="tab">요약</div><div class="tab">읽는 법</div>
+  </div>
+</section>
+
+<div class="d">
+  <b style="color: #e6edf6;">waw-new-07</b> 처럼 일 세대(00:10) 뒤 · 장애(02:40) 앞에 생긴 VM 은 실시간 전용 칸이 없습니다 — 0 이나 빈칸이 아니라 ‘수집 안 됨’ 입니다.
+  접속 중인 vCenter 의 파일(<span class="m" style="color: #e6edf6;">01_VM_vc-seoul-01.xlsx</span>)은 지금 내보내기와 똑같고 ‘자료 시점’ 열만 ‘지금 값 12-07 18:10’ 으로 붙습니다.
+  이름이 = + - @ 로 시작하면 엑셀이 수식으로 실행하지 않게 막습니다(지금 내보내기와 같은 규칙).
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1100}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

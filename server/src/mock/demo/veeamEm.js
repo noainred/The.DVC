@@ -116,8 +116,12 @@ export function demoLicenses(now = Date.now()) {
   ];
 }
 
-/** v2.788.1 데모 세션 상세 — 실패·경고 사유 예시(실제 장비 값이 아니다). */
-export function demoSessionDetail(uid, now = Date.now()) {
+/**
+ * v2.788.1 데모 세션 상세 — 실패·경고 사유 예시(실제 장비 값이 아니다).
+ * 보안 잔여 11-27 G7 후속(M-1): 이름에 실접속 함수 이름(veeam/em/client.js sessionDetail)을 넣지 않는다 — audit2719b 스윕이 핸들러 본문에서
+ *   실접속 호출의 첫 위치를 글자로 찾는다(demoSessionDetail 이면 데모 분기를 실접속 호출로 읽어 그 뒤의 데모 가드를 인정하지 않는다 — 닫힌 쪽 오판이지만 헷갈린다).
+ */
+export function demoEmSession(uid, now = Date.now()) {
   const n = Number(String(uid).slice(-4)) || 0;
   const bad = n % 3 === 0 ? 'fail' : 'warn';
   const reasons = {

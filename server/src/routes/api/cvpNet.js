@@ -38,7 +38,7 @@ import { redundancyFleet } from '../../cvp/redundancy.js';    // v3.41 ⑧
 import { store } from '../../store.js';
 import { capStr } from '../../util/capStr.js';
 import { numOrNull } from '../../util/numOrNull.js';
-import { createYielder } from '../../util/timeSlice.js';
+import { createYielder, yieldTurn } from '../../util/timeSlice.js';
 import { kickDemo, maskErrText, maskMlag, maskLldpText, isMacString, macHex } from './cvp.js';
 import { listDatacenters } from '../../datacenter/store.js';
 import { NAMELESS } from '../../cvp/keyMask.js';
@@ -281,11 +281,11 @@ export function registerCvpNet(api) {
       // v3.42(3회차 A4-F4 · 반증 R12): 고갈 예측 → 이름 색인 → 전 LLDP 행 → 전 포트가 양보 없이 이어져 한 덩어리 97~148ms 였다 — 단계 사이 · 행마다 시간 기준 양보.
       const yv = createYielder(15);
       const ex = exhaustForecast({ devices: b.devices, series: ser.map });
-      await new Promise((r) => setImmediate(r));
+      await yieldTurn();
       hx.check();
       // 업링크 = LLDP 이웃이 CVP 스위치인 포트(링크가 올라온 것). LLDP 를 읽지 못한 장비는 40G 이상 · 링크 있음 포트를 업링크로 본다(basis 'speed' — 추정).
       const idx = switchIndex(b.devices);
-      await new Promise((r) => setImmediate(r));
+      await yieldTurn();
       const keepRow = (r) => b.keys.has(devKey(r.agent, r.cvpId, r.key));
       const { uplinks: ups } = await lldpPortSetsAsync(lldp.rows, idx, { keep: keepRow, yielder: yv });
       hx.check();

@@ -36,6 +36,7 @@ import { usePoll } from './focusMonPoll.js';
 import { LoadTab } from './FocusMonLoad.jsx';
 import { AuditTab } from './FocusMonAudit.jsx'; // v3.11.0 디스크 점검(배드 섹터 점검 프로그램)
 import { PrepPanel } from './FocusMonPrep.jsx'; // v3.18.0 접속 자동 준비(수집 계정 · 공개키)
+import { aclInfo, aclBadge, canWriteTarget, blockedNames, blockedText, aclSavedText, sessionWritable, settledText, groupEditIssue, ACL_NO_WRITE, ACL_NOTE } from './focusMonAclText.js'; // v3.83.0 그룹별 쓰기 권한
 import './focusMon.css';
 
 const BASE = ['tools', 'focus-mon'];
@@ -1116,6 +1117,7 @@ function Targets({ main, reload, picked, setPicked, onWatch, msg, setMsg }) {
   const [moveTo, setMoveTo] = useState('');
   const [newGroup, setNewGroup] = useState('');
   const [rename, setRename] = useState(null); // { from, to }
+  const [aclEd, setAclEd] = useState(null); // v3.83.0 { group, writers:Set }
   const run = async (label, fn) => {
     setBusy(label); setMsg(null);
     try { const r = await fn(); if (r?.reason) setMsg({ tone: r.ok === false ? 'bad' : 'ok', text: r.reason }); return r; }
@@ -1125,6 +1127,20 @@ function Targets({ main, reload, picked, setPicked, onWatch, msg, setMsg }) {
   const byNode = main.targets.filter((t) => node === 'all' || (t.agent || '') === node);
   const groupList = main.groups?.list || [];
   const ownGroups = groupList.filter((g) => g.own);
+  // v3.83.0 그룹별 쓰기 권한 — 서버가 판정해 내려 준 값(화면 잠금은 안내 · 서버가 다시 막는다)
+  const gacl = main.groupAcl || {};
+  const blockedSet = Array.isArray(main.aclBlocked) ? new Set(main.aclBlocked) : null;   // 서버 판정(같은 기계의 별칭까지)
+  const byIdAll = new Map(main.targets.map((t) => [t.id, t]));
+  const pickedBlocked = blockedNames(gacl, picked, byIdAll, blockedSet);
+  // 옮기기 — 제한 그룹 안으로는 쓸 수 있을 때만 · 밖으로는 설정 소유자만(서버와 같은 규칙 — 반증 acl-5)
+  const moveBlocked = pickedBlocked.length > 0 || (!!moveTo && !aclInfo(gacl, moveTo).canWrite)
+    || (!main.aclEdit && picked.some((id) => { const g = byIdAll.get(id)?.group || ''; return g !== moveTo && aclInfo(gacl, g).restricted; }));
+  const saveAcl = () => run('group', async () => {
+    const r = await putJson(`/tools/focus-mon/groups/${encodeURIComponent(aclEd.group)}/writers`, { writers: [...aclEd.writers] });
+    if (r?.ok === false) return r;
+    setAclEd(null);
+    return { ok: true, reason: aclSavedText(r.group, r.writers || []) };
+  });
   const targets = filterByGroup(byNode, gsel);
   const chips = groupChips(byNode, groupList);
   // v2.979 중복 방지: 서버는 수집 하나에만 — 표에 '수집 중' · 시작 전 안내 · 진행 중인 수집에 추가 · 서버별 수집 종료
@@ -1197,13 +1213,16 @@ function Targets({ main, reload, picked, setPicked, onWatch, msg, setMsg }) {
       return { ok: true, reason: `${sg.title} 서버 ${moved}대를 ${sg.moves.length}개 그룹으로 묶었습니다.` };
     });
   };
-  const suggestions = groupSuggestions(main.targets, ownGroups);
+  const suggestions = groupSuggestions(main.targets, ownGroups, { canWrite: (t) => canWriteTarget(gacl, t, blockedSet), groupWritable: (g) => aclInfo(gacl, g).canWrite });   // 묶음 C: 못 바꾸는 서버 · 못 쓰는 제한 그룹은 제안하지 않는다(섞이면 묶음 전체 403)
   const ungrouped = main.targets.filter((t) => !t.group && !t.demo).length;
   // 대상 줄 하나(+ 수정 줄) — 목록 · 그룹별 묶기 둘 다 이것으로(v2.982)
   const rowOf = (t) => {
     const s = stOf(t);
     const on = picked.includes(t.id);
     const ed = edit?.id === t.id ? edit : null;
+    const wr = canWriteTarget(gacl, t, blockedSet);   // v3.83.0 그룹별 쓰기 권한(서버가 내려 준 잠금 목록)
+    const ownLock = wr && !main.aclEdit && aclInfo(gacl, t.group || '').restricted;   // 지우기는 제한을 푸는 쓰기 — 설정 소유자만
+    const noW = wr ? undefined : ACL_NO_WRITE;
     // v2.980 등록된 서버 수정 — 그 줄 바로 아래에 수정 상자(한 줄짜리 colSpan). 두 줄을 Fragment 로 묶어 정렬해도 함께 움직인다
     // (sortableText 는 첫 tr 의 칸으로 정렬한다). 표 칸 안에 입력을 넣었더니 1440px 에서도 표가 카드보다 넓어져 저장 단추가 밖으로 나갔다.
     let edRow = null;
@@ -1255,20 +1274,20 @@ function Targets({ main, reload, picked, setPicked, onWatch, msg, setMsg }) {
       <React.Fragment key={t.id}>
       <tr className={ed ? 'fm-editing' : undefined}>
         <td><input type="checkbox" checked={on} disabled={!on && full} aria-label={on ? '선택' : full ? '선택할 수 없음 — 상한' : '선택'} onChange={() => toggle(t.id)} /></td>
-        <td data-sort={t.name} style={{ fontWeight: 600 }}>{t.name}{gview === 'list' && t.group ? <span className="fm-badge off" title="그룹">{t.group}</span> : null}{t.demo ? <span className="fm-badge off">데모</span> : null}{sIdx.has(t.id) ? <span className="fm-badge ok" title={sessionLabel(sIdx.get(t.id), Date.now())}>수집 중 · {MODE_TEXT[sIdx.get(t.id).mode]}</span> : null}</td>
+        <td data-sort={t.name} style={{ fontWeight: 600 }}>{t.name}{gview === 'list' && t.group ? <span className="fm-badge off" title="그룹">{t.group}</span> : null}{gview === 'list' && !wr ? <span className="fm-badge warn" title={ACL_NO_WRITE}>쓰기 제한</span> : null}{t.demo ? <span className="fm-badge off">데모</span> : null}{sIdx.has(t.id) ? <span className="fm-badge ok" title={sessionLabel(sIdx.get(t.id), Date.now())}>수집 중 · {MODE_TEXT[sIdx.get(t.id).mode]}</span> : null}</td>
         <td data-sort={t.host}><span className="fm-st"><span className="fm-mono fm-num">{t.host}:{t.port}</span><small className="fm-mono">{t.username}</small></span></td>
         <td data-sort={t.agent || ''}>{t.agent ? `엣지 ${t.agent}` : '중앙'}{t.agent && t.edgeOnline === false && !t.demo ? <span className="fm-badge warn">엣지 응답 없음</span> : null}</td>
         <td><span className="fm-st"><span className={`fm-badge ${s.tone}`}>{s.label}</span>{s.note ? <small>{s.note}</small> : null}{needsRetry(t) && !t.demo ? <small className="fm-why">{AUTH_HINT}</small> : null}{(t.test?.result?.hello || t.status?.hello)?.rhelMajor ? <small>RHEL {(t.test?.result?.hello || t.status?.hello).rhelMajor}</small> : null}</span></td>
         <td><span className="fm-row fm-acts">
-          {sIdx.has(t.id) ? <button type="button" className="fm-btn sm danger" disabled={!!busy} onClick={() => stopOne(t, sIdx.get(t.id))}>수집 종료</button> : null}
-          <button type="button" className="fm-btn sm" disabled={!!busy || t.demo} onClick={() => run('t1', () => postJson(`/tools/focus-mon/targets/${encodeURIComponent(t.id)}/test`, {}).then((r) => (r?.queued ? { ok: true, reason: `${t.name} 연결 시험을 엣지에 보냈습니다.` } : { ok: !!r?.result?.ok, reason: `${t.name}: ${TEST_TEXT[r?.result?.kind] || r?.result?.kind}${r?.result?.error ? ` — ${r.result.error}` : ''}` })))}>시험</button>
-          {needsRetry(t) ? <button type="button" className="fm-btn sm" disabled={!!busy} onClick={() => run('retry', () => postJson(`/tools/focus-mon/targets/${encodeURIComponent(t.id)}/retry`, {}).then((r) => (r?.via === 'edge'
+          {sIdx.has(t.id) ? <button type="button" className="fm-btn sm danger" disabled={!!busy || !wr} title={noW} onClick={() => stopOne(t, sIdx.get(t.id))}>수집 종료</button> : null}
+          <button type="button" className="fm-btn sm" disabled={!!busy || t.demo || !wr} title={noW} onClick={() => run('t1', () => postJson(`/tools/focus-mon/targets/${encodeURIComponent(t.id)}/test`, {}).then((r) => (r?.queued ? { ok: true, reason: `${t.name} 연결 시험을 엣지에 보냈습니다.` } : { ok: !!r?.result?.ok, reason: `${t.name}: ${TEST_TEXT[r?.result?.kind] || r?.result?.kind}${r?.result?.error ? ` — ${r.result.error}` : ''}` })))}>시험</button>
+          {needsRetry(t) ? <button type="button" className="fm-btn sm" disabled={!!busy || !wr} title={noW} onClick={() => run('retry', () => postJson(`/tools/focus-mon/targets/${encodeURIComponent(t.id)}/retry`, {}).then((r) => (r?.via === 'edge'
             ? { ok: true, reason: `${t.name}: 엣지 ${t.agent} 에 다시 연결을 보냈습니다 — 정지를 풀고 한 번 시험합니다(결과는 키 로그인 칸 · 몇 초 걸립니다).` }
             : r?.result ? { ok: !!r.result.ok, reason: `${t.name}: ${TEST_TEXT[r.result.kind] || r.result.kind}${r.result.error ? ` — ${r.result.error}` : ''}` }
               : r?.running ? { ok: true, reason: `${t.name} 을(를) 다시 연결합니다(수집기가 한 번 시도).` }
                 : { ok: true, reason: `${t.name}: 정지를 풀었습니다 — 방금 시험해 10초 뒤에 ‘시험’ 을 누르면 한 번 접속합니다.` })))}>다시 연결</button> : null}
-          {!t.demo ? <button type="button" className={`fm-btn sm ${ed ? 'pri' : ''}`} disabled={!!busy} aria-expanded={!!ed} title="이름 · IP · 포트 · 계정 · 담당 노드 · 그룹을 고칩니다(이 줄 아래에 수정 칸)" onClick={() => setEdit(ed ? null : { id: t.id, form: editFormOf(t) })}>{ed ? '수정 닫기' : '수정'}</button> : null}
-          {!t.demo ? <button type="button" className="fm-btn sm" disabled={!!busy} onClick={() => { if (window.confirm(`${t.name} 을(를) 등록에서 지울까요? 기록은 보관 기간 동안 남습니다.`)) run('del', () => delJson(`/tools/focus-mon/targets/${encodeURIComponent(t.id)}`).then(() => ({ ok: true, reason: `${t.name} 을(를) 지웠습니다.` }))); }}>삭제</button> : null}
+          {!t.demo ? <button type="button" className={`fm-btn sm ${ed ? 'pri' : ''}`} disabled={!!busy || !wr} aria-expanded={!!ed} title={noW || '이름 · IP · 포트 · 계정 · 담당 노드 · 그룹을 고칩니다(이 줄 아래에 수정 칸)'} onClick={() => setEdit(ed ? null : { id: t.id, form: editFormOf(t) })}>{ed ? '수정 닫기' : '수정'}</button> : null}
+          {!t.demo ? <button type="button" className="fm-btn sm" disabled={!!busy || !wr || ownLock} title={noW || (ownLock ? '쓰기 제한 그룹의 서버를 지우는 것은 설정 소유자만 할 수 있습니다(제한이 풀린다).' : undefined)} onClick={() => { if (window.confirm(`${t.name} 을(를) 등록에서 지울까요? 기록은 보관 기간 동안 남습니다.`)) run('del', () => delJson(`/tools/focus-mon/targets/${encodeURIComponent(t.id)}`).then(() => ({ ok: true, reason: `${t.name} 을(를) 지웠습니다.` }))); }}>삭제</button> : null}
         </span></td>
       </tr>
       {edRow}
@@ -1293,7 +1312,7 @@ function Targets({ main, reload, picked, setPicked, onWatch, msg, setMsg }) {
               <span className="fm-num" style={{ fontWeight: 600 }}>{picked.length} / {L.maxPerSession}대 선택</span>{full ? <span className="fm-dim">상한에 닿아 더 고를 수 없습니다</span> : null}
               <span className="fm-lbl">주기</span><Seg label="수집 주기" value={interval} onChange={setIv} options={L.intervals.map((v) => [v, `${v}초`])} />
               <span className="fm-lbl">방식</span><Seg label="수집 방식" value={mode} onChange={setMode} options={[['watch', `잠깐 보기 · ${L.watchMin}분`], ['record', '계속 수집']]} />
-              <button type="button" className="fm-btn pri" disabled={!picked.length || !!busy} onClick={() => run('start', async () => { const r = await postJson('/tools/focus-mon/sessions', { targets: picked, interval, mode }); if (r?.ok) onWatch(picked); return r?.ok ? { ok: true, reason: joinResultText(r) } : r; })}>모니터링 시작</button>
+              <button type="button" className="fm-btn pri" disabled={!picked.length || !!busy || pickedBlocked.length > 0} title={blockedText(pickedBlocked) || undefined} onClick={() => run('start', async () => { const r = await postJson('/tools/focus-mon/sessions', { targets: picked, interval, mode }); if (r?.ok) onWatch(picked); return r?.ok ? { ok: true, reason: joinResultText(r) } : r; })}>모니터링 시작</button>
               <button type="button" className="fm-btn" disabled={!picked.length} onClick={() => onWatch(picked)} title="수집하지 않고 고른 서버의 기록만 봅니다">기록 보기</button>
             </div></div>
           {main.sessions.length ? (
@@ -1302,7 +1321,7 @@ function Targets({ main, reload, picked, setPicked, onWatch, msg, setMsg }) {
               <Select sort={false} className="fm-input fm-sel-sm" value={joinSel?.id || ''} onChange={(e) => setJoinTo(e.target.value)} aria-label="더할 수집">
                 {main.sessions.map((s) => <option key={s.id} value={s.id}>{sessionLabel(s, Date.now())}</option>)}
               </Select>
-              <button type="button" className="fm-btn" disabled={!picked.length || !joinSel || !!busy} onClick={() => run('join', async () => { const r = await postJson(`/tools/focus-mon/sessions/${encodeURIComponent(joinSel.id)}/targets`, { targets: picked }); if (r?.ok) onWatch(r.session.targets); return r?.ok ? { ok: true, reason: joinResultText(r, { verb: '진행 중인 수집에 더했습니다' }) } : r; })}>고른 서버 더하기</button>
+              <button type="button" className="fm-btn" disabled={!picked.length || !joinSel || !!busy || pickedBlocked.length > 0} title={blockedText(pickedBlocked) || undefined} onClick={() => run('join', async () => { const r = await postJson(`/tools/focus-mon/sessions/${encodeURIComponent(joinSel.id)}/targets`, { targets: picked }); if (r?.ok) onWatch(r.session.targets); return r?.ok ? { ok: true, reason: joinResultText(r, { verb: '진행 중인 수집에 더했습니다' }) } : r; })}>고른 서버 더하기</button>
               <span className="fm-dim">새 수집을 만들지 않고 그 수집의 주기 · 방식으로 함께 수집합니다(동시 수집은 {L.maxSessions}건까지).</span>
             </div>
           ) : null}
@@ -1328,12 +1347,13 @@ function Targets({ main, reload, picked, setPicked, onWatch, msg, setMsg }) {
           <div className="fm-row fm-pad">
             <span className="fm-lbl">고른 서버 {picked.length}대 → 그룹</span>
             <Select sort={false} className="fm-input fm-sel-sm" value={moveTo} onChange={(e) => setMoveTo(e.target.value)} aria-label="옮길 그룹"><option value="">{GROUP_NONE}</option>{ownGroups.map((g) => <option key={g.name} value={g.name}>{g.name}</option>)}</Select>
-            <button type="button" className="fm-btn" disabled={!picked.length || !!busy} onClick={moveGroup}>옮기기</button>
+            <button type="button" className="fm-btn" disabled={!picked.length || !!busy || moveBlocked} title={moveBlocked ? (blockedText(pickedBlocked) || '쓰기 제한 그룹 안으로는 그 그룹을 쓸 수 있을 때만 · 밖으로는 설정 소유자만 옮길 수 있습니다.') : undefined} onClick={moveGroup}>옮기기</button>
             <span className="fm-dim">새 그룹은 오른쪽 ‘그룹’ 카드에서 만듭니다</span>
           </div>
           <div className="fm-row fm-pad"><span className="fm-lbl">담당 노드</span><Seg label="담당 노드" value={node} onChange={setNode} options={nodes} />
-            <button type="button" className="fm-btn" disabled={!picked.length || !!busy} onClick={() => bulkTest(picked, '고른 서버')}>고른 서버 연결 시험</button>
-            <button type="button" className="fm-btn" disabled={!targets.length || !!busy} onClick={() => bulkTest(targets.map((t) => t.id), node === 'all' ? '목록의 서버' : `${node ? `엣지 ${node}` : '중앙'} 서버`)}>이 목록 모두 시험 · {targets.length}대</button>
+            <button type="button" className="fm-btn" disabled={!picked.length || !!busy || pickedBlocked.length > 0} title={blockedText(pickedBlocked) || undefined} onClick={() => bulkTest(picked, '고른 서버')}>고른 서버 연결 시험</button>
+            {(() => { const ok = targets.filter((t) => canWriteTarget(gacl, t, blockedSet)); const skip = targets.length - ok.length;   // 반증 acl-5: 바꿀 수 있는 서버만 보낸다(예전엔 하나라도 있으면 전체가 403)
+              return <button type="button" className="fm-btn" disabled={!ok.length || !!busy} title={skip ? `쓰기 제한 그룹의 서버 ${skip}대는 뺍니다` : undefined} onClick={() => bulkTest(ok.map((t) => t.id), node === 'all' ? '목록의 서버' : `${node ? `엣지 ${node}` : '중앙'} 서버`)}>이 목록 모두 시험 · {ok.length}대{skip ? ` (제한 ${skip}대 뺌)` : ''}</button>; })()}
             {main.ended?.[0] ? <button type="button" className="fm-btn" onClick={() => setPicked(main.ended[0].targets.slice(0, L.maxPerSession))}>지난번 {main.ended[0].targets.length}대 다시 고르기</button> : null}</div>
           {gview === 'group' ? groupSections(targets, groupList).map((sec) => {
             // v2.982 그룹별로 묶기 — 그룹마다 머리(접기 · 대수 · 수집 중 · 키 로그인 실패 · 노드 · 그룹 고르기 · 연결 시험 · 시작) + 표(그 안에서 정렬)
@@ -1344,6 +1364,9 @@ function Targets({ main, reload, picked, setPicked, onWatch, msg, setMsg }) {
             const bad = sec.targets.filter((t) => needsRetry(t)).length;
             const nodeCnt = new Map(); for (const t of sec.targets) { const k = t.agent ? `엣지 ${t.agent}` : '중앙'; nodeCnt.set(k, (nodeCnt.get(k) || 0) + 1); }
             const plan = groupStartPlan(ids, L.maxPerSession);
+            const ai = aclInfo(gacl, sec.key); const ab = aclBadge(ai);   // v3.83.0 그룹별 쓰기 권한
+            const gBlocked = blockedNames(gacl, ids, byIdAll, blockedSet);   // 이 그룹 안이라도 같은 기계가 다른 제한 그룹에 있으면 잠긴다(서버 판정)
+            const gNoW = gBlocked.length ? (ai.canWrite ? blockedText(gBlocked) : ACL_NO_WRITE) : undefined;
             return (
               <div key={`g-${sec.key}`} className="fm-gsec">
                 <div className="fm-ghead">
@@ -1351,11 +1374,12 @@ function Targets({ main, reload, picked, setPicked, onWatch, msg, setMsg }) {
                   <span className="fm-badge off">{ids.length}대</span>
                   {live ? <span className="fm-badge ok">수집 중 {live}</span> : null}
                   {bad ? <span className="fm-badge warn">키 로그인 실패 {bad}</span> : null}
+                  {ab ? <span className={`fm-badge ${ab.tone}`} title={ab.title}>{ab.text}</span> : null}
                   <span className="fm-dim fm-ell" title={[...nodeCnt.entries()].map(([k, v]) => `${k} ${v}`).join(' · ')}>{[...nodeCnt.entries()].map(([k, v]) => `${k} ${v}`).join(' · ')}</span>
                   <span className="fm-row fm-gacts">
                     <button type="button" className="fm-btn sm" disabled={!!busy} onClick={() => setPicked((p) => (allOn ? p.filter((x) => !ids.includes(x)) : [...new Set([...p, ...ids])].slice(0, L.maxPerSession)))}>{allOn ? '그룹 고르기 풀기' : '그룹 전체 고르기'}</button>
-                    <button type="button" className="fm-btn sm" disabled={!!busy} onClick={() => bulkTest(ids, `${sec.label} 그룹`)}>이 그룹 연결 시험</button>
-                    <button type="button" className="fm-btn sm pri" disabled={!!busy} title={plan.rest.length ? groupStartText(sec.key, plan, L.maxPerSession) : ''} onClick={() => run('start', async () => { const r = await postJson('/tools/focus-mon/sessions', { targets: plan.start, interval, mode }); if (r?.ok === false) return r; if (r?.ok) onWatch(plan.start); return r?.ok ? { ok: true, reason: `${joinResultText(r)}${plan.rest.length ? ` ${groupStartText(sec.key, plan, L.maxPerSession)}` : ''}` } : r; })}>이 그룹 모니터링 시작 · {plan.start.length}대</button>
+                    <button type="button" className="fm-btn sm" disabled={!!busy || !!gNoW} title={gNoW} onClick={() => bulkTest(ids, `${sec.label} 그룹`)}>이 그룹 연결 시험</button>
+                    <button type="button" className="fm-btn sm pri" disabled={!!busy || !!gNoW} title={gNoW || (plan.rest.length ? groupStartText(sec.key, plan, L.maxPerSession) : '')} onClick={() => run('start', async () => { const r = await postJson('/tools/focus-mon/sessions', { targets: plan.start, interval, mode }); if (r?.ok === false) return r; if (r?.ok) onWatch(plan.start); return r?.ok ? { ok: true, reason: `${joinResultText(r)}${plan.rest.length ? ` ${groupStartText(sec.key, plan, L.maxPerSession)}` : ''}` } : r; })}>이 그룹 모니터링 시작 · {plan.start.length}대</button>
                   </span>
                 </div>
                 {open ? (
@@ -1382,19 +1406,32 @@ function Targets({ main, reload, picked, setPicked, onWatch, msg, setMsg }) {
           <div className="fm-card">
             <div className="fm-row fm-between"><h3 className="fm-h3">그룹 — {ownGroups.length} / {main.groups?.max ?? DASH}</h3><span className="fm-dim">서버마다 그룹 하나</span></div>
             {ownGroups.length ? (
-              <div className="fm-glist">{ownGroups.map((g) => (
+              <div className="fm-glist">{ownGroups.map((g) => { const ge = groupEditIssue(gacl, g.name, main.targets, blockedSet, !!main.aclEdit); return (   // 반증 4차 acl4-1: 그룹 서버의 별칭 잠금까지(서버 renameGroup · deleteGroup 과 같은 판정)
                 <div key={g.name} className="fm-gitem">
                   {rename?.from === g.name ? (
                     <span className="fm-row"><input className="fm-input fm-sel-sm" aria-label="새 그룹 이름" value={rename.to} onChange={(e) => setRename({ ...rename, to: e.target.value.slice(0, 32) })} onKeyDown={(e) => { if (e.key === 'Escape') setRename(null); else if (e.key === 'Enter' && rename.to.trim()) renameGroup(); }} />
-                      <button type="button" className="fm-btn sm pri" disabled={!!busy || !rename.to.trim()} onClick={renameGroup}>저장</button><button type="button" className="fm-btn sm" onClick={() => setRename(null)}>취소</button></span>
+                      <button type="button" className="fm-btn sm pri" disabled={!!busy || !rename.to.trim() || !!ge.rename} title={ge.rename || undefined} onClick={renameGroup}>저장</button><button type="button" className="fm-btn sm" onClick={() => setRename(null)}>취소</button></span>
                   ) : (
                     <>
                       <span className="fm-ell" title={g.name} style={{ fontWeight: 600 }}>{g.name}</span><span className="fm-dim fm-num">{g.n}대</span>
-                      <span className="fm-row fm-acts"><button type="button" className="fm-btn sm" disabled={!!busy} onClick={() => setRename({ from: g.name, to: g.name })}>이름 바꾸기</button><button type="button" className="fm-btn sm danger" disabled={!!busy} onClick={() => deleteGroup(g)}>지우기</button></span>
+                      {(() => { const b = aclBadge(aclInfo(gacl, g.name)); return b ? <span className={`fm-badge ${b.tone}`} title={b.title}>{b.text}</span> : null; })()}
+                      <span className="fm-row fm-acts"><button type="button" className="fm-btn sm" disabled={!!busy || !!ge.rename} title={ge.rename || undefined} onClick={() => setRename({ from: g.name, to: g.name })}>이름 바꾸기</button><button type="button" className="fm-btn sm danger" disabled={!!busy || !!ge.remove} title={ge.remove || undefined} onClick={() => deleteGroup(g)}>지우기</button>
+                        {main.aclEdit ? <button type="button" className={`fm-btn sm ${aclEd?.group === g.name ? 'pri' : ''}`} disabled={!!busy} aria-expanded={aclEd?.group === g.name} onClick={() => setAclEd(aclEd?.group === g.name ? null : { group: g.name, writers: new Set(aclInfo(gacl, g.name).writers) })}>쓰기 권한</button> : null}</span>
+                      {aclEd?.group === g.name ? (
+                        <div className="fm-acled">
+                          <span className="fm-dim">{ACL_NOTE}</span>
+                          <div className="fm-aclusers">{(main.aclCandidates || []).map((u) => (
+                            <label key={u} className="fm-chk"><input type="checkbox" checked={aclEd.writers.has(u)} onChange={() => setAclEd((x) => { const n = new Set(x.writers); if (n.has(u)) n.delete(u); else n.add(u); return { ...x, writers: n }; })} />{u}</label>
+                          ))}{[...aclEd.writers].filter((u) => !(main.aclCandidates || []).includes(u)).map((u) => (
+                            <label key={u} className="fm-chk" title="지금 관리자 계정 목록에 없는 이름 — 저장하려면 빼야 합니다"><input type="checkbox" checked onChange={() => setAclEd((x) => { const n = new Set(x.writers); n.delete(u); return { ...x, writers: n }; })} /><s>{u}</s></label>
+                          ))}</div>
+                          <span className="fm-row"><button type="button" className="fm-btn sm pri" disabled={!!busy || aclEd.writers.size > (main.aclWritersMax || 50)} onClick={saveAcl}>{aclEd.writers.size ? `${aclEd.writers.size}명만 쓰기로 저장` : '제한 없음으로 저장'}</button><button type="button" className="fm-btn sm" onClick={() => setAclEd(null)}>취소</button></span>
+                        </div>
+                      ) : null}
                     </>
                   )}
                 </div>
-              ))}</div>
+              ); })}</div>
             ) : <span className="fm-dim">아직 그룹이 없습니다 — 만들거나 아래 자동 묶기 제안을 쓰세요.</span>}
             <div className="fm-row"><input className="fm-input" aria-label="새 그룹 이름" placeholder="새 그룹 이름(예 WAS · DB · 백업)" value={newGroup} onChange={(e) => setNewGroup(e.target.value.slice(0, 32))} onKeyDown={(e) => { if (e.key === 'Enter' && newGroup.trim()) createGroup(); }} />
               <button type="button" className="fm-btn" disabled={!!busy || !newGroup.trim()} onClick={createGroup}>새 그룹</button></div>
@@ -1489,11 +1526,15 @@ export default function FocusMonTool() {
     delJson(`/tools/focus-mon/sessions/${encodeURIComponent(s.id)}`).then(() => { setMsg({ tone: 'ok', text: `${MODE_TEXT[s.mode]} ${s.targets.length}대 수집을 끝냈습니다.` }); mainQ.reload(); })
       .catch((e) => setMsg({ tone: 'bad', text: e?.body?.reason || e?.message }));
   };
+  // v3.83.0 그룹별 쓰기 권한 — 수집 하나 전체(연장 · 끝)는 그 수집의 서버 모두를 바꿀 수 있을 때만(반증 acl-6)
+  const blockedAll = Array.isArray(main.aclBlocked) ? new Set(main.aclBlocked) : null;
+  const sessOk = (s) => sessionWritable(s, blockedAll);
+  const mine = sessions.filter(sessOk);
   const stopAll = () => {
-    if (!window.confirm(`진행 중인 수집 ${sessions.length}건(${new Set(sessions.flatMap((s) => s.targets)).size}대)을 모두 끝낼까요? 수집한 기록은 보관 기간 동안 남습니다.`)) return;
-    Promise.allSettled(sessions.map((s) => delJson(`/tools/focus-mon/sessions/${encodeURIComponent(s.id)}`))).then((rs) => {
-      const bad = rs.filter((x) => x.status === 'rejected').length;
-      setMsg(bad ? { tone: 'bad', text: `${rs.length}건 가운데 ${bad}건을 끝내지 못했습니다 — 다시 누르세요.` } : { tone: 'ok', text: `수집 ${rs.length}건을 모두 끝냈습니다.` });
+    const skip = sessions.length - mine.length;
+    if (!window.confirm(`진행 중인 수집 ${mine.length}건(${new Set(mine.flatMap((s) => s.targets)).size}대)을 끝낼까요?${skip ? ` 쓰기 제한 그룹의 서버가 든 수집 ${skip}건은 그대로 둡니다.` : ''} 수집한 기록은 보관 기간 동안 남습니다.`)) return;
+    Promise.allSettled(mine.map((s) => delJson(`/tools/focus-mon/sessions/${encodeURIComponent(s.id)}`))).then((rs) => {
+      setMsg(settledText(rs, `수집 ${rs.length}건을 끝냈습니다${skip ? `(제한 ${skip}건은 그대로)` : ''}.`, `${rs.length}건 가운데 끝내지 못한 것`));
       mainQ.reload();
     });
   };
@@ -1506,9 +1547,9 @@ export default function FocusMonTool() {
         <div className="fm-col"><span className="fm-dim">특수 기능 › 서버</span><h1 className="fm-h1">서버 집중 모니터링</h1></div>
         <div className="fm-row">
           <span className="fm-pill"><i className={pill.live ? 'on' : ''} /><b>{pill.text}</b><span className="fm-dim">· {pill.sub}{main.mock ? ' · 데모 모드' : ''}</span>{pill.remain ? <span className="fm-dim">남은 시간 <b className="fm-mono">{pill.remain}</b></span> : null}</span>
-          {mineSession && mineSession.mode === 'watch' ? <button type="button" className="fm-btn" onClick={() => postJson(`/tools/focus-mon/sessions/${mineSession.id}/extend`, {}).then((r) => { requireChanged(r); mainQ.reload(); }).catch((e) => setMsg({ tone: 'bad', text: e?.body?.reason || e?.message }))}>{main.limits.watchMin}분 연장</button> : null}
-          {mineSession ? <button type="button" className="fm-btn danger" onClick={() => stopSession(mineSession, mineSession.mode === 'record')}>수집 종료</button> : null}
-          {sessions.length > 1 ? <button type="button" className="fm-btn danger" onClick={stopAll}>모두 종료 · {sessions.length}건</button> : null}
+          {mineSession && mineSession.mode === 'watch' ? <button type="button" className="fm-btn" disabled={!sessOk(mineSession)} title={sessOk(mineSession) ? undefined : ACL_NO_WRITE} onClick={() => postJson(`/tools/focus-mon/sessions/${mineSession.id}/extend`, {}).then((r) => { requireChanged(r); mainQ.reload(); }).catch((e) => setMsg({ tone: 'bad', text: e?.body?.reason || e?.message }))}>{main.limits.watchMin}분 연장</button> : null}
+          {mineSession ? <button type="button" className="fm-btn danger" disabled={!sessOk(mineSession)} title={sessOk(mineSession) ? undefined : ACL_NO_WRITE} onClick={() => stopSession(mineSession, mineSession.mode === 'record')}>수집 종료</button> : null}
+          {sessions.length > 1 ? <button type="button" className="fm-btn danger" disabled={!mine.length} title={mine.length < sessions.length ? `쓰기 제한 그룹의 서버가 든 수집 ${sessions.length - mine.length}건은 끝내지 않습니다` : undefined} onClick={stopAll}>모두 종료 · {mine.length}건</button> : null}
         </div>
       </div>
       <nav className="fm-tabs" aria-label="서버 집중 모니터링 보기">
@@ -1519,8 +1560,8 @@ export default function FocusMonTool() {
           {sessions.map((s) => (
             <span key={s.id} className={`fm-sess ${ids.join() === s.targets.join() ? 'on' : ''}`}>
               <button type="button" className="fm-linkbtn" onClick={() => setViewIds(s.targets)} title="이 수집의 서버만 봅니다">{sessionLabel(s, now)}</button>
-              {s.mode === 'watch' ? <button type="button" className="fm-btn sm" onClick={() => postJson(`/tools/focus-mon/sessions/${encodeURIComponent(s.id)}/extend`, {}).then((r) => { requireChanged(r); mainQ.reload(); }).catch((e) => setMsg({ tone: 'bad', text: e?.body?.reason || e?.message }))}>{main.limits.watchMin}분 연장</button> : null}
-              <button type="button" className="fm-btn sm danger" onClick={() => stopSession(s, s.mode === 'record')}>종료</button>
+              {s.mode === 'watch' ? <button type="button" className="fm-btn sm" disabled={!sessOk(s)} title={sessOk(s) ? undefined : ACL_NO_WRITE} onClick={() => postJson(`/tools/focus-mon/sessions/${encodeURIComponent(s.id)}/extend`, {}).then((r) => { requireChanged(r); mainQ.reload(); }).catch((e) => setMsg({ tone: 'bad', text: e?.body?.reason || e?.message }))}>{main.limits.watchMin}분 연장</button> : null}
+              <button type="button" className="fm-btn sm danger" disabled={!sessOk(s)} title={sessOk(s) ? undefined : ACL_NO_WRITE} onClick={() => stopSession(s, s.mode === 'record')}>종료</button>
             </span>
           ))}
         </div>

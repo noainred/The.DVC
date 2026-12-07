@@ -14,10 +14,12 @@
 from __future__ import annotations
 
 import hmac
+import io
 import json
 import mimetypes
 import posixpath
 import re
+import socket
 import sqlite3
 import time
 import traceback
@@ -33,6 +35,7 @@ from .catstore import COLORS as CATEGORY_COLORS, DEFAULT_CATEGORY_ID, slugify as
 from . import csvio
 from .config import APP_NAME, STATIC_DIR, VERSION, config
 from .history import RANGE_LABELS, RANGES
+from .inbound import SLOW_PHASES, TRUSTED_PHASES, ConnPhase, InboundDeadline, PhaseReader, PhaseWriter
 from .jsonfile import load_error_text
 from .settings import BACKUP_INTERVAL_CHOICES, HEALTH_INTERVAL_CHOICES
 from .ssrf import ValidationError
@@ -81,9 +84,155 @@ def _reject_lone_surrogates(value) -> None:
 class HubHandler(BaseHTTPRequestHandler):
     server_version = f"GlobalDCServiceHub/{VERSION}"
     protocol_version = "HTTP/1.1"
-    # 데이터를 보내지 않고 연결만 붙잡는 클라이언트(slowloris)가 스레드를 점유하지
-    # 못하게 한다. keep-alive 유휴 연결도 이 시간이 지나면 닫힌다.
+    # keep-alive 유휴 시한(recv 1회 단위 소켓 시한). 이것만으로는 1바이트씩 흘리는 연결이 끊기지 않는다 —
+    # 요청 줄·헤더·본문의 전체 시한은 아래 단계 시한(보안 잔여 11-27 L12 — hub/inbound.py)이 맡는다.
     timeout = 20
+    # 통합 점검 2회차(성능): TCP_NODELAY — 응답은 PhaseWriter 조각(약 40KB)마다 · stdlib 는 헤더와 본문을 따로 쓴다.
+    # 네이글이 켜져 있으면 상대의 지연 ACK 를 기다려 keep-alive 응답마다 약 40ms 멈췄다(tests KeepAliveLatencyTest).
+    disable_nagle_algorithm = True
+
+    # ---------- 수신 단계 시한(보안 잔여 11-27 L12) ----------
+
+    def setup(self):
+        super().setup()
+        stock = self.rfile
+        seat = getattr(self.server, "conn_phase", None)
+        self._conn = (seat(self.request) if seat is not None else None) or ConnPhase()
+        self._rx = PhaseReader(self.connection, self.timeout, tracker=self._conn)
+        self.rfile = io.BufferedReader(self._rx, io.DEFAULT_BUFFER_SIZE)
+        stock.close()   # makefile 참조를 명시적으로 돌려준다(CPython 은 참조 수로도 닫지만 그것에 기대지 않는다)
+        # 반증 1회차 M1: 응답 쓰기도 단계 시한 — base(헤더 시한) + 보낸 바이트/최저 속도, 상한(본문과 같은 값).
+        self._tx = PhaseWriter(self.connection, self.timeout, tracker=self._conn,
+                               auto=(self._srv_value("header_timeout", config.header_timeout),
+                                     self._srv_value("body_min_rate", config.body_min_rate),
+                                     self._srv_value("body_timeout_max", config.body_timeout_max)))
+        self.wfile = self._tx
+        self._first_request = True
+
+    def _note_drop(self, kind) -> None:
+        """연결 보호 집계 — 서버가 자리를 되찾으려고 끊은 연결(shed)은 서버가 이미 셌다."""
+        if self._conn.shed:
+            return
+        note = getattr(self.server, "note_inbound_drop", None)
+        if note:
+            note(kind)
+
+    def _srv_value(self, name, fallback):
+        value = getattr(self.server, name, None)
+        return fallback if value is None else value
+
+    def handle_one_request(self):
+        """요청 하나 — 유휴 대기와 헤더 단계를 나눈다.
+
+        - 새 연결의 첫 요청: 입장(스레드 시작) 시각부터 헤더 시한 — 아무것도 안 보내는 연결이 유휴 20초 + 헤더 시한을 쥐지 못하게.
+        - keep-alive 다음 요청: 유휴 대기(소켓 시한 20초 · 무로그)는 세지 않고, 첫 바이트부터 헤더 시한.
+        - 유휴 상태에서는 서버의 입장 표에 '유휴' 로 올라, 자리가 가득 찼을 때 오래 쉰 연결부터 되찾을 수 있다(서버 conn_idle/conn_busy).
+          요청을 마친 연결이 스스로 자리를 넘기지는 않는다(반증 1회차 M1 — 넘기면 공격 중 정상 keep-alive 만 끊겼다).
+        - 시한 초과는 응답 없이 닫는다(요청 줄도 못 받았을 수 있다 — send_error 가 이전 요청 속성을 쓰게 된다).
+        """
+        rx = self._rx
+        srv = self.server
+        first = self._first_request
+        self._first_request = False
+        rx.end()
+        self._tx.end()
+        self._conn.trusted = False
+        self._conn.user = None
+        header_timeout = self._srv_value("header_timeout", config.header_timeout)
+        try:
+            if first:
+                # 입장 시각부터(반증 2회차 R2-1 — 서버가 자리를 잡으면서 ConnPhase 를 헤더 단계로 열어 둔다. 스레드 시작 지연만큼
+                #   헤더 시한이 늘거나, 그사이 '처리 중' 으로 보여 되찾기 예측에서 빠지지 않게).
+                conn = self._conn
+                rx.begin("header", header_timeout, started=conn.started if conn.phase == "header" else None)
+                got = self.rfile.peek(1)
+            else:
+                conn_idle = getattr(srv, "conn_idle", None)
+                if conn_idle is not None and not conn_idle(self.request):
+                    self.close_connection = True   # 이미 자리를 되찾긴 연결
+                    return
+                got = self.rfile.peek(1)            # 유휴 대기 — 버퍼에 남은 파이프라인 바이트가 있으면 바로 돌아온다
+                conn_busy = getattr(srv, "conn_busy", None)
+                if got and conn_busy is not None and not conn_busy(self.request):
+                    self.close_connection = True   # 대기 중 내보내졌다(자리 가득)
+                    return
+                if got:
+                    rx.begin("header", header_timeout)
+        except InboundDeadline:
+            self.close_connection = True           # 새 연결이 아무것도 보내지 않았다
+            self._note_drop("silent")
+            rx.end()
+            return
+        except OSError:
+            self.close_connection = True           # 유휴 시한(socket.timeout 은 OSError 하위)·리셋 — 정상 종료, 로그 없음
+            rx.end()
+            return
+        if not got:
+            self.close_connection = True
+            rx.end()
+            return
+        try:
+            super().handle_one_request()
+        except InboundDeadline as exc:
+            self.close_connection = True
+            self._note_drop(exc.phase)
+        except ConnectionError:
+            # 상대가 요청 도중 끊었다(리셋 · 깨진 파이프) — 서버 오류가 아니다. 예전에는 stdlib 가 연결마다 traceback 을 찍어
+            #   미인증 연결이 RST 만으로 로그를 채울 수 있었다(되찾기 · 시한으로 끊긴 공격 연결이 다시 붙을 때 흔하다).
+            self.close_connection = True
+        finally:
+            rx.end()
+            self._tx.end()
+
+    def parse_request(self):
+        ok = super().parse_request()
+        if ok and self._rx.eof_in_phase:
+            # 빈 줄 대신 EOF 로 끝난 헤더 — 요청을 다 받지 못했다(상대가 닫았거나 서버가 자리를 되찾았다). 처리하지도 응답하지도 않는다.
+            self.close_connection = True
+            self._note_drop("eof")
+            return False
+        if ok:
+            # 헤더를 다 받았다 — 헤더 단계를 닫는다. 열어 두면 본문 없는 요청의 처리 시간이 '헤더 단계' 로 보여 서버가 처리 중인
+            # 연결을 자리 되찾기 대상으로 고른다(본문 단계는 _drain_body 가 따로 연다).
+            self._rx.end()
+        return ok
+
+    def _reply_and_linger(self, status, message, **extra) -> None:
+        """라우팅하지 않고 오류로 답한 뒤 연결을 닫는다.
+
+        상대가 아직 본문을 보내는 중에 읽지 않은 데이터를 남긴 채 닫으면 커널이 RST 를 보내고, RST 를 받으면 아직 읽지 않은 응답을
+        버리는 클라이언트 스택이 있다(Apache lingering close 와 같은 이유 — 리눅스 루프백 실측에서는 응답이 남았다) —
+        SHUT_WR 뒤 짧게(1초 · 64KiB) 읽어 버린다. 쓰기는 2초 시한(응답을 받아 가지 않는 상대에게 20초 묶이지 않게).
+        """
+        self.close_connection = True
+        payload = {"success": False, "error": message}
+        payload.update(extra)
+        tx = self._tx
+        tx.end()
+        tx.begin("write", 2.0)
+        try:
+            self._json(payload, status=status, extra_headers={"Connection": "close"})
+        except (InboundDeadline, OSError):
+            pass
+        finally:
+            tx.end()
+        try:
+            self.connection.shutdown(socket.SHUT_WR)
+        except OSError:
+            pass
+        rx = self._rx
+        rx.begin("linger", 1.0)
+        try:
+            drained = 0
+            while drained < 65536:
+                chunk = self.rfile.read1(65536)
+                if not chunk:
+                    break
+                drained += len(chunk)
+        except (InboundDeadline, OSError, ValueError):
+            pass
+        finally:
+            rx.end()
 
     # ---------- 응답 헬퍼 ----------
 
@@ -125,13 +274,22 @@ class HubHandler(BaseHTTPRequestHandler):
             self._body_raw = b""
             self._body_error = "chunked 전송은 지원하지 않습니다(Content-Length 필요)."
             return
-        raw = self.headers.get("Content-Length", "0")
-        try:
-            length = int(raw)
-        except ValueError:
+        # 보안 잔여 11-27 L12: Content-Length 는 엄격히(RFC 9112 §6.3) — int() 는 '1_0'·'+5'·' -1' 을 받아들이고, 잘못된 값에도 연결을
+        #   재사용해 남은 바이트가 다음 요청으로 파싱됐다. 서로 다른 중복 · 숫자 밖 · 12자리 초과는 라우팅 전 400 + 연결 종료.
+        #   반증 1회차 N1: 앞뒤 공백은 OWS(SP · HTAB)만 — str.strip() 은 '\xa0'·'\x0b'·'\x1c' 까지 지워 '2\xa0' 를 2 로 받았다.
+        #   반증 4회차 should(재현 — 3.13): HTTP/0.9 요청 줄('GET /')이면 stdlib 가 headers 를 {}(dict — get_all 없음)로 둬 AttributeError →
+        #   _dispatch 밖이라 미인증 한 줄로 traceback 32줄이 찍혔다(a821fd9e 는 200). get_all 이 없으면 Content-Length 없음과 같다.
+        getter = getattr(self.headers, "get_all", None)
+        values = [str(v).strip(" \t") for v in ((getter("Content-Length") if callable(getter) else None) or [])]
+        if not values:
+            values = ["0"]
+        if len(set(values)) != 1 or not re.fullmatch(r"[0-9]{1,12}", values[0]):
+            self.close_connection = True
             self._body_raw = b""
             self._body_error = "Content-Length 가 올바르지 않습니다."
+            self._body_reject = (HTTPStatus.BAD_REQUEST, self._body_error, {})
             return
+        length = int(values[0])
         if length <= 0:
             self._body_raw = b""
             self._body_error = None
@@ -142,7 +300,56 @@ class HubHandler(BaseHTTPRequestHandler):
             self._body_raw = b""
             self._body_error = "요청 본문이 너무 큽니다."
             return
-        self._body_raw = self.rfile.read(length)
+        preauth = min(self._srv_value("preauth_max_body", config.preauth_max_body), config.max_body_bytes)
+        if length > preauth and not self._conn.trusted:
+            # 반증 1회차 S2: 로그인 세션이 없는 요청의 큰 본문은 **읽기 전에** 거절한다. 본문을 받는 미인증 라우트는 로그인 ·
+            #   공개 재점검뿐이라(수 KB) 큰 본문은 쓸 데가 없고, 읽어 주면 최저 속도를 겨우 넘겨 보내는 연결이 자리를 74초씩 쥔다
+            #   (없는 경로로도). 본문을 남긴 채 닫으므로 keep-alive desync 는 없다(연결 종료 + 린저).
+            self.close_connection = True
+            self._body_raw = b""
+            path = urlsplit(self.path).path
+            if not path.startswith("/api/"):
+                self._body_reject = (HTTPStatus.NOT_FOUND, "없는 경로입니다.", {})
+            elif not self._hub_token_ok():
+                self._body_reject = (HTTPStatus.UNAUTHORIZED, "접근 토큰이 필요합니다.", {"code": "hub_token_required"})
+            else:
+                self._body_reject = (HTTPStatus.UNAUTHORIZED,
+                                     "로그인하지 않은 요청의 본문은 {} KB 까지입니다. 설정 비밀번호로 로그인해야 합니다."
+                                     .format(max(1, int(preauth) // 1024)),
+                                     {"code": "settings_login_required"})
+            self._body_error = self._body_reject[1]
+            return
+        # 본문 단계 시한: 헤더 시한 + 받은 바이트/최저 속도(상한) — 선언한 길이로 늘리지 않는다(1바이트 드립이 상한까지 쥐지 못하게).
+        rx = self._rx
+        base = self._srv_value("header_timeout", config.header_timeout)
+        rate = self._srv_value("body_min_rate", config.body_min_rate)
+        cap = self._srv_value("body_timeout_max", config.body_timeout_max)
+        rx.begin("body", base, min_rate=rate, cap=cap)
+        try:
+            raw = self.rfile.read(length)
+        except InboundDeadline:
+            self.close_connection = True
+            self._body_raw = b""
+            self._body_error = "요청 본문을 제시간에 다 받지 못했습니다."
+            self._note_drop("body")
+            self._body_reject = (HTTPStatus.REQUEST_TIMEOUT,
+                                 "요청 본문을 제시간에 다 받지 못했습니다(초당 최소 {} KB · 최대 {}초). "
+                                 "네트워크 상태를 확인한 뒤 다시 시도하세요.".format(int(rate) // 1024, int(cap)),
+                                 {"code": "request_timeout"})
+            return
+        finally:
+            rx.end()
+        if len(raw) < length:
+            # 끝까지 오지 않은 본문(상대가 중간에 닫음) — 앞부분이 유효한 JSON·CSV 라도 처리하지 않는다.
+            self.close_connection = True
+            self._body_raw = b""
+            if self._conn.shed:
+                self._body_drop = True   # 서버가 자리를 되찾으려고 끊었다 — 응답하지 않는다
+                return
+            self._body_error = "요청 본문이 끝까지 오지 않았습니다(연결이 중간에 끊김)."
+            self._body_reject = (HTTPStatus.BAD_REQUEST, self._body_error, {})
+            return
+        self._body_raw = raw
         self._body_error = None
 
     def _read_json(self):
@@ -294,7 +501,25 @@ class HubHandler(BaseHTTPRequestHandler):
 
     def _dispatch(self, method):
         self._response_started = False   # keep-alive 로 같은 핸들러가 여러 요청을 처리한다 — 요청마다 초기화
+        self._body_reject = None
+        self._body_drop = False
+        self._tx.end()   # 'Expect: 100-continue' 의 100 응답이 연 쓰기 단계를 닫는다(본문 수신 · 처리 시간을 쓰기 시한에 세지 않게)
+        # 반증 1회차 S2 · M1: 로그인 세션을 가진 요청인지 — 큰 본문 허용 · 자리 되찾기 제외에 쓴다(판정 실패는 미인증으로).
+        #   반증 2회차 S: 계정도 적는다 — 되찾기 제외는 계정당 몇 개까지(HubServer.trusted_slow_per_user)라 viewer 계정 하나로 64칸을 못 쥔다.
+        try:
+            user = self._session_user() if self._hub_token_ok() else None
+            self._conn.trusted = bool(user)
+            self._conn.user = str(user.get("username", "")) if user else None
+        except Exception:  # noqa: BLE001 — 신뢰 판정일 뿐이다(라우트가 같은 판정을 다시 하고 오류는 그쪽에서 답한다)
+            self._conn.trusted = False
+            self._conn.user = None
         self._drain_body()
+        if self._body_drop:
+            return None
+        if self._body_reject:
+            # 보안 잔여 11-27 L12: 본문 시한 초과(408)·끝까지 오지 않은 본문·잘못된 Content-Length(400)는 라우팅하지 않는다.
+            status, message, extra = self._body_reject
+            return self._reply_and_linger(status, message, **extra)
         path = urlsplit(self.path).path
         if not path.startswith("/api/"):
             if method in ("GET", "HEAD"):
@@ -324,6 +549,8 @@ class HubHandler(BaseHTTPRequestHandler):
                 return self._error(HTTPStatus.NOT_FOUND, "대상을 찾을 수 없습니다.")
             except ValueError as exc:
                 return self._error(HTTPStatus.BAD_REQUEST, str(exc))
+            except InboundDeadline:
+                raise   # 보안 잔여 11-27 L12: 쓰기 시한 · 자리 되찾기 — 500 을 덧쓰지 않고 핸들러가 조용히 닫는다
             except Exception as exc:  # noqa: BLE001
                 # v2.768(점검 R3-C3-3·C3-6): 위 목록 밖 예외(http.client.HTTPException·csv.Error 등)는 예전에
                 # 응답 없이 연결을 끊었다(화면은 원인 대신 네트워크 오류). 원문은 응답에 싣지 않고(내부 경로·
@@ -1281,65 +1508,370 @@ ROUTES = [
 ]
 
 
+class _Seat:
+    """입장 표의 자리 하나. state: 'busy'(요청 중) | 'idle'(keep-alive 대기) | 'evicted'(되찾음 — 반환 대기)."""
+
+    __slots__ = ("sock", "client", "state", "since", "reclaimed_at", "conn")
+
+    def __init__(self, sock, client, half_life=20.0):
+        self.sock = sock
+        self.client = client
+        self.state = "busy"
+        self.since = time.monotonic()
+        self.reclaimed_at = 0.0
+        self.conn = ConnPhase(half_life)
+        self.conn.enter("header", self.since)   # 새 연결은 입장부터 클라이언트의 요청 줄을 기다린다(첫 헤더 단계)
+
+
 class HubServer(ThreadingHTTPServer):
     """요청마다 스레드 — 링크 점검이 몇 초 걸려도 화면 조회가 멈추지 않는다.
 
     스레드 수에 상한을 둔다(6차 감사). 연결 하나당 스레드 하나를 무제한으로 만들면
     미인증 연결만으로 메모리·FD 를 고갈시킬 수 있다.
+
+    보안 잔여 11-27 L12 — 연결 자리(입장 표):
+    - 자리는 **스레드를 만들기 전에** accept 루프(process_request)에서 잡는다. 예전에는 스레드 안에서 세마포어를 5초 기다려,
+      거절될 연결에도 스레드가 먼저 생겼다.
+    - 출발지 상한 초과는 즉시 끊는다. 전체가 가득 차면 accept 루프에서 유한 대기한다(스레드 없음). accept 를 멈추면 커널
+      listen 대기열이 도착 순서로 줄을 세워, 시한마다 다시 붙는 연결과 정상 사용자가 '빈자리 복권' 을 다투지 않는다
+      (즉시 거절이면 정상 성공률이 0~4% 였다 — 반증 실측).
+    - 기다리는 동안 **느린 연결**의 자리를 하나씩 되찾는다(_reclaim_one_locked). 점수 = 연결 단위로 클라이언트를 기다린 시간
+      (헤더 · 본문 · 응답 쓰기 — 로그인 세션의 본문 · 쓰기는 빼고)의 반감기 누계 + 지금 단계 진행분(hub/inbound.py ConnPhase).
+      점수가 reclaim_after(기본 헤더 시한의 절반) 이상인 자리 중 큰 것이 먼저(쉬는 중이어도). 그런 자리가 대기 마감 직전까지
+      생기지 않을 때만 대체 후보 — 점수가 기준의 1/4 이상인 연결, 그다음 reclaim_after 넘게 쉰 유휴 keep-alive. 공격 중(최근
+      느린 연결을 끊었다)이면 대체 후보는 대기자가 reclaim_after 를 기다린 뒤에만.
+      서버가 처리 중인 요청 · 린저 · 로그인 세션의 본문 · 쓰기(계정당 trusted_slow_per_user 개)는 되찾지 않는다.
+      반증 1회차 M1: 1회차는 '요청을 마친 연결이 기다리는 연결에 자리를 넘김' 이었는데, 공격 연결은 늘 처리 중(busy)이라
+      넘기는 쪽은 정상 keep-alive 뿐이었다. 반증 2회차 R2-1: '지금 단계의 시작' 만 보면 단계마다 기준 직전에 다음 단계로
+      갈아타는 연결이 끝내 후보가 되지 않았고(새 사용자 0/5), 마감 직전 쉬던 정상 keep-alive 가 대신 끊겼다(수정 전보다 나쁨).
+      쓰기 단계 시한(PhaseWriter)과 함께 모든 미인증 보유가 유한해져 '대기 상한 안에 자리가 난다' 는 전제가 선다.
+    - 반환은 shutdown_request 하나 — 소켓을 닫기 **전에** 잠금 안에서 표에서 뺀다(되찾기의 shutdown 이 닫힌 뒤 재사용된
+      FD 를 건드리지 않게). pop 기반이라 멱등.
     """
 
     daemon_threads = True
     allow_reuse_address = True
     request_queue_size = 64
+    _drop_log_interval = 60.0
+    _DROP_LABELS = (("header", "헤더 시한 초과"), ("body", "본문 시한 초과"), ("write", "응답 쓰기 시한 초과"),
+                    ("full", "자리 대기 만료"), ("per_client", "출발지 상한 거절"), ("evicted", "유휴 연결 정리"),
+                    ("shed", "느린 연결 정리"))
+    # 되찾을 수 있는 단계(클라이언트를 기다리는 단계) · 로그인 세션이면 빼는 단계
+    _RECLAIM_PHASES = SLOW_PHASES      # hub/inbound.py 의 누계 판정과 같은 목록(한 곳)
+    _TRUSTED_PHASES = TRUSTED_PHASES
+    # 로그인 세션의 본문 · 쓰기를 되찾기에서 빼는 개수(계정당). 정상 사용자는 가져오기 · 복원 · 백업 내려받기를 한두 개 넘게 동시에 하지 않는다.
+    trusted_slow_per_user = 2
+    slow_half_life = None   # None = 4 × reclaim_after
 
-    def __init__(self, address, handler, ctx, max_connections: int = 64, max_per_client=None):
+    def __init__(self, address, handler, ctx, max_connections: int = 64, max_per_client=None,
+                 header_timeout=None, body_min_rate=None, body_timeout_max=None, admit_wait=None,
+                 reclaim_after=None, preauth_max_body=None):
         super().__init__(address, handler)
         self.ctx = ctx
-        self._slots = threading.BoundedSemaphore(max_connections)
+        self._max_conn = max(1, int(max_connections))
         # 전체 점검 124회차(117회차 결정 D1 — 재현: 헤더를 흘리는 연결 64개가 소켓 시한을 지나서도 전체 상한을 쥐었다): 출발지(IP)당 동시 연결 상한.
         #   한 출발지가 쥘 수 있는 자리를 전체보다 작게 두어 나머지 자리로 다른 사용자가 붙는다. 여러 출발지에서 나눠 여는 공격은 막지 못한다(앞단 프록시의 일).
         per = config.max_conn_per_client if max_per_client is None else max_per_client
         self._per_client_max = max(0, int(per))   # 0 = 끔
         self._per_client = {}
-        self._per_client_lock = threading.Lock()
+        self.header_timeout = config.header_timeout if header_timeout is None else float(header_timeout)
+        self.body_min_rate = config.body_min_rate if body_min_rate is None else body_min_rate
+        self.body_timeout_max = config.body_timeout_max if body_timeout_max is None else float(body_timeout_max)
+        self.preauth_max_body = config.preauth_max_body if preauth_max_body is None else int(preauth_max_body)
+        # 가득 찼을 때 accept 루프가 기다리는 상한.
+        self.admit_wait = self.header_timeout if admit_wait is None else float(admit_wait)
+        # 가득 찼을 때 되찾는 기준 — 느린 단계 점수(연결 단위 누계 + 진행분) · 유휴 시간. 대기 상한의 절반이라 막 쥔 자리만
+        #   있어도 대기 중에 하나는 되찾을 수 있다. 요청이 빠르고 이보다 자주 쓰는 keep-alive 는 공격 중에도 자리를 지킨다.
+        self.reclaim_after = self.header_timeout / 2 if reclaim_after is None else float(reclaim_after)
+        self._cond = threading.Condition(threading.Lock())
+        self._admitted = {}      # request 소켓 → _Seat
+        self._attack_seen_at = None   # 마지막으로 느린 연결을 끊은 시각(monotonic) — _under_attack
+        self._closing = False
+        self._drop_lock = threading.Lock()
+        self.inbound_drops = {k: 0 for k in ("silent", "header", "body", "write", "eof", "full", "per_client",
+                                             "evicted", "shed")}
+        self._drop_pending = {}
+        self._drop_last_log = None
+        self._drop_timer = None
 
-    def _enter_client(self, client) -> bool:
-        if not self._per_client_max:
-            return True
-        with self._per_client_lock:
-            count = self._per_client.get(client, 0)
-            if count >= self._per_client_max:
-                return False
-            self._per_client[client] = count + 1
-            return True
+    # ---------- 입장 표 ----------
 
-    def _leave_client(self, client) -> None:
-        if not self._per_client_max:
-            return
-        with self._per_client_lock:
-            count = self._per_client.get(client, 0) - 1
-            if count > 0:
-                self._per_client[client] = count
+    def active_connections(self) -> int:
+        with self._cond:
+            return len(self._admitted)
+
+    def _admit(self, request, client):
+        """(None(입장) | 'per_client' | 'full', 되찾은 종류 목록). 잠금 하나에서 전체·출발지를 함께 판정·기록한다."""
+        reclaimed = []
+        with self._cond:
+            if self._per_client_max and self._per_client.get(client, 0) >= self._per_client_max:
+                return "per_client", reclaimed
+            if len(self._admitted) >= self._max_conn:
+                deadline = time.monotonic() + self.admit_wait
+                # 단계 시작 · 처리 끝은 표를 깨우지 않는다 — 되찾을 후보가 생길 때를 놓치지 않게 짧게 다시 본다.
+                poll = self._poll_interval()
+                while not self._closing and len(self._admitted) >= self._max_conn:
+                    now = time.monotonic()
+                    next_at = None
+                    if not self._reclaim_pending_locked(now):
+                        kind, next_at = self._reclaim_one_locked(now, deadline)
+                        if kind:
+                            reclaimed.append(kind)
+                            next_at = None
+                    left = deadline - now
+                    if left <= 0:
+                        break
+                    wait = min(left, poll)
+                    if next_at is not None:
+                        wait = min(wait, max(0.005, next_at - now))
+                    self._cond.wait(wait)
+                if self._closing or len(self._admitted) >= self._max_conn:
+                    return "full", reclaimed
+            self._admitted[request] = _Seat(request, client, self._slow_half_life())
+            if self._per_client_max:
+                self._per_client[client] = self._per_client.get(client, 0) + 1
+            return None, reclaimed
+
+    def _under_attack(self, now) -> bool:
+        """최근(느린 단계 반감기 안)에 느린 연결을 끊었다 — 되찾기 · 단계 시한 초과."""
+        seen = self._attack_seen_at
+        return seen is not None and now - seen < self._slow_half_life()
+
+    def _poll_interval(self) -> float:
+        return min(0.25, max(0.01, self.reclaim_after / 4))
+
+    def _slow_half_life(self) -> float:
+        """느린 단계 누계의 반감기 — 기본 되찾기 기준의 4배(운영 20초). 짧으면 갈아타기 공격이 순환마다 쌓을 수 있는 느린 시간이
+        늘고(반감기 2배일 때 순환당 약 1.8초 · 4배일 때 약 0.9초 — 유휴 4.9초 순환 계산), 길면 한 번 느렸던 정상 연결이 오래 앞줄에 선다."""
+        half = self.slow_half_life
+        return 4.0 * self.reclaim_after if half is None else float(half)
+
+    def _reclaim_pending_locked(self, now) -> bool:
+        """되찾으려고 끊은 연결의 자리가 아직 안 돌아왔다(되찾기 기준 · 상한 1초 안) — 대기자 하나에 하나만 끊는다.
+        반증 2회차 nit: 창을 절대값 1초로 두면 축소 비율 시험(되찾기 0.5초)에서 비율이 어긋났다 — 되찾기 기준에 맞춘다(운영은 그대로 1초)."""
+        grace = min(1.0, self.reclaim_after)
+        return any(seat.state == "evicted" and now - seat.reclaimed_at < grace for seat in self._admitted.values())
+
+    def _reclaim_one_locked(self, now, deadline=None):
+        """가득 찼을 때 자리 하나를 되찾는다(잠금 안 — 표에 있는 동안은 소켓이 닫히지 않았다).
+
+        **느린 연결이 먼저**: 점수 = 연결의 느린 단계 누계(반감기로 줄임 — ConnPhase.slow_score) + 지금 쌓이는 단계의 진행분.
+        ① 점수가 reclaim_after 이상인 자리 중 점수가 가장 큰 것(유휴 · 헤더 · 본문 · 쓰기 어느 상태든 — 갈아타기 공격은 유휴로
+        쉬는 동안에도 앞줄이다) ② 그런 자리가 지금도, 대기 마감 직전(deadline − 2 × 폴링 간격)까지도 생기지 않을 때만 대체 후보 —
+        점수가 기준의 1/4 이상인 연결(큰 순), 그다음 reclaim_after 넘게 쉰 유휴 keep-alive(오래 쉰 순). 공격 중(_under_attack)이면
+        대체 후보는 대기자가 reclaim_after 를 기다린 뒤에만.
+        대상이 아닌 자리: 서버가 처리 중(단계 없음) · 린저 · 로그인 세션의 본문 · 쓰기(계정당 trusted_slow_per_user 개까지 —
+        오래 진행한 것부터 보호하고, 넘는 것은 진행분으로 후보가 된다).
+        반증 1회차 M1: 유휴를 먼저 고르면 공격 중 몇 초 쉰 정상 사용자가 요청마다 자리를 잃었다(공격 연결은 늘 단계 중).
+        반증 2회차 R2-1: '지금 단계 시작' 만 보면 단계를 reclaim_after 직전에 갈아타는 연결이 후보가 되지 않았고, 대기 마감 전까지
+        '곧 후보가 될 느린 단계' 를 기다리느라 유휴 정리까지 막혔다(대기자 0/5 · 기존 keep-alive 가 수정 전보다 먼저 끊김).
+        돌려주는 값: (되찾은 종류 | None, 다시 볼 시각 | None).
+        """
+        threshold = self.reclaim_after
+        # 로그인 세션의 본문 · 쓰기 — 계정당 보호 개수까지만(오래 진행한 것부터)
+        trusted = {}
+        for seat in self._admitted.values():
+            ph = seat.conn
+            if seat.state == "busy" and ph.trusted and ph.phase in self._TRUSTED_PHASES:
+                trusted.setdefault(ph.user, []).append(seat)
+        overflow = set()
+        keep = max(0, int(self.trusted_slow_per_user))
+        for seats in trusted.values():
+            seats.sort(key=lambda st: st.conn.started)
+            overflow.update(id(st) for st in seats[keep:])
+        floor = threshold / 4   # 대기 마감 직전 대체 후보로 볼 '조금 느린' 기준
+        slow = fallback = None
+        slow_score = fallback_key = idle_next = busy_next = None
+        for seat in self._admitted.values():
+            ph = seat.conn
+            if seat.state == "idle":
+                score = ph.slow_score(now, current=False)
+                growing = False
+            elif seat.state == "busy":
+                phase = ph.phase
+                if phase not in self._RECLAIM_PHASES:
+                    continue   # 서버가 처리 중 · 린저
+                if ph.trusted and phase in self._TRUSTED_PHASES:
+                    if id(seat) not in overflow:
+                        continue   # 로그인 세션의 업로드/내려받기(계정당 보호 개수 안)
+                    score = ph.slow_score(now) + max(0.0, now - ph.started)
+                else:
+                    score = ph.slow_score(now)
+                growing = True
             else:
-                self._per_client.pop(client, None)   # 0 이면 지운다 — 출발지 수만큼 자라지 않게
+                continue
+            if score >= threshold:
+                if slow is None or score > slow_score:
+                    slow, slow_score = seat, score
+                continue
+            idle_age = now - seat.since if seat.state == "idle" else 0.0
+            if growing:
+                ready = now + (threshold - score)   # 이 단계에 그대로 머물면 후보가 되는 때
+                busy_next = ready if busy_next is None else min(busy_next, ready)
+            if score >= floor or idle_age >= threshold:
+                # 대체 후보: 조금이라도 느린 연결(점수 큰 순)이 먼저, 그다음 오래 쉰 유휴(정상적으로 요청을 마치고 쉬는 쪽)
+                key = (score if score >= floor else 0.0, idle_age)
+                if fallback is None or key > fallback_key:
+                    fallback, fallback_key = seat, key
+            elif seat.state == "idle":
+                ready = seat.since + threshold
+                idle_next = ready if idle_next is None else min(idle_next, ready)
+        target = slow
+        if target is None and fallback is not None:
+            # 곧 느린 후보가 생기면 쉬고 있는 정상 연결 대신 그것을 기다린다 — 단 대기 마감 직전까지만. 그때도 후보가 없으면
+            #   조금이라도 느린 연결을 먼저 고른다(반증 2회차 R2-1: 갈아타는 연결의 '곧 후보' 가 끝내 오지 않으면 마감 직전에 쉬던
+            #   정상 keep-alive 가 대신 끊겼다 — 수정 전보다 나빴다).
+            shield_until = None if deadline is None else deadline - 2 * self._poll_interval()
+            if busy_next is None or (shield_until is not None and busy_next > shield_until):
+                target = fallback
+            # 공격 중(최근 느린 연결을 끊었다)이면 대체 후보는 대기자가 reclaim_after 를 기다린 뒤에만 — 대기 줄에서 요청을 미리 흘려 둔
+            #   공격 연결은 입장 직후 요청이 빨라 '쉬는 정상 연결' 과 구별되지 않는다. reclaim_after 안에 그 연결이 다시 느린 단계에
+            #   들어가거나(→ 위 예측이 막는다) 오래 쉰 쪽이 된다. 공격이 없으면(가득 찬 정상 keep-alive) 기다리지 않는다.
+            grace_until = None if deadline is None else deadline - self.admit_wait + threshold
+            if target is not None and grace_until is not None and now < grace_until and self._under_attack(now):
+                target = None
+                idle_next = grace_until if idle_next is None else min(idle_next, grace_until)
+        if target is None:
+            nexts = [t for t in (busy_next, idle_next) if t is not None]
+            return None, (min(nexts) if nexts else None)
+        kind = "evicted" if (target.state == "idle" and target is not slow and fallback_key[0] == 0.0) else "shed"
+        if kind == "shed":
+            self._attack_seen_at = now
+        target.state = "evicted"
+        target.reclaimed_at = now
+        target.conn.shed = True
+        try:
+            target.sock.shutdown(socket.SHUT_RDWR)   # 유휴 peek · 단계 recv/send 를 깨운다 — 핸들러가 조용히 닫고 shutdown_request 에서 반환
+        except OSError:
+            pass
+        return kind, None
 
-    def process_request_thread(self, request, client_address):
+    def conn_phase(self, request):
+        """핸들러가 단계를 알릴 ConnPhase(입장 표의 자리와 공유). 표에 없으면 None."""
+        with self._cond:
+            seat = self._admitted.get(request)
+            return seat.conn if seat is not None else None
+
+    def conn_idle(self, request) -> bool:
+        """핸들러가 keep-alive 유휴 대기에 들어간다. False = 이미 자리를 되찾겼다(닫을 것).
+
+        반증 1회차 M1: 기다리는 연결이 있어도 스스로 넘기지 않는다 — 유휴 시각을 적고 대기자를 깨워, reclaim_after 가
+        지나도 다음 요청이 없을 때만 되찾게 한다.
+        """
+        with self._cond:
+            seat = self._admitted.get(request)
+            if seat is None:
+                return True
+            if seat.state == "evicted":
+                return False
+            seat.state = "idle"
+            seat.since = time.monotonic()
+            self._cond.notify_all()
+            return True
+
+    def conn_busy(self, request) -> bool:
+        """유휴 대기에서 첫 바이트가 왔다. False = 그사이 내보내졌다(닫을 것)."""
+        with self._cond:
+            seat = self._admitted.get(request)
+            if seat is None:
+                return True
+            if seat.state == "evicted":
+                return False
+            seat.state = "busy"
+            return True
+
+    def _release(self, request) -> None:
+        """자리 반환 — 멱등(표에 있을 때만 전체·출발지를 줄인다)."""
+        with self._cond:
+            seat = self._admitted.pop(request, None)
+            if seat is None:
+                return
+            client = seat.client
+            if self._per_client_max and client in self._per_client:
+                count = self._per_client[client] - 1
+                if count > 0:
+                    self._per_client[client] = count
+                else:
+                    self._per_client.pop(client, None)   # 0 이면 지운다 — 출발지 수만큼 자라지 않게
+            self._cond.notify_all()
+
+    def process_request(self, request, client_address):
         client = client_address[0] if client_address else "-"
-        if not self._enter_client(client):
-            # 이 출발지가 이미 상한만큼 연결을 쥐고 있다 — 기다리게 하지 않고 끊는다(자리가 나면 다시 붙는다).
+        reason, reclaimed = self._admit(request, client)
+        for kind in reclaimed:
+            self.note_inbound_drop(kind)
+        if reason:
+            # 스레드를 만들지 않고 응답 없이 끊는다(요청을 읽지 않고 쓰면 RST 로 응답이 버려지기 쉽고, accept 스레드에서 쓰게 된다).
+            self.note_inbound_drop(reason)
             self.shutdown_request(request)
             return
-        try:
-            if not self._slots.acquire(timeout=5):
-                # 상한을 넘으면 새 연결을 기다리게 하지 않고 즉시 끊는다(큐가 무한정 늘지 않게).
-                self.shutdown_request(request)
+        # 스레드 시작이 실패하면 stdlib _handle_request_noblock 이 shutdown_request 를 부른다 → 거기서 반환된다.
+        super().process_request(request, client_address)
+
+    def shutdown_request(self, request):
+        self._release(request)   # 닫기 전에 표에서 뺀다 — 모든 닫기 경로(스레드 finally · 거절 · start 실패)가 여기를 지난다
+        super().shutdown_request(request)
+
+    def serve_forever(self, poll_interval=0.5):
+        with self._cond:
+            self._closing = False   # 반증 1회차 N2: 종료 요청은 그 루프에만 — 같은 객체로 다시 돌리면 자리 대기가 살아 있게
+        super().serve_forever(poll_interval)
+
+    def shutdown(self):
+        with self._cond:
+            self._closing = True       # accept 루프의 자리 대기를 깨워 serve_forever 종료가 대기 상한만큼 늦지 않게
+            self._cond.notify_all()
+        with self._drop_lock:
+            if self._drop_timer is not None:
+                self._drop_timer.cancel()
+                self._drop_timer = None
+        super().shutdown()
+
+    # ---------- 연결 보호 집계 · 로그 ----------
+
+    def note_inbound_drop(self, kind: str) -> None:
+        """누적 카운트 + '연결 보호' 로그(간격당 1줄 · ERROR 접두 없음 — 공격 신호지만 운영 로그를 채우지 않게).
+
+        첫 건은 바로 찍고, 간격 안의 건은 모아 두었다가 간격이 지나면 타이머가 '지난 N초' 로 한 줄 더 찍는다(버스트 꼬리가 다음
+        사건까지 숨지 않게). silent(아무것도 안 보낸 새 연결 — 브라우저 사전 연결도 이렇다)·eof 는 세기만 한다.
+        """
+        if kind in ("header", "body", "write"):
+            self._attack_seen_at = time.monotonic()   # 단계 시한 초과도 공격 신호(값 대입 하나 — 잠금 밖)
+        with self._drop_lock:
+            self.inbound_drops[kind] = self.inbound_drops.get(kind, 0) + 1
+            if kind not in dict(self._DROP_LABELS):
                 return
-            try:
-                super().process_request_thread(request, client_address)
-            finally:
-                self._slots.release()
-        finally:
-            self._leave_client(client)
+            self._drop_pending[kind] = self._drop_pending.get(kind, 0) + 1
+            now = time.monotonic()
+            if self._drop_last_log is None or now - self._drop_last_log >= self._drop_log_interval:
+                line = self._drop_line_locked(now)
+            else:
+                line = None
+                if self._drop_timer is None and not self._closing:
+                    delay = max(0.0, self._drop_last_log + self._drop_log_interval - now)
+                    self._drop_timer = threading.Timer(delay, self._flush_drop_log)
+                    self._drop_timer.daemon = True
+                    self._drop_timer.start()
+        if line:
+            print(line, flush=True)
+
+    def _drop_line_locked(self, now):
+        if not self._drop_pending:
+            return None
+        span = None if self._drop_last_log is None else now - self._drop_last_log
+        parts = ["{} {}건".format(label, self._drop_pending[key])
+                 for key, label in self._DROP_LABELS if self._drop_pending.get(key)]
+        self._drop_pending = {}
+        self._drop_last_log = now
+        head = "지난 {:.0f}초 동안 ".format(span) if span is not None else ""
+        return "[hub] 연결 보호: {}{} 을(를) 끊었습니다.".format(head, " · ".join(parts))
+
+    def _flush_drop_log(self):
+        with self._drop_lock:
+            self._drop_timer = None
+            line = self._drop_line_locked(time.monotonic())
+        if line:
+            print(line, flush=True)
 
 
 def create_server(host: str = None, port: int = None, ctx=None) -> HubServer:

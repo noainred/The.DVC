@@ -31,11 +31,12 @@ import { cleanTag, usableTag } from '../../rack/material.js';
 import * as R from '../../rack/db.js';
 import { config } from '../../config.js';
 import { fileMissing } from '../../util/fileMissing.js';
+import { yieldTurn } from '../../util/timeSlice.js';
 
 const pad2 = (n) => String(n).padStart(2, '0');
 /** 등록부 주소('https://10.1.2.3' · '10.1.2.3:443')에서 호스트만 — 이름에 적는 iDRAC 주소(가림 시연)가 스킴 · 포트 없이 보이게. 못 읽으면 ''. */
 const hostOnly = (h) => { const t = String(h || '').trim(); if (!t) return ''; try { return new URL(t.includes('://') ? t : `https://${t}`).hostname; } catch { return ''; } };
-const yieldNow = () => new Promise((r) => setImmediate(r));
+const yieldNow = () => yieldTurn();
 
 /** 랙 종류(전 법인 공용 — 이름으로 찾는다). */
 export const DEMO_RACK_TYPES = Object.freeze([

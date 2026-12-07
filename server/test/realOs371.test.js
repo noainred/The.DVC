@@ -194,7 +194,7 @@ test('B3 API — /tools/guest-os/actual-vms 는 tools 권한 · 범위 교집합
   const buildAt = body.indexOf('buildOsActualVms(');
   assert.ok(scopeAt > 0 && scopeAt < buildAt, '범위를 먼저 거르지 않는다');
   assert.match(body, /if \(vcenterId && allowed && !allowed\.has\(vcenterId\)\) return \{/, '범위 밖 vCenter 를 요청하면 빈 목록이어야 한다(존재 은닉)');
-  assert.match(body, /extraKey: scopeKey\(req\.user, store\.get\(\)\)/);
+  assert.match(body, /extraKey: `\$\{scopeKey\(req\.user, store\.get\(\)\)\}\|/, 'v3.80: 범위 서명이 열쇠 맨 앞(관리자 판본 · 쓰기 범위가 뒤에)');
 });
 
 test('C1 설정값 종류 이름 하나 — osFamily 는 판정 코어(configFamilyName)를 쓴다 · Rocky · Alma · Photon 은 Other 가 아니다 · CentOS Stream 은 CentOS 와 다르다 · 못 읽음은 미상', async () => {

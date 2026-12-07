@@ -18,6 +18,7 @@ import { datacenterOfVcenter, listDatacenters } from '../datacenter/store.js';
 import { csvLine } from '../util/csv.js';
 import { reqTimeoutMs } from '../agent/envTimeout.js';
 import { demoGuestDiskVms } from '../mock/demo/users.js'; // v2.708 데모(mock 에서만)
+import { yieldTurn } from '../util/timeSlice.js';
 
 /** vCenterId → { corpId, corpName, region } 매핑(법인=DataCenter 할당 + 스냅샷 region). */
 function buildVcMeta() {
@@ -104,7 +105,7 @@ async function demoBackfill(vcenterId, changeThresholdGB) {
     const r = demoCollect(vcenterId, vcName, snap, ts);
     const c = await commitCollection(vcenterId, vcName, r.vms, { ts, changeThresholdGB });
     if (c?.ok) n++;
-    await new Promise((res) => setImmediate(res));   // 하루치마다 양보(데모 백필이 이벤트 루프를 길게 막지 않게)
+    await yieldTurn();   // 하루치마다 양보(데모 백필이 이벤트 루프를 길게 막지 않게)
   }
   return n;
 }
@@ -139,16 +140,21 @@ function knownOf(snap) {
  * v2.743(감사 VC-02): 등록부에서 지운 vCenter 의 최신 행을 정리한다(폴러의 보존 정리 틱이 부른다). 판정할 수 없으면 지우지 않고 사유를 돌려준다.
  * @returns {Promise<{ok:boolean, skipped?:string, vcenters?:string[], vcenterCount?:number, removedRows?:number}>}
  */
-export async function pruneOrphanGuestDisk(snap = store.get()) {
-  const k = knownOf(snap);
+export async function pruneOrphanGuestDisk(snap) {
+  const k = knownOf(snap ?? store.get());
   if (!k.ids) return { ok: false, skipped: k.why };
-  return pruneOrphanVcenters(k.ids);
+  // v3.82 반증 N5: 알려진 목록은 쓰기 차례를 얻은 뒤에 다시 계산한다(함수로 넘김) — 기다리는 사이 등록 · 수집된 vCenter 를 지우지 않게
+  return pruneOrphanVcenters(() => knownOf(snap ?? store.get()).ids);
 }
 
 /** 한 vCenter 수집 + DB 커밋(폴러/수동 공용). */
 export async function collectAndStore(vcenterId, { changeThresholdGB = 1 } = {}) {
   if (store.get()?.source === 'mock') { try { await demoBackfill(vcenterId, changeThresholdGB); } catch (e) { console.warn(`[guestdisk] 데모 백필 실패(${vcenterId}): ${e.message}`); } }
   const r = await collectVcenterGuestDisk(vcenterId);
+  // v3.80(2026-12-05 7분 측정 g1 — 기동 100초 249ms 멈춤 귀속): 데모 수집(demoCollect)은 동기이고 getDb 도 캐시라, 폴러 pool(동시 4)의
+  //   여러 vCenter 가 '합성 → 커밋' 을 마이크로태스크로만 이어 **한 덩어리**로 돌았다. 커밋(트랜잭션 하나) 앞에서 루프 한 바퀴를 양보해
+  //   vCenter 하나의 수집 · 커밋이 따로 돈다(운영 수집은 SOAP 왕복 뒤라 원래 갈라져 있다 — 양보 한 번이 더해질 뿐).
+  await yieldTurn();
   const ts = Date.now();
   const commit = await commitCollection(r.vcenterId, r.vcenterName, r.vms, { ts, changeThresholdGB });
   return { ...r, commit };

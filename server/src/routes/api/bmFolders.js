@@ -34,6 +34,7 @@ import { textFields } from '../../util/coercionTrap.js';   // v3.50 케이스 �
 import { csvLine, CSV_BOM } from '../../util/csv.js';
 import { pushAll } from '../../util/pushAll.js';   // 큰 배열 스프레드 push 금지(스윕 audit2603a)
 import { numOrNull } from '../../util/numOrNull.js';
+import { storeUnreadReason, storeResetRefusal } from '../../util/storeUnreadReason.js';   // 화면 반증 11d S11d-4 · 6: 읽기 오류 · 섞임 사유 하나
 import { cleanFolderPath, cleanText, peekMap as smPeekMap, mutateMap as smMutateMap, flushStore as smFlushStore, storeLoadError as smLoadError, storeRev as smStoreRev } from '../../servicemap/store.js';
 import { sharedGather, sharedInputRev, sharedFresh, bmKeyOf, pubKey, keyMask, keyResolverFor, maskName, corpWriteAccess, stripTag, visibleOrder, visibleKeyOrder } from './svcInventory.js';
 import { userToolAllowed } from '../../auth/permissions.js';
@@ -74,7 +75,10 @@ const writableOf = (user, snap, vc) => writerOk(user) && inSnap(snap, vc) && inU
 const fleetAdmin = (user, snap) => {
   try { return isAdminDetailUser(user) && !scopedVcenterIds(user, snap) && !writeScopedVcenterIds(user, snap); } catch { return false; }   // 판정이 던지면 거절(500 이 아니라 — 반증 A 후속)
 };
-const unreadable = (res) => res.status(503).json({ ok: false, error: 'registryUnreadable', reason: '물리서버 폴더 저장소를 읽지 못했습니다 — 빈 트리로 시작하지 않습니다(백업에서 복원하거나 전체 범위 관리자가 초기화).' });
+// 화면 반증 11d S11d-6: 쓰기 거절(503)도 읽기 오류 · 섞임이면 '초기화' 를 권하지 않는다 — 사유는 util/storeUnreadReason.js 하나(GET 503 과 같은 판정).
+const bmUnreadBody = (le) => ({ ok: false, error: 'registryUnreadable', ...(le?.readError ? { readError: true } : {}), ...(le?.mixed ? { mixed: true } : {}),
+  reason: storeUnreadReason(le, '물리서버 폴더 저장소') || '물리서버 폴더 저장소를 읽지 못했습니다 — 빈 트리로 시작하지 않습니다(백업에서 복원하거나 전체 범위 관리자가 초기화).' });
+const unreadable = (res) => res.status(503).json(bmUnreadBody(storeLoadError()));
 
 // ───────── 입력: 서비스 인벤토리 입력 수집에서 베어메탈 + ESXi 호스트 ─────────
 /** 구성원 목록(베어메탈 전부 + ESXi 호스트 전부 — ESXi 는 폴더에 넣은 것만 화면에 나온다). */
@@ -498,10 +502,12 @@ export function registerBmFolders(api) {
       try { res.set('Cache-Control', 'no-store'); return res.json(await edgeViewFor(req, snap)); }
       catch (e) { return res.status(500).json({ ok: false, reason: String(e?.message || e).slice(0, 200) }); }
     }
-    if (storeLoadError()) {
-      return res.status(503).json({ ok: false, error: 'registryUnreadable', canReset: fleetAdmin(req.user, snap),
-        reason: '물리서버 폴더 저장소를 읽지 못했습니다 — 빈 트리로 시작하지 않고 쓰기를 막았습니다(백업에서 복원하거나 전체 범위 관리자가 초기화).' });
-    }
+    { const le = storeLoadError();   // 화면 반증 11c S11c-2: 읽기 오류(파일은 온전)면 초기화를 권하지 않는다 — 저장소가 30초마다 다시 읽는다
+      if (le) {
+        const b = bmUnreadBody(le);   // 11d: 읽기 오류 · 섞임 · 손상 사유는 쓰기 거절과 같은 판정
+        return res.status(503).json({ ...b, error: 'registryUnreadable', canReset: !le.readError && fleetAdmin(req.user, snap),   // 표지는 글자로(지속 503 판정 규칙 — rackR14fix1201 P14-1 · 펼침만으로는 못 본다)
+          reason: le.readError ? b.reason : '물리서버 폴더 저장소를 읽지 못했습니다 — 빈 트리로 시작하지 않고 쓰기를 막았습니다(백업에서 복원하거나 전체 범위 관리자가 초기화).' });
+      } }
     // 입력 다시 읽기(?fresh=1) — 새로 넣은 iDRAC 서버 · 귀속 변경을 다음 인벤토리 주기 전에. 쓰기 계정 · 서비스 인벤토리와 같은 상한 하나(429 + 대기 초).
     if (req.query.fresh === '1') {
       if (!writerOk(req.user)) return res.status(403).json({ ok: false, error: 'forbidden', reason: '입력 다시 읽기는 쓰기 계정(관리자 · 운영자)만 쓸 수 있습니다.' });
@@ -1139,7 +1145,9 @@ export function registerBmFolders(api) {
       if (op === 'store.reset') {
         if (!fleetAdmin(user, snap)) return res.status(403).json({ ok: false, error: 'forbidden', reason: '초기화는 전체 범위 관리자만 할 수 있습니다.' });
         if (!storeLoadError()) return res.status(409).json({ ok: false, reason: '저장소가 정상입니다 — 초기화할 것이 없습니다.' });
-        const r = resetCorrupt(); audit('bm-folders', `손상본 보존: ${r.moved.join(', ') || '(없음)'}`);
+        { const le = storeLoadError(); if (le.readError) return res.status(409).json({ ok: false, error: 'readError', ...(le.mixed ? { mixed: true } : {}), reason: storeResetRefusal(le) }); }   // 화면 반증 11c S11c-2 · 11d S11d-4(섞임)
+        const r = resetCorrupt(); audit('bm-folders', `손상본 보존: ${r.moved.join(', ') || '(없음)'}${r.notMoved ? ` · 옮기지 못해 초기화하지 않음: ${r.notMoved.join(', ')}` : ''}`);
+        if (r.notMoved) return res.status(500).json({ ok: false, error: 'preserveFailed', reason: `손상본(${r.notMoved.join(', ')})을 옮기지 못해 그 파일은 초기화하지 않았습니다 — 파일 권한 · 디스크를 확인한 뒤 다시 하십시오.`, rev: storeRev(), result: r });
         return res.json({ ok: r.ok, rev: storeRev(), result: r });
       }
       // 두 파일을 함께 바꾸는 연산이 있으므로 하나라도 손상이면 전부 막는다(한쪽만 바뀌어 폴더와 등록이 어긋나지 않게)
@@ -1270,11 +1278,12 @@ export function registerBmFolders(api) {
           if (cur && cur.corp !== m.corp && !writableOf(user, snap, cur.corp)) { skipped.otherCorpReg += 1; continue; }
           if (cur && cur.corp === m.corp && cur.path === p.value) { skipped.same += 1; continue; }
           if (cur && cur.corp === m.corp && !moveExisting) { skipped.inOther += 1; continue; }
-          const has = known.get(m.corp)?.has(p.value) || (main.corps[m.corp]?.folders || []).includes(p.value) || newFolders.get(m.corp)?.has(p.value);
-          if (!has) {
+          const isKnown = (x) => known.get(m.corp)?.has(x) || (main.corps[m.corp]?.folders || []).includes(x) || newFolders.get(m.corp)?.has(x);
+          if (!isKnown(p.value)) {
             if (!createMissing) { skipped.noFolder += 1; continue; }
             if (!newFolders.has(m.corp)) newFolders.set(m.corp, new Set());
-            newFolders.get(m.corp).add(p.value);
+            // 새로 생기는 조상 폴더도 센다(아래 쓰기가 조상을 함께 만든다 — 예전에는 'A\\B' 로 A · A\\B 둘이 생겨도 1개라고 답했다)
+            for (const x of [p.value, ...ancestorsOf(p.value)]) if (!isKnown(x)) newFolders.get(m.corp).add(x);
           }
           // 같은 법인 별칭 등록은 전부 지운다(지금 키 등록과 함께 남은 옛 등록 포함 — 반증 3a A2). 다른 서버의 키 · 다른 법인 등록은 건드리지 않는다(A1)
           plan.push({ k, corp: m.corp, name: m.name, addr: !!m.nameIsAddr, drop: aliasRegsOf(m, assign, b.aliasOk).filter((x) => x !== k) });

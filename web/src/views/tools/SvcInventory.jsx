@@ -21,6 +21,7 @@ import PinModal from './svcInventory/PinModal.jsx';
 import { folderTreeOf, opErrorText, TIER_TEXT, csvNameOf, FAULT_REASON, filterServices, reviewSummary, writeResultNote, staleAfterWrite, heldCorpsText, uncheckedBannerText, heldText, reloadFailText, withEmptyStats } from './svcInventoryText.js';
 import { pressable } from '../../components/pressable.js';
 import { numOrNull } from '../../numOrNull.js';
+import { storeUnreadNote } from '../loadErrorText.js';   // 화면 반증 11c: 읽기 오류면 손상 · 초기화 안내를 하지 않는다
 
 const AXIS_KEY = 'svcinv.axis';
 const btn = { padding: '6px 12px', flex: 'none' };
@@ -154,13 +155,14 @@ export default function SvcInventory() {
 
   if (err && !d) {
     const corrupt = err?.status === 503 || /registryUnreadable|저장소를 읽지 못/.test(String(err?.message || ''));
+    const un = storeUnreadNote(err?.body, { corrupt: '서비스 인벤토리 저장소 파일이 손상돼 빈 트리로 시작하지 않았습니다. 백업에서 복원하거나, 전체 범위 관리자가 초기화(손상본은 보존)할 수 있습니다.' });
     return (
       <div className="card" style={{ padding: 16 }}>
         <ErrorBox error={err} />
-        {corrupt ? <div className="muted" style={{ marginTop: 8, fontSize: 13 }}>서비스 인벤토리 저장소 파일이 손상돼 빈 트리로 시작하지 않았습니다. 백업에서 복원하거나, 전체 범위 관리자가 초기화(손상본은 보존)할 수 있습니다.
+        {corrupt ? <div className="muted" style={{ marginTop: 8, fontSize: 13 }}>{un.text}
           {/* 초기화 버튼은 서버가 허락한 계정에만(canReset — 전체 범위 관리자 · 5차 R17: 예전에는 누구에게나 보이고 누르면 403) */}
-          {err?.body?.canReset === true ? <div style={{ marginTop: 8 }}><button type="button" className="logout-btn" onClick={async () => { const r = await postJson('/tools/svc-inventory/op', { op: 'store.reset' }).catch((e) => ({ ok: false, reason: opErrorText(e) })); if (r?.ok) load(); else setNote({ ok: false, text: r?.reason || '초기화하지 못했습니다.' }); }}>초기화(손상본 보존)</button></div>
-            : <div style={{ marginTop: 8 }}>초기화는 전체 범위 관리자만 할 수 있습니다.</div>}
+          {un.reset ? <div style={{ marginTop: 8 }}><button type="button" className="logout-btn" onClick={async () => { const r = await postJson('/tools/svc-inventory/op', { op: 'store.reset' }).catch((e) => ({ ok: false, reason: opErrorText(e) })); if (r?.ok) load(); else setNote({ ok: false, text: r?.reason || '초기화하지 못했습니다.' }); }}>초기화(손상본 보존)</button></div>
+            : un.adminOnly ? <div style={{ marginTop: 8 }}>초기화는 전체 범위 관리자만 할 수 있습니다.</div> : null}
           {note ? <div style={{ marginTop: 6, color: 'var(--red)' }}>{note.text}</div> : null}
         </div> : null}
       </div>

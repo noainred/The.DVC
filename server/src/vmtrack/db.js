@@ -22,6 +22,7 @@ import { openSqlite, withOpenCleanup, createLockRetry } from '../util/sqliteOpen
 import { numOrNull } from '../util/numOrNull.js';
 import { performance } from 'node:perf_hooks';
 import { chunkedDelete, createPruneFlight, nextAdaptiveChunk, PRUNE_CHUNK_ROWS, PRUNE_MAX_ROWS } from '../util/chunkedPrune.js';
+import { yieldTurn } from '../util/timeSlice.js';
 // v2.599 DB2599-02: 첫 open 잠금은 래치하지 않고 잠시 뒤 다시 연다.
 const lockRetry = createLockRetry();
 
@@ -222,6 +223,7 @@ function initSqlite() {
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
       rosterOf: db.prepare('SELECT vm_id, name, cluster, host, datastore, power_state, cpu, mem_mb, storage_gb, guest_os FROM roster WHERE vcenter_id=?'),
       lastVcSnapTotal: db.prepare('SELECT total FROM snaps WHERE vcenter_id=? ORDER BY ts DESC, id DESC LIMIT 1'), // v2.760 B-03 — idx_snaps_vc_ts
+      lastVcSnapTs: db.prepare('SELECT ts FROM snaps WHERE vcenter_id=? ORDER BY ts DESC, id DESC LIMIT 1'),       // v3.86 오프라인 내보내기 — 축약 목록의 반영 시각
       // v2.483 '꺼진 지 N일': VM 별 최신 전원 전환 슬롯 시각 + 로스터 first_seen(추적 시작 이후 계속 꺼짐 판정용).
       powerChangesOf: db.prepare("SELECT vm_id, kind, MAX(ts) AS ts FROM changes WHERE vcenter_id=? AND kind IN ('powered_off','powered_on') GROUP BY vm_id, kind"),
       rosterFirstSeenOf: db.prepare('SELECT vm_id, first_seen, power_state FROM roster WHERE vcenter_id=?'),
@@ -491,6 +493,18 @@ export async function rosterKnownEmpty(vcenterId) {
   if (!x) return false;
   const r = x.st.lastVcSnapTotal.get(String(vcenterId));
   return !!r && Number(r.total) === 0;
+}
+
+/**
+ * v3.86 오프라인 포함 전체 내보내기(보관본 없는 vCenter — 결정 D8): 로스터(축약 9열)가 마지막으로 반영된 슬롯 시각. 모르면 null.
+ *   ⚠ 그 슬롯의 값이 '지금 값' 이었다는 뜻은 아니다(수집 실패 이월 값을 diff 한 슬롯일 수 있다) — 화면 · 엑셀은 '추적 기록 반영 시각' 으로만 말한다.
+ */
+export async function rosterAsOf(vcenterId) {
+  const x = await getDb();
+  if (!x) return null;
+  const r = x.st.lastVcSnapTs.get(String(vcenterId));
+  const t = Number(r?.ts);
+  return Number.isFinite(t) && t > 0 ? t : null;
 }
 
 /** v2.483: VM 별 최신 전원 전환 시각(Map vm_id → {offTs,onTs}). changes 는 diff 만 저장돼 작다(풀스캔 무해). */
@@ -786,7 +800,7 @@ async function cursorPrune(db, selStmt, delStmt, cut, { chunk: chunk0 = 2000, ta
     chunk = nextAdaptiveChunk(chunk, want, performance.now() - t0, { targetMs, minChunk, maxChunk });
     if (rows.length === fetched.length && fetched.length < want) return { deleted, done: true, chunks };
     if (maxRows > 0 && deleted >= maxRows) return { deleted, done: false, chunks };
-    await new Promise((res) => setImmediate(res));
+    await yieldTurn();
   }
 }
 

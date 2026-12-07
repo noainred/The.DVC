@@ -96,6 +96,18 @@ describe('배너 — 긴 설명은 한 번만', () => {
     const n = headerNote({ enabled: true, links: [], poller: { last: { at: 1, dbOk: false, dbError: 'disk full' } } });
     expect(n.join(' ')).toMatch(/기록에 실패/);
   });
+  it('v3.80 반증 3차 확정 1 — 일부만 기록됐으면 \'이력이 남지 않습니다\' 라 하지 않고 몇 건이 남았는지 말한다', () => {
+    const j = (last) => headerNote({ enabled: true, links: [], poller: { last: { at: 1, dbOk: false, dbError: 'disk full', ...last } } }).join(' ');
+    const part = j({ dbSaved: 3, dbTotal: 10 });
+    expect(part).toMatch(/일부만/);
+    expect(part).toContain('3/10건');
+    expect(part).toContain('disk full');
+    expect(part).not.toMatch(/이력이 남지 않습니다/);
+    expect(j({ dbSaved: 3 })).toContain('3건');                 // 전체 수를 모르면 들어간 수만
+    expect(j({ dbSaved: 3, dbTotal: 2 })).not.toContain('3/2'); // 앞뒤가 맞지 않는 전체 수는 싣지 않는다
+    // 0 · 못 읽은 값('' · null · 글자)은 '일부' 가 아니다 — 예전 문구 그대로
+    for (const v of [0, '', null, 'x', undefined]) expect(j({ dbSaved: v })).toMatch(/기록에 실패.*이력이 남지 않습니다/);
+  });
   it('문제가 없으면 배너가 비어 있다(같은 말로 화면을 덮지 않는다)', () => {
     expect(headerNote({ enabled: true, links: [{ latest: { ok: true } }], poller: { last: { at: 1, dbOk: true } } })).toEqual([]);
   });

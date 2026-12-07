@@ -29,15 +29,17 @@ export function GuestOs({ scope }) {
   const [q, setQ] = useState('');
   // 하위 탭을 URL 에 실어 새로고침·북마크·뒤로가기에서 유지한다(v2.438, hooks/useHashTab.js).
   // v3.71(실제 OS 4단계 — 시안 VmList · 컨펌 2026-12-01): '실제 설치 OS'(게스트가 보고한 OS 의 VM 목록)를 첫 보기로. 나머지 셋은 vCenter 설정값 기준.
-  const [view, setView] = useHashTab({ base: ['tools', 'guestos'], valid: ['actual', 'os', 'family', 'vcenter'], fallback: 'actual' });
+  // v3.80: 'manual' = 실제 설치 OS 의 수동 지정 목록(칩) — 주소로 열 수 있게(Summary 어플라이언스 칸의 '지정 목록' 링크 · 5축 2회차)
+  const [view, setView] = useHashTab({ base: ['tools', 'guestos'], valid: ['actual', 'manual', 'os', 'family', 'vcenter'], fallback: 'actual' });
   const [power, setPower] = useState('all'); // all | on | off
   const [kind, setKind] = useState('all');   // all | vm | template
   const [vmList, setVmList] = useState(null); // { label, q:{os|family} }
   const [openVc, setOpenVc] = useState(null); // vCenter별 뷰에서 펼친 행(OS 분해)
   const params = { ...(scope ? { vcenterId: scope } : {}), ...(power !== 'all' ? { power } : {}), ...(kind !== 'all' ? { kind } : {}) };
-  const { loading, data, error } = useTool(view === 'actual' ? null : '/tools/guest-os', params);   // v3.71(5축 L10): 실제 설치 OS 보기에서는 부르지 않는다
-  const viewBtn = (k, label) => <button key={k} className={view === k ? 'login-btn' : 'logout-btn'} style={{ flex: 'none', padding: '7px 14px' }} onClick={() => setView(k)}>{label}</button>;
-  if (view === 'actual') {
+  const actualView = view === 'actual' || view === 'manual';
+  const { loading, data, error } = useTool(actualView ? null : '/tools/guest-os', params);   // v3.71(5축 L10): 실제 설치 OS 보기에서는 부르지 않는다
+  const viewBtn = (k, label) => <button key={k} className={view === k || (k === 'actual' && view === 'manual') ? 'login-btn' : 'logout-btn'} style={{ flex: 'none', padding: '7px 14px' }} onClick={() => setView(k)}>{label}</button>;
+  if (actualView) {
     return (
       <>
         <div className="flex gap wrap" style={{ marginBottom: 10, alignItems: 'center' }}>
@@ -45,7 +47,7 @@ export function GuestOs({ scope }) {
           <span className="muted" style={{ fontSize: 12 }}>vCenter 설정값 기준:</span>
           {viewBtn('os', 'OS·버전별')}{viewBtn('family', '계열별')}{viewBtn('vcenter', 'vCenter별')}
         </div>
-        <GuestOsActual key={scope || 'all'} scope={scope} />{/* v3.71(5축 2회차 N2): 범위를 바꾸면 직전 범위의 목록을 들고 있지 않는다(새로 그린다) */}
+        <GuestOsActual key={scope || 'all'} scope={scope} chip0={view === 'manual' ? 'manual' : 'all'} onChip={(c) => { const want = c === 'manual' ? 'manual' : 'actual'; if (want !== view) setView(want); }} />{/* v3.71(5축 2회차 N2): 범위를 바꾸면 직전 범위의 목록을 들고 있지 않는다(새로 그린다) */}
       </>
     );
   }

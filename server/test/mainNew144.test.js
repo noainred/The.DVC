@@ -32,7 +32,11 @@ test('rebootVerdictsByHost — 기간 안 부팅이 500대를 넘어도 호스�
 
 test('호스트 엑셀 · /hosts/checks 가 같은 판정 하나를 쓴다 — 로그 DB 를 못 읽어도 빈 Map 으로 넘기지 않는다', () => {
   const ex = stripComments(fs.readFileSync(path.join(HERE, '../src/routes/api/hostExport.js'), 'utf8'));
-  assert.match(ex, /return rebootVerdictsByHost\(hosts, events, \{/, '엑셀의 판정도 상한 없는 호스트별 판정');
+  // 2026-12-07: 입력 조립(rebootsOf · makeIdracFor)은 vcenter/hostExportInputs.js 로 옮겼다(인프라 자산 메일이 같은 함수를 쓴다 — 라우트는 다시 내보낸다)
+  const inp = stripComments(fs.readFileSync(path.join(HERE, '../src/vcenter/hostExportInputs.js'), 'utf8'));
+  assert.match(inp, /return rebootVerdictsByHost\(hosts, events, \{/, '엑셀의 판정도 상한 없는 호스트별 판정');
+  assert.match(ex, /from '\.\.\/\.\.\/vcenter\/hostExportInputs\.js'/, '라우트는 옮긴 함수를 쓴다(사본을 두지 않는다)');
+  assert.ok(!/analyzeReboots\(/.test(inp) && !/reboots = new Map\(\)/.test(inp), '옮긴 쪽도 공용 판정만 · 빈 Map 없음');
   assert.match(ex, /catch \{ reboots = rebootVerdictsByHost\(target, \[\], \{ now: Date\.now\(\), days: BOOT_DAYS \}\); \}/, '못 읽으면 이벤트 없는 판정');
   assert.ok(!/reboots = new Map\(\)/.test(ex), '빈 Map 으로 넘기지 않는다');
   assert.ok(!/analyzeReboots\(/.test(ex), 'rows(화면 상한)를 직접 쓰지 않는다');

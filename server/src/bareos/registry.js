@@ -62,13 +62,22 @@ export { RECENT_RUNS_VIEW };   // 값은 names.js(순수 — 정기 점검 보�
 
 let _db = null;
 const _loadErr = makeLoadError({ label: 'Bareos 백업 대상 원장', file: FILE });   // 결정(76~105 남긴 것 · 2026-11-20) A1: 서비스 점검 '장비 등록부 파일' 행(표시 전용)
+let _rev = 0;
+/*
+ * 보안 잔여 11-27 화면 반증 11b(구조 — 같은 부류 전수): 읽기 오류 동안 load() 는 빈 원장을 캐시하지 않고 돌려주는데 세대(registryRev)는 저장에서만 올랐다 —
+ *   오류 동안 계산된 '원장 못 읽음' 판(Bareos 현황 · 정책 · 풀 · 백업 현황 Detail 등 registryRev 를 열쇠에 둔 응답)이 회복 뒤에도 TTL 동안 남았다
+ *   (백업 현황 · Bareos 현황은 못 읽음 비트(br · e)로 따로 막았지만 Bareos 정책 · 풀 · 진행(liveGen) · 복원 폴더 열쇠에는 비트가 없었다). 이제 읽기 오류를 본 뒤 적재가 끝나면 세대를 한 번 올리고
+ *   registryRev() 가 적재를 먼저 한다(groups.js · policy.js · vmclone/store.js 와 같은 규칙 — 전수 표 test/revRecoverySweep11b.test.js).
+ */
+let _readErrSeen = false;
+const settled = () => { if (_readErrSeen) { _readErrSeen = false; _rev += 1; } };
 
 function load() {
   if (_db) return _db;
   // 97회차 F4: 읽기 단계는 등록부 공용 읽기(util/registryCore.js read)다 — 읽기 오류(EACCES · EIO · EISDIR)는 손상이 아니라 원본을 옮기지 않고 ·
   //   캐시하지 않고(30초 간격 재읽기) · 오류(readError)를 세워 쓰기를 거절한다(persist 의 assertWritable). parse · 형식 실패만 아래 catch(예전과 같다 — 보존본).
   const rr = _loadErr.read(FILE(), (t) => t);
-  if (rr.kind === 'read-error') return { jobs: [], retired: [] };
+  if (rr.kind === 'read-error') { _readErrSeen = true; return { jobs: [], retired: [] }; }
   try {
     if (rr.kind === 'ok') {
       const p = JSON.parse(rr.value);
@@ -80,6 +89,7 @@ function load() {
       const fixed = dedupeJobIds(_db.jobs);
       if (fixed) console.warn(`[bareos] 백업 대상 원장에 같은 id 가 ${fixed}건 있어 뒤 항목에 새 id 를 붙였습니다(옛 판 일괄 등록의 id 충돌 — 다음 저장 때 기록).`);
       _loadErr.clear();
+      settled();
       return _db;
     }
   } catch (e) {
@@ -89,6 +99,7 @@ function load() {
   }
   _loadErr.checkCorruptOnly(FILE());
   _db = { jobs: [], retired: [] };
+  settled();
   return _db;
 }
 
@@ -111,9 +122,8 @@ export function inBatch(fn) {
     if (!_batch && _dirty) writeNow();
   }
 }
-let _rev = 0;
 /** v2.828 원장 변경 리비전 — 조회 화면(bareos-summary·bareos-detail) 응답 캐시 키(저장 즉시 수가 바뀌게). */
-export function registryRev() { return _rev; }
+export function registryRev() { load(); return _rev; }   // 적재를 먼저 — 읽기 오류 뒤 회복의 세대 올림이 열쇠에 실린다(재읽기는 30초 간격)
 function persist() {
   _rev += 1;
   if (_batch) { _dirty = true; return; }
@@ -634,4 +644,4 @@ export function jobVmIds(vcenterId) {
   return load().jobs.filter((j) => j.vcenterId === vcenterId && j.enabled).map((j) => j.vmId);
 }
 
-export function _resetForTest() { _db = null; _dirty = false; _loadErr.clear(); }
+export function _resetForTest() { _db = null; _dirty = false; _loadErr.clear(); _readErrSeen = false; }

@@ -36,6 +36,7 @@ import { insertSamples, pruneXferSpeed, latestAll } from './db.js';
 import { planTick, nextRunOf, nextOccurrence, rebaseClock, effectiveSince, GRACE_MS, CLOCK_TOL_MS } from './schedule.js';
 import { DAY_OFFSET_MIN } from '../util/dayKey.js';
 import { createChangeLogger } from '../util/logThrottle.js';
+import { yieldTurn } from '../util/timeSlice.js';
 
 /** 판정 틱 — 예약 시각의 정밀도이기도 하다(최대 이만큼 늦게 시작한다). */
 export const TICK_MS = 30_000;
@@ -371,7 +372,7 @@ export async function demoBackfillXfer({ days = 14, now = Date.now() } = {}) {
     }
     await insertSamples(rows);
     n += rows.length;
-    await new Promise((r) => setImmediate(r));   // 기동 1회 백필이 이벤트 루프를 오래 막지 않게
+    await yieldTurn();   // 기동 1회 백필이 이벤트 루프를 오래 막지 않게
   }
   if (n) console.log(`[mock] 전송 속도 데모 이력 백필: ${days}일 × 엣지 ${cols.length}곳 (${n}행)`);
   return { ok: true, rows: n };
