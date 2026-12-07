@@ -104,7 +104,8 @@ export async function saveIndex() {
   const text = JSON.stringify(body);
   if (text === _savedBody) return true;
   const seq = ++_saveSeq;
-  await writeFileDurable(INDEX(), text, { mode: 0o600, tag: 'inv-archive' });
+  try { await writeFileDurable(INDEX(), text, { mode: 0o600, tag: 'inv-archive' }); }
+  catch (err) { if (err?.code === 'ENOENT') _rootReady = false; throw err; }   // 보관 폴더를 누가 지웠다 — 다음 저장이 다시 만든다(반증 4회차 추정)
   if (seq > _savedSeq) { _savedSeq = seq; _savedBody = text; }
   reader.reset();
   return true;

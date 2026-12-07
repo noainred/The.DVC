@@ -166,7 +166,10 @@ export async function archiveTick(now = Date.now(), { snap: snapIn = null } = {}
           // 서빙 중인 마지막 정상 값(lastGood · 엣지 이월)이 최근본보다 새것이면 **지금** 최근본으로 디스크에 굳힌다 — 확정(FAIL_CONFIRM_MS)을 기다리는 동안
           //   재시작 · 비활성 · 긴급중단이 끼면 메모리의 lastGood 을 잃고 더 옛 최근본으로 굳었다(반증 3회차 N1). 최근본은 '가장 최근의 정상 값' 이라 뜻이 같다.
           //   끊긴 동안 새 값은 없으므로(같은 st.at) 한 끊김에 한 번 쓴다 · 빈 목록은 'old' 가 아니라 'none' 이라 여기 오지 않는다. 덮기 전에 급감이면 급변 직전부터(5축 F5).
-          if (st.state === 'old' && st.at != null && (!latest || st.at > (latest.at ?? -Infinity))) {
+          //   쓰기 하한(반증 4회차 4-1): 최근본을 쓴 지 FAIL_CONFIRM_MS 안이면 다시 쓰지 않는다 — 깜빡이는 vCenter 가 깜빡일 때마다 최근본 한 벌을 통째로 다시 썼다
+          //   (2분 깜빡임 · 2시간 60번). 잃을 수 있는 것은 그 하한 안의 변화뿐이다(재시작이 확정 대기 안에 낄 때).
+          const latestFresh = latest && (latest.savedAt || 0) <= now + CLOCK_TOL_MS && now - (latest.savedAt || 0) < FAIL_CONFIRM_MS;
+          if (st.state === 'old' && st.at != null && (!latest || st.at > (latest.at ?? -Infinity)) && !latestFresh) {
             const d = latest ? dropOf(latest, { vms: g.vms.length, hosts: g.hosts.length }, s.dropPct) : null;
             if (d && !e.gens.some((x) => x.kind === 'drop' && x.at === latest.at)) {
               try { await copySlice(id, latest, 'drop', { now, drop: d, liveFrom: latest.live ? null : nearestDailyWithLive(id, latest.at) }); drop += 1; }

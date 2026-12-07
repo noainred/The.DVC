@@ -1246,3 +1246,66 @@ test('⑫ N3 · N4 · N5 — 엣지 조각: 중앙이 묶음을 완성하지 못
     srv.closeAllConnections?.(); srv.close();
   }
 });
+
+/* ── ⑬ 반증 4회차(4-1~4-4) ─────────────────── */
+test('⑬ 4-1 끊김 갈래의 최근본 쓰기 하한 — 깜빡일 때마다 다시 쓰지 않는다', async () => {
+  await fresh();
+  const a = vcSlice('vcA', 30, 3);
+  const at = (x) => ({ generatedAt: new Date(x).toISOString() });
+  let t = Date.now() - 5 * H;
+  const flapDown = (x) => snapOf([{ ...a, vc: { ...a.vc, status: 'unreachable', stale: true, staleSince: x - 30_000 } }], at(x));
+  await S.archiveTick(t, { snap: snapOf([a], at(t)) }); await S._awaitDailyForTest();
+  let writes = 0;
+  for (let i = 0; i < 10; i++) {   // 2분마다 깜빡임 — 20분
+    t += MIN; await S.archiveTick(t, { snap: snapOf([a], at(t)) });
+    t += MIN; writes += (await S.archiveTick(t, { snap: flapDown(t) })).wrote;
+  }
+  assert.ok(writes <= 2, `20분 깜빡임에 끊김 갈래 최근본 쓰기 ${writes}번(하한 ${R.FAIL_CONFIRM_MS / MIN}분 — 예전에는 10번)`);
+  assert.ok(writes >= 1, '하한이 지나면 마지막 정상 값을 다시 굳힌다');
+});
+
+test('⑬ 4-2 · 4-3 · 4-4 중앙 조각 — 앞 조각 없는 마지막 조각은 묶음을 만들지 않는다 · 완성한 묶음의 재전송은 같은 결과 · 수신 실패면 묶음을 남긴다 · 크기 추정', async () => {
+  await fresh();
+  const { centralRouter, _invLivePendingForTest } = await import('../src/routes/central.js');
+  const { issueAgentToken } = await import('../src/central/agentTokens.js');
+  const L = await import('../src/invarchive/liveSanitize.js');
+  _invLivePendingForTest(undefined, { clear: true });
+  const app = express();
+  app.use(express.json({ limit: '16mb' }));
+  app.use('/api/central', centralRouter);
+  const srv = http.createServer(app);
+  const port = await new Promise((r) => srv.listen(0, '127.0.0.1', () => r(srv.address().port)));
+  try {
+    store.snapshot = snapOf([vcSlice('vcS', 10, 1, { vc: { collectSource: 'site' } })]);
+    (await import('../src/central/inventory.js')).setInventory('vcS', { vcenter: { id: 'vcS' }, hosts: [], vms: [], datastores: [], networks: [] }, 'edgeS', Date.now());
+    const tok = issueAgentToken('edgeS').token;
+    const post = (body) => fetch(`http://127.0.0.1:${port}/api/central/inv-live`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Central-Token': tok }, body: JSON.stringify({ vcenterId: 'vcS', ...body }) });
+    const entry = (u) => ({ props: { 'config.uuid': u }, nics: [], disks: [], guest: [] });
+    // 4-2: 진행 중 묶음이 있을 때 앞 조각 없는 마지막 조각 — 묶음을 만들지 않고 409(다른 묶음을 밀어내지 않는다)
+    await post({ batch: 'keepkeep01', chunk: 0, chunks: 2, items: [['vm-0', entry('k0')]] });
+    const before = _invLivePendingForTest().map.size;
+    const orphan = await post({ batch: 'orphan0001', chunk: 1, chunks: 2, items: [['vm-1', entry('o1')]] });
+    assert.equal(orphan.status, 409);
+    assert.equal(_invLivePendingForTest().map.size, before, '고아 마지막 조각은 대기 묶음을 만들지 않는다');
+    // 4-3 ①: 완성 → 같은 마지막 조각을 다시 보내면(응답 유실) 같은 결과
+    const ok1 = await post({ batch: 'keepkeep01', chunk: 1, chunks: 2, items: [['vm-2', entry('k1')]] });
+    assert.equal(ok1.status, 200);
+    const dup = await post({ batch: 'keepkeep01', chunk: 1, chunks: 2, items: [['vm-2', entry('k1')]] });
+    assert.equal(dup.status, 200, '완성한 묶음의 재전송은 409 가 아니다'); assert.equal((await dup.json()).duplicate, true);
+    // 4-3 ②: 보관 수신이 503(색인 못 읽음)이면 묶음을 남긴다 — 색인이 돌아온 뒤 같은 마지막 조각으로 완성
+    await post({ batch: 'retry00001', chunk: 0, chunks: 2, items: [['vm-3', entry('r0')]] });
+    const idx = path.join(TMP, 'inv-archive', 'index.json');
+    fs.rmSync(idx, { force: true }); fs.mkdirSync(idx); ST._resetStoreForTest();
+    const fail503 = await post({ batch: 'retry00001', chunk: 1, chunks: 2, items: [['vm-4', entry('r1')]] });
+    assert.equal(fail503.status, 503);
+    fs.rmdirSync(idx); ST._resetStoreForTest();
+    const again = await post({ batch: 'retry00001', chunk: 1, chunks: 2, items: [['vm-4', entry('r1')]] });
+    assert.equal(again.status, 200, '남긴 묶음으로 완성');
+    assert.deepEqual([...(await ST.readInbox('vcS')).details.keys()].sort(), ['vm-3', 'vm-4']);
+    assert.equal(_invLivePendingForTest().map.size, 0); assert.equal(_invLivePendingForTest().bytes, 0, '회계가 0 으로 돌아온다');
+    // 4-4: 크기 추정은 직렬화 글자 수보다 크게(실제 힙에 가깝게 — 과대 쪽)
+    const big = { props: { 'config.uuid': 'u'.repeat(36), 'config.name': 'n'.repeat(200) }, nics: Array.from({ length: 4 }, () => ({ label: 'Network adapter 1', type: 'Vmxnet3', mac: '00:50:56:00:00:01', network: 'pg-app', connected: true })),
+      disks: Array.from({ length: 4 }, () => ({ label: 'Hard disk 1', capacityGB: 40, thin: true, rdm: false, mode: 'persistent', datastore: 'ds-1', fileName: '[ds-1] a/a.vmdk' })), guest: [] };
+    assert.ok(L.liveEntryBytes(big) >= 2 * JSON.stringify(big).length, `추정 ${L.liveEntryBytes(big)} ≥ 2 × ${JSON.stringify(big).length}`);
+  } finally { _invLivePendingForTest(undefined, { clear: true }); srv.closeAllConnections?.(); srv.close(); }
+});

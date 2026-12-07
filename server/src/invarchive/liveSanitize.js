@@ -30,12 +30,13 @@ const arr = (v, max) => (Array.isArray(v) ? v.slice(0, max) : null);
  */
 export function liveEntryBytes(v) {
   if (!v) return 0;
+  // 글자 수만 더하면 실제 힙(객체 · 문자열 머리 · 맵 항목)의 1/2~1/3 이었다(반증 4회차 4-4 실측 2.2~3.4배) — 객체 수에 따른 머리 비용을 더하고 끝에 3을 곱한다(과대 쪽)
   let n = 64;
   for (const val of Object.values(v.props || {})) n += 24 + (typeof val === 'string' ? val.length : 8);
   for (const x of v.nics || []) n += 48 + (x.label?.length || 0) + (x.type?.length || 0) + (x.mac?.length || 0) + (x.network?.length || 0);
   for (const x of v.disks || []) n += 64 + (x.label?.length || 0) + (x.mode?.length || 0) + (x.datastore?.length || 0) + (x.fileName?.length || 0);
   for (const x of v.guest || []) n += 48 + (x.path?.length || 0) + (x.fs?.length || 0);
-  return n;
+  return n * 3;
 }
 
 /** VM 하나의 실시간 칸 — 모르는 필드는 버린다. 형식이 틀리면 null(그 VM 은 빼고 센다). */

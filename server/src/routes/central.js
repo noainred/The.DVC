@@ -1201,6 +1201,9 @@ const INV_LIVE_PENDING_MAX = 64;
 let INV_LIVE_PENDING_BYTES = 256 * 1_048_576;
 const INV_LIVE_BATCH_RE = /^[A-Za-z0-9_-]{8,64}$/;
 let _invLivePendingBytes = 0;
+// 완성해 받은 묶음 — 응답이 유실돼 엣지가 마지막 조각을 다시 보내면 409 가 아니라 같은 결과를 돌려준다(반증 4회차 4-3 ① — 실패로 세고 한 시간 뒤 전량 재로그인 · 재전송)
+const INV_LIVE_DONE = new Map();      // 묶음 열쇠 → { at, vms }
+const INV_LIVE_DONE_MAX = 256;
 function invLiveDrop(key) { const p = INV_LIVE_PENDING.get(key); if (p) { _invLivePendingBytes -= p.bytes; INV_LIVE_PENDING.delete(key); } }
 function invLivePendingOf(key, chunks, now) {
   for (const [k, v] of INV_LIVE_PENDING) if (now - v.at > INV_LIVE_PENDING_MS) invLiveDrop(k);
@@ -1215,7 +1218,7 @@ function invLivePendingOf(key, chunks, now) {
 }
 export function _invLivePendingForTest(cap, { clear = false } = {}) {
   if (cap !== undefined) INV_LIVE_PENDING_BYTES = cap ?? 256 * 1_048_576;
-  if (clear) { INV_LIVE_PENDING.clear(); _invLivePendingBytes = 0; }   // 중앙 재시작 흉내(메모리 대기 묶음이 사라진다)
+  if (clear) { INV_LIVE_PENDING.clear(); INV_LIVE_DONE.clear(); _invLivePendingBytes = 0; }   // 중앙 재시작 흉내(메모리 대기 묶음이 사라진다)
   return { map: INV_LIVE_PENDING, bytes: _invLivePendingBytes };
 }
 centralRouter.post('/inv-live', requireCentral(), async (req, res) => {
@@ -1237,6 +1240,7 @@ centralRouter.post('/inv-live', requireCentral(), async (req, res) => {
   const knownRefs = new Set((snapNow?.vms || []).filter((v) => v?.vcenterId === vcId && typeof v.id === 'string').map((v) => v.id.slice(vcId.length + 1)));
   const { sanitizeLiveItems, LIVE_ITEMS_MAX, liveEntryBytes } = await import('../invarchive/liveSanitize.js');
   let { details, dropped } = sanitizeLiveItems(b.items, knownRefs);
+  let pendingKey = null;
   // 조각 — chunk(0부터) · chunks(1~200) · batch(엣지가 정한 묶음 표지). 모양이 틀리면 400(옛 엣지는 셋 다 보내지 않는다).
   const chunked = b.chunks !== undefined || b.chunk !== undefined || b.batch !== undefined;
   if (chunked) {
@@ -1245,6 +1249,12 @@ centralRouter.post('/inv-live', requireCentral(), async (req, res) => {
       return res.status(400).json({ ok: false, reason: '조각 표지(chunk · chunks · batch)가 틀렸습니다.' });
     }
     const key = `${agent}\u0000${vcId}\u0000${b.batch}`;
+    for (const [k, v] of INV_LIVE_DONE) if (Date.now() - v.at > INV_LIVE_PENDING_MS) INV_LIVE_DONE.delete(k);
+    const done = INV_LIVE_DONE.get(key);
+    if (done) return res.json({ ok: true, vcenterId: vcId, vms: done.vms, duplicate: true });
+    // 마지막 조각인데 이 묶음이 없다(앞 조각이 없다 — 중앙 재시작 · 만료) — 묶음을 만들지 않고 409(만들면 곧 버릴 묶음이 개수 · 크기 상한으로 다른 엣지의
+    //   진행 중 묶음을 밀어냈다 — 반증 4회차 4-2: 3회차 보충에서 이 판정을 지운 것이 회귀였다)
+    if (chunks > 1 && chunk === chunks - 1 && !INV_LIVE_PENDING.has(key)) return res.status(409).json({ ok: false, code: 'incomplete', reason: '앞 조각을 받지 못해 이 묶음을 완성할 수 없습니다(중앙 재시작 등) — 처음부터 다시 보내세요.' });
     const p = invLivePendingOf(key, chunks, Date.now());
     if (!p.got.has(chunk)) {
       p.got.add(chunk);
@@ -1272,14 +1282,19 @@ centralRouter.post('/inv-live', requireCentral(), async (req, res) => {
       return res.json({ ok: true, partial: true, vcenterId: vcId, received: p.got.size, chunks });
     }
     details = p.details; dropped = p.dropped;
-    invLiveDrop(key);
+    pendingKey = key;   // 받은 뒤에 지운다 — 보관 수신이 실패(503)하면 묶음을 남겨 엣지의 재시도가 완성할 수 있게(4회차 4-3 ②)
   }
-  if (!details.size) return res.status(400).json({ ok: false, reason: '받을 실시간 칸이 없습니다(중앙 스냅샷의 그 vCenter VM 과 맞는 항목 없음).', dropped });
+  if (!details.size) { if (pendingKey) invLiveDrop(pendingKey); return res.status(400).json({ ok: false, reason: '받을 실시간 칸이 없습니다(중앙 스냅샷의 그 vCenter VM 과 맞는 항목 없음).', dropped }); }
   const { acceptEdgeLive } = await import('../invarchive/service.js');
   // 이름은 중앙 스냅샷의 이름(엣지가 보낸 이름으로 보관 색인의 이름을 정하지 않는다 — 5축 S5)
   const centralName = (snapNow?.vcenters || []).find((v) => String(v?.id) === vcId)?.name || '';
   const r = await acceptEdgeLive(vcId, String(centralName).slice(0, 256) || vcId, details, { agent });
   if (!r.ok) return res.status(r.status || 503).json({ ok: false, code: r.code, reason: r.reason });
+  if (pendingKey) {
+    invLiveDrop(pendingKey);
+    while (INV_LIVE_DONE.size >= INV_LIVE_DONE_MAX) INV_LIVE_DONE.delete(INV_LIVE_DONE.keys().next().value);
+    INV_LIVE_DONE.set(pendingKey, { at: Date.now(), vms: details.size });
+  }
   noteVcenterOwner(vcId, agent, { peer: req.socket?.remoteAddress || '', hostname: agentHostnameOf(req) });
   const n = dropped.notVm + dropped.bad + dropped.over;
   console.log(`[central] inv-live 수신: agent=${agent} vc=${vcId} vms=${details.size}${n ? ` (뺌 ${n})` : ''}`);
