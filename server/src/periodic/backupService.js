@@ -14,6 +14,7 @@ import { isMockMode } from '../mock/demo/flags.js';
 import { periodicDbAbsent, demoLedgerAbsent, demoLedgerGen, DEMO_RETRY_MS } from './db.js';
 import { isMockSiteId } from '../mock/generator.js';
 import { isVmCloneDemoJob, isVmCloneSimRun } from '../mock/demo/vmclone.js';
+import { inRetryWindow } from '../util/jsonFileRead.js';
 
 const DAY = 86_400_000;
 const WD = ['일', '월', '화', '수', '목', '금', '토'];
@@ -64,42 +65,53 @@ async function cloneSources(now) {
     let vcs = []; try { vcs = loadVcenterConfig().vcenters || []; } catch { vcs = []; }
     let inv = []; try { inv = listInventory() || []; } catch { inv = []; }
     const targets = execTargets(vcs, inv, { mock });
+    // 실제 실행의 자료를 만든 곳 = **모드와 무관한** 실제 실행 위치(반증 7회차): 데모 모드는 모든 잡을 이 노드가 모의 실행하지만(execTargetOf mock → local),
+    //   엣지 위임 잡의 실제 실행 기록은 그 엣지의 보고다 — 이 노드의 기록(모의 실행 · 위임 전의 낡은 기록)을 실제 줄로 쓰면 그날을 '실행 없음' 으로 확정할 수 있다.
+    const realTargets = mock ? execTargets(vcs, inv, { mock: false }) : targets;
+    const sourceOf = (tg, j) => {
+      const src = tg.where === 'edge' ? `edge:${String(tg.agent || '').toLowerCase()}` : tg.where;
+      if (tg.where === 'local') return { hist: Array.isArray(j.history) ? j.history : [], lastRun: j.lastRun || null, at: now, src };
+      if (tg.where === 'edge') {
+        const e = edgeStateOf(tg.agent);
+        const st = e?.jobs?.get?.(j.id);
+        if (st) return { hist: Array.isArray(st.history) ? st.history : [], lastRun: st.lastRun || null, at: Number(e.at) || 0, src };
+      }
+      return { hist: null, lastRun: null, at: 0, src };
+    };
     const out = [];
     for (const j of store.listJobs()) {
       const vc = String(j.vcenterId || '');
       if (!vc) continue;
       const tg = targets.get(vc) || { where: 'none' };
-      let hist = null; let lastRun = null; let at = 0;
-      if (tg.where === 'local') { hist = Array.isArray(j.history) ? j.history : []; lastRun = j.lastRun || null; at = now; }
-      else if (tg.where === 'edge') {
-        const e = edgeStateOf(tg.agent);
-        const st = e?.jobs?.get?.(j.id);
-        if (st) { hist = Array.isArray(st.history) ? st.history : []; lastRun = st.lastRun || null; at = Number(e.at) || 0; }
-      }
-      const known = hist != null;
-      const h = known ? hist : [];
-      const runs = h.length ? h : (lastRun ? [{ ...lastRun, kind: lastRun.kind || 'backup' }] : []);
+      const rtg = realTargets.get(vc) || { where: 'none' };
+      const ms = sourceOf(tg, j);                              // 지금 모드의 실행 위치 — 데모 잡 · 모의 실행의 자료
+      const rs = rtg === tg ? ms : sourceOf(rtg, j);          // 실제 실행 위치 — 실제 실행의 자료
       // 출처 표지는 **실행마다**(반증 6회차 R6-1 — 모드와 무관): 데모 잡(데모 시드 · 표지 전 시드는 합성 사본 ref)의 실행은 모두 데모이고, 실제 잡의 실행 가운데
       //   데모(mock) 모드 모의 실행(isVmCloneSimRun — vCenter 에 붙지 않고 성공을 적는다)도 데모다. 그 자료를 만든 곳이 모의 실행기이기 때문이다.
       //   잡 하나가 출처마다 한 줄(실제 실행만 · 모의 실행만)이 되어 원장 파일이 갈린다. 실제 줄의 RPO · 마지막 성공도 실제 실행으로만 센다.
       const demoJob = isVmCloneDemoJob(j);
       const def = { enabled: j.enabled !== false && !demoJob, schedule: j.schedule, createdAt: j.createdAt, ...(j.suspended ? { suspended: j.suspended } : {}) };
-      const ats = h.map((x) => Number(x?.at)).filter((t) => Number.isFinite(t) && t > 0);
-      const base = {
-        vc, key: `job:${j.id}`, name: j.vmName, at, known, src: tg.where === 'edge' ? `edge:${String(tg.agent || '').toLowerCase()}` : tg.where,
-        // 완결 근거는 기록 전체로(출처와 무관하게 보관 상한이 오래된 줄을 밀어낸다)
-        full: h.length >= CLONE_HISTORY_KEEP, oldestAt: ats.length ? Math.min(...ats) : null,
-        createdAt: Number(j.createdAt) > 0 ? Number(j.createdAt) : null, enabled: def.enabled && !j.suspended,
-      };
-      const entry = (demo, rs, lr) => {
-        const job = { ...def, history: rs, lastRun: lr };
+      /** 자료 s 에서 pick 에 드는 실행만으로 한 줄. */
+      const mk = (s, demo, pick) => {
+        const known = s.hist != null;
+        const h = known ? s.hist : [];
+        const all = h.length ? h : (s.lastRun ? [{ ...s.lastRun, kind: s.lastRun.kind || 'backup' }] : []);
+        const ats = h.map((x) => Number(x?.at)).filter((v) => Number.isFinite(v) && v > 0);
+        const runs = all.filter(pick);
+        const job = { ...def, history: runs, lastRun: s.lastRun && pick(s.lastRun) ? s.lastRun : null };
         const r = known ? rpoOf(job, now) : null;
-        return { ...base, target: known && r != null, runs: rs, rpo: r, lastOkAt: known ? lastSuccessAt(job) : null, ...(demo ? { demo: true } : {}) };
+        return {
+          vc, key: `job:${j.id}`, name: j.vmName, at: s.at, known, src: s.src,
+          // 완결 근거는 기록 전체로(출처와 무관하게 보관 상한이 오래된 줄을 밀어낸다)
+          full: h.length >= CLONE_HISTORY_KEEP, oldestAt: ats.length ? Math.min(...ats) : null,
+          createdAt: Number(j.createdAt) > 0 ? Number(j.createdAt) : null, enabled: def.enabled && !j.suspended,
+          target: known && r != null, runs, rpo: r, lastOkAt: known ? lastSuccessAt(job) : null, ...(demo ? { demo: true } : {}),
+        };
       };
-      if (demoJob) { out.push(entry(true, runs, lastRun)); continue; }
-      const sim = runs.filter(isVmCloneSimRun);
-      out.push(entry(false, sim.length ? runs.filter((x) => !isVmCloneSimRun(x)) : runs, lastRun && !isVmCloneSimRun(lastRun) ? lastRun : null));
-      if (sim.length) out.push(entry(true, sim, lastRun && isVmCloneSimRun(lastRun) ? lastRun : null));
+      if (demoJob) { out.push(mk(ms, true, () => true)); continue; }
+      out.push(mk(rs, false, (x) => !isVmCloneSimRun(x)));
+      const msAll = ms.hist?.length ? ms.hist : (ms.lastRun ? [ms.lastRun] : []);
+      if (msAll.some(isVmCloneSimRun)) out.push(mk(ms, true, isVmCloneSimRun));
     }
     return out;
   } catch { return null; }
@@ -135,7 +147,7 @@ async function legacyDemoVcOf() {
 export function ensureLegacySplit({ now = Date.now() } = {}) {
   if (_splitDone) return Promise.resolve(_splitNote);
   if (_split) return _split;
-  if (_splitNote && _splitNote.ok === false && !_splitNote.postponed && Date.now() - _splitFailAt < DEMO_RETRY_MS) return Promise.resolve(_splitNote);
+  if (_splitNote && _splitNote.ok === false && !_splitNote.postponed && inRetryWindow(Date.now(), _splitFailAt + DEMO_RETRY_MS, DEMO_RETRY_MS)) return Promise.resolve(_splitNote);   // 시계가 뒤로 가면 곧바로 다시(공용 판정)
   _split = (async () => {
     if (periodicDbAbsent()) { _splitDone = true; return (_splitNote = { at: now, ok: true, moved: 0 }); }
     const isDemoVc = await legacyDemoVcOf();
@@ -237,7 +249,12 @@ export async function backupFacts(ctx) {
     for (const vc of data?.vcs || []) {
       const x = vcOf(String(vc.id));
       let v = vc.veeam;
-      if (v && v.state !== 'unlinked' && !mine(v.demo)) { if (!mock) nowUnknown.add(`${vc.id}|veeam`); v = null; }
+      if (v && v.state !== 'unlinked' && !mine(v.demo)) {
+        // live 에 온 데모 출처 — 실제 결과를 모른다: 빼지 않고 '모름(데모 자료)' 로 남긴다(서비스 축 항목이 그 법인을 조용히 빼거나 '연동 없음' 이라 하지 않게 · 반증 7회차 R7-3).
+        //   데모 모드에 온 실제 출처는 데모 보고에 싣지 않는다(뺀다).
+        if (!mock) { nowUnknown.add(`${vc.id}|veeam`); x.veeam = { state: v.state, unknown: true, demoOrigin: true, vms: 0, fails: [], rpo3: 0, rpo7: 0, rpoUnknown: 0 }; }
+        v = null;
+      }
       if (v && v.state !== 'unlinked') {
         const f = { state: v.state, unknown: v.state !== 'ok', vms: 0, fails: [], rpo3: 0, rpo7: 0, rpoUnknown: 0 };
         for (const m of v.vms || []) {
@@ -250,7 +267,10 @@ export async function backupFacts(ctx) {
         x.veeam = f;
       }
       let b = vc.bareos;
-      if (b && b.mapped && !mine(b.demo)) { if (!mock) nowUnknown.add(`${vc.id}|bareos`); b = null; }
+      if (b && b.mapped && !mine(b.demo)) {
+        if (!mock) { nowUnknown.add(`${vc.id}|bareos`); x.bareos = { known: false, state: b.state, demoOrigin: true, jobs: 0, fails: [], rpo3: 0, rpo7: 0, rpoUnknown: 0 }; }   // Veeam 과 같은 까닭(R7-3)
+        b = null;
+      }
       if (b && b.mapped === null) nowUnknown.add(`${vc.id}|bareos`);   // 화면 반증 6회차 S6-1: Bareos 설정을 못 읽어 매핑부터 모름 — 빠뜨리지 않고 '모름' 으로
       if (b && b.mapped) {
         // Director 결과를 모르면(인증 정지 · 조회 실패 · 잘린 조회) 원장의 옛 실패를 '지금 실패' 로 세지 않는다 — Detail(backupVmRows)과 같은 판정(판정 축 F4)
@@ -282,8 +302,17 @@ export async function backupFacts(ctx) {
       const streak = failStreak(runs);
       if (streak > 0) f.fails.push({ vm: c.key, name: c.name, streak, endedAt: runs.sort((a, d) => d.endedAt - a.endedAt)[0]?.endedAt ?? null, lastOkAt: c.lastOkAt ?? null });
       // 컨펌 ⑤ 그대로 — 마지막 성공 3일 · 7일(모든 백업 같은 기준 · 판정 축 F7). 성공이 없으면 만든 시각부터.
-      const age = ageOf(c.lastOkAt ?? c.createdAt);
-      if (age == null) f.rpoUnknown += 1; else { if (age > 3 * DAY) f.rpo3 += 1; if (age > 7 * DAY) f.rpo7 += 1; }
+      //   반증 7회차 R7-4: 기록이 보관 상한에서 잘렸으면(full) 잘린 앞에 성공이 있었을 수 있다 — 만든 시각부터 세지 않고 남은 기록의 가장 오래된 시각을 하한으로
+      //   (그 하한이 7일을 넘을 때만 '7일 넘음' · 아니면 마지막 성공 모름 — 데모 모드의 모의 실행이 실제 기록을 밀어낸 잡이 거짓 '이상' 이 되지 않게).
+      if (c.lastOkAt == null && c.full) {
+        const floor = ageOf(c.oldestAt);
+        if (floor != null && floor > 3 * DAY) f.rpo3 += 1;
+        if (floor != null && floor > 7 * DAY) f.rpo7 += 1;
+        else { f.rpoUnknown += 1; f.unknown = true; nowUnknown.add(`${c.vc}|clone`); }
+      } else {
+        const age = ageOf(c.lastOkAt ?? c.createdAt);
+        if (age == null) f.rpoUnknown += 1; else { if (age > 3 * DAY) f.rpo3 += 1; if (age > 7 * DAY) f.rpo7 += 1; }
+      }
     }
     // Veeam 은 VM 마다 마지막 결과 하나라 연속 실패를 적재 원본으로 센다(지금 결과를 맨 앞에 더한다 — 아직 관측되지 않았을 수 있다)
     const facts = await bs.vmFacts(failKeys, { demo: mock });
@@ -349,9 +378,16 @@ export async function backupSectionFor({ from, to, now = Date.now(), settings, c
     products, dayLabel: dayText, firstDay: got.firstDay, asOf: _last?.ok ? _last.at : null,
   });
   // 반증 6회차 R6-3: 옛 기록 가르기를 마치지 못한(미룸 · 실패) 채 만든 live 회차 — 보고서를 읽는 사람이 알게 한 줄(적재 상태 화면에만 있으면 독자는 모른다).
-  //   법인 이름은 싣지 않는다(범위 판본에도 그대로 간다 — 가를 법인을 아직 모르는 경우도 있다).
-  if (!demo && split && split.ok === false) sec.legacy = `${split.reason} — 앞 판이 실제 원장에 함께 쌓은 데모 법인 기록이 이 회차에 섞여 있을 수 있습니다`;
+  //   법인 이름은 싣지 않는다(범위 판본에도 그대로 간다 — 가를 법인을 아직 모르는 경우도 있다). 반증 7회차 R7-1: 글은 고정 — 사유 원문(내부 코드 · 영문 오류)은
+  //   모든 수신자에게 가는 보고서에 싣지 않고 적재 상태 화면(splitNote)에만 둔다.
+  if (!demo && split && split.ok === false) sec.legacy = legacyNoteText(split);
   return sec;
+}
+
+/** 옛 기록 가르기를 마치지 못한 live 회차의 3절 '주의' 글(고정 — 반증 7회차 R7-1). */
+export function legacyNoteText(split) {
+  const why = split?.postponed ? 'vCenter 등록부를 읽지 못해 ' : '';
+  return `${why}앞 판이 실제 원장에 함께 쌓은 데모 법인 기록을 아직 가르지 못했습니다 — 이 회차에 섞여 있을 수 있습니다(사유는 정기 점검 보고 › 일정 · 전달의 적재 상태)`;
 }
 
 /**

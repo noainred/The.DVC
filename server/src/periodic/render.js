@@ -111,8 +111,10 @@ export function backupChat(bk) {
   const p = backupParts(bk);
   if (!p) return '';
   const s = p.summary; const t = s.total;
-  if (!(t.kd > 0)) return `백업 — 확정된 결과 없음(적재 ${num(s.coverage.sealed)} / ${num(s.coverage.days)}일)`;
-  return `백업 실패 ${num(t.f)}${prevText(s)} · 성공률 ${pct(t.rate)}${s.corpsWithUnknown ? ` · 확인 불가 법인 ${num(s.corpsWithUnknown)}곳` : ''}${s.failNow ? ` · 지금 실패 상태 ${num(s.failNow)}대` : ''}`;
+  // 반증 7회차 R7-2: 옛 기록 가르기 전 회차의 '주의' 는 채널 독자에게도(메일 · HTML · XLSX · 화면과 같은 글)
+  const note = bk.legacy ? `\n주의 — ${bk.legacy}` : '';
+  if (!(t.kd > 0)) return `백업 — 확정된 결과 없음(적재 ${num(s.coverage.sealed)} / ${num(s.coverage.days)}일)${note}`;
+  return `백업 실패 ${num(t.f)}${prevText(s)} · 성공률 ${pct(t.rate)}${s.corpsWithUnknown ? ` · 확인 불가 법인 ${num(s.corpsWithUnknown)}곳` : ''}${s.failNow ? ` · 지금 실패 상태 ${num(s.failNow)}대` : ''}${note}`;
 }
 /** HTML 보고서의 3절. */
 function backupHtml(bk, name, no) {

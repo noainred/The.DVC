@@ -16,6 +16,7 @@ import { chunkedDelete, createPruneFlight } from '../util/chunkedPrune.js';
 import { KINDS } from './rules.js';
 import { fileMissing } from '../util/fileMissing.js';   // v3.76.0 데모 정리 — DB 가 없으면 만들지 않는다
 import { corruptBackupPath } from '../util/atomicWrite.js';
+import { inRetryWindow } from '../util/jsonFileRead.js';
 
 const FILE = () => path.join(config.dbDir || config.configDir, 'periodic.db');
 /**
@@ -171,6 +172,7 @@ export function isSqliteCorruptError(e) {
  *   연결을 닫고 다음 열기가 새 파일을 만든다. 옮기지 못하면 null(그 자리에 그대로 — 다음 열기도 실패하고 DEMO_RETRY_MS 뒤 다시 본다).
  */
 export function quarantineDemoLedger(reason = '') {
+  // 연결을 닫는다(wipeDemoLedger 와 다르다): 손상된 파일이라 진행 중인 읽기도 실패할 자리이고, 닫힌 연결을 쥔 읽기는 '읽지 못했습니다' 로 끝난다(지어내지 않는다).
   try { _demo?.close(); } catch { /* 이미 닫힘 */ }
   _demo = null; _demoTried = false; _demoFailAt = 0;
   const file = DEMO_FILE();
@@ -195,7 +197,8 @@ export async function getDemoLedgerDb() {
   if (_demo) return _demo;
   if (demoLockRetry.blocked()) return null;
   if (_demoOpening) return _demoOpening;
-  if (_demoTried && Date.now() - _demoFailAt < DEMO_RETRY_MS) return null;   // 못 연 뒤 잠시는 다시 열지 않는다(매 틱 시도 · 콘솔 채움 방지) — 그 뒤 다시 본다
+  // 못 연 뒤 잠시는 다시 열지 않는다(매 틱 시도 · 콘솔 채움 방지) — 그 뒤 다시 본다 · 시계가 뒤로 가면 곧바로 다시(공용 판정 — 그 차만큼 굳지 않게 · leftover128 A0)
+  if (_demoTried && inRetryWindow(Date.now(), _demoFailAt + DEMO_RETRY_MS, DEMO_RETRY_MS)) return null;
   _demoOpening = openDemoDb().finally(() => { _demoOpening = null; });
   return _demoOpening;
 }

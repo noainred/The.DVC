@@ -652,6 +652,17 @@ test('⑪ 실제 api — 보관함 백업 수 · 보고서 3절 · 범위 계정
   assert.deepEqual(Object.keys(st.body.backup || {}).sort(), ['captureMs', 'enabled'], '범위 계정 상태에는 전 법인 적재 수를 싣지 않는다');
   const sa = await call('/tools/periodic-report/status', { user: admin });
   assert.equal(sa.body.backup.captureMs, L.CAPTURE_MS); assert.equal(sa.body.backup.sealLagMs, L.SEAL_LAG_MS);
+  // 반증 6 · 7회차 — 옛 기록 가르기 전 회차의 '주의' 는 XLSX 에도(백업 법인별 끝 줄 · 범위 판본도 같은 글)
+  const lg = { ...doc, id: 'D-2099-01-03', backup: { ...sec, legacy: '주의 글 시험' } };
+  assert.ok((await pdb.putRun(lg, R.matrixOf(lg))).ok);
+  for (const u of [admin, scopedUser]) {
+    const wb3 = new ExcelJS.Workbook(); await wb3.xlsx.load((await call(`/tools/periodic-report/runs/${lg.id}/export.xlsx`, { user: u })).buf);
+    const sh = wb3.getWorksheet('백업 법인별');
+    assert.equal(sh.getRow(sh.rowCount).values[1], '주의 — 주의 글 시험', `${u.username} — XLSX 끝 줄`);
+  }
+  const wb4 = new ExcelJS.Workbook(); await wb4.xlsx.load(xl.buf);
+  const sh4 = wb4.getWorksheet('백업 법인별');
+  assert.ok(!String(sh4.getRow(sh4.rowCount).values[1] || '').startsWith('주의 — '), '주의가 없는 회차에는 끝 줄이 없다');
 });
 
 /* ── ⑫ 반증(2026-11-28) 재현 — 결함마다 하나 ── */
