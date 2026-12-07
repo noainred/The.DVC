@@ -22,19 +22,14 @@ import { fileStamp, DAY_OFFSET_MIN } from '../../util/dayKey.js';
 import { tzName } from '../../vcenter/vmExportCatalog.js';
 import { buildHostExport, clusterChoices, clusterKeys, HOST_EXPORT_PARTS, HOSTS_MAX } from '../../vcenter/hostExport.js';
 import { renderHostExportWorkbook, XLSX_MIME } from '../../vcenter/hostExportXlsx.js';
-import { analyzeReboots } from '../../hostcfg/reboots.js';
-import { HOSTOPS_TYPES } from '../../vmchanges/eventDetail.js';
-import { getLogsDb } from '../../logs/db.js';
-import { eventNotCollectedMap } from '../../logs/coverage.js';
 import { listRegistry } from '../../idrac/registry.js';
-import { getInventory } from '../../idrac/invCache.js';
-import { inventoryView } from '../../idrac/invView.js';
 import { allRemoteServers } from '../../collector/remoteInventory.js';
 import { veeamVmViews } from '../../veeam/vmViewProvider.js';
+import { BOOT_DAYS, makeIdracFor, rebootsOf } from '../../vcenter/hostExportInputs.js';
+
+export { BOOT_DAYS };
 
 const csvPerm = requirePerm('data.csv');
-export const BOOT_DAYS = 30;
-const READ_MAX = 20_000;          // 재부팅 근거 이벤트 읽기 상한(hostHygiene.js 와 같다 — 넘으면 readFrom 으로 절단을 밝힌다)
 const CLUSTER_KEY_MAX = 300;
 const objOf = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
 
@@ -84,41 +79,7 @@ export function hostExportSelOf(body, validKeys) {
   return { ok: true, clusters, parts };
 }
 
-/** iDRAC 찾기 — 서비스 태그가 같은 등록부 항목(이 포탈) → 엣지가 보낸 원격 서버. null = 등록 안 됨 · undefined = 등록됐지만 인벤토리 없음. */
-export function makeIdracFor({ registry = [], remote = [], getInv = getInventory } = {}) {
-  const norm = (t) => String(t || '').trim().toLowerCase();
-  const local = new Map(); for (const r of registry) if (norm(r?.serviceTag) && !local.has(norm(r.serviceTag))) local.set(norm(r.serviceTag), r);
-  const rem = new Map(); for (const s of remote) if (norm(s?.serviceTag) && !rem.has(norm(s.serviceTag))) rem.set(norm(s.serviceTag), s);
-  return (host) => {
-    const tag = norm(host?.serviceTag);
-    if (!tag) return null;
-    const r = local.get(tag);
-    if (r) {
-      let raw = null;
-      try { raw = getInv(String(r.id)); } catch { raw = null; }
-      const inv = raw?.data || raw || null;
-      return inv ? inventoryView(inv) : undefined;
-    }
-    const s = rem.get(tag);
-    if (s) return s.inv ? inventoryView(s.inv) : undefined;
-    return null;
-  };
-}
-
-/** 재부팅 판정(hostHygiene.js /reboots 와 같은 입력 — 이 vCenter 만). */
-async function rebootsOf(vc, hosts) {
-  const db = await getLogsDb();
-  const now = Date.now();
-  const since = now - BOOT_DAYS * 86_400_000 - 86_400_000;
-  const got = await db.opsEventsAsync({ vcenterIds: [vc.id], since, types: [...HOSTOPS_TYPES] }, READ_MAX + 1);
-  const truncated = got.length > READ_MAX;
-  const events = truncated ? got.slice(0, READ_MAX) : got;
-  const readFrom = truncated && events.length ? events[events.length - 1].ts : null;
-  const why = eventNotCollectedMap().get(vc.id) || null;
-  const cov = { firstTs: db.firstTs(vc.id) || null, lastTs: db.lastTs(vc.id) || null, why };
-  const r = analyzeReboots(hosts, events, { now, days: BOOT_DAYS, vcName: new Map([[vc.id, vc.name || vc.id]]), coverageOf: () => cov, readFrom });
-  return new Map(r.rows.map((x) => [x.id, x]));
-}
+export { makeIdracFor };   // v2.9xx: 인프라 자산 메일도 같은 함수를 쓴다 — vcenter/hostExportInputs.js 로 옮겼다(테스트 호환 재수출)
 
 const fileBase = (vcenterId, target) => `hosts-${String(vcenterId).replace(/[^A-Za-z0-9._-]+/g, '_').slice(0, 60)}-${target}-${fileStamp()}`;
 

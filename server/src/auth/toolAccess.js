@@ -103,6 +103,7 @@ export const TOOL_PATH_KEYS = Object.freeze({
   'storage-growth': 'storage-growth',
   // v2.789: 스토리지 사용량 보고서(일간·주간·월간 표 · 비교 · 예약 메일) — 증가량과 따로 막을 수 있게 전용 키.
   'storage-usage': 'storage-usage',
+  'asset-mail': 'asset-mail',       // 인프라 자산 주간 메일(AssetMailTool.jsx 전용 — adminOnly + 전체 범위)
   'thin-vms': 'thinvms',
   threats: 'threats',
   'vm-clone': 'vm-clone',
