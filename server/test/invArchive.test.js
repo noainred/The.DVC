@@ -181,6 +181,19 @@ test('③ 재시작 뒤 처음 본 끊김(lastGood 없음)도 최근본을 장�
   const fail = gensOf('vcA').find((g) => g.kind === 'fail');
   assert.ok(fail, '재시작 뒤 처음 본 끊김');
   assert.equal(fail.vms, 50, '최근본을 복사');
+  // 색인을 다시 세운 뒤(손상 — state 를 모른다) 처음 본 끊김도 최근본을 장애 직전으로
+  {
+    const b2 = vcSlice('vcB', 20, 3);
+    fs.writeFileSync(path.join(TMP, 'inv-archive', 'index.json'), '{broken');
+    ST._resetStoreForTest(); S._resetForTest();
+    b2.vc.status = 'unreachable';
+    const before = gensOf('vcB').length;
+    await S.archiveTick(t0 + 20 * 60_000, { snap: snapOf([{ ...a, vms: [], hosts: [], datastores: [], networks: [] }, { ...b2, vms: [], hosts: [], datastores: [], networks: [] }]) });
+    const fb = gensOf('vcB').filter((g) => g.kind === 'fail');
+    assert.equal(fb.length, 1, `색인 재구성 뒤 처음 본 끊김(state 모름 + 최근본 있음) — 세대 ${before} → ${gensOf('vcB').length}`);
+    // 다시 정상으로(뒤 급변 시험을 위해)
+    await S.archiveTick(t0 + 30 * 60_000, { snap: snapOf([{ ...a, vms: [], hosts: [], datastores: [], networks: [] }, b]) });
+  }
   // 급변: vcB VM 20 → 2(90% 감소)
   const bDrop = { ...b, vms: b.vms.slice(0, 2) };
   await S.archiveTick(t0 + 61 * 60_000, { snap: snapOf([{ ...a, vms: [], hosts: [], datastores: [], networks: [] }, bDrop]) });
@@ -364,6 +377,9 @@ test('⑥ 압축 파일 — 보관본 시점 표시 세 군데 · 보관된 실�
   const host = await sheetText(files.get(names.find((n) => n.startsWith('02_가상화호스트_vc-seoul_보관본_'))));
   const hostFlat = JSON.stringify(host);
   assert.match(hostFlat, /보관본에는 넣지 않습니다/, '재부팅 · iDRAC · Veeam 을 빼고 밝힌다');
+  const nowHost = JSON.stringify(await sheetText(files.get(names.find((n) => n.startsWith('02_가상화호스트_vc-warsaw')))));
+  assert.ok(nowHost.includes('예기치 않은 재부팅 후보'), '전제: 지금 값 호스트 파일은 재부팅 점검을 싣는다');
+  assert.ok(!hostFlat.includes('예기치 않은 재부팅 후보'), '보관본 호스트 파일은 재부팅 점검(지금 이벤트 기준)을 싣지 않는다');
   const ds = await sheetText(files.get(names.find((n) => n.startsWith('03_데이터스토어_vc-seoul_보관본_'))));
   assert.ok(JSON.stringify(ds).includes('10.44.0.9'), '관리자 판본은 원격 호스트');
   // 일반 판본 — MAC · 원격 호스트 가림
@@ -372,7 +388,8 @@ test('⑥ 압축 파일 — 보관본 시점 표시 세 군데 · 보관된 실�
   const vmN = JSON.stringify(await sheetText(fn.get([...fn.keys()].find((n) => n.startsWith('01_VM_')))));
   assert.ok(!vmN.includes('00:50:56:aa:bb:cc'), '일반 판본 MAC 가림');
   const dsN = JSON.stringify(await sheetText(fn.get([...fn.keys()].find((n) => n.startsWith('03_')))));
-  assert.ok(!dsN.includes('10.44.0.9'), '일반 판본은 원격 호스트 열이 없다');
+  assert.ok(!dsN.includes('10.44.0.9'), '일반 판본은 원격 호스트 값이 없다');
+  assert.ok(!dsN.includes('원격 호스트'), '일반 판본은 원격 호스트 열 자체가 없다(머리 · 값이 어긋나지 않게)');
 });
 
 test('⑥ 지문이 다르면 그 vCenter 는 못 만듦(다른 vCenter 는 만든다) · 추적 기록(축약 9열) · 등록 해제 vCenter 의 지금 값은 없음', async () => {
@@ -435,6 +452,10 @@ test('⑦ 라우트 — 범위 계정은 자기 vCenter 만(조회 밖 404) · �
   const genOld = gensOf('vcOld')[0];
   assert.equal((await call('POST', '/tools/offline-export/zip', { items: [{ vcenterId: 'vcB', source: `gen:${genB.id}` }] }, scoped)).status, 404, '범위 밖은 404');
   assert.equal((await call('POST', '/tools/offline-export/zip', { items: [{ vcenterId: 'vcOld', source: `gen:${genOld.id}` }] }, scoped)).status, 404, '등록 해제는 전체 범위만');
+  // 범위에 등록 해제된 vCenter id 가 남아 있어도(옛 계정 범위) 전체 범위가 아니면 보지도 받지도 못한다
+  const scopedOld = { username: 'sc2', role: 'admin', scope: { vcenters: ['vcA', 'vcOld'] } };
+  assert.deepEqual((await call('GET', '/tools/offline-export', null, scopedOld)).body.vcenters.map((v) => v.id), ['vcA'], '범위에 남은 등록 해제 vCenter');
+  assert.equal((await call('POST', '/tools/offline-export/zip', { items: [{ vcenterId: 'vcOld', source: `gen:${genOld.id}` }] }, scopedOld)).status, 404);
   assert.equal((await call('POST', '/tools/offline-export/zip', { items: [{ vcenterId: 'vcA', source: 'gen:latest-20000101-000000-zzzz' }] })).status, 404, '없는 세대');
   assert.equal((await call('POST', '/tools/offline-export/zip', { items: [{ vcenterId: 'vcOld', source: 'current' }] })).status, 400, '등록 해제는 지금 값 없음');
   assert.equal((await call('POST', '/tools/offline-export/zip', { items: [] })).status, 400);
