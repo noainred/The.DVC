@@ -38,8 +38,12 @@ export const SEAL_LAG_MS = 3 * 3_600_000;
 export const REFILL_DAYS = 4;
 /** 관측 원본 · 관측 범위 보관 일수(확정 뒤 재확정 · 주간 줄무늬 · 연속 실패 계산에만 쓴다). */
 export const RAW_KEEP_DAYS = 40;
-/** 확정 결과 보관 일수(설정) — 분기 보고서가 앞 분기와 견줄 수 있게 최소 190일(이번 분기 92일 + 앞 분기 92일 + 여유 — 92일이면 앞 분기가 늘 정리돼 있었다 · 반증 3회차 N2). */
-export const LEDGER_KEEP = Object.freeze({ def: 400, min: 190, max: 1825 });
+/**
+ * 확정 결과 보관 일수(설정) — 어느 회차든 앞 기간과 견줄 수 있게 최소 280일. 회차를 만드는 **아무 시각**(수동 · 미리보기는 아무 날 · 예약은 1~31일)에서
+ *   '오늘 − 앞 기간 첫날' 의 최댓값이 275일이다(분기 끝날의 수동 분기 회차 — 이번 분기 진행분 + 회차 분기 + 앞 분기 · 2026~2034 periodOf 산수 · 시험 ⑧).
+ *   190일(반증 3회차 N2)은 1일 예약만 셈해 예약일 8일 이후 · 수동 회차가 앞 분기를 잃었다(반증 4회차 N2).
+ */
+export const LEDGER_KEEP = Object.freeze({ def: 400, min: 280, max: 1825 });
 const HISTORY_PRODUCTS = new Set(['bareos', 'clone']);
 const CLOCK_SKEW_MS = 5 * 60_000;
 /** 실패 목록 상한(문서 크기) — 법인마다 최소 몇 줄은 남긴다(범위 계정 · 법인판이 자기 법인 실패를 '없음' 으로 받지 않게 — 판정 축 반증 F3). */
@@ -479,6 +483,26 @@ export function prevMode(s) {
 }
 /** 합계 그대로 견줄 수 있는가(모든 쌍). 웹 periodicReportText.js 와 같은 판정. */
 export const prevComparable = (s) => prevMode(s) === 'all';
+/**
+ * 'none'(견줄 쌍이 없음)의 원인 — 메일 · 채널 · HTML · 화면이 같은 말을 한다(반증 4회차 N4: HTML 만 원인을 가르지 않았다). 웹 periodicReportText.js prevNoneCause 와 같은 글(시험 대조).
+ *   앞 기간에 적재된 날이 없음 · 일부만 적재됨(적재 전 · 보관 기간 밖) · 날은 다 있는데 두 기간 모든 날을 안 쌍이 없음(확인 불가 날).
+ */
+export function prevNoneCause(s) {
+  const sealed = Number(s?.prev?.sealed) || 0; const days = Number(s?.prev?.days) || 0;
+  if (!sealed) return '앞 기간 적재 없음(적재 전이거나 보관 기간 밖)';
+  if (sealed < days) return `앞 기간은 ${sealed} / ${days}일만 적재됨(나머지는 적재 전이거나 보관 기간 밖)`;
+  return '두 기간 모든 날을 안 법인 · 백업이 없음(확인 불가인 날이 있음)';
+}
+/**
+ * 대상 · 실행 없음의 하한 — 대상 목록을 모르는 날(tu)이 있으면 '적어도'(대상은 그날 끝난 수를 더한 하한 · 실행 없음은 그날을 뺀 수).
+ *   알았음 줄이 없거나 모든 알았음 줄이 대상을 모르면 null(모름 — 0 을 지어내지 않는다). HTML(render kt) · XLSX · 웹(bkAtLeast)이 같은 판정(반증 4회차 N3).
+ * @returns {{v:number, atLeast:boolean}|null}
+ */
+export function lowerBound(c, v) {
+  const kd = Number(c?.kd) || 0; const tu = Number(c?.tu) || 0;
+  if (!(kd > 0) || tu >= kd) return null;
+  return { v: Number(v) || 0, atLeast: tu > 0 };
+}
 
 /** 법인 하나의 3절 한 줄(표) — 합계 · 성공률 · 실패한 날 수 · 확인 불가 줄 수 · 앞 기간(그 법인의 알았음 줄 kd 와 함께 — 모르면 화면이 '—'). */
 export function backupCorpRow(c, products, nowOk = true) {

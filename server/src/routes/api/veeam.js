@@ -1349,9 +1349,10 @@ async function backupObserveData(snap) {
       // v3.59 관측용 잡 — 판정 · 중복 제거 · 완결 근거는 backupLedger.bareosJobView 하나(시험이 실제 보기 모양으로 부른다)
       jobs: vr.ledger ? [...vr.ledger.values()].filter((j) => !j.demo || bareosIsDemoActive()).map((j) => bareosJobView(j, (id) => bmsg.get(String(id)))) : [],
     };
-    vcs.push({ id: vc.id, name: vc.name || vc.id, veeam, bareos });
+    // 반증 4회차 D(데모 분리): auto 모드가 목으로 채운 vCenter(store.js pushSite mock:true)는 표지를 싣는다 — 적재가 그 Veeam 짝을 실제 묶음에 섞지 않게
+    vcs.push({ id: vc.id, name: vc.name || vc.id, veeam, bareos, ...(vc.mock === true ? { mock: true } : {}) });
   }
-  return { at: now, vcs };
+  return { at: now, vcs, source: typeof snap?.source === 'string' ? snap.source : null };   // 이 스냅샷의 데이터 소스(mock 이면 적재가 데모 묶음으로)
 }
 
 export function registerBackupStatus(api) {

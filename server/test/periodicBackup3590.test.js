@@ -430,10 +430,29 @@ test('⑧ 설정 정규화 — 백업 · 객체 주기는 400(500 아님)', () =
   assert.equal(R.normalizeSettings({ backup: { ledger: 1 } }, null, { now }).field, 'backup.ledger');
   assert.equal(R.normalizeSettings({ backup: { keepDays: 30 } }, null, { now }).field, 'backup.keepDays');
   assert.equal(R.normalizeSettings({ backup: { keepDays: '' } }, null, { now }).field, 'backup.keepDays', '빈 값은 0 이 아니라 잘못된 값');
-  assert.equal(R.normalizeSettings({ backup: { keepDays: 120 } }, null, { now }).field, 'backup.keepDays', '분기 회차가 앞 분기와 견주려면 190일은 있어야 한다(반증 3회차 N2)');
-  assert.equal(L.LEDGER_KEEP.min, 190);
-  const ok = R.normalizeSettings({ backup: { kinds: ['weekly', 'monthly'], products: { clone: false }, ledger: false, keepDays: 200 } }, null, { now });
-  assert.deepEqual(ok.settings.backup, { kinds: ['weekly', 'monthly'], products: { veeam: true, bareos: true, clone: false }, ledger: false, keepDays: 200 });
+  assert.equal(R.normalizeSettings({ backup: { keepDays: 120 } }, null, { now }).field, 'backup.keepDays', '분기 회차가 앞 분기와 견주려면 하한 이상(반증 3회차 N2)');
+  assert.equal(R.normalizeSettings({ backup: { keepDays: 200 } }, null, { now }).field, 'backup.keepDays', '190~279 는 이제 거절(반증 4회차 N2)');
+  assert.equal(L.LEDGER_KEEP.min, 280);
+  // 반증 4회차 N2: 회차를 만드는 **아무 시각**(수동 · 미리보기 · 예약 1~31일)에서 '오늘 − 앞 기간 첫날' 이 하한 안이다(2026~2034 · 6시간 간격 · 실제 periodOf)
+  let need = 0; let at = null;
+  for (let t = Date.UTC(2026, 0, 1); t < Date.UTC(2035, 0, 1); t += 6 * H) {
+    for (const kind of R.KINDS) {
+      const p = R.periodOf(kind, t);
+      const d0 = dayIndex(p.from); const len = dayIndex(p.to - 1) - d0 + 1;
+      const n = dayIndex(t) - (d0 - len);
+      if (n > need) { need = n; at = `${kind} ${new Date(t).toISOString()}`; }
+    }
+  }
+  assert.ok(need <= L.LEDGER_KEEP.min, `보관 하한 ${L.LEDGER_KEEP.min} < 필요한 ${need}일(${at})`);
+  assert.ok(need >= 270, `산수가 분기 끝 수동 회차를 덮는다(${need} · ${at})`);
+  // 앞 판에서 고른 190~279 는 읽을 때 하한으로(기본값 400 으로 바뀌지 않는다) · 정수가 아니면 기본값
+  assert.equal(R.settingsOf({ backup: { keepDays: 200 } }).backup.keepDays, 280);
+  assert.equal(R.settingsOf({ backup: { keepDays: 5000 } }).backup.keepDays, 1825);
+  assert.equal(R.settingsOf({ backup: { keepDays: 'x' } }).backup.keepDays, 400);
+  assert.equal(R.settingsOf({ backup: { keepDays: '' } }).backup.keepDays, 400);
+  assert.equal(R.settingsOf({ backup: { keepDays: 365 } }).backup.keepDays, 365);
+  const ok = R.normalizeSettings({ backup: { kinds: ['weekly', 'monthly'], products: { clone: false }, ledger: false, keepDays: 300 } }, null, { now });
+  assert.deepEqual(ok.settings.backup, { kinds: ['weekly', 'monthly'], products: { veeam: true, bareos: true, clone: false }, ledger: false, keepDays: 300 });
   assert.deepEqual(R.normalizeSettings({ chat: { enabled: false } }, ok.settings, { now }).settings.backup, ok.settings.backup);
   const doc = { items: [], corps: [], backup: sec };
   assert.deepEqual(R.matrixOf(doc).bk, L.backupMatrixOf(sec));
@@ -560,7 +579,7 @@ test('⑩ HTML · 메일 · 채널 — 절 번호 · 확정 없는 수 — · �
   assert.match(RD.backupLine(cleanSec), /실패 3\(앞 기간 1\)/);
   assert.match(line, /법인 1곳은 지금 결과를 못 읽어 뺌/);
   const half = L.buildBackupSection({ days: [D, D + 1], prevDays: [D - 2, D - 1], dayRows, vmRows, prevDayRows: prevDayRows.slice(1), products: ['veeam'] });
-  assert.match(RD.backupChat(half), /앞 기간과 견줄 법인 · 백업이 없음/, '일부 날만 확정된 앞 기간과 견주지 않는다');
+  assert.match(RD.backupChat(half), /앞 기간과 견주지 않음 — 앞 기간은 1 \/ 2일만 적재됨/, '일부 날만 확정된 앞 기간과 견주지 않는다 — 원인은 앞 기간 적재 부족(반증 4회차 N4)');
   assert.match(RD.renderReportHtml({ ...base, backup: { v: 2, off: true, reason: '하루 치 적재가 꺼져 있습니다' } }, {}), /하루 치 적재가 꺼져 있습니다/);
   const m = RD.renderMail({ ...base, backup: L.publicBackup(sec) }, { portal: 'P' });
   assert.ok(!m.text.includes('raw '));

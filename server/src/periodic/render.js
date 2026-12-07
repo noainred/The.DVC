@@ -9,7 +9,7 @@
 import { DAY_OFFSET_MIN } from '../util/dayKey.js';
 import { STATUS_LABEL, KIND_LABEL, actionsOf, unknownsOf, worstOf } from './rules.js';
 import { AXES } from './catalog.js';
-import { backupSummary, backupCorpRow, prevComparable, prevMode, PRODUCT_LABEL } from './backupLedger.js';
+import { backupSummary, backupCorpRow, prevComparable, prevMode, prevNoneCause, lowerBound, PRODUCT_LABEL } from './backupLedger.js';
 
 export const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const GLYPH = { ok: '✓', warn: '!', crit: '×', unknown: '?', info: 'i' };
@@ -78,8 +78,8 @@ function itemsTable(items, name) {
 const pct = (v) => (v == null || !Number.isFinite(Number(v)) ? '—' : `${Number(v).toFixed(2)}%`);
 /** 알았음 줄(kd)이 없는 묶음의 수는 '—'(못 읽은 값을 0 으로 적지 않는다). */
 const kn = (x, v) => (x && Number(x.kd) > 0 ? num(v) : '—');
-/** 대상 · 실행 없음 — 대상 목록을 모르는 날(tu)이 있으면 아는 날의 합이라 '≥ n'(적어도). */
-const kt = (x, v) => (x && Number(x.kd) > 0 && Number(x.tu || 0) < Number(x.kd) ? `${Number(x.tu) > 0 ? '≥ ' : ''}${num(v)}` : '—');   // 모든 알았음 줄이 대상을 모르면 모름(≥ 0 이 아니다 — 반증 3회차 N3)
+/** 대상 · 실행 없음 — 대상 목록을 모르는 날(tu)이 있으면 '≥ n'(적어도) · 모든 알았음 줄이 대상을 모르면 '—'. 판정은 backupLedger.lowerBound 하나(XLSX · 웹과 같다 — 반증 4회차 N3). */
+const kt = (x, v) => { const b = lowerBound(x, v); return b ? `${b.atLeast ? '≥ ' : ''}${num(b.v)}` : '—'; };
 const STRIP = { ok: ['✓', '#15803d'], warn: ['✓', '#b45309'], fail: ['×', '#b91c1c'], none: ['–', '#64748b'], unknown: ['?', '#475569'], pre: ['·', '#94a3b8'] };
 /** 3절 합계 · 법인 줄(라우트가 붙였으면 그것 — 아니면 여기서 같은 함수로). */
 export function backupParts(bk) {
@@ -92,7 +92,7 @@ function prevText(s, key = 'f') {
   if (!mode) return '';
   if (mode === 'all') return `(앞 기간 ${num(s.prev[key])})`;
   if (mode === 'some') return `(두 기간을 다 안 ${num(s.cmp.pairs)} / ${num(s.cmp.of)} 법인 · 백업만 견주면 이번 ${num(s.cmp.cur[key])} · 앞 기간 ${num(s.cmp.prev[key])})`;
-  return s.prev.sealed ? '(앞 기간과 견줄 법인 · 백업이 없음 — 두 기간 모든 날을 안 곳이 없다)' : '(앞 기간 적재 없음 — 적재 전이거나 보관 기간 밖)';   // 원인을 가른다(반증 3회차 N4)
+  return `(앞 기간과 견주지 않음 — ${prevNoneCause(s)})`;   // 원인을 가른다(반증 3회차 N4) — HTML · 화면과 같은 글(prevNoneCause · 4회차 N4)
 }
 const failNowText = (s) => (s.failNow == null ? ' · 지금 실패 상태 모름(결과를 읽지 못함)' : `${s.failNow ? ` · 지금 실패 상태 ${num(s.failNow)}대` : ''}${s.nowPartial ? `(법인 ${num(s.nowPartial)}곳은 지금 결과를 못 읽어 뺌)` : ''}`);
 /** 3절 한 줄 요약(메일). 실을 것이 없으면 ''. */
@@ -127,7 +127,7 @@ function backupHtml(bk, name, no) {
     + `<span class="cnt">경고 <b>${kn(t, t.w)}</b></span><span class="cnt">실패 <b>${kn(t, t.f)}</b>${mode && mode !== 'none' ? ` ${prevText(s)}` : ''}</span><span class="cnt">실행 없음 <b>${kt(t, t.n)}</b></span>`
     + `<span class="cnt">지금 실패 상태 <b>${s.failNow == null ? '—' : num(s.failNow)}</b>대${s.nowPartial ? `(법인 ${num(s.nowPartial)}곳 뺌)` : ''}</span><span class="cnt">확인 불가 <b>${num(t.ud)}</b>(법인 · 백업 · 날)</span></p>`
     + `<div class="note">적재 ${num(cov.sealed)} / ${num(cov.days)}일${cov.sealed < cov.days ? ' — 적재 전 · 아직 확정하지 않은 날은 성공으로도 실패로도 세지 않았습니다' : ''}${s.pending ? ` · 확정 대기 ${num(s.pending)}(그 법인을 날 끝 뒤 아직 보지 못함 — 확인 불가에 넣음)` : ''}.`
-    + `${mode === 'none' ? ' 두 기간 모든 날을 안 법인 · 백업이 없어 앞 기간과 수를 견주지 않았습니다.' : ''}${t.tu > 0 ? ` 대상 · 실행 없음의 ‘≥’ 는 대상 목록을 모르는 날 ${num(t.tu)}(법인 · 백업 · 날)을 빼고 센 수입니다.` : ''} ‘실행 없음’ 은 그날 대상인데 끝난 실행이 없는 VM 입니다(주 1회 잡이면 정상 — RPO 가 판정합니다).</div>`;
+    + `${mode === 'none' ? ` 앞 기간과 수를 견주지 않았습니다 — ${prevNoneCause(s)}.` : ''}${t.tu > 0 ? ` ‘≥’ 는 적어도 그만큼이라는 뜻입니다 — 대상 목록을 모르는 날 ${num(t.tu)}(법인 · 백업 · 날)은 대상에 그날 끝난 수만 더했고 실행 없음에서는 뺐습니다.` : ''} ‘실행 없음’ 은 그날 대상인데 끝난 실행이 없는 VM 입니다(주 1회 잡이면 정상 — RPO 가 판정합니다).</div>`;   // 4회차 N3 · N4: 대상은 하한(끝난 수를 더함)이라 '빼고 센 수' 가 아니다 · 'none' 의 원인을 메일과 같게
   const prod = `<table><thead><tr><th>백업</th><th>대상</th><th>끝난 백업</th><th>성공</th><th>경고</th><th>실패</th><th>성공률</th><th>실행 없음</th><th>확인 불가(법인 · 백업 · 날)</th></tr></thead><tbody>${(bk.products || []).map((p) => {
     const x = s.products[p] || {};
     return `<tr><td>${esc(PRODUCT_LABEL[p] || p)}</td><td class="n">${kt(x, x.t)}</td><td class="n">${kn(x, x.e)}</td><td class="n">${kn(x, x.ok)}</td><td class="n">${p === 'clone' ? '—' : kn(x, x.w)}</td><td class="n">${kn(x, x.f)}</td><td class="n">${pct(x.rate)}</td><td class="n">${kt(x, x.n)}</td><td class="n">${num(x.ud)}</td></tr>`;

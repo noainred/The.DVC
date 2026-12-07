@@ -21,7 +21,8 @@ const FILE = () => path.join(config.dbDir || config.configDir, 'periodic.db');
  * v3.59 백업 적재(3절 — backupLedger.js · backupStore.js). 날은 포탈 시각의 dayIndex(util/dayKey.js) — 정리는 날 단독 인덱스 + 청크.
  *  · pr_bk_obs    끝난 실행 관측(백업 · VM · 끝난 시각이 키 — 같은 실행을 두 번 넣지 않는다) — RAW_KEEP_DAYS 보관
  *  · pr_bk_seen   법인 · 백업 · 날의 관측 범위(신선한 관측 첫 · 마지막 데이터 시각 · 그날에 걸친 가장 긴 틈 · 그날 걸친 틈이 잃은 것이 있는가(lossy) · 그날 대상 목록) — RAW_KEEP_DAYS
- *  · pr_bk_cursor 법인 · 백업의 마지막 데이터 시각 · 적재 시작 날 · 확정한 마지막 날 · 마지막으로 본 시각 · 결과 출처(복제 — 바뀌면 그 틈은 잃은 틈)
+ *  · pr_bk_cursor 법인 · 백업의 마지막 데이터 시각 · 적재 시작 날 · 확정한 마지막 날 · 마지막으로 본 시각 · 결과 출처(복제 — 바뀌면 그 틈은 잃은 틈) ·
+ *                 데모 표지(demo — 1 = 데모(목) 자료로 쌓은 묶음 · 0 = 실제 · NULL = 표지 전 판이 쌓은 옛 묶음(첫 관측이 가른다) — 반증 4회차 D · backupStore.js 규약)
  *  · pr_bk_day    날의 확정 결과(법인 · 백업 한 줄 — 확인 불가면 수 칸은 NULL) — 설정 보관 일수
  *  · pr_bk_vmday  그날 마지막 결과가 실패인 VM(목록 · 되풀이 실패) — 설정 보관 일수
  *  pr_bk_day · pr_bk_vmday 는 기본 키가 day 로 시작해 정리 · 기간 조회가 그 키를 탄다(따로 날 인덱스를 두지 않는다 — 성능 축 P8 EXPLAIN 확인).
@@ -38,7 +39,7 @@ const BACKUP_SCHEMA = `CREATE TABLE IF NOT EXISTS pr_bk_obs (
   );
   CREATE INDEX IF NOT EXISTS pr_bk_seen_day ON pr_bk_seen(day);
   CREATE TABLE IF NOT EXISTS pr_bk_cursor (
-    product TEXT NOT NULL, vc TEXT NOT NULL, last_at INTEGER, first_day INTEGER, sealed_to INTEGER, active_at INTEGER, src TEXT, PRIMARY KEY (product, vc)
+    product TEXT NOT NULL, vc TEXT NOT NULL, last_at INTEGER, first_day INTEGER, sealed_to INTEGER, active_at INTEGER, src TEXT, demo INTEGER, PRIMARY KEY (product, vc)
   );
   CREATE TABLE IF NOT EXISTS pr_bk_day (
     day INTEGER NOT NULL, product TEXT NOT NULL, vc TEXT NOT NULL, status TEXT NOT NULL, targets INTEGER, ended INTEGER, ok INTEGER, warn INTEGER,
@@ -51,25 +52,36 @@ const BACKUP_SCHEMA = `CREATE TABLE IF NOT EXISTS pr_bk_obs (
 `;
 /** 나중에 더한 칸(표 · 칸 · 정의) — CREATE TABLE IF NOT EXISTS 는 있는 표에 칸을 더하지 않는다. */
 const BACKUP_COLUMNS = Object.freeze([
-  // 옛 줄은 잃은 것이 있었는지 모른다 — 잃은 틈으로 본다(다시 확정해도 '다 봤다' 로 뒤집히지 않게 · 반증 3회차 N5)
-  ['pr_bk_seen', 'lossy', 'INTEGER NOT NULL DEFAULT 0', 'UPDATE pr_bk_seen SET lossy = 1'],
+  // 옛 줄은 잃은 것이 있었는지 모른다 — 잃은 틈으로 본다(다시 확정해도 '다 봤다' 로 뒤집히지 않게 · 반증 3회차 N5).
+  //   Veeam 은 빼다 — Veeam 의 잃은 틈은 '틈 > 3시간' 하나이고(출처 교대 판정은 복제만) 옛 판도 max_gap 을 적었다. 확정이 max_gap 으로 같은 판정을 하므로
+  //   표시하면 정보 없이 '알았음' 날을 버린다(반증 4회차 N5). Bareos · 복제는 옛 판이 지평(horizon) · 출처를 적지 않아 모른다.
+  ['pr_bk_seen', 'lossy', 'INTEGER NOT NULL DEFAULT 0', "UPDATE pr_bk_seen SET lossy = 1 WHERE product <> 'veeam'"],
   ['pr_bk_cursor', 'src', 'TEXT', null],
+  // 데모 표지 — 옛 묶음은 NULL(모름)로 두고 첫 관측이 가른다(backupStore.reconcileSeries — 그때 데모 모드이고 그 관측에 실린 묶음만 데모 · 나머지는 실제)
+  ['pr_bk_cursor', 'demo', 'INTEGER', null],
 ]);
 /**
  * 나중에 더한 칸을 앞 판 표에 더한다(순수 — conn 만 쓴다 · 시험이 경합을 흉내 낸 conn 으로 부른다).
- *   두 프로세스가 같은 순간 처음 열면 진 쪽의 ALTER 가 'duplicate column' — 이미 더해졌으니 그대로 간다(반증 3회차 N1 — 아니면 periodic.db 전체가 닫혔다).
+ *   칸 하나마다 **쓰기 잠금 트랜잭션 하나**(BEGIN IMMEDIATE) 안에서 다시 보고 → 더하고 → 옛 줄을 고친다(반증 4회차 N1 — 따로 자동 커밋하면
+ *   칸만 더해지고 옛 줄 고치기가 빠진 채(잠금 · 종료) 다음 기동이 '칸 있음' 으로 건너뛰었고, 다른 프로세스가 그 사이 쓴 새 줄까지 옛 줄로 고쳤다).
+ *   실패하면 되돌린다(칸도 없던 것으로 — 다음 열기가 다시 한다) · 잠금이면 던진다(openDb 가 잠금 재시도로 다룬다).
+ *   'duplicate column' 은 잠금 안에서 다시 보므로 생기지 않지만 생기면 이미 더해진 것으로 본다(반증 3회차 N1 — periodic.db 전체가 닫히지 않게).
  */
 export function addBackupColumns(conn) {
+  const has = (table, col) => conn.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col);
   for (const [table, col, ddl, after] of BACKUP_COLUMNS) {
-    const has = conn.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col);
-    if (has) continue;
+    if (has(table, col)) continue;
+    conn.exec('BEGIN IMMEDIATE');
     try {
-      conn.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${ddl}`);
+      if (!has(table, col)) {   // 잠금을 잡은 뒤 다시 본다 — 그사이 다른 프로세스가 더하고 고쳤다면 건너뛴다
+        conn.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${ddl}`);
+        if (after) conn.exec(after);   // 더한 순간의 옛 줄만 고친다(같은 트랜잭션 — 다른 프로세스의 새 줄은 커밋 뒤에야 쓰인다)
+      }
+      conn.exec('COMMIT');
     } catch (e) {
+      try { conn.exec('ROLLBACK'); } catch { /* 이미 끝남 */ }
       if (!/duplicate column/i.test(String(e?.message || e))) throw e;
-      continue;   // 다른 프로세스가 더했다 — 옛 줄 고치기도 그쪽이 했다
     }
-    if (after) conn.exec(after);   // 더한 순간의 옛 줄만 고친다(그 뒤 새 줄은 정의의 기본값)
   }
 }
 const lockRetry = createLockRetry();
@@ -78,6 +90,8 @@ const DAY = 86_400_000;
 let _db = null; let _tried = false; let _opening = null; let _err = '';
 
 export function periodicDbFile() { return FILE(); }
+/** DB 를 아직 열지 않았고 파일도 없다(정리 단계가 빈 DB 를 만들지 않게 — deleteRunsBy 와 같은 판단). */
+export function periodicDbAbsent() { return !_db && fileMissing(FILE()); }
 export function periodicDbError() { return _db ? '' : (lockRetry.note() || _err); }
 
 export async function getPeriodicDb() {

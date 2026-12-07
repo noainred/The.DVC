@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import url from 'node:url';
 import * as T from './periodicReportText.js';
+import * as SL from '../../../../../server/src/periodic/backupLedger.js';
 
 const here = path.dirname(url.fileURLToPath(import.meta.url));
 const raw = (p) => fs.readFileSync(path.join(here, p), 'utf8');
@@ -87,6 +88,22 @@ describe('정기 점검 보고 문구', () => {
     expect(T.bkAtLeast({ kd: 2, tu: 0 }, 17)).toBe('17');
     expect(T.bkAtLeast({ kd: 0, tu: 0 }, 0)).toBe('—');
     expect(T.bkAtLeast({ kd: 2, tu: 2 }, 0)).toBe('—', '모든 알았음 줄이 대상을 모르면 ≥ 0 이 아니라 모름(반증 3회차 N3)');
+  });
+  it('반증 4회차 N3 · N4 — 하한 · 원인 글은 서버 판정과 같은 입력에 같은 답 · 모름은 정렬에서 뒤로', () => {
+    const cells = [[{ kd: 2, tu: 1 }, 17], [{ kd: 2, tu: 0 }, 17], [{ kd: 0, tu: 0 }, 0], [{ kd: 2, tu: 2 }, 16], [{ kd: 3, tu: 0 }, 0], [null, 4], [{ kd: '2', tu: '1' }, '9']];
+    for (const [c, v] of cells) {
+      const b = SL.lowerBound(c, v);
+      expect(T.bkAtLeast(c, v)).toBe(b ? `${b.atLeast ? '≥ ' : ''}${T.numText(b.v)}` : '—');
+      expect(T.bkAtLeastSort(c, v)).toBe(b ? b.v : null);
+    }
+    expect(T.bkAtLeastSort({ kd: 2, tu: 2 }, 16)).toBe(null, "'—' 칸은 정렬 값이 없다(0 으로 앞에 서지 않는다)");
+    const sums = [{ prev: { sealed: 0, days: 7 } }, { prev: { sealed: 3, days: 7 } }, { prev: { sealed: 7, days: 7 } }, { prev: null }, {}];
+    for (const s of sums) expect(T.prevNoneCause(s)).toBe(SL.prevNoneCause(s));
+    expect(T.prevNoneCause({ prev: { sealed: 3, days: 7 } })).toBe('앞 기간은 3 / 7일만 적재됨(나머지는 적재 전이거나 보관 기간 밖)');
+    // 화면 배선 — 실행 없음 칸의 정렬 값 · 'none' 의 원인 글이 위 판정을 쓴다
+    const bs = raw('BackupSection.jsx');
+    expect(bs).toContain('data-sort={bkAtLeastSort(c, c.n)}>{bkAtLeast(c, c.n)}</td>');
+    expect(bs).toContain('`앞 기간과 견주지 않음 — ${prevNoneCause(s)}`');
   });
   it('v3.59 백업 3절 — 법인 판정 칸은 백업 항목 행의 가장 나쁜 것(새 판정 없음)', () => {
     const items = [

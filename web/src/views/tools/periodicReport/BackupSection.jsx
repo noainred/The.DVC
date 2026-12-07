@@ -8,7 +8,7 @@ import React, { useState } from 'react';
 import { STable } from '../../../components/STable.jsx';
 import { StatusChip } from './parts.jsx';
 import {
-  BK_PRODUCT_LABEL, BK_ITEM_KEY, BK_STRIP, BK_STRIP_LABEL, numText, kstText, pctText, bkNum, bkAtLeast, deltaText, coverageText, backupCorpStatus, prevComparable, prevMode,
+  BK_PRODUCT_LABEL, BK_ITEM_KEY, BK_STRIP, BK_STRIP_LABEL, numText, kstText, pctText, bkNum, bkAtLeast, bkAtLeastSort, deltaText, coverageText, backupCorpStatus, prevComparable, prevMode, prevNoneCause,
 } from './periodicReportText.js';
 
 const FAIL_ROWS = 30;
@@ -93,7 +93,7 @@ export default function BackupSection({ bk, items, corpName, no, scoped = false 
     : `${s.days[0]?.label || ''} 하루 동안 끝난 백업 · VM 단위(하루에 여러 번 돌았으면 그 VM 의 마지막 결과) · 저장된 결과만 읽습니다`;
   const prevSub = !mode || mode === 'all' ? '' : mode === 'some'
     ? `두 기간을 다 안 ${numText(s.cmp.pairs)} / ${numText(s.cmp.of)} 법인 · 백업만 견주면 ${numText(s.cmp.cur.f)} · 앞 기간 ${numText(s.cmp.prev.f)}(${deltaText(s.cmp.cur.f, s.cmp.prev.f)})`
-    : s.prev.sealed ? '두 기간 모든 날을 안 법인 · 백업이 없어 견주지 않음' : '앞 기간 적재 없음(적재 전이거나 보관 기간 밖)';
+    : `앞 기간과 견주지 않음 — ${prevNoneCause(s)}`;   // 메일 · HTML 과 같은 원인 글(4회차 N4)
   return (
     <>
       {head(periodSub)}
@@ -162,7 +162,7 @@ export default function BackupSection({ bk, items, corpName, no, scoped = false 
                   <td className="prr-num" data-sort={k ? c.e : null}>{bkNum(c, c.e)}</td><td className="prr-num" data-sort={k ? c.ok : null}>{bkNum(c, c.ok)}</td>
                   <td className="prr-num" data-sort={k ? c.w : null}>{bkNum(c, c.w)}</td><td className="prr-num" data-sort={k ? c.f : null}>{bkNum(c, c.f)}</td>
                   <td className="prr-num" data-sort={c.rate}>{pctText(c.rate)}</td><td className="prr-num" data-sort={pf}>{pf == null ? '—' : numText(pf)}</td>
-                  <td className="prr-num" data-sort={k ? c.n : null}>{bkAtLeast(c, c.n)}</td><td className="prr-num">{numText(c.unknownDays)}</td>
+                  <td className="prr-num" data-sort={bkAtLeastSort(c, c.n)}>{bkAtLeast(c, c.n)}</td><td className="prr-num">{numText(c.unknownDays)}</td>
                   {multi && <td className="prr-num" title={k && c.repeatVms ? `2일 이상 되풀이 ${numText(c.repeatVms)}대` : undefined}>{k ? numText(c.failDays) : '—'}</td>}
                   <td className="prr-num" data-sort={c.failNow}>{c.failNow == null ? '—' : numText(c.failNow)}</td>
                   <td data-sort={st ? STATUS_ORDER.indexOf(st) : null}>{st ? <StatusChip s={st} /> : '—'}</td>

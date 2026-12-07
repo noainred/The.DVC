@@ -71,6 +71,11 @@ const ITEM_KEY_RE = /^[a-z0-9][a-z0-9-]{0,47}$/;
 /* ───────────────────────── 설정 ───────────────────────── */
 
 const intIn = (v, lo, hi) => { const n = Number(v); return Number.isInteger(n) && n >= lo && n <= hi ? n : null; };
+/**
+ * 저장된 백업 적재 보관 일수 읽기 — 범위 밖 정수는 범위로 끌어온다(반증 4회차 N2: 하한을 190 → 280 으로 올렸다 — 앞 판에서 고른 190~279 를 기본값 400 으로
+ *   바꾸지 않고 가장 짧은 허용값으로). 정수가 아니면 기본값. 저장(normalizeSettings)은 여전히 범위 밖을 거절한다.
+ */
+const keepDaysOf = (v) => { const n = Number(v); return v != null && v !== '' && Number.isInteger(n) && n > 0 ? Math.min(LEDGER_KEEP.max, Math.max(LEDGER_KEEP.min, n)) : LEDGER_KEEP.def; };
 const kindList = (v, def) => (Array.isArray(v) ? [...new Set(v.map(String).filter((k) => KINDS.includes(k)))] : [...def]);
 
 function kindOf(kind, raw) {
@@ -113,7 +118,7 @@ export function settingsOf(raw) {
   const bk = s.backup && typeof s.backup === 'object' && !Array.isArray(s.backup) ? s.backup : {};
   const bkp = bk.products && typeof bk.products === 'object' && !Array.isArray(bk.products) ? bk.products : {};
   const backup = { kinds: kindList(bk.kinds, BACKUP_DEFAULTS.kinds), products: Object.fromEntries(BK_PRODUCTS.map((p) => [p, bkp[p] !== false])), ledger: bk.ledger !== false,
-    keepDays: intIn(bk.keepDays, LEDGER_KEEP.min, LEDGER_KEEP.max) ?? LEDGER_KEEP.def };
+    keepDays: keepDaysOf(bk.keepDays) };
   return {
     kinds, items,
     mail: { enabled: typeof m.enabled === 'boolean' ? m.enabled : D.mail.enabled, includeAdmin: m.includeAdmin !== false, to: (Array.isArray(m.to) ? m.to : []).filter(isEmail).slice(0, MAIL_LIST_MAX),

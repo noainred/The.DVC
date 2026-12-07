@@ -43,13 +43,13 @@ export const KEPT_AUDIT_ACTION = 'demo.purge.kept';
  * @param {()=>boolean} shouldStop 긴 단계(스냅샷 이력)가 도중에 멈출지 — 다시 mock 이 됐다(재반증 3차 E1)
  */
 async function defaultSteps(shouldStop) {
-  const [scan, scanLog, changes, tokens, tokenJobs, runs, portalVms, gscan, periodic, flows, focus, docs, snapDb] = await Promise.all([
+  const [scan, scanLog, changes, tokens, tokenJobs, runs, portalVms, gscan, periodic, flows, focus, docs, snapDb, bkLedger] = await Promise.all([
     import('../../ipam/scanStore.js'), import('../../ipam/scanLog.js'), import('../../ipam/changeLog.js'),
     import('../../central/agentTokens.js'), import('../../central/tokenApplyJob.js'),
     import('../../veeam/run/runs.js'), import('../../veeam/run/portalVms.js'),
     import('../../security/guestScanScheduler.js'), import('../../periodic/service.js'),
     import('../../sanswitch/flowJobs.js'), import('../../focusmon/service.js'), import('./docs.js'),
-    import('../../snaphist/db.js'),
+    import('../../snaphist/db.js'), import('../../periodic/backupService.js'),
   ]);
   // 재반증 3차 C3 · 5차: 시드 이름이어도 실제 엣지가 개별 토큰으로 인증한 적이 있으면(central/agentClaims.js — 회전 · 회수에도 남는다) 사람 엣지다 —
   //   그 엣지의 스캔 자료는 지우지 않는다. 토큰 파일을 못 읽으면 스캔 단계는 건너뛴다(모르는 채 지우지 않는다 — 다음 회차 · 다음 기동이 다시 본다).
@@ -70,6 +70,8 @@ async function defaultSteps(shouldStop) {
     ['portalVms', '포탈 백업 VM', () => portalVms.purgeDemoPortalVms()],
     ['guestScans', '게스트 조사 작업', () => gscan.purgeDemoGuestScans()],
     ['periodic', '정기 점검 보고 데모 회차', () => periodic.purgeDemoRuns()],
+    // 반증 4회차 D: 정기 보고 백업 적재(3절 원장) — **데모 표지가 붙은 묶음만**(periodic.db pr_bk_cursor.demo = 1 · 데모 모드에서 쌓은 법인 · 백업). 표지 없는 묶음은 그대로
+    ['periodicBackup', '정기 보고 백업 적재(데모 기록)', () => bkLedger.purgeDemoLedger()],
     ['sanFlows', 'SAN 플로우 기록', () => flows.purgeDemoFlows()],
     ['focusMon', '집중 모니터링 데모 수집', () => focus.purgeDemoRecord()],
     ['docs', '위키 · 게시판 · 이슈 샘플', () => docs.purgeDocsDemo()],
