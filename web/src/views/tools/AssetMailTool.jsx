@@ -1,11 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { fetchJson, postJson, putJson, postDownload, downloadFile, canCsv, CSV_DENIED_NOTE } from '../../api.js';
+import { fetchJson, postJson, putJson, postDownload, downloadFile, canCsv, CSV_DENIED_NOTE, usePolling } from '../../api.js';
 import { Loading, ErrorBox } from '../../components/ui.jsx';
 import { STable } from '../../components/STable.jsx';
 import Select from '../../components/Select.jsx';
 import {
   STATE_TEXT, STATE_TONE, EDITION_TEXT, ROLE_TEXT, SCOPE_TEXT, DAY_LABELS, daysText, contactIssue, planCount, settingsDirty,
-  newContact, historyText, runningText, slotText, corpLabel, parseDomains,
+  newContact, historyText, runningText, blockedText, slotText, corpLabel, parseDomains,
 } from './assetMailText.js';
 
 /**
@@ -43,14 +43,10 @@ export default function AssetMailTool() {
   useEffect(() => { load(); }, [load]);
 
   const running = !!data?.status?.running;
-  useEffect(() => {
-    if (!running) return undefined;
-    let alive = true;
-    const t = setInterval(() => {
-      fetchJson('/tools/asset-mail/status').then((r) => { if (alive) setData((x) => (x ? { ...x, status: r.status } : x)); }).catch(() => {});
-    }, POLL_MS);
-    return () => { alive = false; clearInterval(t); };
-  }, [running]);
+  // 도는 동안 · 막힌 회차가 기다리는 동안만 상태를 다시 읽는다(공용 usePolling — 탭 숨김 정지 · 403 정지 · 늦은 응답 버림 · 스윕 WEB2613-09).
+  const watching = running || !!data?.status?.blocked;
+  const { data: live } = usePolling(watching ? '/tools/asset-mail/status' : null, {}, POLL_MS);
+  useEffect(() => { if (live?.status) setData((x) => (x ? { ...x, status: live.status } : x)); }, [live]);
 
   // 받는 사람 수는 서버 판정 하나로(반증 3회차 D10) — 칸을 고칠 때마다 0.4초 뒤 한 번. 응답이 오기 전 · 실패하면 화면 추정(planCount)을 '약' 으로 보인다.
   const planKey = form ? JSON.stringify({ c: form.contacts, i: form.includeAdmin, d: parseDomains(domText), k: (data?.corps || []).map((x) => `${x.id}:${x.vcenters}`) }) : '';
@@ -306,6 +302,7 @@ export default function AssetMailTool() {
       <div className="card" style={{ minWidth: 0 }}>
         <div style={{ fontWeight: 700, marginBottom: 8 }}>상태 · 최근 기록</div>
         {st.running && <div style={{ ...NOTE, color: 'var(--accent)', marginBottom: 8 }}>{runningText(st.running)}</div>}
+        {st.blocked && <div style={{ ...NOTE, color: 'var(--amber)', marginBottom: 8 }}>{blockedText(st.blocked, offsetMin)}</div>}
         <div style={NOTE}>마지막 발송 {st.lastSentAt ? slotText(st.lastSentAt, offsetMin) : '없음'}{st.lastError ? ` · 마지막 오류 ${st.lastError.message}` : ''}</div>
         {(st.history || []).length ? (
           <STable minWidth={640} style={{ fontSize: 12, marginTop: 8 }}>

@@ -2,7 +2,7 @@
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { SKIP_TEXT, MISSED_TEXT, STEP_TEXT, isEmail, daysText, planCount, contactIssue, settingsDirty, historyText, runningText, slotText, newContact, domainAllowed, corpLabel, parseDomains } from './assetMailText.js';
+import { SKIP_TEXT, MISSED_TEXT, STEP_TEXT, isEmail, daysText, planCount, contactIssue, settingsDirty, historyText, runningText, blockedText, slotText, newContact, domainAllowed, corpLabel, parseDomains } from './assetMailText.js';
 
 const R = await import('../../../../server/src/assetmail/rules.js');
 const M = await import('../../../../server/src/isidu/mailRules.js');
@@ -105,5 +105,20 @@ describe('화면 규칙', () => {
     expect(runningText({ kind: 'schedule', done: 2, total: 5, current: 'vc-a', step: 'ipLedger', sent: 3, failed: 0 })).toBe('예약 회차 진행 중 — 법인 2/5 (vc-a › IP 대장) · 보냄 3통');
     expect(slotText(Date.UTC(2026, 11, 6, 23, 0), 540)).toBe('2026-12-07 08:00');
     expect(slotText(null)).toBe('—');
+  });
+  it('막힌 회차 안내(반증 6회차 G2) — 회차 · 막은 일 · 상한(서버 값)을 밝힌다 · 없으면 빈 글자', () => {
+    const slot = Date.UTC(2026, 11, 6, 23, 0);
+    const t = blockedText({ slot, by: 'download', until: slot + 12 * 3600_000 }, 540);
+    expect(t).toContain('2026-12-07 08:00 예약 회차가 압축 파일 내려받기 때문에 기다리는 중');
+    expect(t).toContain('2026-12-07 20:00 까지');
+    expect(blockedText({ slot, by: '???', until: slot }, 540)).toContain('다른 회차 때문에');
+    expect(blockedText(null)).toBe('');
+  });
+  it('화면은 막힌 회차를 보이고 상태를 공용 usePolling 으로 다시 읽는다(수제 setInterval 금지)', () => {
+    const src = fs.readFileSync(fileURLToPath(new URL('./AssetMailTool.jsx', import.meta.url)), 'utf8');
+    expect(src).toMatch(/blockedText\(st\.blocked, offsetMin\)/);
+    expect(src).toMatch(/usePolling\(watching \? '\/tools\/asset-mail\/status' : null/);
+    expect(src).toMatch(/const watching = running \|\| !!data\?\.status\?\.blocked;/);   // 막힌 회차가 기다리는 동안에도(곧 시작될 회차를 놓치지 않게)
+    expect(src).not.toMatch(/\bsetInterval\(/);
   });
 });

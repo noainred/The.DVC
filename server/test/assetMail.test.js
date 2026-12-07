@@ -820,8 +820,9 @@ test('⑪-6 N9 — 다른 일이 도는 동안 온 예약 회차는 끝난 뒤 �
     assert.equal((await S.assetMailTick(slot + 40 * 60_000)).action, 'busy', '30분이 지나도 놓침으로 적지 않는다');
     assert.equal(S.assetMailStatus().history.length, 0);
     assert.equal(S.assetMailStatus().lastSlot, null, '바쁜 동안 회차를 쓰지 않는다');
-    assert.equal(S.assetMailStatus().blockedSlot, slot, '바쁜 동안 본 회차를 막힌 회차로 남긴다');
+    assert.equal((S.assetMailStatus().blocked?.slot ?? null), slot, '바쁜 동안 본 회차를 막힌 회차로 남긴다');
     assert.equal(JSON.parse(fs.readFileSync(path.join(TMP, 'asset-mail-run-state.json'), 'utf8')).blocked.slot, slot, '진행 표지 파일에(재시작해도 사유를 안다)');
+    assert.deepEqual(S.assetMailStatus().blocked, { slot, by: 'download', until: slot + S.LATE_BUSY_MAX_MS }, '화면 안내 — 막은 일 · 상한(6회차 G2)');
   } finally { S._setBusyForTest(false); }
   const t = await S.assetMailTick(slot + 41 * 60_000);
   assert.equal(t.action, 'send'); assert.equal(t.late, true); assert.equal(t.result.state, 'sent', JSON.stringify(t.result));
@@ -829,7 +830,7 @@ test('⑪-6 N9 — 다른 일이 도는 동안 온 예약 회차는 끝난 뒤 �
   assert.ok(!h.some((x) => x.state === 'missed'), '놓침 기록 없음');
   assert.match(h[0].reason, /늦게 보냈습니다/);
   assert.equal(smtp.st.mails.length, 3, '법인 둘(서울 · 폴란드 — 전체 법인 담당자) + 요약');
-  assert.equal(S.assetMailStatus().blockedSlot, null, '보낸 회차의 표지는 지운다');
+  assert.equal((S.assetMailStatus().blocked?.slot ?? null), null, '보낸 회차의 표지는 지운다');
 });
 
 test('⑪-7 N10 · N11 — 같은 법인 vCenter 이름이 앞 40자에서 같아도 파일 이름은 유일 / 첨부에서 뺀 파일은 README 에도 \'크기 때문에 뺌\' · 지난 줄 수에서 뺀다', async () => {
@@ -927,7 +928,7 @@ test('⑫-1 재설계(반증 4회차 E1 · E2 · E5 · 3회차 D1 · D3 · 5회�
   assert.equal(off.action, 'missed', JSON.stringify(off)); assert.equal(off.reason, 'schedule-changed');
   assert.equal(smtp.st.mails.length, 0, '끈 예약은 보내지 않는다');
   assert.equal(S.assetMailStatus().history[0].code, 'schedule-changed');
-  assert.equal(S.assetMailStatus().blockedSlot, null, '처리한 표지는 지운다');
+  assert.equal((S.assetMailStatus().blocked?.slot ?? null), null, '처리한 표지는 지운다');
   assert.equal((await S.assetMailTick(slot + 4 * 60_000)).action, 'none', '한 번만 적는다');
   // F2: '그 요일은 두고 다른 요일 하나 추가' — since 가 옮겨져 판정이 그 회차를 보지 않는다 → 같은 기록
   S = await setup();
@@ -949,7 +950,7 @@ test('⑫-1 재설계(반증 4회차 E1 · E2 · E5 · 3회차 D1 · D3 · 5회�
   const w = await S.assetMailTick(slot + 36 * 60_000);
   assert.equal(w.action, 'wait-initial', JSON.stringify(w));
   assert.equal(S.assetMailStatus().lastSlot, null, '기다리는 동안 회차를 쓰지 않는다(잃지 않는다)');
-  assert.equal(S.assetMailStatus().blockedSlot, slot, '기다리는 동안 표지를 지우지 않는다');
+  assert.equal((S.assetMailStatus().blocked?.slot ?? null), slot, '기다리는 동안 표지를 지우지 않는다');
   store.snapshot = keep;
   const go = await S.assetMailTick(slot + 37 * 60_000);
   assert.equal(go.action, 'send', JSON.stringify(go)); assert.equal(go.result.state, 'sent');
@@ -981,13 +982,13 @@ test('⑫-1 재설계(반증 4회차 E1 · E2 · E5 · 3회차 D1 · D3 · 5회�
   S = await setup();
   ({ slot } = await dueSchedule(S));
   const boot0 = S._bootAtForTest();
-  writeJson('asset-mail-run-state.json', { running: null, blocked: { slot, at: slot + 60_000, boot: boot0 - 1 } });   // 내려받기 중이었다(진행 표지 없음)
+  writeJson('asset-mail-run-state.json', { running: null, blocked: { slot, at: slot + 60_000, boot: boot0 - 1, by: 'download' } });   // 내려받기 중이었다(진행 표지 없음)
   S._resetForTest();
   S._setBootAtForTest(slot + 45 * 60_000);   // 회차 뒤에 다시 켜졌다
   try {
     const t3 = await S.assetMailTick(slot + 50 * 60_000);
     assert.equal(t3.action, 'missed'); assert.equal(t3.reason, 'busy-restart', JSON.stringify(t3));
-    assert.match(S.assetMailStatus().history[0].reason, /다른 회차가 돌던 중 포탈이 재시작돼/);
+    assert.match(S.assetMailStatus().history[0].reason, /다른 회차 · 내려받기가 돌던 중 포탈이 재시작돼.*막은 일: 압축 파일 내려받기/);
     assert.equal(smtp.st.mails.length, 0);
   } finally { S._setBootAtForTest(boot0); }
 });
@@ -1210,7 +1211,7 @@ test('⑭-2 F1 — 상태 파일 읽기 오류 중의 바쁜 일은 근거가 �
   S = await setup();
   ({ slot } = await dueSchedule(S));
   S._setBusyForTest(true); assert.equal((await S.assetMailTick(slot - 60_000)).action, 'busy'); S._setBusyForTest(false);
-  assert.equal(S.assetMailStatus().blockedSlot, null, '회차 전의 바쁜 틱은 아무것도 남기지 않는다');
+  assert.equal((S.assetMailStatus().blocked?.slot ?? null), null, '회차 전의 바쁜 틱은 아무것도 남기지 않는다');
   const ok = await S.assetMailTick(slot + 60_000);
   assert.equal(ok.action, 'send'); assert.equal(ok.late, undefined);
   // F5: 13시간 바빴다 — 사유는 'busy-late'(30분 넘게 늦게 확인 'late' 가 아니다)
@@ -1253,4 +1254,62 @@ test('⑭-3 F3 — 회차 도중 끊긴 뒤 오래 꺼져 있었으면 그 사�
     const h2 = S2.assetMailStatus().history.filter((x) => x.state === 'missed').map((x) => [x.code, x.slot]);
     assert.deepEqual(h2, [['down', s2], ['busy-restart', s2 - 86_400_000]], JSON.stringify(h2));
   } finally { S2._setBootAtForTest(boot0); }
+});
+
+/* ── ⑮ 반증 6회차 회귀(G1 · R1~R3) ─────────────────────────────────── */
+const kstHm = (ms) => { const d = new Date(ms + 9 * 3600_000); return `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`; };
+test('⑮-1 G1 — 이전 프로세스가 남긴 표지라도 이 프로세스가 바빠서 다시 막은 회차는 늦게 보낸다(\'재시작\' 으로 버리지 않는다)', async () => {
+  const S = await setup();
+  const { slot } = await dueSchedule(S);
+  const boot0 = S._bootAtForTest();
+  writeJson('asset-mail-run-state.json', { running: null, blocked: { slot, at: slot + 60_000, boot: boot0 - 1, by: 'run' } });
+  S._resetForTest();
+  S._setBootAtForTest(slot + 10 * 60_000);   // 유예 안에 다시 켜졌다
+  try {
+    S._setBusyForTest(true);
+    assert.equal((await S.assetMailTick(slot + 15 * 60_000)).action, 'busy');
+    assert.equal(JSON.parse(fs.readFileSync(path.join(TMP, 'asset-mail-run-state.json'), 'utf8')).blocked.boot, slot + 10 * 60_000, '표지를 이 프로세스로 고쳐 쓴다');
+    S._setBusyForTest(false);
+    const t = await S.assetMailTick(slot + 60 * 60_000);
+    assert.equal(t.action, 'send', JSON.stringify(t)); assert.equal(t.late, true);
+  } finally { S._setBootAtForTest(boot0); S._setBusyForTest(false); }
+});
+
+test('⑮-2 R2 — 바쁜 사이 시각을 뒤로 옮겨 저장하면 옛 회차는 \'schedule-changed\'(busy-late 가 아니다) · 새 시각 회차는 한 번 보낸다', async () => {
+  const S = await setup();
+  const { slot } = await dueSchedule(S);
+  S._setBusyForTest(true);
+  await S.assetMailTick(slot + 60_000);
+  const cur = JSON.parse(fs.readFileSync(path.join(TMP, 'asset-mail.json'), 'utf8'));
+  writeJson('asset-mail.json', { ...cur, time: kstHm(slot + 20 * 60_000), since: slot + 10 * 60_000 });
+  S._resetForTest(); S._setBusyForTest(true);   // 설정을 다시 읽는다(바쁨은 그대로)
+  assert.equal((await S.assetMailTick(slot + 21 * 60_000)).action, 'busy');
+  S._setBusyForTest(false);
+  const t = await S.assetMailTick(slot + 22 * 60_000);
+  assert.equal(t.action, 'send', JSON.stringify(t)); assert.equal(t.slot, slot + 20 * 60_000);
+  const missed = S.assetMailStatus().history.filter((x) => x.state === 'missed').map((x) => [x.code, x.slot]);
+  assert.deepEqual(missed, [['schedule-changed', slot]], JSON.stringify(missed));
+  assert.equal(smtp.st.mails.length, 3, '새 시각 회차 한 번');
+});
+
+test('⑮-3 R3 — 재시작 뒤 유예 안에 떴지만 첫 수집을 기다리다 넘긴 회차는 \'initial\'(busy-restart · down 이 아니다)', async () => {
+  const { store } = await import('../src/store.js');
+  for (const withBlocked of [true, false]) {
+    const S = await setup();
+    const { slot } = await dueSchedule(S);
+    const boot0 = S._bootAtForTest();
+    if (withBlocked) writeJson('asset-mail-run-state.json', { running: null, blocked: { slot, at: slot + 60_000, boot: boot0 - 1, by: 'download' } });
+    S._resetForTest();
+    S._setBootAtForTest(slot + 5 * 60_000);
+    const keep = store.snapshot;
+    store.snapshot = { ...keep, initial: true };
+    try {
+      assert.equal((await S.assetMailTick(slot + 6 * 60_000)).action, 'wait-initial');
+      store.snapshot = keep;   // 첫 수집이 유예 뒤에 끝났다
+      const t = await S.assetMailTick(slot + 40 * 60_000);
+      assert.equal(t.action, 'missed', JSON.stringify(t)); assert.equal(t.reason, 'initial', `${withBlocked}: ${JSON.stringify(t)}`);
+      assert.match(S.assetMailStatus().history[0].reason, /첫 수집이 끝나기를 기다리다/);
+      assert.equal(smtp.st.mails.length, 0);
+    } finally { store.snapshot = keep; S._setBootAtForTest(boot0); }
+  }
 });

@@ -21,10 +21,12 @@ export const MISSED_TEXT = Object.freeze({
   down: '포탈이 꺼져 있던 동안의 회차(몰아서 보내지 않음)',
   late: '정한 시각보다 30분 넘게 늦게 확인(몰아서 보내지 않음)',
   clock: '서버 시계가 뒤로 감',
-  'busy-restart': '다른 회차가 돌던 중 포탈이 재시작돼 보내지 못함(몰아서 보내지 않음)',
+  'busy-restart': '다른 회차 · 내려받기가 돌던 중 포탈이 재시작돼 보내지 못함(몰아서 보내지 않음)',
   'busy-late': '다른 회차가 너무 오래 돌았거나 그 사이 다음 회차가 옴(몰아서 보내지 않음)',
   'schedule-changed': '다른 회차가 도는 동안 일정을 바꾸거나 꺼서 보내지 않음',
+  initial: '포탈이 막 시작해 첫 수집을 기다리다 유예를 넘김(빈 목록을 보내지 않음)',
 });
+const BLOCKED_BY_TEXT = Object.freeze({ download: '압축 파일 내려받기', manual: '지금 보내기', run: '다른 회차' });
 export const STATE_TEXT = Object.freeze({ sent: '보냄', partial: '일부 보냄', skipped: '생략', failed: '실패', missed: '놓침', aborted: '멈춤' });
 export const STATE_TONE = Object.freeze({ sent: 'var(--green)', partial: 'var(--amber)', skipped: 'var(--amber)', failed: 'var(--red)', missed: 'var(--amber)', aborted: 'var(--amber)' });
 export const EDITION_TEXT = Object.freeze({ admin: '관리자', normal: '일반' });
@@ -138,6 +140,16 @@ export function runningText(r) {
   if (!r) return '';
   const step = r.step ? ` › ${STEP_TEXT[r.step] || r.step}` : '';
   return `${r.kind === 'manual' ? '지금 보내기' : '예약 회차'} 진행 중 — 법인 ${r.done}/${r.total}${r.current ? ` (${r.current}${step})` : ''} · 보냄 ${r.sent}통${r.failed ? ` · 못 보냄 ${r.failed}통` : ''}${r.waiting ? ' · 시간당 메일 한도 때문에 기다리는 중' : ''}`;
+}
+
+/**
+ * 막힌 회차 안내(반증 6회차 G2) — 바쁜 일(다른 회차 · 내려받기)이 끝나면 곧바로 보낼 예약 회차. 상한(until)은 서버 값(숫자를 박지 않는다).
+ * @param {{slot:number, by?:string, until?:number}|null} b 상태 응답 blocked
+ */
+export function blockedText(b, offsetMin = 540) {
+  if (!b) return '';
+  const by = BLOCKED_BY_TEXT[b.by] || BLOCKED_BY_TEXT.run;
+  return `${slotText(b.slot, offsetMin)} 예약 회차가 ${by} 때문에 기다리는 중입니다 — 끝나면 곧바로 보냅니다(${slotText(b.until, offsetMin)} 까지 · 그 뒤로 넘기거나 그 사이 일정을 바꾸면 보내지 않고 기록에 남깁니다).`;
 }
 
 /** 시각(epoch ms) → 'YYYY-MM-DD HH:MM'(포탈 시각 — offsetMin). */

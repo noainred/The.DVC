@@ -59,7 +59,8 @@ const errText = (e) => noteText(e);
 const MISSED_TEXT = {
   down: '포탈이 꺼져 있던 동안의 회차라 보내지 않았습니다(몰아서 보내지 않습니다).',
   late: '정한 시각보다 30분 넘게 늦게 확인해 보내지 않았습니다(몰아서 보내지 않습니다).',
-  'busy-restart': '다른 회차가 돌던 중 포탈이 재시작돼 이 회차를 보내지 못했습니다(몰아서 보내지 않습니다).',
+  'busy-restart': '다른 회차 · 내려받기가 돌던 중 포탈이 재시작돼 이 회차를 보내지 못했습니다(몰아서 보내지 않습니다).',
+  initial: '포탈이 막 시작해 첫 수집이 끝나기를 기다리다 30분 유예를 넘겨 보내지 않았습니다(빈 목록을 보내지 않습니다 · 몰아서 보내지 않습니다).',
   'busy-late': '다른 회차(지금 보내기 · 내려받기)가 도는 동안 온 회차인데, 12시간 넘게 끝나지 않았거나 그 사이 다음 회차가 와서 보내지 않았습니다(몰아서 보내지 않습니다).',
   'schedule-changed': '다른 회차가 도는 동안 온 회차인데, 끝나기 전에 일정을 바꾸거나 꺼서 보내지 않았습니다.',
   clock: '서버 시계가 뒤로 가 처리 기록을 지금으로 다시 잡았습니다.',
@@ -124,10 +125,12 @@ let _stateErr = null;   // 상태 · 진행 표지 파일 읽기 오류(원본�
 const num = (v) => (Number.isFinite(Number(v)) && v !== null && v !== '' ? Number(v) : null);
 function freshState() { return { lastSlot: null, lastSentAt: null, history: [], marks: {}, counts: {}, running: null, blocked: null }; }
 /** 막힌 회차 표지(진행 표지 파일) — 모양이 틀리면 없는 것으로(지어내지 않는다). */
+const BLOCKED_BY = Object.freeze({ download: '압축 파일 내려받기', manual: '지금 보내기', run: '다른 회차' });
 function blockedOf(v) {
   if (!v || typeof v !== 'object') return null;
   const slot = num(v.slot); const at = num(v.at); const boot = num(v.boot);
-  return slot != null && at != null && boot != null ? { slot, at, boot } : null;
+  const by = Object.hasOwn(BLOCKED_BY, v.by) ? v.by : 'run';
+  return slot != null && at != null && boot != null ? { slot, at, boot, by } : null;
 }
 function state() {
   if (_state && !_stateErr) return _state;
@@ -243,10 +246,12 @@ let _abort = null;
  *   null = 막힌 회차 없음(보통 판정) · send = 그 회차를 늦게(또는 제때) 보낸다 · missed = 그 회차를 그 사유로 놓침 기록(recompute = 그 뒤 판정을 다시 본다 —
  *   그 뒤에 온 회차가 있다) · drop = 이미 처리됨(표지만 지운다)
  */
-export function blockedDecision(blocked, plan, { lastSlot = null, now = Date.now(), bootAt = BOOT_AT, lateMax = LATE_BUSY_MAX_MS } = {}) {
+export function blockedDecision(blocked, plan, { lastSlot = null, since = null, now = Date.now(), bootAt = BOOT_AT, lateMax = LATE_BUSY_MAX_MS } = {}) {
   if (!blocked) return null;
   if (lastSlot != null && !(blocked.slot > lastSlot)) return { act: 'drop' };          // 이미 보냈거나 놓침으로 적은 회차
   if (blocked.slot > now) return null;                                                   // 시계가 뒤로 갔다 — 그 회차 시각이 다시 올 때까지 둔다
+  // 그 회차 뒤에 일정을 저장했다(켜기 · 요일 · 시각 — since 가 그 뒤로) — 뒤에 새 시각 회차가 와도 사유는 일정 변경(6회차 R2 · 뒤 회차는 다시 판정)
+  if (since != null && !(blocked.slot > since)) return { act: 'missed', code: 'schedule-changed', recompute: true };
   const restarted = blocked.boot !== bootAt;
   const p = plan?.action === 'send' || plan?.action === 'missed' ? plan.slot : null;
   if (p != null && p > blocked.slot) return { act: 'missed', code: restarted ? 'busy-restart' : 'busy-late', recompute: true };   // 그 뒤 회차가 먼저 왔다(몰아서 보내지 않는다)
@@ -477,13 +482,18 @@ export async function buildCorpZip(corpId, edition, { now = Date.now(), signal =
 
 /* ── 예약 틱 ───────────────────────────────────────────────────────── */
 let _ticking = false;
-/** 막힌 회차를 그 사유로 놓침 기록 — lastSlot 을 그 회차로 올리고(다시 보지 않게) 표지를 지운다. */
+let _waitInitial = null;   // 이 프로세스가 첫 수집 대기(wait-initial)로 기다린 회차 — 그러다 유예를 넘기면 사유 'initial'(6회차 R3)
+/** 막힌 회차를 그 사유로 놓침 기록 — lastSlot 을 그 회차로 올리고(다시 보지 않게) 표지를 지운다. 사유 뒤에 막은 일을 밝힌다(6회차 R1). */
 function noteBlockedMissed(st, code) {
-  const slot = st.blocked.slot;
+  const { slot, by } = st.blocked;
+  if (_waitInitial === slot && code === 'busy-restart') code = 'initial';   // 재시작 뒤 유예 안에 떴지만 첫 수집을 기다리다 넘겼다 — 진짜 사유
+  if (_waitInitial === slot) _waitInitial = null;
   st.lastSlot = Math.max(st.lastSlot ?? -Infinity, slot);
   st.blocked = null;
-  record({ slot, kind: 'schedule', state: 'missed', code, count: 1, reason: `${MISSED_TEXT[code] || '보내지 않았습니다.'} (${slotLabel(slot)} 회차)` });
+  const byText = code === 'busy-restart' || code === 'busy-late' ? ` — 막은 일: ${BLOCKED_BY[by] || BLOCKED_BY.run}` : '';
+  record({ slot, kind: 'schedule', state: 'missed', code, count: 1, reason: `${MISSED_TEXT[code] || '보내지 않았습니다.'} (${slotLabel(slot)} 회차${byText})` });
   saveRun();
+  return { slot, code };
 }
 export async function assetMailTick(now = Date.now()) {
   if (isEdge()) return { action: 'edge' };
@@ -498,21 +508,24 @@ export async function assetMailTick(now = Date.now()) {
     // 반증 2회차 N9 · 4회차 · 5회차 재설계: 바쁜 동안(회차 · 내려받기) '보낼 차례' 회차는 막힌 회차로 남기고(lastSlot 은 쓰지 않는다) 끝난 뒤 그 회차만 판정한다.
     if (_run || _dl) {
       if (plan.action === 'send') {
-        const d = blockedDecision(st.blocked, plan, { lastSlot: st.lastSlot, now });
+        const d = blockedDecision(st.blocked, plan, { lastSlot: st.lastSlot, since: s.since, now });
         if (d?.act === 'missed') noteBlockedMissed(st, d.code);   // 앞서 막힌 회차 뒤에 새 회차가 왔다 — 앞 회차는 놓침(몰아서 보내지 않는다)
-        if (st.blocked?.slot !== plan.slot) { st.blocked = { slot: plan.slot, at: now, boot: BOOT_AT }; saveRun(); }
+        // 같은 회차라도 이전 프로세스가 남긴 표지면 이 프로세스로 고쳐 쓴다 — 이 프로세스가 직접 막은 회차를 '재시작으로 못 보냄' 으로 버리지 않게(6회차 G1)
+        const by = _dl ? 'download' : _run?.kind === 'manual' ? 'manual' : 'run';
+        if (st.blocked?.slot !== plan.slot || st.blocked.boot !== BOOT_AT) { st.blocked = { slot: plan.slot, at: now, boot: BOOT_AT, by }; saveRun(); }
       }
       _lastTick = { at: now, action: 'busy' }; return { action: 'busy' };
     }
     let delayed = '';
     let olderMissed = null;
+    let noted = null;   // 이번 틱이 놓침으로 적은 막힌 회차 — 다시 판정한 결과가 '할 일 없음' 이면 그것을 돌려준다
     for (let i = 0; i < 2; i++) {
-      const d = blockedDecision(st.blocked, plan, { lastSlot: st.lastSlot, now });
+      const d = blockedDecision(st.blocked, plan, { lastSlot: st.lastSlot, since: s.since, now });
       if (!d) break;
       if (d.act === 'drop') { st.blocked = null; saveRun(); break; }
       if (d.act === 'missed') {
-        noteBlockedMissed(st, d.code);
-        if (!d.recompute) { _lastTick = { at: now, action: 'missed' }; return { action: 'missed', slot: st.lastSlot, reason: d.code }; }
+        noted = noteBlockedMissed(st, d.code);
+        if (!d.recompute) { _lastTick = { at: now, action: 'missed' }; return { action: 'missed', slot: noted.slot, reason: noted.code }; }
         plan = planDigestTick({ digest: scheduleOf(s), state: st, now, bootAt: BOOT_AT });   // 그 뒤 회차는 보통 판정으로
         continue;
       }
@@ -524,10 +537,13 @@ export async function assetMailTick(now = Date.now()) {
       }
       break;
     }
+    if (noted && plan.action === 'none') { _lastTick = { at: now, action: 'missed' }; return { action: 'missed', slot: noted.slot, reason: noted.code }; }
     _lastTick = { at: now, action: plan.action };
     if (plan.action === 'rebase') { st.lastSlot = plan.lastSlot; saveState(); if (st.blocked) { st.blocked = null; saveRun(); } console.warn(`[asset-mail] ${MISSED_TEXT.clock}`); return plan; }
     if (plan.action === 'missed') {
       st.lastSlot = plan.slot;
+      if (_waitInitial === plan.slot) plan = { ...plan, reason: 'initial' };   // 그 회차를 첫 수집 대기로 기다리다 넘겼다(6회차 R3 — 'down' · 'late' 가 아니다)
+      _waitInitial = null;
       if (st.blocked && !(st.blocked.slot > plan.slot)) { st.blocked = null; saveRun(); }
       record({ slot: plan.slot, kind: 'schedule', state: 'missed', code: plan.reason, count: plan.count,
         reason: `${MISSED_TEXT[plan.reason] || '보내지 않았습니다.'}${plan.count > 1 ? ` (놓친 회차 ${plan.count}번 — 마지막 ${slotLabel(plan.slot)})` : ''}` });
@@ -535,8 +551,9 @@ export async function assetMailTick(now = Date.now()) {
     }
     if (plan.action === 'send') {
       // 기동 직후(첫 수집 전 빈 스냅샷)면 회차를 쓰지 않고 기다린다 — 빈 목록을 '자산 0' 으로 보내지 않는다. 회차 유예(30분) 안에 첫 수집이 끝나면 그때 보낸다.
-      if (firstCollectionPending()) { _lastTick = { at: now, action: 'wait-initial' }; return { action: 'wait-initial', slot: plan.slot }; }
+      if (firstCollectionPending()) { _waitInitial = plan.slot; _lastTick = { at: now, action: 'wait-initial' }; return { action: 'wait-initial', slot: plan.slot }; }
       st.lastSlot = plan.slot; saveState();   // 만들기 전에 남긴다 — 도중 재시작해도 같은 회차를 두 번 보내지 않는다
+      _waitInitial = null;
       if (st.blocked) { st.blocked = null; saveRun(); }
       if (olderMissed) record({ slot: null, kind: 'schedule', state: 'missed', code: olderMissed.reason, count: olderMissed.count,
         reason: `${MISSED_TEXT[olderMissed.reason] || '보내지 않았습니다.'} (${slotLabel(plan.slot)} 회차 앞의 놓친 회차 ${olderMissed.count}번)` });
@@ -569,7 +586,8 @@ export function assetMailStatus(now = Date.now()) {
     stateError: _stateErr ? { at: _stateErr.at } : null,
     registryError: cs.error ? { readError: !!cs.error.readError } : null,
     busy: !!(_run || _dl),
-    blockedSlot: st.blocked ? st.blocked.slot : null,
+    // 막힌 회차(바쁜 일이 끝나면 보낼 예약 회차) — 화면이 '기다리는 중' 을 알린다(6회차 G2). until = 늦게라도 보내는 상한
+    blocked: st.blocked ? { slot: st.blocked.slot, by: st.blocked.by, until: st.blocked.slot + LATE_BUSY_MAX_MS } : null,
     downloading: _dl,
     plan: plan ? { corps: plan.corps.length, corpsTotal: cs.corps.length, corpsWithVc: reachable, summaryTo: plan.summaryTo.length, mails: plannedMailCount(plan), unknownCorpContacts: plan.unknownCorpContacts,
       disabled: plan.disabled, blockedDomain: plan.blockedDomain, corpsWithoutOwn: plan.corpsWithoutOwn.length,
@@ -585,7 +603,7 @@ export function startAssetMail() {
 }
 
 export function _resetForTest() {
-  _cfg = null; _state = null; _stateErr = null; _run = null; _dl = false; _lastRun = null; _lastTick = null; _lastError = null; _ticking = false;
+  _cfg = null; _state = null; _stateErr = null; _run = null; _dl = false; _lastRun = null; _lastTick = null; _lastError = null; _ticking = false; _waitInitial = null;
   _file.resetRetry(); _stateReader.reset(); _runReader.reset();
   if (_timer) { clearInterval(_timer); _timer = null; }
 }
