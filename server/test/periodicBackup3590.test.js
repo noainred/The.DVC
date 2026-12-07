@@ -577,7 +577,7 @@ test('⑩ HTML · 메일 · 채널 — 절 번호 · 확정 없는 수 — · �
   assert.match(line, /실패 4\(두 기간을 다 안 1 \/ 4 법인 · 백업만 견주면 이번 3 · 앞 기간 1\)/, '견줄 수 있는 쌍만 · 몇 쌍인지 함께(반증 R7)'); assert.match(line, /\n실패 — A 3 · B 1/);
   const cleanSec = L.buildBackupSection({ days: [D, D + 1], prevDays: [D - 2, D - 1], dayRows: dayRows.filter((r) => r.vc === 'a'), vmRows, prevDayRows, products: ['veeam'] });
   assert.match(RD.backupLine(cleanSec), /실패 3\(앞 기간 1\)/);
-  assert.match(line, /법인 1곳은 지금 결과를 못 읽어 뺌/);
+  assert.match(line, /법인 1곳은 지금 결과를 다 읽지 못해 뺌/);
   const half = L.buildBackupSection({ days: [D, D + 1], prevDays: [D - 2, D - 1], dayRows, vmRows, prevDayRows: prevDayRows.slice(1), products: ['veeam'] });
   assert.match(RD.backupChat(half), /앞 기간과 견주지 않음 — 앞 기간은 1 \/ 2일만 적재됨/, '일부 날만 확정된 앞 기간과 견주지 않는다 — 원인은 앞 기간 적재 부족(반증 4회차 N4)');
   assert.match(RD.renderReportHtml({ ...base, backup: { v: 2, off: true, reason: '하루 치 적재가 꺼져 있습니다' } }, {}), /하루 치 적재가 꺼져 있습니다/);

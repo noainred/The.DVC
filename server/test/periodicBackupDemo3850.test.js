@@ -654,7 +654,7 @@ test('R8 반증 8회차 — 기록이 잘려도 실제 실행이 남은 잡은 �
     const c = (sec.corps || []).find((x) => x.vc === 'vc-cl');
     assert.ok(c && c.fn === 2 && !c.fnu, `3절 법인 — 지금 실패 2 · 모름 아님: ${JSON.stringify(c)}`);
     const line = RD.backupLine(sec);
-    assert.ok(/지금 실패 상태 2대/.test(line) && !/못 읽어 뺌/.test(line), line);
+    assert.ok(/지금 실패 상태 2대/.test(line) && !/다 읽지 못해 뺌/.test(line), line);
     const ci = await SVC.vmClone(ctx);
     const cr = (ci.rows || []).find((r) => JSON.stringify(r).includes('vc-cl'));
     assert.ok(cr && cr.status === 'crit' && /마지막 성공 모름 1/.test(JSON.stringify(cr)), JSON.stringify(ci));
@@ -755,14 +755,14 @@ test('R9 반증 9회차 — 기록에 셀 실행이 없는 잡(인증 정지 건
   const s0 = RD.backupParts(base).summary;
   const withNow = (failNow, nowPartial) => ({ ...base, summary: { ...s0, total: { ...s0.total, kd: 1 }, failNow, nowPartial } });
   const part = withNow(1, 1);
-  assert.match(RD.backupChat(part), / · 지금 실패 상태 1대\(법인 1곳은 지금 결과를 못 읽어 뺌\)$/, RD.backupChat(part));
-  assert.ok(RD.backupLine(part).includes(' · 지금 실패 상태 1대(법인 1곳은 지금 결과를 못 읽어 뺌)'), '메일과 같은 글');
+  assert.match(RD.backupChat(part), / · 지금 실패 상태 1대\(법인 1곳은 지금 결과를 다 읽지 못해 뺌\)$/, RD.backupChat(part));
+  assert.ok(RD.backupLine(part).includes(' · 지금 실패 상태 1대(법인 1곳은 지금 결과를 다 읽지 못해 뺌)'), '메일과 같은 글');
   assert.match(RD.backupChat(withNow(null, 0)), / · 지금 실패 상태 모름\(결과를 읽지 못함\)$/, '모름은 모름으로');
   assert.ok(!/지금 실패/.test(RD.backupChat(withNow(0, 0))), '0 이고 뺀 법인이 없으면 싣지 않는다(예전대로)');
   // 반증 10회차: 0 이어도 뺀 법인이 있으면 머리말과 함께(괄호만 남으면 앞 항목 '성공률' 에 붙는다 — 메일 · 채널 · HTML · 화면이 같은 뜻)
   const zero = withNow(0, 1);
-  assert.match(RD.backupChat(zero), / · 지금 실패 상태 0대\(법인 1곳은 지금 결과를 못 읽어 뺌\)$/, RD.backupChat(zero));
-  assert.ok(RD.backupLine(zero).includes(' · 지금 실패 상태 0대(법인 1곳은 지금 결과를 못 읽어 뺌)') && !/%\(법인/.test(RD.backupLine(zero)), RD.backupLine(zero));
+  assert.match(RD.backupChat(zero), / · 지금 실패 상태 0대\(법인 1곳은 지금 결과를 다 읽지 못해 뺌\)$/, RD.backupChat(zero));
+  assert.ok(RD.backupLine(zero).includes(' · 지금 실패 상태 0대(법인 1곳은 지금 결과를 다 읽지 못해 뺌)') && !/%\(법인/.test(RD.backupLine(zero)), RD.backupLine(zero));
   // 기록 보관 개수 — 원장(HISTORY_MAX) · 엣지 보고 정제(slice) · 정기 보고 완결 판정(CLONE_HISTORY_KEEP)이 같은 수(한쪽만 바뀌면 완결 판정이 어긋난다)
   assert.equal(SV.CLONE_HISTORY_KEEP, cs.HISTORY_MAX);
   const many = Array.from({ length: cs.HISTORY_MAX + 10 }, (_, i) => ({ at: now - i * H, kind: 'backup', ok: true, detail: '' }));
@@ -781,15 +781,47 @@ test('R11 반증 11회차 — 모든 법인이 지금 결과 모름으로 빠지
   const s0 = RD.backupParts(base).summary;
   const withNow = (failNow, nowPartial) => ({ ...base, summary: { ...s0, total: { ...s0.total, kd: 1 }, failNow, nowPartial } });
   const all = withNow(null, 1);
-  assert.match(RD.backupChat(all), / · 지금 실패 상태 모름\(법인 1곳 모두 지금 결과를 못 읽음\)$/, RD.backupChat(all));
-  assert.ok(RD.backupLine(all).includes(' · 지금 실패 상태 모름(법인 1곳 모두 지금 결과를 못 읽음)') && !/0대/.test(RD.backupLine(all)), RD.backupLine(all));
+  assert.match(RD.backupChat(all), / · 지금 실패 상태 모름\(법인 1곳은 지금 결과를 다 읽지 못함\)$/, RD.backupChat(all));
+  assert.ok(RD.backupLine(all).includes(' · 지금 실패 상태 모름(법인 1곳은 지금 결과를 다 읽지 못함)') && !/0대/.test(RD.backupLine(all)), RD.backupLine(all));
   const doc = (bk) => ({ id: 'h', kind: 'daily', items: [], corps: [], counts: {}, overall: 'ok', backup: bk });
   const h1 = RD.renderReportHtml(doc(all), {});
-  assert.ok(h1.includes('지금 실패 상태 <b>—</b>(법인 1곳 모두 못 읽음)') && !h1.includes('<b>—</b>대'), '값이 없으면 단위를 붙이지 않는다 · 까닭');
+  assert.ok(h1.includes('지금 실패 상태 <b>—</b>(법인 1곳 다 읽지 못함)') && !h1.includes('<b>—</b>대'), '값이 없으면 단위를 붙이지 않는다 · 까닭');
   const h2 = RD.renderReportHtml(doc(withNow(2, 1)), {});
-  assert.ok(h2.includes('지금 실패 상태 <b>2</b>대(법인 1곳 뺌)'), '일부만 빠지면 예전 글');
+  assert.ok(h2.includes('지금 실패 상태 <b>2</b>대(법인 1곳 다 읽지 못해 뺌)'), '일부만 빠지면 예전 글');
   const h3 = RD.renderReportHtml(doc(withNow(null, 0)), {});
   assert.ok(h3.includes('지금 실패 상태 <b>—</b></span>'), '공급자를 못 읽음 — 단위 없음');
+});
+
+test('R12 반증 12회차 — 이번 기간 원장 줄이 없는 법인(새로 등록 · 적재 첫 기간)의 지금 결과 모름도 뺀 법인으로 센다(빈 합 0 을 아는 0 으로 쓰지 않는다) · 글은 다 읽지 못함', () => {
+  const D0 = 20000;
+  const row = (vc, product) => ({ day: D0, product, vc, status: 'known', targets: 3, ended: 3, ok: 3, warn: 0, fail: 0, norun: 0 });
+  const sec = (vcs, nowUnknown, now = []) => L.buildBackupSection({ days: [D0], dayRows: vcs.flatMap((vc) => ['veeam', 'clone'].map((p) => row(vc, p))), vmRows: [], products: ['veeam', 'clone'], now, nowUnknown });
+  // 법인 하나뿐 — 원장 줄이 없고 지금 복제 결과를 모름: 합은 모름(예전에는 법인이 없어 0 · 0 → 글이 사라졌다)
+  const one = sec([], ['corp-1|clone']);
+  const c1 = one.corps.find((c) => c.vc === 'corp-1');
+  assert.ok(c1 && c1.fnu === true && c1.fn === 0, `원장 줄이 없어도 법인을 만들어 모름을 남긴다: ${JSON.stringify(one.corps)}`);
+  assert.ok(c1.d.every((x) => x.every((v) => v === 0)) && c1.s.veeam === '-' && c1.s.clone === '-', '확정 결과는 없음(적재 전) — 알았음으로 세지 않는다');
+  const s1 = L.backupSummary(one);
+  assert.deepEqual([s1.failNow, s1.nowPartial], [null, 1]);
+  const h1 = RD.renderReportHtml({ id: 'h', kind: 'daily', items: [], corps: [], counts: {}, overall: 'ok', backup: one }, {});
+  assert.ok(h1.includes('지금 실패 상태 <b>—</b>(법인 1곳 다 읽지 못함)') && !h1.includes('지금 실패 상태 <b>0</b>대'), '아는 0 으로 쓰지 않는다');
+  // 다른 법인은 알고 0 — 아는 법인의 합 0 + 뺀 법인 1곳
+  const two = sec(['corp-2'], ['corp-1|clone']);
+  const s2 = L.backupSummary(two);
+  assert.deepEqual([s2.failNow, s2.nowPartial], [0, 1]);
+  assert.ok(RD.backupLine(two).includes(' · 지금 실패 상태 0대(법인 1곳은 지금 결과를 다 읽지 못해 뺌)'), RD.backupLine(two));
+  // 같은 법인의 다른 백업이 지금 실패여도(아는 값) 그 법인은 뺀다 — 부분 합을 아는 합으로 세지 않는다(예전 규칙과 같음)
+  const vf = sec(['corp-2'], ['corp-1|clone'], [{ vc: 'corp-1', product: 'veeam', vm: 'v1', name: 'v1' }]);
+  assert.deepEqual([L.backupSummary(vf).failNow, L.backupSummary(vf).nowPartial], [0, 1]);
+  // 실지 않은 백업의 모름은 법인을 만들지 않는다(반증 F7 — 예전대로)
+  const off = sec(['corp-2'], ['corp-1|bareos']);
+  assert.ok(!off.corps.some((c) => c.vc === 'corp-1'), JSON.stringify(off.corps.map((c) => c.vc)));
+  assert.deepEqual([L.backupSummary(off).failNow, L.backupSummary(off).nowPartial], [0, 0]);
+  // 범위 판본 — 그 법인만 보는 계정도 모름(전 법인 판본과 같은 함수로 다시 센다)
+  const cut = L.scopeCutBackup(two, new Set(['corp-1']));
+  assert.deepEqual([L.backupSummary(cut).failNow, L.backupSummary(cut).nowPartial], [null, 1]);
+  const cut2 = L.scopeCutBackup(two, new Set(['corp-2']));
+  assert.deepEqual([L.backupSummary(cut2).failNow, L.backupSummary(cut2).nowPartial], [0, 0]);
 });
 
 test('R6-3 손상된 데모 원장 — 열 때 옮기고 새로 만든다(재시작 전까지 막히지 않음) · 세대가 바뀌면 대상 목록 · 이미 넣음 기억을 버린다 · 손상이 아닌 실패는 시한 뒤 다시 연다', async () => {

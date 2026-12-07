@@ -425,7 +425,9 @@ export function buildBackupSection(a) {
   for (const k of a.nowUnknown || []) {
     const [vc, product] = String(k).split('|');
     if (product && !pset.has(product)) continue;
-    const c = corps.get(vc); if (c) c.fnu = true;
+    // 반증 12회차: 이번 기간 원장 줄이 없는 법인(기간 중 새로 등록 · 적재를 켠 첫 기간)의 '모름' 도 버리지 않는다 — 지금 실패는 corpOf 로 세면서 모름만 버리면
+    //   그 법인을 못 읽었다는 사실이 어디에도 안 나오고 빈 합 0 을 '아는 0' 으로 썼다. 법인 줄(확정 결과 없음)이 3절 표에 생긴다(사용자 결정 — 부분 수정).
+    corpOf(vc).fnu = true;
   }
   const sealedMask = maskUnion([...corps.values()].map((c) => maskOf(c.d.map((x) => x[4] + x[5] > 0))), days.length);
   return {
@@ -487,7 +489,7 @@ export function backupSummary(sec) {
     cmp: { ...cmp, cur: { ...cmp.cur, rate: rateOf(cmp.cur) }, prev: { ...cmp.prev, rate: rateOf(cmp.prev) } },
     days, unknownCorpDays: total.ud, corpsWithUnknown, pending,
     // 반증 11회차: 모든 법인이 '지금 결과 모름' 으로 빠졌으면 아는 값이 없다 — 빈 합 0 이 아니라 모름(null · '못 읽은 값은 0 이 아니다').
-    //   뺀 법인 수(nowPartial)는 그대로 두어 글이 '법인 N곳 모두 못 읽음' 을 말한다. 범위 판본도 이 함수로 다시 세므로 같다.
+    //   뺀 법인 수(nowPartial)는 그대로 두어 글이 '법인 N곳은 지금 결과를 다 읽지 못함' 을 말한다(반증 12회차 — '모두 못 읽음' 은 일부를 읽은 법인에 틀린 말). 범위 판본도 이 함수로 다시 세므로 같다.
     failNow: sec.nowOk === false || (sec.corps.length > 0 && nowPartial === sec.corps.length) ? null : failNow, nowPartial: sec.nowOk === false ? null : nowPartial,
     repeatVms, fails: sec.failsTotal ?? (sec.fails || []).length,
     coverage: { sealed: sealedDays, days: days.length, firstDay: sec.firstDay ?? null, full: days.length > 0 && sealedDays === days.length },
