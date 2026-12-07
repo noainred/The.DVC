@@ -658,6 +658,7 @@ test('R8 반증 8회차 — 기록이 잘려도 실제 실행이 남은 잡은 �
     const ci = await SVC.vmClone(ctx);
     const cr = (ci.rows || []).find((r) => JSON.stringify(r).includes('vc-cl'));
     assert.ok(cr && cr.status === 'crit' && /마지막 성공 모름 1/.test(JSON.stringify(cr)), JSON.stringify(ci));
+    assert.ok(!/지금 결과 모름/.test(JSON.stringify(cr)), `실패 중임을 아는 잡에 '지금 결과 모름' 을 쓰지 않는다(변이 P04): ${JSON.stringify(cr)}`);
     // 같은 법인에 모의 실행이 실제 기록을 다 밀어낸 잡이 더해지면 — 그 잡의 지금 결과는 모른다(설계 그대로: 법인 지금 실패는 부분 합이라 뺀다)
     const jS = mkJob('vm-r81s', 60 * DAY);
     for (let k = 30; k >= 1; k--) cs.recordRun(jS.id, { ok: true, detail: `mock 복제 완료 — ${k}`, demo: true, historyAt: now - 9 * DAY + (30 - k) * H });
@@ -730,12 +731,25 @@ test('R9 반증 9회차 — 기록에 셀 실행이 없는 잡(인증 정지 건
     // 데모 모드 모의 실행이 30일에 걸쳐 기록을 다 채운 매일 잡 — 7일 넘음은 확정(이상)이지만 지금 결과는 모른다는 것도 글에(반증 9회차 확정 1)
     const jB = mkJob('vm-r9b', { mode: 'daily', time: '01:00' });
     for (let k = 30; k >= 1; k--) cs.recordRun(jB.id, { ok: true, detail: `mock 복제 완료 — ${k}`, demo: true, historyAt: now - k * DAY });
+    // 같은 법인의 정상 잡(어제 성공) — 지금 결과 모름 수에 넣지 않는다(잡 수가 아니라 그 잡들만 · 변이 P11)
+    const jC = mkJob('vm-r9c', { mode: 'daily', time: '01:00' });
+    cs.recordRun(jC.id, { ok: true, detail: '', historyAt: now - H });
     const f2 = await SV.backupFacts(ctx());
     const c2 = f2.vcs.get('vc-cl').clone;
     assert.deepEqual([c2.noRunJobs, c2.rpo7, c2.rpoUnknown], [2, 1, 1], JSON.stringify(c2));
     row = (await SVC.vmClone(ctx())).rows.find((r) => JSON.stringify(r).includes('vc-cl'));
-    assert.ok(row && row.status === 'crit' && /지금 실패 0 · 마지막 성공 7일 넘음 1.*지금 결과 모름 2\(/.test(JSON.stringify(row)), `지금 실패 0 옆에 지금 결과 모름: ${JSON.stringify(row)}`);
+    assert.ok(row && row.status === 'crit' && /잡 3 · 지금 실패 0 · 마지막 성공 7일 넘음 1.*지금 결과 모름 2\(/.test(JSON.stringify(row)), `지금 실패 0 옆에 지금 결과 모름(그 잡 수만): ${JSON.stringify(row)}`);
   } finally { rs.setDataSource('live'); for (const jb of cs.listJobs()) cs.deleteJob(jb.id); }
+  // 담당 엣지가 보고하지 않은 위임 잡 — 그 까닭(담당 엣지 보고 없음)만 쓴다(기록 사유 글을 덧붙이지 않는다 · 변이 P03 · P06)
+  const reg = JSON.parse(fs.readFileSync(VC_FILE, 'utf8'));
+  const keep = JSON.stringify(reg);
+  fs.writeFileSync(VC_FILE, JSON.stringify({ vcenters: [...reg.vcenters, { id: 'vc-site9', name: 'Site 9', host: 'https://127.0.0.1:4', username: 'u', password: 'p', collectMode: 'site', remoteAgent: 'edge-r9' }] }));
+  rs.setDataSource('live');
+  try {
+    cs.saveJob({ vcenterId: 'vc-site9', vmId: 'vm-s9', vmName: 'vm-s9', dest: { type: 'datastore', datastoreName: 'ds1' }, schedule: { mode: 'daily', time: '01:00' } });
+    const er = (await SVC.vmClone({ now, cache: new Map() })).rows.find((r) => JSON.stringify(r).includes('vc-site9'));
+    assert.ok(er && er.status === 'unknown' && /결과 모름 1\(담당 엣지 보고 없음\)/.test(JSON.stringify(er)) && !/지금 결과 모름/.test(JSON.stringify(er)), JSON.stringify(er));
+  } finally { fs.writeFileSync(VC_FILE, keep); for (const jb of cs.listJobs()) cs.deleteJob(jb.id); }
   // 채널 — 메일과 같은 지금 실패 글(못 읽어 뺀 법인 · 모름 — 반증 9회차 확정 2)
   const base = await SV.backupSectionFor({ from: dayStartMs(D), to: dayStartMs(D + 1), now: dayStartMs(D + 2), settings: R.settingsOf({}) });
   const s0 = RD.backupParts(base).summary;
@@ -745,6 +759,10 @@ test('R9 반증 9회차 — 기록에 셀 실행이 없는 잡(인증 정지 건
   assert.ok(RD.backupLine(part).includes(' · 지금 실패 상태 1대(법인 1곳은 지금 결과를 못 읽어 뺌)'), '메일과 같은 글');
   assert.match(RD.backupChat(withNow(null, 0)), / · 지금 실패 상태 모름\(결과를 읽지 못함\)$/, '모름은 모름으로');
   assert.ok(!/지금 실패/.test(RD.backupChat(withNow(0, 0))), '0 이고 뺀 법인이 없으면 싣지 않는다(예전대로)');
+  // 반증 10회차: 0 이어도 뺀 법인이 있으면 머리말과 함께(괄호만 남으면 앞 항목 '성공률' 에 붙는다 — 메일 · 채널 · HTML · 화면이 같은 뜻)
+  const zero = withNow(0, 1);
+  assert.match(RD.backupChat(zero), / · 지금 실패 상태 0대\(법인 1곳은 지금 결과를 못 읽어 뺌\)$/, RD.backupChat(zero));
+  assert.ok(RD.backupLine(zero).includes(' · 지금 실패 상태 0대(법인 1곳은 지금 결과를 못 읽어 뺌)') && !/%\(법인/.test(RD.backupLine(zero)), RD.backupLine(zero));
   // 기록 보관 개수 — 원장(HISTORY_MAX) · 엣지 보고 정제(slice) · 정기 보고 완결 판정(CLONE_HISTORY_KEEP)이 같은 수(한쪽만 바뀌면 완결 판정이 어긋난다)
   assert.equal(SV.CLONE_HISTORY_KEEP, cs.HISTORY_MAX);
   const many = Array.from({ length: cs.HISTORY_MAX + 10 }, (_, i) => ({ at: now - i * H, kind: 'backup', ok: true, detail: '' }));

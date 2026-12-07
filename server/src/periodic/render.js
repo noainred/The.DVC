@@ -94,7 +94,9 @@ function prevText(s, key = 'f') {
   if (mode === 'some') return `(두 기간을 다 안 ${num(s.cmp.pairs)} / ${num(s.cmp.of)} 법인 · 백업만 견주면 이번 ${num(s.cmp.cur[key])} · 앞 기간 ${num(s.cmp.prev[key])})`;
   return `(앞 기간과 견주지 않음 — ${prevNoneCause(s)})`;   // 원인을 가른다(반증 3회차 N4) — HTML · 화면과 같은 글(prevNoneCause · 4회차 N4)
 }
-const failNowText = (s) => (s.failNow == null ? ' · 지금 실패 상태 모름(결과를 읽지 못함)' : `${s.failNow ? ` · 지금 실패 상태 ${num(s.failNow)}대` : ''}${s.nowPartial ? `(법인 ${num(s.nowPartial)}곳은 지금 결과를 못 읽어 뺌)` : ''}`);
+// 반증 10회차: 0 이어도 뺀 법인이 있으면 머리말과 함께 쓴다(머리말 없이 괄호만 남으면 앞 항목 '성공률' 에 붙어 '성공률에서 뺐다' 로 읽혔다 — HTML · 화면과 같은 뜻)
+const failNowText = (s) => (s.failNow == null ? ' · 지금 실패 상태 모름(결과를 읽지 못함)'
+  : s.failNow || s.nowPartial ? ` · 지금 실패 상태 ${num(s.failNow)}대${s.nowPartial ? `(법인 ${num(s.nowPartial)}곳은 지금 결과를 못 읽어 뺌)` : ''}` : '');
 /** 3절 한 줄 요약(메일). 실을 것이 없으면 ''. */
 export function backupLine(bk, name = (vc) => vc) {
   const p = backupParts(bk);
