@@ -213,6 +213,7 @@ async function vmTable(ctx, vc, signal) {
     const sel = { keys: ctx.archived ? CATALOG.filter((it) => it.group !== 'veeam').map((it) => it.key) : [...CATALOG_KEYS], live: ctx.settings.vmLive !== false, disk: 'slots', tagCols: true, target: 'all', folder: '', tmpl: true, prefName: ctx.settings.prefName || '인프라 자산 메일(전체 항목)' };
     // v3.86 오프라인 포함 전체 내보내기(invarchive/export.js): 보관본이면 실시간 칸은 보관된 조회분(없으면 '수집 안 됨' — 지금 조회하지 않는다) · 기준 줄에 보관 시점
     if (ctx.archived) { sel.liveArchive = ctx.archived.live || { why: ctx.archived.liveWhy || '' }; sel.asOf = { at: ctx.archived.at, label: ctx.archived.label }; }
+    else if (ctx.liveEdge) sel.liveArchive = ctx.liveEdge;   // 지금 값 · 엣지 위임 vCenter — 엣지가 올린 조회분(invarchive rules.currentLiveOf 'edge' · 5축 F7)
     // snap = 이 회차의 스냅샷(다른 파일과 같은 시점 — 회차 중 새 스냅샷으로 VM 수가 어긋나지 않게)
     const table = await untilAborted(buildVmExportTable(vc.id, { ...sel, snap: ctx.snap, maybeYield: createYielder(15), summary: true, now: ctx.now,
       veeamViews: ctx.archived ? null : (v, list) => veeamVmViews(v, list, SYSTEM_REQ, { now: ctx.now }) }), signal);

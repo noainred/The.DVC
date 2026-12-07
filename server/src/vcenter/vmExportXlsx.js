@@ -76,7 +76,7 @@ export function liveResultText(live) {
   if (s === 'off') return '끔 — 캐시 값만';
   if (s === 'unused') return '고른 항목에 실시간 항목 없음';
   if (s === 'blocked' || s === 'failed') return `쓰지 못함 — ${live.reason || '사유 모름'}`;
-  if (s === 'archived') return `보관된 조회분 — ${typeof live.at === 'number' && live.at > 0 ? `${localStamp(live.at, DAY_OFFSET_MIN)} 조회` : '조회 시각 모름'} · ${live.rows}대 중 ${live.vms}대`;
+  if (s === 'archived') return `${live.src === 'edge' ? '엣지가 올린 조회분(엣지 위임 vCenter — 중앙은 로그인하지 않는다)' : '보관된 조회분'} — ${typeof live.at === 'number' && live.at > 0 ? `${localStamp(live.at, DAY_OFFSET_MIN)} 조회` : '조회 시각 모름'} · ${live.rows}대 중 ${live.vms}대`;
   if (s === 'archived-none') return '보관되지 않음 — 실시간 전용 칸(NIC MAC · UUID · 생성일 · 디스크 파일)은 ‘수집 안 됨’';
   return '';
 }

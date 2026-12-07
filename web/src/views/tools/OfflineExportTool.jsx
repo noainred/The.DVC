@@ -1,10 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { fetchJson, putJson, delJson, postDownload, canCsv, CSV_DENIED_NOTE } from '../../api.js';
 import { Loading, ErrorBox } from '../../components/ui.jsx';
 import { STable } from '../../components/STable.jsx';
 import Select from '../../components/Select.jsx';
 import {
-  KIND_TEXT, NOW_TONE, FILE_TEXT, stampText, mbText, genLabel, sourceOptions, defaultSource, nowText, liveText, pickCounts, settingIssue,
+  KIND_TEXT, NOW_TONE, FILE_TEXT, stampText, mbText, genLabel, sourceOptions, defaultSource, defaultOn, nowText, liveText, pickCounts, settingIssue,
 } from './offlineExportText.js';
 
 /**
@@ -34,7 +34,9 @@ export default function OfflineExportTool() {
   const [form, setForm] = useState(null);      // 보관 설정 칸(글자 그대로 — 저장할 때 서버가 정규화)
   const [q, setQ] = useState('');
 
-  const load = useCallback(() => fetchJson('/tools/offline-export').then((r) => {
+  const seq = useRef(0);   // 늦게 온 이전 응답은 버린다(web.md)
+  const load = useCallback(() => { const my = ++seq.current; return fetchJson('/tools/offline-export').then((r) => {
+    if (my !== seq.current) return;
     setData(r); setErr(null);
     const now = Date.now();
     setPicks((old) => {
@@ -44,13 +46,13 @@ export default function OfflineExportTool() {
         const opts = sourceOptions(row, r.offsetMin);
         const keep = prev && opts.some((o) => o.value === prev.source);
         const src = keep ? prev.source : defaultSource(row, now);
-        next[row.id] = { on: prev ? prev.on && !!src : (!!src && row.now?.state !== 'fresh'), source: src };
+        next[row.id] = { on: prev ? prev.on && !!src : defaultOn(row, src), source: src };
       }
       return next;
     });
     setFiles((f) => (f.length ? f : r.defaultFiles || []));
     setForm((f) => f || { ...r.status.settings });
-  }).catch((e) => setErr(e)), []);
+  }).catch((e) => { if (my === seq.current) setErr(e); }); }, []);
   useEffect(() => { load(); }, [load]);
 
   const rows = useMemo(() => (data?.vcenters || []).filter((r) => !q || `${r.name} ${r.region}`.toLowerCase().includes(q.toLowerCase())), [data, q]);
@@ -94,6 +96,10 @@ export default function OfflineExportTool() {
   };
   const settingsDirty = form && Object.keys(st.settings).some((k) => String(form[k]) !== String(st.settings[k]));
   const blocking = Object.values(formIssues).filter(Boolean).length;
+  // 다시 불러오기가 실패했으면(예: 503 색인 못 읽음) 보이는 목록은 지난 값이다 — 저장 · 삭제 · 내려받기를 열지 않는다(web.md '조회 실패 상태로 저장 버튼을 열지 않는다')
+  const stale = !!err;
+  const manage = !!data.canManage && !stale;
+  const MANAGE_NOTE = '설정 소유자(전체 범위) 계정만 할 수 있습니다';
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
@@ -108,11 +114,13 @@ export default function OfflineExportTool() {
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
             <button className="tab" type="button" onClick={load} disabled={!!busy}>새로 불러오기</button>
-            <button className="tab active" type="button" onClick={download} disabled={!!busy || !chosen.length || !files.length || !canCsv()}
+            <button className="tab active" type="button" onClick={download} disabled={!!busy || stale || !chosen.length || !files.length || !canCsv()}
               title={!canCsv() ? CSV_DENIED_NOTE : '고른 vCenter 를 고른 시점으로 — vCenter 마다 파일, 전부 압축 파일 하나로'}>{busy === 'dl' ? '만드는 중…' : '압축 파일 내려받기'}</button>
           </div>
         </div>
         {msg && <div style={{ ...NOTE, marginTop: 8, color: msg.ok ? 'var(--green)' : 'var(--red)' }}>{msg.text}</div>}
+        {stale && <div style={{ marginTop: 8 }}><ErrorBox error={err} /><div style={{ ...NOTE, color: 'var(--amber)' }}>아래 목록은 지난번에 불러온 값입니다 — 다시 불러오기에 성공할 때까지 내려받기 · 저장 · 삭제를 잠급니다.</div></div>}
+        {st.emergencyStop && <div style={{ ...NOTE, marginTop: 8, color: 'var(--amber)' }}>긴급중단 중입니다 — 보관을 멈췄습니다(의도한 정지). 얼어 있는 값을 새 세대로 만들지 않고, 일 세대 조회(로그인)도 하지 않습니다. 해제 뒤 다음 수집이 끝나면 다시 돕니다.</div>}
         {st.edge && <div style={{ ...NOTE, marginTop: 8, color: 'var(--amber)' }}>이 포탈은 엣지입니다 — 보관은 중앙이 합니다(엣지는 실시간 칸만 하루 한 번 올립니다). 중앙 포탈에서 내보내세요.</div>}
         {!st.enabled && <div style={{ ...NOTE, marginTop: 8, color: 'var(--amber)' }}>인벤토리 보관이 꺼져 있습니다 — 새 세대를 만들지 않습니다(있는 세대는 내보낼 수 있습니다). 아래 보관 설정에서 켜세요.</div>}
       </div>
@@ -126,6 +134,7 @@ export default function OfflineExportTool() {
           <div style={NOTE}>보관 상태</div>
           <div style={{ fontSize: 13, fontWeight: 600, marginTop: 4 }}>
             {st.enabled ? '켜짐' : '꺼짐'}{st.usage ? ` · 세대 ${st.usage.gens}개 · ${mbText(st.usage.bytes)} / 상한 ${mbText(st.usage.maxBytes)}${st.usage.overCap ? ' · 상한 넘음' : ''}` : ''} · 다음 일 세대 {stampText(st.nextDaily, off)}
+            {st.usage ? <span style={NOTE}> (크기는 세대마다 실시간 칸을 더한 값 — 함께 쓰는 칸은 디스크에서 한 벌이라 실제보다 크게 셉니다)</span> : null}
           </div>
           {st.lastError && <div style={{ ...NOTE, color: 'var(--amber)' }}>마지막 오류 {stampText(st.lastError.at, off)} — {st.lastError.message}</div>}
           {st.scoped && <div style={NOTE}>범위가 정해진 계정에는 함대 전체의 보관 크기 · 오류를 보이지 않습니다.</div>}
@@ -208,11 +217,12 @@ export default function OfflineExportTool() {
       <div className="card" style={{ minWidth: 0 }}>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
           <div style={{ fontWeight: 700 }}>보관 설정 — 언제, 무엇을 디스크에 굳히나</div>
-          <button className="tab active" type="button" onClick={saveSettings} disabled={!!busy || !settingsDirty || blocking > 0}>{busy === 'save' ? '저장 중…' : '저장'}</button>
+          <button className="tab active" type="button" onClick={saveSettings} disabled={!!busy || !manage || !settingsDirty || blocking > 0} title={!data.canManage ? MANAGE_NOTE : undefined}>{busy === 'save' ? '저장 중…' : '저장'}</button>
         </div>
         <div style={NOTE}>
-          최근본(정한 간격마다 덮어씀) · 일 세대(하루 한 번 — 실시간 전용 칸도 함께) · 장애 직전(정상에서 끊김으로 바뀌는 순간의 마지막 정상 값) · 급변 직전(접속은 되는데 VM · 호스트 수가 크게 줄면 덮어쓰기 전의 값).
-          끊긴 vCenter 는 새 세대를 만들지 않고, vCenter 마다 마지막 한 벌은 보존 기간이 지나도 남깁니다. 저장은 설정 소유자만 할 수 있습니다.
+          최근본(정한 간격마다 덮어씀) · 일 세대(하루 한 번 — 실시간 전용 칸도 함께) · 장애 직전(끊김이 {st.failConfirmMin ?? '—'}분 넘게 이어지면 그 직전의 마지막 정상 값 — 짧은 깜빡임은 굳히지 않음) · 급변 직전(VM · 호스트 수가 크게 줄면 줄기 전의 값).
+          세대는 쓸 때 실시간 전용 칸을 함께 지닙니다(일 세대가 아닌 세대는 그 시각 이전의 가장 새 일 세대 조회분). 끊긴 vCenter 는 새 세대를 만들지 않고, vCenter 마다 마지막 한 벌은 보존 기간이 지나도 남깁니다.
+          {data.canManage ? ' 이 계정은 설정 소유자라 저장할 수 있습니다.' : ` 저장 · 세대 삭제는 ${MANAGE_NOTE}.`}
         </div>
         {form && (
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: '8px 16px', marginTop: 10 }}>
@@ -235,7 +245,7 @@ export default function OfflineExportTool() {
 
       <div className="card" style={{ minWidth: 0 }}>
         <div style={{ fontWeight: 700, marginBottom: 8 }}>보관 세대 ({allGens.length}개)</div>
-        <div style={NOTE}>세대 삭제는 설정 소유자만 할 수 있고 감사 기록에 남습니다. 끊긴 vCenter 의 마지막 세대는 지우기 전에 한 번 더 생각하세요 — 되살릴 수 없습니다.</div>
+        <div style={NOTE}>세대 삭제는 {MANAGE_NOTE}(감사 기록에 남습니다). 끊긴 vCenter 의 마지막 세대는 지우기 전에 한 번 더 생각하세요 — 되살릴 수 없습니다.</div>
         <STable minWidth={980} limit={300} style={{ fontSize: 12.5, marginTop: 8 }}>
           <thead><tr><th>vCenter</th><th>종류</th><th>자료 시점</th><th>보관한 시각</th><th>VM</th><th>호스트</th><th>실시간 칸</th><th>크기</th><th data-nosort>{''}</th></tr></thead>
           <tbody>
@@ -247,9 +257,9 @@ export default function OfflineExportTool() {
                 <td data-sort={g.savedAt ?? ''}>{stampText(g.savedAt, off)}</td>
                 <td>{g.vms ?? '—'}</td>
                 <td>{g.hosts ?? '—'}</td>
-                <td style={NOTE}>{g.live ? `${stampText(g.live.at, off)} 조회분${g.live.src === 'edge' ? '(엣지)' : ''}` : g.kind === 'daily' ? '보관 안 됨' : '—'}</td>
+                <td style={NOTE}>{g.live ? `${stampText(g.live.at, off)} 조회분${g.live.copied ? '(앞선 일 세대)' : ''}${g.live.src === 'edge' ? '(엣지)' : ''}` : '보관 안 됨'}</td>
                 <td data-sort={g.bytes ?? ''}>{mbText(g.bytes)}</td>
-                <td><button className="tab" type="button" onClick={() => removeGen(row, g)} disabled={!!busy}>{busy === `del:${g.id}` ? '지우는 중…' : '삭제'}</button></td>
+                <td><button className="tab" type="button" onClick={() => removeGen(row, g)} disabled={!!busy || !manage} title={!data.canManage ? MANAGE_NOTE : undefined}>{busy === `del:${g.id}` ? '지우는 중…' : '삭제'}</button></td>
               </tr>
             ))}
           </tbody>

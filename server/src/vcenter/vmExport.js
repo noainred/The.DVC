@@ -271,7 +271,7 @@ export async function buildVmExportTable(vcenterId, sel) {
     if (A && A.details instanceof Map) {
       L = { enriched: true, details: A.details };
       const got = list.filter((vm) => A.details.has(vm.id.slice(vcenterId.length + 1))).length;
-      live = { state: 'archived', at: A.at ?? null, vms: got, rows: list.length };
+      live = { state: 'archived', at: A.at ?? null, vms: got, rows: list.length, ...(A.src === 'edge' ? { src: 'edge' } : {}) };
     } else live = { state: 'archived-none', why: typeof A?.why === 'string' ? A.why.slice(0, 32) : '' };
   } else if (sel.preview) live = { state: 'preview', ...liveStateOf(liveAvailability(vcenterId, snap)) };
   else {
@@ -279,8 +279,10 @@ export async function buildVmExportTable(vcenterId, sel) {
     const got = L.enriched ? list.filter((vm) => L.details.has(vm.id.slice(vcenterId.length + 1))).length : 0;
     live = L.enriched ? { state: 'ok', vms: got, rows: list.length } : { state: L.enrichBlocked ? 'blocked' : 'failed', reason: L.enrichError, ...(L.enrichBlocked || {}) };
   }
-  // v3.86 보관본(sel.liveArchive): 게스트 디스크 수집 DB 는 지금 값이라 폴백하지 않는다(보관된 조회분에 없으면 '수집 안 됨' — 반증 M6)
-  const partsDb = need.has('parts') && sel.liveArchive === undefined ? await partsFromDb(vcenterId) : null;
+  // v3.86 보관본(sel.liveArchive): 게스트 디스크 수집 DB 는 지금 값이라 폴백하지 않는다(보관된 조회분에 없으면 '수집 안 됨' — 반증 M6).
+  //   지금 값 + 엣지가 올린 조회분(src 'edge' — 엣지 위임 vCenter 의 '지금 값')은 지금 내보내기라 폴백한다.
+  const pastLive = sel.liveArchive !== undefined && sel.liveArchive?.src !== 'edge';
+  const partsDb = need.has('parts') && !pastLive ? await partsFromDb(vcenterId) : null;
   const tagInv0 = need.has('tags') ? (vc.tagInv || null) : null;
   const tagState = tagStateOf(tagInv0);
   const tagInv = tagInv0 && ['ok', 'stale'].includes(tagState) ? tagInv0 : null;
@@ -316,7 +318,7 @@ export async function buildVmExportTable(vcenterId, sel) {
     ...(sel.summary === true ? { summary: vmExportSummary(list, { views: views || null, ynDays, now }) } : {}),
     meta: {
       vcenterId, vcenterName: vcName, total: all.length, matched, rows: list.length, live, at: now, offsetMin: DAY_OFFSET_MIN,
-      tags: need.has('tags') ? tagState : null, parts: need.has('parts') ? (sel.liveArchive !== undefined ? 'archived' : partsDb ? 'ok' : 'unreadable') : null,
+      tags: need.has('tags') ? tagState : null, parts: need.has('parts') ? (pastLive ? 'archived' : partsDb ? 'ok' : 'unreadable') : null,
       veeam: views === undefined ? null : views ? (views.linked ? 'ok' : 'unlinked') : 'unreadable', ynDays,
       ...(invNc ? { invNotCurrent: invNc } : {}),   // 130회차: 수집이 멈춘 vCenter — 엑셀 ‘기준’ 줄 · 읽는 법 시트가 말한다
       ...(sel.asOf && typeof sel.asOf === 'object' ? { asOf: { at: sel.asOf.at ?? null, label: String(sel.asOf.label || '보관본').slice(0, 40) } } : {}),   // v3.86 보관본 시점

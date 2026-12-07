@@ -35,6 +35,10 @@ const F = await import('../src/invarchive/format.js');
 const ST = await import('../src/invarchive/store.js');
 const S = await import('../src/invarchive/service.js');
 const { store } = await import('../src/store.js');
+// ⑪ 이 쓰는 모듈 — 맨 위에서(시험 등록 뒤의 최상위 await 는 앞 시험 · after 훅과 겹쳐 돈다 — 임시 폴더가 먼저 지워졌다)
+const ES = await import('../src/security/emergencyStop.js');
+const SAMP = await import('../src/metrics/sampler.js');
+const { pollerCheck } = await import('../src/health/services.js');
 
 /** 가짜 스냅샷 — vCenter 하나에 VM n 대 · 호스트 h 대 · DS 2 · 네트워크 2. */
 function vcSlice(id, n, h, extra = {}) {
@@ -54,13 +58,22 @@ function snapOf(slices, extra = {}) {
   return { generatedAt: new Date().toISOString(), source: 'live', vcenters: slices.map((s) => s.vc), hosts: slices.flatMap((s) => s.hosts), vms: slices.flatMap((s) => s.vms),
     datastores: slices.flatMap((s) => s.datastores), networks: slices.flatMap((s) => s.networks), alarms: [], ...extra };
 }
-/** 보관 폴더를 비우고 모듈 상태를 처음으로. */
-function fresh(settings = null) {
+/**
+ * 보관 폴더를 비우고 모듈 상태를 처음으로. 앞 시험의 틱이 띄운 일 세대 실행기가 끝나기를 먼저 기다린다(시험 사이에 겹치지 않게 · 5축 T4) ·
+ * 실시간 조회는 기본으로 '조회 못 함' 대체(시험이 실제 vCenter 주소로 로그인하지 않게 — 필요한 시험은 자기 대체를 건다).
+ */
+async function fresh(settings = null) {
+  await S._awaitDailyForTest();
   try { fs.rmSync(path.join(TMP, 'inv-archive'), { recursive: true, force: true }); } catch { /* */ }
   try { fs.rmSync(path.join(TMP, 'inv-archive.json'), { force: true }); } catch { /* */ }
   if (settings) writeJson('inv-archive.json', settings);
-  ST._resetStoreForTest(); S._resetForTest(); S._setLiveForTest(null);
+  ST._resetStoreForTest(); S._resetForTest(); S._setLiveForTest(async () => ({ enriched: false }));
 }
+/** 기준 시각 — 실제 시각을 정시 경계로 떨어뜨려 고정(고정 epoch · Date.now() 직접 둘 다 깨진다 — docs/rules/common.md). */
+const T0 = Math.floor(Date.now() / H) * H;
+const MIN = 60_000;
+/** 끊김이 장애 직전 확정 시간을 넘기도록 한 번 더 틱(같은 스냅샷). */
+const CONFIRM = R.FAIL_CONFIRM_MS + MIN;
 const gensOf = (id) => ST.index()?.vcs[id]?.gens || [];
 
 /* ── ① 규칙 ─────────────────────────────────────────────────────────── */
@@ -138,9 +151,9 @@ test('② 줄 묶음 왕복 · 지문 대조 · 형식 오류', async () => {
 
 /* ── ③ 보관 틱 ─────────────────────────────────────────────────────── */
 test('③ 최근본은 간격마다 · 정상 → 끊김이면 장애 직전(lastGood 이 새것이면 그 값) · 끊긴 동안 새 세대 없음 · 돌아오면 다시', async () => {
-  fresh();
+  await fresh();
   const a = vcSlice('vcA', 40, 4); const b = vcSlice('vcB', 30, 3);
-  const t0 = 1_800_000_000_000;
+  const t0 = T0;
   let snap = snapOf([a, b]);
   let r = await S.archiveTick(t0, { snap });
   assert.equal(r.action, 'ok'); assert.equal(r.wrote, 2);
@@ -150,6 +163,9 @@ test('③ 최근본은 간격마다 · 정상 → 끊김이면 장애 직전(las
   a.vc.status = 'unreachable'; a.vc.stale = true; a.vc.staleSince = t0 + 100 * 60_000; a.vms[0].name = 'changed-after-latest';
   snap = snapOf([a, b]);
   r = await S.archiveTick(t0 + 110 * 60_000, { snap });
+  assert.equal(r.fail, 0, '반증 2회차 2-1 — 끊김이 확정 시간을 넘기기 전에는 굳히지 않는다(깜빡임)');
+  assert.equal(ST.index().vcs.vcA.failDue, true);
+  r = await S.archiveTick(t0 + 110 * 60_000 + CONFIRM, { snap });
   assert.equal(r.fail, 1);
   const fail = gensOf('vcA').find((g) => g.kind === 'fail');
   assert.equal(fail.at, t0 + 100 * 60_000, '장애 직전 = 서빙 중인 마지막 값의 시각');
@@ -173,14 +189,16 @@ test('③ 최근본은 간격마다 · 정상 → 끊김이면 장애 직전(las
 });
 
 test('③ 재시작 뒤 처음 본 끊김(lastGood 없음)도 최근본을 장애 직전으로 굳힌다 · 급변이면 덮기 전에 급변 직전 · 등록 해제 · 실데이터 포탈의 목 vCenter 는 넣지 않는다', async () => {
-  fresh();
+  await fresh();
   const a = vcSlice('vcA', 50, 5); const b = vcSlice('vcB', 20, 3);
-  const t0 = 1_800_000_000_000;
+  const t0 = T0;
   await S.archiveTick(t0, { snap: snapOf([a, b]) });
   // 재시작(메모리 상태 초기화) — 색인의 state 'fresh' 는 파일에 남아 있다
   ST._resetStoreForTest(); S._resetForTest();
   a.vc.status = 'unreachable';
   await S.archiveTick(t0 + 10 * 60_000, { snap: snapOf([{ ...a, vms: [], hosts: [], datastores: [], networks: [] }, b]) });
+  ST._resetStoreForTest(); S._resetForTest();   // 확정 전 재시작 — 표지(failDue)는 색인에 남는다
+  await S.archiveTick(t0 + 10 * 60_000 + CONFIRM, { snap: snapOf([{ ...a, vms: [], hosts: [], datastores: [], networks: [] }, b]) });
   const fail = gensOf('vcA').find((g) => g.kind === 'fail');
   assert.ok(fail, '재시작 뒤 처음 본 끊김');
   assert.equal(fail.vms, 50, '최근본을 복사');
@@ -192,10 +210,11 @@ test('③ 재시작 뒤 처음 본 끊김(lastGood 없음)도 최근본을 장�
     b2.vc.status = 'unreachable';
     const before = gensOf('vcB').length;
     await S.archiveTick(t0 + 20 * 60_000, { snap: snapOf([{ ...a, vms: [], hosts: [], datastores: [], networks: [] }, { ...b2, vms: [], hosts: [], datastores: [], networks: [] }]) });
+    await S.archiveTick(t0 + 20 * 60_000 + CONFIRM, { snap: snapOf([{ ...a, vms: [], hosts: [], datastores: [], networks: [] }, { ...b2, vms: [], hosts: [], datastores: [], networks: [] }]) });
     const fb = gensOf('vcB').filter((g) => g.kind === 'fail');
     assert.equal(fb.length, 1, `색인 재구성 뒤 처음 본 끊김(state 모름 + 최근본 있음) — 세대 ${before} → ${gensOf('vcB').length}`);
     // 다시 정상으로(뒤 급변 시험을 위해)
-    await S.archiveTick(t0 + 30 * 60_000, { snap: snapOf([{ ...a, vms: [], hosts: [], datastores: [], networks: [] }, b]) });
+    await S.archiveTick(t0 + 40 * 60_000, { snap: snapOf([{ ...a, vms: [], hosts: [], datastores: [], networks: [] }, b]) });
   }
   // 급변: vcB VM 20 → 2(90% 감소)
   const bDrop = { ...b, vms: b.vms.slice(0, 2) };
@@ -208,7 +227,7 @@ test('③ 재시작 뒤 처음 본 끊김(lastGood 없음)도 최근본을 장�
   await S.archiveTick(t0 + 130 * 60_000, { snap: snapOf([bDrop]) });
   assert.equal(ST.index().vcs.vcA.state, 'removed'); assert.ok(gensOf('vcA').length >= 2, '세대는 남는다');
   // 실데이터 포탈의 목 vCenter
-  fresh();
+  await fresh();
   const m = vcSlice('mock-1', 5, 1, { vc: { mock: true } });
   await S.archiveTick(t0, { snap: snapOf([m]) });
   assert.equal(gensOf('mock-1').length, 0);
@@ -218,7 +237,7 @@ test('③ 재시작 뒤 처음 본 끊김(lastGood 없음)도 최근본을 장�
 
 /* ── ④ 일 세대 · 수신함 · 보존 · 색인 ──────────────────────────────── */
 test('④ 일 세대 — 직접 수집은 실시간 조회분 · 엣지 위임은 수신함(36시간 안) · 그사이 끊기면 만들지 않음 · 설정으로 끔', async () => {
-  fresh();
+  await fresh();
   const a = vcSlice('vcA', 6, 2); const site = vcSlice('vcS', 4, 1, { vc: { collectSource: 'site', receivedAt: Date.now() } });
   const snap = snapOf([a, site]);
   store.snapshot = snap;
@@ -249,7 +268,7 @@ test('④ 일 세대 — 직접 수집은 실시간 조회분 · 엣지 위임�
   await S.runDaily(slot + 3, ['vcA']);
   assert.equal(gensOf('vcA').length, n, '끊긴 vCenter 는 일 세대를 만들지 않는다');
   // 틱이 일 세대를 띄운다(오늘 몫이 없으면) — 끝날 때까지 기다린다
-  fresh();
+  await fresh();
   a.vc.status = 'connected';
   store.snapshot = snapOf([a]);
   S._setLiveForTest(async () => ({ enriched: false, enrichBlocked: { skipReason: 'x' } }));
@@ -260,20 +279,24 @@ test('④ 일 세대 — 직접 수집은 실시간 조회분 · 엣지 위임�
 });
 
 test('④ 보존 실행 · 색인 읽기 오류면 쓰지 않음 · 색인 손상 · 없음이면 파일 머리로 다시 세움(고아로 지우지 않음)', async () => {
-  fresh({ ...R.DEFAULTS, dailyKeepDays: 1 });
+  await fresh({ ...R.DEFAULTS, dailyKeepDays: 1 });
   const a = vcSlice('vcA', 10, 2);
   store.snapshot = snapOf([a]);
   S._setLiveForTest(async () => ({ enriched: false }));
   await S.runDaily(Date.now() - 3 * 86_400_000, ['vcA']);
   await S.runDaily(Date.now() - 2 * 86_400_000, ['vcA']);
   for (const g of gensOf('vcA')) g.savedAt -= 3 * 86_400_000;   // 오래된 것으로
-  ST.saveIndex();
-  await S.archiveTick(Date.now(), { snap: store.snapshot });   // 최근본(가장 새 것)
+  await ST.saveIndex();
+  const oldDaily = gensOf('vcA').map((g) => g.id);
+  await S.archiveTick(Date.now(), { snap: store.snapshot });   // 최근본(가장 새 것) — 오늘 몫 일 세대도 띄운다
+  await S._awaitDailyForTest();
   const p = await S.pruneNow(Date.now());
   assert.equal(p.removed, 2, '보존 기간 넘은 일 세대');
-  assert.deepEqual(gensOf('vcA').map((g) => g.kind), ['latest']);
+  assert.ok(!gensOf('vcA').some((g) => oldDaily.includes(g.id)));
+  assert.ok(gensOf('vcA').some((g) => g.kind === 'latest'));
   const files = fs.readdirSync(path.join(TMP, 'inv-archive', ST.dirOf('vcA')));
-  assert.equal(files.filter((f) => f.startsWith('daily-')).length, 0, '파일도 지운다');
+  assert.ok(!files.some((f) => oldDaily.some((id) => f.startsWith(id))), '파일도 지운다');
+  assert.deepEqual(ST.index().vcs.vcA.trash, [], '휴지통 표지를 거뒀다');
   // 손상 → 머리로 다시 세운다
   const keep = gensOf('vcA')[0];
   fs.writeFileSync(path.join(TMP, 'inv-archive', 'index.json'), '{not json');
@@ -339,7 +362,7 @@ async function sheetText(xlsxBuf) {
 }
 
 test('⑥ 압축 파일 — 보관본 시점 표시 세 군데 · 보관된 실시간 칸 · 앞선 일 세대 조회분 · 지금 값 파일 · 일반 판본 MAC 가림 · 보관본 호스트 파일에 지금 값 없음', async () => {
-  fresh();
+  await fresh();
   const X = await import('../src/invarchive/export.js');
   const a = vcSlice('vcA', 5, 2, { name: 'vc-seoul' }); const b = vcSlice('vcB', 3, 1, { name: 'vc-warsaw' });
   store.snapshot = snapOf([a, b]);
@@ -351,9 +374,11 @@ test('⑥ 압축 파일 — 보관본 시점 표시 세 군데 · 보관된 실�
   await S.archiveTick(Date.now() - H, { snap: store.snapshot });
   a.vc.status = 'unreachable'; a.vc.stale = true; a.vc.staleSince = Date.now() - 30 * 60_000;
   store.snapshot = snapOf([a, b]);
+  await S.archiveTick(Date.now() - CONFIRM, { snap: store.snapshot });
   await S.archiveTick(Date.now(), { snap: store.snapshot });
   const fail = gensOf('vcA').find((g) => g.kind === 'fail');
   assert.ok(fail);
+  assert.equal(fail.live?.copied, true, '장애 직전은 굳힐 때 앞선 일 세대 칸을 붙였다(스스로 완결)');
   const z = await X.buildOfflineZip({ items: [{ vcenterId: 'vcA', source: `gen:${fail.id}` }, { vcenterId: 'vcB', source: 'current' }], files: ['vm', 'host', 'ds', 'net'], edition: 'admin' });
   const files = await unzip(z.buffer);
   const names = [...files.keys()];
@@ -376,7 +401,7 @@ test('⑥ 압축 파일 — 보관본 시점 표시 세 군데 · 보관된 실�
   assert.ok(newRow && newRow.includes('수집 안 됨'), '일 세대 뒤에 생긴 VM 은 수집 안 됨(0 · 빈칸 아님)');
   const readme = await sheetText(files.get('00_읽는법.xlsx'));
   const rows = JSON.stringify(readme['자료 시점']);
-  assert.match(rows, /보관본 · 장애 직전/); assert.match(rows, /데이터 시각 이전의 일 세대 조회분/); assert.match(rows, /합계 — 지금 값\(정상\)/);
+  assert.match(rows, /보관본 · 장애 직전/); assert.match(rows, /앞선 일 세대 조회분/); assert.match(rows, /합계 — 지금 값\(정상\)/);
   assert.match(rows, /"보관본","1곳","—","—","—","—"/, '반증 L3 — 보관본 수는 더하지 않는다');
   const host = await sheetText(files.get(names.find((n) => n.startsWith('02_가상화호스트_vc-seoul_보관본_'))));
   const hostFlat = JSON.stringify(host);
@@ -397,7 +422,7 @@ test('⑥ 압축 파일 — 보관본 시점 표시 세 군데 · 보관된 실�
 });
 
 test('⑥ 지문이 다르면 그 vCenter 는 못 만듦(다른 vCenter 는 만든다) · 추적 기록(축약 9열) · 등록 해제 vCenter 의 지금 값은 없음', async () => {
-  fresh();
+  await fresh();
   const X = await import('../src/invarchive/export.js');
   const a = vcSlice('vcA', 4, 1, { name: 'vc-seoul' }); const b = vcSlice('vcB', 2, 1, { name: 'vc-warsaw' });
   store.snapshot = snapOf([a, b]);
@@ -408,16 +433,30 @@ test('⑥ 지문이 다르면 그 vCenter 는 못 만듦(다른 vCenter 는 만�
   // 추적 기록 — vm-track.db 에 한 슬롯
   const db = await import('../src/vmtrack/db.js');
   const svc = await import('../src/vmtrack/service.js');
-  let rosterOk = false;
-  if (await db.getDb()) { await svc.takeSnapshot?.({ snap: snapOf([b]) }).catch(() => {}); rosterOk = (await db.loadRoster('vcB')).size > 0; }
-  const items = [{ vcenterId: 'vcA', source: `gen:${g.id}` }, { vcenterId: 'vcB', source: 'current' }, ...(rosterOk ? [{ vcenterId: 'vcB', source: 'roster' }] : [])];
+  // 5축 T2: 예전에는 없는 함수(takeSnapshot?.)를 불러 이 갈래가 늘 건너뛰어졌다 — 실제 함수로 한 슬롯을 남기고, DB 가 없으면 실패로 본다
+  assert.ok(await db.getDb(), '추적 기록 DB 를 열 수 있다(node:sqlite)');
+  const took = await svc.takeVmSnapshot(snapOf([b]), { trigger: 'manual' });
+  assert.notEqual(took?.ok, false, JSON.stringify(took));
+  assert.equal((await db.loadRoster('vcB')).size, 2, '추적 기록 로스터');
+  const items = [{ vcenterId: 'vcA', source: `gen:${g.id}` }, { vcenterId: 'vcB', source: 'current' }];
   const z = await X.buildOfflineZip({ items, files: ['vm'], edition: 'admin' });
   const names = (await unzip(z.buffer)).keys();
   const list = [...names];
   assert.ok(!list.some((n) => n.includes('vc-seoul')), '지문이 다른 보관본으로 파일을 만들지 않는다');
   assert.ok(list.includes('01_VM_vc-warsaw.xlsx'), '다른 vCenter 는 만든다');
   assert.match(z.rows[0].note.join(' '), /지문이 색인과 다릅니다/);
-  if (rosterOk) assert.ok(list.some((n) => /^01_VM_vc-warsaw_추적기록_/.test(n)), '추적 기록 축약 파일');
+  // D8 — 보관본이 없는 vCenter 의 추적 기록 축약 9열(같은 vCenter 를 두 시점으로 한 요청에 담지 않는다 — 따로)
+  const zr = await X.buildOfflineZip({ items: [{ vcenterId: 'vcB', source: 'roster' }], files: ['vm', 'host', 'ds'], edition: 'admin' });
+  const fr = await unzip(zr.buffer);
+  const rn = [...fr.keys()].find((n) => /^01_VM_vc-warsaw_추적기록_\d{8}-\d{4}\.xlsx$/.test(n));
+  assert.ok(rn, `추적 기록 축약 파일: ${[...fr.keys()].join(', ')}`);
+  assert.ok(![...fr.keys()].some((n) => /^0[23]_/.test(n)), '축약 기록은 호스트 · 데이터스토어 파일이 없다');
+  const rs = await sheetText(fr.get(rn));
+  const head = rs['VM(축약)'].find((r) => r.includes('VM'));
+  assert.deepEqual(head, ['VM', '클러스터', '호스트', '데이터스토어', '전원', 'vCPU', '메모리 MB', '디스크 GB', '게스트 OS', '자료 시점'], '9열 + 자료 시점');
+  assert.equal(rs['VM(축약)'].filter((r) => String(r[0]).startsWith('vcB-vm-')).length, 2);
+  assert.match(JSON.stringify(rs), /지금 값이 아닙니다/);
+  assert.equal(zr.rows[0].label, 'VM 추적 기록(축약)'); assert.equal(zr.rows[0].hosts, null, '축약 기록의 호스트 수는 모름(0 아님)');
   assert.equal(X.parseSource('gen:../x').ok, false); assert.equal(X.parseSource('current').ok, true);
 });
 
@@ -440,7 +479,7 @@ async function call(method, url, body, user = { username: 'root', role: 'admin',
 }
 
 test('⑦ 라우트 — 범위 계정은 자기 vCenter 만(조회 밖 404) · 등록 해제는 전체 범위만 · 시점 검사 · 설정 저장(rev) · 세대 삭제', async () => {
-  fresh();
+  await fresh();
   const a = vcSlice('vcA', 3, 1, { name: 'vc-seoul' }); const b = vcSlice('vcB', 2, 1, { name: 'vc-warsaw' }); const old = vcSlice('vcOld', 2, 1, { name: 'vc-old' });
   await S.archiveTick(Date.now() - H, { snap: snapOf([a, b, old]) });
   store.snapshot = snapOf([a, b]);
@@ -490,7 +529,7 @@ test('⑦ 라우트 — 범위 계정은 자기 vCenter 만(조회 밖 404) · �
 
 /* ── ⑧ 중앙 수신 ─────────────────────────────────────────────────── */
 test('⑧ /api/central/inv-live — 개별 토큰 · site vCenter 만 · 남의 소유 403 · mock 차단 · 중앙 스냅샷에 없는 VM 은 뺀다', async () => {
-  fresh();
+  await fresh();
   const { centralRouter } = await import('../src/routes/central.js');
   const { issueAgentToken } = await import('../src/central/agentTokens.js');
   const site = vcSlice('vcS', 3, 1, { vc: { collectSource: 'site' } });
@@ -529,7 +568,7 @@ test('⑧ /api/central/inv-live — 개별 토큰 · site vCenter 만 · 남의 
 
 /* ── ⑨ 반증 1회차 회귀(H1 · H2 · M1~M9 · L1~L7 — 재현 스크립트를 옮김) ─────────────────── */
 test('⑨ H1 · M3 — 장애 직전 · 급변 직전은 굳힐 때 그 데이터 시각 이전의 일 세대 조회분을 함께 복사(일 세대가 보존으로 지워져도 남는다) · 최근본이 빌리는 일 세대는 보존이 지킨다', async () => {
-  fresh();
+  await fresh();
   const a = vcSlice('vcA', 40, 4);
   const t0 = Date.now() - 20 * 86_400_000;
   store.snapshot = snapOf([a]);
@@ -545,28 +584,35 @@ test('⑨ H1 · M3 — 장애 직전 · 급변 직전은 굳힐 때 그 데이�
   const dg = await ST.loadSlice('vcA', drop.id);
   assert.equal(dg.live.details.size, 40, '급감 앞 조회분(지워진 VM 의 MAC · UUID 포함 — 반증 M3)');
   assert.equal(dg.slice.meta.kind, 'drop', '반증 M4 — 파일 머리도 자기 종류를 말한다');
-  // 끊김 → 장애 직전도 조회분을 함께
-  await S.archiveTick(t0 + 5 * H, { snap: snapOf([{ ...cut, vc: { ...cut.vc, status: 'unreachable' }, vms: [], hosts: [], datastores: [], networks: [] }]) });
+  // 끊김 → 장애 직전도 조회분을 함께(끊김이 확정 시간을 넘긴 뒤)
+  const downSnap = snapOf([{ ...cut, vc: { ...cut.vc, status: 'unreachable' }, vms: [], hosts: [], datastores: [], networks: [] }]);
+  await S.archiveTick(t0 + 5 * H, { snap: downSnap });
+  await S.archiveTick(t0 + 5 * H + CONFIRM, { snap: downSnap });
   const fail = gensOf('vcA').find((g) => g.kind === 'fail');
   assert.ok(fail?.live, '장애 직전이 실시간 칸을 함께 갖는다');
   // 15일 뒤 보존 — 일 세대가 지워져도 장애 직전 · 급변 직전의 칸은 남는다
-  await S.pruneNow(t0 + 16 * 86_400_000, { ...R.DEFAULTS });
+  await S.pruneNow(Date.now() + 16 * 86_400_000, { ...R.DEFAULTS });   // 일 세대의 보관 시각은 실제 시각(runDaily) — 그 16일 뒤
   const X = await import('../src/invarchive/export.js');
   const z = await X.buildOfflineZip({ items: [{ vcenterId: 'vcA', source: `gen:${fail.id}` }], files: ['vm'], edition: 'admin' });
   assert.match(z.rows[0].live, /조회분/, `보존 뒤에도 칸이 있다: ${z.rows[0].live}`);
-  // 최근본이 빌리는 일 세대(실시간 칸이 있는 가장 새 것)는 기간이 지나도 지키지 않으면 최근본의 칸이 사라진다 — 보존 계획이 지킨다
-  const plan = R.prunePlan([{ vcId: 'v', id: 'l', kind: 'latest', savedAt: 100 * 86_400_000, bytes: 1 }, { vcId: 'v', id: 'd', kind: 'daily', savedAt: 1, bytes: 1, live: { sha: 'x' } }], 100 * 86_400_000, { ...R.DEFAULTS });
-  assert.ok(!plan.remove.some((x) => x.id === 'd'), '빌려 쓰는 일 세대를 지키다');
-  void daily;
+  // 반증 2회차 2-2: 최근본도 쓸 때 스스로 완결 — 일 세대가 보존으로 지워져도 최근본 내보내기에 칸이 남는다(빌려 쓰던 일 세대 '보호' 가 작동하지 않았다)
+  const lt = gensOf('vcA').find((g) => g.kind === 'latest');
+  assert.equal(lt.live?.copied, true, '최근본이 앞선 일 세대 칸을 지닌다');
+  assert.ok(!gensOf('vcA').some((g) => g.id === daily.id), '전제: 일 세대는 보존으로 지워졌다');
+  const zl = await X.buildOfflineZip({ items: [{ vcenterId: 'vcA', source: `gen:${lt.id}` }], files: ['vm'], edition: 'admin' });
+  assert.match(zl.rows[0].live, /조회분/, `일 세대가 지워진 뒤에도 최근본의 칸: ${zl.rows[0].live}`);
+  // 하드 링크 — 일 세대를 지워도 붙인 파일은 남는다(같은 inode · 디스크 한 벌)
+  assert.ok(fs.existsSync(path.join(TMP, 'inv-archive', ST.dirOf('vcA'), `${lt.id}.live.jsonl.gz`)));
 });
 
 test('⑨ H2 · M4 — 다시 세우기 전 수신 · 삭제가 반쪽 색인을 저장하지 않는다 · 색인에 없는 파일은 지우지 않고 편입(종류는 id 접두)', async () => {
-  fresh();
+  await fresh();
   const a = vcSlice('vcA', 5, 1); const site = vcSlice('vcS', 3, 1, { vc: { collectSource: 'site' } });
   store.snapshot = snapOf([a, site]);
   await S.archiveTick(Date.now() - 3 * H, { snap: store.snapshot });
   a.vc.status = 'unreachable';
   await S.archiveTick(Date.now() - 2 * H, { snap: snapOf([{ ...a, vms: [], hosts: [], datastores: [], networks: [] }, site]) });
+  await S.archiveTick(Date.now() - 2 * H + CONFIRM, { snap: snapOf([{ ...a, vms: [], hosts: [], datastores: [], networks: [] }, site]) });
   const ids = gensOf('vcA').map((g) => [g.id, g.kind]).sort();
   assert.deepEqual(ids.map((x) => x[1]).sort(), ['fail', 'latest']);
   // 색인이 사라짐 → 꺼진 채(틱이 일찍 돌아간다) 엣지 수신 먼저 → 재시작
@@ -583,27 +629,52 @@ test('⑨ H2 · M4 — 다시 세우기 전 수신 · 삭제가 반쪽 색인을
   assert.equal(files.filter((f) => f.endsWith('.jsonl.gz') && !f.includes('.live.')).length, 2, '파일도 그대로');
   // 색인에 없는 하루 넘은 파일(고아)도 지우지 않고 편입
   const g = gensOf('vcA')[0];
-  ST.index().vcs.vcA.gens = ST.index().vcs.vcA.gens.filter((x) => x.id !== g.id); ST.saveIndex();
+  ST.index().vcs.vcA.gens = ST.index().vcs.vcA.gens.filter((x) => x.id !== g.id); await ST.saveIndex();
   ST._resetStoreForTest();
   await ST.ensureIndex();
   assert.ok(gensOf('vcA').some((x) => x.id === g.id), '고아는 편입');
 });
 
-test('⑨ M1 · L2 — 깜빡임마다 장애 직전이 쌓이지 않는다(같은 값 · 6시간 안) · vCenter 마다 개수 상한 · 최근본 파일이 없어도 급변에 최근본은 쓴다', async () => {
-  fresh();
+test('⑨ M1 · 2-1 · 2-4 · L2 — 깜빡임은 장애 직전을 만들지 않고 · 깜빡임 뒤 진짜 장애는 그 직전 값으로 굳힌다 · 상한은 사고마다 첫 세대를 지킨다 · 최근본 파일이 없어도 급변에 최근본은 쓴다', async () => {
+  await fresh();
   const a = vcSlice('vcA', 20, 2);
+  // 운영처럼 틱 · 일 세대 실행기가 같은 스냅샷(store.get())을 본다 — 일 세대는 틱마다 끝까지 기다린다
+  const tick = async (tt, sn) => { store.snapshot = sn; const r = await S.archiveTick(tt, { snap: sn }); await S._awaitDailyForTest(); return r; };
   let t = Date.now() - 10 * H;
   for (let i = 0; i < 12; i++) {
     a.vms[0].name = `n-${i}`;   // 정상 사이마다 값이 조금씩 바뀐다(새 lastGood)
-    await S.archiveTick(t, { snap: snapOf([a]) }); t += 3 * 60_000;
-    await S.archiveTick(t, { snap: snapOf([{ ...a, vc: { ...a.vc, status: 'unreachable', stale: true, staleSince: t - 60_000 } }]) }); t += 3 * 60_000;
+    await tick(t, snapOf([a], { generatedAt: new Date(t).toISOString() })); t += 3 * 60_000;
+    await tick(t, snapOf([{ ...a, vc: { ...a.vc, status: 'unreachable', stale: true, staleSince: t - 60_000 } }], { generatedAt: new Date(t).toISOString() })); t += 3 * 60_000;
   }
-  assert.equal(gensOf('vcA').filter((g) => g.kind === 'fail').length, 1, '6시간 안 깜빡임은 첫 장애 직전 하나');
+  assert.equal(gensOf('vcA').filter((g) => g.kind === 'fail').length, 0, '확정 시간보다 짧은 끊김(깜빡임)은 장애 직전을 만들지 않는다(반증 M1)');
+  // 반증 2회차 2-1: 깜빡임 바로 뒤의 진짜 장애 — 예전 '6시간 억제' 가 막았다. 끊기기 직전 값(n-final)으로 굳힌다
+  a.vms[0].name = 'n-final';
+  await tick(t, snapOf([a], { generatedAt: new Date(t).toISOString() })); t += 60_000;
+  const down = snapOf([{ ...a, vc: { ...a.vc, status: 'unreachable', stale: true, staleSince: t - 30_000 } }], { generatedAt: new Date(t).toISOString() });
+  await tick(t, down);
+  await tick(t + CONFIRM, down);
+  const fails = gensOf('vcA').filter((g) => g.kind === 'fail');
+  assert.equal(fails.length, 1, '진짜 장애는 굳힌다');
+  assert.equal((await ST.loadSlice('vcA', fails[0].id)).slice.vms[0].name, 'n-final', '끊기기 직전 값');
+  await tick(t + 3 * CONFIRM, down);
+  assert.equal(gensOf('vcA').filter((g) => g.kind === 'fail').length, 1, '한 끊김에 한 번(같은 데이터 시각은 다시 굳히지 않는다)');
+  // 상한 — 한 사고(촘촘한 40개): 첫 세대는 지키고 가운데부터(오래된 것부터) 지운다
   const many = Array.from({ length: 40 }, (_, i) => ({ vcId: 'v', id: `f${i}`, kind: 'fail', savedAt: 1000 + i, bytes: 1 }));
   const plan = R.prunePlan([...many, { vcId: 'v', id: 'l', kind: 'latest', savedAt: 2000, bytes: 1 }], 3000, { ...R.DEFAULTS });
-  assert.equal(plan.remove.filter((x) => x.why === 'count').length, 40 - R.EVENT_MAX_PER_VC, 'vCenter 마다 장애 직전 · 급변 직전 상한');
+  const cnt = plan.remove.filter((x) => x.why === 'count').map((x) => x.id);
+  assert.equal(cnt.length, 40 - R.EVENT_MAX_PER_VC, 'vCenter 마다 장애 직전 · 급변 직전 상한');
+  assert.ok(!cnt.includes('f0'), '반증 2회차 2-4 — 사고의 첫 세대(사고 직전 값)는 지킨다');
+  assert.ok(cnt.includes('f1') && !cnt.includes('f39'), '그 밖은 오래된 것부터');
+  // 사고가 여럿(하루 넘게 떨어짐) — 사고마다 첫 세대를 지킨다
+  const D = 86_400_000;
+  const eps = [];
+  for (let e = 0; e < 3; e++) for (let i = 0; i < 15; i++) eps.push({ vcId: 'v', id: `e${e}-${i}`, kind: 'drop', savedAt: e * 2 * D + i * 60_000, bytes: 1 });
+  const p2 = R.prunePlan([...eps, { vcId: 'v', id: 'l', kind: 'latest', savedAt: 7 * D, bytes: 1 }], 7 * D, { ...R.DEFAULTS });
+  const c2 = p2.remove.filter((x) => x.why === 'count').map((x) => x.id);
+  assert.equal(c2.length, 45 - R.EVENT_MAX_PER_VC);
+  for (const k of ['e0-0', 'e1-0', 'e2-0']) assert.ok(!c2.includes(k), `사고 첫 세대 ${k} 를 지킨다`);
   // L2: 최근본 파일이 사라졌는데 급감 — 급변 직전은 굳히지 못해도 최근본은 쓴다
-  fresh();
+  await fresh();
   const b = vcSlice('vcB', 30, 3);
   await S.archiveTick(Date.now() - 3 * H, { snap: snapOf([b]) });
   const lt = gensOf('vcB')[0];
@@ -614,14 +685,14 @@ test('⑨ M1 · L2 — 깜빡임마다 장애 직전이 쌓이지 않는다(같�
 });
 
 test('⑨ M2 · M9 · L1 — 조회 중 끊기면 일 세대를 쓰지 않음 · 쓰기 실패는 물러남(틱마다 로그인하지 않음) · 시계가 튀어도 보관이 멈추지 않음', async () => {
-  fresh();
+  await fresh();
   const a = vcSlice('vcA', 6, 1);
   store.snapshot = snapOf([a]);
   S._setLiveForTest(async () => { store.snapshot = snapOf([{ ...a, vc: { ...a.vc, status: 'unreachable' }, vms: [], hosts: [], datastores: [], networks: [] }]); return { enriched: true, details: new Map() }; });
   await S.runDaily(Date.now() - H, ['vcA']);
   assert.equal(gensOf('vcA').filter((g) => g.kind === 'daily').length, 0, '반증 M2 — 0 대 일 세대를 지금 값으로 쓰지 않는다');
   // M9: 쓰기가 실패하면 그 vCenter 는 물러남 동안 다시 띄우지 않는다
-  fresh();
+  await fresh();
   store.snapshot = snapOf([a]);
   let calls = 0;
   S._setLiveForTest(async () => { calls += 1; throw new Error('boom /tmp/secret/path'); });
@@ -632,7 +703,7 @@ test('⑨ M2 · M9 · L1 — 조회 중 끊기면 일 세대를 쓰지 않음 ·
   assert.equal(calls, 1, `반증 M9 — 틱 5번에 실시간 조회 ${calls}번`);
   assert.ok(!S.archiveStatus().lastError.message.includes('/tmp/secret'), '반증 M7 · L6 — 오류 문구에 경로가 없다');
   // L1: 1년 앞 틱 뒤 바로잡힌 시계 — 최근본 · 일 세대가 다시 돈다
-  fresh();
+  await fresh();
   S._setLiveForTest(async () => ({ enriched: false }));
   const now = Date.now();
   await S.archiveTick(now + 365 * 86_400_000, { snap: store.snapshot });
@@ -644,7 +715,7 @@ test('⑨ M2 · M9 · L1 — 조회 중 끊기면 일 세대를 쓰지 않음 ·
 });
 
 test('⑨ M5 · M7 — 다시 등록된 vCenter 는 한 줄 · 등록 해제 표지를 거둔다 · 비활성 vCenter 의 보관본도 보인다 · 범위 계정 상태에 함대 값 없음', async () => {
-  fresh();
+  await fresh();
   const a = vcSlice('vcA', 3, 1, { name: 'vc-seoul' }); const b = vcSlice('vcB', 2, 1, { name: 'vc-warsaw' });
   await S.archiveTick(Date.now() - 3 * H, { snap: snapOf([a, b]) });
   await S.archiveTick(Date.now() - 2 * H, { snap: snapOf([b]) });   // vcA 등록 해제
@@ -663,7 +734,7 @@ test('⑨ M5 · M7 — 다시 등록된 vCenter 는 한 줄 · 등록 해제 표
 });
 
 test('⑨ M6 · M8 · L3 · L4 — 보관본에 지금 값(Veeam · 게스트 디스크 DB · 내보낸 날 기준 계산)이 섞이지 않음 · 끊긴 vCenter 의 지금 값은 로그인하지 않음 · 00 의 모르는 수 · 자료 시점 문구', async () => {
-  fresh();
+  await fresh();
   const X = await import('../src/invarchive/export.js');
   const a = vcSlice('vcA', 3, 1, { name: 'vc-seoul' });
   a.vms[0].bootTime = new Date(Date.now() - 86_400_000).toISOString();
@@ -683,6 +754,8 @@ test('⑨ M6 · M8 · L3 · L4 — 보관본에 지금 값(Veeam · 게스트 �
   assert.equal(vmx._vmExportCacheSize?.(), before, '반증 M8 — 실시간 조회를 시작하지 않았다');
   assert.match(z2.rows[0].live, /조회하지 않음/);
   const f2 = await unzip(z2.buffer);
+  const vm2 = JSON.stringify(await sheetText(f2.get([...f2.keys()].find((n) => n.startsWith('01_VM_')))));
+  assert.match(vm2, /끔 — 캐시 값만/, '반증 M8 — VM 파일의 실시간 보강은 꺼진 채(로그인 시도 없음 · 변이 N18)');
   const ds = JSON.stringify(await sheetText(f2.get([...f2.keys()].find((n) => n.startsWith('03_')))));
   assert.match(ds, /마지막 값 .* · 지금 값 아님/, '반증 L4 — 자료 시점이 지금 값이 아님을 말한다');
   // L3: 값 없는 vCenter 의 지금 값 → 00 에 0 이 아니라 —
@@ -693,7 +766,7 @@ test('⑨ M6 · M8 · L3 · L4 — 보관본에 지금 값(Veeam · 게스트 �
 
 /* ── ⑩ 엣지 push 진입 함수 → 실제 중앙 라우터(같은 프로세스 · 가짜 중앙 주소) ─────────────────── */
 test('⑩ pushInvLiveNow — 엣지가 자기 vCenter 실시간 칸을 실제 centralRouter 로 올리고 중앙 수신함에 들어간다 · 위임받은 · 목 · 비활성은 보내지 않는다', async () => {
-  fresh();
+  await fresh();
   const { centralRouter } = await import('../src/routes/central.js');
   const { issueAgentToken } = await import('../src/central/agentTokens.js');
   const { config } = await import('../src/config.js');
@@ -724,6 +797,268 @@ test('⑩ pushInvLiveNow — 엣지가 자기 vCenter 실시간 칸을 실제 ce
     assert.equal(r2.sent, 0); assert.equal(ST.index().vcs.vcS.inbox.vms, 1);
   } finally {
     P._setInvLiveForTest(null);
+    Object.assign(config.agent, { centralUrl: keep.url, centralToken: keep.tok, name: keep.name });
+    srv.closeAllConnections?.(); srv.close();
+  }
+});
+
+/* ── ⑪ 반증 2회차(2-1~2-9) · 5축 점검 남은 항목 · 살아남은 변이(N1 · N4 · N9 · N18) — 세대 수명 재설계 뒤 ─────────────────── */
+const stopOn = () => ES.setEmergencyStop(true, ['a', 'b']);
+const stopOff = () => { ES.setEmergencyStop(false, ['a', 'b']); };
+/** 긴급중단 흔적을 지운다 — 해제 시각(상태 파일 at) 이전에 만든 스냅샷은 '얼어 있음' 으로 보므로(운영 판정) 뒤 시험의 과거 시각 스냅샷이 막히지 않게. */
+const stopReset = () => { try { fs.rmSync(path.join(TMP, 'emergency-stop.json'), { force: true }); } catch { /* */ } ES._resetEmergencyStopForTest(); SAMP._resetStoppedSeenForTest(); };
+
+test('⑪ S1 긴급중단 — 틱은 보관 · 장애 직전 · 일 세대를 멈춘다(의도한 정지) · 일 세대는 로그인하지 않는다 · 지금 값 내보내기는 로그인하지 않는다 · 푼 뒤 다음 병합에 다시', async () => {
+  await fresh();
+  const a = vcSlice('vcA', 6, 1, { name: 'vc-seoul' });
+  store.snapshot = snapOf([a], { generatedAt: new Date(Date.now() - 60_000).toISOString() });
+  let logins = 0;
+  S._setLiveForTest(async () => { logins += 1; return { enriched: false }; });
+  try {
+    stopOn();
+    const r = await S.archiveTick(Date.now(), { snap: store.snapshot });
+    assert.equal(r.action, 'emergency-stop');
+    assert.equal(gensOf('vcA').length, 0, '얼어 있는 값을 보관하지 않는다');
+    assert.equal(ST.index().vcs.vcA, undefined, '상태도 바꾸지 않는다(끊김으로 보고 장애 직전을 굳히지 않는다)');
+    const row = pollerCheck(S.invArchiveStatus(), { uptimeMs: 48 * H });
+    assert.equal(row.status, 'off'); assert.match(row.detail, /긴급중단으로 멈춤/);
+    assert.equal(S.archiveStatus().emergencyStop, true);
+    const d = await S.runDaily(Date.now() - H, ['vcA']);
+    assert.equal(logins, 0, '긴급중단 중 일 세대는 로그인하지 않는다');
+    assert.equal(d.emergencyStop, true); assert.equal(d.wrote, 0);
+    // 지금 값 내보내기 — 상태는 '지금 값 아님(긴급중단)' · 로그인 없음
+    const X = await import('../src/invarchive/export.js');
+    const z = await X.buildOfflineZip({ items: [{ vcenterId: 'vcA', source: 'current' }], files: ['vm'], edition: 'admin' });
+    assert.match(z.rows[0].live, /조회하지 않음/); assert.match(z.rows[0].note.join(' '), /긴급중단/);
+    const g = await call('GET', '/tools/offline-export');
+    const ra = g.body.vcenters.find((v) => v.id === 'vcA');
+    assert.equal(ra.now.state, 'old'); assert.equal(ra.now.why, 'stopped'); assert.equal(ra.now.live.mode, 'none');
+    // 푼 직후 — 다음 병합 전 스냅샷은 여전히 얼어 있다(같은 판정 samplingUnreadReasons)
+    stopOff();
+    assert.equal((await S.archiveTick(Date.now(), { snap: store.snapshot })).action, 'emergency-stop', '푼 뒤 다음 병합 전');
+    store.snapshot = snapOf([a], { generatedAt: new Date(Date.now() + 1000).toISOString() });
+    assert.equal((await S.archiveTick(Date.now() + 2000, { snap: store.snapshot })).action, 'ok', '병합 뒤 다시 돈다');
+    await S._awaitDailyForTest();
+  } finally { try { stopOff(); } catch { /* */ } stopReset(); }
+});
+
+test('⑪ 2-3 지우기는 휴지통 표지를 거친다 — 파일 삭제가 실패해도 · 그 사이 꺼져도 재시작 뒤 되살아나지 않는다 · 최근본이 둘 편입되면 가장 새 것만', async () => {
+  await fresh();
+  const a = vcSlice('vcA', 4, 1);
+  await S.archiveTick(Date.now() - 3 * H, { snap: snapOf([a]) });
+  await S.runDaily(Date.now() - 2 * H, ['vcA']);
+  store.snapshot = snapOf([a]);
+  const d = gensOf('vcA').find((g) => g.kind === 'daily');
+  const dfile = path.join(TMP, 'inv-archive', ST.dirOf('vcA'), `${d.id}.jsonl.gz`);
+  const orig = fs.promises.unlink;
+  fs.promises.unlink = async () => { throw Object.assign(new Error('EIO'), { code: 'EIO' }); };
+  try { assert.equal(await ST.removeSlice('vcA', d.id), true); } finally { fs.promises.unlink = orig; }
+  assert.ok(fs.existsSync(dfile), '전제: 파일 삭제가 실패했다');
+  assert.deepEqual(ST.index().vcs.vcA.trash, [d.id], '휴지통 표지가 색인에 남았다');
+  ST._resetStoreForTest(); S._resetForTest();   // 재시작
+  await ST.ensureIndex();
+  assert.ok(!gensOf('vcA').some((g) => g.id === d.id), '지운 세대를 편입하지 않는다(되살리지 않는다)');
+  assert.ok(!fs.existsSync(dfile), '기동 정리가 마저 지운다');
+  assert.deepEqual(ST.index().vcs.vcA.trash, []);
+  // 최근본 교체 도중 꺼짐 흉내 — 옛 최근본 파일이 색인 밖에 남았다(복사로 만든 둘째 최근본)
+  const lt = gensOf('vcA').find((g) => g.kind === 'latest');
+  const dir = path.join(TMP, 'inv-archive', ST.dirOf('vcA'));
+  fs.copyFileSync(path.join(dir, `${lt.id}.jsonl.gz`), path.join(dir, 'latest-20000101-000000-old1.jsonl.gz'));
+  fs.rmSync(path.join(dir, '..', 'index.json'));
+  ST._resetStoreForTest(); S._resetForTest();
+  await ST.ensureIndex();
+  assert.equal(gensOf('vcA').filter((g) => g.kind === 'latest').length, 1, '최근본은 하나');
+  assert.equal(fs.readdirSync(dir).filter((f) => f.startsWith('latest-') && !f.includes('.live.')).length, 1, '남는 최근본 파일도 하나');
+});
+
+test('⑪ 2-5 쓰다 실패하면 이번 파일을 치운다 · 붙일 칸 파일이 없으면 칸 없이 쓴다(고아 · 매 틱 실패 없음)', async () => {
+  await fresh();
+  const a = vcSlice('vcA', 4, 1);
+  const dir = () => path.join(TMP, 'inv-archive', ST.dirOf('vcA'));
+  await ST.ensureIndex();
+  // 실시간 칸 인코딩이 던짐(BigInt) → 이미 쓴 조각 파일을 지우고 던진다
+  await assert.rejects(ST.storeSlice({ vcId: 'vcA', name: 'vc', kind: 'daily', at: Date.now(), src: 'direct', slice: { vcenter: a.vc, ...a }, live: { at: Date.now(), details: new Map([['vm-0', { props: { x: 10n } }]]), src: 'direct' } }));
+  assert.equal(fs.existsSync(dir()) ? fs.readdirSync(dir()).filter((f) => f.endsWith('.gz')).length : 0, 0, '고아 파일을 남기지 않는다');
+  // 일 세대의 칸 파일이 사라짐 → 최근본은 칸 없이 쓴다(던지지 않는다)
+  S._setLiveForTest(async () => ({ enriched: true, details: new Map([['vm-0', { props: { 'config.uuid': 'u' }, nics: [], disks: [], guest: [] }]]) }));
+  store.snapshot = snapOf([a]);
+  await S.runDaily(Date.now() - H, ['vcA']);
+  const d = gensOf('vcA').find((g) => g.kind === 'daily');
+  fs.rmSync(path.join(dir(), `${d.id}.live.jsonl.gz`));
+  const r = await S.archiveTick(Date.now(), { snap: store.snapshot });
+  await S._awaitDailyForTest();
+  assert.equal(r.wrote, 1, '최근본은 쓴다');
+  assert.equal(gensOf('vcA').find((g) => g.kind === 'latest').live, null, '칸 없이');
+  const onDisk = fs.readdirSync(dir()).filter((f) => f.endsWith('.jsonl.gz') && !f.includes('.live.')).map((f) => f.replace('.jsonl.gz', '')).sort();
+  assert.deepEqual(onDisk, gensOf('vcA').map((g) => g.id).sort(), '디스크 조각 = 색인 세대(고아 없음)');
+});
+
+test('⑪ F5 · 2-1 끊기기 직전 급감(최근본 간격 안) — 줄기 전 값을 급변 직전으로 · 장애 직전은 서빙 중인 줄어든 값 · 화면 기본은 급변 직전', async () => {
+  await fresh();
+  const a = vcSlice('vcA', 200, 4);
+  let t = Date.now() - 5 * H;
+  const at = (x) => ({ generatedAt: new Date(x).toISOString() });
+  store.snapshot = snapOf([a], at(t));
+  await S.archiveTick(t, { snap: store.snapshot });
+  await S._awaitDailyForTest();
+  t += 10 * MIN;
+  const small = { ...a, vms: a.vms.slice(0, 20) };
+  store.snapshot = snapOf([small], at(t));
+  await S.archiveTick(t, { snap: store.snapshot });   // 간격 안 — 최근본은 그대로 200
+  t += 5 * MIN;
+  const down = snapOf([{ ...small, vc: { ...small.vc, status: 'unreachable', stale: true, staleSince: t - MIN } }], at(t));
+  store.snapshot = down;
+  await S.archiveTick(t, { snap: down });
+  const r = await S.archiveTick(t + CONFIRM, { snap: down });
+  assert.equal(r.fail, 1, JSON.stringify({ r, gens: gensOf('vcA').map((g) => [g.kind, g.vms, g.at]) })); assert.equal(r.drop, 1, '끊기기 직전 급감 — 급변 직전을 먼저 굳힌다');
+  const dg = gensOf('vcA').find((g) => g.kind === 'drop'); const fg = gensOf('vcA').find((g) => g.kind === 'fail');
+  assert.equal(dg.vms, 200); assert.equal(fg.vms, 20);
+  const T = await import('../../web/src/views/tools/offlineExportText.js');
+  const g = await call('GET', '/tools/offline-export');
+  const row = g.body.vcenters.find((v) => v.id === 'vcA');
+  assert.equal(T.defaultSource(row, t + CONFIRM), `gen:${dg.id}`, '화면 기본 — 급변 직전(가장 새 보관본도 줄어든 채)');
+});
+
+test('⑪ 2-7 · 2-8 · 2-9 · N4 · N9 — 조회 뒤 끊김도 물러남 · 기동 직후(첫 틱 전) 조회도 보관본을 본다 · 비활성 재등록은 등록 해제 표지를 거둔다 · 다시 세우기 전 저장 거절 · 꺼진 동안에도 색인을 세운다', async () => {
+  await fresh();
+  const a = vcSlice('vcA', 5, 1);
+  store.snapshot = snapOf([a]);
+  // 2-7: 조회 뒤 끊김 → 쓰지 않음 + 물러남(다음 틱이 다시 로그인하지 않는다) + 센다
+  let calls = 0;
+  S._setLiveForTest(async () => { calls += 1; store.snapshot = snapOf([{ ...a, vc: { ...a.vc, status: 'unreachable' }, vms: [], hosts: [], datastores: [], networks: [] }]); return { enriched: true, details: new Map() }; });
+  const t1 = await S.archiveTick(Date.now(), { snap: store.snapshot });
+  assert.equal(t1.queuedDaily, 1);
+  await S._awaitDailyForTest();
+  assert.equal(S.archiveStatus().lastDaily.lost, 1, '조회 뒤 끊김을 센다');
+  store.snapshot = snapOf([a]);
+  const t2 = await S.archiveTick(Date.now() + MIN, { snap: store.snapshot });
+  assert.equal(t2.queuedDaily, 0, '물러남 동안 다시 띄우지 않는다'); assert.equal(calls, 1);
+  // 2-8: 색인이 사라진 채 기동 — 첫 틱 전 조회 · 내려받기도 다시 세운 색인을 본다
+  const lt = gensOf('vcA').find((g) => g.kind === 'latest');
+  fs.rmSync(path.join(TMP, 'inv-archive', 'index.json'));
+  ST._resetStoreForTest(); S._resetForTest();
+  const g = await call('GET', '/tools/offline-export');
+  assert.equal(g.status, 200);
+  assert.ok(g.body.vcenters.find((v) => v.id === 'vcA').archive?.gens?.some((x) => x.id === lt.id), '첫 틱 전에도 보관본이 보인다');
+  // N4: 다시 세우기 전(편입 전) 색인은 저장하지 않는다
+  fs.rmSync(path.join(TMP, 'inv-archive', 'index.json'));
+  ST._resetStoreForTest(); S._resetForTest();
+  assert.equal(ST.index().rebuild, true);
+  ST.vcEntry('vcX', 'x');
+  assert.equal(await ST.saveIndex(), false, '다시 세우기 전 저장 거절');
+  assert.ok(!fs.existsSync(path.join(TMP, 'inv-archive', 'index.json')), '반쪽 색인이 디스크에 없다');
+  // N9: 보관이 꺼진 동안의 틱도 색인을 다시 세운다
+  ST._resetStoreForTest(); S._resetForTest();
+  writeJson('inv-archive.json', { ...R.DEFAULTS, enabled: false });
+  assert.equal((await S.archiveTick(Date.now(), { snap: store.snapshot })).action, 'off');
+  const saved = JSON.parse(fs.readFileSync(path.join(TMP, 'inv-archive', 'index.json'), 'utf8'));
+  assert.ok(saved.vcs.vcA.gens.some((x) => x.id === lt.id), '꺼진 동안에도 다시 세워 저장(그동안 수신 · 삭제가 반쪽 색인을 쓰지 않게)');
+  writeJson('inv-archive.json', { ...R.DEFAULTS }); S._resetForTest();   // 설정 캐시를 버린다(켜짐으로)
+  // 2-9: 등록 해제 → '비활성' 으로 다시 등록
+  await S.archiveTick(Date.now() + 2 * MIN, { snap: snapOf([vcSlice('vcB', 2, 1)]) });
+  assert.equal(ST.index().vcs.vcA.state, 'removed');
+  await S.archiveTick(Date.now() + 3 * MIN, { snap: snapOf([{ ...a, vc: { ...a.vc, status: 'disabled' } }]) });
+  assert.equal(ST.index().vcs.vcA.state, 'down', '비활성으로 다시 등록 — 등록 해제 표지를 거둔다');
+  const sc = await call('GET', '/tools/offline-export', null, { username: 'sc', role: 'admin', scope: { vcenters: ['vcA'] } });
+  assert.ok(sc.body.vcenters.find((v) => v.id === 'vcA').archive?.gens?.length, '범위 계정에도 보관본이 보인다');
+  await S._awaitDailyForTest();
+});
+
+test('⑪ P1 색인은 바뀔 때만 저장 · 2-2 최근본은 쓸 때 칸을 붙인다(N1 — 데이터 시각 이후 일 세대는 붙이지 않는다) · 관리 가능 판정 · 서비스 점검 행', async () => {
+  await fresh();
+  const a = vcSlice('vcA', 5, 1);
+  const t = Date.now();
+  store.snapshot = snapOf([a], { generatedAt: new Date(t - 10 * MIN).toISOString() });
+  await S.archiveTick(t - 10 * MIN, { snap: store.snapshot });
+  await S._awaitDailyForTest();
+  const idxFile = path.join(TMP, 'inv-archive', 'index.json');
+  const ino = fs.statSync(idxFile).ino;
+  await S.archiveTick(t - 9 * MIN, { snap: store.snapshot });   // 간격 안 · 바뀐 것 없음
+  assert.equal(fs.statSync(idxFile).ino, ino, '바뀐 것이 없으면 색인을 다시 쓰지 않는다(틱마다 fsync 없음)');
+  // N1: 최근본 데이터 시각(T-5분) 이전 일 세대(T-2시간)와 이후 일 세대(T-1분) — 이전 것을 붙인다
+  await ST.storeSlice({ vcId: 'vcA', name: 'vc', kind: 'daily', at: t - 2 * H, src: 'direct', slice: { vcenter: a.vc, ...a }, live: { at: t - 2 * H, details: new Map([['vm-0', { props: { 'config.uuid': 'old' }, nics: [], disks: [], guest: [] }]]), src: 'direct' }, now: t - 2 * H });
+  await ST.storeSlice({ vcId: 'vcA', name: 'vc', kind: 'daily', at: t - MIN, src: 'direct', slice: { vcenter: a.vc, ...a }, live: { at: t - MIN, details: new Map([['vm-0', { props: { 'config.uuid': 'after' }, nics: [], disks: [], guest: [] }]]), src: 'direct' }, now: t - MIN });
+  const lt = await ST.storeSlice({ vcId: 'vcA', name: 'vc', kind: 'latest', at: t - 5 * MIN, src: 'direct', slice: { vcenter: a.vc, ...a }, liveFrom: ST.nearestDailyWithLive('vcA', t - 5 * MIN), now: t });
+  assert.equal(lt.live.at, t - 2 * H, '데이터 시각 이전의 가장 새 일 세대');
+  assert.equal((await ST.loadSlice('vcA', lt.id)).live.details.get('vm-0').props['config.uuid'], 'old');
+  // 관리 가능 — 전체 범위 소유자(인증 꺼짐)는 true · 범위 계정은 false(게이트와 같은 판정)
+  assert.equal((await call('GET', '/tools/offline-export')).body.canManage, true);
+  const sc = await call('GET', '/tools/offline-export', null, { username: 'sc', role: 'admin', scope: { vcenters: ['vcA'] } });
+  assert.equal(sc.body.canManage, false);
+  assert.equal((await call('PUT', '/tools/offline-export/settings', { settings: {}, rev: sc.body.status.rev }, { username: 'sc', role: 'admin', scope: { vcenters: ['vcA'] } })).status, 403, '같은 판정');
+  // 서비스 점검 행 — 평소 활성 · 상한 넘음은 주의
+  assert.equal(pollerCheck(S.invArchiveStatus(), { uptimeMs: 48 * H }).status, 'ok');
+  const svc = await import('../src/health/services.js');
+  assert.ok(svc.CENTRAL_ONLY_SPEC.some((x) => x.key === 'collect.invArchive' && x.fn === 'invArchiveStatus'), '서비스 점검(중앙 전용)에 등재');
+});
+
+test('⑪ P2 · 2-6 · S5 · F7 엣지 — 조각으로 올리고 중앙이 다 모이면 받는다(덜 오면 쓰지 않음) · 실패한 vCenter 만 한 번 다시 · 이름은 중앙 것 · 지금 값 내보내기는 엣지 조회분', async () => {
+  await fresh();
+  const { centralRouter } = await import('../src/routes/central.js');
+  const { issueAgentToken } = await import('../src/central/agentTokens.js');
+  const { config } = await import('../src/config.js');
+  const P = await import('../src/agent/invLivePush.js');
+  const app = express();
+  app.use(express.json({ limit: '16mb' }));
+  app.use('/api/central', centralRouter);
+  const srv = http.createServer(app);
+  const port = await new Promise((r) => srv.listen(0, '127.0.0.1', () => r(srv.address().port)));
+  const keep = { url: config.agent.centralUrl, tok: config.agent.centralToken, name: config.agent.name };
+  try {
+    const N = 3200;
+    const s = vcSlice('vcS', N, 2, { name: 'vc-site-central' });
+    store.snapshot = snapOf([s, vcSlice('vcF', 2, 1)]);
+    (await import('../src/central/inventory.js')).setInventory('vcS', { vcenter: { id: 'vcS' }, hosts: [], vms: [], datastores: [], networks: [] }, 'edgeS', Date.now());
+    const tok = issueAgentToken('edgeS').token;
+    Object.assign(config.agent, { centralUrl: `http://127.0.0.1:${port}`, centralToken: tok, name: 'edgeS' });
+    // 조각 하나만(덜 옴) — 받지 않는다
+    const entry = { props: { 'config.uuid': 'u' }, nics: [{ mac: '00:50:56:00:00:09' }], disks: [], guest: [] };
+    const part = await fetch(`http://127.0.0.1:${port}/api/central/inv-live`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Central-Token': tok },
+      body: JSON.stringify({ vcenterId: 'vcS', vcenterName: 'evil', batch: 'b1b1b1b1b1', chunk: 0, chunks: 2, items: [['vm-0', entry]] }) });
+    const pj = await part.json();
+    assert.equal(pj.partial, true, JSON.stringify(pj));
+    assert.equal(ST.index()?.vcs?.vcS?.inbox ?? null, null, '덜 온 묶음은 쓰지 않는다');
+    const bad = await fetch(`http://127.0.0.1:${port}/api/central/inv-live`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Central-Token': tok },
+      body: JSON.stringify({ vcenterId: 'vcS', batch: 'x', chunk: 0, chunks: 2, items: [] }) });
+    assert.equal(bad.status, 400, '조각 표지가 틀리면 400');
+    // 엣지 진입 함수 — vcS 는 3200대(조각 3개) · vcF 는 실패
+    const seen = [];
+    P._setInvLiveForTest(async (id) => {
+      seen.push(id);
+      if (id === 'vcF') throw new Error('조회 실패');
+      return { enriched: true, total: N, details: new Map(s.vms.map((v) => [v.id.slice(4), { ...entry, props: { 'config.uuid': `u-${v.id}` } }])) };
+    });
+    P._invLiveTimerForTest(true);
+    const r = await P.pushInvLiveNow();
+    assert.equal(r.sent, 1); assert.equal(r.errors.length, 1);
+    assert.equal(ST.index().vcs.vcS.inbox.vms, N, '조각 셋이 다 모여 한 번에 받았다');
+    assert.equal(ST.index().vcs.vcS.name, 'vc-site-central', '반증 S5 — 이름은 중앙 스냅샷의 것(엣지가 보낸 이름 아님)');
+    assert.equal(P.invLivePushStatus().retryPending, true, '실패한 vCenter 재시도 예약');
+    // 재시도 회차 — 실패한 vCenter 만 · 또 실패해도 다시 걸지 않는다
+    P._invLiveTimerForTest(false); P._invLiveTimerForTest(true);
+    seen.length = 0;
+    const r2 = await P.retryInvLiveFailed(['vcF']);
+    assert.deepEqual(seen, ['vcF'], '재시도는 실패한 vCenter 만');
+    assert.equal(r2.errors.length, 1);
+    assert.equal(P.invLivePushStatus().retryPending, false, '반증 2회차 2-6 — 재시도가 또 실패해도 다시 걸지 않는다');
+    // 긴급중단 — 엣지도 로그인하지 않는다
+    stopOn();
+    seen.length = 0;
+    const r3 = await P.pushInvLiveNow();
+    assert.equal(r3.emergencyStop, true); assert.deepEqual(seen, []);
+    stopOff(); stopReset();
+    // F7: 엣지 위임 vCenter 의 '지금 값' — 중앙은 로그인하지 않고 엣지가 올린 조회분을 쓴다
+    store.snapshot = snapOf([{ ...s, vc: { ...s.vc, collectSource: 'site', receivedAt: Date.now() } }]);
+    const g = await call('GET', '/tools/offline-export');
+    assert.equal(g.body.vcenters.find((v) => v.id === 'vcS').now.live.mode, 'edge');
+    const X = await import('../src/invarchive/export.js');
+    const z = await X.buildOfflineZip({ items: [{ vcenterId: 'vcS', source: 'current' }], files: ['vm'], edition: 'admin' });
+    assert.match(z.rows[0].live, /엣지가 올린 조회분/);
+    const vm = JSON.stringify(await sheetText((await unzip(z.buffer)).get('01_VM_vc-site-central.xlsx')));
+    assert.ok(vm.includes('u-vcS:vm-0'), '엣지 조회분의 UUID'); assert.match(vm, /엣지가 올린 조회분/);
+  } finally {
+    try { stopOff(); } catch { /* */ } stopReset();
+    P._setInvLiveForTest(null); P._invLiveTimerForTest(false);
     Object.assign(config.agent, { centralUrl: keep.url, centralToken: keep.tok, name: keep.name });
     srv.closeAllConnections?.(); srv.close();
   }

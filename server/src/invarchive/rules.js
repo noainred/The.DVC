@@ -4,7 +4,9 @@
  *
  * 보관 단위 = vCenter 하나의 스냅샷 조각(vcenter 항목 · hosts · vms · datastores · networks). 세대는 네 종류:
  *   latest(최근본 — 정한 간격마다 덮어씀) · daily(일 세대 — 하루 한 번 굳힘 · 실시간 전용 칸 함께) ·
- *   fail(장애 직전 — 정상 → 끊김으로 바뀐 순간의 마지막 정상 값) · drop(급변 직전 — VM · 호스트 수가 급감하면 덮어쓰기 전의 값).
+ *   fail(장애 직전 — 끊김이 FAIL_CONFIRM_MS 넘게 이어지면 그 직전의 마지막 정상 값) · drop(급변 직전 — VM · 호스트 수가 급감하면 덮어쓰기 전의 값).
+ * 반증 2회차 뒤 재설계(2026-12-07): **세대는 쓸 때 스스로 완결**된다 — 실시간 칸이 없는 세대(최근본 · 장애 직전 · 급변 직전)는 쓸 때 그 데이터 시각 이전의
+ *   가장 새 일 세대 조회분을 하드 링크(안 되면 복사)로 붙인다. 읽을 때 다른 세대를 빌리지 않으므로 보존 · 삭제가 다른 세대의 칸을 없애지 못한다.
  * '못 읽은 값은 0 이 아니다'(CLAUDE.md): 끊긴 vCenter 의 빈 목록은 세대를 만들지 않고 앞 세대를 덮지 않는다.
  */
 import { numOrNull } from '../util/numOrNull.js';
@@ -17,10 +19,34 @@ export const DROP_MIN_VMS = 10;
 export const DROP_MIN_HOSTS = 3;
 /** 엣지가 올린 실시간 칸이 일 세대에 실릴 수 있는 나이(그보다 오래되면 '엣지 보고 없음'). */
 export const INBOX_MAX_AGE_MS = 36 * 3_600_000;
-/** 장애 직전을 새로 굳히지 않는 시간(반증 M1 — 연결이 깜빡일 때마다 세대가 쌓였다). 첫 장애 직전 값이 가장 값지다(그 뒤 값은 이미 끊기기 시작한 뒤). */
-export const FAIL_COOLDOWN_MS = 6 * 3_600_000;
-/** vCenter 마다 남기는 장애 직전 · 급변 직전 세대 수의 상한(그 너머는 오래된 것부터 — 마지막 한 벌 · 보존 기간 규칙과 함께). */
+/** 지금 값이 아닌 사유(vcStateOf 의 why) — 화면(web offlineExportText.WHY_TEXT 와 같은 글자 · 시험 대조) · 00 읽는법 공용. 모르는 코드는 그대로. */
+export const WHY_TEXT = Object.freeze({ maintenance: '점검 중', unreachable: '접속 불가', stale: '보고 끊김', pending: '첫 수집 전', stopped: '긴급중단(수집 멈춤)', unknown: '상태 모름' });
+/**
+ * '지금 값' 을 고를 때 실시간 전용 칸(NIC MAC · UUID · 생성일 · 디스크 파일)을 어디서 얻나 — 화면 · 내보내기 공용 판정 하나(5축 F7 · T5).
+ *   정상이 아니면(끊김 · 점검 · 긴급중단으로 얼어 있음 — 호출부가 samplingUnreadReasons 로 판정) 로그인하지 않는다(반증 M8) → 'none'.
+ *   엣지 위임(collectSource 'site')이면 중앙은 그 vCenter 에 로그인하지 않는다 — 엣지가 올린 조회분(INBOX_MAX_AGE_MS 안)이 있으면 'edge', 없으면 'edge-none'.
+ *   그 밖은 내려받을 때 조회('query').
+ * @returns {{ mode:'query'|'edge'|'edge-none'|'none', at?:number, vms?:number|null }}
+ */
+export function currentLiveOf(vc, st, entry, now = Date.now()) {
+  if (!vc || st?.state !== 'fresh') return { mode: 'none' };
+  if (vc.collectSource === 'site') {
+    const ib = entry?.inbox;
+    const at = numOrNull(ib?.at);
+    return at != null && now - at <= INBOX_MAX_AGE_MS && at <= now + 5 * 60_000 ? { mode: 'edge', at, vms: numOrNull(ib.vms) } : { mode: 'edge-none' };
+  }
+  return { mode: 'query' };
+}
+/**
+ * 장애 직전을 굳히기까지 끊김이 이어져야 하는 시간. 한 번의 수집 시한 초과 · 짧은 깜빡임은 굳히지 않는다(반증 M1 — 깜빡임마다 세대가 쌓였다).
+ * 반증 2회차 2-1: 예전 '마지막 장애 직전에서 6시간 억제' 는 깜빡임 · 점검 뒤 진짜 장애의 장애 직전을 막았다 — 시간 억제를 없애고 '이어진 끊김' 과
+ * '같은 데이터 시각이면 다시 굳히지 않음' 으로 바꿨다.
+ */
+export const FAIL_CONFIRM_MS = 10 * 60_000;
+/** vCenter 마다 남기는 장애 직전 · 급변 직전 세대 수의 상한 — 넘으면 사고마다 첫 세대를 지키고 그 밖을 오래된 것부터(반증 2회차 2-4). */
 export const EVENT_MAX_PER_VC = 30;
+/** 사고 묶음 — 앞 세대와 이보다 멀리 떨어진 장애 직전 · 급변 직전은 새 사고의 첫 세대다(상한 정리에서 지킨다). */
+export const EPISODE_GAP_MS = 24 * 3_600_000;
 /** 오류 문구에서 서버 파일 경로를 뺀다(반증 M7 · L6 — 화면 · 00 읽는법 · 감사에 경로가 실렸다). */
 export const safeErrText = (e) => String(e?.message || e || '').replace(/(?:[A-Za-z]:)?(?:\/[^\s'"`,)]+)+/g, '(경로)').slice(0, 300);
 
@@ -121,6 +147,8 @@ export function dailySlotOf(now, time, offsetMin = DAY_OFFSET_MIN) {
 /**
  * 보존 계획(순수) — 지울 세대 id. 지키는 것: 각 vCenter 의 가장 새 세대 한 벌(끊긴 · 등록 해제된 vCenter 의 마지막 값) · 최근본 ·
  * 보존 기간 안의 세대. 상한(maxMB)을 넘으면 **일 세대만** 오래된 것부터 더 지운다(장애 직전 · 급변 직전은 상한으로 지우지 않는다).
+ * 세대는 스스로 완결이라(실시간 칸을 함께 지닌다) 다른 세대가 빌려 쓰는 일 세대를 따로 지킬 것이 없다(반증 2회차 2-2 — 예전 '빌림 보호' 는 작동하지 않았다).
+ * 크기는 세대마다 실시간 칸 크기를 더한 값이다 — 하드 링크로 붙인 칸은 디스크에서 한 벌이라 실제보다 크게 센다(상한이 일찍 걸리는 쪽 — 지우는 쪽은 일 세대뿐).
  * @param {Array<{vcId:string, id:string, kind:string, savedAt:number, bytes:number}>} gens 모든 vCenter 의 세대
  * @returns {{ remove: Array<{vcId:string, id:string, why:'age'|'cap'}>, totalBytes:number, keptBytes:number, overCap:boolean }}
  */
@@ -128,24 +156,29 @@ export function prunePlan(gens, now, settings) {
   const s = { ...DEFAULTS, ...(settings || {}) };
   const list = (Array.isArray(gens) ? gens : []).filter((g) => g && g.vcId != null && g.id);
   const newest = new Map();
-  const newestLiveDaily = new Map();   // 최근본이 빌려 쓰는 조회분 — vCenter 마다 실시간 칸이 있는 가장 새 일 세대(반증 H1)
-  for (const g of list) {
-    const cur = newest.get(g.vcId); if (!cur || (Number(g.savedAt) || 0) > (Number(cur.savedAt) || 0)) newest.set(g.vcId, g);
-    if (g.kind === 'daily' && g.live) { const d = newestLiveDaily.get(g.vcId); if (!d || (Number(g.savedAt) || 0) > (Number(d.savedAt) || 0)) newestLiveDaily.set(g.vcId, g); }
-  }
+  for (const g of list) { const cur = newest.get(g.vcId); if (!cur || (Number(g.savedAt) || 0) > (Number(cur.savedAt) || 0)) newest.set(g.vcId, g); }
   const keepAge = (g) => (g.kind === 'daily' ? s.dailyKeepDays : s.eventKeepDays) * 86_400_000;
-  const protectedOf = (g) => g.kind === 'latest' || newest.get(g.vcId) === g || newestLiveDaily.get(g.vcId) === g;
+  const protectedOf = (g) => g.kind === 'latest' || newest.get(g.vcId) === g;
   const remove = []; const removed = new Set();
   for (const g of list) {
     if (protectedOf(g)) continue;
     if (now - (Number(g.savedAt) || 0) > keepAge(g)) { remove.push({ vcId: g.vcId, id: g.id, why: 'age' }); removed.add(g); }
   }
-  // 장애 직전 · 급변 직전 개수 상한(vCenter 마다 — 반증 M1) — 오래된 것부터
+  // 장애 직전 · 급변 직전 개수 상한(vCenter 마다 — 반증 M1). 사고마다 첫 세대(사고 직전 값 — 가장 값지다)는 지키고 그 밖을 오래된 것부터 지운다
+  //   (반증 2회차 2-4: 오래된 것부터 지우면 0 대 ↔ 가짜 VM 을 반복하는 공격이 사고 직전 급변 직전을 밀어냈다). 지킨 것만으로 넘으면 둔다.
   const events = new Map();
   for (const g of list) if (!removed.has(g) && (g.kind === 'fail' || g.kind === 'drop') && !protectedOf(g)) { if (!events.has(g.vcId)) events.set(g.vcId, []); events.get(g.vcId).push(g); }
   for (const arr of events.values()) {
-    arr.sort((a, b) => (Number(b.savedAt) || 0) - (Number(a.savedAt) || 0));
-    for (const g of arr.slice(EVENT_MAX_PER_VC)) { remove.push({ vcId: g.vcId, id: g.id, why: 'count' }); removed.add(g); }
+    if (arr.length <= EVENT_MAX_PER_VC) continue;
+    arr.sort((a, b) => (Number(a.savedAt) || 0) - (Number(b.savedAt) || 0));
+    const first = new Set(); let prev = -Infinity;
+    for (const g of arr) { const t = Number(g.savedAt) || 0; if (t - prev > EPISODE_GAP_MS) first.add(g); prev = t; }
+    let n = arr.length;
+    for (const g of arr) {
+      if (n <= EVENT_MAX_PER_VC) break;
+      if (first.has(g)) continue;
+      remove.push({ vcId: g.vcId, id: g.id, why: 'count' }); removed.add(g); n -= 1;
+    }
   }
   const totalBytes = list.reduce((n, g) => n + (Number(g.bytes) || 0), 0);
   let kept = list.filter((g) => !removed.has(g)).reduce((n, g) => n + (Number(g.bytes) || 0), 0);

@@ -11,18 +11,18 @@
 import { store } from '../store.js';
 import { zipManyAsync } from '../util/zip.js';
 import { localStamp, DAY_OFFSET_MIN } from '../util/dayKey.js';
-import { unreadVcenterReasons } from '../metrics/unreadVcenters.js';
+import { samplingUnreadReasons } from '../metrics/sampler.js';   // 긴급중단으로 얼어 있는 스냅샷도 '지금 값 아님'(stopped) — 로그인하지 않는다(5축 S1)
 import { inventoryUnreadReason } from '../vmtrack/diff.js';
 import { vcCollectedAtOf } from '../publicapi/time.js';
-import { KIND_TEXT, vcStateOf, safeErrText } from './rules.js';
-import { index, loadSlice, readNearestDailyLive } from './store.js';
+import { KIND_TEXT, WHY_TEXT, INBOX_MAX_AGE_MS, vcStateOf, currentLiveOf, safeErrText } from './rules.js';
+import { index, loadSlice, readInbox } from './store.js';
 
 export const EXPORT_FILES = Object.freeze(['vm', 'host', 'ds', 'net', 'ipLedger']);
 export const DEFAULT_FILES = Object.freeze(['vm', 'host', 'ds', 'net']);
 export const ITEMS_MAX = 64;
 const FILE_TEXT = Object.freeze({ vm: '01_VM', host: '02_가상화호스트', ds: '03_데이터스토어', net: '04_네트워크', ipLedger: '05_IP대장' });
 const LIVE_WHY_TEXT = Object.freeze({
-  off: '보관 설정에서 실시간 칸 보관을 껐습니다', 'edge-none': '담당 엣지가 실시간 칸을 올리지 않았습니다(36시간 안)', 'edge-unreadable': '엣지가 올린 실시간 칸 파일을 읽지 못했습니다',
+  off: '보관 설정에서 실시간 칸 보관을 껐습니다', 'edge-none': `담당 엣지가 실시간 칸을 올리지 않았습니다(${Math.round(INBOX_MAX_AGE_MS / 3_600_000)}시간 안)`, 'edge-unreadable': '엣지가 올린 실시간 칸 파일을 읽지 못했습니다',
   blocked: '그 시각에 로그인하지 않는 상태였습니다(점검중 · 인증 정지 · 위임 등)', failed: '그 시각 실시간 조회가 실패했습니다', demo: '데모 모드', noConfig: '접속 정보 없음',
 });
 const STATE_TEXT = Object.freeze({ fresh: '정상', old: '지금 값 아님(마지막 값 서빙 중)', none: '값 없음', removed: '등록 해제됨' });
@@ -46,11 +46,12 @@ export function parseSource(src) {
  * 지금 값: 실시간 보강은 그 vCenter 가 정상일 때만(반증 M8 — 끊긴 · 장악됐을 수 있는 vCenter 에 로그인하지 않는다).
  * 보관본: '지금' 을 보관 시각으로(가동 일수 · 스냅샷 경과 같은 '지금 기준' 계산이 내보낸 날로 흐르지 않게 — 반증 M6).
  */
-async function ctxOf(vcId, name, snap, now, archived, { live = true } = {}) {
+async function ctxOf(vcId, name, snap, now, archived, { live = true, liveEdge = null } = {}) {
   const { corpContext } = await import('../assetmail/build.js');
   const at = archived ? (archived.at ?? now) : now;
-  const ctx = await corpContext({ id: `vc:${vcId}`, name, vcIds: [vcId] }, { snap, now: at, settings: { vmLive: archived ? true : live, prefName: '오프라인 포함 전체 내보내기(전체 항목)' }, assign: {} });
+  const ctx = await corpContext({ id: `vc:${vcId}`, name, vcIds: [vcId] }, { snap, now: at, settings: { vmLive: archived || liveEdge ? true : live, prefName: '오프라인 포함 전체 내보내기(전체 항목)' }, assign: {} });
   if (archived) { ctx.archived = archived; ctx.asOfText = archived.text; ctx.stale = new Map(); ctx.unread = new Map(); }
+  else if (liveEdge) ctx.liveEdge = liveEdge;   // 지금 값 · 엣지 위임 vCenter — 엣지가 올린 조회분(로그인하지 않는다)
   return ctx;
 }
 
@@ -91,7 +92,7 @@ export async function buildOfflineZip({ items, files = DEFAULT_FILES, edition = 
   const want = new Set((files || []).filter((f) => EXPORT_FILES.includes(f)));
   const admin = edition === 'admin';
   const snapNow = store.get();
-  const why = unreadVcenterReasons(snapNow);
+  const why = samplingUnreadReasons(snapNow);
   const vmCountNow = new Map(); for (const v of snapNow.vms || []) vmCountNow.set(v.vcenterId, (vmCountNow.get(v.vcenterId) || 0) + 1);
   const entries = []; const rows = []; const used = new Set();
   const uniq = (n) => { let out = n; let i = 2; while (used.has(out.toLowerCase())) out = n.replace(/\.xlsx$/, `_${i++}.xlsx`); used.add(out.toLowerCase()); return out; };
@@ -124,22 +125,20 @@ export async function buildOfflineZip({ items, files = DEFAULT_FILES, edition = 
         entries.push({ name: fn, data: r.buffer || r }); row.files.push(fn);
         continue;
       }
-      let snap; let archived = null;
+      let snap; let archived = null; let cl = null; let liveEdge = null;
       if (src.kind === 'gen') {
         const got = await loadSlice(vcId, src.genId);
         const g = got.gen;
-        // 실시간 칸은 일 세대에만 보관한다 — 다른 세대는 그 앞의 가장 새 일 세대 조회분을 붙인다(그 뒤 생긴 VM 은 '수집 안 됨').
-        if (!got.live && !g.live && !got.liveErr) {
-          try { const near = await readNearestDailyLive(vcId, g); if (near) got.live = near; } catch { got.liveErr = 'unreadable'; }
-        }
+        // 세대는 스스로 완결 — 실시간 칸은 그 세대가 지닌 것뿐이다(일 세대는 그때 조회분 · 다른 세대는 굳힐 때 붙인 앞선 일 세대 조회분 — copied).
+        //   읽을 때 다른 세대를 빌리지 않는다(반증 2회차 2-2 — 보존이 빌려 쓰던 칸을 지웠다).
         const label = `${KIND_TEXT[g.kind] || g.kind}`;
         const text = `${label} 보관본 · ${stamp(g.at)} 에 읽은 값 · 지금 값 아님`;
         const liveWhy = got.liveErr ? (got.liveErr === 'sha' ? '실시간 칸 파일의 지문이 색인과 달라 쓰지 않았습니다' : '실시간 칸 파일을 읽지 못했습니다')
-          : (LIVE_WHY_TEXT[g.liveWhy] || (g.kind !== 'daily' ? '이 세대의 데이터 시각 이전에 보관한 일 세대 조회분이 없습니다' : ''));
+          : (LIVE_WHY_TEXT[g.liveWhy] || (g.kind !== 'daily' ? '이 세대를 굳힐 때 그 데이터 시각 이전에 보관한 일 세대 조회분이 없었습니다' : ''));
         archived = { at: g.at, kind: g.kind, label, text, live: got.live ? { details: got.live.details, at: got.live.meta?.at ?? g.live?.at ?? null } : null, liveWhy };
         snap = snapOfSlice(got.slice, snapNow.source);
         row.at = g.at; row.label = `보관본 · ${label}`; row.vms = got.slice.vms.length; row.hosts = got.slice.hosts.length;
-        row.live = got.live ? `${stamp(archived.live.at)} 조회분 · ${got.live.details.size}대${got.live.fromGen || g.kind !== 'daily' ? '(데이터 시각 이전의 일 세대 조회분 — 그 뒤 생긴 VM 은 수집 안 됨)' : ''}` : `수집 안 됨${liveWhy ? `(${liveWhy})` : ''}`;
+        row.live = got.live ? `${stamp(archived.live.at)} 조회분 · ${got.live.details.size}대${g.live?.copied ? '(앞선 일 세대 조회분 — 그 뒤 생긴 VM 은 수집 안 됨)' : ''}` : `수집 안 됨${liveWhy ? `(${liveWhy})` : ''}`;
         if (g.kind === 'drop' && g.drop) row.note.push(`급변 직전 — VM ${g.drop.vmsFrom ?? '?'} → ${g.drop.vmsTo ?? '?'} · 호스트 ${g.drop.hostsFrom ?? '?'} → ${g.drop.hostsTo ?? '?'}`);
       } else {
         if (!vcNow) throw Object.assign(new Error('지금 등록돼 있지 않은 vCenter 라 지금 값이 없습니다 — 보관 세대를 고르세요.'), { code: 'no-current' });
@@ -150,10 +149,18 @@ export async function buildOfflineZip({ items, files = DEFAULT_FILES, edition = 
         // 값이 없는 vCenter(값 없음)는 0 이 아니라 모름(반증 L3)
         row.vms = stNow.state === 'none' ? null : (vmCountNow.get(vcId) || 0);
         row.hosts = stNow.state === 'none' ? null : (snapNow.hosts || []).filter((h) => h.vcenterId === vcId).length;
-        row.live = row.fresh ? '내려받을 때 조회' : '조회하지 않음 — 수집 안 됨(정상이 아닌 vCenter 에는 로그인하지 않습니다)';
-        if (!row.fresh) row.note.push(`지금 값이 아닙니다(${stNow.why || '읽지 못함'}) — 보관 세대를 고르면 그 시점이 분명합니다`);
+        cl = currentLiveOf(vcNow, stNow, e, now);
+        row.live = cl.mode === 'query' ? '내려받을 때 조회'
+          : cl.mode === 'edge' ? `엣지가 올린 조회분 · ${stamp(cl.at)}(그 뒤 생긴 VM 은 수집 안 됨)`
+            : cl.mode === 'edge-none' ? `수집 안 됨(엣지 위임 vCenter — 중앙은 로그인하지 않습니다 · ${LIVE_WHY_TEXT['edge-none']})`
+              : '조회하지 않음 — 수집 안 됨(정상이 아닌 vCenter 에는 로그인하지 않습니다)';
+        if (cl.mode === 'edge') {
+          try { const ib = await readInbox(vcId); liveEdge = ib ? { details: ib.details, at: cl.at, src: 'edge' } : null; } catch { liveEdge = null; }
+          if (!liveEdge) row.live = '수집 안 됨(엣지가 올린 실시간 칸 파일을 읽지 못했습니다)';
+        }
+        if (!row.fresh) row.note.push(`지금 값이 아닙니다(${WHY_TEXT[stNow.why] || stNow.why || '읽지 못함'}) — 보관 세대를 고르면 그 시점이 분명합니다`);
       }
-      const ctx = await ctxOf(vcId, name, snap, now, archived, { live: row.fresh });
+      const ctx = await ctxOf(vcId, name, snap, now, archived, { live: !archived && cl?.mode === 'query', liveEdge });
       const vc = ctx.vcs.find((v) => String(v.id) === vcId) || { id: vcId, name };
       // 자료 시점 칸(반증 L4 — 지금 서빙 중인 마지막 값을 '지금 값' 이라 적지 않는다)
       const asOfCell = archived ? `${stamp(archived.at)} 보관` : row.fresh ? `지금 값 ${stamp(row.at)}` : `마지막 값 ${stamp(row.at)} · 지금 값 아님`;

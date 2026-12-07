@@ -1190,6 +1190,25 @@ centralRouter.post('/guest-disk', requireCentral(), async (req, res) => {
 // TOFU 소유권 · mock 차단). 받은 칸은 화이트리스트로 정제(invarchive/liveSanitize.js)하고 **중앙 스냅샷에 있는 그 vCenter 의 VM** 만 받는다.
 // 시각은 중앙 수신 시각(엣지 시계를 믿지 않는다). 저장은 보관 수신함(최신 한 벌) — 다음 일 세대가 싣는다.
 // Body: { agent, source, vcenterId, vcenterName, total, items: [[moref, { props, nics, disks, guest }]…], generatedAt }
+// v3.86 인벤토리 보관 실시간 칸 — 엣지가 vCenter 하나를 조각(chunk · chunks · batch)으로 나눠 보낸다(본문 상한 · 5축 P2). 조각은 메모리에 모았다가
+//   다 오면 한 번에 받는다(수신함은 최신 한 벌 — 반쪽을 쓰지 않는다). 같은 엣지 · vCenter 의 새 batch 가 오면 앞 조각은 버린다 · 30분 넘게 덜 온 묶음은 버린다 ·
+//   동시에 모으는 묶음은 64개까지(넘으면 가장 오래된 것부터). 조각 없는 옛 엣지 본문은 예전처럼 한 번에.
+const INV_LIVE_PENDING = new Map();   // `${agent}\u0000${vcId}` → { batch, chunks, got:Set, details:Map, dropped, at }
+const INV_LIVE_PENDING_MS = 30 * 60_000;
+const INV_LIVE_PENDING_MAX = 64;
+const INV_LIVE_BATCH_RE = /^[A-Za-z0-9_-]{8,64}$/;
+function invLivePendingOf(key, batch, chunks, now) {
+  for (const [k, v] of INV_LIVE_PENDING) if (now - v.at > INV_LIVE_PENDING_MS) INV_LIVE_PENDING.delete(k);
+  let p = INV_LIVE_PENDING.get(key);
+  if (!p || p.batch !== batch || p.chunks !== chunks) {
+    INV_LIVE_PENDING.delete(key);
+    while (INV_LIVE_PENDING.size >= INV_LIVE_PENDING_MAX) INV_LIVE_PENDING.delete(INV_LIVE_PENDING.keys().next().value);
+    p = { batch, chunks, got: new Set(), details: new Map(), dropped: { notVm: 0, bad: 0, over: 0 }, at: now };
+    INV_LIVE_PENDING.set(key, p);
+  }
+  return p;
+}
+export function _invLivePendingForTest() { return INV_LIVE_PENDING; }
 centralRouter.post('/inv-live', requireCentral(), async (req, res) => {
   const b = req.body || {};
   if (!b.vcenterId || typeof b.vcenterId !== 'string') return res.status(400).json({ ok: false, reason: 'vcenterId(글자)가 필요합니다.' });
@@ -1205,12 +1224,33 @@ centralRouter.post('/inv-live', requireCentral(), async (req, res) => {
   }
   const vcId = String(b.vcenterId);
   const { store: invStore } = await import('../store.js');
-  const knownRefs = new Set((invStore.get()?.vms || []).filter((v) => v?.vcenterId === vcId && typeof v.id === 'string').map((v) => v.id.slice(vcId.length + 1)));
-  const { sanitizeLiveItems } = await import('../invarchive/liveSanitize.js');
-  const { details, dropped } = sanitizeLiveItems(b.items, knownRefs);
+  const snapNow = invStore.get();
+  const knownRefs = new Set((snapNow?.vms || []).filter((v) => v?.vcenterId === vcId && typeof v.id === 'string').map((v) => v.id.slice(vcId.length + 1)));
+  const { sanitizeLiveItems, LIVE_ITEMS_MAX } = await import('../invarchive/liveSanitize.js');
+  let { details, dropped } = sanitizeLiveItems(b.items, knownRefs);
+  // 조각 — chunk(0부터) · chunks(1~200) · batch(엣지가 정한 묶음 표지). 모양이 틀리면 400(옛 엣지는 셋 다 보내지 않는다).
+  const chunked = b.chunks !== undefined || b.chunk !== undefined || b.batch !== undefined;
+  if (chunked) {
+    const chunks = Number(b.chunks); const chunk = Number(b.chunk);
+    if (!Number.isInteger(chunks) || chunks < 1 || chunks > 200 || !Number.isInteger(chunk) || chunk < 0 || chunk >= chunks || typeof b.batch !== 'string' || !INV_LIVE_BATCH_RE.test(b.batch)) {
+      return res.status(400).json({ ok: false, reason: '조각 표지(chunk · chunks · batch)가 틀렸습니다.' });
+    }
+    const key = `${agent}\u0000${vcId}`;
+    const p = invLivePendingOf(key, b.batch, chunks, Date.now());
+    if (!p.got.has(chunk)) {
+      p.got.add(chunk);
+      for (const [k, v] of details) { if (p.details.size >= LIVE_ITEMS_MAX && !p.details.has(k)) { p.dropped.over += 1; continue; } p.details.set(k, v); }
+      for (const k of ['notVm', 'bad', 'over']) p.dropped[k] += dropped[k] || 0;
+    }
+    if (p.got.size < chunks) return res.json({ ok: true, partial: true, vcenterId: vcId, received: p.got.size, chunks });
+    INV_LIVE_PENDING.delete(key);
+    details = p.details; dropped = p.dropped;
+  }
   if (!details.size) return res.status(400).json({ ok: false, reason: '받을 실시간 칸이 없습니다(중앙 스냅샷의 그 vCenter VM 과 맞는 항목 없음).', dropped });
   const { acceptEdgeLive } = await import('../invarchive/service.js');
-  const r = await acceptEdgeLive(vcId, String(b.vcenterName || '').slice(0, 256) || vcId, details, { agent });
+  // 이름은 중앙 스냅샷의 이름(엣지가 보낸 이름으로 보관 색인의 이름을 정하지 않는다 — 5축 S5)
+  const centralName = (snapNow?.vcenters || []).find((v) => String(v?.id) === vcId)?.name || '';
+  const r = await acceptEdgeLive(vcId, String(centralName).slice(0, 256) || vcId, details, { agent });
   if (!r.ok) return res.status(r.status || 503).json({ ok: false, code: r.code, reason: r.reason });
   noteVcenterOwner(vcId, agent, { peer: req.socket?.remoteAddress || '', hostname: agentHostnameOf(req) });
   const n = dropped.notVm + dropped.bad + dropped.over;
