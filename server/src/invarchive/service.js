@@ -125,7 +125,7 @@ export async function archiveTick(now = Date.now(), { snap: snapIn = null } = {}
             await writeGen({ vcId: id, name: vc.name || id, kind: 'latest', at: st.at, src: srcOf(vc), slice: { vcenter: vc, ...g }, now });
             wrote += 1;
           }
-          if (slot != null && !((e.lastDailySlot ?? -Infinity) >= slot)) dailyDue.push(id);
+          if (slot != null && !((e.dailySlotDone ?? -Infinity) >= slot)) dailyDue.push(id);
         } else if (e.state === 'fresh' || (e.state == null && latest)) {
           // 정상 → 끊김(또는 재시작 뒤 처음 본 끊김 · 색인을 다시 세움) — 마지막 정상 값을 '장애 직전' 으로 굳힌다.
           //   지금 서빙 중인 마지막 값(lastGood · 엣지 이월)이 최근본보다 새것이면 그것을, 아니면 최근본을 복사한다.
@@ -208,7 +208,7 @@ export async function runDaily(slot, ids, s = loadArchiveSettings()) {
       const vc2 = (snap2.vcenters || []).find((v) => String(v?.id) === id) || vc;
       const g2 = groupOf(snap2).of(id);
       await writeGen({ vcId: id, name: vc2.name || id, kind: 'daily', at: vcCollectedAtOf(vc2, snap2), src: srcOf(vc2), slice: { vcenter: vc2, ...g2 }, live: liveIn, liveWhy: liveIn ? '' : liveWhy });
-      e.lastDailySlot = slot; saveIndex();
+      e.dailySlotDone = slot; saveIndex();
       wrote += 1; if (liveIn) live += 1;
     } catch (err) {
       failed += 1;

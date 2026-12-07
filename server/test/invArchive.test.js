@@ -218,7 +218,7 @@ test('④ 일 세대 — 직접 수집은 실시간 조회분 · 엣지 위임�
   assert.equal(dA.live.src, 'direct'); assert.equal(dA.live.vms, 1);
   const dS = gensOf('vcS').find((g) => g.kind === 'daily');
   assert.equal(dS.live.src, 'edge');
-  assert.equal(ST.index().vcs.vcA.lastDailySlot, slot);
+  assert.equal(ST.index().vcs.vcA.dailySlotDone, slot);
   const got = await ST.readGen('vcA', dA.id);
   assert.equal(got.live.details.get('vm-0').nics[0].mac, '00:50:56:aa:bb:cc');
   // 수신함이 오래됨 → 'edge-none' · 실시간 칸 보관 끔 → 'off' · 그사이 끊김 → 만들지 않음

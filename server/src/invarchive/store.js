@@ -31,7 +31,7 @@ const liveFile = (vcId, id) => path.join(ROOT(), dirOf(vcId), `${id}.live.jsonl.
 const inboxFile = (vcId) => path.join(INBOX(), `${dirOf(vcId)}.live.jsonl.gz`);
 
 const reader = makeJsonFileReader(INDEX, { tag: 'inv-archive' });
-let _idx = null;        // { v, vcs: { [vcId]: { name, state, freshAt, downAt, removedAt, lastDailySlot, inbox, gens: [] } } }
+let _idx = null;        // { v, vcs: { [vcId]: { name, state, freshAt, downAt, removedAt, dailySlotDone, inbox, gens: [] } } }
 let _idxErr = null;     // 읽기 오류(원본은 그대로) — 그동안 쓰지 않는다
 let _swept = false;
 
@@ -56,7 +56,7 @@ function vcEntryOf(e) {
     ? { at: n(x.inbox.at), vms: n(x.inbox.vms), bytes: n(x.inbox.bytes), sha: x.inbox.sha, agent: String(x.inbox.agent || '').slice(0, 64) } : null;
   return {
     name: String(x.name || '').slice(0, 256), state: ['fresh', 'down', 'removed'].includes(x.state) ? x.state : null,
-    freshAt: n(x.freshAt), downAt: n(x.downAt), removedAt: n(x.removedAt), lastDailySlot: n(x.lastDailySlot), inbox,
+    freshAt: n(x.freshAt), downAt: n(x.downAt), removedAt: n(x.removedAt), dailySlotDone: n(x.dailySlotDone), inbox,
     gens: (Array.isArray(x.gens) ? x.gens : []).map(genOf).filter(Boolean),
   };
 }
