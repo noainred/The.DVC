@@ -98,7 +98,9 @@ export function corpsOf(vcenters = [], datacenters = [], assign = {}) {
 }
 
 /** 보내지 않은 사유 — 웹 assetMailText.SKIP_TEXT 와 1:1(웹 테스트가 이 소스에서 뽑아 대조). */
-export const SKIP_CODES = Object.freeze(['no-recipients', 'no-corps', 'mail-off', 'auth-stopped', 'unreadable', 'registry', 'rate-limit', 'oversize', 'build-failed', 'initial', 'restart', 'deferred-cancelled']);
+/** 놓친 회차의 사유 코드(service.js MISSED_TEXT 와 웹 MISSED_TEXT 가 1:1 — 웹 시험이 대조). */
+export const MISSED_CODES = Object.freeze(['down', 'late', 'clock', 'busy-restart']);
+export const SKIP_CODES = Object.freeze(['no-recipients', 'no-corps', 'mail-off', 'auth-stopped', 'unreadable', 'registry', 'rate-limit', 'oversize', 'build-failed', 'initial', 'restart']);
 
 export const DEFAULTS = Object.freeze({
   enabled: false, days: Object.freeze([1]), time: '08:00', since: null,

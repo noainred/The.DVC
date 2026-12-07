@@ -30,7 +30,10 @@ import { CHANGE_DAYS, STALE_BACKUP_DAYS } from '../../assetmail/build.js';
 const adminOnly = requireRole('admin');
 const toolsPerm = requirePerm('tools');
 const csvPerm = requirePerm('data.csv');
-const fullScopeOnly = fullScopeOnlyWith('인프라 자산 주간 메일은 전 법인 자산 목록을 다루므로 전체 범위(vCenter 제한 없는) 계정만 쓸 수 있습니다.');
+const SCOPE_REASON = '인프라 자산 주간 메일은 전 법인 자산 목록을 다루므로 전체 범위(vCenter 제한 없는) 계정만 쓸 수 있습니다.';
+const fullScopeOnly = fullScopeOnlyWith(SCOPE_REASON);
+// 읽기성 POST(받는 사람 세기 — 저장 없음)는 조회 범위만 본다 — 쓰기 범위만 줄인 관리자도 화면의 수를 본다(반증 4회차 E6 · cvp parse-preview 와 같은 예외)
+const fullScopeReadPost = fullScopeOnlyWith(SCOPE_REASON, { readPost: true });
 export const CSV_TEXT_MAX = 512 * 1024;
 
 const objOf = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
@@ -81,7 +84,7 @@ export function registerAssetMail(api) {
    * 받는 사람 세기(저장 전 화면 값으로 — 서버 판정 하나 · 반증 3회차 D10: 화면은 통합 관리자 주소를 모르므로 같은 사람이 전체 법인 일반 담당자이기도 하면
    *   일반 판본에서 빼지 못해 통 수가 달랐다). 저장 · 발송하지 않는다 · 주소를 돌려주지 않는다(수만).
    */
-  api.post('/tools/asset-mail/plan', adminOnly, fullScopeOnly, toolsPerm, (req, res) => {
+  api.post('/tools/asset-mail/plan', adminOnly, fullScopeReadPost, toolsPerm, (req, res) => {
     const u = unreadable();
     if (u) return res.status(u.status).json(u.body);
     const b = objOf(req.body);

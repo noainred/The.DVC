@@ -183,6 +183,7 @@ const AUDIT_SKIP = new Set([
   'POST /vms/usage',                // VM 사용률 조회(본문 = VM 목록)
   'POST /perf/client-stall',        // 브라우저 지연 보고(텔레메트리, 자체 스로틀)
   'POST /provision/preview',        // VM 생성 미리보기(실행 아님)
+  'POST /tools/asset-mail/plan',    // v3.85 인프라 자산 메일 — 받는 사람 수 세기(저장 · 발송 없음 · 수만) — 칸을 고칠 때마다 부른다(반증 4회차 E3)
   'POST /search/nl',                // 자연어 검색
   'POST /tools/esxi-temp/spark',    // 스파크라인 조회
   'POST /tools/waste/spark',        // 스파크라인 조회

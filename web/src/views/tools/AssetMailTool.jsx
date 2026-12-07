@@ -53,7 +53,7 @@ export default function AssetMailTool() {
   }, [running]);
 
   // 받는 사람 수는 서버 판정 하나로(반증 3회차 D10) — 칸을 고칠 때마다 0.4초 뒤 한 번. 응답이 오기 전 · 실패하면 화면 추정(planCount)을 '약' 으로 보인다.
-  const planKey = form ? JSON.stringify({ c: form.contacts, i: form.includeAdmin, d: parseDomains(domText) }) : '';
+  const planKey = form ? JSON.stringify({ c: form.contacts, i: form.includeAdmin, d: parseDomains(domText), k: (data?.corps || []).map((x) => `${x.id}:${x.vcenters}`) }) : '';
   useEffect(() => {
     if (!form || !data) return undefined;
     let alive = true;
@@ -159,8 +159,7 @@ export default function AssetMailTool() {
         {msg && <div style={{ ...NOTE, marginTop: 8, color: msg.ok ? 'var(--green)' : 'var(--red)' }}>{msg.text}{msg.reload && <> <button className="tab" type="button" onClick={() => { setMsg(null); load(); }}>새로 불러오기</button></>}</div>}
         {mailWarn && <div style={{ ...NOTE, marginTop: 6, color: 'var(--amber)' }}>{mailWarn}</div>}
         {st.loadError && <div style={{ ...NOTE, marginTop: 6, color: 'var(--red)' }}>설정 파일을 읽지 못해 저장 · 정기 발송을 멈췄습니다 — 서비스 점검에서 확인하십시오.</div>}
-        {st.stateError && <div style={{ ...NOTE, marginTop: 6, color: 'var(--red)' }}>상태 파일(처리한 회차 · 기록)을 읽지 못해 발송을 멈췄습니다 — 같은 회차를 두 번 보내지 않게. 읽히면 다시 엽니다.</div>}
-        {st.deferred && <div style={{ ...NOTE, marginTop: 6, color: 'var(--amber)' }}>다른 회차가 도는 동안 예약 회차({slotText(st.deferred.slot, data.offsetMin ?? 540)})가 와서 미뤘습니다 — 끝나면 곧바로 보냅니다.</div>}
+        {st.stateError && <div style={{ ...NOTE, marginTop: 6, color: 'var(--red)' }}>상태 파일(asset-mail-state.json · asset-mail-run-state.json — 처리한 회차 · 기록 · 진행 표지)을 읽지 못해 발송을 멈췄습니다 — 같은 회차를 두 번 보내지 않게. 읽히면 다시 엽니다.</div>}
         {st.edge && <div style={{ ...NOTE, marginTop: 6, color: 'var(--amber)' }}>이 포탈은 엣지입니다 — 메일은 메인 포탈만 보냅니다.</div>}
       </div>
 

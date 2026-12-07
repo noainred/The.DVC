@@ -378,12 +378,16 @@ async function physData(ctx) {
     const bmAll = (Array.isArray(att?.bareMetal) ? att.bareMetal : []).filter(Boolean);
     // 반증 3회차 D2: 서버 행에 법인 근거(명시 DataCenter · vCenter)가 없으면 함대 귀속(b.vcenterId — 통합 서버 인벤토리의 수동 법인 지정 · 엣지 위임 서버)으로 내려간다.
     //   '지정 없음' 수도 같은 판정 하나(bmPlace)로 센다(예전에는 넣는 판정과 세는 판정이 달라 수동 지정 서버가 어디에도 없고 경고도 없었다).
+    // 반증 4회차 E4: 순서 — 등록부의 명시 칸(datacenterId · vcenterId) → 함대 귀속(b.vcenterId — 통합 서버 인벤토리 수동 지정이 이긴다) → 서비스태그로 찾은 ESXi 의 vCenter(mappedVcenterId).
+    //   mappedVcenterId 를 함대 귀속보다 앞에 두면 '베어메탈로 수동 분류 + 다른 법인 지정' 서버가 옛 호스트의 법인 파일에 들어갔다.
     const bmPlace = (b) => {
       const s = srvOf(b);
-      const sDc = String(s?.datacenterId || '').trim(); const sVc = String(s?.vcenterId || s?.mappedVcenterId || '').trim();
+      const sDc = String(s?.datacenterId || '').trim(); const sVc = String(s?.vcenterId || '').trim();
       if (s && (sDc || sVc)) return { known: true, mine: serverInCorp(s, ctx.corp, ctx.assign) };
       const fv = String(b.vcenterId || '').trim();
-      return fv ? { known: true, mine: vcSet.has(fv) } : { known: false, mine: false };
+      if (fv) return { known: true, mine: vcSet.has(fv) };
+      const mv = String(s?.mappedVcenterId || '').trim();
+      return mv ? { known: true, mine: serverInCorp(s, ctx.corp, ctx.assign) } : { known: false, mine: false };
     };
     const bm = bmAll.filter((b) => bmPlace(b).mine);
     // 어느 법인에도 속하지 않는 베어메탈 — 어느 법인 파일에도 없다는 사실을 숫자로 밝힌다(0 이 아니다)

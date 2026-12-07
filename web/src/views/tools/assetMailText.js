@@ -16,12 +16,12 @@ export const SKIP_TEXT = Object.freeze({
   'build-failed': '일부 법인의 파일을 만들지 못했습니다.',
   initial: '포탈이 막 시작해 첫 수집이 끝나지 않아 보내지 않았습니다(빈 목록을 보내지 않음).',
   restart: '포탈이 회차 도중 재시작돼 끊겼습니다(보낸 만큼만 나갔습니다).',
-  'deferred-cancelled': '미뤄 둔 회차였는데 그 사이 예약을 끄거나 요일 · 시각을 바꿔 보내지 않았습니다.',
 });
 export const MISSED_TEXT = Object.freeze({
   down: '포탈이 꺼져 있던 동안의 회차(몰아서 보내지 않음)',
   late: '정한 시각보다 30분 넘게 늦게 확인(몰아서 보내지 않음)',
   clock: '서버 시계가 뒤로 감',
+  'busy-restart': '다른 회차가 돌던 중 포탈이 재시작돼 보내지 못함(몰아서 보내지 않음)',
 });
 export const STATE_TEXT = Object.freeze({ sent: '보냄', partial: '일부 보냄', skipped: '생략', failed: '실패', missed: '놓침', aborted: '멈춤' });
 export const STATE_TONE = Object.freeze({ sent: 'var(--green)', partial: 'var(--amber)', skipped: 'var(--amber)', failed: 'var(--red)', missed: 'var(--amber)', aborted: 'var(--amber)' });

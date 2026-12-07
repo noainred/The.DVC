@@ -2,7 +2,7 @@
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { SKIP_TEXT, STEP_TEXT, isEmail, daysText, planCount, contactIssue, settingsDirty, historyText, runningText, slotText, newContact, domainAllowed, corpLabel, parseDomains } from './assetMailText.js';
+import { SKIP_TEXT, MISSED_TEXT, STEP_TEXT, isEmail, daysText, planCount, contactIssue, settingsDirty, historyText, runningText, slotText, newContact, domainAllowed, corpLabel, parseDomains } from './assetMailText.js';
 
 const R = await import('../../../../server/src/assetmail/rules.js');
 const M = await import('../../../../server/src/isidu/mailRules.js');
@@ -11,6 +11,9 @@ const D = await import('../../../../server/src/isidu/digestRules.js');
 describe('서버 사본 대조', () => {
   it('보내지 않은 사유 글자가 서버 SKIP_CODES 와 1:1', () => {
     expect(Object.keys(SKIP_TEXT).sort()).toEqual([...R.SKIP_CODES].sort());
+  });
+  it('놓친 회차 사유 글자가 서버 MISSED_CODES 와 1:1', () => {
+    expect(Object.keys(MISSED_TEXT).sort()).toEqual([...R.MISSED_CODES].sort());
   });
   it('진행 단계 글자가 서버 build.js 의 파일 빌더 키와 1:1(소스에서 뽑아 대조 — build.js 는 store 를 불러 vitest 에서 띄우지 않는다)', () => {
     const src = fs.readFileSync(fileURLToPath(new URL('../../../../server/src/assetmail/build.js', import.meta.url)), 'utf8');
