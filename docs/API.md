@@ -159,8 +159,8 @@ FinOps·이상탐지·예측·토폴로지·ChatOps. 마운트에서 `requirePer
 | POST | `/capacity-report` | `requireCentral` | [server/src/routes/central.js:660](../server/src/routes/central.js#L660) |
 | GET | `/capture-jobs` | `requireCentral` | [server/src/routes/central/opsRoutes.js:302](../server/src/routes/central/opsRoutes.js#L302) |
 | POST | `/capture-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:307](../server/src/routes/central/opsRoutes.js#L307) |
-| POST | `/curuser` | `requireCentral` | [server/src/routes/central.js:1323](../server/src/routes/central.js#L1323) |
-| GET | `/curuser-config` | `requireCentral` | [server/src/routes/central.js:1421](../server/src/routes/central.js#L1421) |
+| POST | `/curuser` | `requireCentral` | [server/src/routes/central.js:1406](../server/src/routes/central.js#L1406) |
+| GET | `/curuser-config` | `requireCentral` | [server/src/routes/central.js:1504](../server/src/routes/central.js#L1504) |
 | POST | `/cvp-cfg` | `requireCentral` | [server/src/routes/central/cvpIsiduRoutes.js:82](../server/src/routes/central/cvpIsiduRoutes.js#L82) |
 | GET | `/cvp-config` | `requireCentral` | [server/src/routes/central/cvpIsiduRoutes.js:24](../server/src/routes/central/cvpIsiduRoutes.js#L24) |
 | POST | `/cvp-data` | `requireCentral` | [server/src/routes/central/cvpIsiduRoutes.js:164](../server/src/routes/central/cvpIsiduRoutes.js#L164) |
@@ -170,16 +170,16 @@ FinOps·이상탐지·예측·토폴로지·ChatOps. 마운트에서 `requirePer
 | GET | `/disk-bad-job` | `requireCentral` | [server/src/routes/central/storageRoutes.js:151](../server/src/routes/central/storageRoutes.js#L151) |
 | GET | `/edge-log-jobs` | `requireCentral` | [server/src/routes/central/storageRoutes.js:189](../server/src/routes/central/storageRoutes.js#L189) |
 | POST | `/edge-log-result` | `requireCentral` | [server/src/routes/central/storageRoutes.js:196](../server/src/routes/central/storageRoutes.js#L196) |
-| POST | `/fleet` | `requireCentral` | [server/src/routes/central.js:1497](../server/src/routes/central.js#L1497) |
+| POST | `/fleet` | `requireCentral` | [server/src/routes/central.js:1580](../server/src/routes/central.js#L1580) |
 | POST | `/focus-mon/sync` | `requireCentral` | [server/src/routes/central.js:646](../server/src/routes/central.js#L646) |
-| GET | `/gpu-guest-config` | `requireCentral` | [server/src/routes/central.js:1733](../server/src/routes/central.js#L1733) |
-| POST | `/gpu-guest-data` | `requireCentral` | [server/src/routes/central.js:1650](../server/src/routes/central.js#L1650) |
+| GET | `/gpu-guest-config` | `requireCentral` | [server/src/routes/central.js:1816](../server/src/routes/central.js#L1816) |
+| POST | `/gpu-guest-data` | `requireCentral` | [server/src/routes/central.js:1733](../server/src/routes/central.js#L1733) |
 | POST | `/guest-disk` | `requireCentral` | [server/src/routes/central.js:1148](../server/src/routes/central.js#L1148) |
 | GET | `/health-probe` | `requireCentral` | [server/src/routes/central/opsRoutes.js:474](../server/src/routes/central/opsRoutes.js#L474) |
-| GET | `/idrac-scan-jobs` | `requireCentral` | [server/src/routes/central.js:1570](../server/src/routes/central.js#L1570) |
-| POST | `/idrac-scan-progress` | `requireCentral` | [server/src/routes/central.js:1580](../server/src/routes/central.js#L1580) |
-| POST | `/idrac-scan-result` | `requireCentral` | [server/src/routes/central.js:1592](../server/src/routes/central.js#L1592) |
-| POST | `/inv-live` | `requireCentral` | [server/src/routes/central.js:1193](../server/src/routes/central.js#L1193) |
+| GET | `/idrac-scan-jobs` | `requireCentral` | [server/src/routes/central.js:1653](../server/src/routes/central.js#L1653) |
+| POST | `/idrac-scan-progress` | `requireCentral` | [server/src/routes/central.js:1663](../server/src/routes/central.js#L1663) |
+| POST | `/idrac-scan-result` | `requireCentral` | [server/src/routes/central.js:1675](../server/src/routes/central.js#L1675) |
+| POST | `/inv-live` | `requireCentral` | [server/src/routes/central.js:1224](../server/src/routes/central.js#L1224) |
 | POST | `/inventory` | `requireCentral` | [server/src/routes/central.js:1000](../server/src/routes/central.js#L1000) |
 | GET | `/ip-scan-assignment` | `requireCentral` | [server/src/routes/central/opsRoutes.js:380](../server/src/routes/central/opsRoutes.js#L380) |
 | POST | `/ip-scan-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:399](../server/src/routes/central/opsRoutes.js#L399) |
@@ -189,8 +189,8 @@ FinOps·이상탐지·예측·토폴로지·ChatOps. 마운트에서 `requirePer
 | GET | `/link-check-config` | `requireCentral` | [server/src/routes/central/opsRoutes.js:519](../server/src/routes/central/opsRoutes.js#L519) |
 | GET | `/log-queries` | `requireCentral` | [server/src/routes/central/opsRoutes.js:274](../server/src/routes/central/opsRoutes.js#L274) |
 | POST | `/log-query-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:282](../server/src/routes/central/opsRoutes.js#L282) |
-| POST | `/os-scan` | `requireCentral` | [server/src/routes/central.js:1458](../server/src/routes/central.js#L1458) |
-| GET | `/os-scan-config` | `requireCentral` | [server/src/routes/central.js:1447](../server/src/routes/central.js#L1447) |
+| POST | `/os-scan` | `requireCentral` | [server/src/routes/central.js:1541](../server/src/routes/central.js#L1541) |
+| GET | `/os-scan-config` | `requireCentral` | [server/src/routes/central.js:1530](../server/src/routes/central.js#L1530) |
 | POST | `/part-faults` | `requireCentral` | [server/src/routes/central/storageRoutes.js:121](../server/src/routes/central/storageRoutes.js#L121) |
 | GET | `/partfault-config` | `requireCentral` | [server/src/routes/central/storageRoutes.js:226](../server/src/routes/central/storageRoutes.js#L226) |
 | GET | `/pdu-config` | `requireCentral` | [server/src/routes/central/pduSanRoutes.js:39](../server/src/routes/central/pduSanRoutes.js#L39) |
@@ -221,8 +221,8 @@ FinOps·이상탐지·예측·토폴로지·ChatOps. 마운트에서 `requirePer
 | POST | `/veeam-run-result` | `requireCentral` | [server/src/routes/central/opsRoutes.js:170](../server/src/routes/central/opsRoutes.js#L170) |
 | POST | `/vm-clone-report` | `requireCentral` | [server/src/routes/central/opsRoutes.js:338](../server/src/routes/central/opsRoutes.js#L338) |
 | GET | `/vm-clone-sync` | `requireCentral` | [server/src/routes/central/opsRoutes.js:322](../server/src/routes/central/opsRoutes.js#L322) |
-| POST | `/vmseries` | `requireCentral` | [server/src/routes/central.js:1263](../server/src/routes/central.js#L1263) |
-| GET | `/vmseries-config` | `requireCentral` | [server/src/routes/central.js:1482](../server/src/routes/central.js#L1482) |
+| POST | `/vmseries` | `requireCentral` | [server/src/routes/central.js:1346](../server/src/routes/central.js#L1346) |
+| GET | `/vmseries-config` | `requireCentral` | [server/src/routes/central.js:1565](../server/src/routes/central.js#L1565) |
 
 ## `/api/upgrade`
 
@@ -1490,10 +1490,10 @@ Prometheus/OTel 익스포터(선택 토큰).
 | GET | `/tools/migration-readiness` | 권한 `tools` | [server/src/routes/api/migrationReadiness.js:34](../server/src/routes/api/migrationReadiness.js#L34) |
 | GET | `/tools/migration-readiness.csv` | 권한 `data.csv`, `tools` | [server/src/routes/api/migrationReadiness.js:38](../server/src/routes/api/migrationReadiness.js#L38) |
 | GET | `/tools/network-check` | 권한 `tools` | [server/src/routes/api/checksLogs.js:258](../server/src/routes/api/checksLogs.js#L258) |
-| GET | `/tools/offline-export` | 역할 `admin` · 권한 `tools` | [server/src/routes/api/offlineExport.js:45](../server/src/routes/api/offlineExport.js#L45) |
-| DELETE | `/tools/offline-export/gen` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` · `requireSettingsOwner` | [server/src/routes/api/offlineExport.js:144](../server/src/routes/api/offlineExport.js#L144) |
-| PUT | `/tools/offline-export/settings` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` · `requireSettingsOwner` | [server/src/routes/api/offlineExport.js:133](../server/src/routes/api/offlineExport.js#L133) |
-| POST | `/tools/offline-export/zip` | 역할 `admin` · 권한 `tools`, `data.csv` | [server/src/routes/api/offlineExport.js:83](../server/src/routes/api/offlineExport.js#L83) |
+| GET | `/tools/offline-export` | 역할 `admin` · 권한 `tools` | [server/src/routes/api/offlineExport.js:55](../server/src/routes/api/offlineExport.js#L55) |
+| DELETE | `/tools/offline-export/gen` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` · `requireSettingsOwner` | [server/src/routes/api/offlineExport.js:157](../server/src/routes/api/offlineExport.js#L157) |
+| PUT | `/tools/offline-export/settings` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` · `requireSettingsOwner` | [server/src/routes/api/offlineExport.js:146](../server/src/routes/api/offlineExport.js#L146) |
+| POST | `/tools/offline-export/zip` | 역할 `admin` · 권한 `tools`, `data.csv` | [server/src/routes/api/offlineExport.js:96](../server/src/routes/api/offlineExport.js#L96) |
 | GET | `/tools/orphan-vmdk` | 권한 `tools` | [server/src/routes/api/toolsCapacity.js:2045](../server/src/routes/api/toolsCapacity.js#L2045) |
 | GET | `/tools/orphan-vmdk/datastores` | 권한 `tools` | [server/src/routes/api/toolsCapacity.js:2009](../server/src/routes/api/toolsCapacity.js#L2009) |
 | GET | `/tools/os-security` | — | [server/src/routes/api/osSecurity.js:87](../server/src/routes/api/osSecurity.js#L87) |

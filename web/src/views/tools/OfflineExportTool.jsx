@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { fetchJson, putJson, delJson, postDownload, canCsv, CSV_DENIED_NOTE } from '../../api.js';
 import { Loading, ErrorBox } from '../../components/ui.jsx';
+import { requireChanged } from '../changeResult.js';   // putJson · delJson 은 400 · 409 를 던지지 않고 본문을 돌려준다 — 실패 본문을 성공으로 읽지 않게(audit2727e)
 import { STable } from '../../components/STable.jsx';
 import Select from '../../components/Select.jsx';
 import {
@@ -81,7 +82,7 @@ export default function OfflineExportTool() {
     try {
       const num = (v) => (String(v ?? '').trim() === '' ? v : Number(v));
       const body = { ...form, ...Object.fromEntries(SETTING_KEYS.filter(([k]) => k !== 'dailyTime').map(([k]) => [k, num(form[k])])) };
-      const r = await putJson('/tools/offline-export/settings', { settings: body, rev: st.rev });
+      const r = requireChanged(await putJson('/tools/offline-export/settings', { settings: body, rev: st.rev }), '보관 설정을 저장하지 못했습니다.');
       setForm({ ...r.settings }); setMsg({ ok: true, text: '보관 설정을 저장했습니다.' });
       await load();
     } catch (e) { setMsg({ ok: false, text: e.message }); }
@@ -90,7 +91,7 @@ export default function OfflineExportTool() {
   const removeGen = async (row, g) => {
     if (!window.confirm(`${row.name} 의 ${genLabel(g, off)} 세대를 지웁니다. 되돌릴 수 없습니다 — 계속할까요?`)) return;
     setBusy(`del:${g.id}`); setMsg(null);
-    try { await delJson(`/tools/offline-export/gen?vcenterId=${encodeURIComponent(row.id)}&id=${encodeURIComponent(g.id)}`); setMsg({ ok: true, text: '세대를 지웠습니다.' }); await load(); }
+    try { requireChanged(await delJson(`/tools/offline-export/gen?vcenterId=${encodeURIComponent(row.id)}&id=${encodeURIComponent(g.id)}`), '세대를 지우지 못했습니다.'); setMsg({ ok: true, text: '세대를 지웠습니다.' }); await load(); }
     catch (e) { setMsg({ ok: false, text: e.message }); }
     finally { setBusy(''); }
   };

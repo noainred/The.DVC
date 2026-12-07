@@ -19,6 +19,7 @@ import { config } from '../config.js';
 import { store } from '../store.js';
 import { atomicWriteFileSync } from '../util/atomicWrite.js';
 import { makeJsonFileLoader } from '../util/jsonFileLoad.js';
+import { inRetryWindow } from '../util/jsonFileRead.js';
 import { isMockVcenter } from '../mock/generator.js';
 import { unreadVcenterReasons } from '../metrics/unreadVcenters.js';
 import { snapshotFrozenByStop } from '../metrics/sampler.js';   // 긴급중단으로 얼어 있는 스냅샷(중단 중 + 푼 뒤 다음 병합 전) — 판정 사본 금지(perf-db.md)
@@ -169,8 +170,9 @@ export async function archiveTick(now = Date.now(), { snap: snapIn = null } = {}
           //   쓰기 하한(반증 4회차 4-1): **이 갈래가** 최근본을 쓴 지 FAIL_CONFIRM_MS 안이면 다시 쓰지 않는다 — 깜빡이는 vCenter 가 깜빡일 때마다 한 벌을 통째로 다시 썼다.
           //   기준은 '끊김 갈래의 직전 쓰기'(e.oldWriteAt)다 — '아무 최근본 쓰기' 로 재면 정상 틱 직후(10분 안)의 첫 끊김이 lastGood 을 굳히지 못했다(반증 5회차 5-1).
           //   정상 기간 뒤의 첫 끊김은 늘 쓰고, 잇따른 깜빡임만 10분에 한 번으로 묶인다.
+          //   시계가 뒤로 가면(지금 < 직전 쓰기) 하한을 풀고 쓴다 — 공용 판정 inRetryWindow(시각이 창 앞이면 지난 것으로 · leftover128 A0)
           const oldW = e.oldWriteAt;
-          const throttled = oldW != null && oldW <= now + CLOCK_TOL_MS && now - oldW < FAIL_CONFIRM_MS;
+          const throttled = oldW != null && inRetryWindow(now, oldW + FAIL_CONFIRM_MS, FAIL_CONFIRM_MS);
           if (st.state === 'old' && st.at != null && (!latest || st.at > (latest.at ?? -Infinity)) && !throttled) {
             const d = latest ? dropOf(latest, { vms: g.vms.length, hosts: g.hosts.length }, s.dropPct) : null;
             if (d && !e.gens.some((x) => x.kind === 'drop' && x.at === latest.at)) {
