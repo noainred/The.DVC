@@ -1,6 +1,6 @@
 # 설계: 법인 인프라 자산 주간 메일
 
-작성 2026-12-07 · 상태 **시안(컨펌 대기 — 구현 전)** · 시안 캔버스: https://claude.ai/artifact/5BhKqQnrtCzQEioFS73KmT
+작성 2026-12-07 · 상태 **컨펌됨 2026-12-07(‘구현해, 한번에 전체’ · 검증 수준 ‘전체 검증’) — 구현 대기(Opus 전환 후)** · 시안 캔버스: https://claude.ai/artifact/5BhKqQnrtCzQEioFS73KmT
 (아트보드 10장 — 이 폴더의 `*.dc.html` 이 같은 내용의 레퍼런스. 법인명·수치·주소는 가상이고 색은 `web/src/styles.css` `:root` 토큰.)
 
 ## 1. 요구 (사용자 요청 2026-12-07)
