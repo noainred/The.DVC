@@ -822,7 +822,7 @@ test('⑪-6 N9 — 다른 일이 도는 동안 온 예약 회차는 끝난 뒤 �
     assert.equal(S.assetMailStatus().lastSlot, null, '바쁜 동안 회차를 쓰지 않는다');
     assert.equal((S.assetMailStatus().blocked?.slot ?? null), slot, '바쁜 동안 본 회차를 막힌 회차로 남긴다');
     assert.equal(JSON.parse(fs.readFileSync(path.join(TMP, 'asset-mail-run-state.json'), 'utf8')).blocked.slot, slot, '진행 표지 파일에(재시작해도 사유를 안다)');
-    assert.deepEqual(S.assetMailStatus().blocked, { slot, by: 'download', until: slot + S.LATE_BUSY_MAX_MS, phase: 'busy' }, '화면 안내 — 막은 일 · 상한 · 지금 바쁨(6회차 G2 · 7회차 H1)');
+    assert.deepEqual(S.assetMailStatus(slot + 41 * 60_000).blocked, { slot, by: 'download', until: slot + S.LATE_BUSY_MAX_MS, outlook: 'wait' }, '화면 안내 — 막은 일 · 상한 · 끝나면 보냄(6회차 G2 · 8회차 전망)');
   } finally { S._setBusyForTest(false); }
   const t = await S.assetMailTick(slot + 41 * 60_000);
   assert.equal(t.action, 'send'); assert.equal(t.late, true); assert.equal(t.result.state, 'sent', JSON.stringify(t.result));
@@ -1314,19 +1314,55 @@ test('⑮-3 R3 — 재시작 뒤 유예 안에 떴지만 첫 수집을 기다리
   }
 });
 
-test('⑮-4 H1 · H2 — 상태의 막힌 회차 phase: 바쁜 일이 끝나고 시계가 그 회차 앞이면 clock · 재시작 전 표지는 restart(첫 틱 전) · 처리하면 없음', async () => {
+test('⑮-4 H1 · H2 · J1~J4(8회차 재설계) — 막힌 회차 전망은 틱과 같은 판정(blockedOutlook): 바쁨 · 재시작 · 시계 · 엣지 조합이 실제 틱 결과와 같다', async () => {
+  const { blockedOutlook, LATE_BUSY_MAX_MS } = await import('../src/assetmail/service.js');
+  const H = 3600_000; const S0 = 1_800_000_000_000; const B = 1_700_000_000_000; const OLD = B - 5;
+  const mine = { slot: S0, at: S0 + 60_000, boot: B, by: 'download' };
+  const old = { ...mine, boot: OLD };
+  const o = (now, extra = {}) => ({ busy: false, lastSlot: null, now, bootAt: B, ...extra });
+  const send = { action: 'send', slot: S0 }; const late = { action: 'missed', slot: S0, count: 1 };
+  assert.deepEqual(blockedOutlook(mine, late, o(S0 + H, { busy: true })), { outlook: 'wait' }, '바쁨 · 12시간 안 → 끝나면 보냄');
+  assert.deepEqual(blockedOutlook(mine, late, o(S0 + LATE_BUSY_MAX_MS + 1, { busy: true })), { outlook: 'miss', code: 'busy-late' });
+  assert.deepEqual(blockedOutlook(old, send, o(S0 + 10 * 60_000, { busy: true })), { outlook: 'wait' }, 'G1 — 유예 안 바쁜 틱은 표지를 이 프로세스로 고쳐 쓴다');
+  assert.deepEqual(blockedOutlook(old, late, o(S0 + 50 * 60_000, { busy: true })), { outlook: 'miss', code: 'busy-restart' }, 'J2 — 유예가 지난 이전 프로세스 표지는 바빠도 놓침');
+  assert.deepEqual(blockedOutlook(old, late, o(S0 + 50 * 60_000)), { outlook: 'miss', code: 'busy-restart' }, 'H2 — 재시작 직후 첫 틱 전');
+  assert.deepEqual(blockedOutlook(old, send, o(S0 + 10 * 60_000)), { outlook: 'send' }, '재시작이 유예 안 — 곧 보냄');
+  assert.deepEqual(blockedOutlook(old, { action: 'none' }, o(S0 - 2 * H)), { outlook: 'clock' }, 'J1 — 이전 프로세스 표지라도 시계가 회차 앞이면 clock');
+  assert.deepEqual(blockedOutlook(mine, { action: 'none' }, o(S0 - 2 * H)), { outlook: 'clock' }, 'H1');
+  assert.deepEqual(blockedOutlook(mine, late, o(S0 + 40 * 60_000)), { outlook: 'send' }, 'J3 — 바쁜 일이 끝나고 틱 전(곧 보냄 — 화면은 계속 읽는다)');
+  assert.equal(blockedOutlook(old, late, o(S0 + H, { edge: true })), null, 'J4 — 엣지는 싣지 않는다');
+  assert.equal(blockedOutlook(mine, { action: 'none' }, o(S0 + H, { lastSlot: S0 })), null, '이미 처리');
+  assert.deepEqual(blockedOutlook(mine, { action: 'none' }, o(S0 + H, { since: S0 + 10 * 60_000 })), { outlook: 'miss', code: 'schedule-changed' });
+  // 실제 서비스 — 전망이 틱 결과와 같다
   let S = await setup();
   let { slot } = await dueSchedule(S);
   S._setBusyForTest(true); await S.assetMailTick(slot + 60_000); S._setBusyForTest(false);
-  assert.equal(S.assetMailStatus(slot - 2 * 3600_000).blocked.phase, 'clock', '시계가 회차 앞 — 바쁘지 않은데 기다리는 중이라 하지 않는다');
-  assert.equal(S.assetMailStatus(slot + 2 * 60_000).blocked.phase, 'pending');
+  assert.equal(S.assetMailStatus(slot - 2 * 3600_000).blocked.outlook, 'clock', '바쁘지 않은데 기다리는 중이라 하지 않는다');
+  assert.equal(S.assetMailStatus(slot + 2 * 60_000).blocked.outlook, 'send');
   S = await setup();
   ({ slot } = await dueSchedule(S));
   const boot0 = S._bootAtForTest();
-  writeJson('asset-mail-run-state.json', { running: null, blocked: { slot, at: slot + 60_000, boot: boot0 - 1, by: 'download' } });
+  writeJson('asset-mail-run-state.json', { running: null, blocked: { slot, at: slot + 60_000, boot: boot0 - 1, by: 'manual' } });
   S._resetForTest();
-  assert.equal(S.assetMailStatus(slot + 50 * 60_000).blocked.phase, 'restart', '첫 틱 전 — 재시작 전 표지');
-  const t = await S.assetMailTick(slot + 50 * 60_000);
-  assert.equal(t.reason, 'busy-restart');
-  assert.equal(S.assetMailStatus(slot + 51 * 60_000).blocked, null);
+  S._setBusyForTest(true);
+  try {
+    const v = S.assetMailStatus(slot + 50 * 60_000).blocked;
+    assert.deepEqual([v.outlook, v.code, v.by], ['miss', 'busy-restart', 'download'], `J2 — 막은 일은 지금 바쁜 일: ${JSON.stringify(v)}`);
+    await S.assetMailTick(slot + 50 * 60_000);
+  } finally { S._setBusyForTest(false); }
+  const t = await S.assetMailTick(slot + 51 * 60_000);
+  assert.equal(t.reason, 'busy-restart', '전망과 같은 결과');
+  assert.equal(S.assetMailStatus(slot + 52 * 60_000).blocked, null);
+  // 상태 파일을 못 읽는 동안은 싣지 않는다(믿을 수 없다 · 화면이 폴링하지 않게)
+  S = await setup();
+  ({ slot } = await dueSchedule(S));
+  S._setBusyForTest(true); await S.assetMailTick(slot + 60_000); S._setBusyForTest(false);
+  const RUN = path.join(TMP, 'asset-mail-run-state.json');
+  fs.rmSync(RUN); fs.mkdirSync(RUN);
+  const { _setJsonFileLoadClockForTest } = await import('../src/util/jsonFileLoad.js');
+  try {
+    S._resetForTest();
+    const st = S.assetMailStatus(slot + 2 * 60_000);
+    assert.ok(st.stateError); assert.equal(st.blocked, null);
+  } finally { _setJsonFileLoadClockForTest(null); fs.rmSync(RUN, { recursive: true }); }
 });

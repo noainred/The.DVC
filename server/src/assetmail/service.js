@@ -265,6 +265,22 @@ export function blockedDecision(blocked, plan, { lastSlot = null, since = null, 
   // 판정이 그 회차를 더는 보지 않는다(일정을 바꾸거나 껐다 — since 가 그 뒤로 · 요일 · 시각이 바뀜) — 조용히 버리지 않는다(F2)
   return { act: 'missed', code: 'schedule-changed', recompute: false };
 }
+/** 바쁜 틱이 표지를 이 프로세스 것으로 (고쳐) 쓰는가 — 그 회차를 '보낼 차례' 로 볼 때(G1). 틱 · 화면 전망이 같은 규칙을 쓴다. */
+const blockedRewrites = (blocked, plan, bootAt) => plan?.action === 'send' && (blocked?.slot !== plan.slot || blocked.boot !== bootAt);
+/**
+ * 막힌 회차의 전망(화면 안내 · 폴링) — **틱과 같은 판정(blockedDecision)에 같은 입력을 넣어** 낸다(반증 8회차 재설계: 상태가 판정을 따로 흉내 내
+ * phase 가 실제 동작과 어긋났다 — J1~J4). 바쁘면 '지금 끝났다면' 의 판정(바쁜 틱이 고쳐 쓸 표지로)을 본다.
+ * @returns {null|{ outlook:'wait'|'send'|'miss'|'clock', code?:string }} wait = 바쁜 일이 끝나면 보냄 · send = 곧 보냄 · miss = 놓침으로 적음(code) · clock = 시계가 그 회차 앞
+ */
+export function blockedOutlook(blocked, plan, { busy = false, edge = false, lastSlot = null, since = null, now = Date.now(), bootAt = BOOT_AT } = {}) {
+  if (!blocked || edge) return null;                                          // 엣지는 틱이 표지를 다루지 않는다(J4)
+  const b = busy && blockedRewrites(blocked, plan, bootAt) && blocked.slot === plan.slot ? { ...blocked, boot: bootAt } : blocked;
+  const d = blockedDecision(b, plan, { lastSlot, since, now, bootAt });
+  if (!d) return blocked.slot > now ? { outlook: 'clock' } : null;             // 시계 역행 · rebase(다음 틱이 표지를 지운다)
+  if (d.act === 'drop') return null;
+  if (d.act === 'send') return { outlook: busy ? 'wait' : 'send' };
+  return { outlook: 'miss', code: d.code };
+}
 
 const adminTo = () => { try { return loadMailCfg().defaultTo || []; } catch { return []; } };
 /** 첫 수집 전(기동 직후 빈 스냅샷 · 골격)인가 — store.beforeFirstCollection 이 없으면 initial 표지로. */
@@ -512,7 +528,7 @@ export async function assetMailTick(now = Date.now()) {
         if (d?.act === 'missed') noteBlockedMissed(st, d.code);   // 앞서 막힌 회차 뒤에 새 회차가 왔다 — 앞 회차는 놓침(몰아서 보내지 않는다)
         // 같은 회차라도 이전 프로세스가 남긴 표지면 이 프로세스로 고쳐 쓴다 — 이 프로세스가 직접 막은 회차를 '재시작으로 못 보냄' 으로 버리지 않게(6회차 G1)
         const by = _dl ? 'download' : _run?.kind === 'manual' ? 'manual' : 'run';
-        if (st.blocked?.slot !== plan.slot || st.blocked.boot !== BOOT_AT) { st.blocked = { slot: plan.slot, at: now, boot: BOOT_AT, by }; saveRun(); }
+        if (blockedRewrites(st.blocked, plan, BOOT_AT)) { st.blocked = { slot: plan.slot, at: now, boot: BOOT_AT, by }; saveRun(); }
       }
       _lastTick = { at: now, action: 'busy' }; return { action: 'busy' };
     }
@@ -569,7 +585,18 @@ export async function assetMailTick(now = Date.now()) {
   } finally { _ticking = false; }
 }
 
-const blockedPhase = (b, now) => (_run || _dl ? 'busy' : b.boot !== BOOT_AT ? 'restart' : b.slot > now ? 'clock' : 'pending');
+/** 지금 바쁜 일의 종류(막은 일 표시). */
+const busyBy = () => (_dl ? 'download' : _run?.kind === 'manual' ? 'manual' : 'run');
+/** 화면용 막힌 회차 — 상태 파일을 못 읽는 동안은 싣지 않는다(믿을 수 없다 · 폴링하지 않게). 전망은 틱과 같은 판정(blockedOutlook). */
+function blockedView(st, s, now) {
+  if (!st.blocked || _stateErr) return null;
+  const busy = !!(_run || _dl);
+  const plan = planDigestTick({ digest: scheduleOf(s), state: st, now, bootAt: BOOT_AT });
+  const o = blockedOutlook(st.blocked, plan, { busy, edge: isEdge(), lastSlot: st.lastSlot, since: s.since, now });
+  if (!o) return null;
+  const code = o.code === 'busy-restart' && _waitInitial === st.blocked.slot ? 'initial' : o.code;
+  return { slot: st.blocked.slot, by: busy ? busyBy() : st.blocked.by, until: st.blocked.slot + LATE_BUSY_MAX_MS, outlook: o.outlook, ...(code ? { code } : {}) };
+}
 /** 화면용 상태(주소 없음 — 개수만). */
 export function assetMailStatus(now = Date.now()) {
   const loadError = assetMailLoadError();
@@ -587,9 +614,8 @@ export function assetMailStatus(now = Date.now()) {
     stateError: _stateErr ? { at: _stateErr.at } : null,
     registryError: cs.error ? { readError: !!cs.error.readError } : null,
     busy: !!(_run || _dl),
-    // 막힌 회차(바쁜 일이 끝나면 보낼 예약 회차) — 화면이 알린다(6회차 G2). until = 늦게라도 보내는 상한 · phase = 지금 무엇을 기다리나(7회차 H1 · H2 —
-    //   바쁘지 않은데 '기다리는 중' 이라 하지 않게): busy(바쁜 일이 도는 중) · restart(재시작 전 표지 — 다음 틱이 보낼지 놓침인지 정한다) · clock(시계가 그 회차 앞) · pending(곧 판정)
-    blocked: st.blocked ? { slot: st.blocked.slot, by: st.blocked.by, until: st.blocked.slot + LATE_BUSY_MAX_MS, phase: blockedPhase(st.blocked, now) } : null,
+    // 막힌 회차(바쁜 일이 끝나면 보낼 예약 회차) — 화면이 알린다(6회차 G2 · 8회차 재설계: 전망은 틱과 같은 판정). until = 늦게라도 보내는 상한
+    blocked: blockedView(st, s, now),
     downloading: _dl,
     plan: plan ? { corps: plan.corps.length, corpsTotal: cs.corps.length, corpsWithVc: reachable, summaryTo: plan.summaryTo.length, mails: plannedMailCount(plan), unknownCorpContacts: plan.unknownCorpContacts,
       disabled: plan.disabled, blockedDomain: plan.blockedDomain, corpsWithoutOwn: plan.corpsWithoutOwn.length,

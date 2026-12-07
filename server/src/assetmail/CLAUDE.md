@@ -34,9 +34,10 @@
   12시간 넘음 · 다음 회차가 먼저 옴 = 'busy-late' · 판정이 그 회차를 더는 안 봄(끄기 · 요일 · 시각 바꿈 — since) = 'schedule-changed'(조용히 버리지 않는다) ·
   이미 처리한 회차면 표지만 지움 · 시계가 그 회차 앞으로 가면 둔다. 상태 파일 오류 중의 바쁜 틱은 아무것도 남기지 않는다(오류 판정이 먼저 — F1).
   since 가 그 회차 뒤면 다음 회차가 와도 'schedule-changed'(6회차 R2) · 바쁜 틱은 이전 프로세스 표지를 이 프로세스로 고쳐 쓴다(G1) · 첫 수집 대기(wait-initial)로
-  기다리다 넘긴 회차는 'initial'(R3) · 기록 사유 뒤에 막은 일(내려받기 · 지금 보내기 · 다른 회차 — R1) · 화면은 상태 `blocked`(회차 · 막은 일 · 상한 · `phase`)를
-  phase 대로만 안내하고(busy 일 때만 '기다리는 중' — 시계 역행 clock · 재시작 전 표지 restart · 판정 대기 pending 은 다른 문구 · 7회차 H1 · H2)
-  `watchingStatus`(도는 중 · busy · restart)일 때만 공용 `usePolling` 으로 다시 읽는다(G2 · 수제 setInterval 금지 — 스윕 WEB2613-09).
+  기다리다 넘긴 회차는 'initial'(R3) · 기록 사유 뒤에 막은 일(내려받기 · 지금 보내기 · 다른 회차 — R1) · 화면은 상태 `blocked`(회차 · 막은 일 · 상한 · `outlook`)를
+  전망대로만 안내한다 — **전망은 틱과 같은 판정**(`blockedOutlook` = `blockedDecision` 에 같은 입력 · 바쁘면 '지금 끝났다면' · 바쁜 틱의 표지 고쳐 쓰기 규칙 `blockedRewrites` 공유)
+  wait(끝나면 보냄) · send(곧 보냄) · miss(놓침 · code) · clock(시계가 회차 앞). 상태가 판정을 따로 흉내 낸 phase(7회차)는 실제 동작과 4번 어긋났다(8회차 J1~J4 — 재설계).
+  엣지 · 상태 파일 오류 중에는 싣지 않는다. `watchingStatus`(도는 중 · wait · send · miss)일 때만 공용 `usePolling` 으로 다시 읽는다(G2 · 수제 setInterval 금지 — 스윕 WEB2613-09).
   도는 동안 진행 표지(`running` · 보낸 통 수)와 막힌 회차는 **작은 별도 파일**(`asset-mail-run-state.json` — 상태 파일 0.5MB 를 메일마다 다시 쓰지 않는다 · 3회차 D8)에 쓰고,
   다음 기동이 진행 표지를 '중단(재시작)' 기록으로 바꾼다(N12 — 같은 startedAt 은 한 번). 진행 표지만으로 그 뒤 회차를 'busy-restart' 로 적지 않는다(오래 꺼져 있었으면 'down' — F3).
   상태 · 진행 표지 파일을 못 읽으면 쓰지도 보내지도 않고, 지금 보내기는 시작 전에 거절한다(D7).

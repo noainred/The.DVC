@@ -108,23 +108,23 @@ describe('화면 규칙', () => {
   });
   it('막힌 회차 안내(반증 6회차 G2) — 회차 · 막은 일 · 상한(서버 값)을 밝힌다 · 없으면 빈 글자', () => {
     const slot = Date.UTC(2026, 11, 6, 23, 0);
-    const t = blockedText({ slot, by: 'download', until: slot + 12 * 3600_000, phase: 'busy' }, 540);
+    const t = blockedText({ slot, by: 'download', until: slot + 12 * 3600_000, outlook: 'wait' }, 540);
     expect(t).toContain('2026-12-07 08:00 예약 회차가 압축 파일 내려받기 때문에 기다리는 중');
     expect(t).toContain('2026-12-07 20:00 까지');
-    expect(blockedText({ slot, by: '???', until: slot, phase: 'busy' }, 540)).toContain('다른 회차 때문에');
+    expect(blockedText({ slot, by: '???', until: slot, outlook: 'wait' }, 540)).toContain('다른 회차 때문에');
     expect(blockedText(null)).toBe('');
-    // 7회차 H1 · H2 — 바쁘지 않으면 '기다리는 중' · '곧바로 보냅니다' 라고 하지 않는다
-    for (const phase of ['restart', 'clock', 'pending', undefined]) {
-      const x = blockedText({ slot, by: 'download', until: slot, phase }, 540);
-      expect(x, String(phase)).not.toContain('기다리는 중'); expect(x, String(phase)).not.toContain('곧바로 보냅니다');
+    // 8회차 재설계 — 서버 전망(틱과 같은 판정)대로만: 기다림(wait)이 아니면 '기다리는 중 · 곧바로 보냅니다' 라고 하지 않는다
+    for (const outlook of ['send', 'miss', 'clock', undefined]) {
+      const x = blockedText({ slot, by: 'download', until: slot, outlook, code: 'busy-restart' }, 540);
+      expect(x, String(outlook)).not.toContain('기다리는 중'); expect(x, String(outlook)).not.toContain('곧바로 보냅니다');
     }
-    expect(blockedText({ slot, by: 'download', until: slot, phase: 'restart' }, 540)).toContain('재시작되기 전에 압축 파일 내려받기 때문에 막혔습니다');
-    expect(blockedText({ slot, by: 'run', until: slot, phase: 'clock' }, 540)).toContain('서버 시계가 그 시각 앞으로');
+    expect(blockedText({ slot, by: 'download', until: slot, outlook: 'miss', code: 'busy-restart' }, 540)).toContain(`놓침으로 기록합니다(${MISSED_TEXT['busy-restart']})`);
+    expect(blockedText({ slot, by: 'run', until: slot, outlook: 'clock' }, 540)).toContain('서버 시계가 그 시각 앞으로');
+    expect(blockedText({ slot, by: 'run', until: slot, outlook: 'send' }, 540)).toContain('곧 보냅니다');
     expect(watchingStatus({ running: { kind: 'manual' } })).toBe(true);
-    expect(watchingStatus({ blocked: { phase: 'busy' } })).toBe(true);
-    expect(watchingStatus({ blocked: { phase: 'restart' } })).toBe(true);
-    expect(watchingStatus({ blocked: { phase: 'clock' } })).toBe(false);
-    expect(watchingStatus({ blocked: { phase: 'pending' } })).toBe(false);
+    for (const x of ['wait', 'send', 'miss']) expect(watchingStatus({ blocked: { outlook: x } }), x).toBe(true);
+    expect(watchingStatus({ blocked: { outlook: 'clock' } })).toBe(false);
+    expect(watchingStatus({ blocked: null })).toBe(false);
     expect(watchingStatus(null)).toBe(false);
   });
   it('화면은 막힌 회차를 보이고 상태를 공용 usePolling 으로 다시 읽는다(수제 setInterval 금지)', () => {
