@@ -1,6 +1,6 @@
 # OS 보안 점검(`server/src/ossec/`) 불변조건 — 되돌리지 말 것
 
-설계 `docs/design/os-security/README.md`(§5-14 · §8 결정 2~42). 줄마다의 재현 · 이유는 §5-14 '회차 멈춤' · '디버깅 회차(2026-12-04~05)'.
+설계 `docs/design/os-security/README.md`(§5-14 · §8 결정 2~42). 재현 · 이유는 §5-14 '회차 멈춤' · '디버깅 회차'.
 1차 범위(결정 35): 높음 18항목 · 이 포탈이 직접 수집하는 vCenter 의 VM(엣지 위임 · 베어메탈 · 메일 · 엑셀 · 침해 흔적은 다음 판).
 회귀: `server/test/ossec{378,Service378,Runner378,Routes378,Supervisor378,Packaging378,Views378,Dbg1S,Dbg1I,Dbg1R,Dbg2S,Dbg2I,Dbg2R}.test.js` · `web/src/views/tools/osSecurity{Text,State,ToolSweep}.test.js`.
 
@@ -26,9 +26,9 @@
 
 ## 단위 · 설치(`packaging/offline/`)
 - 보안 단위는 포탈과 다른 OS 계정 `vmportal-sec`(같은 계정이면 `/proc/<포탈>/environ` 으로 AUTH_SECRET 을 읽었다 — systemd 255 실측). 이미 있는 계정은 시스템 계정 · 로그인 셸 없음 ·
-  같은 이름 그룹 · 그 그룹을 기본으로 쓰는 다른 계정 없음 · 같은 gid 다른 그룹에 구성원 없음 · 같은 uid 다른 계정 없음 · 그룹 구성원은 자기 자신뿐 · 포탈과 uid 다름일 때만(`vp_sec_account_ok` · 수는 10진).
+  같은 이름 그룹 · 그 그룹 · gid · uid 를 다른 계정 · 그룹이 쓰지 않음 · 구성원은 자기 자신뿐 · 포탈과 uid 다름일 때만(`vp_sec_account_ok` · 수는 10진).
   그룹만 남았으면 useradd 를 부르지 않음 · `--user vmportal-sec` 면 보안 단위를 깔지 않음 · 계정이 런타임 · 코드에 닿는지는 root 소유 `/usr/bin/test` 만 그 계정으로(`vp_sec_can_run` — `$PREFIX` 의 파일을 root 세션에서 돌리지 않음) ·
-  못 깔면 포탈 단위의 네 줄을 빼고 지난 보안 단위를 끄고 지운다 · `uninstall.sh --purge` 는 이 설치가 만든 계정(설명 · nologin)만.
+  못 깔면 포탈 단위의 네 줄을 빼고 지난 보안 단위를 끄고 지움 · `uninstall.sh --purge` 는 이 설치가 만든 계정만.
 - 단위: StateDirectory(0750 · 소켓 0660 · 토큰 0640 · DB 0600) · 포탈 `SupplementaryGroups=vmportal-sec` · ProtectProc=invisible · ProcSubset=pid · 설정 폴더를 빈 tmpfs 로 · ProtectSystem=strict ·
   PrivateNetwork · AF_UNIX · 권한 0 · EnvironmentFile 없음 · `ConditionPathExists=` 진입점(옛 판 되돌림 뒤 재시작 반복 방지). root 가 서비스 계정 소유 폴더 안에 보안 폴더를 만들지 말 것.
 - **런타임 · 앱 교체: 확인을 더하지 말고 경로가 지나는 자리를 없앤다** — `$PREFIX` 는 서비스 계정 소유라 도중에 이름을 갈아끼울 수 있다(1회차의 '한 번 더 확인' 은 18~20/20 뚫림).
@@ -40,7 +40,8 @@
 ## 대상에 보내는 것 · 받는 것
 - 실행기: vCenter 끼리 병렬(VC_PARALLEL 4) · 상한에 걸린 vCenter 를 다음 회차 앞에 · 서비스가 받지 않은 결과는 따로 세어 회차 기록에.
 - **계정 문은 세는 문**: 같은 계정(키 `acctKeyOf` — `acctKeyUser` 소문자 · 도메인 표기 제거 + 암호)은 모든 vCenter 를 통틀어 첫 성공 전 · 거부 뒤 1, 그 밖에는 `cfg.concurrency` 까지(FIFO) ·
-  한 회차 한 계정의 거부 ≈ max(3, 동시 수)(옛 '≤ 3' 은 틀렸다 — 반증 실측 56 · 계산 상한 64) · 차단기도 같은 키 · 디스크 정지 기록 · 게스트에 보내는 계정은 원래 표기 ·
+  **게스트 호출은 계정 거부면 그 자리에서 멈추고 던진다**(삼키면 대상마다 시한까지 1초마다 다시 로그온 — 동시 4 에 256번) · 그 뒤 정리 호출도 안 보냄 · 거부 호출 ≈ max(3, 동시 수) ·
+  거부 뒤에 돌아온 '통함' 은 계정 단위 기록을 지우지 않음(`rejGen`) · 차단기도 같은 키 · 디스크 정지 기록 · 게스트에 보내는 계정은 원래 표기 ·
   자리를 얻은 뒤 회차 상한 · 멈춤 · VM 정지 · 차단기 · 식힘을 다시 본다 · 30분 식힘은 디스크의 계정 정지 기록도 본다(`diskTripAt` — 재시작 뒤에도).
 - 회차 도중 다시 읽기: 등록부는 vCenter 시작 때(없음 · 끔 · 위임 · 점검중이면 로그인 · 결과 없음 — `vcChanged`) · 게스트 계정 설정은 vCenter 시작 · 거부 · `GSET_REFRESH_MS` 마다(`credsNow`) ·
   못 읽으면 '계정 없음' 을 넣지 않음(`credsUnread`).
@@ -48,20 +49,20 @@
 - 후보에서 뺌: 꺼진 VM · 뺀 대상 · 끈 vCenter · 고른 대상 밖 · 위임 · vCLS 시스템 VM(`isSystemVm` → `skipped.system`).
 - 주기: 켠 시각 뒤의 슬롯만 · 놓친 슬롯은 3시간(CATCHUP_MS) 안 · 슬롯은 포탈 시각(`util/dayKey.js DAY_OFFSET_MIN`).
 - id: vCenter id 는 등록부와 같은 규칙(`VC_ID_RE` — 1~128자 · 제어 문자만 거부) · 대상 id `vm|<idPart(vCenter id)>|<instanceUuid>`(안전 글자 밖 %XX · 짝 없는 대리 문자 %uXXXX).
-- 게스트 출력(`gpu/guestops.js`): /tmp 에 파일을 직접 두지 않고 전용 폴더 안에 — 이름이 명령줄(`/proc/<pid>/cmdline`)에 보이기 **전에** `MakeDirectoryInGuest` 로 먼저 만들고
-  실행 줄은 확인만(`linuxRunLine made` — 진짜 폴더 · 링크 아님 · 우리 소유 · chmod 700 · 아니면 113) · 그 호출이 안 되면 실행 줄의 `mkdir -m 700` 으로 내려감(`outDirFallback` · 이름을 먼저 차지하면 113) ·
-  113(`OUT_BLOCKED_EXIT`)이면 읽지 않고 `out-blocked` · 우리 것이 확인된 폴더만 통째로 지움. 옛 `set -C` 는 FIFO 를 막지 못했다(위조 통과 재현). `MakeDirectoryInGuest` · Windows 줄(`/s /c "…"`)은 실기 미검증.
+- 게스트 출력(`gpu/guestops.js`): /tmp 에 직접 두지 않고 전용 폴더에 — 이름이 명령줄에 보이기 **전에** `MakeDirectoryInGuest` 로 만들고 실행 줄은 확인만(`linuxRunLine` — 진짜 폴더 · 링크 아님 · 우리 소유 · chmod 700) ·
+  안 되면 '있으면 우리 것인지 확인 · 없으면 `mkdir -m 700`'(`outDirFallback`) · 113 이면 읽지 않음 — 실행기만 결과(`out-blocked`)로 받고 다른 호출처에는 던진다(`blockedAsResult`) · 우리 것이 확인된 폴더만 지움.
+  옛 `set -C` 는 FIFO 를 막지 못했다(위조 통과 재현). `MakeDirectoryInGuest` · Windows 줄(`/s /c "…"`)은 실기 미검증.
 - 스크립트(`script.js`)는 고정 — 끼우는 값은 회차 표지 하나 · 읽기 전용 · 파일 본문 · 암호 해시 · 키를 내보내지 않음 · 줄마다 `timeout 20` · 잠금은 남이 먼저 못 만드는 곳에만(root /run · 자기 HOME) ·
   rpm 은 끝났을 때만 · 포트 칸은 '-' 로 늘 · POSIX sh · ASCII · os-release 를 source 하지 않음. /etc/shadow 빈 줄은 계정 아님 ·
-  faillock.conf 는 등호 없는 꼴 · 마지막 줄 · 꼬리 주석 · CR 을 받고 해석 못 하면 못 읽음 · rsyslogd · syslog-ng 가 듣는 514 는 r-서비스 아님(`-ltnp`) · awk 정규식 리터럴 안에 `[/]` 금지.
+  faillock.conf 는 등호 없는 꼴 · 꼬리 주석 · CR 을 받고 수로 읽히는 마지막 줄을 쓴다(pam 처럼) · 수가 없거나 PAM 줄의 `conf=` 면 못 읽음 · rsyslogd · syslog-ng 가 듣는 514 는 r-서비스 아님(`-ltnp`) · awk 정규식 리터럴 안에 `[/]` 금지.
   Windows: .bat 이 `.ps1` 을 `-ExecutionPolicy Bypass` 로(그룹 정책이 막으면 '실행 정책' 못 읽음) · PowerShell 도우미 이름은 `Ossec` 접두(별칭이 함수보다 앞선다 — `RV` 가 `rv` 에 가려졌다).
 - 해석(`parse.js`): 머리(`OSSEC1 H nonce=…`) 이후만 · nonce · OS 가 다르면 버림 · 상한(64000자 · 줄 700 · 600줄 · 값 300) · 같은 칸 두 번이면 첫 값 · 줄 머리 BOM 제거.
-- 판정(`judge.js`): 못 읽음은 0 점이 아니다(정수 `/^-?\d{1,15}$/` · 해석 못 하는 값은 못 읽음 · 음수를 못 읽음으로 보는 것은 L-AC-03 · W-AC-03(잠금 횟수)뿐 — 다른 항목은 제 규칙대로(통과가 되는 것은 없음) · 판정 / 해당 < 2/3 또는 판정 0건이면 판정 부족 ·
+- 판정(`judge.js`): 못 읽음은 0 점이 아니다(정수 `/^-?\d{1,15}$/` · 해석 못 하는 값은 못 읽음 · 음수가 못 읽음인 것은 잠금 횟수(L-AC-03 · W-AC-03)뿐 — 다른 항목은 제 규칙대로(통과는 없음) · 판정 / 해당 < 2/3 또는 판정 0건이면 판정 부족 ·
   해당이 없거나 판정이 전부 예외면 `none`(현황 `noScore`) · 관리자 아닌 계정으로 읽었으면 점수 없음(noadmin) · 나이는 대상 시계로.
 - **예외는 조회 때 얹는다**(`applyExceptions` — 코어 하나 · 저장은 원래 결과): 판정 비율은 예외를 판정으로 센다(`summarize`) · 지난 점수는 저장된 지난 점수가 있을 때만 다시 센다 ·
   '새로 실패' 는 지난 판정에서 통과였던 항목만 · 못 읽은 대상은 지난 판정의 실패를 보인다.
 - **범위 밖**: 인벤토리에 없음(`gone_at`)에 더해 설정이 정한 범위 밖(끈 vCenter · 고른 대상 밖)도 조회 때 범위 밖(`config.js configScopeOf` — 대상 고르기와 같은 함수 · `goneReason`) ·
-  집계에 넣지 않고 따로 셈 · 집계 · 기본 목록은 범위 안 행만 읽음(`idx_latest_gone`) · 범위 밖 목록(`state=gone`)은 범위 밖 행 전부를 읽음(3만 행 약 0.4초 — 드문 관리자 조회) · 정리 `pruneGone` 은 `gone_at` 기준 · 이력과 같은 보관일 · 설정으로만 범위 밖인 행은 지우지 않음 ·
+  집계에 넣지 않고 따로 셈 · 집계 · 기본 목록은 범위 안 행만 읽음(`idx_latest_gone`) · 범위 밖 목록(`state=gone`)은 범위 밖 행 전부(3만 행 약 0.4초) · 정리 `pruneGone` 은 `gone_at` 기준 · 이력과 같은 보관일 · 설정으로만 범위 밖인 행은 지우지 않음 ·
   정리는 적재 500건마다 또는 kv `prunedAt` 뒤 하루(뜬 지 10분) · 5000행씩.
 - 점검 범위 알림(`reportPresence`): 온전한 vCenter 의 인벤토리만 · 수집 실패 · 오래된 스냅샷 · 등록부 읽기 오류 · 빈 목록이면 보내지 않음 · 대상 0대여도 보낸다.
 - 조회 캐시: 세대 + 10초 · 키는 범위 + 인자 전체의 sha256(`memoKey` — 자르지 않음) · 바꾸는 호출에 `bump()` 를 빠뜨리지 말 것.
@@ -79,5 +80,5 @@
 - 빼기는 기한이 지나도 저절로 다시 넣지 않는다(결정 24) · 예외는 기한이 지나면 원래 결과.
 - 응답 없음은 503 `ossec-unavailable`(화면은 0 으로 채우지 않음) · 설치 필요는 503 `ossec-not-installed`(+ `reason` — 할 일은 사유마다) · 설치 방법은 '보안 서비스' 탭 한 곳.
 
-- 서비스가 봉인을 풀고 요청 표지로 **답한** 오류(`answered`)는 응답 없음이 아니다 — 장애로 기록하지 않고 회차를 멈추지 않으며, 요청 실수(unknown-call · bad-frame · unauthorized)는 500 `ossec-request-error`(`client.js httpOf`).
+- 서비스가 요청 표지로 **답한** 오류(`answered`)는 응답 없음이 아니다 — 장애로 기록하지 않고 회차를 멈추지 않음 · 요청 실수는 500 `ossec-request-error`(`client.js httpOf`).
 - 설정 조회는 수 칸 범위 `limits`(`CONFIG_RANGES`)를 싣는다 — 화면에 숫자를 박지 않는다.

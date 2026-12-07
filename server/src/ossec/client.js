@@ -29,7 +29,9 @@ const NOT_INSTALLED_TEXT = Object.freeze({
 export const notInstalledText = (reason) => NOT_INSTALLED_TEXT[reason] || NOT_INSTALLED_TEXT['no-unit'];
 const TIMEOUTS = Object.freeze({ health: 5_000, run: 10_000, ingest: 30_000, query: 30_000, config: 10_000 });
 
-const last = { okAt: null, failAt: null, error: null, code: null, health: null };
+// okSeq · failSeq — 끝난 순서 번호(3회차 R3-7: 실패와 성공이 같은 밀리초면 시각 비교(okAt > failAt)가 up=false 였다 — 살아 있음은 '마지막으로 끝난 것' 으로 본다)
+const last = { okAt: null, failAt: null, error: null, code: null, health: null, okSeq: 0, failSeq: 0 };
+let seq = 0;
 
 /** 호출 하나. 실패는 code 가 붙은 Error — UNAVAILABLE_CODES 면 '보안 서비스 응답 없음'. */
 export async function ossecCall(call, args = {}, { timeoutMs, configDir = config.configDir, expectMode = null, pinMode = null } = {}) {
@@ -43,20 +45,20 @@ export async function ossecCall(call, args = {}, { timeoutMs, configDir = config
   if (!dir) throw Object.assign(new Error(notInstalledText(m.reason)), { code: NOT_INSTALLED, reason: m.reason, mode: m.mode });
   try {
     const r = await callService({ socketPath: socketPathFor(dir), token: readToken(dir), call, args, timeoutMs: timeoutMs ?? TIMEOUTS[call] ?? 10_000, app: APP });
-    last.okAt = Date.now(); last.error = null; last.code = null;
+    last.okAt = Date.now(); last.okSeq = ++seq; last.error = null; last.code = null;
     if (call === 'health') last.health = r;
     return r;
   } catch (e) {
     // 서비스가 봉인을 풀고 이 요청의 표지로 답한 오류(answered)는 장애가 아니다 — 살아 있다는 신호로 센다(후속 F-C: 포탈 쪽 요청 실수 · 시각 폭이 '응답 없음' 으로 기록됐다)
-    if (e?.answered) { last.okAt = Date.now(); last.error = null; last.code = null; }
-    else if (UNAVAILABLE_CODES.includes(e?.code)) { last.failAt = Date.now(); last.error = String(e.message || e).slice(0, 300); last.code = e.code; }
+    if (e?.answered) { last.okAt = Date.now(); last.okSeq = ++seq; last.error = null; last.code = null; }
+    else if (UNAVAILABLE_CODES.includes(e?.code)) { last.failAt = Date.now(); last.failSeq = ++seq; last.error = String(e.message || e).slice(0, 300); last.code = e.code; }
     throw e;
   }
 }
 
 /** 화면 · 알림용 마지막 상태(호출하지 않는다). */
 export function serviceStatus() {
-  return { okAt: last.okAt, failAt: last.failAt, error: last.error, code: last.code, health: last.health, up: last.okAt != null && (last.failAt == null || last.okAt > last.failAt) };
+  return { okAt: last.okAt, failAt: last.failAt, error: last.error, code: last.code, health: last.health, up: last.okSeq > 0 && last.okSeq > last.failSeq };
 }
 
 /** 라우트용 — 보안 서비스 오류를 HTTP 로. 응답 없음은 503, 서비스가 정한 400 · 403 · 404 · 409 는 그대로. */
@@ -85,4 +87,4 @@ export function httpOf(e) {
 }
 
 /** 시험 전용. */
-export function _resetOssecClientForTest() { last.okAt = null; last.failAt = null; last.error = null; last.code = null; last.health = null; }
+export function _resetOssecClientForTest() { last.okAt = null; last.failAt = null; last.error = null; last.code = null; last.health = null; last.okSeq = 0; last.failSeq = 0; }

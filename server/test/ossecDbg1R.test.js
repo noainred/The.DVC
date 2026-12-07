@@ -205,7 +205,7 @@ test('R2 게스트 출력 파일 — 이름은 스크립트와 무관한 무작�
   {
     const h = await guestHarness();
     try {
-      const r = await GOPS.runGuestScript(h.c, 'vm-1', { username: 'root', password: 'x' }, script, { timeoutMs: 5000 });
+      const r = await GOPS.runGuestScript(h.c, 'vm-1', { username: 'root', password: 'x' }, script, { timeoutMs: 5000, blockedAsResult: true });
       assert.equal(r.exitCode, 0); assert.equal(r.ok, true); assert.equal(r.stdout, 'ran'); assert.equal(r.stderr, 'oops');
       assert.ok(!r.outputBlocked);
       const st = h.log.starts[0];
@@ -234,7 +234,7 @@ test('R2 게스트 출력 파일 — 이름은 스크립트와 무관한 무작�
   {
     const h = await guestHarness({ plant: true });
     try {
-      const r = await GOPS.runGuestScript(h.c, 'vm-1', { username: 'root', password: 'x' }, script, { timeoutMs: 5000 });
+      const r = await GOPS.runGuestScript(h.c, 'vm-1', { username: 'root', password: 'x' }, script, { timeoutMs: 5000, blockedAsResult: true });
       assert.equal(r.exitCode, GOPS.OUT_BLOCKED_EXIT, `끝 코드 ${r.exitCode}`);
       assert.equal(r.outputBlocked, true); assert.equal(r.ok, false);
       assert.equal(r.stdout, ''); assert.equal(r.stderr, '');

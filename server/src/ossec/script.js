@@ -65,14 +65,18 @@ if [ -d /etc/pam.d ]; then
   MOD=$(printf '%s\n' "$PF" | grep -oE 'pam_(faillock|tally2|tally)' | head -n 1)
   if [ -z "$MOD" ]; then MOD=none; fi
   o "V L-AC-03 module $MOD"
-  PD=$(printf '%s\n' "$PF" | grep -oE 'deny=[0-9]+' | head -n 1 | cut -d= -f2)
+  # deny on the pam lines: when system-auth and password-auth (etc.) disagree, report the looser one (0 = never lock, else the largest)
+  PD=$(printf '%s\n' "$PF" | grep -oE 'deny=[0-9]+' | cut -d= -f2 | awk '{v=$1+0; n++; if (v==0) z=1; if (v>m) m=v} END {if (n) print (z ? 0 : m)}')
   o "V L-AC-03 pam_deny $PD"
-  if [ -r /etc/security/faillock.conf ]; then
-    # pam_faillock reads 'name = value' and 'name value' (the '=' is optional), drops a trailing comment ('deny = 10 # note'),
-    # and the last line wins - read the same way. a value that is there but not a number is unread, not the default 3
-    # (only when the pam line has no deny - the pam line wins over the file)
-    CD=$(grep -E '^[[:space:]]*deny([[:space:]]|=|$)' /etc/security/faillock.conf 2>/dev/null | tail -n 1 | tr -d '\r' | sed -e 's/#.*//' -e 's/^[[:space:]]*deny[[:space:]=]*//' -e 's/[[:space:]]*$//')
-    if [ -z "$CD" ] || printf '%s\n' "$CD" | grep -qxE '[0-9]+'; then o "V L-AC-03 conf_deny $CD"
+  # a pam line that points pam_faillock at another config file (conf=...) - that file is not read here: unread unless the pam line sets deny
+  if [ -z "$PD" ] && printf '%s\n' "$PF" | grep -qE 'pam_faillock[.]so.*[[:space:]]conf='; then o "E L-AC-03 fail"
+  elif [ -r /etc/security/faillock.conf ]; then
+    # pam_faillock reads 'name = value' and 'name value' (the '=' is optional) and drops a trailing comment ('deny = 10 # note').
+    # a line whose value it cannot take (empty, not a number) keeps the earlier value - so the last line with a number wins.
+    # deny lines but none with a number: unread, not the default 3 (only when the pam line has no deny - the pam line wins over the file)
+    DN=$(grep -cE '^[[:space:]]*deny([[:space:]]|=|$)' /etc/security/faillock.conf 2>/dev/null)
+    CD=$(grep -E '^[[:space:]]*deny([[:space:]]|=|$)' /etc/security/faillock.conf 2>/dev/null | tr -d '\r' | sed -e 's/#.*//' -e 's/^[[:space:]]*deny[[:space:]=]*//' -e 's/[[:space:]]*$//' | grep -xE '[0-9]+' | tail -n 1)
+    if [ -n "$CD" ] || [ "$DN" = "0" ]; then o "V L-AC-03 conf_deny $CD"
     elif [ -z "$PD" ]; then o "E L-AC-03 fail"; fi
   fi
 else o "E L-AC-03 nocmd"; fi

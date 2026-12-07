@@ -77,8 +77,9 @@ const SHELLS = [['sh'], ...(has('bash') ? [['bash', '--posix']] : []), ...(has('
 const lstatKind = (p) => { try { const st = fs.lstatSync(p); return st.isSymbolicLink() ? 'link' : st.isFIFO() ? 'fifo' : st.isDirectory() ? 'dir' : st.isFile() ? 'file' : 'other'; } catch { return 'none'; } };
 const PLANTS = {
   file: (d) => fs.writeFileSync(d, 'planted'),
-  emptyDir: (d) => fs.mkdirSync(d, { mode: 0o777 }),
-  dirWithContent: (d) => { fs.mkdirSync(d, { mode: 0o777 }); fs.writeFileSync(path.join(d, 'cmd.out'), 'OSSEC1 H planted\n'); },
+  // 폴더 꼴은 **다른 계정 소유**로 심는다(3회차 R3-2: 내려간 길은 우리 것인 폴더면 받아 쓴다 — root 시험이 root 소유로 심으면 '우리 것' 이다). root 가 아니면 남의 소유를 만들 수 없어 건너뛴다(OTHER_OWNED)
+  emptyDir: (d) => { fs.mkdirSync(d, { mode: 0o777 }); fs.chmodSync(d, 0o777); fs.chownSync(d, 65534, 65534); },
+  dirWithContent: (d) => { fs.mkdirSync(d, { mode: 0o777 }); fs.chmodSync(d, 0o777); fs.writeFileSync(path.join(d, 'cmd.out'), 'OSSEC1 H planted\n'); fs.chownSync(path.join(d, 'cmd.out'), 65534, 65534); fs.chownSync(d, 65534, 65534); },
   danglingLink: (d) => fs.symlinkSync(`${d}-nowhere`, d),
   linkToDir: (d, side) => { fs.mkdirSync(side, { mode: 0o777 }); fs.symlinkSync(side, d); },
   fifo: (d) => { assert.equal(spawnSync('mkfifo', ['-m', '666', d]).status, 0); },
@@ -104,6 +105,7 @@ test('H1 실행 줄 — 출력 폴더 이름에 무엇이든 미리 있으면 11
       } finally { fs.rmSync(dir, { recursive: true, force: true }); }
     }
     for (const [kind, plant] of Object.entries(PLANTS)) {
+      if (!isRoot && (kind === 'emptyDir' || kind === 'dirWithContent')) continue;   // 남의 소유 폴더를 만들 수 없다
       const dir = GOPS.guestOutDir('portal-out');
       const side = `${dir}-side`;
       const marker = `${dir}-ran`;
@@ -115,6 +117,7 @@ test('H1 실행 줄 — 출력 폴더 이름에 무엇이든 미리 있으면 11
         assert.equal(fs.existsSync(marker), false, `${sh.join(' ')} · ${kind}: 스크립트가 돌지 않는다`);
         assert.equal(lstatKind(dir), before, `${kind}: 심은 것을 바꾸지 않는다`);
         if (kind === 'dirWithContent') assert.equal(fs.readFileSync(path.join(dir, 'cmd.out'), 'utf8'), 'OSSEC1 H planted\n');
+        if (kind === 'emptyDir' || kind === 'dirWithContent') assert.equal(fs.statSync(dir).mode & 0o777, 0o777, '남의 폴더 권한을 바꾸지 않는다');
         if (kind === 'linkToDir') assert.deepEqual(fs.readdirSync(side), [], '링크가 가리키는 폴더 안에 아무것도 만들지 않는다');
         if (kind === 'danglingLink') assert.equal(fs.existsSync(`${dir}-nowhere`), false, '매달린 링크를 따라 만들지 않는다');
       } finally { for (const p of [dir, side, marker, `${dir}-nowhere`]) fs.rmSync(p, { recursive: true, force: true }); }
@@ -147,7 +150,6 @@ test('F-A 실행 줄(made) — 폴더가 없음 · 파일 · 링크 · FIFO · �
       file: (d) => fs.writeFileSync(d, 'x'),
       linkToDir: (d) => { fs.mkdirSync(`${d}-side`); fs.symlinkSync(`${d}-side`, d); },
       fifo: (d) => { assert.equal(spawnSync('mkfifo', [d]).status, 0); },
-      dirOutIsDir: (d) => { fs.mkdirSync(d); fs.mkdirSync(GOPS.outPathsOf(d).out); },
       ...(isRoot ? { otherOwner: (d) => { fs.mkdirSync(d, { mode: 0o755 }); fs.chownSync(d, 65534, 65534); } } : {}),
     };
     for (const [kind, plant] of Object.entries(cases)) {
@@ -239,7 +241,7 @@ async function guest({ root, plant = null, listMode = 'normal', env = process.en
 // 다른 계정(nobody)이 들어와야 하는 폴더는 바꾸기 전 임시 폴더(/tmp) 아래에 — 시험 상자(_isolateConfig 의 TMPDIR)는 0700 이라 남이 못 들어온다
 const SHARED_TMP = process.env.DVC_TEST_ORIG_TMPDIR || os.tmpdir();
 const stickyRoot = () => { const d = fs.mkdtempSync(path.join(SHARED_TMP, 'ossec-dbg2r-')); fs.chmodSync(d, 0o1777); return d; };
-const POLL = { pollMs: 50 };   // 상태를 묻는 간격(기본 1초)을 시험에서만 줄인다(후속 F-E)
+const POLL = { pollMs: 50, blockedAsResult: true };   // blockedAsResult — 막힘을 결과로 받는다(3회차 R3-4: 기본은 던진다 · 던지는 쪽은 ossecDbg3R)   // 상태를 묻는 간격(기본 1초)을 시험에서만 줄인다(후속 F-E)
 const dirOf = (g) => /(\/tmp\/portal-out-[0-9a-f]{24})/.exec(g.log.starts[0] || '')?.[1] || g.log.makes[0]?.p;
 
 test('F-A runGuestScript 먼저 만드는 길 — 업로드 → MakeDirectory → 시작 · 확인만 하는 줄 · 끝나면 폴더째 지움 · 끝 코드 없음 · 응답 없음도 지움(우리 것 확정)', { skip: process.platform !== 'linux', timeout: 60_000 }, async () => {
@@ -378,11 +380,14 @@ test('H1 collectVmGpu — nvidia-smi 수집은 실행 줄 mkdir 그대로(폴더
 /* ═════════ H1 · F-A — root + 다른 계정(nobody): 실제 선점 경쟁 ═════════ */
 const NOBODY = 65534;
 const canDrop = isRoot && has('setpriv') && has('python3') && spawnSync('setpriv', [`--reuid=${NOBODY}`, `--regid=${NOBODY}`, '--clear-groups', 'true']).status === 0;
+// 3회차 R3-8: 다른 계정이 들어올 수 있는 임시 폴더여야 경쟁이 뜻이 있다 — 못 들어오면(TMPDIR 이 0700 아래 등) 실패가 아니라 건너뛴다(사유를 적어)
+const sharedReachable = canDrop && spawnSync('setpriv', [`--reuid=${NOBODY}`, `--regid=${NOBODY}`, '--clear-groups', 'sh', '-c', 'cd -- "$1" && [ -w . ]', 'x', SHARED_TMP]).status === 0;
+const E2E_SKIP = process.platform !== 'linux' ? 'Linux 전용' : !canDrop ? 'root · setpriv · python3 필요' : !sharedReachable ? `다른 계정(nobody)이 임시 폴더(${SHARED_TMP})에 들어오지 못함 — DVC_TEST_ORIG_TMPDIR 또는 TMPDIR 을 /tmp 처럼 누구나 쓰는 sticky 폴더로` : false;
 // 반복 수 — 기본은 길마다 6회(단독 실행 60초 안 · 후속 F-E). 경쟁을 더 길게 보려면 OSSEC_E2E_ROUNDS 로 늘린다(1회차 반증은 20회).
 const E2E_ROUNDS = Math.max(2, Math.min(200, Number(process.env.OSSEC_E2E_ROUNDS) || 6));
 const ATTACKER = String.raw`
 import os, sys, time, json, re, signal
-dur = float(sys.argv[1]); out = sys.argv[2]
+dur = float(sys.argv[1]); out = sys.argv[2]; root = sys.argv[3]   # root — 이 시험의 /tmp 흉내 폴더(그 밖의 프로세스 · 다른 시험 파일의 폴더는 건드리지 않는다 — 3회차: 병렬 실행에서 다른 시험의 폴더를 공격해 서로 흔들렸다)
 end = time.time() + dur
 st = {'seen': 0, 'preplant': 0, 'inside': 0, 'readout': 0, 'rename': 0, 'unlink': 0, 'rmdir': 0}
 seen = set()
@@ -390,6 +395,7 @@ def dump(*a):
     with open(out, 'w') as f: json.dump(st, f)
     sys.exit(0)
 signal.signal(signal.SIGTERM, dump)
+open(out + '.ready', 'w').close()   # 준비됨 — 시험은 이것을 보고 시작한다(잠에 기대지 않게 · 3회차: 부하가 크면 300ms 안에 파이썬이 뜨지 않아 기록이 없었다)
 def lastpid():
     with open('/proc/loadavg', 'rb') as f: return int(f.read().split()[4])
 def tryop(key, fn):
@@ -403,9 +409,9 @@ while time.time() < end:
         try:
             with open('/proc/%d/cmdline' % p, 'rb') as f: c = f.read().decode('utf8', 'replace')
         except OSError: continue
-        m = re.search(r'(/\S+/portal-out-[0-9a-f]{24})', c)
-        if not m or m.group(1) in seen: continue
-        d = m.group(1); seen.add(d); break
+        m = re.search(re.escape(root) + r'/portal-out-[0-9a-f]{24}', c)
+        if not m or m.group(0) in seen: continue
+        d = m.group(0); seen.add(d); break
     if not d: continue
     st['seen'] += 1
     mode = st['seen'] % 3
@@ -457,11 +463,12 @@ async function raceRounds({ mkdirMode }) {
   const statFile = path.join(root, 'attacker-stat.json');
   fs.writeFileSync(path.join(priv, 'shadow'), 'root:$6$abc:19000:0:99999:7:::\neve::19000:0:99999:7:::\n', { mode: 0o600 });
   const N = E2E_ROUNDS;
-  const att = spawn('setpriv', [`--reuid=${NOBODY}`, `--regid=${NOBODY}`, '--clear-groups', 'python3', '-I', path.join(tools, 'a.py'), String(N * 3 + 10), statFile], { cwd: root, stdio: 'ignore' });
+  const att = spawn('setpriv', [`--reuid=${NOBODY}`, `--regid=${NOBODY}`, '--clear-groups', 'python3', '-I', path.join(tools, 'a.py'), String(N * 3 + 10), statFile, root], { cwd: root, stdio: 'ignore' });
   const attDone = new Promise((r) => att.on('exit', r));
   const tally = {}; let forged = 0;
   try {
-    await sleep(300);
+    for (let i = 0; i < 400 && !fs.existsSync(`${statFile}.ready`); i++) await sleep(25);   // 공격자가 준비될 때까지(최대 10초)
+    assert.ok(fs.existsSync(`${statFile}.ready`), '공격자가 10초 안에 준비되지 않았다');
     const g = await guest({ root, mkdirMode });
     try {
       for (let i = 0; i < N; i++) {
@@ -489,18 +496,18 @@ async function raceRounds({ mkdirMode }) {
   return { tally, st };
 }
 
-test('F-A e2e — 먼저 만드는 길: 다른 계정(nobody)이 이름을 본 뒤에는 이길 수 없다(위조 0 · 113 도 0 · 선점 성공 0)', { skip: !canDrop || process.platform !== 'linux' ? 'root · setpriv · python3 필요' : false, timeout: 120_000 }, async () => {
+test('F-A e2e — 먼저 만드는 길: 다른 계정(nobody)이 이름을 본 뒤에는 이길 수 없다(위조 0 · 113 도 0 · 선점 성공 0)', { skip: E2E_SKIP, timeout: 120_000 }, async () => {
   const { tally, st } = await raceRounds({ mkdirMode: 'real' });
   assert.deepEqual(Object.keys(tally), ['parsed L-AC-01=fail'], `참 결과(빈 암호 eve → fail)만: ${JSON.stringify(tally)}`);
   assert.equal(st.preplant, 0, '선점이 한 번도 성공하지 않는다');
 });
 
-test('H1 e2e — 내려간 길(MakeDirectory 없음): 선점 경쟁에서 위조 통과 0(막히는 것은 113 으로)', { skip: !canDrop || process.platform !== 'linux' ? 'root · setpriv · python3 필요' : false, timeout: 120_000 }, async () => {
+test('H1 e2e — 내려간 길(MakeDirectory 없음): 선점 경쟁에서 위조 통과 0(막히는 것은 113 으로)', { skip: E2E_SKIP, timeout: 120_000 }, async () => {
   const { tally } = await raceRounds({ mkdirMode: 'unsupported' });
   for (const k of Object.keys(tally)) assert.ok(k === 'blocked(113)' || k === 'parsed L-AC-01=fail', `참 결과 또는 막힘만: ${k}`);
 });
 
-test('H1 만든 뒤 — 다른 계정은 폴더 안에 만들기 · 출력 읽기 · 폴더 바꿔치기 · 지우기를 모두 못 한다(실행 중에 직접)', { skip: !canDrop || process.platform !== 'linux' ? 'root · setpriv · python3 필요' : false, timeout: 60_000 }, async () => {
+test('H1 만든 뒤 — 다른 계정은 폴더 안에 만들기 · 출력 읽기 · 폴더 바꿔치기 · 지우기를 모두 못 한다(실행 중에 직접)', { skip: E2E_SKIP, timeout: 60_000 }, async () => {
   const root = stickyRoot();
   const dir = `${root}/portal-out-${crypto.randomBytes(12).toString('hex')}`;
   const ch = spawn('sh', ['-c', GOPS.linuxRunLine({ dir: `/tmp/${path.basename(dir)}`, cmd: 'sleep 1; echo REAL' }).split('/tmp/').join(`${root}/`)], { stdio: 'ignore' });

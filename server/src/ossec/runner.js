@@ -224,7 +224,9 @@ export async function startRun({ trigger = 'manual', actor = '', targetIds = nul
       // 그 밖의 실패는 경고만. 주기 확인은 같은 슬롯에서 한 번만 보낸다(ossecTick — 5분마다 vCenter 수 + 1 번을 되풀이하지 않게).
       let presence = 'skipped';
       if (sendPresence) {
-        try { await reportPresence(id, { call, demo }); presence = 'sent'; }
+        // 3회차 R3-6: 등록부 읽기 오류 · 빈 등록부면 reportPresence 는 아무것도 보내지 않고 0 — 그때는 'sent' 가 아니라 'skipped'(주기 슬롯에 '보냄' 으로 적지 않게)
+        const o = {};
+        try { await reportPresence(id, { call, demo, out: o }); presence = o.reached ? 'sent' : 'skipped'; }
         catch (e) { presence = 'failed'; if (!STOP_RUN(e)) console.warn(`[ossec] 점검 범위 알림 실패(대상 0대 — 다음 확인에 다시): ${String(e?.message || e).slice(0, 200)}`); }
       }
       return { ok: false, reason: 'no-targets', runId: null, skipped, presence };
@@ -268,7 +270,8 @@ const UNSURE_STATUS = new Set(['unreachable', 'pending', 'maintenance', 'disable
  * 회차 끝에 점검 범위를 보안 서비스에 알린다(5축 1-7 — 지운 VM · 끈/위임 vCenter 의 옛 결과가 집계에 영원히 남던 것).
  * 고른 대상만 돈 회차여도 범위는 인벤토리 기준이다. 모르는 것은 보내지 않는다 — 수집이 실패한 vCenter 의 대상을 '사라짐' 으로 만들지 않게.
  */
-export async function reportPresence(runId, { call = ossecCall, demo = !!deps.isMockMode() } = {}) {
+// out — 넘기면 끝까지(등록부 vCenter 목록 known 까지) 보냈는지를 out.reached 에 적는다(3회차 R3-6 — 0 을 돌려주는 '모름' 과 '보냄' 을 가른다)
+export async function reportPresence(runId, { call = ossecCall, demo = !!deps.isMockMode(), out = null } = {}) {
   const snap = deps.getSnapshot();
   // 등록부를 못 읽었거나(readError) vCenter 가 하나도 없으면 모른다 — 빈 목록으로 '전부 범위 밖' 을 만들지 않는다(루트 '못 읽었으면 빈 목록을 내려보내지 않는다')
   if (!demo && deps.loadVcenterConfig().readError) return 0;
@@ -294,6 +297,7 @@ export async function reportPresence(runId, { call = ossecCall, demo = !!deps.is
     catch (e) { if (STOP_RUN(e)) throw e; console.warn(`[ossec] 점검 범위 알림 거부(${String(vc.id).slice(0, 60)}): ${String(e?.message || e).slice(0, 160)}`); }
   }
   await call('run', { phase: 'present', id: runId, known: vcs.map((v) => v.id) });
+  if (out) out.reached = true;
   return sent;
 }
 
@@ -364,7 +368,7 @@ async function executeRun(run, targets, cfg, { now }) {
   const gateOf = (creds) => {
     const k = acctKeyOf(creds);
     let g = gates.get(k);
-    if (!g) { g = { k, ok: false, active: 0, waiters: [], disk: new Map() }; gates.set(k, g); }
+    if (!g) { g = { k, ok: false, active: 0, waiters: [], disk: new Map(), rejGen: 0 }; gates.set(k, g); }   // rejGen — 이 계정 키가 거부된 횟수(R3-1 세대)
     return g;
   };
   const acquire = (g) => new Promise((resolve) => { g.waiters.push(resolve); pump(g); })
@@ -443,19 +447,24 @@ async function executeRun(run, targets, cfg, { now }) {
           const h = hostByName.get(t.host); const dlHosts = h ? [h.mgmtIp, h.name].filter(Boolean) : [];
           const nonce = newNonce();
           const t0 = now();
+          const gen0 = gate.rejGen;   // R3-1: 이 대상을 시작할 때의 거부 세대
           try {
             let r;
             if (isWindows) {
               const w = buildWindowsScript({ nonce });
-              r = await deps.runGuestScript(c, moref, creds, w.bat, { isWindows: true, dlHosts, timeoutMs, outMax: OUT_MAX, files: [{ path: w.ps1Path, content: w.ps1 }] });
+              r = await deps.runGuestScript(c, moref, creds, w.bat, { isWindows: true, dlHosts, timeoutMs, outMax: OUT_MAX, blockedAsResult: true, files: [{ path: w.ps1Path, content: w.ps1 }] });
             } else {
-              r = await deps.runGuestScript(c, moref, creds, buildLinuxScript({ nonce }), { isWindows: false, dlHosts, timeoutMs, outMax: OUT_MAX });
+              r = await deps.runGuestScript(c, moref, creds, buildLinuxScript({ nonce }), { isWindows: false, dlHosts, timeoutMs, outMax: OUT_MAX, blockedAsResult: true });
             }
-            breaker.ok(bdev);
-            setOk(gate, true);
-            credTrips.delete(gate.k);
-            gpuAuthGuard.clearAuthStop(stopId);
-            gpuAuthGuard.clearAuthStop(guestAccountStopDev(vcId, creds).id);
+            gpuAuthGuard.clearAuthStop(stopId);   // 이 VM 에서는 통했다
+            // 3회차 R3-1(반증 R2-1): 계정 단위의 '통함'(차단기 연속 수 0 · 문 다시 엶 · 30분 식힘 · 계정 정지 기록 지움)은 **이 대상이 시작된 뒤 그 계정 키에 거부가 없었을 때만**.
+            // 거부가 시작된 뒤(차단기가 끊긴 뒤 포함)에 돌아온 성공 · 시한 초과가 식힘과 정지 기록을 지워, 바로 이은 회차가 같은 계정으로 다시 시도했다.
+            if (gate.rejGen === gen0) {
+              breaker.ok(bdev);
+              setOk(gate, true);
+              credTrips.delete(gate.k);
+              gpuAuthGuard.clearAuthStop(guestAccountStopDev(vcId, creds).id);
+            }
             // 점검 R2: 출력 파일 자리를 다른 계정이 먼저 차지했다 — 스크립트는 돌지 않았고 포탈은 그 파일을 읽지 않았다
             if (r?.outputBlocked) { await ingest(run, t, { failure: { code: 'out-blocked' } }); return; }
             const stdout = String(r.stdout || '');
@@ -465,6 +474,7 @@ async function executeRun(run, targets, cfg, { now }) {
             if (isGpuAuthError(e)) {
               // 점검 R12: 거부를 한 번이라도 받으면 그 계정의 문을 다시 닫는다(첫 성공 전과 같이 한 번에 하나) — 첫 성공 뒤 거부가 시작되면(회차 도중 암호 변경 · 잠금)
               // 새 일꾼이 계속 들어와 한 회차의 거부가 3번을 넘었다. 이미 안에 있던 일꾼은 되돌릴 수 없다 — 그 수는 R2-M3 의 세는 문이 cfg.concurrency 로 묶는다.
+              gate.rejGen += 1;   // R3-1 — 이 뒤에 돌아오는 '통함' 은 계정 단위 기록을 지우지 않는다
               setOk(gate, false);
               cred.at = -Infinity;   // R2-M2: 거부되면 다음 대상은 게스트 계정 설정을 다시 읽는다(관리자가 고친 암호를 바로 쓰게)
               // 계정 거부 기록(VM 정지 · 차단기 · 30분 식힘 · 계정 정지)은 **회차가 멈췄어도 남긴다** — 결과 저장만 건너뛴다

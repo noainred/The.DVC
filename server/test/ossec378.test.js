@@ -179,8 +179,10 @@ test('③-2 스크립트 결함 수정(5축 점검) — rpm 이 끝나지 않으
   const go = fs.readFileSync(new URL('../src/gpu/guestops.js', import.meta.url), 'utf8');
   // 2회차 R2-H1: 출력은 배타적으로 만든 전용 폴더(mkdir · 0700) 안에 — 못 만들면 OUT_BLOCKED_EXIT(옛 set -C 줄은 FIFO 를 막지 못했다 · 실제 sh 시험은 ossecDbg2R)
   // 후속 F-A: 출력 폴더는 MakeDirectoryInGuest 로 이름이 보이기 전에 만들고 실행 줄은 확인만(made) · 안 되면 실행 줄 mkdir 로 내려간다(실제 sh 시험은 ossecDbg2R)
-  assert.match(go, /\[ -d \$\{dir\} \] && \[ ! -L \$\{dir\} \] && \[ -O \$\{dir\} \] && chmod 700 \$\{dir\} && rm -f \$\{o\.out\} \$\{o\.err\} \|\| exit \$\{OUT_BLOCKED_EXIT\}/, '만든 폴더는 확인 · 0700 으로 닫기');
-  assert.match(go, /: `mkdir -m 700 \$\{dir\} \|\| exit \$\{OUT_BLOCKED_EXIT\}`;/, '내려가는 길은 배타적 mkdir(반증 5ⓐ · 점검 R2 · 2회차 R2-H1)');
+  // 3회차 R3-2 · R3-3: 확인하는 꼴(own) 하나 — 만든 길은 확인만, 내려간 길은 '우리 것이면 쓰고 · 아니면 배타적 mkdir'
+  assert.match(go, /const own = `\[ -d \$\{dir\} \] && \[ ! -L \$\{dir\} \] && \[ -O \$\{dir\} \] && chmod 700 \$\{dir\} && rm -rf -- \$\{o\.out\} \$\{o\.err\}`;/, '만든 폴더는 확인 · 0700 으로 닫기');
+  assert.match(go, /\? `\$\{own\} \|\| exit \$\{OUT_BLOCKED_EXIT\}`/);
+  assert.match(go, /: `\{ \$\{own\}; \} \|\| mkdir -m 700 \$\{dir\} \|\| exit \$\{OUT_BLOCKED_EXIT\}`;/, '내려가는 길은 확인 또는 배타적 mkdir(반증 5ⓐ · 점검 R2 · 2회차 R2-H1 · 3회차 R3-2)');
   assert.match(go, /return `umask 077; \$\{prep\}; \{ \$\{cmd\}; \} 1>\$\{o\.out\} 2>\$\{o\.err\}`;/, '0600');
   assert.match(go, /args: `-c "\$\{linuxRunLine\(\{ dir: outDir, cmd: `sh \$\{scriptPath\}`, made \}\)\}"`/);
   assert.doesNotMatch(stripComments(go), /set -C/, '옛 noclobber 줄이 남지 않는다');
