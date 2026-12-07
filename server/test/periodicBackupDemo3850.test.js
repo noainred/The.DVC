@@ -623,6 +623,89 @@ test('R7 반증 7회차 — 데모 출처 법인은 서비스 축 항목에서 �
   assert.ok(html.includes('주의 — &lt;b&gt;x&lt;/b&gt;') && !html.includes('주의 — <b>'), 'HTML 은 이스케이프');
 });
 
+test('R8 반증 8회차 — 기록이 잘려도 실제 실행이 남은 잡은 지금 결과를 안다(법인의 지금 실패를 빼지 않음) · 확정 결과 없는 메일 줄에도 주의 · 위임 잡 자료 시각 · lastRun 만 있는 모의 실행 · 데모 모드의 실제 출처 Veeam', async () => {
+  const cs = await import('../src/vmclone/store.js');
+  const SVC = await import('../src/periodic/readers/services.js');
+  const DP = await import('../src/vmclone/dispatch.js');
+  const realNow = Date.now;
+  const now = realNow();
+  const today = dayIndex(now);
+  const at = (fn, ms) => { Date.now = () => ms; try { return fn(); } finally { Date.now = realNow; } };
+  for (const jb of cs.listJobs()) cs.deleteJob?.(jb.id);
+  const mkJob = (vmId, ago, schedule = { mode: 'interval', hours: 1 }) => at(() => cs.saveJob({ vcenterId: 'vc-cl', vmId, vmName: vmId, dest: { type: 'datastore', datastoreName: 'ds1' }, schedule }), now - ago);
+  // R8-1 — 매시간 실제 잡이 30번 연속 실제 실패(성공은 기록 30줄 밖으로 밀려남) · 같은 법인에 지금 실패 중인 실제 Veeam VM
+  const jF = mkJob('vm-r81', 60 * DAY);
+  for (let k = 30; k >= 1; k--) cs.recordRun(jF.id, { ok: false, detail: 'NFS 데이터스토어 공간 부족', historyAt: now - k * H });
+  // 한 번도 돌지 않은 실제 잡(기록이 잘리지 않음 — 실행 없음은 지금 결과를 아는 것이다)
+  mkJob('vm-r81n', 2 * H, { mode: 'daily', time: '01:00' });
+  setPeriodicProvider('backup-observe', async () => ({ at: now - 1000, vcs: [{ id: 'vc-cl', veeam: { state: 'ok', at: now - 1000, vms: [{ id: 'vc-cl:vm-v', name: 'vm-v', lr: 'Failed', lrt: now - 2 * H, lb: now - 2 * DAY }] } }] }));
+  const d = await conn();
+  const saved = d.prepare("SELECT * FROM pr_bk_day WHERE vc = 'vc-cl' AND day = ?").all(today - 1);   // 앞 시험이 쌓은 줄 — 끝나면 되돌린다
+  for (const p of ['veeam', 'clone']) d.prepare("INSERT OR REPLACE INTO pr_bk_day(day, product, vc, status, targets, ended, ok, warn, fail, norun, sealed_at, late) VALUES (?, ?, 'vc-cl', 'known', 3, 3, 2, 0, 1, 0, 0, 0)").run(today - 1, p);
+  rs.setDataSource('live');
+  try {
+    const ctx = { cache: new Map(), now, from: dayStartMs(today - 1), to: dayStartMs(today) };
+    const f = await SV.backupFacts(ctx);
+    const cl = f.vcs.get('vc-cl')?.clone;
+    assert.ok(!f.nowUnknown.has('vc-cl|clone'), `실제 실패가 남은 잡 · 실행 없는 잡은 지금 결과를 안다: ${JSON.stringify([...f.nowUnknown])}`);
+    assert.ok(f.now.some((x) => x.vm === `job:${jF.id}`) && f.now.some((x) => x.vm === 'vc-cl:vm-v'), '지금 실패 = 복제 잡 · Veeam VM 둘 다');
+    assert.deepEqual([cl.rpoUnknown, cl.rpo3, cl.rpo7, cl.unknown], [1, 0, 0, false], `하한 30시간 — 마지막 성공만 모름(지금 결과는 안다): ${JSON.stringify(cl)}`);
+    const sec = await SV.backupSectionFor({ from: ctx.from, to: ctx.to, now, settings: R.settingsOf({}), ctx });
+    const c = (sec.corps || []).find((x) => x.vc === 'vc-cl');
+    assert.ok(c && c.fn === 2 && !c.fnu, `3절 법인 — 지금 실패 2 · 모름 아님: ${JSON.stringify(c)}`);
+    const line = RD.backupLine(sec);
+    assert.ok(/지금 실패 상태 2대/.test(line) && !/못 읽어 뺌/.test(line), line);
+    const ci = await SVC.vmClone(ctx);
+    const cr = (ci.rows || []).find((r) => JSON.stringify(r).includes('vc-cl'));
+    assert.ok(cr && cr.status === 'crit' && /마지막 성공 모름 1/.test(JSON.stringify(cr)), JSON.stringify(ci));
+    // 같은 법인에 모의 실행이 실제 기록을 다 밀어낸 잡이 더해지면 — 그 잡의 지금 결과는 모른다(설계 그대로: 법인 지금 실패는 부분 합이라 뺀다)
+    const jS = mkJob('vm-r81s', 60 * DAY);
+    for (let k = 30; k >= 1; k--) cs.recordRun(jS.id, { ok: true, detail: `mock 복제 완료 — ${k}`, demo: true, historyAt: now - 9 * DAY + (30 - k) * H });
+    const f2 = await SV.backupFacts({ ...ctx, cache: new Map() });
+    assert.ok(f2.nowUnknown.has('vc-cl|clone') && f2.vcs.get('vc-cl').clone.unknown, '실제 실행이 하나도 남지 않은 잘린 기록 — 지금 결과 모름(하한이 7일을 넘어도)');
+    assert.equal(f2.vcs.get('vc-cl').clone.rpo7, 1, '하한 9일 — 7일 넘음은 확정');
+    cs.deleteJob(jS.id);
+  } finally {
+    rs.setDataSource('live');
+    d.prepare("DELETE FROM pr_bk_day WHERE vc = 'vc-cl' AND day = ?").run(today - 1);
+    for (const r of saved) { const k = Object.keys(r); d.prepare(`INSERT INTO pr_bk_day(${k.join(', ')}) VALUES (${k.map(() => '?').join(', ')})`).run(...k.map((x) => r[x])); }
+  }
+  // R8-2 — 확정 결과가 없는 회차의 메일 줄에도 주의(채널 · HTML 과 같은 글)
+  const base = await SV.backupSectionFor({ from: dayStartMs(D), to: dayStartMs(D + 1), now: dayStartMs(D + 2), settings: R.settingsOf({}) });
+  const s0 = RD.backupParts(base).summary;
+  const kd0 = { ...base, legacy: '주의 글 시험', summary: { ...s0, total: { ...s0.total, kd: 0 } } };
+  assert.match(RD.backupLine(kd0), /^백업 — 확정된 결과가 아직 없습니다[^\n]*\n주의 — 주의 글 시험$/, RD.backupLine(kd0));
+  assert.ok(!/주의/.test(RD.backupLine({ ...kd0, legacy: undefined })), '주의가 없으면 싣지 않는다');
+  // lastRun 만 있는 모의 실행(기록 줄 없음 — 같은 실행을 다시 적는 호출) — 데모 줄을 만든다(변이 C06)
+  for (const jb of cs.listJobs()) cs.deleteJob(jb.id);
+  const jL = mkJob('vm-r8l', DAY);
+  cs.recordRun(jL.id, { ok: true, detail: 'mock 복제 완료 — l', demo: true, history: false });
+  assert.equal(cs.getJob(jL.id).history?.length || 0, 0, '시험 전제: 기록 줄 없음');
+  const srcL = ((await SV._cloneSourcesForTest(now)) || []).filter((x) => x.key === `job:${jL.id}`);
+  assert.deepEqual(srcL.map((x) => [x.demo === true, x.runs.length]).sort(), [[false, 0], [true, 1]], `실제 줄(실행 없음) · 데모 줄(lastRun 의 모의 실행): ${JSON.stringify(srcL)}`);
+  // 엣지 위임 잡 — 자료 시각은 그 엣지가 보고한 시각(지금이 아니다 · 변이 C03)
+  const reg = JSON.parse(fs.readFileSync(VC_FILE, 'utf8'));
+  const keep = JSON.stringify(reg);
+  const vcs = [...reg.vcenters, { id: 'vc-site8', name: 'Site 8', host: 'https://127.0.0.1:3', username: 'u', password: 'p', collectMode: 'site', remoteAgent: 'edge-r8' }];
+  fs.writeFileSync(VC_FILE, JSON.stringify({ vcenters: vcs }));
+  try {
+    const jE = cs.saveJob({ vcenterId: 'vc-site8', vmId: 'vm-e8', vmName: 'vm-e8', dest: { type: 'datastore', datastoreName: 'ds1' }, schedule: { mode: 'daily', time: '01:00' } });
+    const rep = DP.sanitizeReport({ jobs: [{ id: jE.id, lastRun: { at: now - 3 * H, ok: true, detail: '' }, history: [{ at: now - 3 * H, kind: 'backup', ok: true, detail: '' }] }] });
+    const ing = DP.ingestReport('edge-r8', rep, DP.execTargets(vcs, [], { mock: false }), now - 2 * H);
+    assert.equal(ing.jobs, 1, `시험 전제: 엣지 보고를 받았다: ${JSON.stringify(ing)}`);
+    const e = ((await SV._cloneSourcesForTest(now)) || []).find((x) => x.key === `job:${jE.id}` && !x.demo);
+    assert.ok(e && e.known && e.src === 'edge:edge-r8' && e.at === now - 2 * H, `자료 시각 = 엣지 보고 시각: ${JSON.stringify(e)}`);
+  } finally { fs.writeFileSync(VC_FILE, keep); }
+  // 데모 모드에 온 실제 출처 Veeam — 데모 보고에 싣지 않는다(모름 줄도 만들지 않음 · 변이 F04)
+  setPeriodicProvider('backup-observe', async () => ({ at: now, vcs: [veeamVc('vc-r84', now, [['vm1', 'Failed', now - H]]), veeamVc('vc-r84d', now, [['vm1', 'Success', now - H]], { demo: true })] }));
+  rs.setDataSource('mock');
+  try {
+    const mf = await SV.backupFacts({ now, cache: new Map() });
+    assert.ok(!mf.vcs.get('vc-r84')?.veeam && !mf.nowUnknown.has('vc-r84|veeam'), `데모 모드 — 실제 출처는 뺀다: ${JSON.stringify(mf.vcs.get('vc-r84'))}`);
+    assert.ok(mf.vcs.get('vc-r84d')?.veeam?.vms === 1, '데모 출처는 그대로');
+  } finally { rs.setDataSource('live'); }
+});
+
 test('R6-3 손상된 데모 원장 — 열 때 옮기고 새로 만든다(재시작 전까지 막히지 않음) · 세대가 바뀌면 대상 목록 · 이미 넣음 기억을 버린다 · 손상이 아닌 실패는 시한 뒤 다시 연다', async () => {
   const t = Date.now(); const lrt = t - 2 * H;
   const cap = () => runCaptures({ from: t - 30 * 60_000, to: t, vcs: [(day, at) => veeamVc('vc-us-east', at, [['vm1', 'Failed', lrt]], { demo: true })] });

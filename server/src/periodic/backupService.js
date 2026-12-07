@@ -304,11 +304,13 @@ export async function backupFacts(ctx) {
       // 컨펌 ⑤ 그대로 — 마지막 성공 3일 · 7일(모든 백업 같은 기준 · 판정 축 F7). 성공이 없으면 만든 시각부터.
       //   반증 7회차 R7-4: 기록이 보관 상한에서 잘렸으면(full) 잘린 앞에 성공이 있었을 수 있다 — 만든 시각부터 세지 않고 남은 기록의 가장 오래된 시각을 하한으로
       //   (그 하한이 7일을 넘을 때만 '7일 넘음' · 아니면 마지막 성공 모름 — 데모 모드의 모의 실행이 실제 기록을 밀어낸 잡이 거짓 '이상' 이 되지 않게).
+      //   반증 8회차 R8-1: '지금 결과를 모름' 은 하한과 따로 — 기록이 잘렸는데 이 출처의 실행이 하나도 남지 않은 줄(모의 실행이 실제 기록을 다 밀어냄)만이다.
+      //   실행이 남아 있으면 지금 결과는 그 실행이고(30번 연속 실패한 잡 — 실패 중임을 안다) 모르는 것은 마지막 성공뿐이다(법인의 지금 실패를 통째로 빼지 않는다).
+      if (c.full && !runs.length) { f.unknown = true; nowUnknown.add(`${c.vc}|clone`); }
       if (c.lastOkAt == null && c.full) {
         const floor = ageOf(c.oldestAt);
         if (floor != null && floor > 3 * DAY) f.rpo3 += 1;
-        if (floor != null && floor > 7 * DAY) f.rpo7 += 1;
-        else { f.rpoUnknown += 1; f.unknown = true; nowUnknown.add(`${c.vc}|clone`); }
+        if (floor != null && floor > 7 * DAY) f.rpo7 += 1; else f.rpoUnknown += 1;
       } else {
         const age = ageOf(c.lastOkAt ?? c.createdAt);
         if (age == null) f.rpoUnknown += 1; else { if (age > 3 * DAY) f.rpo3 += 1; if (age > 7 * DAY) f.rpo7 += 1; }

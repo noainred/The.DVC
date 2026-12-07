@@ -100,7 +100,8 @@ export function backupLine(bk, name = (vc) => vc) {
   const p = backupParts(bk);
   if (!p) return bk?.off ? `백업 성공 · 실패 — ${bk.reason || '하루 치 적재가 꺼져 있습니다'}` : bk?.error ? `백업 성공 · 실패 — ${bk.reason || '읽지 못했습니다'}` : '';
   const s = p.summary; const t = s.total; const cov = s.coverage;
-  if (!(t.kd > 0)) return `백업 — 확정된 결과가 아직 없습니다(적재 ${num(cov.sealed)} / ${num(cov.days)}일${s.corpsWithUnknown ? ` · 확인 불가 법인 ${num(s.corpsWithUnknown)}곳` : ''})`;
+  // 반증 8회차 R8-2: 확정 결과가 없는 회차도 '주의' 를(채널 · HTML 과 같다 — 확인 불가 법인이 아직 가르지 못한 데모 법인일 수 있다)
+  if (!(t.kd > 0)) return `백업 — 확정된 결과가 아직 없습니다(적재 ${num(cov.sealed)} / ${num(cov.days)}일${s.corpsWithUnknown ? ` · 확인 불가 법인 ${num(s.corpsWithUnknown)}곳` : ''})${bk.legacy ? `\n주의 — ${bk.legacy}` : ''}`;
   const worst = [...p.corpRows].filter((c) => c.kd > 0 && c.f > 0).sort((a, b) => b.f - a.f).slice(0, 7).map((c) => `${name(c.vc)} ${num(c.f)}`).join(' · ');
   return `백업 — 끝난 백업 ${num(t.e)} · 성공 ${num(t.ok)} · 경고 ${num(t.w)} · 실패 ${num(t.f)}${prevText(s)} · 성공률 ${pct(t.rate)}`
     + `${s.corpsWithUnknown ? ` · 확인 불가 법인 ${num(s.corpsWithUnknown)}곳` : ''}${cov.sealed < cov.days ? ` · 적재 ${num(cov.sealed)} / ${num(cov.days)}일` : ''}`
