@@ -76,8 +76,16 @@ test('D 출처 분리 — 데모 출처는 데모 원장(데모 모드에서만)
   }
   const kR = `job:${jR.id}`; const kD = `job:${jD.id}`;
 
-  // 1) 데모 모드 — 데모 Veeam(vc-us-east · 공급자가 출처 표지를 단다) · 실제 복제 잡 · 데모 복제 잡 사흘
+  // 0) 데모 원장 파일이 아직 없으면 데모 모드의 읽기(3절 · 적재 상태)는 빈 원장이고 파일을 만들지 않는다(absentForRead — 읽기가 빈 데모 DB 를 남기지 않게)
   rs.setDataSource('mock');
+  assert.equal(fs.existsSync(pdb.demoLedgerFile()), false, '시험 전제: 데모 원장 파일 없음');
+  const sec0 = await SV.backupSectionFor({ from: T0, to: T0 + 2 * DAY, now: T0 + 3 * DAY, settings: R.settingsOf({}) });
+  assert.equal((sec0.corps || []).length, 0, '데모 원장이 없으면 3절 법인 0');
+  const st0 = await SV.ledgerStatus();
+  assert.deepEqual([st0.db?.ledger, st0.db?.obs, st0.db?.days], ['demo', 0, 0]);
+  assert.equal(fs.existsSync(pdb.demoLedgerFile()), false, '데모 모드의 읽기는 데모 원장 파일을 만들지 않는다');
+
+  // 1) 데모 모드 — 데모 Veeam(vc-us-east · 공급자가 출처 표지를 단다) · 실제 복제 잡 · 데모 복제 잡 사흘
   await runCaptures({ from: T0 + 30 * 60_000, to: T0 + 3 * DAY + 6 * H, vcs: [failDaily('vc-us-east', { demo: true })] });
   assert.ok(await cursorOf('veeam', 'vc-us-east', true), '데모 Veeam 은 데모 원장');
   for (const t of TABLES) assert.equal(await countOf(t, 'vc-us-east'), 0, `실제 원장 ${t} 에 데모 Veeam 이 없다`);
@@ -299,6 +307,21 @@ test('N4 · F6 견줄 쌍이 없음의 원인 — 메일 · 채널 · HTML 이 �
 
 
 /** 옛 판(출처 표지 전)이 실제 원장에 쌓은 줄 한 벌(다섯 표) — d 날 확정 · 실패 VM 하나. */
+test('D Bareos 범위 — 대상 · 완결 근거는 블록과 같은 출처의 잡만(다른 출처 잡은 관측으로만 · 자기 출처 표지)', () => {
+  const now = T0 + 5 * DAY;
+  const job = (vmId, demo, epoch) => ({ vmId, vmName: vmId, enabled: true, missing: false, full: false, oldestAt: null, epoch, ...(demo ? { demo: true } : {}),
+    runs: [{ jobid: `${vmId}-1`, status: 'E', startedAt: now - 3 * H, endedAt: now - 2 * H, msg: 'x' }] });
+  for (const bDemo of [false, true]) {
+    const same = job('vm-same', bDemo, now - 4 * DAY); const other = job('vm-other', !bDemo, now - DAY);
+    const { obs, seen } = L.observeOf({ now, vcs: [{ id: 'vc-b', bareos: { mapped: true, resultsKnown: true, partial: false, at: now - 60_000, ...(bDemo ? { demo: true } : {}), jobs: [same, other] } }] });
+    const s = seen.find((x) => x.product === 'bareos');
+    assert.equal(s.demo, bDemo);
+    assert.deepEqual(s.targets, ['vm-same'], `블록 출처(${bDemo ? '데모' : '실제'})와 다른 잡은 대상이 아니다`);
+    assert.equal(s.horizon, now - 4 * DAY, '완결 근거도 같은 출처 잡으로만(다른 출처 잡의 더 늦은 기록 시작이 섞이지 않는다)');
+    assert.deepEqual(obs.filter((o) => o.product === 'bareos').map((o) => [o.vm, o.demo]).sort(), [['vm-other', !bDemo], ['vm-same', bDemo]], '실행은 둘 다 관측 — 잡 자기 출처 표지');
+  }
+});
+
 function putLegacy(c, product, vc, d) {
   const t = dayStartMs(d);
   c.prepare('INSERT OR IGNORE INTO pr_bk_obs(product, vm, ended_at, vc, day, state, seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(product, `${vc}:old`, t + H, vc, d, 'fail', t + 2 * H);
@@ -392,6 +415,11 @@ test('D 실제 공급자(backupObserveData) — 출처 표지: 데모 Veeam 결�
       rs.setDataSource('live');
       const lv = await periodicProvider('backup-observe')();
       assert.ok(lv.vcs.every((v) => v.veeam?.demo !== true && v.bareos?.demo !== true), 'live · 실제 인벤토리 — 표지 없음');
+      // live 로 막 바뀌었는데 스냅샷이 아직 목 인벤토리(source 'mock') — 데모 분기도 목 채움 표지도 없지만 스냅샷 출처만으로 데모(짝 지은 VM 이 가짜)
+      store.snapshot = { ...real, source: 'mock', vcenters: real.vcenters.map(({ mock: _m, ...v }) => v) };
+      const sm = await periodicProvider('backup-observe')();
+      assert.ok(sm.vcs.length > 0 && sm.vcs.every((v) => v.veeam?.demo === true), '목 인벤토리 스냅샷의 Veeam 은 데모 출처(모드는 이미 live)');
+      assert.ok(sm.vcs.every((v) => v.bareos?.demo !== true), 'Bareos 범위 표지는 Director 출처 — 스냅샷으로 정하지 않는다(잡 VM 은 Bareos 원장이 갖는다)');
     } finally { store.snapshot = real; }
     rs.setDataSource('auto');
     const now = Date.now();

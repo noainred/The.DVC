@@ -1,9 +1,9 @@
 # 설정·데이터 파일 레퍼런스 (자동 생성)
 
-포탈이 `CONFIG_DIR`(설치본 기본 `/etc/vmware-portal`) 아래에 만드는 파일 **363개**의 목록이다.
+포탈이 `CONFIG_DIR`(설치본 기본 `/etc/vmware-portal`) 아래에 만드는 파일 **364개**의 목록이다.
 시계열 DB 는 `db-location.json` 이 가리키는 `dbDir` 로 옮길 수 있다.
 
-- 생성: `node scripts/config-doc.mjs` (마지막 갱신 2026-12-06)
+- 생성: `node scripts/config-doc.mjs` (마지막 갱신 2026-12-07)
 - **이 파일을 직접 고치지 말 것** — 코드가 진실의 원천이다. 설명 보완은 `scripts/config-doc.mjs` 의 `NOTES` 에 추가한다.
 - 열 의미: **원자적** = 쓰기 도중 크래시에도 파일이 깨지지 않음(`atomicWriteFileSync`) · **손상보존** = 읽기 실패 시 원본을 `.corrupt.<ts>` 로 보존 · **0600** = 소유자만 읽기
 
@@ -251,9 +251,10 @@
 | `peer-trust.json` | 설정 | 장비 SSH 호스트키·TLS 인증서 지문 신뢰 저장소(검토 S-01·S-02) | ✅ | ✅ | ✅ | security/peerTrust.js |
 | `perf-hangs.ndjson` | 로그(NDJSON) | hang(이벤트 루프 정체·화면 장기 로딩) 이벤트를 `perf-hangs.ndjson` 에 남긴다(v2.498). | ✅ |  | ✅ | perf/hangLog.js |
 | `perf-monitor.json` | 설정 | 서버 성능 측정 설정(`perf-monitor.json`, v2.498, 사용자 요청 "설정에 서버 성능 | ✅ | ✅ | ✅ | perf/settings.js |
+| `periodic-demo.db` | DB | 정기 점검 보고 백업 적재의 데모 원장(v3.85 — 데모 자료 관측만 · 데모 모드의 3절만 읽는다). 파일: `<dbDir>/periodic-demo.db`. |  |  | ✅ | periodic/db.js |
 | `periodic-report-state.json` | 설정 | 정기 점검 보고의 설정 · 상태 · 틱 · 회차 생성 · 전달 · 재시도 · 미리보기(설계 docs/design/periodic-report §4.4 · §4.5). | ✅ | ✅ | ✅ | periodic/service.js |
 | `periodic-report.json` | 설정 | 정기 점검 보고의 설정 · 상태 · 틱 · 회차 생성 · 전달 · 재시도 · 미리보기(설계 docs/design/periodic-report §4.4 · §4.5). | ✅ | ✅ | ✅ | periodic/service.js |
-| `periodic.db` | DB | 정기 점검 보고 보관 DB. 파일: `<dbDir>/periodic.db`(설계 §4.4). |  |  | ✅ | periodic/db.js |
+| `periodic.db` | DB | 정기 점검 보고 보관 DB — 회차 · 전달 기록(v3.32) · 백업 적재 원장(pr_bk_* — v3.59 · 실제 자료 관측만). 파일: `<dbDir>/periodic.db`(설계 §4.4 · §9). |  |  | ✅ | periodic/db.js |
 | `permissions.json` | 설정 | 역할별 권한 매트릭스 + 도구별 접근 거부 | ✅ | ✅ | ✅ | auth/permissions.js |
 | `ping-monitor.db` | DB | 핑 모니터 응답시간·손실 시계열 |  |  |  | config.js |
 | `ping-settings.json` | 설정 | Ping 모니터 측정 설정(v2.964 · 사용자 요청 "화면에서 주기 설정할 수 있게 · ping 은 중단없이 계속 ping"). | ✅ | ✅ | ✅ | ping/settings.js |
@@ -392,6 +393,7 @@
 
 ## 주의가 필요한 파일
 
+- **`periodic-demo.db`** — 실제 원장(periodic.db)과 파일째 가른다. 데모 모드가 아닌 데이터 소스로 바꾸면 데모 시드 정리가 모든 줄을 지운다. 처음 쓸 때 생긴다(읽기 · 정리는 만들지 않는다).
 - **`portal.env`** — ⚠ 지우면 인증 비밀·중앙 토큰이 사라져 로그인·수집이 전부 끊긴다. 포탈 백업에 들어가지만 키 · 토큰 값(SECRETS_KEY · AUTH_SECRET · *_TOKEN 등)은 가려서 싣고 복원 때 지금 호스트의 값을 이어 쓴다 — 그 값은 백업과 따로 보관. 자세한 키는 docs/ENV.md
 - **`auth-secret`** — ⚠ 바뀌면 전 사용자 세션 무효(재로그인). 유출 시 임의 계정 토큰 위조 가능 — 0600 유지. 포탈 백업에 들어가지 않는다(확장자 없음) — 없으면 새로 만들고 모두 다시 로그인할 뿐이다
 - **`users.json`** — ⚠ 지우면 관리자 계정이 사라진다. 기동 시 초기 관리자만 재생성. 암호화 설치의 OTP 시드는 이 호스트의 키로만 열린다 — 키 없이 다른 호스트로 복원하면 OTP 재등록이 필요하다(복원 예약 경고가 알린다)
