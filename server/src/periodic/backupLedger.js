@@ -486,7 +486,9 @@ export function backupSummary(sec) {
     prev: { ...prev, rate: rateOf(prev), known: prev.kd > 0, sealed: prevSealed, days: prevLen, full: prevLen > 0 && prevSealed === prevLen },
     cmp: { ...cmp, cur: { ...cmp.cur, rate: rateOf(cmp.cur) }, prev: { ...cmp.prev, rate: rateOf(cmp.prev) } },
     days, unknownCorpDays: total.ud, corpsWithUnknown, pending,
-    failNow: sec.nowOk === false ? null : failNow, nowPartial: sec.nowOk === false ? null : nowPartial,
+    // 반증 11회차: 모든 법인이 '지금 결과 모름' 으로 빠졌으면 아는 값이 없다 — 빈 합 0 이 아니라 모름(null · '못 읽은 값은 0 이 아니다').
+    //   뺀 법인 수(nowPartial)는 그대로 두어 글이 '법인 N곳 모두 못 읽음' 을 말한다. 범위 판본도 이 함수로 다시 세므로 같다.
+    failNow: sec.nowOk === false || (sec.corps.length > 0 && nowPartial === sec.corps.length) ? null : failNow, nowPartial: sec.nowOk === false ? null : nowPartial,
     repeatVms, fails: sec.failsTotal ?? (sec.fails || []).length,
     coverage: { sealed: sealedDays, days: days.length, firstDay: sec.firstDay ?? null, full: days.length > 0 && sealedDays === days.length },
   };

@@ -22,6 +22,14 @@ export function numText(v) {
   const n = Number(v);
   return Number.isFinite(n) ? n.toLocaleString('ko-KR') : '—';
 }
+/**
+ * 3절 '지금 실패 상태' 타일 아래 글(요약 s 의 failNow · nowPartial — 서버 backupSummary 가 낸 값).
+ *   반증 11회차: 모든 법인을 못 읽어 뺐으면 합은 모름(null)이고 그 까닭(법인 N곳 모두)을 밝힌다 — 메일 · 채널 · HTML 과 같은 뜻.
+ */
+export function failNowSub(s) {
+  if (s?.failNow == null) return s?.nowPartial ? `법인 ${numText(s.nowPartial)}곳 모두 지금 결과를 못 읽었습니다` : '지금 결과를 읽지 못했습니다';
+  return s.nowPartial ? `법인 ${numText(s.nowPartial)}곳은 지금 결과를 못 읽어 뺐습니다` : '보고서를 만든 시각의 마지막 결과';
+}
 /** epoch → 'MM-DD HH:MM'(포탈 시각 — 기본 KST). 못 읽으면 '—'. */
 export function kstText(ms, { offsetMin = 540, withYear = false } = {}) {
   const n = Number(ms);

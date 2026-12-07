@@ -769,6 +769,29 @@ test('R9 반증 9회차 — 기록에 셀 실행이 없는 잡(인증 정지 건
   assert.equal(DP.sanitizeReport({ jobs: [{ id: 'x', history: many }] }).jobs[0].history.length, SV.CLONE_HISTORY_KEEP);
 });
 
+test('R11 반증 11회차 — 모든 법인이 지금 결과 모름으로 빠지면 지금 실패 합은 모름(빈 합 0 이 아니다) · 메일 · 채널 · HTML 이 그 까닭을 · 값이 없으면 단위 없음', async () => {
+  const corp = (vc, fnu, fn = 0) => ({ vc, p: {}, pp: {}, d: [], fnu, fn });
+  const sum = (corps, nowOk = true) => L.backupSummary({ corps, products: ['veeam'], days: [], prevDays: 0, nowOk });
+  assert.deepEqual([sum([corp('a', true)]).failNow, sum([corp('a', true)]).nowPartial], [null, 1], '법인 하나뿐(또는 범위 판본의 그 법인)이 빠짐 — 모름');
+  assert.deepEqual([sum([corp('a', true), corp('b', true)]).failNow, sum([corp('a', true), corp('b', true)]).nowPartial], [null, 2]);
+  assert.deepEqual([sum([corp('a', true), corp('b', false, 2)]).failNow, sum([corp('a', true), corp('b', false, 2)]).nowPartial], [2, 1], '일부만 빠지면 아는 법인의 합');
+  assert.deepEqual([sum([]).failNow, sum([]).nowPartial], [0, 0], '법인이 없으면 예전대로 0');
+  assert.deepEqual([sum([corp('a', false)], false).failNow, sum([corp('a', false)], false).nowPartial], [null, null], '공급자를 못 읽으면 모름(예전대로)');
+  const base = await SV.backupSectionFor({ from: dayStartMs(D), to: dayStartMs(D + 1), now: dayStartMs(D + 2), settings: R.settingsOf({}) });
+  const s0 = RD.backupParts(base).summary;
+  const withNow = (failNow, nowPartial) => ({ ...base, summary: { ...s0, total: { ...s0.total, kd: 1 }, failNow, nowPartial } });
+  const all = withNow(null, 1);
+  assert.match(RD.backupChat(all), / · 지금 실패 상태 모름\(법인 1곳 모두 지금 결과를 못 읽음\)$/, RD.backupChat(all));
+  assert.ok(RD.backupLine(all).includes(' · 지금 실패 상태 모름(법인 1곳 모두 지금 결과를 못 읽음)') && !/0대/.test(RD.backupLine(all)), RD.backupLine(all));
+  const doc = (bk) => ({ id: 'h', kind: 'daily', items: [], corps: [], counts: {}, overall: 'ok', backup: bk });
+  const h1 = RD.renderReportHtml(doc(all), {});
+  assert.ok(h1.includes('지금 실패 상태 <b>—</b>(법인 1곳 모두 못 읽음)') && !h1.includes('<b>—</b>대'), '값이 없으면 단위를 붙이지 않는다 · 까닭');
+  const h2 = RD.renderReportHtml(doc(withNow(2, 1)), {});
+  assert.ok(h2.includes('지금 실패 상태 <b>2</b>대(법인 1곳 뺌)'), '일부만 빠지면 예전 글');
+  const h3 = RD.renderReportHtml(doc(withNow(null, 0)), {});
+  assert.ok(h3.includes('지금 실패 상태 <b>—</b></span>'), '공급자를 못 읽음 — 단위 없음');
+});
+
 test('R6-3 손상된 데모 원장 — 열 때 옮기고 새로 만든다(재시작 전까지 막히지 않음) · 세대가 바뀌면 대상 목록 · 이미 넣음 기억을 버린다 · 손상이 아닌 실패는 시한 뒤 다시 연다', async () => {
   const t = Date.now(); const lrt = t - 2 * H;
   const cap = () => runCaptures({ from: t - 30 * 60_000, to: t, vcs: [(day, at) => veeamVc('vc-us-east', at, [['vm1', 'Failed', lrt]], { demo: true })] });

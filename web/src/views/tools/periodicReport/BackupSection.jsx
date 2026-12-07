@@ -8,7 +8,7 @@ import React, { useState } from 'react';
 import { STable } from '../../../components/STable.jsx';
 import { StatusChip } from './parts.jsx';
 import {
-  BK_PRODUCT_LABEL, BK_ITEM_KEY, BK_STRIP, BK_STRIP_LABEL, numText, kstText, pctText, bkNum, bkAtLeast, bkAtLeastSort, deltaText, coverageText, backupCorpStatus, prevComparable, prevMode, prevNoneCause,
+  BK_PRODUCT_LABEL, BK_ITEM_KEY, BK_STRIP, BK_STRIP_LABEL, numText, kstText, pctText, bkNum, bkAtLeast, bkAtLeastSort, deltaText, coverageText, backupCorpStatus, prevComparable, prevMode, prevNoneCause, failNowSub,
 } from './periodicReportText.js';
 
 const FAIL_ROWS = 30;
@@ -116,7 +116,7 @@ export default function BackupSection({ bk, items, corpName, no, scoped = false 
           ? <div className="prr-tile"><span className="prr-lab">실패한 VM</span><b>{known ? numText(s.fails) : '—'}</b><span className="prr-muted">{known ? `2일 이상 되풀이 ${numText(s.repeatVms)}대` : '확정된 결과 없음'}</span></div>
           : (
             <div className="prr-tile"><span className="prr-lab">지금 실패 상태</span><b>{s.failNow == null ? '—' : numText(s.failNow)}</b>
-              <span className="prr-muted">{s.failNow == null ? '지금 결과를 읽지 못했습니다' : s.nowPartial ? `법인 ${numText(s.nowPartial)}곳은 지금 결과를 못 읽어 뺐습니다` : '보고서를 만든 시각의 마지막 결과'}</span></div>
+              <span className="prr-muted">{failNowSub(s)}</span></div>
           )}
         <div className="prr-tile"><span className="prr-lab">확인 불가</span><b>{numText(t.ud)}</b>
           <span className="prr-muted">법인 · 백업 · 날 수{s.corpsWithUnknown ? ` — ${unknownNames.join(' · ')}${s.corpsWithUnknown > unknownNames.length ? ` 외 ${numText(s.corpsWithUnknown - unknownNames.length)}곳` : ''} · 성공에도 실패에도 넣지 않음` : known ? ' — 없음' : ' — 적재 전'}</span></div>

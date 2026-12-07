@@ -95,7 +95,8 @@ function prevText(s, key = 'f') {
   return `(앞 기간과 견주지 않음 — ${prevNoneCause(s)})`;   // 원인을 가른다(반증 3회차 N4) — HTML · 화면과 같은 글(prevNoneCause · 4회차 N4)
 }
 // 반증 10회차: 0 이어도 뺀 법인이 있으면 머리말과 함께 쓴다(머리말 없이 괄호만 남으면 앞 항목 '성공률' 에 붙어 '성공률에서 뺐다' 로 읽혔다 — HTML · 화면과 같은 뜻)
-const failNowText = (s) => (s.failNow == null ? ' · 지금 실패 상태 모름(결과를 읽지 못함)'
+//   반증 11회차: 모든 법인을 못 읽어 뺐으면 합은 모름(backupSummary 가 null) — 그 까닭을 밝힌다.
+const failNowText = (s) => (s.failNow == null ? ` · 지금 실패 상태 모름(${s.nowPartial ? `법인 ${num(s.nowPartial)}곳 모두 지금 결과를 못 읽음` : '결과를 읽지 못함'})`
   : s.failNow || s.nowPartial ? ` · 지금 실패 상태 ${num(s.failNow)}대${s.nowPartial ? `(법인 ${num(s.nowPartial)}곳은 지금 결과를 못 읽어 뺌)` : ''}` : '');
 /** 3절 한 줄 요약(메일). 실을 것이 없으면 ''. */
 export function backupLine(bk, name = (vc) => vc) {
@@ -132,7 +133,8 @@ function backupHtml(bk, name, no) {
   const mode = prevMode(s);
   const tiles = `<p><span class="cnt">끝난 백업 <b>${kn(t, t.e)}</b></span><span class="cnt">성공 <b>${kn(t, t.ok)}</b> · 성공률 <b>${pct(t.rate)}</b>${cmp ? ` (앞 기간 ${pct(s.prev.rate)})` : ''}</span>`
     + `<span class="cnt">경고 <b>${kn(t, t.w)}</b></span><span class="cnt">실패 <b>${kn(t, t.f)}</b>${mode && mode !== 'none' ? ` ${prevText(s)}` : ''}</span><span class="cnt">실행 없음 <b>${kt(t, t.n)}</b></span>`
-    + `<span class="cnt">지금 실패 상태 <b>${s.failNow == null ? '—' : num(s.failNow)}</b>대${s.nowPartial ? `(법인 ${num(s.nowPartial)}곳 뺌)` : ''}</span><span class="cnt">확인 불가 <b>${num(t.ud)}</b>(법인 · 백업 · 날)</span></p>`
+    + `<span class="cnt">지금 실패 상태 ${s.failNow == null ? '<b>—</b>' : `<b>${num(s.failNow)}</b>대`}${s.nowPartial ? `(법인 ${num(s.nowPartial)}곳 ${s.failNow == null ? '모두 못 읽음' : '뺌'})` : ''}</span>`   // 값이 없으면 단위를 붙이지 않는다(반증 11회차)
+    + `<span class="cnt">확인 불가 <b>${num(t.ud)}</b>(법인 · 백업 · 날)</span></p>`
     + `<div class="note">적재 ${num(cov.sealed)} / ${num(cov.days)}일${cov.sealed < cov.days ? ' — 적재 전 · 아직 확정하지 않은 날은 성공으로도 실패로도 세지 않았습니다' : ''}${s.pending ? ` · 확정 대기 ${num(s.pending)}(그 법인을 날 끝 뒤 아직 보지 못함 — 확인 불가에 넣음)` : ''}.`
     + `${mode === 'none' ? ` 앞 기간과 수를 견주지 않았습니다 — ${prevNoneCause(s)}.` : ''}${t.tu > 0 ? ` ‘≥’ 는 적어도 그만큼이라는 뜻입니다 — 대상 목록을 모르는 날 ${num(t.tu)}(법인 · 백업 · 날)은 대상에 그날 끝난 수만 더했고 실행 없음에서는 뺐습니다.` : ''} ‘실행 없음’ 은 그날 대상인데 끝난 실행이 없는 VM 입니다(주 1회 잡이면 정상 — RPO 가 판정합니다).</div>`;   // 4회차 N3 · N4: 대상은 하한(끝난 수를 더함)이라 '빼고 센 수' 가 아니다 · 'none' 의 원인을 메일과 같게
   const prod = `<table><thead><tr><th>백업</th><th>대상</th><th>끝난 백업</th><th>성공</th><th>경고</th><th>실패</th><th>성공률</th><th>실행 없음</th><th>확인 불가(법인 · 백업 · 날)</th></tr></thead><tbody>${(bk.products || []).map((p) => {

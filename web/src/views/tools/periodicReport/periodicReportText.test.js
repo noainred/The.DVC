@@ -133,6 +133,19 @@ describe('정기 점검 보고 문구', () => {
     expect(raw('../../../../../server/src/toolcats/catalog.js')).toMatch(/'periodic-report'/);
     expect(raw('../../../../../server/src/auth/toolAccess.js')).toMatch(/'periodic-report': 'periodic-report'/);
   });
+  it('지금 실패 상태 타일 글 — 서버 요약(backupSummary)의 값으로 · 모든 법인을 못 읽으면 모름과 그 까닭(반증 11회차)', () => {
+    const corp = (vc, fnu, fn = 0) => ({ vc, p: {}, pp: {}, d: [], fnu, fn });
+    const sum = (corps, nowOk = true) => SL.backupSummary({ corps, products: ['veeam'], days: [], prevDays: 0, nowOk });
+    const all = sum([corp('a', true)]);
+    expect([all.failNow, all.nowPartial]).toEqual([null, 1]);
+    expect(T.failNowSub(all)).toBe('법인 1곳 모두 지금 결과를 못 읽었습니다');
+    const part = sum([corp('a', true), corp('b', false, 2)]);
+    expect([part.failNow, part.nowPartial]).toEqual([2, 1]);
+    expect(T.failNowSub(part)).toBe('법인 1곳은 지금 결과를 못 읽어 뺐습니다');
+    expect(T.failNowSub(sum([corp('b', false, 0)]))).toBe('보고서를 만든 시각의 마지막 결과');
+    expect(T.failNowSub(sum([corp('a', true)], false))).toBe('지금 결과를 읽지 못했습니다');
+    expect(raw('BackupSection.jsx')).toMatch(/<span className="prr-muted">\{failNowSub\(s\)\}<\/span>/);
+  });
   it('화면 문구에 백틱 · uppercase 없음', () => {
     for (const f of ['PeriodicReport.jsx', 'periodicReport/Archive.jsx', 'periodicReport/ReportView.jsx', 'periodicReport/CatalogTab.jsx', 'periodicReport/ScheduleTab.jsx', 'periodicReport/BackupSection.jsx'].map((x) => `../${x}`)) {
       const s = raw(f);
