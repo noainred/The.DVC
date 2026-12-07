@@ -150,7 +150,7 @@ export default function OfflineExportTool() {
             <button className="tab" type="button" onClick={() => setPicks((p) => Object.fromEntries(Object.entries(p).map(([k, v]) => [k, { ...v, on: false }])))} disabled={!!busy}>모두 풀기</button>
           </div>
         </div>
-        <div style={NOTE}>접속 중이면 지금 값, 끊겼으면 장애 직전 보관본이 기본입니다. 최근 하루 안에 VM · 호스트 수가 급감한 vCenter 는 급변 직전 세대가 기본입니다. vCenter 마다 다른 시점을 고를 수 있습니다.</div>
+        <div style={NOTE}>접속 중이면 지금 값, 끊겼으면 데이터 시각이 가장 새 보관본(대개 장애 직전)이 기본입니다. 최근 하루 안에 VM · 호스트 수가 급감해 아직 줄어든 채인 vCenter 는 급변 직전 세대가 기본입니다. vCenter 마다 다른 시점을 고를 수 있습니다.</div>
         {/* 1440px(사이드바 포함 카드 폭 약 1100px)에 맞춘다 — 머리글은 줄바꿈되지 않으므로 짧게, 시점 선택 상자 · 실시간 칸은 폭을 묶는다(Chromium 1440 측정: 1179 > 1103 으로 마지막 열이 잘렸다) */}
         <STable minWidth={980} style={{ fontSize: 12.5, marginTop: 8 }}>
           <thead><tr><th data-nosort>고르기</th><th>vCenter</th><th>지역</th><th>지금 상태</th><th data-nosort>내보낼 시점</th><th>VM</th><th>호스트</th><th title="실시간 전용 칸 — NIC MAC · UUID · 생성일 · 디스크 파일">실시간 칸</th></tr></thead>
