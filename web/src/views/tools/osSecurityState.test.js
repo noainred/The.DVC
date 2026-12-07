@@ -184,18 +184,23 @@ describe('osSecurityState', () => {
     expect(S.rerunAllowed({ ...ok, busy: true })).toBe(false);
     expect(S.rerunAllowed({ ...ok, err: '오류' })).toBe(false);
     expect(S.rerunAllowed({ ...ok, disabled: true })).toBe(false);
-    for (const goneReason of ['off', 'notSelected', 'inventory', null, undefined]) {
+    for (const goneReason of ['off', 'notSelected']) {
       const g = { name: 'a', gone: true, goneReason };
       expect(S.rerunAllowed({ ...ok, d: g })).toBe(false);
       expect(S.rerunBlockedText(g)).toMatch(/건너뜁니다/);
     }
+    // 반증 2회차 N4: 인벤토리 사유(지움 · 위임 · 사유 없는 옛 응답)는 잠그지 않는다 — 돌아온 대상은 한 대상 다시 점검이 된다
+    for (const goneReason of ['inventory', null, undefined, 'zzz']) {
+      const g = { name: 'a', gone: true, goneReason };
+      expect(S.rerunAllowed({ ...ok, d: g })).toBe(true);
+      expect(S.rerunBlockedText(g)).toBe('');
+    }
     expect(S.rerunBlockedText({ gone: true, goneReason: 'off' })).toMatch(/끈 vCenter/);
     expect(S.rerunBlockedText({ gone: true, goneReason: 'notSelected' })).toMatch(/고르지 않은/);
-    expect(S.rerunBlockedText({ gone: true, goneReason: 'inventory' })).toMatch(/범위 밖/);
     expect(S.rerunBlockedText(d)).toBe('');
     expect(S.rerunBlockedText(null)).toBe('');
     expect(S.rerunBlockedText({ exclusion: { reason: 'x' } })).toMatch(/뺀 대상/);
-    for (const g of ['off', 'notSelected', 'inventory']) expect(S.rerunBlockedText({ gone: true, goneReason: g }).includes('`')).toBe(false);
+    for (const g of ['off', 'notSelected']) expect(S.rerunBlockedText({ gone: true, goneReason: g }).includes('`')).toBe(false);
     // S3: 범위 관리자(detail 참 · canWrite 거짓)는 설정 탭이 없다
     expect(S.visibleTabs(TABS, { detail: true, canWrite: false }).map(([k]) => k)).toEqual(['overview', 'targets', 'checks', 'service']);
     // S6: 자릿수 상한(범위가 없어도 8자리는 받지 않는다)
@@ -212,10 +217,48 @@ describe('osSecurityState', () => {
     expect(S.rangeLabel({ min: 1 })).toBe('');
     expect(S.rangeLabel({ max: 16 })).toBe('');
     // S14 · R12: 점수 없는 거르기는 이름순
-    for (const st of ['unread', 'busy', 'insufficient', 'noadmin']) {
+    for (const st of ['unread', 'busy', 'insufficient', 'noadmin', 'noscore']) {
       expect(S.targetsCountText(600, 500, st)).toMatch(/이름순으로 500대/);
       expect(S.targetsCountText(600, 500, st)).not.toMatch(/점수 낮은/);
     }
     for (const st of ['', 'highfail', 'ok']) expect(S.targetsCountText(600, 500, st)).toMatch(/점수 낮은 순/);
+  });
+  it('반증 2회차 N1 — 보낸 시각 · 지켜보는 회차 · /service 못 읽음 · 진행 수는 뒤로 가지 않음', () => {
+    const run = (done, id = 'r1') => ({ runner: { running: { id, done, planned: 4918 } } });
+    const idle = { runner: { running: null } };
+    // N1 재현: 회차 시작 전에 보낸 전체 현황(보낸 시각 100 · 안 돎)이 /service(보낸 시각 300 · 도는 중)보다 늦게 닿아도 /service 가 더 최신
+    expect(S.runningOf(run(8), idle, 300, 100, { watching: true })).toEqual({ id: 'r1', done: 8, planned: 4918 });
+    expect(S.runningOf(run(8), idle, 300, 100, { watching: false })).toEqual({ id: 'r1', done: 8, planned: 4918 });
+    // 전체 현황을 더 나중에 보냈어도 지켜보는 회차가 있고 /service 가 살아 있으면 '안 돎' 으로 덮지 않는다(끝은 /service 만)
+    expect(S.runningOf(run(8), idle, 100, 300, { watching: true, svcStale: false })).toEqual({ id: 'r1', done: 8, planned: 4918 });
+    // 지켜보는 회차가 없으면 더 최신인 전체 현황의 '안 돎'
+    expect(S.runningOf(run(8), idle, 100, 300, { watching: false, svcStale: false })).toBeNull();
+    // 1회차 R6 가 되돌아가지 않게: /service 를 새로 읽지 못하고 있으면 더 최신인 전체 현황의 '안 돎' 이 이긴다(지켜보는 회차가 있어도)
+    expect(S.runningOf(run(8), idle, 100, 300, { watching: true, svcStale: true })).toBeNull();
+    // 더 최신인 전체 현황이 도는 중이면 그 값
+    expect(S.runningOf(idle, run(9, 'r2'), 100, 300, { watching: false })).toEqual({ id: 'r2', done: 9, planned: 4918 });
+    // 진행 수는 같은 회차면 큰 쪽(46 → 52 → 51 처럼 뒤로 가지 않게)
+    expect(S.runningOf(run(52), run(51), 300, 100).done).toBe(52);
+    expect(S.runningOf(run(51), run(57), 100, 300).done).toBe(57);
+    expect(S.runningOf(run(51), run(46), 100, 300).done).toBe(51, '더 최신인 전체 현황이 골라져도 같은 회차의 더 큰 진행 수');
+    expect(S.runningOf(run(5, 'a'), run(50, 'b'), 300, 100).done).toBe(5, '다른 회차면 섞지 않는다');
+    expect(S.sameRunMax({ id: 'x', done: null }, { id: 'x', done: 3 }).done).toBe(3);
+    expect(S.sameRunMax({ id: 'x', done: 4 }, { id: 'x', done: null }).done).toBe(4);
+    expect(S.sameRunMax(null, { id: 'x', done: 3 })).toBeNull();
+    expect(S.sameRunMax({ id: null, done: 1 }, { id: null, done: 3 }).done).toBe(1);
+  });
+  it('반증 2회차 N3 · N6 · N2 · P12 — 권한 거절 · 머리 결과 글 이름 · 새로 읽는 중 잠금 · 401', () => {
+    expect(S.loadOutcome({ ok: false, s: 403, j: { error: 'forbidden' } }, true)).toBe('error');
+    expect(S.loadOutcome({ ok: false, s: 401, j: null }, true)).toBe('error');
+    expect(S.loadOutcome({ ok: false, s: 500, j: null }, true)).toBe('stale');
+    const m = { tone: 'bad', text: '점검할 대상이 없습니다', from: 't1', fromName: 'app-01' };
+    expect(S.msgText(m, 'main')).toBe('app-01 — 점검할 대상이 없습니다');
+    expect(S.msgText(m, 'detail')).toBe('점검할 대상이 없습니다');
+    expect(S.msgText({ tone: 'ok', text: '전체' }, 'main')).toBe('전체');
+    expect(S.msgText({ ...m, fromName: null }, 'main')).toBe('점검할 대상이 없습니다');
+    expect(S.msgText(null, 'main')).toBe('');
+    expect(S.detailWritable({ d: { name: 'a' }, err: null, disabled: false, busy: false, loading: true })).toBe(false);
+    expect(S.detailWritable({ d: { name: 'a' }, err: null, disabled: false, busy: false })).toBe(true);
+    expect(S.svcStale({ fails: 0, status: 401 })).toBe(true);
   });
 });

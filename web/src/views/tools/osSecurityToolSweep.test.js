@@ -49,24 +49,28 @@ describe('OsSecurityTool 구조(반증 2회차)', () => {
     expect(e, '폴링 effect').not.toBeNull();
     expect(e.chunk).toMatch(/if \(!plan\.poll\) return undefined;/);
     expect(e.chunk).toMatch(/const id = setTimeout\(loadSvc, plan\.delay\);\s*return \(\) => clearTimeout\(id\);/);
-    expect(e.chunk).toMatch(/watching: track\.current != null/);
-    for (const dep of ['running', 'svcTick', 'svcRead', 'loadSvc']) expect(e.deps.split(/[\s,[\]]+/)).toContain(dep);
+    expect(e.chunk).toMatch(/watching: watchId != null/);
+    for (const dep of ['running', 'watchId', 'svcTick', 'svcRead', 'loadSvc']) expect(e.deps.split(/[\s,[\]]+/)).toContain(dep);
     // 폴링 간격 숫자를 화면에 박지 않는다(상수는 osSecurityState)
     expect(MAIN).not.toMatch(/setTimeout\(loadSvc, \d/);
   });
   it('J4 · R1 회차 끝 — loadSvc 가 nextRunTrack 으로 판정하고, 끝나면 전체 현황 · 탭을 다시 읽고 시작 알림을 치운다', () => {
     expect(MAIN).toMatch(/const onRunEnded = useCallback\(\(\) => \{ load\(\); refreshTabs\(\); setMsg\(\(m\) => \(m\?\.kind === 'run' \? null : m\)\); \}/);
-    expect(MAIN).toMatch(/const t = nextRunTrack\(track\.current, r\.j\?\.runner\);\s*track\.current = t\.track;\s*if \(t\.ended\) onRunEnded\(\);/);
+    expect(MAIN).toMatch(/const t = nextRunTrack\(track\.current, r\.j\?\.runner\);\s*setTrack\(t\.track\);\s*if \(t\.ended\) onRunEnded\(\);/);
     // 202 를 받은 순간부터 그 회차를 지켜본다(빨리 끝나는 회차)
-    expect(MAIN).toMatch(/if \(r\.status === 202\) \{\s*track\.current = startedTrack\(r\.data\?\.runId\);/);
+    expect(MAIN).toMatch(/if \(r\.status === 202\) \{\s*setTrack\(startedTrack\(r\.data\?\.runId\)\);/);
     // 전체 현황은 지켜보기 시작만(seed) — 끝 판정을 하지 않는다
-    expect(MAIN).toMatch(/track\.current = seedRunTrack\(track\.current, r\.j\?\.runner\)/);
+    expect(MAIN).toMatch(/setTrack\(seedRunTrack\(track\.current, r\.j\?\.runner\)\)/);
     expect(MAIN.match(/nextRunTrack\(/g)).toHaveLength(1);
     // '한 번 도는 것을 봐야 끝' 이던 옛 판정이 돌아오지 않게
     expect(MAIN).not.toMatch(/wasRunning/);
   });
-  it('R6 진행 여부는 받은 시각을 견준다 · 띠는 못 읽음을 알린다', () => {
-    expect(MAIN).toMatch(/const runInfo = runningOf\(svc, base, svcAt, infoAt\);/);
+  it('R6 · N1 진행 여부는 보낸 시각 · 지켜보는 회차 · 못 읽음으로 가른다 · 띠는 못 읽음을 알린다', () => {
+    expect(MAIN).toMatch(/const runInfo = runningOf\(svc, base, svcAt, infoAt, \{ watching: watchId != null, svcStale: svcIsStale \}\);/);
+    // 보낸 시각을 요청 전에 적고 그 응답과 함께 반영(받은 시각 Date.now() 를 쓰지 않는다)
+    expect(MAIN).toMatch(/const sentAt = Date\.now\(\);\s*const r = await readJson\('\/tools\/os-security'\);/);
+    expect(MAIN).toMatch(/const sentAt = Date\.now\(\);\s*const r = await readJson\('\/tools\/os-security\/service'\);/);
+    expect(MAIN).not.toMatch(/set(Svc|Info)At\(Date\.now\(\)\)/);
     expect(MAIN).toMatch(/const svcIsStale = svcStale\(svcRead\);/);
     expect(MAIN).toMatch(/svcIsStale \? ` — 진행 상태를 읽지 못하고 있습니다/);
     expect(MAIN).toMatch(/<Service [^>]*svcAt=\{svcAt\}/);
@@ -90,7 +94,7 @@ describe('OsSecurityTool 구조(반증 2회차)', () => {
     expect(MAIN).toMatch(/runMsg=\{place === 'detail' \? msg : null\}/);
     expect(TARGETS).toMatch(/runMsg=\{runMsg\?\.from === sel \? runMsg : null\}/);
     expect(DETAIL).toMatch(/\{runMsg && <div className="oss-msg"/);
-    expect(DETAIL).toMatch(/onClick=\{\(\) => onRun\(\[id\], id\)\}/);
+    expect(DETAIL).toMatch(/onClick=\{\(\) => onRun\(\[id\], id, d\?\.name\)\}/);
   });
   it('R14 한 번 연 탭은 숨겨 두고(언마운트하지 않음) 숨긴 탭은 새로 읽기 번호를 따라가지 않는다', () => {
     for (const k of ['targets', 'checks', 'settings']) {

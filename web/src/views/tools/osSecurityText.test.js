@@ -242,6 +242,7 @@ describe('osSecurityText', () => {
     expect(T.isVersionMismatch(vm)).toBe(true);
     expect(T.isVersionMismatch({ error: 'ossec-unavailable', code: 'timeout' })).toBe(false);
     expect(T.isVersionMismatch(null)).toBe(false);
+    expect(T.isVersionMismatch({ code: 'version-mismatch' })).toBe(false, '보안 서비스 사유(error)가 아닌 본문의 code 는 보지 않는다(P16)');
     expect(T.downText(vm)).toBe('포탈과 보안 서비스의 판이 다릅니다 — 둘 다 다시 시작하세요.');
     expect(T.downText({ error: 'ossec-unavailable', code: 'version-mismatch' })).toBe(`${T.VERSION_MISMATCH_TEXT}.`);
     expect(T.downText({ error: 'ossec-unavailable', code: 'timeout', message: 'x' })).toBe('보안 서비스가 응답하지 않습니다.');

@@ -23,7 +23,7 @@ import {
   exceptionUntilText, ratioText, judgedText, historyScoreText, deltaSort, lastRunTail, headRun, missingTexts, GONE_TEXT, goneText, goneShort, installWhyText,
 } from './osSecurityText.js';
 import {
-  runningOf, visibleTabs, fixTab, intField, rangeLabel, targetsCountText, serviceSource, detailWritable, rerunAllowed, rerunBlockedText,
+  runningOf, visibleTabs, fixTab, intField, rangeLabel, targetsCountText, serviceSource, detailWritable, rerunAllowed, rerunBlockedText, msgText,
   nextRunTrack, startedTrack, seedRunTrack, svcPollPlan, svcStale, loadOutcome, syncTabKeys, markVisited, msgPlace, withSavedRev, vcOptions, extStillValid,
 } from './osSecurityState.js';
 import { portalTimeLabel, mailSlotShort } from './isiduText.js';   // 포탈 시각 표기(브라우저 시간대가 아니라 서버 오프셋으로 — 다음 점검 예정)
@@ -46,10 +46,10 @@ export default function OsSecurityTool() {
   const [down, setDown] = useState(null);       // 503 본문(보안 서비스 사유만 — 반증 R16)
   const [err, setErr] = useState(null);         // 처음 읽기 실패만 — 이미 보이는 화면이 있으면 stale 로(반증 R2)
   const [stale, setStale] = useState(null);     // { text } 다시 읽기 실패 — 가진 화면을 두고 한 줄로 알린다
-  const [infoAt, setInfoAt] = useState(null);   // base · down 을 받은 시각(기준 시각 표기 · 실행 상태 비교)
+  const [infoAt, setInfoAt] = useState(null);   // base · down 의 요청을 **보낸** 시각(기준 시각 표기 · 실행 상태 비교 — 서버는 요청이 닿은 순간의 실행 상태를 싣는다 · 반증 2회차 N1)
   const [msg, setMsg] = useState(null);         // { tone, text, kind?, from? } — kind 'run' 은 회차 시작 알림(회차가 끝나면 치운다) · from 은 누른 상세의 대상 id
   const [svc, setSvc] = useState(null);         // GET /service — 점검 진행 · 서비스 상태(마지막으로 성공한 응답)
-  const [svcAt, setSvcAt] = useState(null);     // 그 응답을 받은 시각
+  const [svcAt, setSvcAt] = useState(null);     // 그 응답의 요청을 보낸 시각(위와 같은 이유)
   const [svcFailed, setSvcFailed] = useState(false);
   const [svcRead, setSvcRead] = useState({ status: null, fails: 0 });   // 마지막 /service 상태 · 연속 실패 수(반증 R6)
   const [svcTick, setSvcTick] = useState(0);    // /service 응답(성공 · 실패)마다 하나씩 — 진행 폴링이 실패 뒤에도 이어지게(점검 o3 · f3)
@@ -61,66 +61,70 @@ export default function OsSecurityTool() {
   const seq = useRef(0);
   const hasInfo = useRef(false);
   const track = useRef(null);                   // 끝을 기다리는 회차 id(반증 R1 — osSecurityState nextRunTrack)
+  const [watchId, setWatchId] = useState(null); // 그 값의 그리기용 사본(실행 상태 판정 runningOf 가 본다 — 반증 2회차 N1 ②)
+  const setTrack = useCallback((v) => { track.current = v; setWatchId(v); }, []);
   const refreshTabs = useCallback(() => setReloadKey((k) => k + 1), []);
   const load = useCallback(async () => {
     const my = ++seq.current;
+    const sentAt = Date.now();
     const r = await readJson('/tools/os-security');
     if (my !== seq.current) return;
     const out = loadOutcome(r, hasInfo.current);
-    if (out === 'ok') { hasInfo.current = true; setBase(r.j); setDown(null); setErr(null); setStale(null); setInfoAt(Date.now()); track.current = seedRunTrack(track.current, r.j?.runner); }
-    else if (out === 'down') { hasInfo.current = true; setDown(r.j); setBase(null); setErr(null); setStale(null); setInfoAt(Date.now()); }
+    if (out === 'ok') { hasInfo.current = true; setBase(r.j); setDown(null); setErr(null); setStale(null); setInfoAt(sentAt); setTrack(seedRunTrack(track.current, r.j?.runner)); }
+    else if (out === 'down') { hasInfo.current = true; setDown(r.j); setBase(null); setErr(null); setStale(null); setInfoAt(sentAt); }
     else if (out === 'stale') setStale({ text: errorText(r) });
     else setErr(r.e || errorText(r));
-  }, []);
+  }, [setTrack]);
   useEffect(() => { load(); }, [load]);
   // 회차가 끝나면 — 전체 현황 · 보이는 탭을 한 번 다시 읽고 회차 시작 알림을 치운다
   const onRunEnded = useCallback(() => { load(); refreshTabs(); setMsg((m) => (m?.kind === 'run' ? null : m)); }, [load, refreshTabs]);
   const svcSeq = useRef(0);
   const loadSvc = useCallback(async () => {
     const my = ++svcSeq.current;
+    const sentAt = Date.now();
     const r = await readJson('/tools/os-security/service');
     if (my !== svcSeq.current) return;
     if (r.ok) {
-      setSvc(r.j); setSvcAt(Date.now()); setSvcFailed(false); setSvcRead({ status: 200, fails: 0 });
+      setSvc(r.j); setSvcAt(sentAt); setSvcFailed(false); setSvcRead({ status: 200, fails: 0 });
       const t = nextRunTrack(track.current, r.j?.runner);
-      track.current = t.track;
+      setTrack(t.track);
       if (t.ended) onRunEnded();
     } else { setSvcFailed(true); setSvcRead((x) => ({ status: r.s ?? 0, fails: x.fails + 1 })); }
     setSvcTick((t) => t + 1);
-  }, [onRunEnded]);
+  }, [onRunEnded, setTrack]);
   useEffect(() => { loadSvc(); }, [loadSvc]);
-  // 진행 여부 — /service 와 전체 현황 중 늦게 받은 쪽(점검 o2 · f1 · 반증 R6)
-  const runInfo = runningOf(svc, base, svcAt, infoAt);
-  const running = !!runInfo;
+  // 진행 여부 — 보낸 시각 · 지켜보는 회차 · /service 못 읽음으로 가른다(판정 표는 osSecurityState runningOf — 점검 o2 · f1 · 반증 R6 · 2회차 N1)
   const svcIsStale = svcStale(svcRead);
+  const runInfo = runningOf(svc, base, svcAt, infoAt, { watching: watchId != null, svcStale: svcIsStale });
+  const running = !!runInfo;
   // 점검이 도는 동안(또는 끝을 기다리는 회차가 있는 동안) — 앞 응답(성공이든 실패든)이 온 뒤에 다음을 건다(겹친 요청 없음 · 화면을 떠나면 정리).
   // 403 이면 멈춘다 · 실패가 이어지면 간격을 넓힌다(svcPollPlan). 끝 판정은 loadSvc 의 nextRunTrack.
   useEffect(() => {
-    const plan = svcPollPlan({ running, watching: track.current != null, status: svcRead.status, fails: svcRead.fails });
+    const plan = svcPollPlan({ running, watching: watchId != null, status: svcRead.status, fails: svcRead.fails });
     if (!plan.poll) return undefined;
     const id = setTimeout(loadSvc, plan.delay);
     return () => clearTimeout(id);
-  }, [running, svcTick, svcRead, loadSvc]);
+  }, [running, watchId, svcTick, svcRead, loadSvc]);
 
   const info = base || down;                    // 503 본문에도 detail · canWrite · vcNames · catalog 가 실린다(점검 o4 · f5)
   const detail = !!info?.detail;
   const canWrite = !!info?.canWrite;
   const notInst = isNotInstalled(down);
   const vcName = useCallback((id) => (base?.vcNames || down?.vcNames || {})[id] || id, [base, down]);
-  const startRun = useCallback(async (targetIds = null, from = null) => {
+  const startRun = useCallback(async (targetIds = null, from = null, fromName = null) => {
     setMsg(null); setRunBusy(true);
     try {
       const r = await sendJsonStatus('/tools/os-security/run', 'POST', targetIds ? { targetIds } : {}).catch((e) => ({ status: 0, data: { message: String(e?.message || e) } }));
       if (r.status === 202) {
-        track.current = startedTrack(r.data?.runId);   // 202 를 받은 순간부터 그 회차의 끝을 기다린다(반증 R1 — 빨리 끝나는 회차)
-        setMsg({ tone: 'ok', kind: 'run', from, text: `점검을 시작했습니다 — 대상 ${n(r.data?.planned)}대${skippedText(r.data?.skipped) ? ` · 건너뜀: ${skippedText(r.data.skipped)}` : ''}` });
+        setTrack(startedTrack(r.data?.runId));   // 202 를 받은 순간부터 그 회차의 끝을 기다린다(반증 R1 — 빨리 끝나는 회차)
+        setMsg({ tone: 'ok', kind: 'run', from, fromName, text: `점검을 시작했습니다 — 대상 ${n(r.data?.planned)}대${skippedText(r.data?.skipped) ? ` · 건너뜀: ${skippedText(r.data.skipped)}` : ''}` });
         await loadSvc();
       } else {
-        setMsg({ tone: 'bad', from, text: errorText({ status: r.status, body: r.data }) });
+        setMsg({ tone: 'bad', from, fromName, text: errorText({ status: r.status, body: r.data }) });
         if (r.status === 409) await loadSvc();
       }
     } finally { setRunBusy(false); }
-  }, [loadSvc]);
+  }, [loadSvc, setTrack]);
   const reloadAll = useCallback(() => { load(); loadSvc(); refreshTabs(); }, [load, loadSvc, refreshTabs]);
   const onChanged = useCallback(() => { load(); refreshTabs(); }, [load, refreshTabs]);
   const tabs = useMemo(() => visibleTabs(TABS, info), [info]);
@@ -170,7 +174,7 @@ export default function OsSecurityTool() {
         </div>
       )}
       {runInfo && <div className="oss-run" role="status"><Dot tone="warn" /> 점검 중 · {triggerText(runInfo.trigger)} · 시작 {fmtTime(runInfo.started)}{runCountText(runInfo)}{svcIsStale ? ` — 진행 상태를 읽지 못하고 있습니다${svcAt ? `(마지막 확인 ${fmtTime(svcAt)})` : ''}${svcRead.status === 403 || svcRead.status === 401 ? ' · 권한이 없어 더 묻지 않습니다 — 다시 읽기로 다시 물어봅니다' : ''}` : ''}</div>}
-      {place === 'main' && <div className="oss-msg" style={{ borderColor: toneVar(msg.tone) }}>{msg.text}</div>}
+      {place === 'main' && <div className="oss-msg" style={{ borderColor: toneVar(msg.tone) }}>{msgText(msg, place)}</div>}
       <div className="oss-tabs" role="tablist">
         {tabs.map(([k, label]) => <button key={k} type="button" role="tab" aria-selected={tab === k} className={`oss-tab${tab === k ? ' on' : ''}`} onClick={() => setTab(k)}>{label}</button>)}
       </div>
@@ -236,7 +240,7 @@ function Targets({ vcName, disabled, canWrite, running, runBusy, onRun, onChange
     <div className="oss-grid">
       <div className="oss-filters">
         <label className="oss-field"><span>vCenter</span><Select className="select" value={vc} onChange={(e) => setVc(e.target.value)}><option value="">전체</option>{vcs.map((id) => <option key={id} value={id}>{vcName(id)}</option>)}</Select></label>
-        <label className="oss-field"><span>상태</span><Select className="select" value={state} sort={false} onChange={(e) => setState(e.target.value)}><option value="">전체</option><option value="highfail">높음 실패 있음</option><option value="unread">못 읽음</option><option value="insufficient">판정 부족</option><option value="noadmin">관리자 아닌 계정</option><option value="ok">점검함</option><option value="busy">겹침</option><option value="excluded">점검에서 뺀 대상</option><option value="gone">점검 범위 밖</option></Select></label>
+        <label className="oss-field"><span>상태</span><Select className="select" value={state} sort={false} onChange={(e) => setState(e.target.value)}><option value="">전체</option><option value="highfail">높음 실패 있음</option><option value="unread">못 읽음</option><option value="insufficient">판정 부족</option><option value="noadmin">관리자 아닌 계정</option><option value="noscore">점수 없음(판정할 항목 없음)</option><option value="ok">점검함</option><option value="busy">겹침</option><option value="excluded">점검에서 뺀 대상</option><option value="gone">점검 범위 밖</option></Select></label>
         <label className="oss-field grow"><span>찾기(이름)</span><input className="input" value={q} onChange={(e) => setQ(e.target.value)} placeholder="대상 이름" /></label>
       </div>
       {err && <div className="oss-msg" style={{ borderColor: toneVar('bad') }}>{err}</div>}
@@ -275,12 +279,15 @@ function TargetDetail({ id, vcName, disabled, canWrite, running, runBusy, onClos
   const [form, setForm] = useState(null);   // { kind:'exception'|'exclude', checkId?, reason, days }
   const [note, setNote] = useState(null);
   const [busy, setBusy] = useState(false);  // 저장 보내는 중(점검 o7 · f7)
+  const [loading, setLoading] = useState(false);   // 새로 읽는 중 — 그동안 저장을 잠근다(옛 판으로 409 — 반증 2회차 N2)
   const seq = useRef(0);
   const box = useScrollIntoView(id);
   const load = useCallback(async () => {
     const my = ++seq.current;
+    setLoading(true);
     const r = await readJson('/tools/os-security/target', { id });
     if (my !== seq.current) return;
+    setLoading(false);
     if (r.ok) { setD(r.j); setErr(null); } else setErr(errorText(r));
   }, [id]);
   // 처음 · 새로 읽기 번호가 오를 때(다시 읽기 · 회차 끝 · 쓰기 성공 — 점검 f4 ②). 대상이 바뀌면 key 로 새 인스턴스가 된다.
@@ -306,7 +313,7 @@ function TargetDetail({ id, vcName, disabled, canWrite, running, runBusy, onClos
       else { setNote({ tone: 'bad', text: errorText({ status: r.status, body: r.data }) }); if (r.status === 409) await load(); }
     } finally { setBusy(false); }
   }, [form, busy, id, d, load, onChanged, limits]);
-  const writable = detailWritable({ d, err, disabled, busy });
+  const writable = detailWritable({ d, err, disabled, busy, loading });
   const rerunWhy = rerunBlockedText(d);   // 범위 밖 · 뺀 대상은 서버가 반드시 거절한다 — 잠그고 이유를 보이는 글로(반증 R17 · 모바일에는 title 이 없다)
   const items = useMemo(() => {
     const order = { fail: 0, unread: 1, exception: 2, pass: 3, na: 4 };
@@ -318,7 +325,7 @@ function TargetDetail({ id, vcName, disabled, canWrite, running, runBusy, onClos
         <div className="oss-title"><h3>{d?.name || '…'}</h3>{d && <span className="oss-dim">{vcName(d.vcenterId)} · {d.os === 'windows' ? 'Windows' : 'Linux'}{d.guestOS ? ` · ${d.guestOS}` : ''} · 점검 {fmtTime(d.at)}{d.ms != null ? ` (걸린 시간 ${Math.round(d.ms / 1000)}초)` : ''}{d.admin === false ? ' · 관리자 아닌 계정으로 읽음' : ''}</span>}</div>
         <div className="oss-actions">
           {/* 뺀 대상에는 열지 않는다 — 회차에서 건너뛰어 대상 0대 회차가 생겼다(점검 f18). 범위 밖은 잠그고 이유를 아래에(반증 R17) */}
-          {canWrite && !d?.exclusion && <button type="button" className="btn" disabled={!rerunAllowed({ d, err, disabled, busy: busy || runBusy, running })} title={rerunWhy || (running ? '점검이 이미 돌고 있습니다' : undefined)} onClick={() => onRun([id], id)}>이 대상만 다시 점검</button>}
+          {canWrite && !d?.exclusion && <button type="button" className="btn" disabled={!rerunAllowed({ d, err, disabled, busy: busy || runBusy, running })} title={rerunWhy || (running ? '점검이 이미 돌고 있습니다' : undefined)} onClick={() => onRun([id], id, d?.name)}>이 대상만 다시 점검</button>}
           {canWrite && !d?.exclusion && <button type="button" className="btn" disabled={!writable} onClick={() => setForm({ kind: 'exclude', reason: '', days: '30' })}>점검에서 빼기…</button>}
           <button type="button" className="btn" onClick={onClose}>닫기</button>
         </div>
@@ -336,6 +343,7 @@ function TargetDetail({ id, vcName, disabled, canWrite, running, runBusy, onClos
           <label className="oss-field grow"><span>사유(필수)</span><input className="input" value={form.reason} maxLength={200} onChange={(e) => setForm({ ...form, reason: e.target.value })} /></label>
           <label className="oss-field"><span>기한(일 · 1 ~ {limits?.maxDays || 365})</span><input className="input" inputMode="numeric" value={form.days} onChange={(e) => setForm({ ...form, days: e.target.value })} /></label>
           <div className="oss-actions"><button type="button" className="btn primary" disabled={!writable || form.reason.trim().length < 2 || !untilFromDays(form.days, Date.now(), limits?.maxDays)} onClick={submit}>{busy ? '저장하는 중…' : '저장'}</button><button type="button" className="btn" onClick={() => setForm(null)}>취소</button></div>
+          {loading && d && <span className="oss-dim">새로 읽는 중입니다 — 끝나면 저장할 수 있습니다.</span>}
           <span className="oss-dim">{form.kind === 'exclude' ? '빼면 어느 판정에도 넣지 않고 따로 셉니다. 기한이 지나면 알리고 날짜 지남으로 세지만 저절로 다시 넣지 않습니다.' : '예외는 점수의 분모에서 빠집니다. 기한이 지나면 원래 결과로 돌아갑니다.'}</span>
         </div>
       )}
@@ -455,11 +463,14 @@ function Settings({ disabled, downLine, vcName, onChanged, reloadKey, limits }) 
   const [picked, setPicked] = useState(() => new Set());
   const [pickQ, setPickQ] = useState('');
   const [ext, setExt] = useState(null);   // { id, reason, days }
+  const [loading, setLoading] = useState(false);   // 새로 읽는 중 — 그동안 쓰기 버튼을 잠근다(숨긴 탭에서 돌아와 옛 판으로 409 — 반증 2회차 N2)
   const seq = useRef(0);
   const load = useCallback(async () => {
     const my = ++seq.current;
+    setLoading(true);
     const r = await readJson('/tools/os-security/settings');
     if (my !== seq.current) return;
+    setLoading(false);
     if (r.ok) { setS(r.j); setErr(null); if (!editedRef.current) setSched(schedOf(r.j.config)); }
     else { setS(null); setErr(errorText(r)); }
   }, []);
@@ -495,7 +506,7 @@ function Settings({ disabled, downLine, vcName, onChanged, reloadKey, limits }) 
   if (err) return <div className="oss-msg" style={{ borderColor: toneVar('bad') }}>{err}</div>;
   if (!s || !sched) return disabled ? <p className="oss-dim">{downLine} 설정을 읽지 못해 저장할 수 없습니다.</p> : <Loading label="설정" />;
   const cfg = s.config;
-  const lock = disabled || saving;   // 쓰기 버튼 공통 잠금
+  const lock = disabled || saving || loading;   // 쓰기 버튼 공통 잠금 — 새로 읽는 중에도(옛 판으로 409 — 반증 2회차 N2)
   // 수 칸 범위는 API 값(GET /settings 의 limits) — 없으면 정수만 보고 범위는 서버가 거절 글로 알린다
   const conc = intField(sched.concurrency, s.limits?.concurrency);
   const tmo = intField(sched.targetTimeoutSec, s.limits?.targetTimeoutSec);

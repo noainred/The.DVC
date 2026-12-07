@@ -9,16 +9,38 @@
 import { withUnit } from './osSecurityText.js';
 
 /**
- * 지금 도는 회차 — /service 와 전체 현황 중 **더 늦게 받은 쪽**의 실행 상태(반증 R6: /service 가 한 번 읽힌 뒤 실패가 이어지면
- * 그 옛 값이 '지금' 으로 남아 띠 · '지금 점검' 잠금이 풀리지 않았다). 받은 시각이 없으면 /service 를 앞세운다(점검 o2 · f1 —
- * 처음 읽은 전체 현황의 실행 상태가 남아 '점검 중' 이 풀리지 않았다). 없으면 null.
+ * 지금 도는 회차 — /service 와 전체 현황 중 어느 실행 상태를 믿나. svcAt · baseAt 은 그 응답의 **요청을 보낸 시각**이다
+ * (서버는 실행 상태를 요청이 닿은 순간 읽는다 — 받은 시각으로 견주면 늦게 닿은 옛 전체 현황이 '도는 중' 을 덮었다: 반증 2회차 N1).
+ * opts.watching: 끝을 기다리는 회차가 있나(202 를 받았거나 /service 가 도는 것을 봄) · opts.svcStale: /service 를 새로 읽지 못하고 있나(연속 실패 · 권한 거절).
+ *
+ * 판정 표(둘 다 있을 때):
+ *   | 더 최신(보낸 시각) | 전체 현황 | 지켜보는 회차 | /service 못 읽음 | 결과
+ *   | /service(같은 시각 포함) | —        | —   | —   | /service 의 값
+ *   | 전체 현황              | 도는 중  | —   | —   | 전체 현황의 값
+ *   | 전체 현황              | 안 돎    | 없음 | —   | 안 돎
+ *   | 전체 현황              | 안 돎    | 있음 | 아니오 | /service 의 값(끝은 /service 의 nextRunTrack 만 판정 — N1)
+ *   | 전체 현황              | 안 돎    | 있음 | 예   | 안 돎(오래된 /service 가 '점검 중' 을 붙잡지 않는다 — 1회차 R6)
+ * 한쪽만 있으면 그 값. 고른 값과 다른 쪽이 **같은 회차**면 진행 수(done)는 큰 쪽(진행 수가 뒤로 가지 않게 — N1 ③).
  */
-export function runningOf(svc, base, svcAt, baseAt) {
+export function runningOf(svc, base, svcAt, baseAt, opts = {}) {
   const hasSvc = !!svc && typeof svc === 'object';
   const hasBase = !!base && typeof base === 'object';
-  if (hasSvc && hasBase && Number.isFinite(svcAt) && Number.isFinite(baseAt) && baseAt > svcAt) return base.runner?.running || null;
-  if (hasSvc) return svc.runner?.running || null;
-  return base?.runner?.running || null;
+  const sR = hasSvc ? svc.runner?.running || null : null;
+  const bR = hasBase ? base.runner?.running || null : null;
+  if (!hasSvc) return bR;
+  if (!hasBase) return sR;
+  const baseNewer = Number.isFinite(svcAt) && Number.isFinite(baseAt) && baseAt > svcAt;
+  let pick;
+  if (!baseNewer) pick = sR;
+  else if (bR) pick = bR;
+  else pick = opts.watching && !opts.svcStale ? sR : null;
+  return sameRunMax(pick, pick === sR ? bR : sR);
+}
+/** 같은 회차(id)의 두 실행 상태 — 진행 수(done)가 큰 쪽을 남긴다. 다른 회차 · 한쪽 없음이면 a 그대로. */
+export function sameRunMax(a, b) {
+  if (!a || !b || a.id == null || a.id !== b.id) return a;
+  const da = Number.isSafeInteger(a.done) ? a.done : null; const db = Number.isSafeInteger(b.done) ? b.done : null;
+  return db != null && (da == null || db > da) ? { ...a, done: db } : a;
 }
 
 /** 진행 폴링 간격의 기본(ms) · '진행 상태를 읽지 못함' 으로 볼 연속 실패 수 — 화면 글에 박지 않는다. */
@@ -61,10 +83,12 @@ export const svcStale = ({ fails, status }) => status === 401 || status === 403 
 export const isOssecDownBody = (j) => !!j && typeof j === 'object' && (j.error === 'ossec-unavailable' || j.error === 'ossec-not-installed');
 /**
  * 전체 현황 읽기 결과를 어떻게 반영하나(반증 R2) — 'ok' · 'down'(보안 서비스 사유 503) ·
- * 'stale'(이미 보이는 화면이 있음 — 가진 값을 두고 한 줄로 알림) · 'error'(처음 읽기 실패 — 오류 상자).
+ * 'stale'(이미 보이는 화면이 있음 — 가진 값을 두고 한 줄로 알림) · 'error'(처음 읽기 실패 · 401/403 — 오류 상자).
  */
 export function loadOutcome(r, hasData) {
   if (r?.ok) return 'ok';
+  // 401 · 403 은 일시 실패가 아니라 권한이 실제로 사라진 것 — 가진 화면을 두지 않고 권한 안내(오류 상자)로(반증 2회차 N3)
+  if (r?.s === 401 || r?.s === 403) return 'error';
   if (r?.s === 503 && isOssecDownBody(r.j)) return 'down';
   return hasData ? 'stale' : 'error';
 }
@@ -81,6 +105,11 @@ export function msgPlace(msg, { tab, targetSel }) {
   if (!msg) return null;
   if (msg.from != null && tab === 'targets' && targetSel === msg.from) return 'detail';
   return 'main';
+}
+/** 머리에 보일 때의 결과 글 — 상세에서 누른 것이면 대상 이름을 앞에(상세를 닫거나 옮기면 어느 대상의 글인지 없었다 — 반증 2회차 N6). */
+export function msgText(msg, place) {
+  if (!msg) return '';
+  return place === 'main' && msg.from != null && typeof msg.fromName === 'string' && msg.fromName ? `${msg.fromName} — ${msg.text}` : msg.text;
 }
 
 /** 상세 저장 성공 응답의 새 판(rev)을 바로 쓴다(반증 R5 — 다시 읽기 전 두 번째 저장이 옛 판으로 가 409). */
@@ -127,9 +156,9 @@ export const rangeLabel = (range) => (Number.isSafeInteger(range?.min) && Number
 
 /**
  * 대상별 목록 머리의 수 — 서버는 점수 낮은 순(점수 없는 대상은 이름순으로 뒤)으로 자른다.
- * 못 읽음 · 겹침 · 판정 부족 · 관리자 아닌 계정 거르기는 점수가 없어 '점수 낮은' 이 아니다(점검 f19 · 반증 R12 — 서버는 이름순).
+ * 못 읽음 · 겹침 · 판정 부족 · 관리자 아닌 계정 거르기는 점수가 없어 '점수 낮은' 이 아니다(점검 f19 · 반증 R12 · 점수 없음(noscore) — 서버는 이름순).
  */
-const NAME_ORDER_STATES = new Set(['unread', 'busy', 'insufficient', 'noadmin']);
+const NAME_ORDER_STATES = new Set(['unread', 'busy', 'insufficient', 'noadmin', 'noscore']);
 export function targetsCountText(total, shown, state) {
   const head = withUnit(total, '대');
   if (!(Number.isSafeInteger(total) && Number.isSafeInteger(shown) && total > shown)) return head;
@@ -148,20 +177,24 @@ export function serviceSource(svc, svcFailed, baseService, stale = false) {
   return { src: null, fromBase: false, pending: !svcFailed, failed: !!svcFailed };
 }
 
-/** 대상 상세의 쓰기 버튼을 열 수 있나 — 상세를 읽었고(조회 실패가 아니고) 잠기지 않았고 보내는 중이 아닐 때(점검 o11). */
-export const detailWritable = ({ d, err, disabled, busy }) => !!d && !err && !disabled && !busy;
 /**
- * '이 대상만 다시 점검' 을 막는 이유(보이는 글) — 범위 밖(끈 vCenter · 고르지 않음 · 인벤토리에 없음 · 위임)이면 서버가 건너뛰어
- * 대상 0대로 반드시 409 다(반증 R17). 뺀 대상도 같다(점검 f18). 막지 않으면 ''.
+ * 대상 상세의 쓰기 버튼을 열 수 있나 — 상세를 읽었고(조회 실패가 아니고) 잠기지 않았고 보내는 중이 아니고 **새로 읽는 중이 아닐 때**(점검 o11 ·
+ * 반증 2회차 N2: 숨긴 탭에 열어 둔 폼이 다시 보일 때 새로 읽기가 끝나기 전에 옛 판(rev)으로 저장돼 409).
+ */
+export const detailWritable = ({ d, err, disabled, busy, loading = false }) => !!d && !err && !disabled && !busy && !loading;
+/**
+ * '이 대상만 다시 점검' 을 막는 이유(보이는 글) — 서버가 **반드시** 건너뛰는 것만: 설정이 정한 범위 밖(끈 vCenter · 고르지 않음 — 반증 R17)과 뺀 대상(점검 f18).
+ * 인벤토리 사유(지움 · 위임 · 사유 없는 옛 응답)는 막지 않는다 — 인벤토리로 돌아온 대상은 한 대상 다시 점검이 되고 그때 범위 안으로 돌아온다
+ * (서버 selectTargets 는 지금 인벤토리 후보만 본다 · 반증 2회차 N4). 안 돌아왔으면 서버가 409 no-targets 와 사유를 주고 그 글이 상세 안에 보인다. 막지 않으면 ''.
  */
 export function rerunBlockedText(d) {
   if (!d || typeof d !== 'object') return '';
   if (d.exclusion) return '점검에서 뺀 대상이라 다시 점검해도 건너뜁니다 — 빼기를 풀면 점검합니다.';
   if (!d.gone) return '';
-  // 왜 범위 밖인지 · 어떻게 되돌리는지는 상세의 범위 밖 줄(goneText)이 말한다 — 여기는 버튼을 잠근 이유만(같은 글이 두 번 읽혔다 — Chromium 판독)
+  // 왜 범위 밖인지 · 어떻게 되돌리는지는 상세의 범위 밖 줄(goneText)이 말한다 — 여기는 버튼을 잠근 이유만
   if (d.goneReason === 'off') return '설정에서 끈 vCenter 라 다시 점검해도 건너뜁니다.';
   if (d.goneReason === 'notSelected') return '‘고른 대상만’ 에서 고르지 않은 대상이라 다시 점검해도 건너뜁니다.';
-  return '점검 범위 밖이라 다시 점검해도 건너뜁니다.';
+  return '';
 }
 /** '이 대상만 다시 점검' — 쓰기 조건 + 도는 중 · 보내는 중이 아니고 막는 이유가 없을 때(점검 f18 · 반증 R17). */
 export const rerunAllowed = ({ d, err, disabled, busy, running }) => detailWritable({ d, err, disabled, busy }) && !running && !rerunBlockedText(d);
