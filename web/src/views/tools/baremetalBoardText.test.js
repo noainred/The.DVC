@@ -87,6 +87,8 @@ describe('소속·스코프 — 서버 serverInScope 와 같은 입력으로 대
     expect(dcOfServer({ vcenterId: '__proto__' }, own)).toBe('corpP');
     expect(dcOfServer({ vcenterId: 'constructor' }, own)).toBe('corpC');
     expect(dcOfServer({ vcenterId: 'vc1' }, null)).toBe('');
+    expect(dcOfServer(null, { vc1: 'kr' })).toBe('');   // 행이 없으면 빈 값(26회차 변이 ND1 — 가드를 지우면 던진다)
+    expect(dcOfServer(undefined)).toBe('');
   });
   it('검색 — 이름·서비스태그·주소·모델, 대소문자 무시', () => {
     const s = { name: 'KR-BM-01', serviceTag: '7XK2P93', host: '10.1.2.3', model: 'PowerEdge R760' };

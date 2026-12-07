@@ -18,7 +18,7 @@ import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { config } from '../config.js';
 import { openSqlite, createLockRetry, chmodDbFiles } from '../util/sqliteOpen.js';
-import { createYielder } from '../util/timeSlice.js';
+import { createYielder, nextLoopTurn } from '../util/timeSlice.js';
 import { placementIssue, overflowOnResize, serialKeyOf, foldWidth, dropInvisible, cleanText, LIMITS } from './layout.js';
 import { tagKeyLength, TAG_KEY_MAX } from './textMask.js';
 import { buildSnapshot, validateSnapshot, countsOf, diffSnapshots, VERSION_KEEP, capExceeded, restorableSnapshot } from './versions.js';
@@ -178,7 +178,7 @@ async function openInner() {
     // 법인별 '한 번이라도 원장에 있었던 시리얼'(rack_serial_seen)은 한 번만 채운다 — 지금 원장 + 남아 있는 판(법인마다 최대 30개)의 시리얼.
     _seenReady = false; _seenRetryAt = 0; _seenFails = 0;
     try { if (metaGet(conn, SEEN_META) !== SEEN_VER) tx(conn, () => backfillSeen(conn)); _seenReady = true; } catch (e) { console.warn('[rack-db] 시리얼 기록(가림 재료)을 채우지 못했습니다(가림 재료를 읽을 때 다시 시도):', e.message); }
-    DETAIL_CACHE.clear();   // 새 핸들 — 다른 원장의 같은 (법인, 판) 키가 섞이지 않게
+    clearDetailCache();   // 새 핸들 — 다른 원장의 같은 (법인, 판) 키가 섞이지 않게
     _keysReady = false; _keysRetryAt = 0;
     try { if (metaGet(conn, PLACE_KEYS_META) !== PLACE_KEYS_VER) tx(conn, () => rebuildPlaceKeys(conn)); _keysReady = true; } catch (e) { console.warn('[rack-db] 시리얼 키 색인을 만들지 못했습니다(다음 조회 · 쓰기에서 다시 시도):', e.message); }
     // 판 기능 이전에 쌓인 원장 — 판이 하나도 없는 법인은 지금 모습을 '기준 판' 으로 남긴다(첫 변경 전 상태로 되돌릴 수 있게).
@@ -202,7 +202,7 @@ async function openInner() {
 }
 
 /** 테스트 전용 — 핸들을 닫고 다음 호출이 다시 열게 한다. */
-export function _closeForTest() { try { _flushMaskForTest(); } catch { /* */ } try { _db?.close(); } catch { /* */ } _db = null; _ledgerHandle += 1; _initError = ''; dropRoomFrags(); _keysReady = false; _keysRetryAt = 0; _seenReady = false; _seenRetryAt = 0; _seenFails = 0; DETAIL_CACHE.clear(); }
+export function _closeForTest() { try { _flushMaskForTest(); } catch { /* */ } try { _db?.close(); } catch { /* */ } _db = null; _ledgerHandle += 1; _initError = ''; dropRoomFrags(); _keysReady = false; _keysRetryAt = 0; _seenReady = false; _seenRetryAt = 0; _seenFails = 0; clearDetailCache(); }
 /** 테스트 전용 — 색인 다시 채우기의 재시도 대기를 없앤다(대기 시간을 기다리지 않고 '다음 시도' 를 보려고). */
 export function _keysRetryNowForTest() { _keysRetryAt = 0; }
 /** 테스트 전용 — SQL 로 원장을 직접 고친 뒤(전산실 rev 를 올리지 않는 변경) 조각 캐시와 시리얼 키 색인을 원장에 맞춘다. */
@@ -1538,7 +1538,7 @@ export async function demoPurge() {
   });
   if (r.types) typeGen += 1;
   dropRoomFrags();
-  DETAIL_CACHE.clear();
+  clearDetailCache();
   return r;
 }
 
@@ -1875,22 +1875,42 @@ export async function listVersions(corpId, { maskRow = null } = {}) {
  * 판 하나의 차이 두 가지 — ① 이 판에서 바뀐 것(바로 앞 판 → 이 판) ② 되돌리면 바뀌는 것(지금 원장 → 이 판).
  * 판을 읽지 못하면(손상) readable:false. 없거나 다른 법인 판이면 null.
  */
-const DETAIL_CACHE = new Map();   // `${corp}\0${판 순번}\0${최신 판 순번}` → 결과(최근 40개) — 최신 판이 바뀌면 키가 달라져 자연히 버려진다
+const DETAIL_CACHE = new Map();   // `${corp}\0${판 순번}\0${최신 판 순번}\0${종류 세대}\0${r|-}` → 결과(최근 40개) — 최신 판이 바뀌면 키가 달라져 자연히 버려진다
 const DETAIL_CACHE_MAX = 40;
+// 26회차 R26L-2(재현): 판 상세는 판 풀기 · 검사 · 차이 두 번이 양보 없는 한 덩어리였고(장비 2만 대 회당 약 0.37초 · 최대 0.53초 정지),
+//   비관리자 요청도 응답에서 버릴 '되돌리기 미리 보기'(지금 원장 → 이 판 차이)를 계산했다.
+//   이제 ① 원장 읽기는 첫 양보 **앞에서** 모두(한 시점 — 양보 뒤에는 핸들을 만지지 않는다) ② 계산 단계 사이에 양보(15ms 넘게 돌았으면 이벤트 루프 한 바퀴 — nextLoopTurn)
+//   ③ 미리 보기는 restore:true(관리자 판본)일 때만 — 그 결과는 restore:false 요청도 쓴다(위 집합) ④ 같은 키의 계산은 하나만(DETAIL_INFLIGHT — 동시 열람이 같은 계산을 겹쳐 돌리지 않게)
+//   ⑤ 계산 도중 캐시가 비워졌으면(새 핸들 · 데모 정리) 그 결과를 캐시에 넣지 않는다(DETAIL_GEN).
+const DETAIL_INFLIGHT = new Map();
+let DETAIL_GEN = 0;
+function clearDetailCache() { DETAIL_CACHE.clear(); DETAIL_INFLIGHT.clear(); DETAIL_GEN += 1; }
+let DETAIL_RUNS = 0;
+/** 시험 전용 — 캐시 키(끝 글자 r = 미리 보기 담음 · - = 안 담음) · 진행 중 계산 수 · 계산한 횟수. */
+export function _detailCacheForTest() { return { keys: [...DETAIL_CACHE.keys()].map((k) => k.split("\0")), inflight: DETAIL_INFLIGHT.size, runs: DETAIL_RUNS }; }
 /**
  * @param {object} [o] 비관리자 판본의 가림 함수(routes/api/rack.js textMaskOf) — 캐시에는 가리지 않은 결과를 두고, 꺼낸 사본에 요청마다 적용한다.
  * @param {(detail:string, tags:string[]|null, action:string)=>string} [o.maskRow]  판 글(version.detail)
  * @param {(name:string, tags:string[])=>string} [o.maskItem]  차이 항목 이름(장비면 그 장비의 시리얼을 함께 넘긴다)
  * 캐시 안의 `_tags`(시리얼 원문)는 **여기서 반드시 지우고** 돌려준다 — 이 함수가 유일한 출구다.
  */
-export async function versionDetail(corpId, versionId, { maskRow = null, maskItem = null } = {}) {
+export async function versionDetail(corpId, versionId, { maskRow = null, maskItem = null, restore = true } = {}) {
   const db = await need();
   const latest = db.prepare('SELECT seq FROM rack_version WHERE corp_id = ? ORDER BY id DESC LIMIT 1').get(String(corpId))?.seq ?? 0;
-  const key = `${corpId}\0${Number(versionId)}\0${latest}\0${typeGen}`;
-  let raw = DETAIL_CACHE.get(key);
+  const base = `${corpId}\0${Number(versionId)}\0${latest}\0${typeGen}`;
+  const fullKey = `${base}\0r`; const key = restore ? fullKey : `${base}\0-`;
+  let raw = DETAIL_CACHE.get(fullKey) || DETAIL_CACHE.get(key);   // 미리 보기를 담은 결과는 담지 않은 요청도 쓴다
   if (!raw) {
-    raw = versionDetailRaw(db, corpId, versionId);
-    if (raw) { DETAIL_CACHE.set(key, raw); while (DETAIL_CACHE.size > DETAIL_CACHE_MAX) DETAIL_CACHE.delete(DETAIL_CACHE.keys().next().value); }
+    let run = DETAIL_INFLIGHT.get(fullKey) || DETAIL_INFLIGHT.get(key);
+    if (!run) {
+      const gen = DETAIL_GEN;
+      run = versionDetailRaw(db, corpId, versionId, { restore }).then((r) => {
+        if (r && gen === DETAIL_GEN) { DETAIL_CACHE.set(key, r); while (DETAIL_CACHE.size > DETAIL_CACHE_MAX) DETAIL_CACHE.delete(DETAIL_CACHE.keys().next().value); }
+        return r;
+      }).finally(() => { if (DETAIL_INFLIGHT.get(key) === run) DETAIL_INFLIGHT.delete(key); });
+      DETAIL_INFLIGHT.set(key, run);
+    }
+    raw = await run;
   }
   if (!raw) return raw;
   const out = structuredClone(raw);
@@ -1901,17 +1921,25 @@ export async function versionDetail(corpId, versionId, { maskRow = null, maskIte
   }
   return out;
 }
-function versionDetailRaw(db, corpId, versionId) {
+async function versionDetailRaw(db, corpId, versionId, { restore = true } = {}) {
+  // 원장 읽기는 모두 여기서(첫 양보 앞 — 한 시점). 아래 계산은 읽은 값만 쓴다.
   const v = db.prepare('SELECT id, seq, ts, user, action, detail, data, tags FROM rack_version WHERE seq = ? AND corp_id = ?').get(Number(versionId), String(corpId));
   if (!v) return null;
+  DETAIL_RUNS += 1;
+  const prev = db.prepare('SELECT data FROM rack_version WHERE corp_id = ? AND id < ? ORDER BY id DESC LIMIT 1').get(String(corpId), v.id);
+  const cur = currentSnapshot(db, corpId);
+  const typeIds = restore ? new Set(db.prepare('SELECT id FROM rack_type').all().map((r) => r.id)) : null;
+  let last = performance.now();
+  const step = async () => { if (performance.now() - last < 15) return; await nextLoopTurn(); last = performance.now(); };
   const snap = unpackSnap(v.data, corpId);
   const head = { id: v.seq, ts: v.ts, user: v.user, action: v.action, detail: v.detail, _tags: rowTags(v.tags) };
   if (!snap) return { version: head, readable: false };
-  const prev = db.prepare('SELECT data FROM rack_version WHERE corp_id = ? AND id < ? ORDER BY id DESC LIMIT 1').get(String(corpId), v.id);
+  await step();
   const prevSnap = prev ? unpackSnap(prev.data, corpId) : null;
-  const now = validateSnapshot(currentSnapshot(db, corpId), corpId);
-  const typeOk = db.prepare('SELECT 1 AS x FROM rack_type WHERE id = ?');
-  const target = restorableSnapshot(snap, (id) => !!typeOk.get(id));   // 되돌리면 실제로 들어갈 모습(점검 C10)
+  await step();
+  // 지금 원장은 미리 보기가 없어도 검사한다 — 차이 항목의 시리얼(_tags · 가림 재료)에 지금 값도 넣는다(예전과 같은 가림)
+  const now = validateSnapshot(cur, corpId);
+  await step();
   // 차이 항목(장비)마다 그 장비의 시리얼을 `_tags` 로 붙여 둔다 — 판 세 개(앞 · 이 판 · 지금)에 있는 값 전부(지금 원장에 없는 옛 장비 포함).
   //   versionDetail 이 가림 함수에 넘기고 지운다(응답에 싣지 않는다).
   const serialsById = new Map();
@@ -1920,11 +1948,15 @@ function versionDetailRaw(db, corpId, versionId) {
     if (xs.length) serialsById.set(p.id, [...new Set([...(serialsById.get(p.id) || []), ...xs])]);
   }
   const hide = (d) => (d ? { ...d, items: d.items.map((it) => (it.type === 'place' ? { ...it, _tags: serialsById.get(it.id) || [] } : it)) } : d);
+  await step();
+  const changes = prevSnap ? hide(diffSnapshots(prevSnap, snap)) : null;
+  await step();
+  // 되돌리면 실제로 들어갈 모습(점검 C10) — 관리자 판본만(비관리자 응답은 restore 를 싣지 않는다 · 2026-11-27 P2)
+  const restoreDiff = restore && now ? hide(diffSnapshots(now, restorableSnapshot(snap, (id) => typeIds.has(id)))) : null;
   return {
-    version: head, readable: true, counts: countsOf(snap),
-    changes: prevSnap ? hide(diffSnapshots(prevSnap, snap)) : null,
+    version: head, readable: true, counts: countsOf(snap), changes,
     prevUnreadable: !!prev && !prevSnap,   // 점검 C13: 앞 판이 '없음' 과 '손상' 을 가른다(화면이 '가장 오래된 판' 으로 잘못 설명했다)
-    restore: now ? hide(diffSnapshots(now, target)) : null,
+    restore: restoreDiff,
   };
 }
 

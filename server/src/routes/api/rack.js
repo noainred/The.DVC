@@ -18,7 +18,6 @@
  *  · 전산실 단위 쓰기(랙 · 장비)는 본문 `rev` 가 지금 판과 같을 때만 반영한다 — 아니면 409 `revConflict` + 지금 rev(조용히 덮어쓰지 않는다).
  * ⚠ 폴링하지 않는다 — 화면은 열 때 1회 + 새로 고침 + 쓰기 뒤 재조회. 응답 캐시는 두지 않는다(원장이 쓰기마다 바뀌고 조회가 가볍다).
  */
-import ExcelJS from 'exceljs';
 import { requirePerm, requireRole } from '../../auth/auth.js';
 import { isAdminDetailUser } from '../../auth/demoGuest.js';
 import { scopedVcenterIds, writeScopedVcenterIds, isFullReadWriteScope } from '../../auth/scope.js';
@@ -41,7 +40,7 @@ import { createYielder } from '../../util/timeSlice.js';
 import { hostVariants, maskedIdToken, MASK_TOKEN_PREFIX } from '../../auth/addressMask.js';
 import { tagIndexOf, stripTags, needleIndexOfAsync, replaceNeedles, needleHit, charKind } from '../../rack/textMask.js';
 import { cleanTag, tagTextOf, realTags, usableTag, fleetServers, fleetAndMaterialServers, absorbFleet, forgetMaterial, currentMaterialSets, materialIndex, ledgerSerialIndex, scopedSerialHostHit, materialSources, fleetSourceGaps, gapAppliesTo, remoteKeysOf, materialGapOf, MaterialGap } from '../../rack/material.js';
-import { todayStamp } from '../../util/dayKey.js';
+import { renderRoomXlsx } from '../../rack/roomXlsx.js';   // 엑셀은 워커에서(26회차 R26L-1)
 import { isIPv6 } from 'node:net';
 import { ensureRackDemo, purgeRackDemoIfLive } from '../../mock/demo/rack.js';   // 데모(mock 전용 · 빈 원장에만 · 2026-12-03)
 import { isMockMode } from '../../mock/demo/flags.js';
@@ -584,125 +583,8 @@ async function roomViewOf(req, roomId, corpId, acc, v) {
 }
 
 // ───────────────────────── 엑셀 내보내기(사용자 엑셀 실장도와 같은 꼴) ─────────────────────────
-
-/**
- * 엑셀 시트 이름 — 금지 글자(\\ / ? * [ ] :) · 앞뒤 작은따옴표 · 예약어 'History' 를 피하고 31자로 자른다(반증 F2 — 그런 전산실 이름이면 내보내기가 500 이었다).
- */
-export function sheetNameOf(name) {
-  let s = String(name || '').replace(/[\\/?*[\]:]/g, ' ').trim().slice(0, 31);
-  while (s.startsWith("'")) s = s.slice(1);
-  while (s.endsWith("'")) s = s.slice(0, -1);
-  s = s.trim();
-  if (!s) s = '전산실';
-  if (s.toLowerCase() === 'history') s = `전산실 ${s}`;
-  return s.slice(0, 31);
-}
-
-const fmtU = (p) => `U${p.uStart}${p.uSize > 1 ? `–${p.uStart + p.uSize - 1}` : ''}`;
-/** 엑셀 장비 칸의 식별 줄(모델 / 시리얼 / 추가 시리얼 / 호스트 이름) — 전면 칸과 후면 줄이 같은 함수를 쓴다(1회차 점검 정확성 3: 후면 줄에 추가 시리얼이 빠졌다). */
-const placeIdLine = (p) => [p.model, p.serial, ...(p.extraSerials || []), p.link?.hostname || ''].filter(Boolean).join(' / ');
-
-/**
- * 시트 하나에 그리는 랙 수(점검 C4 — 측정): ExcelJS 의 mergeCells 는 병합마다 그 시트의 기존 병합 전부와 겹침을 검사해 비용이 병합 수의 제곱이다.
- * 랙 300개를 한 시트에 그리면 중앙 이벤트 루프가 약 21초 멈췄다(랙당 병합 약 55회). 시트를 RACKS_PER_SHEET 대씩 나누고 랙마다 양보한다.
- */
-export const RACKS_PER_SHEET = 12;
-/** 나눈 시트 이름 — 전산실 이름 뒤에 랙 번호 범위(31자 · 금지 글자 규칙은 sheetNameOf). 시트가 하나면 예전처럼 전산실 이름만. */
-export function sheetNamesOf(roomName, rackCount, per = RACKS_PER_SHEET) {
-  const n = Math.max(1, Math.ceil(rackCount / per));
-  if (n === 1) return [sheetNameOf(roomName)];
-  const out = [];
-  for (let k = 0; k < n; k += 1) {
-    const tail = ` ${k * per + 1}-${Math.min(rackCount, (k + 1) * per)}`;
-    out.push(sheetNameOf(`${sheetNameOf(roomName).slice(0, 31 - tail.length).trim()}${tail}`));
-  }
-  return out;
-}
-const yieldTurn = () => new Promise((r) => setImmediate(r));
-
-// 19회차 반증 W19-1(재현): 실서비스 화면은 데모(mock) 자료에 '데모' 배지를 다는데 엑셀은 같은 장비를 실제 장비처럼 적었다(포탈 밖으로 나가는 산출물) —
-//   응답과 같은 표시(`withDemoMarks` 의 demo)를 칸에 적는다. mock 이면 표시가 없다(원장 전부가 데모 — 화면과 같다).
-const DEMO_CELL = ' (데모)';
-const demoNoteOf = (view) => {
-  const n = (view.places || []).filter((p) => p.demo).length + (view.racks || []).filter((r) => r.demo).length;
-  return n || view.room?.demo || view.site?.demo ? ' — 데모(mock) 자료가 섞여 있습니다((데모) 표시)' : '';
-};
-export async function buildRoomXlsx(view) {
-  const wb = new ExcelJS.Workbook();
-  wb.creator = 'THE DAVINCI';
-  const names = sheetNamesOf(view.room.name, view.racks.length);
-  const thin = { style: 'thin', color: { argb: 'FF808080' } };
-  const box = { top: thin, left: thin, bottom: thin, right: thin };
-  const COLS = 5; const GAP = 1;
-  let ws = null;
-  for (const [idx, rack] of view.racks.entries()) {
-    const i = idx % RACKS_PER_SHEET;
-    if (i === 0 || !ws) {
-      ws = wb.addWorksheet(names[Math.floor(idx / RACKS_PER_SHEET)]);
-      ws.getCell(1, 1).value = `${view.corp.name} › ${view.site.name} › ${view.room.name} — 랙 실장도(포탈 원장 · ${todayStamp()})${demoNoteOf(view)}`;
-      ws.getCell(1, 1).font = { bold: true, size: 12 };
-    }
-    if (idx) await yieldTurn();   // 랙마다 양보 — 큰 전산실 내보내기가 다른 요청을 붙잡지 않게
-    const c0 = 1 + i * (COLS + GAP);
-    const H = rack.heightU;
-    ws.getColumn(c0).width = 5; ws.getColumn(c0 + 1).width = 40; ws.getColumn(c0 + 2).width = 8; ws.getColumn(c0 + 3).width = 10; ws.getColumn(c0 + 4).width = 10;
-    ws.getColumn(c0 + COLS).width = 3;
-    ws.mergeCells(3, c0, 3, c0 + COLS - 1);
-    const title = ws.getCell(3, c0);
-    title.value = `${rack.name}${rack.role ? ` ${rack.role}` : ''}${rack.row ? ` · ${rack.row} 줄` : ''}${rack.demo ? DEMO_CELL : ''}`;
-    title.font = { bold: true, size: 12 }; title.alignment = { horizontal: 'center' }; title.border = box;
-    ['U', '장비', '무게(kg)', '운전전력(W)', '정격전력(W)'].forEach((h, k) => {
-      const c = ws.getCell(4, c0 + k); c.value = h; c.font = { bold: true, color: { argb: 'FFFFFFFF' } };
-      c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF000000' } }; c.alignment = { horizontal: 'center' }; c.border = box;
-    });
-    const rowOfU = (u) => 5 + (H - u);
-    for (let u = H; u >= 1; u -= 1) {
-      const r = rowOfU(u);
-      ws.getCell(r, c0).value = u; ws.getCell(r, c0).alignment = { horizontal: 'center' };
-      for (let k = 0; k < COLS; k += 1) ws.getCell(r, c0 + k).border = box;
-    }
-    const mine = view.places.filter((p) => p.rackId === rack.id);
-    const front = mine.filter((p) => p.face !== 'rear');
-    for (const p of front) {
-      const top = rowOfU(p.uStart + p.uSize - 1); const bot = rowOfU(p.uStart);
-      const cells = [c0 + 1, c0 + 2, c0 + 3, c0 + 4];
-      if (bot > top) for (const c of cells) ws.mergeCells(top, c, bot, c);
-      const lines = [p.label || '', placeIdLine(p)].filter(Boolean);
-      const cell = ws.getCell(top, c0 + 1);
-      cell.value = `${lines.join('\n')}${p.face === 'front' ? ' (앞 반깊이)' : ''}${p.demo ? DEMO_CELL : ''}`;
-      cell.alignment = { wrapText: true, vertical: 'middle', horizontal: 'center' };
-      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD9D9D9' } };
-      cell.font = { bold: true };
-      [p.weightKg, p.opW, p.ratedW].forEach((v, k) => { const x = ws.getCell(top, c0 + 2 + k); x.value = v ?? null; x.alignment = { vertical: 'middle', horizontal: 'right' }; });
-    }
-    let r = rowOfU(1) + 1;
-    const t = rack.totals;
-    const part = (n, read) => (read < n ? ` (${n}대 중 ${read}대)` : '');
-    const sumRow = (label, value) => {
-      ws.mergeCells(r, c0, r, c0 + 2);
-      const a = ws.getCell(r, c0); a.value = label; a.alignment = { horizontal: 'center' }; a.border = box;
-      ws.mergeCells(r, c0 + 3, r, c0 + 4);
-      const b = ws.getCell(r, c0 + 3); b.value = value; b.alignment = { horizontal: 'right' }; b.border = box;
-      r += 1;
-    };
-    sumRow(`실장율(N/${H})`, t.usePct == null ? '—' : `${t.usePct}% (${t.usedU}U)`);
-    sumRow('전력량 합계(운전)', t.opW == null ? '—' : `${t.opW} W${part(t.devices, t.opRead)}`);
-    sumRow('전력량 합계(정격)', t.ratedW == null ? '—' : `${t.ratedW} W${part(t.devices, t.ratedRead)}`);
-    sumRow('장비 무게 합계', t.weightKg == null ? '—' : `${t.weightKg} kg${part(t.devices, t.weightRead)}`);
-    sumRow('세로 PDU(A · B 계통)', `A ${rack.pduA} · B ${rack.pduB}`);
-    const rear = mine.filter((p) => p.face === 'rear');
-    for (const p of rear) {
-      const vals = [p.weightKg != null ? `${p.weightKg} kg` : '', p.opW != null ? `운전 ${p.opW} W` : '', p.ratedW != null ? `정격 ${p.ratedW} W` : ''].filter(Boolean).join(' · ');
-      sumRow(`후면 ${fmtU(p)}`, [[p.label, placeIdLine(p)].filter(Boolean).join(' / ') + (p.demo ? DEMO_CELL : ''), vals].filter(Boolean).join(' — '));
-    }
-  }
-  if (!ws) {   // 랙이 없는 전산실도 제목 시트 하나는 남긴다(예전 동작)
-    ws = wb.addWorksheet(names[0]);
-    ws.getCell(1, 1).value = `${view.corp.name} › ${view.site.name} › ${view.room.name} — 랙 실장도(포탈 원장 · ${todayStamp()})${demoNoteOf(view)}`;
-    ws.getCell(1, 1).font = { bold: true, size: 12 };
-  }
-  return wb.xlsx.writeBuffer();
-}
+// 26회차 R26L-1: 조립 · 직렬화는 rack/roomXlsx.js(워커 — 직렬화가 메인 이벤트 루프를 0.6~0.9초 멈췄다). 기존 시험이 이 경로로 부르므로 같은 이름을 다시 내보낸다.
+export { sheetNameOf, RACKS_PER_SHEET, sheetNamesOf, buildRoomXlsx } from '../../rack/roomXlsx.js';
 
 // ───────────────────────── 쓰기 ─────────────────────────
 
@@ -1118,7 +1000,8 @@ export function registerRack(api) {
       if (!corpId || !canRead(acc, corpId) || !/^\d{1,12}$/.test(String(req.params.vid))) return res.status(404).json({ ok: false, reason: '판을 찾지 못했습니다.' });
       const { mask, d } = await stableRead(req, async (v) => {
         const mask = await v.forCorp(corpId);
-        return { mask, d: await R.versionDetail(corpId, Number(req.params.vid), mask.admin ? {} : { maskRow: mask.row, maskItem: mask.name }) };
+        // 되돌리기 미리 보기(restore)는 관리자 판본에만 싣는다 — 비관리자 요청은 계산도 하지 않는다(26회차 R26L-2 — 버릴 차이를 계산했다)
+        return { mask, d: await R.versionDetail(corpId, Number(req.params.vid), mask.admin ? { restore: true } : { maskRow: mask.row, maskItem: mask.name, restore: false }) };
       }, [corpId]);
       if (!d) return res.status(404).json({ ok: false, reason: '판을 찾지 못했습니다.' });
       if (mask.admin) return res.json({ ok: true, ...d });
@@ -1153,11 +1036,18 @@ export function registerRack(api) {
       if (!(await readableRoomCorp(req, req.params.id))) return res.status(404).json({ ok: false, reason: '전산실을 찾지 못했습니다.' });
       const lock = acquireExport('rack-xlsx', req);
       if (!lock.ok) return res.status(lock.status).json(lock.body);
+      // 26회차 R26L-1: 받을 사람이 떠나면(연결 끊김) 워커를 끝내고 잠금을 푼다(ipamExport.js 와 같은 꼴) — 끊긴 요청에는 응답하지 않는다.
+      const ac = new AbortController();
+      res.on?.('close', () => { if (!res.writableEnded) ac.abort(); });   // ?. — 라우트를 직접 부르는 시험의 가짜 응답에는 on 이 없다(express 응답에는 늘 있다)
       let v; let buf;
       try {
         v = await roomView(req, req.params.id);   // 데모 표시 포함(19회차 W19-1 — 화면과 같은 표시 · roomView 가 한 시점 안에서 붙인다)
-        if (v) buf = await buildRoomXlsx(v);
+        if (v && !ac.signal.aborted) buf = await renderRoomXlsx(v, { signal: ac.signal });
+      } catch (e) {
+        if (e?.code === 'aborted' || ac.signal.aborted) return undefined;   // 응답할 곳이 없다
+        throw e;
       } finally { lock.release(); }
+      if (ac.signal.aborted) return undefined;
       if (!v) return res.status(404).json({ ok: false, reason: '전산실을 찾지 못했습니다.' });
       const fname = `rack-${v.site.name}-${v.room.name}.xlsx`.replace(/[^\w.\-가-힣]/g, '_');
       audit(req, 'rack.export', v.corp.id, `${v.site.name} › ${v.room.name}`);
