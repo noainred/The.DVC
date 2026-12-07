@@ -258,10 +258,10 @@
 | `peer-trust.json` | 설정 | 장비 SSH 호스트키·TLS 인증서 지문 신뢰 저장소(검토 S-01·S-02) | ✅ | ✅ | ✅ | security/peerTrust.js |
 | `perf-hangs.ndjson` | 로그(NDJSON) | hang(이벤트 루프 정체·화면 장기 로딩) 이벤트를 `perf-hangs.ndjson` 에 남긴다(v2.498). | ✅ |  | ✅ | perf/hangLog.js |
 | `perf-monitor.json` | 설정 | 서버 성능 측정 설정(`perf-monitor.json`, v2.498, 사용자 요청 "설정에 서버 성능 | ✅ | ✅ | ✅ | perf/settings.js |
-| `periodic-demo.db` | DB | 정기 점검 보고 백업 적재의 데모 원장(v3.85 — 데모 자료 관측만 · 데모 모드의 3절만 읽는다). 파일: `<dbDir>/periodic-demo.db`. |  |  | ✅ | periodic/db.js |
+| `periodic-demo.db` | DB | 정기 점검 보고 백업 적재의 데모 원장(v3.87 — 데모 자료 관측만 · 데모 모드의 3절만 읽는다). 파일: `<dbDir>/periodic-demo.db`. |  |  | ✅ | periodic/db.js |
 | `periodic-report-state.json` | 설정 | 정기 점검 보고의 설정 · 상태 · 틱 · 회차 생성 · 전달 · 재시도 · 미리보기(설계 docs/design/periodic-report §4.4 · §4.5). | ✅ | ✅ | ✅ | periodic/service.js |
 | `periodic-report.json` | 설정 | 정기 점검 보고의 설정 · 상태 · 틱 · 회차 생성 · 전달 · 재시도 · 미리보기(설계 docs/design/periodic-report §4.4 · §4.5). | ✅ | ✅ | ✅ | periodic/service.js |
-| `periodic.db` | DB | 정기 점검 보고 보관 DB — 회차 · 전달 기록(v3.32) · 백업 적재 원장(pr_bk_* — v3.59 · v3.85 부터 실제 출처 관측만 — 그 전 판이 쌓은 옛 줄은 가르기 규칙만큼만 옮긴다). 파일: `<dbDir>/periodic.db`(설계 §4.4 · §9). |  |  | ✅ | periodic/db.js |
+| `periodic.db` | DB | 정기 점검 보고 보관 DB — 회차 · 전달 기록(v3.32) · 백업 적재 원장(pr_bk_* — v3.59 · v3.87 부터 실제 출처 관측만 — 그 전 판이 쌓은 옛 줄은 가르기 규칙만큼만 옮긴다). 파일: `<dbDir>/periodic.db`(설계 §4.4 · §9). |  |  | ✅ | periodic/db.js |
 | `permissions.json` | 설정 | 역할별 권한 매트릭스 + 도구별 접근 거부 | ✅ | ✅ | ✅ | auth/permissions.js |
 | `ping-monitor.db` | DB | 핑 모니터 응답시간·손실 시계열 |  |  |  | config.js |
 | `ping-settings.json` | 설정 | Ping 모니터 측정 설정(v2.964 · 사용자 요청 "화면에서 주기 설정할 수 있게 · ping 은 중단없이 계속 ping"). | ✅ | ✅ | ✅ | ping/settings.js |
