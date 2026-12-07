@@ -1075,6 +1075,7 @@ test('⑪ P2 · 2-6 · S5 · F7 엣지 — 조각으로 올리고 중앙이 다 
     assert.match(z.rows[0].live, /엣지가 올린 조회분/);
     const vm = JSON.stringify(await sheetText((await unzip(z.buffer)).get('01_VM_vc-site-central.xlsx')));
     assert.ok(vm.includes('u-vcS:vm-0'), '엣지 조회분의 UUID'); assert.match(vm, /엣지가 올린 조회분/);
+    assert.match(vm, /지금 값 .* · 실시간 칸은 .* 엣지 조회분/, '자료 시점 · 기준 줄이 실시간 칸의 시각을 따로 말한다(반증 3회차)');
   } finally {
     try { stopOff(); } catch { /* */ } stopReset();
     P._setInvLiveForTest(null); P._invLiveTimerForTest(false);
@@ -1176,9 +1177,14 @@ test('⑫ N3 · N4 · N5 — 엣지 조각: 중앙이 묶음을 완성하지 못
   const { config } = await import('../src/config.js');
   const P = await import('../src/agent/invLivePush.js');
   let dropPendingAt = -1;   // 이 조각 번호가 오기 전에 중앙 대기 묶음을 비운다(중앙 재시작 흉내)
+  let fakePartialAt = -1;   // 이 조각에 옛 중앙처럼 200 partial 로 답한다(409 를 모르는 중앙)
   const app = express();
   app.use(express.json({ limit: '16mb' }));
-  app.use('/api/central/inv-live', (req, _res, next) => { if (req.body?.chunk === dropPendingAt) _invLivePendingForTest(undefined, { clear: true }); next(); });
+  app.use('/api/central/inv-live', (req, res, next) => {
+    if (req.body?.chunk === fakePartialAt) return res.json({ ok: true, partial: true, received: 1, chunks: req.body.chunks });
+    if (req.body?.chunk === dropPendingAt) _invLivePendingForTest(undefined, { clear: true });
+    next();
+  });
   app.use('/api/central', centralRouter);
   const srv = http.createServer(app);
   const port = await new Promise((r) => srv.listen(0, '127.0.0.1', () => r(srv.address().port)));
@@ -1198,6 +1204,11 @@ test('⑫ N3 · N4 · N5 — 엣지 조각: 중앙이 묶음을 완성하지 못
     assert.equal(r.sent, 0); assert.equal(r.errors.length, 1, JSON.stringify(r)); assert.match(r.errors[0], /409|완성/);
     assert.equal(ST.index()?.vcs?.vcS?.inbox ?? null, null, '덜 모인 묶음은 쓰지 않는다');
     dropPendingAt = -1;
+    // 옛 중앙(409 를 모름)이 마지막 조각에 200 partial 로 답해도 엣지는 실패로 센다
+    fakePartialAt = 1;
+    const rp = await P.pushInvLiveNow();
+    assert.equal(rp.sent, 0); assert.match(rp.errors[0] || '', /조각 1\/2 만/);
+    fakePartialAt = -1;
     assert.equal((await P.pushInvLiveNow()).sent, 1, '다음 시도는 처음부터 — 받는다');
     assert.equal(ST.index().vcs.vcS.inbox.vms, N);
     // N4: 같은 엣지 · vCenter 의 두 묶음이 섞여도 서로 버리지 않는다(열쇠에 batch)
@@ -1206,6 +1217,8 @@ test('⑫ N3 · N4 · N5 — 엣지 조각: 중앙이 묶음을 완성하지 못
     await post({ batch: 'bbbbbbbbbb', chunk: 0, chunks: 2, items: [['vm-1', entry('B0')]] });
     const fin = await post({ batch: 'aaaaaaaaaa', chunk: 1, chunks: 2, items: [['vm-2', entry('A1')]] });
     assert.equal(fin.status, 200, '다른 묶음이 끼어도 이 묶음은 완성된다');
+    const orphan = await post({ batch: 'dddddddddd', chunk: 1, chunks: 2, items: [['vm-3', entry('D1')]] });
+    assert.equal(orphan.status, 409, '앞 조각 없는 마지막 조각 — 완성할 수 없다고 답한다(중앙)');
     assert.equal(ST.index().vcs.vcS.inbox.vms, 2);
     // N5: 대기 묶음 바이트 상한 — 넘으면 413(이 묶음 하나로도 넘을 때) · 다른 묶음은 오래된 것부터 버린다
     _invLivePendingForTest(4000);
