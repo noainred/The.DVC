@@ -33,6 +33,7 @@ export default function AssetMailTool() {
   const [csvErrors, setCsvErrors] = useState([]);
   const [rev, setRev] = useState('');          // 화면이 연 설정 판의 표지 — 저장에 싣는다(그 사이 바뀌었으면 서버가 409)
   const [domText, setDomText] = useState('');  // 허용 도메인 칸의 글(사람이 친 그대로 — 저장할 때 나눈다)
+  const [srvPlan, setSrvPlan] = useState(null); // 서버가 센 받는 사람 수 { key, corps, mails, summary, withoutOwn } — 화면 값(key)이 같을 때만 쓴다
   const fileRef = useRef(null);
 
   const load = useCallback(() => fetchJson('/tools/asset-mail').then((r) => {
@@ -51,6 +52,18 @@ export default function AssetMailTool() {
     return () => { alive = false; clearInterval(t); };
   }, [running]);
 
+  // 받는 사람 수는 서버 판정 하나로(반증 3회차 D10) — 칸을 고칠 때마다 0.4초 뒤 한 번. 응답이 오기 전 · 실패하면 화면 추정(planCount)을 '약' 으로 보인다.
+  const planKey = form ? JSON.stringify({ c: form.contacts, i: form.includeAdmin, d: parseDomains(domText) }) : '';
+  useEffect(() => {
+    if (!form || !data) return undefined;
+    let alive = true;
+    const t = setTimeout(() => {
+      postJson('/tools/asset-mail/plan', { settings: { ...form, allowDomains: parseDomains(domText) } })
+        .then((r) => { if (alive && r?.ok) setSrvPlan({ key: planKey, ...r }); }).catch(() => {});
+    }, 400);
+    return () => { alive = false; clearTimeout(t); };
+  }, [planKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const corpIds = useMemo(() => new Set((data?.corps || []).map((c) => c.id)), [data]);
   const corpName = useMemo(() => new Map((data?.corps || []).map((c) => [c.id, c.name])), [data]);
   const corpOptions = useMemo(() => (data?.corps || []).map((c) => <option key={c.id} value={c.id}>{corpLabel(c)}</option>), [data]);
@@ -67,7 +80,8 @@ export default function AssetMailTool() {
   const st = data.status || {};
   const offsetMin = data.offsetMin ?? 540;
   const dirty = settingsDirty(form, data.settings);
-  const pc = planCount(form, data.corps, data.adminToDomains ?? data.adminTo);
+  const est = planCount(form, data.corps, data.adminToDomains ?? data.adminTo);
+  const pc = srvPlan && srvPlan.key === planKey ? srvPlan : est;
   const issues = form.contacts.map((c) => contactIssue(c, corpIds, form.allowDomains));
   const blocking = issues.filter((x) => x && !/지금 없는 법인/.test(x)).length;
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
@@ -113,7 +127,7 @@ export default function AssetMailTool() {
     setCsvErrors([]); setMsg(null);
     try {
       const text = await file.text();
-      const r = await postJson('/tools/asset-mail/contacts/parse', { text });
+      const r = await postJson('/tools/asset-mail/contacts/parse', { text, allowDomains: parseDomains(domText) });
       if (!r?.ok) { setCsvErrors(r?.errors || [r?.error || 'CSV 를 읽지 못했습니다.']); return; }
       if (!window.confirm(`CSV 의 담당자 ${r.contacts.length}명으로 지금 목록(${form.contacts.length}명)을 바꿉니다. 저장을 눌러야 반영됩니다. 계속할까요?`)) return;
       set('contacts', r.contacts);
@@ -141,6 +155,7 @@ export default function AssetMailTool() {
               : <button className="tab" type="button" onClick={() => sendNow(null)} disabled={!!busy || dirty || pc.mails === 0} title={dirty ? '바뀐 칸을 먼저 저장하세요(저장된 설정으로 보냅니다).' : '저장된 설정으로 지금 한 회차를 보냅니다(예약 회차 기록은 바꾸지 않습니다).'}>지금 보내기…</button>}
           </div>
         </div>
+        {err && data && <div style={{ ...NOTE, marginTop: 8, color: 'var(--red)' }}>다시 불러오지 못했습니다 — {err.message || String(err)} (화면의 값은 그 전에 불러온 것입니다)</div>}
         {msg && <div style={{ ...NOTE, marginTop: 8, color: msg.ok ? 'var(--green)' : 'var(--red)' }}>{msg.text}{msg.reload && <> <button className="tab" type="button" onClick={() => { setMsg(null); load(); }}>새로 불러오기</button></>}</div>}
         {mailWarn && <div style={{ ...NOTE, marginTop: 6, color: 'var(--amber)' }}>{mailWarn}</div>}
         {st.loadError && <div style={{ ...NOTE, marginTop: 6, color: 'var(--red)' }}>설정 파일을 읽지 못해 저장 · 정기 발송을 멈췄습니다 — 서비스 점검에서 확인하십시오.</div>}

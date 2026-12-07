@@ -22,11 +22,11 @@
 
 | 항목 | 값 |
 |---|---|
-| 엔드포인트 | **1740개** |
+| 엔드포인트 | **1741개** |
 | 마운트 그룹 | 15개 |
 | 라우트 파일 | 174개 |
 | GET | 921개 |
-| POST | 556개 |
+| POST | 557개 |
 | PUT | 173개 |
 | PATCH | 3개 |
 | DELETE | 87개 |
@@ -46,7 +46,7 @@
 | [`/api/ping`](#apiping) | 16 | 네트워크 Ping 모니터링(조회=인증, 대상 관리=관리자). |
 | [`/metrics`](#metrics) | 1 | Prometheus/OTel 익스포터(선택 토큰). |
 | [`/api/v1`](#apiv1) | 21 | **외부 포탈용 공개 조회 API**(v2.562). 전용 API 키(`X-Api-Key`)로 인증하고 조회 전용이다. 상세는 [API-PUBLIC.md](API-PUBLIC.md). |
-| [`/api`](#api) | 1053 | 포탈 화면이 쓰는 **주 조회·작업 API**. `authMiddleware + requireEnrolled` 뒤이고, `/tools/*` 는 `toolGate` 가 사용자별 도구 권한을 집행한다. |
+| [`/api`](#api) | 1054 | 포탈 화면이 쓰는 **주 조회·작업 API**. `authMiddleware + requireEnrolled` 뒤이고, `/tools/*` 는 `toolGate` 가 사용자별 도구 권한을 집행한다. |
 | [`/dl`](#dl) | 2 | 중앙 업그레이드 소스(`versions.json` + 번들). **공개**다. |
 
 ---
@@ -991,12 +991,13 @@ Prometheus/OTel 익스포터(선택 토큰).
 | GET | `/tool-usage/top` | — | [server/src/routes/api/inventory.js:773](../server/src/routes/api/inventory.js#L773) |
 | GET | `/tools/asset-mail` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/assetMail.js:48](../server/src/routes/api/assetMail.js#L48) |
 | PUT | `/tools/asset-mail` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` · `requireSettingsOwner` | [server/src/routes/api/assetMail.js:69](../server/src/routes/api/assetMail.js#L69) |
-| GET | `/tools/asset-mail/contacts.csv` | 역할 `admin` · 권한 `tools`, `data.csv` · `fullScopeOnly` | [server/src/routes/api/assetMail.js:131](../server/src/routes/api/assetMail.js#L131) |
-| POST | `/tools/asset-mail/contacts/parse` | 역할 `admin` · 권한 `tools`, `data.csv` · `fullScopeOnly` | [server/src/routes/api/assetMail.js:147](../server/src/routes/api/assetMail.js#L147) |
-| POST | `/tools/asset-mail/download` | 역할 `admin` · 권한 `tools`, `data.csv` · `fullScopeOnly` | [server/src/routes/api/assetMail.js:101](../server/src/routes/api/assetMail.js#L101) |
-| POST | `/tools/asset-mail/send` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` · `requireSettingsOwner` | [server/src/routes/api/assetMail.js:81](../server/src/routes/api/assetMail.js#L81) |
+| GET | `/tools/asset-mail/contacts.csv` | 역할 `admin` · 권한 `tools`, `data.csv` · `fullScopeOnly` | [server/src/routes/api/assetMail.js:146](../server/src/routes/api/assetMail.js#L146) |
+| POST | `/tools/asset-mail/contacts/parse` | 역할 `admin` · 권한 `tools`, `data.csv` · `fullScopeOnly` | [server/src/routes/api/assetMail.js:162](../server/src/routes/api/assetMail.js#L162) |
+| POST | `/tools/asset-mail/download` | 역할 `admin` · 권한 `tools`, `data.csv` · `fullScopeOnly` | [server/src/routes/api/assetMail.js:116](../server/src/routes/api/assetMail.js#L116) |
+| POST | `/tools/asset-mail/plan` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/assetMail.js:84](../server/src/routes/api/assetMail.js#L84) |
+| POST | `/tools/asset-mail/send` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` · `requireSettingsOwner` | [server/src/routes/api/assetMail.js:96](../server/src/routes/api/assetMail.js#L96) |
 | GET | `/tools/asset-mail/status` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/assetMail.js:65](../server/src/routes/api/assetMail.js#L65) |
-| POST | `/tools/asset-mail/stop` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` · `requireSettingsOwner` | [server/src/routes/api/assetMail.js:93](../server/src/routes/api/assetMail.js#L93) |
+| POST | `/tools/asset-mail/stop` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` · `requireSettingsOwner` | [server/src/routes/api/assetMail.js:108](../server/src/routes/api/assetMail.js#L108) |
 | GET | `/tools/backup-detail` | 권한 `tools` | [server/src/routes/api/veeam.js:1547](../server/src/routes/api/veeam.js#L1547) |
 | GET | `/tools/backup-detail.csv` | 권한 `data.csv`, `tools` | [server/src/routes/api/veeam.js:1619](../server/src/routes/api/veeam.js#L1619) |
 | PUT | `/tools/backup-detail/marks` | 역할 `admin/operator` · 권한 `tools` · `textFields` | [server/src/routes/api/veeam.js:1562](../server/src/routes/api/veeam.js#L1562) |
@@ -1918,7 +1919,7 @@ Prometheus/OTel 익스포터(선택 토큰).
 
 | 이름 | 붙은 라우트 | 뜻 |
 |---|---:|---|
-| `fullScopeOnly` | 394 | **전체 범위 계정만**. vCenter 범위를 지정한 계정은 403 — 그 자원에 법인 축이 없어 교집합할 수 없기 때문이다(빈 목록을 주면 '장비 0대' 라는 거짓이 된다). |
+| `fullScopeOnly` | 395 | **전체 범위 계정만**. vCenter 범위를 지정한 계정은 403 — 그 자원에 법인 축이 없어 교집합할 수 없기 때문이다(빈 목록을 주면 '장비 0대' 라는 거짓이 된다). |
 | `fleetOnly` | 227 | **전체 범위 계정만**(v2.607 AUTHZ2607-04·07 — 중앙 IPAM 스캔·중앙 인벤토리·감사 로그처럼 전 법인에 걸친 데이터·동작). 범위 제한 계정은 403. |
 | `textFields` | 132 | 본문 모양 검사(163회차 — `util/coercionTrap.js`): 이름을 준 칸이 객체 · 배열이면 **400**(code `not-text`) — `String()` · `Number()` · `.trim()` 이 던져 500 이던 자리. 권한 게이트가 아니다(빠진 값 · 글자 · 수 · 불리언은 그대로 통과). |
 | `requireSettingsOwner` | 95 | **설정 소유 계정**(`settings-owners.txt`·`SETTINGS_OWNERS`·중앙 배포 admin). admin 이라도 소유자가 아니면 403. 그리고 **소유자이면서 전체 범위(vCenter 제한 없음) 계정만** 통과한다 — 범위가 지정된 소유자는 403(v2.744 AUTHZ-02). 백업 아카이브·중앙 토큰 배달 등 **비밀을 다루는 경로**에 붙는다. |

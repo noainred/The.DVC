@@ -106,15 +106,18 @@ export function scheduleText(s) {
 export function renderSummaryMail(m) {
   const corps = Array.isArray(m.corps) ? m.corps : [];
   const cnt = (c, st) => (c.files || []).filter((f) => f.state === st).length;
-  const rows = corps.map((c) => `<tr>${td(esc(c.name), 'font-weight:600;')}${td(esc(nText(c.vms)), 'text-align:right;')}${td(esc(nText(c.hosts)), 'text-align:right;')}${td(esc(String(cnt(c, 'ok') + cnt(c, 'partial'))), 'text-align:right;')}${td(cnt(c, 'unread') + cnt(c, 'partial') + cnt(c, 'oversize') ? `<span style="color:${C.warnFg};font-weight:600;">${cnt(c, 'unread') + cnt(c, 'partial') + cnt(c, 'oversize')}</span>` : '0', 'text-align:right;')}${td(c.skipped ? `<span style="color:${C.dim};">${esc(c.skipped)}</span>` : c.failed ? `<span style="color:${C.badFg};font-weight:600;">${esc(`${c.mails}통 보냄 · ${c.failed}통 실패`)}</span>` : esc(`${c.mails}통 보냄`))}</tr>`).join('');
+  // 반증 3회차 D5: 만든 파일 = 정상 · 일부 · 오래된 값 / 못 읽었거나 뺀 자료 = BAD_STATES(법인 메일 · README 와 같은 집합)
+  const made = (c) => cnt(c, 'ok') + cnt(c, 'partial') + cnt(c, 'stale');
+  const badN = (c) => BAD_STATES.reduce((n, st) => n + cnt(c, st), 0);
+  const rows = corps.map((c) => `<tr>${td(esc(c.name), 'font-weight:600;')}${td(esc(nText(c.vms)), 'text-align:right;')}${td(esc(nText(c.hosts)), 'text-align:right;')}${td(esc(String(made(c))), 'text-align:right;')}${td(badN(c) ? `<span style="color:${C.warnFg};font-weight:600;">${badN(c)}</span>` : '0', 'text-align:right;')}${td(c.skipped ? `<span style="color:${C.dim};">${esc(c.skipped)}</span>` : c.failed ? `<span style="color:${C.badFg};font-weight:600;">${esc(`${c.mails}통 보냄 · ${c.failed}통 실패`)}</span>` : esc(`${c.mails}통 보냄`))}</tr>`).join('');
   const inner = `
 <div style="font-size:19px;font-weight:700;color:${C.ink};">인프라 자산 주간 메일 — 전 법인 요약</div>
 <div style="color:${C.dim};font-size:12.5px;margin-top:4px;">기준 ${esc(localStamp(m.at))} (포탈 시각) · 법인 ${corps.length}곳${m.manual ? ' · 관리자가 보낸 수동 발송' : ''} · 법인별 압축 파일은 각각 다른 메일로 보냈습니다.</div>
-<table width="100%" cellspacing="0" cellpadding="0" style="margin-top:14px;border-collapse:collapse;border:1px solid ${C.border};"><tr>${th('법인')}${th('VM')}${th('호스트')}${th('만든 파일')}${th('못 읽음 · 뺌')}${th('메일')}</tr>${rows}</table>
+<table width="100%" cellspacing="0" cellpadding="0" style="margin-top:14px;border-collapse:collapse;border:1px solid ${C.border};"><tr>${th('법인')}${th('VM')}${th('호스트')}${th('만든 파일')}${th('못 읽음 · 뺌 · 오래된 값')}${th('메일')}</tr>${rows}</table>
 <div style="margin-top:18px;border-top:1px solid ${C.line};padding-top:10px;color:${C.dim};font-size:12px;line-height:1.6;">이 메일은 포탈이 ${esc(scheduleText(m.schedule))} 에 보냅니다. 설정: ${esc(VIEW_PATH)}.</div>`;
   const text = [
     '인프라 자산 주간 메일 — 전 법인 요약', `기준 ${localStamp(m.at)} · 법인 ${corps.length}곳`, '',
-    ...corps.map((c) => `- ${c.name}: VM ${nText(c.vms)} · 호스트 ${nText(c.hosts)} · 파일 ${cnt(c, 'ok') + cnt(c, 'partial')} · 못 읽음 ${cnt(c, 'unread') + cnt(c, 'partial') + cnt(c, 'oversize')} · ${c.skipped || `${c.mails}통 보냄${c.failed ? ` · ${c.failed}통 실패` : ''}`}`),
+    ...corps.map((c) => `- ${c.name}: VM ${nText(c.vms)} · 호스트 ${nText(c.hosts)} · 파일 ${made(c)} · 못 읽었거나 뺀 자료 · 오래된 값 ${badN(c)} · ${c.skipped || `${c.mails}통 보냄${c.failed ? ` · ${c.failed}통 실패` : ''}`}`),
   ].join('\n');
   return { subject: `[포탈] 인프라 자산 주간 메일 — 전 법인 요약 · ${m.dateLabel}`, html: wrap(inner), text };
 }

@@ -16,6 +16,7 @@ export const SKIP_TEXT = Object.freeze({
   'build-failed': '일부 법인의 파일을 만들지 못했습니다.',
   initial: '포탈이 막 시작해 첫 수집이 끝나지 않아 보내지 않았습니다(빈 목록을 보내지 않음).',
   restart: '포탈이 회차 도중 재시작돼 끊겼습니다(보낸 만큼만 나갔습니다).',
+  'deferred-cancelled': '미뤄 둔 회차였는데 그 사이 예약을 끄거나 요일 · 시각을 바꿔 보내지 않았습니다.',
 });
 export const MISSED_TEXT = Object.freeze({
   down: '포탈이 꺼져 있던 동안의 회차(몰아서 보내지 않음)',

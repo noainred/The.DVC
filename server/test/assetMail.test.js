@@ -502,7 +502,7 @@ test('⑨ 라우터 — 관리자 + 전체 범위 · 저장 400(field) · 상태
   // 역할 게이트 — 테스트는 인증을 끈 상태라(익명 admin) 요청으로는 볼 수 없다. 라우터 스택에서 게이트 이름을 확인한다.
   const { api } = await import('../src/routes/api.js');
   const routes = api.stack.filter((l) => l.route && String(l.route.path).startsWith('/tools/asset-mail'));
-  assert.equal(routes.length, 8, routes.map((l) => l.route.path).join(','));
+  assert.equal(routes.length, 9, routes.map((l) => l.route.path).join(','));
   for (const l of routes) {
     const names = l.route.stack.map((x) => x.handle?.name || '');
     const tags = l.route.stack.map((x) => x.handle?.gate?.kind || '');
@@ -850,12 +850,15 @@ test('⑪-7 N10 · N11 — 같은 법인 vCenter 이름이 앞 40자에서 같�
 test('⑪-8 N12 — 회차 도중 재시작되면 다음 기동에 \'중단(재시작)\' 기록 · 마지막 발송 시각', async () => {
   const S = await setup();
   const at = NOW - 60_000;
-  writeJson('asset-mail-state.json', { lastSlot: NOW - 120_000, history: [], marks: {}, counts: {}, running: { slot: NOW - 120_000, kind: 'schedule', sent: 2, corps: 3, lastSentAt: at } });
+  writeJson('asset-mail-state.json', { lastSlot: NOW - 120_000, history: [], marks: {}, counts: {} });
+  // 진행 표지는 작은 별도 파일(반증 3회차 D8 — 메일마다 상태 파일 전체를 다시 쓰지 않는다)
+  writeJson('asset-mail-run.json', { running: { slot: NOW - 120_000, kind: 'schedule', sent: 2, corps: 3, lastSentAt: at }, deferred: null });
   S._resetForTest();
   const st = S.assetMailStatus();
   assert.equal(st.history[0].state, 'aborted'); assert.equal(st.history[0].code, 'restart'); assert.equal(st.history[0].mails, 2);
   assert.equal(st.lastSentAt, at);
-  assert.equal(JSON.parse(fs.readFileSync(path.join(TMP, 'asset-mail-state.json'), 'utf8')).running, null, '표지는 기록으로 바꾸고 지운다');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(TMP, 'asset-mail-run.json'), 'utf8')).running, null, '표지는 기록으로 바꾸고 지운다');
+  assert.ok(!('running' in JSON.parse(fs.readFileSync(path.join(TMP, 'asset-mail-state.json'), 'utf8'))), '상태 파일에는 진행 표지를 싣지 않는다');
   S._resetForTest();
   assert.equal(S.assetMailStatus().history.filter((h) => h.code === 'restart').length, 1, '두 번 적지 않는다');
 });
@@ -890,4 +893,160 @@ test('⑪-10 라우트 — 담당자 CSV 읽기도 CSV 권한(data.csv) · 503 �
   assert.ok(!JSON.stringify(g.body.adminToDomains).includes('@'));
   const { persistent503Body } = await import('../src/util/persistent503.js');
   assert.ok(persistent503Body({ code: 'settingsUnreadable' }) && persistent503Body({ code: 'registryUnreadable' }), '503 표지가 지속 판정에 걸린다');
+});
+
+/* ── ⑫ 반증 3회차 회귀(D1~D10 — 재현 스크립트를 옮김) ─────────────────── */
+async function dueSchedule(S) {
+  const { planDigestTick } = await import('../src/isidu/digestRules.js');
+  const kst = new Date(Date.now() + 9 * 3600_000 + 3 * 60_000);
+  const time = `${String(kst.getUTCHours()).padStart(2, '0')}:${String(kst.getUTCMinutes()).padStart(2, '0')}`;
+  const sched = { enabled: true, days: [0, 1, 2, 3, 4, 5, 6], time, since: Date.now() - 86_400_000 };
+  writeJson('asset-mail.json', { ...sched, files: ALL_OFF, contacts: [{ id: 'c3aaaaaa', scope: 'all', email: 'lead@corp.local' }] });
+  S._resetForTest();
+  return { sched, slot: planDigestTick({ digest: sched, state: {}, now: Date.now() + 4 * 60_000 }).slot };
+}
+
+test('⑫-1 D1 · D3 — 미룬 회차는 보내기 직전 일정을 다시 본다(끄거나 바꾸면 보내지 않음) · 재시작해도 잃지 않는다', async () => {
+  let S = await setup();
+  // D1: 미룬 사이에 예약을 끄면 보내지 않고 기록
+  let { slot } = await dueSchedule(S);
+  S._setBusyForTest(true);
+  assert.equal((await S.assetMailTick(slot + 60_000)).action, 'deferred');
+  S._setBusyForTest(false);
+  const cur = JSON.parse(fs.readFileSync(path.join(TMP, 'asset-mail.json'), 'utf8'));
+  writeJson('asset-mail.json', { ...cur, enabled: false, since: null });
+  S._resetForTest();   // 설정 다시 읽기(미룬 회차는 진행 표지 파일에서 다시 읽힌다)
+  const t1 = await S.assetMailTick(slot + 2 * 60_000);
+  assert.equal(t1.action, 'deferred-cancelled', JSON.stringify(t1));
+  assert.equal(smtp.st.mails.length, 0, '끈 예약은 보내지 않는다');
+  assert.equal(S.assetMailStatus().history[0].code, 'deferred-cancelled');
+  assert.equal(S.deferredStillDue({ ...cur, time: '03:17', since: slot - 1 }, slot), false, '시각을 바꾸면 그 회차가 아니다');
+  assert.equal(S.deferredStillDue(cur, slot), true);
+  // D3: 미룬 회차가 있는 동안 재시작 — 다음 기동이 '포탈이 꺼져 있던 회차' 로 적지 않고 늦게 보낸다
+  S = await setup();
+  ({ slot } = await dueSchedule(S));
+  S._setBusyForTest(true);
+  assert.equal((await S.assetMailTick(slot + 60_000)).action, 'deferred');
+  S._setBusyForTest(false);
+  S._resetForTest();   // 재시작 흉내(메모리를 비운다 — 진행 표지 파일만 남는다)
+  const t2 = await S.assetMailTick(slot + 50 * 60_000);
+  assert.equal(t2.action, 'deferred-send', JSON.stringify(t2));
+  assert.match(S.assetMailStatus().history[0].reason, /재시작을 사이에 두고/);
+  assert.ok(!S.assetMailStatus().history.some((h) => h.state === 'missed'));
+});
+
+test('⑫-2 D2 · D4 · D6 — 수동 법인 지정 베어메탈 · 전력 장비 이름(등록 host = FQDN) · 비활성 vCenter README 문구', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const SRC = new URL('../src/', import.meta.url).pathname;
+  const script = path.join(TMP, 'child-r3.mjs');
+  fs.writeFileSync(script, `
+import fs from 'node:fs'; import path from 'node:path';
+const D = process.env.CONFIG_DIR; const SRC = ${JSON.stringify(SRC)};
+const w = (n, v) => fs.writeFileSync(path.join(D, n), JSON.stringify(v));
+w('datacenters.json', { datacenters: [{ id: 'dcA', name: 'corp-seoul' }], assign: { vcA: 'dcA', vcA2: 'dcA' } });
+w('idrac.json', { servers: [{ id: 'bmx', host: '10.7.7.8', name: 'bm-assigned-01', username: 'root', password: 'pw', serviceTag: 'XTAG9', enabled: true }] });
+w('fleet-assign.json', { assign: { xtag9: 'vcA' } });
+w('storage-devices.json', { version: 1, devices: [{ id: 'st1', type: 'unity', name: 'stor01.mgmt.corp.local', host: 'stor01.mgmt.corp.local', username: 'a', password: 'p', datacenterId: 'dcA', enabled: true }] });
+w('mail.json', { enabled: false, smtp: { host: '' }, defaultTo: [], kinds: {} });
+const { store } = await import(SRC + 'store.js');
+store.snapshot = { source: 'live', generatedAt: new Date().toISOString(), vcenters: [{ id: 'vcA', name: 'vcenter-a', status: 'connected' }, { id: 'vcA2', name: 'vcenter-a2', status: 'disabled' }],
+  hosts: [{ id: 'vcA:h1', name: 'esx-a1', vcenterId: 'vcA', serviceTag: 'TAGA1', connectionState: 'CONNECTED' }], vms: [{ id: 'vcA:vm-1', name: 'a', vcenterId: 'vcA' }], datastores: [] };
+const ST = await import(SRC + 'storage/store.js');
+ST.putSnapshot({ deviceId: 'st1', ok: true, collectedAt: Date.now() - 60_000, capacity: { totalBytes: 1e13, usedBytes: 5e12, pct: 50 }, extra: { power: { watts: 777, at: Date.now() - 60_000, source: 'psu' } } });
+const S = await import(SRC + 'assetmail/service.js'); const B = await import(SRC + 'assetmail/build.js'); const R = await import(SRC + 'assetmail/rules.js');
+const cs = S.corpState(); const corp = cs.corps.find((c) => c.id === 'dc:dcA');
+const ctx = await B.corpContext(corp, { snap: store.snapshot, settings: R.settingsOf({ vmLive: false, files: { vm: false, host: false, gpu: false, network: false, ipLedger: false, ipScan: false, backup: false, checks: false, changes: false } }), assign: cs.assign });
+const built = await B.buildCorpFiles(ctx, ['normal']);
+const { default: ExcelJS } = await import(SRC + '../node_modules/exceljs/excel.js');
+const text = async (buf) => { const wb = new ExcelJS.Workbook(); await wb.xlsx.load(buf); const o = []; wb.eachSheet((ws) => ws.eachRow((r) => o.push(ws.name + ': ' + r.values.slice(1).map((v) => (v && typeof v === 'object' ? v.text ?? '' : v)).join(' | ')))); return o.join('\\n'); };
+const out = { kpi: built.kpis.normal };
+for (const f of built.editions.normal) if (f.buffer) out[f.key] = await text(f.buffer);
+out.readme = await text((await built.readme('normal', built.editions.normal)).buffer);
+console.log('@@' + JSON.stringify(out));
+process.exit(0);
+`);
+  const dir = fs.mkdtempSync(path.join(TMP, 'child-r3-'));
+  const raw = execFileSync(process.execPath, ['--experimental-sqlite', script], { env: { ...process.env, CONFIG_DIR: dir, ASSET_MAIL_XLSX_WORKER: '0' }, encoding: 'utf8', timeout: 120_000 });
+  const o = JSON.parse(raw.split('\n').find((l) => l.startsWith('@@')).slice(2));
+  assert.match(o.phys, /bm-assigned-01/, 'D2: 통합 서버 인벤토리 수동 지정(fleet-assign)으로만 귀속된 베어메탈도 그 법인');
+  assert.equal(o.kpi.bareMetal, 1);
+  assert.ok(!o.power.includes('stor01.mgmt.corp.local'), `D4: 12 전력도 등록 host 와 같은 이름을 가린다 — ${o.power.split('\n').filter((l) => /스토리지/.test(l)).join(' / ')}`);
+  assert.match(o.power, /\(이름 가림\) \| 777/);
+  assert.ok(!o.storage.includes('stor01.mgmt.corp.local'));
+  assert.match(o.readme, /비활성\(뺌\).*물리 서버\(03\) · 장비 전력\(12\)은 실재하는 장비라 넣었습니다/, 'D6: README 가 무엇을 빼고 무엇을 넣었는지 밝힌다');
+});
+
+test('⑫-3 D5 · D7 · D8 — 오래된 값은 인벤토리 파일마다 같은 표시 · 요약 메일도 셈 / 상태 파일을 못 읽으면 지금 보내기 거절 / 진행 표지는 작은 파일', async () => {
+  let S = await setup();
+  const B = await import('../src/assetmail/build.js');
+  const snap = fixture();
+  snap.vcenters = [{ ...snap.vcenters[0], status: 'unreachable', stale: true, staleSince: NOW - 86_400_000 }, snap.vcenters[1], snap.vcenters[2]];
+  const { built } = await builtFor('dc:dcA', { snap: { source: 'live', ...snap }, settings: { vmLive: false, files: onlyFiles('vm', 'storage', 'backup') }, editions: ['normal'] });
+  const st = Object.fromEntries(built.editions.normal.map((f) => [f.fileKey, f.state]));
+  assert.equal(st['vm@vcA'], 'stale'); assert.equal(st['vm@vcA2'], 'ok');
+  assert.equal(st.storage, 'stale', '데이터스토어(vCenter 인벤토리)가 섞인 05 도 오래된 값');
+  assert.notEqual(st.backup, 'partial', `09 는 오래된 값 때문에 '일부 못 읽음' 이 아니다: ${st.backup}`);
+  assert.equal(B.MADE_STATES.includes('stale'), true);
+  const M = await import('../src/assetmail/mailHtml.js');
+  const sum = M.renderSummaryMail({ at: NOW, dateLabel: 'x', corps: [{ name: 'corp-seoul', vms: 2, hosts: 2, mails: 1, failed: 0, files: built.editions.normal.map((f) => ({ key: f.fileKey, state: f.state })) }], schedule: { enabled: false } });
+  const made = built.editions.normal.filter((f) => ['ok', 'partial', 'stale'].includes(f.state)).length;
+  const bad = built.editions.normal.filter((f) => M.BAD_STATES.includes(f.state)).length;
+  assert.match(sum.text, new RegExp(`파일 ${made} · 못 읽었거나 뺀 자료 · 오래된 값 ${bad}`), sum.text);
+  // D7: 상태 · 진행 표지 파일 읽기 오류 동안 지금 보내기는 시작하지 않는다(예전: 202 '시작' 뒤 아무것도 안 함)
+  const rf = path.join(TMP, 'asset-mail-run.json');
+  try { fs.rmSync(rf, { force: true }); } catch { /* */ }
+  fs.mkdirSync(rf);
+  try {
+    S._resetForTest();
+    const r = S.startAssetMailNow('tester');
+    assert.equal(r.ok, false); assert.equal(r.state, 'state-unreadable');
+    const viaRoute = await call('POST', '/tools/asset-mail/send', {});
+    assert.equal(viaRoute.status, 409); assert.equal(viaRoute.body.code, 'state-unreadable');
+  } finally { fs.rmdirSync(rf); S._resetForTest(); }
+  // D8: 메일마다 쓰는 것은 진행 표지 파일(작다) — 상태 파일(지난 발송 표식)은 메일마다 다시 쓰지 않는다
+  S = await setup();
+  const stf = path.join(TMP, 'asset-mail-state.json');
+  let stateWrites = 0; let runWrites = 0;
+  const orig = fs.renameSync;
+  fs.renameSync = function (a, b) { if (String(b) === stf) stateWrites++; if (String(b) === rf) runWrites++; return orig.apply(this, arguments); };
+  try {
+    writeJson('asset-mail.json', { contacts: [{ id: 'c3aaaaaa', scope: 'all', email: 'lead@corp.local' }, { id: 'c4aaaaaa', scope: 'all', email: 'boss@corp.local', edition: 'admin' }], files: ALL_OFF });
+    S._resetForTest();
+    const r = await S.runAssetMail({ slot: NOW, manual: true, now: NOW });
+    assert.equal(r.mails, 5, JSON.stringify(r));   // 법인 둘 × 판본 둘 + 요약
+  } finally { fs.renameSync = orig; }
+  assert.ok(runWrites >= 5, `진행 표지는 메일마다: ${runWrites}`);
+  assert.ok(stateWrites <= 4, `상태 파일은 법인마다 · 끝에만(메일마다 아님): ${stateWrites}`);
+  assert.ok(fs.statSync(rf).size < 400, `진행 표지 파일은 작다: ${fs.statSync(rf).size}B`);
+});
+
+test('⑫-4 D10 · 추정 — 받는 사람 수는 서버 판정(통합 관리자 = 전체 법인 일반 담당자) · CSV 는 화면의 허용 도메인 · 워커는 순서가 어긋나면 오류 · 묶기는 실제 README 크기', async () => {
+  const S = await setup();
+  // D10: 통합 관리자(ops@)가 전체 법인 일반 담당자이기도 하면 일반 판본에서 빠진다 — 화면은 주소를 모르므로 서버가 센다
+  const settings = { includeAdmin: true, contacts: [{ id: 'c1xxxxxx', scope: 'all', email: 'ops@corp.local', edition: 'normal' }] };
+  const p = await call('POST', '/tools/asset-mail/plan', { settings });
+  assert.equal(p.status, 200, JSON.stringify(p.body));
+  const RR = await import('../src/assetmail/rules.js');
+  const srv = RR.planDeliveries(RR.settingsOf(settings), S.corpState().corps, ['ops@corp.local']);
+  assert.deepEqual([p.body.corps, p.body.mails, p.body.summary], [srv.corps.length, RR.plannedMailCount(srv), 1]);
+  assert.equal(p.body.mails, 2 + 1, '법인 둘 × 관리자 판본만(일반은 같은 사람이라 빠짐) + 요약');
+  assert.ok(!JSON.stringify(p.body).includes('@'), '주소를 돌려주지 않는다');
+  // 통합 관리자를 실제로 넣는다 — 법인 담당자만 있어도 통합 관리자(관리자 판본)는 모든 법인 + 요약을 받는다
+  const p2 = await call('POST', '/tools/asset-mail/plan', { settings: { includeAdmin: true, contacts: [{ id: 'c2xxxxxx', scope: 'corp', corpId: 'dc:dcA', email: 'a@corp.local' }] } });
+  assert.deepEqual([p2.body.corps, p2.body.mails, p2.body.summary], [2, 2 + 1 + 1, 1], '서울(관리자 + 일반) · 폴란드(관리자) · 요약');
+  // CSV 읽기 — 화면이 보낸 허용 도메인으로 판정
+  const csv = '묶음,메일\n전체 법인,x@other.com\n';
+  assert.equal((await call('POST', '/tools/asset-mail/contacts/parse', { text: csv, allowDomains: ['corp.local'] })).status, 400, '화면 칸의 도메인 밖');
+  assert.equal((await call('POST', '/tools/asset-mail/contacts/parse', { text: csv, allowDomains: [] })).status, 200);
+  // 워커 순서 방어 — begin 없이 rows → build 는 빈 엑셀이 아니라 오류
+  const { Worker } = await import('node:worker_threads');
+  const w = new Worker(new URL('../src/assetmail/tableXlsxWorker.js', import.meta.url));
+  const msg = await new Promise((resolve) => { w.on('message', (m) => { if (m.type === 'ready') { w.postMessage({ type: 'rows', rows: [['x']] }); w.postMessage({ type: 'build' }); } else resolve(m); }); });
+  await w.terminate();
+  assert.equal(msg.type, 'error'); assert.match(msg.message, /순서가 어긋났습니다/);
+  // 묶기 — README 몫은 실제 크기: 상한 바로 아래 파일은 빼지 않는다
+  const fake = (key, bytes) => ({ key, fileKey: key, name: `${key}.xlsx`, state: 'ok', rows: 1, buffer: Buffer.alloc(bytes, 1) });
+  const pk = await S.packCorp({ id: 'dc:x', name: 'x' }, 'normal', [fake('vm', 290_000)], { ymd: '20261207', limit: 300_000,
+    readme: async () => ({ key: 'readme', fileKey: 'readme', name: '00_README_요약.xlsx', state: 'ok', buffer: Buffer.alloc(5_000, 2) }) });
+  assert.deepEqual(pk.oversize, [], '290KB + README 5KB < 300KB — 빼지 않는다(예전: 고정 여유 96KB 로 뺐다)');
 });

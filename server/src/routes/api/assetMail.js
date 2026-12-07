@@ -20,7 +20,7 @@ import { isEmail, MAIL_LIST_MAX } from '../../isidu/mailRules.js';
 import { load as loadMailCfg } from '../../mail/settings.js';
 import {
   FILES, EDITIONS, ROLES, SCOPES, SKIP_CODES, VIEW_PATH, CONTACTS_MAX, NAME_MAX, DOMAINS_MAX, PART_MAX_BYTES,
-  contactsCsvRows, contactsFromCsvRows, normalizeContacts,
+  contactsCsvRows, contactsFromCsvRows, normalizeContacts, normalizeSettings, settingsOf, planDeliveries, plannedMailCount,
 } from '../../assetmail/rules.js';
 import {
   loadAssetMailSettings, saveAssetMailSettings, assetMailStatus, startAssetMailNow, abortAssetMail, buildCorpZip, corpState, assetMailLoadError, settingsRev,
@@ -77,6 +77,21 @@ export function registerAssetMail(api) {
     res.json({ ok: true, settings: s, rev: r.rev, status: assetMailStatus() });
   });
 
+  /**
+   * 받는 사람 세기(저장 전 화면 값으로 — 서버 판정 하나 · 반증 3회차 D10: 화면은 통합 관리자 주소를 모르므로 같은 사람이 전체 법인 일반 담당자이기도 하면
+   *   일반 판본에서 빼지 못해 통 수가 달랐다). 저장 · 발송하지 않는다 · 주소를 돌려주지 않는다(수만).
+   */
+  api.post('/tools/asset-mail/plan', adminOnly, fullScopeOnly, toolsPerm, (req, res) => {
+    const u = unreadable();
+    if (u) return res.status(u.status).json(u.body);
+    const b = objOf(req.body);
+    const s = settingsOf(objOf(b.settings));
+    let adminTo = [];
+    try { adminTo = (loadMailCfg().defaultTo || []).filter(isEmail).slice(0, MAIL_LIST_MAX); } catch { adminTo = []; }
+    const p = planDeliveries(s, corpState().corps, adminTo);
+    res.set('Cache-Control', 'no-store').json({ ok: true, corps: p.corps.length, mails: plannedMailCount(p), summary: p.summaryTo.length ? 1 : 0, withoutOwn: p.corpsWithoutOwn.length });
+  });
+
   /** 지금 보내기(전 법인 또는 한 법인) — 오래 걸리므로 시작만 하고 바로 돌려준다(진행은 /status). 이미 진행 중이면 409. */
   api.post('/tools/asset-mail/send', adminOnly, fullScopeOnly, toolsPerm, requireSettingsOwner, (req, res) => {
     const b = objOf(req.body);
@@ -85,7 +100,7 @@ export function registerAssetMail(api) {
     if (u) return res.status(u.status).json(u.body);
     if (corpId && !corpState().corps.some((c) => c.id === corpId)) return res.status(404).json({ error: '법인을 찾을 수 없습니다.' });
     const r = startAssetMailNow(req.user?.username || 'admin', { corpId });
-    if (!r.ok) return res.status(409).json({ error: r.reason, state: r.state });
+    if (!r.ok) return res.status(409).json({ error: r.reason, state: r.state, ...(r.state === 'state-unreadable' ? { code: 'state-unreadable' } : {}) });
     res.locals.auditDetail = `지금 보내기 시작 · ${corpId ? `법인 ${corpId}` : '전 법인'}`;
     res.status(202).json({ ok: true, state: r.state, status: assetMailStatus() });
   });
@@ -155,8 +170,14 @@ export function registerAssetMail(api) {
     const corps = corpState().corps;
     const r = contactsFromCsvRows(rows, corps);
     if (r.errors.length) return res.status(400).json({ error: `CSV 에 틀린 행이 ${r.errors.length}개 있습니다.`, errors: r.errors.slice(0, 50) });
-    const s = loadAssetMailSettings();
-    const n = normalizeContacts(r.contacts, { knownCorpIds: new Set(corps.map((c) => c.id)), allowDomains: s.allowDomains });
+    // 허용 도메인은 화면이 보낸 값(저장 전 칸 — 화면과 같은 판정)이 있으면 그것, 없으면 저장값(반증 3회차 추정 — 칸을 바꾼 채 올리면 화면과 서버 판정이 갈렸다)
+    let allow = loadAssetMailSettings().allowDomains;
+    if (Array.isArray(req.body?.allowDomains)) {
+      const v = normalizeSettings({ allowDomains: req.body.allowDomains }, settingsOf(null));
+      if (v.error) return res.status(400).json({ error: v.error, field: 'allowDomains', errors: [v.error] });
+      allow = v.settings.allowDomains;
+    }
+    const n = normalizeContacts(r.contacts, { knownCorpIds: new Set(corps.map((c) => c.id)), allowDomains: allow });
     if (n.error) return res.status(400).json({ error: n.error, errors: [n.error] });
     res.json({ ok: true, contacts: n.contacts });
   });

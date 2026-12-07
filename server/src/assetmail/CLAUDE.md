@@ -22,10 +22,16 @@
 - **등록부 · 설정을 못 읽었으면 '없음' 이 아니다**: 장비 시트는 `needRegistry`(그 등록부의 `registryLoadError()`)를 먼저 — 못 읽으면 시트 '못 읽음'(N3) · 08 은 스캔 설정 · 판정 입력 오류면 '못 읽음' ·
   법인(DataCenter) 등록부를 못 읽으면 회차 건너뜀(code 'registry') · 조회 · 내려받기 503 `registryUnreadable`(N2) · 설정 파일은 공용 로더(`util/jsonFileLoad.js`)로 읽고 오류 중 조회 503 `settingsUnreadable` ·
   저장 409. **저장은 화면이 연 판의 표지(`settingsRev` — rev)가 지금 판과 같을 때만**(서비스 함수도 표지 없이는 거절 — N1: 잠깐 못 읽은 동안 연 화면이 기본값 위에 저장해 담당자를 지웠다).
-- **README 는 압축 묶기 뒤에**(`packCorp` — 크기로 뺄 파일을 먼저 정하고 README · 묶기 · N11) · 압축 안 파일 이름은 겹치면 꼬리(`uniqName` — N10) · 법인 하나의 실패는 그 법인만(회차는 계속).
+- **README 는 압축 묶기 뒤에**(`packCorp` — 실제 README 크기로 뺄 파일을 정하고 README 를 다시 만들며 안정될 때까지 · N11) · 압축 안 파일 이름은 겹치면 꼬리(`uniqName` — N10) · 법인 하나의 실패는 그 법인만.
+- **베어메탈의 법인은 판정 하나(`bmPlace`)** — 서버 분석 행에 법인 근거(명시 DataCenter · vCenter)가 있으면 `serverInCorp`, 없으면 함대 귀속(통합 서버 인벤토리 수동 지정 · 엣지 위임 — 3회차 D2) ·
+  '지정 없음' 수도 같은 판정. 비활성 vCenter 는 VM · 호스트 · IP 대장 등 vCenter 자료에서만 빠지고 그 vCenter 에 귀속된 물리 서버 · 장비 전력은 넣는다(README 가 그렇게 밝힌다 · D6).
+- **'오래된 값' 은 한 표시**: vCenter 인벤토리로 만든 법인 파일(`BUILDERS[k].inv` — gpu · storage · backup · checks)도 'stale'(D5 — '일부 못 읽음' 이 아니다) · 요약 메일은 `MADE_STATES` · `BAD_STATES` 로 센다.
+- **받는 사람 수는 서버 판정**(`POST /tools/asset-mail/plan` — 저장 전 화면 값 · 수만 · D10). 화면 `planCount` 는 응답 전 추정(통합 관리자는 도메인만 안다).
 - **회차 잠금은 await 전에**(`_run` · `_dl` — 틱 · 지금 보내기 · 내려받기가 겹치지 않는다 · 회차 중 내려받기 409 · F10). 예약 회차는 만들기 **전에** `lastSlot` 을 쓴다(재시작 중복 방지).
   바쁜 동안 온 예약 회차는 **미뤘다가**(`_deferred`) 끝나면 보낸다 — 미룬 동안은 계획을 다시 보지 않는다(30분 유예를 넘겨 '놓침' 으로 적지 않게 · N9).
-  도는 동안 진행 표지(`running` · 보낸 통 수)를 상태 파일에 쓰고, 다음 기동이 그것을 '중단(재시작)' 기록으로 바꾼다(N12). 상태 파일을 못 읽으면 쓰지도 보내지도 않는다.
+  도는 동안 진행 표지(`running` · 보낸 통 수)와 미룬 회차(`deferred`)는 **작은 별도 파일**(`asset-mail-run.json` — 상태 파일 0.5MB 를 메일마다 다시 쓰지 않는다 · 3회차 D8)에 쓰고,
+  다음 기동이 진행 표지를 '중단(재시작)' 기록으로 바꾸며 미룬 회차는 늦게 보낸다(N12 · D3). **미룬 회차는 보내기 직전 일정을 다시 판정**(`deferredStillDue` — 끄거나 바꿨으면
+  보내지 않고 'deferred-cancelled' 기록 · D1). 상태 · 진행 표지 파일을 못 읽으면 쓰지도 보내지도 않고, 지금 보내기는 시작 전에 거절한다(D7).
   첫 수집 전에는 보내지 않는다(`firstCollectionPending` — 틱은 기다림, 수동은 skipped 'initial').
 - **메일 결과는 메일 모듈의 신호로만 가른다**(사유 글자로 짐작하지 않는다): `authStopped` → 회차 정지(F4 · 수동 발송은 정지 기록을 우회 — 메일마다 로그인해 계정이 잠긴다) ·
   건너뜀 `code`(mail/service.js · mail/kinds.js — 'off' · 'no-smtp' · 'kind-off' → 'mail-off' 정지 · 'rate-limit' → `sendWithSlot` 이 기다렸다 다시 보냄 · N8).

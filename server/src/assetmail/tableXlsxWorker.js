@@ -9,17 +9,20 @@ import { parentPort } from 'node:worker_threads';
 import { buildTableWorkbook } from './tableXlsx.js';
 
 let cur = null;
+let broken = '';   // 순서가 어긋난 조각(begin 없이 sheet · sheet 없이 rows) — 빈 엑셀을 '성공' 으로 돌려주지 않고 오류로(반증 3회차 참고)
 parentPort.on('message', async (msg) => {
-  if (msg?.type === 'begin') { cur = { ...(msg.spec || {}), sheets: [] }; return; }
-  if (msg?.type === 'sheet') { if (cur) cur.sheets.push({ ...(msg.sheet || {}), rows: [] }); return; }
+  if (msg?.type === 'begin') { cur = { ...(msg.spec || {}), sheets: [] }; broken = ''; return; }
+  if (msg?.type === 'sheet') { if (cur) cur.sheets.push({ ...(msg.sheet || {}), rows: [] }); else broken = 'begin 없이 sheet'; return; }
   if (msg?.type === 'rows') {
     const sh = cur?.sheets[cur.sheets.length - 1];
     if (sh && Array.isArray(msg.rows)) for (const r of msg.rows) sh.rows.push(r);
+    else broken = 'sheet 없이 rows';
     return;
   }
   if (msg?.type !== 'build') return;
   try {
-    const b = await buildTableWorkbook(msg.spec || cur || { sheets: [] });
+    if (!msg.spec && (broken || !cur)) throw new Error(`엑셀 조각 순서가 어긋났습니다(${broken || 'begin 없음'})`);
+    const b = await buildTableWorkbook(msg.spec || cur);
     cur = null;
     const ab = (b.byteOffset === 0 && b.buffer.byteLength === b.byteLength) ? b.buffer : b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
     parentPort.postMessage({ type: 'done', buf: ab }, [ab]);

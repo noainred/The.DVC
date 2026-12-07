@@ -113,7 +113,9 @@ const readVcs = (ctx) => ctx.vcs.filter((v) => !ctx.unread.has(v.id));
 /** 비교 · 표식에서 뺄 vCenter — 못 읽음 ∪ 오래된 값(옛 값으로 '새로 생김 · 없어짐' 을 말하지 않는다). */
 const notCurrentIds = (ctx) => new Set([...ctx.unread.keys(), ...(ctx.stale?.keys?.() || [])]);
 const staleNote = (ctx) => (ctx.stale?.size ? `⚠ 오래된 값의 vCenter ${ctx.stale.size}곳(${[...ctx.stale].map(([id, s]) => `${ctx.vcName.get(id)}: ${STALE_TEXT[s.reason] || s.reason}${s.since ? ` · ${localStamp(s.since)}` : ''}`).join(' · ')})` : '');
-const unreadNote = (ctx) => [ctx.unread.size ? `⚠ 인벤토리를 못 읽은 vCenter ${ctx.unread.size}곳(${[...ctx.unread].map(([id, r]) => `${ctx.vcName.get(id)}: ${UNREAD_TEXT[r] || r}`).join(' · ')})은 이 시트에 없습니다 — 0 이 아닙니다` : '', staleNote(ctx)].filter(Boolean).join(' · ');
+/** 못 읽은 vCenter 만(부분 합 표지 — 'partial' 의 근거). 오래된 값은 staleNote 로 따로(값은 있다 — 'stale'). */
+const unreadOnlyNote = (ctx) => (ctx.unread.size ? `⚠ 인벤토리를 못 읽은 vCenter ${ctx.unread.size}곳(${[...ctx.unread].map(([id, r]) => `${ctx.vcName.get(id)}: ${UNREAD_TEXT[r] || r}`).join(' · ')})은 이 시트에 없습니다 — 0 이 아닙니다` : '');
+const unreadNote = (ctx) => [unreadOnlyNote(ctx), staleNote(ctx)].filter(Boolean).join(' · ');
 /** 시트 앞에 붙는 vCenter 칸(법인에 vCenter 가 둘 이상일 때만). */
 const vcCol = (ctx) => (ctx.multi ? ['vCenter'] : []);
 const vcCell = (ctx, id) => (ctx.multi ? [ctx.vcName.get(id) || id] : []);
@@ -374,9 +376,18 @@ async function physData(ctx) {
     const allByTag = new Map(); for (const s of all) { const t = String(s.serviceTag || '').toLowerCase(); if (t && !allByTag.has(t)) allByTag.set(t, s); }
     const srvOf = (b) => allById.get(String(b?.serverId || '')) || allByTag.get(String(b?.serviceTag || '').toLowerCase()) || null;
     const bmAll = (Array.isArray(att?.bareMetal) ? att.bareMetal : []).filter(Boolean);
-    const bm = bmAll.filter((b) => { const s = srvOf(b); return s ? serverInCorp(s, ctx.corp, ctx.assign) : vcSet.has(b.vcenterId); });
-    // 어느 법인에도 속하지 않는 베어메탈(명시 DataCenter 도 vCenter 귀속도 없음) — 어느 법인 파일에도 없다는 사실을 숫자로 밝힌다(0 이 아니다)
-    const homeless = bmAll.filter((b) => { const s = srvOf(b); const eff = String(s?.vcenterId || s?.mappedVcenterId || b.vcenterId || '').trim(); return !String(s?.datacenterId || '') && !eff; }).length;
+    // 반증 3회차 D2: 서버 행에 법인 근거(명시 DataCenter · vCenter)가 없으면 함대 귀속(b.vcenterId — 통합 서버 인벤토리의 수동 법인 지정 · 엣지 위임 서버)으로 내려간다.
+    //   '지정 없음' 수도 같은 판정 하나(bmPlace)로 센다(예전에는 넣는 판정과 세는 판정이 달라 수동 지정 서버가 어디에도 없고 경고도 없었다).
+    const bmPlace = (b) => {
+      const s = srvOf(b);
+      const sDc = String(s?.datacenterId || '').trim(); const sVc = String(s?.vcenterId || s?.mappedVcenterId || '').trim();
+      if (s && (sDc || sVc)) return { known: true, mine: serverInCorp(s, ctx.corp, ctx.assign) };
+      const fv = String(b.vcenterId || '').trim();
+      return fv ? { known: true, mine: vcSet.has(fv) } : { known: false, mine: false };
+    };
+    const bm = bmAll.filter((b) => bmPlace(b).mine);
+    // 어느 법인에도 속하지 않는 베어메탈 — 어느 법인 파일에도 없다는 사실을 숫자로 밝힌다(0 이 아니다)
+    const homeless = bmAll.filter((b) => !bmPlace(b).known).length;
     const byId = new Map(servers.map((s) => [String(s.id), s]));
     const byTag = new Map(); for (const s of servers) { const t = String(s.serviceTag || '').toLowerCase(); if (t && !byTag.has(t)) byTag.set(t, s); }
     const invOf = (s) => { try { return s ? invForServer(s) : null; } catch { return null; } };
@@ -718,7 +729,7 @@ async function backupFile(ctx, { signal }) {
   if (!ctx.vcs.length) return { state: 'none', note: '이 법인에 vCenter 가 없습니다.', rows: 0 };
   if (!rows.length && (unreadVc.length || ctx.unread.size)) return { state: 'unread', note: ['Veeam 판정을 읽지 못했습니다', unreadVc.join(' · '), unreadNote(ctx)].filter(Boolean).join(' — '), rows: null };
   const head = [...vcCol(ctx), 'VM', '폴더', '전원', 'Guest OS', '용량 GB', 'Veeam 백업', '마지막 백업', '마지막 결과', '잡', '복원 지점', '최근 백업 스냅샷'];
-  const partNote = [unreadVc.length ? `Veeam 판정을 읽지 못한 vCenter: ${unreadVc.join(' · ')}` : '', unreadNote(ctx)].filter(Boolean).join(' · ');
+  const partNote = [unreadVc.length ? `Veeam 판정을 읽지 못한 vCenter: ${unreadVc.join(' · ')}` : '', unreadOnlyNote(ctx)].filter(Boolean).join(' · ');
   const r = await tableFile([
     { name: 'VM 백업 상태', run: () => ({ title: `${ctx.corpName} — VM 백업 상태(Veeam)`, note: [`Veeam 연동 ${linked.length && linked.every(Boolean) ? '됨' : linked.some(Boolean) ? '일부' : '안 됨(스냅샷 이벤트만)'} · ‘모름’ = 판정할 근거가 없음`, partNote].filter(Boolean).join(' · '),
       partial: !!partNote, head, rows, empty: 'VM 이 없습니다.' }) },
@@ -886,12 +897,15 @@ async function powerFile(ctx, edition, { signal }) {
   const { t, errors } = await powerData(ctx);
   const mask = edition === 'admin' ? (v) => v : await addressMask(ctx);
   const devName = await devNamer(ctx, edition);
+  // 반증 3회차 D4: 전력 항목(power/total.js)에는 host 가 없다 — 등록부의 host 를 id 로 붙여 05 · 06 과 같은 판정으로 가린다.
+  let stoHost = new Map();
+  try { stoHost = new Map((await import('../storage/registry.js')).listDevices().map((d) => [String(d.id), d.host || ''])); } catch { stoHost = new Map(); }
   const mine = (x) => String(x?.corpId || '') === ctx.dcId;
   const corpRow = (t.byCorp || []).find(mine) || null;
   const items = [
     ...(t.servers?.items || []).filter(mine).map((x) => ['서버', mask(x.name), numOrNull(x.watts), x.source || null, tsText(x.ts)]),
     ...(t.network?.items || []).filter(mine).map((x) => ['네트워크', devName({ name: x.name, host: x.host || '', type: 'cvp', id: x.id || '' }), numOrNull(x.watts), x.basis || x.model || null, tsText(x.ts)]),
-    ...(t.storage?.items || []).filter(mine).map((x) => ['스토리지', devName({ name: x.name, host: x.host || '', type: x.type || '', id: x.id || '' }), numOrNull(x.watts), x.type || null, tsText(x.ts)]),
+    ...(t.storage?.items || []).filter(mine).map((x) => ['스토리지', devName({ name: x.name, host: x.host || stoHost.get(String(x.id)) || '', type: x.type || '', id: x.id || '' }), numOrNull(x.watts), x.type || null, tsText(x.ts)]),
   ];
   const r = await tableFile([
     { name: '전력 합계', run: () => ({ title: `${ctx.corpName} — 소비 전력 합계`, note: `${errors.length ? `⚠ 일부 못 읽음(${errors.join(' · ')}) — 합계는 읽은 것만` : '읽은 장비의 실측 합'} · vCenter 추정 전력은 합계에 넣지 않습니다(전체 소비 전력 화면과 같은 규칙)`,
@@ -920,7 +934,7 @@ export async function readmeFile(ctx, edition, files, changes, prevCounts, { sig
   const bad = [
     ...files.filter((f) => BAD_STATES.includes(f.state)).map((f) => [f.name, { v: STATE_TEXT[f.state], tone: toneOf(f.state) }, f.note || null]),
     ...[...(ctx.stale || new Map())].map(([id, st]) => [`vCenter ${ctx.vcName.get(id) || id}`, { v: STATE_TEXT.stale, tone: 'warn' }, `${STALE_TEXT[st.reason] || st.reason}${st.since ? ` · ${localStamp(st.since)}` : ''} — 이 vCenter 의 값은 그때의 값입니다`]),
-    ...(ctx.disabledVcs || []).map((v) => [`vCenter ${v.name || v.id}`, { v: '비활성(뺌)', tone: 'muted' }, '비활성 vCenter 라 이 법인 파일에 넣지 않았습니다(부분 합이 아닙니다)']),
+    ...(ctx.disabledVcs || []).map((v) => [`vCenter ${v.name || v.id}`, { v: '비활성(뺌)', tone: 'muted' }, '비활성 vCenter 라 그 vCenter 의 VM · 가상화 호스트 · IP 대장 · 데이터스토어 · GPU · 백업 · 점검 · 변경은 넣지 않았습니다(부분 합이 아닙니다). 그 vCenter 에 귀속된 물리 서버(03) · 장비 전력(12)은 실재하는 장비라 넣었습니다.']),
   ];
   const adminOnly = FILES.filter((f) => f.adminParts).map((f) => [f.name, f.adminParts, edition === 'admin' ? { v: '넣음', tone: 'ok' } : { v: '뺌 · 가림', tone: 'muted' }]);
   const vcLine = ctx.vcs.length ? `vCenter ${ctx.vcs.map((v) => v.name || v.id).join(' · ')}` : 'vCenter 없음';
@@ -982,13 +996,13 @@ const BUILDERS = Object.freeze({
   vm: { fn: (ctx, vc, e, o) => vmFile(ctx, vc, e, o), perVc: true, edition: true },
   host: { fn: (ctx, vc, e, o) => hostFile(ctx, vc, e, o), perVc: true, edition: true },
   phys: { fn: (ctx, _vc, e, o) => physFile(ctx, e, o), edition: true },
-  gpu: { fn: (ctx) => gpuFile(ctx) },
-  storage: { fn: (ctx, _vc, e, o) => storageFile(ctx, e, o), edition: true },
+  gpu: { fn: (ctx) => gpuFile(ctx), inv: true },
+  storage: { fn: (ctx, _vc, e, o) => storageFile(ctx, e, o), edition: true, inv: true },
   network: { fn: (ctx, _vc, e, o) => networkFile(ctx, e, o), edition: true },
   ipLedger: { fn: (ctx, vc, _e, o) => ipLedgerFile(ctx, vc, o), perVc: true },
   ipScan: { fn: (ctx, _vc, _e, o) => ipScanFile(ctx, o) },
-  backup: { fn: (ctx, _vc, _e, o) => backupFile(ctx, o) },
-  checks: { fn: (ctx, _vc, _e, o) => checksFile(ctx, o) },
+  backup: { fn: (ctx, _vc, _e, o) => backupFile(ctx, o), inv: true },
+  checks: { fn: (ctx, _vc, _e, o) => checksFile(ctx, o), inv: true },
   changes: { fn: (ctx, _vc, _e, o) => changesFile(ctx, o) },
   power: { fn: (ctx, _vc, e, o) => powerFile(ctx, e, o), edition: true },
 });
@@ -1031,6 +1045,8 @@ export async function buildCorpFiles(ctx, editions, { signal = null, prevMarks =
         else if (vc && ctx.unread.has(vc.id)) r = { state: 'unread', rows: null, note: `인벤토리를 못 읽은 vCenter — ${UNREAD_TEXT[ctx.unread.get(vc.id)] || ctx.unread.get(vc.id)}(0 이 아닙니다)` };
         else if (b.edition) r = await run(key, vc, e);
         else r = shared || (shared = await run(key, vc, editions[0]));
+        // 반증 3회차 D5: vCenter 인벤토리로 만든 법인 파일에 오래된 값의 vCenter 가 섞였으면 파일 상태도 '오래된 값'(01 · 02 · 07 과 같은 표시 — '일부 못 읽음' 이 아니다)
+        if (b.inv && r.state === 'ok' && ctx.stale?.size) r = { ...r, state: 'stale', note: [r.note, staleNote(ctx)].filter(Boolean).join(' · ') };
         perEd[e].push({ ...base, ...r });
       }
     }

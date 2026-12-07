@@ -151,7 +151,8 @@ export async function buildTableWorkbook(spec) {
 const READY_TIMEOUT_MS = 60_000;
 /** 워커로 보낼 때 한 메시지의 줄 수 — postMessage 의 복제는 메인 스레드에서 동기다(반증 2회차 N13 — 13만 줄 한 번에 444ms). 조각 사이에 양보한다. */
 export const POST_ROWS = 2_000;
-const yieldNow = () => new Promise((r) => setImmediate(r));
+import { yieldTurn } from '../util/timeSlice.js';   // 공용 양보 줄(직접 setImmediate 금지 — test/yieldQueueAll3800)
+const yieldNow = () => yieldTurn();
 /** 표 사양을 조각 메시지로(머리 · 시트 머리 · 줄 조각 · 만들기). 순수 — 시험이 조각 크기를 본다. */
 export function* specMessages(spec, rowsPer = POST_ROWS) {
   const { sheets = [], ...rest } = spec || {};
