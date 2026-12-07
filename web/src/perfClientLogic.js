@@ -83,6 +83,19 @@ export function loadingText({
 }
 
 /**
+ * 화면(`components/primitives.jsx Loading`)이 부르는 하나 — 대기 요청 목록을 뜰지와 문구를 **같은 경과 · 같은 문턱**으로 가른다.
+ * 랙 23회차 R23W-4: 화면이 목록을 뜨는 조건과 문구의 문턱을 따로 셈해, 경과를 반올림해 넘기거나 문턱을 넘기지 않으면(기본 3초 ≠ 서버 설정)
+ *   2.5~3초 · 다른 문턱에서 '서버 응답은 모두 받았고 화면을 그리는 중' 거짓(22회차 R22M-1)이 되살아났다 — 시험이 넘김 인자를 보지 않았다.
+ * `snapshot` 은 문턱을 넘었을 때만 부른다(짧은 대기에는 아무 일도 하지 않는다). 문턱 기본값은 `loadingText` 와 같다.
+ * @param {{ sec:number, detailSec?:number, stuckSec?:number, label?:string, snapshot?:() => Array }} o
+ */
+export function loadingView({ sec = 0, detailSec = 3, stuckSec = 60, label = '', snapshot } = {}) {
+  const e = Math.max(0, Number(sec) || 0);
+  const inflight = e >= detailSec && typeof snapshot === 'function' ? snapshot() : [];
+  return loadingText({ elapsedSec: e, inflight, label, detailSec, stuckSec });
+}
+
+/**
  * 쿨다운·상한 판정(폭주 방지). state 는 { keys: Map<key, ts>, hourBucket, hourCount, dropped }.
  * 반환 true 면 보고해도 된다. 부수효과는 state 갱신뿐(순수하게 테스트 가능).
  */

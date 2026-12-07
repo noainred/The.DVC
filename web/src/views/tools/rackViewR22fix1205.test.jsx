@@ -61,10 +61,18 @@ describe('R22W-1 · R22W-3: 기록 지우기 흐름(forgetFlow)', () => {
     expect(await V.forgetFlow(u.f)).toBe('failed');
     expect(u.f.fail).not.toHaveBeenCalled();
   });
-  it('다시 읽는 동안 창을 닫으면 — 집계 다시 세기(무거운 동시 1건)를 보내지 않는다', async () => {
+  it('다시 읽는 동안 창을 닫으면 — 다시 읽기가 끝나기를 기다린 뒤 집계 다시 세기(무거운 동시 1건)를 보내지 않는다', async () => {
+    // 23회차 R23W-2: 다시 읽기는 시간이 걸려 끝난다 — 부른 뒤 · 끝나기 전에 창을 닫는다(부르는 순간 동기로 닫으면 `await reload()` 를 빼도 통과했다)
     const t = mk();
-    t.f.reload = vi.fn(async () => { t.close(); });
-    expect(await V.forgetFlow(t.f)).toBe('closed');
+    let reloadDone = false;
+    t.f.reload = vi.fn(() => new Promise((res) => { setTimeout(() => { reloadDone = true; res(); }, 30); }));
+    const p = V.forgetFlow(t.f);
+    await new Promise((res) => { setTimeout(res, 10); });
+    expect(t.f.reload).toHaveBeenCalledTimes(1);
+    expect(reloadDone).toBe(false);
+    t.close();
+    expect(await p).toBe('closed');
+    expect(reloadDone).toBe(true);
     expect(t.f.sent).toHaveBeenCalledTimes(1);
     expect(t.f.changed).not.toHaveBeenCalled();
   });

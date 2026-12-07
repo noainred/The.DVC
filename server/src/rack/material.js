@@ -15,14 +15,14 @@
  */
 import fs from 'node:fs';
 import { isIP } from 'node:net';
-import { analysisServersWithRemote, analysisServersWithRemoteAndDropped, invForServer, collectorDcMaps } from '../insights/analysisServers.js';
+import { analysisServersWithRemote, analysisServersWithRemoteAndDropped, invForServer, collectorDcMaps, remoteServersResolved } from '../insights/analysisServers.js';
 import { isPlaceholderTag, KNOWN_COMMON_TAGS } from '../bmusage/commonTag.js';
 import { hostVariants } from '../auth/addressMask.js';
 import { createYielder, nextLoopTurn } from '../util/timeSlice.js';
 import { HOST_MAX_LEN, registryLoadError as idracRegistryLoadError } from '../idrac/registry.js';
 import { loadCollectors, registryLoadError as collectorRegistryLoadError } from '../collector/registry.js';
 import { isPullTarget } from '../collector/pullTarget.js';
-import { hasCollectorServers, allRemoteServers, remoteDedupKey } from '../collector/remoteInventory.js';
+import { hasCollectorServers, remoteDedupKey } from '../collector/remoteInventory.js';
 import { scanRangesLoadError } from '../idrac/scanRanges.js';
 import { datacentersLoadError } from '../datacenter/store.js';
 import { store } from '../store.js';
@@ -67,8 +67,9 @@ export const fleetServers = (user = null) => analysisServersWithRemote({ user, q
  *   재료는 등록부에 올라온 관리 주소 **전부**다 — 합치기는 목록 · 집계(연결 · 서버 분석)의 일이라 그쪽은 그대로 둔다.
  */
 export function fleetAndMaterialServers() {
-  const { servers, dropped } = analysisServersWithRemoteAndDropped({ query: {} });
-  return { all: servers, mat: dropped.length ? servers.concat(dropped) : servers };
+  const { servers, dropped, merged } = analysisServersWithRemoteAndDropped({ query: {} });
+  // `resolvedRemote` = 그 읽기의 법인을 풀고 합친 원격 서버 — `fleetSourceGaps(이 값)` 이 같은 읽기로 공백을 판정한다(23회차 R23L-1: 공백이 원격 서버 전부를 한 번 더 베꼈다)
+  return { all: servers, mat: dropped.length ? servers.concat(dropped) : servers, resolvedRemote: merged };
 }
 
 /**
@@ -83,9 +84,10 @@ export function fleetAndMaterialServers() {
  * 사람에게 보이는 `what` 에는 수집 서버 이름 · 수를 싣지 않는다(조회 계정도 받는 응답 — 설정 정보).
  * ⚠ 등록부 읽기(`fleetAndMaterialServers`)와 **같은 동기 덩어리에서** 불러야 그 읽기의 판정이다(R20S-1 — 따로 부르면 그 사이 30초 다시 읽기가 끼었다).
  * ⚠ 개별 vCenter 수집 실패(그 vCenter 호스트가 스냅샷에 없음)는 보지 않는다 — 영구 장애 하나로 전 법인 판정이 '못 읽음' 에 묶인다(타협 · rack.md 20회차).
+ * @param {{ resolvedRemote?: object[] }|null} [src] 같은 동기 덩어리에서 읽은 `fleetAndMaterialServers()` 결과 — 주면 그 읽기의 합친 원격 서버로 `floating` 을 판정한다(없으면 여기서 다시 푼다).
  * @returns {{ code: string, what: string, material: boolean, corps?: string[]|null, edges?: string[], floating?: Set<string> }[]}
  */
-export function fleetSourceGaps() {
+export function fleetSourceGaps(src = null) {
   const out = [];
   const bad = (fn) => { try { return !!fn(); } catch { return true; } };
   if (bad(idracRegistryLoadError)) out.push({ code: 'registry', what: 'iDRAC 등록부', material: true });
@@ -97,24 +99,26 @@ export function fleetSourceGaps() {
     //   매칭된 엣지만이면 `corps` = 그 법인들(전산실 조회는 그 법인에만 — `gapAppliesTo`), 매칭 없는 엣지가 하나라도 있으면 null(엣지 태그 · 이름 맞춤 · vCenter 할당 중 무엇이 될지 모른다 — 전 법인).
     //   기록 관리(전 법인 공용 기록)는 어느 쪽이든 닫힌다 — `edges` 는 그 503 사유에 싣는 이름(기록 관리는 전체 범위 관리자 전용 — 조회 계정 응답에는 싣지 않는다).
     const what = '수집 서버(엣지)가 보고한 서버 목록(포탈이 켜진 뒤 아직 받지 못함)';
-    let pend = null; let manual = null; let map = null;
+    let pend = null; let manual = null;
     try { pend = loadCollectors().filter((c) => isPullTarget(c) && !hasCollectorServers(c.id)); } catch { pend = null; }
     if (pend === null) out.push({ code: 'remotePending', what, material: true, corps: null, edges: [] });
     else if (pend.length) {
-      try { ({ manual, map } = collectorDcMaps()); } catch { manual = null; }
+      try { ({ manual } = collectorDcMaps()); } catch { manual = null; }
       const corps = new Set(); let anyCorp = !manual;
       for (const c of pend) { const k = manual?.get(String(c.id)); if (k) corps.add(String(k)); else anyCorp = true; }
       // 22회차 R22S-1(재현 · 21회차 수정이 연 틈): 받지 못한 매칭 엣지가 들어오면 원격 합치기(`dedupRemoteServers` — 같은 물리 키면 법인이 있는 쪽으로 바꿔 넣는다)가
       //   이미 받은 **법인 없는** 같은 서버(vCenter · 대역으로 다른 법인에 귀속돼 있던 것)를 그 엣지 판으로 바꿔 넣어 **그 다른 법인**의 연결 · 미배치도 바뀐다 —
       //   `corps` 만으로는 그 법인이 공백 없이 단정했다. 그런 서버의 합치기 키(`floating`)를 싣고, 전산실 조회는 그 법인 서버 가운데 하나라도 그 키면 공백으로 본다
       //   (`gapAppliesTo` 의 셋째 인자 — 어느 법인인지는 서버 법인 해석이 정한다. 여기서 따로 풀지 않는다). 법인 없는 받은 서버가 없으면(모든 엣지가 매칭 · 이름 맞춤 · 엣지 태그) 그대로.
-      //   법인은 `remoteServersResolvedAll` 과 같은 순서(매칭 → 엣지 태그 → 이름 맞춤)로 본다.
+      // 23회차 R23S-1(재현 · 22회차 수정이 만든 것): 열쇠를 합치기 **전** 사본마다 모아, 같은 서버를 법인 있는 사본과 법인 없는 사본이 함께 올리면(같은 엣지를 수집 서버
+      //   두 항목이 끌어오는 'nj' · 'NJ' 꼴 — 합치기가 있는 까닭) 합치기가 이미 법인 있는 사본을 남겨 받지 못한 엣지가 무엇을 올려도 답이 바뀌지 않는 법인까지 '못 읽음' 으로 묶었다.
+      //   합치기는 **남은 사본에 법인이 없을 때만** 바꿔 넣는다(`dedupRemoteServers`) — 목록을 만드는 바로 그 해석 · 합치기(`remoteServersResolved` — 매칭 → 엣지 태그 → 이름 맞춤 → 합치기)의
+      //   결과에서 법인이 빈 **남은 사본**의 열쇠만 싣는다(판정을 따로 흉내 내지 않는다 — 판정 코어는 하나). 받지 못한 엣지는 아직 표에 없어 합치기 순서에 끼지 못한다(들어오면 끝에 붙는다).
       let floating = null;
       if (!anyCorp) {
         try {
-          for (const s of allRemoteServers()) {
-            const cid = String(s.collectorId);
-            if (manual.get(cid) || String(s.datacenterId || '') || map?.get(cid)) continue;
+          for (const s of (Array.isArray(src?.resolvedRemote) ? src.resolvedRemote : remoteServersResolved())) {
+            if (String(s.datacenterId || '')) continue;
             const key = remoteDedupKey(s);
             if (key) (floating ||= new Set()).add(key);
           }
@@ -137,8 +141,21 @@ export function fleetSourceGaps() {
 export function gapAppliesTo(g, corpId, servers) {
   if (!Array.isArray(g?.corps) || g.corps.includes(String(corpId))) return true;
   if (!(g.floating instanceof Set) || !g.floating.size) return false;
-  if (!Array.isArray(servers)) return true;
-  return servers.some((s) => s?.remote && g.floating.has(remoteDedupKey(s)));
+  // 23회차 R23L-1: 전산실 조회는 그 법인 원격 서버의 키 집합을 한 번만 만들어(`remoteKeysOf` — 필요할 때 · 함수로 넘긴다) 공백마다 다시 내지 않는다
+  const keys = typeof servers === 'function' ? servers() : servers;
+  if (keys instanceof Set) {
+    const [few, many] = g.floating.size <= keys.size ? [g.floating, keys] : [keys, g.floating];
+    for (const k of few) if (many.has(k)) return true;
+    return false;
+  }
+  if (!Array.isArray(keys)) return true;
+  return keys.some((s) => s?.remote && g.floating.has(remoteDedupKey(s)));
+}
+/** 서버 목록 가운데 원격 서버의 합치기 키(`remoteDedupKey`) 집합 — `gapAppliesTo` 의 셋째 인자로(23회차 R23L-1). */
+export function remoteKeysOf(servers) {
+  const out = new Set();
+  for (const s of servers || []) { if (!s?.remote) continue; const k = remoteDedupKey(s); if (k) out.add(k); }
+  return out;
 }
 /**
  * 기록 관리용 — 가림 재료의 '지금 값' 을 바꾸는 재료만(`fleetSourceGaps` 의 material). 없으면 null.
@@ -354,9 +371,10 @@ async function runAbsorb(job, alive) {
   //   이 표식 뒤의 원장 쓰기가 없으면, 읽은 글은 모두 이 등록부 읽기 앞에 쓰인 것이다(`routes/api/rack.js stableRead`). 함께 탄 요청은 이 차례의 표식을 쓴다.
   const ledger = R.ledgerMark();
   // 차례가 온 뒤에 읽는다(이 읽기 앞에 기다리기 시작한 요청에게 '지금') · 재료는 합치기 전 원격 서버까지(`fleetAndMaterialServers` — 12회차 X12-1)
-  const { all, mat } = job.shared ? fleetAndMaterialServers() : { all: job.all, mat: job.all };
-  // 그 읽기의 '다 읽지 못한 재료'(20회차 R20S-1) — 같은 동기 덩어리에서(읽은 뒤 다시 부르면 그 사이 다시 읽기로 풀려 표지 없이 '찾지 못함' 이 났다). 넘겨받은 배열은 모른다(null).
-  const gaps = job.shared ? fleetSourceGaps() : null;
+  const fm = job.shared ? fleetAndMaterialServers() : { all: job.all, mat: job.all };
+  const { all, mat } = fm;
+  // 그 읽기의 '다 읽지 못한 재료'(20회차 R20S-1) — 같은 동기 덩어리에서(읽은 뒤 다시 부르면 그 사이 다시 읽기로 풀려 표지 없이 '찾지 못함' 이 났다) · 그 읽기의 합친 원격 서버로(23회차 R23L-1). 넘겨받은 배열은 모른다(null).
+  const gaps = job.shared ? fleetSourceGaps(fm) : null;
   const inv = job.forceInv || Date.now() - _invAt >= INV_EVERY_MS;
   // 등록부 읽기(동기 — 6만 대 수십~백 ms) 바로 뒤에는 루프 한 바퀴를 넘긴다(10회차 P10-4: setImmediate 한 번은 I/O 처리기에서 같은 바퀴에 이어져 쪼개지 못했다)
   if (pause) await nextLoopTurn();
@@ -396,8 +414,9 @@ export async function forgetMaterial(items = []) {
     // 19회차 반증 S19-1: 등록부를 못 읽으면 지금 값이 빈 표로 판정돼 지금 값까지 지웠다 — 차례 안에서 다시 본다(라우트 앞 판정과 차례 사이에 못 읽게 될 수 있다).
     //   20회차 R20S-4(재현): iDRAC 등록부만 봤다 — 엣지 목록을 아직 받지 못한 동안 · 수집 서버 목록을 못 읽은 동안에도 그 서버의 값이 '지금 없음' 이 됐다.
     //   판정은 등록부 읽기와 같은 동기 덩어리에서(`fleetSourceGaps` 의 material 재료).
-    const { mat } = fleetAndMaterialServers();
-    const gap = materialGapOf(fleetSourceGaps());
+    const fm = fleetAndMaterialServers();
+    const { mat } = fm;
+    const gap = materialGapOf(fleetSourceGaps(fm));
     if (gap) throw new MaterialGap(gap);
     const cur = currentMaterialSets(mat);
     const forget = items.filter((x) => !cur[x.kind]?.has(x.key));

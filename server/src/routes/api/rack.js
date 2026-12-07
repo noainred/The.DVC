@@ -40,7 +40,7 @@ import { acquireExport } from '../../util/exportBusy.js';
 import { createYielder } from '../../util/timeSlice.js';
 import { hostVariants, maskedIdToken, MASK_TOKEN_PREFIX } from '../../auth/addressMask.js';
 import { tagIndexOf, stripTags, needleIndexOfAsync, replaceNeedles, needleHit, charKind } from '../../rack/textMask.js';
-import { cleanTag, realTags, usableTag, fleetServers, absorbFleet, forgetMaterial, currentMaterialSets, materialIndex, ledgerSerialIndex, scopedSerialHostHit, materialSources, fleetSourceGaps, gapAppliesTo, materialGapOf, MaterialGap } from '../../rack/material.js';
+import { cleanTag, realTags, usableTag, fleetServers, fleetAndMaterialServers, absorbFleet, forgetMaterial, currentMaterialSets, materialIndex, ledgerSerialIndex, scopedSerialHostHit, materialSources, fleetSourceGaps, gapAppliesTo, remoteKeysOf, materialGapOf, MaterialGap } from '../../rack/material.js';
 import { todayStamp } from '../../util/dayKey.js';
 import { isIPv6 } from 'node:net';
 import { ensureRackDemo, purgeRackDemoIfLive } from '../../mock/demo/rack.js';   // 데모(mock 전용 · 빈 원장에만 · 2026-12-03)
@@ -133,7 +133,8 @@ export { _resetAbsorbForTest } from '../../rack/material.js';
 
 export const UNPLACED_MAX = 2000;   // 미배치 서버 목록에 싣는 최대 대수(법인 하나) — 넘으면 unplacedTotal 이 더 크고 화면이 밝힌다
 const HEALTH = { ok: 'ok', warning: 'warn', critical: 'crit' };
-const healthOf = (v) => HEALTH[String(v || '').toLowerCase()] || (v ? 'unknown' : '');
+// 23회차 R23S-2(재현 · 그 전부터): 엣지가 올린 값으로 일반 객체를 찾아 '__proto__' · 'constructor' 가 객체 · 함수를 돌려줬다(관리자 응답 '{}' · 칸 사라짐 · 조회 계정 '[object Object]') — 제 칸만.
+const healthOf = (v) => { const k = String(v || '').toLowerCase(); return Object.hasOwn(HEALTH, k) ? HEALTH[k] : (v ? 'unknown' : ''); };
 
 /** 그 법인의 서버(범위로 먼저 자름) — 서비스 태그 키 → 서버. `all` = 요청당 한 번 읽은 등록부(`viewerOf`). */
 function corpServers(req, corpId, all) {
@@ -330,7 +331,8 @@ async function viewerOf(req) {
     }
     // 흡수가 실패해 목록을 따로 읽으면 '다 읽지 못한 재료' 도 그 읽기 바로 옆에서(20회차 R20S-1)
     let all = out.all; let gaps = out.gaps ?? null;
-    if (all == null) { all = fleetServers(req.user); gaps = fleetSourceGaps(); }
+    //   목록과 공백은 같은 읽기 하나로(23회차 R23L-1 — 공백이 원격 서버를 다시 풀지 않게 · `fleetServers()` 와 같은 목록)
+    if (all == null) { const fm = fleetAndMaterialServers(); all = fm.all; gaps = fleetSourceGaps(fm); }
     return { admin: true, showSerial: true, all, gaps, ledger: out.ledger ?? null, forCorp: async () => PLAIN_MASK, forCorps: async () => PLAIN_MASK, keepAll: () => {} };
   }
   const showSerial = serialsVisible(req);
@@ -513,7 +515,10 @@ async function roomViewOf(req, roomId, corpId, acc, v) {
   //   iDRAC 등록부만이 아니라 서버 목록 · 법인을 정하는 재료 전부(`rack/material.js fleetSourceGaps` — 수집 서버 목록 · 엣지 목록 미수신 · 스캔 대역 · 법인 할당 · vCenter 첫 수집 전).
   //   21회차 R21S-1(재현): 받지 못한 엣지가 법인에 매칭돼 있으면 그 법인에만(`gapAppliesTo` — 무관한 법인의 미배치 목록까지 비우지 않는다).
   //   22회차 R22S-1(재현): 다른 법인에 매칭된 엣지라도 들어오면 합치기가 이 법인 서버를 그 법인 판으로 바꿔 넣을 수 있으면(`floating`) 이 법인에도 닿는다 — 이 법인 서버 목록으로 본다.
-  const gaps = (v.gaps ?? fleetSourceGaps()).filter((g) => gapAppliesTo(g, corpId, list.map((r) => r.s)));
+  //   23회차 R23L-1: 그 법인 원격 서버의 키 집합은 닿는지 물을 때 한 번만 만든다(공백마다 다시 내지 않는다).
+  let rk = null;
+  const remoteKeys = () => (rk ??= remoteKeysOf(list.map((r) => r.s)));
+  const gaps = (v.gaps ?? fleetSourceGaps()).filter((g) => gapAppliesTo(g, corpId, remoteKeys));
   const regBad = gaps.length > 0;
   const data = await R.getRoom(roomId, { maskRow: admin ? null : mask.row });   // 이력 글은 db 층이 그 행의 tags 와 함께 가림 함수에 넘긴다(tags 는 돌려주지 않는다)
   if (!data || data.site.corpId !== corpId) return null;

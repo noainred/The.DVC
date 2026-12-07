@@ -14,7 +14,7 @@ import { uniqueKeys, baseRowKey } from './tableKeys.js';   // v3.13.4 행 key �
 import { permissionInfoFor, httpInfoFor, reportLoadingStall, ensurePerfClientConfig, pollLoadingServerStatus } from '../api.js';
 // v2.498: '불러오는 중' 이 길어지면 몇 초째인지·무엇을 기다리는지 정직하게 보이고 서버에 1회 보고한다.
 import { inflightSnapshot, stuckThresholdMs, detailThresholdMs } from '../perfClient.js';
-import { loadingText } from '../perfClientLogic.js';
+import { loadingView } from '../perfClientLogic.js';
 import { secText } from './taskLabel.js';
 import AccessDenied from './AccessDenied.jsx';
 import TaskWho from './TaskWho.jsx';
@@ -291,12 +291,10 @@ export function Loading({ label = '' } = {}) {
     }, 500);
     return () => clearInterval(id);
   }, []);
-  const detailSec = detailThresholdMs() / 1000;
-  // 문턱을 넘은 뒤에만 스냅샷을 뜬다(짧은 대기에서는 아무 일도 하지 않는다).
-  const rows = sec >= detailSec ? inflightSnapshot(10) : [];
-  const t = loadingText({
-    elapsedSec: sec, inflight: rows, label,
-    detailSec, stuckSec: stuckThresholdMs() / 1000,
+  // 목록을 뜰지와 문구는 `loadingView` 하나가 같은 경과 · 같은 문턱으로 가른다(문턱을 넘은 뒤에만 스냅샷을 뜬다 — 랙 23회차 R23W-4).
+  const t = loadingView({
+    sec, label, detailSec: detailThresholdMs() / 1000, stuckSec: stuckThresholdMs() / 1000,
+    snapshot: () => inflightSnapshot(10),
   });
   return (
     <div className="loading">

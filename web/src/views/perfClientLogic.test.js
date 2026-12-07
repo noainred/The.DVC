@@ -4,7 +4,7 @@
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
-import { normPath, normView, loadingText, allowReport, newReportState, stallPayload } from '../perfClientLogic.js';
+import { normPath, normView, loadingText, loadingView, allowReport, newReportState, stallPayload } from '../perfClientLogic.js';
 
 describe('경로·화면 정규화', () => {
   it('쿼리·해시를 버리고 식별자 세그먼트를 마스킹한다', () => {
@@ -38,9 +38,6 @@ describe('로딩 문구 — 단계별로 정직해진다(v2.501: 문턱 3초)', 
     }
     expect(loadingText({ elapsedSec: 59.6, inflight: [], stuckSec: 60 }).suggestReload).toBe(false);
     expect(loadingText({ elapsedSec: 3, inflight: [] }).detail).toContain('화면을 그리는 중');
-    // 화면 쪽 문턱도 같은 꼴(반올림 전 경과 ≥ 문턱)인지 — 둘이 어긋나면 위 구간이 다시 생긴다
-    const prim = fs.readFileSync(path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'components', 'primitives.jsx'), 'utf8');
-    expect(prim).toMatch(/const rows = sec >= detailSec \? inflightSnapshot\(10\) : \[\];/);
   });
   it('3초부터 경과 초와 **무슨 작업인지**를 함께 보여준다', () => {
     const t = loadingText({ elapsedSec: 4, inflight: [{ path: '/tools/waste?vcenterId=vc-1', ms: 4_000 }] });
@@ -88,6 +85,59 @@ describe('로딩 문구 — 단계별로 정직해진다(v2.501: 문턱 3초)', 
     expect(t.tasks[0].ms).toBe(50_000);
     expect(t.tasks[0].known).toBe(false);
     expect(t.detail).toContain('50초');
+  });
+});
+
+describe('화면이 부르는 하나 — loadingView(랙 23회차 R23W-4: 목록을 뜰지와 문구를 같은 경과 · 같은 문턱으로)', () => {
+  const spy = (rows) => { const f = () => { f.calls += 1; return rows; }; f.calls = 0; return f; };
+  it('문턱 전(반올림하면 3초인 2.5~3초 미만 포함)에는 목록을 뜨지 않고 \'응답은 모두 받았다\' 고 말하지 않는다', () => {
+    for (const sec of [0, 2, 2.5, 2.74, 2.99]) {
+      const snap = spy([]);
+      const t = loadingView({ sec, detailSec: 3, stuckSec: 60, snapshot: snap });
+      expect(snap.calls).toBe(0);
+      expect(t.text).toBe('불러오는 중…');
+      expect(t.detail).toBe('');
+    }
+  });
+  it('문턱부터 목록을 한 번 뜨고 그 목록으로 문구를 만든다', () => {
+    const none = spy([]);
+    expect(loadingView({ sec: 3, detailSec: 3, snapshot: none }).detail).toContain('화면을 그리는 중');
+    expect(none.calls).toBe(1);
+    const one = spy([{ path: '/tools/waste?vcenterId=vc-1', ms: 4_000 }]);
+    const t = loadingView({ sec: 4, detailSec: 3, snapshot: one });
+    expect(one.calls).toBe(1);
+    expect(t.text).toBe('불러오는 중… (4초째)');
+    expect(t.tasks[0].label).toBe('Optimization 분석');
+  });
+  it('서버 문턱이 3초가 아니어도 목록 · 문구가 같은 문턱을 쓴다(문턱 10초 — 4초에는 둘 다 조용 · 10초에는 둘 다)', () => {
+    const a = spy([]);
+    const t4 = loadingView({ sec: 4, detailSec: 10, snapshot: a });
+    expect(a.calls).toBe(0);
+    expect(t4.detail).toBe('');
+    expect(t4.text).toBe('불러오는 중…');
+    const b = spy([{ path: '/a', ms: 10_000 }]);
+    const t10 = loadingView({ sec: 10, detailSec: 10, snapshot: b });
+    expect(b.calls).toBe(1);
+    expect(t10.tasks).toHaveLength(1);
+    // 문턱을 주지 않으면 둘 다 기본값(3초)
+    const c = spy([]);
+    expect(loadingView({ sec: 4, snapshot: c }).detail).toContain('화면을 그리는 중');
+    expect(c.calls).toBe(1);
+  });
+  it('멈춤 문턱 · 이름표를 그대로 넘긴다', () => {
+    expect(loadingView({ sec: 59.6, detailSec: 3, stuckSec: 60, snapshot: () => [] }).suggestReload).toBe(false);
+    expect(loadingView({ sec: 61, detailSec: 3, stuckSec: 60, snapshot: () => [] }).suggestReload).toBe(true);
+    // 서버 멈춤 문턱이 기본(60초)이 아니어도 그 값으로 — 120초면 61초에는 권하지 않는다
+    expect(loadingView({ sec: 61, detailSec: 3, stuckSec: 120, snapshot: () => [] }).suggestReload).toBe(false);
+    expect(loadingView({ sec: 121, detailSec: 3, stuckSec: 120, snapshot: () => [] }).suggestReload).toBe(true);
+    expect(loadingView({ sec: 7, label: '포탈 시작', snapshot: () => [] }).text).toBe('포탈 시작… (7초째)');
+  });
+  it('배선 — 공용 Loading 은 반올림 전 경과 · 서버 문턱 · 스냅샷을 loadingView 하나에 넘긴다(따로 가르지 않는다)', () => {
+    const prim = fs.readFileSync(path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'components', 'primitives.jsx'), 'utf8');
+    const body = prim.slice(prim.indexOf('export function Loading('), prim.indexOf('\n}\n', prim.indexOf('export function Loading(')));
+    expect(body).toMatch(/const t = loadingView\(\{\n\s+sec, label, detailSec: detailThresholdMs\(\) \/ 1000, stuckSec: stuckThresholdMs\(\) \/ 1000,\n\s+snapshot: \(\) => inflightSnapshot\(10\),\n\s+\}\);/);
+    expect(prim).not.toMatch(/loadingText\(/);
+    expect(body).not.toMatch(/sec >= /);
   });
 });
 

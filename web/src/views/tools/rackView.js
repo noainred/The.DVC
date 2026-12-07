@@ -536,6 +536,25 @@ export async function forgetFlow({ items, post, alive, sent, fail, reload, chang
   return 'done';
 }
 /**
+ * 무거운 집계를 한 번에 하나만(순수 · 23회차 R23W-1): 돌고 있는 동안 다시 부르면 새로 보내지 않고 '끝난 뒤 한 번 더' 만 표시한다 — 돌고 있는 응답은 버리지 않는다.
+ *   서버는 가림 집계를 동시 1건만 받는다(`routes/api/rack.js` mask-census) — 기록을 지운 뒤의 '다시 세기' 가 돌고 있는 집계와 겹쳐 409 를 받고,
+ *   늦은 응답 버리기(요청 순번)가 앞 집계의 성공까지 버려 오류 상자만 남았다(6회차부터). 창이 닫혔으면(`alive()` 거짓) 새로 · 한 번 더 보내지 않는다(22회차 R22W-3 과 같은 꼴).
+ * `run` 은 자기 오류를 스스로 처리한다(던지면 그 흐름의 '한 번 더' 는 버린다).
+ * @param {() => Promise<void>} run  @param {{ alive?: () => boolean }} [o]
+ * @returns {() => Promise<void>} 부르기 — 돌고 있으면 그 흐름의 약속(그 흐름이 한 번 더 돈다)
+ */
+export function coalescedRun(run, { alive = () => true } = {}) {
+  let cur = null; let again = false;
+  return () => {
+    if (cur) { again = true; return cur; }
+    if (!alive()) return Promise.resolve();
+    cur = (async () => {
+      try { do { again = false; await run(); } while (again && alive()); } finally { cur = null; again = false; }
+    })();
+    return cur;
+  };
+}
+/**
  * 기록 크기 안내(순수) — 상한에 가까우면 경고. 값을 못 읽었으면 null(‘—’).
  * 상한은 **종류마다**(파일 `max` · 메모리 몫 `overMax`) — 종류별 수(`overflowBy`)로 견준다(9회차 F4: 주소 + 태그 합을 종류별 상한과 견줘 각 50% · 40% 에도 경고했다).
  * @returns {{ text: string, warn: boolean } | null}

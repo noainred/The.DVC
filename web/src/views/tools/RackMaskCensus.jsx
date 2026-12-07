@@ -1,13 +1,13 @@
 /**
  * 랙 실장도 › 가림 집계(조회 · 쓰기 전체 범위 관리자 · 읽기 전용) — 설계 docs/design/rack-mask-redesign ⑤.
  *   조회 계정에 가려져 보이는 글이 원장에 얼마나 있는지, 검사의 폭을 넓히면 얼마나 더 걸리는지를 센다(다음 단계의 폭을 수치로 정하려고).
- * 무거운 집계라 폴링하지 않는다 — 열 때 1회 + '다시 세기'. 늦게 온 이전 응답은 버린다(요청 순번). 판정은 `rackView.js censusRows`.
+ * 무거운 집계라 폴링하지 않는다 — 열 때 1회 + '다시 세기'. 한 번에 하나만 보낸다(`rackView.js coalescedRun` — 23회차 R23W-1). 판정은 `rackView.js censusRows`.
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { fetchJson, postJson } from '../../api.js';
 import { Loading, ErrorBox, Modal } from '../../components/ui.jsx';
 import { STable } from '../../components/STable.jsx';
-import { CENSUS_FIELD_LABEL, censusRows, censusHitsText, SEEN_KIND_LABEL, seenKeyOf, forgetItemsOf, seenCapText, forgetResultText, saturationText, seenLoadOutcome, forgetFlow } from './rackView.js';
+import { CENSUS_FIELD_LABEL, censusRows, censusHitsText, SEEN_KIND_LABEL, seenKeyOf, forgetItemsOf, seenCapText, forgetResultText, saturationText, seenLoadOutcome, forgetFlow, coalescedRun } from './rackView.js';
 
 const btn = { height: 32, padding: '0 12px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--panel)', color: 'var(--text)', fontWeight: 600, fontSize: 12, cursor: 'pointer', whiteSpace: 'nowrap' };
 const tile = { flex: '1 1 170px', minWidth: 0, background: 'var(--panel)', border: '1px solid var(--border)', borderRadius: 10, padding: '10px 12px' };
@@ -31,15 +31,16 @@ export default function RackMaskCensus({ onClose }) {
   const [data, setData] = useState(null);
   const [err, setErr] = useState(null);
   const [busy, setBusy] = useState(false);
-  const seq = useRef(0);
-  const load = useCallback(async () => {
-    const my = ++seq.current;
+  const alive = useRef(true);
+  // 23회차 R23W-1: 집계는 한 번에 하나(`coalescedRun`) — 기록을 지운 뒤의 '다시 세기'(`onChanged`)가 돌고 있는 집계와 겹치면 새로 보내지 않고 끝난 뒤 한 번 더 센다
+  //   (겹쳐 보내면 서버의 동시 1건 잠금이 409 · 요청 순번이 앞 집계의 성공까지 버려 오류 상자만 남았다). 창이 닫히면 결과를 쓰지 않고 더 보내지 않는다.
+  const [load] = useState(() => coalescedRun(async () => {
     setBusy(true);
-    try { const r = await fetchJson('/tools/rack/mask-census'); if (my === seq.current) { setData(r); setErr(null); } }
-    catch (e) { if (my === seq.current) setErr(e); }
-    finally { if (my === seq.current) setBusy(false); }
-  }, []);
-  useEffect(() => { load(); return () => { seq.current += 1; }; }, [load]);
+    try { const r = await fetchJson('/tools/rack/mask-census'); if (alive.current) { setData(r); setErr(null); } }
+    catch (e) { if (alive.current) setErr(e); }
+    finally { if (alive.current) setBusy(false); }
+  }, { alive: () => alive.current }));
+  useEffect(() => { alive.current = true; load(); return () => { alive.current = false; }; }, [load]);
   const c = data ? censusRows(data) : null;
   const corpName = new Map((data?.corps || []).map((x) => [x.id, x.name]));
   return (
