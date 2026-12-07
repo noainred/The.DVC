@@ -206,13 +206,17 @@ function untilAborted(p, signal) {
 async function vmTable(ctx, vc, signal) {
   return ctx.once(`vmTable:${vc.id}`, async () => {
     const { buildVmExportTable } = await import('../vcenter/vmExport.js');
-    const { CATALOG_KEYS } = await import('../vcenter/vmExportCatalog.js');
+    const { CATALOG, CATALOG_KEYS } = await import('../vcenter/vmExportCatalog.js');
     const { veeamVmViews } = await import('../veeam/vmViewProvider.js');
     const { createYielder } = await import('../util/timeSlice.js');
-    const sel = { keys: [...CATALOG_KEYS], live: ctx.settings.vmLive !== false, disk: 'slots', tagCols: true, target: 'all', folder: '', tmpl: true, prefName: '인프라 자산 메일(전체 항목)' };
+    // v3.86 보관본(오프라인 포함 전체 내보내기): Veeam 묶음은 지금 값이라 넣지 않는다(보관 시점과 다르다 — 반증 M6)
+    const sel = { keys: ctx.archived ? CATALOG.filter((it) => it.group !== 'veeam').map((it) => it.key) : [...CATALOG_KEYS], live: ctx.settings.vmLive !== false, disk: 'slots', tagCols: true, target: 'all', folder: '', tmpl: true, prefName: ctx.settings.prefName || '인프라 자산 메일(전체 항목)' };
+    // v3.86 오프라인 포함 전체 내보내기(invarchive/export.js): 보관본이면 실시간 칸은 보관된 조회분(없으면 '수집 안 됨' — 지금 조회하지 않는다) · 기준 줄에 보관 시점
+    if (ctx.archived) { sel.liveArchive = ctx.archived.live || { why: ctx.archived.liveWhy || '' }; sel.asOf = { at: ctx.archived.at, label: ctx.archived.label }; }
+    else if (ctx.liveEdge) sel.liveArchive = ctx.liveEdge;   // 지금 값 · 엣지 위임 vCenter — 엣지가 올린 조회분(invarchive rules.currentLiveOf 'edge' · 5축 F7)
     // snap = 이 회차의 스냅샷(다른 파일과 같은 시점 — 회차 중 새 스냅샷으로 VM 수가 어긋나지 않게)
     const table = await untilAborted(buildVmExportTable(vc.id, { ...sel, snap: ctx.snap, maybeYield: createYielder(15), summary: true, now: ctx.now,
-      veeamViews: (v, list) => veeamVmViews(v, list, SYSTEM_REQ, { now: ctx.now }) }), signal);
+      veeamViews: ctx.archived ? null : (v, list) => veeamVmViews(v, list, SYSTEM_REQ, { now: ctx.now }) }), signal);
     return { table, sel };
   });
 }
@@ -227,14 +231,25 @@ async function vmFile(ctx, vc, edition, { signal }) {
     const macCols = new Set((table.cols || []).map((c, i) => (c.key === 'macs' || c.key === 'nics' ? i : -1)).filter((i) => i >= 0));
     if (macCols.size) cells = table.cells.map((row) => row.map((v, i) => (macCols.has(i) ? maskMacText(v) : v)));
   }
+  let { head, cols } = table;
+  // v3.86 오프라인 포함 전체 내보내기: 행마다 끝 열 '자료 시점'(시점 표시 세 군데 — 파일 이름 · 기준 줄 · 이 열 · 시안 ③)
+  const asOfText = ctx.asOfText || '';
+  if (asOfText) {
+    head = [...head, '자료 시점'];
+    cols = [...cols, { key: 'asOf', item: 'asOf', h: '자료 시점', group: 'asOf', src: 'archive', filled: cells.length }];
+    cells = cells.map((row) => [...row, asOfText]);
+  }
   const out = await renderVmExportWorkbook({
-    head: table.head, cells, cols: table.cols, meta: table.meta, rowFolder: table.rowFolder, rowPower: table.rowPower, summary: table.summary,
-    cond: { target: '전체 VM', items: sel.keys.length, groupNames: Object.fromEntries(GROUPS.map((g) => [g.id, g.name])), offsetLabel: tzName(table.meta.offsetMin), prefName: sel.prefName },
+    head, cells, cols, meta: table.meta, rowFolder: table.rowFolder, rowPower: table.rowPower, summary: table.summary,
+    cond: { target: '전체 VM', items: sel.keys.length, groupNames: { ...Object.fromEntries(GROUPS.map((g) => [g.id, g.name])), asOf: '자료 시점' }, offsetLabel: tzName(table.meta.offsetMin), prefName: sel.prefName },
   }, { signal });
   const live = table.meta.live;
-  const liveBad = live && !['ok', 'off', 'unused'].includes(live.state);
+  const liveBad = live && !['ok', 'off', 'unused', 'archived'].includes(live.state);
   // 실패 사유 원문은 싣지 않는다(vCenter 주소 · 호스트 이름이 들 수 있다 — 메일은 포탈 밖으로 나간다). 서버 로그에만.
-  if (liveBad) console.warn(`[asset-mail] ${ctx.corpName} ${vc.name || vc.id} 실시간 보강: ${noteText(live.reason || live.state)}`);
+  if (liveBad && live.state !== 'archived-none') console.warn(`[asset-mail] ${ctx.corpName} ${vc.name || vc.id} 실시간 보강: ${noteText(live.reason || live.state)}`);
+  if (live?.state === 'archived-none') {
+    return { state: 'partial', buffer: out.buffer, rows: table.meta.rows, note: '실시간 전용 칸(NIC MAC · UUID · 생성일 · 디스크 파일)은 이 보관본에 없습니다 — 그 칸은 ‘수집 안 됨’' };
+  }
   return { state: liveBad ? 'partial' : ctx.stale?.has(vc.id) ? 'stale' : 'ok', buffer: out.buffer, rows: table.meta.rows,
     note: [liveBad ? `실시간 보강을 하지 못했습니다(${live.state === 'blocked' ? '조회하지 않는 상태' : '실패'} — 사유는 포탈 화면 · 서버 로그) — UUID · NIC · 생성일 칸은 ‘수집 안 됨’` : '',
       ctx.stale?.has(vc.id) ? staleOne(ctx, vc.id) : ''].filter(Boolean).join(' · ') };
@@ -268,10 +283,13 @@ async function hostFile(ctx, vc, edition, { signal }) {
   const n = ctx.hosts.filter((h) => h.vcenterId === vc.id).length;
   if (!n) return { state: 'none', note: '이 vCenter 에 호스트가 없습니다.', rows: 0 };
   if (n > HOSTS_MAX) return { state: 'unread', note: `호스트가 ${n}대라 한 파일(최대 ${HOSTS_MAX}대)에 담지 않았습니다 — vCenter 화면의 ‘호스트 · 클러스터 엑셀’ 에서 클러스터를 나눠 받으십시오.`, rows: null };
-  const inp = await hostInputs(ctx, vc);
   const admin = edition === 'admin';
   const parts = new Set(HOST_EXPORT_PARTS);
   if (!admin) parts.delete('hw');
+  // v3.86 보관본: 그 시점의 값만 싣는다 — 최근 재부팅(이벤트 기록) · iDRAC 하드웨어 · Veeam 은 '지금 값' 이라 보관본 파일에 섞지 않는다(시점이 다른 값을 한 표에 두지 않음).
+  const archived = !!ctx.archived;
+  if (archived) for (const k of ['boot', 'hw', 'vmVeeam']) parts.delete(k);
+  const inp = archived ? { reboots: null, rebootErr: '', idracFor: null, veeam: null, BOOT_DAYS: 0 } : await hostInputs(ctx, vc);
   // 일반 판본: 호스트 물리 NIC · VM vNIC MAC 을 가린다(반증 2회차 N5 — 포탈 비관리자 판본과 같은 inventory/nicMacMask.js)
   let hostsIn = ctx.snap.hosts; let vmsIn = ctx.snap.vms;
   if (!admin) {
@@ -285,9 +303,15 @@ async function hostFile(ctx, vc, edition, { signal }) {
   });
   payload.meta.offsetLabel = tzName(DAY_OFFSET_MIN);
   if (!admin) payload.meta.omitted = { ...(payload.meta.omitted || {}), hw: '하드웨어(iDRAC) 정보는 관리자 판본에만 넣습니다(인프라 자산 메일 — 담당자의 판본).' };
+  if (archived) {
+    const why = '보관본에는 넣지 않습니다(지금 값이라 보관 시점과 다릅니다 — 포탈 화면에서 보세요).';
+    payload.meta.omitted = { ...(payload.meta.omitted || {}), boot: `최근 재부팅 — ${why}`, ...(admin ? { hw: `하드웨어(iDRAC) — ${why}` } : {}), vmVeeam: `Veeam 백업 — ${why}` };
+    payload.meta.asOf = ctx.asOfText || '';
+    if (ctx.archived.at != null) payload.meta.at = ctx.archived.at;   // '기준' 줄 = 보관본을 읽은 시각(만든 시각이 아니다)
+  }
   const out = await renderHostExportWorkbook(payload, { signal });
   return { state: inp.rebootErr ? 'partial' : ctx.stale?.has(vc.id) ? 'stale' : 'ok', buffer: out.buffer, rows: payload.hosts.length,
-    note: [inp.rebootErr ? `최근 재부팅을 읽지 못함(${inp.rebootErr})` : '', ctx.stale?.has(vc.id) ? staleOne(ctx, vc.id) : ''].filter(Boolean).join(' · ') };
+    note: [archived ? `보관본 — ${ctx.asOfText}` : '', inp.rebootErr ? `최근 재부팅을 읽지 못함(${inp.rebootErr})` : '', ctx.stale?.has(vc.id) ? staleOne(ctx, vc.id) : ''].filter(Boolean).join(' · ') };
 }
 
 /* ── 07 IP 대장 (vCenter 마다) ─────────────────────────────────────────────── */
@@ -1087,3 +1111,6 @@ export const MADE_STATES = Object.freeze(['ok', 'partial', 'stale']);
 export const BAD_STATES = Object.freeze(['unread', 'partial', 'oversize', 'stale']);
 /** 다음 회차 '지난 발송 줄 수' — 실제로 보낸(첨부에 든) 파일만(뺀 파일의 줄 수를 지난 발송으로 남기지 않는다 · 반증 2회차 N11). */
 export const countsOf = (files) => Object.fromEntries((files || []).filter((f) => f.key !== 'readme' && MADE_STATES.includes(f.state)).map((f) => [f.fileKey || f.key, numOrNull(f.rows)]));
+
+/** v3.86 오프라인 포함 전체 내보내기(invarchive/export.js)가 같은 빌더를 쓴다 — 엑셀 모양 · 판정 · 가림을 복제하지 않는다(빌더 한 벌). */
+export { vmFile, hostFile, ipLedgerFile };

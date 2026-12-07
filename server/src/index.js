@@ -81,6 +81,8 @@ import { startAgentScanner } from './agent/scanner.js';
 import { startIdracScanWorker } from './agent/idracScanWorker.js';
 import { startInventoryPush } from './agent/inventoryPush.js';
 import { startGuestDiskPush } from './agent/guestDiskPush.js';
+import { startInvLivePush } from './agent/invLivePush.js';       // v3.86 오프라인 포함 전체 내보내기 — 엣지 실시간 칸 push(하루 한 번)
+import { startInvArchive } from './invarchive/service.js';         // v3.86 인벤토리 보관(세대 4종 — 중앙 · 단독)
 import { startFleetPush } from './agent/fleetPush.js';
 import { startGpuGuestPush } from './agent/gpuGuestPush.js';
 import { startGpuGuestConfigPull } from './agent/gpuGuestConfigPull.js';
@@ -430,6 +432,7 @@ const BIG_JSON = bigJsonGate(express.json({ limit: process.env.JSON_BODY_LIMIT |
   },
 });
 app.use('/api/central/inventory', BIG_JSON);
+app.use('/api/central/inv-live', BIG_JSON);   // v3.86 인벤토리 보관 실시간 칸 push — 그 vCenter 전 VM 의 NIC · 디스크 · UUID(guest-disk 와 같은 크기 등급)
 app.use('/api/central/guest-disk', BIG_JSON); // 게스트 디스크 push(v2.466) — inventory 와 동종(그 vCenter 전 VM+파티션). 1mb 기본이면 대형 site vCenter 가 413 으로 조용히 실패
 app.use('/api/central/vmseries', BIG_JSON);   // 실시간 스파이크 push(v2.510) — 엣지가 700KB 청크로 보내지만 base64 BLOB 이라 1mb 기본을 넘을 수 있다(413 = 조용한 소실)
 app.use('/api/central/agent-config', BIG_JSON); // 엣지 설정 통합 push(다수 파일)
@@ -731,6 +734,8 @@ const stagger = [
   startPowerWatch,      // VM 전원 구간(v3.39.0) — 60초 틱, 10분마다 스냅샷 전원 상태 diff 만 기록 + 첫 관측 때 VM 추적 기록으로 소급 + 재진입 가드, vCenter 왕복 없음
   startOsRecorder,      // 실제 OS 기록(v3.69) — 60초 틱, 스냅샷의 Tools 보고 중 관측 시각이 앞으로 간 VM 만 + 재진입 가드 · 긴급중단 보류 · vCenter 왕복 없음 · 엣지는 기동하지 않는다
   startPowerOffPoller,  // 전원 꺼짐 점검(v2.484) — 60초 틱, 설정 주기(기본 6h) 경과 시 스냅샷의 꺼진 VM 관측 적재 + 재진입 가드, vCenter 왕복 없음
+  startInvArchive,      // 인벤토리 보관(v3.86) — 60초 틱, 스냅샷만 읽음(정상 vCenter 최근본 · 끊김 순간 장애 직전 · 급감 시 급변 직전) + 재진입 가드 · 일 세대는 따로 도는 실행기 · 엣지는 자기기동 안 함
+  startInvLivePush,     // 〃 엣지→중앙 push(v3.86) — 자기 vCenter 실시간 칸 하루 한 번. CENTRAL_URL·pushInvLive 미충족이면 자기기동 안 함
   startGuestDiskPush,   // 〃 엣지→중앙 push(v2.466) — site 모드 vCenter 의 guest.disk 를 엣지가 수집해 중앙에 올림. CENTRAL_URL·pushGuestDisk 미충족이면 자기기동 안 함
   startVmSeriesPoller,  // 실시간 스파이크 수집(v2.510) — 적응형 타이머(기본 50분) + 재진입 가드 + 동시성 4 + 디스크 가드. opt-in(기본 꺼짐). 엣지면 저장 후 중앙 push
   startVmSeriesConfigPull, // 〃 중앙→엣지 설정 pull(v2.510) — CENTRAL_URL 미설정이면 자기기동 안 함

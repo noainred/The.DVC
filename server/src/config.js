@@ -361,6 +361,12 @@ export const config = {
       ? process.env.AGENT_PUSH_GUESTDISK !== 'false'
       : (EDGE_ALL && process.env.AGENT_PUSH_INVENTORY !== 'false'),
     guestDiskIntervalMs: clampIntervalMs(Number(process.env.AGENT_GUESTDISK_INTERVAL_MS) || 43_200_000, 43_200_000, 60_000), // 12h
+    // v3.86 오프라인 포함 전체 내보내기(결정 D2): 엣지가 자기 vCenter 의 실시간 전용 칸(NIC MAC · UUID · 생성일 · 디스크 파일)을 하루 한 번 떠서
+    //   중앙 인벤토리 보관(invarchive)에 올린다 — 중앙은 site vCenter 에 로그인하지 않는다. 게스트 디스크와 같은 기본 규칙(명시 env 최우선).
+    pushInvLive: process.env.AGENT_PUSH_INVLIVE != null
+      ? process.env.AGENT_PUSH_INVLIVE !== 'false'
+      : (EDGE_ALL && process.env.AGENT_PUSH_INVENTORY !== 'false'),
+    invLiveIntervalMs: clampIntervalMs(Number(process.env.AGENT_INVLIVE_INTERVAL_MS) || 86_400_000, 86_400_000, 3_600_000), // 24h(최소 1h)
     // 실시간 스파이크 수집(v2.510): site 위임 vCenter 의 20초 표본은 엣지만 받을 수 있으므로 엣지의
     // vmseries 폴러가 저장한 같은 주기 결과를 중앙에 push 한다. 게스트 디스크와 같은 기본 규칙
     // (명시 env 최우선, 미지정이면 EDGE_ALL + 인벤토리 push 켜짐일 때만 on). 주기는 vmseries 설정을 따른다.

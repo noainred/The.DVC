@@ -60,6 +60,9 @@ export const IMPORT_CYCLE_MAX = 4;
  * 런타임판). 핸들러 안 판정을 새로 만들면 사유와 함께 여기 적을 것.
  */
 export const ROUTE_GATE_ALLOW = Object.freeze({
+  // routes/api/offlineExport.js — v3.86 오프라인 포함 전체 내보내기: 읽기성 POST(내려받기 — 저장 · 상태 변경 없음). 범위 판정은 핸들러 안(vCenter 마다 scopedVcenterIds 밖 404 ·
+  //   등록 해제 vCenter 는 전체 범위만 · 세대 존재 404) · data.csv · 관리자 판본 isAdminDetailUser · 동시 1건 · 감사 한 줄
+  'POST /api/tools/offline-export/zip': '읽기성 POST(내려받기) — vCenter 마다 scopedVcenterIds 밖 404 · 등록 해제는 전체 범위만 · data.csv · isAdminDetailUser(관리자 판본) · v3.86',
   // routes/api/guestOsNature.js — v3.80 VM 성격 수동 지정: 범위 판정은 핸들러 안(resolveTargets — VM 마다 조회 밖 404 → 쓰기 밖 403 · 하나라도 걸리면 무변경)
   'PUT /api/tools/guest-os/nature': 'resolveTargets — VM 마다 inUserScope(밖 404) → inUserWriteScope(밖 403) · 하나라도 걸리면 아무것도 바꾸지 않음 · requireRole(admin) · v3.80',
   'POST /api/tools/guest-os/nature/preview': '읽기성 POST — 바꾸지 않음 · resolveTargets(조회 밖 404) · 사용자 범위 안 VM 만 계산 · requireRole(admin) · v3.80 5축 M2',
