@@ -573,12 +573,19 @@ test('⑧ /api/central/inv-live — 개별 토큰 · site vCenter 만 · 남의 
 test('⑨ H1 · M3 — 장애 직전 · 급변 직전은 굳힐 때 그 데이터 시각 이전의 일 세대 조회분을 함께 복사(일 세대가 보존으로 지워져도 남는다) · 최근본이 빌리는 일 세대는 보존이 지킨다', async () => {
   await fresh();
   const a = vcSlice('vcA', 40, 4);
-  const t0 = Date.now() - 20 * 86_400_000;
+  // 기준 시각(2026-12-08 시각 의존 수정 — docs/rules/common.md '⚠ 재발'): 일 세대의 보관 시각은 runDaily 안의 **실제 시각**이다. 예전에는 틱만 20일 전(t0)으로 돌려
+  //   일 세대가 늘 'vCenter 의 가장 새 세대'(prunePlan 이 지키는 마지막 한 벌)였고, 통과는 ① 첫 틱이 띄운 일 세대와 시험이 따로 부른 runDaily 가 겹쳐 만든 두 벌의
+  //   ms 순서 ② t0+2H 틱이 일 세대 시각(00:10)을 넘어 띄운, 기다리지 않는 세 번째 일 세대 — 두 경합에 기댔다(KST 22:10~00:10 은 ② · 나머지 시각은 ① 의 뽑기).
+  //   그래서 t0 를 실제 시각 **뒤**의 포탈 시각 03:00 으로 고정한다 — 일 세대(실제 시각) < 최근본 · 급변 직전 · 장애 직전(t0 뒤)이 늘 성립하고,
+  //   03:00 ~ 08:11 은 일 세대 시각(00:10)을 넘지 않아 두 번째 일 세대가 생기지 않는다. 일 세대는 첫 틱이 띄운 실행기 하나만 기다린다(겹쳐 부르지 않는다).
+  const t0 = R.dailySlotOf(Date.now() + H, '03:00') + 86_400_000;
   store.snapshot = snapOf([a]);
   S._setLiveForTest(async () => ({ enriched: true, details: new Map(a.vms.map((v) => [v.id.slice(4), { props: { 'config.uuid': `u-${v.id}` }, nics: [{ mac: `mac-${v.id}` }], disks: [], guest: [] }])) }));
   await S.archiveTick(t0, { snap: store.snapshot });
-  await S.runDaily(t0, ['vcA']);
+  await S._awaitDailyForTest();
+  assert.equal(gensOf('vcA').filter((g) => g.kind === 'daily').length, 1, '전제: 첫 틱이 띄운 일 세대 한 벌');
   const daily = gensOf('vcA').find((g) => g.kind === 'daily');
+  assert.ok(daily.live && daily.savedAt < t0, '전제: 일 세대는 실시간 칸을 지니고, 보관 시각(실제 시각)이 뒤 세대들보다 앞선다');
   // 급감(40 → 10) — 급변 직전은 급감 앞 최근본 + 그 데이터 시각 이전 일 세대(40대분)
   const cut = { ...a, vms: a.vms.slice(0, 10) };
   await S.archiveTick(t0 + 2 * H, { snap: snapOf([cut]) });
@@ -594,7 +601,8 @@ test('⑨ H1 · M3 — 장애 직전 · 급변 직전은 굳힐 때 그 데이�
   const fail = gensOf('vcA').find((g) => g.kind === 'fail');
   assert.ok(fail?.live, '장애 직전이 실시간 칸을 함께 갖는다');
   // 15일 뒤 보존 — 일 세대가 지워져도 장애 직전 · 급변 직전의 칸은 남는다
-  await S.pruneNow(Date.now() + 16 * 86_400_000, { ...R.DEFAULTS });   // 일 세대의 보관 시각은 실제 시각(runDaily) — 그 16일 뒤
+  assert.equal(gensOf('vcA').filter((g) => g.kind === 'daily').length, 1, '전제: 뒤 틱들이 두 번째 일 세대를 띄우지 않았다(03:00 ~ 08:11 — 일 세대 시각을 넘지 않는다)');
+  await S.pruneNow(t0 + 16 * 86_400_000, { ...R.DEFAULTS });   // 일 세대(보관 시각 < t0)는 보존(14일)을 넘고, 급변 직전 · 장애 직전(t0 뒤 · 90일)은 안 넘는다
   const X = await import('../src/invarchive/export.js');
   const z = await X.buildOfflineZip({ items: [{ vcenterId: 'vcA', source: `gen:${fail.id}` }], files: ['vm'], edition: 'admin' });
   assert.match(z.rows[0].live, /조회분/, `보존 뒤에도 칸이 있다: ${z.rows[0].live}`);
