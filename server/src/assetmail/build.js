@@ -16,10 +16,15 @@
  *  · **법인 밖 자료를 섞지 않는다**(반증 F2 — 재현): 07 은 그 vCenter 를 '조회 범위' 로 준다(allowed) — 범위 계정과 같은 규칙이라
  *    vCenter 귀속이 없는 스캔 발견 행 · 법인 지정 없는 수동 IP 는 들어가지 않는다(스캔 결과는 08 이 엣지 법인 기준으로 따로 담는다).
  *  · **못 읽은 값은 0 이 아니다** — 시트를 만들지 못하면 그 자리에 사유를 적고 파일 상태를 '일부 못 읽음', 파일 전체를 못 만들면 '못 읽음'.
- *    인벤토리를 못 읽은 vCenter(연결 실패 · 비활성 · 첫 수집 중 — vmtrack/diff.inventoryUnreadReason)는 'VM 0 · 호스트 0' 으로 내지 않는다(반증 F5).
+ *    vCenter 상태는 판정 하나(`vcStateOf` — 공용 판정 두 개를 그대로 쓴다): 비활성 = 법인에서 뺀다(부분 합이 아니다 · 포탈 skipCategoryOf 와 같은 뜻) ·
+ *    인벤토리 없음(vmtrack/diff.inventoryUnreadReason — 연결 실패 · 첫 수집 중) = '못 읽음'(VM 0 대로 내지 않는다 · 반증 F5) ·
+ *    값은 있으나 지금 값이 아님(metrics/unreadVcenters.unreadVcenterReasons — 점검 중 · 수집 실패 이월 · 엣지 보고 끊김) = '오래된 값'(마지막 수신 시각을 적는다 · 반증 2회차 N7).
+ *  · **등록부를 못 읽었으면 '없음' 이 아니다**(반증 2회차 N3) — 장비 시트는 그 등록부의 registryLoadError() 를 먼저 보고, 못 읽었으면 시트를 '못 읽음' 으로.
  *  · **관리자 판본만**: iDRAC 하드웨어(02 하드웨어 묶음 · 03 하드웨어 열 · 03 ‘물리 서버 전체’). 일반 판본은 **주소로 된 서버 이름도 가린다**(반증 F1 —
  *    스캔 등록 iDRAC 은 등록부 이름이 IP 다. 포탈 화면의 비관리자 판본과 같은 auth/addressMask 판정). 장비(스토리지 · 스위치 · PDU) 관리 주소와
- *    수집 오류 원문(주소가 들어 있다 — 반증 F3)은 어느 판본에도 싣지 않는다. 비밀번호 · 계정 · 라이선스 키는 어떤 시트에도 없다.
+ *    수집 오류 원문(주소가 들어 있다 — 반증 F3)은 어느 판본에도 싣지 않는다. 일반 판본은 **장비 이름이 그 장비 주소 · 주소 리터럴이면 라벨로**(반증 2회차 N4 —
+ *    포탈 sanSwitch.js 와 같은 maskedNameLabel) · **호스트 · VM 의 NIC MAC 을 가린다**(N5 — 포탈 비관리자 판본 inventory/nicMacMask.js 와 같은 범위).
+ *    실시간 보강 실패 사유(vCenter 주소가 들 수 있다)는 메일 · README 에 싣지 않는다(서버 로그에만). 비밀번호 · 계정 · 라이선스 키는 어떤 시트에도 없다.
  *  · 메일은 포탈 밖으로 나간다 — 예외 문구에서 서버 경로를 가린다(반증 F14 · noteText).
  *  · 무거운 일은 워커(엑셀 직렬화) · 양보판(IP 원장 · 스캔 목록)으로. 스캔 목록 · 함대 인벤토리는 회차에 한 번만 읽는다(반증 F6 — 회차 공유 기억).
  */
@@ -34,7 +39,9 @@ const DAY = 86_400_000;
 export const SYSTEM_REQ = Object.freeze({ user: Object.freeze({ username: 'system', role: 'admin' }), ip: '', query: Object.freeze({}) });
 export const CHANGE_DAYS = 7;
 export const STALE_BACKUP_DAYS = 7;
-const UNREAD_TEXT = Object.freeze({ disabled: '비활성 vCenter(수집하지 않음)', maintenance: '유지보수 중인 vCenter', initial: '첫 수집 중', unknown: '상태를 모름' });
+const UNREAD_TEXT = Object.freeze({ disabled: '비활성 vCenter(수집하지 않음)', maintenance: '점검 중인 vCenter', unreachable: '연결 실패', initial: '첫 수집 중', unknown: '상태를 모름' });
+/** 값은 있으나 지금 값이 아닌 vCenter 의 사유(metrics/unreadVcenters 의 세 사유). */
+export const STALE_TEXT = Object.freeze({ maintenance: '점검 중 — 점검 전 마지막 수집 값', unreachable: '수집 실패 — 마지막 정상 수집 값을 이어 씀', stale: '엣지 보고가 끊김 — 마지막으로 받은 값' });
 
 const tsText = (t) => { const n = numOrNull(t); return n != null && n > 0 ? localStamp(n) : DASH; };
 const gb = (v) => { const n = numOrNull(v); return n == null ? null : Math.round(n * 10) / 10; };
@@ -62,27 +69,51 @@ export async function corpContext(corp, { snap = store.get(), now = Date.now(), 
   let asg = assign;
   if (!asg) { try { asg = (await import('../datacenter/store.js')).getDatacenterAssign() || {}; } catch { asg = {}; } }
   const { inventoryUnreadReason } = await import('../vmtrack/diff.js');
-  const vcSet = new Set(corp.vcIds || []);
-  const vcs = (snap.vcenters || []).filter((v) => v && vcSet.has(String(v.id)));
+  const { unreadVcenterReasons } = await import('../metrics/unreadVcenters.js');
+  const inCorp = new Set(corp.vcIds || []);
+  const all = (snap.vcenters || []).filter((v) => v && inCorp.has(String(v.id)));
+  // 비활성 vCenter 는 법인에서 뺀다(파일 · KPI 에 넣지 않는다 — '부분 합' 이 아니다). README 에 이름만 밝힌다.
+  const disabledVcs = all.filter((v) => v.status === 'disabled');
+  const vcs = all.filter((v) => v.status !== 'disabled');
+  const vcSet = new Set(vcs.map((v) => String(v.id)));
   const vms = (snap.vms || []).filter((v) => vcSet.has(v.vcenterId));
   const vmCount = new Map(); for (const v of vms) vmCount.set(v.vcenterId, (vmCount.get(v.vcenterId) || 0) + 1);
-  const unread = new Map();
-  for (const vc of vcs) { const r = inventoryUnreadReason(vc, vmCount.get(vc.id) || 0); if (r) unread.set(vc.id, r); }
-  if (snap.initial === true) for (const vc of vcs) unread.set(vc.id, 'initial');
+  const staleWhy = unreadVcenterReasons(snap);
+  const unread = new Map(); const stale = new Map();
+  for (const vc of vcs) {
+    const st = vcStateOf(vc, vmCount.get(vc.id) || 0, { inventoryUnreadReason, staleWhy, initial: snap.initial === true });
+    if (st.kind === 'unread') unread.set(vc.id, st.reason);
+    else if (st.kind === 'stale') stale.set(vc.id, { reason: st.reason, since: st.since });
+  }
   const memo = new Map();
   const once = (k, fn) => { if (!memo.has(k)) memo.set(k, Promise.resolve().then(fn)); return memo.get(k); };
   return {
     corp, snap, now, settings, assign: asg,
     corpId: corp.id, corpName: corp.name, dcId: corp.dcId || '', dcName: corp.dcId ? corp.name : '',
-    vcs, multi: vcs.length > 1, unread,
+    vcs, multi: vcs.length > 1, unread, stale, disabledVcs,
     vms, hosts: (snap.hosts || []).filter((h) => vcSet.has(h.vcenterId)), datastores: (snap.datastores || []).filter((d) => vcSet.has(d.vcenterId)),
     vcName: new Map(vcs.map((v) => [v.id, v.name || v.id])),
     once, shared: shared || { once },
   };
 }
-/** 읽은 vCenter 만(못 읽은 vCenter 의 VM · 호스트를 '0' 으로 세지 않는다). */
+/**
+ * vCenter 하나의 상태(순수 — 판정을 새로 하지 않고 공용 판정 두 개를 잇는다).
+ * @returns {{kind:'unread'|'stale'|'ok', reason?:string, since?:number|null}}
+ */
+export function vcStateOf(vc, vmCount, { inventoryUnreadReason, staleWhy = new Map(), initial = false }) {
+  if (initial) return { kind: 'unread', reason: 'initial' };
+  const r = inventoryUnreadReason(vc, vmCount);
+  if (r) return { kind: 'unread', reason: r };
+  const w = staleWhy.get(String(vc.id));
+  if (w) return { kind: 'stale', reason: w, since: numOrNull(vc.staleSince) ?? numOrNull(vc.receivedAt) };
+  return { kind: 'ok' };
+}
+/** 읽은 vCenter 만(못 읽은 vCenter 의 VM · 호스트를 '0' 으로 세지 않는다). 오래된 값의 vCenter 는 넣는다(값이 있다 — '오래된 값' 으로 밝힌다). */
 const readVcs = (ctx) => ctx.vcs.filter((v) => !ctx.unread.has(v.id));
-const unreadNote = (ctx) => (ctx.unread.size ? `⚠ 인벤토리를 못 읽은 vCenter ${ctx.unread.size}곳(${[...ctx.unread].map(([id, r]) => `${ctx.vcName.get(id)}: ${UNREAD_TEXT[r] || r}`).join(' · ')})은 이 시트에 없습니다 — 0 이 아닙니다` : '');
+/** 비교 · 표식에서 뺄 vCenter — 못 읽음 ∪ 오래된 값(옛 값으로 '새로 생김 · 없어짐' 을 말하지 않는다). */
+const notCurrentIds = (ctx) => new Set([...ctx.unread.keys(), ...(ctx.stale?.keys?.() || [])]);
+const staleNote = (ctx) => (ctx.stale?.size ? `⚠ 오래된 값의 vCenter ${ctx.stale.size}곳(${[...ctx.stale].map(([id, s]) => `${ctx.vcName.get(id)}: ${STALE_TEXT[s.reason] || s.reason}${s.since ? ` · ${localStamp(s.since)}` : ''}`).join(' · ')})` : '');
+const unreadNote = (ctx) => [ctx.unread.size ? `⚠ 인벤토리를 못 읽은 vCenter ${ctx.unread.size}곳(${[...ctx.unread].map(([id, r]) => `${ctx.vcName.get(id)}: ${UNREAD_TEXT[r] || r}`).join(' · ')})은 이 시트에 없습니다 — 0 이 아닙니다` : '', staleNote(ctx)].filter(Boolean).join(' · ');
 /** 시트 앞에 붙는 vCenter 칸(법인에 vCenter 가 둘 이상일 때만). */
 const vcCol = (ctx) => (ctx.multi ? ['vCenter'] : []);
 const vcCell = (ctx, id) => (ctx.multi ? [ctx.vcName.get(id) || id] : []);
@@ -130,26 +161,83 @@ async function addressMask(ctx) {
   });
 }
 
+/**
+ * 등록부를 못 읽었으면 던진다(반증 2회차 N3 — 등록부는 읽기 오류에 빈 목록을 돌려준다: '장비 없음 · 정상' 으로 나가면 거짓).
+ *   시트 공급자 안에서 부르면 tableFile 이 그 시트를 '못 읽음' 으로 적는다.
+ */
+async function needRegistry(modPath, what) {
+  const m = await import(modPath);
+  const e = typeof m.registryLoadError === 'function' ? m.registryLoadError() : null;
+  if (e) throw Object.assign(new Error(`${what} 등록부를 읽지 못했습니다(${e.readError ? '읽기 오류' : '손상'}) — ‘없음’ 으로 채우지 않았습니다`), { code: 'registry-unreadable' });
+  return m;
+}
+/**
+ * 장비 이름 — 일반 판본은 이름이 그 장비의 주소(등록 host 의 변형)이거나 주소 리터럴이면 포탈 라벨로(반증 2회차 N4 —
+ *   routes/api/sanSwitch.js '이름을 IP 로 등록한 장비' 와 같은 maskedNameLabel). 관리자 판본은 그대로.
+ */
+async function devNamer(ctx, edition) {
+  if (edition === 'admin') return (d) => (d?.name ? String(d.name) : null);
+  const { addressMatcher, extendMatcher, maskedNameLabel } = await import('../auth/addressMask.js');
+  const base = await ctx.shared.once('addrMatcher0', () => addressMatcher([]));
+  return (d) => {
+    const n = d?.name == null ? '' : String(d.name);
+    if (!n) return null;
+    const m = d?.host ? extendMatcher(base, [String(d.host)]) : base;
+    return m(n) ? maskedNameLabel(d) : n;
+  };
+}
+const MAC_RE = /\b[0-9A-Fa-f]{2}(?:[:-][0-9A-Fa-f]{2}){5}\b/g;
+/** 글 안의 MAC 을 가린다(VM 내보내기의 'NIC 상세' 칸 — 일반 판본 · 반증 2회차 N5). */
+export const maskMacText = (v) => (typeof v === 'string' ? v.replace(MAC_RE, '(MAC 가림)') : v);
+
 /* ── 01 VM (vCenter 마다) ──────────────────────────────────────────────────── */
-async function vmFile(ctx, vc, { signal }) {
-  const { buildVmExportTable } = await import('../vcenter/vmExport.js');
-  const { CATALOG_KEYS, GROUPS, tzName } = await import('../vcenter/vmExportCatalog.js');
-  const { renderVmExportWorkbook, liveResultText } = await import('../vcenter/vmExportXlsx.js');
-  const { veeamVmViews } = await import('../veeam/vmViewProvider.js');
-  const { createYielder } = await import('../util/timeSlice.js');
-  const sel = { keys: [...CATALOG_KEYS], live: ctx.settings.vmLive !== false, disk: 'slots', tagCols: true, target: 'all', folder: '', tmpl: true, prefName: '인프라 자산 메일(전체 항목)' };
-  const table = await buildVmExportTable(vc.id, { ...sel, maybeYield: createYielder(15), summary: true, now: ctx.now,
-    veeamViews: (v, list) => veeamVmViews(v, list, SYSTEM_REQ, { now: ctx.now }) });
+/** 멈추면 기다리지 않는다 — 실시간 보강(SOAP)은 다른 화면과 공유하는 캐시 약속이라 끊지 않고 이 회차만 놓아 준다(RTT 800ms vCenter 에서 멈추기가 늦던 것). */
+function untilAborted(p, signal) {
+  if (!signal) return p;
+  if (signal.aborted) return Promise.reject(Object.assign(new Error('멈춤'), { code: 'aborted' }));
+  return new Promise((resolve, reject) => {
+    const on = () => reject(Object.assign(new Error('멈춤'), { code: 'aborted' }));
+    signal.addEventListener('abort', on, { once: true });
+    p.then((v) => { signal.removeEventListener('abort', on); resolve(v); }, (e) => { signal.removeEventListener('abort', on); reject(e); });
+  });
+}
+async function vmTable(ctx, vc, signal) {
+  return ctx.once(`vmTable:${vc.id}`, async () => {
+    const { buildVmExportTable } = await import('../vcenter/vmExport.js');
+    const { CATALOG_KEYS } = await import('../vcenter/vmExportCatalog.js');
+    const { veeamVmViews } = await import('../veeam/vmViewProvider.js');
+    const { createYielder } = await import('../util/timeSlice.js');
+    const sel = { keys: [...CATALOG_KEYS], live: ctx.settings.vmLive !== false, disk: 'slots', tagCols: true, target: 'all', folder: '', tmpl: true, prefName: '인프라 자산 메일(전체 항목)' };
+    // snap = 이 회차의 스냅샷(다른 파일과 같은 시점 — 회차 중 새 스냅샷으로 VM 수가 어긋나지 않게)
+    const table = await untilAborted(buildVmExportTable(vc.id, { ...sel, snap: ctx.snap, maybeYield: createYielder(15), summary: true, now: ctx.now,
+      veeamViews: (v, list) => veeamVmViews(v, list, SYSTEM_REQ, { now: ctx.now }) }), signal);
+    return { table, sel };
+  });
+}
+async function vmFile(ctx, vc, edition, { signal }) {
+  const { GROUPS, tzName } = await import('../vcenter/vmExportCatalog.js');
+  const { renderVmExportWorkbook } = await import('../vcenter/vmExportXlsx.js');
+  const { table, sel } = await vmTable(ctx, vc, signal);
   if (signal?.aborted) throw Object.assign(new Error('멈춤'), { code: 'aborted' });
+  // 일반 판본: NIC MAC 을 가린다(반증 2회차 N5 — 'MAC 목록' · 'NIC 상세' 칸 글 안의 MAC 마다 '(MAC 가림)' · '수집 안 됨' 은 그대로)
+  let cells = table.cells;
+  if (edition !== 'admin') {
+    const macCols = new Set((table.cols || []).map((c, i) => (c.key === 'macs' || c.key === 'nics' ? i : -1)).filter((i) => i >= 0));
+    if (macCols.size) cells = table.cells.map((row) => row.map((v, i) => (macCols.has(i) ? maskMacText(v) : v)));
+  }
   const out = await renderVmExportWorkbook({
-    head: table.head, cells: table.cells, cols: table.cols, meta: table.meta, rowFolder: table.rowFolder, rowPower: table.rowPower, summary: table.summary,
+    head: table.head, cells, cols: table.cols, meta: table.meta, rowFolder: table.rowFolder, rowPower: table.rowPower, summary: table.summary,
     cond: { target: '전체 VM', items: sel.keys.length, groupNames: Object.fromEntries(GROUPS.map((g) => [g.id, g.name])), offsetLabel: tzName(table.meta.offsetMin), prefName: sel.prefName },
   }, { signal });
-  const live = liveResultText(table.meta.live);
-  const liveBad = table.meta.live && !['ok', 'off', 'unused'].includes(table.meta.live.state);
-  return { state: liveBad ? 'partial' : 'ok', buffer: out.buffer, rows: table.meta.rows,
-    note: liveBad ? `실시간 보강 ${noteText(live || '실패')} — UUID · NIC · 생성일 칸은 ‘수집 안 됨’` : '' };
+  const live = table.meta.live;
+  const liveBad = live && !['ok', 'off', 'unused'].includes(live.state);
+  // 실패 사유 원문은 싣지 않는다(vCenter 주소 · 호스트 이름이 들 수 있다 — 메일은 포탈 밖으로 나간다). 서버 로그에만.
+  if (liveBad) console.warn(`[asset-mail] ${ctx.corpName} ${vc.name || vc.id} 실시간 보강: ${noteText(live.reason || live.state)}`);
+  return { state: liveBad ? 'partial' : ctx.stale?.has(vc.id) ? 'stale' : 'ok', buffer: out.buffer, rows: table.meta.rows,
+    note: [liveBad ? `실시간 보강을 하지 못했습니다(${live.state === 'blocked' ? '조회하지 않는 상태' : '실패'} — 사유는 포탈 화면 · 서버 로그) — UUID · NIC · 생성일 칸은 ‘수집 안 됨’` : '',
+      ctx.stale?.has(vc.id) ? staleOne(ctx, vc.id) : ''].filter(Boolean).join(' · ') };
 }
+const staleOne = (ctx, id) => { const s = ctx.stale.get(id); return `오래된 값 — ${STALE_TEXT[s.reason] || s.reason}${s.since ? `(${localStamp(s.since)})` : ''}`; };
 
 /* ── 02 가상화 호스트 (vCenter 마다) ─────────────────────────────────────────── */
 async function hostInputs(ctx, vc) {
@@ -182,14 +270,22 @@ async function hostFile(ctx, vc, edition, { signal }) {
   const admin = edition === 'admin';
   const parts = new Set(HOST_EXPORT_PARTS);
   if (!admin) parts.delete('hw');
-  const payload = buildHostExport({ vc, hosts: ctx.snap.hosts, vms: ctx.snap.vms, datastores: ctx.snap.datastores }, {
+  // 일반 판본: 호스트 물리 NIC · VM vNIC MAC 을 가린다(반증 2회차 N5 — 포탈 비관리자 판본과 같은 inventory/nicMacMask.js)
+  let hostsIn = ctx.snap.hosts; let vmsIn = ctx.snap.vms;
+  if (!admin) {
+    const { maskHostNicMacs, maskVmNicMacs } = await import('../inventory/nicMacMask.js');
+    hostsIn = (ctx.snap.hosts || []).map((h) => (h?.vcenterId === vc.id ? maskHostNicMacs(h) : h));
+    vmsIn = (ctx.snap.vms || []).map((v) => (v?.vcenterId === vc.id ? maskVmNicMacs(v) : v));
+  }
+  const payload = buildHostExport({ vc, hosts: hostsIn, vms: vmsIn, datastores: ctx.snap.datastores }, {
     clusters: null, parts, access: { hygiene: true, cluster: true, hw: admin },
     idracFor: admin ? inp.idracFor : null, reboots: inp.reboots, veeam: inp.veeam, offsetMin: DAY_OFFSET_MIN, bootDays: inp.BOOT_DAYS, now: ctx.now,
   });
   payload.meta.offsetLabel = tzName(DAY_OFFSET_MIN);
   if (!admin) payload.meta.omitted = { ...(payload.meta.omitted || {}), hw: '하드웨어(iDRAC) 정보는 관리자 판본에만 넣습니다(인프라 자산 메일 — 담당자의 판본).' };
   const out = await renderHostExportWorkbook(payload, { signal });
-  return { state: inp.rebootErr ? 'partial' : 'ok', buffer: out.buffer, rows: payload.hosts.length, note: inp.rebootErr ? `최근 재부팅을 읽지 못함(${inp.rebootErr})` : '' };
+  return { state: inp.rebootErr ? 'partial' : ctx.stale?.has(vc.id) ? 'stale' : 'ok', buffer: out.buffer, rows: payload.hosts.length,
+    note: [inp.rebootErr ? `최근 재부팅을 읽지 못함(${inp.rebootErr})` : '', ctx.stale?.has(vc.id) ? staleOne(ctx, vc.id) : ''].filter(Boolean).join(' · ') };
 }
 
 /* ── 07 IP 대장 (vCenter 마다) ─────────────────────────────────────────────── */
@@ -202,7 +298,7 @@ async function ipLedgerFile(ctx, vc, { signal }) {
   if (!sheets.length) return { state: 'none', note: '이 vCenter 의 IP 대역이 없습니다.', rows: 0 };
   const out = await renderIpamWorkbook(sheets, { signal, created: ctx.now });
   const rows = sheets.reduce((n, s) => n + (Array.isArray(s.rows) ? s.rows.filter((r) => r.status && r.status !== 'empty' && r.status !== 'network').length : 0), 0);
-  return { state: 'ok', buffer: out.buffer, rows, note: `대역 ${sheets.length}개 · 대역마다 시트 1장` };
+  return { state: ctx.stale?.has(vc.id) ? 'stale' : 'ok', buffer: out.buffer, rows, note: [`대역 ${sheets.length}개 · 대역마다 시트 1장`, ctx.stale?.has(vc.id) ? staleOne(ctx, vc.id) : ''].filter(Boolean).join(' · ') };
 }
 /** 이 법인 vCenter 의 IP 대장 주소(08 의 '대장' 대조) — 범위 판정은 07 과 같다. */
 async function ledgerIps(ctx) {
@@ -266,16 +362,25 @@ async function physData(ctx) {
     const fleet = await ctx.shared.once('fleet', () => getFleetInventory(ctx.snap));
     const att = attributeBareMetalFromSnap(fleet?.bareMetal || [], ctx.snap);
     const vcSet = new Set(ctx.corp.vcIds || []);
-    const bm = (Array.isArray(att?.bareMetal) ? att.bareMetal : []).filter((b) => b && vcSet.has(b.vcenterId));
-    let servers = []; let serversErr = '';
+    let all = []; let serversErr = '';
     try {
-      const all = await ctx.shared.once('analysisServers', () => analysisServersWithRemote().map(({ password: _p, username: _u, ...s }) => s));
-      servers = all.filter((s) => serverInCorp(s, ctx.corp, ctx.assign));
-    } catch (e) { serversErr = noteText(e); }
+      await needRegistry('../idrac/registry.js', '서버 분석(iDRAC)');
+      all = await ctx.shared.once('analysisServers', () => analysisServersWithRemote().map(({ password: _p, username: _u, ...s }) => s));
+    } catch (e) { serversErr = noteText(e); all = []; }
+    const servers = all.filter((s) => serverInCorp(s, ctx.corp, ctx.assign));
+    // 반증 2회차 N6: 베어메탈의 법인도 서버 분석과 같은 판정(serverInCorp — 명시 DataCenter → vCenter 의 법인). 서버 분석에 없는 베어메탈만 vCenter 귀속으로.
+    //   예전에는 vCenter 귀속만 봐서 DataCenter 로만 지정된 서버가 03 · KPI 에서 빠졌다('없음 · 0').
+    const allById = new Map(all.map((s) => [String(s.id), s]));
+    const allByTag = new Map(); for (const s of all) { const t = String(s.serviceTag || '').toLowerCase(); if (t && !allByTag.has(t)) allByTag.set(t, s); }
+    const srvOf = (b) => allById.get(String(b?.serverId || '')) || allByTag.get(String(b?.serviceTag || '').toLowerCase()) || null;
+    const bmAll = (Array.isArray(att?.bareMetal) ? att.bareMetal : []).filter(Boolean);
+    const bm = bmAll.filter((b) => { const s = srvOf(b); return s ? serverInCorp(s, ctx.corp, ctx.assign) : vcSet.has(b.vcenterId); });
+    // 어느 법인에도 속하지 않는 베어메탈(명시 DataCenter 도 vCenter 귀속도 없음) — 어느 법인 파일에도 없다는 사실을 숫자로 밝힌다(0 이 아니다)
+    const homeless = bmAll.filter((b) => { const s = srvOf(b); const eff = String(s?.vcenterId || s?.mappedVcenterId || b.vcenterId || '').trim(); return !String(s?.datacenterId || '') && !eff; }).length;
     const byId = new Map(servers.map((s) => [String(s.id), s]));
     const byTag = new Map(); for (const s of servers) { const t = String(s.serviceTag || '').toLowerCase(); if (t && !byTag.has(t)) byTag.set(t, s); }
     const invOf = (s) => { try { return s ? invForServer(s) : null; } catch { return null; } };
-    return { bm, servers, serversErr, byId, byTag, invOf };
+    return { bm, servers, serversErr, byId, byTag, invOf, homeless };
   });
 }
 async function physFile(ctx, edition, { signal }) {
@@ -293,7 +398,9 @@ async function physFile(ctx, edition, { signal }) {
         return [mask(b.name), b.model, b.serviceTag, b.vcenter || ctx.vcName.get(b.vcenterId) || null, b.vcSource || null, b.source || null, numOrNull(b.watts), b.forced ? '수동 지정' : '자동',
           b.remoteAgent || null, ...(admin ? hwCells(P.invOf(s), s?.host) : [])];
       });
-      return { title: `${ctx.corpName} — 베어메탈(가상화하지 않은 물리 서버)`, note: `통합 서버 인벤토리의 분류 · 전력 W 는 iDRAC 실측${admin ? ' · 뒤쪽 하드웨어 열은 서버 분석(iDRAC) 값' : ' · 하드웨어(iDRAC) 열과 주소로 된 서버 이름은 관리자 판본에만'}`,
+      return { title: `${ctx.corpName} — 베어메탈(가상화하지 않은 물리 서버)`, note: [`통합 서버 인벤토리의 분류 · 법인은 서버 분석과 같은 판정(명시 DataCenter → vCenter 의 법인) · 전력 W 는 iDRAC 실측${admin ? ' · 뒤쪽 하드웨어 열은 서버 분석(iDRAC) 값' : ' · 하드웨어(iDRAC) 열과 주소로 된 서버 이름은 관리자 판본에만'}`,
+        P.homeless ? `⚠ 어느 법인에도 지정되지 않은 베어메탈 ${P.homeless}대는 어느 법인 파일에도 없습니다(특수 기능 › 통합 서버 인벤토리에서 법인을 지정)` : '',
+        P.serversErr ? `⚠ 서버 분석 목록을 읽지 못해 법인 판정을 vCenter 귀속으로만 했습니다(${P.serversErr})` : ''].filter(Boolean).join(' · '), partial: !!P.serversErr,
         bands: [['기본', 7, 'FFDBE5F1', 'FF1E3A5F'], ['분류', 2, 'FFE0E7FF', 'FF3730A3'], ...(admin ? [['하드웨어(iDRAC)', 12, 'FFFEF3C7', 'FF92400E'], ['상태', 3, 'FFFEE2E2', 'FF991B1B']] : [])],
         head, rows, empty: '이 법인으로 분류된 베어메탈 서버가 없습니다.' };
     },
@@ -344,7 +451,8 @@ async function gpuFile(ctx) {
 }
 
 /* ── 05 스토리지 (법인) ────────────────────────────────────────────────────── */
-async function storageFile(ctx, { signal }) {
+async function storageFile(ctx, edition, { signal }) {
+  const devName = await devNamer(ctx, edition);
   const noDc = (name) => ({ title: name, note: NO_DC, head: ['상태'], rows: [], empty: NO_DC });
   const dss = ctx.datastores.filter((d) => !ctx.unread.has(d.vcenterId));
   const parts = [
@@ -374,7 +482,7 @@ async function storageFile(ctx, { signal }) {
     } },
     { name: '스토리지 장비', run: async () => {
       if (!ctx.dcId) return noDc('스토리지 장비');
-      const { listDevices } = await import('../storage/registry.js');
+      const { listDevices } = await needRegistry('../storage/registry.js', '스토리지 장비');
       const { latestMapByDevice } = await import('../storage/latestSnapshots.js');
       const { localSnapshots } = await import('../storage/store.js');
       const { edgeStorageSnapshots } = await import('../central/storageEdge.js');
@@ -382,20 +490,21 @@ async function storageFile(ctx, { signal }) {
       const devs = listDevices().filter((d) => String(d.datacenterId || '') === ctx.dcId);
       return { title: `${ctx.corpName} — 스토리지 장비`, note: `DataCenter ${ctx.dcName} 의 장비 · 관리 주소와 수집 오류 원문은 싣지 않습니다`,
         head: ['장비', '종류', '켜짐', '버전', '시리얼', '전체 TiB', '사용 TiB', '사용률 %', '노드', '이상 노드', '미해결 경보', '마지막 수집', '수집 상태'],
-        rows: devs.map((d) => { const s = latest.get(d.id) || null; return [d.name, d.type, d.enabled === false ? '아니오' : '예', s?.version || null, s?.serial || null,
+        rows: devs.map((d) => { const s = latest.get(d.id) || null; return [devName(d), d.type, d.enabled === false ? '아니오' : '예', s?.version || null, s?.serial || null,
           tib(s?.capacity?.totalBytes), tib(s?.capacity?.usedBytes), pctTone(s?.capacity?.pct), numOrNull(s?.nodes?.count), numOrNull(s?.nodes?.unhealthy),
           numOrNull(s?.alerts?.unresolved), tsText(s?.collectedAt), failState(s)]; }),
         empty: '이 법인에 등록된 스토리지 장비가 없습니다.' };
     } },
     { name: '스토리지 주간 사용량', run: async () => {
       if (!ctx.dcId) return noDc('스토리지 주간 사용량');
+      await needRegistry('../storage/registry.js', '스토리지 장비');
       const { loadUsageReport } = await import('../storage/usageData.js');
       const rep = await ctx.shared.once('usageReport', () => loadUsageReport({ gran: 'weekly', count: 12, admin: false, now: ctx.now }));
       if (!rep?.ok) throw new Error('스토리지 등록부를 읽지 못함');
       const periods = rep.periods || [];
       const rows = [];
       for (const d of (rep.devices || []).filter((x) => String(x.datacenterId || '') === ctx.dcId)) {
-        periods.forEach((p, i) => { const c = d.cells?.[i]; rows.push([d.name, d.type, p.label || p.key, tib(c?.totalBytes), tib(c?.usedBytes), pctTone(c?.pct), c ? (c.exact === false ? '이전 관측 사용(≈)' : '그 주 관측') : { v: '관측 없음', tone: 'muted' }]); });
+        periods.forEach((p, i) => { const c = d.cells?.[i]; rows.push([devName(d), d.type, p.label || p.key, tib(c?.totalBytes), tib(c?.usedBytes), pctTone(c?.pct), c ? (c.exact === false ? '이전 관측 사용(≈)' : '그 주 관측') : { v: '관측 없음', tone: 'muted' }]); });
       }
       return { title: `${ctx.corpName} — 스토리지 주간 사용량(최근 ${periods.length}주)`, note: '특수 기능 › 스토리지 사용량 보고서(주간)와 같은 값 · 관측이 없는 주는 ‘—’',
         head: ['장비', '종류', '주차', '전체 TiB', '사용 TiB', '사용률 %', '값'], rows, empty: '이력이 있는 장비가 없습니다.' };
@@ -409,12 +518,13 @@ async function storageFile(ctx, { signal }) {
 }
 
 /* ── 06 네트워크 · 전원 장비 (법인) ─────────────────────────────────────────── */
-async function networkFile(ctx, { signal }) {
+async function networkFile(ctx, edition, { signal }) {
   if (!ctx.dcId) return { state: 'none', note: NO_DC, rows: 0 };
+  const devName = await devNamer(ctx, edition);
   const parts = [
     { name: 'Arista 장비', run: async () => {
       const { listDeviceRows } = await import('../cvp/db.js');
-      const { listServers } = await import('../cvp/registry.js');
+      const { listServers } = await needRegistry('../cvp/registry.js', 'CVP 서버');
       const { corpResolver, rowOwnerOf } = await import('../cvp/overview.js');
       const { partsSummary, bgpSummary } = await import('../cvp/parse.js');
       const { listDatacenters } = await import('../datacenter/store.js');
@@ -427,7 +537,7 @@ async function networkFile(ctx, { signal }) {
       const rows = all.filter((d) => d.corpId === ctx.dcId).map((d) => {
         const ps = (() => { try { return partsSummary(d.partsList); } catch { return null; } })();
         const bg = (() => { try { return bgpSummary(d.bgpPeers); } catch { return null; } })();
-        return [d.hostname, d.model, d.serial, d.eosVersion, d.streaming == null ? null : d.streaming ? '예' : { v: '아니오', tone: 'warn' },
+        return [devName({ name: d.hostname, host: d.mgmtIp || d.ip || '', type: 'cvp', id: d.serial || d.deviceId || '' }), d.model, d.serial, d.eosVersion, d.streaming == null ? null : d.streaming ? '예' : { v: '아니오', tone: 'warn' },
           numOrNull(ps?.ok), numOrNull(ps?.warn), numOrNull(ps?.fault ?? ps?.bad), numOrNull(d.ports?.up), numOrNull(d.ports?.down), numOrNull(d.ports?.total),
           numOrNull(bg?.established), numOrNull(bg?.down), pctTone(d.cpuPct), pctTone(d.memPct), tsText(d.collectedAt)];
       });
@@ -436,14 +546,14 @@ async function networkFile(ctx, { signal }) {
         rows, empty: '이 법인의 CVP 장비가 없습니다.' };
     } },
     { name: 'SAN 스위치', run: async () => {
-      const { listDevices } = await import('../sanswitch/registry.js');
+      const { listDevices } = await needRegistry('../sanswitch/registry.js', 'SAN 스위치');
       const { localSnapshots } = await import('../sanswitch/store.js');
       const { edgeSanSwitchSnapshots } = await import('../central/sanSwitchEdge.js');
       const latest = new Map();
       for (const s of [...localSnapshots(), ...edgeSanSwitchSnapshots()]) { const p = latest.get(s.deviceId); if (!p || (s.collectedAt || 0) > (p.collectedAt || 0)) latest.set(s.deviceId, s); }
       const rows = listDevices().filter((d) => String(d.datacenterId || '') === ctx.dcId).map((d) => {
         const s = latest.get(d.id) || null;
-        return [d.name, d.type, d.enabled === false ? '아니오' : '예', s?.model || null, s?.fabricOs || null, s?.serial || null, s?.switchState || null,
+        return [devName(d), d.type, d.enabled === false ? '아니오' : '예', s?.model || null, s?.fabricOs || null, s?.serial || null, s?.switchState || null,
           numOrNull(s?.ports?.total), numOrNull(s?.ports?.online), numOrNull(s?.ports?.offline), numOrNull(s?.ports?.faulty), numOrNull(s?.ports?.free), pctTone(s?.ports?.usedPct),
           s?.health?.status || null, tsText(s?.collectedAt), failState(s)];
       });
@@ -452,7 +562,7 @@ async function networkFile(ctx, { signal }) {
         rows, empty: '이 법인에 등록된 SAN 스위치가 없습니다.' };
     } },
     { name: 'PDU', run: async () => {
-      const { listDevices } = await import('../pdu/registry.js');
+      const { listDevices } = await needRegistry('../pdu/registry.js', 'PDU');
       const { localSnapshots } = await import('../pdu/poller.js');
       const { edgePduSnapshots } = await import('../central/pduEdge.js');
       const { summarize } = await import('../pdu/types.js');
@@ -461,7 +571,7 @@ async function networkFile(ctx, { signal }) {
       const rows = listDevices().filter((d) => String(d.datacenterId || '') === ctx.dcId).map((d) => {
         const s = latest.get(d.id) || null;
         let m = null; try { m = s ? summarize(s) : null; } catch { m = null; }
-        return [d.name, d.enabled === false ? '아니오' : '예', numOrNull(m?.units), numOrNull(m?.powerW), numOrNull(m?.energyKwh), numOrNull(m?.tempMaxC), numOrNull(m?.humidityAvgPct),
+        return [devName(d), d.enabled === false ? '아니오' : '예', numOrNull(m?.units), numOrNull(m?.powerW), numOrNull(m?.energyKwh), numOrNull(m?.tempMaxC), numOrNull(m?.humidityAvgPct),
           tsText(s?.collectedAt), failState(s)];
       });
       return { title: `${ctx.corpName} — PDU`, note: `DataCenter ${ctx.dcName} · 관리 주소와 수집 오류 원문은 싣지 않습니다`,
@@ -483,13 +593,21 @@ const lowerBound = (arr, x) => { let lo = 0; let hi = arr.length; while (lo < hi
  * 시트 이름은 겹치지 않게 미리 정한다(반증 F13 — 같은 대역 · '(대역 밖)' 이 두 엣지에 있으면 링크가 한 시트를 가리켰다).
  * @returns {{ sheets: Array<{agent, range, name, ips, rows}>, summary: any[][] }}
  */
-export function scanSheetsOf(agents, results, { checkRange, ipNum, ledgerIps = new Set(), hist = () => null } = {}) {
+export async function scanSheetsOf(agents, results, { checkRange, ipNum, ledgerIps = new Set(), hist = () => null, maybeYield = null } = {}) {
   const histOf = typeof hist === 'function' ? hist : (ip) => hist[ip] || null;
+  const pause = typeof maybeYield === 'function' ? maybeYield : async () => {};
   const byAgent = new Map();
-  for (const r of results) { const k = String(r.agent || '').toLowerCase(); if (!byAgent.has(k)) byAgent.set(k, []); byAgent.get(k).push(r); }
+  for (let i = 0; i < results.length; i++) {
+    const r = results[i]; const k = String(r.agent || '').toLowerCase(); if (!byAgent.has(k)) byAgent.set(k, []); byAgent.get(k).push(r);
+    if ((i & 4095) === 4095) await pause();
+  }
   const out = [];
   for (const a of agents) {
-    const list = (byAgent.get(String(a.name || '').toLowerCase()) || []).map((x) => ({ x, n: ipNum(x.ip) })).filter((e) => e.n != null).sort((p, q) => p.n - q.n);
+    const src = byAgent.get(String(a.name || '').toLowerCase()) || [];
+    const list = [];
+    for (let i = 0; i < src.length; i++) { const n = ipNum(src[i].ip); if (n != null) list.push({ x: src[i], n }); if ((i & 4095) === 4095) await pause(); }
+    list.sort((p, q) => p.n - q.n);
+    await pause();
     const nums = list.map((e) => e.n);
     const ranges = (Array.isArray(a.ranges) ? a.ranges : []).map((spec) => ({ spec: String(spec), r: checkRange(spec) })).filter((x) => x.r?.ok);
     const used = new Uint8Array(list.length);
@@ -506,19 +624,24 @@ export function scanSheetsOf(agents, results, { checkRange, ipNum, ledgerIps = n
   const dupRange = new Map(); for (const s of out) dupRange.set(s.range, (dupRange.get(s.range) || 0) + 1);
   const names = uniqueSheetNames(out.map((s) => (dupRange.get(s.range) > 1 ? `${agentText(s.agent)}_${s.range}` : s.range).replace(/\//g, '_')), ['대역 목록', '읽는 법']);
   const summary = [];
-  out.forEach((s, i) => {
+  for (let i = 0; i < out.length; i++) {
+    const s = out[i];
     s.name = names[i];
     let last = 0; let notIn = 0;
-    s.rows = s.ips.map((x) => {
+    s.rows = new Array(s.ips.length);
+    for (let j = 0; j < s.ips.length; j++) {
+      const x = s.ips[j];
       const h = histOf(x.ip) || {};
       const inLedger = ledgerIps.has(x.ip);
       if (!inLedger) notIn++;
       const ls = numOrNull(x.lastSeen) || 0; if (ls > last) last = ls;
-      return [x.ip, x.hostname || null, h.status ? { v: h.status, tone: h.status === 'up' ? 'ok' : 'muted' } : null, (x.openPorts || []).join(' ') || null, (x.services || []).join(' ') || null,
+      s.rows[j] = [x.ip, x.hostname || null, h.status ? { v: h.status, tone: h.status === 'up' ? 'ok' : 'muted' } : null, (x.openPorts || []).join(' ') || null, (x.services || []).join(' ') || null,
         tsText(h.firstSeen), tsText(x.lastSeen || h.lastSeen), agentText(x.agent), inLedger ? '있음' : { v: '없음', tone: 'warn' }];
-    });
+      if ((j & 2047) === 2047) await pause();
+    }
     summary.push([agentText(s.agent), s.range, s.ips.length, notIn, last ? tsText(last) : null]);
-  });
+    await pause();
+  }
   return { sheets: out, summary };
 }
 async function ipScanFile(ctx, { signal }) {
@@ -528,7 +651,13 @@ async function ipScanFile(ctx, { signal }) {
   const { checkRangeSpec } = await import('../ipam/rangeSyntax.js');
   const { ipToNum } = await import('../util/ipv4.js');
   const { createYielder } = await import('../util/timeSlice.js');
-  const dcMap = currentScanDatacenters(ctx.snap.vcenters || []).map;
+  const { scanSettingsLoadError } = await import('../ipam/scanStore.js');
+  const sErr = scanSettingsLoadError();
+  if (sErr) return { state: 'unread', rows: null, note: `IP 스캔 설정을 읽지 못했습니다(${sErr.readError ? '읽기 오류' : '손상'}) — 스캔 엣지를 ‘없음’ 으로 채우지 않았습니다` };
+  const dcm = currentScanDatacenters(ctx.snap.vcenters || []);
+  const inErr = Object.keys(dcm.inputs?.errors || {});
+  if (inErr.length) return { state: 'unread', rows: null, note: `스캔 엣지의 법인 판정 입력(${inErr.join(' · ')})을 읽지 못했습니다 — 스캔 엣지를 ‘없음’ 으로 채우지 않았습니다` };
+  const dcMap = dcm.map;
   const names = new Map(listScanAgents().map((a) => [String(a.name || '').toLowerCase(), a]));
   for (const k of dcMap.keys()) if (!names.has(k)) names.set(k, { name: k, ranges: [] });
   const agents = [...names.entries()].filter(([k]) => String(dcMap.get(k)?.datacenterId || '') === ctx.dcId).map(([, a]) => a);
@@ -538,7 +667,9 @@ async function ipScanFile(ctx, { signal }) {
   const all = await ctx.shared.once('scanList', async () => (await scanResultListAsync(createYielder(10))) || []);
   const results = all.filter((r) => keys.has(String(r.agent || '').toLowerCase()));
   const ledger = await ledgerIps(ctx);
-  const { sheets, summary } = scanSheetsOf(agents, results, { checkRange: (s) => checkRangeSpec(s), ipNum: ipToNum, ledgerIps: ledger, hist: (ip) => ipHistoryEntry(ip) });
+  const { sheets, summary } = await scanSheetsOf(agents, results, { checkRange: (s) => checkRangeSpec(s), ipNum: ipToNum, ledgerIps: ledger, hist: (ip) => ipHistoryEntry(ip), maybeYield: createYielder(10) });
+  // '대장' 대조는 읽은 vCenter 의 대장만 본다 — 못 읽은 vCenter 의 주소는 '없음' 으로 보일 수 있다(그 사실을 밝히고 '일부' 로)
+  const ledgerPartial = ctx.unread.size > 0;
   const head = ['IP', '호스트명', '상태', '열린 포트', '서비스', '처음 관측', '마지막 관측', '수집 엣지', '대장'];
   const tableSheets = [
     { name: '대역 목록', title: `${ctx.corpName} — IP 스캔 대역 목록`, note: `DataCenter ${ctx.dcName} 에 속한 스캔 엣지 ${agents.length}곳 · 대역 이름을 누르면 그 시트로 갑니다`,
@@ -552,7 +683,8 @@ async function ipScanFile(ctx, { signal }) {
     ] },
   ];
   const out = await renderTableWorkbook({ sheets: tableSheets }, { signal });
-  return { state: 'ok', buffer: out.buffer, rows: results.length, note: `스캔 대역 ${sheets.length}개` };
+  return { state: ledgerPartial ? 'partial' : 'ok', buffer: out.buffer, rows: results.length,
+    note: [`스캔 대역 ${sheets.length}개`, ledgerPartial ? `⚠ ‘대장’ 대조는 읽은 vCenter 의 IP 대장만 봤습니다 — 못 읽은 vCenter(${[...ctx.unread.keys()].map((id) => ctx.vcName.get(id)).join(' · ')})의 주소는 ‘없음’ 으로 보일 수 있습니다` : ''].filter(Boolean).join(' · ') };
 }
 
 /* ── 09 백업 (법인) ────────────────────────────────────────────────────────── */
@@ -728,17 +860,17 @@ async function powerData(ctx) {
     const { listDatacenters } = await import('../datacenter/store.js');
     const errors = [];
     let servers = []; let network = []; let storage = [];
-    try { servers = await allMeasuredPower({ hosts: ctx.snap.hosts || [] }); } catch (e) { errors.push(`서버: ${noteText(e)}`); }
+    try { await needRegistry('../idrac/registry.js', '서버 분석(iDRAC)'); servers = await allMeasuredPower({ hosts: ctx.snap.hosts || [] }); } catch (e) { errors.push(`서버: ${noteText(e)}`); }
     try {
       const { listDeviceRows } = await import('../cvp/db.js');
-      const { listServers } = await import('../cvp/registry.js');
+      const { listServers } = await needRegistry('../cvp/registry.js', 'CVP 서버');
       const { corpResolver, rowOwnerOf } = await import('../cvp/overview.js');
       const sv = listServers(); const own = rowOwnerOf(sv); const corp = corpResolver(sv, listDatacenters());
       const r = await listDeviceRows({});
       network = (r.rows || []).filter(own).map((d) => ({ ...d, corp: corp(d.cvpId) }));
     } catch (e) { errors.push(`네트워크: ${noteText(e)}`); }
     try {
-      const { listDevices } = await import('../storage/registry.js');
+      const { listDevices } = await needRegistry('../storage/registry.js', '스토리지 장비');
       const { latestMapByDevice } = await import('../storage/latestSnapshots.js');
       const { localSnapshots } = await import('../storage/store.js');
       const { edgeStorageSnapshots } = await import('../central/storageEdge.js');
@@ -753,12 +885,13 @@ async function powerFile(ctx, edition, { signal }) {
   if (!ctx.dcId) return { state: 'none', note: NO_DC, rows: 0 };
   const { t, errors } = await powerData(ctx);
   const mask = edition === 'admin' ? (v) => v : await addressMask(ctx);
+  const devName = await devNamer(ctx, edition);
   const mine = (x) => String(x?.corpId || '') === ctx.dcId;
   const corpRow = (t.byCorp || []).find(mine) || null;
   const items = [
     ...(t.servers?.items || []).filter(mine).map((x) => ['서버', mask(x.name), numOrNull(x.watts), x.source || null, tsText(x.ts)]),
-    ...(t.network?.items || []).filter(mine).map((x) => ['네트워크', x.name, numOrNull(x.watts), x.basis || x.model || null, tsText(x.ts)]),
-    ...(t.storage?.items || []).filter(mine).map((x) => ['스토리지', x.name, numOrNull(x.watts), x.type || null, tsText(x.ts)]),
+    ...(t.network?.items || []).filter(mine).map((x) => ['네트워크', devName({ name: x.name, host: x.host || '', type: 'cvp', id: x.id || '' }), numOrNull(x.watts), x.basis || x.model || null, tsText(x.ts)]),
+    ...(t.storage?.items || []).filter(mine).map((x) => ['스토리지', devName({ name: x.name, host: x.host || '', type: x.type || '', id: x.id || '' }), numOrNull(x.watts), x.type || null, tsText(x.ts)]),
   ];
   const r = await tableFile([
     { name: '전력 합계', run: () => ({ title: `${ctx.corpName} — 소비 전력 합계`, note: `${errors.length ? `⚠ 일부 못 읽음(${errors.join(' · ')}) — 합계는 읽은 것만` : '읽은 장비의 실측 합'} · vCenter 추정 전력은 합계에 넣지 않습니다(전체 소비 전력 화면과 같은 규칙)`,
@@ -776,7 +909,7 @@ async function powerFile(ctx, edition, { signal }) {
  */
 export async function readmeFile(ctx, edition, files, changes, prevCounts, { signal } = {}) {
   const { STATE_TEXT } = await import('./mailHtml.js');
-  const toneOf = (st) => (st === 'ok' ? 'ok' : st === 'partial' || st === 'oversize' ? 'warn' : st === 'unread' ? 'bad' : 'muted');
+  const toneOf = (st) => (st === 'ok' ? 'ok' : st === 'partial' || st === 'oversize' || st === 'stale' ? 'warn' : st === 'unread' ? 'bad' : 'muted');
   const toc = files.map((f) => [f.name, fileOf(f.key)?.label || '', { v: STATE_TEXT[f.state] || f.state, tone: toneOf(f.state) }, numOrNull(f.rows), numOrNull(prevCounts?.[f.fileKey || f.key]), fileOf(f.key)?.src || null, f.note || null]);
   const chRows = changes ? [
     ['새 VM', changes.vmAdded.length, changes.vmAdded.slice(0, 200).join('; ') || null],
@@ -784,7 +917,11 @@ export async function readmeFile(ctx, edition, files, changes, prevCounts, { sig
     ['새 호스트', changes.hostAdded.length, changes.hostAdded.join('; ') || null],
     ['없어진 호스트', changes.hostRemoved.length, changes.hostRemoved.join('; ') || null],
   ] : [];
-  const bad = files.filter((f) => ['unread', 'partial', 'oversize'].includes(f.state)).map((f) => [f.name, { v: STATE_TEXT[f.state], tone: toneOf(f.state) }, f.note || null]);
+  const bad = [
+    ...files.filter((f) => BAD_STATES.includes(f.state)).map((f) => [f.name, { v: STATE_TEXT[f.state], tone: toneOf(f.state) }, f.note || null]),
+    ...[...(ctx.stale || new Map())].map(([id, st]) => [`vCenter ${ctx.vcName.get(id) || id}`, { v: STATE_TEXT.stale, tone: 'warn' }, `${STALE_TEXT[st.reason] || st.reason}${st.since ? ` · ${localStamp(st.since)}` : ''} — 이 vCenter 의 값은 그때의 값입니다`]),
+    ...(ctx.disabledVcs || []).map((v) => [`vCenter ${v.name || v.id}`, { v: '비활성(뺌)', tone: 'muted' }, '비활성 vCenter 라 이 법인 파일에 넣지 않았습니다(부분 합이 아닙니다)']),
+  ];
   const adminOnly = FILES.filter((f) => f.adminParts).map((f) => [f.name, f.adminParts, edition === 'admin' ? { v: '넣음', tone: 'ok' } : { v: '뺌 · 가림', tone: 'muted' }]);
   const vcLine = ctx.vcs.length ? `vCenter ${ctx.vcs.map((v) => v.name || v.id).join(' · ')}` : 'vCenter 없음';
   const sheets = [
@@ -792,7 +929,7 @@ export async function readmeFile(ctx, edition, files, changes, prevCounts, { sig
       head: ['파일', '내용', '상태', '줄 수', '지난 발송 줄 수', '출처(포탈 메뉴)', '비고'], rows: toc, freezeCols: 1 },
     { name: '지난주와 달라진 것', title: '지난 발송과 달라진 것', note: changes ? `지난 발송 ${localStamp(changes.since)} 와 비교${changes.skippedVcs?.length ? ` · 비교하지 않은 vCenter(이번에 못 읽음 · 법인에서 빠짐): ${changes.skippedVcs.join(' · ')}` : ''}` : '지난 발송 기록이 없어 다음 회차부터 적습니다.',
       head: ['구분', '수', '이름'], rows: chRows, empty: '비교할 지난 발송 기록이 없습니다.' },
-    { name: '못 읽은 자료', title: '못 읽었거나 뺀 자료', note: '0 으로 채우거나 지난주 값을 대신 넣지 않았습니다.', head: ['파일', '상태', '사유'], rows: bad, empty: '못 읽은 자료가 없습니다.' },
+    { name: '못 읽은 자료', title: '못 읽었거나 뺀 자료 · 오래된 값', note: '0 으로 채우거나 지난주 값을 대신 넣지 않았습니다. ‘오래된 값’ 은 그 vCenter 의 마지막 수신 값입니다.', head: ['파일 · vCenter', '상태', '사유'], rows: bad, empty: '못 읽은 자료가 없습니다.' },
     { name: '판본 안내', title: `이 파일은 ${EDITION_TEXT[edition]}입니다`, note: '하드웨어(iDRAC) 정보와 주소로 된 서버 이름은 판본이 ‘관리자’ 인 담당자에게만 보냅니다.', head: ['파일', '관리자 판본에만 들어가는 것', '이 파일'], rows: adminOnly },
     { name: '읽는 법', title: '읽는 법', head: ['표기', '뜻'], freezeCols: 0, rows: [
       ['—', '값을 읽지 못했거나 값이 없습니다. 0 이 아닙니다.'],
@@ -813,7 +950,7 @@ export function inventoryMarks(ctx, prev = null) {
   const pick = (list) => Object.fromEntries(list.filter((x) => x && x.id && !x.template).map((x) => [String(x.id), String(x.name || x.id).slice(0, 120)]));
   const vcs = {};
   for (const vc of ctx.vcs) {
-    if (ctx.unread.has(vc.id)) { if (prev?.vcs?.[vc.id]) vcs[vc.id] = prev.vcs[vc.id]; continue; }
+    if (ctx.unread.has(vc.id) || ctx.stale?.has(vc.id)) { if (prev?.vcs?.[vc.id]) vcs[vc.id] = prev.vcs[vc.id]; continue; }
     vcs[vc.id] = { vms: pick(ctx.vms.filter((v) => v.vcenterId === vc.id)), hosts: pick(ctx.hosts.filter((h) => h.vcenterId === vc.id)) };
   }
   return { at: ctx.now, vcs };
@@ -842,12 +979,12 @@ export function diffMarks(prev, cur, unread = new Set()) {
 /* ── 법인 하나: 파일 전부 ─────────────────────────────────────────────────── */
 /** 파일 빌더 — perVc: vCenter 마다 · edition: 판본마다(일반 판본은 관리자 전용 부분을 빼거나 가린다). */
 const BUILDERS = Object.freeze({
-  vm: { fn: (ctx, vc, _e, o) => vmFile(ctx, vc, o), perVc: true },
+  vm: { fn: (ctx, vc, e, o) => vmFile(ctx, vc, e, o), perVc: true, edition: true },
   host: { fn: (ctx, vc, e, o) => hostFile(ctx, vc, e, o), perVc: true, edition: true },
   phys: { fn: (ctx, _vc, e, o) => physFile(ctx, e, o), edition: true },
   gpu: { fn: (ctx) => gpuFile(ctx) },
-  storage: { fn: (ctx, _vc, _e, o) => storageFile(ctx, o) },
-  network: { fn: (ctx, _vc, _e, o) => networkFile(ctx, o) },
+  storage: { fn: (ctx, _vc, e, o) => storageFile(ctx, e, o), edition: true },
+  network: { fn: (ctx, _vc, e, o) => networkFile(ctx, e, o), edition: true },
   ipLedger: { fn: (ctx, vc, _e, o) => ipLedgerFile(ctx, vc, o), perVc: true },
   ipScan: { fn: (ctx, _vc, _e, o) => ipScanFile(ctx, o) },
   backup: { fn: (ctx, _vc, _e, o) => backupFile(ctx, o) },
@@ -865,6 +1002,9 @@ export const BUILDER_KEYS = Object.freeze(Object.keys(BUILDERS));
  */
 export async function buildCorpFiles(ctx, editions, { signal = null, prevMarks = null, prevCounts = null, onStep = null } = {}) {
   const on = ctx.settings.files || {};
+  // 반증 2회차 N10: vCenter 이름 앞 40자가 같으면 압축 파일 안 이름이 겹쳐 회차 전체가 던졌다 — 겹치면 꼬리(_2 · _3)를 붙인다.
+  const usedNames = new Set();
+  const uniqName = (n) => { let out = n; let i = 2; while (usedNames.has(out.toLowerCase())) out = n.replace(/\.xlsx$/, `_${i++}.xlsx`); usedNames.add(out.toLowerCase()); return out; };
   const perEd = Object.fromEntries(editions.map((e) => [e, []]));
   const aborted = () => { if (signal?.aborted) throw Object.assign(new Error('멈춤'), { code: 'aborted' }); };
   const run = async (key, vc, edition) => {
@@ -880,7 +1020,7 @@ export async function buildCorpFiles(ctx, editions, { signal = null, prevMarks =
     const meta = fileOf(key); const b = BUILDERS[key];
     const targets = b.perVc ? (ctx.vcs.length ? ctx.vcs : [null]) : [null];
     for (const vc of targets) {
-      const name = vc ? vcFileName(meta.name, vc, ctx.multi) : meta.name;
+      const name = uniqName(vc ? vcFileName(meta.name, vc, ctx.multi) : meta.name);
       const fileKey = vc ? `${key}@${vc.id}` : key;
       const base = { key, fileKey, name, vcId: vc?.id || null };
       let shared = null;
@@ -896,25 +1036,34 @@ export async function buildCorpFiles(ctx, editions, { signal = null, prevMarks =
     }
   }
   const marks = inventoryMarks(ctx, prevMarks);
-  const changes = diffMarks(prevMarks, marks, new Set(ctx.unread.keys()));
+  const changes = diffMarks(prevMarks, marks, notCurrentIds(ctx));
   if (changes) changes.skippedVcs = changes.skippedVcs.map((id) => ctx.vcName.get(id) || id);
-  const out = {}; const kpis = {}; const counts = {};
+  const out = {}; const kpis = {};
   const phys = await physData(ctx).catch(() => null);
   const readSet = new Set(readVcs(ctx).map((v) => v.id));
   for (const e of editions) {
     const files = perEd[e];
-    out[e] = [await readmeFile(ctx, e, files, changes, prevCounts?.[e] || null, { signal }), ...files];
+    out[e] = files;
     // KPI — 그 판본의 파일로 센다(반증 F7). 만들지 못한 · 해당 없는 자료는 '—'.
-    const sumMade = (k) => { const fs = files.filter((f) => f.key === k && (f.state === 'ok' || f.state === 'partial')); return fs.length ? fs.reduce((n, f) => n + (numOrNull(f.rows) || 0), 0) : null; };
+    const sumMade = (k) => { const fs = files.filter((f) => f.key === k && MADE_STATES.includes(f.state)); return fs.length ? fs.reduce((n, f) => n + (numOrNull(f.rows) || 0), 0) : null; };
     kpis[e] = {
       vms: readSet.size ? ctx.vms.filter((v) => readSet.has(v.vcenterId)).length : null,
       hosts: readSet.size ? ctx.hosts.filter((h) => readSet.has(h.vcenterId)).length : null,
-      bareMetal: phys ? phys.bm.length : null,
+      bareMetal: phys && !phys.serversErr ? phys.bm.length : null,
       physical: e === 'admin' && phys && !phys.serversErr ? phys.servers.length : null,
       scanUp: sumMade('ipScan'), ledger: sumMade('ipLedger'),
       partial: ctx.unread.size > 0, unreadVcs: [...ctx.unread.keys()].map((id) => ctx.vcName.get(id) || id),
+      staleVcs: [...(ctx.stale || new Map())].map(([id, st]) => ({ name: ctx.vcName.get(id) || id, reason: st.reason, since: st.since ?? null })),
+      disabledVcs: (ctx.disabledVcs || []).map((v) => v.name || v.id),
     };
-    counts[e] = Object.fromEntries(files.filter((f) => f.state === 'ok' || f.state === 'partial').map((f) => [f.fileKey, numOrNull(f.rows)]));
   }
-  return { editions: out, kpis, marks, changes, counts };
+  // README 는 압축 묶기 뒤에(첨부에서 뺀 파일의 상태가 들어가게 — 반증 2회차 N11). 내려받기는 뺀 파일이 없으니 그대로 부른다.
+  const readme = (edition, files) => readmeFile(ctx, edition, files, changes, prevCounts?.[edition] || null, { signal });
+  return { editions: out, kpis, marks, changes, readme };
 }
+/** 만든(첨부에 들어가는) 파일의 상태 — 오래된 값도 만든 파일이다. */
+export const MADE_STATES = Object.freeze(['ok', 'partial', 'stale']);
+/** 00 README · 메일 본문의 '못 읽었거나 뺀 자료' 에 드는 상태. */
+export const BAD_STATES = Object.freeze(['unread', 'partial', 'oversize', 'stale']);
+/** 다음 회차 '지난 발송 줄 수' — 실제로 보낸(첨부에 든) 파일만(뺀 파일의 줄 수를 지난 발송으로 남기지 않는다 · 반증 2회차 N11). */
+export const countsOf = (files) => Object.fromEntries((files || []).filter((f) => f.key !== 'readme' && MADE_STATES.includes(f.state)).map((f) => [f.fileKey || f.key, numOrNull(f.rows)]));

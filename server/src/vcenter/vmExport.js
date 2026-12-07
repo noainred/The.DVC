@@ -244,7 +244,8 @@ const nameCmp = (a, b) => String(a.name).localeCompare(String(b.name));
 export async function buildVmExportTable(vcenterId, sel) {
   const now = sel.now ?? Date.now();
   const maybeYield = sel.maybeYield || (async () => {});
-  const snap = store.get();
+  // sel.snap: 호출부가 이미 쥔 스냅샷(인프라 자산 메일 — 한 회차의 파일들이 같은 시점을 보게). 없으면 지금 스냅샷(화면 · 내보내기 라우트는 그대로).
+  const snap = sel.snap || store.get();
   const vc = (snap.vcenters || []).find((v) => v.id === vcenterId) || { id: vcenterId };
   const vcName = vc.name || vcenterId;
   const invNc = inventoryNotCurrent(vc, snap);

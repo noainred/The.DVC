@@ -17,9 +17,12 @@ const C = Object.freeze({ ink: '#0F172A', dim: '#475569', line: '#E5E9F0', borde
   okFg: '#15803D', warnBg: '#FFF8E6', warnFg: '#6B4A00', warnLine: '#F0C36D', badFg: '#991B1B' });
 
 export const STATE_TEXT = Object.freeze({
-  ok: '정상', partial: '일부 못 읽음', unread: '못 읽음', off: '설정에서 끔', none: '해당 없음', oversize: '크기 때문에 뺌',
+  ok: '정상', partial: '일부 못 읽음', unread: '못 읽음', off: '설정에서 끔', none: '해당 없음', oversize: '크기 때문에 뺌', stale: '오래된 값',
 });
-const STATE_COLOR = Object.freeze({ ok: C.okFg, partial: C.warnFg, unread: C.badFg, off: C.dim, none: C.dim, oversize: C.badFg });
+const STATE_COLOR = Object.freeze({ ok: C.okFg, partial: C.warnFg, unread: C.badFg, off: C.dim, none: C.dim, oversize: C.badFg, stale: C.warnFg });
+/** '못 읽었거나 뺀 자료' 에 드는 상태(build.js BAD_STATES 와 같다 — build 가 이 파일을 불러 순환을 피해 두 벌 · 시험이 대조). */
+export const BAD_STATES = Object.freeze(['unread', 'partial', 'oversize', 'stale']);
+const STALE_WHY = Object.freeze({ maintenance: '점검 중', unreachable: '수집 실패 — 마지막 정상 값', stale: '엣지 보고 끊김 — 마지막으로 받은 값' });
 
 const nText = (v) => { const n = numOrNull(v); return n == null ? '—' : n.toLocaleString('en-US'); };
 const th = (t, w = '') => `<th style="text-align:left;padding:7px 10px;background:${C.head};color:#334155;font-size:12px;white-space:nowrap;border-bottom:1px solid ${C.border};${w}">${esc(t)}</th>`;
@@ -51,10 +54,12 @@ export function renderCorpMail(m) {
   // 칸은 inline-block(폭 31% · 최소 100px) — 좁은 화면에서 줄바꿈된다(표 칸이면 6칸이 한 줄에 눌린다 — 400px 렌더 확인).
   const kpiHtml = kp.map(([l, v]) => `<div style="display:inline-block;vertical-align:top;box-sizing:border-box;width:31%;min-width:100px;margin:0 1.5% 8px 0;padding:8px 10px;border:1px solid ${C.border};border-radius:6px;"><div style="font-size:11.5px;color:${C.dim};white-space:nowrap;">${esc(l)}</div><div style="font-size:19px;font-weight:700;color:${C.ink};">${esc(v)}</div></div>`).join('');
   const rowsHtml = files.map((f) => {
-    const zipped = inZip.has(f.fileKey || f.key) ? '' : (f.state === 'ok' || f.state === 'partial') ? ' · 다른 조각' : '';
+    const zipped = inZip.has(f.fileKey || f.key) ? '' : ['ok', 'partial', 'stale'].includes(f.state) ? ' · 다른 조각' : '';
     return `<tr>${td(esc(f.name))}${td(esc(nText(f.rows)), 'text-align:right;')}${td(`<span style="color:${STATE_COLOR[f.state] || C.dim};font-weight:600;white-space:nowrap;">${esc(STATE_TEXT[f.state] || f.state)}</span>${esc(zipped)}`)}${td(esc(f.note || ''), `color:${C.dim};`)}</tr>`;
   }).join('');
-  const bad = files.filter((f) => ['unread', 'partial', 'oversize'].includes(f.state));
+  const bad = files.filter((f) => BAD_STATES.includes(f.state));
+  const staleVcs = Array.isArray(k.staleVcs) ? k.staleVcs : [];
+  const disabledVcs = Array.isArray(k.disabledVcs) ? k.disabledVcs : [];
   const ch = m.changes;
   const changeRows = ch ? [
     ['새 VM', ch.vmAdded], ['없어진 VM', ch.vmRemoved], ['새 호스트', ch.hostAdded], ['없어진 호스트', ch.hostRemoved],
@@ -62,7 +67,7 @@ export function renderCorpMail(m) {
   const inner = `
 <div style="font-size:19px;font-weight:700;color:${C.ink};">${esc(m.corpName)} 법인 인프라 자산 목록${m.parts > 1 ? ` <span style="font-size:14px;color:${C.dim};">(${m.part}/${m.parts})</span>` : ''}</div>
 <div style="color:${C.dim};font-size:12.5px;margin-top:4px;line-height:1.6;">기준 ${esc(localStamp(m.at))} (포탈 시각) · ${(m.vcNames || []).length ? `vCenter ${esc(m.vcNames.join(' · '))}` : 'vCenter 없음'} · ${esc(EDITION_TEXT[m.edition] || '')}${m.manual ? ' · 관리자가 보낸 수동 발송' : ''}<br>
-첨부 ${esc(m.zipName)} (${(m.zipBytes / 1048576).toFixed(1)} MB · 엑셀 ${inZip.size}개). 먼저 00_README_요약.xlsx 를 여십시오.${k.partial ? `<br><span style="color:${C.warnFg};">인벤토리를 못 읽은 vCenter(${esc((k.unreadVcs || []).join(' · '))})는 이번 목록에 없습니다 — 0 이 아닙니다.</span>` : ''}</div>
+첨부 ${esc(m.zipName)} (${(m.zipBytes / 1048576).toFixed(1)} MB · 엑셀 ${inZip.size}개). 먼저 00_README_요약.xlsx 를 여십시오.${k.partial ? `<br><span style="color:${C.warnFg};">인벤토리를 못 읽은 vCenter(${esc((k.unreadVcs || []).join(' · '))})는 이번 목록에 없습니다 — 0 이 아닙니다.</span>` : ''}${staleVcs.length ? `<br><span style="color:${C.warnFg};">오래된 값의 vCenter: ${esc(staleVcs.map((v) => `${v.name}(${STALE_WHY[v.reason] || v.reason}${v.since ? ` · ${localStamp(v.since)}` : ''})`).join(' · '))} — 그 vCenter 의 값은 그때의 값입니다.</span>` : ''}${disabledVcs.length ? `<br>비활성 vCenter(${esc(disabledVcs.join(' · '))})는 넣지 않았습니다.` : ''}</div>
 <div style="margin-top:14px;font-size:0;">${kpiHtml}</div>
 ${ch ? `<div style="font-size:14px;font-weight:700;margin:16px 0 6px;color:${C.ink};">지난 발송(${esc(localStamp(ch.since))})과 달라진 것</div>
 <table width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;border:1px solid ${C.border};">${changeRows}</table>` : `<div style="color:${C.dim};font-size:12.5px;margin-top:14px;">지난 발송 기록이 없어 달라진 것은 다음 회차부터 적습니다.</div>`}
@@ -74,6 +79,9 @@ ${bad.length ? `<div style="margin-top:14px;border:1px solid ${C.warnLine};backg
   const text = [
     `${m.corpName} 법인 인프라 자산 목록${m.parts > 1 ? ` (${m.part}/${m.parts})` : ''}`,
     `기준 ${localStamp(m.at)} · ${EDITION_TEXT[m.edition] || ''} · 첨부 ${m.zipName}`,
+    ...(k.partial ? [`인벤토리를 못 읽은 vCenter(${(k.unreadVcs || []).join(' · ')})는 이번 목록에 없습니다 — 0 이 아닙니다.`] : []),
+    ...(staleVcs.length ? [`오래된 값의 vCenter: ${staleVcs.map((v) => `${v.name}(${STALE_WHY[v.reason] || v.reason}${v.since ? ` · ${localStamp(v.since)}` : ''})`).join(' · ')}`] : []),
+    ...(disabledVcs.length ? [`비활성 vCenter(${disabledVcs.join(' · ')})는 넣지 않았습니다.`] : []),
     '',
     ...kp.map(([l, v]) => `${l}: ${v}`),
     '',

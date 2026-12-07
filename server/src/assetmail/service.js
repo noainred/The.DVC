@@ -4,29 +4,34 @@
  *
  * ── 지키는 것(스토리지 사용량 메일 storage/usageMail.js · 아이실론 종합 메일과 같은 틀) ─────────────────────────────
  *  · **중앙만 보낸다** — 엣지는 틱을 돌지 않는다(메일 주소를 엣지에 퍼뜨리지 않는다).
- *  · 회차는 한 번만 — 처리한 회차(lastSlot)를 **만들기 전에** 상태 파일에 남긴다(보내는 중 재시작해도 두 번 보내지 않는다 —
- *    대신 그 회차는 일부만 보냈을 수 있다. 기록에 '중단' 으로 남는다). 놓친 회차는 몰아서 보내지 않는다(놓침으로 기록).
- *  · 설정 파일(asset-mail.json)을 못 읽으면 저장을 거절하고(409) 정기 발송도 하지 않는다 — 손상본 위에 기본값을 덮어 담당자 목록이
- *    조용히 사라지지 않게(손상본은 `.corrupt.<시각>` 로 보존).
+ *  · 회차는 한 번만 — 처리한 회차(lastSlot)를 **만들기 전에** 상태 파일에 남긴다(보내는 중 재시작해도 두 번 보내지 않는다).
+ *    도는 동안은 진행 표지(running — 보낸 통 수)를 상태 파일에 남기고, 재시작 뒤 처음 읽을 때 그 표지를 '중단(재시작)' 기록으로 바꾼다(반증 2회차 N12).
+ *    놓친 회차는 몰아서 보내지 않는다(놓침으로 기록). 다른 회차가 도는 동안 온 예약 회차는 미뤘다가 끝난 뒤 보낸다(반증 2회차 N9 — '놓침' 이 아니다).
+ *  · 설정 파일(asset-mail.json)은 공용 로더(util/jsonFileLoad.js — 읽기 오류는 원본을 두고 다시 읽음 · 손상은 보존본 · 서비스 점검 등재)로 읽는다.
+ *    로드 오류 중에는 조회 503 · 저장 409 · 발송 건너뜀. 저장은 화면이 연 판의 표지(rev)와 지금 판이 같을 때만(반증 2회차 N1 — 잠깐 못 읽은 동안 연 화면이
+ *    기본값 위에서 저장해 담당자 목록을 지웠다).
+ *  · 법인(DataCenter) 등록부를 못 읽으면 보내지 않는다(반증 2회차 N2 — 'DataCenter 지정 없음' 구조로 나가고 법인 담당자가 조용히 빠졌다).
  *  · 기록(상태 파일 · 화면)에는 주소를 남기지 않는다 — 개수만. 주소는 설정 조회(관리자 · 전체 범위)에만 있다.
- *  · 한 회차는 메일이 많다(법인 × 판본 × 조각 + 요약). 공용 메일의 시간당 한도(mail/settings rateLimitPerHour)를 넘으면 공용 서비스가
- *    건너뛰므로, 보내기 전에 한도 여유를 보고 **기다렸다 보낸다**(RATE_RESERVE 통은 알림 몫으로 남긴다 · 최대 RATE_WAIT_MAX_MS). 그래도 자리가
- *    안 나면 그 메일은 'rate-limit' 으로 기록한다(조용히 버리지 않는다).
- *  · 회차 하나는 한 번에 하나(_running) — 예약 틱 · '지금 보내기' 가 겹치면 뒤의 것은 '이미 진행 중' 으로 돌려준다.
+ *  · 한 회차는 메일이 많다(법인 × 판본 × 조각 + 요약). 공용 메일의 시간당 한도를 넘으면 공용 서비스가 건너뛰므로, 보내기 전에 한도 여유를 보고
+ *    **기다렸다 보낸다**(자동 발송 대기열 · RATE_RESERVE 통은 알림 몫 · 최대 RATE_WAIT_MAX_MS). 한도로 건너뛴 메일(code 'rate-limit')은 다시 기다렸다 보낸다 —
+ *    '메일 꺼짐' 으로 회차를 멈추지 않는다(반증 2회차 N8). 그래도 자리가 안 나면 그 메일은 'rate-limit' 으로 기록한다(조용히 버리지 않는다).
+ *  · 법인 하나가 실패해도(파일 · 묶기 · 보내기) 다른 법인은 보낸다(반증 2회차 N10).
  */
-import fs from 'node:fs';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { config } from '../config.js';
 import { store } from '../store.js';
-import { atomicWriteFileSync, preserveCorrupt, safeLoadText } from '../util/atomicWrite.js';
+import { atomicWriteFileSync } from '../util/atomicWrite.js';
+import { makeJsonFileLoader, makeJsonFileReader } from '../util/jsonFileLoad.js';
 import { registerStateFile } from '../util/stateFiles.js';
 import { zipManyAsync } from '../util/zip.js';
 import { fileStamp } from '../util/dayKey.js';
 import { sendPortalMail, mailStatus } from '../mail/service.js';
 import { load as loadMailCfg } from '../mail/settings.js';
+import { listDatacenters, getDatacenterAssign, datacentersLoadError } from '../datacenter/store.js';
 import { planDigestTick, nextDigestSlots, slotLabel } from '../isidu/digestRules.js';
 import { settingsOf, normalizeSettings, planDeliveries, plannedMailCount, packParts, zipNameOf, scheduleOf, corpsOf, MAIL_KIND, HISTORY_MAX, PART_MAX_BYTES, EDITIONS } from './rules.js';
-import { corpContext, buildCorpFiles, noteText } from './build.js';
+import { corpContext, buildCorpFiles, noteText, countsOf } from './build.js';
 import { renderCorpMail, renderSummaryMail } from './mailHtml.js';
 
 registerStateFile('asset-mail-state.json');
@@ -38,6 +43,8 @@ export const RATE_RESERVE = 10;
 export const RATE_WAIT_MAX_MS = 75 * 60_000;
 const RATE_POLL_MS = 30_000;
 const ZIP_MIME = 'application/zip';
+/** README 를 만들기 전에 크기로 뺄 파일을 정할 때 README 몫으로 남기는 바이트(README 는 보통 13~20KB). */
+const README_RESERVE = 96 * 1024;
 
 const isEdge = () => !!(config.agent?.centralUrl && config.agent?.centralToken);
 const errText = (e) => noteText(e);
@@ -47,76 +54,92 @@ const MISSED_TEXT = {
   clock: '서버 시계가 뒤로 가 처리 기록을 지금으로 다시 잡았습니다.',
 };
 
-/* ── 설정 ───────────────────────────────────────────────────────────── */
+/* ── 설정(공용 로더) ─────────────────────────────────────────────────── */
+const SETTINGS_LABEL = '인프라 자산 주간 메일 설정(일정 · 담당자 — asset-mail.json) — 확정하면 기본값(꺼짐 · 담당자 없음)으로 저장됩니다';
+const _file = makeJsonFileLoader(FILE, {
+  label: SETTINGS_LABEL, ownerOnly: true, tag: 'asset-mail',
+  confirm: () => { atomicWriteFileSync(FILE(), JSON.stringify(settingsOf(null), null, 2), { mode: 0o600 }); _cfg = null; _file.saved(); },
+});
 let _cfg = null;
-let _loadErr = null;
+/** 지금 설정. 읽기 오류 동안은 기본값을 돌려주되 기억하지 않는다(간격 뒤 다시 읽는다) — 호출부는 assetMailLoadError() 로 먼저 거른다. */
 export function loadAssetMailSettings() {
-  if (_cfg) return _cfg;
-  try {
-    const raw = JSON.parse(fs.readFileSync(FILE(), 'utf8'));
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('형식 오류');
-    _cfg = settingsOf(raw); _loadErr = null;
-  } catch (e) {
-    if (e?.code === 'ENOENT') { _cfg = settingsOf(null); _loadErr = null; return _cfg; }
-    // 반증 F12: 손상(형식 오류)만 손상본으로 옮기고 굳힌다. 읽기 오류(EACCES · EIO …)는 멀쩡한 파일일 수 있어 옮기지 않고,
-    //   기억하지 않아 다음 조회에 다시 읽는다 — 그동안 저장 · 발송은 409 · 건너뜀(빈 담당자로 덮어쓰지 않는다).
-    const corrupt = e instanceof SyntaxError || e?.message === '형식 오류';
-    if (corrupt) preserveCorrupt(FILE(), e?.message);
-    _loadErr = { at: Date.now(), reason: safeLoadText(e) || '사유 미상', transient: !corrupt };
-    console.warn(`[asset-mail] 설정 파일을 읽지 못했습니다(${corrupt ? '손상본 보존 — ' : '읽기 오류 — 다시 시도 · '}저장 · 정기 발송 중지): ${_loadErr.reason}`);
-    if (!corrupt) return settingsOf(null);
-    _cfg = settingsOf(null);
-  }
+  if (_cfg && !_file.recheckDue()) return _cfg;
+  const r = _file.load();
+  if (r.kind === 'read-error') return settingsOf(null);
+  _cfg = settingsOf(r.kind === 'ok' ? r.value : null);
   return _cfg;
 }
-export const assetMailLoadError = () => { if (_loadErr?.transient) { _loadErr = null; _cfg = null; } loadAssetMailSettings(); return _loadErr; };
+/** 설정 파일 로드 오류 표지({ reason, at, readError }) 또는 null. */
+export function assetMailLoadError() { loadAssetMailSettings(); return _file.marker(); }
+/** 저장 거절(409 settings-unreadable) 또는 null. */
+export function assetMailSaveRefusal() { loadAssetMailSettings(); return _file.refusal('인프라 자산 주간 메일 설정'); }
+/** 설정 판의 표지 — 화면이 연 판과 저장 직전의 판이 같은지 본다(반증 2회차 N1). */
+export function settingsRev(s) { return createHash('sha256').update(JSON.stringify(s ?? null)).digest('hex').slice(0, 16); }
 
-/** 지금 있는 법인(DataCenter 마다 + DataCenter 지정 없는 vCenter 마다 — rules.corpsOf). 등록부를 못 읽으면 vCenter 마다 하나(빠뜨리지 않는다). */
-export async function corpListAsync(snap = store.get()) {
+/** 법인 등록부(DataCenter) 로드 오류 표지 또는 null. */
+export function corpRegistryError() { try { return datacentersLoadError(); } catch (e) { return { reason: errText(e), readError: true }; } }
+/** 지금 있는 법인(DataCenter 마다 + DataCenter 지정 없는 vCenter 마다 — rules.corpsOf). 등록부를 못 읽었으면 error(법인 목록을 지어내지 않는다). */
+export function corpState(snap = store.get()) {
+  const error = corpRegistryError();
+  if (error) return { corps: [], assign: {}, error };
   let dcs = []; let assign = {};
-  try { const D = await import('../datacenter/store.js'); dcs = D.listDatacenters() || []; assign = D.getDatacenterAssign() || {}; } catch { dcs = []; assign = {}; }
-  return { corps: corpsOf(snap?.vcenters || [], dcs, assign), assign };
+  try { dcs = listDatacenters() || []; assign = getDatacenterAssign() || {}; } catch (e) { return { corps: [], assign: {}, error: { reason: errText(e), readError: true } }; }
+  return { corps: corpsOf(snap?.vcenters || [], dcs, assign), assign, error: null };
 }
-let _dcMod = null;
-import('../datacenter/store.js').then((m) => { _dcMod = m; }).catch(() => {});
-/** 동기판(라우트 · 상태) — 모듈이 아직 안 올라왔으면 DataCenter 없이(vCenter 마다). */
-export function corpList(snap = store.get()) {
-  let dcs = []; let assign = {};
-  try { if (_dcMod) { dcs = _dcMod.listDatacenters() || []; assign = _dcMod.getDatacenterAssign() || {}; } } catch { dcs = []; assign = {}; }
-  return corpsOf(snap?.vcenters || [], dcs, assign);
-}
+/** 법인 목록만(등록부 오류면 빈 목록 — 쓰는 쪽은 corpState().error 를 먼저 본다). */
+export function corpList(snap = store.get()) { return corpState(snap).corps; }
 
-/** 저장(관리자). @returns {{ok:true, settings}|{ok:false, status, error, field?}} */
-export function saveAssetMailSettings(input, now = Date.now()) {
-  loadAssetMailSettings();
-  if (_loadErr) return { ok: false, status: 409, error: '설정 파일을 읽지 못해 저장하지 않았습니다 — 손상본(asset-mail.json.corrupt.*)을 확인하세요.' };
-  const r = normalizeSettings(input, _cfg, now, { knownCorpIds: new Set(corpList().map((c) => c.id)) });
+/** 저장(관리자). rev = 화면이 연 판의 표지. @returns {{ok:true, settings, rev}|{ok:false, status, error, code?, field?}} */
+export function saveAssetMailSettings(input, now = Date.now(), { rev = undefined } = {}) {
+  const refusal = assetMailSaveRefusal();
+  if (refusal) return { ok: false, status: 409, code: refusal.code, error: refusal.reason };
+  const cur = loadAssetMailSettings();
+  // 판 표지는 늘 본다(없으면 거절) — 라우트가 아닌 호출부도 '연 판' 위에서만 쓴다(반증 2회차 N1 재현은 서비스 함수를 직접 불렀다).
+  if (typeof rev !== 'string' || rev !== settingsRev(cur)) {
+    return { ok: false, status: 409, code: 'settings-changed', error: '화면을 연 뒤 설정이 바뀌었습니다(다른 관리자가 저장했거나 파일을 다시 읽었습니다) — 새로 불러온 뒤 다시 저장하세요.' };
+  }
+  const cs = corpState();
+  if (cs.error) return { ok: false, status: 503, code: 'registryUnreadable', error: '법인(DataCenter) 등록부를 읽지 못해 담당자의 법인을 확인할 수 없습니다 — 저장하지 않았습니다.' };
+  const r = normalizeSettings(input, cur, now, { knownCorpIds: new Set(cs.corps.map((c) => c.id)) });
   if (r.error) return { ok: false, status: 400, error: r.error, field: r.field };
   atomicWriteFileSync(FILE(), JSON.stringify(r.settings, null, 2), { mode: 0o600 });
-  _cfg = r.settings;
-  return { ok: true, settings: r.settings };
+  _cfg = r.settings; _file.saved();
+  return { ok: true, settings: r.settings, rev: settingsRev(r.settings) };
 }
 
-/* ── 상태(회차 · 기록 · 지난 발송 표식) ────────────────────────────────── */
+/* ── 상태(회차 · 기록 · 지난 발송 표식 · 진행 표지) ─────────────────────── */
+const _stateReader = makeJsonFileReader(STATE_FILE, { tag: 'asset-mail' });
 let _state = null;
+let _stateErr = null;   // 읽기 오류(원본은 그대로) — 그동안 상태를 쓰지 않는다(덮어쓰면 처리한 회차 · 기록을 잃는다)
+function freshState() { return { lastSlot: null, lastSentAt: null, history: [], marks: {}, counts: {}, running: null }; }
 function state() {
-  if (_state) return _state;
-  try {
-    const raw = JSON.parse(fs.readFileSync(STATE_FILE(), 'utf8'));
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('형식 오류');
-    const num = (v) => (Number.isFinite(Number(v)) && v !== null && v !== '' ? Number(v) : null);
-    _state = { lastSlot: num(raw.lastSlot), lastSentAt: num(raw.lastSentAt),
-      history: (Array.isArray(raw.history) ? raw.history : []).filter((h) => h && typeof h === 'object').slice(0, HISTORY_MAX),
-      marks: raw.marks && typeof raw.marks === 'object' && !Array.isArray(raw.marks) ? raw.marks : {},
-      counts: raw.counts && typeof raw.counts === 'object' && !Array.isArray(raw.counts) ? raw.counts : {} };
-  } catch (e) {
-    if (e?.code !== 'ENOENT') { preserveCorrupt(STATE_FILE(), e?.message); console.warn(`[asset-mail] 상태 파일을 읽지 못해 새로 시작합니다: ${safeLoadText(e) || '사유 미상'}`); }
-    _state = { lastSlot: null, lastSentAt: null, history: [], marks: {}, counts: {} };
+  if (_state && !_stateErr) return _state;
+  const r = _stateReader.read();
+  if (r.kind === 'read-error') { _stateErr = { at: Date.now(), reason: errText(r.error) }; return _state || freshState(); }
+  _stateErr = null;
+  const raw = r.kind === 'ok' ? r.value : {};
+  const num = (v) => (Number.isFinite(Number(v)) && v !== null && v !== '' ? Number(v) : null);
+  const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+  _state = { lastSlot: num(raw.lastSlot), lastSentAt: num(raw.lastSentAt),
+    history: (Array.isArray(raw.history) ? raw.history : []).filter((h) => h && typeof h === 'object').slice(0, HISTORY_MAX),
+    marks: obj(raw.marks), counts: obj(raw.counts), running: raw.running && typeof raw.running === 'object' ? raw.running : null };
+  // 반증 2회차 N12: 진행 표지가 남아 있다 = 이 프로세스가 시작하기 전에 회차가 돌다 끊겼다(재시작 · 종료). 기록으로 바꾼다.
+  if (_state.running && !_run) {
+    const rn = _state.running;
+    const sent = Number(rn.sent) || 0;
+    _state.history.unshift({ at: Date.now(), slot: num(rn.slot), kind: rn.kind === 'manual' ? 'manual' : 'schedule', ...(rn.by ? { by: String(rn.by).slice(0, 64) } : {}),
+      state: 'aborted', code: 'restart', mails: sent, corps: num(rn.corps),
+      reason: `포탈이 회차 도중 재시작(또는 종료)돼 끊겼습니다 — 그때까지 ${sent}통을 보냈습니다. 나머지는 다음 회차에 보냅니다(이 회차를 다시 보내지 않습니다).` });
+    _state.history.length = Math.min(_state.history.length, HISTORY_MAX);
+    if (sent > 0) _state.lastSentAt = num(rn.lastSentAt) ?? _state.lastSentAt;
+    _state.running = null;
+    saveState();
   }
   return _state;
 }
 function saveState() {
-  try { atomicWriteFileSync(STATE_FILE(), JSON.stringify(state()), { mode: 0o600 }); }
+  if (_stateErr) { console.warn('[asset-mail] 상태 파일을 읽지 못한 상태라 쓰지 않았습니다(원본 보호 — 읽히면 다시 씁니다).'); return; }
+  try { atomicWriteFileSync(STATE_FILE(), JSON.stringify(state()), { mode: 0o600 }); _stateReader.reset(); }
   catch (e) { console.warn(`[asset-mail] 상태 파일을 저장하지 못했습니다(메모리로 계속 — 재시작하면 같은 회차를 한 번 더 볼 수 있습니다): ${e.message}`); }
 }
 function record(entry) {
@@ -136,19 +159,39 @@ const defaultSleep = (ms, signal) => new Promise((r) => {
   signal?.addEventListener?.('abort', done, { once: true });
 });
 let _sleep = defaultSleep;
-/** 시간당 한도에 자리가 날 때까지 기다린다. 자리가 나면 true, 시한을 넘기면 false. 한도 0(제한 없음)이면 바로 true. */
+/**
+ * 시간당 한도에 자리가 날 때까지 기다린다. 자리가 나면 true, 시한을 넘기거나 멈추면 false. 한도 0(제한 없음)이면 바로 true.
+ *   자리 = 최근 1시간 시도 + 줄 선 자동 발송(autoQueued — 알림 폭주) < 한도 − 예비분(자동만 · 반증 2회차 N8).
+ */
 export async function waitForMailSlot({ manual = false, maxMs = RATE_WAIT_MAX_MS, now = () => Date.now(), status = mailStatus, signal = null } = {}) {
   const start = now();
   for (;;) {
+    if (signal?.aborted) { if (_run) _run.waiting = null; return false; }
     let st = null;
     try { st = status(); } catch { return true; }
     const lim = Number(st?.rateLimitPerHour);
     if (!Number.isFinite(lim) || lim <= 0) return true;
     const reserve = manual ? 0 : Math.min(RATE_RESERVE, Math.floor(lim / 3));
-    if ((Number(st.attemptsLastHour) || 0) < lim - reserve) { if (_run) _run.waiting = null; return true; }
-    if (signal?.aborted || now() - start >= maxMs) { if (_run) _run.waiting = null; return false; }
+    const used = (Number(st.attemptsLastHour) || 0) + (Number(st.autoQueued) || 0);
+    if (used < lim - reserve) { if (_run) _run.waiting = null; return true; }
+    if (now() - start >= maxMs) { if (_run) _run.waiting = null; return false; }
     if (_run) _run.waiting = { since: start, limit: lim };
     await _sleep(RATE_POLL_MS, signal);
+  }
+}
+/**
+ * 메일 한 통 — 자리를 기다렸다 보내고, 한도로 건너뛰면(code 'rate-limit') 다시 기다렸다 보낸다(시한 RATE_WAIT_MAX_MS).
+ * @returns {Promise<{ok:boolean, rate?:boolean, code?:string, reason?:string, authStopped?:object, skipped?:boolean}>}
+ */
+export async function sendWithSlot(payload, { manual, signal, now = () => Date.now(), send = sendPortalMail, status = mailStatus } = {}) {
+  const start = now();
+  for (;;) {
+    const left = RATE_WAIT_MAX_MS - (now() - start);
+    if (left <= 0 || !(await waitForMailSlot({ manual, signal, maxMs: left, now, status }))) return { ok: false, rate: true };
+    const r = await send(payload);
+    if (r.ok || !(r.skipped && r.code === 'rate-limit')) return r;
+    if (signal?.aborted) return { ok: false, rate: true };
+    await _sleep(RATE_POLL_MS, signal);   // 공용 서비스의 창이 비기를 기다린다(같은 순간 다시 보내면 또 건너뛴다)
   }
 }
 
@@ -160,28 +203,45 @@ let _timer = null;
 let _lastTick = null;
 let _lastError = null;
 let _abort = null;
+let _deferred = null;     // 다른 회차 · 내려받기가 도는 동안 온 예약 회차 { slot, at } — 끝나면 보낸다(반증 2회차 N9)
 
 const adminTo = () => { try { return loadMailCfg().defaultTo || []; } catch { return []; } };
 /** 첫 수집 전(기동 직후 빈 스냅샷 · 골격)인가 — store.beforeFirstCollection 이 없으면 initial 표지로. */
 const firstCollectionPending = () => { try { return typeof store.beforeFirstCollection === 'function' ? store.beforeFirstCollection() : store.get()?.initial === true; } catch { return false; } };
 
 /**
- * 법인 하나의 압축 파일 조각(판본 하나).
- * @returns {Promise<{ parts: Array<{ name:string, buffer:Buffer, keys:string[] }>, oversize:string[], files:object[] }>}
+ * 법인 하나 · 판본 하나의 압축 파일 조각. 크기로 뺄 파일을 먼저 정하고 → 그 상태로 README 를 만들고 → 묶는다(반증 2회차 N11 —
+ * 예전에는 README 를 먼저 만들어 첨부에서 뺀 파일이 README 에 '정상' 으로 적혔다).
+ * @param {{id?:string,name:string}} corp
+ * @param {(files:object[]) => Promise<object>} [readme] build.buildCorpFiles 의 readme(edition, files) 를 판본으로 묶은 것
+ * @returns {Promise<{ parts: Array<{ name:string, buffer:Buffer, keys:string[] }>, oversize:string[], files:object[] }>} files = README 를 뺀 최종 상태
  */
-export async function packCorp(corp, edition, files, { ymd, limit = PART_MAX_BYTES } = {}) {
-  const made = files.filter((f) => f.buffer);
+export async function packCorp(corp, edition, files, { ymd, limit = PART_MAX_BYTES, readme = null } = {}) {
   const kOf = (f) => f.fileKey || f.key;
-  const { parts, oversize } = packParts(made.map((f) => ({ key: kOf(f), name: f.name, bytes: f.buffer.length })), limit);
-  const byKey = new Map(made.map((f) => [kOf(f), f]));
-  const out = [];
-  for (let i = 0; i < parts.length; i++) {
-    const keys = parts[i];
-    const buffer = await zipManyAsync(keys.map((k) => ({ name: byKey.get(k).name, data: byKey.get(k).buffer })));
-    out.push({ name: zipNameOf(corp, ymd, { edition, part: i + 1, parts: parts.length }), buffer, keys });
+  const body = files.filter((f) => f.key !== 'readme');
+  const tooBig = (f) => f.buffer && f.buffer.length + README_RESERVE > limit;
+  const mark = (f) => ({ ...f, state: 'oversize', note: `파일 하나가 메일 첨부 상한(${Math.round(limit / 1048576)}MB)보다 큽니다(${(f.buffer.length / 1048576).toFixed(1)}MB) — 포탈 화면에서 내려받으십시오.` });
+  let fileList = body.map((f) => (tooBig(f) ? mark(f) : f));
+  let rd = readme ? await readme(fileList) : (files.find((f) => f.key === 'readme') || null);
+  let made = fileList.filter((f) => f.buffer && f.state !== 'oversize');
+  let packed = packParts([...(rd?.buffer ? [{ key: 'readme', name: rd.name, bytes: rd.buffer.length }] : []), ...made.map((f) => ({ key: kOf(f), name: f.name, bytes: f.buffer.length }))], limit);
+  if (packed.oversize.length) {
+    // 남는 몫을 넘긴 드문 경우 — 그 파일도 빼고 README 를 한 번 더 만든다
+    const more = new Set(packed.oversize);
+    fileList = fileList.map((f) => (more.has(kOf(f)) && f.state !== 'oversize' ? mark(f) : f));
+    rd = readme ? await readme(fileList) : rd;
+    made = fileList.filter((f) => f.buffer && f.state !== 'oversize');
+    packed = packParts([...(rd?.buffer ? [{ key: 'readme', name: rd.name, bytes: rd.buffer.length }] : []), ...made.map((f) => ({ key: kOf(f), name: f.name, bytes: f.buffer.length }))], limit);
   }
-  const fileList = files.map((f) => (oversize.includes(kOf(f)) ? { ...f, state: 'oversize', note: `파일 하나가 메일 첨부 상한(${Math.round(limit / 1048576)}MB)보다 큽니다(${(f.buffer.length / 1048576).toFixed(1)}MB) — 포탈 화면에서 내려받으십시오.` } : f));
-  return { parts: out, oversize, files: fileList };
+  const byKey = new Map(made.map((f) => [kOf(f), f]));
+  if (rd?.buffer) byKey.set('readme', rd);
+  const out = [];
+  for (let i = 0; i < packed.parts.length; i++) {
+    const keys = packed.parts[i].filter((k) => byKey.has(k));
+    const buffer = await zipManyAsync(keys.map((k) => ({ name: byKey.get(k).name, data: byKey.get(k).buffer })));
+    out.push({ name: zipNameOf(corp, ymd, { edition, part: i + 1, parts: packed.parts.length }), buffer, keys });
+  }
+  return { parts: out, oversize: fileList.filter((f) => f.state === 'oversize').map(kOf), files: fileList };
 }
 
 /** 회차 공유 기억(스캔 목록 · 함대 인벤토리 · 전력 합계 — 법인마다 다시 읽지 않는다 · 반증 F6). */
@@ -190,17 +250,28 @@ function sharedMemo() {
   return { once: (k, fn) => { if (!memo.has(k)) memo.set(k, Promise.resolve().then(fn)); return memo.get(k); } };
 }
 const dateLabelOf = (ymd) => ymd.replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3');
+/** 진행 표지를 상태 파일에 — 재시작 뒤 '중단' 기록으로 바뀐다(반증 2회차 N12). 작은 파일 하나라 메일마다 써도 된다. */
+function markRunning(patch) {
+  const st = state();
+  st.running = patch ? { ...(st.running || {}), ...patch } : null;
+  saveState();
+}
 
 /**
  * 회차 하나 — 법인(DataCenter)마다 파일을 만들고(필요한 판본만) 보낸다. 던지지 않는다.
- * @param {{ slot:number, manual?:boolean, by?:string, corpId?:string|null, now?:number }} o corpId = 한 법인만(지금 보내기)
+ * @param {{ slot:number, manual?:boolean, by?:string, corpId?:string|null, now?:number, delayed?:string }} o corpId = 한 법인만(지금 보내기) · delayed = 미뤘다 보내는 사유
  */
-export async function runAssetMail({ slot, manual = false, by = 'system', corpId = null, now = Date.now() } = {}) {
+export async function runAssetMail({ slot, manual = false, by = 'system', corpId = null, now = Date.now(), delayed = '' } = {}) {
   if (_run || _dl) return { ok: false, state: 'busy', reason: _dl ? '압축 파일 내려받기가 진행 중입니다.' : '이미 진행 중인 회차가 있습니다.' };
   const kind = manual ? 'manual' : 'schedule';
   if (isEdge()) return { ok: false, state: 'edge', reason: '엣지는 이 메일을 보내지 않습니다(메인만 보냅니다).' };
-  if (assetMailLoadError()) return { ok: false, state: 'skipped', ...record({ slot, kind, state: 'skipped', code: 'unreadable', reason: '설정 파일을 읽지 못해 보내지 않았습니다.' }) };
+  if (assetMailLoadError()) return { ok: false, state: 'skipped', ...record({ slot, kind, state: 'skipped', code: 'unreadable', reason: '설정 파일을 읽지 못해 보내지 않았습니다(서비스 점검 참고).' }) };
+  state();
+  if (_stateErr) return { ok: false, state: 'skipped', code: 'state-unreadable', reason: '상태 파일(처리한 회차 · 기록)을 읽지 못해 보내지 않았습니다 — 같은 회차를 두 번 보내지 않게(읽히면 다시 엽니다).' };
   if (firstCollectionPending()) return { ok: false, state: 'skipped', ...record({ slot, kind, state: 'skipped', code: 'initial', reason: '포탈이 막 시작해 첫 수집이 끝나지 않았습니다 — 빈 목록을 보내지 않았습니다.' }) };
+  const snap = store.get();
+  const cs = corpState(snap);
+  if (cs.error) return { ok: false, state: 'skipped', ...record({ slot, kind, state: 'skipped', code: 'registry', reason: '법인(DataCenter) 등록부를 읽지 못해 보내지 않았습니다 — 법인 구조를 지어내 보내지 않습니다(서비스 점검 참고).' }) };
   // 동기 구간에서 잠근다(await 전에) — 틱 · 지금 보내기 · 내려받기가 겹치지 않게.
   const ac = new AbortController(); _abort = ac;
   _run = { startedAt: Date.now(), kind, by: manual ? by : 'system', total: 0, done: 0, current: null, step: null, waiting: null, sent: 0, failed: 0 };
@@ -208,8 +279,7 @@ export async function runAssetMail({ slot, manual = false, by = 'system', corpId
   const summary = [];
   try {
     const s = loadAssetMailSettings();
-    const snap = store.get();
-    const { corps: all, assign } = await corpListAsync(snap);
+    const { corps: all, assign } = cs;
     const plan = planDeliveries(s, all, adminTo());
     const targets = corpId ? plan.corps.filter((c) => c.id === corpId) : plan.corps;
     if (!targets.length) {
@@ -218,9 +288,11 @@ export async function runAssetMail({ slot, manual = false, by = 'system', corpId
         reason: code === 'no-corps' ? '법인(DataCenter · vCenter)이 없습니다.' : corpId ? '그 법인에 받는 사람이 없습니다.' : '받는 사람이 없습니다 — 담당자를 추가하거나 통합 관리자를 포함하세요.' }) };
     }
     _run.total = targets.length;
+    markRunning({ slot, kind, by: manual ? by : '', startedAt: _run.startedAt, corps: targets.length, sent: 0 });
     const corpById = new Map(all.map((c) => [c.id, c]));
     const shared = sharedMemo();
     const ymd = fileStamp(now).replace(/[^0-9]/g, '').slice(0, 8);
+    const onSent = () => { sent++; state().lastSentAt = Date.now(); markRunning({ sent, lastSentAt: state().lastSentAt }); };
     for (const t of targets) {
       if (ac.signal.aborted || stopCode) break;
       const corp = corpById.get(t.id);
@@ -228,70 +300,76 @@ export async function runAssetMail({ slot, manual = false, by = 'system', corpId
       const editions = EDITIONS.filter((e) => t[e].length);
       const row = { id: t.id, name: t.name, vms: null, hosts: null, files: [], mails: 0, failed: 0 };
       summary.push(row);
-      let built; let ctx;
+      // 법인 하나의 실패(파일 · 묶기 · 보내기 준비)는 그 법인만 — 다른 법인은 보낸다(반증 2회차 N10).
       try {
-        ctx = await corpContext(corp, { snap, now, settings: s, shared, assign });
-        built = await buildCorpFiles(ctx, editions, { signal: ac.signal, prevMarks: state().marks?.[t.id] || null, prevCounts: state().counts?.[t.id] || null, onStep: (k) => { if (_run) _run.step = k; } });
+        const ctx = await corpContext(corp, { snap, now, settings: s, shared, assign });
+        const built = await buildCorpFiles(ctx, editions, { signal: ac.signal, prevMarks: state().marks?.[t.id] || null, prevCounts: state().counts?.[t.id] || null, onStep: (k) => { if (_run) _run.step = k; } });
+        row.vms = built.kpis[editions[0]]?.vms ?? null; row.hosts = built.kpis[editions[0]]?.hosts ?? null;
+        const sentCounts = {};
+        for (const ed of editions) {
+          if (ac.signal.aborted || stopCode) break;
+          const pk = await packCorp({ id: t.id, name: t.name }, ed, built.editions[ed], { ymd, readme: (files) => built.readme(ed, files) });
+          if (pk.oversize.length) oversize += pk.oversize.length;
+          row.files = pk.files.map((f) => ({ key: f.fileKey || f.key, state: f.state }));
+          let edSent = 0;
+          for (let i = 0; i < pk.parts.length; i++) {
+            if (ac.signal.aborted || stopCode) break;
+            const part = pk.parts[i];
+            const body = renderCorpMail({ corpName: t.name, vcNames: ctx.vcs.map((v) => v.name || v.id), edition: ed, at: now, dateLabel: dateLabelOf(ymd), part: i + 1, parts: pk.parts.length,
+              zipName: part.name, zipBytes: part.buffer.length, inZip: part.keys, files: pk.files, kpis: built.kpis[ed], changes: built.changes,
+              schedule: scheduleOf(s), manual });
+            const r = await sendWithSlot({ kind: MAIL_KIND, subject: body.subject, html: body.html, text: body.text, to: t[ed], by: manual ? (by || 'admin') : 'system',
+              attachments: [{ filename: part.name, contentType: ZIP_MIME, content: part.buffer }] }, { manual, signal: ac.signal });
+            if (r.ok) { onSent(); row.mails++; edSent++; }
+            else if (r.rate) { if (ac.signal.aborted) break; skippedRate++; row.failed++; }
+            else {
+              failed++; row.failed++;
+              // 반증 F4 · 2회차 N8: 판정은 메일 모듈이 돌려준 신호 하나 — 인증 거부(authStopped)면 회차를 멈춘다(계정 잠금 방지) ·
+              //   메일이 꺼졌거나 SMTP 없음 · 종류 끔이면 그 뒤 메일도 같다(mail-off). 한도로 건너뛴 것은 sendWithSlot 이 이미 기다렸다.
+              if (r.authStopped || r.code === 'auth-stopped') { stopCode = 'auth-stopped'; stopReason = 'SMTP 인증이 거부돼 회차를 멈췄습니다(계정 잠금 방지) — 설정 › 메일 발송에서 계정을 고치십시오.'; }
+              else if (r.skipped && ['off', 'no-smtp', 'kind-off'].includes(r.code)) { stopCode = 'mail-off'; stopReason = `메일을 보내지 않는 상태라 회차를 멈췄습니다: ${String(r.reason || '').slice(0, 160)}`; }
+            }
+            if (_run) { _run.sent = sent; _run.failed = failed + skippedRate; }
+          }
+          if (edSent > 0) sentCounts[ed] = countsOf(pk.files);
+        }
+        // 다음 회차 비교 기준 — 한 통이라도 나갔고 전 법인 회차일 때만 옮긴다(못 보낸 회차 · 한 법인 수동 발송이 '지난 발송' 이 되지 않게).
+        //   줄 수는 실제로 보낸 판본 · 첨부에 든 파일만(반증 2회차 N11).
+        if (row.mails > 0 && !corpId) { state().marks[t.id] = built.marks; state().counts[t.id] = { ...(state().counts[t.id] || {}), ...sentCounts }; }
       } catch (e) {
         if (ac.signal.aborted) break;
         builtFailed++; row.skipped = `파일을 만들지 못함: ${errText(e)}`;
         console.warn(`[asset-mail] ${t.name} 파일을 만들지 못했습니다: ${errText(e)}`);
-        continue;
       }
-      row.vms = built.kpis[editions[0]]?.vms ?? null; row.hosts = built.kpis[editions[0]]?.hosts ?? null;
-      for (const ed of editions) {
-        if (ac.signal.aborted || stopCode) break;
-        const pk = await packCorp({ id: t.id, name: t.name }, ed, built.editions[ed], { ymd });
-        if (pk.oversize.length) oversize += pk.oversize.length;
-        row.files = pk.files.filter((f) => f.key !== 'readme').map((f) => ({ key: f.fileKey || f.key, state: f.state }));
-        for (let i = 0; i < pk.parts.length; i++) {
-          if (ac.signal.aborted || stopCode) break;
-          const part = pk.parts[i];
-          const body = renderCorpMail({ corpName: t.name, vcNames: ctx.vcs.map((v) => v.name || v.id), edition: ed, at: now, dateLabel: dateLabelOf(ymd), part: i + 1, parts: pk.parts.length,
-            zipName: part.name, zipBytes: part.buffer.length, inZip: part.keys, files: pk.files.filter((f) => f.key !== 'readme'), kpis: built.kpis[ed], changes: built.changes,
-            schedule: scheduleOf(s), manual });
-          if (!(await waitForMailSlot({ manual, signal: ac.signal }))) { if (ac.signal.aborted) break; skippedRate++; row.failed++; continue; }
-          const r = await sendPortalMail({ kind: MAIL_KIND, subject: body.subject, html: body.html, text: body.text, to: t[ed], by: manual ? (by || 'admin') : 'system',
-            attachments: [{ filename: part.name, contentType: ZIP_MIME, content: part.buffer }] });
-          if (r.ok) { sent++; row.mails++; }
-          else {
-            failed++; row.failed++;
-            // 반증 F4: 인증 거부 · 메일 꺼짐이면 그 뒤 메일도 같은 결과다 — 회차를 멈춘다(수동 발송은 정지 기록을 우회하므로 메일마다 로그인해 계정이 잠길 수 있다).
-            //   판정은 메일 모듈이 돌려준 authStopped 하나(사유 글자로 짐작하지 않는다 — 'auth' 가 든 다른 실패를 정지로 오인).
-            if (r.authStopped) { stopCode = 'auth-stopped'; stopReason = 'SMTP 인증이 거부돼 회차를 멈췄습니다(계정 잠금 방지) — 설정 › 메일 발송에서 계정을 고치십시오.'; }
-            else if (r.skipped) { stopCode = 'mail-off'; stopReason = `메일을 보내지 않는 상태라 회차를 멈췄습니다: ${String(r.reason || '').slice(0, 160)}`; }
-          }
-          if (_run) { _run.sent = sent; _run.failed = failed + skippedRate; }
-        }
-      }
-      // 다음 회차 비교 기준 — 한 통이라도 나갔고 전 법인 회차일 때만 옮긴다(못 보낸 회차 · 한 법인 수동 발송이 '지난 발송' 이 되지 않게).
-      if (row.mails > 0 && !corpId) { state().marks[t.id] = built.marks; state().counts[t.id] = built.counts; }
       if (_run) _run.done++;
     }
     if (!corpId && plan.summaryTo.length && !ac.signal.aborted && !stopCode) {
       const body = renderSummaryMail({ at: now, dateLabel: dateLabelOf(ymd), corps: summary, schedule: scheduleOf(s), manual });
-      if (await waitForMailSlot({ manual, signal: ac.signal })) {
-        const r = await sendPortalMail({ kind: MAIL_KIND, subject: body.subject, html: body.html, text: body.text, to: plan.summaryTo, by: manual ? (by || 'admin') : 'system' });
-        if (r.ok) sent++; else failed++;
-      } else if (!ac.signal.aborted) skippedRate++;
+      const r = await sendWithSlot({ kind: MAIL_KIND, subject: body.subject, html: body.html, text: body.text, to: plan.summaryTo, by: manual ? (by || 'admin') : 'system' }, { manual, signal: ac.signal });
+      if (r.ok) onSent(); else if (r.rate) { if (!ac.signal.aborted) skippedRate++; } else failed++;
     }
     const aborted = ac.signal.aborted;
     const problems = failed + skippedRate + builtFailed + oversize;
     const stateText = aborted ? 'aborted' : stopCode ? (sent ? 'partial' : 'failed') : sent && !problems ? 'sent' : sent ? 'partial' : 'failed';
-    if (sent) state().lastSentAt = Date.now();
-    const reason = [aborted ? '관리자가 멈췄습니다' : '', stopReason, skippedRate ? `시간당 메일 한도로 ${skippedRate}통을 보내지 못함` : '', builtFailed ? `${builtFailed}개 법인의 파일을 만들지 못함` : '',
+    const reason = [delayed, aborted ? '관리자가 멈췄습니다' : '', stopReason, skippedRate ? `시간당 메일 한도로 ${skippedRate}통을 보내지 못함` : '', builtFailed ? `${builtFailed}개 법인의 파일을 만들지 못함` : '',
       oversize ? `첨부 상한보다 큰 파일 ${oversize}개를 뺌(포탈에서 내려받기)` : '', failed && !stopCode ? `${failed}통 실패(메일 기록 참고)` : ''].filter(Boolean).join(' · ');
     const code = stopCode || (skippedRate ? 'rate-limit' : builtFailed ? 'build-failed' : oversize ? 'oversize' : undefined);
+    state().running = null;
     const entry = record({ slot, kind, by: manual ? by : undefined, state: stateText, corps: targets.length, mails: sent, failed: failed + skippedRate,
       ...(code ? { code } : {}), reason,
-      perCorp: summary.map((c) => ({ name: c.name, mails: c.mails, failed: c.failed, bad: c.files.filter((f) => ['unread', 'partial', 'oversize'].includes(f.state)).length, ...(c.skipped ? { skipped: c.skipped } : {}) })).slice(0, 60) });
+      perCorp: summary.map((c) => ({ name: c.name, mails: c.mails, failed: c.failed, bad: c.files.filter((f) => ['unread', 'partial', 'oversize', 'stale'].includes(f.state)).length, ...(c.skipped ? { skipped: c.skipped } : {}) })).slice(0, 60) });
     _lastRun = { ...entry, plannedMails: plannedMailCount(plan) };
     return { ok: sent > 0 && !stopCode, state: stateText, ...entry };
   } catch (e) {
     _lastError = { at: Date.now(), message: errText(e) };
     console.warn(`[asset-mail] 회차 실패: ${errText(e)}`);
+    state().running = null;
     return { ok: false, state: 'failed', ...record({ slot, kind, state: 'failed', reason: `회차 실패: ${errText(e)}`, mails: sent }) };
-  } finally { saveState(); _run = null; _abort = null; }
+  } finally {
+    if (state().running) state().running = null;
+    saveState(); _run = null; _abort = null;
+    if (_deferred) { const t = setImmediate(() => { assetMailTick().catch(() => {}); }); t.unref?.(); }   // 미뤄 둔 예약 회차를 곧바로
+  }
 }
 
 /** 진행 중인 회차 멈추기(관리자). 이미 보낸 메일은 되돌릴 수 없다. */
@@ -307,38 +385,57 @@ export function startAssetMailNow(by = 'admin', { corpId = null, now = Date.now(
 
 /**
  * 한 법인 · 한 판본의 압축 파일 하나(내려받기 — 첨부 상한 없이 파일 전부). 보내지 않는다. 회차와 겹치지 않는다(반증 F10).
- * @returns {Promise<{ok:true, name:string, buffer:Buffer, files:object[]}|{ok:false, status:number, error:string}>}
+ * @returns {Promise<{ok:true, name:string, buffer:Buffer, files:object[]}|{ok:false, status:number, error:string, code?:string}>}
  */
 export async function buildCorpZip(corpId, edition, { now = Date.now(), signal = null } = {}) {
   if (_run || _dl) return { ok: false, status: 409, error: _run ? '메일 회차가 진행 중입니다 — 끝난 뒤에 받으십시오.' : '다른 내려받기가 진행 중입니다.' };
   if (firstCollectionPending()) return { ok: false, status: 409, error: '포탈이 막 시작해 첫 수집이 끝나지 않았습니다 — 잠시 뒤에 받으십시오.' };
+  const snap = store.get();
+  const cs = corpState(snap);
+  if (cs.error) return { ok: false, status: 503, code: 'registryUnreadable', error: '법인(DataCenter) 등록부를 읽지 못했습니다 — 법인 파일을 만들지 않았습니다(서비스 점검 참고).' };
+  const corp = cs.corps.find((c) => c.id === String(corpId));
+  if (!corp) return { ok: false, status: 404, error: '법인을 찾을 수 없습니다.' };
   _dl = true;
   try {
-    const snap = store.get();
-    const { corps, assign } = await corpListAsync(snap);
-    const corp = corps.find((c) => c.id === String(corpId));
-    if (!corp) return { ok: false, status: 404, error: '법인을 찾을 수 없습니다.' };
     const s = loadAssetMailSettings();
-    const ctx = await corpContext(corp, { snap, now, settings: s, assign });
+    const ctx = await corpContext(corp, { snap, now, settings: s, assign: cs.assign });
     const built = await buildCorpFiles(ctx, [edition], { signal, prevMarks: state().marks?.[corp.id] || null, prevCounts: state().counts?.[corp.id] || null });
     const files = built.editions[edition];
-    const made = files.filter((f) => f.buffer);
+    const readme = await built.readme(edition, files);
+    const made = [readme, ...files].filter((f) => f.buffer);
     const buffer = await zipManyAsync(made.map((f) => ({ name: f.name, data: f.buffer })));
     const ymd = fileStamp(now).replace(/[^0-9]/g, '').slice(0, 8);
-    return { ok: true, name: zipNameOf(corp, ymd, { edition }), buffer, files: files.map(({ buffer: b, ...f }) => ({ ...f, bytes: b ? b.length : null })) };
-  } finally { _dl = false; }
+    return { ok: true, name: zipNameOf(corp, ymd, { edition }), buffer, files: [readme, ...files].map(({ buffer: b, ...f }) => ({ ...f, bytes: b ? b.length : null })) };
+  } finally {
+    _dl = false;
+    if (_deferred) { const t = setImmediate(() => { assetMailTick().catch(() => {}); }); t.unref?.(); }
+  }
 }
 
 /* ── 예약 틱 ───────────────────────────────────────────────────────── */
 let _ticking = false;
 export async function assetMailTick(now = Date.now()) {
   if (isEdge()) return { action: 'edge' };
-  if (_ticking || _run || _dl) return { action: 'busy' };
+  if (_ticking) return { action: 'busy' };
   _ticking = true;
   try {
     if (assetMailLoadError()) return { action: 'unreadable' };
     const s = loadAssetMailSettings();
     const st = state();
+    if (_stateErr) return { action: 'state-unreadable' };
+    const busy = !!(_run || _dl);
+    // 미뤄 둔 회차가 있는 동안 바쁘면 계획을 다시 보지 않는다 — 30분 유예를 넘겨 같은 회차를 '놓침(late)' 으로 적지 않게.
+    if (_deferred && busy) return { action: 'deferred', slot: _deferred.slot };
+    // 반증 2회차 N9: 미뤄 둔 예약 회차 — 바쁘지 않으면 곧바로 보낸다(늦었어도 '놓침' 이 아니다 — 포탈이 꺼져 있던 것이 아니라 다른 회차가 돌고 있었다).
+    if (_deferred && !busy) {
+      const d = _deferred; _deferred = null;
+      if (st.lastSlot == null || d.slot > st.lastSlot) {
+        st.lastSlot = d.slot; saveState();
+        const result = await runAssetMail({ slot: d.slot, now, delayed: `다른 회차(지금 보내기 · 내려받기)가 도는 동안 온 회차라 ${slotLabel(d.slot)} 에서 늦게 보냈습니다` });
+        _lastTick = { at: now, action: 'deferred-send' };
+        return { action: 'deferred-send', slot: d.slot, result };
+      }
+    }
     const plan = planDigestTick({ digest: scheduleOf(s), state: st, now, bootAt: BOOT_AT });
     _lastTick = { at: now, action: plan.action };
     if (plan.action === 'rebase') { st.lastSlot = plan.lastSlot; saveState(); console.warn(`[asset-mail] ${MISSED_TEXT.clock}`); return plan; }
@@ -349,6 +446,7 @@ export async function assetMailTick(now = Date.now()) {
       return plan;
     }
     if (plan.action === 'send') {
+      if (busy) { if (!_deferred || plan.slot > _deferred.slot) _deferred = { slot: plan.slot, at: now }; _lastTick = { at: now, action: 'deferred' }; return { action: 'deferred', slot: plan.slot }; }
       // 기동 직후(첫 수집 전 빈 스냅샷)면 회차를 쓰지 않고 기다린다 — 빈 목록을 '자산 0' 으로 보내지 않는다. 회차 유예(30분) 안에 첫 수집이 끝나면 그때 보낸다.
       if (firstCollectionPending()) { _lastTick = { at: now, action: 'wait-initial' }; return { action: 'wait-initial', slot: plan.slot }; }
       st.lastSlot = plan.slot; saveState();   // 만들기 전에 남긴다 — 도중 재시작해도 같은 회차를 두 번 보내지 않는다
@@ -356,7 +454,7 @@ export async function assetMailTick(now = Date.now()) {
       if (!result.ok) console.warn(`[asset-mail] 회차(${slotLabel(plan.slot)})를 보내지 못했습니다: ${result.reason || result.state}`);
       return { ...plan, result };
     }
-    return plan;
+    return busy ? { action: 'busy' } : plan;
   } catch (e) {
     _lastError = { at: Date.now(), message: errText(e) };
     console.warn(`[asset-mail] 틱 실패: ${errText(e)}`);
@@ -366,21 +464,25 @@ export async function assetMailTick(now = Date.now()) {
 
 /** 화면용 상태(주소 없음 — 개수만). */
 export function assetMailStatus(now = Date.now()) {
+  const loadError = assetMailLoadError();
   const s = loadAssetMailSettings();
   const st = state();
-  const corps = corpList();
-  const plan = planDeliveries(s, corps, adminTo());
-  const reachable = corps.filter((c) => c.vcIds.length > 0).length;
+  const cs = corpState();
+  const plan = cs.error ? null : planDeliveries(s, cs.corps, adminTo());
+  const reachable = cs.corps.filter((c) => c.vcIds.length > 0).length;
   let mail = null;
-  try { const m = mailStatus(); mail = { enabled: m.enabled, configured: m.configured, rateLimitPerHour: m.rateLimitPerHour, attemptsLastHour: m.attemptsLastHour, authStopped: !!m.authStopped }; } catch { mail = null; }
+  try { const m = mailStatus(); mail = { enabled: m.enabled, configured: m.configured, rateLimitPerHour: m.rateLimitPerHour, attemptsLastHour: m.attemptsLastHour, autoQueued: m.autoQueued, authStopped: !!m.authStopped }; } catch { mail = null; }
   return {
     enabled: s.enabled, next: nextDigestSlots(scheduleOf(s), now, 3), lastSlot: st.lastSlot, lastSentAt: st.lastSentAt,
     history: st.history.map((h) => ({ ...h })), running: _run ? { ...(_run) } : null, lastRun: _lastRun, lastTick: _lastTick, lastError: _lastError, edge: isEdge(),
-    loadError: _loadErr ? { at: _loadErr.at } : null,
+    loadError: loadError ? { at: loadError.at, readError: !!loadError.readError } : null,
+    stateError: _stateErr ? { at: _stateErr.at } : null,
+    registryError: cs.error ? { readError: !!cs.error.readError } : null,
+    deferred: _deferred ? { slot: _deferred.slot } : null,
     downloading: _dl,
-    plan: { corps: plan.corps.length, corpsTotal: corps.length, corpsWithVc: reachable, summaryTo: plan.summaryTo.length, mails: plannedMailCount(plan), unknownCorpContacts: plan.unknownCorpContacts,
+    plan: plan ? { corps: plan.corps.length, corpsTotal: cs.corps.length, corpsWithVc: reachable, summaryTo: plan.summaryTo.length, mails: plannedMailCount(plan), unknownCorpContacts: plan.unknownCorpContacts,
       disabled: plan.disabled, blockedDomain: plan.blockedDomain, corpsWithoutOwn: plan.corpsWithoutOwn.length,
-      perCorp: plan.corps.map((c) => ({ id: c.id, admin: c.admin.length, normal: c.normal.length })) },
+      perCorp: plan.corps.map((c) => ({ id: c.id, admin: c.admin.length, normal: c.normal.length })) } : null,
     mail,
   };
 }
@@ -391,6 +493,12 @@ export function startAssetMail() {
   _timer.unref?.();
 }
 
-export function _resetForTest() { _cfg = null; _loadErr = null; _state = null; _run = null; _dl = false; _lastRun = null; _lastTick = null; _lastError = null; _ticking = false; if (_timer) { clearInterval(_timer); _timer = null; } }
+export function _resetForTest() {
+  _cfg = null; _state = null; _stateErr = null; _run = null; _dl = false; _lastRun = null; _lastTick = null; _lastError = null; _ticking = false; _deferred = null;
+  _file.resetRetry(); _stateReader.reset();
+  if (_timer) { clearInterval(_timer); _timer = null; }
+}
 export function _setSleepForTest(fn) { _sleep = fn || defaultSleep; }
+/** 시험 전용 — 내려받기 잠금을 세워 '다른 일이 도는 중' 을 만든다(미룬 회차 시험). */
+export function _setBusyForTest(v) { _dl = !!v; }
 export const _bootAtForTest = () => BOOT_AT;

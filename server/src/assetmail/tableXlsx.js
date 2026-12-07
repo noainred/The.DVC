@@ -149,6 +149,20 @@ export async function buildTableWorkbook(spec) {
 
 /* ── 워커 실행(메인 스레드를 막지 않게 — usageXlsx.renderUsageWorkbook 과 같은 모양) ─────────────────────── */
 const READY_TIMEOUT_MS = 60_000;
+/** 워커로 보낼 때 한 메시지의 줄 수 — postMessage 의 복제는 메인 스레드에서 동기다(반증 2회차 N13 — 13만 줄 한 번에 444ms). 조각 사이에 양보한다. */
+export const POST_ROWS = 2_000;
+const yieldNow = () => new Promise((r) => setImmediate(r));
+/** 표 사양을 조각 메시지로(머리 · 시트 머리 · 줄 조각 · 만들기). 순수 — 시험이 조각 크기를 본다. */
+export function* specMessages(spec, rowsPer = POST_ROWS) {
+  const { sheets = [], ...rest } = spec || {};
+  yield { type: 'begin', spec: { ...rest, sheets: [] } };
+  for (const sh of sheets) {
+    const { rows = [], ...head } = sh || {};
+    yield { type: 'sheet', sheet: { ...head, rows: [] } };
+    for (let i = 0; i < rows.length; i += rowsPer) yield { type: 'rows', rows: rows.slice(i, i + rowsPer) };
+  }
+  yield { type: 'build' };
+}
 let _workerUrl = new URL('./tableXlsxWorker.js', import.meta.url);
 /** 테스트 전용 — 띄우지 못하는 가짜 워커로 인라인 경로를 확인한다. */
 export function _setTableXlsxWorkerUrlForTest(url) { _workerUrl = url || new URL('./tableXlsxWorker.js', import.meta.url); }
@@ -186,7 +200,15 @@ export async function renderTableWorkbook(spec, { timeoutMs, signal = null } = {
     worker.on('message', (msg) => {
       if (msg?.type === 'ready') {
         ready = true; clearTimeout(readyTimer);
-        try { worker.postMessage({ type: 'build', spec }); } catch (err) { finish({ err: codedError('worker-error', `엑셀 워커로 보내지 못했습니다: ${String(err?.message || err).slice(0, 300)}`) }); }
+        (async () => {
+          try {
+            for (const m of specMessages(spec)) {
+              if (settled) return;
+              worker.postMessage(m);
+              if (m.type === 'rows') await yieldNow();
+            }
+          } catch (err) { finish({ err: codedError('worker-error', `엑셀 워커로 보내지 못했습니다: ${String(err?.message || err).slice(0, 300)}`) }); }
+        })();
         return;
       }
       if (msg?.type === 'done' && msg.buf instanceof ArrayBuffer) return finish({ buffer: Buffer.from(msg.buf) });

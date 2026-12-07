@@ -306,6 +306,7 @@ test('F5 서비스 점검 ‘vCenter 수집’ 은 엣지 보고가 끊긴 위�
  */
 const TABLE = {
   'alerts.js': ['shared', '126 F1 · F2 — 세 사유 전부 신규 억제 + 해소 보류'],
+  'assetmail/build.js': ['shared', 'v3.85 인프라 자산 주간 메일 — vcStateOf 가 inventoryUnreadReason(값 없음 → 못 읽음 · VM 0 대로 내지 않음) · unreadVcenterReasons(점검 중 · 수집 실패 이월 · 엣지 보고 끊김 → 파일 상태 \'오래된 값\' + 마지막 수신 시각 · 비교 표식은 이어 받음)를 잇는다 · 비활성은 법인에서 뺀다'],
   'backup/vmwareExport.js': ['unverified', 'vCenter 구성 내보내기(DS 용량 칸) — 126회차 범위 밖(backup/**)'],
   'bareos/drPlan.js': ['own', '재해 복구 사전 점검 — unreachable · maintenance · pending 은 ✕(보내지 않음) · stale 은 경고'],
   'bareos/rehearsal.js': ['shared', '126 F3 — 정기 복원 검증은 멈춘 vCenter 를 건너뛴다'],

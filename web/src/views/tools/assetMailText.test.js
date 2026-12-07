@@ -2,7 +2,7 @@
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { SKIP_TEXT, STEP_TEXT, isEmail, daysText, planCount, contactIssue, settingsDirty, historyText, runningText, slotText, newContact, domainAllowed, corpLabel } from './assetMailText.js';
+import { SKIP_TEXT, STEP_TEXT, isEmail, daysText, planCount, contactIssue, settingsDirty, historyText, runningText, slotText, newContact, domainAllowed, corpLabel, parseDomains } from './assetMailText.js';
 
 const R = await import('../../../../server/src/assetmail/rules.js');
 const M = await import('../../../../server/src/isidu/mailRules.js');
@@ -48,8 +48,18 @@ describe('서버 사본 대조', () => {
     ];
     for (const s of cases) {
       const srv = R.planDeliveries(R.settingsOf({ ...s, contacts: s.contacts.map((c, i) => ({ id: `c${i}xxxxxx`, ...c })) }), base, s.includeAdmin ? ['ops@corp.local'] : []);
-      const web = planCount(s, webCorps, s.includeAdmin ? 1 : 0);
+      const web = planCount(s, webCorps, s.includeAdmin ? ['corp.local'] : []);
       expect([web.mails, web.corps, web.withoutOwn], JSON.stringify(s)).toEqual([R.plannedMailCount(srv), srv.corps.length, srv.corpsWithoutOwn.length]);
+    }
+  });
+  it('통합 관리자 주소가 허용 도메인 밖이면 서버처럼 세지 않는다(반증 2회차 N14 — 화면은 4통 · 서버는 1통이었다)', () => {
+    const base = [{ id: 'dc:A', name: 'A', vcIds: ['a1'] }, { id: 'dc:B', name: 'B', vcIds: ['b1'] }];
+    const webCorps = base.map((c) => ({ id: c.id, name: c.name, vcenters: c.vcIds.length }));
+    for (const admins of [['ops@other.com'], ['ops@corp.local'], ['ops@other.com', 'boss@sub.corp.local'], []]) {
+      const s = { includeAdmin: true, allowDomains: ['corp.local'], contacts: [{ scope: 'corp', corpId: 'dc:A', email: 'a@corp.local' }] };
+      const srv = R.planDeliveries(R.settingsOf({ ...s, contacts: s.contacts.map((c, i) => ({ id: `c${i}xxxxxx`, ...c })) }), base, admins);
+      const web = planCount(s, webCorps, admins.map((a) => a.split('@').pop()));   // 서버는 도메인만 내려준다(주소 없음)
+      expect([web.mails, web.corps, web.summary], admins.join(',')).toEqual([R.plannedMailCount(srv), srv.corps.length, srv.summaryTo.length ? 1 : 0]);
     }
   });
 });
@@ -63,6 +73,14 @@ describe('화면 규칙', () => {
     expect(contactIssue({ scope: 'corp', corpId: '', email: 'a@corp.local' }, ids)).toBe('법인을 고르세요');
     expect(contactIssue({ scope: 'corp', corpId: 'dc:Z', email: 'a@corp.local' }, ids)).toMatch(/지금 없는 법인/);
     expect(contactIssue({ scope: 'corp', corpId: 'dc:A', email: 'a@corp.local' }, ids)).toBe('');
+  });
+  it('허용 도메인 칸 — 친 글자는 그대로 두고 셀 때 나눈다(반증 2회차 N15 — 쉼표 · 공백이 사라져 둘째 도메인을 칠 수 없었다)', () => {
+    let text = '';
+    for (const ch of 'corp.local, Other.com ;x.co') text += ch;   // 칸 글은 화면이 그대로 들고 있다
+    expect(text).toBe('corp.local, Other.com ;x.co');
+    expect(parseDomains(text)).toEqual(['corp.local', 'other.com', 'x.co']);
+    expect(parseDomains('a.com,,a.com  ')).toEqual(['a.com']);
+    expect(parseDomains('')).toEqual([]);
   });
   it('법인 글자 — vCenter 수 · 장비만', () => {
     expect(corpLabel({ name: 'corp-seoul', vcenters: 2 })).toBe('corp-seoul · vCenter 2');

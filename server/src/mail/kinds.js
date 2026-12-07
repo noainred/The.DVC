@@ -55,19 +55,20 @@ export function kindLabel(id) { return BY_ID.get(String(id || ''))?.label || Str
  */
 export function resolveRecipients(cfg, kind, explicitTo = null) {
   const empty = { to: [], cc: [] };
-  if (!cfg?.enabled) return { ok: false, reason: '메일 발송이 꺼져 있습니다(설정 › 메일 발송).', ...empty };
-  if (!String(cfg?.smtp?.host || '').trim()) return { ok: false, reason: 'SMTP 서버가 설정되지 않았습니다.', ...empty };
+  // 2026-12-07(인프라 자산 메일 반증 N8): 건너뛴 사유를 code 로도 싣는다(호출부가 글자로 짐작하지 않게 — 'off' · 'no-smtp' · 'kind-off' · 'no-recipients').
+  if (!cfg?.enabled) return { ok: false, code: 'off', reason: '메일 발송이 꺼져 있습니다(설정 › 메일 발송).', ...empty };
+  if (!String(cfg?.smtp?.host || '').trim()) return { ok: false, code: 'no-smtp', reason: 'SMTP 서버가 설정되지 않았습니다.', ...empty };
 
   const per = (cfg.kinds || {})[kind] || {};
   if (kind !== 'test' && per.enabled === false) {
-    return { ok: false, reason: `'${kindLabel(kind)}' 메일이 꺼져 있습니다.`, ...empty };
+    return { ok: false, code: 'kind-off', reason: `'${kindLabel(kind)}' 메일이 꺼져 있습니다.`, ...empty };
   }
   const list = (v) => (Array.isArray(v) ? v : []).map((s) => String(s).trim()).filter(Boolean);
   const explicit = explicitTo == null ? [] : list(Array.isArray(explicitTo) ? explicitTo : [explicitTo]);
   const to = explicit.length ? explicit : (list(per.to).length ? list(per.to) : list(cfg.defaultTo));
   const cc = explicit.length ? [] : list(per.cc);   // 명시 수신자를 준 호출부는 참조까지 스스로 정한다
   if (!to.length && !cc.length) {
-    return { ok: false, reason: `'${kindLabel(kind)}' 의 받는 사람이 없습니다(종류별 수신자 또는 기본 수신자를 설정하세요).`, ...empty };
+    return { ok: false, code: 'no-recipients', reason: `'${kindLabel(kind)}' 의 받는 사람이 없습니다(종류별 수신자 또는 기본 수신자를 설정하세요).`, ...empty };
   }
   return { ok: true, to, cc };
 }

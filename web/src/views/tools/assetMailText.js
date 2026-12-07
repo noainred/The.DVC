@@ -9,11 +9,13 @@ export const SKIP_TEXT = Object.freeze({
   'no-corps': '법인(DataCenter · vCenter)이 없습니다.',
   'mail-off': '메일 발송이 꺼져 있거나 SMTP 가 설정되지 않았습니다(설정 › 메일 발송).',
   'auth-stopped': 'SMTP 인증 실패로 자동 발송이 멈춘 상태입니다(설정 › 메일 발송).',
-  unreadable: '설정 파일을 읽지 못했습니다(손상본 보존).',
+  unreadable: '설정 파일을 읽지 못해 보내지 않았습니다 — 서비스 점검에서 확인하십시오.',
+  registry: '법인(DataCenter) 등록부를 읽지 못해 보내지 않았습니다 — 법인 구조를 지어내 보내지 않습니다.',
   'rate-limit': '시간당 메일 한도 때문에 일부를 보내지 못했습니다(설정 › 메일 발송의 시간당 한도).',
   oversize: '파일이 메일 첨부 상한보다 커서 뺐습니다.',
   'build-failed': '일부 법인의 파일을 만들지 못했습니다.',
   initial: '포탈이 막 시작해 첫 수집이 끝나지 않아 보내지 않았습니다(빈 목록을 보내지 않음).',
+  restart: '포탈이 회차 도중 재시작돼 끊겼습니다(보낸 만큼만 나갔습니다).',
 });
 export const MISSED_TEXT = Object.freeze({
   down: '포탈이 꺼져 있던 동안의 회차(몰아서 보내지 않음)',
@@ -77,9 +79,11 @@ export function contactIssue(c, corpIds = null, allowDomains = []) {
  * @param {Array<{id:string, vcenters?:number}>} corps GET /tools/asset-mail 의 corps
  * @returns {{ corps:number, mails:number, summary:number, withoutOwn:number }}
  */
-export function planCount(settings, corps, adminToCount = 0) {
+export function planCount(settings, corps, adminTo = 0) {
   const s = settings || {};
   const allow = s.allowDomains || [];
+  // adminTo: 통합 관리자 주소의 도메인 목록(GET adminToDomains — 주소는 내려오지 않는다) 또는 수. 서버처럼 허용 도메인 밖은 세지 않는다(반증 2회차 N14).
+  const adminToCount = Array.isArray(adminTo) ? adminTo.filter((d) => domainAllowed(`x@${d}`, allow)).length : (Number(adminTo) || 0);
   const list = (s.contacts || []).filter((c) => { const e = String(c.email || '').trim(); return c.enabled !== false && isEmail(e) && domainAllowed(e, allow); });
   const all = { admin: new Set(), normal: new Set() };
   for (const c of list) if (c.scope === 'all') all[c.edition === 'admin' ? 'admin' : 'normal'].add(c.email.trim().toLowerCase());
@@ -98,6 +102,9 @@ export function planCount(settings, corps, adminToCount = 0) {
   const summary = all.admin.size + all.normal.size + adminExtra > 0 ? 1 : 0;
   return { corps: n, mails: mails + summary, summary, withoutOwn };
 }
+
+/** 허용 도메인 칸의 글 → 목록(저장할 때 · 셀 때 — 칸 글은 사람이 친 그대로 둔다: 칠 때마다 나눠 다시 합치면 쉼표 · 공백이 사라져 둘째 도메인을 칠 수 없었다 · 반증 2회차 N15). */
+export const parseDomains = (text) => [...new Set(String(text || '').split(/[\s,;]+/).map((x) => x.trim().toLowerCase()).filter(Boolean))];
 
 /** 저장한 값과 화면 값이 다른가(바뀐 칸이 있으면 '지금 보내기' 를 잠근다 — 저장된 설정으로 보낸다). */
 export function settingsDirty(form, saved) {

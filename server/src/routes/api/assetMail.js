@@ -7,9 +7,12 @@
 //   · 저장 · 지금 보내기 · 멈추기: + 설정 소유자(requireSettingsOwner) — 메일을 실제로 내보내는 동작이다. 감사 한 줄(res.locals.auditDetail).
 //   · 내려받기(법인 압축 파일) · 담당자 CSV: + data.csv(내보내기 규약) · 무거운 내보내기 동시 1건(exportBusy) · 감사 한 줄.
 // 기록 · 상태 응답에는 주소를 싣지 않는다(개수만). 주소는 설정 조회(GET /tools/asset-mail)의 contacts 에만 있다.
+// 못 읽음(반증 2회차 N1 · N2): 설정 파일 · 법인(DataCenter) 등록부를 못 읽으면 조회는 503(settingsUnreadable · registryUnreadable — 빈 목록 · 기본값을
+//   내려보내지 않는다) · 저장은 화면이 연 판의 표지(rev)가 지금 판과 같을 때만(409 settings-changed).
 import { fullScopeOnlyWith, requireSettingsOwner } from '../admin/shared.js';
 import { requireRole, requirePerm } from '../../auth/auth.js';
 import { acquireExport } from '../../util/exportBusy.js';
+import { codeOf503 } from '../../util/persistent503.js';
 import { logAudit } from '../../audit.js';
 import { csvLine, CSV_BOM, parseCsvRows } from '../../util/csv.js';
 import { fileStamp, DAY_OFFSET_MIN } from '../../util/dayKey.js';
@@ -20,7 +23,7 @@ import {
   contactsCsvRows, contactsFromCsvRows, normalizeContacts,
 } from '../../assetmail/rules.js';
 import {
-  loadAssetMailSettings, saveAssetMailSettings, assetMailStatus, startAssetMailNow, abortAssetMail, buildCorpZip, corpList, assetMailLoadError,
+  loadAssetMailSettings, saveAssetMailSettings, assetMailStatus, startAssetMailNow, abortAssetMail, buildCorpZip, corpState, assetMailLoadError, settingsRev,
 } from '../../assetmail/service.js';
 import { CHANGE_DAYS, STALE_BACKUP_DAYS } from '../../assetmail/build.js';
 
@@ -31,14 +34,27 @@ const fullScopeOnly = fullScopeOnlyWith('인프라 자산 주간 메일은 전 �
 export const CSV_TEXT_MAX = 512 * 1024;
 
 const objOf = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+/** 못 읽음 응답 — 설정 파일 · 법인 등록부(지속 503 표지 — util/persistent503.js 가 머리를 단다). 둘 다 읽혔으면 null. */
+function unreadable() {
+  const le = assetMailLoadError();
+  if (le) return { status: 503, body: { ok: false, code: 'settingsUnreadable', error: `인프라 자산 주간 메일 설정 파일을 읽지 못했습니다(${le.readError ? '읽기 오류 — 원본은 그대로 있습니다' : '손상'}) — 서비스 점검에서 확인하십시오.`, readError: !!le.readError } };
+  const cs = corpState();
+  if (cs.error) return { status: 503, body: { ok: false, code: 'registryUnreadable', error: `법인(DataCenter) 등록부를 읽지 못했습니다(${cs.error.readError ? '읽기 오류' : '손상'}) — 법인 목록을 지어내지 않습니다(서비스 점검 참고).`, readError: !!cs.error.readError } };
+  return null;
+}
 
 export function registerAssetMail(api) {
   /** 설정 · 담당자 · 법인 · 파일 목록 · 상태. */
   api.get('/tools/asset-mail', adminOnly, fullScopeOnly, toolsPerm, (_req, res) => {
-    let adminTo = 0;
-    try { adminTo = (loadMailCfg().defaultTo || []).filter(isEmail).slice(0, MAIL_LIST_MAX).length; } catch { adminTo = 0; }
+    const u = unreadable();
+    if (u) return res.status(u.status).set('Cache-Control', 'no-store').json({ ...u.body, status: assetMailStatus() });
+    // 통합 관리자 주소는 싣지 않는다 — 수와 도메인만(화면이 허용 도메인으로 세는 데 쓴다 · 반증 2회차 N14).
+    let adminToDomains = [];
+    try { adminToDomains = (loadMailCfg().defaultTo || []).filter(isEmail).slice(0, MAIL_LIST_MAX).map((a) => String(a).split('@').pop().toLowerCase()); } catch { adminToDomains = []; }
+    const settings = loadAssetMailSettings();
     res.set('Cache-Control', 'no-store').json({
-      ok: true, settings: loadAssetMailSettings(), corps: corpList().map((c) => ({ id: c.id, name: c.name, vcenters: c.vcIds.length, dc: !!c.dcId })), status: assetMailStatus(), adminTo,
+      ok: true, settings, rev: settingsRev(settings), corps: corpState().corps.map((c) => ({ id: c.id, name: c.name, vcenters: c.vcIds.length, dc: !!c.dcId })), status: assetMailStatus(),
+      adminTo: adminToDomains.length, adminToDomains,
       files: FILES.map(({ key, no, name, label, src, adminParts, fixed }) => ({ key, no, name, label, src: src || '', adminParts: adminParts || '', fixed: !!fixed })),
       limits: { contacts: CONTACTS_MAX, name: NAME_MAX, domains: DOMAINS_MAX, partMb: Math.floor((PART_MAX_BYTES / 1048576) * 10) / 10, changeDays: CHANGE_DAYS, staleBackupDays: STALE_BACKUP_DAYS },
       editions: EDITIONS, roles: ROLES, scopes: SCOPES, skipCodes: SKIP_CODES, viewPath: VIEW_PATH, offsetMin: DAY_OFFSET_MIN,
@@ -51,19 +67,23 @@ export function registerAssetMail(api) {
   });
 
   api.put('/tools/asset-mail', adminOnly, fullScopeOnly, toolsPerm, requireSettingsOwner, (req, res) => {
-    const r = saveAssetMailSettings(req.body?.settings ?? req.body);
-    if (!r.ok) return res.status(r.status).json({ error: r.error, field: r.field || null });
+    const b = objOf(req.body);
+    // 화면이 연 판의 표지 — 없으면 거절(옛 화면 · 손으로 부른 저장이 잠깐 못 읽은 동안의 기본값 위에 쓰지 않게 · 반증 2회차 N1)
+    if (typeof b.rev !== 'string' || !b.rev) return res.status(400).json({ error: '설정 판 표지(rev)가 없습니다 — 화면을 새로 불러온 뒤 저장하세요.', field: 'rev' });
+    const r = saveAssetMailSettings(b.settings, Date.now(), { rev: b.rev });
+    if (!r.ok) return res.status(r.status).json({ error: r.error, field: r.field || null, ...(r.code ? { code: r.code } : {}), ...codeOf503(r) });
     const s = r.settings;
     res.locals.auditDetail = `asset-mail.json · enabled=${s.enabled} days=${s.days.join(',')} time=${s.time} contacts=${s.contacts.length}(전체 ${s.contacts.filter((c) => c.scope === 'all').length} · 관리자 판본 ${s.contacts.filter((c) => c.edition === 'admin').length}) admin=${s.includeAdmin} files=${Object.entries(s.files).filter(([, v]) => !v).map(([k]) => `-${k}`).join(',') || 'all'} domains=${s.allowDomains.length}`;
-    res.json({ ok: true, settings: s, status: assetMailStatus() });
+    res.json({ ok: true, settings: s, rev: r.rev, status: assetMailStatus() });
   });
 
   /** 지금 보내기(전 법인 또는 한 법인) — 오래 걸리므로 시작만 하고 바로 돌려준다(진행은 /status). 이미 진행 중이면 409. */
   api.post('/tools/asset-mail/send', adminOnly, fullScopeOnly, toolsPerm, requireSettingsOwner, (req, res) => {
     const b = objOf(req.body);
     const corpId = b.corpId == null || b.corpId === '' ? null : String(b.corpId).slice(0, 210);
-    if (corpId && !corpList().some((c) => c.id === corpId)) return res.status(404).json({ error: '법인을 찾을 수 없습니다.' });
-    if (assetMailLoadError()) return res.status(409).json({ error: '설정 파일을 읽지 못해 보내지 않습니다.' });
+    const u = unreadable();
+    if (u) return res.status(u.status).json(u.body);
+    if (corpId && !corpState().corps.some((c) => c.id === corpId)) return res.status(404).json({ error: '법인을 찾을 수 없습니다.' });
     const r = startAssetMailNow(req.user?.username || 'admin', { corpId });
     if (!r.ok) return res.status(409).json({ error: r.reason, state: r.state });
     res.locals.auditDetail = `지금 보내기 시작 · ${corpId ? `법인 ${corpId}` : '전 법인'}`;
@@ -84,7 +104,9 @@ export function registerAssetMail(api) {
     const corpId = String(b.corpId || '').slice(0, 210);
     const edition = EDITIONS.includes(b.edition) ? b.edition : null;
     if (!corpId || !edition) return res.status(400).json({ error: '법인과 판본(admin · normal)을 고르세요.' });
-    if (!corpList().some((c) => c.id === corpId)) return res.status(404).json({ error: '법인을 찾을 수 없습니다.' });
+    const u = unreadable();
+    if (u) return res.status(u.status).json(u.body);
+    if (!corpState().corps.some((c) => c.id === corpId)) return res.status(404).json({ error: '법인을 찾을 수 없습니다.' });
     const lock = acquireExport('asset-mail.zip', req);
     if (!lock.ok) return res.status(lock.status).json(lock.body);
     const ac = new AbortController();
@@ -92,7 +114,7 @@ export function registerAssetMail(api) {
     try {
       const r = await buildCorpZip(corpId, edition, { signal: ac.signal });
       if (ac.signal.aborted) return;
-      if (!r.ok) return res.status(r.status).json({ error: r.error });
+      if (!r.ok) return res.status(r.status).json({ error: r.error, ...codeOf503(r) });
       res.locals.auditDetail = `${corpId} · ${edition} · 파일 ${r.files.filter((f) => f.bytes).length}개 · ${(r.buffer.length / 1048576).toFixed(1)}MB`;
       res.setHeader('Content-Type', 'application/zip');
       res.setHeader('Content-Disposition', `attachment; filename="${r.name}"`);
@@ -107,10 +129,12 @@ export function registerAssetMail(api) {
 
   /** 담당자 CSV 내려받기(저장된 담당자). */
   api.get('/tools/asset-mail/contacts.csv', adminOnly, fullScopeOnly, toolsPerm, csvPerm, (req, res) => {
+    const u = unreadable();
+    if (u) return res.status(u.status).json(u.body);
     const s = loadAssetMailSettings();
     // 반증 F11: 사람의 메일 주소 목록을 통째로 내보낸다 — GET 은 감사 미들웨어가 남기지 않으므로 직접 한 줄 남긴다.
     logAudit({ user: req.user?.username, action: 'asset-mail.contacts.csv', target: 'asset-mail', detail: `담당자 ${s.contacts.length}명`, ip: req.ip || '' });
-    const names = new Map(corpList().map((c) => [c.id, c.name]));
+    const names = new Map(corpState().corps.map((c) => [c.id, c.name]));
     const rows = contactsCsvRows(s.contacts, (id) => names.get(id) || id);
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="asset-mail-contacts-${fileStamp()}.csv"`);
@@ -119,13 +143,16 @@ export function registerAssetMail(api) {
   });
 
   /** 담당자 CSV 읽기 — 저장하지 않는다(화면이 결과를 보여 주고 사람이 저장한다). 틀린 행이 하나라도 있으면 400 + 행별 사유. */
-  api.post('/tools/asset-mail/contacts/parse', adminOnly, fullScopeOnly, toolsPerm, (req, res) => {
+  // 2회차 추정 확인: 화면은 CSV 권한으로 잠그는데 API 는 열려 있었다 — 같은 권한(data.csv)으로.
+  api.post('/tools/asset-mail/contacts/parse', adminOnly, fullScopeOnly, toolsPerm, csvPerm, (req, res) => {
     const text = typeof req.body?.text === 'string' ? req.body.text : '';
     if (!text.trim()) return res.status(400).json({ error: 'CSV 가 비어 있습니다.' });
     if (text.length > CSV_TEXT_MAX) return res.status(413).json({ error: `CSV 는 ${CSV_TEXT_MAX / 1024}KB 까지입니다.` });
     let rows;
     try { rows = parseCsvRows(text, { maxRows: CONTACTS_MAX + 1, maxCell: 400 }); } catch (e) { return res.status(400).json({ error: String(e?.message || e).slice(0, 200) }); }
-    const corps = corpList();
+    const u = unreadable();
+    if (u) return res.status(u.status).json(u.body);
+    const corps = corpState().corps;
     const r = contactsFromCsvRows(rows, corps);
     if (r.errors.length) return res.status(400).json({ error: `CSV 에 틀린 행이 ${r.errors.length}개 있습니다.`, errors: r.errors.slice(0, 50) });
     const s = loadAssetMailSettings();

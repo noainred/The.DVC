@@ -5,7 +5,7 @@ import { STable } from '../../components/STable.jsx';
 import Select from '../../components/Select.jsx';
 import {
   STATE_TEXT, STATE_TONE, EDITION_TEXT, ROLE_TEXT, SCOPE_TEXT, DAY_LABELS, daysText, contactIssue, planCount, settingsDirty,
-  newContact, historyText, runningText, slotText, corpLabel,
+  newContact, historyText, runningText, slotText, corpLabel, parseDomains,
 } from './assetMailText.js';
 
 /**
@@ -31,10 +31,12 @@ export default function AssetMailTool() {
   const [q, setQ] = useState('');
   const [dl, setDl] = useState({ corpId: '', edition: 'normal' });
   const [csvErrors, setCsvErrors] = useState([]);
+  const [rev, setRev] = useState('');          // 화면이 연 설정 판의 표지 — 저장에 싣는다(그 사이 바뀌었으면 서버가 409)
+  const [domText, setDomText] = useState('');  // 허용 도메인 칸의 글(사람이 친 그대로 — 저장할 때 나눈다)
   const fileRef = useRef(null);
 
   const load = useCallback(() => fetchJson('/tools/asset-mail').then((r) => {
-    setData(r); setForm(JSON.parse(JSON.stringify(r.settings))); setErr(null);
+    setData(r); setForm(JSON.parse(JSON.stringify(r.settings))); setErr(null); setRev(r.rev || ''); setDomText((r.settings.allowDomains || []).join(', '));
     setDl((d) => ({ ...d, corpId: d.corpId && (r.corps || []).some((c) => c.id === d.corpId) ? d.corpId : r.corps?.[0]?.id || '' }));
   }).catch((e) => setErr(e)), []);
   useEffect(() => { load(); }, [load]);
@@ -65,7 +67,7 @@ export default function AssetMailTool() {
   const st = data.status || {};
   const offsetMin = data.offsetMin ?? 540;
   const dirty = settingsDirty(form, data.settings);
-  const pc = planCount(form, data.corps, data.adminTo);
+  const pc = planCount(form, data.corps, data.adminToDomains ?? data.adminTo);
   const issues = form.contacts.map((c) => contactIssue(c, corpIds, form.allowDomains));
   const blocking = issues.filter((x) => x && !/지금 없는 법인/.test(x)).length;
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
@@ -76,9 +78,9 @@ export default function AssetMailTool() {
     setBusy('save'); setMsg(null);
     try {
       // ⚠ putJson 은 400 · 409 를 던지지 않고 본문을 돌려준다 — ok 를 봐야 거절을 '저장했습니다' 로 읽지 않는다.
-      const r = await putJson('/tools/asset-mail', { settings: form });
-      if (!r?.ok) { setMsg({ ok: false, text: r?.error || r?.reason || '저장하지 못했습니다.' }); return; }
-      setData((x) => ({ ...x, settings: r.settings, status: r.status })); setForm(JSON.parse(JSON.stringify(r.settings)));
+      const r = await putJson('/tools/asset-mail', { settings: { ...form, allowDomains: parseDomains(domText) }, rev });
+      if (!r?.ok) { setMsg({ ok: false, text: r?.code === 'settings-changed' ? `${r.error} ‘새로 불러오기’ 를 누르면 지금 저장된 값으로 바뀝니다(이 화면에서 고친 것은 사라집니다).` : r?.error || r?.reason || '저장하지 못했습니다.', reload: r?.code === 'settings-changed' }); return; }
+      setData((x) => ({ ...x, settings: r.settings, status: r.status })); setForm(JSON.parse(JSON.stringify(r.settings))); setRev(r.rev || ''); setDomText((r.settings.allowDomains || []).join(', '));
       setMsg({ ok: true, text: '저장했습니다.' });
     } catch (e) { setMsg({ ok: false, text: e.message }); } finally { setBusy(''); }
   };
@@ -139,9 +141,11 @@ export default function AssetMailTool() {
               : <button className="tab" type="button" onClick={() => sendNow(null)} disabled={!!busy || dirty || pc.mails === 0} title={dirty ? '바뀐 칸을 먼저 저장하세요(저장된 설정으로 보냅니다).' : '저장된 설정으로 지금 한 회차를 보냅니다(예약 회차 기록은 바꾸지 않습니다).'}>지금 보내기…</button>}
           </div>
         </div>
-        {msg && <div style={{ ...NOTE, marginTop: 8, color: msg.ok ? 'var(--green)' : 'var(--red)' }}>{msg.text}</div>}
+        {msg && <div style={{ ...NOTE, marginTop: 8, color: msg.ok ? 'var(--green)' : 'var(--red)' }}>{msg.text}{msg.reload && <> <button className="tab" type="button" onClick={() => { setMsg(null); load(); }}>새로 불러오기</button></>}</div>}
         {mailWarn && <div style={{ ...NOTE, marginTop: 6, color: 'var(--amber)' }}>{mailWarn}</div>}
-        {st.loadError && <div style={{ ...NOTE, marginTop: 6, color: 'var(--red)' }}>설정 파일을 읽지 못해 저장 · 정기 발송을 멈췄습니다(손상본 asset-mail.json.corrupt.* 보존).</div>}
+        {st.loadError && <div style={{ ...NOTE, marginTop: 6, color: 'var(--red)' }}>설정 파일을 읽지 못해 저장 · 정기 발송을 멈췄습니다 — 서비스 점검에서 확인하십시오.</div>}
+        {st.stateError && <div style={{ ...NOTE, marginTop: 6, color: 'var(--red)' }}>상태 파일(처리한 회차 · 기록)을 읽지 못해 발송을 멈췄습니다 — 같은 회차를 두 번 보내지 않게. 읽히면 다시 엽니다.</div>}
+        {st.deferred && <div style={{ ...NOTE, marginTop: 6, color: 'var(--amber)' }}>다른 회차가 도는 동안 예약 회차({slotText(st.deferred.slot, data.offsetMin ?? 540)})가 와서 미뤘습니다 — 끝나면 곧바로 보냅니다.</div>}
         {st.edge && <div style={{ ...NOTE, marginTop: 6, color: 'var(--amber)' }}>이 포탈은 엣지입니다 — 메일은 메인 포탈만 보냅니다.</div>}
       </div>
 
@@ -257,7 +261,7 @@ export default function AssetMailTool() {
         ) : <div style={NOTE}>담당자가 없습니다 — ‘법인 담당자 추가’ 또는 ‘CSV 올리기’ 로 시작하십시오.</div>}
         <div className="flex gap wrap" style={{ gap: 8, alignItems: 'center', marginTop: 10 }}>
           <span className="muted" style={{ fontSize: 12 }}>허용 도메인(비우면 모두 허용 · 쉼표 구분)</span>
-          <input className="input" value={(form.allowDomains || []).join(', ')} onChange={(e) => set('allowDomains', e.target.value.split(/[\s,;]+/).map((x) => x.trim().toLowerCase()).filter(Boolean))}
+          <input className="input" value={domText} onChange={(e) => { setDomText(e.target.value); set('allowDomains', parseDomains(e.target.value)); }}
             placeholder="example.com" style={{ minWidth: 0, width: 260 }} aria-label="허용 도메인" />
         </div>
         {blocking > 0 && <div style={{ ...NOTE, color: 'var(--red)', marginTop: 6 }}>고칠 칸이 {blocking}개 있어 저장할 수 없습니다.</div>}

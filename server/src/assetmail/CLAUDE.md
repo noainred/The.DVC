@@ -10,18 +10,29 @@
   장비(스토리지 · 네트워크 · 스캔 · 물리 서버)는 **DataCenter 로 고른다**(`serverInCorp` — 명시 DataCenter → vCenter 의 법인 순, insights/analysisScope 와 같은 판정).
   07 IP 대장은 `allowed = 그 vCenter` 로 만든다(범위 계정과 같은 규칙 — 귀속 없는 스캔 행 · 다른 법인 수동 IP 가 섞이지 않는다 · 반증 F2).
 - **일반 판본은 포탈 비관리자 판본과 같은 가림**: iDRAC 하드웨어 열 · '물리 서버 전체' 시트를 빼고, 주소로 된 서버 이름은 `auth/addressMask.js maskedAddressName`
-  (ESXi 호스트 이름은 그대로 — `routes/insights.js insightsMatcher` 규칙). 판본을 타는 빌더는 `BUILDERS[k].edition`(host · phys · power) — **새 빌더가 주소 · 하드웨어를 싣으면
-  edition 을 켜고 일반 판본 시험을 더할 것**(반증 F1 — 12 전력이 판본과 무관하게 공유돼 주소가 샜다). KPI · 줄 수도 판본마다(F7).
+  (ESXi 호스트 이름은 그대로 — `routes/insights.js insightsMatcher` 규칙) · **장비 이름이 그 장비 주소 · 주소 리터럴이면** `maskedNameLabel`(`devNamer` — 반증 2회차 N4) ·
+  **호스트 · VM NIC MAC**(`inventory/nicMacMask.js` · VM 칸은 `maskMacText` — N5). 실시간 보강 실패 사유 원문(vCenter 주소)은 메일 · README 에 싣지 않는다(서버 로그만).
+  판본을 타는 빌더는 `BUILDERS[k].edition`(vm · host · phys · storage · network · power) — **새 빌더가 주소 · 하드웨어 · MAC · 장비 이름을 싣으면 edition 을 켜고
+  일반 판본 시험을 더할 것**(반증 F1 — 12 전력이 판본과 무관하게 공유돼 주소가 샜다). KPI · 줄 수도 판본마다(F7).
 - **장비 수집 오류 원문을 싣지 않는다**(관리 주소가 든다 — `failState` 는 '수집 실패(사유는 포탈 화면)' 만 · F3). 예외 문구는 `noteText` 로 서버 경로를 가린다(F14).
-- **못 읽음 ≠ 0**: 못 읽은 vCenter(`vmtrack/diff.inventoryUnreadReason` · 첫 수집 전 initial)의 파일은 '못 읽음', KPI 는 읽은 vCenter 만 세고 `partial`(메일 '≥').
-  비교 표식(`inventoryMarks`)은 못 읽은 vCenter 의 지난 표식을 **이어 받고**, `diffMarks` 는 못 읽은 · 새로 들어온 · 빠진 vCenter 를 비교하지 않는다(F5 — 다음 주 '전부 새 VM').
-  표식 · 줄 수는 **전 법인 회차에서 한 통이라도 나간 법인만** 옮긴다(한 법인 수동 발송 · 못 보낸 회차가 '지난 발송' 이 되지 않게).
+- **못 읽음 ≠ 0 · vCenter 상태는 판정 하나(`vcStateOf`)**: 공용 판정 둘을 잇는다 — 값 없음(`vmtrack/diff.inventoryUnreadReason` · 첫 수집 전) = '못 읽음'(KPI 는 읽은 vCenter 만 · `partial` → 메일 '≥') ·
+  값은 있으나 지금 값이 아님(`metrics/unreadVcenters.unreadVcenterReasons` — 점검 중 · 수집 실패 이월 · 엣지 보고 끊김) = 파일 상태 **'오래된 값'** + 마지막 수신 시각(N7) · 비활성 = 법인에서 뺀다(부분 합 아님).
+  비교 표식(`inventoryMarks`)은 못 읽음 · 오래된 값 vCenter 의 지난 표식을 **이어 받고**, `diffMarks` 는 그 vCenter · 새로 들어온 · 빠진 vCenter 를 비교하지 않는다(F5).
+  표식 · 줄 수는 **전 법인 회차에서 한 통이라도 나간 법인만** 옮기고, 줄 수는 실제로 첨부에 든 파일만(`countsOf` — N11).
+- **등록부 · 설정을 못 읽었으면 '없음' 이 아니다**: 장비 시트는 `needRegistry`(그 등록부의 `registryLoadError()`)를 먼저 — 못 읽으면 시트 '못 읽음'(N3) · 08 은 스캔 설정 · 판정 입력 오류면 '못 읽음' ·
+  법인(DataCenter) 등록부를 못 읽으면 회차 건너뜀(code 'registry') · 조회 · 내려받기 503 `registryUnreadable`(N2) · 설정 파일은 공용 로더(`util/jsonFileLoad.js`)로 읽고 오류 중 조회 503 `settingsUnreadable` ·
+  저장 409. **저장은 화면이 연 판의 표지(`settingsRev` — rev)가 지금 판과 같을 때만**(서비스 함수도 표지 없이는 거절 — N1: 잠깐 못 읽은 동안 연 화면이 기본값 위에 저장해 담당자를 지웠다).
+- **README 는 압축 묶기 뒤에**(`packCorp` — 크기로 뺄 파일을 먼저 정하고 README · 묶기 · N11) · 압축 안 파일 이름은 겹치면 꼬리(`uniqName` — N10) · 법인 하나의 실패는 그 법인만(회차는 계속).
 - **회차 잠금은 await 전에**(`_run` · `_dl` — 틱 · 지금 보내기 · 내려받기가 겹치지 않는다 · 회차 중 내려받기 409 · F10). 예약 회차는 만들기 **전에** `lastSlot` 을 쓴다(재시작 중복 방지).
+  바쁜 동안 온 예약 회차는 **미뤘다가**(`_deferred`) 끝나면 보낸다 — 미룬 동안은 계획을 다시 보지 않는다(30분 유예를 넘겨 '놓침' 으로 적지 않게 · N9).
+  도는 동안 진행 표지(`running` · 보낸 통 수)를 상태 파일에 쓰고, 다음 기동이 그것을 '중단(재시작)' 기록으로 바꾼다(N12). 상태 파일을 못 읽으면 쓰지도 보내지도 않는다.
   첫 수집 전에는 보내지 않는다(`firstCollectionPending` — 틱은 기다림, 수동은 skipped 'initial').
-- **SMTP 인증 거부면 회차를 멈춘다** — 판정은 메일 모듈이 돌려준 `authStopped` 하나(사유 글자로 짐작하지 않는다 · F4 · 수동 발송은 정지 기록을 우회하므로 메일마다 로그인해 계정이 잠긴다).
-  시간당 한도는 `waitForMailSlot`(자동은 알림 예비분 min(10, 한도/3)을 남긴다 · 수동은 남기지 않는다 · 시한 75분 · 멈춘 회차는 기다리지 않는다).
+- **메일 결과는 메일 모듈의 신호로만 가른다**(사유 글자로 짐작하지 않는다): `authStopped` → 회차 정지(F4 · 수동 발송은 정지 기록을 우회 — 메일마다 로그인해 계정이 잠긴다) ·
+  건너뜀 `code`(mail/service.js · mail/kinds.js — 'off' · 'no-smtp' · 'kind-off' → 'mail-off' 정지 · 'rate-limit' → `sendWithSlot` 이 기다렸다 다시 보냄 · N8).
+  자리는 `waitForMailSlot`(시도 + 줄 선 자동 발송 autoQueued < 한도 − 예비분 min(10, 한도/3) — 수동은 예비분 없음 · 시한 75분 · 멈춘 회차는 기다리지 않는다).
 - **첨부 이름은 ASCII**(`zipNameOf` — util/smtp.js 첨부 화이트리스트) · 조각마다 00 README · 한 파일이 상한보다 크면 빼고 본문 · 기록에 밝힌다. 기록 · 상태에는 **주소를 싣지 않는다**(개수만).
 - **설정 파일 로드**: 손상(형식 오류)만 손상본으로 옮기고 굳힌다 · 읽기 오류(EACCES · EIO)는 옮기지 않고 다음 조회에 다시 읽는다 — 그동안 저장 409 · 발송 skipped(F12).
 - **담당자 CSV** 읽기는 `unguardCell` 로 수식 가드를 되돌린다(F8) · 내려받기는 감사 로그 · 데모 계정 차단(`auth/demoGuest.js READ_DENY`).
 - **라우트**: 전부 관리자 + 전체 범위(`fullScopeOnly`) · 쓰기(PUT · send · stop)는 설정 소유자 · 내려받기 · 담당자 CSV 는 CSV 권한(`data.csv`) · 내려받기는 `acquireExport`(무거운 내보내기 동시 1건).
-- **성능**: 스캔 목록은 회차에 한 번 · 양보판(`scanResultListAsync` + `createYielder`) · 대역 분류는 정렬 + 이분 탐색(F6 — `Math.max(...배열)` 금지) · 표 엑셀은 워커(`tableXlsxWorker.js`).
+- **성능**: 스캔 목록은 회차에 한 번 · 양보판(`scanResultListAsync` + `createYielder`) · 대역 분류는 정렬 + 이분 탐색 · 나누기 · 행 조립도 양보(`scanSheetsOf` async — F6 · N13 · `Math.max(...배열)` 금지) ·
+  표 엑셀은 워커(`tableXlsxWorker.js`)에 **줄 조각 메시지**로 보낸다(`specMessages` — postMessage 복제는 메인 스레드 동기 · N13) · 01 VM 은 이 회차의 스냅샷(`sel.snap`)을 보고, 멈추면 공유 보강을 기다리지 않는다.
