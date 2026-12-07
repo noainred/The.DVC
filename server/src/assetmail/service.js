@@ -265,17 +265,17 @@ export function blockedDecision(blocked, plan, { lastSlot = null, since = null, 
   // 판정이 그 회차를 더는 보지 않는다(일정을 바꾸거나 껐다 — since 가 그 뒤로 · 요일 · 시각이 바뀜) — 조용히 버리지 않는다(F2)
   return { act: 'missed', code: 'schedule-changed', recompute: false };
 }
-/** 바쁜 틱이 표지를 이 프로세스 것으로 (고쳐) 쓰는가 — 그 회차를 '보낼 차례' 로 볼 때(G1). 틱 · 화면 전망이 같은 규칙을 쓴다. */
+/** 바쁜 틱이 표지를 이 프로세스 것으로 (고쳐) 쓰는가 — 그 회차를 '보낼 차례' 로 볼 때(G1). */
 const blockedRewrites = (blocked, plan, bootAt) => plan?.action === 'send' && (blocked?.slot !== plan.slot || blocked.boot !== bootAt);
 /**
  * 막힌 회차의 전망(화면 안내 · 폴링) — **틱과 같은 판정(blockedDecision)에 같은 입력을 넣어** 낸다(반증 8회차 재설계: 상태가 판정을 따로 흉내 내
- * phase 가 실제 동작과 어긋났다 — J1~J4). 바쁘면 '지금 끝났다면' 의 판정(바쁜 틱이 고쳐 쓸 표지로)을 본다.
+ * phase 가 실제 동작과 어긋났다 — J1~J4). 바쁘면 '지금 끝났다면' 의 판정을 본다(send 면 wait — 끝나면 보냄).
  * @returns {null|{ outlook:'wait'|'send'|'miss'|'clock', code?:string }} wait = 바쁜 일이 끝나면 보냄 · send = 곧 보냄 · miss = 놓침으로 적음(code) · clock = 시계가 그 회차 앞
  */
 export function blockedOutlook(blocked, plan, { busy = false, edge = false, lastSlot = null, since = null, now = Date.now(), bootAt = BOOT_AT } = {}) {
   if (!blocked || edge) return null;                                          // 엣지는 틱이 표지를 다루지 않는다(J4)
-  const b = busy && blockedRewrites(blocked, plan, bootAt) && blocked.slot === plan.slot ? { ...blocked, boot: bootAt } : blocked;
-  const d = blockedDecision(b, plan, { lastSlot, since, now, bootAt });
+  // 바쁜 틱이 표지를 이 프로세스로 고쳐 쓰는 경우(plan 이 그 회차를 send)는 판정이 boot 를 보지 않으므로(send) 고쳐 쓴 표지로 보지 않아도 같다
+  const d = blockedDecision(blocked, plan, { lastSlot, since, now, bootAt });
   if (!d) return blocked.slot > now ? { outlook: 'clock' } : null;             // 시계 역행 · rebase(다음 틱이 표지를 지운다)
   if (d.act === 'drop') return null;
   if (d.act === 'send') return { outlook: busy ? 'wait' : 'send' };

@@ -1306,6 +1306,8 @@ test('⑮-3 R3 — 재시작 뒤 유예 안에 떴지만 첫 수집을 기다리
     try {
       assert.equal((await S.assetMailTick(slot + 6 * 60_000)).action, 'wait-initial');
       store.snapshot = keep;   // 첫 수집이 유예 뒤에 끝났다
+      const v = S.assetMailStatus(slot + 40 * 60_000).blocked;
+      if (withBlocked) assert.deepEqual([v.outlook, v.code], ['miss', 'initial'], `전망도 같은 사유: ${JSON.stringify(v)}`); else assert.equal(v, null);
       const t = await S.assetMailTick(slot + 40 * 60_000);
       assert.equal(t.action, 'missed', JSON.stringify(t)); assert.equal(t.reason, 'initial', `${withBlocked}: ${JSON.stringify(t)}`);
       assert.match(S.assetMailStatus().history[0].reason, /첫 수집이 끝나기를 기다리다/);
