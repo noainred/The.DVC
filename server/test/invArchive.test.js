@@ -1217,6 +1217,15 @@ test('⑫ N3 · N4 · N5 — 엣지 조각: 중앙이 묶음을 완성하지 못
     await post({ batch: 'bbbbbbbbbb', chunk: 0, chunks: 2, items: [['vm-1', entry('B0')]] });
     const fin = await post({ batch: 'aaaaaaaaaa', chunk: 1, chunks: 2, items: [['vm-2', entry('A1')]] });
     assert.equal(fin.status, 200, '다른 묶음이 끼어도 이 묶음은 완성된다');
+    const inbA = await ST.readInbox('vcS');
+    assert.deepEqual([...inbA.details.keys()].sort(), ['vm-0', 'vm-2'], '그 묶음의 조각만(다른 묶음이 섞이지 않는다)');
+    const finB = await post({ batch: 'bbbbbbbbbb', chunk: 1, chunks: 2, items: [['vm-4', entry('B1')]] });
+    assert.equal(finB.status, 200, '먼저 온 다른 묶음도 버려지지 않고 완성된다(열쇠에 batch — 변이 X5)');
+    assert.deepEqual([...(await ST.readInbox('vcS')).details.keys()].sort(), ['vm-1', 'vm-4']);
+    // 중간 조각이 사라진 묶음 — 마지막 조각에서 409(변이 X7b)
+    await post({ batch: 'eeeeeeeeee', chunk: 0, chunks: 3, items: [['vm-5', entry('E0')]] });
+    const gap = await post({ batch: 'eeeeeeeeee', chunk: 2, chunks: 3, items: [['vm-6', entry('E2')]] });
+    assert.equal(gap.status, 409, '덜 모인 마지막 조각');
     const orphan = await post({ batch: 'dddddddddd', chunk: 1, chunks: 2, items: [['vm-3', entry('D1')]] });
     assert.equal(orphan.status, 409, '앞 조각 없는 마지막 조각 — 완성할 수 없다고 답한다(중앙)');
     assert.equal(ST.index().vcs.vcS.inbox.vms, 2);

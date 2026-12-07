@@ -1245,8 +1245,6 @@ centralRouter.post('/inv-live', requireCentral(), async (req, res) => {
       return res.status(400).json({ ok: false, reason: '조각 표지(chunk · chunks · batch)가 틀렸습니다.' });
     }
     const key = `${agent}\u0000${vcId}\u0000${b.batch}`;
-    // 마지막 조각인데 이 묶음을 처음 본다(앞 조각이 없다 — 중앙 재시작 · 만료) — 완성할 수 없다. 409 로 알려 엣지가 '보냄' 으로 세지 않게(3회차 N3)
-    if (chunks > 1 && chunk === chunks - 1 && !INV_LIVE_PENDING.has(key)) return res.status(409).json({ ok: false, code: 'incomplete', reason: '앞 조각을 받지 못해 이 묶음을 완성할 수 없습니다(중앙 재시작 등) — 처음부터 다시 보내세요.' });
     const p = invLivePendingOf(key, chunks, Date.now());
     if (!p.got.has(chunk)) {
       p.got.add(chunk);
@@ -1269,7 +1267,7 @@ centralRouter.post('/inv-live', requireCentral(), async (req, res) => {
       for (const k of ['notVm', 'bad', 'over']) p.dropped[k] += dropped[k] || 0;
     }
     if (p.got.size < chunks) {
-      // 마지막 조각까지 보냈는데 덜 모였다(중간 조각이 사라짐) — 409(엣지가 실패로 센다)
+      // 마지막 조각까지 보냈는데 덜 모였다(앞 · 중간 조각이 없다 — 중앙 재시작 · 만료) — 완성할 수 없다. 409 로 알려 엣지가 '보냄' 으로 세지 않게(3회차 N3)
       if (chunk === chunks - 1) { invLiveDrop(key); return res.status(409).json({ ok: false, code: 'incomplete', reason: `조각 ${p.got.size}/${chunks} 만 받았습니다 — 처음부터 다시 보내세요.` }); }
       return res.json({ ok: true, partial: true, vcenterId: vcId, received: p.got.size, chunks });
     }
