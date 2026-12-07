@@ -67,7 +67,10 @@
 - 조회 캐시: 세대 + 10초 · 키는 범위 + 인자 전체의 sha256(`memoKey` — 자르지 않음) · 바꾸는 호출에 `bump()` 를 빠뜨리지 말 것.
 - 설정 검증: 기한은 수만 · 하루 뒤 ~ 365일(+1시간 `UNTIL_SLACK_MS`) · 사유는 보이지 않는 글자를 뺀 글자 · 숫자 2자 이상 · 대상 OS 와 다른 항목 예외는 400 · 기한 지난 같은 예외는 교체 ·
   `vcenters` 는 원형 없는 객체 · 수 칸 범위는 `CONFIG_RANGES` 하나 · 크기 상한은 라우트가 바이트로.
-- 수명표(`lifecycle.js`)는 기억 기반(`LIFECYCLE_SOURCE.verified='memory'`) — 화면 · 보고에 밝힌다. 패턴(`patterns.js`)은 선언형(자유 정규식 없음 · 오류 하나면 전체 거부) · 1차는 엔진만.
+- 수명표(`lifecycle.js`) 내장 표는 기억 기반(`LIFECYCLE_SOURCE.verified='memory'`) — 화면 · 보고에 밝힌다. v3.79 꾸러미 표(`secfeed/` → config op 'lifecycle' ·
+  `normLifecycleTable` 로 받을 때 · DB 에서 읽을 때 다시 검사 · table: null 은 내장 표)가 먼저, 없는 판만 내장 표 · 출처는 `life` → '읽는 방법' 끝(읽은 값에 판 번호 금지) ·
+  읽은 칸 `f` 저장 · **표가 바뀌면 다시 판정**(`scheduleRejudge` — 범위 밖 행 포함 · `prev_*` · 기록은 그대로) · 표 날짜를 해석 못 하면 못 읽음 — 상세 `secfeed/CLAUDE.md`.
+- 패턴(`patterns.js`)은 선언형(자유 정규식 없음 · 오류 하나면 전체 거부) · 1차는 엔진만.
 
 ## 라우트(`routes/api/osSecurity.js`)
 - 모든 조회에 범위(`scopedVcenterIds`) · 관리자 판본(`isAdminDetailUser`)이 아니면 대상 이름 · 읽은 값 · 계정 · pid · 끝 코드를 싣지 않음 · 범위 계정에는 전 법인 수 · 범위 밖 vCenter 이름도(`forViewer` · `vcNames` · `statusFor`).

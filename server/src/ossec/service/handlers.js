@@ -10,11 +10,11 @@
  * 자르고, detail 이 아니면 대상 이름이 든 목록을 내지 않는다(결정 3 — 이름 · 읽은 값은 관리자만).
  */
 import { parseOutput, classifyNoOutput, runAsAdmin, cleanValue } from '../parse.js';
-import { judgeTarget, summarize, applyExceptions, SCORE_MIN_RATIO } from '../judge.js';
+import { judgeTarget, summarize, applyExceptions, rejudgeLifecycle, LIFE_CHECKS, SCORE_MIN_RATIO } from '../judge.js';
 import { CHECKS, checkById, AREAS } from '../catalog.js';
 import { normalizeConfig, applyConfigOp, configScopeOf, TARGET_ID_RE, VC_ID_RE, MAX_DAYS, LIMITS } from '../config.js';
 import { NONCE_RE } from '../script.js';
-import { LIFECYCLE_SOURCE } from '../lifecycle.js';
+import { normLifecycleTable, lifecycleSourceOf, lifeBasisText } from '../lifecycle.js';
 import { pruneHistory, pruneGone, HISTORY_KEEP_DAYS } from './db.js';
 import { createHash } from 'node:crypto';
 
@@ -61,6 +61,21 @@ export const PRUNE_MIN_UPTIME_MS = 10 * 60_000;
 const PRUNE_KV = 'prunedAt';
 /** 조회 캐시 키 — 범위 · 인자 전체를 해시(dbg1 a3: '범위 없음' 의 '*' 와 범위 {'*'} 가 같은 키였다 · a4: 400자에서 잘라 다른 요청이 같은 키였다). */
 const memoKey = (view, scope, params) => `${view}|${createHash('sha256').update(JSON.stringify([scope ? [...scope].sort() : null, params ?? null])).digest('hex')}`;
+/**
+ * 판정 항목 → 저장 모양(짧은 키). v3.79: 수명 항목은 읽은 칸(f — 표가 바뀌면 다시 판정)과 어느 표로 판정했는지(ls · lh)를 함께 둔다(점검 A5-02).
+ * 읽은 칸은 OS ID · 판 · 빌드 · 제품 종류뿐이다(이미 읽은 값 o 에 보이는 것과 같은 종류 — 이름 · 계정 · 비밀 없음).
+ */
+const storeItem = (i) => ({ id: i.id, r: i.result, o: i.observed ?? null, ...(i.reason ? { why: i.reason } : {}),
+  ...(i.fields && Object.hasOwn(LIFE_CHECKS, i.id) ? { f: i.fields } : {}), ...(i.life ? { ls: i.life.src ?? null, lh: i.life.hash ?? null } : {}) });
+const isPlain = (o) => !!o && typeof o === 'object' && !Array.isArray(o);
+/**
+ * 수명 표를 바꾼 뒤 다시 판정 — 한 조각의 예산(ms · **커밋 포함**)과 조각당 행 상한. 조각 사이에 이벤트 루프를 내준다(health 가 시한을 넘기지 않게).
+ * 이 DB 는 PRAGMA 를 바꾸지 않아(기본 저널 · synchronous FULL) 커밋마다 fsync 가 든다 — 반증 O1 실측: 작업 예산 15ms 에 커밋이 더해져 루프 지연 28~34ms.
+ * 그래서 다음 조각의 작업 예산 = 예산 − 직전 커밋 시간(최소 REJUDGE_MIN_WORK_MS) · 행 상한으로 커밋 크기를 묶는다.
+ */
+const REJUDGE_SLICE_MS = 15;
+const REJUDGE_MIN_WORK_MS = 2;
+const REJUDGE_MAX_ROWS = 400;
 
 function validTarget(t) {
   if (!t || typeof t !== 'object') throw bad('대상이 없습니다');
@@ -82,6 +97,13 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
   const st = {
     getCfg: db.prepare("SELECT v FROM kv WHERE k = 'config'"),
     putCfg: db.prepare("INSERT INTO kv (k, v, at) VALUES ('config', ?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v, at = excluded.at"),
+    // v3.79 보안 자료 꾸러미의 수명 표(config 호출 op 'lifecycle') — 지우지 않고 바꾼다(빈 표 = { table: null } · 내장 표로)
+    getLife: db.prepare("SELECT v FROM kv WHERE k = 'lifecycle'"),
+    // 다시 판정은 범위 밖(gone_at) · 설정 범위 밖 행도 — 범위 알림(clearGone) · 설정 변경만으로 적재 없이 범위 안으로 돌아오고, 대상 상세는 범위 밖 행도 보인다(병합 v3.79)
+    okIds: db.prepare("SELECT target_id FROM latest WHERE state = 'ok'"),
+    rejudgeUp: db.prepare(`UPDATE latest SET items = ?, score = ?, score_state = ?, pass = ?, fail = ?, na = ?, unread = ?, exception = ?, high_fail = ?
+        WHERE target_id = ? AND at = ? AND state = 'ok'`),
+    putLife: db.prepare("INSERT INTO kv (k, v, at) VALUES ('lifecycle', ?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v, at = excluded.at"),
     prev: db.prepare('SELECT score, at, items, state, admin, prev_score, prev_at, prev_fails, prev_items FROM latest WHERE target_id = ?'),
     upLatest: db.prepare(`INSERT INTO latest (target_id, vcenter_id, name, os, kind, guest_os, id_stable, run_id, at, ms, state, reason, admin, score, score_state,
         pass, fail, na, unread, exception, high_fail, items, prev_score, prev_at, prev_fails, ignored, prev_items, gone_at)
@@ -158,6 +180,66 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
     for (const id of c.excl) { const r = st.latestOne.get(id); if (r) out.push(r); }
     return out.filter(inScope(scope));
   }
+  /*
+   * v3.79 꾸러미 수명 표 — 저장된 값도 읽을 때 다시 검사한다(손으로 고친 DB · 옛 판 형식이 판정에 들어가지 않게 — 틀리면 내장 표).
+   * 판정(ingest)마다 DB 를 읽지 않게 기억한다 — 바꾸는 길은 config op 'lifecycle' 하나라 그때 갈아 끼운다.
+   */
+  const loadLife = () => {
+    const r = st.getLife.get(); let d = null;
+    try { d = r ? JSON.parse(r.v) : null; } catch { d = null; }
+    if (!d || d.table == null) return null;
+    const n = normLifecycleTable(d.table, d.meta);
+    return n.ok ? n : null;
+  };
+  let life = loadLife();
+
+  /*
+   * ── 수명 표가 바뀐 뒤 다시 판정(v3.79 점검 A5-02) ────────────────────────────────────────────────
+   * 저장된 수명 항목(L-PT-02 · W-PT-02)에 읽은 칸(f)이 있으면 지금 표로 다시 판정하고 요약 칸을 고친다(judge.js rejudgeLifecycle — 판정 코어 하나).
+   * 시각은 그 행의 수집 시각(표만 바꾼 재판정) · 기록(history) · 지난 판정(prev_*)은 고치지 않는다 · 읽은 칸이 없는 옛 저장분은 다음 점검 때.
+   * 시간 조각(REJUDGE_SLICE_MS — 커밋 포함 · 행 상한)마다 트랜잭션 하나 + setImmediate 양보 — 6천 대여도 health 가 막히지 않게. 조각 안에서 행을 새로 읽고 바로 쓰므로(동기)
+   * 그 사이 들어온 수집 결과를 덮지 않는다(at 도 대조). 새 표가 오면 도는 일을 버리고 처음부터(세대).
+   */
+  const rejudge = { state: 'idle', gen: 0, total: 0, done: 0, changed: 0, at: null, error: null };
+  function scheduleRejudge() {
+    const g = ++rejudge.gen;
+    let ids;
+    try { ids = st.okIds.all().map((r) => r.target_id); } catch (e) { Object.assign(rejudge, { state: 'failed', error: String(e?.code || 'error').slice(0, 40) }); return; }
+    Object.assign(rejudge, { state: ids.length ? 'running' : 'idle', total: ids.length, done: 0, changed: 0, at: now(), error: null });
+    if (!ids.length) return;
+    let i = 0; let commitMs = REJUDGE_SLICE_MS / 2;   // 첫 조각은 커밋 시간을 모른다 — 예산의 절반으로 어림하고 재서 고친다
+    const step = () => {
+      if (g !== rejudge.gen) return;   // 더 새 표가 왔다 — 그쪽이 처음부터 돈다
+      const t0 = performance.now();
+      const budget = Math.max(REJUDGE_MIN_WORK_MS, REJUDGE_SLICE_MS - commitMs);
+      let wrote = 0; let n = 0;
+      try {
+        db.exec('BEGIN');
+        try {
+          while (i < ids.length && n < REJUDGE_MAX_ROWS && performance.now() - t0 < budget) {
+            const r = st.latestOne.get(ids[i]); i += 1; n += 1;
+            if (!r || r.state !== 'ok') continue;
+            const res = rejudgeLifecycle(toRaw(r.items), { now: r.at, lifecycle: life });
+            if (!res.changed) continue;
+            const sum = summarize(res.items, { admin: r.admin == null ? null : !!r.admin });
+            wrote += Number(st.rejudgeUp.run(JSON.stringify(res.items.map(storeItem)), sum.score ?? null, sum.scoreState, sum.pass, sum.fail, sum.na, sum.unread, sum.exception, sum.highFail, r.target_id, r.at).changes || 0);
+          }
+          const c0 = performance.now();
+          db.exec('COMMIT');
+          commitMs = wrote ? performance.now() - c0 : 0;   // 쓴 것이 없으면 fsync 도 없다
+        } catch (e) { try { db.exec('ROLLBACK'); } catch { /* 이미 끝남 */ } throw e; }
+      } catch (e) {
+        Object.assign(rejudge, { state: 'failed', error: String(e?.code || 'error').slice(0, 40) });
+        return;
+      }
+      rejudge.done = i; rejudge.changed += wrote;
+      if (wrote) bump();
+      if (i < ids.length) setImmediate(step);
+      else rejudge.state = 'idle';
+    };
+    setImmediate(step);
+  }
+
 
   /*
    * ── 조회 때의 판정(5축 점검 1-1 · 1-7 · 1-8 · 1-9) ──────────────────────────────────────────────
@@ -165,7 +247,8 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
    * 예외가 없는 대상은 저장된 요약 칸을 그대로 쓰고(대부분), 예외가 걸린 대상만 항목을 풀어 다시 센다.
    * 뺀 대상(설정 exclusions — 기한이 지나도 계속 뺌) · 점검 범위 밖(gone_at — 인벤토리에 없음 · 끈 · 위임 vCenter)은 집계에 넣지 않고 따로 센다.
    */
-  const toRaw = (json) => parseItems(json).map((it) => ({ id: it.id, result: it.u || it.r, observed: it.o ?? null, ...(it.why ? { reason: it.why } : {}) }));
+  const toRaw = (json) => parseItems(json).map((it) => ({ id: it.id, result: it.u || it.r, observed: it.o ?? null, ...(it.why ? { reason: it.why } : {}),
+    ...(isPlain(it.f) ? { fields: it.f } : {}), ...(Object.hasOwn(it, 'ls') || Object.hasOwn(it, 'lh') ? { life: { src: it.ls ?? null, hash: it.lh ?? null } } : {}) }));
   function viewCtx() {
     const cfg = loadCfg();
     const ex = new Map();
@@ -217,7 +300,9 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
     const cfg = loadCfg();
     const lr = st.runs.all()[0] || null;
     return { app, pid: process.pid, startedAt, uptimeMs: now() - startedAt, latestCount: targetCount(), lastIngestAt: lastIngestAt ?? intOrNull(la?.last), dbBytes: Number.isSafeInteger(bytes) ? bytes : null,
-      historyDays: HISTORY_KEEP_DAYS, configRev: cfg.rev, enabled: cfg.enabled, lastRun: lr ? runView(lr) : null };
+      historyDays: HISTORY_KEEP_DAYS, configRev: cfg.rev, enabled: cfg.enabled, lastRun: lr ? runView(lr) : null, lifecycle: lifecycleSourceOf(life),
+      // 다시 판정의 상태만(수 · 진행률은 싣지 않는다 — 전 법인 대상 수라 범위 계정 화면(routes forViewer)에 새면 안 된다)
+      lifecycleRejudge: { state: rejudge.state, at: rejudge.at, error: rejudge.error } };
   }
   function runView(r) {
     let skipped = {}; try { skipped = JSON.parse(r.skipped); } catch { skipped = {}; }
@@ -306,7 +391,7 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
         } else reason = PARSE_TEXT[p.reason] || PARSE_TEXT.unknown;
       } else {
         admin = runAsAdmin(p.header);
-        items = judgeTarget(p, { os: t.os, now: at });   // 원래 결과 — 예외는 조회 때 얹는다(5축 1-1)
+        items = judgeTarget(p, { os: t.os, now: at, lifecycle: life });   // 원래 결과 — 예외는 조회 때 얹는다(5축 1-1) · v3.79 꾸러미 수명 표가 있으면 먼저
         sum = summarize(items, { admin });
         state = 'ok';
         if (!p.end) reason = p.truncated ? '출력이 길어 잘림(일부 항목 못 읽음)' : '출력이 중간에 끊김(일부 항목 못 읽음)';
@@ -318,8 +403,9 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
     const prevAt = prevOk ? prev.at : (prev?.prev_at ?? null);
     const prevFails = prevOk ? storedFailsOf(parseItems(prev.items)) : (prev?.prev_fails || '');
     // 지난 판정의 항목(원래 결과) — '새로 실패' · 예외를 얹은 지난 점수 · 못 읽은 대상의 지난 판정(5축 1-8)에 쓴다
-    const prevItems = prevOk ? JSON.stringify(toRaw(prev.items).map((i) => ({ id: i.id, r: i.result, o: i.observed ?? null, ...(i.reason ? { why: i.reason } : {}) }))) : (prev?.prev_items || '[]');
-    const itemsJson = JSON.stringify(items.map((i) => ({ id: i.id, r: i.result, o: i.observed ?? null, ...(i.reason ? { why: i.reason } : {}) })));
+    // 저장 모양은 이번 결과와 같은 함수(storeItem) — 수명 항목의 읽은 칸(f) · 표 근거(ls · lh)도 함께 옮긴다(병합 v3.79 — 지난 판정은 다시 판정하지 않는다)
+    const prevItems = prevOk ? JSON.stringify(toRaw(prev.items).map(storeItem)) : (prev?.prev_items || '[]');
+    const itemsJson = JSON.stringify(items.map(storeItem));
     db.exec('BEGIN');
     try {
       st.upLatest.run(t.id, t.vcenterId, t.name, t.os, t.kind, t.guestOS, t.idStable ? 1 : 0, runId, at, ms, state, reason, admin == null ? null : (admin ? 1 : 0),
@@ -405,7 +491,7 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
         avg: v.scored ? Math.round(v.sum / v.scored) : null, highFail: v.highFail, highFailTargets: v.highFailTargets }))
         .sort((x, y) => (x.avg ?? 101) - (y.avg ?? 101) || x.vcenterId.localeCompare(y.vcenterId)),
       lastRun: (() => { const r = st.runs.all()[0]; return r ? runView(r) : null; })(),
-      lifecycle: LIFECYCLE_SOURCE,
+      lifecycle: lifecycleSourceOf(life),
       limits: LIMITS_VIEW,
       generatedAt: c.now,
     };
@@ -429,9 +515,18 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
     const k = checkById.get(id);
     return k ? { id: k.id, os: k.os, area: k.area, areaLabel: AREAS[k.area], severity: k.severity, title: k.title, expected: k.expected, why: k.why, fix: k.fix, readHow: k.readHow, basis: k.basis } : null;
   }
+  /** 수명 항목의 '읽는 방법' 끝에 표 출처를 붙인다 — 화면이 이미 보이는 칸(점검 A5-01 · A5-02). */
+  const readHowFor = (cat, it) => {
+    if (!cat || !Object.hasOwn(LIFE_CHECKS, cat.id)) return cat?.readHow;
+    if (!it) return `${cat.readHow} 지금 표: ${lifecycleSourceOf(life).label}.`;
+    // 표로 판정한 항목만(통과 · 실패 · 예외 · 표 때문에 못 읽음) — 출력에 없음 · 권한 부족 같은 못 읽음에는 붙이지 않는다
+    const judged = it.life || it.result === 'pass' || it.result === 'fail' || it.result === 'exception';
+    return judged ? `${cat.readHow} ${lifeBasisText(it.life || null, life, { hasFields: !!it.fields })}.` : cat.readHow;
+  };
   function check(scope, id) {
-    const cat = catalogOf(id);
-    if (!cat) throw bad('모르는 항목입니다', 404, 'not-found');
+    const cat0 = catalogOf(id);
+    if (!cat0) throw bad('모르는 항목입니다', 404, 'not-found');
+    const cat = { ...cat0, readHow: readHowFor(cat0, null) };
     const c = viewCtx();
     const failing = []; const byVc = new Map(); const observed = new Map();
     let failN = 0;
@@ -487,7 +582,7 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
     const c = viewCtx();
     const r = eff(r0, c);
     const prev = prevResOf(r, c);
-    const items = itemsOf(r, c).map((it) => ({ ...catalogOf(it.id), result: it.result, observed: it.observed ?? null, reason: it.reason || null, underlying: it.underlying || null,
+    const items = itemsOf(r, c).map((it) => ({ ...catalogOf(it.id), readHow: readHowFor(catalogOf(it.id), it), result: it.result, observed: it.observed ?? null, reason: it.reason || null, underlying: it.underlying || null,
       exceptionUntil: it.exceptionUntil || null, newFail: it.result === 'fail' && prev.get(it.id) === 'pass' }));
     // 못 읽은 · 겹친 회차면 지난 판정을 함께 — 알려진 실패가 '못 읽음' 뒤로 숨지 않게(5축 1-8)
     const lastJudged = r.state !== 'ok' && r.prev_items && r.prev_items !== '[]'
@@ -526,8 +621,32 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
       bump();
       return next;
     }
+    /*
+     * v3.79 보안 자료 꾸러미의 수명 표 — 포탈이 서명 · 해시 · 형식을 확인한 꾸러미에서 뽑아 넘긴다. **여기서 다시 검사**한다(아는 칸 · 상한 · 타입 —
+     * 하나라도 틀리면 거부하고 지금 표를 그대로 둔다). table 이 null 이면 내장 표로 돌아간다(꾸러미를 되돌렸거나 없을 때). 보안 기록을 지우지 않는다.
+     * 표가 바뀌면 저장된 수명 판정을 지금 표로 **다시 판정**한다(scheduleRejudge — 조각 · 양보 · 기록은 그대로 · 점검 A5-02).
+     * 예전(v3.79 점검 전)에는 '다음 점검부터' 였다 — 주기 점검은 기본 꺼짐이라 화면은 새 표를 말하는데 저장된 판정은 예전 표인 채로 무기한 남았다.
+     */
+    if (a.op === 'lifecycle') {
+      if (!Object.hasOwn(a, 'table')) throw bad('수명 표(table)가 없습니다 — 내장 표로 돌릴 때는 table: null 을 보냅니다');
+      const before = life?.ok ? life.tableHash : null;   // 다시 판정은 표 해시로(판 · 라벨만 바뀌면 행을 다시 쓰지 않는다 — 반증 O1)
+      if (a.table === null) {
+        st.putLife.run(JSON.stringify({ table: null }), now());
+        life = null;
+      } else {
+        const n = normLifecycleTable(a.table, a.meta);
+        if (!n.ok) throw bad(`수명 표를 받지 않았습니다 — ${n.reason}`);
+        st.putLife.run(JSON.stringify({ table: n.table, meta: n.meta }), now());
+        life = n;
+      }
+      bump();
+      if ((life?.ok ? life.tableHash : null) !== before) scheduleRejudge();
+      return { lifecycle: lifecycleSourceOf(life) };
+    }
     throw bad('설정 연산이 틀렸습니다');
   }
 
+  // 기동 때 한 번 — 지난 실행이 다시 판정하다 멈췄으면(재시작) 마저 한다(같은 표로 판정된 행은 바뀌지 않아 쓰지 않는다) · 첫 조각은 다음 틱(아래 함수가 다 정의된 뒤)
+  scheduleRejudge();
   return { health, run, ingest, query, config };
 }

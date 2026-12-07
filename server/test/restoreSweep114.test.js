@@ -67,6 +67,8 @@ const NOT_CONFIG = {
   'manifest.json': 'NFS 백업 폴더 안의 완료 표지',
   'package.json': '설치본의 package.json',
   'release-signing-keys.json': '저장소에 든 서명 공개키 파일(server/src/upgrade/)',
+  'secfeed-signing-keys.json': '저장소에 든 보안 자료 꾸러미 서명 공개키 파일(server/src/secfeed/ — v3.79)',
+  'guard.json': '보안 자료 꾸러미 보관 기준(<패키지 폴더>/secfeed/guard.json — CONFIG_DIR 밖 · 설정 백업 · 복원 대상이 아니다. 복원이 상태 파일을 옛 판으로 되돌려도 기준 판 · 보류를 지키려고 일부러 밖에 둔다 — v3.79 반증 F5)',
   'special-tools.json': 'web/dist 의 특수 기능 카탈로그',
   'vcenters.example.json': '번들 예제 템플릿',
   'versions.json': '원격 버전 목록',
@@ -106,6 +108,7 @@ const EXCLUDE = ['session-state.json', 'upgrade-signature-override.json', 'bareo
 /** ⓒ 그대로 — 백업 판본을 그대로 써도 지금보다 약해지지 않고 실행이 꼬이지 않는다(까닭마다 묶음). */
 const ASIS = {
   '설정 — 사람이 고치는 값(되돌리는 것이 복원의 목적 · 본인 OTP 로만 바꾸는 값이 아니다)': [
+    'secfeed-settings.json',   // v3.79 보안 자료 꾸러미 받기 설정(주기 · 주소 — 비밀 없음)
     'agent-assignments.json', 'alarm-mutes.json', 'alerts.json', 'attach-settings.json', 'backup-stale-alert.json', 'backup.json', 'bareos-bundle-source.json', 'bareos-digest.json',
     'bareos-health.json', 'bm-advisories.json', 'bm-assets.json', 'bm-capacity.json', 'bm-cases.json', 'bm-folders.json', 'bm-fw-baseline.json', 'bm-idle.json', 'bm-key-decisions.json', 'bm-perf-compare-sets.json', 'bm-perf-rules.json', 'bm-perf-slo.json',
     'bmusage-distribute.json', 'bmusage-portmap.json', 'bmusage-settings.json', 'bmusage-tuning.json', 'cost-rates.json', 'curuser-settings.json', 'cvp-settings.json', 'datacenters.json',

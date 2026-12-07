@@ -82,7 +82,7 @@ export const CHECKS = Object.freeze([
     expected: '제조사 지원 종료일이 지나지 않은 판',
     why: '지원이 끝난 OS 는 새 취약점의 수정본이 나오지 않습니다.',
     fix: '지원 중인 판으로 올리거나 옮길 계획을 세웁니다.',
-    readHow: '/etc/os-release 의 ID 와 VERSION_ID 만 읽고 포탈의 내장 수명 표와 견줍니다(표에 없는 배포판은 못 읽음).',
+    readHow: '/etc/os-release 의 ID 와 VERSION_ID 만 읽고 수명 표와 견줍니다 — 보안 자료 꾸러미의 수명 표(endoflife.date)가 있으면 그 표를 먼저, 꾸러미 표에 없는 판은 포탈의 내장 표(기억 기준)를 씁니다(어느 표에도 없는 판은 못 읽음).',
     basis: ['KISA 기반시설 · 패치 관리'] }),
 
   // ── Windows ─────────────────────────────────────────────────────────────────────────
@@ -132,7 +132,7 @@ export const CHECKS = Object.freeze([
     expected: '제조사 지원 종료일이 지나지 않은 판',
     why: '지원이 끝난 OS 는 새 취약점의 수정본이 나오지 않습니다.',
     fix: '지원 중인 판으로 올리거나 옮길 계획을 세웁니다.',
-    readHow: 'OS 빌드 번호와 제품 종류만 읽고 포탈의 내장 수명 표와 견줍니다(서버 판만 — 표에 없으면 못 읽음).',
+    readHow: 'OS 빌드 번호와 제품 종류만 읽고 수명 표와 견줍니다 — 보안 자료 꾸러미의 수명 표(endoflife.date)가 있으면 그 표를 먼저, 꾸러미 표에 없는 판은 포탈의 내장 표(기억 기준)를 씁니다(서버 판만 — 어느 표에도 없으면 못 읽음 · 같은 빌드의 판이 여럿이면 후보가 모두 같은 쪽일 때만 판정).',
     basis: ['KISA 기반시설 · 패치 관리'] }),
   C({ id: 'W-AV-01', os: 'windows', area: 'av', severity: 'high', title: '백신 실시간 보호 켜짐',
     expected: 'Microsoft Defender 실시간 보호가 켜짐(다른 백신이 주 백신이면 해당 없음)',
