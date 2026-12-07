@@ -116,6 +116,14 @@ function materialGapBody(gap, tail) {
   return { ok: false, code: 'registryUnreadable', reason: `${gap?.what || '서버 목록 재료'} 을(를) 다 읽지 못해 지금 등록부에 있는 값인지 가를 수 없습니다 — ${tail}${who}` };
 }
 
+/** 27회차 R27S-1: 엑셀 만들기 실패 본문 — 공용 워커 코드(timeout · worker-oom · worker-exit · worker-error)는 `code` 로도 싣는다(화면은 사유만 본다). */
+export function xlsxFailBody(e) {
+  const msg = String(e instanceof Error ? e.message : (e ?? '')).trim().slice(0, 200).replace(/[.。]+$/, '');   // 빈 메시지 Error 는 'Error' 가 아니라 사유 없음
+  console.error('[rack] 엑셀 만들기 실패:', msg);
+  const code = typeof e?.code === 'string' && /^(?:timeout|worker-[a-z]+)$/.test(e.code) ? `xlsx-${e.code}` : 'xlsx-failed';
+  return { ok: false, code, reason: `엑셀을 만들지 못했습니다${msg ? ` — ${msg}` : ''}.` };
+}
+
 function sendErr(res, e) {
   if (e instanceof R.RackError) return res.status(e.status).json({ ok: false, reason: e.reason, ...e.extra });
   console.error('[rack] 처리 실패:', e?.message);
@@ -1039,12 +1047,15 @@ export function registerRack(api) {
       // 26회차 R26L-1: 받을 사람이 떠나면(연결 끊김) 워커를 끝내고 잠금을 푼다(ipamExport.js 와 같은 꼴) — 끊긴 요청에는 응답하지 않는다.
       const ac = new AbortController();
       res.on?.('close', () => { if (!res.writableEnded) ac.abort(); });   // ?. — 라우트를 직접 부르는 시험의 가짜 응답에는 on 이 없다(express 응답에는 늘 있다)
-      let v; let buf;
+      let v; let buf; let making = false;
       try {
         v = await roomView(req, req.params.id);   // 데모 표시 포함(19회차 W19-1 — 화면과 같은 표시 · roomView 가 한 시점 안에서 붙인다)
-        if (v && !ac.signal.aborted) buf = await renderRoomXlsx(v, { signal: ac.signal });
+        if (v && !ac.signal.aborted) { making = true; buf = await renderRoomXlsx(v, { signal: ac.signal }); }
       } catch (e) {
         if (e?.code === 'aborted' || ac.signal.aborted) return undefined;   // 응답할 곳이 없다
+        // 27회차 R27S-1: 엑셀 만들기 실패(시한 · 워커 메모리 · 워커 오류 · 인라인 오류)는 사유를 싣는다 — 일반 '서버 오류' 로 바꾸면 5분 기다린 사람이 까닭을 모른다
+        //   (형제 내보내기 hostExport · vmExport 와 같은 꼴 · 문구는 공용 워커가 만든 것 · 원문 조각은 200자까지). 500 그대로 — 503 이면 화면이 '바쁨' 재시도로 다시 5분을 쓸 수 있다.
+        if (making && !(e instanceof R.RackError)) return res.status(500).json(xlsxFailBody(e));
         throw e;
       } finally { lock.release(); }
       if (ac.signal.aborted) return undefined;
