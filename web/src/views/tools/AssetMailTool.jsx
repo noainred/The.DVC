@@ -158,7 +158,7 @@ export default function AssetMailTool() {
           </div>
           <div className="flex gap wrap" style={{ gap: 10, alignItems: 'center', marginBottom: 10 }}>
             <span className="muted" style={{ fontSize: 12 }}>시각(포탈 시각)</span>
-            <input className="input" type="time" value={form.time} onChange={(e) => set('time', e.target.value)} style={{ width: 120 }} aria-label="보내는 시각" />
+            <input className="input" type="time" value={form.time} onChange={(e) => set('time', e.target.value)} style={{ width: 140, minWidth: 0 }} aria-label="보내는 시각" />
           </div>
           <label className="flex" style={{ gap: 8, alignItems: 'center', marginBottom: 6 }}>
             <input type="checkbox" checked={form.includeAdmin} onChange={(e) => set('includeAdmin', e.target.checked)} />
@@ -233,9 +233,9 @@ export default function AssetMailTool() {
                       </Select>
                     ) : <span className="muted">모든 법인</span>}
                   </td>
-                  <td data-sort={c.name}><input className="input" value={c.name} maxLength={data.limits?.name || 60} onChange={(e) => setContact(i, { name: e.target.value })} aria-label="이름" style={{ width: 110 }} /></td>
+                  <td data-sort={c.name}><input className="input" value={c.name} maxLength={data.limits?.name || 60} onChange={(e) => setContact(i, { name: e.target.value })} aria-label="이름" style={{ width: 110, minWidth: 0 }} /></td>
                   <td data-sort={c.email}>
-                    <input className="input" value={c.email} onChange={(e) => setContact(i, { email: e.target.value })} aria-label="메일" style={{ width: 200 }} />
+                    <input className="input" value={c.email} onChange={(e) => setContact(i, { email: e.target.value })} aria-label="메일" style={{ width: 200, minWidth: 0 }} />
                     {issues[i] && <div style={{ fontSize: 11, color: /지금 없는/.test(issues[i]) ? 'var(--amber)' : 'var(--red)' }}>{issues[i]}</div>}
                   </td>
                   <td data-sort={c.role}>

@@ -28,6 +28,7 @@
  *    한 파일만으로 상한을 넘으면 그 파일은 넣지 않고 본문과 다음 회차 기록에 '크기 때문에 뺌' 으로 남긴다(조용히 빼지 않는다).
  *  · 첨부 파일 이름은 ASCII 만(공용 SMTP 화이트리스트) — 압축 파일 안의 엑셀 이름은 한글이다(zip UTF-8 플래그).
  */
+import { createHash } from 'node:crypto';
 import { numOrNull } from '../util/numOrNull.js';
 import { unguardCell } from '../util/csv.js';
 import { isEmail, MAIL_LIST_MAX, normalizeMailList } from '../isidu/mailRules.js';
@@ -338,9 +339,23 @@ export function asciiSlug(s, max = 40) {
   return t || 'corp';
 }
 
-/** 압축 파일 이름 — infra-assets_<법인>_<YYYYMMDD>[_admin][_partN-of-M].zip(ASCII · 100자 이하). */
-export function zipNameOf(corpName, ymd, { edition = 'normal', part = 1, parts = 1 } = {}) {
-  const base = `infra-assets_${asciiSlug(corpName, 40)}_${String(ymd).replace(/[^0-9]/g, '').slice(0, 8) || 'date'}${edition === 'admin' ? '_admin' : ''}`;
+/**
+ * 법인 → 파일 이름 조각(ASCII · 법인마다 다르다). id('dc:<id>' · 'vc:<id>')가 그대로 ASCII 조각이면 그것 — DataCenter id 는 [a-z0-9._-] 라 늘 그렇다.
+ *   옮기며 글자가 빠지거나 잘리면(비 ASCII · 긴 vCenter id) 이름 조각 + id 해시 6자리. 이름만으로 지으면 한글 이름 법인이 전부 'corp' 가 됐다
+ *   (2026-12-07 Chromium 실측 — 전체 법인 담당자가 받는 28통의 첨부 이름이 같았다). 문자열을 주면 이름으로 본다.
+ */
+export function corpSlugOf(corp) {
+  if (!corp || typeof corp !== 'object') return asciiSlug(corp, 40);
+  const raw = String(corp.id ?? '').replace(/^(dc|vc):/, '');
+  const slug = asciiSlug(raw, 40);
+  if (raw && slug === raw) return slug;
+  const h = createHash('sha256').update(String(corp.id ?? corp.name ?? '')).digest('hex').slice(0, 6);
+  return `${asciiSlug(corp.name || raw, 32)}-${h}`;
+}
+
+/** 압축 파일 이름 — infra-assets_<법인 조각>_<YYYYMMDD>[_admin][_partN-of-M].zip(ASCII · 100자 이하). corp = { id, name } 또는 이름. */
+export function zipNameOf(corp, ymd, { edition = 'normal', part = 1, parts = 1 } = {}) {
+  const base = `infra-assets_${corpSlugOf(corp)}_${String(ymd).replace(/[^0-9]/g, '').slice(0, 8) || 'date'}${edition === 'admin' ? '_admin' : ''}`;
   return `${base}${parts > 1 ? `_part${part}-of-${parts}` : ''}.zip`;
 }
 

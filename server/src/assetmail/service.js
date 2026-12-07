@@ -169,7 +169,7 @@ const firstCollectionPending = () => { try { return typeof store.beforeFirstColl
  * 법인 하나의 압축 파일 조각(판본 하나).
  * @returns {Promise<{ parts: Array<{ name:string, buffer:Buffer, keys:string[] }>, oversize:string[], files:object[] }>}
  */
-export async function packCorp(corpName, edition, files, { ymd, limit = PART_MAX_BYTES } = {}) {
+export async function packCorp(corp, edition, files, { ymd, limit = PART_MAX_BYTES } = {}) {
   const made = files.filter((f) => f.buffer);
   const kOf = (f) => f.fileKey || f.key;
   const { parts, oversize } = packParts(made.map((f) => ({ key: kOf(f), name: f.name, bytes: f.buffer.length })), limit);
@@ -178,7 +178,7 @@ export async function packCorp(corpName, edition, files, { ymd, limit = PART_MAX
   for (let i = 0; i < parts.length; i++) {
     const keys = parts[i];
     const buffer = await zipManyAsync(keys.map((k) => ({ name: byKey.get(k).name, data: byKey.get(k).buffer })));
-    out.push({ name: zipNameOf(corpName, ymd, { edition, part: i + 1, parts: parts.length }), buffer, keys });
+    out.push({ name: zipNameOf(corp, ymd, { edition, part: i + 1, parts: parts.length }), buffer, keys });
   }
   const fileList = files.map((f) => (oversize.includes(kOf(f)) ? { ...f, state: 'oversize', note: `파일 하나가 메일 첨부 상한(${Math.round(limit / 1048576)}MB)보다 큽니다(${(f.buffer.length / 1048576).toFixed(1)}MB) — 포탈 화면에서 내려받으십시오.` } : f));
   return { parts: out, oversize, files: fileList };
@@ -241,7 +241,7 @@ export async function runAssetMail({ slot, manual = false, by = 'system', corpId
       row.vms = built.kpis[editions[0]]?.vms ?? null; row.hosts = built.kpis[editions[0]]?.hosts ?? null;
       for (const ed of editions) {
         if (ac.signal.aborted || stopCode) break;
-        const pk = await packCorp(t.name, ed, built.editions[ed], { ymd });
+        const pk = await packCorp({ id: t.id, name: t.name }, ed, built.editions[ed], { ymd });
         if (pk.oversize.length) oversize += pk.oversize.length;
         row.files = pk.files.filter((f) => f.key !== 'readme').map((f) => ({ key: f.fileKey || f.key, state: f.state }));
         for (let i = 0; i < pk.parts.length; i++) {
@@ -325,7 +325,7 @@ export async function buildCorpZip(corpId, edition, { now = Date.now(), signal =
     const made = files.filter((f) => f.buffer);
     const buffer = await zipManyAsync(made.map((f) => ({ name: f.name, data: f.buffer })));
     const ymd = fileStamp(now).replace(/[^0-9]/g, '').slice(0, 8);
-    return { ok: true, name: zipNameOf(corp.name, ymd, { edition }), buffer, files: files.map(({ buffer: b, ...f }) => ({ ...f, bytes: b ? b.length : null })) };
+    return { ok: true, name: zipNameOf(corp, ymd, { edition }), buffer, files: files.map(({ buffer: b, ...f }) => ({ ...f, bytes: b ? b.length : null })) };
   } finally { _dl = false; }
 }
 

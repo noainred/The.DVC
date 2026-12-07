@@ -145,6 +145,13 @@ test('④ 압축 파일 묶기 — 00 은 모든 조각 · 순서 유지 · 상�
     assert.match(z, /_20261207_admin_part2-of-3\.zip$/);
   }
   assert.equal(R.zipNameOf('vc-a', '20261207'), 'infra-assets_vc-a_20261207.zip');
+  // 법인을 주면 id 로 짓는다 — 한글 이름 법인이 전부 'corp' 가 되지 않게(2026-12-07 Chromium 실측 — 28통의 첨부 이름이 같았다)
+  assert.equal(R.zipNameOf({ id: 'dc:dc-kr', name: '한국 법인' }, '20261207', { edition: 'admin' }), 'infra-assets_dc-kr_20261207_admin.zip');
+  const kr = [{ id: 'vc:서울', name: '서울' }, { id: 'vc:부산', name: '부산' }, { id: 'dc:dc-kr', name: '한국 법인' }, { id: 'dc:dc-pl', name: '폴란드 법인' }, { id: `vc:${'v'.repeat(80)}`, name: 'long' }]
+    .map((c) => R.zipNameOf(c, '20261207', { edition: 'admin', part: 12, parts: 12 }));
+  assert.equal(new Set(kr).size, kr.length, `법인마다 다른 이름: ${kr.join(' ')}`);
+  for (const z of kr) { assert.match(z, ATTACH_NAME_RE, z); assert.ok(z.length <= 100, z); }
+  assert.match(kr[0], /^infra-assets_corp-[0-9a-f]{6}_20261207_admin_part12-of-12\.zip$/, '비 ASCII id 는 이름 조각 + id 해시');
 });
 
 /* ── ⑤ CSV ─────────────────────────────────────────────────────────── */
@@ -382,14 +389,14 @@ test('⑧ 실제 회차 — 법인 × 판본 메일에 압축 파일 · vCenter 
   assert.equal(mails.length, 4);
 
   const [za] = attachmentsOf(adminMail.raw);
-  assert.match(za.name, /^infra-assets_corp-seoul_\d{8}_admin\.zip$/);
+  assert.match(za.name, /^infra-assets_dcA_\d{8}_admin\.zip$/, '첨부 이름은 법인 id 로');
   const fa = unzip(za.buf);
   const keysA = [...fa.keys()];
   // vCenter 둘 — VM · 호스트 · IP 대장은 vCenter 마다 파일(이름 뒤에 vCenter) · 장비류는 법인 기준 한 번
   for (const n of ['00_README_요약.xlsx', '01_VM_vcenter-a.xlsx', '01_VM_vcenter-a2.xlsx', '02_가상화호스트_vcenter-a.xlsx', '02_가상화호스트_vcenter-a2.xlsx', '03_물리서버.xlsx']) assert.ok(fa.has(n), `${n} 없음: ${keysA.join(',')}`);
   assert.equal(keysA.filter((n) => n.startsWith('03_')).length, 1, '물리 서버는 법인 기준 한 파일');
   const [zn] = attachmentsOf(normalMail.raw);
-  assert.match(zn.name, /^infra-assets_corp-seoul_\d{8}\.zip$/);
+  assert.match(zn.name, /^infra-assets_dcA_\d{8}\.zip$/);
   const fn = unzip(zn.buf);
   const rmA = await readXlsx(fa.get('00_README_요약.xlsx')); const rmN = await readXlsx(fn.get('00_README_요약.xlsx'));
   const cellsOf = (ws) => { const o = []; ws.eachRow((row) => o.push(row.values.slice(1).map((v) => (v && typeof v === 'object' ? v.text ?? '' : v)))); return o; };
@@ -506,7 +513,7 @@ test('⑨ 라우터 — 관리자 + 전체 범위 · 저장 400(field) · 상태
   assert.equal(ok.status, 200, JSON.stringify(ok.body)); assert.equal(ok.body.settings.contacts.length, 3, '담당자를 보내지 않은 저장이 담당자를 지우지 않는다');
   assert.equal(ok.body.status.next.length, 3);
   const dl = await call('POST', '/tools/asset-mail/download', { corpId: 'dc:dcA', edition: 'normal' });
-  assert.equal(dl.status, 200, String(dl.body)); assert.match(dl.headers.get('content-disposition'), /infra-assets_corp-seoul_\d{8}\.zip/);
+  assert.equal(dl.status, 200, String(dl.body)); assert.match(dl.headers.get('content-disposition'), /infra-assets_dcA_\d{8}\.zip/);
   const dlFiles = unzip(dl.body);
   assert.ok(dlFiles.has('00_README_요약.xlsx') && dlFiles.has('01_VM_vcenter-a2.xlsx'), [...dlFiles.keys()].join(','));
   assert.equal((await call('POST', '/tools/asset-mail/download', { corpId: 'dc:dcA', edition: 'root' })).status, 400);
