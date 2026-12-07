@@ -1283,10 +1283,12 @@ test('⑬ 4-2 · 4-3 · 4-4 중앙 조각 — 앞 조각 없는 마지막 조각
     const entry = (u) => ({ props: { 'config.uuid': u }, nics: [], disks: [], guest: [] });
     // 4-2: 진행 중 묶음이 있을 때 앞 조각 없는 마지막 조각 — 묶음을 만들지 않고 409(다른 묶음을 밀어내지 않는다)
     await post({ batch: 'keepkeep01', chunk: 0, chunks: 2, items: [['vm-0', entry('k0')]] });
-    const before = _invLivePendingForTest().map.size;
+    // 대기 묶음을 개수 상한(64)까지 채운다 — 고아 조각이 묶음을 만들면 상한 밀어내기로 가장 오래된 묶음(keepkeep01)이 사라진다(변이 Y2)
+    for (let i = 1; i < 64; i++) await post({ batch: `fill${String(i).padStart(6, '0')}`, chunk: 0, chunks: 2, items: [['vm-5', entry(`f${i}`)]] });
+    assert.equal(_invLivePendingForTest().map.size, 64);
     const orphan = await post({ batch: 'orphan0001', chunk: 1, chunks: 2, items: [['vm-1', entry('o1')]] });
     assert.equal(orphan.status, 409);
-    assert.equal(_invLivePendingForTest().map.size, before, '고아 마지막 조각은 대기 묶음을 만들지 않는다');
+    assert.equal(_invLivePendingForTest().map.size, 64, '고아 마지막 조각은 대기 묶음을 만들지 않는다(다른 묶음을 밀어내지 않는다)');
     // 4-3 ①: 완성 → 같은 마지막 조각을 다시 보내면(응답 유실) 같은 결과
     const ok1 = await post({ batch: 'keepkeep01', chunk: 1, chunks: 2, items: [['vm-2', entry('k1')]] });
     assert.equal(ok1.status, 200);
@@ -1302,7 +1304,9 @@ test('⑬ 4-2 · 4-3 · 4-4 중앙 조각 — 앞 조각 없는 마지막 조각
     const again = await post({ batch: 'retry00001', chunk: 1, chunks: 2, items: [['vm-4', entry('r1')]] });
     assert.equal(again.status, 200, '남긴 묶음으로 완성');
     assert.deepEqual([...(await ST.readInbox('vcS')).details.keys()].sort(), ['vm-3', 'vm-4']);
-    assert.equal(_invLivePendingForTest().map.size, 0); assert.equal(_invLivePendingForTest().bytes, 0, '회계가 0 으로 돌아온다');
+    const pend = _invLivePendingForTest();
+    assert.ok(![...pend.map.keys()].some((k) => /keepkeep01|retry00001|orphan0001/.test(k)), '완성 · 고아 묶음은 대기에 없다');
+    assert.equal(pend.bytes, [...pend.map.values()].reduce((n, v) => n + v.bytes, 0), '회계 = 남은 묶음 크기의 합');
     // 4-4: 크기 추정은 직렬화 글자 수보다 크게(실제 힙에 가깝게 — 과대 쪽)
     const big = { props: { 'config.uuid': 'u'.repeat(36), 'config.name': 'n'.repeat(200) }, nics: Array.from({ length: 4 }, () => ({ label: 'Network adapter 1', type: 'Vmxnet3', mac: '00:50:56:00:00:01', network: 'pg-app', connected: true })),
       disks: Array.from({ length: 4 }, () => ({ label: 'Hard disk 1', capacityGB: 40, thin: true, rdm: false, mode: 'persistent', datastore: 'ds-1', fileName: '[ds-1] a/a.vmdk' })), guest: [] };
