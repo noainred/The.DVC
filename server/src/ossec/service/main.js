@@ -151,7 +151,12 @@ export async function startService({ configDir = resolveConfigDir(), dir = ossec
   return { server, socketPath, close };
 }
 
-/** 소켓 파일이 남아 있으면 — 연결해 보고 아무도 듣지 않을 때만 지운다. 소켓이 아닌 파일이면 지우지 않고 멈춘다. */
+/**
+ * 소켓 파일이 남아 있으면 — 연결해 보고 아무도 듣지 않을 때만 지운다. 소켓이 아닌 파일이면 지우지 않고 멈춘다.
+ * 남긴 것(반증 2회차 T2 — 재현): 죽은 소켓이 남은 채 서비스 둘이 **같은 순간에** 뜨면 확인과 지우기 사이에서 한쪽이 다른 쪽이 방금 만든
+ * 소켓을 지워 둘 다 뜰 수 있다(실제 프로세스 둘 동시 시작 10번 중 3번). 운영 단위는 systemd 가 하나만 띄우고 데모 자식은 감독기가 하나만
+ * 띄워 이 꼴이 생기지 않는다고 보고 남겼다(감독기의 순서는 반증이 보지 않음 — 추정). 고친다면 폴더의 배타 잠금 파일(wx)을 잡은 쪽만 치운다.
+ */
 async function clearStaleSocket(p) {
   let st;
   // ⚠ 소켓 경로는 **bigint 로만** stat 한다: Node 의 fs.realpathSync 는 숫자형 stat 이 함께 쓰는 공유 statValues 를 보고 소켓 · FIFO 면
@@ -178,6 +183,8 @@ export function isMainModule(argv1, selfUrl = import.meta.url) {
   if (got != null) return got === self;
   // 확장자 없이 부른 진입(`node …/service/main`) — Node 는 main.js 를 돌리지만 argv[1] 에는 확장자가 없다(반증 R4: 출력 없이 끝 코드 0).
   // 그 이름의 파일이 없을 때만 '.js' 를 붙인 실제 경로를 견준다(정확히 이 파일일 때만 — 다른 파일을 진입으로 보지 않는다).
+  // 남긴 것(반증 2회차 T5 — 이론): ⓐ `node -e` 로 이 모듈을 불러오기만 하면서 첫 인자로 확장자 없는 이 파일 경로를 주면 진입으로 본다 ·
+  // ⓓ 확장자 없는 이름과 같은 이름의 폴더가 옆에 있으면 진입이 아니다. 제품 코드에 그렇게 부르는 곳이 없어(grep) 남겼다.
   const withJs = realOrNull(`${argv1}.js`);
   return withJs != null ? withJs === self : path.resolve(argv1) === self;
 }

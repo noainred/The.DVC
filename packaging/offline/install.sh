@@ -720,10 +720,20 @@ vp_work_abort() {
   return 0
 }
 # vp_work_stuck — 되돌리기까지 실패했을 때: 지금 무엇이 어디에 있는지 그대로 알리고 아무것도 더 지우지 않는다(조용히 넘어가지 않는다).
+#   부르는 곳은 모두 작업 폴더 안(cwd)이다 — 안에 **지금 실제로 있는 것만** 적는다(반증 2회차 F-3: 4d 실패 갈래는 runtime.old 를 이미
+#   제자리로 되돌렸는데 안내가 '안의 runtime.old 는 옛 런타임' 이라고 적었다). 옛 앱도 백업 이름에 실제로 있을 때만 적는다.
 vp_work_stuck() {
+  local inside=""
   echo "✖ 되돌리기도 실패했습니다 — 설치 폴더가 반쯤 바뀐 상태일 수 있습니다. 아무것도 더 지우지 않고 멈춥니다. 지금 있는 곳:" >&2
-  if [[ -n "$BAK" ]]; then echo "  옛 앱: $BAK (제자리 $APP_DST 로 옮기면 되돌아갑니다 — 그 자리에 다른 것이 있으면 먼저 확인)" >&2; fi
-  echo "  작업 폴더: $PREFIX/$VP_WORK (root 전용 — 안의 runtime.old 는 옛 런타임 · runtime · app 은 새 꾸러미 복사본)" >&2
+  if [[ -n "$BAK" ]] && [[ -e "$BAK" || -L "$BAK" ]]; then echo "  옛 앱: $BAK (제자리 $APP_DST 로 옮기면 되돌아갑니다 — 그 자리에 다른 것이 있으면 먼저 확인)" >&2; fi
+  if [[ -e ./runtime.old || -L ./runtime.old ]]; then inside+=" · runtime.old(옛 런타임)"; fi
+  if [[ -e ./runtime || -L ./runtime ]]; then inside+=" · runtime(새 꾸러미의 런타임 복사본)"; fi
+  if [[ -e ./app || -L ./app ]]; then inside+=" · app(새 꾸러미의 앱 복사본)"; fi
+  if [[ -n "$inside" ]]; then
+    echo "  작업 폴더: $PREFIX/$VP_WORK (root 전용) — 안에 ${inside# · }" >&2
+  else
+    echo "  작업 폴더: $PREFIX/$VP_WORK (root 전용 — 비어 있음)" >&2
+  fi
   echo "  제자리: $PREFIX/runtime · $APP_DST — 각각 무엇인지 ls -la 로 확인한 뒤 옛 것을 제자리로 옮기고(mv -T) install.sh 를 다시 실행하세요." >&2
   cd / || true
 }
@@ -763,6 +773,18 @@ VP_PREFIX_REAL="$(readlink -m -- "$PREFIX")"
 if ! cd -P -- "$PREFIX" || [[ "$(pwd -P)" != "$VP_PREFIX_REAL" ]]; then
   echo "✖ 설치 폴더($PREFIX)로 들어가지 못했거나 들어간 곳이 다릅니다($(pwd -P)) — 아무것도 바꾸지 않고 멈춥니다." >&2
   cd /; exit 1
+fi
+# 전제 알림(반증 2회차 I-4): 위 구조의 방어는 $PREFIX 의 위 폴더들이 root 소유(그룹 · 기타 쓰기 없음 — sticky 는 허용)일 때 성립한다 —
+#   아니면 서비스 계정이 $PREFIX 이름 자체를 바깥으로 가는 링크로 바꿔칠 수 있다(아래 교체는 $PREFIX 문자열 경로로 rename 한다).
+#   판정은 release-verify-lib.sh vp_path_root_only 하나(0) 에서 source). **멈추지 않고 알리기만 한다** — 특이한 경로에 설치한 서버의
+#   업그레이드를 막지 않기 위해서다(그 서버는 지금까지 이 조건 없이 설치 · 업그레이드됐다). 판정 함수가 없으면(옛 패키지 형식) 확인하지 못했다고 알린다.
+VP_E="$(dirname -- "$VP_PREFIX_REAL")"
+if declare -F vp_path_root_only >/dev/null; then
+  if ! vp_path_root_only "$VP_E"; then
+    echo "⚠ 설치 폴더의 위 폴더($VP_E 또는 그 위)가 root 소유가 아니라, 서비스 계정이 침해된 경우 설치 폴더 이름 자체를 바꿔칠 수 있습니다 — 위 폴더를 root 소유(그룹 · 기타 쓰기 없음)로 바꾸는 것을 권합니다(설치는 계속합니다)."
+  fi
+else
+  echo "⚠ 설치 폴더의 위 폴더($VP_E)가 root 소유인지 확인하지 못했습니다(release-verify-lib.sh 없음) — 위 폴더는 root 소유(그룹 · 기타 쓰기 없음)여야 합니다(설치는 계속합니다)."
 fi
 # 지난 실행이 남긴 작업 폴더는 건드리지 않는다(경로로 지우지 않는다 — 이름은 서비스 계정이 바꿀 수 있다). 알리기만 한다.
 for VP_E in "$PREFIX"/.vp-install.*; do

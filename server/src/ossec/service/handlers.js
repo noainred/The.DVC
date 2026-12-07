@@ -17,6 +17,7 @@ import { NONCE_RE } from '../script.js';
 import { normLifecycleTable, lifecycleSourceOf, lifeBasisText } from '../lifecycle.js';
 import { pruneHistory, pruneGone, HISTORY_KEEP_DAYS } from './db.js';
 import { createHash } from 'node:crypto';
+import { pushAll } from '../../util/pushAll.js';
 
 const RUN_ID_RE = /^[A-Za-z0-9_-]{1,40}$/;
 const FAILING_MAX = 500;        // 항목 상세의 실패 대상 목록 상한
@@ -165,15 +166,18 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
   /** 범위 안(gone_at 없음) 행 — 집계 · 항목별 · 기본 목록. */
   const rowsLive = (scope) => st.latestLive.all().filter(inScope(scope));
   /*
-   * 범위 밖 · 뺀 대상 목록 거르기 — 그 행만 읽는다(반증 R7: 모든 행을 읽어 범위 밖 3만에서 488ms).
-   *  · 'gone'    : DB 범위 밖(gone_at — SQL) + 설정이 범위를 좁힌 vCenter(끔 · 고른 대상만)의 범위 안 행(vCenter 로 SQL). 고른 대상 · 뺀 대상 판정은 부르는 쪽(eff).
+   * 범위 밖 · 뺀 대상 목록 거르기 — 범위 안 행 전부를 읽지 않는다(반증 R7: 모든 행을 읽어 범위 밖 3만에서 488ms).
+   *  · 'gone'    : DB 범위 밖 행 **전부**(gone_at — SQL · 항목 JSON 째) + 설정이 범위를 좁힌 vCenter(끔 · 고른 대상만)의 범위 안 행(vCenter 로 SQL).
+   *                고른 대상 · 뺀 대상 판정은 부르는 쪽(eff). 남긴 것(반증 2회차 T1): 범위 밖 행이 많으면 여전히 무겁다 — 3만 행에서 약 0.4초(373ms ·
+   *                쪽 · 검색어마다 캐시 밖). 관리자 판본 전용 · 드문 조회라 남겼다. 고친다면 정렬 · 쪽에 필요한 칸만 먼저 읽고 그 쪽의 행만 전체를 읽는다.
    *  · 'excluded': 설정의 뺀 대상 id 로 한 행씩(기본 키 · 최대 LIMITS.exclusions).
    * 어느 쪽이든 부르는 쪽이 eff 로 같은 판정(gone · excluded)을 다시 걸러 — 결과는 모든 행을 읽고 거르는 것과 같다(시험이 무작위로 대조).
+   * 붙이기는 pushAll(범위 안 행은 인벤토리 규모 — 펼쳐 넣으면 인자 수 상한에서 던진다 · audit2603a 스윕).
    */
   function rowsFor(stateF, scope, c) {
     if (stateF === 'gone') {
       const out = st.latestGoneAll.all();
-      for (const [vc, row] of Object.entries(c.cfg.vcenters)) if (row && row.mode !== 'all') out.push(...st.liveOfVc.all(vc));
+      for (const [vc, row] of Object.entries(c.cfg.vcenters)) if (row && row.mode !== 'all') pushAll(out, st.liveOfVc.all(vc));
       return out.filter(inScope(scope));
     }
     const out = [];
@@ -548,7 +552,8 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
     const c = viewCtx();
     const vc = p.vcenterId ? String(p.vcenterId) : null;
     const q = p.q ? cleanValue(p.q).slice(0, 80).toLowerCase() : '';
-    const stateF = ['ok', 'unread', 'busy', 'highfail', 'insufficient', 'noadmin', 'excluded', 'gone'].includes(p.state) ? p.state : null;
+    // 모르는 state 값은 거르지 않는다(전체 목록 — 옛 화면 · 북마크 호환. 오류로 바꾸지 않는다).
+    const stateF = ['ok', 'unread', 'busy', 'highfail', 'insufficient', 'noadmin', 'noscore', 'excluded', 'gone'].includes(p.state) ? p.state : null;
     let rows = stateF === 'excluded' || stateF === 'gone' ? rowsFor(stateF, scope, c) : rowsLive(scope);
     if (vc) rows = rows.filter((r) => r.vcenter_id === vc);
     if (q) rows = rows.filter((r) => r.name.toLowerCase().includes(q));
@@ -560,6 +565,8 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
       if (stateF === 'highfail') rows = rows.filter((r) => r.state === 'ok' && r.high_fail > 0);
       else if (stateF === 'insufficient') rows = rows.filter((r) => r.state === 'ok' && r.score_state === 'insufficient');
       else if (stateF === 'noadmin') rows = rows.filter((r) => r.state === 'ok' && r.score_state === 'noadmin');
+      // 점수 없음 — 읽었지만 판정할 항목이 없음(해당 없음뿐 · 판정이 전부 예외). 현황 noScore 와 같은 판정(반증 2회차 T6)
+      else if (stateF === 'noscore') rows = rows.filter((r) => r.state === 'ok' && r.score_state === 'none');
       else if (stateF) rows = rows.filter((r) => r.state === stateF);
     }
     rows.sort((x, y) => (x.score ?? 1000) - (y.score ?? 1000) || x.name.localeCompare(y.name));

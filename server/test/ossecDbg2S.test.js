@@ -561,3 +561,91 @@ test('S2-10 CONFIG_RANGES — 정규화 · 저장 검사 · 오류 문구가 같
     assert.throws(() => set(c, t), (e) => e.status === 400 && e.message.includes(`(${R.concurrency.min}~${R.concurrency.max})`) && e.message.includes(`(${R.targetTimeoutSec.min}~${R.targetTimeoutSec.max}초)`), `${c} ${t}`);
   }
 });
+
+/* ── 3회차(반증 2회차 T6 · 살아남은 변이 N2 · N45 · N3b) ─────────────────────────────────────────────── */
+test('S3-1 대상 목록 state=noscore — 현황 noScore 와 같은 대상(전부 해당 없음 · 판정이 전부 예외) · 모르는 state 는 전체 목록(호환)', async () => {
+  const x = await mk();
+  try {
+    const a = x.T(1); const b = x.T(2); const c = x.T(3, 'vcB'); const d = x.T(4, 'vcB'); const e = x.T(5, 'vcB'); const f = x.T(6, 'vcB');
+    x.ingest(a, { sshRoot: 'yes' });          // 전부 예외로 만들 대상 → 조회 때 점수 없음
+    x.ingest(b, { na: LINUX_IDS });           // 전부 해당 없음 → 저장부터 점수 없음
+    x.ingest(c);                               // 점수
+    x.ingest(d, { uid: 1000 });               // 관리자 아님
+    x.ingest(e, { keep: ['L-AC-01'] });       // 판정 부족
+    x.fail(f);                                 // 못 읽음 — score_state 'none' 으로 저장되지만 읽지 못한 것이지 점수 없음이 아니다
+    for (const id of LINUX_IDS) exAdd(x, a.id, id);
+    x.clock.t += 11_000;
+    const ids = (p) => x.q('targets', p).rows.map((r) => r.targetId).sort();
+    assert.deepEqual(ids({ state: 'noscore' }), [a.id, b.id].sort());
+    assert.equal(x.q('targets', { state: 'noscore' }).total, x.q('overview').totals.noScore);
+    assert.deepEqual(ids({ state: 'noscore', vcenterId: 'vcB' }), [], 'vCenter 거르기와 함께');
+    // 범위 계정 — 자기 vCenter 의 것만
+    assert.deepEqual(x.q('targets', { state: 'noscore' }, ['vcB']).rows, []);
+    // 뺀 대상은 집계와 같이 빠진다
+    exclAdd(x, b.id);
+    x.clock.t += 11_000;
+    assert.deepEqual(ids({ state: 'noscore' }), [a.id]);
+    assert.equal(x.q('overview').totals.noScore, 1);
+    // 모르는 state 값은 조용히 전체 목록(기존 동작 — 옛 화면 호환)
+    assert.equal(x.q('targets', { state: 'no-such' }).total, x.q('targets', {}).total);
+    assert.equal(x.q('targets', {}).total, 5);
+  } finally { x.close(); }
+});
+
+test('S3-2 지난 점수 — 이번 회차가 관리자 아님이어도 관리자였던 지난 회차의 점수는 예외를 얹어 다시 센다(사라지지 않는다 · 변이 N2)', async () => {
+  const x = await mk();
+  try {
+    const t = x.T(1);
+    x.ingest(t, { sshRoot: 'yes' });              // 지난 회차: 관리자 · 89점
+    x.clock.t += MIN;
+    x.ingest(t, { sshRoot: 'yes', uid: 1000 });  // 이번 회차: 관리자 아님
+    const stored = x.db.prepare('SELECT prev_score, admin FROM latest WHERE target_id = ?').get(t.id);
+    assert.deepEqual([stored.prev_score, stored.admin], [89, 0]);
+    assert.equal(x.q('target', { id: t.id }).prevScore, 89, '예외 없음 — 저장값 그대로');
+    exAdd(x, t.id, 'L-SSH-01');
+    x.clock.t += 11_000;
+    const v = x.q('target', { id: t.id });
+    assert.equal(v.scoreState, 'noadmin', '이번 회차는 점수 없음');
+    assert.equal(v.prevScore, 100, '지난 회차(관리자)의 점수는 예외를 얹어 100 — 이번 회차의 관리자 여부로 세면 사라진다');
+    const row = x.q('targets', {}).rows.find((r) => r.targetId === t.id);
+    assert.equal(row.prevScore, 100, '목록도 같은 값');
+  } finally { x.close(); }
+});
+
+test('S3-3 지난 점수 — 못 읽은 회차 뒤의 적재도 지난 판정의 점수를 잇는다(판정 → 못 읽음 → 판정 · 변이 N45)', async () => {
+  const x = await mk();
+  try {
+    const t = x.T(1);
+    x.ingest(t, { sshRoot: 'yes' });   // 89
+    x.clock.t += MIN;
+    x.fail(t);                          // 못 읽음 — 지난 판정 89 를 이어 받아야 한다
+    const stored = () => x.db.prepare('SELECT state, score, prev_score FROM latest WHERE target_id = ?').get(t.id);
+    assert.deepEqual({ ...stored() }, { state: 'unread', score: null, prev_score: 89 });
+    x.clock.t += MIN;
+    x.fail(t);                          // 못 읽음이 두 번 이어져도
+    assert.equal(stored().prev_score, 89);
+    x.clock.t += MIN;
+    x.ingest(t);                        // 100 — 비교 기준은 마지막 판정(89)
+    assert.deepEqual({ ...stored() }, { state: 'ok', score: 100, prev_score: 89 });
+    x.clock.t += 11_000;
+    assert.equal(x.q('target', { id: t.id }).prevScore, 89);
+    assert.equal(x.q('overview').delta, 11, '현황의 지난 대비도 이어진 기준으로');
+  } finally { x.close(); }
+});
+
+test('S3-4 지난 점수 — 예외를 얹어 다시 센 지난 판정이 점수 없음이면 옛 점수를 두지 않는다(null · 변이 N3b)', async () => {
+  const x = await mk();
+  try {
+    const t = x.T(1);
+    x.ingest(t, { sshRoot: 'yes' });   // 지난 회차 89
+    x.clock.t += MIN;
+    x.ingest(t, { sshRoot: 'yes' });   // 이번 회차 89 · 저장된 지난 점수 89
+    assert.equal(x.db.prepare('SELECT prev_score FROM latest WHERE target_id = ?').get(t.id).prev_score, 89);
+    for (const id of LINUX_IDS) exAdd(x, t.id, id);   // 판정한 항목이 전부 예외 → 지난 판정도 점수 없음
+    x.clock.t += 11_000;
+    const v = x.q('target', { id: t.id });
+    assert.equal(v.scoreState, 'none');
+    assert.equal(v.prevScore, null, '점수 없음으로 다시 센 지난 판정에 옛 점수(89)를 남기지 않는다');
+    assert.equal(x.q('overview').delta, null, '견줄 지난 점수가 없다');
+  } finally { x.close(); }
+});

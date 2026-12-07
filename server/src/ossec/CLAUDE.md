@@ -56,20 +56,19 @@
   faillock.conf 는 등호 없는 꼴 · 마지막 줄 · 꼬리 주석 · CR 을 받고 해석 못 하면 못 읽음 · rsyslogd · syslog-ng 가 듣는 514 는 r-서비스 아님(`-ltnp`) · awk 정규식 리터럴 안에 `[/]` 금지.
   Windows: .bat 이 `.ps1` 을 `-ExecutionPolicy Bypass` 로(그룹 정책이 막으면 '실행 정책' 못 읽음) · PowerShell 도우미 이름은 `Ossec` 접두(별칭이 함수보다 앞선다 — `RV` 가 `rv` 에 가려졌다).
 - 해석(`parse.js`): 머리(`OSSEC1 H nonce=…`) 이후만 · nonce · OS 가 다르면 버림 · 상한(64000자 · 줄 700 · 600줄 · 값 300) · 같은 칸 두 번이면 첫 값 · 줄 머리 BOM 제거.
-- 판정(`judge.js`): 못 읽음은 0 점이 아니다(정수 `/^-?\d{1,15}$/` · 해석 못 하는 값 · 음수는 못 읽음) · 판정 / 해당 < 2/3 또는 판정 0건이면 판정 부족 ·
+- 판정(`judge.js`): 못 읽음은 0 점이 아니다(정수 `/^-?\d{1,15}$/` · 해석 못 하는 값은 못 읽음 · 음수를 못 읽음으로 보는 것은 L-AC-03 · W-AC-03(잠금 횟수)뿐 — 다른 항목은 제 규칙대로(통과가 되는 것은 없음) · 판정 / 해당 < 2/3 또는 판정 0건이면 판정 부족 ·
   해당이 없거나 판정이 전부 예외면 `none`(현황 `noScore`) · 관리자 아닌 계정으로 읽었으면 점수 없음(noadmin) · 나이는 대상 시계로.
 - **예외는 조회 때 얹는다**(`applyExceptions` — 코어 하나 · 저장은 원래 결과): 판정 비율은 예외를 판정으로 센다(`summarize`) · 지난 점수는 저장된 지난 점수가 있을 때만 다시 센다 ·
   '새로 실패' 는 지난 판정에서 통과였던 항목만 · 못 읽은 대상은 지난 판정의 실패를 보인다.
 - **범위 밖**: 인벤토리에 없음(`gone_at`)에 더해 설정이 정한 범위 밖(끈 vCenter · 고른 대상 밖)도 조회 때 범위 밖(`config.js configScopeOf` — 대상 고르기와 같은 함수 · `goneReason`) ·
-  집계에 넣지 않고 따로 셈 · 조회는 범위 안 행만 읽음(`idx_latest_gone`) · 정리 `pruneGone` 은 `gone_at` 기준 · 이력과 같은 보관일 · 설정으로만 범위 밖인 행은 지우지 않음 ·
+  집계에 넣지 않고 따로 셈 · 집계 · 기본 목록은 범위 안 행만 읽음(`idx_latest_gone`) · 범위 밖 목록(`state=gone`)은 범위 밖 행 전부를 읽음(3만 행 약 0.4초 — 드문 관리자 조회) · 정리 `pruneGone` 은 `gone_at` 기준 · 이력과 같은 보관일 · 설정으로만 범위 밖인 행은 지우지 않음 ·
   정리는 적재 500건마다 또는 kv `prunedAt` 뒤 하루(뜬 지 10분) · 5000행씩.
 - 점검 범위 알림(`reportPresence`): 온전한 vCenter 의 인벤토리만 · 수집 실패 · 오래된 스냅샷 · 등록부 읽기 오류 · 빈 목록이면 보내지 않음 · 대상 0대여도 보낸다.
 - 조회 캐시: 세대 + 10초 · 키는 범위 + 인자 전체의 sha256(`memoKey` — 자르지 않음) · 바꾸는 호출에 `bump()` 를 빠뜨리지 말 것.
 - 설정 검증: 기한은 수만 · 하루 뒤 ~ 365일(+1시간 `UNTIL_SLACK_MS`) · 사유는 보이지 않는 글자를 뺀 글자 · 숫자 2자 이상 · 대상 OS 와 다른 항목 예외는 400 · 기한 지난 같은 예외는 교체 ·
   `vcenters` 는 원형 없는 객체 · 수 칸 범위는 `CONFIG_RANGES` 하나 · 크기 상한은 라우트가 바이트로.
-- 수명표(`lifecycle.js`) 내장 표는 기억 기반(`LIFECYCLE_SOURCE.verified='memory'`) — 화면 · 보고에 밝힌다. v3.79 꾸러미 표(`secfeed/` → config op 'lifecycle' ·
-  `normLifecycleTable` 로 받을 때 · DB 에서 읽을 때 다시 검사 · table: null 은 내장 표)가 먼저, 없는 판만 내장 표 · 출처는 `life` → '읽는 방법' 끝(읽은 값에 판 번호 금지) ·
-  읽은 칸 `f` 저장 · **표가 바뀌면 다시 판정**(`scheduleRejudge` — 범위 밖 행 포함 · `prev_*` · 기록은 그대로) · 표 날짜를 해석 못 하면 못 읽음 — 상세 `secfeed/CLAUDE.md`.
+- 수명표(`lifecycle.js`) 내장 표는 기억 기반(`LIFECYCLE_SOURCE.verified='memory'`) — 화면 · 보고에 밝힌다. v3.79 꾸러미 표(op 'lifecycle' · 다시 검사)가 먼저 ·
+  출처 `life` · **표가 바뀌면 다시 판정**(`scheduleRejudge` — 범위 밖 행 포함) · 표 날짜 못 읽음 → 못 읽음 — `secfeed/CLAUDE.md`.
 - 패턴(`patterns.js`)은 선언형(자유 정규식 없음 · 오류 하나면 전체 거부) · 1차는 엔진만.
 
 ## 라우트(`routes/api/osSecurity.js`)

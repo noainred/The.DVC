@@ -305,7 +305,9 @@ test('되돌리기도 실패하면 — 무엇이 어디 있는지 알리고 옛 
   const r2 = run(f, failMv('[[ "$s" == ./app || ( "$s" == "$PREFIX/runtime" && "$d" == ./runtime ) ]]'));
   assert.notEqual(r2.status, 0);
   assert.match(r2.stderr, /되돌리기도 실패했습니다/);
-  assert.match(r2.stderr, /옛 앱: .*app\.bak\./);
+  // 옛 앱은 되돌렸으므로(백업 이름에 없다) '옛 앱: <백업>' 을 적지 않는다 — 안내는 지금 실제로 있는 것만(반증 2회차 F-3 · 세부는 ossecDbg3I)
+  assert.doesNotMatch(r2.stderr, /옛 앱: /);
+  assert.equal(read(path.join(f.prefix, 'app/package.json')), 'OLD-APP');
   const w2 = works(f);
   assert.equal(read(path.join(f.prefix, w2[0], 'runtime.old/node/bin/node')), 'OLD-NODE');
   victimSame(f, '되돌리기 실패');
