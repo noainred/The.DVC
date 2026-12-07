@@ -879,6 +879,60 @@ test('R13 반증 13회차 — 지금 관측에 없는 법인(비활성 · 지운
   }
 });
 
+test('R14 반증 14회차 — 지금 실패 · 모름 · 관측 목록의 법인 id 는 원장과 같은 다듬기 · 관측에 없는 지운 법인(앞 기간 줄만) · 원장 줄 없이 지금 실패만 있는 법인 · Bareos 만 실은 절 · 실패한 날은 하한이 아님', async () => {
+  const D0 = 22000;
+  const row = (vc, product, day = D0, extra = {}) => ({ day, product, vc, status: 'known', targets: 3, ended: 3, ok: 3, warn: 0, fail: 0, norun: 0, ...extra });
+  const sum = (sec) => { const s = L.backupSummary(sec); return [s.failNow, s.nowPartial]; };
+  // 13회차 근거 ① — 앞 기간 줄만 있는 지운 법인 Z 가 '아는 0' 으로 남으면 '모두 모르면 모름' 이 깨진다(변이 N1)
+  const z = L.buildBackupSection({ days: [D0], prevDays: [D0 - 1], dayRows: [], prevDayRows: [row('Z', 'veeam', D0 - 1)], vmRows: [], products: ['veeam', 'clone'], nowUnknown: ['N|clone'], nowSeen: ['N'] });
+  assert.deepEqual(z.corps.map((c) => [c.vc, c.fnu]).sort(), [['N', true], ['Z', true]], JSON.stringify(z.corps));
+  assert.deepEqual(sum(z), [null, 2], '지운 법인 Z 는 아는 0 이 아니다');
+  // 원장 줄 없이 지금 실패만 있는 관측 밖 법인 U — 법인을 만든 뒤에 관측 밖 판정(변이 N3)
+  const u = L.buildBackupSection({ days: [D0], dayRows: [row('B', 'veeam')], vmRows: [], products: ['veeam'], now: [{ vc: 'U', product: 'veeam', vm: 'u1', name: 'u1' }], nowSeen: ['B'] });
+  assert.deepEqual(sum(u), [0, 1], JSON.stringify(u.corps));
+  // Bareos 만 실은 절도 공급자를 본다(변이 N4)
+  const br = L.buildBackupSection({ days: [D0], dayRows: [row('A', 'bareos'), row('B', 'bareos')], vmRows: [], products: ['bareos'], nowSeen: ['B'] });
+  assert.deepEqual(br.corps.map((c) => [c.vc, c.fnu]).sort(), [['A', true], ['B', false]]);
+  // 실패한 날 · 되풀이 VM 은 하한('≥')이 아니다 — 대상을 모르는 날이 섞여도 수 그대로(변이 N7)
+  const tu = L.buildBackupSection({ days: [D0, D0 + 1], dayRows: [row('T', 'veeam', D0, { fail: 1, ok: 2 }), row('T', 'veeam', D0 + 1, { targets: null, fail: 1, ok: 2 })], vmRows: [], products: ['veeam'] });
+  const html = RD.renderReportHtml({ id: 'h', kind: 'weekly', items: [], corps: [], counts: {}, overall: 'ok', backup: tu }, {});
+  const tcells = (html.match(/<tr><td>T<\/td>((?:<td class="n">[^<]*<\/td>)+)<\/tr>/) || [])[1]?.match(/<td class="n">([^<]*)<\/td>/g)?.map((x) => x.replace(/<[^>]+>/g, ''));
+  assert.ok(tcells && /^≥ /.test(tcells[5]) && tcells[7] === '2' && tcells[8] === '0', `대상을 모르는 날이 섞이면 실행 없음은 하한 · 실패한 날 · 되풀이 VM 은 수: ${JSON.stringify(tcells)}`);
+  // 서비스 단 — 원장 id 다듬기(K1) · 관측 목록은 공급자 자료만(복제 잡만 있는 법인은 관측 아님 — 변이 N2)
+  const cs = await import('../src/vmclone/store.js');
+  const now = Date.now(); const today = dayIndex(now);
+  const reg = JSON.parse(fs.readFileSync(VC_FILE, 'utf8'));
+  const keep = JSON.stringify(reg);
+  fs.writeFileSync(VC_FILE, JSON.stringify({ vcenters: [...reg.vcenters, { id: 'vc-r14c', name: 'C14', host: 'https://127.0.0.1:6', username: 'u', password: 'p' }, { id: 'vc-r14\u007fz', name: 'Z14', host: 'https://127.0.0.1:7', username: 'u', password: 'p' }] }));
+  const odd = 'vc-r14\u007fx ';   // DEL · 끝 공백 — 원장은 'vc-r14 x' 로 다듬는다
+  const d = await conn();
+  const ins = d.prepare("INSERT OR REPLACE INTO pr_bk_day(day, product, vc, status, targets, ended, ok, warn, fail, norun, sealed_at, late) VALUES (?, ?, ?, 'known', 3, 3, 3, 0, 0, 0, 0, 0)");
+  for (const vc of ['vc-r14 x', 'vc-r14c']) for (const p of ['veeam', 'clone']) ins.run(today - 1, p, vc);
+  setPeriodicProvider('backup-observe', async () => ({ at: now - 1000, vcs: [{ id: odd, veeam: { state: 'ok', at: now - 1000, vms: [{ id: `${odd}:vm`, name: 'vm', lr: 'Failed', lrt: now - 2 * H, lb: now - 2 * DAY }] }, bareos: { mapped: false, state: 'unset' } }, { id: 'vc-r14\u007fy', veeam: { state: 'unlinked' }, bareos: { mapped: null, state: 'unreadable' } }] }));
+  rs.setDataSource('live');
+  try {
+    for (const jb of cs.listJobs()) cs.deleteJob(jb.id);
+    cs.saveJob({ vcenterId: 'vc-r14\u007fw', vmId: 'vm-w14', vmName: 'vm-w14', dest: { type: 'datastore', datastoreName: 'ds1' }, schedule: { mode: 'daily', time: '01:00' } });   // 등록부에 없는 vCenter 의 잡 — 결과 모름
+    const jz = cs.saveJob({ vcenterId: 'vc-r14\u007fz', vmId: 'vm-z14', vmName: 'vm-z14', dest: { type: 'datastore', datastoreName: 'ds1' }, schedule: { mode: 'daily', time: '01:00' } });   // 등록된 · 관측 밖 vCenter 의 실패 중인 잡
+    cs.recordRun(jz.id, { ok: false, detail: '복제 실패', historyAt: now - 2 * H });
+    const j = cs.saveJob({ vcenterId: 'vc-r14c', vmId: 'vm-c14', vmName: 'vm-c14', dest: { type: 'datastore', datastoreName: 'ds1' }, schedule: { mode: 'daily', time: '01:00' } });
+    cs.recordRun(j.id, { ok: false, detail: '복제 실패', historyAt: now - 2 * H });
+    const ctx = { cache: new Map(), now, from: dayStartMs(today - 1), to: dayStartMs(today) };
+    const f = await SV.backupFacts(ctx);
+    assert.ok(f.nowSeen.has('vc-r14 x') && !f.nowSeen.has('vc-r14c') && f.now.some((x) => x.vc === 'vc-r14 x' && x.product === 'veeam') && f.now.some((x) => x.vc === 'vc-r14c' && x.product === 'clone'),
+      `시험 전제: ${JSON.stringify([...f.nowSeen])} · ${JSON.stringify(f.now)}`);
+    assert.ok(f.vcs.has(odd), '2절 항목 줄의 키는 그대로(이 수정은 3절만)');
+    assert.ok(f.nowUnknown.has('vc-r14 y|bareos') && f.nowUnknown.has('vc-r14 w|clone') && f.now.some((x) => x.vc === 'vc-r14 z' && x.product === 'clone'), `모름 키도 원장 id 로: ${JSON.stringify([...f.nowUnknown])}`);
+    const sec = await SV.backupSectionFor({ from: ctx.from, to: ctx.to, now, settings: R.settingsOf({}), ctx });
+    const mine = (sec.corps || []).filter((c) => /^vc-r14/.test(c.vc)).map((c) => [c.vc, c.fn, c.fnu]).sort();
+    assert.deepEqual(mine, [['vc-r14 w', 0, true], ['vc-r14 x', 1, false], ['vc-r14 y', 0, true], ['vc-r14 z', 1, true], ['vc-r14c', 1, true]], `원장 법인 한 줄 · 관측한 지금 실패 · 복제 잡만 있는 관측 밖 법인은 모름: ${JSON.stringify(mine)}`);
+  } finally {
+    fs.writeFileSync(VC_FILE, keep);
+    for (const jb of cs.listJobs()) cs.deleteJob(jb.id);
+    d.prepare("DELETE FROM pr_bk_day WHERE vc LIKE 'vc-r14%'").run();
+  }
+});
+
 test('R6-3 손상된 데모 원장 — 열 때 옮기고 새로 만든다(재시작 전까지 막히지 않음) · 세대가 바뀌면 대상 목록 · 이미 넣음 기억을 버린다 · 손상이 아닌 실패는 시한 뒤 다시 연다', async () => {
   const t = Date.now(); const lrt = t - 2 * H;
   const cap = () => runCaptures({ from: t - 30 * 60_000, to: t, vcs: [(day, at) => veeamVc('vc-us-east', at, [['vm1', 'Failed', lrt]], { demo: true })] });

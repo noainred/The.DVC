@@ -57,6 +57,8 @@ const TEXT_MAX = 300;
 const isFin = (v) => typeof v === 'number' && Number.isFinite(v);
 const str = (v, n = 128) => String(v ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, n);
 const textOrNull = (v) => { const s = str(v, TEXT_MAX); return s || null; };
+/** 원장 법인 id(관측 observeOf 와 같은 다듬기) — 3절의 지금 실패 · 모름 · 관측 목록도 이 id 로 만들어야 원장 법인과 맞는다(반증 14회차 K1). */
+export const ledgerVcId = (v) => str(v);
 
 /** Veeam task 결과 글자 → 'ok' · 'warn' · 'fail' · null(끝난 결과가 아님 — None · Running 등). Summary R24 와 같은 갈래. */
 export function veeamStateOf(lr) {

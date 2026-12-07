@@ -7,7 +7,7 @@
 import { periodicProvider } from './providers.js';
 import { dayIndex, dayLabel } from '../util/dayKey.js';
 import {
-  PRODUCTS, CAPTURE_MS, SEAL_LAG_MS, observeOf, veeamStateOf, bareosStateOf, cloneStateOf, failStreak, buildBackupSection, LEDGER_KEEP,
+  PRODUCTS, CAPTURE_MS, SEAL_LAG_MS, observeOf, veeamStateOf, bareosStateOf, cloneStateOf, failStreak, buildBackupSection, LEDGER_KEEP, ledgerVcId,
 } from './backupLedger.js';
 import * as bs from './backupStore.js';
 import { isMockMode } from '../mock/demo/flags.js';
@@ -252,7 +252,7 @@ export async function backupFacts(ctx) {
       if (v && v.state !== 'unlinked' && !mine(v.demo)) {
         // live 에 온 데모 출처 — 실제 결과를 모른다: 빼지 않고 '모름(데모 자료)' 로 남긴다(서비스 축 항목이 그 법인을 조용히 빼거나 '연동 없음' 이라 하지 않게 · 반증 7회차 R7-3).
         //   데모 모드에 온 실제 출처는 데모 보고에 싣지 않는다(뺀다).
-        if (!mock) { nowUnknown.add(`${vc.id}|veeam`); x.veeam = { state: v.state, unknown: true, demoOrigin: true, vms: 0, fails: [], rpo3: 0, rpo7: 0, rpoUnknown: 0 }; }
+        if (!mock) { nowUnknown.add(`${ledgerVcId(vc.id)}|veeam`); x.veeam = { state: v.state, unknown: true, demoOrigin: true, vms: 0, fails: [], rpo3: 0, rpo7: 0, rpoUnknown: 0 }; }
         v = null;
       }
       if (v && v.state !== 'unlinked') {
@@ -263,20 +263,20 @@ export async function backupFacts(ctx) {
           if (age == null) f.rpoUnknown += 1; else { if (age > 3 * DAY) f.rpo3 += 1; if (age > 7 * DAY) f.rpo7 += 1; }
           if (veeamStateOf(m.lr) === 'fail' && Number.isFinite(m.lrt)) { f.fails.push({ vm: String(m.id), name: m.name, endedAt: m.lrt, lastOkAt: Number.isFinite(m.lb) ? m.lb : null }); failKeys.push(`veeam|${m.id}`); }
         }
-        if (f.unknown) nowUnknown.add(`${vc.id}|veeam`);
+        if (f.unknown) nowUnknown.add(`${ledgerVcId(vc.id)}|veeam`);
         x.veeam = f;
       }
       let b = vc.bareos;
       if (b && b.mapped && !mine(b.demo)) {
-        if (!mock) { nowUnknown.add(`${vc.id}|bareos`); x.bareos = { known: false, state: b.state, demoOrigin: true, jobs: 0, fails: [], rpo3: 0, rpo7: 0, rpoUnknown: 0 }; }   // Veeam 과 같은 까닭(R7-3)
+        if (!mock) { nowUnknown.add(`${ledgerVcId(vc.id)}|bareos`); x.bareos = { known: false, state: b.state, demoOrigin: true, jobs: 0, fails: [], rpo3: 0, rpo7: 0, rpoUnknown: 0 }; }   // Veeam 과 같은 까닭(R7-3)
         b = null;
       }
-      if (b && b.mapped === null) nowUnknown.add(`${vc.id}|bareos`);   // 화면 반증 6회차 S6-1: Bareos 설정을 못 읽어 매핑부터 모름 — 빠뜨리지 않고 '모름' 으로
+      if (b && b.mapped === null) nowUnknown.add(`${ledgerVcId(vc.id)}|bareos`);   // 화면 반증 6회차 S6-1: Bareos 설정을 못 읽어 매핑부터 모름 — 빠뜨리지 않고 '모름' 으로
       if (b && b.mapped) {
         // Director 결과를 모르면(인증 정지 · 조회 실패 · 잘린 조회) 원장의 옛 실패를 '지금 실패' 로 세지 않는다 — Detail(backupVmRows)과 같은 판정(판정 축 F4)
         const known = b.resultsKnown === true && b.partial !== true;
         const f = { known, state: b.state, jobs: 0, fails: [], rpo3: 0, rpo7: 0, rpoUnknown: 0 };
-        if (!known) nowUnknown.add(`${vc.id}|bareos`);
+        if (!known) nowUnknown.add(`${ledgerVcId(vc.id)}|bareos`);
         for (const j of b.jobs || []) {
           if (j.enabled === false || j.missing || !mine(j.demo)) continue;   // 다른 출처 잡(데모 Director 를 쓰는 동안 남은 실제 잡 등) — 관측 범위와 같은 규칙
           f.jobs += 1;
@@ -297,7 +297,7 @@ export async function backupFacts(ctx) {
       const f = x.clone;
       f.jobs += 1;
       // 담당 엣지가 지금 보고하지 않은 위임 잡 — 결과 · RPO 를 모른다(만든 시각부터 세어 '7일 넘음' 을 지어내지 않는다 — 엣지 축 E1)
-      if (!c.known) { f.unknownJobs += 1; f.unknown = true; nowUnknown.add(`${c.vc}|clone`); continue; }
+      if (!c.known) { f.unknownJobs += 1; f.unknown = true; nowUnknown.add(`${ledgerVcId(c.vc)}|clone`); continue; }
       const runs = (c.runs || []).map((h) => ({ endedAt: Number(h.at), state: cloneStateOf(h) })).filter((r) => r.state && Number.isFinite(r.endedAt));
       const streak = failStreak(runs);
       if (streak > 0) f.fails.push({ vm: c.key, name: c.name, streak, endedAt: runs.sort((a, d) => d.endedAt - a.endedAt)[0]?.endedAt ?? null, lastOkAt: c.lastOkAt ?? null });
@@ -307,7 +307,7 @@ export async function backupFacts(ctx) {
       //   반증 8회차 R8-1: '지금 결과를 모름' 은 하한과 따로 — 기록이 잘렸는데 이 출처의 실행이 하나도 남지 않은 줄(모의 실행이 실제 기록을 다 밀어냄)만이다.
       //   실행이 남아 있으면 지금 결과는 그 실행이고(30번 연속 실패한 잡 — 실패 중임을 안다) 모르는 것은 마지막 성공뿐이다(법인의 지금 실패를 통째로 빼지 않는다).
       //   그 수(noRunJobs)는 항목 글이 '지금 결과 모름' 으로 밝힌다(반증 9회차 — '지금 실패 0' 만 쓰면 모르는 것을 0 으로 읽힌다).
-      if (c.full && !runs.length) { f.noRunJobs += 1; f.unknown = true; nowUnknown.add(`${c.vc}|clone`); }
+      if (c.full && !runs.length) { f.noRunJobs += 1; f.unknown = true; nowUnknown.add(`${ledgerVcId(c.vc)}|clone`); }
       if (c.lastOkAt == null && c.full) {
         const floor = ageOf(c.oldestAt);
         if (floor != null && floor > 3 * DAY) f.rpo3 += 1;
@@ -325,13 +325,14 @@ export async function backupFacts(ctx) {
         const runs = (facts.get(`veeam|${f.vm}`)?.runs || []).filter((r) => f.lastOkAt == null || r.endedAt > f.lastOkAt);
         if (!runs.some((r) => r.endedAt === f.endedAt)) runs.push({ endedAt: f.endedAt, state: 'fail' });
         f.streak = failStreak(runs);
-        nowList.push({ vc: id, product: 'veeam', vm: f.vm, name: f.name });
+        nowList.push({ vc: ledgerVcId(id), product: 'veeam', vm: f.vm, name: f.name });
       }
-      for (const f of x.bareos?.fails || []) nowList.push({ vc: id, product: 'bareos', vm: f.vm, name: f.name });
-      for (const f of x.clone?.fails || []) nowList.push({ vc: id, product: 'clone', vm: f.vm, name: f.name });
+      for (const f of x.bareos?.fails || []) nowList.push({ vc: ledgerVcId(id), product: 'bareos', vm: f.vm, name: f.name });
+      for (const f of x.clone?.fails || []) nowList.push({ vc: ledgerVcId(id), product: 'clone', vm: f.vm, name: f.name });
     }
+    // 반증 14회차 K1: 지금 실패 · 모름 · 관측 목록의 법인 id 는 원장과 같은 다듬기(ledgerVcId — 제어 문자 · 앞뒤 공백 · 길이) — String 그대로면 id 에 DEL · 끝 공백이 있는 vCenter 가 원장 법인과 갈려 늘 모름 · 두 줄이 됐다(3절만 — 2절 항목 줄의 키는 그대로)
     // 반증 13회차 근거 2: 지금 관측한 법인(공급자 자료에 있는 vCenter) — 없는 법인(비활성 · 지운 vCenter)의 Veeam · Bareos 지금 결과는 읽지 않은 것이다(3절이 '아는 0' 으로 세지 않게)
-    const nowSeen = provider.ok && data ? new Set((data.vcs || []).map((v) => String(v?.id))) : null;
+    const nowSeen = provider.ok && data ? new Set((data.vcs || []).map((v) => ledgerVcId(v?.id))) : null;
     return { provider, cloneOk: clones != null, at: data?.at ?? now, vcs, now: nowList, nowUnknown, nowSeen };
   })();
   ctx?.cache?.set('backup-facts', run);
