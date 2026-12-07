@@ -256,10 +256,19 @@ test('③-5 격리 단위(다른 계정) — OSSEC_DIR · 그룹 공유 권한(�
 });
 
 test('③-3 남은 소켓 — 살아 있으면 두 번째 시작을 거부, 소켓이 아닌 파일은 지우지 않음', { skip: process.platform === 'win32' }, async () => {
-  await assert.rejects(SVC.startService({ configDir: cfgDir, dbFile: path.join(dir, 'db2', 'ossec.db'), log: { log() {} } }), (e) => /이미 돌고/.test(e.message) && e.code === 'already-running', '끝 코드 3 으로 이어지는 코드');
+  // 거부돼야 할 시작이 떠 버리면(회귀) 그 서비스를 곧바로 닫는다 — 열린 채 두면 시험 파일이 끝나지 않아 실패가 시한 초과로만 드러났다(반증 3회차 V6 · 변이 N12)
+  const startOrError = async (opts) => {
+    let s;
+    try { s = await SVC.startService(opts); } catch (e) { return e; }
+    await s.close();
+    return null;
+  };
+  const e1 = await startOrError({ configDir: cfgDir, dbFile: path.join(dir, 'db2', 'ossec.db'), log: { log() {} } });
+  assert.ok(e1 && /이미 돌고/.test(e1.message) && e1.code === 'already-running', `끝 코드 3 으로 이어지는 코드 — ${e1 ? e1.message : '두 번째 서비스가 떴다'}`);
   const d2 = path.join(dir, 'cfg2'); fs.mkdirSync(path.join(d2, 'ossec'), { recursive: true });
   fs.writeFileSync(path.join(d2, 'ossec', 'ossec.sock'), 'not a socket');
-  await assert.rejects(SVC.startService({ configDir: d2, dbFile: path.join(dir, 'db3', 'ossec.db'), log: { log() {} } }), /소켓이 아닙니다/);
+  const e2 = await startOrError({ configDir: d2, dbFile: path.join(dir, 'db3', 'ossec.db'), log: { log() {} } });
+  assert.match(e2 ? e2.message : '서비스가 떴다', /소켓이 아닙니다/);
   assert.equal(fs.readFileSync(path.join(d2, 'ossec', 'ossec.sock'), 'utf8'), 'not a socket');
 });
 

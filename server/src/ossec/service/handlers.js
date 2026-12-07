@@ -71,8 +71,8 @@ const storeItem = (i) => ({ id: i.id, r: i.result, o: i.observed ?? null, ...(i.
 const isPlain = (o) => !!o && typeof o === 'object' && !Array.isArray(o);
 /**
  * 수명 표를 바꾼 뒤 다시 판정 — 한 조각의 예산(ms · **커밋 포함**)과 조각당 행 상한. 조각 사이에 이벤트 루프를 내준다(health 가 시한을 넘기지 않게).
- * 이 DB 는 PRAGMA 를 바꾸지 않아(기본 저널 · synchronous FULL) 커밋마다 fsync 가 든다 — 반증 O1 실측: 작업 예산 15ms 에 커밋이 더해져 루프 지연 28~34ms.
- * 그래서 다음 조각의 작업 예산 = 예산 − 직전 커밋 시간(최소 REJUDGE_MIN_WORK_MS) · 행 상한으로 커밋 크기를 묶는다.
+ * 이 DB 는 openSqlite 로 열어 WAL · synchronous=NORMAL 이다(반증 3회차 V5 — 예전 주석의 '기본 저널 · FULL · 커밋마다 fsync' 는 틀렸다) — 그래도 커밋은 WAL 에 쓰고 자동 체크포인트 크기를 넘긴 조각에는
+ * 체크포인트(그때 fsync)가 붙는다. 반증 O1 실측: 예산 15ms 에 커밋이 더해져 루프 지연 28~34ms. 그래서 다음 조각의 작업 예산 = 예산 − 직전 커밋 시간(최소 REJUDGE_MIN_WORK_MS) · 행 상한으로 커밋 크기를 묶는다.
  */
 const REJUDGE_SLICE_MS = 15;
 const REJUDGE_MIN_WORK_MS = 2;
@@ -230,7 +230,7 @@ export function createHandlers({ db, now = () => Date.now(), app = '', startedAt
           }
           const c0 = performance.now();
           db.exec('COMMIT');
-          commitMs = wrote ? performance.now() - c0 : 0;   // 쓴 것이 없으면 fsync 도 없다
+          commitMs = wrote ? performance.now() - c0 : 0;   // 쓴 것이 없으면 커밋에 드는 일(WAL 쓰기 · 체크포인트)도 없다
         } catch (e) { try { db.exec('ROLLBACK'); } catch { /* 이미 끝남 */ } throw e; }
       } catch (e) {
         Object.assign(rejudge, { state: 'failed', error: String(e?.code || 'error').slice(0, 40) });
