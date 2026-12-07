@@ -56,6 +56,10 @@ describe('소속·스코프 — 서버 serverInScope 와 같은 입력으로 대
   const servers = [
     { id: 'a', vcenterId: 'vc1' }, { id: 'b', mappedVcenterId: 'vc2' }, { id: 'c', datacenterId: 'corpA' },
     { id: 'd' }, { id: 'e', datacenterId: 'corpB', mappedVcenterId: 'vc1' }, { id: 'f', vcenterId: 'vc9' },
+    // 프로토타입 키 vCenter(엣지가 올린 값일 수 있다) — 보통 객체 할당 표에서 Object 의 함수 · 객체를 집지 않는다(25회차)
+    { id: 'p1', vcenterId: 'constructor' }, { id: 'p2', mappedVcenterId: 'toString' }, { id: 'p3', vcenterId: '__proto__' },
+    { id: 'p4', vcenterId: 'hasOwnProperty' }, { id: 'p5', mappedVcenterId: 'valueOf' },
+    // (스캔 법인 scanDatacenterId 는 서버에서 withScanDatacenter 단계라 이 대조에 넣지 않는다 — 아래 dcOfServer 단언이 본다)
   ];
   const scopes = [
     {}, { baremetal: true }, { datacenterId: 'corpA' }, { datacenterId: 'corpA', baremetal: true }, { datacenterId: '__unmapped__' },
@@ -73,6 +77,16 @@ describe('소속·스코프 — 서버 serverInScope 와 같은 입력으로 대
     expect(dcOfServer({ mappedVcenterId: 'vc2' }, assign)).toBe('corpB');
     expect(dcOfServer({ datacenterId: 'z', vcenterId: 'vc1' }, assign)).toBe('z');
     expect(dcOfServer({}, assign)).toBe('');
+    // 자기 키만 — 프로토타입 키는 할당 없음(스캔 법인이 있으면 그것)
+    for (const vc of ['constructor', 'toString', '__proto__', 'hasOwnProperty', 'valueOf']) {
+      expect(dcOfServer({ vcenterId: vc }, assign), vc).toBe('');
+      expect(dcOfServer({ mappedVcenterId: vc, scanDatacenterId: 'AZ' }, assign), vc).toBe('AZ');
+      expect(scopeMatchServer({ vcenterId: vc }, { datacenterId: '__unmapped__' }, assign), vc).toBe(true);
+    }
+    const own = JSON.parse('{"__proto__":"corpP","constructor":"corpC"}');   // JSON 이 만든 자기 키는 그대로 읽는다
+    expect(dcOfServer({ vcenterId: '__proto__' }, own)).toBe('corpP');
+    expect(dcOfServer({ vcenterId: 'constructor' }, own)).toBe('corpC');
+    expect(dcOfServer({ vcenterId: 'vc1' }, null)).toBe('');
   });
   it('검색 — 이름·서비스태그·주소·모델, 대소문자 무시', () => {
     const s = { name: 'KR-BM-01', serviceTag: '7XK2P93', host: '10.1.2.3', model: 'PowerEdge R760' };

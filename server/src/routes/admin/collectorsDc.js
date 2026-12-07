@@ -436,7 +436,7 @@ function scopedDatacenterView(req) {
   const allowed = scopedVcenterIds(req.user, store.get());
   if (!allowed) return null;
   const allAssign = getDatacenterAssign() || {};
-  const assign = {};
+  const assign = Object.create(null);   // 저장소와 같은 프로토타입 없는 사전 — 보통 객체면 '__proto__' 할당이 조용히 빠져 '범위 밖' 으로 셌다(25회차)
   for (const [vc, dc] of Object.entries(allAssign)) if (allowed.has(String(vc))) assign[vc] = dc;
   const used = new Set(Object.values(assign).map(String));
   const all = listDatacenters();
