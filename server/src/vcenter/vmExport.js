@@ -264,7 +264,16 @@ export async function buildVmExportTable(vcenterId, sel) {
   let live;
   if (!sel.live) live = { state: 'off' };
   else if (!need.has('live')) live = { state: 'unused' };
-  else if (sel.preview) live = { state: 'preview', ...liveStateOf(liveAvailability(vcenterId, snap)) };
+  else if (sel.liveArchive !== undefined) {
+    // v3.86 오프라인 포함 전체 내보내기: 보관본 — 실시간 조회 대신 보관된 조회분(invarchive 일 세대). 없으면 칸은 '수집 안 됨'(지금 조회하지 않는다 —
+    //   보관본 시점의 VM 에 지금 값을 섞지 않는다). at = 그 조회를 한 시각.
+    const A = sel.liveArchive;
+    if (A && A.details instanceof Map) {
+      L = { enriched: true, details: A.details };
+      const got = list.filter((vm) => A.details.has(vm.id.slice(vcenterId.length + 1))).length;
+      live = { state: 'archived', at: A.at ?? null, vms: got, rows: list.length };
+    } else live = { state: 'archived-none', why: typeof A?.why === 'string' ? A.why.slice(0, 32) : '' };
+  } else if (sel.preview) live = { state: 'preview', ...liveStateOf(liveAvailability(vcenterId, snap)) };
   else {
     L = await buildVmExport(vcenterId);
     const got = L.enriched ? list.filter((vm) => L.details.has(vm.id.slice(vcenterId.length + 1))).length : 0;
@@ -309,6 +318,7 @@ export async function buildVmExportTable(vcenterId, sel) {
       tags: need.has('tags') ? tagState : null, parts: need.has('parts') ? (partsDb ? 'ok' : 'unreadable') : null,
       veeam: views === undefined ? null : views ? (views.linked ? 'ok' : 'unlinked') : 'unreadable', ynDays,
       ...(invNc ? { invNotCurrent: invNc } : {}),   // 130회차: 수집이 멈춘 vCenter — 엑셀 ‘기준’ 줄 · 읽는 법 시트가 말한다
+      ...(sel.asOf && typeof sel.asOf === 'object' ? { asOf: { at: sel.asOf.at ?? null, label: String(sel.asOf.label || '보관본').slice(0, 40) } } : {}),   // v3.86 보관본 시점
     },
   };
 }

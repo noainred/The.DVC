@@ -1185,6 +1185,39 @@ centralRouter.post('/guest-disk', requireCentral(), async (req, res) => {
     ...(gdSkipped ? { dropped: { vms: Number(commit.skippedVms) || 0, parts: Number(commit.skippedParts) || 0, ...(gdOwn.foreign ? { notOwned: gdOwn.foreign } : {}) } } : {}) });
 });
 
+// 인벤토리 보관 실시간 칸 수신(v3.86 · 오프라인 포함 전체 내보내기 결정 D2) — 엣지가 자기 vCenter 의 NIC MAC · UUID · 생성일 · 디스크 파일을
+// 하루 한 번 떠서 올린다(중앙은 site vCenter 에 로그인하지 않는다). /guest-disk 와 같은 신뢰 경계(개별 토큰 → agent 강제 · site vCenter 만 ·
+// TOFU 소유권 · mock 차단). 받은 칸은 화이트리스트로 정제(invarchive/liveSanitize.js)하고 **중앙 스냅샷에 있는 그 vCenter 의 VM** 만 받는다.
+// 시각은 중앙 수신 시각(엣지 시계를 믿지 않는다). 저장은 보관 수신함(최신 한 벌) — 다음 일 세대가 싣는다.
+// Body: { agent, source, vcenterId, vcenterName, total, items: [[moref, { props, nics, disks, guest }]…], generatedAt }
+centralRouter.post('/inv-live', requireCentral(), async (req, res) => {
+  const b = req.body || {};
+  if (!b.vcenterId || typeof b.vcenterId !== 'string') return res.status(400).json({ ok: false, reason: 'vcenterId(글자)가 필요합니다.' });
+  const agent = req.centralAuth.agent || String(b.agent && strAgent(b.agent) || '');
+  const deny = edgeVcWriteDenied(b.vcenterId, { requireSite: true });
+  if (deny) { res.locals.ingestReject = { kind: REJECT_KIND.OWNER, reason: deny, vcenterId: String(b.vcenterId).slice(0, 128) }; return res.status(403).json({ ok: false, reason: deny }); }
+  if (req.centralAuth.mode === 'agent' && !agentOwnsVcenter(agent, String(b.vcenterId))) {
+    const owner = getInventory(String(b.vcenterId))?.agent || '';
+    return res.status(403).json({ ok: false, reason: `vcenterId '${b.vcenterId}'는 '${owner}' 소유입니다(다른 엣지가 덮어쓸 수 없습니다).` });
+  }
+  if (b.source === 'mock' || b.mock === true || isMockVcenter({ id: String(b.vcenterId || ''), name: b.vcenterName })) {
+    return res.status(400).json({ ok: false, reason: `엣지 '${agent}' 가 mock(가짜) 실시간 칸을 보냈습니다 — 저장하지 않습니다.`, mockBlocked: true });
+  }
+  const vcId = String(b.vcenterId);
+  const { store: invStore } = await import('../store.js');
+  const knownRefs = new Set((invStore.get()?.vms || []).filter((v) => v?.vcenterId === vcId && typeof v.id === 'string').map((v) => v.id.slice(vcId.length + 1)));
+  const { sanitizeLiveItems } = await import('../invarchive/liveSanitize.js');
+  const { details, dropped } = sanitizeLiveItems(b.items, knownRefs);
+  if (!details.size) return res.status(400).json({ ok: false, reason: '받을 실시간 칸이 없습니다(중앙 스냅샷의 그 vCenter VM 과 맞는 항목 없음).', dropped });
+  const { acceptEdgeLive } = await import('../invarchive/service.js');
+  const r = await acceptEdgeLive(vcId, String(b.vcenterName || '').slice(0, 256) || vcId, details, { agent });
+  if (!r.ok) return res.status(r.status || 503).json({ ok: false, code: r.code, reason: r.reason });
+  noteVcenterOwner(vcId, agent, { peer: req.socket?.remoteAddress || '', hostname: agentHostnameOf(req) });
+  const n = dropped.notVm + dropped.bad + dropped.over;
+  console.log(`[central] inv-live 수신: agent=${agent} vc=${vcId} vms=${details.size}${n ? ` (뺌 ${n})` : ''}`);
+  res.json({ ok: true, vcenterId: vcId, vms: details.size, ...(n ? { dropped } : {}) });
+});
+
 // 사이트 위임 실시간 스파이크 수신(v2.510) — 엣지 vmseries 폴러가 저장한 같은 주기 결과를 push.
 // /guest-disk 와 같은 신뢰 경계(개별 토큰 → agent 강제 + TOFU 소유권 + mock 차단). 받은 행은 형식·크기를
 // 검증한 뒤 **그 vCenter 의 독립 DB 파일**에 커밋한다(vmseries/db.js — 다른 vCenter 파일에 섞일 길 없음).

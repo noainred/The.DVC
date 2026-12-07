@@ -402,7 +402,7 @@ function hostSheet(wb, p, h, i, hosts) {
   const stLook = STATE_LOOK[h.stateCode] || { color: C.gray };
   put(ws, 2, 1, { richText: [{ font: { bold: true, size: 17, color: { argb: PAL.title } }, text: h.name }, { font: { bold: true, size: 11, color: { argb: stLook.color } }, text: `   ● ${h.state || DASH}` }] });
   heights.set(2, 26);
-  put(ws, 3, 1, [`클러스터 ${h.cluster}`, h.dc && `데이터센터 ${h.dc}`, `vCenter ${p.meta.vcenterName}`, h.version && `ESXi ${h.version}${h.build ? ` · ${h.build}` : ''}`, `기준 ${stampOf(p, p.meta.at)} ${p.meta.offsetLabel || ''}`.trim()].filter(Boolean).join('  ·  '), { color: PAL.muted });
+  put(ws, 3, 1, [`클러스터 ${h.cluster}`, h.dc && `데이터센터 ${h.dc}`, `vCenter ${p.meta.vcenterName}`, h.version && `ESXi ${h.version}${h.build ? ` · ${h.build}` : ''}`, `기준 ${stampOf(p, p.meta.at)} ${p.meta.offsetLabel || ''}`.trim(), p.meta.asOf && `⚠ ${p.meta.asOf}`].filter(Boolean).join('  ·  '), { color: PAL.muted });   // v3.86 보관본 시점
   // KPI 8칸(5~7행)
   const cpuSub = fin(h.cpuUsedMhz) && fin(h.cpuTotalMhz) ? `${fmt(h.cpuUsedMhz)} / ${fmt(h.cpuTotalMhz)} MHz` : h.stateCode === 'DISCONNECTED' ? '연결 끊김' : '';
   const memSub = fin(h.memUsedGB) && fin(h.memGB) ? `${fmt(h.memUsedGB)} / ${fmt(h.memGB)} GB` : h.stateCode === 'DISCONNECTED' ? '연결 끊김' : '';
@@ -490,7 +490,7 @@ function summarySheet(wb, p) {
   const S = p.summary; const m = p.meta;
   put(ws, 1, 1, `${m.vcenterName} — 호스트 · 클러스터 요약`, { bold: true, size: 16, color: PAL.title });
   ws.getRow(1).height = 24;
-  put(ws, 2, 1, [`기준 ${stampOf(p, m.at)} ${m.offsetLabel || ''}`.trim(), m.location, m.vcVersion && `vCenter ${m.vcVersion}`, `대상 ${m.target} · 호스트 ${S.hosts}대${m.target !== '전체' ? ` / 이 vCenter ${m.hostsTotal}대` : ''}`, `시트 ${S.hosts + 4}장`].filter(Boolean).join('  ·  '), { color: PAL.muted });
+  put(ws, 2, 1, [`기준 ${stampOf(p, m.at)} ${m.offsetLabel || ''}`.trim(), m.location, m.vcVersion && `vCenter ${m.vcVersion}`, `대상 ${m.target} · 호스트 ${S.hosts}대${m.target !== '전체' ? ` / 이 vCenter ${m.hostsTotal}대` : ''}`, `시트 ${S.hosts + 4}장`, m.asOf && `⚠ ${m.asOf}`].filter(Boolean).join('  ·  '), { color: PAL.muted });
   const vUnknown = p.hosts.reduce((s, h) => s + (h.vcpuUnknown || 0), 0);
   const cpuR = fin(S.vcpu.sum) && S.cores.sum > 0 && !S.cores.unknown ? S.vcpu.sum / S.cores.sum : null;
   const tiles = [

@@ -1,6 +1,6 @@
 {
-  "generatedAt": "2026-12-07T04:16:05.748Z",
-  "count": 134,
+  "generatedAt": "2026-12-07T12:29:07.991Z",
+  "count": 135,
   "tools": [
     {
       "k": "service-hub",
@@ -124,6 +124,14 @@
     },
     {
       "k": "asset-mail",
+      "adminOnly": true,
+      "perm": null,
+      "external": null,
+      "topTab": false,
+      "comingSoon": false
+    },
+    {
+      "k": "offline-export",
       "adminOnly": true,
       "perm": null,
       "external": null,
