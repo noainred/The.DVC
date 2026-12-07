@@ -40,7 +40,7 @@ import { acquireExport } from '../../util/exportBusy.js';
 import { createYielder } from '../../util/timeSlice.js';
 import { hostVariants, maskedIdToken, MASK_TOKEN_PREFIX } from '../../auth/addressMask.js';
 import { tagIndexOf, stripTags, needleIndexOfAsync, replaceNeedles, needleHit, charKind } from '../../rack/textMask.js';
-import { cleanTag, realTags, usableTag, fleetServers, fleetAndMaterialServers, absorbFleet, forgetMaterial, currentMaterialSets, materialIndex, ledgerSerialIndex, scopedSerialHostHit, materialSources, fleetSourceGaps, gapAppliesTo, remoteKeysOf, materialGapOf, MaterialGap } from '../../rack/material.js';
+import { cleanTag, tagTextOf, realTags, usableTag, fleetServers, fleetAndMaterialServers, absorbFleet, forgetMaterial, currentMaterialSets, materialIndex, ledgerSerialIndex, scopedSerialHostHit, materialSources, fleetSourceGaps, gapAppliesTo, remoteKeysOf, materialGapOf, MaterialGap } from '../../rack/material.js';
 import { todayStamp } from '../../util/dayKey.js';
 import { isIPv6 } from 'node:net';
 import { ensureRackDemo, purgeRackDemoIfLive } from '../../mock/demo/rack.js';   // 데모(mock 전용 · 빈 원장에만 · 2026-12-03)
@@ -147,7 +147,8 @@ function corpServers(req, corpId, all) {
     let inv = null; try { inv = invForServer(s); } catch { inv = null; }
     // 등록부 칸이 자리표시 값('None' 등)이면 인벤토리의 진짜 태그로 넘어간다(5회차 점검 정확성 관찰 4 — 진짜 태그가 있는데도 잇지 못하는 서버가 됐다).
     //   태그는 보이지 않는 글자를 지우고 다듬은 값으로 본다(연결 키 · 화면에 싣는 태그 · 가림 재료가 같은 값 — 등록부는 trim 만 한다 · 5회차 점검 보안 1 의 남은 쪽).
-    const regTag = cleanTag(String(s.serviceTag || '')); const invTag = cleanTag(String(inv?.system?.serviceTag || ''));
+    //   태그 글은 가림 재료(`rack/material.js addMaterialOf`)와 같은 함수로 만든다(24회차 R24S-1 — 수로 온 태그가 여기서는 태그인데 재료에서는 빠졌다).
+    const regTag = cleanTag(tagTextOf(s.serviceTag)); const invTag = cleanTag(tagTextOf(inv?.system?.serviceTag));
     const tag = usableTag(regTag) ? regTag : usableTag(invTag) ? invTag : (regTag || invTag);
     // 자리표시 태그('To Be Filled By O.E.M.' 같은 화이트박스 기본값 · 'None' · '0000000')는 **연결 키가 아니다**(4회차 점검 정확성 4 — 재현): 서로 다른 서버 여러 대가 같은 값이라,
     //   키로 쓰면 원장의 장비가 그중 먼저 온 서버에 이어져 남의 상태를 보이고, 한 대를 놓는 순간 나머지가 미배치 목록에서 사라졌다. 태그를 못 읽은 서버와 함께 센다(serversNoTag).

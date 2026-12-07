@@ -139,6 +139,15 @@ describe('화면이 부르는 하나 — loadingView(랙 23회차 R23W-4: 목록
     expect(prim).not.toMatch(/loadingText\(/);
     expect(body).not.toMatch(/sec >= /);
   });
+  it('배선 — 공용 Loading 은 서버 문턱(clientDetailMs · clientStuckMs · 멈춤 보고 끄기)을 받아 오는 호출을 마운트 효과에서 한 번 부른다(랙 24회차 R24W-3 — 지워도 시험이 통과했다)', () => {
+    const prim = fs.readFileSync(path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'components', 'primitives.jsx'), 'utf8');
+    const code = prim.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/[^\n]*/g, '$1');
+    const body = code.slice(code.indexOf('export function Loading('), code.indexOf('\n}\n', code.indexOf('export function Loading(')));
+    expect(body).toMatch(/useEffect\(\(\) => \{\n\s+const t0 = Date\.now\(\);\n\s+ensurePerfClientConfig\(\);\s*\n\s+const id = setInterval\(/);
+    expect((body.match(/ensurePerfClientConfig\(/g) || []).length).toBe(1);
+    expect(body).toMatch(/\}, 500\);\n\s+return \(\) => clearInterval\(id\);\n\s+\}, \[\]\);/);   // 마운트 한 번(의존 없음)
+    expect(code).toMatch(/import \{[^}]*\bensurePerfClientConfig\b[^}]*\} from '\.\.\/api\.js'/);
+  });
 });
 
 describe('보고 폭주 방지', () => {

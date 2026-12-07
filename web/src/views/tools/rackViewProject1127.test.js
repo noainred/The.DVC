@@ -79,7 +79,7 @@ describe('가림 집계', () => {
     expect(V.censusHitsText(['new-kind'])).toBe('new-kind'); expect(V.censusHitsText(null)).toBe('');
   });
   it('배선: 집계 창은 열 때 한 번만 부르고(폴링 없음) 늦은 응답을 버리며, 값이 없으면 — 로 그린다', () => {
-    expect(CENSUS).toContain("fetchJson('/tools/rack/mask-census')");
+    expect(CENSUS).toContain("fetchJson('/tools/rack/mask-census', {}, undefined, CENSUS_FETCH_OPTS)");   // 24회차 R24W-1: 모듈의 흐름 하나 · 긴 시한 · 다시 보내지 않음
     expect(CENSUS).not.toMatch(/setInterval|usePolling/);
     expect(CENSUS).toContain('my === seq.current');
     expect(CENSUS).toContain("v == null ? '—'");
@@ -125,7 +125,7 @@ describe('2026-11-27 6회차 수정 — 되돌리기 미리 보기 자리 · 랙
     expect(CENSUS).toContain('if (my === seq.current) put(seenLoadOutcome(r, null));');   // 21회차 R21W-3 — 성공 · 실패 같은 함수
     expect(CENSUS).toContain('const put = (o) => { setList(o.list); setErr(o.err); setSel(o.sel); };');
     expect(CENSUS).toContain('const apply = (o) => { setList(o.list); setErr(o.err); setSel(o.sel); };');   // 22회차 R22W-1: 지우기 실패도 같은 꼴
-    expect(CENSUS).toContain('<SeenRecords material={data.material} onChanged={load} />');
+    expect(CENSUS).toContain('<SeenRecords material={data.material} onChanged={onReload} />');   // 24회차 R24W-2: 본문은 RackMaskCensusView(다시 세기 = onReload)
     expect(CENSUS).not.toMatch(/setInterval|usePolling/);
   });
   it('배선: 표본 표의 위치 · 글 칸은 줄을 바꾼다(전역 nowrap 때문에 걸린 종류 열이 밀려났다)', () => {

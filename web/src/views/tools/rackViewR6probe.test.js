@@ -41,9 +41,10 @@ describe('배선(문자열이 아니라 그 식이 쓰이는 자리)', () => {
     // 19회차 S19-1: 등록부를 못 읽어 전체 수가 null 이면 대시가 앞에 선다(뒤 갈래는 그대로)
     expect(TOOL).toContain("{view.unplacedTotal == null ? '—' : q.trim() && unplacedMode(view) === 'list' ? `${unplacedHit.length} / ${view.unplacedTotal}` : view.unplacedTotal}");
   });
-  it('W16: 집계 창 — 성공 · 실패 · 끝 세 갈래가 모두 창이 살아 있는지 본다(23회차 R23W-1: 요청 순번 대신 한 번에 하나 — 자리는 rackViewR23fix1208 이 고정)', () => {
-    expect(CENSUS).toContain('if (alive.current) { setData(r); setErr(null); }');
-    expect(CENSUS).toContain('if (alive.current) setErr(e);');
-    expect(CENSUS).toContain('if (alive.current) setBusy(false);');
+  it('W16: 집계 창 — 성공 · 실패 · 바쁨을 구독으로만 쓰고 닫으면 구독을 끊는다(24회차 R24W-1: 모듈의 흐름 하나 — 자리는 rackViewR24fix1208 이 고정)', () => {
+    expect(CENSUS).toContain("if ('data' in ev) { setData(ev.data); setErr(null); }");
+    expect(CENSUS).toContain("if ('error' in ev) setErr(ev.error);");
+    expect(CENSUS).toContain("if ('busy' in ev) setBusy(ev.busy);");
+    expect(CENSUS).toContain('return off;');
   });
 });

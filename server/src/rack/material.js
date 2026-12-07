@@ -54,6 +54,12 @@ export const usableTag = (t) => {
 
 // 가림 재료도 판정 대상 글과 **같은 눈으로** 본다 — 글에서만 보이지 않는 글자를 지우면, 그런 글자가 시리얼과 이름 양쪽에 든 옛 값이 서로 어긋나 가려지지 않았다(5회차 점검 정확성 1 · 재현).
 export const cleanTag = (t) => (typeof t === 'string' ? foldWidth(dropInvisible(t)).trim() : t);
+/**
+ * 태그 칸의 글(24회차 R24S-1 — 재현 · 그 전부터): 글은 그대로 · 유한한 수는 글로(엣지 정제 `collector/remoteInventory.js remoteStr` 과 같은 규칙) · 그 밖(불리언 · 객체 · 없음)은 빈 값.
+ * 연결 키 · 미배치 태그(`routes/api/rack.js corpServers`)와 가림 재료(`addMaterialOf`)가 **이 하나로** 본다 — 엣지 인벤토리 잎은 수를 수로 남겨(`scalar`)
+ * 수로 온 태그가 연결 · 미배치에서는 태그(`String()`)인데 가림 재료에서는 빠져(`typeof === 'string'`) 시리얼을 못 보는 계정의 이름 · 이력 글에 원문으로 나갔다.
+ */
+export const tagTextOf = (v) => (typeof v === 'string' ? v : (typeof v === 'number' && Number.isFinite(v) ? String(v) : ''));
 /** 가림 재료로 쓸 태그만(자리표시 제외 · 정리한 값). */
 export const realTags = (arr) => (arr || []).map(cleanTag).filter(usableTag);
 
@@ -231,10 +237,11 @@ function hostOfServer(s) {
 /** 서버 하나의 재료를 목록에 더한다(`fleetMaterial` · `fleetMaterialAsync` 공용). */
 function addMaterialOf(s, invTags, hosts, tags) {
   const h = hostOfServer(s); if (h) hosts.push(h);
-  if (typeof s.serviceTag === 'string' && s.serviceTag) { const t = cleanTag(s.serviceTag); if (t) tags.push(t); }
+  const reg = tagTextOf(s.serviceTag);   // 태그 글은 연결 쪽(`corpServers`)과 같은 함수로(R24S-1)
+  if (reg) { const t = cleanTag(reg); if (t) tags.push(t); }
   if (invTags) {   // 등록부 칸이 있어도 인벤토리 값이 다를 수 있다(손으로 적은 태그 ≠ 장비가 답한 태그) — 둘 다 재료로
-    let t = ''; try { t = invForServer(s)?.system?.serviceTag; } catch { t = ''; }
-    if (typeof t === 'string' && t && t !== s.serviceTag) { const c = cleanTag(t); if (c) tags.push(c); }
+    let t = ''; try { t = tagTextOf(invForServer(s)?.system?.serviceTag); } catch { t = ''; }
+    if (t && t !== reg) { const c = cleanTag(t); if (c) tags.push(c); }
   }
 }
 export function fleetMaterial(all, { invTags = false } = {}) {

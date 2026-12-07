@@ -175,7 +175,7 @@ export function withScanDatacenter(s, idx, assign = null) {
   if (!s || String(s.datacenterId || '').trim()) return s;
   const effVc = String(s.vcenterId || s.mappedVcenterId || '').trim();
   const a = assign || getDatacenterAssign();
-  if (effVc && a[effVc]) return s;
+  if (effVc && a && Object.hasOwn(a, effVc) && a[effVc]) return s;   // 자기 키만(24회차 R24S-2 — 'constructor' 꼴 vCenter id 가 Object 의 함수로 '할당 있음' 이 됐다)
   const r = scanSiteOf(hostIpNum(s.host), idx);
   if (r.match && r.match.datacenterId) return { ...s, datacenterId: r.match.datacenterId, dcSource: r.match.dcSource === 'agent' ? 'scan-agent' : 'scan-range', scanSite: r.match.site };
   if (r.ambiguous) return { ...s, dcSource: 'scan-ambiguous' };

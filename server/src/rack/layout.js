@@ -252,7 +252,8 @@ export function cleanRackInput(body = {}, { partial = false } = {}) {
  * @param {object} s 등록부 항목 · @param {Object<string,string>} assign vCenter → 법인(`datacenter/store.js getDatacenterAssign`)
  */
 export function serverCorpOf(s, assign) {
-  return String(s?.datacenterId || assign?.[String(s?.vcenterId || s?.mappedVcenterId || '')] || '');
+  const vc = String(s?.vcenterId || s?.mappedVcenterId || '');
+  return String(s?.datacenterId || (assign && Object.hasOwn(assign, vc) ? assign[vc] : '') || '');   // 자기 키만(24회차 R24S-2)
 }
 
 /**

@@ -33,7 +33,11 @@ function fileTok() {
  *   다음 법인 추가 · 할당 · 수집 서버 백필(ensureDatacenter) 한 번이 한두 건만 든 파일을 썼다. 이제 공용 로더: 읽기 오류는 원본을 두고 캐시하지 않으며
  *   (30초 간격 재읽기) · 손상은 보존 + 서비스 점검 등재 · 오류 중 쓰기는 전부 거절(settings-unreadable — 라우트 409 · 백필은 조용히 건너뜀).
  */
-const EMPTY = () => ({ datacenters: [], assign: {}, deleted: [], order: [] });
+// 24회차 R24S-2(재현 · 그 전부터): vCenter → 법인 할당은 **프로토타입 없는 사전**으로만 들고 내준다 — 보통 객체였을 때 엣지가 올린 vCenter id 가
+//   'constructor' · '__proto__' · 'toString' 꼴이면 `assign[vc]` 가 Object 의 함수 · 객체를 돌려줘 '할당 있음' 으로 읽혔다(스캔 대역 법인을 건너뛰어 랙이
+//   같은 대역의 서버를 '없음' 으로 단정). 소비처(50여 곳)의 `assign[vc]` 가 이 하나로 자기 키만 본다. 쓰기도 같은 사전으로(보통 객체에 '__proto__' 를 넣으면 조용히 버려진다).
+const dict = (o) => { const d = Object.create(null); if (o && typeof o === 'object' && !Array.isArray(o)) for (const [k, v] of Object.entries(o)) d[k] = v; return d; };
+const EMPTY = () => ({ datacenters: [], assign: dict(), deleted: [], order: [] });
 const _file = makeJsonFileLoader(() => FILE, { label: 'DataCenter(법인) 목록 · vCenter 할당(datacenters.json) — 확정하면 법인 목록 · 할당이 모두 비워집니다(수집 서버 법인은 다음 조회에서 다시 생김)', confirm: () => { atomicWriteFileSync(FILE, JSON.stringify(EMPTY(), null, 2)); cache = EMPTY(); cacheTok = fileTok(); _file.saved(); }, tag: 'datacenter' });
 /** 등록부를 못 읽었으면 { reason, at, readError }, 아니면 null(GET /admin/datacenters 표지). */
 export function datacentersLoadError() { loadRaw(); return _file.marker(); }
@@ -49,7 +53,7 @@ function loadRaw() {
     const p = r.value;
     cache = {
       datacenters: Array.isArray(p.datacenters) ? p.datacenters : [],
-      assign: (p.assign && typeof p.assign === 'object') ? p.assign : {},
+      assign: dict(p.assign),
       // 관리자가 명시적으로 삭제한 DataCenter id(tombstone). 수집서버 백필(ensureDatacenter)이
       // 삭제한 법인을 매 조회마다 되살리던 문제 방지 — 명시적 재등록(addDatacenter) 시 해제.
       deleted: Array.isArray(p.deleted) ? p.deleted : [],
@@ -104,7 +108,7 @@ export function saveDatacenterOrder(ids) {
 
 /** vCenter → DataCenter 할당 맵 사본. */
 export function getDatacenterAssign() {
-  return { ...loadRaw().assign };
+  return dict(loadRaw().assign);
 }
 
 /** vCenterId의 소속 DataCenter id(없으면 ''). */
@@ -161,7 +165,7 @@ export function removeDatacenter(id) {
   { const no = refused(); if (no) return no; }   // 73 ①
   if (!cur.datacenters.some((d) => d.id === id)) return { ok: false, reason: `없는 DataCenter: ${id}` };
   // 이 DataCenter에 할당돼 있던 vCenter 매핑도 함께 정리(유령 매핑 방지).
-  const assign = {};
+  const assign = dict();
   for (const [vc, dc] of Object.entries(cur.assign)) if (dc !== id) assign[vc] = dc;
   // tombstone 기록 — 수집서버 백필(ensureDatacenter)이 삭제한 법인을 매 조회마다 되살리던
   // 문제 방지(예: WA-IRS 수집서버가 계속 존재해 삭제 직후 재생성되던 것).
@@ -180,7 +184,7 @@ export function setVcenterDatacenter(vcenterId, datacenterId) {
   const cur = loadRaw();
   { const no = refused(); if (no) return no; }   // 73 ①
   if (dc && !cur.datacenters.some((d) => d.id === dc)) return { ok: false, reason: `없는 DataCenter: ${dc}` };
-  const assign = { ...cur.assign };
+  const assign = dict(cur.assign);
   if (!dc) delete assign[vc]; else assign[vc] = dc;
   try { save({ ...cur, assign }); }
   catch (e) { return { ok: false, reason: `저장 실패: ${e.message}` }; }
@@ -192,7 +196,7 @@ export function setVcenterDatacenterMany(entries = []) {
   const cur = loadRaw();
   { const no = refused(); if (no) return no; }   // 73 ①
   const valid = new Set(cur.datacenters.map((d) => d.id));
-  const assign = { ...cur.assign };
+  const assign = dict(cur.assign);
   let changed = 0;
   // v2.632 AX3-08: 원소 모양을 검사한다 — 비반복 객체를 `for (const [a, b] of …)` 로 구조분해하면 TypeError 로 500 이었다.
   //   [vcenterId, datacenterId] 배열과 {vcenterId, datacenterId} 객체를 받고, 그 밖의 모양·없는 DataCenter 는

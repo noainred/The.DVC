@@ -536,22 +536,37 @@ export async function forgetFlow({ items, post, alive, sent, fail, reload, chang
   return 'done';
 }
 /**
- * 무거운 집계를 한 번에 하나만(순수 · 23회차 R23W-1): 돌고 있는 동안 다시 부르면 새로 보내지 않고 '끝난 뒤 한 번 더' 만 표시한다 — 돌고 있는 응답은 버리지 않는다.
- *   서버는 가림 집계를 동시 1건만 받는다(`routes/api/rack.js` mask-census) — 기록을 지운 뒤의 '다시 세기' 가 돌고 있는 집계와 겹쳐 409 를 받고,
- *   늦은 응답 버리기(요청 순번)가 앞 집계의 성공까지 버려 오류 상자만 남았다(6회차부터). 창이 닫혔으면(`alive()` 거짓) 새로 · 한 번 더 보내지 않는다(22회차 R22W-3 과 같은 꼴).
- * `run` 은 자기 오류를 스스로 처리한다(던지면 그 흐름의 '한 번 더' 는 버린다).
- * @param {() => Promise<void>} run  @param {{ alive?: () => boolean }} [o]
- * @returns {() => Promise<void>} 부르기 — 돌고 있으면 그 흐름의 약속(그 흐름이 한 번 더 돈다)
+ * 무거운 집계의 공유 흐름(순수 · 24회차 R24W-1 — 23회차 R23W-1 `coalescedRun` 을 대체). 진행 중 집계 하나를 **창 인스턴스가 아니라 이 흐름(모듈에 하나)** 이 쥔다.
+ *   23회차까지는 창마다 흐름이 있어, 창을 닫고 곧바로 다시 열면 새 창이 닫힌 창의 집계(서버는 연결이 끊겨도 끝까지 세고 동시 1건 잠금을 쥔다)와 겹쳐 보냈다 —
+ *   브라우저가 같은 주소 GET 을 앞 요청이 끝날 때까지 붙잡아 20초 시한 · 다시 보내기가 409 를 받고 수치 없이 오류 상자만 남았다(집계 약 10초 넘으면 · 6회차부터).
+ *  · `join()` 창을 열 때: 진행 중이면 **그것을 함께 기다린다**(새로 보내지 않는다) · 없으면 하나 보낸다.
+ *  · `refresh()` 다시 세기 · 기록을 지운 뒤: 진행 중이면 끝난 뒤 한 번 더(돌고 있는 응답은 버리지 않는다) · 없으면 하나 보낸다.
+ *  · 결과 · 오류 · 바쁨은 지금 열린 창(`subscribe`) 모두에게 — 닫힌 창은 구독을 끊어 받지 않는다. '한 번 더' 는 볼 창이 있을 때만 돈다(닫힌 창이 보내지 않는다 — 22회차 R22W-3).
+ *    늦게 연 창도 진행 중이면 곧바로 바쁨을 받는다. 구독자가 던져도 흐름은 멈추지 않는다.
+ * @param {() => Promise<any>} run 한 번 세기(던지면 그 오류를 `{ error }` 로 알린다)
+ * @returns {{ subscribe: (f: (ev: { busy?: boolean, data?: any, error?: unknown }) => void) => () => void, join: () => Promise<void>, refresh: () => Promise<void>, readonly running: boolean }}
  */
-export function coalescedRun(run, { alive = () => true } = {}) {
-  let cur = null; let again = false;
-  return () => {
-    if (cur) { again = true; return cur; }
-    if (!alive()) return Promise.resolve();
+export function sharedRun(run) {
+  const subs = new Set(); let cur = null; let again = false;
+  const emit = (ev) => { for (const f of [...subs]) { try { f(ev); } catch { /* 구독자 오류는 흐름을 멈추지 않는다 */ } } };
+  const start = () => {
     cur = (async () => {
-      try { do { again = false; await run(); } while (again && alive()); } finally { cur = null; again = false; }
+      try {
+        do {
+          again = false; emit({ busy: true });
+          let r; let e = null;
+          try { r = await run(); } catch (x) { e = x ?? new Error('집계 실패'); }
+          emit(e ? { error: e } : { data: r });
+        } while (again && subs.size);
+      } finally { cur = null; again = false; emit({ busy: false }); }
     })();
     return cur;
+  };
+  return {
+    subscribe(f) { subs.add(f); if (cur) { try { f({ busy: true }); } catch { /* 위와 같다 */ } } return () => { subs.delete(f); }; },
+    join() { return cur || start(); },
+    refresh() { if (cur) { again = true; return cur; } return start(); },
+    get running() { return cur != null; },
   };
 }
 /**
