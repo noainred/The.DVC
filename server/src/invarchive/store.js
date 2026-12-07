@@ -67,6 +67,7 @@ function vcEntryOf(e) {
   return {
     name: String(x.name || '').slice(0, 256), state: ['fresh', 'down', 'removed'].includes(x.state) ? x.state : null,
     freshAt: n(x.freshAt), downAt: n(x.downAt), removedAt: n(x.removedAt), dailySlotDone: n(x.dailySlotDone), inbox,
+    ...(n(x.oldWriteAt) != null ? { oldWriteAt: n(x.oldWriteAt) } : {}),   // 끊김 갈래가 마지막으로 최근본을 쓴 시각(쓰기 하한 — 반증 5회차)
     ...(x.failDue === true ? { failDue: true } : {}),
     gens: (Array.isArray(x.gens) ? x.gens : []).map(genOf).filter(Boolean),
     trash: (Array.isArray(x.trash) ? x.trash : []).filter((id) => GEN_ID_RE.test(String(id))).slice(0, 1000),

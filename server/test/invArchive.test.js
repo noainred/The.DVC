@@ -1313,3 +1313,21 @@ test('⑬ 4-2 · 4-3 · 4-4 중앙 조각 — 앞 조각 없는 마지막 조각
     assert.ok(L.liveEntryBytes(big) >= 2 * JSON.stringify(big).length, `추정 ${L.liveEntryBytes(big)} ≥ 2 × ${JSON.stringify(big).length}`);
   } finally { _invLivePendingForTest(undefined, { clear: true }); srv.closeAllConnections?.(); srv.close(); }
 });
+
+test('⑬ 5-1 정상 틱에 최근본을 막 쓴 직후(10분 안) 끊기고 재시작이 끼어도 끊기기 직전 값으로 굳는다(쓰기 하한은 끊김 갈래 기준)', async () => {
+  await fresh();
+  const at = (x) => ({ generatedAt: new Date(x).toISOString() });
+  const a = vcSlice('vcA', 40, 4);
+  const T = Date.now() - 3 * H;
+  store.snapshot = snapOf([a], at(T));
+  await S.archiveTick(T, { snap: store.snapshot }); await S._awaitDailyForTest();   // 최근본(40) — 보관 시각 T
+  const grown = { ...a, vms: [...a.vms, ...vcSlice('vcA', 45, 4).vms.slice(40)] };
+  await S.archiveTick(T + 5 * MIN, { snap: snapOf([grown], at(T + 5 * MIN)) });     // 수집 성공(45) — 간격 안이라 최근본은 그대로
+  const down = snapOf([{ ...grown, vc: { ...grown.vc, status: 'unreachable', stale: true, staleSince: T + 5 * MIN } }], at(T + 6 * MIN));
+  const r = await S.archiveTick(T + 6 * MIN, { snap: down });
+  assert.equal(r.wrote, 1, '정상 기간 뒤의 첫 끊김은 최근본을 쓴 지 10분 안이어도 마지막 정상 값을 굳힌다');
+  ST._resetStoreForTest(); S._resetForTest();   // T+8 재시작(하한 안)
+  const gone = snapOf([{ ...grown, vc: { ...grown.vc, status: 'unreachable' }, vms: [], hosts: [], datastores: [], networks: [] }], at(T + 8 * MIN));
+  await S.archiveTick(T + 6 * MIN + CONFIRM, { snap: gone });
+  assert.equal(gensOf('vcA').find((g) => g.kind === 'fail')?.vms, 45, '반증 5회차 5-1 — T~T+5 변화를 잃지 않는다');
+});

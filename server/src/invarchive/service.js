@@ -166,10 +166,12 @@ export async function archiveTick(now = Date.now(), { snap: snapIn = null } = {}
           // 서빙 중인 마지막 정상 값(lastGood · 엣지 이월)이 최근본보다 새것이면 **지금** 최근본으로 디스크에 굳힌다 — 확정(FAIL_CONFIRM_MS)을 기다리는 동안
           //   재시작 · 비활성 · 긴급중단이 끼면 메모리의 lastGood 을 잃고 더 옛 최근본으로 굳었다(반증 3회차 N1). 최근본은 '가장 최근의 정상 값' 이라 뜻이 같다.
           //   끊긴 동안 새 값은 없으므로(같은 st.at) 한 끊김에 한 번 쓴다 · 빈 목록은 'old' 가 아니라 'none' 이라 여기 오지 않는다. 덮기 전에 급감이면 급변 직전부터(5축 F5).
-          //   쓰기 하한(반증 4회차 4-1): 최근본을 쓴 지 FAIL_CONFIRM_MS 안이면 다시 쓰지 않는다 — 깜빡이는 vCenter 가 깜빡일 때마다 최근본 한 벌을 통째로 다시 썼다
-          //   (2분 깜빡임 · 2시간 60번). 잃을 수 있는 것은 그 하한 안의 변화뿐이다(재시작이 확정 대기 안에 낄 때).
-          const latestFresh = latest && (latest.savedAt || 0) <= now + CLOCK_TOL_MS && now - (latest.savedAt || 0) < FAIL_CONFIRM_MS;
-          if (st.state === 'old' && st.at != null && (!latest || st.at > (latest.at ?? -Infinity)) && !latestFresh) {
+          //   쓰기 하한(반증 4회차 4-1): **이 갈래가** 최근본을 쓴 지 FAIL_CONFIRM_MS 안이면 다시 쓰지 않는다 — 깜빡이는 vCenter 가 깜빡일 때마다 한 벌을 통째로 다시 썼다.
+          //   기준은 '끊김 갈래의 직전 쓰기'(e.oldWriteAt)다 — '아무 최근본 쓰기' 로 재면 정상 틱 직후(10분 안)의 첫 끊김이 lastGood 을 굳히지 못했다(반증 5회차 5-1).
+          //   정상 기간 뒤의 첫 끊김은 늘 쓰고, 잇따른 깜빡임만 10분에 한 번으로 묶인다.
+          const oldW = e.oldWriteAt;
+          const throttled = oldW != null && oldW <= now + CLOCK_TOL_MS && now - oldW < FAIL_CONFIRM_MS;
+          if (st.state === 'old' && st.at != null && (!latest || st.at > (latest.at ?? -Infinity)) && !throttled) {
             const d = latest ? dropOf(latest, { vms: g.vms.length, hosts: g.hosts.length }, s.dropPct) : null;
             if (d && !e.gens.some((x) => x.kind === 'drop' && x.at === latest.at)) {
               try { await copySlice(id, latest, 'drop', { now, drop: d, liveFrom: latest.live ? null : nearestDailyWithLive(id, latest.at) }); drop += 1; }
@@ -177,6 +179,7 @@ export async function archiveTick(now = Date.now(), { snap: snapIn = null } = {}
               console.warn(`[inv-archive] ${vc.name || id}: 끊기기 직전 VM ${d.vmsFrom}→${d.vmsTo} · 호스트 ${d.hostsFrom}→${d.hostsTo} — 급변 직전 세대를 굳혔습니다`);
             }
             await storeSlice({ vcId: id, name: vc.name || id, kind: 'latest', at: st.at, src: srcOf(vc), slice: { vcenter: vc, ...g }, liveFrom: nearestDailyWithLive(id, st.at), now });
+            e.oldWriteAt = now;
             wrote += 1;
           }
           const downAt = e.downAt ?? now;
