@@ -1,0 +1,264 @@
+/**
+ * ossec/judge.js — 읽은 값 → 항목 판정 · 대상 점수(v3.78 안). **순수 · 판정 코어는 이것 하나**(루트 CLAUDE.md '판정 코어는 하나').
+ *
+ * 설계 `docs/design/os-security/README.md` §5:
+ *  - 결과 5종: pass(통과) · fail(실패) · na(해당 없음) · unread(못 읽음 — 권한 부족 · 명령 없음 · 시한 · 해석 실패) · exception(예외 — 만료일이 있는 보류).
+ *  - **못 읽음은 0 이 아니다**: 통과에도 실패에도 넣지 않고 따로 센다. 값이 없으면 '—'(화면) — 여기서는 null.
+ *  - 점수 = 통과 ÷ (통과 + 실패) × 100. 해당 없음 · 못 읽음 · 예외는 분모에서 뺀다.
+ *  - **판정 비율(판정 ÷ 해당) 이 3분의 2 미만이면 점수를 내지 않고 '판정 부족'**(§10 D-11 · 결정 38) — 권한이 낮은 계정의 점수가 올라가지 않게.
+ *  - 시각은 대상의 시계 둘(마지막 갱신 · 지금)의 차로 센다 — 대상과 포탈의 시계가 달라도 나이가 틀리지 않게(§10 D-33).
+ *    지원 종료일은 포탈 시각(now)으로 견준다.
+ */
+import { CHECKS, checkById, checksFor } from './catalog.js';
+import { linuxEolSourced, windowsEolSourced, eolEndMs } from './lifecycle.js';
+import { numOrNull } from '../util/numOrNull.js';
+
+export const RESULTS = Object.freeze(['pass', 'fail', 'na', 'unread', 'exception']);
+export const SCORE_MIN_RATIO = 2 / 3;
+export const PATCH_MAX_DAYS = 90;
+export const LOCKOUT_MAX = 5;
+const DAY = 86_400_000;
+
+const ERROR_TEXT = Object.freeze({ perm: '권한 부족', nocmd: '읽을 명령 · 파일 없음', fail: '명령 실패', timeout: '시한 초과' });
+const P = (observed) => ({ result: 'pass', observed });
+const F = (observed) => ({ result: 'fail', observed });
+const NA = (observed) => ({ result: 'na', observed });
+const U = (reason) => ({ result: 'unread', observed: null, reason });
+// 10진 정수만(대상이 준 '0x10' · '1e3' 같은 글자를 수로 받지 않는다) — 빈 값은 null(못 읽음이지 0 이 아니다).
+const intOf = (s) => { const t = String(s ?? '').trim(); return /^-?\d{1,15}$/.test(t) ? numOrNull(t) : null; };
+const words = (s) => String(s ?? '').split(' ').map((x) => x.trim()).filter(Boolean);
+const regOf = (s) => { const t = String(s ?? '').trim(); return t === 'absent' || t === 'nokey' ? null : intOf(t); };
+
+function ageJudge(f, labelWhat) {
+  const last = intOf(f.last); const now = intOf(f.now);
+  if (last == null || now == null) return U(`${labelWhat}을 읽지 못함`);
+  if (last > now + 86_400) return U('대상의 시계가 마지막 기록보다 이릅니다(시계 확인 필요)');
+  const days = Math.floor((now - last) / 86_400);
+  return days <= PATCH_MAX_DAYS ? P(`${days}일 전(대상 시계)`) : F(`${days}일 전(대상 시계) · 기준 ${PATCH_MAX_DAYS}일`);
+}
+/**
+ * v3.79: ctx.lifecycle = 보안 자료 꾸러미의 수명 표(lifecycle.js normLifecycleTable 결과 — 보안 서비스가 다시 검사한 것). 있으면 그 표를 먼저,
+ *   없는 판만 내장 표로 본다. **어느 표로 판정했는지는 `life`({ src: 'bundle'|'builtin'|null, hash: 그때 꾸러미 표의 표 해시(tableHash — 판 · 라벨 제외)|null })** 에 남긴다 —
+ *   읽은 값(observed)에 꾸러미 판 번호를 넣지 않는다(판이 매일 바뀌어 '실패한 대상의 읽은 값' 이 판마다 쪼개졌다 · 점검 A5-04).
+ *   화면은 '읽는 방법' 줄에 표를 밝힌다(lifecycle.js lifeBasisText — 보안 서비스 target · check 보기).
+ * 같은 빌드의 판이 여럿(eolMax — 점검 A5-03)이면 후보가 모두 같은 쪽일 때만 판정한다: 모두 지원 중 → 통과 · 모두 끝남 → 실패 · 그 밖 → 못 읽음.
+ */
+function eolJudge(found, label, now, life = null) {
+  const basis = { src: found ? found.src : null, hash: life?.ok ? life.tableHash : null };   // 표 해시 — 판만 바뀐 꾸러미로 행을 다시 쓰지 않게(반증 O1)
+  if (!found) return { ...U(`수명 표에 없는 판(${label || '모름'})`), life: basis };
+  if (found.eolMax) {
+    const txt = `${found.name} · 지원 종료 ${found.eol}~${found.eolMax}(같은 빌드의 판 여럿)`;
+    if (now < eolEndMs(found.eol)) return { ...P(txt), life: basis };
+    if (now >= eolEndMs(found.eolMax)) return { ...F(`${txt}(모두 지남)`), life: basis };
+    return { ...U(`같은 빌드의 판이 여럿이고 일부만 지원이 끝났습니다(${found.name} · ${found.eol}~${found.eolMax}) — 판을 가를 수 없음`), life: basis };
+  }
+  const txt = `${found.name} · 지원 종료 ${found.eol}`;
+  return { ...(now < eolEndMs(found.eol) ? P(txt) : F(`${txt}(지남)`)), life: basis };
+}
+/**
+ * 수명 표로 판정하는 항목과 그 판정에 쓰는 읽은 칸 — 보안 서비스가 이 칸을 판정과 함께 저장해 두었다가(`f`) 수명 표가 바뀌면 **다시 판정**한다
+ * (rejudgeLifecycle — 점검 A5-02: 표가 바뀌어도 저장된 판정이 예전 표 그대로였다 · 주기 점검은 기본 꺼짐이라 무기한 이어질 수 있었다).
+ */
+export const LIFE_CHECKS = Object.freeze({ 'L-PT-02': Object.freeze(['id', 'version']), 'W-PT-02': Object.freeze(['build', 'producttype']) });
+const lifeFieldsOf = (id, f) => {
+  const keys = LIFE_CHECKS[id];
+  const out = {};
+  for (const k of keys) { if (f && Object.hasOwn(f, k) && typeof f[k] === 'string') out[k] = f[k].slice(0, 64); }
+  return out;
+};
+
+/** 항목별 판정 함수 — 키는 catalog 의 항목 번호와 같아야 한다(시험이 대조). */
+export const JUDGES = Object.freeze({
+  'L-AC-01': (f) => {
+    const n = intOf(f.count);
+    if (n == null) return U('개수를 읽지 못함');
+    return n === 0 ? P('빈 암호 계정 없음') : F(`빈 암호 계정 ${n}개: ${words(f.names).join(', ') || '이름 못 읽음'}`);
+  },
+  'L-AC-03': (f) => {
+    const mod = String(f.module || '').trim();
+    if (!mod) return U('잠금 모듈을 읽지 못함');
+    if (mod === 'none') return F('잠금 모듈 없음(pam_faillock · pam_tally)');
+    const pam = intOf(f.pam_deny); const conf = intOf(f.conf_deny);
+    // pam 줄의 deny 가 설정 파일보다 앞선다. pam_faillock 은 둘 다 없으면 기본 3회, pam_tally(2) 는 기본값이 잠그지 않는다.
+    const eff = pam ?? (mod === 'pam_faillock' ? (conf ?? 3) : null);
+    const where = pam != null ? 'PAM 줄' : (conf != null ? 'faillock.conf' : '기본값');
+    if (eff == null) return F(`${mod} 에 잠금 횟수(deny)가 없음 — 잠그지 않음`);
+    if (eff === 0) return F(`${mod} deny=0(${where}) — 잠그지 않음`);
+    return eff <= LOCKOUT_MAX ? P(`${mod} deny=${eff}(${where})`) : F(`${mod} deny=${eff}(${where}) · 기준 ${LOCKOUT_MAX} 이하`);
+  },
+  'L-AC-04': (f) => {
+    const names = words(f.names);
+    if (!names.length) return U('UID 0 계정을 읽지 못함');
+    return names.length === 1 && names[0] === 'root' ? P('root') : F(`UID 0: ${names.join(', ')}`);
+  },
+  'L-SSH-01': (f) => {
+    const v = String(f.permitrootlogin || '').trim().toLowerCase();
+    if (!v) return U('설정 값을 읽지 못함');
+    return ['no', 'prohibit-password', 'without-password', 'forced-commands-only'].includes(v) ? P(`PermitRootLogin ${v}`) : F(`PermitRootLogin ${v}`);
+  },
+  'L-SSH-02': (f) => {
+    const v = String(f.permitemptypasswords || '').trim().toLowerCase();
+    if (v === 'no') return P('PermitEmptyPasswords no');
+    if (v === 'yes') return F('PermitEmptyPasswords yes');
+    return U('설정 값을 읽지 못함');
+  },
+  'L-FS-02': (f) => {
+    const [owner, group, mode] = words(f.stat);
+    if (!owner || !/^[0-7]{1,4}$/.test(mode || '')) return U('권한을 읽지 못함');
+    const m = parseInt(mode, 8);
+    const txt = `${owner}:${group} ${mode}`;
+    return owner === 'root' && (m & 0o027) === 0 ? P(txt) : F(txt);
+  },
+  'L-SV-01': (f) => {
+    if (!f.tool) return U('포트 목록을 읽지 못함');
+    // 스크립트는 '없음' 을 '-' 로 낸다 — 칸이 없거나 비면 파이프가 깨진 것이라 통과로 치지 않는다(5축 점검 1-4)
+    if (f.bad == null || String(f.bad).trim() === '') return U('포트 목록을 다 읽지 못함');
+    // 듣는 소켓을 하나도 읽지 못했으면 목록을 이해하지 못한 것 — '-'(없음)를 통과로 치지 않는다(5축 재확인 N7)
+    const lc = intOf(f.listen);
+    if (lc == null || lc < 1) return U('듣는 포트 목록을 읽지 못함');
+    const bad = words(f.bad).filter((p) => /^\d{1,5}$/.test(p));
+    return bad.length ? F(`듣는 포트: ${bad.join(', ')}`) : P('23 · 21 · 512 · 513 · 514 듣지 않음');
+  },
+  'L-PT-01': (f) => ageJudge(f, '마지막 갱신 시각'),
+  'L-PT-02': (f, ctx) => eolJudge(linuxEolSourced(f.id, f.version, ctx.lifecycle, ctx.linuxTable), `${f.id || '?'} ${f.version || '?'}`, ctx.now, ctx.lifecycle),
+
+  'W-AC-01': (f) => {
+    const d = intOf(f.disabled);
+    if (d == null) return U('상태를 읽지 못함');
+    return d === 1 ? P('사용 안 함') : F('사용 중');
+  },
+  'W-AC-03': (f) => {
+    const n = intOf(f.lockout);
+    if (n == null) return U('잠금 임계값을 읽지 못함');
+    if (n === 0) return F('잠금 안 함(0)');
+    return n <= LOCKOUT_MAX ? P(`${n}회`) : F(`${n}회 · 기준 ${LOCKOUT_MAX} 이하`);
+  },
+  'W-AC-04': (f) => {
+    const raw = String(f.value || '').trim();
+    if (raw === 'nokey' || raw === '') return U('레지스트리 값을 읽지 못함');
+    if (raw === 'absent') return P('값 없음 — 기본값(1)');
+    const n = intOf(raw);
+    if (n == null) return U('값 형식을 모름');
+    return n === 1 ? P('1') : F(String(n));
+  },
+  'W-AC-05': (f) => {
+    const n = intOf(f.complexity);
+    if (n == null) return U('복잡도 설정을 읽지 못함');
+    return n === 1 ? P('사용') : F('사용 안 함');
+  },
+  'W-RD-01': (f) => {
+    const deny = regOf(f.deny_policy) ?? regOf(f.deny);
+    if (deny === 1) return NA('원격 데스크톱 꺼짐');
+    const nla = regOf(f.nla_policy) ?? regOf(f.nla);
+    const src = regOf(f.nla_policy) != null ? '그룹 정책' : '로컬 설정';
+    if (nla == null) return U('NLA 값을 읽지 못함');
+    return nla === 1 ? P(`NLA 사용(${src})`) : F(`NLA 사용 안 함(${src})`);
+  },
+  'W-SV-01': (f) => {
+    const raw = String(f.smb1 || '').trim();
+    if (f.source === 'registry' && raw === 'absent') return F('값 없음 — 이 판의 기본값은 켜짐');
+    const n = regOf(raw);
+    if (n == null) return U('SMBv1 설정을 읽지 못함');
+    return n === 0 ? P('꺼짐') : F('켜짐');
+  },
+  'W-PT-01': (f) => (String(f.last || '').trim() === '' && intOf(f.now) != null ? U('설치일이 있는 업데이트가 없음') : ageJudge(f, '최근 업데이트 설치일')),
+  'W-PT-02': (f, ctx) => {
+    if (intOf(f.producttype) === 1) return U('클라이언트 판 — 수명 표에 없음');
+    return eolJudge(windowsEolSourced(f.build, f.producttype, ctx.lifecycle, ctx.windowsTable), `빌드 ${f.build || '?'}`, ctx.now, ctx.lifecycle);
+  },
+  'W-AV-01': (f) => {
+    const mode = String(f.mode || '').trim();
+    if (/passive|edr/i.test(mode)) return NA(`다른 백신이 주 백신(Defender ${mode})`);
+    const rtp = intOf(f.rtp);
+    if (rtp == null) return U('실시간 보호 상태를 읽지 못함');
+    return rtp === 1 ? P(`실시간 보호 켜짐${mode ? `(${mode})` : ''}`) : F('실시간 보호 꺼짐');
+  },
+});
+
+/**
+ * 해석된 출력(parse.js) → 항목 판정 목록. 출력에 없는 항목은 '못 읽음 · 출력에 없음'.
+ * @param {ReturnType<import('./parse.js').parseOutput>} parsed  ok 인 것만
+ * @param {{ os:'linux'|'windows', now:number, exceptions?:Map<string,{until:number, reason:string}>, linuxTable?, windowsTable?, lifecycle? }} ctx  lifecycle = 꾸러미 수명 표(v3.79)
+ */
+export function judgeTarget(parsed, ctx) {
+  const now = Number(ctx.now);
+  const raw = checksFor(ctx.os).map((c) => {
+    const it = parsed?.items?.[c.id];
+    let r;
+    if (!it) r = U('출력에 없음');
+    else if (it.na) r = NA('해당 없음');
+    else if (it.error) r = U(ERROR_TEXT[it.error] || '못 읽음');
+    else {
+      try { r = JUDGES[c.id](it.fields, { ...ctx, now }); } catch { r = U('판정 실패'); }
+      if (Object.hasOwn(LIFE_CHECKS, c.id)) r = { ...r, fields: lifeFieldsOf(c.id, it.fields) };   // 표가 바뀌면 다시 판정하려고(저장은 보안 서비스)
+    }
+    return { id: c.id, ...r };
+  });
+  return ctx.exceptions ? applyExceptions(raw, ctx.exceptions, now) : raw;
+}
+
+/**
+ * 수명 표가 바뀐 뒤 — 저장된 읽은 칸(fields)이 있는 수명 항목만 **지금 표로 다시 판정**한다(판정 코어 하나 — JUDGES 를 그대로 부른다).
+ * 시각은 그 판정의 시각(ctx.now = 행의 수집 시각) — 표만 바꾼 재판정이다. 읽은 칸이 없는 항목(v3.78 저장분 · 못 읽음)은 그대로 둔다.
+ * @param {Array} items  원래 결과(예외를 얹기 전 — 보안 서비스 toRaw)
+ * @returns {{ items: Array, changed: boolean }}
+ */
+export function rejudgeLifecycle(items, ctx) {
+  let changed = false;
+  const now = Number(ctx.now);
+  const out = items.map((it) => {
+    if (!Object.hasOwn(LIFE_CHECKS, it.id) || !it.fields || typeof it.fields !== 'object' || it.underlying) return it;
+    let r;
+    try { r = JUDGES[it.id](it.fields, { ...ctx, now }); } catch { r = U('판정 실패'); }
+    const next = { id: it.id, ...r, fields: lifeFieldsOf(it.id, it.fields) };
+    if (next.result !== it.result || (next.observed ?? null) !== (it.observed ?? null) || (next.reason || null) !== (it.reason || null)
+      || (next.life?.src ?? null) !== (it.life?.src ?? null) || (next.life?.hash ?? null) !== (it.life?.hash ?? null)) changed = true;
+    return next;
+  });
+  return { items: out, changed };
+}
+
+/**
+ * 예외 얹기 — **판정 코어 하나**(보안 서비스가 조회할 때마다 부른다). 원래 결과(통과 · 실패)에 지금 걸린 예외를 얹는다.
+ * v3.78(5축 점검 1-1 — 재현): 예전에는 결과를 넣을 때 한 번만 얹어 저장했다 — 예외를 풀거나 만료돼도 다음 점검(주기는 기본 꺼짐)까지
+ * 실패를 계속 가렸고, 새로 건 예외도 다음 점검까지 보이지 않았다. 이제 원래 결과를 저장하고 지금 시각 · 지금 설정으로 얹는다.
+ * 이미 얹힌 항목(underlying 이 있는 옛 저장분)은 원래 결과로 되돌린 뒤 다시 얹는다.
+ * @param {Array<{id:string,result:string,observed?:*,reason?:string,underlying?:string}>} items
+ * @param {Map<string,{until:number,reason?:string}>} exceptions
+ */
+export function applyExceptions(items, exceptions, now) {
+  const ex = exceptions || new Map();
+  const t = Number(now);
+  return items.map((it0) => {
+    const it = it0.underlying ? { id: it0.id, result: it0.underlying, observed: it0.observed, ...(it0.reason ? { reason: it0.reason } : {}), ...(it0.life ? { life: it0.life } : {}) } : it0;
+    const e = ex.get(it.id);
+    if (e && Number(e.until) > t && (it.result === 'fail' || it.result === 'pass')) {
+      return { id: it.id, result: 'exception', observed: it.observed, underlying: it.result, exceptionUntil: Number(e.until), exceptionReason: String(e.reason || '').slice(0, 200), ...(it.life ? { life: it.life } : {}) };
+    }
+    return it;
+  });
+}
+
+/**
+ * 대상 하나의 점수 요약. 점수를 내지 못하면 score null + 이유(insufficient · none).
+ */
+export function summarize(items, { admin = null } = {}) {
+  const n = { pass: 0, fail: 0, na: 0, unread: 0, exception: 0 };
+  let highFail = 0;
+  for (const it of items) {
+    if (Object.hasOwn(n, it.result)) n[it.result] += 1;
+    if (it.result === 'fail' && checkById.get(it.id)?.severity === 'high') highFail += 1;
+  }
+  const applicable = items.length - n.na - n.exception;
+  const judged = n.pass + n.fail;
+  let score = null; let scoreState = 'ok';
+  // 관리자가 아닌 계정으로 읽었으면 점수를 내지 않는다(반증 1 — 재현): root 전용 항목(빈 암호 · sshd 설정 · 계정 정책)을 못 읽고도
+  // 판정 비율이 정확히 3분의 2 라 문턱을 넘었고, 실패가 많은 그 항목들이 빠져 오히려 점수가 높았다(비 root 83 · 같은 서버 root 78).
+  if (admin === false) scoreState = 'noadmin';
+  else if (judged === 0) scoreState = 'none';
+  else if (applicable > 0 && judged / applicable < SCORE_MIN_RATIO) scoreState = 'insufficient';
+  else score = Math.round((n.pass / judged) * 100);
+  return { ...n, total: items.length, applicable, judged, score, scoreState, highFail };
+}
+
+export const ALL_CHECK_IDS = Object.freeze(CHECKS.map((c) => c.id));

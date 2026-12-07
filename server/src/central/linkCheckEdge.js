@@ -12,22 +12,23 @@
  * ⚠ 본문의 null·문자열 원소를 그대로 순회하면 TypeError 가 나고, **express 4 는 async 핸들러의
  *   throw 를 잡지 않아 요청이 응답 없이 매달린다**(v2.548 S1) — 원소마다 형을 확인한다.
  */
+import { envPositive } from '../util/envNumber.js';   // 99회차: env 수치는 공용 해석기로(Infinity · 음수 · 숫자 아님 → 기본값)
 import { demoLinkInputs } from '../mock/demo/edge.js'; // v2.708 데모(mock) 링크 입력 보강
 import { insertResults } from '../linkcheck/db.js';
 import { PHASES } from '../linkcheck/phases.js';
 import { KIND_KEYS, EDGE_KINDS, linkIdOf, buildLinks } from '../linkcheck/links.js';
-import { loadCollectors } from '../collector/registry.js';
+import { loadCollectors, registryLoadError } from '../collector/registry.js';
 import { listRegistry as listVcenters } from '../vcenter/registry.js';
 import { loadLinkCheckSettings } from '../linkcheck/settings.js';
 import { capTrim, capStr } from '../util/capStr.js';
 
 /** 보고 1건당 링크 상한. 링크 140개 규모를 넉넉히 덮고 폭주는 막는다. */
-export const REPORT_LINK_MAX = Math.max(50, Number(process.env.LINKCHECK_REPORT_LINK_MAX) || 500);
+export const REPORT_LINK_MAX = Math.max(50, envPositive(process.env.LINKCHECK_REPORT_LINK_MAX, 500));
 /** 링크 id·대상 길이 상한(v2.606 CEN2606-01). 중앙이 계산하는 id 는 종류 + 엣지 이름 + vCenter id 라 이 안에 든다. */
 export const LINK_ID_MAX = 256;
 export const LINK_TO_MAX = 128;
 /** 오래된 보고는 '지금 상태' 가 아니다(기본 3시간 — v2.548 규약과 같은 값). */
-export const REPORT_STALE_MS = Math.max(600_000, Number(process.env.LINKCHECK_REPORT_STALE_MS) || 3 * 3_600_000);
+export const REPORT_STALE_MS = Math.max(600_000, envPositive(process.env.LINKCHECK_REPORT_STALE_MS, 3 * 3_600_000));
 /** 주기 기반 낡음 경계의 여유(엣지 한 주기의 점검 소요·전송 지연을 덮는다). */
 export const REPORT_STALE_SLACK_MS = 10 * 60_000;
 /**
@@ -99,14 +100,18 @@ function sanitizeSteps(raw) {
 /**
  * v2.607(감사 LEFT2607-01 — 재현): 중앙이 **그 agent 에게 내려준 링크 id 집합**(link-check-config 와 같은 계산 —
  *   buildLinks 중 EDGE_KINDS · from === agent). id 재계산 대조(CEN2606-01)는 엣지가 준 `to` 로 다시 계산하므로 `to` 를
- *   바꾸면 임의 id 가 그대로 통과해 link_latest 에 행이 쌓였다. 등록부를 읽지 못하면 null(판정하지 않는다 — 설정 파일
- *   문제가 모든 엣지 보고를 끊지 않게, v2.600 edgeVcWriteDenied 와 같은 판단). enabled 는 보지 않는다(끈 직후 도착한 보고).
+ *   바꾸면 임의 id 가 그대로 통과해 link_latest 에 행이 쌓였다. 등록부를 읽지 못하면 null(판정할 수 없음 — 결정(56~75) 65 ①:
+ *   예전에는 null 이면 검사 없이 받았다. 이제 등록부 로드 오류의 null 은 putEdgeLinkReport 가 503 으로 보류한다). enabled 는 보지 않는다(끈 직후 도착한 보고).
  */
-export function assignedEdgeLinkIds(agent) {
+export function assignedEdgeLinkIds(agent, ctx = null) {
   const ag = String(agent || '').toLowerCase();
   try {
     const st = loadLinkCheckSettings();
-    const cols = loadCollectors();
+    // 결정 G2 · G3 반증 후속 ⑤: 보고 1건에 등록부를 세 번 읽고 복호했다(여기 · 여기의 registryLoadError · 호출부의 registryLoadError) — 호출부가 한 번 읽은 것(ctx)을 쓴다.
+    const cols = ctx ? ctx.cols : loadCollectors();
+    // 결정(56~75 남긴 것) 65 ①(65회차 남긴 것): 등록부가 손상 · 못 읽음이면 loadCollectors 는 빈 목록이다 — 그것으로 계산하면 '배정 0'(전부 notAssigned 거절)이 된다.
+    //   주석대로 null(판정할 수 없음)을 돌려주고, 호출부가 503 으로 보류시킨다(엣지는 다음 주기에 다시 보낸다).
+    if (ctx ? ctx.regErr : registryLoadError({ skipLoad: true })) return null;
     const inp = demoLinkInputs({ vcenters: listVcenters(), pairs: st.pairs, collectors: cols }); // v2.708: mock 아니면 입력 그대로
     const { links } = buildLinks({ collectors: cols, vcenters: inp.vcenters, pairs: inp.pairs, settings: st });
     return new Set(links.filter((l) => EDGE_KINDS.includes(l.kind) && String(l.from || '').toLowerCase() === ag).map((l) => String(l.id).toLowerCase()));
@@ -116,7 +121,14 @@ export function assignedEdgeLinkIds(agent) {
 export async function putEdgeLinkReport(agent, body = {}) {
   const ag = t(agent);
   if (!ag) return { ok: false, reason: 'agent 를 확인할 수 없습니다.' };
-  const assigned = assignedEdgeLinkIds(ag);
+  // 후속 ⑤: 등록부는 이 보고 처리에서 한 번만 읽는다(읽기 · 판정 · 배정 계산이 같은 값을 본다).
+  let reg;
+  try { const cols = loadCollectors(); reg = { cols, regErr: registryLoadError({ skipLoad: true }) }; } catch (e) { reg = { cols: [], regErr: e || true }; }
+  const assigned = assignedEdgeLinkIds(ag, reg);
+  // 65 ①: 등록부를 못 읽어 배정을 판정할 수 없으면 받지 않는다(503 — 빈 배정으로 전부 거절하거나 검사 없이 받지 않는다). 엣지는 다음 주기에 다시 보낸다.
+  if (assigned == null && reg.regErr) {
+    return { ok: false, registryUnreadable: true, stored: 0, reason: 'registryUnreadable', detail: '중앙 수집 서버 등록부를 읽지 못해 이 엣지에 배정된 링크를 확인할 수 없습니다 — 보고를 받지 않았습니다(등록부를 고치면 다음 주기에 다시 받습니다).' };
+  }
   let notAssigned = 0;
   const at = Date.now();
   const raw = Array.isArray(body?.results) ? body.results : [];
@@ -124,6 +136,9 @@ export async function putEdgeLinkReport(agent, body = {}) {
   const list = raw.slice(0, REPORT_LINK_MAX);
 
   const toSave = [];
+  // 65회차 F2: 한 보고 안의 같은 링크 id 는 한 번만 받는다 — 엣지 워커는 링크마다 한 번만 싣는다. ts 만 다른 같은 id 가
+  //   INSERT OR IGNORE 를 지나 표본 · 일 롤업(n · 실패 수)을 그만큼 부풀렸다. 두 번째부터는 rejected 로 센다(조용히 버리지 않는다).
+  const seenIds = new Set();
   let rejected = 0; let skipped = 0;
   for (const r of list) {
     if (!r || typeof r !== 'object') { rejected += 1; continue; }
@@ -153,6 +168,8 @@ export async function putEdgeLinkReport(agent, body = {}) {
     if (assigned && !assigned.has(id.toLowerCase())) { rejected += 1; notAssigned += 1; continue; } // v2.607 LEFT2607-01
     const v = (r.verdict && typeof r.verdict === 'object') ? r.verdict : null;
     if (!v) { rejected += 1; continue; }
+    if (seenIds.has(id.toLowerCase())) { rejected += 1; continue; }
+    seenIds.add(id.toLowerCase());
     const steps = sanitizeSteps(r.steps);
     const safeLink = {
       id: capTrim(id, LINK_ID_MAX), kind, by: 'edge', from: ag, to: capTrim(to, LINK_TO_MAX),
@@ -174,6 +191,7 @@ export async function putEdgeLinkReport(agent, body = {}) {
   }
 
   const saved = await insertResults(toSave, { byNode: ag });
+  const savedN = saved.ok === false ? Math.max(0, Math.trunc(Number(saved.committed)) || 0) : toSave.length;
   const failed = toSave.filter((x) => !x.verdict.ok).length;
   _reports.set(ag, {
     at, version: capTrim(body?.version, 40),
@@ -186,12 +204,21 @@ export async function putEdgeLinkReport(agent, body = {}) {
     links: toSave.length + skipped, ok: toSave.length - failed, failed, skipped,
     rejected, omitted, notAssigned,
     dbOk: saved.ok !== false, dbError: saved.error || '',
+    ...(saved.ok === false && savedN > 0 ? { dbSaved: savedN } : {}),   // v3.80 반증 3차 확정 1: 일부만 들어갔다
   });
   // v2.681(감사 R2F-03): DB 를 못 썼으면 '저장됨' 이라 답하지 않는다 — 예전에는 insertResults 가 {ok:false} 를 돌려줘도
   //   ok:true · stored:N 이라 엣지 상태가 매 주기 '저장 N건' 이었다(v2.611 'DB 불가는 200 이 아니라 503' 규약의 형제 누락).
   //   보고 상태(_reports — dbOk:false)는 위에서 그대로 남긴다(화면이 원인을 말한다). 라우트가 이 표지로 503 을 낸다.
+  //   v3.80(반증 3차 확정 1 — 재현): 적재는 조각 트랜잭션이라 중간에 실패하면 앞 조각은 들어가 있다. stored 는 **실제로 들어간 결과 수**이고
+  //   partial 이면 사유가 '일부만 저장' 을 말한다(예전에는 stored:0 · '쓸 수 없습니다' — 들어간 행이 있는데 엣지 · 화면이 '저장 안 됨' 이라 했다).
+  //   상태 코드는 503 그대로다 — 이번 보고가 온전히 저장되지 않았다는 것은 같다.
   if (saved.ok === false) {
-    return { ok: false, dbUnavailable: true, stored: 0, reason: '중앙 통신 점검 DB 를 쓸 수 없습니다', ...(saved.error ? { dbError: capTrim(String(saved.error), 200) } : {}) };
+    const partial = savedN > 0;
+    return {
+      ok: false, dbUnavailable: true, stored: savedN, ...(partial ? { partial: true, total: toSave.length } : {}),
+      reason: partial ? `중앙 통신 점검 DB 에 보고의 일부(${savedN}/${toSave.length}건)만 저장했습니다 — 나머지는 저장되지 않았습니다` : '중앙 통신 점검 DB 를 쓸 수 없습니다',
+      ...(saved.error ? { dbError: capTrim(String(saved.error), 200) } : {}),
+    };
   }
   return {
     ok: true, stored: toSave.length, events: saved.events || 0,

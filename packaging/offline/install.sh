@@ -203,6 +203,58 @@ vp_rma_sudoers() {
   return 0
 }
 
+# ── 호스트 접근 제어 firewall-cmd 인자 검사 래퍼 — 보안 잔여 11-27 M-5 ──────────────────────────────────────────────
+# 예전 sudoers 는 서비스 계정에 /usr/bin/firewall-cmd 를 **인자 제한 없이** 허용했다 — 서비스 계정(같은 계정으로 도는 RMA 인스턴스 포함 ·
+#   RMA 유닛은 NoNewPrivileges=false)이 탈취되면 기본 존 바꾸기 · direct passthrough · panic · forward-port · 파일 읽기(--*-from-file)로
+#   방화벽 전체를 바꿀 수 있었다(2026-09-12 감사 M-5). 이제 root 소유 래퍼(패키지의 vmware-portal-firewall-cmd)를 두고 sudoers 는 그 파일
+#   하나만 허용한다. 래퍼는 포탈이 실제로 쓰는 인자 형태만 받는다. 경로는 server/src/hostaccess/exec.js FW_WRAPPER · uninstall.sh 와 같다(시험이 대조).
+#   호스트 단위 하나다(prefix 와 무관 — /etc/sudoers.d/vmware-portal-hostaccess 와 수명이 같다).
+#   ⚠ 바꿔치기 방지는 '그 길 전체를 root 만 바꿀 수 있는가' 판정(vp_path_controllers — 링크가 놓인 폴더까지) 하나가 전부다 — sudo 는 명령 파일의
+#     소유자를 보지 않는다. 포탈 서버의 확인(exec.js wrapperState)은 이상을 알리고 멈추는 장치다.
+VP_FW_WRAPPER=/usr/local/libexec/vmware-portal-firewall-cmd
+
+# vp_fw_wrapper_install <원본(root 가 푼 패키지 안)> <설치 경로> — 0 = 길 전체가 root 전용인 곳에 root 소유 0755 일반 파일로 놓였다 · 1 = 실패(사유를 알린다)
+vp_fw_wrapper_install() {
+  local src="$1" dst="$2" dir tmp c
+  dir="$(dirname -- "$dst")"
+  if [[ ! -f "$src" || -L "$src" ]]; then echo "⚠ 패키지에 방화벽 인자 검사 래퍼($src)가 없거나 일반 파일이 아닙니다." >&2; return 1; fi
+  if ! declare -F vp_path_controllers >/dev/null; then echo "⚠ release-verify-lib.sh 가 없어 래퍼를 둘 폴더의 길을 확인할 수 없습니다 — 래퍼를 두지 않습니다." >&2; return 1; fi
+  ( umask 022; mkdir -p -- "$dir" ) || { echo "⚠ $dir 를 만들지 못했습니다." >&2; return 1; }
+  if ! c="$(vp_path_controllers "$dir")" || [[ -n "$c" ]]; then
+    echo "⚠ $dir 로 가는 길을 root 말고도 바꿀 수 있어($c) 방화벽 래퍼를 두지 않습니다." >&2; return 1
+  fi
+  if [[ -d "$dst" && ! -L "$dst" ]]; then echo "⚠ $dst 가 폴더라 방화벽 래퍼를 두지 않습니다." >&2; return 1; fi
+  tmp="$dst.new.$$"
+  rm -f -- "$tmp"
+  if ! install -o 0 -g 0 -m 0755 -- "$src" "$tmp"; then rm -f -- "$tmp"; echo "⚠ 방화벽 래퍼를 복사하지 못했습니다." >&2; return 1; fi
+  # rename — 그 자리에 링크가 있어도 따라가지 않고 링크를 갈아끼운다
+  if ! mv -fT -- "$tmp" "$dst"; then rm -f -- "$tmp"; echo "⚠ 방화벽 래퍼를 제자리에 두지 못했습니다." >&2; return 1; fi
+  if [[ ! -f "$dst" || -L "$dst" || "$(stat -c '%u %a' -- "$dst" 2>/dev/null)" != "0 755" ]] || [[ "$(sha256sum < "$src")" != "$(sha256sum < "$dst")" ]]; then
+    echo "⚠ 방화벽 래퍼($dst)를 root 소유 0755 로 확인하지 못했습니다." >&2; return 1
+  fi
+  if ! c="$(vp_path_controllers "$dst")" || [[ -n "$c" ]]; then echo "⚠ 방화벽 래퍼($dst)의 길을 root 말고도 바꿀 수 있습니다($c)." >&2; return 1; fi
+  if command -v restorecon >/dev/null 2>&1; then restorecon -F -- "$dst" 2>/dev/null || true; fi   # SELinux 기본 라벨
+  return 0
+}
+
+# vp_hostaccess_sudoers <계정> <래퍼 준비 1|0> <래퍼 경로> <지금 sudoers 파일> — 내용을 stdout 으로 · VP_HA_LEGACY(1 = 옛 줄을 남겼다)
+#   래퍼가 준비됐으면 래퍼 하나만(옛 무제한 줄은 지운다 — 좁히기). 못 했으면 새로 넓히지 않는다 — 그 계정의 옛 줄이 **지금 파일에** 있을 때만 남기고
+#   (기능 유지 · 알린다), 없으면 sshd 줄만 둔다.
+vp_hostaccess_sudoers() {
+  local user="$1" ok="$2" wrapper="$3" cur="$4" legacy
+  legacy="$user ALL=(root) NOPASSWD: /usr/bin/firewall-cmd"
+  VP_HA_LEGACY=0
+  printf '# vmware-portal 호스트 접근 제어(v2.485 · 보안 잔여 11-27 M-5): firewalld 는 인자 검사 래퍼로만 + sshd 서비스 중지/재개만 허용\n'
+  if [[ "$ok" == 1 ]]; then
+    printf '%s ALL=(root) NOPASSWD: %s\n' "$user" "$wrapper"
+  elif [[ -f "$cur" && ! -L "$cur" ]] && grep -qxF -- "$legacy" "$cur" 2>/dev/null; then
+    printf '%s\n' "$legacy"
+    VP_HA_LEGACY=1
+  fi
+  printf '%s ALL=(root) NOPASSWD: /usr/bin/systemctl stop sshd.service, /usr/bin/systemctl start sshd.service, /usr/bin/systemctl disable sshd.service, /usr/bin/systemctl enable sshd.service\n' "$user"
+  return 0
+}
+
 # ── CONFIG_DIR 파일 안전 쓰기 — v2.744(감사 INJPKG-01) ──────────────────────────────────────────────────────────────
 # CONFIG_DIR 은 서비스 계정 소유(chmod 0750, 아래 5)라 서비스 계정이 그 안의 파일을 지우고 심볼릭 링크·하드 링크로 바꿔 둘 수 있다.
 #   예전에는 root 로 도는 이 스크립트가 rma-<인스턴스>.env·settings-owners.txt·portal.env 를 경로 그대로 chown·chmod·cat >·
@@ -579,13 +631,44 @@ if ! id "$SERVICE_USER" &>/dev/null; then
 fi
 
 # 2) Runtime -----------------------------------------------------------------
+# 109회차 A-2: 런타임·앱은 **옆에 다 복사한 뒤에** 바꾼다. 예전에는 런타임을 먼저 지우고(rm -rf) 복사했고 앱은 백업으로 옮긴 뒤 복사했다 —
+#   복사가 중간에 실패하면(디스크 부족 — 이 스크립트는 app.bak.* 를 정리하지 않아 재설치할수록 찬다) 런타임이 없거나 앱이 반쪽인 채 set -e 로
+#   끝났고, 되돌리는 단계가 없어 돌고 있던 서비스는 다음 재시작에서 기동하지 못했다(재현). 이제 복사가 실패하면 기존 런타임·앱은 그대로다.
+#   임시 이름은 고정이다(node.new · app.new.install) — 중간에 끊긴 설치의 찌꺼기는 다음 install.sh 실행이 지운다(vp_stage_tree 첫 줄).
+#   앱 내 업그레이드의 정리(upgrade.js pruneOldBackups)는 숫자 꼬리(app.new.<ms>)만 지우므로 이 이름을 건드리지 않는다(복사 중에 지워지지 않는다).
+#   복사본은 root 로 실행하지 않는다(위 VP_CFG_NODE 규칙 그대로).
+# vp_stage_tree <원본 폴더> <새 폴더> <이름> — 원본을 새 폴더로 통째로 복사한다. 실패하면 새 폴더를 지우고 1.
+vp_stage_tree() {
+  local src="$1" dst="$2" label="$3"
+  rm -rf -- "$dst"
+  # 113회차 R3(재현): 지난 설치의 찌꺼기를 지우지 못했는데(이 함수는 `||` · `if !` 안에서 불려 set -e 가 rm 실패를 보지 않는다) 그대로 복사하면
+  #   cp -a 가 남은 폴더 **안으로** 들어가($dst/node/…) 그 폴더가 런타임 자리에 놓였다 — bin/node 가 없는 런타임으로 설치가 0 으로 끝나고 서비스를 재시작했다.
+  if [[ -e "$dst" || -L "$dst" ]]; then
+    echo "✖ 지난 설치가 남긴 임시 폴더($dst)를 지우지 못했습니다 — 기존 런타임·앱은 바꾸지 않았고 서비스도 건드리지 않았습니다." >&2
+    echo "  그 폴더를 직접 지운 뒤(변경 불가 속성 lsattr · 마운트 여부 확인) install.sh 를 다시 실행하세요." >&2
+    return 1
+  fi
+  if ! cp -a "$src" "$dst"; then
+    rm -rf -- "$dst"
+    echo "✖ $label 복사에 실패했습니다($dst) — 기존 런타임·앱은 바꾸지 않았고 서비스도 건드리지 않았습니다." >&2
+    echo "  디스크 여유 공간을 확인하세요(df -h $PREFIX · 지난 백업 $PREFIX/app.bak.* 는 정상 동작을 확인했다면 지워도 됩니다). 고친 뒤 install.sh 를 다시 실행하세요." >&2
+    return 1
+  fi
+  return 0
+}
 echo "==> Node.js 런타임 설치: $PREFIX/runtime/node"
-mkdir -p "$PREFIX/runtime"
-rm -rf "$PREFIX/runtime/node"
-cp -a "$SCRIPT_DIR/runtime/node" "$PREFIX/runtime/node"
-
-# 3) App (atomic swap with backup; aligns with the in-app auto-upgrade) ------
+# v3.78(반증 3-3): umask 027(CIS 강화) 서버에서 이 mkdir 가 $PREFIX · runtime 을 0750 으로 만들어 보안 서비스 계정(기타 사용자)이 들어가지 못했다 —
+#   새로 만드는 폴더만 0755 로(이미 있는 폴더의 권한은 바꾸지 않는다 — 좁혀 둔 곳이면 6) 의 vp_sec_can_run 이 알리고 단위를 깔지 않는다).
+( umask 022; mkdir -p "$PREFIX/runtime" )
 APP_DST="$PREFIX/app"
+RT_NEW="$PREFIX/runtime/node.new"
+APP_NEW="$APP_DST.new.install"
+vp_stage_tree "$SCRIPT_DIR/runtime/node" "$RT_NEW" "Node.js 런타임" || exit 1
+if ! vp_stage_tree "$SCRIPT_DIR/app" "$APP_NEW" "앱"; then rm -rf -- "$RT_NEW"; exit 1; fi
+rm -rf "$PREFIX/runtime/node"
+mv -T -- "$RT_NEW" "$PREFIX/runtime/node"   # -T: 그사이 같은 이름의 폴더가 생겨도 그 안으로 들어가지 않는다(빈 폴더면 바꿔 놓고 내용이 있으면 실패)
+
+# 3) App (swap with backup; aligns with the in-app auto-upgrade) -------------
 BAK=""
 if [[ -d "$APP_DST" ]]; then
   BAK="$APP_DST.bak.$(date +%s)"
@@ -593,7 +676,11 @@ if [[ -d "$APP_DST" ]]; then
   mv "$APP_DST" "$BAK"
 fi
 echo "==> 앱 설치: $APP_DST"
-cp -a "$SCRIPT_DIR/app" "$APP_DST"
+if ! mv -T -- "$APP_NEW" "$APP_DST"; then
+  echo "✖ 새 앱을 제자리($APP_DST)에 놓지 못했습니다." >&2
+  if [[ -n "$BAK" ]] && mv -T -- "$BAK" "$APP_DST"; then echo "  기존 앱을 되돌렸습니다($APP_DST) — 서비스는 건드리지 않았습니다." >&2; fi
+  exit 1
+fi
 
 # 4) Config — lives in $CONFIG_DIR (OUTSIDE the app), so upgrades never touch it
 mkdir -p "$CONFIG_DIR"
@@ -639,7 +726,8 @@ vp_cfg_settings_owners "$CONFIG_DIR"
 for f in vcenters.json users.json upgrade.json; do
   MIG_ST=0; vp_cfg_state "$CONFIG_DIR/$f" || MIG_ST=$?
   if [[ $MIG_ST -eq 1 ]]; then
-    for src in "$BAK/server/config/$f" "$APP_DST/server/config/$f"; do
+    # 113회차 R5: 첫 설치(BAK 가 비어 있다)에서는 첫 후보가 '/server/config/<파일>' — 파일시스템 루트의 남의 파일이었다(있으면 root 가 설정으로 가져온다). 백업이 있을 때만 본다.
+    for src in ${BAK:+"$BAK/server/config/$f"} "$APP_DST/server/config/$f"; do
       if [[ -n "$src" && -f "$src" && ! -L "$src" ]]; then
         if vp_cfg_copy_new "$src" "$CONFIG_DIR/$f"; then echo "==> 기존 설정 이전: $f -> $CONFIG_DIR/"; fi
         break
@@ -711,10 +799,100 @@ fi
 
 # 6) systemd service ---------------------------------------------------------
 echo "==> systemd 서비스 설치: $SERVICE_NAME"
+# v3.78: OS 보안 점검의 보안 서비스는 **이 격리 단위 하나로만** 돈다(2026-12-04 사용자 결정 '격리 단위 하나' — 포탈의 자식으로 띄우는 길은
+#   개발 · 데모(mock)에만 남겼다: server/src/ossec/mode.js). 단위를 깔지 못하면 포탈 단위에서 보안 서비스 네 줄을 빼고, 포탈 화면이
+#   '설치 필요' 와 사유를 보인다(점검을 돌리지 않는다).
+# 보안 서비스는 **포탈과 다른 OS 계정**(vmportal-sec)으로 돈다 — 같은 계정이면 침해된 보안 서비스가 /proc/<포탈 pid>/environ 으로
+#   포탈의 비밀을 읽었다(5축 점검 2-1 · 재현).
+VP_SEC_UNIT=0; VP_SEC_USER="vmportal-sec"; VP_SEC_WHY=""
+# vp_sec_account_ok <계정> <포탈 계정> — **이미 있는** 계정을 보안 서비스에 써도 되는가(재점검 N3). 남이 만든 사람 계정 · 구성원이 있는 그룹을
+#   쓰면 그 사람이 보안 서비스의 토큰(0640) · 소켓(0660)에 닿는다. 시스템 계정(0 < uid < UID_MIN) · 포탈 계정과 다른 uid · 로그인 셸 없음 ·
+#   같은 이름의 기본 그룹 · 그 그룹에 다른 구성원(보조 · 기본 그룹 모두) 없음. 0 = 써도 됨 · 1 = 안 됨(VP_SEC_WHY 에 사유).
+vp_sec_account_ok() {
+  local name="$1" portal="$2" ent grp uid gid shell ggid gmem others uidmin ou og
+  VP_SEC_WHY=""
+  if ! ent="$(getent passwd "$name")"; then VP_SEC_WHY="계정 정보를 읽지 못함"; return 1; fi
+  IFS=: read -r _ _ uid gid _ _ shell <<<"$ent"
+  uidmin="$(awk '$1=="UID_MIN"{print $2; exit}' /etc/login.defs 2>/dev/null || true)"
+  [[ "$uidmin" =~ ^[0-9]+$ ]] || uidmin=1000
+  if ! [[ "$uid" =~ ^[0-9]+$ ]] || (( uid == 0 || uid >= uidmin )); then VP_SEC_WHY="시스템 계정이 아님(uid ${uid})"; return 1; fi
+  if [[ "$(id -u "$portal" 2>/dev/null || true)" == "$uid" ]]; then VP_SEC_WHY="포탈 계정($portal)과 uid 가 같음"; return 1; fi
+  case "$shell" in /sbin/nologin|/usr/sbin/nologin|/bin/false|/usr/bin/false) ;; *) VP_SEC_WHY="로그인 셸이 있음(${shell:-없음})"; return 1 ;; esac
+  if ! grp="$(getent group "$name")"; then VP_SEC_WHY="같은 이름의 그룹이 없음"; return 1; fi
+  IFS=: read -r _ _ ggid gmem <<<"$grp"
+  if [[ "$ggid" != "$gid" ]]; then VP_SEC_WHY="기본 그룹이 같은 이름의 그룹이 아님"; return 1; fi
+  if [[ -n "$gmem" ]]; then VP_SEC_WHY="그룹에 구성원이 있음(${gmem})"; return 1; fi
+  # 그 그룹을 기본 그룹으로 쓰는 다른 계정 — 셸 read 로 센다(awk 의 필드 번호를 이 함수의 위치 인자로 읽는 스윕 rebut113 R2 를 피한다)
+  others=""
+  while IFS=: read -r ou _ _ og _; do
+    if [[ "$og" == "$gid" && "$ou" != "$name" ]]; then others+="$ou "; fi
+  done < <(getent passwd || true)
+  if [[ -n "$others" ]]; then VP_SEC_WHY="그 그룹을 기본 그룹으로 쓰는 다른 계정이 있음(${others% })"; return 1; fi
+  return 0
+}
+# vp_sec_can_run <계정> — 보안 서비스 계정(포탈 트리에서는 '기타 사용자')이 런타임을 실행하고 보안 서비스 코드를 읽을 수 있는가(재점검 N9 —
+#   설치 폴더를 0750 등으로 좁혀 두었으면 단위가 매번 실패한다). **root 소유 /usr/bin/test 만** 그 계정으로 돌려 권한을 본다(입력 /dev/null).
+#   서비스 계정이 바꿀 수 있는 $PREFIX 의 파일은 실행하지 않는다(반증 3-2 · audit2744va PKG-01 — 처음 판은 그 계정으로 node --check 를 돌렸다:
+#   바꿔 놓은 프로그램이 root 관리자의 터미널 세션에 입력을 밀어 넣거나(TIOCSTI — runuser 는 새 세션을 만들지 않는다) 끝나지 않을 수 있었다).
+#   runuser · /usr/bin/test 가 없으면 확인하지 못했다고 알리고 깐다(단위가 실패하면 포탈 화면 '보안 서비스' 탭이 systemctl status 를 안내한다).
+vp_sec_can_run() {
+  local u="$1" f
+  if ! command -v runuser >/dev/null 2>&1 || [[ ! -x /usr/bin/test ]]; then
+    echo "⚠ runuser 또는 /usr/bin/test 가 없어 보안 서비스 계정($u)이 앱 · 런타임을 읽을 수 있는지 확인하지 못했습니다."
+    return 0
+  fi
+  runuser -u "$u" -- /usr/bin/test -x "$PREFIX/runtime/node/bin/node" </dev/null || return 1
+  for f in "$PREFIX/app/server/src/ossec/service/main.js" "$PREFIX/app/server/package.json"; do
+    runuser -u "$u" -- /usr/bin/test -r "$f" </dev/null || return 1
+  done
+  return 0
+}
+if [[ -f "$SCRIPT_DIR/vmware-portal-sec.service" ]]; then
+  if id "$VP_SEC_USER" &>/dev/null; then
+    if vp_sec_account_ok "$VP_SEC_USER" "$SERVICE_USER"; then
+      VP_SEC_UNIT=1
+    else
+      echo "⚠ 이미 있는 계정 $VP_SEC_USER 를 보안 서비스에 쓰지 않습니다 — ${VP_SEC_WHY}. 보안 서비스 단위를 깔지 않습니다(포탈 화면 '설치 필요')."
+      echo "  이 설치가 만든 계정이 아니면 이름을 확인하고, 지워도 되는 계정이면 userdel $VP_SEC_USER 후 install.sh 를 다시 실행하세요."
+    fi
+  elif useradd --system --no-create-home --home-dir /nonexistent --shell /sbin/nologin --user-group --comment "VMware Portal security service" "$VP_SEC_USER"; then
+    VP_SEC_UNIT=1
+  else
+    echo "⚠ 보안 서비스 계정($VP_SEC_USER)을 만들지 못했습니다 — 보안 서비스 단위를 깔지 않습니다(포탈 화면 '설치 필요' · OS 보안 점검을 돌리지 않음)."
+  fi
+  if [[ $VP_SEC_UNIT -eq 1 ]] && ! vp_sec_can_run "$VP_SEC_USER"; then
+    VP_SEC_UNIT=0
+    echo "⚠ 보안 서비스 계정($VP_SEC_USER)이 $PREFIX 의 런타임 · 앱을 실행 · 읽지 못합니다(설치 폴더의 '기타 사용자' 읽기 · 실행 권한) — 보안 서비스 단위를 깔지 않습니다."
+    echo "  ① 설치 폴더를 좁혀 두었으면 통과만 여세요: chmod o+x $PREFIX $PREFIX/app $PREFIX/runtime"
+    echo "  ② 설치 패키지를 일반 계정이 umask 027 등으로 풀었으면 앱 안쪽 파일까지 닫혀 있습니다(cp -a 가 그 권한을 옮긴다 — 반증 3b-4) —"
+    echo "     root 로 'umask 022' 에서 패키지를 다시 푼 뒤 install.sh 를 다시 실행하세요. 그때까지 포탈 화면은 '설치 필요' 를 보입니다."
+  fi
+fi
+# 재점검 N5: 이번에 깔지 않는데 지난 설치의 단위가 남아 있으면 끄고 지운다 — 남겨 두면 포탈 단위(네 줄을 뺀)와 어긋난 단위가 부팅마다 뜬다
+#   (거부된 계정 · 읽지 못하는 앱으로). 보안 기록(/var/lib/vmware-portal-sec)은 그대로 둔다(uninstall.sh --purge 만 지운다).
+if [[ $VP_SEC_UNIT -eq 0 ]] && [[ -e /etc/systemd/system/vmware-portal-sec.service || -L /etc/systemd/system/vmware-portal-sec.service ]]; then
+  systemctl disable --now vmware-portal-sec.service >/dev/null 2>&1 || true
+  rm -f /etc/systemd/system/vmware-portal-sec.service
+  echo "⚠ 지난 설치가 깐 보안 서비스 단위를 끄고 지웠습니다(이번에 깔지 않음 — 위 사유). 보안 기록 /var/lib/vmware-portal-sec 은 그대로 둡니다."
+fi
 sed -e "s|@PREFIX@|$PREFIX|g" \
     -e "s|@USER@|$SERVICE_USER|g" \
+    -e "s|@SEC_USER@|$VP_SEC_USER|g" \
     -e "s|@CONFIG_DIR@|$CONFIG_DIR|g" \
-    "$SCRIPT_DIR/vmware-portal.service" > "/etc/systemd/system/${SERVICE_NAME}.service"
+    "$SCRIPT_DIR/vmware-portal.service" \
+  | if [[ $VP_SEC_UNIT -eq 1 ]]; then cat; else sed -e '/^Environment=OSSEC_SERVICE=systemd$/d' -e '/^Environment=OSSEC_DIR=/d' -e '/^SupplementaryGroups=/d' -e '/^Wants=vmware-portal-sec\.service$/d'; fi \
+  > "/etc/systemd/system/${SERVICE_NAME}.service"
+
+# 6-00) 보안 서비스(v3.78 OS 보안 점검 — 설계 docs/design/os-security §5-14 · 결정 42) — 격리된 별도 단위(다른 OS 계정).
+#   보안 서비스의 폴더는 systemd 가 StateDirectory 로 만든다(/var/lib/vmware-portal-sec · 0750 · 그 계정 소유) — root 가 서비스 계정 소유
+#   폴더 안에 만들지 않는다(서비스 계정이 미리 심어 둔 링크를 따라가는 INJPKG 계열을 피한다).
+if [[ $VP_SEC_UNIT -eq 1 ]]; then
+  sed -e "s|@PREFIX@|$PREFIX|g" \
+      -e "s|@USER@|$SERVICE_USER|g" \
+      -e "s|@SEC_USER@|$VP_SEC_USER|g" \
+      -e "s|@CONFIG_DIR@|$CONFIG_DIR|g" \
+      "$SCRIPT_DIR/vmware-portal-sec.service" > "/etc/systemd/system/vmware-portal-sec.service"
+fi
 
 # 6-0) RMA(원격 명령 에이전트, v2.416) 템플릿 유닛 — 항상 설치하되 인스턴스는 portal.env 의
 # RMA_ENABLED=true 일 때만 기동한다(기본 off — 각 법인 담당자가 명시적으로 켠다).
@@ -735,22 +913,48 @@ if [[ -f "$SCRIPT_DIR/vmware-portal-rma@.service" ]]; then
     echo "  이미 허용돼 있던 줄은 그대로 둡니다. 더하려면 portal.env 내용을 확인한 뒤 sudo chown root:root $CONFIG_DIR/portal.env 후 install.sh 를 다시 실행하세요"
     echo "  (설치가 끝나면 다시 서비스 계정 소유가 됩니다). 원격 RMA 배포(설정 › RMA)는 root 로 sudoers 를 직접 씁니다."
   fi
+  # 보안 잔여 11-27 M-5(형제 경로): RMA 에 방화벽 유닛을 맡기면 같은 서비스 계정이 방화벽 전체를 끌 수 있다(firewall-cmd 를 래퍼로 좁힌 뜻이 없어진다).
+  #   root 가 portal.env 로 명시한 값이라 막지 않고 알린다(정책 결정은 사용자 몫).
+  if grep -qE 'systemctl (start|stop|restart) (firewalld|nftables|iptables|ip6tables|ebtables|ipset)\.service$' "$SUDO_TMP" 2>/dev/null; then
+    echo "⚠ RMA_SERVICE_UNITS 에 방화벽 유닛(firewalld·nftables·iptables 등)이 있습니다 — 포탈 서비스 계정이 방화벽을 끌 수 있습니다(호스트 접근 제어의 인자 검사 래퍼를 우회). 꼭 필요한지 확인하세요."
+  fi
   if visudo -cf "$SUDO_TMP" >/dev/null 2>&1; then install -m 0440 "$SUDO_TMP" /etc/sudoers.d/vmware-portal-rma; fi
   rm -f "$SUDO_TMP"
 fi
 
 # v2.485 호스트 접근 제어(설정 › Security › 호스트 접근 제어): 포탈이 firewalld 로 SSH/웹 클라이언트 제어·OS 방화벽 추가
 # 규칙을 적용하려면 서비스 계정에 firewall-cmd 와 sshd 서비스 start/stop/enable/disable 의 sudo 가 필요하다.
-# 정확히 이 명령들만 허용(다른 systemctl 인자는 불가). visudo 검증 실패 시 설치하지 않는다(화면이 필요한 줄을 안내).
+# 보안 잔여 11-27 M-5: firewall-cmd 는 root 소유 인자 검사 래퍼($VP_FW_WRAPPER)로만 허용한다(위 vp_fw_wrapper_install 설명).
+#   순서: 래퍼 → sudoers → (아래) 서비스 재시작 — sudoers 가 없는 파일을 가리키는 순간을 만들지 않는다. 래퍼 원본은 root 가 푼(서명 확인을 거친)
+#   패키지에서만 복사한다(서비스 계정이 쓸 수 있는 앱 트리에서 복사하지 않는다). visudo 검증 실패 시 설치하지 않는다(화면이 필요한 줄을 안내).
+#   자동 업그레이드(서비스 계정)는 이 파일들을 바꾸지 못한다 — 옛 설치본은 이 install.sh 를 root 로 다시 실행해야 좁혀진다.
 if command -v firewall-cmd &>/dev/null; then
+  VP_FW_OK=0; VP_HA_LEGACY=0
+  if vp_fw_wrapper_install "$SCRIPT_DIR/vmware-portal-firewall-cmd" "$VP_FW_WRAPPER"; then VP_FW_OK=1; fi
   HA_TMP="$(mktemp)"
-  printf '# vmware-portal 호스트 접근 제어(v2.485): firewalld 제어 + sshd 서비스 중지/재개만 허용\n%s ALL=(root) NOPASSWD: /usr/bin/firewall-cmd\n%s ALL=(root) NOPASSWD: /usr/bin/systemctl stop sshd.service, /usr/bin/systemctl start sshd.service, /usr/bin/systemctl disable sshd.service, /usr/bin/systemctl enable sshd.service\n' "$SERVICE_USER" "$SERVICE_USER" > "$HA_TMP"
-  if visudo -cf "$HA_TMP" >/dev/null 2>&1; then install -m 0440 "$HA_TMP" /etc/sudoers.d/vmware-portal-hostaccess; fi
+  vp_hostaccess_sudoers "$SERVICE_USER" "$VP_FW_OK" "$VP_FW_WRAPPER" /etc/sudoers.d/vmware-portal-hostaccess > "$HA_TMP"
+  if visudo -cf "$HA_TMP" >/dev/null 2>&1; then
+    install -m 0440 "$HA_TMP" /etc/sudoers.d/vmware-portal-hostaccess
+    if [[ $VP_FW_OK -eq 1 ]]; then echo "==> 호스트 접근 제어: firewall-cmd 는 인자 검사 래퍼($VP_FW_WRAPPER)로만 허용합니다"; fi
+  else
+    echo "⚠ 호스트 접근 제어 sudoers 검증(visudo)에 실패해 기존 파일을 그대로 둡니다."
+    # 기존 파일이 옛 방식이면 새 래퍼를 지운다 — 래퍼가 있으면 포탈은 래퍼를 부르는데 옛 sudoers 는 래퍼를 허용하지 않는다(옛 방식으로 계속 돌게).
+    if [[ $VP_FW_OK -eq 1 ]] && grep -qxF -- "$SERVICE_USER ALL=(root) NOPASSWD: /usr/bin/firewall-cmd" /etc/sudoers.d/vmware-portal-hostaccess 2>/dev/null; then
+      rm -f -- "$VP_FW_WRAPPER"; VP_FW_OK=0; VP_HA_LEGACY=1
+    fi
+  fi
   rm -f "$HA_TMP"
+  if [[ $VP_HA_LEGACY -eq 1 ]]; then
+    echo "⚠ 방화벽 인자 검사 래퍼를 쓰지 못해 옛 sudoers 줄(firewall-cmd 인자 제한 없음)을 그대로 둡니다 — 포탈 계정이 탈취되면 방화벽 전체를 바꿀 수 있습니다. 위 원인을 고친 뒤 install.sh 를 다시 실행하세요."
+  elif [[ $VP_FW_OK -ne 1 ]]; then
+    echo "⚠ 방화벽 인자 검사 래퍼를 설치하지 못해 호스트 접근 제어의 방화벽 적용을 허용하지 않았습니다(sshd 줄만). 위 원인을 고친 뒤 install.sh 를 다시 실행하세요."
+  fi
 fi
 
 systemctl daemon-reload
 systemctl enable "$SERVICE_NAME" >/dev/null 2>&1 || true
+# v3.78: 보안 서비스 — 부팅 때도 뜨게 켜 둔다. 다시 시작은 포탈 재시작이 함께 한다(PartOf · Wants).
+if [[ $VP_SEC_UNIT -eq 1 ]]; then systemctl enable vmware-portal-sec >/dev/null 2>&1 || true; fi
 systemctl restart "$SERVICE_NAME"
 
 # 6-0-1) RMA 인스턴스 기동(RMA_ENABLED=true 인 경우)
@@ -808,16 +1012,19 @@ if declare -F vp_install_root_tools >/dev/null; then
     echo "⚠ root 소유 콘솔 도구 폴더를 만들지 못했습니다($TOOLS_DIR) — 콘솔 도구 바로가기를 걸지 않습니다."
   fi
 fi
-# vp_link <링크 이름> <root 래퍼 이름> <앱 트리 도구(있을 때만)> <설명>
+# vp_link <링크 이름> <root 래퍼 이름> <설명>
+#   113회차 R2(통째 실행으로 재현): 설명을 `$4` 로 읽었는데 부르는 세 곳은 인자를 셋만 준다 — set -u 라 첫 링크(vmware-portal-otp)를 건 직후
+#   'install.sh: $4: unbound variable' 로 **설치가 1 로 끝났다**. 서비스는 이미 재시작된 뒤라 포탈은 돌지만 vmware-portal-verify · vmware-portal-users
+#   링크, 7) firewalld 포트 허용, '설치 완료' · 최초 로그인 안내가 전부 빠졌다(구간 실행 테스트는 이 함수를 부르지 않았다).
 vp_link() {
-  local link="/usr/local/bin/$1" target="$TOOLS_DIR/$2" cur
+  local link="/usr/local/bin/$1" target="$TOOLS_DIR/$2" label="${3:-콘솔 도구}" cur
   # 이 설치본의 예전 링크(앱 트리를 가리킴)는 어떤 경우에도 남기지 않는다 — 그것이 root 상승 경로다.
   if [[ -L "$link" ]]; then
     cur="$(readlink "$link")"
     if [[ "$cur" == "$APP_DST/"* ]]; then rm -f -- "$link"; fi
   fi
   if [[ -n "$TOOLS_DIR" && -f "$target" && -x "$target" ]]; then
-    ln -sfn "$target" "$link" 2>/dev/null && echo "==> $4: $1 (→ $target · root 소유 사본)"
+    ln -sfn "$target" "$link" 2>/dev/null && echo "==> $label: $1 (→ $target · root 소유 사본)"
   fi
   return 0   # best-effort — 링크 실패로 설치를 멈추지 않는다(set -e)
 }
@@ -827,6 +1034,8 @@ if [[ -x "$APP_DST/otp-enroll.sh" ]]; then vp_link vmware-portal-otp vmware-port
 if [[ -x "$APP_DST/release-verify.sh" ]]; then vp_link vmware-portal-verify vmware-portal-verify "패키지 서명 확인 도구"; fi
 # 계정 관리 콘솔 메뉴(v2.723) — 계정 생성·편집·비밀번호·계정별 로그인 방식·OTP·삭제. (/usr/local/bin/vmware-portal-users)
 if [[ -x "$APP_DST/user-admin.sh" ]]; then vp_link vmware-portal-users vmware-portal-users "계정 관리 메뉴"; fi
+# 받는 곳 키 가져오기(v3.83.0 묶음 C ⑨) — 이 노드의 root 키를 화면 승인 대기로 놓는다(키 저장소는 바꾸지 않는다 · 승인은 화면 + OTP). (/usr/local/bin/vmware-portal-keys)
+if [[ -x "$APP_DST/ssh-key-import.sh" ]]; then vp_link vmware-portal-keys vmware-portal-keys "SSH 키 가져오기(받는 곳)"; fi
 
 # 7) firewalld (optional, best-effort) ---------------------------------------
 if command -v firewall-cmd &>/dev/null && systemctl is-active --quiet firewalld; then
@@ -858,3 +1067,4 @@ echo "    2) admin 으로 로그인 → 화면의 안내에 따라 OTP(QR) 등�
 echo "       비밀번호는 자동 삭제되고 이후에는 OTP 6자리로만 로그인합니다."
 echo "    · 웹 없이 콘솔에서 등록하려면: sudo vmware-portal-otp admin"
 echo "    · 계정 생성·편집·비밀번호·로그인 방식(콘솔 메뉴): sudo vmware-portal-users"
+echo "    · 이 노드의 SSH 개인키(예: root 키)를 화면 승인 대기로 놓기: sudo vmware-portal-keys import /root/.ssh/id_ed25519 --corp <vCenter id>  (목록: sudo vmware-portal-keys list)"

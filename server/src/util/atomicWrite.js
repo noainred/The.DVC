@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { threadId } from 'node:worker_threads';
 
 /**
  * 원자적 파일 쓰기 — 임시파일에 기록 후 rename으로 교체한다. writeFileSync는 기록 도중
@@ -12,8 +13,11 @@ import path from 'node:path';
  * 전부 썼다고 보장하지 않으므로 바이너리는 끝까지 이어 쓴다. 문자열 경로는 예전과 같다.
  */
 function writeAll(fd, data) {
-  if (!ArrayBuffer.isView(data)) { fs.writeSync(fd, data); return; }
-  const buf = Buffer.isBuffer(data) ? data : Buffer.from(data.buffer, data.byteOffset, data.byteLength);
+  // v3.10.3: 문자열도 Buffer 로 바꿔 끝까지 쓴다 — `fs.writeSync(fd, string)` 는 쓴 바이트 수를 돌려줄 뿐이라 짧게 쓰인 것을 놓치면
+  //   잘린 파일이 rename 으로 원본을 대신한다(원자적 쓰기의 목적이 무너진다).
+  const buf = typeof data === 'string' ? Buffer.from(data, 'utf8')
+    : !ArrayBuffer.isView(data) ? Buffer.from(String(data ?? ''), 'utf8')
+      : Buffer.isBuffer(data) ? data : Buffer.from(data.buffer, data.byteOffset, data.byteLength);
   let off = 0;
   while (off < buf.length) {
     const n = fs.writeSync(fd, buf, off, buf.length - off);
@@ -22,10 +26,21 @@ function writeAll(fd, data) {
   }
 }
 
+let _tmpSeq = 0;
+const ASYNC_TMP_TAG = '.atmp-';   // 비동기판 임시 파일 표지(동기판 '.tmp-' 와 겹치지 않게 — sweepStaleAsyncTmp 가 이것만 치운다)
+
 export function atomicWriteFileSync(file, data, { mode = 0o600 } = {}) {
+  // 125회차 F1: 본문은 문자열 · Buffer(TypedArray · DataView)만 받는다. v3.10.3 이 '그 밖의 값' 을 String(data ?? '') 로 바꿔 쓰게 하면서
+  //   `JSON.stringify(undefined)`(= undefined) · null 이 **0바이트 파일로 원본을 대신**했고 객체는 '[object Object]' 가 됐다(재현 — 그 전에는
+  //   fs.writeSync 가 ERR_INVALID_ARG_TYPE 로 던져 원본이 남았다). 임시 파일을 만들기 전에 던진다 — 원본도 폴더도 건드리지 않는다.
+  if (typeof data !== 'string' && !ArrayBuffer.isView(data)) {
+    const got = data === null ? 'null' : Array.isArray(data) ? 'array' : typeof data;
+    throw Object.assign(new TypeError(`atomicWrite: 본문은 문자열 · Buffer 여야 합니다(받은 것: ${got}) — ${path.basename(String(file))} 을 쓰지 않았습니다`), { code: 'ERR_INVALID_ARG_TYPE' });
+  }
   const dir = path.dirname(file);
   fs.mkdirSync(dir, { recursive: true });
-  const tmp = path.join(dir, `.${path.basename(file)}.tmp-${process.pid}-${Date.now()}`);
+  // v3.10.3: 순번을 붙인다 — 같은 프로세스의 워커 스레드(같은 pid)가 같은 ms 에 같은 파일을 쓰면 임시 이름이 겹쳐 서로의 내용을 덮었다.
+  const tmp = path.join(dir, `.${path.basename(file)}.tmp-${process.pid}-${Date.now()}-t${threadId}-${++_tmpSeq}`);
   try {
     // 임시파일 데이터를 디스크에 fsync한 뒤 rename — fsync 없이는 rename 메타데이터가 데이터보다
     // 먼저 디스크에 닿아, 정전 시 대상이 0바이트/부분 파일로 남을 수 있다(정전 안전성 확보).
@@ -39,6 +54,81 @@ export function atomicWriteFileSync(file, data, { mode = 0o600 } = {}) {
     try { fs.unlinkSync(tmp); } catch { /* */ }
     throw e;
   }
+}
+
+/**
+ * atomicWriteFileSync 의 비동기판(v3.80 — 2026-12-04 멈춤 프로파일: SAN 스냅샷 13.7MB 를 주기 끝마다 동기로 쓰며 주 스레드가 멈췄다).
+ * 쓰기 · fsync · rename · 디렉터리 fsync 가 libuv 스레드 풀에서 돈다 — 주 스레드는 기다리지 않는다. 같은 정전 안전 순서(tmp → fsync → rename → 디렉터리 fsync).
+ *
+ * 같은 파일을 **동기로도** 쓰는 저장소(종료 flush · 삭제 즉시 쓰기)와 함께 쓸 때의 규약 — 옛 본문이 새 본문을 덮지 않게:
+ *   · `onTmp(tmp)` 로 임시 경로를 알린다. 동기 쪽은 자기 쓰기 **전에** 그 경로를 지운다(`fs.unlinkSync`) — rename 은 원자라 이 쓰기는
+ *     그 전에 끝났거나(그러면 동기 쪽이 뒤에 덮는다) ENOENT 로 실패한다.
+ *   · `stillWanted()` 를 매 await 뒤와 rename 직전에 본다 — false 면 임시 파일을 지우고 false 를 돌려준다(동기 쪽이 세대를 올렸다).
+ *   · 본문은 **조각 배열**도 받는다(문자열 · Buffer 의 배열 — 차례로 쓴다). 큰 본문을 하나로 join 하면 그 join 과 UTF-8 변환이 주 스레드에서
+ *     파일 크기에 비례해 한 덩어리로 돈다(반증 F2 재현: 20MB 43ms) — 호출부가 양보하며 조각을 Buffer 로 만들어 넘긴다.
+ *   · 임시 파일 표지는 `.atmp-`(동기판 '.tmp-' 와 다르다) — 쓰는 도중 프로세스가 끝나 남은 것은 `sweepStaleAsyncTmp(file)` 로 기동 때 치운다(반증 F5 ·
+ *     ipam/scanStore.js · idrac/sensorDetailCache.js 와 같은 규약).
+ * @param {string} file
+ * @param {string|ArrayBufferView|Array<string|ArrayBufferView>} data
+ * @param {{mode?:number, stillWanted?:() => boolean, onTmp?:(tmp:string|null) => void}} [opt]
+ * @returns {Promise<boolean>} 썼으면 true, stillWanted 가 거절해 그만뒀으면 false(오류는 던진다)
+ */
+export async function atomicWriteFileAsync(file, data, { mode = 0o600, stillWanted = () => true, onTmp = null } = {}) {
+  const okPart = (x) => typeof x === 'string' || ArrayBuffer.isView(x);
+  if (!okPart(data) && !(Array.isArray(data) && data.every(okPart))) {
+    const got = data === null ? 'null' : Array.isArray(data) ? 'array(문자열 · Buffer 가 아닌 조각)' : typeof data;
+    throw Object.assign(new TypeError(`atomicWrite: 본문은 문자열 · Buffer(또는 그 배열)여야 합니다(받은 것: ${got}) — ${path.basename(String(file))} 을 쓰지 않았습니다`), { code: 'ERR_INVALID_ARG_TYPE' });
+  }
+  const dir = path.dirname(file);
+  const tmp = path.join(dir, `.${path.basename(file)}${ASYNC_TMP_TAG}${process.pid}-${Date.now()}-t${threadId}-${++_tmpSeq}`);
+  const drop = async () => { try { await fs.promises.unlink(tmp); } catch { /* 없음 — 동기 쪽이 지웠다 */ } };
+  await fs.promises.mkdir(dir, { recursive: true });
+  if (!stillWanted()) return false;
+  onTmp?.(tmp);
+  try {
+    const fh = await fs.promises.open(tmp, 'w', mode);
+    try {
+      if (Array.isArray(data)) {
+        // FileHandle.writeFile 은 열린 핸들의 현재 위치부터 쓴다(조각을 차례로 이어 쓴다 — 부분 쓰기는 writeFile 이 끝까지 반복한다).
+        for (const part of data) { await fh.writeFile(part); if (!stillWanted()) break; }
+      } else await fh.writeFile(data);
+      await fh.sync();
+    } finally { await fh.close(); }
+    try { await fs.promises.chmod(tmp, mode); } catch { /* */ }
+    if (!stillWanted()) { await drop(); return false; }
+    await fs.promises.rename(tmp, file);
+    try { const d = await fs.promises.open(dir, 'r'); try { await d.sync(); } finally { await d.close(); } } catch { /* */ }
+    return true;
+  } catch (e) {
+    await drop();
+    throw e;
+  } finally { onTmp?.(null); }
+}
+
+/**
+ * atomicWriteFileAsync 가 쓰는 도중 프로세스가 끝나(강제 종료 · 정전) 남긴 임시 파일을 치운다 — **다른 프로세스(pid)의 것만**(이 프로세스의 진행 중 쓰기는
+ * 건드리지 않는다). 기동 때 그 파일을 쓰는 모듈이 한 번 부른다. 지운 개수를 돌려준다(디렉터리가 없으면 0).
+ * v3.80 반증(관찰): 컨테이너처럼 PID 가 기동마다 같으면 앞 프로세스가 남긴 것도 '이 프로세스 것' 으로 보여 영영 남았다 — 같은 pid 라도 수정 시각이
+ *   이 프로세스 시작보다 앞서면(2초 여유 — 시계 · 파일 시스템 시각 단위) 앞 프로세스의 것이라 치운다.
+ * @param {string} file  본 파일 경로(같은 디렉터리의 `.<이름>.atmp-<pid>-…` 를 본다)
+ */
+export function sweepStaleAsyncTmp(file) {
+  const dir = path.dirname(file);
+  const pre = `.${path.basename(file)}${ASYNC_TMP_TAG}`;
+  let n = 0;
+  let names = [];
+  try { names = fs.readdirSync(dir); } catch { return 0; }
+  for (const name of names) {
+    if (!name.startsWith(pre)) continue;
+    const pid = Number(name.slice(pre.length).split('-')[0]);
+    if (pid === process.pid) {
+      let mt = Infinity;
+      try { mt = fs.statSync(path.join(dir, name)).mtimeMs; } catch { continue; }
+      if (!(mt < Date.now() - process.uptime() * 1000 - 2000)) continue;   // 이 프로세스가 쓰는 중일 수 있다
+    }
+    try { fs.unlinkSync(path.join(dir, name)); n++; } catch { /* 이미 없음 */ }
+  }
+  return n;
 }
 
 /**
@@ -121,6 +211,11 @@ export function safeLoadText(reason, max = 200) {
   if (!raw) return '';
   return LOAD_UNSAFE_RE.test(raw) ? summarizeLoadReason(reason) : raw;
 }
+/** 반증 11h N2: 원문이 안전할 때만 그대로(아니면 '') — 파일 읽기가 아닌 곳(DB 적재 · 코드 결함)은 '보존본 파일을 직접 여세요' 요약이 틀린 말이라 호출부가 코드 · 이름으로 대신한다. */
+export function safeRawLoadText(reason, max = 200) {
+  const raw = loadReasonRaw(reason).slice(0, max);
+  return raw && !LOAD_UNSAFE_RE.test(raw) ? raw : '';
+}
 
 /**
  * 손상된 자격증명/설정 파일을 `<file>.corrupt.<ts>`로 보존한다(로드 시 JSON 파싱 실패 대응).
@@ -131,13 +226,42 @@ export function safeLoadText(reason, max = 200) {
  *   찍어 그 조각이 엣지 로그로 중앙에 당겨졌다. '파싱 실패' 문구와 파일 이름·보존본 이름은 그대로다(로그 분석 규칙·테스트가 그 문구를 본다).
  * @returns 보존에 성공하면 백업 경로, 아니면 null.
  */
+/**
+ * v3.25.1: 손상 보존본 이름 `<file>.corrupt.<ms>` — 같은 밀리초에 이미 있으면 다음 숫자로 비켜 간다(형식은 숫자 그대로).
+ *   예전에는 `Date.now()` 만 붙여, 같은 밀리초에 두 번 보존하면 renameSync 가 **앞 보존본을 덮어썼다**(빠른 CI 러너에서 재현 —
+ *   rebut105a A4 '새 손상본도 옮긴다 1 !== 2' 로 v3.23.2 첫 게시 실행이 멈췄다). 동기 코드라 확인 ~ rename 사이에 끼어드는 쓰기는 없다.
+ */
+export function corruptBackupPath(file, now = Date.now()) {
+  let ts = Math.floor(Number(now)) || 0;
+  for (let i = 0; i < 1000; i += 1, ts += 1) {
+    const p = `${file}.corrupt.${ts}`;
+    try { fs.lstatSync(p); } catch (e) { if (e?.code === 'ENOENT') return p; }
+  }
+  return `${file}.corrupt.${ts}`;
+}
+
+const _preserveFailLogged = new Set();   // 옮기기 실패를 이미 콘솔에 남긴 파일(125회차 F5 — 파일마다 한 번)
 export function preserveCorrupt(file, reason = '') {
   try {
     if (!fs.existsSync(file)) return null;
-    const bak = `${file}.corrupt.${Date.now()}`;
+    const bak = corruptBackupPath(file);
     fs.renameSync(file, bak);
     const why = summarizeLoadReason(reason);
     console.error(`[atomicWrite] ${path.basename(file)} 파싱 실패${why ? `(${why})` : ''} — 손상본을 ${path.basename(bak)}로 보존하고 빈 값으로 시작합니다. 자동 재저장이 덮어쓰기 전 수동 복구하세요.`);
     return bak;
-  } catch { return null; }
+  } catch (e) {
+    // 125회차 F5: 옮기기 실패(못 쓰는 폴더 · EBUSY · EPERM)가 무음이었다 — 손상본은 **그 자리에 그대로** 있는데 콘솔 · 화면 어디에도 없어
+    //   운영자는 없는 보존본(.corrupt.*)을 찾았다(재현: 서비스 계정이 못 쓰는 폴더 — 원본 남음 · 보존본 0개 · 콘솔 0줄). 파일마다 한 번만 남긴다
+    //   (로드할 때마다 다시 시도하는 호출부가 콘솔을 채우지 않게). 반환값(null)은 그대로다.
+    try {
+      const key = String(file);
+      if (!_preserveFailLogged.has(key)) {
+        if (_preserveFailLogged.size >= 200) _preserveFailLogged.clear();
+        _preserveFailLogged.add(key);
+        const code = typeof e?.code === 'string' && /^E[A-Z0-9_]{2,31}$/.test(e.code) ? e.code : '사유 미상';
+        console.error(`[atomicWrite] ${path.basename(key)} 파싱 실패 — 손상본을 보존본(.corrupt.*)으로 옮기지 못했습니다(${code}). 손상본은 그 자리에 그대로 있습니다 — 저장하면 보존본 없이 덮어쓰니 먼저 수동으로 복사해 두세요.`);
+      }
+    } catch { /* 콘솔 실패는 무시 */ }
+    return null;
+  }
 }

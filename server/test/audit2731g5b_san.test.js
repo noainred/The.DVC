@@ -9,7 +9,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'audit2731g5b-san-'));
+// v3.18.8: 이 파일이 만든 임시 폴더는 시험이 끝나면 지운다(지우지 않아 전량 실행마다 /tmp 에 쌓였다 — tmpCleanup3188 이 고정).
+//   exit 에서 한 번 더 지운다 — 모듈의 종료 flush(util/exitFlush.js)가 뒤늦게 다시 만든 폴더(수 MB 실측)까지.
+const TMP_DIRS = [];
+const tmpDir = (prefix) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), prefix)); TMP_DIRS.push(d); return d; };
+const rmTmpDirs = () => { for (const d of TMP_DIRS) { try { fs.rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다(늦게 flush 되는 기록기와의 경합 — exit 에서 한 번 더) */ } } };
+test.after(() => { rmTmpDirs(); process.once('exit', () => { try { rmTmpDirs(); } catch { /* 종료 중 */ } }); });
+
+const DIR = tmpDir('audit2731g5b-san-');
 process.env.CONFIG_DIR = DIR;
 process.env.TEMP_DB_PATH = path.join(DIR, 'host-temp.db');
 process.env.IDRAC_DB_PATH = path.join(DIR, 'idrac-power.db');
@@ -94,6 +101,10 @@ test('A6-05 ② 목록이 쓰는 객체 값(authStopped·credFp)은 남는다', 
 test('A6-05 ③ 같은 내용이면 같은 ETag(304) · 수집되면 곧바로 새 값(낡은 기억 금지) · 역할마다 다른 판본', async () => {
   // 데모 시드의 포트 정보 적재(백필)가 끝나야 응답의 demo 상태가 멈춘다 — 그 전에는 내용이 실제로 바뀌는 중이다.
   await (await import('../src/mock/demo/sanswitch.js')).sanDemoBackfillDone();
+  // 앞 시험(②)의 putSnapshot 이 남긴 저장 대기(데모 2초 타이머)도 먼저 끝낸다 — 응답의 poller.snapshotSave(대기 · 저장 횟수 · 시각)는 실제 내용이라
+  //   그 저장이 아래 요청들 사이에 끝나면 ETag 가 바뀐다(v3.82 CI 실패 — 백필 대기가 길어 2초 타이머가 b 와 조건부 요청 사이에 떨어졌다. 그 사이에 저장을 끼우면 재현).
+  await sanStore.flushSnapshotsAsync();
+  assert.equal(sanStore.snapshotStoreStatus().pending, false, '저장 대기 없음(시험의 전제)');
   const a = await get(admin.base, '/api/tools/sanswitch');
   const b = await get(admin.base, '/api/tools/sanswitch');
   assert.equal(a.etag, b.etag, '내용이 같으면 같은 ETag');

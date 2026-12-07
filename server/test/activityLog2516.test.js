@@ -13,13 +13,20 @@
  *    대상이 아니다. 여기서 원본을 보존하면 쓸모없는 파일만 쌓인다).
  *  · 스토리지·SAN 두 도메인이 **같은 팩토리**를 쓴다(복제 금지 — 로그 포맷이 갈라지지 않게).
  */
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'actlog-'));
+// v3.18.8: 이 파일이 만든 임시 폴더는 시험이 끝나면 지운다(지우지 않아 전량 실행마다 /tmp 에 쌓였다 — tmpCleanup3188 이 고정).
+//   exit 에서 한 번 더 지운다 — 모듈의 종료 flush(util/exitFlush.js)가 뒤늦게 다시 만든 폴더(수 MB 실측)까지.
+const TMP_DIRS = [];
+const tmpDir = (prefix) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), prefix)); TMP_DIRS.push(d); return d; };
+const rmTmpDirs = () => { for (const d of TMP_DIRS) { try { fs.rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다(늦게 flush 되는 기록기와의 경합 — exit 에서 한 번 더) */ } } };
+after(() => { rmTmpDirs(); process.once('exit', () => { try { rmTmpDirs(); } catch { /* 종료 중 */ } }); });
+
+const dir = tmpDir('actlog-');
 process.env.CONFIG_DIR = dir;
 
 const { createActivityLog } = await import('../src/util/activityLog.js');
@@ -60,7 +67,7 @@ test('오류 문구는 300자에서 자른다(로그 비대 방지)', () => {
   assert.equal(log.listActivity()[0].error.length, 300);
 });
 
-test('링버퍼 상한 — 오래된 것부터 폐기하고 파일도 상한을 넘지 않는다', () => {
+test('링버퍼 상한 — 오래된 것부터 폐기하고 파일도 상한을 넘지 않는다', async () => {
   // ⚠ 팩토리에 **하한 50** 이 있다(`Math.max(50, …)`) — 너무 작은 버퍼는 진단에 쓸모가 없어
   //   원본 스토리지 모듈이 의도적으로 둔 가드다. 그래서 상한 검증은 50 초과 값으로 한다
   //   (max:5 로 테스트하면 50 이 적용돼 '상한이 안 먹는다' 고 오판한다 — 실제로 그랬다).
@@ -71,13 +78,15 @@ test('링버퍼 상한 — 오래된 것부터 폐기하고 파일도 상한을 
   assert.equal(list.length, N, `상한 ${N} 을 넘겼다 — 실제 ${list.length}`);
   assert.equal(list[0].deviceId, `d${N + 6}`, '최신이 앞');
   assert.equal(list[N - 1].deviceId, 'd7', '오래된 것부터 폐기');
+  assert.equal(await (await import('../src/util/queuedWrite.js')).queuedIdle(), true);   // v3.80 3차: 대기열 원자 쓰기(스레드 풀) — 줄이 빈 뒤 파일을 본다
   const onDisk = JSON.parse(fs.readFileSync(path.join(dir, 'ring.json'), 'utf8'));
   assert.equal(onDisk.length, N, '파일도 상한 안이어야 한다(무한 증가 방지)');
 });
 
-test('파일 권한 0600 — 오류 문구에 내부 host/경로가 들어간다', () => {
+test('파일 권한 0600 — 오류 문구에 내부 host/경로가 들어간다', async () => {
   const log = mk({ fileName: 'perm.json' }); log._resetForTest();
   log.recordActivity({ deviceId: 'a', ok: true });
+  assert.equal(await (await import('../src/util/queuedWrite.js')).queuedIdle(), true);
   const mode = fs.statSync(path.join(dir, 'perm.json')).mode & 0o777;
   assert.equal(mode, 0o600, `모드 ${mode.toString(8)}`);
 });

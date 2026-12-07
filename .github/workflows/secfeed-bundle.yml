@@ -1,0 +1,214 @@
+name: secfeed-bundle
+
+# 보안 자료 꾸러미(v3.79 · 설계 docs/design/secfeed-bundle/README.md) — 공개 출처(CISA KEV · endoflife.date · LOLRMM)를 받아 꾸러미 하나로 만들고,
+# **전용 키**(SECFEED_SIGNING_KEY — 포탈 릴리스 키가 아니다)로 manifest 에 서명해 릴리스 태그 'secfeed-bundle' 에 올린다.
+# 포탈(중앙)은 형식 판별 포인터 secfeed-v1.json 을 읽고 서명 · 해시 · 형식이 맞는 판만 받는다(파일로 가져오기도 같은 검증).
+#
+# 잡을 나눈다(§9 S-01 — 되돌리지 말 것):
+#   build   : 인터넷에서 받기 · 해석 — 비밀 값 없음 · 저장소 읽기만 · 의존성 설치 없음(node 내장만). 산출물(자료 파일)만 넘긴다.
+#   publish : 새로 체크아웃한 코드로 그 자료를 **받는 쪽 검증기로 다시 읽은 뒤** 서명 · 게시. 이 잡만 키와 쓰기 권한을 갖는다.
+#             키는 Environment 'secfeed-publish' 의 비밀이다(배포 브랜치 규칙 = main 만 — 저장소 비밀은 어느 브랜치의 워크플로든 읽는다 · 점검 A1-02).
+#             서명 스크립트가 판(이 실행 번호 · 오늘/어제)과 만든 시각 · 거부 목록을 다시 대조한다(A1-01 · A2-07).
+# 수동 실행 입력(workflow_dispatch — run 안에 `${{ }}` 로 넣지 않고 env 로 넘긴다 · build.mjs readCiInputs 가 앵커 정규식으로 검사):
+#   allow_no_prev  : 직전 판을 못 읽어도(404 가 아닌 실패 · 검증 실패) 만든다 — 기준 비교 · 물려받기 · 새 이름 확인이 꺼진 판이 된다(A1-04).
+#   accept_sources : 쉼표로 이은 출처 id — 그 출처의 큰 변화(급증 · 급감 · 핵심 칸 결측)만 받아들인다(A2-03 · A2-05).
+#                    새 실행 파일 이름은 받아들이지 않는다 — packaging/secfeed-bundle/allow-names.txt(PR)로만(반증 P3).
+# 두 잡 모두 릴리스 자산 목록을 먼저 읽는다 — 포인터가 없는데 지난 판 자산이 있으면 '첫 게시' 가 아니다(반증 P1).
+# 서명 잡은 직전 판을 스스로 받아 새 이름 · 수량 · 기준값을 다시 대조한다(반증 P3 — 받기 잡만 집행하면 신뢰 경계 밖).
+# 실행:
+#   schedule(하루 1회) · workflow_dispatch(main): build + publish
+#   pull_request(이 파일 · 만들기 · 검증 코드가 바뀔 때): build 만(게시하지 않는다 — 출처에 닿는지 · 형식이 맞는지 확인)
+
+on:
+  schedule:
+    - cron: '17 21 * * *'   # 매일 21:17 UTC = 06:17 KST
+  workflow_dispatch:
+    inputs:
+      allow_no_prev:
+        description: '직전 판을 못 읽어도 만든다(기준 · 물려받기 없는 판 — 확인한 뒤에만)'
+        type: boolean
+        default: false
+      accept_sources:
+        description: '큰 변화 · 새 이름을 받아들일 출처 id(쉼표 — 예: lolrmm,eol-rhel). 비우면 없음'
+        type: string
+        default: ''
+  pull_request:
+    paths:
+      - 'packaging/secfeed-bundle/**'
+      - 'scripts/secfeed-bundle-sign.mjs'
+      - 'scripts/secfeed-keygen.mjs'
+      - 'server/src/upgrade/signatureCore.js'
+      - 'server/src/secfeed/bundleDoc.js'
+      - 'server/src/secfeed/trust.js'
+      - 'server/src/secfeed/secfeed-signing-keys.json'
+      - '.github/workflows/secfeed-bundle.yml'
+
+permissions: {}
+
+env:
+  NODE_VERSION: '22.23.5'
+  BUNDLE_TAG: secfeed-bundle
+  KEEP: '14'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node ${{ env.NODE_VERSION }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: List release assets (read only — pointer-loss check)
+        id: assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -u
+          # 릴리스 자산 목록 — 포인터 404 가 '첫 게시' 인지 '포인터가 지워짐(--clobber 중 실패)' 인지 가른다(반증 P1). 못 읽음 ≠ 없음.
+          if gh api "repos/$GITHUB_REPOSITORY/releases/tags/$BUNDLE_TAG" --jq '.assets[].name' > release-assets.txt 2> assets-err.txt; then
+            echo "state=listed" >> "$GITHUB_OUTPUT"
+          elif grep -q 'HTTP 404' assets-err.txt; then
+            : > release-assets.txt; echo "state=no-release" >> "$GITHUB_OUTPUT"
+          else
+            : > release-assets.txt; echo "state=error" >> "$GITHUB_OUTPUT"
+            echo "::warning::릴리스 자산 목록을 읽지 못했습니다 — 포인터가 없으면 첫 게시로 보지 않습니다"
+          fi
+
+      - name: Build bundle (fetch only — no secrets)
+        env:
+          # 수동 실행 입력은 env 로만(스크립트 주입 방지) — 예약 · PR 실행에서는 빈 값
+          SECFEED_ALLOW_NO_PREV: ${{ inputs.allow_no_prev }}
+          SECFEED_ACCEPT_SOURCES: ${{ inputs.accept_sources }}
+          SECFEED_RELEASE_ASSETS_STATE: ${{ steps.assets.outputs.state }}
+          SECFEED_RELEASE_ASSETS_FILE: release-assets.txt
+        run: |
+          node packaging/secfeed-bundle/build.mjs --out dist-secfeed --run "$GITHUB_RUN_NUMBER" \
+            --prev-base "https://github.com/$GITHUB_REPOSITORY/releases/download/${BUNDLE_TAG}"
+          ls -l dist-secfeed
+
+      - name: Upload bundle data
+        uses: actions/upload-artifact@v4
+        with:
+          name: secfeed-data
+          path: |
+            dist-secfeed/secfeed-*.json.gz
+            dist-secfeed/secfeed-NOTICE.txt
+            dist-secfeed/build-report.json
+          retention-days: 3
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # 서명 비밀은 이 Environment 에만 — 배포 브랜치 규칙(main 만)을 GitHub 가 집행한다(이 파일의 if 는 브랜치에서 고칠 수 있다 · 점검 A1-02)
+    environment: secfeed-publish
+    permissions:
+      contents: write
+    # 게시는 이벤트와 무관하게 하나씩 — 예약 실행과 수동 실행이 겹쳐 늦게 끝난 낮은 판이 포인터를 덮지 않게(§9 S-10)
+    concurrency:
+      group: secfeed-bundle-publish
+      cancel-in-progress: false
+    steps:
+      - name: Checkout (fresh — build 잡의 작업 폴더를 쓰지 않는다)
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node ${{ env.NODE_VERSION }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Download bundle data
+        uses: actions/download-artifact@v4
+        with:
+          name: secfeed-data
+          path: dist-secfeed
+
+      - name: List release assets (read only — pointer-loss check)
+        id: assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -u
+          # 릴리스 자산 목록 — 포인터 404 가 '첫 게시' 인지 '포인터가 지워짐(--clobber 중 실패)' 인지 가른다(반증 P1). 못 읽음 ≠ 없음.
+          if gh api "repos/$GITHUB_REPOSITORY/releases/tags/$BUNDLE_TAG" --jq '.assets[].name' > release-assets.txt 2> assets-err.txt; then
+            echo "state=listed" >> "$GITHUB_OUTPUT"
+          elif grep -q 'HTTP 404' assets-err.txt; then
+            : > release-assets.txt; echo "state=no-release" >> "$GITHUB_OUTPUT"
+          else
+            : > release-assets.txt; echo "state=error" >> "$GITHUB_OUTPUT"
+            echo "::warning::릴리스 자산 목록을 읽지 못했습니다 — 포인터가 없으면 첫 게시로 보지 않습니다"
+          fi
+
+      - name: Sign (dedicated key — not the portal release key)
+        env:
+          SECFEED_SIGNING_KEY: ${{ secrets.SECFEED_SIGNING_KEY }}
+          SECFEED_ALLOW_NO_PREV: ${{ inputs.allow_no_prev }}
+          SECFEED_ACCEPT_SOURCES: ${{ inputs.accept_sources }}
+          SECFEED_RELEASE_ASSETS_STATE: ${{ steps.assets.outputs.state }}
+          SECFEED_RELEASE_ASSETS_FILE: release-assets.txt
+        # 판 대조에 GITHUB_RUN_NUMBER(러너 기본 env)를 쓴다 — 받기 잡과 같은 실행이다. 직전 판도 스스로 받아 대조한다(반증 P3).
+        run: node scripts/secfeed-bundle-sign.mjs --dist dist-secfeed --prev-base "https://github.com/$GITHUB_REPOSITORY/releases/download/${BUNDLE_TAG}"
+
+      - name: Publish to release '${{ env.BUNDLE_TAG }}'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SECFEED_ALLOW_NO_PREV: ${{ inputs.allow_no_prev }}
+        run: |
+          set -euo pipefail
+          ptr=dist-secfeed/secfeed-v1.json
+          v=$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).version)' "$ptr")
+          gh release view "$BUNDLE_TAG" >/dev/null 2>&1 \
+            || gh release create "$BUNDLE_TAG" --title "Security data bundle (secfeed)" --latest=false \
+                 --notes "포탈이 쓰는 보안 자료 꾸러미(CISA KEV · endoflife.date · LOLRMM). secfeed-v1.json 이 최신 판을 가리킵니다. 서명: 꾸러미 전용 키. 출처 · 이용 조건: secfeed-NOTICE.txt."
+          # 지금 포인터보다 높은 판만 올린다(늦게 끝난 낮은 판이 포인터를 덮지 않게 — §9 S-10).
+          # 포인터 자산이 **있는지 먼저** 본다 — 있는데 받지 못하면(속도 제한 · 일시 오류) 높이를 확인할 수 없으니 게시하지 않는다(못 읽음 ≠ 없음 · 점검 A1-04)
+          gh release view "$BUNDLE_TAG" --json assets -q '.assets[].name' > cur-assets.txt
+          cur=""
+          if grep -qx 'secfeed-v1.json' cur-assets.txt; then
+            ok=0; for i in 1 2 3; do if gh release download "$BUNDLE_TAG" -p secfeed-v1.json -O cur-pointer.json --clobber; then ok=1; break; fi; sleep $((i*5)); done
+            [ "$ok" = 1 ] || { echo "::error::지금 포인터가 있는데 받지 못했습니다 — 판 높이를 확인할 수 없어 게시하지 않습니다"; exit 1; }
+            cur=$(node -e 'const v=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).version;if(typeof v!=="string"||!/^[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}$/.test(v))process.exit(3);console.log(v)' cur-pointer.json) \
+              || { echo "::error::지금 포인터의 판을 읽지 못했습니다 — 게시하지 않습니다"; exit 1; }
+          elif grep -qE '^secfeed-1\.[0-9]+\.[0-9]+\.(json\.gz|manifest\.json)$' cur-assets.txt; then
+            # 포인터는 없는데 이 형식 판(1 — 포인터 secfeed-v1.json 과 같은 판)의 지난 판 자산이 있다 — 포인터가 지워진 것(첫 게시가 아니다 · 반증 P1).
+            # 다른 형식 판의 자산은 세지 않는다(형식 판을 올린 첫 게시가 막히지 않게 · 반증 2회차 Q4). 높이를 확인할 수 없다.
+            if [ "${SECFEED_ALLOW_NO_PREV:-}" = "true" ]; then
+              echo "::warning::포인터가 없는데 지난 판 자산이 있습니다 — allow_no_prev 로 높이 확인 없이 게시합니다"
+            else
+              echo "::error::포인터가 없는데 지난 판 자산이 있습니다(포인터가 지워졌을 수 있음) — 첫 게시로 보지 않고 멈춥니다(확인 뒤 allow_no_prev)"; exit 1
+            fi
+          fi
+          if [ -n "$cur" ]; then
+            higher=$(node -e 'const [a,b]=process.argv.slice(1).map(s=>s.split(".").map(Number));for(let i=0;i<3;i++){if(a[i]!==b[i]){console.log(a[i]>b[i]?"yes":"no");process.exit(0)}}console.log("no")' "$v" "$cur")
+            if [ "$higher" != "yes" ]; then echo "::error::새 판($v)이 지금 포인터($cur)보다 높지 않습니다 — 게시하지 않습니다"; exit 1; fi
+          fi
+          # 본체 → manifest → 고지를 먼저, 포인터는 마지막에(포인터가 아직 없는 판을 가리키지 않게)
+          for f in "dist-secfeed/secfeed-$v.json.gz" "dist-secfeed/secfeed-$v.manifest.json" "dist-secfeed/secfeed-NOTICE.txt"; do
+            ok=0; for i in 1 2 3; do if gh release upload "$BUNDLE_TAG" "$f" --clobber; then ok=1; break; fi; sleep $((i*5)); done
+            [ "$ok" = 1 ] || { echo "::error::업로드 실패: $f"; exit 1; }
+          done
+          # 포인터도 재시도(--clobber 가 지우고 올리는 사이 실패하면 포인터가 없어질 수 있다 — 끝내 실패하면 빨갛게)
+          ok=0; for i in 1 2 3 4; do if gh release upload "$BUNDLE_TAG" "$ptr" --clobber; then ok=1; break; fi; sleep $((i*5)); done
+          [ "$ok" = 1 ] || { echo "::error::포인터 업로드 실패 — 릴리스에 secfeed-v1.json 이 있는지 바로 확인하세요(없으면 포탈이 받지 못합니다)"; exit 1; }
+          # 오래된 판 정리(최근 $KEEP 개 판만)
+          gh release view "$BUNDLE_TAG" --json assets -q '.assets[].name' > assets.txt
+          grep -E '^secfeed-[0-9]+\.[0-9]+\.[0-9]+\.json\.gz$' assets.txt | sed -E 's/^secfeed-(.*)\.json\.gz$/\1/' | sort -t. -k1,1nr -k2,2nr -k3,3nr | tail -n +$((KEEP+1)) > old.txt || true
+          while read -r ov; do
+            [ -n "$ov" ] || continue
+            for n in "secfeed-$ov.json.gz" "secfeed-$ov.manifest.json"; do gh release delete-asset "$BUNDLE_TAG" "$n" -y || true; done
+          done < old.txt
+          echo "게시: secfeed $v (정리: $(wc -l < old.txt)개 판)"

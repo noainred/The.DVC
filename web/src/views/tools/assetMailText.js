@@ -12,6 +12,7 @@ export const SKIP_TEXT = Object.freeze({
   'rate-limit': '시간당 메일 한도 때문에 일부를 보내지 못했습니다(설정 › 메일 발송의 시간당 한도).',
   oversize: '파일이 메일 첨부 상한보다 커서 뺐습니다.',
   'build-failed': '일부 법인의 파일을 만들지 못했습니다.',
+  initial: '포탈이 막 시작해 첫 수집이 끝나지 않아 보내지 않았습니다(빈 목록을 보내지 않음).',
 });
 export const MISSED_TEXT = Object.freeze({
   down: '포탈이 꺼져 있던 동안의 회차(몰아서 보내지 않음)',

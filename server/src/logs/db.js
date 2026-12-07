@@ -13,11 +13,11 @@ import fs from 'node:fs';
 import { atomicWriteFileSync } from '../util/atomicWrite.js';   // v2.741(LEFT-13): NDJSON 폴백 재기록은 tmp → rename
 import path from 'node:path';
 import { config } from '../config.js';
-import { loadLogSettings } from './settings.js';
+import { loadLogSettings, logSettingsUnknown } from './settings.js';
 import { openSqlite, retryOnLock } from '../util/sqliteOpen.js';
 import { chunkedDelete, nextAdaptiveChunk, PRUNE_CHUNK_ROWS } from '../util/chunkedPrune.js';
 import { TRACKED_TYPES, TRACKED_SQL, OPS_TYPES, OPS_SQL } from '../vmchanges/eventDetail.js'; // v2.702(A7·A8): 이동·구성 변경·권한 이벤트 상세
-import { createYielder } from '../util/timeSlice.js';
+import { createYielder, runSlicedTxn } from '../util/timeSlice.js';
 import { numOrNull } from '../util/numOrNull.js';   // v2.744(회귀 검토 GE-R1): 마지막 시각을 못 읽으면 null(0 = 1970 이 아니다)
 import { LOGIN_FAIL_SQL, isLoginFailRow } from './loginFailPattern.js'; // v2.673: 로그인 실패 후보 조건(정규식과 같은 뜻 — 단일 소스)   // v2.599 DB2599-02: 첫 open 잠금 → 기다렸다 재시도(NDJSON 폴백 래치 금지)
 
@@ -96,6 +96,8 @@ export const COUNT_CAP = 10_000;
 const capOf = (cap) => { const n = Math.trunc(Number(cap)); return Number.isFinite(n) && n >= 1 ? Math.min(n, 1_000_000) : COUNT_CAP; };
 /** v2.607 DB2607-03: LIKE 패턴 이스케이프(\ % _) — ESCAPE '\' 와 짝이다. */
 export const likeEscape = (q) => String(q).replace(/[\\%_]/g, (c) => `\\${c}`);
+/** v3.80: insertManyAsync 의 안전 지점 간격(행) — 트랜잭션 크기는 시간(yieldMs)이 정하고 이것은 자를 수 있는 자리의 촘촘함이다. */
+export const SAFE_PART_ROWS = 100;
 /**
  * v2.732(점검 2회차 B6-01): 적재를 조각 트랜잭션으로 나눌 때의 **안전한 자르기 지점**(순수 — 테스트가 성질을 고정한다).
  *
@@ -257,6 +259,8 @@ function initSqlite() {
       finally { invalidateMeta(); }
     };
     const powerStmt = db.prepare("SELECT entity, type, MAX(ts) AS ts FROM events WHERE vcenterId=? AND type IN ('VmPoweredOffEvent','VmPoweredOnEvent') GROUP BY entity, type"); // idx_events_power
+    // v3.39.0 전원 달력: 한 VM(이름)의 전원 이벤트 — 같은 부분 인덱스(idx_events_power)를 타도록 같은 IN 리터럴 · 상한.
+    const powerOfStmt = db.prepare("SELECT type, ts, user FROM events WHERE vcenterId=? AND type IN ('VmPoweredOffEvent','VmPoweredOnEvent') AND entity=? AND ts>=? AND ts<=? ORDER BY ts DESC LIMIT 5000");   // 상한에 걸리면 최근 것을 남긴다(호출부가 시간순으로 다시 정렬)
     const build = (where, params) => ({ where, params });
     function filterSql(f) {
       const w = []; const p = [];
@@ -297,14 +301,19 @@ function initSqlite() {
       if (typeof f.entity === 'string' && f.entity) { w.push('entity=?'); p.push(f.entity); }
       return { w, p };
     }
-    // 행 [a, b) 를 한 트랜잭션으로(동기) — insertMany(한 번에 전부)와 insertManyAsync(조각)가 같은 본문을 쓴다.
+    // 행 [a, b) 를 지금 열린 트랜잭션에 넣는다 — insertMany(insertRange 한 트랜잭션)와 insertManyAsync(조각 트랜잭션)가 같은 본문을 쓴다.
     // v2.766(점검 R1-A2-02): 실제로 들어간 행 수(changes 합)를 돌려준다 — INSERT OR IGNORE 가 버린 중복은 세지 않는다.
     //   폴러가 건넨 행 수로 '저장' 을 세서 새 이벤트 0 인 주기도 'N건 장기 보관' 이라 말했고, 중복만 읽은 상한 주기가 stalled 로 잡히지 않았다.
+    const insertRows = (rows, a, b) => {
+      let inserted = 0;
+      for (let i = a; i < b; i++) { const r = rows[i]; inserted += Number(ins.run(r.vcenterId, r.key || `${r.ts}:${(r.message || '').slice(0, 40)}`, r.ts, r.severity, r.type, r.user, r.entity, r.message, typeof r.detail === 'string' ? r.detail : null)?.changes || 0); }
+      return inserted;
+    };
     const insertRange = (rows, a, b) => {
       let inserted = 0;
       db.exec('BEGIN');
       try {
-        for (let i = a; i < b; i++) { const r = rows[i]; inserted += Number(ins.run(r.vcenterId, r.key || `${r.ts}:${(r.message || '').slice(0, 40)}`, r.ts, r.severity, r.type, r.user, r.entity, r.message, typeof r.detail === 'string' ? r.detail : null)?.changes || 0); }
+        inserted = insertRows(rows, a, b);
         db.exec('COMMIT');
       } catch (e) { try { db.exec('ROLLBACK'); } catch { /* */ } throw e; }
       return inserted;
@@ -321,18 +330,24 @@ function initSqlite() {
        * 연 채 양보하면 같은 연결의 다른 BEGIN 이 실패한다). 조각 하나가 실패하면 그 조각만 되돌리고 던진다 — 앞 조각은 이미 들어가
        * 있고, 안전 지점이라 다음 수집이 나머지를 다시 읽는다.
        * v2.766(R1-A2-02): inserted = 실제로 들어간 행 수(중복 제외 — insertRange 합).
+       * v3.80(2026-12-05 7분 측정 p1 — 기동 41초 162~200ms 멈춤 귀속): 조각이 **행 수(1,000)** 기준이라 큰 DB(데모 91일)에서는 조각 하나가
+       *   약 80ms(색인 B-tree 가 깊다 — 빈 DB 는 20ms 실측)였고, 첫 조각 앞에는 양보가 없어 앞 단계(전용 DB 적재 · 합성)와 한 덩어리였다.
+       *   이제 안전 지점은 SAFE_PART_ROWS 행 단위로 잘게 잡고, 그 조각들을 **시간 기준**(yieldMs — runSlicedTxn)으로 한 트랜잭션에 모은다 —
+       *   트랜잭션 하나는 yieldMs 또는 chunkRows 행(먼저 닿는 쪽)에서 끝나고 COMMIT 뒤에만 양보한다. 실패하면 그 트랜잭션만 되돌리고 던진다(예전과 같다).
+       *   chunks = 트랜잭션 수. 개수는 COMMIT 된 트랜잭션만 센다(onCommit).
        * @returns {Promise<{chunks:number, inserted:number}>}
        */
       insertManyAsync: async (rows, { chunkRows = 1000, yieldMs = 15 } = {}) => {
         const list = Array.isArray(rows) ? rows : [];
-        const parts = tsSafeChunks(list, chunkRows);
-        const maybeYield = createYielder(yieldMs);
-        let inserted = 0;
-        for (let k = 0; k < parts.length; k++) {
-          if (k) await maybeYield();
-          inserted += insertRange(list, parts[k][0], parts[k][1]);
-        }
-        return { chunks: parts.length, inserted };
+        const lim = Math.trunc(Number(chunkRows));
+        const per = Number.isFinite(lim) && lim >= 1 ? lim : 1000;
+        const partRows = Math.min(per, SAFE_PART_ROWS);
+        const parts = tsSafeChunks(list, partRows);
+        let inserted = 0; let pend = 0;
+        const r = await runSlicedTxn(db, parts, (p) => { pend += insertRows(list, p[0], p[1]); },
+          { sliceMs: yieldMs, maxItems: Math.max(1, Math.floor(per / partRows)), onCommit: () => { inserted += pend; pend = 0; } });
+        if (!r.ok) throw r.error;
+        return { chunks: r.chunks, inserted };
       },
       // v2.782(F-I1): opts.maxTs(유한한 수)를 주면 그 시각 이하의 MAX. 없거나 수가 아니면 예전 그대로(원본 MAX — 화면·다른 호출부).
       lastTs: (vc, opts) => {
@@ -341,6 +356,7 @@ function initSqlite() {
       },
       firstTs: (vc) => { const v = firstTsStmt.get(vc)?.mn; return Number.isFinite(Number(v)) && v != null ? Number(v) : 0; },
       lastPowerEvents: (vc) => powerStmt.all(String(vc)),   // v2.483: [{entity,type,ts}]
+      powerEventsOf: (vc, entity, fromTs, toTs) => powerOfStmt.all(String(vc), String(entity), Number(fromTs) || 0, Number(toTs) || 0),   // v3.39.0: [{type,ts,user}]
       /**
        * v2.702(A7·A8): 이동·구성 변경·권한 이벤트 — 부분 인덱스(idx_events_tracked)를 타도록 같은 IN 리터럴을 쓴다.
        * f: { vcenterIds:[]|null, since, entity?, types?:[] } · 반환은 최신 먼저, 상한 limit(+1 행으로 잘림 판정).
@@ -364,6 +380,48 @@ function initSqlite() {
        *   (createYielder), 상한에 닿으면 멈춘다. 조각은 ts 로 겹치지 않으므로 순서·내용은 한 문장 판과 같다(테스트가 deepStrictEqual 로 대조).
        *   since 가 없거나 entity 조회(전용 인덱스 — 행이 적다)면 한 문장 판 그대로.
        */
+      /**
+       * v2.932(문서 후보 — 구성 변경 이력 보고서가 최신 2만 행만 읽어 '7일' 이 짧아지던 것): 추적 이벤트를 **최신 조각부터 흘려보낸다**(모으지 않는다).
+       *   호출부가 조각마다 바로 센다(메모리는 집계만). 조각 길이는 창의 1/500 이상 · 1시간 이상(조각 수 상한) · 조각 사이 시간 기준 양보.
+       *   한 조각이 한 문장 상한(50,000)에 닿거나 전체 상한(maxRows)에 닿으면 거기서 멈추고 truncated — 그때 `coveredSince`(읽은 가장 오래된 시각)보다
+       *   새 행은 빠짐없이 읽었다(조각 안은 최신 먼저). 맨 위 조각은 위가 열려 있다(vCenter 시계가 앞선 이벤트도 — trackedEventsAsync 와 같다).
+       * @returns {Promise<{ rows:number, truncated:boolean, coveredSince:number|null }>}
+       */
+      trackedEventsEach: async (f = {}, onRows, { maxRows = 300_000, now = Date.now(), yieldMs = 15 } = {}) => {
+        const CAP = 50_000;
+        const b = trackedBase(f);
+        if (!b) return { rows: 0, truncated: false, coveredSince: null };
+        if (!Number.isFinite(f.since) || b.byEntity) {
+          const rows = api.trackedEvents(f, Math.min(maxRows + 1, CAP));
+          const truncated = rows.length > maxRows;
+          if (truncated) rows.length = maxRows;
+          if (rows.length) await onRows(rows);
+          return { rows: rows.length, truncated, coveredSince: truncated && rows.length ? rows[rows.length - 1].ts : null };
+        }
+        const span = Math.max(0, now - f.since);
+        const step = Math.max(3_600_000, Math.ceil(span / 500));
+        const sel = 'SELECT vcenterId,ts,type,user,entity,message,detail FROM events INDEXED BY idx_events_tracked WHERE';
+        const topSt = db.prepare(`${sel} ${[...b.w, 'ts>=?'].join(' AND ')} ORDER BY ts DESC, rowid DESC LIMIT ?`);
+        const lowSt = db.prepare(`${sel} ${[...b.w, 'ts>=?', 'ts<?'].join(' AND ')} ORDER BY ts DESC, rowid DESC LIMIT ?`);
+        const maybeYield = createYielder(yieldMs);
+        let read = 0; let truncated = false; let coveredSince = null;
+        let lo = Math.max(f.since, now - step);
+        let hiExcl = null;   // null = 맨 위(열린) 조각
+        for (;;) {
+          const lim = Math.min(CAP, maxRows - read + 1);
+          let rows = hiExcl == null ? topSt.all(...b.p, lo, lim) : lowSt.all(...b.p, lo, hiExcl, lim);
+          const full = rows.length >= CAP;
+          if (read + rows.length > maxRows) { rows = rows.slice(0, maxRows - read); truncated = true; }
+          if (full) truncated = true;
+          if (rows.length) { read += rows.length; await onRows(rows); }
+          if (truncated) { coveredSince = rows.length ? rows[rows.length - 1].ts : lo; break; }
+          if (lo <= f.since) break;
+          hiExcl = lo;
+          lo = Math.max(f.since, hiExcl - step);
+          await maybeYield();
+        }
+        return { rows: read, truncated, coveredSince };
+      },
       trackedEventsAsync: async (f = {}, limit = 5000, { sliceMs = 86_400_000, now = Date.now(), yieldMs = 15 } = {}) => {
         const lim = clampPage(limit, 0)[0];
         if (!Number.isFinite(f.since)) return api.trackedEvents(f, limit);
@@ -765,6 +823,15 @@ function initJson() {
       .map((r) => ({ vcenterId: r.vcenterId, ts: r.ts, type: r.type, user: r.user, entity: r.entity, message: r.message, detail: r.detail ?? null })),
     opsEventsAsync: async (f = {}, limit = 5000) => api.opsEvents(f, limit),   // v2.719(S1-04): SQLite 판과 같은 API
     trackedEventsAsync: async (f = {}, limit = 5000) => api.trackedEvents(f, limit),   // v2.727(F-01): SQLite 판과 같은 API
+    // v2.932: SQLite 판과 같은 API — 폴백은 메모리 배열이라 한 번에(상한 + 1 로 잘림을 안다)
+    trackedEventsEach: async (f = {}, onRows, { maxRows = 300_000 } = {}) => {
+      const rows = api.trackedEvents(f, Math.min(maxRows + 1, 50_000));
+      const truncated = rows.length > maxRows;
+      if (truncated) rows.length = maxRows;
+      if (rows.length) await onRows(rows);
+      return { rows: rows.length, truncated, coveredSince: truncated && rows.length ? rows[rows.length - 1].ts : null };
+    },
+    powerEventsOf: (vc, entity, fromTs, toTs) => rows.filter((r) => r.vcenterId === vc && r.entity === entity && (r.type === 'VmPoweredOffEvent' || r.type === 'VmPoweredOnEvent') && r.ts >= fromTs && r.ts <= toTs).sort((a, b) => b.ts - a.ts).slice(0, 5000).map((r) => ({ type: r.type, ts: r.ts, user: r.user || '' })),
     lastPowerEvents: (vc) => { const m = new Map(); for (const r of rows) { if (r.vcenterId !== vc || (r.type !== 'VmPoweredOffEvent' && r.type !== 'VmPoweredOnEvent')) continue; const k = `${r.entity}|${r.type}`; if (!m.has(k) || m.get(k).ts < r.ts) m.set(k, { entity: r.entity, type: r.type, ts: r.ts }); } return [...m.values()]; },
     query: (f = {}, limit = 200, offset = 0) => rows.filter((r) => match(r, f)).sort((a, b) => b.ts - a.ts).slice(...((a) => [a[1], a[1] + a[0]])(clampPage(limit, offset))),
     queryAsync: async (f = {}, limit = 200) => api.query(f, limit, 0),   // v2.732(B6-03): SQLite 판과 같은 API
@@ -802,9 +869,23 @@ function initJson() {
   function rewrite() { try { atomicWriteFileSync(file, rows.map((r) => JSON.stringify(r)).join('\n') + '\n', { mode: 0o600 }); } catch (e) { console.warn(`[vclogs] NDJSON 폴백 재기록 실패(메모리는 정리됨 — 다음 정리 때 다시 씁니다): ${e.message}`); } }
 }
 
+/*
+ * 96회차 R1(92회차 F3 의 덜 고침 — 재현): 로그 보관 설정 파일을 못 읽는 동안(logSettingsUnknown) 저장 위치를 모른다 — 폴러는 건너뛰지만
+ *   다른 읽기 소비처(상태 · 조회 · 재부팅 · VM 변경 · Veeam 스냅샷 요약 …)가 부른 getLogsDb 는 **기본 위치**(CONFIG_DIR) DB 를 열어 캐시했고,
+ *   설정이 다시 읽혀(저장 위치를 따로 지정한 현장) 폴러가 돌아와도 그 캐시된 기본 위치 DB 에 이어 썼다(관리자가 고른 디스크가 아닌 곳 · 이력이 둘로 갈림 ·
+ *   재시작이나 경로 저장 전까지). 이제 '모름' 동안 연 핸들을 표시해 두고, 설정이 읽히면 경로를 대조해 다르면 닫고 지정 위치로 다시 연다.
+ */
+let _openedUnknown = false;
 export async function getLogsDb() {
+  if (_openedUnknown && !logSettingsUnknown()) {
+    if (impl && impl.path && impl.path !== dbPath()) resetLogsDb();   // 저장 위치가 다르다 — 지정 위치로 다시 연다
+    _openedUnknown = false;
+  }
   if (impl) return impl;
-  if (!ready) ready = retryOnLock(initSqlite, { tag: 'vclogs' }).catch((err) => { console.warn(`[vclogs] node:sqlite 불가(${err.code || err.message}); NDJSON 폴백.`); return initJson(); });
+  if (!ready) {
+    _openedUnknown = logSettingsUnknown();
+    ready = retryOnLock(initSqlite, { tag: 'vclogs' }).catch((err) => { console.warn(`[vclogs] node:sqlite 불가(${err.code || err.message}); NDJSON 폴백.`); return initJson(); });
+  }
   impl = await ready;
   return impl;
 }

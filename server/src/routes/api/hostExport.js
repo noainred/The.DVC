@@ -22,6 +22,7 @@ import { fileStamp, DAY_OFFSET_MIN } from '../../util/dayKey.js';
 import { tzName } from '../../vcenter/vmExportCatalog.js';
 import { buildHostExport, clusterChoices, clusterKeys, HOST_EXPORT_PARTS, HOSTS_MAX } from '../../vcenter/hostExport.js';
 import { renderHostExportWorkbook, XLSX_MIME } from '../../vcenter/hostExportXlsx.js';
+import { rebootVerdictsByHost } from '../../hostcfg/reboots.js';   // 호스트별 판정(화면 상한 없이 — /hosts/checks 와 한 벌)
 import { listRegistry } from '../../idrac/registry.js';
 import { allRemoteServers } from '../../collector/remoteInventory.js';
 import { veeamVmViews } from '../../veeam/vmViewProvider.js';
@@ -79,7 +80,7 @@ export function hostExportSelOf(body, validKeys) {
   return { ok: true, clusters, parts };
 }
 
-export { makeIdracFor };   // v2.9xx: 인프라 자산 메일도 같은 함수를 쓴다 — vcenter/hostExportInputs.js 로 옮겼다(테스트 호환 재수출)
+export { makeIdracFor };   // 인프라 자산 메일도 같은 함수를 쓴다 — vcenter/hostExportInputs.js 로 옮겼다(테스트 · hostChecks 호환 재수출)
 
 const fileBase = (vcenterId, target) => `hosts-${String(vcenterId).replace(/[^A-Za-z0-9._-]+/g, '_').slice(0, 60)}-${target}-${fileStamp()}`;
 
@@ -130,7 +131,9 @@ export function registerHostExport(api) {
       const parts = s.parts;
       let reboots = null;
       if (parts.has('boot') && access.hygiene) {
-        try { reboots = await rebootsOf(vc, target); } catch { reboots = new Map(); }
+        // 새 코드 점검(144회차 범위 밖 → 메인 · 재현): 로그 DB 를 못 읽으면 빈 Map 이라 5일 전 부팅 호스트 칸에 '최근 30일 안에 재부팅하지 않았습니다(마지막 부팅 …)'
+        //   라는 모순 문장이 나갔다 — /hosts/checks 와 같이 이벤트 없는 판정(기간 안 부팅 = 판정 불가 'no-events')으로.
+        try { reboots = await rebootsOf(vc, target); } catch { reboots = rebootVerdictsByHost(target, [], { now: Date.now(), days: BOOT_DAYS }); }
       }
       let idracFor = null;
       if (parts.has('hw') && access.hw) {

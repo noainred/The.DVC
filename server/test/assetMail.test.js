@@ -223,6 +223,13 @@ function unzip(buf) {
   }
   return files;
 }
+/** 제목 머리글 — 접힌 줄을 펴고(RFC 5322) 인코딩된 낱말 사이 공백은 버린다(RFC 2047 6.2). */
+function subjectOf(raw) {
+  const head = String(raw).split(/\n\n/)[0].replace(/\n[ \t]+/g, ' ');
+  const m = /^Subject: (.*)$/mi.exec(head);
+  if (!m) return '';
+  return m[1].replace(/\?=\s+=\?/g, '?==?').replace(/=\?UTF-8\?B\?([^?]*)\?=/gi, (_x, b) => Buffer.from(b, 'base64').toString('utf8')).replace(/\s+/g, ' ');
+}
 async function fakeSmtp() {
   const st = { mails: [] };
   const srv = net.createServer((sock) => {
@@ -230,7 +237,7 @@ async function fakeSmtp() {
     sock.write('220 fake ESMTP\r\n');
     const handle = (line) => {
       if (inData) {
-        if (line === '.') { inData = false; const subj = /^Subject: (.*)$/mi.exec(cur.data)?.[1] || ''; st.mails.push({ rcpt: cur.rcpt, raw: cur.data, subject: subj.replace(/=\?UTF-8\?B\?([^?]*)\?=/gi, (_x, b) => Buffer.from(b, 'base64').toString('utf8')).replace(/\s+/g, ' ') }); cur = { rcpt: [], data: '' }; sock.write('250 2.0.0 queued\r\n'); }
+        if (line === '.') { inData = false; st.mails.push({ rcpt: cur.rcpt, raw: cur.data, subject: subjectOf(cur.data) }); cur = { rcpt: [], data: '' }; sock.write('250 2.0.0 queued\r\n'); }
         else cur.data += `${line.startsWith('..') ? line.slice(1) : line}\n`;
         return;
       }
@@ -330,6 +337,14 @@ test('⑧-2 회차 — 받는 사람 없음은 건너뜀(기록) · 한 법인�
   let S = await setup({ contacts: [] });
   const none = await S.runAssetMail({ slot: NOW, manual: true, now: NOW });
   assert.equal(none.state, 'skipped'); assert.equal(none.code, 'no-recipients'); assert.equal(smtp.st.mails.length, 0);
+  // 첫 수집 전(기동 직후 골격) — 빈 목록을 '자산 0' 으로 보내지 않는다
+  S = await setup();
+  const { store } = await import('../src/store.js');
+  const keep = store.snapshot;
+  store.snapshot = { ...keep, initial: true };
+  const init = await S.runAssetMail({ slot: NOW, manual: true, now: NOW });
+  assert.equal(init.state, 'skipped'); assert.equal(init.code, 'initial'); assert.equal(smtp.st.mails.length, 0);
+  store.snapshot = keep;
   S = await setup();
   const one = await S.runAssetMail({ slot: NOW, manual: true, vcenterId: 'vcB', now: NOW });
   assert.equal(one.state, 'sent'); assert.equal(smtp.st.mails.length, 1, '법인 B 한 통만 — 요약 없음');

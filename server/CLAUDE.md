@@ -56,6 +56,9 @@
   ⚠ v2.731(점검 1회차 A4-01): 중앙↔엣지 클라이언트가 자체 undici Agent 를 만들면(통신 점검 stepHttp·엣지 업그레이드 push·업그레이드 원격 받기)
   `resilientFetch.wanTlsConnectOptions()` 를 **통째로** 펼친다 — 검증 여부만 가져오면 사설 CA(`WAN_TLS_CA_FILE`) 엣지를 거짓 'tls-fail' 로 기록한다.
   사설 CA 는 미리 만든 SecureContext 로 싣는다(ca 배열은 연결마다 약 23~28ms 동기 파싱). 사본을 만들지 말 것. 회귀 `test/audit2731g2b.test.js`.
+  ⚠ 보안 잔여 11-27 L2: **옛 방식 엣지 목록**(`UPGRADE_EDGES` · upgrade.json `edges` — 엣지 관리자 토큰 · 번들이 실린다)도 같은 판정 — `upgrade/legacyEdgePolicy.js legacyEdgeTransportIssue`
+  (evaluateCollectorUrl 을 `existing:null` · source internal 로: 저장값 승계 · 관리자 예외 없음 · https · 루프백 · `COLLECTOR_HTTP_ALLOW` 만 · 해석 못 하는 URL 은 거부).
+  동기화(`legacyEdgesOf`) · 적용 직후 push(`manager.pushToEdges`) · 싱크(`pushBundleToEdge` — 조립 URL 을 번들 읽기 전에) 세 곳이 탄다. 회귀 `secResidual1127EdgeRelay`.
 - **상태변경 라우트 RBAC**: `/api` 의 POST/PUT/PATCH/DELETE에는 `requireRole('admin','operator')`를 붙인다(읽기성 POST 제외). WS SSH/RDP 게이트웨이도 역할을 검사한다.
   - ✅ **수정됨(v2.313)**: `DELETE /remote/mappings/:id`(`routes/remote.js:208`)에 `requirePerm('remote.access')`
     추가 + 소유자 없는 매핑은 admin 전용으로 보정(과거 `m.owner && …` 단락으로 소유자 없는 레거시 매핑을
@@ -71,20 +74,26 @@
     회귀 `test/audit2744fd.test.js`.
 - **토큰 검증은 `resolveTokenUser` 하나로**: `verifyToken`을 직접 호출해 `payload.role`을 신뢰하지 말 것 — tokenVersion 폐기·최신 역할 반영이 우회된다(WS 게이트웨이에서 실제로 뚫렸던 경로).
 - **central 엔드포인트의 agent 바인딩**: `routes/central.js` 미들웨어가 '개별 토큰 ↔ agent' 일치를 강제한다. 새 엔드포인트가 `?agent=`/`body.agent`로 데이터를 고르면 그 미들웨어를 우회하지 않게 할 것(자격증명 횡탈 차단).
+  ⚠ v2.977(심층 방어): agent 는 **글자만**(`agentClaimTypeIssue` 400) · 64자 넘는 주장은 원문으로도 대조. 운영은 index.js `queryNormalizer` 가 central 보다 먼저 배열을 글자로 바꿔 이미 403 이었다
+  (처음 '재현' 은 정규화 없는 맨 express 구성 — 정정). 정규화 순서를 central 뒤로 옮기지 말 것(회귀 `centralAgentType2977` 두 구성).
 - **자격증명 파일은 원자적 쓰기 + 로드 손상 보존**: `util/atomicWrite.js`의 `atomicWriteFileSync`로 쓰고(직접 `fs.writeFileSync` 금지), **로드 catch에서 파싱 실패 시 `preserveCorrupt(FILE)`로 `<file>.corrupt.<ts>` 보존** 후 빈 값 반환. 쓰기만 원자적이고 로드가 손상을 조용히 `[]`로 넘기면, 다음 저장이 온전했던 원본을 빈 목록으로 덮어써 전 자격증명이 영구 유실된다(3차 감사 지적 — vcenters/nsx/collectors/users 4종이 이 비대칭이었음). portal.env(CENTRAL_TOKEN)도 원자적으로 쓴다.
+- **7b SSH 키 저장소 · 8a 정비 창 · SSH exec 시한 산수 · 8b Top-N · 저활용 · 전력**(리눅스 성능 7b~8b — 되돌리지 말 것): 원문 네 단락은 `docs/rules/security-api.md` '(server/CLAUDE.md 에서 옮김) 7b · 8a · 8b' 항목으로 옮겼다(2026-11-27 보안 잔여 11-27 — 크기 상한). 판정 코어 `bmusage/onboard/bindRule.js`(묶음 · choke point `applyServerInput`) · `maint/judge.js` · 기계 산수 `test/bmTop8bBudget.test.js`.
 - **소유자 경계는 서버측 강제**: `settingsOwners`(설정 소유 계정)처럼 UI가 숨기는 권한 경계는 서버에서도 검사한다(`routes/admin.js requireSettingsOwner`). 클라이언트 전용 게이트는 admin이 API를 직접 호출해 우회·소유자 목록 탈취가 가능하다.
   - ⚠ **소유자 등급 = 소유자 ∧ 전체 범위**(v2.744 AUTHZ-02, `routes/admin/shared.js requireSettingsOwner`): 소유자 목록에 있어도
     범위가 지정된 계정(scope.vcenters)은 403(`SETTINGS_OWNER_FULL_SCOPE_REASON`)이다. `/auth/me` 의 **`isSettingsOwner`(설정 메뉴 노출 —
     소유자 목록에 있는가) ≠ `settingsOwnerTier`(소유자 등급 라우트를 실제로 통과하는가)** — 화면이 소유자 등급 버튼을 잠글 때는 뒤의 값을 볼 것.
-  - **백업 라우트도 소유자 경계에 포함**: 백업 아카이브는 `portal.env`(AUTH_SECRET·CENTRAL_TOKEN)·
-    `users.json`(TOTP 시크릿)·`vcenters.json` 등 자격증명 사본이라 `/api/admin/backup/*` 전부에
-    `requireSettingsOwner`를 건다(v2.210). AUTH_SECRET이 새면 임의 계정 토큰 위조로 OTP 정책·
-    소유자 경계가 동시에 뚫린다. 백업 확장자 화이트리스트(`.json`/`.env`)를 넓히면
+  - ⚠ **공용 게이트의 쓰기 = 조회 ∧ 쓰기 전체**(6회차 A1 · `writeScopeDenial`): `fullScopeOnlyWith` 는 안전 메서드(GET · HEAD · OPTIONS)만 조회 범위로 보고 그 밖은 `isFullReadWriteScope`(던지면 거부) · `requireSettingsOwner` 는 GET 도(2026-11-19 결정) — 읽기성 POST 예외는 `{ readPost: true }` 로 최소(cvp parse-preview 하나) · 등급 질의(`isOwnerTier`)는 `settingsOwnerGradeDenial`. 상세 `docs/rules/security-api.md`.
+    전체 점검 2회차 V-1: 라우트 안 인라인 검사 · `denyScopedRun` 도 같은 판정 하나 — **`auth/scopeMerge.js denyFleetWrite`**(쓰기 라우트에 `if (scopedVcenterIds(...)) 403` 을 새로 쓰지 말 것 · 회귀 `veeamFullAudit2`).
+    7회차: 쓰기 핸들러가 `scopedVcenterIds` 만 보면 결함이다 — 단건은 조회 밖 404 → 쓰기 밖 403(`writeScopedVcenterIds`), 설정 병합은 `writeMergeScope`, 사용자 관리는 `scopeWithinActor`(대상 조회 · 쓰기 ⊆ 요청자 — 권한 상승 재현 · `scopeWriteFullAudit7`).
+  - **백업 라우트도 소유자 경계에 포함**: 백업 아카이브는 `users.json`(TOTP 시크릿)·`vcenters.json` 등 자격증명 사본이라(백업의 portal.env 는 AUTH_SECRET·CENTRAL_TOKEN 값을 v2.538 부터 가린다 — 가림을 되돌리면
+    백업 하나로 임의 계정 토큰 위조가 된다) `/api/admin/backup/*` 전부에
+    `requireSettingsOwner`를 건다(v2.210). 백업 확장자 화이트리스트(`.json`/`.env`)를 넓히면
     `settings-owners.txt`가 복원 대상이 되어 소유자 목록을 갈아끼울 수 있으니 넓히지 말 것.
   - 유효 소유자 = **UI 저장분 + 서버 파일/환경변수(`settings-owners.txt`·`SETTINGS_OWNERS`) + 중앙 배포 admin + `noainred`**.
     뒤 세 가지는 `security-session.json`에 기록하지 않아 **UI 저장이 지울 수 없다** — 전원이 설정에서
     잠기는 사고의 복구 경로이므로 `fileSettingsOwners()` 합산을 제거하지 말 것.
 - **RDP 자격증명은 티켓으로**: RDP WS 게이트웨이는 username/password/domain을 URL 쿼리스트링에 싣지 않는다 — `proxy/rdpTicket.js`의 1회용 단기 티켓(`POST /api/remote/rdp-ticket`)으로 발급받아 쿼리엔 티켓 ID만 싣고 게이트웨이가 인메모리에서 조회한다(쿼리스트링은 상위 프록시 액세스 로그·브라우저 히스토리에 남음).
+- **WS 주소에 세션 토큰을 싣지 않는다**(132회차): 원격 콘솔 WS 는 1회용 단명 티켓 `wst=`(`proxy/wsTicket.js` · `POST /api/remote/ws-ticket` · rdp-ticket 응답)만 싣고, 게이트웨이가 꺼낸 토큰으로 예전과 같은 판정을 한다(`remoteUpgradeAuth`). 옛 `?token=` 수신은 다음 판에서 제거. 회귀 `wsTicket132`.
 - **서명 확인 화면 끄기(v2.809)는 env warn 과 같은 판정·시한부·소유자+OTP·root 확인 제외**(`upgrade/signatureOverride.js` · `signaturePolicy`) —
   `!runningAsRoot()`·`!t.fatal`·env 우선·`where:'offline'` 제외·상태 파일 등록·인증 꺼짐 409·복원 제외(RESTORE_EXCLUDE)·'지금' 기준 상한 중
   하나라도 빼면 회귀(`test/upgradeSigOverride2809.test.js` 변이 16건 · 반증 1인 M-1·M-2·L-1·L-3 반영).
@@ -114,7 +123,7 @@
   '부트스트랩 → 강제 등록 → 비번 폐기' 3단계로 도달한다. 이 3단계를 하나라도 빼면 안 된다:
   1. OTP 미등록 계정만 비밀번호 로그인 허용(최초 설치·계정 발급 직후 경로).
   2. 그 세션은 `mustEnrollOtp`가 붙고 **`requireEnrolled`가 /api 전 보호 라우터를 차단**한다
-     (`/api/auth/{me,totp/begin,totp/confirm}`만 열림). 새 보호 라우터를 mount 할 때
+     (`/api/auth/{me,totp/begin,totp/confirm}` 와 `/auth/logout` · `/auth/activity` 만 열림 — 19회차 B-3 정정: 뒤 둘은 의도된 것). 새 보호 라우터를 mount 할 때
      `authMiddleware` 뒤에 `requireEnrolled`를 빠뜨리면 등록 전 세션이 그 API를 쓸 수 있다.
   3. `confirmTotpEnroll`이 **passwordHash 삭제 + tokenVersion 인상**을 수행한다 — 이 삭제를
      제거하면 비밀번호 로그인 경로가 영구히 남아 정책이 무의미해진다. admin이면
@@ -127,11 +136,12 @@
     계산한다(등록 즉시 반영·우회 불가).
   - ⚠️ **콘솔 등록 도구(`server/src/tools/otp-enroll.js` + 래퍼 `otp-enroll.sh`)를 없애지 말 것** —
     헤드리스 등록과 '모든 admin이 OTP 분실' 잠금 복구 경로다. 래퍼는 번들 Node 경로·CONFIG_DIR·
-    서비스 계정 강등을 처리하므로 문서에서 `node`를 직접 안내하지 말 것(root 실행 시 users.json이
-    root 소유가 되어 포탈이 쓰기 불가). 기동 시 `warnIfNoOtpAdmin()`이 부재를 경고한다.
+    서비스 계정 강등 + portal.env 의 `SECRETS_KEY` 를 환경으로 넘김(보안 잔여 11-27 M3 — 강등된 도구는 root:root portal.env 를 못 읽어 root 로 도는 래퍼가 읽어 넘긴다 ·
+    명령줄 금지 · 강등은 runuser → setpriv `vp_as_user` — **sudo 금지**: `--preserve-env=SECRETS_KEY` 도 sudo 기록 ENV= 에 평문으로 남는다 · G2 후속 `secResidual1127G2Sudo`)을 처리하므로 문서에서 `node`를 직접 안내하지 말 것(root 실행 시 users.json이
+    root 소유가 되어 포탈이 쓰기 불가 — 도구도 root 직접 실행을 거절한다). 기동 시 `warnIfNoOtpAdmin()`이 부재를 경고한다.
     긴급 해제는 `OTP_ROLE_ENFORCE=false`. viewer·데모는 강제 대상이 아니다.
   - v2.723 콘솔 계정 메뉴(`tools/user-admin.js` + `user-admin.sh`, 설치본 `vmware-portal-users`)도 같은 신뢰 경로(`trusted:true`)다 —
-    래퍼의 서비스 계정 강등을 빼지 말 것(같은 이유). 계정별 로그인 방식은 `login-policy-users.txt`(UI 미노출 규칙 그대로 — 화면·API 에 싣지 않는다)를 쓴다.
+    래퍼의 서비스 계정 강등 · 키 전달을 빼지 말 것(같은 이유). 계정별 로그인 방식은 `login-policy-users.txt`(UI 미노출 규칙 그대로 — 화면·API 에 싣지 않는다)를 쓴다.
   - **전역 로그인 정책(v2.272)**: OTP 강제 여부는 이제 설정 소유자가 '설정 › 세션 보안'에서 고르는
     전역 정책(`security-session.json` `loginPolicy`)이 결정한다 — `isOtpOnlyRole`이 이 값을 읽는다
     (핫패스라 `securitySettings.effectiveLoginPolicy`가 3초 캐시·저장 시 즉시 무효화). 값:
@@ -171,7 +181,7 @@
     `ipInWriteScope`: 소유 vCenter∩allowed, 미귀속은 claimed 필수)에 scope 를 건다. **새 조회/집계/쓰기
     라우트를 추가하면 반드시 같은 패턴**(요청 필터보다 먼저 scope 교집합)을 적용하고, **memoJson 캐시
     라우트는 `extraKey: scopeKey(...)` 필수**(빠지면 무제한 계정 결과가 범위 계정에 캐시로 샌다 —
-    `/summary`·`/overview` 실제 사례). **vCenter 귀속 없는 데이터(스캔 발견물·미귀속 override·byVcenter
+    `/summary`·`/overview` 실제 사례). 범위 조각은 `util/scopeSig.js` 하나 — 글자 join · 'all' 표식 금지(쉼표 · 'all' id 충돌 — v3.23.2). **vCenter 귀속 없는 데이터(스캔 발견물·미귀속 override·byVcenter
     요약)는 범위 계정에 노출하지 않는다.** 단, 외부 프로그램이 공유하는 `ipam.db` 원장 자체(`syncLedger`)는
     무스코프 유지(외부 리더가 절단본을 받으면 안 됨 — 라우트에서만 scope 주입).
   - ✅ **수정됨(v2.313 보안 감사)**: 아래 조회 갭 2건을 `scopedVcenterIds` 교집합(요청 필터보다 먼저) + `requirePerm` 로 닫음.
@@ -223,6 +233,20 @@
   작업은 범위 계정에 밖이다. GET 은 조회 범위로 보여 주고 쓰기 밖 항목에 `writable:false` 를 달아 화면이 버튼을 잠근다.
   ⚠ v2.904(점검 P-1 — 재현): '전체 범위 관리자'(남의 글 삭제 · 공유 필터 관리 등 isMod 류)는 `auth/scope.js isFullReadWriteScope`(조회 ∧ 쓰기 무제한) 하나로 —
   `!scopedVcenterIds(...)` 만 보면 같은 함정이다. 회귀 `test/wikiIssues2904.test.js`.
+- **전체 점검 19회차(인증 · `securityFullAudit19`)**: 로그인 인증은 진행 중 **계정당 1건 · 출발지당 8건**(AD bind 대기 중 잠금 검사 통과 — 넘치면 429, 실패로 안 셈) ·
+  OTP 가 등록된 계정의 **본인 재등록은 현재 OTP**(begin `currentCode` → 10분 안 confirm — 세션 탈취가 영구 탈취가 되지 않게) ·
+  users.json **읽기 오류는 fail-closed**(원본 유지 · 계정 생성 금지 · 저장 거절) · 권한 파일을 못 읽으면 **최소 권한**(재시작 뒤 보존본만이어도) ·
+  로그인 성공은 그 계정의 실패만큼만 출발지 카운터에서 뺀다 · RDP 티켓은 발급자만 소비. 상세 `docs/rules/security-api.md` '전체 점검 19회차'.
+  20회차(반증): 본인 자격증명 변경의 현재 OTP 판정은 **`auth/otpRebind.js` 하나** — 관리자 라우트를 자기 자신에게 쓰는 경로(OTP · 비밀번호 · 로그인 차단)도 같다 ·
+  읽기 오류 중에는 AD 로그인 · 계정 생성 · 중앙 배포 적용도 막는다 · 확정 게이트 ≥ 쓰기 게이트(`ownerOnly` · `superOnly`).
+- **전체 점검 21 · 22회차(비밀 보관)**: 봉인된 값이 있으면 **키를 새로 만들지 않고 비밀 파일 저장을 거절**(env 누락 재시작 → 저장 한 번이 전 비밀 소거 · 탈출은 `SECRETS_KEY_LOST=true`) ·
+  `openSecretsDeep` 는 비밀 칸만 연다(복호 오라클) · 저장은 쓰기 성공 뒤에 메모리 반영 · SSH 키 KDF rounds 상한(`util/sshKeyKdf.js`).
+- **보안 잔여 11-27 M3(users.json OTP 시드 봉인)**: 시드(`USER_SECRET_FIELDS`)는 레코드 단위 봉인(`openRecordFields`/`sealRecordFields` — 일반 경로 금지) ·
+  복호 실패는 암호문 보존(비밀번호로 내려가지 않음) · 콘솔 도구는 `disallowKeyCreation` + `secrets-keycheck`(같은 키일 때만 새 봉인 — **키를 쓰는 새 독립 실행 스크립트도 부를 것**) ·
+  흔적 판정은 모든 SECRET_FILES 에서 봉인 칸 값만(`fileTextHasSealed` 하나 — 표시 이름 · 매핑 이름 한 줄이 평문 설치를 잠갔다 · G2 후속 `secResidual1127G2Evidence`). 상세 `src/security/CLAUDE.md` · `docs/rules/security-api.md`. 회귀 `secResidual1127TotpSeal`.
+- **신뢰 경계 입력의 봉인 모양 값은 400 `SEALED_INPUT`**(G2 후속 반증 S-3 — 엣지 자기등록 collectorToken 한 줄이 `_keyMissing` 으로 설치 전체의 비밀 저장을 멈췄다): 판정 `secretVault.sealedInputPath` 하나 ·
+  배선은 전역 JSON 파서 바로 뒤 `security/sealedInput.js`(자기 파서 라우터는 핸들러 첫 문장 `rejectSealedInput` — 수집기 /idrac-scan) · 제외 `SEALED_INPUT_SKIP` 을 넓히면 시험 · 문서를 함께 · 본문 칸 이름이 저장 칸과 다르면 `INPUT_ALIAS_FIELDS` 에(저장하지 않는 비밀류 이름은 시험 I6 검토 목록에 사유와 함께 — 소스 대조가 막는다). 회귀 `secResidual1127G2Input`.
+- **134회차**: 설정 · 비밀 · 등록부 파일 유무를 `fs.existsSync` 로 가르지 말 것(stat 실패도 false — 권한 · 계정 · 폐기 목록 · 키가 '없음' 으로 열렸다). 곧바로 읽어 ENOENT 만 없음 · `util/fileMissing.js` · 분류표 `existsSyncSweep134`.
 
 ## 옮긴 절 (2026-10-20 — 이 파일을 짧게 유지하려고)
 

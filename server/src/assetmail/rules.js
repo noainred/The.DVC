@@ -69,7 +69,7 @@ export const SCOPES = Object.freeze(['all', 'corp']);
 export const SCOPE_TEXT = Object.freeze({ all: '전체 법인', corp: '법인' });
 
 /** 보내지 않은 사유 — 웹 assetMailText.SKIP_TEXT 와 1:1(웹 테스트가 이 소스에서 뽑아 대조). */
-export const SKIP_CODES = Object.freeze(['no-recipients', 'no-corps', 'mail-off', 'auth-stopped', 'unreadable', 'rate-limit', 'oversize', 'build-failed']);
+export const SKIP_CODES = Object.freeze(['no-recipients', 'no-corps', 'mail-off', 'auth-stopped', 'unreadable', 'rate-limit', 'oversize', 'build-failed', 'initial']);
 
 export const DEFAULTS = Object.freeze({
   enabled: false, days: Object.freeze([1]), time: '08:00', since: null,

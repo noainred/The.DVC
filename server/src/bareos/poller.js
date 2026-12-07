@@ -15,7 +15,7 @@
 import { startAdaptiveTimer } from '../util/adaptiveTimer.js';
 import { withDeadline } from '../util/deadline.js';
 import { poolSettled } from '../util/pool.js';
-import { loadSettings, onSettingsChange, directorConn, jobDirectorId } from './settings.js';
+import { loadSettings, onSettingsChange, directorConn, jobDirectorId, settingsLoadError } from './settings.js';
 import { pendingWork, applyRunRow, applyRestoreRow, listJobs, jobDigests, patchJob, inBatch, notePendingMiss, retiredNames, forgetRetired } from './registry.js';
 import { finishRestores } from './restoreFinish.js';   // v2.861 복원 마무리(NIC 끊기) — Director 에 접속하지 않는다
 import { onDirector, relayToEdge, isDemoActive, effectiveSettings, createBackupTarget } from './service.js';
@@ -54,27 +54,31 @@ export function requestReconcile(directorId = '') {
 
 /**
  * 상태(엣지 로그 spec 'collect.bareos' · 서비스 점검 · 화면). enabled = 접속할 Director 가 하나라도 있거나 데모 Director —
- * 미설정이면 서비스 점검이 '꺼짐' 으로 칠한다(폴러는 돌지만 접속하지 않는다). 설정을 못 읽으면 켜진 것으로 둔다.
+ * 미설정이면 서비스 점검이 '꺼짐' 으로 칠한다(폴러는 돌지만 접속하지 않는다). 설정을 못 읽으면 켜진 것으로 두고 경고(warn · warnText)로 말한다.
+ *   화면 반증 6회차 N6-4(재현): 못 읽어도 loadSettings 는 던지지 않고 빈 설정을 준다 — 'Director 없음' 으로 계산해 '비활성(설정에서 꺼짐)' 으로 칠했다.
  */
 export function pollerStatus() {
   let enabled = true;
   let intervalMs = null;
+  let unread = false;
+  try { unread = !!settingsLoadError(); } catch { unread = true; }
   try {
     const s = loadSettings();
     intervalMs = (s.defaults.pollIntervalSec || 60) * 1000;
-    enabled = isDemoActive(s) || s.directors.some((d) => !!directorConn(d).conn);
+    if (!unread) enabled = isDemoActive(s) || s.directors.some((d) => !!directorConn(d).conn);
   } catch { /* 위 주석 */ }
+  const ur = unread ? { settingsUnreadable: true, warn: true, warnText: '설정 파일을 읽지 못해 Director 를 모릅니다 — 고칠 때까지 조회하지 않습니다' } : {};
   // v2.825.1 버그 점검(G17): running 은 '지금 조회 중' 이다(서비스 점검 pollerCheck 가 '실행 중' 으로 칠한다) — 타이머가 있는지는 started
-  return { ..._last, busy: _busy, running: _busy, started: !!_timer, enabled, intervalMs, directors: Object.fromEntries(_byDir) };
+  return { ..._last, busy: _busy, running: _busy, started: !!_timer, enabled, intervalMs, directors: Object.fromEntries(_byDir), ...ur };
 }
 
 /** Director 하나 조회(시한 안). 원장 반영까지. 던지지 않는다 — 결과 객체. */
-async function pollDirector(d, { work, mine, retired, doReconcile, trigger, at, demo, dirOfJob, modeOk }) {
+async function pollDirector(d, { work, mine, retired, doReconcile, reconcileAllowed = true, trigger, at, demo, dirOfJob, modeOk }) {
   const base = { at, name: d.name, trigger };
   const rot = _rot.get(d.id) || 0;
   const off = work.length ? rot % work.length : 0;
   const slice = [...work.slice(off), ...work.slice(0, off)].slice(0, MAX_PENDING_PER_TICK);
-  const due = doReconcile || _reconcileDue.has(d.id);
+  const due = reconcileAllowed && (doReconcile || _reconcileDue.has(d.id));   // 반증 D1: 밀린 대조(_reconcileDue)도 조회 전용 계정의 수동 조회에서는 하지 않는다(다음 주기 조회가 한다)
   const seq = _dueSeq.get(d.id) || 0;
   // v2.824 검토(W7): 엣지가 아직 회신하지 않은 poll 이 있으면 할 일이 없는 틱이어도 '대행 중' 을 유지한다(덮으면 칩이 '조회 전' 으로 깜빡였다)
   if (relayed(d, demo) && hasPending(d.id, 'poll')) {
@@ -200,12 +204,19 @@ function compensateRedisabled(d, names, { dirOfJob, modeOk }) {
 /**
  * 한 번 조회. @param {{ trigger?: 'timer'|'manual', reconcile?: boolean, directorId?: string, directorIds?: string[] }} o
  */
-export async function pollOnce({ trigger = 'timer', reconcile = null, directorId = '', directorIds = null } = {}) {
+/**
+ * @param {object} o
+ * @param {Set<string>|string[]|null} [o.reconcileOnly] 52회차 D2(사용자 결정): 대조(잡 끄기 · 켜기 — 상태 변경)를 이 Director 들에만. 나머지는 상태만 읽는다(조회 전용 범위 계정의 '지금 조회').
+ */
+export async function pollOnce({ trigger = 'timer', reconcile = null, directorId = '', directorIds = null, reconcileOnly = null } = {}) {
   if (_busy) return { ...pollerStatus(), skipped: 'busy' };
   _busy = true;
   const at = Date.now();
   try {
     finishRestores(at);   // v2.861 재시작 뒤 이어 가기(보낸 작업을 잃었으면 다시 — 같은 VM 을 다시 끊어도 결과가 같다)
+    // 화면 반증 6회차 N6-4: 설정을 못 읽으면 '미설정(configured:false)' 이 아니라 모름 — 조회하지 않고 그 사실을 남긴다(Director 상태는 지우지 않는다 — 고쳐지면 다음 조회가 덮는다).
+    let unread = false; try { unread = !!settingsLoadError(); } catch { unread = true; }
+    if (unread) { _last = { ...EMPTY_LAST, at, trigger, settingsUnreadable: true }; return pollerStatus(); }
     const settings = loadSettings();
     const demo = isDemoActive(settings);
     if (demo) {
@@ -221,7 +232,11 @@ export async function pollOnce({ trigger = 'timer', reconcile = null, directorId
       _last = { ...EMPTY_LAST, at, trigger, configured: false };
       return pollerStatus();
     }
-    _tick += 1;
+    // 104회차(101회차 F2 반증 — 재현): 주기 대조 차례는 **주기 틱만** 센다. 예전에는 수동 조회도 _tick 을 세어 ① 범위 · 조회 전용 계정의 수동 조회가 차례를 차지하면
+    //   빠진 Director 대조가 10틱 밀렸고(101 F2) ② 101 F2 의 보정(_reconcileDue)은 반대로 범위 계정이 '지금 조회' 를 9번 누를 때마다 다른 법인 Director 대조를
+    //   다음 주기 틱으로 당겨(주기 대조 10분 → 1분 — WAN 800ms+ Director 에 .jobs · list jobs) v2.823 S1('범위 계정의 지금 조회는 다른 법인 Director 에 접속 · 대조를
+    //   일으키지 않는다')을 어겼다. 수동 조회는 대조를 자기 몫(trigger 'manual' → doReconcile)으로만 하고 주기 차례를 건드리지 않는다.
+    if (trigger === 'timer') _tick += 1;
     if (_reconcileAll) { for (const d of ready) _reconcileDue.add(d.id); _reconcileAll = false; }
     const doReconcile = reconcile ?? (trigger !== 'timer' || _tick % RECONCILE_EVERY === 1);
     const modeOk = (x) => (demo ? x.demo : !x.demo);
@@ -231,11 +246,12 @@ export async function pollOnce({ trigger = 'timer', reconcile = null, directorId
     const retired = retiredNames().filter(modeOk);
     const only = directorId ? new Set([directorId]) : (Array.isArray(directorIds) ? new Set(directorIds) : null);   // 범위 계정의 수동 조회(S1)
     const targets = only ? ready.filter((d) => only.has(d.id)) : ready;
+    const recOnly = reconcileOnly ? new Set(reconcileOnly) : null;   // 52회차 D2
     const results = await poolSettled(targets, DIRECTOR_CONCURRENCY, (d) => pollDirector(d, {
       work: work.filter((w) => (w.directorId || dirOfJob(w)) === d.id),
       mine: jobs.filter((j) => dirOfJob(j) === d.id),
       retired: retired.filter((r) => r.directorId === d.id),
-      doReconcile, trigger, at, demo, dirOfJob, modeOk,
+      doReconcile: doReconcile && (!recOnly || recOnly.has(d.id)), reconcileAllowed: !recOnly || recOnly.has(d.id), trigger, at, demo, dirOfJob, modeOk,
     }));
     const per = results.map((x, i) => (x.status === 'fulfilled' ? x.value : { at, name: targets[i].name, ok: false, error: String(x.reason?.message || x.reason).slice(0, 300), checked: 0, updated: 0 }));
     // v2.823 검토(W4): 할 일이 없어 접속하지 않은 틱(idle)은 마지막으로 실제 접속한 결과를 그대로 둔다 — 덮으면 접속 실패 뒤

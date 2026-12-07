@@ -34,6 +34,22 @@ export function insideGitTree(dir) {
   return null;
 }
 
+/** 용도별 저장소 키 파일 이름 — 포탈 릴리스 키와 보안 자료 꾸러미 키는 섞지 않는다(v3.79 점검 A1-03). */
+export const KEY_FILE_NAMES = Object.freeze({ release: 'release-signing-keys.json', secfeed: 'secfeed-signing-keys.json' });
+
+/**
+ * `--add-to` 대상 판정(순수) — 다른 용도의 키 파일에 넣으려 하면 사유 글. 키를 **만들기 전에** 부른다.
+ *  · release: 꾸러미 키 파일(secfeed-signing-keys.json)이면 거부(호스트 파일 release-signing-keys.conf 등 다른 이름은 받는다).
+ *  · secfeed: 꾸러미 키 파일 이름만 받는다(꾸러미 키를 둘 곳은 그 파일 하나다 — 릴리스 키 목록에 들어가면 예약 실행의 키가 포탈 업그레이드를 서명할 수 있다).
+ */
+export function addToIssue(file, purpose) {
+  if (file == null || file === '') return '';
+  const base = path.basename(String(file));
+  if (purpose === 'release' && base === KEY_FILE_NAMES.secfeed) return `--add-to 가 보안 자료 꾸러미 키 파일(${base})입니다 — 포탈 릴리스 키는 ${KEY_FILE_NAMES.release} 에 넣으세요(용도 분리)`;
+  if (purpose === 'secfeed' && base !== KEY_FILE_NAMES.secfeed) return `--add-to 는 ${KEY_FILE_NAMES.secfeed} 이어야 합니다(받은 이름: ${base}) — 꾸러미 키를 포탈 릴리스 키 목록에 넣으면 꾸러미를 만드는 예약 실행이 포탈 업그레이드를 서명할 수 있게 됩니다`;
+  return '';
+}
+
 /** 공개키 항목을 키 파일에 추가한다(이미 있으면 거부). 개인키는 다루지 않는다. */
 export function addPublicKeyEntry(file, entry) {
   const doc = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : { format: KEYS_FORMAT, schema: 1, keys: [], revoked: [] };
@@ -63,7 +79,9 @@ function main() {
     process.exit(o.unknown ? 1 : 0);
   }
   const outDir = path.resolve(o['out-dir'] || DEFAULT_OUT_DIR);
-  // 생성 **전에** 위치를 검사한다 — 거부할 곳이면 키를 만들지 않는다.
+  // 생성 **전에** 위치 · 대상을 검사한다 — 거부할 곳이면 키를 만들지 않는다.
+  const addIssue = addToIssue(o['add-to'], 'release');
+  if (addIssue) { console.error(addIssue); process.exit(1); }
   const repo = insideGitTree(outDir);
   if (repo) { console.error(`개인키를 git 작업 트리(${repo}) 안에 쓰지 않습니다 — 저장소 밖 폴더를 --out-dir 로 지정하세요.`); process.exit(1); }
   fs.mkdirSync(outDir, { recursive: true, mode: 0o700 });

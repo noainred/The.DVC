@@ -3,6 +3,7 @@ import { config } from '../config.js';
 import { authDisabledRole, toolActorOf } from '../auth/auth.js';
 import { toolGate, exactToolAccessIssue } from '../auth/toolAccess.js';
 import { registerVmMetrics } from './api/vmMetrics.js';
+import { registerVmPower } from './api/vmPower.js'; // v3.39.0 VM 전원 이력(달력 · 드로어)
 import { registerOverviewNsx } from './api/overviewNsx.js';
 import { registerOverviewCards } from './api/overviewCards.js'; // v2.664 Overview 카드 8장 · 전체 소비 전력
 import { registerProvision } from './api/provision.js';
@@ -11,15 +12,18 @@ import { registerReports } from './api/reports.js';
 import { registerSearchNotes } from './api/searchNotes.js';
 import { registerInvSearch } from './api/invSearch.js'; // v2.909 헤더 ⌘K 통합 장비 검색
 import { registerIpamExport } from './api/ipamExport.js';
+import { registerIpamServer } from './api/ipamServer.js'; // v3.6.0 IP 관리 서버 보기 · 호스트명 대조
 import { registerVmExport } from './api/vmExport.js';   // v2.799 VM 전체 정보 내보내기(ipamExport.js 에서 옮김)
 import { registerHostExport } from './api/hostExport.js'; // v2.802 vCenter 화면 '호스트 · 클러스터 엑셀'(호스트 1대 = 시트 1장)
 import { registerHostCorp } from './api/hostCorp.js'; // v2.811 ESXi 호스트 화면 '법인별' 보기 집계(/hosts/:id 보다 먼저)
+import { registerHostInsight } from './api/hostInsight.js'; // v3.22.0 Hypervisor 탭 '분석' 보기 집계(/hosts/:id 보다 먼저)
 import { registerHostChecks } from './api/hostChecks.js'; // v2.805 ESXi 호스트 화면 '점검' 열 집계 + 호스트 단건(상세 페이지)
 import { registerHardwareGpu } from './api/hardwareGpu.js';
 import { registerChecksLogs } from './api/checksLogs.js';
 import { registerToolsAnalytics } from './api/toolsAnalytics.js';
 import { registerToolsCapacity } from './api/toolsCapacity.js';
 import { registerToolsInfo } from './api/toolsInfo.js';
+import { registerGuestOsNature } from './api/guestOsNature.js';   // v3.80 실제 OS · VM 성격 수동 지정
 import { registerToolsGuestDisk } from './api/toolsGuestDisk.js';
 import { registerToolsGuestPart } from './api/toolsGuestPart.js';   // v2.749 게스트 파티션 사용률 경보
 import { registerVmSeries } from './api/vmSeries.js'; // v2.510: 실시간(20초) 스파이크 수집 — vCenter별 독립 DB
@@ -35,19 +39,47 @@ import { registerBareosViews } from './api/bareosViews.js'; // v2.828 Bareos 조
 import { registerBareosGroups } from './api/bareosGroups.js';
 import { registerBareosInstall } from './api/bareosInstall.js'; // v2.844 Bareos 완전 설치(설정 탭 — 엣지 노드에 오프라인 번들로)
 import { registerBareosManage } from './api/bareosManage.js'; // v2.845 법인별 Bareos 설정 · 중앙 계정 통합(설정 탭)
+import { gatedBareosApi } from './api/bareosGate.js'; // 보안 잔여 11-27 화면 반증 5회차 — Bareos 설정 못 읽음 관문(기본 거절)
 import { registerBareosLive } from './api/bareosLive.js'; // v2.833 Bareos 진행 현황판(관리 도구 bareos-backup 의 '진행 현황' 탭 — 화면이 열린 동안만 Director 상태 조회) // v2.830 Bareos 백업 그룹(관리 도구 bareos-backup 의 '백업 그룹' 탭 — 포탈이 스케줄 실행)
 import { registerStorageMon } from './api/storageMon.js'; // 스토리지 모니터링(Isilon 등, v2.302)
 import { registerSanSwitch } from './api/sanSwitch.js';   // SAN 스위치 모니터링(Brocade FOS, v2.410)
-import { registerCvp } from './api/cvp.js';               // Arista CloudVision(CVP) 네트워크 스위치(v2.608)
+import { registerHostSan } from './api/hostSan.js';
+import { registerSanStorage } from './api/sanStorage.js'; // v2.948 SAN 스토리지 성능(독립 도구 san-storage — 어레이 · 디렉터 · 컨트롤러별 처리량 · 점검 · 매핑)
+import { registerPsInspect } from './api/psInspect.js'; // v2.965 PowerScale 장비 점검(독립 도구 ps-inspect — 법인별 주간 점검 · 보고서 · Top 10 노드 편중)
+import { registerPeriodicReport } from './api/periodicReport.js'; // v3.32 정기 점검 보고(도구 periodic-report — 일일 · 주간 · 월간 · 분기 · 설계 docs/design/periodic-report)
+import { registerSanFlow } from './api/sanFlow.js';       // v2.935(C-②) Brocade Flow Vision 플로우 모니터(포탈이 dvc_ 플로우를 만들고 읽는다)       // v2.920 호스트 ↔ SAN 조닝·트래픽 귀속 + CVP 업링크 매칭
+import { registerCvp } from './api/cvp.js';
+import { cvpKeyMaskMiddleware } from './api/cvpKeyMask.js';   // v3.65 CVP 장비 키 가림(비관리자 · 응답 · 요청 토큰)               // Arista CloudVision(CVP) 네트워크 스위치(v2.608)
+import { registerCvpNet } from './api/cvpNet.js';         // v3.38 CVP 네트워크 기능(링크 품질 · 회수 · 예측 · 토폴로지 · 위치 찾기 · 전후 비교 · GBIC 추세)
 import { registerCvpBulk } from './api/cvpBulk.js';       // CVP 서버 CSV·자유텍스트 대량 등록(v2.641)
+import { registerCvpCfg } from './api/cvpCfg.js';         // v3.60 CVP 설정 백업(관리자 전용 — 가린 판 · 비교 · 변경 흐름 · 찾기)
+import { registerCvpFlow } from './api/cvpFlow.js';       // v3.62 ⑪ CVP 트래픽 흐름(sFlow · IPFIX 상위 N · 수신 점검 · 설정 문구)
+import { registerCvpPath } from './api/cvpPath.js';       // v3.62 ⑭ CVP 경로 추적(위치 찾기 + 토폴로지 + 경로 표)
 import { registerPartFaults } from './api/partFaults.js'; // 파트 장애(물리 부품 장애 기록·알림, v2.547)
+import { registerDiskBad } from './api/diskBad.js'; // 디스크 배드 섹터 분석(v3.8.0)
 import { registerEdgeLog } from './api/edgeLog.js'; // 엣지 로그·진행상태(중앙이 당긴다 + 폴백, v2.549)
 import { registerBmUsage } from './api/bmUsage.js'; // 베어메탈 사용률(CPU·MEM·디스크·NET·HBA, v2.550)
+import { registerBmPerfOps } from './api/bmPerfOps.js'; // v2.929 리눅스 성능 5단계(집중 모니터링 · 변경 이벤트 · 베이스라인 · 구간 비교 · 알림 규칙)
+import { registerBmCompare } from './api/bmCompare.js'; // 6단계 리눅스 성능 — 서버 비교(2~5대) · 5대 동시 집중 · 저장된 세트
+import { registerBmCollectHealth } from './api/bmCollectHealth.js'; // 6단계 — 수집 건강 보드(메타 모니터링)
+import { registerBmAnnotations } from './api/bmAnnotations.js'; // 6단계 — 운영 주석(중앙 저장)
+import { registerBmOnboard } from './api/bmOnboard.js'; // 7b단계 — SSH 키 저장소 · 공통 계정 · 서버 등록(온보딩) · 누락 점검
+import { registerSshAccess } from './api/sshAccess.js'; // v3.9.0 설정 › 보안 › SSH 공용 접속(7b 키 저장소 위 — 폴더 · 서버별 키 · 키 보안)
+import { registerBmMaint } from './api/bmMaint.js'; // 8a단계 — 정비 창 · 알림 억제
+import { registerBmCapacity } from './api/bmCapacity.js'; // 8a단계 — 용량 소진 예측
+import { registerBmTop } from './api/bmTop.js'; // 8b단계 — 프로세스 Top-N
+import { registerBmIdle } from './api/bmIdle.js'; // 8b단계 — 저활용 서버 찾기
+import { registerBmKeyOverlaps } from './api/bmKeyOverlaps.js'; // 다음 점검 ①(2차) — 식별 키가 겹치는 서버 · 사용자 결정
+import { registerBmPower } from './api/bmPower.js'; // 8b단계 — 전력 · 온도 집계
+import { registerBmPlaybookSlo } from './api/bmPlaybookSlo.js'; // 6단계 — 진단 플레이북 · 목표선(SLO)
+import { registerBmLogs } from './api/bmLogs.js'; // 7a단계 리눅스 성능 — 로그 분석(서버 상세 ‘로그’ 탭 · 함대 표)
 import { registerServerSensors } from './api/serverSensors.js'; // 서버 온도 › 센서 상세(v2.659)
 import { registerCorpUsage } from './api/corpUsage.js'; // 법인별 서버 사용량(전체·물리·가상화, v2.625)
 import { registerSvcInventory } from './api/svcInventory.js'; // 서비스 인벤토리(VM + 베어메탈 · 법인 › 폴더 › 서비스 · 전역 카탈로그, v2.887)
+import { registerBmFolders } from './api/bmFolders.js'; // 물리서버 폴더(베어메탈을 법인 › 폴더로 등록 · 찾아 일괄 등록, v2.984)
 import { registerLinkCheck } from './api/linkCheck.js'; // 통신 점검(중앙↔엣지·vCenter·엣지↔엣지, v2.552)
 import { registerXferSpeed } from './api/xferSpeed.js'; // 법인 간 전송 속도(중앙↔엣지 10MB 왕복, v2.735)
+import { registerFocusMon } from './api/focusMon.js'; // 집중 모니터링(v2.976) — 리눅스 서버 최대 20대 실시간 · DB 30일
 import { registerIsilonDirUsage } from './api/isilonDirUsage.js'; // 아이실론 디렉터리 사용량(사용자 폴더 du Top N·추이, v2.736)
 import { registerStorageUsage } from './api/storageUsage.js'; // 스토리지 사용량 보고서(일간·주간·월간 표·비교·예약 메일, v2.789)
 import { registerAssetMail } from './api/assetMail.js'; // 인프라 자산 주간 메일(법인별 압축 파일 · 엑셀 13개)
@@ -56,6 +88,8 @@ import { registerCommMap } from './api/commMap.js'; // 통신 지도(중앙↔�
 import { registerDataFlow } from './api/dataFlow.js'; // 데이터 흐름 지도(포탈 사이 전 경로, v2.587)
 import { registerDeviceFlow } from './api/deviceFlow.js'; // 3단 지도(장비 → 엣지 → 메인, v2.588)
 import { registerPdu } from './api/pdu.js';               // PDU 정보(APC Rack PDU 2G, v2.424)
+import { registerSvcStatus } from './api/svcStatus.js'; // 포탈 서비스 상태 모니터링(등록부 → 주소:포트 TCP 감시 · v3.54)
+import { registerRack } from './api/rack.js';             // 랙 실장도(원장 · 조회 · 관리자 편집 · 엑셀 내보내기, 설계 docs/design/rack-elevation)
 import { registerSerialLookup } from './api/serialLookup.js'; // 시리얼 통합 조회(v2.412)
 import { registerRma } from './api/rma.js';                   // 원격 명령 실행(RMA, v2.416)
 import { registerCredentials } from './api/credentials.js';   // 통합 계정 관리(v2.419)
@@ -64,6 +98,9 @@ import { registerBackupManage } from './api/backupManage.js'; // 포탈 백업 �
 import { registerRelayCheck } from './api/relaycheck.js';     // HAProxy 경로 점검(v2.429)
 import { registerRelayTopo } from './api/relaytopo.js';       // 중계 토폴로지·HAProxy 구성(v2.431)
 import { registerBmStorage } from './api/bmstor.js'; // 베어메탈 스토리지(SSH df 마운트 합산, v2.340)
+import { registerServerInfo } from './api/serverInfo.js'; // v3.25 서버 정보(서버 접속 2단계 — 기본 구성 + 디스크 · 누를 때만)
+import { registerServerCmd } from './api/serverCmd.js';
+import { registerOsSecurity } from './api/osSecurity.js'; // v3.78 OS 보안 점검(1차 — 설정 점검 높음 항목 · 별도 보안 서비스) // v3.30 서버 명령 실행(프리셋 · 누를 때만 · 출력은 메모리 30분)
 import { registerCompareMatrix } from './api/compareMatrix.js';   // v2.499: 비교 매트릭스(가로 vCenter × 세로 클러스터/스토리지)
 import { registerPerfClient } from './api/perfClient.js'; // v2.498: 브라우저 장기 로딩(hang) 보고 수신
 import { registerVmTrack } from './api/vmtrack.js'; // VM 수량 추이(00/12시 스냅샷 + 증감 상세, v2.345)
@@ -119,6 +156,7 @@ api.use('/tools', toolGate({ roleOf: toolGateRole, userOf: toolGateUser }));
 api.use(toolGate({ roleOf: toolGateRole, userOf: toolGateUser, issueOf: exactToolAccessIssue }));
 
 registerVmMetrics(api);
+registerVmPower(api);
 registerOverviewNsx(api);
 registerOverviewCards(api);
 registerProvision(api);
@@ -127,15 +165,18 @@ registerReports(api);
 registerSearchNotes(api);
 registerInvSearch(api);
 registerIpamExport(api);
+registerIpamServer(api);
 registerVmExport(api);
 registerHostExport(api);
 registerHostCorp(api);
+registerHostInsight(api);
 registerHostChecks(api);
 registerHardwareGpu(api);
 registerChecksLogs(api);
 registerToolsAnalytics(api);
 registerToolsCapacity(api);
 registerToolsInfo(api);
+registerGuestOsNature(api);
 registerToolsGuestDisk(api);
 registerToolsGuestPart(api);
 registerVmSeries(api);
@@ -145,25 +186,58 @@ registerInventory(api);
 registerVmClone(api);
 registerVeeamBadges(api);
 registerBackupStatus(api); // v2.779 백업 서머리·세부내용(도구 키 backup-summary·backup-detail)
-registerBareosBackup(api);
-registerBareosPolicy(api);   // ⚠ bareosViews 앞 — /tools/bareos-summary/policy 가 /tools/bareos-summary 보다 먼저(경로가 겹치지는 않지만 순서를 고정)
-registerBareosViews(api);
-registerBareosGroups(api);
-registerBareosInstall(api);
-registerBareosManage(api);
-registerBareosLive(api);
+// 보안 잔여 11-27 화면 반증 5회차: Bareos 라우트는 모두 관문 감싸개로 등록한다 — 설정 파일을 못 읽으면 허용 목록 밖 라우트는 503(기본 거절 · api/bareosGate.js)
+const bareosApi = gatedBareosApi(api);
+registerBareosBackup(bareosApi);
+registerBareosPolicy(bareosApi);   // ⚠ bareosViews 앞 — /tools/bareos-summary/policy 가 /tools/bareos-summary 보다 먼저(경로가 겹치지는 않지만 순서를 고정)
+registerBareosViews(bareosApi);
+registerBareosGroups(bareosApi);
+registerBareosInstall(bareosApi);
+registerBareosManage(bareosApi);
+registerBareosLive(bareosApi);
 registerStorageMon(api);
+registerPsInspect(api); // v2.965
+registerPeriodicReport(api); // v3.32
 registerSanSwitch(api);
+registerSanStorage(api);   // v2.948 — /tools/san-storage*(조회 tools+전체 범위 · 매핑 · 임계값 PUT 은 전체 범위 관리자)
+registerHostSan(api);
+registerSanFlow(api);   // v2.935 — /tools/san-flow*(전체 범위 관리자 · 만들기 · 지우기는 OTP 재인증)   // v2.920 — /hosts/:id/san-attribution · /hosts/:id/net-uplinks · /tools/sanswitch/attribution
+// v3.65(사용자 2026-12-02 "그 세 곳도 MAC 가려줘"): CVP 응답의 MAC 가림 — 시리얼 없는 장비는 키 = 시스템 MAC. 비관리자 판본은 CVP 라우트
+//   전부를 이 한 곳에서 가리고(응답 res.json · MAC 모양 글자 전부 — 키 칸은 토큰 · 이름 없는 장비 · 그 밖 '(MAC 가림)'), 요청 키 칸의 토큰은 원래 키로 되돌린다
+//   (cvp/keyMask.js — 색인 없이 모양으로). 관리자는 지나간다.
+//   ⚠ CVP 라우트 등록보다 **먼저** 있어야 한다(아래로 옮기면 res.json 을 감싸지 못한다).
+api.use('/tools/cvp', cvpKeyMaskMiddleware);
 registerCvp(api);
+registerCvpNet(api);
 registerCvpBulk(api);
+registerCvpCfg(api);
+registerCvpFlow(api);
+registerCvpPath(api);
 registerPartFaults(api);
+registerDiskBad(api);
 registerEdgeLog(api);
 registerBmUsage(api);
+registerBmPerfOps(api);
+registerBmCompare(api);
+registerBmCollectHealth(api);
+registerBmAnnotations(api);
+registerBmOnboard(api);
+registerSshAccess(api);
+registerBmMaint(api);
+registerBmCapacity(api);
+registerBmTop(api);
+registerBmIdle(api);
+registerBmKeyOverlaps(api);
+registerBmPower(api);
+registerBmPlaybookSlo(api);
+registerBmLogs(api);
 registerCorpUsage(api);
 registerSvcInventory(api);
+registerBmFolders(api);
 registerServerSensors(api);
 registerLinkCheck(api);
 registerXferSpeed(api);
+registerFocusMon(api);
 registerIsilonDirUsage(api);
 registerStorageUsage(api);
 registerAssetMail(api);
@@ -172,6 +246,8 @@ registerCommMap(api);
 registerDataFlow(api);
 registerDeviceFlow(api);
 registerPdu(api);
+registerSvcStatus(api);
+registerRack(api);
 registerSerialLookup(api);
 registerRma(api);
 registerPerfClient(api);
@@ -182,6 +258,9 @@ registerBackupManage(api);
 registerRelayCheck(api);
 registerRelayTopo(api);
 registerBmStorage(api);
+registerServerInfo(api);
+registerServerCmd(api);
+registerOsSecurity(api);
 registerVmTrack(api);
 registerVmHygiene(api);
 registerHostHygiene(api);

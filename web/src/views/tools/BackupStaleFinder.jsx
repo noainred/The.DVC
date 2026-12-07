@@ -7,7 +7,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { STable } from '../../components/STable.jsx';
 import Select from '../../components/Select.jsx';
-import { fmtNum, findStale, staleReason, STALE_UNITS, loadStaleOpts, saveStaleOpts, lastOkText, agoText, folderTail, methodOf } from './backupViewText.js';
+import { fmtNum, findStale, staleCountView, staleReason, STALE_UNITS, loadStaleOpts, saveStaleOpts, lastOkText, agoText, folderTail, methodOf } from './backupViewText.js';
 
 const SRC = [['all', '실제 백업 전부(Veeam · Bareos)'], ['veeam', 'Veeam 만'], ['bareos', 'Bareos 만']];
 const KIND = { never: { text: '한 번도 없음', color: '#fca5a5' }, old: { text: '기준 넘음', color: '#fdba74' }, unknown: { text: '모름', color: 'var(--text-dim)' } };
@@ -21,6 +21,7 @@ export default function StaleFinder({ vms, now, checked, setChecked, writable, o
   useEffect(() => { try { localStorage.setItem(OPEN_KEY, open ? '1' : '0'); } catch { /* 저장 못 해도 동작 */ } }, [open]);
   const at = now || Date.now();
   const res = useMemo(() => findStale(vms, { ...o, now: at }), [vms, o, at]);
+  const cv = staleCountView(res);   // 모르는 VM 이 있으면 하한(≥N · —) — 초록 0 을 보이지 않는다
   const unitText = (STALE_UNITS.find(([k]) => k === o.unit) || ['', '일'])[1];
   const set = (patch) => setO((cur) => ({ ...cur, ...patch }));
   const pickable = res.rows.filter((x) => x.kind !== 'unknown').map((x) => x.vm.id);
@@ -32,8 +33,8 @@ export default function StaleFinder({ vms, now, checked, setChecked, writable, o
         <b style={{ fontSize: 14 }}>백업 안 된 VM 찾기</b>
         <span style={{ fontSize: 12.5, minWidth: 0, overflowWrap: 'anywhere' }}>
           {res.windowMs == null ? <span className="muted">기간을 1~999 로 적으세요.</span> : <>
-            최근 <b>{o.n}{unitText}</b> 동안 성공한 백업이 없는 VM <b style={{ color: res.n ? '#fca5a5' : '#86efac' }}>{fmtNum(res.n)}대</b>
-            <span className="muted"> — 한 번도 없음 {fmtNum(res.never)} · 기준 넘음 {fmtNum(res.old)}{res.unknown ? ` · 모름 ${fmtNum(res.unknown)}(따로 셉니다)` : ''}{o.excludeNone ? ` · 백업 안함 정책 ${fmtNum(res.excluded.none)}대 제외` : ''}{o.onlyOn ? ` · 꺼진 VM ${fmtNum(res.excluded.off)}대 제외` : ''}</span>
+            최근 <b>{o.n}{unitText}</b> 동안 성공한 백업이 없는 VM <b style={{ color: cv.color }} title={cv.title || undefined}>{cv.text}</b>
+            <span className="muted">{cv.sep}한 번도 없음 {fmtNum(res.never)} · 기준 넘음 {fmtNum(res.old)}{res.unknown ? ` · 모름 ${fmtNum(res.unknown)}(따로 셉니다)` : ''}{o.excludeNone ? ` · 백업 안함 정책 ${fmtNum(res.excluded.none)}대 제외` : ''}{o.onlyOn ? ` · 꺼진 VM ${fmtNum(res.excluded.off)}대 제외` : ''}</span>
           </>}
         </span>
         <button type="button" className="tab" aria-expanded={open} onClick={() => setOpen((v) => !v)} style={{ marginLeft: 'auto', padding: '3px 12px', fontSize: 12 }}>{open ? '접기' : '조건 · 목록'}</button>

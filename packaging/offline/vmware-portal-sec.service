@@ -1,0 +1,69 @@
+[Unit]
+Description=VMware Portal security service (OS security check: parse, judge, store)
+Documentation=https://github.com/noainred/The.DVC
+# v3.78 OS 보안 점검의 보안 서비스(설계 docs/design/os-security §5-14 · 결정 42 '나').
+# 포탈과 함께 멈추고 다시 시작한다(systemctl stop · restart vmware-portal). 포탈 단위가 Wants= 로 함께 띄운다.
+# 포탈의 자체 업그레이드는 포탈 프로세스만 끝내므로, 새 코드는 이 서비스가 디스크의 판이 바뀐 것을 보고
+# 스스로 끝낸 뒤 Restart=always 로 다시 뜨며 반영한다(server/src/ossec/service/main.js watchAppVersion).
+PartOf=vmware-portal.service
+After=local-fs.target
+
+[Service]
+Type=simple
+# 포탈과 다른 OS 계정(install.sh 가 만든다) — 같은 계정이면 보안 서비스가 침해될 때 /proc/<포탈 pid>/environ 으로
+# 포탈의 AUTH_SECRET · 토큰을 읽었다(2026-12-04 5축 점검 2-1 · systemd 255 시험장에서 재현). 포탈은 SupplementaryGroups 로 이 그룹에만 들어와
+# 소켓(0660) · 토큰(0640)에 닿는다. 보안 기록 DB 는 0600(이 계정만).
+User=@SEC_USER@
+Group=@SEC_USER@
+# 보안 서비스의 것(소켓 · 토큰 · DB)은 systemd 가 만드는 /var/lib/vmware-portal-sec(0750 — 이 계정 · 그룹)에. 포탈 단위도 같은 OSSEC_DIR 을 싣는다.
+StateDirectory=vmware-portal-sec
+StateDirectoryMode=0750
+Environment=OSSEC_DIR=/var/lib/vmware-portal-sec
+Environment=OSSEC_SHARE_GROUP=1
+# portal.env 를 읽지 않는다 — 이 프로세스의 환경에 AUTH_SECRET · 토큰 · 계정이 없게(포탈 단위와 다른 점).
+Environment=CONFIG_DIR=@CONFIG_DIR@
+Environment=NODE_ENV=production
+WorkingDirectory=@PREFIX@/app
+ExecStart=@PREFIX@/runtime/node/bin/node --experimental-sqlite --max-old-space-size=512 @PREFIX@/app/server/src/ossec/service/main.js
+Restart=always
+RestartSec=5
+# 끝 코드 3 = 같은 폴더에 보안 서비스가 이미 돈다(main.js EXIT_ALREADY_RUNNING) — 다시 띄우지 않고 실패로도 치지 않는다.
+RestartPreventExitStatus=3
+SuccessExitStatus=3
+TimeoutStopSec=10
+KillMode=mixed
+Nice=5
+MemoryMax=1G
+
+# 격리 — 보안 서비스가 침해돼도 설정 폴더의 계정 파일 · 포탈 코드 · 포탈 프로세스 · 네트워크에 닿지 않게.
+#  · 다른 OS 계정(위) · 포탈 프로세스를 보지 못함(ProtectProc=invisible · ProcSubset=pid).
+#  · 설정 폴더를 빈 읽기 전용 tmpfs 로 가린다(설정 파일 중 그룹 읽기 권한이 있는 것까지 — 계정이 달라도 한 겹 더).
+#  · 파일 시스템 전체를 읽기 전용으로(ProtectSystem=strict) — 쓸 수 있는 곳은 StateDirectory 뿐이다.
+#  · 네트워크 없음 — 포탈과는 그 폴더의 유닉스 소켓으로만 말한다.
+TemporaryFileSystem=@CONFIG_DIR@:ro
+ProtectProc=invisible
+ProcSubset=pid
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+PrivateNetwork=true
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+NoNewPrivileges=true
+ProtectControlGroups=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectClock=true
+ProtectHostname=true
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+RestrictRealtime=true
+LockPersonality=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

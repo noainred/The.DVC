@@ -144,6 +144,8 @@ let _lastError = null;
 let _abort = null;
 
 const adminTo = () => { try { return loadMailCfg().defaultTo || []; } catch { return []; } };
+/** 첫 수집 전(기동 직후 빈 스냅샷 · 골격)인가 — store.beforeFirstCollection 이 없으면 initial 표지로. */
+const firstCollectionPending = () => { try { return typeof store.beforeFirstCollection === 'function' ? store.beforeFirstCollection() : store.get()?.initial === true; } catch { return false; } };
 
 /**
  * 법인 하나의 압축 파일 조각(판본 하나).
@@ -172,6 +174,7 @@ export async function runAssetMail({ slot, manual = false, by = 'system', vcente
   const kind = manual ? 'manual' : 'schedule';
   if (isEdge()) return { ok: false, state: 'edge', reason: '엣지는 이 메일을 보내지 않습니다(메인만 보냅니다).' };
   if (assetMailLoadError()) return { ok: false, state: 'skipped', ...record({ slot, kind, state: 'skipped', code: 'unreadable', reason: '설정 파일을 읽지 못해 보내지 않았습니다.' }) };
+  if (firstCollectionPending()) return { ok: false, state: 'skipped', ...record({ slot, kind, state: 'skipped', code: 'initial', reason: '포탈이 막 시작해 첫 수집이 끝나지 않았습니다 — 빈 목록을 보내지 않았습니다.' }) };
   const s = loadAssetMailSettings();
   const snap = store.get();
   const all = corpList(snap);
@@ -300,6 +303,8 @@ export async function assetMailTick(now = Date.now()) {
       return plan;
     }
     if (plan.action === 'send') {
+      // 기동 직후(첫 수집 전 빈 스냅샷)면 회차를 쓰지 않고 기다린다 — 빈 목록을 '자산 0' 으로 보내지 않는다. 회차 유예(30분) 안에 첫 수집이 끝나면 그때 보낸다.
+      if (firstCollectionPending()) { _lastTick = { at: now, action: 'wait-initial' }; return { action: 'wait-initial', slot: plan.slot }; }
       st.lastSlot = plan.slot; saveState();   // 만들기 전에 남긴다 — 도중 재시작해도 같은 회차를 두 번 보내지 않는다
       const result = await runAssetMail({ slot: plan.slot, now });
       if (!result.ok) console.warn(`[asset-mail] 회차(${slotLabel(plan.slot)})를 보내지 못했습니다: ${result.reason || result.state}`);

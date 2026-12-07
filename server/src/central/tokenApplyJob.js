@@ -34,6 +34,8 @@ import { tokenFingerprintParts, sameToken } from '../util/tokenFingerprint.js';
 import { cmpVersion } from '../util/cmpVersion.js';
 import { capStr } from '../util/capStr.js';
 import { sameHostName } from '../util/sameHostName.js';
+import { fileMissing } from '../util/fileMissing.js';
+import { isMockMode } from '../mock/demo/flags.js';
 
 export const LOG_FILE_NAME = 'edge-token-apply-log.json';
 registerStateFile(LOG_FILE_NAME);
@@ -82,6 +84,33 @@ export function listJobs({ agent = '', limit = 20 } = {}) {
   const n = Math.max(1, Math.min(KEEP, limit));
   return mine.slice(0, n).map((j) => structuredClone(j));
 }
+/**
+ * v3.75.0 데모(DATA_SOURCE=mock — mock/demo/edgetoken.js): 빈 설치본에 지난 자동 적용 기록을 넣는다(엣지 접속 · 발급 없음 — 기록만).
+ * mock · 기록 파일이 정말 없고(ENOENT) · 메모리 기록도 없을 때만 · id 가 `tok_mock-` 이고 끝난 작업만. 넣은 수.
+ */
+export function seedDemoTokenJobs(jobs = []) {
+  if (!isMockMode()) return 0;
+  if (loadJobs().length || !fileMissing(logFile())) return 0;
+  const ok = (Array.isArray(jobs) ? jobs : []).filter((j) => j && typeof j === 'object' && isDemoTokenJobId(j.id) && ['ok', 'warn', 'failed'].includes(j.state));
+  if (!ok.length) return 0;
+  _jobs = ok.slice(0, KEEP).map((j) => ({ ...structuredClone(j), demo: true }));   // 배열 자르기(글자 절단 아님)
+  saveJobs();
+  return _jobs.length;
+}
+const isDemoTokenJobId = (id) => typeof id === 'string' && /^tok_mock-/.test(id);
+/**
+ * v3.76.0 데모 정리(mock/demo/purge.js 가 live 에서 부른다): 데모 기록(`demo: true` · id `tok_mock-`)을 걷어 낸다. 사람이 돌린 작업은 그대로. 지운 수.
+ * 진행 중인 작업은 데모일 수 없다(데모는 끝난 작업만 넣는다) — 그래도 진행 중이면 건드리지 않는다.
+ */
+export function purgeDemoTokenJobs() {
+  const jobs = loadJobs();
+  const keep = jobs.filter((j) => !(j.demo === true && isDemoTokenJobId(j.id) && j.state !== 'running'));
+  const n = jobs.length - keep.length;
+  if (!n) return 0;
+  _jobs = keep;
+  saveJobs();
+  return n;
+}
 export function getJob(id) { const j = loadJobs().find((x) => x.id === id); return j ? structuredClone(j) : null; }
 export function runningJobFor(agent) { return _running.get(String(agent || '').toLowerCase()) || null; }
 
@@ -125,7 +154,7 @@ function finish(job, state, summary, deps) {
 /** 이 엣지 이름의 토큰 항목(대소문자 무시). */
 const tokenOf = (deps, name) => (deps.listTokens() || []).find((t) => String(t.agent || '').toLowerCase() === name.toLowerCase()) || null;
 /**
- * 반증 F4: '중앙이 그 엣지의 요청을 **받아들였는가**'. lastUsedAt 은 이름 바인딩 검사 **전에** 찍혀(resolveAgentByToken) 이름이 달라 403 인
+ * 반증 F4: '중앙이 그 엣지의 요청을 **받아들였는가**'. lastUsedAt 은 이름 바인딩 검사 **전에** 찍혀(centralRouter 인증 미들웨어 — resolveCentralAuth 의 `{ record: true }` · 보안 잔여 11-27 G6 L4) 이름이 달라 403 인
  *   요청도 '사용' 으로 보였다. 받아들인 GET 은 pullStats 에 남는다 — 그것을 본다(없으면 lastUsedAt 로 폴백).
  * v2.781(점검 G2 A-B1): 행의 `verified`(한 번 켜지면 영구)와 엔드포인트 `lastOkAt`(같은 이름의 **공유 토큰** pull 도 올린다)을 합쳐 읽지 않는다 —
  *   그러면 앞서 개별 토큰 요청이 한 번 성공한 이름은 이후 공유 pull 하나로 '받아들임' 이 됐다(결과 모르는 push 실패를 '적용됨' 으로 · 회수 누락).
@@ -167,7 +196,11 @@ async function runJob(job, deps, { upgradeFirst = false } = {}) {
   if (deps.tokensLoadError && deps.tokensLoadError()) { stepEnd(s, 'bad', '중앙 개별 토큰 파일을 읽지 못했습니다 — 발급하지 않습니다.', deps); return finish(job, 'failed', '중앙 개별 토큰 파일을 읽지 못했습니다.', deps); }
   const found = deps.findCollector(name);   // 수집 서버 이름 조회는 registry.findCollectorByName 하나(audit2613c EDGE2613-08)
   const col = found && found.enabled !== false ? found : null;
-  if (!col || !col.url) { stepEnd(s, 'bad', `수집 서버 등록부에 켜진 '${name}' 이 없습니다.`, deps); return finish(job, 'failed', '수집 서버 등록이 없습니다.', deps); }
+  if (!col || !col.url) {
+    // 결정(56~75 남긴 것) 66 ①: 표시 이름이 둘 이상이라 못 찾은 것이면 그 사유를 함께(deps.collectorReason — 등록부 resolveCollectorByName).
+    const why = !found && typeof deps.collectorReason === 'function' ? String(deps.collectorReason(name) || '') : '';
+    stepEnd(s, 'bad', `수집 서버 등록부에 켜진 '${name}' 이 없습니다.${why ? ` ${why}` : ''}`, deps); return finish(job, 'failed', '수집 서버 등록이 없습니다.', deps);
+  }
   const existing = tokenOf(deps, name);
   if (existing) {
     const unused = !(Number(existing.lastUsedAt) > 0);

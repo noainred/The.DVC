@@ -7,7 +7,7 @@
  *   ③ vGPU 캐시는 max(주기 × 3, 15분)보다 오래된 값을 호스트에 적용하지 않는다(값 없음 — 0 으로 채우지 않는다).
  * 기준 시각은 고정한다(CLAUDE.md — Date.now() 를 기준 시각으로 쓰지 말 것).
  */
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -15,9 +15,20 @@ import path from 'node:path';
 import { stripComments } from './_stripComments.js';
 import os from 'node:os';
 
+// v3.18.8: 이 파일이 만든 임시 폴더는 시험이 끝나면 지운다(지우지 않아 전량 실행마다 /tmp 에 쌓였다 — tmpCleanup3188 이 고정).
+//   exit 에서 한 번 더 지운다 — 모듈의 종료 flush(util/exitFlush.js)가 뒤늦게 다시 만든 폴더(수 MB 실측)까지.
+const TMP_DIRS = [];
+const tmpDir = (prefix) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), prefix)); TMP_DIRS.push(d); return d; };
+const rmTmpDirs = () => { for (const d of TMP_DIRS) { try { fs.rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* 정리 실패는 시험 결과가 아니다(늦게 flush 되는 기록기와의 경합 — exit 에서 한 번 더) */ } } };
+after(() => { rmTmpDirs(); process.once('exit', () => { try { rmTmpDirs(); } catch { /* 종료 중 */ } }); });
+
 // 실제 폴러를 한 번 돌리는 테스트가 있으므로 빈 CONFIG_DIR 로 격리한다(개발 호스트의 등록 장비에 접속하지 않게).
 // 모든 모듈은 아래에서 동적 import 하므로 이 대입이 먼저다.
-process.env.CONFIG_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'g4cache2689-'));
+process.env.CONFIG_DIR = tmpDir('g4cache2689-');
+// 데이터 소스는 live 로 고정한다(2026-12-04 main CI 실패 조사) — 기본값 mock 이면 pollStorageOnce 가 데모 장비 시드 + 용량 · 베어메탈 · VM 추적 이력 백필
+//   (v2.708 — 이 시험보다 뒤에 생겼다)을 먼저 돌려, 캐시 정리 한 줄을 보는 시험이 로컬 18초 · CI 36~46초였고 디스크 쓰기가 느렸던 실행에서 파일 시한(120초)을 넘겼다.
+//   이 파일이 보는 것은 '등록부에 없는 키가 다음 주기에 사라진다' 이고 빈 등록부(live)에서 같은 줄을 지난다. 데모 시드 자체는 demo2708storage 가 본다.
+process.env.DATA_SOURCE = 'live';
 
 const NOW = 1_800_000_000_000;
 const MIN = 60_000;
