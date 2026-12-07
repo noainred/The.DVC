@@ -1,7 +1,7 @@
 # 설계: 법인 인프라 자산 주간 메일
 
 작성 2026-12-07 · 상태 **시안(컨펌 대기 — 구현 전)** · 시안 캔버스: https://claude.ai/artifact/5BhKqQnrtCzQEioFS73KmT
-(아트보드 7장 — 이 폴더의 `*.dc.html` 이 같은 내용의 레퍼런스. 법인명·수치·주소는 가상이고 색은 `web/src/styles.css` `:root` 토큰.)
+(아트보드 9장 — 이 폴더의 `*.dc.html` 이 같은 내용의 레퍼런스. 법인명·수치·주소는 가상이고 색은 `web/src/styles.css` `:root` 토큰.)
 
 ## 1. 요구 (사용자 요청 2026-12-07)
 
@@ -38,6 +38,10 @@
   제안: 호스트별 시트는 설정으로 끌 수 있게(끄면 목록 · 클러스터 두 장). 하드웨어 묶음은 지금도 관리자 판본에만 들어간다(`hostExport.js:145`) — 메일 수신자에게 넣을지는 미확정.
 - ⑦ `GpuXlsx.dc.html` — GPU 할당 부분 목업(‘GPU 할당율’ 엑셀 기준). 계층 표(법인 › 데이터센터 › 클러스터 › 호스트 › GPU › VM)와 평면 표 `gpu/allocTree.js FLAT_COLUMNS` 25열.
   계층 표의 열 순서 · KPI 5칸의 정확한 이름은 `allocTreeXlsx.js` 를 구현 때 대조할 것(목업은 평면 표 열과 승인 시안 설명 기준).
+- ⑧ `PhysXlsx.dc.html` — 베어메탈 · 물리 서버 전체 목업. 이 내용의 엑셀은 지금 없다(새로 만드는 시트). 앞 열은 `FleetInventory.jsx:169` CSV 7열, 하드웨어 15열은 `idrac/redfish.js` 인벤토리에서 유도.
+- ⑨ `IpXlsx.dc.html` — IP 스캔 · IP 대장 목업. 스캔은 `ipamExport.js:235` 8열(상태 값은 `scanStore.js` 의 up · down) + ‘대장’ 대조 열. 대장은 `ipam/excel.js` 의 9열과 색
+  (제목 FFC000 · 머리 F3D9C9 · 사용 D9F2D9 · 멀티홈 D6E4FF · 중복 F8D7DA · Network ID E2E2E2) 그대로이고, 대역별 시트 대신 한 시트에 대역 제목 줄로 잇는 안.
+  서버종류 값은 `ledger.js` 의 VM · BareMetal · Scanned · Manual. ‘분류’ 칸 값은 확인하지 않아 자리표시.
 
 ## 4. 재사용할 것 · 확인이 남은 것
 
