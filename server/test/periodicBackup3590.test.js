@@ -648,6 +648,8 @@ test('⑪ 실제 api — 보관함 백업 수 · 보고서 3절 · 범위 계정
   assert.ok(xa && (xa[pi] == null || xa[pi] === ''), `a 는 bareos 쌍의 앞 기간을 몰라 XLSX 앞 기간 칸을 비운다(반증 R2): ${JSON.stringify(xa)}`);
   const r2 = wb2.getWorksheet('백업 법인별').getRow(2).values;
   assert.ok(r2[3] == null || r2[3] === '', '확정된 날이 없는 법인의 끝난 백업은 빈칸');
+  assert.deepEqual([wb2.getWorksheet('백업 법인별').getRow(1).values[10], wb2.getWorksheet('백업 법인별').getRow(1).values[11]], ['실패한 날', '되풀이 VM'], '시험 전제: 칸 위치');
+  assert.ok([r2[10], r2[11]].every((v) => v == null || v === ''), `확정된 날이 없는 법인의 실패한 날 · 되풀이 VM 도 빈칸(0 을 지어내지 않는다 · 반증 13회차 F1): ${JSON.stringify(r2)}`);
   const st = await call('/tools/periodic-report/status', { user: scopedUser });
   assert.deepEqual(Object.keys(st.body.backup || {}).sort(), ['captureMs', 'enabled'], '범위 계정 상태에는 전 법인 적재 수를 싣지 않는다');
   const sa = await call('/tools/periodic-report/status', { user: admin });

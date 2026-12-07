@@ -145,6 +145,8 @@ describe('정기 점검 보고 문구', () => {
     expect(T.failNowSub(sum([corp('b', false, 0)]))).toBe('보고서를 만든 시각의 마지막 결과');
     expect(T.failNowSub(sum([corp('a', true)], false))).toBe('지금 결과를 읽지 못했습니다');
     expect(raw('BackupSection.jsx')).toMatch(/<span className="prr-muted">\{failNowSub\(s\)\}<\/span>/);
+    // 반증 13회차 F1 · W2: 확정 결과가 없는 법인의 실패한 날은 —(HTML · XLSX 와 같은 판정 — 0 을 지어내지 않는다)
+    expect(raw('BackupSection.jsx')).toMatch(/\{k \? numText\(c\.failDays\) : '—'\}/);
   });
   it('화면 문구에 백틱 · uppercase 없음', () => {
     for (const f of ['PeriodicReport.jsx', 'periodicReport/Archive.jsx', 'periodicReport/ReportView.jsx', 'periodicReport/CatalogTab.jsx', 'periodicReport/ScheduleTab.jsx', 'periodicReport/BackupSection.jsx'].map((x) => `../${x}`)) {

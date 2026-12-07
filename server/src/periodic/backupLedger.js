@@ -335,6 +335,7 @@ function capFair(list, total, perCorp) {
  * @param {Array} [a.now] 지금 실패 상태 [{ vc, product, vm, name }]
  * @param {boolean} [a.nowOk] 지금 결과 공급자를 읽었는가(false 면 '지금 실패' 는 모름)
  * @param {Iterable<string>} [a.nowUnknown] 지금 결과를 다 읽지 못한 `${vc}|${product}`(그 법인의 '지금 실패' 는 모름 — 부분 합으로 세지 않는다 · M6 · F4 · 실은 백업만)
+ * @param {Iterable<string>|null} [a.nowSeen] 지금 관측한 법인(공급자 자료의 vCenter) — 주면 그 밖의 법인은 Veeam · Bareos 지금 결과를 읽지 않은 것으로 센다(반증 13회차 · 실은 백업에 Veeam · Bareos 가 있을 때만)
  * @param {string[]} [a.products] 실을 백업(빈 목록은 빈 것 — 전부로 바꾸지 않는다)
  * @param {(day:number)=>string} [a.dayLabel]
  * @param {number|null} [a.firstDay] 적재를 시작한 날
@@ -423,11 +424,19 @@ export function buildBackupSection(a) {
   for (const x of nowList) corpOf(String(x.vc)).fn += 1;
   // 지금 결과를 못 읽은 (법인, 백업) — 이 절에 실은 백업의 것만(실지 않은 백업의 '모름' 이 다른 백업의 지금 실패를 빼지 않게 — 반증 F7)
   for (const k of a.nowUnknown || []) {
-    const [vc, product] = String(k).split('|');
+    // 반증 13회차 F2: 키는 `${vc}|${product}` — vCenter id 에 '|' 가 있을 수 있어(등록부는 제어 문자만 막는다) 마지막 '|' 로 가른다
+    const ks = String(k); const cut = ks.lastIndexOf('|');
+    const vc = cut < 0 ? ks : ks.slice(0, cut); const product = cut < 0 ? '' : ks.slice(cut + 1);
     if (product && !pset.has(product)) continue;
     // 반증 12회차: 이번 기간 원장 줄이 없는 법인(기간 중 새로 등록 · 적재를 켠 첫 기간)의 '모름' 도 버리지 않는다 — 지금 실패는 corpOf 로 세면서 모름만 버리면
     //   그 법인을 못 읽었다는 사실이 어디에도 안 나오고 빈 합 0 을 '아는 0' 으로 썼다. 법인 줄(확정 결과 없음)이 3절 표에 생긴다(사용자 결정 — 부분 수정).
     corpOf(vc).fnu = true;
+  }
+  // 반증 13회차 근거 2: 지금 관측에 없는 법인(비활성 · 지운 vCenter — 원장 줄은 기간 안에 있다)은 Veeam · Bareos 지금 결과를 읽지 않았다 — '아는 0' 으로 합에 넣지 않는다
+  //   (사용자 결정 구조 '모르는 법인은 빼고 아는 법인의 합' 을 그대로 — 복제만 실은 절은 공급자를 보지 않으므로 해당 없음)
+  if (nowOk && a.nowSeen != null && products.some((p) => p !== 'clone')) {
+    const seen = new Set([...a.nowSeen].map(String));
+    for (const c of corps.values()) if (!seen.has(c.vc)) c.fnu = true;
   }
   const sealedMask = maskUnion([...corps.values()].map((c) => maskOf(c.d.map((x) => x[4] + x[5] > 0))), days.length);
   return {

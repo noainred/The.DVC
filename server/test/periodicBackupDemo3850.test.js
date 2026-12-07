@@ -824,6 +824,61 @@ test('R12 반증 12회차 — 이번 기간 원장 줄이 없는 법인(새로 �
   assert.deepEqual([L.backupSummary(cut2).failNow, L.backupSummary(cut2).nowPartial], [0, 0]);
 });
 
+test('R13 반증 13회차 — 지금 관측에 없는 법인(비활성 · 지운 vCenter)은 아는 0 이 아니다 · 키는 마지막 | 로 가름 · 확정 결과 없는 법인의 실패한 날 · 되풀이 VM 은 — · 서비스 단(원장 줄 없는 법인의 모름도 실린다)', async () => {
+  const D0 = 21000;
+  const row = (vc, product, day = D0, status = 'known') => ({ day, product, vc, status, targets: 3, ended: 3, ok: 3, warn: 0, fail: 0, norun: 0 });
+  const two = (vcs, extra = {}) => L.buildBackupSection({ days: [D0], dayRows: vcs.flatMap((vc) => ['veeam', 'clone'].map((p) => row(vc, p))), vmRows: [], products: ['veeam', 'clone'], ...extra });
+  // F2 — vCenter id 에 '|' 가 있어도 모름 키를 옳게 가른다(예전: vc 'corp' · 백업 'seoul' 로 갈라 버리고 그 법인의 Veeam 지금 실패를 아는 합에 넣었다)
+  const pipe = two(['corp|seoul', 'other'], { products: ['veeam', 'bareos', 'clone'], now: [{ vc: 'corp|seoul', product: 'veeam', vm: 'v1', name: 'v1' }], nowUnknown: ['corp|seoul|bareos'] });
+  const cp = pipe.corps.find((c) => c.vc === 'corp|seoul');
+  assert.ok(cp && cp.fnu === true && cp.fn === 1, JSON.stringify(pipe.corps));
+  assert.deepEqual([L.backupSummary(pipe).failNow, L.backupSummary(pipe).nowPartial], [0, 1], '일부만 읽은 법인의 실패는 아는 합에 넣지 않는다');
+  assert.ok(!pipe.corps.some((c) => c.vc === 'corp'), '잘못 가른 법인 줄이 생기지 않는다');
+  // 근거 2 — 지금 관측(공급자 자료)에 없는 법인은 모름
+  const seen = two(['A', 'B'], { nowSeen: new Set(['B']) });
+  assert.deepEqual(seen.corps.map((c) => [c.vc, c.fnu]).sort(), [['A', true], ['B', false]]);
+  assert.deepEqual([L.backupSummary(seen).failNow, L.backupSummary(seen).nowPartial], [0, 1]);
+  assert.deepEqual([L.backupSummary(two(['A'], { nowSeen: [] })).failNow, L.backupSummary(two(['A'], { nowSeen: [] })).nowPartial], [null, 1], '관측한 법인이 없으면 모름(0 아님)');
+  assert.ok(two(['A'], { nowSeen: null }).corps.every((c) => !c.fnu), '관측 목록을 주지 않으면 예전대로(다른 호출처)');
+  const cloneOnly = L.buildBackupSection({ days: [D0], dayRows: [row('A', 'clone')], vmRows: [], products: ['clone'], nowSeen: [] });
+  assert.ok(cloneOnly.corps.every((c) => !c.fnu), '복제만 실은 절은 공급자를 보지 않는다');
+  assert.ok(two(['A'], { nowSeen: [], nowOk: false }).corps.every((c) => !c.fnu), '공급자를 못 읽으면 법인마다 표시하지 않는다(합 전체가 모름)');
+  // F1 — 여러 날 회차에서 확정 결과가 없는 법인의 '실패한 날' · '되풀이 VM' 은 — (화면과 같은 판정 · HTML)
+  const multi = L.buildBackupSection({ days: [D0, D0 + 1], dayRows: [row('K', 'veeam'), row('K', 'veeam', D0 + 1), row('N', 'veeam', D0, 'unknown'), row('N', 'veeam', D0 + 1, 'unknown')], vmRows: [], products: ['veeam'] });
+  const html = RD.renderReportHtml({ id: 'h', kind: 'weekly', items: [], corps: [], counts: {}, overall: 'ok', backup: multi }, {});
+  const cells = (vc) => (html.match(new RegExp(`<tr><td>${vc}</td>((?:<td class="n">[^<]*</td>)+)</tr>`)) || [])[1]?.match(/<td class="n">([^<]*)<\/td>/g)?.map((x) => x.replace(/<[^>]+>/g, ''));
+  assert.deepEqual(cells('N')?.slice(7, 9), ['—', '—'], `확정 결과 없는 법인: ${JSON.stringify(cells('N'))}`);
+  assert.deepEqual(cells('K')?.slice(7, 9), ['0', '0'], `확정 결과가 있으면 수: ${JSON.stringify(cells('K'))}`);
+  // 서비스 단 — 원장 줄 없는 위임 법인(담당 엣지 보고 없음 · 복제 모름) · 지금 관측에 없는 법인(비활성) · 관측한 법인(정상)
+  const cs = await import('../src/vmclone/store.js');
+  const now = Date.now(); const today = dayIndex(now);
+  const reg = JSON.parse(fs.readFileSync(VC_FILE, 'utf8'));
+  const keep = JSON.stringify(reg);
+  fs.writeFileSync(VC_FILE, JSON.stringify({ vcenters: [...reg.vcenters, { id: 'vc-r13n', name: 'N13', host: 'https://127.0.0.1:5', username: 'u', password: 'p', collectMode: 'site', remoteAgent: 'edge-r13' }] }));
+  const d = await conn();
+  const ins = d.prepare("INSERT OR REPLACE INTO pr_bk_day(day, product, vc, status, targets, ended, ok, warn, fail, norun, sealed_at, late) VALUES (?, ?, ?, 'known', 3, 3, 3, 0, 0, 0, 0, 0)");
+  for (const vc of ['vc-r13a', 'vc-r13b']) for (const p of ['veeam', 'clone']) ins.run(today - 1, p, vc);
+  setPeriodicProvider('backup-observe', async () => ({ at: now - 1000, vcs: [{ id: 'vc-r13b', veeam: { state: 'ok', at: now - 1000, vms: [{ id: 'vc-r13b:vm', name: 'vm', lr: 'Success', lrt: now - 2 * H, lb: now - 2 * H }] }, bareos: { mapped: false, state: 'unset' } }] }));
+  rs.setDataSource('live');
+  try {
+    for (const jb of cs.listJobs()) cs.deleteJob(jb.id);
+    cs.saveJob({ vcenterId: 'vc-r13n', vmId: 'vm-n13', vmName: 'vm-n13', dest: { type: 'datastore', datastoreName: 'ds1' }, schedule: { mode: 'daily', time: '01:00' } });
+    const ctx = { cache: new Map(), now, from: dayStartMs(today - 1), to: dayStartMs(today) };
+    const f = await SV.backupFacts(ctx);
+    assert.ok(f.nowUnknown.has('vc-r13n|clone') && f.nowSeen.has('vc-r13b') && !f.nowSeen.has('vc-r13a'), `시험 전제: ${JSON.stringify([...f.nowUnknown])} · ${JSON.stringify([...(f.nowSeen || [])])}`);
+    const sec = await SV.backupSectionFor({ from: ctx.from, to: ctx.to, now, settings: R.settingsOf({}), ctx });
+    const by = Object.fromEntries((sec.corps || []).filter((c) => /^vc-r13/.test(c.vc)).map((c) => [c.vc, c.fnu]));
+    assert.deepEqual(by, { 'vc-r13a': true, 'vc-r13b': false, 'vc-r13n': true }, `원장 줄 없는 법인 · 관측에 없는 법인은 모름: ${JSON.stringify(by)}`);
+    const s = RD.backupParts(sec).summary;
+    assert.equal(s.failNow, 0); assert.equal(s.nowPartial, Object.values(by).filter(Boolean).length + (sec.corps || []).filter((c) => !/^vc-r13/.test(c.vc) && c.fnu).length);
+    assert.match(RD.backupLine(sec), / · 지금 실패 상태 0대\(법인 \d+곳은 지금 결과를 다 읽지 못해 뺌\)/, RD.backupLine(sec));
+  } finally {
+    fs.writeFileSync(VC_FILE, keep);
+    for (const jb of cs.listJobs()) cs.deleteJob(jb.id);
+    d.prepare("DELETE FROM pr_bk_day WHERE vc LIKE 'vc-r13%'").run();
+  }
+});
+
 test('R6-3 손상된 데모 원장 — 열 때 옮기고 새로 만든다(재시작 전까지 막히지 않음) · 세대가 바뀌면 대상 목록 · 이미 넣음 기억을 버린다 · 손상이 아닌 실패는 시한 뒤 다시 연다', async () => {
   const t = Date.now(); const lrt = t - 2 * H;
   const cap = () => runCaptures({ from: t - 30 * 60_000, to: t, vcs: [(day, at) => veeamVc('vc-us-east', at, [['vm1', 'Failed', lrt]], { demo: true })] });

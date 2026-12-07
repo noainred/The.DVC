@@ -221,7 +221,7 @@ export async function ledgerStatus() {
  * 백업 항목 판정 자료(회차마다 한 번 — ctx.cache). 공급자를 지금 부르고(저장된 결과), 연속 실패는 적재 원본과 합친다.
  *   provider.ok=false 면 Veeam · Bareos 는 확인 불가(리더가 사유를 싣는다) · cloneOk=false 면 복제 잡 원장을 못 읽음.
  *   nowUnknown = 지금 결과를 다 읽지 못한 법인(Veeam 일부 · Director 결과 모름 · 복제 보고 없음) — 3절 '지금 실패' 는 그 법인을 부분 합으로 세지 않는다.
- * @returns {Promise<{provider:{ok:boolean, reason?:string}, cloneOk:boolean, at:number, vcs:Map<string,object>, now:Array, nowUnknown:Set<string>}>} nowUnknown = `${vc}|${product}`
+ * @returns {Promise<{provider:{ok:boolean, reason?:string}, cloneOk:boolean, at:number, vcs:Map<string,object>, now:Array, nowUnknown:Set<string>, nowSeen:Set<string>|null}>} nowUnknown = `${vc}|${product}` · nowSeen = 공급자 자료에 있는 vCenter(공급자를 못 읽으면 null)
  */
 export async function backupFacts(ctx) {
   if (ctx?.cache?.has('backup-facts')) return ctx.cache.get('backup-facts');
@@ -330,7 +330,9 @@ export async function backupFacts(ctx) {
       for (const f of x.bareos?.fails || []) nowList.push({ vc: id, product: 'bareos', vm: f.vm, name: f.name });
       for (const f of x.clone?.fails || []) nowList.push({ vc: id, product: 'clone', vm: f.vm, name: f.name });
     }
-    return { provider, cloneOk: clones != null, at: data?.at ?? now, vcs, now: nowList, nowUnknown };
+    // 반증 13회차 근거 2: 지금 관측한 법인(공급자 자료에 있는 vCenter) — 없는 법인(비활성 · 지운 vCenter)의 Veeam · Bareos 지금 결과는 읽지 않은 것이다(3절이 '아는 0' 으로 세지 않게)
+    const nowSeen = provider.ok && data ? new Set((data.vcs || []).map((v) => String(v?.id))) : null;
+    return { provider, cloneOk: clones != null, at: data?.at ?? now, vcs, now: nowList, nowUnknown, nowSeen };
   })();
   ctx?.cache?.set('backup-facts', run);
   return run;
@@ -377,7 +379,7 @@ export async function backupSectionFor({ from, to, now = Date.now(), settings, c
   }
   const sec = buildBackupSection({
     days, prevDays, dayRows: got.dayRows.filter(inCur), vmRows: got.vmRows, prevDayRows: got.dayRows.filter((r) => r.day < d0), pending: got.pending.filter(inCur),
-    vmFacts, strips, now: facts ? facts.now : [], nowOk, nowUnknown: facts ? facts.nowUnknown : [],
+    vmFacts, strips, now: facts ? facts.now : [], nowOk, nowUnknown: facts ? facts.nowUnknown : [], nowSeen: facts ? facts.nowSeen : null,
     products, dayLabel: dayText, firstDay: got.firstDay, asOf: _last?.ok ? _last.at : null,
   });
   // 반증 6회차 R6-3: 옛 기록 가르기를 마치지 못한(미룸 · 실패) 채 만든 live 회차 — 보고서를 읽는 사람이 알게 한 줄(적재 상태 화면에만 있으면 독자는 모른다).
