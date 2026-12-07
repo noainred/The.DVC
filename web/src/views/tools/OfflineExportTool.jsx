@@ -151,8 +151,9 @@ export default function OfflineExportTool() {
           </div>
         </div>
         <div style={NOTE}>접속 중이면 지금 값, 끊겼으면 장애 직전 보관본이 기본입니다. 최근 하루 안에 VM · 호스트 수가 급감한 vCenter 는 급변 직전 세대가 기본입니다. vCenter 마다 다른 시점을 고를 수 있습니다.</div>
-        <STable minWidth={1100} style={{ fontSize: 12.5, marginTop: 8 }}>
-          <thead><tr><th data-nosort>고르기</th><th>vCenter</th><th>지역</th><th>지금 상태</th><th data-nosort>내보낼 시점</th><th>VM</th><th>호스트</th><th>실시간 전용 칸(MAC · UUID · 생성일)</th></tr></thead>
+        {/* 1440px(사이드바 포함 카드 폭 약 1100px)에 맞춘다 — 머리글은 줄바꿈되지 않으므로 짧게, 시점 선택 상자 · 실시간 칸은 폭을 묶는다(Chromium 1440 측정: 1179 > 1103 으로 마지막 열이 잘렸다) */}
+        <STable minWidth={980} style={{ fontSize: 12.5, marginTop: 8 }}>
+          <thead><tr><th data-nosort>고르기</th><th>vCenter</th><th>지역</th><th>지금 상태</th><th data-nosort>내보낼 시점</th><th>VM</th><th>호스트</th><th title="실시간 전용 칸 — NIC MAC · UUID · 생성일 · 디스크 파일">실시간 칸</th></tr></thead>
           <tbody>
             {rows.map((r) => {
               const p = picks[r.id] || {};
@@ -166,16 +167,16 @@ export default function OfflineExportTool() {
                   <td style={{ fontFamily: 'var(--mono, monospace)' }}>{r.name}</td>
                   <td>{r.region || '—'}</td>
                   <td style={{ color: NOW_TONE[r.now?.state] || 'inherit' }}>{nowText(r, off)}</td>
-                  <td style={{ minWidth: 0 }}>
+                  <td style={{ minWidth: 0, maxWidth: 260 }}>
                     {opts.length ? (
-                      <Select className="select" sort={false} value={p.source || ''} onChange={(e) => setPick(r.id, { source: e.target.value, on: true })} aria-label={`${r.name} 시점`} style={{ minWidth: 0, maxWidth: '100%' }}>
+                      <Select className="select" sort={false} value={p.source || ''} onChange={(e) => setPick(r.id, { source: e.target.value, on: true })} aria-label={`${r.name} 시점`} style={{ minWidth: 0, width: '100%', maxWidth: 260 }}>
                         {opts.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
                       </Select>
                     ) : <span style={NOTE}>내보낼 자료 없음 — 보관본 · 추적 기록이 없습니다</span>}
                   </td>
                   <td data-sort={vms ?? ''}>{vms ?? '—'}</td>
                   <td data-sort={hosts ?? ''}>{p.source === 'roster' ? '—' : (hosts ?? '—')}</td>
-                  <td style={NOTE}>{p.source ? liveText(r, p.source, off) : '—'}</td>
+                  <td style={{ ...NOTE, minWidth: 150, maxWidth: 220 }}>{p.source ? liveText(r, p.source, off) : '—'}</td>
                 </tr>
               );
             })}

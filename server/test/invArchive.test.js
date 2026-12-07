@@ -1027,6 +1027,11 @@ test('⑪ P2 · 2-6 · S5 · F7 엣지 — 조각으로 올리고 중앙이 다 
     const bad = await fetch(`http://127.0.0.1:${port}/api/central/inv-live`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Central-Token': tok },
       body: JSON.stringify({ vcenterId: 'vcS', batch: 'x', chunk: 0, chunks: 2, items: [] }) });
     assert.equal(bad.status, 400, '조각 표지가 틀리면 400');
+    // 처음 받는 vCenter(색인 항목 없음)에 엣지가 다른 이름을 보내도(조각 없는 옛 본문) 색인 이름은 중앙 스냅샷 것 — 변이 R16
+    const ev = await fetch(`http://127.0.0.1:${port}/api/central/inv-live`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Central-Token': tok },
+      body: JSON.stringify({ vcenterId: 'vcS', vcenterName: 'evil-name', items: [['vm-0', { ...entry, props: { 'config.uuid': 'u-vcS:vm-0' } }]] }) });
+    assert.equal(ev.status, 200);
+    assert.equal(ST.index().vcs.vcS.name, 'vc-site-central', '엣지 이름이 색인 이름을 정하지 않는다');
     // 엣지 진입 함수 — vcS 는 3200대(조각 3개) · vcF 는 실패
     const seen = [];
     P._setInvLiveForTest(async (id) => {
@@ -1039,11 +1044,6 @@ test('⑪ P2 · 2-6 · S5 · F7 엣지 — 조각으로 올리고 중앙이 다 
     assert.equal(r.sent, 1); assert.equal(r.errors.length, 1);
     assert.equal(ST.index().vcs.vcS.inbox.vms, N, '조각 셋이 다 모여 한 번에 받았다');
     assert.equal(ST.index().vcs.vcS.name, 'vc-site-central', '반증 S5 — 이름은 중앙 스냅샷의 것(엣지가 보낸 이름 아님)');
-    // 엣지가 다른 이름을 보내도(조각 없는 옛 본문) 색인 이름은 중앙 것 — 변이 R16
-    const ev = await fetch(`http://127.0.0.1:${port}/api/central/inv-live`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Central-Token': tok },
-      body: JSON.stringify({ vcenterId: 'vcS', vcenterName: 'evil-name', items: [['vm-0', { ...entry, props: { 'config.uuid': 'u-vcS:vm-0' } }]] }) });
-    assert.equal(ev.status, 200);
-    assert.equal(ST.index().vcs.vcS.name, 'vc-site-central', '엣지 이름이 색인 이름을 덮지 않는다');
     // 이미 이름이 있는 색인 항목은 수신함이 이름을 바꾸지 않는다 — 변이 R16b
     await S.acceptEdgeLive('vcS', 'other-name', new Map([['vm-0', { ...entry, props: { 'config.uuid': 'u-vcS:vm-0' } }]]), { agent: 'edgeS' });
     assert.equal(ST.index().vcs.vcS.name, 'vc-site-central');
