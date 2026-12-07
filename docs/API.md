@@ -989,14 +989,14 @@ Prometheus/OTel 익스포터(선택 토큰).
 | GET | `/summary/os-actual` | — | [server/src/routes/api/inventory.js:373](../server/src/routes/api/inventory.js#L373) |
 | POST | `/tool-usage` | — | [server/src/routes/api/inventory.js:777](../server/src/routes/api/inventory.js#L777) |
 | GET | `/tool-usage/top` | — | [server/src/routes/api/inventory.js:773](../server/src/routes/api/inventory.js#L773) |
-| GET | `/tools/asset-mail` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/assetMail.js:36](../server/src/routes/api/assetMail.js#L36) |
-| PUT | `/tools/asset-mail` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` · `requireSettingsOwner` | [server/src/routes/api/assetMail.js:52](../server/src/routes/api/assetMail.js#L52) |
-| GET | `/tools/asset-mail/contacts.csv` | 역할 `admin` · 권한 `tools`, `data.csv` · `fullScopeOnly` | [server/src/routes/api/assetMail.js:108](../server/src/routes/api/assetMail.js#L108) |
-| POST | `/tools/asset-mail/contacts/parse` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/assetMail.js:119](../server/src/routes/api/assetMail.js#L119) |
-| POST | `/tools/asset-mail/download` | 역할 `admin` · 권한 `tools`, `data.csv` · `fullScopeOnly` | [server/src/routes/api/assetMail.js:80](../server/src/routes/api/assetMail.js#L80) |
-| POST | `/tools/asset-mail/send` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` · `requireSettingsOwner` | [server/src/routes/api/assetMail.js:61](../server/src/routes/api/assetMail.js#L61) |
-| GET | `/tools/asset-mail/status` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/assetMail.js:48](../server/src/routes/api/assetMail.js#L48) |
-| POST | `/tools/asset-mail/stop` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` · `requireSettingsOwner` | [server/src/routes/api/assetMail.js:72](../server/src/routes/api/assetMail.js#L72) |
+| GET | `/tools/asset-mail` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/assetMail.js:37](../server/src/routes/api/assetMail.js#L37) |
+| PUT | `/tools/asset-mail` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` · `requireSettingsOwner` | [server/src/routes/api/assetMail.js:53](../server/src/routes/api/assetMail.js#L53) |
+| GET | `/tools/asset-mail/contacts.csv` | 역할 `admin` · 권한 `tools`, `data.csv` · `fullScopeOnly` | [server/src/routes/api/assetMail.js:109](../server/src/routes/api/assetMail.js#L109) |
+| POST | `/tools/asset-mail/contacts/parse` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/assetMail.js:122](../server/src/routes/api/assetMail.js#L122) |
+| POST | `/tools/asset-mail/download` | 역할 `admin` · 권한 `tools`, `data.csv` · `fullScopeOnly` | [server/src/routes/api/assetMail.js:81](../server/src/routes/api/assetMail.js#L81) |
+| POST | `/tools/asset-mail/send` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` · `requireSettingsOwner` | [server/src/routes/api/assetMail.js:62](../server/src/routes/api/assetMail.js#L62) |
+| GET | `/tools/asset-mail/status` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` | [server/src/routes/api/assetMail.js:49](../server/src/routes/api/assetMail.js#L49) |
+| POST | `/tools/asset-mail/stop` | 역할 `admin` · 권한 `tools` · `fullScopeOnly` · `requireSettingsOwner` | [server/src/routes/api/assetMail.js:73](../server/src/routes/api/assetMail.js#L73) |
 | GET | `/tools/backup-detail` | 권한 `tools` | [server/src/routes/api/veeam.js:1547](../server/src/routes/api/veeam.js#L1547) |
 | GET | `/tools/backup-detail.csv` | 권한 `data.csv`, `tools` | [server/src/routes/api/veeam.js:1619](../server/src/routes/api/veeam.js#L1619) |
 | PUT | `/tools/backup-detail/marks` | 역할 `admin/operator` · 권한 `tools` · `textFields` | [server/src/routes/api/veeam.js:1562](../server/src/routes/api/veeam.js#L1562) |

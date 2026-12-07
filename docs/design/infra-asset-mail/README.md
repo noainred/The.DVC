@@ -1,6 +1,6 @@
 # 설계: 법인 인프라 자산 주간 메일
 
-작성 2026-12-07 · 상태 **컨펌됨 2026-12-07(‘구현해, 한번에 전체’ · 검증 수준 ‘전체 검증’) — 구현 대기(Opus 전환 후)** · 시안 캔버스: https://claude.ai/artifact/5BhKqQnrtCzQEioFS73KmT
+작성 2026-12-07 · 상태 **구현됨 2026-12-07**(컨펌 ‘구현해, 한번에 전체’ · 검증 수준 ‘전체 검증’ — 아래 ‘5. 구현 결과 · 시안과 달라진 것’) · 시안 캔버스: https://claude.ai/artifact/5BhKqQnrtCzQEioFS73KmT
 (아트보드 10장 — 이 폴더의 `*.dc.html` 이 같은 내용의 레퍼런스. 법인명·수치·주소는 가상이고 색은 `web/src/styles.css` `:root` 토큰.)
 
 ## 1. 요구 (사용자 요청 2026-12-07)
@@ -63,3 +63,15 @@
 - 일정·받는 사람 규칙은 `isidu/digestRules.planDigestTick` · `isidu/mailRules.js`(스토리지 사용량 메일 `storage/usageMailRules.js` 와 같은 방식), 발송은 `mail/service.js sendPortalMail`(첨부 지원) + `mail/kinds.js` 에 종류 추가.
 - 확인 남음: IP 스캔 결과는 vCenter 귀속이 없다(`ipamExport.js:236` 주석) — 법인별로 나누는 기준(스캔 대역의 법인 지정)을 구현 전에 확인할 것.
   IP 대장은 현재 `ipam.xlsx` 의 9열(`ipam/excel.js:36`)에 ‘대역’ 열을 앞에 더해 한 시트로 잇는다. 통합 서버 인벤토리는 범위 계정에 403(`insights.js:174`) — 베어메탈은 귀속이 없으면 ‘미지정’ 이라 법인 파일에 못 넣는다. 법인 담당자 주소 등록부는 새로 만든다(`datacenters.json` 에 담당자 필드 없음).
+
+## 5. 구현 결과 · 시안과 달라진 것 (2026-12-07)
+
+- 화면: 특수 기능 › 인프라 자산 주간 메일(`#/tools/asset-mail` · 관리자 + 전체 범위). 서버 `server/src/assetmail/`(불변조건 `CLAUDE.md`) · 라우트 `routes/api/assetMail.js`.
+- **법인 = DataCenter**(구현 중 사용자 결정 — ‘법인(DataCenter) 단위’): 시안은 법인 = vCenter 였다. 지금은 DataCenter 마다 압축 파일 하나이고,
+  vCenter 가 둘 이상이면 01 VM · 02 가상화 호스트 · 07 IP 대장은 vCenter 마다 파일(이름 뒤 `_<vCenter>`), 나머지는 법인 기준 한 파일(시트에 vCenter 열).
+  DataCenter 에 지정되지 않은 vCenter 는 혼자 한 법인으로 보낸다 — 그 법인 파일에는 DataCenter 로 고르는 장비(스토리지 · 네트워크 · IP 스캔)가 없다.
+- 일반 판본은 하드웨어(iDRAC) 열 · ‘물리 서버 전체’ 시트를 빼고, **주소로 된 서버 이름은 가린다**(포탈 비관리자 판본과 같은 규칙 — 시안에는 ‘뺌’ 만 있었다. 반증 F1).
+- 시안에 있었으나 넣지 않은 것: 04 GPU 의 ‘GPU 인벤토리’ 시트(지금 GPU 할당율 엑셀의 계층 · 평면 · 안내 시트만) · 09 백업의 ‘Bareos 실행’ 시트(Veeam 기준만 —
+  09 의 읽는 법에 ‘Bareos 는 Backup 현황 › Bareos 법인별에서’ 라고 적었다). 장비 수집 오류 원문은 싣지 않는다(관리 주소가 든다 — ‘수집 실패(사유는 포탈 화면)’).
+- 검증: 서버 시험 `server/test/assetMail.test.js` 14개(반증 1인 재현 F1~F5 · F8 · F13 · F14 를 회귀로) · 웹 `assetMailText.test.js` 10개(서버 판정과 같은 입력 대조) · 변이 18/18.
+
