@@ -283,15 +283,17 @@ test('N4 · F6 견줄 쌍이 없음의 원인 — 메일 · 채널 · HTML 이 �
   const cases = [
     ['적재 없음', [], /앞 기간 적재 없음\(적재 전이거나 보관 기간 밖\)/],
     ['일부만 적재', [known(D - 1)], /앞 기간은 1 \/ 2일만 적재됨\(나머지는 적재 전이거나 보관 기간 밖\)/],
-    ['확인 불가 날', [known(D - 2), { day: D - 1, product: 'veeam', vc: 'a', status: 'unknown' }], /두 기간 모든 날을 안 법인 · 백업이 없음\(확인 불가인 날이 있음\)$/],
+    ['확인 불가 날', [known(D - 2), { day: D - 1, product: 'veeam', vc: 'a', status: 'unknown' }], /두 기간 모든 날을 안 법인 · 백업이 없음\(확인 불가 · 확정 대기인 날이 있음\)$/],
     // 반증 5회차 F6 — 앞 기간은 날마다 적재됐고 확인 불가 날이 없는데 예전엔 늘 '확인 불가인 날이 있음' 이라 했다
-    ['이번 기간 확정 전', [known(D - 2), known(D - 1)], /두 기간 모든 날을 안 법인 · 백업이 없음\(이번 기간에 확정 전인 날이 있음\)$/, [rowsCur[0]]],
+    // 반증 6회차 R6-5 — 이번 기간 쪽 글은 '확정 줄이 없는 날'(적재 전 · 등록에서 빠짐 · 아직 확정할 때가 안 됨). 확정 대기는 확인 불가로 세므로 그쪽 글이다
+    ['이번 기간 줄 없음', [known(D - 2), known(D - 1)], /두 기간 모든 날을 안 법인 · 백업이 없음\(이번 기간에 확정 줄이 없는 날이 있음\)$/, [rowsCur[0]]],
+    ['이번 기간 확정 대기', [known(D - 2), known(D - 1)], /두 기간 모든 날을 안 법인 · 백업이 없음\(확인 불가 · 확정 대기인 날이 있음\)$/, [rowsCur[0]], [{ product: 'veeam', vc: 'a', day: D + 1 }]],
     ['앞 기간 쌍마다 빈 날', [known(D - 2), { ...known(D - 1), vc: 'b' }], /두 기간 모든 날을 안 법인 · 백업이 없음\(앞 기간에 확정 줄이 없는 날이 있음\)$/,
       [...rowsCur, { ...rowsCur[0], vc: 'b' }, { ...rowsCur[1], vc: 'b' }]],
-    ['원인 여럿', [known(D - 2), { day: D - 1, product: 'veeam', vc: 'a', status: 'unknown' }], /두 기간 모든 날을 안 법인 · 백업이 없음\(이번 기간에 확정 전인 날이 있음 · 확인 불가인 날이 있음\)$/, [rowsCur[0]]],
+    ['원인 여럿', [known(D - 2), { day: D - 1, product: 'veeam', vc: 'a', status: 'unknown' }], /두 기간 모든 날을 안 법인 · 백업이 없음\(이번 기간에 확정 줄이 없는 날이 있음 · 확인 불가 · 확정 대기인 날이 있음\)$/, [rowsCur[0]]],
   ];
-  for (const [name, prevDayRows, re, cur = rowsCur] of cases) {
-    const sec = L.buildBackupSection({ days: [D, D + 1], prevDays: [D - 2, D - 1], dayRows: cur, vmRows: [], prevDayRows, products: ['veeam'] });
+  for (const [name, prevDayRows, re, cur = rowsCur, pending = []] of cases) {
+    const sec = L.buildBackupSection({ days: [D, D + 1], prevDays: [D - 2, D - 1], dayRows: cur, vmRows: [], prevDayRows, pending, products: ['veeam'] });
     const s = L.backupSummary(sec);
     assert.equal(L.prevMode(s), 'none', name);
     assert.match(L.prevNoneCause(s), re, name);
@@ -309,6 +311,12 @@ test('N4 · F6 견줄 쌍이 없음의 원인 — 메일 · 채널 · HTML 이 �
 /** 옛 판(출처 표지 전)이 실제 원장에 쌓은 줄 한 벌(다섯 표) — d 날 확정 · 실패 VM 하나. */
 test('D Bareos 범위 — 대상 · 완결 근거는 블록과 같은 출처의 잡만(다른 출처 잡은 관측으로만 · 자기 출처 표지)', () => {
   const now = T0 + 5 * DAY;
+  // 공급자가 쓰는 잡 보기(bareosJobView)가 원장 잡의 출처 표지를 옮긴다 — 관측은 잡 표지로 원장을 가른다(시험 설치본의 데모 Director 원장은 비어 있어 여기서 고정한다)
+  const digest = (demo) => ({ vmId: 'vm-v', vmName: 'vm-v', lastRun: { jobid: 7, status: 'T', startedAt: now - 2 * H, endedAt: now - H }, recentRuns: [], ...(demo ? { demo: true } : {}) });
+  assert.equal(L.bareosJobView(digest(true)).demo, true);
+  assert.equal(L.bareosJobView(digest(false)).demo, undefined);
+  const viaView = L.observeOf({ now, vcs: [{ id: 'vc-v', bareos: { mapped: true, resultsKnown: true, at: now - 60_000, demo: true, jobs: [L.bareosJobView(digest(true))] } }] });
+  assert.deepEqual(viaView.obs.map((o) => o.demo), [true], '데모 원장 잡의 실행은 데모 출처 관측');
   const job = (vmId, demo, epoch) => ({ vmId, vmName: vmId, enabled: true, missing: false, full: false, oldestAt: null, epoch, ...(demo ? { demo: true } : {}),
     runs: [{ jobid: `${vmId}-1`, status: 'E', startedAt: now - 3 * H, endedAt: now - 2 * H, msg: 'x' }] });
   for (const bDemo of [false, true]) {
@@ -445,6 +453,190 @@ test('D 실제 공급자(backupObserveData) — 출처 표지: 데모 Veeam 결�
   }
 });
 
+test('R6-1 복제 출처는 실행마다 — 실제 잡의 모의 실행(표지 · 표지 전 결과 줄)은 데모 · 실제 실행은 실제(RPO · 마지막 성공 포함) · 표지 전 데모 시드(사본 ref)는 잡째 데모 · 실제 실행기가 표지를 적는다', async () => {
+  const cs = await import('../src/vmclone/store.js');
+  const now = Date.now();
+  const mk = (vmId) => cs.saveJob({ vcenterId: 'vc-cl', vmId, vmName: vmId, dest: { type: 'datastore', datastoreName: 'ds1' }, schedule: { mode: 'daily', time: '01:00' } });
+  const j = mk('vm-r61');
+  cs.recordRun(j.id, { ok: true, detail: '', historyAt: now - 3 * DAY });                                   // 실제 성공
+  cs.recordRun(j.id, { ok: false, detail: 'nfs full', historyAt: now - 2 * DAY });                          // 실제 실패
+  cs.recordRun(j.id, { ok: true, detail: 'mock 복제 완료 — old', historyAt: now - 2 * DAY + H });          // 표지 전 모의 실행(결과 줄 머리로 안다)
+  cs.recordRun(j.id, { ok: true, detail: '복제 완료 — x', demo: true, historyAt: now - DAY });              // 표지 있는 모의 실행 — 표지만으로 안다(결과 줄 글이 바뀌어도)
+  const seed = mk('vm-r61-seed');   // 표지가 생기기 전 판의 데모 시드 — 표지 없이 합성 사본 ref 로만 안다
+  cs.recordRun(seed.id, { ok: false, detail: 'seed', historyAt: now - DAY, addClone: { name: 'seed-bak', ref: 'mock-demo-1', at: now - DAY } });
+  const src = (await SV._cloneSourcesForTest(now)) || [];
+  const of = (job) => src.filter((x) => x.key === `job:${job.id}`);
+  const [real, sim] = [of(j).find((x) => !x.demo), of(j).find((x) => x.demo)];
+  assert.equal(of(j).length, 2, '잡 하나가 출처마다 한 줄');
+  assert.deepEqual(real.runs.map((r) => r.ok), [true, false], '실제 줄 = 실제 실행만');
+  assert.equal(real.lastOkAt, now - 3 * DAY, '실제 줄의 마지막 성공은 실제 실행으로만(모의 성공이 RPO 를 가리지 않는다)');
+  assert.deepEqual(sim.runs.map((r) => r.detail).sort(), ['mock 복제 완료 — old', '복제 완료 — x'], '데모 줄 = 모의 실행만(결과 줄 머리 · 표지만)');
+  assert.deepEqual(of(seed).map((x) => x.demo === true), [true], '표지 전 데모 시드는 잡째 데모(사본 ref — isVmCloneDemoJob)');
+
+  // 지금 실패(R6-2) — 같은 잡이 live 에서는 실제 실행의 실패로, 데모 모드에서는 모의 실행(성공)으로만 보인다
+  const fact = async () => SV.backupFacts({ now, cache: new Map() });
+  setPeriodicProvider('backup-observe', async () => ({ at: now, vcs: [
+    { id: 'vc-r62d', veeam: { state: 'ok', at: now, demo: true, vms: [{ id: 'vc-r62d:vm1', name: 'vm1', lr: 'Failed', lrt: now - H, lb: null }] } },
+    { id: 'vc-r62r', veeam: { state: 'ok', at: now, vms: [{ id: 'vc-r62r:vm1', name: 'vm1', lr: 'Failed', lrt: now - H, lb: null }] } },
+    // Bareos — 실제 Director 범위 안의 실제 잡 · 다른 출처(데모) 잡, 그리고 데모 Director 범위
+    { id: 'vc-r62b', bareos: { mapped: true, resultsKnown: true, partial: false, at: now, state: 'ok', jobs: [
+      { vmId: 'vc-r62b:real', vmName: 'real', enabled: true, runs: [{ jobid: 1, status: 'E', endedAt: now - H }] },
+      { vmId: 'vc-r62b:demo', vmName: 'demo', enabled: true, demo: true, runs: [{ jobid: 2, status: 'E', endedAt: now - H }] }] } },
+    { id: 'vc-r62bd', bareos: { mapped: true, demo: true, resultsKnown: true, partial: false, at: now, state: 'ok', jobs: [
+      { vmId: 'vc-r62bd:d', vmName: 'd', enabled: true, demo: true, runs: [{ jobid: 3, status: 'E', endedAt: now - H }] }] } },
+  ] }));
+  try {
+    rs.setDataSource('live');
+    const lf = await fact();
+    const has = (fx, vc, vm) => fx.now.some((x) => x.vc === vc && (!vm || x.vm === vm));
+    assert.ok(!has(lf, 'vc-r62d') && lf.nowUnknown.has('vc-r62d|veeam'), 'live — 데모 출처 Veeam 의 실패는 지금 실패가 아니라 모름');
+    assert.ok(has(lf, 'vc-r62r') && has(lf, 'vc-cl', `job:${j.id}`), 'live — 실제 출처(실제 Veeam · 실제 복제 실행의 실패)는 지금 실패');
+    assert.ok(has(lf, 'vc-r62b', 'vc-r62b:real') && !has(lf, 'vc-r62b', 'vc-r62b:demo'), 'live — 실제 Director 범위의 데모 잡은 빼고 센다');
+    assert.ok(!has(lf, 'vc-r62bd') && lf.nowUnknown.has('vc-r62bd|bareos'), 'live — 데모 Director 범위는 모름');
+    rs.setDataSource('mock');
+    const mf = await fact();
+    assert.ok(has(mf, 'vc-r62d') && !has(mf, 'vc-r62r'), '데모 모드 — 데모 출처만(실제 출처를 데모 보고에 싣지 않는다)');
+    assert.ok(has(mf, 'vc-r62bd', 'vc-r62bd:d') && !has(mf, 'vc-r62b'), '데모 모드 — 데모 Director 만');
+    assert.ok(!has(mf, 'vc-cl', `job:${j.id}`), '데모 모드 — 실제 실행의 실패를 싣지 않는다(그 잡의 모의 실행은 성공)');
+
+    // 실제 실행기 — 데모 모드에서 실제 잡을 돌리면 모의 실행이고 표지를 적는다
+    const { enqueueRun } = await import('../src/vmclone/runner.js');
+    const r2 = mk('vm-r61-run');
+    assert.equal(enqueueRun(r2.id, 'manual').queued, true);
+    let lr = null;
+    for (let k = 0; k < 100 && !lr; k++) { await new Promise((ok) => setTimeout(ok, 100)); lr = cs.getJob(r2.id)?.lastRun || null; }
+    assert.ok(lr && /^mock 복제 완료/.test(lr.detail), `모의 실행 결과: ${JSON.stringify(lr)}`);
+    assert.equal(lr.demo, true, '모의 실행 lastRun 표지');
+    assert.equal(cs.getJob(r2.id).history.at(-1).demo, true, '모의 실행 기록 줄 표지');
+
+    // 적재 — live 는 실제 실행만 실제 원장에(모의 실행은 버림), 데모 모드는 모의 실행만 데모 원장에
+    setPeriodicProvider('backup-observe', async () => ({ at: now, vcs: [] }));
+    rs.setDataSource('live');
+    assert.equal((await SV.captureBackups({ now })).action, 'ok');
+    const key = `job:${j.id}`;
+    assert.equal(await obsOfVm(key), 2, '실제 원장 = 실제 실행 둘');
+    assert.equal((await conn()).prepare("SELECT COUNT(*) AS n FROM pr_bk_obs WHERE vm = ? AND state = 'ok' AND ended_at > ?").get(key, now - 2 * DAY).n, 0, '모의 성공은 실제 원장에 없다');
+    rs.setDataSource('mock');
+    assert.equal((await SV.captureBackups({ now: now + 60_000 })).action, 'ok');
+    assert.equal(await obsOfVm(key, true), 2, '데모 원장 = 모의 실행 둘');
+    assert.equal(await obsOfVm(key), 2, '데모 모드 관측도 실제 원장에 모의 실행을 넣지 않는다');
+  } finally { rs.setDataSource('live'); }
+});
+
+test('R6-3 손상된 데모 원장 — 열 때 옮기고 새로 만든다(재시작 전까지 막히지 않음) · 세대가 바뀌면 대상 목록 · 이미 넣음 기억을 버린다 · 손상이 아닌 실패는 시한 뒤 다시 연다', async () => {
+  const t = Date.now(); const lrt = t - 2 * H;
+  const cap = () => runCaptures({ from: t - 30 * 60_000, to: t, vcs: [(day, at) => veeamVc('vc-us-east', at, [['vm1', 'Failed', lrt]], { demo: true })] });
+  rs.setDataSource('mock');
+  try { await cap(); } finally { rs.setDataSource('live'); }   // 같은 날 · 같은 관측을 먼저 넣어 둔다(기억이 남는다)
+  const before = pdb.demoLedgerGen();
+  assert.ok(pdb.quarantineDemoLedger('시험 준비 — 지금 파일을 닫고 옮긴다'), '시험 전제: 데모 원장 파일이 있다');
+  fs.writeFileSync(pdb.demoLedgerFile(), 'not a sqlite database '.repeat(400));
+  const dd = await pdb.getDemoLedgerDb();
+  assert.ok(dd, '손상본을 옮기고 새 파일로 열었다');
+  assert.equal(pdb.demoLedgerGen(), before + 2);
+  const dir = path.dirname(pdb.demoLedgerFile());
+  const kept = fs.readdirSync(dir).filter((x) => x.startsWith('periodic-demo.db.corrupt.'));
+  assert.ok(kept.some((x) => fs.readFileSync(path.join(dir, x), 'utf8').startsWith('not a sqlite')), '손상본은 지우지 않고 옮겨 둔다');
+  assert.equal(dd.prepare('SELECT COUNT(*) AS n FROM pr_bk_cursor').get().n, 0, '새 파일은 빈 원장');
+  // 데모 모드 관측이 새 파일에 다시 쌓는다 — 같은 관측(같은 끝난 시각) · 같은 대상 목록이어도(기억이 새 파일을 건너뛰지 않게)
+  rs.setDataSource('mock');
+  try { await cap(); } finally { rs.setDataSource('live'); }
+  assert.ok(await cursorOf('veeam', 'vc-us-east', true), '새 데모 원장에 다시 쌓았다');
+  assert.equal(await obsOfVm('vc-us-east:vm1', true), 1, '같은 관측을 새 파일에 다시 넣었다(이미 넣음 기억을 버렸다)');
+  assert.ok((await conn(true)).prepare("SELECT targets FROM pr_bk_seen WHERE vc = 'vc-us-east' AND day = ? AND targets IS NOT NULL").get(dayIndex(t)), '같은 날 대상 목록도 다시 썼다(대상 목록 기억을 버렸다)');
+  // 손상이 아닌 열기 실패(여기서는 파일 자리에 폴더) — 옮기지 않고, DEMO_RETRY_MS 안에는 다시 열지 않고, 그 뒤에는 다시 연다
+  pdb.quarantineDemoLedger('시험 — 닫기');
+  const fp = pdb.demoLedgerFile();
+  fs.rmSync(fp, { force: true }); fs.mkdirSync(fp);
+  assert.equal(await pdb.getDemoLedgerDb(), null, '폴더는 열지 못한다');
+  assert.ok(fs.statSync(fp).isDirectory(), '손상이 아니면 옮기지 않는다');
+  fs.rmdirSync(fp);
+  assert.equal(await pdb.getDemoLedgerDb(), null, '시한 안에는 다시 열지 않는다(매 틱 시도 방지)');
+  const realNow = Date.now;
+  Date.now = () => realNow() + pdb.DEMO_RETRY_MS + 1_000;
+  try { assert.ok(await pdb.getDemoLedgerDb(), '시한 뒤 다시 연다(재시작 전까지 막히지 않는다)'); } finally { Date.now = realNow; }
+  // 쓰는 중 손상(손상 오류를 내는 트리거로 흉내) — 그 파일을 옮기고(세대 +1) 다음 관측이 새 파일에 다시 쌓는다(backupStore onDemoWriteError)
+  (await pdb.getDemoLedgerDb()).exec("CREATE TRIGGER t_malformed BEFORE INSERT ON pr_bk_obs BEGIN SELECT RAISE(ABORT, 'database disk image is malformed'); END;");
+  const g2 = pdb.demoLedgerGen();
+  rs.setDataSource('mock');
+  try {
+    setPeriodicProvider('backup-observe', async () => ({ at: t - 60_000, vcs: [veeamVc('vc-us-east', t - 60_000, [['vm1', 'Failed', lrt]], { demo: true })] }));
+    await SV.captureBackups({ now: t });
+    assert.equal(pdb.demoLedgerGen(), g2 + 1, '쓰는 중 손상 — 그 파일을 옮겼다');
+    await cap();
+  } finally { rs.setDataSource('live'); }
+  assert.equal(await obsOfVm('vc-us-east:vm1', true), 1, '다음 관측이 새 파일에 다시 쌓았다');
+  // 비우는 중 손상 — 옮기는 것이 곧 비우기(정리 단계가 오류로 남지 않는다 · wipeDemoLedger)
+  (await pdb.getDemoLedgerDb()).exec("CREATE TRIGGER t_malformed_del BEFORE DELETE ON pr_bk_obs BEGIN SELECT RAISE(ABORT, 'database disk image is malformed'); END;");
+  const g3 = pdb.demoLedgerGen();
+  assert.equal(typeof await S.wipeDemoLedger(), 'number', '비우기가 오류로 끝나지 않는다');
+  assert.equal(pdb.demoLedgerGen(), g3 + 1, '손상된 데모 원장은 옮겨서 비웠다');
+  assert.equal(await obsOfVm('vc-us-east:vm1', true), 0, '새 파일은 비어 있다');
+  // 손상이 아닌 쓰기 오류는 옮기지 않는다(원장을 버릴 이유가 아니다)
+  (await pdb.getDemoLedgerDb()).exec("CREATE TRIGGER t_other BEFORE INSERT ON pr_bk_obs BEGIN SELECT RAISE(ABORT, 'inject'); END;");
+  const g4 = pdb.demoLedgerGen();
+  rs.setDataSource('mock');
+  try { await SV.captureBackups({ now: t }); } finally { rs.setDataSource('live'); }
+  assert.equal(pdb.demoLedgerGen(), g4, '손상이 아닌 쓰기 오류 — 옮기지 않는다');
+  (await pdb.getDemoLedgerDb()).exec('DROP TRIGGER t_other;');
+  // 손상 판정 — 오류 코드(SQLITE_CORRUPT 11 · NOTADB 26 · 확장 코드 포함)와 글 둘 다 · 다른 오류는 아니다
+  assert.deepEqual([{ errcode: 11 }, { errcode: 26 }, { errcode: 11 | (1 << 8) }, { errcode: 0, message: 'file is not a database' }, new Error('SQLITE_CORRUPT: x'), { errcode: 19, message: 'inject' }, { errcode: 5 }, null]
+    .map((e) => pdb.isSqliteCorruptError(e)), [true, true, true, true, true, false, false, false]);
+});
+
+test('R6-1 엣지 보고 정제 — 모의 실행 표지를 통과시킨다(새 엣지 필드는 중앙 정제 화이트리스트에도) · 표지는 참일 때만', async () => {
+  const { sanitizeReport } = await import('../src/vmclone/dispatch.js');
+  const at = Date.now() - H;
+  const r = sanitizeReport({ jobs: [{ id: 'e1', lastRun: { at, ok: true, detail: 'mock 복제 완료 — e', demo: true }, history: [{ at, kind: 'backup', ok: true, detail: 'mock 복제 완료 — e', demo: true }, { at: at - DAY, kind: 'backup', ok: true, detail: 'ok', demo: 'yes' }] }] });
+  const j = r.jobs[0];
+  assert.equal(j.lastRun.demo, true);
+  assert.deepEqual(j.history.map((h) => h.demo), [true, undefined], '참(true)만 — 문자열 표지는 버린다');
+});
+
+test('변이 보강 — 가르기는 관측 · 정리 전에 한다 · 넣고 커밋한 뒤 지운다(넣기 실패면 실제 원장 그대로) · 데모 출처가 없으면 데모 파일을 만들지 않는다', async () => {
+  const c = await conn();
+  const reset = () => { c.prepare("DELETE FROM pr_bk_meta WHERE k = 'legacy-demo-split'").run(); SV._resetBackupServiceForTest(); };
+  // ① 관측이 먼저 가른다(업그레이드 뒤 첫 관측)
+  reset(); putLegacy(c, 'veeam', 'vc-us-west-c6', D + 60);
+  setPeriodicProvider('backup-observe', async () => ({ at: Date.now(), vcs: [] }));
+  assert.equal((await SV.captureBackups({ now: Date.now() })).action, 'ok');
+  assert.deepEqual(await series('vc-us-west-c6'), [0, 0, 0, 0, 0], '관측 전에 옛 데모 기록을 옮겼다');
+  // ② live 정리도 먼저 가른다(옛 데모 기록까지 지운다)
+  reset(); putLegacy(c, 'veeam', 'vc-us-west-c7', D + 61);
+  assert.equal(typeof (await SV.purgeDemoLedger()), 'number');
+  assert.deepEqual([await series('vc-us-west-c7'), await series('vc-us-west-c7', true)], [[0, 0, 0, 0, 0], [0, 0, 0, 0, 0]], '옮긴 뒤 비웠다');
+  // ③ 데모 원장 넣기가 실패하면 실제 원장에서 지우지 않는다(넣고 커밋 → 지움 순서)
+  reset(); putLegacy(c, 'veeam', 'vc-us-west-c8', D + 62);
+  const dd = await conn(true);
+  dd.exec("CREATE TRIGGER t_inject BEFORE INSERT ON pr_bk_obs BEGIN SELECT RAISE(ABORT, 'inject'); END;");
+  try {
+    const r = await SV.ensureLegacySplit();
+    assert.equal(r.ok, false, JSON.stringify(r));
+    assert.deepEqual(await series('vc-us-west-c8'), [1, 1, 1, 1, 1], '넣기 실패 — 실제 원장 줄을 잃지 않는다');
+    assert.equal(await splitMeta(), undefined);
+  } finally { dd.exec('DROP TRIGGER t_inject'); }
+  const again = await SV.ensureLegacySplit();
+  assert.equal(again.ok, false, '실패 뒤 시한 안에는 다시 하지 않는다(매 관측 · 회차마다 표를 다시 훑지 않게)');
+  assert.deepEqual(await series('vc-us-west-c8'), [1, 1, 1, 1, 1]);
+  SV._resetBackupServiceForTest();
+  assert.equal((await SV.ensureLegacySplit()).ok, true);
+  assert.deepEqual([await series('vc-us-west-c8'), await series('vc-us-west-c8', true)], [[0, 0, 0, 0, 0], [1, 1, 1, 1, 1]], '다시 하면 옮긴다');
+  // ④ 데모 원장 파일이 없을 때 — live 정리 틱 · 데모 모드의 실제 출처뿐인 관측은 파일을 만들지 않는다
+  pdb.quarantineDemoLedger('시험 — 파일 없는 상태 만들기');
+  for (const x of fs.readdirSync(path.dirname(pdb.demoLedgerFile()))) if (x.startsWith('periodic-demo.db.corrupt.')) fs.rmSync(path.join(path.dirname(pdb.demoLedgerFile()), x));
+  assert.equal(fs.existsSync(pdb.demoLedgerFile()), false, '시험 전제');
+  await S.pruneBackup(400, Date.now());
+  assert.equal(fs.existsSync(pdb.demoLedgerFile()), false, '정리 틱이 데모 파일을 만들지 않는다');
+  rs.setDataSource('mock');
+  try {
+    const cs = await import('../src/vmclone/store.js');
+    for (const jb of cs.listJobs()) cs.deleteJob?.(jb.id);   // 복제 잡(데모 잡 · 모의 실행)이 데모 출처를 만들지 않게
+    setPeriodicProvider('backup-observe', async () => ({ at: Date.now(), vcs: [veeamVc('vc-real-only', Date.now() - 60_000, [['vm1', 'Success', Date.now() - H]])] }));
+    assert.equal((await SV.captureBackups({ now: Date.now() })).action, 'ok');
+    assert.equal(fs.existsSync(pdb.demoLedgerFile()), false, '데모 모드라도 데모 출처가 없으면 데모 파일을 만들지 않는다');
+  } finally { rs.setDataSource('live'); }
+});
+
 test('D 옛 기록 가르기 — vCenter 등록부를 못 읽으면 미룬다(실제 vCenter 를 데모로 옮기지 않는다) · 정리는 그대로 데모 원장만', async () => {
   // ⚠ 마지막 시험 — 등록부를 손상시킨다(registry.js 의 손상 표지는 관리자 저장 전까지 남는다)
   const c = await conn();
@@ -459,4 +651,18 @@ test('D 옛 기록 가르기 — vCenter 등록부를 못 읽으면 미룬다(�
   const n = await SV.purgeDemoLedger();
   assert.equal(typeof n, 'number', `미뤄도 데모 원장 정리는 한다: ${JSON.stringify(n)}`);
   assert.deepEqual(await series('vc-mx-north'), [1, 1, 1, 1, 1], '정리는 실제 원장을 건드리지 않는다');
+  // 반증 6회차 R6-3 — 미룬 채 만든 live 회차는 3절에 그 사실을 싣는다(메일 · HTML · 화면이 같은 글)
+  const sec = await SV.backupSectionFor({ from: dayStartMs(D + 70), to: dayStartMs(D + 71), now: dayStartMs(D + 72), settings: R.settingsOf({}) });
+  assert.match(sec.legacy || '', /미뤘습니다.*섞여 있을 수 있습니다/, JSON.stringify(sec.legacy));
+  assert.match(RD.backupLine(sec), /주의 — .*섞여 있을 수 있습니다/);
+  assert.match(RD.renderReportHtml({ id: 'z', kind: 'daily', items: [], corps: [], counts: {}, overall: 'ok', backup: sec }, {}), /<div class="note">주의 — [^<]*섞여 있을 수 있습니다<\/div>/, 'HTML 3절에도');
+  // 등록부를 고치고 관리자가 저장하면 다음 호출이 가른다(미룸을 끝남으로 적지 않았다 — 변이 S14)
+  fs.writeFileSync(VC_FILE, JSON.stringify({ vcenters: [] }));
+  const reg = await import('../src/vcenter/registry.js');
+  reg.addVcenter({ id: 'vc-after', name: 'after', host: 'https://127.0.0.1:3', username: 'u', password: 'p' });
+  assert.equal(reg.registryLoadError(), null, '시험 전제: 관리자 저장으로 등록부 오류가 풀렸다');
+  const r2 = await SV.ensureLegacySplit();
+  assert.equal(r2.ok, true, JSON.stringify(r2));
+  assert.deepEqual(await series('vc-mx-north'), [0, 0, 0, 0, 0], '등록부를 다시 읽게 되면 옮긴다');
+  assert.ok(await splitMeta());
 });

@@ -15,6 +15,7 @@ import { openSqlite, createLockRetry } from '../util/sqliteOpen.js';
 import { chunkedDelete, createPruneFlight } from '../util/chunkedPrune.js';
 import { KINDS } from './rules.js';
 import { fileMissing } from '../util/fileMissing.js';   // v3.76.0 데모 정리 — DB 가 없으면 만들지 않는다
+import { corruptBackupPath } from '../util/atomicWrite.js';
 
 const FILE = () => path.join(config.dbDir || config.configDir, 'periodic.db');
 /**
@@ -154,6 +155,38 @@ async function openDb() {
 const DEMO_FILE = () => path.join(config.dbDir || config.configDir, 'periodic-demo.db');
 const demoLockRetry = createLockRetry();
 let _demo = null; let _demoTried = false; let _demoOpening = null; let _demoErr = '';
+/** 잠금이 아닌 열기 실패 뒤 다시 열어 보는 간격 — 재시작 전까지 영영 막히지 않게(반증 6회차 R6-3). 손상(파일이 DB 가 아님 · 깨짐)은 기다리지 않고 옮긴 뒤 새로 만든다. */
+export const DEMO_RETRY_MS = 10 * 60_000;
+let _demoFailAt = 0;
+/** 데모 원장을 손상으로 옮긴 횟수 — 바뀌면 그 원장에 대한 기억(대상 목록 글자 · 이미 넣은 관측)을 버린다(새 파일에는 없다). */
+let _demoGen = 0;
+export function demoLedgerGen() { return _demoGen; }
+/** SQLite 손상 오류인가(SQLITE_CORRUPT 11 · SQLITE_NOTADB 26 — 잠금 · 권한 · 디스크 오류는 아니다). */
+export function isSqliteCorruptError(e) {
+  const c = Number(e?.errcode) & 0xff;
+  return c === 11 || c === 26 || /file is not a database|database disk image is malformed|SQLITE_(CORRUPT|NOTADB)/i.test(String(e?.message || e));
+}
+/**
+ * 손상된 데모 원장을 `<파일>.corrupt.<시각>` 으로 옮긴다(-wal · -shm 도) — 데모 자료라 새 파일에 다시 쌓으면 된다(실제 원장은 이렇게 다루지 않는다).
+ *   연결을 닫고 다음 열기가 새 파일을 만든다. 옮기지 못하면 null(그 자리에 그대로 — 다음 열기도 실패하고 DEMO_RETRY_MS 뒤 다시 본다).
+ */
+export function quarantineDemoLedger(reason = '') {
+  try { _demo?.close(); } catch { /* 이미 닫힘 */ }
+  _demo = null; _demoTried = false; _demoFailAt = 0;
+  const file = DEMO_FILE();
+  if (fileMissing(file)) return null;
+  try {
+    const dst = corruptBackupPath(file);
+    fs.renameSync(file, dst);
+    for (const sfx of ['-wal', '-shm']) { try { fs.renameSync(file + sfx, dst + sfx); } catch { /* 없음 */ } }
+    _demoGen += 1;
+    console.warn(`[periodic-db] 데모 원장이 손상돼(${String(reason).slice(0, 120)}) ${path.basename(dst)} 로 옮기고 새로 만듭니다(데모 자료 — 데모 모드 관측이 다시 쌓습니다)`);
+    return dst;
+  } catch (e) {
+    console.warn(`[periodic-db] 손상된 데모 원장을 옮기지 못했습니다: ${String(e?.message || e).slice(0, 160)}`);
+    return null;
+  }
+}
 export function demoLedgerFile() { return DEMO_FILE(); }
 /** 데모 원장을 아직 열지 않았고 파일도 없다(live 의 정리 · 확정 · 정리 틱이 빈 파일을 만들지 않게). */
 export function demoLedgerAbsent() { return !_demo && fileMissing(DEMO_FILE()); }
@@ -162,11 +195,11 @@ export async function getDemoLedgerDb() {
   if (_demo) return _demo;
   if (demoLockRetry.blocked()) return null;
   if (_demoOpening) return _demoOpening;
-  if (_demoTried) return _demo;
+  if (_demoTried && Date.now() - _demoFailAt < DEMO_RETRY_MS) return null;   // 못 연 뒤 잠시는 다시 열지 않는다(매 틱 시도 · 콘솔 채움 방지) — 그 뒤 다시 본다
   _demoOpening = openDemoDb().finally(() => { _demoOpening = null; });
   return _demoOpening;
 }
-async function openDemoDb() {
+async function openDemoDb(retry = true) {
   let conn = null;
   try {
     fs.mkdirSync(path.dirname(DEMO_FILE()), { recursive: true });
@@ -180,9 +213,12 @@ async function openDemoDb() {
   } catch (e) {
     try { conn?.close(); } catch { /* 이미 닫힘 */ }
     if (demoLockRetry.onFail(e)) { console.warn(`[periodic-db] 데모 원장 ${demoLockRetry.note()}`); return null; }
+    // 손상이면 옮기고 한 번만 다시 연다(반증 6회차 R6-3 — 손상본이 옛 기록 가르기 · 데모 3절 · 정리를 재시작 전까지 막았다)
+    if (retry && isSqliteCorruptError(e) && quarantineDemoLedger(e?.message || e)) return openDemoDb(false);
     _demoErr = String(e?.message || e).slice(0, 200);
     console.warn('[periodic-db] 데모 원장 사용 불가:', _demoErr);
     _demo = null;
+    _demoFailAt = Date.now();
   }
   _demoTried = true;
   return _demo;
@@ -401,5 +437,5 @@ export async function periodicDbInfo() {
 
 export function _resetPeriodicDbForTest() {
   try { _db?.close(); } catch { /* 이미 닫힘 */ } _db = null; _tried = false; _opening = null; _err = ''; _stmts = null; _stmtsFor = null;
-  try { _demo?.close(); } catch { /* 이미 닫힘 */ } _demo = null; _demoTried = false; _demoOpening = null; _demoErr = '';
+  try { _demo?.close(); } catch { /* 이미 닫힘 */ } _demo = null; _demoTried = false; _demoOpening = null; _demoErr = ''; _demoFailAt = 0;
 }

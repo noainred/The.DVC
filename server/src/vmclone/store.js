@@ -495,20 +495,21 @@ function pushHistory(j, entry) {
  * 실행 결과 반영(runner 전용) — clones 원장 갱신 + lastRun + 이력(v2.793).
  * `lastRun` 은 **백업 실행**만 뜻한다(스케줄 도래 판정 isDue 가 이 값을 본다 — 검증·복구 기록이 바꾸면 안 된다).
  */
-export function recordRun(id, { ok, detail, ms, addClone = null, removeCloneRefs = [], skipped = '', authStopped = null, trigger = '', phases = null, history = true, historyAt = null }) {
+export function recordRun(id, { ok, detail, ms, addClone = null, removeCloneRefs = [], skipped = '', authStopped = null, trigger = '', phases = null, history = true, historyAt = null, demo = false }) {
   const db = load();
   const j = db.jobs.find((x) => x.id === id);
   if (!j) return;
   if (addClone) j.clones.push(addClone);
   if (removeCloneRefs.length) j.clones = j.clones.filter((c) => !removeCloneRefs.includes(c.ref));
   // v2.591: 건너뛴 실행은 사유(skipped)·정지 기록(authStopped)을 함께 남긴다 — 화면이 '실패' 와 구분해 말한다.
-  j.lastRun = { at: Date.now(), ok: !!ok, detail: String(detail || '').slice(0, 400), ms: ms || 0, ...(skipped ? { skipped: String(skipped).slice(0, 40) } : {}), ...(authStopped ? { authStopped } : {}) };
+  j.lastRun = { at: Date.now(), ok: !!ok, detail: String(detail || '').slice(0, 400), ms: ms || 0, ...(skipped ? { skipped: String(skipped).slice(0, 40) } : {}), ...(authStopped ? { authStopped } : {}),
+    ...(demo === true ? { demo: true } : {}) };   // 반증 6회차 R6-1: 데모(mock) 모드 모의 실행 — 출처 표지(정기 보고 적재가 실행마다 출처를 가른다 · isVmCloneSimRun)
   // 스냅샷 경고 덧붙이기처럼 같은 실행을 다시 적는 호출(history:false)은 마지막 이력 줄만 고친다(한 실행이 두 줄이 되지 않게).
   if (history) {
     const ph = cleanPhases(phases);
     // historyAt: 데모 시드 전용(과거 실행을 그 시각으로 남긴다) — lastRun.at(스케줄 판정)은 언제나 지금이다.
     pushHistory(j, { at: Number(historyAt) > 0 ? Number(historyAt) : j.lastRun.at, kind: 'backup', ok: j.lastRun.ok, detail: j.lastRun.detail.slice(0, 300), ms: j.lastRun.ms,
-      ...(trigger ? { trigger: String(trigger).slice(0, 20) } : {}), ...(skipped ? { skipped: j.lastRun.skipped } : {}), ...(ph.length ? { phases: ph } : {}) });
+      ...(trigger ? { trigger: String(trigger).slice(0, 20) } : {}), ...(skipped ? { skipped: j.lastRun.skipped } : {}), ...(ph.length ? { phases: ph } : {}), ...(j.lastRun.demo ? { demo: true } : {}) });
   } else if (Array.isArray(j.history) && j.history.length && j.history[j.history.length - 1].kind === 'backup') {
     const last = j.history[j.history.length - 1];
     last.detail = j.lastRun.detail.slice(0, 300); last.ok = j.lastRun.ok;

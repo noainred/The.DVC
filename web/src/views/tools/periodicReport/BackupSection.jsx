@@ -98,6 +98,7 @@ export default function BackupSection({ bk, items, corpName, no, scoped = false 
     <>
       {head(periodSub)}
       {bk.scoped && <div className="prr-muted">내 범위(법인) 분량만 담았습니다.</div>}
+      {bk.legacy && <div className="prr-banner">주의 — {bk.legacy}</div>}
       {cov.sealed < cov.days && (
         <div className="prr-banner">
           {coverageText(cov)} — 나머지 {numText(cov.days - cov.sealed)}일은 적재를 시작하기 전이거나 아직 확정하지 않은 날이라 성공으로도 실패로도 세지 않았습니다

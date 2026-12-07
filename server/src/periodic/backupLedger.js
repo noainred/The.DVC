@@ -458,7 +458,7 @@ export function backupSummary(sec) {
   let corpsWithUnknown = 0; let failNow = 0; let nowPartial = 0; let repeatVms = 0; let pending = 0;
   const curLen = (sec.days || []).length;
   // why = 견주지 못한 쌍의 원인별 수(한 쌍이 여럿일 수 있다 — 반증 5회차 F6: 'none' 의 원인 글이 실제 원인과 다르게 '확인 불가인 날' 로만 말했다).
-  //   curGap 이번 기간에 확정 줄이 없는 날(확정 대기 · 적재 전 · 등록에서 빠짐) · prevGap 앞 기간에 그 쌍의 확정 줄이 없는 날 · unk 어느 기간이든 확인 불가로 확정한 날
+  //   curGap 이번 기간에 확정 줄이 없는 날(적재 전 · 등록에서 빠짐 · 아직 확정할 때가 안 됨 — 확정 대기는 줄 없음이 아니라 확인 불가(ud)로 센다 · 반증 6회차 R6-5) · prevGap 앞 기간에 그 쌍의 확정 줄이 없는 날 · unk 어느 기간이든 확인 불가로 확정한 날
   const cmp = { cur: pz(), prev: pz(), pairs: 0, of: 0, why: { curGap: 0, prevGap: 0, unk: 0 } };
   for (const c of sec.corps) {
     for (const p of products) {
@@ -515,9 +515,9 @@ export function prevNoneCause(s) {
   if (sealed < days) return `앞 기간은 ${sealed} / ${days}일만 적재됨(나머지는 적재 전이거나 보관 기간 밖)`;
   const w = s?.cmp?.why;
   const why = [];
-  if (Number(w?.curGap) > 0) why.push('이번 기간에 확정 전인 날이 있음');
+  if (Number(w?.curGap) > 0) why.push('이번 기간에 확정 줄이 없는 날이 있음');
   if (Number(w?.prevGap) > 0) why.push('앞 기간에 확정 줄이 없는 날이 있음');
-  if (Number(w?.unk) > 0) why.push('확인 불가인 날이 있음');
+  if (Number(w?.unk) > 0) why.push('확인 불가 · 확정 대기인 날이 있음');
   return `두 기간 모든 날을 안 법인 · 백업이 없음${why.length ? `(${why.join(' · ')})` : ''}`;
 }
 /**

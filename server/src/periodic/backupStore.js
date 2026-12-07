@@ -11,7 +11,7 @@
  *  · 옛 기록(출처 표지 전 판이 실제 원장에 쌓은 것)은 splitLegacyDemo 가 **한 번** 가른다 — 법인 id 가 목 데이터 사이트 id 이고 vCenter 등록부에 없는 묶음만 데모 원장으로(사용자 결정).
  *  · 데모 정리(live — mock/demo/purge.js)는 데모 원장을 비운다(wipeDemoLedger). 실제 원장은 건드리지 않는다.
  */
-import { getPeriodicDb, getDemoLedgerDb, demoLedgerAbsent, LEGACY_SPLIT_KEY } from './db.js';
+import { getPeriodicDb, getDemoLedgerDb, demoLedgerAbsent, LEGACY_SPLIT_KEY, demoLedgerGen, quarantineDemoLedger, isSqliteCorruptError } from './db.js';
 import { chunkedDelete, createPruneFlight } from '../util/chunkedPrune.js';
 import { createYielder, yieldTurn } from '../util/timeSlice.js';
 import { dayIndex, dayStartMs } from '../util/dayKey.js';
@@ -30,7 +30,17 @@ const SEAL_BATCH_DAYS = 7;
 const READ_SLICE_DAYS = 7;
 
 /** 원장 고르기 — demo 면 데모 원장(periodic-demo.db), 아니면 실제 원장(periodic.db). */
-const ledgerDb = (demo) => (demo ? getDemoLedgerDb() : getPeriodicDb());
+//   데모 원장을 손상으로 옮겨 새로 만들었으면(demoLedgerGen) 그 원장의 대상 목록 기억을 버린다(새 파일에는 그 줄이 없다 — 반증 6회차 R6-3).
+let _demoGenSeen = 0;
+const ledgerDb = (demo) => {
+  if (demo && demoLedgerGen() !== _demoGenSeen) { _demoGenSeen = demoLedgerGen(); forgetSigs(true); }
+  return demo ? getDemoLedgerDb() : getPeriodicDb();
+};
+/** 데모 원장 쓰기가 손상 오류로 실패하면 그 파일을 옮긴다(다음 관측이 새 파일에 다시 쌓는다 — 데모 자료라 버려도 된다 · 실제 원장은 이렇게 하지 않는다). */
+function onDemoWriteError(demo, e) {
+  if (!demo || !isSqliteCorruptError(e)) return;
+  if (quarantineDemoLedger(e?.message || e)) forgetSigs(true);
+}
 /** 이 원장을 읽을 때 파일이 없으면 열지 않는다(데모 원장 — 읽기 · 상태 보기가 빈 파일을 만들지 않게). 실제 원장은 예전처럼 연다. */
 const absentForRead = (demo) => demo && demoLedgerAbsent();
 const _stOf = new WeakMap();   // 연결마다 문장(원장이 둘이다)
@@ -151,7 +161,7 @@ export async function recordCapture({ obs = [], seen = [], now = Date.now(), dem
     for (const [k, v] of sigs) { _targetsSig.delete(k); _targetsSig.set(k, v); }
     while (_targetsSig.size > 2_000) _targetsSig.delete(_targetsSig.keys().next().value);
     return { ok: true, inserted, dirty: [...dirty.values()] };
-  } catch (e) { return { ok: false, reason: String(e?.message || e).slice(0, 200), inserted }; }
+  } catch (e) { onDemoWriteError(demo, e); return { ok: false, reason: String(e?.message || e).slice(0, 200), inserted }; }
 }
 
 /** 법인 · 백업 · 날 하나를 확정해 쓴다(트랜잭션 안에서 부른다). */
@@ -222,7 +232,7 @@ export async function sealDue({ now = Date.now(), dirty = [], demo = false } = {
       }
       return { ok: true, sealed, resealed };
     });
-  } catch (e) { return { ok: false, reason: String(e?.message || e).slice(0, 200) }; }
+  } catch (e) { onDemoWriteError(demo, e); return { ok: false, reason: String(e?.message || e).slice(0, 200) }; }
 }
 
 /** 확정할 때가 된 마지막 날(날이 끝나고 SEAL_LAG 가 지난 날). */
@@ -380,9 +390,14 @@ export async function wipeDemoLedger() {
   const db = await getDemoLedgerDb();
   if (!db) return null;
   let n = 0;
-  for (const [t] of LEDGER_TABLES) {
-    const stmt = db.prepare(`DELETE FROM ${t} WHERE rowid IN (SELECT rowid FROM ${t} LIMIT ?)`);
-    n += Number((await chunkedDelete(stmt, [], { label: `periodic.bk.demo.wipe.${t}`, targetMs: 50, maxRows: 0 }))?.deleted) || 0;
+  try {
+    for (const [t] of LEDGER_TABLES) {
+      const stmt = db.prepare(`DELETE FROM ${t} WHERE rowid IN (SELECT rowid FROM ${t} LIMIT ?)`);
+      n += Number((await chunkedDelete(stmt, [], { label: `periodic.bk.demo.wipe.${t}`, targetMs: 50, maxRows: 0 }))?.deleted) || 0;
+    }
+  } catch (e) {
+    // 손상된 데모 원장은 옮기는 것이 곧 비우기다(새 파일은 비어 있다) — 못 옮기면 그대로 던진다(정리 단계가 오류로 남긴다)
+    if (!(isSqliteCorruptError(e) && quarantineDemoLedger(e?.message || e))) throw e;
   }
   forgetSigs(true);   // 비운 원장에 '같은 대상 목록' 이라 쓰지 않고 넘어가지 않게(그날 대상 목록을 잃는다)
   return n;

@@ -25,12 +25,16 @@
   4회차의 '묶음마다 표지 하나 · 모드로 가르기' 를 대체 · 되돌리지 말 것). 회귀 `server/test/periodicBackupDemo3850.test.js`:
   4회차 묶음 표지는 한 법인 · 백업에 데모와 실제가 같이 오는 것을 가를 수 없었다 — 데모 모드의 실제 복제 기록을 데모로 쌓았다가 live 첫 관측이 지웠고(F2 · 자료 잃음), live 의 데모 복제 잡 기록을 실제로 쌓았다(F5).
   이제 **관측마다 출처를 그 자료를 만든 곳이 정한다**(`backupLedger.observeOf` 의 `demo` — Veeam: 공급자의 데모 분기 · 목 인벤토리 · 목 채움 vCenter / Bareos: 잡 표지 · 범위는 데모 Director /
-  복제: `isVmCloneDemoJob`). 데모 출처는 **데모 원장 `periodic-demo.db`**(`periodic/db.js getDemoLedgerDb`)에 쌓고 **데모 모드일 때만 남긴다** · live 는 실제 원장만 · 데모 모드는 데모 원장만 읽는다 ·
+  복제: `isVmCloneDemoJob` 이면 잡 통째로, 아니면 **실행마다** `isVmCloneSimRun` — 데모 모드의 모의 실행은 데모 출처 · 반증 6회차 R6-1). 데모 출처는 **데모 원장 `periodic-demo.db`**(`periodic/db.js getDemoLedgerDb`)에 쌓고 **데모 모드일 때만 남긴다** · live 는 실제 원장만 · 데모 모드는 데모 원장만 읽는다 ·
   정리 단계 `periodicBackup`(`backupService.purgeDemoLedger`)는 데모 원장을 비운다(실제 원장 그대로 · 데모 모드 0 · 파일 없음 0 · 관측 중 null '나중에' · 못 열면 `{error}`).
   **모드로 출처를 정하지 말 것**(모드는 남길지 · 읽을 원장만 정한다). 옛 기록은 `backupStore.splitLegacyDemo` 가 한 번 — 목 사이트 id(`mock/generator.js isMockSiteId`)이고 등록부에 없는 법인만 데모 원장으로
   (`pr_bk_meta` 표지 · 새 원장은 만들 때 표지 · 등록부를 못 읽으면 미룸 · 넣고 커밋한 뒤 지움 — 멈춰도 줄을 잃지 않는다).
   **새 데모 적재를 만들면 같은 꼴**: 출처를 자료를 만든 곳에서 붙이고, 데모 자료는 실제 자료와 다른 저장소(파일 · 표)에 둔다 — 한 줄에 표지 하나로 섞어 두지 않는다.
-  남긴 것: 예제 id 로 등록했다가 지운 실제 vCenter 의 옛 기록은 데모로 옮겨진다 · 데모 모드에서 사람이 만든 복제 잡(시뮬레이션 실행)은 실제 출처다(설계 `docs/design/periodic-report/README.md` §9.6 '남긴 것').
+  반증 6회차: '지금 실패'(`backupFacts`)도 `sameOrigin(demo, mock)` 하나로 모드와 같은 출처만(live 의 데모 Veeam · 데모 Director 범위는 모름) · 데모 원장이 손상되면
+  `.corrupt.<ts>` 로 옮기고 다시 연다(`db.js quarantineDemoLedger` — 세대가 오르면 대상 목록 서명 · 이미 넣음 기억을 버린다) · 손상 아닌 열기 실패는 10분 뒤 다시(영구 래치 금지) ·
+  가르기가 안 끝난 동안의 live 회차는 3절 '주의' 한 줄(`sec.legacy`).
+  남긴 것: 예제 id 로 등록했다가 지운 실제 vCenter 의 옛 기록은 데모로 옮겨진다 · v3.85 전에 실제 원장에 쌓인 모의 복제 실행 줄은 가를 수 없다(설계 `docs/design/periodic-report/README.md` §9.6 '남긴 것').
+  (정정: 앞 기록의 '데모 모드에서 사람이 만든 복제 잡은 실제 출처' 는 사용자 결정을 잘못 옮긴 것이었다 — 반증 6회차 R6-1.)
 
 - ⚠ **보안 잔여 11-27 G7 — 데모 계정의 관리자 전용 조회 판본**(2026-11-08 감사 L7 · L8 · 구현 1회차 → 반증 1~6회차 → 화면 관찰 3건 · 반증 — 되돌리지 말 것).
   회귀 `server/test/secResidual1127DemoLogs.test.js`(하네스 — 데모가 닿는 모든 GET · 읽기성 POST 에서 '데모 민감 카나리 ⊆ 같은 경로 operator' · '데모 이름 ⊆ operator 가 어디서든 받는 이름') ·

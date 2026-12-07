@@ -105,10 +105,13 @@ describe('정기 점검 보고 문구', () => {
     // 반증 5회차 F6 — 실제로 있는 원인만(서버 backupSummary cmp.why) · 원인을 모르면 붙이지 않는다
     expect(T.prevNoneCause(why(0, 1, 0))).toBe('두 기간 모든 날을 안 법인 · 백업이 없음(앞 기간에 확정 줄이 없는 날이 있음)');
     expect(T.prevNoneCause({ prev: { sealed: 7, days: 7 } })).toBe('두 기간 모든 날을 안 법인 · 백업이 없음');
+    // 반증 6회차 R6-5 — 확정 대기는 확인 불가로 센다(이번 기간 쪽 글은 '확정 줄이 없는 날')
+    expect(T.prevNoneCause(why(1, 0, 1))).toBe('두 기간 모든 날을 안 법인 · 백업이 없음(이번 기간에 확정 줄이 없는 날이 있음 · 확인 불가 · 확정 대기인 날이 있음)');
     // 화면 배선 — 실행 없음 칸의 정렬 값 · 'none' 의 원인 글이 위 판정을 쓴다
     const bs = raw('BackupSection.jsx');
     expect(bs).toContain('data-sort={bkAtLeastSort(c, c.n)}>{bkAtLeast(c, c.n)}</td>');
     expect(bs).toContain('`앞 기간과 견주지 않음 — ${prevNoneCause(s)}`');
+    expect(bs).toContain('{bk.legacy && <div className="prr-banner">주의 — {bk.legacy}</div>}');   // 반증 6회차 R6-3 — 옛 기록 가르기 전 회차 안내(HTML · 메일과 같은 글)
   });
   it('v3.59 백업 3절 — 법인 판정 칸은 백업 항목 행의 가장 나쁜 것(새 판정 없음)', () => {
     const items = [

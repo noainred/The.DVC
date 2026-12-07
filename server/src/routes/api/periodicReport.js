@@ -169,7 +169,7 @@ export function registerPeriodicReport(api) {
         const kb = (c, v) => { const x = lowerBound(c, v); return x ? (x.atLeast ? `≥ ${x.v}` : x.v) : ''; };
         add('백업 법인별', [['법인', 20], ['대상', 10], ['끝난 백업', 12], ['성공', 10], ['경고', 10], ['실패', 10], ['성공률(%)', 10], ['실행 없음', 10], ['확인 불가(백업 · 날)', 14], ['실패한 날', 10], ['되풀이 VM', 10], ['지금 실패', 10], ['앞 기간 실패', 12]],
           (bk.corpRows || []).map((c) => [name(c.vc), kb(c, c.t), kq(c, c.e), kq(c, c.ok), kq(c, c.w), kq(c, c.f), nOr(c.rate), kb(c, c.n), c.unknownDays, c.failDays, c.repeatVms, nOr(c.failNow),
-            c.prev?.cmp ? c.prev.f : '']));   // 앞 기간은 그 법인의 모든 (법인, 백업) 쌍을 견줄 수 있을 때만(화면 · HTML 과 같은 판정 — 반증 R2)
+            c.prev?.cmp ? c.prev.f : '']).concat(bk.legacy ? [[`주의 — ${bk.legacy}`]] : []));   // 앞 기간은 그 법인의 모든 (법인, 백업) 쌍을 견줄 수 있을 때만(화면 · HTML 과 같은 판정 — 반증 R2) · 끝 줄 = 옛 기록 가르기 전 회차 안내(반증 6회차 R6-3)
         add('백업 실패', [['법인', 18], ['백업', 14], ['VM', 30], ['실패한 날', 10], ['마지막 실패', 18], ['연속 실패(회)', 12], ['마지막 성공', 18], ['사유', 80]],
           [...(bk.fails || []).map((x) => [name(x.vc), PRODUCT_LABEL[x.product] || x.product, x.name || x.vm, x.failDays, stamp(x.endedAt), nOr(x.streak), stamp(x.lastOkAt), x.reason || '']),
             // 문서 상한으로 잘렸으면 그 사실을 마지막 줄로 말한다(조용한 상한 금지)

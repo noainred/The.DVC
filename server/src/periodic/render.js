@@ -104,7 +104,7 @@ export function backupLine(bk, name = (vc) => vc) {
   const worst = [...p.corpRows].filter((c) => c.kd > 0 && c.f > 0).sort((a, b) => b.f - a.f).slice(0, 7).map((c) => `${name(c.vc)} ${num(c.f)}`).join(' · ');
   return `백업 — 끝난 백업 ${num(t.e)} · 성공 ${num(t.ok)} · 경고 ${num(t.w)} · 실패 ${num(t.f)}${prevText(s)} · 성공률 ${pct(t.rate)}`
     + `${s.corpsWithUnknown ? ` · 확인 불가 법인 ${num(s.corpsWithUnknown)}곳` : ''}${cov.sealed < cov.days ? ` · 적재 ${num(cov.sealed)} / ${num(cov.days)}일` : ''}`
-    + `${failNowText(s)}${worst ? `\n실패 — ${worst}` : ''}`;
+    + `${failNowText(s)}${worst ? `\n실패 — ${worst}` : ''}${bk.legacy ? `\n주의 — ${bk.legacy}` : ''}`;
 }
 /** 채널 한 줄 — '백업 실패 12(앞 기간 9) · 성공률 99.75% · 확인 불가 법인 1곳'(합계만 — 법인별 수는 메일 본문 · 보고서에 · 법인 이름이 실리는 것은 아래 조치 목록 줄). */
 export function backupChat(bk) {
@@ -122,6 +122,7 @@ function backupHtml(bk, name, no) {
   const t = s.total;
   const cov = s.coverage;
   const cmp = prevComparable(s);
+  const legacy = bk.legacy ? `<div class="note">주의 — ${esc(bk.legacy)}</div>` : '';   // 옛 기록 가르기 전에 만든 회차(반증 6회차 R6-3)
   const mode = prevMode(s);
   const tiles = `<p><span class="cnt">끝난 백업 <b>${kn(t, t.e)}</b></span><span class="cnt">성공 <b>${kn(t, t.ok)}</b> · 성공률 <b>${pct(t.rate)}</b>${cmp ? ` (앞 기간 ${pct(s.prev.rate)})` : ''}</span>`
     + `<span class="cnt">경고 <b>${kn(t, t.w)}</b></span><span class="cnt">실패 <b>${kn(t, t.f)}</b>${mode && mode !== 'none' ? ` ${prevText(s)}` : ''}</span><span class="cnt">실행 없음 <b>${kt(t, t.n)}</b></span>`
@@ -151,7 +152,7 @@ function backupHtml(bk, name, no) {
     + `<table><thead><tr><th>VM</th><th>법인</th><th>백업</th><th>실패한 날</th>${bk.repeat[0]?.strip ? `<th>${s.days.map((d) => esc(d.label.slice(-2, -1) || d.label)).join(' ')}</th>` : ''}<th>마지막 성공</th><th>사유</th></tr></thead><tbody>${bk.repeat.map((x) => `<tr><td>${esc(x.name || x.vm)}</td><td>${esc(name(x.vc))}</td><td>${esc(PRODUCT_LABEL[x.product] || x.product)}</td><td class="n">${num(x.failDays)} / ${num(s.days.length)}</td>`
       + `${x.strip ? `<td style="font-family:Consolas,monospace;white-space:nowrap">${x.strip.map((k) => `<span style="color:${(STRIP[k] || STRIP.unknown)[1]}">${(STRIP[k] || STRIP.unknown)[0]}</span>`).join(' ')}</td>` : ''}<td>${esc(stamp(x.lastOkAt))}</td><td>${esc(x.reason || '—')}</td></tr>`).join('')}</tbody></table>`
       + (bk.repeat[0]?.strip ? '<div class="note">✓ 성공(경고 포함) · × 실패 · – 실행 없음 · ? 확인 불가 · · 적재 전</div>' : '') : '';
-  return `${head}${tiles}${prod}${daysT}<h3 style="font-size:13px;margin:12px 0 4px">법인별</h3>${corps}${fails}${rep}`;
+  return `${head}${legacy}${tiles}${prod}${daysT}<h3 style="font-size:13px;margin:12px 0 4px">법인별</h3>${corps}${fails}${rep}`;
 }
 
 /**

@@ -375,7 +375,7 @@ async function runJobBody(jobId, trigger) {
       const bytes = inv && Number.isFinite(gb) && gb > 0 ? Math.round(gb * 0.6 * 1024 ** 3) : null;
       const removed = pruneList([...job.clones, { name, ref, at }], job.keep, job.keepDays, Date.now(), { protectRef: lastVerifiedRef(job.clones) });
       done(true, `mock 복제 완료 — ${name}${removed.length ? ` · 보존정책 삭제 ${removed.length}개` : ''}`,
-        { addClone: { name, ref, at, ...(bytes != null ? { bytes } : {}) }, removeCloneRefs: removed.map((c) => c.ref) });
+        { addClone: { name, ref, at, ...(bytes != null ? { bytes } : {}) }, removeCloneRefs: removed.map((c) => c.ref), demo: true });   // 모의 실행 표지(반증 6회차 R6-1)
       if (job.dest.type === 'datastore' && job.verifyAfter) enqueueAutoVerify(jobId, ref);
       return;
     }
@@ -592,7 +592,7 @@ async function runJobBody(jobId, trigger) {
     if (phases.length > recordedPhases) appendBackupPhases(jobId, phases.slice(recordedPhases));
     if (snapCleanupErr) {
       const j = getJob(jobId); // done() 이 이미 기록한 상세에 스냅샷 경고를 덧붙인다
-      if (j?.lastRun) recordRun(jobId, { ok: j.lastRun.ok, detail: j.lastRun.detail + snapCleanupErr, ms: j.lastRun.ms, history: false });
+      if (j?.lastRun) recordRun(jobId, { ok: j.lastRun.ok, detail: j.lastRun.detail + snapCleanupErr, ms: j.lastRun.ms, history: false, demo: j.lastRun.demo === true });
     }
     if (autoVerifyRef) enqueueAutoVerify(jobId, autoVerifyRef);
   } catch (e) {
