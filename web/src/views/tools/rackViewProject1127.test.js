@@ -125,7 +125,7 @@ describe('2026-11-27 6회차 수정 — 되돌리기 미리 보기 자리 · 랙
     expect(CENSUS).toContain('if (my === seq.current) put(seenLoadOutcome(r, null));');   // 21회차 R21W-3 — 성공 · 실패 같은 함수
     expect(CENSUS).toContain('const put = (o) => { setList(o.list); setErr(o.err); setSel(o.sel); };');
     expect(CENSUS).toContain('const apply = (o) => { setList(o.list); setErr(o.err); setSel(o.sel); };');   // 22회차 R22W-1: 지우기 실패도 같은 꼴
-    expect(CENSUS).toContain('<SeenRecords material={data.material} onChanged={onReload} />');   // 24회차 R24W-2: 본문은 RackMaskCensusView(다시 세기 = onReload)
+    expect(CENSUS).toContain('<SeenRecords material={data.material} />');   // 24회차 R24W-2: 본문은 RackMaskCensusView · 25회차 R25W-1: 지운 뒤 집계는 기록 절이 모듈 흐름에 직접(stale · since)
     expect(CENSUS).not.toMatch(/setInterval|usePolling/);
   });
   it('배선: 표본 표의 위치 · 글 칸은 줄을 바꾼다(전역 nowrap 때문에 걸린 종류 열이 밀려났다)', () => {

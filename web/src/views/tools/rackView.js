@@ -523,16 +523,21 @@ export function seenLoadOutcome(r, e) {
  *    옛 후보 · 체크 · 열린 '고른 N건 지우기' 가 남아 같은 지우기를 또 보낼 수 있었다).
  *  · 창이 닫혔으면(`alive()` 가 false) 결과를 쓰지 않고 다시 읽기 · 집계 다시 세기(`changed` — 무거운 동시 1건 집계)를 보내지 않는다
  *    (예전엔 닫힌 창이 둘 다 보내 다시 연 창 · 다른 관리자의 집계가 409 를 받았다).
+ *  · 지우기 요청이 끝나면(성공 · 실패 — 시한 · 끊김이면 서버가 지웠을 수 있다) **창이 닫혔어도** `stale()` 로 진행 중 집계를 낡았다고 표시한다(25회차 R25W-1):
+ *    그 집계는 지우기 전에 시작해 지운 값이 든 재료를 셌다 — 예전엔 성공 문구('N건을 지웠습니다' — 다시 읽기 전에 뜬다)를 보고 닫은 뒤 곧바로 다시 연 창이
+ *    그 집계를 이어 받고 거기서 멈췄다('센 때' 는 지우기보다 뒤라 지운 값이 반영된 것처럼 읽혔다). `stale` 은 새로 보내지 않는다(볼 창이 있을 때만 끝난 뒤 한 번 더 — R22W-3 그대로).
+ *    `stale()` 이 돌려준 표(`mark`)를 `changed(mark)` 에 넘긴다 — 그 뒤 이미 새로 시작한 집계가 있으면 또 세지 않는다.
  * @returns {Promise<'failed'|'closed'|'done'>}
  */
-export async function forgetFlow({ items, post, alive, sent, fail, reload, changed }) {
+export async function forgetFlow({ items, post, alive, sent, fail, reload, changed, stale }) {
   let r;
-  try { r = await post(items); } catch (e) { if (alive()) fail(e); return 'failed'; }
+  try { r = await post(items); } catch (e) { stale?.(); if (alive()) fail(e); return 'failed'; }
+  const mark = stale?.();
   if (!alive()) return 'closed';
   sent(r);
   await reload();
   if (!alive()) return 'closed';
-  changed?.();
+  changed?.(mark);
   return 'done';
 }
 /**
@@ -543,29 +548,36 @@ export async function forgetFlow({ items, post, alive, sent, fail, reload, chang
  *  · `refresh()` 다시 세기 · 기록을 지운 뒤: 진행 중이면 끝난 뒤 한 번 더(돌고 있는 응답은 버리지 않는다) · 없으면 하나 보낸다.
  *  · 결과 · 오류 · 바쁨은 지금 열린 창(`subscribe`) 모두에게 — 닫힌 창은 구독을 끊어 받지 않는다. '한 번 더' 는 볼 창이 있을 때만 돈다(닫힌 창이 보내지 않는다 — 22회차 R22W-3).
  *    늦게 연 창도 진행 중이면 곧바로 바쁨을 받는다. 구독자가 던져도 흐름은 멈추지 않는다.
+ *  · `stale()` 결과가 낡았다(기록을 지웠다 — 25회차 R25W-1): 진행 중이면 끝난 뒤 한 번 더(볼 창이 있을 때만) · **새로 보내지는 않는다**(닫힌 창이 불러도 된다).
+ *    낡았다고 표시된 세기의 결과 · 오류는 볼 창이 있으면 알리지 않는다(바쁨을 이어 간다 — 지우기 전 수치가 지우기 뒤의 '센 때' 를 달고 잠깐 보였다).
+ *    돌려주는 값은 지금까지 시작한 세기 수(표) — `since(표)` 는 그 뒤 시작한 세기가 있으면(돌고 있든 끝났든) 또 세지 않고, 없으면 `refresh()` 와 같다.
  * @param {() => Promise<any>} run 한 번 세기(던지면 그 오류를 `{ error }` 로 알린다)
- * @returns {{ subscribe: (f: (ev: { busy?: boolean, data?: any, error?: unknown }) => void) => () => void, join: () => Promise<void>, refresh: () => Promise<void>, readonly running: boolean }}
+ * @returns {{ subscribe: (f: (ev: { busy?: boolean, data?: any, error?: unknown }) => void) => () => void, join: () => Promise<void>, refresh: () => Promise<void>, stale: () => number, since: (mark?: number) => Promise<void>, readonly running: boolean }}
  */
 export function sharedRun(run) {
-  const subs = new Set(); let cur = null; let again = false;
+  const subs = new Set(); let cur = null; let again = false; let dirty = false; let starts = 0;
   const emit = (ev) => { for (const f of [...subs]) { try { f(ev); } catch { /* 구독자 오류는 흐름을 멈추지 않는다 */ } } };
   const start = () => {
     cur = (async () => {
       try {
         do {
-          again = false; emit({ busy: true });
+          again = false; dirty = false; starts += 1; emit({ busy: true });
           let r; let e = null;
           try { r = await run(); } catch (x) { e = x ?? new Error('집계 실패'); }
+          if (dirty && subs.size) continue;   // 낡은 세기(stale) — 알리지 않고 다시(again 은 stale 이 세웠다 · 조건으로 간다)
           emit(e ? { error: e } : { data: r });
         } while (again && subs.size);
-      } finally { cur = null; again = false; emit({ busy: false }); }
+      } finally { cur = null; again = false; dirty = false; emit({ busy: false }); }
     })();
     return cur;
   };
+  const refresh = () => { if (cur) { again = true; return cur; } return start(); };
   return {
     subscribe(f) { subs.add(f); if (cur) { try { f({ busy: true }); } catch { /* 위와 같다 */ } } return () => { subs.delete(f); }; },
     join() { return cur || start(); },
-    refresh() { if (cur) { again = true; return cur; } return start(); },
+    refresh,
+    stale() { if (cur) { again = true; dirty = true; } return starts; },
+    since(mark) { return Number.isInteger(mark) && starts > mark ? (cur || Promise.resolve()) : refresh(); },
     get running() { return cur != null; },
   };
 }

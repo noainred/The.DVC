@@ -116,12 +116,12 @@ describe('R24W-1: 진행 중 집계는 모듈의 흐름 하나(sharedRun)', () =
     st.gates[1].open({ n: 1 }); await p2;
     expect(a.data()).toEqual([{ n: 1 }]);
     // run 이 동기로 던져도 · 아무것도 던지지 않아도(undefined) 오류로
-    const f2 = V.sharedRun(() => { throw undefined; });   // eslint-disable-line no-throw-literal
+    const f2 = V.sharedRun(() => { throw undefined; });
     const w2 = win(f2); await f2.join();
     expect(w2.ev.some((e) => 'error' in e && e.error instanceof Error)).toBe(true);
   });
 
-  it('배선 — 흐름은 모듈에 하나 · 긴 시한 · 다시 보내지 않음 · 창은 구독 · 이어 받기 · 닫으면 끊기 · 다시 세기와 지운 뒤 다시 세기는 refresh', () => {
+  it('배선 — 흐름은 모듈에 하나 · 긴 시한 · 다시 보내지 않음 · 창은 구독 · 이어 받기 · 닫으면 끊기 · 다시 세기는 refresh(지운 뒤는 25회차 stale · since)', () => {
     expect(CENSUS_FETCH_OPTS).toEqual({ timeoutMs: 180_000, retries: 0 });
     expect(Object.isFrozen(CENSUS_FETCH_OPTS)).toBe(true);
     const head = CENSUS.slice(0, CENSUS.indexOf('export default function RackMaskCensus('));
@@ -135,7 +135,7 @@ describe('R24W-1: 진행 중 집계는 모듈의 흐름 하나(sharedRun)', () =
     expect(body).not.toMatch(/fetchJson|census\.join\(\)[\s\S]*census\.join\(\)/);
     const view = CENSUS.slice(CENSUS.indexOf('export function RackMaskCensusView('), CENSUS.indexOf('\nfunction SeenRecords('));
     expect(view).toMatch(/disabled=\{busy\} onClick=\{onReload\}>/);
-    expect(view).toMatch(/<SeenRecords material=\{data\.material\} onChanged=\{onReload\} \/>/);
+    expect(view).toMatch(/<SeenRecords material=\{data\.material\} \/>/);   // 25회차 R25W-1: 지운 뒤 집계는 기록 절이 모듈 흐름에 직접(rackViewR25fix1208)
   });
 });
 

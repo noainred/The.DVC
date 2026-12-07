@@ -42,7 +42,8 @@ describe('SeenRecords 배선', () => {
   it('[c04 · c10] 지운 뒤 목록 · 집계를 다시 읽고(결과 문구는 남긴다), 실패하면 busy 를 푼다', () => {
     // 22회차: 흐름은 forgetFlow(다시 읽기 → 창이 살아 있으면 집계 다시 세기 · 실패는 다시 읽기 실패와 같게 — 동작은 rackViewR22fix1205)
     expect(seen).toContain('reload: () => load({ keepMsg: true }),');
-    expect(seen).toContain('changed: onChanged,');
+    expect(seen).toContain('stale: census.stale,');   // 25회차 R25W-1: 지우기가 끝나면 창이 닫혔어도 진행 중 집계를 낡았다고
+    expect(seen).toContain('changed: census.since,');   //   지운 뒤 다시 세기는 그 표 뒤 새로 시작한 집계가 없을 때만
     expect(seen).toContain('fail: (e) => { apply(seenLoadOutcome(null, e)); setBusy(false); },');
   });
   it('[c05] 고른 것이 없으면 지우기 버튼은 닫힌다', () => {

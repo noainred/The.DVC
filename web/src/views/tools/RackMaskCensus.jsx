@@ -117,7 +117,7 @@ export function RackMaskCensusView({ data, err, busy, onReload }) {
               </STable>
             </div>
           ) : <div style={{ fontSize: 12, color: 'var(--text-dim)' }}>걸린 글이 없습니다.</div>}
-          <SeenRecords material={data.material} onChanged={onReload} />
+          <SeenRecords material={data.material} />
         </>
       ) : null}
     </div>
@@ -129,7 +129,7 @@ export function RackMaskCensusView({ data, err, busy, onReload }) {
  * 잘못 들어간 값(등록부 host 칸의 오타 · 모델 번호를 태그로 적은 것)은 등록부를 고쳐도 기록에 남아 이름을 계속 가린다 — 여기서 지운다(6회차 반증 R1).
  * 지운 값은 다시 가리지 않는다(그 값이 든 이름이 조회 계정에 원문으로 보인다) — 확인을 받는다. 목록은 누를 때 한 번(폴링 없음) · 늦게 온 응답은 버린다.
  */
-function SeenRecords({ material, onChanged }) {
+function SeenRecords({ material }) {
   const [list, setList] = useState(null);
   const [err, setErr] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -171,7 +171,10 @@ function SeenRecords({ material, onChanged }) {
       },
       fail: (e) => { apply(seenLoadOutcome(null, e)); setBusy(false); },
       reload: () => load({ keepMsg: true }),
-      changed: onChanged,
+      // 25회차 R25W-1: 지운 뒤 집계는 모듈의 흐름에 직접 — 지우기가 끝나면 창이 닫혔어도 진행 중 집계를 낡았다고 표시하고(다시 연 창이 지우기 전 값에서 멈추지 않게),
+      //   다시 세기는 그 표 뒤에 새로 시작한 집계가 없을 때만(이미 돌고 있으면 또 세지 않는다)
+      stale: census.stale,
+      changed: census.since,
     });
   };
   const toggle = (k) => setSel((s0) => { const s1 = new Set(s0); if (s1.has(k)) s1.delete(k); else s1.add(k); return s1; });
