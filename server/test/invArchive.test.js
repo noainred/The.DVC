@@ -167,6 +167,7 @@ test('③ 최근본은 간격마다 · 정상 → 끊김이면 장애 직전(las
   assert.equal(ST.index().vcs.vcA.failDue, true);
   r = await S.archiveTick(t0 + 110 * 60_000 + CONFIRM, { snap });
   assert.equal(r.fail, 1);
+  assert.equal(ST.index().vcs.vcA.failDue, undefined, '한 끊김에 한 번 — 굳힌 뒤 표지를 거둔다(실패해도 매 틱 다시 하지 않는다 · 변이 R25)');
   const fail = gensOf('vcA').find((g) => g.kind === 'fail');
   assert.equal(fail.at, t0 + 100 * 60_000, '장애 직전 = 서빙 중인 마지막 값의 시각');
   assert.equal((await ST.loadSlice('vcA', fail.id)).slice.vms[0].name, 'changed-after-latest', '최근본보다 새 lastGood 을 굳힌다');

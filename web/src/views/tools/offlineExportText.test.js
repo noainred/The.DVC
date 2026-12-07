@@ -49,6 +49,8 @@ describe('시점 선택', () => {
     // 반증 2회차 2-1: 장애 직전이라도 데이터 시각이 더 옛 값이면 고르지 않는다
     expect(defaultSource(row('old', [gen('f', 'fail', NOW - 9 * H, { at: NOW - 9 * H }), gen('l', 'latest', NOW - H)]), NOW)).toBe('gen:l');
     expect(defaultSource(row('old', [gen('l', 'latest', NOW - 3 * H), gen('f', 'fail', NOW - H, { at: NOW - 3 * H + 60_000 })]), NOW)).toBe('gen:f');
+    // 보관 시각(savedAt)이 아니라 데이터 시각(at)으로 — 나중에 굳힌 장애 직전이 옛 값을 담았으면 더 새 데이터의 최근본(변이 W1)
+    expect(defaultSource(row('old', [gen('f', 'fail', NOW - H, { at: NOW - 9 * H }), gen('l', 'latest', NOW - 2 * H)]), NOW)).toBe('gen:l');
     // 끊기기 직전 급감(5축 F5) — 끊긴 시각 앞뒤 하루 안의 급변 직전이고 가장 새 보관본도 줄어든 채면 급변 직전
     expect(defaultSource(row('old', [drop('dd', NOW - 2 * H, 20), gen('f', 'fail', NOW - H, { vms: 20 })]), NOW)).toBe('gen:dd');
     expect(defaultSource(row('old', [drop('dd', NOW - 2 * H, 20), gen('f', 'fail', NOW - H, { vms: 90 })]), NOW)).toBe('gen:f', '되살아난 뒤 끊겼으면 장애 직전');
