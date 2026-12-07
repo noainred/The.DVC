@@ -89,7 +89,7 @@ describe('정기 점검 보고 문구', () => {
     expect(T.bkAtLeast({ kd: 0, tu: 0 }, 0)).toBe('—');
     expect(T.bkAtLeast({ kd: 2, tu: 2 }, 0)).toBe('—', '모든 알았음 줄이 대상을 모르면 ≥ 0 이 아니라 모름(반증 3회차 N3)');
   });
-  it('반증 4회차 N3 · N4 — 하한 · 원인 글은 서버 판정과 같은 입력에 같은 답 · 모름은 정렬에서 뒤로', () => {
+  it('반증 4회차 N3 · N4 · 5회차 F6 — 하한 · 원인 글은 서버 판정과 같은 입력에 같은 답 · 모름은 정렬에서 뒤로', () => {
     const cells = [[{ kd: 2, tu: 1 }, 17], [{ kd: 2, tu: 0 }, 17], [{ kd: 0, tu: 0 }, 0], [{ kd: 2, tu: 2 }, 16], [{ kd: 3, tu: 0 }, 0], [null, 4], [{ kd: '2', tu: '1' }, '9']];
     for (const [c, v] of cells) {
       const b = SL.lowerBound(c, v);
@@ -97,9 +97,14 @@ describe('정기 점검 보고 문구', () => {
       expect(T.bkAtLeastSort(c, v)).toBe(b ? b.v : null);
     }
     expect(T.bkAtLeastSort({ kd: 2, tu: 2 }, 16)).toBe(null, "'—' 칸은 정렬 값이 없다(0 으로 앞에 서지 않는다)");
-    const sums = [{ prev: { sealed: 0, days: 7 } }, { prev: { sealed: 3, days: 7 } }, { prev: { sealed: 7, days: 7 } }, { prev: null }, {}];
+    const why = (curGap, prevGap, unk) => ({ prev: { sealed: 7, days: 7 }, cmp: { pairs: 0, of: 2, why: { curGap, prevGap, unk } } });
+    const sums = [{ prev: { sealed: 0, days: 7 } }, { prev: { sealed: 3, days: 7 } }, { prev: { sealed: 7, days: 7 } }, { prev: null }, {},
+      why(1, 0, 0), why(0, 1, 0), why(0, 0, 1), why(2, 1, 1), why(0, 0, 0), why('1', null, undefined)];
     for (const s of sums) expect(T.prevNoneCause(s)).toBe(SL.prevNoneCause(s));
     expect(T.prevNoneCause({ prev: { sealed: 3, days: 7 } })).toBe('앞 기간은 3 / 7일만 적재됨(나머지는 적재 전이거나 보관 기간 밖)');
+    // 반증 5회차 F6 — 실제로 있는 원인만(서버 backupSummary cmp.why) · 원인을 모르면 붙이지 않는다
+    expect(T.prevNoneCause(why(0, 1, 0))).toBe('두 기간 모든 날을 안 법인 · 백업이 없음(앞 기간에 확정 줄이 없는 날이 있음)');
+    expect(T.prevNoneCause({ prev: { sealed: 7, days: 7 } })).toBe('두 기간 모든 날을 안 법인 · 백업이 없음');
     // 화면 배선 — 실행 없음 칸의 정렬 값 · 'none' 의 원인 글이 위 판정을 쓴다
     const bs = raw('BackupSection.jsx');
     expect(bs).toContain('data-sort={bkAtLeastSort(c, c.n)}>{bkAtLeast(c, c.n)}</td>');

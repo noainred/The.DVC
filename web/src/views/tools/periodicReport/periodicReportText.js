@@ -120,7 +120,12 @@ export function prevNoneCause(s) {
   const sealed = Number(s?.prev?.sealed) || 0; const days = Number(s?.prev?.days) || 0;
   if (!sealed) return '앞 기간 적재 없음(적재 전이거나 보관 기간 밖)';
   if (sealed < days) return `앞 기간은 ${sealed} / ${days}일만 적재됨(나머지는 적재 전이거나 보관 기간 밖)`;
-  return '두 기간 모든 날을 안 법인 · 백업이 없음(확인 불가인 날이 있음)';
+  const w = s?.cmp?.why;   // 실제로 있는 원인만(반증 5회차 F6 — 서버 backupSummary cmp.why)
+  const why = [];
+  if (Number(w?.curGap) > 0) why.push('이번 기간에 확정 전인 날이 있음');
+  if (Number(w?.prevGap) > 0) why.push('앞 기간에 확정 줄이 없는 날이 있음');
+  if (Number(w?.unk) > 0) why.push('확인 불가인 날이 있음');
+  return `두 기간 모든 날을 안 법인 · 백업이 없음${why.length ? `(${why.join(' · ')})` : ''}`;
 }
 /** 대상 · 실행 없음의 하한 — 서버 backupLedger.js lowerBound 와 같은 판정({v, atLeast} · 모르면 null). */
 function lowerBound(c, v) {

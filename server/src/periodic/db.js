@@ -21,11 +21,15 @@ const FILE = () => path.join(config.dbDir || config.configDir, 'periodic.db');
  * v3.59 백업 적재(3절 — backupLedger.js · backupStore.js). 날은 포탈 시각의 dayIndex(util/dayKey.js) — 정리는 날 단독 인덱스 + 청크.
  *  · pr_bk_obs    끝난 실행 관측(백업 · VM · 끝난 시각이 키 — 같은 실행을 두 번 넣지 않는다) — RAW_KEEP_DAYS 보관
  *  · pr_bk_seen   법인 · 백업 · 날의 관측 범위(신선한 관측 첫 · 마지막 데이터 시각 · 그날에 걸친 가장 긴 틈 · 그날 걸친 틈이 잃은 것이 있는가(lossy) · 그날 대상 목록) — RAW_KEEP_DAYS
- *  · pr_bk_cursor 법인 · 백업의 마지막 데이터 시각 · 적재 시작 날 · 확정한 마지막 날 · 마지막으로 본 시각 · 결과 출처(복제 — 바뀌면 그 틈은 잃은 틈) ·
- *                 데모 표지(demo — 1 = 데모(목) 자료로 쌓은 묶음 · 0 = 실제 · NULL = 표지 전 판이 쌓은 옛 묶음(첫 관측이 가른다) — 반증 4회차 D · backupStore.js 규약)
+ *  · pr_bk_cursor 법인 · 백업의 마지막 데이터 시각 · 적재 시작 날 · 확정한 마지막 날 · 마지막으로 본 시각 · 결과 출처(복제 — 바뀌면 그 틈은 잃은 틈)
  *  · pr_bk_day    날의 확정 결과(법인 · 백업 한 줄 — 확인 불가면 수 칸은 NULL) — 설정 보관 일수
  *  · pr_bk_vmday  그날 마지막 결과가 실패인 VM(목록 · 되풀이 실패) — 설정 보관 일수
  *  pr_bk_day · pr_bk_vmday 는 기본 키가 day 로 시작해 정리 · 기간 조회가 그 키를 탄다(따로 날 인덱스를 두지 않는다 — 성능 축 P8 EXPLAIN 확인).
+ *
+ * 데모 원장 분리(반증 5회차 — 사용자 결정 '출처 표지 + 데모 파일 분리'): 같은 표를 **두 파일**에 둔다 — 실제 원장은 periodic.db, 데모(목) 자료에서 온 관측은
+ *   periodic-demo.db(getDemoLedgerDb). 관측마다 출처를 그 자료를 만든 곳에서 정하고(backupLedger.observeOf · demo), live 는 실제 파일만 · 데모 모드는 데모 파일만
+ *   읽는다. 데모 정리(live)는 데모 파일을 비운다. 한 법인 · 백업에 데모와 실제가 같이 와도 파일이 달라 섞이지 않는다(묶음 하나에 표지 하나로는 가를 수 없었다 — F1 · F2 · F5).
+ *  · pr_bk_meta  실제 파일의 한 번 하는 일 표지(옛 기록 가르기 — backupStore.splitLegacyDemo)
  */
 const BACKUP_SCHEMA = `CREATE TABLE IF NOT EXISTS pr_bk_obs (
     product TEXT NOT NULL, vm TEXT NOT NULL, ended_at INTEGER NOT NULL, vc TEXT NOT NULL, day INTEGER NOT NULL, state TEXT NOT NULL,
@@ -39,7 +43,7 @@ const BACKUP_SCHEMA = `CREATE TABLE IF NOT EXISTS pr_bk_obs (
   );
   CREATE INDEX IF NOT EXISTS pr_bk_seen_day ON pr_bk_seen(day);
   CREATE TABLE IF NOT EXISTS pr_bk_cursor (
-    product TEXT NOT NULL, vc TEXT NOT NULL, last_at INTEGER, first_day INTEGER, sealed_to INTEGER, active_at INTEGER, src TEXT, demo INTEGER, PRIMARY KEY (product, vc)
+    product TEXT NOT NULL, vc TEXT NOT NULL, last_at INTEGER, first_day INTEGER, sealed_to INTEGER, active_at INTEGER, src TEXT, PRIMARY KEY (product, vc)
   );
   CREATE TABLE IF NOT EXISTS pr_bk_day (
     day INTEGER NOT NULL, product TEXT NOT NULL, vc TEXT NOT NULL, status TEXT NOT NULL, targets INTEGER, ended INTEGER, ok INTEGER, warn INTEGER,
@@ -57,8 +61,6 @@ const BACKUP_COLUMNS = Object.freeze([
   //   표시하면 정보 없이 '알았음' 날을 버린다(반증 4회차 N5). Bareos · 복제는 옛 판이 지평(horizon) · 출처를 적지 않아 모른다.
   ['pr_bk_seen', 'lossy', 'INTEGER NOT NULL DEFAULT 0', "UPDATE pr_bk_seen SET lossy = 1 WHERE product <> 'veeam'"],
   ['pr_bk_cursor', 'src', 'TEXT', null],
-  // 데모 표지 — 옛 묶음은 NULL(모름)로 두고 첫 관측이 가른다(backupStore.reconcileSeries — 그때 데모 모드이고 그 관측에 실린 묶음만 데모 · 나머지는 실제)
-  ['pr_bk_cursor', 'demo', 'INTEGER', null],
 ]);
 /**
  * 나중에 더한 칸을 앞 판 표에 더한다(순수 — conn 만 쓴다 · 시험이 경합을 흉내 낸 conn 으로 부른다).
@@ -86,6 +88,9 @@ export function addBackupColumns(conn) {
 }
 const lockRetry = createLockRetry();
 const DAY = 86_400_000;
+const META_SCHEMA = 'CREATE TABLE IF NOT EXISTS pr_bk_meta (k TEXT PRIMARY KEY, v TEXT)';
+/** 옛 기록 가르기를 했다는 표지(pr_bk_meta 키 — backupStore.splitLegacyDemo 가 같은 값을 쓴다). */
+export const LEGACY_SPLIT_KEY = 'legacy-demo-split';
 
 let _db = null; let _tried = false; let _opening = null; let _err = '';
 
@@ -125,7 +130,11 @@ async function openDb() {
       CREATE INDEX IF NOT EXISTS pr_deliv_run ON pr_deliveries(run_id);
       CREATE INDEX IF NOT EXISTS pr_deliv_next ON pr_deliveries(state, next_at);
       CREATE INDEX IF NOT EXISTS pr_deliv_kind_at ON pr_deliveries(kind, at);`);
+    // 백업 적재 표가 이번에 처음 생기면 옛 기록이 없다 — 옛 기록 가르기(backupStore.splitLegacyDemo)를 한 것으로 적는다(나중에 쌓인 실제 줄을 옛 기록으로 옮기지 않게)
+    const freshLedger = !conn.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = 'pr_bk_cursor'").get();
     conn.exec(BACKUP_SCHEMA);
+    conn.exec(META_SCHEMA);
+    if (freshLedger) conn.prepare('INSERT OR IGNORE INTO pr_bk_meta(k, v) VALUES (?, ?)').run(LEGACY_SPLIT_KEY, JSON.stringify({ at: Date.now(), fresh: true }));
     // 칸 더하기 — 앞 판(릴리스 전 빌드 포함)이 만든 표에 새 칸이 없으면 더한다(반증 R5 — 'no such column' 으로 3절 전체가 읽히지 않았다). 다음 칸도 여기에.
     addBackupColumns(conn);
     lockRetry.ok();
@@ -139,6 +148,44 @@ async function openDb() {
   }
   _tried = true;
   return _db;
+}
+
+/* ── 데모 원장(periodic-demo.db — 백업 적재 표만 · 같은 규약: 0600 · 열기 공유 · 잠금은 래치하지 않음 · 못 열면 null) ── */
+const DEMO_FILE = () => path.join(config.dbDir || config.configDir, 'periodic-demo.db');
+const demoLockRetry = createLockRetry();
+let _demo = null; let _demoTried = false; let _demoOpening = null; let _demoErr = '';
+export function demoLedgerFile() { return DEMO_FILE(); }
+/** 데모 원장을 아직 열지 않았고 파일도 없다(live 의 정리 · 확정 · 정리 틱이 빈 파일을 만들지 않게). */
+export function demoLedgerAbsent() { return !_demo && fileMissing(DEMO_FILE()); }
+export function demoLedgerError() { return _demo ? '' : (demoLockRetry.note() || _demoErr); }
+export async function getDemoLedgerDb() {
+  if (_demo) return _demo;
+  if (demoLockRetry.blocked()) return null;
+  if (_demoOpening) return _demoOpening;
+  if (_demoTried) return _demo;
+  _demoOpening = openDemoDb().finally(() => { _demoOpening = null; });
+  return _demoOpening;
+}
+async function openDemoDb() {
+  let conn = null;
+  try {
+    fs.mkdirSync(path.dirname(DEMO_FILE()), { recursive: true });
+    const { DatabaseSync } = await import('node:sqlite');
+    conn = openSqlite(new DatabaseSync(DEMO_FILE()));
+    try { fs.chmodSync(DEMO_FILE(), 0o600); } catch { /* best effort */ }
+    conn.exec(BACKUP_SCHEMA);
+    addBackupColumns(conn);
+    demoLockRetry.ok();
+    _demo = conn; _demoErr = '';
+  } catch (e) {
+    try { conn?.close(); } catch { /* 이미 닫힘 */ }
+    if (demoLockRetry.onFail(e)) { console.warn(`[periodic-db] 데모 원장 ${demoLockRetry.note()}`); return null; }
+    _demoErr = String(e?.message || e).slice(0, 200);
+    console.warn('[periodic-db] 데모 원장 사용 불가:', _demoErr);
+    _demo = null;
+  }
+  _demoTried = true;
+  return _demo;
 }
 
 const RUN_COLS = 'id, kind, slot, period_from, period_to, generated_at, by_user, manual, status, overall, n_ok, n_warn, n_crit, n_unknown, n_info, corps_total, corps_reported, duration_ms, error';
@@ -352,4 +399,7 @@ export async function periodicDbInfo() {
   return { ok: true, size, runs, error: '' };
 }
 
-export function _resetPeriodicDbForTest() { try { _db?.close(); } catch { /* 이미 닫힘 */ } _db = null; _tried = false; _opening = null; _err = ''; _stmts = null; _stmtsFor = null; }
+export function _resetPeriodicDbForTest() {
+  try { _db?.close(); } catch { /* 이미 닫힘 */ } _db = null; _tried = false; _opening = null; _err = ''; _stmts = null; _stmtsFor = null;
+  try { _demo?.close(); } catch { /* 이미 닫힘 */ } _demo = null; _demoTried = false; _demoOpening = null; _demoErr = '';
+}

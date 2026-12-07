@@ -11,7 +11,9 @@ import {
 } from './backupLedger.js';
 import * as bs from './backupStore.js';
 import { isMockMode } from '../mock/demo/flags.js';
-import { periodicDbAbsent } from './db.js';
+import { periodicDbAbsent, demoLedgerAbsent } from './db.js';
+import { isMockSiteId } from '../mock/generator.js';
+import { isVmCloneDemoJob } from '../mock/demo/vmclone.js';
 
 const DAY = 86_400_000;
 const WD = ['일', '월', '화', '수', '목', '금', '토'];
@@ -20,11 +22,11 @@ const KNOWN_KEEP_MS = 3 * DAY;
 /** 복제 잡 기록 보관 개수(vmclone/store.js HISTORY_MAX · 엣지 보고 slice(-30)) — 이 수가 차 있으면 그보다 앞 실행은 밀려났다. */
 const CLONE_HISTORY_KEEP = 30;
 let _busy = false;
-let _last = null;           // { at, ok, reason?, inserted, sealed, resealed, ms, vcs, clones }
-const _known = new Map();   // `${product}|${vm}|${endedAt}` → endedAt — 이미 넣은 관측(같은 결과를 틱마다 다시 쓰지 않게 · 재시작하면 비어 OR IGNORE 가 거른다)
-let _knownMock = null;      // _known 을 채운 관측의 모드 — 모드가 바뀌면 비운다(데모 묶음을 지운 뒤 같은 관측을 '이미 넣음' 으로 건너뛰지 않게)
+let _last = null;           // { at, ok, reason?, inserted, sealed, resealed, ms, vcs, clones, demo?, droppedDemo? }
+const _known = new Map();   // `${출처}|${product}|${vm}|${endedAt}` → endedAt — 이미 넣은 관측(같은 결과를 틱마다 다시 쓰지 않게 · 재시작하면 비어 OR IGNORE 가 거른다)
+let _knownMock = null;      // _known 을 채운 관측의 모드 — 모드가 바뀌면 비운다(데모 원장을 비운 뒤 같은 관측을 '이미 넣음' 으로 건너뛰지 않게)
 
-const kOf = (o) => `${o.product}|${o.vm}|${o.endedAt}`;
+const kOf = (o) => `${o.demo ? 1 : 0}|${o.product}|${o.vm}|${o.endedAt}`;
 function remember(list, now) {
   for (const o of list) _known.set(kOf(o), o.endedAt);
   // 나이로 정리(관측마다 — 성능 축 P8: 18만 키를 넘을 때만 지우면 큰 환경에서 3주 넘게 자랐다)
@@ -76,7 +78,8 @@ async function cloneSources(now) {
       const known = hist != null;
       const h = known ? hist : [];
       const runs = h.length ? h : (lastRun ? [{ ...lastRun, kind: lastRun.kind || 'backup' }] : []);
-      const def = { enabled: j.enabled !== false && j.demo !== true, schedule: j.schedule, createdAt: j.createdAt, ...(j.suspended ? { suspended: j.suspended } : {}) };
+      const demo = isVmCloneDemoJob(j);   // 출처 표지(모드와 무관 — 데모 시드 잡 · 표지 전 시드는 합성 사본 ref 로 · 반증 5회차)
+      const def = { enabled: j.enabled !== false && !demo, schedule: j.schedule, createdAt: j.createdAt, ...(j.suspended ? { suspended: j.suspended } : {}) };
       const job = { ...def, history: h, lastRun };
       const r = known ? rpoOf(job, now) : null;
       const ats = h.map((x) => Number(x?.at)).filter((t) => Number.isFinite(t) && t > 0);
@@ -84,14 +87,54 @@ async function cloneSources(now) {
         vc, key: `job:${j.id}`, name: j.vmName, at, known, target: known && r != null, runs, src: tg.where === 'edge' ? `edge:${String(tg.agent || '').toLowerCase()}` : tg.where,
         full: h.length >= CLONE_HISTORY_KEEP, oldestAt: ats.length ? Math.min(...ats) : null,
         rpo: r, lastOkAt: known ? lastSuccessAt(job) : null, createdAt: Number(j.createdAt) > 0 ? Number(j.createdAt) : null, enabled: def.enabled && !j.suspended,
+        ...(demo ? { demo: true } : {}),
       });
     }
     return out;
   } catch { return null; }
 }
 
+/* ── 옛 기록 가르기(한 번 — 사용자 결정 '목 사이트 id + 등록부에 없음') ── */
+let _splitDone = false;
+let _split = null;          // 진행 중인 가르기(관측 · 읽기 · 정리가 같은 것을 기다린다)
+let _splitNote = null;      // 마지막 가르기 결과(적재 상태) — { at, ok, moved?, postponed?, reason? }
+/**
+ * 옛 기록의 데모 법인 판정(목 데이터 사이트 id 이고 vCenter 등록부에 그 id 가 없음). 등록부를 못 읽으면 null(미룬다 — 실제 vCenter 를 데모로 옮기지 않게).
+ *   등록부는 둘 다 본다 — 화면 등록부(vcenter/registry.js — 손상 · 읽기 오류를 말한다)와 수집 경로(config.loadVcenterConfig — 레거시 위치 · 켠 예제 폴백 포함).
+ */
+async function legacyDemoVcOf() {
+  try {
+    const reg = await import('../vcenter/registry.js');
+    const { loadVcenterConfig } = await import('../config.js');
+    if (reg.registryLoadError()) return null;
+    const cfg = loadVcenterConfig();
+    if (cfg?.readError) return null;
+    const ids = new Set([...reg.loadRegistry(), ...(cfg?.vcenters || [])].map((v) => String(v?.id || '').trim()).filter(Boolean));
+    return (vc) => isMockSiteId(vc) && !ids.has(String(vc).trim());
+  } catch { return null; }
+}
+/** 옛 기록 가르기를 (아직이면) 한다 — 진행 중이면 같은 것을 기다린다. 실제 원장 파일이 없으면 할 일이 없다(새로 만들 때 db.js 가 '한 것' 으로 적는다). */
+export function ensureLegacySplit({ now = Date.now() } = {}) {
+  if (_splitDone) return Promise.resolve(_splitNote);
+  if (_split) return _split;
+  _split = (async () => {
+    if (periodicDbAbsent()) { _splitDone = true; return (_splitNote = { at: now, ok: true, moved: 0 }); }
+    const isDemoVc = await legacyDemoVcOf();
+    if (!isDemoVc) return (_splitNote = { at: now, ok: false, postponed: true, reason: 'vCenter 등록부를 읽지 못해 옛 백업 적재 가르기를 미뤘습니다(다음 관측에 다시 합니다)' });
+    const r = await bs.splitLegacyDemo({ isDemoVc, now });
+    if (!r.ok) return (_splitNote = { at: now, ok: false, reason: `옛 백업 적재 가르기를 하지 못했습니다: ${r.reason}` });
+    _splitDone = true;
+    if (r.moved) { _known.clear(); console.log(`[periodic-report] 옛 백업 적재 중 데모 자료(목 사이트 · 등록부에 없음 ${r.vcs.length}개 법인) ${r.moved}줄을 데모 원장으로 옮겼습니다`); }
+    return (_splitNote = { at: now, ok: true, moved: r.moved || 0 });
+  })().catch((e) => (_splitNote = { at: now, ok: false, reason: `옛 백업 적재 가르기 실패: ${String(e?.message || e).slice(0, 160)}` }))
+    .finally(() => { _split = null; });
+  return _split;
+}
+
 /**
  * 관측 한 번(서비스 틱이 CAPTURE_MS 마다 부른다). 적재를 끈 설정이면 부르지 않는다.
+ *   관측마다 출처(demo — observeOf)대로 원장을 나눠 쓴다 — 실제 출처는 실제 원장, 데모 출처는 **데모 모드일 때만** 데모 원장(live 에 온 데모 출처 — auto 모드가 목으로 채운
+ *   vCenter 의 Veeam 짝 · 데모 복제 잡 — 는 버린다 · F5). 모드는 남길지만 정하고 출처를 정하지 않는다(데모 모드의 실제 복제 기록은 실제 원장으로 — F2).
  * @returns {Promise<{action:string, reason?:string}>}
  */
 export async function captureBackups({ now = Date.now() } = {}) {
@@ -101,26 +144,36 @@ export async function captureBackups({ now = Date.now() } = {}) {
   _busy = true;
   const t0 = Date.now();
   try {
+    await ensureLegacySplit({ now });   // 옛 기록을 먼저 가른다(미뤄졌으면 새 관측은 그대로 쌓고 다음 관측에 다시 한다)
     const data = await p();
     if (data?.notReady) { _last = { at: now, ok: false, reason: String(data.reason || '아직 준비되지 않았습니다').slice(0, 200) }; return { action: 'not-ready' }; }
     const clones = await cloneSources(now);
     const { obs, seen } = observeOf({ vcs: data?.vcs || [], clones: clones || [], now });
-    // 데모 분리(반증 4회차 D): 이 관측이 데모(목) 자료인가 — 공급자가 읽은 스냅샷의 데이터 소스(없으면 지금 모드) · auto 모드의 목 채움 vCenter(Veeam 만 —
-    //   목 채움은 인벤토리를 목으로 바꿔 Veeam 결과 짝이 가짜가 된다. Bareos 원장 · 복제 잡 기록은 실제 자료다)
-    const mockCapture = typeof data?.source === 'string' ? data.source === 'mock' : isMockMode();
-    const mockVcs = new Set((data?.vcs || []).filter((v) => v?.mock === true).map((v) => String(v.id)));
-    const demoOf = (product, vc) => mockCapture || (product === 'veeam' && mockVcs.has(String(vc)));
-    if (_knownMock !== mockCapture) { _known.clear(); _knownMock = mockCapture; }
-    const fresh = obs.filter((o) => !_known.has(kOf(o)));
-    const r = await bs.recordCapture({ obs: fresh, seen, now, mockCapture, demoOf });
-    if (!r.ok) { _last = { at: now, ok: false, reason: `적재하지 못했습니다: ${r.reason}` }; return { action: 'db-fail', reason: r.reason }; }
-    const skipped = new Set(r.skipped || []);
-    remember(skipped.size ? fresh.filter((o) => !skipped.has(`${o.product}|${o.vc}`)) : fresh, now);
-    const s = await bs.sealDue({ now, dirty: r.dirty || [] });
-    _last = { at: now, ok: s.ok, ...(s.ok ? {} : { reason: `확정하지 못했습니다: ${s.reason}` }), inserted: r.inserted, sealed: s.sealed ?? 0, resealed: s.resealed ?? 0,
-      ...(mockCapture ? { demo: true } : {}), ...(skipped.size ? { skippedSeries: skipped.size } : {}), ...(r.dropped ? { droppedDemoRows: r.dropped } : {}),
+    const keepDemo = isMockMode();
+    if (_knownMock !== keepDemo) { _known.clear(); _knownMock = keepDemo; }
+    const droppedDemo = keepDemo ? 0 : obs.filter((o) => o.demo).length;
+    const parts = [[false, obs.filter((o) => !o.demo), seen.filter((x) => !x.demo)]];
+    if (keepDemo) parts.push([true, obs.filter((o) => o.demo), seen.filter((x) => x.demo)]);
+    const sum = { inserted: 0, sealed: 0, resealed: 0 };
+    const errs = [];
+    for (const [demo, o, sn] of parts) {
+      const label = demo ? '데모 원장' : '';
+      // 데모 원장은 쓸 것이 있거나 이미 있을 때만 연다(데모 모드에서 데모 출처가 없는 관측이 빈 파일을 만들지 않게 — 확정은 날이 바뀌면 해야 해서 파일이 있으면 한다)
+      if (demo && !o.length && !sn.length && demoLedgerAbsent()) continue;
+      const fresh = o.filter((x) => !_known.has(kOf(x)));
+      const r = await bs.recordCapture({ obs: fresh, seen: sn, now, demo });
+      if (!r.ok) { errs.push(`${label ? `${label} ` : ''}적재하지 못했습니다: ${r.reason}`); continue; }
+      remember(fresh, now);
+      sum.inserted += r.inserted || 0;
+      const sl = await bs.sealDue({ now, dirty: r.dirty || [], demo });
+      if (!sl.ok) { errs.push(`${label ? `${label} ` : ''}확정하지 못했습니다: ${sl.reason}`); continue; }
+      sum.sealed += sl.sealed ?? 0; sum.resealed += sl.resealed ?? 0;
+    }
+    _last = { at: now, ok: !errs.length, ...(errs.length ? { reason: errs.join(' · ').slice(0, 300) } : {}), ...sum,
+      ...(keepDemo ? { demo: true } : {}), ...(droppedDemo ? { droppedDemo } : {}),
+      ...(_splitNote && !_splitNote.ok ? { splitNote: _splitNote.reason } : {}),
       ms: Date.now() - t0, vcs: (data?.vcs || []).length, clones: clones == null ? null : clones.length, ...(clones == null ? { cloneNote: 'VM 백업 잡 원장을 읽지 못했습니다' } : {}) };
-    return { action: 'ok' };
+    return errs.length ? { action: 'db-fail', reason: _last.reason } : { action: 'ok' };
   } catch (e) {
     _last = { at: now, ok: false, reason: String(e?.message || e).slice(0, 200) };
     return { action: 'error', reason: _last.reason };
@@ -129,7 +182,7 @@ export async function captureBackups({ now = Date.now() } = {}) {
 
 /** 화면 '적재 상태'(관측 주기 · 확정 지연 · 보관 상한은 서버 값 — 화면이 숫자를 박지 않는다). */
 export async function ledgerStatus() {
-  const info = await bs.backupLedgerInfo({ mockMode: isMockMode() });
+  const info = await bs.backupLedgerInfo({ demo: isMockMode() });   // 데모 모드는 데모 원장(그 모드의 3절이 읽는 원장)
   return { captureMs: CAPTURE_MS, sealLagMs: SEAL_LAG_MS, last: _last, busy: _busy, db: info, keep: LEDGER_KEEP };
 }
 
@@ -208,7 +261,7 @@ export async function backupFacts(ctx) {
       if (age == null) f.rpoUnknown += 1; else { if (age > 3 * DAY) f.rpo3 += 1; if (age > 7 * DAY) f.rpo7 += 1; }
     }
     // Veeam 은 VM 마다 마지막 결과 하나라 연속 실패를 적재 원본으로 센다(지금 결과를 맨 앞에 더한다 — 아직 관측되지 않았을 수 있다)
-    const facts = await bs.vmFacts(failKeys, { mockMode: isMockMode() });
+    const facts = await bs.vmFacts(failKeys, { demo: isMockMode() });
     for (const [id, x] of vcs) {
       for (const f of x.veeam?.fails || []) {
         // 마지막 성공(공급자 lb) 뒤의 실행만 — 관측이 빈 동안의 성공은 원본에 없어 그 앞 실패와 이어 세면 '연속' 이 부푼다(반증 F1)
@@ -238,8 +291,9 @@ export async function backupSectionFor({ from, to, now = Date.now(), settings, c
   if (!products.length) return { v: 2, off: true, products, reason: '실을 백업을 하나도 고르지 않았습니다 — 일정 · 전달 › 백업 성공 · 실패 현황에서 고릅니다' };
   const d0 = dayIndex(from); const d1 = dayIndex(to - 1);
   const len = d1 - d0 + 1;
-  const mockMode = isMockMode();   // 지금 모드의 묶음만 읽는다(데모 분리 — live 회차에 데모 묶음이 섞이지 않게 · 반증 4회차 D)
-  const got = await bs.ledgerFor({ p0: d0 - len, d0, d1, now, mockMode });
+  const demo = isMockMode();   // live 는 실제 원장 · 데모 모드는 데모 원장만 읽는다(데모 원장 분리 — 반증 5회차)
+  await ensureLegacySplit({ now });   // 업그레이드 직후 첫 회차가 첫 관측보다 먼저 와도 옛 데모 기록을 싣지 않게
+  const got = await bs.ledgerFor({ p0: d0 - len, d0, d1, now, demo });
   if (!got) return { v: 2, error: true, products, reason: '보관 DB 를 열지 못해 백업 적재를 읽지 못했습니다' };
   const inCur = (r) => r.day >= d0 && r.day <= d1;
   const days = []; for (let d = d0; d <= d1; d++) days.push(d);
@@ -247,7 +301,7 @@ export async function backupSectionFor({ from, to, now = Date.now(), settings, c
   const facts = ctx ? await backupFacts(ctx).catch(() => null) : null;
   const nowOk = !!facts && (!products.some((p) => p !== 'clone') || facts.provider?.ok) && (!products.includes('clone') || facts.cloneOk);
   const keys = [...new Set(got.vmRows.map((r) => `${r.product}|${r.vm}`))].slice(0, 1000);
-  const vmFacts = await bs.vmFacts(keys, { mockMode });
+  const vmFacts = await bs.vmFacts(keys, { demo });
   // 지금 아는 마지막 성공(공급자 — 적재 원본보다 길게 안다)이 있으면 그것을
   if (facts) {
     for (const x of facts.vcs.values()) for (const p of PRODUCTS) for (const f of x[p]?.fails || []) {
@@ -262,7 +316,7 @@ export async function backupSectionFor({ from, to, now = Date.now(), settings, c
   if (len > 1 && len <= 7) {
     const byVm = new Map();
     for (const r of got.vmRows) byVm.set(`${r.product}|${r.vm}`, (byVm.get(`${r.product}|${r.vm}`) || 0) + 1);
-    strips = await bs.vmDayStates([...byVm.entries()].filter(([, n]) => n >= 2).map(([k]) => k).slice(0, 200), d0, d1, { mockMode });
+    strips = await bs.vmDayStates([...byVm.entries()].filter(([, n]) => n >= 2).map(([k]) => k).slice(0, 200), d0, d1, { demo });
   }
   return buildBackupSection({
     days, prevDays, dayRows: got.dayRows.filter(inCur), vmRows: got.vmRows, prevDayRows: got.dayRows.filter((r) => r.day < d0), pending: got.pending.filter(inCur),
@@ -272,18 +326,19 @@ export async function backupSectionFor({ from, to, now = Date.now(), settings, c
 }
 
 /**
- * live 의 데모 정리 단계(mock/demo/purge.js — 반증 4회차 D): 데모 표지가 붙은 원장 묶음만 지운다(표지 없는 묶음은 그대로 — 추정 금지 R4).
- *   데모 모드면 아무것도 하지 않는다 · DB 파일이 없으면 만들지 않는다 · 관측 중이면 '나중에'(null — 곧 풀리는 일시 상태) · DB 를 못 열면 { error }.
+ * live 의 데모 정리 단계(mock/demo/purge.js): **데모 원장을 비운다**(실제 원장은 건드리지 않는다). 옛 기록 가르기를 먼저 한다(옛 데모 기록도 함께 지우게).
+ *   데모 모드면 아무것도 하지 않는다 · 데모 원장 파일이 없으면 만들지 않는다(0) · 관측 중이면 '나중에'(null — 곧 풀리는 일시 상태) · DB 를 못 열면 { error }.
  * @returns {Promise<number|null|{error:string}>} 지운 줄 수
  */
 export async function purgeDemoLedger() {
   if (isMockMode()) return 0;
-  if (periodicDbAbsent()) return 0;
   if (_busy) return null;
   _busy = true;
   try {
-    const n = await bs.purgeDemoSeries();
-    if (n == null) return { error: '정기 보고 DB 를 열지 못해 백업 적재(데모 기록)를 지우지 못함' };
+    await ensureLegacySplit();
+    if (demoLedgerAbsent()) return 0;
+    const n = await bs.wipeDemoLedger();
+    if (n == null) return { error: '데모 원장(periodic-demo.db)을 열지 못해 정기 보고 백업 적재(데모 기록)를 지우지 못함' };
     if (n > 0) _known.clear();
     return n;
   } catch (e) {
@@ -291,5 +346,5 @@ export async function purgeDemoLedger() {
   } finally { _busy = false; }
 }
 
-export function _resetBackupServiceForTest() { _busy = false; _last = null; _known.clear(); _knownMock = null; }
+export function _resetBackupServiceForTest() { _busy = false; _last = null; _known.clear(); _knownMock = null; _splitDone = false; _split = null; _splitNote = null; }
 export const _cloneSourcesForTest = cloneSources;

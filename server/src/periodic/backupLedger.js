@@ -108,19 +108,23 @@ export function bareosJobView(j, msgOf = () => '') {
   const ends = recent.map((r) => Number(r?.endedAt)).filter((t) => Number.isFinite(t) && t > 0);
   const ep = Number(j?.runsEpoch);
   return { vmId: j?.vmId, vmName: j?.vmName, enabled: j?.enabled !== false, missing: !!j?.missingInDirector, lastOkAt: j?.lastOkAt ?? null, createdAt: j?.createdAt ?? null, runs,
-    full: recent.length >= RECENT_RUNS_VIEW, oldestAt: ends.length ? Math.min(...ends) : null, epoch: Number.isFinite(ep) && ep > 0 ? ep : null };
+    full: recent.length >= RECENT_RUNS_VIEW, oldestAt: ends.length ? Math.min(...ends) : null, epoch: Number.isFinite(ep) && ep > 0 ? ep : null,
+    ...(j?.demo === true ? { demo: true } : {}) };   // 데모 잡(데모 Director 원장 — 출처 표지 · 반증 5회차)
 }
 
 /**
  * 공급자 자료 → 관측(obs) · 관측 범위(seen). 순수.
  * @param {{vcs?:Array, clones?:Array, now?:number}} a
- *   vcs[]: { id, veeam?: { state, at, vms:[{id,name,lr,lrt,lrs,msg,msgPub}] },
- *            bareos?: { mapped, resultsKnown, partial, at, jobs:[{vmId,vmName,enabled,missing,full,oldestAt,epoch,runs:[{jobid,status,startedAt,endedAt,msg}]}] } }
- *   clones[]: { vc, key, name, at(데이터 시각 — 0 이면 모름), target:boolean, full, oldestAt, runs:[{at,ok,kind,skipped,detail,ms}] }
+ *   vcs[]: { id, veeam?: { state, at, demo?, vms:[{id,name,lr,lrt,lrs,msg,msgPub}] },
+ *            bareos?: { mapped, resultsKnown, partial, at, demo?, jobs:[{vmId,vmName,enabled,missing,full,oldestAt,epoch,demo?,runs:[{jobid,status,startedAt,endedAt,msg}]}] } }
+ *   clones[]: { vc, key, name, at(데이터 시각 — 0 이면 모름), target:boolean, full, oldestAt, demo?, runs:[{at,ok,kind,skipped,detail,ms}] }
  * @returns {{obs:object[], seen:object[]}}
- *   obs: { product, vc, vm, name, endedAt, startedAt, state, reason, reasonPub, runId }
- *   seen: { product, vc, fresh, dataAt, targets:string[]|null, horizon:number|null, windowMs:number|null, src?:string|null }
+ *   obs: { product, vc, vm, name, endedAt, startedAt, state, reason, reasonPub, runId, demo }
+ *   seen: { product, vc, fresh, dataAt, targets:string[]|null, horizon:number|null, windowMs:number|null, src?:string|null, demo }
  *     src = 그 법인 결과의 출처(복제 — 'local' · 'edge:<담당 엣지>'). 출처가 바뀐 틈은 잃은 틈이다(옛 출처가 끝낸 실행을 새 출처 기록은 모른다 — 반증 F5).
+ *   **demo = 이 관측이 데모(목) 자료에서 왔는가**(반증 5회차 · 사용자 결정 '출처 표지 + 데모 파일 분리' — 원장 파일을 가른다). 자료를 만든 곳이 정한 표지를 그대로 옮긴다:
+ *     Veeam 은 블록 표지(공급자 — 데모 Veeam 결과 · 목 인벤토리 · 목으로 채운 vCenter) · Bareos 관측은 잡 표지 · Bareos 범위는 블록 표지(데모 Director)이고 대상은 같은 출처의 잡만 ·
+ *     복제는 잡 표지(법인 · 출처마다 범위 하나). 모드로 정하지 않는다(데모 모드의 실제 복제 기록은 실제 — F2).
  */
 export function observeOf({ vcs = [], clones = [], now = Date.now() } = {}) {
   const obs = []; const seen = [];
@@ -130,6 +134,7 @@ export function observeOf({ vcs = [], clones = [], now = Date.now() } = {}) {
     if (!id) continue;
     const v = vc.veeam;
     if (v && v.state !== 'unlinked') {
+      const demo = v.demo === true;
       const fresh = v.state === 'ok' && okTime(v.at);
       const targets = [];
       for (const m of Array.isArray(v.vms) ? v.vms : []) {
@@ -139,21 +144,27 @@ export function observeOf({ vcs = [], clones = [], now = Date.now() } = {}) {
         const st = veeamStateOf(m.lr);
         if (!st || !okTime(m.lrt)) continue;
         obs.push({ product: 'veeam', vc: id, vm, name: str(m.name), endedAt: m.lrt, startedAt: isFin(m.lrs) && m.lrs <= m.lrt ? m.lrs : null, state: st,
-          reason: st === 'ok' ? null : textOrNull(m.msg), reasonPub: st === 'ok' ? null : textOrNull(m.msgPub), runId: null });
+          reason: st === 'ok' ? null : textOrNull(m.msg), reasonPub: st === 'ok' ? null : textOrNull(m.msgPub), runId: null, demo });
       }
-      seen.push({ product: 'veeam', vc: id, fresh, dataAt: fresh ? Math.min(v.at, now) : null, targets: fresh ? targets : null, horizon: null, windowMs: null });
+      seen.push({ product: 'veeam', vc: id, fresh, dataAt: fresh ? Math.min(v.at, now) : null, targets: fresh ? targets : null, horizon: null, windowMs: null, demo });
     }
     const b = vc.bareos;
     if (b && b.mapped === true) {
       // 잘린 조회(partial)는 신선하지 않다 — 그때의 원장으로 그날을 다 봤다고 말하지 않는다(엣지 · 판정 축 반증)
       const fresh = b.resultsKnown === true && b.partial !== true && okTime(b.at);
+      // 범위(신선함 · 데이터 시각)는 Director 정보 — 그 출처(데모 Director 면 데모)의 범위 하나만 쓰고, 대상 · 완결 근거는 같은 출처의 잡만 센다.
+      //   다른 출처 잡(데모 Director 를 쓰는 동안 남아 있는 실제 원장 잡)의 실행은 관측으로만 싣는다 — 그 출처 범위를 지어내지 않는다.
+      const bDemo = b.demo === true;
       const targets = [];
       let horizon = -Infinity;
       for (const j of Array.isArray(b.jobs) ? b.jobs : []) {
         const vm = str(j?.vmId);
         if (!vm) continue;
-        if (j.enabled !== false && j.missing !== true) targets.push(vm);
-        horizon = Math.max(horizon, jobHorizon(j));
+        const jDemo = j.demo === true;
+        if (jDemo === bDemo) {
+          if (j.enabled !== false && j.missing !== true) targets.push(vm);
+          horizon = Math.max(horizon, jobHorizon(j));
+        }
         const seenJob = new Set();
         for (const r of Array.isArray(j.runs) ? j.runs : []) {
           const st = bareosStateOf(r?.status);
@@ -163,36 +174,38 @@ export function observeOf({ vcs = [], clones = [], now = Date.now() } = {}) {
           if (rid) seenJob.add(rid);
           const msg = st === 'ok' ? null : textOrNull(r.msg);
           obs.push({ product: 'bareos', vc: id, vm, name: str(j.vmName), endedAt: r.endedAt, startedAt: isFin(r.startedAt) && r.startedAt <= r.endedAt ? r.startedAt : null,
-            state: st, reason: msg, reasonPub: msg, runId: rid });
+            state: st, reason: msg, reasonPub: msg, runId: rid, demo: jDemo });
         }
       }
-      seen.push({ product: 'bareos', vc: id, fresh, dataAt: fresh ? Math.min(b.at, now) : null, targets: fresh ? targets : null, horizon: fresh ? horizon : null, windowMs: BAREOS_WINDOW_MS });
+      seen.push({ product: 'bareos', vc: id, fresh, dataAt: fresh ? Math.min(b.at, now) : null, targets: fresh ? targets : null, horizon: fresh ? horizon : null, windowMs: BAREOS_WINDOW_MS, demo: bDemo });
     }
   }
-  // 복제 — 법인마다 잡을 모아 관측 범위 하나(데이터 시각 = 그 법인 잡 출처 중 가장 이른 것 — 지금 보고가 없는 잡이 있으면 그 법인은 오래됨).
+  // 복제 — 법인 · 출처(데모 잡 · 실제 잡)마다 잡을 모아 관측 범위 하나(데이터 시각 = 그 묶음 잡 출처 중 가장 이른 것 — 지금 보고가 없는 잡이 있으면 그 법인은 오래됨).
   const cloneBy = new Map();
   for (const c of Array.isArray(clones) ? clones : []) {
     const vc = str(c?.vc); const key = str(c?.key);
     if (!vc || !key) continue;
-    const g = cloneBy.get(vc) || { at: Infinity, targets: [], horizon: -Infinity, src: null };
+    const demo = c.demo === true;
+    const gk = `${demo ? 1 : 0}|${vc}`;
+    const g = cloneBy.get(gk) || { vc, demo, at: Infinity, targets: [], horizon: -Infinity, src: null };
     if (c.target === true) g.targets.push(key);
     const cs = typeof c.src === 'string' && c.src ? c.src : null;
     g.src = g.src == null ? cs : (g.src === cs ? g.src : 'mixed');
     g.at = Math.min(g.at, okTime(c.at) ? c.at : -Infinity);
     g.horizon = Math.max(g.horizon, jobHorizon({ full: c.full === true, oldestAt: c.oldestAt, epoch: null }));
-    cloneBy.set(vc, g);
+    cloneBy.set(gk, g);
     const seenAt = new Set();
     for (const h of Array.isArray(c.runs) ? c.runs : []) {
       const st = cloneStateOf(h);
       if (!st || !okTime(h.at) || seenAt.has(h.at)) continue;
       seenAt.add(h.at);
       obs.push({ product: 'clone', vc, vm: key, name: str(c.name), endedAt: h.at, startedAt: isFin(h.ms) && h.ms >= 0 && h.ms <= h.at ? h.at - h.ms : null, state: st,
-        reason: st === 'ok' ? null : textOrNull(h.detail), reasonPub: st === 'ok' ? null : '복제 백업 실패 — 사유는 백업 › VM 백업 화면', runId: null });
+        reason: st === 'ok' ? null : textOrNull(h.detail), reasonPub: st === 'ok' ? null : '복제 백업 실패 — 사유는 백업 › VM 백업 화면', runId: null, demo });
     }
   }
-  for (const [vc, g] of cloneBy) {
+  for (const g of cloneBy.values()) {
     const fresh = isFin(g.at) && g.at > 0;
-    seen.push({ product: 'clone', vc, fresh, dataAt: fresh ? Math.min(g.at, now) : null, targets: fresh ? g.targets : null, horizon: fresh ? g.horizon : null, windowMs: null, src: g.src });
+    seen.push({ product: 'clone', vc: g.vc, fresh, dataAt: fresh ? Math.min(g.at, now) : null, targets: fresh ? g.targets : null, horizon: fresh ? g.horizon : null, windowMs: null, src: g.src, demo: g.demo });
   }
   return { obs, seen };
 }
@@ -443,13 +456,20 @@ export function backupSummary(sec) {
   const days = (sec.days || []).map((d) => ({ day: d.day, label: d.label, e: 0, ok: 0, w: 0, f: 0, u: 0, k: 0 }));
   const prevLen = Number(sec.prevDays) || 0;
   let corpsWithUnknown = 0; let failNow = 0; let nowPartial = 0; let repeatVms = 0; let pending = 0;
-  const cmp = { cur: pz(), prev: pz(), pairs: 0, of: 0 };
+  const curLen = (sec.days || []).length;
+  // why = 견주지 못한 쌍의 원인별 수(한 쌍이 여럿일 수 있다 — 반증 5회차 F6: 'none' 의 원인 글이 실제 원인과 다르게 '확인 불가인 날' 로만 말했다).
+  //   curGap 이번 기간에 확정 줄이 없는 날(확정 대기 · 적재 전 · 등록에서 빠짐) · prevGap 앞 기간에 그 쌍의 확정 줄이 없는 날 · unk 어느 기간이든 확인 불가로 확정한 날
+  const cmp = { cur: pz(), prev: pz(), pairs: 0, of: 0, why: { curGap: 0, prevGap: 0, unk: 0 } };
   for (const c of sec.corps) {
     for (const p of products) {
       const has = (c.p?.[p]?.kd || 0) + (c.p?.[p]?.ud || 0) + (c.pp?.[p]?.kd || 0) + (c.pp?.[p]?.ud || 0) > 0;
       if (!has) continue;
       cmp.of += 1;
-      if (c.pc?.[p] === 1) { cmp.pairs += 1; addInto(cmp.cur, c.p[p]); addInto(cmp.prev, c.pp[p]); }
+      if (c.pc?.[p] === 1) { cmp.pairs += 1; addInto(cmp.cur, c.p[p]); addInto(cmp.prev, c.pp[p]); continue; }
+      const cu = c.p?.[p] || {}; const pv = c.pp?.[p] || {};
+      if ((cu.kd || 0) + (cu.ud || 0) < curLen) cmp.why.curGap += 1;
+      if ((pv.kd || 0) + (pv.ud || 0) < prevLen) cmp.why.prevGap += 1;
+      if ((cu.ud || 0) + (pv.ud || 0) > 0) cmp.why.unk += 1;
     }
     let unk = false;
     for (const p of products) { addInto(byP[p], c.p?.[p]); addInto(total, c.p?.[p]); if ((c.p?.[p]?.ud || 0) > 0) unk = true; }
@@ -485,13 +505,20 @@ export function prevMode(s) {
 export const prevComparable = (s) => prevMode(s) === 'all';
 /**
  * 'none'(견줄 쌍이 없음)의 원인 — 메일 · 채널 · HTML · 화면이 같은 말을 한다(반증 4회차 N4: HTML 만 원인을 가르지 않았다). 웹 periodicReportText.js prevNoneCause 와 같은 글(시험 대조).
- *   앞 기간에 적재된 날이 없음 · 일부만 적재됨(적재 전 · 보관 기간 밖) · 날은 다 있는데 두 기간 모든 날을 안 쌍이 없음(확인 불가 날).
+ *   앞 기간에 적재된 날이 없음 · 일부만 적재됨(적재 전 · 보관 기간 밖) · 날은 다 있는데 두 기간 모든 날을 안 쌍이 없음 — 이때는 **실제로 있는 원인만**
+ *   (요약 cmp.why 의 수 — 이번 기간에 확정 줄이 없는 날 · 앞 기간에 그 법인 · 백업의 확정 줄이 없는 날 · 확인 불가 날). 반증 5회차 F6: 예전엔 원인을 모른 채 늘 '확인 불가인 날' 이라 했다.
+ *   why 가 없는 요약(옛 문서)은 원인을 붙이지 않는다(지어내지 않는다).
  */
 export function prevNoneCause(s) {
   const sealed = Number(s?.prev?.sealed) || 0; const days = Number(s?.prev?.days) || 0;
   if (!sealed) return '앞 기간 적재 없음(적재 전이거나 보관 기간 밖)';
   if (sealed < days) return `앞 기간은 ${sealed} / ${days}일만 적재됨(나머지는 적재 전이거나 보관 기간 밖)`;
-  return '두 기간 모든 날을 안 법인 · 백업이 없음(확인 불가인 날이 있음)';
+  const w = s?.cmp?.why;
+  const why = [];
+  if (Number(w?.curGap) > 0) why.push('이번 기간에 확정 전인 날이 있음');
+  if (Number(w?.prevGap) > 0) why.push('앞 기간에 확정 줄이 없는 날이 있음');
+  if (Number(w?.unk) > 0) why.push('확인 불가인 날이 있음');
+  return `두 기간 모든 날을 안 법인 · 백업이 없음${why.length ? `(${why.join(' · ')})` : ''}`;
 }
 /**
  * 대상 · 실행 없음의 하한 — 대상 목록을 모르는 날(tu)이 있으면 '적어도'(대상은 그날 끝난 수를 더한 하한 · 실행 없음은 그날을 뺀 수).

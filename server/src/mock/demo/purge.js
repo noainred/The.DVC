@@ -70,7 +70,8 @@ async function defaultSteps(shouldStop) {
     ['portalVms', '포탈 백업 VM', () => portalVms.purgeDemoPortalVms()],
     ['guestScans', '게스트 조사 작업', () => gscan.purgeDemoGuestScans()],
     ['periodic', '정기 점검 보고 데모 회차', () => periodic.purgeDemoRuns()],
-    // 반증 4회차 D: 정기 보고 백업 적재(3절 원장) — **데모 표지가 붙은 묶음만**(periodic.db pr_bk_cursor.demo = 1 · 데모 모드에서 쌓은 법인 · 백업). 표지 없는 묶음은 그대로
+    // 반증 5회차: 정기 보고 백업 적재(3절 원장) — **데모 원장(periodic-demo.db)을 비운다**(데모 출처 관측만 쌓인 파일 · 실제 원장 periodic.db 는 그대로).
+    //   옛 기록 가르기(목 사이트 id + 등록부에 없음)를 먼저 해 옛 데모 기록도 함께 지운다.
     ['periodicBackup', '정기 보고 백업 적재(데모 기록)', () => bkLedger.purgeDemoLedger()],
     ['sanFlows', 'SAN 플로우 기록', () => flows.purgeDemoFlows()],
     ['focusMon', '집중 모니터링 데모 수집', () => focus.purgeDemoRecord()],
