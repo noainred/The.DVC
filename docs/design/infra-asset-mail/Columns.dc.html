@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>시트별 열 명세</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+KR:wght@400;500;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0;background:#0a0e17}
+a{color:#7fb2ff}a:hover{color:#a9ccff}
+button{font-family:inherit}
+.th{position:sticky;top:0;background:#0f1626;color:#9fb0c9;font-weight:600;font-size:12px;padding:9px 10px;border-bottom:1px solid #243049}
+.td{padding:8px 10px;border-bottom:1px solid #1f2a40;font-size:12.5px;min-width:0;overflow-wrap:anywhere;line-height:1.5}
+</style>
+</helmet>
+<div style="width: 1400px; height: 940px; box-sizing: border-box; background: #0a0e17; color: #e6edf6; font-family: Inter, 'Noto Sans KR', system-ui, sans-serif; font-size: 13px; padding: 24px 28px; display: flex; flex-direction: column; gap: 12px;">
+  <div>
+    <h1 style="margin: 0; font-size: 19px; font-weight: 700;">시트별 열 명세</h1>
+    <div style="font-size: 12.5px; color: #9fb0c9; margin-top: 4px;">왼쪽에서 시트를 고르면 그 시트에 들어가는 열 전체가 보입니다. ‘출처’ 는 지금 포탈이 그 값을 가진 곳이고, <b style="color: #f5b84a;">새로 붙임</b> 은 지금의 내보내기에는 없어 이번에 더하는 열입니다.</div>
+  </div>
+  <div style="flex: 1; min-height: 0; display: flex; gap: 14px;">
+    <div style="flex: none; width: 250px; display: flex; flex-direction: column; gap: 6px;">
+      <sc-for list="{{ tabs }}" as="t" hint-placeholder-count="7">
+        <button onClick="{{ t.pick }}" style="{{ t.style }}"><span>{{ t.name }}</span><span style="font-size: 12px; font-weight: 500; opacity: .85;">{{ t.count }}</span></button>
+      </sc-for>
+      <div style="margin-top: 8px; background: #141b2d; border: 1px solid #243049; border-radius: 10px; padding: 12px 14px; font-size: 12px; color: #9fb0c9; line-height: 1.65;">
+        <b style="color: #e6edf6;">모든 시트 공통</b><br>
+        · 1행 머리글 고정 · 자동 필터<br>
+        · 수는 숫자 서식(정렬·합계 가능)<br>
+        · 못 읽은 값은 ‘—’ (0 · 빈 칸 아님)<br>
+        · 시각은 한국 시각<br>
+        · = + - @ 로 시작하는 값은 수식으로 읽히지 않게 처리<br>
+        · 비밀번호 · 계정은 넣지 않음
+      </div>
+    </div>
+    <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; background: #141b2d; border: 1px solid #243049; border-radius: 12px; overflow: hidden;">
+      <div style="padding: 12px 16px; border-bottom: 1px solid #243049; line-height: 1.6;">
+        <b style="font-size: 15px;">{{ cur.name }}</b> <span style="color: #9fb0c9;">· {{ cur.count }} · 한 줄 = {{ cur.row }}</span>
+        <div style="color: #9fb0c9; font-size: 12.5px; margin-top: 2px;">{{ cur.note }}</div>
+      </div>
+      <div style="flex: 1; min-height: 0; overflow: auto;">
+        <div style="display: grid; grid-template-columns: 0.9fr 1.5fr 1.5fr 2.6fr;">
+          <div class="th">묶음</div><div class="th">열</div><div class="th">출처</div><div class="th">내용</div>
+          <sc-for list="{{ cur.cells }}" as="c" hint-placeholder-count="40"><div class="td" style="{{ c.style }}">{{ c.v }}</div></sc-for>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1400,"height":940}}'>
+class Component extends DCLogic {
+renderVals() {
+  const VX = 'VM 전체 정보 내보내기', FL = '통합 서버 인벤토리', ID = '서버 분석(iDRAC)', NEW = '새로 붙임';
+  const HW = [
+    ['하드웨어', 'BIOS 버전', ID, 'BIOS 버전'], ['하드웨어', 'iDRAC 펌웨어', ID, 'iDRAC 펌웨어 버전'],
+    ['하드웨어', 'CPU 모델', ID, '프로세서 모델'], ['하드웨어', 'CPU 소켓 수', ID, '장착 소켓 수'], ['하드웨어', 'CPU 코어 합계', ID, '전체 코어 수'],
+    ['하드웨어', '메모리 GB', ID, '장착 메모리 합계'], ['하드웨어', 'NIC 어댑터', ID, '어댑터 모델 · 포트 수(여러 개면 ; 로 이음)'], ['하드웨어', 'NIC 최고 링크 속도', ID, '연결된 포트 중 가장 빠른 속도'],
+    ['하드웨어', 'GPU 모델', ID, 'GPU 모델(없으면 —)'], ['하드웨어', 'GPU 장수', ID, '장착 GPU 수'], ['하드웨어', '디스크 수', ID, '물리 디스크 수'], ['하드웨어', '전원공급장치', ID, 'PSU 모델 · 수'],
+    ['상태', '하드웨어 상태', ID, '부품 상태 종합(정상 · 경고 · 장애 · 못 읽음)'], ['상태', 'iDRAC 주소', ID, '관리 주소'], ['상태', '하드웨어 수집 시각', ID, '이 서버 값을 마지막으로 읽은 시각'],
+  ];
+  const S = [
+    { name: '요약', row: '시트 1장', note: '이 파일에 무엇이 들어 있고 무엇을 못 읽었는지. 못 읽은 자료는 시트를 만들지 않고 여기에만 적는다.',
+      cols: [['', '시트', NEW, '시트 이름(그 시트로 가는 링크)'], ['', '줄 수', NEW, '그 시트의 자료 줄 수'], ['', '지난주 줄 수', NEW, '지난 발송 때의 줄 수(첫 발송이면 —)'], ['', '출처 도구', NEW, '포탈에서 같은 값을 보는 메뉴'], ['', '값을 읽은 시각', NEW, '그 자료의 수집 시각'], ['', '상태', NEW, '정상 · 일부 못 읽음 · 못 읽음'], ['', '비고', NEW, '못 읽은 사유 · 미분류 수 · 대장에 없는 IP 수']] },
+    { name: 'VM', row: 'VM 1대', note: '‘VM 전체 정보 내보내기’ 의 항목 카탈로그 전체(11묶음). 디스크는 1~7 슬롯을 열로 펴므로 실제 열 수는 약 120개. 엣지 위임 vCenter 는 실시간 보강 항목이 ‘수집 안 됨’ 으로 나올 수 있다.',
+      cols: [
+        ['기본', 'vCenter · vCenter ID · VM 이름 · 전원 · 연결 상태 · 템플릿', VX, '어느 vCenter 의 어떤 VM 인지와 켜짐 여부'],
+        ['기본', '클러스터 · 호스트(ESXi) · 폴더 · 폴더 1~N단계 · 리소스 풀 · 메모', VX, '위치와 vCenter 메모. 폴더는 단계마다 열을 나눈다'],
+        ['게스트 OS · Tools', 'Guest OS(구성) · Guest OS(Tools 보고) · Guest ID · 게스트 호스트명', VX, '설정한 OS 와 실제 보고된 OS'],
+        ['게스트 OS · Tools', 'Tools 상태 · Tools 버전 · Tools 버전 상태 · HW 버전 · 펌웨어', VX, 'VMware Tools 와 가상 하드웨어 버전'],
+        ['식별 · 이력', 'VM UUID · Instance UUID · 생성일 · 최근 부팅 · 가동 일수 · 관리 주체', VX, 'UUID · 생성일은 실시간 보강으로만 얻는다'],
+        ['CPU · 메모리', 'vCPU · 소켓당 코어 · 소켓 수 · CPU 핫애드 · CPU 사용률(%) · CPU 예약 · CPU 제한', VX, '할당과 현재 사용률'],
+        ['CPU · 메모리', '메모리(GB) · 메모리 핫애드 · 메모리 사용률(%) · 메모리 예약 · 메모리 제한 · GPU', VX, '할당과 현재 사용률, 붙은 GPU'],
+        ['네트워크', 'NIC 수 · NIC 상세 · MAC 목록 · 네트워크 목록', VX, 'NIC · MAC · 포트그룹은 실시간 보강으로만 얻는다'],
+        ['네트워크', '대표 IP · IP 전체 · 게이트웨이 · DNS 서버', VX, 'VMware Tools 가 보고한 값'],
+        ['가상 디스크 · 스토리지', '디스크 수 · 프로비저닝 합계(GB) · 데이터스토어 목록 · 디스크 1~7 슬롯(슬롯당 5열) · 디스크 8+ 요약', VX, '디스크마다 크기 · 데이터스토어 등을 열로 편다'],
+        ['가상 디스크 · 스토리지', 'Thin 디스크 수 · RDM 수 · 공유 디스크 · 스토리지 사용 · 미할당 · 프로비저닝(GB) · Thin 여부 · CBT · 디스크 통합 필요', VX, '실제 사용량과 디스크 위생'],
+        ['게스트 파티션', '파티션 수 · 디스크 총량 · 사용량 · 여유(GB) · 여유 미보고 파티션 수 · 파티션 상세 · 파일 시스템 종류', VX, 'Tools 가 도는 VM 만 값이 있다'],
+        ['스냅샷', '스냅샷 수 · 크기(GB) · 최초 생성 · 최근 생성 · 가장 오래된 경과 일수 · 이름', VX, '오래된 스냅샷 찾기'],
+        ['장치 · 위생', 'CD-ROM 연결(ISO 경로) · 플로피 연결 수 · USB/직렬/병렬 장치 수 · 응답 대기 질문', VX, '주기 수집 구성 캐시'],
+        ['태그 · 속성', 'vSphere 태그(카테고리:태그) · 사용자 지정 속성', VX, 'vCenter 마다 주기로 모은다'],
+        ['Veeam 백업', 'Veeam 백업 묶음의 항목(카탈로그 그대로)', VX, 'Veeam 연동 대조 · 최근 스냅샷 이벤트 기준의 백업 여부'],
+      ] },
+    { name: '가상화 호스트', row: 'ESXi 호스트 1대', note: '‘통합 서버 인벤토리’ 가 가상화 호스트로 본 서버. 지금 그 화면의 CSV 는 앞의 7열뿐이라, vCenter 값과 iDRAC 하드웨어 값을 붙여 넓힌다. iDRAC 과 짝이 안 맞는 호스트는 하드웨어 열이 ‘—’.',
+      cols: [['기본', '호스트', FL, 'ESXi 호스트 이름'], ['기본', 'vCenter', FL, '소속 vCenter'], ['기본', '지역', FL, 'vCenter 의 지역'], ['기본', '모델', FL, '서버 모델'], ['기본', '서비스태그', FL, 'Dell 서비스태그'], ['기본', 'iDRAC 받침', FL, 'iDRAC 서버와 짝이 맞았는가(O · X)'], ['기본', '전력 W', FL, 'iDRAC 실측 소비 전력'],
+        ['vCenter', '클러스터', NEW + ' (ESXi 버전별)', '소속 클러스터'], ['vCenter', 'ESXi 버전', NEW + ' (ESXi 버전별)', 'ESXi 버전'], ['vCenter', '빌드', NEW + ' (ESXi 버전별)', '빌드 번호'], ['vCenter', '연결 상태', NEW + ' (ESXi 버전별)', '연결됨 · 끊김 · 유지보수'], ['vCenter', 'VM 수', NEW, '이 호스트에서 도는 VM 수(VM 시트와 같은 기준)'],
+        ...HW.map((r) => [r[0], r[1], NEW + ' · ' + r[2], r[3]])] },
+    { name: '베어메탈', row: '서버 1대', note: '‘통합 서버 인벤토리’ 가 베어메탈(가상화하지 않은 물리 서버)로 본 서버. 자동 분류와 관리자가 지정한 수동 예외를 함께 담고, 어느 쪽인지 열로 밝힌다.',
+      cols: [['기본', '서버', FL, '서버 이름(없으면 주소 · 서비스태그)'], ['기본', '모델', FL, '서버 모델'], ['기본', '서비스태그', FL, 'Dell 서비스태그'], ['기본', '법인(vCenter)', FL, '이 서버를 귀속한 법인 — 없으면 ‘미지정’'], ['기본', '법인 출처', FL, '귀속 근거(등록부 지정 · 수동 지정 · 스캔 대역 등)'], ['기본', '수집원', FL, 'iDRAC · OME 등 값을 읽은 경로'], ['기본', '전력 W', FL, 'iDRAC 실측 소비 전력'],
+        ['분류', '분류 방식', NEW + ' · ' + FL, '자동 · 수동 지정'], ['분류', '수집 엣지', NEW + ' · ' + FL, '이 서버를 보고한 엣지(중앙 직접이면 —)'],
+        ...HW.map((r) => [r[0], r[1], NEW + ' · ' + r[2], r[3]])] },
+    { name: '물리 서버 전체', row: '서버 1대', note: 'iDRAC 로 본 이 법인의 모든 서버. 위 두 시트의 합에 ‘미분류’(vCenter 호스트와 짝이 안 맞고 베어메탈로도 지정되지 않은 서버)를 더한 것. 법인 귀속이 없는 서버는 전체 수신자용 파일의 ‘미지정’ 묶음에만 들어간다.',
+      cols: [['기본', '구분', NEW, '가상화 호스트 · 베어메탈 · 미분류'], ['기본', '서버', ID, '등록 이름'], ['기본', '모델', ID, '서버 모델'], ['기본', '서비스태그', ID, 'Dell 서비스태그'], ['기본', '법인(DataCenter)', ID, '서버 분석의 법인 묶음과 같은 값'], ['기본', '수집 경로', ID, '중앙 직접 · 엣지 위임'],
+        ...HW.map((r) => [r[0], r[1], r[2], r[3]])] },
+    { name: 'IP 스캔', row: 'IP 1개', note: 'IP관리 › 스캔 결과. 앞의 8열은 지금의 스캔 보고 CSV 와 같고, 대장과 대조한 열 하나를 더한다. 스캔 결과에는 법인 귀속이 없어, 스캔 대역으로 법인을 가르는 기준은 구현 전에 확인이 필요하다.',
+      cols: [['스캔', 'IP', 'IP관리 › 스캔', '주소'], ['스캔', '호스트명', 'IP관리 › 스캔', '역방향 조회 등으로 얻은 이름'], ['스캔', '상태', 'IP관리 › 스캔', '응답 · 무응답 등'], ['스캔', '열린 포트', 'IP관리 › 스캔', '응답한 포트 목록'], ['스캔', '서비스', 'IP관리 › 스캔', '포트로 추정한 서비스'], ['스캔', '처음 관측', 'IP관리 › 스캔', '이 주소를 처음 본 날'], ['스캔', '마지막 관측', 'IP관리 › 스캔', '가장 최근에 본 날'], ['스캔', '수집 엣지', 'IP관리 › 스캔', '스캔한 엣지'],
+        ['대조', '대장', NEW, 'IP 대장에 있음 · 없음 — 등록 안 된 주소 찾기']] },
+    { name: 'IP 대장', row: 'IP 1개', note: '지금의 IP관리 엑셀과 같은 9열. 지금은 /24 대역마다 시트가 따로인데, 이 파일에서는 한 시트에 잇고 맨 앞에 ‘대역’ 열을 둔다(시트 수가 법인마다 달라지지 않게). 색(사용 · 예약 · 빈 주소)은 지금 엑셀과 같게.',
+      cols: [['', '대역', NEW, '예: 10.48.12.0/24'], ['', 'IP', 'IP관리 엑셀', '주소'], ['', 'Purpose', 'IP관리 엑셀', '용도'], ['', 'Hostname', 'IP관리 엑셀', '호스트명'], ['', '서버종류', 'IP관리 엑셀', 'VM · 물리 등'], ['', 'OS', 'IP관리 엑셀', '운영체제'], ['', '메모(Notes)', 'IP관리 엑셀', '사람이 적은 메모'], ['', '전원', 'IP관리 엑셀', '켜짐 · 꺼짐'], ['', '분류', 'IP관리 엑셀', '대장의 분류 값'], ['', '상태', 'IP관리 엑셀', '사용 · 예약 · 빈 주소 등']] },
+  ];
+  const i = this.state?.i ?? 1;
+  const s = S[i];
+  const cnt = (x) => x.name === 'VM' ? '약 120열(16묶음 줄)' : x.cols.length + '열';
+  const cells = [];
+  s.cols.forEach((r) => r.forEach((v, k) => cells.push({ v: v === '' ? '—' : v,
+    style: k === 1 ? 'font-weight:600;color:#e6edf6;' : k === 2 ? (String(v).indexOf(NEW) === 0 ? 'color:#f5b84a;' : 'color:#9fb0c9;') : k === 0 ? 'color:#9fb0c9;' : 'color:#c8d6e8;' })));
+  const cur = { name: s.name, row: s.row, note: s.note, count: cnt(s), cells };
+  const tabs = S.map((x, k) => ({ name: x.name, count: cnt(x), pick: () => this.setState({ i: k }),
+    style: 'min-height:44px;padding:0 14px;display:flex;align-items:center;justify-content:space-between;gap:8px;border-radius:8px;font-size:13px;font-weight:600;text-align:left;border:1px solid ' + (k === i ? '#3b82f6;background:#1d4ed8;color:#fff;' : '#243049;background:#141b2d;color:#e6edf6;') }));
+  return { cur, tabs };
+}
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>베어메탈 · 물리 서버 엑셀 목업</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+KR:wght@400;500;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0;background:#0a0e17}
+a{color:#1d4ed8}a:hover{color:#1e40af}
+button{font-family:inherit}
+.hd{background:#1e3a5f;color:#fff;font-weight:600;font-size:12px;padding:8px;border-right:1px solid #2c4a70;white-space:normal;line-height:1.3}
+.c{font-size:12px;padding:6px 8px;border-right:1px solid #d4d8de;border-bottom:1px solid #d4d8de;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#111827}
+.st{font-size:13px;font-weight:700;color:#0f172a;margin:16px 0 6px}
+.st span{font-size:11px;font-weight:400;color:#64748b;margin-left:10px}
+.kv{display:grid;grid-template-columns:150px 1fr;border-left:1px solid #d4d8de;border-top:1px solid #d4d8de}
+</style>
+</helmet>
+<div style="width: 1640px; height: 640px; box-sizing: border-box; background: #0a0e17; color: #e6edf6; font-family: Inter, 'Noto Sans KR', system-ui, sans-serif; font-size: 13px; padding: 24px 28px; display: flex; flex-direction: column; gap: 12px;">
+  <div style="display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap;">
+    <h1 style="margin: 0; font-size: 19px; font-weight: 700;">infra-assets_poland_20261207.xlsx — 베어메탈 · 물리 서버 전체</h1>
+    <span style="font-size: 12px; color: #9fb0c9;">지금은 이 내용의 엑셀이 없습니다 — VM · 호스트 엑셀과 같은 서식으로 새로 만드는 시트 · 아래 탭을 눌러 봅니다 · 값은 가상</span>
+  </div>
+  <div style="flex: 1; min-height: 0; display: flex; flex-direction: column; background: #fff; border-radius: 10px; overflow: hidden; color: #111827;">
+    <div style="flex: 1; min-height: 0; overflow: auto;">
+      <sc-if value="{{ is0 }}" hint-placeholder-val="{{ true }}">
+      <div>
+        <div style="padding: 12px 14px 8px;"><b style="font-size: 15px; color: #0f172a;">vcenter-eu-central-01 — 베어메탈</b><div style="color: #475569; font-size: 12px; margin-top: 2px;">한 줄 = 가상화하지 않은 물리 서버 1대 · 앞 7열은 지금 ‘통합 서버 인벤토리’ CSV 그대로 · 뒤는 iDRAC 값을 붙인 것 · iDRAC 값을 못 읽은 서버는 ‘—’ 와 ‘못 읽음’</div></div>
+        <div style="display: grid; grid-template-columns: {{ bm.tpl }}; width: max-content; min-width: 100%;">
+        <sc-for list="{{ bm.band }}" as="b" hint-placeholder-count="4"><div style="{{ b.s }}">{{ b.v }}</div></sc-for>
+        <sc-for list="{{ bm.head }}" as="h" hint-placeholder-count="12"><div class="hd" style="{{ bm.hs }}">{{ h.v }}</div></sc-for>
+        <sc-for list="{{ bm.cells }}" as="c" hint-placeholder-count="60"><div class="c" style="{{ c.s }}">{{ c.v }}</div></sc-for>
+      </div>
+      </div>
+      </sc-if>
+      <sc-if value="{{ is1 }}" hint-placeholder-val="{{ false }}">
+      <div>
+        <div style="padding: 12px 14px 8px;"><b style="font-size: 15px; color: #0f172a;">폴란드 — 물리 서버 전체</b><div style="color: #475569; font-size: 12px; margin-top: 2px;">iDRAC 로 본 모든 서버 25대 중 5대 표시 · ‘구분’ 으로 가상화 호스트 · 베어메탈 · 미분류를 나눕니다 · 미분류 = vCenter 호스트와 짝이 안 맞고 베어메탈로도 지정되지 않은 서버</div></div>
+        <div style="display: grid; grid-template-columns: {{ all.tpl }}; width: max-content; min-width: 100%;">
+        <sc-for list="{{ all.band }}" as="b" hint-placeholder-count="4"><div style="{{ b.s }}">{{ b.v }}</div></sc-for>
+        <sc-for list="{{ all.head }}" as="h" hint-placeholder-count="12"><div class="hd" style="{{ all.hs }}">{{ h.v }}</div></sc-for>
+        <sc-for list="{{ all.cells }}" as="c" hint-placeholder-count="60"><div class="c" style="{{ c.s }}">{{ c.v }}</div></sc-for>
+      </div>
+      </div>
+      </sc-if>
+    </div>
+    <div style="flex: none; display: flex; align-items: flex-end; gap: 2px; padding: 6px 8px 0; background: #e5e7eb; border-top: 1px solid #d1d5db; overflow-x: auto;">
+      <sc-for list="{{ tabs }}" as="t" hint-placeholder-count="2"><button onClick="{{ t.pick }}" style="{{ t.s }}">{{ t.name }}</button></sc-for>
+      <span style="padding: 0 14px; min-height: 36px; display: inline-flex; align-items: center; font-size: 12px; color: #4b5563; white-space: nowrap;">머리글 고정 · 자동 필터 · 서버 이름 열 고정</span>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1640,"height":640}}'>
+class Component extends DCLogic {
+renderVals() {
+  const M = '—';
+  const mk = (cols, rows, bands) => {
+    const band = (bands || []).map((b) => ({ v: b[0], s: 'grid-column:span ' + b[1] + ';background:' + b[2] + ';color:' + b[3] + ';font-size:11px;font-weight:700;padding:5px 8px;border-right:1px solid #d4d8de;border-bottom:1px solid #d4d8de;' }));
+    const cells = [];
+    rows.forEach((r, n) => { const sty = r._s || {}; (r.v || r).forEach((v, k) => {
+      let s = (r._bg ? 'background:' + r._bg + ';' : n % 2 ? 'background:#f6f8fb;' : '') + (sty[k] || '');
+      if (r._b) s += 'font-weight:700;';
+      if (k === 0 && r._in) s += 'padding-left:' + (8 + r._in * 18) + 'px;';
+      if (v === '연결됨' || v === '켜짐' || v === '켬') s += 'color:#15803d;font-weight:700;';
+      if (v === '꺼짐') s += 'color:#64748b;';
+      if (v === '유지보수') s += 'color:#b45309;font-weight:700;';
+      if (v === M) s += 'color:#94a3b8;';
+      if (typeof v === 'number' || /^[≥ ]*[\d,]+(\.\d+)?%?$/.test(String(v))) s += 'text-align:right;';
+      cells.push({ v: v === '' ? ' ' : String(v), s });
+    }); });
+    return { tpl: cols.map((c) => c[1] + 'px').join(' '), head: cols.map((c) => ({ v: c[0] })), band, cells };
+  };
+  const tabsOf = (names, i, self) => names.map((name, k) => ({ name, pick: () => self.setState({ i: k }),
+    s: 'min-height:44px;padding:0 16px;border:1px solid #d1d5db;border-bottom:none;border-radius:6px 6px 0 0;font-size:12.5px;font-weight:600;white-space:nowrap;' + (k === i ? 'background:#fff;color:#111827;' : 'background:#d1d5db;color:#374151;') }));
+  const kpiOf = (kp) => kp.map((k) => ({ l: k[0], v: k[1], s: k[2] || ' ', box: 'border:1px solid #d4d8de;border-top:4px solid ' + k[3] + ';padding:8px 10px;min-width:0;', val: 'font-size:19px;font-weight:700;margin:2px 0;white-space:nowrap;color:' + k[3] + ';' }));
+
+  const i = this.state?.i ?? 0;
+  const HWC = [['BIOS 버전', 80], ['iDRAC 펌웨어', 95], ['CPU 모델', 150], ['CPU 소켓 수', 70], ['CPU 코어 합계', 80], ['메모리 GB', 80], ['NIC 어댑터', 190], ['NIC 최고 링크 속도', 95], ['GPU 모델', 110], ['GPU 장수', 65], ['디스크 수', 65], ['전원공급장치', 130], ['하드웨어 상태', 95], ['iDRAC 주소', 105], ['하드웨어 수집 시각', 130]];
+  const st = (k, v) => ({ [k]: v === '경고' ? 'background:#fef3c7;color:#92400e;font-weight:700;' : v === '장애' ? 'background:#fee2e2;color:#991b1b;font-weight:700;' : v === '정상' ? 'color:#15803d;font-weight:700;' : 'color:#94a3b8;font-style:italic;' });
+  const HB = [['하드웨어', 12, '#fef3c7', '#92400e'], ['상태', 3, '#fee2e2', '#991b1b']];
+  const bmR = [
+    [['pl-bm-gpu-01', 'PowerEdge XE9680', 'XYZ5001', 'vcenter-eu-central-01', '스캔 대역', 'iDRAC', '3,120', '자동', 'edge-pl'], ['2.1.4', '7.10.30', 'Xeon Platinum 8468', 2, 96, '2,048', 'ConnectX-6 Dx ×2 (4포트)', '100 Gb', 'NVIDIA H100', 8, 10, '2800W ×6', '정상', '10.48.0.201', '2026-12-07 06:10']],
+    [['pl-bm-nas-01', 'PowerEdge R740xd', 'XYZ4410', 'vcenter-eu-central-01', '수동 지정', 'iDRAC', 298, '수동 지정', 'edge-pl'], ['2.19.1', '7.00.60', 'Xeon Silver 4214', 2, 24, 256, 'X710 ×1 (4포트)', '10 Gb', M, 0, 24, '750W ×2', '경고', '10.48.0.210', '2026-12-07 06:10']],
+    [['pl-bm-db-02', 'PowerEdge R750', 'XYZ4820', 'vcenter-eu-central-01', '등록부 지정', 'iDRAC', 455, '자동', M], ['1.12.1', '7.10.30', 'Xeon Gold 6338', 2, 64, '1,024', 'E810 ×2 (4포트)', '25 Gb', M, 0, 8, '1400W ×2', '정상', '10.48.0.215', '2026-12-07 06:11']],
+    [['pl-bm-old-07', 'PowerEdge R640', 'XYZ1107', 'vcenter-eu-central-01', '수동 지정', 'OME', M, '수동 지정', M], [M, M, M, M, M, M, M, M, M, M, M, M, '못 읽음', M, M]],
+  ];
+  const bm = mk([['서버', 130], ['모델', 140], ['서비스태그', 85], ['법인(vCenter)', 170], ['법인 출처', 90], ['수집원', 65], ['전력 W', 65], ['분류 방식', 80], ['수집 엣지', 80], ...HWC],
+    bmR.map((r) => ({ v: [...r[0], ...r[1]], _s: st(21, r[1][12]) })), [['기본', 7, '#dbe5f1', '#1e3a5f'], ['분류', 2, '#e0e7ff', '#3730a3'], ...HB]);
+  const kind = { '가상화 호스트': 'color:#1e3a5f;font-weight:700;', 베어메탈: 'color:#5b21b6;font-weight:700;', 미분류: 'background:#fef3c7;color:#92400e;font-weight:700;' };
+  const allR = [
+    [['가상화 호스트', 'pl-esx-04', 'PowerEdge R750', 'ABC1234', '폴란드', '엣지 위임'], ['1.12.1', '7.10.30', 'Xeon Gold 6338', 2, 64, '1,024', 'E810 ×2 (4포트)', '25 Gb', M, 0, 8, '1400W ×2', '경고', '10.48.0.104', '2026-12-07 06:10']],
+    [['가상화 호스트', 'pl-gpu-01', 'PowerEdge XE9680', 'XYZ5000', '폴란드', '엣지 위임'], ['2.1.4', '7.10.30', 'Xeon Platinum 8468', 2, 96, '2,048', 'ConnectX-6 Dx ×2 (4포트)', '100 Gb', 'NVIDIA H100', 8, 10, '2800W ×6', '정상', '10.48.0.200', '2026-12-07 06:10']],
+    bmR[0].map((x, k) => (k ? x : ['베어메탈', x[0], x[1], x[2], '폴란드', '엣지 위임'])),
+    bmR[1].map((x, k) => (k ? x : ['베어메탈', x[0], x[1], x[2], '폴란드', '엣지 위임'])),
+    [['미분류', '(이름 못 읽음)', 'PowerEdge R650', 'QRS8802', '폴란드', '엣지 위임'], ['1.9.2', '7.00.60', 'Xeon Gold 6326', 2, 32, 256, 'X710 ×1 (4포트)', '10 Gb', M, 0, 4, '800W ×2', '정상', '10.48.0.233', '2026-12-07 06:12']],
+  ];
+  const all = mk([['구분', 100], ['서버', 130], ['모델', 140], ['서비스태그', 85], ['법인(DataCenter)', 110], ['수집 경로', 85], ...HWC],
+    allR.map((r) => ({ v: [...r[0], ...r[1]], _s: { ...st(18, r[1][12]), 0: kind[r[0][0]] } })), [['기본', 6, '#dbe5f1', '#1e3a5f'], ...HB]);
+  bm.hs = ''; all.hs = '';
+  return { tabs: tabsOf(['베어메탈', '물리 서버 전체'], i, this), bm, all, is0: i === 0, is1: i === 1 };
+}
+}
+</script>
+</body>
+</html>
