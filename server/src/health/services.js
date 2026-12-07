@@ -51,6 +51,7 @@ import * as m_hzPoller from '../horizon/sessionPoller.js';
 import * as m_vmSeriesPoller from '../vmseries/poller.js';
 import * as m_vmtrackPoller from '../vmtrack/poller.js';
 import * as m_snapHistPoller from '../snaphist/poller.js'; // v3.26.0 VM 별 스냅샷 이력
+import * as m_invArchive from '../invarchive/service.js'; // v3.86 인벤토리 보관(오프라인 포함 전체 내보내기 — 중앙만)
 import * as m_vmHygieneNotifier from '../vmhygiene/notifier.js'; // v2.698: VM 스냅샷 정책 알림
 import * as m_vmDnsPoller from '../vmdns/poller.js'; // v2.696: VM DNS 변경 이력
 import * as m_guestDiskPoller from '../guestdisk/poller.js';
@@ -154,6 +155,7 @@ const MODS = Object.freeze({
   '../security/certMonitor.js': m_certMonitor,
   '../relaycheck/poller.js': m_relayCheckPoller,
   '../partfault/poller.js': m_partFaultPoller,
+  '../invarchive/service.js': m_invArchive,
 });
 
 /**
@@ -174,6 +176,8 @@ export const CENTRAL_ONLY_SPEC = Object.freeze([
   { key: 'collect.osRecord', label: '실제 OS 기록(Tools 보고)', group: 'collect', mod: '../inventory/osRecorder.js', fn: 'osRecorderStatus', centralOnly: true },
   // v3.79: 보안 자료 꾸러미 — 중앙만 릴리스에서 받는다(엣지는 받지 않는다). 신뢰 키가 없거나 주기 확인을 껐으면 꺼짐 · 오래됨 · 멈춤 · 실패는 warnText.
   { key: 'collect.secfeed', label: '보안 자료 꾸러미 받기', group: 'collect', mod: '../secfeed/service.js', fn: 'secfeedStatus', centralOnly: true },
+  // v3.86: 인벤토리 보관(오프라인 포함 전체 내보내기) — 중앙만 보관한다(엣지는 실시간 칸만 push.invLive). 상한 넘음 · 색인 못 읽음 · 마지막 오류는 warnText, 긴급중단은 의도한 정지.
+  { key: 'collect.invArchive', label: '인벤토리 보관(오프라인 포함 전체 내보내기)', group: 'collect', mod: '../invarchive/service.js', fn: 'invArchiveStatus', centralOnly: true },
 ]);
 
 /** 고정 항목이 이미 다루는 spec 키 — 같은 폴러를 두 줄로 그리지 않는다(고정 항목 쪽에 `specKey` 를 단다). */

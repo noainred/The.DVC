@@ -99,7 +99,9 @@ test('① 설정 로드 오류를 만드는 모든 모듈이 label + confirm 을
   // v3.57(59개): 포탈 서비스 상태 모니터링 설정(svc-status-settings.json — svcstatus/settings.js). 엣지에는 파일을 배포하지 않고(중앙이 계산한 자기 몫만 내린다) FILES(⑤) 에는 넣지 않는다.
   // v3.60(60개): CVP 설정 백업 설정(cvp-cfgbak.json — cvp/cfgbak/settings.js). 엣지에 배포한다(FILES ⑤ 안).
   // v3.62(61개): CVP 흐름 설정(cvp-flow.json — cvp/flow/settings.js). 엣지에 배포한다(FILES ⑤ 안).
-  assert.equal(calls.length, 61, `등록 수가 바뀌었다 — 테스트의 FILES 목록도 갱신할 것: ${calls.map((c) => c.f).join(', ')}`);
+  // v3.85(62개): 인프라 자산 주간 메일 설정(asset-mail.json — assetmail/service.js). 엣지에 배포하지 않는다(중앙만 보낸다 — FILES ⑤ 밖).
+  // v3.86(63개): 인벤토리 보관 설정(inv-archive.json — invarchive/service.js · 오프라인 포함 전체 내보내기). 엣지에 배포하지 않는다(중앙만 보관 — FILES ⑤ 밖).
+  assert.equal(calls.length, 63, `등록 수가 바뀌었다 — 테스트의 FILES 목록도 갱신할 것: ${calls.map((c) => c.f).join(', ')}`);
   for (const c of calls) assert.ok(/label:\s*'[^']+'/.test(c.line) && /confirm:/.test(c.line), `${c.f}: label·confirm 이 없다 — ${c.line}`);
 });
 

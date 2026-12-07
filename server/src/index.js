@@ -81,6 +81,8 @@ import { startAgentScanner } from './agent/scanner.js';
 import { startIdracScanWorker } from './agent/idracScanWorker.js';
 import { startInventoryPush } from './agent/inventoryPush.js';
 import { startGuestDiskPush } from './agent/guestDiskPush.js';
+import { startInvLivePush } from './agent/invLivePush.js';       // v3.86 오프라인 포함 전체 내보내기 — 엣지 실시간 칸 push(하루 한 번)
+import { startInvArchive } from './invarchive/service.js';         // v3.86 인벤토리 보관(세대 4종 — 중앙 · 단독)
 import { startFleetPush } from './agent/fleetPush.js';
 import { startGpuGuestPush } from './agent/gpuGuestPush.js';
 import { startGpuGuestConfigPull } from './agent/gpuGuestConfigPull.js';
@@ -195,6 +197,7 @@ import { startGuestPartMail } from './guestpart/notify.js';   // v2.749 게스�
 import { startIssueAutomation } from './issues/automation.js'; // v2.908 이슈 자동화 규칙(고정 4개 — 기본 꺼짐) · 저장소 이벤트 구독
 import { startAlertIssues } from './issues/alertIssues.js'; // v2.908 다른 알람 · 백업 실패 → 이슈 자동 등록(기본 꺼짐) — 알람 엔진 · Bareos 틱 구독
 import { startIssueNotify } from './issues/notify.js'; // 이슈 알림(v2.871) — 저장소 이벤트 구독은 시차 기동을 기다리지 않는다(첫 1분 변경을 놓치지 않게) · 설정이 꺼져 있으면 아무것도 보내지 않는다
+import { startAssetMail } from './assetmail/service.js';   // 인프라 자산 주간 메일(법인별 압축 파일) — 중앙 전용 · 기본 꺼짐
 import { startStorageUsageMail } from './storage/usageMail.js';   // v2.789 스토리지 사용량 예약 메일(정한 요일·시각) — 중앙 전용 · 기본 꺼짐
 import { startIsiduTargetMail } from './isidu/notify.js';   // v2.745 대상별 결과 메일 정기 발송(보내는 때 '정한 요일·시각') — 중앙 전용 · 30초 틱
 import { scheduleScanResumes } from './util/scanJournal.js';    // v2.737: 업그레이드·재시작으로 중단된 스캔을 기동 2분 뒤 자동 재개           // 아이실론 디렉터리 사용량(v2.736) — 중앙·엣지 공용(자기 몫 대상만)
@@ -429,6 +432,7 @@ const BIG_JSON = bigJsonGate(express.json({ limit: process.env.JSON_BODY_LIMIT |
   },
 });
 app.use('/api/central/inventory', BIG_JSON);
+app.use('/api/central/inv-live', BIG_JSON);   // v3.86 인벤토리 보관 실시간 칸 push — 그 vCenter 전 VM 의 NIC · 디스크 · UUID(guest-disk 와 같은 크기 등급)
 app.use('/api/central/guest-disk', BIG_JSON); // 게스트 디스크 push(v2.466) — inventory 와 동종(그 vCenter 전 VM+파티션). 1mb 기본이면 대형 site vCenter 가 413 으로 조용히 실패
 app.use('/api/central/vmseries', BIG_JSON);   // 실시간 스파이크 push(v2.510) — 엣지가 700KB 청크로 보내지만 base64 BLOB 이라 1mb 기본을 넘을 수 있다(413 = 조용한 소실)
 app.use('/api/central/agent-config', BIG_JSON); // 엣지 설정 통합 push(다수 파일)
@@ -730,6 +734,8 @@ const stagger = [
   startPowerWatch,      // VM 전원 구간(v3.39.0) — 60초 틱, 10분마다 스냅샷 전원 상태 diff 만 기록 + 첫 관측 때 VM 추적 기록으로 소급 + 재진입 가드, vCenter 왕복 없음
   startOsRecorder,      // 실제 OS 기록(v3.69) — 60초 틱, 스냅샷의 Tools 보고 중 관측 시각이 앞으로 간 VM 만 + 재진입 가드 · 긴급중단 보류 · vCenter 왕복 없음 · 엣지는 기동하지 않는다
   startPowerOffPoller,  // 전원 꺼짐 점검(v2.484) — 60초 틱, 설정 주기(기본 6h) 경과 시 스냅샷의 꺼진 VM 관측 적재 + 재진입 가드, vCenter 왕복 없음
+  startInvArchive,      // 인벤토리 보관(v3.86) — 60초 틱, 스냅샷만 읽음(정상 vCenter 최근본 · 끊김 순간 장애 직전 · 급감 시 급변 직전) + 재진입 가드 · 일 세대는 따로 도는 실행기 · 엣지는 자기기동 안 함
+  startInvLivePush,     // 〃 엣지→중앙 push(v3.86) — 자기 vCenter 실시간 칸 하루 한 번. CENTRAL_URL·pushInvLive 미충족이면 자기기동 안 함
   startGuestDiskPush,   // 〃 엣지→중앙 push(v2.466) — site 모드 vCenter 의 guest.disk 를 엣지가 수집해 중앙에 올림. CENTRAL_URL·pushGuestDisk 미충족이면 자기기동 안 함
   startVmSeriesPoller,  // 실시간 스파이크 수집(v2.510) — 적응형 타이머(기본 50분) + 재진입 가드 + 동시성 4 + 디스크 가드. opt-in(기본 꺼짐). 엣지면 저장 후 중앙 push
   startVmSeriesConfigPull, // 〃 중앙→엣지 설정 pull(v2.510) — CENTRAL_URL 미설정이면 자기기동 안 함
@@ -759,6 +765,7 @@ const stagger = [
   startVeeamRunTracker, startVeeamRunWorker, // Backup 백업 실행(v2.818) — 중앙: 세션 추적(20초 · 재진입 가드) · 엣지: 대행 워커(CENTRAL_URL 미설정이면 자기기동 안 함)
   startFocusMon, startFocusMonWorker, // 집중 모니터링(v2.976) — 수집이 없으면 틱만 돈다(SSH 0) · 엣지 워커는 30초마다 목록만 묻는다
   startXferSpeedPoller, // 법인 간 전송 속도(v2.735) — 적응형 타이머(기본 30분) + 재진입 가드 + 주기 예산. 중앙 전용·opt-in
+  startAssetMail, // 인프라 자산 주간 메일 — 30초 틱 · 중앙 전용 · 기본 꺼짐
   startStorageUsageMail, // 스토리지 사용량 예약 메일(v2.789) — 30초 틱 · 중앙 전용 · 기본 꺼짐(켜지 않으면 할 일 없음)
 ];
 /*

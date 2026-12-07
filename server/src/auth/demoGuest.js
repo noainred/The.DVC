@@ -43,6 +43,8 @@ export const READ_DENY = [
   '/api/admin/portal-db', '/api/admin/status', '/api/admin/emergency-stop', '/api/admin/net', '/api/admin/dir-usage',
   '/api/admin/os-scan', '/api/admin/idrac/scan-ranges', '/api/admin/veeam', '/api/admin/report', '/api/admin/logs',
   '/api/auth/ad-config', '/api/upgrade', '/api/tools/credentials', '/api/remote',
+  // 인프라 자산 주간 메일 — 담당자(사람의 메일 주소) 목록 · CSV 가 실린다(반증 F11). 관리자 + 전체 범위 화면이지만 데모 계정(요청 문맥 admin)에게도 막는다.
+  '/api/tools/asset-mail',
   // v3.45: 물리서버 자산 원장(서비스 태그 · 계약 번호 · 올린 사람) · 펌웨어 기준(지정한 사람) — 전체 범위 관리자의 관리 화면이다
   '/api/admin/bm-assets', '/api/admin/bm-assets.csv', '/api/admin/bm-fw-baseline',
   '/api/admin/bm-advisories', '/api/admin/bm-advisories.csv',   // v3.50 보안 권고 표

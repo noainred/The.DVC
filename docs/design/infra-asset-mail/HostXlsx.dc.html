@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>가상화 호스트 엑셀 목업</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+KR:wght@400;500;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0;background:#0a0e17}
+a{color:#1d4ed8}a:hover{color:#1e40af}
+button{font-family:inherit}
+.hd{background:#1e3a5f;color:#fff;font-weight:600;font-size:12px;padding:8px;border-right:1px solid #2c4a70;white-space:normal;line-height:1.3}
+.c{font-size:12px;padding:6px 8px;border-right:1px solid #d4d8de;border-bottom:1px solid #d4d8de;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#111827}
+.st{font-size:13px;font-weight:700;color:#0f172a;margin:16px 0 6px}
+.st span{font-size:11px;font-weight:400;color:#64748b;margin-left:10px}
+.kv{display:grid;grid-template-columns:150px 1fr;border-left:1px solid #d4d8de;border-top:1px solid #d4d8de}
+</style>
+</helmet>
+<div style="width: 1640px; height: 1040px; box-sizing: border-box; background: #0a0e17; color: #e6edf6; font-family: Inter, 'Noto Sans KR', system-ui, sans-serif; font-size: 13px; padding: 24px 28px; display: flex; flex-direction: column; gap: 12px;">
+  <div style="display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap;">
+    <h1 style="margin: 0; font-size: 19px; font-weight: 700;">infra-assets_poland_20261207.xlsx — 가상화 호스트 부분</h1>
+    <span style="font-size: 12px; color: #9fb0c9;">‘호스트 · 클러스터 엑셀’ 의 시트 구성·색을 옮긴 목업 · 아래 탭을 눌러 봅니다 · 값은 가상</span>
+  </div>
+  <div style="flex: 1; min-height: 0; display: flex; flex-direction: column; background: #fff; border-radius: 10px; overflow: hidden; color: #111827;">
+    <div style="flex: 1; min-height: 0; overflow: auto;">
+
+      <sc-if value="{{ is0 }}" hint-placeholder-val="{{ true }}">
+      <div>
+        <div style="padding: 12px 14px 8px;"><b style="font-size: 15px; color: #0f172a;">vcenter-eu-central-01 — 호스트 목록</b><div style="color: #475569; font-size: 12px; margin-top: 2px;">한 줄 = ESXi 호스트 1대 · 호스트 이름을 누르면 그 호스트 시트로 갑니다 · 머리글 고정 · 자동 필터</div></div>
+        <div style="display: grid; grid-template-columns: {{ list.tpl }}; width: max-content; min-width: 100%;">
+        <sc-for list="{{ list.band }}" as="b" hint-placeholder-count="6"><div style="{{ b.s }}">{{ b.v }}</div></sc-for>
+        <sc-for list="{{ list.head }}" as="h" hint-placeholder-count="20"><div class="hd">{{ h.v }}</div></sc-for>
+        <sc-for list="{{ list.cells }}" as="c" hint-placeholder-count="80"><div class="c" style="{{ c.s }}">{{ c.v }}</div></sc-for>
+      </div>
+      </div>
+      </sc-if>
+      <sc-if value="{{ is1 }}" hint-placeholder-val="{{ false }}">
+      <div>
+        <div style="padding: 12px 14px 8px;"><b style="font-size: 15px; color: #0f172a;">vcenter-eu-central-01 — 클러스터</b><div style="color: #475569; font-size: 12px; margin-top: 2px;">구성(HA · DRS · EVC · 규칙)은 클러스터 점검과 같은 출처(클러스터 구성 캐시)입니다 · — = 아직 읽지 못함</div></div>
+        <div style="display: grid; grid-template-columns: {{ cl.tpl }}; width: max-content; min-width: 100%;">
+        <sc-for list="{{ cl.band }}" as="b" hint-placeholder-count="6"><div style="{{ b.s }}">{{ b.v }}</div></sc-for>
+        <sc-for list="{{ cl.head }}" as="h" hint-placeholder-count="20"><div class="hd">{{ h.v }}</div></sc-for>
+        <sc-for list="{{ cl.cells }}" as="c" hint-placeholder-count="80"><div class="c" style="{{ c.s }}">{{ c.v }}</div></sc-for>
+      </div>
+      </div>
+      </sc-if>
+      <sc-if value="{{ is2 }}" hint-placeholder-val="{{ false }}">
+      <div style="padding: 14px 22px 22px; min-width: 1540px;">
+        <div style="font-size: 12px;"><a href="#list">← 호스트 목록</a> &nbsp; <a href="#sum">요약</a> <span style="float: right;"><a href="#prev">◀ pl-esx-03</a> &nbsp; <a href="#next">pl-esx-05 ▶</a></span></div>
+        <div style="margin-top: 6px;"><b style="font-size: 20px; color: #0f172a;">pl-esx-04</b> <b style="color: #15803d; font-size: 13px; margin-left: 10px;">● 연결됨</b></div>
+        <div style="color: #475569; font-size: 12px; margin-top: 2px;">클러스터 PL-PROD · 데이터센터 Warsaw-DC1 · vCenter vcenter-eu-central-01 · ESXi 8.0.3 · 24022510 · 기준 2026-12-07 08:00 KST</div>
+        <div style="display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); margin-top: 12px;">
+          <sc-for list="{{ hk }}" as="k" hint-placeholder-count="8"><div style="{{ k.box }}"><div style="font-size: 11px; color: #475569;">{{ k.l }}</div><div style="{{ k.val }}">{{ k.v }}</div><div style="font-size: 11px; color: #64748b;">{{ k.s }}</div></div></sc-for>
+        </div>
+        <div style="display: flex; gap: 26px; align-items: flex-start;">
+          <div style="flex: 1; min-width: 0;">
+            <div class="st">기본<span>인벤토리 · 2026-12-07 08:00 기준</span></div>
+            <div class="kv"><div class="c" style="color: #475569;">모델</div><div class="c">Dell PowerEdge R750</div><div class="c" style="color: #475569;">서비스 태그</div><div class="c">ABC1234</div><div class="c" style="color: #475569;">CPU</div><div class="c">Intel Xeon Gold 6338 · 2소켓 · 64코어 · 128스레드</div><div class="c" style="color: #475569;">메모리</div><div class="c">1,024 GB</div><div class="c" style="color: #475569;">관리 IP</div><div class="c">10.48.1.104</div></div>
+            <div class="st">클러스터<span>PL-PROD</span></div>
+            <div class="kv"><div class="c" style="color: #475569;">HA</div><div class="c" style="color: #15803d; font-weight: 700;">켬</div><div class="c" style="color: #475569;">DRS</div><div class="c">켬 · 완전 자동</div><div class="c" style="color: #475569;">EVC</div><div class="c">intel-icelake</div></div>
+            <div class="st">구성 · 보안 점검<span>ESXi 호스트 구성 점검과 같은 판정 · 경고 2</span></div>
+            <div style="display: grid; grid-template-columns: 90px 1fr 1.4fr; border-left: 1px solid #d4d8de;"><div class="hd">심각도</div><div class="hd">항목</div><div class="hd">내용</div>
+              <div class="c" style="background: #fef3c7; color: #92400e; font-weight: 700;">경고</div><div class="c">SSH 서비스 실행 중</div><div class="c" style="white-space: normal;">[점검 문구는 지금 도구의 글자 그대로]</div>
+              <div class="c" style="background: #fef3c7; color: #92400e; font-weight: 700;">경고</div><div class="c">NTP 서버 클러스터 내 불일치</div><div class="c" style="white-space: normal;">[점검 문구는 지금 도구의 글자 그대로]</div></div>
+            <div class="st">최근 재부팅<span>최근 90일 · 부팅 시각 + vCenter 이벤트</span></div>
+            <div class="kv"><div class="c" style="color: #475569;">2026-11-12 02:14</div><div class="c">유지보수 뒤 재부팅(계획)</div></div>
+          </div>
+          <div style="flex: 1; min-width: 0;">
+            <div class="st">네트워크<span>물리 NIC 4개</span></div>
+            <div style="display: grid; grid-template-columns: 1fr 1fr 1fr 1.4fr; border-left: 1px solid #d4d8de;"><div class="hd">NIC</div><div class="hd">링크</div><div class="hd">속도</div><div class="hd">가상 스위치</div>
+              <div class="c">vmnic0</div><div class="c" style="color: #15803d;">연결</div><div class="c">25 Gb</div><div class="c">dvs-prod</div><div class="c" style="background: #f6f8fb;">vmnic1</div><div class="c" style="background: #f6f8fb; color: #15803d;">연결</div><div class="c" style="background: #f6f8fb;">25 Gb</div><div class="c" style="background: #f6f8fb;">dvs-prod</div></div>
+            <div class="st">스토리지<span>HBA 2개 · 데이터스토어 2개(이 호스트 VM 이 쓰는 것)</span></div>
+            <div style="display: grid; grid-template-columns: 1.4fr .5fr .8fr .8fr 1.6fr; border-left: 1px solid #d4d8de;"><div class="hd">데이터스토어</div><div class="hd">VM</div><div class="hd">용량 GB</div><div class="hd">여유 GB</div><div class="hd">사용률</div>
+              <div class="c">PL-DS-01</div><div class="c">9</div><div class="c">20,480.0</div><div class="c">7,168.0</div><div class="c" style="font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #166534;">████████░░░░ 65%</div>
+              <div class="c" style="background: #f6f8fb;">PL-DS-02</div><div class="c" style="background: #f6f8fb;">3</div><div class="c" style="background: #f6f8fb;">10,240.0</div><div class="c" style="background: #f6f8fb;">1,126.4</div><div class="c" style="background: #f6f8fb; font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #b45309;">███████████░ 89%</div></div>
+            <div class="st">하드웨어(iDRAC)<span>파트 장애와 같은 판정 · 관리자 판본에만</span></div>
+            <div style="display: grid; grid-template-columns: 1.2fr .6fr .6fr .6fr .6fr; border-left: 1px solid #d4d8de;"><div class="hd">묶음</div><div class="hd">정상</div><div class="hd">경고</div><div class="hd">장애</div><div class="hd">못 읽음</div>
+              <div class="c">전원 공급</div><div class="c">2</div><div class="c">0</div><div class="c">0</div><div class="c">0</div><div class="c" style="background: #f6f8fb;">팬</div><div class="c" style="background: #f6f8fb;">6</div><div class="c" style="background: #f6f8fb;">0</div><div class="c" style="background: #f6f8fb;">0</div><div class="c" style="background: #f6f8fb;">0</div>
+              <div class="c">디스크</div><div class="c">7</div><div class="c" style="background: #fef3c7; color: #92400e; font-weight: 700;">1</div><div class="c">0</div><div class="c">0</div><div class="c" style="background: #f6f8fb;">메모리 DIMM</div><div class="c" style="background: #f6f8fb;">16</div><div class="c" style="background: #f6f8fb;">0</div><div class="c" style="background: #f6f8fb;">0</div><div class="c" style="background: #f6f8fb;">0</div></div>
+          </div>
+        </div>
+        <div class="st">VM 목록<span>이 호스트에 등록된 VM 12대 중 3대 표시</span></div>
+        <div style="display: grid; grid-template-columns: {{ hvm.tpl }}; width: max-content; min-width: 100%;">
+        <sc-for list="{{ hvm.band }}" as="b" hint-placeholder-count="6"><div style="{{ b.s }}">{{ b.v }}</div></sc-for>
+        <sc-for list="{{ hvm.head }}" as="h" hint-placeholder-count="20"><div class="hd">{{ h.v }}</div></sc-for>
+        <sc-for list="{{ hvm.cells }}" as="c" hint-placeholder-count="80"><div class="c" style="{{ c.s }}">{{ c.v }}</div></sc-for>
+      </div>
+      </div>
+      </sc-if>
+
+    </div>
+    <div style="flex: none; display: flex; align-items: flex-end; gap: 2px; padding: 6px 8px 0; background: #e5e7eb; border-top: 1px solid #d1d5db; overflow-x: auto;">
+      <sc-for list="{{ tabs }}" as="t" hint-placeholder-count="3"><button onClick="{{ t.pick }}" style="{{ t.s }}">{{ t.name }}</button></sc-for>
+      <span style="padding: 0 14px; min-height: 36px; display: inline-flex; align-items: center; font-size: 12px; color: #4b5563; white-space: nowrap;">호스트별 시트는 호스트 수만큼 이어집니다(설정에서 끌 수 있게 — 끄면 목록 · 클러스터 두 장만)</span>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1640,"height":1040}}'>
+class Component extends DCLogic {
+renderVals() {
+  const M = '—';
+  const mk = (cols, rows, bands) => {
+    const band = (bands || []).map((b) => ({ v: b[0], s: 'grid-column:span ' + b[1] + ';background:' + b[2] + ';color:' + b[3] + ';font-size:11px;font-weight:700;padding:5px 8px;border-right:1px solid #d4d8de;border-bottom:1px solid #d4d8de;' }));
+    const cells = [];
+    rows.forEach((r, n) => { const sty = r._s || {}; (r.v || r).forEach((v, k) => {
+      let s = (r._bg ? 'background:' + r._bg + ';' : n % 2 ? 'background:#f6f8fb;' : '') + (sty[k] || '');
+      if (r._b) s += 'font-weight:700;';
+      if (k === 0 && r._in) s += 'padding-left:' + (8 + r._in * 18) + 'px;';
+      if (v === '연결됨' || v === '켜짐' || v === '켬') s += 'color:#15803d;font-weight:700;';
+      if (v === '꺼짐') s += 'color:#64748b;';
+      if (v === '유지보수') s += 'color:#b45309;font-weight:700;';
+      if (v === M) s += 'color:#94a3b8;';
+      if (typeof v === 'number' || /^[≥ ]*[\d,]+(\.\d+)?%?$/.test(String(v))) s += 'text-align:right;';
+      cells.push({ v: v === '' ? ' ' : String(v), s });
+    }); });
+    return { tpl: cols.map((c) => c[1] + 'px').join(' '), head: cols.map((c) => ({ v: c[0] })), band, cells };
+  };
+  const tabsOf = (names, i, self) => names.map((name, k) => ({ name, pick: () => self.setState({ i: k }),
+    s: 'min-height:44px;padding:0 16px;border:1px solid #d1d5db;border-bottom:none;border-radius:6px 6px 0 0;font-size:12.5px;font-weight:600;white-space:nowrap;' + (k === i ? 'background:#fff;color:#111827;' : 'background:#d1d5db;color:#374151;') }));
+  const kpiOf = (kp) => kp.map((k) => ({ l: k[0], v: k[1], s: k[2] || ' ', box: 'border:1px solid #d4d8de;border-top:4px solid ' + k[3] + ';padding:8px 10px;min-width:0;', val: 'font-size:19px;font-weight:700;margin:2px 0;white-space:nowrap;color:' + k[3] + ';' }));
+
+  const i = this.state?.i ?? 0;
+  const list = mk([['호스트', 130], ['클러스터', 90], ['상태', 80], ['모델', 150], ['서비스 태그', 90], ['ESXi 빌드', 130], ['소켓', 50], ['코어', 50], ['메모리 GB', 80], ['CPU %', 60], ['메모리 %', 70], ['VM', 50], ['CPU 가상화', 80], ['MEM 가상화', 80], ['가동(일)', 70], ['온도 ℃', 65], ['전력 W', 65], ['업링크 끊김', 75], ['점검 경고', 70], ['iDRAC', 120]], [
+    ['pl-esx-04', 'PL-PROD', '연결됨', 'PowerEdge R750', 'ABC1234', '8.0.3 · 24022510', 2, 64, '1,024', '41%', '63%', 12, '3.1:1', '0.9:1', 25, 31, 412, 0, 2, '10.48.0.104'],
+    ['pl-esx-05', 'PL-PROD', '연결됨', 'PowerEdge R750', 'ABC1235', '8.0.3 · 24022510', 2, 64, '1,024', '38%', '58%', 11, '2.8:1', '0.8:1', 25, 30, 398, 0, 0, '10.48.0.105'],
+    ['pl-esx-07', 'PL-PROD', '유지보수', 'PowerEdge R760', 'ABC1299', '8.0.3 · 24022510', 2, 64, '1,024', '2%', '4%', 0, M, M, 1, 28, 240, 0, 1, '10.48.0.107'],
+    ['pl-esx-02', 'PL-DEV', '연결됨', 'PowerEdge R740', 'ABC0777', '8.0.2 · 22380479', 2, 40, '512', '22%', '47%', 26, '4.9:1', '1.3:1', 143, M, M, 1, 3, M],
+    ['pl-gpu-01', 'PL-GPU', '연결됨', 'PowerEdge XE9680', 'XYZ5001', '8.0.3 · 24022510', 2, 96, '2,048', '57%', '71%', 7, '2.3:1', '0.9:1', 40, 44, '3,120', 0, 0, '10.48.0.201'],
+  ], [['호스트', 3, '#dbe5f1', '#1e3a5f'], ['하드웨어 · ESXi', 3, '#fef3c7', '#92400e'], ['CPU · 메모리', 5, '#ede9fe', '#5b21b6'], ['VM · 가상화', 3, '#dcfce7', '#166534'], ['상태 · 센서', 3, '#fee2e2', '#991b1b'], ['점검', 3, '#e0e7ff', '#3730a3']]);
+  const cl = mk([['클러스터', 110], ['호스트', 60], ['유효 호스트', 80], ['VM', 50], ['코어', 60], ['메모리 GB', 90], ['CPU %', 60], ['메모리 %', 70], ['CPU 가상화', 80], ['MEM 가상화', 80], ['HA', 50], ['승인 제어', 70], ['호스트 모니터링', 100], ['VM 모니터링', 90], ['DRS', 50], ['DRS 자동화', 90], ['EVC', 130], ['규칙(준수 / 전체)', 110], ['구성 읽은 시각', 130], ['ESXi 빌드', 200]], [
+    ['PL-PROD', 12, 11, 148, 768, '12,288', '39%', '61%', '2.9:1', '0.9:1', '켬', '켬', '켬', 'VM 만', '켬', '완전 자동', 'intel-icelake', '4 / 4', '2026-12-07 06:20', '8.0.3 · 24022510'],
+    ['PL-DEV', 4, 4, 52, 160, '2,048', '24%', '45%', '4.6:1', '1.2:1', '켬', '꺼짐', '켬', '꺼짐', '켬', '부분 자동', M, '0 / 0', '2026-12-07 06:20', '8.0.2 · 22380479'],
+    ['PL-GPU', 2, 2, 14, 192, '4,096', '55%', '70%', '2.3:1', '0.9:1', '켬', '켬', '켬', 'VM 만', '꺼짐', M, M, '1 / 1', M, '8.0.3 · 24022510'],
+  ]);
+  const hvm = mk([['VM', 150], ['전원', 70], ['vCPU', 60], ['메모리 GB', 80], ['CPU %', 60], ['메모리 %', 70], ['디스크 GB', 80], ['IP', 110], ['Guest OS', 170], ['스냅샷', 60], ['Tools', 80], ['데이터스토어', 130], ['폴더', 120]], [
+    ['pl-app-031', '켜짐', 8, 32, '18%', '52%', '600.0', '10.48.12.31', 'Rocky Linux 9 (64-bit)', 0, '실행 중', 'PL-DS-01', 'PROD/app'],
+    ['pl-app-win01', '켜짐', 16, 64, '33%', '61%', '200.0', '10.48.12.40', 'Windows Server 2022', 1, '실행 중', 'PL-DS-02', 'PROD/app'],
+    ['pl-tmp-07', '꺼짐', 2, 8, M, M, '80.0', '', 'Ubuntu Linux (64-bit)', 0, M, 'PL-DS-01', 'PROD/tmp'],
+  ]);
+  const hk = kpiOf([['CPU 사용률', '41%', '5,412 / 13,200 MHz', '#1e3a5f'], ['메모리 사용률', '63%', '645 / 1,024 GB', '#5b21b6'], ['VM', '12', '켜짐 11 · 꺼짐 1', '#0f172a'], ['CPU 가상화 비율', '3.1:1', 'vCPU 198 / 코어 64', '#166534'], ['메모리 가상화 비율', '0.9:1', '할당 912 / 1,024 GB', '#166534'], ['가동', '25일', '부팅 2026-11-12 02:14', '#334155'], ['온도', '31℃', '최고 58℃', '#15803d'], ['전력', '412 W', 'vCenter · IPMI 센서', '#92400e']]);
+  return { tabs: tabsOf(['호스트 목록', '클러스터', 'pl-esx-04 (호스트별 시트)'], i, this), list, cl, hvm, hk, is0: i === 0, is1: i === 1, is2: i === 2 };
+}
+}
+</script>
+</body>
+</html>

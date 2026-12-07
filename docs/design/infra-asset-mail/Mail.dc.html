@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>주간 메일 본문 미리보기</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+KR:wght@400;500;700&amp;display=swap">
+<style>
+body{margin:0;background:#e9edf3}
+a{color:#1d4ed8}a:hover{color:#1e40af}
+.k{flex:1 1 150px;min-width:0;border:1px solid #d5dbe5;border-radius:8px;padding:10px 12px;background:#fff}
+.kl{font-size:12px;color:#475569}
+.kv{font-size:22px;font-weight:700;color:#0f172a;margin-top:2px}
+.ks{font-size:12px;color:#475569}
+.th{background:#f1f5f9;color:#334155;font-weight:600;font-size:12px;padding:8px 10px;border-bottom:1px solid #d5dbe5}
+.td{padding:8px 10px;border-bottom:1px solid #e5e9f0;font-size:12.5px;color:#0f172a;min-width:0;overflow-wrap:anywhere}
+</style>
+</helmet>
+<div style="width: 720px; height: 1520px; box-sizing: border-box; background: #e9edf3; padding: 24px; font-family: Inter, 'Noto Sans KR', system-ui, sans-serif; font-size: 13px; color: #0f172a; display: flex; flex-direction: column; gap: 12px;">
+
+<div style="background: #fff; border: 1px solid #d5dbe5; border-radius: 8px; padding: 12px 16px; font-size: 12.5px; line-height: 1.7; color: #334155;">
+  <div><b style="color: #0f172a;">제목</b> [포탈] 인프라 자산 주간 목록 — 폴란드 · 2026-12-07</div>
+  <div><b style="color: #0f172a;">받는 사람</b> pl-infra@example.com</div>
+  <div><b style="color: #0f172a;">첨부</b> infra-assets_poland_20261207.zip (6.1 MB · 엑셀 13개 · 관리자 판본)</div>
+</div>
+
+<div style="flex: 1; min-height: 0; background: #fff; border: 1px solid #d5dbe5; border-radius: 8px; padding: 22px 24px; display: flex; flex-direction: column; gap: 14px;">
+  <div>
+    <h1 style="margin: 0; font-size: 19px; font-weight: 700;">폴란드 법인 인프라 자산 목록</h1>
+    <div style="color: #475569; margin-top: 4px;">기준 2026-12-07 08:00 (한국 시각) · vCenter vcenter-eu-central-01 · 전체 목록은 첨부 압축 파일의 엑셀 13개에 있습니다. 먼저 00_README_요약.xlsx 를 여십시오.</div>
+  </div>
+
+  <div style="display: flex; flex-wrap: wrap; gap: 8px;">
+    <div class="k"><div class="kl">VM</div><div class="kv">214</div><div class="ks">지난주보다 +3</div></div>
+    <div class="k"><div class="kl">가상화 호스트</div><div class="kv">18</div><div class="ks">변동 없음</div></div>
+    <div class="k"><div class="kl">베어메탈</div><div class="kv">6</div><div class="ks">변동 없음</div></div>
+    <div class="k"><div class="kl">물리 서버 전체</div><div class="kv">25</div><div class="ks">미분류 1</div></div>
+    <div class="k"><div class="kl">IP 스캔 응답</div><div class="kv">412</div><div class="ks">대장에 없는 IP 7</div></div>
+    <div class="k"><div class="kl">IP 대장</div><div class="kv">1,016</div><div class="ks">대역 4개</div></div>
+  </div>
+
+  <div>
+    <h2 style="margin: 0 0 6px; font-size: 14px; font-weight: 700;">지난주와 달라진 것</h2>
+    <div style="border: 1px solid #d5dbe5; border-radius: 8px; overflow: hidden; display: grid; grid-template-columns: 1fr 2.4fr;">
+      <div class="th">구분</div><div class="th">내용</div>
+      <div class="td">새 VM 3</div><div class="td">pl-app-031 · pl-app-032 · pl-db-009</div>
+      <div class="td">없어진 VM 0</div><div class="td">—</div>
+      <div class="td">대장에 없는 IP 7</div><div class="td">스캔에는 응답하지만 대장에 등록되지 않은 주소 — ‘IP 스캔’ 시트의 ‘대장’ 열이 ‘없음’ 인 줄</div>
+      <div class="td">미분류 서버 1</div><div class="td">iDRAC 에는 있으나 vCenter 호스트와 맞지 않고 베어메탈로도 지정되지 않은 서버</div>
+    </div>
+  </div>
+
+  <div>
+    <h2 style="margin: 0 0 6px; font-size: 14px; font-weight: 700;">압축 파일 안의 엑셀</h2>
+    <div style="border: 1px solid #d5dbe5; border-radius: 8px; overflow: hidden; display: grid; grid-template-columns: 1.6fr 0.6fr 1.4fr;">
+      <div class="th">파일</div><div class="th">줄 수</div><div class="th">값을 읽은 시각</div>
+      <div class="td">00_README_요약.xlsx</div><div class="td">—</div><div class="td">—</div>
+      <div class="td">01_VM.xlsx</div><div class="td">214</div><div class="td">12-07 07:58</div>
+      <div class="td">02_가상화호스트.xlsx</div><div class="td">18</div><div class="td">12-07 07:58</div>
+      <div class="td">03_물리서버.xlsx</div><div class="td">25</div><div class="td">12-07 06:10</div>
+      <div class="td">04_GPU.xlsx</div><div class="td">10</div><div class="td">12-07 07:58</div>
+      <div class="td">05_스토리지.xlsx</div><div class="td">31</div><div class="td">12-07 07:30</div>
+      <div class="td">06_네트워크_전원장비.xlsx</div><div class="td">44</div><div class="td">12-07 07:10</div>
+      <div class="td">07_IP대장.xlsx</div><div class="td">1,016</div><div class="td">12-07 07:40</div>
+      <div class="td">08_IP스캔.xlsx</div><div class="td">412</div><div class="td">12-06 23:30</div>
+      <div class="td">09_백업.xlsx</div><div class="td">214</div><div class="td">12-07 07:50</div>
+      <div class="td">10_만료_점검.xlsx</div><div class="td">—</div><div class="td">12-07 07:58</div>
+      <div class="td">11_주간변경.xlsx</div><div class="td">37</div><div class="td">11-30 ~ 12-07</div>
+      <div class="td">12_전력.xlsx</div><div class="td">52</div><div class="td">12-07 07:55</div>
+      </div>
+  </div>
+
+  <div style="border: 1px solid #f0c36d; background: #fff8e6; border-radius: 8px; padding: 10px 12px; color: #6b4a00; line-height: 1.6;">
+    <b>못 읽은 자료가 있으면 여기에 적습니다.</b> 예: “IP 스캔 — 이번 주 값을 읽지 못했습니다(엣지 응답 없음). 시트를 넣지 않았습니다.” 0 으로 채우거나 지난주 값을 대신 넣지 않습니다.
+  </div>
+
+  <div style="margin-top: auto; color: #475569; font-size: 12px; line-height: 1.6; border-top: 1px solid #e5e9f0; padding-top: 10px;">
+    이 메일은 포탈이 매주 월요일 08:00 에 보냅니다. 각 파일의 ‘읽는 법’ 시트에 포탈에서 같은 값을 보는 메뉴가 적혀 있습니다.<br>
+    받는 사람 변경은 포탈 관리자에게 요청하십시오. 이 목록은 사내용입니다.
+  </div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":720,"height":1520}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

@@ -101,12 +101,14 @@ export const RESTORE_KEEP_CURRENT = new Map([
     'isidu-digest-state.json', 'isidu-mail-state.json', 'issue-filter-mail-state.json', 'issue-notify-state.json', 'san-storage-notify-state.json',
     'san-storage-report-state.json', 'storage-usage-mail-state.json', 'veeam-license-alert-state.json', 'vm-backup-mail-state.json', 'vm-hygiene-state.json',
     'partfault-escalation-state.json',   // v3.51 부품 장애 알림 단계 올리기 — 보낸 단계 · 확인 기록
+    'asset-mail-state.json',   // v3.85 인프라 자산 주간 메일 — 처리한 회차 · 발송 기록 · 지난 발송 비교 표식(되돌리면 같은 회차를 다시 보낸다)
   ].map((n) => [n, KEEP_LEDGER]),
   // 예약 실행 회차 · 실행 기록(작업 원장)
   ...['bareos-rehearsal-state.json', 'storage-inspect-state.json', 'xfer-speed-schedule-state.json', 'ipscan-agent-state.json', 'periodic-report-state.json',
     'bareos-install-jobs.json', 'provision-runs.json', 'veeam-backup-runs.json', 'storage-inspect-runs.json', 'ipam-scan-runs.json', 'focusmon-audit.json',
     'upgrade-status.json', 'upgrade-kept-bundles.json', 'upgrade-signature-log.json', 'edge-token-apply-log.json',
     'cvp-cfgbak-state.json',   // v3.60 CVP 설정 백업 — 오늘 받았는가 · 메일 보낸 날
+    'asset-mail-run-state.json',     // v3.85 인프라 자산 주간 메일 — 진행 표지 · 미룬 회차(되돌리면 끝난 회차를 '중단' 으로 · 보낸 회차를 다시 보낸다)
   ].map((n) => [n, KEEP_RUN]),
   ['cvp-cfgbak-key.json', KEEP_KEY],
   // 수집 커서 · 증분 기준선

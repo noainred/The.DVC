@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>IP 스캔 · IP 대장 엑셀 목업</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+KR:wght@400;500;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0;background:#0a0e17}
+a{color:#1d4ed8}a:hover{color:#1e40af}
+button{font-family:inherit}
+.hd{background:#1e3a5f;color:#fff;font-weight:600;font-size:12px;padding:8px;border-right:1px solid #2c4a70;white-space:normal;line-height:1.3}
+.c{font-size:12px;padding:6px 8px;border-right:1px solid #d4d8de;border-bottom:1px solid #d4d8de;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#111827}
+.st{font-size:13px;font-weight:700;color:#0f172a;margin:16px 0 6px}
+.st span{font-size:11px;font-weight:400;color:#64748b;margin-left:10px}
+.kv{display:grid;grid-template-columns:150px 1fr;border-left:1px solid #d4d8de;border-top:1px solid #d4d8de}
+</style>
+</helmet>
+<div style="width: 1640px; height: 700px; box-sizing: border-box; background: #0a0e17; color: #e6edf6; font-family: Inter, 'Noto Sans KR', system-ui, sans-serif; font-size: 13px; padding: 24px 28px; display: flex; flex-direction: column; gap: 12px;">
+  <div style="display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap;">
+    <h1 style="margin: 0; font-size: 19px; font-weight: 700;">infra-assets_poland_20261207.xlsx — IP 스캔 · IP 대장</h1>
+    <span style="font-size: 12px; color: #9fb0c9;">IP관리의 스캔 보고 CSV 와 대역별 대장 엑셀을 옮긴 목업 · 아래 탭을 눌러 봅니다 · 값은 가상</span>
+  </div>
+  <div style="flex: 1; min-height: 0; display: flex; flex-direction: column; background: #fff; border-radius: 10px; overflow: hidden; color: #111827;">
+    <div style="flex: 1; min-height: 0; overflow: auto;">
+      <sc-if value="{{ is0 }}" hint-placeholder-val="{{ true }}">
+      <div>
+        <div style="padding: 12px 14px 8px;"><b style="font-size: 15px; color: #0f172a;">폴란드 — IP 스캔</b><div style="color: #475569; font-size: 12px; margin-top: 2px;">한 줄 = IP 1개 · 상태 up = 최근 스캔에 응답 · down = 한동안 응답 없음 · ‘대장’ 이 ‘없음’ 이면 스캔에는 보이는데 IP 대장에 없는 주소입니다 · 시각은 한국 시각</div></div>
+        <div style="display: grid; grid-template-columns: {{ scan.tpl }}; width: max-content; min-width: 100%;">
+        <sc-for list="{{ scan.band }}" as="b" hint-placeholder-count="4"><div style="{{ b.s }}">{{ b.v }}</div></sc-for>
+        <sc-for list="{{ scan.head }}" as="h" hint-placeholder-count="12"><div class="hd" style="{{ scan.hs }}">{{ h.v }}</div></sc-for>
+        <sc-for list="{{ scan.cells }}" as="c" hint-placeholder-count="60"><div class="c" style="{{ c.s }}">{{ c.v }}</div></sc-for>
+      </div>
+      </div>
+      </sc-if>
+      <sc-if value="{{ is1 }}" hint-placeholder-val="{{ false }}">
+      <div>
+        <div style="padding: 12px 14px 8px;"><b style="font-size: 15px; color: #0f172a;">폴란드 — IP 대장</b><div style="color: #475569; font-size: 12px; margin-top: 2px;">지금 IP관리 엑셀의 표 · 색을 그대로 씁니다. 지금은 /24 대역마다 시트가 따로인데, 여기서는 한 시트에 대역 제목 줄(주황)로 나눠 잇습니다 · 대역마다 256줄 중 일부만 표시</div></div>
+        <div style="display: grid; grid-template-columns: {{ led.tpl }}; width: max-content; min-width: 100%;">
+        <sc-for list="{{ led.band }}" as="b" hint-placeholder-count="4"><div style="{{ b.s }}">{{ b.v }}</div></sc-for>
+        <sc-for list="{{ led.head }}" as="h" hint-placeholder-count="12"><div class="hd" style="{{ led.hs }}">{{ h.v }}</div></sc-for>
+        <sc-for list="{{ led.cells }}" as="c" hint-placeholder-count="60"><div class="c" style="{{ c.s }}">{{ c.v }}</div></sc-for>
+      </div>
+      </div>
+      </sc-if>
+    </div>
+    <div style="flex: none; display: flex; align-items: flex-end; gap: 2px; padding: 6px 8px 0; background: #e5e7eb; border-top: 1px solid #d1d5db; overflow-x: auto;">
+      <sc-for list="{{ tabs }}" as="t" hint-placeholder-count="2"><button onClick="{{ t.pick }}" style="{{ t.s }}">{{ t.name }}</button></sc-for>
+      <span style="padding: 0 14px; min-height: 36px; display: inline-flex; align-items: center; font-size: 12px; color: #4b5563; white-space: nowrap;">색: 사용 연두 · 멀티홈 연파랑 · 중복 연빨강 · Network ID 회색 (지금 엑셀과 같음)</span>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1640,"height":700}}'>
+class Component extends DCLogic {
+renderVals() {
+  const M = '—';
+  const mk = (cols, rows, bands) => {
+    const band = (bands || []).map((b) => ({ v: b[0], s: 'grid-column:span ' + b[1] + ';background:' + b[2] + ';color:' + b[3] + ';font-size:11px;font-weight:700;padding:5px 8px;border-right:1px solid #d4d8de;border-bottom:1px solid #d4d8de;' }));
+    const cells = [];
+    rows.forEach((r, n) => { const sty = r._s || {}; (r.v || r).forEach((v, k) => {
+      let s = (r._bg ? 'background:' + r._bg + ';' : n % 2 ? 'background:#f6f8fb;' : '') + (sty[k] || '');
+      if (r._b) s += 'font-weight:700;';
+      if (k === 0 && r._in) s += 'padding-left:' + (8 + r._in * 18) + 'px;';
+      if (v === '연결됨' || v === '켜짐' || v === '켬') s += 'color:#15803d;font-weight:700;';
+      if (v === '꺼짐') s += 'color:#64748b;';
+      if (v === '유지보수') s += 'color:#b45309;font-weight:700;';
+      if (v === M) s += 'color:#94a3b8;';
+      if (typeof v === 'number' || /^[≥ ]*[\d,]+(\.\d+)?%?$/.test(String(v))) s += 'text-align:right;';
+      cells.push({ v: v === '' ? ' ' : String(v), s });
+    }); });
+    return { tpl: cols.map((c) => c[1] + 'px').join(' '), head: cols.map((c) => ({ v: c[0] })), band, cells };
+  };
+  const tabsOf = (names, i, self) => names.map((name, k) => ({ name, pick: () => self.setState({ i: k }),
+    s: 'min-height:44px;padding:0 16px;border:1px solid #d1d5db;border-bottom:none;border-radius:6px 6px 0 0;font-size:12.5px;font-weight:600;white-space:nowrap;' + (k === i ? 'background:#fff;color:#111827;' : 'background:#d1d5db;color:#374151;') }));
+  const kpiOf = (kp) => kp.map((k) => ({ l: k[0], v: k[1], s: k[2] || ' ', box: 'border:1px solid #d4d8de;border-top:4px solid ' + k[3] + ';padding:8px 10px;min-width:0;', val: 'font-size:19px;font-weight:700;margin:2px 0;white-space:nowrap;color:' + k[3] + ';' }));
+
+  const i = this.state?.i ?? 0;
+  const yn = (v) => ({ 8: v === '없음' ? 'background:#fef3c7;color:#92400e;font-weight:700;' : 'color:#15803d;' });
+  const up = (v) => ({ 2: v === 'up' ? 'color:#15803d;font-weight:700;' : 'color:#64748b;' });
+  const scan = mk([['IP', 110], ['호스트명', 170], ['상태', 70], ['열린 포트', 150], ['서비스', 180], ['처음 관측', 135], ['마지막 관측', 135], ['수집 엣지', 90], ['대장', 70]], [
+    ['10.48.12.31', 'pl-app-031', 'up', '22 443', 'ssh https', '2026-09-03 02:10', '2026-12-06 23:31', 'edge-pl', '있음'],
+    ['10.48.12.32', 'pl-app-032', 'up', '22 443', 'ssh https', '2026-09-03 02:10', '2026-12-06 23:31', 'edge-pl', '있음'],
+    ['10.48.12.77', '', 'up', '3389', 'rdp', '2026-12-05 23:30', '2026-12-06 23:31', 'edge-pl', '없음'],
+    ['10.48.12.90', 'pl-prn-02', 'down', '', '', '2026-02-11 23:30', '2026-11-20 23:30', 'edge-pl', '있음'],
+    ['10.48.14.9', 'pl-db-009', 'up', '22 5432', 'ssh postgres', '2026-10-01 23:30', '2026-12-06 23:32', 'edge-pl', '있음'],
+    ['10.48.14.201', '', 'up', '80 443 8443', 'http https', '2026-12-06 23:32', '2026-12-06 23:32', 'edge-pl', '없음'],
+  ].map((r) => ({ v: r, _s: { ...up(r[2]), ...yn(r[8]) } })), [['스캔(지금의 스캔 보고 CSV 8열)', 8, '#dbe5f1', '#1e3a5f'], ['대조(새로 붙임)', 1, '#fef3c7', '#92400e']]);
+  scan.hs = '';
+  // IP 대장 — 지금 엑셀의 색 그대로(제목 주황 · 머리 살구 · 사용 연두 · 멀티홈 연파랑 · 중복 연빨강 · Network ID 회색)
+  const FILL = { 사용: '#d9f2d9', 멀티홈: '#d6e4ff', 중복: '#f8d7da', 'Network ID': '#e2e2e2', '': '' };
+  const cols = [110, 200, 220, 90, 190, 200, 70, 90, 100];
+  const blocks = [
+    ['VLAN — 10.48.12.0/24', '사용 5/255', '10.48.12.X', [
+      ['10.48.12.0', '', '', '', '', '', '', '[분류 값]', 'Network ID'],
+      ['10.48.12.1', '', '', '', '', '', '', '[분류 값]', ''],
+      ['10.48.12.31', 'pl-app-031', 'pl-app-031.example.com', 'VM', 'Rocky Linux 9 (64-bit)', '', '켜짐', '[분류 값]', '사용'],
+      ['10.48.12.32', 'pl-app-032', 'pl-app-032.example.com', 'VM', 'Rocky Linux 9 (64-bit)', '', '켜짐', '[분류 값]', '사용'],
+      ['10.48.12.40', 'pl-app-win01', 'pl-app-win01', 'VM', 'Windows Server 2022', '', '켜짐', '[분류 값]', '멀티홈'],
+      ['10.48.12.77', '10.48.12.77', '', 'Scanned', '', '', '', '[분류 값]', '사용'],
+      ['10.48.12.200', '프린터용 예약', '', 'Manual', '', '프린터용 예약', '', '[분류 값]', '사용'],
+    ]],
+    ['VLAN — 10.48.14.0/24', '사용 2/255', '10.48.14.X', [
+      ['10.48.14.0', '', '', '', '', '', '', '[분류 값]', 'Network ID'],
+      ['10.48.14.9', 'pl-db-009', 'pl-db-009.example.com', 'VM', 'Rocky Linux 9 (64-bit)', '', '켜짐', '[분류 값]', '중복'],
+      ['10.48.14.9', 'pl-db-009-old', 'pl-db-009-old', 'VM', 'CentOS 7 (64-bit)', '', '꺼짐', '[분류 값]', '중복'],
+    ]],
+  ];
+  const H = ['Purpose', 'Hostname', '서버종류', 'OS', '메모(Notes)', '전원', '분류', '상태'];
+  const cells = [];
+  blocks.forEach((b) => {
+    cells.push({ v: b[0] + '      ' + b[1], s: 'grid-column:span 9;background:#ffc000;font-weight:700;font-size:13px;color:#111827;' });
+    [b[2], ...H].forEach((h) => cells.push({ v: h, s: 'background:#f3d9c9;font-weight:700;' }));
+    b[3].forEach((r) => r.forEach((v) => cells.push({ v: v === '' ? ' ' : v, s: FILL[r[8]] ? 'background:' + FILL[r[8]] + ';' : '' })));
+  });
+  const led = { tpl: cols.map((c) => c + 'px').join(' '), band: [], head: [], cells, hs: '' };
+  return { tabs: tabsOf(['IP 스캔', 'IP 대장'], i, this), scan, led, is0: i === 0, is1: i === 1 };
+}
+}
+</script>
+</body>
+</html>

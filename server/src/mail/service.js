@@ -62,7 +62,7 @@ function remember(entry) {
  * @param {string} [o.by]      감사로그에 남길 실행 주체(사람이 누른 경우 사용자명)
  * @param {boolean} [o.trace]  단계별 SMTP 대화를 수집해 결과에 담는다(진단 화면 전용).
  *                             비밀번호는 util/smtp.js 가 가린다 — 여기서 따로 지울 필요가 없다.
- * @returns {Promise<{ok:boolean, reason?:string, accepted?:string[], skipped?:boolean}>}
+ * @returns {Promise<{ok:boolean, reason?:string, accepted?:string[], skipped?:boolean, code?:string}>} code(건너뜀) = 'off' · 'no-smtp' · 'kind-off' · 'no-recipients' · 'auth-stopped' · 'rate-limit'
  */
 /*
  * v2.742(감사 TIMING-01 — 재현): **자동 발송의 SMTP 로그인은 한 번에 하나다.** 위 정지 확인(authStopFor)은 `await sendMail`
@@ -99,7 +99,7 @@ async function sendPortalMailNow({ kind, subject: rawSubject, html = '', text = 
     // '꺼져 있음'·'수신자 없음' 은 오류가 아니라 정책대로 동작한 것이다 — 이력에는 남기되
     // 실패로 세지 않는다(설정 화면에서 "왜 안 왔는지" 를 확인할 수 있어야 한다).
     remember({ at, kind, subject: String(subject || '').slice(0, 200), state: 'skipped', note: r.reason });
-    return { ok: false, skipped: true, reason: r.reason, trace: null };
+    return { ok: false, skipped: true, code: r.code || 'off', reason: r.reason, trace: null };
   }
   // v2.591(감사 F4): 인증 실패로 멈춘 상태면 **자동 발송만** 건너뛴다(시도하지 않는다 — 계정 잠금 방지).
   //   조용히 버리지 않는다 — 이력에 사유와 함께 남기고 호출부에 skipped + authStopped 로 돌려준다.
@@ -111,14 +111,14 @@ async function sendPortalMailNow({ kind, subject: rawSubject, html = '', text = 
       ? `자동 발송을 건너뛰었습니다(SMTP 인증 실패가 확인된 것이 아닙니다) — ${stop.reason} 테스트 발송이 성공하면 자동 발송이 다시 시작됩니다.`
       : `SMTP 인증 실패로 자동 발송을 멈춘 상태라 보내지 않았습니다(${stop.attempts}회 거부) — 설정 › 메일 발송에서 계정·비밀번호를 고치면 자동 재개되고, 테스트 발송이 성공해도 풀립니다.`;
     remember({ at, kind, subject: String(subject || '').slice(0, 200), state: 'skipped', note });
-    return { ok: false, skipped: true, authStopped: authStopView(stop), reason: note, trace: null };
+    return { ok: false, skipped: true, code: 'auth-stopped', authStopped: authStopView(stop), reason: note, trace: null };
   }
   // v2.591(감사 F4): 속도 제한은 **시도**를 센다 — 성공만 세면 실패(특히 인증 실패)는 한도에 걸리지 않아
   //   알림 폭주 때 릴레이에 로그인 실패가 무제한으로 쌓였다.
   if (!withinRateLimit(attemptAt, cfg.rateLimitPerHour, at)) {
     const note = `시간당 발송 한도(${cfg.rateLimitPerHour}건)를 넘어 건너뜁니다 — 알림 폭주로 릴레이가 차단되는 것을 막습니다.`;
     remember({ at, kind, subject: String(subject || '').slice(0, 200), state: 'skipped', note });
-    return { ok: false, skipped: true, reason: note, trace: null };
+    return { ok: false, skipped: true, code: 'rate-limit', reason: note, trace: null };
   }
 
   const ccList = cc == null ? r.cc : (Array.isArray(cc) ? cc : [cc]);

@@ -76,7 +76,7 @@ export const PRESET = Object.freeze([
   {
     id: 'report', label: '리포트·점검', icon: '📋',
     tools: ['periodic-report', 'daily-health', 'insights', 'insights-hub', 'svc-inventory', 'compliance-report', 'change-history', 'unprotected-vms',
-      'alert-channels', 'davinci-svc', 'svcmon-config', 'vmware-backup', 'backup-summary', 'backup-detail', 'backup-em', 'bareos-summary', 'bareos-detail', 'dir-usage', 'capacity',
+      'alert-channels', 'davinci-svc', 'svcmon-config', 'vmware-backup', 'asset-mail', 'offline-export', 'backup-summary', 'backup-detail', 'backup-em', 'bareos-summary', 'bareos-detail', 'dir-usage', 'capacity',
       'portal-check'],
   },
   {
@@ -86,7 +86,7 @@ export const PRESET = Object.freeze([
   {
     id: 'ops', label: '운영 작업', icon: '🛠️',
     tools: ['rma', 'vmprovision', 'vm-clone', 'backup-run', 'bareos-backup', 'agent-scans', 'shutdown', 'credentials',
-      'diskadd', 'backup', 'massdeploy', 'service-hub', 'mail-diag', 'edge-log', 'edge-tokens', 'san-flow'],
+      'diskadd', 'backup', 'massdeploy', 'service-hub', 'mail-diag', 'edge-log', 'edge-tokens', 'san-flow', 'asset-mail'],
   },
 ]);
 

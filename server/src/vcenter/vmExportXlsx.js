@@ -15,13 +15,19 @@
  */
 import ExcelJS from 'exceljs';
 import { runXlsxWorker } from '../util/xlsxWorkerRun.js';
-import { localStamp } from '../util/dayKey.js';
+import { localStamp, DAY_OFFSET_MIN } from '../util/dayKey.js';
 import { BORDER, PAL, fill, kindOf, cellLook, applyLook, styleDataRow, styleHeadRow, depthTint, folderLabel, barText, numFmtOf } from './vmXlsxStyle.js';
 import { sumText, pctOf } from './vmExportSummary.js';
 import { yieldTurn } from '../util/timeSlice.js';
 
 /** 130회차: 수집이 멈춘 vCenter 의 인벤토리는 마지막으로 읽은 값이다 — ‘기준 <만든 시각>’ 옆에 그 사실과 읽은 시각을 적는다(정상이면 ''). */
 export function invNotCurrentText(meta) {
+  // v3.86 오프라인 포함 전체 내보내기: 보관본은 지금 값이 아니다 — '기준' 줄 · 읽는 법이 그 시점을 말한다(시점 표시 세 군데 중 하나 · 시안 ③).
+  const ao = meta?.asOf;
+  if (ao) {
+    const at = typeof ao.at === 'number' && Number.isFinite(ao.at) && ao.at > 0 ? `${localStamp(ao.at, meta.offsetMin)} 에 읽은 값` : '읽은 시각 모름';
+    return `⚠ 보관본(${ao.label || '보관본'}) — ${at} · 지금 값이 아닙니다`;
+  }
   const nc = meta?.invNotCurrent;
   if (!nc) return '';
   const at = typeof nc.at === 'number' && Number.isFinite(nc.at) && nc.at > 0 ? `${localStamp(nc.at, meta.offsetMin)} 에 읽은 값` : '읽은 시각 모름';
@@ -46,6 +52,7 @@ export const GROUP_STYLE = Object.freeze({
 export const SRC_TEXT = Object.freeze({
   snap: '인벤토리(30초)', cache: '구성 캐시(주기 수집)', both: '실시간 → 없으면 구성 캐시', live: '실시간(내보낼 때)',
   parts: '실시간 → 없으면 게스트 디스크 수집', tags: '태그 캐시(주기 수집)', veeam: 'Veeam 연동 · 스냅샷 이벤트(주기 수집)',
+  archive: '보관본 — 이 행의 자료 시점(오프라인 포함 전체 내보내기)',
 });
 /** 폴더 행에 하위 VM 합계를 쓰는 열(합해서 뜻이 있는 수 — 사용률·예약·제한은 넣지 않는다). */
 export const SUM_KEYS = Object.freeze(new Set([
@@ -69,6 +76,8 @@ export function liveResultText(live) {
   if (s === 'off') return '끔 — 캐시 값만';
   if (s === 'unused') return '고른 항목에 실시간 항목 없음';
   if (s === 'blocked' || s === 'failed') return `쓰지 못함 — ${live.reason || '사유 모름'}`;
+  if (s === 'archived') return `${live.src === 'edge' ? '엣지가 올린 조회분(엣지 위임 vCenter — 중앙은 로그인하지 않는다)' : '보관된 조회분'} — ${typeof live.at === 'number' && live.at > 0 ? `${localStamp(live.at, DAY_OFFSET_MIN)} 조회` : '조회 시각 모름'} · ${live.rows}대 중 ${live.vms}대`;
+  if (s === 'archived-none') return '보관되지 않음 — 실시간 전용 칸(NIC MAC · UUID · 생성일 · 디스크 파일)은 ‘수집 안 됨’';
   return '';
 }
 
