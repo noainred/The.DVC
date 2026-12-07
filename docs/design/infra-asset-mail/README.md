@@ -1,7 +1,7 @@
 # 설계: 법인 인프라 자산 주간 메일
 
 작성 2026-12-07 · 상태 **시안(컨펌 대기 — 구현 전)** · 시안 캔버스: https://claude.ai/artifact/5BhKqQnrtCzQEioFS73KmT
-(아트보드 4장 — 이 폴더의 `*.dc.html` 이 같은 내용의 레퍼런스. 법인명·수치·주소는 가상이고 색은 `web/src/styles.css` `:root` 토큰.)
+(아트보드 5장 — 이 폴더의 `*.dc.html` 이 같은 내용의 레퍼런스. 법인명·수치·주소는 가상이고 색은 `web/src/styles.css` `:root` 토큰.)
 
 ## 1. 요구 (사용자 요청 2026-12-07)
 
@@ -28,6 +28,11 @@
 - ④ `Columns.dc.html` — 시트별 열 명세(열 · 출처 · 내용 · ‘새로 붙임’ 표시). 근거: VM 은 `vcenter/vmExportCatalog.js` 11묶음, 서버는 `FleetInventory.jsx:169` 7열 +
   `insights/fleetInventory.js` 행 필드 + `idrac/redfish.js` 인벤토리(bios · idrac · cpu · memory · nics · gpus · psus · 디스크), IP 스캔은 `ipamExport.js:235` 8열, IP 대장은 `ipam/excel.js:36` 9열.
   하드웨어 열의 정확한 필드 이름(코어 합계 · 최고 링크 속도 등)은 인벤토리 객체에서 유도해야 하며 구현 때 확정한다(시안은 판독 기준).
+- ⑤ `VmXlsx.dc.html` — VM 부분 엑셀 목업(‘VM 전체 정보 내보내기’ 기준, 사용자 요청 2026-12-07). `vcenter/vmExportXlsx.js` 의 시트 4장(요약 · 폴더 트리 · 데이터 · 읽는 법)과
+  `vmXlsxStyle.js PAL` · `GROUP_STYLE` 색, KPI 7칸 · 클러스터별 · Guest OS 상위 · 확인할 것 구성을 그대로 옮겼다. 법인 파일 안에서는 시트 이름을 ‘VM 요약 · VM 폴더 트리 · VM 데이터’ 로 바꾼다.
+  파티션 · 디스크(슬롯 5열: 용량 · 타입 · 모드 · 데이터스토어 · 파일) · GPU(‘종류 x장수 (프로파일)’ 한 칸) 열을 목업에 보였다.
+- 조사 추가(같은 날): 호스트 상세는 ‘호스트 · 클러스터 엑셀’(`vcenter/hostExport.js` · `/tools/host-export.xlsx`)이 가장 자세하다 — 가상화 호스트 시트의 출처로 삼을 것(④ 는 아직 통합 서버 인벤토리 기준).
+  GPU 의 호스트 · 장치별 할당은 `/tools/gpu-alloc.xlsx`(`gpu/allocTreeXlsx.js`)에만 있다 — ‘GPU 할당’ 시트 추가를 제안함(미확정).
 
 ## 4. 재사용할 것 · 확인이 남은 것
 
