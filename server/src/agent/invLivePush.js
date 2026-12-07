@@ -24,7 +24,19 @@ import { agentNameHeader } from '../util/agentNameHeader.js';
 import { agentHostnameHeader } from './agentNameCarry.js';
 import { isStopped } from '../security/emergencyStop.js';
 
-const LIVE_CHUNK = 1500;   // 한 조각 VM 수 — VM 하나 약 1~2KB(압축 전) · 조각 하나 수 MB 안
+const LIVE_CHUNK = 1500;                      // 한 조각 VM 수 상한
+const LIVE_CHUNK_BYTES = 6 * 1_048_576;      // 한 조각 본문(압축 전 JSON) 상한 — 중앙 BIG_JSON 해제 뒤 16MB 안에 넉넉히(디스크 · NIC 가 많은 VM 이 몰려도 413 이 나지 않게 · 반증 3회차 추정)
+/** 항목을 조각으로 — VM 수 · 본문 크기 둘 다 상한 안. 항목 하나가 상한보다 크면 그 하나로 한 조각(중앙 정제가 자른다). */
+export function chunkLiveItems(items, maxN = LIVE_CHUNK, maxBytes = LIVE_CHUNK_BYTES) {
+  const out = []; let cur = []; let bytes = 0;
+  for (const it of items) {
+    const n = JSON.stringify(it).length + 1;
+    if (cur.length && (cur.length >= maxN || bytes + n > maxBytes)) { out.push(cur); cur = []; bytes = 0; }
+    cur.push(it); bytes += n;
+  }
+  if (cur.length) out.push(cur);
+  return out;
+}
 
 const gzipAsync = promisify(zlib.gzip);
 const PUSH_GZIP = process.env.AGENT_PUSH_GZIP !== 'false';
@@ -55,22 +67,25 @@ async function pushOne(vc) {
   const L = await (_liveOf || buildVmExport)(vc.id);
   if (!L?.enriched) return { skipped: true, why: L?.enrichBlocked ? 'blocked' : 'failed' };
   if (!L.details.size) return { skipped: true, why: 'empty' };   // 빈 조회는 올리지 않는다(중앙의 앞 조회분을 지우지 않게)
-  const items = [...L.details];
-  const chunks = Math.max(1, Math.ceil(items.length / LIVE_CHUNK));
+  const parts = chunkLiveItems([...L.details]);
+  const chunks = parts.length;
   const batch = randomBytes(9).toString('base64url');
   let bytes = 0; let gzBytes = 0; let drop = null;
   for (let i = 0; i < chunks; i++) {
     const json = Buffer.from(JSON.stringify({
       agent: config.agent.name, source: vc?.mock === true ? 'mock' : config.dataSource,
-      vcenterId: vc.id, vcenterName: vc.name || vc.id, total: L.total, batch, chunk: i, chunks, items: items.slice(i * LIVE_CHUNK, (i + 1) * LIVE_CHUNK), generatedAt: Date.now(),
+      vcenterId: vc.id, vcenterName: vc.name || vc.id, total: L.total, batch, chunk: i, chunks, items: parts[i], generatedAt: Date.now(),
     }));
     let body = json; let hdrs = headers();
     if (PUSH_GZIP) { try { body = await gzipAsync(json); hdrs = headers({ 'Content-Encoding': 'gzip' }); } catch { body = json; } }
     const res = await resilientFetch(`${config.agent.centralUrl}/api/central/inv-live`, {
       method: 'POST', headers: hdrs, body, timeoutMs: reqTimeoutMs(process.env.AGENT_INVLIVE_PUSH_TIMEOUT_MS, 180_000), retries: 1,
     });
-    if (!res.ok) throw new Error(`inv-live -> ${res.status}${res.status === 413 ? '(본문이 중앙 상한보다 큼)' : ''} · 조각 ${i + 1}/${chunks}`);
-    const d = dropSummaryOf(await readCentralReply(res));
+    if (!res.ok) throw new Error(`inv-live -> ${res.status}${res.status === 413 ? '(본문이 중앙 상한보다 큼)' : res.status === 409 ? '(중앙이 묶음을 완성하지 못함 — 다음에 처음부터)' : ''} · 조각 ${i + 1}/${chunks}`);
+    const reply = await readCentralReply(res);
+    // 마지막 조각인데 중앙이 아직 덜 모였다고 답하면 받은 것이 아니다 — '보냄' 으로 세지 않는다(반증 3회차 N3 · 옛 중앙은 409 대신 partial 로 답한다)
+    if (i === chunks - 1 && reply?.partial) throw new Error(`inv-live -> 중앙이 조각 ${Number(reply.received) || '?'}/${chunks} 만 받았습니다(다음에 처음부터)`);
+    const d = dropSummaryOf(reply);
     if (d) drop = mergeDrop(drop, d);
     bytes += json.length; gzBytes += body.length;
   }

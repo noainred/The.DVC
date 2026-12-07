@@ -151,6 +151,8 @@ export async function archiveTick(now = Date.now(), { snap: snapIn = null } = {}
           }
           const done = (e.dailySlotDone ?? -Infinity) <= now + CLOCK_TOL_MS ? (e.dailySlotDone ?? -Infinity) : -Infinity;
           const back = _dailyBackoff.get(id);
+          // 처음 보관하는 vCenter 는 dailySlotDone 이 없어 첫 틱에 일 세대를 띄운다(슬롯을 기다리지 않는다). 그 전에 쓴 첫 최근본은 칸이 없을 수 있다 —
+          //   장애 직전 · 화면 기본은 데이터 시각이 가장 새 보관본(그 뒤의 일 세대 — 칸 있음)을 쓴다(반증 3회차 N8).
           if (slot != null && !(done >= slot) && !(back && back.until > now)) dailyDue.push(id);
         } else {
           // 등록 해제됐다가 다시 등록된 vCenter(끊긴 채) — '등록 해제' 표지를 거둔다(반증 M5)
@@ -159,7 +161,22 @@ export async function archiveTick(now = Date.now(), { snap: snapIn = null } = {}
           //   반증 2회차 2-1: 예전 '6시간 억제' 는 깜빡임 뒤의 진짜 장애를 가렸다). 표지(failDue)는 색인에 남아 재시작을 넘는다.
           if (e.state === 'fresh' || (e.state == null && e.gens.length)) { e.state = 'down'; e.downAt = now; e.failDue = true; }
           else if (e.state == null) { e.state = 'down'; e.downAt = now; }
-          const downAt = (e.downAt ?? now) <= now + CLOCK_TOL_MS ? (e.downAt ?? now) : now;
+          // 시계가 튄 흔적(끊긴 시각이 지금보다 미래)은 지금으로 바로잡아 저장한다 — 그대로 두면 확정이 무기한 미뤄졌다(반증 3회차 N2)
+          if (e.downAt != null && e.downAt > now + CLOCK_TOL_MS) e.downAt = now;
+          // 서빙 중인 마지막 정상 값(lastGood · 엣지 이월)이 최근본보다 새것이면 **지금** 최근본으로 디스크에 굳힌다 — 확정(FAIL_CONFIRM_MS)을 기다리는 동안
+          //   재시작 · 비활성 · 긴급중단이 끼면 메모리의 lastGood 을 잃고 더 옛 최근본으로 굳었다(반증 3회차 N1). 최근본은 '가장 최근의 정상 값' 이라 뜻이 같다.
+          //   끊긴 동안 새 값은 없으므로(같은 st.at) 한 끊김에 한 번 쓴다 · 빈 목록은 'old' 가 아니라 'none' 이라 여기 오지 않는다. 덮기 전에 급감이면 급변 직전부터(5축 F5).
+          if (st.state === 'old' && st.at != null && (!latest || st.at > (latest.at ?? -Infinity))) {
+            const d = latest ? dropOf(latest, { vms: g.vms.length, hosts: g.hosts.length }, s.dropPct) : null;
+            if (d && !e.gens.some((x) => x.kind === 'drop' && x.at === latest.at)) {
+              try { await copySlice(id, latest, 'drop', { now, drop: d, liveFrom: latest.live ? null : nearestDailyWithLive(id, latest.at) }); drop += 1; }
+              catch (err) { _lastError = { at: now, message: `${vc.name || id}: 급변 직전을 굳히지 못함 — ${errText(err)}` }; }
+              console.warn(`[inv-archive] ${vc.name || id}: 끊기기 직전 VM ${d.vmsFrom}→${d.vmsTo} · 호스트 ${d.hostsFrom}→${d.hostsTo} — 급변 직전 세대를 굳혔습니다`);
+            }
+            await storeSlice({ vcId: id, name: vc.name || id, kind: 'latest', at: st.at, src: srcOf(vc), slice: { vcenter: vc, ...g }, liveFrom: nearestDailyWithLive(id, st.at), now });
+            wrote += 1;
+          }
+          const downAt = e.downAt ?? now;
           if (e.failDue && now - downAt >= FAIL_CONFIRM_MS) {
             delete e.failDue;   // 이 끊김에서는 한 번 — 실패해도 매 틱 다시 하지 않는다(손상된 최근본이 매분 같은 오류를 내지 않게 · 반증 2회차 추정)
             const r = await settleFail(id, vc, e, st, g, s, now);

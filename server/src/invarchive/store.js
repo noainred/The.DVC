@@ -42,7 +42,8 @@ let _idx = null;        // { v, vcs: { [vcId]: { name, state, freshAt, downAt, r
 let _idxErr = null;     // 읽기 오류(원본은 그대로) — 그동안 쓰지 않는다
 let _swept = false;
 let _savedBody = null;  // 마지막으로 디스크에 닿은 색인 본문 — 같으면 다시 쓰지 않는다(틱마다 fsync 하지 않게 · 5축 P1)
-let _saveSeq = 0; let _savedSeq = 0;   // 겹친 저장이 늦게 풀려 옛 본문을 '닿은 것' 으로 적지 않게(대기열은 마지막 본문만 쓴다)
+let _saveSeq = 0; let _savedSeq = 0;
+let _rootReady = false;   // 보관 폴더를 만들었는가(색인 저장 전 한 번)   // 겹친 저장이 늦게 풀려 옛 본문을 '닿은 것' 으로 적지 않게(대기열은 마지막 본문만 쓴다)
 
 const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
 /** 세대 항목 정리(색인에서 읽은 값 — 손으로 고친 색인이 경로 · 종류를 지어내지 못하게). */
@@ -95,11 +96,14 @@ export const indexError = () => _idxErr;
 export async function saveIndex() {
   // 다시 세우기 전(파일 머리로 아직 편입하지 않음)에는 저장하지 않는다 — 일부만 든 색인이 디스크에 남으면 다음 기동이 그것을 진실로 읽는다(반증 H2).
   if (_idxErr || !_idx || _idx.rebuild) return false;
+  // 폴더를 먼저 — 본문을 만든 뒤에는 기다리지 않고 바로 대기열에 넣는다(대기열은 마지막 본문을 쓴다: 본문을 만든 뒤 await 하면 더 옛 본문이 뒤에 들어가
+  //   디스크 색인이 되돌아갔다 — 반증 3회차 N6).
+  if (!_rootReady) { await fs.promises.mkdir(ROOT(), { recursive: true, mode: 0o700 }); _rootReady = true; }
+  if (_idxErr || !_idx || _idx.rebuild) return false;
   const { rebuild: _r, ...body } = _idx;
   const text = JSON.stringify(body);
   if (text === _savedBody) return true;
   const seq = ++_saveSeq;
-  await fs.promises.mkdir(ROOT(), { recursive: true, mode: 0o700 });
   await writeFileDurable(INDEX(), text, { mode: 0o600, tag: 'inv-archive' });
   if (seq > _savedSeq) { _savedSeq = seq; _savedBody = text; }
   reader.reset();
@@ -139,7 +143,9 @@ export async function storeSlice(o) {
   const counts = { vms: o.slice.vms?.length ?? 0, hosts: o.slice.hosts?.length ?? 0, ds: o.slice.datastores?.length ?? 0, nets: o.slice.networks?.length ?? 0 };
   let g;
   try {
-    const enc = await encodeSlice({ ...o.slice, meta: { vcId: o.vcId, name: o.name, kind: o.kind, at: o.at, savedAt: now, src: o.src, ...counts } });
+    // liveCopied — 실시간 칸을 앞선 일 세대에서 붙이는 세대(머리에 적어 색인을 다시 세워도 표지가 남게 — 반증 3회차 N7)
+    const liveCopied = !(o.live && o.live.details) && !!o.liveFrom?.live;
+    const enc = await encodeSlice({ ...o.slice, meta: { vcId: o.vcId, name: o.name, kind: o.kind, at: o.at, savedAt: now, src: o.src, ...counts, ...(liveCopied ? { liveCopied: true } : {}) } });
     await writeBuf(genFile(o.vcId, id), enc.buffer);
     let live = null;
     if (o.live && o.live.details) {
@@ -197,7 +203,8 @@ export async function copySlice(vcId, from, kind, { now = Date.now(), drop = nul
   const id = genIdOf(kind, now, randomBytes(3).toString('hex'));
   let g;
   try {
-    const re = await rewriteHead(await fs.promises.readFile(genFile(vcId, from.id)), { kind, savedAt: now, ...(drop ? { drop } : {}) }, { sha: from.sha });
+    const liveCopied = from.live ? from.live.copied === true : !!liveFrom?.live;
+    const re = await rewriteHead(await fs.promises.readFile(genFile(vcId, from.id)), { kind, savedAt: now, liveCopied, ...(drop ? { drop } : {}) }, { sha: from.sha });
     await writeBuf(genFile(vcId, id), re.buffer);
     const live = from.live ? await linkLive(vcId, from, id) : await linkLive(vcId, liveFrom, id);
     // 원본이 스스로 지닌 칸(일 세대의 조회분)을 붙였으면 '붙인 칸' 이 아니라 원본 그대로의 칸이다 — copied 표지는 원본의 것을 따른다
@@ -319,7 +326,7 @@ async function doSweep() {
         try {
           const lb = await fs.promises.readFile(path.join(dir, `${m[1]}.live.jsonl.gz`));
           const lm = await headOf(lb);
-          live = { at: numOrNull(lm?.at), vms: numOrNull(lm?.vms), bytes: lb.length, sha: createHash('sha256').update(lb).digest('hex'), src: lm?.src === 'edge' ? 'edge' : 'direct' };
+          live = { at: numOrNull(lm?.at), vms: numOrNull(lm?.vms), bytes: lb.length, sha: createHash('sha256').update(lb).digest('hex'), src: lm?.src === 'edge' ? 'edge' : 'direct', ...(meta.liveCopied === true ? { copied: true } : {}) };
         } catch { live = null; }
         const g = genOf({ id: m[1], kind: m[2], at: meta.at, savedAt: numOrNull(meta.savedAt) ?? genIdTime(m[1]), vms: meta.vms, hosts: meta.hosts, ds: meta.ds, nets: meta.nets,
           bytes: buf.length + (live?.bytes || 0), sha: createHash('sha256').update(buf).digest('hex'), src: meta.src, live, ...(meta.drop ? { drop: meta.drop } : {}) });
@@ -356,4 +363,4 @@ export function allGens() {
   return out;
 }
 
-export function _resetStoreForTest() { _idx = null; _idxErr = null; _swept = false; _sweepP = null; _savedBody = null; _saveSeq = 0; _savedSeq = 0; reader.reset(); }
+export function _resetStoreForTest() { _idx = null; _idxErr = null; _swept = false; _sweepP = null; _savedBody = null; _saveSeq = 0; _savedSeq = 0; _rootReady = false; reader.reset(); }

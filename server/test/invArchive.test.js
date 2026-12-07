@@ -914,9 +914,12 @@ test('⑪ F5 · 2-1 끊기기 직전 급감(최근본 간격 안) — 줄기 전
   t += 5 * MIN;
   const down = snapOf([{ ...small, vc: { ...small.vc, status: 'unreachable', stale: true, staleSince: t - MIN } }], at(t));
   store.snapshot = down;
-  await S.archiveTick(t, { snap: down });
+  const r0 = await S.archiveTick(t, { snap: down });
+  // 반증 3회차 N1: 끊김 첫 틱에 서빙 중인 마지막 정상 값(20)을 최근본으로 곧바로 굳힌다 — 덮기 전 급감이라 급변 직전(200)부터
+  assert.equal(r0.drop, 1, '끊기기 직전 급감 — 급변 직전을 먼저 굳힌다'); assert.equal(r0.wrote, 1, '마지막 정상 값을 최근본으로');
+  assert.equal(gensOf('vcA').find((g) => g.kind === 'latest').vms, 20);
   const r = await S.archiveTick(t + CONFIRM, { snap: down });
-  assert.equal(r.fail, 1, JSON.stringify({ r, gens: gensOf('vcA').map((g) => [g.kind, g.vms, g.at]) })); assert.equal(r.drop, 1, '끊기기 직전 급감 — 급변 직전을 먼저 굳힌다');
+  assert.equal(r.fail, 1, JSON.stringify({ r, gens: gensOf('vcA').map((g) => [g.kind, g.vms, g.at]) }));
   const dg = gensOf('vcA').find((g) => g.kind === 'drop'); const fg = gensOf('vcA').find((g) => g.kind === 'fail');
   assert.equal(dg.vms, 200); assert.equal(fg.vms, 20);
   const T = await import('../../web/src/views/tools/offlineExportText.js');
@@ -1075,6 +1078,148 @@ test('⑪ P2 · 2-6 · S5 · F7 엣지 — 조각으로 올리고 중앙이 다 
   } finally {
     try { stopOff(); } catch { /* */ } stopReset();
     P._setInvLiveForTest(null); P._invLiveTimerForTest(false);
+    Object.assign(config.agent, { centralUrl: keep.url, centralToken: keep.tok, name: keep.name });
+    srv.closeAllConnections?.(); srv.close();
+  }
+});
+
+/* ── ⑫ 반증 3회차(N1~N8) — 끊김 첫 틱에 마지막 정상 값을 최근본으로 · 시각 바로잡기 · 색인 저장 순서 · 붙인 칸 표지 · 엣지 조각 ─────────────────── */
+test('⑫ N1 · N2 — 확정 대기 중 재시작 · 비활성 · 긴급중단이 끼어도 끊기기 직전 값으로 굳는다 · 미래 끊김 시각은 바로잡는다', async () => {
+  const at = (x) => ({ generatedAt: new Date(x).toISOString() });
+  const setup = async () => {
+    await fresh();
+    const a = vcSlice('vcA', 40, 4);
+    let t = Date.now() - 5 * H;
+    store.snapshot = snapOf([a], at(t));
+    await S.archiveTick(t, { snap: store.snapshot }); await S._awaitDailyForTest();
+    // 최근본 간격(60분) 안에 VM 이 늘었다 — 최근본은 40, 서빙 중인 마지막 정상 값은 45
+    t += 30 * MIN;
+    const grown = { ...a, vms: [...a.vms, ...vcSlice('vcA', 45, 4).vms.slice(40)] };
+    store.snapshot = snapOf([grown], at(t));
+    await S.archiveTick(t, { snap: store.snapshot });
+    t += 2 * MIN;
+    const down = snapOf([{ ...grown, vc: { ...grown.vc, status: 'unreachable', stale: true, staleSince: t - MIN } }], at(t));
+    store.snapshot = down;
+    const r = await S.archiveTick(t, { snap: down });
+    assert.equal(r.wrote, 1, '끊김 첫 틱 — 서빙 중인 마지막 정상 값을 최근본으로 곧바로 디스크에');
+    assert.equal(gensOf('vcA').find((g) => g.kind === 'latest').vms, 45);
+    return { grown, t };
+  };
+  const empty = (x) => ({ ...x, vms: [], hosts: [], datastores: [], networks: [] });
+  // ① 5분 뒤 재시작(lastGood 은 메모리라 사라짐) → 확정
+  {
+    const { grown, t } = await setup();
+    ST._resetStoreForTest(); S._resetForTest();
+    const gone = snapOf([empty({ ...grown, vc: { ...grown.vc, status: 'unreachable' } })], at(t + 5 * MIN));
+    store.snapshot = gone;
+    await S.archiveTick(t + CONFIRM, { snap: gone });
+    assert.equal(gensOf('vcA').find((g) => g.kind === 'fail')?.vms, 45, '재시작이 끼어도 끊기기 직전 값(45)');
+  }
+  // ② 3분 뒤 비활성 → 2시간 뒤 다시 켰는데 여전히 끊김 → 확정
+  {
+    const { grown, t } = await setup();
+    const off = snapOf([{ ...grown, vc: { ...grown.vc, status: 'disabled' } }], at(t + 3 * MIN));
+    await S.archiveTick(t + 3 * MIN, { snap: off });
+    const back = snapOf([empty({ ...grown, vc: { ...grown.vc, status: 'unreachable' } })], at(t + 2 * H));
+    await S.archiveTick(t + 2 * H, { snap: back });
+    assert.equal(gensOf('vcA').find((g) => g.kind === 'fail')?.vms, 45, '비활성이 끼어도 끊기기 직전 값');
+  }
+  // ③ 끊김 첫 틱의 시계가 1년 앞 → 바로잡힌 뒤 확정된다
+  {
+    await fresh();
+    const a = vcSlice('vcA', 10, 2);
+    const t = Date.now() - 3 * H;
+    await S.archiveTick(t, { snap: snapOf([a], at(t)) }); await S._awaitDailyForTest();
+    const down = snapOf([empty({ ...a, vc: { ...a.vc, status: 'unreachable' } })], at(t));
+    await S.archiveTick(t + 365 * 86_400_000, { snap: down });
+    await S.archiveTick(t + H, { snap: down });
+    assert.ok(ST.index().vcs.vcA.downAt <= t + H, '미래 끊김 시각을 지금으로 바로잡아 저장');
+    await S.archiveTick(t + H + CONFIRM, { snap: down });
+    assert.equal(gensOf('vcA').filter((g) => g.kind === 'fail').length, 1, '확정이 무기한 미뤄지지 않는다');
+  }
+});
+
+test('⑫ N6 · N7 — 겹친 색인 저장은 새 본문이 이긴다(첫 폴더 만들기가 늦어도) · 붙인 칸 표지는 색인을 다시 세워도 남는다', async () => {
+  await fresh();
+  const a = vcSlice('vcA', 5, 1);
+  await ST.ensureIndex();
+  ST.vcEntry('vcA', 'v1');
+  // 첫 mkdir 을 늦춘다 — 옛 판은 본문을 만든 뒤 mkdir 을 기다려, 늦게 깬 옛 본문이 대기열 뒤에 들어갔다
+  const orig = fs.promises.mkdir; let first = true;
+  fs.promises.mkdir = async (...args) => { if (first) { first = false; await new Promise((r) => setTimeout(r, 50)); } return orig.apply(fs.promises, args); };
+  try {
+    const p1 = ST.saveIndex();
+    ST.index().vcs.vcA.name = 'v2';
+    const p2 = ST.saveIndex();
+    await Promise.all([p1, p2]);
+  } finally { fs.promises.mkdir = orig; }
+  const disk = JSON.parse(fs.readFileSync(path.join(TMP, 'inv-archive', 'index.json'), 'utf8'));
+  assert.equal(disk.vcs.vcA.name, 'v2', '디스크 색인은 새 본문(반증 3회차 N6)');
+  // N7: 붙인 칸(copied) — 색인을 다시 세워도 남는다
+  await fresh();
+  S._setLiveForTest(async () => ({ enriched: true, details: new Map([['vm-0', { props: { 'config.uuid': 'u' }, nics: [], disks: [], guest: [] }]]) }));
+  store.snapshot = snapOf([a]);
+  await S.runDaily(Date.now() - 2 * H, ['vcA']);
+  await S.archiveTick(Date.now(), { snap: store.snapshot }); await S._awaitDailyForTest();
+  const lt = gensOf('vcA').find((g) => g.kind === 'latest');
+  assert.equal(lt.live?.copied, true);
+  fs.rmSync(path.join(TMP, 'inv-archive', 'index.json'));
+  ST._resetStoreForTest(); S._resetForTest();
+  await ST.ensureIndex();
+  assert.equal(gensOf('vcA').find((g) => g.id === lt.id)?.live?.copied, true, '다시 세운 뒤에도 앞선 일 세대 칸 표지(반증 3회차 N7)');
+});
+
+test('⑫ N3 · N4 · N5 — 엣지 조각: 중앙이 묶음을 완성하지 못하면 엣지가 실패로 센다 · 묶음은 batch 로 따로 · 대기 묶음 바이트 상한 · 크기 기준 조각', async () => {
+  await fresh();
+  const { centralRouter, _invLivePendingForTest } = await import('../src/routes/central.js');
+  const { issueAgentToken } = await import('../src/central/agentTokens.js');
+  const { config } = await import('../src/config.js');
+  const P = await import('../src/agent/invLivePush.js');
+  let dropPendingAt = -1;   // 이 조각 번호가 오기 전에 중앙 대기 묶음을 비운다(중앙 재시작 흉내)
+  const app = express();
+  app.use(express.json({ limit: '16mb' }));
+  app.use('/api/central/inv-live', (req, _res, next) => { if (req.body?.chunk === dropPendingAt) _invLivePendingForTest(undefined, { clear: true }); next(); });
+  app.use('/api/central', centralRouter);
+  const srv = http.createServer(app);
+  const port = await new Promise((r) => srv.listen(0, '127.0.0.1', () => r(srv.address().port)));
+  const keep = { url: config.agent.centralUrl, tok: config.agent.centralToken, name: config.agent.name };
+  try {
+    const N = 1700;
+    const s = vcSlice('vcS', N, 2, { name: 'vc-site-central' });
+    store.snapshot = snapOf([s]);
+    (await import('../src/central/inventory.js')).setInventory('vcS', { vcenter: { id: 'vcS' }, hosts: [], vms: [], datastores: [], networks: [] }, 'edgeS', Date.now());
+    const tok = issueAgentToken('edgeS').token;
+    Object.assign(config.agent, { centralUrl: `http://127.0.0.1:${port}`, centralToken: tok, name: 'edgeS' });
+    const entry = (id) => ({ props: { 'config.uuid': `u-${id}` }, nics: [{ mac: '00:50:56:00:00:01' }], disks: [], guest: [] });
+    P._setInvLiveForTest(async () => ({ enriched: true, total: N, details: new Map(s.vms.map((v) => [v.id.slice(4), entry(v.id)])) }));
+    // N3: 둘째(마지막) 조각 앞에서 중앙이 앞 조각을 잃음 → 409 → 엣지는 실패로 센다(보냄 아님)
+    dropPendingAt = 1;
+    const r = await P.pushInvLiveNow();
+    assert.equal(r.sent, 0); assert.equal(r.errors.length, 1, JSON.stringify(r)); assert.match(r.errors[0], /409|완성/);
+    assert.equal(ST.index()?.vcs?.vcS?.inbox ?? null, null, '덜 모인 묶음은 쓰지 않는다');
+    dropPendingAt = -1;
+    assert.equal((await P.pushInvLiveNow()).sent, 1, '다음 시도는 처음부터 — 받는다');
+    assert.equal(ST.index().vcs.vcS.inbox.vms, N);
+    // N4: 같은 엣지 · vCenter 의 두 묶음이 섞여도 서로 버리지 않는다(열쇠에 batch)
+    const post = (body) => fetch(`http://127.0.0.1:${port}/api/central/inv-live`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Central-Token': tok }, body: JSON.stringify({ vcenterId: 'vcS', ...body }) });
+    await post({ batch: 'aaaaaaaaaa', chunk: 0, chunks: 2, items: [['vm-0', entry('A0')]] });
+    await post({ batch: 'bbbbbbbbbb', chunk: 0, chunks: 2, items: [['vm-1', entry('B0')]] });
+    const fin = await post({ batch: 'aaaaaaaaaa', chunk: 1, chunks: 2, items: [['vm-2', entry('A1')]] });
+    assert.equal(fin.status, 200, '다른 묶음이 끼어도 이 묶음은 완성된다');
+    assert.equal(ST.index().vcs.vcS.inbox.vms, 2);
+    // N5: 대기 묶음 바이트 상한 — 넘으면 413(이 묶음 하나로도 넘을 때) · 다른 묶음은 오래된 것부터 버린다
+    _invLivePendingForTest(4000);
+    const big = Array.from({ length: 40 }, (_, i) => [`vm-${i}`, { ...entry(`x${i}`), disks: Array.from({ length: 5 }, (_, k) => ({ label: `d${k}`, fileName: 'f'.repeat(400) })) }]);
+    const tooBig = await post({ batch: 'cccccccccc', chunk: 0, chunks: 2, items: big });
+    assert.equal(tooBig.status, 413);
+    assert.ok(_invLivePendingForTest().bytes <= 4000, `대기 바이트 ${_invLivePendingForTest().bytes} ≤ 상한`);
+    _invLivePendingForTest(null);
+    // 크기 기준 조각 — 수 상한 안이라도 본문이 크면 나눈다
+    const parts = P.chunkLiveItems(Array.from({ length: 10 }, (_, i) => [`vm-${i}`, { s: 'x'.repeat(1000) }]), 1500, 3000);
+    assert.ok(parts.length >= 4 && parts.every((c) => c.length >= 1), `조각 ${parts.map((c) => c.length).join(',')}`);
+    assert.equal(parts.flat().length, 10);
+  } finally {
+    P._setInvLiveForTest(null); P._invLiveTimerForTest(false); _invLivePendingForTest(null);
     Object.assign(config.agent, { centralUrl: keep.url, centralToken: keep.tok, name: keep.name });
     srv.closeAllConnections?.(); srv.close();
   }

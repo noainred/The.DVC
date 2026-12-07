@@ -37,8 +37,9 @@ export function genLabel(g, offsetMin = 540) {
  */
 export function sourceOptions(row, offsetMin = 540) {
   const out = [];
-  if (row?.registered && ['fresh', 'old'].includes(row.now?.state)) out.push({ value: 'current', label: row.now.state === 'fresh' ? '지금 값' : '지금 서빙 중인 마지막 값(지금 값 아님)' });
-  for (const g of row?.archive?.gens || []) out.push({ value: `gen:${g.id}`, label: `보관본 · ${genLabel(g, offsetMin)}` });
+  // 선택 상자에 보이는 글자는 짧게(1440px 표 칸 약 235px — Chromium 측정에서 '보관본 · 일 세대 · 2026-12-07 22:' 까지만 보였다). 실시간 칸은 옆 열이 말한다.
+  if (row?.registered && ['fresh', 'old'].includes(row.now?.state)) out.push({ value: 'current', label: row.now.state === 'fresh' ? '지금 값' : '마지막 값(지금 값 아님)' });
+  for (const g of row?.archive?.gens || []) out.push({ value: `gen:${g.id}`, label: `${KIND_TEXT[g.kind] || g.kind} · ${stampText(g.at ?? g.savedAt, offsetMin)}` });
   if (row?.roster) out.push({ value: 'roster', label: 'VM 추적 기록(축약 9열)' });
   return out;
 }

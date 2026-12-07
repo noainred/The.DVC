@@ -70,8 +70,9 @@ describe('시점 선택', () => {
   it('선택지 — 등록 해제는 지금 값 없음 · 세대 · 추적 기록', () => {
     const r = row('removed', [gen('f', 'fail', NOW - H, { live: { at: NOW - 5 * H } })], { registered: false, roster: true });
     expect(sourceOptions(r, 540).map((o) => o.value)).toEqual(['gen:f', 'roster']);
-    expect(sourceOptions(r, 540)[0].label).toContain('장애 직전 · 2026-12-07 11:00 · 실시간 칸');
-    expect(sourceOptions(row('old'), 540)[0].label).toContain('지금 값 아님');
+    expect(sourceOptions(r, 540)[0].label).toBe('장애 직전 · 2026-12-07 11:00', '선택 상자 글자는 짧게(1440px 칸에 들어가게)');
+    expect(sourceOptions(row('old'), 540)[0].label).toBe('마지막 값(지금 값 아님)');
+    for (const o of sourceOptions(r, 540)) expect(o.label.length, o.label).toBeLessThanOrEqual(24);
   });
   it('실시간 칸 글자 — 세대가 지닌 칸만(굳힐 때 붙인 칸은 앞선 일 세대) · 없음', () => {
     const gens = [gen('d', 'daily', NOW - 5 * H, { live: { at: NOW - 5 * H } }), gen('f', 'fail', NOW - H, { live: { at: NOW - 5 * H, copied: true } }), gen('x', 'drop', NOW - 9 * H)];

@@ -1191,24 +1191,33 @@ centralRouter.post('/guest-disk', requireCentral(), async (req, res) => {
 // 시각은 중앙 수신 시각(엣지 시계를 믿지 않는다). 저장은 보관 수신함(최신 한 벌) — 다음 일 세대가 싣는다.
 // Body: { agent, source, vcenterId, vcenterName, total, items: [[moref, { props, nics, disks, guest }]…], generatedAt }
 // v3.86 인벤토리 보관 실시간 칸 — 엣지가 vCenter 하나를 조각(chunk · chunks · batch)으로 나눠 보낸다(본문 상한 · 5축 P2). 조각은 메모리에 모았다가
-//   다 오면 한 번에 받는다(수신함은 최신 한 벌 — 반쪽을 쓰지 않는다). 같은 엣지 · vCenter 의 새 batch 가 오면 앞 조각은 버린다 · 30분 넘게 덜 온 묶음은 버린다 ·
-//   동시에 모으는 묶음은 64개까지(넘으면 가장 오래된 것부터). 조각 없는 옛 엣지 본문은 예전처럼 한 번에.
-const INV_LIVE_PENDING = new Map();   // `${agent}\u0000${vcId}` → { batch, chunks, got:Set, details:Map, dropped, at }
+//   다 오면 한 번에 받는다(수신함은 최신 한 벌 — 반쪽을 쓰지 않는다).
+//   묶음 열쇠 = agent · vCenter · batch(반증 3회차 N4 — 열쇠에 batch 가 없어 공유 토큰으로 남의 대기 묶음을 버리게 할 수 있었다) · 30분 넘게 덜 온 묶음은 버린다 ·
+//   동시에 모으는 묶음 64개 · 대략 크기 합 INV_LIVE_PENDING_BYTES 까지(넘으면 가장 오래된 묶음부터 버린다 — 3회차 N5: 바이트 상한이 없었다).
+//   마지막 조각인데 앞 조각이 없으면(중앙 재시작 등) 409 — 엣지가 '보냄' 으로 세지 않고 다음에 처음부터 보낸다(3회차 N3). 조각 없는 옛 엣지 본문은 예전처럼 한 번에.
+const INV_LIVE_PENDING = new Map();   // `${agent}\u0000${vcId}\u0000${batch}` → { chunks, got:Set, details:Map, dropped, at, bytes }
 const INV_LIVE_PENDING_MS = 30 * 60_000;
 const INV_LIVE_PENDING_MAX = 64;
+let INV_LIVE_PENDING_BYTES = 256 * 1_048_576;
 const INV_LIVE_BATCH_RE = /^[A-Za-z0-9_-]{8,64}$/;
-function invLivePendingOf(key, batch, chunks, now) {
-  for (const [k, v] of INV_LIVE_PENDING) if (now - v.at > INV_LIVE_PENDING_MS) INV_LIVE_PENDING.delete(k);
+let _invLivePendingBytes = 0;
+function invLiveDrop(key) { const p = INV_LIVE_PENDING.get(key); if (p) { _invLivePendingBytes -= p.bytes; INV_LIVE_PENDING.delete(key); } }
+function invLivePendingOf(key, chunks, now) {
+  for (const [k, v] of INV_LIVE_PENDING) if (now - v.at > INV_LIVE_PENDING_MS) invLiveDrop(k);
   let p = INV_LIVE_PENDING.get(key);
-  if (!p || p.batch !== batch || p.chunks !== chunks) {
-    INV_LIVE_PENDING.delete(key);
-    while (INV_LIVE_PENDING.size >= INV_LIVE_PENDING_MAX) INV_LIVE_PENDING.delete(INV_LIVE_PENDING.keys().next().value);
-    p = { batch, chunks, got: new Set(), details: new Map(), dropped: { notVm: 0, bad: 0, over: 0 }, at: now };
+  if (p && p.chunks !== chunks) { invLiveDrop(key); p = null; }
+  if (!p) {
+    while (INV_LIVE_PENDING.size >= INV_LIVE_PENDING_MAX) invLiveDrop(INV_LIVE_PENDING.keys().next().value);
+    p = { chunks, got: new Set(), details: new Map(), dropped: { notVm: 0, bad: 0, over: 0 }, at: now, bytes: 0 };
     INV_LIVE_PENDING.set(key, p);
   }
   return p;
 }
-export function _invLivePendingForTest() { return INV_LIVE_PENDING; }
+export function _invLivePendingForTest(cap, { clear = false } = {}) {
+  if (cap !== undefined) INV_LIVE_PENDING_BYTES = cap ?? 256 * 1_048_576;
+  if (clear) { INV_LIVE_PENDING.clear(); _invLivePendingBytes = 0; }   // 중앙 재시작 흉내(메모리 대기 묶음이 사라진다)
+  return { map: INV_LIVE_PENDING, bytes: _invLivePendingBytes };
+}
 centralRouter.post('/inv-live', requireCentral(), async (req, res) => {
   const b = req.body || {};
   if (!b.vcenterId || typeof b.vcenterId !== 'string') return res.status(400).json({ ok: false, reason: 'vcenterId(글자)가 필요합니다.' });
@@ -1226,7 +1235,7 @@ centralRouter.post('/inv-live', requireCentral(), async (req, res) => {
   const { store: invStore } = await import('../store.js');
   const snapNow = invStore.get();
   const knownRefs = new Set((snapNow?.vms || []).filter((v) => v?.vcenterId === vcId && typeof v.id === 'string').map((v) => v.id.slice(vcId.length + 1)));
-  const { sanitizeLiveItems, LIVE_ITEMS_MAX } = await import('../invarchive/liveSanitize.js');
+  const { sanitizeLiveItems, LIVE_ITEMS_MAX, liveEntryBytes } = await import('../invarchive/liveSanitize.js');
   let { details, dropped } = sanitizeLiveItems(b.items, knownRefs);
   // 조각 — chunk(0부터) · chunks(1~200) · batch(엣지가 정한 묶음 표지). 모양이 틀리면 400(옛 엣지는 셋 다 보내지 않는다).
   const chunked = b.chunks !== undefined || b.chunk !== undefined || b.batch !== undefined;
@@ -1235,16 +1244,37 @@ centralRouter.post('/inv-live', requireCentral(), async (req, res) => {
     if (!Number.isInteger(chunks) || chunks < 1 || chunks > 200 || !Number.isInteger(chunk) || chunk < 0 || chunk >= chunks || typeof b.batch !== 'string' || !INV_LIVE_BATCH_RE.test(b.batch)) {
       return res.status(400).json({ ok: false, reason: '조각 표지(chunk · chunks · batch)가 틀렸습니다.' });
     }
-    const key = `${agent}\u0000${vcId}`;
-    const p = invLivePendingOf(key, b.batch, chunks, Date.now());
+    const key = `${agent}\u0000${vcId}\u0000${b.batch}`;
+    // 마지막 조각인데 이 묶음을 처음 본다(앞 조각이 없다 — 중앙 재시작 · 만료) — 완성할 수 없다. 409 로 알려 엣지가 '보냄' 으로 세지 않게(3회차 N3)
+    if (chunks > 1 && chunk === chunks - 1 && !INV_LIVE_PENDING.has(key)) return res.status(409).json({ ok: false, code: 'incomplete', reason: '앞 조각을 받지 못해 이 묶음을 완성할 수 없습니다(중앙 재시작 등) — 처음부터 다시 보내세요.' });
+    const p = invLivePendingOf(key, chunks, Date.now());
     if (!p.got.has(chunk)) {
       p.got.add(chunk);
-      for (const [k, v] of details) { if (p.details.size >= LIVE_ITEMS_MAX && !p.details.has(k)) { p.dropped.over += 1; continue; } p.details.set(k, v); }
+      let add = 0;
+      for (const [k, v] of details) {
+        if (p.details.size >= LIVE_ITEMS_MAX && !p.details.has(k)) { p.dropped.over += 1; continue; }
+        const nb = liveEntryBytes(v);
+        if (_invLivePendingBytes + add + nb > INV_LIVE_PENDING_BYTES) {
+          // 크기 상한 — 다른(가장 오래된) 묶음을 버려 자리를 만든다. 이 묶음 하나로도 넘으면 이 묶음을 버리고 413
+          const victim = [...INV_LIVE_PENDING.keys()].find((x) => x !== key);
+          if (victim) { invLiveDrop(victim); }
+          if (_invLivePendingBytes + add + nb > INV_LIVE_PENDING_BYTES) {
+            p.bytes += add; _invLivePendingBytes += add; invLiveDrop(key);
+            return res.status(413).json({ ok: false, code: 'too-large', reason: '모으는 실시간 칸이 중앙 메모리 상한을 넘었습니다 — 받지 않았습니다.' });
+          }
+        }
+        p.details.set(k, v); add += nb;
+      }
+      p.bytes += add; _invLivePendingBytes += add;
       for (const k of ['notVm', 'bad', 'over']) p.dropped[k] += dropped[k] || 0;
     }
-    if (p.got.size < chunks) return res.json({ ok: true, partial: true, vcenterId: vcId, received: p.got.size, chunks });
-    INV_LIVE_PENDING.delete(key);
+    if (p.got.size < chunks) {
+      // 마지막 조각까지 보냈는데 덜 모였다(중간 조각이 사라짐) — 409(엣지가 실패로 센다)
+      if (chunk === chunks - 1) { invLiveDrop(key); return res.status(409).json({ ok: false, code: 'incomplete', reason: `조각 ${p.got.size}/${chunks} 만 받았습니다 — 처음부터 다시 보내세요.` }); }
+      return res.json({ ok: true, partial: true, vcenterId: vcId, received: p.got.size, chunks });
+    }
     details = p.details; dropped = p.dropped;
+    invLiveDrop(key);
   }
   if (!details.size) return res.status(400).json({ ok: false, reason: '받을 실시간 칸이 없습니다(중앙 스냅샷의 그 vCenter VM 과 맞는 항목 없음).', dropped });
   const { acceptEdgeLive } = await import('../invarchive/service.js');

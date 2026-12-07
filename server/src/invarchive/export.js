@@ -163,7 +163,7 @@ export async function buildOfflineZip({ items, files = DEFAULT_FILES, edition = 
       const ctx = await ctxOf(vcId, name, snap, now, archived, { live: !archived && cl?.mode === 'query', liveEdge });
       const vc = ctx.vcs.find((v) => String(v.id) === vcId) || { id: vcId, name };
       // 자료 시점 칸(반증 L4 — 지금 서빙 중인 마지막 값을 '지금 값' 이라 적지 않는다)
-      const asOfCell = archived ? `${stamp(archived.at)} 보관` : row.fresh ? `지금 값 ${stamp(row.at)}` : `마지막 값 ${stamp(row.at)} · 지금 값 아님`;
+      const asOfCell = archived ? `${stamp(archived.at)} 보관` : row.fresh ? `지금 값 ${stamp(row.at)}${liveEdge ? ` · 실시간 칸은 ${stamp(liveEdge.at)} 엣지 조회분` : ''}` : `마지막 값 ${stamp(row.at)} · 지금 값 아님`;
       const tail = archived ? `_보관본_${fileStampOf(archived.at)}` : '';
       const put = (key, r) => {
         if (!r?.buffer) { row.note.push(`${FILE_TEXT[key]} — ${r?.note || '만들지 못함'}`); return; }

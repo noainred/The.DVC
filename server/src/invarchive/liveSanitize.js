@@ -24,6 +24,20 @@ const num = (v) => {
 const bool = (v) => (typeof v === 'boolean' ? v : null);
 const arr = (v, max) => (Array.isArray(v) ? v.slice(0, max) : null);
 
+/**
+ * 정제된 칸 하나의 대략 크기(바이트 — 글자 수 + 칸마다 고정 비용). 중앙이 조각을 모을 때 메모리 상한을 재는 데 쓴다(반증 3회차 N5 — 대기 묶음에 바이트 상한이 없었다).
+ * 정확한 직렬화 크기가 아니라 상한 판정용 추정이다(JSON.stringify 를 다시 돌리지 않는다 — 요청 경로).
+ */
+export function liveEntryBytes(v) {
+  if (!v) return 0;
+  let n = 64;
+  for (const val of Object.values(v.props || {})) n += 24 + (typeof val === 'string' ? val.length : 8);
+  for (const x of v.nics || []) n += 48 + (x.label?.length || 0) + (x.type?.length || 0) + (x.mac?.length || 0) + (x.network?.length || 0);
+  for (const x of v.disks || []) n += 64 + (x.label?.length || 0) + (x.mode?.length || 0) + (x.datastore?.length || 0) + (x.fileName?.length || 0);
+  for (const x of v.guest || []) n += 48 + (x.path?.length || 0) + (x.fs?.length || 0);
+  return n;
+}
+
 /** VM 하나의 실시간 칸 — 모르는 필드는 버린다. 형식이 틀리면 null(그 VM 은 빼고 센다). */
 export function sanitizeLiveEntry(x) {
   if (!x || typeof x !== 'object' || Array.isArray(x)) return null;
