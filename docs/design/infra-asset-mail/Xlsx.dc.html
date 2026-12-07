@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>첨부 엑셀 시트 구성</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+KR:wght@400;500;700&amp;display=swap">
+<style>
+body{margin:0;background:#0a0e17}
+a{color:#1d4ed8}a:hover{color:#1e40af}
+button{font-family:inherit}
+.hc{background:#1f3a5f;color:#fff;font-weight:600;font-size:12px;padding:7px 8px;border-right:1px solid #35527a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cc{font-size:12px;padding:6px 8px;border-right:1px solid #e5e7eb;border-bottom:1px solid #e5e7eb;color:#111827;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+</style>
+</helmet>
+<div style="width: 1400px; height: 760px; box-sizing: border-box; background: #0a0e17; color: #e6edf6; font-family: Inter, 'Noto Sans KR', system-ui, sans-serif; font-size: 13px; padding: 24px 28px; display: flex; flex-direction: column; gap: 12px;">
+  <div style="display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap;">
+    <h1 style="margin: 0; font-size: 19px; font-weight: 700;">infra-assets_poland_20261207.xlsx</h1>
+    <span style="font-size: 12px; color: #9fb0c9;">법인마다 파일 1개 · 아래 시트 탭을 누르면 그 시트의 열이 보입니다 · 예시 값</span>
+  </div>
+  <div style="flex: 1; min-height: 0; display: flex; flex-direction: column; background: #fff; border-radius: 10px; overflow: hidden; color: #111827;">
+    <div style="padding: 10px 14px; background: #f3f4f6; border-bottom: 1px solid #d1d5db; font-size: 12.5px; color: #374151; line-height: 1.6;">
+      <b style="color: #111827;">{{ cur.name }}</b> — {{ cur.note }}
+    </div>
+    <div style="flex: 1; min-height: 0; overflow: auto;">
+      <div style="display: grid; grid-template-columns: {{ cur.tpl }}; min-width: 100%; width: max-content;">
+        <sc-for list="{{ cur.head }}" as="c" hint-placeholder-count="8"><div class="hc">{{ c.v }}</div></sc-for>
+        <sc-for list="{{ cur.cells }}" as="c" hint-placeholder-count="24"><div class="cc">{{ c.v }}</div></sc-for>
+      </div>
+    </div>
+    <div style="flex: none; display: flex; gap: 2px; padding: 6px 8px 0; background: #e5e7eb; border-top: 1px solid #d1d5db; overflow-x: auto;">
+      <sc-for list="{{ tabs }}" as="t" hint-placeholder-count="7">
+        <button onClick="{{ t.pick }}" style="{{ t.style }}">{{ t.name }}</button>
+      </sc-for>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1400,"height":760}}'>
+class Component extends DCLogic {
+renderVals() {
+  const S = [
+    { name: '요약', note: '시트마다 줄 수 · 출처 도구 · 값을 읽은 시각 · 못 읽었으면 그 사유. 못 읽은 자료는 시트를 만들지 않고 여기에만 적는다.',
+      head: ['시트', '줄 수', '출처 도구', '값을 읽은 시각', '상태', '비고'],
+      rows: [['VM', '214', 'VM 전체 정보 내보내기', '2026-12-07 07:58', '정상', '지난주 211'], ['가상화 호스트', '18', '통합 서버 인벤토리 + 서버 분석', '2026-12-07 07:58', '정상', ''], ['베어메탈', '6', '통합 서버 인벤토리 + 서버 분석', '2026-12-07 06:10', '정상', ''], ['물리 서버 전체', '25', '서버 분석', '2026-12-07 06:10', '정상', '미분류 1'], ['IP 스캔', '412', 'IP관리 › 스캔', '2026-12-06 23:30', '정상', '대장에 없는 IP 7'], ['IP 대장', '1,016', 'IP관리 › 대역별 대장', '2026-12-07 07:40', '정상', '대역 4개']] },
+    { name: 'VM', note: '‘VM 전체 정보 내보내기’ 의 열 그대로(설정에서 고른 저장값). 한 줄 = VM 1대. 머리글 고정 · 자동 필터.',
+      head: ['VM', '전원', '호스트', '클러스터', 'vCPU', '메모리 GB', 'IP', 'MAC', 'DNS 이름', '디스크 1 GB', '디스크 2 GB', '게스트 OS', 'Tools', '스냅샷', 'UUID', '태그'],
+      rows: [['pl-app-031', '켜짐', 'pl-esx-04', 'PL-PROD', '8', '32', '10.48.12.31', '00:50:56:aa:01:1f', 'pl-app-031.example.com', '100', '500', 'Rocky Linux 9', '12.3.5', '0', '4215…9f', 'svc=app'], ['pl-db-009', '켜짐', 'pl-esx-07', 'PL-PROD', '16', '128', '10.48.14.9', '00:50:56:aa:02:09', 'pl-db-009.example.com', '100', '2,000', 'Rocky Linux 9', '12.3.5', '1', '4215…2c', 'svc=db'], ['pl-old-test', '꺼짐', 'pl-esx-02', 'PL-DEV', '2', '4', '—', '00:50:56:aa:00:7b', '—', '40', '—', 'Windows Server 2019', '—', '0', '4215…a1', '—']] },
+    { name: '가상화 호스트', note: '‘통합 서버 인벤토리’ 가 가상화 호스트로 분류한 서버에 ‘서버 분석’ 의 하드웨어 값을 붙인다. iDRAC 값이 없는 칸은 ‘—’.',
+      head: ['호스트', 'vCenter', '클러스터', '모델', '서비스태그', 'CPU 모델', '소켓×코어', '메모리 GB', 'ESXi 버전', 'iDRAC 주소', '전력 W'],
+      rows: [['pl-esx-04', 'vcenter-eu-central-01', 'PL-PROD', 'PowerEdge R750', 'ABC1234', 'Xeon Gold 6338', '2×32', '1,024', '8.0 U3', '10.48.0.104', '412'], ['pl-esx-07', 'vcenter-eu-central-01', 'PL-PROD', 'PowerEdge R760', 'ABC1299', 'Xeon Gold 6430', '2×32', '1,024', '8.0 U3', '10.48.0.107', '455'], ['pl-esx-02', 'vcenter-eu-central-01', 'PL-DEV', 'PowerEdge R740', 'ABC0777', 'Xeon Gold 6248', '2×20', '512', '8.0 U2', '—', '—']] },
+    { name: '베어메탈', note: '‘통합 서버 인벤토리’ 가 베어메탈로 분류한 서버(자동 · 수동 예외 포함). ‘법인 출처’ 는 그 서버를 이 법인으로 본 근거.',
+      head: ['서버', '모델', '서비스태그', '법인 출처', '수집원', 'CPU 모델', '소켓×코어', '메모리 GB', 'iDRAC 주소', '전력 W'],
+      rows: [['pl-bm-gpu-01', 'PowerEdge XE9680', 'XYZ5001', '스캔 대역', 'iDRAC', 'Xeon Platinum 8468', '2×48', '2,048', '10.48.0.201', '3,120'], ['pl-bm-nas-01', 'PowerEdge R740xd', 'XYZ4410', '수동 지정', 'iDRAC', 'Xeon Silver 4214', '2×12', '256', '10.48.0.210', '298']] },
+    { name: '물리 서버 전체', note: 'iDRAC 로 본 이 법인의 모든 서버. ‘구분’ 열로 가상화 호스트 · 베어메탈 · 미분류를 나눈다(위 두 시트의 합 + 미분류).',
+      head: ['구분', '서버', '모델', '서비스태그', 'CPU 모델', '소켓×코어', '메모리 GB', '디스크 수', 'NIC', 'GPU', 'BIOS', 'iDRAC 펌웨어', 'iDRAC 주소'],
+      rows: [['가상화 호스트', 'pl-esx-04', 'PowerEdge R750', 'ABC1234', 'Xeon Gold 6338', '2×32', '1,024', '8', '25GbE ×4', '—', '1.12.1', '7.10.30', '10.48.0.104'], ['베어메탈', 'pl-bm-gpu-01', 'PowerEdge XE9680', 'XYZ5001', 'Xeon Platinum 8468', '2×48', '2,048', '10', '100GbE ×2', 'H100 ×8', '2.1.4', '7.10.30', '10.48.0.201'], ['미분류', '(이름 못 읽음)', 'PowerEdge R650', 'QRS8802', 'Xeon Gold 6326', '2×16', '256', '4', '10GbE ×4', '—', '1.9.2', '7.00.60', '10.48.0.233']] },
+    { name: 'IP 스캔', note: 'IP관리 › 스캔 결과의 열(지금의 스캔 보고 CSV 와 같음)에 ‘대장’ 열 하나를 더한다 — 대장에 없는 주소를 바로 찾게.',
+      head: ['IP', '호스트명', '상태', '열린 포트', '서비스', '처음 관측', '마지막 관측', '수집 엣지', '대장'],
+      rows: [['10.48.12.31', 'pl-app-031', '응답', '22, 443', 'ssh, https', '2026-12-03', '2026-12-06', 'edge-pl', '있음'], ['10.48.12.77', '—', '응답', '3389', 'rdp', '2026-12-05', '2026-12-06', 'edge-pl', '없음'], ['10.48.14.9', 'pl-db-009', '응답', '22, 5432', 'ssh, postgres', '2026-12-04', '2026-12-06', 'edge-pl', '있음']] },
+    { name: 'IP 대장', note: '지금의 IP관리 엑셀 내보내기와 같은 열. 대역마다 표가 이어진다. (열 이름은 구현 때 현재 엑셀에서 그대로 가져온다 — 아래는 예시)',
+      head: ['대역', 'IP', '상태', '사용처', '호스트명', 'MAC', '메모', '출처'],
+      rows: [['10.48.12.0/24', '10.48.12.31', '사용', 'VM pl-app-031', 'pl-app-031', '00:50:56:aa:01:1f', '', 'vCenter'], ['10.48.12.0/24', '10.48.12.32', '사용', 'VM pl-app-032', 'pl-app-032', '00:50:56:aa:01:20', '', 'vCenter'], ['10.48.12.0/24', '10.48.12.200', '예약', '—', '—', '—', '프린터용 예약', '수동']] },
+  ];
+  const i = this.state?.i ?? 0;
+  const s = S[i];
+  const cur = { name: s.name, note: s.note, tpl: 'repeat(' + s.head.length + ', minmax(110px, 1fr))',
+    head: s.head.map((v) => ({ v })), cells: s.rows.flat().map((v) => ({ v: v === '' ? ' ' : v })) };
+  const tabs = S.map((x, k) => ({ name: x.name, pick: () => this.setState({ i: k }),
+    style: 'min-height:44px;padding:0 16px;border:1px solid #d1d5db;border-bottom:none;border-radius:6px 6px 0 0;font-size:12.5px;font-weight:600;white-space:nowrap;' + (k === i ? 'background:#fff;color:#111827;' : 'background:#d1d5db;color:#374151;') }));
+  return { cur, tabs };
+}
+}
+</script>
+</body>
+</html>

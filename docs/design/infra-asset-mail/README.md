@@ -1,0 +1,32 @@
+# 설계: 법인 인프라 자산 주간 메일
+
+작성 2026-12-07 · 상태 **시안(컨펌 대기 — 구현 전)** · 시안 캔버스: https://claude.ai/artifact/5BhKqQnrtCzQEioFS73KmT
+(아트보드 3장 — 이 폴더의 `*.dc.html` 이 같은 내용의 레퍼런스. 법인명·수치·주소는 가상이고 색은 `web/src/styles.css` `:root` 토큰.)
+
+## 1. 요구 (사용자 요청 2026-12-07)
+
+- "각각의 법인별 모든 VM/가상화 호스트/베어메탈 서버/모든 물리서버/IP 사용 스켄 자료/IP 대장의 가장 상세한 리스트를 보는 기능이 특수기능의 어떤 기능인지 확인하고,
+  그 기능을 사용해서 매주 1회 지정한 사용자들에게 전체 법인의 인프라 담당자에게 메일로 보내는 기능 만들어줘 시안 보여줘"
+- 추가: "엑셀로 보내는데, 법인별로 1개의 파일에 모든 정보를 넣어서 sheet 별로 구분해줘, 엑셀 시안도 보여줘"
+
+## 2. 자료별 출처 도구(코드 근거)
+
+| 자료 | 도구(키) | 근거 |
+|---|---|---|
+| 모든 VM | VM 전체 정보 내보내기(`vm-export`) | `server/src/routes/api/vmExport.js` — 항목 선택·CSV·xlsx |
+| 가상화 호스트 · 베어메탈 | 통합 서버 인벤토리(`fleet`) | `server/src/routes/insights.js:167` · 화면 CSV 는 7열뿐(`FleetInventory.jsx:169`) — 상세 사양은 서버 분석 값을 붙인다 |
+| 모든 물리 서버 | 서버 분석(`serveranalysis`, 관리자) | iDRAC 수집 하드웨어 |
+| IP 스캔 | IP관리(`ipam`) › 스캔 | `server/src/routes/api/ipamExport.js:234` `scan-report.csv` 8열 |
+| IP 대장 | IP관리(`ipam`) › 대역별 대장 | `ipamExport.js:484` `ipam.xlsx` |
+
+## 3. 시안
+
+- ① `Main.dc.html` — 설정 화면(일정 · 담을 자료 · 받는 사람(전체 수신자 / 법인 담당자) · 최근 발송 · 보안·크기)
+- ② `Mail.dc.html` — 법인 담당자가 받는 메일 본문(수 6칸 · 지난주와 달라진 것 · 시트 목록 · 못 읽은 자료)
+- ③ `Xlsx.dc.html` — 법인당 엑셀 1개, 시트 7장(요약 · VM · 가상화 호스트 · 베어메탈 · 물리 서버 전체 · IP 스캔 · IP 대장)
+
+## 4. 재사용할 것 · 확인이 남은 것
+
+- 일정·받는 사람 규칙은 `isidu/digestRules.planDigestTick` · `isidu/mailRules.js`(스토리지 사용량 메일 `storage/usageMailRules.js` 와 같은 방식), 발송은 `mail/service.js sendPortalMail`(첨부 지원) + `mail/kinds.js` 에 종류 추가.
+- 확인 남음: IP 스캔 결과는 vCenter 귀속이 없다(`ipamExport.js:236` 주석) — 법인별로 나누는 기준(스캔 대역의 법인 지정)을 구현 전에 확인할 것.
+  IP 대장 시트의 열 이름은 현재 `ipam.xlsx` 에서 그대로 가져온다(시안의 열은 예시). 법인 담당자 주소 등록부는 새로 만든다(`datacenters.json` 에 담당자 필드 없음).
