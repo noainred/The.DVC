@@ -221,13 +221,13 @@ export default function AssetMailTool() {
               {shown.map(({ c, i }) => (
                 <tr key={c.id || `new-${i}`}>
                   <td data-sort={c.scope}>
-                    <Select className="select" value={c.scope} sort={false} onChange={(e) => setContact(i, { scope: e.target.value, corpId: e.target.value === 'corp' ? (c.corpId || data.corps[0]?.id || '') : '' })} aria-label="묶음" style={{ width: 104 }}>
+                    <Select className="select" value={c.scope} sort={false} onChange={(e) => setContact(i, { scope: e.target.value, corpId: e.target.value === 'corp' ? (c.corpId || data.corps[0]?.id || '') : '' })} aria-label="묶음" style={{ width: 104, minWidth: 0 }}>
                       <option value="corp">법인</option><option value="all">전체 법인</option>
                     </Select>
                   </td>
                   <td data-sort={corpName.get(c.corpId) || ''} style={{ minWidth: 0 }}>
                     {c.scope === 'corp' ? (
-                      <Select className="select" value={c.corpId} onChange={(e) => setContact(i, { corpId: e.target.value })} aria-label="법인" style={{ width: 190, maxWidth: '100%' }}>
+                      <Select className="select" value={c.corpId} onChange={(e) => setContact(i, { corpId: e.target.value })} aria-label="법인" style={{ width: 180, minWidth: 0, maxWidth: '100%' }}>
                         {!corpIds.has(c.corpId) && <option value={c.corpId}>{c.corpId ? `(지금 없음) ${c.corpId}` : '법인을 고르세요'}</option>}
                         {corpOptions}
                       </Select>
@@ -235,16 +235,16 @@ export default function AssetMailTool() {
                   </td>
                   <td data-sort={c.name}><input className="input" value={c.name} maxLength={data.limits?.name || 60} onChange={(e) => setContact(i, { name: e.target.value })} aria-label="이름" style={{ width: 110, minWidth: 0 }} /></td>
                   <td data-sort={c.email}>
-                    <input className="input" value={c.email} onChange={(e) => setContact(i, { email: e.target.value })} aria-label="메일" style={{ width: 200, minWidth: 0 }} />
+                    <input className="input" value={c.email} onChange={(e) => setContact(i, { email: e.target.value })} aria-label="메일" style={{ width: 190, minWidth: 0 }} />
                     {issues[i] && <div style={{ fontSize: 11, color: /지금 없는/.test(issues[i]) ? 'var(--amber)' : 'var(--red)' }}>{issues[i]}</div>}
                   </td>
                   <td data-sort={c.role}>
-                    <Select className="select" value={c.role} sort={false} onChange={(e) => setContact(i, { role: e.target.value })} aria-label="역할" style={{ width: 84 }}>
+                    <Select className="select" value={c.role} sort={false} onChange={(e) => setContact(i, { role: e.target.value })} aria-label="역할" style={{ width: 92, minWidth: 0 }}>
                       {Object.entries(ROLE_TEXT).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
                     </Select>
                   </td>
                   <td data-sort={c.edition}>
-                    <Select className="select" value={c.edition} sort={false} onChange={(e) => setContact(i, { edition: e.target.value })} aria-label="판본" style={{ width: 84 }}>
+                    <Select className="select" value={c.edition} sort={false} onChange={(e) => setContact(i, { edition: e.target.value })} aria-label="판본" style={{ width: 92, minWidth: 0 }}>
                       {Object.entries(EDITION_TEXT).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
                     </Select>
                   </td>
