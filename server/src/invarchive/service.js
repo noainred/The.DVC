@@ -23,14 +23,15 @@ import { isMockVcenter } from '../mock/generator.js';
 import { unreadVcenterReasons } from '../metrics/unreadVcenters.js';
 import { inventoryUnreadReason } from '../vmtrack/diff.js';
 import { vcCollectedAtOf } from '../publicapi/time.js';
-import { DEFAULTS, LIMITS, INBOX_MAX_AGE_MS, normalizeSettings, vcStateOf, dropOf, dailySlotOf, prunePlan } from './rules.js';
-import { index, indexError, saveIndex, vcEntry, writeGen, copyGen, deleteGen, readInbox, writeInbox, sweepOnce, allGens } from './store.js';
+import { DEFAULTS, LIMITS, INBOX_MAX_AGE_MS, FAIL_COOLDOWN_MS, normalizeSettings, vcStateOf, dropOf, dailySlotOf, prunePlan, safeErrText } from './rules.js';
+import { index, indexError, saveIndex, vcEntry, storeSlice, copySlice, removeSlice, readInbox, writeInbox, ensureIndex, allGens, nearestDailyWithLive } from './store.js';
 
 const FILE = () => path.join(config.configDir, 'inv-archive.json');   // ⚠ 리터럴 형태 유지(설정 파일 문서 생성기가 읽는다)
 const TICK_MS = 60_000;
 const PRUNE_EVERY = 60;   // 틱 60번(약 1시간)마다 보존 — 기동 첫 틱에는 하지 않는다
 const isEdge = () => !!(config.agent?.centralUrl && config.agent?.centralToken);
-const errText = (e) => String(e?.message || e || '').slice(0, 300);
+const errText = safeErrText;   // 서버 파일 경로를 뺀 문구(화면 · 감사 · 00 읽는법에 경로를 싣지 않는다 — 반증 M7 · L6)
+const CLOCK_TOL_MS = 5 * 60_000;
 
 /* ── 설정(공용 로더) ─────────────────────────────────────────────────── */
 const confirmDefaults = () => { atomicWriteFileSync(FILE(), JSON.stringify({ ...DEFAULTS }, null, 2), { mode: 0o600 }); _cfg = null; _file.saved(); };
@@ -71,6 +72,7 @@ let _lastError = null;    // { at, message }
 let _lastPrune = null;    // { at, removed, totalBytes, keptBytes, overCap }
 let _daily = null;        // 진행 중인 일 세대 { slot, startedAt, done, total, current }
 let _lastDaily = null;    // { slot, at, wrote, live, failed }
+const _dailyBackoff = new Map();   // vcId → { until, n } — 일 세대 쓰기가 실패한 vCenter 를 틱마다 다시 조회(로그인)하지 않게(반증 M9)
 
 /** 이 tick 에 쓸 vCenter 묶음 — 한 번 훑어 vCenter 별로 모은다(O(N)). */
 function groupOf(snap) {
@@ -93,10 +95,10 @@ export async function archiveTick(now = Date.now(), { snap: snapIn = null } = {}
   _ticking = true;
   try {
     if (archiveLoadError()) return note(now, { action: 'unreadable' });
+    // 색인 확보 · 기동 정리(재구성 · 편입)는 보관을 끈 동안에도 먼저 — 그사이 엣지 수신 · 삭제가 반쪽 색인을 저장하지 않게(반증 H2)
+    if (!(await ensureIndex())) return note(now, { action: 'index-unreadable' });
     const s = loadArchiveSettings();
     if (!s.enabled) return note(now, { action: 'off' });
-    if (!index()) return note(now, { action: 'index-unreadable' });
-    await sweepOnce();
     const snap = snapIn || store.get();
     if (!snap || snap.initial === true || !Array.isArray(snap.vcenters)) return note(now, { action: 'initial' });
     const grp = groupOf(snap);
@@ -119,22 +121,43 @@ export async function archiveTick(now = Date.now(), { snap: snapIn = null } = {}
         if (st.state === 'fresh') {
           e.state = 'fresh'; e.freshAt = st.at ?? now; e.downAt = null; e.removedAt = null;
           const cur = { vms: g.vms.length, hosts: g.hosts.length };
-          if (!latest || now - (latest.savedAt || 0) >= s.latestIntervalMin * 60_000) {
+          // 시계가 튄 흔적(보관 시각이 지금보다 미래)은 '방금 썼다' 로 보지 않는다(반증 L1 — 1년 앞 틱 한 번 뒤 보관이 조용히 멈췄다)
+          const latestAt = latest && (latest.savedAt || 0) <= now + CLOCK_TOL_MS ? (latest.savedAt || 0) : -Infinity;
+          if (!latest || now - latestAt >= s.latestIntervalMin * 60_000) {
             const d = latest ? dropOf(latest, cur, s.dropPct) : null;
-            if (d) { await copyGen(id, latest, 'drop', { now, drop: d }); drop += 1; console.warn(`[inv-archive] ${vc.name || id}: VM ${d.vmsFrom}→${d.vmsTo} · 호스트 ${d.hostsFrom}→${d.hostsTo} — 급변 직전 세대를 굳혔습니다`); }
-            await writeGen({ vcId: id, name: vc.name || id, kind: 'latest', at: st.at, src: srcOf(vc), slice: { vcenter: vc, ...g }, now });
+            if (d) {
+              // 급변 직전 — 앞 최근본을 굳힌다(그 데이터 시각 이전의 일 세대 조회분도 함께 — 반증 H1 · M3). 굳히지 못해도 최근본은 쓴다(반증 L2).
+              try { await copySlice(id, latest, 'drop', { now, drop: d, liveFrom: nearestDailyWithLive(id, latest.at) }); drop += 1; }
+              catch (err) { _lastError = { at: now, message: `${vc.name || id}: 급변 직전을 굳히지 못함 — ${errText(err)}` }; }
+              console.warn(`[inv-archive] ${vc.name || id}: VM ${d.vmsFrom}→${d.vmsTo} · 호스트 ${d.hostsFrom}→${d.hostsTo} — 급변 직전 세대를 굳혔습니다`);
+            }
+            await storeSlice({ vcId: id, name: vc.name || id, kind: 'latest', at: st.at, src: srcOf(vc), slice: { vcenter: vc, ...g }, now });
             wrote += 1;
           }
-          if (slot != null && !((e.dailySlotDone ?? -Infinity) >= slot)) dailyDue.push(id);
-        } else if (e.state === 'fresh' || (e.state == null && latest)) {
-          // 정상 → 끊김(또는 재시작 뒤 처음 본 끊김 · 색인을 다시 세움) — 마지막 정상 값을 '장애 직전' 으로 굳힌다.
-          //   지금 서빙 중인 마지막 값(lastGood · 엣지 이월)이 최근본보다 새것이면 그것을, 아니면 최근본을 복사한다.
-          if (st.state === 'old' && st.at != null && (!latest || st.at > (latest.at ?? -Infinity))) {
-            await writeGen({ vcId: id, name: vc.name || id, kind: 'fail', at: st.at, src: srcOf(vc), slice: { vcenter: vc, ...g }, now });
-            fail += 1;
-          } else if (latest) { await copyGen(id, latest, 'fail', { now }); fail += 1; }
-          e.state = 'down'; e.downAt = now;
-        } else if (e.state == null) { e.state = 'down'; e.downAt = now; }
+          const done = (e.dailySlotDone ?? -Infinity) <= now + CLOCK_TOL_MS ? (e.dailySlotDone ?? -Infinity) : -Infinity;
+          const back = _dailyBackoff.get(id);
+          if (slot != null && !(done >= slot) && !(back && back.until > now)) dailyDue.push(id);
+        } else {
+          // 등록 해제됐다가 다시 등록된 vCenter(끊긴 채) — '등록 해제' 표지를 거둔다(반증 M5)
+          if (e.state === 'removed') { e.state = 'down'; e.removedAt = null; }
+          if (e.state === 'fresh' || (e.state == null && latest)) {
+            // 정상 → 끊김(또는 재시작 뒤 처음 본 끊김 · 색인을 다시 세움) — 마지막 정상 값을 '장애 직전' 으로 굳힌다.
+            //   지금 서빙 중인 마지막 값(lastGood · 엣지 이월)이 최근본보다 새것이면 그것을, 아니면 최근본을 복사한다.
+            //   같은 값(데이터 시각)을 이미 굳혔거나, 마지막 장애 직전에서 FAIL_COOLDOWN_MS 안이면 새로 굳히지 않는다(반증 M1 — 깜빡임마다 쌓였다 ·
+            //   첫 장애 직전이 가장 값지다).
+            const cand = st.state === 'old' && st.at != null && (!latest || st.at > (latest.at ?? -Infinity)) ? 'slice' : latest ? 'copy' : null;
+            const candAt = cand === 'slice' ? st.at : latest?.at ?? null;
+            const lastFail = e.gens.filter((x) => x.kind === 'fail').sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0))[0] || null;
+            const dup = lastFail && ((candAt != null && (lastFail.at ?? -Infinity) >= candAt) || (now - (lastFail.savedAt || 0) < FAIL_COOLDOWN_MS && (lastFail.savedAt || 0) <= now + CLOCK_TOL_MS));
+            if (cand && !dup) {
+              const liveFrom = nearestDailyWithLive(id, candAt);
+              if (cand === 'slice') await storeSlice({ vcId: id, name: vc.name || id, kind: 'fail', at: st.at, src: srcOf(vc), slice: { vcenter: vc, ...g }, liveFrom, now });
+              else await copySlice(id, latest, 'fail', { now, liveFrom });
+              fail += 1;
+            }
+            e.state = 'down'; e.downAt = now;
+          } else if (e.state == null) { e.state = 'down'; e.downAt = now; }
+        }
       } catch (err) {
         _lastError = { at: now, message: `${vc.name || id}: ${errText(err)}` };
         console.warn(`[inv-archive] ${vc.name || id} 보관 실패: ${errText(err)}`);
@@ -161,7 +184,7 @@ export async function pruneNow(now = Date.now(), s = loadArchiveSettings()) {
   if (!index()) return null;
   const plan = prunePlan(allGens(), now, s);
   let removed = 0;
-  for (const r of plan.remove) { try { if (await deleteGen(r.vcId, r.id)) removed += 1; } catch (e) { console.warn(`[inv-archive] 세대 정리 실패: ${errText(e)}`); } }
+  for (const r of plan.remove) { try { if (await removeSlice(r.vcId, r.id)) removed += 1; } catch (e) { console.warn(`[inv-archive] 세대 정리 실패: ${errText(e)}`); } }
   _lastPrune = { at: now, removed, totalBytes: plan.totalBytes, keptBytes: plan.keptBytes, overCap: plan.overCap };
   if (plan.overCap) console.warn(`[inv-archive] 보관 크기가 상한(${s.maxMB}MB)을 넘습니다 — 장애 직전 · 급변 직전 세대와 vCenter 마다 마지막 한 벌은 지우지 않습니다(설정에서 상한 · 보존을 조정하세요).`);
   return _lastPrune;
@@ -204,14 +227,21 @@ export async function runDaily(slot, ids, s = loadArchiveSettings()) {
           else liveWhy = L?.enrichBlocked ? 'blocked' : 'failed';   // 사유 원문(주소 · 오류 문구)은 색인에 싣지 않는다
         }
       }
-      const snap2 = store.get();   // 실시간 조회에 걸린 시간만큼 새 값으로(같은 vCenter 가 아직 정상일 때)
-      const vc2 = (snap2.vcenters || []).find((v) => String(v?.id) === id) || vc;
+      // 실시간 조회에 걸린 시간만큼 새 값으로 — 단 그사이 끊겼으면 쓰지 않는다(반증 M2 — 0 대 일 세대를 '지금 읽은 값' 으로 썼다)
+      const snap2 = store.get();
+      const vc2 = (snap2.vcenters || []).find((v) => String(v?.id) === id);
       const g2 = groupOf(snap2).of(id);
-      await writeGen({ vcId: id, name: vc2.name || id, kind: 'daily', at: vcCollectedAtOf(vc2, snap2), src: srcOf(vc2), slice: { vcenter: vc2, ...g2 }, live: liveIn, liveWhy: liveIn ? '' : liveWhy });
+      const why2 = unreadVcenterReasons(snap2);
+      const st2 = vc2 ? vcStateOf(vc2, g2.vms.length, { unreadWhy: (x) => why2.get(String(x.id)) || null, unreadReason: inventoryUnreadReason, collectedAt: (x) => vcCollectedAtOf(x, snap2) }) : { state: 'none' };
+      if (st2.state !== 'fresh') { if (_daily) _daily.done += 1; continue; }
+      await storeSlice({ vcId: id, name: vc2.name || id, kind: 'daily', at: st2.at, src: srcOf(vc2), slice: { vcenter: vc2, ...g2 }, live: liveIn, liveWhy: liveIn ? '' : liveWhy });
       e.dailySlotDone = slot; saveIndex();
+      _dailyBackoff.delete(id);
       wrote += 1; if (liveIn) live += 1;
     } catch (err) {
       failed += 1;
+      const n = (_dailyBackoff.get(id)?.n || 0) + 1;
+      _dailyBackoff.set(id, { n, until: Date.now() + Math.min(6 * 3_600_000, 15 * 60_000 * 2 ** (n - 1)) });   // 15분 → 30분 → … 6시간(그동안 다시 조회하지 않는다)
       _lastError = { at: Date.now(), message: `일 세대 ${vc.name || id}: ${errText(err)}` };
       console.warn(`[inv-archive] 일 세대 ${vc.name || id} 실패: ${errText(err)}`);
     }
@@ -223,19 +253,20 @@ export async function runDaily(slot, ids, s = loadArchiveSettings()) {
 
 /* ── 엣지가 올린 실시간 칸 받기(중앙 라우트가 신뢰 경계를 본 뒤 부른다) ───────── */
 export async function acceptEdgeLive(vcId, name, details, { agent = '' } = {}) {
-  if (!index()) return { ok: false, status: 503, code: 'archiveUnreadable', reason: '보관 색인을 읽지 못해 받지 않았습니다(서비스 점검 참고).' };
+  if (!(await ensureIndex())) return { ok: false, status: 503, code: 'archiveUnreadable', reason: '보관 색인을 읽지 못해 받지 않았습니다(서비스 점검 참고).' };
   const r = await writeInbox(String(vcId), name, details, { at: Date.now(), agent });   // 시각은 중앙 수신 시각(엣지 시계를 믿지 않는다)
   return { ok: true, vms: r.vms };
 }
 
 /* ── 사람의 삭제(설정 소유자 — 라우트가 본다) ─────────────────────────────── */
-export async function deleteGenByOwner(vcId, id) { if (!index()) return { ok: false, status: 503 }; return { ok: await deleteGen(String(vcId), String(id)) }; }
+export async function deleteGenByOwner(vcId, id) { if (!(await ensureIndex())) return { ok: false, status: 503 }; return { ok: await removeSlice(String(vcId), String(id)) }; }
 
 /* ── 상태(화면) ──────────────────────────────────────────────────────── */
 /**
  * 보관 상태(주소 없음). allowed = 범위 계정의 vCenter 집합(null = 전체). removedVisible = 등록 해제된 vCenter 를 보이는가(전체 범위 관리자만).
  */
 export function archiveStatus({ allowed = null, removedVisible = false, now = Date.now() } = {}) {
+  const scoped = !!allowed;   // 범위 계정 — 함대 전체 값(오류 문구 · 진행 중 vCenter 이름 · 사용량)을 싣지 않는다(반증 M7)
   const s = loadArchiveSettings();
   const idx = index();
   const vcs = [];
@@ -252,8 +283,10 @@ export function archiveStatus({ allowed = null, removedVisible = false, now = Da
     enabled: s.enabled, settings: s, rev: settingsRev(s), limits: LIMITS, edge: isEdge(),
     loadError: archiveLoadError() ? { readError: !!archiveLoadError().readError } : null,
     indexError: indexError() ? { at: indexError().at } : null,
-    usage: { bytes, gens, maxBytes: s.maxMB * 1_048_576, overCap: _lastPrune?.overCap === true },
-    lastTick: _lastTick, lastError: _lastError, lastPrune: _lastPrune, daily: _daily ? { ...(_daily) } : null, lastDaily: _lastDaily,
+    ...(scoped ? { scoped: true } : {
+      usage: { bytes, gens, maxBytes: s.maxMB * 1_048_576, overCap: _lastPrune?.overCap === true },
+      lastTick: _lastTick, lastError: _lastError, lastPrune: _lastPrune, daily: _daily ? { ...(_daily) } : null, lastDaily: _lastDaily,
+    }),
     nextDaily: (() => { const sl = dailySlotOf(now, s.dailyTime); return sl == null ? null : sl + 86_400_000; })(),
     vcs,
   };
@@ -265,6 +298,6 @@ export function startInvArchive() {
   _timer.unref?.();
 }
 
-export function _resetForTest() { _cfg = null; _ticking = false; _tickN = 0; _lastTick = null; _lastError = null; _lastPrune = null; _daily = null; _lastDaily = null; _file.resetRetry(); }
+export function _resetForTest() { _cfg = null; _ticking = false; _tickN = 0; _lastTick = null; _lastError = null; _lastPrune = null; _daily = null; _lastDaily = null; _dailyBackoff.clear(); _file.resetRetry(); }
 export function _setLiveForTest(fn) { _liveOf = fn || null; }
 export const _dailyState = () => _daily;

@@ -17,6 +17,12 @@ export const DROP_MIN_VMS = 10;
 export const DROP_MIN_HOSTS = 3;
 /** 엣지가 올린 실시간 칸이 일 세대에 실릴 수 있는 나이(그보다 오래되면 '엣지 보고 없음'). */
 export const INBOX_MAX_AGE_MS = 36 * 3_600_000;
+/** 장애 직전을 새로 굳히지 않는 시간(반증 M1 — 연결이 깜빡일 때마다 세대가 쌓였다). 첫 장애 직전 값이 가장 값지다(그 뒤 값은 이미 끊기기 시작한 뒤). */
+export const FAIL_COOLDOWN_MS = 6 * 3_600_000;
+/** vCenter 마다 남기는 장애 직전 · 급변 직전 세대 수의 상한(그 너머는 오래된 것부터 — 마지막 한 벌 · 보존 기간 규칙과 함께). */
+export const EVENT_MAX_PER_VC = 30;
+/** 오류 문구에서 서버 파일 경로를 뺀다(반증 M7 · L6 — 화면 · 00 읽는법 · 감사에 경로가 실렸다). */
+export const safeErrText = (e) => String(e?.message || e || '').replace(/(?:[A-Za-z]:)?(?:\/[^\s'"`,)]+)+/g, '(경로)').slice(0, 300);
 
 /** 설정 칸 — [기본, 최소, 최대]. 화면은 이 값을 응답으로 받아 그린다(숫자를 박지 않는다). */
 export const LIMITS = Object.freeze({
@@ -92,8 +98,9 @@ export function dropOf(prev, cur, pct) {
   const pv = numOrNull(prev.vms); const cv = numOrNull(cur.vms);
   const ph = numOrNull(prev.hosts); const ch = numOrNull(cur.hosts);
   const ratio = 1 - Number(pct) / 100;
-  const vmDrop = pv != null && cv != null && pv >= DROP_MIN_VMS && cv <= Math.floor(pv * ratio);
-  const hostDrop = ph != null && ch != null && ph >= DROP_MIN_HOSTS && ch <= Math.floor(ph * ratio);
+  // 0 대로 줄면 규모와 무관하게 급변이다(반증 L7 — 작은 vCenter 가 통째로 지워지면 지우기 전 값이 14일 뒤 사라졌다)
+  const vmDrop = pv != null && cv != null && ((pv >= DROP_MIN_VMS && cv <= Math.floor(pv * ratio)) || (pv >= 1 && cv === 0));
+  const hostDrop = ph != null && ch != null && ((ph >= DROP_MIN_HOSTS && ch <= Math.floor(ph * ratio)) || (ph >= 1 && ch === 0));
   return vmDrop || hostDrop ? { vmsFrom: pv, vmsTo: cv, hostsFrom: ph, hostsTo: ch } : null;
 }
 
@@ -121,13 +128,24 @@ export function prunePlan(gens, now, settings) {
   const s = { ...DEFAULTS, ...(settings || {}) };
   const list = (Array.isArray(gens) ? gens : []).filter((g) => g && g.vcId != null && g.id);
   const newest = new Map();
-  for (const g of list) { const cur = newest.get(g.vcId); if (!cur || (Number(g.savedAt) || 0) > (Number(cur.savedAt) || 0)) newest.set(g.vcId, g); }
+  const newestLiveDaily = new Map();   // 최근본이 빌려 쓰는 조회분 — vCenter 마다 실시간 칸이 있는 가장 새 일 세대(반증 H1)
+  for (const g of list) {
+    const cur = newest.get(g.vcId); if (!cur || (Number(g.savedAt) || 0) > (Number(cur.savedAt) || 0)) newest.set(g.vcId, g);
+    if (g.kind === 'daily' && g.live) { const d = newestLiveDaily.get(g.vcId); if (!d || (Number(g.savedAt) || 0) > (Number(d.savedAt) || 0)) newestLiveDaily.set(g.vcId, g); }
+  }
   const keepAge = (g) => (g.kind === 'daily' ? s.dailyKeepDays : s.eventKeepDays) * 86_400_000;
-  const protectedOf = (g) => g.kind === 'latest' || newest.get(g.vcId) === g;
+  const protectedOf = (g) => g.kind === 'latest' || newest.get(g.vcId) === g || newestLiveDaily.get(g.vcId) === g;
   const remove = []; const removed = new Set();
   for (const g of list) {
     if (protectedOf(g)) continue;
     if (now - (Number(g.savedAt) || 0) > keepAge(g)) { remove.push({ vcId: g.vcId, id: g.id, why: 'age' }); removed.add(g); }
+  }
+  // 장애 직전 · 급변 직전 개수 상한(vCenter 마다 — 반증 M1) — 오래된 것부터
+  const events = new Map();
+  for (const g of list) if (!removed.has(g) && (g.kind === 'fail' || g.kind === 'drop') && !protectedOf(g)) { if (!events.has(g.vcId)) events.set(g.vcId, []); events.get(g.vcId).push(g); }
+  for (const arr of events.values()) {
+    arr.sort((a, b) => (Number(b.savedAt) || 0) - (Number(a.savedAt) || 0));
+    for (const g of arr.slice(EVENT_MAX_PER_VC)) { remove.push({ vcId: g.vcId, id: g.id, why: 'count' }); removed.add(g); }
   }
   const totalBytes = list.reduce((n, g) => n + (Number(g.bytes) || 0), 0);
   let kept = list.filter((g) => !removed.has(g)).reduce((n, g) => n + (Number(g.bytes) || 0), 0);
@@ -143,6 +161,13 @@ export function prunePlan(gens, now, settings) {
 }
 
 /** 세대 id — 종류 · 시각(UTC 초) · 4자리 꼬리(같은 초 겹침). 파일 이름에 그대로 쓰므로 [a-z0-9-] 만. */
+/** 세대 id 에 적힌 시각(UTC 초 — genIdOf 의 역) — 색인을 다시 세울 때 복사한 세대의 보관 시각. 못 읽으면 null. */
+export function genIdTime(id) {
+  const m = /^[a-z]+-(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})-/.exec(String(id || ''));
+  if (!m) return null;
+  const t = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]);
+  return Number.isFinite(t) ? t : null;
+}
 export function genIdOf(kind, at, tail) {
   const d = new Date(numOrNull(at) ?? 0);
   const p = (n, w = 2) => String(n).padStart(w, '0');

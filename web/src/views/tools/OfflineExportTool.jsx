@@ -125,9 +125,10 @@ export default function OfflineExportTool() {
         <div style={{ ...TILE, flex: '2 1 300px' }}>
           <div style={NOTE}>보관 상태</div>
           <div style={{ fontSize: 13, fontWeight: 600, marginTop: 4 }}>
-            {st.enabled ? '켜짐' : '꺼짐'} · 세대 {st.usage.gens}개 · {mbText(st.usage.bytes)} / 상한 {mbText(st.usage.maxBytes)}{st.usage.overCap ? ' · 상한 넘음' : ''} · 다음 일 세대 {stampText(st.nextDaily, off)}
+            {st.enabled ? '켜짐' : '꺼짐'}{st.usage ? ` · 세대 ${st.usage.gens}개 · ${mbText(st.usage.bytes)} / 상한 ${mbText(st.usage.maxBytes)}${st.usage.overCap ? ' · 상한 넘음' : ''}` : ''} · 다음 일 세대 {stampText(st.nextDaily, off)}
           </div>
           {st.lastError && <div style={{ ...NOTE, color: 'var(--amber)' }}>마지막 오류 {stampText(st.lastError.at, off)} — {st.lastError.message}</div>}
+          {st.scoped && <div style={NOTE}>범위가 정해진 계정에는 함대 전체의 보관 크기 · 오류를 보이지 않습니다.</div>}
         </div>
       </div>
 
@@ -191,8 +192,8 @@ export default function OfflineExportTool() {
             </label>
           </div>
           <div style={{ ...NOTE, marginTop: 8 }}>
-            일반 판본은 지금 내보내기와 같은 규칙으로 주소로 된 이름 · NIC MAC · 하드웨어(iDRAC) 열 · 데이터스토어 원격 호스트를 가립니다.
-            보관본의 호스트 파일에는 최근 재부팅 · iDRAC · Veeam 을 넣지 않습니다(지금 값이라 보관 시점과 다릅니다).
+            일반 판본은 NIC MAC · 하드웨어(iDRAC) 열 · 데이터스토어 원격 호스트를 가립니다(VM · ESXi 호스트 이름은 그대로 — 인프라 자산 메일 일반 판본과 같은 규칙).
+            보관본에는 지금 값(최근 재부팅 · iDRAC · Veeam · 게스트 디스크 수집 DB)을 섞지 않습니다 — 보관 시점과 다르기 때문입니다.
           </div>
         </div>
         <div className="card" style={{ flex: '1 1 360px', minWidth: 0 }}>
@@ -227,7 +228,7 @@ export default function OfflineExportTool() {
           </div>
         )}
         <div style={{ ...NOTE, marginTop: 8 }}>
-          마지막 점검 {stampText(st.lastTick?.at, off)}{st.lastPrune ? ` · 마지막 정리 ${stampText(st.lastPrune.at, off)}(지운 세대 ${st.lastPrune.removed}개)` : ''}
+          {st.scoped ? '' : `마지막 점검 ${stampText(st.lastTick?.at, off)}`}{st.lastPrune ? ` · 마지막 정리 ${stampText(st.lastPrune.at, off)}(지운 세대 ${st.lastPrune.removed}개)` : ''}
           {st.daily ? ` · 일 세대 진행 중 ${st.daily.done}/${st.daily.total}` : st.lastDaily ? ` · 마지막 일 세대 ${stampText(st.lastDaily.at, off)}(보관 ${st.lastDaily.wrote}곳 · 실시간 칸 ${st.lastDaily.live}곳${st.lastDaily.failed ? ` · 실패 ${st.lastDaily.failed}곳` : ''})` : ''}
         </div>
       </div>

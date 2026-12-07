@@ -254,7 +254,7 @@
 
 | 모듈 | 하는 일 | 사용처 | 다른 영역 | 테스트 |
 |---|---|---|---|---|
-| `server/src/config.js` | (머리 주석 없음) | 568 | 96 | 234 |
+| `server/src/config.js` | (머리 주석 없음) | 568 | 96 | 235 |
 | `server/src/store.js` | (머리 주석 없음) | 238 | 51 | 431 |
 | `server/src/collector/registry.js` | Collector registry — the list of remote collector agents (one per datacenter) the central portal pulls power from. Stored in CONFIG_DIR/collectors.jso… | 89 | 36 | 63 |
 | `server/src/mock/demo/flags.js` | 데모(DATA_SOURCE=mock) 모드 공용 판정(v2.708). | 126 | 35 | 3 |

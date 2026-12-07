@@ -54,16 +54,25 @@ export function registerOfflineExport(api) {
     let roster = new Set();
     try { roster = new Set(await (await import('../../vmtrack/db.js')).rosterVcenters()); } catch { roster = new Set(); }
     const archived = new Map(st.vcs.map((v) => [v.id, v]));
-    const rows = [];
+    // vCenter 한 줄씩(id 가 겹치지 않게 — 반증 M5: 다시 등록된 vCenter 가 두 줄로 나와 화면의 고름이 겹쳤다).
+    //   등록된 것(비활성 포함 — 비활성의 보관본도 내보낼 수 있어야 한다) → 등록부에 없는 보관본(전체 범위만 — 등록 해제)
+    const rows = []; const listed = new Set();
     for (const vc of snap.vcenters || []) {
-      if (!vc || vc.id == null || (allowed && !allowed.has(vc.id)) || vc.status === 'disabled') continue;
-      const s = vcStateOf(vc, vmN.get(vc.id) || 0, { unreadWhy: (x) => why.get(String(x.id)) || null, unreadReason: inventoryUnreadReason, collectedAt: (x) => vcCollectedAtOf(x, snap) });
+      if (!vc || vc.id == null || (allowed && !allowed.has(vc.id)) || listed.has(String(vc.id))) continue;
+      listed.add(String(vc.id));
+      const s = vc.status === 'disabled' ? { state: 'disabled', at: null } : vcStateOf(vc, vmN.get(vc.id) || 0, { unreadWhy: (x) => why.get(String(x.id)) || null, unreadReason: inventoryUnreadReason, collectedAt: (x) => vcCollectedAtOf(x, snap) });
       const a = archived.get(String(vc.id));
-      rows.push({ id: vc.id, name: vc.name || vc.id, region: vc.location?.region || '', registered: true, now: { state: s.state, at: s.at, why: s.why || null, vms: vmN.get(vc.id) || 0, hosts: hostN.get(vc.id) || 0 },
+      const known = s.state === 'fresh' || s.state === 'old';
+      rows.push({ id: vc.id, name: vc.name || vc.id, region: vc.location?.region || '', registered: true,
+        now: { state: s.state, at: s.at, why: s.why || null, vms: known ? (vmN.get(vc.id) || 0) : null, hosts: known ? (hostN.get(vc.id) || 0) : null },
         archive: a ? { state: a.state, downAt: a.downAt, inbox: a.inbox, gens: a.gens } : null, roster: roster.has(String(vc.id)) });
     }
     if (removedVisible) {
-      for (const a of st.vcs) if (a.state === 'removed') rows.push({ id: a.id, name: a.name, region: '', registered: false, now: { state: 'removed', at: null, why: null, vms: null, hosts: null }, archive: { state: a.state, downAt: a.downAt, removedAt: a.removedAt, inbox: null, gens: a.gens }, roster: false });
+      for (const a of st.vcs) {
+        if (listed.has(a.id)) continue;
+        listed.add(a.id);
+        rows.push({ id: a.id, name: a.name, region: '', registered: false, now: { state: 'removed', at: null, why: null, vms: null, hosts: null }, archive: { state: a.state, downAt: a.downAt, removedAt: a.removedAt, inbox: null, gens: a.gens }, roster: false });
+      }
     }
     const { vcs: _v, ...status } = st;
     res.set('Cache-Control', 'no-store').json({ ok: true, offsetMin: DAY_OFFSET_MIN, files: EXPORT_FILES, defaultFiles: DEFAULT_FILES, itemsMax: ITEMS_MAX, kindText: KIND_TEXT,
@@ -99,6 +108,7 @@ export function registerOfflineExport(api) {
       if ((allowed && !allowed.has(vcId)) || (!registered && !(removedVisible && idx.vcs[vcId]))) return res.status(404).json({ error: 'vCenter 를 찾을 수 없습니다.', field: 'items' });
       if (src.kind === 'gen' && !idx.vcs[vcId]?.gens.some((g) => g.id === src.genId)) return res.status(404).json({ error: '그 보관 세대가 없습니다(그사이 지워졌을 수 있습니다 — 새로 불러오세요).', field: 'items' });
       if (src.kind === 'current' && !registered) return res.status(400).json({ error: '등록 해제된 vCenter 는 지금 값이 없습니다 — 보관 세대를 고르세요.', field: 'items' });
+      if (src.kind === 'current' && known.get(vcId)?.status === 'disabled') return res.status(400).json({ error: '비활성 vCenter 는 지금 값이 없습니다 — 보관 세대를 고르세요.', field: 'items' });
       items.push({ vcenterId: vcId, source: o.source, name: known.get(vcId)?.name || idx.vcs[vcId]?.name || vcId });
     }
     const lock = acquireExport('offline-export.zip', req);
@@ -139,7 +149,8 @@ export function registerOfflineExport(api) {
     const u = unreadable();
     if (u) return res.status(u.status).json(u.body);
     const r = await deleteGenByOwner(vcId, id);
-    if (!r.ok) return res.status(r.status || 404).json({ error: '그 세대가 없습니다.' });
+    if (!r.ok && r.status === 503) { const u2 = unreadable(); return res.status(503).json(u2?.body || { ok: false, code: 'archiveUnreadable', error: '보관 색인을 읽지 못했습니다.' }); }
+    if (!r.ok) return res.status(404).json({ error: '그 세대가 없습니다.' });
     const e = index()?.vcs[vcId];
     res.locals.auditDetail = `보관 세대 삭제 · ${e?.name || vcId} · ${id}`;
     res.json({ ok: true });

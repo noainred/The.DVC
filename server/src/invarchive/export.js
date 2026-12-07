@@ -14,8 +14,8 @@ import { localStamp, DAY_OFFSET_MIN } from '../util/dayKey.js';
 import { unreadVcenterReasons } from '../metrics/unreadVcenters.js';
 import { inventoryUnreadReason } from '../vmtrack/diff.js';
 import { vcCollectedAtOf } from '../publicapi/time.js';
-import { KIND_TEXT, vcStateOf } from './rules.js';
-import { index, readGen, readNearestDailyLive } from './store.js';
+import { KIND_TEXT, vcStateOf, safeErrText } from './rules.js';
+import { index, loadSlice, readNearestDailyLive } from './store.js';
 
 export const EXPORT_FILES = Object.freeze(['vm', 'host', 'ds', 'net', 'ipLedger']);
 export const DEFAULT_FILES = Object.freeze(['vm', 'host', 'ds', 'net']);
@@ -41,10 +41,15 @@ export function parseSource(src) {
   return m ? { ok: true, kind: 'gen', genId: m[1] } : { ok: false, error: '시점(source)은 current · roster · gen:<세대 id> 중 하나여야 합니다.' };
 }
 
-/** 스냅샷 하나를 법인 문맥처럼 — 자산 메일 빌더가 받는 모양(corpContext)으로 감싼다. */
-async function ctxOf(vcId, name, snap, now, archived) {
+/**
+ * 스냅샷 하나를 법인 문맥처럼 — 자산 메일 빌더가 받는 모양(corpContext)으로 감싼다.
+ * 지금 값: 실시간 보강은 그 vCenter 가 정상일 때만(반증 M8 — 끊긴 · 장악됐을 수 있는 vCenter 에 로그인하지 않는다).
+ * 보관본: '지금' 을 보관 시각으로(가동 일수 · 스냅샷 경과 같은 '지금 기준' 계산이 내보낸 날로 흐르지 않게 — 반증 M6).
+ */
+async function ctxOf(vcId, name, snap, now, archived, { live = true } = {}) {
   const { corpContext } = await import('../assetmail/build.js');
-  const ctx = await corpContext({ id: `vc:${vcId}`, name, vcIds: [vcId] }, { snap, now, settings: { vmLive: true, prefName: '오프라인 포함 전체 내보내기(전체 항목)' }, assign: {} });
+  const at = archived ? (archived.at ?? now) : now;
+  const ctx = await corpContext({ id: `vc:${vcId}`, name, vcIds: [vcId] }, { snap, now: at, settings: { vmLive: archived ? true : live, prefName: '오프라인 포함 전체 내보내기(전체 항목)' }, assign: {} });
   if (archived) { ctx.archived = archived; ctx.asOfText = archived.text; ctx.stale = new Map(); ctx.unread = new Map(); }
   return ctx;
 }
@@ -100,7 +105,7 @@ export async function buildOfflineZip({ items, files = DEFAULT_FILES, edition = 
     const e = index()?.vcs[vcId] || null;
     const name = vcNow?.name || e?.name || vcId;
     const stNow = vcNow ? vcStateOf(vcNow, vmCountNow.get(vcId) || 0, { unreadWhy: (x) => why.get(String(x.id)) || null, unreadReason: inventoryUnreadReason, collectedAt: (x) => vcCollectedAtOf(x, snapNow) }) : { state: 'removed', at: null };
-    const row = { vcId, name, kind: src.kind, nowState: STATE_TEXT[stNow.state] || stNow.state, at: null, label: '', vms: null, hosts: null, live: '', note: [], files: [] };
+    const row = { vcId, name, kind: src.kind, fresh: false, nowState: STATE_TEXT[stNow.state] || stNow.state, at: null, label: '', vms: null, hosts: null, live: '', note: [], files: [] };
     rows.push(row);
     try {
       if (src.kind === 'roster') {
@@ -121,7 +126,7 @@ export async function buildOfflineZip({ items, files = DEFAULT_FILES, edition = 
       }
       let snap; let archived = null;
       if (src.kind === 'gen') {
-        const got = await readGen(vcId, src.genId);
+        const got = await loadSlice(vcId, src.genId);
         const g = got.gen;
         // 실시간 칸은 일 세대에만 보관한다 — 다른 세대는 그 앞의 가장 새 일 세대 조회분을 붙인다(그 뒤 생긴 VM 은 '수집 안 됨').
         if (!got.live && !g.live && !got.liveErr) {
@@ -130,23 +135,28 @@ export async function buildOfflineZip({ items, files = DEFAULT_FILES, edition = 
         const label = `${KIND_TEXT[g.kind] || g.kind}`;
         const text = `${label} 보관본 · ${stamp(g.at)} 에 읽은 값 · 지금 값 아님`;
         const liveWhy = got.liveErr ? (got.liveErr === 'sha' ? '실시간 칸 파일의 지문이 색인과 달라 쓰지 않았습니다' : '실시간 칸 파일을 읽지 못했습니다')
-          : (LIVE_WHY_TEXT[g.liveWhy] || (g.kind !== 'daily' ? '이 세대보다 앞선 일 세대의 조회분이 없습니다' : ''));
+          : (LIVE_WHY_TEXT[g.liveWhy] || (g.kind !== 'daily' ? '이 세대의 데이터 시각 이전에 보관한 일 세대 조회분이 없습니다' : ''));
         archived = { at: g.at, kind: g.kind, label, text, live: got.live ? { details: got.live.details, at: got.live.meta?.at ?? g.live?.at ?? null } : null, liveWhy };
         snap = snapOfSlice(got.slice, snapNow.source);
         row.at = g.at; row.label = `보관본 · ${label}`; row.vms = got.slice.vms.length; row.hosts = got.slice.hosts.length;
-        row.live = got.live ? `${stamp(archived.live.at)} 조회분 · ${got.live.details.size}대${got.live.fromGen ? '(앞선 일 세대 — 그 뒤 생긴 VM 은 수집 안 됨)' : ''}` : `수집 안 됨${liveWhy ? `(${liveWhy})` : ''}`;
+        row.live = got.live ? `${stamp(archived.live.at)} 조회분 · ${got.live.details.size}대${got.live.fromGen || g.kind !== 'daily' ? '(데이터 시각 이전의 일 세대 조회분 — 그 뒤 생긴 VM 은 수집 안 됨)' : ''}` : `수집 안 됨${liveWhy ? `(${liveWhy})` : ''}`;
         if (g.kind === 'drop' && g.drop) row.note.push(`급변 직전 — VM ${g.drop.vmsFrom ?? '?'} → ${g.drop.vmsTo ?? '?'} · 호스트 ${g.drop.hostsFrom ?? '?'} → ${g.drop.hostsTo ?? '?'}`);
       } else {
         if (!vcNow) throw Object.assign(new Error('지금 등록돼 있지 않은 vCenter 라 지금 값이 없습니다 — 보관 세대를 고르세요.'), { code: 'no-current' });
+        if (vcNow.status === 'disabled') throw Object.assign(new Error('비활성 vCenter 라 지금 값이 없습니다 — 보관 세대를 고르세요.'), { code: 'no-current' });
         snap = snapNow;
-        row.at = stNow.at; row.label = stNow.state === 'fresh' ? '지금 값' : '지금 서빙 중인 마지막 값'; row.vms = vmCountNow.get(vcId) || 0;
-        row.hosts = (snapNow.hosts || []).filter((h) => h.vcenterId === vcId).length;
-        row.live = '내려받을 때 조회';
-        if (stNow.state !== 'fresh') row.note.push(`지금 값이 아닙니다(${stNow.why || '읽지 못함'}) — 보관 세대를 고르면 그 시점이 분명합니다`);
+        row.fresh = stNow.state === 'fresh';
+        row.at = stNow.at; row.label = row.fresh ? '지금 값' : '지금 서빙 중인 마지막 값';
+        // 값이 없는 vCenter(값 없음)는 0 이 아니라 모름(반증 L3)
+        row.vms = stNow.state === 'none' ? null : (vmCountNow.get(vcId) || 0);
+        row.hosts = stNow.state === 'none' ? null : (snapNow.hosts || []).filter((h) => h.vcenterId === vcId).length;
+        row.live = row.fresh ? '내려받을 때 조회' : '조회하지 않음 — 수집 안 됨(정상이 아닌 vCenter 에는 로그인하지 않습니다)';
+        if (!row.fresh) row.note.push(`지금 값이 아닙니다(${stNow.why || '읽지 못함'}) — 보관 세대를 고르면 그 시점이 분명합니다`);
       }
-      const ctx = await ctxOf(vcId, name, snap, now, archived);
+      const ctx = await ctxOf(vcId, name, snap, now, archived, { live: row.fresh });
       const vc = ctx.vcs.find((v) => String(v.id) === vcId) || { id: vcId, name };
-      const asOfCell = archived ? `${stamp(archived.at)} 보관` : `지금 값 ${stamp(row.at)}`;
+      // 자료 시점 칸(반증 L4 — 지금 서빙 중인 마지막 값을 '지금 값' 이라 적지 않는다)
+      const asOfCell = archived ? `${stamp(archived.at)} 보관` : row.fresh ? `지금 값 ${stamp(row.at)}` : `마지막 값 ${stamp(row.at)} · 지금 값 아님`;
       const tail = archived ? `_보관본_${fileStampOf(archived.at)}` : '';
       const put = (key, r) => {
         if (!r?.buffer) { row.note.push(`${FILE_TEXT[key]} — ${r?.note || '만들지 못함'}`); return; }
@@ -154,17 +164,17 @@ export async function buildOfflineZip({ items, files = DEFAULT_FILES, edition = 
         entries.push({ name: fn, data: r.buffer }); row.files.push(fn);
         if (r.state === 'partial' && r.note) row.note.push(`${FILE_TEXT[key]} — ${r.note}`);
       };
-      if (want.has('vm')) { stop(); ctx.asOfText = archived ? archived.text : `지금 값 ${stamp(row.at)}`; put('vm', await vmFile(ctx, vc, edition, { signal })); if (!archived) ctx.asOfText = ''; }
+      if (want.has('vm')) { stop(); const keep = ctx.asOfText; ctx.asOfText = archived ? archived.text : asOfCell; put('vm', await vmFile(ctx, vc, edition, { signal })); ctx.asOfText = keep; }
       if (want.has('host')) { stop(); put('host', await hostFile(ctx, vc, edition, { signal })); }
       if (want.has('ds')) {
         stop();
         const list = (snap.datastores || []).filter((d) => d.vcenterId === vcId);
-        put('ds', { buffer: (await renderTableWorkbook({ created: now, sheets: [{ ...dsSheet(list, asOfCell, admin), title: `${name} — 데이터스토어`, note: archived ? `⚠ ${archived.text}` : `기준 ${stamp(row.at)}` }] }, { signal })).buffer });
+        put('ds', { buffer: (await renderTableWorkbook({ created: now, sheets: [{ ...dsSheet(list, asOfCell, admin), title: `${name} — 데이터스토어`, note: archived ? `⚠ ${archived.text}` : row.fresh ? `기준 ${stamp(row.at)}` : `⚠ ${asOfCell}` }] }, { signal })).buffer });
       }
       if (want.has('net')) {
         stop();
         const list = (snap.networks || []).filter((n) => n.vcenterId === vcId);
-        put('net', { buffer: (await renderTableWorkbook({ created: now, sheets: [{ ...netSheet(list, asOfCell), title: `${name} — 네트워크`, note: archived ? `⚠ ${archived.text}` : `기준 ${stamp(row.at)}` }] }, { signal })).buffer });
+        put('net', { buffer: (await renderTableWorkbook({ created: now, sheets: [{ ...netSheet(list, asOfCell), title: `${name} — 네트워크`, note: archived ? `⚠ ${archived.text}` : row.fresh ? `기준 ${stamp(row.at)}` : `⚠ ${asOfCell}` }] }, { signal })).buffer });
       }
       if (want.has('ipLedger')) {
         stop();
@@ -174,19 +184,23 @@ export async function buildOfflineZip({ items, files = DEFAULT_FILES, edition = 
       }
     } catch (err) {
       if (err?.code === 'aborted') throw err;
-      row.note.push(`만들지 못함 — ${err?.code === 'sha' ? '보관 파일의 지문이 색인과 다릅니다(손상 또는 바뀐 파일)' : err?.code === 'not-found' ? '그 세대가 없습니다(그사이 지워졌습니다)' : String(err?.message || err).slice(0, 200)}`);
+      row.note.push(`만들지 못함 — ${err?.code === 'sha' ? '보관 파일의 지문이 색인과 다릅니다(손상 또는 바뀐 파일)' : err?.code === 'not-found' || err?.code === 'ENOENT' ? '그 세대 파일이 없습니다(그사이 지워졌습니다)' : safeErrText(err).slice(0, 200)}`);
     }
   }
   stop();
-  // 00 읽는법 — vCenter 별 자료 시점 표 + 합계는 자료 종류별로 따로(시점이 다른 값을 한 수로 더하지 않는다)
-  const sum = (k, pick) => rows.filter(pick).reduce((n, r) => n + (Number(r[k]) || 0), 0);
-  const kinds = [['지금 값', (r) => r.kind === 'current'], ['보관본', (r) => r.kind === 'gen'], ['추적 기록(축약)', (r) => r.kind === 'roster']];
+  // 00 읽는법 — vCenter 별 자료 시점 표 + 자료 종류별 줄. 수를 더하는 것은 '지금 값(정상)' 뿐이다 — 보관본 · 추적 기록 · 지금 값 아님은 vCenter 마다 시점이
+  //   달라 한 수로 더하지 않는다(반증 L3). 모르는 수(null)는 더하지 않고 '—'.
+  const sum = (k, pick) => { const xs = rows.filter(pick).map((r) => r[k]).filter((v) => typeof v === 'number'); return xs.length ? xs.reduce((n, v) => n + v, 0) : null; };
+  const kinds = [['지금 값(정상)', (r) => r.kind === 'current' && r.fresh, true], ['지금 서빙 중인 마지막 값', (r) => r.kind === 'current' && !r.fresh, false],
+    ['보관본', (r) => r.kind === 'gen', false], ['추적 기록(축약)', (r) => r.kind === 'roster', false]];
   const readme = await renderTableWorkbook({ created: now, sheets: [
     { name: '자료 시점', title: '오프라인 포함 전체 내보내기 — vCenter 별 자료 시점', note: `만든 시각 ${stamp(now)} · 판본 ${admin ? '관리자' : '일반'} · 보관본은 지금 값이 아닙니다(파일 이름 · 시트 기준 줄 · 자료 시점 열에 그 시각)`,
       head: ['vCenter', '자료', '시점(포탈 시각)', '지금 상태', 'VM', '호스트', '실시간 전용 칸(MAC · UUID · 생성일)', '파일', '참고'],
       rows: [
         ...rows.map((r) => [r.name, r.label || '—', r.at != null ? stamp(r.at) : '—', r.nowState, r.vms, r.hosts, r.live, r.files.join(' · ') || '—', r.note.join(' · ')]),
-        ...kinds.filter(([, p]) => rows.some(p)).map(([k, p]) => [`합계 — ${k}`, `${rows.filter(p).length}곳`, '—', '—', sum('vms', p), sum('hosts', p), '—', '—', '시점이 다른 자료끼리는 더하지 않습니다']),
+        ...kinds.filter(([, p]) => rows.some(p)).map(([k, p, add]) => (add
+          ? [`합계 — ${k}`, `${rows.filter(p).length}곳`, '—', '—', sum('vms', p), sum('hosts', p), '—', '—', '같은 시각대의 지금 값만 더했습니다']
+          : [`${k}`, `${rows.filter(p).length}곳`, '—', '—', '—', '—', '—', '—', 'vCenter 마다 시점이 달라 수를 더하지 않습니다 — 위 줄을 보세요'])),
       ] },
     { name: '읽는 법', head: ['항목', '설명'], rows: [
       ['보관본', '포탈이 디스크에 굳혀 둔 그 시점의 vCenter 값입니다(최근본 · 일 세대 · 장애 직전 · 급변 직전). 지금 값이 아닙니다.'],
@@ -195,7 +209,9 @@ export async function buildOfflineZip({ items, files = DEFAULT_FILES, edition = 
       ['실시간 전용 칸', 'NIC MAC · UUID · 생성일 · 디스크 파일은 일 세대에서 하루 한 번 조회해 보관합니다. 보관되지 않은 칸은 0 이나 빈칸이 아니라 ‘수집 안 됨’ 입니다.'],
       ['보관본의 호스트 파일', '최근 재부팅 · 하드웨어(iDRAC) · Veeam 은 지금 값이라 넣지 않았습니다(보관 시점과 다릅니다).'],
       ['추적 기록(축약)', '보관본이 없는 vCenter 는 VM 추적 기록의 9개 열만 있습니다(호스트 · 데이터스토어 · 네트워크 파일 없음).'],
-      ['판본', admin ? '관리자 판본 — 가림 없음.' : '일반 판본 — 주소로 된 이름 · NIC MAC · 하드웨어(iDRAC) · 데이터스토어 원격 호스트를 가렸습니다(포탈 비관리자 판본과 같은 규칙).'],
+      ['판본', admin ? '관리자 판본 — 가림 없음.' : '일반 판본 — NIC MAC · 하드웨어(iDRAC) · 데이터스토어 원격 호스트를 가렸습니다(VM · ESXi 호스트 이름은 그대로 — 인프라 자산 메일 일반 판본과 같은 규칙).'],
+      ['보관본의 VM 파일', 'Veeam 백업 열과 게스트 디스크 수집 DB 값은 넣지 않았습니다(지금 값이라 보관 시점과 다릅니다). 가동 일수 · 스냅샷 경과 같은 계산은 보관 시각 기준입니다.'],
+      ['05 IP 대장(보관본)', '대역 정의 · 원장은 지금 값, VM 주소는 그 보관본의 값입니다 — 파일 안에는 시점 표시가 없으니 파일 이름의 보관 시각으로 구분하세요.'],
     ] },
   ] }, { signal });
   const buffer = await zipManyAsync([{ name: '00_읽는법.xlsx', data: readme.buffer || readme }, ...entries]);

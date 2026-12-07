@@ -25,6 +25,7 @@ const PUSH_GZIP = process.env.AGENT_PUSH_GZIP !== 'false';
 let timer = null;
 let last = null;       // { at, sent, skipped, errors, bytes, gzBytes, ms }
 let running = false;   // single-flight
+let retry = null;      // 실패 뒤 한 번 더(한 시간 뒤)
 
 function headers(extra = {}) {
   return {
@@ -36,11 +37,13 @@ function headers(extra = {}) {
   };
 }
 
+let _liveOf = null;   // 시험 전용 — 실시간 조회 대체(로그인 판정 포함)
+export function _setInvLiveForTest(fn) { _liveOf = fn || null; }
 async function pushOne(vc) {
   const { buildVmExport, liveAvailability } = await import('../vcenter/vmExport.js');
-  const av = liveAvailability(vc.id);
+  const av = _liveOf ? { state: 'ok' } : liveAvailability(vc.id);
   if (av.state !== 'ok') return { skipped: true, why: av.state };   // 데모 · 접속 정보 없음 · 점검중 · 인증 정지 — 로그인하지 않는다
-  const L = await buildVmExport(vc.id);
+  const L = await (_liveOf || buildVmExport)(vc.id);
   if (!L?.enriched) return { skipped: true, why: L?.enrichBlocked ? 'blocked' : 'failed' };
   if (!L.details.size) return { skipped: true, why: 'empty' };   // 빈 조회는 올리지 않는다(중앙의 앞 조회분을 지우지 않게)
   const json = Buffer.from(JSON.stringify({
@@ -83,6 +86,8 @@ export async function pushInvLiveNow() {
     }
   } finally { running = false; }
   last = { at: Date.now(), sent, skipped, ...(Object.keys(skips).length ? { skips } : {}), errors, vms, bytes, gzBytes, ms: Date.now() - started, gzip: PUSH_GZIP, ...(drop ? { drop } : {}) };
+  // 실패가 있으면 하루를 기다리지 않고 한 시간 뒤 한 번 더(중앙 재시작 직후 골격 스냅샷이라 400 이었던 경우 등 — 반증 추정 항목). 겹쳐 걸지 않는다.
+  if (errors.length && !retry && timer) { retry = setTimeout(() => { retry = null; pushInvLiveNow().catch(() => {}); }, 3_600_000); retry.unref?.(); }
   if (!sent && !errors.length) console.log(`[inv-live] 보낼 실시간 칸이 없습니다(건너뜀 ${skipped}곳${Object.keys(skips).length ? ` — ${Object.entries(skips).map(([k, n]) => `${k} ${n}`).join(' · ')}` : ''})`);
   return { ok: errors.length === 0, sent, skipped, errors, vms, bytes, gzBytes, ...(drop ? { drop } : {}) };
 }

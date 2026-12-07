@@ -83,6 +83,22 @@ async function unpackLines(buffer, { sha = null, maybeYield = yieldTurn } = {}) 
   return out;
 }
 
+/**
+ * 머리 줄(meta)만 고쳐 다시 압축한다(세대를 다른 종류로 굳힐 때 — 파일이 스스로 자기 종류 · 보관 시각을 말하게: 색인을 다시 세워도 장애 직전이
+ * 최근본으로 되돌아가지 않는다 · 반증 M4). 지문이 주어지면 먼저 대조한다. 나머지 줄은 바이트 그대로.
+ * @returns {Promise<{ buffer:Buffer, bytes:number, rawBytes:number, sha:string }>}
+ */
+export async function rewriteHead(buffer, patch, { sha = null } = {}) {
+  if (sha && sha256(buffer) !== sha) throw Object.assign(new Error('보관 파일의 지문이 색인과 다릅니다(손상 또는 바뀐 파일)'), { code: 'sha' });
+  const raw = await gunzipAsync(buffer, { maxOutputLength: MAX_RAW_BYTES });
+  const end = raw.indexOf(10);
+  let meta;
+  try { meta = JSON.parse(raw.toString('utf8', 0, end < 0 ? raw.length : end)); } catch { throw Object.assign(new Error('보관 파일 머리를 읽지 못했습니다'), { code: 'format' }); }
+  if (!meta || meta.t !== 'meta') throw Object.assign(new Error('보관 파일 머리(meta)가 없습니다'), { code: 'format' });
+  const head = Buffer.from(`${JSON.stringify({ ...meta, ...patch, t: 'meta', v: meta.v })}\n`);
+  return pack([head, end < 0 ? Buffer.alloc(0) : raw.subarray(end + 1)]);
+}
+
 /** 압축 버퍼 → 조각({ meta, vcenter, hosts, vms, datastores, networks }). 줄 종류를 모르면 버린다(앞으로 늘어날 줄 호환). */
 export async function decodeSlice(buffer, o = {}) {
   const lines = await unpackLines(buffer, o);

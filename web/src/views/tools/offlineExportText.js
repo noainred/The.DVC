@@ -2,8 +2,8 @@
 // (offlineExportText.test.js). 설계 docs/design/offline-inventory-export/README.md(컨펌 2026-12-07).
 
 export const KIND_TEXT = Object.freeze({ latest: '최근본', daily: '일 세대', fail: '장애 직전', drop: '급변 직전' });
-export const NOW_TEXT = Object.freeze({ fresh: '정상', old: '지금 값 아님', none: '값 없음', removed: '등록 해제됨' });
-export const NOW_TONE = Object.freeze({ fresh: 'var(--green)', old: 'var(--amber)', none: 'var(--red)', removed: 'var(--text-dim)' });
+export const NOW_TEXT = Object.freeze({ fresh: '정상', old: '지금 값 아님', none: '값 없음', removed: '등록 해제됨', disabled: '비활성' });
+export const NOW_TONE = Object.freeze({ fresh: 'var(--green)', old: 'var(--amber)', none: 'var(--red)', removed: 'var(--text-dim)', disabled: 'var(--text-dim)' });
 export const WHY_TEXT = Object.freeze({ maintenance: '점검 중', unreachable: '접속 불가', stale: '보고 끊김', pending: '첫 수집 전', unknown: '상태 모름' });
 export const FILE_TEXT = Object.freeze({
   vm: '01 VM — VM 전체 정보(지금 내보내기와 같은 열)', host: '02 가상화 호스트 — 클러스터 · 호스트별 시트', ds: '03 데이터스토어 — 용량 · 사용량 · 종류',
@@ -37,7 +37,7 @@ export function genLabel(g, offsetMin = 540) {
  */
 export function sourceOptions(row, offsetMin = 540) {
   const out = [];
-  if (row?.registered) out.push({ value: 'current', label: row.now?.state === 'fresh' ? '지금 값' : '지금 서빙 중인 마지막 값(지금 값 아님)' });
+  if (row?.registered && ['fresh', 'old'].includes(row.now?.state)) out.push({ value: 'current', label: row.now.state === 'fresh' ? '지금 값' : '지금 서빙 중인 마지막 값(지금 값 아님)' });
   for (const g of row?.archive?.gens || []) out.push({ value: `gen:${g.id}`, label: `보관본 · ${genLabel(g, offsetMin)}` });
   if (row?.roster) out.push({ value: 'roster', label: 'VM 추적 기록(축약 9열)' });
   return out;
@@ -76,7 +76,9 @@ export function liveText(row, source, offsetMin = 540) {
   const g = (row?.archive?.gens || []).find((x) => `gen:${x.id}` === source);
   if (!g) return '—';
   if (g.live) return `보관됨 · ${stampText(g.live.at, offsetMin)} 조회분`;
-  const daily = (row.archive.gens || []).filter((x) => x.kind === 'daily' && x.live && (x.savedAt || 0) <= (g.savedAt || 0)).sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0))[0];
+  // 최근본만 빌린다 — 그 데이터 시각(at) 이전의 가장 새 일 세대(서버 store.nearestDailyWithLive 와 같은 규칙 · 반증 M3)
+  const cut = g.at ?? g.savedAt ?? 0;
+  const daily = (row.archive.gens || []).filter((x) => x.kind === 'daily' && x.live && (x.at ?? x.savedAt ?? 0) <= cut).sort((a, b) => (b.at ?? b.savedAt ?? 0) - (a.at ?? a.savedAt ?? 0))[0];
   return daily ? `앞선 일 세대 · ${stampText(daily.live.at, offsetMin)} 조회분` : '보관 안 됨 — ‘수집 안 됨’';
 }
 
